@@ -1,238 +1,238 @@
-# Kênh tiếp nhận privacy request
+# Privacy Request Intake Channels
 
-**Chương:** Tiếp nhận và xử lý yêu cầu  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — tìm hiểu bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập và thông báo minh bạch đến thực hiện quyền của chủ thể dữ liệu; ứng dụng Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Request Intake and Handling  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — exploring privacy protection throughout the personal data lifecycle, from purpose specification, data minimization, and transparent notice to exercising data subject rights; applying Privacy by Design, managing sharing, retention, deletion, and conducting privacy impact assessments.
 
-Một học viên gửi email cho bộ phận hỗ trợ: “Tôi muốn biết công ty đang giữ những thông tin gì về mình và xóa tài khoản sau khi kết thúc khóa”. Nhân viên hỗ trợ trả lời: “Bạn phải vào đúng trang Privacy và chọn biểu mẫu tiếng Anh”. Vài ngày sau, người học viết tiếp trên live chat, nhưng hai kênh tạo hai ticket không liên kết. Một ticket được đóng vì “sai kênh”; ticket còn lại bị chuyển nhầm cho đội kỹ thuật. Không ai kiểm tra thời hạn phản hồi hoặc phạm vi dữ liệu ở nhà cung cấp.
+A learner sends an email to support: “I want to know what information the company holds about me and delete my account after finishing the course.” A support agent replies: “You must go to the Privacy page and choose the English form.” A few days later, the learner writes again via live chat, but the two channels create two unlinked tickets. One ticket is closed for being sent through the “wrong channel”; the other is misrouted to the engineering team. No one checks the response deadline or the scope of data held by vendors.
 
-Tình huống này cho thấy **kênh tiếp nhận privacy request không chỉ là một địa chỉ email hoặc một biểu mẫu**. Đây là toàn bộ cơ chế giúp cá nhân **biết gửi ở đâu, gửi được bằng cách phù hợp, được ghi nhận an toàn, không bị bỏ sót, được định tuyến và theo dõi tới khi có kết quả**.
+This scenario shows that **a privacy request intake channel is not just an email address or a web form**. It is the entire mechanism that enables an individual to **know where to submit a request, submit it through an accessible method, have it securely recorded without being overlooked, and have it routed and tracked through to resolution**.
 
-**Privacy request** trong bài là yêu cầu liên quan đến việc xử lý dữ liệu cá nhân và các quyền/lựa chọn của người có dữ liệu, chẳng hạn yêu cầu được thông tin, truy cập, sửa, xóa, hạn chế, phản đối, rút đồng ý hoặc các quyền khác **khi có căn cứ và phạm vi theo pháp luật áp dụng**. Một số nhóm cũng gọi yêu cầu thực hiện quyền của chủ thể dữ liệu là **DSAR/DSR (Data Subject Access Request/Data Subject Request)**; từ viết tắt có thể được dùng hẹp hơn hoặc rộng hơn tùy tổ chức.
+**Privacy request** in this lesson refers to a request concerning the processing of personal data and the rights or choices of the data subject, such as requests to be informed, access, rectify, erase, restrict, object, withdraw consent, or exercise other rights **when supported by legal grounds and scope under applicable law**. Some teams also refer to data subject rights requests as **DSAR/DSR (Data Subject Access Request/Data Subject Request)**; the acronym may be used more narrowly or broadly depending on the organization.
 
-> **Lưu ý pháp lý:** Không có một danh sách quyền, mẫu nhận diện, thời hạn phản hồi hoặc cách tính hạn giống nhau ở mọi quốc gia. Quy định có thể khác theo luật áp dụng, vai trò controller/processor, dữ liệu, loại yêu cầu, trường hợp đại diện và ngoại lệ. Bài tập trung vào thiết kế quy trình vận hành; ví dụ thời điểm và trạng thái không tự là thời hạn hay quy tắc bắt buộc. Cần xác minh yêu cầu pháp luật hiện hành trước khi đưa quy trình vào sản xuất.
+> **Legal Notice:** There is no single list of rights, identification template, response deadline, or deadline calculation rule that applies identically across all jurisdictions. Requirements may vary by applicable law, controller/processor role, data type, request type, representation scenario, and exceptions. This lesson focuses on operational process design; example timestamps and statuses are not themselves mandatory legal deadlines or rules. Applicable legal requirements must be verified before putting any workflow into production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **kênh tiếp nhận**, **ghi nhận yêu cầu**, **xác minh người yêu cầu**, **định tuyến**, **xử lý quyền** và **phản hồi kết quả**.
-2. Thiết kế nhiều kênh tiếp nhận phù hợp với người dùng và bảo đảm yêu cầu **không bị bỏ qua chỉ vì không dùng đúng biểu mẫu** khi luật áp dụng không cho phép giới hạn như vậy.
-3. Nhận diện được một privacy request bằng **nội dung và ý định**, kể cả khi người dùng không dùng thuật ngữ pháp lý.
-4. Xác minh danh tính hoặc thẩm quyền đại diện theo mức rủi ro, tránh thu thập thêm dữ liệu cá nhân quá mức.
-5. Thiết kế luồng **ghi ticket, tránh trùng, chuyển đúng vai trò, theo dõi hạn và kiểm toán**, bao gồm trường hợp B2B và nhà cung cấp.
-6. Đánh giá khả năng tiếp cận, bảo mật, trạng thái phản hồi, KPI và những lỗi phổ biến của quy trình tiếp nhận.
+1. Distinguish between **intake channel**, **request logging**, **requester verification**, **routing**, **rights fulfillment**, and **response delivery**.
+2. Design multiple user-appropriate intake channels and ensure requests are **not discarded merely for failing to use a specific form** when applicable law does not allow such a restriction.
+3. Identify a privacy request by **content and intent**, even when the user does not use legal terminology.
+4. Verify identity or representative authority proportionately to risk while avoiding excessive collection of additional personal data.
+5. Design workflows for **ticket logging, deduplication, role-based routing, deadline tracking, and auditing**, including B2B and vendor scenarios.
+6. Evaluate accessibility, security, response statuses, KPIs, and common pitfalls in the intake process.
 
-## 2. “Kênh tiếp nhận” bao gồm những thành phần nào?
+## 2. What Components Make Up an “Intake Channel”?
 
-Một kênh tiếp nhận được vận hành tốt có ít nhất **bốn lớp**:
+A well-operated intake mechanism has at least **four layers**:
 
-| Lớp | Câu hỏi phải trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 |---|---|---|
-| **Điểm đến công khai** | Cá nhân biết yêu cầu bằng cách nào? | Trung tâm quyền riêng tư trong tài khoản, biểu mẫu web, email liên hệ, kênh hỗ trợ được công bố. |
-| **Khả năng nhận diện yêu cầu** | Người nhận và hệ thống có nhận ra ý định liên quan đến dữ liệu cá nhân không? | Support nhận ra “cho tôi xem dữ liệu về tôi” là yêu cầu quyền, dù gửi qua ticket sản phẩm. |
-| **Hạ tầng xử lý và định tuyến** | Yêu cầu được ghi, xác minh, phân loại và giao đúng đội không? | Ticket có mã, chủ sở hữu, mốc tiếp nhận và chính sách hạn theo luật áp dụng. |
-| **Theo dõi và phản hồi** | Người gửi có biết đã nhận, đang xử lý, cần bổ sung gì và kết quả ra sao? | Xác nhận tiếp nhận qua kênh an toàn, theo dõi công việc, phản hồi có giới hạn thông tin. |
+| **Public entry point** | How do individuals know how to submit a request? | In-account privacy center, web form, contact email, published support channel. |
+| **Request recognition capability** | Do recipients and systems recognize intent related to personal data? | Support recognizes “let me see my data” as a rights request, even if sent via a product ticket. |
+| **Processing and routing infrastructure** | Is the request logged, verified, classified, and assigned to the right team? | Ticket with an ID, owner, receipt timestamp, and deadline policy under applicable law. |
+| **Tracking and response** | Does the requester know it was received, is in progress, what else is needed, and what the outcome is? | Receipt confirmation via a secure channel, task tracking, and appropriately scoped response. |
 
-Nếu tổ chức chỉ tạo một email `privacy@example.org` nhưng email rơi vào hộp thư không người quản lý, thì mới có **địa chỉ**, chưa có **quy trình tiếp nhận**. Ngược lại, hệ thống ticket rất tốt nhưng người dùng không tìm được cách gửi cũng không đạt mục tiêu minh bạch.
+If an organization merely creates an address like `privacy@example.org` and emails land in an unmonitored mailbox, it only has an **address**, not an **intake process**. Conversely, a great ticketing system fails the transparency goal if users cannot find how to submit a request.
 
-### Phạm vi bài này
+### Scope of This Lesson
 
-Bài tập trung vào **đầu vào và giai đoạn điều phối ban đầu**. Những bước xác định quyền áp dụng, tìm toàn bộ dữ liệu, đánh giá ngoại lệ, xử lý bản sao, xóa hoặc chuyển dữ liệu và trả lời cuối cùng cần quy trình chuyên môn tương ứng; kênh tiếp nhận phải **kích hoạt đúng** các quy trình ấy, không tự đưa ra kết luận pháp lý.
+This lesson focuses on **intake and initial coordination**. Subsequent steps—determining applicable rights, locating all data, assessing exceptions, handling copies, deleting or porting data, and issuing final responses—require their respective specialized workflows; the intake channel must **reliably trigger** those workflows rather than making legal determinations on its own.
 
-## 3. Nhận diện yêu cầu từ ngôn ngữ người dùng
+## 3. Recognizing Requests from User Language
 
-Người dùng thường không viết “Tôi thực hiện quyền theo điều luật X”. Họ dùng câu đời thường:
+Users rarely write “I am exercising my right under statutory article X.” They use everyday language:
 
-| Câu người dùng có thể gửi | Nhóm yêu cầu có thể liên quan | Điều cần làm khi tiếp nhận |
+| Phrase a User Might Send | Potentially Related Request Category | Action Needed at Intake |
 |---|---|---|
-| “Cho tôi biết các thông tin các bạn đang lưu về tôi.” | Truy cập/thông tin. | Tạo hồ sơ yêu cầu, làm rõ phạm vi nếu thật sự cần. |
-| “Email của tôi bị sai; sửa giúp tôi.” | Chỉnh sửa dữ liệu. | Phân biệt việc cập nhật hồ sơ đơn giản và quyền chỉnh sửa theo luật. |
-| “Xóa tài khoản và thông tin của tôi.” | Xóa dữ liệu/đóng tài khoản. | Tách việc vô hiệu hóa tài khoản với việc đánh giá dữ liệu phải xóa/giữ. |
-| “Đừng gửi quảng cáo nữa.” | Rút đồng ý, phản đối hoặc yêu cầu dừng xử lý tiếp thị tùy cơ chế. | Xác định mục đích và chuyển tới luồng ngừng xử lý phù hợp. |
-| “Tại sao công ty tôi nhìn thấy điểm số?” | Minh bạch, truy cập/chia sẻ, khiếu nại. | Kiểm tra phạm vi B2B, bên nhận, quyền và thông báo. |
-| “Tôi muốn tải dữ liệu của mình để chuyển đi.” | Có thể là yêu cầu cung cấp/di chuyển dữ liệu. | Xem quyền cụ thể, định dạng và điều kiện áp dụng. |
-| “Đừng dùng lịch sử học của tôi để dự đoán nữa.” | Hạn chế, phản đối hoặc quản lý lựa chọn theo hoạt động. | Phân biệt căn cứ xử lý, mục đích AI và quyền có thể áp dụng. |
-| “Ai đã chia sẻ số điện thoại của tôi cho bên thứ ba?” | Yêu cầu thông tin/truy cập, có thể kèm phản ánh sự cố. | Ghi yêu cầu và chuyển đánh giá nguy cơ/sự cố khi có dấu hiệu. |
-| “Đây có phải là lộ dữ liệu không?” | Thắc mắc/sự cố an ninh, có thể cùng yêu cầu quyền. | Không chỉ xử lý qua DSAR nếu còn nghĩa vụ ứng phó sự cố. |
+| “Tell me what information you have stored about me.” | Access / information. | Create a request record; clarify scope only if genuinely necessary. |
+| “My email is wrong; please fix it.” | Data rectification. | Distinguish simple profile updates from statutory rectification rights. |
+| “Delete my account and my information.” | Data erasure / account closure. | Separate account deactivation from assessing which data must be erased or retained. |
+| “Stop sending me ads.” | Consent withdrawal, objection, or request to stop marketing processing depending on the mechanism. | Identify the purpose and route to the appropriate processing-stop workflow. |
+| “Why can my company see my scores?” | Transparency, access/sharing, complaint. | Check B2B scope, recipients, rights, and privacy notices. |
+| “I want to download my data to move elsewhere.” | Potentially a data provision / portability request. | Check specific rights, format, and applicable conditions. |
+| “Stop using my learning history to make predictions.” | Restriction, objection, or activity-based preference management. | Distinguish legal basis, AI purpose, and potentially applicable rights. |
+| “Who shared my phone number with third parties?” | Information/access request, possibly alongside an incident report. | Log the request and escalate for risk/incident assessment when indicators exist. |
+| “Is this a data breach?” | Security inquiry/incident, possibly paired with a rights request. | Do not handle solely as a DSAR if incident response obligations also apply. |
 
-**Không bắt buộc người gửi chọn đúng tên quyền ngay từ đầu** nếu họ đã mô tả rõ điều mong muốn. Cơ chế phân loại có thể là bước nội bộ; khi có nhiều ý định, tạo **một hồ sơ gốc với các hạng mục xử lý** hoặc cách liên kết tương đương để không thất lạc.
+**Do not force requesters to pick the exact legal right name upfront** if they have clearly described what they want. Classification can be an internal step; when multiple intents appear, create **one parent record with sub-tasks** or an equivalent linking mechanism so nothing is lost.
 
-### Tách privacy request khỏi yêu cầu hỗ trợ thông thường
+### Separating Privacy Requests from Routine Support Requests
 
-Một người hỏi “Tại sao tôi không đăng nhập được?” có thể chỉ cần hỗ trợ kỹ thuật. Nhưng câu “Hãy cung cấp log các lần đăng nhập của tôi” hoặc “Tôi muốn xóa dữ liệu đăng nhập cũ” có thể liên quan đến quyền dữ liệu. Không nên tạo ticket quyền riêng tư cho mọi lỗi sản phẩm, cũng không nên **đóng yêu cầu quyền** chỉ vì nó xuất hiện trong một ticket sản phẩm.
+Someone asking “Why can’t I log in?” may only need technical support. However, “Please provide logs of my logins” or “I want to delete old login data” may implicate data rights. You should neither create privacy tickets for every product bug nor **close a rights request** simply because it appeared inside a product support ticket.
 
-## 4. Các kênh tiếp nhận: ưu điểm và rủi ro
+## 4. Intake Channels: Strengths and Risks
 
-Không phải mọi kênh phù hợp cho mọi bước. Có thể dùng nhiều điểm vào nhưng nên có **một hệ thống theo dõi hoặc cơ chế liên kết nhất quán**.
+Not every channel suits every step. You can offer multiple entry points while maintaining **a consistent tracking system or linking mechanism**.
 
-| Kênh | Khi hữu ích | Rủi ro/thách thức | Thiết kế kiểm soát |
+| Channel | When Useful | Risks / Challenges | Control Design |
 |---|---|---|---|
-| **Trung tâm quyền riêng tư trong tài khoản** | Người dùng đã đăng nhập, muốn xem/truy cập/sửa hoặc quản lý lựa chọn. | Mất tài khoản thì không vào được; đăng nhập không luôn đủ xác minh cho mọi dữ liệu. | Có phương án ngoài tài khoản, xác thực lại có điều kiện cho thao tác nhạy cảm. |
-| **Biểu mẫu web công khai** | Người không có tài khoản, người đã đóng tài khoản, khách hàng tiềm năng. | Spam, giả mạo, thu thập tài liệu định danh quá mức. | Chỉ hỏi tối thiểu để liên hệ và phân loại; xác minh tăng cường khi cần. |
-| **Địa chỉ email quyền riêng tư** | Dễ tìm, quen thuộc, có bằng chứng thời điểm gửi. | Phishing, dữ liệu nhạy cảm gửi không mã hóa, bỏ sót do hộp thư. | Giám sát inbox, chuyển ticket tự động có kiểm soát, phản hồi bằng kênh an toàn. |
-| **Ticket/live chat hỗ trợ** | Người dùng hỏi ngay tại chỗ; nhân viên nhận được yêu cầu tự nhiên. | Nhân viên nhận nhầm là câu hỏi thông thường; lưu nội dung chat quá rộng. | Đào tạo nhận diện, nút chuyển nhóm, không yêu cầu gửi giấy tờ trong chat nếu không cần. |
-| **Điện thoại** | Người cần hỗ trợ hoặc không thuận tiện sử dụng web. | Khó chứng minh nội dung, xác minh danh tính qua lời nói không đủ cho nhiều hoạt động. | Ghi biên nhận/tóm tắt được xác nhận, không công bố thông tin nhạy cảm cho người chưa xác minh. |
-| **Bưu điện/trực tiếp nếu tổ chức hỗ trợ hoặc luật yêu cầu** | Người không tiếp cận kênh số, văn bản đại diện có điều kiện. | Chuyển phát chậm, thất lạc, scan bản sao giấy tờ dư thừa. | Ghi mốc nhận, chuyển an toàn, giới hạn sao chép và hủy theo lịch. |
-| **Ứng dụng/kênh đối tác B2B** | Học viên do doanh nghiệp cấp tài khoản hoặc sử dụng hệ thống tích hợp. | Trách nhiệm chuyển yêu cầu không rõ; lẫn dữ liệu giữa tenant. | Ma trận trách nhiệm và đầu mối liên lạc an toàn giữa các tổ chức. |
+| **In-account privacy center** | Logged-in users wanting to view/access/edit or manage choices. | Inaccessible if account is lost; login alone is not always sufficient verification for all data. | Provide an out-of-account option and conditional re-authentication for sensitive actions. |
+| **Public web form** | Users without accounts, closed accounts, prospective customers. | Spam, impersonation, excessive collection of identity documents. | Ask only for minimal contact and triage details; apply heightened verification when needed. |
+| **Privacy email address** | Easy to find, familiar, provides proof of submission time. | Phishing, unencrypted sensitive data in transit, missed emails in a shared inbox. | Monitor inbox, use controlled auto-ticketing, respond via a secure channel. |
+| **Support ticket / live chat** | Users ask in context; agents receive requests naturally. | Agents mistake it for a routine question; overly broad chat transcript retention. | Train recognition, add an escalation button, avoid collecting ID documents in chat unless necessary. |
+| **Telephone** | Users needing assistance or unable to use web channels comfortably. | Hard to prove exact content; verbal verification is insufficient for many actions. | Log confirmed receipt/summary; do not disclose sensitive data to unverified callers. |
+| **Postal mail / in-person (if supported or required by law)** | Users without digital access, conditional written authorization documents. | Slow delivery, misplacement, unnecessary scanning of paper ID copies. | Log receipt timestamp, transfer securely, restrict copying, and destroy on schedule. |
+| **B2B partner app / channel** | Learners provisioned accounts by an employer or integrated system. | Unclear forwarding responsibilities; cross-tenant data mixing. | Responsibility matrix and secure inter-organizational contact points. |
 
-**Đừng coi một kênh không công bố là bằng chứng yêu cầu không hợp lệ.** Tùy luật áp dụng, một yêu cầu rõ ràng qua kênh hỗ trợ, điện thoại hoặc thư có thể vẫn cần được nhận diện và xử lý. Tổ chức có thể **hướng người dùng sang kênh an toàn để xác minh hoặc giao dữ liệu**, nhưng không nên tự động xóa dấu vết tiếp nhận và bắt họ làm lại chỉ vì họ không tìm đúng nút.
+**Do not treat an unpublished channel as proof that a request is invalid.** Depending on applicable law, a clear request received through support, phone, or mail may still need to be recognized and handled. The organization may **guide the user to a secure channel for verification or data delivery**, but should not automatically discard the intake record and force them to start over just because they missed the designated button.
 
-## 5. Làm cho kênh dễ tìm và dễ sử dụng
+## 5. Making Channels Easy to Find and Use
 
-Một điểm tiếp nhận tốt phải xuất hiện ở nơi người dùng có thể hợp lý mong đợi:
+A good intake point should appear where users reasonably expect to find it:
 
-- Trong **Thông báo quyền riêng tư**, phần “Quyền của bạn” và “Cách liên hệ”.
-- Trong **Cài đặt tài khoản/Quyền riêng tư**, không chỉ ở trang điều khoản cuối website.
-- Trong **Trung tâm trợ giúp**, khi tìm từ khóa như “xóa dữ liệu”, “xem dữ liệu”, “không nhận quảng cáo”.
-- Ở luồng **đóng tài khoản** hoặc quản lý lựa chọn tiếp thị.
-- Trong kênh phù hợp với **học viên B2B**, nơi người học có thể được cấp tài khoản bằng danh sách do doanh nghiệp gửi.
-- Qua phương án thay thế khi **không đăng nhập được** hoặc người dùng đã không còn sử dụng dịch vụ.
+- In the **Privacy Notice**, under “Your Rights” and “How to Contact Us.”
+- In **Account / Privacy Settings**, not buried only in website footer terms.
+- In the **Help Center**, when searching keywords such as “delete data,” “view my data,” or “opt out of ads.”
+- Inside the **account closure** or marketing preference management flow.
+- In channels appropriate for **B2B learners**, where learners may have accounts provisioned via a corporate roster.
+- Via an alternative path when users **cannot log in** or are no longer active service users.
 
-### Tên và hướng dẫn thân thiện
+### User-Friendly Labels and Instructions
 
-**Khó hiểu:** “Mở yêu cầu DSAR theo mẫu DPIA/ROPA”.  
-**Dễ hiểu hơn:** “Yêu cầu xem, sửa hoặc xóa dữ liệu cá nhân”.
+**Confusing:** “Open a DSAR request using the DPIA/ROPA template.”  
+**Clearer:** “Request to view, correct, or delete personal data.”
 
-Một đoạn hướng dẫn ngắn có thể là:
+A short instruction block might read:
 
-> Bạn có thể yêu cầu tìm hiểu, truy cập, sửa hoặc xóa dữ liệu cá nhân của mình, hoặc hỏi về cách chúng tôi sử dụng dữ liệu. Hãy gửi qua mục Quyền riêng tư trong tài khoản hoặc liên hệ [kênh đã công bố]. Chúng tôi có thể cần xác minh danh tính trước khi cung cấp dữ liệu hoặc thực hiện thao tác nhạy cảm. Chúng tôi sẽ hướng dẫn nếu cần thông tin bổ sung.
+> You can request information about, access to, correction of, or deletion of your personal data, or ask how we use your data. Submit your request through the Privacy section in your account or contact [published channel]. We may need to verify your identity before providing data or performing sensitive actions. We will guide you if additional information is needed.
 
-Đoạn mẫu **chưa đủ để công bố nguyên văn** nếu chưa điền kênh thực, quyền áp dụng, cách phản hồi và thông tin khác theo pháp luật. Không hứa “mọi yêu cầu đều được chấp thuận” vì một số quyền có điều kiện và ngoại lệ.
+This sample text is **not ready to publish verbatim** without filling in actual channels, applicable rights, response methods, and other legally required details. Never promise “every request will be approved,” as certain rights are subject to conditions and exceptions.
 
-## 6. Kiểm tra khả năng tiếp cận và không loại trừ người dùng
+## 6. Checking Accessibility and Preventing User Exclusion
 
-Một hệ thống chỉ cho người còn đăng nhập mở yêu cầu xóa sẽ gây vấn đề khi tài khoản đã bị khóa. Một form chỉ có tiếng Anh khó sử dụng với người học có ngôn ngữ chính là tiếng Việt. Một kênh đòi tải ảnh giấy tờ tùy thân ngay trước khi nhập yêu cầu có thể làm tăng rủi ro.
+A system that only lets currently logged-in users submit deletion requests creates barriers when an account is locked. An English-only form is difficult for learners whose primary language is Vietnamese. A channel that demands uploading an ID photo before entering the request increases privacy risk.
 
-| Rào cản | Ví dụ | Hướng khắc phục |
+| Barrier | Example | Remediation |
 |---|---|---|
-| **Yêu cầu đăng nhập tuyệt đối** | Người đã mất email không thể gửi yêu cầu. | Có kênh ngoài tài khoản, sau đó xác minh phù hợp. |
-| **Chỉ có một ngôn ngữ** | Không hiểu “restrict processing” hoặc “portability”. | Dùng ngôn ngữ dễ hiểu, kênh hỗ trợ hoặc phiên bản ngôn ngữ phù hợp. |
-| **Khó tiếp cận bằng công nghệ hỗ trợ** | Biểu mẫu không có nhãn, lỗi không được đọc, không thể dùng bàn phím. | Kiểm tra screen reader, focus, zoom, nhãn trạng thái và liên kết. |
-| **Mẫu quá dài** | Bắt điền địa chỉ, ngày sinh, CMND/CCCD và ảnh giấy tờ cho mọi loại câu hỏi. | Thu tối thiểu khi tiếp nhận; yêu cầu bổ sung theo rủi ro đã xác định. |
-| **Thiếu phương án khi kênh số lỗi** | Form ngừng hoạt động, email không ai xem. | Cơ chế thay thế/giám sát và điều phối sự cố kênh. |
-| **Giả định mọi người tự gửi được** | Trẻ em, người cần đại diện, người gặp khó khăn tiếp cận. | Kiểm tra quyền đại diện theo luật và cung cấp cách hỗ trợ phù hợp. |
+| **Mandatory login** | Users who lost their email cannot submit a request. | Provide an out-of-account channel followed by appropriate verification. |
+| **Single language only** | Users do not understand “restrict processing” or “portability.” | Use plain language, assisted channels, or appropriate language versions. |
+| **Inaccessible to assistive tech** | Unlabeled form fields, unread error messages, no keyboard navigation. | Test screen readers, focus order, zoom, status labels, and links. |
+| **Overly long form** | Requiring address, date of birth, national ID, and document photos for any inquiry. | Collect minimally at intake; request extra details based on identified risk. |
+| **No fallback when digital channel fails** | Form is down; email inbox is unmonitored. | Fallback mechanisms, monitoring, and channel incident coordination. |
+| **Assuming everyone self-submits** | Children, individuals needing representatives, users facing accessibility barriers. | Verify legal representation authority under law and provide suitable assistance paths. |
 
-**Trải nghiệm ít bước không phải cho phép lộ dữ liệu.** Có thể cho gửi yêu cầu dễ dàng, nhưng giữ bước xác minh tương xứng **trước khi tiết lộ dữ liệu nhạy cảm hoặc thực hiện thao tác không thể đảo ngược**.
+**Fewer steps does not mean allowing data exposure.** Submitting a request can be low-friction while maintaining proportionate verification **before disclosing sensitive data or executing irreversible actions**.
 
-## 7. Tiếp nhận không đồng nghĩa đã xác minh hoặc chấp thuận
+## 7. Intake Does Not Mean Verified or Approved
 
-Phân biệt bốn mốc:
+Distinguish four milestones:
 
-1. **Nhận được yêu cầu**: hệ thống hoặc nhân viên có thông điệp thể hiện ý định.
-2. **Ghi nhận và phân loại**: tạo hồ sơ, mã theo dõi, nhóm yêu cầu và người phụ trách.
-3. **Xác minh đủ cho bước cần thực hiện**: xác định người yêu cầu hoặc người đại diện có thẩm quyền trong phạm vi phù hợp.
-4. **Đánh giá và xử lý quyền**: quyết định phạm vi, điều kiện, ngoại lệ, dữ liệu liên quan và cách phản hồi.
+1. **Request received:** the system or staff receives a message expressing intent.
+2. **Logged and classified:** a case record, tracking ID, request category, and assignee are created.
+3. **Sufficiently verified for the next action:** the requester or authorized representative is confirmed within the appropriate scope.
+4. **Rights assessment and fulfillment:** scope, conditions, exceptions, relevant data, and response method are decided.
 
-**Không nên trì hoãn ghi nhận chỉ vì chưa xác minh danh tính.** Ngay khi nhận yêu cầu, tổ chức có thể lưu dấu mốc và bắt đầu kiểm tra. Tính thời hạn pháp lý và khả năng yêu cầu thông tin bổ sung phải **xác định theo luật áp dụng**, không tự quy định rằng đồng hồ chỉ chạy khi nhân viên thấy “hồ sơ đủ”.
+**Do not delay logging simply because identity is not yet verified.** Upon receiving a request, the organization can record the timestamp and begin triage. Statutory deadline calculation and the ability to request additional information must be **determined under applicable law**, rather than assuming the clock only starts when staff consider a file “complete.”
 
-### Ví dụ về các câu trả lời đúng trạng thái
+### Examples of Status-Accurate Replies
 
-- “Chúng tôi đã nhận được yêu cầu của bạn và đang xác định phạm vi cần xử lý.” — **chỉ xác nhận tiếp nhận**.
-- “Để cung cấp bản sao dữ liệu cá nhân, chúng tôi cần xác minh bạn là chủ tài khoản qua bước [phương thức an toàn thực tế].” — **yêu cầu xác minh**, chưa kết luận quyền.
-- “Yêu cầu đã được chuyển đến nhóm phụ trách dữ liệu học tập; chúng tôi đang kiểm tra những hệ thống liên quan.” — **đang xử lý**.
-- “Chúng tôi đã hoàn tất phần [phạm vi được xác minh], còn [phần còn chờ] được xử lý theo quy trình.” — **hoàn tất một phần**, không tuyên bố xóa mọi nơi.
+- “We have received your request and are determining the scope to be handled.” — **receipt acknowledgment only**.
+- “To provide a copy of your personal data, we need to verify that you are the account holder via [actual secure method].” — **verification request**, not a rights ruling.
+- “Your request has been routed to the team responsible for learning data; we are checking the relevant systems.” — **in progress**.
+- “We have completed [verified scope], while [pending part] is being processed under our workflow.” — **partially completed**, without claiming everything everywhere is deleted.
 
-## 8. Xác minh danh tính tương xứng với rủi ro
+## 8. Risk-Proportionate Identity Verification
 
-Kênh dễ tiếp nhận phải đi cùng **kiểm soát chống tiết lộ hoặc sửa/xóa dữ liệu của nhầm người**.
+Easy intake must be paired with **controls against disclosing, altering, or deleting the wrong person’s data**.
 
-### Đặt câu hỏi theo mức rủi ro
+### Scaling Questions to Risk
 
-| Yêu cầu | Rủi ro nếu làm sai | Cách xác minh cần cân nhắc |
+| Request | Risk if Handled Incorrectly | Verification Approach to Consider |
 |---|---|---|
-| Hỏi chung “Làm sao thay đổi lựa chọn?” | Thấp nếu không tiết lộ dữ liệu riêng. | Có thể trả lời hướng dẫn chung mà không cần xác minh sâu. |
-| Sửa một thông tin hồ sơ sau đăng nhập | Có thể làm sai dữ liệu hoặc chiếm quyền. | Xác thực phiên và các biện pháp phù hợp với thao tác. |
-| Gửi bản xuất toàn bộ dữ liệu tài khoản | Nguy cơ lộ thông tin nhạy cảm và bên thứ ba. | Xác minh mạnh hơn, kiểm tra kênh giao nhận. |
-| Xóa tài khoản/dữ liệu khó khôi phục | Có thể gây tổn thất hoặc mất quyền truy cập. | Xác minh chủ thể và xác nhận thao tác phù hợp trước khi thực thi. |
-| Người đại diện yêu cầu dữ liệu của người khác | Có nguy cơ vượt thẩm quyền hoặc xung đột quyền. | Kiểm tra danh tính và **tư cách đại diện cho yêu cầu cụ thể** theo luật. |
+| General question: “How do I change preferences?” | Low if no private data is disclosed. | Can answer with general guidance without deep verification. |
+| Edit a profile field after login | Potential data tampering or account takeover. | Session authentication and controls suited to the action. |
+| Export all account data | Exposure of sensitive and third-party information. | Stronger verification and delivery channel checks. |
+| Delete account / hard-to-recover data | Potential harm or loss of access/records. | Subject verification and appropriate action confirmation before execution. |
+| Representative requesting another person’s data | Risk of exceeding authority or rights conflict. | Verify identity and **standing/authority for the specific request** under law. |
 
-**Nguyên tắc giảm thu thập:** không mặc định yêu cầu ảnh giấy tờ tùy thân hoặc dữ liệu sinh trắc cho mọi yêu cầu. Nếu người dùng đang ở một phiên đăng nhập có mức tin cậy phù hợp, có thể tận dụng cơ chế xác thực đó; nếu mức tin cậy chưa đủ, thiết kế bước bổ sung tương xứng. Khi buộc thu tài liệu xác minh, cần giới hạn mục đích, người xem, thời hạn và xóa sau khi không còn cần hoặc nghĩa vụ hợp lệ kết thúc.
+**Data minimization principle:** do not require ID photos or biometric data by default for every request. If the user is in a login session with an appropriate assurance level, leverage that existing authentication; if assurance is insufficient, design a proportionate step-up check. When verification documents must be collected, restrict purpose, viewers, and retention, and delete them once no longer needed or valid obligations end.
 
-### Xác minh có điều kiện, không tiết lộ trước
+### Conditional Verification Without Premature Disclosure
 
-Không gửi dữ liệu cá nhân nhạy cảm về một email mới được người yêu cầu tự ghi trong form nếu chưa xác minh mối liên hệ phù hợp. Không hỏi lại mật khẩu, mã OTP qua chat hoặc yêu cầu người dùng chuyển token đăng nhập. Với trường hợp nghi ngờ chiếm đoạt tài khoản, cần kênh an toàn và chuyển Security theo quy trình.
+Do not send sensitive personal data to a new email address typed into a form without verifying the appropriate link. Never ask for passwords or OTP codes over chat, or ask users to forward login tokens. Where account takeover is suspected, use a secure channel and escalate to Security per procedure.
 
-## 9. Người đại diện và yêu cầu thay mặt
+## 9. Representatives and Requests on Behalf of Others
 
-Có thể nhận yêu cầu từ cha mẹ, người giám hộ, người được ủy quyền, luật sư hoặc đại diện doanh nghiệp tùy quan hệ và pháp luật. **Nhận yêu cầu** không tự đồng nghĩa đại diện có quyền nhận mọi thông tin.
+Requests may come from parents, guardians, authorized agents, lawyers, or corporate representatives depending on the relationship and law. **Receiving a request** does not automatically entitle a representative to receive all information.
 
-Một quy trình nên xác định:
+A workflow should establish:
 
-1. Ai là **người có dữ liệu** và ai là **người gửi**?
-2. Quan hệ đại diện được luật áp dụng công nhận tới mức nào?
-3. Bằng chứng **thẩm quyền và phạm vi** nào thật sự cần, có thể giảm trường hay không?
-4. Có xung đột quyền hoặc dữ liệu **người thứ ba** cần hạn chế không?
-5. Kênh nào đủ an toàn để phản hồi kết quả?
+1. Who is the **data subject** and who is the **requester**?
+2. To what extent is the representative relationship recognized under applicable law?
+3. What proof of **authority and scope** is genuinely needed, and can fields be minimized?
+4. Are there conflicting rights or **third-party data** requiring restriction?
+5. Which channel is secure enough to deliver the response?
 
-**Ví dụ:** quản trị viên doanh nghiệp mua khóa học hỏi “Hãy gửi cho tôi toàn bộ tin nhắn hỗ trợ của nhân viên”. Vai trò quản trị chương trình đào tạo không tự chứng minh thẩm quyền nhận dữ liệu hỗ trợ riêng tư; phải xem mục đích, phạm vi quyền và căn cứ thực tế.
+**Example:** A corporate training admin asks, “Send me all support messages from my employees.” Administering a training program does not by itself prove authority to receive private support data; purpose, permission scope, and actual legal grounds must be evaluated.
 
-**Ví dụ khác:** người thân của một học viên trưởng thành yêu cầu xóa lịch sử học của học viên. Không nên chấp thuận chỉ vì họ biết tên/email hoặc đang dùng chung thiết bị.
+**Another example:** A relative of an adult learner asks to delete the learner’s study history. Do not approve simply because they know the learner’s name/email or share a device.
 
-## 10. Controller, processor và trách nhiệm chuyển yêu cầu
+## 10. Controller, Processor, and Forwarding Responsibilities
 
-Trong những chế độ pháp lý phân biệt **bên quyết định mục đích/phương tiện xử lý (controller)** và **bên xử lý theo chỉ dẫn (processor)**, quy trình tiếp nhận cần thể hiện vai trò **theo từng hoạt động**, không chỉ theo tên doanh nghiệp.
+In legal regimes distinguishing **the entity determining purposes and means of processing (controller)** and **the entity processing on instructions (processor)**, intake workflows must reflect roles **per processing activity**, not merely by company name.
 
-| Tình huống | Câu hỏi điều phối | Rủi ro nếu không phân định |
+| Scenario | Coordination Question | Risk if Undifferentiated |
 |---|---|---|
-| Người dùng B2C yêu cầu LearnHub xóa hồ sơ tài khoản trực tiếp. | LearnHub quyết định hoạt động nào, nơi nào phải kiểm tra? | Đẩy sang doanh nghiệp không liên quan hoặc bỏ sót nhà cung cấp. |
-| Nhân viên học chương trình do doanh nghiệp A phân công, yêu cầu bản sao tiến độ. | Ai xác định mục đích chương trình, ai có nghĩa vụ phản hồi theo hoạt động và luật? | Nền tảng tự trả dữ liệu ngoài vai trò được giao hoặc chuyển vòng quanh. |
-| Nhà cung cấp email nhận yêu cầu ngừng nhận tin. | Có phải chuyển ngay cho tổ chức chỉ dẫn và đồng thời dừng hoạt động thuộc phạm vi có trách nhiệm? | Tiếp tục gửi sau yêu cầu hoặc mất dấu thời điểm nhận. |
-| Đối tác lưu dữ liệu trong cloud, nhận yêu cầu xóa từ cá nhân. | Hợp đồng và luật quy định đầu mối nào xử lý, chuyển trong thời hạn nào? | Đối tác tự quyết định hoặc không báo cho bên có trách nhiệm. |
+| B2C user asks LearnHub directly to delete account profile. | Which activities does LearnHub decide, and where must checks run? | Passing to an unrelated company or missing a vendor. |
+| Employee taking a program assigned by Company A requests a copy of progress. | Who determines the program’s purpose and who has the obligation to respond by activity and law? | Platform discloses data outside its assigned role or bounces the user around. |
+| Email vendor receives an unsubscribe/stop-messaging request. | Must it forward promptly to the instructing organization while stopping in-scope activity? | Continuing to send after the request or losing the receipt timestamp. |
+| Cloud hosting partner receives a deletion request directly from an individual. | What do contract and law specify about who handles it and within what forwarding timeframe? | Partner acts unilaterally or fails to notify the responsible party. |
 
-**Không tự kết luận mọi yêu cầu B2B phải do khách hàng doanh nghiệp trả lời.** Có thể có nhiều hoạt động với vai trò khác nhau; ví dụ nền tảng tự xử lý dữ liệu tiếp thị của mình nhưng xử lý dữ liệu tiến độ theo chỉ dẫn của một tổ chức trong bối cảnh khác. Khi chuyển yêu cầu, cần **ghi thời điểm, bên nhận, phương thức an toàn và trách nhiệm theo dõi**, tránh coi “đã chuyển” là “đã hoàn thành”.
+**Do not assume every B2B request must be answered solely by the enterprise customer.** Different activities can carry different roles; for instance, a platform may process its own marketing data independently while processing course progress on an organization’s instructions in another context. When forwarding a request, **log the timestamp, recipient, secure method, and follow-up owner**, avoiding treating “forwarded” as “completed.”
 
-## 11. Luồng chuẩn từ tiếp nhận đến chuyển xử lý
+## 11. Standard Flow from Intake to Routing
 
-Một luồng tiếp nhận có thể được tổ chức theo thứ tự:
+An intake flow can be organized in sequence:
 
-1. **Nhận tín hiệu** từ form, email, chat, điện thoại hoặc kênh khác.
-2. **Ghi ngay sự kiện tiếp nhận**: mốc thời gian, kênh, mô tả yêu cầu và mã theo dõi tối thiểu.
-3. **Phân loại sơ bộ**: quyền nào có thể liên quan, có nhiều yêu cầu, có dấu hiệu bảo mật/sự cố không?
-4. **Kiểm tra và xác minh ở mức phù hợp**; không phát tán dữ liệu trước khi đủ bảo đảm.
-5. **Xác định luật, vai trò và tuyến xử lý**: người chịu trách nhiệm, nhóm dữ liệu, hệ thống/bên nhận có liên quan.
-6. **Chốt cơ chế theo dõi hạn**: theo luật áp dụng và quy tắc gia hạn/thông báo nếu hợp lệ, không dùng số ngày tùy tiện.
-7. **Giao công việc** có chủ sở hữu và bằng chứng trạng thái.
-8. **Phản hồi tiếp nhận** qua kênh an toàn và thông tin bước tiếp theo, trong phạm vi có thể.
-9. **Theo dõi tới khi có kết quả được xác minh**, xử lý lỗi và chuyển cấp khi cần.
+1. **Receive signal** from form, email, chat, phone, or other channel.
+2. **Immediately log the intake event:** timestamp, channel, request description, and minimal tracking ID.
+3. **Preliminary triage:** which rights may be implicated, are there multiple requests, are there security/incident indicators?
+4. **Check and verify at an appropriate level;** do not disclose data before sufficient assurance.
+5. **Determine applicable law, role, and handling path:** accountable owner, data categories, relevant systems/recipients.
+6. **Lock deadline tracking mechanism:** based on applicable law and valid extension/notice rules, without arbitrary day counts.
+7. **Assign tasks** with owners and status evidence.
+8. **Send intake acknowledgment** via a secure channel with next steps, within appropriate bounds.
+9. **Track through to verified outcome**, handling errors and escalations as needed.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu qua bất kỳ điểm vào được nhận diện"] --> B["Ghi intake, mốc thời gian, kênh và mã hồ sơ"]
-    B --> C{"Nội dung có privacy request?"}
-    C -->|"Chưa rõ"| D["Hỏi làm rõ vừa đủ, không đóng mất dấu"]
+    A["Request via any recognized entry point"] --> B["Log intake, timestamp, channel, and case ID"]
+    B --> C{"Does content contain a privacy request?"}
+    C -->|"Unclear"| D["Ask minimally for clarification; do not close and lose trace"]
     D --> C
-    C -->|"Có"| E["Phân loại mục đích/quyền, phát hiện sự cố đi kèm"]
-    E --> F["Xác minh danh tính/thẩm quyền tương xứng"]
-    F --> G{"Đủ an toàn cho bước tiếp theo?"}
-    G -->|"Chưa"| H["Yêu cầu xác minh bổ sung có giới hạn, theo dõi thời hạn luật"]
+    C -->|"Yes"| E["Triage intent/rights and detect related incidents"]
+    E --> F["Verify identity/authority proportionately"]
+    F --> G{"Safe enough for next step?"}
+    G -->|"Not yet"| H["Request bounded extra verification; track statutory deadline"]
     H --> F
-    G -->|"Rồi"| I["Xác định trách nhiệm controller/processor, luật và Owner"]
-    I --> J["Giao xử lý quyền và các hệ thống/bên nhận"]
-    J --> K["Theo dõi tiến độ, hạn, ngoại lệ, đối soát"]
-    K --> L["Phản hồi kết quả đúng phạm vi và lưu bằng chứng"]
+    G -->|"Yes"| I["Determine controller/processor role, law, and Owner"]
+    I --> J["Dispatch rights tasks across systems and recipients"]
+    J --> K["Track progress, deadlines, exceptions, reconciliation"]
+    K --> L["Deliver scoped response and retain evidence"]
 ~~~
 
-Sơ đồ **không** quy định thứ tự tính hạn pháp lý cho mọi chế độ. Một số hoạt động ghi hạn, thông báo hoặc xử lý an toàn có thể phải thực hiện **song song** ngay khi nhận yêu cầu.
+This diagram does **not** dictate statutory deadline calculation order across all regimes. Some deadline logging, notification, or containment actions may need to run **in parallel** immediately upon receipt.
 
-## 12. Hồ sơ tiếp nhận tối thiểu: ghi gì và vì sao?
+## 12. Minimal Intake Record: What to Log and Why
 
-**Một ticket tốt không cần lưu toàn bộ dữ liệu cá nhân người gửi.** Hãy ghi thông tin đủ để điều phối, kiểm chứng và liên hệ an toàn.
+**A good ticket does not need to store all of the sender’s personal data.** Record enough to coordinate, verify, and communicate securely.
 
-| Trường | Mục đích | Giới hạn đề xuất |
+| Field | Purpose | Recommended Limit |
 |---|---|---|
-| **Request ID** | Truy vết và tránh thất lạc. | Mã ngẫu nhiên/khó đoán; không nhúng email hoặc giấy tờ. |
-| **Received at + channel** | Xác định mốc tiếp nhận và kênh. | Dùng thời gian có múi giờ rõ ràng, không thay mốc gốc khi chuyển kênh. |
-| **Subject reference** | Liên kết người có dữ liệu với yêu cầu. | Dùng mã tham chiếu, bảo vệ ánh xạ; có thể tạm chưa biết. |
-| **Requester relationship** | Người gửi là chủ thể hay người đại diện? | Không suy đoán quan hệ hợp pháp chỉ vì họ tự khai. |
-| **Request summary/types** | Phân loại quyền và phạm vi cần xem. | Tránh sao chép nguyên văn dữ liệu nhạy cảm không cần thiết. |
-| **Verification status** | Ngăn tiết lộ/sửa/xóa nhầm. | Không lưu tài liệu xác minh lâu hơn yêu cầu hợp lệ. |
-| **Applicable regime & owner** | Định tuyến và theo dõi nghĩa vụ. | Cần người phụ trách đánh giá, tránh auto-assign luật bằng địa chỉ IP. |
-| **Deadline policy/ref** | Theo dõi thời hạn theo luật. | Không tự gắn một SLA pháp lý toàn cầu. |
-| **Processing status / tasks** | Biết đang chờ ai, phần nào chưa hoàn tất. | Không dùng trạng thái “CLOSED” để che lỗi sync. |
-| **Secure reply channel** | Gửi cập nhật/kết quả đúng người. | Không mặc định email bất kỳ do người chưa xác minh nhập. |
-| **Audit metadata** | Chứng minh thao tác, chuyển giao, kết quả. | Phân quyền, giới hạn dữ liệu và lịch lưu hồ sơ. |
+| **Request ID** | Traceability and preventing loss. | Random/unguessable ID; do not embed email or ID numbers. |
+| **Received at + channel** | Establish intake timestamp and channel. | Use clear timezone-aware timestamps; never overwrite original time on reroute. |
+| **Subject reference** | Link the data subject to the request. | Use a reference ID with protected mapping; may initially be unknown. |
+| **Requester relationship** | Is sender the subject or a representative? | Do not presume legal authority solely from self-declaration. |
+| **Request summary/types** | Classify rights and scope to examine. | Avoid copying unnecessary sensitive data verbatim. |
+| **Verification status** | Prevent misdirected disclosure/edit/deletion. | Do not retain verification documents longer than validly required. |
+| **Applicable regime & owner** | Routing and obligation tracking. | Requires owner review; avoid auto-assigning governing law solely by IP address. |
+| **Deadline policy/ref** | Track deadlines under law. | Do not hardcode a single global legal SLA. |
+| **Processing status / tasks** | Know who is awaited and what remains unfinished. | Never use “CLOSED” to mask sync failures. |
+| **Secure reply channel** | Deliver updates/results to the right person. | Do not default to an arbitrary email typed by an unverified sender. |
+| **Audit metadata** | Prove actions, handoffs, and outcomes. | Enforce access control, data minimization, and record retention schedules. |
 
-### Mẫu JSON minh họa
+### Illustrative JSON Example
 
 ~~~json
 {
@@ -243,7 +243,7 @@ Sơ đồ **không** quy định thứ tự tính hạn pháp lý cho mọi ch�
   "requester_ref": "learner_ref_123",
   "requester_role_claimed": "data_subject",
   "request_categories": ["ACCESS", "ERASURE"],
-  "request_summary": "Yeu cau ban sao du lieu va xem xet xoa tai khoan",
+  "request_summary": "Request copy of data and review account deletion",
   "verification_status": "PENDING_RISK_BASED_VERIFICATION",
   "applicable_law_review": "PENDING",
   "legal_deadline_policy_ref": "TO_BE_DETERMINED_BY_PRIVACY_OWNER",
@@ -254,63 +254,63 @@ Sơ đồ **không** quy định thứ tự tính hạn pháp lý cho mọi ch�
 }
 ~~~
 
-Đây là dữ liệu giả định; ngày giờ và mã không phải mốc pháp lý. Giá trị `subject_ref` có thể vẫn là dữ liệu cá nhân khi liên kết được với tài khoản. Không đặt nội dung ticket hoặc chứng từ thật vào bộ dữ liệu thử nghiệm nếu không có lý do và điều kiện phù hợp.
+This is fictional data; dates and IDs are not legal benchmarks. The `subject_ref` value can still constitute personal data when linkable to an account. Do not put real ticket content or real identity documents into test datasets without proper justification and controls.
 
-## 13. Trạng thái hồ sơ và tránh báo hoàn tất giả
+## 13. Case Statuses and Avoiding False Completion
 
-Một mô hình trạng thái vận hành **mang tính minh họa**:
+An **illustrative** operational status model:
 
-| Trạng thái | Ý nghĩa | Có thể phản hồi thế nào? |
+| Status | Meaning | How Can We Reply? |
 |---|---|---|
-| **RECEIVED** | Đã nhận tín hiệu có yêu cầu, chưa phân loại đủ. | “Chúng tôi đã nhận thông tin và sẽ xem xét yêu cầu.” |
-| **TRIAGE** | Đang xác định loại yêu cầu, phạm vi, vai trò và mức rủi ro. | “Yêu cầu đang được xác định phạm vi.” |
-| **VERIFICATION_PENDING** | Cần bước xác minh tương xứng trước khi xử lý nhạy cảm. | “Vui lòng hoàn thành bước xác minh qua kênh an toàn.” |
-| **ASSIGNED** | Đã giao Owner/nhóm chịu trách nhiệm. | “Yêu cầu đã được chuyển đến nhóm phụ trách.” |
-| **IN_PROGRESS** | Đang đánh giá quyền và thực thi trong các hệ thống. | “Chúng tôi đang xử lý dữ liệu thuộc phạm vi yêu cầu.” |
-| **PARTIALLY_COMPLETED** | Một số phần đã xong; còn phần chờ hoặc ngoại lệ. | “Phần X đã xử lý; phần Y còn chờ xác minh hoặc quyết định.” |
-| **AWAITING_EXTERNAL_ACTION** | Đang chờ xác nhận từ bên nhận/processor hay hệ thống khác. | “Một số bước đồng bộ còn chờ; chúng tôi đang theo dõi.” |
-| **COMPLETED** | Đã có kết quả và bằng chứng trong phạm vi được đánh giá. | “Chúng tôi đã hoàn tất theo phạm vi được thông báo.” |
-| **CLOSED_WITH_REASON** | Đã kết thúc theo quyết định có lý do, có thể gồm từ chối/không thuộc phạm vi theo luật. | Thông báo căn cứ, phạm vi và kênh khiếu nại/tiếp tục khi cần. |
+| **RECEIVED** | Signal of a request received, not yet sufficiently classified. | “We have received your message and will review your request.” |
+| **TRIAGE** | Identifying request type, scope, role, and risk level. | “Your request is currently being scoped.” |
+| **VERIFICATION_PENDING** | Proportionate verification needed before sensitive handling. | “Please complete the verification step via our secure channel.” |
+| **ASSIGNED** | Assigned to an Owner/responsible team. | “Your request has been routed to the responsible team.” |
+| **IN_PROGRESS** | Evaluating rights and executing across systems. | “We are processing the data within the scope of your request.” |
+| **PARTIALLY_COMPLETED** | Some parts done; others pending or subject to exceptions. | “Part X is complete; Part Y is awaiting verification or decision.” |
+| **AWAITING_EXTERNAL_ACTION** | Awaiting confirmation from a recipient/processor or external system. | “Some synchronization steps are pending; we are tracking them.” |
+| **COMPLETED** | Outcome and evidence confirmed within evaluated scope. | “We have completed the request within the communicated scope.” |
+| **CLOSED_WITH_REASON** | Concluded based on a reasoned decision, potentially including lawful denial/out-of-scope. | Communicate grounds, scope, and appeal/follow-up channels where needed. |
 
-**Không coi “ticket đã đóng” là “quyền đã được thực thi”.** Có thể cần chờ xóa bản sao, đánh giá ngoại lệ hoặc nhận phản hồi từ nhà cung cấp. Một yêu cầu có nhiều hạng mục nên có trạng thái từng hạng mục, tránh xóa nhầm phần chưa hoàn tất.
+**Do not equate “ticket closed” with “rights fulfilled.”** Backup cleanup, exception review, or vendor confirmation may still be pending. Multi-part requests should carry per-item statuses to avoid prematurely deleting or closing incomplete items.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> TRIAGE
-    TRIAGE --> VERIFICATION_PENDING: Cần xác minh tương xứng
-    VERIFICATION_PENDING --> TRIAGE: Đã có thông tin phù hợp
-    TRIAGE --> ASSIGNED: Đủ để giao xử lý
+    TRIAGE --> VERIFICATION_PENDING: Proportionate verification needed
+    VERIFICATION_PENDING --> TRIAGE: Appropriate info received
+    TRIAGE --> ASSIGNED: Ready for assignment
     ASSIGNED --> IN_PROGRESS
-    IN_PROGRESS --> AWAITING_EXTERNAL_ACTION: Chờ bên nhận hoặc hệ thống
-    AWAITING_EXTERNAL_ACTION --> IN_PROGRESS: Có kết quả đối soát
-    IN_PROGRESS --> PARTIALLY_COMPLETED: Một số phần đã giải quyết
-    PARTIALLY_COMPLETED --> IN_PROGRESS: Tiếp tục phần còn lại
-    IN_PROGRESS --> COMPLETED: Kết quả đã xác minh
-    TRIAGE --> CLOSED_WITH_REASON: Quyết định có căn cứ
-    IN_PROGRESS --> CLOSED_WITH_REASON: Quyết định có căn cứ
+    IN_PROGRESS --> AWAITING_EXTERNAL_ACTION: Awaiting recipient or system
+    AWAITING_EXTERNAL_ACTION --> IN_PROGRESS: Reconciliation result received
+    IN_PROGRESS --> PARTIALLY_COMPLETED: Some parts resolved
+    PARTIALLY_COMPLETED --> IN_PROGRESS: Continue remaining parts
+    IN_PROGRESS --> COMPLETED: Verified outcome
+    TRIAGE --> CLOSED_WITH_REASON: Reasoned decision
+    IN_PROGRESS --> CLOSED_WITH_REASON: Reasoned decision
     COMPLETED --> [*]
     CLOSED_WITH_REASON --> [*]
 ~~~
 
-Thực tế có thể cần trạng thái **tạm dừng theo điều kiện hợp lệ**, **gia hạn**, **khiếu nại/xem xét lại**, hoặc **rủi ro sự cố**; không nên tự dùng sơ đồ này để quyết định tính hạn hay quyền của cá nhân.
+In practice, states may also be needed for **valid conditional pauses**, **extensions**, **appeals/re-reviews**, or **incident risk**; do not rely solely on this diagram to determine statutory clocks or individual rights.
 
-## 14. Thời hạn và SLA: phân biệt luật với mục tiêu nội bộ
+## 14. Deadlines and SLAs: Separating Law from Internal Targets
 
-**Deadline pháp lý** là thời hạn đáp ứng theo quy định **thực sự áp dụng**. **SLA nội bộ** là mục tiêu phân phối công việc để tổ chức không bỏ sót nghĩa vụ, chẳng hạn thời gian chuyển yêu cầu từ Support sang Privacy hoặc kiểm tra ticket tồn.
+A **legal deadline** is the response timeframe required by **actually applicable regulations**. An **internal SLA** is a work-distribution target to prevent missed obligations, such as time to escalate from Support to Privacy or review aging tickets.
 
-| Cấp độ | Ví dụ về quản lý | Cần lưu ý |
+| Level | Management Example | Key Caution |
 |---|---|---|
-| **Quy định pháp luật áp dụng** | Xác định mốc bắt đầu, thời hạn trả lời, điều kiện gia hạn, thông báo gia hạn, ngoại lệ. | Phải nghiên cứu theo luật, không sao chép một con số “chuẩn” toàn cầu. |
-| **Quy trình nội bộ** | Chuyển tiếp yêu cầu sau khi nhận, gán Owner, thông báo tồn quá lâu. | Mục tiêu nội bộ không được làm trễ hoặc thay thế nghĩa vụ pháp lý. |
-| **Hợp đồng controller–processor** | Processor phải chuyển yêu cầu kịp thời để controller có thời gian xử lý. | Phải khớp hợp đồng và vai trò thực tế, không coi chuyển đi là kết thúc. |
-| **Đối soát kỹ thuật** | Theo dõi lỗi API, bên nhận chưa xác nhận hoặc bản sao còn tồn. | Hạn theo luật vẫn cần được quản lý khi hệ thống có sự cố. |
+| **Applicable statutory rules** | Determine clock start, response window, extension rules, extension notice, exceptions. | Must research governing law; never copy one “standard” global day count. |
+| **Internal workflow** | Forward request after receipt, assign Owner, alert on aging cases. | Internal targets must never delay or replace statutory obligations. |
+| **Controller–processor contracts** | Processor must forward requests promptly so controller has time to handle them. | Must align with contract and actual role; forwarding does not end responsibility. |
+| **Technical reconciliation** | Track API failures, unconfirmed recipients, or lingering copies. | Statutory clocks still require management during system outages. |
 
-**Nguyên tắc:** khi hồ sơ chưa xác minh hoặc cần làm rõ, vẫn giữ **mốc nhận ban đầu**, lý do cần bổ sung và những điều kiện về tính hạn theo luật. Không tự động “reset deadline” mỗi khi người dùng trả lời một email.
+**Principle:** When a file is unverified or needs clarification, preserve the **original receipt timestamp**, the reason extra info is needed, and statutory clock rules. Do not automatically “reset the deadline” every time a user replies to an email.
 
-### Quản lý hạn mà không bịa số ngày
+### Managing Deadlines Without Inventing Day Counts
 
-Mẫu metadata:
+Metadata example:
 
 ~~~yaml
 deadline_management:
@@ -329,39 +329,39 @@ deadline_management:
   owner: privacy_operations
 ~~~
 
-Các trường `REVIEW_REQUIRED` và `from_verified_applicable_law` có nghĩa **chưa có quyết định pháp lý**; đây không phải cấu hình sẵn sàng triển khai.
+Values like `REVIEW_REQUIRED` and `from_verified_applicable_law` indicate that **no legal determination has been made yet**; this is not a deployment-ready production configuration.
 
-## 15. Tránh yêu cầu trùng và thất lạc giữa nhiều kênh
+## 15. Preventing Duplicates and Loss Across Multiple Channels
 
-Một người có thể gửi cùng yêu cầu qua email, rồi gọi hotline vì chưa được phản hồi, sau đó mở form. Nếu tạo ba công việc độc lập, ba nhóm có thể xác minh lặp lại, gửi ba kết quả không nhất quán, hoặc xóa tài khoản khi một nhóm vẫn đang xuất dữ liệu.
+A person might send a request by email, call the hotline after receiving no reply, and then submit a web form. Creating three independent workflows risks three teams repeating verification, sending inconsistent replies, or deleting the account while another team is still exporting data.
 
-### Cách xử lý
+### How to Handle It
 
-1. Ghi **mọi điểm tiếp nhận** với dấu thời gian nguồn; không bỏ bản ghi chỉ vì nghĩ là trùng.
-2. So khớp **có kiểm soát**, bằng mã hồ sơ đã cấp, người gửi đã xác minh và nội dung yêu cầu; không chỉ dựa trên email hoặc tên giống nhau.
-3. Liên kết hồ sơ trùng với **hồ sơ chính** khi xác nhận đủ tin cậy; giữ lịch sử nguồn và mốc nhận.
-4. Kiểm tra xem yêu cầu mới có **bổ sung phạm vi** hoặc thay đổi ý định không, thay vì xóa nội dung mới.
-5. Thông báo cách theo dõi và đầu mối liên hệ để giảm nhu cầu gửi lại nhiều nơi.
-6. Giao một **Owner điều phối** cho kết quả chung, có trạng thái từng hạng mục/bên nhận.
+1. Log **every intake point** with its source timestamp; do not drop records merely on suspicion of duplication.
+2. Match **under controlled rules**, using issued case IDs, verified sender identity, and request content—not merely matching names or emails.
+3. Link duplicate submissions to a **primary case** once confidence is sufficient; preserve source history and intake timestamps.
+4. Check whether the new message **expands scope** or changes intent rather than discarding new content.
+5. Communicate tracking instructions and a single point of contact to reduce repeat submissions.
+6. Assign one **coordinating Owner** for the overall response, with statuses per sub-item and recipient.
 
-**Không tự động gộp yêu cầu của hai người chỉ vì trùng tên hoặc cùng email gia đình.** Phải kiểm tra quyền và danh tính tương xứng. Việc hợp nhất dữ liệu của người không cùng chủ thể có thể gây lộ thông tin nghiêm trọng.
+**Never auto-merge requests from two people just because they share a name or family email.** Proportionate identity and authority checks are mandatory. Merging data across distinct data subjects can cause severe data breaches.
 
-## 16. Thiết kế API và hàng đợi tiếp nhận
+## 16. Intake API and Queue Design
 
-Khi có nhiều kênh, một dịch vụ intake có thể tiếp nhận sự kiện chung, nhưng vẫn phải giới hạn dữ liệu và xử lý lỗi.
+With multiple channels, a unified intake service can ingest common events while still enforcing data minimization and error handling.
 
-### Gợi ý nguyên tắc API
+### Suggested API Principles
 
-- Định nghĩa **schema tối thiểu** cho loại yêu cầu, kênh, mốc nhận, thông tin liên hệ an toàn và mã định danh nội bộ nếu có.
-- **Không cho client quyết định** rằng danh tính đã được xác minh hoặc yêu cầu chắc chắn có căn cứ pháp lý.
-- Áp dụng **idempotency key / request correlation** để retry không tạo hồ sơ độc lập giả; tránh gộp nhầm những yêu cầu mới khác phạm vi.
-- Ghi sự kiện tiếp nhận bền vững trước khi phản hồi thành công; hàng đợi lỗi cần **retry, cảnh báo, đối soát** và xử lý tay có kiểm soát.
-- Bảo vệ chống **spam, flood, injection, tệp đính kèm độc hại**, nhưng không thiết kế chặn mọi yêu cầu hợp lệ.
-- Không ghi nguyên văn yêu cầu/tài liệu định danh vào access log hay công cụ APM theo mặc định.
-- Phân quyền, mã hóa và kiểm soát thời hạn của hồ sơ yêu cầu và tệp xác minh.
-- Thiết kế đường **khôi phục sau sự cố** để không mất yêu cầu đến lúc hệ thống ngừng hoạt động.
+- Define a **minimal schema** for request category, channel, receipt timestamp, secure contact info, and internal IDs if available.
+- **Never let the client assert** that identity is verified or that a request is legally valid.
+- Apply **idempotency keys / request correlation** so retries do not spawn duplicate cases, while avoiding merging genuinely distinct new scopes.
+- Persist intake events durably before returning success; error queues need **retries, alerting, reconciliation**, and controlled manual handling.
+- Defend against **spam, floods, injection, and malicious attachments**, without blocking legitimate requests.
+- Do not log verbatim request text or ID documents into access logs or APM tools by default.
+- Enforce access control, encryption, and retention controls on request records and verification files.
+- Design **disaster recovery** paths so requests arriving during outages are not lost.
 
-### Giả mã định tuyến
+### Routing Pseudocode
 
 ~~~text
 function receivePrivacyRequest(input, channel):
@@ -385,296 +385,296 @@ function receivePrivacyRequest(input, channel):
     return trackingReference(request.requestId)
 ~~~
 
-Đây là **giả mã mô tả kiến trúc**, không phải triển khai pháp lý/production. Trong thực tế cần xử lý lỗi ghi bền vững, giao dịch, bảo vệ dữ liệu, chống gửi lặp, quyền, hạn và tách việc “phân loại sơ bộ” khỏi quyết định chấp thuận quyền.
+This is **architectural pseudocode**, not a legal or production implementation. Real deployments must address durable writes, transactions, data protection, duplicate prevention, permissions, deadlines, and separating “preliminary triage” from rights approval.
 
-## 17. Kênh phản hồi và bảo vệ kết quả
+## 17. Response Channels and Protecting Results
 
-**Tiếp nhận** có thể qua email công khai, nhưng **giao bản sao dữ liệu** có thể cần kênh an toàn hơn. Một số biện pháp:
+**Intake** may happen via public email, while **delivering a data copy** may require a more secure channel. Key safeguards:
 
-| Kết quả cần gửi | Rủi ro | Phương án phù hợp để đánh giá |
+| Output to Send | Risk | Appropriate Options to Evaluate |
 |---|---|---|
-| Xác nhận đã nhận yêu cầu | Lộ việc một người có tài khoản hoặc liên quan dịch vụ. | Trả lời ở mức tối thiểu, tránh kèm dữ liệu nhạy cảm. |
-| Yêu cầu bước xác minh | Lừa đảo, thu giấy tờ hoặc mã xác thực. | Chỉ dẫn qua miền/kênh chính thức, không hỏi mật khẩu hoặc OTP gửi qua chat. |
-| Bản sao dữ liệu tài khoản | Tiết lộ dữ liệu cá nhân/nhạy cảm và dữ liệu người thứ ba. | Cổng tải có xác thực phù hợp, liên kết có thời hạn, phương thức truyền an toàn. |
-| Kết quả sửa/xóa | Sai thông tin về phạm vi và tiến độ. | Phản hồi theo phần đã xác minh, nêu ngoại lệ/lưu giữ hợp lệ khi cần. |
-| Quyết định không chấp thuận toàn bộ/một phần | Người dùng không hiểu lý do và đường tiếp tục. | Giải thích trong mức luật yêu cầu và cho phép, nêu quyền/kênh khiếu nại nếu áp dụng. |
+| Receipt acknowledgment | Reveals whether someone has an account or service relationship. | Keep reply minimal; exclude sensitive data. |
+| Verification prompt | Phishing, harvesting documents or auth codes. | Direct to official domain/channel; never ask for passwords or OTPs via chat. |
+| Account data export | Exposure of personal/sensitive and third-party data. | Authenticated download portal, expiring links, secure transmission. |
+| Correction/deletion result | Misstatements about scope and progress. | Reply strictly for verified scope; state valid exceptions/retention when needed. |
+| Full or partial denial | User does not understand grounds or recourse. | Explain as required/permitted by law; state appeal/complaint channels if applicable. |
 
-**Không gửi toàn bộ hồ sơ vào một email trả lời chỉ dựa trên địa chỉ mà người gửi nhập ở form.** Cần xác minh người nhận phù hợp, loại dữ liệu được phép cung cấp và độ an toàn của kênh.
+**Do not email an entire dossier solely to an address typed into a form.** Verify the appropriate recipient, permitted data scope, and channel security first.
 
-### Cơ chế liên hệ khi yêu cầu liên quan tài khoản đã đóng
+### Contact Mechanism for Closed Accounts
 
-Người đã đóng tài khoản vẫn có thể cần hỏi về dữ liệu còn giữ. Đừng thiết kế yêu cầu họ **đăng nhập lại** vào tài khoản không còn tồn tại. Cần một quy trình xác minh thay thế, tránh thu thập quá nhiều dữ liệu mới và bảo đảm không trả thông tin cho người giả mạo.
+People with closed accounts may still inquire about retained data. Do not require them to **log back into** an account that no longer exists. Provide an alternative verification workflow that avoids excessive new data collection and prevents disclosure to impostors.
 
-## 18. Mẫu phản hồi ở giai đoạn intake
+## 18. Intake-Stage Response Templates
 
-Những mẫu sau mang tính **gợi ý biên tập**; phải rà soát luật áp dụng, kênh liên hệ và khả năng vận hành thực tế trước khi dùng.
+The following templates are **editorial suggestions**; review applicable law, actual channels, and operational capabilities before use.
 
-### Mẫu 1 — Xác nhận đã nhận
+### Template 1 — Receipt Acknowledgment
 
-> Chúng tôi đã nhận được yêu cầu liên quan đến dữ liệu cá nhân của bạn qua [kênh] vào [thời điểm]. Mã theo dõi là [mã yêu cầu]. Chúng tôi sẽ xem xét phạm vi và liên hệ qua [kênh an toàn] nếu cần xác minh hoặc bổ sung thông tin. Bạn có thể dùng mã này khi hỏi về tiến độ. Thông tin về quyền và cách liên hệ được công bố tại [đường dẫn thực].
+> We have received your request regarding your personal data via [channel] on [timestamp]. Your tracking ID is [request ID]. We will review the scope and contact you via [secure channel] if verification or additional details are needed. You may reference this ID when checking status. Information on your rights and contact methods is published at [actual link].
 
-**Không tự điền “chúng tôi sẽ hoàn tất trong 7 ngày”** nếu chưa xác minh thời hạn pháp lý và khả năng thực hiện. Có thể công bố thời hạn thật khi đã xác định đúng chế độ luật và quy trình.
+**Do not insert “we will complete this in 7 days”** unless you have verified the statutory deadline and operational capacity. Actual timelines may be stated once the governing regime and workflow are confirmed.
 
-### Mẫu 2 — Yêu cầu xác minh tương xứng
+### Template 2 — Proportionate Verification Prompt
 
-> Để tránh cung cấp hoặc thay đổi dữ liệu của nhầm người, chúng tôi cần xác minh bạn có quyền thực hiện yêu cầu này. Vui lòng hoàn thành [bước xác minh cụ thể] tại [kênh chính thức]. Không gửi mật khẩu, mã OTP hoặc giấy tờ ngoài những thông tin thực sự được yêu cầu qua kênh an toàn. Nếu bạn không thể sử dụng phương thức này, hãy liên hệ [phương án thay thế].
+> To avoid disclosing or modifying the wrong person’s data, we need to verify that you are authorized to make this request. Please complete [specific verification step] at [official channel]. Do not send passwords, OTP codes, or documents beyond what is genuinely requested through our secure channel. If you cannot use this method, please contact [alternative path].
 
-### Mẫu 3 — Yêu cầu làm rõ phạm vi
+### Template 3 — Scope Clarification Request
 
-> Chúng tôi đã ghi nhận yêu cầu của bạn. Để tránh bỏ sót dữ liệu, xin xác nhận bạn muốn [phạm vi A], [phạm vi B] hay cả hai. Bạn có thể trả lời qua [kênh]. Chúng tôi vẫn lưu mốc tiếp nhận ban đầu; việc tính thời hạn xử lý sẽ được áp dụng theo quy định liên quan.
+> We have logged your request. To make sure no data is missed, please confirm whether you mean [Scope A], [Scope B], or both. You may reply via [channel]. We preserve your original receipt timestamp; processing deadlines apply in accordance with relevant regulations.
 
-Không nên yêu cầu người dùng đọc thuộc tên quyền; nếu ý định đã rõ, tiếp tục xử lý phần rõ mà không đợi họ điền lại toàn bộ biểu mẫu.
+Do not force users to recite statutory right names; if intent is already clear, proceed on the clear portion without making them refill an entire form.
 
-### Mẫu 4 — Đã chuyển đúng đầu mối
+### Template 4 — Routed to the Right Owner
 
-> Yêu cầu đã được chuyển tới nhóm chịu trách nhiệm về [nhóm dữ liệu/mục đích] trong phạm vi chúng tôi đã xác định. Chúng tôi tiếp tục theo dõi tiến độ và sẽ liên hệ nếu cần thêm thông tin. Việc chuyển nội bộ không làm mất lịch sử tiếp nhận hoặc các bước đang chờ.
+> Your request has been routed to the team responsible for [data category/purpose] within the scope we have identified. We continue tracking progress and will contact you if further information is needed. Internal routing does not erase your intake history or pending steps.
 
-### Mẫu 5 — Chưa thể xác nhận hoàn tất
+### Template 5 — Cannot Confirm Full Completion Yet
 
-> Chúng tôi đã hoàn thành bước [đã xác minh]. Một số bước liên quan [hệ thống hoặc bên nhận ở mức có thể thông báo] vẫn đang được kiểm tra. Chúng tôi sẽ cập nhật trạng thái theo quy trình và phản hồi kết quả trong phạm vi nghĩa vụ áp dụng.
+> We have completed [verified step]. Certain steps involving [systems or recipients, at a safe level of detail] are still under review. We will provide status updates per our process and respond with results within the applicable obligations.
 
-**Nguyên tắc:** chỉ nêu điều đã biết, tách rõ **đã nhận / đang xử lý / đã hoàn tất trong phạm vi**, không hứa xóa dữ liệu ở nơi chưa đối soát.
+**Principle:** state only what is known, clearly separating **received / in progress / completed within scope**, and never promise data is deleted where reconciliation has not occurred.
 
-## 19. Liên kết với vòng đời dữ liệu: từ yêu cầu đến từng bản sao
+## 19. Linking to the Data Lifecycle: From Request to Every Copy
 
-Kênh tiếp nhận chỉ thành công khi yêu cầu đến được **nơi dữ liệu được xử lý**.
+Intake only succeeds when the request reaches **everywhere data is processed**.
 
 ~~~mermaid
 flowchart LR
-    A["Người có dữ liệu hoặc người đại diện hợp lệ"] --> B["Các kênh tiếp nhận"]
-    B --> C["Intake ID và điều phối quyền"]
-    C --> D["Danh mục mục đích / hệ thống / bên nhận"]
-    D --> E["Tài khoản và dữ liệu học"]
-    D --> F["Hỗ trợ / giao dịch / log"]
-    D --> G["BI / dữ liệu suy luận"]
-    D --> H["Nhà cung cấp / đối tác"]
-    D --> I["Cache / backup theo quy trình"]
-    E --> J["Đối soát phạm vi và bằng chứng"]
+    A["Data subject or valid representative"] --> B["Intake channels"]
+    B --> C["Intake ID and rights orchestration"]
+    C --> D["Registry of purposes / systems / recipients"]
+    D --> E["Account and learning data"]
+    D --> F["Support / transactions / logs"]
+    D --> G["BI / derived data"]
+    D --> H["Vendors / partners"]
+    D --> I["Cache / backups per policy"]
+    E --> J["Scope and evidence reconciliation"]
     F --> J
     G --> J
     H --> J
     I --> J
-    J --> K["Phản hồi đúng quyền, đúng trạng thái"]
+    J --> K["Accurate rights and status response"]
 ~~~
 
-### Những tình huống dễ bị bỏ sót
+### Commonly Missed Situations
 
-- Yêu cầu xóa tài khoản được giao Product nhưng **không tới** đội dữ liệu phân tích.
-- Người dùng rút đồng ý tiếp thị, website cập nhật cờ nhưng **email đã xếp hàng** vẫn được gửi.
-- Yêu cầu chỉnh sửa email hoàn thành trong bảng tài khoản nhưng **ticket hỗ trợ và CRM** vẫn giữ bản cũ để sử dụng.
-- Dữ liệu bị xóa ở database chính nhưng được **khôi phục từ backup** và lại xuất hiện.
-- Đối tác nhận dữ liệu theo hợp đồng nhưng **không có cơ chế xác nhận** đã thực hiện phần việc liên quan.
-- Người dùng yêu cầu truy cập dữ liệu cá nhân nhưng hệ thống chỉ xuất biểu mẫu đăng ký, bỏ sót **dữ liệu suy luận hoặc log** nằm trong phạm vi theo luật.
+- An account deletion request goes to Product but **never reaches** the analytics team.
+- A user withdraws marketing consent, the website flips a flag, yet **queued emails** still send.
+- An email correction succeeds in the accounts table while **support tickets and CRM** keep using the old address.
+- Data deleted from the primary database **reappears after a backup restore**.
+- A partner received data under contract, yet there is **no confirmation mechanism** verifying their side of the task.
+- A user requests access to personal data, and the system exports only registration fields, omitting **inferred data or logs** within legal scope.
 
-**Không dùng một kênh tiếp nhận riêng cho từng database**. Người có dữ liệu không cần biết dữ liệu của họ được tổ chức phân chia như thế nào; đó là trách nhiệm điều phối của tổ chức sau khi nhận yêu cầu.
+**Do not create a separate intake channel for every database.** Data subjects do not need to know how data is partitioned internally; orchestrating across systems after intake is the organization’s responsibility.
 
-## 20. Tình huống LearnHub: một yêu cầu qua ba kênh
+## 20. LearnHub Scenario: One Request Across Three Channels
 
-**Bối cảnh:** học viên Lan đã học một khóa cá nhân và hai khóa do doanh nghiệp A phân công. Lan:
+**Context:** Learner Lan took one personal course and two courses assigned by Company A. Lan:
 
-1. Gửi email hỗ trợ: “Tôi muốn xem toàn bộ dữ liệu học tập của tôi”.
-2. Sau đó mở live chat hỏi “Công ty A có thấy khóa tôi tự mua không?”.
-3. Cuối cùng vào cài đặt chọn đóng tài khoản.
+1. Emails support: “I want to see all my learning data.”
+2. Later opens live chat asking: “Can Company A see courses I bought myself?”
+3. Finally goes to settings and selects account closure.
 
-**Thách thức:** ba điểm vào liên quan đến **truy cập**, **minh bạch/chia sẻ B2B** và **đóng tài khoản có thể kèm xóa**. Không nên tự coi thao tác đóng tài khoản là quyết định hủy yêu cầu cung cấp dữ liệu, cũng không nên gửi thông tin nhạy cảm tới email chưa được xác minh.
+**Challenge:** Three entry points touch **access**, **B2B transparency/sharing**, and **account closure potentially involving deletion**. Do not treat account closure as canceling the data access request, and do not send sensitive data to an unverified email.
 
-### Bước 1 — Ghi đầy đủ mốc tiếp nhận
+### Step 1 — Log Full Intake Timestamps
 
-Tạo hồ sơ gốc theo nội dung đầu tiên, ghi kênh và mốc. Khi nhận chat và thao tác mới, liên kết có kiểm soát nếu xác minh đó là cùng chủ thể và xem **phạm vi mới**; không xóa sự kiện gốc.
+Create the parent record from the first message, recording channel and timestamp. When chat and settings actions arrive, link them under controlled verification confirming the same subject and inspect the **new scope** without deleting original events.
 
-### Bước 2 — Phân tách các phần cần xử lý
+### Step 2 — Separate Items for Processing
 
-| Hạng mục | Câu hỏi cần xử lý | Đầu mối liên quan |
+| Item | Question to Resolve | Relevant Owners |
 |---|---|---|
-| **Truy cập dữ liệu học tập** | Dữ liệu cá nhân nào về Lan được xử lý trong phạm vi quyền và luật? | Privacy, Learning/Data, bên nhận phù hợp. |
-| **Ranh giới báo cáo B2B** | Công ty A có quyền xem loại dữ liệu nào về các khóa được phân công? | B2B Product, Privacy, bộ phận quản trị tenant. |
-| **Đóng tài khoản/xóa** | Dữ liệu nào có thể xóa, dữ liệu nào còn căn cứ giữ và nghĩa vụ nào? | Account, Data, Security/Legal khi cần, nhà cung cấp. |
+| **Learning data access** | Which personal data about Lan is processed within rights and legal scope? | Privacy, Learning/Data, appropriate recipients. |
+| **B2B reporting boundary** | What types of data about assigned courses is Company A authorized to view? | B2B Product, Privacy, tenant administration. |
+| **Account closure / deletion** | Which data can be erased, which has valid retention grounds, and what obligations apply? | Account, Data, Security/Legal as needed, vendors. |
 
-### Bước 3 — Xác minh và xác định vai trò
+### Step 3 — Verify and Determine Roles
 
-Kiểm tra Lan có quyền đối với tài khoản và phương thức phản hồi, xác định LearnHub và doanh nghiệp A giữ vai trò gì theo từng hoạt động. Không tự mặc định A có quyền nhận **toàn bộ dữ liệu cá nhân B2C** chỉ vì Lan cùng dùng một email.
+Verify Lan’s authority over the account and reply method, and determine LearnHub’s vs. Company A’s roles per activity. Do not assume Company A is entitled to **all B2C personal data** merely because Lan used one email address.
 
-### Bước 4 — Xử lý song song có kiểm soát
+### Step 4 — Execute in Controlled Parallel
 
-Đối với yêu cầu truy cập, cần cân nhắc **thời điểm xuất dữ liệu** so với việc thực hiện xóa để không tự phá hủy khả năng đáp ứng một quyền còn đang xử lý; điều phối theo yêu cầu và quy định áp dụng. Mỗi hạng mục có trạng thái, hạn và bằng chứng riêng.
+For access requests, consider **export timing** relative to deletion so you do not destroy the ability to fulfill an active request; sequence according to the request and applicable regulations. Each item tracks its own status, deadline, and evidence.
 
-### Bước 5 — Phản hồi trung thực
+### Step 5 — Respond Truthfully
 
-Nếu đã cung cấp bản sao dữ liệu tài khoản nhưng báo cáo hệ thống phụ còn chờ, phản hồi “đã xử lý phần tài khoản” thay vì “toàn bộ yêu cầu hoàn tất”. Nếu có dữ liệu phải giữ lại do nghĩa vụ hợp lệ, nêu lý do, phạm vi và thông tin liên quan trong điều kiện được yêu cầu/cho phép.
+If the account data copy is delivered while a downstream system report is still pending, say “account portion processed” rather than “entire request completed.” Where data must be retained under valid obligations, state reasons, scope, and relevant details as required/permitted.
 
-### Kết quả thiết kế
+### Design Outcome
 
-Một **hồ sơ điều phối** có thể liên kết nhiều kênh, nhiều loại yêu cầu và nhiều hệ thống mà không làm mất quyền chủ thể hoặc tạo các kết quả mâu thuẫn. Hệ thống nhận diện **ý định và quyền**, không bắt Lan tự biết tên bảng dữ liệu hay gọi đúng thuật ngữ pháp lý.
+A single **orchestration record** links multiple channels, multiple rights, and multiple systems without eroding subject rights or producing contradictory outcomes. The system recognizes **intent and rights** without forcing Lan to know table names or legal jargon.
 
-## 21. Sự cố và yêu cầu nhạy cảm: tuyến xử lý riêng nhưng không mất dấu
+## 21. Incidents and Sensitive Requests: Separate Track Without Losing Trace
 
-Một privacy request đôi khi đi kèm **dấu hiệu tấn công hoặc sự cố**:
+A privacy request sometimes arrives with **attack or incident indicators**:
 
-- Người gửi nói “Tài khoản tôi bị truy cập trái phép, hãy gửi toàn bộ log”.
-- Một người dùng báo “Tôi nhìn thấy hồ sơ học của người khác”.
-- Có email giả mạo đòi bản sao tất cả thông tin của một học viên.
-- Nhân viên nhận một tệp đính kèm đáng ngờ kèm yêu cầu “xóa toàn bộ log”.
+- A sender says: “My account was accessed without permission—send all logs.”
+- A user reports: “I can see another learner’s study profile.”
+- A spoofed email demands a copy of all information about a learner.
+- Staff receive a suspicious attachment along with a request to “delete all logs.”
 
-Lúc này:
+In these cases:
 
-1. **Ghi nhận yêu cầu** và dấu hiệu sự cố qua kênh an toàn.
-2. **Chuyển Security/Incident Response** theo quy trình khi có nguy cơ, tránh chậm xử lý bảo vệ hệ thống.
-3. **Hạn chế tiết lộ dữ liệu**, xác minh danh tính và không thực hiện hành động phá hủy chứng cứ tùy tiện.
-4. Phân định trách nhiệm và nghĩa vụ **thông báo sự cố** nếu áp dụng, không đánh đồng với quyền truy cập/xóa.
-5. Duy trì **hai luồng phối hợp** (quyền cá nhân và ứng phó sự cố) với Owner, hạn và nhật ký liên kết.
+1. **Log the request** and incident indicators via a secure channel.
+2. **Escalate to Security / Incident Response** per procedure when risk exists, avoiding delays in system protection.
+3. **Restrict data disclosure**, verify identity, and avoid arbitrarily destroying evidence.
+4. Distinguish incident **breach-notification obligations** if applicable rather than conflating them with access/deletion rights.
+5. Maintain **two coordinated tracks** (individual rights and incident response) with linked Owners, deadlines, and logs.
 
-**Không xóa log hoặc thông tin điều tra chỉ để làm “xong” yêu cầu xóa** nếu có nghĩa vụ hoặc căn cứ giữ phù hợp; đồng thời không giữ mọi dữ liệu vô thời hạn bằng cách viện dẫn một sự cố không liên quan.
+**Do not delete logs or investigation records just to mark a deletion request “done”** where valid retention obligations or grounds exist; equally, do not retain all data indefinitely by citing an unrelated incident.
 
-## 22. Đào tạo Support và kiểm tra kênh tiếp nhận
+## 22. Training Support and Testing Intake Channels
 
-Nhân viên tuyến đầu không nhất thiết phải tư vấn pháp lý, nhưng cần đủ kiến thức để **không làm thất lạc yêu cầu**.
+Frontline staff do not need to give legal advice, but must know enough **not to drop requests**.
 
-### Những câu hỏi họ phải tự trả lời được
+### Questions Staff Must Be Able to Answer
 
-1. Câu “hãy xóa thông tin của tôi” có phải một tín hiệu cần chuyển privacy intake không?
-2. Phải ghi **mốc nhận đầu tiên**, mã ticket và nhóm yêu cầu ở đâu?
-3. Có được yêu cầu bản chụp giấy tờ tùy thân qua live chat hay không? Nếu cần xác minh, kênh đúng là gì?
-4. Nếu người dùng hỏi quyền của người thứ ba, ai đánh giá thẩm quyền?
-5. Nếu ticket đang chờ processor phản hồi, ai chịu trách nhiệm theo dõi?
-6. Khi thấy nghi ngờ lộ dữ liệu, làm sao chuyển Security mà không đóng yêu cầu quyền?
-7. Khi sắp đến hạn, ai được cảnh báo và quyết định các bước theo luật?
+1. Is “please delete my information” a signal requiring escalation to privacy intake?
+2. Where must the **first receipt timestamp**, ticket ID, and request category be logged?
+3. May we ask for an ID photo over live chat? If verification is required, what is the right channel?
+4. If a user asks about a third party’s rights, who evaluates authority?
+5. When a ticket awaits a processor’s reply, who owns follow-up?
+6. Upon spotting a suspected data exposure, how do we escalate to Security without closing the rights request?
+7. When a deadline approaches, who is alerted and decides statutory steps?
 
-### Kịch bản kiểm thử vận hành
+### Operational Test Cases
 
-| Test case | Đầu vào | Kết quả cần xác minh |
+| Test Case | Input | Expected Verification |
 |---|---|---|
-| **TC-01** | Người dùng gửi “hãy cho tôi bản sao dữ liệu” vào hỗ trợ chung. | Có mã intake, mốc nhận gốc, Owner và tuyến xử lý. |
-| **TC-02** | Cùng người gửi qua email và form. | Liên kết có kiểm soát, không mất sự kiện hoặc mở hai luồng mâu thuẫn. |
-| **TC-03** | Người không đăng nhập được gửi yêu cầu. | Có đường tiếp nhận và xác minh thay thế, không buộc đăng nhập mới nhận. |
-| **TC-04** | Người giả mạo nhập email người khác và yêu cầu xuất hồ sơ. | Không tiết lộ dữ liệu trước xác minh tương xứng. |
-| **TC-05** | Người dùng rút đồng ý tiếp thị qua chat. | Chuyển đúng mục đích, cập nhật backend và bên nhận theo quy trình. |
-| **TC-06** | Học viên B2B yêu cầu dữ liệu khóa cá nhân. | Không cung cấp dữ liệu qua quản trị viên doanh nghiệp khi ngoài quyền. |
-| **TC-07** | Provider không xác nhận tác vụ xóa. | Có cảnh báo, xử lý lỗi, không tự đánh dấu toàn bộ hoàn tất. |
-| **TC-08** | Form ngừng hoạt động hoặc email routing lỗi. | Kênh dự phòng/giám sát và quy trình không mất yêu cầu. |
-| **TC-09** | Người đại diện không có bằng chứng thẩm quyền phù hợp. | Yêu cầu xác minh thêm mà không tiết lộ hồ sơ người có dữ liệu. |
-| **TC-10** | Cùng yêu cầu có truy cập và xóa. | Điều phối thứ tự hợp lý, trạng thái từng hạng mục, không làm hỏng khả năng phản hồi. |
+| **TC-01** | User sends “give me a copy of my data” to general support. | Intake ID, original timestamp, Owner, and routing path exist. |
+| **TC-02** | Same user sends via email and web form. | Controlled linking without losing events or spawning conflicting flows. |
+| **TC-03** | User unable to log in submits a request. | Alternative intake and verification path works; login is not forced to submit. |
+| **TC-04** | Impostor enters someone else’s email requesting a profile export. | No data disclosed before proportionate verification. |
+| **TC-05** | User withdraws marketing consent in chat. | Routed to right purpose; backend and recipients updated per workflow. |
+| **TC-06** | B2B learner requests personal course data. | Personal data is not routed through corporate admin when outside their authority. |
+| **TC-07** | Provider fails to confirm deletion task. | Alert triggered, error handled, overall case not marked complete. |
+| **TC-08** | Web form goes down or email routing breaks. | Fallback/monitoring ensures no requests are silently dropped. |
+| **TC-09** | Representative lacks valid proof of authority. | Further verification requested without disclosing subject records. |
+| **TC-10** | Single request combines access and deletion. | Sensible sequencing, per-item status, export ability preserved before deletion. |
 
-**Đừng đo thành công chỉ bằng việc “ticket được tạo”.** Test phải xem đường đến người xử lý, đối soát dữ liệu, phản hồi an toàn và khả năng theo dõi hạn.
+**Do not measure success solely by “ticket created.”** Tests must trace routing to owners, data reconciliation, secure delivery, and deadline tracking.
 
-## 23. Chỉ số vận hành và bảo vệ chất lượng
+## 23. Operational Metrics and Quality Safeguards
 
-Một dashboard tiếp nhận nên giúp phát hiện **rủi ro bỏ sót, chậm, sai tuyến hoặc lộ dữ liệu**. Không cần thu thêm dữ liệu cá nhân để giám sát mọi thao tác của người gửi.
+An intake dashboard should surface **risks of missed requests, delays, misrouting, or data leaks**. Avoid collecting extra personal data just to surveil requester behavior.
 
-| Chỉ số | Ý nghĩa | Lưu ý khi diễn giải |
+| Metric | Meaning | Interpretation Caveat |
 |---|---|---|
-| **Tỷ lệ yêu cầu có Owner** | Hồ sơ nào chưa được ai chịu trách nhiệm? | Số 100% có Owner không chứng minh xử lý đúng quyền. |
-| **Tỷ lệ kênh được ghi nhận** | Có thiếu email, chat, điện thoại hoặc ticket chuyển tiếp? | Kiểm tra nguồn và lỗi đồng bộ, không chỉ đếm form chuẩn. |
-| **Thời gian từ nhận đến phân loại/giao** | Độ trễ nội bộ. | Không tự thay deadline pháp lý. |
-| **Hồ sơ có nguy cơ quá hạn** | Cần hỗ trợ hoặc chuyển cấp đúng lúc. | Hạn phải dựa trên luật áp dụng và dữ liệu hồ sơ đầy đủ. |
-| **Hồ sơ chờ xác minh** | Có nút thắt về bước xác minh hoặc khả năng tiếp cận. | Tránh dùng xác minh quá mức để kéo dài xử lý. |
-| **Tỷ lệ chuyển nhầm tuyến** | Cần cải thiện đào tạo/quy tắc phân loại. | Đánh giá cả dữ liệu B2B và nhà cung cấp. |
-| **Hồ sơ trùng / liên kết sai** | Chất lượng khử trùng và định danh. | Không tự gộp người khác nhau. |
-| **Tỷ lệ hoàn tất có bằng chứng** | Kết quả được đối soát ở các điểm cần thiết. | “Đóng ticket” chưa phải hoàn tất quyền. |
-| **Lỗi lộ thông tin khi phản hồi** | Rủi ro gửi sai người hoặc vượt phạm vi. | Đây là vấn đề nghiêm trọng cần ưu tiên khắc phục. |
-| **Mức dễ tìm/tiếp cận kênh** | Người dùng có thể gửi yêu cầu thành công không? | Kiểm thử cả mobile, người không có tài khoản, người dùng hỗ trợ tiếp cận. |
+| **% requests with Owner** | Which cases lack accountability? | 100% ownership does not prove correct rights handling. |
+| **Channel capture rate** | Are email, chat, phone, or forwarded tickets missing? | Audit sources and sync errors; do not count only standard forms. |
+| **Time from receipt to triage/assignment** | Internal latency. | Never replaces statutory deadlines. |
+| **Cases at risk of deadline breach** | Need timely help or escalation. | Deadlines must reflect applicable law and complete case data. |
+| **Cases awaiting verification** | Bottlenecks in verification or accessibility. | Avoid excessive verification that stalls fulfillment. |
+| **Misrouting rate** | Training or triage rule gaps. | Evaluate B2B and vendor data paths too. |
+| **Duplicate / mislinked records** | Quality of deduplication and identity resolution. | Never auto-merge distinct individuals. |
+| **Verified completion rate** | Outcomes reconciled at required points. | “Ticket closed” is not rights completion. |
+| **Response disclosure errors** | Risk of misdelivery or over-disclosure. | High-severity issue requiring priority remediation. |
+| **Channel findability / accessibility** | Can users actually submit requests successfully? | Test mobile, non-account users, and assistive technology users. |
 
-### Cẩn trọng với các KPI gây phản tác dụng
+### Beware Counterproductive KPIs
 
-- “Giảm số yêu cầu nhận được” có thể đạt bằng cách **giấu kênh**, không phải hệ thống tốt hơn.
-- “Đóng ticket nhanh nhất” có thể đạt bằng cách **từ chối hoặc đóng sớm**, làm tăng rủi ro.
-- “Ít bước xác minh” có thể gây lộ dữ liệu nếu dùng cho mọi loại yêu cầu.
-- “Tỷ lệ từ chối thấp” không chứng minh phản hồi chính xác với điều kiện pháp lý.
+- “Fewer requests received” can be achieved by **hiding channels**, not building a better system.
+- “Fastest ticket closure” can be achieved by **denying or prematurely closing**, increasing compliance risk.
+- “Fewest verification steps” can cause data breaches if applied blindly to sensitive requests.
+- “Low denial rate” does not prove responses align with statutory conditions.
 
-Thước đo phù hợp hơn là **nhận đủ, xác minh tương xứng, định tuyến đúng, phản hồi đúng hạn và kết quả được kiểm chứng**, cùng khả năng thực hiện quyền thật sự.
+Better measures focus on **complete capture, proportionate verification, accurate routing, timely response, and verified execution**, alongside genuine usability for exercising rights.
 
-## 24. Các lỗi phổ biến cần tránh
+## 24. Common Mistakes to Avoid
 
-1. **Chỉ công bố một form khó tìm**, không nhận diện yêu cầu rõ ràng ở hỗ trợ hoặc email.
-2. **Bắt người dùng biết tên quyền** hoặc dẫn điều luật mới tiếp nhận.
-3. **Xóa ticket vì “sai kênh”** mà không giữ mốc nhận và chuyển đúng tuyến khi cần.
-4. **Yêu cầu giấy tờ tùy thân cho mọi loại câu hỏi**, làm tăng rủi ro và cản trở người dùng.
-5. **Cho xuất dữ liệu chỉ vì biết email**, chưa kiểm tra người nhận phù hợp.
-6. **Gộp hai người cùng tên** hoặc cùng email tổ chức vào một hồ sơ.
-7. **Chỉ quản lý trạng thái cho toàn bộ request**, bỏ sót các hạng mục truy cập/sửa/xóa khác nhau.
-8. **Tự reset mốc tiếp nhận mỗi lần chuyển nhóm**, gây rủi ro quá hạn.
-9. **Mặc định 30 ngày cho mọi nơi**, không kiểm tra thời hạn theo luật thực sự áp dụng.
-10. **Đẩy tất cả yêu cầu B2B cho khách hàng**, dù nền tảng có mục đích xử lý độc lập.
-11. **Coi chuyển cho processor là hoàn tất**, không đối soát kết quả.
-12. **Chỉ xóa database chính**, bỏ qua BI, cache, file xuất và các bản sao theo phạm vi hợp lệ.
-13. **Gửi kết quả qua email chưa xác minh**, làm lộ dữ liệu nhạy cảm.
-14. **Không có tuyến riêng cho dấu hiệu sự cố**, dẫn đến xóa chứng cứ hoặc chậm ứng phó.
-15. **Lưu ticket vĩnh viễn và log toàn bộ giấy tờ**, trái với yêu cầu giảm thiểu khi không còn lý do giữ.
-16. **Tuyên bố “đã xong” khi tác vụ còn chờ**, khiến người dùng hiểu sai.
-17. **Đóng yêu cầu vì người dùng không biết tiếng Anh**, thiếu khả năng tiếp cận.
-18. **Không có Owner trong giờ nghỉ hoặc khi hệ thống lỗi**, làm mất yêu cầu từ kênh phụ.
+1. **Publishing only a hard-to-find form**, failing to recognize clear requests in support or email.
+2. **Forcing users to name the exact legal right** or cite statutes before intake.
+3. **Deleting tickets as “wrong channel”** without preserving receipt timestamps or forwarding properly.
+4. **Demanding government ID photos for every inquiry**, increasing risk and blocking users.
+5. **Allowing data exports based solely on knowing an email address**, without proper recipient verification.
+6. **Merging two people with the same name** or shared organizational email into one case.
+7. **Tracking only a single status for the whole request**, missing distinct access/rectification/erasure sub-items.
+8. **Resetting the receipt timestamp on every team handoff**, risking missed deadlines.
+9. **Assuming 30 days everywhere**, without checking deadlines under actually applicable law.
+10. **Pushing all B2B requests onto corporate clients**, even where the platform has independent processing purposes.
+11. **Treating forwarding to a processor as completion**, without reconciling results.
+12. **Deleting only from the primary database**, overlooking BI, caches, exports, and in-scope copies.
+13. **Sending results to unverified emails**, exposing sensitive data.
+14. **Lacking a separate path for incident indicators**, leading to destroyed evidence or delayed response.
+15. **Retaining tickets forever and logging full ID documents**, violating minimization when retention grounds expire.
+16. **Claiming “done” while tasks remain pending**, misleading users.
+17. **Closing requests because the user does not know English**, failing accessibility.
+18. **Having no Owner off-hours or during outages**, dropping requests from secondary channels.
 
-## 25. Bài tập tự kiểm có lời giải
+## 25. Self-Check Exercises with Solutions
 
-### Câu 1 — Yêu cầu sai kênh?
+### Question 1 — Wrong Channel Request?
 
-**Tình huống:** học viên gửi “hãy cho tôi bản sao dữ liệu cá nhân” qua chatbot hỗ trợ sản phẩm. Chatbot yêu cầu gửi lại form chính thức.
+**Scenario:** A learner sends “please give me a copy of my personal data” through a product support chatbot. The chatbot tells them to resubmit via the official form.
 
-**Gợi ý đáp án:** Cần xem luật áp dụng, nhưng thiết kế vận hành tốt nên **ghi nhận và chuyển** yêu cầu từ kênh đó, giữ mốc nhận và cung cấp chỉ dẫn an toàn nếu cần xác minh. Không tự coi yêu cầu chưa tồn tại chỉ vì không qua form mong muốn.
+**Suggested Answer:** Check applicable law, but sound operational design **logs and forwards** the request from that channel, preserves the receipt timestamp, and provides secure instructions if verification is needed. Do not pretend the request does not exist merely because it bypassed the preferred form.
 
-### Câu 2 — Xác minh bằng ảnh giấy tờ
+### Question 2 — Verification with ID Photos
 
-**Tình huống:** người dùng đang đăng nhập và chỉ muốn biết cách tắt bản tin. Form buộc tải hai ảnh giấy tờ tùy thân.
+**Scenario:** A logged-in user only wants to know how to unsubscribe from newsletters. The form forces uploading two photos of a government ID.
 
-**Gợi ý đáp án:** Có dấu hiệu xác minh **không tương xứng**. Có thể hướng dẫn chung hoặc cho quản lý lựa chọn qua phiên tài khoản đã xác thực phù hợp. Chỉ thu thêm bằng chứng nếu thực sự cần cho rủi ro và yêu cầu áp dụng.
+**Suggested Answer:** Indicators of **disproportionate verification**. General instructions can be provided or preferences managed through the appropriately authenticated account session. Collect extra evidence only when genuinely justified by risk and applicable requirements.
 
-### Câu 3 — Cùng yêu cầu ở ba nơi
+### Question 3 — Same Request in Three Places
 
-**Tình huống:** người dùng gửi email, gọi hỗ trợ và nộp form vì chưa thấy phản hồi.
+**Scenario:** A user sends an email, calls support, and submits a form because they received no reply.
 
-**Gợi ý đáp án:** Giữ dấu các mốc nhận, đối chiếu danh tính và nội dung có kiểm soát, liên kết vào một hồ sơ điều phối nếu đủ cơ sở; không xóa thông tin mới và không reset hạn theo ý muốn.
+**Suggested Answer:** Preserve all receipt timestamps, match identity and content under controlled checks, and link into one coordinating case if grounds are sufficient; do not delete new details or arbitrarily reset deadlines.
 
-### Câu 4 — Quản lý B2B yêu cầu toàn bộ dữ liệu nhân viên
+### Question 4 — B2B Manager Demands All Employee Data
 
-**Tình huống:** quản trị viên doanh nghiệp nói họ trả tiền khóa học nên phải được xem cả ticket riêng tư của nhân viên.
+**Scenario:** A corporate admin says because they paid for the courses, they must see employees’ private support tickets too.
 
-**Gợi ý đáp án:** Chưa thể suy ra quyền. Cần xác định mục đích, vai trò, phạm vi chương trình, căn cứ chia sẻ và quyền người có dữ liệu. Chỉ chuyển/cung cấp trong phạm vi hợp lệ.
+**Suggested Answer:** Authority cannot be presumed. Determine purpose, roles, program scope, sharing grounds, and data subject rights. Disclose/transfer only within valid scope.
 
-### Câu 5 — Xuất dữ liệu trước xác minh
+### Question 5 — Exporting Data Before Verification
 
-**Tình huống:** một email lạ gửi tên và số điện thoại của học viên rồi yêu cầu toàn bộ lịch sử học.
+**Scenario:** An unknown email provides a learner’s name and phone number and asks for their full study history.
 
-**Gợi ý đáp án:** Không tiết lộ thông tin riêng chỉ từ các thuộc tính dễ biết. Ghi nhận yêu cầu, xác minh tương xứng qua kênh an toàn và kiểm tra người nhận trước khi cấp bản xuất.
+**Suggested Answer:** Never disclose private information based solely on easily known attributes. Log the request, apply proportionate verification via a secure channel, and verify the recipient before issuing an export.
 
-### Câu 6 — Đã xóa hết?
+### Question 6 — Everything Deleted?
 
-**Tình huống:** API xóa tài khoản trả thành công, nhưng tác vụ ở kho phân tích và nhà cung cấp chưa phản hồi. Hệ thống đặt ticket là COMPLETED.
+**Scenario:** The account deletion API returned success, but analytics warehouse and vendor tasks have not replied. The system marks the ticket `COMPLETED`.
 
-**Gợi ý đáp án:** Chưa có bằng chứng hoàn tất trong toàn bộ phạm vi. Cần giữ trạng thái phần còn chờ, kiểm tra ngoại lệ và theo dõi đối soát, phản hồi trung thực với người dùng.
+**Suggested Answer:** Full-scope completion lacks evidence. Keep pending items open, check exceptions and reconciliation, and respond truthfully to the user.
 
-### Câu 7 — Hạn theo luật?
+### Question 7 — Statutory Deadlines?
 
-**Tình huống:** tổ chức quy định tất cả privacy request phải trả lời trong 30 ngày, kể cả yêu cầu thuộc chế độ khác.
+**Scenario:** An organization mandates that all privacy requests be answered within 30 days, even across different legal regimes.
 
-**Gợi ý đáp án:** Không nên tự giả định mọi chế độ có thời hạn giống nhau. Phải phân loại luật và hoạt động, xác định thời điểm bắt đầu/hạn/gia hạn theo quy định thực tế rồi mới đặt SLA nội bộ tương ứng.
+**Suggested Answer:** Never assume identical deadlines across regimes. Classify governing law and activity, determine start date, response period, and extension rules from actual law, then set internal SLAs accordingly.
 
-### Câu 8 — Bằng chứng cũ trong ticket
+### Question 8 — Old Evidence in Tickets
 
-**Tình huống:** nhân viên lưu bản chụp giấy tờ xác minh trong ticket vĩnh viễn “để dễ kiểm toán”.
+**Scenario:** Staff store verification ID photos in tickets forever “for easy auditing.”
 
-**Gợi ý đáp án:** Cần xác định dữ liệu thực sự cần cho chứng minh, mức nhạy cảm, giới hạn truy cập và tiêu chí lưu. Không mặc định giữ ảnh giấy tờ mãi; cân nhắc giữ **kết quả xác minh** khi đủ thay cho toàn bộ tài liệu gốc và theo nghĩa vụ áp dụng.
+**Suggested Answer:** Determine what data is actually needed as proof, sensitivity level, access limits, and retention criteria. Do not keep ID photos indefinitely by default; consider retaining **verification outcomes** when sufficient instead of raw documents and per applicable obligations.
 
-## 26. Checklist thiết kế kênh privacy request
+## 26. Privacy Request Channel Design Checklist
 
-- [ ] Có kênh **dễ tìm trong thông báo, tài khoản, trợ giúp** và phương án cho người không đăng nhập được?
-- [ ] Support, chat, email, điện thoại và các điểm liên quan có thể **nhận diện ý định về dữ liệu cá nhân**, không chỉ những yêu cầu dùng đúng thuật ngữ?
-- [ ] Hệ thống ghi **mốc nhận đầu tiên, kênh, mã theo dõi, nhóm yêu cầu và Owner**?
-- [ ] Có cơ chế **liên kết yêu cầu trùng**, tránh mất mốc và không gộp nhầm nhiều chủ thể?
-- [ ] Xác minh danh tính/thẩm quyền **tương xứng với rủi ro**, có lựa chọn thay thế và không thu giấy tờ quá mức?
-- [ ] Có kiểm tra **người đại diện**, dữ liệu người thứ ba, nhóm trẻ em và quan hệ B2B theo luật áp dụng?
-- [ ] Đã xác định **controller/processor, vai trò và trách nhiệm chuyển yêu cầu** theo từng hoạt động?
-- [ ] Có quy tắc xác định **hạn pháp lý từ luật áp dụng**, tách với SLA nội bộ và cơ chế cảnh báo?
-- [ ] Hệ thống tách **đã nhận, đang xác minh, đang xử lý, hoàn tất một phần, hoàn tất có bằng chứng**?
-- [ ] Có đường giao các công việc liên quan tới **tài khoản, tiến độ học, giao dịch, log, BI, cache, backup, đối tác** khi thuộc phạm vi?
-- [ ] Kênh phản hồi có bảo vệ **đúng người nhận, đúng loại dữ liệu, đúng quyền**, không gửi bản xuất nhạy cảm về địa chỉ chưa xác minh?
-- [ ] Có tuyến cho **dấu hiệu sự cố bảo mật**, tách nhiệm vụ ứng phó và quyền cá nhân nhưng vẫn liên kết bằng chứng?
-- [ ] Ticket, tài liệu xác minh, log và bản sao có **phân quyền, mã hóa phù hợp, thời hạn lưu và quy trình xóa**?
-- [ ] Đã kiểm thử **mobile, người không có tài khoản, hỗ trợ tiếp cận, ngôn ngữ, kênh lỗi và nhà cung cấp chậm phản hồi**?
-- [ ] Có giám sát **hồ sơ thiếu Owner, trễ hạn, lỗi sync, chuyển nhầm và xác nhận hoàn tất sai**?
-- [ ] Có phản hồi minh bạch về **phạm vi được xử lý, ngoại lệ có căn cứ, công việc còn chờ và kênh hỏi tiếp**?
-- [ ] Quy trình có Owner, tài liệu vận hành, phiên bản và **điểm rà soát khi luật, sản phẩm, bên nhận hoặc hệ thống thay đổi**?
+- [ ] Are channels **easy to find in privacy notices, account settings, and help centers**, with an out-of-account path?
+- [ ] Can support, chat, email, phone, and relevant touchpoints **recognize personal-data intent**, not only exact legal terms?
+- [ ] Does the system log **initial receipt timestamp, channel, tracking ID, request category, and Owner**?
+- [ ] Is there a **controlled deduplication mechanism** preserving timestamps and never merging distinct subjects?
+- [ ] Is identity/authority verification **risk-proportionate**, with alternatives and without excessive document collection?
+- [ ] Are **representatives**, third-party data, children, and B2B relationships checked under applicable law?
+- [ ] Are **controller/processor roles and forwarding duties** mapped per processing activity?
+- [ ] Are **statutory deadlines derived from applicable law**, distinct from internal SLAs and backed by alerts?
+- [ ] Does the system distinguish **received, verifying, in progress, partially completed, and verified completion**?
+- [ ] Are tasks routed across **accounts, learning progress, transactions, logs, BI, caches, backups, and partners** when in scope?
+- [ ] Do response channels protect **the right recipient, data type, and permissions**, never sending sensitive exports to unverified addresses?
+- [ ] Is there a track for **security incident indicators**, separating incident response from individual rights while linking evidence?
+- [ ] Do tickets, verification files, logs, and copies enforce **access controls, appropriate encryption, retention limits, and deletion workflows**?
+- [ ] Have **mobile, non-account users, assistive tech, language coverage, channel outages, and slow vendors** been tested?
+- [ ] Is there monitoring for **unassigned cases, missed deadlines, sync failures, misrouting, and false completions**?
+- [ ] Are responses transparent about **completed scope, justified exceptions, pending tasks, and follow-up channels**?
+- [ ] Does the workflow have an Owner, runbooks, versioning, and **review triggers when laws, products, recipients, or systems change**?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Kênh tiếp nhận privacy request** là **cánh cửa thực thi quyền**, không chỉ là form hay hộp thư. Người có dữ liệu phải có cơ hội gửi yêu cầu dễ tìm, dễ hiểu và có thể tiếp cận; tổ chức phải **nhận diện đúng ý định, ghi thời điểm, bảo vệ danh tính, định tuyến đúng trách nhiệm, theo dõi hạn và phản hồi trung thực**. Khả năng tiếp nhận đa kênh chỉ hiệu quả khi có một cơ chế điều phối nhất quán, không làm mất lịch sử hoặc lộ thông tin khi chuyển giữa các đội.
+**Privacy request intake channels** are the **gateway to exercising rights**, not merely forms or mailboxes. Data subjects must have discoverable, understandable, and accessible ways to submit requests; organizations must **recognize intent accurately, record timestamps, protect identities, route accountability, track deadlines, and respond truthfully**. Multi-channel intake only succeeds when unified under consistent orchestration that never loses history or leaks data across handoffs.
 
-Đưa cơ chế này vào **Privacy by Design** giúp liên kết những lời thông báo về quyền của người dùng với hệ thống thực tế: có người nhận yêu cầu, dữ liệu được xử lý tối thiểu, các bản sao và bên nhận được kiểm kê, kết quả có thể kiểm chứng, còn việc giữ/xóa dữ liệu được thực hiện theo mục đích, căn cứ và nghĩa vụ áp dụng.
+Embedding this mechanism into **Privacy by Design** connects user-facing rights notices with real systems: requests have owners, data handling is minimized, copies and recipients are inventoried, outcomes are verifiable, and retention or deletion follows valid purposes, grounds, and obligations.

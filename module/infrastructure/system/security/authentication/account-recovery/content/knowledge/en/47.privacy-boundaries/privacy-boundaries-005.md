@@ -1,108 +1,108 @@
-# Provider data minimization: tối thiểu hóa dữ liệu gửi nhà cung cấp trong luồng khôi phục tài khoản
+# Provider data minimization: minimizing data sent to providers in account recovery flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một hệ thống khôi phục tài khoản có thể sử dụng nhà cung cấp email, SMS, xác minh danh tính, đánh giá gian lận hoặc hỗ trợ khách hàng. Mỗi tích hợp tạo thêm một nơi dữ liệu của người dùng có thể được xử lý, lưu trữ, sao chép hoặc truy cập.
+An account recovery system may use email, SMS, identity verification, fraud evaluation, or customer support providers. Each integration creates another place where user data can be processed, stored, copied, or accessed.
 
-**Provider data minimization** là thiết kế để mỗi nhà cung cấp chỉ nhận, tạo và giữ dữ liệu cần thiết cho nhiệm vụ đã xác định. Nguyên tắc này áp dụng cả với dữ liệu gửi đi, dữ liệu nhận về và các bản sao phát sinh trong log, hàng đợi, trang quản trị hoặc hệ thống hỗ trợ.
+**Provider data minimization** is designing so that each provider receives, generates, and retains only the data necessary for the defined task. This principle applies to outbound data, inbound data, and copies arising in logs, queues, admin dashboards, or support systems.
 
-Trong module khôi phục tài khoản, câu hỏi thiết kế là:
+In the account recovery module, the design question is:
 
-> Nhà cung cấp cần biết chính xác điều gì để thực hiện bước này, và phần còn lại có thể ở lại trong hệ thống của chúng ta không?
+> What exactly does the provider need to know to perform this step, and can the rest stay inside our own system?
 
-Ví dụ, dịch vụ gửi SMS cần số điện thoại đích và nội dung phải gửi. Nó thường không cần biết tài khoản có vai trò quản trị, số dư, danh sách passkey hay toàn bộ lịch sử đăng nhập. Dịch vụ đánh giá gian lận có thể cần một số đặc trưng ngữ cảnh, nhưng không vì vậy mà cần nhận mật khẩu hoặc token recovery.
+For example, an SMS provider needs the destination phone number and the content to deliver. It typically does not need to know whether the account has an admin role, its balance, passkey list, or full sign-in history. A fraud evaluation service may need certain contextual features, but does not thereby need to receive passwords or recovery tokens.
 
-NIST SP 800-63A-4 nêu nguyên tắc chỉ thu thập, xử lý thông tin cá nhân cần thiết cho mục đích xác minh danh tính và các nhiệm vụ liên quan đã xác định. Phần cân nhắc quyền riêng tư cũng giải thích rằng giảm dữ liệu giúp giảm phần thông tin có thể bị truy cập hoặc sử dụng trái phép. [Nguồn: NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a.html#privacy-considerations).
+NIST SP 800-63A-4 states the principle of collecting and processing only personal information necessary for identity proofing and related defined tasks. Its privacy considerations section also explains that reducing data shrinks the information susceptible to unauthorized access or misuse. [Source: NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a.html#privacy-considerations).
 
-Bài này tập trung vào thiết kế kỹ thuật và ranh giới dữ liệu. Các thời hạn, trường dữ liệu và luồng minh họa cần được điều chỉnh theo mục đích, chính sách và khả năng thực tế của từng tích hợp.
+This article focuses on technical design and data boundaries. Retention periods, data fields, and illustrative flows must be adjusted according to the purpose, policy, and actual capabilities of each integration.
 
-## 2. Tối thiểu hóa khác với mã hóa hoặc che giao diện
+## 2. Minimization differs from encryption or UI masking
 
-Ba biện pháp sau giải quyết các vấn đề khác nhau:
+The following measures solve different problems:
 
-| Biện pháp | Điều được giải quyết | Điều chưa được giải quyết |
+| Measure | What it solves | What it does not solve |
 | --- | --- | --- |
-| Chỉ gửi dữ liệu cần thiết | Giảm lượng dữ liệu đi qua ranh giới nhà cung cấp | Phần dữ liệu đã gửi vẫn cần được bảo vệ |
-| Mã hóa khi truyền hoặc lưu | Giảm nguy cơ đọc trái phép ở một số vị trí | Nhà cung cấp có quyền giải mã vẫn có thể đọc dữ liệu |
-| Che một phần trên giao diện | Giảm việc người xem màn hình thấy toàn bộ dữ liệu | Bản đầy đủ có thể còn trong API, log hoặc export |
-| Thay định danh bằng mã tương quan | Giảm việc lộ định danh nội bộ trực tiếp | Dữ liệu vẫn có thể liên kết với một người qua ngữ cảnh |
-| Xóa sau thời hạn cần thiết | Giảm thời gian dữ liệu còn tồn tại | Cần xử lý cả bản sao, dữ liệu dẫn xuất và backup |
+| Send only necessary data | Reduces the amount of data crossing the provider boundary | Sent data still requires protection |
+| Encryption in transit or at rest | Reduces unauthorized reading risk at certain locations | A provider with decryption access can still read the data |
+| Partial UI masking | Reduces screen viewers seeing full data | Full copies may remain in APIs, logs, or exports |
+| Substituting identifiers with correlation IDs | Reduces direct exposure of internal identifiers | Data can still be linked to an individual via context |
+| Deleting after necessary period | Reduces how long data persists | Copies, derived data, and backups still need handling |
 
-Ví dụ, gửi toàn bộ hồ sơ qua HTTPS vẫn là gửi toàn bộ hồ sơ. Che số giấy tờ trong trang hỗ trợ không xóa số đầy đủ khỏi response hoặc lịch sử request.
+For example, sending an entire profile over HTTPS is still sending the entire profile. Masking a document number on a support page does not remove the full number from the API response or request history.
 
-Một thiết kế nên giảm dữ liệu trước khi truyền, rồi bảo vệ phần dữ liệu còn cần thiết. Không dùng mã hóa để biện minh cho việc gửi mọi thứ.
+A design should reduce data before transmission, then protect the remaining required data. Do not use encryption to justify sending everything.
 
-## 3. Lập bản đồ dữ liệu theo nhiệm vụ
+## 3. Mapping data by task
 
-### 3.1. Đặt tên nhiệm vụ trước khi chọn trường dữ liệu
+### 3.1. Name the task before selecting data fields
 
-Các nhiệm vụ cần được tách rõ:
+Tasks need to be clearly separated:
 
-- Gửi một thông báo khôi phục.
-- Gửi mã hoặc liên kết cho một bước xác minh.
-- Kiểm tra một bằng chứng danh tính theo phương thức đã chọn.
-- Đánh giá một nhóm tín hiệu gian lận.
-- Hỗ trợ xử lý một hồ sơ ngoại lệ.
+- Sending a recovery notification.
+- Sending a code or link for a verification step.
+- Checking identity evidence according to a chosen method.
+- Evaluating a set of fraud signals.
+- Assisting in handling an exception case.
 
-Một nhà cung cấp có thể làm nhiều nhiệm vụ, nhưng mỗi nhiệm vụ vẫn cần phạm vi riêng. Việc đã dùng nhà cung cấp cho thông báo không tự tạo lý do gửi thêm giấy tờ hoặc lịch sử bảo mật cho họ.
+A single provider may perform multiple tasks, yet each task still needs its own scope. Already using a provider for notifications does not justify also sending them ID documents or security history.
 
-Có thể dùng ma trận sau để bắt đầu thiết kế:
+The following matrix can serve as a starting point for design:
 
-| Loại tích hợp | Dữ liệu có thể cần | Dữ liệu không gửi mặc định |
+| Integration type | Data that may be needed | Data not sent by default |
 | --- | --- | --- |
-| Gửi email | Địa chỉ đích, mẫu thư, biến nội dung cần thiết | Hồ sơ tài khoản đầy đủ, mật khẩu, refresh token |
-| Gửi SMS | Số điện thoại đích, nội dung hoặc mã cần giao | Email khác, danh sách authenticator, chi tiết tài chính |
-| Xác minh danh tính | Bằng chứng cần cho phương thức xác minh đã chọn | Các giấy tờ bổ sung chỉ để “phòng khi cần”, lịch sử ứng dụng không liên quan |
-| Đánh giá gian lận | Đặc trưng thực sự được dùng cho quyết định đã xác định | Toàn bộ request, toàn bộ lịch sử đăng nhập, bí mật xác thực |
-| Hỗ trợ thủ công | Mã hồ sơ, trạng thái, dữ liệu cần cho tác vụ được giao | Token có thể dùng, khóa phiên, bản sao hồ sơ không phục vụ quyết định |
+| Email delivery | Destination address, template, required content variables | Full account profile, password, refresh token |
+| SMS delivery | Destination phone number, content or code to deliver | Other emails, authenticator list, financial details |
+| Identity verification | Evidence required for the selected verification method | Extra documents just "in case", unrelated app history |
+| Fraud evaluation | Features actually used for the defined decision | Full request, full sign-in history, authentication secrets |
+| Manual support | Case ID, status, data needed for the assigned task | Usable tokens, session keys, profile copies not serving the decision |
 
-“Có thể cần” không có nghĩa mọi tích hợp phải nhận toàn bộ cột đó. Mỗi trường vẫn phải có lý do cụ thể.
+"May be needed" does not mean every integration must receive that entire column. Every field still requires a specific justification.
 
-### 3.2. Không nhầm dữ liệu bắt buộc và dữ liệu tùy chọn
+### 3.2. Do not confuse required data with optional data
 
-API của nhà cung cấp có thể hỗ trợ hàng chục thuộc tính. Điều đó không chứng minh sản phẩm cần điền tất cả.
+A provider's API may support dozens of attributes. That does not prove the product needs to populate all of them.
 
-Với mỗi trường, cần trả lời:
+For each field, answer:
 
-1. Trường này phục vụ bước nào?
-2. Nếu bỏ trường này, nhiệm vụ nào không thực hiện được hoặc kém chính xác đáng kể?
-3. Có thể thay bằng dữ liệu ít chi tiết hơn không?
-4. Có cần gửi ngay, hay chỉ gửi khi một nhánh xử lý thực sự cần?
-5. Nhà cung cấp có giữ hoặc dùng trường này cho mục đích khác không?
+1. Which step does this field serve?
+2. If this field is omitted, which task becomes impossible or significantly less accurate?
+3. Can it be replaced with less granular data?
+4. Does it need to be sent immediately, or only when a processing branch genuinely needs it?
+5. Does the provider retain or use this field for other purposes?
 
-Ví dụ, nếu chỉ cần quyết định người dùng đã đạt một điều kiện tuổi, một kết quả xác nhận điều kiện có thể phù hợp hơn việc trả lại đầy đủ ngày sinh. Nếu nhà cung cấp phải đọc ngày sinh để thực hiện kiểm tra, việc trả về ít dữ liệu hơn vẫn giúp giảm bản sao bên hệ thống nhận.
+For example, if you only need to decide whether a user meets an age condition, a condition confirmation result may be preferable to returning the full date of birth. If the provider must read the date of birth to perform the check, returning less data still reduces copies in the receiving system.
 
-## 4. Giảm dữ liệu ở cả hai chiều
+## 4. Reducing data in both directions
 
-### 4.1. Chiều gửi đi
+### 4.1. Outbound direction
 
-Một lỗi phổ biến là đưa đối tượng miền trực tiếp vào SDK:
+A common mistake is passing domain objects directly into an SDK:
 
 ```text
 provider.send(accountEntity)
 ```
 
-Đối tượng đó có thể chứa email, vai trò, số điện thoại, quan hệ tổ chức, cấu hình MFA và dữ liệu được bổ sung sau này. Khi entity thay đổi, payload gửi ra ngoài có thể mở rộng mà không ai chủ động chọn trường.
+That object may contain email, roles, phone number, organization relationships, MFA configuration, and data added later. When the entity changes, the outbound payload can expand without anyone intentionally selecting fields.
 
-Nên có bộ chuyển đổi chuyên biệt, chỉ đưa vào các trường được cho phép:
+There should be a dedicated mapper that includes only allowlisted fields:
 
 ```text
 recovery request
-    -> dữ liệu cần cho nhiệm vụ
-    -> DTO chuyên biệt
-    -> kiểm tra schema và mục đích
+    -> data needed for task
+    -> dedicated DTO
+    -> schema and purpose validation
     -> provider adapter
 ```
 
-Không dùng quy tắc “serialize hết rồi xóa các trường nhạy cảm đã biết”. Cách đó dễ bỏ sót trường mới. Danh sách trường được phép giúp mặc định không truyền trường chưa được đánh giá.
+Do not use a rule to "serialize everything then delete known sensitive fields". That approach easily misses newly added fields. An allowlist of fields ensures unevaluated fields are not transmitted by default.
 
-### 4.2. Chiều nhận về
+### 4.2. Inbound direction
 
-Nhà cung cấp xác minh danh tính có thể trả nhiều dữ liệu hơn hệ thống cần: ảnh đã xử lý, văn bản OCR, đặc trưng khuôn mặt, địa chỉ hoặc chi tiết tài liệu.
+An identity verification provider may return more data than the system needs: processed images, OCR text, facial features, addresses, or document details.
 
-Nếu hệ thống chỉ cần trạng thái xác minh và tham chiếu bằng chứng, nên ánh xạ sang kết quả tối thiểu rồi bỏ các trường dư khỏi nơi lưu thông thường.
+If the system only needs verification status and an evidence reference, map to a minimal result and discard extra fields from ordinary storage.
 
-Ví dụ kết quả nội bộ:
+Example internal result:
 
 ```json
 {
@@ -116,61 +116,61 @@ Ví dụ kết quả nội bộ:
 }
 ```
 
-Tên phương thức trong ví dụ là mô tả minh họa, không phải tên API của một dịch vụ cụ thể. Kết quả này vẫn cần bảo vệ vì nó liên quan đến một hồ sơ khôi phục.
+The method name in the example is an illustrative description, not the API name of a specific service. This result still needs protection because it relates to a recovery case.
 
-Không lưu response gốc chỉ vì có sẵn. Nếu điều tra hoặc xử lý khiếu nại cần một phần bằng chứng chi tiết, phải xác định rõ phần đó, nơi lưu, người truy cập và thời hạn riêng.
+Do not store raw responses just because they are available. If investigation or dispute handling requires a portion of detailed evidence, clearly define that portion, its storage location, accessors, and separate retention period.
 
-### 4.3. Kết quả xác minh không tự cấp quyền recovery
+### 4.3. Verification results do not automatically grant recovery permission
 
-Một nhà cung cấp có thể xác minh người đang cầm giấy tờ là người xuất hiện trên giấy tờ. Điều đó chưa tự chứng minh người ấy sở hữu một tài khoản cụ thể.
+A provider may verify that the person holding a document is the person shown on the document. That does not automatically prove that person owns a specific account.
 
-Backend cần kiểm tra mối liên hệ với tài khoản, bằng chứng còn hiệu lực, mục đích yêu cầu và chính sách khôi phục. Một tài khoản ban đầu không liên kết với danh tính thật có thể không có cơ sở để dùng giấy tờ làm bằng chứng quyền sở hữu.
+The backend needs to check the link to the account, valid evidence, request purpose, and recovery policy. An account not originally linked to a real-world identity may have no basis to use ID documents as proof of ownership.
 
-Vì vậy, callback `VERIFIED` chỉ cập nhật kết quả của một bước đã được xác định; nó không tự bỏ MFA, đổi email hay tạo phiên đăng nhập đầy đủ.
+Therefore, a `VERIFIED` callback only updates the result of a defined step; it does not automatically remove MFA, change email, or create a full sign-in session.
 
-## 5. Thiết kế định danh và liên kết dữ liệu
+## 5. Designing identifiers and data linkage
 
-### 5.1. Ưu tiên mã tương quan theo giao dịch
+### 5.1. Prefer per-transaction correlation IDs
 
-Nếu nhà cung cấp chỉ cần ghép request với callback, có thể dùng một mã ngẫu nhiên riêng cho giao dịch:
+If a provider only needs to match a request with a callback, a transaction-specific random code can be used:
 
 ```text
-Nội bộ:
+Internal:
 recoveryRequestId -> providerCorrelationId -> providerTransactionRef
 
-Gửi nhà cung cấp:
+Sent to provider:
 providerCorrelationId
 ```
 
-Mã tương quan không nên chứa email, số điện thoại, tên tài khoản, tenant hoặc ý nghĩa đặc quyền dưới dạng dễ đọc. Tránh tên như:
+The correlation ID should not contain emails, phone numbers, usernames, tenants, or privilege semantics in human-readable form. Avoid names like:
 
 ```text
 admin-nguyen-a-reset-mfa
 ```
 
-Một mã ngẫu nhiên cũng không phải bí mật xác thực chỉ vì khó đoán. Endpoint nhận callback vẫn phải xác minh nhà gửi và kiểm tra trạng thái.
+A random code is also not an authentication secret simply because it is hard to guess. The callback endpoint must still authenticate the sender and check state.
 
-Bảng ánh xạ nằm trong hệ thống nội bộ, được phân quyền theo nhu cầu. Không cần gửi khóa chính tài khoản cho nhà cung cấp chỉ để tiện tra cứu.
+The mapping table resides in the internal system, authorized on a need-to-know basis. There is no need to send primary account keys to the provider just for lookup convenience.
 
-### 5.2. Định danh ổn định cần có lý do riêng
+### 5.2. Stable identifiers require a separate justification
 
-Một số phương thức chống gian lận thực sự cần liên kết nhiều giao dịch. Khi đó, mã chỉ dùng một lần có thể không đáp ứng được nhiệm vụ. Cần xác định rõ phạm vi liên kết cần thiết, thay vì mặc định dùng một định danh ổn định toàn hệ thống.
+Some anti-fraud methods genuinely need to link multiple transactions. In such cases, a single-use code may not fulfill the task. Clearly define the required linkage scope rather than defaulting to a system-wide stable identifier.
 
-Có thể cân nhắc một định danh được tạo bằng HMAC với khóa bí mật và ngữ cảnh phân tách theo provider, tenant, mục đích và phiên bản. Đây là lựa chọn kỹ thuật cần quản lý khóa và vòng đời cẩn thận.
+An identifier generated via HMAC with a secret key and context separated by provider, tenant, purpose, and version can be considered. This is a technical option requiring careful key and lifecycle management.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- Hash thuần email hoặc số điện thoại có thể bị dò từ tập giá trị có thể đoán.
-- Định danh thay thế vẫn cho phép nhà cung cấp nối các giao dịch nếu nó ổn định.
-- Metadata hoặc địa chỉ liên lạc đi kèm có thể làm lộ người dùng.
-- Mất khóa hoặc thay khóa có thể ảnh hưởng khả năng đối chiếu.
-- Không nên tạo khả năng liên kết xuyên tenant hoặc xuyên provider khi nhiệm vụ không cần.
+- Plain hashes of emails or phone numbers can be probed against guessable value sets.
+- Substitute identifiers still allow a provider to link transactions if they remain stable.
+- Accompanying metadata or contact addresses can reveal the user.
+- Key loss or rotation can affect matching capability.
+- Do not create cross-tenant or cross-provider linkability when the task does not require it.
 
-Thay định danh trực tiếp giúp giảm một số rủi ro, nhưng không tự biến dữ liệu thành vô danh.
+Replacing direct identifiers reduces certain risks, but does not automatically make data anonymous.
 
-## 6. Ví dụ payload tối thiểu cho một bước đánh giá
+## 6. Example minimal payload for an evaluation step
 
-Giả sử hệ thống cần nhà cung cấp đánh giá một nhóm tín hiệu cho yêu cầu thay authenticator bị mất. Một payload minh họa có thể như sau:
+Suppose the system needs a provider to evaluate a set of signals for a request to replace a lost authenticator. An illustrative payload could look like this:
 
 ```json
 {
@@ -186,72 +186,72 @@ Giả sử hệ thống cần nhà cung cấp đánh giá một nhóm tín hiệ
 }
 ```
 
-Ví dụ này chỉ phù hợp nếu phương thức đánh giá của nhà cung cấp dùng được các đặc trưng ấy. Không thể bỏ IP thô nếu dịch vụ cụ thể phải dùng IP để thực hiện chức năng đã chọn, rồi vẫn giả định kết quả tương đương.
+This example is only suitable if the provider's evaluation method can use those features. You cannot drop raw IPs if a specific service must use IPs to perform the selected function and still assume equivalent results.
 
-Cách ra quyết định là:
+The decision approach is:
 
-1. Xác định dữ liệu thật sự cần cho phương thức.
-2. Tính đặc trưng tại nội bộ khi có thể và phù hợp.
-3. Nếu phải gửi dữ liệu chi tiết hơn, ghi rõ lý do và phạm vi.
-4. Không gửi thêm các dữ liệu không giúp hoàn thành nhiệm vụ.
+1. Identify the data truly needed for the method.
+2. Compute features internally when possible and appropriate.
+3. If more granular data must be sent, document the reason and scope.
+4. Do not send additional data that does not help complete the task.
 
-Payload không chứa mật khẩu, TOTP seed, mã dự phòng, cookie phiên hoặc toàn bộ tài khoản. Bộ chuyển đổi cũng không tự thêm “metadata tiện dụng” như vai trò quản trị hoặc ghi chú hỗ trợ.
+The payload does not contain passwords, TOTP seeds, backup codes, session cookies, or the full account. Nor does the mapper automatically attach "convenience metadata" like admin roles or support notes.
 
-Các đặc trưng tổng hợp vẫn có thể tiết lộ thông tin về người dùng. Việc giảm chi tiết cần đi cùng giới hạn mục đích và thời gian lưu.
+Aggregated features can still disclose information about a user. Reducing granularity needs to be paired with purpose and retention limits.
 
-## 7. Bí mật recovery và giới hạn của provider gửi thông điệp
+## 7. Recovery secrets and limitations of messaging providers
 
-### 7.1. Nhà cung cấp gửi mã có thể nhìn thấy mã
+### 7.1. Code-delivery providers can see the code
 
-Nếu provider giao email hoặc SMS chứa token, mã xác minh hoặc liên kết có token, nó cần nhận nội dung tương ứng để chuyển tới người dùng. Không thể khẳng định provider “không biết bí mật” chỉ vì token là chuỗi ngẫu nhiên hoặc nằm trong một URL.
+If a provider delivers emails or SMS containing tokens, verification codes, or tokenized links, it must receive the corresponding content to deliver to the user. You cannot claim the provider "does not know the secret" simply because the token is a random string or inside a URL.
 
-Ranh giới này phải được ghi nhận trong mô hình đe dọa:
+This boundary must be recorded in the threat model:
 
-- Provider có thể nhìn thấy người nhận và nội dung cần giao.
-- Một liên kết chứa bearer token có thể trao quyền cho người cầm liên kết.
-- Nội dung có thể xuất hiện trong lịch sử gửi, log, hệ thống xử lý lỗi hoặc giao diện hỗ trợ của provider.
-- Việc mã hết hạn trong ứng dụng không tự xóa bản sao thông điệp.
+- The provider can see the recipient and the content to deliver.
+- A link containing a bearer token can grant privileges to whoever holds the link.
+- Content may appear in delivery history, logs, error handling systems, or the provider's support UI.
+- Code expiration in the application does not automatically delete copies of the message.
 
-Do đó, tích hợp gửi thông điệp cần phạm vi dữ liệu chặt, quyền truy cập phù hợp và vòng đời bí mật rõ ràng.
+Therefore, messaging integrations require tight data scoping, appropriate access controls, and clear secret lifecycles.
 
-### 7.2. Chỉ đưa nội dung cần cho thông điệp
+### 7.2. Include only content needed for the message
 
-Một yêu cầu gửi có thể gồm địa chỉ đích, mã mẫu, ngôn ngữ, mã tương quan và các biến cần thiết. Không cần đính kèm toàn bộ lịch sử recovery để giải thích lý do gửi.
+A send request can include the destination address, template ID, language, correlation ID, and required variables. There is no need to attach the entire recovery history to explain why it was sent.
 
-Nội dung thông báo nên đủ rõ để người dùng hiểu hành động và cách phản hồi, nhưng không phơi bày thêm thông tin không cần thiết. Ví dụ, thông báo về một yêu cầu khôi phục thường không cần chứa toàn bộ địa chỉ, số giấy tờ hay tên tất cả thiết bị đã đăng ký.
+Notification content should be clear enough for the user to understand the action and how to respond, without exposing extra unnecessary information. For instance, a notification about a recovery request usually does not need to contain full addresses, document numbers, or names of all registered devices.
 
-Cần chú ý các tính năng phụ:
+Pay attention to auxiliary features:
 
-- Theo dõi lượt mở hoặc click có thể tạo thêm dữ liệu.
-- Việc viết lại liên kết có thể đưa token qua một miền hoặc hệ thống khác.
-- Một số công cụ bảo mật có thể truy cập liên kết trước người nhận.
-- Báo cáo gửi thành công không chứng minh chủ tài khoản đã đọc hoặc chấp thuận.
+- Open or click tracking can generate additional data.
+- Link rewriting can route tokens through another domain or system.
+- Some security tools may visit links before the recipient does.
+- Delivery success reports do not prove the account owner read or approved it.
 
-Với liên kết recovery, có thể lựa chọn cấu hình mẫu gửi hạn chế các tính năng không cần thiết. Việc mở liên kết bằng GET không nên tự hoàn tất một thay đổi nhạy cảm; máy chủ cần xác nhận hành động và kiểm tra quyền ở bước tương ứng.
+For recovery links, consider template settings that disable unnecessary tracking features. Opening a link via GET should not automatically complete a sensitive change; the server needs to confirm the action and check permissions at the corresponding step.
 
-### 7.3. Giữ quyền xác minh tại backend
+### 7.3. Keep verification authority at the backend
 
-Provider gửi thông điệp trả về trạng thái `DELIVERED` chỉ cho biết kết quả giao theo ngữ nghĩa dịch vụ đó. Backend vẫn chịu trách nhiệm kiểm tra mã, hạn dùng, số lần thử, mục đích và trạng thái sử dụng.
+A messaging provider returning `DELIVERED` only indicates delivery status according to that service's semantics. The backend remains responsible for checking codes, expiration, attempt counts, purpose, and usage state.
 
-Không lấy callback giao thành công làm bằng chứng đủ để thay MFA. Cũng không gửi mật khẩu mới, refresh token hoặc phiên đăng nhập đầy đủ chỉ để provider “đồng bộ trạng thái”.
+Do not take a successful delivery callback as sufficient proof to replace MFA. Also do not send new passwords, refresh tokens, or full sign-in sessions just so the provider can "sync state".
 
-## 8. Adapter là ranh giới thực thi minimization
+## 8. The adapter as the minimization enforcement boundary
 
-Một kiến trúc có thể tách trách nhiệm như sau:
+An architecture can separate responsibilities as follows:
 
 ```mermaid
 flowchart LR
-    R[Recovery service] --> M[Bộ chọn dữ liệu theo mục đích]
-    M --> D[DTO chỉ gồm trường được phép]
+    R[Recovery service] --> M[Purpose-based data selector]
+    M --> D[DTO with allowlisted fields only]
     D --> A[Provider adapter]
     A --> P[Provider]
-    P --> C[Callback có xác minh]
-    C --> N[Ánh xạ kết quả tối thiểu]
-    N --> E[Bằng chứng và trạng thái nội bộ]
+    P --> C[Verified callback]
+    C --> N[Minimal result mapper]
+    N --> E[Internal evidence and state]
     E --> R
 ```
 
-Recovery service không nên phụ thuộc vào toàn bộ mô hình response của SDK. Adapter chuyển dữ liệu sang schema riêng và trả kết quả nội bộ đã được giới hạn.
+The recovery service should not depend on the entire SDK response model. The adapter translates data into a dedicated schema and returns a restricted internal result.
 
 Pseudocode:
 
@@ -296,48 +296,48 @@ acceptProviderResult(providerEvent):
     continue recovery policy evaluation
 ```
 
-Mã minh họa tập trung vào ranh giới dữ liệu. Triển khai còn phải xử lý tính bền vững, yêu cầu đồng thời và thử lại phù hợp.
+The illustrative code focuses on data boundaries. An implementation must also handle durability, concurrent requests, and appropriate retries.
 
-### 8.1. Callback cần đúng người gửi và đúng giao dịch
+### 8.1. Callbacks must match the right sender and right transaction
 
-Callback có chữ ký hợp lệ vẫn phải gắn với đúng provider, môi trường, tenant, giao dịch và bước xử lý. Không cho một sự kiện của hồ sơ A cập nhật tài khoản B.
+A callback with a valid signature must still be bound to the right provider, environment, tenant, transaction, and processing step. Do not allow an event from case A to update account B.
 
-Tùy cơ chế provider hỗ trợ, việc xác minh có thể liên quan đến chữ ký trên payload gốc, timestamp, định danh sự kiện và cửa sổ chống phát lại. Không tự sáng tác cách kiểm chữ ký khác với hợp đồng của provider.
+Depending on mechanisms supported by the provider, verification may involve signatures over the raw payload, timestamps, event IDs, and anti-replay windows. Do not invent signature verification methods different from the provider's contract.
 
-Chỉ nhận các loại sự kiện đã dùng. Callback thừa trường không có nghĩa ứng dụng phải lưu mọi trường. Một kết quả đến sau khi yêu cầu đã hủy cũng không được mở lại recovery một cách tự động.
+Accept only event types that are actually used. Extra fields in a callback do not mean the application must store all of them. A result arriving after a request was canceled must not automatically reopen recovery either.
 
-### 8.2. File đính kèm cần quyền truy cập hẹp
+### 8.2. File attachments need narrow access permissions
 
-Nếu provider cần đọc một tài liệu, nên tránh cấp quyền vào cả bucket hoặc thư mục chứa nhiều người dùng.
+If a provider needs to read a document, avoid granting access to an entire bucket or folder containing many users.
 
-Một quyền lấy tài liệu có thể được giới hạn theo:
+Document retrieval permissions can be restricted by:
 
-- Đúng một đối tượng.
-- Đúng thao tác cần thiết.
-- Thời hạn ngắn phù hợp với công việc.
-- Đối tượng nhận và cơ chế truy cập mà hệ thống có thể kiểm soát.
-- Khả năng thu hồi hoặc kết thúc quyền khi không còn cần.
+- Exactly one object.
+- Exactly the required operation.
+- Short duration suitable for the task.
+- Recipient and access mechanism controllable by the system.
+- Ability to revoke or end access when no longer needed.
 
-Một URL có chữ ký vẫn có thể là bí mật truy cập. Không ghi nó nguyên vẹn vào log hoặc gửi cho hệ thống không cần biết.
+A signed URL can still be an access secret. Do not log it verbatim or send it to systems that do not need to know.
 
-Nếu provider tổ chức upload trực tiếp, hệ thống có thể giảm một số bản sao tài liệu ở phía mình. Tuy nhiên, provider vẫn nhận dữ liệu và SDK trên trang có thể thu thêm metadata. Cần xem xét toàn bộ luồng thực tế thay vì coi upload trực tiếp là tự đạt minimization.
+If a provider handles direct uploads, the system may reduce some document copies on its own side. However, the provider still receives the data and on-page SDKs may collect additional metadata. Examine the entire actual flow rather than assuming direct upload achieves minimization automatically.
 
-Endpoint và địa chỉ callback cũng cần được cấu hình kiểm soát. Không cho dữ liệu người dùng tùy ý chọn nơi hệ thống gửi hồ sơ hoặc nơi adapter gọi lấy tài liệu.
+Endpoints and callback addresses also need controlled configuration. Do not let user input arbitrarily choose where the system sends cases or where the adapter fetches documents.
 
-## 9. Đừng để log, trace và hàng đợi phá vỡ ranh giới dữ liệu
+## 9. Do not let logs, traces, and queues break data boundaries
 
-Dù payload nghiệp vụ đã gọn, các hệ thống phụ có thể tạo ra bản sao đầy đủ:
+Even when business payloads are lean, auxiliary systems can create full copies:
 
-- HTTP client ghi request và response body.
-- APM lưu span attribute hoặc exception.
-- Hàng đợi lưu payload qua nhiều lần thử lại.
-- Dead-letter queue giữ dữ liệu vô thời hạn.
-- Trang hỗ trợ xuất toàn bộ response để tiện điều tra.
-- Nhân viên dán payload vào một ticket hoặc đoạn chat.
+- HTTP clients logging request and response bodies.
+- APMs storing span attributes or exceptions.
+- Queues storing payloads across multiple retries.
+- Dead-letter queues retaining data indefinitely.
+- Support pages exporting full responses for convenient debugging.
+- Agents pasting payloads into a ticket or chat thread.
 
-OWASP khuyến nghị không ghi trực tiếp các dữ liệu như access token, mật khẩu và thông tin cá nhân nhạy cảm vào log; cần loại bỏ hoặc áp dụng cách bảo vệ phù hợp. [Nguồn: OWASP — Logging, Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends not logging data such as access tokens, passwords, and sensitive personal information directly; they must be excluded or appropriately protected. [Source: OWASP — Logging, Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Thiết kế log có thể ưu tiên các trường:
+Log design can prioritize fields such as:
 
 ```text
 recoveryRequestRef
@@ -351,132 +351,132 @@ durationBand
 errorCode
 ```
 
-Ngay cả các tham chiếu này vẫn cần phân quyền vì có thể nối với hồ sơ nội bộ. Nếu cần dữ liệu chi tiết để điều tra một sự cố cụ thể, hãy dùng kho bằng chứng có kiểm soát thay vì bật ghi body cho toàn bộ người dùng.
+Even these references still need authorization because they can link to internal cases. If detailed data is needed to investigate a specific incident, use a controlled evidence store rather than enabling body logging for all users.
 
-Thông điệp trong hàng đợi cũng nên dùng tham chiếu khi phù hợp. Tuy nhiên, việc dùng tham chiếu chỉ dời dữ liệu sang một nơi khác; nơi đó vẫn cần quyền truy cập, thời hạn và cơ chế xóa.
+Queue messages should also use references when appropriate. However, using references merely moves data to another location; that location still requires access controls, expiration, and deletion mechanisms.
 
-Một tác vụ gửi lại không nên giữ mã recovery đã hết hạn rồi tiếp tục phát ra. Cần kiểm tra trạng thái yêu cầu và sự cần thiết của thông điệp trước khi giao lại.
+A retry task should not hold an expired recovery code and continue emitting it. Check request state and message necessity before redelivery.
 
-## 10. Lưu giữ, xóa và xử lý bản sao
+## 10. Retention, deletion, and handling copies
 
-### 10.1. Mỗi lớp dữ liệu có vòng đời riêng
+### 10.1. Each data layer has its own lifecycle
 
-Thời hạn xác minh, thời hạn lưu bằng chứng và thời hạn giữ log là các khái niệm khác nhau.
+Verification expiration, evidence retention period, and log retention period are distinct concepts.
 
-| Lớp dữ liệu | Mục đích | Câu hỏi cần có câu trả lời |
+| Data layer | Purpose | Question that needs an answer |
 | --- | --- | --- |
-| Token hoặc mã recovery | Chứng minh quyền trong một bước | Khi nào hết hạn hoặc bị vô hiệu hóa? |
-| Bằng chứng gốc | Thực hiện xác minh theo phương thức đã chọn | Cần giữ bao lâu sau kết quả và vì sao? |
-| Kết quả xác minh tối thiểu | Theo dõi quyết định và xử lý tranh chấp | Cần những trường nào và trong thời gian nào? |
-| Log vận hành | Theo dõi lỗi và sự cố | Có thể giữ tham chiếu thay cho dữ liệu đầy đủ không? |
-| Dữ liệu dẫn xuất | Hỗ trợ đánh giá hoặc chống gian lận | Có còn liên kết với cá nhân hoặc giao dịch không? |
-| Backup | Phục hồi hệ thống | Khi nào bản sao hết vòng đời và điều gì xảy ra khi restore? |
+| Recovery token or code | Proving permission in a single step | When does it expire or get invalidated? |
+| Raw evidence | Performing verification per chosen method | How long must it be kept after the outcome, and why? |
+| Minimal verification result | Tracking decisions and handling disputes | Which fields are needed and for how long? |
+| Operational logs | Monitoring errors and incidents | Can references be kept instead of full data? |
+| Derived data | Supporting evaluation or anti-fraud | Is it still linkable to an individual or transaction? |
+| Backups | System recovery | When do copies expire and what happens upon restore? |
 
-Các mốc thời gian cụ thể phải có lý do. Không đặt một TTL ngắn cho token rồi tuyên bố toàn bộ dữ liệu recovery đã được xóa.
+Specific timeframes must have a rationale. Do not set a short TTL on a token and declare all recovery data has been deleted.
 
-### 10.2. Xóa là một công việc có trạng thái
+### 10.2. Deletion is a stateful job
 
-Có thể quản lý tác vụ xóa provider theo vòng đời:
+Provider deletion jobs can be managed through a lifecycle:
 
 ```text
 SCHEDULED
     -> REQUESTED
     -> CONFIRMED
-    hoặc RETRY_PENDING / REQUIRES_REVIEW
+    or RETRY_PENDING / REQUIRES_REVIEW
 ```
 
-Lưu tham chiếu công việc và xác nhận phù hợp, tránh sao chép lại nội dung nhạy cảm vào chính hồ sơ xóa.
+Store appropriate job references and confirmations, avoiding copying sensitive content into the deletion record itself.
 
-Một HTTP 202 có thể chỉ là đã nhận yêu cầu. Nếu hợp đồng provider yêu cầu kiểm tra kết quả sau đó, không được coi phản hồi nhận việc là bằng chứng đã xóa xong.
+An HTTP 202 may only mean the request was received. If the provider contract requires checking the outcome afterward, do not treat the intake acknowledgment as proof deletion finished.
 
-Cũng cần hiểu phạm vi xác nhận:
+Also understand the confirmation scope:
 
-- Có xóa tài liệu gốc và bản đã xử lý không?
-- Có bao gồm OCR hoặc dữ liệu sinh trắc học dẫn xuất nếu đã tạo không?
-- Có còn bản sao ở log, cache hoặc hệ thống hỗ trợ không?
-- Backup được xử lý theo vòng đời nào?
-- Nhà cung cấp phụ hoặc dịch vụ liên quan có nằm trong phạm vi không?
+- Does it delete original documents and processed copies?
+- Does it include OCR or derived biometric data if generated?
+- Do copies remain in logs, caches, or support systems?
+- What lifecycle governs backups?
+- Are sub-processors or related services included in scope?
 
-Không suy diễn rằng một API xóa giao dịch có nghĩa mọi bản sao ở mọi hệ thống đều biến mất ngay. Cần dựa trên ngữ nghĩa thực tế của dịch vụ và ghi nhận phần giới hạn.
+Do not assume a transaction deletion API means every copy across every system vanishes immediately. Base expectations on the service's actual semantics and document limitations.
 
-### 10.3. Dữ liệu phục hồi từ backup cần được xử lý tiếp
+### 10.3. Data restored from backups must be handled further
 
-Nếu một bản backup cũ được phục hồi, dữ liệu đã hết thời hạn có thể xuất hiện lại. Thiết kế phục hồi nên tái áp dụng các quyết định xóa hoặc hạn chế trước khi dữ liệu được đưa trở lại xử lý bình thường.
+If an old backup is restored, expired data can resurface. Restore designs should re-apply deletion or restriction decisions before data returns to normal processing.
 
-Trong trường hợp cần giữ một phần bằng chứng theo chính sách ngoại lệ đã xác định, phải giới hạn đúng dữ liệu, mục đích và người truy cập. Ngoại lệ không nên biến thành lý do giữ toàn bộ hồ sơ recovery vô thời hạn.
+Where part of evidence must be retained under a defined exception policy, restrict the exact data, purpose, and accessors. Exceptions should not become a reason to retain entire recovery cases indefinitely.
 
-## 11. Thử lại và chuyển provider không được nhân bản dữ liệu ngoài ý muốn
+## 11. Retries and provider failover must not unintentionally duplicate data
 
-Giả sử một request tới provider A bị timeout. Ứng dụng chưa biết A đã tạo giao dịch hay chưa.
+Suppose a request to provider A times out. The application does not yet know whether A created a transaction.
 
-Nếu ngay lập tức gửi cùng bộ giấy tờ sang provider B, hệ thống có thể tạo hai hồ sơ ở hai nơi, trong khi người dùng tưởng chỉ có một bước xác minh.
+If the same document packet is immediately sent to provider B, the system may create two cases in two places while the user thinks there is only one verification step.
 
-Một thiết kế cần xác định:
+A design needs to determine:
 
-- Provider có hỗ trợ idempotency và trong phạm vi nào?
-- Có thể tra trạng thái bằng tham chiếu giao dịch không?
-- Khi nào được phép tạo giao dịch mới?
-- Nếu đã tạo bản sao, bản nào tiếp tục và bản nào phải kết thúc?
-- Việc chuyển provider có thay đổi loại dữ liệu hoặc mục đích xử lý không?
+- Does the provider support idempotency, and within what scope?
+- Can status be queried using a transaction reference?
+- When is creating a new transaction permitted?
+- If duplicates were created, which one continues and which must be terminated?
+- Does switching providers change the data type or processing purpose?
 
-Idempotency giúp giảm giao dịch lặp khi được triển khai đúng, nhưng không tự bảo đảm xóa bản sao hoặc thống nhất kết quả giữa hai provider.
+Idempotency reduces duplicate transactions when implemented properly, but does not automatically guarantee deleting duplicates or reconciling outcomes between two providers.
 
-Không dùng “fallback” để tự mở rộng phạm vi dữ liệu. Nếu provider dự phòng yêu cầu dữ liệu chi tiết hơn, hệ thống cần lộ trình phù hợp trước khi thu thập hoặc chuyển tiếp thêm.
+Do not use "fallback" to silently expand data scope. If a backup provider requires more detailed data, the system needs an appropriate workflow before collecting or forwarding more.
 
-## 12. Ví dụ xuyên suốt
+## 12. End-to-end example
 
-Nam mất điện thoại có ứng dụng MFA. Anh còn một phương thức recovery được chính sách hỗ trợ, nhưng yêu cầu hiện tại cần thêm một bước xác minh theo quy trình đã định.
+Nam lost the phone with the MFA app. He still has a policy-supported recovery method, but the current request requires an additional verification step per defined procedure.
 
-### Bước 1: Chọn nhánh trước khi thu thập
+### Step 1: Select branch before collecting
 
-Backend xác định bước nào thật sự cần thiết. Nếu bằng chứng hiện có đã đủ theo chính sách, hệ thống không yêu cầu giấy tờ chỉ vì SDK xác minh đã được tích hợp.
+The backend determines which step is truly necessary. If existing evidence is already sufficient per policy, the system does not ask for ID documents just because a verification SDK is integrated.
 
-Nếu cần dùng provider, hệ thống chọn mục đích và trường dữ liệu cụ thể cho nhánh đó.
+If a provider is needed, the system selects the specific purpose and data fields for that branch.
 
-### Bước 2: Gửi dữ liệu theo nhiệm vụ
+### Step 2: Send data by task
 
-Provider gửi thông báo chỉ nhận địa chỉ đích và nội dung cần giao. Nó không nhận hồ sơ xác minh danh tính.
+The notification provider receives only the destination address and content to deliver. It does not receive the identity verification file.
 
-Provider xác minh chỉ nhận bằng chứng cần cho phương thức đã chọn cùng mã tương quan. Nó không nhận mật khẩu, TOTP seed hoặc quyền truy cập các tài liệu khác.
+The verification provider receives only the evidence needed for the selected method along with a correlation ID. It does not receive passwords, TOTP seeds, or access to other documents.
 
-### Bước 3: Nhận kết quả có giới hạn
+### Step 3: Receive restricted results
 
-Backend xác minh callback, đối chiếu giao dịch và lưu kết quả tối thiểu. Kết quả được dùng như một bằng chứng có phạm vi trong quyết định recovery.
+The backend verifies the callback, matches the transaction, and saves a minimal result. The result is used as scoped evidence in the recovery decision.
 
-Backend không tự tạo phiên đầy đủ chỉ vì provider trả về `VERIFIED`. Nó vẫn kiểm tra mối liên hệ với tài khoản, trạng thái yêu cầu và các điều kiện còn lại.
+The backend does not automatically create a full session just because the provider returned `VERIFIED`. It still checks account linkage, request status, and remaining conditions.
 
-### Bước 4: Kết thúc và xử lý vòng đời
+### Step 4: Conclude and handle lifecycle
 
-Sau khi yêu cầu kết thúc, token và quyền tạm được xử lý theo vòng đời tương ứng. Bằng chứng, kết quả và log được giữ hoặc xóa theo từng mục đích đã xác định.
+After the request concludes, temporary tokens and permissions are handled per their lifecycles. Evidence, results, and logs are retained or deleted according to each defined purpose.
 
-Nếu provider chỉ nhận việc xóa nhưng chưa xác nhận hoàn tất, công việc vẫn được theo dõi. Lỗi xóa cần được xử lý tiếp; không ghi nhận thành công chỉ vì recovery nghiệp vụ đã hoàn tất.
+If the provider only acknowledged deletion without confirming completion, the job continues to be tracked. Deletion failures must be handled further; do not mark success simply because the business recovery finished.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 | --- | --- | --- |
-| Serialize nguyên account entity | Trường mới có thể tự bị gửi ra ngoài | DTO theo mục đích với danh sách trường được phép |
-| Điền mọi trường tùy chọn của SDK | Tăng dữ liệu mà không có lý do nhiệm vụ | Chỉ điền trường cần thiết cho phương thức được chọn |
-| Dùng email làm correlation ID | Lộ định danh trực tiếp và tạo liên kết dễ dàng | Mã giao dịch ngẫu nhiên, ánh xạ nội bộ |
-| Dùng một pseudonym toàn hệ thống | Tạo khả năng liên kết vượt mục đích | Phân tách phạm vi khi cần định danh ổn định |
-| Cho rằng HTTPS là đủ minimization | Provider vẫn nhận toàn bộ dữ liệu | Giảm nội dung trước khi truyền |
-| Lưu toàn bộ response xác minh | Tạo thêm bản sao giấy tờ và dữ liệu dẫn xuất | Ánh xạ kết quả tối thiểu, tách bằng chứng cần giữ |
-| Callback thành công tự bỏ MFA | Kết quả một bước bị nâng thành quyền recovery | Kiểm tra liên kết tài khoản và chính sách nội bộ |
-| Ghi body request trong APM | Dữ liệu lan sang hệ thống quan sát | Log sự kiện và tham chiếu theo schema hạn chế |
-| Token hết hạn được coi là dữ liệu đã xóa | Bản sao thông điệp hoặc hồ sơ còn tồn tại | Quản lý riêng hạn dùng và lưu giữ |
-| Chuyển provider ngay khi timeout | Tạo hồ sơ trùng ở nhiều nơi | Đối chiếu trạng thái và thiết kế fallback rõ ràng |
-| Gửi yêu cầu xóa rồi bỏ theo dõi | Không biết kết quả xóa thực tế | Tác vụ xóa có trạng thái, thử lại và xác nhận |
-| Thu thêm dữ liệu để “sau này có thể dùng” | Mở rộng mục đích và bề mặt rò rỉ | Xác định nhu cầu trước khi thu thập |
+| Serializing the entire account entity | New fields may automatically be sent externally | Purpose-based DTO with an allowlist of fields |
+| Populating every optional SDK field | Increases data without task justification | Populate only fields needed for the selected method |
+| Using email as correlation ID | Exposes identifier directly and enables easy linkage | Random transaction code, mapped internally |
+| Using one system-wide pseudonym | Creates linkability beyond purpose | Separate scopes when stable identifiers are needed |
+| Assuming HTTPS equals sufficient minimization | Provider still receives all data | Reduce content before transmission |
+| Storing the entire verification response | Creates extra copies of documents and derived data | Map minimal results, separate evidence needing retention |
+| Successful callback automatically removes MFA | Single-step result is elevated to recovery authority | Check account binding and internal policy |
+| Logging request bodies in APM | Data spills into observability systems | Log events and references per restricted schema |
+| Treating expired tokens as deleted data | Copies of messages or cases still persist | Manage expiration and retention separately |
+| Switching providers immediately on timeout | Creates duplicate cases in multiple places | Reconcile status and design explicit fallback |
+| Sending deletion request then stopping tracking | Actual deletion outcome is unknown | Stateful deletion jobs, retries, and confirmation |
+| Collecting extra data "for possible future use" | Expands purpose and leak surface | Determine need before collecting |
 
-## 14. Câu hỏi tự suy luận
+## 14. Self-check questions
 
-1. Provider gửi SMS thật sự cần biết những gì? Vì sao không thể nói provider không nhìn thấy mã nếu nó giao chính mã đó?
-2. Khi nào mã tương quan theo giao dịch đã đủ, và khi nào một định danh ổn định cần được giải thích riêng?
-3. Nếu provider trả về ảnh tài liệu và dữ liệu OCR nhưng hệ thống chỉ cần kết quả xác minh, nên giữ phần nào?
-4. Vì sao một người vượt qua xác minh giấy tờ chưa tự chứng minh quyền sở hữu một tài khoản dùng biệt danh?
-5. Một payload tối thiểu vẫn có thể bị sao chép sang những hệ thống phụ nào?
-6. Timeout trước khi nhận transaction ID có thể làm dữ liệu bị nhân bản ra sao?
-7. Phản hồi “đã nhận yêu cầu xóa” khác gì xác nhận xóa hoàn tất?
-8. Sau khi phục hồi backup, hệ thống cần làm gì với dữ liệu đã hết thời hạn?
+1. What does an SMS provider genuinely need to know? Why can we not say the provider does not see the code if it delivers that very code?
+2. When is a per-transaction correlation ID enough, and when does a stable identifier require separate justification?
+3. If a provider returns document images and OCR data while the system only needs verification outcome, which parts should be kept?
+4. Why does passing document verification not automatically prove ownership of a pseudonymous account?
+5. To which auxiliary systems can even a minimal payload still be copied?
+6. How can a timeout before receiving a transaction ID cause data duplication?
+7. How does a "deletion request received" response differ from confirmed deletion completion?
+8. After restoring a backup, what must the system do with expired data?
 
-Một tích hợp đạt mục tiêu minimization phải mô tả được mục đích, dữ liệu tối thiểu ở từng chiều, quyền truy cập, vòng đời và phạm vi xác nhận xóa. Phần dữ liệu không cần cho nhiệm vụ nên ở ngoài ranh giới provider ngay từ đầu.
+An integration meeting minimization goals must specify purpose, minimal data in each direction, access permissions, lifecycle, and deletion confirmation scope. Data unnecessary for the task should remain outside the provider boundary from the start.

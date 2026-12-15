@@ -1,55 +1,55 @@
-# Policy Decision Point (PDP) trong PBAC: ra quyết định truy cập theo chính sách và vòng đời danh tính IAM
+# Policy Decision Point (PDP) in PBAC: Making Access Decisions from Policies and the IAM Identity Lifecycle
 
-## 1. PDP là gì và tại sao quan trọng?
+## 1. What is a PDP and why does it matter?
 
-Trong bài này, **PBAC** được hiểu là **Policy-Based Access Control**: kiểm soát truy cập dựa trên những **chính sách được định nghĩa, quản trị và thực thi có hệ thống**. **Policy Decision Point (PDP)** là thành phần **đánh giá một yêu cầu truy cập dựa trên chính sách và dữ liệu ngữ cảnh đáng tin cậy**, rồi trả về kết quả quyết định cho thành phần thực thi.
+In this lesson, **PBAC** refers to **Policy-Based Access Control**: access control based on **systematically defined, governed, and enforced policies**. The **Policy Decision Point (PDP)** is the component that **evaluates an access request against policies and trusted contextual data**, then returns the resulting decision to the enforcement component.
 
-Ví dụ, nhân viên Lan gửi yêu cầu **READ** báo cáo của Dự án Atlas. PDP không chỉ hỏi “Lan có đăng nhập thành công hay không?” mà phải đánh giá những điều kiện đã được tổ chức phê duyệt:
+For example, employee Lan sends a request to **READ** a report for Project Atlas. The PDP does not merely ask “did Lan log in successfully?”; it must evaluate conditions approved by the organization:
 
-- Lan là chủ thể nào, thuộc identity và quan hệ làm việc nào?
-- Báo cáo thuộc organization, project và phân loại dữ liệu nào?
-- Lan có role/entitlement hoặc phê duyệt nào cho hành động READ?
-- Các thuộc tính và quyền đó **còn hiệu lực ở thời điểm yêu cầu** không?
-- Có quy tắc **deny** ưu tiên, yêu cầu MFA tăng cường hoặc hạn chế đặc quyền không?
+- Which subject is Lan, and which identity and employment relationship does she hold?
+- Which organization, project, and data classification does the report belong to?
+- What roles/entitlements or approvals does Lan hold for the READ action?
+- Are those attributes and permissions **still effective at the request time**?
+- Is there an overriding **deny** rule, a step-up MFA requirement, or a privilege restriction?
 
-Nếu các điều kiện phù hợp, PDP có thể trả **Permit**. Nếu không, PDP trả **Deny**, **NotApplicable** hoặc **Indeterminate** tùy mô hình quyết định. **Policy Enforcement Point (PEP)** mới là thành phần thực sự cho phép hoặc chặn request tại API/resource server. PDP **đề xuất quyết định theo policy**, còn PEP **thực thi quyết định**.
+If all conditions hold, the PDP may return **Permit**. Otherwise, it returns **Deny**, **NotApplicable**, or **Indeterminate** depending on the decision model. The **Policy Enforcement Point (PEP)** is the component that actually allows or blocks the request at the API/resource server. The PDP **renders the policy decision**, while the PEP **enforces the decision**.
 
-Trong module quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, PDP đặc biệt quan trọng vì quyền phải đổi khi nhân viên gia nhập, chuyển vị trí, kết thúc hợp đồng; khi ứng dụng đồng bộ qua **SCIM**; khi **IdP/SSO** thay đổi phiên xác thực; và khi **RBAC/ABAC** quyết định quyền tại tài nguyên. Một PDP dùng dữ liệu cũ có thể tạo **quyền truy cập tồn dư** ngay cả khi hệ thống IAM đã ghi nhận sự kiện Leaver.
+In the **Joiner–Mover–Leaver (JML)** identity lifecycle management module, the PDP is especially crucial because permissions must change when employees join, transfer roles, or end contracts; when applications synchronize via **SCIM**; when **IdP/SSO** alters authentication sessions; and when **RBAC/ABAC** governs resource access. A PDP relying on stale data can create **residual access** even after the IAM system has recorded a Leaver event.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể phân biệt PDP/PEP/PIP/PAP; thiết kế request và response quyết định; hiểu Permit/Deny/NotApplicable/Indeterminate, obligations và chính sách kết hợp; xử lý dữ liệu cũ, lỗi phụ thuộc và tenant; nối quyết định với HRIS, IdP, OAuth/OIDC, SCIM, RBAC/ABAC; kiểm thử, giám sát và đối soát quyền hiệu lực xuyên suốt JML.
+After this lesson, learners can distinguish PDP/PEP/PIP/PAP; design decision requests and responses; understand Permit/Deny/NotApplicable/Indeterminate, obligations, and combining policies; handle stale data, dependency failures, and tenants; link decisions to HRIS, IdP, OAuth/OIDC, SCIM, RBAC/ABAC; and test, monitor, and reconcile effective permissions throughout JML.
 
-## 2. PBAC khác RBAC và ABAC ở góc nhìn nào?
+## 2. How does PBAC differ from RBAC and ABAC in perspective?
 
-Tên gọi **PBAC** trong tài liệu và sản phẩm có thể được dùng theo những cách khác nhau; ở đây trọng tâm là **Policy-Based Access Control**. Đây là cách tổ chức quyền quanh **bộ chính sách được đánh giá lúc có yêu cầu**, có thể dùng role, attribute, quan hệ, ownership, thời điểm và ngữ cảnh làm đầu vào. PBAC không nhất thiết là một chuẩn kỹ thuật độc lập hoặc một mô hình thay thế hoàn toàn RBAC/ABAC.
+The term **PBAC** may be used differently across documentation and products; here the focus is **Policy-Based Access Control**. It is a way of organizing authorization around a **policy set evaluated at request time**, using roles, attributes, relationships, ownership, time, and context as inputs. PBAC is not necessarily an independent technical standard or a complete replacement for RBAC/ABAC.
 
-| Mô hình/khái niệm | Điểm nhấn | Ví dụ trong PDP |
+| Model/concept | Emphasis | Example inside the PDP |
 | --- | --- | --- |
-| **RBAC** — Role-Based Access Control | Quyền theo vai trò và phạm vi role | Người có role ReportReader tại org-a có thể READ |
-| **ABAC** — Attribute-Based Access Control | Điều kiện trên thuộc tính subject/resource/action/environment | Cho phép khi project của người dùng trùng project của báo cáo |
-| **ReBAC/relationship rules** | Quan hệ giữa người, nhóm và tài nguyên | Tác giả hoặc người được chia sẻ trực tiếp có quyền đọc |
-| **PBAC** — Policy-Based Access Control | Quản trị và đánh giá những quy tắc quyết định tập trung/phi tập trung có kiểm soát | Kết hợp role, project, clearance, MFA và deny khẩn cấp |
-| **PDP** | Nơi tính toán quyết định theo các quy tắc | Trả Permit/Deny và chỉ thị thực thi liên quan |
+| **RBAC** — Role-Based Access Control | Permissions by role and role scope | Users with `ReportReader` in `org-a` may READ |
+| **ABAC** — Attribute-Based Access Control | Conditions on subject/resource/action/environment attributes | Allow when user's project matches report's project |
+| **ReBAC/relationship rules** | Relationships among people, groups, and resources | Author or directly shared users have read access |
+| **PBAC** — Policy-Based Access Control | Controlled centralized/decentralized governance and evaluation of decision rules | Combine role, project, clearance, MFA, and emergency deny |
+| **PDP** | Where decisions are computed according to rules | Returns Permit/Deny and related enforcement directives |
 
-Ví dụ, tổ chức có chính sách: “Cho phép **xuất** báo cáo nếu người dùng thuộc dự án tương ứng, được cấp entitlement EXPORT, dữ liệu nằm trong mức clearance, có phiên xác thực đủ mới và không có lệnh đình chỉ”. PDP có thể kết hợp **RBAC + ABAC + điều kiện step-up**, thay vì chỉ kiểm tra một role.
+For example, the organization has a policy: “Permit **exporting** reports if the user belongs to the corresponding project, has been granted the EXPORT entitlement, the data falls within their clearance level, the authentication session is sufficiently fresh, and no suspension order applies.” The PDP can combine **RBAC + ABAC + step-up conditions**, rather than checking a single role.
 
-**Không được coi quyền đã đăng nhập là quyền trên dữ liệu.** SSO/MFA trả lời về xác thực, còn PDP cần đánh giá ủy quyền dựa trên tài nguyên và chính sách hiện hành.
+**Never treat being logged in as having permission on data.** SSO/MFA answers authentication, whereas the PDP must evaluate authorization against resources and current policies.
 
-## 3. Bốn thành phần PAP, PDP, PIP và PEP
+## 3. Four components: PAP, PDP, PIP, and PEP
 
-Trong các kiến trúc kiểm soát truy cập theo policy, đặc biệt những mô hình tham chiếu như **XACML**, thường phân biệt bốn trách nhiệm:
+In policy-based access control architectures—especially reference models like **XACML**—four responsibilities are commonly separated:
 
-| Thành phần | Tên đầy đủ | Trách nhiệm | Rủi ro nếu triển khai sai |
+| Component | Full name | Responsibilities | Risk if misimplemented |
 | --- | --- | --- | --- |
-| **PAP** | Policy Administration Point | Tạo, phê duyệt, phiên bản hóa và phân phối chính sách | Policy quá rộng, thay đổi không kiểm soát |
-| **PDP** | Policy Decision Point | Đánh giá yêu cầu theo policy và thuộc tính | Quyết định sai vì quy tắc hoặc dữ liệu sai |
-| **PIP** | Policy Information Point | Cung cấp thuộc tính, entitlement và quan hệ đáng tin cậy | Dữ liệu HR/organization/role cũ hoặc không đúng người |
-| **PEP** | Policy Enforcement Point | Chặn/cho request theo quyết định và thực thi obligations | API bỏ qua Deny, không kiểm tra object-level authorization |
+| **PAP** | Policy Administration Point | Author, approve, version, and distribute policies | Overly broad policies, uncontrolled edits |
+| **PDP** | Policy Decision Point | Evaluate requests against policies and attributes | Wrong decisions due to faulty rules or data |
+| **PIP** | Policy Information Point | Supply trusted attributes, entitlements, and relationships | Stale HR/org/role data or wrong-person data |
+| **PEP** | Policy Enforcement Point | Allow/block requests per decision and enforce obligations | API ignores Deny or skips object-level authorization |
 
-Một hệ thống có thể triển khai cả bốn vai trò trong **một service** hoặc tách thành các service, thư viện và kho dữ liệu. PDP không bắt buộc là một microservice độc lập. Điều quan trọng là **ranh giới trách nhiệm** và việc API không thể tự bỏ qua quyết định.
+A system can run all four roles inside **one service** or split them across services, libraries, and data stores. The PDP does not have to be a standalone microservice. What matters are **clear responsibility boundaries** and ensuring APIs cannot bypass decisions.
 
-### Sơ đồ kiến trúc
+### Architecture diagram
 
 ~~~mermaid
 flowchart TD
@@ -63,28 +63,28 @@ flowchart TD
     U["User / Workload / OAuth client"] --> API["API / PEP"]
     API -->|"Subject, action, resource, context"| PDP
     PDP -->|"Permit / Deny / NotApplicable / Indeterminate"| API
-    API -->|"Chỉ khi thực thi quyết định hợp lệ"| RES["Protected resource"]
+    API -->|"Only when valid decision is enforced"| RES["Protected resource"]
     API --> AUD["Audit, monitoring, reconciliation"]
     PDP --> AUD
 ~~~
 
-**PDP có thể trả Permit nhưng API vẫn cần từ chối** nếu PEP không thể hoàn thành một nghĩa vụ bắt buộc (obligation) hoặc trạng thái bảo mật thay đổi trước khi thực thi. Ngược lại, **PDP trả Deny nhưng API vẫn trả dữ liệu** là lỗi thực thi nghiêm trọng, không thể sửa chỉ bằng thay policy.
+**The PDP may return Permit, yet the API must still deny** if the PEP cannot satisfy a mandatory obligation or if security state changes before execution. Conversely, **the PDP returning Deny while the API still serves data** is a critical enforcement flaw that cannot be fixed merely by editing policies.
 
-## 4. PDP nhận đầu vào gì?
+## 4. What inputs does the PDP receive?
 
-Một yêu cầu đánh giá thường gồm **subject, action, resource và environment/context**, cùng metadata bảo đảm request đến từ PEP được tin cậy.
+An evaluation request typically includes **subject, action, resource, and environment/context**, plus metadata ensuring the request comes from a trusted PEP.
 
-| Nhóm dữ liệu | Trường minh họa | Yêu cầu kiểm chứng |
+| Data group | Illustrative fields | Verification requirements |
 | --- | --- | --- |
-| **Subject** | identityId, identityType, employmentRelation, clientId | ID ổn định, nguồn/issuer đúng, mapping đáng tin |
-| **Action** | READ, EXPORT, APPROVE, DELETE | Được ánh xạ từ operation thật tại API, không tin tên do client tùy chọn |
-| **Resource** | resourceId, ownerOrganization, projectId, classification | Thuộc tính được tải từ backend/nguồn tài nguyên tin cậy |
-| **Environment** | requestTime, sessionAssurance, device posture | Thời điểm server và tín hiệu có nguồn đáng tin |
-| **Authorization context** | grantedScopes, activeRoles, directACL, approvals | Phân biệt quyền đã phê duyệt với quyền đang hiệu lực |
-| **Policy metadata** | policySetId, policyVersion, evaluationMode | Xác định bộ quy tắc dùng để đánh giá |
-| **Correlation metadata** | requestId, tenantContext, targetService | Đối soát và kiểm toán, tránh trộn tenant |
+| **Subject** | `identityId`, `identityType`, `employmentRelation`, `clientId` | Stable ID, right source/issuer, trusted mapping |
+| **Action** | READ, EXPORT, APPROVE, DELETE | Mapped from actual API operation; never trust client-chosen names |
+| **Resource** | `resourceId`, `ownerOrganization`, `projectId`, `classification` | Attributes loaded from trusted backend/resource source |
+| **Environment** | `requestTime`, `sessionAssurance`, device posture | Server timestamp and signals from trusted sources |
+| **Authorization context** | `grantedScopes`, `activeRoles`, `directACL`, approvals | Distinguish approved rights from currently effective rights |
+| **Policy metadata** | `policySetId`, `policyVersion`, `evaluationMode` | Identify which ruleset is evaluated |
+| **Correlation metadata** | `requestId`, `tenantContext`, `targetService` | Reconciliation and auditing; prevent tenant mixing |
 
-Ví dụ **JSON request minh họa**, không phải schema chính thức của XACML hay một sản phẩm:
+Example **illustrative JSON request**, not an official schema of XACML or any specific product:
 
 ~~~json
 {
@@ -111,28 +111,28 @@ Ví dụ **JSON request minh họa**, không phải schema chính thức của X
 }
 ~~~
 
-Các giá trị subject, organization và token audience **phải được PEP lấy/kiểm tra từ nguồn tin cậy**, không tự tin một đối tượng JSON bất kỳ do trình duyệt gửi.
+Values for subject, organization, and token audience **must be retrieved/verified by the PEP from trusted sources**, never blindly trusting an arbitrary JSON object sent by a browser.
 
-### Không biến input từ client thành bằng chứng quyền
+### Do not turn client inputs into proof of access
 
-Nếu request HTTP chứa **X-Role: Admin** hoặc **X-Tenant-Id: org-b**, chúng chỉ là dữ liệu do phía gọi có thể tự đặt. PEP phải xác minh danh tính và quyền tenant trước khi lập **decision request** cho PDP. PDP không thể cứu một hệ thống mà lớp chuẩn hóa đầu vào đã giả mạo chủ thể.
+If an HTTP request contains **X-Role: Admin** or **X-Tenant-Id: org-b**, those are simply caller-modifiable values. The PEP must verify identity and tenant permissions before assembling a **decision request** for the PDP. A PDP cannot rescue a system whose input-normalization layer allows subject spoofing.
 
-## 5. PDP trả kết quả gì? Bốn trạng thái thường gặp
+## 5. What results does the PDP return? Four common states
 
-Trong mô hình quyết định kiểu **XACML**, các kết quả tiêu biểu gồm:
+In an **XACML-style** decision model, typical outcomes include:
 
-| Decision | Nghĩa | Hành động PEP thường cần làm |
+| Decision | Meaning | Action the PEP usually needs to take |
 | --- | --- | --- |
-| **Permit** | Policy phù hợp cho phép request | Chỉ cho phép khi tất cả điều kiện thực thi và obligations đạt |
-| **Deny** | Policy kết luận không được phép | Chặn request |
-| **NotApplicable** | Không có policy/rule phù hợp để quyết định | Thường **không cho phép** theo deny-by-default ở mức áp dụng |
-| **Indeterminate** | Không thể xác định Permit/Deny/NotApplicable do lỗi hay dữ liệu thiếu | **Không cho phép**; phân biệt lỗi để xử lý vận hành |
+| **Permit** | Applicable policy allows the request | Allow only when all execution conditions and obligations pass |
+| **Deny** | Policy concludes access is not allowed | Block the request |
+| **NotApplicable** | No policy/rule applies to decide | Usually **deny** per deny-by-default at enforcement scope |
+| **Indeterminate** | Cannot determine Permit/Deny/NotApplicable due to error or missing data | **Deny**; distinguish error for operational handling |
 
-**NotApplicable khác Deny:** NotApplicable nói rằng không có quy tắc áp dụng, còn Deny là kết quả chính sách từ chối. Khi áp dụng deny-by-default, PEP hoặc lớp policy gốc **ánh xạ cả hai thành không cấp quyền**, nhưng vẫn nên giữ mã lý do khác nhau trong audit.
+**NotApplicable differs from Deny:** NotApplicable states no rule applied, whereas Deny is an explicit policy refusal. Under deny-by-default, the PEP or root policy layer **maps both to not granting access**, while preserving distinct reason codes in audit logs.
 
-**Indeterminate khác Deny:** nếu PIP timeout, không có đủ dữ liệu, PDP có thể trả Indeterminate. API không được biến điều đó thành Permit; có thể trả lỗi vận hành phù hợp như **503** hoặc một phản hồi được contract định nghĩa, thay vì giả vờ đã đánh giá đầy đủ và báo 403.
+**Indeterminate differs from Deny:** if the PIP times out or lacks enough data, the PDP may return Indeterminate. The API must never convert this into Permit; it may return an appropriate operational error such as **503** or a contract-defined response rather than pretending a complete evaluation returned 403.
 
-### Response và obligations minh họa
+### Illustrative response and obligations
 
 ~~~json
 {
@@ -152,101 +152,101 @@ Trong mô hình quyết định kiểu **XACML**, các kết quả tiêu biểu 
 }
 ~~~
 
-Đây là **mô hình minh họa**. Hệ thống phải định nghĩa rõ **obligation nào bắt buộc**, cách PEP phản hồi khi không thực hiện được và chính sách ghi log. Không gửi bí mật token, mật khẩu hoặc toàn bộ hồ sơ HR trong response.
+This is an **illustrative model**. Systems must clearly define **which obligations are mandatory**, how the PEP responds when they cannot be fulfilled, and logging policy. Never include token secrets, passwords, or full HR records in the response.
 
-## 6. Obligations và advice: quyết định có thể kèm điều kiện thực thi
+## 6. Obligations and advice: decisions may carry execution conditions
 
-PDP có thể trả về **obligations** (nghĩa vụ phải thi hành) hoặc **advice** (hướng dẫn không mang cùng tính bắt buộc tùy mô hình). Trong cách dùng kiểu XACML, một obligation gắn với quyết định phải được PEP xử lý để quyết định được thi hành đúng. Nếu không thể thi hành obligation bắt buộc, PEP **không được âm thầm coi Permit là thành công**.
+The PDP can return **obligations** (duties that must be executed) or **advice** (guidance without the same mandatory force, depending on the model). In XACML-style usage, an obligation attached to a decision must be fulfilled by the PEP for the decision to take effect properly. If a mandatory obligation cannot be fulfilled, the PEP **must not silently treat Permit as successful**.
 
-| Kết quả phụ | Ví dụ | Hành động phù hợp |
+| Additional output | Example | Appropriate handling |
 | --- | --- | --- |
-| Obligation: audit | Phải ghi dấu vết giao dịch xuất dữ liệu | PEP bảo đảm yêu cầu kiểm toán được đáp ứng trước khi hoàn tất theo thiết kế |
-| Obligation: data masking | Chỉ trả trường đã được ẩn dữ liệu nhạy cảm | Không trả dữ liệu thô nếu không áp dụng masking được |
-| Obligation: response filtering | Loại bỏ cột ngoài scope | Đảm bảo cả đường export/download tuân thủ |
-| Advice: user message | Gợi ý yêu cầu phê duyệt tài nguyên | Không thay thế quyết định bảo mật |
-| Step-up required | Cần xác thực nâng mức trước thao tác | Thường thiết kế thành challenge/flow riêng, sau đó **đánh giá lại** |
+| Obligation: audit | Must record an audit trail of data export | PEP ensures audit requirement is satisfied before completion per design |
+| Obligation: data masking | Return only fields with sensitive data masked | Never return raw data if masking cannot be applied |
+| Obligation: response filtering | Strip out-of-scope columns | Ensure export/download paths also comply |
+| Advice: user message | Suggest requesting resource approval | Does not replace a security decision |
+| Step-up required | Needs stronger auth before operation | Usually modeled as a separate challenge/flow, then **re-evaluated** |
 
-Không phải mọi engine có khái niệm obligations giống nhau. Cần đọc contract thực tế và định nghĩa rõ PEP, PDP, ứng dụng nào chịu trách nhiệm. Nếu rule yêu cầu **step-up**, không chỉ trả Permit kèm chuỗi “MFA” rồi cho request đi qua; phải xác minh mức bảo đảm thực sự trước khi tiếp tục.
+Not every engine shares the same obligations concept. Read the actual contract and clearly define which PEP, PDP, or application owns each responsibility. If a rule requires **step-up**, do not simply return Permit with a string “MFA” and let the request proceed; verify the actual assurance level before continuing.
 
-## 7. Một chu trình đánh giá hoàn chỉnh
+## 7. A complete evaluation cycle
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant RP as Application / PEP
     participant IdP as IdP / Verifier
     participant PIP as PIP / Trusted sources
     participant PDP as PDP / Policy engine
     participant DB as Protected resource
-    User->>RP: Yêu cầu READ report-42
-    RP->>IdP: Kiểm chứng phiên/token khi cần
-    IdP-->>RP: Subject và authentication evidence
-    RP->>DB: Đọc metadata report thật theo quyền hệ thống
+    User->>RP: Request READ report-42
+    RP->>IdP: Verify session/token when needed
+    IdP-->>RP: Subject and authentication evidence
+    RP->>DB: Read real report metadata with system privilege
     DB-->>RP: organizationId, projectId, classification
-    RP->>PDP: Decision request đã chuẩn hóa
-    PDP->>PIP: Lấy role, employment, project và policy inputs
-    PIP-->>PDP: Thuộc tính + version + freshness
+    RP->>PDP: Normalized decision request
+    PDP->>PIP: Fetch roles, employment, project, and policy inputs
+    PIP-->>PDP: Attributes + version + freshness
     PDP->>PDP: Evaluate policy / combining algorithm
     PDP-->>RP: Decision + obligations + metadata
-    alt Permit, obligations thực thi được
-        RP->>DB: Đọc tài nguyên có kiểm soát
-        DB-->>RP: Dữ liệu được phép
-        RP-->>User: Response phù hợp
+    alt Permit and obligations enforceable
+        RP->>DB: Read resource under control
+        DB-->>RP: Permitted data
+        RP-->>User: Appropriate response
     else Deny / NotApplicable / Indeterminate
-        RP-->>User: Từ chối hoặc lỗi theo contract
+        RP-->>User: Deny or error per contract
     end
 ~~~
 
-Sơ đồ minh họa; nhiều ứng dụng xác thực token ngay tại gateway, dùng PDP nhúng trong service hoặc có PIP cache. Mọi triển khai đều cần bảo đảm **PEP không bị bypass**, **policy decision dùng đúng ngữ cảnh** và **quyền tại đối tượng được kiểm tra ở đường truy cập thực tế**.
+The diagram is illustrative; many applications validate tokens right at a gateway, run an embedded PDP inside the service, or cache PIP data. Every deployment must ensure **the PEP cannot be bypassed**, **policy decisions use accurate context**, and **object permissions are checked on the actual access path**.
 
-## 8. Thu thập thuộc tính: trách nhiệm của PIP và sự thận trọng của PDP
+## 8. Attribute collection: PIP duties and PDP caution
 
-Một PDP đánh giá tốt vẫn có thể cho phép sai nếu thuộc tính đầu vào **sai người, sai nguồn hoặc quá cũ**. Những nguồn thường gặp:
+A sound PDP can still allow improper access if input attributes belong to the **wrong person, wrong source, or are stale**. Common sources include:
 
-| Nhóm thuộc tính | Nguồn có thẩm quyền | Nguồn bản sao/quan sát |
+| Attribute group | Authoritative source | Replica/observed source |
 | --- | --- | --- |
-| Employment status, start/end date | HRIS hoặc nguồn bảo trợ được chỉ định | IAM, IdP, ứng dụng |
-| Department, jobCode | HRIS | Directory, token, SCIM User |
-| Project assignment | Nguồn quản lý dự án/chủ tài nguyên | Nhóm IdP, SaaS ACL |
-| Approved roles/entitlements | IGA và chủ tài nguyên theo phê duyệt | IdP group, app role |
-| Authentication assurance | IdP/verifier theo hợp đồng | OIDC/SAML assertion, session |
+| Employment status, start/end date | HRIS or designated sponsor source | IAM, IdP, applications |
+| Department, `jobCode` | HRIS | Directory, token, SCIM User |
+| Project assignment | Project management / resource owner source | IdP groups, SaaS ACLs |
+| Approved roles/entitlements | IGA and resource owner per approval | IdP groups, app roles |
+| Authentication assurance | IdP/verifier per contract | OIDC/SAML assertion, session |
 | Resource owner/tenant | Resource database/catalog | API request metadata |
-| Workload owner/environment | Service catalog/cloud IAM | Credential và token metadata |
-| Emergency restrictions | SOC/IAM governance theo quyền hạn | Revocation/deny store |
+| Workload owner/environment | Service catalog/cloud IAM | Credential and token metadata |
+| Emergency restrictions | SOC/IAM governance per authority | Revocation/deny store |
 
-**Nguồn có thẩm quyền là theo từng thuộc tính.** Không mặc định IdP quyết định tình trạng lao động vì IdP có claim department; không lấy bản ghi SaaS cập nhật gần nhất làm nguồn chuẩn cho mọi trường.
+**Authoritative sources are defined per attribute.** Do not assume the IdP decides employment status just because it has a `department` claim; do not treat the most recently updated SaaS record as the canonical truth for every field.
 
-PDP hoặc PIP cần phân biệt **value thật**, **UNKNOWN**, **MISSING**, **UNVERIFIED** và **STALE**. Nếu PIP không có quyền đọc employmentStatus, không được gán ACTIVE theo mặc định để phục vụ tính sẵn sàng.
+The PDP or PIP must distinguish **true values**, **UNKNOWN**, **MISSING**, **UNVERIFIED**, and **STALE**. If the PIP lacks permission to read `employmentStatus`, never default it to ACTIVE for the sake of availability.
 
-## 9. Identity correlation: ghép đúng subject trước khi quyết định
+## 9. Identity correlation: matching the right subject before deciding
 
-Quyết định sẽ sai nghiêm trọng nếu dữ liệu của người A được gắn vào tài khoản B. Trong JML, cần phân biệt **person**, **employment/worker relation**, **IAM identity**, **IdP subject**, **application account**.
+Decisions fail severely if person A's data is attached to account B. In JML, distinguish **person**, **employment/worker relation**, **IAM identity**, **IdP subject**, and **application account**.
 
-Các nguyên tắc:
+Principles:
 
-1. Ưu tiên **ID ổn định** và liên kết đã được xác minh theo namespace/tenant.
-2. Với OIDC, phân biệt định danh bởi **issuer + subject**, không dùng riêng **sub** để ghép xuyên mọi issuer.
-3. Với SCIM, **id do SP cấp** khác **externalId do provisioning client quản lý**; lưu mapping đúng target.
-4. Email, họ tên, username và số điện thoại là dữ liệu có thể thay đổi/tái sử dụng, **không đủ để tự gộp identity**.
-5. Nếu nhiều ứng viên hoặc mapping xung đột, **không cấp quyền dựa trên kết quả khớp mơ hồ**; mở exception có người chịu trách nhiệm.
+1. Prefer **stable IDs** and verified links scoped by namespace/tenant.
+2. With OIDC, distinguish identities by **issuer + subject**; never rely on **sub** alone across multiple issuers.
+3. With SCIM, an **SP-assigned id** differs from an **externalId managed by the provisioning client**; store accurate per-target mappings.
+4. Emails, full names, usernames, and phone numbers can change or be recycled and **are insufficient to merge identities automatically**.
+5. When multiple candidates or conflicting mappings appear, **do not grant access on an ambiguous match**; open an exception with an accountable owner.
 
-Ví dụ, nhân viên nghỉ rồi được tuyển lại có thể giữ cùng personId nhưng có employmentId mới. PDP phải xét **quan hệ đang có hiệu lực và quyền mới được phê duyệt**, không tự phục hồi role từ hợp đồng trước.
+For example, a rehired employee may retain the same `personId` while receiving a new `employmentId`. The PDP must evaluate **currently active relationships and newly approved rights**, rather than automatically restoring roles from a prior contract.
 
-## 10. Chính sách kết hợp và thứ tự ưu tiên
+## 10. Combining policies and precedence
 
-Một request có thể khớp nhiều policy. Ví dụ một rule cho **ReportReader** đọc báo cáo Atlas, còn rule khác **Deny** tất cả tài khoản bị đình chỉ. PDP cần thuật toán **policy combining** được công bố và kiểm thử.
+One request can match several policies. For example, one rule allows **ReportReader** to read Atlas reports, while another **Denies** all suspended accounts. The PDP needs a published, tested **policy combining** algorithm.
 
-| Cách kết hợp | Ý tưởng | Trường hợp cần lưu ý |
+| Combining method | Concept | Cases requiring caution |
 | --- | --- | --- |
-| **Deny-overrides** | Khi có Deny phù hợp thì ưu tiên từ chối theo ngữ nghĩa engine | Hữu ích cho quy tắc đình chỉ/thu hồi ưu tiên cao |
-| **Permit-overrides** | Khi có Permit phù hợp có thể ưu tiên cho phép | Cần đánh giá kỹ; có thể vô tình vượt hạn chế |
-| **First-applicable** | Lấy kết quả của rule áp dụng đầu tiên theo thứ tự | Phụ thuộc thứ tự, dễ gây lỗi khi thêm rule |
-| **Only-one-applicable** | Yêu cầu chỉ một policy áp dụng ở ngữ cảnh tương ứng | Giúp phát hiện chính sách chồng lấn không mong muốn |
-| **Quy tắc kết hợp tùy chỉnh** | Theo business semantics cụ thể | Cần tài liệu hóa, version và kiểm thử hồi quy |
+| **Deny-overrides** | When an applicable Deny exists, prioritize refusal per engine semantics | Useful for high-priority suspension/revocation rules |
+| **Permit-overrides** | When an applicable Permit exists, it can take precedence | Evaluate carefully; can inadvertently bypass restrictions |
+| **First-applicable** | Take the result of the first matching rule in order | Order-dependent; error-prone when adding rules |
+| **Only-one-applicable** | Require at most one policy to apply in the context | Helps surface unintended overlapping policies |
+| **Custom combining rules** | Per specific business semantics | Must be documented, versioned, and regression-tested |
 
-Tên gọi trên gợi ý các cách kết hợp phổ biến trong hệ sinh thái policy/XACML; **chi tiết với Indeterminate và NotApplicable có thể phức tạp hơn quy tắc tóm tắt**. Không tự triển khai “Deny-overrides = duyệt từng rule, gặp Deny thì dừng” mà bỏ qua ngữ nghĩa chính thức nếu dùng một engine chuẩn.
+These names reflect common combining styles in policy/XACML ecosystems; **handling of Indeterminate and NotApplicable can be subtler than a one-line summary**. Never hand-roll “Deny-overrides = loop through rules, stop on Deny” while ignoring formal semantics when using a standard engine.
 
-### Ví dụ chính sách đối kháng
+### Conflicting policy example
 
 ~~~text
 Policy A:
@@ -262,19 +262,19 @@ Policy C:
     IF resource.classification == RESTRICTED
 
 Expected:
-    Người đã Leaver không thể được mở quyền chỉ vì còn role ReportReader
+    A Leaver user cannot gain access merely by still holding the ReportReader role
 ~~~
 
-Khi có **lệnh chặn khẩn cấp**, phải đảm bảo một Permit khác không tự làm vô hiệu Deny của cơ chế được thiết kế ưu tiên. Ngoài thuật toán kết hợp, còn cần kiểm tra **policy target**, thứ tự phiên bản và thời điểm hiệu lực.
+When an **emergency block** is active, ensure no other Permit can silently neutralize the Deny designed to take precedence. Beyond the combining algorithm, verify **policy targets**, version ordering, and effective timestamps.
 
-## 11. Deny-by-default, fail-closed và trạng thái lỗi
+## 11. Deny-by-default, fail-closed, and error states
 
-Hai nguyên tắc thường song hành nhưng khác nhau:
+Two principles often go together yet mean different things:
 
-- **Deny-by-default:** không có rule/ủy quyền cho phép hợp lệ thì request không được truy cập.
-- **Fail-closed:** khi không thể xác minh điều kiện bảo mật bắt buộc, hệ thống không biến lỗi thành Permit.
+- **Deny-by-default:** if no valid allowing rule/authorization applies, the request receives no access.
+- **Fail-closed:** when a required security condition cannot be verified, the system never turns the error into a Permit.
 
-Ví dụ:
+Example:
 
 ~~~text
 result = pdp.evaluate(normalizedRequest)
@@ -295,13 +295,13 @@ if result.decision == INDETERMINATE:
     return CONTROLLED_ERROR_NO_ACCESS
 ~~~
 
-Đối với request HTTP, **401** thường là thiếu/thông tin xác thực không hợp lệ; **403** thường là không đủ quyền; **404** đôi khi được dùng để không tiết lộ sự tồn tại resource; lỗi phụ thuộc PDP/PIP có thể phù hợp với **503**. Quyết định **không trả dữ liệu** phải được giữ nguyên ngay cả khi mã HTTP khác nhau tùy contract.
+For HTTP requests, **401** typically indicates missing/invalid authentication; **403** typically indicates insufficient authorization; **404** is sometimes used to avoid disclosing resource existence; and PDP/PIP dependency errors may map to **503**. The **no-data-returned** guarantee must hold even when HTTP status codes vary by contract.
 
-**Không sử dụng “PDP timeout thì ALLOW tất cả”** làm đường dự phòng. Nếu cần vận hành offline, phải có cache policy/entitlement đáng tin, phạm vi thao tác và TTL được phê duyệt; các hành động nhạy cảm có thể cần bị từ chối khi không đủ độ mới.
+**Never use “on PDP timeout, ALLOW all”** as a fallback. If offline operation is needed, use trusted policy/entitlement caches with approved operation scopes and TTLs; sensitive actions may still require denial when freshness is insufficient.
 
-## 12. Chính sách mẫu: role, thuộc tính, đối tượng và hành động
+## 12. Sample policy: roles, attributes, objects, and actions
 
-Giả sử chỉ Analyst được phép đọc báo cáo của dự án mà họ đang tham gia. Các điều kiện:
+Suppose only Analysts may read reports for projects they are currently assigned to. Conditions:
 
 ~~~text
 policy: read-project-report-v3
@@ -325,59 +325,59 @@ Otherwise:
     the system never grants access without a valid Permit
 ~~~
 
-Đây là **mã giả policy**, không phải cú pháp chạy trực tiếp của XACML, OPA/Rego hay Spring Security. Điều kiện **classification <= approvedClearance** chỉ đúng nếu hệ thống có thứ bậc mức độ rõ ràng. Giá trị **effectiveUntil không đặt** chỉ hợp lệ khi **nguồn thẩm quyền xác nhận quan hệ không có hạn đã biết**; nếu thiếu dữ liệu do lỗi đồng bộ thì không được tự coi là vô hạn.
+This is **policy pseudocode**, not directly executable syntax in XACML, OPA/Rego, or Spring Security. The condition **classification <= approvedClearance** is valid only if the system establishes an explicit hierarchy of levels. An unset **effectiveUntil** is valid only when the **authoritative source confirms an open-ended relationship**; if data is missing due to a sync failure, do not assume it is open-ended.
 
-### Ma trận quyết định
+### Decision matrix
 
-| Subject | Resource / action | Expected | Vì sao |
+| Subject | Resource / action | Expected | Why |
 | --- | --- | --- | --- |
-| Analyst ACTIVE, dự án Atlas | READ report Atlas đúng org | Permit | Đủ entitlement và điều kiện |
-| Analyst ACTIVE, chỉ Atlas | READ report Nova | Deny | Sai assignment |
-| Analyst đã Leaver org-a | READ report org-a | Deny | Employment liên quan hết hiệu lực |
-| Analyst ACTIVE org-b, hết hợp đồng org-a | READ report org-a | Deny | Không lấy role org-b dùng cho org-a |
-| Analyst đúng project, thiếu entitlement | READ report Atlas | Deny | Thiếu phê duyệt quyền |
-| Analyst có quyền READ | DELETE report Atlas | Deny | Sai hành động |
-| Identity chưa xác minh | READ report Atlas | Không Permit | Thiếu căn cứ xác định chủ thể |
+| ACTIVE Analyst, Atlas project | READ Atlas report in right org | Permit | Meets entitlements and conditions |
+| ACTIVE Analyst, Atlas only | READ Nova report | Deny | Wrong assignment |
+| Leaver Analyst in `org-a` | READ `org-a` report | Deny | Relevant employment ended |
+| ACTIVE Analyst `org-b`, ended `org-a` contract | READ `org-a` report | Deny | Cannot use `org-b` role for `org-a` |
+| Right project Analyst, missing entitlement | READ Atlas report | Deny | Missing permission approval |
+| Analyst with READ permission | DELETE Atlas report | Deny | Wrong action |
+| Unverified identity | READ Atlas report | No Permit | Insufficient grounds for subject identity |
 
-**Kiểm thử Deny quan trọng không kém Permit.** Nếu chỉ kiểm thử bằng account quản trị hoặc chỉ kiểm tra UI, rất dễ bỏ qua lỗ hổng object-level authorization.
+**Testing Deny is just as important as testing Permit.** Testing only with admin accounts or only via the UI easily misses object-level authorization flaws.
 
-## 13. Policy Decision Point không phải IdP
+## 13. A Policy Decision Point is not an IdP
 
-**Identity Provider (IdP)** xác minh danh tính, phương thức xác thực và phát hành kết quả **SSO/OIDC/SAML**. **PDP** đánh giá **authorization** trên tài nguyên và hành động theo policy.
+An **Identity Provider (IdP)** verifies identities, authentication methods, and issues **SSO/OIDC/SAML** results. A **PDP** evaluates **authorization** over resources and actions per policy.
 
-| Công việc | IdP/Authorization Server | PDP/PEP |
+| Task | IdP/Authorization Server | PDP/PEP |
 | --- | --- | --- |
-| Người dùng đăng nhập bằng passkey/MFA | Thường chịu trách nhiệm | Dùng bằng chứng assurance nếu policy yêu cầu |
-| Phát hành ID token/assertion | Theo OIDC/SAML | Không tự xem là quyền API |
-| Cấp OAuth access token/scope | Authorization Server theo grant/policy | API kiểm tra token và scope trước/ngoài quyết định |
-| Kiểm tra quyền báo cáo của org-a | Có thể cung cấp role/claim | PDP quyết định theo resource, PEP thực thi |
-| Mover mất quyền Atlas | Có thể cập nhật group/claim | PDP cần dùng quyền hiệu lực mới và chặn ở API |
-| Leaver còn session ứng dụng | Có thể khóa login và revoke phần mình quản lý | PEP/resource server phải từ chối những đường còn hiệu lực |
+| User logs in via passkey/MFA | Typically responsible | Consumes assurance evidence if policy requires |
+| Issue ID token/assertion | Per OIDC/SAML | Not automatically treated as API permissions |
+| Issue OAuth access token/scopes | Authorization Server per grant/policy | API validates token and scope prior to/alongside decision |
+| Check `org-a` report permission | May supply roles/claims | PDP decides per resource, PEP enforces |
+| Mover loses Atlas permission | May update groups/claims | PDP must evaluate fresh effective rights and API blocks |
+| Leaver still holds app session | Can lock login and revoke managed sessions | PEP/resource server must deny remaining active paths |
 
-Mỗi ứng dụng có thể sử dụng một PDP trung tâm hoặc local PDP. Điểm mấu chốt: **SSO thành công không phải Permit**. Một session được xác thực tốt vẫn phải bị từ chối khi không có role/entitlement cần thiết hoặc khi policy ưu tiên Deny.
+Each application may use a central PDP or a local PDP. Key takeaway: **SSO success is not a Permit**. A strongly authenticated session must still be denied when lacking necessary roles/entitlements or when a Deny policy takes precedence.
 
-## 14. OAuth scope, token và quyết định PDP
+## 14. OAuth scopes, tokens, and PDP decisions
 
-Trong OAuth 2.0, **scope** là phạm vi khả năng client/token được cấp; **audience** xác định API đích. Cả hai khác với entitlement chi tiết của người dùng.
+In OAuth 2.0, **scope** describes the boundaries of capabilities granted to a client/token; **audience** identifies the target API. Both differ from fine-grained user entitlements.
 
-Ví dụ, token có **reports:read** chỉ cho biết một điều kiện cần để gọi Reports API. PDP vẫn phải kiểm tra user còn thuộc Dự án Atlas, báo cáo đúng organization, account có trạng thái hợp lệ, dữ liệu không vượt clearance và không có lệnh deny khác.
+For instance, a token with **reports:read** is only one necessary condition to invoke the Reports API. The PDP must still verify that the user still belongs to Project Atlas, the report belongs to the right organization, the account has valid status, the data fits within clearance, and no other deny rule applies.
 
-Các bước thường cần tại resource server:
+Steps typically required at a resource server:
 
-1. Kiểm tra token hợp lệ theo **issuer, audience, chữ ký/introspection, hạn và trạng thái thu hồi**.
-2. Xác định **subject + client** đáng tin và phân biệt grant người dùng với client credentials.
-3. Kiểm tra **scope** bắt buộc của endpoint.
-4. Tải resource metadata từ nguồn đáng tin, không lấy ownership từ body client.
-5. Gửi yêu cầu quyết định với identity, action, resource, tenant và policy context.
-6. Thực thi kết quả/obligations; ghi audit và không trả dữ liệu khi thiếu quyền.
+1. Validate the token for **issuer, audience, signature/introspection, expiration, and revocation status**.
+2. Establish the trusted **subject + client** and distinguish user-delegated grants from client credentials.
+3. Verify required endpoint **scopes**.
+4. Load resource metadata from a trusted source rather than taking ownership from the client body.
+5. Submit a decision request containing identity, action, resource, tenant, and policy context.
+6. Enforce the outcome/obligations; log audits and return no data when unauthorized.
 
-**ID token không dùng thay access token cho API.** OIDC scopes **openid, profile, email** không tự mở quyền nghiệp vụ. JWT tự chứa có thể giữ claim role cũ tới khi hết hạn; nếu yêu cầu thu hồi nhanh phải có cơ chế kiểm tra lại quyền hoặc chặn token theo kiến trúc.
+**ID tokens must not replace access tokens for APIs.** OIDC scopes **openid, profile, email** do not automatically unlock business rights. Self-contained JWTs can carry stale role claims until expiry; when rapid revocation is required, the architecture must support re-checking rights or blocking tokens.
 
-## 15. Nhiều organization, tenant và quan hệ lao động
+## 15. Multiple organizations, tenants, and employment relationships
 
-Một người có thể đồng thời có **hai employment relations** hợp lệ. Ví dụ Lan làm cho org-a theo hợp đồng A, đồng thời còn hợp đồng tư vấn được duyệt tại org-b. Nếu A kết thúc, PDP phải từ chối quyền xuất phát từ A nhưng vẫn có thể cho phép quyền hợp lệ của B.
+One person may concurrently hold **two valid employment relationships**. For example, Lan works for `org-a` under contract A while also holding an approved consulting contract at `org-b`. If A ends, the PDP must deny rights derived from A while still allowing valid rights under B.
 
-Ví dụ biểu diễn quan hệ:
+Example relationship representation:
 
 ~~~json
 {
@@ -399,131 +399,131 @@ Ví dụ biểu diễn quan hệ:
 }
 ~~~
 
-**Không gom mọi role của một người thành tập quyền dùng chung cho mọi tenant**. Cùng role **ReportReader** có thể chỉ hợp lệ ở org-b, còn báo cáo đang yêu cầu thuộc org-a. PDP phải gắn từng role/entitlement vào **quan hệ, resource scope và organization**.
+**Never merge all of a person's roles into a shared set applied across every tenant.** The same **ReportReader** role might be valid only in `org-b`, while the requested report belongs to `org-a`. The PDP must bind each role/entitlement to its **relationship, resource scope, and organization**.
 
-Một user được chọn tenant bằng URL hoặc header không chứng minh membership. PEP/PDP cần đối chiếu tenant đó với nguồn đáng tin và thuộc tính thật của tài nguyên. Đây là điều kiện quan trọng để ngăn **cross-tenant authorization bypass**.
+A user picking a tenant via URL or header proves nothing about membership. The PEP/PDP must verify that tenant against trusted sources and the resource's real attributes. This is essential to prevent **cross-tenant authorization bypass**.
 
-## 16. Độ mới dữ liệu: event, cache và vòng đời quyết định
+## 16. Data freshness: events, caches, and decision lifecycles
 
-PDP thường cần thời gian phản hồi nhỏ, nên có thể dùng **cache thuộc tính hoặc entitlement**. Tuy nhiên, cache có thể gây truy cập tồn dư sau Mover/Leaver.
+PDPs often need low latency, so **attribute or entitlement caching** may be used. However, caches can cause residual access after Mover/Leaver.
 
-Các mốc cần phân biệt:
+Timestamps to distinguish:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| **effectiveAt** | Khi quyết định nhân sự/quyền có hiệu lực về nghiệp vụ |
-| **recordedAt** | Khi nguồn HR/IGA ghi nhận sự kiện |
-| **receivedAt** | Khi IAM/PIP/PDP nhận cập nhật |
-| **policyPublishedAt** | Khi phiên bản policy có hiệu lực |
-| **evaluatedAt** | Khi PDP đưa ra decision |
-| **enforcedAt** | Khi PEP cho/chặn request |
-| **verifiedAt** | Khi kiểm chứng trạng thái thực tế ở target |
+| **effectiveAt** | When the HR/permission change takes business effect |
+| **recordedAt** | When HR/IGA recorded the event |
+| **receivedAt** | When IAM/PIP/PDP received the update |
+| **policyPublishedAt** | When the policy version took effect |
+| **evaluatedAt** | When the PDP issued the decision |
+| **enforcedAt** | When the PEP allowed/blocked the request |
+| **verifiedAt** | When monitoring verified actual state at the target |
 
-**updatedAt mới nhất không đồng nghĩa nguồn đáng tin nhất.** Cần dùng source authority, version/sequence, effectiveAt và policy để tránh event đến trễ ghi đè trạng thái mới.
+**Latest `updatedAt` does not equal most authoritative source.** Use source authority, version/sequence numbers, `effectiveAt`, and policy rules to prevent delayed events from overwriting newer state.
 
-Các kỹ thuật giảm stale access:
+Techniques to reduce stale access:
 
-- **Event-driven invalidation** khi HR/IGA chuyển trạng thái hoặc có lệnh thu hồi khẩn cấp.
-- **Attribute/entitlement version** và security epoch để chống dùng snapshot quá cũ.
-- **TTL khác nhau theo rủi ro:** quyền admin và dữ liệu nhạy cảm có thể yêu cầu kiểm tra gần thời gian thực.
-- **Reconciliation snapshot** định kỳ bên cạnh xử lý sự kiện tăng dần.
-- **Read-through PIP** cho một số quyết định đặc biệt, khi yêu cầu độ mới và tính sẵn sàng cho phép.
-- **Short-lived access token** và cơ chế chặn token trước hạn khi cần.
+- **Event-driven invalidation** when HR/IGA transitions state or issues emergency revocations.
+- **Attribute/entitlement versions** and security epochs to reject overly stale snapshots.
+- **Risk-tiered TTLs:** admin privileges and sensitive data may require near-real-time checks.
+- **Periodic reconciliation snapshots** alongside incremental event processing.
+- **Read-through PIP** for specific critical decisions when freshness and availability allow.
+- **Short-lived access tokens** and pre-expiry token-blocking mechanisms when needed.
 
-Không có một con số TTL phù hợp cho mọi tổ chức. Một cache 15 phút có thể ổn cho dữ liệu ít nhạy cảm nhưng vượt SLA cắt quyền của ứng dụng quản trị sản xuất.
+No single TTL fits every organization. A 15-minute cache may be fine for low-sensitivity data yet violate the revocation SLA of production admin tools.
 
-## 17. Cache quyết định PDP: khi nào có thể dùng lại Permit?
+## 17. Caching PDP decisions: when can a Permit be reused?
 
-Ngoài cache attributes, có hệ thống **cache luôn kết quả quyết định** để giảm chi phí đánh giá. Đây là vùng rủi ro vì Permit từng hợp lệ có thể trở nên sai khi subject, resource hoặc policy thay đổi.
+Beyond attribute caching, some systems **cache entire decision results** to cut evaluation cost. This is risky because a previously valid Permit can become wrong when the subject, resource, or policy changes.
 
-Một key cache an toàn phải cân nhắc **identity/issuer/tenant, action, resource ID, phiên bản policy và thuộc tính, thời điểm/độ mới cùng yếu tố ngữ cảnh**. Nếu quyết định phụ thuộc vào classification, device posture hay thời điểm, cache không chứa những yếu tố đó có thể phát lại Permit không hợp lệ.
+A safe cache key must factor in **identity/issuer/tenant, action, resource ID, policy and attribute versions, timestamp/freshness, and contextual attributes**. If a decision relies on classification, device posture, or time, a cache omitting those fields may replay an invalid Permit.
 
-| Tình huống | Rủi ro khi cache Permit | Khuyến nghị |
+| Scenario | Risk when caching Permit | Recommendation |
 | --- | --- | --- |
-| Mover chuyển project | Decision cũ vẫn cho đọc project trước | Invalidate theo employment/assignment version |
-| Leaver bị disable | Cache vẫn trả Permit | Cơ chế thu hồi ưu tiên, epoch hoặc lookup phù hợp |
-| Tài nguyên đổi owner | Permit theo owner cũ | Gắn resource version hoặc re-evaluate |
-| Device trust thay đổi | Phiên trước được tin cậy | TTL/ngữ cảnh phù hợp chính sách |
-| Thay policy khẩn cấp | Node còn dùng phiên bản trước | Phân phối policy và xác minh adoption |
+| Mover switches projects | Old decision still allows reading prior project | Invalidate by employment/assignment version |
+| Leaver disabled | Cache keeps returning Permit | Priority revocation, epochs, or direct lookups |
+| Resource changes owner | Permit based on old owner | Bind resource version or re-evaluate |
+| Device trust drops | Earlier session trusted | Policy-aligned TTL/context |
+| Emergency policy change | Node still runs earlier version | Distribute policy and verify adoption |
 
-**Không cache mãi một Permit**. Khi thiếu version hoặc không biết độ mới của một dependency quan trọng, cần không cấp quyền cho quyết định nhạy cảm theo chính sách fail-closed.
+**Never cache a Permit indefinitely.** When versions are missing or the freshness of a critical dependency is unknown, deny access for sensitive decisions per fail-closed policy.
 
-## 18. JML — PDP trong Joiner lifecycle
+## 18. JML — PDP in the Joiner lifecycle
 
-**Joiner** bắt đầu từ xác minh người mới, nguồn HR/bảo trợ, ngày bắt đầu và nhu cầu truy cập. Để PDP quyết định đúng:
+**Joiner** starts with verifying the newcomer, HR/sponsor source, start date, and access needs. For the PDP to decide accurately:
 
-1. **HRIS/nguồn bảo trợ** xác nhận person, employmentId, organization, start date và người quản lý.
-2. **IAM** liên kết person → identity → IdP account → application accounts theo ID tin cậy.
-3. **IGA/owner** phê duyệt role/entitlement; PDP không tự cấp admin chỉ từ department.
-4. **SCIM/API provisioning** tạo user/group ở target, nhưng không tự tạo quyền khi chưa có chính sách.
-5. **IdP/SSO/MFA** bảo đảm chủ thể có phương tiện xác thực theo yêu cầu.
-6. **PIP** phân phối các thuộc tính, version và effectiveAt cần cho policy.
-7. **PDP/PEP** kiểm thử các hành động **được phép** và **phải bị từ chối**.
-8. **Reconciliation** xác nhận tài khoản, quyền và trạng thái có hiệu lực tại ứng dụng.
+1. **HRIS/sponsor source** confirms person, `employmentId`, organization, start date, and manager.
+2. **IAM** links person → identity → IdP account → application accounts via trusted IDs.
+3. **IGA/owners** approve roles/entitlements; the PDP never auto-grants admin solely from department.
+4. **SCIM/API provisioning** creates target users/groups, yet does not confer access without policy.
+5. **IdP/SSO/MFA** ensures the subject holds required authenticators.
+6. **PIP** distributes attributes, versions, and `effectiveAt` needed by policies.
+7. **PDP/PEP** tests both **allowed** and **must-be-denied** actions.
+8. **Reconciliation** confirms accounts, roles, and effective state in applications.
 
-Ví dụ: account được tạo trước ngày đi làm để chuẩn bị thiết bị nhưng **start date chưa đến**. PDP phải đánh giá điều kiện thời gian và không cấp quyền nghiệp vụ sớm nếu policy không cho phép. Có thể có quyền onboarding giới hạn riêng với phê duyệt rõ ràng.
+Example: an account is created before the start date to set up hardware, while **start date has not arrived**. The PDP must evaluate time conditions and withhold business access early unless policy permits it. Limited onboarding access can exist with explicit approval.
 
-**Response SCIM 201 Created không đồng nghĩa Permit**; quyền truy cập còn cần role, thuộc tính, MFA và mốc hiệu lực.
+**A `SCIM 201 Created` response does not equal Permit**; access still requires roles, attributes, MFA, and effective windows.
 
-## 19. JML — PDP trong Mover lifecycle
+## 19. JML — PDP in the Mover lifecycle
 
-**Mover** thay đổi vai trò, dự án hoặc organization. Đây là điểm dễ phát sinh **privilege accumulation** nếu hệ thống chỉ cấp mới mà không thu hồi cũ.
+**Mover** changes roles, projects, or organizations. This is prime ground for **privilege accumulation** if systems add new rights without revoking old ones.
 
-Ví dụ:
+Example:
 
-| Quyền | Trước Mover | Sau Mover mong muốn | PDP cần nhận biết |
+| Permission | Before Mover | Desired after Mover | What the PDP must observe |
 | --- | --- | --- | --- |
-| READ Atlas | Permit | Deny | Project assignment Atlas đã hết |
-| READ Nova | Deny | Permit khi đã duyệt | Assignment Nova và entitlement hợp lệ |
-| EXPORT Atlas | Deny/Permit theo vai trò trước | Deny | Không dùng grant cũ vượt quyền |
-| ADMIN Nova | Deny | Deny trừ khi phê duyệt riêng | Không kế thừa role admin từ tên chức vụ |
+| READ Atlas | Permit | Deny | Atlas project assignment ended |
+| READ Nova | Deny | Permit once approved | Valid Nova assignment and entitlement |
+| EXPORT Atlas | Deny/Permit per old role | Deny | Do not use old grant beyond authority |
+| ADMIN Nova | Deny | Deny unless separately approved | Do not inherit admin roles from job titles |
 
-Quy trình Mover nên:
+A Mover workflow should:
 
-1. Xác định **nguồn thay đổi và effectiveAt**, so sánh version.
-2. Tính lại **expected access** từ tất cả employment/assignment còn hợp lệ.
-3. Cập nhật IdP/SCIM/IGA, cache PIP và phiên bản entitlement.
-4. Thu hồi direct ACL, role/nhóm cũ hoặc grant không còn căn cứ.
-5. Xử lý token/JWT, phiên và cache policy còn lưu claim quyền cũ theo SLA.
-6. Kiểm thử **Atlas = Deny, Nova = Permit** khi đạt đủ điều kiện, không chỉ tin trạng thái của một connector.
+1. Identify **change source and `effectiveAt`**, comparing versions.
+2. Recompute **expected access** across all still-valid employments/assignments.
+3. Update IdP/SCIM/IGA, PIP caches, and entitlement versions.
+4. Revoke direct ACLs, old roles/groups, or unjustified grants.
+5. Handle JWTs/tokens, sessions, and policy caches holding old role claims per SLA.
+6. Test **Atlas = Deny, Nova = Permit** once qualified, rather than trusting a single connector status.
 
-Nếu cần **quyền bàn giao tạm thời**, policy ngoại lệ phải có owner, phạm vi, căn cứ phê duyệt và thời hạn. PDP không nên giữ Permit vô hạn chỉ vì có một record “temporary” chưa có end date.
+If **temporary handover permissions** are needed, exception policies require an owner, scope, approval basis, and expiration. The PDP should never preserve Permit indefinitely simply because a “temporary” record lacks an end date.
 
-## 20. JML — PDP trong Leaver lifecycle
+## 20. JML — PDP in the Leaver lifecycle
 
-**Leaver** kết thúc quan hệ làm việc. Nếu PAM/IGA/HRIS đã đổi trạng thái mà PDP còn dùng thuộc tính ACTIVE hoặc quyền cũ, ứng dụng có thể tiếp tục cho phép truy cập.
+**Leaver** ends an employment relationship. If PAM/IGA/HRIS changed status while the PDP still evaluates an `ACTIVE` attribute or stale rights, applications may keep granting access.
 
-Các lớp cần phối hợp:
+Layers to coordinate:
 
-| Lớp | Việc làm | Giới hạn |
+| Layer | Action | Limitation |
 | --- | --- | --- |
-| HRIS/nguồn bảo trợ | Xác nhận trạng thái, end date và mốc cắt quyền | Không quản lý mọi account và token |
-| IAM/IGA | Tính quyền mong muốn, phát sự kiện thu hồi | Quyền thực tế có thể cập nhật trễ |
-| IdP/SSO | Khóa xác thực mới, revoke phiên do IdP quản lý | RP/SP có phiên riêng |
-| SCIM | Deactivate user, sửa group/assignment ở app hỗ trợ | Không tự thu hồi mọi local credential/token |
-| PIP/PDP | Dùng employment/entitlement mới, xóa Permit cache cũ | Cần propagation/verification |
-| PEP/resource server | Từ chối request theo quyền mới | JWT offline có thể còn hạn nếu không recheck |
-| Local application | Thu hồi PAT, API key, ACL, session | Đường đăng nhập không qua IdP có thể còn |
+| HRIS/sponsor source | Confirm status, end date, and cutoff time | Does not manage every account and token |
+| IAM/IGA | Compute desired access, emit revocation events | Actual permissions may update late |
+| IdP/SSO | Lock new logins, revoke IdP-managed sessions | RPs/SPs hold independent sessions |
+| SCIM | Deactivate user, adjust groups/assignments in supported apps | Does not revoke all local credentials/tokens |
+| PIP/PDP | Use fresh employment/entitlements, clear old Permit caches | Needs propagation/verification |
+| PEP/resource server | Deny requests under fresh rights | Offline JWTs stay valid unless rechecked |
+| Local application | Revoke PATs, API keys, ACLs, sessions | Non-SSO login paths may remain |
 
-**Đổi employmentStatus sang TERMINATED không tự làm mọi token đã phát hành mất hiệu lực**. Tùy hệ thống, cần token introspection, denylist, security epoch, refresh-token/grant revocation, policy recheck hoặc TTL được chấp nhận. Với tài nguyên nhạy cảm, PDP/PEP cần chặn quyền trong giới hạn SLA đã công bố.
+**Flipping `employmentStatus` to TERMINATED does not automatically invalidate every issued token.** Depending on the system, you may need token introspection, denylists, security epochs, refresh-token/grant revocation, policy rechecks, or acceptable TTLs. For sensitive resources, PEP/PDP must block access within published SLAs.
 
-Nếu một người còn hợp đồng hợp lệ ở org-b, không tự vô hiệu mọi quyền của họ chỉ vì hợp đồng org-a kết thúc. PDP phải **gắn quyết định với quan hệ và organization của resource**.
+If someone still holds a valid contract in `org-b`, do not disable all their permissions merely because the `org-a` contract ended. The PDP must **bind decisions to the resource's relationship and organization**.
 
-## 21. Workload identity và PDP cho truy cập máy–máy
+## 21. Workload identity and the PDP for machine-to-machine access
 
-PDP không chỉ dành cho người dùng SSO. Một **service account, CI/CD job hoặc workload** có thể gọi API bằng OAuth client credentials, certificate hoặc workload identity federation.
+PDPs are not only for SSO human users. A **service account, CI/CD job, or workload** can call APIs using OAuth client credentials, certificates, or workload identity federation.
 
-Thuộc tính workload cần thiết:
+Essential workload attributes:
 
-- **serviceId/workloadId** ổn định và issuer/namespace tin cậy;
-- **ownerTeam** hoặc sponsor còn hiệu lực;
-- **environment** như development, staging, production;
-- **applicationId** và mục đích workload;
-- **allowedResources**, **permittedActions**, scopes và audience;
-- **credential status**, thời hạn, policy/grant version;
-- **lifecycleStatus**: active, suspended, decommissioned.
+- Stable `serviceId`/`workloadId` and trusted issuer/namespace;
+- Active `ownerTeam` or sponsor;
+- `environment` such as development, staging, or production;
+- `applicationId` and workload purpose;
+- `allowedResources`, `permittedActions`, scopes, and audience;
+- `credential status`, expiration, and policy/grant version;
+- `lifecycleStatus`: active, suspended, decommissioned.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 Permit EXPORT(report) IF
@@ -538,47 +538,47 @@ Permit EXPORT(report) IF
     AND noExplicitDeny
 ~~~
 
-Không yêu cầu bot bấm **MFA push của nhân viên** mỗi lần gọi API. Workload cần credential máy, scope ngắn và tối thiểu, chủ sở hữu cùng quy trình revoke riêng. Khi owner nghỉ việc, cần **chuyển trách nhiệm, rà soát các secret cá nhân đã biết và entitlement**, không tự xóa dịch vụ sản xuất vẫn có nhiệm vụ hợp lệ.
+Do not force bots to tap an employee's **MFA push** on every API call. Workloads need machine credentials, short minimal scopes, accountable owners, and dedicated revocation flows. When an owner leaves, **transfer ownership and review personal secrets and entitlements**, rather than deleting production services with valid duties.
 
-## 22. PDP và sự nhất quán giữa policy với dữ liệu
+## 22. PDP and consistency between policies and data
 
-Trong hệ thống phân tán, các node PDP có thể sử dụng **phiên bản policy khác nhau**, còn PIP có thể đồng bộ chậm. Đây là rủi ro cho một quyết định vừa bị thu hồi khẩn cấp.
+In distributed systems, PDP nodes may run **different policy versions**, while PIPs may sync with lag. This poses a risk right after an urgent revocation.
 
-Các cơ chế cần cân nhắc:
+Mechanisms to consider:
 
-| Vấn đề | Dấu hiệu | Giải pháp thiết kế |
+| Issue | Symptom | Design solution |
 | --- | --- | --- |
-| Node A dùng policy v12, node B dùng v11 | Cùng request cho kết quả khác | Policy version pinning, rollout và quan sát adoption |
-| PIP nhận event HR đến trễ | Employment bị ghi lại ACTIVE sau Leaver | Source sequence/version, idempotent updates |
-| Độ trễ revoke khẩn cấp | Permit cũ còn trên API | Priority deny, invalidation, security epoch |
-| Rule thay đổi không được kiểm thử | Phát sinh false deny hàng loạt | Policy-as-code, review, unit/integration tests |
-| PDP cache theo identity nhưng không theo resource | Permit của Atlas dùng cho Nova | Cache key đầy đủ hoặc không cache decision |
-| Request có nhiều quyền trực tiếp và role kế thừa | Bỏ sót đường cho phép khác | Tính effective access và thuật toán kết hợp nhất quán |
+| Node A runs policy v12, node B runs v11 | Identical requests produce different outcomes | Policy version pinning, rollout and adoption monitoring |
+| PIP receives delayed HR event | Employment overwritten back to ACTIVE after Leaver | Source sequence/version, idempotent updates |
+| Emergency revocation lag | Old Permit persists at API | Priority deny, invalidation, security epoch |
+| Untested rule changes | Widespread false denies | Policy-as-code, review, unit/integration tests |
+| PDP caches by identity without resource | Permit for Atlas reused for Nova | Complete cache keys or no decision caching |
+| Request has both direct grants and inherited roles | Another allow path missed | Compute effective access and consistent combining rules |
 
-Không có giao dịch nguyên tử tự động giữa **HRIS, IGA, IdP, nhiều PDP và mọi SaaS**. Phải thiết kế **eventual consistency có kiểm soát**, phân loại deadline theo rủi ro và dùng reconciliation để chứng minh trạng thái cuối.
+There is no automatic atomic transaction spanning **HRIS, IGA, IdP, multiple PDPs, and every SaaS app**. Engineer **controlled eventual consistency**, set deadlines by risk tier, and use reconciliation to verify final state.
 
-## 23. Threat model: những cách PDP/PEP bị vượt qua
+## 23. Threat model: how PDP/PEP gets bypassed
 
-| Kiểu lỗi/rủi ro | Ví dụ | Kiểm soát |
+| Flaw/risk type | Example | Control |
 | --- | --- | --- |
-| **PEP bypass** | Endpoint download không gọi PDP | Enforcement tại mọi đường API, integration tests |
-| **IDOR/BOLA** | Đổi reportId đọc dữ liệu người khác | Object-level check dựa trên resource thật |
-| **Cross-tenant bypass** | Scope read nhưng gọi tenant khác | Tenant membership và resource ownership check |
-| **Spoofed subject attributes** | Client gửi role = Admin | Chỉ dùng nguồn/claim đã xác minh |
-| **Confused deputy** | Service có quyền rộng dùng để đọc tài nguyên ngoài ủy quyền của caller | Kiểm tra cả actor, delegated subject và quyền theo resource |
-| **Policy injection/unsafe expressions** | Input người dùng được nối thành policy rồi evaluate | Schema validation, policy immutable/versioned, không eval input tùy ý |
-| **Stale Permit cache** | Quyền Atlas còn sau Mover | Cache invalidation và version |
-| **Overly broad default policy** | Không khớp rule thì Permit | Deny-by-default và negative tests |
-| **Incorrect combining algorithm** | Permit khác vô hiệu emergency deny | Test deny priority và conflict |
-| **Incomplete obligations** | Permit export nhưng không áp masking | PEP không trả dữ liệu nếu nghĩa vụ bắt buộc thất bại |
-| **Policy outage fail-open** | PDP timeout thì API ALLOW | Fail-closed và error status phù hợp |
-| **Uncontrolled admin override** | Quyền khẩn cấp không có owner/hạn | Approval, monitoring, SoD và expiry |
+| **PEP bypass** | Download endpoint skips PDP | Enforcement on every API path, integration tests |
+| **IDOR/BOLA** | Changing `reportId` reads others' data | Object-level checks on real resource metadata |
+| **Cross-tenant bypass** | Read scope used against another tenant | Tenant membership and resource ownership checks |
+| **Spoofed subject attributes** | Client sends `role = Admin` | Rely solely on verified sources/claims |
+| **Confused deputy** | Broadly privileged service reads resources beyond caller's authority | Check actor, delegated subject, and per-resource rights |
+| **Policy injection/unsafe expressions** | User input concatenated into policy and evaluated | Schema validation, immutable/versioned policies, never eval raw input |
+| **Stale Permit cache** | Atlas access persists after Mover | Cache invalidation and versioning |
+| **Overly broad default policy** | Unmatched rules yield Permit | Deny-by-default and negative tests |
+| **Incorrect combining algorithm** | Another Permit overrides emergency deny | Test deny priority and conflicts |
+| **Incomplete obligations** | Export permitted without masking | PEP withholds data if mandatory obligation fails |
+| **Policy outage fail-open** | PDP times out so API ALLOWs | Fail-closed and appropriate error status |
+| **Uncontrolled admin override** | Emergency privileges lack owner/expiry | Approval, monitoring, SoD, and expiration |
 
-**Confused deputy** đặc biệt đáng chú ý với service-to-service. Nếu API trung gian gọi một API khác bằng quyền service của chính nó, PDP phải bảo đảm service không dùng đặc quyền rộng đó để mở dữ liệu mà **người gọi gốc không được ủy quyền**, khi nghiệp vụ yêu cầu kiểm tra quyền người dùng được ủy quyền.
+**Confused deputy** deserves special scrutiny in service-to-service calls. If an intermediary API calls another API using its own service privileges, the PDP must ensure the service cannot leverage that broad privilege to expose data **the original caller is unauthorized for** when user-context authorization is required.
 
-## 24. Mã giả xây dựng một PDP an toàn
+## 24. Pseudocode for building a safe PDP
 
-Mã giả sau là khung giáo dục, không phải API trực tiếp của OPA, XACML hoặc Spring Security.
+The pseudocode below is an educational framework, not a direct API for OPA, XACML, or Spring Security.
 
 ~~~text
 evaluateAccess(decisionRequest):
@@ -628,13 +628,13 @@ evaluateAccess(decisionRequest):
     )
 ~~~
 
-**Indeterminate** trong ví dụ phải được PEP xử lý **không cho truy cập**. Nếu policy không áp dụng, engine có thể trả **NotApplicable**; cách gộp kết quả do policy root và PEP quyết định.
+**Indeterminate** in this example must be handled by the PEP as **no access**. If no policy applies, the engine may return **NotApplicable**; root policies and PEPs decide aggregation.
 
-Trong hệ thống thật, cần thêm xử lý timeout, bounded retries, circuit breaker, caching an toàn, theo dõi phiên bản, schema validation, phân biệt yêu cầu đọc với thao tác thay đổi trạng thái và bảo vệ audit.
+Real systems also require timeouts, bounded retries, circuit breakers, safe caching, version tracking, schema validation, separation between reads and state-changing operations, and audit protection.
 
-## 25. Tích hợp PDP vào API/Java một cách đúng trách nhiệm
+## 25. Integrating a PDP into API/Java with clear responsibilities
 
-Trong ứng dụng Java, có thể triển khai kiểm tra quyền tại **service layer**, kết hợp **Spring Security** cho authentication/scope và policy client cho quyết định truy cập chi tiết.
+In Java applications, permission checks can live in the **service layer**, pairing **Spring Security** for authentication/scopes with a policy client for fine-grained access decisions.
 
 ~~~java
 @Service
@@ -656,7 +656,7 @@ public class ReportService {
         PolicyResult result = policyClient.evaluate(
                 PolicyRequest.forRead(auth, report));
 
-        // Permit chỉ có hiệu lực khi được xác minh và obligations đạt.
+        // Permit is valid only once verified and obligations are fulfilled.
         if (!result.isVerifiedPermit()) {
             throw new AccessDeniedException("Access denied");
         }
@@ -665,74 +665,74 @@ public class ReportService {
 }
 ~~~
 
-**Đoạn mã là ví dụ định hướng, không biên dịch độc lập**: PolicyDecisionClient/PolicyResult là kiểu minh họa, ứng dụng cần định nghĩa cách lấy verified identity, resource metadata và kiểm tra obligations. Trong triển khai thật, **result.isVerifiedPermit()** phải gắn với source, policy version, nghĩa vụ bắt buộc và cơ chế xác minh tính toàn vẹn của quyết định nếu PDP chạy từ xa.
+**This snippet is an illustrative example and does not compile standalone**: `PolicyDecisionClient`/`PolicyResult` are conceptual types; the application must define how verified identity and resource metadata are obtained and how obligations are checked. In production, **result.isVerifiedPermit()** must verify source, policy version, mandatory obligations, and decision integrity if the PDP is remote.
 
-Lưu ý:
+Notes:
 
-- Cần cấu hình OAuth2 Resource Server, mapping scope và **method security** đúng nếu dùng **@PreAuthorize**.
-- Đừng tin **organizationId** do client gửi; lấy từ report đã đọc trong backend và verified identity.
-- Nếu PDP lỗi, **không catch exception rồi trả dữ liệu**.
-- Method security dựa trên proxy có những trường hợp self-invocation không được intercept; không chỉ dựa vào một annotation mà bỏ qua boundary khác.
-- Endpoint export, download, batch, GraphQL resolver hoặc background task cũng phải kiểm tra quyền.
-- Với thao tác cập nhật, cần xử lý **TOCTOU**: trạng thái tài nguyên có thể đổi từ lúc kiểm tra tới lúc ghi; cân nhắc transaction, version check hoặc điều kiện truy cập cùng thao tác theo mô hình dữ liệu.
+- Configure OAuth2 Resource Server, scope mapping, and **method security** properly if using **@PreAuthorize**.
+- Never trust **organizationId** supplied by the client; read it from the backend-loaded report and verified identity.
+- If the PDP errors, **never catch the exception and still return data**.
+- Proxy-based method security has self-invocation cases that skip interception; do not rely solely on one annotation while ignoring other boundaries.
+- Export, download, batch endpoints, GraphQL resolvers, and background tasks must also check permissions.
+- For updates, handle **TOCTOU**: resource state can change between check and write; consider transactions, version checks, or conditional writes matching the data model.
 
-## 26. Policy-as-code và quản trị PAP
+## 26. Policy-as-code and PAP governance
 
-PDP chỉ đáng tin nếu bộ policy đầu vào có quy trình quản trị tốt. **Policy Administration Point** cần:
+A PDP is only as trustworthy as the governance over its input policies. The **Policy Administration Point** needs:
 
-1. Quy định **owner, reviewer và approver** cho nhóm chính sách.
-2. Lưu chính sách dưới dạng **versioned artifacts**, có mô tả mục đích, tài nguyên, hành động và ranh giới tenant.
-3. Có **kiểm thử tự động** cho Permit, Deny, NotApplicable, Indeterminate và các ngoại lệ.
-4. Kiểm tra **thay đổi rủi ro cao** như thêm Permit rộng, đổi thứ tự ưu tiên hoặc bỏ deny.
-5. Triển khai theo quy trình được duyệt: staging, canary/shadow evaluation khi phù hợp và rollback có kiểm soát.
-6. Xác nhận **mọi PDP node nhận phiên bản policy cần thiết** trước khi tuyên bố rollout hoàn tất.
-7. Theo dõi **break-glass** và temporary policy bằng owner, hạn sử dụng, giới hạn phạm vi và audit.
-8. Có cơ chế phản ứng khẩn cấp để hạn chế quyền nếu phát hiện lộ dữ liệu hoặc quyền tồn dư.
+1. Designated **owners, reviewers, and approvers** for policy groups.
+2. Policies stored as **versioned artifacts** documenting purpose, resources, actions, and tenant boundaries.
+3. **Automated tests** covering Permit, Deny, NotApplicable, Indeterminate, and exceptions.
+4. Review of **high-risk changes** such as adding broad Permits, reordering precedence, or removing denies.
+5. Approved rollout processes: staging, canary/shadow evaluation where appropriate, and controlled rollbacks.
+6. Verification that **all PDP nodes received the required policy version** before declaring rollout complete.
+7. Tracking **break-glass** and temporary policies with owners, expiries, scope limits, and audits.
+8. Emergency response mechanisms to restrict access if data leaks or residual access are detected.
 
-**Shadow mode** có thể chạy đánh giá policy mới mà không cho phép nó tự thay đổi enforcement, nhằm so sánh quyết định mới/cũ. Tuy nhiên không được dùng kết quả shadow “Permit” làm quyền thật khi bản phát hành chưa được phê duyệt.
+**Shadow mode** evaluates new policies without letting them alter enforcement so old and new decisions can be compared. Never use a shadow “Permit” as real permissions before the release is approved.
 
-Nội dung policy có thể gắn với repository và CI/CD, nhưng **không phải cứ dùng Git là đã có kiểm soát**. Quy trình approval, test và quản lý quyền deploy vẫn phải được thực thi.
+Policies can live in repositories with CI/CD, yet **merely using Git does not equal control**. Approvals, tests, and deployment permissions must still be enforced.
 
-## 27. Kiểm thử PDP: quyết định, độ mới và PEP enforcement
+## 27. Testing the PDP: decisions, freshness, and PEP enforcement
 
-Một bộ test đủ tốt cần kiểm thử **logic PDP** và **thực thi tại API**.
+A solid test suite verifies both **PDP logic** and **API enforcement**.
 
-| Case | Điều kiện | Kết quả mong đợi |
+| Case | Condition | Expected outcome |
 | --- | --- | --- |
-| T01 | Employee ACTIVE, đúng project, entitlement và resource | Permit |
-| T02 | Employee ACTIVE, sai project | Deny hoặc kết quả policy tương ứng, PEP chặn |
-| T03 | Employee đã Leaver đúng org | Không Permit |
-| T04 | Cùng người ACTIVE org-b nhưng đã Leaver org-a, request org-a | Không Permit |
-| T05 | Request thiếu thuộc tính quan trọng do PIP timeout | Indeterminate, PEP không trả dữ liệu |
-| T06 | Không có policy phù hợp | NotApplicable, PEP deny-by-default |
-| T07 | Permit nhưng masking obligation thất bại | PEP không trả dữ liệu thô |
-| T08 | Role Reader nhưng action DELETE | Không Permit |
-| T09 | Token đúng chữ ký nhưng sai audience | Request bị chặn trước/ngoài PDP |
-| T10 | Token có scope read nhưng không có ownership | Deny ở policy/resource |
-| T11 | Cache Permit trước Mover | Bị invalidation hoặc không dùng vượt freshness |
-| T12 | Policy mới có emergency deny, node cũ chưa nhận | Chặn theo quy trình rollout và consistency |
-| T13 | Client tự khai role admin | Không được nâng quyền |
-| T14 | Workload dev gọi API prod | Deny |
-| T15 | Account chưa liên kết identity chắc chắn | Không Permit |
-| T16 | API download bypass gateway | Integration test phải phát hiện thiếu PEP |
+| T01 | ACTIVE Employee, right project, entitlement, and resource | Permit |
+| T02 | ACTIVE Employee, wrong project | Deny or matching policy outcome; PEP blocks |
+| T03 | Leaver Employee in target org | No Permit |
+| T04 | Same person ACTIVE in `org-b` but Leaver in `org-a`, requesting `org-a` | No Permit |
+| T05 | Missing critical attribute due to PIP timeout | Indeterminate; PEP returns no data |
+| T06 | No matching policy | NotApplicable; PEP deny-by-default |
+| T07 | Permit but masking obligation fails | PEP returns no raw data |
+| T08 | Reader role attempting DELETE action | No Permit |
+| T09 | Validly signed token with wrong audience | Blocked prior to/outside PDP |
+| T10 | Token with read scope lacking ownership | Denied by policy/resource check |
+| T11 | Cached Permit from before Mover | Invalidated or not used past freshness bound |
+| T12 | New policy adds emergency deny, old node hasn't received it | Blocked per rollout and consistency controls |
+| T13 | Client self-asserts admin role | No privilege escalation |
+| T14 | Dev workload calls prod API | Deny |
+| T15 | Account not reliably linked to identity | No Permit |
+| T16 | Download API bypasses gateway | Integration test catches missing PEP |
 
-Một **unit test PDP** chỉ chứng minh kết quả engine trên dữ liệu mô phỏng. Cần **integration test** ở API/resource server để chứng minh Deny thật sự chặn dữ liệu, kể cả đường API phụ hoặc giao diện mobile.
+A **PDP unit test** only proves engine behavior on simulated inputs. **Integration tests** on APIs/resource servers are required to prove Deny actually blocks data, including secondary APIs or mobile endpoints.
 
-### Property-based hoặc invariant tests
+### Property-based or invariant tests
 
-Các bất biến đáng kiểm tra:
+Invariants worth verifying:
 
-- **Thêm một Deny ưu tiên cao không được mở quyền mới** theo combining contract đã chọn.
-- **Đổi tenant trong request không tự tạo membership**.
-- **Tăng mức nhạy cảm resource không được tự tăng quyền** nếu policy không cho phép.
-- **Leaver không được truy cập nhờ cache Permit cũ** ngoài giới hạn SLA đã duyệt.
-- **PDP/PEP lỗi không được trả tài nguyên** ngoài đường dự phòng đã phê duyệt.
+- **Adding a high-priority Deny must not open new permissions** under the chosen combining contract.
+- **Changing tenant in the request must not manufacture membership.**
+- **Raising resource sensitivity must not increase access** unless policy permits it.
+- **Leavers must not gain access via stale Permit caches** beyond approved SLA bounds.
+- **PDP/PEP errors must not return resources** outside approved fallback paths.
 
-## 28. Audit decision và dấu vết enforcement
+## 28. Decision auditing and enforcement trails
 
-Để giải thích một lỗi phân quyền, cần biết **PDP đã quyết định gì** và **PEP đã làm gì**. Nếu chỉ log HTTP 200/403 mà không có policy version, rất khó tìm nguồn sai lệch.
+To troubleshoot an authorization failure, you must know **what the PDP decided** and **what the PEP did**. Logging only HTTP 200/403 without policy version makes tracing discrepancies difficult.
 
-Ví dụ audit metadata minh họa:
+Illustrative audit metadata example:
 
 ~~~json
 {
@@ -753,133 +753,133 @@ Ví dụ audit metadata minh họa:
 }
 ~~~
 
-Đây không phải chuẩn log bắt buộc. **Không ghi bearer token, refresh token, password, private key, OTP seed hoặc nguyên bộ hồ sơ HR**. Nên lưu ID tham chiếu, policy/attribute version, reason code không nhạy cảm, tenant/resource scope và kết quả enforcement.
+This is not a mandatory log standard. **Never log bearer tokens, refresh tokens, passwords, private keys, OTP seeds, or full HR files.** Store reference IDs, policy/attribute versions, non-sensitive reason codes, tenant/resource scopes, and enforcement outcomes.
 
-Với quyết định Permit, **kiểm toán nên phân biệt quyền đã được cho phép về logic và dữ liệu thật sự được trả**. Với lỗi PEP, cần phát hiện trường hợp **PDP Deny nhưng resource vẫn được truy cập**; đây là tín hiệu nghiêm trọng hơn một lỗi 403 thông thường.
+For Permit decisions, **audits should distinguish logically permitted access from data actually returned**. For PEP errors, detect cases where **the PDP returned Deny yet the resource was still accessed**; this is a far graver signal than a routine 403.
 
-## 29. Chỉ số vận hành và SLO cho PDP
+## 29. Operational metrics and SLOs for PDPs
 
-| Chỉ số | Ý nghĩa | Cần phân loại |
+| Metric | Meaning | Breakdown dimensions |
 | --- | --- | --- |
-| **Decision latency p95/p99** | Độ trễ đánh giá chính sách | Theo loại ứng dụng, khu vực, mức rủi ro |
-| **Permit/Deny/NotApplicable/Indeterminate ratio** | Phân phối kết quả để phát hiện bất thường | Không suy ít Deny là an toàn |
-| **PIP timeout / attribute stale rate** | Chất lượng và độ mới dữ liệu đầu vào | HR, IGA, project, workload |
-| **Policy version adoption** | Node PDP đã nhận bản policy cần thiết chưa | Theo cluster/tenant |
-| **Unexpected deny rate** | Người đủ quyền bị cản trở | Joiner/Mover và target |
-| **Unauthorized allow findings** | Quyền được mở sai phát hiện qua audit/test | Theo độ nhạy và nguồn sai |
-| **Leaver residual access** | Quyền còn hoạt động sau mốc thu hồi | Theo API, token, local app |
-| **Time to verified revocation** | Từ sự kiện đến lúc PEP thực sự từ chối | Theo SLA/risk class |
-| **Obligation execution failure** | Permit không thể thực thi yêu cầu bảo mật bắt buộc | Audit, masking, step-up |
-| **Policy evaluation coverage** | Endpoint/hành động có kiểm tra quyền hay không | Kể cả download, batch, admin |
+| **Decision latency p95/p99** | Policy evaluation latency | App type, region, risk tier |
+| **Permit/Deny/NotApplicable/Indeterminate ratio** | Outcome distribution to spot anomalies | Never infer safety from low Deny counts |
+| **PIP timeout / attribute stale rate** | Input data quality and freshness | HR, IGA, project, workload |
+| **Policy version adoption** | Whether PDP nodes received needed policies | By cluster/tenant |
+| **Unexpected deny rate** | Eligible users blocked | Joiner/Mover and targets |
+| **Unauthorized allow findings** | Improper grants found via audits/tests | By sensitivity and root source |
+| **Leaver residual access** | Access remaining active post-revocation | By API, token, local app |
+| **Time to verified revocation** | Event to actual PEP refusal | By SLA/risk class |
+| **Obligation execution failure** | Permit unable to fulfill mandatory security duties | Audit, masking, step-up |
+| **Policy evaluation coverage** | Endpoints/actions actually checked | Including downloads, batches, admin |
 
-Không có một ngưỡng latency hay TTL đúng cho mọi hệ thống. PDP trong dịch vụ nhạy cảm có thể đánh đổi hiệu năng lấy độ mới cao hơn; nhưng việc tăng tốc bằng **bỏ qua authorization** không phải tối ưu hợp lệ.
+No single latency or TTL threshold fits every system. A sensitive service's PDP may trade latency for higher freshness; however, speeding things up by **skipping authorization** is never a valid optimization.
 
-SLO nên phân biệt **tính sẵn sàng kỹ thuật của PDP**, **tính đúng đắn quyết định** và **thời gian quyền bị thu hồi có hiệu lực**. Một PDP luôn trả response nhanh nhưng dùng entitlement cũ vẫn có thể gây sự cố.
+SLOs should distinguish **PDP technical availability**, **decision accuracy**, and **time for revocations to take effect**. A PDP responding quickly using stale entitlements can still cause an incident.
 
-## 30. Quy trình xử lý lỗi PDP và sai lệch quyền
+## 30. Handling PDP failures and permission drift
 
-Một quy trình vận hành có thể theo các bước:
+An operational workflow can follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện false deny / unauthorized allow / evaluation error"] --> B["Khoanh vùng subject, tenant, action, resource"]
-    B --> C{"PDP decision nào?"}
-    C -->|"Deny hoặc NotApplicable"| D["Kiểm tra policy, attributes, scope và approval"]
-    C -->|"Indeterminate"| E["Kiểm tra PIP/PDP lỗi, không cấp quyền"]
-    C -->|"Permit nhưng truy cập sai"| F["Kiểm tra policy, PEP và effective access"]
-    D --> G["Xác định nguồn thẩm quyền và version"]
+    A["Detect false deny / unauthorized allow / evaluation error"] --> B["Isolate subject, tenant, action, resource"]
+    B --> C{"Which PDP decision?"}
+    C -->|"Deny or NotApplicable"| D["Check policy, attributes, scope, and approvals"]
+    C -->|"Indeterminate"| E["Check PIP/PDP error; do not grant access"]
+    C -->|"Permit but improper access"| F["Check policy, PEP, and effective access"]
+    D --> G["Identify authoritative source and version"]
     E --> G
     F --> G
-    G --> H["Đánh giá rủi ro, chặn đường sai theo quy trình"]
-    H --> I["Sửa policy/attribute/mapping/enforcement"]
-    I --> J["Test positive + negative, readback ở API"]
-    J --> K{"Đã xác minh?"}
-    K -->|"Chưa"| L["Giữ incident mở, owner, deadline"]
+    G --> H["Assess risk; block improper path per workflow"]
+    H --> I["Fix policy/attributes/mapping/enforcement"]
+    I --> J["Positive + negative tests; API readback"]
+    J --> K{"Verified?"}
+    K -->|"No"| L["Keep incident open, owner, deadline"]
     L --> J
-    K -->|"Rồi"| M["Audit, đóng case và cải thiện kiểm soát"]
+    K -->|"Yes"| M["Audit, close case, strengthen controls"]
 ~~~
 
-**False deny** có thể gây gián đoạn công việc nhưng không nên sửa bằng cách cấp **Admin** chung. **Unauthorized allow** là rủi ro bảo mật cần ưu tiên đánh giá tác động, chặn đường quyền sai, rà soát truy cập đã xảy ra và kiểm thử hồi quy.
+**False denies** can disrupt work, yet should never be fixed by granting blanket **Admin**. **Unauthorized allows** are security risks requiring priority impact assessment, blocking the improper path, reviewing historical access, and regression testing.
 
-Khi điều tra, không kết luận “không có rò rỉ” nếu log thiếu dữ liệu hoặc hệ thống không theo dõi từng access. Báo cáo phải phản ánh giới hạn quan sát.
+During investigations, never conclude “no leakage” if logs lack data or fail to track individual accesses. Reports must state observability limits.
 
-## 31. Tình huống thực hành: Mover và PDP dùng dữ liệu cũ
+## 31. Hands-on scenario: Mover and a PDP using stale data
 
-**Bối cảnh:** Nhân viên Minh có role Analyst thuộc Dự án Atlas. Ngày 01/12/2026 lúc 09:00 +07:00, hệ thống dự án xác nhận Minh chuyển sang Nova. IAM/IGA đã tính quyền mục tiêu:
+**Context:** Employee Minh holds the Analyst role on Project Atlas. On 2026-12-01 at 09:00 +07:00, the project system confirms Minh transfers to Nova. IAM/IGA computes target access:
 
 - **READ Atlas = Deny**.
-- **READ Nova = Permit** sau khi đã cấp entitlement.
-- **DELETE báo cáo = Deny** ở cả hai nếu chỉ có role đọc.
+- **READ Nova = Permit** once entitlement is granted.
+- **DELETE reports = Deny** on both if only holding a read role.
 
-Nhưng ở thời điểm 09:05, Reports API vẫn trả dữ liệu Atlas. Phân tích phát hiện PDP node đang dùng snapshot **approvedProjects = [Atlas]** từ trước 09:00.
+Yet at 09:05, the Reports API still serves Atlas data. Investigation reveals the PDP node is evaluating an `approvedProjects = [Atlas]` snapshot from before 09:00.
 
-### Xác định nguyên nhân
+### Identifying root causes
 
-1. Kiểm tra sự kiện nguồn có **effectiveAt** và version đúng chưa.
-2. Kiểm tra IAM/IGA đã thu hồi role/entitlement Atlas và cấp Nova đúng quy trình chưa.
-3. Kiểm tra PIP cache và PDP node đang dùng **attributeSnapshotVersion** nào.
-4. Kiểm tra token JWT/phiên có chứa claim project cũ, và PEP lấy claim đó hay gọi PIP.
-5. Kiểm tra **direct ACL** hoặc role cục bộ ở ứng dụng có cấp Atlas ngoài PDP không.
-6. Kiểm tra response PDP và enforcement thật, tránh nhầm PDP Deny nhưng API vẫn cho.
+1. Verify whether the source event carried the right **effectiveAt** and version.
+2. Verify whether IAM/IGA revoked Atlas roles/entitlements and granted Nova properly.
+3. Check the PIP cache and which **attributeSnapshotVersion** the PDP node is using.
+4. Check whether the JWT/session holds stale project claims, and whether the PEP reads those claims or calls the PIP.
+5. Check whether **direct ACLs** or local app roles grant Atlas outside the PDP.
+6. Check PDP responses and actual enforcement, avoiding confusion where the PDP says Deny yet the API still permits.
 
-### Cách xử lý đúng
+### Proper remediation
 
-- Tạm hạn chế truy cập Atlas theo cơ chế bảo vệ được ủy quyền.
-- Invalidate hoặc cập nhật PIP/PDP cache theo **source version**, không sửa trực tiếp claim đã phát hành.
-- Thu hồi những entitlement/ACL và phiên/token cần thiết để đáp ứng SLA.
-- Rà soát kết quả tại **mọi node/route** của Reports API.
-- Kiểm thử các trường hợp **READ Atlas = Deny; READ Nova = Permit; DELETE = Deny**.
-- Lưu thời điểm quyền Atlas thật sự bị chặn và những ngoại lệ chưa xử lý.
+- Temporarily restrict Atlas access via authorized protective controls.
+- Invalidate or refresh PIP/PDP caches by **source version**, without manually altering issued claims.
+- Revoke necessary entitlements/ACLs and sessions/tokens to meet SLA.
+- Verify results across **all nodes/routes** of the Reports API.
+- Test **READ Atlas = Deny; READ Nova = Permit; DELETE = Deny**.
+- Record when Atlas access was truly blocked and any unresolved exceptions.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1:** PDP trả Permit có đủ để chắc chắn người dùng đã được cấp quyền thực tế không?
+**Question 1:** Is a PDP returning Permit enough to guarantee the user actually received effective access?
 
-**Trả lời:** Chưa. PEP phải thực thi đúng Permit cùng obligations và các điều kiện cần thiết; dữ liệu nguồn/policy phải đúng và đủ mới.
+**Answer:** Not yet. The PEP must enforce the Permit along with obligations and necessary conditions; source data and policies must be accurate and fresh.
 
-**Câu 2:** PDP trả NotApplicable có đồng nghĩa Permit vì không có rule cấm không?
+**Question 2:** Does a PDP returning NotApplicable mean Permit because no forbidding rule matched?
 
-**Trả lời:** Không. Theo deny-by-default, không có Permit hợp lệ thì không được cấp quyền.
+**Answer:** No. Under deny-by-default, without a valid Permit, access is not granted.
 
-**Câu 3:** Một phiên SSO có MFA mạnh có thể truy cập Atlas sau Mover không?
+**Question 3:** Can an SSO session with strong MFA access Atlas after Mover?
 
-**Trả lời:** Không nếu quyền Atlas đã hết. Authentication assurance không thay thế authorization trên tài nguyên.
+**Answer:** Not if Atlas permissions have ended. Authentication assurance does not substitute for resource authorization.
 
-**Câu 4:** Cập nhật group ở IdP có tự thay mọi cache và JWT cũ không?
+**Question 4:** Does updating a group in the IdP automatically update every cache and old JWT?
 
-**Trả lời:** Không. Cần cơ chế cập nhật attribute, cache, policy và token phù hợp với mục tiêu thu hồi.
+**Answer:** No. Mechanisms to update attributes, caches, policies, and tokens aligned with revocation goals are required.
 
-**Câu 5:** Owner của bot nghỉ việc có đồng nghĩa xóa bot production ngay không?
+**Question 5:** If a bot's owner leaves the company, should the production bot be deleted immediately?
 
-**Trả lời:** Không. Cần chuyển owner, rà soát credential cá nhân và entitlement; chỉ decommission khi workload không còn nhiệm vụ hợp lệ.
+**Answer:** No. Transfer ownership, review personal credentials and entitlements; decommission only when the workload no longer has a valid purpose.
 
-## 32. Checklist triển khai PDP trong PBAC
+## 32. PDP deployment checklist in PBAC
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Thuật ngữ PBAC và mô hình policy được định nghĩa? | Phạm vi Policy-Based Access Control, engine và contract quyết định |
-| PAP/PDP/PIP/PEP có trách nhiệm rõ? | Owner, đường dữ liệu, đường enforcement |
-| Input có subject/action/resource/context đủ? | Stable identity, trusted tenant, backend resource metadata |
-| Subject và account được liên kết đúng? | Source ID, issuer/sub, SCIM mapping; không dùng email đơn thuần |
-| Policy có được phê duyệt và phiên bản hóa? | Policy owner, review, test, rollout/rollback |
-| Có phân biệt Permit/Deny/NotApplicable/Indeterminate? | Response contract và mặc định không cấp quyền |
-| Có combining algorithm rõ và test deny priority? | Xử lý conflict, exception, emergency revoke |
-| Obligations/advice có semantics rõ? | PEP biết khi nào phải từ chối Permit chưa thể thực thi |
-| Có deny-by-default và fail-closed? | PDP/PIP lỗi không trả tài nguyên |
-| Có kiểm tra object- và function-level authorization? | API/mobile/export/download đều qua PEP |
-| Có kiểm tra token issuer/audience/scope? | IdP/OIDC, resource server và claim mapping đúng |
-| Attribute source và freshness rõ? | HRIS/IGA/project/workload authority matrix |
-| Cache key/TTL và invalidation đúng? | Policy version, attribute version, tenant, resource/action |
-| Có hỗ trợ nhiều employment/tenant? | Không mang role từ quan hệ A sang B |
-| Joiner được nghiệm thu theo quyền thực tế? | Provisioning, MFA, Permit/Deny tests và readback |
-| Mover có thu hồi quyền cũ và cập nhật PDP? | Recompute rights, cache/token và direct ACL |
-| Leaver có chặn phiên/token và quyền đích? | IdP, SCIM, RP, PEP, workload/PAT, residual access |
-| Workload có định danh/owner/quyền riêng? | Service catalog, environment, credential lifecycle |
-| Có audit decision và PEP enforcement? | Correlation ID, policy version, reason, target, readback |
-| Có kiểm thử sự cố phụ thuộc và rollout? | Timeout, stale data, mixed policy versions, rollback |
+| Are PBAC terminology and policy model defined? | Scope of Policy-Based Access Control, engine, and decision contract |
+| Do PAP/PDP/PIP/PEP have clear responsibilities? | Owners, data flows, enforcement paths |
+| Do inputs cover subject/action/resource/context completely? | Stable identity, trusted tenant, backend resource metadata |
+| Are subjects and accounts correlated accurately? | Source ID, issuer/sub, SCIM mapping; never rely on email alone |
+| Are policies approved and versioned? | Policy owner, reviews, tests, rollout/rollback |
+| Are Permit/Deny/NotApplicable/Indeterminate distinguished? | Response contract and default non-grant |
+| Is a clear combining algorithm in place with deny-priority tests? | Conflict handling, exceptions, emergency revokes |
+| Are obligations/advice semantics explicit? | PEP knows when to reject unenforceable Permits |
+| Are deny-by-default and fail-closed enforced? | PDP/PIP failures do not return resources |
+| Are object- and function-level authorization checked? | API/mobile/export/download all pass through PEP |
+| Are token issuer/audience/scope validated? | IdP/OIDC, resource server, and claim mapping accurate |
+| Are attribute sources and freshness explicit? | HRIS/IGA/project/workload authority matrix |
+| Are cache keys/TTLs and invalidation accurate? | Policy version, attribute version, tenant, resource/action |
+| Are multiple employments/tenants supported? | Never bleed roles from relationship A into B |
+| Is Joiner accepted based on effective access? | Provisioning, MFA, Permit/Deny tests, readback |
+| Does Mover revoke old rights and update the PDP? | Recompute rights, caches/tokens, and direct ACLs |
+| Does Leaver block sessions/tokens and target permissions? | IdP, SCIM, RP, PEP, workload/PAT, residual access |
+| Do workloads have dedicated identities/owners/rights? | Service catalog, environment, credential lifecycle |
+| Are PDP decisions and PEP enforcement audited? | Correlation ID, policy version, reason, target, readback |
+| Are dependency failures and rollouts tested? | Timeouts, stale data, mixed policy versions, rollback |
 
-## 33. Tổng kết
+## 33. Summary
 
-**Policy Decision Point (PDP)** là trung tâm **đánh giá chính sách truy cập** trong cách tiếp cận **Policy-Based Access Control (PBAC)**. PDP nhận yêu cầu từ PEP, sử dụng thuộc tính và quan hệ đáng tin cậy do PIP cung cấp cùng bộ policy được PAP quản trị, rồi trả **Permit, Deny, NotApplicable hoặc Indeterminate** theo contract. **PDP không thay thế PEP**: chỉ khi điểm thực thi tuân thủ quyết định và obligations, hệ thống mới thực sự kiểm soát được quyền.
+The **Policy Decision Point (PDP)** is the **access policy evaluation** hub in a **Policy-Based Access Control (PBAC)** approach. The PDP accepts requests from PEPs, uses trusted attributes and relationships supplied by PIPs alongside PAP-governed policies, and returns **Permit, Deny, NotApplicable, or Indeterminate** per contract. **The PDP does not replace the PEP**: only when enforcement points obey decisions and obligations does the system truly control access.
 
-Trong **Joiner–Mover–Leaver**, dữ liệu **HRIS/nguồn bảo trợ** xác nhận quan hệ làm việc; **IAM/IGA** quản lý identity/entitlement; **IdP/SSO/MFA** cung cấp căn cứ xác thực; **SCIM** hỗ trợ user/group provisioning; **RBAC/ABAC** đóng góp những điều kiện chính sách; còn **resource server** thực thi quyền trên tài nguyên. **Workload/service accounts** có chủ thể, owner và credential riêng. Một PDP đáng tin phải có **deny-by-default, fail-closed, phân biệt lỗi với từ chối, policy/attribute version, cache có kiểm soát, negative tests, audit và đối soát tại hệ thống đích**, từ đó ngăn quyền cấp nhầm, giảm **quyền truy cập tồn dư** và bảo đảm mọi quyết định truy cập có thể giải thích, kiểm chứng được.
+In **Joiner–Mover–Leaver**, **HRIS/sponsor sources** confirm employment relationships; **IAM/IGA** manages identities/entitlements; **IdP/SSO/MFA** provides authentication evidence; **SCIM** supports user/group provisioning; **RBAC/ABAC** contributes policy conditions; and **resource servers** enforce access on resources. **Workload/service accounts** have their own subjects, owners, and credentials. A trustworthy PDP requires **deny-by-default, fail-closed behavior, distinguishing errors from denials, policy/attribute versioning, controlled caching, negative tests, auditing, and target-system reconciliation** to prevent misprovisioning, curb **residual access**, and ensure every access decision is explainable and verifiable.

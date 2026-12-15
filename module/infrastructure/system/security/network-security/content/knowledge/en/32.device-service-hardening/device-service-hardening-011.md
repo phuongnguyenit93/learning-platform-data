@@ -1,113 +1,113 @@
-# NTP an toàn và đồng bộ thời gian
+# Secure NTP and Time Synchronization
 
-## 1. Vì sao đồng bộ thời gian là một phần của bảo mật mạng?
+## 1. Why Is Time Synchronization Part of Network Security?
 
-Một hệ thống có thể áp dụng firewall, phân đoạn mạng, VPN, IDS/IPS và xác thực kết nối đúng cách nhưng vẫn gặp sự cố nếu đồng hồ của các thiết bị không thống nhất. Nhật ký của router ghi sự kiện lúc 10:00:05, firewall ghi 09:59:50 và máy chủ ứng dụng ghi 10:00:13 sẽ khiến việc dựng lại chuỗi tấn công, đối chiếu gói tin và truy vết trong SIEM trở nên thiếu tin cậy. Sai lệch thời gian còn ảnh hưởng tới thời hạn chứng chỉ, phiên đăng nhập, Kerberos, tác vụ định kỳ, bản sao dữ liệu và một số cơ chế chống phát lại.
+A system may deploy firewalls, network segmentation, VPNs, IDS/IPS, and connection authentication properly, yet still run into trouble if device clocks disagree. If a router logs an event at 10:00:05, a firewall logs 09:59:50, and an application server logs 10:00:13, reconstructing an attack chain, correlating packets, and tracing events in a SIEM becomes unreliable. Clock skew also disrupts certificate validity checks, login sessions, Kerberos, scheduled tasks, backups, and replay-protection mechanisms.
 
-Trong phạm vi module **SECURITY_NETWORK_SECURITY**, đồng bộ thời gian cần được bảo vệ như một dịch vụ hạ tầng: lựa chọn nguồn đáng tin cậy, xác thực luồng NTP khi có thể, giới hạn đường truy cập bằng phân đoạn mạng và firewall, giám sát bất thường, đồng thời duy trì khả năng điều tra sự cố. Điều này áp dụng cho thiết bị mạng vật lý, máy ảo, thiết bị không dây, dịch vụ DNS, máy chủ và hạ tầng đám mây.
+Within the **SECURITY_NETWORK_SECURITY** module, time synchronization must be protected like critical infrastructure: select trusted sources, authenticate NTP exchanges where possible, restrict access via segmentation and firewalls, monitor anomalies, and preserve incident investigation readiness. This applies to physical network devices, virtual machines, wireless gear, DNS services, servers, and cloud infrastructure.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners can:**
 
-- Giải thích NTP đồng bộ đồng hồ như thế nào, phân biệt thời gian chính xác với thời gian được xác thực.
-- Nhận diện rủi ro giả mạo máy chủ thời gian, can thiệp gói tin, sai lệch đồng hồ và lạm dụng NTP để khuếch đại lưu lượng.
-- Thiết kế kiến trúc NTP nhiều nguồn, có ranh giới tin cậy và chính sách mạng rõ ràng.
-- Cấu hình mẫu một máy khách NTP sử dụng NTS, kiểm tra chất lượng đồng bộ và ứng phó khi nguồn thời gian có vấn đề.
+- Explain how NTP synchronizes clocks, distinguishing accurate time from authenticated time.
+- Identify risks from spoofed time servers, packet tampering, clock drift, and NTP traffic amplification abuse.
+- Design a multi-source NTP architecture with clear trust boundaries and network policies.
+- Configure an illustrative NTP client using NTS, verify synchronization quality, and respond to time-source failures.
 
-## 2. Các khái niệm cần nắm
+## 2. Core Concepts to Master
 
-**NTP (Network Time Protocol)** dùng thông tin trao đổi giữa máy khách và máy chủ để ước lượng độ lệch đồng hồ, độ trễ đường truyền và chất lượng nguồn thời gian. NTPv4 thường dùng **UDP 123**. Khả năng đồng bộ phụ thuộc vào chất lượng nguồn, độ ổn định đường truyền, lựa chọn nguồn và cấu hình của thiết bị.
+**NTP (Network Time Protocol)** uses exchanges between client and server to estimate clock offset, network delay, and time-source quality. NTPv4 typically uses **UDP 123**. Synchronization quality depends on source quality, path stability, source selection, and device configuration.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-| Khái niệm | Ý nghĩa vận hành |
+| Concept | Operational Meaning |
 | --- | --- |
-| UTC | Mốc thời gian dùng chung để lưu trữ, đối chiếu nhật ký giữa các múi giờ. Hiển thị giờ địa phương là vấn đề định dạng, không phải nguồn thời gian khác. |
-| Stratum | Số tầng cách nguồn tham chiếu của NTP: nguồn tham chiếu trực tiếp thường được gọi là stratum 0; máy chủ gắn với nguồn đó là stratum 1; các tầng sau tăng dần. Stratum thấp không tự bảo đảm tính an toàn hay chính xác. |
-| Offset | Ước lượng mức lệch giữa đồng hồ cục bộ và nguồn tham chiếu. |
-| Delay | Ước lượng độ trễ trao đổi qua mạng, có thể gây sai số nếu hai chiều không đối xứng. |
-| Jitter | Biến thiên của các phép đo offset; giá trị cao thường cho thấy đường truyền hoặc nguồn không ổn định. |
-| Root delay / root dispersion | Thông tin về tổng độ trễ và mức bất định tích lũy tới nguồn tham chiếu. |
-| Reachability | Lịch sử phản hồi gần đây từ một nguồn; nguồn cấu hình sẵn chưa chắc đang trả lời được. |
-| Clock stepping / slewing | **Step** là chỉnh đồng hồ bằng bước nhảy; **slew** là điều chỉnh tốc độ chạy để giảm lệch dần, thường tránh đảo thứ tự dấu thời gian khi hệ thống đang hoạt động. |
-| RTC | Đồng hồ phần cứng giữ thời gian gần đúng khi tắt máy; giúp khởi động nhưng không thay thế nguồn đồng bộ đáng tin cậy. |
+| UTC | Common time standard for storing and correlating logs across timezones. Local time display is a formatting choice, not a separate time source. |
+| Stratum | Distance in hops from a reference clock: direct reference sources are typically stratum 0; servers attached to them are stratum 1; subsequent tiers increment. Low stratum does not guarantee security or accuracy. |
+| Offset | Estimated time difference between the local clock and the reference source. |
+| Delay | Estimated network round-trip latency, which can introduce error under asymmetric paths. |
+| Jitter | Variation across offset measurements; high values indicate unstable networks or sources. |
+| Root delay / root dispersion | Total accumulated delay and uncertainty back to the primary reference source. |
+| Reachability | Recent response history from a source; a configured source is not guaranteed to be responding. |
+| Clock stepping / slewing | **Step** jumps the clock immediately; **slew** gradually adjusts clock rate to close skew, usually avoiding backward timestamp jumps on live systems. |
+| RTC | Hardware clock keeping approximate time while powered off; aids bootup but does not replace trusted network sync. |
 
-Một phép trao đổi NTP có thể được mô tả bằng bốn dấu thời gian: `t1` (máy khách gửi), `t2` (máy chủ nhận), `t3` (máy chủ gửi) và `t4` (máy khách nhận). Trong mô hình đơn giản, offset `θ` và độ trễ khứ hồi `δ` được ước lượng:
+An NTP exchange uses four timestamps: `t1` (client send), `t2` (server receive), `t3` (server send), and `t4` (client receive). In a simplified model, offset `θ` and round-trip delay `δ` are estimated as:
 
 ```text
 offset (θ) = [(t2 - t1) + (t3 - t4)] / 2
 delay  (δ) = (t4 - t1) - (t3 - t2)
 ```
 
-Các công thức giả định thời gian truyền hai chiều đủ gần nhau. Chỉ riêng phép tính không phân biệt được nguồn thật với nguồn giả mạo, cũng không loại bỏ được ảnh hưởng của một kẻ tấn công cố tình trì hoãn gói tin. Vì vậy, **đồng bộ được** và **đồng bộ từ nguồn đáng tin** là hai yêu cầu phải kiểm chứng riêng.
+These formulas assume roughly symmetric one-way transit times. Calculation alone cannot tell a genuine source from a spoofed one, nor neutralize an attacker intentionally delaying packets. Therefore, **being synchronized** and **synchronizing from a trusted source** are two separate requirements to verify.
 
-NTP không đồng nghĩa với PTP (Precision Time Protocol). PTP thường được chọn khi cần độ chính xác rất cao và hạ tầng mạng hỗ trợ dấu thời gian phần cứng; NTP phù hợp với phần lớn nhu cầu vận hành mạng và tương quan nhật ký. Dù dùng giao thức nào, kiểm soát nguồn tin cậy và đường truyền vẫn cần thiết.
+NTP is not the same as PTP (Precision Time Protocol). PTP is typically chosen when ultra-high precision is needed and network hardware supports hardware timestamping; NTP fits most network operations and log-correlation needs. Regardless of protocol, controlling trusted sources and paths remains essential.
 
-## 3. Mô hình đe dọa đối với dịch vụ thời gian
+## 3. Threat Model for Time Services
 
-| Đe dọa | Tác động có thể xảy ra | Biện pháp ưu tiên |
+| Threat | Potential Impact | Priority Mitigation |
 | --- | --- | --- |
-| NTP server giả mạo hoặc phản hồi UDP bị sửa | Thiết bị chỉnh sai giờ; nhật ký, xác thực, lịch tác vụ bị ảnh hưởng | Dùng NTS hoặc xác thực NTP được thiết bị hỗ trợ; hạn chế nguồn theo danh sách cho phép |
-| Chiếm quyền nguồn NTP hợp lệ | Nguồn vẫn có thể trả lời hợp lệ nhưng cung cấp thời gian sai | Nhiều nguồn độc lập, giám sát offset và thay đổi nguồn; bảo vệ máy chủ nguồn |
-| DNS hoặc DHCP bị thao túng để trỏ tới nguồn lạ | Máy khách chọn sai đích trước khi đồng bộ | Kiểm soát DHCP option liên quan tới NTP, DNS và cấu hình nguồn; xác minh danh tính máy chủ bằng NTS |
-| Trì hoãn hoặc làm nghẽn gói tin | Tăng delay/jitter, làm mất đồng bộ hoặc làm sai ước lượng | Phân đoạn đường quản trị, dự phòng mạng/nguồn, cảnh báo mất đồng bộ |
-| Máy chủ NTP mở ra Internet, truy vấn điều khiển cũ bị lạm dụng | Dịch vụ có thể tham gia phản xạ/khuếch đại DDoS hoặc lộ thông tin vận hành | Chặn truy vấn không cần thiết; cập nhật phần mềm; chỉ cho phép các client xác định |
-| Quyền quản trị thiết bị bị lộ | Cấu hình lại nguồn, đặt tay đồng hồ hoặc tắt xác thực | RBAC, MFA ở lớp quản trị, theo dõi thay đổi cấu hình, ghi nhật ký |
-| Nguồn GNSS/GPS bị nhiễu hoặc giả mạo | Nguồn tham chiếu tầng trên có thể sai hoặc mất tín hiệu | Đa dạng nguồn, xác minh trạng thái thu, chế độ giữ giờ (holdover), giám sát chéo |
+| Spoofed NTP server or altered UDP responses | Devices set wrong time; logs, auth, and schedules break | Use NTS or device-supported NTP auth; restrict sources to allowlists |
+| Compromised legitimate NTP source | Source still answers validly yet serves wrong time | Multiple independent sources, offset and source-change monitoring; harden source servers |
+| DNS or DHCP manipulated to point to rogue source | Clients pick wrong server before syncing | Control NTP-related DHCP options, DNS, and source configs; verify server identity with NTS |
+| Packet delay or congestion | Increases delay/jitter, breaks sync, or skews estimates | Segment management paths, network/source redundancy, out-of-sync alerts |
+| Internet-exposed NTP server, abused legacy control queries | Service joins DDoS reflection/amplification or leaks ops info | Block unneeded queries; patch software; permit only known clients |
+| Compromised device admin rights | Reconfigures sources, manually sets clocks, or disables auth | RBAC, management MFA, config-change monitoring, logging |
+| Jammed or spoofed GNSS/GPS source | Upstream reference becomes wrong or drops signal | Source diversity, receiver health checks, holdover mode, cross-monitoring |
 
-**Giới hạn bảo mật quan trọng:** Xác thực NTP chứng minh phản hồi đến từ bên có khóa/danh tính phù hợp và phát hiện nhiều dạng sửa đổi gói tin. Nó **không chứng minh** đồng hồ của nguồn đang đúng; đồng thời một kẻ tấn công trên đường truyền vẫn có thể gây nhiễu hoặc trì hoãn gói tin. Kiểm tra đồng chéo nhiều nguồn và giám sát chất lượng thời gian luôn cần thiết.
+**Important security limitation:** NTP authentication proves a reply came from a party holding the matching key/identity and detects many packet tampering forms. It **does not prove** the source's own clock is truthful; moreover, an on-path attacker can still disrupt or delay packets. Cross-checking multiple sources and monitoring time quality remain necessary.
 
-## 4. Các cơ chế xác thực và NTS
+## 4. Authentication Mechanisms and NTS
 
-Có nhiều cách bảo vệ NTP, với mức độ hỗ trợ khác nhau trên hệ điều hành và firmware:
+Several ways exist to protect NTP, with varying support across OSes and firmware:
 
-| Cơ chế | Khả năng bảo vệ | Điều cần kiểm tra |
+| Mechanism | Protection Capability | What to Verify |
 | --- | --- | --- |
-| NTP truyền thống, không xác thực | Đồng bộ thời gian nhưng không xác minh nguồn ở cấp giao thức | Chỉ sử dụng trong miền tin cậy được kiểm soát, chấp nhận rủi ro còn lại; ACL không thay thế xác thực |
-| NTP với khóa đối xứng/MAC | Kiểm tra tính xác thực và toàn vẹn khi hai đầu chia sẻ khóa phù hợp | Thuật toán được thiết bị hỗ trợ, quản lý khóa, luân chuyển và tránh thuật toán lỗi thời |
-| **NTS (Network Time Security)** | Xác thực máy chủ bằng TLS trong bước trao đổi khóa, sau đó bảo vệ gói NTP bằng khóa và cơ chế xác thực mật mã | Hỗ trợ NTS của cả hai đầu, chứng chỉ TLS hợp lệ, chuỗi tin cậy, cổng mạng và trạng thái cookie |
-| PTP với các biện pháp bảo vệ tương ứng | Phục vụ hệ thống đòi hỏi độ chính xác cao | Thiết kế riêng về đồng hồ, thiết bị mạng và xác thực; không mặc định PTP là an toàn |
+| Traditional unauthenticated NTP | Synchronizes time without protocol-level source verification | Use only within controlled trusted domains, accepting residual risk; ACLs do not replace auth |
+| NTP with symmetric keys / MAC | Verifies authenticity and integrity when both sides share proper keys | Device-supported algorithms, key management, rotation, avoiding obsolete algorithms |
+| **NTS (Network Time Security)** | Authenticates server via TLS during key exchange, then protects NTP packets with keys and cryptographic authentication | NTS support on both ends, valid TLS certs, trust chains, ports, and cookie state |
+| PTP with corresponding protections | Serves ultra-high-precision environments | Specialized clock, network hardware, and auth design; never assume PTP is secure by default |
 
-### NTS hoạt động như thế nào?
+### How Does NTS Work?
 
-NTS được chuẩn hóa trong **RFC 8915**. Quá trình gồm hai bước:
+NTS is standardized in **RFC 8915**. The process has two phases:
 
-1. **NTS Key Establishment (NTS-KE):** máy khách kết nối tới dịch vụ NTS-KE qua **TCP 4460**, dùng TLS để xác minh máy chủ, thiết lập dữ liệu khóa và nhận các cookie cần thiết.
-2. **Trao đổi NTP đã xác thực:** máy khách tiếp tục trao đổi gói NTP qua **UDP 123**, sử dụng trường mở rộng, cookie và cơ chế AEAD để xác thực gói tin.
+1. **NTS Key Establishment (NTS-KE):** the client connects to the NTS-KE service on **TCP 4460**, using TLS to authenticate the server, establish key material, and obtain cookies.
+2. **Authenticated NTP exchange:** the client exchanges NTP packets on **UDP 123** using extension fields, cookies, and AEAD to authenticate packets.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client NTP/NTS
-    participant S as Máy chủ NTS
+    participant C as NTP/NTS Client
+    participant S as NTS Server
     C->>S: TCP 4460: TLS, NTS-KE
-    S-->>C: Thông tin khóa, cookie, thông số NTP
-    C->>S: UDP 123: yêu cầu NTP có xác thực
-    S-->>C: UDP 123: phản hồi NTP có xác thực
-    Note over C,S: Định kỳ tiếp tục đồng bộ và làm mới thông tin bảo mật khi cần
+    S-->>C: Key material, cookies, NTP parameters
+    C->>S: UDP 123: authenticated NTP request
+    S-->>C: UDP 123: authenticated NTP response
+    Note over C,S: Periodically continue sync and refresh security state as needed
 ```
 
-NTS xác thực và bảo vệ tính toàn vẹn của trao đổi theo thiết kế của giao thức; **không nên coi NTS là giải pháp mã hóa toàn bộ thông tin thời gian hay chống tuyệt đối tấn công gây trễ**. Ngoài ra, chứng chỉ TLS còn hạn sử dụng có thể đặt ra bài toán khởi động: một thiết bị có đồng hồ sai quá xa có thể không xác minh được chứng chỉ NTS-KE. Cần có RTC hợp lý, thời gian khởi tạo đáng tin cậy hoặc cơ chế khởi tạo được kiểm soát; không tắt kiểm tra chứng chỉ để xử lý sự cố này.
+NTS authenticates and protects exchange integrity per protocol design; **never treat NTS as full encryption of all timing info or total immunity to delay attacks**. Furthermore, TLS certificate validity periods create a bootstrap challenge: a device whose clock is wildly off may fail to validate the NTS-KE certificate. Maintain a reasonable RTC, trusted initial time, or controlled bootstrap workflow; never disable certificate checking to work around this.
 
-Nếu thiết bị mạng chưa hỗ trợ NTS, hãy ưu tiên cơ chế khóa đối xứng an toàn **nếu firmware có hỗ trợ**, đồng thời giới hạn nguồn và đường truy cập bằng mạng quản trị. Không giả định rằng mọi lệnh cấu hình NTP hay mọi thuật toán MAC đều tương đương giữa các hãng.
+If network devices do not support NTS, prefer secure symmetric-key mechanisms **if firmware supports them**, alongside isolating sources and paths on the management network. Never assume all vendor NTP commands or MAC algorithms offer equivalent security.
 
-## 5. Kiến trúc đồng bộ thời gian cho mạng doanh nghiệp
+## 5. Enterprise Network Time Synchronization Architecture
 
-Một kiến trúc tham khảo gồm nhiều nguồn chuẩn độc lập và ít nhất hai máy chủ thời gian nội bộ. Thiết bị mạng truy vấn máy chủ nội bộ qua mạng quản trị; máy chủ nội bộ trao đổi với upstream bằng NTS nếu upstream hỗ trợ.
+A reference architecture uses multiple independent reference sources and at least two internal time servers. Network devices query internal servers over the management network; internal servers sync with upstream sources via NTS where supported.
 
 ```mermaid
 flowchart TB
-    subgraph Upstream["Các nguồn thời gian được phê duyệt"]
-      U1["Nguồn A: NTS"]
-      U2["Nguồn B: NTS"]
-      U3["Nguồn C: NTS"]
+    subgraph Upstream["Approved Time Sources"]
+      U1["Source A: NTS"]
+      U2["Source B: NTS"]
+      U3["Source C: NTS"]
     end
-    subgraph Core["Vùng máy chủ quản trị"]
-      N1["NTP nội bộ 1"]
-      N2["NTP nội bộ 2"]
+    subgraph Core["Management Server Zone"]
+      N1["Internal NTP 1"]
+      N2["Internal NTP 2"]
     end
-    subgraph Clients["VLAN / VRF quản trị"]
-      R["Router, switch, firewall"]
-      H["Máy chủ, DNS, IDS/IPS"]
-      W["Thiết bị Wi-Fi, dịch vụ đám mây có kết nối"]
+    subgraph Clients["Management VLAN / VRF"]
+      R["Routers, switches, firewalls"]
+      H["Servers, DNS, IDS/IPS"]
+      W["Wi-Fi gear, connected cloud services"]
     end
     U1 --> N1
     U2 --> N1
@@ -123,167 +123,166 @@ flowchart TB
     N2 -->|"NTP UDP 123"| W
 ```
 
-Các đường từ nguồn upstream tới máy chủ nội bộ cần cho phép NTS-KE **TCP 4460** và NTP **UDP 123** theo hướng kết nối tương ứng. Đường từ client tới máy chủ nội bộ cũng phải được xác thực nếu có khả năng; nếu chưa hỗ trợ, sơ đồ này chỉ cung cấp **kiểm soát đường mạng**, không tự động bảo đảm xác thực đầu cuối.
+Paths from internal servers to upstream sources must permit NTS-KE **TCP 4460** and NTP **UDP 123** in the appropriate connection directions. Paths from clients to internal servers should also be authenticated where supported; otherwise, this topology provides **network path control** without automatic end-to-end cryptographic authentication.
 
-Nguyên tắc triển khai:
+Deployment principles:
 
-- **Nguồn độc lập:** ưu tiên từ ba nguồn upstream đáng tin và có đường/phụ thuộc hạ tầng khác nhau. Hai nguồn giúp tăng sẵn sàng nhưng khó xác định nguồn nào sai khi chúng mâu thuẫn.
-- **Máy chủ nội bộ dự phòng:** đặt ở hai máy/miền lỗi khác nhau; đồng bộ cả hai tới các nguồn upstream, giám sát chất lượng riêng.
-- **Vùng quản trị:** đưa lưu lượng NTP của thiết bị mạng qua management VLAN/VRF khi phù hợp; không cho các host bất kỳ dùng server nội bộ làm bộ phản xạ công cộng.
-- **Chính sách nguồn rõ ràng:** khai báo máy chủ NTP cụ thể; quản lý mọi thay đổi từ DNS, DHCP, cấu hình tập trung và hạ tầng cloud.
-- **Bảo vệ nguồn thời gian:** vá lỗi hệ điều hành, hạn chế quyền quản trị, bảo vệ khóa/chứng chỉ, đồng bộ nhật ký trên chính server NTP.
-- **Phân loại mức chính xác:** hệ thống giao dịch hoặc điều khiển có thể cần yêu cầu nghiêm ngặt hơn hệ thống ghi log thông thường; đưa ngưỡng chấp nhận vào SLA vận hành.
+- **Independent sources:** prefer at least three trusted upstream sources with diverse paths/infrastructure dependencies. Two sources improve availability yet make identifying the faulty one hard when they disagree.
+- **Redundant internal servers:** place across two distinct hosts/fault domains; sync both to upstreams and monitor each separately.
+- **Management zone:** route network-device NTP traffic over the management VLAN/VRF where appropriate; prevent arbitrary hosts from using internal servers as public reflectors.
+- **Explicit source policy:** configure explicit NTP servers; govern changes via DNS, DHCP, central config, and cloud tooling.
+- **Protect time servers:** patch OSes, restrict admin access, protect keys/certs, and sync logs on NTP servers themselves.
+- **Tier accuracy requirements:** transactional or control systems may require tighter tolerances than routine logging; encode thresholds in operational SLAs.
 
-### Ví dụ chính sách firewall
+### Example Firewall Policy
 
-| Nguồn → Đích | Cổng/giao thức | Mục đích | Kiểm soát |
+| Source → Destination | Port/Protocol | Purpose | Control |
 | --- | --- | --- | --- |
-| NTP nội bộ → NTS upstream được duyệt | TCP 4460 | Trao đổi khóa NTS-KE | Chỉ FQDN/IP và đường ra được phê duyệt |
-| NTP nội bộ → NTP upstream được duyệt | UDP 123 | Đồng bộ NTP sau thương lượng | Chặn đích ngoài danh sách nguồn |
-| VLAN quản trị → NTP nội bộ | UDP 123 | Thiết bị mạng đồng bộ thời gian | Chỉ cho phép các phân đoạn/client cần thiết |
-| Nguồn không tin cậy → NTP nội bộ | UDP 123; cổng quản trị | Không có nhu cầu | Từ chối, ghi nhận truy cập bất thường |
-| Máy quản trị được duyệt → giao diện quản trị NTP | Theo sản phẩm | Kiểm tra/troubleshoot | Chỉ qua kênh quản trị an toàn và tài khoản được cấp quyền |
+| Internal NTP → Approved NTS upstreams | TCP 4460 | NTS-KE key establishment | Only approved FQDNs/IPs and egress paths |
+| Internal NTP → Approved NTP upstreams | UDP 123 | Post-negotiation NTP sync | Block destinations outside source list |
+| Management VLAN → Internal NTP | UDP 123 | Network device time sync | Allow only required segments/clients |
+| Untrusted sources → Internal NTP | UDP 123; admin ports | No valid need | Deny and log anomalous attempts |
+| Approved admin host → NTP admin interface | Product-specific | Inspection/troubleshooting | Only via secure management channel and authorized accounts |
 
-Với firewall có trạng thái (stateful), cần xét cả lưu lượng phản hồi theo phiên. Không mở UDP 123 đến toàn Internet chỉ vì một số client cần đồng bộ.
+With stateful firewalls, account for session reply traffic. Never open UDP 123 to the entire Internet merely because internal clients need sync.
 
-## 6. Ví dụ thực hành: cấu hình máy khách Chrony sử dụng NTS
+## 6. Practical Example: Configuring a Chrony Client with NTS
 
-Ví dụ sau áp dụng cho **Chrony** trên Linux có phiên bản và gói biên dịch hỗ trợ NTS; tên máy chủ là minh họa, phải thay bằng các nguồn NTS đã kiểm tra. Tệp cấu hình thường nằm ở `/etc/chrony.conf` hoặc `/etc/chrony/chrony.conf` tùy bản phân phối.
+The example below applies to **Chrony** on Linux using a version and build supporting NTS; hostnames are illustrative and must be replaced with verified NTS sources. Config files typically reside at `/etc/chrony.conf` or `/etc/chrony/chrony.conf` depending on distribution.
 
 ```conf
-# Ba nguồn NTS độc lập, có chứng chỉ TLS đáng tin
+# Three independent NTS sources with trusted TLS certificates
 server time-a.example.net iburst nts
 server time-b.example.net iburst nts
 server time-c.example.net iburst nts
 
-# Yêu cầu ít nhất hai nguồn đủ điều kiện trước khi cập nhật đồng hồ
+# Require at least two valid sources before updating the clock
 minsources 2
 
-# Chỉ cho phép bước nhảy lớn lúc mới khởi động, trong 3 lần cập nhật đầu
+# Allow large steps only at startup, within the first 3 updates
 makestep 1.0 3
 
-# Giúp đồng hồ phần cứng theo sát đồng hồ hệ thống khi phù hợp
+# Keep the hardware clock aligned with system time where supported
 rtcsync
 ```
 
-Giải thích các tùy chọn:
+Option explanations:
 
-- `server ... nts`: kết nối tới nguồn hỗ trợ NTS; kiểm tra cả TCP 4460 và UDP 123.
-- `iburst`: tăng tốc quá trình lấy mẫu ban đầu khi mới có kết nối, không đồng nghĩa tăng độ tin cậy của nguồn.
-- `minsources 2`: hạn chế việc chỉnh đồng hồ chỉ dựa trên một nguồn đủ điều kiện. Với số lượng nguồn ít hoặc sự cố mạng, chính sách này có thể khiến máy tạm thời không đồng bộ.
-- `makestep 1.0 3`: cho phép sửa độ lệch lớn hơn một giây bằng bước nhảy trong ba lần cập nhật đầu; giảm nguy cơ nhảy thời gian bất ngờ về sau. Chọn chính sách phù hợp với ứng dụng.
-- `rtcsync`: hỗ trợ giữ RTC hợp lý khi nhân hệ điều hành và nền tảng hỗ trợ.
+- `server ... nts`: connects to an NTS-enabled source; verify both TCP 4460 and UDP 123.
+- `iburst`: speeds up initial polling upon startup; does not increase source trustworthiness.
+- `minsources 2`: prevents adjusting the clock based on a single valid source. With few sources or network outages, this may temporarily pause syncing.
+- `makestep 1.0 3`: allows stepping offsets over one second during the first three updates, reducing surprise time jumps later. Choose settings matching application needs.
+- `rtcsync`: keeps the RTC reasonably aligned when supported by kernel and platform.
 
-**Lưu ý:** NTS chỉ hoạt động nếu máy chủ triển khai NTS thực sự. Các địa chỉ `example.net` là placeholder, không phải gợi ý về máy chủ thời gian công cộng. Đừng thay `nts` bằng chế độ không xác thực trong cấu hình sản xuất mà không đánh giá rủi ro.
+**Note:** NTS works only if the server implements NTS. The `example.net` addresses are placeholders, not public time-server recommendations. Never replace `nts` with unauthenticated mode in production without a risk assessment.
 
-Sau khi cấu hình, quản trị viên có thể dùng các lệnh sau để kiểm tra:
+After configuring, administrators can verify with:
 
 ```bash
-# Tình trạng đồng hồ: offset, sai số, nguồn tham chiếu, leap status
+# Clock status: offset, error, reference source, leap status
 chronyc tracking
 
-# Các nguồn: nguồn được chọn, chất lượng và khả năng truy cập
+# Sources: selected source, quality, and reachability
 chronyc sources -v
 
-# Trạng thái xác thực/NTS (trên phiên bản Chrony hỗ trợ)
+# Authentication/NTS status (on supporting Chrony versions)
 chronyc authdata
 
-# Trạng thái đồng bộ mà hệ điều hành hiển thị
+# OS-level synchronization status
 timedatectl status
 ```
 
-Khi diễn giải kết quả, hãy kiểm tra **cả nguồn đang được chọn lẫn trạng thái xác thực**. Một nguồn có phản hồi mạng hoặc báo offset thấp chưa chứng minh rằng NTS đang hoạt động. Lệnh `chronyc authdata` và định dạng đầu ra có thể khác giữa các phiên bản; đối chiếu với tài liệu của bản đang triển khai.
+When interpreting outputs, check **both the selected source and authentication state**. Reachability or a low offset alone does not prove NTS is active. `chronyc authdata` syntax and output formats vary by version; consult your deployed version's docs.
 
-Nếu sử dụng Chrony làm **máy chủ NTP nội bộ**, còn cần giới hạn các client được phép hỏi bằng cấu hình cho phép subnet phù hợp và firewall. Ví dụ trên chỉ cấu hình **máy khách**, chưa thiết lập dịch vụ chia sẻ thời gian cho thiết bị khác. Việc bật NTS ở phía máy chủ cần cấu hình chứng chỉ/khóa, DNS và dịch vụ NTS-KE tương ứng; cấu hình mẫu máy khách không tự biến máy thành NTS server.
+If using Chrony as an **internal NTP server**, also restrict permitted clients via subnet allow configs and firewalls. The example above configures only a **client**, not a time server for other devices. Enabling server-side NTS requires certificates/keys, DNS, and NTS-KE setup; client config does not turn a host into an NTS server.
 
-### Thiết bị mạng không hỗ trợ NTS
+### Network Devices Without NTS Support
 
-Một số router, switch và firewall chỉ hỗ trợ NTP không xác thực hoặc xác thực khóa chung. Cần đối chiếu tài liệu firmware để xác nhận khả năng, sau đó áp dụng chính sách ở mức khái niệm:
+Some routers, switches, and firewalls support only unauthenticated NTP or symmetric-key authentication. Check firmware documentation to confirm capabilities, then apply policy conceptually:
 
 ```text
-CHÍNH SÁCH THIẾT BỊ (mã giả, không phải lệnh của hãng):
-  ntp_sources = [192.0.2.10, 192.0.2.11]   # máy chủ NTP nội bộ
+DEVICE POLICY (pseudocode, not vendor CLI syntax):
+  ntp_sources = [192.0.2.10, 192.0.2.11]   # internal NTP servers
   source_interface = management_interface
   allow_ntp_outbound = only(ntp_sources, UDP/123)
   ntp_authentication = strongest_supported_and_approved
   audit = log_configuration_changes_and_time_adjustments
 ```
 
-Địa chỉ `192.0.2.0/24` thuộc dải dành cho ví dụ tài liệu. Không sao chép nguyên dạng vào hệ thống thực. Nếu thiết bị chỉ hỗ trợ thuật toán xác thực lỗi thời, cần đánh giá giới hạn và bảo vệ bổ sung ở lớp mạng; không tự cho rằng đường quản trị riêng là tương đương bảo mật mật mã.
+`192.0.2.0/24` is a documentation example range; never copy verbatim to live systems. If a device supports only obsolete auth algorithms, assess limits and add network-layer controls; never treat a dedicated management path as equivalent to cryptographic security.
 
-## 7. Giám sát trạng thái thời gian và xử lý sự cố
+## 7. Monitoring Time Status and Troubleshooting
 
-Để phục vụ SIEM và điều tra sự cố, mỗi máy chủ và nhóm thiết bị quan trọng cần gửi thông tin trạng thái đồng bộ về hệ thống giám sát. Ngưỡng cảnh báo phải căn cứ vào yêu cầu ứng dụng và độ chính xác thực đo, tránh sử dụng một số cố định cho mọi loại mạng.
+To support SIEM and incident response, servers and critical device groups must report sync telemetry to monitoring. Alert thresholds must reflect application needs and measured precision rather than one rigid number for every network.
 
-| Tín hiệu | Ý nghĩa | Hành động khi bất thường |
+| Signal | Meaning | Response on Anomaly |
 | --- | --- | --- |
-| Offset tuyệt đối tăng nhanh | Đồng hồ có thể trôi, nguồn bất ổn hoặc có can thiệp | Đối chiếu các nguồn khác và sự kiện cấu hình; kiểm tra delay/jitter |
-| Delay hoặc jitter tăng | Đường truyền nghẽn, định tuyến bất đối xứng hoặc upstream có vấn đề | Kiểm tra tuyến, QoS, lỗi mạng, độ trễ NTS/NTP |
-| Mất nguồn được chọn, reachability thấp | Mất kết nối, ACL/DNS sai hoặc server ngừng hoạt động | Kiểm tra firewall và trạng thái nguồn; chuyển sang nguồn dự phòng |
-| NTS-KE/TLS thất bại hoặc hết chứng chỉ | Thiếu kết nối TCP 4460, thời gian khởi tạo sai, chứng chỉ/CA gặp lỗi | Kiểm tra nhật ký TLS, danh tính tên miền, chuỗi tin cậy và RTC |
-| Nguồn đổi bất thường hoặc leap status không đồng bộ | Đồng hồ không còn được cập nhật từ nguồn thích hợp | Khoanh vùng hệ thống phụ thuộc vào timestamp, điều tra trước khi sửa |
-| Nhiều thiết bị chỉnh giờ đồng loạt | Vấn đề ở NTP nội bộ hoặc nguồn upstream dùng chung | Kiểm tra máy chủ nội bộ, thay đổi cấu hình, sự kiện an ninh |
-| Thay đổi giờ bằng tay / thay đổi cấu hình NTP | Có thể là thao tác vận hành hoặc truy cập trái phép | Đối chiếu ticket bảo trì, audit và quyền quản trị |
+| Rapid rise in absolute offset | Clock drifting, unstable source, or tampering | Cross-check other sources and config events; inspect delay/jitter |
+| Rising delay or jitter | Congested path, asymmetric routing, or upstream issue | Check paths, QoS, network errors, NTS/NTP latency |
+| Lost selected source, low reachability | Lost connectivity, bad ACL/DNS, or server down | Check firewalls and source status; fail over to backup source |
+| NTS-KE/TLS failure or expired cert | Missing TCP 4460, wrong initial time, cert/CA error | Inspect TLS logs, domain identity, trust chain, and RTC |
+| Unusual source switch or unsynced leap status | Clock no longer syncing from proper source | Isolate timestamp-dependent systems, investigate before fixing |
+| Multiple devices shifting clocks together | Internal NTP issue or shared upstream fault | Check internal servers, config changes, security events |
+| Manual clock change / NTP config change | Operational action or unauthorized access | Correlate maintenance tickets, audits, and admin permissions |
 
-Ví dụ **mục tiêu tham khảo**, không phải tiêu chuẩn bắt buộc: có thể đặt cảnh báo offset vượt `100 ms` trong một LAN được thiết kế ổn định, còn các hệ thống qua WAN phải chọn ngưỡng theo đường truyền và nhu cầu thực. Hệ thống yêu cầu độ chính xác cỡ microsecond cần thiết kế chuyên biệt, thường không thể đánh giá chỉ bằng ngưỡng NTP thông thường.
+**Reference target example** (not a mandatory standard): an offset threshold of `100 ms` might suit a well-engineered LAN, whereas WAN-linked systems need path-appropriate limits. Microsecond-precision systems require specialized design and cannot be judged by standard NTP thresholds.
 
-### Quy trình chẩn đoán theo thứ tự
+### Ordered Diagnostic Process
 
-1. **Xác định phạm vi:** một host, một VLAN/VRF hay toàn bộ hệ thống? Kiểm tra thời điểm sự cố và các dịch vụ bị ảnh hưởng như VPN, xác thực, chứng chỉ, log.
-2. **Xác nhận trạng thái nguồn:** đối chiếu `chronyc tracking`, `chronyc sources -v` hoặc lệnh trạng thái NTP của hãng; kiểm tra nguồn được chọn và reachability.
-3. **Kiểm tra xác thực:** với NTS, kiểm tra NTS-KE, xác minh chứng chỉ và trạng thái `authdata`. Không kết luận nguồn an toàn chỉ từ việc ping thành công.
-4. **Kiểm tra lớp mạng:** UDP 123 tới đúng máy chủ; TCP 4460 nếu dùng NTS; DNS, ACL, management VRF, NAT, firewall và QoS.
-5. **Xác định thay đổi gần nhất:** bản vá, khởi động lại, chuyển máy ảo, snapshot, thay firmware, đổi NTP/DHCP/DNS, thay chứng chỉ hoặc khóa.
-6. **Khôi phục có kiểm soát:** chuyển sang nguồn dự phòng đã duyệt, ghi lại độ lệch trước và sau khi sửa, ưu tiên chỉnh từ từ với dịch vụ nhạy cảm với bước nhảy; xác minh nhật ký liên quan.
-7. **Đóng sự cố:** kiểm tra lại trạng thái đồng bộ và xác thực, đảm bảo chuỗi timestamp sau phục hồi hợp lệ, cập nhật quy trình vận hành.
+1. **Scope the issue:** one host, one VLAN/VRF, or system-wide? Identify onset time and affected services like VPNs, auth, certs, and logs.
+2. **Check source status:** inspect `chronyc tracking`, `chronyc sources -v`, or vendor NTP status commands; verify selected source and reachability.
+3. **Check authentication:** for NTS, verify NTS-KE, certificates, and `authdata`. Never conclude a source is safe simply because ping succeeds.
+4. **Check network layer:** UDP 123 to exact servers; TCP 4460 for NTS; DNS, ACLs, management VRF, NAT, firewalls, and QoS.
+5. **Identify recent changes:** patches, reboots, VM migrations, snapshots, firmware updates, NTP/DHCP/DNS edits, cert or key changes.
+6. **Controlled recovery:** switch to an approved backup source, record pre/post offsets, prefer slewing for step-sensitive services, and verify related logs.
+7. **Close incident:** re-verify sync and auth status, confirm post-recovery timestamp ordering, and update runbooks.
 
-**Không nên** chỉnh tay đồng hồ hàng loạt khi chưa xác định nguồn sai, vì có thể làm mất thứ tự sự kiện và phá phiên xác thực đang hoạt động.
+**Avoid** manually resetting clocks fleet-wide before identifying the bad source, as that can scramble event ordering and break active auth sessions.
 
-## 8. Các tình huống đặc biệt
+## 8. Special Scenarios
 
-### 8.1 Khởi động máy mới và sự phụ thuộc vào chứng chỉ
+### 8.1 Booting New Machines and Certificate Dependencies
 
-Nếu hệ thống khởi động với năm/tháng sai nghiêm trọng, việc kiểm tra thời hạn chứng chỉ NTS-KE có thể thất bại. Quy trình cấp phát cần đưa đồng hồ về mức gần đúng bằng RTC, quy trình khởi tạo có kiểm soát hoặc thiết bị tham chiếu đáng tin; sau đó mới xác thực NTS và đồng bộ chính xác. Chỉ thị `ignore certificate errors` hoặc tắt xác minh TLS là hướng xử lý nguy hiểm.
+If a system boots with a severely wrong year/month, NTS-KE certificate date checks can fail. Provisioning workflows should bring the clock roughly into range via RTC, controlled initialization, or a trusted local reference before running NTS authentication and precision sync. Setting `ignore certificate errors` or disabling TLS verification is a dangerous workaround.
 
-### 8.2 Máy ảo, container và hạ tầng đám mây
+### 8.2 Virtual Machines, Containers, and Cloud Infrastructure
 
-Máy ảo có thể bị ảnh hưởng bởi pause/resume, live migration, snapshot, đồng hồ hypervisor hoặc công cụ đồng bộ của nhà cung cấp cloud. Phải thống nhất **nguồn thời gian ưu tiên** và trách nhiệm giữa guest, host và dịch vụ cloud; tránh hai cơ chế cùng cố chỉnh đồng hồ theo cách xung đột. Container thông thường dùng đồng hồ kernel của host, do đó kiểm tra đồng bộ ở host thay vì giả định mỗi container có đồng hồ độc lập.
+VMs can experience clock shifts from pause/resume, live migration, snapshots, hypervisor clocks, or cloud sync tools. Agree on a **primary time source** and ownership across guest, host, and cloud provider; prevent two mechanisms from adjusting the clock concurrently in conflict. Containers typically share the host kernel clock, so monitor sync on the host rather than assuming independent container clocks.
 
-### 8.3 Leap second, leap smear và múi giờ
+### 8.3 Leap Seconds, Leap Smear, and Timezones
 
-NTP phân phối trạng thái liên quan tới giây nhuận. Một số nhà cung cấp áp dụng *leap smear* trong khoảng thời gian nhất định; trộn nguồn smear và nguồn xử lý leap second theo bước có thể gây lệch giữa các máy. Cần chọn chính sách nhất quán cho toàn miền thời gian. Nhật ký nên lưu **UTC với múi giờ/offset rõ ràng**, ví dụ `2026-11-28T07:00:00Z`; đổi timezone chỉ thay cách hiển thị, không phải biện pháp sửa đồng bộ.
+NTP distributes leap-second status. Some providers apply *leap smear* over a window; mixing smeared sources and stepped leap-second sources creates skew across machines. Enforce one consistent policy across the time domain. Store logs in **UTC with explicit timezone/offset**, such as `2026-11-28T07:00:00Z`; changing timezones alters display only and does not fix sync.
 
-### 8.4 Thời gian tường và thời gian đơn điệu
+### 8.4 Wall Clock and Monotonic Clock
 
-Ứng dụng nên dùng **wall clock** để ghi thời điểm xảy ra sự kiện, đồng thời dùng **monotonic clock** để đo thời lượng, timeout và khoảng cách giữa hai thao tác. Wall clock có thể được chỉnh bằng NTP hoặc quản trị viên; monotonic clock được thiết kế để không chịu bước nhảy giờ lịch theo cùng cách. Đây là biện pháp giảm tác động ứng dụng, không thay thế đồng bộ hạ tầng.
+Applications should use a **wall clock** to timestamp when events occur, and a **monotonic clock** to measure durations, timeouts, and intervals between operations. Wall clocks can jump via NTP or admin edits; monotonic clocks are designed not to jump backward or forward with calendar adjustments. This limits application impact, though it does not replace infrastructure sync.
 
-## 9. Bài tập tình huống: điều tra nhật ký lệch nhau
+## 9. Case Exercise: Investigating Skewed Logs
 
-Một doanh nghiệp có firewall, máy chủ VPN và SIEM. Trên dashboard, sự kiện đăng nhập VPN được ghi lúc `09:58:12`, firewall ghi chặn luồng liên quan lúc `09:58:05` và máy chủ ứng dụng ghi truy cập lúc `09:58:17`. Sau đợt bảo trì, phát hiện máy chủ NTP nội bộ chỉ truy vấn một upstream không xác thực, còn một switch quản trị dùng máy chủ NTP do DHCP tự cấp.
+An enterprise operates a firewall, VPN server, and SIEM. The dashboard shows a VPN login at `09:58:12`, the firewall blocking the related flow at `09:58:05`, and an app server logging access at `09:58:17`. Post-maintenance checks reveal the internal NTP server queries only one unauthenticated upstream, while a management switch uses an NTP server handed out via DHCP.
 
-**Yêu cầu phân tích:**
+**Analysis tasks:**
 
-1. Chỉ ra vì sao thứ tự timestamp hiện tại chưa đủ để kết luận chính xác thứ tự tấn công.
-2. Xác định hai điểm yếu về nguồn thời gian và ranh giới tin cậy.
-3. Đề xuất tối thiểu ba biện pháp sửa kiến trúc và hai phép kiểm tra sau khi sửa.
+1. Explain why current timestamps cannot reliably establish the true attack sequence.
+2. Identify two weaknesses regarding time sources and trust boundaries.
+3. Propose at least three architectural fixes and two post-fix verification checks.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Sai lệch giữa các thiết bị có thể làm sự kiện xuất hiện trước hoặc sau thời điểm thực. Cần thu thập offset và trạng thái đồng bộ của từng thiết bị tại thời điểm xảy ra sự kiện; không tự sắp xếp timeline bằng timestamp thô.
-- Máy chủ NTP nội bộ phụ thuộc một upstream không xác thực nên dễ bị giả mạo/can thiệp và thiếu kiểm chứng chéo. Switch lấy NTP qua DHCP không được kiểm soát có thể bị chuyển sang nguồn không phê duyệt.
-- Chọn từ ba nguồn upstream độc lập có NTS, triển khai ít nhất hai server NTP nội bộ, cấu hình nguồn tĩnh được kiểm soát cho thiết bị mạng, khóa ACL theo management VLAN/VRF, giám sát offset và thay đổi nguồn.
-- Kiểm tra nguồn được chọn và offset trên server/thiết bị; xác minh NTS hoạt động ở tuyến upstream; thử ngắt một nguồn trong môi trường kiểm thử để xác nhận cơ chế dự phòng; đối chiếu lại timestamp của các hệ thống.
+- Clock skew across devices can make events appear earlier or later than reality. Gather each device's offset and sync state at incident time rather than ordering timelines by raw timestamps alone.
+- Relying on one unauthenticated upstream exposes the internal NTP server to spoofing/tampering without cross-checking. Letting switches accept uncontrolled DHCP-assigned NTP servers allows redirection to unapproved sources.
+- Select at least three independent NTS-enabled upstreams, deploy at least two internal NTP servers, configure controlled static sources on network devices, lock down ACLs per management VLAN/VRF, and monitor offsets and source changes.
+- Verify selected sources and offsets on servers/devices; confirm NTS works upstream; disconnect one source in a test environment to verify failover; re-correlate timestamps across systems.
 
-## 10. Checklist nghiệm thu vận hành
+## 10. Operational Acceptance Checklist
 
-- [ ] Tài liệu hóa các nguồn NTP/NTS được duyệt, chủ sở hữu, phụ thuộc mạng và phạm vi sử dụng.
-- [ ] Có nhiều nguồn upstream độc lập và máy chủ nội bộ dự phòng phù hợp mức sẵn sàng yêu cầu.
-- [ ] Đã xác minh chứng chỉ và trạng thái xác thực NTS ở nơi hỗ trợ; quản lý khóa và chứng chỉ theo vòng đời.
-- [ ] Chỉ các client và đích cần thiết được phép dùng UDP 123; NTS-KE TCP 4460 chỉ mở tới đích được duyệt.
-- [ ] Giao diện điều khiển/quản trị NTP được hạn chế; phần mềm và firmware đã được cập nhật.
-- [ ] Có giám sát offset, delay, jitter, nguồn được chọn, mất đồng bộ và các thay đổi cấu hình.
-- [ ] Có quy trình xử lý khởi động với RTC sai, mất upstream, thay nguồn, sự cố chứng chỉ và bước nhảy đồng hồ.
-- [ ] Nhật ký bảo mật lưu thời gian UTC nhất quán; hệ thống SIEM biết được giới hạn chính xác của timestamp.
+- [ ] Documented approved NTP/NTS sources, owners, network dependencies, and usage scope.
+- [ ] Deployed multiple independent upstream sources and redundant internal servers matching availability needs.
+- [ ] Verified NTS certificates and authentication state where supported; managed keys and certs across their lifecycle.
+- [ ] Permitted UDP 123 only for required clients and targets; restricted NTS-KE TCP 4460 to approved destinations.
+- [ ] Restricted NTP control/management interfaces; patched software and firmware.
+- [ ] Monitored offset, delay, jitter, selected source, sync loss, and configuration changes.
+- [ ] Documented procedures for wrong initial RTC, upstream loss, source swaps, cert failures, and clock steps.
+- [ ] Stored security logs consistently in UTC; SIEM accounts for timestamp accuracy bounds.
 
-**Tài liệu chuẩn để tra cứu thêm:** RFC 5905 (NTPv4), RFC 8915 (Network Time Security), RFC 8633 (Network Time Protocol Best Current Practices), và hướng dẫn Chrony/firmware tương ứng với phiên bản đang sử dụng.
-
+**Standards for further reference:** RFC 5905 (NTPv4), RFC 8915 (Network Time Security), RFC 8633 (Network Time Protocol Best Current Practices), and Chrony/firmware guides matching deployed versions.

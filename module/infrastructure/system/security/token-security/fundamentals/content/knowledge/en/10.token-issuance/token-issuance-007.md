@@ -1,92 +1,92 @@
-# Gắn scope và audience được phép
+# Attaching Permitted Scopes and Audiences
 
-Giả sử ứng dụng `shop-web` xin access token để **đọc đơn hàng**. Client gửi yêu cầu:
+Suppose the application `shop-web` requests an access token to **read orders**. The client sends:
 
 ~~~text
 scope    = orders:read payments:refund
 resource = https://api.example.com/payments
 ~~~
 
-Nhưng `shop-web` chỉ được đăng ký cho Orders API và người dùng không được hoàn tiền. **Authorization Server không được sao chép các giá trị client gửi vào token.** Nó phải kiểm client, grant, resource, người dùng hoặc service principal, consent và chính sách rồi mới quyết định **scope được cấp** và **audience được phép nhận token**.
+However, `shop-web` is registered only for Orders API and the user is not authorized to issue refunds. **The Authorization Server must not copy client-sent values straight into the token.** It must check the client, grant, resource, user or service principal, consent, and policy before deciding the **granted scopes** and the **permitted audience** for the token.
 
-Nếu AS phát hành access token có `aud=payments-api`, `scope=payments:refund` chỉ vì client yêu cầu, nó đã trao quyền ngoài chính sách. Chữ ký JWT vẫn có thể hợp lệ về mật mã nhưng **quyết định phát hành đã sai**.
+If the AS issues an access token with `aud=payments-api` and `scope=payments:refund` merely because the client asked for it, it has granted out-of-policy privileges. The JWT signature may still be cryptographically valid, yet **the issuance decision was wrong**.
 
-Bài thuộc chương **Token issuance** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, tập trung cách gắn scope và audience khi phát hành access token trong OAuth 2.0/OIDC, áp dụng với JWT và opaque token, cùng các giới hạn về xác thực, phân quyền, refresh token, tenant, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token issuance** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, focusing on how to attach scopes and audiences when issuing access tokens in OAuth 2.0/OIDC, applicable to both JWT and opaque tokens, along with boundaries around authentication, authorization, refresh tokens, tenants, revocation, and preventing token theft or replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **scope client yêu cầu**, **scope được phép**, **scope thực tế AS cấp** và **permission mà Resource Server kiểm trên tài nguyên**.
-2. Phân biệt **resource indicator**, **claim `aud`** và **`client_id`**.
-3. Xây dựng chính sách cấp token theo client registration, grant type, principal, resource, consent, tenant và rủi ro.
-4. Mô tả cách gắn scope và audience trong Authorization Code + PKCE, Client Credentials và Refresh Token Grant.
-5. Thiết kế cách phát hành JWT/opaque access token và kiểm lại ở Resource Server.
-6. Ngăn leo thang scope, token substitution, audience quá rộng và token dùng sai API.
-7. Đề xuất bộ kiểm thử và tiêu chí vận hành cho một hệ thống cấp token an toàn.
+1. Distinguish **client-requested scope**, **permitted scope**, **actual AS-issued scope**, and **permissions enforced by the Resource Server on a resource**.
+2. Distinguish **resource indicator**, **`aud` claim**, and **`client_id`**.
+3. Build a token issuance policy based on client registration, grant type, principal, resource, consent, tenant, and risk.
+4. Describe how scopes and audiences are attached in Authorization Code + PKCE, Client Credentials, and Refresh Token Grants.
+5. Design JWT/opaque access token issuance and re-verification at the Resource Server.
+6. Prevent scope escalation, token substitution, overly broad audiences, and cross-API token misuse.
+7. Propose a test suite and operational criteria for a secure token issuance system.
 
-## 2. Ranh giới trách nhiệm: ai yêu cầu và ai quyết định?
+## 2. Responsibility Boundaries: Who Requests and Who Decides?
 
-| Thành phần | Trách nhiệm | Giới hạn tin cậy |
+| Component | Responsibility | Trust Boundary |
 |---|---|---|
-| **OAuth Client** | Gửi yêu cầu scope và resource để xin access token. | Giá trị request là đầu vào **chưa được phê duyệt**, không tự tạo quyền. |
-| **Resource Owner / End User** | Xác thực và có thể đồng ý ủy quyền theo luồng phù hợp. | Consent không vượt qua client policy hay quyền nghiệp vụ. |
-| **Authorization Server (AS)** | Kiểm client/grant/policy rồi phát hành access token với scope, audience và TTL đã chọn. | Phải cấp token trong giới hạn thẩm quyền; không tin khai báo từ client vô điều kiện. |
-| **OpenID Provider (OP)** | Xác thực theo OIDC và phát hành ID token cho OIDC Client. | ID token không thay access token của API. |
-| **Resource Server (RS)** | Nhận access token, xác minh issuer, audience, hiệu lực, scope và kiểm quyền trên resource. | Token hợp lệ chưa chứng minh request được truy cập mọi tài nguyên. |
-| **Policy/Permission Store** | Lưu quyền client, scope, resource, membership, trạng thái và chính sách. | Cần bảo vệ toàn vẹn, cập nhật và cơ chế fail closed. |
+| **OAuth Client** | Sends scope and resource requests to obtain an access token. | Request values are **unapproved input**, never self-granting authority. |
+| **Resource Owner / End User** | Authenticates and may approve delegation per the appropriate flow. | Consent cannot override client policy or business entitlements. |
+| **Authorization Server (AS)** | Validates client/grant/policy and issues access tokens with chosen scope, audience, and TTL. | Must issue tokens within its authority; never trust client declarations unconditionally. |
+| **OpenID Provider (OP)** | Authenticates per OIDC and issues ID tokens to OIDC Clients. | ID tokens do not replace API access tokens. |
+| **Resource Server (RS)** | Receives access tokens, verifies issuer, audience, validity, scope, and enforces resource permissions. | A valid token does not prove the request can access every resource. |
+| **Policy/Permission Store** | Stores client permissions, scopes, resources, memberships, status, and policies. | Requires integrity protection, freshness, and fail-closed behavior. |
 
-Có hai phép quyết định độc lập:
+There are two independent decision points:
 
-- **AS tại thời điểm phát hành:** “Client/grant/principal này được nhận token **cho API nào**, với **scope nào**?”
-- **RS tại thời điểm sử dụng:** “Access token có hợp lệ cho **API này** và có quyền thực hiện **request cụ thể** không?”
+- **AS at issuance time:** "For **which API** and with **which scopes** may this client/grant/principal receive a token?"
+- **RS at usage time:** "Is this access token valid for **this API** and authorized to execute **this specific request**?"
 
-AS không nhất thiết biết đơn hàng 42 có thuộc người dùng hay tenant hiện tại không. Vì vậy, AS cấp `orders:read` vẫn không thay thế object-level authorization ở Orders API.
+The AS does not necessarily know whether order 42 belongs to the current user or tenant. Thus, the AS issuing `orders:read` still does not replace object-level authorization at Orders API.
 
-## 3. Scope được yêu cầu khác scope được cấp
+## 3. Requested Scope Differs From Granted Scope
 
-**Scope** là chuỗi định danh một tập phạm vi ủy quyền theo chính sách OAuth. Ví dụ `orders:read`, `orders:create` và `payments:refund` do sản phẩm định nghĩa, không có ngữ nghĩa phổ quát áp dụng cho mọi API.
+**Scope** is a string identifying an authorization boundary per OAuth policy. Examples like `orders:read`, `orders:create`, and `payments:refund` are product-defined, without universal semantics across all APIs.
 
-Quá trình xử lý cần phân biệt:
+Processing must distinguish:
 
-| Giai đoạn | Ví dụ | Ý nghĩa |
+| Stage | Example | Meaning |
 |---|---|---|
-| **Requested scope** | `orders:read orders:create` | Client mong muốn có hai phạm vi. |
-| **Client allowed scope** | `orders:read orders:create` | Scope mà client registration cho phép xin đối với API. |
-| **Grant/principal authorized scope** | `orders:read` | Quyền theo grant, người dùng/consent và chính sách ở ngữ cảnh này. |
-| **Issued scope** | `orders:read` | Scope thực tế AS cấp và RS có thể kiểm sau khi xác minh token. |
+| **Requested scope** | `orders:read orders:create` | Client desires two scopes. |
+| **Client allowed scope** | `orders:read orders:create` | Scopes client registration allows requesting for the API. |
+| **Grant/principal authorized scope** | `orders:read` | Permissions based on grant, user/consent, and policy in this context. |
+| **Issued scope** | `orders:read` | Scope actually issued by the AS and verifiable by the RS after validating the token. |
 
-Cách nhìn này không bắt buộc phải có bốn cột trong database. Nó giúp tránh lỗi **gán `requestedScopes` thẳng cho `issuedScopes`**.
+This model does not mandate four database columns. It prevents the mistake of **assigning `requestedScopes` straight to `issuedScopes`**.
 
-### 3.1. Hai cách xử lý yêu cầu vượt scope
+### 3.1. Two Ways to Handle Out-of-Scope Requests
 
-Nếu client xin `orders:read orders:admin` nhưng không được phép `orders:admin`, AS có thể:
+If a client requests `orders:read orders:admin` without permission for `orders:admin`, the AS may:
 
-1. **Từ chối** do scope không hợp lệ/vượt phạm vi, theo mã lỗi OAuth phù hợp như `invalid_scope`.
-2. **Cấp phạm vi hẹp hơn** nếu grant và chính sách cho phép, ví dụ chỉ `orders:read`. Khi phạm vi được cấp khác phạm vi client yêu cầu, token response phải phản ánh **scope thực tế** theo OAuth 2.0.
+1. **Deny** due to invalid/out-of-bounds scope, using an appropriate OAuth error code like `invalid_scope`.
+2. **Issue a narrower scope** if the grant and policy permit, e.g., only `orders:read`. When the granted scope differs from what the client requested, the token response must reflect the **actual scope** per OAuth 2.0.
 
-Không có quy tắc rằng AS luôn phải tự động giảm scope. Với thao tác nhạy cảm, từ chối rõ ràng có thể dễ hiểu và an toàn hơn. Quan trọng là **không bao giờ cấp vượt quyền**.
+There is no rule requiring the AS to always narrow scopes automatically. For sensitive actions, explicit denial can be clearer and safer. What matters is **never over-issuing privileges**.
 
-### 3.2. Scope không phải quyền trên từng bản ghi
+### 3.2. Scope Is Not Record-Level Permission
 
-Một token `scope=orders:read` chưa cho phép đọc:
+A token with `scope=orders:read` does not permit reading:
 
-- Đơn hàng của người dùng khác.
-- Đơn hàng thuộc tenant khác.
-- Đơn hàng đang được bảo vệ theo một chính sách nghiệp vụ riêng.
-- Mọi API có chữ `orders` trong tên.
+- Another user's orders.
+- Orders belonging to another tenant.
+- Orders protected by a separate business policy.
+- Any API whose name happens to contain `orders`.
 
-RS vẫn phải kiểm **subject, tenant, action, resource, trạng thái và policy**. Scope giới hạn khả năng gọi một nhóm chức năng, không thay ownership, RBAC, ABAC hay ReBAC.
+The RS must still verify **subject, tenant, action, resource, state, and policy**. Scopes limit access to a functional category; they do not replace ownership, RBAC, ABAC, or ReBAC.
 
-### 3.3. Nếu client không gửi scope?
+### 3.3. What If the Client Omits `scope`?
 
-AS áp dụng **default scope được cấu hình và đã cho phép** hoặc từ chối theo grant/chính sách. Không được coi “không chỉ định scope” là “cấp mọi scope”. Với endpoint yêu cầu scope cụ thể, Resource Server phải từ chối token không có bằng chứng scope phù hợp.
+The AS applies a **configured and permitted default scope** or denies per grant/policy. Never treat "no scope specified" as "grant all scopes." For endpoints requiring a specific scope, the Resource Server must reject tokens lacking proof of the appropriate scope.
 
-Trong OIDC, `openid` kích hoạt ngữ cảnh OpenID Connect; nó không tự là permission đọc đơn hàng. `offline_access` liên quan yêu cầu quyền truy cập offline theo quy tắc OIDC, không phải quyền gọi mọi API.
+In OIDC, `openid` activates OpenID Connect context; it is not itself a permission to read orders. `offline_access` relates to requesting offline access per OIDC rules, not permission to call arbitrary APIs.
 
-## 4. Audience: token thực sự dành cho ai?
+## 4. Audience: Who Is the Token Actually Intended For?
 
-`aud` (*audience*) là định danh **bên nhận mà token hướng tới**. Trong JWT, nó có thể là một chuỗi hoặc một mảng chuỗi (RFC 7519). Với access token OAuth, bên nhận thường là Resource Server tương ứng.
+`aud` (*audience*) identifies **the intended recipient of the token**. In JWTs, it can be a string or an array of strings (RFC 7519). For OAuth access tokens, the recipient is typically the corresponding Resource Server.
 
 ~~~text
 Issuer:          https://login.example.com
@@ -97,50 +97,50 @@ Payments aud:    payments-api
 Requested scope: orders:read
 ~~~
 
-Các claim có mục đích khác nhau:
+Claims serve distinct purposes:
 
-| Claim | Đại diện cho | Không được nhầm với |
+| Claim | Represents | Must Not Be Confused With |
 |---|---|---|
-| `iss` | Nguồn phát hành token | Client hoặc API nhận token |
-| `sub` | Principal/token subject | Client ID hoặc scope |
-| `client_id` | OAuth client gắn với token theo profile | Bên nhận access token |
-| `aud` | API/bên nhận token | Scope hoặc quyền tenant |
-| `scope` | Phạm vi được cấp | Quyền đối với tất cả bản ghi |
-| `exp` | Thời điểm hết hiệu lực | Trạng thái chưa bị thu hồi |
+| `iss` | Token issuer | Client or API receiving the token |
+| `sub` | Principal/token subject | Client ID or scope |
+| `client_id` | OAuth client bound to the token per profile | Access token recipient |
+| `aud` | API/token recipient | Scope or tenant privilege |
+| `scope` | Granted scope | Permission over all records |
+| `exp` | Expiration timestamp | Unrevoked status |
 
-**Token `aud=payments-api` không được dùng ở `orders-api`**, dù cùng AS ký và scope có thể chứa `orders:read`. Ngược lại, token aud đúng nhưng thiếu scope cũng không được thực hiện action không được cấp.
+**A token with `aud=payments-api` must not be accepted at `orders-api`**, even if signed by the same AS and carrying `orders:read`. Conversely, a token with the right `aud` but missing the required scope must not perform the unauthorized action.
 
-### 4.1. Audience là định danh logic, không nhất thiết là URL HTTP
+### 4.1. Audience Is a Logical Identifier, Not Necessarily an HTTP URL
 
-Ví dụ hệ thống có:
+Suppose a system has:
 
 ~~~text
-Endpoint mạng:      https://api.example.com/v2/orders
+Network endpoint:   https://api.example.com/v2/orders
 Resource indicator: https://api.example.com/orders
-Audience token:     orders-api
+Token audience:     orders-api
 ~~~
 
-Ba giá trị có thể khác nhau nếu AS và RS thống nhất mapping. Đổi DNS, hostname, gateway hay API version không nhất thiết đòi thay audience.
+These three values may differ if the AS and RS agree on the mapping. Changing DNS, hostnames, gateways, or API versions does not necessarily require changing the audience.
 
-Phép kiểm audience phải dựa trên **danh sách định danh chính xác đã khai báo**, có phân biệt hoa/thường. Tránh `startsWith`, `contains` hoặc wildcard, vì chúng có thể chấp nhận token dành cho resource khác.
+Audience validation must rely on **an exact list of declared identifiers**, matched case-sensitively. Avoid `startsWith`, `contains`, or wildcards, as they may accept tokens intended for another resource.
 
-### 4.2. Không cấp audience tùy ý theo request
+### 4.2. Do Not Issue Arbitrary Audiences From Requests
 
-AS nên xác định:
+The AS should verify:
 
-1. Resource được yêu cầu có nằm trong danh mục API do AS quản lý không?
-2. Client và grant hiện tại có được xin resource đó không?
-3. Scope requested có thuộc resource đó không?
-4. Principal/consent/policy có cho phép quyền tương ứng không?
-5. Audience canonical được phát hành là định danh nào?
+1. Is the requested resource in the catalog of APIs managed by the AS?
+2. Are the client and current grant allowed to request that resource?
+3. Do the requested scopes belong to that resource?
+4. Do principal/consent/policy allow the corresponding permissions?
+5. What canonical audience identifier should be issued?
 
-Nếu không thể resolve hoặc client không được phép xin resource, AS phải **từ chối thay vì tự đưa chuỗi request vào `aud`**.
+If it cannot be resolved or the client is not allowed to request the resource, the AS must **deny rather than copying the request string into `aud`**.
 
-## 5. Resource Indicators trong OAuth 2.0
+## 5. Resource Indicators in OAuth 2.0
 
-**RFC 8707 — Resource Indicators for OAuth 2.0** cung cấp tham số `resource` để client chỉ định Resource Server mục tiêu theo các grant/endpoint được AS hỗ trợ.
+**RFC 8707 — Resource Indicators for OAuth 2.0** provides the `resource` parameter for clients to specify the target Resource Server across AS-supported grants/endpoints.
 
-Ví dụ authorization request (xuống dòng để đọc):
+Example authorization request (wrapped for readability):
 
 ~~~http
 GET /authorize?response_type=code&
@@ -154,7 +154,7 @@ GET /authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-`state` và `code_challenge` ở đây chỉ minh họa; hệ thống thật phải tạo giá trị ngẫu nhiên/PKCE hợp lệ, kiểm `state` và dùng HTTPS. AS xử lý:
+`state` and `code_challenge` here are illustrative only; production systems must generate valid random values/PKCE, verify `state`, and use HTTPS. The AS processes:
 
 ~~~text
 requested resource = https://api.example.com/orders
@@ -166,32 +166,32 @@ issued audience    = orders-api
 issued scope       = orders:read
 ~~~
 
-**`resource` là yêu cầu; `aud` là kết quả của quyết định phát hành.** AS có thể ánh xạ giá trị `resource` sang một audience khác về chuỗi, miễn hợp đồng rõ và an toàn.
+**`resource` is a request; `aud` is the result of the issuance decision.** The AS may map a `resource` value to a different audience string as long as the contract is clear and secure.
 
-### 5.1. Khi không có `resource`
+### 5.1. When `resource` Is Absent
 
-AS có thể dùng resource mặc định **an toàn và không mơ hồ** theo client/grant, hoặc từ chối nếu không thể xác định đối tượng nhận. Không được tự cấp token audience quá rộng chỉ vì client bỏ tham số.
+The AS can use a **safe, unambiguous** default resource per client/grant, or reject if the target recipient cannot be determined. Never issue an overly broad audience token simply because the client omitted the parameter.
 
-### 5.2. Nhiều resource indicators
+### 5.2. Multiple Resource Indicators
 
-RFC 8707 hỗ trợ yêu cầu nhiều resource trong những trường hợp phù hợp. Tuy nhiên, token đa audience tăng diện lộ và nguy cơ token của một API bị dùng ở API khác. Nếu Orders và Payments có ranh giới khác nhau, **ưu tiên token riêng cho mỗi audience** theo chính sách. AS có thể từ chối yêu cầu nhiều resource; không nên mặc định một token có thể truy cập tất cả.
+RFC 8707 supports requesting multiple resources in suitable cases. However, multi-audience tokens widen exposure and increase the risk of one API's token being misused at another API. If Orders and Payments have distinct boundaries, **prefer separate tokens per audience** per policy. The AS may reject multi-resource requests; a single token should not default to accessing everything.
 
-## 6. Danh mục chính sách ở Authorization Server
+## 6. Policy Catalog at the Authorization Server
 
-AS cần kết hợp dữ liệu đáng tin cậy, chẳng hạn:
+The AS must combine trusted data, such as:
 
-| Nguồn policy | Thông tin | Tác dụng |
+| Policy Source | Information | Effect |
 |---|---|---|
-| Client registration | `shop-web` chỉ được authorization code và resource `orders-api` | Chặn request ngoài grant/resource được đăng ký |
-| Resource catalog | `orders-api` hỗ trợ `orders:read`, `orders:create` | Xác định namespace scope và audience đúng |
-| Grant context | Authorization code đã xác thực, consent hoặc quyền đã cấp | Giới hạn phạm vi theo grant thực tế |
-| Subject/user policy | `user-742` chỉ được xem đơn ở tenant Beta | Hạn chế quyền theo người dùng/ngữ cảnh |
-| Service policy | `orders-worker` được đồng bộ, không có end-user | Cấp quyền đúng service principal |
-| Session/security state | MFA, client bị khóa, phiên hết hạn, mức rủi ro | Có thể yêu cầu step-up, từ chối hoặc giảm TTL |
-| Token profile | JWT `at+jwt` hoặc opaque + introspection | Quyết định định dạng/claims/cách kiểm |
-| Grant/refresh store | Grant scope/resource đã cấp, trạng thái và rotation | Ngăn refresh mở rộng quyền ngoài grant |
+| Client registration | `shop-web` allowed only `authorization_code` and `orders-api` | Blocks requests outside registered grants/resources |
+| Resource catalog | `orders-api` supports `orders:read`, `orders:create` | Defines accurate scope namespaces and audiences |
+| Grant context | Validated authorization code, consent, or granted rights | Bounds scope to actual grant |
+| Subject/user policy | `user-742` can only view orders in tenant Beta | Restricts privileges per user/context |
+| Service policy | `orders-worker` runs syncs, no end user | Issues privileges under service principal |
+| Session/security state | MFA, disabled client, expired session, risk level | May require step-up, deny, or shorten TTL |
+| Token profile | JWT `at+jwt` or opaque + introspection | Determines format/claims/validation method |
+| Grant/refresh store | Granted grant scopes/resources, status, and rotation | Prevents refreshes from expanding beyond the grant |
 
-Ví dụ **policy mô tả**, không phải cấu hình có thể nạp trực tiếp vào sản phẩm:
+Example **descriptive policy**, not a configuration meant to be loaded directly into a product:
 
 ~~~yaml
 authorizationServer:
@@ -231,11 +231,11 @@ authorizationServer:
         payments-api: [payments:refund]
 ~~~
 
-Các danh sách trong client registration biểu diễn **trần được phép xin token**, không phải mọi quyền sẽ tự động được cấp trong từng lần. `shop-web` đăng ký `orders:create` vẫn có thể chỉ được cấp `orders:read` khi user/consent/policy không cho phép tạo đơn.
+Lists in client registration represent the **ceiling of requestable permissions**, not privileges automatically granted on every issuance. `shop-web` registered for `orders:create` may still receive only `orders:read` when the user/consent/policy does not allow order creation.
 
-## 7. Thuật toán quyết định scope và audience
+## 7. Scope and Audience Decision Algorithm
 
-Pseudocode dưới đây mô tả thứ tự quyết định tại AS. Đây là **mô hình chính sách**, không phải implementation OAuth đầy đủ hoặc cú pháp lỗi chuẩn cho tất cả endpoint.
+The pseudocode below outlines the AS decision order. It is a **policy model**, not a full OAuth implementation or standard error syntax for every endpoint.
 
 ~~~text
 function decideAccessToken(request, authenticatedClient, grantContext):
@@ -289,7 +289,7 @@ function decideAccessToken(request, authenticatedClient, grantContext):
     )
 ~~~
 
-**Điều kiện quan trọng:**
+**Critical invariants:**
 
 ~~~text
 issuedScopes ⊆ clientAllowedScopesForResource
@@ -300,42 +300,42 @@ issuedAudience ∈ resourcesAllowedForClientAndGrant
 issuedTtl <= maximumTtlAllowedByPolicy
 ~~~
 
-Phép giao scope minh họa nguyên tắc “không cấp vượt hạn mức”. Với grant không có end user, `grantAuthorizedScopes` là quyền của **service/client**. Nhiều hệ thống còn có policy phụ thuộc rủi ro, consent, tổ chức, hợp đồng hoặc giới hạn giao dịch nên không thể chỉ làm giao tập hợp đơn giản.
+The scope intersection illustrates the "never exceed ceilings" principle. For grants without an end user, `grantAuthorizedScopes` reflects **service/client** permissions. Many systems also enforce policies dependent on risk, consent, organization, contracts, or transaction limits, so simple set intersection alone is insufficient.
 
-**Tuyệt đối không dùng phép hợp quyền client và user** rồi cấp mọi scope xuất hiện ở một trong hai tập. Nếu client được phép X nhưng user được phép Y, điều đó không tự tạo quyền cấp cả X và Y.
+**Never take the union of client and user permissions** and issue every scope present in either set. If the client is allowed X while the user is allowed Y, that does not confer permission to issue both X and Y.
 
-## 8. Authorization Code + PKCE: cấp access token cho người dùng
+## 8. Authorization Code + PKCE: Issuing User Access Tokens
 
-Giả sử `shop-web` yêu cầu `orders:read` cho `user-742` thuộc tenant Beta. AS đã xác định người dùng có thể đọc đơn trong tenant này và đã xử lý consent/chính sách của grant.
+Suppose `shop-web` requests `orders:read` for `user-742` in tenant Beta. The AS confirms the user can read orders in this tenant and processes consent/grant policies.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OAuth Client shop-web
     participant AS as Authorization Server/OP
     participant P as Grant and policy store
     participant API as Orders Resource Server
-    U->>C: Bắt đầu xem đơn
+    U->>C: Initiate order viewing
     C->>AS: Authorize: client_id, scope, resource, state, PKCE
-    AS->>P: Kiểm client registration và requested resource
-    P-->>AS: shop-web được phép xin orders-api
-    AS->>U: Xác thực và consent theo chính sách
-    U-->>AS: Hoàn tất yêu cầu
-    AS->>P: Xác định grant scopes và tenant policy
+    AS->>P: Check client registration and requested resource
+    P-->>AS: shop-web allowed to request orders-api
+    AS->>U: Authenticate and consent per policy
+    U-->>AS: Complete requirements
+    AS->>P: Determine grant scopes and tenant policy
     P-->>AS: orders:read, tenant-beta
     AS-->>C: Authorization code
     C->>AS: Token endpoint: code + code_verifier
-    AS->>AS: Kiểm code binding, grant và client
+    AS->>AS: Verify code binding, grant, and client
     AS-->>C: Access token aud=orders-api, scope=orders:read
     C->>API: GET /orders/42 + Bearer token
-    API->>API: Xác minh token và quyền trên đơn hàng
-    API-->>C: 200 hoặc từ chối
+    API->>API: Verify token and order permissions
+    API-->>C: 200 or deny
 ~~~
 
-**Authorization code không phải access token**; client phải đổi tại token endpoint theo giao thức. **PKCE** giảm nguy cơ authorization code bị chặn và đổi trái phép; PKCE **không tự quyết định scope/audience** nếu policy AS cấu hình sai.
+**An authorization code is not an access token**; the client must exchange it at the token endpoint per protocol. **PKCE** reduces the risk of code interception and unauthorized exchange; PKCE **does not enforce proper scope/audience** if AS policies are misconfigured.
 
-### 8.1. Token request ví dụ
+### 8.1. Example Token Request
 
 ~~~http
 POST /token HTTP/1.1
@@ -349,11 +349,11 @@ client_id=shop-web&
 code_verifier=original-pkce-verifier
 ~~~
 
-Public client dùng PKCE theo chính sách phù hợp; nó không thể bảo vệ `client_secret` nhúng trong browser/mobile như confidential client. Backend/confidential client có thể phải xác thực tại token endpoint.
+Public clients use PKCE per appropriate policy; they cannot protect an embedded `client_secret` in browsers/mobile apps like confidential clients can. Backend/confidential clients may need to authenticate at the token endpoint.
 
-### 8.2. Token response
+### 8.2. Token Response
 
-Ví dụ phản hồi rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -364,13 +364,13 @@ Ví dụ phản hồi rút gọn:
 }
 ~~~
 
-AS công bố `scope` thực sự khi khác phạm vi client yêu cầu theo OAuth. Nếu yêu cầu OIDC hợp lệ, response có thể có **ID token**; nếu chính sách cho phép, có thể có **refresh token**. Chúng khác mục đích; Resource Server chỉ nhận **access token** đúng audience.
+The AS declares the actual `scope` when it differs from what the client requested per OAuth. For valid OIDC requests, the response may include an **ID token**; when policy permits, it may include a **refresh token**. Each serves a distinct purpose; the Resource Server accepts only an **access token** with the matching audience.
 
-Nếu user từ chối consent cần thiết hoặc principal bị khóa, AS không được chỉ dựa vào client registration để cấp quyền.
+If the user denies required consent or the principal is locked, the AS must not rely solely on client registration to issue permissions.
 
-## 9. Client Credentials: cấp token cho ứng dụng/dịch vụ
+## 9. Client Credentials: Issuing Tokens for Applications/Services
 
-Dịch vụ `orders-worker` cần đọc đơn để chạy tác vụ định kỳ, không có người dùng đang đăng nhập trực tiếp.
+Service `orders-worker` needs to read orders for a scheduled job, with no interactive logged-in user.
 
 ~~~http
 POST /token HTTP/1.1
@@ -383,30 +383,30 @@ scope=orders%3Aread&
 resource=https%3A%2F%2Fapi.example.com%2Forders
 ~~~
 
-AS phải **xác thực confidential client**, kiểm grant, scope và resource. Có thể dùng client secret, `private_key_jwt`, mTLS hoặc cơ chế khác đã đăng ký.
+The AS must **authenticate the confidential client**, verify the grant, scope, and resource. It may use client secret, `private_key_jwt`, mTLS, or another registered mechanism.
 
-Nếu client được cấp đúng quyền:
+If the client is properly authorized:
 
 ~~~text
 authenticated client = orders-worker
-grant type            = client_credentials
-principal             = orders-worker (service)
-approved resource     = orders-api
-issued audience       = orders-api
-issued scope          = orders:read
+grant type           = client_credentials
+principal            = orders-worker (service)
+approved resource    = orders-api
+issued audience      = orders-api
+issued scope         = orders:read
 ~~~
 
-Nếu worker xin `payments:refund` hoặc `resource=payments-api` ngoài allowed resources, AS **không được cấp token đó**. Không tự đặt `sub=user-742` cho service token vì chẳng có end user được xác thực trong grant này.
+If the worker requests `payments:refund` or `resource=payments-api` outside allowed resources, the AS **must refuse to issue that token**. Never assign `sub=user-742` to a service token since no end user authenticated in this grant.
 
-Ở JWT access-token profile, `sub` có quy tắc cụ thể tùy grant; RS phải xác định chính xác **principal là service hay user** trước khi cấp quyền.
+In JWT access token profiles, `sub` follows specific rules depending on the grant; the RS must accurately determine whether the **principal is a service or a user** before granting access.
 
-### 9.1. Quyền service theo tenant
+### 9.1. Service Permissions Scoped by Tenant
 
-Nếu `orders-worker` chỉ được sao lưu tenant Beta, policy cũng phải hạn chế tenant, không mở mọi tenant chỉ vì nó chạy ở mạng nội bộ. Scope `orders:read` vẫn không thay object-level/tenant authorization.
+If `orders-worker` is allowed only to back up tenant Beta, policy must also restrict the tenant rather than opening all tenants simply because it runs on the internal network. Scope `orders:read` still does not replace object-level/tenant authorization.
 
-## 10. JWT: claims của một token đã được cấp
+## 10. JWT: Claims of an Issued Token
 
-AS có thể phát JWT access token ký bất đối xứng (JWS) với protected header:
+The AS can issue an asymmetrically signed JWT access token (JWS) with a protected header:
 
 ~~~json
 {
@@ -416,7 +416,7 @@ AS có thể phát JWT access token ký bất đối xứng (JWS) với protecte
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -433,32 +433,32 @@ Payload minh họa:
 }
 ~~~
 
-`tenant_id` trong ví dụ là claim **tùy biến theo hợp đồng** AS–RS. `at+jwt` được sử dụng trong JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); token nào áp dụng profile này phải tuân thủ các yêu cầu của profile.
+`tenant_id` in the example is a **custom claim per AS–RS contract**. `at+jwt` is used in the JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); any token adopting this profile must satisfy all profile requirements.
 
-| Claim | Nguồn giá trị | Kiểm soát |
+| Claim | Source of Value | Control |
 |---|---|---|
-| `iss` | Cấu hình AS | Không lấy issuer tùy ý từ request client |
-| `sub` | Principal/grant đã xác minh | User hay service tùy grant/profile |
-| `aud` | Resource được AS phê duyệt | Không copy tùy ý `resource` |
-| `client_id` | Client registration/grant | Không nhầm với audience |
-| `scope` | Quyết định scope thực tế | Không copy scope vượt quyền |
-| `iat`, `nbf`, `exp` | Đồng hồ và TTL policy AS | Giới hạn thời gian phù hợp |
-| `jti` | AS nếu cần định danh token | Không tự chống replay |
-| `tenant_id` nếu có | Tenant context được kiểm tin cậy | Không tự cấp quyền mọi bản ghi tenant |
+| `iss` | AS configuration | Never accept an arbitrary issuer from client request |
+| `sub` | Verified principal/grant | User or service depending on grant/profile |
+| `aud` | AS-approved resource | Never blindly copy `resource` |
+| `client_id` | Client registration/grant | Do not confuse with audience |
+| `scope` | Actual scope decision | Never copy out-of-policy scopes |
+| `iat`, `nbf`, `exp` | AS clock and TTL policy | Appropriate time bounds |
+| `jti` | AS if token identifier is needed | Does not prevent replay on its own |
+| `tenant_id` if present | Verified tenant context | Does not auto-grant all records in tenant |
 
-**JWT ký không có nghĩa payload được mã hóa.** Với JWT JWS, payload có thể bị đọc sau Base64URL decode. Đừng đưa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào token.
+**A signed JWT does not mean an encrypted payload.** For JWS JWTs, payloads are readable via Base64URL decoding. Do not place secrets or unnecessary sensitive data inside tokens.
 
-### 10.1. Token ký đúng vẫn có thể cấp sai quyền
+### 10.1. Properly Signed Tokens Can Still Grant Wrong Privileges
 
-Nếu AS ký một token `scope=payments:refund` cho client không có quyền, chữ ký vẫn hợp lệ. Sai sót nằm ở **quyết định phát hành**, còn RS phải tiếp tục kiểm audience, scope và quyền nghiệp vụ để hạn chế hậu quả. Không được coi “signature valid” là đồng nghĩa “authorization valid”.
+If an AS signs a token with `scope=payments:refund` for an unauthorized client, the signature remains valid. The flaw lies in the **issuance decision**, while the RS must still verify audience, scope, and business permissions to limit impact. Never treat "signature valid" as synonymous with "authorization valid."
 
-### 10.2. Key và issuer
+### 10.2. Keys and Issuer
 
-AS giữ private signing key khi dùng chữ ký bất đối xứng; RS kiểm bằng public key/JWKS đã được gắn với issuer tin cậy. `kid` chỉ giúp chọn khóa trong tập khóa đã tin. Không để token hoặc client tự quyết URL khóa/thuật toán mà AS/RS sẽ tin.
+The AS holds the private signing key when using asymmetric signatures; the RS verifies with public keys/JWKS tied to a trusted issuer. `kid` merely helps select a key within the trusted set. Never allow tokens or clients to dictate which key URL or algorithm the AS/RS trusts.
 
-## 11. Opaque token: scope và audience nằm trong metadata
+## 11. Opaque Tokens: Scope and Audience Live in Metadata
 
-Không bắt buộc access token phải là JWT. AS có thể sinh **opaque random reference token** với CSPRNG có entropy đủ lớn, lưu metadata trong token store và trả chuỗi bí mật cho client.
+Access tokens do not have to be JWTs. The AS can generate an **opaque random reference token** via a CSPRNG with sufficient entropy, store metadata in a token store, and return the secret string to the client.
 
 ~~~text
 Token record at Authorization Server
@@ -473,9 +473,9 @@ Token record at Authorization Server
   tenant_context    = tenant-beta (if profile supports)
 ~~~
 
-Bản thân raw token không chứa claims để API tự đọc. RS có thể hỏi **OAuth 2.0 Token Introspection (RFC 7662)** hoặc nguồn lookup tin cậy.
+The raw token itself exposes no claims for APIs to read directly. The RS can query **OAuth 2.0 Token Introspection (RFC 7662)** or a trusted lookup store.
 
-Ví dụ response introspection:
+Example introspection response:
 
 ~~~json
 {
@@ -489,45 +489,45 @@ Ví dụ response introspection:
 }
 ~~~
 
-Ngoài `active`, các trường phụ thuộc AS/hợp đồng. RS phải xác thực đúng endpoint AS qua TLS và danh tính Resource Server khi yêu cầu, kiểm `active`, audience, scope và quyền.
+Beyond `active`, fields depend on the AS/contract. The RS must authenticate to the proper AS endpoint over TLS and verify its Resource Server identity when querying, checking `active`, audience, scope, and permissions.
 
-**`active=true` không có nghĩa được gọi mọi API hoặc mọi endpoint.** Cache introspection có thể làm chậm hiệu lực revocation; thiếu metadata đủ để kiểm policy cần xử lý an toàn.
+**`active=true` does not mean every API or endpoint can be called.** Introspection caching can delay revocation effects; missing metadata required for policy checks must fail safely.
 
-### 11.1. So sánh hai định dạng ở thời điểm phát hành
+### 11.1. Comparing Both Formats at Issuance Time
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT Access Token | Opaque Access Token |
 |---|---|---|
-| Ai chọn scope/audience | AS theo policy | AS theo policy |
-| Nơi lưu dữ liệu | Claims trong token đã ký | Metadata trạng thái/token store |
-| RS kiểm | Chữ ký, issuer, aud, time, scope | Introspection/lookup, active, aud, scope |
-| Thu hồi ngay | Cần state/denylist hoặc TTL ngắn | Có thể thấy sớm nếu lookup mới, phụ thuộc cache |
-| Scope/ownership ở API | RS vẫn kiểm | RS vẫn kiểm |
-| Bearer bị sao chép | Có thể bị phát lại | Có thể bị phát lại |
+| Who picks scope/audience | AS per policy | AS per policy |
+| Where data lives | Claims inside signed token | Server-side state/token store metadata |
+| RS checks | Signature, issuer, `aud`, time, scope | Introspection/lookup, `active`, `aud`, scope |
+| Immediate revocation | Requires state/denylist or short TTL | Can reflect sooner on fresh lookup, cache-dependent |
+| Scope/ownership at API | RS still checks | RS still checks |
+| Copied bearer token | Can be replayed | Can be replayed |
 
-Định dạng không thay chính sách cấp quyền. Cả hai đều phải có **audience rõ, scope đã được duyệt và chiến lược TTL/thu hồi**.
+Format does not replace issuance policy. Both require **explicit audience, approved scopes, and TTL/revocation strategy**.
 
-## 12. Resource Server phải kiểm lại khi sử dụng
+## 12. Resource Server Must Re-Verify Upon Use
 
-AS là bên phát hành, nhưng RS không được chỉ nhìn thấy chữ ký hợp lệ rồi cho phép.
+The AS is the issuer, yet the RS must not see a valid signature and immediately allow access.
 
 ~~~mermaid
 flowchart TD
-    A[Request với access token] --> B{Token đã được xác minh?}
-    B -->|Không| X[401 - invalid token]
-    B -->|Có| C{Đúng issuer, audience, purpose?}
-    C -->|Không| X
-    C -->|Có| D{Token còn hiệu lực?}
-    D -->|Không| X
-    D -->|Có| E{Có scope endpoint cần?}
-    E -->|Không| Y[403 - insufficient scope]
-    E -->|Có| F{Có quyền trên tenant và resource?}
-    F -->|Không| Z[403 hoặc 404 theo policy]
-    F -->|Có| G[Cho phép request]
+    A[Request with access token] --> B{Token verified?}
+    B -->|No| X[401 - invalid token]
+    B -->|Yes| C{Right issuer, audience, purpose?}
+    C -->|No| X
+    C -->|Yes| D{Token still valid?}
+    D -->|No| X
+    D -->|Yes| E{Has endpoint-required scope?}
+    E -->|No| Y[403 - insufficient scope]
+    E -->|Yes| F{Permitted on tenant and resource?}
+    F -->|No| Z[403 or 404 per policy]
+    F -->|Yes| G[Allow request]
 ~~~
 
-Mã HTTP cụ thể tùy giao thức và chính sách. Token thiếu/hỏng thường `401`; token hợp lệ nhưng thiếu scope có thể `403` với `insufficient_scope`; Resource Server có thể dùng `404` để tránh tiết lộ sự tồn tại của tài nguyên không được phép xem.
+Exact HTTP codes depend on protocol and policy. Missing/malformed tokens typically yield `401`; valid tokens missing scope may yield `403` with `insufficient_scope`; Resource Servers may return `404` to avoid disclosing the existence of unauthorized resources.
 
-### 12.1. Pseudocode cho Orders API
+### 12.1. Pseudocode for Orders API
 
 ~~~text
 function getOrder(request, orderId):
@@ -556,22 +556,22 @@ function getOrder(request, orderId):
     return 200 with allowed order fields
 ~~~
 
-Dùng thư viện chuẩn JWT hoặc introspection, không tự decode JWT rồi coi claims đã tin. Với nhiều tenant, context phải được xác minh từ token/tra cứu chính sách, không lấy raw tenant ID do client gửi.
+Use standard JWT libraries or introspection; never decode a JWT manually and trust its claims. In multi-tenant setups, context must come from verified tokens/policy lookups, not a raw `X-Tenant-Id` header sent by the client.
 
-### 12.2. Các lỗi riêng biệt
+### 12.2. Distinct Failure Categories
 
-- Token `aud=orders-api`, `scope=orders:read` gọi DELETE cần `orders:cancel` → **thiếu scope**.
-- Token `aud=payments-api` có `scope=orders:read` gọi Orders API → **sai audience**.
-- Token đúng aud và scope nhưng order thuộc tenant khác → **sai resource authorization**.
-- ID token có `aud=shop-web` được gửi đến Orders API → **sai loại token/đối tượng nhận**.
+- Token `aud=orders-api`, `scope=orders:read` calls DELETE requiring `orders:cancel` → **insufficient scope**.
+- Token `aud=payments-api` with `scope=orders:read` calls Orders API → **wrong audience**.
+- Token has right `aud` and scope, yet order belongs to another tenant → **resource authorization failure**.
+- ID token with `aud=shop-web` sent to Orders API → **wrong token type/intended recipient**.
 
-Các trường hợp cần validator và mã lỗi thích hợp; không thể dùng một flag `isLoggedIn` để thay thế.
+Each case needs dedicated validators and error handling; a single `isLoggedIn` flag cannot substitute.
 
-## 13. Refresh token: không mở rộng scope hay resource vô điều kiện
+## 13. Refresh Tokens: Do Not Unconditionally Expand Scope or Resource
 
-Refresh token được client trình đến **token endpoint của AS** để xin access token mới trong giới hạn grant, không gửi đến API nghiệp vụ.
+Refresh tokens are presented by the client to the **AS token endpoint** to request new access tokens within grant bounds, never sent to business APIs.
 
-Grant minh họa:
+Illustrative grant:
 
 ~~~text
 subject                 user-742
@@ -581,33 +581,33 @@ authorized scopes       orders:read
 refresh token           bound to this client/grant
 ~~~
 
-Nếu client gửi refresh token cùng yêu cầu:
+If the client sends the refresh token with:
 
 ~~~text
 scope    = orders:read payments:refund
 resource = payments-api
 ~~~
 
-AS **không được mở rộng** grant từ đọc đơn thành hoàn tiền chỉ vì refresh token còn hiệu lực. Tùy chính sách và khả năng của AS, phải từ chối hoặc chỉ cấp token hợp lệ trong phạm vi grant cũ.
+The AS **must not expand** the grant from reading orders to issuing refunds merely because the refresh token is valid. Depending on policy and AS capabilities, it must reject or issue tokens strictly within the original grant.
 
-Theo OAuth 2.0, scope yêu cầu khi refresh **không được chứa scope chưa được cấp ban đầu**. Nếu không gửi scope, phạm vi thường nằm trong giới hạn grant đã cấp, nhưng AS vẫn có thể giảm theo quyền/trạng thái hiện tại. Nếu AS hỗ trợ `resource` khi refresh, nó cũng phải bị ràng buộc bởi resource được ủy quyền và policy AS.
+Per OAuth 2.0, requested scopes during refresh **must not contain any scope not originally granted**. If scope is omitted, it typically stays within the granted boundaries, though the AS can still narrow it based on current permissions/state. If the AS supports `resource` during refresh, it must likewise stay bounded by authorized resources and AS policy.
 
-### 13.1. Refresh token rotation
+### 13.1. Refresh Token Rotation
 
-AS có thể xoay vòng refresh token, vô hiệu hóa token cũ và phát hiện reuse đáng ngờ. Điều này giảm tác động của refresh token bị đánh cắp nhưng:
+The AS can rotate refresh tokens, invalidate old tokens, and detect suspicious reuse. This mitigates stolen refresh tokens yet:
 
-- Không làm access token mới tự có quyền rộng hơn.
-- Không tự chứng minh user vừa đăng nhập hay MFA lại.
-- Không mặc định vô hiệu hóa JWT access token cũ chưa hết hạn.
-- Không thay kiểm scope, audience và trạng thái client/tenant.
+- Does not make newly issued access tokens broader in scope.
+- Does not prove the user recently logged in or performed MFA again.
+- Does not by default invalidate unexpired old JWT access tokens.
+- Does not replace checking scopes, audience, and client/tenant state.
 
-`iat` mới của access token không tương đương `auth_time` xác thực người dùng.
+A new `iat` on an access token is not equivalent to user authentication `auth_time`.
 
-## 14. Token exchange và hệ thống nhiều API
+## 14. Token Exchange in Multi-API Systems
 
-Orders Service đôi khi cần gọi Billing Service thay mặt người dùng. **Không chuyển tiếp tùy tiện** access token `aud=orders-api` tới Billing rồi để Billing bỏ kiểm audience.
+Orders Service sometimes needs to call Billing Service on behalf of a user. **Do not arbitrarily forward** an `aud=orders-api` access token to Billing and tell Billing to skip audience verification.
 
-Nếu AS hỗ trợ **OAuth 2.0 Token Exchange (RFC 8693)**, service có thể yêu cầu token mới theo ngữ cảnh ủy quyền:
+If the AS supports **OAuth 2.0 Token Exchange (RFC 8693)**, the service can request a new token reflecting the delegation context:
 
 ~~~text
 Subject token:
@@ -632,11 +632,11 @@ Token only if authorized:
   subject and actor according to profile
 ~~~
 
-**Token exchange không tự động sao chép mọi quyền của token nguồn sang token đích.** AS phải kiểm người thực hiện exchange được phép thay mặt chủ thể, resource đích hợp lệ, scope mới đúng grant và policy.
+**Token exchange does not automatically copy all source token privileges to the target token.** The AS must verify that the exchanger is authorized to act for the subject, the target resource is valid, and new scopes satisfy the grant and policy.
 
-### 14.1. Token có nhiều audience
+### 14.1. Multi-Audience Tokens
 
-JWT có thể chứa:
+A JWT may contain:
 
 ~~~json
 {
@@ -648,17 +648,17 @@ JWT có thể chứa:
 }
 ~~~
 
-Token trên hướng đến nhiều API; nếu là bearer token, nơi nào làm lộ token có thể tăng bề mặt lạm dụng tại API còn lại. Khi các Resource Server có ranh giới quyền khác nhau, **token riêng theo audience và scope tối thiểu thường dễ quản lý hơn**. Nếu phát token đa audience, AS phải đánh giá toàn bộ các resource, RS vẫn phải kiểm policy riêng và ngăn token substitution.
+This token targets multiple APIs; if it is a bearer token, a leak at either API increases the abuse surface at the other. When Resource Servers have distinct authorization boundaries, **separate tokens per audience with minimal scopes are usually easier to govern**. If issuing multi-audience tokens, the AS must evaluate every resource, and each RS must still enforce its own policy and guard against token substitution.
 
-### 14.2. Audience alias khi đổi tên API
+### 14.2. Audience Aliases During API Renaming
 
-Nếu Orders API đổi định danh từ `orders-api` sang `https://api.example.com/orders` nhưng giữ cùng ranh giới tin cậy, AS/RS có thể dùng alias chính xác trong giai đoạn migration. Đây không phải lý do chấp nhận `payments-api` hoặc mọi audience có cùng prefix. Cần thời hạn gỡ alias và kiểm token đã phát hành còn sống.
+If Orders API changes its identifier from `orders-api` to `https://api.example.com/orders` while maintaining the same trust boundary, the AS/RS may support an exact alias during migration. This is never an excuse to accept `payments-api` or any audience sharing a prefix. Set a sunset deadline for the alias and monitor still-active issued tokens.
 
-## 15. Tenant, quyền thay đổi và sự cố token
+## 15. Tenants, Changing Permissions, and Token Incidents
 
-Hệ thống SaaS có thể có một user là admin tenant Anpha nhưng viewer tại Beta. Nếu user yêu cầu `orders:create` trong Beta, AS phải xét đúng membership/role và ngữ cảnh tenant nếu chính sách cấp token phụ thuộc điều đó.
+In SaaS systems, a user might be admin in tenant Alpha yet viewer in Beta. If the user requests `orders:create` in Beta, the AS must evaluate membership/roles and tenant context accurately when issuance depends on it.
 
-Token minh họa:
+Illustrative token:
 
 ~~~json
 {
@@ -673,38 +673,38 @@ Token minh họa:
 }
 ~~~
 
-`tenant_id` là claim tùy biến phải được AS gắn từ **ngữ cảnh đã xác minh**, không sao chép header `X-Tenant-Id` do client tự gửi. RS vẫn kiểm bản ghi thuộc Beta và user được quyền xem bản ghi đó.
+`tenant_id` is a custom claim that the AS must populate from **verified context**, never copying a client-sent `X-Tenant-Id` header. The RS still verifies that the record belongs to Beta and the user is authorized to view it.
 
-### 15.1. Quyền bị thu hồi sau khi cấp
+### 15.1. Permissions Revoked After Issuance
 
-JWT scope `orders:create` có thể còn hạn dù role user vừa bị hạ. Các biện pháp tương ứng mức rủi ro:
+A JWT with `scope=orders:create` can remain unexpired right after the user's role is downgraded. Risk-appropriate controls include:
 
-- Access token TTL ngắn và scope hẹp.
-- Kiểm membership/permission hiện tại tại API hoặc Policy Decision Point.
-- Denylist/token version/session state nếu cần vô hiệu hóa sớm.
-- Introspection với opaque token và cache TTL phù hợp.
-- Thu hồi phiên/refresh token để chặn cấp token mới.
+- Short access token TTLs and narrow scopes.
+- Live membership/permission checks at the API or Policy Decision Point.
+- Denylist/token version/session state when early invalidation is required.
+- Introspection with opaque tokens and tuned cache TTLs.
+- Revoking sessions/refresh tokens to stop new token issuance.
 
-**Logout, revoke refresh token và revoke access token là các thao tác có hiệu lực khác nhau.** Phải mô tả rõ token nào bị vô hiệu, khi nào, có chịu ảnh hưởng của cache và clock skew không.
+**Logout, revoking a refresh token, and revoking an access token have different effects.** Document explicitly which tokens become invalid, when, and whether caches and clock skew affect them.
 
-### 15.2. Bearer token bị đánh cắp vẫn có thể được dùng
+### 15.2. Stolen Bearer Tokens Remain Usable
 
-Scope/audience hẹp **giảm phạm vi tác hại** nhưng không khiến bearer token chống phát lại. Nếu attacker sao chép token hợp lệ `aud=orders-api`, `scope=orders:read`, token có thể được gửi lại cho Orders API trước hạn.
+Narrow scopes/audiences **limit the blast radius** but do not make bearer tokens replay-proof. If an attacker copies a valid `aud=orders-api`, `scope=orders:read` token, it can be replayed at Orders API until expiration.
 
-Biện pháp bổ sung:
+Additional mitigations:
 
-1. Dùng HTTPS; tránh token trong query string, URL, log, analytics và crash report.
-2. Lưu token an toàn phù hợp browser, mobile hoặc backend; giới hạn quyền truy cập.
-3. TTL ngắn, scope/audience tối thiểu, refresh rotation và phát hiện reuse.
-4. Revocation/introspection/denylist khi cần phản ứng sớm.
-5. DPoP hoặc mTLS sender-constrained access token nếu kiến trúc hỗ trợ; API phải kiểm proof/chứng chỉ và binding theo chuẩn.
-6. Kiểm tenant, ownership, transaction policy và rủi ro ở mỗi request.
+1. Enforce HTTPS; keep tokens out of query strings, URLs, logs, analytics, and crash reports.
+2. Store tokens securely for browser, mobile, or backend environments; restrict access.
+3. Short TTL, minimal scope/audience, refresh rotation, and reuse detection.
+4. Revocation/introspection/denylists when early termination is required.
+5. DPoP or mTLS sender-constrained access tokens where supported by the architecture; APIs must verify proofs/certificates and bindings per standard.
+6. Enforce tenant, ownership, transaction policy, and risk checks per request.
 
-Claim `jti` chỉ định danh token; nó **không tự chống replay** nếu không có cơ chế trạng thái và kiểm chứng bổ sung.
+The `jti` claim merely identifies a token; it **does not prevent replay** without stateful storage and additional verification.
 
-## 16. Tình huống cấp token và quyết định đúng
+## 16. Issuance Scenarios and Correct Decisions
 
-Giả sử AS có cấu hình:
+Suppose the AS configuration is:
 
 ~~~text
 Client shop-web:
@@ -727,45 +727,45 @@ User user-742 / tenant-beta:
   disallowed = create orders, refund payments
 ~~~
 
-| Yêu cầu | Quyết định AS | Lý do |
+| Request | AS Decision | Rationale |
 |---|---|---|
-| `shop-web`, user-742, `orders-api`, `orders:read` | Có thể cấp nếu grant/consent hợp lệ | Resource, client và user policy phù hợp. |
-| `shop-web`, user-742, `orders-api`, `orders:create` | Từ chối hoặc giảm scope theo policy | User chưa được phép tạo đơn. |
-| `shop-web` xin `payments-api`, `payments:refund` | Từ chối | Client không được phép resource này. |
-| `orders-worker` xin `orders-api`, `orders:read` | Có thể cấp | Đúng client credentials và service policy. |
-| `orders-worker` xin `orders:create` | Từ chối | Vượt allowed scope của client. |
-| `refunds-service` xin `payments-api`, `payments:refund` | Có thể cấp | Đúng service resource và scope. |
-| `shop-web` xin resource không tồn tại | Từ chối | Không có resource được phê duyệt. |
-| `shop-web` refresh xin `payments:refund` | Từ chối | Mở rộng trái grant ban đầu. |
-| Client bị khóa xin token mới | Từ chối | Trạng thái client không hợp lệ. |
-| User chưa consent scope nhạy cảm | Xử lý consent hoặc từ chối | Đăng ký client không thay authorization của user. |
-| Client gửi scope `superadmin:all` không xác định | Từ chối | Scope không có trong policy. |
+| `shop-web`, `user-742`, `orders-api`, `orders:read` | May issue if grant/consent valid | Resource, client, and user policy align. |
+| `shop-web`, `user-742`, `orders-api`, `orders:create` | Deny or narrow scope per policy | User is not allowed to create orders. |
+| `shop-web` asks for `payments-api`, `payments:refund` | Deny | Client is not allowed this resource. |
+| `orders-worker` asks for `orders-api`, `orders:read` | May issue | Matches client credentials and service policy. |
+| `orders-worker` asks for `orders:create` | Deny | Exceeds client allowed scopes. |
+| `refunds-service` asks for `payments-api`, `payments:refund` | May issue | Matches service resource and scope. |
+| `shop-web` asks for nonexistent resource | Deny | No approved resource. |
+| `shop-web` refreshes asking for `payments:refund` | Deny | Expands beyond original grant. |
+| Disabled client requests new token | Deny | Client state invalid. |
+| User has not consented to sensitive scope | Handle consent or deny | Client registration does not replace user authorization. |
+| Client sends unknown `superadmin:all` scope | Deny | Scope does not exist in policy. |
 
-Bảng trên chỉ minh họa **quyết định phát hành tại AS**. Khi dùng token, RS vẫn có trách nhiệm xác minh token và quyền với tài nguyên.
+This table illustrates **issuance decisions at the AS**. When tokens are used, the RS remains responsible for verifying tokens and resource permissions.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Copy `request.scope` nguyên vào JWT | Scope escalation | Kiểm client, grant, user, consent và resource. |
-| Copy `request.resource` vào `aud` không kiểm | Cấp token cho API không được phép | Resolve theo resource catalog và allowed audience. |
-| Coi `client_id` là quyền truy cập | Client bất kỳ có thể xin scope nhạy cảm | Dùng registration/grant/policy, không tin tên client đơn lẻ. |
-| Chỉ xét user role toàn cục | Quyền tenant A lấn sang B | Kiểm đúng membership/role theo tenant. |
-| Dùng phép hợp quyền client + user | Cấp quyền khi chỉ một bên được phép | Ràng buộc đầy đủ điều kiện, không union. |
-| Giảm scope nhưng không phản ánh scope thực tế | Client hiểu sai quyền đã cấp | Trả scope đã cấp theo giao thức. |
-| Bỏ `aud` hoặc token purpose | Token của API khác hoặc ID token được dùng nhầm | Cấp và kiểm audience/loại token chính xác. |
-| Phát JWT dài hạn chứa role cũ | Quyền tồn tại sau khi bị thu hồi | TTL ngắn, state check/revocation theo nhu cầu. |
-| Mở scope khi refresh không cần grant mới | Leo thang đặc quyền không có consent | Ràng buộc refresh grant, scope/resource. |
-| RS chỉ kiểm chữ ký | Token hợp lệ nhưng thiếu scope/ownership vẫn qua | Kiểm scope và policy endpoint/bản ghi. |
-| Cấp token đa audience quá rộng | Cross-API token reuse | Cấp token riêng và policy theo resource. |
-| AS fail open khi policy service lỗi | Cấp scope không có căn cứ | Fail closed hoặc chế độ dự phòng được phê duyệt. |
-| Ghi bearer token vào log | Attacker có thể phát lại | Redact token, bảo vệ lưu trữ và đường truyền. |
+| Copying `request.scope` verbatim into JWT | Scope escalation | Check client, grant, user, consent, and resource. |
+| Copying `request.resource` into `aud` unchecked | Issuing tokens for unauthorized APIs | Resolve against resource catalog and allowed audiences. |
+| Treating `client_id` as access authorization | Any client can request sensitive scopes | Use registration/grant/policy; never trust client name alone. |
+| Checking only global user roles | Tenant A privileges bleed into Tenant B | Verify tenant-scoped membership/roles accurately. |
+| Taking union of client + user permissions | Granting privileges when only one party is authorized | Require all conditions simultaneously, never union. |
+| Narrowing scope without reporting actual scope | Client misunderstands granted permissions | Return granted scope per protocol. |
+| Omitting `aud` or token purpose | Another API's token or ID token misused | Issue and validate exact audience/token type. |
+| Issuing long-lived JWTs with stale roles | Privileges persist after revocation | Short TTL, state checks/revocation as needed. |
+| Expanding scope on refresh without new grant | Privilege escalation without consent | Constrain refresh to original grant, scope/resource. |
+| RS checks only signature | Valid token missing scope/ownership passes | Verify scope and endpoint/record policy. |
+| Issuing overly broad multi-audience tokens | Cross-API token reuse | Issue dedicated tokens and per-resource policies. |
+| AS fails open when policy service errors | Unfounded scope issuance | Fail closed or approved fallback mode. |
+| Logging bearer tokens | Attacker can replay them | Redact tokens; secure storage and transit. |
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Xây dựng policy cho hai API
+### Exercise 1 — Building Policy for Two APIs
 
-Nền tảng học tập có:
+A learning platform has:
 
 ~~~yaml
 resources:
@@ -789,18 +789,18 @@ clients:
       billing-api: [invoices:read]
 ~~~
 
-Hãy xét:
+Evaluate:
 
-1. `learner-web` xin `courses:read` cho `course-api` → **có thể cấp** khi grant/user policy hợp lệ.
-2. `learner-web` xin `courses:publish` → **không cấp**, vì client không được phép.
-3. `instructor-web` xin `courses:publish` → **có thể cấp** khi subject có quyền và điều kiện authorization khác đạt.
-4. `instructor-web` xin `invoices:refund` → **không cấp**, sai resource và scope.
-5. `billing-worker` xin `invoices:refund` → **không cấp**, vượt client allowed scopes.
-6. Token `aud=billing-api`, `scope=courses:read` gửi tới Course API → **RS phải từ chối**, vì sai audience.
+1. `learner-web` requests `courses:read` for `course-api` → **may issue** when grant/user policy is valid.
+2. `learner-web` requests `courses:publish` → **deny**, because client is not permitted.
+3. `instructor-web` requests `courses:publish` → **may issue** when subject is entitled and other authorization checks pass.
+4. `instructor-web` requests `invoices:refund` → **deny**, wrong resource and scope.
+5. `billing-worker` requests `invoices:refund` → **deny**, exceeds client allowed scopes.
+6. Token `aud=billing-api`, `scope=courses:read` sent to Course API → **RS must deny**, due to wrong audience.
 
-### Bài 2 — Tìm lỗi trong thuật toán AS
+### Exercise 2 — Finding Bugs in an AS Algorithm
 
-Một nhóm viết:
+A team writes:
 
 ~~~text
 token.aud   = request.resource
@@ -809,39 +809,39 @@ token.sub   = request.userId
 sign(token)
 ~~~
 
-Các lỗi cần nhận ra:
+Flaws to identify:
 
-- Client có thể gửi resource ngoài allowed audience.
-- Client có thể xin scope chưa được grant hoặc scope không thuộc resource.
-- `request.userId` có thể bị giả mạo nếu không được ràng buộc với principal của grant.
-- Không kiểm client registration, consent, tenant, client state hoặc TTL.
-- **Ký token chỉ làm sai sót thành một token được ký hợp lệ**, không sửa được authorization.
+- Client can supply a resource outside allowed audiences.
+- Client can request ungranted scopes or scopes not belonging to the resource.
+- `request.userId` can be spoofed if not bound to the grant's principal.
+- Missing checks for client registration, consent, tenant, client status, and TTL.
+- **Signing a token merely turns a mistake into a validly signed token**, it does not fix authorization.
 
-Cách sửa: kiểm grant/client/subject từ nguồn tin cậy, resolve resource, giới hạn scope, chọn TTL và token profile đúng, chỉ phát hành sau khi có quyết định policy hợp lệ.
+Fix: verify grant/client/subject from trusted sources, resolve the resource, bound scopes, select the right TTL and token profile, and issue only after a valid policy decision.
 
-### Bài 3 — Ma trận kiểm thử âm tính
+### Exercise 3 — Negative Test Matrix
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expectation |
 |---|---|---|
-| Client không đăng ký | `client_id` lạ | Từ chối. |
-| Grant không được phép | Public client xin `client_credentials` | Từ chối. |
-| Unknown resource | `resource=https://unknown.example.com` | Từ chối, có thể dùng `invalid_target` theo RFC 8707. |
-| Resource sai client | `shop-web` xin `payments-api` | Không phát payments token. |
-| Unknown scope | `orders:superadmin` | Từ chối/`invalid_scope` phù hợp. |
-| Scope vượt consent | Xin tạo đơn khi user chỉ được đọc | Không phát scope tạo đơn. |
-| Disabled client | Client vừa bị khóa | Không cấp token mới. |
-| Scope escalation qua refresh | Refresh `orders:read` xin `payments:refund` | Từ chối mở rộng trái grant. |
-| JWT sai issuer/audience | Token của API khác gửi Orders API | RS từ chối. |
-| Token đúng aud nhưng không có scope | Gọi endpoint cần `orders:cancel` | RS từ chối. |
-| ID token ở API | `aud=shop-web` | RS từ chối. |
-| Object/tenant khác | Đơn thuộc tenant khác | RS từ chối. |
-| Opaque inactive | Introspection `active=false` | RS từ chối. |
-| Token bị thu hồi | JWT còn hạn hoặc cache introspection cũ | Kiểm theo chính sách vô hiệu hóa đã công bố. |
-| Bearer bị đánh cắp | Replay token còn hiệu lực | Kiểm TTL, sender binding và phản ứng rủi ro đã thiết kế. |
+| Unregistered client | Unknown `client_id` | Deny. |
+| Disallowed grant | Public client requests `client_credentials` | Deny. |
+| Unknown resource | `resource=https://unknown.example.com` | Deny, potentially `invalid_target` per RFC 8707. |
+| Wrong client resource | `shop-web` requests `payments-api` | Do not issue payments token. |
+| Unknown scope | `orders:superadmin` | Deny/appropriate `invalid_scope`. |
+| Scope exceeds consent | Request order creation when user only approved read | Do not issue create scope. |
+| Disabled client | Recently locked client | Do not issue new tokens. |
+| Scope escalation via refresh | Refresh `orders:read` asking for `payments:refund` | Deny out-of-grant expansion. |
+| JWT wrong issuer/audience | Another API's token sent to Orders API | RS denies. |
+| Right `aud` token missing scope | Call endpoint needing `orders:cancel` | RS denies. |
+| ID token at API | `aud=shop-web` | RS denies. |
+| Different object/tenant | Order belonging to another tenant | RS denies. |
+| Inactive opaque token | Introspection `active=false` | RS denies. |
+| Revoked token | Unexpired JWT or stale introspection cache | Verify against published invalidation policy. |
+| Stolen bearer token | Replay unexpired token | Verify TTL, sender binding, and designed risk response. |
 
-### Bài 4 — Audit phát hành
+### Exercise 4 — Issuance Auditing
 
-Ví dụ log metadata, **không ghi token thô**:
+Example metadata log, **without logging raw tokens**:
 
 ~~~json
 {
@@ -857,41 +857,41 @@ Ví dụ log metadata, **không ghi token thô**:
 }
 ~~~
 
-Không log authorization code, client secret, PKCE verifier, access/refresh token, OTP hoặc thông tin nhạy cảm không cần thiết. Với request bị từ chối, ghi mã lỗi và chính sách gây từ chối để điều tra.
+Do not log authorization codes, client secrets, PKCE verifiers, access/refresh tokens, OTPs, or unnecessary sensitive data. For denied requests, log the error code and denying policy for investigation.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Có **resource catalog** với audience canonical và scope hợp lệ theo từng resource.
-- [ ] Client registration giới hạn grant, resource và scope; không lấy request client làm nguồn cấp quyền.
-- [ ] AS kiểm principal, consent, tenant, session/client state và policy trước khi cấp token.
-- [ ] Đã định nghĩa rõ trường hợp scope quá rộng được từ chối hay thu hẹp, và cách trả scope thực tế.
-- [ ] Nếu hỗ trợ RFC 8707, AS xác minh resource indicator trước khi ánh xạ thành audience.
-- [ ] Khi request thiếu resource/scope, dùng default an toàn hoặc từ chối; không cấp mọi quyền.
-- [ ] JWT có claims đúng token profile, được ký bằng khóa bảo vệ; opaque token có entropy và metadata đáng tin.
-- [ ] RS kiểm issuer, signature/introspection, audience, thời gian, token type, scope và object-level authorization.
-- [ ] Không dùng ID token hoặc refresh token làm access token của RS.
-- [ ] Refresh grant không mở rộng scope/resource vượt grant và policy đã ủy quyền.
-- [ ] Client credentials xác định service principal, không giả định có end user.
-- [ ] Token exchange hoặc token đa audience được kiểm chính sách cho từng resource.
-- [ ] TTL, revocation, key rotation, introspection cache và quyền thay đổi được xử lý theo rủi ro.
-- [ ] Token được lưu/truyền an toàn; có biện pháp chống đánh cắp/phát lại.
-- [ ] Test lỗi wrong audience, scope escalation, invalid resource, tenant mismatch và token substitution.
-- [ ] Khi không đủ dữ liệu chính sách, AS/RS **fail closed**.
+- [ ] Maintain a **resource catalog** with canonical audiences and valid scopes per resource.
+- [ ] Client registrations bound grants, resources, and scopes; never treat client requests as authorization sources.
+- [ ] AS verifies principal, consent, tenant, session/client state, and policy before issuing tokens.
+- [ ] Explicitly define whether overbroad scopes are rejected or narrowed, and how actual granted scopes are returned.
+- [ ] If supporting RFC 8707, AS validates resource indicators before mapping to audiences.
+- [ ] When requests omit resource/scope, apply safe defaults or deny; never grant all privileges.
+- [ ] JWTs carry profile-compliant claims and are signed with protected keys; opaque tokens have sufficient entropy and trusted metadata.
+- [ ] RS checks issuer, signature/introspection, audience, timestamps, token type, scope, and object-level authorization.
+- [ ] Never accept ID tokens or refresh tokens as RS access tokens.
+- [ ] Refresh grants never expand scopes/resources beyond the authorized grant and policy.
+- [ ] Client credentials resolve service principals, never assuming an end user.
+- [ ] Token exchange or multi-audience tokens enforce policies for every resource.
+- [ ] TTL, revocation, key rotation, introspection caching, and permission changes are handled per risk.
+- [ ] Tokens are stored/transmitted securely, with protections against theft/replay.
+- [ ] Test wrong audience, scope escalation, invalid resource, tenant mismatch, and token substitution.
+- [ ] When lacking policy data, AS/RS **fail closed**.
 
-**Ghi nhớ:** client **yêu cầu** scope và resource; Authorization Server **quyết định và phát hành** access token có **scope thuộc phạm vi được phép** và **audience đúng Resource Server được phê duyệt**. Khi sử dụng, Resource Server vẫn phải **xác minh token và kiểm quyền trên tài nguyên**. Chữ ký hợp lệ không biến một scope hoặc audience bị cấp sai thành quyền hợp lệ.
+**Key takeaway:** clients **request** scopes and resources; the Authorization Server **decides and issues** access tokens with **scopes within permitted bounds** and **audiences matching approved Resource Servers**. At usage time, the Resource Server must still **verify tokens and enforce resource permissions**. A valid signature does not turn an improperly issued scope or audience into valid authorization.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** client, grant, scope, authorization và refresh token.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** tham số `resource` và xác định Resource Server.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và cách dùng JWT access token.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** clients, grants, scopes, authorization, and refresh tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` parameter and identifying Resource Servers.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and usage of JWT access tokens.
 - **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, `exp`, `iat`.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh issuer, audience và thuật toán.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái và metadata opaque token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách dùng bearer token.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ authorization code.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** ủy quyền cho resource và actor khác.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token với khóa của bên gửi.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** giới hạn audience/scope, chống lạm dụng.
-- **OpenID Connect Core 1.0:** phân biệt ID token và access token trong các luồng OIDC.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating issuer, audience, and algorithms.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** opaque token status and metadata.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token usage.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting authorization codes.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** delegating across other resources and actors.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to sender keys.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bounding audiences/scopes, preventing abuse.
+- **OpenID Connect Core 1.0:** distinguishing ID tokens and access tokens in OIDC flows.

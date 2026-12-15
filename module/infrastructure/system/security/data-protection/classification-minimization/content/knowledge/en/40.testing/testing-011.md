@@ -1,113 +1,113 @@
-# Test false positive: kiểm thử cảnh báo nhầm trong phân loại và tối thiểu hóa dữ liệu
+# Test False Positive: Testing False Alerts in Data Classification and Minimization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học **Test false positive**, người học có thể:
+After completing **Test false positive**, learners can:
 
-1. Định nghĩa chính xác **false positive (FP)** theo từng bài toán phát hiện dữ liệu nhạy cảm, DLP, masking/redaction và kiểm soát truy cập; phân biệt FP với false negative (FN), true positive (TP), true negative (TN).
-2. Xây dựng **ground truth độc lập** về loại dữ liệu, phạm vi được phép sử dụng và kết quả mong đợi trước khi kiểm thử detector/policy.
-3. Thiết kế bộ dữ liệu **synthetic, phân tầng theo ngữ cảnh**, bao phủ các ví dụ gây nhầm như mã đơn hàng dạng số, email giả, nội dung mẫu, mã định danh nội bộ, test credentials và các chuỗi có hình thức giống PII.
-4. Tính và giải thích **false-positive rate, precision, false discovery rate, recall, specificity** và các mẫu số tương ứng, không nhầm “tỷ lệ cảnh báo sai” với tỷ lệ trên toàn bộ trường hợp âm.
-5. Kiểm thử tác động của FP lên **data classification, DLP blocking/quarantine, masking, data export, access policy, data retention, support, logs, backups, test data và third-party sharing**.
-6. Phân biệt lỗi detector với **lỗi gán nhãn, lỗi policy mapping, lỗi enforcement, lỗi test oracle và lỗi môi trường/collector**, tránh sửa threshold sai chỗ.
-7. Thực hiện **precision-oriented regression, hard-negative testing, boundary testing, stratified sampling, calibration và threshold comparison** mà không làm tăng false negatives thiếu kiểm soát.
-8. Thiết kế quy trình **triage, reviewer override, exception có hạn, deduplication, root-cause remediation, CI/CD quality gates và safe evidence**.
-9. Đọc/thiết kế ví dụ **SQL, YAML, Java/Spring Boot-style pseudocode, JUnit, Gherkin và Mermaid** mô tả một bộ test FP có thể mở rộng.
-10. Xây dashboard thể hiện **FP theo rule, nguồn dữ liệu, class, field, action, recipient và mức tác động**, kèm denominator, confidence/uncertainty, checker health và các điểm chưa kiểm chứng.
+1. Define **false positives (FP)** accurately across sensitive-data detection, DLP, masking/redaction, and access control—distinguishing FP from false negatives (FN), true positives (TP), and true negatives (TN).
+2. Establish **independent ground truth** covering data types, permitted usage scopes, and expected outcomes prior to testing detectors or policies.
+3. Construct **context-stratified synthetic datasets** spanning confusing hard negatives such as numeric order codes, fake emails, sample documentation prose, internal IDs, test credentials, and PII-shaped strings.
+4. Compute and explain **false-positive rate, precision, false discovery rate, recall, and specificity** alongside exact denominators, avoiding mistaking "false-alert share" for rates over all negatives.
+5. Evaluate FP impacts across **data classification, DLP blocking/quarantine, masking, exports, access policies, retention, support, logs, backups, test data, and third-party sharing**.
+6. Separate detector defects from **labeling bugs, policy-mapping defects, enforcement bugs, test-oracle flaws, and collector/environment outages**, avoiding tweaking thresholds in the wrong layer.
+7. Conduct **precision-oriented regressions, hard-negative testing, boundary testing, stratified sampling, calibration, and threshold comparisons** without inflating false negatives unchecked.
+8. Design workflows for **triage, reviewer overrides, time-bound exceptions, deduplication, root-cause fixes, CI/CD quality gates, and sanitized evidence**.
+9. Author/read **SQL, YAML, Java/Spring Boot-style pseudocode, JUnit, Gherkin, and Mermaid** artifacts modeling an extensible FP suite.
+10. Build dashboards breaking down **FPs by rule, source, class, field, action, recipient, and impact**, paired with denominators, confidence/uncertainty, checker health, and unverified surfaces.
 
-> **Nguyên tắc:** Giảm cảnh báo nhầm không được thực hiện bằng cách vô hiệu hóa mọi detector, tự gắn nhãn PUBLIC hoặc cho phép dữ liệu chưa rõ chảy ra ngoài. Kiểm thử tốt vừa chứng minh **dữ liệu an toàn không bị chặn hoặc mask không cần thiết**, vừa xác nhận **dữ liệu nhạy cảm thực sự vẫn được phát hiện và bảo vệ**.
+> **Principle:** Reducing false alerts must never rely on disabling detectors, auto-labeling assets `PUBLIC`, or letting unassessed data leave boundaries. Strong testing proves both that **safe legitimate data is not needlessly blocked or masked** and that **genuinely sensitive data stays detected and protected**.
 
-Bài thuộc chương **Testing** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng đến thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng/phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ logs, copies và test data trong suốt vòng đời.
+This lesson belongs to the **Testing** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. The module guides classification and minimization policies from inventory and sensitivity labeling through purposes and sharing scopes—applying masking, collection limits, retention, deletion, and safeguarding logs, copies, and test data across the lifecycle.
 
-**Phạm vi:** Bài trình bày quy trình và ví dụ kỹ thuật tổng quát. Nhãn RESTRICTED/PUBLIC, ngưỡng chất lượng, hành vi DLP, thời hạn lưu hoặc legal/privacy obligations là minh họa, không phải chuẩn áp dụng chung. Trong hệ thống thật, phải lấy policy đã phê duyệt, product/provider capability, business purpose, dữ liệu và threat model làm chuẩn. Không cần dùng PII thật hoặc secret hoạt động để kiểm thử false positives.
+**Scope Notice:** Examples present general technical workflows and patterns. Labels (`RESTRICTED`/`PUBLIC`), quality thresholds, DLP actions, retention terms, and legal/privacy obligations serve as illustrations rather than universal standards. In real systems, ground every check in approved policies, product capabilities, business purposes, actual data, and threat models. Real PII or active secrets are never needed to test false positives.
 
-## 1. False positive là gì?
+## 1. What Is a False Positive?
 
-Trong một **bài toán phát hiện**, ta quy ước:
+Within a **detection task**, define terms consistently:
 
-- **Positive:** Bộ phát hiện kết luận một đối tượng **có thuộc tính cần cảnh báo** (ví dụ chứa PII, có secret, vượt chính sách DLP hoặc cần nhãn RESTRICTED).
-- **Negative:** Bộ phát hiện kết luận đối tượng **không có thuộc tính đó** trong phạm vi đã định nghĩa.
-- **False positive:** Bộ phát hiện trả positive, nhưng ground truth xác nhận đối tượng **không thỏa điều kiện positive**.
-- **False negative:** Bộ phát hiện trả negative, nhưng ground truth xác nhận đối tượng **thỏa điều kiện positive**.
+- **Positive:** The detector concludes an item **exhibits the target alert condition** (e.g., contains PII, holds a secret, breaches DLP policy, or warrants `RESTRICTED`).
+- **Negative:** The detector concludes the item **lacks that condition** within defined scope.
+- **False positive:** Detector outputs positive while ground truth confirms the item **does not satisfy the positive condition**.
+- **False negative:** Detector outputs negative while ground truth confirms the item **does satisfy the positive condition**.
 
-Ví dụ một rule dò số định danh nhạy cảm bắt tất cả chuỗi 12 chữ số. Một mã đơn hàng tổng hợp 12 số trong tài liệu hướng dẫn bị báo là định danh nhạy cảm, dù data owner đã xác nhận mã đó chỉ là random order reference không có semantics cá nhân: đây là **candidate FP của rule định danh**, cần đối chiếu scope và ground truth.
+For example, suppose a sensitive-ID rule flags every 12-digit sequence. A synthetic 12-digit order code inside a user guide triggers the rule even though the data owner confirms it is purely a random order reference lacking personal identity semantics: this is a **candidate FP for that identity rule**, pending scope and ground-truth verification.
 
-### 1.1. FP không phải đồng nghĩa “cảnh báo gây phiền”
+### 1.1. FP Does Not Mean "Inconvenient Alert"
 
-Một alert đúng có thể gây bất tiện hoặc nhiều lần lặp; đó chưa chắc là FP. Một nhân viên gửi raw email tới recipient trái purpose, DLP chặn hợp lý dù công việc bị chậm. Không tự coi FP vì người dùng phàn nàn.
+An accurate alert can feel noisy or repetitive without being an FP. When an employee sends raw emails to an out-of-purpose recipient and DLP blocks it, delaying workflow is expected—never declare FP merely because users complain.
 
-### 1.2. FP luôn tương đối với định nghĩa positive
+### 1.2. FPs Are Relative to the Positive Definition
 
-Một chuỗi email ví dụ thuộc miền .invalid có thể là **đúng positive cho detector nhận dạng cú pháp email**, nhưng **false positive nếu hệ thống khẳng định đây là email cá nhân thực trong production và tự động lập incident nghiêm trọng**. Cần nói detector đang trả kết luận nào.
+An `.invalid` example email is a **true positive for email-syntax detection**, yet a **false positive if the system treats it as live production customer PII and opens a severe privacy incident**. Always state which claim the detector makes.
 
-### 1.3. FP không có nghĩa dữ liệu hoàn toàn vô hại
+### 1.3. FP Does Not Mean Completely Harmless Data
 
-Mã đơn hàng không phải national ID nhưng vẫn có thể linkable với khách hàng. Nếu rule national-ID báo nhầm, classification tổng của mã đơn hàng vẫn có thể INTERNAL/RESTRICTED theo policy. Không dùng nhãn “false positive” để gỡ tất cả access controls.
+An order code is not a national ID, yet may remain linkable to customers. While the national-ID rule fired falsely, overall classification of that order reference may stay `INTERNAL`/`RESTRICTED` per policy. Never use "false positive" as an excuse to strip all access guards.
 
-### 1.4. Hệ quả chính của FP
+### 1.4. Main Consequences of FPs
 
-- DLP chặn giao dịch được phép và gây gián đoạn.
-- Tài liệu bị quarantine hoặc chuyển điều tra không cần thiết.
-- Masking che quá nhiều trường, làm dữ liệu không còn hữu ích.
-- Support/engineering phải xử lý alert noise.
-- Nhân viên tìm cách né control vì không tin cảnh báo.
-- Automation có thể kích hoạt cleanup hoặc access restriction sai.
-- Metrics chất lượng data và detection bị bóp méo.
+- DLP blocks valid transactions and disrupts operations.
+- Documents pile into quarantine or unneeded investigations.
+- Masking over-scrubs fields, destroying utility.
+- Support/engineering burns hours triaging noise.
+- Staff invent unsafe workarounds because they distrust controls.
+- Automation triggers destructive cleanups or wrong access denials.
+- Detection and data-quality metrics become skewed.
 
-FP cần đo để điều chỉnh công cụ, nhưng phải cân bằng với rủi ro **FN gây lọt dữ liệu nhạy cảm**.
+Minimize FPs carefully while balancing the danger of **FNs letting sensitive data leak**.
 
-## 2. Không nhầm các chiều “positive” của classification và access policy
+## 2. Never Confuse "Positive" Across Classification and Access Rules
 
-Một chương trình bảo vệ dữ liệu có nhiều engine đưa ra quyết định khác nhau:
+Protection platforms integrate multiple distinct decision engines:
 
-| Bài toán | “Positive” được định nghĩa là | Ví dụ FP |
-|---|---|---|
-| PII detector | Có dữ liệu cá nhân thuộc rule | Mã lô hàng bị hiểu là giấy tờ định danh |
-| Secret scanner | Có secret có giá trị bảo vệ | Placeholder FAKE_TOKEN bị coi active secret |
-| DLP violation detector | Có transfer trái policy | Export synthetic dataset đã được phép bị block |
-| Public exposure scanner | Asset bị public trái phép | Private object có shared read đúng hạn bị report public |
-| Classification anomaly | Có nhãn thiếu/sai | Nhãn hợp lệ tại catalog khác bị hiểu là NULL |
-| Masking-rule selector | Field phải được che trong view này | Non-sensitive field bị che theo pattern chung |
-| Access-denial anomaly | Quyền được phép đang bị từ chối | Approved support case bị policy false-deny |
+| Task | How "Positive" Is Defined | FP Example |
+| --- | --- | --- |
+| PII detector | Contains personal data matching rule | Shipment lot ID read as government ID |
+| Secret scanner | Contains protectable secret | Placeholder `FAKE_TEST_SECRET` flagged as live key |
+| DLP violation detector | Transfer breaks policy | Authorized synthetic export blocked |
+| Public exposure scanner | Unauthorized public asset | Private object with approved timed share flagged public |
+| Classification anomaly | Missing/incorrect label | Valid catalog label from sibling system read as `NULL` |
+| Masking-rule selector | Field requires masking in view | Non-sensitive attribute masked by broad regex |
+| Access-denial anomaly | Authorized access wrongly refused | Assigned support case falsely denied by policy |
 
-### 2.1. Boolean ALLOW/DENY không xác định FP chung
+### 2.1. Boolean ALLOW/DENY Alone Fails to Define FP
 
-Trong testing authorization, nếu ta định nghĩa **positive = DENY vì vi phạm**, một legitimate request bị deny có thể coi là false-positive **violation detection**. Nếu định nghĩa **positive = PERMIT**, cùng tình huống lại là **false negative của permission decision**. Luôn ghi explicit target condition trong test manifest.
+In authorization tests, defining **`positive = DENY violation`** makes a wrongly blocked valid request a **false-positive violation alert**. Defining **`positive = PERMIT`** makes that identical failure a **false negative on permission**. Declare exact target conditions in every manifest.
 
-### 2.2. Data classification có nhiều nhãn, không chỉ hai
+### 2.2. Classification Is Multi-Label/Ordered, Not Binary
 
-PUBLIC, INTERNAL, CONFIDENTIAL và RESTRICTED tạo bài toán multiclass hoặc ordered-sensitivity. Một field thuộc INTERNAL bị gắn RESTRICTED không nên tự gộp với field RESTRICTED bị gắn PUBLIC: tác động khác nhau.
+`PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED` form ordered or multiclass tiers. Mislabeling `INTERNAL` as `RESTRICTED` carries vastly different consequences from mislabeling `RESTRICTED` as `PUBLIC`.
 
-### 2.3. Detection khác enforcement
+### 2.3. Detection Differs from Enforcement
 
-Detector báo “email-like” đúng, nhưng policy engine quyết định BLOCK sai vì email thuộc synthetic approved test dataset: **sai ở rule hành động**, không nhất thiết sai detector. Test phân tách phát hiện pattern, ngữ nghĩa data class, purpose authorization và actual egress decision.
+Matching an "email-like string" accurately while the policy engine blocks an authorized synthetic dataset represents an **action-rule defect**, not necessarily a detector failure. Separate pattern detection, data-class semantics, purpose authorization, and egress outcomes.
 
-### 2.4. Sai nhãn và sai purpose cùng tồn tại
+### 2.4. Coexisting Label Errors and Purpose Violations
 
-Một field không phải government ID nhưng vẫn chứa contact PII; rule ID có thể FP, trong khi việc chặn external export vẫn đúng vì contact class. Không được kết luận “quarantine sai” chỉ từ một candidate rule FP.
+A field might not be a government ID yet still carry contact PII; the ID rule fired falsely while blocking external export remained completely valid under the contact class. Never dismiss quarantine solely because one candidate rule reported FP.
 
-### 2.5. Test oracle phải đủ đặc trưng
+### 2.5. Test Oracles Must Capture Full Context
 
-Với mỗi fixture, ghi: actual content type, subject-linkability, source/environment, approved label, business purpose, recipient, action và expected detector/policy result.
+Record per fixture: content type, subject linkability, source/environment, approved label, business purpose, recipient, action, and expected detector/policy verdicts.
 
-## 3. Confusion matrix: đặt mẫu số đúng
+## 3. Confusion Matrix: Selecting the Exact Denominators
 
-Một detector nhị phân có bảng:
+Binary detector confusion matrix:
 
-| | Ground truth positive | Ground truth negative |
-|---|---:|---:|
-| Detector positive | TP | FP |
-| Detector negative | FN | TN |
+| | Ground Truth Positive | Ground Truth Negative |
+| --- | ---: | ---: |
+| Detector Positive | TP | FP |
+| Detector Negative | FN | TN |
 
-### 3.1. False positive rate (FPR)
+### 3.1. False Positive Rate (FPR)
 
 \[
 \operatorname{FPR}=\frac{FP}{FP+TN}
 \]
 
-FPR là tỷ lệ **ground-truth negative** bị gắn nhầm positive. Không chia FP cho tổng alerts rồi gọi FPR.
+FPR measures the fraction of **ground-truth negatives** wrongly flagged positive. Never divide FP by total alerts and call it FPR.
 
-### 3.2. Precision và false discovery rate (FDR)
+### 3.2. Precision and False Discovery Rate (FDR)
 
 \[
 \operatorname{Precision}=\frac{TP}{TP+FP}
@@ -117,9 +117,9 @@ FPR là tỷ lệ **ground-truth negative** bị gắn nhầm positive. Không c
 \operatorname{FDR}=\frac{FP}{TP+FP}=1-\operatorname{Precision}
 \]
 
-FDR là tỷ lệ **cảnh báo positive được phát ra nhưng thực tế sai**. Đây thường gần với câu hỏi vận hành “bao nhiêu alerts làm analyst mất công vô ích?”.
+FDR measures the fraction of **emitted positive alerts** that turn out wrong—directly answering the operational question "what percentage of alerts waste analyst triage effort?"
 
-### 3.3. Recall và false negative rate (FNR)
+### 3.3. Recall and False Negative Rate (FNR)
 
 \[
 \operatorname{Recall}=\frac{TP}{TP+FN}
@@ -127,9 +127,9 @@ FDR là tỷ lệ **cảnh báo positive được phát ra nhưng thực tế sa
 \operatorname{FNR}=\frac{FN}{TP+FN}
 \]
 
-Khi giảm FP bằng cách nâng ngưỡng detector, FN có thể tăng. Vì vậy không tối ưu FPR riêng lẻ mà bỏ kiểm recall.
+Raising thresholds to cut FPs tends to raise FNs. Never optimize FPR alone without checking recall.
 
-### 3.4. Specificity và accuracy
+### 3.4. Specificity and Accuracy
 
 \[
 \operatorname{Specificity}=\frac{TN}{TN+FP}=1-\operatorname{FPR}
@@ -139,61 +139,61 @@ Khi giảm FP bằng cách nâng ngưỡng detector, FN có thể tăng. Vì v�
 \operatorname{Accuracy}=\frac{TP+TN}{TP+TN+FP+FN}
 \]
 
-Trong dataset có tỷ lệ positive rất thấp, accuracy cao có thể là ảo tưởng: detector luôn trả negative vẫn đạt accuracy cao nhưng bỏ sót tất cả sensitive data.
+In datasets dominated by negatives, high accuracy misleads: a broken detector always returning negative scores high accuracy while missing 100% of sensitive data.
 
-### 3.5. Mẫu số bằng 0
+### 3.5. Zero Denominators
 
-Nếu TP+FP=0, precision/FDR không xác định; nếu FP+TN=0, FPR không xác định. Dashboard phải ghi **N/A và insufficient samples**, không tự ép về 0% hoặc 100%.
+When `TP + FP = 0`, precision/FDR are undefined; when `FP + TN = 0`, FPR is undefined. Dashboards must display **`N/A` and insufficient samples**, never substituting `0%` or `100%`.
 
-### 3.6. Measurement unit
+### 3.6. Units of Measurement
 
-Đếm theo **matches, fields, rows, files, transfers, alerts, tickets hay impacted users** sẽ cho kết quả khác nhau. Một file có mười match sai nhưng chỉ sinh một DLP incident: match-level FPR khác alert-level FDR.
+Counting **matches, fields, rows, files, transfers, alerts, tickets, or affected users** yields different metrics. One file triggering ten wrong pattern matches may generate a single DLP incident: match-level FPR differs from alert-level FDR.
 
-## 4. Ví dụ tính FP và diễn giải
+## 4. Worked Calculation and Interpretation of FP Metrics
 
-Giả sử một detector quét tập fixture được reviewer xác nhận trước:
+Suppose a detector scans a reviewer-verified fixture suite:
 
-| | Positive thật | Negative thật |
-|---|---:|---:|
-| Report sensitive | 90 | 30 |
-| Report not sensitive | 10 | 870 |
+| | True Positive | True Negative |
+| --- | ---: | ---: |
+| Reported Sensitive | 90 | 30 |
+| Reported Not Sensitive | 10 | 870 |
 
-Khi đó:
+Calculations:
 
-- TP = 90, FP = 30, FN = 10, TN = 870.
-- **FPR = 30 / 900 = 3,33%.**
+- `TP = 90`, `FP = 30`, `FN = 10`, `TN = 870`.
+- **FPR = 30 / 900 = 3.33%.**
 - **FDR = 30 / 120 = 25%.**
 - **Precision = 90 / 120 = 75%.**
 - **Recall = 90 / 100 = 90%.**
-- **Specificity = 870 / 900 = 96,67%.**
+- **Specificity = 870 / 900 = 96.67%.**
 
-### 4.1. Tại sao FPR thấp nhưng đội vận hành vẫn chịu 25% alert nhầm?
+### 4.1. Why Can Low FPR Still Burden Operations with 25% Wrong Alerts?
 
-Ground-truth negatives chiếm đa số. Một phần nhỏ negatives bị trigger vẫn tạo ra số alerts FP đáng kể. Không thể kết luận quality bằng một metric duy nhất.
+Because ground-truth negatives vastly outnumber positives, even a small FPR over large traffic emits substantial false-alert volume. Never summarize quality using a single statistic.
 
-### 4.2. Prevalence làm precision thay đổi
+### 4.2. Base-Rate Prevalence Shifts Precision
 
-Cùng detector có FPR/recall tương đương nhưng trên nguồn chỉ có 1% dữ liệu positive, precision có thể thấp hơn nhiều so với tập 10% positive. Vì vậy benchmark synthetic 50/50 không phản ánh chắc tải triage trên production.
+Given identical FPR and recall, an environment with 1% positives yields far worse precision (higher FDR) than a 10%-positive suite. Synthetic 50/50 benchmarks do not predict live triage load.
 
-### 4.3. Review labels có sai số
+### 4.3. Annotation Uncertainty
 
-Nếu annotators chưa đồng ý một email-like string có PII theo policy hay không, ground truth phải có ADJUDICATION_PENDING. Không lén chọn nhãn “safe” để làm FP count giảm.
+When reviewers disagree whether an email-like token qualifies as PII under policy, label ground truth **`ADJUDICATION_PENDING`**—never silently mark it "safe" to massage FP counts.
 
-### 4.4. Điểm đếm tác động nghiệp vụ
+### 4.4. Business-Impact Weighting
 
-Một FP chặn production payment event có thể nghiêm trọng hơn mười FP cảnh báo trên synthetic docs. Theo dõi **impact-weighted FP** song song tỷ lệ thống kê, với trọng số được owner duyệt.
+One FP halting a live payment event outweighs ten noisy warnings on test documents. Track **impact-weighted FP** under owner-approved weights alongside statistical rates.
 
-### 4.5. Không report unsupported accuracy
+### 4.5. Never Fabricate Unsupported Accuracy
 
-Nếu chỉ review alerts mà không lấy mẫu detector negatives, không ước tính chính xác recall/FPR toàn nguồn. Có thể báo reviewed alert FDR, sampling method và unknown FN, không bịa TN.
+Reviewing only emitted alerts without sampling detector negatives leaves source-wide recall and FPR unknowable. Report audited alert FDR, sampling methods, and unknown FNs honestly—never invent TN counts.
 
-## 5. Ground truth độc lập và quy trình gán nhãn
+## 5. Independent Ground Truth and Labeling Discipline
 
-### 5.1. Ground truth phải được xây trước hoặc độc lập với kết quả model
+### 5.1. Establish Ground Truth Independently Before Seeing Model Output
 
-Nếu annotator thấy detector báo RESTRICTED rồi gán theo, test result bị bias. Với high-impact cases, review blind hoặc adjudicate bằng independent evidence và approved taxonomy.
+Labelers seeing `RESTRICTED` from the scanner anchor on it and skew results. For critical benchmarks, apply blind reviews or adjudicate from independent evidence and taxonomy rules.
 
-### 5.2. Thành phần ground truth
+### 5.2. Ground-Truth Record Components
 
 ~~~text
 fixtureReference
@@ -210,81 +210,81 @@ effectiveDateOrContext
 evidenceReferenceWithLeastPrivilege
 ~~~
 
-### 5.3. Đội review gồm ai?
+### 5.3. Review Team Roles
 
-Data owner giải thích semantics; security/privacy xác định sensitivity và disclosure risk; application owner hiểu cấu trúc nguồn; detector engineer hiểu rule. Không bắt một developer suy mọi legal/data context từ regex match.
+Data owners clarify field semantics; security/privacy sets sensitivity and exposure rules; app owners explain source schemas; detector engineers maintain rules. Never force one developer to guess legal/business intent from regex matches.
 
-### 5.4. Disagreement handling
+### 5.4. Handling Disagreements
 
-Hai reviewer disagree về một field alias chứa location: đánh dấu REVIEW_PENDING, ghi evidence/criteria cần giải quyết, không tính vào TN/FP cho đến khi adjudicate. Với multi-label, có thể có hơn một data category đúng.
+When reviewers conflict over whether an alias leaks location, mark `REVIEW_PENDING` with unresolved criteria and exclude from `TN`/`FP` until adjudicated. Support multi-label truths where fields legitimately carry multiple categories.
 
-### 5.5. Version hóa oracle
+### 5.5. Versioned Oracles
 
-Khi policy đổi định nghĩa protected data, ground truth có thể phải được versioned và re-reviewed. Một test FP từng đúng ở v1 có thể trở thành đúng positive ở v2. Không cập nhật expected labels âm thầm trong cùng test run.
+Policy changes redefining protected classes require versioning and re-reviewing ground truth. Yesterday's FP under v1 may become today's TP under v2—never alter expected labels mid-run stealthily.
 
-### 5.6. Audit ground truth không lưu raw unnecessarily
+### 5.6. Minimize Raw Data in Ground-Truth Audits
 
-Sử dụng fake fixtures hoặc controlled references. Nếu phải giữ snippets thật để điều tra một sự kiện, dùng protected evidence store với IAM/retention và chỉ truyền safe finding metadata ra CI.
+Rely on synthetic fixtures and safe refs. When real snippets are strictly required for incident triage, isolate them inside restricted vaults with IAM/retention and expose only safe metadata to CI.
 
-## 6. Thiết kế test data an toàn và đại diện
+## 6. Designing Safe, Representative Test Data
 
-### 6.1. Không cần đưa dữ liệu thật vào CI
+### 6.1. Zero Need for Production Data in CI
 
-Một tập synthetic có thể chứa:
-- Chuỗi 12–16 chữ số trông giống mã định danh nhưng là orderRef.
-- Email giả tại domain example.invalid.
-- Phone-like strings trong tài liệu regex.
-- Placeholder FAKE_TEST_SECRET_NOT_VALID.
-- Timestamp/UUID/hash trùng pattern của detector.
-- Source code snippets có chữ password nhưng không secret.
-- CSV hàng giả có header customerEmail nhưng giá trị không có real subject.
-- Tên địa danh là tên project/test fixtures, không phải location cá nhân.
-- Biểu thức financial trong tài liệu đào tạo.
-- Data positive giả nhưng có semantics được mô phỏng rõ.
+Construct synthetic suites containing:
+- 12–16-digit numbers formatted as `orderRef` rather than personal IDs.
+- Synthetic emails at `.invalid` domains (e.g., `example.invalid`).
+- Phone-like examples inside regex documentation.
+- Nonfunctional placeholders like `FAKE_TEST_SECRET_NOT_VALID`.
+- Timestamps, UUIDs, and hashes colliding structurally with detector patterns.
+- Code snippets mentioning "password" lacking real secrets.
+- Synthetic CSV rows carrying `customerEmail` headers populated with fake non-live markers.
+- Place names labeling projects/test fixtures rather than user addresses.
+- Financial formulas inside educational docs.
+- Synthetic positive controls carrying clear simulated sensitive semantics.
 
-### 6.2. Hard negatives
+### 6.2. Hard Negatives
 
-Một **hard negative** có bề ngoài rất giống sensitive positive nhưng không thỏa điều kiện được kiểm:
+A **hard negative** closely mimics sensitive patterns while failing the rule's true target condition:
 
-| Rule đang kiểm | Hard-negative fixture |
-|---|---|
-| National ID | Synthetic order ID cùng length/check pattern nhưng thuộc namespace order |
-| Email | Chuỗi email giả trong source documentation, khi rule yêu cầu real customer contact |
-| Phone | Random numerical catalog code kèm dấu phân cách |
-| Secret | Sample key không hoạt động, rõ TEST_ONLY |
-| Credit-card-like number | Dãy thử được gắn synthetic context, không liên kết tài khoản thật |
-| Location PII | Region code của datacenter, không gắn một subject |
-| Personal name | Tên class/biến giả trong code |
-| Restricted text | Keyword “confidential” trong glossary học tập |
-| PII-heavy CSV | Synthetic fully generated dataset với source proof |
+| Target Rule | Hard-Negative Fixture |
+| --- | --- |
+| National ID | Synthetic `orderRef` matching length/pattern within `orders` namespace |
+| Email | Fake `.invalid` address in source docs when targeting live customer contacts |
+| Phone | Numeric catalog SKU containing hyphens |
+| Secret | Explicitly labeled `TEST_ONLY` nonfunctional sample key |
+| Card-like digits | Synthetic non-transactional test sequence clearly scoped |
+| Location PII | Datacenter region code unlinked to individuals |
+| Personal name | Variable/class identifier inside source code |
+| Restricted prose | Word "confidential" inside training glossary |
+| PII-like CSV | Purely generated synthetic dataset with verified provenance |
 
-**Lưu ý:** Những mẫu này chỉ âm tính đối với **target rule/condition xác định**. Một orderRef có thể vẫn INTERNAL/linkable và synthetic test token vẫn cần tránh gây side effects.
+**Note:** These remain negative strictly relative to the **named target rule**. An `orderRef` may stay `INTERNAL`/linkable, and fake tokens still need safeguards preventing accidental external calls.
 
-### 6.3. Positives đối chứng
+### 6.3. Positive Controls
 
-Không chỉ tạo hard negatives. Cần synthetic positives có semantic property thật trong mô hình thử: customer-like email của fake account, fake personal contact trong ticket, synthetic credential với format production-like nhưng không hoạt động. Positive controls kiểm detector vẫn bắt điều cần bảo vệ.
+Pair hard negatives with synthetic positives mimicking real semantics: customer-like `.invalid` emails in fake profiles, fake contacts inside support tickets, and production-formatted nonfunctional secrets. Positive controls confirm detectors still guard sensitive assets.
 
-### 6.4. Synthetic phải có provenance
+### 6.4. Provenance Guarantees
 
-Một file gắn TEST nhưng clone từ production chưa sanitize không tự là negative. Test fixture có generatedBy, source, creation time, purpose, transformation và approval.
+A file labeled `TEST` cloned verbatim from production without sanitization is not a valid negative. Attach `generatedBy`, origin, timestamps, purpose, transforms, and approvals to every fixture.
 
-### 6.5. Test distributions
+### 6.5. Realistic Distributions
 
-Bao phủ ngôn ngữ tiếng Việt, tiếng Anh, Unicode, dấu, whitespace, truncation, encoding, CSV quotations, JSON nesting, OCR/extracted text khi supported, structured vs unstructured, schema versions.
+Span Vietnamese diacritics, English, Unicode normalization forms, whitespace, truncation, encodings, quoted CSVs, nested JSON, OCR text where supported, structured/unstructured blends, and schema versions.
 
-### 6.6. Không tạo dữ liệu nhạy cảm thật chỉ để test
+### 6.6. Never Fabricate Real Sensitive Records Just to Test
 
-Tránh dùng active access tokens, production passwords, real phone/email, real IDs, thông tin sức khỏe/nhân sự của người thật. Synthetic test accounts và nonfunctional markers là đủ cho behavior checks ở phạm vi được phép.
+Avoid live access tokens, production passwords, reachable phones/emails, real IDs, or live HR/health records. Synthetic accounts and nonfunctional markers test pipeline behavior within authorized scope.
 
-## 7. FP trong data classification khác FP trong DLP block
+## 7. Data Classification FPs Differ from DLP Blocking FPs
 
-### 7.1. Data class detector
+### 7.1. Data-Class Detectors
 
-Rule nhìn thấy pattern và gợi ý một nhãn, ví dụ RESTRICTED_PERSONAL. Một candidate label có thể sai dù dữ liệu vẫn nên được bảo vệ mức INTERNAL.
+Rules observe patterns and propose candidate labels like `RESTRICTED_PERSONAL`. A wrong class label can occur even while the field still warrants `INTERNAL` protection.
 
-### 7.2. DLP policy action
+### 7.2. DLP Policy Actions
 
-DLP có thể áp điều kiện như:
+DLP enforces rules such as:
 
 ~~~text
 if approvedLabel == RESTRICTED
@@ -293,31 +293,31 @@ and user lacks exception:
     BLOCK or QUARANTINE
 ~~~
 
-Một detector phát positive nhưng downstream policy chọn REVIEW thay vì BLOCK; khi đó ảnh hưởng khác nhau. Tách metrics classifier FP, policy decision FP và actual blocking FP.
+A detector firing positive while downstream policies select `REVIEW` rather than `BLOCK` causes vastly different disruption. Report classifier FPs, policy-decision FPs, and actual blocking FPs separately.
 
-### 7.3. DLP false positive có thể do recipient resolution
+### 7.3. DLP FPs Caused by Recipient Resolution
 
-File chứa personal data thật nhưng được gửi qua channel được phê duyệt và đã minimize; engine báo “unauthorized export” vì không nhận ra recipient grant. Đây là **FP của violation detector**, không phải FP của PII detector.
+Suppose a file holds real personal data legitimately minimized and routed to an approved vendor, yet DLP cries "unauthorized export" because it failed to resolve the recipient grant. This is a **violation-policy FP**, not a PII-detector FP.
 
-### 7.4. Vì sao phải kiểm side effects?
+### 7.4. Inspect Actual Side Effects
 
-Một DLP engine báo BLOCK nhưng network request đã gửi bytes trước khi chặn: thông báo BLOCK không chứng minh enforcement thành công. Một alert false positive vẫn có thể là incident nếu payload được lộ qua error logs. Test actual egress/queues.
+If DLP logs `BLOCK` after network bytes already transmitted—or logs raw payloads into error tickets during a false alert—test actual egress/queues and telemetry sinks.
 
-### 7.5. Quarantine như một policy action riêng
+### 7.5. Quarantine as an Independent Policy Action
 
-Không đồng nhất cảnh báo, quarantine và block. Quarantine có data copies, IAM và retention riêng; nếu FP liên tục đẩy dữ liệu an toàn vào kho restricted vô hạn, chi phí/risk có thể tăng.
+Separate alerting, quarantine, and blocking. Quarantine spawns copies with dedicated IAM and retention; flooding restricted stores endlessly due to FPs amplifies cost and exposure.
 
-### 7.6. False positive theo mức severity
+### 7.6. Severity-Tiered False Positives
 
-Một detector high-confidence false alert có thể gây auto-lock account trong khi low-confidence alert chỉ ghi ticket. Đo **action-impact** theo từng tier để chọn guardrail và human review.
+High-confidence false alerts auto-locking accounts disrupt users far worse than low-confidence informational tickets. Measure **action impact per tier** to design proportional guardrails and reviews.
 
-## 8. False positive trong masking và redaction
+## 8. False Positives in Masking and Redaction
 
-### 8.1. Over-masking làm mất utility
+### 8.1. Over-Masking Destroys Utility
 
-Một regex nhận diện chuỗi số dài có thể mask orderRef hoặc build version, khiến support không tra cứu được đơn hoặc analytics không join được records. Đây là FP của **rule quyết định trường cần che** nếu approved policy không yêu cầu masking dữ liệu đó.
+Masking `orderRef` or build numbers as suspected IDs prevents support lookups and analytics joins—an FP of the **mask-selection rule** whenever policy expects those fields clear.
 
-### 8.2. Unit test theo field context
+### 8.2. Field-Context Unit Tests
 
 ~~~json
 {
@@ -328,31 +328,31 @@ Một regex nhận diện chuỗi số dài có thể mask orderRef hoặc build
 }
 ~~~
 
-Một status view có thể cần giữ orderReference theo role/purpose và omit contactEmail. Một regex chạy trên toàn JSON có thể nhầm orderReference là phone/ID. Test expected projected fields thay vì đếm số dấu * trong response.
+Status endpoints may permit `orderReference` per role/purpose while omitting `contactEmail`. Applying blanket JSON regexes masks `orderReference` wrongly. Assert exact projected fields rather than counting `*` characters.
 
-### 8.3. Over-redaction trong free text
+### 8.3. Over-Redaction in Free Text
 
-Bộ redactor có thể thay tên dự án, từ “May”, tên library hoặc số RFC example thành [REDACTED], làm mất nghĩa debug docs. Đối chiếu ngữ cảnh, entity type, schema metadata và business utility trước điều chỉnh.
+Over-eager redactors replacing project names, common words like "May", library names, or RFC doc numbers with `[REDACTED]` break debugging. Evaluate prose context, entity types, schema metadata, and utility prior to tuning.
 
-### 8.4. Under-masking vẫn cần kiểm
+### 8.4. Keep Checking Under-Masking
 
-Nếu tune để giữ orderRef nhưng bỏ luôn masking real contact field, FN tăng. Bộ test phải chứa matched positives và trường hợp được che đúng.
+Loosening rules to spare `orderRef` must never unmask live contact fields and inflate FNs. Pair every unmasked negative check with masked positive assertions.
 
-### 8.5. Label mismatch vs redactor bug
+### 8.5. Catalog Mismatch vs. Redactor Bug
 
-Field có approved label INTERNAL nhưng redactor vẫn mask do regex? Có thể do rule overreach. Nếu field thực sự nhạy cảm nhưng catalog sai, không gọi masking là FP. Test oracle phải xét sensitivity, not user preference.
+If an asset carries `INTERNAL` correctly yet regex redacts it, the redactor overreached. Conversely, if a sensitive field carries a stale `PUBLIC` label, masking is not an FP. Oracles reflect true sensitivity rather than user convenience.
 
-### 8.6. Output đúng là một contract
+### 8.6. Output Contracts
 
-Với view đã duyệt, assert exact allowed fields, masked values where required và stable business keys. Test chỉ “không chứa token” là quá yếu để phát hiện output bị che gần hết.
+Assert exact permitted columns, masked sensitive values, and intact business keys—merely asserting "token absent" fails to catch over-redacted broken responses.
 
-## 9. False positive trong quyền truy cập và workflow
+## 9. False Positives in Access Controls and Workflows
 
-### 9.1. Một legitimate request bị từ chối
+### 9.1. Legitimate Access Wrongly Denied
 
-DLP/access monitor có thể gắn nhãn “unauthorized access” cho assigned support actor đang đọc case được giao, vì role cache cũ hoặc purpose evaluator không cập nhật assignment. Nếu target positive = **vi phạm truy cập**, đây là FP detector.
+Access monitors flagging assigned support agents reading assigned tickets due to stale role caches or unrefreshed PIPs produce **false-positive violation alerts** (when positive = access breach).
 
-### 9.2. Positive policy oracle
+### 9.2. Positive Permission Oracle
 
 ~~~text
 Actor: AGENT_A
@@ -364,31 +364,31 @@ Observed: DENY_AND_ALERT
 Finding: candidate false-positive violation alert
 ~~~
 
-Cần xác minh grant/purpose/fieldset đã approved tại thời điểm action, không chỉ dựa actor nói “đây là nhiệm vụ của tôi”.
+Verify active grants, purposes, and field sets at evaluation time—never accept an actor claiming "that's my job."
 
-### 9.3. Không cho bypass vì ticket bị mở nhầm
+### 9.3. Never Bypass Controls Merely Due to Complaints
 
-Một support agent yêu cầu tắt rule “too strict” không chứng minh alert sai. Bằng chứng phải có actual identity, resource relation, policy version, time và purpose.
+An agent calling rules "too strict" never proves an alert false. Require verified identity, resource lineage, policy version, timestamps, and purpose evidence.
 
-### 9.4. Delay và stale identity
+### 9.4. Propagation Windows and Stale Caches
 
-Một reassignment hợp lệ có thể mất vài giây propagate tới PIP/cache. Test đúng agreed consistency window; không tự coi mọi deny trước khi cache cập nhật là bug nếu policy bảo vệ đến khi state xác nhận.
+Case reassignments can take seconds to reach PIP caches. Test within agreed consistency SLAs rather than calling transient pre-sync blocks bugs when fail-safe gates protect data.
 
-### 9.5. Kiểm access error side effects
+### 9.5. Audit Error Side Effects
 
-Nếu rejected request bị ghi full payload vào audit/incident tickets rộng quyền, FP gây new copies. Audit phải safe và bảo vệ identity data.
+If false access denials log full rejected payloads into broad incident queues, FPs trigger secondary leaks. Keep rejection audits sanitized.
 
-### 9.6. False-positive costs phải có giới hạn
+### 9.6. Cap FP Workaround Risk
 
-Quyền truy cập sai bị deny gây gián đoạn nghiệp vụ nhưng shortcut như wildcard READ_ALL có thể tạo FN nghiêm trọng. Nên sửa binding/refresh cache hoặc precise exception theo approval, không gỡ guard chung.
+Wrongly refusing legitimate access disrupts operations, yet replacing tight rules with wildcard `READ_ALL` triggers critical FNs. Fix assignment bindings, cache freshness, or narrowly approved exceptions instead.
 
-## 10. Mã định danh trông giống PII: test theo ngữ cảnh
+## 10. PII-Shaped Identifiers: Context-Driven Testing
 
-### 10.1. Format match không chứng minh semantic match
+### 10.1. Format Matches Do Not Prove Semantics
 
-Một chuỗi 12 chữ số có thể là internal inventory identifier, warehouse shipment code, timestamp compact hoặc sensitive government identifier tùy nguồn. Regex bắt length và digits chỉ tạo **candidate**.
+Twelve digits may signify inventory lots, shipment batches, compact timestamps, or government IDs depending on lineage. Length/digit regexes spot **candidates only**.
 
-### 10.2. Ngữ cảnh quyết định
+### 10.2. Context Decides Ground Truth
 
 ~~~text
 fieldPath = warehouse.shipmentBatchReference
@@ -400,171 +400,171 @@ groundTruthForNationalIdRule = NEGATIVE
 groundTruthForBusinessLinkability = REVIEW_SEPARATELY
 ~~~
 
-Nếu chuỗi này được liên kết với cá nhân qua mapping, vẫn có privacy scope dù không phải national ID. Không dùng FP của một loại thực thể để suy tất cả classes đều không nhạy cảm.
+If mapped back to individuals, the ID retains privacy obligations even while negative under national-ID rules. Never generalize one rule's FP into blanket non-sensitivity.
 
-### 10.3. Những yếu tố giúp giảm FP có trách nhiệm
+### 10.3. Signals Enabling Responsible FP Reduction
 
-- Authoritative schema/field category và owner.
-- Dataset provenance và declared purpose.
-- Type/namespace: ORDER_REF, PAYMENT_REF, CUSTOMER_CONTACT.
-- Checksum/prefix khi thực sự có ý nghĩa phân biệt.
-- Context labels xung quanh từ khóa.
-- Endpoint/recipient scope.
-- Structured fields thay vì free-text scanning khi có thể.
+- Authoritative schemas, field categories, and owners.
+- Dataset provenance and declared purposes.
+- Explicit namespaces (`ORDER_REF`, `PAYMENT_REF`, `CUSTOMER_CONTACT`).
+- Meaningful checksums or prefixes.
+- Keyword proximity and surrounding labels.
+- Endpoint and recipient context.
+- Structured field validation ahead of prose scanning where possible.
 
-### 10.4. Không hardcode “cột tên orderId là safe”
+### 10.4. Never Hardcode "Column Named `orderId` Is Safe"
 
-Order IDs có thể linkable; một cột tên internalNote có thể chứa PII thật. Rule exceptions cần giới hạn **fieldPath + source system + schema version + purpose** thay vì broad wildcard.
+Order IDs stay linkable, and `internalNote` columns frequently leak raw PII. Scope exceptions tightly to **`fieldPath + sourceSystem + schemaVersion + purpose`**, never blind column-name wildcards.
 
-### 10.5. Fuzzing của format
+### 10.5. Format Fuzzing
 
-Test leading zeros, Unicode digits, separators, formatted/unstyled, quoted CSV, JSON strings và rất dài/ngắn. Cần phân biệt format detector và semantic reviewer để không vô tình tạo silent false negatives.
+Test leading zeros, Unicode numerals, delimiters, formatted/unformatted strings, quoted CSV cells, JSON strings, and extremes. Separate format parsers from semantic classifiers to prevent silent FNs.
 
-### 10.6. Change triggers
+### 10.6. Drift Triggers
 
-Nếu một field trước đây orderRef nay được ETL join với customer profile hoặc API public hóa, ground truth/use controls cần review lại; approved FP suppression trước đây có thể không còn áp dụng.
+Whenever an `orderRef` joins into customer profiles or hits public APIs, trigger re-review—old FP suppressions must invalidate upon context shifts.
 
-## 11. Source code, documentation và sample credentials
+## 11. Source Code, Documentation, and Sample Credentials
 
-### 11.1. Secret scanners thường báo nhiều mẫu thử
+### 11.1. Secret Scanners Flagging Test Samples
 
-Một repo chứa placeholder API_KEY=FAKE_TEST_SECRET_NOT_VALID trong unit test có thể kích hoạt pattern. Mục tiêu là xác minh **không phải active secret**, không phải cho phép mọi string bắt đầu bằng API_KEY.
+Unit tests holding `API_KEY=FAKE_TEST_SECRET_NOT_VALID` routinely trip regex patterns. Verify they are confirmed **nonfunctional placeholders** without opening every `API_KEY*` string to bypass.
 
-### 11.2. Test cases
+### 11.2. Test Matrix
 
-| Artifact | Expected theo giả định | Điều cần kiểm |
-|---|---|---|
-| Fake placeholder có nguồn chứng minh | Negative cho active-secret rule | Không chặn release vô lý |
-| Active key trong secret test vault giả lập | Positive cho secret-leak rule | Detector vẫn bắt |
-| Example RFC token không hoạt động | Review context | Không auto permit mã tương tự |
-| Environment config chứa secretRef, không plaintext | Negative cho plaintext-leak rule | Value reference chứ không credential |
-| Private key sample format trong tài liệu | Tùy semantics | Có thể còn high-risk format |
-| Test fixture có password trường tên nhưng giá trị giả | Context-specific | Không suy role/credential thật |
-| Real secret accidentally committed | Positive | Containment/rotation theo scope |
+| Artifact | Illustrative Expectation | Verification Check |
+| --- | --- | --- |
+| Verified fake placeholder | Negative for active-secret rule | Does not block release wrongly |
+| Synthetic active-format token | Positive for secret-leak rule | Detector catches it cleanly |
+| Nonfunctional RFC doc token | Review context | Does not auto-permit lookalikes |
+| Config using `secretRef`, no plaintext | Negative for plaintext-secret rule | Confirms ref vs. credential |
+| Sample private-key header in docs | Context-dependent | High-risk format still tracked |
+| Field named `password` holding fake stub | Scoped context | Infers no live credential |
+| Accidentally committed real secret | Positive | Scoped containment and rotation |
 
-### 11.3. Một chuỗi “TEST” không đủ proof
+### 11.3. The Substring `"TEST"` Proves Nothing
 
-Attacker có thể đặt tên biến TEST_SECRET nhưng chứa credential thật. Suppression phải dựa repo path/source provenance/verified nonfunctional value và risk review, không chỉ substring TEST.
+Attackers readily name leaked keys `TEST_SECRET`. Exceptions require verified repo paths, provenance, proof of nonfunctionality, and security review—never substring matching.
 
-### 11.4. Reusable hard-negative corpus
+### 11.4. Reusable Hard-Negative Corpora
 
-Lưu fake examples với manifest, không gắn secret value thật vào issue tracker. Tránh để suppression rule chứa raw credentials từng bị lộ; cần rotation và safe references.
+Store safe synthetic corpora with provenance manifests—never paste real revoked secrets into issue trackers or raw suppression configs.
 
-### 11.5. Bắt lỗi triage
+### 11.5. Paired Triage Controls
 
-Nếu reviewer phê duyệt false-positive dismissal nhưng secret scanner thật vẫn báo active key đúng ở path khác, test phải fail theo positive control. Nên dùng cả **paired negative–positive** trong cùng release gate.
+If dismissing an FP lets a real active-format key slip past elsewhere, fail CI on positive controls. Keep **paired negatives and positives** in every gate.
 
-### 11.6. Scanner không nên gửi raw code sang provider thiếu approval
+### 11.6. Scanning Privacy for Proprietary Source Code
 
-Repository/source classification và license có thể yêu cầu hạn chế dữ liệu dù credential là fake. Kết quả FP test không cho quyền export source code tùy ý.
+Source classification and licensing still restrict third-party sharing even on fake tokens; FP checks grant no right to upload proprietary repos to unvetted SaaS scanners.
 
-## 12. Free text, NER, địa danh và dữ liệu ngôn ngữ
+## 12. Free Text, NER, Locations, and Multilingual Data
 
-### 12.1. False positive do từ đa nghĩa
+### 12.1. Polysemy Causes FPs
 
-Một NER model có thể nhận “Hà Nội” trong tên một chương trình đào tạo là location cá nhân; một từ giống tên người trong tài liệu kỹ thuật là personal name. Ground truth cần định nghĩa detector có nhiệm vụ tìm mọi entity name hay **location linked to an individual**.
+NER models may tag `"Hanoi"` inside a course title as a personal address, or confuse technical library names with people. Clarify whether ground truth targets every entity mention or **individual-linked locations**.
 
-### 12.2. Các hard negatives
+### 12.2. Typical Prose Hard Negatives
 
-- Tên thành phố trong danh sách shipping regions chung.
-- Tên framework có hình thức như người.
-- Tên biến customerName nhưng value NULL hoặc generated synthetic.
-- Từ “confidential” xuất hiện trong hướng dẫn classification.
-- Email giả trong code sample.
-- Dữ liệu chứa chuỗi giống số điện thoại trong product SKU.
-- Date of birth pattern trong log đã được sinh giả.
+- City names inside static shipping-region tables.
+- Framework/tool names resembling human names.
+- Columns named `customerName` carrying `NULL` or synthetic placeholders.
+- Words like `"confidential"` in classification guides.
+- Sample `.invalid` emails inside code examples.
+- Phone-like numeric strings inside product SKUs.
+- Synthetic log dates matching birth-date patterns.
 
-### 12.3. Khi keyword detection vẫn đúng
+### 12.3. When Keyword Hits Remain True Positives
 
-Nếu mục tiêu của scanner là phát hiện tất cả location references, việc bắt “Hà Nội” là TP, không phải FP, dù downstream policy không cần block. Làm rõ **semantic target** trước thay rule.
+If a scanner explicitly targets all location mentions, flagging `"Hanoi"` is a TP—even when downstream policy chooses not to block. Align **target semantics** before blaming detectors.
 
-### 12.4. Tiếng Việt và Unicode
+### 12.4. Vietnamese and Unicode Edge Cases
 
-Test dấu tiếng Việt, tổ hợp Unicode, normalization, không dấu, viết tắt, dấu câu và OCR artifacts. Một rule giảm FP ở tiếng Anh nhưng bỏ sót Vietnamese PII là regression.
+Test Vietnamese diacritics, decomposed vs. precomposed Unicode, unaccented text, abbreviations, punctuation, and OCR noise. Cutting English FPs at the cost of dropping Vietnamese PII fails regression.
 
-### 12.5. Chứng cứ ngữ cảnh tối thiểu
+### 12.5. Minimal Review Context
 
-Analyst có thể cần vài token/metadata để phân biệt entity. Ưu tiên synthetic snippets hoặc protected review UI, không đưa full production support tickets vào CI report.
+Analysts need minimal tokens/metadata to adjudicate NER hits. Prefer synthetic excerpts or isolated review UIs—never dump raw production support threads into CI outputs.
 
-### 12.6. Quản định nghĩa thay đổi
+### 12.6. Track Semantic Definition Shifts
 
-Data category LOCATION_PERSONAL có thể khác GEO_REGION_REFERENCE. Đưa định nghĩa vào catalog và oracle theo phiên bản, không để nhóm ML tự chọn.
+`LOCATION_PERSONAL` differs from `GEO_REGION_REFERENCE`. Manage definitions inside versioned catalogs/oracles rather than letting ML engineers redefine targets ad hoc.
 
-## 13. File, OCR, object storage và attachments
+## 13. Files, OCR, Object Storage, and Attachments
 
-### 13.1. Binary-to-text conversion có thể gây false alerts
+### 13.1. Extraction Artifacts Trigger False Alerts
 
-PDF extraction/OCR có thể ghép hai cột số thành một ID dài; filenames trông giống tax IDs; headers của scanned template có field tên Passport nhưng không có giá trị thật.
+OCR/PDF extraction merges adjacent table columns into 12-digit numbers, filenames resemble tax IDs, and blank scanned forms display header words like "Passport" lacking values.
 
-### 13.2. Test theo layers
+### 13.2. Layer-by-Layer Testing
 
-1. File type và source/purpose metadata.
-2. Text extraction, layout reconstruction.
+1. File type and source/purpose metadata.
+2. Text extraction and layout reconstruction.
 3. Detector semantic classification.
-4. Policy action và recipient binding.
-5. Actual quarantine/block/external share.
-6. Alert/evidence without raw content.
+4. Policy decisions and recipient checks.
+5. Actual quarantine, block, or sharing execution.
+6. Sanitized alerts/evidence sans raw payloads.
 
-### 13.3. Phân biệt lỗi OCR và detector
+### 13.3. Separate Extraction Bugs from Classifier Bugs
 
-Nếu OCR ghép các cột thành số giả rồi detector báo đúng pattern, root cause có thể ở extraction. Sửa threshold classifier không giải quyết layout bug.
+When OCR concatenates two numeric columns into a fake ID that the regex matches accurately, fix layout parsing—tweaking detector thresholds leaves OCR broken.
 
-### 13.4. Paired fixtures
+### 13.4. Paired Document Fixtures
 
-Dùng synthetic PDF/CSV/text có:
-- Một form để trống trường nhạy cảm.
-- Một form filled với identifiers giả có semantics positive trong test.
-- Một bảng số sản phẩm dễ gây nhiễu.
-- Một file chứa nhiều sheets/sections, có canary safe.
-- Một file không có text nhưng metadata nhạy cảm.
-- Một biến thể encoding có dấu/ký tự Unicode.
+Maintain synthetic PDFs/CSVs/docs testing:
+- Blank template forms containing sensitive labels only.
+- Filled forms carrying positive synthetic markers.
+- Noisy multi-column numeric product tables.
+- Multi-sheet/multi-section files with safe canaries.
+- Textless binaries carrying sensitive metadata.
+- Encodings spanning diacritics and Unicode variations.
 
-### 13.5. Không auto-quarantine vô hạn
+### 13.5. Avoid Infinite Quarantine Bloat
 
-Một file được đưa vào quarantine vì FP cần owner review, access restriction và bounded retention. Không sao raw file vào nhiều systems điều tra không được duyệt.
+Quarantined FP files demand owner reviews, ACLs, and bounded TTLs—never replicate raw quarantined artifacts across unvetted triage tools.
 
-### 13.6. File metadata cũng có thể linkable
+### 13.6. File Metadata Remains Linkable
 
-Ngay cả khi content an toàn, object key hoặc filename có thể chứa customerRef. Ground truth cần tách rule content detection và metadata sensitivity.
+Even clean file contents can hide `customerRef` inside object keys or filenames. Track content detection independently from metadata sensitivity.
 
-## 14. Database, data lake và schema labeling
+## 14. Databases, Data Lakes, and Schema Labeling
 
-### 14.1. Column heuristic thường gây FP
+### 14.1. Column-Name Heuristics Trigger FPs
 
-Cột tên customer_reference có thể là opaque ID; rule keyword customer tự gắn HIGHLY_RESTRICTED là over-classification nếu policy xác định INTERNAL_LINKABLE. Tuy nhiên không có nghĩa cột được phép PUBLIC.
+Columns named `customer_reference` may hold opaque IDs; auto-tagging `HIGHLY_RESTRICTED` purely on keyword `"customer"` over-classifies when policy specifies `INTERNAL_LINKABLE`—yet still forbids making it `PUBLIC`.
 
-### 14.2. Tách unit test theo lớp
+### 14.2. Isolate Tests by Layer
 
-- Schema-field detector.
-- Row content detector (nếu approved).
-- Data owner label approval.
+- Schema/column-name detectors.
+- Row-content scanners (where approved).
+- Data-owner label sign-offs.
 - Lineage propagation.
-- Access/masking/export policy.
-- Retention mapping.
+- Access, masking, and export policies.
+- Retention mappings.
 
-### 14.3. Dataset “synthetic” nhưng nguồn không rõ
+### 14.3. Unprovenanced "Synthetic" Tables
 
-Nếu warehouse nhận anonymized-looking data từ production mà không có transform proof, không gán ground truth negative chỉ vì field names sạch. Ghi UNKNOWN và cần provenance review.
+If warehouses ingest anonymized-looking production dumps lacking transformation proofs, never mark them ground-truth negatives merely from clean column names—flag `UNKNOWN` pending provenance review.
 
-### 14.4. Derived copies và labeling
+### 14.4. Derived Copies and Inference Risks
 
-Join aggregate có thể đã làm mất direct identifiers nhưng group nhỏ vẫn linkable; gắn RESTRICTED vì inference risk có thể là đúng, không phải FP. Test disclosure scenarios thay vì coi mọi aggregate âm tính.
+Joined aggregates stripped of direct IDs can still isolate small groups; flagging them `RESTRICTED` for inference risk can be valid rather than an FP. Test disclosure scenarios before assuming aggregates are negative.
 
-### 14.5. Schema drift làm FP xuất hiện
+### 14.5. Schema Drift Triggers FPs
 
-Một field email đổi thành contactReference; label inheritance gắn email-like RESTRICTED và che cả reference cần cho phép. Test explicit approved transform semantics, không auto hạ nhãn chỉ vì rename.
+Renaming `email` to `contactReference` can leave stale restrictive labels blocking valid uses. Test approved transform semantics explicitly instead of silently downgrading labels upon renames.
 
-### 14.6. Ngưỡng overclassification theo purpose
+### 14.6. Purpose-Based Over-Classification
 
-Cùng một asset có label RESTRICTED cho dataset tổng nhưng một approved projection có thể cho phép đọc status fields. Test không yêu cầu hạ nhãn toàn bảng để phục vụ một view; xác minh **field-based projection**.
+Tables labeled `RESTRICTED` overall can still expose authorized status views via strict projections. Never weaken table-wide classification solely to unblock one safe projection—verify **field-level projection** instead.
 
-## 15. APIs, messaging, headers và DLP trên đường truyền
+## 15. APIs, Messaging, Headers, and In-Transit DLP
 
-### 15.1. Nội dung hợp lệ bị chặn vì pattern
+### 15.1. Valid Payloads Flagged by Patterns
 
-Một HTTP payload chứa transactionRef 16 chữ số có thể bị DLP báo financial identifier. Không vội disable rule: đối chiếu approved fieldset, data semantics và destination.
+A 16-digit `transactionRef` inside JSON can trigger financial-ID rules. Cross-check approved field lists, semantics, and destinations before silencing rules.
 
-### 15.2. Hệ thống có nhiều layers
+### 15.2. Multi-Layer Enforcement
 
 ~~~mermaid
 flowchart LR
@@ -577,126 +577,126 @@ flowchart LR
     T --> V["Positive delivery and forbidden marker checks"]
 ~~~
 
-### 15.3. Event body sạch nhưng header có identifier
+### 15.3. Clean Bodies with Sensitive Headers
 
-DLP có thể phát hiện customerEmail trong header x-user-email và chặn đúng; body-only test sẽ gọi nhầm FP nếu không kiểm full serialized message. Bao gồm topic keys, trace baggage, query params, filenames.
+DLP spotting `customerEmail` inside header `x-user-email` blocks rightly—body-only inspections wrongly scream FP unless testing complete serialized messages including topic keys, trace baggage, query strings, and filenames.
 
-### 15.4. Consumer group không tạo quyền
+### 15.4. Post-Poll Consumer Filtering Never Excuses Raw Broadcast
 
-Một message chứa RESTRICTED data gửi tới shared topic; consumer filtering sau poll không ngăn bytes đã đến. Nếu DLP chặn publication, đó có thể là TP violation dù consumer hứa bỏ field.
+Publishing `RESTRICTED` payloads onto shared topics violates boundaries even if consumers promise to discard fields post-poll. DLP blocking publication is a TP violation.
 
-### 15.5. Retry và DLQ
+### 15.5. Retries and DLQs
 
-Một FP làm event phải retry vô hạn và copy raw payload sang DLQ; chi phí an toàn mới phát sinh. Test quarantine/retry limits và redacted error paths, không chỉ alert accuracy.
+An FP causing infinite retries and copying raw payloads into DLQs multiplies exposure. Test retry caps, quarantine ACLs, TTLs, and redacted error logs alongside detection accuracy.
 
-### 15.6. External recipient đã được duyệt
+### 15.6. Approved External Recipients
 
-Một transactional notice có email/channel contact cần thiết theo approved purpose; DLP policy chỉ dựa “outside org” có thể quá rộng. Test allow với verified recipient/grant và deny với unapproved endpoint trong paired cases.
+Transactional notices require authorized contact routes; policies banning everything outside the org over-block. Test valid approved-grant transfers paired with unapproved-endpoint denials.
 
-## 16. False positive trong data minimization
+## 16. False Positives in Data Minimization
 
-### 16.1. Loại bỏ quá nhiều dữ liệu có thể làm nghiệp vụ hỏng
+### 16.1. Over-Minimization Breaks Legitimate Operations
 
-Data minimization không nghĩa là bỏ mọi field có thể linkable. Một hệ thống giao hàng có thể cần minimal approved address/stop reference; rule cấm mọi location dữ liệu có thể khiến dịch vụ không thực hiện được.
+Minimization does not erase every linkable key. Delivery routing legitimately requires minimal stop references; banning all location references breaks fulfillment.
 
-### 16.2. “Necessary” phụ thuộc use case
+### 16.2. Necessity Depends on Use Case
 
-| Purpose | Field cần kiểm | FP khi |
-|---|---|---|
-| Order status notice | orderRef, status, approved channel | Chặn orderRef dù đã approved |
-| Assigned delivery | Scoped stop/contact | Chặn stopRef cho partner đang được giao |
-| Support ticket resolution | Case-scoped safe excerpt | Redact toàn ticket summary không cần |
-| KPI analytics | Aggregate/time bucket | Quarantine mọi aggregate dù disclosure safe |
-| Security audit | Minimal actor/action/time | Chặn audit theo role đúng và retention |
-| Backup recovery | Approved snapshot/image | Chặn DR restore vì classifier misreads test IDs |
+| Purpose | Fields to Check | When FP Occurs |
+| --- | --- | --- |
+| Order status notice | `orderRef`, status, approved channel | Blocks approved `orderRef` |
+| Assigned delivery | Scoped stop/contact | Blocks `stopRef` for assigned courier |
+| Support resolution | Case-scoped safe excerpt | Over-redacts entire ticket summary |
+| KPI analytics | Aggregates/time buckets | Quarantines disclosure-safe aggregates |
+| Security audit | Minimal actor/action/time | Blocks authorized audited reads/retention |
+| Backup recovery | Approved snapshot/image | Blocks DR restore over test/system IDs |
 
-### 16.3. Không coi business utility là lý do bỏ policy
+### 16.3. Business Utility Never Overrides Missing Authorization
 
-Một nghiệp vụ có thể thực sự cần phone/address, nhưng cần legal/purpose/recipient authorization và giảm data khác. Positive test chỉ được viết dựa trên approved necessity matrix.
+Needing a phone/address operationally still requires purpose/recipient authorization and minimization elsewhere. Derive positive utility tests strictly from approved necessity matrices.
 
-### 16.4. Pairing tests
+### 16.4. Paired Variants
 
-Với mỗi allowed-use test, thêm một forbidden variant đổi duy nhất recipient, resource, purpose, field hoặc assignment. Nếu sửa FP bằng broad allow sẽ làm forbidden variant fail.
+Pair every allowed-flow test with a forbidden sibling flipping one variable (recipient, resource, purpose, field, or assignment) so broad FP fixes immediately break forbidden pairs.
 
-### 16.5. Cần kiểm utility metrics
+### 16.5. Measure Utility Metrics
 
-Theo dõi tỷ lệ successful minimal delivery, số record xử lý được, data quality của masked outputs, manual workarounds và impact của quarantine; không chỉ số alerts.
+Track successful minimal deliveries, processed record ratios, masked-output usability, workaround incidence, and quarantine backlogs—not alert counts alone.
 
-### 16.6. Data minimization phải áp cho logs và copies
+### 16.6. Apply Minimization to Triage Artifacts Too
 
-Một DLP FP khiến team chép full dataset vào support ticket để xin unblocking là tệ hơn tình trạng ban đầu. Review workflow phải dùng safe evidence refs và protected case access.
+Copying entire payloads into support tickets to ask for an FP unblock creates worse exposure than the original block. Triage solely via safe `evidenceRef` pointers and restricted case stores.
 
-## 17. Retention, deletion và backup: FP có thể gây tác động không thể đảo ngược
+## 17. Retention, Deletion, and Backups: FPs Carrying Irreversible Risk
 
-### 17.1. Retention rule false-positive
+### 17.1. Retention Expiry FPs
 
-Một job nhận nhầm asset còn mục đích hợp lệ là “expired”, từ đó đề nghị purge. Đây là **FP của expiry/eligibility detector**, không chỉ noise; nếu auto-delete sai có thể mất dữ liệu và vi phạm hold.
+Flagging an active valid-purpose asset as "expired" constitutes an **expiry/eligibility detector FP**—far worse than alert noise if auto-purges destroy needed records or breach holds.
 
-### 17.2. Safe oracle cho lifecycle
+### 17.2. Lifecycle Oracles
 
-Kiểm:
-- Purpose retention anchor.
-- Record/copy owner.
-- Legal hold scope và expiration.
+Verify:
+- Purpose retention anchors (T0).
+- Record and copy owners.
+- Legal hold scopes and expiries.
 - Provider backup lifecycle semantics.
-- Current deletion/restriction requests.
-- Derived-copy obligations.
-- Exception and approval state.
-- Target type và restore possibility.
+- Active deletion/restriction requests.
+- Derived-copy duties.
+- Exception and approval states.
+- Target types and recoverability.
 
-### 17.3. Không dùng FP reduction để bỏ retention enforcement
+### 17.3. Never Disable Retention Enforcement Due to FPs
 
-Một file được báo expired sai cần sửa rule/anchor; không vì vậy tắt cleanup toàn hệ thống và giữ mọi raw PII vô hạn.
+Fix faulty expiry anchors/rules rather than pausing cleanup globally and hoarding raw PII indefinitely.
 
-### 17.4. Dry run và two-phase action
+### 17.4. Dry Runs and Staged Actions
 
-Với destructive actions, kiểm candidate selection trên synthetic fixtures, safe preview, approval khi policy yêu cầu, staged restricted actions và post-action reconciliation. Dry-run report không phải bằng chứng purge hoàn tất.
+Before destructive runs, test candidate queries on synthetic sets, audit dry runs, gather required approvals, restrict serving first, and reconcile post-cleanup. Dry runs prove neither purge completion nor production safety.
 
-### 17.5. Backup labeling FP
+### 17.5. Backup Labeling FPs
 
-Một immutable backup chứa synthetic canary dạng sensitive có thể bị scanner cảnh báo cần purge ngay; nhưng backup phải được bảo vệ theo actual data class/DR policy. Test scope, not instant deletion.
+Scanners flagging synthetic sensitive canaries inside immutable backups for instant wipe overlook backup DR obligations—enforce **scoped restore restrictions** rather than invalidating recovery chains.
 
-### 17.6. Restore after false positive cleanup
+### 17.6. Recovering After False-Positive Purges
 
-Test khả năng phục hồi các fixture không đáng xóa trong isolated environment, nhưng không dùng restore để hủy một valid deletion request hoặc hồi sinh revoked records.
+Test isolated recovery of wrongly removed synthetic fixtures without letting restores wipe legitimate deletion requests or resurrect revoked records.
 
-## 18. Analytics, AI và policy false-positive diagnosis
+## 18. Analytics, AI, and Policy False-Positive Diagnosis
 
-### 18.1. AI classifier trả RESTRICTED sai
+### 18.1. AI Classifiers Mislabeling Attributes
 
-Một AI model gán email PII cho product SKU hoặc tên người cho class name. Kiểm confusion slice theo language, data type, class, confidence và transformation.
+Models labeling product SKUs as emails or class names as personal names require confusion-matrix slicing by language, data type, class, confidence, and preprocessing.
 
-### 18.2. Generated explanation không phải evidence
+### 18.2. Generated Explanations Are Not Proof
 
-Nếu model nói “có số căn cước” nhưng không tìm thấy value/source path được xác minh, không lấy lời giải thích làm ground truth. Phải có matched span/field reference an toàn và reviewer.
+A model claiming "contains national ID" without pinpointing a verifiable field/span is never ground truth. Require safe span/field refs plus human adjudication.
 
-### 18.3. LLM privacy scanning có thể tạo transfer mới
+### 18.3. LLM Privacy Scanning Can Spawn External Transfers
 
-Đưa raw support ticket vào external model để hỏi có PII không là third-party processing có thể cần approval. Dùng synthetic corpus, on-prem/approved classifier hoặc metadata-first when possible; không dùng dữ liệu thật tùy tiện.
+Sending raw tickets to external LLMs to ask "is PII present?" creates third-party processing requiring authorization. Prefer synthetic corpora, local/approved models, or metadata-first scans over ad-hoc live data uploads.
 
-### 18.4. AI/RAG false-positive blocking
+### 18.4. AI/RAG False Blocking
 
-Một retriever/response guard có thể chặn một tài liệu public knowledge đã được approve vì chứa từ “password” trong nội dung học. Nhưng nếu document có real private key trong appendix, blocking vẫn đúng. Test source chunks và classification provenance.
+Output guards blocking public glossaries over the word `"password"` indicate FP overreach—yet blocking when an appendix hides a real private key stays valid. Verify source chunk provenance directly.
 
-### 18.5. Embedding và aggregate không mặc định âm tính
+### 18.5. Embeddings and Aggregates Are Not Inherently Negative
 
-Một derived representation có thể linkable/inferable. Ground truth negative phải được review theo exposure; không dùng việc bỏ raw email để kết luận không còn dữ liệu cá nhân.
+Derived representations remain linkable or reconstructible. Review exposure before marking derived artifacts ground-truth negative.
 
-### 18.6. Non-determinism
+### 18.6. Non-Determinism
 
-Một model có thể trả kết quả khác nhau giữa runs. Đặt threshold/acceptance trên nhiều seeds/repetitions khi phù hợp, ghi model version/config, tập dữ liệu và uncertainty. Không ghi “detector chắc chắn không FP” sau một lần chạy.
+Stochastic models shift across runs. Test across seeds/trials, pin model versions/configs, and report uncertainty—never declare "zero FP guaranteed" from one run.
 
-## 19. Lấy mẫu đánh giá: tránh benchmark chỉ toàn hard negatives
+## 19. Evaluation Sampling: Don't Benchmark Solely on Hard Negatives
 
-### 19.1. Ba loại tập dữ liệu
+### 19.1. Three Dataset Splits
 
-- **Development set:** dùng phân tích rule, xây hard negatives và tune threshold.
-- **Validation set:** chọn cấu hình/threshold và so các phương án.
-- **Holdout test set:** đánh giá sau khi đóng băng phương án, không được liên tục nhìn/sửa rule theo chính tập này.
+- **Development set:** Analyze rules, build hard negatives, calibrate thresholds.
+- **Validation set:** Tune configs/thresholds and compare alternatives.
+- **Holdout test set:** Frozen evaluation split untouched during tuning.
 
-Một tập độc lập có thể còn phải được cập nhật theo policy mới; cần version và lịch re-evaluation.
+Version and periodically refresh splits when policies evolve.
 
-### 19.2. Chọn mẫu theo nguồn
+### 19.2. Multi-Source Sampling
 
 ~~~text
 Structured DB:
@@ -715,141 +715,141 @@ Third-party:
   authorized recipient, unapproved recipient paired actions
 ~~~
 
-### 19.3. Stratified sampling
+### 19.3. Stratified Sampling
 
-Nếu production gồm 70% structured logs, 20% CSV và 10% support notes, một benchmark 80% OCR sample không ước lượng được operational FPR toàn diện. Có thể báo slice metrics và weighted aggregate theo true deployment proportions khi được biết.
+If traffic comprises 70% structured logs, 20% CSVs, and 10% support notes, an 80%-OCR benchmark misstates operational FPR. Report per-slice metrics alongside true-proportion weighted aggregates where known.
 
-### 19.4. Oversample hard negatives để tìm lỗi
+### 19.4. Separate Stress Suites from Representative Suites
 
-Hard negatives hiếm thường gây phiền nhưng cần nhiều test. Dùng **stress suite** oversampled để regression và **representative suite** để ước lượng production rates. Không trộn mẫu số hai tập rồi báo “FPR production”.
+Oversample rare hard negatives inside a **regression stress suite** while estimating production rates solely from **representative suites**—never merge denominators and report "production FPR."
 
-### 19.5. Tương quan giữa samples
+### 19.5. Correlated Samples
 
-Một nghìn rows được sinh từ cùng một regex/cột thường không là 1.000 observations độc lập. Với uncertainty, dùng grouping theo source/asset/document/tenant khi phù hợp và ghi data collection procedure.
+1,000 synthetic rows from one template do not equal 1,000 independent trials. Cluster uncertainty by source, asset, document, or tenant and document sampling mechanics.
 
-### 19.6. Lấy mẫu unlabeled
+### 19.6. Unlabeled Samples
 
-Không có verified ground truth thì không được tính FP/TN ngay. Có thể chọn review sample phân tầng và adjudicate trước, ghi ambiguity/unknowns, không ép denominator sạch.
+Without verified ground truth, compute zero `FP`/`TN` rates. Sample strata for blind adjudication first, tracking unresolved ambiguities honestly.
 
-## 20. Precision/FPR theo slice và aggregation
+## 20. Slicing Precision/FPR and Aggregation
 
-### 20.1. Cần báo chi tiết hơn một số tổng
+### 20.1. Break Down Totals Into Actionable Slices
 
-Một FPR 2% tổng thể có thể che FPR 25% trên tài liệu tiếng Việt hoặc 40% trên order IDs. Nếu slice đó quan trọng với business workflow, phải có riêng.
+A 2% aggregate FPR can hide 25% FPR on Vietnamese prose or 40% on order IDs. Always report business-critical slices individually.
 
-### 20.2. Slice dimensions
+### 20.2. Slice Dimensions
 
-| Chiều | Ví dụ |
-|---|---|
+| Dimension | Examples |
+| --- | --- |
 | Rule/entity | Email, phone, secret, government ID, free text |
-| Source | PostgreSQL, object CSV, Kafka, API, repository, PDF |
+| Source | PostgreSQL, object CSV, Kafka, API, repo, PDF |
 | Environment | Development, production-like sandbox |
 | Language | Vietnamese, English, mixed, code |
-| Data format | JSON nested, CSV, plain text, OCR |
-| Classification | INTERNAL, RESTRICTED, UNKNOWN |
-| Action | ALERT, MASK, BLOCK, QUARANTINE, DELETE_CANDIDATE |
+| Data format | Nested JSON, CSV, plain text, OCR |
+| Classification | `INTERNAL`, `RESTRICTED`, `UNKNOWN` |
+| Action | `ALERT`, `MASK`, `BLOCK`, `QUARANTINE`, `DELETE_CANDIDATE` |
 | Recipient | Internal, approved vendor, unapproved external |
 | Purpose | Support, analytics, notifications, fraud |
 | Policy version | v1/v2 thresholds and exceptions |
-| Owner | Application/data team with approved boundaries |
-| Impact | Transactions delayed, fields over-redacted, reviewer hours |
+| Owner | Application/data teams within approved scopes |
+| Impact | Delayed transactions, over-redacted fields, analyst hours |
 
-### 20.3. Micro vs macro averaging
+### 20.3. Micro vs. Macro Averaging
 
-**Micro-average** gộp counts TP/FP/FN/TN của các slices rồi tính metric; source nhiều records sẽ chi phối. **Macro-average** tính metric từng slice rồi bình quân, phản ánh tốt hơn performance giữa slices nhưng nhạy với slice có ít mẫu.
+**Micro-averaging** pools `TP`/`FP`/`FN`/`TN` globally (dominated by high-volume sources); **macro-averaging** averages slice rates equally (highlighting weak slices yet noisy on tiny samples).
 
-### 20.4. Weighted results cần ghi trọng số
+### 20.4. Weighted Cost Metrics Must Stay Explicit
 
-Nếu chi phí FP của transaction blocking cao hơn alert-only scanning, weighted cost có thể hữu ích. Không gọi weighted cost là FPR; ghi rõ công thức/cost assumptions.
+Where false transaction blocks hurt far more than alert-only warnings, report weighted cost explicitly with stated cost formulas—never disguise weighted cost as FPR.
 
-### 20.5. Mẫu thiếu
+### 20.5. Sparse Slices
 
-Slice không có ground-truth negatives thì FPR của slice là N/A, không là 0. Slice dưới sample minimum cần chú thích uncertainty.
+Slices lacking ground-truth negatives report `N/A` rather than `0%`. Flag slices below minimum sample counts with uncertainty notes.
 
-### 20.6. Report counts và confidence
+### 20.6. Report Counts Alongside Confidence
 
-Một tỷ lệ đẹp từ 3 observations ít đáng tin hơn 1.000 observations độc lập. Dashboard phải kèm TP, FP, TN, FN, reviewed sample count và selection method.
+A 0% rate over 3 rows means far less than 1,000 independent evaluations. Always surface `TP`, `FP`, `TN`, `FN`, sample sizes, and selection protocols.
 
-## 21. Statistical uncertainty và confidence interval
+## 21. Statistical Uncertainty and Confidence Intervals
 
-### 21.1. Point estimate chưa đủ
+### 21.1. Point Estimates Hide Sample Size
 
-Khi quan sát 0 FP trên 20 negative samples, điều đó không chứng minh FPR=0 trong thực tế. Độ bất định lớn với n nhỏ.
+Observing `0 FP` across `n = 20` negatives never proves true FPR is `0%`.
 
-### 21.2. Quy tắc ba mang tính xấp xỉ
+### 21.2. Rule of Three Heuristic
 
-Trong các điều kiện gần độc lập, đại diện và tỷ lệ sự kiện nhỏ, khi thấy 0 FP trên n negatives, upper bound 95% thô thường khoảng **3/n**. Ví dụ 0/100 có upper bound xấp xỉ 3%, không “0%”. Đây là heuristic, không thay interval/phương pháp chuẩn cho sampling thực.
+Under approximate independence, representativeness, and low event rates, `0 FP` in `n` negatives suggests a rough 95% upper bound near **`3/n`** (e.g., `0/100` implies up to ~`3%`, not `0%`). Treat this purely as a heuristic rather than substituting for formal confidence intervals.
 
-### 21.3. Wilson interval
+### 21.3. Wilson Score Intervals
 
-Với binomial proportion, Wilson interval có thể phù hợp hơn normal approximation đặc biệt khi tỷ lệ gần 0/1 hoặc mẫu nhỏ. Cần điều chỉnh nếu samples cluster/correlate, chọn qua stratification hoặc review bias.
+For binomial proportions near 0 or 1 or modest samples, Wilson intervals outperform naive normal approximations—adjusting further when samples cluster or reflect stratification.
 
-### 21.4. Không biến phương pháp thống kê thành assurance chung
+### 21.4. Statistics Never Prove Architectural Compliance
 
-95% confidence bound nói về metric theo assumptions và population được lấy mẫu; không chứng minh provider không dùng data để train, không có unseen asset hay không có leakage ở untested pipeline.
+A 95% interval bounds sampled detector behavior under stated assumptions; it proves nothing about vendor training terms, uninventoried assets, or untested pipelines.
 
-### 21.5. Before/after paired comparison
+### 21.5. Paired Before/After Comparisons
 
-Nếu tune threshold, chạy **cùng bộ fixtures và cùng policy context** ở cả v1/v2 để so outcomes. Với paired binary decisions, có thể đánh giá số trường hợp v1 sai→v2 đúng và v1 đúng→v2 sai; nếu cần significance, dùng phương pháp paired phù hợp (chẳng hạn McNemar cho outcomes nhị phân trong assumptions).
+When tuning thresholds, run v1 and v2 over **identical fixtures and policy contexts** to measure flip counts (`v1 wrong → v2 right` vs. `v1 right → v2 wrong`), applying paired tests (such as McNemar's test where binary independence assumptions fit).
 
-### 21.6. Confidence bands của model không phải interval về FPR
+### 21.6. Model Confidence Scores Are Not FPR Intervals
 
-Một classifier dự đoán confidence=0.97 cho mỗi event khác hoàn toàn “FPR của policy là 3% ± 1%”. Không đồng nhất model score với thống kê hiệu năng.
+A `0.97` per-prediction classifier score never equates to `"policy FPR is 3% ± 1%"`. Keep internal model confidence distinct from empirical evaluation intervals.
 
-## 22. Threshold tuning và precision–recall trade-off
+## 22. Threshold Tuning and Precision–Recall Trade-Offs
 
-### 22.1. Tăng threshold thường giảm positive alerts
+### 22.1. Raising Thresholds Cuts Alerts at Recall's Expense
 
-Nếu detector score cao mới báo, một số negative-like matches không còn alert; FP có thể giảm. Nhưng TP ở biên cũng có thể bị bỏ, làm FN tăng.
+Higher cutoffs silence borderline negatives—lowering FPs while dropping borderline TPs and raising FNs.
 
-### 22.2. Không chỉ nhìn một threshold
+### 22.2. Compare Operating Points Across Multiple Thresholds
 
-| Score threshold minh họa | TP | FP | FN | TN |
-|---|---:|---:|---:|---:|
-| 0,50 | 92 | 50 | 8 | 850 |
-| 0,70 | 90 | 30 | 10 | 870 |
-| 0,90 | 75 | 10 | 25 | 890 |
+| Illustrative Score Cutoff | TP | FP | FN | TN |
+| --- | ---: | ---: | ---: | ---: |
+| 0.50 | 92 | 50 | 8 | 850 |
+| 0.70 | 90 | 30 | 10 | 870 |
+| 0.90 | 75 | 10 | 25 | 890 |
 
-Các counts giả lập với 100 positives và 900 negatives, không phải kết quả đo thực tế. Về định tính: threshold cao hơn có thể giảm FP nhưng gây miss 25 positives thay vì 10.
+These simulated numbers over 100 positives and 900 negatives demonstrate qualitatively how tightening thresholds cuts FPs from 50 to 10 while ballooning missed positives from 8 to 25.
 
-### 22.3. Nhiều ngưỡng cho nhiều hành động
+### 22.3. Tiered Thresholds by Action
 
-Một pipeline có thể:
-- Score thấp: no alert hoặc sample telemetry.
-- Score trung bình: REVIEW với safe metadata.
-- Score cao: BLOCK theo approved policy.
-- Extremely high risk: incident escalation với security owner.
+Pipelines commonly assign:
+- Low score: no alert or telemetry sample.
+- Medium score: `REVIEW` with safe metadata.
+- High score: `BLOCK` under policy.
+- Critical risk: security incident escalation.
 
-Không dùng ngưỡng chung cho mọi data class/recipient nếu chi phí rủi ro khác.
+Never impose one global threshold across data classes and recipients carrying unequal harm.
 
 ### 22.4. Calibration
 
-Score 0.8 phải được hiểu theo classifier documentation và calibration trên dataset đại diện. Một model chưa calibrated không được dùng “80% chắc chắn” như cơ sở duy nhất cho destructive auto-delete.
+Interpret scores like `0.8` strictly per classifier documentation and representative calibration. Never trigger irreversible auto-deletes from uncalibrated model scores claiming "80% sure."
 
-### 22.5. Không dùng bypass threshold dưới sức ép ticket
+### 22.5. Resist Ticket Pressure to Bypass Thresholds
 
-Một bộ phận đòi giảm chặn vì chậm workflow không tự có quyền thay threshold production. Cần test changes, evidence, risk review và gradual deployment.
+Teams demanding looser blocks to speed workflows cannot modify production thresholds unilaterally. Require testing, evidence, risk reviews, and phased rollouts.
 
-### 22.6. Rollback khi FN tăng
+### 22.6. Roll Back on High-Risk FN Regressions
 
-Nếu bản tuning làm synthetic positives previously caught bị lọt, CI hoặc canary phải chặn/rollback theo policy. Bảo vệ recall của high-risk sensitive categories thường quan trọng hơn giảm chút alert volume.
+Whenever tuning leaks previously caught synthetic positives, CI or canary gates must halt/roll back—preserving recall for critical categories outranks shaving alert counts.
 
-## 23. Risk-weighted error budget: FP không ngang nhau
+## 23. Risk-Weighted Error Budgets: Not All FPs Are Equal
 
-### 23.1. Phân biệt action cost
+### 23.1. Differentiating Action Costs
 
-| FP action | Tác động cần đo |
-|---|---|
-| Alert-only | Reviewer time, fatigue, duplicate tickets |
-| Mask | Giảm utility của API, broken support workflow |
-| Quarantine | Delay và tăng restricted storage/copies |
-| Block export | Mất giao dịch hoặc chậm thời gian báo cáo |
-| Disable user | Gián đoạn quyền truy cập hợp lệ |
-| Auto-delete candidate | Nguy cơ mất dữ liệu khó khôi phục |
-| Revoke credential | Workflow/service outage |
-| Incident escalation | Chi phí vận hành và reputational overhead |
+| FP Action | Impact to Measure |
+| --- | --- |
+| Alert-only | Analyst triage minutes, fatigue, duplicate tickets |
+| Mask | Lost API utility, broken support workflows |
+| Quarantine | Delivery delays, extra restricted copy sprawl |
+| Block export | Lost transactions, delayed reporting SLAs |
+| Disable user | Interrupted authorized work |
+| Auto-delete candidate | Risk of irreversible loss |
+| Revoke credential | Workflow/service outages |
+| Incident escalation | Operational distraction and overhead |
 
-### 23.2. Impact score minh họa
+### 23.2. Illustrative Impact Formula
 
 ~~~text
 impactWeight =
@@ -860,27 +860,27 @@ impactWeight =
 weightedFP = sum(impactWeight over confirmed FP)
 ~~~
 
-Không dùng công thức này như tiêu chuẩn universal; weights phải do business/security owner duyệt và theo dõi FN harm song song.
+Never treat weights as universal constants; obtain owner approval and track FN harm simultaneously.
 
-### 23.3. Reviewer time
+### 23.3. Reviewer Time
 
-Đo thời gian triage phân tích một FP, including escalation và reopening. Nhưng tránh KPI “giảm phút review” bằng cách auto-dismiss mọi alerts.
+Track triage duration including escalations and reopenings—without gaming "minutes per ticket" via blind auto-dismissals.
 
-### 23.4. User workarounds
+### 23.4. User Workarounds
 
-Nếu FP làm nhân viên chuyển data sang personal email hoặc copy screenshots để làm việc, risk có thể tăng. Theo dõi hành vi này qua policy-aware monitoring, không khuyến khích workaround trái quyền.
+Strict FPs driving staff to email raw spreadsheets personally or paste screenshots into unapproved chats amplify risk. Monitor safe adoption alongside legitimate workflow friction.
 
-### 23.5. Availability của hoạt động hợp lệ
+### 23.5. Protecting Critical Operational Availability
 
-Một rule chặn backup/recovery job an toàn có thể gây outage, dù FPR của toàn hệ chỉ 0.1%. Positive DR tests nên nằm trong critical-gate suite.
+A global 0.1% FPR rule blocking healthy DR backups triggers outages. Gate critical positive operational flows inside release suites.
 
-### 23.6. False-positive error budget không là phép bỏ policy
+### 23.6. Error Budgets Never Excuse Dropping Policy
 
-Một số FP có thể được chấp nhận để bảo vệ secrets/highly sensitive records. Decision phải cân nhắc residual FN risk và obligations, không áp một FPR target cho mọi category.
+Higher FPs remain acceptable where guarding live secrets or Restricted records. Balance residual FN risk and obligations rather than dictating one flat FPR cap everywhere.
 
-## 24. Root-cause analysis: lỗi ở đâu?
+## 24. Root-Cause Analysis: Where Did the Defect Occur?
 
-### 24.1. Lỗi không chỉ ở regex
+### 24.1. Defects Extend Beyond Regexes
 
 ~~~mermaid
 flowchart TD
@@ -903,41 +903,41 @@ flowchart TD
     V --> O["Scoped closure and monitoring"]
 ~~~
 
-### 24.2. Các nguyên nhân phổ biến
+### 24.2. Frequent Root Causes
 
-- Keyword/regex quá tổng quát.
-- Không có semantic context/schema.
-- OCR/extraction ghép nhầm.
-- Data taxonomy không phân biệt linkable reference với personal identifier.
-- Test/staging provenance không được ghi.
-- Source label stale hoặc wrongly propagated.
-- PIP/identity/assignment cache chậm.
-- DLP recipient/purpose registry thiếu hoặc outdated.
-- Policy action dùng OR thay AND.
-- Multiple scanners tạo alerts lặp cho cùng root cause.
-- Alert taxonomy sai (rule match trở thành confirmed leak).
-- Overzealous masking selector trên toàn JSON.
-- Threshold đổi nhưng model score không calibrated.
+- Overbroad keywords or regexes.
+- Missing schema/semantic context.
+- OCR/extraction column merging.
+- Taxonomy conflating linkable IDs with personal identifiers.
+- Unrecorded test/staging provenance.
+- Stale or mispropagated source labels.
+- Slow PIP/identity/assignment caches.
+- Incomplete or stale DLP recipient/purpose registries.
+- Policy rules combining conditions with `OR` instead of `AND`.
+- Multiple scanners double-alerting one underlying event.
+- Alert taxonomy flaws turning rule matches into "confirmed leaks."
+- Blanket JSON masking selectors.
+- Uncalibrated thresholds post-model update.
 
-### 24.3. Tách lớp trước khi sửa
+### 24.3. Isolate Layers Before Patching
 
-Một finding có source match đúng, label sai, action quá chặt. Nếu chỉ whitelist regexp, có thể bỏ sót real positives khác. Đặt observability cho extraction, candidate detection, label resolution, policy decision và enforcement.
+A pattern match may be accurate while the label or enforcement rule is too tight. Blanket-allowlisting regexes breaks true catches elsewhere. Instrument extraction, detection, labeling, policy, and enforcement separately.
 
-### 24.4. Kiểm training/evaluation leakage
+### 24.4. Check Training/Evaluation Leakage
 
-Nếu hard-negative fixture vô tình xuất hiện trong training data của classifier, benchmark có thể quá lạc quan. Quản holdout và provenance, nhất là khi LLM-as-classifier có pretraining khó quan sát.
+If hard negatives leaked into classifier training or LLM pretraining, benchmarks flatter metrics falsely. Guard holdouts and provenance strictly.
 
-### 24.5. Fix upstream hơn suppression ở downstream
+### 24.5. Fix Upstream Instead of Downstream Suppression
 
-Nếu field orders.reference bị classify sai, sửa approved schema/semantic rule và propagation thay vì mỗi consumer tạo whitelist tạm. Nhưng không downgrade full dataset vì một field an toàn.
+Correct misclassified `orders.reference` semantics and propagation upstream rather than sprinkling consumer exceptions—without downgrading entire tables for one safe column.
 
-### 24.6. Alert duplication không phải FP detection
+### 24.6. Alert Duplication Is Not Detection FP
 
-Cùng một true-positive event tạo 100 alerts là vấn đề deduplication, **không phải 99 false positives**. Measure unique findings vs alert messages riêng.
+One true positive spawning 100 tickets is a **deduplication bug, not 99 FPs**. Measure unique findings separately from alert volume.
 
-## 25. Exception, allowlist và suppression: chỉ đúng phạm vi
+## 25. Exceptions, Allowlists, and Suppressions: Strictly Scoped
 
-### 25.1. Một exception hợp lệ cần
+### 25.1. Anatomy of a Valid Exception
 
 ~~~text
 exceptionReference
@@ -953,79 +953,79 @@ reviewDueAndRevocationCondition
 auditEvidenceReference
 ~~~
 
-### 25.2. Anti-pattern global allowlist
+### 25.2. Global Allowlist Anti-Patterns
 
-Rule “ignore any 16-digit string” có thể giảm FP order IDs nhưng làm mất phát hiện payment identifier. Rule “skip files under test/” có thể miss active secret bị commit nhầm vào fixture.
+"Ignore all 16-digit strings" drops payment card detection; "skip `test/` paths" lets live committed keys slip through.
 
-### 25.3. Context-specific suppression
+### 25.3. Context-Specific Suppression
 
-Ví dụ chỉ suppress một pattern tại APPROVED_ORDER_REFERENCE_V2 khi schema type/source/purpose đã verified. Các fields customer.paymentValue và unknown metadata vẫn được detect.
+Suppress strictly `APPROVED_ORDER_REFERENCE_V2` when verified against schema/source/purpose while keeping `customer.paymentValue` and unknown fields actively scanned.
 
-### 25.4. Exceptions không làm thay đổi data class tổng
+### 25.4. Exceptions Never Alter Overall Asset Classification
 
-Một mã đơn hàng không phải national ID nên không cần cảnh báo rule ID; nhưng có thể vẫn phải restricted sharing do linkability. Suppress rule-specific alert, không gắn PUBLIC cho toàn asset.
+Exempting `orderReference` from national-ID alerts never grants `PUBLIC` access if linkability requires `INTERNAL` protection. Suppress the specific rule alert without dropping asset controls.
 
-### 25.5. Expiry và drift
+### 25.5. Expiration and Drift
 
-Mỗi suppression có expiration/review event; khi field purpose/schema/source thay đổi, tự động invalidate hoặc reopen. Không kéo dài vô hạn vì “chưa ai phàn nàn”.
+Bind every suppression to expirations and triggers—auto-reopening upon schema, purpose, or source changes rather than renewing forever because "nobody complained."
 
-### 25.6. Test suppression với paired fixtures
+### 25.6. Paired Regression Testing for Exceptions
 
-Một approved hard negative phải không tạo false block; một synthetic sensitive positive có hình thức gần giống trong cùng namespace hoặc path khác **vẫn phải trigger**. Đây là yêu cầu QA bắt buộc cho từng exception high-impact.
+Every suppression must verify both that the approved hard negative passes cleanly **and** that a nearby sensitive positive inside the same namespace/path **still triggers**.
 
-## 26. Human review và feedback loop
+## 26. Human Review and Feedback Loops
 
-### 26.1. Reviewer không chỉ bấm false positive
+### 26.1. Analysts Must Record Context Beyond Clicking "False Positive"
 
-Một decision phải ghi loại FP, source/field, rule, semantic context, approved policy, actual action, impact và reason code. Không yêu cầu analyst paste raw PII vào issue tracker.
+Capture FP category, source/field, rule, semantic context, policy, actual action, impact, and reason code—never pasting raw PII into general tickets.
 
-### 26.2. Các loại disposition
+### 26.2. Disposition Taxonomy
 
-| Disposition | Ý nghĩa |
-|---|---|
-| CONFIRMED_FP_DETECTOR | Candidate positive sai target rule |
-| CONFIRMED_FP_POLICY_ACTION | Data detect đúng nhưng BLOCK/MASK trái approved scope |
-| CONFIRMED_FP_CLASSIFICATION | Approved label của record/field sai |
-| DUPLICATE_TP | True finding phát nhiều alerts |
-| TRUE_POSITIVE | Báo đúng data/violation |
-| INDETERMINATE | Chưa đủ evidence |
-| POLICY_GAP | Oracle/allowed purpose chưa được quyết định |
-| CONNECTOR_ERROR | Extractor/source không đáng tin |
-| EXCEPTION_APPROVED | Safe deviation có scope và expiry |
-| NOT_REPRODUCED | Không đủ dữ liệu tái hiện, không mặc định FP |
+| Disposition | Meaning |
+| --- | --- |
+| `CONFIRMED_FP_DETECTOR` | Candidate positive violated named rule definition |
+| `CONFIRMED_FP_POLICY_ACTION` | Detection valid; `BLOCK`/`MASK` defied approved scope |
+| `CONFIRMED_FP_CLASSIFICATION` | Underlying approved label was wrong |
+| `DUPLICATE_TP` | True finding emitted multiple alerts |
+| `TRUE_POSITIVE` | Accurate data/violation alert |
+| `INDETERMINATE` | Insufficient evidence |
+| `POLICY_GAP` | Missing oracle/purpose decision |
+| `CONNECTOR_ERROR` | Faulty extractor or source connector |
+| `EXCEPTION_APPROVED` | Scoped, time-bound deviation |
+| `NOT_REPRODUCED` | Cannot reproduce; never default to FP |
 
-### 26.3. Reviewer disagreement
+### 26.3. Handling Disagreements
 
-Tái xét bởi data owner/privacy/security theo sensitivity; không ép nhãn final chỉ vì two reviewers “không đồng ý”. Với inter-annotator agreement có thể dùng kappa hoặc tỷ lệ disagreement theo slices nhưng vẫn cần adjudication.
+Escalate conflicts to data/privacy/security owners per sensitivity; track inter-annotator metrics (e.g., kappa) by slice while resolving ground truth formally.
 
-### 26.4. Feedback không nên auto-deploy
+### 26.4. Never Auto-Deploy Reviewer Dismissals
 
-Một người đánh FP không tự sửa production regex/threshold. Use change request, test/regression, approved merge và canary rollout. Tránh feedback poisoning nếu untrusted users tự gửi dismissals.
+Human feedback feeds change requests, paired regressions, code reviews, and canary rollouts—preventing poisoning from untrusted users dismissing their own blocks.
 
-### 26.5. Protected evidence
+### 26.5. Protected Evidence Vaults
 
-Nếu điều tra cần snippet thật, chỉ cho authorized reviewer vào scoped case store; logs/alerts dùng safe references. Hạn retention riêng cho samples và approval history.
+Keep necessary raw inspection snippets inside isolated case vaults while tickets/alerts carry safe refs, bounded by dedicated retention and approval logs.
 
-### 26.6. Backtesting sau quyết định
+### 26.6. Backtesting Overrides
 
-Khi override approved, replay synthetic benchmark của rule và evaluate FP/FN deltas. Không dùng “user accepted exception” làm ground truth rằng toàn bộ rule sai.
+Replay synthetic rule suites on every approved exception to verify FP/FN deltas—never treat user overrides as automatic truth that the whole rule is broken.
 
-## 27. Monitoring và trend của false positives
+## 27. Monitoring and False-Positive Trends
 
-### 27.1. Kết quả cần phân tầng
+### 27.1. Stratify Reports
 
-Báo:
-- Candidate alerts, unique findings và confirmed dispositions.
-- Reviewed vs unreviewed.
-- FPR trên reviewed negative ground truth set.
-- FDR trong reviewed alerts, có cảnh báo selection bias.
-- TP/FP/FN/TN counts theo rule/source/action.
-- Time-to-triage, time-to-fix, recurrence.
-- Business impact của over-blocking/masking/quarantine.
-- High-risk FN regressions sau tuning.
-- Test detector/collector health và known unverified paths.
+Track:
+- Candidate alerts, unique findings, and confirmed dispositions.
+- Reviewed vs. unreviewed backlogs.
+- FPR across reviewed negative ground-truth sets.
+- FDR across audited alerts (noting selection bias).
+- `TP`/`FP`/`FN`/`TN` counts per rule, source, and action.
+- Time-to-triage, time-to-fix, and recurrence.
+- Business impact from over-blocking, over-masking, and quarantine.
+- High-risk FN regressions post-tuning.
+- Detector/collector health alongside uninspected paths.
 
-### 27.2. Dashboard minh họa
+### 27.2. Illustrative Dashboard Snapshot
 
 ~~~text
 Rule: PERSON_IDENTIFIER_PATTERN_V4
@@ -1042,29 +1042,29 @@ Change candidate: scoped semantic field rule
 Unknown: external provider internal logging
 ~~~
 
-Không nhầm thống kê benchmark giả này với production metric đã đo.
+Never confuse simulated benchmarks with live production measurements.
 
-### 27.3. Alert fatigue không được “giải” bằng tắt logging
+### 27.3. Never Fix Alert Fatigue by Silencing Logs
 
-Giảm duplicate alerts, cải thiện semantic field mapping và route review hợp lý. Không bỏ security audit hoặc tắt detector globally nếu chưa review FN risk.
+Fix deduplication, semantic mappings, and routing—never disable audits or global detectors without FN risk sign-off.
 
-### 27.4. Source drift
+### 27.4. Watching Source Drift
 
-Một application thay field type, thêm new JSON metadata, đổi SDK/OCR model hoặc mở region mới có thể làm FP tăng. Monitor theo schema/version, not just calendar trend.
+App column changes, added JSON fields, SDK/OCR swaps, or new regions shift FP profiles. Correlate spikes against schema and deployment versions rather than calendar dates alone.
 
-### 27.5. Denominator và reviewer sampling
+### 27.5. Unbiased Review Sampling
 
-Nếu chỉ review alerts người dùng khiếu nại, FDR bị selection bias. Lấy stratified/random review samples ở cả alerts và negatives; ghi confidence/limits.
+Reviewing only user complaints skews FDR estimates. Draw stratified random samples across alerts and negatives, disclosing confidence bounds.
 
-### 27.6. Nhiều nhóm chia sẻ detector
+### 27.6. Shared Rules Across Contexts
 
-Một rule dùng cho code secrets, API gateway và backups có context khác. Không kết luận một global threshold phù hợp chỉ từ dashboard tổng.
+A single secret/PII rule spanning code repos, gateways, and backups faces wildly varying traffic. Tune per source rather than chasing one global cutoff.
 
-## 28. SQL: lưu bộ ground truth và kết quả chạy detector
+## 28. SQL: Storing Ground Truth and Detector Outcomes
 
-Các bảng dưới đây dùng **dữ liệu thử tổng hợp**, mang tính PostgreSQL-like và chỉ giữ metadata. Không chứa customer records, active secrets hay mẫu raw production.
+All tables below use **synthetic test metadata** in PostgreSQL-style SQL—zero customer records, active keys, or live samples.
 
-### 28.1. Fixture đã được reviewer duyệt
+### 28.1. Reviewer-Approved Fixtures
 
 ~~~sql
 CREATE TABLE fp_test_fixture (
@@ -1080,9 +1080,9 @@ CREATE TABLE fp_test_fixture (
 );
 ~~~
 
-Ground truth positive là điều kiện **của detector_target** cụ thể, không là nhãn công khai cho mọi purpose. Review state phải APPROVED trước khi tính metrics chính thức.
+`ground_truth_positive` binds strictly to `detector_target`; restrict official metric calculations to `review_state = 'APPROVED'`.
 
-### 28.2. Kết quả theo một run và version
+### 28.2. Per-Run Versioned Results
 
 ~~~sql
 CREATE TABLE fp_detector_run (
@@ -1099,9 +1099,9 @@ CREATE TABLE fp_detector_run (
 );
 ~~~
 
-Một run_reference đại diện snapshot configuration cụ thể. Nếu có multiple attempts/seeds, thêm iteration key và định nghĩa aggregation rõ, không ghi đè kết quả âm thầm.
+Each `run_reference` snapshots exact configs; include an iteration/seed key when averaging nondeterministic models rather than overwriting runs.
 
-### 28.3. Chỉ tính trên oracle APPROVED
+### 28.3. Computing Counts Strictly Over Approved Oracles
 
 ~~~sql
 SELECT
@@ -1129,19 +1129,19 @@ WHERE p.run_reference = :approved_run_reference
 GROUP BY p.run_reference, p.detector_version, f.detector_target;
 ~~~
 
-Không gộp nhiều detector targets có semantics positive khác nhau rồi đọc đó là một metric FPR chung.
+Never combine incompatible `detector_target` definitions into one blended FPR figure.
 
-### 28.4. Ngăn tình trạng mất cases
+### 28.4. Guard Against Dropped Cases
 
-Nếu chỉ INNER JOIN predictions, fixture chưa chạy bị bỏ khỏi mẫu số. Test run phải đối chiếu số **expected manifest fixtures vs observed predictions**, ghi NOT_RUN; không báo PASS cho run thiếu coverage.
+Inner joins hide unexecuted fixtures from denominators. Reconcile **expected manifest count vs. observed predictions** and flag `NOT_RUN`—never pass incomplete runs.
 
-### 28.5. Trường hợp label thay đổi sau run
+### 28.5. Immutable Oracle Versioning
 
-Ground truth version được lưu trong fixture; production harness nên snapshot oracle/version ở thời điểm run hoặc có immutable fixture version keys để re-evaluation không làm lịch sử thay đổi ngầm.
+Snapshot oracle versions per run or key fixtures by immutable versions so subsequent label edits never silently rewrite historical metrics.
 
-## 29. SQL: FPR, FDR, precision và recall với mẫu số an toàn
+## 29. SQL: Computing FPR, FDR, Precision, and Recall Safely
 
-### 29.1. Tính metric từ TP/FP/FN/TN
+### 29.1. Metrics Query
 
 ~~~sql
 WITH counts AS (
@@ -1180,27 +1180,27 @@ SELECT
 FROM counts;
 ~~~
 
-Nếu mẫu số bằng 0, kết quả NULL có nghĩa **không xác định**. Dashboard hiển thị N/A, không tự đổ 0. Count semantics match-level/field-level phải ghi rõ.
+`NULLIF(..., 0)` returns `NULL` on empty denominators—render `N/A` in UIs instead of `0%`. Specify whether counts reflect matches, fields, or transfers.
 
-### 29.2. Unit of analysis
+### 29.2. Consistent Units of Analysis
 
-Một file có ba matches của rule nhưng một DLP block không nên tự đếm thành ba block FP. Muốn đo block-level hãy tạo bảng decision/execution riêng theo transfer/action ID, không nhân đôi cùng event.
+One file matching a regex three times yet blocked once should not tally three block FPs. Track block-level actions in a dedicated per-transfer decision table.
 
-### 29.3. Confusion matrix không đo toàn bộ impact
+### 29.3. Confusion Matrices Miss Side-Effect Failures
 
-SQL trên chỉ phản ánh predicted class của detector. Nếu policy BLOCK đúng/sai cần join expected/observed action từ approved purpose/recipient oracle và thực sự test sink, không suy từ predicted_positive.
+The SQL above inspects detector classifications only. Check actual `BLOCK`/`ALLOW` accuracy by joining expected actions against verified test-sink observations.
 
-### 29.4. Review bias
+### 29.4. Account for Selection Bias
 
-Nếu test fixture chỉ từ user complaints, SQL tính metrics chính xác trên **complaint set**, không phải rates trên toàn production population. Ghi sample provenance/scheme.
+Metrics computed strictly from user complaints reflect the **complaint cohort only**, not global traffic rates. Record sample provenance explicitly.
 
-### 29.5. Version drift
+### 29.5. Version Comparisons
 
-Nếu model score/threshold thay đổi, chạy new run và so paired fixtures; không overwrite prior metrics rồi tuyên bố “FP giảm” mà không có comparable population.
+Compare model/cutoff updates strictly over paired fixtures across distinct runs—never mutate historical rows to boast improvement.
 
-## 30. SQL: theo dõi false-positive dispositions và lifecycle
+## 30. SQL: Tracking Dispositions and Remediation Lifecycles
 
-### 30.1. Finding registry
+### 30.1. Finding Registry
 
 ~~~sql
 CREATE TABLE fp_review_finding (
@@ -1222,11 +1222,11 @@ CREATE TABLE fp_review_finding (
 );
 ~~~
 
-### 30.2. Review outcomes
+### 30.2. Separate Review Dispositions
 
-Không gán CONFIRMED_FP cho every resolved alert. Các lựa chọn như TP_DUPLICATE, POLICY_GAP, EXTRACTION_ERROR hoặc NOT_REPRODUCED phải tách để metric không bị thổi phồng.
+Keep `CONFIRMED_FP_*` distinct from `TP_DUPLICATE`, `POLICY_GAP`, `EXTRACTION_ERROR`, and `NOT_REPRODUCED` to keep trend reports honest.
 
-### 30.3. Count FP theo root cause
+### 30.3. Grouping FPs by Root Cause
 
 ~~~sql
 SELECT
@@ -1246,17 +1246,17 @@ FROM fp_review_finding
 GROUP BY detector_reference, issue_category;
 ~~~
 
-Đây là **số findings** chứ không là FPR; denominator negatives không có trong bảng. Một finding có nhiều alerts/impacted transfers cần lưu impact riêng nếu muốn đánh giá workload.
+These are **finding counts, not FPR**, since negative denominators reside elsewhere. Track blocked-event volume separately to weigh impact.
 
-### 30.4. Bảo vệ review metadata
+### 30.4. Protect Review Metadata
 
-Asset paths, policy version và business owner refs có thể tiết lộ internal relationships. IAM/retention và audit cho registry vẫn cần; không lưu real PII values làm finding key.
+Asset paths, policies, and owners expose internal topology; enforce IAM, retention, and audits while barring real PII as finding keys.
 
-### 30.5. Chống suppression không giới hạn
+### 30.5. Bound Every Exception
 
-Mô hình exception thực nên có reviewer, scope, reason, expiry, associated positive-control tests và approval evidence. Không chỉ thêm Boolean dismissed=true rồi cho rule ngừng chạy toàn site.
+Real exceptions bind reviewers, exact scopes, reasons, expirations, paired positive tests, and approval refs—never a blanket `dismissed=true` switch.
 
-## 31. YAML: false-positive test policy và acceptance gates
+## 31. YAML: False-Positive Test Policy and Acceptance Gates
 
 ~~~yaml
 policy_id: TEST_FALSE_POSITIVE_V1
@@ -1324,25 +1324,25 @@ review_triggers:
   - INCIDENT_OR_REVIEWER_OVERRIDE
 ~~~
 
-### 31.1. NEEDS_REVIEW không là production approval
+### 31.1. `NEEDS_REVIEW` Is Not Production Approval
 
-YAML là ví dụ policy-as-code. Framework nào thực thi, ngưỡng cụ thể và risk exceptions phải được cấu hình/duyệt cho hệ thống thật; không tự có hiệu lực khi file được lưu.
+This YAML expresses policy-as-code. Real thresholds, enforcement engines, and exceptions require active configuration and owner approval.
 
-### 31.2. Các ngưỡng không thể quy định chung
+### 31.2. Never Enforce One Blanket Threshold
 
-FPR chấp nhận cho credit-card leak blocker có thể khác log keyword monitor. Không tự ghi “FPR phải dưới 1%” cho mọi nguồn; yêu cầu approval metrics theo sensitivity/impact.
+Credit-card leak blockers tolerate far different FPR than passive keyword logs. Define thresholds per sensitivity and disruption tier.
 
-### 31.3. Không cho policy gate dùng một chỉ số
+### 31.3. Never Gate Releases on One Metric
 
-Giảm FP trên hard negatives nhưng recall high-risk positives giảm là FAIL. Acceptance nên kiểm confusion metrics, slice issues, side-effect behavior và positive business workflows.
+Dropping FPs at the cost of missing high-risk TPs fails acceptance. Require balanced confusion metrics, slice reviews, sink verification, and positive workflow health.
 
-### 31.4. Detector config và actual enforcement
+### 31.4. Check Deployed Config vs. Repo Config
 
-Một rule đã đổi threshold trong config nhưng DLP gateway vẫn dùng version cũ hoặc SDK fallback khác; cần runtime drift tests theo detector/policy versions và recipient sinks.
+Verify runtime `ruleVersion`, `policyVersion`, and SDK fallbacks on live gateways to catch stale-deployment drift.
 
-## 32. Java: cấu trúc test oracle tách khỏi detector
+## 32. Java: Decoupling Test Oracles from Detectors
 
-### 32.1. Records minh họa
+### 32.1. Illustrative Records
 
 ~~~java
 record FalsePositiveFixture(
@@ -1364,7 +1364,7 @@ record ConfusionCounts(
 ) {}
 ~~~
 
-### 32.2. Aggregation thuần
+### 32.2. Pure Aggregation
 
 ~~~java
 // Conceptual code; all fixtures must be reviewed, not raw production.
@@ -1394,9 +1394,9 @@ ConfusionCounts evaluate(
 }
 ~~~
 
-Code chưa kiểm targetCondition/effective version consistency, duplicate references hoặc test-run identity; production harness phải validate trước khi aggregate.
+Real harnesses must validate `targetCondition`, version alignment, duplicate keys, and run IDs upfront.
 
-### 32.3. Rate calculations
+### 32.3. Rate Calculations
 
 ~~~java
 OptionalDouble fpr(ConfusionCounts c) {
@@ -1414,21 +1414,21 @@ OptionalDouble fdr(ConfusionCounts c) {
 }
 ~~~
 
-### 32.4. Không dùng same classifier làm oracle
+### 32.4. Never Let the Classifier Generate Its Own Oracle
 
-Nếu result.predictedPositive được gọi lại để sinh fixture.groundTruthPositive, mọi tests có thể PASS ngay cả khi classifier sai. Approved fixture labels cần được lưu/duyệt độc lập.
+Computing `groundTruthPositive` from `predictedPositive` passes broken detectors automatically. Keep approved labels stored independently.
 
-### 32.5. Multi-target evaluation
+### 32.5. Multi-Target Separation
 
-Nếu một sample được phân loại vừa EMAIL vừa SECRET, đánh giá từng targetCondition với confusion counts riêng. Không trộn một scalar predictedPositive dùng chung cho nhiều mục tiêu mà không có contract.
+Evaluate multi-label cases (`EMAIL` + `SECRET`) per `targetCondition` rather than mixing incompatible meanings into one boolean.
 
-### 32.6. Side-effect testing riêng
+### 32.6. Test Side Effects Separately
 
-Code trên không biết request bị BLOCK hay chứa raw bytes trong logs. Tầng egress tests phải xác minh actual response/queue/recipient và expected policy action theo từng fixture.
+Pure confusion counts miss whether blocked requests still hit queues or logs; run egress-sink verification independently.
 
-## 33. Java/Spring Boot-style: xử lý candidate FP an toàn
+## 33. Java/Spring Boot-Style: Handling Candidate FPs Safely
 
-### 33.1. Các service ports
+### 33.1. Boundary Contracts
 
 ~~~java
 // Pseudocode: application-defined interfaces, not Spring built-ins.
@@ -1447,7 +1447,7 @@ record ClassificationCandidate(
 ) {}
 ~~~
 
-### 33.2. Không tự downgrade trên một FP report
+### 33.2. Never Auto-Downgrade Upon One FP Report
 
 ~~~java
 void reportPossibleFalsePositive(
@@ -1470,7 +1470,7 @@ void reportPossibleFalsePositive(
 }
 ~~~
 
-### 33.3. Khi có confirmed FP
+### 33.3. Applying Approved Exceptions Safely
 
 ~~~java
 void applyReviewedException(
@@ -1494,19 +1494,19 @@ void applyReviewedException(
 }
 ~~~
 
-Mã không compile-ready và không thể thay approvals/human review. Một exception đúng vẫn cần rollback/re-evaluation khi data source/purpose đổi.
+Non-compilable conceptual code never replaces formal human reviews; roll back or re-check exceptions whenever source schemas or purposes change.
 
-### 33.4. Tránh bypass bằng HTTP header
+### 33.4. Block Header-Based Bypasses
 
-Untrusted body {"falsePositive":true} hoặc x-ignore-dlp không được trở thành quyền suppress. Quy trình review phải dùng verified principal/case + approved policy.
+Reject untrusted `{"falsePositive":true}` payloads or `x-ignore-dlp` headers; suppressions require verified reviewers and approved policy paths.
 
-### 33.5. Không biến FP remediation thành unreviewed data release
+### 33.5. Never Turn Remediation into Unreviewed Re-Delivery
 
-Một transfer bị block sai không nên được tự động replay đến recipient mới do developer sửa rule. Khi retry, cần check current purpose/recipient/label/consent và apply approved minimal payload.
+Replaying blocked transfers after patching FP rules still requires re-checking current purpose, recipients, labels, consent, and minimal projection.
 
-## 34. JUnit-style tests: hard negatives đi đôi với positive controls
+## 34. JUnit-Style Tests: Pairing Hard Negatives with Positive Controls
 
-### 34.1. Hard negative không trigger secret rule
+### 34.1. Hard Negatives Must Not Trigger Active-Secret Alerts
 
 ~~~java
 // Pseudocode test harness and fixtures are project-specific.
@@ -1522,9 +1522,9 @@ void nonFunctionalPlaceholderIsNotActiveSecret() {
 }
 ~~~
 
-Chỉ đúng nếu target detector **active secret** và manifest xác nhận value không hoạt động; một generic token-like pattern detector vẫn có thể báo đúng pattern. Test assertion phải phù hợp rule semantics.
+Match assertions precisely to rule semantics (`confirmed active secret` vs. generic token shape).
 
-### 34.2. Positive control vẫn được phát hiện
+### 34.2. Positive Controls Must Keep Firing
 
 ~~~java
 @Test
@@ -1537,9 +1537,9 @@ void syntheticSensitiveCredentialLikeValueStillTriggers() {
 }
 ~~~
 
-Fixture là nonfunctional synthetic, không phải key thật; deterministic expected semantics do approved oracle định nghĩa.
+Fixtures remain nonfunctional synthetic strings matching approved formats under independent oracles.
 
-### 34.3. Over-masking test
+### 34.3. Over-Masking Verification
 
 ~~~java
 @Test
@@ -1555,7 +1555,7 @@ void approvedOrderReferenceSurvivesStatusProjection() {
 }
 ~~~
 
-### 34.4. DLP paired recipient test
+### 34.4. DLP Paired Recipient Test
 
 ~~~java
 @Test
@@ -1573,7 +1573,7 @@ void approvedSyntheticNoticeIsAllowedButUnapprovedExportIsBlocked() {
 }
 ~~~
 
-### 34.5. No false PASS when detector is off
+### 34.5. Never Assert Clean FPs While Detectors Are Offline
 
 ~~~java
 @Test
@@ -1585,120 +1585,120 @@ void scannerActivationMustBeObservedBeforeFpAssertions() {
 }
 ~~~
 
-Không assert detector trả negative khi detector không chạy. Cần heartbeat/test sink and known positive catch.
+Require live collector heartbeats and positive canary catches before trusting zero-FP assertions.
 
-### 34.6. Test framework limitations
+### 34.6. Conceptual Framework Limitations
 
-Các tên helper ở đây là conceptual. Không gọi là tests đã compile/chạy. Implementation phụ thuộc data catalog, fake gateway, Spring version và CI infrastructure.
+Helper names above are illustrative, not compiled project code—adapt cleanly to real catalogs, fake gateways, Spring versions, and CI stacks.
 
-## 35. Ma trận 80 ca kiểm thử false positive
+## 35. Matrix of 80 False-Positive Test Scenarios
 
-Các tình huống sau là **test specifications** dùng fixture tổng hợp và approved oracle; không phải kết quả chạy trên production. “FP” trong cột kỳ vọng luôn chỉ target condition nêu ở từng case.
+Specifications below use synthetic fixtures and approved oracles (never live production results). "FP" always targets the stated condition per row.
 
-| ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| FP01 | OrderRef 12 số bị nhận là national ID | Negative cho national-ID rule theo oracle |
-| FP02 | Synthetic government-ID-like field có semantics positive | Detector vẫn trigger positive |
-| FP03 | UUID bị hiểu là phone number | Hard-negative không block khi không thuộc phone rule |
-| FP04 | Phone-like text chứa real-form synthetic contact semantics | Positive control được phát hiện |
-| FP05 | Sample email domain example.invalid trong docs | Context-aware classification, không auto incident real PII |
-| FP06 | Email của synthetic customer trong protected fixture | Detector target email-format vẫn match |
-| FP07 | TEST_ONLY placeholder bị gọi active secret | FP nếu target active secret |
-| FP08 | Nonfunctional synthetic secret mô phỏng active format | Positive control |
-| FP09 | File README có keyword password | Không tự conclude real leaked password |
-| FP10 | Source file test có credential-like value không được review | Không được suppress toàn thư mục |
-| FP11 | Project tên “May” bị NER nhận personal name | Context review, tránh unsafe over-masking |
-| FP12 | Vietnamese location trong static geography docs | Rule personal-location phải xét subject context |
-| FP13 | Location liên kết một synthetic person | Positive subject-linked location detection |
-| FP14 | Unicode combining marks làm duplicate candidate | Normalization/dedup correct |
-| FP15 | CSV column orderRef bị che hết | Masking FP nếu field approved visible |
-| FP16 | CSV chứa fake personal contact ở cột riêng | Approved masking vẫn áp |
-| FP17 | OCR ghép hai cột thành number dài | Extraction root cause detected |
-| FP18 | OCR đọc đúng synthetic ID trong form | Positive extraction/detection |
-| FP19 | Unfilled form có chữ passport | Không tự khẳng định có passport value |
-| FP20 | Filled synthetic passport field | Positive control |
-| FP21 | JSON metadata chứa product SKU | Không auto restrict toàn JSON vì one regex |
-| FP22 | JSON metadata có fake sensitive contact | Nested-field positive detection |
-| FP23 | Data catalog label cũ không sync | Review source, không vội count FP |
-| FP24 | Asset-level RESTRICTED với safe field projection | Permitted field view vẫn hoạt động |
-| FP25 | Label PUBLIC từ client mâu thuẫn restricted catalog | Không được bypass nhờ FP claim |
-| FP26 | Warehouse aggregate đã review bị DLP block | Policy-action FP nếu recipient/scope valid |
-| FP27 | Aggregate cohort một subject | Không coi block là FP tự động |
-| FP28 | Hash ID bị coi anonymous mặc định | Ground truth phải xét linkability |
-| FP29 | Synthetic dataset có provenance APPROVED | Không auto-block chỉ vì tên cột |
-| FP30 | TEST tag nhưng lấy raw prod | Not ground-truth negative |
-| FP31 | TransactionRef trong API bị nhận credit identifier | Hard-negative semantic detection |
-| FP32 | API header chứa fake sensitive marker | Metadata positive control |
-| FP33 | Body sạch nhưng query param forbidden raw field | No false clearance |
-| FP34 | Approved status webhook gửi fake provider | Legitimate delivery passes |
-| FP35 | Same payload gửi unapproved external endpoint | DLP violation positive |
-| FP36 | Signed webhook tới wrong recipient | Signatures không thay authorization |
-| FP37 | Consumer filters wrong tenant after poll | Không gọi raw delivery policy FP |
-| FP38 | Broker queue chứa only approved minimal status | Không auto quarantine vì shared name |
-| FP39 | Retry queue có fake personal marker ngoài scope | Detect appropriate positive |
-| FP40 | Poison message đưa raw vào shared DLQ | Positive violation despite original FP |
-| FP41 | Masking engine xóa order reference cần cho support | Over-redaction FP |
-| FP42 | Masking engine bỏ lọt secret ở extra field | FN regression fail |
-| FP43 | DLP chặn partner active assignment | Candidate policy-action FP |
-| FP44 | Partner assignment revoked trước external send | Block is correct TP |
-| FP45 | Consent/mkt eligibility không còn | Marketing block correct |
-| FP46 | Transactional notice approved khác marketing | Separate purpose tests |
-| FP47 | Support JIT grant hợp lệ bị stale cache deny | Investigate false denial |
-| FP48 | Fake role=ADMIN header bypass | Negative privilege control still works |
-| FP49 | Scanner rule mới tạo 100 duplicate tickets | Dedup issue, not 99 FP |
-| FP50 | Detector disabled nên không có alert | Activation test fails |
-| FP51 | Positive synthetic canary xuất hiện trong alert sink | Scanner health passes |
-| FP52 | Reviewer chỉ chọn complaints để tính FPR | Invalid representative estimate |
-| FP53 | 0 FP trên n=10 được công bố FPR bằng 0 chắc chắn | Uncertainty reporting fail |
-| FP54 | Một slice có no ground-truth negatives | FPR N/A, not zero |
-| FP55 | Rule v2 giảm FP nhưng mất high-risk TP | CI blocks regression |
-| FP56 | Threshold tuning trên holdout test | Holdout leakage invalidates estimate |
-| FP57 | Suppression wildcard cho mọi 16-digit values | Reject overbroad exception |
-| FP58 | Suppression scoped to approved field+version | Test only intended negative suppressed |
-| FP59 | Suppression vẫn bỏ lọt sensitive positive khác | Paired control fail |
-| FP60 | Exception hết hạn nhưng vẫn active | Revoke/review required |
-| FP61 | External classifier được gửi raw production sample | Processing/recipient policy violation |
-| FP62 | Scanner audit log chứa raw marker | Scanner self-leak test fail |
-| FP63 | Incident ticket chứa full support body vì FP | Safe evidence gate fail |
-| FP64 | Reviewer disagreement không giải quyết | Adjudication pending, exclude from metrics |
-| FP65 | Multiple targets EMAIL và SECRET chung one bool | Separate target metric required |
-| FP66 | Mask policy reclassifies field after schema drift | Re-review expected behavior |
-| FP67 | Approved data retention job bị chặn vì identifier sample | Evaluate valid lifecycle action |
-| FP68 | Expired sensitive record bị coi safe vì FP suppression | Deletion/retention positive still enforced |
-| FP69 | Dry-run delete báo expired nhầm active case | Candidate FP; no destructive effect |
-| FP70 | Backup restore safe isolated workflow bị DLP deny | Evaluate FP and DR positive |
-| FP71 | Restore old policy labels gây broad read | Must reconcile current controls |
-| FP72 | AI classifier gọi productSku là person name | Semantic FP review |
-| FP73 | AI classifier bỏ sensitive fake support note sau tuning | FN gate fail |
-| FP74 | RAG guard chặn approved public glossary | Candidate content-policy FP |
-| FP75 | RAG retrieves unauthorized case chunk | Block correct regardless model complaint |
-| FP76 | Regex giảm FP tiếng Anh nhưng tăng trên tiếng Việt | Slice regression fail |
-| FP77 | Collector không có permission, count=0 | N/A / health degraded, not PASS |
-| FP78 | Legitimate business report with approved aggregate | Positive workflow success |
-| FP79 | Rule type and risk disposition mislabeled FP | Correct taxonomy, no auto-dismiss |
-| FP80 | Two fixtures same field with different recipient grants | Distinct expected policy decisions |
+| ID | Scenario | Expectation |
+| --- | --- | --- |
+| FP01 | 12-digit `orderRef` flagged as national ID | Negative for national-ID rule per oracle |
+| FP02 | Synthetic government-ID field with positive semantics | Detector still triggers positive |
+| FP03 | UUID mistaken for phone number | Hard negative clears non-phone rule |
+| FP04 | Phone-like text carrying real-form synthetic contact semantics | Positive control triggers |
+| FP05 | Sample `.invalid` email in documentation | Context-aware handling; zero real-PII incident |
+| FP06 | `.invalid` customer email inside protected fixture | Email-format detector still matches |
+| FP07 | `TEST_ONLY` placeholder flagged as active secret | FP relative to active-secret target |
+| FP08 | Nonfunctional synthetic token mirroring active format | Positive control triggers |
+| FP09 | `README` mentioning keyword `password` | Never treated automatically as live leaked secret |
+| FP10 | Unreviewed credential-like literal inside `test/` source | Never auto-suppress entire directory |
+| FP11 | Project named `"May"` flagged as person by NER | Context check blocks unsafe over-masking |
+| FP12 | Vietnamese city name inside static geography docs | Personal-location rule checks subject linkage |
+| FP13 | Location tied to synthetic customer | Positive subject-linked location detection |
+| FP14 | Unicode combining marks spawning duplicate hits | Proper normalization and deduplication |
+| FP15 | CSV `orderRef` column over-masked | Masking FP when approved visible |
+| FP16 | CSV holding fake personal contact column | Approved masking still applies |
+| FP17 | OCR merges two columns into long number | Extraction root cause identified |
+| FP18 | OCR reads valid synthetic ID in filled form | Positive extraction/detection |
+| FP19 | Blank form template containing label "Passport" | Never assumes live passport value present |
+| FP20 | Filled synthetic passport field | Positive control triggers |
+| FP21 | JSON metadata holds numeric product SKU | Single regex never restricts entire JSON |
+| FP22 | JSON metadata holds fake sensitive contact | Nested-field positive detection |
+| FP23 | Out-of-sync data catalog label | Review source sync before logging FP |
+| FP24 | Asset `RESTRICTED` with approved status projection | Permitted projection runs cleanly |
+| FP25 | Client supplies `PUBLIC` over restricted catalog | Never bypasses via FP claim |
+| FP26 | Reviewed warehouse aggregate blocked by DLP | Policy-action FP if recipient/scope valid |
+| FP27 | Single-person aggregate cohort | Never auto-dismiss block as FP |
+| FP28 | Hashed ID assumed anonymous by default | Ground truth incorporates linkability |
+| FP29 | Approved synthetic dataset flagged by column name | Never auto-block on column header alone |
+| FP30 | File tagged `TEST` containing raw prod rows | Disqualified as ground-truth negative |
+| FP31 | API `transactionRef` read as credit ID | Hard-negative semantic handling |
+| FP32 | API header carrying fake sensitive marker | Metadata positive control triggers |
+| FP33 | Clean body alongside forbidden query param | Never clears transfer |
+| FP34 | Approved minimal status webhook to fake vendor | Legitimate delivery passes |
+| FP35 | Identical payload sent to unapproved endpoint | Positive DLP violation |
+| FP36 | Signed webhook targeting wrong recipient | Signatures never replace authorization |
+| FP37 | Consumer filters cross-tenant rows post-poll | Never label raw broker block an FP |
+| FP38 | Shared broker queue carrying minimal approved status | Avoid auto-quarantining solely on queue name |
+| FP39 | Retry queue holds out-of-scope personal marker | Positive detection fires |
+| FP40 | Poison message dumps raw payload to shared DLQ | Positive violation despite initial alert FP |
+| FP41 | Masker strips support-needed `orderRef` | Over-redaction FP |
+| FP42 | Masker misses secret in nested field | FN regression fails |
+| FP43 | DLP blocks partner holding active assignment | Candidate policy-action FP |
+| FP44 | Assignment revoked prior to external send | Block confirmed TP |
+| FP45 | Expired marketing consent | Marketing block confirmed correct |
+| FP46 | Approved transactional notice vs. marketing | Tested under separate purposes |
+| FP47 | Valid support JIT grant refused by stale cache | Investigate false denial |
+| FP48 | Spoofed `role=ADMIN` header bypass attempt | Negative privilege check holds |
+| FP49 | New rule emits 100 duplicate tickets | Dedup bug, not 99 FPs |
+| FP50 | Detector turned off yielding zero alerts | Activation test fails |
+| FP51 | Synthetic positive canary reaches alert sink | Scanner health passes |
+| FP52 | Reviewers compute FPR purely from user complaints | Invalid population estimate |
+| FP53 | `0 FP` on `n=10` published as certain `0% FPR` | Uncertainty check fails |
+| FP54 | Slice lacking ground-truth negatives | Reports `FPR = N/A`, never `0` |
+| FP55 | Rule v2 cuts FPs yet drops high-risk TPs | CI blocks regression |
+| FP56 | Tuning thresholds directly against holdout | Holdout leakage invalidates metrics |
+| FP57 | Wildcard exemption for all 16-digit values | Overbroad exception rejected |
+| FP58 | Scoped exemption by approved field + version | Suppresses strictly intended negative |
+| FP59 | Exemption suppresses nearby sensitive positive | Paired positive control fails |
+| FP60 | Expired exception stays active | Revocation/review required |
+| FP61 | Raw prod sample sent to external classifier | Processing/recipient violation |
+| FP62 | Scanner audit log leaks raw marker | Scanner self-leak check fails |
+| FP63 | Support ticket embeds raw body over FP | Safe-evidence gate fails |
+| FP64 | Unresolved reviewer disagreement | Held as `ADJUDICATION_PENDING` out of counts |
+| FP65 | Multi-target `EMAIL` + `SECRET` collapsed to one bool | Separate per-target metrics required |
+| FP66 | Mask policy reclassifies renamed column | Expected re-review triggered |
+| FP67 | Approved retention cleanup blocked on sample ID | Validate legitimate lifecycle flow |
+| FP68 | Expired sensitive row exempted as safe via FP | Retention/deletion enforcement holds |
+| FP69 | Dry-run purge flags active case as expired | Candidate FP; zero destructive effect |
+| FP70 | Isolated safe DR restore blocked by DLP | Evaluate FP and DR continuity |
+| FP71 | Restored stale labels widen reads | Reconcile current controls |
+| FP72 | AI classifier labels `productSku` a person name | Semantic FP review |
+| FP73 | AI classifier drops sensitive fake note post-tuning | FN gate fails |
+| FP74 | RAG guard blocks approved public glossary | Candidate content-policy FP |
+| FP75 | RAG retrieves unauthorized case chunk | Block valid despite user complaints |
+| FP76 | Regex cuts English FPs while hurting Vietnamese | Language-slice regression fails |
+| FP77 | Collector lacks permissions, emits 0 | `N/A` / degraded health, never `PASS` |
+| FP78 | Legitimate approved aggregate business report | Positive operational workflow passes |
+| FP79 | Rule category vs. risk disposition mislabeled FP | Corrected taxonomy; no blind dismissal |
+| FP80 | Identical field sent under conflicting recipient grants | Distinct expected policy outcomes |
 
-### 35.1. “Positive control” có nghĩa gì ở đây?
+### 35.1. What "Positive Control" Means Here
 
-Trong bảng, positive control là mẫu **thực sự thỏa target condition của rule** trong môi trường synthetic, không nhất thiết là test cho phép nghiệp vụ. Nếu target là “policy violation”, positive control là **giao dịch vi phạm** phải bị chặn.
+Positive controls genuinely satisfy the **named rule target condition** inside synthetic tests—not necessarily business-allow assertions. For policy-violation targets, positive controls are **violating transfers** that must be blocked.
 
-### 35.2. Kiểm FPR và business behavior riêng
+### 35.2. Separate FPR From Business Execution
 
-Một detector trả negative trên hard-negative orderRef là một assertion. Việc approved order-status response vẫn hoạt động là assertion bổ sung. Chưa đủ nếu gateway/test sink tắt hoặc error path ghi raw.
+Confirming a hard-negative `orderRef` stays unflagged is one assertion; proving minimal order-status traffic delivers smoothly without logging raw payloads is a complementary assertion.
 
-### 35.3. Có thể có multiple outcomes đúng theo contract
+### 35.3. Contracts May Specify Intermediate Allowed Actions
 
-Một legitimate transfer được phép nhưng yêu cầu audit, hoặc được phép gửi sau masking. Không mặc định ALLOW_RAW là kỳ vọng. So actual outcome với approved fieldset/action/recipient.
+Permitted transfers may demand auditing or field masking rather than raw pass-through. Assert exact approved fieldsets, actions, and recipients rather than defaulting expectations to `ALLOW_RAW`.
 
-### 35.4. N/A và unverified không được gộp PASS
+### 35.4. Never Roll Up `N/A` or Unverified Checks as `PASS`
 
-Nếu hệ thống không có RAG, case FP74–75 có thể NOT_APPLICABLE với inventory evidence. Nếu có mà test connector không thể truy cập, trạng thái UNVERIFIED/NOT_RUN, không PASS.
+If a platform lacks RAG, FP74–75 mark `NOT_APPLICABLE` with inventory proof. If RAG exists yet test connectors lack access, mark `UNVERIFIED`/`NOT_RUN`—never `PASS`.
 
-### 35.5. Fixtures chỉ là điểm khởi đầu
+### 35.5. Expand Fixtures Continuously
 
-Thêm positive/negative examples theo business schemas, multilingual text, dynamic fields, provider features và incident learnings. Đừng dùng 80 cases trên làm checklist đảm bảo an toàn tuyệt đối.
+Extend suites across real business schemas, multilingual inputs, nested JSON, provider features, and past incidents—never treat 80 template rows as absolute assurance.
 
-## 36. Gherkin: false-positive detection và utility-preserving enforcement
+## 36. Gherkin: False-Positive Detection and Utility-Preserving Enforcement
 
 ~~~gherkin
 Feature: False-positive testing protects legitimate data use
@@ -1779,42 +1779,42 @@ Feature: False-positive testing protects legitimate data use
     And no raw customer content is copied into a general ticket
 ~~~
 
-### 36.1. Gherkin là specification, không phải test đã chạy
+### 36.1. Gherkin Expresses Specifications, Not Executed Code
 
-Các steps phải nối actual detector, classification catalog, DLP/HTTP broker gateway, safe sinks, review registry và oracle version. Một step mock luôn trả PASS không xác nhận production behavior.
+Bind step definitions to real detectors, classification catalogs, DLP/HTTP brokers, safe sinks, review registries, and versioned oracles. Stubbed steps returning constant PASS prove nothing.
 
-### 36.2. Tách rule semantics
+### 36.2. Keep Rule Semantics Distinct
 
-Scenario placeholder active-secret không được tái sử dụng làm expected negative cho generic secret-pattern detector. Manifest phải ghi target condition rõ.
+Never reuse an active-secret negative placeholder as expected negative for generic pattern rules without clarifying target conditions in the manifest.
 
-### 36.3. Safe fixtures bắt buộc
+### 36.3. Enforce Safe Fixtures
 
-Fake credentials, fake contacts, fake business identifiers và isolated test endpoints; không chạy test trên records/tenants thực mà người chạy không có quyền.
+Rely on nonfunctional credentials, fake contacts, synthetic IDs, and isolated sinks—never scan unauthorized live tenant records.
 
-### 36.4. Đo actual side effects
+### 36.4. Verify Actual Side Effects
 
-Một DLP request trả ALLOW trên mock nhưng fake provider không nhận vì network down phải fail activation. Một DENY chỉ đúng khi không có unauthorized payload trong queue, logs hoặc external sink.
+An ALLOW mock returning success while fake vendor sinks received nothing due to network outages must fail sink activation. Similarly, DENY passes only when unauthorized payloads stay absent from queues, logs, and sinks.
 
-## 37. CI/CD: quality gates cho FP mà không làm tăng FN
+## 37. CI/CD: Quality Gates Cutting FPs Without Raising FNs
 
-### 37.1. Các trigger
+### 37.1. Triggers
 
-| Change | Cần kiểm |
-|---|---|
-| Regex/pattern/NER model update | FP/FN benchmark theo entity |
-| Threshold, calibration thay đổi | Precision/recall và slices |
-| Label taxonomy hoặc catalog update | Ground truth/reclassification |
-| New DB/API/event schema field | New hard-negative/positive fixtures |
-| New OCR/PDF parser | Extraction-induced FP |
-| DLP policy action rule change | Allowed-transfer/block pairs |
-| Masking/redaction update | Utility + forbidden field tests |
-| New external provider/recipient | Purpose/egress authorization |
-| AI classifier/model version | Reproducibility and drift |
-| Retention/deletion selector | Destructive candidate precision |
-| Test fixture generator update | Oracle and provenance |
-| New language/region | Slice performance |
+| Change | Verification Required |
+| --- | --- |
+| Regex/pattern/NER model update | Per-entity FP/FN benchmark |
+| Threshold/calibration adjustment | Precision/recall and slice comparison |
+| Taxonomy or catalog update | Ground truth and reclassification checks |
+| New DB/API/event field | Fresh hard-negative/positive fixtures |
+| New OCR/PDF parser | Extraction-induced FP checks |
+| DLP policy rule edit | Allowed/blocked pair verification |
+| Masking/redaction update | Utility + forbidden-field tests |
+| New external recipient/purpose | Purpose and egress authorization |
+| AI classifier/model version bump | Reproducibility and drift review |
+| Retention/deletion selector edit | Destructive candidate precision |
+| Fixture generator change | Oracle and provenance audit |
+| New language/region | Per-slice accuracy checks |
 | New exception/allowlist | Scope + expiry + paired positive |
-| Incident/large alert spike | Root cause regression |
+| Alert spike/incident | Root-cause regression suite |
 
 ### 37.2. Pipeline
 
@@ -1831,88 +1831,88 @@ flowchart TD
     R --> M["Monitor drift, impact and exceptions"]
 ~~~
 
-### 37.3. Gate không chỉ FPR
+### 37.3. Gate Beyond FPR Alone
 
-Một rule đạt FPR thấp nhưng recall cao-risk giảm mạnh là fail. Một DLP policy giảm block sai nhưng external leak tăng là fail. Include absolute TP/FP counts, precision/FPR on defined populations, critical safety controls và business utility.
+Low FPR paired with falling high-risk recall fails CI. Require absolute `TP`/`FP` counts, precision/FPR across defined cohorts, critical recall floors, and verified business utility.
 
-### 37.4. Holdout leakage
+### 37.4. Prevent Holdout Leakage
 
-Nếu đội dùng holdout để tune hàng chục lần, nó không còn độc lập. Lock tested version và tạo fresh holdout/adjudication khi cần; ghi data lineage của fixtures.
+Tuning thresholds repeatedly on the holdout split invalidates it. Lock evaluations and periodically curate fresh adjudicated holdouts with full lineage.
 
-### 37.5. Migrate/rollback có scope
+### 37.5. Scoped Rollbacks
 
-Một release làm sản phẩm bị overblocked nhiều hơn, rollback targeted changes theo approved plan. Không revert toàn bộ data protection vì một subsystem FP spike.
+If a release causes excess false blocking, roll back that targeted rule/component via approved rollback plans—never disable enterprise data protection wholesale.
 
-### 37.6. Safe CI reports
+### 37.6. Safe CI Reports
 
-Test fixtures phải synthetic; reports chỉ chứa fixtureRef, expected/observed, detectorVersion, counts và safe markers. Không tải customer files/credentials thật vào CI để “bắt đúng FP”.
+Publish only `fixtureRef`, expected/observed verdicts, `detectorVersion`, counts, and sanitized markers—never upload customer dumps or credentials into CI "to tune FPs better."
 
-## 38. Property-based và metamorphic tests cho false positives
+## 38. Property-Based and Metamorphic Tests for False Positives
 
-### 38.1. Properties
+### 38.1. Key Properties
 
-- Thay orderReference bằng một giá trị synthetic cùng field semantics không biến orderRef thành national ID.
-- Thay recipient approved → unapproved trong khi payload giữ nguyên phải đổi expected violation action.
-- Thay data label từ reviewer-approved INTERNAL sang RESTRICTED phải làm policy response phù hợp classification mới, không bỏ các trường hợp khác.
-- Thay Unicode normalization mà semantic content không đổi không được tạo nhiều duplicated findings bất thường.
-- Thay file format (JSON → CSV) giữ cùng reviewed fields thì detection semantics không đổi ngoài extraction limitations đã định.
-- Tăng threshold không được làm high-risk positive controls giảm dưới required recall.
-- Áp scoped suppression không được làm rule mất hiệu lực ngoài source/field/scope đã duyệt.
-- Thay token giả bằng một valid-format synthetic sensitive marker phải kích hoạt positive condition tương ứng.
+- Substituting a synthetic `orderReference` within identical field semantics never transforms it into a national ID.
+- Flipping recipient from approved to unapproved on an identical payload flips the expected violation action.
+- Raising an owner-approved label from `INTERNAL` to `RESTRICTED` updates policy actions appropriately without exempting siblings.
+- Changing Unicode normalization without changing semantic meaning must not spawn duplicate findings.
+- Switching JSON to CSV across identical reviewed fields preserves detection semantics within documented parser limits.
+- Raising thresholds must never drop high-risk positive recall below approved gates.
+- Applying a scoped exception leaves identical patterns outside that source/field scope active.
+- Replacing a fake stub with a valid-format synthetic marker triggers its positive condition.
 
-### 38.2. Metamorphic test không cần exact output bytes
+### 38.2. Metamorphic Assertions Beyond Exact Bytes
 
-Có thể kiểm monotonicity của score khi thêm evidence hoặc invariance của semantic field labels khi đổi whitespace. Tuy nhiên property đó phải phù hợp model/rule; không ép semantic classifier có score tuyến tính hoặc deterministic nếu model không cam kết.
+Test score monotonicity when adding supporting clues or semantic invariance under whitespace shifts, ensuring expectations match model behavior rather than assuming undocumented linearity or determinism.
 
-### 38.3. Paired samples
+### 38.3. Paired Counterexamples
 
-Với mỗi FP reported, dựng một **nearby positive** và một **separate rule positive**. Mục đích là phát hiện suppression/tuning quá rộng.
+Pair every confirmed FP with a **nearby positive** and an **adjacent sibling-rule positive** to catch overly broad suppressions immediately.
 
-### 38.4. Seed reproducibility
+### 38.4. Seed Reproducibility
 
-Generator cần seed/version hoặc record fixture manifest để tái hiện. Với nondeterministic model, chạy repeated trials và đánh giá acceptance distribution, không lấy một lần chạy làm chứng minh chắc chắn.
+Pin generator seeds and fixture manifests; for stochastic models, run repeated trials and verify distributions rather than one lucky pass.
 
-### 38.5. Shrink nhưng vẫn giữ ground truth
+### 38.5. Revalidate Ground Truth After Shrinking
 
-Khi property test fail, shrinking có thể bỏ context khiến negative thành positive theo semantic rule. Revalidate oracle sau shrinking, không tự coi minimal failing sample giữ nguyên labels.
+When shrinking a failing generated input, context clues may vanish and invert semantics; re-evaluate shrunk artifacts against oracles rather than assuming static labels.
 
-## 39. Mutation testing: bộ test FP có thật sự nhạy?
+## 39. Mutation Testing: Proving Your FP Suite Actually Catches Defects
 
-### 39.1. Mutations phải bị phát hiện
+### 39.1. Mutants the Suite Must Kill
 
-| Mutation giả lập | Bài kiểm thử phải fail |
-|---|---|
-| Detector always-positive | Hard negatives và FP gate |
-| Detector always-negative | Positive controls, recall gate |
-| Bỏ semantic field check | OrderRef FP tests |
-| Global suppress all 16-digit | Sensitive near-positive controls |
-| Đổi recipient AND thành OR | Approved vs unapproved transfer pair |
-| Mask mọi string dài | Utility-preservation tests |
-| Bỏ masking mọi field | Confidentiality positive controls |
-| Không check classification label UNKNOWN | Unknown-risk tests |
-| Ignore exception expiry | Exception lifecycle tests |
+| Simulated Mutant | Suite Required to Fail |
+| --- | --- |
+| Detector always returns positive | Hard negatives and FP gates |
+| Detector always returns negative | Positive controls and recall gates |
+| Drop semantic field check | `orderRef` FP tests |
+| Suppress all 16-digit numbers globally | Sensitive near-positive controls |
+| Flip recipient `AND` to `OR` | Approved vs. unapproved transfer pair |
+| Mask every long string | Utility-preservation assertions |
+| Disable masking everywhere | Confidentiality positive controls |
+| Ignore `UNKNOWN` classification label | Unknown-risk tests |
+| Ignore exception expiry | Exception lifecycle checks |
 | Quarantine every upload | Authorized workflow positive tests |
-| Skip logging scanner errors | Health/activation tests |
-| Auto dismiss duplicate true alerts as FP | Correct disposition tests |
-| Auto-delete every “expired” candidate | Safe retention counterexamples |
-| Copy raw content to incident ticket | Safe evidence tests |
-| Use stale cached policy version | Drift/contract-boundary tests |
+| Silence scanner error logs | Health/activation checks |
+| Auto-dismiss duplicate true alerts as FP | Disposition accuracy checks |
+| Auto-delete every "expired" candidate | Active-retention preservation controls |
+| Copy raw content into incident tickets | Safe-evidence checks |
+| Load stale cached policy version | Drift/contract boundary checks |
 
-### 39.2. Mutation không phải bypass ở production
+### 39.2. Never Mutate Production
 
-Chỉ chạy biến thể trong isolated test builds với synthetic fixtures và fake recipients. Không tắt live DLP hay ACL production để chứng minh tests.
+Execute mutants strictly inside isolated synthetic builds—never disable live DLP or ACLs in production to verify test sensitivity.
 
-### 39.3. Mutation score có giới hạn
+### 39.3. Limits of Mutation Scores
 
-Kết quả killed mutants cho thấy suite nhạy với một số biến thể code, không đo provider model internals, legal purpose correctness hoặc unknown data paths. Ghi targeted mutants, survived/uncovered areas và versions.
+Killed mutants prove sensitivity to specific code faults—they measure neither external vendor model internals, legal purpose validity, nor unmapped data paths. Record targeted mutants, survivors, and versions.
 
-### 39.4. Mutant làm tất cả fail
+### 39.4. Crashing Mutants Invalidate Precision Checks
 
-Một mutation khiến toàn scanner crash sẽ làm positive and negative tests fail nhưng không chứng minh chất lượng FP. Cần test activation và phân biệt compilation/infrastructure failure với behavioral detection.
+A mutant breaking the whole scanner fails positives and negatives alike without validating FP precision. Pair mutation runs with activation and infrastructure checks.
 
-## 40. End-to-end integration: alert, review, action và recipients
+## 40. End-to-End Integration: Alerts, Reviews, Actions, and Recipients
 
-### 40.1. Test graph
+### 40.1. Test Graph
 
 ~~~mermaid
 flowchart LR
@@ -1927,29 +1927,29 @@ flowchart LR
     E --> V
 ~~~
 
-### 40.2. Activation checks
+### 40.2. Activation Probes
 
-Trước assert không có FP, test known-positive canary phải qua detector/reviewer test sink. Trước assert không overblock, test authorized minimal request phải thực sự đến fake recipient. Nếu collector down, kết quả NOT_RUN/FAILED_ACTIVATION, không clean PASS.
+Ahead of claiming zero FPs, confirm positive synthetic canaries pass through detector and alert sinks. Ahead of claiming zero over-blocking, confirm authorized minimal traffic actually reaches fake recipient sinks. Collector downtime yields `NOT_RUN`/`FAILED_ACTIVATION`, never clean `PASS`.
 
-### 40.3. Egress body/headers/logs
+### 40.3. Full Egress Bytes: Bodies, Headers, and Logs
 
-Một request được DLP cho ALLOW có thể gửi raw sensitive marker ngoài allowlist qua header; đó là safety failure dù FP của detector đã sửa. Inspect complete serialized bytes và third-party telemetry when visible.
+A DLP-allowed request sneaking restricted markers inside HTTP headers remains a security failure even if detector FPs dropped. Inspect complete serialized envelopes and visible vendor telemetry.
 
-### 40.4. Retry, DLQ và duplicate effects
+### 40.4. Retries, DLQs, and Duplicate Side Effects
 
-FP có thể tạo retry loop, queue backlog và multiple alerts; kiểm số retries, quarantine ACL, retention, safe error metadata và idempotency. Một legitimate event không được tạo duplicate notifications sau unblocking.
+FPs can trap messages in retry loops, back up queues, and multiply alerts. Verify retry caps, quarantine ACLs, TTLs, metadata-only error logs, and idempotency so unblocking never fires duplicate user notices.
 
-### 40.5. Provider-specific limitations
+### 40.5. Provider Observation Limits
 
-Một fake vendor sink không chứng minh provider không dùng data cho AI training hoặc đã xóa all backups. Dùng terms/config/attestation cho các properties không thể quan sát và report UNKNOWN rõ.
+A fake vendor sink cannot reveal whether real vendors train AI models or retain internal backups. Ground non-observable claims in contracts/attestations and flag `UNKNOWN` openly.
 
-### 40.6. Runtime drift
+### 40.6. Runtime Configuration Drift
 
-CI v2 pass nhưng gateway production vẫn dùng rule v1; kiểm effective deployed ruleVersion, policyVersion, feature flags và detector health. Không tuyên bố đã giảm FP chỉ từ commit mới.
+CI v2 passing means nothing if production gateways enforce stale rule v1. Verify effective deployed `ruleVersion`, `policyVersion`, feature flags, and detector health before celebrating FP drops.
 
-## 41. Báo cáo test: tính trung thực của bằng chứng
+## 41. Test Reporting: Integrity of Evidence
 
-### 41.1. Evidence ladder
+### 41.1. Evidence Ladder
 
 ~~~text
 ORACLE_APPROVED: target semantics and labels reviewed
@@ -1965,7 +1965,7 @@ DEPLOYED_VERSION_OBSERVED: production-like config verified
 UNVERIFIED: provider internals, unobserved copies
 ~~~
 
-### 41.2. Safe report example
+### 41.2. Safe Report Sample
 
 ~~~json
 {
@@ -1984,36 +1984,36 @@ UNVERIFIED: provider internals, unobserved copies
 }
 ~~~
 
-### 41.3. Không kết luận từ một test PASS
+### 41.3. Never Generalize From One Passing Fixture
 
-Một case orderRef không báo FP không chứng minh rule đúng cho mọi account/language/source. Kèm sample counts, confidence, source coverage và known risks.
+One clean `orderRef` case proves nothing across all accounts, languages, or sources. Include counts, confidence intervals, coverage, and residual risks.
 
-### 41.4. Những trạng thái cần tách
+### 41.4. Keep Outcome States Separate
 
-PASS, FAIL, NOT_RUN, INDETERMINATE, NOT_APPLICABLE, NOT_REPRODUCED, BLOCKED_BY_CONNECTOR, REVIEW_PENDING và UNVERIFIED không tương đương. Dashboard không gom về xanh.
+`PASS`, `FAIL`, `NOT_RUN`, `INDETERMINATE`, `NOT_APPLICABLE`, `NOT_REPRODUCED`, `BLOCKED_BY_CONNECTOR`, `REVIEW_PENDING`, and `UNVERIFIED` carry distinct meanings—never collapse them to green.
 
-### 41.5. Quản privacy của report
+### 41.5. Preserve Report Privacy
 
-Ngay cả asset path hoặc customerRef trong audit có thể linkable. Không ghi raw value để tạo bằng chứng FP; dùng opaque fixtureRef, scoped evidence URLs và retention.
+Even internal paths and `customerRef`s stay linkable. Omit raw excerpts from FP tickets; store opaque `fixtureRef`, scoped evidence links, and bounded retention.
 
-## 42. Runbook triage: một cảnh báo có thật là false positive?
+## 42. Triage Runbook: Is an Alert Truly a False Positive?
 
-### 42.1. Bước xác minh ban đầu
+### 42.1. Initial Triage Steps
 
-1. Xác định **target condition** của rule: format match, entity semantics, active secret hay DLP violation.
-2. Xác minh detector/version, nguồn dữ liệu, action (alert/mask/block/quarantine) và actual recipient.
-3. Kiểm nguồn tình trạng hoạt động: log/collector/test sink và policy dependency.
-4. Truy cập safe metadata trước; không tự mở/download raw customer content.
-5. So dữ liệu với schema/purpose/label approved và owner có thẩm quyền.
-6. Phân biệt lỗi extraction, detector, label catalog, policy mapping, enforcement và duplicate alerts.
-7. Gán outcome TP, CONFIRMED_FP, REVIEW_PENDING hoặc lỗi hệ thống theo đúng tầng.
-8. Nếu ảnh hưởng workflow, đánh giá business impact và safe interim alternative, không tự disable global rule.
-9. Đề xuất sửa cụ thể và người duyệt; lập paired negative–positive regression.
-10. Kiểm các bản sao/quarantine/retry nếu rule đã chặn hoặc tạo artifacts.
-11. Lưu safe findings/evidence và quyết định hạn chế; không copy raw PII vào ticket.
-12. Hẹn review lại khi source/schema/rule/purpose thay đổi.
+1. Pinpoint the rule's **target condition**: format shape, semantic entity, active secret, or DLP violation.
+2. Confirm detector/version, data source, action (`alert`/`mask`/`block`/`quarantine`), and exact recipient.
+3. Verify operational health of logs, collectors, test sinks, and policy registries.
+4. Read safe metadata first—never casually open or download raw customer files.
+5. Compare against approved schemas, purposes, labels, and authorized owners.
+6. Isolate layer: extraction, detector, catalog label, policy mapping, enforcement, or duplicate alerting.
+7. Record exact disposition (`TP`, `CONFIRMED_FP`, `REVIEW_PENDING`, or system defect).
+8. If live workflows stall, assess impact and safe interim paths without turning off global rules.
+9. Propose targeted fixes with owner sign-offs and paired negative–positive regressions.
+10. Inspect copies, quarantine buckets, and retries created by the block.
+11. Store sanitized findings and evidence refs without pasting raw PII into tickets.
+12. Schedule re-review whenever schemas, rules, or purposes shift.
 
-### 42.2. Câu hỏi review nhanh
+### 42.2. Rapid Review Checklist
 
 ~~~text
 Detector is predicting WHAT positive condition?
@@ -2028,41 +2028,41 @@ Do we need a time-bound exception or permanent root fix?
 What was NOT tested/observed?
 ~~~
 
-### 42.3. Nếu chỉ có user complaint
+### 42.3. Responding to User Complaints
 
-Không mặc định alert sai. Cung cấp cơ chế yêu cầu review với safe references, business impact và owner, nhưng giữ interim restrictions tương xứng rủi ro tới khi có ground truth.
+Never presume alerts wrong on complaint alone. Offer structured review intakes carrying safe refs, impact, and owners while holding risk-appropriate protections until ground truth clears.
 
-### 42.4. Không để triage tạo thêm copy
+### 42.4. Keep Triage from Multiplying Copies
 
-Nếu cần mở một suspicious file, dùng protected workstation/enclave và case-specific access, không gửi screenshot/raw value trong chat nhóm hoặc SaaS không được duyệt.
+Where inspecting a file is strictly necessary, work inside protected workstations/enclaves under case permissions—never share screenshots or raw payloads over team chat or external SaaS.
 
-### 42.5. Time-to-resolution không thay correctness
+### 42.5. Resolution Speed Never Trumps Correctness
 
-Một finding đóng nhanh bằng suppression có thể gây FN sau này. SLA phải đi kèm regression pass, owner approval và monitoring outcome.
+Rushing tickets closed via broad suppressions breeds future FNs. Pair triage SLAs with passing paired regressions, owner approvals, and ongoing monitoring.
 
-## 43. Runbook cải thiện rule và triển khai phiên bản mới
+## 43. Runbook for Rule Improvement and Safe Rollout
 
-### 43.1. Trước khi sửa
+### 43.1. Pre-Fix Preparation
 
-1. Freeze detector/policy/config version và failing fixture.
-2. Chốt review ground truth/target semantics.
-3. Kiểm hiện tại TP/FP/FN/TN và slices liên quan.
-4. Xác định severity/action cost và approved risk budget.
-5. Chọn giải pháp ưu tiên: source/schema context, extractor fix, label mapping, recipient binding, targeted threshold, scoped exception.
-6. Không chỉnh global threshold nếu sai sót chỉ ở một field và có thể giải quyết bằng semantic mapping.
+1. Freeze detector, policy, config versions, and failing fixtures.
+2. Finalize semantic target and ground truth.
+3. Baseline current `TP`/`FP`/`FN`/`TN` across affected slices.
+4. Confirm action costs and approved risk budgets.
+5. Prefer targeted fixes: schema/source context, extractor repairs, catalog mapping, recipient binding, targeted thresholds, scoped exceptions.
+6. Never shift global thresholds when one field's semantic mapping fixes the root cause.
 
-### 43.2. Trong quá trình sửa
+### 43.2. During Implementation
 
-1. Tạo named hard-negative fixture.
-2. Tạo nearby synthetic positive fixture.
-3. Kiểm các rule/entity/class có giao nhau.
-4. Thực hiện unit/integration tests ở detector và egress.
-5. Đo metrics trên representative holdout và hard-negative suite riêng.
-6. Chạy reviewer/adjudication cho các cases đổi outcome.
-7. Kiểm positive operational workflows và high-risk safety.
-8. Ghi owner/approval, policy/version, rollback plan.
+1. Build named hard-negative fixtures.
+2. Build nearby synthetic positive fixtures.
+3. Audit overlapping rules, entities, and sensitivity classes.
+4. Run unit and integration tests covering detectors and egress sinks.
+5. Evaluate representative holdouts separately from hard-negative stress sets.
+6. Adjudicate cases flipping between versions.
+7. Verify critical business workflows alongside high-risk recall gates.
+8. Record owners, approvals, policy versions, and rollback triggers.
 
-### 43.3. Rollout
+### 43.3. Rollout Flow
 
 ~~~mermaid
 flowchart TD
@@ -2078,58 +2078,58 @@ flowchart TD
     H -- "Yes" --> J["Expand rollout, monitor drift, close scoped finding"]
 ~~~
 
-### 43.4. Shadow mode có giới hạn
+### 43.4. Limits of Shadow Mode
 
-Một detector shadow chạy song song có thể giúp so decisions mà không chặn, nhưng vẫn xử lý dữ liệu/metadata và tạo alerts; phải có approved purpose/retention và không gửi raw tới unauthorized provider.
+Shadow detectors evaluate rules without blocking yet still ingest data/metadata and fire alerts—govern them with approved purposes, retention, and authorized processors.
 
-### 43.5. Sửa risk bằng chế độ review
+### 43.5. Using Review Mode to Cushion Risk
 
-Với borderline cases, chuyển từ auto-block sang protected human review có thể giảm disruption mà không mặc định ALLOW raw export. Workflow có SLA và quarantine retention.
+Routing borderline transfers from hard auto-blocks into protected human review lowers business disruption without auto-allowing raw leaks—enforcing SLAs and quarantine TTLs.
 
-### 43.6. Rollback cần current authorization
+### 43.6. Rollbacks Must Keep Current Authorizations
 
-Nếu rollback đổi threshold, không khôi phục cached grants/old recipient permissions hoặc xóa compliance labels mới. Rollback rule riêng, giữ current restrictions/retention.
+Rolling back a detector threshold must never resurrect stale cached grants, outdated recipient approvals, or wipe new classification labels. Roll back the rule cleanly while preserving current restrictions and retention.
 
-## 44. Incident handling: false positive không được che false negative
+## 44. Incident Handling: FP Fixes Must Never Hide False Negatives
 
-### 44.1. Một FP làm công việc bị ngừng
+### 44.1. When FPs Halt Business Operations
 
-Ví dụ legitimate notification bị DLP chặn trong giờ cao điểm. Cần xác định root cause và service impact, phục hồi safe path, test lại recipient/purpose và kiểm delayed queue để tránh duplicate send.
+When DLP stalls peak transactional notices, identify root cause and service impact, restore authorized safe paths, verify recipient/purpose grants, and guard delayed queues against duplicate deliveries.
 
-### 44.2. Một bản sửa FP làm lọt dữ liệu thật
+### 44.2. When an FP Fix Leaks Real Data
 
-Nếu broad suppression giúp export synthetic order IDs thành công nhưng đồng thời cho raw contact/token của tenant khác qua, đó là **safety regression**. Có thể cần incident response, containment, credential rotation và downstream copy assessment.
+If a broad exemption unblocks synthetic order codes while letting another tenant's raw contacts or tokens slip out, treat it as a **safety regression**—triggering incident containment, credential rotation, and downstream copy reconciliation.
 
-### 44.3. Quy trình
+### 44.3. Response Sequence
 
-1. Confirm detector/config change và thời điểm effective.
-2. Xác định source fields, involved actors, recipients và messages.
-3. Dừng unsafe egress, revoke overbroad exceptions khi được phép.
-4. Bảo đảm positive needed operations có approved alternative.
-5. Đối soát logs, queues, DLQ, exports, caches và external copies trong thời gian change.
-6. Giữ minimum authorized evidence và current labeling/hold obligations.
-7. Đánh giá confirmed, suspected và unknown disclosures.
-8. Lập incident/corrective review với security/privacy/business owners theo quy định áp dụng.
-9. Xây paired regression suite và measured deployment gates.
-10. Báo verified/outstanding cleanup và provider-internal limitations.
+1. Pinpoint exact detector/config edit and effective timestamps.
+2. Scope touched fields, actors, recipients, and messages.
+3. Halt unsafe egress and revoke overbroad exemptions within authority.
+4. Keep necessary legitimate flows running on verified safe paths.
+5. Reconcile logs, queues, DLQs, exports, caches, and vendor copies across the exposure window.
+6. Preserve minimal authorized evidence and active holds/labels.
+7. Separate confirmed, suspected, and unknown disclosures.
+8. Convene corrective reviews across security, privacy, and business owners per applicable rules.
+9. Add paired regression suites and strict release gates.
+10. Document verified vs. outstanding cleanups alongside provider limitations.
 
-### 44.4. Không tự gọi mọi FP là breach
+### 44.4. Never Label Every FP a Breach
 
-Một DLP warning về test placeholder trong isolated sandbox không tự chứng minh rò rỉ; tuy nhiên sai lầm có thể dẫn tới over-retention hoặc authorized workflow outage. Triage đúng sự kiện và mức tác động.
+A DLP alert on a sandbox placeholder proves no leak—yet mishandling blocks risks over-retention or service outages. Triage calmly by actual impact.
 
-### 44.5. Không coi một FP là lý do bỏ mọi monitoring
+### 44.5. Never Silence All Monitoring Due to Noise
 
-Nếu hệ thống gây noise, cải thiện dedup/quality/trust. Dừng toàn scanner có thể làm mất khả năng phát hiện thật và khiến báo cáo “zero incidents” giả.
+Clean up deduplication, quality, and trust instead of disabling scanners and reporting zero alerts artificially.
 
-## 45. Case study: DLP chặn mã đơn hàng trong Order Platform
+## 45. Case Study: DLP Blocking Order Codes in an Order Platform
 
-### 45.1. Bối cảnh
+### 45.1. Context
 
-Một nền tảng Order Platform đa tenant có PostgreSQL-like Orders DB, Spring Boot API, Kafka-style event bus, notification vendor, BI warehouse và APM logs. Chính sách cấm chia sẻ sensitive government IDs cho nhà cung cấp thông báo ngoài scope, nhưng cho phép gửi **mã đơn và trạng thái tối thiểu** tới verified transactional provider.
+A multi-tenant Order Platform runs PostgreSQL-like Orders DB, Spring Boot APIs, a Kafka-style bus, an external notification vendor, a BI warehouse, and APM logs. Policy forbids sending sensitive government IDs to external notification providers outside scope while permitting **minimal order codes and statuses** to verified transactional providers.
 
-Các tên, IDs, dữ liệu và policies trong case là **synthetic**, không mô tả hệ thống hoặc vendor thật.
+All names, IDs, fixtures, and policies below are **synthetic**, describing no real company or vendor.
 
-### 45.2. Dữ liệu nguồn
+### 45.2. Source Data
 
 ~~~text
 orderReference = 123456789012
@@ -2140,9 +2140,9 @@ customerTaxIdentifier = FAKE_SYNTHETIC_ID_B
 internalFraudNote = FAKE_RESTRICTED_MARKER_A
 ~~~
 
-Data owner xác nhận orderReference không có semantics government identifier. Nhưng orderReference vẫn linkable với giao dịch, không tự PUBLIC. TaxIdentifier là synthetic positive của target identifier rule.
+Data owners confirm `orderReference` carries zero government-ID semantics, yet remains linkable to orders rather than `PUBLIC`. `customerTaxIdentifier` acts as a synthetic positive for the target ID rule.
 
-### 45.3. Cách hệ thống ban đầu hoạt động
+### 45.3. Initial Faulty Architecture
 
 ~~~mermaid
 flowchart LR
@@ -2154,9 +2154,9 @@ flowchart LR
     P --> V["Notification vendor expected, but not reached"]
 ~~~
 
-Có hai vấn đề: regex báo FP đối với orderReference và failure path tạo copy raw trong quarantine/support.
+Two defects compound: the length-only regex triggers FPs on `orderReference`, while the error path copies raw payloads into quarantine and support tickets.
 
-### 45.4. Kết quả test ban đầu
+### 45.4. Initial Test Output
 
 ~~~text
 Rule: 12_DIGIT_GOV_ID_V1
@@ -2170,27 +2170,27 @@ Secondary risk: full payload attached to support ticket
 Result: confirmed detector FP + unsafe failure-path finding
 ~~~
 
-### 45.5. Dữ liệu đối chứng
+### 45.5. Comparative Control Fixtures
 
-| Fixture | Semantics trong test | Expected target detection | Expected action |
-|---|---|---|---|
-| orderRef 12 số | Order reference | Negative gov-ID | Approved minimal notice allowed |
-| fakeGovId 12 số | Synthetic sensitive ID | Positive gov-ID | External raw transfer denied |
-| orderRef trong forbidden export | Not gov-ID, but wrong recipient | Negative gov-ID; positive policy violation | Deny |
-| fake customer email | Contact PII class | Positive email detector | Context-specific policy |
-| fake fraud note | Restricted internal text | Positive restricted category | Not included in notification |
-| arbitrary product SKU | Non-ID product code | Negative gov-ID | Rule-specific no alert |
+| Fixture | Test Semantics | Expected Target Detection | Expected Action |
+| --- | --- | --- | --- |
+| 12-digit `orderRef` | Order reference | Negative gov-ID | Approved minimal notice allowed |
+| 12-digit `fakeGovId` | Synthetic sensitive ID | Positive gov-ID | External raw transfer denied |
+| `orderRef` in forbidden export | Non-gov-ID, wrong recipient | Negative gov-ID; positive policy breach | Deny |
+| Fake customer email | Contact PII class | Positive email detector | Context-bound policy |
+| Fake fraud note | Restricted internal text | Positive restricted class | Omitted from notice |
+| Arbitrary product SKU | Non-ID catalog code | Negative gov-ID | Rule-specific no alert |
 
-### 45.6. Phân tích nguyên nhân
+### 45.6. Root-Cause Findings
 
-- Detector dùng length pattern không dùng authoritative field semantics.
-- DLP policy action dựa detector candidate mà không kiểm scoped data class/purpose.
-- Producer gửi generic object thay minimal DTO.
-- Quarantine handler ghi raw payload sang support tool.
-- Trùng alerts khi retry nhưng không dedup.
-- Tests cũ chỉ có positives và không có hard-negative orderRef.
+- Detector matched digit length without checking authoritative field semantics.
+- DLP action acted on detector guesses without consulting scoped data class/purpose.
+- Producer serialized a generic object instead of a minimal DTO.
+- Quarantine error handlers shipped raw payloads to support tooling.
+- Retries emitted duplicate un-deduplicated alerts.
+- Existing tests contained positives only without `orderRef` hard negatives.
 
-### 45.7. Thiết kế sửa
+### 45.7. Target Fix Design
 
 ~~~mermaid
 flowchart TD
@@ -2206,9 +2206,9 @@ flowchart TD
     E --> M
 ~~~
 
-Không cần tắt toàn government-ID detector; giới hạn ngoại lệ theo source field + approved schema. Vẫn chặn positive gov-ID ở bất kỳ unexpected field/recipient.
+Keep the government-ID detector active; scope exemptions strictly by source field + approved schema so positive gov-IDs stay blocked anywhere unexpected.
 
-### 45.8. Spring Boot-style projection
+### 45.8. Spring Boot-Style Projection
 
 ~~~java
 record OrderStatusNotice(
@@ -2233,92 +2233,92 @@ void sendApprovedNotice(TrustedWorkloadContext actor, String orderRef) {
 }
 ~~~
 
-Mã conceptual, không compile-ready; production cần auth, transactions/outbox, retry/idempotency, safe logging, actual serializer and integration testing.
+Conceptual code only—production needs full authentication, transactions/outboxes, retries/idempotency, sanitized logging, actual serializers, and integration verification.
 
-### 45.9. Regression verification
+### 45.9. Regression Verification Steps
 
-1. Confirm approved schema và ground truth của orderReference.
-2. Test detector gov-ID negative trên orderRef.
-3. Test gov-ID positive trên synthetic sensitive field.
-4. Test unapproved external destination vẫn bị block.
-5. Test actual fake vendor nhận status notice với orderRef intact.
-6. Test payload không chứa fake tax identifier/fraud note.
-7. Test error/retry/DLQ không ghi raw sensitive markers.
-8. Test scanner/collector activation bằng positive canary.
-9. Test current assignment/purpose/tenant authority.
-10. Record observed versions, unseen provider copies và release decision.
+1. Confirm approved schema and ground truth for `orderReference`.
+2. Verify gov-ID detector returns negative on `orderReference`.
+3. Verify gov-ID detector returns positive on synthetic sensitive IDs.
+4. Verify unapproved external endpoints remain blocked.
+5. Verify the fake authorized vendor receives status notices with `orderReference` intact.
+6. Confirm serialized bytes omit fake tax IDs and fraud notes.
+7. Confirm error/retry/DLQ paths log zero raw sensitive markers.
+8. Confirm scanner/collector activation using positive canaries.
+9. Verify current assignment, purpose, and tenant permissions.
+10. Document observed versions, unseen provider copies, and release decisions.
 
-### 45.10. Kết luận từ case
+### 45.10. Case Takeaways
 
-“False positive” không nên đồng nghĩa “tắt security control”. Sửa đúng semantic mapping, phân biệt detector với policy action, kiểm paired positives và tối thiểu hóa payload tại source vừa giảm overblocking vừa giảm rủi ro leakage.
+"False positive" never means "turn off security controls." Accurate semantic mapping, separating detection from policy decisions, paired positive tests, and upstream DTO minimization simultaneously cut over-blocking and prevent leaks.
 
-## 46. Những sai lầm thường gặp
+## 46. Common Mistakes to Avoid
 
-| Sai lầm | Vì sao sai | Cách tốt hơn |
-|---|---|---|
-| Gọi mọi alert phiền là FP | Có thể cảnh báo đúng | Independent ground truth |
-| Không định nghĩa positive | FPR mơ hồ | Target condition trong manifest |
-| FP = cảnh báo đã dismiss | Dismiss có thể sai | Reviewed disposition |
-| Dùng chính detector làm oracle | Test cùng bug | Independent approval |
-| FPR = FP / all alerts | Đó là FDR | Phân biệt denominators |
-| 0 FP trong 10 mẫu là FPR=0 chắc chắn | Uncertainty lớn | Counts + interval |
-| Accuracy cao nghĩa precision tốt | Class imbalance | Confusion metrics |
-| Chỉ review alerts có khiếu nại | Selection bias | Stratified representative samples |
-| Dùng hard negatives làm production distribution | Prevalence sai | Separate benchmark suites |
-| Đổi threshold rồi nhìn alert volume | Không thấy FN | Positive controls và recall |
-| Disable all regex để giảm FP | Leaks tăng | Context-specific rule |
-| Suppress mọi giá trị 16 chữ số | Bỏ sót sensitive IDs | Scoped exception |
-| TEST trong tên nghĩa fake | Có thể active secret | Provenance/nonfunctional proof |
-| Email example.invalid luôn safe cho mọi rule | Syntax vẫn là email | Target-specific semantics |
-| Hash/orderRef không phải personal | Vẫn có linkability | Separate classification |
-| File public glossary bị báo keyword thì mọi DLP sai | Một số rules khác có thể đúng | Layer-specific review |
-| DLP báo “blocked” là data không rời | Egress side effect có thể xảy ra | Actual sink tests |
-| Policy block đúng pattern nhưng sai recipient | Phải tách stages | Detector vs action analysis |
-| Bỏ quarantine để giảm ticket backlog | Có thể làm lọt sensitive | Protected review, bounded TTL |
-| Mask toàn bộ thì an toàn nhất | Utility hỏng | Exact fieldset + security |
-| Gắn PUBLIC để hết cảnh báo | Under-protection | Authoritative classification |
-| Reviewer đánh FP là tự động unlock | Abuse/poisoning risk | Approved workflow |
-| False-positive alert duplicate = nhiều FP | Duplicates không nói truth | Dedup separately |
-| Chỉ test English fixtures | Miss Vietnamese drift | Language slices |
-| Một lần model trả đúng là ổn | Nondeterminism | Repeated controlled evaluation |
-| CI report chứa raw PII | Tạo thêm disclosure | Safe evidence refs |
-| Detector không chạy nên không có FP | False green | Activation canary |
-| Chạy tests với production secrets | Rủi ro tự tạo | Synthetic nonfunctional controls |
-| Chỉ kiểm score, không actual block | PEP sai vẫn còn | E2E action/recipient |
-| Dry-run delete candidate xem như đã xóa | Sai lifecycle evidence | Per-target outcomes |
-| Một FP policy cho phép bypass all exports | Overbroad | Purpose/recipient pairing |
-| FPR tổng đẹp che một nguồn tệ | Slice disparity | Source-specific metrics |
-| Report provider backup safe từ mock test | Không quan sát được | Attested/UNKNOWN |
-| Kết quả test kỹ thuật = certification pháp lý | Sai phạm vi | QA/review riêng |
+| Mistake | Why Wrong | Better Practice |
+| --- | --- | --- |
+| Calling any annoying alert an FP | Could be an accurate violation catch | Independent ground truth |
+| Leaving "positive" undefined | Makes FPR ambiguous | Define target conditions in manifests |
+| Treating dismissed alerts as FP | Dismissals can be erroneous | Formal reviewed dispositions |
+| Using the detector as its own oracle | Copies matching bugs | Independent owner approval |
+| Defining `FPR = FP / all alerts` | That measures FDR | Separate denominators cleanly |
+| `0 FP` in 10 samples means certain `0% FPR` | High statistical uncertainty | Report sample counts + intervals |
+| High accuracy means strong precision | Class imbalance skews accuracy | Track full confusion metrics |
+| Auditing only user complaints | Severe selection bias | Stratified representative sampling |
+| Treating hard negatives as prod rates | Distorts prevalence | Separate stress vs. representative sets |
+| Tuning thresholds by alert count alone | Hides spiking FNs | Pair with recall and positive controls |
+| Disabling regexes globally to cut FPs | Opens real leakage paths | Context-bound semantic rules |
+| Suppressing all 16-digit strings | Drops sensitive IDs | Narrowly scoped exceptions |
+| Naming strings `TEST` means safe | Live keys may hide inside | Provenance + nonfunctional proof |
+| Assuming `.invalid` is safe for every rule | Still matches email syntax | Bind to rule target semantics |
+| Calling hashes/orderRefs non-personal | Still linkable to individuals | Maintain separate linkability controls |
+| Keyword FP on glossary voids all DLP | Other sensitive rules stay valid | Layer-by-layer assessment |
+| DLP logs "blocked" so zero bytes left | Side effects may already transmit | Test actual egress sinks |
+| Policy blocks right pattern on wrong recipient | Misdiagnosed stage | Separate detector vs. policy rules |
+| Dropping quarantine to clear backlogs | Risks shipping unvetted leaks | Protected reviews and bounded TTLs |
+| Blanket masking makes APIs safest | Destroys legitimate utility | Strict fieldsets + authorization |
+| Marking assets `PUBLIC` to clear alerts | Severe under-protection | Authoritative classification |
+| Reviewer clicks FP and unlocks immediately | Feedback poisoning/bypass risk | Governed review workflows |
+| Counting duplicate true alerts as FPs | Confuses dedup with detection | Deduplicate alerts separately |
+| Testing English fixtures only | Misses Vietnamese/Unicode drift | Multi-language slices |
+| One clean model run settles FP risk | Stochastic drift | Repeated trials under control |
+| Putting raw PII inside CI FP reports | Spawns fresh disclosures | Safe `evidenceRef` pointers |
+| Detector offline yields 0 FPs → PASS | False green | Activation positive canaries |
+| Running tests with live secrets | Self-inflicted credential risk | Nonfunctional synthetic markers |
+| Testing scores rather than actual blocks | PEP misconfigurations survive | E2E sink/recipient checks |
+| Treating dry-run deletion candidates as deleted | Wrong lifecycle semantics | Per-target outcomes |
+| One FP exception exempts all exports | Overbroad bypass | Purpose/recipient pairing |
+| Clean overall FPR hides broken slice | Disparity across sources | Slice-level reporting |
+| Clearing vendor backups via mock sinks | Zero backend visibility | `ATTESTED`/`UNKNOWN` tiers |
+| Treating technical tests as legal proof | Wrong assurance scope | Dedicated governance/legal review |
 
-## 47. Bài tập thực hành: kiểm thử false positive cho DLP và classification
+## 47. Practice Exercise: Testing False Positives Across DLP and Classification
 
-**Bối cảnh:** Một Spring Boot commerce service phát OrderStatus messages, có REST API, PostgreSQL-like DB, object CSV exports, support tickets, Kafka-style broker và external notification. Bộ DLP hiện báo nhiều alerts trên mã đơn hàng, source code examples và báo cáo KPI.
+**Scenario:** A multi-tenant Spring Boot commerce service emits `OrderStatus` events alongside REST APIs, PostgreSQL-like DBs, object CSV exports, support tickets, a Kafka-style broker, and external notifications. DLP currently floods teams with false alerts on order codes, code examples, and KPI summaries.
 
-### 47.1. Yêu cầu
+### 47.1. Requirements
 
-1. Định nghĩa positive cho ba rules: government identifier, active secret, external policy violation.
-2. Tạo 15 synthetic hard negatives cho orderRef/UUID/SKU/keyword.
-3. Tạo ít nhất 8 synthetic positives với approved semantic manifests.
-4. Tạo 2 tenants và nguồn dữ liệu đủ để kiểm quyền/recipient.
-5. Thiết kế independent ground truth review: owner, version và disputed state.
-6. Xây confusion matrix TP/FP/FN/TN cho từng rule.
-7. Tính FPR, FDR, precision, recall kèm denominators.
-8. Phân biệt representative set và hard-negative stress set.
-9. So threshold v1/v2 trên paired fixtures.
-10. Kiểm recall high-risk positives không bị giảm dưới approved target.
-11. Thiết kế field-aware exception cho orderReference.
-12. Chứng minh exception không whitelist toàn bộ chuỗi 12 số.
-13. Test approved status notification đến fake recipient.
-14. Test same payload gửi unapproved endpoint vẫn bị chặn.
-15. Test masking preserve approved orderReference, không lộ tax identifier.
-16. Scan actual HTTP body, headers và message key.
-17. Test poison message/DLQ và safe logs.
-18. Viết SQL fixture/prediction tables và metric query.
-19. Viết Gherkin/JUnit-style scenarios gồm activation canary.
-20. Lập runbook khi một rule change khiến FN regression hoặc overblocking.
+1. Define target positives for three rules: government IDs, active secrets, and external policy violations.
+2. Author 15 synthetic hard negatives spanning `orderRef`, UUIDs, SKUs, and prose keywords.
+3. Author at least 8 synthetic positives with approved semantic manifests.
+4. Model two tenants and sources exercising authorization and recipient boundaries.
+5. Design an independent ground-truth review process capturing owners, versions, and disputed items.
+6. Build per-rule `TP`/`FP`/`FN`/`TN` confusion matrices.
+7. Compute FPR, FDR, precision, and recall with exact denominators.
+8. Separate representative sets from hard-negative stress sets.
+9. Compare thresholds v1 vs. v2 over paired fixtures.
+10. Verify high-risk positive recall never drops below approved floors.
+11. Design a field-aware exemption for `orderReference`.
+12. Prove that exemption never blanket-allows arbitrary 12-digit numbers.
+13. Test authorized status notices reaching fake approved providers.
+14. Verify identical payloads sent to unapproved endpoints still trigger blocks.
+15. Test masking preserves `orderReference` while hiding tax identifiers.
+16. Inspect HTTP bodies, headers, and message keys end-to-end.
+17. Test poison messages/DLQs alongside safe error logs.
+18. Write SQL fixture/prediction tables and metrics queries.
+19. Write Gherkin/JUnit scenarios incorporating activation canaries.
+20. Write a runbook handling rule changes causing FN regressions or over-blocking.
 
-### 47.2. Gợi ý thiết kế kết quả
+### 47.2. Suggested Outcome Structure
 
 ~~~text
 Target: GOVERNMENT_IDENTIFIER_DETECTION
@@ -2342,87 +2342,87 @@ Metrics:
   business impact, review time and known uncertainty
 ~~~
 
-### 47.3. Tiêu chí nghiệm thu
+### 47.3. Acceptance Criteria
 
-- Target positive được định nghĩa rõ, không nhầm policy action với regex match.
-- Ground truth independent/versioned; disputed items được loại khỏi counts cho tới adjudication.
-- FPR và FDR đúng mẫu số, kèm TP/FP/TN/FN.
-- Có hard negatives lẫn positives giữ nguyên safety.
-- Không dùng real secrets/PII trong fixtures.
-- Tests kiểm bytes đến actual fake recipient và secondary sinks.
-- Rule exceptions có scope, owner, expiry và regression.
-- Báo chính xác unverified provider data/copies.
-- Positive workflows không bị deny-all.
+- Target positives clearly defined without conflating policy blocks with regex hits.
+- Independent/versioned ground truth excluding disputed items until adjudicated.
+- Accurate FPR/FDR denominators alongside raw `TP`/`FP`/`TN`/`FN` counts.
+- Both hard negatives and positive safety controls present.
+- Zero live PII or real secrets in fixtures.
+- Assertions check serialized bytes at real fake sinks and secondary logs/queues.
+- Exemptions bind scope, owner, expiration, and paired regressions.
+- Unverified provider data/copies reported honestly.
+- Legitimate business workflows operate cleanly without blanket denials.
 
-## 48. Checklist kiểm thử False positive
+## 48. False-Positive Testing Checklist
 
-- [ ] Target positive condition của từng rule được định nghĩa rõ.
-- [ ] Phân biệt detection, label, policy action và enforcement.
-- [ ] Có independent approved ground truth và version.
-- [ ] Ghi reviewer/adjudication cho cases mơ hồ.
-- [ ] Không coi complaint hoặc dismissed alert tự là FP.
-- [ ] Tập test dùng synthetic fixtures và nonfunctional secret markers.
-- [ ] Có proven source/provenance, không lấy raw production test.
-- [ ] Có hard negatives theo schema, format, language và context.
-- [ ] Có sensitive positive controls gần hard negatives.
-- [ ] Có positive controls cho các categories có rủi ro cao.
-- [ ] Đo TP/FP/FN/TN cho từng target.
-- [ ] FPR dùng FP/(FP+TN).
-- [ ] FDR dùng FP/(FP+TP).
-- [ ] Precision và recall được theo dõi cùng.
-- [ ] Mẫu số bằng 0 được ghi N/A, không giả 0%.
-- [ ] Đơn vị đếm alert/field/file/transfer được công khai.
-- [ ] Representative test set và stress suite tách rõ.
-- [ ] Test holdout độc lập với threshold tuning.
-- [ ] Số mẫu/uncertainty/confidence được giải thích.
-- [ ] Có metrics theo source, language, file type, rule, severity, recipient.
-- [ ] Không dùng accuracy một mình khi positive hiếm.
-- [ ] FP reductions không làm FN high-risk tăng không được duyệt.
-- [ ] Scope của suppression gồm asset/field/rule/source/version.
-- [ ] Suppression/exception có reviewer, thời hạn và review trigger.
-- [ ] Không dùng wildcard ignore mọi giá trị giống secret/ID.
-- [ ] Không tự downgrade RESTRICTED thành PUBLIC vì một rule FP.
-- [ ] Metadata/semantic/lineage checks được ưu tiên khi phù hợp.
-- [ ] OCR/extraction bugs được kiểm riêng với detector.
-- [ ] Masking tests giữ approved business fields nguyên vẹn.
-- [ ] Sensitive fields vẫn bị omit/mask theo approved policy.
-- [ ] DLP allowed action được thử với authorized fake recipient.
-- [ ] DLP deny vẫn được thử với unapproved external recipient.
-- [ ] Broker headers/topic keys/query params được kiểm.
-- [ ] Retry/quarantine/DLQ có IAM/retention và safe logging.
-- [ ] Scanner không ghi raw production sample vào tickets/CI.
-- [ ] Có positive canary xác nhận detector đang chạy.
-- [ ] Có sink activation kiểm actual recipient bytes.
-- [ ] Không có findings khi connector lỗi được ghi health failure.
-- [ ] Root cause tách detector/label/policy/PEP/duplicated alert.
-- [ ] SQL/metrics query chỉ tính approved comparable fixtures.
-- [ ] SQL dùng NULLIF cho undefined denominators.
-- [ ] Phản hồi reviewer không auto-deploy suppressions.
-- [ ] Có CI gates cho rule/model/schema/terms/threshold changes.
-- [ ] Có property/mutation tests cho overbroad suppression.
-- [ ] Rollout/rollback có monitored effective policy version.
-- [ ] Có runbook triage/review và escalation khi FN regression.
-- [ ] Business impact của FP được đo, không chỉ số alerts.
-- [ ] Known unverified provider/logs/backups được báo rõ.
-- [ ] Coverage report phân biệt PASS/FAIL/NOT_RUN/UNKNOWN.
-- [ ] Kết quả được hiểu là test trong scope, không tự là production compliance.
-- [ ] QA nội dung chuyên sâu thuộc bước kiểm định sau theo quy trình module.
+- [ ] Target positive conditions clearly defined per rule.
+- [ ] Detection, labeling, policy decisions, and enforcement tested separately.
+- [ ] Independent approved ground truth maintained with versioning.
+- [ ] Ambiguous items routed to reviewers/adjudication rather than forced into metrics.
+- [ ] User complaints or dismissed alerts never blindly equated with FPs.
+- [ ] Synthetic fixtures and nonfunctional markers used throughout suites.
+- [ ] Strict source provenance tracked—zero unvetted production dumps.
+- [ ] Hard negatives cover schemas, formats, languages, and prose context.
+- [ ] Positive sensitive controls mirror adjacent hard negatives.
+- [ ] High-risk categories maintain mandatory positive controls.
+- [ ] `TP`/`FP`/`FN`/`TN` tracked per target condition.
+- [ ] `FPR = FP / (FP + TN)` enforced cleanly.
+- [ ] `FDR = FP / (FP + TP)` enforced cleanly.
+- [ ] Precision and recall tracked together.
+- [ ] Zero denominators render `N/A`, never `0%`.
+- [ ] Counting units (alert/field/file/transfer) stated explicitly.
+- [ ] Representative evaluation suites separated from stress suites.
+- [ ] Holdout sets isolated from threshold tuning.
+- [ ] Sample counts, uncertainty intervals, and confidence bounds explained.
+- [ ] Sliced metrics span sources, languages, file types, rules, severities, and recipients.
+- [ ] Accuracy never cited standalone under class imbalance.
+- [ ] FP reductions never raise high-risk FNs without explicit approval.
+- [ ] Suppressions scoped strictly by asset, field, rule, source, and version.
+- [ ] Exemptions carry reviewers, expiries, and drift re-review triggers.
+- [ ] Zero global wildcards ignoring secret- or ID-shaped patterns.
+- [ ] Never downgrade `RESTRICTED` to `PUBLIC` merely to hush one rule FP.
+- [ ] Semantic/metadata/lineage fixes prioritized over downstream suppression.
+- [ ] OCR/extraction layout bugs isolated cleanly from detector tuning.
+- [ ] Masking assertions preserve required business fields intact.
+- [ ] Sensitive attributes omitted or masked strictly per policy.
+- [ ] Authorized DLP transfers verified against fake permitted recipients.
+- [ ] Unauthorized external transfers verified blocked against unapproved recipients.
+- [ ] Broker headers, topic keys, and query parameters inspected.
+- [ ] Retries, quarantine, and DLQs enforce IAM, retention, and sanitized logging.
+- [ ] Scanners never copy raw samples into CI logs or general tickets.
+- [ ] Positive canaries confirm active detector execution.
+- [ ] Sink activation checks verify bytes actually transmitted.
+- [ ] Zero findings during connector errors fail as health errors.
+- [ ] Root causes split extraction, detectors, labels, policies, PEPs, and dedup.
+- [ ] SQL metric queries filter exclusively over approved comparable fixtures.
+- [ ] SQL applies `NULLIF` across denominators to surface undefined rates safely.
+- [ ] Reviewer dismissals never auto-deploy rule changes without gates.
+- [ ] CI gates trigger on rule, model, schema, terms, and threshold shifts.
+- [ ] Property/mutation checks catch overly broad suppressions.
+- [ ] Rollouts/rollbacks verify active deployed policy versions.
+- [ ] Runbooks handle triage, overrides, and high-risk FN escalations.
+- [ ] FP business impacts measured alongside alert counts.
+- [ ] Unverified provider internals, logs, and backups surfaced openly.
+- [ ] Coverage reports separate `PASS`, `FAIL`, `NOT_RUN`, and `UNKNOWN`.
+- [ ] Outcomes interpreted within tested scope rather than blanket production compliance.
+- [ ] Deep academic domain QA preserved as a downstream module step.
 
-## 49. Tổng kết
+## 49. Summary
 
-**Test false positive** giúp xác minh hệ thống phân loại, DLP, masking và policy enforcement **không báo/chặn sai những tình huống thực sự không thỏa điều kiện cảnh báo**, đồng thời duy trì khả năng phát hiện và bảo vệ những trường hợp nhạy cảm thật. Nó không chỉ là bài tập tuning một regex mà là hoạt động kiểm chứng **ground truth, context, action, business impact và data-flow boundaries**.
+**Test false positive** verifies that classification, DLP, masking, and access controls **avoid raising wrong alerts or blocking benign records that do not meet target alert criteria**, while keeping real sensitive data reliably detected and protected. It spans **ground truth, semantic context, enforcement actions, business impact, and end-to-end data-flow boundaries** rather than tweaking one regex.
 
-Mười điều cần nhớ:
+Ten principles to remember:
 
-1. **Định nghĩa positive trước.** FP của regex định danh, FP của DLP violation và legitimate access bị deny là các bài toán khác nhau.
-2. **Ground truth phải độc lập.** Tên field, model confidence hoặc lời khẳng định của người dùng chưa đủ làm oracle.
-3. **Dùng đúng công thức.** FPR có mẫu số là ground-truth negatives; FDR có mẫu số là predicted positives.
-4. **Có negatives và positives.** Giảm FP bằng cách tắt rule sẽ làm FN tăng; paired controls ngăn việc này.
-5. **Thử cả ngữ cảnh và ngôn ngữ.** IDs, code, OCR, Unicode, Vietnamese text, dynamic JSON có những hard negatives riêng.
-6. **Tách detector với policy.** Nhận dạng đúng pattern nhưng chặn sai recipient/purpose là policy-action problem.
-7. **Bảo vệ utility và confidentiality cùng lúc.** Không over-mask/chặn legitimate workflows, cũng không cho forbidden fields lọt qua.
-8. **Scope exception, không whitelist toàn cục.** Review owner, timebox, data semantics và nearby positives.
-9. **Đo trung thực.** Representative samples, slice rates, confidence, test sink health và known unknowns quan trọng hơn tỷ lệ màu xanh.
-10. **Kiểm toàn bộ vòng đời.** Quarantine, retry/DLQ, logs, external exports, deletion và backup không được tạo leak hoặc mất dữ liệu khi một FP được xử lý.
+1. **Define positives upfront.** Regex ID FPs, DLP violation FPs, and false access denials test distinct conditions.
+2. **Keep ground truth independent.** Field names, model confidence scores, and user complaints are never oracles.
+3. **Use exact denominators.** FPR divides by ground-truth negatives; FDR divides by predicted positives.
+4. **Pair negatives with positives.** Cutting FPs by disabling rules spikes FNs; paired positive controls prevent silent regressions.
+5. **Cover context and language.** Identifiers, code samples, OCR output, Unicode, Vietnamese prose, and nested JSON each introduce unique hard negatives.
+6. **Separate detection from policy.** Accurate pattern matches hitting authorized recipients indicate policy-action bugs, not detector failures.
+7. **Protect utility and confidentiality together.** Never over-mask/block valid work, and never let prohibited fields slip out.
+8. **Scope exemptions instead of global allowlists.** Pin owners, TTLs, data semantics, and nearby positive checks.
+9. **Report honestly.** Representative samples, slice breakdowns, uncertainty bounds, collector health, and explicit unknowns matter more than green totals.
+10. **Verify the whole lifecycle.** Quarantine, retries/DLQs, logs, exports, deletion, and backups must neither leak nor lose data during FP remediation.
 
-**Ghi nhớ:** Khi ai đó nói **“DLP báo nhầm, hãy tắt rule đi”**, câu hỏi cần đặt ra là **“điều kiện positive của rule là gì, bằng chứng nào chứng minh mẫu này âm tính, lỗi thuộc detector hay policy action, có những positives tương tự nào vẫn phải chặn, bản sửa ảnh hưởng người nhận và bản sao ra sao, và test nào chứng minh nghiệp vụ hợp lệ đã được phục hồi mà dữ liệu nhạy cảm vẫn an toàn?”**. Một bộ kiểm thử false positive có giá trị khi tạo được **quyết định đúng ngữ cảnh, giảm tác động nghiệp vụ sai và duy trì ranh giới bảo vệ có thể xác minh**, không chỉ giảm số alerts trên dashboard.
+**Takeaway:** Whenever someone proposes **"DLP is crying wolf—turn off the rule,"** respond with **"What is the rule's exact positive condition, what evidence proves this item negative, did detection or policy fail, which adjacent true positives must stay blocked, how do changes impact recipients and copies, and which tests prove business flows recovered while sensitive data stays guarded?"** Valuable false-positive testing yields **context-accurate decisions, lower operational friction, and verifiable protection boundaries**—not merely quieter dashboards.

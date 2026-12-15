@@ -1,116 +1,116 @@
 # Protocol review
 
-## 1. Protocol review là gì?
+## 1. What is a protocol review?
 
-**Protocol review (rà soát giao thức)** là quá trình phân tích có hệ thống cách các bên trao đổi message để xác thực danh tính, thiết lập session, phát hành credential hoặc ủy quyền truy cập. Review kiểm tra cả thiết kế, thứ tự message, dữ liệu được ký/mã hóa, cách kiểm tra claim, xử lý lỗi và hành vi khi hệ thống gặp sự cố.
+**Protocol review** is the systematic analysis of how parties exchange messages to authenticate identities, establish sessions, issue credentials, or authorize access. A review examines design, message ordering, signed/encrypted data, claim validation, error handling, and system behavior during failures.
 
-Một giao thức có thể dùng thuật toán mật mã mạnh nhưng vẫn không an toàn nếu các bên xác minh sai ngữ cảnh. Ví dụ, chữ ký JWT hợp lệ không đủ nếu resource server không kiểm tra audience; authorization code được bảo vệ bằng TLS vẫn có thể bị đánh cắp nếu redirect URI hoặc PKCE không được ràng buộc đúng; một assertion SSO có chữ ký hợp lệ vẫn có thể bị replay nếu không kiểm tra thời hạn và trạng thái sử dụng.
+A protocol can use strong cryptographic algorithms and still be insecure if parties validate the wrong context. For example, a valid JWT signature is insufficient if the resource server fails to check the audience; an authorization code protected by TLS can still be stolen if the redirect URI or PKCE is not properly bound; an SSO assertion with a valid signature can still be replayed if expiry and usage state are not checked.
 
-Protocol review tìm câu trả lời cho các câu hỏi:
+A protocol review seeks answers to the following questions:
 
-- Các bên tham gia có được xác thực đúng không?
-- Mỗi bên đang tin ai, dựa trên bằng chứng nào?
-- Message có được ràng buộc với đúng phiên, người dùng, client, resource và mục đích không?
-- Attacker có thể sửa, phát lại, tráo, trì hoãn hoặc chuyển message sang một luồng khác không?
-- Có đường downgrade sang phương thức yếu hơn không?
-- Các lỗi và trạng thái không xác định có làm lộ thông tin hoặc tạo quyền ngoài dự kiến không?
+- Are participating parties properly authenticated?
+- Who does each party trust, and based on what evidence?
+- Are messages bound to the right session, user, client, resource, and purpose?
+- Can an attacker tamper with, replay, swap, delay, or redirect messages into another flow?
+- Is there a downgrade path to a weaker method?
+- Do errors or indeterminate states leak information or grant unintended privileges?
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, protocol review giúp người học nối các chủ đề credential, MFA, passkey, federation, token, session và account recovery thành một quy trình đánh giá bảo mật. Review phải xem xét toàn bộ luồng và các trust boundary, không chỉ đọc tên thuật toán hoặc xác nhận một endpoint trả về token.
+In the SECURITY_AUTHENTICATION_FUNDAMENTALS module, protocol review helps learners connect credentials, MFA, passkeys, federation, tokens, sessions, and account recovery into a unified security assessment workflow. The review must examine the entire flow and trust boundaries, rather than merely reading algorithm names or confirming an endpoint returns a token.
 
-## 2. Khi nào cần protocol review?
+## 2. When is a protocol review needed?
 
-Nên thực hiện review khi:
+A review should be performed when:
 
-- Thiết kế một login flow hoặc thay đổi cách phát hành session.
-- Tích hợp một IdP, identity broker, social login hoặc enterprise federation mới.
-- Thêm OAuth client, API resource server, token exchange hoặc delegated access.
-- Thay đổi signing key, thuật toán, issuer, audience, certificate hoặc trust metadata.
-- Thêm passkey/WebAuthn, MFA factor, recovery method hoặc step-up authentication.
-- Thay đổi redirect URI, callback, deep link, device authorization hoặc logout flow.
-- Chuyển từ opaque token sang JWT hoặc ngược lại.
-- Thêm service-to-service authentication hoặc truyền user context qua message queue.
-- Thay đổi cách xử lý timeout, retry, revocation, session expiry hoặc key rotation.
-- Điều tra một sự cố liên quan đến token replay, account takeover hoặc federation.
+- Designing a login flow or changing how sessions are issued.
+- Integrating a new IdP, identity broker, social login, or enterprise federation.
+- Adding an OAuth client, API resource server, token exchange, or delegated access.
+- Changing signing keys, algorithms, issuers, audiences, certificates, or trust metadata.
+- Adding passkey/WebAuthn, MFA factors, recovery methods, or step-up authentication.
+- Modifying redirect URIs, callbacks, deep links, device authorization, or logout flows.
+- Switching from opaque tokens to JWTs or vice versa.
+- Adding service-to-service authentication or propagating user context through message queues.
+- Changing how timeouts, retries, revocation, session expiry, or key rotation are handled.
+- Investigating an incident involving token replay, account takeover, or federation.
 
-Review càng sớm càng tốt, trước khi giao thức trở thành contract được nhiều client và service phụ thuộc. Thay đổi protocol sau khi phát hành có thể ảnh hưởng tương thích, key lifecycle, session hiện tại và dữ liệu audit.
+Review as early as possible, before the protocol becomes a contract depended upon by many clients and services. Changing a protocol after release can affect compatibility, key lifecycles, active sessions, and audit data.
 
-## 3. Xác định phạm vi và security objective
+## 3. Defining Scope and Security Objectives
 
-Trước khi đọc message flow, cần xác định giao thức phải bảo vệ điều gì. Một protocol có thể đáp ứng authentication nhưng không đáp ứng authorization hoặc account linking.
+Before reading the message flow, determine what the protocol is expected to protect. A protocol might satisfy authentication without satisfying authorization or account linking.
 
-| Security objective | Câu hỏi review |
+| Security Objective | Review Question |
 | --- | --- |
-| Authentication | Bên nhận xác minh được principal và bằng chứng xác thực không? |
-| Integrity | Attacker có thể sửa message, claim hoặc tham số mà không bị phát hiện không? |
-| Confidentiality | Credential, token, assertion hoặc dữ liệu nhạy cảm có bị lộ trên đường truyền/log không? |
-| Freshness | Message có thời hạn, nonce, counter hoặc trạng thái chống replay không? |
-| Audience restriction | Credential/assertion chỉ dùng được cho đúng client/resource không? |
-| Session binding | Kết quả xác thực có được gắn với đúng browser/device/session transaction không? |
-| Authorization | Quyền được cấp có đúng subject, actor, tenant, resource và action không? |
-| Availability | Attacker có thể làm cạn tài nguyên hoặc khóa tài khoản bằng cách lạm dụng protocol không? |
-| Privacy | Message có tiết lộ định danh, factor, tenant hoặc hành vi vượt mục đích không? |
-| Auditability | Có thể dựng lại ai xác thực, ai nhận quyền và hành động nào đã xảy ra không? |
+| Authentication | Does the receiver verify the principal and authentication proof? |
+| Integrity | Can an attacker modify messages, claims, or parameters undetected? |
+| Confidentiality | Are credentials, tokens, assertions, or sensitive data exposed in transit or logs? |
+| Freshness | Do messages have expiration, nonces, counters, or anti-replay state? |
+| Audience restriction | Are credentials/assertions usable only by the intended client/resource? |
+| Session binding | Is the authentication result bound to the right browser/device/session transaction? |
+| Authorization | Do granted permissions match the subject, actor, tenant, resource, and action? |
+| Availability | Can an attacker exhaust resources or lock out accounts by abusing the protocol? |
+| Privacy | Do messages expose identifiers, factors, tenants, or behavior beyond necessity? |
+| Auditability | Can we reconstruct who authenticated, who received privileges, and what actions occurred? |
 
-Phạm vi review nên ghi rõ protocol version, client type, server/resource, môi trường, luồng chính, luồng lỗi và các phương thức fallback. Không chỉ review happy path.
+The review scope should state the protocol version, client types, servers/resources, environments, primary flows, error flows, and fallback methods. Do not review only the happy path.
 
-## 4. Liệt kê actor, asset và trust boundary
+## 4. Enumerating Actors, Assets, and Trust Boundaries
 
-### 4.1. Actor
+### 4.1. Actors
 
-Tùy giao thức, actor có thể gồm:
+Depending on the protocol, actors may include:
 
 - End user.
-- Browser, mobile app hoặc desktop client.
-- Relying Party (RP) hoặc OAuth client.
-- Identity Provider (IdP) hoặc Authorization Server (AS).
+- Browser, mobile app, or desktop client.
+- Relying Party (RP) or OAuth client.
+- Identity Provider (IdP) or Authorization Server (AS).
 - Resource Server/API.
-- Identity broker hoặc federation gateway.
-- MFA provider, authenticator hoặc device.
+- Identity broker or federation gateway.
+- MFA provider, authenticator, or device.
 - Session/token store.
-- Help desk hoặc recovery operator.
-- Service/workload trung gian.
+- Help desk or recovery operator.
+- Intermediary service/workload.
 
-Với mỗi actor, ghi rõ ai kiểm soát nó, nó có thể bị compromise theo cách nào và actor khác dựa trên bằng chứng nào để tin nó.
+For each actor, document who controls it, how it could be compromised, and what evidence other actors rely on to trust it.
 
-### 4.2. Asset
+### 4.2. Assets
 
-Các asset thường cần bảo vệ:
+Assets that typically need protection:
 
-- Password, passkey private key, TOTP seed và recovery code.
-- Authorization code, access token, refresh token, ID Token và session cookie.
-- Signing key, encryption key, client secret và certificate private key.
-- User identifier, tenant membership, role và account recovery channel.
-- Federation metadata, issuer configuration, redirect URI và JWKS.
-- Authentication event, session record, audit log và policy decision.
+- Passwords, passkey private keys, TOTP seeds, and recovery codes.
+- Authorization codes, access tokens, refresh tokens, ID Tokens, and session cookies.
+- Signing keys, encryption keys, client secrets, and certificate private keys.
+- User identifiers, tenant memberships, roles, and account recovery channels.
+- Federation metadata, issuer configurations, redirect URIs, and JWKS.
+- Authentication events, session records, audit logs, and policy decisions.
 
-### 4.3. Trust boundary
+### 4.3. Trust Boundaries
 
-Trust boundary là nơi dữ liệu hoặc quyền đi từ miền kiểm soát này sang miền khác. Ví dụ:
+A trust boundary is where data or privilege crosses from one control domain to another. Examples:
 
-- Browser sang application server.
-- Application sang IdP.
-- IdP sang relying party qua federation assertion.
-- Backend service sang resource server.
-- Public network sang private service network.
-- Production workload sang secret manager.
-- Human support process sang account recovery system.
+- Browser to application server.
+- Application to IdP.
+- IdP to relying party via federation assertion.
+- Backend service to resource server.
+- Public network to private service network.
+- Production workload to secret manager.
+- Human support process to account recovery system.
 
-Mỗi boundary cần xác định cơ chế authentication, integrity, confidentiality, audience, authorization và logging. Không mặc định hai service cùng VPC, cluster hoặc tenant có thể tin nhau.
+Each boundary needs defined mechanisms for authentication, integrity, confidentiality, audience, authorization, and logging. Never assume two services in the same VPC, cluster, or tenant can trust each other by default.
 
-## 5. Mô hình hóa message flow
+## 5. Modeling the Message Flow
 
-Viết lại protocol thành các bước có thứ tự. Với mỗi message, ghi:
+Write out the protocol as ordered steps. For each message, record:
 
-- Sender và receiver.
+- Sender and receiver.
 - Transport/channel.
-- Các field và claim.
-- Nguồn tạo ra từng giá trị.
-- Field nào được ký, MAC, mã hóa hoặc ràng buộc với TLS.
-- Receiver kiểm tra gì trước khi thực hiện side effect.
-- State được tạo, tiêu thụ hoặc xóa.
-- Timeout, retry và kết quả khi response bị mất.
+- Fields and claims.
+- Origin/generator of each value.
+- Which fields are signed, MACed, encrypted, or bound to TLS.
+- What the receiver checks before performing side effects.
+- State created, consumed, or deleted.
+- Timeouts, retries, and outcomes when responses are lost.
 
-Ví dụ, một luồng login không nên chỉ ghi “user đăng nhập, nhận token”. Cần thể hiện browser tạo authorization request, client tạo state/nonce/PKCE verifier, IdP xác thực user, callback mang code, client đổi code, rồi xác minh token và tạo session.
+For example, a login flow should not simply say “user logs in, receives token.” It must show the browser creating the authorization request, the client generating state/nonce/PKCE verifier, the IdP authenticating the user, the callback carrying the code, the client exchanging the code, and then validating tokens and creating a session.
 
 ~~~mermaid
 sequenceDiagram
@@ -119,452 +119,452 @@ sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
     participant API as Resource Server
-    U->>B: Bắt đầu đăng nhập
-    B->>C: Mở login
-    C->>C: Tạo state, nonce, PKCE verifier
+    U->>B: Initiate login
+    B->>C: Open login
+    C->>C: Generate state, nonce, PKCE verifier
     C->>B: Redirect authorization request + challenge
     B->>AS: Authorization request
-    AS->>U: Xác thực user và consent nếu cần
-    U->>AS: Hoàn tất authentication
+    AS->>U: Authenticate user and consent if required
+    U->>AS: Complete authentication
     AS-->>B: Redirect callback + authorization code + state
-    B->>C: Gửi callback
-    C->>C: Kiểm tra state
+    B->>C: Send callback
+    C->>C: Validate state
     C->>AS: Token request + code + PKCE verifier
-    AS->>AS: Kiểm tra code, client, redirect URI và PKCE
+    AS->>AS: Validate code, client, redirect URI, and PKCE
     AS-->>C: Token response
-    C->>C: Xác minh ID Token theo OIDC nếu được yêu cầu
-    C->>B: Tạo session an toàn
-    C->>API: Access token dành cho API
-    API->>API: Xác minh token và authorization
+    C->>C: Verify ID Token per OIDC if requested
+    C->>B: Create secure session
+    C->>API: Access token intended for API
+    API->>API: Verify token and authorization
 ~~~
 
-Sơ đồ là ví dụ khái niệm cho Authorization Code Flow. Chi tiết request/response phải tuân theo profile và phiên bản chuẩn thực tế; không dùng sơ đồ khái niệm thay cho protocol specification.
+This diagram is a conceptual example of the Authorization Code Flow. Request/response details must conform to the actual standard profile and version; do not substitute a conceptual diagram for the protocol specification.
 
-## 6. Kiểm tra cryptographic design
+## 6. Inspecting Cryptographic Design
 
-Review phải xác định chính xác primitive và cách sử dụng, không chỉ ghi “dùng encryption”.
+A review must identify exact primitives and their usage, rather than merely noting “uses encryption.”
 
-### 6.1. Chữ ký và MAC
+### 6.1. Signatures and MACs
 
-Kiểm tra:
+Verify:
 
-- Thuật toán có nằm trong allowlist và còn được khuyến nghị không?
-- Key có đúng mục đích, đúng issuer và đúng trust domain không?
-- Có kiểm tra key ID theo nguồn metadata tin cậy không?
-- Có chống algorithm confusion hoặc chấp nhận thuật toán không an toàn không?
-- Canonicalization/serialization có nhất quán giữa signer và verifier không?
-- Receiver có xác minh toàn bộ phần dữ liệu cần được bảo vệ không?
-- Có xử lý key rotation, overlap, compromise và revocation không?
+- Are algorithms on an allowlist and still recommended?
+- Are keys scoped to the right purpose, issuer, and trust domain?
+- Is key ID checked against a trusted metadata source?
+- Is there protection against algorithm confusion or acceptance of insecure algorithms?
+- Are canonicalization/serialization consistent between signer and verifier?
+- Does the receiver verify all parts of the data requiring protection?
+- Are key rotation, overlap, compromise, and revocation handled?
 
-Với JWT, không tin claim trước khi xác minh chữ ký hoặc cơ chế bảo vệ tương ứng. Không lấy key URL tùy ý từ header token. Không chấp nhận thuật toán none hoặc tự động tin thuật toán do token yêu cầu.
+For JWTs, do not trust claims before verifying the signature or corresponding protection mechanism. Do not fetch arbitrary key URLs from the token header. Do not accept the `none` algorithm or blindly trust the algorithm requested by the token.
 
-### 6.2. Encryption và key agreement
+### 6.2. Encryption and Key Agreement
 
-Nếu protocol cần confidentiality:
+If the protocol requires confidentiality:
 
-- Dùng TLS đúng cấu hình cho transport.
-- Xác minh hostname/server identity và certificate chain.
-- Chọn AEAD hoặc profile mã hóa đã được chuẩn hóa khi cần bảo vệ message-level.
-- Không tự thiết kế cipher suite hoặc key derivation.
-- Kiểm tra nonce/IV uniqueness theo yêu cầu thuật toán.
-- Bảo vệ private key và secret trong KMS/HSM/secret manager phù hợp.
+- Use properly configured TLS for transport.
+- Verify hostname/server identity and certificate chain.
+- Choose standardized AEAD or encryption profiles when message-level protection is needed.
+- Do not invent custom cipher suites or key derivations.
+- Check nonce/IV uniqueness per algorithm requirements.
+- Protect private keys and secrets in an appropriate KMS/HSM/secret manager.
 
-TLS bảo vệ một hop. Nếu message đi qua proxy, queue hoặc broker rồi lưu trữ, cần đánh giá liệu transport encryption có đủ hay cần message-level protection.
+TLS protects a single hop. If a message traverses a proxy, queue, or broker and is then stored, assess whether transport encryption suffices or message-level protection is needed.
 
-### 6.3. Randomness và entropy
+### 6.3. Randomness and Entropy
 
-State, nonce, PKCE verifier, authorization code, session ID và recovery token cần được sinh bằng cryptographically secure random generator với entropy phù hợp. Không dùng timestamp, sequential ID, username hoặc PRNG không bảo mật cho bí mật.
+State, nonce, PKCE verifier, authorization code, session ID, and recovery tokens must be generated with a cryptographically secure random generator with adequate entropy. Do not use timestamps, sequential IDs, usernames, or insecure PRNGs for secrets.
 
-Review cần kiểm tra độ dài, uniqueness, scope, expiry và cách lưu verifier. Một nonce ngẫu nhiên nhưng không được kiểm tra ở receiver không tạo ra replay protection.
+The review must check length, uniqueness, scope, expiry, and verifier storage. A random nonce that is not verified at the receiver provides no replay protection.
 
-## 7. Freshness, replay và message binding
+## 7. Freshness, Replay, and Message Binding
 
-Replay xảy ra khi attacker thu được một message hợp lệ và gửi lại để tái sử dụng quyền hoặc trạng thái đã xác minh.
+Replay occurs when an attacker captures a valid message and re-sends it to reuse verified privileges or state.
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- Nonce dùng một lần hoặc có state tracking.
-- Timestamp/expiry với clock skew giới hạn.
-- Sequence number/counter.
+- Single-use nonces or state tracking.
+- Timestamps/expiry with bounded clock skew.
+- Sequence numbers/counters.
 - Challenge-response.
-- One-time authorization code hoặc recovery code.
-- Request signature ràng buộc method, URI, body hash và thời điểm.
-- Token sender-constraining hoặc channel binding theo profile.
+- One-time authorization codes or recovery codes.
+- Request signatures binding method, URI, body hash, and timestamp.
+- Token sender-constraining or channel binding per profile.
 
-Review cần hỏi:
+The review must ask:
 
-1. Message được gắn với đúng protocol transaction chưa?
-2. Nonce/state có được kiểm tra và tiêu thụ một cách nguyên tử không?
-3. Cửa sổ thời gian có đủ ngắn không?
-4. Một message có thể được dùng ở endpoint, client, tenant hoặc resource khác không?
-5. Khi hai request giống nhau đến đồng thời, có thể cả hai cùng được chấp nhận không?
-6. Retry sau timeout có thể lặp side effect không?
+1. Is the message bound to the specific protocol transaction?
+2. Is the nonce/state checked and consumed atomically?
+3. Is the time window short enough?
+4. Can a message be reused at another endpoint, client, tenant, or resource?
+5. If two identical requests arrive concurrently, can both be accepted?
+6. Can a retry after timeout repeat side effects?
 
-Chỉ kiểm tra timestamp không đủ chống replay nếu message có thể được gửi nhiều lần trong thời hạn. Với one-time token, server cần lưu trạng thái tiêu thụ hoặc có cơ chế tương đương.
+Checking only a timestamp does not prevent replay if the message can be re-sent multiple times within its validity window. For one-time tokens, the server must track consumption state or an equivalent mechanism.
 
-## 8. Audience, issuer, subject và actor
+## 8. Audience, Issuer, Subject, and Actor
 
-Credential hoặc token cần được ràng buộc với đúng nguồn và đúng đích:
+Credentials or tokens must be bound to the right origin and destination:
 
-- **Issuer (iss):** ai phát hành assertion/token?
-- **Audience (aud):** bên nào được phép nhận và sử dụng?
-- **Subject (sub):** token/assertion nói về principal nào?
-- **Actor/client:** ứng dụng hoặc service nào đang hành động?
-- **Tenant:** principal đang hoạt động trong phạm vi tổ chức nào?
-- **Scope/authorization details:** quyền nào được cấp?
+- **Issuer (`iss`):** who issued the assertion/token?
+- **Audience (`aud`):** which party is authorized to receive and use it?
+- **Subject (`sub`):** which principal does the token/assertion represent?
+- **Actor/client:** which application or service is acting?
+- **Tenant:** within which organizational scope is the principal operating?
+- **Scope/authorization details:** which permissions are granted?
 
-Một chữ ký hợp lệ không bảo đảm token dành cho service hiện tại. Resource server phải kiểm tra audience chính xác, issuer được cấu hình, token type, thời hạn và các claim bắt buộc theo profile.
+A valid signature does not guarantee the token is meant for the current service. The resource server must validate exact audience, configured issuer, token type, expiry, and required claims per profile.
 
-Không dùng ID Token thay cho access token khi gọi API. ID Token dành cho client để xác minh authentication event; access token dành cho resource server theo OAuth.
+Do not use an ID Token in place of an access token when calling APIs. An ID Token is for the client to verify an authentication event; an access token is for the resource server per OAuth.
 
-Với federation, subject phải được hiểu trong namespace của issuer. Không liên kết hai tài khoản chỉ vì email hoặc display name giống nhau nếu chưa có quy trình xác minh và account-linking an toàn.
+In federation, the subject must be interpreted within the issuer's namespace. Do not link two accounts solely because their email or display name matches without secure verification and account-linking procedures.
 
-## 9. Kiểm tra OAuth và OpenID Connect
+## 9. Reviewing OAuth and OpenID Connect
 
-Khi review OAuth/OIDC, xác định rõ client type, grant/response type, resource, redirect URI và threat model. Các điểm quan trọng:
+When reviewing OAuth/OIDC, clearly identify the client type, grant/response type, resource, redirect URI, and threat model. Key checkpoints:
 
-### 9.1. Authorization Code Flow và PKCE
+### 9.1. Authorization Code Flow and PKCE
 
-- Dùng Authorization Code Flow cho ứng dụng tương tác theo profile hiện hành.
-- Dùng PKCE, đặc biệt cho public client; verifier đủ entropy và được giữ bí mật trong transaction.
-- Authorization code ngắn hạn, dùng một lần và gắn với client/redirect URI.
-- Kiểm tra redirect URI chính xác theo đăng ký; tránh wildcard rộng hoặc open redirect.
-- Dùng TLS cho authorization và token endpoint.
-- Client secret không được coi là bí mật trong native app hoặc SPA public client.
+- Use the Authorization Code Flow for interactive applications per current profiles.
+- Use PKCE, especially for public clients; ensure the verifier has sufficient entropy and stays secret within the transaction.
+- Authorization codes must be short-lived, single-use, and bound to the client/redirect URI.
+- Validate redirect URIs against exact registered values; avoid broad wildcards or open redirects.
+- Use TLS for authorization and token endpoints.
+- Client secrets must not be treated as confidential in native apps or SPA public clients.
 
-### 9.2. State, nonce và CSRF
+### 9.2. State, Nonce, and CSRF
 
-- State gắn callback với transaction do client khởi tạo và chống login CSRF.
-- Nonce gắn ID Token với authentication request trong OIDC.
-- Kiểm tra giá trị trả về với giá trị đã lưu, đúng browser/session và đúng thời hạn.
-- Không chấp nhận callback thiếu state khi profile yêu cầu.
-- Không tái sử dụng transaction state giữa nhiều tab hoặc user session mà không có thiết kế rõ.
+- State binds the callback to the client-initiated transaction and prevents login CSRF.
+- Nonce binds the ID Token to the authentication request in OIDC.
+- Compare returned values against stored values, matching browser/session and within expiry.
+- Do not accept callbacks missing state when required by the profile.
+- Do not reuse transaction state across multiple tabs or user sessions without explicit design.
 
-PKCE, state và nonce giải quyết các rủi ro liên quan nhưng không thay thế lẫn nhau. Review cần xác minh từng cơ chế được tạo, truyền và kiểm tra đúng nơi.
+PKCE, state, and nonce address related risks but do not replace one another. The review must verify each mechanism is generated, transmitted, and validated in the proper place.
 
-### 9.3. Redirect URI và mix-up
+### 9.3. Redirect URIs and Mix-Up
 
-Kiểm tra:
+Check:
 
-- Redirect URI khớp chính xác URI đã đăng ký.
-- Không cho phép open redirect dẫn code/token tới domain ngoài.
-- Client phân biệt đúng issuer khi hỗ trợ nhiều IdP.
-- Callback được gắn với issuer/authorization server đã chọn trong transaction.
-- Có kiểm tra issuer identifier trong response theo profile hỗ trợ.
-- Không dùng một callback mơ hồ khiến response từ IdP A bị xử lý như response từ IdP B.
+- Redirect URI matches the registered URI exactly.
+- Open redirects leading codes/tokens to external domains are prevented.
+- The client accurately distinguishes issuers when supporting multiple IdPs.
+- Callbacks are bound to the issuer/authorization server selected in the transaction.
+- Issuer identifiers in responses are verified per supported profiles.
+- Ambiguous callbacks do not allow a response from IdP A to be processed as a response from IdP B.
 
-Authorization server mix-up có thể khiến client gửi code hoặc credential tới endpoint sai. Multi-issuer client cần lưu issuer trong transaction và kiểm tra lại khi nhận callback.
+Authorization server mix-up can trick a client into sending codes or credentials to the wrong endpoint. Multi-issuer clients must store the issuer in the transaction and verify it upon callback.
 
-### 9.4. Token validation
+### 9.4. Token Validation
 
-Với ID Token, kiểm tra tối thiểu theo OIDC profile:
+For ID Tokens, validate at minimum per the OIDC profile:
 
-- Chữ ký và thuật toán.
-- Issuer đúng issuer đã chọn.
-- Audience chứa client ID dự kiến và xử lý authorized party khi cần.
-- Expiry, issued-at và các claim thời gian.
-- Nonce nếu request đã gửi nonce.
-- Authentication time, assurance class và authentication methods nếu policy yêu cầu mức assurance hoặc thời điểm xác thực.
+- Signature and algorithm.
+- Issuer matching the selected issuer.
+- Audience containing the expected client ID, and handle authorized party (`azp`) when required.
+- Expiry, issued-at, and time claims.
+- Nonce if a nonce was sent in the request.
+- Authentication time, assurance class, and authentication methods if policy requires an assurance level or freshness.
 
-Với access token, resource server kiểm tra issuer, audience, thời hạn, token type/profile, scope và sender constraint nếu có. Không suy diễn rằng mọi access token đều là JWT hoặc mọi JWT đều là access token.
+For access tokens, the resource server validates issuer, audience, expiry, token type/profile, scope, and sender constraint if applicable. Do not assume every access token is a JWT or every JWT is an access token.
 
-## 10. Kiểm tra SAML và federation assertion
+## 10. Reviewing SAML and Federation Assertions
 
-Với SAML, review cần kiểm tra:
+For SAML, a review must check:
 
-- Signature được xác minh bằng key từ metadata/trust configuration đã xác thực.
-- Chữ ký bao phủ đúng assertion/response mà ứng dụng sử dụng.
-- Issuer, destination, recipient và audience restriction phù hợp với SP/IdP.
-- Not-before và not-on-or-after được kiểm tra với clock skew nhỏ.
-- In-response-to khớp AuthnRequest khi dùng SP-initiated flow.
-- Subject confirmation data được kiểm tra đúng binding và recipient.
-- Assertion ID hoặc response ID có chống replay trong thời hạn.
-- XML parser an toàn, tắt external entity và chống XML signature wrapping.
-- Relay state không trở thành open redirect hoặc nơi chứa dữ liệu nhạy cảm.
+- Signatures are verified with keys from validated metadata/trust configurations.
+- The signature covers the exact assertion/response consumed by the application.
+- Issuer, destination, recipient, and audience restrictions match the SP/IdP.
+- Not-before and not-on-or-after are checked with bounded clock skew.
+- `InResponseTo` matches the pending `AuthnRequest` in SP-initiated flows.
+- Subject confirmation data is checked for correct binding and recipient.
+- Assertion ID or response ID has replay protection within its validity window.
+- XML parser is hardened, external entities are disabled, and XML signature wrapping is prevented.
+- `RelayState` cannot become an open redirect or carry sensitive data.
 
-Không xác minh chữ ký trên một XML node rồi đọc claim từ node khác. Cần bảo đảm chính assertion được ứng dụng sử dụng là đối tượng đã được xác minh chữ ký và ràng buộc.
+Do not verify a signature on one XML node and then read claims from another node. Ensure the exact assertion used by the application is the object whose signature and bindings were verified.
 
-Với mọi federation protocol, metadata, signing key, certificate expiry, rotation và trust establishment đều là một phần của security review.
+For all federation protocols, metadata, signing keys, certificate expiry, rotation, and trust establishment are part of the security review.
 
-## 11. Passkey và WebAuthn protocol review
+## 11. Passkey and WebAuthn Protocol Review
 
-Khi review WebAuthn/passkey, kiểm tra cả registration và authentication ceremony.
+When reviewing WebAuthn/passkeys, inspect both registration and authentication ceremonies.
 
 ### 11.1. Registration
 
-- Challenge do server sinh bằng CSPRNG và gắn với transaction.
-- Client data type đúng loại ceremony.
-- Challenge khớp và chưa được sử dụng.
-- Origin đúng allowlist.
-- RP ID hash và RP ID phù hợp.
-- Xác minh attestation theo policy; không yêu cầu attestation mạnh nếu không có nhu cầu và khả năng quản lý trust chain.
-- Kiểm tra user presence/user verification theo policy.
-- Lưu credential public key, credential ID và metadata cần thiết an toàn.
-- Ràng buộc credential với đúng account sau khi user đã được xác minh.
+- Server generates challenge via CSPRNG and binds it to the transaction.
+- Client data type matches the ceremony type.
+- Challenge matches and has not been used.
+- Origin matches the allowlist.
+- RP ID hash and RP ID match appropriately.
+- Attestation is verified per policy; do not require strong attestation if you have no need or capability to manage trust chains.
+- User presence/user verification are checked per policy.
+- Credential public key, credential ID, and required metadata are stored securely.
+- Credential is bound to the right account after user verification.
 
 ### 11.2. Authentication
 
-- Challenge mới, ngẫu nhiên, có expiry và one-time use.
-- Kiểm tra origin, RP ID hash và ceremony type.
-- Xác minh chữ ký assertion bằng public key đã đăng ký.
-- Kiểm tra user handle/credential association và account mapping.
-- Áp dụng user verification requirement theo assurance policy.
-- Kiểm tra signature counter hoặc tín hiệu clone theo cách tương thích với authenticator sync/passkey; không dùng counter như bằng chứng duy nhất cho mọi loại authenticator.
-- Không cho phép credential của RP khác được dùng chỉ vì chữ ký hợp lệ.
+- Fresh, random challenge with expiry and one-time use.
+- Verify origin, RP ID hash, and ceremony type.
+- Verify the assertion signature using the registered public key.
+- Verify user handle/credential association and account mapping.
+- Enforce user verification requirements per assurance policy.
+- Check signature counters or clone signals in a way compatible with synced authenticators/passkeys; do not treat counters as sole proof across all authenticator types.
+- Do not allow credentials from another RP to be used merely because the signature is valid.
 
-Review cũng cần kiểm tra account recovery và factor replacement. Passkey an toàn không giúp được nếu attacker có thể thêm passkey mới qua help desk yếu hoặc recovery channel dễ chiếm.
+The review must also examine account recovery and factor replacement. Secure passkeys cannot protect an account if an attacker can add a new passkey via a weak help desk or easily compromised recovery channel.
 
-## 12. MFA protocol và factor binding
+## 12. MFA Protocols and Factor Binding
 
-MFA cần bảo đảm factor được gắn với đúng user, transaction và purpose:
+MFA must ensure factors are bound to the right user, transaction, and purpose:
 
-- TOTP seed được provision qua kênh an toàn và chỉ hiển thị theo quy trình có kiểm soát.
-- OTP có thời hạn, giới hạn số lần thử và chống replay.
-- Push approval có transaction context, number matching hoặc xác nhận rõ ràng.
-- WebAuthn challenge gắn với origin/RP ID và transaction.
-- Recovery code có entropy cao, lưu verifier an toàn và dùng một lần.
-- Factor enrollment/removal yêu cầu re-authentication và audit.
-- Fallback không được làm giảm assurance vượt policy.
+- TOTP seeds are provisioned over secure channels and displayed only under controlled flows.
+- OTPs have expiry, attempt limits, and replay protection.
+- Push approvals show transaction context, number matching, or explicit confirmation.
+- WebAuthn challenges are bound to origin/RP ID and transaction.
+- Recovery codes have high entropy, secure verifier storage, and single-use semantics.
+- Factor enrollment/removal requires re-authentication and audit logging.
+- Fallbacks must not downgrade assurance beyond policy.
 
-Không coi “hai bước” tự động là MFA mạnh. Hai yếu tố có thể cùng dựa trên một secret hoặc cùng bị phishing trong một transaction. Review cần phân tích independence và khả năng chống relay của từng factor.
+Do not treat “two steps” as automatically strong MFA. Two factors may rely on the same secret or both be phishable within a single transaction. The review must analyze the independence and relay resistance of each factor.
 
-## 13. Session, cookie và logout protocol
+## 13. Sessions, Cookies, and Logout Protocols
 
-Sau khi authentication hoàn tất, ứng dụng thường tạo session. Review cần kiểm tra:
+After authentication completes, applications typically create a session. The review must check:
 
-- Session identifier có đủ ngẫu nhiên và được xoay sau login/step-up không?
-- Session được lưu server-side hay self-contained; revocation hoạt động ra sao?
-- Cookie có Secure, HttpOnly, SameSite và Path/Domain phù hợp không?
-- CSRF protection có phù hợp với cookie-based session không?
-- Idle timeout và absolute lifetime có rõ không?
-- Session có bị ràng buộc với account state, assurance và device/risk policy khi cần không?
-- Logout có revoke server-side session hoặc token family không?
-- Concurrent session, password change, factor reset và account disable có chính sách thu hồi không?
+- Is the session identifier sufficiently random and rotated after login/step-up?
+- Is the session stored server-side or self-contained; how does revocation work?
+- Do cookies have appropriate `Secure`, `HttpOnly`, `SameSite`, and `Path`/`Domain` attributes?
+- Is CSRF protection appropriate for cookie-based sessions?
+- Are idle timeouts and absolute lifetimes clear?
+- Is the session bound to account state, assurance, and device/risk policy when needed?
+- Does logout revoke the server-side session or token family?
+- Do concurrent sessions, password changes, factor resets, and account disables have revocation policies?
 
-Xóa cookie ở browser không đồng nghĩa session phía server đã bị thu hồi. Với JWT tự chứa, token có thể còn hiệu lực đến expiry nếu resource server không kiểm tra revocation/version.
+Clearing cookies in the browser does not mean the server-side session is revoked. For self-contained JWTs, tokens may remain valid until expiry if resource servers do not check revocation/version.
 
-## 14. Error handling, privacy và downgrade
+## 14. Error Handling, Privacy, and Downgrades
 
-Protocol review phải kiểm tra phản hồi trong mọi nhánh:
+A protocol review must inspect responses across all branches:
 
 - Invalid credential.
 - Unknown account.
-- Expired/replayed code hoặc assertion.
+- Expired/replayed code or assertion.
 - Invalid issuer/audience/signature.
-- MFA timeout, deny hoặc provider unavailable.
-- Recovery request không hợp lệ.
-- Rate limit, overload và dependency failure.
-- Consent denied hoặc client misconfiguration.
+- MFA timeout, denial, or provider unavailable.
+- Invalid recovery request.
+- Rate limits, overload, and dependency failures.
+- Consent denied or client misconfiguration.
 
-Phản hồi công khai không nên tiết lộ account tồn tại, factor đã đăng ký, trạng thái khóa hoặc lý do nội bộ nhạy cảm. Tuy nhiên, cần giữ semantics chuẩn của giao thức và phân biệt lỗi tạm thời với lỗi credential khi điều đó an toàn.
+Public responses should not reveal account existence, registered factors, lock status, or sensitive internal reasons. However, maintain standard protocol semantics and distinguish transient errors from credential errors when safe to do so.
 
-Kiểm tra downgrade:
+Check for downgrades:
 
-- Có thể bỏ MFA bằng cách chọn fallback yếu không?
-- Có endpoint cũ vẫn chấp nhận password-only không?
-- Client có thể yêu cầu thuật toán yếu hơn hoặc token audience rộng hơn không?
-- Có thể dùng session cũ sau khi step-up thất bại không?
-- Một IdP yếu hơn có thể được chọn thay cho issuer mạnh hơn không?
-- Recovery có thể bỏ qua assurance mà login thông thường yêu cầu không?
+- Can MFA be bypassed by selecting a weak fallback?
+- Is there a legacy endpoint still accepting password-only login?
+- Can a client request weaker algorithms or broader token audiences?
+- Can an old session be reused after a step-up fails?
+- Can a weaker IdP be chosen instead of a stronger issuer?
+- Can recovery bypass assurance required by normal login?
 
-Không được tự động chuyển sang phương thức yếu hơn chỉ để tăng tỷ lệ thành công hoặc availability. Fallback phải có policy, scope, approval và audit.
+Do not automatically fall back to weaker methods just to boost success rates or availability. Fallbacks require explicit policy, scope, approval, and audit logging.
 
-## 15. Authorization và confused deputy
+## 15. Authorization and Confused Deputy
 
-Authentication protocol có thể phát hành token hợp lệ nhưng downstream service vẫn có thể dùng sai quyền.
+An authentication protocol may issue a valid token, yet downstream services can still misuse privileges.
 
-Review cần xác minh:
+The review must verify:
 
-- Scope và resource được yêu cầu có tối thiểu không?
-- Audience có hẹp theo API/resource không?
-- Subject và actor có được phân biệt khi delegation không?
-- Tenant/resource ID có được ràng buộc với principal đã xác minh không?
-- Token exchange có thể nâng quyền ngoài policy không?
-- Service trung gian có dùng credential quyền rộng để thay người dùng làm việc vượt quyền không?
-- Resource server có tự kiểm tra ownership, relationship và trạng thái resource không?
+- Are requested scopes and resources minimal?
+- Is the audience narrowed per API/resource?
+- Are subject and actor distinguished during delegation?
+- Are tenant/resource IDs bound to the verified principal?
+- Can token exchange escalate privileges beyond policy?
+- Does an intermediary service use a broad-privilege credential to act beyond the caller's authorization?
+- Does the resource server independently check ownership, relationships, and resource state?
 
-Không tin X-User-Id, X-Role, X-Tenant-Id hoặc trace header do client gửi. Nếu dùng identity context nội bộ, gateway phải xóa header ngoài, xác minh caller và tạo context mới trên kênh tin cậy.
+Do not trust `X-User-Id`, `X-Role`, `X-Tenant-Id`, or trace headers sent by clients. If internal identity context is used, the gateway must strip external headers, authenticate the caller, and construct a fresh context over a trusted channel.
 
-## 16. Key lifecycle và protocol versioning
+## 16. Key Lifecycle and Protocol Versioning
 
-Một protocol có thể an toàn lúc triển khai nhưng mất an toàn khi key hoặc metadata thay đổi:
+A protocol can be secure at deployment yet become insecure when keys or metadata change:
 
-- Signing/encryption key có owner, purpose và algorithm rõ ràng không?
-- Key được lưu ở KMS/HSM hoặc secret manager phù hợp không?
-- Rotation có overlap đủ cho token/assertion còn hiệu lực không?
-- Có quy trình emergency revoke khi key compromise không?
-- JWKS/metadata refresh có timeout, cache TTL và issuer allowlist không?
-- Certificate expiry được giám sát trước khi hết hạn không?
-- Protocol version có cơ chế loại bỏ phiên bản yếu không?
-- Client/server có xử lý unknown critical parameter an toàn không?
-- Có tương thích ngược nào vô tình bật lại flow cũ không?
+- Do signing/encryption keys have clear owners, purposes, and algorithms?
+- Are keys stored in an appropriate KMS/HSM or secret manager?
+- Does rotation allow sufficient overlap for still-valid tokens/assertions?
+- Is there an emergency revocation process upon key compromise?
+- Do JWKS/metadata refreshes have timeouts, cache TTLs, and issuer allowlists?
+- Is certificate expiry monitored ahead of expiration?
+- Does protocol versioning provide a mechanism to deprecate weak versions?
+- Do clients/servers handle unknown critical parameters safely?
+- Does backward compatibility inadvertently re-enable legacy flows?
 
-Version negotiation là điểm dễ bị downgrade. Nếu client và server hỗ trợ nhiều version, phải xác định version tối thiểu, thuật toán được phép và cách từ chối version yếu. Không để attacker thay đổi negotiation message để ép hai bên dùng profile cũ.
+Version negotiation is prone to downgrades. If clients and servers support multiple versions, define minimum versions, permitted algorithms, and how weak versions are rejected. Do not let an attacker alter negotiation messages to force parties onto an older profile.
 
-## 17. Failure mode, retry và idempotency
+## 17. Failure Modes, Retries, and Idempotency
 
-Luồng authentication có thể timeout sau khi server đã tiêu thụ code, phát token hoặc tạo session. Review cần phân biệt:
+An authentication flow can time out after the server has already consumed a code, issued a token, or created a session. The review must distinguish:
 
-- Request chưa đến server.
-- Server chưa xử lý.
-- Server đã xử lý nhưng response bị mất.
-- Server trả response nhưng client không nhận được.
-- Event revoke đã phát nhưng một số consumer chưa xử lý.
+- Request never reached the server.
+- Server has not processed it yet.
+- Server processed it, but the response was lost.
+- Server returned the response, but the client did not receive it.
+- Revocation event was emitted, but some consumers have not processed it yet.
 
-Kiểm tra:
+Check:
 
-- Timeout và deadline cho từng dependency.
-- Retry có giới hạn, backoff và jitter.
-- Authorization code, OTP và recovery code có one-time use nguyên tử không?
-- Session/token creation có idempotency hoặc transaction state không?
-- Revoke timeout có được xác nhận qua trạng thái hoặc reconciliation không?
-- JWKS/cache stale window có giới hạn và không chấp nhận key chưa xác minh không?
-- Dependency failure có tạo fail-open ngoài ý muốn không?
+- Timeouts and deadlines for each dependency.
+- Bounded retries with backoff and jitter.
+- Are authorization codes, OTPs, and recovery codes atomically single-use?
+- Does session/token creation have idempotency or transaction state?
+- Are revocation timeouts confirmed via state checks or reconciliation?
+- Are JWKS/cache stale windows bounded without accepting unverified keys?
+- Can dependency failures cause an unintended fail-open state?
 
-Không coi timeout là invalid credential hoặc thành công. Không retry vô hạn một operation có side effect. Không dùng dependency outage làm lý do bỏ qua authentication, MFA hoặc authorization.
+Do not treat a timeout as an invalid credential or as success. Do not infinitely retry an operation with side effects. Never use a dependency outage as an excuse to skip authentication, MFA, or authorization.
 
-## 18. Logging, privacy và evidence
+## 18. Logging, Privacy, and Evidence
 
-Protocol cần tạo đủ dữ liệu để điều tra nhưng không biến log thành nơi chứa credential:
+The protocol must generate enough data for investigation without turning logs into a credential store:
 
-- Ghi request/correlation ID, issuer, client, resource, tenant và outcome theo policy.
-- Ghi authentication method, assurance, factor event và session/token reference.
-- Ghi decision, actor, subject và target resource cho hành động đặc quyền.
-- Ghi key ID hoặc token ID tham chiếu nếu cần; không ghi token value.
-- Không log password, OTP, recovery code, authorization code, refresh token, cookie hoặc private key.
-- Hạn chế dữ liệu cá nhân, pseudonymize identifier khi có thể.
-- Bảo vệ log integrity, access control, retention và time synchronization.
-- Giữ thông tin lỗi chi tiết trong audit nội bộ; response công khai dùng thông báo phù hợp.
+- Log request/correlation ID, issuer, client, resource, tenant, and outcome per policy.
+- Log authentication method, assurance, factor events, and session/token references.
+- Log decisions, actor, subject, and target resources for privileged actions.
+- Log key ID or token ID references when needed; never log token values.
+- Never log passwords, OTPs, recovery codes, authorization codes, refresh tokens, cookies, or private keys.
+- Minimize personal data and pseudonymize identifiers where feasible.
+- Protect log integrity, access control, retention, and time synchronization.
+- Keep detailed error information in internal audits; use appropriate messages in public responses.
 
-Review cũng nên xác định ai có thể đọc log, ai có thể thay đổi retention, và liệu admin có thể xóa dấu vết của chính hành động mình không.
+The review should also establish who can read logs, who can modify retention, and whether an admin can erase traces of their own actions.
 
-## 19. Quy trình thực hiện protocol review
+## 19. Protocol Review Execution Process
 
-Một review thực tế có thể đi theo các bước:
+A practical review can follow these steps:
 
-1. **Chốt scope:** xác định protocol, version, client, issuer, resource, deployment và luồng cần review.
-2. **Thu thập artifact:** specification, sequence diagram, sample request/response đã loại secret, configuration, threat model và error behavior.
-3. **Liệt kê actor/asset/trust boundary:** xác định chủ thể, quyền kiểm soát và nơi chuyển giao trust.
-4. **Vẽ message flow:** bao gồm happy path, failure path, retry, logout, recovery và key rotation.
-5. **Xác minh cryptographic binding:** chữ ký, MAC, encryption, randomness, nonce, audience và channel binding.
-6. **Kiểm tra protocol-specific rules:** OAuth/OIDC, SAML, WebAuthn, certificate hoặc custom protocol profile.
-7. **Phân tích abuse case:** replay, mix-up, CSRF, redirect, downgrade, token leakage, enumeration và confused deputy.
-8. **Đánh giá lifecycle:** token, session, factor, key, certificate, account linking và revocation.
-9. **Đánh giá failure/availability:** timeout, partial failure, rate limit, retry storm và degraded mode.
-10. **Kiểm tra audit/privacy:** log coverage, secret redaction, retention và incident evidence.
-11. **Xác thực bằng test:** negative tests, integration tests, protocol conformance và security tests trong môi trường được phép.
-12. **Ghi findings:** mô tả điều kiện, impact, evidence, severity, remediation, owner và trạng thái retest.
+1. **Lock scope:** define protocol, version, clients, issuers, resources, deployment, and flows to review.
+2. **Collect artifacts:** specifications, sequence diagrams, sanitized sample requests/responses, configurations, threat models, and error behaviors.
+3. **Enumerate actors/assets/trust boundaries:** identify principals, control domains, and trust handoffs.
+4. **Diagram message flows:** include happy paths, failure paths, retries, logout, recovery, and key rotation.
+5. **Verify cryptographic bindings:** signatures, MACs, encryption, randomness, nonces, audiences, and channel bindings.
+6. **Check protocol-specific rules:** OAuth/OIDC, SAML, WebAuthn, certificates, or custom protocol profiles.
+7. **Analyze abuse cases:** replay, mix-up, CSRF, redirects, downgrades, token leakage, enumeration, and confused deputy.
+8. **Evaluate lifecycle:** tokens, sessions, factors, keys, certificates, account linking, and revocation.
+9. **Evaluate failure/availability:** timeouts, partial failures, rate limits, retry storms, and degraded modes.
+10. **Inspect audit/privacy:** log coverage, secret redaction, retention, and incident evidence.
+11. **Validate via tests:** negative tests, integration tests, protocol conformance, and security tests in authorized environments.
+12. **Record findings:** document conditions, impact, evidence, severity, remediation, owner, and retest status.
 
-Review không kết thúc khi tìm được một lỗi đầu tiên. Cần rà soát các luồng liên quan và xác nhận remediation không mở ra downgrade hoặc regression mới.
+A review does not end upon finding the first bug. Examine related flows and confirm that remediations do not open new downgrade paths or regressions.
 
-## 20. Mẫu ghi nhận finding
+## 20. Finding Recording Template
 
-Mỗi finding nên có:
+Each finding should contain:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| ID/title | Mã và tên ngắn gọn. |
-| Affected flow | Login, token exchange, federation, MFA, recovery hoặc logout. |
-| Preconditions | Điều kiện attacker cần có. |
-| Observation | Message, claim, response hoặc hành vi thực tế. |
-| Expected behavior | Yêu cầu protocol/security control đúng. |
-| Impact | Confidentiality, integrity, authentication, authorization, privacy hoặc availability bị ảnh hưởng. |
-| Severity | Mức độ theo risk methodology của tổ chức. |
-| Evidence | Request/response đã redacted, trace, test case và timestamp. |
-| Recommendation | Thay đổi cụ thể và lý do. |
-| Owner/status | Người chịu trách nhiệm, deadline và kết quả retest. |
+| ID/title | Identifier and concise name. |
+| Affected flow | Login, token exchange, federation, MFA, recovery, or logout. |
+| Preconditions | Conditions the attacker needs. |
+| Observation | Actual message, claim, response, or behavior. |
+| Expected behavior | Correct protocol/security control requirement. |
+| Impact | Affected confidentiality, integrity, authentication, authorization, privacy, or availability. |
+| Severity | Rating per the organization's risk methodology. |
+| Evidence | Redacted requests/responses, traces, test cases, and timestamps. |
+| Recommendation | Specific change and rationale. |
+| Owner/status | Accountable owner, deadline, and retest result. |
 
-Ví dụ finding:
+Example finding:
 
-**Title:** Authorization code callback không ràng buộc với browser transaction.
+**Title:** Authorization code callback is not bound to the browser transaction.
 
-**Observation:** Client nhận code nhưng không kiểm tra state với transaction đã lưu trước khi đổi code.
+**Observation:** The client receives the code without verifying `state` against the stored transaction before exchanging the code.
 
-**Impact:** Attacker có thể tìm cách gắn callback của một phiên khác vào browser nạn nhân, gây login CSRF hoặc account confusion tùy luồng.
+**Impact:** An attacker may attach a callback from another session to the victim's browser, causing login CSRF or account confusion depending on the flow.
 
-**Recommendation:** Sinh state ngẫu nhiên, lưu gắn với browser session, kiểm tra một lần ở callback và từ chối response không khớp. Dùng PKCE và kiểm tra issuer/redirect URI theo profile.
+**Recommendation:** Generate a random `state`, bind it to the browser session, validate it once at the callback, and reject mismatched responses. Use PKCE and validate issuer/redirect URI per profile.
 
-Finding phải mô tả điều đã quan sát; không khẳng định khai thác thành công nếu mới chỉ có giả thuyết.
+Findings must describe observed facts; do not claim successful exploitation if only a hypothesis exists.
 
-## 21. Ví dụ: review OIDC Authorization Code Flow
+## 21. Example: Reviewing OIDC Authorization Code Flow
 
-Một ứng dụng web dùng OIDC để đăng nhập nhân viên qua IdP doanh nghiệp.
+A web application uses OIDC for employee login via an enterprise IdP.
 
-**Phạm vi:**
+**Scope:**
 
-- Client là confidential web application.
-- IdP là issuer đã được cấu hình.
-- Callback là redirect URI cố định.
-- Ứng dụng cần ID Token để tạo session và access token cho một API nội bộ.
+- Client is a confidential web application.
+- IdP is a configured issuer.
+- Callback is a fixed redirect URI.
+- The application requires an ID Token to create a session and an access token for an internal API.
 
-**Các điểm review:**
+**Review checkpoints:**
 
-1. Client tạo state, nonce và PKCE verifier bằng CSPRNG; lưu transaction state ở server và gắn với browser session.
-2. Authorization request dùng response type/code, redirect URI khớp chính xác và PKCE S256.
-3. Client xác minh issuer/authorization server đã chọn; không cho callback từ IdP khác dùng chung transaction.
-4. Callback kiểm tra state, expiry và transaction chưa được tiêu thụ.
-5. Token request gửi code, redirect URI, client authentication phù hợp và PKCE verifier.
-6. Authorization server xác minh code chưa dùng, đúng client, redirect URI và PKCE challenge.
-7. Client xác minh ID Token: signature, issuer, audience, authorized party khi cần, expiry, issued-at và nonce.
-8. Client kiểm tra assurance/authentication time nếu policy yêu cầu MFA hoặc re-auth.
-9. Client tạo session ID mới sau login, đặt cookie an toàn và không lưu token trong URL/browser storage không phù hợp.
-10. Access token được dùng cho đúng API audience; API xác minh token và authorization độc lập.
-11. Logout và account disable có cơ chế thu hồi session/token phù hợp với kiến trúc.
-12. Error response không tiết lộ account state; log không chứa code, token hoặc cookie.
+1. Client generates `state`, `nonce`, and PKCE verifier using a CSPRNG; stores transaction state server-side bound to the browser session.
+2. Authorization request uses response type `code`, exact-matched redirect URI, and PKCE `S256`.
+3. Client verifies the selected issuer/authorization server; prevents callbacks from other IdPs from sharing the transaction.
+4. Callback validates `state`, expiry, and that the transaction has not been consumed.
+5. Token request sends `code`, redirect URI, appropriate client authentication, and PKCE verifier.
+6. Authorization server verifies the code is unused and matches client, redirect URI, and PKCE challenge.
+7. Client validates ID Token: signature, issuer, audience, authorized party when needed, expiry, issued-at, and nonce.
+8. Client checks assurance/authentication time if policy requires MFA or re-auth.
+9. Client creates a new session ID after login, sets secure cookies, and avoids storing tokens in URLs or inappropriate browser storage.
+10. Access token is used only for the intended API audience; the API independently verifies the token and authorization.
+11. Logout and account disable have session/token revocation mechanisms aligned with the architecture.
+12. Error responses do not disclose account state; logs do not contain codes, tokens, or cookies.
 
-**Negative test cần có:**
+**Required negative tests:**
 
-- State thiếu, sai, hết hạn hoặc đã dùng.
-- Nonce không khớp.
-- PKCE verifier sai.
-- Redirect URI khác registered URI.
-- Issuer hoặc audience sai.
-- ID Token hết hạn hoặc chữ ký không hợp lệ.
-- Callback từ issuer khác với issuer của transaction.
-- Authorization code được replay.
-- Token có audience dành cho API khác.
-- Session ID cũ được giữ lại sau authentication.
+- Missing, wrong, expired, or reused `state`.
+- Mismatched `nonce`.
+- Wrong PKCE verifier.
+- Redirect URI different from the registered URI.
+- Wrong issuer or audience.
+- Expired ID Token or invalid signature.
+- Callback from a different issuer than the transaction's issuer.
+- Replayed authorization code.
+- Token with an audience intended for a different API.
+- Old session ID retained after authentication.
 
-Kết quả review cần nêu rõ profile/standard version áp dụng, cấu hình client/IdP và những giả định chưa được xác minh.
+Review results must state the applicable profile/standard version, client/IdP configuration, and any unverified assumptions.
 
-## 22. Các lỗi protocol review thường gặp
+## 22. Common Protocol Review Mistakes
 
-| Lỗi review | Hậu quả | Cách khắc phục |
+| Review Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ đọc happy path | Bỏ sót lỗi callback, timeout, retry và recovery. | Vẽ cả success, failure và lifecycle flow. |
-| Chỉ kiểm tra thuật toán | Chữ ký mạnh vẫn có thể bị dùng sai audience hoặc transaction. | Review message binding, claims và receiver validation. |
-| Tin token vì chữ ký hợp lệ | Token có thể sai issuer, audience, type hoặc hết hạn. | Kiểm tra toàn bộ claim/profile cần thiết. |
-| Gộp state, nonce và PKCE thành một kiểm soát | Mỗi cơ chế có mục đích và điểm kiểm tra khác nhau. | Kiểm tra độc lập theo protocol. |
-| Bỏ qua multi-issuer mix-up | Code/assertion có thể bị gửi tới sai issuer. | Gắn issuer với transaction và kiểm tra callback. |
-| Không kiểm tra one-time use | Code, OTP hoặc assertion có thể replay. | Atomic consume, expiry và replay cache. |
-| Bỏ qua account recovery | Đường yếu có thể vượt qua login mạnh. | Review recovery/factor enrollment như protocol đặc quyền. |
-| Chỉ tin private network/header | Caller có thể giả mạo identity context. | Xác thực workload và bảo vệ context tại từng boundary. |
-| Không review key lifecycle | Rotation/compromise làm hệ thống từ chối hoặc tin key sai. | Review publish, overlap, revoke và emergency procedure. |
-| Bỏ qua error timing/privacy | Response có thể tạo account/factor enumeration. | Review body, status, headers, redirects và timing. |
-| Không thử lỗi phân tán | Timeout có thể tạo session/token trùng hoặc revoke không chắc chắn. | Test unknown outcome, retry, idempotency và reconciliation. |
-| Findings không có evidence | Khó ưu tiên, sửa và retest. | Ghi precondition, observation, impact và test evidence. |
+| Reading only the happy path | Misses callback errors, timeouts, retries, and recovery. | Diagram success, failure, and lifecycle flows. |
+| Checking only algorithms | Strong signatures can still be misused for wrong audiences or transactions. | Review message binding, claims, and receiver validation. |
+| Trusting a token because signature is valid | Token may have wrong issuer, audience, type, or be expired. | Validate all required claims/profile rules. |
+| Conflating state, nonce, and PKCE as one control | Each mechanism has a distinct purpose and check point. | Verify each independently per protocol. |
+| Ignoring multi-issuer mix-up | Codes/assertions may be sent to the wrong issuer. | Bind issuer to the transaction and verify on callback. |
+| Not checking one-time use | Codes, OTPs, or assertions can be replayed. | Atomic consumption, expiry, and replay cache. |
+| Ignoring account recovery | A weak path can bypass strong login. | Review recovery/factor enrollment as privileged protocols. |
+| Trusting only private networks/headers | Callers can spoof identity context. | Authenticate workloads and protect context at every boundary. |
+| Not reviewing key lifecycle | Rotation/compromise causes outages or trusting wrong keys. | Review publishing, overlap, revocation, and emergency procedures. |
+| Ignoring error timing/privacy | Responses can enable account/factor enumeration. | Review body, status, headers, redirects, and timing. |
+| Not testing distributed failures | Timeouts can create duplicate sessions/tokens or uncertain revocation. | Test unknown outcomes, retries, idempotency, and reconciliation. |
+| Findings without evidence | Hard to prioritize, fix, and retest. | Record preconditions, observations, impact, and test evidence. |
 
-## 23. Checklist protocol review
+## 23. Protocol Review Checklist
 
-Trước khi phê duyệt một protocol hoặc thay đổi authentication, hãy kiểm tra:
+Before approving a protocol or authentication change, check:
 
-1. Scope, protocol version, actor, asset và trust boundary đã được ghi rõ chưa?
-2. Có message sequence cho happy path, failure path, retry, logout và recovery không?
-3. Mỗi bên xác minh đúng peer, issuer, audience và protocol role không?
-4. Signature/MAC/encryption dùng primitive, key và algorithm allowlist phù hợp không?
-5. Randomness, nonce, state, challenge, timestamp và one-time use có đúng không?
-6. Message có chống replay, mix-up, CSRF, redirect abuse và downgrade không?
-7. Subject, actor, client, tenant, resource và scope có được phân biệt/ràng buộc không?
-8. OAuth/OIDC có PKCE, state, nonce, redirect URI và token validation đúng profile không?
-9. SAML assertion có signature coverage, audience, recipient, time condition và replay protection không?
-10. WebAuthn có kiểm tra challenge, origin, RP ID, signature và user verification không?
-11. MFA/factor enrollment/recovery có binding, rate limit và fallback policy phù hợp không?
-12. Session/cookie/logout/revocation có lifecycle và anti-CSRF phù hợp không?
-13. Key, certificate, metadata và protocol version có rotation, expiry và emergency revoke không?
-14. Error response, timing, privacy và log redaction có được đánh giá không?
-15. Timeout, retry, idempotency, partial failure và degraded mode có an toàn không?
-16. Authorization có chống confused deputy, cross-tenant access và quyền vượt scope không?
-17. Có negative tests, conformance tests và test cho race/replay không?
-18. Findings có evidence, impact, owner, remediation và retest status không?
+1. Are scope, protocol version, actors, assets, and trust boundaries clearly documented?
+2. Are message sequences defined for happy paths, failure paths, retries, logout, and recovery?
+3. Does each party verify the right peer, issuer, audience, and protocol role?
+4. Do signatures/MACs/encryption use appropriate primitives, keys, and algorithm allowlists?
+5. Are randomness, nonces, state, challenges, timestamps, and one-time use implemented correctly?
+6. Are messages protected against replay, mix-up, CSRF, redirect abuse, and downgrades?
+7. Are subject, actor, client, tenant, resource, and scope distinguished/bound?
+8. Does OAuth/OIDC enforce PKCE, state, nonce, redirect URI, and token validation per profile?
+9. Do SAML assertions enforce signature coverage, audience, recipient, time conditions, and replay protection?
+10. Does WebAuthn validate challenge, origin, RP ID, signature, and user verification?
+11. Do MFA/factor enrollment/recovery enforce binding, rate limits, and appropriate fallback policies?
+12. Do sessions/cookies/logout/revocation have proper lifecycles and anti-CSRF controls?
+13. Do keys, certificates, metadata, and protocol versions have rotation, expiry, and emergency revocation?
+14. Have error responses, timing, privacy, and log redaction been evaluated?
+15. Are timeouts, retries, idempotency, partial failures, and degraded modes safe?
+16. Does authorization protect against confused deputy, cross-tenant access, and privilege escalation beyond scope?
+17. Are negative tests, conformance tests, and race/replay tests in place?
+18. Do findings include evidence, impact, owner, remediation, and retest status?
 
-**Kết luận:** Protocol review phải đánh giá cách các bên trao đổi và xác minh message trong toàn bộ vòng đời authentication, từ khởi tạo request tới token, session, logout, recovery và key rotation. Hãy mô hình hóa actor/trust boundary, kiểm tra cryptographic binding, freshness, issuer/audience, replay, downgrade, error handling và authorization ở resource đích. Một thuật toán mạnh hoặc một chữ ký hợp lệ không đủ để chứng minh toàn giao thức an toàn; kết luận cần dựa trên message flow, cấu hình thực tế, negative tests và evidence có thể kiểm tra.
+**Conclusion:** A protocol review must evaluate how parties exchange and verify messages across the entire authentication lifecycle—from request initiation through tokens, sessions, logout, recovery, and key rotation. Model actors and trust boundaries, and verify cryptographic bindings, freshness, issuer/audience, replay, downgrades, error handling, and authorization at the target resource. A strong algorithm or valid signature alone is not enough to prove an entire protocol secure; conclusions must rest on message flows, actual configurations, negative tests, and verifiable evidence.

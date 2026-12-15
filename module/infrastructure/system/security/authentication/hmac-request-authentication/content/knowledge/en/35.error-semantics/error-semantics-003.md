@@ -1,12 +1,12 @@
-# Thiếu Authorization header: error semantics khi xác thực HTTP request bằng HMAC
+# Missing Authorization Header: Error Semantics in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh: request không mang thông tin xác thực
+## 1. Context: Request Lacks Authentication Information
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server chia sẻ một secret hoặc một tập khóa có quản lý phiên bản. Client tính HMAC trên **canonical request** theo hợp đồng ký: HTTP method, URI, header được chọn và/hoặc hash của body. Service xác minh chữ ký, kiểm tra timestamp/nonce chống replay, chọn khóa đang hợp lệ khi key rotation và tạo principal cho bước phân quyền.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server share a secret or a versioned key set. The client computes an HMAC over a **canonical request** per the signing contract: HTTP method, URI, selected headers, and/or body hash. The service verifies the signature, checks timestamp/nonce against replay, selects the active key during key rotation, and builds a principal for authorization.
 
-Chương **Error semantics** tập trung vào ý nghĩa của phản hồi HTTP khi một bước bảo mật thất bại. Chủ đề này xử lý một trường hợp đầu tiên và rất thường gặp: **request tới endpoint bắt buộc HMAC nhưng không có header `Authorization` mà hợp đồng yêu cầu**.
+The **Error semantics** chapter focuses on the meaning of HTTP responses when a security step fails. This topic addresses a primary and very common case: **a request arrives at an HMAC-mandatory endpoint without the `Authorization` header required by the contract**.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -16,7 +16,7 @@ Content-Type: application/json
 {"sku":"A12","quantity":2}
 ```
 
-Nếu hợp đồng yêu cầu chữ ký nằm trong `Authorization`, request trên **chưa cung cấp credential cần thiết để server xác thực**. Response thường đúng là:
+If the contract requires the signature inside `Authorization`, the request above **has not supplied the credentials needed for the server to authenticate it**. The typically correct response is:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -27,104 +27,104 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-Header `WWW-Authenticate: HMAC realm="signed-api"` chỉ là **ví dụ về một authentication scheme riêng do API định nghĩa**. Không tồn tại quy tắc chung rằng tất cả API HMAC đều sử dụng cú pháp hay tên scheme này; client/server phải thống nhất cụ thể hợp đồng challenge và credential. Với HTTP authentication, phản hồi `401` cần có ít nhất một `WWW-Authenticate` challenge thích hợp.
+The `WWW-Authenticate: HMAC realm="signed-api"` header is merely an **example of a custom authentication scheme defined by the API**. There is no universal rule that all HMAC APIs use this exact syntax or scheme name; client and server must explicitly agree on the challenge and credential contract. Under HTTP authentication, a `401` response needs at least one appropriate `WWW-Authenticate` challenge.
 
-**Quy tắc trung tâm:** thiếu `Authorization` trên endpoint buộc dùng credential trong header đó là **thiếu xác thực (authentication)**, không phải bằng chứng rằng client đã xác thực nhưng không có quyền (authorization). Vì vậy không tự động trả `403 Forbidden`.
+**Core rule:** omitting `Authorization` on an endpoint that requires credentials in that header is **missing authentication**, not proof that the client authenticated but lacked permission (authorization). Therefore, do not default to returning `403 Forbidden`.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Quyết định mã HTTP hợp lý cho request thiếu `Authorization`, credential sai và client đã xác thực nhưng thiếu authority.
-2. Thiết kế response `401` ổn định, có challenge hợp lệ theo hợp đồng nhưng không lộ thông tin nhạy cảm.
-3. Xử lý đúng trường hợp public endpoint, CORS preflight và các scheme khác.
-4. Cài đặt đường lỗi trước controller trong Spring Security Servlet và WebFlux.
-5. Phân biệt trường hợp client không gửi header với gateway/proxy làm mất header khi chuyển tiếp.
-6. Kiểm thử không có side effect, cùng các tình huống timestamp/nonce, key rotation và phân quyền.
+1. Choose appropriate HTTP status codes for requests missing `Authorization`, presenting invalid credentials, and authenticated clients lacking authority.
+2. Design a stable `401` response with a contract-compliant challenge that avoids leaking sensitive information.
+3. Properly handle public endpoints, CORS preflight requests, and multiple schemes.
+4. Implement the pre-controller error path in Spring Security Servlet and WebFlux.
+5. Distinguish a client failing to send the header from a gateway/proxy stripping the header in transit.
+6. Write tests confirming no side effects, along with timestamp/nonce, key rotation, and authorization cases.
 
-## 2. Định nghĩa “thiếu Authorization header” theo hợp đồng API
+## 2. Defining “Missing Authorization Header” per the API Contract
 
-`Authorization` là tên HTTP request header tiêu chuẩn dùng mang credential cho một authentication scheme. Trong HTTP, **tên header không phân biệt chữ hoa/chữ thường**: `Authorization`, `authorization` và `AUTHORIZATION` đều cùng một field name về mặt ngữ nghĩa.
+`Authorization` is the standard HTTP request header name used to carry credentials for an authentication scheme. In HTTP, **header names are case-insensitive**: `Authorization`, `authorization`, and `AUTHORIZATION` share the exact same field-name semantics.
 
-Tuy nhiên, HMAC không bắt buộc phải dùng header này. Một số API đặt chữ ký trong `X-Signature` và `keyId`, timestamp, nonce ở header riêng; một số dùng hệ thống HTTP Message Signatures. Bài này giả định hợp đồng yêu cầu:
+However, HMAC is not required to use this header. Some APIs place the signature in `X-Signature` and put `keyId`, timestamp, and nonce in separate headers; others use HTTP Message Signatures. This lesson assumes a contract requiring:
 
 ```http
 Authorization: HMAC keyId="client-42",ts="1795834800",nonce="n-abc123",sig="BASE64_SIGNATURE"
 ```
 
-Đây là **định dạng minh họa do dịch vụ tự định nghĩa**. Cần chuẩn hóa grammar chính xác, escaping/quoting, thứ tự tham số (nếu có ý nghĩa), chiều dài, mã hóa chữ ký và cách từ chối tham số trùng lặp. Không dùng cách parse chuỗi kiểu `split(",")` khi chưa xử lý quoted string và escape.
+This is an **illustrative service-defined format**. Its exact grammar, escaping/quoting, parameter ordering (if significant), length bounds, signature encoding, and duplicate-parameter rejection must be standardized. Do not parse it with naive string splitting like `split(",")` without handling quoted strings and escapes.
 
-Trong hợp đồng này, **thiếu `Authorization`** nghĩa là HTTP request không chứa field đó ở vị trí mà service mong đợi. Phải phân biệt các trạng thái gần nhau:
+Under this contract, **missing `Authorization`** means the HTTP request does not contain that field where the service expects it. Distinguish closely related states:
 
-| Tình trạng request | Ví dụ | Phân loại |
+| Request State | Example | Classification |
 | --- | --- | --- |
-| Không có field `Authorization` | Không có dòng header | Credential bắt buộc bị thiếu |
-| Có field nhưng giá trị rỗng hoặc chỉ có whitespace | `Authorization:` | Credential không sử dụng được |
-| Có scheme khác | `Authorization: Bearer abc` | Scheme không được API HMAC chấp nhận, trừ khi policy cho phép |
-| Có scheme HMAC nhưng thiếu `sig` | `Authorization: HMAC keyId="a"` | Credential HMAC thiếu thành phần |
-| Có signature nhưng sai | `Authorization: HMAC ...sig="bad"` | Xác thực thất bại |
-| Có nhiều field `Authorization` hoặc nhiều giá trị gây mơ hồ | Hai dòng header `Authorization` | Từ chối ambiguity theo hợp đồng |
-| Đủ credential và chữ ký hợp lệ, nhưng thiếu `orders:create` | HMAC hợp lệ | Lỗi phân quyền |
-| Endpoint công khai không yêu cầu HMAC | `GET /api/health` | Không phải lỗi, nếu policy thực sự cho phép anonymous |
+| No `Authorization` field | Header line absent | Required credential is missing |
+| Field present, empty or whitespace-only | `Authorization:` | Unusable credential |
+| Different scheme | `Authorization: Bearer abc` | Scheme not accepted by the HMAC API, unless policy allows |
+| HMAC scheme present but missing `sig` | `Authorization: HMAC keyId="a"` | HMAC credential missing a component |
+| Signature present but wrong | `Authorization: HMAC ...sig="bad"` | Authentication failed |
+| Multiple `Authorization` fields or ambiguous values | Two `Authorization` header lines | Reject ambiguity per contract |
+| Complete credentials and valid signature, missing `orders:create` | Valid HMAC | Authorization failure |
+| Public endpoint not requiring HMAC | `GET /api/health` | Not an error, if policy genuinely allows anonymous access |
 
-Không nhất thiết trả cùng mã giữa header **thiếu** và credential **sai cú pháp**; với endpoint có bắt buộc HTTP authentication, `401` thường được dùng cho credential vắng mặt/không hợp lệ, còn một số lỗi định dạng request có thể nhận `400` theo hợp đồng. Dù chọn phương án nào, cần thống nhất xuyên suốt client, gateway và service.
+Missing headers and syntactically invalid credentials do not strictly have to return identical codes; on endpoints enforcing HTTP authentication, `401` is commonly used for absent/invalid credentials, while some request-formatting errors may receive `400` per contract. Whichever approach is chosen, keep it consistent across client, gateway, and service.
 
-**Lưu ý đặc biệt:** trường hợp “thiếu `Authorization`” chỉ có ý nghĩa nếu contract thực sự yêu cầu credential trong header đó. Nếu API dùng `X-Signature` và không dùng `Authorization`, sự vắng mặt của `Authorization` tự nó **không phải lỗi**. Hãy kiểm tra đúng bộ header mà version của scheme yêu cầu.
+**Special note:** the “missing `Authorization`” case only applies if the contract actually requires credentials in that header. If the API uses `X-Signature` and does not use `Authorization`, the absence of `Authorization` by itself is **not an error**. Always inspect the exact header set required by the scheme version.
 
-## 3. Vì sao response nên là 401, không phải 403?
+## 3. Why Should the Response Be 401, Not 403?
 
-HTTP `401 Unauthorized` có tên dễ gây hiểu nhầm: về mặt ngữ nghĩa, nó nói rằng request **chưa có thông tin xác thực hợp lệ cho tài nguyên được bảo vệ**. HTTP `403 Forbidden` nói rằng server hiểu request nhưng từ chối thực hiện; trong mô hình Spring Security phổ biến, đây là trường hợp **principal đã xác thực nhưng thiếu quyền truy cập**.
+HTTP `401 Unauthorized` has a misleading name: semantically, it states that the request **lacks valid authentication credentials for the protected resource**. HTTP `403 Forbidden` states that the server understood the request but refuses to authorize it; in the common Spring Security model, this represents an **authenticated principal lacking access permissions**.
 
-| Trạng thái bảo mật | Ví dụ | HTTP thường dùng | Client nên làm gì? |
+| Security State | Example | Typical HTTP Code | What Should the Client Do? |
 | --- | --- | --- | --- |
-| Chưa gửi HMAC credential | Thiếu `Authorization` | `401` | Cung cấp header/challenge scheme hợp lệ |
-| Credential thiếu thành phần hoặc signature sai | `sig` không hợp lệ | `401` theo hợp đồng | Kiểm tra cách ký, key, thời gian và encoding |
-| Timestamp quá hạn hoặc nonce đã dùng | Replay/freshness thất bại | Thường `401` theo hợp đồng | Tạo request mới theo chính sách timestamp/nonce |
-| Đã xác thực, authority thiếu | `orders:read` nhưng cần `orders:create` | `403` | Kiểm tra quyền, không chỉ ký lại |
-| Body/URL không hợp lệ ở tầng HTTP hoặc nghiệp vụ | Malformed JSON sau khi đã xác thực | `400` / `415` | Sửa request |
-| Key store hoặc nonce store không khả dụng | Không thể xác minh an toàn | `5xx` thích hợp, ví dụ `503` | Retry theo chính sách vận hành; server phải fail closed |
+| No HMAC credential sent | Missing `Authorization` | `401` | Supply valid header/challenge scheme |
+| Credential missing component or wrong signature | Invalid `sig` | `401` per contract | Check signing logic, key, time, and encoding |
+| Expired timestamp or used nonce | Replay/freshness failed | Usually `401` per contract | Construct a new request per timestamp/nonce policy |
+| Authenticated, lacking authority | Has `orders:read` but needs `orders:create` | `403` | Fix permissions, do not merely re-sign |
+| Invalid body/URL at HTTP or business layer | Malformed JSON after authentication | `400` / `415` | Fix the request |
+| Key store or nonce store unavailable | Cannot verify safely | Appropriate `5xx`, e.g., `503` | Retry per operational policy; server must fail closed |
 
-Trong Spring Security, một `AccessDeniedException` khi request còn anonymous có thể được chuyển sang `AuthenticationEntryPoint` để trả `401`. Với principal đã xác thực, lỗi phân quyền thường đi tới `AccessDeniedHandler` để trả `403`.
+In Spring Security, an `AccessDeniedException` while the request is still anonymous can be routed to `AuthenticationEntryPoint` to return `401`. For an authenticated principal, permission errors normally go to `AccessDeniedHandler` to return `403`.
 
-Điều này không đồng nghĩa mọi loại `AccessDeniedException` đều mặc nhiên là `403` hoặc mọi lỗi `AuthenticationException` đều phải ném ra từ cùng một vị trí. **Vị trí filter và handler quyết định cách exception được dịch thành HTTP response**.
+This does not mean every `AccessDeniedException` defaults to `403` or every `AuthenticationException` is thrown from the same spot. **Filter placement and handler wiring determine how exceptions translate into HTTP responses**.
 
-### Phân biệt authentication với authorization bằng ví dụ
+### Illustrating Authentication vs. Authorization by Example
 
 ```text
-A. Không có Authorization:
-    HMAC filter/entry point -> 401 -> controller KHÔNG chạy
+A. Missing Authorization:
+    HMAC filter/entry point -> 401 -> controller DOES NOT RUN
 
-B. Có Authorization nhưng HMAC không khớp:
-    HMAC verifier/failure handler -> 401 -> controller KHÔNG chạy
+B. Authorization present, HMAC mismatch:
+    HMAC verifier/failure handler -> 401 -> controller DOES NOT RUN
 
-C. HMAC hợp lệ, client thiếu orders:create:
-    Xác thực thành công -> authorization -> 403
+C. Valid HMAC, client lacks orders:create:
+    Authentication succeeds -> authorization -> 403
 
-D. HMAC hợp lệ, đủ orders:create:
-    Xác thực -> authorization thành công -> controller xử lý
+D. Valid HMAC, has orders:create:
+    Authentication -> authorization succeeds -> controller handles
 ```
 
-Trong trường hợp C, request đã có principal; trả `401` có thể khiến client lặp lại thao tác ký dù vấn đề thực sự là policy quyền.
+In case C, the request already has a principal; returning `401` could cause the client to repeat signing even though the real issue is a permission policy.
 
-## 4. `WWW-Authenticate` và nội dung phản hồi
+## 4. `WWW-Authenticate` and Response Content
 
-### 4.1. Challenge đi cùng phản hồi 401
+### 4.1. Challenge Accompanying a 401 Response
 
-Theo ngữ nghĩa HTTP authentication, server trả `401` kèm `WWW-Authenticate` để cho biết challenge có thể áp dụng. Trong một API tự định nghĩa scheme HMAC, có thể công bố:
+Under HTTP authentication semantics, a server returning `401` includes `WWW-Authenticate` to indicate applicable challenges. In an API defining a custom HMAC scheme, it can advertise:
 
 ```http
 WWW-Authenticate: HMAC realm="signed-api"
 ```
 
-`realm` mô tả không gian bảo vệ theo hợp đồng server. Nếu API hỗ trợ nhiều scheme, response có thể quảng bá nhiều challenge theo quy tắc HTTP. Không phát `WWW-Authenticate: Bearer` nếu API thực tế chỉ chấp nhận HMAC, vì client sẽ hiểu sai cách lấy credential.
+`realm` describes the protection space under the server's contract. If the API supports multiple schemes, the response can advertise multiple challenges per HTTP rules. Never emit `WWW-Authenticate: Bearer` if the API actually only accepts HMAC, as clients will misunderstand how to obtain credentials.
 
-Tài liệu API phải ghi rõ grammar của `Authorization`, canonical fields, key ID, thuật toán HMAC, encoding, timestamp/nonce và vòng đời khóa. Chỉ một challenge ngắn không đủ để mô tả toàn bộ hợp đồng ký.
+The API documentation must specify the `Authorization` grammar, canonical fields, key ID, HMAC algorithm, encoding, timestamp/nonce rules, and key lifecycle. A short challenge alone cannot describe the entire signing contract.
 
-Không nên ghi trực tiếp vào challenge các giá trị có thể làm lộ tình trạng khóa, client ID nhạy cảm hoặc nonce dự kiến. Nếu muốn trả thông tin đồng bộ đồng hồ, phải cân nhắc an toàn và quy ước rõ ràng; đừng tự mở rộng challenge khiến client cũ parse sai.
+Do not place values directly into the challenge that expose key state, sensitive client IDs, or expected nonces. If returning clock-sync hints, evaluate safety and conventions carefully; avoid ad-hoc challenge extensions that break older client parsers.
 
-### 4.2. Body JSON ngắn và nhất quán
+### 4.2. Short and Consistent JSON Body
 
-Một mẫu theo định dạng Problem Details:
+A sample following the Problem Details format:
 
 ```json
 {
@@ -134,58 +134,58 @@ Một mẫu theo định dạng Problem Details:
 }
 ```
 
-Với `type: "about:blank"`, `title` nên phản ánh tên status chuẩn; `detail` nếu có nên nói chung rằng thông tin xác thực không hợp lệ. Response công khai nên tránh đưa ra:
+With `type: "about:blank"`, `title` should reflect the standard status phrase; `detail`, if present, should state generically that authentication credentials are invalid. Public responses should avoid exposing:
 
-- Shared secret hoặc bất kỳ phần nào của secret.
-- Chữ ký HMAC server mong đợi.
-- Nội dung canonical request nguyên vẹn chứa body/header nhạy cảm.
-- Lý do phân biệt `keyId` có tồn tại hay đã bị thu hồi.
-- Thông tin policy tenant, authority chi tiết và request nonce của client khác.
+- The shared secret or any portion of the secret.
+- The server's expected HMAC signature.
+- Intact canonical request content containing sensitive body/headers.
+- Reasons distinguishing whether a `keyId` exists or has been revoked.
+- Tenant policy details, granular authorities, or other clients' request nonces.
 
-Có thể đặt `Cache-Control: no-store` để giảm khả năng lưu trữ response authentication. Với API stateless, không redirect sang form login HTML, không tạo session không cần thiết và không trả `200` cùng body `{"error":"unauthorized"}`.
+`Cache-Control: no-store` can be set to reduce the chance of caching authentication responses. For stateless APIs, never redirect to an HTML login form, never create unnecessary sessions, and never return `200` with `{"error":"unauthorized"}`.
 
-### 4.3. API contract mẫu
+### 4.3. Sample API Contract
 
-| Thuộc tính | Ví dụ lựa chọn |
+| Attribute | Example Choice |
 | --- | --- |
 | Endpoint | `POST /api/orders` |
-| Header bắt buộc | `Authorization` theo scheme HMAC riêng |
-| Thiếu header | `401 Unauthorized` |
+| Required header | `Authorization` using custom HMAC scheme |
+| Missing header | `401 Unauthorized` |
 | Challenge | `WWW-Authenticate: HMAC realm="signed-api"` |
-| Media type lỗi | `application/problem+json` |
-| Body public | `type`, `title`, `status`; thông tin chung |
-| Traceability | Request ID an toàn, gửi bằng header độc lập nếu có |
-| Retry | Client tạo header và chữ ký mới theo canonical contract |
-| Logging | Mã nội bộ `missing_authorization`, route, request ID; không log secret |
+| Error media type | `application/problem+json` |
+| Public body | `type`, `title`, `status`; generic message |
+| Traceability | Safe request ID, sent via separate header if provided |
+| Retry | Client builds fresh header and signature per canonical contract |
+| Logging | Internal code `missing_authorization`, route, request ID; never log secret |
 
-## 5. Phát hiện thiếu header ở đâu trong luồng request?
+## 5. Where in the Request Flow Should Missing Headers Be Detected?
 
-Nơi kiểm tra phụ thuộc kiến trúc authentication, nhưng nên là lớp **trước business handler**, chẳng hạn custom filter trong Spring Security Servlet hoặc `AuthenticationWebFilter` của Spring Security WebFlux.
+Where the check lives depends on the authentication architecture, but it should be a layer **before the business handler**, such as a custom filter in Spring Security Servlet or `AuthenticationWebFilter` in Spring Security WebFlux.
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Endpoint yêu cầu HMAC?"}
-    B -->|Không, public| C["Tiếp tục chain theo policy public"]
-    B -->|Có| D{"Có Authorization hợp lệ về cú pháp?"}
-    D -->|Không| E["AuthenticationEntryPoint\n401 + WWW-Authenticate\nDừng request"]
-    D -->|Có| F["Parse credential / keyId"]
+    A["HTTP request"] --> B{"Endpoint requires HMAC?"}
+    B -->|No, public| C["Continue chain per public policy"]
+    B -->|Yes| D{"Syntactically valid Authorization present?"}
+    D -->|No| E["AuthenticationEntryPoint\n401 + WWW-Authenticate\nStop request"]
+    D -->|Yes| F["Parse credential / keyId"]
     F --> G["Canonical request + HMAC\nTimestamp + nonce + key version"]
-    G -->|Thất bại| H["401 theo hợp đồng\nKhông chạy controller"]
-    G -->|Thành công| I["Authenticated principal"]
-    I --> J{"Authority/tenant hợp lệ?"}
-    J -->|Không| K["403 Forbidden"]
-    J -->|Có| L["Controller/service"]
+    G -->|Failed| H["401 per contract\nController does not run"]
+    G -->|Succeeded| I["Authenticated principal"]
+    I --> J{"Valid authority/tenant?"}
+    J -->|No| K["403 Forbidden"]
+    J -->|Yes| L["Controller/service"]
 ```
 
-Kiểm tra vắng mặt của header thường có thể làm rất sớm, **trước khi đọc body lớn để tính HMAC**, vì nếu contract bắt buộc `Authorization` thì khi thiếu đã đủ để từ chối request. Tuy vậy, gateway hoặc framework có thể có các kiểm tra tổng quát về kích thước, framing, CORS, routing ở phía trước; mã `413`, `400` hoặc lỗi transport có thể xuất hiện trước filter tùy kiến trúc. Đừng cam kết rằng mọi request thiếu header đều chắc chắn nhận `401` nếu bản thân request không thể được xử lý ở tầng HTTP.
+Checking for header absence can typically happen very early, **before reading a large body to compute HMAC**, since if the contract requires `Authorization`, its absence is already enough to reject the request. Still, gateways or frameworks may run generic checks for size, framing, CORS, and routing beforehand; `413`, `400`, or transport errors can occur before the filter depending on architecture. Do not promise that every headerless request is guaranteed `401` when the request itself cannot even be processed at the HTTP layer.
 
-Khi đã có header, verifier vẫn phải xác minh đầy đủ: hiện diện của header **không có nghĩa HMAC hợp lệ**.
+When the header is present, the verifier must still perform full verification: presence of the header **does not mean the HMAC is valid**.
 
-## 6. Ví dụ Spring Security Servlet / Spring MVC
+## 6. Spring Security Servlet / Spring MVC Example
 
-Đoạn sau minh họa custom `OncePerRequestFilter` dành cho `/api/**`. Nó chỉ xử lý bước **thiếu `Authorization` và xác thực credential**; phần tính HMAC, timestamp/nonce và key rotation được tách vào `HmacRequestAuthenticator`.
+The following snippet illustrates a custom `OncePerRequestFilter` for `/api/**`. It handles only **missing `Authorization` and credential verification**; HMAC calculation, timestamp/nonce checks, and key rotation are isolated inside `HmacRequestAuthenticator`.
 
-### 6.1. Interface của verifier
+### 6.1. Verifier Interface
 
 ```java
 @FunctionalInterface
@@ -196,9 +196,9 @@ interface HmacRequestAuthenticator {
 }
 ```
 
-Triển khai `authenticate` phải parse scheme, key ID và signature; xác minh canonical method/URI/header/body nếu hợp đồng có ký body; kiểm tra freshness/nonce và trả principal/authorities do server tin cậy tạo ra. Không được trả một `Authentication` đã xác thực khi chỉ mới đọc thấy chuỗi `Authorization`.
+Implementations of `authenticate` must parse the scheme, key ID, and signature; verify canonical method/URI/headers/body if the contract signs the body; check freshness/nonce; and return a server-trusted principal and authorities. Never return an authenticated `Authentication` merely upon seeing an `Authorization` string.
 
-### 6.2. Filter phân nhánh rõ ràng
+### 6.2. Filter with Clear Branching
 
 ```java
 public final class HmacHeaderAuthenticationFilter
@@ -216,7 +216,7 @@ public final class HmacHeaderAuthenticationFilter
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        // Một endpoint công khai được định nghĩa cụ thể.
+        // An explicitly defined public endpoint.
         return "/api/health".equals(request.getServletPath());
     }
 
@@ -258,24 +258,24 @@ public final class HmacHeaderAuthenticationFilter
         context.setAuthentication(authenticated);
         SecurityContextHolder.setContext(context);
 
-        // Ngoài catch: để authorization/exception translation phía sau xử lý.
+        // Outside catch: let downstream authorization/exception translation handle it.
         chain.doFilter(request, response);
     }
 }
 ```
 
-Các import được lược: `java.util.Collections`, `java.util.List`, `jakarta.servlet.*`, `jakarta.servlet.http.*`, `org.springframework.http.HttpHeaders` và các lớp Spring Security tương ứng. Code này giả định filter chỉ chạy trong security chain bảo vệ API và bộ verifier chịu trách nhiệm giới hạn/parse credential. Nếu verifier đọc request body, phải truyền một **request wrapper phát lại body** xuống chain; việc đọc body từ `request.getInputStream()` rồi gửi nguyên request có thể khiến `@RequestBody` ở controller nhận EOF.
+Imports are omitted (`java.util.Collections`, `java.util.List`, `jakarta.servlet.*`, `jakarta.servlet.http.*`, `org.springframework.http.HttpHeaders`, and corresponding Spring Security classes). This code assumes the filter runs solely inside the API-protecting security chain and the verifier enforces credential size limits/parsing. If the verifier reads the request body, a **body-replaying request wrapper** must be passed down the chain; reading from `request.getInputStream()` and forwarding the raw request can cause `@RequestBody` in controllers to hit EOF.
 
-**Những điều quan trọng trong ví dụ:**
+**Key details in this example:**
 
-- `getHeaders(...)` cho phép nhận diện nhiều giá trị thay vì tùy tiện lấy `getHeader(...)` đầu tiên khi có duplicate field. Nếu proxy gộp header thành một chuỗi, parser cũng phải từ chối grammar mơ hồ theo hợp đồng.
-- `values.get(0).isBlank()` chỉ hợp lệ khi danh sách có đúng một phần tử và giá trị không `null` theo contract Servlet API. Kiểm tra chỉ xác nhận sự hiện diện, verifier vẫn phải validate scheme và tham số.
-- Trong nhánh lỗi, gọi entry point rồi **`return`**; không gọi tiếp `chain.doFilter`.
-- Không bao `chain.doFilter` trong khối `catch (AuthenticationException)` của verifier: lỗi của filter/controller phía sau phải được xử lý bởi thành phần sở hữu chúng.
-- `SecurityContextHolder.createEmptyContext()` tạo context độc lập cho danh tính đã xác minh; `SecurityContextHolderFilter` trong cấu hình tiêu chuẩn dọn context theo vòng đời request.
-- `InsufficientAuthenticationException` là một `AuthenticationException` thích hợp để biểu diễn yêu cầu chưa cung cấp credential đầy đủ. Message nội bộ này không được tự động echo sang response.
+- `getHeaders(...)` detects multiple values instead of arbitrarily taking the first via `getHeader(...)` on duplicate fields. If a proxy folds headers into one string, the parser must also reject ambiguous grammar per contract.
+- `values.get(0).isBlank()` is only safe when the list has exactly one element and the value is non-null per the Servlet API contract. This check confirms presence only; the verifier still validates scheme and parameters.
+- In the failure branch, invoke the entry point and **`return`**; never continue to `chain.doFilter`.
+- Do not wrap `chain.doFilter` inside the verifier's `catch (AuthenticationException)` block: errors from downstream filters/controllers must be handled by the components that own them.
+- `SecurityContextHolder.createEmptyContext()` creates an isolated context for the verified identity; `SecurityContextHolderFilter` in standard setups cleans up the context per request lifecycle.
+- `InsufficientAuthenticationException` is an `AuthenticationException` well suited for representing a request lacking complete credentials. This internal message must not be echoed automatically into the response.
 
-### 6.3. SecurityFilterChain và entry point 401
+### 6.3. SecurityFilterChain and 401 Entry Point
 
 ```java
 @Bean
@@ -330,26 +330,26 @@ SecurityFilterChain signedApi(
 }
 ```
 
-Đây là wiring minh họa Spring Security 6 với namespace Jakarta. Các import cấu hình được lược. `HmacRequestAuthenticator` phải do ứng dụng cung cấp.
+This is illustrative Spring Security 6 wiring with the Jakarta namespace. Configuration imports are omitted. `HmacRequestAuthenticator` must be provided by the application.
 
-- `securityMatcher` xác định chain cho `/api/**`. Nếu có nhiều security chain, cần đảm bảo không có chain đặt trước nuốt request thuộc API HMAC.
-- `requestMatchers("/api/health").permitAll()` không tự tắt custom filter: `shouldNotFilter` ở ví dụ đồng bộ với chính sách public.
-- Mặc dù filter chạy trước `ExceptionTranslationFilter`, nó đã tự gọi entry point khi thiếu/không hợp lệ `Authorization`; không mặc nhiên trông đợi `ExceptionTranslationFilter` bắt exception phát sinh **trước nó**.
-- Khi HMAC hợp lệ, `AuthorizationFilter` tiếp tục kiểm tra `orders:create` và dùng denied handler trả `403` nếu thiếu.
-- Tắt CSRF chỉ thích hợp với API stateless sử dụng credential trong header, không dựa vào cookie session của trình duyệt. Nếu có web login, tách chain và cấu hình CSRF thích hợp.
-- Đừng đồng thời đăng ký custom HMAC filter làm servlet filter toàn cục và Spring Security filter; điều đó có thể tạo lần chạy ngoài thứ tự hoặc chạy lặp.
+- `securityMatcher` scopes the chain to `/api/**`. With multiple security chains, ensure no earlier chain swallows requests intended for the HMAC API.
+- `requestMatchers("/api/health").permitAll()` does not automatically disable custom filters: `shouldNotFilter` in the example aligns with the public policy.
+- Even though the filter runs before `ExceptionTranslationFilter`, it directly calls the entry point when `Authorization` is missing/invalid; do not passively expect `ExceptionTranslationFilter` to catch exceptions thrown **before it**.
+- When the HMAC is valid, `AuthorizationFilter` proceeds to check `orders:create` and uses the denied handler to return `403` if missing.
+- Disabling CSRF is appropriate only for stateless APIs using header-based credentials rather than browser session cookies. If there is web login, separate the chains and configure CSRF properly.
+- Never simultaneously register a custom HMAC filter as a global servlet filter and as a Spring Security filter; doing so can cause out-of-order or duplicate execution.
 
-### 6.4. Khi để AuthorizationFilter phát hiện request anonymous
+### 6.4. Letting AuthorizationFilter Catch Anonymous Requests
 
-Một kiến trúc khác để converter “không có credential” trả về không có authentication attempt và để authorization yêu cầu `authenticated()`. Khi `AuthorizationFilter` từ chối anonymous, `ExceptionTranslationFilter` thường gọi `AuthenticationEntryPoint` trả `401`.
+Another architecture lets a “no credentials” converter return no authentication attempt and lets authorization require `authenticated()`. When `AuthorizationFilter` rejects the anonymous user, `ExceptionTranslationFilter` normally invokes `AuthenticationEntryPoint` to return `401`.
 
-Cách này chỉ an toàn nếu **mọi route bắt buộc HMAC** được policy bảo vệ và không có cơ chế xác thực khác tạo principal được chấp nhận ngoài dự kiến. Với HMAC-only API, việc kiểm tra thiếu header trực tiếp ở filter khiến semantics rõ ràng hơn; cả hai hướng đều cần integration test để không cho request anonymous đến controller.
+This pattern is safe only if **every route requiring HMAC** is protected by policy and no other authentication mechanism unexpectedly populates a principal. For HMAC-only APIs, checking for missing headers directly in the filter makes semantics clearer; both approaches need integration tests preventing anonymous requests from reaching controllers.
 
-## 7. Spring WebFlux: reactive authentication và header thiếu
+## 7. Spring WebFlux: Reactive Authentication and Missing Headers
 
-Spring WebFlux dùng `SecurityWebFilterChain`, `AuthenticationWebFilter`, `ServerAuthenticationConverter`, `ReactiveAuthenticationManager`. Phân loại lỗi vẫn giống HTTP Servlet, nhưng không dùng `HttpServletRequest` và không gọi `block()`.
+Spring WebFlux uses `SecurityWebFilterChain`, `AuthenticationWebFilter`, `ServerAuthenticationConverter`, and `ReactiveAuthenticationManager`. Error classification mirrors HTTP Servlet, except without `HttpServletRequest` and without calling `block()`.
 
-Ví dụ converter cho API yêu cầu HMAC:
+Example converter for an API requiring HMAC:
 
 ```java
 public final class HmacHeaderConverter
@@ -373,7 +373,7 @@ public final class HmacHeaderConverter
                     "HMAC Authorization header is required"));
         }
 
-        // Token này CHƯA xác thực; manager sẽ kiểm HMAC.
+        // This token is NOT YET authenticated; the manager will verify HMAC.
         Authentication candidate =
                 UsernamePasswordAuthenticationToken.unauthenticated(
                         values.get(0), null);
@@ -383,9 +383,9 @@ public final class HmacHeaderConverter
 }
 ```
 
-`AuthenticationWebFilter` được cấu hình với converter này và `ReactiveAuthenticationManager`. Manager parse scheme rồi gọi verifier reactive để tra khóa, dựng canonical request, xác minh signature và chống replay, sau đó trả `Authentication` đã xác thực. Tránh truyền raw shared secret trong token, Reactor Context hoặc log.
+`AuthenticationWebFilter` is configured with this converter and a `ReactiveAuthenticationManager`. The manager parses the scheme and calls the reactive verifier to look up the key, build the canonical request, verify the signature, and guard against replay, returning an authenticated `Authentication`. Avoid carrying the raw shared secret in tokens, Reactor Context, or logs.
 
-Đường lỗi của converter/manager dùng `ServerAuthenticationEntryPointFailureHandler` kết nối `ServerAuthenticationEntryPoint` để trả `401` kèm `WWW-Authenticate`. Ví dụ handler:
+The converter/manager error path uses `ServerAuthenticationEntryPointFailureHandler` wired to `ServerAuthenticationEntryPoint` to return `401` with `WWW-Authenticate`. Example handler:
 
 ```java
 ServerAuthenticationEntryPoint entryPoint = (exchange, ex) -> {
@@ -406,21 +406,21 @@ ServerAuthenticationEntryPoint entryPoint = (exchange, ex) -> {
 };
 ```
 
-Trong cấu hình security, gắn entry point vào `exceptionHandling` và failure handler của `AuthenticationWebFilter`; dùng `NoOpServerSecurityContextRepository` khi API không lưu session. Principal của WebFlux đi qua **Reactor Context**, không nên đọc bằng `SecurityContextHolder` kiểu Servlet.
+In security configuration, wire the entry point into both `exceptionHandling` and the `AuthenticationWebFilter`'s failure handler; use `NoOpServerSecurityContextRepository` when the API does not store sessions. WebFlux principals flow via the **Reactor Context** and should not be read through Servlet-style `SecurityContextHolder`.
 
-Nếu HMAC ký body, converter/verifier cần đọc body reactive bằng `Flux<DataBuffer>` có giới hạn, giải phóng buffer phù hợp và phát lại đúng bytes đã xác minh cho handler. **Thiếu Authorization** có thể bị từ chối trước bước gom body nếu kiến trúc chọn điều đó; đừng làm một request thiếu credential tiêu tốn toàn bộ body buffering một cách không cần thiết. Nếu đã có filter buffering body ở trước authentication, phải đặt limit và kiểm thử đường thiếu header.
+If the HMAC signs the body, the converter/verifier needs to read the reactive body via bounded `Flux<DataBuffer>`, release buffers properly, and replay the exact verified bytes to the handler. **Missing Authorization** can be rejected before buffering the body if the architecture chooses; avoid letting credential-less requests wastefully buffer entire payloads. If a body-buffering filter already sits ahead of authentication, set limits and test the missing-header path.
 
-## 8. Route công khai, CORS preflight và nhiều cơ chế xác thực
+## 8. Public Routes, CORS Preflight, and Multiple Authentication Mechanisms
 
-### 8.1. Endpoint public
+### 8.1. Public Endpoints
 
-`GET /api/health` có thể được cấu hình `permitAll` và skip HMAC theo matcher. Nếu filter vẫn buộc `Authorization` trên route này, client sẽ nhận `401` dù policy cuối cùng cho phép anonymous.
+`GET /api/health` can be configured with `permitAll` and skipped by the HMAC filter via a matcher. If the filter still enforces `Authorization` on that route, clients will receive `401` even though the final policy allows anonymous access.
 
-Cách chọn route public nên rõ ràng, ít và có kiểm thử; không skip toàn bộ `/api/**` khi thiếu header. Với API multi-tenant, một request public không nên tự mang principal có authority cao chỉ vì có header X-Client-Id.
+Public route selection should be explicit, minimal, and tested; never skip all of `/api/**` when the header is missing. In multi-tenant APIs, a public request must not obtain a privileged principal merely by supplying an `X-Client-Id` header.
 
-### 8.2. CORS preflight
+### 8.2. CORS Preflight
 
-Trình duyệt thường gửi một preflight trước request chứa header `Authorization`:
+Browsers typically send a preflight request before a request carrying an `Authorization` header:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -429,21 +429,21 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Preflight thường **không mang `Authorization` chứa HMAC thật**. Nếu API thực sự dùng browser, cấu hình CORS để xử lý preflight **trước** custom HMAC authentication, với allowlist origin/method/header thích hợp. Sau preflight, request business thực vẫn phải gửi signature và được xác minh đầy đủ.
+Preflight requests normally **do not carry an `Authorization` header with a real HMAC**. If the API truly serves browsers, configure CORS to handle preflight **before** custom HMAC authentication, with proper origin/method/header allowlists. After preflight, the actual business request must still send a signature and undergo full verification.
 
-Không xử lý bằng cách cho **mọi** request `OPTIONS` không cần xác thực nếu các endpoint `OPTIONS` thực có thao tác nghiệp vụ hoặc routing khác. Nếu hệ thống machine-to-machine không dùng browser, có thể không cần CORS.
+Do not handle this by allowing **all** `OPTIONS` requests unauthenticated if real `OPTIONS` endpoints perform business or routing operations. If a machine-to-machine system has no browser clients, CORS may not be needed at all.
 
-**Bảo vệ shared secret:** JavaScript chạy trong browser thường không thể giữ bí mật dài hạn khỏi người dùng cuối và script bên thứ ba. Không đưa shared secret HMAC server-to-server vào frontend public; nếu cần browser, cân nhắc backend ký request hoặc một cơ chế xác thực phù hợp trust model.
+**Protecting the shared secret:** JavaScript running in a browser normally cannot keep long-lived secrets confidential from end users and third-party scripts. Never ship a server-to-server HMAC shared secret into a public frontend; if browser access is required, consider backend signing or an authentication mechanism suited to the trust model.
 
-### 8.3. API hỗ trợ nhiều scheme
+### 8.3. APIs Supporting Multiple Schemes
 
-Nếu một API cố ý chấp nhận cả Bearer và HMAC, không nên để HMAC-only filter từ chối mọi request `Authorization: Bearer ...` trước khi Bearer authentication có cơ hội chạy. Cấu hình rõ matcher, chuỗi security filter hoặc authentication manager resolver theo scheme. Mỗi endpoint phải có policy cho scheme nào được chấp nhận và authority nào được công nhận.
+If an API intentionally accepts both Bearer and HMAC, do not let an HMAC-only filter reject every `Authorization: Bearer ...` request before Bearer authentication gets a chance to run. Explicitly configure matchers, security filter chains, or an authentication manager resolver by scheme. Each endpoint must define a policy for which schemes are accepted and which authorities are recognized.
 
-Không suy diễn “thiếu Authorization” đồng nghĩa “chưa xác thực” nếu có cơ chế authentication độc lập, đáng tin cậy khác theo hợp đồng (mTLS chẳng hạn). Ngược lại, không bỏ qua credential bắt buộc của HMAC chỉ vì có một header do client tự khai.
+Do not infer “missing Authorization” means “unauthenticated” if another independent, contractually trusted authentication mechanism is present (such as mTLS). Conversely, do not waive required HMAC credentials merely because a client supplies a self-declared header.
 
-## 9. Gateway/proxy làm mất Authorization header
+## 9. Gateway/Proxy Stripping the Authorization Header
 
-Một nguyên nhân triển khai rất phổ biến của `401` là **client đã gửi `Authorization` nhưng service phía sau proxy không nhận được**. Về quan sát HTTP tại service, header vẫn thiếu, song root cause nằm ở đường chuyển tiếp.
+A very common deployment cause of `401` is **the client sent `Authorization`, but the service behind the proxy never received it**. Observing HTTP at the service, the header is missing, yet the root cause lies along the forwarding path.
 
 ```mermaid
 sequenceDiagram
@@ -451,35 +451,35 @@ sequenceDiagram
     participant G as Gateway
     participant S as HMAC Service
     C->>G: Authorization: HMAC ...
-    Note over G: Policy/transform có thể xóa header
-    G->>S: Request không có Authorization
+    Note over G: Policy/transform may strip the header
+    G->>S: Request without Authorization
     S-->>G: 401 + WWW-Authenticate
     G-->>C: 401
 ```
 
-Các điểm cần xem khi debug:
+Checklist when debugging:
 
-- Gateway có quy tắc strip hoặc rewrite `Authorization` để xử lý scheme khác hay không.
-- Reverse proxy có forward đúng header qua từng hop không.
-- Service có dùng một security chain khác, route khác hoặc filter bypass theo path sau rewrite không.
-- Có HTTP/1.1 và HTTP/2 chuyển đổi, normalization header name, duplicate authorization field gây reject không.
-- Một upstream authentication module có thể đã xác thực tại edge rồi chủ động xóa credential; khi đó cần **hợp đồng danh tính giữa gateway và service** riêng.
+- Does the gateway have rules stripping or rewriting `Authorization` to handle a different scheme?
+- Does the reverse proxy forward the header cleanly across every hop?
+- Does the service hit a different security chain, route, or bypass filter after a path rewrite?
+- Is there an HTTP/1.1-to-HTTP/2 conversion, header-name normalization, or duplicate authorization field causing rejection?
+- Did an upstream authentication module already authenticate at the edge and intentionally strip credentials? If so, a dedicated **identity contract between gateway and service** is required.
 
-Không sửa lỗi bằng cách tin bất kỳ `X-Authenticated-User` hoặc `X-Client-Id` do Internet gửi. Nếu edge xác thực thay cho service, nó phải loại bỏ header identity do client tự khai, truyền assertion qua kênh tin cậy (chẳng hạn mTLS và policy mạng, hoặc token/assertion ký có xác minh), đồng thời service vẫn áp dụng authorization phù hợp. Nếu service có nhiệm vụ **tự xác minh HMAC**, nó cần nhận đủ credential và dữ liệu canonical.
+Never fix this by trusting any Internet-supplied `X-Authenticated-User` or `X-Client-Id`. If the edge authenticates on the service's behalf, it must strip client-asserted identity headers, transmit assertions over a trusted channel (such as mTLS with network policy, or verified signed tokens/assertions), and the service must still enforce appropriate authorization. If the service is responsible for **verifying HMAC itself**, it must receive the full credentials and canonical data.
 
-Một cách chẩn đoán an toàn là log boolean như `authorization_present=true/false`, request ID, route và trusted gateway identifier. Không log giá trị `Authorization`, signature, shared secret hoặc canonical body đầy đủ. Đối chiếu log tại edge và service theo request ID để tìm hop làm mất header.
+A safe diagnostic technique is logging a boolean such as `authorization_present=true/false`, request ID, route, and trusted gateway identifier. Never log the `Authorization` value, signature, shared secret, or full canonical body. Correlate edge and service logs by request ID to locate the hop dropping the header.
 
-### Forwarded header không thay Authorization
+### Forwarded Headers Do Not Replace Authorization
 
-`Forwarded` và `X-Forwarded-*` có thể mô tả scheme, host, client IP hoặc prefix từ proxy, nhưng **không phải credential**. Chúng không thể thay thế `Authorization` bị thiếu.
+`Forwarded` and `X-Forwarded-*` may describe scheme, host, client IP, or prefix from a proxy, but they are **not credentials**. They cannot substitute for a missing `Authorization` header.
 
-Nếu hợp đồng HMAC ký URI/host public, service cần dựng đúng canonical target sau path rewrite bằng metadata proxy **đáng tin cậy**. Đừng lấy `Forwarded` do client tự thêm để “sửa” 401, cũng đừng thử nhiều URI candidate cho đến khi HMAC khớp.
+If the HMAC contract signs the public URI/host, the service needs to reconstruct the canonical target after path rewrites using **trusted** proxy metadata. Never use client-added `Forwarded` headers to “fix” a 401, and never brute-force multiple URI candidates until the HMAC matches.
 
-## 10. HMAC verification sau khi đã có header
+## 10. HMAC Verification Once the Header Is Present
 
-Có header `Authorization` chỉ cho phép đi tiếp đến **bước xác minh**, không cho phép trực tiếp vào controller. Verifier phải có một hợp đồng ký xác định.
+Having the `Authorization` header only permits proceeding to **verification**, not straight to the controller. The verifier must enforce a deterministic signing contract.
 
-Ví dụ canonical form (minh họa, không phải chuẩn chung):
+Example canonical form (illustrative, not a universal standard):
 
 ```text
 HMAC-v1
@@ -491,57 +491,57 @@ BASE64(SHA256(EXACT_BODY_BYTES))
 n-abc123
 ```
 
-Server phải thống nhất với client về cách viết method, raw path/query, signed headers, body bytes, timestamp format, nonce và key ID. Nếu body có JSON tương đương về ngữ nghĩa nhưng bytes khác, SHA-256 sẽ khác nếu hợp đồng ký raw bytes.
+The server must agree with the client on method formatting, raw path/query, signed headers, body bytes, timestamp format, nonce, and key ID. If a body contains semantically equivalent JSON with different bytes, SHA-256 will differ when the contract signs raw bytes.
 
-Các bước xác minh sau khi parse header:
+Verification steps after parsing the header:
 
-1. Chọn credential từ `keyId`, kiểm tra key version còn active hoặc nằm trong overlap rotation; secret chỉ ở server.
-2. Xây canonical request từ dữ liệu thực nhận ở đúng trust boundary; reject ambiguity do gateway rewrite, duplicate signed header hoặc encoding khác hợp đồng.
-3. Tính HMAC đúng thuật toán (ví dụ HMAC-SHA256); decode và so sánh signature bytes bằng thao tác phù hợp giảm rò rỉ thời gian.
-4. Kiểm tra timestamp trong khoảng cho phép và đồng hồ có clock skew theo policy.
-5. Chống replay bằng nonce atomic theo namespace client/credential phù hợp với cửa sổ thời gian; hai request đồng thời cùng nonce không được đều thành công.
-6. Gắn principal và authorities theo ánh xạ tin cậy phía server; kiểm tra quyền truy cập tài nguyên/tenant riêng sau authentication.
+1. Select the credential by `keyId`, checking that the key version is active or within rotation overlap; the secret stays server-side only.
+2. Build the canonical request from data actually received at the proper trust boundary; reject ambiguity from gateway rewrites, duplicate signed headers, or non-conforming encodings.
+3. Compute HMAC with the proper algorithm (e.g., HMAC-SHA256); decode and compare signature bytes using an operation appropriate for reducing timing leaks.
+4. Validate timestamp within the permitted window and clock skew policy.
+5. Guard against replay using an atomic nonce check scoped to the client/credential namespace matching the time window; two concurrent requests with the same nonce must never both succeed.
+6. Attach principal and authorities from trusted server-side mappings; check resource/tenant access permissions separately after authentication.
 
-Một request không có `Authorization` thường có thể bị chặn ở bước 0 mà **không truy cập key store/nonce store**. Không coi missing header là replay: không nên chiếm nonce hoặc tạo bản ghi khóa khi còn chưa có credential cần parse.
+A request missing `Authorization` can normally be rejected at step 0 **without touching the key store or nonce store**. Do not treat a missing header as a replay: never reserve a nonce or create a lock record when there are not even credentials to parse.
 
-Nếu nonce store bị lỗi, server phải **fail closed**; lỗi vận hành thường cần `5xx` thích hợp, không được cho request đi tiếp vì chữ ký “có vẻ đúng”. Tương tự, key rotation không có nghĩa thử tùy ý tất cả secret hoặc cho client chọn key ngoài policy.
+If the nonce store errors out, the server must **fail closed**; operational failures typically require an appropriate `5xx`, never letting the request pass just because the signature “looks valid”. Similarly, key rotation does not mean arbitrarily trying every secret or letting the client select keys outside policy.
 
-## 11. Error semantics và nguy cơ lộ thông tin
+## 11. Error Semantics and Information Disclosure Risk
 
-### 11.1. Response ổn định, log nội bộ có lý do
+### 11.1. Stable Responses, Reason-Tagged Internal Logs
 
-Có thể phân loại sự kiện nội bộ:
+Internal events can be classified as follows:
 
-| Mã log nội bộ | Nguyên nhân | Response công khai |
+| Internal Log Code | Cause | Public Response |
 | --- | --- | --- |
-| `missing_authorization` | Không thấy field bắt buộc | `401` chung |
-| `blank_authorization` | Header có nhưng trống | `401` chung |
-| `ambiguous_authorization` | Duplicate hoặc giá trị không xác định | `401` hoặc `400` theo hợp đồng |
-| `unsupported_auth_scheme` | Scheme không được phép | `401` chung |
-| `invalid_hmac_signature` | HMAC mismatch | `401` chung |
-| `hmac_replay_detected` | Nonce đã dùng | `401` chung theo hợp đồng |
-| `insufficient_authority` | Principal hợp lệ thiếu quyền | `403` |
-| `nonce_store_unavailable` | Không thể bảo đảm chống replay | `5xx` thích hợp |
+| `missing_authorization` | Required field absent | Generic `401` |
+| `blank_authorization` | Header present but blank | Generic `401` |
+| `ambiguous_authorization` | Duplicate or indeterminate value | `401` or `400` per contract |
+| `unsupported_auth_scheme` | Disallowed scheme | Generic `401` |
+| `invalid_hmac_signature` | HMAC mismatch | Generic `401` |
+| `hmac_replay_detected` | Nonce already used | Generic `401` per contract |
+| `insufficient_authority` | Valid principal lacks permission | `403` |
+| `nonce_store_unavailable` | Cannot guarantee anti-replay | Appropriate `5xx` |
 
-Ghi lý do khác nhau trong log để hỗ trợ vận hành, nhưng hạn chế thông tin public nhằm tránh oracle tiết lộ key ID, trạng thái revoke hoặc chi tiết chữ ký. Metric thiếu header tăng đột ngột sau deploy gateway thường gợi ý mất header; chỉ dựa vào metric không đủ kết luận nguyên nhân, cần trace theo hop.
+Log distinct reasons to aid operations, but restrict public output to avoid oracles disclosing key IDs, revocation state, or signature details. A sudden spike in missing-header metrics after a gateway deployment often hints at header stripping; metrics alone cannot prove root cause—trace hop-by-hop.
 
-### 11.2. Không biến lỗi hạ tầng thành “thiếu header”
+### 11.2. Do Not Turn Infrastructure Errors into “Missing Header”
 
-Nếu key store lỗi khi đã đọc được credential, việc chuyển mọi exception thành `401 missing_authorization` là sai và làm khó vận hành. Để lỗi hạ tầng đi qua error handler phù hợp, trả `503` hoặc mã khác theo hợp đồng, và giữ hệ thống fail closed.
+If the key store fails after credentials have been read, mapping every exception to `401 missing_authorization` is wrong and misleads operations. Route infrastructure failures through an appropriate error handler returning `503` or another contracted code, keeping the system fail-closed.
 
-Ngược lại, không trả `500` vì code chủ động ném một unchecked exception khi thấy header thiếu mà chưa có failure handler xử lý. Đó là lỗi thiết kế filter.
+Conversely, never return `500` because code intentionally threw an unchecked exception upon seeing a missing header without a failure handler catching it. That is a filter design bug.
 
-### 11.3. Mối quan hệ với retry
+### 11.3. Relationship to Retries
 
-Client nhận `401 missing Authorization` nên **sửa cách gửi credential**, không retry vô hạn cùng request thiếu header. Với HMAC có timestamp/nonce, khi tạo lại request phải dùng metadata và chữ ký tương ứng; retry cùng nonce có thể bị replay checker từ chối.
+Clients receiving `401 missing Authorization` should **fix how they send credentials**, not infinitely retry the same headerless request. For HMAC with timestamp/nonce, reconstructing the request requires corresponding fresh metadata and signature; retrying the same nonce may be rejected by the replay checker.
 
-Với thao tác ghi như tạo đơn hàng, cần idempotency key riêng. Nonce chống replay không tự bảo đảm tính idempotent nếu client ký lại cùng nghiệp vụ bằng nonce mới.
+For write operations like order creation, a dedicated idempotency key is required. Anti-replay nonces do not automatically ensure idempotency if the client re-signs the same business operation with a fresh nonce.
 
-## 12. Kiểm thử với Spring Security Test và MockMvc
+## 12. Testing with Spring Security Test and MockMvc
 
-Mục tiêu test không chỉ là status code. Phải chứng minh request thiếu header **không vào controller/service** và response có đúng challenge, content type và không lộ chi tiết.
+Test goals go beyond the status code. You must prove a headerless request **never enters the controller/service** and that the response includes the proper challenge, content type, and no leaked details.
 
-Ví dụ Spring MVC với `MockMvc`:
+Spring MVC example with `MockMvc`:
 
 ```java
 mockMvc.perform(post("/api/orders")
@@ -554,47 +554,47 @@ mockMvc.perform(post("/api/orders")
         .andExpect(content().contentTypeCompatibleWith(
                 MediaType.APPLICATION_PROBLEM_JSON));
 
-// Service spy hoặc test-double:
+// Service spy or test-double:
 verify(orderService, never()).create(any(), any());
 ```
 
-`orderService`, `mockMvc` và fixture phải được dựng trong test class có Spring Security filters. Không dùng `@AutoConfigureMockMvc(addFilters = false)` cho bài test security vì sẽ bỏ qua chính cơ chế cần kiểm chứng.
+`orderService`, `mockMvc`, and fixtures must be configured in a test class with Spring Security filters enabled. Never use `@AutoConfigureMockMvc(addFilters = false)` for security tests, as it bypasses the exact mechanism under test.
 
-Test authority sau authentication phải dùng chữ ký hợp lệ, ví dụ:
+Authority tests after authentication must use valid signatures, for example:
 
 ```java
-// Helper signedRequest(...) tạo HMAC thật theo key test, nonce mới.
+// Helper signedRequest(...) generates real HMAC with test key and fresh nonce.
 mockMvc.perform(signedRequest(
                 post("/api/orders"), "client-read-only"))
         .andExpect(status().isForbidden());
 ```
 
-`signedRequest(...)` là test helper do dự án xây dựng; giá trị `client-read-only` phải ánh xạ đến client đã xác minh nhưng thiếu `orders:create`. Nếu chỉ đặt một chuỗi giả trong header, test sẽ nhận `401` thay vì kiểm được `403`.
+`signedRequest(...)` is a project-built test helper; `client-read-only` must map to a verified client lacking `orders:create`. Placing a dummy string in the header will make the test hit `401` instead of testing `403`.
 
-### Ma trận kiểm thử khuyến nghị
+### Recommended Test Matrix
 
-| Ca thử | Kết quả |
+| Test Case | Outcome |
 | --- | --- |
-| Protected endpoint không có `Authorization` | `401` + challenge; không gọi service |
-| Header khác casing tên field | Vẫn được nhận diện cùng header |
-| Header rỗng hoặc chỉ có khoảng trắng | Từ chối theo hợp đồng, không đi tới HMAC verifier |
-| Có hai `Authorization` field | Từ chối mơ hồ, không chọn ngẫu nhiên giá trị |
-| `Authorization: Bearer ...` trên HMAC-only route | Từ chối scheme, không tạo principal HMAC |
-| HMAC signature sai hoặc key bị thu hồi | `401` chung; không tiết lộ trạng thái key |
-| HMAC hợp lệ, quyền thiếu | `403` |
-| HMAC hợp lệ, quyền đủ | `2xx` theo endpoint |
-| Body thay đổi sau khi ký | Signature mismatch, controller không chạy |
-| Timestamp quá hạn, nonce đã dùng | Từ chối trước controller |
-| Key store/nonce store lỗi | Fail closed, `5xx` phù hợp |
-| Public `/api/health` không có credential | Thành công nếu policy cho phép |
-| CORS preflight hợp lệ không mang Authorization | Được xử lý theo CORS policy |
-| API hỗ trợ nhiều scheme | Chỉ scheme phù hợp được xử lý bởi filter tương ứng |
-| Gateway làm mất Authorization | `401` tại service; trace tìm được hop mất header |
-| Gateway rewrite path/host | HMAC dùng canonical representation theo hợp đồng |
-| Hai request cùng nonce chạy đồng thời | Không cùng vượt qua replay checker |
-| Nhiều `SecurityFilterChain` | Protected request luôn đi qua HMAC policy |
+| Protected endpoint without `Authorization` | `401` + challenge; service not called |
+| Header with different field-name casing | Still recognized as the same header |
+| Empty or whitespace-only header | Rejected per contract without invoking HMAC verifier |
+| Two `Authorization` fields | Rejected as ambiguous; never picks a value arbitrarily |
+| `Authorization: Bearer ...` on HMAC-only route | Scheme rejected; no HMAC principal created |
+| Invalid HMAC signature or revoked key | Generic `401`; key status not disclosed |
+| Valid HMAC, insufficient permissions | `403` |
+| Valid HMAC, sufficient permissions | `2xx` per endpoint |
+| Body modified after signing | Signature mismatch; controller does not run |
+| Expired timestamp, used nonce | Rejected before controller |
+| Key store/nonce store outage | Fail closed, appropriate `5xx` |
+| Public `/api/health` without credentials | Succeeds if policy allows |
+| Valid CORS preflight without Authorization | Handled per CORS policy |
+| Multi-scheme API | Only matching scheme handled by corresponding filter |
+| Gateway strips Authorization | `401` at service; trace pinpoints hop losing header |
+| Gateway rewrites path/host | HMAC uses canonical representation per contract |
+| Two concurrent requests with identical nonce | Do not both pass replay guard |
+| Multiple `SecurityFilterChain`s | Protected requests always traverse HMAC policy |
 
-Với WebFlux, áp dụng `WebTestClient` và các assertion tương ứng:
+For WebFlux, apply `WebTestClient` and matching assertions:
 
 ```java
 webTestClient.post()
@@ -608,31 +608,31 @@ webTestClient.post()
                 "HMAC realm=\"signed-api\"");
 ```
 
-Nên bổ sung test trực tiếp với gateway staging hoặc một proxy giống production, vì `MockMvc` và `WebTestClient` không tự chứng minh reverse proxy có giữ `Authorization` hay không.
+Supplement with tests directly through a staging gateway or production-like proxy, because `MockMvc` and `WebTestClient` alone do not prove whether a reverse proxy preserves `Authorization`.
 
-## 13. Checklist vận hành khi khách hàng báo “401 thiếu Authorization”
+## 13. Operational Checklist When Clients Report “401 Missing Authorization”
 
-1. **Xác minh endpoint và contract**: request đó có thực sự yêu cầu `Authorization` theo HMAC version đang sử dụng không?
-2. **Kiểm tra tại client**: thư viện HTTP có gửi header không; có ghi đè bởi interceptor, redirect sang host khác hoặc thay đổi authentication scheme không?
-3. **Kiểm tra tại edge/gateway**: credential có được forward qua mọi hop không; có chính sách strip/rewrite hoặc chuyển hướng route không?
-4. **Kiểm tra tại service**: security chain đúng, filter đúng thứ tự, parser reject duplicate/blank đúng contract, matcher public được cấu hình chính xác.
-5. **Đối chiếu request ID ở mỗi hop**: log chỉ trạng thái hiện diện và mã lỗi, tuyệt đối không dump `Authorization` hay shared secret.
-6. **Phân loại sau khi header có mặt**: signature mismatch, canonical path/query/body khác, clock skew, nonce lặp hay key rotation.
-7. **Kiểm tra authorization**: principal đã xác thực nhưng thiếu authority phải được phản hồi `403` theo policy, và kiểm tra ownership/tenant riêng.
-8. **Chặn retry gây side effect**: request `401` không tới controller; request ghi được xác thực nên có idempotency/retry contract rõ.
+1. **Verify endpoint and contract**: does that request actually require `Authorization` under the active HMAC version?
+2. **Check client side**: is the HTTP library sending the header; is it overwritten by an interceptor, stripped on a cross-host redirect, or replaced by another authentication scheme?
+3. **Check edge/gateway**: is the credential forwarded across every hop; are there strip/rewrite policies or route redirects?
+4. **Check service side**: right security chain, proper filter order, parser rejecting duplicates/blanks per contract, and public matchers accurately configured.
+5. **Correlate request IDs at each hop**: log only presence flags and error codes—never dump `Authorization` or the shared secret.
+6. **Classify once the header is present**: signature mismatch, canonical path/query/body drift, clock skew, duplicate nonce, or key rotation.
+7. **Check authorization**: an authenticated principal lacking authority must receive `403` per policy, with separate ownership/tenant checks.
+8. **Prevent retry side effects**: `401` requests never reach the controller; authenticated write requests should have explicit idempotency/retry contracts.
 
-## 14. Bài thực hành: thiết kế semantics cho signed order API
+## 14. Practice Exercise: Designing Semantics for a Signed Order API
 
-Xây API `POST /api/orders` bắt buộc `Authorization: HMAC ...` theo hợp đồng credential riêng. Canonical request phải gồm method, path/query, các header được ký, SHA-256 raw JSON body, timestamp và nonce. Credential `keyId` chọn đúng phiên bản shared secret đang được cho phép. Endpoint `GET /api/health` là public; `POST /api/orders` yêu cầu `orders:create`.
+Build `POST /api/orders` requiring `Authorization: HMAC ...` under a custom credential contract. The canonical request must include method, path/query, signed headers, SHA-256 of the raw JSON body, timestamp, and nonce. Credential `keyId` selects an allowed version of the shared secret. `GET /api/health` is public; `POST /api/orders` requires `orders:create`.
 
-Lần lượt thực hiện:
+Complete step by step:
 
-1. Viết parser từ chối header thiếu, trống, duplicate, scheme khác và auth-param sai theo quy ước.
-2. Cấu hình authentication entry point trả `401` với challenge riêng của API và body problem JSON chung; dừng request trước controller.
-3. Viết verifier tính HMAC đúng canonical bytes; kiểm tra timestamp và nonce atomic, key rotation và principal/authority server-side.
-4. Cấu hình authorization trả `403` khi HMAC đúng nhưng thiếu `orders:create`; bảo vệ tài nguyên theo tenant.
-5. Đặt gateway phía trước, thử request có và không có `Authorization`; kiểm tra header có đi tới service và canonical URI có bị rewrite không.
-6. Viết unit/integration tests cho từng nhánh, đảm bảo `401`/`403` không tạo business side effect; đánh giá retry sau timeout với nonce và idempotency key.
-7. Kiểm tra log/metrics: thấy `missing_authorization` hoặc lý do nội bộ thích hợp mà không ghi credential thô.
+1. Write a parser rejecting missing, blank, duplicate, wrong-scheme, and malformed auth-params per convention.
+2. Configure the authentication entry point to return `401` with the API's custom challenge and generic problem JSON body; halt the request before the controller.
+3. Implement the verifier computing HMAC over the exact canonical bytes; enforce timestamp and atomic nonce checks, key rotation, and server-side principal/authorities.
+4. Configure authorization to return `403` when HMAC is valid but `orders:create` is missing; enforce tenant-scoped resource protection.
+5. Place a gateway in front and test requests with and without `Authorization`; verify whether the header reaches the service and whether the canonical URI is rewritten.
+6. Write unit/integration tests for every branch, ensuring `401`/`403` produce no business side effects; evaluate retries after timeout with nonces and idempotency keys.
+7. Inspect logs/metrics: confirm `missing_authorization` or the appropriate internal reason appears without logging raw credentials.
 
-**Tiêu chí đạt:** Endpoint bắt buộc HMAC trả phản hồi `401` rõ ràng khi `Authorization` thiếu, có challenge phù hợp hợp đồng, không chạy controller và không lộ secret; route public/preflight được xử lý đúng; credential hiện diện vẫn phải trải qua xác minh HMAC và chống replay; principal đã xác thực nhưng thiếu quyền được phân biệt bằng `403`. Khi triển khai qua gateway/proxy, hệ thống phân biệt được lỗi client không gửi header với lỗi hạ tầng làm mất header mà vẫn giữ cùng chính sách bảo mật công khai.
+**Completion criteria:** Endpoints requiring HMAC return a clear `401` response when `Authorization` is missing, include a contract-compliant challenge, do not execute the controller, and leak no secrets; public/preflight routes work properly; present credentials still undergo full HMAC verification and replay protection; authenticated principals lacking permissions are distinguished with `403`. When deployed behind a gateway/proxy, the system distinguishes clients omitting the header from infrastructure dropping it while maintaining the same public security policy.

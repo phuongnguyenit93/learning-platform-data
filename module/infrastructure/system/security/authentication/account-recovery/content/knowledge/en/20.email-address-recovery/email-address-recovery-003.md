@@ -1,64 +1,64 @@
-# Thông báo tới địa chỉ email cũ khi khôi phục email tài khoản
+# Notifying the old email address during account email recovery
 
-## 1. Email cũ là kênh cảnh báo, không mặc nhiên là người phê duyệt
+## 1. The old email is an alert channel, not an automatic approver
 
-Trong chương **Email Address Recovery**, một thay đổi địa chỉ email có thể làm thay đổi nơi nhận liên kết đặt lại mật khẩu, cảnh báo bảo mật và các bằng chứng khôi phục khác. **Old email address notification** là thông báo gửi tới địa chỉ email trước thay đổi để chủ tài khoản có cơ hội nhận biết và phản ứng khi thay đổi không do mình thực hiện.
+In the **Email Address Recovery** chapter, an email address change can alter where password reset links, security alerts, and other recovery evidence are delivered. **Old email address notification** is a notice sent to the pre-change email address so the account owner has an opportunity to detect and respond when a change was not initiated by them.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, đồng thời không còn truy cập được email cũ. Vì vậy, cần phân biệt ba việc:
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, users may lose their password, MFA, passkey, or authenticator device while simultaneously losing access to their old email. Therefore, three responsibilities must be separated:
 
-- **Xác minh quyền sở hữu tài khoản:** quyết định ai được phép yêu cầu khôi phục hoặc thay email.
-- **Xác minh email mới:** xác định người yêu cầu có thể hoàn tất thử thách tại địa chỉ mới.
-- **Cảnh báo email cũ:** thông báo một sự kiện bảo mật tới kênh trước đó theo chính sách.
+- **Account ownership verification:** determines who is authorized to request recovery or an email change.
+- **New email verification:** confirms the requester can complete a challenge at the new address.
+- **Old email alerting:** notifies the prior channel of a security event according to policy.
 
-Ba việc có thể nằm trong cùng một quy trình, nhưng không có cùng ý nghĩa. Kiểm soát email mới không tự chứng minh quyền sở hữu tài khoản cũ. Gửi cảnh báo tới email cũ cũng không chứng minh chủ tài khoản đã đọc hoặc đồng ý.
+These three responsibilities can live within the same workflow, yet they do not carry the same meaning. Controlling the new email does not prove ownership of the old account. Sending an alert to the old email also does not prove the account owner read or approved it.
 
-Ví dụ, Hạnh mất quyền truy cập hộp thư cũ và hoàn tất một quy trình khôi phục bằng các bằng chứng được hệ thống chấp nhận. Cảnh báo tới hộp thư cũ vẫn có thể hữu ích nếu Hạnh lấy lại được hộp thư hoặc còn một thiết bị đọc thư. Nhưng nếu bắt buộc bấm phê duyệt trong chính hộp thư đã mất mà không có đường xác minh khác, quy trình khôi phục sẽ không giải quyết được tình huống ban đầu.
+For example, Hanh lost access to her old mailbox and completed a recovery workflow using evidence accepted by the system. An alert to the old mailbox can still be useful if Hanh regains that mailbox or still has a device reading mail. However, requiring click-approval inside the very mailbox that was lost—without an alternative path—would prevent the recovery workflow from solving the original incident.
 
-Ngược lại, nếu hộp thư cũ đã bị kẻ tấn công kiểm soát, trao cho bất kỳ người đọc thư nào quyền tự động khôi phục email cũ có thể làm người dùng không bao giờ lấy lại được tài khoản.
+Conversely, if the old mailbox is controlled by an attacker, granting anyone who reads mail there automatic authority to restore the old email could prevent the legitimate user from ever recovering their account.
 
-## 2. Thông báo sự kiện nào và vào thời điểm nào?
+## 2. Which events to notify and when?
 
-### 2.1. Không gửi cảnh báo thay đổi cho mọi yêu cầu công khai
+### 2.1. Do not send change alerts for every public request
 
-Một người ngoài chỉ cần biết định danh có thể gửi yêu cầu khôi phục. Nếu mỗi lần gửi đều tạo thư cảnh báo chi tiết, hệ thống có thể trở thành công cụ quấy rối hoặc tiết lộ thông tin.
+An outsider only needs to know an identifier to submit a recovery request. If every submission triggers a detailed alert message, the system can become a harassment or information-disclosure tool.
 
-Thông báo tới email cũ nên gắn với một mốc đã được chính sách xác định, chẳng hạn một yêu cầu thay email đã vượt qua bước xác minh ban đầu và được ghi nhận thành giao dịch bảo mật. Yêu cầu công khai chưa có bằng chứng có thể được xử lý bằng phản hồi trung tính và cơ chế chống lạm dụng, không mặc nhiên phát cùng loại cảnh báo như một thay đổi đã được cho phép.
+Notifications to the old email should tie to a policy-defined milestone, such as an email-change request that has passed initial verification and been recorded as a security transaction. Unverified public requests can be handled with neutral responses and anti-abuse controls, without automatically emitting the same type of alert as an authorized change.
 
-### 2.2. Phân biệt đang chờ với đã hoàn tất
+### 2.2. Distinguish pending from completed
 
-| Sự kiện | Nội dung cần nói đúng | Điều không được suy ra |
+| Event | What the content must state accurately | What must not be inferred |
 |---|---|---|
-| Yêu cầu khôi phục đã được tiếp nhận theo chính sách | Có một yêu cầu đang được xử lý | Email mới đã có quyền khôi phục |
-| Thay đổi đang chờ hiệu lực | Trạng thái chờ, thời điểm dự kiến nếu có, cách báo bất thường | Việc gửi thư đồng nghĩa chủ tài khoản đã chấp thuận |
-| Thay đổi đã hoàn tất | Email khôi phục đã được cập nhật tại thời điểm cụ thể | Mật khẩu, MFA, passkey và mọi phiên đều đã được xử lý cùng lúc |
-| Yêu cầu đã bị hủy | Giao dịch cụ thể đã bị hủy thật sự | Tài khoản chắc chắn không có sự cố khác |
-| Yêu cầu đang được rà soát | Có một bước kiểm tra hoặc tạm giữ đang áp dụng | Thay đổi đã bị đảo ngược hoặc email cũ đã được khôi phục |
+| Recovery request accepted per policy | A request is being processed | New email already has recovery authority |
+| Change pending effectiveness | Pending status, scheduled time if any, how to report anomalies | Sending the email means the account owner consented |
+| Change completed | Recovery email was updated at a specific timestamp | Password, MFA, passkey, and all sessions were all handled simultaneously |
+| Request cancelled | That specific transaction was genuinely cancelled | The account definitely has no other incidents |
+| Request under review | A verification step or hold is currently in effect | The change has been reversed or old email restored |
 
-Không dùng một mẫu “Email đã được thay đổi” cho cả trạng thái chờ và hoàn tất. Một thông điệp sai trạng thái có thể khiến chủ tài khoản bỏ qua cửa sổ phản ứng, hoặc tin rằng email mới chưa hoạt động trong khi thực tế đã có quyền khôi phục.
+Do not reuse an "Email has been changed" template for both pending and completed states. A message with the wrong state can cause the account owner to miss their response window, or believe the new email is inactive while it already holds recovery authority.
 
-### 2.3. Thông báo và thời gian chờ là hai cơ chế khác nhau
+### 2.3. Notification and waiting periods are separate mechanisms
 
-Một khoảng chờ có thể giúp phát hiện thay đổi đáng ngờ, nhưng chỉ đợi thời gian trôi qua không chứng minh danh tính. Việc người nhận không phản hồi cũng không phải một bằng chứng đồng ý.
+A waiting period can help detect suspicious changes, but letting time pass alone does not prove identity. Silence from the recipient is also not proof of consent.
 
-Nếu sản phẩm có thời điểm dự kiến có hiệu lực, thời điểm đó cần được lưu bền vững và dùng nhất quán trong thông điệp lẫn quyết định cuối. Không bắt đầu lại hoặc rút ngắn cửa sổ chỉ vì worker thử gửi lại thư.
+If the product has a scheduled effective time, that time must be stored durably and used consistently across both messages and the final decision. Do not restart or shorten the window simply because a worker retried sending mail.
 
-Nếu chính sách hứa cung cấp một khoảng cảnh báo có thể phản ứng, cần định nghĩa cách xử lý khi thư chưa gửi được. Nhà cung cấp chấp nhận thư không bảo đảm người dùng đã đọc. Có thể cần gia hạn, thêm bằng chứng hoặc chuyển tuyến; không nên hứa một bảo đảm mà hạ tầng chuyển phát không chứng minh được.
+If policy promises an alert window during which a user can react, define how to handle unsent messages. Provider acceptance does not guarantee the user read the message. Extending the wait, requiring more evidence, or rerouting may be necessary; do not promise a guarantee that delivery infrastructure cannot prove.
 
-## 3. Người nhận là email trước thay đổi, không phải email hiện tại khi gửi
+## 3. Recipient is the pre-change email, not the current email at send time
 
-### 3.1. Lấy địa chỉ cũ từ trạng thái có thẩm quyền
+### 3.1. Resolve the old address from authoritative state
 
-Email cũ phải được xác định từ hồ sơ kênh liên hệ và giao dịch thay đổi phía máy chủ. Không cho người yêu cầu nhập một trường `oldEmail` bất kỳ rồi dùng nó làm đích gửi cảnh báo chứa thông tin tài khoản.
+The old email must be determined from server-side contact-channel records and the change transaction. Do not let the requester supply an arbitrary `oldEmail` field and use it as the destination for alerts containing account details.
 
-Không mặc định mọi email từng xuất hiện trong hồ sơ đều phù hợp nhận cảnh báo. Cần biết địa chỉ đó đã được xác minh hoặc được phép dùng cho loại thông báo này, còn nằm trong phạm vi chính sách hay có dấu hiệu bị cấp lại cho người khác không.
+Do not assume every email ever listed on a profile is eligible for alerts. Verify whether the address was verified or permitted for this notification type, remains within policy scope, or shows signs of having been reassigned to someone else.
 
-Nếu không có đích cũ đủ điều kiện, hệ thống cần ghi nhận lý do và dùng các kênh cảnh báo độc lập còn được phép nếu có. Không tự gửi tới một địa chỉ lịch sử không rõ nguồn chỉ để đánh dấu đã cảnh báo.
+If no eligible old destination exists, the system must record the reason and use remaining authorized independent alert channels if available. Do not automatically send to an unverified historical address merely to mark the alert as sent.
 
-### 3.2. Giữ ảnh chụp người nhận cho đúng sự kiện
+### 3.2. Preserve a recipient snapshot for the exact event
 
-Giả sử thay đổi từ email A sang B đã commit, rồi công việc cảnh báo mới chạy. Nếu worker đọc `account.currentEmail`, nó sẽ gửi cảnh báo tới B thay vì A. Cảnh báo mất mục đích ban đầu vì chính kênh mới nhận được thông báo đáng lẽ phải tới kênh trước đó.
+Suppose a change from email A to B has committed, and the alert job runs afterward. If the worker reads `account.currentEmail`, it will send the alert to B instead of A. The alert loses its original purpose because the new channel receives the notice meant for the prior channel.
 
-Một sự kiện cần tham chiếu hoặc giữ ảnh chụp được bảo vệ của địa chỉ cũ tại thời điểm giao dịch:
+An event needs to reference or hold a protected snapshot of the old address at transaction time:
 
 ```text
 email_change_event:
@@ -70,129 +70,129 @@ email_change_event:
   old_channel_version_at_event
   protected_old_recipient_snapshot
   occurred_at
-  effective_at nếu có
+  effective_at (if applicable)
   notification_policy_version
 ```
 
-Ảnh chụp có thể là dữ liệu được mã hóa hoặc một tham chiếu tới bản lịch sử bất biến được bảo vệ. Không đưa địa chỉ rõ vào mọi log hoặc lưu vô hạn chỉ vì nó nằm trong outbox.
+The snapshot can be encrypted data or a reference to a protected immutable historical record. Do not dump plaintext addresses into all logs or retain them indefinitely simply because they sit in an outbox.
 
-### 3.3. Địa chỉ đã bị gỡ khỏi vai trò khôi phục vẫn có thể nhận cảnh báo cụ thể
+### 3.3. An address removed from recovery can still receive specific alerts
 
-Đây là điểm khác với một thông điệp khôi phục chỉ được gửi tới kênh hiện hành. Sau khi đổi email, việc kênh cũ không còn được phép nhận quyền reset mật khẩu là trạng thái mong muốn. Nếu worker hủy mọi cảnh báo chỉ vì kênh đó không còn là email hiện tại, thông báo hoàn tất sẽ luôn bị bỏ qua.
+This differs from a recovery message sent only to the active channel. After changing the email, preventing the old channel from receiving password-reset authority is the desired state. If the worker cancels every alert merely because that channel is no longer the current email, completion notices will always be dropped.
 
-Quyền gửi ở đây đến từ **mục đích cảnh báo của sự kiện đã được cấp phép**, với phạm vi và thời hạn cụ thể. Nó không khôi phục vai trò xác thực của email cũ và không cho phép tiếp tục gửi mọi thông tin tài khoản về địa chỉ đó.
+Sending authority here comes from the **alert purpose of an authorized event**, with a specific scope and lifetime. It does not restore the old email's authentication role and does not permit sending arbitrary account details to that address indefinitely.
 
-Nếu đã có bằng chứng địa chỉ thuộc người khác hoặc có lệnh cấm tiết lộ phù hợp, chính sách có thể chặn cảnh báo và ghi nhận lý do. Cần tách điều này khỏi một phép kiểm tra máy móc rằng địa chỉ không còn là email hiện hành.
+If evidence shows the address belongs to someone else or an applicable disclosure restriction exists, policy may suppress the alert and record the reason. Separate this from a mechanical check that the address is no longer the current email.
 
-## 4. Nội dung cần đủ để phản ứng nhưng không tiết lộ quá mức
+## 4. Content must suffice for reaction without over-disclosing
 
-Email cũ có thể đang bị chiếm hoặc là hộp thư dùng chung. Thông báo không nên cung cấp thêm dữ liệu giúp người đọc chiếm tài khoản hoặc tìm người đang khôi phục.
+The old email may be compromised or be a shared mailbox. Notifications should not expose extra data that helps a reader take over the account or track down the person recovering it.
 
-| Thành phần | Nội dung phù hợp | Nội dung cần tránh |
+| Component | Appropriate content | Content to avoid |
 |---|---|---|
-| Tiêu đề | Cho biết có yêu cầu hoặc thay đổi bảo mật | Email mới đầy đủ, token hoặc định danh nhạy cảm |
-| Trạng thái | Đang chờ, đã hoàn tất, đã hủy hoặc đang rà soát | Cách diễn đạt nhập nhằng giữa các trạng thái |
-| Thời điểm | Thời gian sự kiện và múi giờ rõ | Thời gian được tạo lại theo từng lần gửi |
-| Thông tin thay đổi | Loại kênh vừa được thay | Mật khẩu, mã dự phòng, kết quả xác minh danh tính chi tiết |
-| Email mới | Chỉ hiển thị khi có nhu cầu và được chính sách cho phép, có thể che bớt | Mặc định tiết lộ đầy đủ địa chỉ có thể là kênh an toàn mới của nạn nhân |
-| Phản ứng | Mở ứng dụng hoặc miền chính thức để kiểm tra và báo sự cố | Yêu cầu trả lời thư bằng mật khẩu, mã MFA hoặc giấy tờ |
-| Liên kết nếu có | Phạm vi rõ, miền tin cậy và thời hạn thật | Liên kết đảo ngược toàn bộ tài khoản chỉ bằng việc nhấp |
+| Subject | Indicates a security request or change | Full new email, tokens, or sensitive identifiers |
+| Status | Pending, completed, cancelled, or under review | Ambiguous phrasing blurring states |
+| Timestamp | Event time and clear timezone | Timestamps regenerated per send attempt |
+| Change details | Type of channel changed | Passwords, backup codes, detailed identity-verification results |
+| New email | Show only when needed and allowed by policy, possibly masked | Defaulting to disclosing the full address that may be the victim's new safe channel |
+| Response | Open the official app or domain to inspect and report incidents | Asking to reply with passwords, MFA codes, or documents |
+| Link if present | Clear scope, trusted domain, and real expiration | A link that reverts the entire account on a single click |
 
-Che bớt email mới không tự làm nó vô hại: phần miền hoặc vài ký tự còn lại vẫn có thể nhận diện người dùng. Mẫu trong bài mặc định không cần hiển thị địa chỉ mới.
+Masking the new email does not render it harmless: the domain or remaining characters can still identify the user. This lesson's templates omit the new address by default.
 
-Không đưa token, email mới hoặc mã hồ sơ khôi phục nhạy cảm lên tiêu đề và phần xem trước trên màn hình khóa. Tên sản phẩm trong người gửi cũng có thể tiết lộ quan hệ sử dụng dịch vụ; cần đánh giá theo mức nhạy cảm của sản phẩm.
+Do not place tokens, the new email, or sensitive recovery case IDs in the subject line or lock-screen preview. Including the product name in the sender can also reveal service usage; evaluate according to product sensitivity.
 
-Thông tin về thiết bị hoặc vị trí chỉ nên có khi thực sự hỗ trợ nhận biết và được phép xử lý. Không khẳng định một địa điểm ước lượng là vị trí chính xác của người thực hiện.
+Device or location details should appear only when genuinely helpful for recognition and permitted for processing. Do not present an approximate geolocation as the actor's exact location.
 
-## 5. Mẫu thông báo khi thay đổi đang chờ
+## 5. Notification template for pending changes
 
-Mẫu dưới đây giả định chính sách có trạng thái chờ và email mới chưa được kích hoạt làm kênh khôi phục. Không áp dụng nguyên văn nếu luồng thực tế đã chuyển kênh ngay.
+The template below assumes policy includes a pending state and the new email is not yet activated as a recovery channel. Do not apply verbatim if the actual flow switches channels immediately.
 
 ```text
-Tiêu đề: Yêu cầu cập nhật email tài khoản
+Subject: Request to update account email
 
-Xin chào,
+Hello,
 
-Chúng tôi đã ghi nhận một yêu cầu cập nhật email dùng cho tài khoản
-tại {{product_name}} vào {{requested_at_with_timezone}}.
+We received a request to update the email used for your account
+at {{product_name}} on {{requested_at_with_timezone}}.
 
-Yêu cầu hiện đang chờ hoàn tất. Nếu các điều kiện bảo mật tiếp tục
-được đáp ứng, thay đổi dự kiến có hiệu lực vào {{effective_at_with_timezone}}.
-Email mới chưa được kích hoạt làm kênh khôi phục trong giai đoạn này.
+The request is currently pending completion. If security conditions continue
+to be met, the change is scheduled to take effect on {{effective_at_with_timezone}}.
+The new email is not enabled as a recovery channel during this period.
 
-Nếu đây là yêu cầu của bạn, không cần trả lời thư này để phê duyệt.
-Hãy tiếp tục theo hướng dẫn trong ứng dụng hoặc trang khôi phục chính thức.
+If this was your request, you do not need to reply to this email to approve it.
+Please follow the instructions in the official app or recovery page.
 
-Nếu bạn không thực hiện yêu cầu, hãy tự mở ứng dụng {{product_name}}
-hoặc truy cập {{official_security_url}} để kiểm tra và báo sự cố.
+If you did not make this request, open the {{product_name}} app directly
+or visit {{official_security_url}} to review and report the incident.
 
-Không gửi mật khẩu, mã xác thực hoặc mã dự phòng khi trả lời thư.
+Never send your password, verification codes, or backup codes in a reply.
 {{product_name}}
 ```
 
-Các biến là placeholder minh họa. `official_security_url` phải lấy từ cấu hình miền chính thức, chẳng hạn `https://accounts.example.com/security`, không ghép từ `Host`, `returnUrl` hoặc dữ liệu tự do trong request.
+Variables are illustrative placeholders. `official_security_url` must come from official domain configuration, such as `https://accounts.example.com/security`, not assembled from `Host`, `returnUrl`, or arbitrary request data.
 
-Nếu không có thời điểm hiệu lực đã được quyết định, bỏ câu về giờ dự kiến và nói đúng rằng yêu cầu đang được xử lý. Không dựng một thời gian ước lượng như thể đó là cam kết bảo mật.
+If no effective time has been decided, omit the sentence about the scheduled time and state accurately that the request is being processed. Do not fabricate an estimated time as though it were a security guarantee.
 
-Nếu chính sách yêu cầu người dùng thực hiện thêm bước, nội dung phải mô tả bước đó đúng phạm vi. Không dùng từ “không cần làm gì” cho một giao dịch vẫn đang chờ bằng chứng từ chính người yêu cầu.
+If policy requires the user to complete another step, the content must describe that step within its exact scope. Do not say "no action needed" for a transaction still waiting on evidence from the requester.
 
-## 6. Mẫu thông báo hoàn tất và các trạng thái khác
+## 6. Completion and other status templates
 
-### 6.1. Khi email khôi phục đã thay đổi
+### 6.1. When recovery email has changed
 
-Mẫu dưới đây giả định giao dịch đã hoàn tất việc gỡ email cũ khỏi vai trò khôi phục:
+The template below assumes the transaction completed removing the old email from its recovery role:
 
 ```text
-Tiêu đề: Email khôi phục tài khoản đã được cập nhật
+Subject: Account recovery email has been updated
 
-Xin chào,
+Hello,
 
-Email dùng để khôi phục tài khoản tại {{product_name}} đã được cập nhật
-vào {{completed_at_with_timezone}}.
+The email used for account recovery at {{product_name}} was updated
+on {{completed_at_with_timezone}}.
 
-Địa chỉ nhận thông báo này không còn được dùng để nhận quyền đặt lại
-mật khẩu của tài khoản liên quan sau thay đổi đó.
+The address receiving this notification is no longer used to receive
+password reset authority for the associated account following that change.
 
-Nếu bạn đã thực hiện việc cập nhật, bạn có thể giữ thông báo để đối chiếu.
+If you performed this update, you may keep this notice for reference.
 
-Nếu bạn không thực hiện, hãy tự mở ứng dụng {{product_name}}
-hoặc truy cập {{official_security_url}} để báo sự cố và xem hướng dẫn.
+If you did not perform it, open the {{product_name}} app directly
+or visit {{official_security_url}} to report the incident and view instructions.
 
-Thông báo này không yêu cầu bạn gửi mật khẩu, mã xác thực hoặc mã dự phòng.
+This notification does not ask you to send passwords, verification codes, or backup codes.
 {{product_name}}
 ```
 
-Không nói email cũ đã mất quyền khôi phục nếu các endpoint reset vẫn chấp nhận token hoặc địa chỉ cũ. Nội dung thông báo phải phản ánh hiệu lực thực tế ở phía máy chủ.
+Do not claim the old email lost recovery authority if reset endpoints still accept old tokens or addresses. Notification content must reflect actual server-side enforcement.
 
-Nếu luồng đồng thời xử lý mật khẩu hoặc phiên, chỉ nêu những tác động thực sự đã hoàn tất và phù hợp để tiết lộ. Không dùng một mẫu chung để hứa rằng mọi phiên đã bị đăng xuất hoặc mọi yếu tố đều an toàn.
+If the flow also handles passwords or sessions concurrently, state only effects that truly completed and are appropriate to disclose. Do not use a generic template promising all sessions were logged out or all factors are secure.
 
-### 6.2. Khi yêu cầu bị hủy hoặc đang được rà soát
+### 6.2. When request is cancelled or under review
 
-Thông báo hủy cần gắn với đúng giao dịch và chỉ được gửi sau khi trạng thái hủy đã được ghi. Có thể nói:
+Cancellation notices must bind to the exact transaction and be sent only after the cancelled status is recorded. For example:
 
-> Yêu cầu cập nhật email được ghi nhận lúc {{requested_at}} đã bị hủy. Việc hủy này chỉ áp dụng cho yêu cầu đó. Nếu bạn nhận thấy hoạt động bất thường, hãy mở ứng dụng hoặc trang chính thức để kiểm tra.
+> The email update request recorded at {{requested_at}} has been cancelled. This cancellation applies only to that request. If you notice unusual activity, open the official app or site to review.
 
-Nếu mới nhận báo cáo nghi ngờ và đang rà soát, dùng trạng thái “đang được kiểm tra”, không nói “đã khôi phục email cũ”. Người dùng cần biết tác động thực, không chỉ biết rằng hệ thống đã tạo một ticket.
+If a suspicion report was just received and is under review, state "under review" rather than "old email restored." Users need to know the real effect, not just that the system opened a ticket.
 
-## 7. Liên kết báo sự cố không phải liên kết lấy lại toàn bộ tài khoản
+## 7. Incident-report link is not an account-takeover link
 
-### 7.1. Giới hạn quyền của người đọc email cũ
+### 7.1. Limit the authority of the old-email reader
 
-Một liên kết có nhãn “Không phải tôi” có thể giúp người dùng phản ứng nhanh. Nhưng hộp thư cũ chính là đối tượng có thể bị mất hoặc bị chiếm. Không nên để việc sở hữu liên kết đó tự động:
+A "Not me" link helps users respond quickly. However, the old mailbox is precisely the asset that may be lost or compromised. Possessing that link must not automatically:
 
-- Khôi phục địa chỉ cũ làm kênh nhận token đặt lại mật khẩu.
-- Hủy MFA hoặc passkey mới một cách vô điều kiện.
-- Cấp phiên đăng nhập đầy đủ.
-- Thay mật khẩu hoặc đích nhận quyền khôi phục.
-- Đóng vĩnh viễn mọi khả năng tiếp tục khôi phục của chủ tài khoản.
+- Restore the old address as a channel for receiving password reset tokens.
+- Unconditionally delete new MFA or passkeys.
+- Issue a full login session.
+- Change the password or recovery authority destination.
+- Permanently close off all recovery possibilities for the account owner.
 
-Một cách thiết kế là liên kết chỉ cho phép gửi báo cáo về giao dịch cụ thể. Chính sách có thể áp dụng một biện pháp tạm thời có giới hạn hoặc chuyển tới rà soát, nhưng quyền khôi phục đầy đủ cần bằng chứng riêng phù hợp.
+One design option is that the link only permits submitting a report about the specific transaction. Policy may apply a scoped temporary restriction or route to review, while full recovery authority requires appropriate separate evidence.
 
-Nếu một sản phẩm muốn cho phép hủy thay đổi qua email cũ, đó là một quyền bảo mật bổ sung cần được phân tích riêng. Đặc biệt không nên coi email cũ đã bị xác định là không đáng tin cậy như nguồn có quyền phủ quyết tuyệt đối.
+If a product wants to allow cancelling a change via the old email, that is an additional security capability requiring separate analysis. In particular, an old email already identified as untrusted should not be treated as having absolute veto power.
 
-### 7.2. Ràng buộc token với đúng sự kiện
+### 7.2. Bind the token to the exact event
 
-Một mô hình tối thiểu có thể gồm:
+A minimal model may include:
 
 ```text
 email_change_report_grant:
@@ -206,88 +206,88 @@ email_change_report_grant:
   consumed_at
 ```
 
-Token cần khó đoán, có hạn dùng, dùng một lần theo phạm vi đã định nghĩa và được kiểm tra phía máy chủ. Không cho người gửi thay `transition_id` để báo hoặc tác động lên một giao dịch khác.
+Tokens must be unpredictable, time-limited, single-use within their defined scope, and server-verified. Do not let the sender swap `transition_id` to report or affect another transaction.
 
-Không chấp nhận token này tại endpoint reset mật khẩu hoặc khôi phục MFA. Mã yêu cầu hiển thị để hỗ trợ đối chiếu cũng không tự trở thành bằng chứng cấp quyền.
+Do not accept this token at password-reset or MFA-recovery endpoints. A request reference code shown for lookup support also never becomes an authorization credential.
 
-### 7.3. Không thay đổi trạng thái chỉ bằng yêu cầu GET
+### 7.3. Never alter state via a GET request alone
 
-Trình quét thư có thể truy cập liên kết trước người dùng. `GET` nên mở trang giải thích, không tự hủy thay đổi, đảo ngược email hoặc tạo một hành động nhạy cảm cuối cùng.
+Mail scanners can access links ahead of the user. `GET` should open an explanation page without automatically cancelling the change, reverting the email, or executing a final sensitive action.
 
-Nếu người dùng chủ động gửi báo cáo, máy chủ kiểm tra lại grant và trạng thái giao dịch, đồng thời áp dụng bảo vệ phù hợp với cơ chế phiên và chống giả mạo yêu cầu. Nút bấm không chứng minh danh tính mạnh hơn việc kiểm soát liên kết; nó chỉ giúp tách hành động chủ động khỏi một số truy cập tự động.
+If the user actively submits a report, the server re-checks the grant and transaction state while applying session-appropriate and anti-CSRF protections. A button does not prove stronger identity than link controls; it simply separates intentional actions from automated prefetching.
 
-Với giao dịch đã commit, báo cáo phải đi vào xử lý sự cố tương ứng. Không tự chạy lại một lệnh “đổi về email cũ” mà không đánh giá trạng thái hiện hành.
+For already-committed transactions, reports must enter corresponding incident handling. Do not automatically run a "revert to old email" command without evaluating current state.
 
-## 8. Khi email cũ không truy cập được hoặc đã bị chiếm
+## 8. When the old email is inaccessible or compromised
 
-### 8.1. Không truy cập được
+### 8.1. Inaccessible
 
-Đây có thể là lý do chính khiến người dùng cần khôi phục. Thông báo vẫn có thể được gửi theo chính sách, nhưng việc không nhận được phản hồi không được coi là người dùng đã từ chối hoặc đồng ý.
+This may be the primary reason the user needs recovery. Notifications may still be sent per policy, yet receiving no reply must not be treated as user refusal or consent.
 
-Nếu quy trình yêu cầu phê duyệt từ email cũ cho một trường hợp thay đổi thông thường, cần phân biệt nó với luồng khôi phục khi mất email. Luồng mất email phải có điều kiện xác minh thay thế tương xứng, không chỉ bỏ bước phê duyệt mà giữ nguyên mức tin cậy.
+If a workflow requires approval from the old email for a normal change, distinguish it from the lost-email recovery flow. The lost-email flow must enforce commensurate alternative verification conditions, rather than merely dropping approval while preserving the same trust level.
 
-### 8.2. Email cũ bị chiếm
+### 8.2. Compromised old email
 
-Thông báo có thể được đọc bởi đối thủ. Vì thế cần hạn chế dữ liệu về email mới, phương thức còn an toàn và các bước xác minh danh tính.
+Notifications may be read by an adversary. Therefore, restrict details about the new email, remaining safe methods, and identity-verification steps.
 
-Nếu sau xác minh hợp lệ, hệ thống đánh dấu kênh cũ bị xâm phạm, việc tạm ngừng quyền khôi phục của kênh đó phải được xử lý bằng chính sách riêng. Không tiếp tục coi nó là nguồn đủ tin cậy để cấp token mật khẩu trong lúc chờ đổi email chỉ vì vẫn cần gửi một cảnh báo tối thiểu tới đó.
+If, following valid verification, the system marks the old channel as compromised, suspending that channel's recovery authority must be governed by a separate policy. Do not continue treating it as trusted enough to receive password tokens while awaiting an email switch merely because a minimal alert still needs to go there.
 
-Tương tự, người kiểm soát email cũ không nên có thể báo “Không phải tôi” lặp lại để duy trì một lệnh chặn vô hạn. Cần giới hạn báo cáo, xử lý trùng, thời hạn của biện pháp tạm thời và một đường xác minh độc lập cho chủ tài khoản.
+Similarly, whoever controls the old email must not be able to repeatedly report "Not me" to sustain an indefinite block. Apply report limits, deduplication, temporary measure expirations, and an independent verification path for the account owner.
 
-### 8.3. Địa chỉ cũ đã thuộc người khác
+### 8.3. Old address now belongs to someone else
 
-Địa chỉ hoặc miền có thể đổi chủ. Một sự kiện cảnh báo lịch sử không tạo quyền gửi thông tin tới địa chỉ đó mãi mãi. Cần giới hạn tuổi sự kiện, thời gian giữ snapshot, số lần thử chuyển phát và xử lý những bằng chứng cho thấy việc gửi không còn phù hợp.
+Addresses or domains can change hands. A historical alert event does not confer permanent permission to send information to that address forever. Limit event age, snapshot retention, delivery retries, and act on evidence indicating delivery is no longer appropriate.
 
-Nếu chính sách chặn tiết lộ trong tình huống này, ghi trạng thái như `SUPPRESSED_BY_POLICY` kèm mã lý do nội bộ. Không giả vờ rằng người dùng đã được cảnh báo thành công.
+If policy blocks disclosure in this situation, record a status such as `SUPPRESSED_BY_POLICY` with an internal reason code. Do not pretend the user was successfully alerted.
 
-## 9. Trạng thái thay email và thời điểm có hiệu lực
+## 9. Email-change states and effective time
 
-Một mô hình minh họa có các trạng thái:
+An illustrative model has these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> VERIFYING
-    VERIFYING --> PENDING: Đủ bằng chứng và xác minh email mới
-    PENDING --> COMMITTED: Đến thời điểm và còn đủ điều kiện
-    PENDING --> REVIEW: Có báo cáo hoặc rủi ro cần kiểm tra
-    REVIEW --> PENDING: Được phép tiếp tục theo chính sách
-    PENDING --> CANCELLED: Quyết định hủy hợp lệ
-    REVIEW --> CANCELLED: Quyết định hủy hợp lệ
-    COMMITTED --> INCIDENT_REVIEW: Báo cáo sau khi đã hoàn tất
+    VERIFYING --> PENDING: Sufficient evidence and new email verified
+    PENDING --> COMMITTED: Effective time reached and still eligible
+    PENDING --> REVIEW: Report or risk requires review
+    REVIEW --> PENDING: Allowed to proceed per policy
+    PENDING --> CANCELLED: Valid cancellation decision
+    REVIEW --> CANCELLED: Valid cancellation decision
+    COMMITTED --> INCIDENT_REVIEW: Report after completion
 ```
 
-Đây là mô hình tham khảo. Không phải mọi luồng đều cần thời gian chờ, và báo cáo không nhất thiết luôn dẫn tới trạng thái `REVIEW`; chính sách phải xác định điều kiện và tác động cụ thể.
+This is a reference model. Not every flow needs a waiting period, and reports do not always lead to `REVIEW`; policy must define concrete conditions and effects.
 
-### 9.1. Chuyển email không chỉ là cập nhật một chuỗi
+### 9.1. Switching email is more than updating a string
 
-Khi hoàn tất, có thể cần thực hiện trong một ranh giới nhất quán:
+At completion, the following may need to occur within one consistency boundary:
 
-1. Kiểm tra lại bằng chứng, email mới, trạng thái tài khoản và giao dịch đang chờ.
-2. Kiểm tra thời điểm hiệu lực và các biện pháp tạm giữ còn áp dụng.
-3. Chuyển vai trò khôi phục từ kênh cũ sang kênh mới.
-4. Tăng phiên bản kênh hoặc trạng thái khôi phục để vô hiệu hóa bằng chứng cũ theo chính sách.
-5. Xử lý phiên, refresh token và quyền hành động nhạy cảm theo mức rủi ro.
-6. Ghi sự kiện hoàn tất cùng công việc cảnh báo tới đích cũ đã được ràng buộc.
+1. Re-verify evidence, new email, account state, and pending transaction.
+2. Check effective time and active holds.
+3. Transfer recovery role from old channel to new channel.
+4. Increment channel version or recovery state to invalidate old evidence per policy.
+5. Handle sessions, refresh tokens, and sensitive action permissions according to risk level.
+6. Record completion event along with the alert job bound to the old destination.
 
-Việc gửi thư ra ngoài diễn ra sau commit qua cơ chế chuyển phát. Không gửi một thông báo khẳng định đã hoàn tất trước khi giao dịch có thể rollback.
+Outbound email delivery runs post-commit via delivery infrastructure. Do not send a notification asserting completion while the transaction can still roll back.
 
-### 9.2. Báo cáo và hoàn tất có thể chạy đồng thời
+### 9.2. Reports and completion can race concurrently
 
-Nếu một báo cáo đủ điều kiện tạo tạm giữ commit trước, luồng hoàn tất phải nhìn thấy trạng thái đó. Nếu việc thay email đã commit trước, báo cáo đi theo nhánh xử lý sự cố sau hoàn tất.
+If a valid report places a pre-commit hold first, the completion flow must observe that state. If the email change commits first, the report routes to post-completion incident handling.
 
-Cần khóa hoặc kiểm tra phiên bản trên trạng thái bảo mật và giao dịch theo cơ chế dùng chung. Chỉ kiểm tra báo cáo ở giao diện trước khi gọi API không ngăn được cuộc đua.
+Locking or version checks on security state and the transaction must share a common mechanism. Checking for reports in the UI before calling the API does not prevent races.
 
-### 9.3. Hai lần thay email liên tiếp
+### 9.3. Two consecutive email changes
 
-Với chuỗi A sang B rồi B sang C, cảnh báo của giao dịch thứ nhất hướng tới A, cảnh báo của giao dịch thứ hai hướng tới B. Không lấy C làm người nhận của mọi công việc chỉ vì C là email hiện tại lúc worker chạy.
+In an A-to-B then B-to-C sequence, the first transaction's alert goes to A, and the second's goes to B. Do not pick C as the recipient for every job just because C is the current email when the worker runs.
 
-Mỗi thông điệp phải cho biết đúng thời điểm và trạng thái của giao dịch liên quan. Không để một token báo sự cố của lần đầu tác động tùy ý lên lần thứ hai.
+Each message must accurately state the timestamp and status of its associated transaction. Never let an incident-report token from the first change arbitrarily impact the second.
 
-## 10. Outbox và worker phải giữ đúng ngữ nghĩa cảnh báo
+## 10. Outbox and workers must preserve alert semantics
 
-### 10.1. Ghi sự kiện cùng thay đổi trạng thái
+### 10.1. Record events alongside state changes
 
-Ví dụ mã giả cho bước hoàn tất:
+Pseudocode example for the completion step:
 
 ```text
 commitRecoveredEmail(transitionId):
@@ -309,11 +309,11 @@ commitRecoveredEmail(transitionId):
         insertNotificationOutboxOnce(transition.id, EMAIL_CHANGE_COMPLETED)
 ```
 
-Các luồng liên quan phải dùng một thứ tự khóa thống nhất; tên hàm trong ví dụ không tự bảo đảm điều đó. Bằng chứng, trạng thái và phiên bản phải được kiểm tra trên nguồn có thẩm quyền trước khi ghi.
+Related flows must use a uniform lock order; function names in the example do not guarantee that on their own. Evidence, state, and versions must be validated against authoritative sources before writing.
 
-Nếu không có người nhận cũ được phép, kết quả này cần được biểu diễn rõ theo chính sách. Không bịa một địa chỉ hoặc chuyển sang đích mới để giữ số lượng thông báo thành công.
+If no authorized old recipient exists, represent that outcome clearly per policy. Do not invent an address or redirect to the new destination just to keep notification success counts high.
 
-### 10.2. Worker không định tuyến lại theo email hiện tại
+### 10.2. Workers must not re-route by current email
 
 ```text
 deliverOldEmailNotification(job):
@@ -339,115 +339,115 @@ deliverOldEmailNotification(job):
     recordProviderOutcomeWithoutMessageBody(job, result)
 ```
 
-Không thêm một điều kiện chung “recipient phải bằng email khôi phục hiện tại”, vì nó làm mất chính thông báo tới email cũ sau hoàn tất. Ngược lại, không bỏ qua mọi chính sách tiết lộ chỉ vì có snapshot; mục đích, tuổi sự kiện và điều kiện đặc biệt vẫn cần được kiểm tra.
+Do not add a blanket rule that "recipient must equal current recovery email," as it drops completion alerts to the old email. Conversely, do not bypass all disclosure policies merely because a snapshot exists; purpose, event age, and special conditions must still be checked.
 
-Nếu thông báo đang chờ bị xử lý trễ sau khi giao dịch đã hoàn tất, cần hủy mẫu lỗi thời hoặc thay bằng một thông điệp mô tả đúng trạng thái theo chính sách. Không gửi muộn một thư khẳng định “vẫn có thể ngăn trước giờ hiệu lực” khi giờ đó đã qua.
+If a pending notice is processed late after the transaction completed, suppress the stale template or replace it with a message describing actual state per policy. Never send a delayed email claiming "you can still block this before the effective time" once that time has passed.
 
-### 10.3. Ranh giới với nhà cung cấp thư
+### 10.3. Boundary with mail providers
 
-Giao dịch cơ sở dữ liệu không bao phủ việc người nhận đọc email. Nếu nhà cung cấp đã nhận thư nhưng phản hồi bị mất, thử lại có thể tạo bản sao. Dùng định danh sự kiện, trạng thái công việc và cơ chế khử trùng lặp của nhà cung cấp nếu có, nhưng không hứa gửi đúng một lần nếu hạ tầng không bảo đảm.
+Database transactions do not cover whether the recipient reads the email. If the provider accepted the message but the response was lost, retries may produce duplicates. Use event IDs, job states, and provider deduplication mechanisms if available, without promising exactly-once delivery where infrastructure cannot guarantee it.
 
-Mỗi lần gửi lại vẫn phải dùng thời điểm sự kiện và đích cũ đã được cấp phép. Không tạo một lần thay email mới, gia hạn quyền báo sự cố vô hạn hoặc bắt đầu lại thời gian chờ chỉ vì retry.
+Each retry must preserve the original event timestamp and authorized old destination. Never create a new email change, extend report-link authority indefinitely, or restart the waiting period just because of a retry.
 
-## 11. Chuyển phát thất bại và khả năng quan sát
+## 11. Delivery failures and observability
 
-### 11.1. Tách các mức kết quả
+### 11.1. Separate outcome levels
 
-| Trạng thái vận hành | Có thể kết luận | Chưa thể kết luận |
+| Operational state | What can be concluded | What cannot be concluded |
 |---|---|---|
-| `QUEUED` | Công việc đã được ghi | Nhà cung cấp đã nhận hoặc người dùng đã biết |
-| `PROVIDER_ACCEPTED` | Nhà cung cấp đã chấp nhận theo phản hồi tích hợp | Thư tới đúng người, được đọc hoặc được chấp thuận |
-| `BOUNCED` | Có báo cáo chuyển phát thất bại tương ứng | Người yêu cầu khôi phục là giả mạo |
-| `RETRY_EXHAUSTED` | Đã hết số lần thử theo chính sách | Có thể bỏ mọi bước bảo vệ còn lại |
-| `SUPPRESSED_BY_POLICY` | Không gửi vì một quyết định được ghi nhận | Chủ tài khoản đã được cảnh báo qua kênh này |
+| `QUEUED` | Job has been recorded | Provider received it or user knows |
+| `PROVIDER_ACCEPTED` | Provider accepted per integration response | Message reached the right person, was read, or was approved |
+| `BOUNCED` | Corresponding delivery-failure report received | Recovery requester is fraudulent |
+| `RETRY_EXHAUSTED` | Configured retry attempts exhausted | Remaining safeguards can be skipped |
+| `SUPPRESSED_BY_POLICY` | Not sent due to a recorded policy decision | Account owner was alerted via this channel |
 
-Không dùng một cờ `userNotified = true` cho tất cả các trạng thái trên. Tên chỉ số và audit cần phản ánh điều hệ thống thực sự quan sát được.
+Do not use a single `userNotified = true` flag for all the states above. Metric names and audit records must reflect what the system actually observed.
 
-### 11.2. Thư thất bại không tự quyết định quyền khôi phục
+### 11.2. Failed mail does not decide recovery authority
 
-Một bounce không chứng minh tài khoản bị chiếm, và một lần gửi thành công không chứng minh chủ tài khoản đồng ý. Kết quả chuyển phát là đầu vào vận hành, không phải bằng chứng danh tính độc lập.
+A bounce does not prove account takeover, and a successful send does not prove account-owner consent. Delivery outcomes are operational inputs, not independent identity evidence.
 
-Nếu thông báo thất bại, có thể thử lại có giới hạn, dùng kênh cảnh báo khác đã được phép hoặc chuyển sang xử lý thủ công theo rủi ro. Không tự đổi địa chỉ nhận bằng dữ liệu mới do người yêu cầu cung cấp.
+If notification fails, perform bounded retries, use another authorized alert channel, or escalate to manual handling based on risk. Never dynamically change the recipient address using new data supplied by the requester.
 
-Không biến việc hộp thư cũ không còn truy cập được thành điều kiện bắt buộc phải đọc thư đó mới khôi phục được, trừ khi đang thực hiện một luồng có yêu cầu phê duyệt riêng và có đường thay thế phù hợp. Trong các trường hợp cần bảo đảm bổ sung, hãy yêu cầu bằng chứng tương xứng thay vì coi chuyển phát là xác minh.
+Do not turn an inaccessible old mailbox into a mandatory condition to read that message before recovering, unless executing a workflow with separate approval requirements and appropriate alternatives. Where higher assurance is needed, require commensurate evidence rather than treating delivery as verification.
 
-### 11.3. Đo độ trễ phù hợp với cửa sổ phản ứng
+### 11.3. Measure latency against the reaction window
 
-Các chỉ số có ích gồm thời gian từ sự kiện tới lần gửi đầu, tỷ lệ chấp nhận của nhà cung cấp, bounce, retry, thông báo bị lỗi thời, quyết định chặn gửi theo chính sách và báo cáo sự cố nhận được.
+Useful metrics include time from event to first send attempt, provider acceptance rate, bounces, retries, stale notifications, policy-suppression decisions, and incident reports received.
 
-Nếu có cửa sổ chờ, cần biết thông báo có bị dồn tới sau cửa sổ không. Không chỉ đo tổng tỷ lệ gửi thành công rồi bỏ qua việc thông điệp đến quá muộn để giúp người dùng phản ứng.
+When a waiting window exists, monitor whether alerts are delayed until after the window closes. Do not track only aggregate send-success rates while ignoring messages arriving too late for users to react.
 
-Không gắn địa chỉ email, token hoặc mã tài khoản nhạy cảm vào nhãn chỉ số. Callback của nhà cung cấp phải được xác minh theo cơ chế tích hợp trước khi thay trạng thái nội bộ.
+Do not attach email addresses, tokens, or sensitive account IDs to metric labels. Provider callbacks must be verified per integration mechanisms before changing internal state.
 
-## 12. Bảo vệ nội dung, liên kết và dữ liệu lịch sử
+## 12. Protecting content, links, and historical data
 
-### 12.1. Dựng thư từ dữ liệu tin cậy
+### 12.1. Build messages from trusted data
 
-Tên sản phẩm, miền chính thức, người gửi và template lấy từ cấu hình được quản lý. Các giá trị hiển thị phải được escape theo ngữ cảnh, không chèn HTML tùy ý từ người yêu cầu.
+Product name, official domain, sender, and templates come from managed configuration. Display values must be contextually escaped; never inject arbitrary HTML from requesters.
 
-Không nối chuỗi header với dữ liệu có thể chứa xuống dòng. Nếu có bản HTML và văn bản thuần, hai bản phải thống nhất trạng thái, thời gian và ý nghĩa hành động.
+Do not concatenate headers with data that might contain newlines. If both HTML and plain-text versions exist, both must match in status, timestamp, and action meaning.
 
-Không đưa mật khẩu, mã MFA, mã dự phòng hoặc chi tiết tài liệu xác minh danh tính vào thông báo. Người nhận cảnh báo không cần những bí mật đó để biết đã có một yêu cầu đổi email.
+Never include passwords, MFA codes, backup codes, or identity-verification document details in alerts. Alert recipients do not need those secrets to know an email-change request occurred.
 
-### 12.2. Liên kết có quyền là dữ liệu nhạy cảm
+### 12.2. Privileged links are sensitive data
 
-Nếu thông điệp có token báo sự cố, cần loại token khỏi log ứng dụng, proxy, dữ liệu phân tích và báo lỗi có thể ghi URL. Trang đích nên hạn chế cache và referrer phù hợp, tránh nội dung bên thứ ba làm lộ liên kết.
+If a message carries an incident-report token, strip the token from application logs, proxies, analytics data, and error reports that might record URLs. Landing pages should restrict caching and referrers appropriately, avoiding third-party content that leaks links.
 
-Không dùng pixel theo dõi hoặc một lần mở thư làm bằng chứng chấp thuận. Các công cụ thư có thể tự tải nội dung, trong khi một người dùng thực sự có thể đọc mà không tải ảnh.
+Do not use tracking pixels or a single email open as proof of consent. Mail clients may pre-load content automatically, while a real user may read without loading images.
 
-Nếu chỉ lưu verifier một chiều của token, hệ thống không thể khôi phục token rõ để dựng lại cùng liên kết. Muốn retry chính xác payload ban đầu cần cơ chế giữ nội dung được bảo vệ, có thời hạn và quyền truy cập chặt chẽ. Hoặc phải có chính sách cấp quyền mới, với cách xử lý quyền cũ rõ ràng.
+If only a one-way verifier of a token is stored, the system cannot recover the plaintext token to rebuild the exact same link. Retrying the exact original payload requires a protected content store with tight retention and access control. Otherwise, define a clear policy for issuing a new grant and handling the old one.
 
-### 12.3. Không biến snapshot email cũ thành kho liên hệ vĩnh viễn
+### 12.3. Do not turn old email snapshots into a permanent contact store
 
-Snapshot, payload chuyển phát và token có thể nằm trong outbox, hàng đợi, bộ đệm hoặc bản sao lưu. Cần xác định thời hạn giữ và cơ chế dọn phù hợp với mục đích cảnh báo.
+Snapshots, delivery payloads, and tokens may live in outboxes, queues, caches, or backups. Define retention periods and cleanup mechanisms aligned with the alerting purpose.
 
-Audit có thể giữ tham chiếu hoặc dữ liệu đã giảm chi tiết để giải thích quyết định sau này, không nhất thiết giữ địa chỉ đầy đủ và body thư vô hạn. Quyền đọc lịch sử email vẫn cần được kiểm soát vì nó liên kết các giai đoạn danh tính của người dùng.
+Audit logs can retain references or minimized data to explain decisions later without keeping full addresses and message bodies indefinitely. Access to email history must still be controlled because it links across phases of a user's identity.
 
-Cấu hình cảnh báo bảo mật cũng cần được phân biệt với thông điệp tiếp thị. Không để một thao tác tùy ý trên đường công khai âm thầm tắt mọi cảnh báo bảo vệ tài khoản; thay đổi cài đặt quan trọng phải có điều kiện phù hợp.
+Security alert configuration must also be separated from marketing messages. Do not let an arbitrary operation on a public path silently disable all account-protection alerts; modifying critical settings requires appropriate conditions.
 
-## 13. Tình huống xuyên suốt: hộp thư cũ bị chiếm
+## 13. End-to-end scenario: compromised old mailbox
 
-Minh mất quyền kiểm soát email A và muốn chuyển khôi phục sang email B. Minh còn một phương thức xác thực được hệ thống chấp nhận cùng bằng chứng bổ sung theo chính sách. Đối thủ có thể đọc email A.
+Minh lost control of email A and wants to move recovery to email B. Minh still has an authentication method accepted by the system along with additional policy-compliant evidence. An adversary can read email A.
 
-1. Hệ thống xác minh quyền của Minh và kiểm tra email B. Chỉ nhận được thư tại B chưa đủ; quyền đối với tài khoản phải đến từ quy trình xác minh đã hoàn tất.
-2. Một giao dịch khôi phục được tạo, ràng buộc với trạng thái bảo mật hiện hành. Nếu cần thời gian chờ, giờ hiệu lực được lưu rõ. Theo đánh giá sự cố, quyền khôi phục của A có thể được tạm ngừng độc lập với việc vẫn gửi cảnh báo tối thiểu.
-3. Thông báo đang chờ được gửi tới A theo chính sách, không nêu đầy đủ B hoặc phương thức còn an toàn của Minh. Nội dung không yêu cầu A phê duyệt để hoàn tất đường khôi phục đã được xác minh.
-4. Đối thủ bấm liên kết báo sự cố. Liên kết chỉ gắn với giao dịch này, không cấp phiên và không tự chuyển tài khoản về A. Báo cáo được đánh giá theo mức bằng chứng, với tác động tạm thời nếu chính sách cho phép và có giới hạn.
-5. Sau khi đủ điều kiện hiện hành, giao dịch chuyển kênh sang B, thu hồi quyền khôi phục qua A, xử lý bằng chứng và phiên liên quan theo chính sách, rồi ghi sự kiện hoàn tất cùng đích cảnh báo lịch sử A.
-6. Worker gửi thông báo hoàn tất tới A, không gửi nhầm tới B chỉ vì B là email hiện tại. Thông báo không làm A có lại quyền nhận token mật khẩu.
-7. Nếu báo cáo đến sau commit, hệ thống mở xử lý sự cố theo trạng thái hiện tại. Nó không chạy một thao tác đảo ngược mù quáng chỉ vì token báo cáo còn hạn.
+1. The system verifies Minh's authority and checks email B. Simply receiving mail at B is not enough; authority over the account must come from completed verification.
+2. A recovery transaction is created, bound to the current security state. If a waiting period is needed, the effective time is explicitly stored. Based on incident evaluation, A's recovery authority can be suspended independently of still sending minimal alerts.
+3. Pending notification is sent to A per policy, omitting full details of B or Minh's remaining safe methods. Its content does not require A's approval to complete the verified recovery path.
+4. The adversary clicks the incident-report link. The link binds strictly to this transaction, issues no session, and does not revert the account to A. The report is evaluated by evidence level, with bounded temporary effects if policy permits.
+5. Once active eligibility conditions are satisfied, the transaction switches the channel to B, revokes recovery authority via A, processes related evidence and sessions per policy, and records the completion event along with historical alert target A.
+6. The worker sends the completion notification to A, not mistakenly to B just because B is the current email. The notification does not restore A's right to receive password tokens.
+7. If a report arrives after commit, the system opens incident handling against the current state. It does not blindly run a reversal just because the report token has not expired.
 
-Trong tình huống này, cảnh báo giúp phát hiện sự cố nhưng không được trở thành quyền điều khiển tài khoản cho người đang giữ hộp thư bị chiếm. Nếu Minh cũng mất mật khẩu, MFA hoặc passkey, từng quyền khôi phục còn thiếu phải được xử lý theo bằng chứng và phạm vi tương ứng.
+In this scenario, alerts assist incident detection without becoming an account-control lever for whoever holds the compromised mailbox. If Minh also lost his password, MFA, or passkey, each missing recovery grant must be handled according to its respective evidence and scope.
 
-## 14. Các tình huống kiểm chứng và hồ sơ quyết định
+## 14. Verification scenarios and decision records
 
-### 14.1. Tiêu chí hành vi
+### 14.1. Behavioral criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Người ngoài chỉ gửi yêu cầu công khai | Không tự tạo thay đổi hoặc thư cảnh báo chi tiết như một giao dịch đã được cho phép |
-| Thay đổi đang chờ | Thông điệp không khẳng định email mới đã có hiệu lực |
-| Thay đổi đã commit | Thông báo hoàn tất chỉ được tạo từ trạng thái đã ghi thành công |
-| Worker chạy sau khi email hiện tại đã đổi | Vẫn dùng đúng đích cũ của sự kiện, không định tuyến theo email hiện tại |
-| Email cũ không còn quyền khôi phục | Không vì điều này mà tự hủy mọi cảnh báo hoàn tất có mục đích hợp lệ |
-| Có bằng chứng email cũ đã thuộc người khác | Áp dụng chính sách chặn tiết lộ và ghi nhận lý do, không gửi vô điều kiện |
-| Thông báo đang chờ tới sau khi giao dịch đã hoàn tất | Không gửi một hướng dẫn phản ứng lỗi thời như thể thay đổi vẫn chưa xảy ra |
-| Chủ tài khoản không đọc được email cũ | Không coi sự im lặng là đồng ý hoặc từ chối; dùng quy trình xác minh phù hợp |
-| Hộp thư cũ bị chiếm | Không lộ đầy đủ kênh an toàn mới hoặc trao quyền đảo ngược vô điều kiện |
-| Trình quét truy cập liên kết báo sự cố | Không tự đảo email, cấp phiên hoặc thực hiện hành động nhạy cảm cuối cùng |
-| Token báo cáo được dùng để reset mật khẩu | Bị từ chối vì sai mục đích |
-| Báo cáo và commit chạy đồng thời | Quyết định phản ánh thứ tự có thẩm quyền, không dựa vào trạng thái cũ ở giao diện |
-| Báo cáo tới sau commit | Chuyển sang xử lý sự cố, không tự khôi phục email cũ |
-| Chuỗi thay A sang B rồi B sang C | Mỗi sự kiện giữ đúng người nhận và giao dịch liên quan |
-| Nhà cung cấp thư chấp nhận thông điệp | Chỉ ghi nhận điều đó, không coi là bằng chứng chủ tài khoản đã đọc |
-| Gửi thất bại hoặc retry | Không khôi phục quyền của email cũ, đổi đích tùy ý hoặc bắt đầu lại thời gian chờ |
-| Một token reset cũ gắn với email đã bị thu hồi | Không tiếp tục được chấp nhận chỉ vì chưa hết hạn thời gian |
-| Hàng đợi hoặc log bị xem ngoài mục đích | Không có token rõ, mật khẩu hoặc body nhạy cảm bị sao chép không cần thiết |
+| Outsider submits only a public request | Does not create changes or detailed alert emails as if it were an authorized transaction |
+| Change is pending | Message does not claim the new email is already active |
+| Change has committed | Completion notice is generated only from a successfully persisted state |
+| Worker runs after current email changed | Still uses the event's exact old target, not routing by current email |
+| Old email no longer holds recovery authority | Does not automatically cancel valid-purpose completion alerts |
+| Evidence shows old email belongs to someone else | Applies disclosure-suppression policy and logs reason, does not send unconditionally |
+| Pending notice arrives after transaction completed | Does not send stale reaction instructions as if the change had not happened |
+| Account owner cannot read old email | Does not treat silence as consent or refusal; uses appropriate verification workflow |
+| Old mailbox is compromised | Does not expose full new safe channel or grant unconditional reversal power |
+| Scanner visits incident-report link | Does not automatically revert email, issue session, or execute final sensitive actions |
+| Report token used for password reset | Rejected due to wrong purpose |
+| Report and commit race concurrently | Decision reflects authoritative ordering, not stale UI state |
+| Report arrives after commit | Routes to incident handling, does not auto-restore old email |
+| Sequence A to B then B to C | Each event preserves its exact recipient and associated transaction |
+| Mail provider accepts message | Records only acceptance, not treated as proof the account owner read it |
+| Delivery failure or retry | Does not restore old email's authority, swap target arbitrarily, or restart waiting period |
+| Old reset token tied to revoked email | No longer accepted solely because it has not timed out |
+| Queue or logs inspected outside intended scope | No plaintext tokens, passwords, or sensitive bodies unnecessarily copied |
 
-Đây là các tiêu chí để người triển khai kiểm chứng thiết kế, không phải kết quả thử nghiệm của một hệ thống cụ thể.
+These are criteria for implementers to validate the design, not test results of a specific system.
 
-### 14.2. Ghi nhận quyết định đúng mức
+### 14.2. Recording decisions at the right level
 
-Một bản ghi có thể gồm định danh sự kiện và giao dịch, chủ thể nội bộ, loại thông báo, phiên bản kênh cũ tại sự kiện, phiên bản chính sách, template, thời gian, kết quả chuyển phát hoặc chặn gửi và mã lý do. Không cần ghi mật khẩu, token rõ, nội dung xác minh danh tính hoặc toàn bộ thư.
+A record may contain event and transaction IDs, internal subject, notification type, old channel version at event time, policy version, template, timestamp, delivery or suppression outcome, and reason code. Passwords, plaintext tokens, identity verification contents, or full messages need not be logged.
 
-Hồ sơ cần giúp giải thích được vì sao địa chỉ cũ được phép nhận cảnh báo cho sự kiện này, cảnh báo nói trạng thái nào, quyền của liên kết là gì và hệ thống xử lý việc gửi thất bại ra sao. Một cảnh báo hữu ích phải tới đúng kênh trong phạm vi cho phép, mô tả đúng tác động và tạo đường phản ứng phù hợp, đồng thời không trao lại quyền khôi phục chỉ vì người đọc còn kiểm soát email cũ.
+The record should explain why the old address was permitted to receive alerts for this event, which status the alert stated, what authority the link held, and how the system handled delivery failures. A useful alert must reach the right channel within permitted scope, accurately describe the impact, and provide an appropriate response path without returning recovery authority solely because the reader still controls the old email.

@@ -1,87 +1,87 @@
-# Phân biệt xác thực danh tính, phân quyền và toàn vẹn dữ liệu
+# Distinguishing Authentication, Authorization, and Data Integrity
 
-Trong hệ thống bảo mật sử dụng JSON Web Token (JWT), ba khái niệm **xác thực danh tính** (*authentication*), **phân quyền** (*authorization*) và **toàn vẹn dữ liệu** (*integrity*) thường xuất hiện trong cùng một luồng xử lý. Tuy có liên quan, chúng giải quyết những câu hỏi khác nhau và cần được kiểm tra độc lập. Đây là nền tảng tin cậy để thiết kế và đánh giá cơ chế bảo mật JWT cho ứng dụng web, API, dịch vụ và hệ thống phân tán ở bất kỳ ngôn ngữ lập trình nào.
+In security systems using JSON Web Tokens (JWT), the three concepts of **authentication**, **authorization**, and **data integrity** often appear within the same processing flow. Although related, they answer different questions and must be verified independently. This forms the trust foundation for designing and evaluating JWT security mechanisms for web applications, APIs, services, and distributed systems in any programming language.
 
-## 1. Ba câu hỏi bảo mật khác nhau
+## 1. Three Distinct Security Questions
 
-| Khái niệm | Câu hỏi cần trả lời | Bằng chứng hoặc cơ chế thường dùng | Nếu thiếu kiểm tra |
+| Concept | Question to Answer | Common Evidence or Mechanism | If Verification Is Missing |
 | --- | --- | --- | --- |
-| **Xác thực danh tính (authentication)** | Bên đang tương tác được xác nhận là ai, hoặc đang đại diện cho thực thể nào? | Mật khẩu kết hợp MFA, khóa bảo mật, chứng chỉ, phiên đăng nhập, hoặc thông tin xác thực do bên cấp tin cậy phát hành | Có thể gán yêu cầu cho sai thực thể hoặc chấp nhận yêu cầu không có danh tính đáng tin |
-| **Phân quyền (authorization)** | Thực thể đó được phép làm **hành động nào** trên **tài nguyên nào**, trong **điều kiện nào**? | Chính sách truy cập, quyền, phạm vi (scope), vai trò, quyền sở hữu, thuộc tính tài nguyên và ngữ cảnh | Người dùng hợp lệ có thể đọc hoặc sửa dữ liệu vượt quyền |
-| **Toàn vẹn dữ liệu (integrity)** | Nội dung có bị thay đổi trái phép trong phạm vi được bảo vệ hay không? | Chữ ký số, mã xác thực thông điệp (MAC), cơ chế toàn vẹn trong mã hóa có xác thực, TLS trong quá trình truyền | Nội dung bị chỉnh sửa có thể bị sử dụng như dữ liệu hợp lệ |
+| **Authentication** | Who is the interacting party confirmed to be, or which entity are they representing? | Password combined with MFA, security keys, certificates, login sessions, or credentials issued by a trusted issuer | Requests may be attributed to the wrong entity or accepted without a trustworthy identity |
+| **Authorization** | Which **actions** is that entity allowed to perform on which **resources**, under which **conditions**? | Access policies, permissions, scopes, roles, ownership, resource attributes, and context | Legitimate users may read or modify data beyond their permitted privileges |
+| **Data integrity** | Has the content been modified without authorization within the protected scope? | Digital signatures, Message Authentication Codes (MAC), integrity mechanisms in authenticated encryption, TLS in transit | Tampered content may be used as valid data |
 
-Hai thuộc tính liên quan cũng cần phân biệt:
+Two related properties must also be distinguished:
 
-- **Tính xác thực của nguồn gốc (authenticity):** ai hoặc bên nào đã phát hành/thể hiện nội dung? Chữ ký hoặc MAC có thể giúp xác minh nguồn phát hành khi khóa được quản lý và gắn với bên tin cậy.
-- **Tính bí mật (confidentiality):** bên không được phép có đọc được nội dung hay không? Mã hóa và kiểm soát truy cập giải quyết vấn đề này; chữ ký số tự nó không che giấu nội dung.
+- **Origin authenticity:** who or which party issued/asserted the content? A signature or MAC can help verify the issuing source when keys are properly managed and bound to a trusted party.
+- **Confidentiality:** can an unauthorized party read the content? Encryption and access control address this; a digital signature by itself does not conceal content.
 
-Ví dụ: Alice đăng nhập thành công vào một dịch vụ hóa đơn. Máy chủ có thể xác thực rằng yêu cầu sử dụng thông tin đăng nhập của Alice, nhưng vẫn phải kiểm tra Alice có quyền xem **hóa đơn số 42** hay không. Nếu một kẻ tấn công sửa nội dung token từ Alice thành quản trị viên, kiểm tra chữ ký sẽ phát hiện thay đổi khi token được ký và xác minh đúng cách. Cả ba phép kiểm tra cùng cần thiết.
+Example: Alice successfully logs into an invoicing service. The server can authenticate that the request uses Alice's credentials, yet it must still check whether Alice is authorized to view **invoice #42**. If an attacker alters the token content from Alice to administrator, signature verification will detect the modification when the token is properly signed and verified. All three checks are simultaneously necessary.
 
-## 2. Xác thực danh tính: «Ai đang tương tác?»
+## 2. Authentication: "Who Is Interacting?"
 
-**Danh tính** là cách một hệ thống nhận diện một thực thể: người dùng, dịch vụ, thiết bị hoặc một ứng dụng. Một định danh như `user-42` chỉ là tên/khóa nhận diện. **Xác thực** là quá trình kiểm tra bằng chứng để có cơ sở tin cậy rằng thực thể đang tương tác đúng với danh tính được khai báo hoặc đang sở hữu thông tin xác thực phù hợp.
+**Identity** is how a system recognizes an entity: a user, service, device, or application. An identifier like `user-42` is merely a name/key for identification. **Authentication** is the process of verifying evidence to establish trust that the interacting entity matches the claimed identity or possesses the appropriate credentials.
 
-Một luồng phổ biến:
+A common flow:
 
-1. Người dùng chứng minh danh tính với hệ thống xác thực, chẳng hạn bằng mật khẩu và yếu tố xác thực bổ sung.
-2. Bên phát hành token, sau khi kiểm tra điều kiện cần thiết, phát hành token chứa các tuyên bố (*claims*) về chủ thể, mục đích sử dụng và thời hạn.
-3. API nhận token ở yêu cầu tiếp theo, kiểm tra token do nguồn đáng tin phát hành, dành cho API này và còn hợp lệ.
-4. API hình thành **ngữ cảnh chủ thể** cho yêu cầu; sau đó mới quyết định người đó được phép thực hiện tác vụ hay không.
+1. The user proves their identity to the authentication system, for instance via a password and an additional authentication factor.
+2. The token issuer, after checking necessary conditions, issues a token containing *claims* about the subject, intended use, and validity period.
+3. The API receives the token in a subsequent request and verifies that the token was issued by a trusted source, is intended for this API, and is still valid.
+4. The API establishes the **principal context** for the request; only then does it decide whether that principal is allowed to perform the operation.
 
-JWT không tự thực hiện bước đăng nhập ban đầu. JWT là **định dạng mang các claims**. Một JWT được ký hợp lệ có thể giúp bên nhận tin rằng các claims không bị chỉnh sửa sau khi bên nắm khóa ký phát hành. Nhưng bên nhận vẫn cần biết **bên phát hành có đáng tin không**, token có đúng mục đích không và có đủ điều kiện để chấp nhận yêu cầu hiện tại không.
+JWT does not perform the initial login step by itself. JWT is a **format carrying claims**. A validly signed JWT can help the recipient trust that the claims were not altered after being issued by the holder of the signing key. However, the recipient still needs to know **whether the issuer is trusted**, whether the token is used for the right purpose, and whether conditions are met to accept the current request.
 
-### Danh tính trong JWT không đồng nghĩa với sự hiện diện của người dùng
+### Identity in a JWT Does Not Equal User Presence
 
-Claim `sub` (*subject*) có thể định danh người dùng, ứng dụng hoặc một chủ thể khác. Đọc chuỗi `sub` từ payload chưa chứng minh được điều gì: payload có thể được tạo hoặc thay đổi tùy ý trước khi token được xác minh. Ngay cả sau khi xác minh token, `sub` cho biết **chủ thể được bên phát hành tuyên bố**, không nhất thiết chứng minh chính người đó đang trực tiếp thao tác ở thời điểm yêu cầu.
+The `sub` (*subject*) claim may identify a user, an application, or another principal. Reading the `sub` string from the payload proves nothing on its own: a payload can be crafted or arbitrarily altered before the token is verified. Even after verifying the token, `sub` indicates **the subject asserted by the issuer**, and does not necessarily prove that the person themselves is actively operating at the moment of the request.
 
-Đặc biệt, với **bearer token**, ai sở hữu token hợp lệ thường có khả năng sử dụng token đó. Nếu token bị đánh cắp, chữ ký vẫn hợp lệ nhưng người gửi yêu cầu có thể là kẻ tấn công. Các biện pháp như TLS, bảo vệ nơi lưu token, thời hạn ngắn, phát hiện hoặc thu hồi token bị lộ và token ràng buộc với bên gửi (khi thích hợp) giải quyết những rủi ro bổ sung này.
+In particular, with a **bearer token**, whoever possesses a valid token typically has the ability to use that token. If the token is stolen, the signature remains valid even though the request sender may be an attacker. Measures such as TLS, protecting token storage, short lifetimes, detecting or revoking exposed tokens, and sender-constrained tokens (where appropriate) address these additional risks.
 
-## 3. Phân quyền: «Được làm gì trên tài nguyên nào?»
+## 3. Authorization: "What Can Be Done on Which Resource?"
 
-Xác thực thành công là **đầu vào** của một quyết định phân quyền, không phải quyết định phân quyền. Câu hỏi đầy đủ thường có dạng:
+Successful authentication is an **input** to an authorization decision, not the authorization decision itself. The complete question usually takes the form:
 
-> Chủ thể **S** có được phép thực hiện hành động **A** trên tài nguyên **R**, trong ngữ cảnh **C** không?
+> Is principal **S** allowed to perform action **A** on resource **R**, within context **C**?
 
-Ví dụ, API nhận `GET /invoices/42` cùng token hợp lệ có `sub=user-42` và `scope=invoice:read`. Các kiểm tra tiếp theo có thể gồm:
+For example, an API receives `GET /invoices/42` with a valid token containing `sub=user-42` and `scope=invoice:read`. Subsequent checks may include:
 
-1. Token này có được cấp quyền gọi chức năng đọc hóa đơn không?
-2. Hóa đơn 42 có thuộc tài khoản, tổ chức hoặc vùng dữ liệu mà `user-42` được truy cập không?
-3. Có chính sách bổ sung như giới hạn trạng thái hóa đơn, thời gian, thiết bị hoặc mức phê duyệt không?
+1. Is this token granted permission to invoke the invoice-reading function?
+2. Does invoice 42 belong to an account, organization, or data partition that `user-42` is permitted to access?
+3. Are there additional policies such as restrictions on invoice status, time, device, or approval level?
 
-Chỉ khi chính sách yêu cầu được thỏa mãn thì API mới cung cấp dữ liệu. Một scope chung như `invoice:read` **không tự động** cho phép đọc mọi hóa đơn trong hệ thống.
+Only when the required policies are satisfied does the API provide the data. A general scope like `invoice:read` does **not automatically** grant permission to read every invoice in the system.
 
-Các mô hình thường gặp:
+Common models:
 
-| Mô hình | Cách quyết định | Điểm cần lưu ý |
+| Model | How Decisions Are Made | Points to Note |
 | --- | --- | --- |
-| RBAC (*Role-Based Access Control*) | Vai trò, ví dụ `auditor`, gắn với tập quyền | Vai trò là một đầu vào; vẫn cần giới hạn tài nguyên và phạm vi tổ chức |
-| ABAC (*Attribute-Based Access Control*) | Thuộc tính của chủ thể, tài nguyên, hành động và môi trường | Phù hợp quy tắc theo tổ chức, độ nhạy dữ liệu, trạng thái, thời gian |
-| Quyền theo quan hệ hoặc quyền sở hữu | Quan hệ giữa chủ thể và tài nguyên, ví dụ chủ sở hữu, người được chia sẻ | Cần đọc quan hệ từ nguồn dữ liệu đáng tin; không suy đoán từ ID trên URL |
-| Scope/permission trong access token | Quyền/phạm vi được bên phát hành cho phép hoặc ủy quyền | Phải khớp chính sách của API; scope thường chỉ là một giới hạn, không thay thế kiểm tra quyền trên đối tượng |
+| RBAC (*Role-Based Access Control*) | Roles, e.g. `auditor`, are bound to sets of permissions | Roles are one input; resource limits and organizational boundaries are still required |
+| ABAC (*Attribute-Based Access Control*) | Attributes of the subject, resource, action, and environment | Suited for rules based on organization, data sensitivity, status, and time |
+| Relationship-based or ownership permissions | Relationship between subject and resource, e.g. owner, shared recipient | Relationships must be read from a trusted data source; do not infer from IDs in URLs |
+| Scope/permission in an access token | Permissions/scopes granted or delegated by the issuer | Must match the API's policy; scope is typically only a boundary, not a substitute for object-level permission checks |
 
-Những claim như `role`, `permissions` hay `scope` có thể hỗ trợ quyết định phân quyền **sau khi token được xác minh và các claims được kiểm tra**. Tuy nhiên, chúng có thể đã cũ nếu quyền của người dùng thay đổi trước khi token hết hạn. Với quyền nhạy cảm hoặc cần thu hồi ngay, API có thể cần tra cứu chính sách hiện hành, dùng token sống ngắn hoặc cơ chế thu hồi/phát hiện vô hiệu.
+Claims such as `role`, `permissions`, or `scope` can support authorization decisions **after the token has been verified and its claims validated**. However, they may become stale if a user's permissions change before the token expires. For sensitive permissions or immediate revocation needs, the API may need to look up current policy, use short-lived tokens, or use a revocation/invalidation detection mechanism.
 
-**Nguyên tắc thực hành:** kiểm tra quyền ở nơi thực thi thao tác; không mặc định rằng việc giao diện đã ẩn nút hoặc client đã kiểm tra quyền thì API được phép bỏ qua.
+**Practical principle:** enforce authorization where the operation is executed; never assume that because the UI hid a button or the client checked permissions, the API is allowed to skip them.
 
-## 4. Toàn vẹn dữ liệu: «Nội dung có bị can thiệp không?»
+## 4. Data Integrity: "Has the Content Been Tampered With?"
 
-Toàn vẹn nhằm phát hiện thay đổi trái phép đối với **phần dữ liệu cụ thể được cơ chế bảo vệ bao phủ**.
+Integrity aims to detect unauthorized modifications to **the specific data covered by the protection mechanism**.
 
-- **Hàm băm (hash)** tạo dấu vân tay của dữ liệu; bản thân hash không chứng minh ai đã tạo dữ liệu nếu bên tấn công có thể thay cả dữ liệu lẫn hash.
-- **MAC/HMAC** kiểm tra toàn vẹn và tính xác thực nguồn đối với các bên cùng biết khóa bí mật.
-- **Chữ ký số bất đối xứng** dùng khóa riêng để ký và khóa công khai tương ứng để kiểm chứng; chỉ có giá trị tin cậy khi khóa xác minh thực sự gắn với bên phát hành dự kiến.
-- **Mã hóa có xác thực** có thể cung cấp đồng thời bí mật và kiểm tra tính toàn vẹn của thông điệp đã mã hóa.
-- **TLS** bảo vệ kết nối trong quá trình truyền, nhưng không tự thay thế các kiểm tra quyền hoặc tính đúng đắn của dữ liệu đã lưu.
+- **Hash functions** produce a fingerprint of data; a hash by itself does not prove who created the data if an attacker can replace both the data and the hash.
+- **MAC/HMAC** verifies integrity and origin authenticity among parties that share the same secret key.
+- **Asymmetric digital signatures** use a private key to sign and the corresponding public key to verify; they provide trust only when the verification key is genuinely bound to the intended issuer.
+- **Authenticated encryption** can simultaneously provide confidentiality and integrity verification of the encrypted message.
+- **TLS** protects the connection in transit, but does not by itself replace authorization checks or the correctness of stored data.
 
-### Chữ ký JWT bảo vệ cái gì?
+### What Does a JWT Signature Protect?
 
-JWT thường được phát hành dưới dạng **JWS Compact Serialization** gồm ba phần ngăn bằng dấu chấm:
+JWTs are commonly issued in **JWS Compact Serialization** consisting of three dot-separated parts:
 
 ~~~text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Ví dụ về header và payload **đã giải mã để minh họa**, chưa phải một token hoàn chỉnh.
+Example of a **decoded header and payload for illustration**, not a complete token.
 
 Header:
 
@@ -105,113 +105,113 @@ Payload:
 }
 ~~~
 
-Trong JWS, chữ ký/MAC được tính trên **biểu diễn đã mã hóa Base64url của header và payload theo định dạng JWS**. Nếu thay `sub` từ `user-42` thành `admin`, thay scope hoặc sửa header mà không thể tạo lại chữ ký hợp lệ, phép xác minh phải thất bại. Tuy nhiên:
+In JWS, the signature/MAC is computed over the **Base64url-encoded representation of the header and payload according to the JWS format**. If `sub` is changed from `user-42` to `admin`, the scope is altered, or the header is modified without being able to regenerate a valid signature, verification must fail. However:
 
-- Base64url chỉ là **mã hóa biểu diễn**, không phải mã hóa để giữ bí mật: người nhìn thấy JWS có thể đọc header và payload.
-- Chữ ký hợp lệ không khẳng định claims đúng với hiện trạng cơ sở dữ liệu, không khẳng định người giữ token là chủ thể thật, và không đồng nghĩa với việc cho phép mọi thao tác.
-- Chữ ký token không tự bảo vệ nội dung body của một yêu cầu HTTP, dữ liệu lưu trong cơ sở dữ liệu hoặc kết quả trả về. Mỗi phần cần cơ chế bảo vệ đúng phạm vi.
-- JWT cũng có thể được bảo vệ dưới dạng **JWE** (mã hóa; Compact Serialization thường có năm thành phần), hoặc có những biểu diễn không ký. Vì thế không được giả định mọi chuỗi JWT đều được ký chỉ vì nó có tên JWT.
+- Base64url is only a **representation encoding**, not encryption for confidentiality: anyone who sees a JWS can read the header and payload.
+- A valid signature does not assert that the claims reflect the current state of the database, does not prove that the token holder is the real subject, and does not mean all operations are permitted.
+- A token signature does not automatically protect the body of an HTTP request, data stored in a database, or returned responses. Each part requires protection mechanisms at its appropriate scope.
+- JWTs can also be protected as **JWE** (encrypted; Compact Serialization typically has five components), or have unsigned representations. Therefore, never assume every JWT string is signed just because it is called a JWT.
 
-**HS256** là ví dụ thuật toán MAC sử dụng khóa bí mật dùng chung; **RS256** là ví dụ chữ ký bất đối xứng với khóa riêng/khóa công khai. Việc lựa chọn phải theo cấu hình tin cậy của hệ thống; không cho token tự chỉ định một thuật toán hoặc nguồn khóa ngoài chính sách cho phép.
+**HS256** is an example of a MAC algorithm using a shared secret key; **RS256** is an example of an asymmetric signature using a private/public key pair. The choice must follow the system's trust configuration; never allow a token to unilaterally specify an algorithm or key source outside the allowed policy.
 
-## 5. JWT tham gia vào một chuỗi quyết định như thế nào?
+## 5. How Does JWT Fit Into a Decision Chain?
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu đến API kèm access token"] --> B{"Token được cung cấp và đúng định dạng?"}
-    B -- "Không" --> X["Từ chối: chưa có thông tin xác thực hợp lệ"]
-    B -- "Có" --> C{"Xác minh mật mã bằng khóa đáng tin và thuật toán được phép?"}
-    C -- "Không" --> X
-    C -- "Có" --> D{"Kiểm tra claims: issuer, audience, thời hạn, mục đích?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Lập ngữ cảnh chủ thể và quyền liên quan"]
-    E --> F{"Chính sách có cho hành động trên tài nguyên này?"}
-    F -- "Không" --> Y["Từ chối vì không đủ quyền"]
-    F -- "Có" --> G["Thực thi và trả kết quả"]
+    A["Request arrives at API with access token"] --> B{"Token provided and well-formed?"}
+    B -- "No" --> X["Reject: no valid authentication credentials"]
+    B -- "Yes" --> C{"Cryptographic verification with trusted key and allowed algorithm?"}
+    C -- "No" --> X
+    C -- "Yes" --> D{"Validate claims: issuer, audience, expiration, purpose?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Establish principal context and relevant permissions"]
+    E --> F{"Does policy allow this action on this resource?"}
+    F -- "No" --> Y["Reject due to insufficient permissions"]
+    F -- "Yes" --> G["Execute and return result"]
 ~~~
 
-Sơ đồ minh họa một trường hợp API dùng access token dạng JWT được ký. Trong HTTP API, thiếu/hỏng/không hợp lệ thông tin xác thực thường tương ứng **401 Unauthorized** (kèm yêu cầu/challenge xác thực thích hợp); danh tính đã được chấp nhận nhưng không đủ quyền thường tương ứng **403 Forbidden**. Mã phản hồi cụ thể còn tùy hợp đồng API và chính sách tránh tiết lộ sự tồn tại của tài nguyên.
+The diagram illustrates a case where an API uses a signed JWT access token. In HTTP APIs, missing/malformed/invalid authentication credentials typically correspond to **401 Unauthorized** (with an appropriate authentication challenge); an accepted identity lacking sufficient permissions typically corresponds to **403 Forbidden**. Specific response codes also depend on the API contract and policies to avoid disclosing resource existence.
 
-### Tại sao phải kiểm tra cả chữ ký lẫn claims?
+### Why Must Both the Signature and Claims Be Verified?
 
-Giả sử hệ thống nhận một token có chữ ký mật mã hợp lệ. Điều đó vẫn **chưa đủ** để chấp nhận:
+Suppose the system receives a token with a cryptographically valid signature. That is still **not enough** to accept it:
 
-| Kiểm tra | Ý nghĩa | Ví dụ lỗi dù chữ ký hợp lệ |
+| Check | Meaning | Example Failure Even With a Valid Signature |
 | --- | --- | --- |
-| Khóa tin cậy và thuật toán | Xác minh bằng khóa gắn với bên phát hành được hệ thống tin cậy; chỉ nhận các thuật toán đã cho phép | Token từ nguồn lạ hoặc cấu hình thuật toán sai |
-| `iss` (*issuer*) | Token được cấp bởi nguồn phát hành được chấp nhận và khớp với bộ khóa xác minh | Token do nhà cung cấp khác cấp |
-| `aud` (*audience*) | Token dành cho chính API/dịch vụ nhận | Token hợp lệ dành cho dịch vụ A bị gửi sang dịch vụ B |
-| `exp` (*expiration time*) | Chưa hết hạn theo chính sách, có thể tính độ lệch đồng hồ nhỏ | Token từng hợp lệ nhưng đã hết hạn |
-| `nbf` (*not before*) | Chưa được dùng trước thời điểm cho phép, nếu có claim này | Token phát hành cho thời điểm trong tương lai |
-| `iat` (*issued at*) | Thời điểm phát hành, nếu có; có thể dùng trong chính sách về tuổi token | Token quá cũ theo chính sách riêng dù chưa đến `exp` |
-| Loại token và mục đích | Đúng loại thông tin xác thực cho luồng xử lý; có thể ràng buộc bằng header `typ` và các quy tắc cụ thể | ID token dành cho client bị dùng như access token của API |
-| Claims và ngữ cảnh truy cập | Chủ thể, scope/quyền, tổ chức, tài nguyên, trạng thái hiện hành đều phù hợp | Scope đọc hóa đơn nhưng truy cập hóa đơn của tổ chức khác |
+| Trusted key and algorithm | Verify using a key bound to an issuer trusted by the system; accept only allowed algorithms | Token from an unknown source or misconfigured algorithm |
+| `iss` (*issuer*) | Token was issued by an accepted issuer and matches the verification key set | Token issued by another provider |
+| `aud` (*audience*) | Token is intended for this specific receiving API/service | Valid token for service A sent to service B |
+| `exp` (*expiration time*) | Not expired per policy, potentially accounting for small clock skew | Previously valid token that has expired |
+| `nbf` (*not before*) | Not used before the allowed time, if this claim is present | Token issued for a future time |
+| `iat` (*issued at*) | Issuance timestamp, if present; can be used in token age policies | Token too old per custom policy even before `exp` |
+| Token type and purpose | Correct credential type for the flow; can be enforced via `typ` header and specific rules | Client-intended ID token used as an API access token |
+| Claims and access context | Subject, scope/permissions, organization, resource, and current state all match | Invoice-read scope used to access another organization's invoice |
 
-Những trường không bắt buộc xuất hiện trong **mọi** JWT theo chuẩn: ứng dụng phải quy định chính xác claim nào là bắt buộc trong từng loại token và từ chối token không đáp ứng hợp đồng đó. Không được xem việc giải mã payload, đọc `role` hoặc so sánh riêng `exp` là đã hoàn thành xác minh token.
+These fields are not mandatory in **every** JWT per the standard: the application must specify exactly which claims are required for each token type and reject tokens that do not satisfy that contract. Simply decoding the payload, reading `role`, or comparing `exp` alone must never be considered complete token verification.
 
-## 6. Năm tình huống dễ nhầm lẫn
+## 6. Five Easily Confused Scenarios
 
-### Tình huống A — Sửa claim để tăng quyền
+### Scenario A — Modifying a Claim to Escalate Privileges
 
-Một client lấy token có `scope=invoice:read`, chỉnh payload thành `scope=invoice:write`, rồi gửi API. Nếu API xác minh chữ ký và thuật toán đúng cách, token bị sửa phải bị từ chối. Đây là **kiểm soát toàn vẹn**, diễn ra trước bước phân quyền.
+A client obtains a token with `scope=invoice:read`, edits the payload to `scope=invoice:write`, and sends it to the API. If the API verifies the signature and algorithm properly, the modified token must be rejected. This is an **integrity control**, occurring before the authorization step.
 
-### Tình huống B — Token hợp lệ nhưng người dùng không được xem tài nguyên
+### Scenario B — Valid Token, but the User Is Not Allowed to View the Resource
 
-Alice sở hữu token đã xác thực với scope đọc hóa đơn, nhưng gọi `GET /invoices/42` trong khi hóa đơn 42 thuộc Bob. Chữ ký, thời hạn và danh tính có thể đều hợp lệ; API vẫn phải từ chối theo **phân quyền trên tài nguyên**.
+Alice holds a verified token with invoice-read scope, yet calls `GET /invoices/42` while invoice 42 belongs to Bob. The signature, expiration, and identity may all be valid; the API must still reject the request based on **resource-level authorization**.
 
-### Tình huống C — Token hợp lệ dành cho dịch vụ khác
+### Scenario C — Valid Token Intended for Another Service
 
-Một access token do bên phát hành tin cậy ký, có `aud=service-A`, được gửi tới `service-B`. Dù chữ ký có thể xác minh được, `service-B` phải từ chối vì **audience không khớp**. Đây là kiểm tra token đúng đối tượng sử dụng, không phải quyết định xem người dùng có quyền với tài nguyên nào.
+An access token signed by a trusted issuer with `aud=service-A` is sent to `service-B`. Although the signature can be verified, `service-B` must reject it due to an **audience mismatch**. This checks that the token is used by the intended recipient, not whether the user has permissions on a particular resource.
 
-### Tình huống D — Token bị đánh cắp
+### Scenario D — Stolen Token
 
-Kẻ tấn công sao chép bearer token còn hạn của Alice. Token không bị sửa, chữ ký vẫn hợp lệ và claims vẫn thể hiện Alice. Điều này cho thấy **toàn vẹn token không ngăn chiếm dụng token**. Cần bảo vệ kênh truyền và nơi lưu, giảm thời gian sống, quản lý phiên/thu hồi khi cần và cân nhắc cơ chế ràng buộc token với bên gửi.
+An attacker copies Alice's still-valid bearer token. The token is unmodified, the signature remains valid, and the claims still represent Alice. This shows that **token integrity does not prevent token theft/misuse**. Transport and storage protection, reduced lifetimes, session/revocation management when needed, and sender-constrained token mechanisms must be considered.
 
-### Tình huống E — Quyền thay đổi sau khi phát hành
+### Scenario E — Permissions Changed After Issuance
 
-Alice bị thu hồi vai trò quản trị, nhưng access token đã cấp trước đó vẫn chứa `role=admin` và chưa hết hạn. Chữ ký chứng tỏ token chưa bị sửa, **không chứng minh quyền admin còn hiệu lực ở hiện tại**. Hệ thống phải chọn chính sách chấp nhận độ trễ, giảm TTL, tra cứu quyền tại thời điểm yêu cầu hoặc có cơ chế vô hiệu token khi thay đổi quyền.
+Alice has her admin role revoked, yet a previously issued access token still contains `role=admin` and has not expired. The signature proves the token has not been modified, **not that the admin permission is still currently valid**. The system must choose a policy accepting the delay window, reducing TTL, looking up permissions at request time, or implementing token invalidation when permissions change.
 
-## 7. Phân biệt ID token, access token và JWT
+## 7. Distinguishing ID Token, Access Token, and JWT
 
-JWT là **định dạng** biểu diễn claims; **ID token** và **access token** mô tả **mục đích sử dụng**. Chúng không đồng nhất:
+JWT is a **format** for representing claims; **ID token** and **access token** describe **intended usage**. They are not interchangeable:
 
-| Thành phần | Vai trò chính | Bên tiếp nhận dự kiến | Lưu ý |
+| Component | Primary Role | Intended Recipient | Notes |
 | --- | --- | --- | --- |
-| JWT | Cách đóng gói các claims; có thể được ký hoặc mã hóa | Tùy hợp đồng giữa bên phát hành và bên nhận | Không tự động mang nghĩa “đã đăng nhập” hoặc “được quyền truy cập API” |
-| ID token trong OpenID Connect | Truyền thông tin về sự kiện xác thực và chủ thể cho ứng dụng client | Ứng dụng client có audience phù hợp | Không dùng thay access token để cấp quyền gọi API |
-| OAuth 2.0 access token | Đại diện quyền truy cập được cấp cho client theo phạm vi và điều kiện | Resource server/API được chỉ định | Có thể có dạng JWT hoặc chuỗi opaque; API phải kiểm tra bằng cơ chế tương ứng |
-| Refresh token | Xin cấp access token mới theo chính sách của authorization server | Bên cấp token | Không phải bằng chứng cho phép API trực tiếp trả dữ liệu tài nguyên |
+| JWT | Way of packaging claims; may be signed or encrypted | Depends on the contract between issuer and recipient | Does not automatically mean "logged in" or "authorized to call API" |
+| ID token in OpenID Connect | Conveys information about the authentication event and subject to the client application | Client application with matching audience | Do not use in place of an access token to authorize API calls |
+| OAuth 2.0 access token | Represents access granted to a client within specific scopes and conditions | Designated resource server/API | May be a JWT or an opaque string; the API must verify it using the corresponding mechanism |
+| Refresh token | Requests new access tokens according to authorization server policy | Token issuer | Not evidence authorizing an API to directly return resource data |
 
-Ví dụ, một ID token đúng chữ ký và còn hạn vẫn có thể **không hợp lệ đối với billing API**, vì audience thường là client ứng dụng thay vì billing API. Ngược lại, một access token cấp cho tác vụ máy–máy có thể đại diện cho **ứng dụng/dịch vụ** chứ không có người dùng cuối đang đăng nhập.
+For example, a validly signed and unexpired ID token can still be **invalid for the billing API**, because its audience is typically the client application rather than the billing API. Conversely, an access token issued for machine-to-machine tasks may represent an **application/service** with no logged-in end user.
 
-## 8. Các nguyên tắc thiết kế và kiểm tra thực tế
+## 8. Design Principles and Practical Verification
 
-1. **Xác định ranh giới tin cậy:** API chấp nhận token từ issuer nào, dùng bộ khóa đáng tin nào, dành cho audience và loại token nào.
-2. **Xác minh trước khi sử dụng claims:** kiểm tra chữ ký/MAC hoặc cơ chế bảo vệ token tương ứng, sử dụng danh sách thuật toán được phép, xác minh nguồn khóa. Không dựa vào `alg` hay `kid` chưa được kiểm soát để tin một khóa tùy ý do token chỉ đến.
-3. **Kiểm tra thời hạn và mục đích:** bắt buộc các claims phù hợp với loại token; kiểm tra `iss`, `aud`, `exp`, `nbf` khi áp dụng, và quy tắc về `iat`, `typ` hoặc các claims bổ sung theo hệ thống.
-4. **Phân quyền theo hành động và tài nguyên:** scope/role chỉ là đầu vào. Luôn xét quyền sở hữu, tổ chức/tenant, điều kiện hiện tại và nguyên tắc quyền tối thiểu ở phía máy chủ.
-5. **Tách toàn vẹn khỏi bí mật:** token được ký thường đọc được; không đặt mật khẩu, khóa bí mật hoặc dữ liệu nhạy cảm không cần thiết trong payload. Dùng mã hóa thích hợp khi cần bảo mật nội dung.
-6. **Giảm tác động của token bị lộ:** bắt buộc kết nối an toàn, bảo vệ nơi lưu, giới hạn thời gian sống và áp dụng chiến lược thu hồi hoặc token ràng buộc bên gửi khi mô hình đe dọa cần.
-7. **Phân biệt lỗi để điều tra:** ghi nhận lý do từ chối ở mức phù hợp (sai chữ ký, sai audience, hết hạn, thiếu quyền), đồng thời tránh ghi nguyên token hoặc thông tin bí mật vào nhật ký.
-8. **Kiểm thử theo các tình huống độc lập:** token bị sửa, token hết hạn, sai issuer/audience, token hợp lệ không đủ scope, và token đủ scope nhưng không có quyền trên tài nguyên cụ thể.
+1. **Define trust boundaries:** which issuers the API accepts tokens from, which trusted key set it uses, and for which audience and token type.
+2. **Verify before using claims:** check the signature/MAC or corresponding token protection mechanism, enforce an allowlist of permitted algorithms, and verify the key source. Do not rely on an untrusted `alg` or `kid` to trust an arbitrary key pointed to by the token.
+3. **Validate expiration and purpose:** require claims appropriate for the token type; check `iss`, `aud`, `exp`, `nbf` when applicable, and system-specific rules for `iat`, `typ`, or additional claims.
+4. **Authorize by action and resource:** scope/role are only inputs. Always evaluate ownership, organization/tenant, current conditions, and the principle of least privilege on the server side.
+5. **Separate integrity from confidentiality:** signed tokens are generally readable; do not place passwords, secret keys, or unnecessary sensitive data in the payload. Use appropriate encryption when content confidentiality is required.
+6. **Reduce the impact of token exposure:** enforce secure transport, protect storage, limit lifetimes, and apply revocation strategies or sender-constrained tokens when the threat model demands it.
+7. **Distinguish errors for investigation:** record rejection reasons at an appropriate level (invalid signature, wrong audience, expired, insufficient permissions), while avoiding logging raw tokens or secrets.
+8. **Test against independent scenarios:** tampered tokens, expired tokens, wrong issuer/audience, valid tokens with insufficient scope, and valid tokens with sufficient scope but no permission on a specific resource.
 
-### Bài tự kiểm tra
+### Self-Check Exercise
 
-Với mỗi trường hợp, hãy xác định vấn đề chính:
+For each scenario, identify the primary issue:
 
-| Trường hợp | Vấn đề chính | Giải thích |
+| Scenario | Primary Issue | Explanation |
 | --- | --- | --- |
-| Payload bị sửa nhưng chữ ký cũ được giữ nguyên | **Toàn vẹn** | Token phải bị từ chối ở bước xác minh mật mã |
-| Token được ký đúng nhưng `aud` là API khác | **Tính hợp lệ/ngữ cảnh của token** | Không được chấp nhận token ngoài đối tượng nhận dự kiến |
-| Token hợp lệ của Alice đọc dữ liệu riêng của Bob | **Phân quyền** | Xác thực Alice không mang lại quyền với dữ liệu của Bob |
-| Kẻ gian dùng bearer token hợp lệ đã đánh cắp | **Chiếm dụng thông tin xác thực** | Token còn toàn vẹn nhưng người gửi yêu cầu có thể là kẻ gian |
-| Dữ liệu nhạy cảm bị lộ khi ai đó giải mã Base64url payload JWS | **Tính bí mật** | Ký không phải là mã hóa nội dung |
+| Payload is modified while keeping the old signature | **Integrity** | The token must be rejected at the cryptographic verification step |
+| Properly signed token but `aud` is a different API | **Token validity/context** | Tokens outside the intended recipient must not be accepted |
+| Alice's valid token reads Bob's private data | **Authorization** | Authenticating Alice does not grant permission to Bob's data |
+| Attacker uses a stolen valid bearer token | **Credential theft/misuse** | The token retains integrity, but the request sender may be an attacker |
+| Sensitive data is exposed when someone Base64url-decodes a JWS payload | **Confidentiality** | Signing is not content encryption |
 
-## 9. Ghi nhớ mối quan hệ giữa ba khái niệm
+## 9. Remembering the Relationship Between the Three Concepts
 
-**Xác thực** thiết lập ngữ cảnh chủ thể đáng tin cho yêu cầu. **Phân quyền** quyết định chủ thể đó có thể làm gì trên tài nguyên cụ thể. **Toàn vẹn** giúp phát hiện nội dung được bảo vệ có bị sửa đổi trái phép. JWT có thể vận chuyển các claims và, khi được bảo vệ/kiểm tra đúng cơ chế, hỗ trợ xác thực nguồn phát hành và toàn vẹn claims. JWT **không tự thay thế** bước xác thực ban đầu, kiểm tra quyền trên từng tài nguyên, bảo vệ chống đánh cắp token hay kiểm soát bí mật dữ liệu.
+**Authentication** establishes a trusted principal context for a request. **Authorization** decides what that principal can do on a specific resource. **Integrity** detects whether protected content has been modified without authorization. JWTs can carry claims and, when properly protected and verified, support issuer authenticity and claims integrity. JWT **does not by itself replace** initial authentication, per-resource permission checks, protection against token theft, or data confidentiality controls.
 
-### Tài liệu chuẩn để tra cứu
+### Standards and References
 
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

@@ -1,361 +1,361 @@
-# Phân biệt mục đích chính và mục đích phụ
+# Distinguishing primary and secondary purposes
 
-> **Chương:** Giới hạn mục đích  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Xác định mục đích chính của hoạt động xử lý dữ liệu cá nhân, phân biệt với mục đích phụ hoặc mục đích xử lý tiếp, đánh giá điều kiện sử dụng lại dữ liệu và chuyển nguyên tắc giới hạn mục đích thành quyết định sản phẩm, kỹ thuật và quản trị có thể kiểm chứng.
+> **Chapter:** Purpose Limitation  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Identifying the primary purpose of a personal data processing activity, distinguishing it from secondary or further-processing purposes, assessing data reuse conditions, and translating the purpose limitation principle into verifiable product, technical, and governance decisions.
 
-Một cửa hàng trực tuyến hỏi địa chỉ của khách để giao hàng. Sau đó, nhóm tiếp thị muốn dùng địa chỉ này để phân nhóm khách hàng theo khu phố và gửi quảng cáo theo vị trí. Dữ liệu không thay đổi; hệ thống có thể cũng không gặp lỗi bảo mật. Nhưng **lý do sử dụng dữ liệu đã thay đổi**: từ hoàn tất đơn hàng sang quảng cáo. Việc khách hàng cung cấp địa chỉ cho hoạt động đầu tiên không tự động cho phép mọi hoạt động thứ hai.
+An online store asks customers for their address to deliver an order. Later, the marketing team wants to use this address to segment customers by neighborhood and send location-based ads. The data has not changed; the system may have no security bug either. Yet **the reason for using the data has changed**: from order fulfillment to advertising. The fact that a customer provided an address for the first activity does not automatically permit any second activity.
 
-Đó là vấn đề của **nguyên tắc giới hạn mục đích (purpose limitation)**: xác định dữ liệu cá nhân được thu thập và xử lý vì mục đích nào, đồng thời kiểm soát mọi đề xuất dùng lại, kết hợp hoặc chia sẻ cho mục đích khác. Để vận dụng đúng, cần phân biệt **mục đích chính**, **mục đích phụ**, **hoạt động xử lý hỗ trợ mục đích chính** và **mục đích mới phát sinh sau thu thập**.
+That is the issue of the **purpose limitation principle**: determining for which purposes personal data is collected and processed, while controlling every proposal to reuse, combine, or share it for another purpose. To apply it properly, one must distinguish **primary purpose**, **secondary purpose**, **processing operations supporting a primary purpose**, and **new purposes arising after collection**.
 
-Trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, sự phân biệt này chi phối toàn bộ vòng đời dữ liệu: xác định mục đích trước khi thu thập, tối thiểu hóa trường dữ liệu, thông báo minh bạch, thiết kế Privacy by Design, kiểm soát chia sẻ, lưu giữ và xóa, hỗ trợ quyền của chủ thể dữ liệu cũng như đánh giá tác động quyền riêng tư.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this distinction governs the entire data lifecycle: specifying purpose before collection, minimizing data fields, transparent notice, Privacy by Design engineering, controlling sharing, retention and deletion, supporting data subject rights, and privacy impact assessment.
 
-> **Giới hạn áp dụng:** “Mục đích chính” và “mục đích phụ” trong bài là **nhãn phân tích nghiệp vụ và thiết kế** để nhận diện các cách sử dụng dữ liệu. Chúng không phải các danh mục pháp lý thống nhất trên mọi hệ thống pháp luật. Việc xử lý có được phép hay không còn tùy mục đích cụ thể, cơ sở xử lý, yêu cầu thông báo, quy định về xử lý tiếp, loại dữ liệu, quyền của cá nhân và pháp luật có hiệu lực trong bối cảnh thực tế.
+> **Scope limitation:** "Primary purpose" and "secondary purpose" in this lesson are **business and design analysis labels** to identify ways data is used. They are not uniform legal categories across all legal systems. Whether processing is permitted depends on the specific purpose, legal basis, notice requirements, further-processing rules, data categories, individual rights, and applicable law in the real context.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích nguyên tắc **giới hạn mục đích** và phân biệt nó với **tối thiểu hóa dữ liệu**, **giới hạn lưu giữ** và **bảo mật dữ liệu**.
-2. Xác định mục đích chính và mục đích phụ trong các luồng sản phẩm, nghiệp vụ và hạ tầng, không dựa riêng vào tên trường dữ liệu.
-3. Phân biệt tác vụ kỹ thuật hỗ trợ mục đích đã xác định với một **mục đích xử lý độc lập**.
-4. Phát hiện trường hợp **xử lý tiếp (further processing)**, tái sử dụng dữ liệu, liên kết nhiều nguồn hoặc chia sẻ sang bên nhận mới.
-5. Thực hiện đánh giá sơ bộ về tính liên quan và khả năng phù hợp của mục đích mới; biết khi nào cần đánh giá pháp lý, thông báo, lựa chọn hoặc PIA/DPIA.
-6. Thiết kế bản đồ mục đích – dữ liệu – hệ thống – người nhận – thời hạn lưu và các biện pháp Privacy by Design thực hiện được trong mã nguồn, quyền truy cập và quy trình phê duyệt.
+1. Explain the **purpose limitation** principle and distinguish it from **data minimization**, **storage limitation**, and **data security**.
+2. Identify primary and secondary purposes across product, business, and infrastructure flows, without relying solely on data field names.
+3. Distinguish a technical task supporting a specified purpose from an **independent processing purpose**.
+4. Detect instances of **further processing**, data reuse, linking multiple sources, or sharing to new recipients.
+5. Conduct a preliminary assessment of relatedness and suitability of a new purpose; know when legal review, notices, choices, or a PIA/DPIA is needed.
+6. Design a map of purpose – data – systems – recipients – retention periods, and practical Privacy by Design measures in source code, access permissions, and approval workflows.
 
-## 2. Bắt đầu từ nguyên tắc giới hạn mục đích
+## 2. Starting from the purpose limitation principle
 
-### 2.1. Mục đích là lý do xử lý, không phải một thao tác kỹ thuật
+### 2.1. Purpose is the reason for processing, not a technical operation
 
-**Mục đích xử lý** trả lời câu hỏi **“Vì sao tổ chức cần xử lý dữ liệu cá nhân này?”**. Ví dụ:
+**Processing purpose** answers the question **"Why does the organization need to process this personal data?"**. For example:
 
-- Xác minh người đăng nhập và bảo vệ tài khoản.
-- Giao đơn hàng cho đúng người nhận.
-- Tạo hóa đơn cho giao dịch đã phát sinh.
-- Phát hiện yêu cầu gian lận hoặc lạm dụng hệ thống.
-- Đo số lần một tính năng được sử dụng để cải thiện vận hành.
-- Cá nhân hóa gợi ý hoặc phân phối quảng cáo theo hành vi.
+- Verify logins and protect accounts.
+- Deliver orders to the right recipient.
+- Generate invoices for completed transactions.
+- Detect fraudulent requests or system abuse.
+- Count how often a feature is used to improve operations.
+- Personalize recommendations or deliver behavioral advertising.
 
-Trong khi đó, **thu thập, lưu, gửi API, đối chiếu, băm, gắn nhãn, xuất báo cáo hoặc xóa** là những **thao tác xử lý**. Cùng một thao tác có thể phục vụ nhiều mục đích khác nhau. Ví dụ, phân tích lịch sử đơn hàng để phát hiện gian lận khác với phân tích cùng lịch sử để tạo hồ sơ quảng cáo.
+Meanwhile, **collecting, storing, sending via API, matching, hashing, labeling, exporting reports, or deleting** are **processing operations**. The same operation can serve many different purposes. For example, analyzing order history to detect fraud differs from analyzing the same history to build advertising profiles.
 
-Không nên ghi mục đích dưới dạng “lưu trong database”, “sử dụng API”, “đưa lên cloud” hoặc “chạy AI”. Những mô tả đó nói về **phương tiện**. Cũng không nên dùng những câu quá rộng như “nâng cao chất lượng”, “phục vụ kinh doanh” hoặc “cải thiện trải nghiệm” mà không nêu kết quả và phạm vi xử lý đủ cụ thể để người liên quan hiểu.
+Do not record purposes as "store in database," "use API," "move to cloud," or "run AI." Those descriptions refer to **means**. Nor should you use overly broad phrases like "enhance quality," "serve business," or "improve experience" without stating outcomes and processing scope specific enough for affected individuals to understand.
 
-### 2.2. Nội dung của giới hạn mục đích
+### 2.2. Substance of purpose limitation
 
-Trong nhiều khung bảo vệ dữ liệu, mục đích phải được xác định rõ ràng, phù hợp và được truyền đạt theo yêu cầu trước hoặc tại thời điểm xử lý liên quan. Việc sử dụng tiếp cho mục đích khác cần được xem xét riêng theo quy định áp dụng.
+In many data protection frameworks, purposes must be explicitly specified, appropriate, and communicated as required before or at the time of relevant processing. Further use for other purposes must be examined separately under applicable rules.
 
-Một cách vận hành nguyên tắc này gồm bốn câu hỏi:
+One way to operationalize this principle involves four questions:
 
-1. **Đã xác định mục đích nào?** Có mô tả đủ cụ thể về hoạt động và kết quả mong muốn không?
-2. **Dữ liệu nào thật sự cần?** Từng trường có phục vụ mục đích đó không, có lựa chọn ít xâm lấn hơn không?
-3. **Người liên quan đã được thông tin như thế nào?** Mục đích và bên nhận thực tế có phù hợp với thông báo và lựa chọn liên quan không?
-4. **Có dùng lại hay mở rộng không?** Khi xuất hiện mục đích mới, tổ chức có đánh giá, xác định cơ sở xử lý, kiểm soát và điều kiện phù hợp trước khi triển khai không?
+1. **Which purpose has been specified?** Is there a sufficiently concrete description of the activity and desired outcome?
+2. **Which data is genuinely needed?** Does each field serve that purpose, and are there less intrusive options?
+3. **How have relevant individuals been informed?** Do actual purposes and recipients align with notices and corresponding choices?
+4. **Is there reuse or expansion?** When a new purpose arises, does the organization evaluate, determine the legal basis, controls, and appropriate conditions before deploying?
 
-**Nguyên tắc thực hành:** Dữ liệu đã tồn tại và dễ truy cập **không phải** là bằng chứng rằng mọi mục đích sử dụng tiếp đều phù hợp.
+**Practical rule:** The fact that data already exists and is easy to access is **not** proof that every further-use purpose is appropriate.
 
-### 2.3. Phân biệt với các nguyên tắc liên quan
+### 2.3. Distinguishing from related principles
 
-| Nguyên tắc | Câu hỏi chính | Ví dụ khi xử lý địa chỉ giao hàng |
+| Principle | Key question | Example when processing delivery address |
 | --- | --- | --- |
-| **Giới hạn mục đích** | Dùng dữ liệu để làm gì; có phù hợp mục đích đã xác định không? | Dùng để giao hàng; dùng thêm để phân nhóm quảng cáo là mục đích khác cần đánh giá |
-| **Tối thiểu hóa dữ liệu** | Cần thu hoặc gửi bao nhiêu dữ liệu để đạt mục đích? | Giao hàng cần địa chỉ và liên hệ phù hợp; không cần toàn bộ lịch sử tìm kiếm |
-| **Minh bạch** | Người liên quan biết gì về cách xử lý và bên nhận? | Thông báo rõ về giao hàng, đối tác vận chuyển và hoạt động khác theo yêu cầu áp dụng |
-| **Giới hạn lưu giữ** | Giữ dữ liệu trong bao lâu vì mục đích đó? | Có lịch giữ hồ sơ đơn, tệp xuất và log; hết mục đích phải xử lý thích hợp |
-| **Bảo mật** | Ai có thể truy cập, sửa hoặc làm lộ dữ liệu? | Phân quyền theo đơn hàng, bảo vệ kết nối và tệp gửi đối tác |
-| **Trách nhiệm giải trình** | Chứng minh được quyết định và việc thực hiện như thế nào? | Có bản đồ mục đích, đầu mối phê duyệt, kiểm thử và hồ sơ thay đổi |
+| **Purpose limitation** | What is data used for; does it align with the specified purpose? | Used for delivery; using it further for ad segmentation is another purpose requiring assessment |
+| **Data minimization** | How much data needs to be collected or sent to achieve the purpose? | Delivery needs an appropriate address and contact; not full search history |
+| **Transparency** | What do relevant individuals know about how data is processed and recipients? | Clear notice on delivery, shipping partners, and other activities as required |
+| **Storage limitation** | How long is data kept for that purpose? | Retention schedules for order records, export files, and logs; handle appropriately once purpose ends |
+| **Security** | Who can access, alter, or expose the data? | Order-scoped authorization, securing connections and files sent to partners |
+| **Accountability** | How are decisions and execution proven? | Purpose map, approval owners, testing, and change records |
 
-Một hệ thống có thể mã hóa dữ liệu rất tốt nhưng vẫn vi phạm giới hạn mục đích khi tái sử dụng thông tin không phù hợp. Ngược lại, mục đích được mô tả phù hợp cũng không thay thế nghĩa vụ bảo mật và xóa dữ liệu.
+A system can encrypt data very well yet still violate purpose limitation by reusing information inappropriately. Conversely, a properly described purpose does not replace security and deletion obligations.
 
-## 3. Mục đích chính là gì?
+## 3. What is a primary purpose?
 
-**Mục đích chính (primary purpose)** trong cách phân tích của bài là kết quả nghiệp vụ **trực tiếp, cụ thể** mà dữ liệu được thu thập và sử dụng để thực hiện, thường gắn với dịch vụ, giao dịch hoặc mối quan hệ mà người liên quan tham gia.
+A **primary purpose**, in this lesson's analytical approach, is the **direct, specific** business outcome for which data is collected and used—typically tied to the service, transaction, or relationship in which the individual participates.
 
-Ví dụ:
+Examples:
 
-- Người mua nhập địa chỉ để cửa hàng **giao đơn**.
-- Người dùng tạo tài khoản để dịch vụ **xác thực và quản lý truy cập**.
-- Ứng viên nộp hồ sơ để doanh nghiệp **đánh giá cho vị trí tuyển dụng**.
-- Người bệnh cung cấp triệu chứng để cơ sở y tế **thực hiện hoạt động khám, tư vấn hoặc điều trị phù hợp**.
+- A buyer enters an address so the store can **deliver the order**.
+- A user creates an account so the service can **authenticate and manage access**.
+- A candidate submits a resume so the company can **evaluate them for a job opening**.
+- A patient provides symptoms so a healthcare facility can **conduct appropriate examination, consultation, or treatment**.
 
-Đây là các ví dụ định hướng; mục đích cụ thể, vai trò bên xử lý và căn cứ pháp lý vẫn phải xác định theo trường hợp thật.
+These are illustrative examples; specific purposes, party roles, and legal bases must still be determined per actual case.
 
-### 3.1. Tiêu chí nhận diện mục đích chính
+### 3.1. Criteria for identifying a primary purpose
 
-Xem xét đồng thời:
+Examine concurrently:
 
-1. **Mối quan hệ ban đầu:** Người liên quan đang sử dụng dịch vụ hoặc tham gia quy trình gì?
-2. **Kết quả trực tiếp:** Nếu không xử lý nhóm dữ liệu này, nhiệm vụ đã công bố có thể thực hiện được không?
-3. **Mức cần thiết:** Trường dữ liệu và mức độ chi tiết có tương xứng với nhiệm vụ đó không?
-4. **Thông tin tại thời điểm thu thập:** Tổ chức đã giải thích mục đích cụ thể nào?
-5. **Quyết định của bên kiểm soát:** Ai xác lập mục đích, phạm vi và cách dùng dữ liệu trong hoạt động?
+1. **Initial relationship:** Which service is the individual using or which process are they participating in?
+2. **Direct outcome:** Without processing this data group, can the announced task be accomplished?
+3. **Necessity:** Are the data fields and level of detail proportionate to that task?
+4. **Information at collection:** Which specific purpose did the organization explain?
+5. **Controller decisions:** Who establishes the purpose, scope, and manner of data use in the activity?
 
-Một sản phẩm có thể có **nhiều mục đích chính độc lập**, chẳng hạn dịch vụ ngân hàng xử lý thông tin cho mở tài khoản, quản lý giao dịch và thực hiện một số nghĩa vụ pháp lý. Không cần ép mọi hoạt động vào một “mục đích chính duy nhất của toàn công ty”.
+One product may have **multiple independent primary purposes**, such as a banking service processing information for opening accounts, managing transactions, and fulfilling certain legal obligations. There is no need to force every activity into a "single company-wide primary purpose."
 
-### 3.2. Mục đích chính không có nghĩa là phải thực hiện mọi thao tác
+### 3.2. Primary purpose does not mean executing any arbitrary operation
 
-Để giao hàng, cửa hàng có thể phải:
+To deliver goods, a store may need to:
 
-- Xác nhận đơn, tra cứu địa chỉ, tạo nhãn gửi.
-- Gửi trường cần thiết cho nhà vận chuyển.
-- Ghi trạng thái giao hàng và xử lý yêu cầu hỗ trợ.
-- Duy trì một số hồ sơ giao dịch theo nghĩa vụ phù hợp.
+- Confirm the order, look up the address, generate a shipping label.
+- Send necessary fields to the shipping carrier.
+- Record delivery status and handle support requests.
+- Maintain certain transaction records under appropriate obligations.
 
-Các thao tác này có thể **phục vụ trực tiếp** cho một hoặc nhiều mục đích đã xác định. Chúng không nhất thiết là một mục đích phụ độc lập chỉ vì được thực hiện bằng phần mềm khác hoặc do nhà cung cấp thực hiện.
+These operations may **directly serve** one or more specified purposes. They do not necessarily constitute an independent secondary purpose just because they are executed by different software or performed by a vendor.
 
-Tuy nhiên, việc một tác vụ được gắn nhãn “hỗ trợ giao hàng” không tự cho phép gửi tất cả dữ liệu cho mọi bên nhận. Vẫn phải xem **phạm vi cần thiết**, điều kiện chia sẻ, quyền và thời hạn lưu.
+However, labeling a task "delivery support" does not automatically permit sending all data to every recipient. One must still check **necessary scope**, sharing conditions, rights, and retention periods.
 
-## 4. Mục đích phụ là gì?
+## 4. What is a secondary purpose?
 
-**Mục đích phụ (secondary purpose)** là cách gọi thực hành cho một mục đích khác với mục đích cốt lõi trong một hành trình hoặc bộ dữ liệu đang xét. Mục đích đó có thể được dự kiến ngay từ đầu hoặc được đề xuất sau khi dữ liệu đã được thu thập.
+A **secondary purpose** is a practical term for a purpose distinct from the core purpose in a given journey or dataset under review. That purpose may be anticipated from the outset or proposed after data has already been collected.
 
-Ví dụ, với dữ liệu đơn hàng:
+For example, with order data:
 
-- **Mục đích chính theo hành trình mua hàng:** Xử lý đơn và giao hàng.
-- **Mục đích phụ được xác định ngay từ đầu:** Phân tích hiệu quả luồng thanh toán hoặc gửi thông tin ưu đãi theo cách và điều kiện phù hợp.
-- **Mục đích mới đề xuất sau này:** Dùng lịch sử mua và vị trí để huấn luyện mô hình dự đoán sở thích cho một sản phẩm khác.
+- **Primary purpose in the purchase journey:** Process order and deliver goods.
+- **Secondary purpose specified from the start:** Analyze checkout flow effectiveness or send promotional offers under appropriate methods and conditions.
+- **New purpose proposed later:** Use purchase history and location to train a preference-prediction model for another product.
 
-Tính từ **“phụ” không có nghĩa là vô hại, không quan trọng, không có quyền lợi của cá nhân hoặc tự động được phép**. Cũng không thể suy ra mọi mục đích phụ đều tùy chọn, hay mọi mục đích chính đều bắt buộc phải dựa trên cùng một cơ sở xử lý. Nghĩa vụ pháp lý hoặc an ninh có thể phát sinh từ hoạt động liên quan nhưng phải được đánh giá theo quy định áp dụng.
+The adjective **"secondary" does not mean harmless, unimportant, devoid of individual rights, or automatically permitted**. Nor can one deduce that every secondary purpose is optional, or that every primary purpose must rely on the same legal basis. Legal or security obligations may arise from related activities, yet must be evaluated under applicable rules.
 
-### 4.1. Mục đích phụ được xác định từ đầu và mục đích mới xuất hiện sau
+### 4.1. Secondary purposes planned upfront vs. new purposes arising later
 
-Hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-**A. Nhiều mục đích được lên kế hoạch từ đầu.** Khi thiết kế ứng dụng, nhóm sản phẩm biết cần xử lý giao dịch, phân tích hiệu năng và thực hiện một chương trình khách hàng thân thiết. Mỗi mục đích có thể được mô tả cụ thể, gắn với nhóm dữ liệu, điều kiện xử lý và lựa chọn riêng nếu cần.
+**A. Multiple purposes planned from the start.** When designing the app, the product team knows it needs to process transactions, analyze performance, and run a loyalty program. Each purpose can be specified concretely, tied to its data group, processing conditions, and separate choices if needed.
 
-**B. Xử lý tiếp cho mục đích mới.** Sau một năm hoạt động, một nhóm muốn dùng dữ liệu đã thu để phân tích hành vi trên dịch vụ khác, chia sẻ với đối tác mới hoặc huấn luyện mô hình. Đây là tín hiệu cần **đánh giá thay đổi mục đích**, kể cả khi không thu thêm dữ liệu từ người dùng.
+**B. Further processing for a new purpose.** After a year of operation, a team wants to use collected data to analyze behavior on another service, share with a new partner, or train a model. This is a signal requiring **purpose-change evaluation**, even without collecting additional data from users.
 
-Đặt nhãn “mục đích phụ” cho cả hai tình huống mà không phân biệt thời điểm sẽ làm mất thông tin quan trọng: **người liên quan biết gì tại thời điểm thu thập và mục đích mới đã được kiểm tra trước khi dùng lại chưa**.
+Labeling both situations "secondary purpose" without distinguishing timing loses critical information: **what individuals knew at collection and whether the new purpose was vetted prior to reuse**.
 
-### 4.2. Tác vụ hỗ trợ khác với mục đích độc lập
+### 4.2. Supporting tasks vs. independent purposes
 
-Hãy xét bốn hoạt động sau khi khách đặt hàng:
+Consider four activities after a customer places an order:
 
-| Hoạt động | Vai trò trong bối cảnh đơn hàng | Lý do |
+| Activity | Role in order context | Rationale |
 | --- | --- | --- |
-| Chuyển địa chỉ tối thiểu cho đối tác vận chuyển | Thường phục vụ trực tiếp mục đích giao hàng | Cần để hoàn tất dịch vụ đã xác định, nhưng vẫn phải kiểm tra bên nhận và dữ liệu |
-| Lưu nhật ký lỗi để duy trì, bảo vệ hệ thống | Có thể là một mục đích vận hành hoặc an ninh riêng, có liên hệ với dịch vụ chính | Phải xác định mục đích và căn cứ phù hợp, giới hạn nội dung log và hạn lưu |
-| Thống kê tổng số đơn theo ngày, không giữ định danh cá nhân | Hoạt động đo lường hỗ trợ vận hành; đánh giá mức dữ liệu còn liên quan tới cá nhân | Có thể giảm dữ liệu cá nhân qua tổng hợp nếu đáp ứng nhu cầu |
-| Chia sẻ lịch sử mua để một đối tác quảng cáo xây hồ sơ khách hàng | Mục đích tiếp thị độc lập hoặc mục đích mới | Không phải điều kiện kỹ thuật cần cho giao hàng; cần đánh giá riêng |
+| Passing minimal address to shipping partner | Usually directly serves the delivery purpose | Needed to complete the specified service, though recipient and data must still be checked |
+| Storing error logs to maintain and protect the system | May be a separate operational or security purpose linked to the main service | Must specify appropriate purpose and basis, limit log content and retention |
+| Tallying total daily orders without keeping personal identifiers | Operational measurement supporting operations; evaluate extent data still relates to individuals | Can minimize personal data via aggregation if needs are met |
+| Sharing purchase history for an ad partner to build customer profiles | Independent marketing purpose or new purpose | Not a technical requirement for delivery; requires separate assessment |
 
-Không có tiêu chí duy nhất như “chạy nền”, “trong nội bộ” hay “không thu tiền” để phân biệt mục đích. Cần xác định **kết quả thực sự mà hoạt động hướng đến**.
+There is no single criterion like "runs in background," "internal only," or "unpaid" to distinguish purposes. One must identify the **actual outcome the activity aims for**.
 
-## 5. So sánh mục đích chính và mục đích phụ qua các chiều
+## 5. Comparing primary and secondary purposes across dimensions
 
-| Chiều phân tích | Mục đích chính trong một hành trình | Mục đích phụ hoặc xử lý tiếp |
+| Analytical dimension | Primary purpose in a journey | Secondary purpose or further processing |
 | --- | --- | --- |
-| **Nguồn hình thành** | Gắn với dịch vụ/giao dịch/mối quan hệ được xác định | Hoạt động khác được hoạch định từ đầu hoặc đề xuất sau |
-| **Kết quả mong muốn** | Hoàn thành công việc trực tiếp, cụ thể | Đo lường, cải thiện, tiếp thị, nghiên cứu, phân loại hoặc mục tiêu khác |
-| **Tính cần thiết** | Đánh giá từng trường theo nhiệm vụ trực tiếp | Phải chứng minh mức cần thiết riêng, không mượn sự cần thiết của mục đích chính |
-| **Kỳ vọng của cá nhân** | Thường liên quan rõ hơn tới hành động họ đang thực hiện | Có thể ít hiển nhiên hơn; cần kiểm tra thông tin đã cung cấp và bối cảnh |
-| **Minh bạch** | Phải thông tin theo nghĩa vụ áp dụng | Cần xem thông tin/lựa chọn đã bao quát đúng mục đích khác chưa |
-| **Cơ sở xử lý** | Xác định theo hoạt động và pháp luật liên quan | Không tự kế thừa cơ sở đã xác định cho mục đích khác |
-| **Dữ liệu sử dụng** | Những trường phục vụ nhiệm vụ chính | Có thể cần tập dữ liệu hẹp hơn, dữ liệu tổng hợp hoặc luồng tách riêng |
-| **Bên nhận** | Những bên cần để hoàn tất nhiệm vụ | Có thể có bên nhận mới; phải đánh giá vai trò và điều kiện chia sẻ |
-| **Thời hạn lưu** | Phù hợp với nhiệm vụ và nghĩa vụ liên quan | Không tự được kéo dài theo hạn lưu của mục đích chính |
-| **Quyền của cá nhân** | Có quy trình hỗ trợ theo quy định | Phải phản ánh các quyền, lựa chọn và ngoại lệ áp dụng cho mục đích tương ứng |
+| **Origin** | Tied to a specified service/transaction/relationship | Another activity planned from the start or proposed later |
+| **Desired outcome** | Complete direct, concrete task | Measure, improve, market, research, classify, or other objective |
+| **Necessity** | Evaluate each field against the direct task | Must prove separate necessity; cannot borrow primary purpose's necessity |
+| **Individual expectations** | Usually more clearly tied to the action they are taking | May be less obvious; must check provided info and context |
+| **Transparency** | Must inform per applicable obligations | Must verify notices/choices accurately cover the other purpose |
+| **Legal basis** | Determined per activity and relevant law | Does not automatically inherit basis established for another purpose |
+| **Data used** | Fields serving the main task | May require a narrower dataset, aggregate data, or separate stream |
+| **Recipients** | Parties needed to complete the task | May involve new recipients; must evaluate roles and sharing conditions |
+| **Retention** | Aligns with the task and related obligations | Does not automatically extend to primary purpose's retention limit |
+| **Individual rights** | Has support workflow per regulations | Must reflect rights, choices, and exceptions applicable to the respective purpose |
 
-**Không dùng bảng này như bảng phân loại pháp lý tự động.** Ví dụ, một chương trình chống gian lận có thể là hoạt động cần thiết để bảo vệ dịch vụ hoặc thực hiện nghĩa vụ nhất định, mặc dù người dùng không gọi đó là chức năng chính. Việc xử lý vẫn phải được xác định mục đích, đánh giá cơ sở, phạm vi và thời hạn phù hợp.
+**Do not use this table as an automated legal classification chart.** For example, an anti-fraud program may be a necessary activity to protect the service or fulfill a specific obligation, even if users do not call it a primary feature. Processing must still have its purpose specified and its basis, scope, and retention properly assessed.
 
-## 6. Đánh giá sử dụng tiếp dữ liệu cho mục đích khác
+## 6. Evaluating further use of data for another purpose
 
-Khi một nhóm muốn dùng lại dữ liệu đã thu, người chịu trách nhiệm cần xác định việc đó có nằm trong mục đích đã mô tả hay là **xử lý tiếp**. Nếu là xử lý tiếp, cần xem yêu cầu pháp luật có cho phép dựa vào tính tương thích với mục đích ban đầu, có cần cơ sở xử lý khác, thông tin bổ sung hoặc điều kiện riêng không.
+When a team wants to reuse collected data, the accountable person must determine whether that falls within the already described purpose or constitutes **further processing**. If it is further processing, check whether legal requirements allow relying on compatibility with the original purpose, or require another legal basis, supplemental information, or distinct conditions.
 
-Không áp dụng một phép kiểm tra đơn lẻ cho mọi quốc gia. Tuy nhiên, mô hình câu hỏi dưới đây giúp chuẩn bị hồ sơ và phát hiện tình huống cần rà soát chuyên môn.
+No single test applies across every jurisdiction. However, the question model below helps prepare documentation and flag situations needing specialist review.
 
-### 6.1. Các yếu tố nên xem xét
+### 6.1. Factors to examine
 
-1. **Mối liên hệ giữa hai mục đích:** Mục đích mới có gần với nhiệm vụ ban đầu không, hay chuyển sang một hoạt động hoàn toàn khác?
-2. **Bối cảnh thu thập:** Người liên quan đang thực hiện việc gì; họ được thông báo điều gì; có mối quan hệ quyền lực không cân bằng hay kỳ vọng rõ ràng nào không?
-3. **Tính chất dữ liệu:** Có định danh trực tiếp, vị trí chi tiết, lịch sử nhạy cảm, dữ liệu trẻ em hoặc dữ liệu suy luận không?
-4. **Hệ quả đối với cá nhân:** Có thể dẫn đến theo dõi, phân loại, quyết định bất lợi, mất kiểm soát thông tin, tiếp thị ngoài kỳ vọng hoặc rủi ro bảo mật không?
-5. **Biện pháp bảo vệ:** Có thể thay dữ liệu định danh bằng số liệu tổng hợp, tách mục đích, hạn chế quyền, giảm thời hạn, giả danh kèm kiểm soát ánh xạ hay không?
-6. **Điều kiện xử lý riêng:** Pháp luật, quy định ngành, hợp đồng và thông tin đã công bố yêu cầu gì; ai có thẩm quyền kết luận và phê duyệt?
+1. **Link between the two purposes:** Is the new purpose close to the original task, or does it shift to an entirely different activity?
+2. **Collection context:** What was the individual doing; what were they informed of; is there an imbalance of power or clear expectations?
+3. **Nature of the data:** Are there direct identifiers, detailed locations, sensitive histories, children's data, or inferred data?
+4. **Consequences for individuals:** Could it lead to tracking, profiling, adverse decisions, loss of control over information, unexpected marketing, or security risks?
+5. **Safeguards:** Can identifiable data be replaced by aggregates, purposes separated, access restricted, retention shortened, or pseudonymized with controlled mapping?
+6. **Specific processing conditions:** What do laws, industry rules, contracts, and published notices require; who holds authority to conclude and approve?
 
-Điểm 1–5 là **khung đánh giá rủi ro và sự tương thích**, không tự chứng minh hoạt động hợp pháp. Điểm 6 phải được xử lý theo quy định áp dụng; trong một số trường hợp, chỉ cần kết luận “mục đích tương thích” là chưa đủ hoặc không phải phép thử pháp lý phù hợp.
+Points 1–5 form a **risk and compatibility assessment framework**; they do not by themselves prove an activity is lawful. Point 6 must be handled under applicable rules; in some cases, concluding "compatible purpose" alone is insufficient or not the appropriate legal test.
 
-### 6.2. Ma trận tham khảo
+### 6.2. Reference matrix
 
-| Đề xuất xử lý dữ liệu từ đơn hàng | Dấu hiệu liên quan mục đích | Hướng xem xét |
+| Proposed processing of order data | Purpose-relatedness indicator | Review direction |
 | --- | --- | --- |
-| Tra cứu trạng thái để trả lời khách về đơn vừa đặt | Liên quan trực tiếp đến thực hiện và hỗ trợ đơn | Kiểm tra phạm vi dữ liệu, quyền truy cập, thông báo và hạn lưu của quy trình |
-| Tổng hợp số đơn theo ngày để bố trí nhân sự kho | Có liên hệ nghiệp vụ; có thể không cần định danh | Ưu tiên số đếm tổng hợp, tránh sao chép hồ sơ cá nhân nếu không cần |
-| Dùng lịch sử mua để đề xuất sản phẩm trong cùng ứng dụng | Mục đích cá nhân hóa khác với giao đơn | Đánh giá cụ thể cách lập hồ sơ, minh bạch, cơ sở, lựa chọn, tác động và hạn lưu |
-| Chia sẻ danh sách email với nhà quảng cáo khác | Bên nhận và mục đích tiếp thị khác | Đánh giá riêng điều kiện chia sẻ, cơ sở xử lý và thông tin/lựa chọn liên quan |
-| Huấn luyện mô hình dùng chung từ nội dung trao đổi hỗ trợ khách hàng | Mục đích tạo mô hình mới; dữ liệu có thể chứa thông tin nhạy cảm | Đánh giá nguồn dữ liệu, khả năng giảm/loại định danh, quyền và PIA/DPIA khi cần |
-| Truy cập hồ sơ để điều tra gian lận có tín hiệu cụ thể | Có thể phục vụ an ninh và bảo vệ giao dịch | Xác định mục đích, phạm vi cần thiết, quyền, bằng chứng và nghĩa vụ áp dụng; không đồng nhất với tiếp thị |
+| Looking up status to answer customer about a recent order | Directly related to order fulfillment and support | Check data scope, access rights, notices, and workflow retention |
+| Aggregating daily order counts to schedule warehouse staff | Business link; may not need identification | Prefer aggregate counts; avoid copying individual records if unneeded |
+| Using purchase history to recommend products in the same app | Personalization purpose differs from order delivery | Specifically assess profiling, transparency, basis, choices, impact, and retention |
+| Sharing email lists with another advertiser | Different recipient and marketing purpose | Separately evaluate sharing conditions, legal basis, and related info/choices |
+| Training a shared model from customer support transcripts | New model-building purpose; data may contain sensitive info | Evaluate data sources, de-identification options, rights, and PIA/DPIA when needed |
+| Accessing records to investigate fraud with concrete signals | May serve security and transaction protection | Specify purpose, necessary scope, permissions, evidence, and applicable duties; do not equate with marketing |
 
-**Một kết luận có điều kiện** hữu ích hơn một nhãn “được/không được” chung chung: ghi rõ mục đích đề xuất, dữ liệu và người nhận, biện pháp phải hoàn thành, đầu mối phê duyệt và những câu hỏi chưa đủ bằng chứng.
+**A conditional conclusion** is more useful than a generic "allowed/not allowed" label: record the proposed purpose, data and recipients, measures to complete, approval owner, and questions lacking sufficient evidence.
 
-### 6.3. Quy trình quyết định
+### 6.3. Decision workflow
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất sử dụng dữ liệu cá nhân] --> B[Xác định mục đích đã ghi nhận của dữ liệu]
-    B --> C{Đề xuất nằm trong mục đích đã xác định?}
-    C -- Có --> D[Kiểm tra tính cần thiết, quyền, thông báo và hạn lưu]
-    C -- Không hoặc chưa rõ --> E[Ghi nhận mục đích xử lý tiếp]
-    E --> F[Đánh giá liên hệ, bối cảnh, loại dữ liệu và tác động]
-    F --> G[Đánh giá điều kiện pháp lý, minh bạch và lựa chọn]
-    G --> H{Có thể đáp ứng các điều kiện áp dụng?}
-    H -- Không --> X[Dừng hoặc thiết kế lại cách xử lý]
-    H -- Có --> I[Giảm dữ liệu, giới hạn bên nhận và thời hạn]
-    D --> J[Phê duyệt và kiểm thử kiểm soát]
+    A[Proposal to use personal data] --> B[Identify recorded purpose of data]
+    B --> C{Proposal within specified purpose?}
+    C -- Yes --> D[Check necessity, permissions, notices, and retention]
+    C -- No or unclear --> E[Record further-processing purpose]
+    E --> F[Assess link, context, data types, and impact]
+    F --> G[Assess legal conditions, transparency, and choice]
+    G --> H{Can applicable conditions be met?}
+    H -- No --> X[Stop or redesign processing]
+    H -- Yes --> I[Minimize data, limit recipients and duration]
+    D --> J[Approve and test controls]
     I --> J
-    J --> K[Cập nhật bản đồ mục đích và giám sát sau triển khai]
+    J --> K[Update purpose map and monitor post-deployment]
 ~~~
 
-Nếu có tín hiệu xử lý dữ liệu rủi ro cao, cần thực hiện đánh giá tác động hoặc rà soát chuyên môn theo quy định trước khi quyết định triển khai. Mô hình trên là công cụ thiết kế, **không thay thế cơ sở xử lý hoặc thủ tục pháp lý bắt buộc**.
+If signals of high-risk data processing appear, an impact assessment or specialist review must be performed per regulations before deciding to deploy. The model above is a design tool and **does not replace legal basis or mandatory legal procedures**.
 
-## 7. Ví dụ xuyên suốt: ứng dụng thương mại điện tử
+## 7. End-to-end example: e-commerce application
 
-Giả sử ứng dụng thu tên người nhận, số điện thoại, địa chỉ, email, danh sách hàng mua, thời điểm giao dịch và sự kiện xem sản phẩm. Nếu tổ chức mô tả chung là “dữ liệu khách hàng phục vụ kinh doanh”, gần như mọi hoạt động đều có thể bị biện minh bằng một cụm từ mơ hồ.
+Suppose an app collects recipient name, phone number, address, email, purchased item list, transaction timestamp, and product-view events. If the organization describes this generically as "customer data serving business," nearly any activity could be rationalized under a vague phrase.
 
-### 7.1. Lập bản đồ mục đích và dữ liệu
+### 7.1. Mapping purposes and data
 
-| Mục đích | Loại mục đích trong ví dụ | Dữ liệu có thể cần | Không nên mặc định cần |
+| Purpose | Purpose type in example | Data likely needed | Should not be assumed needed |
 | --- | --- | --- | --- |
-| Xác thực và duy trì tài khoản | Mục đích trực tiếp của tài khoản | Định danh đăng nhập, thông tin xác thực và trạng thái phiên phù hợp | Lịch sử chi tiết vị trí |
-| Xử lý thanh toán và đơn hàng | Mục đích trực tiếp của giao dịch | Mã đơn, mặt hàng, số tiền, thông tin xử lý giao dịch cần thiết | Toàn bộ lịch sử xem sản phẩm |
-| Giao hàng | Mục đích trực tiếp của giao đơn | Tên người nhận, liên hệ, địa chỉ, mã tham chiếu đơn | Điểm thưởng, ngày sinh, lượt tìm kiếm |
-| Hỗ trợ khách về một đơn | Hoạt động trực tiếp liên quan đến giao dịch/hỗ trợ | Mã đơn, trạng thái và thông tin cần giải quyết yêu cầu | Toàn bộ hồ sơ hành vi lâu dài |
-| Đo tỉ lệ hoàn tất thanh toán theo ngày | Mục đích đo lường vận hành | Có thể chỉ cần số lượng theo ngày và trạng thái | Email, số điện thoại, vị trí chính xác |
-| Cá nhân hóa đề xuất | Mục đích phụ độc lập trong hành trình mua | Một số tín hiệu sở thích được xác định và kiểm soát | Tự động nối mọi nguồn dữ liệu không liên quan |
-| Quảng cáo theo khu vực | Mục đích quảng cáo khác với giao hàng | Đánh giá xem có thể dùng khu vực rộng và lựa chọn phù hợp không | Mặc định dùng địa chỉ giao hàng chính xác |
-| Phát hiện gian lận | Mục đích bảo vệ giao dịch/hệ thống cần đánh giá riêng | Tín hiệu đủ cho đánh giá rủi ro trong phạm vi phù hợp | Giữ vô thời hạn mọi thao tác của mọi người |
+| Authenticate and maintain account | Direct account purpose | Login identifier, credentials, and appropriate session state | Detailed location history |
+| Process payment and orders | Direct transaction purpose | Order ID, items, amount, necessary transaction-processing info | Entire product-browsing history |
+| Delivery | Direct order-delivery purpose | Recipient name, contact, address, order reference | Loyalty points, birth date, search queries |
+| Customer support for an order | Activity directly tied to transaction/support | Order ID, status, and info needed to resolve request | Full long-term behavioral profile |
+| Measure daily checkout completion rate | Operational measurement purpose | Likely only daily counts and statuses | Email, phone number, precise location |
+| Personalize recommendations | Independent secondary purpose in purchase journey | Defined, controlled preference signals | Automatically joining all unrelated data sources |
+| Area-based advertising | Ad purpose distinct from delivery | Evaluate whether broad area and appropriate choice can be used | Defaulting to exact delivery address |
+| Fraud detection | Transaction/system protection purpose requiring separate review | Signals sufficient for risk evaluation within appropriate scope | Keeping everyone's actions indefinitely |
 
-Danh sách dữ liệu là **gợi ý phân tích nhu cầu**, không tuyên bố những trường đó luôn được phép thu thập hoặc một cơ sở pháp lý cụ thể luôn áp dụng.
+The data list represents **needs-analysis suggestions**, not a claim that those fields are always permitted for collection or that a specific legal basis always applies.
 
-### 7.2. Một bộ dữ liệu, nhiều mục đích và người nhận
+### 7.2. One dataset, multiple purposes and recipients
 
 ~~~mermaid
 flowchart TD
-    A[Khách hàng đặt hàng] --> B[Thông tin đơn hàng]
-    B --> C[Xử lý giao dịch]
-    B --> D[Giao hàng]
-    B --> E[Hỗ trợ khách hàng]
-    B -. Đề xuất sử dụng lại .-> F[Cá nhân hóa]
-    B -. Đề xuất sử dụng lại .-> G[Quảng cáo]
-    C --> H[Nhà cung cấp thanh toán nếu cần]
-    D --> I[Đối tác vận chuyển]
-    F --> J[Đánh giá mục đích và giới hạn dữ liệu]
+    A[Customer places order] --> B[Order information]
+    B --> C[Transaction processing]
+    B --> D[Delivery]
+    B --> E[Customer support]
+    B -. Proposed reuse .-> F[Personalization]
+    B -. Proposed reuse .-> G[Advertising]
+    C --> H[Payment provider if needed]
+    D --> I[Shipping partner]
+    F --> J[Assess purpose and data boundaries]
     G --> J
-    J --> K{Đáp ứng điều kiện xử lý liên quan?}
-    K -- Có --> L[Thiết kế luồng và kiểm soát riêng]
-    K -- Không --> M[Không triển khai luồng sử dụng lại]
+    J --> K{Meets relevant processing conditions?}
+    K -- Yes --> L[Design separate flow and controls]
+    K -- No --> M[Do not deploy reuse flow]
 ~~~
 
-Mũi tên nét đứt là **đề xuất**, không phải dữ liệu đã hoặc được phép gửi. Bản đồ dữ liệu phải phân biệt luồng thực tế, luồng dự kiến và luồng chưa được phê duyệt; mọi bên nhận mới cần được đánh giá theo hoạt động cụ thể.
+Dashed arrows are **proposals**, not data already sent or permitted to be sent. The data map must distinguish actual flows, planned flows, and unapproved flows; every new recipient must be evaluated per specific activity.
 
-### 7.3. Không để mục đích phụ nuốt mục đích chính
+### 7.3. Do not let secondary purposes swallow primary purposes
 
-Người dùng không nên phải cung cấp nhiều dữ liệu hơn để thực hiện một tính năng cơ bản chỉ vì nhóm tiếp thị muốn thu thập chúng cho một mục đích khác, trừ khi có điều kiện và căn cứ phù hợp trong bối cảnh cụ thể.
+Users should not have to provide extra data to perform a basic feature merely because the marketing team wants to collect it for another purpose, unless appropriate conditions and legal basis apply in that specific context.
 
-Ví dụ: một ứng dụng cho phép tìm điểm giao hàng gần đó có thể hỗ trợ nhập khu vực thủ công. Việc yêu cầu quyền vị trí chính xác liên tục để phục vụ chiến dịch tiếp thị cần đánh giá khác với việc dùng khu vực gần đúng một lần để hiển thị điểm giao phù hợp.
+For example, an app finding nearby pickup points can support manual area entry. Requesting continuous precise location permission to serve marketing campaigns requires different evaluation from one-time approximate location to display suitable pickup points.
 
-Khi mục đích phụ yêu cầu dữ liệu bổ sung, nên thiết kế **luồng thông tin và lựa chọn riêng** nếu pháp luật và bối cảnh đòi hỏi, thay vì giấu trong bước thực hiện giao dịch.
+When a secondary purpose requires additional data, design a **separate information and choice flow** if required by law and context, rather than hiding it inside the transaction step.
 
-## 8. Mục đích xử lý thay đổi theo thời gian
+## 8. Processing purposes evolve over time
 
-### 8.1. Ba dạng thay đổi cần chú ý
+### 8.1. Three forms of change to watch for
 
-**Mở rộng mục đích:** Chuyển từ “thống kê lượt truy cập” sang “xây hồ sơ cá nhân để quảng cáo”; từ “hỗ trợ khách” sang “huấn luyện mô hình ngôn ngữ bằng hội thoại”.
+**Purpose expansion:** Shifting from "visit statistics" to "building personal profiles for ads"; from "customer support" to "training language models with conversations."
 
-**Mở rộng phạm vi dữ liệu:** Mục đích có tên không đổi nhưng thêm vị trí chính xác, ngày sinh, đặc điểm nhạy cảm hoặc dữ liệu từ hệ thống khác. Mục đích và mức cần thiết phải được đánh giá lại.
+**Data scope expansion:** The named purpose stays unchanged, but precise location, date of birth, sensitive attributes, or data from other systems are added. Purpose and necessity must be re-evaluated.
 
-**Mở rộng người nhận:** Dữ liệu tiếp tục phục vụ kết quả ban đầu nhưng được gửi sang nhà cung cấp mới, công ty liên kết hoặc nhiều SDK. Cần đánh giá lại vai trò, điều kiện chia sẻ, minh bạch và kiểm soát phù hợp.
+**Recipient expansion:** Data continues serving the original outcome, yet is sent to a new vendor, affiliate, or additional SDKs. Roles, sharing conditions, transparency, and appropriate controls must be re-evaluated.
 
-Thay đổi chỉ một dòng cấu hình SDK hoặc thêm một trường vào sự kiện dùng chung có thể khiến dữ liệu đi đến nhiều hệ thống. Vì vậy, **quản lý thay đổi kỹ thuật** phải gắn với **xem xét mục đích**.
+Changing a single SDK config line or adding one field to a shared event can send data to many systems. Therefore, **technical change management** must be tied to **purpose review**.
 
-### 8.2. Các trường hợp thường bị đánh giá sai
+### 8.2. Commonly misjudged cases
 
-- **“Dữ liệu chỉ dùng nội bộ.”** Bộ phận nội bộ có thể đưa ra mục đích mới và người xem mới; xử lý trong cùng pháp nhân không tự làm hoạt động phù hợp.
-- **“Dữ liệu đã được giả danh.”** Mã ổn định hoặc bảng ánh xạ vẫn có thể liên kết lại cá nhân; mục đích và quyền truy cập vẫn cần kiểm soát.
-- **“Đối tác chỉ nhận qua API.”** Giao thức không giải thích bên nhận sử dụng dữ liệu cho mục đích gì hoặc giữ bao lâu.
-- **“Làm nghiên cứu nên tự động được phép.”** Một số khung pháp luật có quy tắc đặc thù cho mục đích nghiên cứu hoặc thống kê, nhưng phạm vi và biện pháp bảo vệ phải được xác định theo luật áp dụng; không được dùng nhãn nghiên cứu để hợp thức hóa mọi tái sử dụng.
-- **“Người dùng đã đồng ý dùng dịch vụ.”** Đồng ý điều khoản dịch vụ không tự tương đương sự đồng ý hợp lệ cho mọi mục đích xử lý dữ liệu.
-- **“Chỉ là cải thiện sản phẩm.”** Cần phân biệt đo hiệu năng tổng hợp với theo dõi hành vi từng người hoặc huấn luyện mô hình trên nội dung nhạy cảm.
+- **"Data is only used internally."** Internal departments can introduce new purposes and new viewers; processing within the same legal entity does not automatically make an activity appropriate.
+- **"Data is pseudonymized."** Stable IDs or lookup tables can still link back to individuals; purpose and access rights still need control.
+- **"Partner only receives via API."** The protocol does not explain what purpose the recipient uses the data for or how long they retain it.
+- **"It's research, so it's automatically allowed."** Some legal frameworks have specific rules for research or statistical purposes, yet scope and safeguards must be determined under applicable law; do not use the "research" label to legitimize arbitrary reuse.
+- **"User agreed to use the service."** Agreeing to terms of service does not automatically equal valid consent for every data processing purpose.
+- **"It's just product improvement."** Distinguish aggregate performance measurement from tracking individual behavior or training models on sensitive content.
 
-### 8.3. Quy trình yêu cầu thay đổi mục đích
+### 8.3. Purpose-change request workflow
 
-1. Chủ nghiệp vụ mô tả **mục đích mới và kết quả mong muốn**.
-2. Chủ dữ liệu/đầu mối quyền riêng tư xác định **dữ liệu, nguồn, nhóm chủ thể, phép liên kết và bên nhận**.
-3. Nhóm liên quan xem xét **tính cần thiết, khả năng dùng dữ liệu ít hơn, căn cứ và điều kiện xử lý, thông báo và quyền**.
-4. Xác định **rủi ro đối với cá nhân** và yêu cầu đánh giá tác động khi phù hợp.
-5. Xây dựng **cơ chế tách luồng, phân quyền, retention, xóa, kiểm thử và giám sát**.
-6. Chỉ triển khai sau khi hoàn thành **quy trình phê duyệt áp dụng**; lưu bằng chứng kết luận và cập nhật bản đồ dữ liệu.
+1. Business owner describes the **new purpose and desired outcome**.
+2. Data owner / privacy contact identifies **data, sources, subject groups, linkages, and recipients**.
+3. Relevant teams examine **necessity, lower-data options, processing basis and conditions, notices, and rights**.
+4. Identify **risks to individuals** and impact assessment requirements where appropriate.
+5. Build **flow separation, authorization, retention, deletion, testing, and monitoring mechanisms**.
+6. Deploy only after completing the **applicable approval workflow**; archive conclusion evidence and update the data map.
 
-Nếu chưa đủ dữ kiện về nguồn hoặc mục đích đã công bố, ghi trạng thái **chưa xác minh**; không giả định có thể tái sử dụng dữ liệu cho tới khi các vấn đề cần thiết được giải quyết.
+If facts about sources or disclosed purposes are lacking, record status **unverified**; do not assume data can be reused until necessary issues are resolved.
 
-## 9. Minh bạch, lựa chọn và cơ sở xử lý theo từng mục đích
+## 9. Transparency, choice, and legal basis per purpose
 
-**Mục đích chính/phụ không quyết định sẵn cơ sở xử lý.** Mỗi hoạt động phải được đánh giá theo pháp luật áp dụng. Ví dụ, một số hoạt động cần cho giao dịch, một số gắn với nghĩa vụ pháp lý, một số có thể phụ thuộc vào sự đồng ý hoặc căn cứ khác; điều kiện và quyền tương ứng không giống nhau ở mọi nơi.
+**Primary/secondary status does not predetermine legal basis.** Each activity must be evaluated under applicable law. For instance, some activities are necessary for a transaction, some tie to legal obligations, and some may depend on consent or another basis; corresponding conditions and rights are not identical everywhere.
 
-### 9.1. Minh bạch cần đủ cụ thể
+### 9.1. Transparency must be sufficiently specific
 
-Thay vì chỉ ghi:
+Instead of writing only:
 
-> “Chúng tôi dùng dữ liệu để cung cấp dịch vụ và cải thiện trải nghiệm.”
+> "We use data to provide services and improve experience."
 
-Tùy hành trình và quy định, một cách trình bày hữu ích hơn là phân biệt:
+Depending on the journey and rules, a more useful presentation distinguishes:
 
-- Thông tin cần để **xác nhận và giao đơn**.
-- Thông tin dùng để **hỗ trợ khách hàng và bảo vệ giao dịch**.
-- Sự kiện dùng để **đo mức ổn định và hiệu quả của tính năng**.
-- Dữ liệu dùng để **cá nhân hóa gợi ý hoặc quảng cáo**, nếu có và theo điều kiện thích hợp.
-- Các **nhóm bên nhận và thời hạn lưu**, cùng kênh để cá nhân sử dụng quyền theo luật áp dụng.
+- Information needed to **confirm and deliver orders**.
+- Information used for **customer support and transaction protection**.
+- Events used to **measure feature stability and effectiveness**.
+- Data used to **personalize recommendations or ads**, if any and under appropriate conditions.
+- **Recipient categories and retention periods**, along with channels for individuals to exercise rights under applicable law.
 
-Không nên công bố những mục đích chưa có thật chỉ để “dự phòng mọi khả năng”. Mục đích mới cần được đánh giá và cập nhật khi thực sự được đề xuất.
+Do not announce non-existent purposes merely to "cover every possibility." New purposes should be assessed and updated when actually proposed.
 
-### 9.2. Thiết kế lựa chọn đúng phạm vi
+### 9.2. Design appropriately scoped choices
 
-Khi một hoạt động cần sự đồng ý hoặc một lựa chọn cụ thể, hệ thống phải gắn lựa chọn với **đúng mục đích, phạm vi và luồng dữ liệu**. Một nút bật tắt quảng cáo không nên tự động vô hiệu hóa cả thông báo xác nhận đơn nếu hai hoạt động có điều kiện xử lý khác nhau.
+When an activity requires consent or a specific choice, the system must bind the choice to the **exact purpose, scope, and data flow**. An advertising toggle should not automatically disable order confirmation notices if the two activities have different processing conditions.
 
-Tương tự, việc rút lại sự đồng ý trong trường hợp áp dụng phải ảnh hưởng đến các pipeline, SDK, job chạy nền, đối tác và các bản sao liên quan theo nghĩa vụ tương ứng. Chỉ thay đổi trạng thái trên giao diện mà không làm ngừng luồng xử lý là chưa đủ.
+Similarly, withdrawing consent where applicable must affect relevant pipelines, SDKs, background jobs, partners, and copies per corresponding obligations. Changing a UI state without stopping the processing flow is insufficient.
 
-### 9.3. Tránh thiết kế gây hiểu nhầm
+### 9.3. Avoid misleading designs
 
-Không gộp nhiều mục đích khác biệt vào một mô tả khiến người dùng không biết đang lựa chọn điều gì. Không làm lựa chọn từ chối khó hiểu hoặc không có tác dụng kỹ thuật trong những trường hợp quyền lựa chọn được yêu cầu. Việc chọn thiết kế và cơ chế thông báo cần dựa trên luật, đặc điểm dịch vụ và nhóm người sử dụng.
+Do not bundle distinct purposes into one description such that users do not know what they are choosing. Do not make opt-out choices confusing or technically ineffective in cases where a right of choice is required. Design choices and notice mechanisms should rely on law, service characteristics, and user groups.
 
-## 10. Giới hạn mục đích trong toàn bộ vòng đời dữ liệu
+## 10. Purpose limitation across the entire data lifecycle
 
-| Giai đoạn | Cách thực thi giới hạn mục đích | Bằng chứng cần có |
+| Stage | How purpose limitation is enforced | Evidence needed |
 | --- | --- | --- |
-| **Xác định nhu cầu** | Mô tả kết quả nghiệp vụ, phân biệt mục đích chính và các mục đích độc lập | Danh mục mục đích với owner và điều kiện xử lý |
-| **Thiết kế thu thập** | Gắn từng trường với mục đích, xem có lựa chọn ít xâm lấn hơn không | Bảng ánh xạ trường – mục đích, kết quả review |
-| **Thông báo** | Giải thích mục đích và các hoạt động liên quan theo quy định | Nội dung thông báo, hành trình giao diện, bản ghi thay đổi |
-| **Truyền và tiếp nhận** | Chỉ chuyển trường cần thiết cho bên nhận được phép | Data contract, allowlist, phân quyền API và kiểm thử payload |
-| **Lưu và truy cập** | Giới hạn quyền đọc và khả năng liên kết theo nhiệm vụ/mục đích | Ma trận quyền, phân vùng dữ liệu, audit |
-| **Phân tích và suy luận** | Xem xét mục đích của mô hình, dữ liệu đầu vào và kết quả suy luận | Mô tả model/data lineage, đánh giá rủi ro và quyền |
-| **Chia sẻ** | Mục đích, vai trò và phạm vi của từng bên nhận phải được làm rõ | Bản đồ luồng, điều khoản, danh sách nhà cung cấp |
-| **Lưu giữ** | Mỗi mục đích có thời hạn hoặc tiêu chí lưu phù hợp | Retention schedule theo loại dữ liệu và mục đích |
-| **Xóa và kết thúc** | Khi hết mục đích hoặc có yêu cầu hợp lệ, kiểm tra mọi bản sao | Quy trình xóa, xử lý backup/queue/log và xác nhận |
-| **Thay đổi** | Đánh giá đề xuất mục đích mới trước khi triển khai | Phiếu thay đổi, PIA/DPIA nếu cần, phê duyệt |
+| **Needs definition** | Describe business outcome; separate primary and independent purposes | Purpose register with owner and processing conditions |
+| **Collection design** | Map each field to purpose; check for less intrusive alternatives | Field–purpose mapping table, review results |
+| **Notice** | Explain purposes and related activities per regulations | Notice copy, UI journey, change log |
+| **Transmission and ingestion** | Transfer only necessary fields to permitted recipients | Data contracts, allowlists, API auth, payload tests |
+| **Storage and access** | Limit read permissions and linkability by task/purpose | Permission matrix, data partitioning, audits |
+| **Analysis and inference** | Review model purpose, input data, and inferred results | Model/data lineage description, risk and rights review |
+| **Sharing** | Purpose, role, and scope of each recipient must be clarified | Flow map, contractual terms, vendor list |
+| **Retention** | Each purpose has an appropriate retention period or criterion | Retention schedule by data type and purpose |
+| **Deletion and termination** | When purpose ends or valid request arrives, check all copies | Deletion procedure, backup/queue/log handling, confirmation |
+| **Change** | Assess proposed new purposes prior to deployment | Change tickets, PIA/DPIA if needed, approvals |
 
-### 10.1. Mục đích khác nhau có thể có thời hạn lưu khác nhau
+### 10.1. Different purposes can have different retention periods
 
-Một giao dịch có thể cần giữ một số chứng từ theo nghĩa vụ cụ thể, trong khi log kỹ thuật phục vụ điều tra có thời hạn riêng và sự kiện dùng để đo hiệu năng chỉ cần tồn tại ngắn hoặc ở dạng tổng hợp. Không kéo dài toàn bộ dữ liệu hành vi vì một phần hồ sơ giao dịch phải lưu lâu hơn.
+A transaction may require retaining certain records under specific obligations, whereas technical logs for investigation have their own duration and events for performance measurement only need short-lived or aggregate retention. Do not extend all behavioral data simply because part of a transaction record must be kept longer.
 
-Ví dụ: khi mục đích gửi gợi ý đã kết thúc hoặc người dùng thực hiện một quyền liên quan, cần đánh giá dữ liệu của mục đích đó và những bản sao, kết quả suy luận, bên nhận. Các hồ sơ khác có nghĩa vụ lưu giữ độc lập phải được xét theo điều kiện và ngoại lệ áp dụng; không tự xóa mọi thông tin làm mất hồ sơ bắt buộc.
+For example: when the recommendation purpose ends or a user exercises a relevant right, data for that purpose along with copies, inferred results, and recipients must be evaluated. Other records with independent retention obligations must be examined under applicable conditions and exceptions; do not blindly delete everything and lose mandatory records.
 
-### 10.2. Quyền của chủ thể dữ liệu theo mục đích
+### 10.2. Data subject rights by purpose
 
-Tùy pháp luật, cá nhân có thể có quyền được thông tin, truy cập, chỉnh sửa, xóa, hạn chế hoặc phản đối xử lý, rút lại sự đồng ý trong trường hợp phù hợp và các quyền khác. Hệ thống cần có khả năng:
+Depending on law, individuals may have rights to be informed, access, rectify, erase, restrict or object to processing, withdraw consent where applicable, and other rights. Systems must be able to:
 
-1. Tra cứu cá nhân gắn với **những mục đích xử lý nào**.
-2. Xác định **bên nhận và bản sao** liên quan tới từng mục đích.
-3. Phân biệt những hoạt động cần ngừng hoặc xóa với những hoạt động được tiếp tục theo nghĩa vụ/điều kiện áp dụng.
-4. Thực thi thay đổi trên pipeline, hệ thống phân tích, nhà cung cấp và job đồng bộ.
-5. Ghi nhận bằng chứng thực hiện với mức dữ liệu tối thiểu cần thiết.
+1. Look up which **processing purposes** an individual is associated with.
+2. Identify **recipients and copies** related to each purpose.
+3. Distinguish activities that must stop or delete from activities permitted to continue under applicable obligations/conditions.
+4. Execute changes across pipelines, analytics systems, providers, and sync jobs.
+5. Record execution evidence with the minimal necessary data.
 
-Nếu chỉ lưu một cờ chung kiểu “cho phép sử dụng dữ liệu” mà không biết nó điều khiển luồng nào, rất khó chứng minh lựa chọn của người dùng có được thực thi đúng phạm vi.
+If only a generic flag like "allow data usage" is stored without knowing which flows it governs, proving that user choices are enforced within proper scope is very difficult.
 
-## 11. Privacy by Design: biến mục đích thành kiểm soát kỹ thuật
+## 11. Privacy by Design: turning purpose into technical controls
 
-### 11.1. Data contract theo mục đích
+### 11.1. Purpose-based data contracts
 
-Một cách triển khai là xác định loại sự kiện, các trường được phép, hệ thống nhận và hạn lưu **theo mục đích**, thay vì tạo sự kiện “user profile” chứa mọi trường gửi tới nhiều bên.
+One implementation approach is defining event types, allowed fields, receiving systems, and retention limits **per purpose**, rather than creating a "user profile" event carrying every field to many parties.
 
-Ví dụ mô tả luồng dữ liệu minh họa:
+Illustrative data flow description example:
 
 ~~~yaml
 flow_id: "order-to-shipping"
@@ -382,11 +382,11 @@ review_triggers:
   - "Thay thời hạn lưu"
 ~~~
 
-Đây là dữ liệu minh họa cho việc quản trị luồng, **không phải schema pháp lý hoặc cấu hình tự động bảo đảm tuân thủ**. Kiểm soát chỉ có hiệu lực khi hệ thống kỹ thuật thực thi đúng danh sách trường, quyền và cơ chế quản lý thay đổi.
+This is illustrative data for flow governance, **not a legal schema or a configuration that automatically guarantees compliance**. Controls take effect only when technical systems accurately enforce field allowlists, permissions, and change-management mechanisms.
 
-### 11.2. Tách sự kiện đo lường khỏi dữ liệu nghiệp vụ
+### 11.2. Separating measurement events from operational data
 
-Giả sử nhóm kỹ thuật cần đo số lượt thanh toán hoàn tất mỗi ngày. Payload dùng để ghi chỉ số có thể chỉ chứa loại sự kiện, ngày báo cáo và nền tảng:
+Suppose engineering needs to count completed checkouts per day. The metric payload might contain only event type, report day, and platform:
 
 ~~~ts
 type CheckoutEventName = "checkout_completed" | "checkout_failed";
@@ -394,7 +394,7 @@ type Platform = "web" | "mobile";
 
 type DailyCheckoutMetric = {
   eventName: CheckoutEventName;
-  reportDay: string; // YYYY-MM-DD theo quy ước báo cáo
+  reportDay: string; // YYYY-MM-DD per reporting convention
   platform: Platform;
 };
 
@@ -406,198 +406,198 @@ function toDailyMetric(
   return { eventName, reportDay, platform };
 }
 
-// Tập số liệu này không cần email, địa chỉ giao hàng,
-// user ID, session token hay toàn bộ lịch sử mua hàng.
-// Kiểm tra cả metadata tự động của SDK, gateway và log.
+// This dataset does not need email, delivery address,
+// user ID, session token, or full purchase history.
+// Also check automatic metadata from SDKs, gateways, and logs.
 ~~~
 
-Đây là ví dụ **tối thiểu hóa dữ liệu trong payload**. Hệ thống tiếp nhận vẫn có thể thấy IP, timestamp chi tiết, header hoặc ID tự gắn; nếu chỉ cần số đếm, có thể tổng hợp ở phía máy chủ và lưu kết quả tổng theo ngày. Việc không có User ID trong cấu trúc TypeScript chưa chứng minh toàn bộ pipeline đã không xử lý dữ liệu cá nhân.
+This exemplifies **payload data minimization**. Receiving systems might still observe IP, detailed timestamps, headers, or auto-attached IDs; if only counts are needed, server-side aggregation can store daily totals. Omitting User ID in the TypeScript structure alone does not prove the entire pipeline avoids processing personal data.
 
-### 11.3. Phân quyền theo mục đích và bối cảnh
+### 11.3. Authorization by purpose and context
 
-Thay vì mọi đội đều có quyền truy vấn kho hồ sơ đầy đủ, có thể:
+Instead of granting every team query access to the full profile store, one can:
 
-- Tách bảng nghiệp vụ và bảng phân tích; phân quyền theo vai trò và hoạt động.
-- Chỉ xuất một **view chứa trường cần thiết** cho từng nhóm công việc.
-- Giới hạn khả năng nối định danh trực tiếp với dữ liệu hành vi.
-- Kiểm soát service account, quyền subscribe sự kiện và phạm vi SDK.
-- Đặt hạn lưu và quy trình xóa cho từng tập dữ liệu hoặc luồng dùng cho mục đích khác nhau.
-- Ghi audit những hành động quan trọng trong phạm vi cần thiết và bảo vệ chính audit log.
+- Separate operational tables from analytics tables; authorize by role and activity.
+- Expose only a **view containing necessary fields** for each workgroup.
+- Restrict the ability to join direct identifiers with behavioral data.
+- Control service accounts, event subscription rights, and SDK scope.
+- Set retention limits and deletion workflows per dataset or flow used for different purposes.
+- Audit key actions within necessary bounds and protect the audit logs themselves.
 
-Một dashboard chỉ hiển thị trường tổng hợp nhưng nền tảng đã gửi toàn bộ hồ sơ thô tới nhà cung cấp vẫn có thể tạo rủi ro. Kiểm soát phải bao trùm **dữ liệu thực sự di chuyển và được lưu**, không chỉ giao diện người dùng thấy.
+A dashboard showing only aggregate fields while the platform sends full raw profiles to a vendor can still create risk. Controls must cover **data actually transmitted and stored**, not just what the user interface displays.
 
-### 11.4. Cổng đánh giá trước khi dùng lại dữ liệu
+### 11.4. Review gate before reusing data
 
-Đề xuất mục đích mới nên có điểm kiểm soát trong quy trình thay đổi sản phẩm hoặc hệ thống. Các trường thông tin tối thiểu gồm:
+Proposals for new purposes should have a checkpoint in the product or system change process. Minimum information fields include:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Mục đích hiện tại | Mô tả đã được xác định, mã mục đích và bản thông báo liên quan |
-| Mục đích đề xuất | Kết quả mới, nhóm người bị ảnh hưởng và quyết định có thay đổi |
-| Dữ liệu và nguồn | Trường được dùng, định danh, thông tin suy luận và nguồn gốc |
-| Phép liên kết/biến đổi | Có nối nguồn khác, tạo hồ sơ hoặc dự đoán không? |
-| Vai trò và bên nhận | Controller, processor, đối tác và bên tiếp tục xử lý |
-| Điều kiện xử lý | Căn cứ, minh bạch, lựa chọn và giới hạn theo quy định |
-| Phương án ít xâm lấn | Tổng hợp, giảm độ chi tiết, xử lý cục bộ, hạn lưu ngắn |
-| Rủi ro và bảo vệ | Rủi ro đối với cá nhân, kiểm soát, PIA/DPIA khi cần |
-| Phê duyệt và xác minh | Người chịu trách nhiệm, quyết định, kiểm thử và mốc rà soát |
+| Current purpose | Specified description, purpose ID, and related notice |
+| Proposed purpose | New outcome, affected user groups, and decisions changing |
+| Data and sources | Fields used, identifiers, inferred info, and origin |
+| Linking/transformation | Does it join other sources, build profiles, or make predictions? |
+| Roles and recipients | Controller, processor, partners, and downstream processors |
+| Processing conditions | Basis, transparency, choice, and regulatory limits |
+| Less intrusive options | Aggregation, reduced granularity, local processing, short retention |
+| Risks and safeguards | Risks to individuals, controls, PIA/DPIA when needed |
+| Approval and verification | Accountable person, decision, tests, and review milestone |
 
-Khi đã phê duyệt, cập nhật bản đồ dữ liệu để mọi bên biết **mục đích mới có hiệu lực ở đâu và từ khi nào**.
+Once approved, update the data map so everyone knows **where and from when the new purpose takes effect**.
 
-## 12. Vai trò các bên và việc chia sẻ cho mục đích phụ
+## 12. Party roles and sharing for secondary purposes
 
-Controller thường là bên quyết định mục đích và phương tiện thiết yếu của hoạt động xử lý; processor thường xử lý thay mặt theo chỉ dẫn trong phạm vi xác định. Một tổ chức có thể mang vai trò khác nhau trong các hoạt động khác nhau, tùy pháp luật và hành vi thực tế.
+A controller typically determines the purposes and essential means of a processing activity; a processor typically processes on behalf of the controller under instructions within a defined scope. An organization may hold different roles across different activities, depending on law and actual behavior.
 
-Vì vậy, khi dữ liệu đi sang bên thứ ba, cần hỏi:
+Therefore, when data goes to a third party, ask:
 
-- Bên nhận chỉ thực hiện công việc theo chỉ dẫn cho mục đích đã xác định hay **tự dùng dữ liệu cho mục đích độc lập**?
-- Có dữ liệu nào được dùng để cải thiện sản phẩm riêng, đào tạo mô hình hoặc xây hồ sơ nhiều khách hàng không?
-- Hợp đồng, thông báo và cơ sở xử lý có bao quát đúng hoạt động thực tế không?
-- Có nhà thầu phụ hoặc tuyến chuyển tiếp khác, và các bên này được quyền làm gì?
-- Có thể thực hiện quyền của cá nhân và xóa dữ liệu ở bên nhận khi cần không?
+- Is the recipient solely executing tasks under instructions for the specified purpose, or **independently using data for its own purposes**?
+- Is any data used to improve their own product, train models, or build multi-customer profiles?
+- Do contracts, notices, and legal bases accurately cover actual operations?
+- Are there subprocessors or other forwarding paths, and what are these parties permitted to do?
+- Can individual rights and data deletion be executed at the recipient when needed?
 
-Ví dụ một nền tảng hỗ trợ khách hàng nhận nội dung hội thoại để nhân viên trả lời yêu cầu. Nếu nhà cung cấp muốn dùng toàn bộ nội dung để huấn luyện sản phẩm AI dùng cho nhiều khách hàng, đó là **đề xuất sử dụng thêm với mục đích cần đánh giá riêng**. Từ “cải thiện dịch vụ” trong một hợp đồng chung không tự giải quyết sự khác biệt về nguồn dữ liệu, vai trò, thông tin minh bạch và điều kiện xử lý.
+For example, a customer support platform receives conversation content so staff can answer requests. If the provider wants to use all content to train an AI product across multiple customers, that is a **proposal for additional use with a purpose needing separate review**. The phrase "improve services" in a generic contract does not resolve differences in data source, roles, transparency, and processing conditions.
 
-Khi mục đích mới xuất hiện ở bên nhận, tổ chức gửi dữ liệu cần phối hợp người phụ trách để xác định quyền chia sẻ và việc xử lý thực tế; không chỉ dựa vào nhãn “processor” trong hợp đồng.
+When a new purpose arises at the recipient, the sending organization must coordinate with owners to determine sharing authority and actual processing; do not rely solely on a "processor" label in the contract.
 
-## 13. Khi nào cần đánh giá tác động quyền riêng tư?
+## 13. When is a privacy impact assessment needed?
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)**, trong các khung pháp luật tương ứng, giúp đánh giá tính cần thiết, tính tương xứng, khả năng gây hại và biện pháp bảo vệ khi thiết kế hoặc thay đổi một hoạt động xử lý.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)**, within relevant legal frameworks, helps evaluate necessity, proportionality, potential harm, and safeguards when designing or changing a processing activity.
 
-Các tín hiệu đáng cân nhắc đánh giá sâu gồm:
+Signals warranting deeper review include:
 
-1. Chuyển từ xử lý giao dịch sang **theo dõi hành vi lâu dài** hoặc theo dõi giữa nhiều dịch vụ.
-2. Dùng dữ liệu vị trí, sức khỏe, tài chính, sinh trắc hoặc các thông tin nhạy cảm để **lập hồ sơ mới**.
-3. Kết hợp dữ liệu từ nhiều nguồn có nguồn gốc và kỳ vọng sử dụng khác nhau.
-4. Tạo suy luận về đặc điểm cá nhân hoặc hỗ trợ quyết định tự động có tác động đáng kể.
-5. Chuyển dữ liệu sang nhiều nhà cung cấp hoặc khu vực tài phán, với những mục đích và vai trò khác nhau.
-6. Xử lý dữ liệu của trẻ em hoặc nhóm dễ bị tổn thương trong bối cảnh rủi ro đáng kể.
+1. Shifting from transaction processing to **long-term behavioral tracking** or cross-service tracking.
+2. Using location, health, financial, biometric, or other sensitive data for **new profiling**.
+3. Combining data from multiple sources with different origins and usage expectations.
+4. Generating inferences about personal traits or supporting automated decisions with significant impact.
+5. Transferring data across multiple vendors or jurisdictions with differing purposes and roles.
+6. Processing data of children or vulnerable groups in a context of significant risk.
 
-Một hồ sơ đánh giá cần mô tả ít nhất: mục đích gốc, mục đích mới, loại dữ liệu, luồng xử lý, người liên quan, vai trò các bên, mức cần thiết, lựa chọn ít xâm lấn hơn, rủi ro, biện pháp giảm thiểu, rủi ro còn lại và người quyết định. Điều kiện **bắt buộc** thực hiện PIA/DPIA và thủ tục tương ứng tùy luật áp dụng; không có một danh sách kích hoạt tự động chung cho mọi tổ chức.
+An assessment record should describe at least: original purpose, new purpose, data categories, processing flows, affected people, party roles, necessity, less intrusive options, risks, mitigations, residual risk, and decision-maker. Whether a PIA/DPIA is **mandatory** and the corresponding procedures depend on applicable law; there is no single universal automatic trigger list for all organizations.
 
-## 14. Tình huống thực hành
+## 14. Practical scenarios
 
-### Tình huống A — Địa chỉ giao hàng được đề xuất dùng cho quảng cáo
+### Scenario A — Delivery address proposed for advertising
 
-Một cửa hàng thu địa chỉ người nhận để giao đơn. Nhóm marketing muốn chia sẻ địa chỉ chính xác cho đối tác quảng cáo nhằm phân nhóm khách theo khu phố và phát thông điệp tiếp thị.
+A store collects recipient addresses to deliver orders. Marketing wants to share exact addresses with an ad partner to segment customers by neighborhood and deliver marketing messages.
 
-**Nhận diện:**
+**Identification:**
 
-- Mục đích chính của địa chỉ trong hành trình này là giao hàng.
-- Phân nhóm quảng cáo là mục đích khác, có bên nhận mới và nguy cơ xây hồ sơ vị trí.
-- Dữ liệu đã tồn tại và kết nối API được mã hóa không chứng minh việc dùng lại phù hợp.
+- Primary purpose of the address in this journey is delivery.
+- Ad segmentation is a different purpose involving a new recipient and location-profiling risk.
+- Pre-existing data and an encrypted API connection do not prove reuse is appropriate.
 
-**Cách xử lý:** Ghi nhận đề xuất; xem có thể đạt kết quả bằng khu vực rộng hoặc số liệu tổng hợp không; đánh giá mục đích, cơ sở, minh bạch, lựa chọn, điều kiện chia sẻ, thời hạn và các quyền theo luật áp dụng. Chỉ xây luồng gửi sau khi hoàn tất đánh giá và kiểm soát cần thiết.
+**Handling:** Record the proposal; see if outcomes can be achieved using broad regions or aggregates; evaluate purpose, basis, transparency, choices, sharing conditions, retention, and rights under applicable law. Build the outbound flow only after completing required assessments and controls.
 
-**Bài học:** Việc cần địa chỉ để giao hàng **không tự chứng minh** cần địa chỉ chính xác cho quảng cáo.
+**Lesson:** Needing an address for delivery **does not self-prove** needing an exact address for advertising.
 
-### Tình huống B — Dùng log vận hành để đánh giá hiệu suất nhân viên
+### Scenario B — Using operational logs to evaluate employee performance
 
-Một hệ thống hỗ trợ khách hàng lưu log truy cập nhằm điều tra lỗi và phòng ngừa truy cập trái phép. Sau đó nhóm quản lý muốn khai thác log chi tiết để đánh giá năng suất từng nhân viên và xếp hạng hàng ngày.
+A customer support system stores access logs to investigate errors and prevent unauthorized access. Later, management wants to mine detailed logs to score individual employee productivity and rank staff daily.
 
-**Nhận diện:**
+**Identification:**
 
-- Mục đích ghi log ban đầu liên quan đến vận hành và an ninh.
-- Xếp hạng lao động theo hành vi chi tiết là mục đích mới có tác động tới cá nhân.
-- Quan hệ lao động có thể tạo yếu tố nhạy cảm về sự cân bằng quyền và kỳ vọng; cần đánh giá dữ liệu và cách ra quyết định.
+- Original logging purpose relates to operations and security.
+- Ranking workers by detailed behavior is a new purpose impacting individuals.
+- The employment relationship can introduce sensitivities regarding power balance and expectations; data and decision-making must be assessed.
 
-**Cách xử lý:** Tách câu hỏi an ninh khỏi câu hỏi hiệu suất; đánh giá sự cần thiết của việc theo dõi từng người, các phương án đo ít dữ liệu hơn, thông báo, căn cứ xử lý, quyền truy cập, thời hạn, nguy cơ suy luận sai và các yêu cầu pháp lý liên quan trước khi triển khai.
+**Handling:** Separate security questions from performance questions; evaluate necessity of individual tracking, lower-data measurement alternatives, notices, legal basis, access rights, retention, risk of false inference, and relevant legal requirements prior to deployment.
 
-**Bài học:** Có quyền truy cập log vì an ninh **không có nghĩa** mọi mục đích quản trị nhân sự từ log đều phù hợp.
+**Lesson:** Having access to logs for security **does not mean** every HR management purpose from those logs is appropriate.
 
-### Tình huống C — Phân tích hiệu năng hay theo dõi cá nhân?
+### Scenario C — Performance analytics or individual tracking?
 
-Một đội sản phẩm muốn cải thiện trang thanh toán. Phương án 1 ghi tổng số lần lỗi theo loại trình duyệt mỗi ngày. Phương án 2 lưu vĩnh viễn toàn bộ lượt bấm, thiết bị, IP và hành trình theo từng tài khoản để tối ưu hóa giao diện.
+A product team wants to improve the checkout page. Option 1 records total error counts by browser type per day. Option 2 permanently stores every click, device, IP, and journey per account to optimize the UI.
 
-**Nhận diện:**
+**Identification:**
 
-- Cùng mô tả “cải thiện trải nghiệm”, nhưng hai cách xử lý khác hẳn về **mức dữ liệu, khả năng liên kết và thời hạn lưu**.
-- Có thể cần dữ liệu kỹ thuật để khắc phục lỗi, nhưng điều đó không tự biện minh lưu lịch sử hành vi cấp cá nhân vô thời hạn.
+- Under the same description "improve experience," the two approaches differ starkly in **data level, linkability, and retention period**.
+- Technical data may be needed to fix bugs, yet that does not justify storing individual-level behavioral history indefinitely.
 
-**Cách xử lý:** Chỉ rõ chỉ số cần đo, thử dữ liệu tổng hợp và thời hạn ngắn; nếu buộc phải theo dõi phiên cụ thể, xác định phạm vi và quyền truy cập; kiểm tra SDK, log và thông báo. Mỗi mục đích đo lường phải có điều kiện và biện pháp bảo vệ tương ứng.
+**Handling:** Specify the exact metric needed, try aggregate data and short durations; if specific session tracking is strictly required, define scope and access rights; inspect SDKs, logs, and notices. Each measurement purpose must have corresponding conditions and safeguards.
 
-**Bài học:** Mục đích được mô tả giống nhau **không làm mọi phương án thu thập đều cần thiết hoặc tương xứng**.
+**Lesson:** Describing purposes identically **does not make every collection method necessary or proportionate**.
 
-### Tình huống D — Dùng dữ liệu chăm sóc khách hàng để huấn luyện AI
+### Scenario D — Using customer support data to train AI
 
-Một công ty lưu hội thoại hỗ trợ để giải quyết yêu cầu và kiểm tra chất lượng phục vụ. Đội AI đề nghị đưa các hội thoại, kèm tên, email, mã đơn và thông tin riêng tư do khách tự kể, vào tập huấn luyện mô hình gợi ý câu trả lời.
+A company stores support conversations to resolve requests and check service quality. The AI team proposes feeding conversations—including names, emails, order IDs, and private information shared voluntarily by customers—into training data for a reply-suggestion model.
 
-**Nhận diện:**
+**Identification:**
 
-- Huấn luyện mô hình là một hoạt động xử lý có mục đích, phạm vi người truy cập và vòng đời riêng.
-- Nội dung hội thoại có thể chứa thông tin nhạy cảm hoặc dữ liệu của người thứ ba.
-- Việc hội thoại được gửi tự nguyện để được hỗ trợ không tự cho phép mọi hình thức dùng lại.
-- Ngay cả khi ẩn tên, khả năng nhận diện lại và lưu lại thông tin trong hệ thống liên quan vẫn phải đánh giá.
+- Model training is a processing activity with its own purpose, access scope, and lifecycle.
+- Conversation content may hold sensitive info or third-party data.
+- Voluntary submission for support does not automatically authorize any form of reuse.
+- Even if names are masked, re-identification and retention within related systems must still be assessed.
 
-**Cách xử lý:** Phân tích sự cần thiết, xem có thể dùng hội thoại giả lập hoặc dữ liệu đã được giảm/ẩn danh thực sự không; xác định nguồn, điều kiện xử lý, mục đích, bên nhận, thời hạn và quyền; đánh giá rủi ro/PIA khi phù hợp; tách pipeline và kiểm soát phê duyệt trước khi huấn luyện.
+**Handling:** Analyze necessity, check whether synthetic conversations or genuinely reduced/anonymized data can be used; identify sources, processing conditions, purpose, recipients, retention, and rights; assess risks/PIA where appropriate; separate pipelines and approval controls prior to training.
 
-**Bài học:** Mục đích **hỗ trợ khách hàng** và **huấn luyện mô hình** cần được đánh giá rõ ràng, kể cả khi tận dụng cùng một nguồn dữ liệu.
+**Lesson:** **Customer support** and **model training** purposes must be evaluated explicitly, even when leveraging the same source data.
 
-### Tình huống E — Rút lựa chọn tiếp thị nhưng dữ liệu vẫn gửi qua SDK
+### Scenario E — Opting out of marketing while an SDK still sends data
 
-Một ứng dụng cung cấp tùy chọn không tham gia quảng cáo cá nhân hóa. Người dùng đã tắt tùy chọn, nhưng SDK vẫn gửi mã thiết bị và lịch sử xem sản phẩm để phục vụ phân nhóm tiếp thị.
+An app provides an option not to participate in personalized advertising. The user toggles the option off, yet the SDK still transmits device IDs and product-view history for marketing segmentation.
 
-**Nhận diện:**
+**Identification:**
 
-- Mục đích phụ quảng cáo được điều khiển bởi một lựa chọn trên giao diện, nhưng xử lý kỹ thuật vẫn tiếp diễn.
-- Có nguy cơ không thực thi đúng phạm vi lựa chọn hoặc quyền theo quy định áp dụng.
+- The secondary advertising purpose is controlled by a UI choice, yet technical processing continues.
+- There is a risk of failing to enforce the scope of choices or rights under applicable rules.
 
-**Cách xử lý:** Truy vết các sự kiện gửi thực tế, kiểm tra logic quản lý lựa chọn, tắt hoặc giới hạn luồng SDK theo yêu cầu, xác định dữ liệu đã gửi và phối hợp bên nhận xử lý theo nghĩa vụ liên quan; bổ sung kiểm thử các trạng thái trước/sau thay đổi lựa chọn.
+**Handling:** Trace actual outbound events, inspect choice-management logic, disable or constrain SDK flows as required, identify already-transmitted data and coordinate with recipients under relevant obligations; add tests for states before and after choice changes.
 
-**Bài học:** Kiểm soát mục đích phải được thực thi **trong pipeline thực tế**, không chỉ trên giao diện chính sách.
+**Lesson:** Purpose controls must be enforced **in actual pipelines**, not just in policy UI screens.
 
-## 15. Bảng kiểm đánh giá mục đích trước khi phát hành
+## 15. Pre-release purpose assessment checklist
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected evidence |
 | --- | --- |
-| Đã ghi rõ mục đích chính của từng hành trình và dữ liệu chưa? | Danh mục mục đích, mô tả nghiệp vụ và chủ sở hữu |
-| Mục đích phụ đã được tách rõ, kể cả mục đích xuất hiện sau không? | Bản đồ mục đích và hồ sơ đề xuất dùng lại dữ liệu |
-| Mục đích có đủ cụ thể để người dùng hiểu không? | Nội dung thông báo, trải nghiệm giao diện |
-| Mỗi trường có cần thiết cho mục đích tương ứng không? | Ma trận trường – mục đích, phương án giảm thu thập |
-| Đã đánh giá điều kiện và cơ sở xử lý áp dụng cho từng mục đích chưa? | Hồ sơ xem xét, đầu mối phê duyệt |
-| Người dùng có các lựa chọn và kênh quyền phù hợp không? | Kiểm thử trạng thái lựa chọn và xử lý yêu cầu |
-| Luồng xử lý có tách biệt và giới hạn bên nhận đúng mục đích không? | Data contract, API/SDK payload, quyền truy cập |
-| Có lưu, kết hợp hoặc suy luận ngoài phạm vi đã xác định không? | Data lineage, review mô hình và truy vấn |
-| Đã đặt thời hạn lưu theo mục đích và xét bản sao chưa? | Retention schedule và quy trình xóa/backup |
-| Khi dùng lại dữ liệu, có đánh giá rủi ro và phương án ít xâm lấn hơn không? | Hồ sơ đánh giá, PIA/DPIA khi cần |
-| Nhà cung cấp có mục đích xử lý riêng hoặc chuyển tiếp không? | Hợp đồng, bản đồ bên nhận và kết quả xác minh |
-| Có kiểm tra kỹ thuật sau khi thay đổi mục đích hoặc SDK không? | Kết quả kiểm thử traffic, log và luồng ngừng xử lý |
-| Mục đích mới được cập nhật trên toàn bộ hồ sơ quản trị chưa? | Bản đồ dữ liệu, thông báo, lịch lưu và người chịu trách nhiệm |
+| Are primary purposes clearly documented for each journey and data category? | Purpose register, business descriptions, and owners |
+| Are secondary purposes clearly separated, including ones emerging later? | Purpose map and data-reuse proposal records |
+| Are purposes specific enough for users to understand? | Notice copy, UI experience |
+| Is every field necessary for its corresponding purpose? | Field–purpose matrix, collection minimization options |
+| Have applicable processing conditions and legal bases been assessed per purpose? | Review records, approval contacts |
+| Do users have appropriate choices and rights channels? | Choice state tests and request handling |
+| Are processing flows separated with recipients bounded to the right purpose? | Data contracts, API/SDK payloads, access permissions |
+| Is there storage, combination, or inference beyond specified scope? | Data lineage, model and query reviews |
+| Are purpose-based retention periods set and copies considered? | Retention schedule and deletion/backup procedures |
+| When reusing data, have risks and less intrusive alternatives been assessed? | Assessment records, PIA/DPIA when needed |
+| Do providers have their own processing purposes or forwarding paths? | Contracts, recipient map, and verification results |
+| Were technical checks performed after purpose or SDK changes? | Traffic, log, and processing-halt flow test results |
+| Have new purposes been updated across all governance records? | Data map, notices, retention schedule, and accountable owners |
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misunderstandings
 
-**“Mục đích phụ luôn cần sự đồng ý; mục đích chính thì không.”** Đây là cách kết luận quá mức. Cơ sở và điều kiện xử lý phụ thuộc hoạt động cụ thể và pháp luật áp dụng, không chỉ dựa trên nhãn chính/phụ.
+**"Secondary purposes always require consent; primary purposes do not."** This is an overgeneralization. Legal basis and processing conditions depend on the specific activity and applicable law, not merely primary/secondary labels.
 
-**“Mọi việc xảy ra sau khi thu thập đều là mục đích phụ.”** Các thao tác kỹ thuật và nghiệp vụ hỗ trợ mục đích đã xác định không tự trở thành mục đích độc lập. Cần hỏi vì sao dữ liệu được sử dụng.
+**"Everything happening after collection is a secondary purpose."** Technical and business operations supporting a specified purpose do not automatically become independent purposes. Ask why the data is being used.
 
-**“Mục đích phụ là việc nhỏ, ít rủi ro.”** Một hoạt động phụ như theo dõi vị trí hoặc dựng hồ sơ quảng cáo có thể gây tác động lớn hơn việc xử lý giao dịch ban đầu.
+**"Secondary purposes are minor, low-risk things."** A secondary activity like location tracking or building ad profiles can have greater impact than the initial transaction processing.
 
-**“Viết ‘cải thiện dịch vụ’ đủ bao quát mọi phân tích hoặc AI.”** Mô tả quá rộng có thể không giúp cá nhân hiểu dữ liệu được dùng ra sao, và không thay thế đánh giá mục đích mới.
+**"Writing 'improve services' covers all analytics or AI."** Overly broad descriptions may fail to help individuals understand how data is used and do not replace assessing a new purpose.
 
-**“Dùng nội bộ không phải chia sẻ hoặc xử lý tiếp.”** Việc một bộ phận khác sử dụng dữ liệu cho mục đích khác vẫn cần đánh giá dù dữ liệu không ra khỏi tổ chức.
+**"Internal use is neither sharing nor further processing."** Another department using data for a different purpose still requires assessment even if data never leaves the organization.
 
-**“Chỉ cần mã hóa là đủ.”** Mã hóa bảo vệ tính bí mật; không giải quyết căn cứ, mục đích, tính cần thiết, minh bạch hoặc thời hạn lưu.
+**"Encryption alone is enough."** Encryption protects confidentiality; it does not resolve legal basis, purpose, necessity, transparency, or retention limits.
 
-**“Đã giả danh hoặc băm dữ liệu là có thể dùng vào bất kỳ mục đích nào.”** Dữ liệu giả danh có thể vẫn liên kết được với cá nhân. Muốn kết luận ẩn danh phải đánh giá khả năng nhận diện lại một cách thực chất.
+**"Pseudonymized or hashed data can be used for any purpose."** Pseudonymized data may still link to individuals. Concluding anonymization requires substantive evaluation of re-identification risk.
 
-**“Đối tác có hợp đồng nên được tự dùng dữ liệu cho mục đích cải thiện sản phẩm.”** Vai trò và mục đích độc lập của bên nhận cần được xem xét theo hoạt động và quy định áp dụng.
+**"Because a partner has a contract, they can freely use data to improve their product."** The recipient's independent role and purpose must be examined under the activity and applicable rules.
 
-**“Xóa dữ liệu mục đích chính tức là dữ liệu mục đích phụ cũng biến mất.”** Phải kiểm tra pipeline, kho phân tích, dữ liệu dẫn xuất, log, backup và các bên nhận theo nghĩa vụ phù hợp.
+**"Deleting primary-purpose data means secondary-purpose data vanishes too."** Pipelines, analytics warehouses, derived data, logs, backups, and recipients must be checked per appropriate obligations.
 
-**“Đã cho người dùng một công tắc là xong.”** Cần xác minh công tắc đó thực sự giới hạn đúng luồng thu thập, xử lý, chia sẻ và lưu giữ trong phạm vi quyền/lựa chọn.
+**"Giving the user a toggle switch is enough."** One must verify that the switch actually constrains collection, processing, sharing, and retention flows within the scope of rights/choices.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Một ứng dụng đặt xe thu điểm đón để điều phối chuyến đi, rồi muốn bán thống kê vị trí theo từng người cho đối tác tiếp thị. Đâu là mục đích chính, đâu là mục đích mới? Thông tin nào cần kiểm tra trước khi quyết định?
-2. Dịch vụ ghi log bảo mật để phát hiện đăng nhập bất thường. Nhóm marketing muốn sử dụng log đó để phân nhóm người dùng. Có thể kết luận dựa trên tên gọi “log nội bộ” không? Vì sao?
-3. Nhóm sản phẩm muốn đếm số lượt dùng tính năng nhưng đề xuất gửi toàn bộ hồ sơ người dùng cho công cụ phân tích. Có phương án nào ít xâm lấn hơn?
-4. Một bên nhận dữ liệu được thuê xử lý đơn hàng đề xuất dùng dữ liệu cho mô hình riêng. Cần phân tích lại những yếu tố gì về mục đích và vai trò?
-5. Khách hàng ngừng tham gia một mục đích quảng cáo nhưng hồ sơ giao dịch vẫn thuộc diện phải lưu. Làm thế nào để tách việc ngừng mục đích quảng cáo khỏi nghĩa vụ lưu hồ sơ khác?
+1. A ride-hailing app collects pickup points to dispatch rides, then wants to sell per-user location statistics to marketing partners. Which is the primary purpose, which is the new purpose? What information must be checked before deciding?
+2. A service records security logs to detect anomalous logins. The marketing team wants to use those logs to segment users. Can a decision rely on the label "internal logs"? Why?
+3. A product team wants to count feature usage but proposes sending full user profiles to an analytics tool. What less intrusive alternatives exist?
+4. A data recipient hired to process orders proposes using the data for its own model. What elements regarding purpose and role must be re-analyzed?
+5. A customer opts out of an advertising purpose, while transaction records remain subject to retention. How do you separate stopping the ad purpose from other record-retention duties?
 
-**Gợi ý hướng suy nghĩ:** Với mỗi câu, xác định **mục đích ban đầu → mục đích đề xuất → trường dữ liệu → người quyết định và bên nhận → điều kiện xử lý → rủi ro và biện pháp ít xâm lấn hơn → thời hạn, quyền và bằng chứng kiểm thử**. Tránh dùng “đã có dữ liệu” hoặc “không có lỗi bảo mật” làm câu trả lời thay cho đánh giá mục đích.
+**Guided thinking:** For each question, trace **original purpose → proposed purpose → data fields → decision-maker and recipients → processing conditions → risks and less intrusive measures → retention, rights, and test evidence**. Avoid using "we already have the data" or "no security bugs" instead of purpose assessment.
 
-## Kết luận
+## Conclusion
 
-**Mục đích chính** trong một hành trình cho biết dữ liệu được dùng trực tiếp để hoàn thành dịch vụ hoặc công việc đã xác định. **Mục đích phụ** mô tả những hoạt động khác, có thể được hoạch định từ đầu hoặc xuất hiện dưới dạng xử lý tiếp sau này. Đây là các nhãn để hiểu và quản lý cách sử dụng dữ liệu; **khả năng được phép xử lý phải được xác định riêng theo từng mục đích và pháp luật áp dụng**.
+**Primary purpose** in a journey indicates data used directly to fulfill a specified service or task. **Secondary purpose** describes other activities, whether planned from the start or emerging later as further processing. These are labels to understand and govern data usage; **permissibility of processing must be determined separately per purpose and applicable law**.
 
-Thực hiện giới hạn mục đích đòi hỏi nhiều hơn một dòng trong chính sách quyền riêng tư: cần **mục đích đủ cụ thể, dữ liệu tối thiểu, minh bạch, cơ sở xử lý phù hợp, quyền và lựa chọn của cá nhân, kiểm soát bên nhận, thời hạn lưu, cơ chế xóa và đánh giá tác động khi cần**. Khi kết nối các quyết định này với kiến trúc, data contract, phân quyền, kiểm thử và quy trình thay đổi, tổ chức có thể áp dụng **Privacy by Design** để bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân.
+Implementing purpose limitation requires more than one line in a privacy policy: it demands **sufficiently specific purposes, minimal data, transparency, appropriate legal basis, individual rights and choices, recipient controls, retention periods, deletion mechanisms, and impact assessments when needed**. By connecting these decisions to architecture, data contracts, authorization, testing, and change processes, organizations can apply **Privacy by Design** to protect privacy throughout the personal data lifecycle.

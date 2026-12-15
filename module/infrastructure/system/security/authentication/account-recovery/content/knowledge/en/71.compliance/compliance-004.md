@@ -1,55 +1,55 @@
 # Data protection obligations
 
-## 1. Bảo vệ dữ liệu là một phần của account recovery
+## 1. Data protection is part of account recovery
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, hệ thống khôi phục tài khoản phải xử lý thông tin để biết ai đang yêu cầu lấy lại quyền truy cập khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Chính luồng này có thể tập trung email, số điện thoại, lịch sử thiết bị, bằng chứng xác minh, hồ sơ hỗ trợ và thông tin về sự cố tài khoản.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, an account recovery system must process information to determine who is requesting to regain access when losing a password, MFA, passkey, or authentication device. This very flow can concentrate emails, phone numbers, device history, verification evidence, support records, and account incident information.
 
-Nếu thiết kế chỉ chú ý token một lần và chống brute force, dữ liệu có thể vẫn bị lộ qua ticket hỗ trợ, URL, log, bản sao ở nhà cung cấp hoặc file export. Một quy trình xác minh danh tính rất mạnh cũng có thể tạo rủi ro lớn nếu giữ ảnh giấy tờ vô thời hạn hoặc cho mọi nhân viên xem toàn bộ hồ sơ.
+If a design focuses only on single-use tokens and anti-brute-force controls, data can still leak through support tickets, URLs, logs, provider copies, or export files. A very strong identity verification workflow can also create significant risk if it retains ID photos indefinitely or lets all staff view complete case files.
 
-Data protection obligations là những nghĩa vụ cần xác định cho việc thu thập, sử dụng, lưu giữ, chia sẻ và xử lý sự cố dữ liệu. Công việc kỹ thuật là chuyển các nghĩa vụ áp dụng thành policy, quyền truy cập, vòng đời dữ liệu và bằng chứng có thể kiểm tra.
+Data protection obligations are the duties to define for collecting, using, retaining, sharing, and handling incidents involving data. The engineering work is translating applicable obligations into policies, access controls, data lifecycles, and verifiable evidence.
 
-Bài học dùng các nguồn pháp lý chính thức để nêu ví dụ, rồi xây dựng mô hình kỹ thuật cho recovery. Các schema, interface và policy reference là minh họa; chúng không xác định thay tổ chức bộ luật, căn cứ xử lý hay thời hạn phải dùng cho một triển khai cụ thể.
+This lesson uses official legal sources to illustrate examples, then builds a technical model for recovery. The schemas, interfaces, and policy references are illustrative; they do not determine on an organization's behalf which laws, processing bases, or retention periods must apply to a specific deployment.
 
-## 2. Xác định nghĩa vụ áp dụng trước khi chọn biện pháp
+## 2. Identify applicable obligations before choosing measures
 
-Ngôn ngữ giao diện, quốc tịch của developer hoặc vị trí một database không tự quyết định toàn bộ phạm vi pháp luật. Cần xem tổ chức, nơi cung cấp dịch vụ, người có dữ liệu, hoạt động xử lý, ngành và luồng chuyển dữ liệu.
+Interface language, developer nationality, or the location of a single database do not determine the entire legal scope. One must consider the organization, where the service is offered, data subjects, processing activities, industry, and data transfer flows.
 
-GDPR là một ví dụ có phạm vi tại Điều 3; không mặc định mọi dịch vụ viết bằng tiếng Việt đều thuộc hoặc đều nằm ngoài phạm vi đó. Việc xử lý thuộc GDPR cần một căn cứ phù hợp theo Điều 6 và tuân các nguyên tắc tại Điều 5. [GDPR — Articles 3, 5 và 6, EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+GDPR is one example with scope defined in Article 3; do not assume every service written in Vietnamese falls inside or outside that scope. Processing under GDPR requires an appropriate basis under Article 6 and compliance with principles in Article 5. [GDPR — Articles 3, 5, and 6, EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-Khi đánh giá triển khai tại Việt Nam, nguồn cần đối chiếu gồm Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP. Cổng Chính phủ ghi ngày có hiệu lực của cả hai là 01/01/2026. Mốc đối chiếu nguồn trong bài là 24/11/2026; triển khai cần kiểm tra nội dung, phạm vi, chuyển tiếp và văn bản liên quan tại thời điểm áp dụng. [Luật 91/2025/QH15](https://chinhphu.vn/?docid=214590&pageid=27160), [Nghị định 356/2025/NĐ-CP](https://chinhphu.vn/?docid=216387&pageid=27160).
+When evaluating deployments in Vietnam, sources to cross-check include the Personal Data Protection Law No. 91/2025/QH15 and Decree 356/2025/ND-CP. The Government Portal lists the effective date of both as 2026-01-01. The source verification date in this lesson is 2026-11-24; implementations must verify content, scope, transitional provisions, and related instruments at the time of application. [Law 91/2025/QH15](https://chinhphu.vn/?docid=214590&pageid=27160), [Decree 356/2025/ND-CP](https://chinhphu.vn/?docid=216387&pageid=27160).
 
-Không lấy một quy tắc trong ví dụ GDPR rồi tự gán thành nghĩa vụ Việt Nam hoặc nghĩa vụ toàn cầu. Cũng không giữ nguyên một checklist pháp lý cũ mà không có người chịu trách nhiệm cập nhật.
+Do not take a rule from a GDPR example and treat it as a Vietnamese obligation or a global obligation. Nor retain an old legal checklist without an owner responsible for keeping it current.
 
-### 2.1. Tạo hồ sơ nghĩa vụ theo phạm vi
+### 2.1. Creating a scoped obligation record
 
-Một hồ sơ thiết kế có thể gồm:
+A design record may include:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Content to record |
 | --- | --- |
-| Processing scope | Luồng recovery, nhóm người dùng, tenant, môi trường |
-| Applicable rules | Nguồn pháp lý, hợp đồng và policy áp dụng, phiên bản kiểm tra |
-| Organisational role | Bên quyết định xử lý, bên xử lý theo chỉ dẫn và các bên liên quan |
-| Purposes | Khôi phục quyền, chống lạm dụng, hỗ trợ, điều tra sự cố |
-| Data categories | Dữ liệu liên hệ, proof, thiết bị, log, hồ sơ hỗ trợ |
-| Conditions | Căn cứ xử lý, yêu cầu bổ sung, giới hạn hoặc ngoại lệ đã xác định |
-| Lifecycle | Điều kiện thu thập, hết mục đích, lưu giữ, xóa và giới hạn sử dụng |
-| Recipients | Provider, support team, đơn vị liên quan và luồng truy cập |
-| Evidence | Quyết định, kiểm soát, test, log vận hành và hồ sơ phê duyệt |
-| Owner and review | Người chịu trách nhiệm, ngày rà soát và trigger cập nhật |
+| Processing scope | Recovery flows, user groups, tenants, environments |
+| Applicable rules | Legal sources, contracts, and applicable policies, verification versions |
+| Organisational role | Entity deciding processing, entity processing on instructions, and related parties |
+| Purposes | Access recovery, anti-abuse, support, incident investigation |
+| Data categories | Contact data, proof, devices, logs, support records |
+| Conditions | Processing basis, additional requirements, identified limits or exceptions |
+| Lifecycle | Collection conditions, end of purpose, retention, deletion, and usage limits |
+| Recipients | Providers, support teams, relevant units, and access flows |
+| Evidence | Decisions, controls, tests, operational logs, and approval records |
+| Owner and review | Accountable person, review date, and update triggers |
 
-Hồ sơ này là đầu vào để đội kỹ thuật thực thi. Nó không phải một file “đồng ý điều khoản” do người dùng tick để hợp thức hóa mọi xử lý.
+This record serves as input for engineering execution. It is not an "agree to terms" checkbox ticked by users to legitimize all processing.
 
-### 2.2. Phân biệt luật, hợp đồng và biện pháp kỹ thuật
+### 2.2. Distinguish laws, contracts, and technical measures
 
-Một nghĩa vụ có thể yêu cầu mức bảo vệ phù hợp nhưng không chỉ định chính xác tên bảng, thuật toán queue hay TTL của ứng dụng. Đội kỹ thuật phải chọn biện pháp có thể chứng minh đáp ứng mục tiêu trong bối cảnh đó.
+An obligation may require an appropriate level of protection without dictating exact table names, queue algorithms, or application TTLs. Engineering teams must choose measures demonstrable as meeting the objective in that context.
 
-Ngược lại, việc dùng mã hóa, HMAC hoặc có một audit table không tự chứng minh căn cứ thu thập, thời hạn lưu giữ và quyền chia sẻ đã đúng.
+Conversely, using encryption, HMAC, or an audit table does not itself prove collection basis, retention duration, and sharing rights are valid.
 
-Mỗi biện pháp nên liên kết tới mục tiêu, policy và bằng chứng. Tránh một bảng chỉ có cột “GDPR compliant = true” cho toàn bộ recovery service.
+Each measure should link to an objective, policy, and evidence. Avoid a matrix with a single "GDPR compliant = true" column for the whole recovery service.
 
-## 3. Lập bản đồ dữ liệu theo từng bước recovery
+## 3. Data mapping across every recovery step
 
-Trước khi bàn retention hoặc quyền truy cập, cần biết dữ liệu đi đâu. Không chỉ kiểm kê database chính.
+Before discussing retention or access permissions, it is necessary to know where data flows. Do not inventory only the primary database.
 
 ```text
 Caller
@@ -57,320 +57,320 @@ Caller
   -> Account/challenge store
   -> Notification outbox -> Email/SMS provider
   -> Risk service
-  -> Identity verification provider, nếu luồng sử dụng
+  -> Identity verification provider, if used by the flow
   -> Support case/evidence store
   -> Audit, logs, traces, metrics
-  -> Export, backup, archive và môi trường hỗ trợ
+  -> Exports, backups, archives, and support environments
 ```
 
-Một request có thể không dùng mọi đích. Sơ đồ giúp đặt câu hỏi về từng luồng thật, không phải yêu cầu bổ sung provider hoặc thu thập thêm bằng chứng.
+A single request might not touch all destinations. The diagram helps ask questions about each actual flow, not demand adding extra providers or collecting extra evidence.
 
-| Giai đoạn | Dữ liệu có thể xuất hiện | Rủi ro cần xem |
+| Stage | Data that may appear | Risks to examine |
 | --- | --- | --- |
-| Khởi tạo | Email/phone, tenant, request metadata | Enumeration, log định danh đầy đủ, spam |
-| Tạo challenge | Token digest, purpose, expiry, generation | Lộ capability, sai binding, giữ quá lâu |
-| Gửi thông báo | Recipient, template, nội dung, provider reference | Provider lưu payload, gửi nhầm recipient |
-| Đánh giá rủi ro | IP, device signal, hành vi và quyết định | Thu thập quá mức, liên kết dữ liệu ngoài mục đích |
-| Xác minh nâng cao | Reference bằng chứng, kết quả, tài liệu nếu cần | Bản sao giấy tờ, quyền truy cập, dữ liệu nhạy cảm |
-| Hỗ trợ thủ công | Actor, ghi chú, attachment, approval | Dán secret vào ticket, xem chéo tenant |
-| Hoàn tất | Credential/security version, session actions | Audit thiếu hoặc lộ token/session |
-| Sau kết thúc | Outcome, hồ sơ dispute, backup | Giữ toàn bộ raw proof dù mục đích đã hết |
+| Initiation | Email/phone, tenant, request metadata | Enumeration, logging full identifiers, spam |
+| Challenge creation | Token digest, purpose, expiry, generation | Capability exposure, wrong binding, excessive retention |
+| Notification sending | Recipient, template, content, provider reference | Provider retaining payloads, sending to wrong recipient |
+| Risk evaluation | IP, device signals, behavior, and decisions | Over-collection, linking data outside purpose |
+| Enhanced verification | Evidence references, outcomes, documents if needed | Document copies, access control, sensitive data |
+| Manual support | Actor, notes, attachments, approvals | Pasting secrets into tickets, cross-tenant viewing |
+| Completion | Credential/security version, session actions | Missing audit or token/session leakage |
+| Post-completion | Outcome, dispute records, backups | Retaining full raw proof after purpose ended |
 
-### 3.1. Định danh giả danh vẫn có thể liên kết
+### 3.1. Pseudonymous identifiers remain linkable
 
-Account ID, device ID, token fingerprint hoặc một email được băm có thể vẫn gắn lại được với người dùng qua dữ liệu khác. Đừng coi mọi chuỗi không đọc được bằng mắt là đã ẩn danh.
+An account ID, device ID, token fingerprint, or hashed email may still link back to a user via other data. Do not assume every human-unreadable string is anonymous.
 
-Một hash không khóa của email phổ biến có thể bị đối chiếu bằng danh sách ứng viên. HMAC có thể giảm một số đường đoán khi quản lý khóa phù hợp, nhưng hệ thống nắm khóa và dữ liệu liên kết vẫn có khả năng nhận diện theo thiết kế.
+An unkeyed hash of common emails can be matched against candidate lists. HMAC can reduce some guessing paths with proper key management, yet the system holding the key and linking data remains capable of re-identification by design.
 
-Vì vậy classification, quyền truy cập và retention cần dựa trên khả năng liên kết và bối cảnh, không chỉ trên tên cột `anonymousId`.
+Therefore, classification, access control, and retention must rely on linkability and context, not merely a column named `anonymousId`.
 
-### 3.2. Bí mật xác thực cần kiểm soát riêng
+### 3.2. Authentication secrets need dedicated controls
 
-Token recovery, OTP, recovery code, TOTP seed, cookie và private key có thể trực tiếp cấp quyền hoặc hỗ trợ chiếm tài khoản. Chúng không nên được xử lý như thông tin liên hệ thông thường.
+Recovery tokens, OTPs, recovery codes, TOTP seeds, cookies, and private keys can directly grant privileges or aid account takeover. They should not be treated like ordinary contact information.
 
-Chỉ lưu dạng cần thiết cho thiết kế xác minh. Ví dụ một high-entropy token có thể được đối chiếu bằng digest; OTP không gian nhỏ cần thêm kiểm soát chống đoán và bảo vệ dữ liệu thích hợp. Không suy rằng “đã băm” luôn đủ để bảo vệ mọi loại secret.
+Store only the form required by the verification design. For example, a high-entropy token can be matched by digest; small-space OTPs need additional anti-guessing controls and appropriate data protection. Do not infer that "hashed" always suffices for every secret type.
 
-Raw secret có thể chỉ cần xuất hiện tại thời điểm tạo và chuyển tới đúng nơi dùng. Không sao chép nó vào log, event cho nhiều consumer, bản report hay ticket để thuận tiện debug.
+Raw secrets may only need to exist at creation time and in transit to the intended consumer. Do not copy them into logs, multi-consumer events, reports, or tickets for debugging convenience.
 
-## 4. Mục đích và căn cứ xử lý phải gắn với từng hoạt động
+## 4. Purposes and processing bases must attach to each activity
 
-Khôi phục account, chống fraud, phân tích chất lượng và marketing là những mục đích khác nhau. Một tập dữ liệu được thu để xác minh recovery không mặc định được dùng để huấn luyện mô hình, quảng cáo hoặc đánh giá hành vi ngoài phạm vi đã xác định.
+Account recovery, anti-fraud, quality analytics, and marketing are distinct purposes. A dataset collected for recovery verification cannot by default be used for model training, advertising, or behavioral evaluation outside the defined scope.
 
-Trong ví dụ GDPR, consent là một trong những căn cứ tại Điều 6, không phải căn cứ duy nhất. Việc chọn căn cứ cần xét đúng hoạt động và điều kiện áp dụng; không tự gán mọi xử lý liên quan bảo mật là “legitimate interests” hoặc “necessary for contract”. [GDPR — Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+In the GDPR example, consent is one basis under Article 6, not the sole basis. Choosing a basis requires examining the exact activity and applicable conditions; do not automatically label every security-related processing as "legitimate interests" or "necessary for contract". [GDPR — Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-Một bảng thiết kế minh họa:
+An illustrative design table:
 
-| Hoạt động | Mục đích cụ thể | Câu hỏi cần có quyết định |
+| Activity | Specific purpose | Questions needing decisions |
 | --- | --- | --- |
-| Gửi link khôi phục | Chuyển quyền proof cho kênh phù hợp | Dữ liệu nào thực sự cần để gửi? |
-| Giới hạn lạm dụng | Ngăn đoán mã/spam và bảo vệ tài khoản | Tín hiệu nào cần, lưu trong bao lâu? |
-| Xem tài liệu xác minh | Đánh giá proof cho ca rủi ro cao | Có cần tài liệu thô, ai được xem? |
-| Ghi audit đổi factor | Chứng minh ai làm gì và hỗ trợ điều tra | Những field nào đủ để tái dựng? |
-| Phân tích sản phẩm | Đo tỷ lệ hoàn tất và lỗi luồng | Có thể dùng dữ liệu tổng hợp hoặc giảm liên kết không? |
-| Dùng dữ liệu cho mục đích mới | Mục đích mới phải được xác định riêng | Có tương thích, cần thông báo/căn cứ bổ sung gì? |
+| Send recovery link | Deliver proof capability to appropriate channel | Which data is genuinely needed to send? |
+| Abuse limiting | Prevent guessing/spam and protect accounts | Which signals are needed, retained for how long? |
+| Review verification documents | Evaluate proof for high-risk cases | Are raw documents needed, who can view? |
+| Log factor-change audit | Prove who did what and aid investigation | Which fields suffice to reconstruct? |
+| Product analytics | Measure completion rates and flow errors | Can aggregated or de-linked data be used? |
+| Use data for new purpose | New purpose must be defined separately | Is it compatible, what added notice/basis is needed? |
 
-Đừng viết một purpose chung “cải thiện dịch vụ” rồi gắn mọi bản sao dữ liệu vào đó. Đội triển khai cần đủ chi tiết để quyết định có cho một job, một provider hoặc một nhân viên truy cập hay không.
+Do not write a generic purpose "improve service" and attach every data copy to it. Implementation teams need enough granularity to decide whether a job, provider, or employee may access it.
 
-### 4.1. Dữ liệu xác minh có mức rủi ro cao
+### 4.1. High-risk verification data
 
-Nếu luồng dùng ảnh giấy tờ, selfie, kết quả đối chiếu khuôn mặt hoặc dữ liệu liên quan trẻ em, cần đánh giá phân loại và điều kiện áp dụng tương ứng. Không gộp “ảnh” và “biometric template” thành cùng một loại chỉ vì chúng nằm chung request.
+If a flow uses ID document photos, selfies, face-matching results, or children's data, evaluate classification and corresponding applicability conditions. Do not merge "photo" and "biometric template" into one class simply because they arrive in the same request.
 
-Trong GDPR, dữ liệu sinh trắc học dùng để nhận diện duy nhất một người có điều kiện riêng tại Điều 9. Một checkbox consent chung không tự giải quyết mọi điều kiện đó. [GDPR — Article 9](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+Under GDPR, biometric data used to uniquely identify a person carries specific conditions under Article 9. A generic consent checkbox does not automatically satisfy all those conditions. [GDPR — Article 9](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-Đây cũng là một trigger để xem có cần đánh giá tác động và sự tham gia của owner bảo vệ dữ liệu theo phạm vi áp dụng. Không tự kết luận mọi hệ thống recovery đều bắt buộc cùng một loại hồ sơ đánh giá, cũng không bỏ qua đánh giá chỉ vì đây là tính năng phụ.
+This is also a trigger to consider whether an impact assessment and involvement of the data protection owner are required under applicable scope. Do not automatically conclude every recovery system requires the same assessment document, nor skip assessment merely because it is an auxiliary feature.
 
-## 5. Tối thiểu hóa dữ liệu và minh bạch trong giao diện
+## 5. Data minimization and transparency in the interface
 
-Thiết kế nên bắt đầu bằng câu hỏi “đủ để quyết định quyền gì?” thay vì “có thể thu thêm gì để yên tâm?”.
+Design should start by asking "what suffices to decide authorization?" rather than "what extra data can we collect for peace of mind?".
 
-Một luồng người dùng còn passkey hợp lệ có thể không cần ảnh giấy tờ để thay mật khẩu. Một ca mất tất cả factor có thể cần proof khác, nhưng dữ liệu bổ sung nên được yêu cầu theo bước và mục đích rõ.
+A flow where the user still holds a valid passkey might not need ID photos to change a password. A case losing all factors may need different proof, yet extra data should be requested in steps with clear purposes.
 
-### 5.1. Thu theo tầng và chỉ giữ thứ cần
+### 5.1. Collect in tiers and retain only what is needed
 
-- Bắt đầu bằng định danh cần thiết cho đúng tenant/luồng.
-- Dùng những proof đã đăng ký và còn đáng tin khi phù hợp.
-- Chỉ mở bước xác minh bổ sung khi policy yêu cầu.
-- Ưu tiên kết quả/reference từ provider nếu đáp ứng mục tiêu, thay vì luôn sao chép hồ sơ thô.
-- Giới hạn attachment tự do và hướng dẫn người dùng không gửi password, OTP hay recovery code vào ticket.
+- Start with identifiers necessary for the right tenant/flow.
+- Use registered, still-trusted proofs where appropriate.
+- Open additional verification steps only when policy requires.
+- Prefer provider outcomes/references if they meet the objective, instead of always copying raw files.
+- Restrict free-form attachments and guide users not to send passwords, OTPs, or recovery codes in tickets.
 
-Reference hoặc kết quả provider vẫn cần được bảo vệ; việc không giữ raw document không tự làm toàn bộ xử lý hết rủi ro.
+Provider references or outcomes still require protection; not holding raw documents does not automatically eliminate all processing risk.
 
-Khi một field là bắt buộc, giao diện cần cho biết mục đích và tác động nếu không cung cấp, theo notice/policy đã xác định. Không tạo cảm giác người dùng phải chia sẻ thêm dữ liệu không cần cho recovery mới lấy lại được account.
+When a field is mandatory, the UI should state the purpose and consequence of not providing it, per established notice/policy. Do not create the impression that users must share unnecessary extra data for recovery just to regain their account.
 
-### 5.2. Notice và anti-enumeration là hai lớp
+### 5.2. Notice and anti-enumeration are two layers
 
-Thông báo về xử lý dữ liệu cần rõ, dễ hiểu và tiếp cận được. Phản hồi công khai của endpoint vẫn phải tránh tiết lộ account tồn tại hoặc kênh bí mật trái thiết kế.
+Data processing notices must be clear, understandable, and accessible. Public endpoint responses must still avoid disclosing account existence or secret channels against design.
 
-Có thể có một notice chung giải thích cách xử lý recovery mà không xác nhận ai đang có account. Khi người dùng đã vào một ngữ cảnh được xác thực phù hợp, có thể cung cấp thông tin chi tiết theo quyền.
+A general notice can explain how recovery handles data without confirming who holds an account. Once the user enters an appropriately authenticated context, permission-scoped detailed information can be provided.
 
-Không trộn thông báo bảo mật với marketing. Cơ chế opt-out marketing cũng không nên vô tình làm mất mọi cảnh báo bảo vệ tài khoản cần gửi theo policy đã được xác định.
+Do not mix security notices with marketing. Marketing opt-out mechanisms should also not accidentally suppress account-protection alerts required by established policy.
 
-### 5.3. Tài liệu chính sách phải khớp hành vi thật
+### 5.3. Policy documentation must match actual behavior
 
-Nếu notice nói hồ sơ xác minh được xóa sau khi hết mục đích, nhưng provider giữ ảnh để sử dụng riêng hoặc support export vẫn còn bản sao, thiết kế đang có sự lệch cần xử lý.
+If a notice states verification records are deleted once the purpose ends, yet a provider retains photos for its own use or support exports keep copies, the design has a mismatch that must be fixed.
 
-Liên kết phiên bản notice/policy với thay đổi schema, provider và mục đích xử lý. Không chỉ cập nhật trang văn bản rồi để pipeline dữ liệu chạy theo quy tắc cũ.
+Link notice/policy versions to schema, provider, and processing-purpose changes. Do not just update a text webpage while leaving data pipelines running under old rules.
 
-## 6. Phân quyền, bảo mật và bằng chứng thực thi
+## 6. Authorization, security, and enforcement evidence
 
-EDPB giải thích rằng mức bảo vệ dữ liệu cần phù hợp với rủi ro và bối cảnh, bao gồm biện pháp kỹ thuật lẫn tổ chức. Bảo mật dữ liệu không chỉ là chống đọc trộm mà còn liên quan tính toàn vẹn và khả dụng. [EDPB — Secure personal data](https://www.edpb.europa.eu/sme/be-compliant/secure-personal-data_en).
+EDPB explains that data security levels must match risk and context, covering both technical and organizational measures. Data security is not only preventing unauthorized reading, but also involves integrity and availability. [EDPB — Secure personal data](https://www.edpb.europa.eu/sme/be-compliant/secure-personal-data_en).
 
-Trong recovery, một thiết kế minh họa có thể tách các quyền:
+In recovery, an illustrative design can separate roles:
 
-| Vai trò hoặc thành phần | Dữ liệu/quyền cần thiết | Quyền không nên tự suy ra |
+| Role or component | Required data/permissions | Permissions that must not be assumed |
 | --- | --- | --- |
-| Notification worker | Recipient và payload được duyệt để gửi | Xem toàn bộ hồ sơ định danh |
-| Risk service | Tín hiệu cần cho policy đánh giá | Dùng raw evidence cho mục đích khác |
-| Support viewer | Metadata ca hỗ trợ đã che bớt | Tải ảnh giấy tờ hoặc reset factor |
-| Evidence reviewer | Proof của ca được giao | Duyệt mọi tenant hoặc tự cấp quyền admin |
-| Recovery executor | Outcome/authorization hợp lệ | Chấp nhận lời khai verified từ client |
-| Audit reader | Event được phân loại theo quyền | Lấy raw token/session từ log |
-| Privacy operations | Xử lý yêu cầu dữ liệu theo scope | Tự thay factor hoặc cấp session |
+| Notification worker | Recipients and approved payloads to send | Viewing full identity profiles |
+| Risk service | Signals needed for evaluation policy | Using raw evidence for other purposes |
+| Support viewer | Redacted support case metadata | Downloading ID photos or resetting factors |
+| Evidence reviewer | Proof for assigned cases | Reviewing all tenants or self-granting admin permissions |
+| Recovery executor | Valid outcomes/authorizations | Accepting `verified` claims from clients |
+| Audit reader | Events classified by permission | Extracting raw tokens/sessions from logs |
+| Privacy operations | Processing data requests within scope | Changing factors or issuing sessions directly |
 
-Scope cần bao gồm tenant, account/case, action và thời gian khi phù hợp. Role tên “support” chưa đủ để xác định mọi quyền.
+Scope must cover tenant, account/case, action, and time where appropriate. A role named "support" is insufficient to determine all permissions.
 
-### 6.1. Bảo vệ dữ liệu ở từng nơi xuất hiện
+### 6.1. Protect data wherever it appears
 
-Sử dụng transport được bảo vệ, mã hóa lưu trữ và quản lý khóa phù hợp với threat model. Giới hạn truy cập ứng dụng vẫn cần thiết vì dữ liệu có thể bị lộ qua một tài khoản được quyền giải mã.
+Use protected transport, encryption at rest, and key management suited to the threat model. Application access controls remain necessary because data can leak through an account permitted to decrypt.
 
-Thiết lập quyền upload/download, thời hạn access link, kiểm tra content và luồng quét file nếu có attachment. Một signed URL còn sống trong chat hỗ trợ có thể cho người ngoài đọc tài liệu dù database có kiểm soát rất tốt.
+Configure upload/download permissions, access link expirations, content checks, and file scanning flows if attachments exist. A signed URL still alive in support chat can let outsiders read documents even when the database has strict controls.
 
-Không đặt recovery token hay ảnh giấy tờ vào URL được analytics, reverse proxy hoặc referrer thu thập ngoài ý muốn. Xem log ở gateway và provider chứ không chỉ controller.
+Do not put recovery tokens or ID photos into URLs inadvertently collected by analytics, reverse proxies, or referrers. Inspect logs at gateways and providers, not just controllers.
 
-### 6.2. Audit cần đủ nhưng không thành bản sao bí mật
+### 6.2. Audit must be sufficient without becoming a secret copy
 
-Một audit event có thể chứa actor reference, subject reference, purpose, action, timestamp, outcome, policy version và operation reference. Cần quyết định field nào được phép và cách che bớt.
+An audit event may include actor reference, subject reference, purpose, action, timestamp, outcome, policy version, and operation reference. Decide which fields are permitted and how to redact.
 
-Không dump toàn bộ request body khi verify thất bại. Một error path hiếm vẫn có thể lộ OTP, token hoặc tài liệu vào hệ thống log có phạm vi người đọc rộng hơn evidence store.
+Do not dump entire request bodies when verification fails. A rare error path can still leak OTPs, tokens, or documents into logging systems with broader readership than the evidence store.
 
-Audit về việc đọc evidence cũng cần được quan sát. Người có quyền xem một tài liệu không đồng nghĩa được tải hàng loạt hồ sơ mà không có dấu vết.
+Audit of reading evidence must also be observed. Having permission to view one document does not mean bulk-downloading cases without trace.
 
-## 7. Lưu giữ, xóa và các thời hạn không giống nhau
+## 7. Retention, deletion, and non-identical durations
 
-Ít nhất có ba vòng đời cần phân biệt:
+At least three lifecycles must be distinguished:
 
 ```text
-Hiệu lực của quyền:
-  token/challenge còn được dùng để cấp quyền tới khi nào?
+Privilege validity:
+  Until when can a token/challenge still be used to grant privileges?
 
-Thời gian cần dữ liệu cho mục đích:
-  raw evidence hoặc recipient còn cần để xử lý ca recovery không?
+Purpose duration for data:
+  Are raw evidence or recipients still needed to process the recovery case?
 
-Thời gian giữ bằng chứng:
-  metadata tối thiểu nào cần cho audit, dispute hoặc nghĩa vụ đã xác định?
+Evidence retention duration:
+  What minimal metadata is needed for audit, disputes, or defined obligations?
 ```
 
-Token hết hạn không tự xóa mọi bản sao recipient và log. Xóa raw document không nhất thiết đòi xóa mọi dấu operation. Ngược lại, nhu cầu audit không tự cho phép giữ nguyên raw secret hoặc hồ sơ giấy tờ mãi mãi.
+Token expiration does not auto-delete all recipient copies and logs. Deleting raw documents does not necessarily require deleting every operation trace. Conversely, audit needs do not allow keeping raw secrets or ID files forever.
 
-Không có một con số retention chung cho mọi recovery module. Cần một policy cho từng loại dữ liệu, sự kiện bắt đầu tính, mục đích, nguồn nghĩa vụ và các điều kiện giữ lại đã được xác định.
+There is no single universal retention figure for every recovery module. Each data class needs a policy stating start event, purpose, obligation source, and defined hold conditions.
 
-### 7.1. Bảng retention minh họa không ấn định số ngày
+### 7.1. Illustrative retention table without prescribing day counts
 
-| Data class | Trigger đánh giá vòng đời | Hướng xử lý cần thiết kế |
+| Data class | Lifecycle evaluation trigger | Design handling needed |
 | --- | --- | --- |
-| Recovery capability/digest | Hết hạn, tiêu thụ, thu hồi | Chặn quyền ngay; dọn dữ liệu theo policy riêng |
-| Challenge state | Ca đóng hoặc mất hiệu lực | Giữ tối thiểu cần cho vòng đời và chống replay |
-| Raw verification document | Mục đích xử lý bằng chứng đã kết thúc | Xóa hoặc giữ có căn cứ cụ thể theo quyết định |
-| Verification result/reference | Kết thúc recovery và thời gian theo policy | Giảm dữ liệu, giới hạn mục đích và truy cập |
-| Notification payload | Submit/delivery đã kết thúc | Không giữ raw capability để phục vụ log |
-| Security audit | Theo lịch lưu giữ đã phê duyệt | Bảo vệ toàn vẹn, giới hạn sử dụng và dọn đúng hạn |
-| Support export | Hết mục đích của bản xuất | Thu hồi link và xóa bản sao theo phạm vi |
-| Backup | Theo vòng đời backup và phương án restore | Không đưa dữ liệu đã xóa trở lại sử dụng trái policy |
+| Recovery capability/digest | Expiration, consumption, revocation | Block privileges immediately; clean data per dedicated policy |
+| Challenge state | Case closed or invalidated | Keep minimal data needed for lifecycle and anti-replay |
+| Raw verification document | Evidence processing purpose ended | Delete or retain with specific basis per decision |
+| Verification result/reference | Recovery ends and policy window elapses | Minimize data, restrict purpose and access |
+| Notification payload | Submission/delivery completed | Do not retain raw capabilities for logging |
+| Security audit | Per approved retention schedule | Protect integrity, limit usage, and purge on time |
+| Support export | Export purpose ended | Revoke links and delete copies within scope |
+| Backup | Per backup lifecycle and restore plan | Do not reintroduce deleted data contrary to policy |
 
-Các trạng thái giữ phục vụ tranh chấp hoặc nghĩa vụ cần có thẩm quyền, scope và review. Một field `legalHold=true` do bất kỳ service nào đặt không tự tạo một căn cứ giữ dữ liệu hợp lệ.
+Hold states serving disputes or obligations require authority, scope, and review. A `legalHold=true` field set by an arbitrary service does not create a valid basis for retention.
 
-### 7.2. Xóa phải theo toàn bộ bản sao
+### 7.2. Deletion must follow all copies
 
-Đánh giá primary store, replica, search index, object storage, cache, log archive, dead-letter queue, support attachment, export và provider. Chỉ xóa một hàng database chính chưa phải bằng chứng dữ liệu đã được xử lý ở mọi đích.
+Evaluate primary stores, replicas, search indexes, object storage, caches, log archives, dead-letter queues, support attachments, exports, and providers. Deleting a row in the primary database alone is not proof data has been handled across all targets.
 
-Trong backup không hỗ trợ xóa ngay từng bản ghi, thiết kế cần giới hạn truy cập, vòng đời và quy trình restore phù hợp với nghĩa vụ đã xác định. Không hứa “đã xóa mọi bản sao” nếu còn bản phục hồi chưa được quản lý.
+In backups not supporting immediate per-record deletion, designs must limit access, lifecycles, and restore workflows consistent with defined obligations. Do not promise "all copies deleted" if unmanaged recovery copies persist.
 
-Một deletion ledger hoặc tombstone tối thiểu có thể giúp tránh tái nhập dữ liệu đã xóa khi restore. Chính ledger cũng cần được phân loại, giới hạn thông tin và có policy riêng.
+A minimal deletion ledger or tombstone can help avoid re-ingesting deleted data upon restore. The ledger itself needs classification, data minimization, and its own policy.
 
-### 7.3. Không đánh đồng vô hiệu hóa quyền với xóa dữ liệu
+### 7.3. Do not equate privilege invalidation with data deletion
 
-Nếu người dùng yêu cầu xóa dữ liệu, việc xóa bằng chứng xử lý không được làm token cũ trở lại sử dụng được do mất trạng thái revoked/consumed. Cần thiết kế validator và retention sao cho dọn dữ liệu không mở lại quyền.
+If a user requests data deletion, deleting processing evidence must not make old tokens usable again by losing revoked/consumed state. Validators and retention must be designed so data cleanup does not reopen permissions.
 
-Ví dụ khi không tìm thấy challenge record, không tự coi token có chữ ký hợp lệ là đủ để tiếp tục nếu hợp đồng cần trạng thái server. Những bản test xóa/restore phải kiểm tra cả tính riêng tư và bất biến cấp quyền.
+For example, when a challenge record is not found, do not assume a validly signed token suffices to continue if the contract requires server state. Deletion/restore tests must verify both privacy and privilege-granting invariants.
 
-## 8. Nhà cung cấp, vai trò xử lý và chuyển dữ liệu
+## 8. Providers, processing roles, and data transfers
 
-Một provider email/SMS, xác minh danh tính hoặc hệ thống support có thể nhận dữ liệu recovery dù database ứng dụng nằm trong hạ tầng riêng.
+An email/SMS provider, identity verification vendor, or support system may receive recovery data even when the application database sits inside private infrastructure.
 
-Trong ví dụ GDPR, controller quyết định mục đích và phương tiện xử lý; processor xử lý thay mặt controller theo chỉ dẫn. Vai trò được xác định theo hoạt động thực tế, không chỉ tên sản phẩm hoặc nhãn trong hợp đồng. [EDPB — Data controller or data processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en).
+In the GDPR example, a controller decides purposes and means of processing; a processor processes on the controller's behalf under instructions. Roles are determined by actual activity, not solely product names or contract labels. [EDPB — Data controller or data processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en).
 
-Một nền tảng nhiều tenant cần xem vai trò trong từng hoạt động. Cùng một doanh nghiệp có thể xử lý theo chỉ dẫn cho dữ liệu khách hàng ở một luồng, nhưng tự quyết định một mục đích riêng ở luồng khác; cần đánh giá thay vì gán một nhãn cho mọi dữ liệu.
+A multi-tenant platform must inspect roles per activity. The same business may act on instructions for customer data in one flow, while deciding its own purpose in another; assess rather than sticking one label across all data.
 
-### 8.1. Hồ sơ provider cần trả lời được gì?
+### 8.1. What must a provider profile answer?
 
-| Chủ đề | Câu hỏi thiết kế/vận hành |
+| Topic | Design/operational questions |
 | --- | --- |
-| Payload | Provider nhận field nào, có raw secret/document không? |
-| Purpose | Dùng để giao tin/xác minh hay có mục đích riêng khác? |
-| Retention | Những bản nào được giữ, trigger và quy trình xóa là gì? |
-| Access | Nhân sự, service và sub-provider nào có thể xem? |
-| Locations | Nơi lưu, nơi xử lý và nơi có thể truy cập từ xa? |
-| Incidents | Cách thông báo, dữ kiện cung cấp, đầu mối và hợp đồng? |
-| Rights requests | Cách tìm, xuất, sửa hoặc xóa đúng subject? |
-| End of service | Cách trả/xóa dữ liệu, xử lý backup và quyền còn tồn tại? |
-| Evidence | Báo cáo, log và cách kiểm tra nghĩa vụ được thực thi? |
+| Payload | Which fields does the provider receive, are raw secrets/documents included? |
+| Purpose | Used for message delivery/verification or any separate own purpose? |
+| Retention | Which copies are retained, what are triggers and deletion workflows? |
+| Access | Which staff, services, and sub-providers can view? |
+| Locations | Where stored, where processed, and where remotely accessible? |
+| Incidents | How notified, what facts provided, points of contact, and contract terms? |
+| Rights requests | How to locate, export, rectify, or delete the right subject? |
+| End of service | How data is returned/deleted, backup handling, and surviving rights? |
+| Evidence | Reports, logs, and how obligation execution is verified? |
 
-Trong quan hệ controller-processor thuộc GDPR, nội dung xử lý và trách nhiệm cần được ràng buộc bằng hợp đồng thích hợp; việc dùng sub-processor cũng có điều kiện riêng. [EDPB — Controller-processor responsibilities](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en).
+In GDPR controller-processor relationships, processing terms and responsibilities must be bound by an appropriate contract; engaging subprocessors also carries specific conditions. [EDPB — Controller-processor responsibilities](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en).
 
-Một chứng chỉ bảo mật của vendor là thông tin hữu ích nhưng không tự trả lời tất cả câu hỏi trên cho payload và cấu hình cụ thể đang dùng. Cần xem cả cài đặt lưu message body, attachment, debug và quyền support của tài khoản dịch vụ.
+A vendor security certificate is helpful information, yet does not itself answer all questions above for the exact payload and configuration used. Inspect settings for storing message bodies, attachments, debug logs, and service-account support access.
 
-### 8.2. Dữ liệu ra ngoài khu vực áp dụng
+### 8.2. Data leaving the applicable region
 
-Đối với xử lý thuộc GDPR, chuyển hoặc làm dữ liệu sẵn có cho một tổ chức khác ngoài EEA có thể thuộc quy tắc chuyển dữ liệu quốc tế khi đáp ứng các tiêu chí tương ứng. Cần đánh giá điều kiện Chương V; mã hóa không tự loại bỏ việc đánh giá transfer. [EDPB — International data transfers](https://www.edpb.europa.eu/sme/be-compliant/international-data-transfers_en).
+For processing under GDPR, transferring or making data available to another organization outside the EEA may fall under international data transfer rules when corresponding criteria are met. Chapter V conditions must be assessed; encryption does not eliminate transfer assessment. [EDPB — International data transfers](https://www.edpb.europa.eu/sme/be-compliant/international-data-transfers_en).
 
-Trong kiến trúc recovery, hãy kiểm kê cả backup, log platform, provider failover và việc một đội hỗ trợ ở nơi khác truy cập dữ liệu. Không kết luận chỉ từ region của database chính.
+In a recovery architecture, inventory backups, logging platforms, provider failovers, and remote access to data by support teams elsewhere. Do not conclude solely from the primary database's region.
 
-Các nghĩa vụ về chuyển dữ liệu ở phạm vi khác phải được đánh giá theo nguồn áp dụng của phạm vi đó. Không dùng một cơ chế hợp đồng EU như lời khẳng định tự động đáp ứng mọi yêu cầu tại Việt Nam hay quốc gia khác.
+Transfer obligations in other jurisdictions must be assessed under the applicable sources of those jurisdictions. Do not use an EU contractual mechanism as an automatic claim of satisfying every requirement in Vietnam or other countries.
 
-### 8.3. Failover cũng là thay đổi luồng dữ liệu
+### 8.3. Failover is also a data flow change
 
-Nếu provider A lỗi rồi tự chuyển sang B, recipient, nội dung và evidence có thể đi tới một bên mới hoặc một nơi mới. Đây là thay đổi cần nằm trong thiết kế đã xét, không chỉ một lựa chọn resilience của SDK.
+If provider A fails and automatically switches to B, recipients, payloads, and evidence may travel to a new party or new location. This is a change that belongs in the assessed design, not merely an SDK resilience setting.
 
-Policy và cấu hình nên xác định provider nào được phép cho data class/tenant nào. Một tuyến dự phòng không phù hợp không được tự mở chỉ vì hàng đợi đang dài.
+Policy and configuration should specify which providers are permitted for which data class/tenant. An unsuitable fallback route must not open automatically simply because a queue is backing up.
 
-## 9. Quyền của người có dữ liệu và recovery là hai quy trình
+## 9. Data subject rights and recovery are two separate workflows
 
-Yêu cầu lấy lại account và yêu cầu tiếp cận/xóa dữ liệu có thể đến từ cùng người, nhưng mục tiêu và quyền được cấp khác nhau. Hoàn tất một yêu cầu dữ liệu không được tự đổi password, reset MFA hoặc cấp session đăng nhập.
+Account recovery requests and data access/deletion requests can come from the same person, yet their goals and granted privileges differ. Completing a data request must not automatically change passwords, reset MFA, or grant login sessions.
 
-Trong ví dụ GDPR, các quyền có điều kiện và giới hạn riêng. EDPB hướng dẫn xử lý yêu cầu, bao gồm việc có thể yêu cầu thông tin bổ sung khi có nghi ngờ hợp lý về danh tính, và việc bảo vệ quyền của người khác khi cung cấp dữ liệu. [EDPB — Respect individuals’ rights](https://www.edpb.europa.eu/sme/be-compliant/respect-individuals-rights_en).
+In the GDPR example, rights carry specific conditions and limits. EDPB guides handling requests, including requesting additional information upon reasonable doubts about identity, and protecting others' rights when providing data. [EDPB — Respect individuals' rights](https://www.edpb.europa.eu/sme/be-compliant/respect-individuals-rights_en).
 
-### 9.1. Xác minh người yêu cầu một cách tương xứng
+### 9.1. Verify the requester proportionately
 
-Không gửi toàn bộ hồ sơ recovery tới một email mới chỉ vì caller nói mailbox cũ bị mất. Cũng không tạo vòng lặp yêu cầu người dùng phải đăng nhập bằng factor họ đã báo mất mới được gửi yêu cầu dữ liệu.
+Do not send all recovery records to a new email merely because the caller claims the old mailbox is lost. Neither create a loop forcing users to log in using the very factor they reported lost before submitting a data request.
 
-Thiết kế một đường xử lý thay thế phù hợp với rủi ro, dữ liệu sẽ cung cấp và policy áp dụng. Giữ bằng chứng về cách xác minh mà không thu thêm hồ sơ thô vượt nhu cầu.
+Design an alternative handling path suited to risk, data to be disclosed, and applicable policy. Keep evidence of how verification occurred without collecting raw files beyond need.
 
-Quyền xem ticket, quyền yêu cầu thay dữ liệu và quyền nhận một bản export không nên được suy ra chỉ từ một link hỗ trợ không có scope.
+Permissions to view tickets, request data edits, and receive an export should not be inferred from a single unscoped support link.
 
-### 9.2. Nội dung trả lời và giới hạn sử dụng
+### 9.2. Response contents and usage limits
 
-Một package trả dữ liệu nên được chuẩn bị theo quyết định về phạm vi và các điều kiện áp dụng, không phải dump mọi bảng liên quan account. Xem xét dữ liệu của actor hỗ trợ, người khác, anti-abuse signal và những phần cần xử lý riêng.
+A data response package should be prepared per scope decisions and applicable conditions, not a dump of every account-related table. Review support actor data, third-party data, anti-abuse signals, and parts requiring separate handling.
 
-Không tạo lại raw recovery token hoặc recovery code chỉ để đưa vào bản export. Nếu hệ thống không còn giữ raw secret, một API export không nên phát một capability mới dưới danh nghĩa “bản sao dữ liệu”.
+Do not regenerate raw recovery tokens or recovery codes just to put them in an export. If the system no longer holds raw secrets, an export API should not mint a new capability under the guise of "a copy of data".
 
-Trường hợp cần cân nhắc giới hạn cung cấp thông tin phải được quyết định dựa trên quy định áp dụng và dữ kiện cụ thể. Không dùng một quy tắc blanket “dữ liệu bảo mật thì luôn loại khỏi mọi quyền tiếp cận”.
+Cases considering limits on disclosing information must be decided based on applicable rules and concrete facts. Do not apply a blanket rule "security data is always excluded from all access rights".
 
-### 9.3. Sửa dữ liệu không đồng nghĩa chứng minh kênh mới
+### 9.3. Data rectification does not prove a new channel
 
-Nếu người dùng yêu cầu chỉnh một số điện thoại sai, luồng dữ liệu và luồng binding factor vẫn cần phối hợp đúng. Việc ghi nhận yêu cầu sửa chưa tự xác nhận người gọi sở hữu số mới.
+If a user requests fixing an incorrect phone number, data workflows and factor-binding workflows must still coordinate properly. Recording a correction request does not itself confirm the caller owns the new number.
 
-Một thay đổi contact có thể tác động cả notification, recovery và MFA. Cần kiểm tra mục đích từng binding, hiệu lực proof và cách xử lý dữ liệu lịch sử; không cập nhật một field chung rồi vô tình chuyển mọi quyền tới kênh chưa xác minh.
+A contact change can affect notifications, recovery, and MFA. Check the purpose of each binding, proof validity, and historical data handling; do not update a single shared field and inadvertently route all authority to an unverified channel.
 
-### 9.4. Xóa dữ liệu và phần cần giữ lại
+### 9.4. Data erasure and parts that must remain
 
-Theo ví dụ GDPR, quyền xóa không tuyệt đối; có các trường hợp và ngoại lệ cần đánh giá, chẳng hạn nghĩa vụ pháp lý hoặc yêu cầu pháp lý liên quan. [EDPB — Right to erasure](https://www.edpb.europa.eu/sme/be-compliant/respect-individuals-rights_en).
+In the GDPR example, the right to erasure is not absolute; cases and exceptions exist requiring assessment, such as legal obligations or legal claims. [EDPB — Right to erasure](https://www.edpb.europa.eu/sme/be-compliant/respect-individuals-rights_en).
 
-Nếu có phần tiếp tục giữ, ghi rõ phạm vi, mục đích, điều kiện và quyền truy cập. Không giữ toàn bộ hồ sơ chỉ vì một metadata field cần cho dispute. Cũng không xóa bừa dữ liệu cần để duy trì việc thu hồi token hoặc ngăn lạm dụng.
+If parts continue to be retained, explicitly record scope, purpose, conditions, and access permissions. Do not keep the whole record merely because one metadata field is needed for a dispute. Neither delete indiscriminately data needed to maintain token revocation or prevent abuse.
 
-Thời hạn trả lời yêu cầu, cách thông báo và cơ chế khiếu nại cần nằm trong hồ sơ nghĩa vụ của phạm vi tương ứng. Đừng đưa một thời hạn mẫu của pháp luật khác thành hằng số cho mọi tenant.
+Response deadlines, notification methods, and appeal mechanisms belong in the obligation record of the corresponding scope. Do not turn a sample deadline from another jurisdiction into a constant for all tenants.
 
-## 10. Vi phạm dữ liệu và thông báo sự cố
+## 10. Data breaches and incident notifications
 
-Một sự cố recovery có thể làm lộ thông tin, làm dữ liệu bị thay sai hoặc khiến dữ liệu không còn truy cập được. Cần đánh giá tác động lên dữ liệu cá nhân, không chỉ hỏi có ai tải được file ra ngoài hay chưa.
+A recovery incident can expose information, cause data to be wrongly altered, or render data inaccessible. Impact on personal data must be assessed, not merely asking whether anyone downloaded a file externally.
 
-Tách ít nhất ba loại quyết định:
+Separate at least three decision types:
 
-| Loại quyết định | Mục đích | Đầu ra cần theo dõi |
+| Decision type | Purpose | Outputs to track |
 | --- | --- | --- |
-| Containment bảo mật | Chặn token, factor, session hoặc đường truy cập có rủi ro | Trạng thái thu hồi và bằng chứng enforcement |
-| Thông báo vận hành cho người dùng | Giúp người bị ảnh hưởng hành động đúng | Phạm vi recipient, nội dung và delivery |
-| Nghĩa vụ thông báo pháp lý | Đáp ứng quy định áp dụng theo điều kiện cụ thể | Đánh giá, chủ thể nhận, thời hạn và hồ sơ gửi |
+| Security containment | Block compromised tokens, factors, sessions, or access paths | Revocation state and enforcement evidence |
+| Operational user notice | Help affected individuals act appropriately | Recipient scope, content, and delivery |
+| Legal notification duty | Satisfy applicable regulations under specific conditions | Assessment, recipient authorities/subjects, deadlines, and submission records |
 
-Một email “chúng tôi đã reset MFA” không tự thay thế đánh giá và thông báo vi phạm dữ liệu. Ngược lại, việc gửi thông báo chính thức cũng không làm token bị lộ tự mất hiệu lực.
+An email saying "we reset your MFA" does not replace data breach assessment and notification. Conversely, sending a formal notice does not automatically invalidate exposed tokens.
 
-### 10.1. Ví dụ thời hạn trong GDPR
+### 10.1. Example deadline in GDPR
 
-Nếu GDPR áp dụng, controller phải thông báo vi phạm cho cơ quan giám sát không chậm trễ không cần thiết và, khi khả thi, trong 72 giờ kể từ lúc biết, trừ trường hợp ít có khả năng gây rủi ro cho cá nhân. Khi có khả năng gây rủi ro cao, việc thông báo cho cá nhân có điều kiện riêng; processor thông báo cho controller không chậm trễ không cần thiết. [EDPB — Data breaches](https://www.edpb.europa.eu/sme/assess-the-risks/data-breaches_en).
+Where GDPR applies, controllers must notify a breach to the supervisory authority without undue delay and, where feasible, within 72 hours of becoming aware, unless unlikely to result in a risk to individuals. When likely to result in high risk, notifying individuals carries specific conditions; processors notify controllers without undue delay. [EDPB — Data breaches](https://www.edpb.europa.eu/sme/assess-the-risks/data-breaches_en).
 
-Mốc này không có nghĩa mọi cảnh báo kỹ thuật đều phải email mọi người trong 72 giờ. Cũng không phải một SLA toàn cầu để gán vào mọi hệ thống. Phải ghi nguồn nghĩa vụ, trigger, mức đánh giá rủi ro, chủ thể chịu trách nhiệm và ngoại lệ cụ thể.
+This threshold does not mean every technical alert must email everyone within 72 hours. Nor is it a global SLA to assign to every system. Obligation sources, triggers, risk assessment levels, accountable subjects, and specific exceptions must be recorded.
 
-### 10.2. Thiết kế để phản ứng kịp thời
+### 10.2. Designing for timely response
 
-Incident record cần lưu các mốc phát hiện, escalation, đánh giá nhận biết vi phạm và cập nhật dữ kiện. Không ghi đè một timestamp duy nhất mỗi khi người phụ trách đổi nhãn ticket.
+Incident records should preserve detection, escalation, breach-awareness assessment, and fact-update milestones. Do not overwrite a single timestamp whenever an assignee changes a ticket label.
 
-Hệ thống nên trích xuất được những nhóm dữ liệu bị ảnh hưởng, tenant/account reference, thời gian, recipients và biện pháp đã thực hiện. Không cần dump raw secret để chứng minh rằng secret có thể đã bị lộ.
+The system should be able to extract affected data categories, tenant/account references, timeframes, recipients, and measures taken. There is no need to dump raw secrets to prove secrets may have been exposed.
 
-Khi dữ kiện chưa đủ, giữ trạng thái chưa rõ và cập nhật theo quy trình. Không trì hoãn mọi trao đổi tới lúc có một báo cáo forensic hoàn hảo nếu nghĩa vụ áp dụng yêu cầu hành động sớm hơn.
+When facts are incomplete, keep unknown states and update per workflow. Do not delay all communication until a perfect forensic report exists if applicable obligations require earlier action.
 
-Nội dung thông báo cần đúng mức chắc chắn, có hướng dẫn tin cậy và không mở thêm đường phishing. Không gửi token mới tới một kênh vừa bị attacker thay trong sự cố mà chưa xác minh.
+Notification content should match certainty levels, give trustworthy instructions, and not open new phishing avenues. Do not send new tokens to a channel an attacker just changed in the incident without verification.
 
-## 11. Đánh giá tác động khi thay đổi luồng recovery
+## 11. Impact assessment when changing recovery flows
 
-Thêm một nhà cung cấp, dùng đối chiếu khuôn mặt, kéo dài retention hoặc đưa risk signal vào mô hình mới đều có thể thay đổi rủi ro và nghĩa vụ cần đánh giá.
+Adding a provider, using face matching, extending retention, or feeding risk signals into a new model can all alter risks and obligations requiring assessment.
 
-Một thay đổi nhỏ trong code có thể lớn trong dữ liệu. Ví dụ thêm trường `evidenceUrl` vào event chung có thể làm tài liệu xuất hiện ở nhiều consumer, log và dead-letter queue.
+A small code change can have a big data impact. For example, adding an `evidenceUrl` field to a shared event can cause documents to appear in multiple consumers, logs, and dead-letter queues.
 
-### 11.1. Trigger để rà soát
+### 11.1. Review triggers
 
-| Thay đổi | Những câu hỏi cần mở lại |
+| Change | Questions to reopen |
 | --- | --- |
-| Thêm proof hoặc raw document | Có cần dữ liệu đó, điều kiện xử lý, access và retention? |
-| Thêm face matching | Dữ liệu và mục đích được phân loại thế nào, cần đánh giá gì? |
-| Thêm provider/sub-provider | Vai trò, chỉ dẫn, vị trí, xóa và incident terms? |
-| Thêm telemetry | Có định danh, secret hoặc khả năng liên kết mới không? |
-| Dùng dữ liệu cho analytics/AI | Mục đích, căn cứ và notice đã bao phủ chưa? |
-| Thêm automated denial | Có tác động tới quyền/lợi ích cần đánh giá hoặc cơ chế xem xét không? |
-| Phục vụ nhóm người dùng mới | Có yêu cầu riêng theo tuổi, ngành hoặc phạm vi không? |
-| Thay retention/backup | Lý do, bản sao hiện có, restore và phương án chuyển tiếp? |
+| Adding proof or raw documents | Is that data needed, what are processing conditions, access, and retention? |
+| Adding face matching | How are data and purpose classified, what assessments are needed? |
+| Adding provider/sub-provider | Roles, instructions, locations, deletion, and incident terms? |
+| Adding telemetry | Are new identifiers, secrets, or linkability introduced? |
+| Using data for analytics/AI | Do purpose, basis, and notice already cover it? |
+| Adding automated denial | Is there an impact on rights/interests needing evaluation or review mechanisms? |
+| Serving new user groups | Are there specific rules by age, industry, or scope? |
+| Changing retention/backups | Rationale, existing copies, restores, and transition plans? |
 
-Không mặc định mọi thay đổi đều cần cùng một biểu mẫu. Cần một quy trình phân loại để biết ai xem xét, khi nào cần đánh giá sâu hơn và bằng chứng nào đủ để triển khai.
+Do not assume every change needs the exact same form. A triage process is needed to know who reviews, when deeper assessment is required, and what evidence suffices to deploy.
 
-### 11.2. Privacy trong môi trường phát triển
+### 11.2. Privacy in development environments
 
-Dùng dữ liệu tổng hợp hoặc dữ liệu test được kiểm soát. Che email trong một bản dump chưa làm seed, session, IP, thiết bị và lịch sử hỗ trợ còn lại trở nên an toàn.
+Use synthetic data or controlled test data. Masking emails in a dump does not make remaining seeds, sessions, IPs, devices, and support histories safe.
 
-Một prompt gửi raw ticket tới một công cụ AI cũng là một luồng dữ liệu cần được đánh giá. Không cho rằng “chỉ dùng nội bộ để debug” tự loại bỏ vấn đề provider, mục đích hoặc quyền truy cập.
+Sending a raw ticket in a prompt to an AI tool is also a data flow needing evaluation. Do not assume "internal use only for debugging" eliminates provider, purpose, or access-control concerns.
 
-Bản chụp màn hình, video hỗ trợ và artifact CI có thể chứa dữ liệu tương tự log. Cấu hình retention và quyền cho chúng, không chỉ cho database ứng dụng.
+Screenshots, support videos, and CI artifacts can contain data similar to logs. Configure retention and permissions for them, not just for the application database.
 
-## 12. Chuyển nghĩa vụ thành contract kỹ thuật
+## 12. Turning obligations into technical contracts
 
-Có thể tổ chức một policy profile do các owner liên quan phê duyệt, rồi để service thực thi theo reference và version. Một mô hình minh họa:
+A policy profile approved by relevant owners can be organized, letting services enforce it by reference and version. An illustrative model:
 
 ```yaml
 profileRef: recovery-data-policy-test-v1
@@ -393,11 +393,11 @@ rightsWorkflowRef: approved-data-request-workflow
 incidentWorkflowRef: approved-data-incident-workflow
 ```
 
-Schema này không tự xác định luật áp dụng và không phải một policy production đề xuất. Reference chỉ có giá trị khi trỏ tới quyết định có nội dung, owner, phiên bản và scope rõ.
+This schema does not itself determine applicable law and is not a recommended production policy. References carry value only when pointing to decisions with concrete content, owners, versions, and clear scope.
 
-### 12.1. Trạng thái dọn dữ liệu cần phản ánh từng đích
+### 12.1. Cleanup status must reflect each target
 
-Một disposal operation có thể theo dõi:
+A disposal operation can track:
 
 ```text
 PLANNED
@@ -405,26 +405,26 @@ PLANNED
   -> LOCAL_DISPOSAL_APPLIED
   -> REMOTE_TARGETS_PENDING
   -> TARGET_RESULTS_VERIFIED
-  -> COMPLETED hoặc REVIEW_REQUIRED
+  -> COMPLETED or REVIEW_REQUIRED
 ```
 
-Kết quả `requested` ở provider không đồng nghĩa `verified`. Một API trả accepted có thể chỉ tạo job xóa. Outcome cần lưu đúng ý nghĩa và còn đường reconcile nếu response bị mất.
+A `requested` outcome at a provider does not equal `verified`. An API returning accepted may merely enqueue a deletion job. Outcomes must record accurate meaning and retain a reconciliation path if responses are lost.
 
-Điều kiện giữ lại phải được đánh giá trước khi xóa; điều kiện không rõ cần được chuyển xử lý đúng owner. Không biến một lỗi đọc policy thành “không có policy nên xóa” hoặc “giữ vĩnh viễn”.
+Hold conditions must be evaluated before deletion; unclear conditions must escalate to the right owner. Do not turn a policy-read error into "no policy so delete" or "keep forever".
 
-### 12.2. Idempotency và version bảo vệ cả dữ liệu lẫn bằng chứng
+### 12.2. Idempotency and versions protect both data and evidence
 
-Retry cùng disposal operation cần giữ scope đã duyệt. Cùng operation ID nhưng đổi target hoặc tenant là conflict cần kiểm tra.
+Retries of the same disposal operation must preserve approved scope. Same operation ID with changed target or tenant is a conflict requiring inspection.
 
-Nếu tài liệu được thay thế bằng một version mới sau khi job cũ được tạo, job không được vô tình xóa version mới ngoài phạm vi. Dùng reference/version hoặc cơ chế tương đương mà storage hỗ trợ.
+If a document is replaced with a new version after an old job was created, the job must not accidentally delete the out-of-scope new version. Use versioned references or equivalent storage-supported mechanisms.
 
-Receipt xóa nên chứa dữ liệu tối thiểu để chứng minh outcome, không sao chép chính tài liệu vừa xóa vào audit. Receipt và các reference còn liên kết được vẫn cần vòng đời và quyền truy cập riêng.
+Deletion receipts should contain minimal data to prove outcome, without copying the deleted document itself into audit. Receipts and still-linkable references still require their own lifecycles and access controls.
 
-## 13. Mẫu hợp đồng kiểm thử Java
+## 13. Java test contract example
 
-Đoạn dưới minh họa JUnit 5 cho disposal pipeline theo một policy fixture đã được phê duyệt. Đây là kiểm tra thực thi kỹ thuật của một trường hợp, không tự kết luận triển khai đã đáp ứng mọi nghĩa vụ pháp lý.
+The snippet below illustrates JUnit 5 for a disposal pipeline under an approved policy fixture. This is a technical enforcement check for one case, not a conclusion that deployment meets all legal obligations.
 
-Các interface cần adapter tới hệ thống test; đoạn code chưa phải một test chạy độc lập.
+Interfaces require adapters to the test system; the snippet is not a standalone runnable test.
 
 ```java
 import java.time.Duration;
@@ -437,7 +437,7 @@ abstract class RecoveryDataDisposalContract {
     record DisposalRef(String value) {}
 
     interface Harness extends AutoCloseable {
-        // Chỉ dùng dữ liệu tổng hợp trong namespace test.
+        // Use synthetic data only within test namespaces.
         ArtifactRef eligibleDocumentUnderApprovedFixturePolicy();
         ArtifactRef unrelatedOtherTenantDocument();
 
@@ -486,44 +486,44 @@ abstract class RecoveryDataDisposalContract {
 }
 ```
 
-Fixture cần tạo target thật sự đủ điều kiện xóa theo policy test, không dùng một API “bỏ qua mọi hold”. Probe provider phải dựa vào trạng thái được kiểm chứng theo hợp đồng, không tự ghi complete để assertion qua.
+The fixture must create a target genuinely eligible for deletion under the test policy, without using a "bypass all holds" API. Provider probes must rely on contract-verified state, not self-mark complete to make assertions pass.
 
-Một probe không đọc được tài liệu có thể do mất quyền hoặc outage thay vì dữ liệu đã được xóa. Harness cần phân biệt các kết quả đó và quan sát trực tiếp những storage target nằm trong phạm vi.
+A probe failing to read a document could result from lost permissions or an outage rather than deletion. The harness must distinguish those outcomes and directly observe in-scope storage targets.
 
-Test trên chưa bao phủ backup, restore, right-of-access package hay việc không còn capability cũ được sử dụng. Các mặt này cần ca riêng theo dữ liệu và kiến trúc thực tế.
+The test above does not cover backups, restores, right-of-access packages, or ensuring old capabilities are no longer usable. These aspects need separate cases tailored to actual data and architecture.
 
-## 14. Ma trận kiểm chứng cho recovery
+## 14. Verification matrix for recovery
 
-| ID | Nội dung kiểm tra | Bằng chứng cần có |
+| ID | Check item | Required evidence |
 | --- | --- | --- |
-| DPO-01 | Processing scope và owner | Profile có phiên bản, nguồn và quyết định áp dụng |
-| DPO-02 | Mỗi field gắn mục đích | Inventory nối field, purpose và luồng sử dụng |
-| DPO-03 | Field không cần không bị thu | Test request/schema và dữ liệu lưu thực tế |
-| DPO-04 | Raw secret không lọt vào log | Kiểm tra success, failure, proxy và tracing |
-| DPO-05 | Support không có quyền quá rộng | Ca allow/deny theo action, case và tenant |
-| DPO-06 | Signed URL/evidence download | Binding, expiry, quyền và audit đọc |
-| DPO-07 | Retention chạy theo data class | Trigger, rule version và kết quả mỗi đích |
-| DPO-08 | Giữ lại có scope và review | Quyết định có thẩm quyền, reason và giới hạn |
-| DPO-09 | Xóa primary chưa đủ | Probe cache, index, attachment, export và provider |
-| DPO-10 | Restore không hồi sinh dữ liệu/quyền sai | Diễn tập restore và đối chiếu disposition state |
-| DPO-11 | Quyền dữ liệu không thành quyền login | Request/export không tạo grant hoặc session |
-| DPO-12 | Người mất factor vẫn có đường yêu cầu dữ liệu | Workflow thay thế có xác minh tương xứng |
-| DPO-13 | Thay contact không tự binding factor | Kiểm tra proof và purpose riêng |
-| DPO-14 | Provider failover đúng route | Cấu hình theo data class/tenant và scope đã xét |
-| DPO-15 | Provider/sub-provider được kiểm kê | Vai trò, hợp đồng, retention và incident workflow |
-| DPO-16 | Vi phạm dữ liệu được đánh giá đúng scope | Timeline, rủi ro, quyết định thông báo và owner |
-| DPO-17 | Đổi mục đích/provider/schema được rà soát | Hồ sơ change review và version policy |
-| DPO-18 | CI/support/AI không có dữ liệu thật ngoài phạm vi | Dữ liệu test, quyền artifact và luồng tool |
-| DPO-19 | Disposal retry không đổi scope | Operation key, target version và conflict handling |
-| DPO-20 | Unknown outcome không bị báo complete | Journal, reconcile và kết quả verified |
+| DPO-01 | Processing scope and owner | Versioned profile, sources, and applicability decisions |
+| DPO-02 | Every field bound to purpose | Inventory linking fields, purposes, and usage flows |
+| DPO-03 | Unneeded fields not collected | Request/schema tests and actual stored data |
+| DPO-04 | Raw secrets do not leak into logs | Checks on success, failure, proxies, and tracing |
+| DPO-05 | Support lacks overly broad permissions | Allow/deny cases by action, case, and tenant |
+| DPO-06 | Signed URLs/evidence downloads | Binding, expiry, permissions, and read audits |
+| DPO-07 | Retention runs per data class | Triggers, rule versions, and per-target outcomes |
+| DPO-08 | Preservation has scope and review | Authoritative decisions, reasons, and limits |
+| DPO-09 | Primary deletion is insufficient | Probes on caches, indexes, attachments, exports, and providers |
+| DPO-10 | Restore does not resurrect wrong data/privileges | Restore drills and disposition-state reconciliation |
+| DPO-11 | Data rights do not become login rights | Requests/exports do not mint grants or sessions |
+| DPO-12 | Users missing factors still have data request path | Alternative workflow with proportionate verification |
+| DPO-13 | Contact change does not auto-bind factors | Separate proof and purpose checks |
+| DPO-14 | Provider failover follows right route | Configuration per data class/tenant and assessed scope |
+| DPO-15 | Providers/sub-providers inventoried | Roles, contracts, retention, and incident workflows |
+| DPO-16 | Data breaches assessed within right scope | Timelines, risks, notification decisions, and owners |
+| DPO-17 | Purpose/provider/schema changes reviewed | Change review records and policy versions |
+| DPO-18 | CI/support/AI lack out-of-scope real data | Test data, artifact permissions, and tool flows |
+| DPO-19 | Disposal retries do not alter scope | Operation keys, target versions, and conflict handling |
+| DPO-20 | Unknown outcomes not reported complete | Journals, reconciliation, and verified outcomes |
 
-Một control có tài liệu nhưng chưa được cấu hình hoặc kiểm thử không nên được ghi là đã vận hành. Một test thành công cũng chỉ chứng minh điều kiện của ca đó; cần liên kết bằng chứng với phạm vi chính xác.
+A control documented on paper yet unconfigured or untested should not be marked operational. A passing test also proves only that case's conditions; link evidence to exact scope.
 
-Để tránh làm lộ dữ liệu trong chính quá trình đánh giá, dùng namespace tổng hợp, probe có quyền hạn chế và report không chứa raw secret hay tài liệu định danh thật.
+To prevent exposing data during assessment itself, use synthetic namespaces, least-privilege probes, and reports free of raw secrets or real identifying documents.
 
-## 15. Hồ sơ bàn giao và vận hành liên tục
+## 15. Handoff records and continuous operations
 
-Một bộ hồ sơ có ích nên giúp người tiếp theo trả lời được: dữ liệu nào đang xử lý, tại sao, ai quyết định, ai nhận, khi nào dọn và chứng cứ nằm ở đâu.
+A useful record set should help the next person answer: which data is processed, why, who decided, who receives it, when it is cleaned up, and where evidence resides.
 
 ```text
 PROCESSING_SCOPE: recovery flow and relevant tenants/groups
@@ -539,34 +539,34 @@ EVIDENCE: actual configuration, tests and operational reports
 OPEN_ITEMS: unknown, pending and review-required results
 ```
 
-Không điền một nhãn compliant chung thay cho các trường chưa xác định. Nếu chưa đánh giá một provider hoặc chưa có bằng chứng cleanup backup, ghi đó là việc còn mở với owner và phạm vi tác động.
+Do not fill in a blanket compliant label in place of undetermined fields. If a provider has not yet been assessed or backup cleanup lacks evidence, record it as an open item with an owner and impact scope.
 
-### 15.1. Cập nhật khi luật hoặc sản phẩm thay đổi
+### 15.1. Update when laws or products change
 
-Nguồn pháp lý, hợp đồng provider và kiến trúc có thể thay đổi. Review nên được kích hoạt bởi thay đổi liên quan, không chỉ một lịch cố định.
+Legal sources, provider contracts, and architectures change. Reviews should be triggered by relevant changes, not solely on a fixed calendar.
 
-Khi cập nhật policy, xét dữ liệu đã có: có cần dọn, hạn chế truy cập, sửa notice, thay tuyến provider hoặc đánh giá lại một mục đích cũ không? Đổi giá trị TTL cho bản ghi mới chưa chắc xử lý được backlog cũ.
+When updating policy, examine existing data: does anything need cleanup, restricted access, notice updates, provider route changes, or re-evaluation of an old purpose? Changing TTL values for new records may not address legacy backlogs.
 
-Một rollout tốt có cách đối chiếu scope, chạy thử với dữ liệu tổng hợp, quan sát kết quả và xử lý ngoại lệ. Không xóa hàng loạt chỉ vì một policy parser lỗi hoặc một migration không đọc được rule cũ.
+A good rollout includes scope reconciliation, dry runs with synthetic data, observing results, and handling exceptions. Do not bulk-delete merely because a policy parser errored or a migration failed to read old rules.
 
-### 15.2. Những dấu hiệu cần xem lại thiết kế
+### 15.2. Signals requiring design review
 
-Một số dấu hiệu thực tế gồm support liên tục xin thêm giấy tờ ngoài biểu mẫu, raw evidence được chuyển qua email cá nhân, cùng một secret xuất hiện ở nhiều log, disposal job luôn pending mà không owner hoặc người vận hành không biết provider đang lưu ở đâu.
+Practical warning signs include support repeatedly asking for extra documents outside forms, raw evidence sent via personal email, the same secret appearing across multiple logs, disposal jobs stuck pending with no owner, or operators not knowing where providers store data.
 
-Các dấu hiệu này nên mở một công việc xác định rõ nguyên nhân và phạm vi. Chỉ bổ sung một câu cảnh báo vào tài liệu mà không sửa luồng dữ liệu sẽ không giải quyết được hành vi đang tồn tại.
+These signals should open an investigation identifying root cause and scope. Adding a warning sentence to documentation without fixing data pipelines will not resolve existing behavior.
 
-## 16. Tình huống và bài tập
+## 16. Scenarios and exercises
 
-**Tình huống A — Token hết hạn nhưng dữ liệu còn khắp nơi.** Recovery token đã hết hạn, nhưng email payload, recipient và request body còn ở queue lỗi, tracing và ticket hỗ trợ. Lập inventory, phân biệt điều kiện vô hiệu quyền với điều kiện xóa, rồi đề xuất probe cho từng bản sao.
+**Scenario A — Token expired yet data remains everywhere.** A recovery token expired, yet the email payload, recipient, and request body linger in error queues, tracing, and support tickets. Build an inventory, distinguish privilege-invalidation criteria from deletion criteria, and propose probes for each copy.
 
-**Tình huống B — Xác minh xong nhưng ảnh giấy tờ được giữ mãi.** Provider trả kết quả verified và ứng dụng vẫn tải mọi ảnh về support store. Xác định purpose, mức cần thiết, quyền truy cập, retention và các câu hỏi cần quyết định trước khi tiếp tục thiết kế.
+**Scenario B — Verification finished yet ID photos are kept forever.** The provider returns a verified outcome while the application still downloads all images into the support store. Identify purposes, necessity, access controls, retention, and questions requiring decisions before continuing the design.
 
-**Tình huống C — Yêu cầu dữ liệu thành account takeover.** Caller nói mất email và yêu cầu export hồ sơ recovery tới một địa chỉ mới. Thiết kế cách xác minh tương xứng và scope trả dữ liệu, đồng thời chứng minh workflow không cấp quyền login hoặc chuyển factor.
+**Scenario C — Data request turns into account takeover.** A caller claims to have lost email and asks to export recovery records to a new address. Design proportionate verification and response scoping while proving the workflow does not grant login or swap factors.
 
-**Tình huống D — Failover vượt tuyến dữ liệu đã xét.** SMS provider chính lỗi, SDK tự chuyển sang provider dự phòng chưa nằm trong profile của tenant. Xác định dữ liệu bị chuyển, các owner cần tham gia và điều kiện kỹ thuật để không tự mở tuyến ngoài phạm vi.
+**Scenario D — Failover crosses assessed data routes.** Primary SMS provider fails, and the SDK automatically switches to a fallback provider absent from the tenant's profile. Identify transferred data, required owners, and technical controls to prevent opening out-of-scope routes.
 
-**Tình huống E — Nhầm thời hạn thông báo.** Đội vận hành gán hằng số 72 giờ cho mọi thông báo sự cố toàn cầu. Phân biệt cảnh báo tài khoản với nghĩa vụ thông báo pháp lý; lập bảng nguồn áp dụng, trigger, người nhận và decision owner cho từng scope.
+**Scenario E — Confusing notification deadlines.** Operations hardcodes a 72-hour constant for all global incident notifications. Distinguish account alerts from legal notification obligations; build a table of applicable sources, triggers, recipients, and decision owners per scope.
 
-**Tình huống F — Xóa làm mất trạng thái thu hồi.** Cleanup xóa challenge record, nhưng validator vẫn chấp nhận token có chữ ký còn hạn khi không thấy record. Mô tả vì sao điều kiện xóa dữ liệu và điều kiện cấp quyền phải được thiết kế cùng nhau, rồi viết một ca test tái hiện.
+**Scenario F — Deletion erases revocation state.** Cleanup deletes challenge records, yet the validator still accepts unexpired signed tokens when no record is found. Explain why data deletion criteria and privilege-granting criteria must be co-designed, and write a test case reproducing the issue.
 
-Một hệ thống recovery bảo vệ dữ liệu tốt cần nối được nghĩa vụ áp dụng với quyết định xử lý cụ thể, kiểm soát thật trong pipeline và bằng chứng vận hành. Việc thu ít hơn, giữ đúng vòng đời và chỉ cấp quyền theo proof hợp lệ phải được duy trì cả ở đường thành công, lỗi, retry và phục hồi sự cố.
+A recovery system with strong data protection connects applicable obligations to concrete processing decisions, real controls inside pipelines, and operational evidence. Collecting less, maintaining accurate lifecycles, and granting privileges only upon valid proof must hold across success, error, retry, and incident recovery paths.

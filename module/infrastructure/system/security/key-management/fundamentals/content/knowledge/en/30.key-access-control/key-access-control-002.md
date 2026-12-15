@@ -1,119 +1,119 @@
-# Machine identity truy cập key
+# Machine identity key access
 
-Machine identity là danh tính được gán cho một workload, dịch vụ, máy chủ, container, job hoặc thiết bị để hệ thống có thể xác thực và cấp quyền cho nó. Khi một workload cần dùng khóa trong KMS hoặc HSM, machine identity giúp xác định chính xác workload nào được phép thực hiện thao tác nào trên khóa nào, trong điều kiện nào.
+Machine identity is an identity assigned to a workload, service, server, container, job, or device so the system can authenticate and authorize it. When a workload needs to use a key in a KMS or HSM, machine identity helps determine accurately which workload is allowed to perform which operation on which key, under what conditions.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, machine identity là nền tảng của kiểm soát truy cập khóa. Thay vì phân phối một khóa hoặc một mật khẩu quản trị dùng chung cho nhiều máy, hệ thống xác thực từng workload bằng danh tính riêng, sau đó áp dụng chính sách quyền tối thiểu. Cách này hỗ trợ truy vết, thu hồi và giới hạn phạm vi ảnh hưởng khi một workload bị xâm nhập.
+In the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, machine identity is the foundation of key access control. Instead of distributing a shared key or a shared administrative password across many machines, the system authenticates each workload with its own distinct identity, then applies least-privilege policies. This approach supports traceability, revocation, and blast-radius containment when a workload is compromised.
 
-## 1. Machine identity là gì?
+## 1. What is a machine identity?
 
-Machine identity là danh tính số đại diện cho một thực thể không phải con người. Thực thể đó có thể là:
+A machine identity is a digital identity representing a non-human entity. That entity can be:
 
-- Một ứng dụng backend chạy trên máy ảo.
-- Một Kubernetes workload chạy trong pod.
-- Một hàm serverless hoặc scheduled job.
-- Một agent triển khai phần mềm.
-- Một thiết bị IoT hoặc gateway.
-- Một dịch vụ xử lý dữ liệu cần gọi KMS để giải mã data key.
+- A backend application running on a virtual machine.
+- A Kubernetes workload running in a pod.
+- A serverless function or scheduled job.
+- A software deployment agent.
+- An IoT device or gateway.
+- A data processing service that needs to call the KMS to decrypt a data key.
 
-Danh tính có thể được biểu diễn bằng service account, workload identity, certificate, token hoặc một định danh do nền tảng cấp. Machine identity cho phép hệ thống phân biệt workload này với workload khác, kể cả khi chúng chạy trên cùng một cluster hoặc cùng một máy chủ.
+The identity may be represented by a service account, workload identity, certificate, token, or a platform-issued identifier. Machine identity allows the system to distinguish one workload from another, even when they run on the same cluster or the same host.
 
-Ví dụ, dịch vụ thanh toán và dịch vụ báo cáo cùng chạy trong một Kubernetes cluster. Cả hai cần đọc dữ liệu được mã hóa. Dịch vụ thanh toán có thể được phép yêu cầu giải mã data key cho một nhóm dữ liệu thanh toán; dịch vụ báo cáo chỉ được phép giải mã dữ liệu tổng hợp đã được phê duyệt. Dùng một credential chung cho cả hai sẽ làm mất khả năng phân biệt và giới hạn quyền.
+For example, the payment service and the reporting service run together in a Kubernetes cluster. Both need to read encrypted data. The payment service may be allowed to request decryption of data keys for a group of payment data; the reporting service may only be allowed to decrypt approved aggregated data. Using a single shared credential for both eliminates the ability to distinguish between them and restrict permissions.
 
-Machine identity không đồng nghĩa với tên máy, địa chỉ IP hoặc tên process. Những giá trị này có thể thay đổi, bị giả mạo hoặc được nhiều workload dùng chung. Danh tính cần được cấp phát và xác minh bởi một authority đáng tin cậy.
+Machine identity is not synonymous with hostname, IP address, or process name. Those values can change, be spoofed, or be shared by multiple workloads. The identity must be provisioned and verified by a trusted authority.
 
-## 2. Phân biệt xác thực và ủy quyền
+## 2. Distinguishing authentication and authorization
 
-Kiểm soát truy cập khóa có hai câu hỏi riêng:
+Key access control has two separate questions:
 
-- **Authentication (xác thực):** workload nào đang yêu cầu thao tác? Hệ thống kiểm tra bằng chứng danh tính có hợp lệ và còn hiệu lực không.
-- **Authorization (ủy quyền):** workload đã xác thực được phép làm gì, trên khóa hoặc tài nguyên nào, trong điều kiện nào?
+- **Authentication:** which workload is requesting the operation? The system verifies whether the identity proof is valid and still within its validity period.
+- **Authorization:** what is the authenticated workload allowed to do, on which key or resource, and under what conditions?
 
-Một token hợp lệ chỉ chứng minh danh tính hoặc quyền đại diện được token thể hiện. Nó không tự động có nghĩa workload được phép giải mã mọi khóa. KMS/HSM phải áp dụng chính sách ủy quyền sau khi xác thực.
+A valid token only proves the identity or delegated claims represented by the token. It does not automatically mean the workload is allowed to decrypt every key. The KMS/HSM must enforce authorization policies after authentication.
 
 ~~~mermaid
 flowchart TD
-    A[Workload yêu cầu thao tác với key] --> B[Authentication]
-    B --> C{Danh tính hợp lệ?}
-    C -->|Không| D[Từ chối]
-    C -->|Có| E[Authorization policy]
-    E --> F{Đúng principal, action, resource và context?}
-    F -->|Không| D
-    F -->|Có| G[KMS/HSM thực hiện thao tác]
+    A[Workload requests key operation] --> B[Authentication]
+    B --> C{Identity valid?}
+    C -->|No| D[Deny]
+    C -->|Yes| E[Authorization policy]
+    E --> F{Valid principal, action, resource, and context?}
+    F -->|No| D
+    F -->|Yes| G[KMS/HSM executes operation]
     G --> H[Audit event]
 ~~~
 
-Ví dụ, một workload có thể được xác thực là service account của dịch vụ invoice. Chính sách vẫn cần quyết định account đó có quyền Decrypt trên key invoice-production hay chỉ có quyền GenerateDataKey. Việc xác thực thành công không được bỏ qua bước này.
+For example, a workload may be authenticated as the invoice service's service account. The policy still needs to determine whether that account has `Decrypt` permission on the `invoice-production` key or only `GenerateDataKey` permission. Successful authentication must never bypass this step.
 
-## 3. Vì sao cần machine identity riêng cho từng workload?
+## 3. Why does each workload need its own machine identity?
 
-Nếu nhiều dịch vụ dùng chung một API key hoặc credential quản trị, hệ thống khó xác định nguồn của một thao tác giải mã. Khi credential bị lộ, tất cả dịch vụ dùng chung nó có thể bị ảnh hưởng và việc thu hồi có thể làm gián đoạn toàn bộ hệ thống.
+If multiple services share a single API key or administrative credential, the system cannot easily identify the source of a decryption operation. When that credential is compromised, all services sharing it may be affected, and revoking it can disrupt the entire system.
 
-Danh tính riêng đem lại các lợi ích:
+Separate identities provide the following benefits:
 
-- **Phân quyền theo workload:** mỗi dịch vụ chỉ nhận quyền cần thiết cho chức năng của nó.
-- **Giới hạn phạm vi ảnh hưởng:** sự cố ở một workload không mặc nhiên cấp quyền cho các workload khác.
-- **Audit rõ ràng:** log có thể gắn thao tác với principal cụ thể.
-- **Thu hồi độc lập:** vô hiệu hóa một danh tính mà không phải đổi credential cho toàn bộ hệ thống.
-- **Phân tách môi trường:** production, staging và development có danh tính và quyền riêng.
-- **Tự động hóa an toàn:** nền tảng có thể cấp credential ngắn hạn thay vì lưu secret tĩnh trong cấu hình.
+- **Per-workload authorization:** each service receives only the permissions required for its function.
+- **Blast-radius containment:** a compromise in one workload does not implicitly grant permissions to other workloads.
+- **Clear auditing:** logs can attribute operations to a specific principal.
+- **Independent revocation:** disable one identity without rotating credentials across the entire system.
+- **Environment isolation:** production, staging, and development have separate identities and permissions.
+- **Secure automation:** the platform can issue short-lived credentials instead of storing static secrets in configuration.
 
-Một workload không nên mượn danh tính của node, máy chủ hoặc service account tổng quát nếu nền tảng có thể cấp danh tính riêng cho workload đó. Nếu nhiều ứng dụng chạy dưới cùng một OS user hoặc cùng một cloud role, ranh giới quyền giữa chúng có thể không đủ rõ.
+A workload should not borrow the identity of a node, host, or generic service account if the platform can issue a dedicated identity for that workload. If multiple applications run under the same OS user or the same cloud role, the permission boundary between them may not be clear enough.
 
-## 4. Các thành phần của machine identity
+## 4. Components of machine identity
 
-Một hệ thống machine identity thường có các thành phần:
+A machine identity system typically consists of the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Principal / subject | Định danh workload, ví dụ service account hoặc SPIFFE ID |
-| Identity provider | Cấp hoặc xác nhận danh tính, chẳng hạn cloud identity service, OIDC provider hoặc CA nội bộ |
-| Credential / proof | Bằng chứng xác thực như token ngắn hạn, certificate và private key |
-| Trust configuration | Quy định issuer, CA, audience, subject hoặc loại credential được chấp nhận |
-| Authorization policy | Ánh xạ principal với action, key resource và điều kiện |
-| KMS/HSM | Thực thi thao tác khóa và kiểm tra chính sách |
-| Audit system | Ghi nhận yêu cầu, principal, kết quả và metadata phục vụ điều tra |
+| Principal / subject | Workload identifier, e.g., service account or SPIFFE ID |
+| Identity provider | Issues or validates identities, such as a cloud identity service, OIDC provider, or internal CA |
+| Credential / proof | Authentication proof such as a short-lived token or a certificate and private key |
+| Trust configuration | Specifies accepted issuers, CAs, audiences, subjects, or credential types |
+| Authorization policy | Maps principals to actions, key resources, and conditions |
+| KMS/HSM | Executes key operations and enforces policy checks |
+| Audit system | Records requests, principals, outcomes, and metadata for investigation |
 
-Danh tính cần có định danh ổn định trong phạm vi quản trị, nhưng credential chứng minh danh tính nên có thời hạn và có thể thay mới. Ví dụ, SPIFFE ID có thể biểu diễn workload theo trust domain và path; certificate SVID được cấp trong thời gian ngắn để chứng minh workload sở hữu danh tính đó.
+An identity needs a stable identifier within the administrative scope, while the credentials proving that identity should be time-bound and renewable. For example, a SPIFFE ID can represent a workload by trust domain and path; a short-lived SVID certificate is issued to prove the workload possesses that identity.
 
-Không nên dùng một trường metadata do workload tự khai báo làm bằng chứng danh tính. Identity provider phải xác minh workload dựa trên nguồn tin cậy như node attestation, orchestrator, cloud control plane hoặc certificate authority.
+Do not use a metadata field self-asserted by the workload as proof of identity. The identity provider must verify the workload based on trusted sources such as node attestation, the orchestrator, the cloud control plane, or a certificate authority.
 
-## 5. Các cách cấp và xác thực machine identity
+## 5. Methods for provisioning and authenticating machine identity
 
-### Workload identity của nền tảng
+### Platform workload identity
 
-Cloud hoặc container platform có thể gán service account/role cho workload. Workload lấy credential qua cơ chế được nền tảng bảo vệ và dùng credential đó để gọi dịch vụ KMS. Ví dụ, một pod có thể được liên kết với service account riêng; một workload trên máy ảo có thể nhận instance role.
+Cloud or container platforms can assign a service account/role to a workload. The workload obtains credentials through a platform-protected mechanism and uses them to call the KMS service. For example, a pod can be associated with its own service account; a workload on a VM can receive an instance role.
 
-Ưu điểm là giảm nhu cầu lưu access key dài hạn trong file cấu hình. Tuy nhiên, cần cấu hình đúng liên kết giữa workload và identity. Nếu mọi pod có thể dùng chung node identity hoặc metadata endpoint không được giới hạn, một pod bị xâm nhập có thể tìm cách lấy credential của workload khác.
+The advantage is reducing the need to store long-lived access keys in configuration files. However, the binding between the workload and the identity must be configured properly. If every pod can share the node identity or access an unrestricted metadata endpoint, a compromised pod could attempt to obtain credentials belonging to other workloads.
 
 ### OIDC workload federation
 
-Workload có thể nhận một OIDC token từ identity provider của nền tảng. KMS hoặc một dịch vụ STS xác minh issuer, audience, subject và thời hạn rồi trao credential ngắn hạn với quyền giới hạn.
+A workload can obtain an OIDC token from the platform's identity provider. A KMS or STS service verifies the issuer, audience, subject, and expiration, then exchanges it for short-lived credentials with restricted permissions.
 
-Các trường cần kiểm tra gồm:
+Fields that need verification include:
 
-- **Issuer:** token do identity provider nào phát hành.
-- **Audience:** token được phát hành cho dịch vụ nào; tránh chấp nhận token dành cho ứng dụng khác.
-- **Subject:** workload hoặc service account nào được token đại diện.
-- **Expiry / issued-at:** token còn hiệu lực và thời gian phát hành có hợp lệ không.
-- **Signature / key ID:** chữ ký token được xác minh bằng khóa công khai đúng của issuer.
+- **Issuer:** which identity provider issued the token.
+- **Audience:** which service the token was issued for; avoid accepting tokens intended for other applications.
+- **Subject:** which workload or service account the token represents.
+- **Expiry / issued-at:** whether the token is still valid and its issuance time is valid.
+- **Signature / key ID:** the token signature is verified using the correct public key of the issuer.
 
-Không chấp nhận token chỉ vì chữ ký hợp lệ. Phải ràng buộc issuer, audience, subject và các claim cần thiết với workload được phép.
+Do not accept a token solely because its signature is valid. The issuer, audience, subject, and required claims must be bound to the permitted workload.
 
-### Mutual TLS và workload certificate
+### Mutual TLS and workload certificates
 
-Trong mô hình mTLS, mỗi workload có certificate và private key riêng. Hai phía xác minh certificate của nhau theo CA và policy đã cấu hình. Certificate có thể mang URI SAN hoặc định danh workload khác.
+In the mTLS model, each workload has its own certificate and private key. Both sides verify each other's certificates against configured CAs and policies. The certificate can carry a URI SAN or other workload identifier.
 
-Private key chứng minh danh tính phải được bảo vệ. Nếu certificate được cấp ngắn hạn, hệ thống có thể tự động gia hạn và thu hồi khi workload không còn hợp lệ. Cần xác minh chain, thời hạn, mục đích sử dụng và danh tính trong certificate; không chỉ kiểm tra rằng TLS handshake đã thành công.
+The private key proving the identity must be protected. If certificates are issued with short lifetimes, the system can automatically renew them and revoke them when the workload is no longer valid. The chain, validity period, key usage purpose, and identity inside the certificate must be verified; do not merely check that the TLS handshake succeeded.
 
-### Static API key hoặc client secret
+### Static API keys or client secrets
 
-Một số hệ thống cũ dùng access key hoặc client secret dài hạn. Cách này có thể hoạt động nhưng làm tăng rủi ro lưu trữ, sao chép và xoay vòng bí mật. Nếu chưa thể loại bỏ, cần lưu trong secret manager, giới hạn quyền, theo dõi sử dụng, thay mới theo lịch và có khả năng thu hồi khẩn cấp.
+Some legacy systems use long-lived access keys or client secrets. This works, but increases risks around storage, copying, and secret rotation. If they cannot yet be eliminated, store them in a secret manager, restrict permissions, monitor usage, rotate on a schedule, and ensure emergency revocation capability.
 
-Ưu tiên credential ngắn hạn được cấp tự động khi nền tảng hỗ trợ. Credential tĩnh không nên được nhúng trong source code, container image, script triển khai hoặc biến môi trường được chia sẻ rộng rãi.
+Prefer automatically issued short-lived credentials when supported by the platform. Static credentials should not be embedded in source code, container images, deployment scripts, or broadly shared environment variables.
 
-## 6. Machine identity gọi KMS/HSM như thế nào?
+## 6. How does a machine identity call a KMS/HSM?
 
-Một luồng điển hình khi ứng dụng dùng envelope encryption:
+A typical flow when an application uses envelope encryption:
 
 ~~~mermaid
 sequenceDiagram
@@ -121,49 +121,49 @@ sequenceDiagram
     participant ID as Identity provider
     participant K as KMS/HSM
     participant D as Data store
-    W->>ID: Yêu cầu credential cho workload
-    ID-->>W: Token hoặc credential ngắn hạn
-    W->>K: GenerateDataKey hoặc Decrypt
-    K->>K: Xác thực principal và kiểm tra policy
-    K-->>W: Plaintext data key hoặc wrapped data key
-    W->>W: Mã hóa/giải mã dữ liệu bằng data key
-    W->>D: Lưu ciphertext và encrypted data key
-    K-->>W: Audit event được ghi nhận
+    W->>ID: Request credential for workload
+    ID-->>W: Short-lived token or credential
+    W->>K: GenerateDataKey or Decrypt
+    K->>K: Authenticate principal and check policy
+    K-->>W: Plaintext data key or wrapped data key
+    W->>W: Encrypt/decrypt data with data key
+    W->>D: Store ciphertext and encrypted data key
+    K-->>W: Audit event recorded
 ~~~
 
-Trong envelope encryption, KMS thường bảo vệ Key Encryption Key (KEK) hoặc khóa quản lý tương đương. Workload yêu cầu tạo data key; KMS trả về data key dạng plaintext để workload dùng trong bộ nhớ và một bản đã được mã hóa bởi KEK. Workload mã hóa dữ liệu bằng data key, lưu ciphertext cùng encrypted data key, rồi loại bỏ bản plaintext khi không còn cần.
+In envelope encryption, the KMS typically protects a Key Encryption Key (KEK) or equivalent management key. The workload requests data key generation; the KMS returns a plaintext data key for the workload to use in memory along with a copy encrypted by the KEK. The workload encrypts the data with the data key, stores the ciphertext alongside the encrypted data key, and discards the plaintext copy when no longer needed.
 
-Khi đọc dữ liệu, workload gửi encrypted data key tới KMS để giải mã nếu policy cho phép. KMS không cần trao KEK cho workload. Cách này giảm việc phân phối khóa gốc và cho phép kiểm soát thao tác Decrypt tại KMS.
+When reading data, the workload sends the encrypted data key to the KMS to decrypt if policy permits. The KMS does not need to hand the KEK to the workload. This approach reduces root key distribution and allows controlling `Decrypt` operations at the KMS.
 
-Quyền GenerateDataKey và Decrypt có mức ảnh hưởng khác nhau. Một workload chỉ ghi dữ liệu có thể cần GenerateDataKey; workload đọc dữ liệu cần Decrypt. Tách quyền theo luồng nghiệp vụ giúp hạn chế khả năng một dịch vụ bị xâm nhập vừa tạo vừa giải mã mọi dữ liệu.
+`GenerateDataKey` and `Decrypt` permissions carry different impact levels. A write-only workload may need `GenerateDataKey`; a read workload needs `Decrypt`. Separating permissions by business flow helps limit the ability of a single compromised service to both generate keys and decrypt all data.
 
-## 7. Thiết kế quyền tối thiểu cho key access
+## 7. Designing least-privilege permissions for key access
 
-Chính sách cần xác định ít nhất bốn yếu tố:
+A policy must define at least four elements:
 
-1. **Principal:** machine identity nào được gọi.
-2. **Action:** thao tác khóa nào được phép.
-3. **Resource:** key hoặc nhóm key nào được phép truy cập.
-4. **Condition/context:** điều kiện bổ sung như môi trường, tenant, encryption context, nguồn mạng, thời hạn hoặc workload claim.
+1. **Principal:** which machine identity is allowed to call.
+2. **Action:** which key operations are permitted.
+3. **Resource:** which key or group of keys may be accessed.
+4. **Condition/context:** additional conditions such as environment, tenant, encryption context, network source, validity period, or workload claims.
 
-Các action thường gặp:
+Common actions:
 
-| Action | Ý nghĩa | Mức độ cần kiểm soát |
+| Action | Meaning | Required level of control |
 |---|---|---|
-| Encrypt | Mã hóa dữ liệu hoặc data key | Chỉ cấp cho workload có nhu cầu mã hóa |
-| Decrypt | Giải mã ciphertext hoặc encrypted data key | Nhạy cảm cao vì có thể mở dữ liệu đã bảo vệ |
-| GenerateDataKey | Tạo data key cho envelope encryption | Cấp theo key và use case ghi dữ liệu |
-| Sign | Ký dữ liệu bằng private key | Chỉ cấp cho dịch vụ có trách nhiệm ký |
-| Verify | Xác minh chữ ký | Thường không cần quyền dùng private key; có thể xác minh bằng public key |
-| GetPublicKey | Lấy public key tương ứng | Có thể cho phép rộng hơn tùy loại khóa và policy |
-| CreateKey / ImportKey | Tạo hoặc nhập key material | Quyền quản trị nhạy cảm |
-| UpdateKeyPolicy / DisableKey / ScheduleDeletion | Thay đổi hoặc vô hiệu hóa khóa | Nên tách khỏi quyền runtime thông thường |
+| Encrypt | Encrypt data or a data key | Grant only to workloads that need to encrypt |
+| Decrypt | Decrypt ciphertext or an encrypted data key | Highly sensitive because it can expose protected data |
+| GenerateDataKey | Generate a data key for envelope encryption | Grant per key and data-writing use case |
+| Sign | Sign data using a private key | Grant only to services responsible for signing |
+| Verify | Verify a signature | Usually does not require private key permission; can verify with the public key |
+| GetPublicKey | Retrieve the corresponding public key | May be granted more broadly depending on key type and policy |
+| CreateKey / ImportKey | Create or import key material | Sensitive administrative permission |
+| UpdateKeyPolicy / DisableKey / ScheduleDeletion | Modify or disable a key | Should be separated from routine runtime permissions |
 
-Một ứng dụng runtime thường không cần quyền tạo key, thay đổi policy, xóa key hoặc cấp quyền cho principal khác. Quyền quản trị khóa nên thuộc vai trò vận hành riêng, có phê duyệt và audit.
+A runtime application typically does not need permission to create keys, modify policies, delete keys, or grant permissions to other principals. Key administration permissions should belong to a separate operational role with approvals and auditing.
 
-### Ví dụ policy khái niệm
+### Conceptual policy example
 
-Ví dụ JSON dưới đây minh họa ý tưởng cấp quyền cho workload invoice chỉ được giải mã bằng một key cụ thể trong môi trường production. Đây không phải policy có thể áp dụng nguyên trạng cho mọi KMS; cú pháp, tên action và cách biểu diễn principal phụ thuộc nhà cung cấp.
+The JSON example below illustrates the idea of granting the invoice workload permission only to decrypt using a specific key in production. This is not a policy that can be applied verbatim to every KMS; syntax, action names, and principal representations depend on the provider.
 
 ~~~json
 {
@@ -180,102 +180,102 @@ Ví dụ JSON dưới đây minh họa ý tưởng cấp quyền cho workload in
 }
 ~~~
 
-Điều kiện phải được KMS hoặc lớp authorization đáng tin cậy xác minh từ context đã được ràng buộc với request. Không được tin một giá trị tenant hoặc purpose do client tự gửi nếu client có thể tự sửa nó. Với envelope encryption, encryption context/AAD có thể ràng buộc ciphertext với metadata nghiệp vụ, nhưng phải thiết kế thống nhất giữa lúc mã hóa và giải mã.
+Conditions must be verified by the KMS or a trusted authorization layer using context bound to the request. Do not trust a tenant or purpose value self-supplied by the client if the client can alter it. With envelope encryption, encryption context/AAD can bind ciphertext to business metadata, but it must be designed consistently between encryption and decryption.
 
-## 8. Phân tách quyền theo môi trường và workload
+## 8. Separating permissions by environment and workload
 
-Không nên dùng cùng một machine identity hoặc cùng một key policy cho mọi môi trường. Development, test, staging và production có mức độ tin cậy, dữ liệu và quyền vận hành khác nhau.
+Do not use the same machine identity or the same key policy across all environments. Development, test, staging, and production have different trust levels, data, and operational permissions.
 
-Ví dụ:
+Example:
 
-| Workload | Môi trường | Quyền cần thiết | Quyền không nên có |
+| Workload | Environment | Required permissions | Permissions to avoid |
 |---|---|---|---|
-| Invoice API | Production | Decrypt data key của invoice; GenerateDataKey nếu ghi | CreateKey, UpdateKeyPolicy, ScheduleDeletion |
-| Invoice API | Staging | Dùng key staging | Decrypt key production |
-| Reporting job | Production | Decrypt key cho dữ liệu báo cáo đã phê duyệt | Decrypt key của payment hoặc secret |
-| CI/CD deployer | Production | Cấp hoặc gắn identity theo quy trình deploy | Decrypt dữ liệu ứng dụng |
-| Key administrator | Production | Quản trị policy, rotation và trạng thái key theo phê duyệt | Dùng quyền runtime để đọc dữ liệu nghiệp vụ thường xuyên |
+| Invoice API | Production | Decrypt invoice data keys; GenerateDataKey if writing | CreateKey, UpdateKeyPolicy, ScheduleDeletion |
+| Invoice API | Staging | Use staging keys | Decrypt production keys |
+| Reporting job | Production | Decrypt keys for approved reporting data | Decrypt payment or secret keys |
+| CI/CD deployer | Production | Provision or attach identities per deployment workflow | Decrypt application data |
+| Key administrator | Production | Administer policies, rotation, and key state per approval | Use runtime permissions to routinely read business data |
 
-Tách identity theo workload giúp tránh việc một quyền vô tình lan sang ứng dụng khác. Tách key theo môi trường hoặc miền dữ liệu còn tạo ranh giới rõ hơn khi cần thu hồi hoặc điều tra.
+Separating identities per workload prevents permissions from accidentally spilling over to other applications. Separating keys by environment or data domain also creates clearer boundaries when revocation or investigation is needed.
 
-Không dựa vào tên alias để phân biệt production và staging nếu policy không ràng buộc đúng key resource. Alias là nhãn tham chiếu, không phải cơ chế authorization.
+Do not rely on alias names to distinguish production from staging if policies do not bind to the exact key resource. An alias is a reference label, not an authorization mechanism.
 
-## 9. Điều kiện ngữ cảnh và ràng buộc sử dụng key
+## 9. Context conditions and key usage constraints
 
-Ngoài principal/action/resource, policy có thể giới hạn theo context:
+In addition to principal/action/resource, policies can constrain by context:
 
-- Workload thuộc namespace, cluster hoặc trust domain cụ thể.
-- Token có issuer, audience và subject được cho phép.
-- Yêu cầu chỉ được thực hiện trong môi trường production hoặc vùng mạng đã phê duyệt.
-- Encryption context chứa tenant, loại bản ghi hoặc mục đích nghiệp vụ phù hợp.
-- Key chỉ được sử dụng cho thao tác Encrypt/Decrypt hoặc Sign đã định nghĩa.
-- Request gắn với phiên hoặc transaction hợp lệ.
+- Workload belongs to a specific namespace, cluster, or trust domain.
+- Token has permitted issuer, audience, and subject.
+- Request is executed only in production or an approved network zone.
+- Encryption context contains the matching tenant, record type, or business purpose.
+- Key is used only for defined Encrypt/Decrypt or Sign operations.
+- Request is tied to a valid session or transaction.
 
-Điều kiện phải dựa trên thuộc tính được xác thực hoặc được dịch vụ tin cậy tạo ra. Nếu ứng dụng gửi một trường context tùy ý, attacker có thể thay đổi nó để vượt qua policy. Cần kiểm thử cả trường hợp thiếu claim, claim sai, token hết hạn và context không khớp.
+Conditions must be based on authenticated attributes or attributes generated by a trusted service. If the application sends an arbitrary context field, an attacker can alter it to bypass policy. Both missing claims, invalid claims, expired tokens, and context mismatches must be tested.
 
-Với hệ thống nhiều tenant, phải bảo đảm tenant identity được lấy từ nguồn xác thực và ràng buộc với dữ liệu mã hóa. Không dựa riêng vào tenant ID trong URL hoặc request body để quyết định key được dùng.
+For multi-tenant systems, ensure the tenant identity is obtained from an authenticated source and bound to the encrypted data. Do not rely solely on a tenant ID in the URL or request body to determine which key is used.
 
-## 10. Thu hồi identity và credential
+## 10. Revoking identities and credentials
 
-Khi workload bị xâm nhập, bị gỡ bỏ hoặc không còn được phép truy cập key, cần vô hiệu hóa danh tính và credential liên quan. Các bước có thể gồm:
+When a workload is compromised, decommissioned, or no longer permitted to access keys, its identity and associated credentials must be disabled. Steps may include:
 
-1. Xác định principal, workload instance, token/certificate và key resource đã được truy cập.
-2. Ngừng cấp credential mới cho workload hoặc thu hồi service account/role binding.
-3. Vô hiệu hóa certificate, client secret hoặc access key bị ảnh hưởng.
-4. Thu hồi hoặc chờ hết hạn token ngắn hạn theo cơ chế identity provider; xem xét giới hạn session/token cache.
-5. Gỡ quyền principal khỏi key policy hoặc IAM policy.
-6. Nếu có khả năng key material hoặc plaintext data key đã bị lấy, đánh giá phạm vi dữ liệu và cân nhắc re-encrypt bằng key mới.
-7. Rà soát audit log để xác định thao tác, thời gian, resource và dữ liệu liên quan.
+1. Identify the affected principal, workload instance, token/certificate, and accessed key resources.
+2. Stop issuing new credentials for the workload or revoke the service account/role binding.
+3. Disable the affected certificate, client secret, or access key.
+4. Revoke or wait for expiration of short-lived tokens per the identity provider's mechanism; review session/token cache limits.
+5. Remove the principal's permissions from key policies or IAM policies.
+6. If key material or plaintext data keys may have been extracted, assess data scope and consider re-encrypting with a new key.
+7. Review audit logs to determine operations, timestamps, resources, and affected data.
 
-Xóa một service account khỏi cấu hình không nhất thiết làm vô hiệu hóa ngay mọi token đã phát hành. Một số hệ thống chỉ kiểm tra token đến khi hết hạn hoặc dùng cache. Cần hiểu thời gian hiệu lực credential, cơ chế revocation và thời gian lan truyền policy của nền tảng.
+Deleting a service account from configuration does not necessarily invalidate all issued tokens immediately. Some systems only check tokens until expiration or rely on caches. Understand the platform's credential validity periods, revocation mechanisms, and policy propagation times.
 
-Nếu chỉ credential của workload bị lộ nhưng key material không bị xuất, thu hồi identity và quyền có thể chặn các yêu cầu mới. Nếu attacker đã lấy plaintext data key hoặc plaintext dữ liệu, việc thu hồi identity không thể làm những bản sao đó biến mất; phải đánh giá lại dữ liệu và thực hiện các biện pháp ứng phó tương ứng.
+If only the workload credential was compromised and key material was not exported, revoking the identity and permissions can block new requests. If an attacker already obtained plaintext data keys or plaintext data, revoking the identity does not erase those copies; the data must be reassessed and appropriate incident response measures executed.
 
-## 11. Audit và giám sát key access
+## 11. Auditing and monitoring key access
 
-Mọi thao tác nhạy cảm với key nên tạo audit event có thể liên kết với machine identity. Tối thiểu nên ghi:
+Every sensitive key operation should produce an audit event linkable to a machine identity. At a minimum, log:
 
-- Principal hoặc workload identity đã xác thực.
-- Action và key resource được yêu cầu.
-- Thời điểm, kết quả thành công/thất bại và mã lỗi.
-- Request ID, session hoặc correlation ID.
-- Context cần thiết như môi trường, tenant hoặc encryption context đã được chính sách cho phép ghi.
-- Nguồn gọi hoặc workload metadata đã được xác thực.
+- Authenticated principal or workload identity.
+- Requested action and key resource.
+- Timestamp, success/failure outcome, and error code.
+- Request ID, session, or correlation ID.
+- Required context such as environment, tenant, or encryption context permitted by policy for logging.
+- Authenticated caller source or workload metadata.
 
-Không ghi plaintext key, passphrase, access token, private key hoặc plaintext data key vào audit log. Log phải được bảo vệ khỏi sửa/xóa trái phép và có thời gian lưu theo yêu cầu điều tra.
+Do not write plaintext keys, passphrases, access tokens, private keys, or plaintext data keys into audit logs. Logs must be protected from unauthorized modification/deletion and retained according to investigation requirements.
 
-Các tín hiệu cần cảnh báo:
+Signals to alert on:
 
-- Một workload lần đầu gọi Decrypt hoặc gọi trên key ngoài phạm vi bình thường.
-- Tăng đột biến số lượng yêu cầu Decrypt/GenerateDataKey.
-- Thao tác key từ môi trường, cluster hoặc vị trí không dự kiến.
-- Nhiều lần xác thực thất bại hoặc token có issuer/audience không hợp lệ.
-- Thay đổi key policy, cấp quyền mới hoặc vô hiệu hóa audit.
-- Một principal runtime cố gọi CreateKey, UpdateKeyPolicy hoặc ScheduleDeletion.
+- A workload calling `Decrypt` for the first time or calling it on a key outside its normal scope.
+- Sudden spikes in `Decrypt`/`GenerateDataKey` request volume.
+- Key operations from an unexpected environment, cluster, or location.
+- Repeated authentication failures or tokens with invalid issuer/audience.
+- Key policy changes, new permission grants, or audit disabling.
+- A runtime principal attempting to call `CreateKey`, `UpdateKeyPolicy`, or `ScheduleDeletion`.
 
-Audit cần giúp trả lời ai đã yêu cầu thao tác nào trên key nào, trong khoảng thời gian nào và kết quả ra sao. Nếu log chỉ ghi username chung hoặc IP node, khả năng điều tra sẽ hạn chế.
+Audits must help answer who requested which operation on which key, during what timeframe, and with what outcome. If logs only record a generic username or node IP, investigative capability will be limited.
 
-## 12. Machine identity và HSM
+## 12. Machine identity and HSMs
 
-Khi key nằm trong HSM, machine identity vẫn cần được xác thực và ủy quyền. HSM có thể dùng token, partition, role hoặc session để xác định ứng dụng được phép gọi thao tác. Provider PKCS#11 hoặc provider chuyên dụng chuyển yêu cầu từ JCA/JCE tới thiết bị.
+When keys reside in an HSM, machine identities still require authentication and authorization. An HSM may use tokens, partitions, roles, or sessions to determine which applications are allowed to invoke operations. A PKCS#11 provider or specialized provider forwards requests from JCA/JCE to the device.
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi workload hoặc nhóm workload có danh tính/token riêng nếu HSM và kiến trúc cho phép.
-- Giới hạn key object theo quyền Sign, Decrypt, Derive, Wrap hoặc Unwrap cần thiết.
-- Không chia sẻ PIN hoặc token administrator cho mọi ứng dụng.
-- Tách quyền quản trị HSM, quản trị key và sử dụng key trong runtime.
-- Dùng key non-extractable khi yêu cầu bảo vệ không cho xuất private/secret key.
-- Ghi audit việc login, truy cập object, thao tác key và thay đổi policy.
+- Each workload or workload group has its own identity/token if supported by the HSM and architecture.
+- Restrict key objects to the required `Sign`, `Decrypt`, `Derive`, `Wrap`, or `Unwrap` permissions.
+- Do not share administrator PINs or tokens across all applications.
+- Separate HSM administration, key administration, and runtime key usage permissions.
+- Use non-extractable keys when protection requires preventing private/secret key export.
+- Audit logins, object access, key operations, and policy changes.
 
-Không phải mọi HSM đều có mô hình IAM theo từng workload. Một số thiết bị dựa vào partition hoặc credential của client. Khi đó, cần thiết kế ranh giới workload ở lớp gateway/provider và giới hạn credential truy cập thiết bị. Không nên giả định HSM tự hiểu Kubernetes service account hoặc cloud workload identity nếu chưa có tích hợp cụ thể.
+Not every HSM has a per-workload IAM model. Some devices rely on partitions or client credentials. In those cases, workload boundaries must be designed at the gateway/provider layer and device access credentials must be restricted. Do not assume an HSM natively understands Kubernetes service accounts or cloud workload identities without specific integration.
 
-## 13. Ví dụ thiết kế luồng truy cập key cho Java service
+## 13. Example key access flow design for a Java service
 
-Một Java service có thể dùng credential provider của nền tảng để nhận và làm mới workload credential, rồi dùng SDK KMS để yêu cầu GenerateDataKey hoặc Decrypt. Cấu trúc khái quát:
+A Java service can use the platform's credential provider to fetch and refresh workload credentials, then use a KMS SDK to request `GenerateDataKey` or `Decrypt`. Conceptual structure:
 
 ~~~java
-// Pseudocode: API và kiểu dữ liệu cụ thể phụ thuộc KMS SDK.
+// Pseudocode: specific APIs and data types depend on the KMS SDK.
 KmsClient kms = KmsClient.builder()
         .credentialProvider(workloadIdentityProvider)
         .build();
@@ -302,40 +302,40 @@ try {
 }
 ~~~
 
-Đây là pseudocode mô tả luồng, không phải API của một nhà cung cấp cụ thể. Trong triển khai thật, credential provider cần lấy và làm mới credential ngắn hạn từ nguồn danh tính tin cậy; SDK có thể quản lý retry và object key theo cách riêng. Phải bảo đảm KMS policy chỉ cấp đúng action/resource cho service.
+This is pseudocode describing the flow, not a specific provider's API. In a real implementation, the credential provider needs to fetch and refresh short-lived credentials from a trusted identity source; the SDK may manage retries and key objects in its own way. Ensure the KMS policy grants only the exact actions/resources to the service.
 
-Xóa mảng byte bằng cách ghi đè giúp giảm thời gian giữ plaintext data key trong mảng đó, nhưng không bảo đảm mọi bản sao do SDK, JVM hoặc thư viện mật mã tạo ra đều đã bị xóa. Hạn chế sao chép key material và không ghi nó ra log hoặc file tạm.
+Zeroing out the byte array by overwriting reduces the time the plaintext data key remains in that array, but does not guarantee that every copy created by the SDK, JVM, or cryptographic library has been erased. Minimize copying key material and do not write it to logs or temporary files.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng một machine identity cho nhiều dịch vụ | Khó truy vết và thu hồi riêng lẻ | Cấp identity riêng theo workload và môi trường |
-| Dùng static access key trong image hoặc source | Credential có thể bị sao chép và tồn tại lâu | Dùng workload identity hoặc credential ngắn hạn |
-| Chỉ xác thực token mà không kiểm tra audience/subject | Token dành cho workload khác có thể bị chấp nhận | Ràng buộc issuer, audience, subject và thời hạn |
-| Cấp quyền KMS quản trị cho runtime | Workload bị xâm nhập có thể thay policy hoặc xóa key | Tách quyền sử dụng key và quyền quản trị |
-| Cho phép Decrypt trên mọi key | Tăng phạm vi dữ liệu có thể bị lộ | Giới hạn resource và điều kiện theo tenant/use case |
-| Dựa vào IP hoặc tên máy làm danh tính | Có thể bị giả mạo hoặc thay đổi theo hạ tầng | Dùng identity do nền tảng/CA cấp và xác minh |
-| Xóa service account nhưng bỏ qua token đang hiệu lực | Credential cũ có thể tiếp tục được dùng | Thu hồi theo cơ chế nền tảng, rút ngắn TTL và kiểm tra cache |
-| Ghi token hoặc plaintext data key vào log | Làm lộ credential hoặc key material | Redact log và giới hạn dữ liệu audit |
-| Cho rằng HSM tự phân quyền từng workload | Các workload có thể dùng chung token/partition | Xác minh mô hình client identity và phân quyền thực tế của HSM |
-| Tin tenant/purpose do request tự khai báo | Có thể truy cập nhầm key hoặc dữ liệu tenant khác | Ràng buộc context với danh tính đã xác thực và AAD |
+| Using one machine identity for multiple services | Difficult to trace and revoke individually | Provision separate identities per workload and environment |
+| Using static access keys in images or source code | Credentials can be copied and persist long-term | Use workload identity or short-lived credentials |
+| Validating token signature without checking audience/subject | Tokens intended for other workloads may be accepted | Bind issuer, audience, subject, and expiration |
+| Granting KMS administrative permissions to runtime | Compromised workload can change policies or delete keys | Separate key usage permissions from administrative permissions |
+| Allowing Decrypt on all keys | Increases the scope of potentially exposed data | Restrict resources and conditions by tenant/use case |
+| Relying on IP or hostname as identity | Can be spoofed or change with infrastructure | Use platform/CA-issued and verified identities |
+| Deleting service account while ignoring active tokens | Old credentials can continue to be used | Revoke via platform mechanisms, shorten TTLs, and check caches |
+| Writing tokens or plaintext data keys to logs | Exposes credentials or key material | Redact logs and restrict audit data |
+| Assuming HSM handles per-workload authorization natively | Workloads may end up sharing tokens/partitions | Verify the HSM's actual client identity and authorization model |
+| Trusting self-asserted tenant/purpose from the request | May access the wrong key or another tenant's data | Bind context to authenticated identity and AAD |
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Mỗi workload có machine identity riêng theo môi trường và chức năng.
-- [ ] Identity được cấp bởi authority đáng tin cậy; không dùng IP hoặc tên process làm bằng chứng duy nhất.
-- [ ] Ưu tiên workload identity hoặc credential ngắn hạn thay cho static access key.
-- [ ] Xác minh issuer, audience, subject, thời hạn và chữ ký của token/certificate.
-- [ ] Tách authentication khỏi authorization và kiểm tra policy ở KMS/HSM.
-- [ ] Cấp quyền theo principal, action, key resource và context cần thiết.
-- [ ] Tách quyền Encrypt, Decrypt, GenerateDataKey, Sign và quyền quản trị.
-- [ ] Phân tách identity và key giữa production, staging, development và tenant.
-- [ ] Ràng buộc encryption context/AAD với dữ liệu và danh tính đã xác thực.
-- [ ] Bảo vệ credential, private key và plaintext data key; không ghi vào log.
-- [ ] Có quy trình thu hồi identity, token, certificate và quyền truy cập key.
-- [ ] Audit mọi thao tác key theo principal và cảnh báo hành vi bất thường.
-- [ ] Kiểm thử token sai audience, workload giả mạo, quyền vượt phạm vi và tình huống thu hồi.
-- [ ] Xác minh mô hình phân quyền thực tế nếu tích hợp HSM hoặc PKCS#11.
+- [ ] Each workload has its own machine identity per environment and function.
+- [ ] Identities are issued by a trusted authority; IP or process name is not used as sole proof.
+- [ ] Workload identity or short-lived credentials are preferred over static access keys.
+- [ ] Verify issuer, audience, subject, expiration, and signature of tokens/certificates.
+- [ ] Separate authentication from authorization and enforce policies at the KMS/HSM.
+- [ ] Grant permissions strictly by required principal, action, key resource, and context.
+- [ ] Separate `Encrypt`, `Decrypt`, `GenerateDataKey`, `Sign`, and administrative permissions.
+- [ ] Isolate identities and keys across production, staging, development, and tenants.
+- [ ] Bind encryption context/AAD to data and authenticated identities.
+- [ ] Protect credentials, private keys, and plaintext data keys; never write them to logs.
+- [ ] Establish procedures to revoke identities, tokens, certificates, and key access permissions.
+- [ ] Audit all key operations by principal and alert on anomalous behavior.
+- [ ] Test wrong-audience tokens, spoofed workloads, out-of-scope permissions, and revocation scenarios.
+- [ ] Verify the actual authorization model if integrating an HSM or PKCS#11.
 
-Machine identity cho phép KMS/HSM biết workload nào đang yêu cầu sử dụng khóa và áp dụng quyền đúng theo mục đích. Thiết kế an toàn cần danh tính riêng, credential có thể thu hồi, xác thực chặt chẽ, chính sách quyền tối thiểu theo action/resource/context và audit gắn với từng workload.
+Machine identity enables the KMS/HSM to know which workload is requesting key usage and enforce permissions strictly according to purpose. A secure design requires distinct identities, revocable credentials, strict authentication, least-privilege policies by action/resource/context, and auditing tied to each workload.

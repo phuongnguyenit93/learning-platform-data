@@ -1,90 +1,90 @@
-# GraphQL input validation: kiểm soát dữ liệu, truy vấn và quyền trong API GraphQL
+# GraphQL Input Validation: Controlling Data, Queries, and Permissions in GraphQL APIs
 
-## 1. GraphQL input validation là gì?
+## 1. What is GraphQL input validation?
 
-**GraphQL** là ngôn ngữ truy vấn và runtime API cho phép client mô tả những trường dữ liệu muốn đọc hoặc thao tác muốn thực hiện. Một GraphQL server thường có **schema** với kiểu dữ liệu, trường, argument, input object, enum, scalar và quan hệ. Trước khi chạy resolver, engine có thể kiểm tra document có đúng cú pháp, kiểu có tồn tại, argument nào hợp lệ và giá trị biến có thể được chuyển thành kiểu đầu vào tương ứng hay không.
+**GraphQL** is a query language and API runtime that allows clients to describe the data fields they want to read or the operations they want to perform. A GraphQL server typically has a **schema** with data types, fields, arguments, input objects, enums, scalars, and relationships. Before running a resolver, the engine can check whether the document is syntactically valid, whether the types exist, which arguments are valid, and whether variable values can be coerced into the corresponding input types.
 
-Tuy nhiên, **GraphQL input validation không dừng ở việc query hợp lệ theo schema**. Một yêu cầu có thể hoàn toàn hợp lệ về kiểu nhưng vẫn:
+However, **GraphQL input validation does not stop at schema-valid queries**. A request can be completely valid in type yet still:
 
-- Tìm hoặc sửa một bản ghi **không thuộc tenant** của caller.
-- Cung cấp danh sách ID hoặc chuỗi tìm kiếm quá dài, khiến cơ sở dữ liệu quá tải.
-- Gửi một chuỗi có ý nghĩa cú pháp ở **SQL/NoSQL, LDAP, OS command hoặc template** mà resolver sử dụng phía sau.
-- Chọn sort/filter ngoài quy tắc nghiệp vụ, dù giá trị đó có dạng `String` đúng schema.
-- Gọi nhiều trường, alias và fragment hợp lệ để tạo một workload lớn hơn ngân sách API.
-- Truyền biến có cấu trúc đúng nhưng gây **mass assignment** nếu ứng dụng map thẳng vào entity nội bộ.
+- Look up or modify a record **not belonging to the caller's tenant**.
+- Supply an overly long list of IDs or search string, overloading the database.
+- Send a string with syntactic meaning in **SQL/NoSQL, LDAP, an OS command, or a template** used downstream by a resolver.
+- Choose a sort/filter outside business rules, even though the value is a schema-valid `String`.
+- Invoke many valid fields, aliases, and fragments to generate a workload larger than the API budget.
+- Pass structurally valid variables that cause **mass assignment** if the application maps them directly onto an internal entity.
 
-Bài **“GraphQL input validation”**, thuộc chương **GraphQL** của mô-đun **Injection Prevention**, xem GraphQL như **một ranh giới nhận dữ liệu và yêu cầu thực thi**, liên hệ với phòng vệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Quy tắc cốt lõi là: **một giá trị được GraphQL chấp nhận không có nghĩa được phép trở thành cú pháp ở sink tiếp theo, và một field có trong schema không có nghĩa caller được quyền truy cập nó**.
+The lesson **"GraphQL input validation"**, part of the **GraphQL** chapter of the **Injection Prevention** module, treats GraphQL as **a boundary receiving data and execution requests**, connecting to defenses for SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. The core rule is: **a value accepted by GraphQL is not permitted to become syntax in a downstream sink, and a field existing in the schema does not mean the caller is authorized to access it**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt **syntax validation**, **schema validation**, **input coercion**, **business validation** và **authorization**.
-2. Chọn `InputObject`, `Enum`, `ID`, scalar tùy chỉnh và default values theo hợp đồng API.
-3. Dùng **GraphQL variables** thay vì ghép input thành source của GraphQL document.
-4. Xây resolver với type/range/length checks, tenant scope và query database được tham số hóa.
-5. Giới hạn nested input, danh sách, pagination, aliases, fragments, depth và query complexity.
-6. Hiểu cơ chế error handling, file upload, custom JSON scalar, persisted operations và các biện pháp vận hành.
-7. Viết kiểm thử chứng minh dữ liệu xấu không gây injection, truy cập trái quyền hoặc tiêu thụ tài nguyên ngoài ngân sách.
+1. Distinguish between **syntax validation**, **schema validation**, **input coercion**, **business validation**, and **authorization**.
+2. Choose `InputObject`, `Enum`, `ID`, custom scalars, and default values according to the API contract.
+3. Use **GraphQL variables** instead of concatenating input into the GraphQL document source.
+4. Build resolvers with type/range/length checks, tenant scope, and parameterized database queries.
+5. Limit nested input, lists, pagination, aliases, fragments, depth, and query complexity.
+6. Understand error handling, file uploads, custom JSON scalars, persisted operations, and operational controls.
+7. Write tests proving that malicious or malformed data does not cause injection, unauthorized access, or out-of-budget resource consumption.
 
-## 2. Các bước xử lý một GraphQL request
+## 2. Processing Steps of a GraphQL Request
 
-Một request thường mang **query document** và **variables** dưới dạng JSON. GraphQL engine xử lý document và dữ liệu theo nhiều bước:
+A request typically carries a **query document** and **variables** as JSON. The GraphQL engine processes the document and data across several steps:
 
 ```mermaid
 flowchart TD
     A["HTTP request: query, variables, operationName"] --> B["HTTP body/size/rate controls"]
-    B --> C["Parse document thành GraphQL AST"]
-    C --> D["Validate document theo schema"]
+    B --> C["Parse document into GraphQL AST"]
+    C --> D["Validate document against schema"]
     D --> E["Variable/input coercion + custom scalar"]
     E --> F["Validate complexity, aliases, pagination"]
-    F --> G["Resolver: business rules và authorization"]
-    G --> H["DB/API với query binding và resource policies"]
+    F --> G["Resolver: business rules and authorization"]
+    G --> H["DB/API with query binding and resource policies"]
     H --> I["GraphQL result + safe errors"]
-    A -.-> J["Untrusted query và input data"]
+    A -.-> J["Untrusted query and input data"]
     J -.-> C
 ```
 
-Sơ đồ là cách mô tả **logic trách nhiệm**, không bắt buộc mọi GraphQL framework thực hiện các bước đúng theo thứ tự trong sơ đồ. Ví dụ: validation rule custom có thể chạy cùng lượt validate GraphQL document; xác thực principal có thể diễn ra ở HTTP middleware trước khi parse; chi phí thực thi phải được kiểm soát trong resolver chứ không chỉ ước lượng trước.
+The diagram illustrates the **logical separation of responsibilities**, and does not require every GraphQL framework to execute these steps in the exact order shown. For example, custom validation rules may run in the same pass as GraphQL document validation; principal authentication may happen in HTTP middleware before parsing; and execution cost must be controlled inside resolvers as well, not only estimated beforehand.
 
-### Những lớp kiểm tra khác nhau
+### Different Layers of Checks
 
-| Lớp | Câu hỏi | Ví dụ | Không thay thế |
+| Layer | Question | Example | Does not replace |
 | --- | --- | --- | --- |
-| HTTP/transport | Body, request rate, content type có hợp lệ? | Max body bytes | Kiểm tra schema/permission |
-| GraphQL parser | Document có đúng cú pháp GraphQL? | Đóng đủ dấu `{ }` | Chống SQL injection ở resolver |
-| Schema validation | Field/argument/type có tồn tại và đúng vị trí? | `products(first: ...)` | Authorization theo bản ghi |
-| Input coercion | Giá trị biến/literal chuyển được sang GraphQL type? | `Int!` không nhận `null` | Giới hạn nghiệp vụ nếu `0` vẫn hợp lệ |
-| Custom scalar/input rule | Giá trị có đúng format/range riêng? | `PageSize` từ 1 đến 100 | Kiểm tra tenant và quyền |
-| Resolver/service | Caller có quyền làm hành động với object này? | Product thuộc tenant hiện tại | Query binding ở DB |
-| Database/backend sink | Dữ liệu có bị parse thành SQL/NoSQL command? | SQL placeholders | Business authorization |
-| Workload policy | Tài nguyên yêu cầu có nằm trong quota? | Query cost/depth/timeout | Validation về nội dung |
+| HTTP/transport | Are body, request rate, and content type valid? | Max body bytes | Schema/permission checks |
+| GraphQL parser | Is the document syntactically valid GraphQL? | Properly closed `{ }` braces | SQL injection protection in resolvers |
+| Schema validation | Do fields/arguments/types exist in valid positions? | `products(first: ...)` | Record-level authorization |
+| Input coercion | Can variable/literal values be coerced to GraphQL types? | `Int!` rejects `null` | Business bounds if `0` is still valid |
+| Custom scalar/input rule | Does the value match a specific format/range? | `PageSize` from 1 to 100 | Tenant and permission checks |
+| Resolver/service | Is the caller authorized to perform this action on this object? | Product belongs to current tenant | Query binding at DB |
+| Database/backend sink | Can data be parsed as a SQL/NoSQL command? | SQL placeholders | Business authorization |
+| Workload policy | Are requested resources within quota? | Query cost/depth/timeout | Content validation |
 
-**Một query được GraphQL validate không phải bằng chứng mọi resolver được triển khai an toàn.** Schema chỉ mô tả hợp đồng, trong khi resolver thường có quyền gọi database, service khác hoặc filesystem.
+**A query validated by GraphQL is not proof that every resolver is implemented securely.** The schema only describes the contract, while resolvers often have privileges to call databases, other services, or the filesystem.
 
-## 3. Những kiểu input chuẩn của GraphQL và giới hạn của chúng
+## 3. Standard GraphQL Input Types and Their Limits
 
-### 3.1. Scalar, enum, list và non-null
+### 3.1. Scalar, enum, list, and non-null
 
-GraphQL có các scalar nền tảng như `Int`, `Float`, `String`, `Boolean` và `ID`.
+GraphQL has built-in scalars such as `Int`, `Float`, `String`, `Boolean`, and `ID`.
 
-| Kiểu | Điều GraphQL đảm bảo ở mức cơ bản | Điều ứng dụng vẫn phải quyết định |
+| Type | What GraphQL guarantees at the base level | What the application must still decide |
 | --- | --- | --- |
-| `String` | Giá trị là chuỗi theo coercion được hỗ trợ | Không rỗng? Max length? Unicode? Nội dung nào hợp lệ? |
-| `Int` | Số nguyên có dấu 32 bit theo GraphQL spec | Miền giá trị 1–100? Có được âm/0? |
-| `Float` | Số dạng double theo GraphQL | Độ chính xác nghiệp vụ, khoảng, tiền tệ; tránh float cho tiền |
-| `Boolean` | Giá trị true/false | Caller có quyền bật tùy chọn đó? |
-| `ID` | Định danh được biểu diễn như scalar ID | Không tự xác minh UUID/owner/tenant/existence |
-| `Enum` | Chỉ nhận thành viên được khai báo | Người dùng có quyền chọn mọi thành viên đó không? |
-| `[ID!]` | Danh sách phần tử không-null | Danh sách dài bao nhiêu, được trùng ID không? |
-| `[ID!]!` | Danh sách bắt buộc, không-null; phần tử không-null | Vẫn có thể là **danh sách rỗng** |
-| `String!` | Không chấp nhận null theo hợp đồng input | **Chuỗi rỗng** vẫn là String hợp lệ |
+| `String` | Value is a string under supported coercion | Non-empty? Max length? Unicode? What content is valid? |
+| `Int` | 32-bit signed integer per the GraphQL spec | Range 1–100? Are negative/0 values allowed? |
+| `Float` | Double-precision number per GraphQL | Business precision, range, currency; avoid float for money |
+| `Boolean` | `true`/`false` value | Is the caller allowed to enable that option? |
+| `ID` | Identifier represented as an ID scalar | Does not auto-verify UUID/owner/tenant/existence |
+| `Enum` | Only accepts declared members | Is the user allowed to choose every member? |
+| `[ID!]` | List of non-null elements | How long can the list be, are duplicate IDs allowed? |
+| `[ID!]!` | Required non-null list; non-null elements | Can still be an **empty list** |
+| `String!` | Rejects null per the input contract | An **empty string** is still a valid String |
 
-**Lưu ý về `ID`:** trong GraphQL, giá trị integer input có thể được chuyển thành biểu diễn ID string theo cơ chế input coercion. `ID!` không có nghĩa ID luôn thỏa regex UUID hoặc đã được server cấp.
+**Note on `ID`:** in GraphQL, integer input values can be coerced into an ID string representation under input coercion rules. `ID!` does not mean the ID always matches a UUID regex or was issued by the server.
 
-**Lưu ý về `Int`:** nếu dữ liệu thực là số nguyên 64 bit hoặc tiền với precision đặc biệt, `Int` mặc định không đủ. Cần scalar có contract rõ hoặc truyền decimal string được parse/validate theo định dạng hẹp; không im lặng làm tròn dữ liệu tiền tệ.
+**Note on `Int`:** if the actual data is a 64-bit integer or currency requiring specific precision, the default `Int` is insufficient. You need a scalar with a clear contract or pass a decimal string parsed and validated against a narrow format; never silently round monetary values.
 
-### 3.2. Non-null không thay business validation
+### 3.2. Non-null does not replace business validation
 
 ```graphql
 input RegisterUserInput {
@@ -93,19 +93,19 @@ input RegisterUserInput {
 }
 ```
 
-Schema này từ chối `null` cho hai field, nhưng không tự từ chối:
+This schema rejects `null` for both fields, but does not automatically reject:
 
 - `displayName = ""`.
-- `displayName` dài hàng triệu ký tự nếu transport/parser chưa giới hạn.
+- `displayName` millions of characters long if transport/parser limits are not enforced.
 - `email = "not-an-email"`.
-- Email đã có trong tenant hay không.
-- Người gọi có quyền tạo user thuộc organization khác hay không.
+- Whether the email already exists in the tenant.
+- Whether the caller is authorized to create a user in another organization.
 
-Cần đặt **format/range/length checks** và uniqueness/authorization tại lớp phù hợp; không biến regex email đơn giản thành lời hứa xác minh địa chỉ có thật.
+**Format/range/length checks** and uniqueness/authorization must be placed at the appropriate layer; do not turn a simple email regex into a promise that the address actually exists.
 
-### 3.3. Default values, omitted và null
+### 3.3. Default values, omitted, and null
 
-Một argument hoặc input field có default value sẽ được điền theo quy tắc coercion của GraphQL khi **không được cung cấp**. `null` tường minh không phải lúc nào cũng tương đương với omitted.
+An argument or input field with a default value is populated according to GraphQL coercion rules when **omitted**. An explicit `null` is not always equivalent to omitted.
 
 ```graphql
 input SearchInput {
@@ -114,13 +114,13 @@ input SearchInput {
 }
 ```
 
-Nếu `first` nullable, client vẫn có thể gửi `null` và vượt qua logic mặc định do bạn viết sai. Nếu contract yêu cầu một giá trị không-null kể cả khi không truyền, hãy dùng `Int! = 20` hoặc scalar hẹp với default, rồi **kiểm tra ở resolver/service** theo môi trường dùng thực tế.
+If `first` is nullable, the client can still send `null` and bypass faulty default-handling logic you wrote. If the contract requires a non-null value even when omitted, use `Int! = 20` or a narrow scalar with a default, and **verify in the resolver/service** according to the actual runtime environment.
 
-Trong mutation cập nhật một phần, phân biệt **“không gửi field”**, **“gửi null để xóa field”** và **“gửi giá trị”** là phần của hợp đồng; không tự suy ra từ một object mapper thiếu kiểm soát.
+In partial-update mutations, distinguishing **"field not sent"**, **"null sent to clear field"**, and **"value sent"** is part of the contract; do not infer it implicitly from an uncontrolled object mapper.
 
-## 4. Dùng InputObject và Enum để đóng bề mặt cú pháp
+## 4. Using InputObject and Enum to Narrow the Syntactic Surface
 
-Giả sử ứng dụng cung cấp tính năng tìm sản phẩm. Thay vì nhận `filter` là một chuỗi JSON tùy ý hoặc tên cột sort do client quyết định, định nghĩa input cụ thể:
+Suppose the application provides a product search feature. Instead of accepting `filter` as an arbitrary JSON string or a client-chosen SQL sort column name, define explicit inputs:
 
 ```graphql
 scalar PageSize
@@ -152,19 +152,19 @@ type Query {
 }
 ```
 
-Các quyết định bảo mật:
+Security decisions:
 
-1. `ProductSort` là enum gồm **hai lựa chọn rõ ràng**, không phải chuỗi tên cột SQL.
-2. `PageSize` được thiết kế để kiểm soát **kích thước danh sách**, ngoài kiểu `Int`.
-3. `categoryIds` có kiểu danh sách nhưng **chưa giới hạn số phần tử, nội dung ID hoặc quyền trên category**.
-4. `keyword` vẫn cần max length, chính sách Unicode/normalization và semantics literal search.
-5. Query trả những trường đã khai báo; nhưng việc **field tồn tại trong schema không tự cho phép mọi user đọc mọi product**.
-6. Muốn thêm khả năng filter, hãy sửa schema/mapping có review, không mở rộng thành `JSON` hoặc `String` nhận expression tùy ý.
+1. `ProductSort` is an enum with **two explicit choices**, not a SQL column name string.
+2. `PageSize` is designed to control **list size**, beyond the `Int` type.
+3. `categoryIds` has a list type, but **does not yet bound element count, ID content, or category permissions**.
+4. `keyword` still needs a max length, a Unicode/normalization policy, and literal search semantics.
+5. The query returns the declared fields; however, **the existence of a field in the schema does not automatically allow every user to read every product**.
+6. To add filtering capabilities, update the schema/mapping under review rather than expanding into `JSON` or `String` accepting arbitrary expressions.
 
-### Vì sao không dùng một scalar JSON tổng quát?
+### Why not use a generic JSON scalar?
 
 ```graphql
-# Dễ mở rộng nhưng mở rộng cả trust boundary:
+# Easy to extend, but also widens the trust boundary:
 scalar JSON
 
 type Query {
@@ -172,23 +172,23 @@ type Query {
 }
 ```
 
-`JSON` có thể phù hợp với một số dữ liệu phi cấu trúc nhưng **không tự validate cấu trúc filter**. Nếu resolver chuyển nguyên object nhận được thành MongoDB query, ORM options hoặc predicate DSL, người gửi có thể ảnh hưởng tới toán tử hay key ngoài chính sách. Với filter có cấu trúc rõ ràng, **InputObject + Enum + rules** dễ kiểm chứng và kiểm thử hơn.
+`JSON` may fit certain unstructured payloads, but it **does not validate filter structure**. If the resolver passes the received object directly into a MongoDB query, ORM options, or predicate DSL, the sender may influence operators or keys outside policy. For well-structured filters, **InputObject + Enum + rules** are easier to verify and test.
 
-## 5. Variables: truyền dữ liệu, không nối source GraphQL
+## 5. Variables: Passing Data, Not Concatenating GraphQL Source
 
-### 5.1. Anti-pattern: nội suy input thành GraphQL document
+### 5.1. Anti-pattern: interpolating input into a GraphQL document
 
-Một client có thể tự dựng query như:
+A client might construct a query like:
 
 ```js
-// KHÔNG NÊN: rawSku trở thành source GraphQL.
+// DO NOT DO THIS: rawSku becomes GraphQL source.
 const query =
   `query { productBySku(sku: "${rawSku}") { id name } }`;
 ```
 
-Nếu `rawSku` chứa dấu quote, dấu đóng ngoặc hoặc cú pháp GraphQL, document cuối cùng có thể sai cú pháp hoặc thay đổi ý nghĩa. Cách đặt dữ liệu trực tiếp trong source cũng dễ tạo lỗi escaping giữa JavaScript, JSON transport và GraphQL grammar.
+If `rawSku` contains quotes, closing braces, or GraphQL syntax, the resulting document can become syntactically invalid or change meaning. Placing data directly in the source also easily causes escaping bugs across JavaScript, JSON transport, and GraphQL grammar.
 
-### 5.2. Đúng: document tĩnh + variable values riêng
+### 5.2. Correct approach: static document + separate variable values
 
 ```js
 const query = `
@@ -211,21 +211,21 @@ const response = await fetch("/graphql", {
 });
 ```
 
-GraphQL engine parse `query` như source do developer định nghĩa, còn `variables.sku` được chuyển kiểu và truyền vào resolver như **giá trị**. Dấu quote hoặc ký tự `}` bên trong `rawSku` không biến thành field/selection trong GraphQL document.
+The GraphQL engine parses `query` as developer-defined source, while `variables.sku` is coerced and passed into the resolver as **data**. Quotes or `}` characters inside `rawSku` do not turn into fields or selections in the GraphQL document.
 
-**Đây chỉ là một biện pháp ngăn GraphQL document injection.** Biến GraphQL **không tự biến thành SQL parameter** ở database. Nếu resolver sau đó nối `sku` thành SQL text thì vẫn có SQL injection. Mỗi ranh giới cần tách cú pháp/dữ liệu bằng API tương ứng.
+**This is only one control preventing GraphQL document injection.** GraphQL variables **do not automatically become SQL parameters** at the database. If the resolver subsequently concatenates `sku` into SQL text, SQL injection still exists. Each boundary must separate syntax from data using its respective API.
 
-### 5.3. Không cho input quyết định selection set tùy ý bằng string concatenation
+### 5.3. Do not let input choose arbitrary selection sets via string concatenation
 
-Các phần `fieldName`, `sortField`, `fragment` hoặc `directive` nếu được nối thẳng từ client vào query source vẫn là **syntax injection**, ngay cả khi argument values đã dùng variables. Client GraphQL có thể chủ ý chọn nhiều trường trong query (đúng thiết kế GraphQL), nhưng backend phải thực thi **schema, quyền, complexity budgets** chứ không dựa vào một danh sách field “client sẽ chỉ chọn ít thôi”.
+Parts such as `fieldName`, `sortField`, `fragment`, or `directive` concatenated directly from client input into query source remain **syntax injection**, even when argument values use variables. A GraphQL client may intentionally select many fields in a query (by GraphQL's design), so the backend must enforce **schema, permissions, and complexity budgets** rather than relying on an assumption that "the client will only request a few fields".
 
-Nếu UI chỉ có vài truy vấn hợp lệ, có thể dùng **query documents/persisted operations** do developer đăng ký thay vì chấp nhận raw document được ghép từ tham số.
+If the UI only uses a few valid queries, you can use developer-registered **query documents/persisted operations** instead of accepting raw documents stitched from parameters.
 
-## 6. Custom scalar: kiểm tra giá trị cả variable và inline literal
+## 6. Custom Scalars: Validating Both Variables and Inline Literals
 
-Một `custom scalar` cho phép kiểm tra input theo hợp đồng riêng. Ví dụ `PageSize` chỉ nhận số nguyên từ 1 đến 100.
+A `custom scalar` lets you validate input against a custom contract. For example, `PageSize` only accepts integers from 1 to 100.
 
-### 6.1. GraphQL.js scalar an toàn về range
+### 6.1. Range-safe GraphQL.js scalar
 
 ```js
 import {
@@ -248,7 +248,7 @@ function parsePageSize(value) {
 
 export const PageSize = new GraphQLScalarType({
   name: "PageSize",
-  description: "Số phần tử của một trang, từ 1 đến 100",
+  description: "Number of items per page, from 1 to 100",
   serialize: parsePageSize,
   parseValue: parsePageSize,
   parseLiteral(ast) {
@@ -260,34 +260,34 @@ export const PageSize = new GraphQLScalarType({
 });
 ```
 
-- `parseValue` xử lý input truyền qua **variables**.
-- `parseLiteral` xử lý giá trị literal trong GraphQL document và một số vị trí áp dụng phù hợp.
-- `serialize` kiểm soát giá trị trả về của scalar, vì output server cũng cần đúng contract.
-- `Number.isInteger` cùng min/max loại `NaN`, `Infinity` và giá trị không nằm trong khoảng; miền 1–100 cũng tránh vấn đề integer precision.
-- Không có side effect trong scalar parser: trong một số engine/phase, việc parse literal có thể xảy ra nhiều lần; không ghi DB hoặc thực hiện network call trong scalar validation.
+- `parseValue` handles input passed via **variables**.
+- `parseLiteral` handles literal values inside the GraphQL document and other applicable positions.
+- `serialize` controls the returned scalar value, since server output must also conform to the contract.
+- `Number.isInteger` combined with min/max rejects `NaN`, `Infinity`, and out-of-range values; the 1–100 range also avoids integer precision issues.
+- Keep scalar parsers side-effect-free: in some engines/phases, literal parsing may run multiple times; do not write to the DB or make network calls inside scalar validation.
 
-**Cần đăng ký implementation `PageSize` vào executable schema/resolver map của GraphQL server**, không chỉ khai báo `scalar PageSize` trong SDL. Cách đăng ký phụ thuộc framework; integration test phải xác nhận request thật dùng chính `parseValue`/`parseLiteral` trên.
+**You must register the `PageSize` implementation in the GraphQL server's executable schema/resolver map**, not merely declare `scalar PageSize` in SDL. Registration depends on the framework; integration tests must confirm that real requests invoke this exact `parseValue`/`parseLiteral` implementation.
 
-**Đừng chỉ kiểm tra `parseValue` mà quên `parseLiteral`.** Khi API cho phép vừa dùng variables vừa inline arguments, hai đường phải áp **cùng chính sách**. Test nên kiểm tra cả hai.
+**Do not validate only `parseValue` and forget `parseLiteral`.** When an API allows both variables and inline arguments, both paths must enforce the **same policy**. Tests should cover both.
 
-### 6.2. Giới hạn của custom scalar
+### 6.2. Limitations of custom scalars
 
-`PageSize` ràng buộc một giá trị, nhưng không kiểm soát:
+`PageSize` constrains a single value, but does not control:
 
-- Số lần field `products` được gọi bằng aliases.
-- Số truy vấn được gửi trong HTTP batching.
-- Độ sâu relation nested và tổng số resolver chạy.
-- Khả năng user đọc dữ liệu ngoài tenant.
-- Tính hợp lệ của `keyword` hoặc `categoryIds`.
-- SQL/NoSQL query phía sau.
+- How many times the `products` field is invoked using aliases.
+- How many queries are sent via HTTP batching.
+- Nested relation depth and total resolvers executed.
+- Whether a user can read data outside their tenant.
+- Validity of `keyword` or `categoryIds`.
+- Downstream SQL/NoSQL queries.
 
-Vì vậy, custom scalar là **một lớp validation**, không phải giải pháp tổng quát chống mọi GraphQL injection hay DoS.
+Therefore, a custom scalar is **one validation layer**, not a universal solution against all GraphQL injection or DoS.
 
-## 7. Validation ở resolver: từ kiểu dữ liệu sang quy tắc nghiệp vụ
+## 7. Resolver Validation: From Data Types to Business Rules
 
-Xét input tìm kiếm đã định nghĩa. GraphQL schema giúp đảm bảo field và kiểu cơ bản; resolver còn phải kiểm tra **dữ liệu nghiệp vụ**.
+Consider the search input defined earlier. The GraphQL schema helps enforce basic fields and types; the resolver must still validate **business data**.
 
-### 7.1. Xây hàm kiểm tra có giới hạn
+### 7.1. Writing a bounded validation function
 
 ```js
 import { GraphQLError } from "graphql";
@@ -348,18 +348,18 @@ export function validateProductSearch(input) {
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- GraphQL `ID` có thể được coercion thành string; regex ID kiểm soát **định dạng nghiệp vụ**, không xác minh category tồn tại hoặc caller có quyền xem nó.
-- GraphQL thường có các quy tắc coercion riêng cho **list input** (ví dụ nhận một giá trị đơn ở nơi schema mong đợi list và chuyển thành list có một phần tử). Không suy diễn “client chắc chắn đã gửi JSON array” chỉ từ kết quả resolver. Nếu contract đòi đúng JSON array ở transport, cần validation ở layer đó hoặc quy ước chặt hơn.
-- Dùng `String.length` trong JS đo UTF-16 code units. Nếu chính sách yêu cầu **byte length** hoặc code point count, phải áp đúng phép đo và kiểm tra ở transport.
-- `trim` là quyết định nghiệp vụ: nếu khoảng trắng đầu/cuối có ý nghĩa (ví dụ mã sản phẩm), không tự normalize khiến kết quả khác nhau giữa các hệ thống.
-- `new Set` loại trường hợp lặp ID; nếu nghiệp vụ cho phép lặp, policy có thể khác.
-- Kiểm tra ở resolver có thể lặp lại scalar `PageSize` có chủ ý để **fail closed** nếu code được gọi không qua GraphQL engine trong test/worker.
+- GraphQL `ID` can be coerced into a string; the ID regex controls **business format**, and does not verify that the category exists or that the caller is authorized to view it.
+- GraphQL often has specific coercion rules for **list inputs** (for example, accepting a single value where the schema expects a list and coercing it into a single-element list). Do not infer "the client definitely sent a JSON array" solely from what arrives at the resolver. If the contract requires an actual JSON array at transport, validate at that layer or enforce a stricter convention.
+- `String.length` in JS measures UTF-16 code units. If policy requires **byte length** or code point count, apply the appropriate measurement and check at transport.
+- `trim` is a business decision: if leading/trailing whitespace is meaningful (for example, product codes), do not normalize automatically in a way that causes discrepancies across systems.
+- `new Set` rejects duplicate IDs; if the business logic allows duplicates, the policy may differ.
+- Repeating the `PageSize` check in the resolver is intentional to **fail closed** if the code is called outside the GraphQL engine in tests or workers.
 
 ### 7.2. Cross-field validation
 
-Một input có thể có nhiều field riêng lẻ hợp lệ nhưng **kết hợp không hợp lệ**. Ví dụ API chỉ cho tìm bằng **hoặc email, hoặc phone**, không cho cả hai:
+An input may have multiple individually valid fields whose **combination is invalid**. For example, an API allows searching by **either email or phone**, not both:
 
 ```graphql
 input FindCustomerInput {
@@ -368,7 +368,7 @@ input FindCustomerInput {
 }
 ```
 
-Resolver/service kiểm tra số trường được cung cấp:
+The resolver/service checks the number of supplied fields:
 
 ```js
 function validateOneContact(input) {
@@ -381,26 +381,26 @@ function validateOneContact(input) {
 }
 ```
 
-Một số phiên bản GraphQL hỗ trợ cơ chế input `@oneOf`, nhưng mức hỗ trợ ở server/framework/tooling phải được xác minh. Nếu chưa dùng tính năng đó, kiểm tra cross-field trong service vẫn phải có. Chú ý phân biệt **field bị bỏ qua** với **field được gửi `null`** theo hợp đồng update/search.
+Some GraphQL versions support the `@oneOf` input mechanism, but support across server, framework, and tooling must be verified. If not using that feature, cross-field checks in the service are still required. Be careful to distinguish **omitted fields** from **fields sent as `null`** per the update/search contract.
 
-## 8. Resolver chống SQL injection: GraphQL variables chưa đủ
+## 8. SQL Injection Defense in Resolvers: GraphQL Variables Are Not Enough
 
-GraphQL thường đứng trước một database. Một API có schema rất chặt vẫn có thể bị SQL injection nếu resolver ghép dữ liệu thành SQL source.
+GraphQL often sits in front of a database. An API with a strict schema can still suffer SQL injection if a resolver concatenates data into SQL source.
 
 ### 8.1. Anti-pattern
 
 ```js
-// KHÔNG AN TOÀN: keyword và sort từ input vào SQL syntax.
+// UNSAFE: keyword and sort from input enter SQL syntax.
 const sql =
   "SELECT * FROM products WHERE name LIKE '%" +
   input.filter.keyword + "%' ORDER BY " + input.sort;
 ```
 
-Tách dữ liệu ở GraphQL request **không sửa** phép nối SQL này.
+Separating data in the GraphQL request **does not fix** this SQL concatenation.
 
-### 8.2. Thiết kế có parameter binding và sort allowlist
+### 8.2. Design with parameter binding and a sort allowlist
 
-Ví dụ minh họa PostgreSQL qua thư viện `pg` (giả định `db.query(sql, values)` là API truy vấn tham số hóa). Bảng `products` có cột `id`, `name`, `price_cents`, `tenant_id`, `category_id`, `is_visible` và `created_at`.
+Illustrative PostgreSQL example using `pg` (assuming `db.query(sql, values)` is a parameterized query API). The `products` table has columns `id`, `name`, `price_cents`, `tenant_id`, `category_id`, `is_visible`, and `created_at`.
 
 ```js
 const SORT_SQL = Object.freeze({
@@ -422,7 +422,7 @@ export async function findProducts(db, context, rawInput) {
 
   if (input.keyword !== null) {
     values.push(input.keyword);
-    // strpos tìm literal substring, không biến %, _ thành wildcard.
+    // strpos performs literal substring search, avoiding %, _ wildcard semantics.
     conditions.push(
       `strpos(lower(p.name), lower($${values.length})) > 0`
     );
@@ -455,31 +455,31 @@ export async function findProducts(db, context, rawInput) {
 }
 ```
 
-### Phân tích ranh giới
+### Boundary analysis
 
-1. `tenantId` lấy từ **authentication context đã xác minh**, không lấy tùy ý từ biến GraphQL.
-2. `keyword` và `categoryIds` đi qua `values`; chúng là **query parameters**, không bị ghép như cú pháp SQL.
-3. `sort` được map vào **SQL fragment cố định do developer viết**. Không thể dùng SQL placeholder để thay thế tên cột hoặc `ORDER BY` expression tùy ý trong mọi driver; cần allowlist cấu trúc.
-4. `strpos(lower(p.name), lower($n)) > 0` tìm literal substring; không dùng wildcard `LIKE`, vì `%` và `_` trong `LIKE` có semantics riêng. Nếu cần `LIKE`, phải quy định cách escape wildcard và `ESCAPE` theo dialect.
-5. `ANY($n::text[])` giả định cột `category_id` có kiểu text; với UUID thật, dùng kiểu parameter và policy phù hợp. Không biến array thành chuỗi SQL `IN (...)` bằng phép nối.
-6. `LIMIT` có parameter là số nguyên đã validate và scalar có giới hạn.
-7. Vì ví dụ dùng `priceCents: Int!`, dữ liệu trả về phải nằm trong miền GraphQL `Int`. Nếu giá có thể vượt 32-bit integer, cần sửa schema/serializer, không ép giá trị sai.
-8. Đây chưa phải toàn bộ API: còn cần kiểm tra **quyền trên từng bản ghi**, số lượng bản ghi backend được scan, transaction consistency và độ phức tạp của query.
+1. `tenantId` is taken from the **verified authentication context**, not arbitrarily from GraphQL variables.
+2. `keyword` and `categoryIds` pass through `values`; they are **query parameters**, not concatenated as SQL syntax.
+3. `sort` maps to a **fixed, developer-authored SQL fragment**. SQL placeholders cannot substitute arbitrary column names or `ORDER BY` expressions in all drivers; a structural allowlist is required.
+4. `strpos(lower(p.name), lower($n)) > 0` searches for a literal substring; it avoids wildcard `LIKE`, where `%` and `_` carry special semantics. If `LIKE` is needed, wildcard escaping and `ESCAPE` rules must be defined per SQL dialect.
+5. `ANY($n::text[])` assumes `category_id` is a text column; for real UUID columns, use the matching parameter type and policy. Do not build SQL `IN (...)` strings via concatenation.
+6. `LIMIT` uses a validated integer parameter backed by a bounded scalar.
+7. Because the example uses `priceCents: Int!`, returned values must fit within GraphQL `Int`. If prices can exceed a 32-bit integer, update the schema/serializer rather than silently truncating or coercing wrong values.
+8. This is not the entire API: **per-record permissions**, maximum scanned rows on the backend, transaction consistency, and query complexity still need enforcement.
 
-Một ví dụ SQL an toàn về cú pháp vẫn có thể vi phạm quyền nếu `WHERE p.tenant_id = $1` bị thiếu ở một code path khác, hoặc nếu `context.tenantId` thực chất đến từ header client chưa xác thực.
+A syntactically safe SQL example can still violate authorization if `WHERE p.tenant_id = $1` is missing in another code path, or if `context.tenantId` actually came from an unverified client header.
 
-## 9. NoSQL, filter JSON và toán tử do client kiểm soát
+## 9. NoSQL, JSON Filters, and Client-Controlled Operators
 
-Với MongoDB hoặc các hệ thống NoSQL dùng object-based query, một nguồn rủi ro khác là nhận **cả object predicate** do client gửi rồi pass thẳng tới driver.
+For MongoDB or NoSQL systems using object-based queries, another risk source is accepting an **entire predicate object** sent by the client and passing it directly to the driver.
 
 ```js
-// KHÔNG AN TOÀN nếu rawFilter là JSON bất kỳ từ client.
+// UNSAFE if rawFilter is arbitrary JSON from the client.
 const docs = await db.collection("orders").find(rawFilter).toArray();
 ```
 
-Nếu rawFilter chứa toán tử như `$ne`, `$or`, `$where` hoặc một field không được phép, client có thể điều khiển semantics query mạnh hơn “tìm order theo ID”. Đó là **NoSQL operator injection/query manipulation**, không phải tính năng hợp lệ của một scalar JSON chỉ vì JSON parse được.
+If `rawFilter` contains operators like `$ne`, `$or`, `$where`, or a disallowed field, the client can manipulate query semantics far beyond "find order by ID". That is **NoSQL operator injection/query manipulation**, not a valid feature of a JSON scalar merely because the JSON parsed cleanly.
 
-**Thiết kế có cấu trúc:**
+**Structured design:**
 
 ```graphql
 input OrderLookupInput {
@@ -508,20 +508,20 @@ async function findOrder(db, context, input) {
 
   if (!doc) return null;
 
-  // Nếu còn ACL chi tiết hơn tenant, kiểm tra trước khi trả.
+  // If finer-grained ACLs than tenant apply, check before returning.
   return doc;
 }
 ```
 
-Đây là một query object **do code xây dựng**; user chỉ điều khiển giá trị ID trong toán tử `$eq` đã cố định. Nếu schema dùng `JSON` để nhận một bộ lọc động, phải đưa qua parser/allowlist grammar riêng rồi build predicate tin cậy, không pass nguyên object.
+This is a **code-constructed** query object; the user only controls the ID value inside a fixed `$eq` operator. If a schema uses `JSON` for dynamic filters, it must pass through a dedicated parser/allowlist grammar that constructs a trusted predicate, rather than forwarding the raw object.
 
-**GraphQL injection không biến mất khi đổi SQL thành NoSQL.** Mỗi backend có cú pháp riêng: operator, field paths, aggregation pipeline, regex expression, update modifiers, shell/template/filter DSL. Cần chặn dữ liệu trở thành cú pháp theo **đúng engine đích**.
+**GraphQL injection does not disappear when switching from SQL to NoSQL.** Each backend has its own syntax: operators, field paths, aggregation pipelines, regex expressions, update modifiers, and shell/template/filter DSLs. Data must be prevented from becoming syntax in the **specific target engine**.
 
-## 10. Authorization là biên riêng, kể cả khi input hợp lệ
+## 10. Authorization Is a Separate Boundary, Even When Input Is Valid
 
-Một điểm mạnh của GraphQL là client chọn trường dữ liệu muốn lấy. Điều này đòi hỏi **authorization ở đúng resolver và tài nguyên**, thay vì chỉ kiểm tra endpoint `POST /graphql`.
+A key strength of GraphQL is that clients choose which fields to fetch. This requires **authorization at the right resolver and resource**, rather than checking only the `POST /graphql` endpoint.
 
-### 10.1. IDOR/BOLA trên `ID!`
+### 10.1. IDOR/BOLA on `ID!`
 
 ```graphql
 type Query {
@@ -529,7 +529,7 @@ type Query {
 }
 ```
 
-`id: ID!` chỉ đảm bảo input có thể biểu diễn dưới dạng ID; nó **không đảm bảo** invoice thuộc caller.
+`id: ID!` only guarantees the input can be represented as an ID; it **does not guarantee** the invoice belongs to the caller.
 
 ```js
 async function invoice(_, { id }, context) {
@@ -537,7 +537,7 @@ async function invoice(_, { id }, context) {
     throw new Error("UNAUTHENTICATED");
   }
 
-  // Query phải scope theo tenant/owner đã được xác thực.
+  // The query must be scoped to the authenticated tenant/owner.
   return context.db.invoice.findFirst({
     where: {
       id,
@@ -547,11 +547,11 @@ async function invoice(_, { id }, context) {
 }
 ```
 
-Trong thực tế, có thể phải kiểm tra ACL theo **owner, project membership, record state và action**; tenant scope là một ví dụ, không phải phép thay thế universal cho authorization.
+In practice, ACLs may also need to check **owner, project membership, record state, and action**; tenant scoping is one example, not a universal substitute for authorization.
 
-### 10.2. Nested field và field-level authorization
+### 10.2. Nested fields and field-level authorization
 
-Một query có thể hợp lệ:
+A query can be valid:
 
 ```graphql
 query {
@@ -565,26 +565,26 @@ query {
 }
 ```
 
-Không đủ nếu chỉ resolver `customer` kiểm tra rằng caller có quyền xem tên khách hàng, rồi `paymentMethods` tự truy xuất tất cả payment methods. Field nhạy cảm có thể cần scope/permission bổ sung.
+It is not enough if only the `customer` resolver checks that the caller may view the customer's name, and then `paymentMethods` fetches all payment methods unrestricted. Sensitive fields may require additional scopes or permissions.
 
-**Quy tắc:** kiểm tra quyền ở mỗi đường truy cập dữ liệu nhạy cảm, bao gồm **nested resolvers, mutations, subscriptions, loaders và data sources**. Dùng shared service/authorization policy để tránh triển khai lệch giữa REST và GraphQL.
+**Rule:** check permissions on every sensitive data access path, including **nested resolvers, mutations, subscriptions, loaders, and data sources**. Use a shared service/authorization policy to avoid divergent implementations between REST and GraphQL.
 
-### 10.3. DataLoader và cache
+### 10.3. DataLoader and caching
 
-DataLoader/request cache giúp tránh N+1 queries, nhưng key cache phải tôn trọng **principal/tenant/scope**:
+DataLoader/request caches help avoid N+1 queries, but cache keys must respect **principal/tenant/scope**:
 
-- Với cache request-scoped, xác minh loader không được chia sẻ nhầm giữa hai user.
-- Với cache cross-request, key phải chứa security scope hoặc chỉ chứa dữ liệu public được phép chia sẻ.
-- Batch lookup vẫn phải áp tenant/authorization cho **từng key**.
-- Không được trả một cached object chỉ vì key ID khớp nếu object thuộc tenant khác.
+- For request-scoped caches, verify a loader cannot be accidentally shared between two users.
+- For cross-request caches, keys must include the security scope or only store shareable public data.
+- Batch lookups must still enforce tenant/authorization checks for **every key**.
+- Never return a cached object solely because the key ID matches if the object belongs to another tenant.
 
-GraphQL schema validation không biết một object đã được cache với quyền của user nào.
+GraphQL schema validation has no knowledge of which user's permissions a cached object was loaded under.
 
-## 11. Mutation input: không bind thẳng vào entity nội bộ
+## 11. Mutation Input: Do Not Bind Directly to Internal Entities
 
-Một mutation thường có các trường liên quan tới trạng thái đặc quyền. Ví dụ user được sửa `displayName` và `bio`, không được tự sửa `isAdmin` hay `tenantId`.
+A mutation often touches fields tied to privileged state. For example, a user may update `displayName` and `bio`, but must not be able to modify `isAdmin` or `tenantId`.
 
-**Thiết kế tốt:**
+**Good design:**
 
 ```graphql
 input UpdateProfileInput {
@@ -597,7 +597,7 @@ type Mutation {
 }
 ```
 
-Trong service:
+In the service:
 
 ```js
 async function updateMyProfile(_, { input }, context) {
@@ -622,7 +622,7 @@ async function updateMyProfile(_, { input }, context) {
          input.bio.length > 500)) {
       throw invalid("Invalid bio");
     }
-    changes.bio = input.bio; // null: xóa bio nếu contract cho phép
+    changes.bio = input.bio; // null: clear bio if contract allows
   }
 
   if (Object.keys(changes).length === 0) {
@@ -636,19 +636,19 @@ async function updateMyProfile(_, { input }, context) {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-1. InputObject chỉ công khai field client được phép gửi.
-2. Resolver map **tường minh** từng field; không spread toàn bộ `input` lên ORM/database entity.
-3. Không nhận `tenantId` hoặc `role` từ request như dữ liệu có thẩm quyền.
-4. Validation phân biệt omitted, string, `null` tùy contract.
-5. Lớp `updateAuthorized` vẫn phải kiểm tra người được sửa và trạng thái hợp lệ; **schema không thay thế authorization**.
+1. The InputObject exposes only the fields the client is allowed to send.
+2. The resolver maps each field **explicitly**; it does not spread the whole `input` onto an ORM/database entity.
+3. Neither `tenantId` nor `role` is accepted from the request as authoritative data.
+4. Validation distinguishes omitted, string, and `null` according to the contract.
+5. `updateAuthorized` must still verify who may be modified and valid state transitions; **the schema does not replace authorization**.
 
-Với scalar/input tùy chỉnh, cần xét **constructor, default value và resolver mapping**. Một custom directive `@validate` chỉ có tác dụng nếu framework thực sự thi hành logic; tên directive trong SDL tự nó không đảm bảo behavior.
+For custom scalars/inputs, inspect **constructors, default values, and resolver mappings**. A custom directive `@validate` only works if the framework actually executes its logic; a directive name in SDL alone guarantees no behavior.
 
-## 12. Query depth, field count và execution cost
+## 12. Query Depth, Field Count, and Execution Cost
 
-GraphQL cho phép client chọn graph dữ liệu sâu. Một query hợp lệ có thể buộc server thực hiện lượng công việc rất lớn nếu schema có relation đệ quy.
+GraphQL lets clients select a deep data graph. A valid query can force the server to do massive work if the schema contains recursive relations.
 
 ```graphql
 query {
@@ -666,33 +666,33 @@ query {
 }
 ```
 
-Các lớp kiểm soát bổ sung:
+Additional control layers:
 
-| Giới hạn | Bảo vệ điều gì? | Giới hạn của biện pháp |
+| Limit | What does it protect? | Limitation of the control |
 | --- | --- | --- |
-| Max query document bytes | Chặn input document rất lớn trước parse | Không đo được chi phí resolver |
-| Max AST tokens/nodes | Hạn chế parse/validate workload | Không chặn N+1 ở backend |
-| Max selection depth | Hạn chế graph lồng sâu | Query nông vẫn có thể gọi nhiều field |
-| Max aliases/field selections | Hạn chế fan-out cùng level | Cần xem fragments và paths |
-| Operation cost budget | Ước lượng effort theo field/list multipliers | Cost estimate không luôn bằng chi phí DB thực |
-| Max list/page size | Tránh trả danh sách quá lớn mỗi field | Nhiều list qua aliases vẫn tốn nhiều |
-| Backend timeout | Ngăn một query giữ DB/worker quá lâu | Phải cancel operation thực, không chỉ HTTP |
-| Per-user/tenant rate & concurrency | Giảm tổng khối lượng đồng thời | Không thay semantic validation |
-| Output bytes/stream cap | Chặn response quá lớn | Không hoàn nguyên CPU đã dùng trước đó |
+| Max query document bytes | Blocks huge input documents before parsing | Does not measure resolver cost |
+| Max AST tokens/nodes | Caps parse/validation workload | Does not prevent backend N+1 |
+| Max selection depth | Caps deep graph nesting | Shallow queries can still call many fields |
+| Max aliases/field selections | Caps same-level fan-out | Must account for fragments and paths |
+| Operation cost budget | Estimates effort via field/list multipliers | Cost estimate does not always equal real DB cost |
+| Max list/page size | Prevents returning huge lists per field | Multiple lists via aliases are still expensive |
+| Backend timeout | Prevents a query from holding DB/worker too long | Must cancel actual operations, not just HTTP |
+| Per-user/tenant rate & concurrency | Caps aggregate concurrent load | Does not replace semantic validation |
+| Output bytes/stream cap | Blocks oversized responses | Does not reclaim CPU already spent |
 
-Một nguyên tắc vận hành quan trọng là dùng **nhiều ngân sách kết hợp**, không coi “đã giới hạn depth 8” là an toàn. Một query depth 2 có thể truy xuất hàng trăm alias, mỗi alias yêu cầu 100 record, mỗi record lại làm một query DB.
+An important operational rule is to use **multiple combined budgets**, rather than treating "depth capped at 8" as safe. A depth-2 query can request hundreds of aliases, each requesting 100 records, each triggering a DB query.
 
-### Cost model phải tính multiplier của list
+### Cost models must account for list multipliers
 
-Nếu field `products(first: PageSize)` được cấp tối đa 100 và item có nested relations, có thể ước tính chi phí dựa trên `first` hoặc các số lượng dự kiến. Nhưng một chiến lược N+1 không được batch, hoặc dữ liệu thực có fan-out cao, có thể tốn nhiều hơn model. Nên đo telemetry thực, dùng DataLoader/batching đúng cách và giới hạn số record xử lý.
+If `products(first: PageSize)` allows up to 100 items and items have nested relations, cost can be estimated using `first` or expected counts. However, an unbatched N+1 strategy or high-fan-out data can cost much more than the model predicts. Measure real telemetry, use DataLoader/batching properly, and bound the number of processed records.
 
-### Complexity calculation nên fail closed
+### Complexity calculation should fail closed
 
-Nếu server không phân tích được operation hoặc gặp field có chi phí chưa định nghĩa, không tự gán `0` cost rồi cho chạy tùy ý. Một số framework hỗ trợ validation rules hoặc query-cost plugins, nhưng API/config thay đổi theo phiên bản; lựa chọn phải được kiểm thử trên stack thật.
+If the server cannot analyze an operation or encounters a field with undefined cost, do not default to `0` cost and execute arbitrarily. Some frameworks support validation rules or query-cost plugins, but APIs and configuration vary by version; choices must be tested on the actual stack.
 
-## 13. Aliases, fragments, batching và persisted operations
+## 13. Aliases, Fragments, Batching, and Persisted Operations
 
-### 13.1. Aliases có thể nhân số lần gọi resolver
+### 13.1. Aliases can multiply resolver invocations
 
 ```graphql
 query MultipleProducts {
@@ -702,97 +702,97 @@ query MultipleProducts {
 }
 ```
 
-Từng `first` hợp lệ trong range nhưng **tổng workload** có thể gấp nhiều lần một lời gọi. Cần giới hạn aliases hoặc dự toán chi phí theo **số instance field thực thi**, không chỉ tên field duy nhất.
+Each `first` is valid in range, yet the **total workload** can be many times a single call. Bound aliases or budget cost by **executed field instances**, not only unique field names.
 
-### 13.2. Fragments và directives
+### 13.2. Fragments and directives
 
-Một GraphQL document có thể dùng fragment để tái sử dụng selection sets, thậm chí có fragment phức tạp. GraphQL validation chuẩn có quy tắc phát hiện fragment cycles, nhưng một query hợp lệ vẫn có thể mở rộng selection thành lượng công việc lớn. Cost analyzer phải xem **fragment spreads, inline fragments, aliases và directives** đúng cách.
+A GraphQL document can use fragments to reuse selection sets, including complex fragments. Standard GraphQL validation rejects fragment cycles, yet a valid query can still expand selections into a large amount of work. A cost analyzer must handle **fragment spreads, inline fragments, aliases, and directives** properly.
 
-Các directive `@include`/`@skip` và variable conditions có thể thay đổi nhánh thực thi. Nếu validator ước lượng theo worst-case, giải thích trade-off; nếu ước lượng theo biến, phải tính chính xác sau coercion và không để user lách quota.
+`@include`/`@skip` directives and variable conditions can alter execution branches. If the validator estimates worst-case, document the trade-off; if estimating using variables, compute accurately after coercion and prevent users from bypassing quotas.
 
-### 13.3. HTTP batching và nhiều operations
+### 13.3. HTTP batching and multiple operations
 
-Một request HTTP có thể mang nhiều GraphQL operations hoặc một số server hỗ trợ **batched requests**; không phải mọi server đều bật tính năng này. Nếu bật, phải giới hạn:
+An HTTP request may carry multiple GraphQL operations or some servers support **batched requests**; not every server enables this feature. If enabled, limit:
 
-- Số operation trong một batch.
-- Tổng cost/bytes/thời gian của cả batch.
-- Số alias và nested fields ở từng operation.
-- Rate/concurrency theo principal/tenant.
-- Chính sách **mutation side effects** và idempotency khi retry.
+- Number of operations in a batch.
+- Total cost/bytes/duration of the entire batch.
+- Number of aliases and nested fields in each operation.
+- Rate/concurrency per principal/tenant.
+- **Mutation side-effect** policies and retry idempotency.
 
-Không chỉ đếm “một HTTP request” rồi cấp ngân sách như cho một operation nhỏ.
+Do not count "one HTTP request" and grant the same budget as a single small operation.
 
-### 13.4. Persisted queries khác operation allowlist
+### 13.4. Persisted queries differ from an operation allowlist
 
-**Persisted queries** có thể lưu query document trên server và để client tham chiếu bằng hash/ID, giảm băng thông. Nhưng **automatic persisted query caching** (APQ) tự nó không chứng minh chỉ những operation được phê duyệt mới chạy: tùy server, client có thể gửi query mới để đăng ký vào cache.
+**Persisted queries** store query documents on the server and let clients reference them by hash/ID, reducing bandwidth. However, **automatic persisted query caching** (APQ) by itself does not prove that only approved operations run: depending on the server, clients can send new queries to register them in the cache.
 
-Nếu API yêu cầu chỉ chạy operation biết trước, hãy dùng **strict persisted-operation allowlist** (enforce chỉ document đã duyệt) và kiểm tra authorization/cost/variables riêng. Hash của một document **không** xác minh quyền đối với ID trong variables.
+If an API requires running only pre-known operations, use a **strict persisted-operation allowlist** (enforcing only approved documents) and check authorization/cost/variables separately. A document hash **does not** verify permissions for IDs passed in variables.
 
-## 14. Introspection, errors và API discovery
+## 14. Introspection, Errors, and API Discovery
 
-GraphQL có introspection giúp công cụ khám phá schema. Một số tổ chức hạn chế introspection trong môi trường production; điều này có thể giảm tiện ích khám phá nhưng **không phải lớp bảo vệ dữ liệu**.
+GraphQL provides introspection to help tooling discover the schema. Some organizations restrict introspection in production; this can reduce discovery convenience, but it **is not a data protection layer**.
 
-- Một field nhạy cảm có thể vẫn bị gọi nếu caller biết tên, dù introspection tắt.
-- Authorization phải kiểm tra ở resolver/service và object-level.
-- Không để thông báo lỗi liệt kê SQL source, cấu hình backend, stack trace hoặc secret.
-- GraphQL lỗi có thể xuất hiện trong `errors` dù HTTP status là 200 ở một số kiểu execution; client/monitoring phải kiểm tra **GraphQL errors**, không chỉ HTTP code.
-- Dùng mã lỗi ổn định (ví dụ `BAD_USER_INPUT`, `UNAUTHENTICATED`, `FORBIDDEN`) mà không tiết lộ chi tiết nhạy cảm về record không có quyền.
-- Không dump toàn bộ variables vào log: token, email, query và thông tin khách hàng có thể nằm trong đó.
+- A sensitive field can still be queried if the caller knows its name, even with introspection disabled.
+- Authorization must be enforced at the resolver/service and object level.
+- Never let error messages reveal SQL source, backend configuration, stack traces, or secrets.
+- GraphQL errors can appear in `errors` even with HTTP status 200 in some execution modes; clients and monitoring must inspect **GraphQL errors**, not only HTTP status codes.
+- Use stable error codes (such as `BAD_USER_INPUT`, `UNAUTHENTICATED`, `FORBIDDEN`) without leaking sensitive details about unauthorized records.
+- Do not dump entire variables into logs: tokens, emails, queries, and customer info may be inside.
 
-Một lỗi validation không nên tự động được log như “server bị tấn công”; cần metrics dựa trên mức độ, nguồn và tần suất, tránh để input lỗi tạo log flooding.
+A validation error should not automatically be logged as "server under attack"; base metrics on severity, source, and frequency, and prevent invalid input from causing log flooding.
 
-## 15. Upload, custom scalars và các ngữ cảnh ngoài GraphQL core
+## 15. Uploads, Custom Scalars, and Contexts Outside GraphQL Core
 
-### 15.1. File upload không nằm trong GraphQL core spec
+### 15.1. File uploads are not part of the GraphQL core spec
 
-Một số stack hỗ trợ **GraphQL multipart request** và scalar `Upload` thông qua thư viện bổ sung. Cấu hình này tạo một trust boundary **stream/file** bên cạnh GraphQL input types.
+Some stacks support **GraphQL multipart requests** and an `Upload` scalar via add-on libraries. This introduces a **stream/file** trust boundary alongside GraphQL input types.
 
-Cần kiểm tra:
+Checks needed:
 
-1. Content type và request/file size tại HTTP layer.
-2. Quyền upload theo principal/tenant và số file tối đa.
-3. Stream được tiêu thụ một cách có giới hạn, cleanup khi hủy/lỗi.
-4. Không dùng filename do client gửi để quyết định filesystem path.
-5. Server-generated file ID/storage key, safe create và ACL.
-6. MIME/format inspection, AV/sandbox nếu loại file yêu cầu.
-7. Chống CSRF phù hợp với cách xác thực và multipart transport của framework; không suy đoán “GraphQL dùng POST nên tự tránh CSRF”.
+1. Content type and request/file size at the HTTP layer.
+2. Upload permissions per principal/tenant and maximum file count.
+3. Bounded stream consumption with cleanup on cancel/error.
+4. Never use client-supplied filenames to determine filesystem paths.
+5. Server-generated file ID/storage key, safe creation, and ACLs.
+6. MIME/format inspection, and AV/sandboxing if required by file type.
+7. CSRF protection appropriate for the framework's auth and multipart transport; do not assume "GraphQL uses POST so it is inherently immune to CSRF".
 
-Nếu không cần upload qua GraphQL, cân nhắc dùng endpoint upload riêng có giới hạn và lifecycle rõ ràng; GraphQL chỉ giữ **file ID đã tạo**.
+If uploading through GraphQL is unnecessary, consider a dedicated upload endpoint with clear limits and lifecycle; GraphQL then holds only the **generated file ID**.
 
-### 15.2. DateTime, URL, JSON và custom scalar khác
+### 15.2. DateTime, URL, JSON, and other custom scalars
 
-Một scalar được đặt tên `URL` hoặc `DateTime` không tự an toàn. Mọi custom scalar phải định nghĩa:
+A scalar named `URL` or `DateTime` is not inherently safe. Every custom scalar must define:
 
-- Định dạng cú pháp được chấp nhận và normalized output.
-- Độ dài/range/precision; timezone/date edge cases.
-- Scheme/origin/credential rules với URL theo **sink cụ thể**.
-- Hành vi đối với variable/literal và null.
-- Những giá trị bị từ chối và cách report lỗi.
+- Accepted syntactic formats and normalized output.
+- Length/range/precision; timezone/date edge cases.
+- Scheme/origin/credential rules for URLs according to the **specific sink**.
+- Behavior for variables/literals and null.
+- Rejected values and how errors are reported.
 
-Ví dụ một URL hợp lệ cú pháp vẫn có thể gây SSRF nếu resolver đem nó cho backend fetch tùy ý. Scalar URL parsing **không thay thế network/redirect/IP policies ở server**. Tương tự scalar `JSON` có thể nhận object nhưng không xác minh query operator/field authorization.
+For example, a syntactically valid URL can still cause SSRF if a resolver passes it to an arbitrary backend fetch. URL scalar parsing **does not replace server-side network/redirect/IP policies**. Likewise, a `JSON` scalar can accept an object without verifying query operator/field authorization.
 
-### 15.3. Input-derived template, regex và shell
+### 15.3. Input-derived templates, regex, and shells
 
-Nếu GraphQL resolver chuyển input vào các ngôn ngữ khác:
+If a GraphQL resolver passes input into other languages:
 
-| Sink tiếp theo | Ví dụ rủi ro | Phòng vệ |
+| Downstream sink | Risk example | Defense |
 | --- | --- | --- |
-| SQL | `where`/`orderBy` nối raw | Bind values, allowlist identifiers/operators |
-| NoSQL | Pass raw JSON filter object | Typed predicate builder, operator allowlist |
-| Regex | `new RegExp(rawKeyword)` | Literal search hoặc escape đúng regex engine |
-| OS command | `exec("tool " + rawValue)` | Argument array và allowlist command/args |
-| LDAP/XPath | Ghép raw input vào expression | Binding/escape theo ngữ cảnh, fixed expression |
-| HTML/template | Raw string thành markup/template source | Text binding, output encoding/sanitizer theo sink |
-| URL/server fetch | URL do caller chọn và backend fetch | Scheme/host/IP/redirect/SSRF policy |
-| File path | File name/path từ biến được mở trực tiếp | File ID mapping, root/open-time protections |
+| SQL | Raw concatenated `where`/`orderBy` | Bind values, allowlist identifiers/operators |
+| NoSQL | Passing raw JSON filter object | Typed predicate builder, operator allowlist |
+| Regex | `new RegExp(rawKeyword)` | Literal search or escaping for the exact regex engine |
+| OS command | `exec("tool " + rawValue)` | Argument array and command/args allowlist |
+| LDAP/XPath | Concatenating raw input into expressions | Contextual binding/escaping, fixed expressions |
+| HTML/template | Raw string into markup/template source | Text binding, sink-appropriate output encoding/sanitizer |
+| URL/server fetch | Caller-chosen URL fetched by backend | Scheme/host/IP/redirect/SSRF policy |
+| File path | Filename/path from variable opened directly | File ID mapping, root/open-time protections |
 
-**GraphQL type coercion không tự làm các sink này an toàn.** Mỗi bước giải thích input theo một grammar mới cần một ranh giới rõ ràng.
+**GraphQL type coercion does not make these sinks safe.** Each step interpreting input under a new grammar needs an explicit boundary.
 
-## 16. Logging, audit và schema evolution
+## 16. Logging, Audit, and Schema Evolution
 
-### 16.1. Ghi log theo sự kiện có cấu trúc
+### 16.1. Structured event logging
 
-Nên ghi các field hữu ích như:
+Log useful fields such as:
 
 ```json
 {
@@ -807,69 +807,69 @@ Nên ghi các field hữu ích như:
 }
 ```
 
-Đây là schema minh họa. `principalId` và `tenantId` phải đến từ authentication context; `operationName` là **nhãn do client có thể chọn**, nên chỉ dùng cho telemetry, không tự chứng minh operation có quyền gì.
+This is an illustrative schema. `principalId` and `tenantId` must come from the authentication context; `operationName` is a **client-selectable label**, so use it only for telemetry, not as proof of operation permissions.
 
-Không ghi raw variables chứa mật khẩu/token/PII; chỉ ghi field đã được phê duyệt và redaction phù hợp. Log viewer cũng phải encode message đúng HTML/terminal context để tránh log injection/second-order XSS.
+Do not log raw variables containing passwords, tokens, or PII; log only approved fields with proper redaction. Log viewers must also encode messages for HTML/terminal contexts to prevent log injection and second-order XSS.
 
-### 16.2. Schema evolution có thể mở rộng quyền ngoài dự định
+### 16.2. Schema evolution can unintentionally widen permissions
 
-Khi thêm field hoặc enum value:
+When adding a field or enum value:
 
-- Có resolver nào mới trả thông tin nhạy cảm không?
-- Một mutation thêm field mới có thể bị mass assignment không?
-- `ProductSort` thêm giá trị có chuyển thành raw column/identifier không?
-- Custom scalar có thay đổi độ dài/range không?
-- Tăng list/page size có khiến cost model lạc hậu không?
-- Thêm nested relations có tạo đường truy cập vòng hoặc N+1 mới không?
-- Query documents persisted có cần rà lại permission/cost không?
+- Does any new resolver return sensitive information?
+- Could a new mutation field allow mass assignment?
+- Could a new `ProductSort` value turn into a raw column/identifier?
+- Did a custom scalar change length/range?
+- Does increasing list/page size make the cost model outdated?
+- Do new nested relations create cycles or new N+1 paths?
+- Do persisted query documents need permission/cost re-review?
 
-Schema review nên đi cùng kiểm thử quyền và complexity, không chỉ chạy snapshot SDL.
+Schema review should accompany permission and complexity testing, not just SDL snapshot checks.
 
-## 17. Kiểm thử GraphQL input validation theo từng lớp
+## 17. Testing GraphQL Input Validation Across Layers
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test matrix
 
-| Ca kiểm thử | Input/điều kiện | Kết quả mong đợi |
+| Test case | Input/condition | Expected result |
 | --- | --- | --- |
-| Document đúng | Operation hợp lệ, variables đúng | Thực thi theo quyền |
-| Sai tên field | Query trường không có trong schema | GraphQL validation từ chối |
-| Thiếu argument required | Không truyền `input: ProductSearchInput!` | GraphQL validation từ chối |
-| `String!` nhận null | `sku = null` | Variable coercion từ chối |
-| Chuỗi rỗng | `keyword = ""` | Business validation từ chối nếu policy cấm |
-| `PageSize` hợp lệ | 1, 20, 100 | Coercion thành công |
-| `PageSize` ngoài range | 0, 101, số âm | Từ chối ở variable và literal |
-| `PageSize` sai type | `"20"`, `1.5`, `null` | Từ chối theo schema/scalar |
-| Enum đúng | `NAME_ASC` | Chọn SQL sort fragment trusted |
-| Enum sai | `NAME;...` hoặc tên không khai báo | Coercion từ chối |
-| Category list rỗng | `[]` | Business validation theo policy |
-| Category quá dài | Hơn 20 ID | Business validation từ chối |
-| Category sai format | `../secret` | ID validation từ chối |
-| Category trùng | Hai ID giống nhau | Từ chối nếu contract yêu cầu unique |
-| Filter extra field | `isAdmin` không có trong `InputObject` | GraphQL validation/coercion từ chối |
-| Query string có ký tự đặc biệt | Quote, brace, newline trong variable `sku` | Vẫn là giá trị; không đổi query AST |
-| SQL-looking keyword | Text giống SQL fragment | Không đổi SQL syntax; parameters được bind |
-| SQL wildcard input | `%` hoặc `_` | Literal search theo contract |
-| NoSQL operator object | `{ "$ne": null }` cho `ID` | Type coercion từ chối; không pass raw object |
-| JSON scalar filter | Query operator lạ | Bị grammar allowlist riêng từ chối |
-| Sort identifier injection | Tên cột không thuộc enum | Không đến SQL builder |
-| ID thuộc tenant khác | ID hợp lệ về hình thức | Resolver/service từ chối hoặc trả null theo policy |
-| Nested sensitive field | `paymentMethods` của customer | Có field-level authorization |
-| Mutation privileged field | `role`, `tenantId` thêm vào input | Không map vào entity |
-| Omitted vs null | Field update vắng hoặc null | Đúng semantics theo hợp đồng |
-| Alias fan-out | Nhiều aliases của list field | Tổng cost/alias quota chặn |
-| Deep nesting | Query depth vượt ngưỡng | Reject trước khi chạy resolver |
-| Fragments | Nhiều spreads làm tăng field work | Cost model tính đủ |
-| Batching | Nhiều operations trong một HTTP call | Giới hạn tổng count/cost |
-| High `first` across branches | Mỗi field 100, nhiều field | Tổng cost không vượt quota |
-| Query document lớn | Body/AST vượt quota | Chặn trước execution |
-| Upload sai/quá lớn | Multipart ngoài policy | Từ chối, cleanup stream |
-| Unknown persisted query | Document hash chưa allowlisted | Reject nếu hệ thống yêu cầu strict allowlist |
-| Introspection disabled | Query `__schema` | Không được xem là thay thế authorization |
-| Error masking | DB query lỗi vì input | Không lộ SQL/stack/connection info |
-| Concurrent traffic | Nhiều query nặng một lúc | Rate/cost/concurrency limits có hiệu lực |
-| Dependency update | Thay GraphQL/ORM/scalar plugin | Regression test input/permission/cost |
+| Valid document | Valid operation, valid variables | Executes according to permissions |
+| Wrong field name | Queries field not in schema | GraphQL validation rejects |
+| Missing required argument | Omits `input: ProductSearchInput!` | GraphQL validation rejects |
+| `String!` receives null | `sku = null` | Variable coercion rejects |
+| Empty string | `keyword = ""` | Business validation rejects if policy forbids |
+| Valid `PageSize` | 1, 20, 100 | Coercion succeeds |
+| Out-of-range `PageSize` | 0, 101, negative | Rejected in both variable and literal |
+| Wrong-type `PageSize` | `"20"`, `1.5`, `null` | Rejected by schema/scalar |
+| Valid enum | `NAME_ASC` | Selects trusted SQL sort fragment |
+| Invalid enum | `NAME;...` or undeclared name | Coercion rejects |
+| Empty category list | `[]` | Business validation per policy |
+| Oversized category list | More than 20 IDs | Business validation rejects |
+| Malformed category ID | `../secret` | ID validation rejects |
+| Duplicate category IDs | Two identical IDs | Rejected if contract requires uniqueness |
+| Extra filter field | `isAdmin` not in `InputObject` | GraphQL validation/coercion rejects |
+| Special chars in query string | Quotes, braces, newlines in `sku` variable | Remains a value; does not alter query AST |
+| SQL-looking keyword | SQL-fragment-like text | Does not alter SQL syntax; parameters bound |
+| SQL wildcard input | `%` or `_` | Literal search per contract |
+| NoSQL operator object | `{ "$ne": null }` for `ID` | Type coercion rejects; raw object not passed |
+| JSON scalar filter | Unknown query operator | Rejected by dedicated grammar allowlist |
+| Sort identifier injection | Column name outside enum | Never reaches SQL builder |
+| Cross-tenant ID | Syntactically valid ID from another tenant | Resolver/service denies or returns null per policy |
+| Nested sensitive field | Customer's `paymentMethods` | Field-level authorization enforced |
+| Mutation privileged field | `role`, `tenantId` added to input | Not mapped onto entity |
+| Omitted vs null | Update field omitted or null | Correct semantics per contract |
+| Alias fan-out | Many aliases of a list field | Total cost/alias quota blocks |
+| Deep nesting | Query depth exceeds threshold | Rejected before running resolvers |
+| Fragments | Many spreads multiplying field work | Cost model accounts fully |
+| Batching | Many operations in one HTTP call | Total count/cost capped |
+| High `first` across branches | 100 per field across many fields | Total cost stays within quota |
+| Large query document | Body/AST exceeds quota | Blocked before execution |
+| Invalid/oversized upload | Out-of-policy multipart | Rejected, stream cleaned up |
+| Unknown persisted query | Document hash not allowlisted | Rejected if strict allowlist is required |
+| Introspection disabled | Query `__schema` | Never treated as a replacement for authorization |
+| Error masking | DB query fails due to input | No SQL/stack/connection info leaked |
+| Concurrent traffic | Many heavy queries at once | Rate/cost/concurrency limits take effect |
+| Dependency update | GraphQL/ORM/scalar plugin updated | Regression tests for input/permission/cost |
 
-### 17.2. Test custom scalar bằng Vitest
+### 17.2. Testing custom scalars with Vitest
 
 ```js
 import { describe, expect, it } from "vitest";
@@ -877,18 +877,18 @@ import { Kind } from "graphql";
 import { PageSize } from "./page-size.js";
 
 describe("PageSize scalar", () => {
-  it("chấp nhận khoảng hợp lệ", () => {
+  it("accepts valid range", () => {
     expect(PageSize.parseValue(1)).toBe(1);
     expect(PageSize.parseValue(100)).toBe(100);
   });
 
-  it("từ chối giá trị variable ngoài range", () => {
+  it("rejects out-of-range variable values", () => {
     expect(() => PageSize.parseValue(0)).toThrow();
     expect(() => PageSize.parseValue(101)).toThrow();
     expect(() => PageSize.parseValue("20")).toThrow();
   });
 
-  it("từ chối inline literal không hợp lệ", () => {
+  it("rejects invalid inline literals", () => {
     expect(() => PageSize.parseLiteral({
       kind: Kind.INT,
       value: "101",
@@ -902,18 +902,18 @@ describe("PageSize scalar", () => {
 });
 ```
 
-Test này xác nhận scalar có kiểm tra cùng một range ở hai đường parse, nhưng **chưa kiểm tra** service có dùng đúng scalar implementation tại runtime hay không. Cần thêm integration test GraphQL server thật.
+This test verifies that the scalar enforces the same range on both parsing paths, but **does not verify** whether the service uses this scalar implementation at runtime. Real GraphQL server integration tests are still needed.
 
-### 17.3. Test resolver để đảm bảo SQL parameterization
+### 17.3. Testing resolvers for SQL parameterization
 
-Với `findProducts` mục 8, có thể dùng DB adapter giả **để quan sát câu query và values** (không dùng để tuyên bố đã kiểm thử DB driver thật):
+For `findProducts` in Section 8, a mock DB adapter can be used **to observe the generated query and values** (not to claim real DB driver behavior was tested):
 
 ```js
 import { describe, expect, it } from "vitest";
 import { findProducts } from "./product-query.js";
 
 describe("product query boundary", () => {
-  it("không nối keyword vào SQL text", async () => {
+  it("does not concatenate keyword into SQL text", async () => {
     const calls = [];
     const db = {
       async query(sql, values) {
@@ -937,94 +937,94 @@ describe("product query boundary", () => {
 });
 ```
 
-**Giới hạn:** đây là unit test cách build query, không khẳng định toàn bộ database injection an toàn. Integration test cần dùng database test với dữ liệu giả, xác nhận scope tenant/owner, câu truy vấn parameterized và lỗi không lộ chi tiết.
+**Limitation:** this is a unit test of query construction, not proof that all database injection paths are safe. Integration tests should use a test database with fixture data to confirm tenant/owner scoping, parameterized queries, and non-leaking errors.
 
-### 17.4. Test authorization và complexity
+### 17.4. Testing authorization and complexity
 
-- Dùng ít nhất **hai tenant** với product/customer có ID hợp lệ; query từ tenant A không được lấy dữ liệu của B.
-- Kiểm thử nested fields bằng principal có quyền xem object cơ bản nhưng **không có quyền** xem phần nhạy cảm.
-- Dùng aliases/fragments tạo nhiều field calls với input hợp lệ và xác nhận **cost gate thực sự từ chối** trước execution.
-- Kiểm thử server/batching behavior mà môi trường thật đang hỗ trợ, không giả định mọi framework giống nhau.
-- Đối với DataLoader/caching, chạy hai request từ hai principal khác nhau và xác nhận không có cross-user cache leak.
-- Với persisted operations, gửi hash không có trong registry và xác nhận đường fallback không cho đăng ký document tùy ý khi policy là strict allowlist.
-- Test từ HTTP endpoint, không chỉ gọi scalar/resolver trực tiếp, để bao phủ request size, JSON decode, auth context, GraphQL validation và error masking.
+- Use at least **two tenants** with valid product/customer IDs; queries from tenant A must never retrieve tenant B's data.
+- Test nested fields with a principal allowed to view the base object but **not allowed** to view sensitive subfields.
+- Use aliases/fragments to trigger many field calls with valid inputs and verify the **cost gate rejects** before execution.
+- Test the batching behavior actually supported by your real server environment, without assuming all frameworks behave alike.
+- For DataLoader/caching, run two requests from two different principals and verify there is no cross-user cache leak.
+- For persisted operations, send an unregistered hash and verify the fallback path does not allow arbitrary document registration when strict allowlist policy is active.
+- Test through the HTTP endpoint, not just calling scalars/resolvers directly, to cover request size, JSON decoding, auth context, GraphQL validation, and error masking.
 
-## 18. Fuzzing, monitoring và giới hạn thực thi
+## 18. Fuzzing, Monitoring, and Execution Limits
 
-### 18.1. Fuzz input mà không tạo workload nguy hiểm
+### 18.1. Fuzzing input without creating dangerous workloads
 
-Một bộ kiểm thử có thể sinh **những giá trị nhỏ và có giới hạn** để kiểm tra:
+A test suite can generate **small, bounded values** to verify:
 
-- Null/omitted/empty/long string.
-- Ký tự quote, newline, Unicode, backslash trong variables.
-- Enum sai và number ngoài range.
-- Lists có 0, 1, 20, 21 phần tử.
-- Nested input thiếu field, extra field, duplicate field.
-- Product IDs thuộc user/tenant khác.
-- Query aliases/fragments trong phạm vi độ dài nhỏ để đo budget.
+- Null, omitted, empty, and long strings.
+- Quotes, newlines, Unicode, and backslashes in variables.
+- Invalid enums and out-of-range numbers.
+- Lists with 0, 1, 20, and 21 elements.
+- Nested inputs with missing fields, extra fields, and duplicate fields.
+- Product IDs belonging to other users/tenants.
+- Query aliases/fragments within small lengths to verify budget enforcement.
 
-Không chạy các query độ sâu hoặc alias count cực lớn trên production. Dùng môi trường cô lập với CPU/DB quota, tài nguyên giả và deadline.
+Do not run extreme-depth or high-alias-count queries against production. Use an isolated environment with CPU/DB quotas, synthetic data, and deadlines.
 
-### 18.2. Quan sát vận hành
+### 18.2. Operational observability
 
-Theo dõi theo operation hoặc document hash (sau khi bảo vệ thông tin nhạy cảm):
+Track per operation or document hash (after protecting sensitive info):
 
-- Tỷ lệ validation/coercion errors và lỗi authorization.
-- Query document bytes, aliases, depth và estimated cost.
-- Resolver duration, DB query count, số row scan và N+1 patterns.
-- Page size thực, response size và timeout.
-- Rate/concurrency theo principal/tenant/IP khi thích hợp.
-- Upload bytes, số file, stream cleanup.
-- Cache hit/miss và cảnh báo cross-scope access.
-- Số lượng errors bị mask; không log raw SQL hoặc secrets.
+- Rates of validation/coercion errors and authorization denials.
+- Query document bytes, aliases, depth, and estimated cost.
+- Resolver duration, DB query count, scanned rows, and N+1 patterns.
+- Actual page size, response size, and timeouts.
+- Rate/concurrency per principal/tenant/IP where appropriate.
+- Upload bytes, file count, and stream cleanup.
+- Cache hit/miss and cross-scope access alerts.
+- Masked error counts; never log raw SQL or secrets.
 
-**Theo dõi không thay thế enforcement.** Một dashboard báo query cost cao sau khi server đã bị nghẽn không bảo vệ được request đang chạy; quota cần được áp trước và trong execution.
+**Monitoring does not replace enforcement.** A dashboard reporting high query cost after the server is already congested does not protect running requests; quotas must be enforced before and during execution.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common Misconceptions
 
-- **“GraphQL schema đã validate nên input không thể gây injection.”** Resolver có thể nối giá trị thành SQL/NoSQL/command/template source.
-- **“GraphQL variables là SQL parameters.”** Chúng tách data khỏi **GraphQL document syntax**, không tự parameterize backend query.
-- **“`String!` có nghĩa chuỗi không rỗng.”** Non-null không cấm `""` hoặc input quá dài.
-- **“`ID!` nghĩa record thuộc user.”** ID coercion không làm authorization.
-- **“`[ID!]!` nghĩa danh sách phải có phần tử.”** List có thể rỗng.
-- **“Enum tự bảo vệ mọi thao tác sort/filter.”** Enum giới hạn lựa chọn nhưng mapping/backend và quyền vẫn phải đúng.
-- **“Custom scalar kiểm tra `parseValue` là đủ.”** Inline literals dùng đường `parseLiteral`.
-- **“`PageSize <= 100` đảm bảo query rẻ.”** Aliases, fragments, nested lists và batching có thể nhân chi phí.
-- **“Tắt introspection là bảo mật schema.”** Caller biết tên field vẫn có thể truy vấn; cần resolver auth.
-- **“Chỉ giới hạn query depth là đủ chống DoS.”** Breadth/fan-out/aliases/N+1 vẫn có thể rất lớn.
-- **“Persisted query hash nghĩa là operation được duyệt.”** APQ cache khác strict operation allowlist.
-- **“JSON scalar cho filter linh hoạt và vẫn an toàn.”** Nếu đưa raw object vào NoSQL/ORM DSL, user có thể chọn operator trái ý định.
-- **“Query valid nên mutation không thể mass assign.”** Input mapping sai vẫn có thể sửa trường đặc quyền.
-- **“Một authorization middleware ở `/graphql` đủ cho tất cả fields.”** Nested/object-level permissions cần kiểm tra riêng.
-- **“DataLoader cache chỉ cải thiện hiệu năng.”** Cache dùng sai scope có thể làm rò dữ liệu giữa tenant.
-- **“HTTP status 200 nghĩa GraphQL request thành công.”** Response có thể mang GraphQL `errors`.
-- **“Custom URL scalar chặn SSRF.”** URL parser không kiểm soát toàn bộ redirect/network/IP policy.
-- **“GraphQL upload có giới hạn theo `String` hoặc `ID`.”** Multipart upload là bề mặt file/stream riêng.
-- **“Một unit test scalar PASS nghĩa production an toàn.”** Cần test server, resolver, DB, cache và quota thực tế.
+- **"The GraphQL schema validated it, so input cannot cause injection."** Resolvers can concatenate values into SQL/NoSQL/command/template sources.
+- **"GraphQL variables are SQL parameters."** They separate data from **GraphQL document syntax**, not backend queries.
+- **"`String!` means a non-empty string."** Non-null does not forbid `""` or overly long input.
+- **"`ID!` means the record belongs to the user."** ID coercion does not perform authorization.
+- **"`[ID!]!` means the list must have elements."** The list can be empty.
+- **"Enums automatically protect all sort/filter operations."** Enums restrict choices, but backend mappings and permissions must still be sound.
+- **"Checking `parseValue` on a custom scalar is enough."** Inline literals take the `parseLiteral` path.
+- **"`PageSize <= 100` guarantees a cheap query."** Aliases, fragments, nested lists, and batching can multiply cost.
+- **"Disabling introspection secures the schema."** Callers who know field names can still query them; resolver auth is required.
+- **"Limiting query depth alone prevents DoS."** Breadth/fan-out/aliases/N+1 can still be massive.
+- **"A persisted query hash means the operation is approved."** APQ caching differs from a strict operation allowlist.
+- **"A `JSON` scalar gives flexible yet safe filters."** Passing a raw object to NoSQL/ORM DSLs lets users choose unintended operators.
+- **"A valid query prevents mass assignment in mutations."** Improper input mapping can still overwrite privileged fields.
+- **"One authorization middleware on `/graphql` covers all fields."** Nested/object-level permissions require separate checks.
+- **"DataLoader cache only improves performance."** Mis-scoped caches can leak data across tenants.
+- **"HTTP status 200 means the GraphQL request succeeded."** The response may contain GraphQL `errors`.
+- **"A custom `URL` scalar prevents SSRF."** URL parsing does not control redirects, network access, or IP policies.
+- **"GraphQL uploads are bounded like `String` or `ID`."** Multipart uploads are a separate file/stream surface.
+- **"One passing scalar unit test means production is safe."** Real servers, resolvers, DBs, caches, and quotas must all be tested.
 
-## 20. Checklist code review: GraphQL input validation
+## 20. Code Review Checklist: GraphQL Input Validation
 
-1. Mọi GraphQL operation có dùng schema, parser và validation rules chuẩn trước resolver không?
-2. Transport có giới hạn request body bytes, content type, số operations và rate/concurrency không?
-3. Có ưu tiên `InputObject`/`Enum`/scalar hẹp thay vì `JSON`, `String` chứa raw filter/query DSL không?
-4. Các giá trị `String`, `ID`, `Int`, `Float`, `List` có **business length/range/format/collection-size checks** không?
-5. Custom scalar có kiểm tra đồng nhất `parseValue`, `parseLiteral` và `serialize` trên version thực không?
-6. Default values, omitted, `null` và update semantics có rõ ràng và được test không?
-7. Các quy tắc cross-field (ít nhất/mutually exclusive/exactly one) có được enforce trong service/schema không?
-8. Client có gửi values qua **GraphQL variables**, tránh nối raw input vào document source không?
-9. Nếu client chọn field/sort/filter, mọi lựa chọn cấu trúc có được map từ enum/registry do server duyệt không?
-10. Resolver SQL có parameterized queries, còn identifiers/`ORDER BY` fragments đến từ allowlist hằng số không?
-11. Resolver NoSQL có xây predicate từ typed values, không pass nguyên JSON operator object từ user không?
-12. Field IDs, category IDs, resource IDs có được kiểm tra **owner/tenant/object-level authorization** trước khi trả/sửa không?
-13. Nested field resolvers, mutations, subscriptions và DataLoader/cache có áp cùng quyền và isolation không?
-14. Mutation DTO có chỉ chứa field client được phép chỉnh, không mass assign entity nội bộ không?
-15. Có giới hạn query depth, aliases, field count, fragment expansion, per-operation complexity và list multipliers không?
-16. Với HTTP batching, tổng operation count/cost/timeout có được chặn không?
-17. Resolver và backend có timeout thực, cancellation, DB query quotas, max rows và response size limits không?
-18. Persisted query policy có phân biệt APQ caching với **strict operation allowlist** không?
-19. Introspection và lỗi GraphQL có được cấu hình theo nhu cầu nhưng không thay authorization hoặc lộ stack/SQL/secrets không?
-20. Upload, URL scalars, file IDs, regex và các sink thứ cấp có chính sách bảo mật **theo đúng ngữ cảnh** không?
-21. Logging/telemetry có redaction variables, dùng principal/tenant trusted và giám sát cost/N+1 không?
-22. Regression tests có bao phủ malformed values, inline literals/variables, extra fields, aliases, batching, IDOR, nested permission và dependency upgrades không?
+1. Does every GraphQL operation go through the standard schema, parser, and validation rules before resolvers run?
+2. Does the transport layer enforce limits on request body bytes, content type, operation count, and rate/concurrency?
+3. Are `InputObject`, `Enum`, and narrow scalars preferred over `JSON` or `String` carrying raw filter/query DSLs?
+4. Do `String`, `ID`, `Int`, `Float`, and `List` values have **business length/range/format/collection-size checks**?
+5. Do custom scalars enforce `parseValue`, `parseLiteral`, and `serialize` consistently on the actual runtime version?
+6. Are default values, omitted fields, `null`, and update semantics clear and tested?
+7. Are cross-field rules (at least one / mutually exclusive / exactly one) enforced in the service or schema?
+8. Do clients send values via **GraphQL variables**, avoiding concatenating raw input into document source?
+9. When clients select fields, sorts, or filters, are all structural choices mapped from a server-approved enum or registry?
+10. Do SQL resolvers use parameterized queries, with identifiers and `ORDER BY` fragments drawn from constant allowlists?
+11. Do NoSQL resolvers construct predicates from typed values rather than passing user JSON operator objects directly?
+12. Are field IDs, category IDs, and resource IDs checked for **owner/tenant/object-level authorization** before returning or modifying?
+13. Do nested field resolvers, mutations, subscriptions, and DataLoader/caches enforce the same permissions and isolation?
+14. Do mutation DTOs contain only client-editable fields without mass-assigning internal entities?
+15. Are query depth, aliases, field count, fragment expansion, per-operation complexity, and list multipliers bounded?
+16. For HTTP batching, are total operation count, cost, and timeout bounded?
+17. Do resolvers and backends enforce real timeouts, cancellation, DB query quotas, max rows, and response size limits?
+18. Does persisted query policy distinguish APQ caching from a **strict operation allowlist**?
+19. Are introspection and GraphQL errors configured appropriately without replacing authorization or leaking stacks/SQL/secrets?
+20. Do uploads, URL scalars, file IDs, regexes, and secondary sinks enforce **context-specific** security policies?
+21. Do logging and telemetry redact variables, use trusted principal/tenant info, and monitor cost and N+1 queries?
+22. Do regression tests cover malformed values, inline literals/variables, extra fields, aliases, batching, IDOR, nested permissions, and dependency upgrades?
 
-**Nguyên tắc cốt lõi:** **GraphQL schema xác định shape, không tự xác định toàn bộ sự cho phép**. Hãy dùng kiểu đầu vào hẹp, enum và variables để giữ dữ liệu không thể trở thành GraphQL source; kiểm tra thêm length/range/cross-field rules và authorization trong resolver/service; parameterize truy vấn backend; giới hạn tổng chi phí document và execution. Một API GraphQL vững chắc phải chứng minh đồng thời **input đúng hợp đồng, dữ liệu được truy cập đúng quyền và workload nằm trong ngân sách**.
+**Core principle:** **A GraphQL schema defines shape, not full authorization**. Use narrow input types, enums, and variables so data can never become GraphQL source; enforce length/range/cross-field rules and authorization in resolvers/services; parameterize backend queries; and bound total document and execution cost. A resilient GraphQL API must simultaneously prove that **input matches the contract, data is accessed only with proper authorization, and workloads remain within budget**.

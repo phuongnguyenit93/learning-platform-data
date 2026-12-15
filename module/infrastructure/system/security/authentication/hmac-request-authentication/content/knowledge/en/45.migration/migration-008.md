@@ -1,196 +1,196 @@
-# Rollback migration trong xác thực HTTP request bằng HMAC
+# Migration Rollback in HTTP Request HMAC Authentication
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-Trong chương **Migration**, chủ đề **Rollback migration** trả lời một câu hỏi thực tế: khi đang chuyển đổi cơ chế ký/xác thực HTTP request bằng HMAC mà tỷ lệ lỗi, độ trễ hoặc rủi ro bảo mật tăng, làm thế nào đưa hệ thống trở lại trạng thái ổn định **mà không làm suy yếu các điều kiện xác thực đã được thiết lập**?
+In the **Migration** chapter, **Migration Rollback** answers a practical operational question: when transitioning an HTTP HMAC request signing/authentication mechanism and error rates, latency, or security risk spike, how do you return the system to a stable state **without weakening established authentication guarantees**?
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Hệ thống sử dụng **shared secret** và **canonical request** gồm HTTP method, URI, signed headers và/hoặc body theo một hợp đồng có phiên bản. Verifier cần so sánh HMAC, kiểm timestamp/nonce chống replay, quản lý key rotation, xử lý đúng các thay đổi qua proxy/gateway và **phân biệt xác thực với phân quyền**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The system uses a **shared secret** and a **canonical request** comprising HTTP method, URI, signed headers, and/or body per a versioned contract. The verifier checks HMAC signatures, validates timestamp/nonce anti-replay, manages key rotation, handles proxy/gateway transformations accurately, and **separates authentication from authorization**.
 
-Một đợt migration thường không chỉ là thay một thư viện. Nó có thể đồng thời ảnh hưởng:
+A migration rarely changes just one library. It can simultaneously impact:
 
-- Client SDK tạo request và canonical bytes;
-- định dạng chữ ký, thuật toán HMAC và cách chọn key;
-- verifier Spring MVC/WebFlux hoặc gateway;
-- kho shared secret, trạng thái `ACTIVE` / `VERIFY_ONLY` / `REVOKED`;
-- cửa sổ timestamp và TTL nonce trong replay store;
-- route rewrite, signed headers và TLS termination;
-- cách tạo authenticated principal và authority sau xác minh;
-- rollout nhiều region, backend cũ/mới chạy song song và các đối tác chưa nâng cấp.
+- client SDKs building requests and canonical bytes;
+- signature formats, HMAC algorithms, and key selection;
+- Spring MVC/WebFlux or gateway verifiers;
+- shared secret stores and `ACTIVE` / `VERIFY_ONLY` / `REVOKED` states;
+- timestamp windows and nonce TTLs in the replay store;
+- route rewrites, signed headers, and TLS termination;
+- how authenticated principals and authorities are constructed post-verification;
+- multi-region rollouts, parallel old/new backends, and unupgraded partners.
 
-**Rollback không phải lúc nào cũng có nghĩa là triển khai lại phiên bản N-1.** Đôi khi bản phần mềm cũ không hiểu chữ ký mới; đôi khi bản cũ còn chấp nhận key đã bị thu hồi; đôi khi lùi cấu hình làm endpoint mở lại HMAC-V1 mà chính sách đã cấm. Khi đó **roll forward với bản vá tương thích** hoặc **containment có kiểm soát** có thể an toàn hơn rollback trực tiếp.
+**Rollback does not always mean redeploying version N-1.** Sometimes the older software does not understand new signatures; sometimes it still accepts revoked keys; sometimes reverting configuration reopens HMAC-V1 in violation of current policy. In those situations, **rolling forward with a compatibility patch** or **controlled containment** is safer than a direct rollback.
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt rollback code, configuration, traffic, contract, credential và security policy.
-2. Xây ma trận tương thích client–gateway–verifier–key–nonce store trước migration.
-3. Đặt **security invariants** không được phá khi rollback.
-4. Chọn điểm quay lại an toàn theo từng pha migration, có tiêu chí dừng và kiểm soát blast radius.
-5. Xây rollback runbook, canary, metric và quyết định khôi phục dịch vụ.
-6. Kiểm tra rollback của HMAC contract bằng golden vectors, integration tests, multi-node replay và proxy/gateway tests.
-7. Ứng phó với lỗi sau key rotation, bị lộ secret, giảm mức bảo mật hoặc lỗi cấp quyền do thay xác thực.
-8. Viết báo cáo migration/rollback có thể kiểm chứng và tránh khẳng định thành công chỉ từ tỷ lệ HTTP 2xx.
+1. Distinguish rollbacks across code, configuration, traffic, contract, credentials, and security policy.
+2. Build a client–gateway–verifier–key–nonce-store compatibility matrix before migration.
+3. Define **security invariants** that must never be violated during rollback.
+4. Identify safe rollback targets per migration phase, with stop conditions and blast-radius controls.
+5. Build rollback runbooks, canaries, metrics, and service recovery decisions.
+6. Verify HMAC contract rollbacks using golden vectors, integration tests, multi-node replay tests, and proxy/gateway tests.
+7. Respond to failures after key rotation, secret leaks, security downgrades, or authorization bugs triggered by auth changes.
+8. Write verifiable migration/rollback reports without claiming success solely from HTTP 2xx rates.
 
-**Nguyên tắc:** chỉ rollback khi trạng thái đích **còn đáp ứng chính sách bảo mật hiện hành**. Không hy sinh tính toàn vẹn request, chống replay hoặc key revocation để giảm 401.
+**Principle:** roll back only when the target state **still satisfies current security policy**. Never trade away request integrity, anti-replay, or key revocation to reduce `401` errors.
 
-## 2. Rollback có nhiều lớp khác nhau
+## 2. Rollback Has Multiple Distinct Layers
 
-Cần xác định **đối tượng** và **phạm vi** đang lùi trước khi chạm vào hệ thống. Các lớp không đồng nghĩa với nhau.
+Identify the exact **target** and **scope** being reverted before touching production. Layers are not interchangeable.
 
-| Loại rollback | Ví dụ | Rủi ro đặc biệt |
+| Rollback type | Example | Specific risk |
 | --- | --- | --- |
-| **Binary/application rollback** | Thay image backend N+1 bằng N. | N có thể thiếu verifier V2, sửa lỗi bảo mật hoặc logic fail-closed vừa có. |
-| **Gateway/ingress rollback** | Khôi phục route rewrite hoặc cấu hình TLS trước migration. | Làm thay đổi public target/authority được ký, trust boundary và mTLS. |
-| **Feature/config rollback** | Tắt routing V2 hoặc đưa cohort trở lại cấu hình cũ. | Flag có thể đồng thời tắt MAC verification hoặc mở `permitAll`. |
-| **Traffic rollback** | Chuyển traffic khỏi canary sang nhóm backend trước đó. | Backend cũ có thể không kiểm đúng suite/key policy của request mới. |
-| **Client/SDK rollback** | Đưa signer từ V2 về V1. | Client policy có thể đã yêu cầu V2; key V1 đã bị revoke hoặc không còn được cấp. |
-| **Contract rollback** | Dùng canonicalization cũ, đổi thứ tự signed headers. | Thay đổi **byte được ký**, dễ gây signature confusion hoặc downgrade. |
-| **Credential rollback** | Dùng lại key ID/secret trước rotation. | Có thể làm sống lại secret bị lộ hoặc đã revoked. |
-| **Security policy rollback** | Cho phép lại HMAC-V1 sau mốc sunset. | Có thể trái chính sách tối thiểu và threat model. |
-| **State/store rollback** | Restore Redis nonce store hoặc DB cache từ snapshot. | Có thể **quên nonce đã chấp nhận**, cho phát lại signed request. |
-| **Operational rollback** | Hủy rollout, cô lập node mới và giữ bản an toàn hiện hữu. | Cần chắc chắn bản hiện hữu vẫn còn đúng chính sách. |
+| **Binary/application rollback** | Replace backend image N+1 with N. | N may lack the V2 verifier, recent security fixes, or fail-closed logic. |
+| **Gateway/ingress rollback** | Restore pre-migration route rewrites or TLS settings. | Alters signed public target/authority, trust boundaries, and mTLS. |
+| **Feature/config rollback** | Disable V2 routing or revert a cohort config. | A flag might simultaneously disable MAC verification or open `permitAll`. |
+| **Traffic rollback** | Shift traffic off the canary onto the prior backend pool. | Older backends may fail to enforce new request suite/key policies. |
+| **Client/SDK rollback** | Revert signer from V2 to V1. | Server policy may already require V2; V1 keys may be revoked or unprovisioned. |
+| **Contract rollback** | Revert to old canonicalization or change signed header order. | Alters **signed bytes**, inviting signature confusion or downgrade. |
+| **Credential rollback** | Reuse key ID/secret from before rotation. | Can resurrect leaked or revoked secrets. |
+| **Security policy rollback** | Re-allow HMAC-V1 after its sunset milestone. | May violate minimum security policy and threat model. |
+| **State/store rollback** | Restore Redis nonce store or DB cache from a snapshot. | Can **forget already-accepted nonces**, enabling replay of signed requests. |
+| **Operational rollback** | Abort rollout, isolate new nodes, keep current safe build. | Must verify the remaining build still enforces current policy. |
 
-Nên dùng từ cụ thể trong incident channel, ví dụ “**rollback gateway path rewrite cho canary 5%**”, không chỉ “rollback HMAC”. Phạm vi chính xác giúp người điều phối hiểu thay đổi nào **không được** thực hiện cùng lúc.
+Use precise language in incident channels—for example, "**roll back gateway path rewrite for the 5% canary**," rather than "roll back HMAC." Exact scope tells responders which components **must not** be reverted together.
 
-### Phân biệt rollback với roll forward
+### Distinguishing rollback from roll forward
 
-**Rollback** là quay một thành phần về trạng thái cũ đã xác minh; **roll forward** là phát hành bản vá mới để khắc phục lỗi nhưng vẫn giữ các yêu cầu bảo mật mới.
+**Rollback** returns a component to a previously verified state; **roll forward** ships a new patch fixing the bug while keeping the new security requirements intact.
 
-Ví dụ vừa công bố rằng key V1 bị lộ và bắt buộc ngừng nhận V1, một backend N-1 vẫn cho V1 pass là **đích rollback không hợp lệ**. Giải pháp có thể là N+2 sửa canonicalization V2, hoặc tạm từ chối operation nhạy cảm trong khi triển khai bản vá. Trả 503 có kiểm soát có thể an toàn hơn một hệ thống 200 nhưng chấp nhận request ký bằng secret đã lộ.
+For instance, once a V1 key is declared compromised and V1 acceptance is forbidden, an N-1 backend that still passes V1 is an **invalid rollback target**. Solutions include shipping N+2 to fix V2 canonicalization, or temporarily blocking sensitive operations while deploying the patch. Returning a controlled `503` is safer than returning `200` on requests signed with a compromised secret.
 
-## 3. Bất biến bảo mật không được rollback
+## 3. Security Invariants That Must Never Be Rolled Back
 
-Trước khi thiết kế bất kỳ nút “rollback”, cần ghi **invariants** thành test và điều kiện chặn triển khai.
+Before designing any "rollback" switch, encode **invariants** as tests and deployment gates.
 
-### 3.1. Những điều kiện xác thực bắt buộc
+### 3.1. Mandatory authentication guarantees
 
-Đối với request thuộc phạm vi HMAC:
+For requests within HMAC scope:
 
-1. **MAC phải hợp lệ** với canonical bytes đúng version, đúng method/URI/header/body theo contract. Không bỏ trường ký để khắc phục lỗi mismatch.
-2. **Shared secret phải đúng scope** client/tenant/key ID; không thử tất cả secret hoặc các tenant khác đến khi tag khớp.
-3. **Key state phải còn hợp lệ**: `REVOKED` hoặc `EXPIRED` không được quay lại `ACTIVE` chỉ do rollback phần mềm/cấu hình.
-4. **Suite/algorithm phải được policy cho phép**, không dùng client capability header để vượt qua server-side allowlist.
-5. **Timestamp** là dữ liệu đã ký, được kiểm độ mới theo trusted clock và policy. Không chấp nhận cửa sổ thời gian vô hạn.
-6. **Nonce đã ký** phải được reserve nguyên tử trên replay store dùng chung; không tái sử dụng do mất trạng thái hoặc failover.
-7. Nếu key store/replay store không đủ tin cậy, **fail closed**; không tạo authenticated principal khi dependency lỗi.
-8. **Gateway assertion** chỉ được tin khi xuất phát từ verifier được xác thực và ràng buộc đúng trust boundary; không tin header do client tự đặt.
-9. Chỉ tạo `Authentication` sau khi toàn bộ xác thực HMAC đạt; **authorization** vẫn kiểm authority/scopes riêng.
-10. Mọi ingress, route alias và node thuộc phạm vi phải thực thi cùng chính sách tối thiểu.
+1. **MAC must be valid** over the versioned canonical bytes covering exact method/URI/headers/body per contract. Never drop signed fields to work around mismatches.
+2. **Shared secret must match exact scope** (client/tenant/key ID); never iterate through all secrets or other tenants until a tag matches.
+3. **Key state must be valid:** `REVOKED` or `EXPIRED` must never revert to `ACTIVE` via a software or config rollback.
+4. **Suite/algorithm must be policy-permitted;** never let a client capability header bypass the server-side allowlist.
+5. **Timestamp** must be signed and checked for freshness against a trusted clock and policy. Never allow an unbounded time window.
+6. **Signed nonce** must be atomically reserved in the shared replay store; never permit reuse due to lost state or failover.
+7. If key store or replay store is untrusted/unavailable, **fail closed**; never establish an authenticated principal when dependencies fail.
+8. **Gateway assertions** may be trusted only from an authenticated verifier bound to the proper trust boundary; never trust client-supplied headers.
+9. Establish `Authentication` only after full HMAC verification passes; **authorization** still checks authorities/scopes independently.
+10. Every ingress, route alias, and node in scope must enforce the same minimum baseline policy.
 
-Rollback **không được** biến 401 do chữ ký sai thành 200, 403 do thiếu quyền thành 200 hoặc lỗi replay store thành request được chấp nhận.
+Rollback **must never** turn `401` bad-signature rejections into `200`, `403` insufficient-permission rejections into `200`, or replay-store failures into accepted requests.
 
-### 3.2. Vì sao “khôi phục secret cũ” rất nguy hiểm?
+### 3.2. Why "restoring old secrets" is so dangerous
 
-Giả sử key V1 bị lộ. Dù HMAC-SHA256 còn đúng về mặt thuật toán, attacker đã biết secret có thể tạo request mới với timestamp và nonce mới. Việc phục hồi key V1 để chữa lỗi client cũ sẽ mở lại khả năng giả mạo.
+Suppose a V1 key leaks. Even though HMAC-SHA256 remains mathematically sound, an attacker holding the secret can mint fresh requests with new timestamps and nonces. Re-enabling the V1 key to fix old client errors reopens full forgery capability.
 
-Vì vậy:
+Therefore:
 
-- **Revoke là quyết định bảo mật**, không phải một phần version application cần tự đảo ngược.
-- Nếu cần thay đổi trạng thái credential, bắt buộc security owner phê duyệt theo threat model, audit và bằng chứng; **không tự động undo revoke**.
-- Khi key bị lộ, phải phát hành credential mới qua kênh an toàn, đánh giá client impact, không tái dùng secret vì “chưa kịp update”.
-- Rollback binary phải đọc chính sách key đang có hiệu lực; không mang theo một snapshot credential cũ trong artifact/container.
-- Nếu cache giữ key cũ, cần kiểm TTL/invalidation và giới hạn thời gian revoke có hiệu lực.
+- **Revocation is a security decision**, not an application version toggle to auto-undo.
+- Changing credential state back requires security-owner approval against the threat model, auditing, and evidence; **never auto-undo revocations**.
+- On key leak, issue fresh credentials over a secure channel and assess client impact—never reuse exposed secrets "because clients haven't updated yet."
+- Binary rollbacks must read the active key policy; never bake old credential snapshots into artifacts/containers.
+- Where caches retain keys, verify TTLs, invalidations, and maximum revocation propagation windows.
 
-**Security policy là sàn tối thiểu**, không phải một biến được tự động hạ khi SLO giảm.
+**Security policy is the minimum floor**, not a dial to turn down automatically whenever SLOs dip.
 
-## 4. Ví dụ migration HMAC-V1 sang HMAC-V2
+## 4. Example Migration: HMAC-V1 to HMAC-V2
 
-Bài sử dụng hai suite minh họa, **không phải chuẩn mặc định của Spring Security**.
+This lesson uses two illustrative suites, **not Spring Security defaults**.
 
-| Thuộc tính | HMAC-V1 | HMAC-V2 |
+| Property | HMAC-V1 | HMAC-V2 |
 | --- | --- | --- |
 | Algorithm | HMAC-SHA256 | HMAC-SHA512 |
 | Java JCA name | `HmacSHA256` | `HmacSHA512` |
-| Tag | 32 byte | 64 byte |
-| Encoding | Base64 chuẩn của tag đầy đủ | Base64 chuẩn của tag đầy đủ |
+| Tag | 32 bytes | 64 bytes |
+| Encoding | Standard Base64 of full tag | Standard Base64 of full tag |
 | Canonical version | `HMAC-V1` | `HMAC-V2` |
-| Signed data | Method, public URI/authority, selected headers, body digest, timestamp, nonce | Cùng các nhóm dữ liệu, nhưng version/algorithm được ràng buộc rõ |
-| Key ID | Key V1 theo credential scope | Key V2 theo credential scope |
-| Replay guard | Nonce store dùng chung, atomic | Nonce store dùng chung, atomic |
-| Server policy | Legacy trong giai đoạn chuyển tiếp, tùy client | Preferred/required cho cohort mới |
+| Signed data | Method, public URI/authority, selected headers, body digest, timestamp, nonce | Same data groups, with explicit version/algorithm binding |
+| Key ID | V1 key per credential scope | V2 key per credential scope |
+| Replay guard | Shared atomic nonce store | Shared atomic nonce store |
+| Server policy | Transitional legacy per client | Preferred/required for migrated cohorts |
 
-Tên suite và bộ signed fields chỉ là ví dụ cho một contract versioned. Trong production, nếu V2 đổi cách canonicalize URI hoặc body digest, phải có golden vectors và lộ trình migration riêng. HMAC-SHA512 không tự khắc phục lỗi signature coverage thiếu method/body hoặc lộ shared secret.
+Suite names and signed fields are merely an example versioned contract. In production, if V2 changes URI canonicalization or body digest calculation, you need dedicated golden vectors and a dedicated migration plan. HMAC-SHA512 alone does not cure missing method/body coverage or leaked shared secrets.
 
-### 4.1. Các pha triển khai có thể đảo ngược ở mức nào?
+### 4.1. How reversible is each rollout phase?
 
 ```mermaid
 flowchart LR
-    A["A: Baseline V1"] --> B["B: Deploy verifier dual-support"]
-    B --> C["C: Provision key V2 + canary signer"]
+    A["A: Baseline V1"] --> B["B: Deploy dual-support verifier"]
+    B --> C["C: Provision V2 key + canary signer"]
     C --> D["D: Migrate client cohorts"]
     D --> E["E: Pin min-suite V2"]
     E --> F["F: Sunset V1 + revoke old key"]
-    B -. "Có thể traffic rollback nếu policy còn cho V1" .-> A
-    C -. "Dừng canary hoặc quay lại client V1 nếu được phép" .-> B
-    D -. "Rollback theo cohort có policy gate" .-> C
-    E -. "Không tự động mở lại V1" .-> E
-    F -. "Không hồi sinh revoked key" .-> F
+    B -. "Traffic rollback possible while policy permits V1" .-> A
+    C -. "Halt canary or revert client to V1 if permitted" .-> B
+    D -. "Cohort rollback with policy gate" .-> C
+    E -. "Never auto-reopen V1" .-> E
+    F -. "Never resurrect revoked key" .-> F
 ```
 
-| Pha | Trạng thái | Rollback có thể chấp nhận | Điều cần tránh |
+| Phase | State | Acceptable rollback | What to avoid |
 | --- | --- | --- | --- |
-| A — V1 baseline | Chỉ V1 đã được chấp nhận | Quay lại baseline nếu chưa có thay đổi bảo mật buộc V2 | Dùng baseline không còn đáp ứng policy. |
-| B — Verifier hỗ trợ V1+V2 | Client vẫn ký V1; backend mới đọc được V2 | Rollback deployment mới nếu V1 vẫn được phép và chưa có client dùng V2 | Rút V2 verifier khi đã có request V2 từ client. |
-| C — Provision V2 + canary | Một nhóm nhỏ ký V2 | Dừng canary; dùng V1 **chỉ khi key/policy còn hợp lệ** | Tự đổi signer xuống V1 khi gặp 401. |
-| D — Migrating cohorts | V1/V2 hoạt động đồng thời | Chuyển cohort về đường an toàn có tương thích và phê duyệt | Đưa V2-only client vào backend chỉ hiểu V1. |
-| E — Pin minimum V2 | Một nhóm client bị cấm dùng V1 | Roll forward sửa V2 hoặc cô lập cohort | Tự nới `minSuite` xuống V1 để tăng 2xx. |
-| F — Sunset/revoke V1 | V1 hết hiệu lực, key cũ thu hồi | Không rollback policy/key; chỉ rollback những thành phần vẫn giữ V2 đúng | Khôi phục key revoked hay bật legacy suite do rollout fail. |
+| A — V1 baseline | Only V1 accepted | Revert to baseline if no security mandate requires V2 | Using a baseline that violates current policy. |
+| B — Verifier supports V1+V2 | Clients still sign V1; new backend reads V2 | Roll back new deploy if V1 allowed and no V2 clients active | Pulling V2 verifier while clients already send V2. |
+| C — Provision V2 + canary | Small cohort signs V2 | Stop canary; use V1 **only if keys/policy remain valid** | Auto-downgrading signer to V1 on 401s. |
+| D — Migrating cohorts | V1/V2 active concurrently | Move cohort to a compatible, approved safe path | Routing V2-only clients to V1-only backends. |
+| E — Pin minimum V2 | Cohort banned from V1 | Roll forward fixing V2 or isolate cohort | Lowering `minSuite` to V1 to boost 2xx. |
+| F — Sunset/revoke V1 | V1 retired, old keys revoked | Never roll back policy/keys; roll back only components keeping V2 intact | Restoring revoked keys or legacy suites on deploy failure. |
 
-**Một đợt migration có “point of no safe return” đối với chính sách legacy**: từ lúc V1 bị cấm vì rủi ro đã xác nhận, mọi bản quay lại phải giữ điều kiện cấm đó. Điều này không cấm rollback code hoàn toàn; nó cấm **rollback làm mất bảo vệ**.
+**A migration has a "point of no safe return" for legacy policy:** once V1 is banned for confirmed risk, every fallback target must uphold that ban. This does not ban code rollbacks altogether; it bans **rollbacks that drop protection**.
 
-### 4.2. Capability không phải quyền chọn
+### 4.2. Capability is not authorization
 
-Client có thể biết cách ký V1 và V2. Nhưng `supportedByClient={V1,V2}` khác với `allowedByServerForCredential={V2}`. Một header `X-Client-Capabilities` chưa xác thực không thể tự mở lại V1. Nếu V2 request trả 401, nguyên nhân có thể là MAC, timestamp, nonce, key hoặc gateway — không phải tín hiệu để thử V1 tự động.
+A client may know how to sign both V1 and V2. However, `supportedByClient={V1,V2}` differs from `allowedByServerForCredential={V2}`. An unauthenticated `X-Client-Capabilities` header cannot reopen V1. If a V2 request returns `401`, the cause could be MAC, timestamp, nonce, key, or gateway—never an invitation to automatically retry V1.
 
-## 5. Compatibility matrix trước khi thiết kế rollback
+## 5. Compatibility Matrix Before Designing Rollback
 
-Rollback an toàn đòi hỏi **biết ai còn gửi gì và ai có thể verify cái đó**. Một matrix cần được chốt trước mỗi giai đoạn.
+Safe rollback requires **knowing who sends what and who can verify it**. Lock down a matrix before each phase.
 
-| Client | Suite / key | Gateway | Backend | Server policy | Kỳ vọng |
+| Client | Suite / key | Gateway | Backend | Server policy | Expected outcome |
 | --- | --- | --- | --- | --- | --- |
-| SDK cũ | V1 / key V1 active | G1 dual | B1 dual | V1 còn cho cohort này | Pass với nonce mới và quyền đúng. |
-| SDK mới | V2 / key V2 active | G1 dual | B1 dual | V2 cho phép | Pass. |
-| SDK mới | V2 / key V2 active | G1 dual | B0 V1-only | V2 yêu cầu | **Không tương thích**, không đưa traffic V2 đến B0. |
-| SDK cũ | V1 / key V1 revoked | G1 dual | B1 dual | V1/key bị cấm | Reject **dù MAC chính xác**. |
-| SDK mới | V1 / key V2-only | G1 dual | B1 dual | Key chỉ cho V2 | Reject key/suite mismatch. |
-| SDK mới | V2 / key V2 active | G0 V1-only | B1 dual | V2 cho phép | Gateway path không sẵn sàng, phải chặn rollout. |
-| SDK mới | V2 | G1 path rewrite mới | B1 dùng URI cũ | V2 cho phép | Signature mismatch nếu public target không được bảo toàn. |
-| SDK mới | V2 | G1 verify HMAC, backend nhận assertion | Backend chỉ tin authenticated gateway | V2 cho phép | Pass khi trust boundary đúng; direct bypass bị chặn. |
-| SDK mới | V2 | G1 dual | B1 dual | Replay store unavailable | Fail closed, không xử lý nghiệp vụ. |
-| SDK mới | V2 | G1 dual | B1 dual | MAC đúng, thiếu authority | 403, không phải signature failure. |
+| Old SDK | V1 / active V1 key | G1 dual | B1 dual | V1 still allowed for cohort | Passes with fresh nonce and valid permissions. |
+| New SDK | V2 / active V2 key | G1 dual | B1 dual | V2 permitted | Passes. |
+| New SDK | V2 / active V2 key | G1 dual | B0 V1-only | V2 required | **Incompatible**; never route V2 traffic to B0. |
+| Old SDK | V1 / revoked V1 key | G1 dual | B1 dual | V1/key banned | Rejected **even with exact MAC**. |
+| New SDK | V1 / V2-only key | G1 dual | B1 dual | Key restricted to V2 | Rejected for key/suite mismatch. |
+| New SDK | V2 / active V2 key | G0 V1-only | B1 dual | V2 permitted | Gateway path not ready; block rollout. |
+| New SDK | V2 | G1 new path rewrite | B1 uses old URI | V2 permitted | Signature mismatch unless public target is preserved. |
+| New SDK | V2 | G1 verifies HMAC, backend takes assertion | Backend trusts only authenticated gateway | V2 permitted | Passes when trust boundary holds; direct bypass blocked. |
+| New SDK | V2 | G1 dual | B1 dual | Replay store unavailable | Fails closed; zero business execution. |
+| New SDK | V2 | G1 dual | B1 dual | Valid MAC, lacks authority | `403`, not signature failure. |
 
-Mỗi hàng cần test **với timestamp và nonce mới** khi đo positive compatibility. Nếu gửi lại chính một signed request qua hai backend trong cùng replay namespace, node thứ hai có thể trả 401 do replay **đúng**, không phải incompatibility.
+Test every positive compatibility row **with fresh timestamps and nonces**. Sending the same signed request across two backends sharing a replay namespace causes the second node to return `401` for **valid** replay protection, not incompatibility.
 
-### 5.1. Ai sở hữu quyết định?
+### 5.1. Who owns the decision?
 
-Quyết định rollback phải bao gồm:
+Rollback decisions must involve:
 
-- **Security owner:** chấp nhận hay từ chối đích rollback theo minimum suite, key state và threat model.
-- **API/backend owner:** bảo đảm verifier, security chain và handler tương thích.
-- **Gateway/platform owner:** bảo đảm edge policy, TLS, routing, trusted forwarding và direct-backend protection.
-- **Credential owner:** giám sát revoke/rotation và scope của shared secrets.
-- **SRE/incident commander:** chịu trách nhiệm điều phối, canary, dừng/khôi phục và đánh giá ảnh hưởng.
-- **Client/partner owner:** điều phối SDK/provisioning theo cohort, chuẩn bị phương án xử lý incompatibility.
+- **Security owner:** approves or rejects rollback targets based on minimum suite, key state, and threat model.
+- **API/backend owner:** ensures verifier, security chain, and handlers remain compatible.
+- **Gateway/platform owner:** ensures edge policy, TLS, routing, trusted forwarding, and direct-backend protection.
+- **Credential owner:** governs revocation/rotation and shared-secret scopes.
+- **SRE/incident commander:** coordinates execution, canaries, abort/recovery, and impact assessment.
+- **Client/partner owner:** coordinates cohort SDKs/provisioning and incompatibility mitigation.
 
-Một runbook không nên cho deploy pipeline tự động “re-enable V1 for everyone” khi thấy 401 tăng. Nếu một thao tác có thể nới security policy, cần **kiểm soát thay đổi riêng**, có audit và phê duyệt phù hợp.
+A runbook must never let a deploy pipeline automatically "re-enable V1 for everyone" when `401`s spike. Any action capable of relaxing security policy needs **dedicated change control**, auditing, and explicit approval.
 
-## 6. Kiến trúc tách code rollback khỏi policy rollback
+## 6. Architecture Separating Code Rollback from Policy Rollback
 
-### 6.1. Không gói toàn bộ security policy vào binary cũ
+### 6.1. Never bake all security policy into old binaries
 
-Ví dụ version N+1 có thể hỗ trợ cả V1 và V2; sau sunset V1, policy trung tâm cấm V1. Nếu binary N còn hard-code `allowV1=true`, rollback N có thể mở lại V1 bất chấp policy hiện hành.
+Suppose version N+1 supports V1 and V2; after V1 sunset, central policy bans V1. If binary N still hard-codes `allowV1=true`, rolling back to N reopens V1 regardless of current policy.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Có nguồn chính sách có thẩm quyền theo client/tenant/key/route/suite/time, được kiểm quyền và audit.
-- Mỗi verifier chỉ xử lý suite **vừa được implementation hỗ trợ vừa được policy cho phép**.
-- Key state và revocation được kiểm từ nguồn tin cậy với freshness/invalidation phù hợp.
-- Rollback binary **không thể** tự nới minimum policy; nếu binary không thực thi được policy hiện hành, nó **không đạt readiness** để phục vụ protected traffic.
-- Các verifier có cơ chế phản ứng khi policy store unavailable: không dùng cached allow-all hoặc default V1.
-- Quá trình deploy kiểm policy compatibility **trước khi chuyển traffic** và giám sát drift giữa các node.
+- Maintain an authoritative policy source scoped by client/tenant/key/route/suite/time, with access control and auditing.
+- Each verifier processes only suites **both supported by the implementation and allowed by policy**.
+- Key state and revocations are read from a trusted source with proper freshness/invalidation.
+- Binary rollback **cannot** lower minimum policy; if a binary cannot enforce current policy, it **fails readiness** for protected traffic.
+- Verifiers define fail-closed handling when the policy store is unavailable: never default to allow-all or legacy V1.
+- Deployments verify policy compatibility **before shifting traffic** and monitor drift across nodes.
 
-Cần phân biệt policy **cache còn trong hạn** với policy **stale không còn đáng tin**. Khi có yêu cầu thu hồi key khẩn, một cache chưa invalidated có thể không chấp nhận được dù TTL còn dài. Thỏa thuận về revoke SLA và behavior khi không liên hệ được policy authority phải là một phần thiết kế.
+Distinguish **cached policy within valid TTL** from **stale untrusted policy**. During emergency key revocation, un-invalidated caches are unacceptable even with long TTLs. Revocation SLAs and behavior when disconnected from policy authority must be designed explicitly.
 
-### 6.2. Một quy tắc lựa chọn suite
+### 6.2. Suite selection rule
 
 ```text
 effectiveAllowedForRequest =
@@ -207,11 +207,11 @@ AND timestamp within freshness window
 AND nonce atomically reserved
 ```
 
-Đây là mô hình điều kiện, không phải một cách cho phép client tự chọn dữ liệu server policy. `request.suite` và `keyId` trước khi verify chỉ là **lookup hints chưa được tin cậy**; chỉ sau MAC và các điều kiện bảo mật mới tạo authenticated principal.
+This models the required conditions, not a client-driven server policy selection. Pre-verification `request.suite` and `keyId` are only **untrusted lookup hints**; the authenticated principal is established only after MAC and all security checks pass.
 
-### 6.3. Configuration generation và chống khôi phục policy cũ
+### 6.3. Configuration generation and preventing policy reversion
 
-Khi policy cần đồng bộ qua nhiều node, có thể gắn version/generation:
+When policies sync across nodes, attach versions/generations:
 
 ```yaml
 policy_generation: 83
@@ -224,39 +224,39 @@ credential_revocations:
 effective_at: '2026-12-02T00:00:00Z'
 ```
 
-Dữ liệu chỉ minh họa; trong hệ thống thật các định danh và key state có thể nằm ở credential service và policy là tập có scope rõ hơn. **Không** hard-code production secret trong cấu hình này.
+Values are illustrative; real systems may keep identifiers and key states in a credential service with finer-grained policies. **Never** hard-code production secrets in this config.
 
-Nếu một binary cũ chỉ hiểu policy schema thế hệ trước, có hai lựa chọn an toàn: **không route traffic vào binary đó**, hoặc cập nhật binary/cầu tương thích để nó **thực thi toàn bộ policy mới**. Đừng bỏ qua field không hiểu rồi mặc định allow.
+If an older binary understands only a prior policy schema, there are two safe options: **route no traffic to that binary**, or update the binary/shim to **enforce all new policy fields**. Never ignore unknown fields and default to allow.
 
-Lưu ý: chỉ lưu số `policy_generation` trong một config file có thể bị rollback **không đủ chống rollback**. Cần nguồn policy tin cậy có quyền ghi hạn chế, audit, state so sánh không bị cùng thao tác rollback xóa đi và fail-closed semantics. Khi policy source bị khôi phục từ snapshot cũ, một counter trên chính snapshot đó cũng có thể bị lùi. Hệ thống cần một ranh giới chống rollback độc lập hoặc quy trình kiểm duyệt khôi phục trạng thái tương ứng.
+Note: storing `policy_generation` inside a rollback-prone config file **is not sufficient anti-rollback protection**. You need a trusted policy source with restricted write access, auditing, external floor state not wiped by the same rollback, and fail-closed semantics. If a policy store is restored from an old snapshot, any counter inside that snapshot rolls back too. Systems need an independent anti-rollback boundary or controlled state-restoration governance.
 
-## 7. Không rollback trạng thái nonce store
+## 7. Never Roll Back Nonce Store State
 
-HMAC xác minh tính toàn vẹn request không ngăn một người có bản request đã ký **phát lại y nguyên** khi timestamp còn hợp lệ. Chống replay thường dùng nonce có chữ ký và một shared store với thao tác atomic insert-if-absent.
+HMAC proves request integrity, not uniqueness against an attacker **replaying an exact captured signed request** within the timestamp window. Anti-replay usually pairs a signed nonce with an atomic insert-if-absent operation in a shared store.
 
 ```text
 SET replay:<scoped-credential>:<nonce> 1 NX PX <ttlMillis>
 ```
 
-`NX` chỉ tạo key mới khi chưa có, `PX` đặt TTL trong cùng thao tác. Namespace cần theo credential/client scope đã xác minh; không cho phép giá trị `X-Client-Id` chưa kiểm MAC tự xác định một không gian replay có quyền cao hơn.
+`NX` creates the key only if absent, and `PX` sets TTL atomically. Namespace must use the verified credential/client scope; never let an unverified `X-Client-Id` choose a higher-privilege replay space.
 
-### 7.1. Restore Redis snapshot có thể mở replay
+### 7.1. Restoring a Redis snapshot can reopen replay
 
-Giả sử request R được server chấp nhận lúc 12:00:00 và nonce đã ghi. Sau deploy lỗi, nhóm vận hành **restore Redis về snapshot 11:59:00**. Bản snapshot không chứa nonce của R; nếu timestamp của R vẫn nằm trong freshness window, bản sao R có thể tiếp tục được chấp nhận.
+Suppose request `R` is accepted at 12:00:00 and its nonce recorded. After a bad deploy, operators **restore Redis to an 11:59:00 snapshot**. That snapshot lacks `R`'s nonce; while `R`'s timestamp stays within the freshness window, copies of `R` can be accepted again.
 
-Vì vậy:
+Therefore:
 
-- Không rollback replay store như một bộ cache vô hại.
-- Không xóa/bỏ qua nonce namespace khi chuyển V1 ↔ V2 mà chưa chứng minh tính đúng.
-- Không dùng nonce store local theo node trong lúc rollback để “tránh phụ thuộc Redis”.
-- Nếu mất tính toàn vẹn replay state, protected operations cần **fail closed hoặc containment** cho đến khi có cơ chế khôi phục an toàn.
-- Phải đánh giá các request đã được chấp nhận kể từ snapshot và ảnh hưởng nghiệp vụ, gồm idempotency/transaction side effects.
+- Never treat the replay store as a harmless cache to roll back.
+- Never clear or bypass nonce namespaces when switching V1 ↔ V2 without proving safety.
+- Never fall back to per-node local nonce caches during rollback to "avoid Redis dependency."
+- If replay-store integrity is lost, protected operations must **fail closed or enter containment** until safe recovery is established.
+- Audit all requests accepted since the snapshot and their business impacts, including idempotency/transaction side effects.
 
-Nếu client retry request đã ký với **nonce mới**, nó có thể được xác thực hợp lệ và **vẫn gây side effect trùng**. Nonce không thay idempotency key nghiệp vụ.
+If a client retries a signed request with a **fresh nonce**, it can authenticate validly and **still cause duplicate side effects**. Nonces never replace business idempotency keys.
 
-### 7.2. Cửa sổ timestamp và TTL nonce
+### 7.2. Timestamp windows and nonce TTL
 
-Giả sử cho phép timestamp quá khứ tối đa 300 giây và tương lai tối đa 30 giây. Một nonce lần đầu được reserve khi timestamp đang ở tương lai 30 giây có thể cần được giữ **330 giây hoặc lâu hơn** (cộng giới hạn skew giữa verifier và margin).
+Suppose policy allows timestamps up to 300 seconds in the past and 30 seconds in the future. A nonce first reserved when its timestamp sits 30 seconds in the future may need retention for **330 seconds or longer** (plus inter-verifier skew bounds and margin).
 
 ```text
 minimum_nonce_ttl >= maxPast + maxFuture
@@ -264,23 +264,23 @@ minimum_nonce_ttl >= maxPast + maxFuture
                      + operationalMargin
 ```
 
-Đây là **ước lượng bảo thủ để thiết kế**, không thay việc chứng minh với clock/store thực và expiry semantics. Nếu rollback code đồng thời làm giảm TTL về 300 giây, một request có thể còn hợp lệ sau khi nonce đã bị quên. Cần regression test TTL, shared store, multi-node race và Redis eviction/failover.
+This is a **conservative design estimate**, not a substitute for proving real clock/store expiry behavior. If a code rollback drops TTL back to 300 seconds, a valid request can remain acceptable after its nonce expires. Add regression tests for TTL, shared stores, multi-node races, and Redis eviction/failover.
 
-### 7.3. Có đổi nonce namespace khi đổi key/suite không?
+### 7.3. Should nonce namespaces change with keys/suites?
 
-Không có quy tắc chung rằng nonce namespace **phải** chứa suite. Nó phụ thuộc protocol, credential scope, yêu cầu chống phát lại chéo suite và khả năng reuse key.
+There is no universal rule that nonce namespaces **must** embed the suite. It depends on protocol, credential scope, cross-suite replay requirements, and key reuse.
 
-- Nếu V1 và V2 dùng **hai key riêng** với key ID khác nhau, namespace theo credential có thể phù hợp.
-- Nếu cùng shared secret được dùng trong giai đoạn chuyển tiếp, cần thiết kế rõ domain separation, suite binding, nonce uniqueness và khả năng phát lại qua hai format.
-- Không tự thêm/bỏ thành phần suite khỏi Redis key chỉ để tránh `NONCE_REPLAY` khi rollback.
-- Giữ các nonce đã reserve của cả V1 và V2 còn hiệu lực trong thời gian chúng có thể được chấp nhận theo policy.
-- Không biến một mismatch giữa replay namespaces thành lý do bỏ kiểm nonce.
+- If V1 and V2 use **two separate keys** with distinct key IDs, credential-scoped namespaces may fit.
+- If the same shared secret spans the transition, explicitly design domain separation, suite binding, nonce uniqueness, and cross-format replay defense.
+- Never add or strip suite segments from Redis keys merely to silence `NONCE_REPLAY` during rollback.
+- Keep reserved V1 and V2 nonces valid as long as either may still be accepted under policy.
+- Never use namespace mismatches as an excuse to skip nonce checks.
 
-Mọi thay đổi namespace là **thay đổi bảo mật của giao thức xác thực**, phải có threat model và tests.
+Any namespace change is a **security protocol change** requiring a threat model and tests.
 
-## 8. Rollback key rotation: các trạng thái không đối xứng
+## 8. Key Rotation Rollback: Asymmetric State Transitions
 
-Key rotation thường theo vòng đời:
+Key rotation typically follows this lifecycle:
 
 ```mermaid
 stateDiagram-v2
@@ -292,30 +292,30 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-Sơ đồ minh họa một chính sách, không bắt buộc mọi nền tảng dùng đúng tên trạng thái. Về nguyên tắc, từ `REVOKED` quay lại `ACTIVE` không được coi là thao tác rollback kỹ thuật tự động.
+This diagram illustrates one policy; not all platforms use identical state names. As a rule, transitioning from `REVOKED` back to `ACTIVE` is never an automatic technical rollback.
 
-| Tình huống | Có thể rollback gì? | Không được rollback gì? |
+| Scenario | What may be rolled back? | What must never be rolled back? |
 | --- | --- | --- |
-| SDK mới ký sai do canonicalization | Rollback signer cho cohort nếu key cũ vẫn được phép, hoặc roll forward sửa signer. | Không khôi phục key đã bị lộ/revoked. |
-| Client chưa nhận key V2 | Dừng chuyển cohort, sửa provisioning; giữ client trên key V1 trong cửa sổ hỗ trợ còn hợp lệ. | Không cho client dùng key khác tenant hoặc bỏ key lookup. |
-| Backend chưa cập nhật key cache | Sửa invalidation/readiness, rollback routing sang backend tương thích. | Không mở stale key vĩnh viễn. |
-| Key cũ bị phát hiện lộ trong log | Rotate/revoke key, cô lập log, kiểm audit. | Không đưa key cũ trở lại chỉ vì 401 tăng. |
-| Verify-only overlap kết thúc | Điều chỉnh rollout schedule trước cutoff nếu policy chưa cấm, có phê duyệt. | Không kéo dài verify-only sau revoke vì security incident. |
-| Secret store unavailable | Containment, khôi phục store, fail closed. | Không dùng shared hard-coded fallback secret từ bản cũ. |
+| New SDK signs invalid canonicalization | Roll back signer for cohort if old key still allowed, or roll forward fixing signer. | Never restore leaked/revoked keys. |
+| Client missed V2 key provisioning | Pause cohort move, fix provisioning; keep client on V1 key within valid grace window. | Never let client use another tenant's key or skip key lookup. |
+| Backend missed key cache update | Fix invalidation/readiness, route back to compatible backend. | Never leave stale keys open indefinitely. |
+| Old key discovered leaked in logs | Rotate/revoke key, isolate logs, audit. | Never re-enable old key just because 401s rose. |
+| Verify-only overlap expired | Adjust rollout schedule pre-cutoff if policy allows, with approval. | Never extend verify-only after security-incident revocation. |
+| Secret store unavailable | Containment, restore store, fail closed. | Never fall back to hardcoded shared secrets from old builds. |
 
-Key ID và thuật toán/contract version là **hai trục khác nhau**. Một key V2-only không được dùng để tính lại request V1 chỉ vì cả hai đều là HMAC. Server phải ràng buộc allowed suite theo key metadata.
+Key ID and algorithm/contract version are **two distinct axes**. A V2-only key must not be used to verify V1 requests merely because both use HMAC. The server must bind allowed suites in key metadata.
 
-### 8.1. Không dùng snapshot secret store cũ làm rollback plan
+### 8.1. Never use an old secret-store snapshot as a rollback plan
 
-Một snapshot cũ có thể thiếu revocation mới, chứa secret đã bị thu hồi hoặc permission rộng hơn. Nếu cần khôi phục secret manager, phải có **quy trình phục hồi trạng thái bảo mật** riêng, audit và xác minh revocations; không mặc định restore một bản backup là quay về trạng thái được phép chấp nhận request.
+An old snapshot can omit recent revocations, hold compromised secrets, or carry broader permissions. Restoring a secret manager requires a dedicated **security state recovery procedure** with audits and revocation verification—never assume restoring a backup yields a safe acceptance state.
 
-## 9. Rollback proxy/gateway không làm sai canonical target
+## 9. Proxy/Gateway Rollback Without Breaking Canonical Targets
 
-Một migration có thể đồng thời đổi ingress, TLS termination, upstream HTTP version hoặc strip path prefix. Khi rollback gateway, phải xác định **điểm xác minh HMAC có thẩm quyền**.
+A migration may simultaneously alter ingress, TLS termination, upstream HTTP version, or path prefix stripping. When rolling back a gateway, identify the **authoritative HMAC verification point**.
 
-### Ví dụ
+### Example
 
-Client ký request:
+Client signs:
 
 ```text
 POST /public/api/orders?source=partner
@@ -324,206 +324,206 @@ X-Timestamp: 2026-12-02T03:00:00Z
 X-Nonce: <unique test nonce>
 ```
 
-Gateway mới strip `/public` thành `/api/orders` trước backend. Nếu backend tái dựng canonical URI từ path sau rewrite thay vì **public target đã được ký** theo contract, signature mismatch có thể tăng.
+The new gateway strips `/public` to `/api/orders` before the backend. If the backend builds the canonical URI from the rewritten path instead of the **signed public target** specified by contract, signature mismatches spike.
 
-Rollback route rewrite có thể giúp **nếu** trạng thái cũ còn đúng contract và trust boundary. Nhưng nếu backend mới chỉ hỗ trợ target dạng mới, rollback gateway đơn lẻ có thể tạo loại mismatch khác.
+Rolling back the route rewrite may help **if** the previous config still satisfies contract and trust boundaries. However, if the new backend expects only the new target shape, rolling back only the gateway creates a different mismatch.
 
-### Ba cách xác minh thường gặp
+### Three common verification patterns
 
-1. **Backend verify:** backend phải có nguồn public target/authority đáng tin được bảo toàn hoặc chuyển qua metadata được gateway xác thực. Không tin `X-Original-URI` từ client.
-2. **Gateway verify trước rewrite:** edge xác minh MAC + timestamp + nonce, rồi chuyển principal assertion qua đường có xác thực như mTLS/service authentication; backend vẫn kiểm authorization.
-3. **TLS passthrough:** backend nhận trực tiếp request ở mức TLS; vẫn phải kiểm routing, key state và replay policy.
+1. **Backend verifies:** the backend must obtain a trusted preserved public target/authority or authenticated metadata forwarded by the gateway. Never trust client-supplied `X-Original-URI`.
+2. **Gateway verifies before rewrite:** edge checks MAC + timestamp + nonce, then forwards a principal assertion over an authenticated channel like mTLS/service auth; backend still runs authorization.
+3. **TLS passthrough:** backend terminates TLS directly; still enforces routing, key state, and replay policy.
 
-**TLS termination không có nghĩa request đã xác thực HMAC.** Thay đổi mTLS, Host, `Forwarded` và `X-Forwarded-*` có thể đổi trust boundary; rollback phải test spoofed forwarding headers, direct-backend access và nhiều đường ingress.
+**TLS termination does not mean HMAC authentication passed.** Changing mTLS, `Host`, `Forwarded`, and `X-Forwarded-*` alters trust boundaries; rollback tests must cover spoofed forwarding headers, direct-backend access, and alternate ingresses.
 
-### Ma trận gateway regression
+### Gateway regression matrix
 
-| Thay đổi gateway | Positive test | Negative/security test |
+| Gateway change | Positive test | Negative/security test |
 | --- | --- | --- |
-| Strip prefix | Client ký public URI đúng, verifier nhận đúng byte contract. | Đổi signed path sau ký phải thất bại, không bỏ ký path. |
-| Query normalization | Known query vectors qua ingress thật. | Percent encoding/order/duplicate query bị thay phải đúng policy. |
-| Host/authority rewrite | Public Host và HTTP/2 `:authority` đúng tại verify point. | Forged `X-Forwarded-Host` không cấp quyền sửa canonical authority. |
-| Header forwarding | Signed headers được bảo toàn/chuẩn hóa theo grammar. | Duplicate signed header và identity assertion giả bị từ chối. |
-| Body compression/decompression | Body bytes được hash đúng tại điểm verify. | Ký body A gửi body B không được chấp nhận. |
-| HTTP/2 ↔ HTTP/1.1 | Contract tương thích hoặc có verify ở edge. | Không bypass qua method override/smuggling ambiguity. |
-| Retry upstream | Idempotency/replay behavior theo contract. | Cùng signed request không được gây side effect hai lần. |
-| TLS/mTLS reconfiguration | Trusted cert/identity hoạt động. | Cert không tin cậy/direct-backend bypass bị từ chối. |
+| Prefix stripping | Client signs public URI, verifier receives exact contract bytes. | Altering signed path after signing fails; never drop path signing. |
+| Query normalization | Known query vectors pass through real ingress. | Altered percent-encoding/order/duplicates behave strictly per policy. |
+| Host/authority rewrite | Public `Host` and HTTP/2 `:authority` accurate at verify point. | Forged `X-Forwarded-Host` cannot alter canonical authority. |
+| Header forwarding | Signed headers preserved/normalized per grammar. | Duplicate signed headers and forged identity assertions rejected. |
+| Body compression/decompression | Body bytes hashed properly at verify point. | Signing body A and sending body B rejected. |
+| HTTP/2 ↔ HTTP/1.1 | Contract compatible or verified at edge. | No bypass via method override/smuggling ambiguity. |
+| Upstream retries | Idempotency/replay behave per contract. | Same signed request never executes side effects twice. |
+| TLS/mTLS reconfiguration | Trusted certs/identities work. | Untrusted certs/direct-backend bypasses rejected. |
 
-Không “fix” rollback bằng cách bỏ method, URI, body digest hoặc header khỏi signed fields. Đó là **thay đổi coverage bảo mật**, không phải sửa tương thích.
+Never "fix" rollback by dropping method, URI, body digest, or headers from signed fields. That is a **security coverage reduction**, not a compatibility fix.
 
-## 10. Cách ra quyết định: rollback, roll forward hay containment?
+## 10. Decision Framework: Rollback, Roll Forward, or Containment?
 
-Quyết định dựa trên **security validity của trạng thái đích**, không dựa riêng vào tốc độ hồi phục.
+Decide based on the **security validity of the target state**, not solely recovery speed.
 
-| Triệu chứng | Hướng ưu tiên | Lý do |
+| Symptom | Preferred direction | Rationale |
 | --- | --- | --- |
-| Bản backend N+1 crash, N vẫn verify V1/V2 đúng policy hiện tại | Rollback binary hoặc traffic canary có kiểm chứng. | Có rollback target đáp ứng security invariants. |
-| Client V2 lỗi canonical serialization, V1 vẫn hợp lệ cho cohort đó | Có thể rollback client có kiểm soát; ưu tiên sửa signer/golden vector. | Không thay server min-suite khi policy còn cho V1. |
-| Client V2 lỗi nhưng cohort đã pin V2-only | Roll forward V2 hoặc containment. | Rollback V1 sẽ phá minimum suite. |
-| V1 secret bị lộ và bị revoke | Roll forward hoặc tạm chặn protected operation. | V1 không còn trạng thái bảo mật hợp lệ. |
-| Gateway mới rewrite sai signed URI, gateway cũ còn đúng trust boundary | Rollback gateway canary sau gateway contract tests. | Khôi phục canonical target mà không hạ auth assurance. |
-| Gateway cũ thiếu mTLS/identity assertion verification mới bắt buộc | Roll forward, không rollback gateway cũ. | Backward deployment sẽ mở trust boundary. |
-| Replay store timeout / state mất sau failover | Fail closed, khôi phục store an toàn; có thể traffic containment. | Không rollback về local nonce cache hoặc restore snapshot thiếu nonce. |
-| Policy server đang sai phạm vi client/tenant do config rollout | Rollback **phần policy sai** qua thay đổi được audit/security review, giữ revoke/minimum floor. | Cần phân biệt sửa nhầm cấu hình với mở lại policy cấm. |
-| p99 HMAC tăng sau nâng cấp JDK | Đo stage/CPU, rollback runtime nếu còn tương thích security policy. | Performance regression không tự cho phép bỏ MAC/replay. |
-| 403 tăng sau migration | Kiểm authority/principal mapping, sửa authz policy chính xác. | 403 không phải signature mismatch. |
-| 401 tăng do clock skew node | Khôi phục time source/cô lập node, không rollback crypto suite. | Nới timestamp window có thể làm tăng replay risk. |
+| Backend N+1 crashes; N enforces current V1/V2 policy accurately | Verified binary or traffic canary rollback. | Rollback target preserves all security invariants. |
+| V2 client fails canonical serialization; V1 remains policy-valid for cohort | Controlled client rollback; prioritize fixing signer/golden vector. | Do not lower server min-suite while policy permits V1. |
+| V2 client fails, cohort already pinned V2-only | Roll forward V2 or containment. | V1 rollback violates minimum suite. |
+| V1 secret leaked and revoked | Roll forward or temporarily block protected operation. | V1 is no longer a valid security state. |
+| New gateway mis-rewrites signed URI; old gateway holds valid trust boundary | Roll back gateway canary after gateway contract tests. | Restores canonical target without lowering auth assurance. |
+| Old gateway lacks newly required mTLS/identity-assertion verification | Roll forward; never roll back to old gateway. | Backward deployment opens the trust boundary. |
+| Replay store times out / state lost on failover | Fail closed, restore store safely; optional traffic containment. | Never fall back to local nonce caches or restore stale nonce snapshots. |
+| Server policy applied wrong client/tenant scope from config rollout | Roll back **only the erroneous policy scope** via audited/security-reviewed change, keeping revocations and minimum floor. | Distinguish fixing misconfiguration from reopening banned policies. |
+| HMAC p99 spikes after JDK upgrade | Profile stages/CPU, roll back runtime if security-compatible. | Performance regressions never justify dropping MAC/replay. |
+| `403`s spike post-migration | Check authority/principal mapping, fix authz policy precisely. | `403` is not a signature mismatch. |
+| `401`s spike from node clock skew | Fix time source / isolate node; do not roll back crypto suite. | Widening timestamp windows increases replay exposure. |
 
-### Cây quyết định
+### Decision tree
 
 ```mermaid
 flowchart TD
-    A["Migration gặp lỗi / SLO giảm"] --> B["Xác định lỗi: 401/403/5xx/latency/replay"]
-    B --> C{"Có bypass, key compromise hoặc policy violation?"}
-    C -->|Có| D["Containment + security incident response"]
-    D --> E["Không tự rollback key/min-suite"]
-    C -->|Không| F["Liệt kê rollback targets cụ thể"]
-    F --> G{"Target vẫn enforce min-suite, key revoke, replay và authz?"}
-    G -->|Không| H["Roll forward / từ chối có kiểm soát"]
-    G -->|Có| I["Compatibility + negative security tests"]
-    I --> J{"Tests và readiness trên mọi verify point PASS?"}
-    J -->|Không| H
-    J -->|Có| K["Canary rollback theo cohort/traffic"]
-    K --> L{"Metrics và invariants ổn định?"}
-    L -->|Không| D
-    L -->|Có| M["Tăng dần, giám sát và đóng change"]
+    A["Migration error / SLO drop"] --> B["Classify error: 401/403/5xx/latency/replay"]
+    B --> C{"Bypass, key compromise, or policy violation?"}
+    C -->|Yes| D["Containment + security incident response"]
+    D --> E["Never auto-rollback keys/min-suite"]
+    C -->|No| F["List specific rollback targets"]
+    F --> G{"Does target enforce min-suite, key revocations, replay, and authz?"}
+    G -->|No| H["Roll forward / controlled rejection"]
+    G -->|Yes| I["Compatibility + negative security tests"]
+    I --> J{"Tests and readiness PASS across all verify points?"}
+    J -->|No| H
+    J -->|Yes| K["Canary rollback by cohort/traffic"]
+    K --> L{"Metrics and invariants stable?"}
+    L -->|No| D
+    L -->|Yes| M["Expand gradually, monitor, close change"]
 ```
 
-Với sự cố đã chứng minh bypass hoặc key compromise, incident commander và security owner quyết định containment. Không chạy pipeline rollback tự động chưa có rào chắn security.
+For confirmed bypasses or key compromises, the incident commander and security owner drive containment. Never run automated rollback pipelines lacking security guardrails.
 
-## 11. Định nghĩa điểm rollback an toàn trước khi bắt đầu migration
+## 11. Defining Safe Rollback Targets Before Starting Migration
 
-Một rollback plan chất lượng phải được chuẩn bị **trước cutover**, không viết khi đang có sự cố.
+A solid rollback plan is written **before cutover**, not improvised during an outage.
 
-### 11.1. Hồ sơ baseline
+### 11.1. Baseline dossier
 
-Lưu các thông tin **không chứa secret**:
+Record **secret-free** facts:
 
-- Artifact/image digest của client SDK, gateway, backend verifier và security configuration.
-- Contract version, algorithm ID, canonical byte grammar và golden vector IDs.
-- Credential metadata: key ID, scope, state, allowed suites, effective/expiry times; **không lưu shared secret trong tài liệu rollout**.
-- Policy generation, minimum suite theo cohort và sunset/revocation milestones.
-- Replay store namespace schema, TTL, failover/eviction policy và cấu hình time sync.
-- Topology các điểm verify, ingress/Host/path rewrite, TLS/mTLS boundaries.
-- Baseline metrics p50/p95/p99, 401/403/5xx, key lookup/replay RTT và số lượng client theo suite.
-- Danh sách endpoint protected và expected authorities, bao gồm đường direct backend.
+- Artifact/image digests of client SDKs, gateways, backend verifiers, and security config.
+- Contract versions, algorithm IDs, canonical byte grammars, and golden vector IDs.
+- Credential metadata: key IDs, scopes, states, allowed suites, effective/expiry times; **never store shared secrets in rollout docs**.
+- Policy generation, per-cohort minimum suites, and sunset/revocation milestones.
+- Replay store namespace schema, TTL, failover/eviction policy, and time-sync configuration.
+- Topology of verification points, ingress/Host/path rewrites, TLS/mTLS boundaries.
+- Baseline p50/p95/p99 latencies, `401`/`403`/`5xx` rates, key lookup/replay RTTs, and client counts by suite.
+- Protected endpoints and expected authorities, including direct-backend paths.
 
-Nếu có nhiều region, baseline phải nói rõ mỗi region/node đang chạy gì. “Tất cả đều N+1” có thể không đúng trong rolling deploy.
+Across multiple regions, document what each region/node actually runs. "Everything is on N+1" is often false during rolling deploys.
 
-### 11.2. Tiêu chí bắt đầu rollback
+### 11.2. Rollback trigger criteria
 
-Ví dụ **minh họa**:
+**Illustrative** examples:
 
-- Tỷ lệ unexpected 401 trong **valid signed workload** vượt SLO/error budget hoặc baseline theo ngưỡng đã phê duyệt.
-- 5xx tăng do credential/replay store hay gateway rollout; trước tiên phải chứng minh nguyên nhân.
-- p99 authentication hoặc overall latency vượt giới hạn vận hành.
-- Một phiên bản mới làm body/method/URI/header signature contract lệch khỏi golden vectors.
-- Canary V2 không chạy được trên một số verifier nodes.
-- Một lỗi bảo mật mới: bị chấp nhận request unsigned, revoked, replay hoặc key scope sai. Trường hợp này kích hoạt **containment**, không mặc định rollback.
+- Unexpected `401` rate in **validly signed traffic** breaches SLO/error budget or approved baseline threshold.
+- `5xx` spike traced to credential/replay stores or gateway rollout; prove root cause first.
+- p99 authentication or end-to-end latency breaches operational limits.
+- A new release diverges from golden vectors on body/method/URI/header signing contracts.
+- V2 canary fails on a subset of verifier nodes.
+- New security flaw: unsigned, revoked, replayed, or wrong-scope requests accepted. This triggers **containment**, not default rollback.
 
-Ngưỡng phải do hệ thống thực chọn; không có “p99 dưới 500 ms” hoặc “401 dưới 1%” chung cho mọi HMAC API.
+Thresholds must fit the actual system; no single "p99 < 500 ms" or "401 < 1%" fits all HMAC APIs.
 
-### 11.3. Tiêu chí không được rollback
+### 11.3. Non-rollback criteria (hard stops)
 
-Có các **hard stops**:
+Enforce **hard stops**:
 
-- Target verifier chấp nhận key bị revoke hoặc legacy suite ngoài policy.
-- Không có cách bảo đảm nonce shared/atomic hoặc store state đáng tin.
-- Target bỏ signed fields, làm verifier với handler hiểu request khác nhau.
-- Gateway rollback cho phép trực tiếp vào backend hoặc tin identity assertion giả.
-- Rollback app sẽ làm mất authority check hoặc biến 403 thành 200.
-- Không xác định được các client đã chuyển V2 và target không hỗ trợ V2.
-- Một secret được chứng minh đã lộ sẽ phải được phục hồi để rollback.
-- Canaries/negative tests chưa chạy hoặc cho thấy request tampered/replayed được chấp nhận.
+- Target verifier accepts revoked keys or legacy suites outside policy.
+- Shared/atomic nonce enforcement or store integrity cannot be guaranteed.
+- Target drops signed fields, letting verifier and handler see different requests.
+- Gateway rollback opens direct backend access or trusts spoofed identity assertions.
+- App rollback drops authority checks or turns `403` into `200`.
+- Migrated V2 clients cannot be identified and target lacks V2 support.
+- A confirmed leaked secret would have to be restored to roll back.
+- Canaries/negative tests did not run or accepted tampered/replayed requests.
 
-Khi target không hợp lệ, giải pháp hợp lý là **roll forward** hoặc cô lập tác vụ nhạy cảm có kiểm soát.
+When no target is valid, **roll forward** or isolate sensitive operations cleanly.
 
-## 12. Runbook rollback theo pha
+## 12. Phased Rollback Runbook
 
-### Pha 0 — Kích hoạt và điều phối
+### Phase 0 — Trigger and coordinate
 
-1. Ghi incident/change ID, thời điểm UTC và triệu chứng.
-2. Chỉ định incident commander, security owner, gateway/backend/credential owners.
-3. **Đóng băng các rollout đồng thời** làm thay đổi signer/verifier/policy/credential để tránh kết luận sai nguyên nhân.
-4. Chốt scope: route, client cohort, region, key/suite, gateway path và môi trường.
-5. Phân loại lỗi: signature mismatch, malformed tag, timestamp, nonce, key state, authorization, 5xx dependency hay performance.
-6. Kiểm security impact: có request chưa xác thực được chấp nhận, key bị lộ hoặc replay không?
-7. Chụp **metadata/snapshot cấu hình đã làm sạch**, version và telemetry cần thiết cho audit.
+1. Log incident/change ID, UTC timestamp, and symptoms.
+2. Assign incident commander, security owner, and gateway/backend/credential owners.
+3. **Freeze concurrent rollouts** altering signers, verifiers, policies, or credentials to avoid masking root causes.
+4. Bound scope: route, client cohort, region, key/suite, gateway path, and environment.
+5. Classify errors: signature mismatch, malformed tag, timestamp, nonce, key state, authorization, `5xx` dependency, or performance.
+6. Assess security impact: were unauthenticated requests accepted, keys exposed, or replays allowed?
+7. Capture **sanitized config metadata/snapshots**, versions, and audit telemetry.
 
-**Không** thu thập shared secrets, raw signatures hoặc canonical request của dữ liệu thật vào ticket. Dùng fixture/golden vectors với khóa giả để tái hiện.
+**Never** attach shared secrets, raw signatures, or real canonical requests to tickets. Reproduce using synthetic fixtures/golden vectors.
 
-### Pha 1 — Chọn đích và kiểu rollback
+### Phase 1 — Select rollback target and type
 
-1. Từ compatibility matrix, liệt kê phiên bản verifier và gateway có thể xử lý **những client đang hoạt động**.
-2. Kiểm target binary có enforce đúng server-side min-suite, key revocation, nonce TTL, authorization và TLS trust boundary.
-3. Quyết định rollback **traffic**, **binary**, **gateway config**, **client cohort** hay cần roll forward.
-4. Tách riêng những thay đổi **không được revert**: revoked keys, minimum policy sau sunset, replay state, security fixes bắt buộc.
-5. Xác định điều kiện stop/abort, rollback của **chính thao tác rollback** và owner phê duyệt.
+1. Using the compatibility matrix, identify verifier and gateway versions capable of serving **active clients**.
+2. Confirm the target binary enforces server-side min-suite, key revocations, nonce TTL, authorization, and TLS trust boundaries.
+3. Decide between **traffic**, **binary**, **gateway config**, or **client cohort** rollback vs rolling forward.
+4. Explicitly isolate changes that **must not revert**: revoked keys, post-sunset minimum policy, replay state, mandatory security patches.
+5. Define stop/abort rules, rollback-of-the-rollback steps, and required approvers.
 
-### Pha 2 — Kiểm target trước chuyển traffic
+### Phase 2 — Verify target before shifting traffic
 
-Chạy trên canary/staging gần production:
+Run against production-like canary/staging:
 
-- Golden vectors V1/V2 với signer độc lập; byte canonical và tag không đổi.
-- Valid requests có timestamp, nonce mới, key còn hiệu lực, authority đúng.
-- Negative signature/body/method/URI/header mutation.
-- Revoke/expired key, tenant mismatch, unknown suite.
-- Expired/future signed timestamp, replay cùng node và multi-node, key/replay store timeout fail closed.
-- Gateway public path/authority, signed headers, TLS/mTLS và direct-backend bypass.
-- SecurityFilterChain MVC hoặc SecurityWebFilterChain WebFlux thực sự hoạt động.
-- Positive 2xx, expected 401/403/413/429/503 và **không có side effect** từ các request bị cấm.
+- V1/V2 golden vectors via an independent signer; canonical bytes and tags unchanged.
+- Valid requests with fresh timestamps, fresh nonces, active keys, and proper authorities.
+- Negative mutations on signature, body, method, URI, and headers.
+- Revoked/expired keys, tenant mismatches, unknown suites.
+- Expired/future signed timestamps, single-node and multi-node replays, key/replay store timeouts failing closed.
+- Gateway public path/authority, signed headers, TLS/mTLS, and direct-backend bypasses.
+- Real MVC `SecurityFilterChain` or WebFlux `SecurityWebFilterChain` enforcement.
+- Positive `2xx`, expected `401`/`403`/`413`/`429`/`503`, and **zero side effects** from rejected requests.
 
-Nếu target không đạt, **dừng rollback** thay vì bỏ bớt tests.
+If the target fails, **abort rollback** rather than deleting failing tests.
 
-### Pha 3 — Canary rollback
+### Phase 3 — Canary rollback
 
-- Chuyển một phần nhỏ cohort/route/region bằng traffic control **có kiểm chứng**, không dựa vào raw client header làm identity.
-- Giữ replay store chung và các nonce đã reserve.
-- Giữ policy min-suite và revocation tại nguồn tin cậy; không restore bản snapshot cũ.
-- Đảm bảo các edge nodes và backend được route tới hỗ trợ đúng suite cho cohort.
-- Theo dõi actual accepted RPS và unexpected 401, không chỉ HTTP 2xx tổng.
-- Dừng ngay nếu thấy request tampered/replayed/revoked được nhận, sai principal, mất 403 hoặc bypass đường trực tiếp.
+- Shift a small slice of cohort/route/region using **verified** traffic controls, never raw client headers as identity.
+- Retain the shared replay store and all reserved nonces.
+- Keep min-suite policy and revocations pinned at the trusted source; never restore old snapshots.
+- Confirm routed edge nodes and backends support the cohort's suites.
+- Monitor actual accepted RPS and unexpected `401`s, not just aggregate HTTP `2xx`.
+- Halt immediately if tampered/replayed/revoked requests pass, wrong principals appear, `403`s vanish, or direct paths bypass checks.
 
-**Không tự hạ cấp client V2 xuống V1 khi canary trả 401.** Nếu thay signer là thao tác rollback chính thức, nó cần nằm trong chính sách/cohort được phê duyệt và có key còn hiệu lực.
+**Never auto-downgrade V2 clients to V1 on canary `401`s.** If changing the signer is an official rollback action, it must stay within approved policy/cohort rules using valid keys.
 
-### Pha 4 — Mở rộng dần
+### Phase 4 — Gradual expansion
 
-Sau khi canary đạt thời gian quan sát và tiêu chí đã công bố:
+Once the canary meets observation windows and criteria:
 
-1. Mở rộng từng vùng/cohort/route với khả năng dừng.
-2. Kiểm policy generation và key revocation giống nhau ở mọi instance.
-3. Theo dõi percentiles, error budget, credential/replay store RTT, nonce duplicate/error, CPU/GC.
-4. Kiểm các phiên bản client còn được hỗ trợ không bị từ chối giả do routing.
-5. Kiểm request có MAC đúng nhưng thiếu quyền **vẫn trả 403**.
-6. So sánh với baseline cùng traffic mix, body size và gateway topology.
-7. Ghi nhận mọi phiên bản còn lại: có node cũ nào đang chạy ngoài dự kiến không?
+1. Expand region/cohort/route incrementally with stop readiness.
+2. Verify identical policy generations and key revocations across all instances.
+3. Watch latency percentiles, error budgets, credential/replay store RTT, nonce duplicates/errors, and CPU/GC.
+4. Confirm active client versions are not falsely rejected by routing changes.
+5. Verify valid MACs lacking permissions **still return `403`**.
+6. Compare against baseline under matched traffic mix, body sizes, and gateway topology.
+7. Inventory remaining versions: verify no unexpected old nodes linger.
 
-### Pha 5 — Ổn định và hậu kiểm
+### Phase 5 — Stabilize and post-check
 
-- Khóa lại configuration drift, kết thúc migration rollout đang dang dở khi có phương án rõ ràng.
-- Kiểm kho nonce và key-state consistency sau rollback; không được mất entries còn hiệu lực.
-- Báo cáo những giao dịch đã bị từ chối, retry/idempotency và các side effects cần reconciliation.
-- Viết regression test bắt đúng nguyên nhân; không chỉ thay baseline golden vectors theo output mới.
-- Cập nhật timeline/decision log, SLO, rollback runbook và ownership.
-- Nếu rollback không được phép do security policy, ghi rõ lý do và kế hoạch roll forward.
+- Lock down configuration drift and resolve any paused migration rollouts explicitly.
+- Verify nonce store and key-state consistency post-rollback; zero valid entries lost.
+- Reconcile rejected transactions, retries/idempotency, and affected side effects.
+- Add regression tests capturing the exact root cause without altering baseline golden vectors to fit broken outputs.
+- Update timelines, decision logs, SLOs, rollback runbooks, and ownership.
+- If security policy forbade rollback, document why and track the roll-forward plan.
 
-## 13. Spring Security: rollback vẫn phải enforce cùng điều kiện HMAC
+## 13. Spring Security: Rollbacks Must Enforce the Same HMAC Guarantees
 
-Một số migration chỉ đổi cách đăng ký verifier trong `SecurityFilterChain` hoặc `SecurityWebFilterChain`, nhưng rollback binary cũ có thể làm thay đổi **filter order** hoặc fallback authentication.
+Some migrations only refactor how the verifier registers in `SecurityFilterChain` or `SecurityWebFilterChain`, yet rolling back an older binary can alter **filter order** or authentication fallbacks.
 
 ### Spring MVC
 
-Các lỗi cần rà:
+Check for these pitfalls:
 
-- `securityMatcher` và `requestMatchers` có bao phủ đúng protected routes sau rollback?
-- Một `permitAll` cho health/status có vô tình bao phủ `/api/**`?
-- HMAC custom filter có nằm trong security chain không, hay bị auto-register ngoài chain rồi chạy hai lần?
-- `AuthenticationException` trong filter được map về auth failure/entry point đúng không?
-- Có một cơ chế Basic/Session/JWT khác tạo authenticated principal cho route **bắt buộc HMAC** không?
-- Filter đọc body đã cung cấp replayable wrapper cho `@RequestBody` chưa? `ContentCachingRequestWrapper` không tự biến stream đã đọc hết thành stream phát lại.
-- `AuthorizationFilter`/method security còn enforce scope nghiệp vụ không?
+- Do `securityMatcher` and `requestMatchers` cover all protected routes post-rollback?
+- Did a `permitAll` rule for health/status accidentally cover `/api/**`?
+- Is the custom HMAC filter inside the security chain, or auto-registered externally and running twice?
+- Does `AuthenticationException` inside the filter map cleanly to the auth failure/entry point?
+- Does another Basic/Session/JWT provider authenticate principals on **HMAC-mandatory** routes?
+- Does a body-reading filter supply a replayable wrapper for `@RequestBody`? `ContentCachingRequestWrapper` does not make an already-consumed stream replayable by itself.
+- Do `AuthorizationFilter` and method security still enforce business scopes?
 
-Một cấu hình **khái niệm** có thể cho thấy invariant:
+Conceptual configuration illustrating invariants:
 
 ```java
 @Bean
@@ -545,24 +545,24 @@ SecurityFilterChain partnerApi(
 }
 ```
 
-**Không xem skeleton này là hệ thống bảo vệ hoàn chỉnh.** `HmacAuthenticationFilter` phải tự bảo đảm mọi request protected đi qua HMAC, và chỉ sau verify mới tạo principal; có thể cần chính sách xác thực phân biệt HMAC principal với session/bearer principal. `permitAll` là rule authorization, không tự tắt filter custom. `addFilterBefore` chỉ định thứ tự tương đối, không tự bảo đảm exception translation trong mọi cấu hình; cần integration tests để kiểm filter/entry point thực tế.
+**Do not treat this skeleton as a complete defense.** `HmacAuthenticationFilter` must ensure every protected request passes HMAC verification and establishes a principal only upon success; distinguish HMAC principals from session/bearer principals where required. `permitAll` is an authorization rule and does not bypass custom filters automatically. `addFilterBefore` orders filters relatively without guaranteeing exception translation in every setup—verify actual filter/entry-point behavior via integration tests.
 
 ### Spring WebFlux
 
-Với WebFlux, kiểm:
+In WebFlux, verify:
 
-- `AuthenticationWebFilter` hoặc custom `WebFilter` có compose đúng `Mono`/`Flux` và **chỉ gọi downstream sau verify thành công**.
-- Không có `onErrorResume(... -> chain.filter(exchange))` khi key/replay store lỗi.
-- Không có `switchIfEmpty(chain.filter(exchange))` làm bypass khi không có authentication result.
-- `ReactiveSecurityContextHolder`/Reactor Context được dùng đúng, không lấy principal từ ThreadLocal.
-- Xác minh body qua `Flux<DataBuffer>` với bounded buffering/decorator, release pooled buffer và cho handler đọc đúng bytes đã ký.
-- Retry/resubscribe không bỏ nonce guard hoặc làm handler chạy hai lần.
+- `AuthenticationWebFilter` or custom `WebFilter` composes `Mono`/`Flux` cleanly and **invokes downstream only after verification succeeds**.
+- No `onErrorResume(... -> chain.filter(exchange))` when key/replay stores fail.
+- No `switchIfEmpty(chain.filter(exchange))` bypassing unauthenticated requests.
+- `ReactiveSecurityContextHolder`/Reactor Context is used properly, never ThreadLocal principals.
+- Body verification over `Flux<DataBuffer>` uses bounded buffering/decorators, releases pooled buffers, and passes exact signed bytes to handlers.
+- Retries/resubscriptions neither bypass the nonce guard nor run the handler twice.
 
-Một WebFlux test gắn mỗi controller mà không có `SecurityWebFilterChain` **không chứng minh HMAC đang bảo vệ endpoint**; cần test application context có security hoặc HTTP server thật.
+A WebFlux test binding only the controller without `SecurityWebFilterChain` **does not prove HMAC protects the endpoint**; test with the full security application context or a real HTTP server.
 
-## 14. Java: policy gate độc lập với phiên bản binary
+## 14. Java: Policy Gate Independent of Binary Version
 
-Ví dụ sau minh họa **một cổng chính sách kiểm suite sau rollback**. Nó không phải Spring component có sẵn và không thay thế toàn bộ verifier.
+The example below illustrates **a policy gate enforcing suite rules after rollback**. It is not a built-in Spring component and does not replace a full verifier.
 
 ```java
 import java.util.EnumSet;
@@ -596,8 +596,8 @@ final class HmacPolicyGate {
             throw new SecurityException("HMAC credential not usable");
         }
 
-        // ACTIVE hoặc VERIFY_ONLY là trạng thái được kiểm tiếp;
-        // validity window / revoked flag riêng vẫn phải kiểm.
+        // ACTIVE or VERIFY_ONLY proceeds to further checks;
+        // validity windows / revoked flags must still be enforced.
         if (!credential.allowedSuites().contains(declaredSuite)
                 || !endpointAllowed.contains(declaredSuite)
                 || !implementationSupported.contains(declaredSuite)) {
@@ -607,21 +607,21 @@ final class HmacPolicyGate {
 }
 ```
 
-**Điều kiện an toàn khi dùng mẫu:**
+**Safety prerequisites for using this pattern:**
 
-- `CredentialPolicy` phải được lấy từ **nguồn server-side có thẩm quyền**, scoped theo client/tenant/key ID; `generation` phải được đối chiếu với trusted policy floor hiện hành, không chỉ so với giá trị do một snapshot có thể rollback cung cấp.
-- `declaredSuite` trước HMAC là **dữ liệu chưa xác thực**; parse bằng exact allowlist. Sau đó suite identity phải nằm trong canonical bytes và được MAC chứng minh.
-- `allowedSuites` và `endpointAllowed` không được lấy trực tiếp từ header `X-Client-Capabilities`.
-- `VERIFY_ONLY` chỉ được cho xác minh theo key validity/overlap window; code mẫu **chưa xử lý thời hạn**, nên production phải kiểm thêm.
-- Logic HMAC thực tế phải kiểm canonical bytes, tag length, constant-time comparison, timestamp, nonce atomic reservation và fail-closed.
-- `SecurityException` dùng để minh họa fail-closed; code Spring thật cần map lỗi sang authentication exception/response phù hợp và tránh tiết lộ key existence.
-- Khi binary N-1 không hỗ trợ V2, `implementationSupported` không chứa V2: request phải **bị từ chối an toàn**; node đó không nên nhận traffic từ client V2-only.
+- `CredentialPolicy` must come from an **authoritative server-side source**, scoped by client/tenant/key ID; `generation` must be checked against the current trusted policy floor, not just a value from a rollback-capable snapshot.
+- Pre-HMAC `declaredSuite` is **untrusted input**; parse via an exact allowlist. Afterward, suite identity must sit inside canonical bytes proven by the MAC.
+- `allowedSuites` and `endpointAllowed` must never come directly from `X-Client-Capabilities`.
+- `VERIFY_ONLY` may verify only within the key's validity/overlap window; the sample omits time bounds, which production must check.
+- Actual HMAC logic must validate canonical bytes, tag length, constant-time comparison, timestamp, atomic nonce reservation, and fail-closed behavior.
+- `SecurityException` illustrates fail-closed; production Spring code maps failures to proper authentication exceptions/responses without leaking key existence.
+- When binary N-1 lacks V2 support, `implementationSupported` excludes V2: requests must be **safely rejected**, and V2-only cohorts must not be routed to that node.
 
-**Quan trọng:** `CredentialPolicy.generation` không làm code tự động an toàn trước policy rollback. Hệ thống vận hành cần một policy authority/version floor độc lập và cơ chế refresh/invalidation đã được kiểm.
+**Important:** `CredentialPolicy.generation` alone does not prevent policy rollbacks. Operations require an independent policy-authority version floor and tested refresh/invalidation mechanics.
 
-## 15. Java: kiểm thử rollback policy không mở lại key revoked
+## 15. Java: Testing Rollback Policy Does Not Reopen Revoked Keys
 
-Một regression test nên chứng minh binary/logic mới hay cũ không thể dùng lại credential đã thu hồi.
+A regression test should prove neither new nor old binaries/logic can reuse revoked credentials.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -687,65 +687,65 @@ class HmacRollbackPolicyTest {
 }
 ```
 
-Các test này kiểm **policy gate cục bộ**, chưa kiểm credential lookup, HMAC, replay store hay Spring Security chain. Trong release suite cần bổ sung **HTTP integration** tạo một request có MAC V1 thực sự đúng bằng key đã revoked, timestamp hợp lệ và nonce mới, rồi assert bị từ chối **vì key state**. Nếu test chỉ gửi một MAC sai và nhận 401, nó chưa chứng minh revoke policy hoạt động.
+These tests check the **local policy gate**, not credential lookup, HMAC, replay store, or the Spring Security chain. In the release suite, add an **HTTP integration test** sending a genuinely valid V1 MAC signed with a revoked key, valid timestamp, and fresh nonce, asserting rejection **due to key state**. Sending a bad MAC and getting `401` proves nothing about revocation enforcement.
 
-### 15.1. Golden vectors phải độc lập
+### 15.1. Golden vectors must be independent
 
-Để kiểm migration/rollback V1/V2:
+To verify V1/V2 migration and rollback:
 
-- Có input method/URI/headers/body, canonical expected bytes, test secret bytes và expected MAC theo từng suite.
-- Expected được tạo/đối chiếu bởi **triển khai độc lập**, không gọi chính production signer/verifier để tạo expected rồi so với nó.
-- Kiểm `LF`/`CRLF`, trailing newline, percent-encoding, query order, duplicate signed headers, Unicode body và Base64 tag.
-- Dùng `Clock.fixed` trong test freshness; dùng **nonce mới** cho mỗi positive request.
-- Đổi signed body/header/URI sau ký phải bị từ chối ngay cả trên target rollback.
-- Không tự cập nhật golden snapshots khi test đỏ; phân biệt regression với breaking contract có chủ đích.
+- Maintain input method/URI/headers/body, expected canonical bytes, test secret bytes, and expected MAC per suite.
+- Expected values must be generated/verified by an **independent implementation**, not by calling the production signer/verifier under test.
+- Cover `LF`/`CRLF`, trailing newlines, percent-encoding, query ordering, duplicate signed headers, Unicode bodies, and Base64 tags.
+- Use `Clock.fixed` in freshness tests and a **fresh nonce** per positive request.
+- Altering signed body/headers/URI post-signing must fail even on the rollback target.
+- Never auto-update golden snapshots when tests fail; distinguish regressions from intentional breaking contract updates.
 
-## 16. Bộ kiểm thử trước và sau rollback
+## 16. Pre- and Post-Rollback Test Suite
 
-Một bộ đủ sức quyết định release cần **positive, negative và failure-injection**. Mỗi case nên assert **HTTP outcome, authentication decision và side effect**.
+A release-gating suite requires **positive, negative, and failure-injection** cases. Each case should assert **HTTP outcome, authentication decision, and side effects**.
 
-| Case | Dữ liệu test | Bất biến cần giữ |
+| Case | Test input | Invariant to uphold |
 | --- | --- | --- |
-| `P01` | Client V1 + key V1 active, V1 vẫn allowed, nonce mới | Pass theo support policy, không ngắt client chưa migrate. |
-| `P02` | Client V2 + key V2 active, V2 allowed, nonce mới | Pass qua tất cả gateway/backend được route tới. |
-| `P03` | Body có UTF-8 đa byte và JSON whitespace, ký exact bytes | MAC pass khi request bytes y hệt fixture; handler đọc đúng bytes. |
-| `N01` | Không có chữ ký, route protected | Authentication reject; handler không chạy. |
-| `N02` | Ký body A rồi gửi body B | MAC mismatch; không side effect. |
-| `N03` | Đổi signed method/URI/header sau ký | MAC mismatch đúng contract; không bỏ trường ký. |
-| `N04` | Unknown/duplicate/unsupported suite ID | Reject; không default legacy hoặc thử mọi suite. |
-| `N05` | MAC đúng với key `REVOKED` | Reject key state sau rollback. |
-| `N06` | V1 MAC đúng nhưng endpoint min-suite V2 | Reject, không nới policy. |
-| `N07` | Key của tenant B với client ID A | Không tạo principal A. |
-| `N08` | Timestamp expired **được ký hợp lệ** | Reject freshness; không nhầm MAC mismatch. |
-| `N09` | Timestamp future quá hạn **được ký hợp lệ** | Reject freshness. |
-| `N10` | Cùng signed request dùng hai lần | Replay rejected, tối đa một side effect. |
-| `N11` | Đồng thời cùng nonce qua hai node | Atomic reservation, tối đa một success. |
-| `N12` | Replay store timeout/unavailable | Fail closed; không cấp principal. |
-| `N13` | Restore replay state thiếu nonce còn hiệu lực | Test phải phát hiện/không đưa store vào phục vụ. |
-| `N14` | Gateway thay signed path/Host/body | Verify theo điểm tin cậy, không tự bỏ ký field. |
-| `N15` | Forged `X-Authenticated-Client`/`Forwarded` | Không bypass identity trust boundary. |
-| `N16` | HMAC hợp lệ, thiếu `orders:write` | 403 authorization; không side effect. |
-| `N17` | Gateway rate-limit | 429 theo policy, không gộp thành signature mismatch. |
-| `N18` | Body vượt limit | 413, không OOM hoặc cho bypass trước body verify. |
-| `N19` | Retry request đã ký | HMAC replay/idempotency policy đúng, không nhân đôi giao dịch. |
-| `N20` | Bản N-1 không hiểu suite V2 | Node không nhận traffic cohort V2-only hoặc fail closed. |
+| `P01` | V1 client + active V1 key, V1 still allowed, fresh nonce | Passes per support policy without disrupting unmigrated clients. |
+| `P02` | V2 client + active V2 key, V2 allowed, fresh nonce | Passes across all routed gateways/backends. |
+| `P03` | Multi-byte UTF-8 body and JSON whitespace, exact bytes signed | MAC passes when wire bytes match fixture; handler reads exact bytes. |
+| `N01` | Missing signature on protected route | Authentication rejects; handler never runs. |
+| `N02` | Sign body A, send body B | MAC mismatch; zero side effects. |
+| `N03` | Alter signed method/URI/header after signing | MAC mismatch per contract; never omit signed fields. |
+| `N04` | Unknown/duplicate/unsupported suite ID | Rejected; never defaults to legacy or tries all suites. |
+| `N05` | Valid MAC with `REVOKED` key | Rejected by key state post-rollback. |
+| `N06` | Valid V1 MAC on endpoint with min-suite V2 | Rejected; never lowers policy. |
+| `N07` | Tenant B's key with Client A ID | Never establishes Principal A. |
+| `N08` | **Validly signed** expired timestamp | Rejected for freshness; not confused with MAC mismatch. |
+| `N09` | **Validly signed** far-future timestamp | Rejected for freshness. |
+| `N10` | Same signed request sent twice | Replay rejected; at most one side effect. |
+| `N11` | Concurrent identical nonce across two nodes | Atomic reservation; at most one success. |
+| `N12` | Replay store timeout/unavailable | Fails closed; no principal issued. |
+| `N13` | Restored replay state missing still-valid nonces | Test catches anomaly / prevents putting store into service. |
+| `N14` | Gateway alters signed path/Host/body | Verified at trusted boundary; never drops signed fields. |
+| `N15` | Forged `X-Authenticated-Client`/`Forwarded` | Cannot bypass identity trust boundary. |
+| `N16` | Valid HMAC lacking `orders:write` | `403` authorization; zero side effects. |
+| `N17` | Gateway rate limit hit | `429` per policy; not lumped with signature mismatch. |
+| `N18` | Body exceeds limit | `413`; no OOM or pre-body-verify bypass. |
+| `N19` | Retried signed request | HMAC replay/idempotency holds; no duplicate transactions. |
+| `N20` | Build N-1 unaware of suite V2 | Node receives no V2-only cohort traffic or fails closed. |
 
-**Quan trọng:** request test của `N08`/`N09` phải được signer ký **với chính timestamp expired/future**, không sửa timestamp sau khi ký. Nếu sửa header mà giữ MAC, test chỉ chứng minh chữ ký sai.
+**Important:** `N08`/`N09` requests must be signed **with the expired/future timestamp itself**, not altered afterward. Mutating the header while keeping the old MAC only proves signature tampering fails.
 
-### 16.1. Không nhầm 401 và 403
+### 16.1. Never confuse 401 and 403
 
-- `401` do thiếu/sai MAC, key bị từ chối, timestamp/replay không hợp lệ: **authentication failure** theo scheme minh họa.
-- `403` do principal đã xác thực không đủ authority: **authorization failure**.
-- `503` khi replay store không khả dụng và policy yêu cầu fail-closed: **infrastructure error**, không phải MAC mismatch.
-- `413` khi body vượt limit, `429` khi bị throttling: lỗi request/resource policy.
+- `401` for missing/invalid MAC, rejected key, invalid timestamp/replay: **authentication failure** in the illustrative scheme.
+- `403` when an authenticated principal lacks authority: **authorization failure**.
+- `503` when the replay store is unavailable and policy requires fail-closed: **infrastructure error**, not MAC mismatch.
+- `413` for oversized bodies, `429` for throttling: request/resource policy errors.
 
-HTTP 401 cần có semantics `WWW-Authenticate` phù hợp HTTP authentication contract. Không mặc định mọi custom `X-*` HMAC scheme đã được framework đăng ký như một chuẩn chung; ứng dụng cần document challenge/error behavior.
+HTTP `401` needs `WWW-Authenticate` semantics fitting the HTTP auth contract. Never assume custom `X-*` HMAC schemes are automatically standardized by frameworks; document challenge and error behavior explicitly.
 
-## 17. Canary test phải đi qua security chain thật
+## 17. Canary Tests Must Traverse the Real Security Chain
 
 ### Spring MVC
 
-Một `MockMvc` test có `@SpringBootTest` và `@AutoConfigureMockMvc` nên nạp **đúng SecurityFilterChain**, HMAC filter/provider và exception handling của ứng dụng. Không dùng `mockUser` hoặc `@WithMockUser` để chứng minh signature verification.
+A `MockMvc` test with `@SpringBootTest` and `@AutoConfigureMockMvc` must load the **real `SecurityFilterChain`**, HMAC filter/provider, and exception handling. Never use `mockUser` or `@WithMockUser` to prove signature verification.
 
 ```java
 @SpringBootTest
@@ -761,17 +761,17 @@ class RollbackHmacMvcIntegrationTest {
                 .content("{\"orderId\":\"lab-1001\"}"))
             .andExpect(status().isUnauthorized());
 
-        // Suite đầy đủ phải assert OrderService/DB side effects = 0
-        // và quan sát verifier-specific reject event.
+        // Complete suite must assert OrderService/DB side effects = 0
+        // and observe verifier-specific reject event.
     }
 }
 ```
 
-Ví dụ là skeleton, giả định route protected yêu cầu HMAC và entry point trả 401. **Một 401 khác nguồn hoặc 404/405 trước filter không chứng minh HMAC được thực thi**; thêm spy/probe/metric reason tại điểm verifier và check handler không bị gọi.
+This skeleton assumes protected routes require HMAC and the entry point returns `401`. **A `401` from another source or a `404`/`405` before the filter does not prove HMAC ran**; assert verifier reason probes/metrics and confirm zero handler invocations.
 
 ### Spring WebFlux
 
-Với WebFlux:
+In WebFlux:
 
 ```java
 webTestClient.post()
@@ -781,34 +781,34 @@ webTestClient.post()
     .exchange()
     .expectStatus().isUnauthorized();
 
-// Đồng thời assert không có side effect.
-// Client phải gắn với SecurityWebFilterChain thật.
+// Also assert zero side effects.
+// Client must be bound to the real SecurityWebFilterChain.
 ```
 
-`WebTestClient.bindToController(...)` thuần không bảo đảm chạy `SecurityWebFilterChain`. Verifier reactive phải không fail-open qua `onErrorResume`, không tin `ThreadLocal SecurityContextHolder` thay vì Reactor Context, và phải xử lý body `Flux<DataBuffer>` bounded/replay đúng bytes.
+`WebTestClient.bindToController(...)` alone does not execute `SecurityWebFilterChain`. The reactive verifier must never fail open via `onErrorResume`, never read `ThreadLocal SecurityContextHolder` instead of Reactor Context, and must handle `Flux<DataBuffer>` bodies with bounded replay of exact bytes.
 
 ### Real HTTP gateway tests
 
-Dù MVC/WebFlux integration đạt, rollback vẫn có thể sai do path/Host/TLS. Chạy qua public ingress với certificate verification, gateway rewrite và nhiều backend instances, dùng signer **độc lập**. Kiểm current/minimum policy ở từng vùng; không gửi cùng signed request qua nhiều node trong test positive nếu replay store dùng chung.
+Even when MVC/WebFlux integration passes, rollback can break on path/Host/TLS differences. Test through public ingress with certificate verification, gateway rewrites, and multiple backend instances using an **independent** signer. Verify active/minimum policies per region; never send the same signed request across nodes in positive tests when sharing a replay store.
 
-## 18. Metrics và cảnh báo khi rollback
+## 18. Metrics and Alerts During Rollback
 
-Một rollback thành công cần thấy **hành vi xác thực đúng**, không chỉ HTTP success ratio.
+A successful rollback proves **correct authentication behavior**, not just a higher HTTP success ratio.
 
-| Nguồn | Metric/khía cạnh | Ý nghĩa |
+| Source | Metric/aspect | Meaning |
 | --- | --- | --- |
-| Gateway | Offered RPS, status, upstream latency, ingress route | Có request bị chặn trước verifier hoặc rewrite khác nhau không? |
-| HMAC authentication | `accepted/rejected/error` theo route, suite, reason | Sự thay đổi trong quyết định authentication. |
-| Signature compare | `match/mismatch` | Chỉ gồm request thực sự đi tới MAC compare. |
-| Key lifecycle | `key_not_accepted`, `key_suite_mismatch`, cache miss | Revoke/rotation có bị rollback sai không? |
-| Freshness | `timestamp_expired`, `timestamp_future` | Clock/client queue hoặc contract time đang lỗi. |
-| Replay store | new/duplicate/error, p95/p99 RTT, eviction/key count | Có fail-open, replay tăng hoặc mất state không? |
-| Spring Security | 401/403; authorization denied | Không trộn auth với authz. |
-| Business audit | Successful side effects vs verified decisions | Phát hiện request không verify vẫn tạo giao dịch. |
-| Runtime | CPU, heap/direct memory, GC, p95/p99 | Hiệu năng/regression sau rollback. |
-| Deployment | Binary/config/policy generation per node | Drift giữa các verifier/region. |
+| Gateway | Offered RPS, status, upstream latency, ingress route | Are requests blocked pre-verifier or rewritten differently? |
+| HMAC authentication | `accepted/rejected/error` by route, suite, reason | Shifts in authentication decisions. |
+| Signature compare | `match/mismatch` | Includes only requests actually reaching MAC compare. |
+| Key lifecycle | `key_not_accepted`, `key_suite_mismatch`, cache misses | Were revocations/rotations rolled back unsafely? |
+| Freshness | `timestamp_expired`, `timestamp_future` | Clock, client queueing, or time contract issues. |
+| Replay store | new/duplicate/error, p95/p99 RTT, eviction/key counts | Fail-open, replay spikes, or lost state? |
+| Spring Security | 401/403; authorization denied | Keeps authn and authz distinct. |
+| Business audit | Successful side effects vs verified decisions | Catches unverified requests creating transactions. |
+| Runtime | CPU, heap/direct memory, GC, p95/p99 | Performance/regressions post-rollback. |
+| Deployment | Binary/config/policy generation per node | Drift across verifiers/regions. |
 
-Một số query PromQL minh họa nếu ứng dụng xuất counters theo tên này:
+Illustrative PromQL queries if the application exports counters with these names:
 
 ```promql
 sum by (route, suite, outcome) (
@@ -830,7 +830,7 @@ sum by (route) (
 )
 ```
 
-Với HMAC duration histogram đã được bật:
+With an HMAC duration histogram enabled:
 
 ```promql
 histogram_quantile(
@@ -841,204 +841,204 @@ histogram_quantile(
 )
 ```
 
-Tên metric/histogram phụ thuộc exporter và cấu hình Micrometer; kiểm thực tế, không giả định mọi Timer có bucket. Chỉ dùng `route`/`suite`/`reason` từ enum/route template hữu hạn của server. Không ghi shared secret, raw signature, nonce, key ID có cardinality lớn, raw URI/query, body hoặc canonical request làm metric label.
+Exact metric/histogram names depend on exporter and Micrometer configuration; verify empirically rather than assuming every `Timer` emits buckets. Use only bounded server enums/route templates for `route`/`suite`/`reason`. Never place shared secrets, raw signatures, nonces, high-cardinality key IDs, raw URIs/queries, bodies, or canonical requests in metric labels.
 
-### 18.1. Ba loại tín hiệu không được bỏ qua
+### 18.1. Three signals you must never ignore
 
-1. **Unexpected 401** trên valid signed load có nonce/timestamp mới: có thể do canonicalization, key-state, clock hoặc một verifier chưa hỗ trợ suite.
-2. **Mất 401 trên negative canary**: dấu hiệu nguy hiểm hơn một số lỗi hợp lệ; có thể filter/route/identity trust boundary bị bypass.
-3. **403 biến mất** trong authorization-negative test: có thể việc rollback làm cấp quyền quá rộng sau authentication.
+1. **Unexpected `401`s** on validly signed traffic with fresh nonces/timestamps: points to canonicalization, key-state, clock, or a verifier lacking suite support.
+2. **Vanishing `401`s on negative canaries:** far more dangerous than legitimate errors; points to a bypassed filter, route, or identity trust boundary.
+3. **Vanishing `403`s in authorization-negative tests:** indicates rollback granted overly broad post-auth authorities.
 
-Nếu số 2xx tăng chỉ vì request sai không còn bị kiểm HMAC, thì rollback **thất bại về bảo mật** dù performance dashboard đẹp.
+If `2xx` rises merely because bad requests no longer undergo HMAC checks, the rollback **failed security** regardless of how green performance dashboards appear.
 
-## 19. Khi rollback làm hệ thống trở về hai thế giới khác nhau
+## 19. When Rollback Splits the System Into Two Worlds
 
-Một lỗi tinh vi xuất hiện khi hai phiên bản verifier chạy đồng thời:
+A subtle hazard arises when two verifier versions run concurrently:
 
-- Node A hỗ trợ V1/V2 và dùng policy mới `minSuite=V2` cho partner-a.
-- Node B là binary cũ chỉ hỗ trợ V1, có cache config không biết `minSuite`.
-- Load balancer đưa V1 request tới B và được chấp nhận, dù A từ chối.
-- Một route đi qua gateway có V2 verify, route khác bypass gateway đi thẳng B.
+- Node A supports V1/V2 and enforces new policy `minSuite=V2` for `partner-a`.
+- Node B is an old V1-only binary caching config unaware of `minSuite`.
+- The load balancer sends a V1 request to B, which accepts it even though A rejects it.
+- One route traverses a V2-verifying gateway while another bypasses directly to B.
 
-Đây là **policy consistency failure** và có thể là authentication bypass so với yêu cầu hiện hành.
+This is a **policy consistency failure** and a potential authentication bypass against current requirements.
 
-### Điều kiện cho mixed-version deployment
+### Requirements for mixed-version deployments
 
-- Tất cả verifier có khả năng được route traffic phải thực thi **cùng security floor**, kể cả khi chỉ hỗ trợ một tập thuật toán nhỏ.
-- Client V2-only không được đi vào node V1-only và nhận fallback; nếu node không hiểu policy nó phải không đủ readiness.
-- Policy store/generation được kiểm trên mọi instance, có cách phát hiện cache stale.
-- Chặn direct-backend routes và xác thực identity assertions từ edge.
-- Replay store dùng chung và giữ state khi đổi backend version.
-- Key revocation được thực thi nhất quán ở tất cả node.
-- Kiểm rollback trong tình huống một node chưa cập nhật, không chỉ trạng thái fleet “đẹp” cuối cùng.
+- Every verifier eligible to receive traffic must enforce **the same security floor**, even if it supports only a subset of algorithms.
+- V2-only clients must never hit V1-only nodes and trigger fallback; a node unable to enforce current policy must fail readiness.
+- Check policy store/generation on every instance and detect stale caches.
+- Block direct-backend routes and authenticate edge identity assertions.
+- Share the replay store and retain state across backend version switches.
+- Enforce key revocation consistently across all nodes.
+- Test rollback under partial-fleet states where one node lags, not only in clean end-state tests.
 
-Không cho một bản legacy đã mất hỗ trợ an toàn tiếp tục phục vụ chỉ vì “rollback mới được 50%”.
+Never keep an insecure legacy build serving merely because "rollback is 50% complete."
 
-## 20. Phân biệt sự cố authentication, credential và authorization khi rollback
+## 20. Distinguishing Authentication, Credential, and Authorization Failures During Rollback
 
-### 20.1. Signature mismatch tăng
+### 20.1. Signature mismatches spike
 
-Triệu chứng: `SIGNATURE_INVALID` tăng sau deploy gateway/canonicalizer.
+Symptom: `SIGNATURE_INVALID` rises after a gateway or canonicalizer deploy.
 
-Kiểm:
+Check:
 
-1. Method, public URI/query, signed headers/body bytes có bị thay đổi không?
-2. Key ID và suite thuộc policy nào? Có V1/V2 canonical byte version mismatch không?
-3. Body serializer/client HTTP library có tự thêm whitespace/charset/Content-Encoding không?
-4. Proxy rewrite Host/path/query có làm server ký trên target khác client?
-5. Golden vectors độc lập qua gateway và verifier trả cùng expected MAC không?
+1. Were method, public URI/query, or signed headers/body bytes altered?
+2. Which policy governs the key ID and suite? Is there a V1/V2 canonical byte version mismatch?
+3. Did a body serializer or HTTP client library add whitespace, charset, or `Content-Encoding`?
+4. Did a proxy rewrite `Host`/path/query so the server signs a different target than the client?
+5. Do independent golden vectors produce identical expected MACs across gateway and verifier?
 
-**Không sửa bằng cách bỏ body/URI khỏi signature.** Cân nhắc rollback gateway config/serializer nếu trạng thái trước đáp ứng security policy.
+**Never fix by removing body/URI from signatures.** Roll back gateway config/serializer only if the prior state still meets security policy.
 
-### 20.2. Key not accepted tăng
+### 20.2. Key-not-accepted errors spike
 
-Kiểm credential provisioning, key ID, ACTIVE/VERIFY_ONLY/REVOKED, client scope, key-cache TTL/invalidation và rollout key mới trên mọi node. Nếu key V1 đã revoked do lộ, không rollback trạng thái key. Nếu chỉ là key V2 chưa provision tới một cluster, có thể khôi phục provisioning/compatibility mà không mở lại key cũ.
+Check credential provisioning, key ID, `ACTIVE`/`VERIFY_ONLY`/`REVOKED` state, client scope, key-cache TTL/invalidation, and rollout of new keys across all nodes. If V1 key was revoked for compromise, never roll back key state. If a V2 key simply missed provisioning to one cluster, restore provisioning/compatibility without reopening old keys.
 
-### 20.3. Timestamp/nonce bị từ chối
+### 20.3. Timestamp/nonce rejections spike
 
-Kiểm trusted clock, freshness window, queueing, sign-to-send delay, nonce uniqueness và replay store; migration client có thể thay timestamp từ seconds sang milliseconds hoặc reuse nonce giữa retry. Không tăng window/giảm TTL tùy tiện. **Không** reset Redis nonce set để “hết NONCE_REPLAY”.
+Check trusted clocks, freshness windows, queueing, sign-to-send delays, nonce uniqueness, and the replay store; client migrations sometimes switch timestamps from seconds to milliseconds or reuse nonces across retries. Never widen windows or shrink TTLs arbitrarily. **Never** flush the Redis nonce set to "clear `NONCE_REPLAY`."
 
-### 20.4. 403 tăng
+### 20.4. `403`s spike
 
-MAC có thể đúng nhưng authorities bị đổi khi tạo `Authentication`, hoặc policy method authorization bị thay trong binary. Cần kiểm mapping scope server-side và phân quyền, không tắt HMAC. Nếu rollback dẫn đến `ROLE_ADMIN`/`orders:write` được cấp nhầm, đó là security blocker riêng.
+The MAC may be valid while authorities attached to `Authentication` changed or method-security policy shifted in the binary. Inspect server-side scope mapping and authorization rules without disabling HMAC. If rollback accidentally grants `ROLE_ADMIN`/`orders:write`, treat that as a separate security blocker.
 
-## 21. Case study A — Client V2 đã cutover nhưng backend rollback V1-only
+## 21. Case Study A — Client Cut Over to V2 While Backend Rolled Back to V1-Only
 
-### Tình huống
+### Scenario
 
-Client partner-a ký `HMAC-V2` với key mới, backend N+1 hỗ trợ V2. Sau một lỗi memory, nhóm vận hành tự động rollback về N, nhưng N chỉ biết V1. Request V2 bắt đầu 401. Có đề xuất chuyển mọi client về V1 để khôi phục availability.
+Client `partner-a` signs `HMAC-V2` with a new key, and backend N+1 supports V2. After a memory bug, operators auto-roll back to N, which understands only V1. V2 requests begin failing `401`. Someone proposes switching all clients back to V1 to restore availability.
 
-### Phân tích
+### Analysis
 
-- V1 có còn nằm trong `allowedSuites` của partner-a không?
-- Key V1 có còn `ACTIVE` hoặc `VERIFY_ONLY` trong đúng thời gian không?
-- Có secret V1 bị lộ hoặc sunset policy đã có hiệu lực không?
-- Nếu chuyển sang V1, gateway/backend và nonce namespace có bảo toàn security invariants không?
-- Có thể quay về N+1 nhưng sửa memory, hoặc phát hành N+2 tương thích V2 nhanh hơn không?
+- Is V1 still in `partner-a`'s `allowedSuites`?
+- Is V1's key still `ACTIVE` or `VERIFY_ONLY` within valid bounds?
+- Was a V1 secret leaked, or has a sunset policy already taken effect?
+- If reverting to V1, do gateway/backend and nonce namespaces preserve security invariants?
+- Is rolling forward to N+2 (or restoring N+1 with a memory fix) faster and safer?
 
-### Kết luận hướng xử lý
+### Resolution
 
-Nếu cohort đã pin minimum V2 hoặc key V1 revoked, **không downgrade V1**. Roll forward sửa memory hoặc cô lập operation theo policy. Nếu V1 **vẫn chính thức được phép** và client chưa qua cutover bắt buộc, một rollback cohort có kế hoạch/phê duyệt có thể là lựa chọn, kèm test signer, key scope, freshness và replay.
+If the cohort pinned minimum V2 or revoked V1 keys, **never downgrade to V1**. Roll forward with the memory fix or isolate operations per policy. Only if V1 **remains officially permitted** and the client has not passed mandatory cutover may an approved cohort rollback be considered, verified for signer, key scope, freshness, and replay.
 
-**Bài học:** “backend cũ còn chạy được” không đủ; target phải tương thích với **client contracts hiện tại và security floor hiện tại**.
+**Lesson:** "the old backend still runs" is insufficient; targets must satisfy **current client contracts and the current security floor**.
 
-## 22. Case study B — Rollback Redis snapshot làm mất nonce
+## 22. Case Study B — Redis Snapshot Rollback Loses Nonces
 
-### Tình huống
+### Scenario
 
-Trong lúc di chuyển replay store, cluster mới lỗi, nhóm khôi phục snapshot cũ. Các nonce đã chấp nhận trong thời gian giữa snapshot và restore không còn trong kho, dù request timestamp vẫn hợp lệ.
+During a replay-store migration, the new cluster fails and operators restore an older snapshot. Nonces accepted between the snapshot and restore vanish from the store even though request timestamps remain valid.
 
-### Phân tích
+### Analysis
 
-HMAC tag vẫn đúng, nên một signed request đã có có thể bị phát lại. Giữ Redis healthy sau restore **không có nghĩa anti-replay state còn đầy đủ**.
+HMAC tags still validate, allowing captured signed requests to be replayed. Having Redis return healthy after restore **does not mean anti-replay state is intact**.
 
-### Hướng xử lý
+### Resolution
 
-- Xem đây là **mất tính toàn vẹn replay state**, không chỉ database availability incident.
-- Fail closed/cô lập protected operations hoặc kích hoạt cơ chế chống replay thay thế đã được thiết kế và **chứng minh** bảo vệ khoảng trạng thái bị mất.
-- Đánh giá signed requests có thể còn trong cửa sổ freshness, transaction side effects và idempotency.
-- Khôi phục state bằng phương án an toàn; kiểm TTL, multi-node atomicity và time sync.
-- Ghi regression test khi store failover/restore, không chỉ kiểm Redis trả `PONG`.
+- Treat this as **loss of replay-state integrity**, not a routine DB availability incident.
+- Fail closed / isolate protected operations, or engage an alternate anti-replay control already designed and **proven** to cover the lost window.
+- Audit signed requests still within the freshness window, transaction side effects, and idempotency.
+- Recover state safely; verify TTL, multi-node atomicity, and time sync.
+- Add regression tests for store failover/restore rather than merely checking Redis `PONG`.
 
-**Bài học:** rollback của dữ liệu chống replay là vấn đề **security state recovery**, không phải rollback cache thông thường.
+**Lesson:** rolling back anti-replay data is **security state recovery**, not ordinary cache rollback.
 
-## 23. Case study C — Rollback gateway mở lại đường header mạo danh
+## 23. Case Study C — Gateway Rollback Reopens Header Spoofing
 
-### Tình huống
+### Scenario
 
-Gateway mới strip `X-Authenticated-Client` trước khi gắn assertion có xác thực. Bản gateway cũ pass-through header này từ client. Một rollback chỉ vì tăng latency đã đưa cấu hình cũ trở lại.
+The new gateway strips `X-Authenticated-Client` before attaching a verified assertion. The old gateway passed the client header straight through. A rollback triggered solely by latency restores the old configuration.
 
-### Tác động
+### Impact
 
-Backend có thể tin header client tự khai, bỏ qua HMAC verification tại edge hoặc tiếp nhận principal không gắn đúng request. Dù gateway cũ đáp ứng traffic nhanh hơn, nó **không phải rollback target an toàn**.
+The backend can trust client-forged headers, bypassing edge HMAC verification or attaching principals to unverified requests. Even though the old gateway is faster, it is **not a safe rollback target**.
 
-### Cách khắc phục
+### Resolution
 
-Roll forward sửa latency của gateway mới hoặc khôi phục routing bằng một phiên bản vẫn strip/overwrite identity headers và dùng mTLS/service authentication giữa gateway–backend. Kiểm direct-backend bypass, policy của mọi ingress và signed method/URI/body.
+Roll forward to fix latency in the new gateway or restore routing using a build that still strips/overwrites identity headers and enforces mTLS/service authentication between gateway and backend. Test direct-backend bypasses, policies across all ingresses, and signed method/URI/body.
 
-**Bài học:** mọi rollback phải bảo toàn **trust boundary**, không chỉ giao thức ký.
+**Lesson:** every rollback must preserve **trust boundaries**, not merely the signing format.
 
-## 24. Case study D — Chuyển signer quá sớm trước khi verifier sẵn sàng
+## 24. Case Study D — Switching Client Signers Before Verifiers Are Ready
 
-### Tình huống
+### Scenario
 
-Một số client được provision key V2 rồi bắt đầu ký ngay, nhưng region R2 chưa deploy backend hỗ trợ V2. Tỷ lệ 401 chỉ xảy ra khi client đi R2.
+Clients receive V2 keys and start signing immediately, while region R2 has not yet deployed the V2-capable backend. `401`s spike only when traffic routes to R2.
 
-### Khắc phục
+### Resolution
 
-- Dừng **thêm client chuyển V2**; không tự gửi request V1 khi nhận 401.
-- Đánh giá rollback của cohort đã chuyển có còn hợp lệ về key/policy hay không.
-- Cập nhật verifier capability/readiness trên **tất cả region** trước khi chuyển client.
-- Chạy V1/V2 golden vectors qua từng ingress/region với nonce riêng và kiểm key scope.
-- Chỉ tiếp tục canary khi deployment readiness và error budgets đạt.
+- Halt **further clients switching to V2**; never auto-send V1 on `401`.
+- Assess whether rolling back the switched cohort remains valid under key/policy rules.
+- Deploy verifier capability/readiness across **every region** before moving clients.
+- Run V1/V2 golden vectors through each ingress/region with fresh nonces and check key scopes.
+- Resume canaries only once deployment readiness and error budgets pass.
 
-**Bài học:** cần phân biệt “binary có code V2” với **toàn bộ đường xử lý có thể xác minh V2**.
+**Lesson:** distinguish "binary contains V2 code" from **the entire serving path being ready to verify V2**.
 
-## 25. Checklist rollback HMAC an toàn
+## 25. Safe HMAC Rollback Checklist
 
-### Trước khi bắt đầu migration
+### Before starting migration
 
-- [ ] Có contract version và golden vectors độc lập cho từng suite HMAC được hỗ trợ.
-- [ ] Có compatibility matrix client–gateway–backend–key–policy–replay store theo từng cohort/region.
-- [ ] Có baseline 401/403/5xx, accepted RPS, p95/p99, key/replay latency và error reasons.
-- [ ] Đã phân loại các thao tác reversible và những hành động **không tự rollback** (revoke key, minimum suite, replay state).
-- [ ] Có policy authority và chống stale/rollback state phù hợp; binary cũ không được tự mở lại key/suite.
-- [ ] Đã thiết kế pha dual-support, cutover, sunset và điều kiện kết thúc hỗ trợ V1.
-- [ ] Có các điểm rollback target đã xác minh và điều kiện chuyển sang roll forward/containment.
-- [ ] Có owner, cơ chế phê duyệt, canary, kill switch an toàn và playbook.
+- [ ] Versioned contracts and independent golden vectors exist for every supported HMAC suite.
+- [ ] Compatibility matrix covers client–gateway–backend–key–policy–replay store per cohort/region.
+- [ ] Baselines captured for `401`/`403`/`5xx`, accepted RPS, p95/p99, key/replay latency, and error reasons.
+- [ ] Separated reversible operations from **non-auto-rollback** actions (revoked keys, minimum suite, replay state).
+- [ ] Authoritative policy store resists stale/rollback state; old binaries cannot reopen keys/suites.
+- [ ] Dual-support, cutover, sunset, and V1 retirement criteria are defined.
+- [ ] Verified rollback targets and roll-forward/containment triggers are documented.
+- [ ] Owners, approvers, canaries, safe kill switches, and runbooks are in place.
 
-### Khi kích hoạt rollback
+### When triggering rollback
 
-- [ ] Đã triage nguyên nhân: signature, key, timestamp, nonce, gateway, authorization hay performance.
-- [ ] Đã kiểm sự cố bảo mật/key compromise; không tự rollback policy khi phát hiện bypass.
-- [ ] Đích rollback enforce đúng min-suite, revocations, signed fields, nonce atomic và authority policy.
-- [ ] Không restore secret/nonce snapshots cũ để “đơn giản hóa” rollback.
-- [ ] Target có thể phục vụ các SDK/keys/suites đang hoạt động; mỗi verifier node đạt readiness.
-- [ ] Canary có request ký hợp lệ với nonce mới và tests âm tính.
-- [ ] Mọi 401 trong negative canary còn đúng; 403 authorization không mất.
-- [ ] Key/replay store lỗi vẫn fail closed.
-- [ ] Proxy/gateway vẫn bảo vệ Host/URI/body, forwarded identity và direct-backend access.
-- [ ] Có conditions dừng rõ, rollback của chính thao tác rollback và metrics theo cohort.
+- [ ] Root cause triaged: signature, key, timestamp, nonce, gateway, authorization, or performance.
+- [ ] Checked for security incidents/key compromise; never auto-roll back policy on bypasses.
+- [ ] Rollback target enforces min-suite, revocations, signed fields, atomic nonces, and authority policies.
+- [ ] Old secret/nonce snapshots are not restored to "simplify" rollback.
+- [ ] Target supports active SDKs/keys/suites; every verifier node passes readiness.
+- [ ] Canary runs validly signed requests with fresh nonces plus negative tests.
+- [ ] All negative-canary `401`s still fire; `403` authorization denials stay intact.
+- [ ] Key/replay store failures still fail closed.
+- [ ] Proxies/gateways still protect `Host`/URI/body, forwarded identity, and direct-backend access.
+- [ ] Clear stop conditions, rollback-of-rollback plans, and cohort metrics are active.
 
-### Sau rollback
+### After rollback
 
-- [ ] Kiểm deployment/config/policy generation nhất quán trên mọi node/region.
-- [ ] Không có key revoked được chấp nhận, legacy suite ngoài policy được mở lại hoặc nonce guard bị mất state.
-- [ ] Signed request hợp lệ được xử lý và handler nhận đúng body bytes.
-- [ ] Request tampered/replayed/expired/unknown-suite bị chặn trước side effect.
-- [ ] Tách biệt authentication failures 401 và authorization denials 403.
-- [ ] Có xác nhận về idempotency/reconciliation đối với giao dịch đã retry.
-- [ ] Đã quan sát đủ lâu theo SLO và traffic mix, gồm p99, cache, Redis RTT/evictions và clock health.
-- [ ] Đã cập nhật incident timeline, RCA, security review và regression suite bắt lỗi nguyên nhân.
-- [ ] Có kế hoạch migration tiếp theo; không để hệ thống ở dual-support/verify-only vô thời hạn.
+- [ ] Deployment/config/policy generations verified consistent across all nodes/regions.
+- [ ] Zero revoked keys accepted, zero disallowed legacy suites reopened, zero lost nonce-guard state.
+- [ ] Valid signed requests succeed and handlers receive exact body bytes.
+- [ ] Tampered/replayed/expired/unknown-suite requests blocked before side effects.
+- [ ] `401` authentication failures remain distinct from `403` authorization denials.
+- [ ] Idempotency/reconciliation verified for retried transactions.
+- [ ] Observed long enough across SLOs and traffic mixes, including p99, caches, Redis RTT/evictions, and clock health.
+- [ ] Updated incident timeline, RCA, security review, and regression suite covering root cause.
+- [ ] Follow-up migration plan scheduled; system not left indefinitely in dual-support/verify-only.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Vì sao rollback application binary không đồng nghĩa rollback security policy?
-2. Khi một key V1 đã bị lộ và revoke, điều gì sẽ xảy ra nếu khôi phục key để tăng tỷ lệ 2xx?
-3. Tại sao bản N-1 hỗ trợ V1 nhưng không hỗ trợ V2 có thể không phải rollback target hợp lệ?
-4. Phân biệt `implementationSupported`, `endpointAllowed` và `credentialAllowed`.
-5. Header `X-Client-Capabilities` có được phép quyết định server allowed suites không? Vì sao?
-6. Khi client V2 gặp 401, vì sao không tự retry cùng nghiệp vụ bằng HMAC-V1?
-7. Golden vectors phải chứng minh những byte nào của canonical request sau rollback?
-8. Nếu chỉ assert 401 trên request sai, làm sao biết filter thực sự chạy chứ không phải router trả 404?
-9. Một Redis snapshot được restore thiếu nonce còn hiệu lực gây rủi ro gì?
-10. Tại sao nonce TTL phải xét cả maxFuture của timestamp, không chỉ maxPast?
-11. Một request ký hợp lệ nhưng thiếu authority phải trả 401 hay 403?
-12. Vì sao một gateway rollback có thể mở đường mạo danh identity dù HMAC code backend không đổi?
-13. Sau rollback mixed-version, vì sao phải kiểm policy generation trên mọi node?
-14. Nếu suite V1 sunset rồi, rollback policy V1 cần bị ngăn ở đâu và bằng cơ chế gì?
-15. Có thể dùng key `VERIFY_ONLY` mãi mãi vì client chưa nâng cấp không?
-16. Khi clock drift gây 401, rollback crypto suite có phải cách khắc phục đúng không?
-17. Vì sao không nên rollback cùng lúc client, backend, gateway và Redis mà không ghi rõ scope?
-18. Một canary test qua `MockMvc` có chứng minh public TLS gateway đúng contract không?
-19. Nếu HMAC verifier ở edge, backend cần xác minh điều gì để tin principal assertion?
-20. Lỗi `NONCE_REPLAY` sau gateway retry có nhất thiết là bug không?
-21. Làm sao phân biệt thay đổi principal authority mapping với signature mismatch sau migration?
-22. Một cách rollback cân bằng availability và security khi replay store mất tính toàn vẹn là gì?
-23. Vì sao HTTP success ratio tăng sau rollback vẫn có thể báo hiệu sự cố bảo mật?
-24. Những thành phần nào của compatibility matrix cần được kiểm trước khi chuyển traffic?
-25. Khi nào roll forward hợp lý hơn rollback, dù mất nhiều công hơn?
-26. Cần ghi những quyết định và bằng chứng nào trong postmortem để migration lần sau an toàn hơn?
+1. Why does rolling back an application binary not equal rolling back security policy?
+2. When a V1 key is leaked and revoked, what happens if it is restored to lift `2xx` rates?
+3. Why might build N-1 supporting V1 but not V2 be an invalid rollback target?
+4. Distinguish `implementationSupported`, `endpointAllowed`, and `credentialAllowed`.
+5. Should `X-Client-Capabilities` determine server allowed suites? Why or why not?
+6. When a V2 client gets `401`, why must it not automatically retry the operation using HMAC-V1?
+7. Which canonical request bytes must golden vectors prove after a rollback?
+8. If a test asserts only `401` on a bad request, how do you know the filter ran rather than a router returning `404`?
+9. What risk arises from restoring a Redis snapshot missing still-valid nonces?
+10. Why must nonce TTL account for timestamp `maxFuture` as well as `maxPast`?
+11. Should a validly signed request lacking authority return `401` or `403`?
+12. How can a gateway rollback reopen identity spoofing even when backend HMAC code is unchanged?
+13. After a mixed-version rollback, why check `policy_generation` on every node?
+14. Once suite V1 has sunset, where and how must V1 policy rollback be prevented?
+15. Can a key remain `VERIFY_ONLY` indefinitely because a client hasn't upgraded?
+16. When clock drift causes `401`s, is rolling back the crypto suite the right fix?
+17. Why avoid rolling back client, backend, gateway, and Redis simultaneously without scoping?
+18. Does a `MockMvc` canary test prove a public TLS gateway honors the contract?
+19. If the HMAC verifier sits at the edge, what must the backend verify to trust principal assertions?
+20. Is `NONCE_REPLAY` after a gateway retry necessarily a bug?
+21. How do you distinguish a principal authority-mapping change from a signature mismatch post-migration?
+22. What rollback option balances availability and security when replay-store integrity is lost?
+23. Why can rising HTTP success ratios after a rollback still signal a security failure?
+24. Which compatibility matrix rows must be verified before shifting traffic?
+25. When is rolling forward safer than rolling back, even if it takes more work?
+26. What decisions and evidence should enter the postmortem to make the next migration safer?
 
-**Ghi nhớ:** **Rollback migration** HMAC là một quyết định tương thích **có điều kiện bảo mật**, không phải thao tác “đổi image về bản cũ” vô điều kiện. Hãy tách **binary, traffic, gateway, client, policy, key và replay state**; chọn rollback target từ compatibility matrix đã được kiểm chứng; giữ nguyên signed canonical contract, key revocation, minimum suite, timestamp/nonce atomic và authorization. Nếu bản cũ không còn an toàn, hãy **roll forward hoặc containment fail-closed**. Chỉ coi rollback thành công khi positive requests hợp lệ hoạt động **và** mọi negative/security invariants vẫn được thực thi trên toàn bộ gateway/backend fleet.
+**Takeaway:** HMAC **migration rollback** is a **security-conditioned compatibility decision**, not an unconditional "revert to previous image." Separate **binary, traffic, gateway, client, policy, keys, and replay state**; pick rollback targets from a verified compatibility matrix; preserve signed canonical contracts, key revocations, minimum suites, atomic timestamps/nonces, and authorization. If the old build is no longer safe, **roll forward or apply fail-closed containment**. Consider a rollback successful only when valid positive requests succeed **and** every negative/security invariant still holds across the entire gateway/backend fleet.

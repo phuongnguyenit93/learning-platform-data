@@ -1,10 +1,10 @@
-# Thay đổi lược đồ claims bằng phiên bản và khoảng chuyển tiếp
+# Changing Claims Schemas Using Versioning and Transition Windows
 
-## 1. Vì sao lược đồ claims cần được quản lý phiên bản?
+## 1. Why Does a Claims Schema Need Version Management?
 
-JWT thường mang claims do issuer phát hành để Resource Server hoặc service phía sau đưa ra quyết định. Theo thời gian, mô hình dữ liệu và nghiệp vụ thay đổi: tên claim được chuẩn hóa, kiểu dữ liệu được sửa, quyền được tách nhỏ, tenant được bổ sung, hoặc một trường cũ được thay bằng cấu trúc mới.
+JWTs commonly carry claims issued by an issuer so a Resource Server or downstream service can make decisions. Over time, data models and business requirements evolve: claim names are standardized, data types are corrected, permissions become more granular, tenant attributes are added, or a legacy field is replaced by a new structure.
 
-Ví dụ, phiên bản đầu của một access token có thể chứa:
+For example, the first version of an access token might contain:
 
 ~~~json
 {
@@ -17,7 +17,7 @@ Ví dụ, phiên bản đầu của một access token có thể chứa:
 }
 ~~~
 
-Sau khi hệ thống chuẩn hóa mô hình authorization, issuer muốn phát hành:
+After standardizing the authorization model, the issuer wants to emit:
 
 ~~~json
 {
@@ -31,59 +31,59 @@ Sau khi hệ thống chuẩn hóa mô hình authorization, issuer muốn phát h
 }
 ~~~
 
-Hai token có thể cùng là JWT hợp lệ về mặt mật mã, nhưng không cùng lược đồ claims. Một consumer chỉ hiểu `tenant` và `roles` có thể không xử lý đúng token mới; một consumer chỉ hiểu `tenant_id` và `permissions` có thể từ chối token cũ hoặc diễn giải sai quyền.
+Both tokens can be cryptographically valid JWTs yet follow different claims schemas. A consumer that only understands `tenant` and `roles` may fail to process the new token; a consumer that only understands `tenant_id` and `permissions` may reject the old token or misinterpret permissions.
 
-Vấn đề còn phức tạp hơn trong hệ thống phân tán:
+The problem becomes harder in distributed systems:
 
-- Issuer có nhiều instance hoặc region và không chuyển phiên bản đồng thời.
-- Nhiều Resource Server được triển khai độc lập, có tốc độ nâng cấp khác nhau.
-- Token đã phát hành vẫn còn hiệu lực sau khi schema mới được triển khai.
-- Refresh token cũ có thể tiếp tục tạo access token theo schema cũ nếu issuer chưa đổi policy.
-- Một số consumer xử lý message hoặc assertion trễ hơn thời điểm token được phát hành.
-- Rollback ứng dụng có thể đưa một consumer cũ trở lại trong khi token schema mới vẫn đang được lưu hành.
+- The issuer runs multiple instances or regions and does not switch versions simultaneously.
+- Multiple Resource Servers are deployed independently and upgrade at different speeds.
+- Previously issued tokens remain valid after the new schema rolls out.
+- Old refresh tokens may continue minting access tokens in the old schema if issuer policy has not changed.
+- Some consumers process messages or assertions later than token issuance time.
+- Application rollbacks can bring back an older consumer while new-schema tokens are still circulating.
 
-**Quản lý phiên bản claims** xác định cấu trúc, kiểu dữ liệu và ngữ nghĩa của claims mà một token profile được phép mang. **Khoảng chuyển tiếp** là thời gian có kiểm soát trong đó issuer và consumer phối hợp hỗ trợ các phiên bản liên quan để nâng cấp mà không tạo ra khoảng trống xác minh hoặc authorization.
+**Claims version management** defines the structure, data types, and semantics of claims permitted within a token profile. A **transition window** is a controlled period during which the issuer and consumers coordinate support for related versions so upgrades occur without verification or authorization gaps.
 
-Mục tiêu không chỉ là parse được JSON. Consumer phải hiểu đúng ý nghĩa của dữ liệu, áp dụng đúng quyền và từ chối rõ ràng khi gặp schema không được hỗ trợ.
+The goal is not merely parsing JSON. Consumers must understand the exact meaning of the data, enforce the right permissions, and explicitly reject unsupported schemas.
 
-## 2. Phân biệt schema claims với các phiên bản khác của JWT
+## 2. Distinguishing Claims Schema Version from Other JWT Versions
 
-Một hệ thống có nhiều loại phiên bản, nhưng chúng giải quyết các vấn đề khác nhau.
+A system has several kinds of versioning, each solving a different concern.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| JWT/JWS/JWE serialization | Token được biểu diễn hoặc bảo vệ theo cấu trúc nào? | JWS Compact, JWE Compact |
-| JOSE algorithm | Dùng thuật toán nào để ký/MAC hoặc mã hóa? | `ES256`, `RS256`, `A256GCM` |
-| Signing key version | Khóa nào đã tạo chữ ký? | `kid` = `signing-k2` |
-| Issuer | Ai phát hành token? | `iss` |
-| Token profile/type | Token thuộc loại credential nào? | OAuth access token, ID token, assertion |
-| Audience | Token dành cho resource nào? | `aud` = `orders-api` |
-| Claims schema version | Claims tuân theo cấu trúc và semantics nào? | `claims_version` = 2 |
-| API version | Consumer endpoint hoặc hợp đồng API nào đang được gọi? | `/v2/orders` |
+| JWT/JWS/JWE serialization | By what structure is the token represented or protected? | JWS Compact, JWE Compact |
+| JOSE algorithm | Which algorithm is used to sign/MAC or encrypt? | `ES256`, `RS256`, `A256GCM` |
+| Signing key version | Which key generated the signature? | `kid` = `signing-k2` |
+| Issuer | Who issued the token? | `iss` |
+| Token profile/type | Which credential type is this token? | OAuth access token, ID token, assertion |
+| Audience | Which resource is the token intended for? | `aud` = `orders-api` |
+| Claims schema version | Which structure and semantics do the claims follow? | `claims_version` = 2 |
+| API version | Which consumer endpoint or API contract is called? | `/v2/orders` |
 
-Thay đổi schema claims không nhất thiết yêu cầu đổi thuật toán ký, signing key, định dạng JWS/JWE hoặc API URL. Ngược lại, xoay vòng khóa không làm schema claims tự động chuyển phiên bản.
+Changing the claims schema does not necessarily require changing the signing algorithm, signing key, JWS/JWE format, or API URL. Conversely, rotating a signing key does not automatically increment the claims schema version.
 
-Một token có `kid` mới vẫn có thể chứa schema cũ. Một token có schema claims v2 vẫn có thể được ký bằng khóa đang dùng cho v1. Vì vậy không dùng `kid`, `iat`, API path hoặc tên issuer làm cách suy ra schema version.
+A token with a new `kid` can still carry the old schema. A token with claims schema v2 can still be signed with the key used for v1. Therefore, never use `kid`, `iat`, API path, or issuer name to infer the schema version.
 
-### Version thuộc về token profile
+### Version Belongs to the Token Profile
 
-Một issuer có thể phát hành nhiều loại token với claims khác nhau: access token cho Orders API, access token cho Payments API, ID token cho client hoặc assertion cho service-to-service. Không nên giả định cùng một số version có cùng semantics trên mọi profile.
+One issuer may issue multiple token types with different claims: access tokens for Orders API, access tokens for Payments API, ID tokens for clients, or service-to-service assertions. Do not assume the same version number shares identical semantics across all profiles.
 
-Hợp đồng nên xác định phiên bản theo ít nhất:
+The contract should scope versioning by at least:
 
 - Issuer/trust profile.
 - Token type/profile.
-- Audience hoặc resource.
+- Audience or resource.
 - Claims schema version.
-- Các claim bắt buộc, tùy chọn và bị cấm.
+- Required, optional, and forbidden claims.
 
-Ví dụ, schema version 2 của access token cho Orders API không tự động có nghĩa schema version 2 của ID token hoặc Payments API cũng giống hệt.
+For instance, schema version 2 of an Orders API access token does not automatically mean schema version 2 of an ID token or Payments API token is identical.
 
-## 3. Chọn cách biểu diễn phiên bản claims
+## 3. Choosing How to Represent the Claims Version
 
-JWT không tự định nghĩa một registered claim chung để version mọi schema ứng dụng. Hệ thống cần thống nhất một claim mở rộng và tài liệu hóa semantics của nó.
+JWT does not define a universal registered claim for versioning all application schemas. Systems must agree on an extension claim and document its semantics.
 
-Một lựa chọn là claim có tên collision-resistant, chẳng hạn:
+One option is a collision-resistant claim name, such as:
 
 ~~~json
 {
@@ -91,77 +91,77 @@ Một lựa chọn là claim có tên collision-resistant, chẳng hạn:
 }
 ~~~
 
-Tên URI ở ví dụ chỉ mang tính minh họa; hệ thống cần dùng namespace do tổ chức kiểm soát. Có thể chọn tên riêng khác theo profile, miễn là issuer và consumer thống nhất và tránh xung đột với registered claims hoặc claim của bên thứ ba.
+The URI in the example is illustrative; systems should use a namespace controlled by the organization. Another custom name may be chosen per profile, provided issuer and consumers agree and avoid collisions with registered claims or third-party claims.
 
-### Quy tắc cho version field
+### Rules for the Version Field
 
-- Dùng một kiểu dữ liệu cố định, ví dụ số nguyên dương.
-- Định nghĩa rõ đây là major schema version hay version đầy đủ.
-- Quy định version áp dụng cho toàn bộ claims set hay chỉ một namespace.
-- Quy định version có bắt buộc trên mọi token thuộc profile hay không.
-- Quy định cách xử lý token thiếu version và version không được hỗ trợ.
-- Không tái sử dụng cùng số version cho hai cấu trúc hoặc ngữ nghĩa khác nhau.
-- Không thay đổi ý nghĩa của version đã phát hành.
+- Use a fixed data type, such as a positive integer.
+- Clarify whether it is a major schema version or a full version.
+- Specify whether the version applies to the entire claims set or only one namespace.
+- Specify whether the version is mandatory on every token in the profile.
+- Define handling for tokens missing the version and for unsupported versions.
+- Never reuse the same version number for two different structures or semantics.
+- Never alter the meaning of an already-released version.
 
-Ví dụ trong bài này dùng số nguyên dương `2` làm major schema version. Những bổ sung tương thích có thể được đưa vào cùng major version nếu hợp đồng quy định consumer phải bỏ qua claim tùy chọn chưa biết. Thay đổi không tương thích phải tăng major version.
+Examples in this guide use positive integer `2` as the major schema version. Backward-compatible additions may stay within the same major version if the contract states consumers must ignore unknown optional claims. Incompatible changes must increment the major version.
 
-Nếu tổ chức cần ghi cả minor version, có thể dùng chuỗi có định dạng đã định nghĩa như `2.1`, nhưng tất cả consumer phải parse cùng một grammar. Không trộn số, chuỗi, số thực hoặc các kiểu dữ liệu khác nhau cho cùng claim version.
+If the organization must record minor versions as well, a formatted string like `2.1` may be used, provided all consumers parse the exact same grammar. Never mix numbers, strings, floats, or different data types for the same version claim.
 
-### Không dùng version để thay thế validation
+### Do Not Use Version as a Substitute for Verification
 
-Version chỉ cho biết consumer cần áp dụng lược đồ nào. Nó không chứng minh token đáng tin. Consumer chỉ được dùng version claim sau khi token đã vượt qua xác minh chữ ký/MAC hoặc giải mã JWE có xác thực, kiểm tra issuer, audience, thời hạn và token profile.
+The version only tells the consumer which schema to apply. It does not prove the token is trustworthy. Consumers may rely on the version claim only after the token has passed signature/MAC verification or authenticated JWE decryption, as well as issuer, audience, expiration, and token profile checks.
 
-Một parser có thể đọc sơ bộ version để chọn một validator trong danh sách giới hạn, nhưng giá trị chưa xác minh không được kích hoạt discovery, tải schema từ URL tùy ý hoặc thay đổi trust configuration. Sau khi xác minh phải kiểm tra lại version và áp dụng đúng validator đã cấu hình.
+A parser may pre-read the version to select a validator from a bounded list, but unverified values must never trigger discovery, fetch schemas from arbitrary URLs, or alter trust configuration. After verification, re-check the version and apply the exact configured validator.
 
-## 4. Phân loại thay đổi tương thích và không tương thích
+## 4. Classifying Compatible vs. Incompatible Changes
 
-Không phải mọi thay đổi claims đều cần tăng major version. Cần phân biệt thay đổi cấu trúc với thay đổi ngữ nghĩa.
+Not every claims change requires bumping the major version. Distinguish structural changes from semantic changes.
 
-| Loại thay đổi | Ví dụ | Tương thích thường gặp |
+| Change type | Example | Typical compatibility |
 | --- | --- | --- |
-| Thêm claim tùy chọn | Bổ sung `locale` hoặc `department_id` mà consumer cũ bỏ qua | Có thể tương thích nếu schema cho phép unknown optional claims |
-| Bổ sung claim bắt buộc | Consumer mới yêu cầu `tenant_id` để phân quyền | Không tương thích với consumer chưa hỗ trợ |
-| Đổi tên claim | `tenant` thành `tenant_id` | Không tương thích nếu bỏ tên cũ ngay |
-| Đổi kiểu dữ liệu | `roles` từ string thành array | Không tương thích |
-| Đổi cấu trúc | Object quyền thành array permission | Không tương thích |
-| Thu hẹp hoặc mở rộng semantics | `role=admin` đổi nghĩa hoặc được hiểu thành quyền trên mọi tenant | Thay đổi ngữ nghĩa; cần đánh giá như breaking change |
-| Đổi đơn vị hoặc format | Timestamp từ giây sang mili giây | Không tương thích nếu không có hợp đồng chuyển đổi |
-| Đổi semantics của claim hiện hữu | `sub` chuyển từ user ID sang account ID | Breaking change nghiêm trọng |
-| Loại bỏ claim cũ | Bỏ `roles` sau khi chuyển sang `permissions` | Chỉ an toàn khi mọi consumer cũ đã ngừng cần claim |
+| Adding an optional claim | Adding `locale` or `department_id` ignored by older consumers | Potentially compatible if schema allows unknown optional claims |
+| Adding a required claim | New consumer requires `tenant_id` for authorization | Incompatible with consumers not yet supporting it |
+| Renaming a claim | `tenant` to `tenant_id` | Incompatible if the old name is dropped immediately |
+| Changing data type | `roles` from string to array | Incompatible |
+| Changing structure | Permission object to permission array | Incompatible |
+| Narrowing or broadening semantics | `role=admin` changes meaning or grants cross-tenant rights | Semantic change; treat as a breaking change |
+| Changing unit or format | Timestamp from seconds to milliseconds | Incompatible without a conversion contract |
+| Changing semantics of existing claim | `sub` switches from user ID to account ID | Severe breaking change |
+| Removing an old claim | Dropping `roles` after migrating to `permissions` | Safe only once all old consumers no longer need it |
 
-### Thêm claim không luôn luôn là thay đổi an toàn
+### Adding a Claim Is Not Always Safe
 
-Một consumer có thể từ chối mọi claim chưa biết do dùng schema strict. Consumer khác có thể bỏ qua claim mới. Do đó, “thêm field” chỉ tương thích nếu hợp đồng consumer quy định rõ cách xử lý unknown optional claims.
+One consumer may reject all unknown claims due to strict schema validation. Another may ignore new claims. Thus, "adding a field" is compatible only if the consumer contract explicitly specifies how unknown optional claims are handled.
 
-Ngược lại, consumer không được bỏ qua claim mà schema đánh dấu là bắt buộc để đưa ra quyết định bảo mật. Nếu consumer không hiểu phiên bản hoặc trường bắt buộc, phải từ chối token theo policy.
+Conversely, consumers must never ignore a claim that the schema marks as mandatory for security decisions. If a consumer does not understand a version or a required field, it must reject the token per policy.
 
-### Không thay đổi ý nghĩa dưới cùng một tên
+### Never Change Meaning Under the Same Name
 
-Nếu `roles` từng biểu thị vai trò toàn hệ thống, không được âm thầm đổi nó thành quyền trên một tenant. Dù JSON type không đổi, authorization semantics đã thay đổi và có thể tạo privilege escalation hoặc từ chối nhầm.
+If `roles` previously meant system-wide roles, do not silently change it to per-tenant roles. Even though the JSON type is unchanged, authorization semantics have shifted, risking privilege escalation or erroneous denials.
 
-Khi semantics thay đổi, dùng claim mới hoặc schema major mới; mô tả rõ cách chuyển đổi và thời điểm ngừng claim cũ.
+When semantics change, introduce a new claim or a new major schema version; document the migration path and the retirement date for the old claim.
 
-## 5. Viết hợp đồng schema trước khi thay đổi issuer
+## 5. Writing the Schema Contract Before Changing the Issuer
 
-Trước khi triển khai, cần có tài liệu schema cho từng issuer/profile/version. Hợp đồng nên mô tả:
+Before implementation, produce a schema document for each issuer/profile/version. The contract should specify:
 
-| Thuộc tính | Cần xác định |
+| Attribute | Must specify |
 | --- | --- |
-| Schema identifier/version | Version nào và phạm vi áp dụng |
-| Issuer/profile/audience | Token nào phải tuân theo schema |
-| Claim name | Tên claim chính xác và namespace |
-| JSON type | String, integer, boolean, array, object hoặc null nếu được phép |
-| Required/optional | Có bắt buộc hay không |
-| Meaning | Ngữ nghĩa nghiệp vụ và authorization |
+| Schema identifier/version | Which version and its scope |
+| Issuer/profile/audience | Which tokens must conform to the schema |
+| Claim name | Exact claim name and namespace |
+| JSON type | String, integer, boolean, array, object, or null if permitted |
+| Required/optional | Whether mandatory |
+| Meaning | Business and authorization semantics |
 | Constraints | Format, range, allowed values, cardinality |
-| Absence/null semantics | Thiếu field khác gì field có giá trị null |
-| Unknown claims | Consumer phải bỏ qua hay từ chối trong trường hợp nào |
-| Deprecation | Thời điểm bắt đầu ngừng phát hành và thời điểm loại bỏ |
-| Examples | Token hợp lệ, token không hợp lệ và các trường hợp biên |
+| Absence/null semantics | How missing field differs from `null` value |
+| Unknown claims | When consumers must ignore vs. reject |
+| Deprecation | When issuance stops and when support is removed |
+| Examples | Valid tokens, invalid tokens, and edge cases |
 
-Có thể dùng JSON Schema hoặc một schema registry nội bộ để mô tả cấu trúc, nhưng JSON Schema không tự định nghĩa toàn bộ semantics bảo mật của token. Cần bổ sung quy tắc về issuer, audience, token type, thời hạn, scope, tenant và cách các claims tương tác trong policy.
+JSON Schema or an internal schema registry can describe structure, but JSON Schema alone does not define complete token security semantics. Supplement it with rules for issuer, audience, token type, lifetimes, scopes, tenants, and how claims interact in policy.
 
-### Ví dụ schema contract rút gọn
+### Abbreviated Schema Contract Example
 
 ~~~yaml
 profile: orders-access-token
@@ -191,25 +191,25 @@ unknown_claims:
   security_critical: reject_if_unsupported
 ~~~
 
-Đây là mô tả hợp đồng minh họa, không phải một JSON Schema chuẩn có thể dùng trực tiếp. Khi viết schema thực tế, cần dùng đúng cú pháp của công cụ đã chọn và kiểm tra cả kiểu dữ liệu lẫn semantics.
+This is an illustrative contract description, not a ready-to-use standard JSON Schema. In real schemas, use your chosen tool's exact syntax and validate both data types and semantics.
 
-## 6. Thiết kế consumer hỗ trợ nhiều phiên bản
+## 6. Designing Consumers to Support Multiple Versions
 
-Trong giai đoạn chuyển tiếp, consumer mới thường cần đọc được cả schema cũ và mới. Thay vì để logic nghiệp vụ rải rác khắp ứng dụng, tạo một lớp chuyển đổi từ từng schema version sang một mô hình principal nội bộ thống nhất.
+During the transition window, new consumers often need to read both the old and new schemas. Rather than scattering version conditionals throughout business logic, build a translation layer from each schema version into a unified internal principal model.
 
 ~~~mermaid
 flowchart TD
-    A["JWT đã xác minh"] --> B["Đọc claims_version"]
-    B --> C{"Version được hỗ trợ?"}
+    A["Verified JWT"] --> B["Read claims_version"]
+    B --> C{"Version supported?"}
     C -->|"v1"| D["Validator v1"]
     C -->|"v2"| E["Validator v2"]
-    C -->|"Không"| F["Từ chối unsupported schema"]
-    D --> G["Map sang Canonical Principal"]
+    C -->|"No"| F["Reject unsupported schema"]
+    D --> G["Map to Canonical Principal"]
     E --> G
-    G --> H["Authorization và nghiệp vụ"]
+    G --> H["Authorization and business logic"]
 ~~~
 
-Ví dụ mô hình nội bộ:
+Example internal model:
 
 ~~~text
 CanonicalPrincipal {
@@ -224,66 +224,66 @@ CanonicalPrincipal {
 }
 ~~~
 
-Adapter v1 có thể ánh xạ `tenant` và `roles` sang `tenantId` và `permissions` bằng một mapping đã được định nghĩa. Adapter v2 đọc trực tiếp `tenant_id` và `permissions`.
+The v1 adapter can map `tenant` and `roles` to `tenantId` and `permissions` via a defined mapping. The v2 adapter reads `tenant_id` and `permissions` directly.
 
-### Mapping phải có ngữ nghĩa rõ
+### Mappings Must Have Explicit Semantics
 
-Ví dụ, nếu role `operator` trong v1 được chuyển thành permission `orders:update` trong v2, phải xác nhận rằng quyền cũ và mới thực sự tương đương trong mọi ngữ cảnh. Không suy diễn một role thành một permission rộng hơn chỉ để migration dễ dàng.
+For example, if role `operator` in v1 maps to permission `orders:update` in v2, verify that the old and new privileges are truly equivalent in every context. Never map a role to a broader permission just to make migration easier.
 
-Nếu không thể ánh xạ an toàn, consumer phải từ chối token v1 cho thao tác đó hoặc yêu cầu token mới. Không gán quyền mặc định rộng hơn khi claim không tồn tại.
+If a safe mapping does not exist, the consumer must reject v1 tokens for that action or require a new token. Never grant broader default privileges when a claim is absent.
 
-### Không đưa claims thô vào mọi tầng
+### Do Not Pass Raw Claims Across All Layers
 
-Sau validation, tạo principal có kiểu và chỉ giữ trường cần thiết. Tầng authorization nên làm việc với canonical model, không cần biết tên claim v1/v2. Điều này giúp loại bỏ logic migration sau khi hết khoảng chuyển tiếp.
+After validation, construct a typed principal retaining only required fields. The authorization layer should operate on the canonical model without needing to know v1/v2 claim names. This makes it straightforward to delete migration code once the transition window closes.
 
-## 7. Expand, migrate, contract: trình tự chuyển đổi an toàn
+## 7. Expand, Migrate, Contract: A Safe Transition Sequence
 
-Một quy trình phổ biến gồm ba giai đoạn.
+A common workflow consists of three phases.
 
-### Giai đoạn A — Expand consumers
+### Phase A — Expand Consumers
 
-Trước tiên triển khai consumer có khả năng hiểu cả phiên bản cũ và mới:
+First deploy consumers capable of understanding both old and new versions:
 
-- Giữ validator v1 đang hoạt động.
-- Thêm validator v2 và mapping sang canonical principal.
-- Kiểm thử token v1 và v2 bằng test vector.
-- Triển khai tới mọi service, instance và region.
-- Xác nhận không còn consumer chỉ hiểu v1 trước khi issuer bắt đầu phát hành v2.
+- Keep the v1 validator active.
+- Add the v2 validator and mapping to the canonical principal.
+- Test v1 and v2 tokens using test vectors.
+- Roll out across all services, instances, and regions.
+- Confirm no v1-only consumers remain before the issuer starts issuing v2.
 
-Trong giai đoạn này issuer vẫn phát hành v1. Việc consumer hỗ trợ v2 chưa buộc issuer phải chuyển ngay.
+During this phase the issuer still emits v1. Consumer support for v2 does not force the issuer to switch immediately.
 
-### Giai đoạn B — Migrate issuer
+### Phase B — Migrate Issuer
 
-Sau khi consumer sẵn sàng:
+Once consumers are ready:
 
-- Cập nhật issuer để phát hành v2 theo profile đã chọn.
-- Có thể canary trên một nhóm client hoặc audience nếu policy hỗ trợ.
-- Theo dõi tỷ lệ token theo version, validation failure và authorization decision.
-- Duy trì khả năng đọc v1 trong khoảng chuyển tiếp.
-- Đảm bảo mọi issuer instance/region phát hành version nhất quán theo rollout policy.
+- Update the issuer to issue v2 for the selected profile.
+- Optionally canary on a subset of clients or audiences if policy allows.
+- Monitor token ratios by version, validation failures, and authorization decisions.
+- Maintain v1 reading capability throughout the transition window.
+- Ensure all issuer instances/regions emit consistent versions per rollout policy.
 
-Nếu có nhiều issuer hoặc nhiều profile, chuyển từng nhóm có kiểm soát. Không để hai instance cùng issuer tùy ý phát hành hai schema khác nhau cho cùng client/audience mà không có kế hoạch tương thích.
+If there are multiple issuers or profiles, migrate in controlled batches. Never let two instances of the same issuer emit different schemas arbitrarily for the same client/audience without a compatibility plan.
 
-### Giai đoạn C — Contract old schema
+### Phase C — Contract Old Schema
 
-Chỉ loại bỏ v1 sau khi:
+Remove v1 only after:
 
-- Issuer đã ngừng phát hành v1 trên mọi instance/region.
-- Không còn refresh flow hoặc batch job nào tiếp tục phát hành v1.
-- Tất cả token v1 đã hết hiệu lực theo giới hạn được tính.
-- Consumer metrics không còn request v1 trong khoảng quan sát đủ dài.
-- Các consumer cũ đã được nâng cấp hoặc loại khỏi routing.
-- Runbook và rollback plan không còn yêu cầu khôi phục v1-only consumer.
+- The issuer has stopped issuing v1 across all instances/regions.
+- No refresh flow or batch job continues issuing v1.
+- All v1 tokens have expired according to the calculated upper bound.
+- Consumer metrics show zero v1 requests over a sufficiently long observation window.
+- Legacy consumers have been upgraded or removed from routing.
+- Runbooks and rollback plans no longer require restoring a v1-only consumer.
 
-Sau đó mới bỏ validator v1, claim mapping cũ và các test vector chỉ phục vụ migration nếu không còn cần cho regression/security testing.
+Only then remove the v1 validator, legacy claim mappings, and migration-only test vectors if no longer needed for regression/security testing.
 
-## 8. Dual-read và dual-write khi đổi tên hoặc cấu trúc claim
+## 8. Dual-Read and Dual-Write When Renaming or Restructuring Claims
 
-Một cách chuyển đổi thường gặp là hỗ trợ song song claim cũ và claim mới trong thời gian ngắn.
+A common transition pattern is supporting old and new claims in parallel for a short period.
 
-### Dual-read
+### Dual-Read
 
-Consumer hiểu cả tên cũ và mới:
+Consumers understand both old and new names:
 
 ~~~text
 if claims_version == 1:
@@ -295,11 +295,11 @@ if claims_version == 2:
     permissions = claims["permissions"]
 ~~~
 
-Đây là cách ưu tiên khi version claim có mặt và rõ ràng. Không nên chọn schema chỉ bằng cách “field nào tồn tại thì đọc field đó” nếu hai field có thể cùng xuất hiện hoặc có semantics khác nhau.
+This is preferred when the version claim is present and explicit. Do not infer schema merely by "whichever field is present, read that field" if both fields might appear together or have differing semantics.
 
-### Dual-write
+### Dual-Write
 
-Issuer có thể phát hành cả claim cũ và mới trong token chuyển tiếp:
+The issuer may emit both old and new claims in transition tokens:
 
 ~~~json
 {
@@ -311,33 +311,33 @@ Issuer có thể phát hành cả claim cũ và mới trong token chuyển tiế
 }
 ~~~
 
-Dual-write chỉ phù hợp khi:
+Dual-write is appropriate only when:
 
-- Giá trị cũ và mới có mapping tương đương đã được kiểm chứng.
-- Consumer cũ vẫn cần claim cũ.
-- Consumer mới có quy tắc ưu tiên claim mới rõ ràng.
-- Nếu cả hai claim xuất hiện nhưng mâu thuẫn, consumer từ chối hoặc phát cảnh báo theo policy; không tùy tiện chọn một giá trị.
-- Token size và dữ liệu nhạy cảm tăng thêm vẫn nằm trong giới hạn.
-- Có thời điểm kết thúc dual-write.
+- Old and new values have a verified equivalent mapping.
+- Legacy consumers still require the old claim.
+- New consumers have clear precedence rules favoring the new claim.
+- If both claims appear with conflicting values, consumers reject or alert per policy rather than arbitrarily picking one.
+- Added token size and sensitive data stay within limits.
+- An explicit end date exists for dual-write.
 
-Không dual-write hai claim có ý nghĩa khác nhau chỉ vì tên gần giống. Đặc biệt không phát hành cả role cũ và permission mới nếu mapping có thể mở rộng quyền mà chưa được phê duyệt.
+Never dual-write two claims with different meanings just because their names look similar. In particular, never emit both legacy roles and new permissions if the mapping could widen privileges without approval.
 
-### Version claim phải quyết định validator
+### The Version Claim Must Dictate the Validator
 
-Nếu token khai `claims_version` = 2 nhưng chỉ có các claim v1, consumer không nên âm thầm fallback sang v1. Đây là token không tuân thủ schema v2. Fallback tự động có thể che giấu lỗi issuer hoặc cho phép attacker khai thác cách diễn giải khác nhau giữa các consumer.
+If a token declares `claims_version` = 2 yet contains only v1 claims, the consumer must not silently fall back to v1. This token violates schema v2. Automatic fallback can hide issuer bugs or let attackers exploit parsing differences across consumers.
 
-## 9. Xác định khoảng chuyển tiếp có giới hạn
+## 9. Defining a Bounded Transition Window
 
-Không nên duy trì hỗ trợ schema cũ vô thời hạn. Khoảng chuyển tiếp cần được tính từ thời điểm issuer ngừng phát hành phiên bản cũ và giới hạn tồn tại tối đa của token.
+Support for legacy schemas must not remain open indefinitely. Compute the transition window from when the issuer stops emitting the old version plus the token's maximum lifetime.
 
-Gọi:
+Let:
 
-- `T_stop`: thời điểm cuối cùng issuer được phép phát hành token v1.
-- `L_max`: thời hạn sống tối đa của token v1 tính từ lúc phát hành.
-- `S_clock`: clock skew được chấp nhận.
-- `P_config`: thời gian dự phòng để policy/version configuration lan truyền và cache cũ hết hiệu lực nếu consumer cache cấu hình.
+- `T_stop`: the last timestamp at which the issuer is allowed to issue v1 tokens.
+- `L_max`: maximum lifetime of a v1 token from issuance.
+- `S_clock`: accepted clock skew.
+- `P_config`: margin for policy/version configuration propagation and stale config cache expiration if consumers cache configuration.
 
-Một giới hạn bảo thủ có thể xác định:
+A conservative bound can be written:
 
 ~~~text
 T_remove_v1 >=
@@ -347,52 +347,52 @@ T_remove_v1 >=
     + P_config
 ~~~
 
-Đây là mô hình lập kế hoạch, không phải công thức giao thức bắt buộc. Consumer rollout là điều kiện phải hoàn tất trước `T_stop`: mọi consumer cần nhận token phải hỗ trợ version mới trước khi issuer ngừng phát hành v1. `P_config` chỉ tính độ trễ phân phối policy/cache còn tồn tại sau mốc đó. Các thành phần cần được đo hoặc quy định theo kiến trúc thực tế; tránh cộng trùng những khoảng thời gian đã bao hàm nhau.
+This is a planning model, not a mandatory protocol formula. Consumer rollout is a prerequisite that must finish before `T_stop`: every consumer receiving tokens must support the new version before the issuer stops emitting v1. `P_config` accounts only for policy/cache propagation delays remaining after that milestone. Components should be measured or specified per real architecture; avoid double-counting overlapping durations.
 
-### Phải tính cả refresh token và luồng phát hành trễ
+### Account for Refresh Tokens and Delayed Issuance Flows
 
-Nếu refresh token cũ vẫn cho phép cấp access token v1, việc ngừng phát hành v1 ở một instance là chưa đủ. Cần:
+If old refresh tokens still allow minting v1 access tokens, stopping v1 issuance on one instance is insufficient. You must:
 
-- Chuyển policy phát hành tại mọi Authorization Server instance/region.
-- Quy định refresh token cũ khi được sử dụng sẽ cấp schema mới hay buộc re-authentication.
-- Đảm bảo batch job, token exchange và service assertion không tiếp tục phát hành v1.
-- Xem xét thời gian cache cấu hình và thời gian rollout của issuer.
-- Ghi nhận thời điểm phát hành cuối cùng của v1 theo issuer/profile.
+- Switch issuance policy across all Authorization Server instances/regions.
+- Define whether old refresh tokens mint the new schema or require re-authentication.
+- Ensure batch jobs, token exchange, and service assertions do not keep emitting v1.
+- Account for configuration cache durations and issuer rollout time.
+- Record the final v1 issuance timestamp per issuer/profile.
 
-Nếu issuer không thể xác định token nào đã phát hành theo version nào, cần dùng `iat`, version claim hoặc metadata phát hành có kiểm soát để quan sát. Không suy luận version chỉ từ thời điểm nếu có thể có token cũ được phát hành trễ hoặc hệ thống có clock lệch.
+If the issuer cannot tell which version a token was issued under, use `iat`, the version claim, or controlled issuance metadata for observability. Do not infer version purely from timestamps if delayed legacy issuance or clock skew can occur.
 
-### Không rút ngắn thời hạn token một cách đột ngột
+### Do Not Abruptly Shorten Token Lifetimes
 
-Trong migration, giảm `exp` của token mới có thể giúp rút ngắn cửa sổ chuyển tiếp, nhưng không thay đổi token đã phát hành. Nếu cần thu hồi v1 sớm hơn thời hạn tự nhiên, cần cơ chế denylist, introspection, session version hoặc policy chặn version cũ sau thời điểm hiệu lực; phải đánh giá tác động đến người dùng và mọi consumer.
+During migration, shortening `exp` on newly issued tokens can help shrink future transition windows, but it does not change already-issued tokens. If v1 must be revoked earlier than natural expiration, use denylists, introspection, session versioning, or policy blocking the old version after an effective time, and assess the impact on users and all consumers.
 
-## 10. Xử lý token thiếu version và version không được hỗ trợ
+## 10. Handling Missing Versions and Unsupported Versions
 
-Token thiếu version có thể là token cũ trước khi hệ thống bổ sung version claim, hoặc token không tuân thủ profile. Cách xử lý phải được quy định rõ cho từng issuer/profile.
+A token missing a version may be a legacy token issued before the version claim was introduced, or a non-compliant token. Handling must be specified explicitly per issuer/profile.
 
-Các lựa chọn có thể gồm:
+Options include:
 
-- **Legacy profile explicit:** chỉ một issuer/profile được cấu hình cho phép token không có version được xem là v1 trong một khoảng thời gian có giới hạn.
-- **Reject missing version:** áp dụng khi version claim là bắt buộc ngay từ đầu.
-- **Sunset legacy support:** sau thời điểm cutover, token thiếu version bị từ chối.
+- **Explicit legacy profile:** only a configured issuer/profile allows versionless tokens to be treated as v1 for a bounded period.
+- **Reject missing version:** applied when the version claim is mandatory from the start.
+- **Sunset legacy support:** after the cutover date, tokens missing the version are rejected.
 
-Không dùng quy tắc chung “thiếu version thì coi là phiên bản mới nhất”. Cách đó có thể diễn giải token cũ theo schema mới và tạo sai quyền.
+Never apply a blanket rule "if version is missing, assume the latest version." Doing so can misinterpret old tokens under the new schema and assign wrong permissions.
 
-### Unknown version
+### Unknown Version
 
-Nếu version là `3` nhưng consumer chỉ hỗ trợ v1/v2:
+If version is `3` while the consumer supports only v1/v2:
 
-- Từ chối theo reason code như `UNSUPPORTED_CLAIMS_VERSION`.
-- Ghi nhận issuer alias, audience, token profile và version đã được xác minh ở dạng an toàn.
-- Không bỏ qua validator rồi tiếp tục dùng claims theo phỏng đoán.
-- Cảnh báo nếu unknown version xuất hiện trước rollout đã lên lịch.
+- Reject with a reason code such as `UNSUPPORTED_CLAIMS_VERSION`.
+- Log the verified issuer alias, audience, token profile, and version safely.
+- Do not bypass validation and guess claim meanings.
+- Alert if an unknown version appears ahead of a scheduled rollout.
 
-Nếu version claim sai kiểu, âm, số thực không hợp lệ hoặc vượt giới hạn parser, từ chối theo schema validation. Không tự ép kiểu string sang integer nếu hợp đồng không cho phép.
+If the version claim has the wrong type, is negative, an invalid float, or exceeds parser limits, reject during schema validation. Do not coerce strings to integers unless the contract permits it.
 
-## 11. Thay đổi ngữ nghĩa quyền cần thận trọng hơn đổi tên field
+## 11. Changing Permission Semantics Requires Greater Care Than Renaming Fields
 
-Thay đổi claim về authorization có thể làm tăng hoặc giảm quyền của principal mà không thay đổi chữ ký hoặc token lifetime.
+Changing authorization claims can silently escalate or restrict a principal's rights without changing signatures or token lifetimes.
 
-Ví dụ v1:
+Example v1:
 
 ~~~json
 {
@@ -400,7 +400,7 @@ Ví dụ v1:
 }
 ~~~
 
-V1 có thể định nghĩa role `operator` chỉ được cập nhật đơn hàng thuộc tenant hiện tại. Nếu v2 chuyển thành:
+V1 might define role `operator` as permitted to update orders belonging only to the current tenant. If v2 switches to:
 
 ~~~json
 {
@@ -408,116 +408,116 @@ V1 có thể định nghĩa role `operator` chỉ được cập nhật đơn h�
 }
 ~~~
 
-consumer phải tiếp tục áp dụng ràng buộc tenant và ownership. Permission `orders:update` không tự chứng minh chủ thể có quyền cập nhật mọi đơn hàng.
+the consumer must continue enforcing tenant and ownership constraints. Having permission `orders:update` does not by itself prove the subject can update all orders across tenants.
 
-Khi migrate role sang permission:
+When migrating roles to permissions:
 
-1. Liệt kê semantics và phạm vi của từng role cũ.
-2. Xác định permission mới tương đương và các điều kiện tài nguyên.
-3. Kiểm thử các trường hợp positive và negative.
-4. So sánh authorization decision v1/v2 trên cùng bộ dữ liệu.
-5. Theo dõi chênh lệch quyết định khi canary.
-6. Chỉ chuyển issuer sau khi mapping được phê duyệt.
-7. Không mặc định cấp quyền nếu mapping thiếu hoặc không rõ.
+1. Enumerate the semantics and scope of every legacy role.
+2. Define equivalent new permissions and resource constraints.
+3. Test positive and negative cases.
+4. Compare v1/v2 authorization decisions on the same test dataset.
+5. Monitor decision diffs during canary.
+6. Switch the issuer only after the mapping is approved.
+7. Never grant default permissions when a mapping is missing or unclear.
 
-Một migration schema có thể parse thành công nhưng vẫn sai về bảo mật nếu quyền được ánh xạ rộng hơn.
+A schema migration can pass JSON parsing cleanly yet still be insecure if permissions are mapped too broadly.
 
-## 12. Tương thích nhiều issuer và nhiều consumer
+## 12. Compatibility Across Multiple Issuers and Consumers
 
-Trong môi trường liên tổ chức, issuer và consumer có thể nâng cấp độc lập. Cần có ma trận hỗ trợ thay vì giả định tất cả thành phần đồng bộ.
+In cross-organization environments, issuers and consumers upgrade independently. Maintain a support matrix rather than assuming all components move in lockstep.
 
-Ví dụ:
+Example:
 
-| Thành phần | v1 | v2 | Vai trò trong chuyển tiếp |
+| Component | v1 | v2 | Role in transition |
 | --- | --- | --- | --- |
-| Issuer A hiện tại | Phát hành | Chưa phát hành | Tiếp tục v1 trước cutover |
-| Issuer A sau nâng cấp | Có thể ngừng | Phát hành | Migrate theo rollout |
-| Consumer cũ | Đọc | Không đọc | Phải loại khỏi routing trước khi phát v2 |
-| Consumer mới trong giai đoạn mở rộng | Đọc | Đọc | Hỗ trợ cả hai version |
-| Consumer sau contract | Không đọc | Đọc | Chỉ hoạt động với v2 |
-| Partner consumer | Theo hợp đồng | Theo hợp đồng | Cần xác nhận readiness và thời hạn riêng |
+| Current Issuer A | Issues | Does not issue | Continues v1 before cutover |
+| Upgraded Issuer A | Can stop | Issues | Migrates per rollout |
+| Legacy consumer | Reads | Cannot read | Must be drained from routing before v2 issuance |
+| New consumer during expand | Reads | Reads | Supports both versions |
+| Consumer after contract | Does not read | Reads | Works only with v2 |
+| Partner consumer | Per contract | Per contract | Requires separate readiness confirmation and deadline |
 
-Nếu có nhiều issuer, cùng `claims_version` = 2 không bảo đảm schema giống nhau. Version phải được gắn với issuer/profile hoặc schema identifier đã định nghĩa. Hai issuer có thể cùng dùng claim `tenant_id` nhưng khác format hoặc semantics; không được gom chúng thành một schema chỉ vì tên field giống nhau.
+With multiple issuers, sharing `claims_version` = 2 does not guarantee identical schemas. Versions must be scoped to an issuer/profile or defined schema identifier. Two issuers may both have a `tenant_id` claim with different formats or semantics; never merge them into one schema simply because the field names match.
 
-### Consumer hỗ trợ version có giới hạn
+### Consumers Supporting Limited Versions
 
-Mỗi consumer nên công bố rõ tập version được hỗ trợ. Issuer chỉ phát hành version mà toàn bộ consumer cần nhận token có thể xử lý. Nếu một audience được nhiều service dùng chung, phải xác định consumer nào thực sự là bên nhận và version readiness của tất cả thành phần trong chuỗi.
+Each consumer should advertise its supported version set. Issuers should only emit versions that all target consumers can process. If an audience is shared across services, identify every actual recipient service and confirm version readiness across the entire chain.
 
-Không dùng một token audience quá rộng chỉ để tránh phải quản lý ma trận tương thích.
+Never widen a token's audience just to avoid maintaining a compatibility matrix.
 
-## 13. Rollback khi migration schema gặp lỗi
+## 13. Rollback When a Schema Migration Fails
 
-Rollback cần được thiết kế trước khi chuyển issuer. Một khi token v2 đã phát hành, token đó có thể còn hiệu lực trong toàn bộ lifetime đã cấp.
+Rollback must be planned before switching the issuer. Once v2 tokens are issued, they can remain valid for their entire granted lifetime.
 
-Các nguyên tắc:
+Principles:
 
-- Consumer hỗ trợ v1/v2 nên tiếp tục hỗ trợ v2 trong khi rollback issuer về v1.
-- Không rollback consumer thành v1-only nếu token v2 vẫn có thể xuất hiện.
-- Nếu v2 có lỗi ngữ nghĩa, có thể chặn v2 theo policy khẩn cấp, nhưng phải chấp nhận tác động từ chối các token v2 còn hiệu lực.
-- Nếu rollback issuer, xác nhận tất cả instance/region ngừng phát hành v2 theo cùng policy.
-- Không tái sử dụng version number v2 cho một schema khác sau khi đã phát hành.
-- Ghi nhận token v2 đã phát hành và xác định thời điểm chúng hết hạn hoặc bị thu hồi.
+- Consumers supporting v1/v2 should keep supporting v2 while the issuer rolls back to v1.
+- Never roll back a consumer to v1-only while v2 tokens can still arrive.
+- If v2 has a semantic flaw, emergency policy can block v2, accepting the impact of rejecting unexpired v2 tokens.
+- When rolling back the issuer, verify all instances/regions stop issuing v2 under the same policy.
+- Never reuse version number `v2` for a different schema once already issued.
+- Track issued v2 tokens and know when they expire or are revoked.
 
-Nếu v2 đã được phát hành cho client nhưng consumer gặp lỗi, rollback an toàn thường là khôi phục consumer tương thích v1/v2 hoặc sửa adapter. Không thể giả định đổi issuer về v1 sẽ khiến các token v2 đã tồn tại biến mất.
+If v2 has already been issued to clients and a consumer fails, the safe rollback is typically restoring v1/v2-compatible consumers or fixing the adapter. Do not assume reverting the issuer to v1 makes existing v2 tokens disappear.
 
-## 14. Tách schema version khỏi key rotation và token revocation
+## 14. Separating Schema Versioning from Key Rotation and Token Revocation
 
-Ba hoạt động này có thể xảy ra gần nhau nhưng cần được quản lý độc lập:
+These three activities may occur close in time, yet must be managed independently:
 
-- **Schema migration:** thay đổi cấu trúc/semantics claims.
-- **Key rotation:** thay đổi khóa ký hoặc khóa mã hóa, thường thể hiện qua `kid` và JWKS.
-- **Token revocation:** thay đổi trạng thái chấp nhận của token/session/family.
+- **Schema migration:** changing claims structure/semantics.
+- **Key rotation:** changing signing or encryption keys, typically via `kid` and JWKS.
+- **Token revocation:** changing acceptance status of tokens/sessions/families.
 
-Ví dụ, issuer có thể phát hành schema v2 nhưng vẫn dùng signing key hiện tại. Sau đó issuer xoay khóa mà vẫn phát hành schema v2. Hai rollout cần telemetry và rollback riêng.
+For example, an issuer can roll out schema v2 while still using the current signing key, and later rotate keys while continuing to emit schema v2. The two rollouts need separate telemetry and rollback paths.
 
-Không dùng `kid` để xác định schema version, không coi schema v2 là bằng chứng token được ký bằng khóa mới và không thu hồi toàn bộ token chỉ vì version schema tăng nếu policy không yêu cầu.
+Never use `kid` to identify schema version, never treat schema v2 as proof that a token was signed with a new key, and never revoke all tokens just because the schema version increased unless policy requires it.
 
-Nếu schema v1 có lỗ hổng authorization nghiêm trọng, có thể cần từ chối v1 sớm. Khi đó đây là một policy deprecation/revocation có tác động bảo mật, cần thông báo, xác nhận phạm vi và cơ chế kiểm tra ở mọi Resource Server.
+If schema v1 has a severe authorization flaw, early rejection of v1 may be necessary. In that case it is a security-driven deprecation/revocation policy requiring notification, scope assessment, and enforcement across all Resource Servers.
 
-## 15. Kiểm thử tương thích và khoảng chuyển tiếp
+## 15. Compatibility and Transition Window Testing
 
-Cần kiểm thử cả cấu trúc, semantics và hành vi triển khai. Bộ test nên dùng token test được ký bằng khóa kiểm thử, không dùng production credential.
+Test structure, semantics, and deployment behavior. Use test tokens signed with test keys, never production credentials.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Token v1 hợp lệ tới consumer hỗ trợ v1/v2 | Được xác minh và map đúng canonical principal |
-| Token v2 hợp lệ tới consumer hỗ trợ v1/v2 | Được xác minh và map đúng canonical principal |
-| Token v2 tới consumer chỉ hỗ trợ v1 | Bị từ chối rõ ràng, không fallback sang v1 |
-| Token thiếu version trong legacy window | Chỉ được xử lý theo legacy profile đã cấu hình |
-| Token thiếu version sau sunset | Bị từ chối |
-| Token có version không hỗ trợ | `UNSUPPORTED_CLAIMS_VERSION` |
-| Version sai kiểu hoặc giá trị ngoài miền | Schema validation từ chối |
-| Version v2 nhưng chỉ chứa claims v1 | Bị từ chối do không tuân thủ v2 |
-| Dual-write với hai claim bằng nhau | Consumer áp dụng precedence đã định nghĩa |
-| Dual-write với hai claim mâu thuẫn | Từ chối hoặc cảnh báo theo policy; không tùy tiện chọn |
-| Claim mới tùy chọn chưa biết | Xử lý theo unknown-claim policy |
-| Claim bắt buộc bị thiếu | Từ chối |
-| Permission mapping v1/v2 | Authorization decisions tương đương theo policy đã duyệt |
-| Token v1 còn hạn sau issuer cutover | Consumer mới vẫn xử lý trong transition window |
-| Refresh token cũ sau cutover | Issuer phát hành version mới hoặc yêu cầu re-auth theo policy |
-| Một region còn phát hành v1 | Alert và rollout gate phát hiện |
-| Rollback issuer sau khi đã phát hành v2 | Consumer vẫn xử lý token v2 đang còn hiệu lực |
-| Schema version và `kid` thay đổi độc lập | Validator chọn đúng schema và đúng key theo từng policy |
-| Token có issuer hợp lệ nhưng profile/version không khớp | Từ chối theo profile, không tự chọn schema khác |
+| Valid v1 token to v1/v2 consumer | Verified and mapped to canonical principal |
+| Valid v2 token to v1/v2 consumer | Verified and mapped to canonical principal |
+| Valid v2 token to v1-only consumer | Explicitly rejected, no fallback to v1 |
+| Versionless token in legacy window | Processed only per configured legacy profile |
+| Versionless token after sunset | Rejected |
+| Token with unsupported version | `UNSUPPORTED_CLAIMS_VERSION` |
+| Version with wrong type or out-of-range value | Rejected by schema validation |
+| Version v2 containing only v1 claims | Rejected as non-compliant with v2 |
+| Dual-write with equal values | Consumer applies defined precedence |
+| Dual-write with conflicting values | Rejected or alerted per policy; no arbitrary choice |
+| Unknown optional new claim | Handled per unknown-claim policy |
+| Missing required claim | Rejected |
+| v1/v2 permission mapping | Equivalent authorization decisions per approved policy |
+| Unexpired v1 token after issuer cutover | New consumer still processes during transition window |
+| Old refresh token after cutover | Issuer issues new version or forces re-auth per policy |
+| One region still emitting v1 | Detected by alert and rollout gate |
+| Issuer rollback after v2 issued | Consumers still accept valid unexpired v2 tokens |
+| Schema version and `kid` change independently | Validator selects right schema and right key per policy |
+| Token with valid issuer but mismatched profile/version | Rejected per profile, no automatic schema switching |
 
-### Kiểm thử authorization, không chỉ JSON parsing
+### Test Authorization, Not Just JSON Parsing
 
-Với mỗi version, kiểm tra:
+For each version, verify:
 
-- Subject và tenant được map đúng.
-- Permission không tăng ngoài ý muốn.
-- Claim thiếu không tạo quyền mặc định.
-- Claim null, empty array, false và zero có semantics rõ.
-- Resource ownership và tenant boundary vẫn được kiểm tra.
-- Token version cũ không được dùng trên audience khác.
-- Unknown version không thể bypass validator.
-- Consumer không sử dụng claims trước khi chữ ký được xác minh.
+- Subject and tenant map accurately.
+- Permissions do not escalate unintentionally.
+- Missing claims do not grant default permissions.
+- `null`, empty array, `false`, and zero have explicit semantics.
+- Resource ownership and tenant boundaries remain enforced.
+- Old-version tokens cannot be used on other audiences.
+- Unknown versions cannot bypass the validator.
+- Consumers never consume claims before signature verification.
 
-## 16. Theo dõi migration bằng metrics và rollout gates
+## 16. Monitoring Migration with Metrics and Rollout Gates
 
-Để biết khi nào có thể kết thúc transition window, cần quan sát theo issuer, profile, audience, version, service và region.
+To know when the transition window can close, monitor by issuer, profile, audience, version, service, and region.
 
-Các metric gợi ý:
+Suggested metrics:
 
 ~~~text
 jwt_claims_version_total{
@@ -550,91 +550,91 @@ jwt_issuer_version_issued_total{
 }
 ~~~
 
-Không dùng raw subject, token hoặc issuer URL tùy ý làm label. Các dimension cần lấy từ cấu hình đã kiểm soát để tránh cardinality explosion.
+Never use raw subjects, tokens, or arbitrary issuer URLs as labels. Dimensions should come from controlled configuration to prevent cardinality explosion.
 
-### Rollout gates trước mỗi bước
+### Rollout Gates Before Each Step
 
-Trước khi issuer phát hành v2:
+Before the issuer emits v2:
 
-- Tất cả consumer cần nhận token đã hỗ trợ v2.
-- Test vectors v1/v2 đều pass.
-- Metrics và alert cho unknown version đã hoạt động.
-- Có rollback plan và người chịu trách nhiệm.
-- Các region đã có verifier/adapter version tương thích.
+- All target consumers support v2.
+- v1/v2 test vectors pass.
+- Metrics and alerts for unknown versions are active.
+- A rollback plan and accountable owner exist.
+- All regions run compatible verifier/adapter versions.
 
-Trước khi bỏ v1:
+Before removing v1:
 
-- Không còn issuer phát hành v1.
-- Không còn refresh/token exchange/job tạo v1.
-- Token v1 cuối cùng đã hết hạn cộng clock skew và các khoảng dự phòng đã định nghĩa.
-- Consumer metrics không còn v1 trong thời gian quan sát phù hợp.
-- Partner và consumer ngoài hệ thống đã xác nhận hoàn tất.
-- Không còn rollback path cần v1-only consumer.
+- No issuer emits v1.
+- No refresh/token exchange/job generates v1.
+- The last v1 token has expired plus clock skew and defined safety margins.
+- Consumer metrics show zero v1 usage over an adequate observation period.
+- Partners and external consumers confirm completion.
+- No rollback path requires v1-only consumers.
 
-Không chỉ dựa vào một khoảng thời gian cố định kể từ ngày deploy; cần bằng chứng từ trạng thái phát hành và quan sát sử dụng.
+Do not rely solely on a fixed elapsed calendar period since deployment; require evidence from issuance state and observed usage.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đổi tên claim ngay trên issuer | Consumer cũ không đọc được token mới | Expand consumer trước, sau đó migrate issuer |
-| Không có schema version | Consumer phải đoán cấu trúc từ field tồn tại | Version rõ theo issuer/profile |
-| Thiếu version thì mặc định là mới nhất | Token cũ có thể bị diễn giải sai | Legacy profile có thời hạn hoặc reject |
-| Dùng `kid` làm schema version | Key rotation làm sai validator | Quản lý key version và claims version độc lập |
-| Chỉ kiểm thử JSON parsing | Permission semantics có thể thay đổi ngoài ý muốn | Test canonical mapping và authorization decision |
-| Dual-write claim mâu thuẫn | Consumer khác nhau chọn giá trị khác nhau | Quy định precedence và từ chối conflict |
-| Consumer fallback khi version không hỗ trợ | Token sai schema có thể được chấp nhận | Reject unsupported version |
-| Không tính token lifetime vào transition window | Consumer ngừng hỗ trợ khi token cũ còn hiệu lực | Tính từ lần phát hành v1 cuối cùng và `exp` tối đa |
-| Quên refresh flow vẫn phát hành schema cũ | V1 tiếp tục xuất hiện sau cutover | Kiểm tra refresh, exchange và mọi issuer instance |
-| Cùng version number nhưng issuer khác semantics | Consumer dùng nhầm validator | Scope version theo issuer/profile/schema ID |
-| Rollback consumer về v1-only | Token v2 còn hiệu lực bị từ chối | Duy trì multi-version support trong rollback window |
-| Không kiểm tra unknown claims policy | Consumer có thể reject hoặc ignore không nhất quán | Định nghĩa optional/critical claims rõ |
-| Gộp schema migration với key rotation | Khó xác định nguyên nhân và rollback | Tách rollout, metrics và runbook |
+| Renaming claims immediately at issuer | Legacy consumers cannot read new tokens | Expand consumers first, then migrate issuer |
+| No schema version | Consumers must guess structure from present fields | Explicit version per issuer/profile |
+| Missing version defaults to latest | Old tokens may be misinterpreted | Time-bounded legacy profile or reject |
+| Using `kid` as schema version | Key rotation breaks validator selection | Manage key versions and claims versions independently |
+| Testing only JSON parsing | Permission semantics may shift silently | Test canonical mapping and authorization decisions |
+| Dual-writing conflicting claims | Different consumers pick different values | Define precedence and reject conflicts |
+| Consumer falls back when version unsupported | Schema-invalid tokens may be accepted | Reject unsupported versions |
+| Omitting token lifetime from transition window | Consumers drop support while old tokens remain valid | Compute from last v1 issuance and max `exp` |
+| Forgetting refresh flows still emit old schema | v1 continues appearing after cutover | Audit refresh, exchange, and all issuer instances |
+| Same version number with different semantics per issuer | Consumer picks wrong validator | Scope version by issuer/profile/schema ID |
+| Rolling back consumer to v1-only | Unexpired v2 tokens rejected | Maintain multi-version support during rollback window |
+| Ignoring unknown claims policy | Consumers reject or ignore inconsistently | Explicitly define optional vs. critical claims |
+| Coupling schema migration with key rotation | Hard to diagnose causes and roll back | Separate rollouts, metrics, and runbooks |
 
-## 18. Checklist triển khai thay đổi schema claims
+## 18. Checklist for Deploying Claims Schema Changes
 
-**Hợp đồng schema**
+**Schema contract**
 
-- Xác định issuer, token profile, audience và schema version.
-- Tài liệu hóa claim name, JSON type, required/optional, semantics và constraints.
-- Quy định rõ absent, null, empty, false và zero.
-- Xác định unknown-claim policy.
-- Tăng major version cho thay đổi cấu trúc hoặc semantics không tương thích.
-- Không tái sử dụng version number cho schema khác.
+- Identify issuer, token profile, audience, and schema version.
+- Document claim names, JSON types, required/optional, semantics, and constraints.
+- Specify absent, `null`, empty, `false`, and zero explicitly.
+- Define unknown-claim policy.
+- Increment major version for incompatible structural or semantic changes.
+- Never reuse version numbers for different schemas.
 
-**Consumer và issuer**
+**Consumers and issuer**
 
-- Triển khai consumer hỗ trợ version cũ và mới trước khi issuer chuyển đổi.
-- Map từng schema sang canonical principal có kiểu.
-- Kiểm thử authorization semantics và tenant/resource boundary.
-- Dùng dual-read/dual-write chỉ khi precedence và equality rules rõ ràng.
-- Không fallback sang schema khác khi version đã khai báo không khớp.
-- Chuyển issuer theo canary/region với metrics và rollout gate.
+- Deploy consumers supporting both old and new versions before changing the issuer.
+- Map each schema to a typed canonical principal.
+- Test authorization semantics and tenant/resource boundaries.
+- Use dual-read/dual-write only when precedence and equality rules are explicit.
+- Never fall back to another schema when the declared version mismatches.
+- Roll out issuer via canary/region with metrics and rollout gates.
 
-**Khoảng chuyển tiếp và rollback**
+**Transition window and rollback**
 
-- Ghi nhận thời điểm cuối cùng phát hành schema cũ.
-- Tính maximum token lifetime, clock skew, propagation và consumer rollout allowance.
-- Kiểm tra refresh token, token exchange, job và mọi issuer region.
-- Chỉ bỏ validator cũ sau khi token cũ hết hiệu lực và không còn consumer cần nó.
-- Duy trì khả năng đọc version mới trong rollback window.
-- Không nhầm schema migration với key rotation hoặc token revocation.
+- Record the last issuance timestamp of the old schema.
+- Account for maximum token lifetime, clock skew, propagation, and consumer rollout allowance.
+- Audit refresh tokens, token exchange, jobs, and all issuer regions.
+- Remove the old validator only after old tokens expire and no consumers depend on it.
+- Retain support for reading the new version throughout the rollback window.
+- Never conflate schema migration with key rotation or token revocation.
 
-**Quan sát và kiểm thử**
+**Observability and testing**
 
-- Theo dõi issued/observed/rejected token count theo version.
-- Cảnh báo unknown/missing version và issuer phát hành sai version.
-- Kiểm thử token v1/v2, dual-write conflict, unknown version, expired token và multi-region.
-- Kiểm tra cả principal mapping lẫn quyết định authorization.
-- Dùng test keys/test tokens, không đưa production token vào fixture.
-- Ghi lại kết quả rollout và xác nhận readiness của mọi consumer liên quan.
+- Track issued/observed/rejected token counts by version.
+- Alert on unknown/missing versions and issuers emitting wrong versions.
+- Test v1/v2 tokens, dual-write conflicts, unknown versions, expired tokens, and multi-region.
+- Verify both principal mapping and authorization decisions.
+- Use test keys and test tokens; never put production tokens into fixtures.
+- Record rollout outcomes and confirm readiness of all relevant consumers.
 
-**Ghi nhớ:** Claims là hợp đồng dữ liệu có ngữ nghĩa bảo mật. Khi thay đổi tên, kiểu hoặc ý nghĩa claim, hãy version schema theo issuer và token profile, triển khai consumer hỗ trợ nhiều phiên bản trước khi đổi issuer, rồi duy trì một transition window được tính từ lần phát hành schema cũ cuối cùng và thời hạn token tối đa. Version claim chỉ chọn validator sau khi token đã được xác minh; nó không thay thế chữ ký, issuer, audience hoặc authorization. Chỉ loại schema cũ khi token cũ đã hết hiệu lực, mọi luồng phát hành đã chuyển đổi và mọi consumer cần thiết đã sẵn sàng.
+**Key takeaway:** Claims are a data contract with security semantics. When changing claim names, types, or meanings, version the schema per issuer and token profile, deploy multi-version-capable consumers before changing the issuer, and maintain a transition window calculated from the last old-schema issuance and maximum token lifetime. The version claim only selects the validator after the token has been verified; it does not replace signature, issuer, audience, or authorization checks. Retire the old schema only once old tokens have expired, all issuance flows have switched, and all required consumers are ready.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References
 
-- **RFC 7519 — JSON Web Token (JWT):** registered claims, private claim names và cách biểu diễn claims trong JWT.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh issuer, audience, thuật toán và phân biệt token profile.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** các claim và yêu cầu validation của JWT access token.
-- **RFC 7515 — JSON Web Signature (JWS):** cấu trúc và xác minh JWS; schema claims là hợp đồng ở tầng payload.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ access/refresh token và các cân nhắc khi chuyển đổi OAuth.
+- **RFC 7519 — JSON Web Token (JWT):** registered claims, private claim names, and representing claims in JWT.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating issuer, audience, algorithms, and distinguishing token profiles.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** claims and validation requirements for JWT access tokens.
+- **RFC 7515 — JSON Web Signature (JWS):** JWS structure and verification; claims schema is a payload-layer contract.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting access/refresh tokens and OAuth transition considerations.

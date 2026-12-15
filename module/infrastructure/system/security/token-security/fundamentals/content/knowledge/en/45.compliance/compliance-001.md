@@ -1,23 +1,23 @@
-# Data minimization trong token
+# Data Minimization in Tokens
 
-Access token thường đi qua nhiều thành phần: client, API gateway, service mesh, backend và resource server. Mỗi nơi nhận token đều có thể đọc hoặc sử dụng một phần dữ liệu trong token. Nếu token chứa email, số điện thoại, tên đầy đủ, ngày sinh, địa chỉ, danh sách nhóm lớn hoặc thông tin nghiệp vụ không cần thiết, dữ liệu cá nhân sẽ bị phát tán rộng hơn mục đích xác thực và phân quyền.
+Access tokens typically pass through multiple components: clients, API gateways, service meshes, backends, and resource servers. Every component that receives a token can read or use a portion of the data inside it. If a token contains an email address, phone number, full name, date of birth, home address, a large list of groups, or unnecessary business information, personal data is disseminated more broadly than required for authentication and authorization purposes.
 
-**Data minimization trong token** là nguyên tắc chỉ đưa vào token những claim thật sự cần để resource server thực hiện quyết định bảo mật đã xác định. Token phải đủ thông tin để xác minh issuer, audience, thời hạn và quyền cần thiết, đồng thời hạn chế dữ liệu có thể nhận diện, liên kết hoặc tiết lộ người dùng.
+**Data minimization in tokens** is the principle of including in a token only the claims genuinely required for the resource server to make a defined security decision. A token must carry enough information to verify the issuer, audience, lifetime, and required permissions, while limiting data that can identify, link, or expose users.
 
-Bài học thuộc chương **Compliance** của mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Chủ đề gắn với mô hình tin cậy và vòng đời token: phân biệt JWT, opaque token, access token và refresh token; hiểu phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC.
+This lesson belongs to the **Compliance** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The topic connects to the trust model and token lifecycle: distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; understanding issuance, claims validation, scope, audience, storage, revocation, and preventing token theft or replay in OAuth 2.0/OIDC.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định dữ liệu nào thực sự cần trong access token và dữ liệu nào nên tra cứu ở backend.
-- Phân biệt định danh trực tiếp, định danh giả danh, dữ liệu phân quyền và dữ liệu nghiệp vụ.
-- Chọn JWT hoặc opaque token theo nhu cầu xác minh, thu hồi, riêng tư và vận hành.
-- Giảm claim thừa, tránh lộ PII qua token, log, trace, URL và cache.
-- Dùng audience-specific token, token exchange và scope để giới hạn dữ liệu được tiết lộ.
-- Xây dựng quy trình kiểm tra, lưu giữ, thu hồi và bằng chứng tuân thủ cho vòng đời token.
+- Determine which data is truly needed in an access token and which data should be looked up on the backend.
+- Distinguish direct identifiers, pseudonymous identifiers, authorization data, and business data.
+- Choose between JWTs and opaque tokens based on verification, revocation, privacy, and operational needs.
+- Reduce redundant claims and avoid leaking PII through tokens, logs, traces, URLs, and caches.
+- Use audience-specific tokens, token exchange, and scopes to limit exposed data.
+- Build processes for validation, retention, revocation, and compliance evidence across the token lifecycle.
 
-## 1. Vì sao token cần tối thiểu hóa dữ liệu?
+## 1. Why Do Tokens Need Data Minimization?
 
-Giả sử một ứng dụng phát hành JWT như sau:
+Suppose an application issues the following JWT:
 
 ```json
 {
@@ -36,102 +36,102 @@ Giả sử một ứng dụng phát hành JWT như sau:
 }
 ```
 
-Nếu token này được gửi đến cả ba API, mỗi API có thể nhận được email, số điện thoại, ngày sinh, địa chỉ và các nhóm không liên quan đến chức năng của nó. Một service chỉ cần kiểm tra quyền giữ hàng vẫn nhìn thấy thông tin cá nhân và quyền tài chính của người dùng.
+If this token is sent to all three APIs, each API can receive the email, phone number, date of birth, address, and groups unrelated to its function. A service that only needs to check inventory reservation permissions still sees the user's personal information and financial permissions.
 
-Các rủi ro gồm:
+The risks include:
 
-- **Phơi lộ dữ liệu rộng:** mọi proxy, gateway, middleware hoặc service có thể đọc payload JWT đã ký nhưng không mã hóa.
-- **Tăng khả năng liên kết:** cùng một định danh hoặc thuộc tính lặp lại qua nhiều API giúp các hệ thống ghép hành vi của một người.
-- **Rò rỉ qua log/trace:** token bị ghi vào header dump, exception, APM hoặc support bundle.
-- **Khó thay đổi dữ liệu:** thông tin trong JWT thường là snapshot tại thời điểm phát hành; email, role hoặc membership đổi có thể khiến claim cũ tiếp tục tồn tại đến khi token hết hạn/thu hồi.
-- **Tăng phạm vi sự cố:** token bị đánh cắp có thể tiết lộ dữ liệu và quyền vượt quá tác vụ mà attacker cần.
-- **Tăng chi phí vận hành:** token lớn làm tăng băng thông, header size, memory, cache và thời gian parse.
+- **Broad data exposure:** every proxy, gateway, middleware, or service can read a signed but unencrypted JWT payload.
+- **Increased linkability:** the same identifier or attribute repeated across multiple APIs allows systems to correlate a person's activities.
+- **Leakage via logs/traces:** tokens get recorded in header dumps, exceptions, APM tools, or support bundles.
+- **Stale data:** information in a JWT is typically a snapshot at issuance time; changes to email, role, or membership can cause old claims to persist until the token expires or is revoked.
+- **Expanded incident blast radius:** a stolen token can expose data and permissions beyond what an attacker needs for a single operation.
+- **Increased operational cost:** large tokens increase bandwidth, header size, memory, cache usage, and parsing time.
 
-Token không phải hồ sơ người dùng thu nhỏ. Nó là chứng cứ truy cập có phạm vi, thời hạn và recipient xác định.
+A token is not a miniature user profile. It is an access credential with a defined scope, lifetime, and recipient.
 
-## 2. Data minimization là nguyên tắc thiết kế
+## 2. Data Minimization as a Design Principle
 
-Trong các khung bảo vệ dữ liệu, những nguyên tắc thường liên quan trực tiếp đến token gồm:
+In data protection frameworks, principles commonly directly relevant to tokens include:
 
-- **Purpose limitation:** chỉ xử lý dữ liệu cho mục đích đã xác định và hợp pháp.
-- **Data minimization:** dữ liệu phải phù hợp, liên quan và giới hạn ở mức cần thiết cho mục đích.
-- **Storage limitation:** không giữ dữ liệu lâu hơn thời gian cần thiết.
-- **Integrity and confidentiality:** bảo vệ dữ liệu khỏi truy cập, sử dụng hoặc tiết lộ trái phép.
-- **Data protection by design/default:** đưa bảo vệ dữ liệu vào thiết kế hệ thống và mặc định chỉ xử lý lượng dữ liệu cần thiết.
+- **Purpose limitation:** process data only for specified and legitimate purposes.
+- **Data minimization:** data must be adequate, relevant, and limited to what is necessary for the purpose.
+- **Storage limitation:** do not keep data longer than necessary.
+- **Integrity and confidentiality:** protect data against unauthorized access, use, or disclosure.
+- **Data protection by design/default:** embed data protection into system design and process only the necessary amount of data by default.
 
-Ví dụ, Điều 5(1)(c) GDPR mô tả nguyên tắc data minimisation; Điều 25 đề cập data protection by design and by default; Điều 32 đề cập bảo mật xử lý. Việc áp dụng luật cụ thể còn phụ thuộc vai trò tổ chức, phạm vi xử lý, địa điểm và quy định liên quan. Bài học này trình bày nguyên tắc kỹ thuật, không thay thế đánh giá pháp lý của tổ chức.
+For example, GDPR Article 5(1)(c) describes the principle of data minimisation; Article 25 addresses data protection by design and by default; Article 32 addresses security of processing. The application of specific laws also depends on organizational role, processing scope, jurisdiction, and relevant regulations. This lesson presents technical principles and does not replace legal evaluation for an organization.
 
-Đối với token, cần đặt câu hỏi trước khi thêm claim:
+For tokens, ask these questions before adding a claim:
 
-1. Resource server nào sẽ nhận claim?
-2. Claim phục vụ quyết định xác thực, phân quyền hay nghiệp vụ nào?
-3. Có thể thực hiện quyết định bằng scope, định danh giả danh hoặc tra cứu backend không?
-4. Claim có tiết lộ dữ liệu cá nhân hoặc cho phép liên kết người dùng giữa các service không?
-5. Claim tồn tại bao lâu, có bị cache/log hay đi qua bên thứ ba không?
-6. Khi dữ liệu thay đổi hoặc bị thu hồi, token cũ được xử lý thế nào?
+1. Which resource servers will receive the claim?
+2. Which authentication, authorization, or business decision does the claim serve?
+3. Can the decision be made using a scope, a pseudonymous identifier, or a backend lookup instead?
+4. Does the claim expose personal data or allow linking users across services?
+5. How long does the claim live, and will it be cached, logged, or passed through third parties?
+6. When the data changes or is revoked, how are existing tokens handled?
 
-Chỉ khi có câu trả lời rõ ràng mới đưa claim vào token.
+Add a claim to a token only when there are clear answers to these questions.
 
-## 3. Phân loại dữ liệu trước khi thiết kế claims
+## 3. Classifying Data Before Designing Claims
 
-Không phải mọi claim đều có cùng mức độ rủi ro. Hãy phân loại theo mục đích và khả năng nhận diện:
+Not all claims carry the same level of risk. Classify them by purpose and identifiability:
 
-| Nhóm dữ liệu | Ví dụ | Có nên đưa vào access token? |
+| Data Category | Examples | Should It Be Put in an Access Token? |
 |---|---|---|
-| **Thông tin xác minh token** | `iss`, `aud`, `exp`, `iat` | Thường cần theo token profile |
-| **Định danh chủ thể** | `sub` | Thường cần, nhưng nên chọn định danh giả danh theo phạm vi |
-| **Quyền truy cập** | `scope` | Chỉ đưa quyền cần cho API nhận token |
-| **Định danh client** | `client_id` | Có thể cần để resource server áp dụng policy caller |
-| **Tenant context** | `tenant_id` | Chỉ đưa nếu API cần và AS đã xác minh membership |
-| **Dữ liệu liên hệ** | email, phone | Thường không cần cho authorization; tra cứu qua API chuyên trách |
-| **Thông tin nhân khẩu học** | ngày sinh, giới tính, địa chỉ | Không đưa nếu API không có mục đích rõ ràng cần thuộc tính đó |
-| **Hồ sơ nghiệp vụ** | số dư, lịch sử đơn hàng, hồ sơ thanh toán | Tra cứu từ service sở hữu dữ liệu |
-| **Dữ liệu bí mật** | password, API key, private key | Tuyệt đối không đưa vào token |
-| **Danh sách nhóm lớn** | toàn bộ group/role của tổ chức | Tránh; dùng scope/quyền tối thiểu hoặc tra cứu policy |
-| **Thông tin vận hành** | debug flag, stack trace, internal hostname | Không đưa vào token người dùng |
+| **Token verification information** | `iss`, `aud`, `exp`, `iat` | Usually required per the token profile |
+| **Subject identifier** | `sub` | Usually required, but prefer a scoped pseudonymous identifier |
+| **Access permissions** | `scope` | Include only permissions needed by the receiving API |
+| **Client identifier** | `client_id` | May be needed so the resource server can apply caller policy |
+| **Tenant context** | `tenant_id` | Include only if the API needs it and the AS has verified membership |
+| **Contact data** | email, phone | Usually not needed for authorization; look up via a dedicated API |
+| **Demographic information** | date of birth, gender, address | Do not include unless the API has a clear purpose requiring that attribute |
+| **Business profile** | balance, order history, payment profile | Look up from the service that owns the data |
+| **Secret data** | password, API key, private key | Never include in a token |
+| **Large group lists** | all groups/roles in the organization | Avoid; use minimal scopes/permissions or policy lookup |
+| **Operational information** | debug flag, stack trace, internal hostname | Do not include in user tokens |
 
-Một claim không phải PII trực tiếp vẫn có thể là dữ liệu cá nhân nếu có thể liên kết với người cụ thể. Ví dụ `sub`, `jti`, tenant membership hoặc mã nhân viên có thể là định danh giả danh nhưng vẫn cho phép tổ chức liên kết hoạt động về một người.
+A claim that is not direct PII can still be personal data if it can be linked to a specific individual. For example, `sub`, `jti`, tenant membership, or an employee ID can be pseudonymous identifiers while still allowing an organization to correlate activities to a person.
 
-### 3.1. Dùng ma trận claim-purpose
+### 3.1. Using a Claim-Purpose Matrix
 
-Trước khi phát hành token, lập bảng:
+Before issuing a token, build a table:
 
-| Claim | Mục đích | API nhận | Cần ở mỗi request? | Phương án ít dữ liệu hơn |
+| Claim | Purpose | Receiving API | Needed on Every Request? | Lower-Data Alternative |
 |---|---|---|---|---|
-| `sub` | Liên kết principal với quyền | `orders-api` | Có, nếu API cần nhận diện chủ thể | Pairwise/pseudonymous subject |
-| `aud` | Giới hạn recipient | Một API hoặc tập API được duyệt | Có | Audience riêng theo resource |
-| `scope` | Kiểm tra action | API nhận token | Có, nếu policy dùng scope | Chỉ scope của action cần thiết |
-| `tenant_id` | Ràng buộc tenant hiện hoạt | API multi-tenant | Có nếu API cần tenant context | Active-tenant token hoặc context server-side |
-| `email` | Hiển thị địa chỉ liên hệ | `profile-api` hoặc notification service | Thường không | Tra cứu khi cần qua API có quyền |
-| `full_name` | Hiển thị tên | UI/profile service | Thường không | Lấy từ profile service |
-| `groups` | Policy nội bộ | API cụ thể | Thường không cần toàn bộ | Scope/action hoặc entitlement tối thiểu |
+| `sub` | Link principal to permissions | `orders-api` | Yes, if the API needs to identify the subject | Pairwise/pseudonymous subject |
+| `aud` | Restrict recipients | One API or an approved set of APIs | Yes | Resource-specific audience |
+| `scope` | Check action | Token-receiving API | Yes, if policy uses scope | Only scopes for required actions |
+| `tenant_id` | Bind active tenant | Multi-tenant API | Yes, if the API needs tenant context | Active-tenant token or server-side context |
+| `email` | Display contact address | `profile-api` or notification service | Usually no | Look up when needed via an authorized API |
+| `full_name` | Display name | UI/profile service | Usually no | Fetch from profile service |
+| `groups` | Internal policy | Specific API | Usually not the entire list | Minimal scope/action or entitlement |
 
-Nếu một claim không có API nhận cụ thể, mục đích rõ ràng hoặc quyết định bảo mật gắn với nó, hãy bỏ claim đó.
+If a claim has no specific receiving API, no clear purpose, and no security decision tied to it, remove that claim.
 
-## 4. JWT không đồng nghĩa dữ liệu được mã hóa
+## 4. JWT Does Not Mean Encrypted Data
 
-JWT thường được truyền dưới dạng JWS ký số. Phần header và payload được Base64URL-encode để vận chuyển; **Base64URL không phải mã hóa bảo mật**. Người có token có thể decode payload và đọc claims mà không cần khóa ký.
+JWTs are commonly transmitted as signed JWS tokens. The header and payload are Base64URL-encoded for transport; **Base64URL is not security encryption**. Anyone holding the token can decode the payload and read the claims without the signing key.
 
 ```text
 JWS compact:
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 
-Header và payload: có thể đọc được
-Signature: dùng để xác minh tính toàn vẹn/nguồn phát hành
+Header and payload: readable
+Signature: used to verify integrity and issuer
 ```
 
-Ký số giúp phát hiện việc sửa token và xác minh issuer theo khóa tin cậy; nó không che giấu dữ liệu trong payload. Vì vậy:
+Signing helps detect token tampering and verify the issuer against a trusted key; it does not hide data in the payload. Therefore:
 
-- Không đặt email, phone, địa chỉ hoặc dữ liệu nhạy cảm vào JWT chỉ vì token đã ký.
-- Không cho rằng HTTPS làm payload JWT trở thành bí mật ở mọi nơi; các endpoint kết thúc TLS, proxy và service vẫn có thể đọc token.
-- Không dùng `kid`, `iss` hoặc `aud` từ token làm URL tải khóa tùy ý.
-- Không đưa dữ liệu bí mật vào JWT header hoặc custom claim.
+- Do not place email addresses, phone numbers, home addresses, or sensitive data in a JWT just because the token is signed.
+- Do not assume HTTPS makes a JWT payload secret everywhere; TLS-terminating endpoints, proxies, and services can still read the token.
+- Do not use `kid`, `iss`, or `aud` from a token as an arbitrary key-fetching URL.
+- Do not put secrets in the JWT header or custom claims.
 
-JWE có thể mã hóa nội dung JWT cho bên nhận phù hợp, nhưng vẫn cần quản lý khóa, audience, access control, log và lifetime. Mã hóa không loại bỏ nhu cầu tối thiểu hóa: token vẫn có thể bị giải mã ở recipient, bị lưu lâu hoặc bị sử dụng sai mục đích. Ưu tiên không phát hành dữ liệu không cần thiết ngay từ đầu.
+JWE can encrypt JWT contents for an intended recipient, but it still requires key management, audience restriction, access control, logging controls, and lifetime limits. Encryption does not eliminate the need for minimization: the token can still be decrypted at the recipient, retained too long, or misused. Prioritize not issuing unnecessary data in the first place.
 
-## 5. Thiết kế access token tối thiểu
+## 5. Designing a Minimal Access Token
 
-Một access token JWT cho `orders-api` có thể chỉ cần:
+A JWT access token for `orders-api` might only need:
 
 ```json
 {
@@ -146,20 +146,20 @@ Một access token JWT cho `orders-api` có thể chỉ cần:
 }
 ```
 
-Các claim có vai trò rõ:
+Each claim has a clear role:
 
-- `iss`: issuer mà API tin cậy.
-- `sub`: định danh subject theo hợp đồng của issuer; không nhất thiết là email hoặc username.
-- `aud`: resource server được phép nhận token.
-- `client_id`: định danh ứng dụng xin token; claim này bắt buộc nếu áp dụng JWT access token profile RFC 9068, còn profile khác cần xác định theo hợp đồng AS/API.
-- `scope`: action được cấp cho API nhận token.
-- `iat`, `exp`: thời điểm phát hành và hết hạn.
+- `iss`: the issuer trusted by the API.
+- `sub`: the subject identifier per the issuer's contract; it does not need to be an email or username.
+- `aud`: the resource server permitted to receive the token.
+- `client_id`: the identifier of the application requesting the token; this claim is required if applying the RFC 9068 JWT access token profile, while other profiles should define it per the AS/API contract.
+- `scope`: actions granted for the token-receiving API.
+- `iat`, `exp`: issuance and expiration timestamps.
 
-Nếu dùng JWT access token theo RFC 9068, header cần token type `at+jwt` và claim `jti` là một phần của profile bắt buộc. Với profile khác, chỉ thêm `jti` khi cần định danh token cho audit/replay policy. Claim `cnf` chỉ cần cho sender-constrained token; `tenant_id` chỉ cần khi API multi-tenant cần tenant binding.
+If using a JWT access token per RFC 9068, the header requires token type `at+jwt` and the `jti` claim is a required part of the profile. For other profiles, add `jti` only when a token identifier is needed for audit or replay policies. The `cnf` claim is only needed for sender-constrained tokens; `tenant_id` is only needed when a multi-tenant API requires tenant binding.
 
-### 5.1. Không nhồi toàn bộ role/group vào token
+### 5.1. Do Not Stuff All Roles/Groups into the Token
 
-Một người dùng có thể thuộc nhiều group:
+A user may belong to many groups:
 
 ```json
 {
@@ -174,7 +174,7 @@ Một người dùng có thể thuộc nhiều group:
 }
 ```
 
-Nếu `orders-api` chỉ cần biết người dùng có thể đọc đơn hàng, toàn bộ group là dữ liệu dư thừa và có thể tiết lộ cơ cấu tổ chức. Hãy cấp scope hẹp:
+If `orders-api` only needs to know whether the user can read orders, the entire group list is redundant data and can reveal organizational structure. Issue a narrow scope instead:
 
 ```json
 {
@@ -182,11 +182,11 @@ Nếu `orders-api` chỉ cần biết người dùng có thể đọc đơn hàn
 }
 ```
 
-Nếu quyết định phụ thuộc vào quyền thay đổi thường xuyên, policy phức tạp hoặc dữ liệu nhạy cảm, API có thể tra cứu entitlement từ authorization service. Không biến access token thành bản sao của directory hoặc IAM database.
+If decisions depend on frequently changing permissions, complex policies, or sensitive data, the API can look up entitlements from an authorization service. Do not turn access tokens into replicas of a directory or IAM database.
 
-### 5.2. Tránh lặp lại thông tin
+### 5.2. Avoid Duplicating Information
 
-Không cần đưa đồng thời các biến thể cùng ý nghĩa nếu resource server không dùng:
+Do not include multiple variants with the same meaning if the resource server does not use them:
 
 ```json
 {
@@ -199,19 +199,19 @@ Không cần đưa đồng thời các biến thể cùng ý nghĩa nếu resour
 }
 ```
 
-Chọn một subject claim theo token profile. Nếu API cần hiển thị tên/email, hãy truy vấn profile service bằng quyền riêng. Không tự suy ra `sub` từ email vì email có thể thay đổi và thường là dữ liệu nhận diện trực tiếp.
+Choose one subject claim according to the token profile. If an API needs to display a name or email, query the profile service with separate permissions. Do not infer `sub` from an email address because email addresses can change and are typically direct identifying data.
 
-## 6. Pseudonymous subject và giới hạn liên kết
+## 6. Pseudonymous Subjects and Limiting Linkability
 
-Resource server thường cần một định danh ổn định để tìm quyền hoặc audit. Tuy nhiên, dùng một global user ID ở mọi hệ thống giúp các service liên kết hoạt động của cùng một người, kể cả khi không cần phối hợp dữ liệu.
+Resource servers often need a stable identifier to look up permissions or audit events. However, using a single global user ID across every system allows services to link the activities of the same person, even when they have no need to share data.
 
-Một số lựa chọn:
+Options include:
 
-- **Pairwise subject identifier:** issuer tạo `sub` khác nhau theo client/sector hoặc phạm vi được cấu hình, giảm khả năng liên kết chéo giữa các bên.
-- **Opaque internal identifier:** token chứa mã không có ý nghĩa trực tiếp; chỉ service có thẩm quyền mới ánh xạ về hồ sơ gốc.
-- **Subject-scoped mapping:** mỗi resource server có mapping riêng nếu nghiệp vụ cho phép.
+- **Pairwise subject identifier:** the issuer generates a different `sub` per client/sector or configured scope, reducing cross-party linkability.
+- **Opaque internal identifier:** the token carries a code with no direct meaning; only authorized services map it back to the underlying profile.
+- **Subject-scoped mapping:** each resource server maintains its own mapping if the business domain allows it.
 
-Ví dụ:
+Example:
 
 ```text
 OIDC client A -> sub = pairwise-91a
@@ -222,30 +222,30 @@ pairwise-91a -> user-42
 pairwise-4bd -> user-42
 ```
 
-Mapping này phải được bảo vệ và chỉ dùng khi có mục đích hợp lệ. Pairwise ID không tự động biến dữ liệu thành anonymous: tổ chức có mapping vẫn có thể tái nhận diện. Pseudonymization giảm khả năng liên kết, không thay thế kiểm soát truy cập, retention hoặc nghĩa vụ bảo vệ dữ liệu.
+This mapping must be protected and used only for legitimate purposes. A pairwise ID does not automatically make data anonymous: an organization holding the mapping can still re-identify the user. Pseudonymization reduces linkability; it does not replace access control, retention limits, or data protection obligations.
 
-Không dùng email, số điện thoại hoặc mã nhân viên làm `sub` nếu không có lý do tương thích rõ ràng. Các định danh này dễ xuất hiện trong log, URL và hệ thống bên thứ ba.
+Do not use email addresses, phone numbers, or employee IDs as `sub` without a clear compatibility reason. Such identifiers easily leak into logs, URLs, and third-party systems.
 
-## 7. Audience-specific token: chỉ tiết lộ cho đúng API
+## 7. Audience-Specific Tokens: Disclose Only to the Right API
 
-Một token chứa nhiều audience và nhiều claim có thể được gửi đến nhiều resource server. Nếu các API có mục đích khác nhau, nên cấp token riêng:
+A token with multiple audiences and many claims can be forwarded to multiple resource servers. If APIs serve different purposes, issue separate tokens:
 
-| Token | Audience | Scope | Claims bổ sung |
+| Token | Audience | Scope | Additional Claims |
 |---|---|---|---|
-| `T_orders` | `orders-api` | `orders:read` | Subject tối thiểu |
-| `T_inventory` | `inventory-api` | `inventory:reserve` | Service/tenant context nếu cần |
-| `T_payments` | `payments-api` | `payments:charge` | Actor/transaction context nếu policy cần |
-| `T_profile` | `profile-api` | `profile:contact:read` | Subject tối thiểu; profile API trả dữ liệu được phép |
+| `T_orders` | `orders-api` | `orders:read` | Minimal subject |
+| `T_inventory` | `inventory-api` | `inventory:reserve` | Service/tenant context if needed |
+| `T_payments` | `payments-api` | `payments:charge` | Actor/transaction context if required by policy |
+| `T_profile` | `profile-api` | `profile:contact:read` | Minimal subject; profile API returns permitted data |
 
-`orders-api` không cần thấy số điện thoại chỉ vì `notification-api` cần gửi thông báo. `inventory-api` không cần biết email người mua để giữ hàng. Mỗi API nhận tập claims tương ứng với chức năng.
+`orders-api` does not need to see a phone number just because `notification-api` needs to send notifications. `inventory-api` does not need to know the buyer's email address to reserve stock. Each API receives only the set of claims matching its function.
 
-Audience riêng còn giảm tác động khi token bị lộ: token dành cho `orders-api` không được chấp nhận ở `payments-api` nếu API kiểm tra `aud` đúng cách.
+Separate audiences also reduce blast radius if a token is leaked: a token issued for `orders-api` is rejected at `payments-api` when the API validates `aud` properly.
 
-## 8. Token exchange để thu hẹp claims và quyền
+## 8. Token Exchange to Narrow Claims and Permissions
 
-OAuth 2.0 Token Exchange (RFC 8693) có thể giúp một service đổi token đầu vào thành token mới dành cho downstream. AS xác minh token nguồn, client/actor, audience/resource và policy trước khi phát token đích.
+OAuth 2.0 Token Exchange (RFC 8693) enables a service to exchange an incoming token for a new token intended for a downstream service. The AS verifies the source token, client/actor, audience/resource, and policy before issuing the target token.
 
-Ví dụ `portal-api` nhận token cho chính nó; sau đó cần gọi `orders-api`:
+For example, `portal-api` receives a token intended for itself and then needs to call `orders-api`:
 
 ```mermaid
 sequenceDiagram
@@ -256,18 +256,18 @@ sequenceDiagram
     participant O as orders-api
     C->>P: T1 (aud=portal-api)
     P->>A: Exchange T1, aud=orders-api, scope=orders:read
-    Note over A: Xác minh subject, actor và policy
-    A-->>P: T2 (aud=orders-api, claims tối thiểu)
+    Note over A: Verify subject, actor, and policy
+    A-->>P: T2 (aud=orders-api, minimal claims)
     P->>O: GET /orders + T2
-    Note over O: Xác minh T2 và quyền trên resource
-    O-->>P: Kết quả được phép
+    Note over O: Verify T2 and resource permissions
+    O-->>P: Permitted result
 ```
 
-Token đích nên mang đúng subject context, actor context khi cần audit/delegation, audience `orders-api` và scope `orders:read`. Không sao chép toàn bộ claim của T1 sang T2. AS có thể loại bỏ email, profile attributes, group không liên quan và quyền của API nguồn.
+The target token should carry the exact subject context, actor context when needed for audit/delegation, audience `orders-api`, and scope `orders:read`. Do not copy all claims from T1 into T2. The AS can strip email, profile attributes, unrelated groups, and permissions belonging to the source API.
 
-Token exchange không phải quyền tăng scope. AS phải cấp quyền theo giao của subject, actor/client, resource và policy. Nếu subject token không có cơ sở ủy quyền `payments:charge`, yêu cầu exchange sang scope đó phải bị từ chối.
+Token exchange is not a privilege-escalation mechanism. The AS must grant permissions based on the intersection of subject, actor/client, resource, and policy. If the subject token has no authorization basis for `payments:charge`, an exchange request for that scope must be rejected.
 
-### 8.1. Ví dụ yêu cầu exchange
+### 8.1. Example Exchange Request
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -278,88 +278,88 @@ Authorization: <client-authentication>
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange&subject_token=<T1>&subject_token_type=urn:ietf:params:oauth:token-type:access_token&requested_token_type=urn:ietf:params:oauth:token-type:access_token&audience=orders-api&scope=orders%3Aread
 ```
 
-Ví dụ chỉ minh họa RFC 8693; AS phải hỗ trợ grant và tham số tương ứng. Client cần xác thực với AS bằng phương thức đã đăng ký. Không gửi token nguồn tới resource server đích và không tự sửa `aud` trong JWT.
+This example only illustrates RFC 8693; the AS must support the corresponding grant and parameters. The client must authenticate to the AS using its registered method. Do not forward the source token to the target resource server and do not manually modify `aud` inside a JWT.
 
-## 9. JWT hay opaque token khi cần tối thiểu hóa?
+## 9. JWT vs. Opaque Token When Minimization Is Required
 
-Không có định dạng nào tự động bảo đảm privacy. Cả hai đều có thể mang dữ liệu cá nhân nếu thiết kế không tốt.
+Neither format automatically guarantees privacy. Both can carry personal data if poorly designed.
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT Access Token | Opaque Access Token |
 |---|---|---|
-| Nội dung token | Claims thường có thể decode ở phía nhận | Chuỗi tham chiếu không biểu lộ claims theo cách JWT |
-| Xác minh | Thường kiểm tra chữ ký và claims offline | Thường gọi introspection hoặc tra cứu trạng thái |
-| Dữ liệu lộ khi token bị đọc | Có thể lộ toàn bộ payload | Ít lộ cấu trúc claim từ chuỗi token; AS vẫn nắm dữ liệu |
-| Thu hồi | JWT offline có thể còn hiệu lực tới `exp` nếu không có trạng thái bổ sung | Có thể phản ánh trạng thái qua introspection, tùy cache |
-| Dependency | JWKS/issuer metadata và key rotation | AS introspection availability/latency |
-| Token size | Phụ thuộc số lượng/độ dài claims | Thường nhỏ và ổn định |
-| Phù hợp | API cần xác minh phân tán, claims ít và rõ | Muốn che nội dung token khỏi client/resource server và cần trạng thái tập trung |
+| Token content | Claims are usually decodable by recipients | Reference string that does not expose claims in the JWT manner |
+| Verification | Usually offline signature and claims checks | Usually introspection call or state lookup |
+| Data exposed if token is read | Can expose the entire payload | Minimally exposes claim structure from the token string; AS still holds data |
+| Revocation | Offline JWTs may remain valid until `exp` without extra state | Can reflect status via introspection, depending on caching |
+| Dependencies | JWKS/issuer metadata and key rotation | AS introspection availability/latency |
+| Token size | Depends on claim count and length | Usually small and constant |
+| Best fit | APIs needing distributed verification with few, clear claims | Need to hide token contents from clients/resource servers and centralized state |
 
-Opaque token không tự động giải quyết mọi vấn đề riêng tư: resource server được phép introspect có thể nhận claims; AS có thể lưu nhiều dữ liệu; log và database vẫn cần bảo vệ. Ngược lại, JWT tối thiểu với audience hẹp và pseudonymous subject có thể giảm tiết lộ đáng kể.
+Opaque tokens do not automatically solve all privacy issues: resource servers allowed to introspect can still receive claims; the AS still stores data; and logs and databases still need protection. Conversely, minimal JWTs with narrow audiences and pseudonymous subjects can significantly reduce disclosure.
 
-Chọn dựa trên:
+Choose based on:
 
-- API nào cần claim nào và có thể tra cứu server-side hay không.
-- Mức độ chấp nhận dependency tới AS.
-- Yêu cầu thu hồi và thời gian phản ánh thay đổi quyền.
-- Khả năng bảo vệ token ở client, proxy, cache và log.
-- Kích thước token, latency và mô hình triển khai.
+- Which APIs need which claims and whether server-side lookups are feasible.
+- Acceptable dependency level on the AS.
+- Revocation requirements and how quickly permission changes must take effect.
+- Ability to protect tokens in clients, proxies, caches, and logs.
+- Token size, latency, and deployment architecture.
 
-## 10. Access token, ID token và refresh token có mục đích khác nhau
+## 10. Access Tokens, ID Tokens, and Refresh Tokens Have Different Purposes
 
-### 10.1. Access token
+### 10.1. Access Token
 
-Access token là chứng cứ để gọi resource server. Claims cần đủ để API xác minh issuer, audience, thời hạn, subject/client và quyền cần thiết. Không nhồi thông tin hồ sơ để UI hiển thị.
+An access token is a credential for calling a resource server. Its claims need only be sufficient for the API to verify issuer, audience, expiration, subject/client, and required permissions. Do not pack profile data for UI display.
 
-### 10.2. ID token
+### 10.2. ID Token
 
-ID token trong OpenID Connect cung cấp thông tin xác thực cho OIDC client. Nó có thể chứa các claims về người dùng theo scope/claim request và cấu hình consent. **Không dùng ID token làm access token gọi API**; audience và mục đích khác nhau.
+An ID token in OpenID Connect provides authentication information to an OIDC client. It may contain user claims according to requested scopes/claims and consent configuration. **Do not use an ID token as an access token to call APIs**; their audiences and purposes differ.
 
-Ngay cả khi ID token có email hoặc tên để hiển thị, không sao chép toàn bộ các claims đó sang access token nếu resource server không cần.
+Even when an ID token contains an email or name for display, do not copy all those claims into the access token if the resource server does not need them.
 
-### 10.3. Refresh token
+### 10.3. Refresh Token
 
-Refresh token được dùng với AS để xin access token mới theo grant được phép. Nó không cần chứa profile người dùng hoặc scope-readable claims cho resource server. Nên coi refresh token là credential nhạy cảm:
+A refresh token is used with the AS to obtain new access tokens under permitted grants. It does not need to contain user profiles or scope-readable claims for resource servers. Treat refresh tokens as sensitive credentials:
 
-- Chỉ gửi đến token endpoint của AS.
-- Lưu ở nơi được bảo vệ, hạn chế quyền đọc.
-- Dùng rotation/reuse detection theo khả năng AS.
-- Thu hồi khi logout, compromise hoặc thay đổi quyền theo policy.
-- Không ghi refresh token vào log, trace, URL hoặc metrics.
+- Send them only to the AS token endpoint.
+- Store them in protected storage with restricted read access.
+- Use rotation/reuse detection according to AS capabilities.
+- Revoke them on logout, compromise, or permission changes per policy.
+- Do not log refresh tokens in logs, traces, URLs, or metrics.
 
-Không đưa refresh token vào `Authorization: Bearer` khi gọi API nghiệp vụ.
+Do not send a refresh token in `Authorization: Bearer` when calling business APIs.
 
-## 11. Claim động và dữ liệu cần cập nhật thường xuyên
+## 11. Dynamic Claims and Frequently Changing Data
 
-Một claim có thể đúng lúc phát hành nhưng sai sau vài phút:
+A claim can be accurate at issuance time and wrong minutes later:
 
-- Người dùng bị xóa khỏi tenant.
-- Role bị hạ từ approver xuống viewer.
-- Email hoặc số điện thoại thay đổi.
-- Tài khoản bị khóa.
-- Merchant bị tạm ngừng.
-- Consent hoặc delegation bị thu hồi.
+- The user is removed from a tenant.
+- A role is downgraded from approver to viewer.
+- Email or phone number changes.
+- The account is locked.
+- A merchant is suspended.
+- Consent or delegation is revoked.
 
-Nếu token chứa nhiều thuộc tính thay đổi nhanh, API có thể dựa vào snapshot cũ cho tới khi token hết hạn. Các lựa chọn:
+If tokens contain many fast-changing attributes, APIs may rely on stale snapshots until token expiration. Options include:
 
-1. **Không đưa claim động vào token:** tra cứu entitlement/membership tại backend khi cần.
-2. **Token lifetime ngắn:** giảm khoảng thời gian dữ liệu cũ được chấp nhận.
-3. **Introspection/revocation:** kiểm tra trạng thái token tập trung khi yêu cầu thu hồi nhanh.
-4. **Token exchange:** phát hành token ngắn hạn cho resource/action cụ thể.
-5. **Version claim hoặc policy version:** chỉ dùng nếu có cơ chế cập nhật/kiểm tra version đáng tin; không thêm version chỉ để làm đẹp payload.
+1. **Keep dynamic claims out of tokens:** look up entitlements/membership on the backend when needed.
+2. **Short token lifetimes:** reduce the window during which stale data is accepted.
+3. **Introspection/revocation:** check centralized token status when rapid revocation is required.
+4. **Token exchange:** issue short-lived tokens for specific resources/actions.
+5. **Version claim or policy version:** use only if a reliable version update/check mechanism exists; do not add a version claim just to decorate the payload.
 
-Không cache authorization decision vượt quá expiry hoặc SLA thu hồi. Cache key cần gắn với subject/client, audience, scope và tenant context nếu những yếu tố đó ảnh hưởng quyết định.
+Do not cache authorization decisions beyond token expiry or revocation SLAs. Cache keys should bind to subject/client, audience, scope, and tenant context if those factors affect the decision.
 
-## 12. Không để dữ liệu thừa đi vào log và telemetry
+## 12. Keep Excess Data Out of Logs and Telemetry
 
-Ngay cả access token tối thiểu vẫn có thể là dữ liệu nhạy cảm. Bearer token bị lộ có thể bị dùng lại cho tới khi hết hạn hoặc bị thu hồi. Không ghi:
+Even a minimal access token can be sensitive data. An exposed bearer token can be replayed until it expires or is revoked. Never log:
 
-- Header `Authorization` hoặc cookie chứa token.
-- Raw JWT, opaque token, refresh token hoặc ID token.
-- Toàn bộ claims trong exception, debug log hoặc trace attribute.
-- Email/phone/tenant/user ID vào metric labels có cardinality cao.
-- Token vào URL query string hoặc analytics event.
+- `Authorization` headers or cookies containing tokens.
+- Raw JWTs, opaque tokens, refresh tokens, or ID tokens.
+- Full claims in exceptions, debug logs, or trace attributes.
+- Email/phone/tenant/user IDs in high-cardinality metric labels.
+- Tokens in URL query strings or analytics events.
 
-Log audit nên ghi thông tin cần để điều tra mà không lộ credential:
+Audit logs should record the information needed for investigation without exposing credentials:
 
 ```json
 {
@@ -373,88 +373,88 @@ Log audit nên ghi thông tin cần để điều tra mà không lộ credential
 }
 ```
 
-`subject_ref` vẫn có thể là dữ liệu giả danh có thể liên kết; cần giới hạn người được xem, mục đích sử dụng và thời gian lưu giữ. Nếu không cần nhận diện subject cho loại log đó, chỉ ghi kết quả tổng hợp hoặc correlation ID.
+`subject_ref` can still be linkable pseudonymous data; restrict who can view it, its usage purpose, and its retention period. If subject identification is unnecessary for a given log type, log only aggregated outcomes or a correlation ID.
 
-### 12.1. Metric và trace
+### 12.1. Metrics and Traces
 
-Metric nên dùng label hữu hạn như `token_format`, `outcome`, `reason`, `issuer_alias`, `resource_server`. Tránh `sub`, `jti`, token fingerprint, email, tenant ID tùy ý và URL có ID động.
+Metrics should use bounded labels such as `token_format`, `outcome`, `reason`, `issuer_alias`, and `resource_server`. Avoid `sub`, `jti`, token fingerprints, emails, arbitrary tenant IDs, and URLs with dynamic IDs.
 
-Trace có thể mang correlation ID nhưng không nên đính kèm claims đầy đủ. Khi cần liên kết sự kiện, dùng mã tham chiếu được quản lý và lưu mapping ở hệ thống audit có kiểm soát.
+Traces can carry correlation IDs but should not attach full claims. When event correlation is needed, use a managed reference ID and store the mapping in a controlled audit system.
 
-## 13. Lưu trữ, truyền tải và retention
+## 13. Storage, Transmission, and Retention
 
-Data minimization không kết thúc khi token được phát hành. Phải xét cả nơi token xuất hiện trong suốt vòng đời:
+Data minimization does not end when a token is issued. Consider every place a token appears throughout its lifecycle:
 
-| Nơi | Rủi ro | Kiểm soát |
+| Location | Risk | Controls |
 |---|---|---|
-| Browser/client | Token bị lấy bởi script độc hại hoặc extension | Chọn mô hình client phù hợp, bảo vệ session, giảm thời gian sống |
-| BFF/server session | Token bị đọc bởi tiến trình hoặc backup trái quyền | Secret/session store, access policy, encryption at rest |
-| API gateway/proxy | Header bị log hoặc trace | Redaction Authorization, giới hạn header capture |
-| Service-to-service | Token bị relay đến service sai | Audience hẹp, TLS/mTLS, scope tối thiểu |
-| Cache | Token cũ tồn tại sau expiry/thu hồi | TTL tuyệt đối, key theo security context, invalidation |
-| Database | Refresh token hoặc token reference bị lộ | Mã hóa, hạn chế truy cập, rotation/revocation |
-| Logs/backup | Credential còn trong bản lưu dài hạn | Không log token, retention và deletion policy |
-| Monitoring/support bundle | Claims/PII bị thu thập ngoài mục đích | Redaction và kiểm soát export |
+| Browser/client | Token stolen by malicious scripts or extensions | Choose an appropriate client model, protect sessions, shorten lifetime |
+| BFF/server session | Token read by unauthorized processes or backups | Secret/session store, access policy, encryption at rest |
+| API gateway/proxy | Headers logged or traced | Authorization redaction, limit header capture |
+| Service-to-service | Token relayed to the wrong service | Narrow audience, TLS/mTLS, minimal scope |
+| Cache | Stale token persists after expiry/revocation | Absolute TTL, security-context keys, invalidation |
+| Database | Refresh token or token reference exposed | Encryption, restricted access, rotation/revocation |
+| Logs/backups | Credentials remain in long-term storage | Never log tokens, retention and deletion policies |
+| Monitoring/support bundles | Claims/PII collected beyond purpose | Redaction and export controls |
 
-Access token có lifetime phù hợp rủi ro; refresh token có vòng đời và rotation riêng. Không dùng một thời hạn chung cho mọi loại token. Khi token hết hạn, cache hoặc session store cần xóa/đánh dấu không còn dùng theo policy.
+Access tokens have lifetimes suited to risk; refresh tokens have separate lifecycles and rotation. Do not use one shared lifetime for every token type. When a token expires, caches or session stores should delete or mark it unusable according to policy.
 
-Retention của log/audit không nên tự động bằng lifetime token. Log có thể tồn tại lâu hơn token, vì vậy cần tối thiểu hóa trường ghi nhận, xác định mục đích và thời hạn lưu giữ riêng.
+Log/audit retention should not automatically equal token lifetime. Logs can persist longer than tokens, so minimize logged fields and define a separate purpose and retention period.
 
-## 14. Quy trình review claim trước khi phát hành
+## 14. Pre-Issuance Claim Review Process
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Xác định recipient:** liệt kê từng resource server nhận token.
-2. **Xác định action:** lập scope theo API/action; tránh quyền rộng.
-3. **Lập danh sách claim:** ghi tên, kiểu, nguồn, mục đích, dữ liệu phân loại và recipient.
-4. **Đánh giá cần thiết:** API có thực sự cần claim ở mọi request không? Có thể tra cứu server-side không?
-5. **Đánh giá liên kết:** claim có cho phép ghép người dùng qua service/tenant/client không?
-6. **Chọn định danh:** ưu tiên subject giả danh theo phạm vi nếu phù hợp; bảo vệ mapping.
-7. **Chọn token format:** JWT hoặc opaque dựa trên privacy, latency, revocation và kiến trúc.
-8. **Giới hạn lifetime:** thời gian token phản ánh mức độ nhạy cảm và tốc độ thay đổi quyền.
-9. **Kiểm tra logging/cache:** xác nhận không có raw token/PII trong log, trace, metric và cache key.
-10. **Kiểm thử âm tính:** claim thừa, claim sai audience, claim tenant mismatch, token bị replay, membership bị thu hồi.
-11. **Ghi nhận quyết định:** owner của claim, lý do cần thiết, API nhận, retention và ngày review.
+1. **Identify recipients:** list every resource server that will receive the token.
+2. **Identify actions:** define scopes by API/action; avoid broad permissions.
+3. **Inventory claims:** record name, type, source, purpose, data classification, and recipient.
+4. **Assess necessity:** does the API truly need the claim on every request, or can it look it up server-side?
+5. **Assess linkability:** does the claim allow correlating users across services, tenants, or clients?
+6. **Choose identifiers:** prefer scoped pseudonymous subjects where appropriate; protect mappings.
+7. **Choose token format:** JWT or opaque based on privacy, latency, revocation, and architecture.
+8. **Limit lifetime:** token duration should reflect sensitivity and permission change rate.
+9. **Check logging/caching:** confirm no raw tokens or PII appear in logs, traces, metrics, or cache keys.
+10. **Negative testing:** excess claims, wrong audience claims, tenant mismatch claims, replayed tokens, revoked memberships.
+11. **Document decisions:** claim owner, justification, receiving API, retention, and review date.
 
-### Claim inventory minh họa
+### Illustrative Claim Inventory
 
-| Claim | Nguồn | Mục đích | Recipient | Quyết định |
+| Claim | Source | Purpose | Recipient | Decision |
 |---|---|---|---|---|
-| `iss` | AS | Xác định issuer | `orders-api` | Giữ |
-| `sub` | AS | Định danh subject | `orders-api` | Giữ dạng pairwise |
-| `aud` | AS | Giới hạn recipient | `orders-api` | Giữ |
-| `exp`, `iat` | AS | Kiểm soát thời gian | `orders-api` | Giữ |
-| `scope` | AS/policy | Quyền đọc đơn | `orders-api` | Chỉ `orders:read` |
-| `email` | User directory | Hiển thị liên hệ | Không cần ở `orders-api` | Loại |
-| `phone_number` | User directory | Liên hệ/SMS | Không cần ở `orders-api` | Loại |
-| `groups` | Directory/IAM | Nhóm tổ chức | Không cần toàn bộ | Loại; dùng scope/policy |
-| `tenant_id` | AS sau khi kiểm tra membership | Ràng buộc tenant | `orders-api` | Chỉ giữ nếu API cần |
+| `iss` | AS | Identify issuer | `orders-api` | Keep |
+| `sub` | AS | Identify subject | `orders-api` | Keep as pairwise |
+| `aud` | AS | Restrict recipient | `orders-api` | Keep |
+| `exp`, `iat` | AS | Time control | `orders-api` | Keep |
+| `scope` | AS/policy | Order read permission | `orders-api` | Only `orders:read` |
+| `email` | User directory | Display contact | Not needed at `orders-api` | Remove |
+| `phone_number` | User directory | Contact/SMS | Not needed at `orders-api` | Remove |
+| `groups` | Directory/IAM | Organizational groups | Full list not needed | Remove; use scope/policy |
+| `tenant_id` | AS after membership check | Tenant binding | `orders-api` | Keep only if API requires it |
 
-## 15. Kiểm thử data minimization và compliance
+## 15. Testing Data Minimization and Compliance
 
-Kiểm thử không chỉ xác nhận token hợp lệ; cần chứng minh token không chứa dữ liệu thừa và dữ liệu không rò rỉ qua các kênh phụ.
+Testing must not only verify valid tokens; it must prove tokens do not contain excess data and data does not leak through side channels.
 
-| Ca kiểm thử | Cách làm | Kết quả mong đợi |
+| Test Case | Method | Expected Result |
 |---|---|---|
-| Token tối thiểu | Decode JWT test payload | Chỉ có claims trong allowlist của profile/API |
-| PII không cần thiết | Kiểm tra email, phone_number, address, date_of_birth | Không xuất hiện trong access token |
-| Group thừa | Phát token cho `orders-api` | Không mang toàn bộ directory groups |
-| Audience riêng | Dùng `T_orders` gọi `payments-api` | Bị từ chối |
-| Scope hẹp | Token chỉ có `orders:read` gọi action create | Authorization từ chối |
-| Subject giả danh | So sánh token ở hai client/sector | Không liên kết chéo nếu policy pairwise yêu cầu |
-| Token exchange | Đổi T1 sang audience downstream | T2 chỉ có claim và scope cần cho API đích |
-| Tenant binding | Token tenant A truy cập dữ liệu tenant B | Bị từ chối |
-| Log redaction | Gửi token marker qua request | Marker không xuất hiện trong log/trace |
-| Metric cardinality | Gửi nhiều subject/jti khác nhau | Không tạo label theo từng subject/token |
-| Cache isolation | Cùng user nhưng khác audience/scope/tenant | Không dùng nhầm token hoặc decision |
-| Token expiry | Dùng fixture hết hạn | Bị từ chối; cache không kéo dài hiệu lực |
-| Revocation | Thu hồi token/session/client | Hành vi đúng SLA thu hồi |
-| Refresh rotation | Dùng lại refresh token cũ | AS phát hiện/reject theo policy |
-| Backup/retention | Kiểm tra token/credential trong bản backup/log | Không có raw token ngoài nơi lưu được phép |
+| Minimal token | Decode test JWT payload | Contains only claims in the profile/API allowlist |
+| Unnecessary PII | Check email, phone_number, address, date_of_birth | Absent from access token |
+| Excess groups | Issue token for `orders-api` | Does not carry all directory groups |
+| Separate audience | Use `T_orders` to call `payments-api` | Rejected |
+| Narrow scope | Token with only `orders:read` calls create action | Authorization denied |
+| Pseudonymous subject | Compare tokens across two clients/sectors | No cross-linking if pairwise policy requires |
+| Token exchange | Exchange T1 for downstream audience | T2 contains only claims and scopes needed for target API |
+| Tenant binding | Tenant A token accesses tenant B data | Rejected |
+| Log redaction | Send token marker in request | Marker does not appear in logs/traces |
+| Metric cardinality | Send many different subjects/jti values | Does not create per-subject/per-token labels |
+| Cache isolation | Same user with different audience/scope/tenant | Does not reuse wrong token or decision |
+| Token expiry | Use expired fixture | Rejected; cache does not extend validity |
+| Revocation | Revoke token/session/client | Behavior matches revocation SLA |
+| Refresh rotation | Reuse old refresh token | AS detects/rejects per policy |
+| Backup/retention | Inspect backups/logs for tokens/credentials | No raw tokens outside permitted stores |
 
-### 15.1. Kiểm tra allowlist claims
+### 15.1. Checking Claim Allowlists
 
-Có thể duy trì allowlist theo resource server:
+An allowlist can be maintained per resource server:
 
 ```yaml
 accessTokenProfiles:
@@ -491,57 +491,57 @@ accessTokenProfiles:
       - groups
 ```
 
-Đây là policy minh họa, không phải schema chuẩn OAuth. Cần phân biệt claim thật sự bị cấm theo policy với claim mở rộng mà API không dùng. Một profile có thể từ chối claim ngoài allowlist để bảo đảm minimization, nhưng cần quản lý version và rollout để không làm hỏng client khi AS bổ sung claim.
+This is an illustrative policy, not a standard OAuth schema. Distinguish claims explicitly forbidden by policy from extension claims that an API simply does not use. A profile may reject claims outside the allowlist to enforce minimization, but versioning and rollout must be managed so clients do not break when the AS adds claims.
 
-### 15.2. Không chỉ kiểm tra payload
+### 15.2. Inspecting Beyond the Payload
 
-Test cần quan sát:
+Tests should observe:
 
-- Header Authorization không bị log.
-- Proxy/APM không capture token hoặc request header nhạy cảm.
-- Exception không đính kèm toàn bộ JWT.
-- Cache không dùng token raw làm key nếu không cần; fingerprint cũng cần bảo vệ.
-- Audit chỉ ghi subject reference khi có mục đích.
-- Export/backup có retention và access control.
+- The Authorization header is not logged.
+- Proxies/APMs do not capture tokens or sensitive request headers.
+- Exceptions do not attach the entire JWT.
+- Caches do not use raw tokens as keys unnecessarily; fingerprints must also be protected.
+- Audit logs record subject references only when there is a valid purpose.
+- Exports/backups have retention limits and access controls.
 
-## 16. Sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi JWT đã ký là dữ liệu bí mật | Bất kỳ bên nhận token có thể đọc payload | Tối thiểu hóa claims; JWE chỉ khi thực sự cần mã hóa |
-| Đưa toàn bộ user profile vào access token | Phơi lộ PII tới mọi service nhận token | Chỉ phát claim cần cho API |
-| Dùng email làm `sub` | Dễ nhận diện và liên kết người dùng | Subject giả danh/ổn định theo phạm vi |
-| Một token cho mọi API | Audience và claims quá rộng | Token theo resource server |
-| Dùng global subject ở mọi service | Tăng khả năng liên kết hành vi | Pairwise subject hoặc mapping có kiểm soát |
-| Đưa toàn bộ group/role vào token | Token lớn và tiết lộ cấu trúc tổ chức | Scope/action tối thiểu hoặc policy lookup |
-| Đưa số dư/lịch sử đơn vào claim | Snapshot dữ liệu nhanh lỗi thời và lộ nghiệp vụ | Tra cứu từ service sở hữu dữ liệu |
-| Dùng claim tenant từ header | Client có thể giả tenant | AS xác minh membership; API đối chiếu tenant |
-| Sao chép mọi claim khi token exchange | Downstream nhận dữ liệu không cần thiết | Phát token mới với claim allowlist |
-| Cho rằng opaque token không có rủi ro dữ liệu | Introspection/log/store vẫn có thể lộ claims | Bảo vệ AS và tối thiểu hóa response |
-| Dùng JWE rồi bỏ qua minimization | Dữ liệu vẫn hiện diện ở recipient và log | Không phát dữ liệu không cần thiết |
-| Log token để debug | Credential có thể bị replay | Redaction và reason code |
-| Giữ token/claims trong cache vô hạn | Dữ liệu cũ và quyền cũ tồn tại | TTL tuyệt đối, invalidation và retention |
-| Không review custom claim mới | PII lan tới nhiều resource server | Claim inventory và approval trước phát hành |
+| Treating signed JWTs as secret data | Any token recipient can read the payload | Minimize claims; use JWE only when encryption is truly needed |
+| Putting the full user profile in access tokens | Exposes PII to every service receiving the token | Issue only claims required by the API |
+| Using email as `sub` | Easy user identification and cross-service linking | Scoped pseudonymous/stable subject |
+| One token for all APIs | Audience and claims are overly broad | Resource-server-specific tokens |
+| Using a global subject across all services | Increases activity linkability | Pairwise subject or controlled mapping |
+| Putting all groups/roles in tokens | Bloated tokens and leaks organizational structure | Minimal scopes/actions or policy lookups |
+| Putting balances/order history in claims | Data snapshots go stale quickly and leak business data | Look up from the data-owning service |
+| Trusting tenant claims from headers | Clients can spoof tenants | AS verifies membership; API checks tenant |
+| Copying all claims during token exchange | Downstream receives unnecessary data | Issue a new token with a claim allowlist |
+| Assuming opaque tokens have no data risk | Introspection/logs/stores can still leak claims | Protect AS and minimize responses |
+| Using JWE and skipping minimization | Data is still present at the recipient and in logs | Do not issue unnecessary data |
+| Logging tokens for debugging | Credentials can be replayed | Redaction and reason codes |
+| Keeping tokens/claims in cache indefinitely | Stale data and stale permissions persist | Absolute TTL, invalidation, and retention |
+| Not reviewing new custom claims | PII spreads to multiple resource servers | Claim inventory and pre-issuance approval |
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- Mỗi claim có owner, nguồn, mục đích, recipient và lý do cần thiết.
-- Access token chỉ chứa claims cần cho validation và authorization của resource server đích.
-- Không chứa password, secret, private key, profile hoặc dữ liệu nghiệp vụ không cần thiết.
-- Subject không dùng email/phone nếu có lựa chọn giả danh phù hợp; mapping được bảo vệ.
-- Audience và scope được giới hạn theo API/action.
-- Token exchange phát hành claims tối thiểu cho downstream, không sao chép toàn bộ token nguồn.
-- JWT payload được coi là có thể đọc; JWE không thay thế minimization.
-- Opaque token/introspection response cũng chỉ trả claims cần thiết.
-- Access token, ID token và refresh token được dùng đúng mục đích, có lifetime và storage riêng.
-- Log, trace, metric, cache, backup và support bundle không chứa raw token hoặc PII không cần thiết.
-- Membership, role, consent và dữ liệu thay đổi nhanh có cơ chế refresh/revocation phù hợp.
-- Có test allowlist/forbidden claims, audience, scope, tenant, replay, log redaction và retention.
-- Định kỳ review claim inventory khi thêm API, partner, analytics hoặc service mới.
+- Every claim has an owner, source, purpose, recipient, and necessity justification.
+- Access tokens contain only claims required by the target resource server for validation and authorization.
+- No passwords, secrets, private keys, profiles, or unnecessary business data are included.
+- Subjects avoid email/phone when an appropriate pseudonymous option exists; mappings are protected.
+- Audience and scope are restricted by API/action.
+- Token exchange issues minimal claims for downstream services without copying the full source token.
+- JWT payloads are treated as readable; JWE does not replace minimization.
+- Opaque token/introspection responses also return only necessary claims.
+- Access tokens, ID tokens, and refresh tokens are used for their proper purposes with separate lifetimes and storage.
+- Logs, traces, metrics, caches, backups, and support bundles contain no raw tokens or unnecessary PII.
+- Membership, role, consent, and rapidly changing data have appropriate refresh/revocation mechanisms.
+- Tests cover allowlist/forbidden claims, audience, scope, tenant, replay, log redaction, and retention.
+- Periodically review the claim inventory when adding new APIs, partners, analytics, or services.
 
-### Bài tập suy luận
+### Reasoning Exercise
 
-`orders-api` chỉ cần xác minh người gọi, đọc đơn hàng trong tenant đang hoạt động và kiểm tra scope. AS định phát hành token:
+`orders-api` only needs to verify the caller, read orders in the active tenant, and check scopes. The AS is about to issue this token:
 
 ```json
 {
@@ -557,25 +557,25 @@ Test cần quan sát:
 }
 ```
 
-**Câu hỏi 1:** Claim nào nên giữ cho `orders-api`?
+**Question 1:** Which claims should be kept for `orders-api`?
 
-**Đáp:** Giữ `iss`, subject giả danh phù hợp, `aud=orders-api`, `exp`/`iat`, `scope=orders:read` và `tenant_id` nếu API cần tenant binding. `client_id` chỉ thêm nếu policy cần xác định ứng dụng gọi.
+**Answer:** Keep `iss`, an appropriate pseudonymous subject, `aud=orders-api`, `exp`/`iat`, `scope=orders:read`, and `tenant_id` if the API requires tenant binding. Add `client_id` only if policy requires identifying the calling application.
 
-**Câu hỏi 2:** Có cần email, phone và toàn bộ groups không?
+**Question 2:** Are email, phone, and the full groups list needed?
 
-**Đáp:** Không, nếu API chỉ đọc đơn hàng. Profile/notification service có thể tra cứu dữ liệu liên hệ theo quyền riêng.
+**Answer:** No, if the API only reads orders. Profile/notification services can look up contact data under separate permissions.
 
-**Câu hỏi 3:** Có nên giữ audience và scope của payments/inventory không?
+**Question 3:** Should the audiences and scopes for payments/inventory be kept?
 
-**Đáp:** Không. Cấp token riêng theo resource server; `orders-api` không cần nhận quyền charge hoặc reserve.
+**Answer:** No. Issue separate tokens per resource server; `orders-api` does not need permissions to charge or reserve.
 
-**Câu hỏi 4:** Có thể thay email bằng `sub=usr-42` và coi dữ liệu đã anonymous không?
+**Question 4:** Can email be replaced with `sub=usr-42` and the data be considered anonymous?
 
-**Đáp:** Không. Đây là pseudonymous identifier nếu tổ chức vẫn có thể ánh xạ về người dùng. Vẫn cần bảo vệ, giới hạn mục đích và retention.
+**Answer:** No. That is a pseudonymous identifier if the organization can still map it back to the user. It still requires protection, purpose limitation, and retention controls.
 
-**Nguyên tắc cốt lõi:** *Token chỉ mang dữ liệu cần để đúng resource server xác minh và thực thi đúng quyền. Mọi thuộc tính khác nên được tra cứu tại service sở hữu dữ liệu theo quyền riêng, thay vì phát tán cùng access token qua toàn bộ hệ thống.*
+**Core Principle:** *Tokens carry only the data needed for the right resource server to verify and enforce the right permissions. All other attributes should be looked up at the data-owning service under separate authorization, rather than broadcasting them alongside the access token across the entire system.*
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [Regulation (EU) 2016/679 — GDPR, Article 5](https://eur-lex.europa.eu/eli/reg/2016/679/oj) (principles relating to processing of personal data)
 - [GDPR Article 25 — Data protection by design and by default](https://eur-lex.europa.eu/eli/reg/2016/679/oj)

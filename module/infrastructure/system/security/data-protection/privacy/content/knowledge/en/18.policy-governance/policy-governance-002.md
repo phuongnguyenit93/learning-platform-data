@@ -1,26 +1,26 @@
-# Quy tắc sử dụng dữ liệu
+# Data Use Rules
 
-> **Chương:** Quản trị chính sách  
-> **Phạm vi:** Xây dựng và vận hành quy tắc sử dụng dữ liệu cá nhân theo mục đích, nhóm dữ liệu, quyền truy cập, bên nhận và vòng đời. Bài học liên kết quản trị chính sách với Privacy by Design, Privacy by Default, giới hạn mục đích, tối thiểu hóa, minh bạch, đồng ý và lựa chọn, quyền của chủ thể, lưu giữ, xóa, chia sẻ và đánh giá tác động quyền riêng tư.
+> **Chapter:** Policy Governance  
+> **Scope:** Establishing and operating rules for personal data use by purpose, data category, access permission, recipient, and lifecycle. This lesson connects policy governance with Privacy by Design, Privacy by Default, purpose limitation, minimization, transparency, consent and choice, data subject rights, retention, deletion, sharing, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **quy tắc sử dụng dữ liệu (data use rules)** là gì, phân biệt chính sách (policy), tiêu chuẩn (standard), thủ tục (procedure), quyết định phê duyệt và kiểm soát kỹ thuật (control).
-2. Phân tích một hoạt động sử dụng dữ liệu bằng bộ câu hỏi: **ai**, **dữ liệu nào**, **mục đích gì**, **điều kiện nào**, **tại đâu**, **bao lâu**, **chia sẻ với ai** và **người có dữ liệu có quyền gì**.
-3. Phân loại việc sử dụng thành **được phép trong phạm vi đã duyệt**, **chỉ được phép sau khi đáp ứng điều kiện**, **không được phép** hoặc **cần rà soát thêm**, tránh công thức đơn giản “có quyền đọc DB là được dùng”.
-4. Thiết kế quy tắc cho dữ liệu thu thập trực tiếp, dữ liệu suy luận, dữ liệu tổng hợp, analytics, AI, nhà cung cấp, dữ liệu nhạy cảm, dữ liệu trẻ em và dữ liệu thu từ bên khác.
-5. Kết nối quy tắc với processing register, purpose-to-field map, data catalog, sharing register, retention schedule, privacy notice và consent/preference khi áp dụng.
-6. Thiết lập RACI, quy trình xem xét ngoại lệ, thay đổi mục đích, phiên bản chính sách, kiểm chứng và xử lý vi phạm.
-7. Thực hành mô tả chính sách bằng YAML, SQL và các lớp Java/Spring Boot minh họa theo nguyên tắc **deny-by-default cho hoạt động chưa được phê duyệt** mà không làm tê liệt các hoạt động có căn cứ độc lập.
-8. Đề xuất kiểm thử và bằng chứng cho thấy quy tắc **được thi hành trong hệ thống thật**, không chỉ được ký trên giấy.
+1. Explain what **data use rules** are, distinguishing policies, standards, procedures, approval decisions, and technical controls.
+2. Analyze a data use activity using the questions: **who**, **which data**, **which purpose**, **which conditions**, **where**, **how long**, **shared with whom**, and **what rights the data subject has**.
+3. Classify usage as **permitted within approved scope**, **permitted only after meeting conditions**, **not permitted**, or **requires further review**, avoiding the simplistic formula “having DB read permission means permission to use.”
+4. Design rules for directly collected data, inferred data, aggregated data, analytics, AI, vendors, sensitive data, children’s data, and data received from third parties.
+5. Link rules to the processing register, purpose-to-field map, data catalog, sharing register, retention schedule, privacy notice, and consent/preference where applicable.
+6. Establish RACI, exception review processes, purpose changes, policy versioning, verification, and violation handling.
+7. Practice expressing policies in YAML, SQL, and illustrative Java/Spring Boot classes following the principle **deny-by-default for unapproved activities** without breaking independently grounded essential activities.
+8. Propose tests and evidence demonstrating that rules are **enforced in the real system**, not just signed on paper.
 
-## 1. Vì sao cần quy tắc sử dụng dữ liệu?
+## 1. Why Are Data Use Rules Needed?
 
-Một nền tảng học tập có thể thu email để gửi thông tin tài khoản, lưu tiến độ để giúp học viên tiếp tục học, tạo log để bảo vệ hệ thống, dùng analytics để đo hiệu quả nội dung và hợp tác với bên gửi thư.
+A learning platform may collect email to send account info, store progress to help learners resume study, generate logs to protect the system, use analytics to measure content effectiveness, and partner with an email sender.
 
-Một kỹ sư có quyền truy cập database có thể dễ dàng chạy:
+An engineer with database access can easily run:
 
 ```sql
 SELECT *
@@ -28,430 +28,430 @@ FROM learner_profile
 JOIN learning_progress USING (learner_id);
 ```
 
-Nhưng **khả năng thực hiện truy vấn không đồng nghĩa quyền sử dụng dữ liệu cho bất cứ mục đích nào**. Dùng dữ liệu tiến độ để hỗ trợ học viên có thể khác hoàn toàn với xuất lịch sử học tập cho doanh nghiệp quảng cáo hoặc dùng làm đầu vào huấn luyện mô hình bên ngoài.
+However, **technical ability to query does not equal permission to use data for any purpose**. Using progress data to support learners can be completely different from exporting study history to advertising firms or using it as input to train external models.
 
-Quy tắc sử dụng dữ liệu trả lời những vấn đề mà phân quyền kỹ thuật đơn thuần không giải quyết:
+Data use rules answer questions that pure technical access control cannot solve:
 
-- Người có quyền truy cập **được dùng dữ liệu vì mục đích nào**?
-- Một trường được thu cho giao dịch có thể tái sử dụng cho tiếp thị hay không?
-- Dữ liệu định danh có cần cho thống kê khi chỉ dùng số lượng?
-- Khi nào được chuyển dữ liệu sang đối tác, và đối tác được sử dụng tiếp đến đâu?
-- Bản sao trong log, cache, backup, kho phân tích có cùng quy tắc hay có giới hạn riêng?
-- Một yêu cầu mới chưa có quy tắc thì ai ra quyết định, ai kiểm chứng và ai có quyền dừng?
-- Nếu chủ thể rút lại lựa chọn hoặc thực hiện quyền, hoạt động nào phải ngừng?
+- **For which purposes** may an authorized user use the data?
+- Can a field collected for a transaction be reused for marketing?
+- Is identifiable data needed for statistics when only counts are required?
+- When may data be transferred to a partner, and how far may the partner reuse it?
+- Do copies in logs, caches, backups, and analytics warehouses share the same rules or have separate restrictions?
+- When a new request has no rule, who decides, who verifies, and who has authority to stop it?
+- If a subject withdraws a choice or exercises a right, which activities must stop?
 
-**Định nghĩa thực hành:** Quy tắc sử dụng dữ liệu là tập các điều kiện, giới hạn và trách nhiệm được tổ chức xác lập để quyết định **cách một dữ liệu được phép thu thập, truy cập, kết hợp, phân tích, chia sẻ, lưu giữ, sử dụng tiếp và xử lý cuối vòng đời** trong những hoạt động và bối cảnh cụ thể.
+**Working Definition:** Data use rules are the set of conditions, limits, and accountabilities established by an organization to determine **how a piece of data may be collected, accessed, combined, analyzed, shared, retained, reused, and disposed of at end-of-lifecycle** within specific activities and contexts.
 
-Quy tắc có thể đến từ luật, hợp đồng, cam kết đã công bố, quyết định nội bộ hoặc các biện pháp kiểm soát. **Chính sách nội bộ không tự tạo căn cứ pháp lý cho một hoạt động** nếu pháp luật yêu cầu điều kiện khác.
+Rules may originate from laws, contracts, published commitments, internal decisions, or controls. **An internal policy does not create a legal basis for an activity** if the law requires different conditions.
 
-### 1.1. Ví dụ đối chiếu nhanh
+### 1.1. Quick Comparison Examples
 
-| Hành động | Có thể là sử dụng hợp lệ khi… | Dấu hiệu cần chặn hoặc rà soát |
+| Action | May Be Valid Use When… | Signs Requiring Block or Review |
 | --- | --- | --- |
-| Gửi email xác nhận bài học | Email phục vụ tài khoản/dịch vụ đã được đánh giá, đúng recipient và dữ liệu cần | Kèm danh sách học viên khác hoặc dùng nội dung quảng cáo ngoài phạm vi |
-| Tạo báo cáo số học viên hoàn thành bài | Báo cáo đáp ứng nhu cầu thực và chỉ dùng trường cần | Xuất cả email, địa chỉ, lịch sử cá nhân khi chỉ cần số tổng |
-| Nhân viên hỗ trợ mở hồ sơ | Có ticket hợp lệ, được phân công và chỉ xem trường cần | Tò mò mở hồ sơ người nổi tiếng, người quen hoặc không có nhiệm vụ |
-| Dùng lịch sử học tập huấn luyện AI | Có mục đích, căn cứ, thông báo, quyền, vendor và đánh giá rủi ro phù hợp | Tự lấy mọi dữ liệu vì có sẵn trong warehouse |
-| Gửi danh sách cho đối tác | Recipient, role, contract, purpose, fields và các điều kiện đã review | Chia sẻ cho bên không có trong danh mục hoặc dùng tiếp không kiểm soát |
-| Giữ log để điều tra | Trường và thời hạn phù hợp, truy cập giới hạn | Log toàn bộ request chứa giấy tờ, token và giữ mãi mãi |
+| Send lesson confirmation email | Email serves an assessed account/service, with right recipient and necessary data | Includes list of other learners or out-of-scope promotional content |
+| Generate completion count report | Report meets an actual need and uses only needed fields | Exports email, address, and personal history when only totals are needed |
+| Support agent opens profile | Valid assigned ticket and views only needed fields | Curiosity-driven lookup of celebrities, acquaintances, or unassigned records |
+| Use study history to train AI | Appropriate purpose, basis, notice, rights, vendor, and risk assessment | Pulling all data simply because it exists in the warehouse |
+| Send list to partner | Recipient, role, contract, purpose, fields, and conditions reviewed | Sharing with an unlisted party or uncontrolled secondary use |
+| Keep logs for investigation | Appropriate fields and retention period, restricted access | Logging full requests containing IDs/tokens and keeping forever |
 
-## 2. Phân biệt policy, standard, procedure và control
+## 2. Distinguishing Policy, Standard, Procedure, and Control
 
-Một quy tắc “Không được chia sẻ dữ liệu không cần thiết” là một định hướng, nhưng chưa đủ để kỹ sư biết **những trường nào** không được chia sẻ.
+A rule stating “Do not share unnecessary data” provides direction, yet does not tell an engineer **which fields** must not be shared.
 
-| Lớp quản trị | Câu hỏi | Ví dụ |
+| Governance Layer | Question | Example |
 | --- | --- | --- |
-| **Policy – Chính sách** | Tổ chức cam kết/nghiêm cấm điều gì? Ai chịu trách nhiệm? | Chỉ xử lý dữ liệu theo mục đích cụ thể, có cơ sở và phạm vi đã duyệt |
-| **Standard – Tiêu chuẩn** | Tiêu chí bắt buộc hoặc chuẩn kiểm soát là gì? | Mỗi sharing activity cần purpose ID, recipient ID, field allowlist, retention reference |
-| **Procedure – Thủ tục** | Ai làm bước gì, ở thời điểm nào? | Request thay vendor → Data Owner đánh giá → Privacy/Legal review → kiểm thử → phê duyệt |
-| **Control – Kiểm soát** | Hệ thống/người dùng thực thi ra sao? | DTO, object authorization, consent gate, time-bound access, retention job |
-| **Record/Evidence – Bằng chứng** | Làm sao biết quy tắc đã hoạt động? | Test HTTP, bản đánh giá, log sự kiện tối thiểu, xác nhận xóa của đối tác |
+| **Policy** | What does the organization commit to or prohibit? Who is accountable? | Process data only for specific purposes with approved basis and scope |
+| **Standard** | What are the mandatory criteria or control benchmarks? | Every sharing activity requires purpose ID, recipient ID, field allowlist, retention ref |
+| **Procedure** | Who does what step and when? | Vendor change request → Data Owner assesses → Privacy/Legal reviews → test → approve |
+| **Control** | How do systems/users enforce it? | DTOs, object authorization, consent gate, time-bound access, retention job |
+| **Record/Evidence** | How do we know the rule worked? | HTTP tests, assessment records, minimal event logs, partner deletion confirmation |
 
-**Mục tiêu:** có đường truy vết **policy → standard → procedure → control → evidence**.
+**Goal:** establish a traceable path **policy → standard → procedure → control → evidence**.
 
-Nếu tổ chức chỉ viết chính sách mà không có control, việc tuân thủ phụ thuộc trí nhớ từng người. Nếu chỉ có code mà không có quyết định policy, kỹ sư có thể vô tình “hardcode” một giả định sai về mục đích, quyền hoặc luật.
+If an organization writes only policies without controls, compliance depends on human memory. If only code exists without policy decisions, engineers may inadvertently hardcode false assumptions about purpose, rights, or law.
 
-### 2.1. Chính sách không phải privacy notice
+### 2.1. Policy Is Not a Privacy Notice
 
-**Privacy notice** giải thích cho chủ thể về hoạt động xử lý và quyền của họ theo yêu cầu áp dụng. **Data use policy** thường là quy tắc quản trị nội bộ về việc ai được làm gì. Hai tài liệu phải nhất quán nhưng có độc giả và chức năng khác nhau.
+A **privacy notice** explains processing activities and rights to data subjects per applicable requirements. A **data use policy** is usually an internal governance rule regarding who may do what. Both documents must align, yet serve different readers and functions.
 
-Ví dụ policy có thể quy định “Nhà cung cấp gửi vé chỉ được nhận email và dữ liệu vé”. Notice nói với người đăng ký rằng email được dùng để gửi vé và thông tin về bên nhận được cung cấp theo quy định. Một văn bản không thể thay cho văn bản kia nếu nghĩa vụ khác nhau.
+For example, a policy may state “The ticket delivery vendor may only receive email and ticket data.” The notice informs registrants that email is used to deliver tickets and provides recipient details per regulations. Neither document substitutes for the other when obligations differ.
 
-## 3. Tám chiều của một quyết định sử dụng dữ liệu
+## 3. Eight Dimensions of a Data Use Decision
 
-Trước khi cho một hoạt động đọc hoặc chuyển dữ liệu, nên xác định:
+Before allowing an activity to read or transfer data, define:
 
-| Chiều | Câu hỏi | Ví dụ metadata |
+| Dimension | Question | Metadata Example |
 | --- | --- | --- |
-| **Chủ thể xử lý** | Người, service, nhóm, vendor nào sẽ sử dụng? | `principal`, `service_id`, `recipient_id` |
-| **Mục đích** | Công việc cụ thể nào được thực hiện? | `deliver_ticket`, không phải `business` chung chung |
-| **Dữ liệu** | Những trường hoặc tập dữ liệu nào? | `attendee_email`, `registration_ref` |
-| **Hành động** | Đọc, sửa, phân tích, export, chia sẻ, xóa? | `read`, `send`, `aggregate` |
-| **Điều kiện** | Căn cứ, lựa chọn, phạm vi quyền, nghĩa vụ nào? | `lawful_basis_review_ref`, `consent_scope` khi cần |
-| **Phạm vi** | Bao nhiêu người, đơn, tenant, khoảng thời gian? | Một đăng ký được phép, không phải toàn bộ khách |
-| **Người nhận/địa bàn** | Dữ liệu đi đâu, có được dùng tiếp? | Provider gửi vé đã duyệt, khu vực xử lý được xem xét |
-| **Vòng đời** | Dữ liệu giữ, sửa, xóa và giải quyết quyền thế nào? | `retention_policy_ref`, `rights_workflow_ref` |
+| **Actor** | Which person, service, group, or vendor will use it? | `principal`, `service_id`, `recipient_id` |
+| **Purpose** | What specific job is being performed? | `deliver_ticket`, not generic `business` |
+| **Data** | Which fields or datasets? | `attendee_email`, `registration_ref` |
+| **Operation** | Read, update, analyze, export, share, delete? | `read`, `send`, `aggregate` |
+| **Conditions** | Which basis, choice, rights scope, or obligations? | `lawful_basis_review_ref`, `consent_scope` when needed |
+| **Scope** | How many people, orders, tenants, time window? | One authorized registration, not all customers |
+| **Recipient/Geography** | Where does data go, and may it be reused? | Approved ticket email provider, reviewed processing region |
+| **Lifecycle** | How is data retained, rectified, deleted, and rights-handled? | `retention_policy_ref`, `rights_workflow_ref` |
 
-Không phải mọi công việc đều cần một bảng tám cột đầy đủ trong từng HTTP request. Các quyết định có thể lưu trong **policy catalog** và được tham chiếu khi kiểm tra. Nhưng một quy tắc thiếu hoàn toàn thông tin về purpose hoặc recipient thường khó giải trình.
+Not every task needs an eight-column table inside every HTTP request. Decisions can live in a **policy catalog** and be referenced during checks. Still, a rule completely lacking purpose or recipient info is hard to justify.
 
-### 3.1. Ví dụ một chính sách sử dụng đã được mô tả rõ
+### 3.1. Example of a Well-Specified Use Policy
 
-> “Ticket Service được dùng email của người đã đăng ký và mã đăng ký để gửi vé qua nhà cung cấp gửi thư được phê duyệt; chỉ các bản ghi thuộc sự kiện liên quan, trong khoảng thời gian hoạt động được quy định, với retention, thông báo và quyền chủ thể theo chính sách đã xác minh. Không dùng cùng dữ liệu cho bản tin quảng cáo nếu chưa có điều kiện độc lập phù hợp.”
+> “Ticket Service may use the registrant’s email and registration reference to send tickets via the approved mail provider; limited to records for the relevant event, within the defined active window, with retention, notice, and subject rights per verified policy. Do not use the same data for promotional newsletters without meeting independent applicable conditions.”
 
-Câu này có giới hạn rõ hơn nhiều so với “Team Event được truy cập dữ liệu khách hàng”.
+This statement defines far clearer boundaries than “Event Team may access customer data.”
 
-## 4. Các mức quyết định: allowed, conditional, denied, review
+## 4. Decision Levels: Allowed, Conditional, Denied, Review
 
-Một chính sách thực tế có thể phân loại yêu cầu như sau:
+A practical policy can classify requests as follows:
 
-| Quyết định | Ý nghĩa | Hành vi hệ thống |
+| Decision | Meaning | System Behavior |
 | --- | --- | --- |
-| **ALLOWED** | Hoạt động nằm trong phạm vi đã duyệt và đáp ứng điều kiện ở thời điểm sử dụng | Có thể tiếp tục sau authz, field limit và các control tương ứng |
-| **CONDITIONAL** | Cần thêm bước thực tế, ví dụ consent hợp lệ hoặc approval đặc thù | Không thực thi trước khi điều kiện được xác minh |
-| **DENIED** | Hoạt động bị cấm hoặc vượt giới hạn đã được xác định | Chặn, ghi lý do phù hợp, cung cấp quy trình yêu cầu mới |
-| **REVIEW_REQUIRED** | Chưa rõ luật, mục đích, dữ liệu, bên nhận hoặc điều kiện | Không tự suy được phép; chuyển owner có thẩm quyền đánh giá |
+| **ALLOWED** | Activity falls within approved scope and meets conditions at use time | May proceed after authz, field limits, and applicable controls |
+| **CONDITIONAL** | Requires an additional practical step, e.g., valid consent or special approval | Do not execute before conditions are verified |
+| **DENIED** | Activity is prohibited or exceeds defined limits | Block, log appropriate reason, provide new-request workflow |
+| **REVIEW_REQUIRED** | Law, purpose, data, recipient, or conditions are unclear | Do not assume permission; route to authorized owner for review |
 
-**Không đánh đồng `REVIEW_REQUIRED` với hành vi vi phạm đã xảy ra.** Nó có nghĩa chưa đủ cơ sở để mở luồng mới. Tương tự, `ALLOWED` không có nghĩa bỏ các kiểm tra quyền theo đối tượng, giới hạn số bản ghi hoặc trạng thái quyền lựa chọn tại thời điểm thực thi.
+**Do not equate `REVIEW_REQUIRED` with a violation already having occurred.** It means there is insufficient basis to open a new flow. Likewise, `ALLOWED` does not bypass object-level authorization checks, record limits, or choice state at execution time.
 
-### 4.1. Deny-by-default có phạm vi
+### 4.1. Scoped Deny-by-Default
 
-Với **mục đích tùy chọn mới chưa được duyệt**, một default an toàn là **không bật**. Nhưng không dùng cùng logic để làm tắt bất kỳ hoạt động có căn cứ và nghĩa vụ độc lập, ví dụ dịch vụ thiết yếu hoặc cơ chế an ninh bắt buộc, khi một hệ thống preference tiếp thị bị lỗi.
+For **new unapproved optional purposes**, a safe default is **off**. However, do not use the same logic to shut down independently grounded essential activities—such as core service delivery or mandatory security mechanisms—when a marketing preference service fails.
 
-Thiết kế đúng là **phân tách mục đích và policy gates**:
+Proper design **separates purposes and policy gates**:
 
-- Gate gửi vé giao dịch theo điều kiện đã đánh giá cho giao dịch.
-- Gate bản tin theo căn cứ/lựa chọn của bản tin.
-- Gate analytics tùy chọn theo căn cứ và điều kiện tương ứng.
-- Gate an ninh/vận hành theo chính sách riêng, vẫn phải tối thiểu hóa.
+- Transactional ticket delivery gate follows assessed transactional conditions.
+- Newsletter gate follows newsletter basis/choice.
+- Optional analytics gate follows its respective basis and conditions.
+- Security/operations gate follows its own policy while still minimizing data.
 
-## 5. Quy tắc sử dụng bắt đầu từ mục đích, không phải từ database
+## 5. Use Rules Start From Purpose, Not From the Database
 
-Một trong những lỗi phổ biến là dữ liệu đã được thu cho một mục đích, sau đó có nhóm khác dùng vì “đã có trong kho”.
+A common mistake occurs when data collected for one purpose is later used by another team simply because “it is already in the warehouse.”
 
-**Giới hạn mục đích** đòi hoạt động xử lý có mục đích được xác định và được đánh giá trước, đồng thời việc sử dụng tiếp phải được xem xét theo những điều kiện thực sự áp dụng.
+**Purpose limitation** requires processing activities to have specified and pre-assessed purposes, and further use to be evaluated against actually applicable conditions.
 
-### 5.1. Purpose-to-field mapping
+### 5.1. Purpose-to-Field Mapping
 
-| Purpose ID | Field thực sự cần | Hành động | Consumer | Điều cần xem riêng |
+| Purpose ID | Fields Actually Needed | Operation | Consumer | Separate Considerations |
 | --- | --- | --- | --- | --- |
-| `deliver_ticket` | `email`, `ticket_ref`, `event_id` | Gửi vé | Ticket Service, email provider | Thông tin bên nhận, giao dịch, retention |
-| `sms_reminder_optional` | `phone`, `event_time` | Gửi SMS | Reminder Service | Lựa chọn và phạm vi, nhà cung cấp SMS |
-| `newsletter_optional` | `email`, preference state | Gửi bản tin | Marketing Sender | Cơ sở xử lý, bằng chứng và rút lại khi áp dụng |
-| `event_counting` | `event_id`, `day`, số lượng | Tổng hợp | Reporting | Có cần dữ liệu định danh không? |
-| `security_monitoring` | Metadata sự kiện cần thiết | Phát hiện bất thường | Security Service | Giảm PII, truy cập và hạn lưu log |
-| `student_progress` | `learner_id`, `lesson_id`, tiến độ | Hiển thị tiến độ | Learning Service | Quyền học viên/giáo viên đúng phạm vi |
-| `public_leaderboard` | Chỉ dữ liệu tối thiểu nếu được duyệt | Công bố | Frontend | Tác động công khai, người nhỏ tuổi, lựa chọn và rủi ro |
+| `deliver_ticket` | `email`, `ticket_ref`, `event_id` | Send ticket | Ticket Service, email provider | Recipient info, transaction, retention |
+| `sms_reminder_optional` | `phone`, `event_time` | Send SMS | Reminder Service | Choice and scope, SMS provider |
+| `newsletter_optional` | `email`, preference state | Send newsletter | Marketing Sender | Processing basis, evidence, and withdrawal if applicable |
+| `event_counting` | `event_id`, `day`, count | Aggregate | Reporting | Is identifiable data needed? |
+| `security_monitoring` | Necessary event metadata | Anomaly detection | Security Service | Minimize PII, access, and log retention |
+| `student_progress` | `learner_id`, `lesson_id`, progress | Display progress | Learning Service | Properly scoped learner/instructor access |
+| `public_leaderboard` | Minimal data only if approved | Publish | Frontend | Public impact, minors, choice, and risks |
 
-**Cùng một field có thể xuất hiện ở nhiều purpose**, nhưng mỗi purpose phải có điều kiện và phạm vi riêng. `email` đã được thu hợp lệ để giao vé không tự động tạo quyền sử dụng nó cho quảng cáo.
+**The same field may appear under multiple purposes**, but each purpose must have its own conditions and scope. An `email` lawfully collected to deliver a ticket does not automatically grant permission to use it for advertising.
 
-### 5.2. Mục đích quá chung chung là rủi ro chính sách
+### 5.2. Overly Broad Purposes Are a Policy Risk
 
-Những mục đích như “tối ưu hóa mọi hoạt động”, “phát triển kinh doanh”, “đảm bảo chất lượng” có thể quá rộng để kiểm tra sự cần thiết của từng trường.
+Purposes like “optimize all operations,” “business development,” or “quality assurance” can be too broad to verify the necessity of individual fields.
 
-Thay vào đó:
+Instead:
 
-- “Gửi vé sau khi người dùng đăng ký.”
-- “Đếm số lượt hoàn thành bài học theo tuần để điều chỉnh nội dung.”
-- “Phát hiện đăng nhập bất thường từ metadata bảo mật đã được duyệt.”
-- “Gửi nhắc lịch SMS sau khi người dùng bật tính năng và đáp ứng điều kiện áp dụng.”
+- “Deliver tickets after user registration.”
+- “Count weekly lesson completions to adjust curriculum.”
+- “Detect anomalous logins from approved security metadata.”
+- “Send SMS reminders after the user enables the feature and meets applicable conditions.”
 
-Mục đích đủ cụ thể giúp Data Owner quyết định **có cần field không**, Privacy Owner đánh giá **quyền và tác động**, Engineering triển khai **DTO/allowlist**, và QA kiểm tra **luồng thực tế**.
+Specific purposes enable the Data Owner to decide **whether a field is needed**, the Privacy Owner to assess **rights and impact**, Engineering to implement **DTOs/allowlists**, and QA to test **actual flows**.
 
-## 6. Quy tắc thu thập: chỉ yêu cầu dữ liệu khi có nhu cầu
+## 6. Collection Rules: Request Data Only When Needed
 
-**Privacy by Default** tác động trực tiếp tới data use rules: tài khoản mới, biểu mẫu mới và lần đầu bật chức năng không nên tự thu nhiều hơn những gì cần cho mục đích hiện tại.
+**Privacy by Default** directly shapes data use rules: new accounts, new forms, and first-time feature activations must not automatically collect more than needed for the current purpose.
 
-### 6.1. Phân loại trường ở điểm thu
+### 6.1. Classifying Fields at Collection Points
 
-| Loại field | Ví dụ | Quy tắc |
+| Field Type | Example | Rule |
 | --- | --- | --- |
-| **Cần cho chức năng đã chọn** | Email gửi vé điện tử trong kịch bản cần email | Thu khi điều kiện xử lý và thông báo phù hợp |
-| **Chỉ cần khi phát sinh tính năng** | Phone khi bật SMS nhắc lịch | Không bắt nhập từ đầu; chỉ yêu cầu đúng thời điểm |
-| **Tùy chọn có mục đích riêng** | Bản tin sự kiện | Không tự ghi nhận sự đồng ý nếu chưa có hành động/điều kiện hợp lệ |
-| **Không có nhu cầu rõ ràng** | GPS liên tục cho vé điện tử | Loại khỏi form, SDK, backend và kho lưu |
-| **Theo nghĩa vụ chuyên ngành** | Trường phải thu trong thủ tục có yêu cầu pháp luật | Xác minh đúng trường, giới hạn dùng tiếp và hạn lưu |
+| **Required for chosen function** | Email for e-ticket delivery where email is needed | Collect when processing conditions and notice align |
+| **Needed only when a feature arises** | Phone when enabling SMS reminders | Do not force upfront entry; request only at the moment of use |
+| **Optional with separate purpose** | Event newsletter | Do not record consent automatically without valid action/conditions |
+| **No clear need** | Continuous GPS for an e-ticket | Exclude from forms, SDKs, backends, and data stores |
+| **Sector/statutory obligation** | Fields required under statutory procedures | Verify exact fields, restrict secondary use, and set retention |
 
-**Không phải mọi dữ liệu đều có thể bỏ**; nhưng dữ liệu bắt buộc cho mục đích này không được dùng tự do cho mục đích khác.
+**Not all data can be omitted**; however, data mandatory for one purpose must not be freely used for another.
 
-### 6.2. Thu theo nhu cầu (progressive collection)
+### 6.2. Progressive Collection
 
-Ví dụ chỉ yêu cầu địa chỉ giao nhận khi người dùng chọn vé bản cứng. Nếu họ chọn vé điện tử, không lưu địa chỉ nhà “để sau này tiện dùng”.
+For example, request a shipping address only when a user chooses a physical ticket. If they choose an e-ticket, do not store a home address “for convenience later.”
 
-Biện pháp này giảm privacy risk ngay tại nguồn, hiệu quả hơn việc lưu mọi thứ rồi xây thêm workflow xóa phức tạp.
+This mitigates privacy risk at the source, which is more effective than storing everything and building complex deletion workflows afterward.
 
-## 7. Quy tắc sử dụng nội bộ: quyền đọc không phải quyền tái sử dụng
+## 7. Internal Use Rules: Read Permission Is Not Reuse Permission
 
-Một nhân viên được quyền mở ticket hỗ trợ để giải quyết yêu cầu. Quyền đó không bao gồm việc dùng số điện thoại của khách cho mục đích cá nhân, xuất danh sách cho phòng ban khác hoặc đào tạo mô hình AI bên ngoài.
+An employee may have permission to open support tickets to resolve requests. That permission does not include using a customer’s phone number for personal purposes, exporting lists to another department, or training external AI models.
 
-Một chính sách nội bộ nên quy định:
+An internal policy should state:
 
-1. Chỉ truy cập dữ liệu khi có **nhiệm vụ thực tế** và phạm vi quyền phù hợp.
-2. Không tự trích xuất/export/sao chép dữ liệu sang thiết bị hoặc dịch vụ chưa được phê duyệt.
-3. Chỉ dùng dữ liệu cho purpose và hoạt động đã được đánh giá; mục đích mới cần review.
-4. Không đưa dữ liệu cá nhân vào prompt, notebook, công cụ phân tích hoặc hệ thống AI nếu luồng đó chưa được đánh giá.
-5. Không gửi dữ liệu cho người ngoài chỉ vì họ “thuộc cùng tập đoàn” hay “là đối tác thân thiết”.
-6. Không truy cập hồ sơ người quen, người nổi tiếng hay đồng nghiệp vì tò mò.
-7. Dữ liệu có độ nhạy cao phải có phân quyền, giám sát và hạn chế thêm khi cần.
-8. Vi phạm, gửi nhầm, dữ liệu thừa hoặc quyền quá rộng phải được báo theo kênh quy định.
+1. Access data only with an **actual task assignment** and appropriate permission scope.
+2. Do not extract/export/copy data to unapproved devices or services.
+3. Use data only for assessed purposes and activities; new purposes require review.
+4. Do not paste personal data into prompts, notebooks, analytics tools, or AI systems unless that flow has been assessed.
+5. Do not send data to external parties simply because they are “in the same group” or “a close partner.”
+6. Do not inspect profiles of acquaintances, celebrities, or colleagues out of curiosity.
+7. High-sensitivity data requires stricter authorization, monitoring, and extra restrictions where needed.
+8. Violations, misdirected sends, excess data, or overly broad permissions must be reported via designated channels.
 
-### 7.1. Least privilege và purpose-aware authorization
+### 7.1. Least Privilege and Purpose-Aware Authorization
 
-Quy tắc có thể cần kết hợp:
+Rules may require combining:
 
-- **RBAC:** vai trò người dùng/service.
-- **ABAC:** điều kiện tenant, bộ phận, trạng thái đơn, phân công nhiệm vụ, loại dữ liệu.
-- **Object-level authorization:** quyền với chính hồ sơ/đơn hàng.
-- **Field-level control:** chỉ cho xem trường cần theo tác vụ.
-- **Purpose restriction:** service/nhân viên chỉ được làm hoạt động đã xác định.
-- **Time-bound access:** quyền hết hạn khi nhiệm vụ hoặc phiên kết thúc.
+- **RBAC:** user/service roles.
+- **ABAC:** tenant, department, order state, task assignment, data category conditions.
+- **Object-level authorization:** permission on the specific profile/order.
+- **Field-level control:** expose only fields required for the task.
+- **Purpose restriction:** services/staff may perform only defined operations.
+- **Time-bound access:** permissions expire when the task or session ends.
 
-Một tài khoản `ROLE_SUPPORT` vẫn không nên tự xem mọi ticket. Với hồ sơ nhạy cảm, có thể cần cấp quyền theo ticket được phân công và ghi nhận mục đích truy cập.
+An account with `ROLE_SUPPORT` should still not automatically view every ticket. For sensitive records, access may need to be scoped to assigned tickets and logged with an access purpose.
 
-**Điểm quan trọng:** phân quyền trả lời “ai được xem” nhưng **không chứng minh mục đích hoặc căn cứ hợp lệ**. Vì vậy policy review và kiểm tra dòng xử lý vẫn cần.
+**Key point:** authorization answers “who may view,” yet **does not prove a valid purpose or basis**. Hence, policy reviews and flow checks remain necessary.
 
-## 8. Quy tắc tái sử dụng dữ liệu và mục đích mới
+## 8. Data Reuse Rules and New Purposes
 
-Một trong những điểm quyết định quan trọng nhất là **secondary use** — dùng dữ liệu cho mục đích khác với mục đích ban đầu.
+One of the most critical decision points is **secondary use** — using data for a purpose different from the original one.
 
-Ví dụ:
+Examples:
 
-- Email đăng ký vé → quảng cáo sự kiện khác.
-- Tiến độ học → dự đoán người có nguy cơ bỏ học.
-- Log bảo mật → phân tích hoạt động nhân viên.
-- Dữ liệu đơn hàng → đào tạo chatbot.
-- Hồ sơ hỗ trợ → tạo danh sách khách hàng “có khả năng mua”.
-- Vị trí dùng tìm cửa hàng → lập lịch sử hành trình.
+- Ticket registration email → marketing other events.
+- Learning progress → predicting dropout risk.
+- Security logs → analyzing employee activity.
+- Order data → training a chatbot.
+- Support records → building a “likely-to-buy” customer list.
+- Location used for store lookup → building travel history.
 
-Không có một quy tắc chung rằng “dữ liệu đã có thì được dùng” hoặc “mọi mục đích thứ cấp đều phải xin lại consent”. Phải xác định **luật áp dụng, căn cứ, khả năng tương thích khi relevant, quyền chủ thể và điều kiện xử lý**.
+There is no universal rule that “existing data may always be reused” or “every secondary purpose requires re-collecting consent.” One must determine **applicable laws, basis, compatibility where relevant, subject rights, and processing conditions**.
 
-### 8.1. Bảng quyết định sử dụng thứ cấp
+### 8.1. Secondary Use Decision Table
 
-| Câu hỏi | Thông tin phải có |
+| Question | Required Information |
 | --- | --- |
-| Mục đích mới cụ thể là gì? | Không chỉ “AI” hoặc “analytics” |
-| Mục đích ban đầu và kỳ vọng hợp lý là gì? | Privacy notice, hành trình thu, phạm vi xử lý thực |
-| Dữ liệu nào cần cho mục đích mới? | Field-level mapping và phương án giảm dữ liệu |
-| Có cơ sở/điều kiện nào áp dụng? | Legal/Privacy review có tham chiếu |
-| Có tương thích hoặc được phép sử dụng tiếp theo luật không? | Phân tích theo khung pháp luật và bối cảnh cụ thể |
-| Có loại dữ liệu đặc biệt hoặc nhóm dễ bị tổn thương không? | Điều kiện bổ sung và rủi ro liên quan |
-| Có bên nhận hoặc địa bàn mới không? | Vai trò, data contract, onward transfer |
-| Người dùng cần thông tin hoặc lựa chọn mới không? | Notice/version, preference, consent khi cần |
-| Data retention và rights xử lý thế nào? | Lưu riêng, xóa, hạn chế hoặc phản đối |
-| Phải PIA/DPIA hoặc đánh giá bổ sung không? | Screening theo luật/rủi ro áp dụng |
+| What is the specific new purpose? | Not merely “AI” or “analytics” |
+| What were the original purpose and reasonable expectations? | Privacy notice, collection journey, actual processing scope |
+| Which data is needed for the new purpose? | Field-level mapping and minimization options |
+| Which basis/conditions apply? | Referenced Legal/Privacy review |
+| Is further use compatible or permitted under law? | Analysis per legal framework and specific context |
+| Are special data categories or vulnerable groups involved? | Additional conditions and associated risks |
+| Are there new recipients or geographies? | Roles, data contracts, onward transfers |
+| Do users need new notice or choices? | Notice/version, preferences, consent where needed |
+| How are data retention and rights handled? | Separate storage, deletion, restriction, or objection |
+| Is a PIA/DPIA or further assessment required? | Screening under applicable law/risk |
 
-**Nếu chưa có kết luận**, để hoạt động ở trạng thái `REVIEW_REQUIRED`, không tự suy mục đích mới đã được bao phủ bởi chính sách cũ.
+**If no conclusion exists yet**, keep the activity in `REVIEW_REQUIRED`; never assume a new purpose is covered by an old policy.
 
-### 8.2. Thông tin đã được công khai không đương nhiên dùng được cho mọi việc
+### 8.2. Publicly Available Information Is Not Automatically Usable for Everything
 
-Dữ liệu có trên mạng xã hội, website hoặc hồ sơ công khai vẫn có thể là **dữ liệu cá nhân**. Việc thu hàng loạt, ghép danh tính, profiling và chia sẻ tiếp có thể tạo rủi ro đáng kể.
+Data on social networks, websites, or public profiles can still be **personal data**. Bulk scraping, identity linking, profiling, and onward sharing can create significant risks.
 
-Không xem “đã public” hoặc “đã ẩn tên bằng UUID” là cơ sở miễn đánh giá mục đích, điều kiện, khả năng tái nhận diện và quyền theo pháp luật áp dụng.
+Do not treat “already public” or “pseudonymized with a UUID” as grounds to skip assessing purpose, conditions, re-identification risk, and rights under applicable law.
 
-## 9. Quy tắc với dữ liệu suy luận, điểm số và AI
+## 9. Rules for Inferred Data, Scores, and AI
 
-Dữ liệu cá nhân không chỉ là thông tin người dùng trực tiếp nhập. Một mô hình có thể tạo:
+Personal data is not limited to what users directly enter. A model can generate:
 
-- Điểm khả năng rời bỏ dịch vụ.
-- Nhóm quan tâm đến sức khỏe hoặc tài chính.
-- Dự đoán kết quả học tập.
-- Phân khúc sở thích.
-- Chỉ số nghi vấn gian lận.
-- Embedding hoặc vector có khả năng liên kết với người cụ thể.
+- Churn likelihood scores.
+- Health or financial interest segments.
+- Academic outcome predictions.
+- Preference clusters.
+- Fraud suspicion indicators.
+- Embeddings or vectors linkable to specific individuals.
 
-**Dữ liệu được suy ra hoặc biến đổi vẫn có thể là dữ liệu cá nhân.** Cần đánh giá khả năng nhận diện và liên kết theo bối cảnh, không chỉ xem có email hay số điện thoại trong schema.
+**Inferred or transformed data can still be personal data.** Identifiability and linkability must be evaluated in context, not merely by checking whether email or phone appears in the schema.
 
-### 9.1. Quy tắc riêng cho training/inference
+### 9.1. Specific Rules for Training/Inference
 
-| Hoạt động | Câu hỏi quản trị | Biện pháp thường cần xem |
+| Activity | Governance Question | Safeguards Often Needed |
 | --- | --- | --- |
-| Huấn luyện mô hình nội bộ | Dữ liệu có được dùng cho mục đích này không? | Purpose review, tối thiểu hóa, provenance, retention và quyền |
-| Gửi prompt tới AI bên ngoài | Prompt có chứa PII, có quyền dùng tiếp/đào tạo không? | Vendor review, redaction, giới hạn lưu, vùng xử lý |
-| Tạo hồ sơ suy luận | Suy luận có thể tác động mạnh đến cá nhân không? | Minh bạch, chất lượng, sai lệch, đường sửa/xem xét |
-| Tự động ra quyết định | Quyết định có ảnh hưởng đáng kể và thuộc điều kiện pháp lý nào? | Human oversight khi cần, review luật, PIA/DPIA |
-| Chia sẻ embedding | Có thể liên kết hoặc khôi phục thông tin không? | Đánh giá rủi ro tái nhận diện và truy cập |
-| Dùng dữ liệu sản xuất để test mô hình | Có thể thay bằng tổng hợp/giả lập không? | Không tự xuất production data sang sandbox |
+| Internal model training | Is data permitted for this purpose? | Purpose review, minimization, provenance, retention, and rights |
+| Sending prompts to external AI | Does prompt contain PII; may vendor reuse/train on it? | Vendor review, redaction, retention limits, processing region |
+| Creating inference profiles | Could inferences significantly impact individuals? | Transparency, accuracy, bias checks, correction/review path |
+| Automated decision-making | Does the decision have significant effects and under what legal conditions? | Human oversight where needed, legal review, PIA/DPIA |
+| Sharing embeddings | Can information be linked or reconstructed? | Re-identification risk and access assessment |
+| Using production data to test models | Can synthetic/mock data substitute? | Do not export production data into sandboxes freely |
 
-**Không hứa “đã ẩn danh” chỉ vì đã xóa cột tên**. ID bền vững, dấu thời gian, chuỗi tương tác hoặc vector vẫn có thể liên kết tới người thật.
+**Never promise “anonymized” merely because the name column was dropped.** Persistent IDs, timestamps, interaction sequences, or vectors can still link back to real people.
 
-### 9.2. Mẫu chính sách AI nội bộ
+### 9.2. Internal AI Policy Sample
 
-> “Không nhập dữ liệu cá nhân từ môi trường sản xuất vào công cụ mô hình/AI, kho notebook hoặc nhà cung cấp mới nếu chưa có processing activity được phê duyệt, data minimization và đánh giá vai trò, lưu giữ, bên nhận, bảo mật, minh bạch, quyền và rủi ro. Ưu tiên dữ liệu giả lập hoặc tổng hợp khi đủ cho mục đích.”
+> “Do not input personal data from production into model/AI tools, notebook environments, or new vendors without an approved processing activity, data minimization, and assessment of roles, retention, recipients, security, transparency, rights, and risks. Prefer mock or synthetic data whenever sufficient for the purpose.”
 
-Câu mẫu là **định hướng nội bộ**; các nghĩa vụ pháp luật và ngoại lệ chuyên ngành phải được xác minh riêng. Nó cũng không cấm mọi hoạt động AI: mục tiêu là **quyết định có cơ sở và kiểm soát được**.
+This sample is **internal guidance**; legal obligations and sector exceptions must be verified separately. Nor does it prohibit all AI work: the goal is **grounded and controllable decisions**.
 
-## 10. Quy tắc chia sẻ với bên nhận và nhà cung cấp
+## 10. Rules for Sharing With Recipients and Vendors
 
-“Chia sẻ” có thể là gửi file, gọi API, cấp tài khoản truy cập, tải SDK, đồng bộ dữ liệu hoặc cho bên khác đọc từ xa. Tất cả đều cần đánh giá bản chất luồng xử lý.
+“Sharing” can mean sending files, calling APIs, granting access accounts, loading SDKs, syncing data, or allowing remote reads. All require assessing the actual processing flow.
 
-### 10.1. Điều kiện tối thiểu cần xem
+### 10.1. Minimum Conditions to Examine
 
-1. **Recipient thực tế** và vai trò pháp lý phù hợp theo hoạt động xử lý.
-2. **Mục đích và căn cứ** cho hoạt động chia sẻ theo luật áp dụng.
-3. **Field allowlist** và số bản ghi/đối tượng được phép truyền.
-4. **Thời điểm/trigger** để chia sẻ, tránh đồng bộ dữ liệu không cần.
-5. **Phạm vi sử dụng tiếp** và nhà thầu phụ (onward transfer).
-6. **Địa bàn lưu/truy cập**, điều kiện chuyển dữ liệu khi áp dụng.
-7. **Retention, deletion/return**, xử lý quyền và sự cố.
-8. **Notice và lựa chọn** khi có nghĩa vụ hoặc điều kiện.
-9. **Quyền kỹ thuật, bảo mật và audit** đủ để kiểm chứng.
-10. **Owner, review date** và cơ chế đình chỉ khi điều kiện thay đổi.
+1. **Actual recipient** and appropriate legal role per processing activity.
+2. **Purpose and basis** for sharing under applicable law.
+3. **Field allowlist** and permitted record/subject scope.
+4. **Timing/triggers** for sharing, avoiding unnecessary syncing.
+5. **Onward use scope** and subprocessors (onward transfer).
+6. **Storage/access geographies** and data transfer conditions where applicable.
+7. **Retention, deletion/return**, rights handling, and incidents.
+8. **Notice and choice** where obligations or conditions apply.
+9. **Technical, security, and audit rights** sufficient for verification.
+10. **Owner, review date**, and suspension mechanisms if conditions change.
 
-Không suy vai trò pháp lý chỉ từ nhãn “vendor” hoặc “partner”. Bên xử lý theo chỉ dẫn, bên quyết định mục đích độc lập hay nhiều bên phối hợp ra quyết định có nghĩa vụ khác nhau theo luật áp dụng.
+Do not infer legal roles solely from the label “vendor” or “partner.” A party processing on instructions, a party deciding purposes independently, or joint decision-makers carry different obligations under applicable laws.
 
-### 10.2. Phân biệt thông báo chia sẻ với quyền chia sẻ
+### 10.2. Distinguishing Sharing Disclosure From Sharing Permission
 
-Đã ghi trong privacy notice “có thể chia sẻ với bên thứ ba” không có nghĩa được gửi toàn bộ dữ liệu cho mọi bên. **Thông báo tạo sự minh bạch**, còn hoạt động chia sẻ phải có mục đích, căn cứ, giới hạn và điều kiện riêng.
+Writing “may share with third parties” in a privacy notice does not mean sending all data to every party. **Notices establish transparency**, whereas sharing activities require separate purposes, bases, limits, and conditions.
 
-Nếu thêm đối tác quảng cáo vào hệ thống chỉ bằng một dòng `recipient=all_partners`, đó không phải cơ chế governance.
+Adding an advertising partner to the system with a single config line `recipient=all_partners` is not governance.
 
-### 10.3. Chia sẻ qua SDK có thể diễn ra trước API backend
+### 10.3. SDK Sharing Can Happen Before Backend APIs
 
-SDK trong trình duyệt/mobile đôi khi gửi `device_id`, URL, email băm hoặc hành vi tới nhà cung cấp ngay khi trang tải. Vì vậy cần kiểm thử **network thật**, không chỉ tìm trong controller backend.
+Browser/mobile SDKs sometimes transmit `device_id`, URLs, hashed emails, or behaviors to vendors as soon as a page loads. Therefore, **real network traffic** must be tested rather than only searching backend controllers.
 
-Nếu hoạt động cần sự đồng ý hoặc điều kiện lựa chọn tương ứng, việc truyền phải được chặn trước khi có trạng thái hợp lệ. Popup sau khi SDK đã gửi không sửa được thao tác cũ.
+If an activity requires consent or corresponding choice conditions, transmission must be blocked before a valid state exists. Showing a popup after the SDK has already fired does not undo prior transmission.
 
-## 11. Quy tắc truy cập đặc biệt: break-glass và emergency use
+## 11. Special Access Rules: Break-Glass and Emergency Use
 
-Có những tình huống cần truy cập khẩn cấp để bảo vệ an toàn hoặc khôi phục dịch vụ. Nhưng không nên có một tài khoản “emergency” tồn tại mãi, không giám sát và xem mọi dữ liệu.
+Some situations require emergency access to protect safety or restore service. Yet there must never be a permanent, unmonitored “emergency” account reading all data.
 
-Một quy trình **break-glass** có thể gồm:
+A **break-glass** process may include:
 
-- Định nghĩa trường hợp được kích hoạt và căn cứ/điều kiện theo hệ thống và pháp luật.
-- Người có quyền kích hoạt, phạm vi dữ liệu và thời gian ngắn nhất cần thiết.
-- Xác thực mạnh, lý do và mã sự cố.
-- Giám sát, cảnh báo và audit tối thiểu nhưng đủ giải trình.
-- Tự động hết hạn hoặc thu hồi quyền.
-- Rà soát độc lập sau sự kiện, xử lý truy cập sai.
-- Phương án giữ hoạt động thiết yếu khi quyền thông thường chưa đủ.
+- Defined activation criteria and system/legal basis/conditions.
+- Authorized activators, data scope, and shortest necessary duration.
+- Strong authentication, reason, and incident ticket ID.
+- Minimal yet accountable monitoring, alerting, and auditing.
+- Automatic expiration or permission revocation.
+- Independent post-event review and handling of improper access.
+- Plan to maintain essential operations when normal permissions fall short.
 
-**Break-glass là ngoại lệ vận hành được quản trị, không phải ngoại lệ pháp lý tổng quát** để bỏ qua giới hạn mục đích hay quyền chủ thể.
+**Break-glass is a governed operational exception, not a blanket legal exemption** to bypass purpose limitation or data subject rights.
 
-## 12. Quy tắc lưu giữ, archive, backup và xóa
+## 12. Rules for Retention, Archiving, Backups, and Deletion
 
-Quy tắc sử dụng phải bao gồm **bao giờ dừng sử dụng**. Nếu chỉ quản lý “ai được đọc” mà không giới hạn tuổi dữ liệu, rủi ro tích lũy qua các bản sao.
+Use rules must include **when to stop using**. Governing only “who can read” without bounding data age causes risk to accumulate across copies.
 
-| Vị trí | Quy tắc cần xác định | Ví dụ control |
+| Location | Rules to Define | Control Examples |
 | --- | --- | --- |
-| Database nghiệp vụ | Mục đích nào còn cần bản ghi? Hạn hoặc tiêu chí nào? | Retention job, partition/disposition |
-| Log/tracing/APM | Trường cần thiết, quyền xem, hạn lưu? | Masking, structured logs, retention TTL |
-| Cache và search | Khi sửa/xóa thì bản sao cập nhật ra sao? | Cache invalidation, index update |
-| Queue/retry/DLQ | Payload chứa PII được giữ lại bao lâu? | TTL, giảm payload, purge và dedupe |
-| Warehouse/analytics | Dữ liệu có định danh, liên kết hoặc suy luận không? | Projection, aggregation, hạn truy cập |
-| Archive | Điều kiện lưu giữ riêng hoặc legal hold? | Scope hẹp, rà soát, access restriction |
-| Backup | Vòng đời và phục hồi ảnh hưởng quyền thế nào? | Backup expiry, replay deletion after restore |
-| Vendor/subprocessor | Họ được giữ khi nào, xóa hoặc trả lại thế nào? | Hợp đồng, xác nhận và kiểm tra |
-| Thiết bị/exports | Có bản sao ngoài hệ thống được quản trị không? | DLP, hạn tải, truy xuất/tự hủy khi phù hợp |
+| Operational database | Which purposes still need records? What period or criteria? | Retention jobs, partitioning/disposition |
+| Logs/tracing/APM | Necessary fields, viewers, retention limit? | Masking, structured logs, retention TTL |
+| Caches and search | How do copies update upon rectification/deletion? | Cache invalidation, index updates |
+| Queues/retry/DLQ | How long are PII payloads retained? | TTL, payload minimization, purge and dedupe |
+| Warehouse/analytics | Is data identifiable, linkable, or inferred? | Projections, aggregation, access limits |
+| Archive | Separate retention conditions or legal hold? | Narrow scope, reviews, access restrictions |
+| Backups | How do lifecycle and restores affect rights? | Backup expiry, deletion replay after restore |
+| Vendors/subprocessors | When may they retain, and how do they delete/return? | Contracts, confirmations, and verification |
+| Devices/exports | Are there unmanaged copies outside the system? | DLP, download limits, retrieval/expiry where appropriate |
 
-### 12.1. Không tự bịa thời hạn
+### 12.1. Do Not Invent Retention Periods
 
-Không có một con số “30 ngày cho mọi log” hoặc “5 năm cho mọi giao dịch” đúng trong mọi bối cảnh. Data Owner và Records/Legal cần xác định **mục đích, nghĩa vụ và thời hạn/tiêu chí**; Engineering mới triển khai chính xác.
+No single figure like “30 days for all logs” or “5 years for all transactions” holds across every context. Data Owners and Records/Legal must determine **purposes, obligations, and periods/criteria** before Engineering implements them accurately.
 
-### 12.2. Legal hold không phải giữ vô thời hạn
+### 12.2. Legal Hold Is Not Indefinite Retention
 
-Nếu có nghĩa vụ bảo toàn chứng cứ hợp lệ, cần khoanh vùng dữ liệu/hồ sơ, xác định người có thẩm quyền và mốc rà soát. Hold của một chứng từ không tự cho phép giữ toàn bộ dữ liệu quảng cáo của cùng chủ thể.
+Where valid evidence preservation obligations apply, isolate the relevant data/records, identify authorized decision-makers, and set review milestones. Holding a financial voucher does not automatically authorize retaining all advertising data for the same subject.
 
-### 12.3. Restore không được hồi sinh xử lý đã bị dừng
+### 12.3. Restores Must Not Resurrect Stopped Processing
 
-Khi phục hồi backup cũ, trạng thái xóa, hạn chế hoặc rút đồng ý có thể bị quay về quá khứ. Cần thiết kế **replay hoặc reconciliation** các quyết định đã có trước khi mở luồng tương ứng trở lại.
+When restoring an old backup, deletion, restriction, or consent withdrawal states can roll back into the past. Design **replay or reconciliation** of prior decisions before reopening corresponding flows.
 
-**Không nên báo “đã xóa hoàn toàn” chỉ sau khi xóa DB chính** nếu các hệ thống/đối tác còn phần nghĩa vụ chưa xử lý.
+**Do not report “fully deleted” after deleting only the primary DB** if downstream systems or partners still hold unresolved obligations.
 
-## 13. Quy tắc sử dụng gắn với quyền của chủ thể dữ liệu
+## 13. Use Rules Tied to Data Subject Rights
 
-Data use policy phải phản ánh cách chủ thể thực hiện quyền theo luật áp dụng, không chỉ các quyền của nhân viên dùng dữ liệu.
+A data use policy must reflect how subjects exercise rights under applicable law, not only employee usage permissions.
 
-| Quyền hoặc yêu cầu | Điều policy phải hỗ trợ |
+| Right or Request | What Policy Must Support |
 | --- | --- |
-| Truy cập/thông tin | Biết dữ liệu ở hệ thống và bên nhận nào, cung cấp đúng người và bảo vệ dữ liệu của người khác |
-| Sửa/đính chính | Có owner dữ liệu, nguồn, khả năng cập nhật bản sao và hạn chế dùng thông tin sai |
-| Xóa | Mục đích, retention, ngoại lệ cụ thể, nhà cung cấp, queue, archive và backup |
-| Hạn chế xử lý | Có khả năng dừng hoạt động thuộc phạm vi hạn chế, không chỉ gắn cờ trong UI |
-| Phản đối | Xác định hoạt động và căn cứ nào chịu quyền phản đối theo luật |
-| Rút đồng ý | Ngừng sử dụng tương lai trong phạm vi dựa vào sự đồng ý đã rút |
-| Di chuyển dữ liệu | Export đúng phạm vi quyền và điều kiện, không dump toàn bộ nội bộ |
-| Quyết định tự động | Cơ chế minh bạch, giải thích hoặc xem xét theo điều kiện áp dụng |
+| Access/information | Know which systems and recipients hold data, deliver to the right person, protect others’ data |
+| Rectification | Identify data owner, source of truth, ability to update copies, and restrict inaccurate use |
+| Erasure/deletion | Purpose, retention, specific exceptions, vendors, queues, archives, and backups |
+| Restriction of processing | Ability to halt in-scope operations rather than merely flagging in UI |
+| Objection | Identify which activities and bases are subject to objection under law |
+| Consent withdrawal | Cease future processing within scope relying on withdrawn consent |
+| Data portability | Export within right scope and conditions rather than dumping all internal tables |
+| Automated decisions | Transparency, explanation, or review mechanisms per applicable conditions |
 
-**Đừng mã hóa nghĩa vụ bằng một biến `allowAllRights=true` hoặc `denyAllRights=true`.** Mỗi quyền có điều kiện, giới hạn và ngoại lệ khác nhau theo luật, mục đích và loại dữ liệu.
+**Do not encode obligations as a single boolean `allowAllRights=true` or `denyAllRights=true`.** Each right carries different conditions, limits, and exceptions by law, purpose, and data type.
 
-### 13.1. Khi một mục đích bị dừng
+### 13.1. When One Purpose Is Stopped
 
-Nếu người dùng rút consent bản tin, các tác vụ liên quan phải kiểm tra trạng thái hiện hành; không tiếp tục gửi vì queue đã chuẩn bị trước. Nhưng xử lý gửi vé hoặc lưu chứng từ có thể có điều kiện độc lập đã được đánh giá: **không tự tắt chúng chỉ vì bản tin bị rút**.
+If a user withdraws newsletter consent, related tasks must check current state and stop sending even if queues were pre-populated. However, ticket delivery or statutory record retention may rely on independently assessed conditions: **do not automatically disable them simply because newsletter consent was withdrawn**.
 
-Quy tắc theo mục đích giúp hệ thống không xử lý quá mức và không ngừng sai những hoạt động bắt buộc.
+Per-purpose rules prevent both over-processing and wrongly halting mandatory activities.
 
-## 14. Một chính sách dữ liệu cần những điều khoản gì?
+## 14. What Clauses Should a Data Use Policy Contain?
 
-Một **Data Use Policy** nội bộ tốt có thể được cấu trúc thành:
+An internal **Data Use Policy** can be structured into:
 
-| Phần | Nội dung thiết yếu |
+| Section | Essential Content |
 | --- | --- |
-| Mục đích văn bản | Lý do ban hành, mục tiêu quản trị và người chịu trách nhiệm |
-| Phạm vi | Hệ thống, nhân viên, nhà thầu, tổ chức con, loại dữ liệu và hoạt động áp dụng |
-| Thuật ngữ | Dữ liệu cá nhân, hoạt động xử lý, data owner, privacy owner, purpose, recipient, exception |
-| Nguyên tắc | Mục đích cụ thể, cần thiết, giới hạn, minh bạch, security, retention, quyền |
-| Sử dụng cho phép | Phạm vi use case đã duyệt và điều kiện tương ứng |
-| Sử dụng có điều kiện | Sharing, analytics, dữ liệu nhạy cảm, AI, truy cập khẩn cấp, mục đích mới |
-| Sử dụng bị cấm | Truy cập vì tò mò, bán dữ liệu trái phạm vi, xuất PII không duyệt, bypass quyền |
-| Cấp quyền và chia sẻ | Owner, approval, IAM, dữ liệu cho vendor và onward transfer |
-| Bảo quản và xóa | Retention, legal hold, archive, vendor, backup/restore |
-| Minh bạch và quyền | Notice, lựa chọn khi áp dụng, DSAR, xử lý yêu cầu và khiếu nại |
-| Kiểm soát và đo lường | Technical gates, logging tối thiểu, evidence, tests |
-| Ngoại lệ và escalation | Ai được đề xuất, thẩm quyền duyệt, thời hạn, điều kiện và review |
-| Vi phạm và khắc phục | Kênh báo cáo, điều tra, tạm dừng, phối hợp ứng phó |
-| Vòng đời chính sách | Version, effective date, owner, lịch review, thông báo sửa đổi |
+| Document purpose | Rationale, governance objectives, and accountable owner |
+| Scope | Systems, employees, contractors, subsidiaries, data categories, and covered activities |
+| Definitions | Personal data, processing activity, data owner, privacy owner, purpose, recipient, exception |
+| Principles | Specific purpose, necessity, limitation, transparency, security, retention, rights |
+| Permitted uses | Scope of approved use cases and corresponding conditions |
+| Conditional uses | Sharing, analytics, sensitive data, AI, emergency access, new purposes |
+| Prohibited uses | Curiosity access, out-of-scope data sales, unapproved PII exports, bypassing controls |
+| Access & sharing | Owner, approval, IAM, vendor data, and onward transfers |
+| Retention & deletion | Retention, legal hold, archives, vendors, backups/restores |
+| Transparency & rights | Notices, choice where applicable, DSARs, request handling, and complaints |
+| Controls & measurement | Technical gates, minimal logging, evidence, tests |
+| Exceptions & escalation | Who may propose, approval authority, expiry, conditions, and review |
+| Violations & remediation | Reporting channels, investigation, suspension, coordinated response |
+| Policy lifecycle | Version, effective date, owner, review schedule, amendment notice |
 
-**Không nên sao chép nguyên bảng này vào hợp đồng hoặc privacy notice**. Văn bản thực tế phải phù hợp tổ chức, luật áp dụng, ngành, quy mô và quy trình kỹ thuật.
+**Do not copy this table verbatim into contracts or privacy notices.** Real documents must fit the organization, applicable laws, industry, scale, and technical workflows.
 
-### 14.1. Phân biệt ba loại quy tắc
+### 14.1. Distinguishing Three Types of Rules
 
-**Bắt buộc:** “Chỉ cung cấp dữ liệu người dùng qua API sau khi xác thực, kiểm tra quyền theo tài nguyên và bảo đảm field đúng phạm vi.”
+**Mandatory:** “Serve user data via API only after authentication, resource-level authorization checks, and field scope enforcement.”
 
-**Cấm:** “Không tải dữ liệu cá nhân sản xuất lên tài khoản công cụ AI hoặc kho dùng chung chưa được phê duyệt.”
+**Prohibited:** “Do not upload production personal data to unapproved AI tool accounts or shared drives.”
 
-**Có điều kiện:** “Có thể dùng dữ liệu chi tiết cho một phân tích mới khi mục đích, căn cứ, nhu cầu, retention, notice, quyền và rủi ro được xem xét theo quy trình.”
+**Conditional:** “Granular data may be used for a new analysis once purpose, basis, necessity, retention, notice, rights, and risks have been reviewed per procedure.”
 
-Các quy tắc phải có từ ngữ đủ chính xác để **kiểm thử**. “Luôn dùng dữ liệu có trách nhiệm” nghe tích cực nhưng khó phát hiện vi phạm nếu đứng một mình.
+Rules must use phrasing precise enough to **test**. “Always use data responsibly” sounds positive but makes violations hard to detect if left standing alone.
 
-## 15. Mẫu chính sách sử dụng dữ liệu rút gọn
+## 15. Condensed Data Use Policy Sample
 
-> **Mẫu giảng dạy – không phải chính sách pháp lý đã được phê duyệt.**
+> **Teaching template – not an approved legal policy.**
 >
-> **Phạm vi:** Áp dụng với nhân viên, dịch vụ và bên được ủy quyền xử lý dữ liệu thuộc hệ thống được tổ chức quản trị.
+> **Scope:** Applies to employees, services, and authorized parties processing data within organization-governed systems.
 >
-> **Quy tắc 1 – Mục đích:** Chỉ sử dụng dữ liệu cho những hoạt động và mục đích được xác định, có điều kiện xử lý và thẩm quyền phù hợp.
+> **Rule 1 – Purpose:** Use data only for defined activities and purposes with appropriate processing conditions and authority.
 >
-> **Quy tắc 2 – Tối thiểu hóa:** Chỉ thu, truy vấn, hiển thị, xuất và truyền những trường, bản ghi, mức chi tiết thực sự cần.
+> **Rule 2 – Minimization:** Collect, query, display, export, and transmit only the fields, records, and granularity actually needed.
 >
-> **Quy tắc 3 – Truy cập:** Quyền theo công việc, tài nguyên và thời gian; không truy cập vì tò mò hoặc dùng cho lợi ích cá nhân.
+> **Rule 3 – Access:** Permissions follow job duties, resources, and time limits; no curiosity access or personal gain.
 >
-> **Quy tắc 4 – Sử dụng thứ cấp:** Không tự tái sử dụng dữ liệu sang mục đích độc lập khi chưa đánh giá điều kiện, minh bạch, quyền và tác động.
+> **Rule 4 – Secondary use:** Do not reuse data for an independent purpose without assessing conditions, transparency, rights, and impact.
 >
-> **Quy tắc 5 – Bên nhận:** Không chia sẻ sang đối tác/SDK/AI mới nếu chưa có owner, data contract, đánh giá và kiểm soát tương ứng.
+> **Rule 5 – Recipients:** Do not share with new partners/SDKs/AI without an owner, data contract, assessment, and corresponding controls.
 >
-> **Quy tắc 6 – Mục đích có lựa chọn:** Với hoạt động cần đồng ý hoặc lựa chọn theo luật, không xử lý khi trạng thái chưa đáp ứng điều kiện; thực thi rút lại trong phạm vi áp dụng.
+> **Rule 6 – Choice-based purposes:** For activities requiring consent or choice by law, do not process when state fails conditions; enforce withdrawal within scope.
 >
-> **Quy tắc 7 – Lưu và xóa:** Mỗi tập dữ liệu có retention/disposition phù hợp; ngoại lệ giữ phải được chứng minh, giới hạn và rà soát.
+> **Rule 7 – Retention & deletion:** Each dataset has appropriate retention/disposition; retention exceptions must be justified, bounded, and reviewed.
 >
-> **Quy tắc 8 – Quyền:** Các yêu cầu của chủ thể được xử lý đúng kênh, phạm vi và thời hạn theo luật; tránh từ chối toàn bộ khi chỉ một phần có ngoại lệ.
+> **Rule 8 – Rights:** Subject requests are handled via proper channels, scope, and legal timelines; avoid blanket refusal when an exception covers only part.
 >
-> **Quy tắc 9 – Bằng chứng:** Các control quan trọng phải có owner, kiểm thử và lịch rà soát.
+> **Rule 9 – Evidence:** Critical controls must have owners, tests, and review schedules.
 >
-> **Quy tắc 10 – Báo cáo:** Truy cập sai, chia sẻ ngoài phạm vi, sự cố và quy tắc thiếu rõ ràng phải được báo theo quy trình, không tự che giấu hoặc cấp quyền mở rộng.
+> **Rule 10 – Reporting:** Improper access, out-of-scope sharing, incidents, and unclear rules must be reported per procedure without concealing or expanding access.
 
-Trong triển khai thật, từng quy tắc cần được liên kết tới **standard, thủ tục, tham chiếu luật/chính sách và chủ sở hữu**, đồng thời có cơ chế xử lý vi phạm công bằng, chính xác.
+In real deployments, each rule must link to **standards, procedures, legal/policy references, and owners**, alongside fair and accurate violation handling.
 
-## 16. Architecture: quy tắc phải đi từ registry tới runtime
+## 16. Architecture: Rules Must Flow From Registry to Runtime
 
 ```mermaid
 flowchart TD
-    BIZ[Business / Data Owner đề xuất mục đích] --> REVIEW[Privacy & Legal đánh giá điều kiện]
+    BIZ[Business / Data Owner proposes purpose] --> REVIEW[Privacy & Legal assess conditions]
     REVIEW --> REGISTER[Processing & Purpose Register]
     REGISTER --> POLICY[Policy Catalog: field, actor, recipient, retention]
     POLICY --> PDP[Policy Decision Point]
     APP[Frontend / API / Worker] --> PEP[Policy Enforcement Point]
     PEP --> PDP
     PDP -->|Permit + constraints| MIN[DTO/Projection/Field Allowlist]
-    PDP -->|Deny/Review| BLOCK[Chặn hoặc chuyển quy trình duyệt]
+    PDP -->|Deny/Review| BLOCK[Block or route to review workflow]
     MIN --> DATA[(Data Store)]
     MIN --> VENDOR[Approved Recipient]
     PEP --> AUDIT[Minimal Decision Audit]
@@ -461,18 +461,18 @@ flowchart TD
     AUDIT --> QA[Risk Review / QA / Evidence]
 ```
 
-**Policy Decision Point (PDP)** là nơi đánh giá rule cho một yêu cầu; **Policy Enforcement Point (PEP)** là nơi chặn/thực hiện quyết định. Một API có thể dùng service riêng, middleware hoặc logic trong service; không bắt buộc dựng hệ thống lớn. Quan trọng là **không đặt toàn bộ kiểm soát ở frontend**, nơi client có thể tự thay request.
+**Policy Decision Point (PDP)** evaluates rules for a request; **Policy Enforcement Point (PEP)** blocks/enforces the decision. An API may use a separate service, middleware, or in-service logic; a huge system is not mandatory. What matters is **never placing all controls solely in the frontend**, where clients can alter requests.
 
-### 16.1. Bốn giới hạn của policy engine
+### 16.1. Four Limitations of a Policy Engine
 
-1. Policy engine không tự biết một mục đích **hợp pháp** nếu không có quyết định và dữ liệu đầu vào đúng.
-2. `ALLOW` không chứng minh người gọi có quyền truy cập **một hồ sơ cụ thể** nếu chưa kiểm tra object-level authorization.
-3. Không nên giữ cache chính sách quá lâu cho hoạt động nhạy cảm, đặc biệt khi có rút consent hoặc hủy quyền.
-4. Một exception trong code không thể tự sửa hậu quả nếu dữ liệu đã được gửi tới bên khác trước khi kiểm tra rule.
+1. A policy engine does not inherently know whether a purpose is **lawful** without proper decisions and input data.
+2. `ALLOW` does not prove the caller is authorized for **a specific record** unless object-level authorization is checked.
+3. Policy caches should not be held too long for sensitive operations, especially upon consent withdrawal or permission revocation.
+4. A code exception cannot undo harm if data was already transmitted to an external party before rule evaluation.
 
-## 17. Metadata: biểu diễn chính sách dưới dạng YAML
+## 17. Metadata: Expressing Policies in YAML
 
-Ví dụ dưới đây là **policy record minh họa chưa được phê duyệt**, để học cách tách mục đích và kiểm soát. Tên trường không phải chuẩn của một framework cụ thể.
+The example below is an **unapproved illustrative policy record** demonstrating how to separate purposes and controls. Field names do not belong to a specific framework standard.
 
 ```yaml
 policy_id: data-use-event-ticket-v1
@@ -517,17 +517,17 @@ review_on:
   - law_changed
 ```
 
-**Ý nghĩa của `DRAFT`:** policy chưa được dùng để mở một hoạt động mới. Các `PENDING` chỉ ra bước cần hoàn tất, không được coi là kết quả. Trong production, phải kiểm soát người sửa/phê duyệt, phiên bản, mốc hiệu lực và nguồn tin cậy.
+**Meaning of `DRAFT`:** the policy is not yet valid to enable a new activity. `PENDING` values indicate steps to complete and must not be treated as results. In production, enforce editor/approver permissions, versioning, effective timestamps, and trusted sources.
 
-### 17.1. Quy tắc theo mục đích không nên trộn với một cờ chung
+### 17.1. Per-Purpose Rules Must Not Be Mixed Into One Global Flag
 
-Một bản ghi `data_use_allowed=true` không chỉ ra **được làm gì**. Dữ liệu dùng giao vé có thể được phép trong `deliver_ticket` nhưng không được phép dùng để tạo quảng cáo khi thiếu các điều kiện tương ứng.
+A record `data_use_allowed=true` does not specify **what may be done**. Data used for ticket delivery may be allowed under `deliver_ticket` yet disallowed for generating ads without corresponding conditions.
 
-Một schema tốt cần nêu purpose, operations, actor, recipient, fields, scope và những gate có điều kiện khác.
+A sound schema specifies purpose, operations, actor, recipient, fields, scope, and conditional gates.
 
-## 18. PostgreSQL: schema quản trị policy và hoạt động
+## 18. PostgreSQL: Schema for Policy and Activity Governance
 
-Ví dụ schema dành cho registry, không phải bản xây dựng đầy đủ của hệ thống phân quyền hay lưu trữ mọi chứng cứ pháp lý.
+Example schema for a registry, not a full build of an authorization system or legal evidence repository.
 
 ```sql
 CREATE TABLE processing_activity (
@@ -573,9 +573,9 @@ CREATE TABLE data_use_decision_event (
 );
 ```
 
-Cần bổ sung tùy thực tế: index/unique constraint, ràng buộc version, tenant, quyền sửa và duyệt, lịch sử thay đổi, dữ liệu recipient/field theo cấu trúc, retention của audit, kiểm tra hiệu lực và bảo vệ các giá trị tham chiếu. **Audit metadata vẫn có thể là dữ liệu cá nhân** nếu có thể liên kết với người, nên không giữ vô hạn.
+Additions needed in practice: indexes/unique constraints, version constraints, tenants, edit/approval permissions, change history, structured recipient/field data, audit retention, validity checks, and protection of reference values. **Audit metadata can still be personal data** if linkable to individuals, so do not retain it indefinitely.
 
-### 18.1. Truy vấn tìm hoạt động được đánh dấu phê duyệt nhưng thiếu hồ sơ
+### 18.1. Query to Find Activities Marked Approved With Missing Records
 
 ```sql
 SELECT processing_activity_id, purpose_id,
@@ -590,9 +590,9 @@ WHERE approval_state = 'APPROVED'
   );
 ```
 
-Truy vấn là **kiểm tra metadata**, không tự kết luận hoạt động vi phạm pháp luật. Một số hoạt động có nghĩa vụ thông tin khác nhau; registry thực tế cần hỗ trợ lựa chọn **không áp dụng có giải trình**, thay vì bắt mọi trường hợp có một loại notice y hệt.
+This query is a **metadata check** and does not itself conclude legal non-compliance. Different activities carry different disclosure obligations; a real registry must support **justified non-applicability** rather than forcing every case to have an identical notice type.
 
-### 18.2. Truy vấn tìm rule đã hết hiệu lực nhưng còn được xem là đang hoạt động
+### 18.2. Query to Find Expired Rules Still Treated as Active
 
 ```sql
 SELECT rule_id, processing_activity_id,
@@ -603,13 +603,13 @@ WHERE rule_state = 'PERMIT'
   AND effective_until <= CURRENT_TIMESTAMP;
 ```
 
-Khi policy hết hạn, hệ thống cần **không sử dụng rule cũ để mở hành động mới**. Thời gian đã ghi ở registry không có hiệu lực nếu runtime không thực sự kiểm tra.
+When a policy expires, the system must **stop using the old rule to permit new actions**. Timestamps stored in a registry have no effect unless runtime actually checks them.
 
-## 19. Java/Spring Boot: policy decision là bước chặn có ngữ cảnh
+## 19. Java/Spring Boot: Policy Decision as a Contextual Gate
 
-Ví dụ dưới đây sử dụng Java 17 và Spring Boot để mô tả **lát cắt kiến trúc**, không phải ứng dụng production biên dịch độc lập. Những repository/adapter phải được hệ thống thật định nghĩa.
+The examples below use Java 17 and Spring Boot to illustrate an **architectural slice**, not a standalone compilable production application. Repositories/adapters must be defined by the real system.
 
-### 19.1. Quyết định và request
+### 19.1. Decision and Request
 
 ```java
 import java.util.Set;
@@ -635,9 +635,9 @@ public record DataUseResult(
 ) {}
 ```
 
-**Tránh đưa toàn bộ hồ sơ cá nhân vào decision request**. Thông thường chỉ cần metadata, danh tính đã xác thực, resource reference và field yêu cầu; chính reference cũng có thể là dữ liệu cá nhân, cần bảo vệ.
+**Avoid putting full personal profiles into decision requests.** Usually only metadata, verified identity, resource reference, and requested fields are needed; references themselves may be personal data requiring protection.
 
-### 19.2. Policy Service chỉ permit khi hoạt động còn được duyệt
+### 19.2. Policy Service Permits Only When the Activity Is Still Approved
 
 ```java
 import java.util.Set;
@@ -697,18 +697,18 @@ public class DataUsePolicyService {
 }
 ```
 
-`ApprovedPolicyRepository`, `AuthorizedResourceChecker` và đối tượng `policy` là giao diện/kiểu **giả định**. Trong production, cần bổ sung:
+`ApprovedPolicyRepository`, `AuthorizedResourceChecker`, and `policy` are **hypothetical** interfaces/types. In production, add:
 
-- `actorId` lấy từ danh tính service hoặc session đáng tin cậy, không tin do client gửi.
-- Phê duyệt policy theo purpose, căn cứ, role, loại dữ liệu, phiên bản và hiệu lực.
-- Kiểm tra tenant, object, ownership, trạng thái tài nguyên, tần suất, số hàng, phạm vi thời gian.
-- Kiểm tra **consent/preference hiệu lực tại thời điểm xử lý** nếu hoạt động phụ thuộc điều kiện đó.
-- Giới hạn trường tại query/DTO/serializer, không chỉ kết luận `PERMIT` rồi trả entity đầy đủ.
-- Tránh cache hoặc retry dùng một quyết định cũ khi quyền đã bị thu hồi.
-- Xử lý `REVIEW_REQUIRED` như **không permit**, cho phép quy trình review nhưng không tự chạy.
-- Không coi service đánh giá chính sách là nguồn quyết định luật: Legal/Privacy phải cung cấp đánh giá phù hợp.
+- `actorId` derived from trusted service identity or session, never trusted from client input.
+- Policy approval per purpose, basis, role, data category, version, and effective dates.
+- Checks for tenant, object, ownership, resource state, frequency, row limits, and time bounds.
+- Checks for **valid consent/preference at processing time** if the activity depends on those conditions.
+- Field restrictions at query/DTO/serializer layers, rather than concluding `PERMIT` and returning full entities.
+- Avoiding caches or retries that reuse stale decisions after permission revocation.
+- Treating `REVIEW_REQUIRED` as **not permitted**, allowing review routing without running automatically.
+- Not treating the policy evaluation service as a legal authority: Legal/Privacy must supply proper assessments.
 
-### 19.3. Enforcement ngay ở endpoint
+### 19.3. Endpoint-Level Enforcement
 
 ```java
 import java.util.Set;
@@ -749,54 +749,54 @@ public class RegistrationController {
 }
 ```
 
-Các annotation/kiểu `@CurrentActor`, `AuthenticatedActor`, `DataUseForbiddenException`, `RegistrationService`, `RegistrationSummaryResponse` là ví dụ **thành phần ứng dụng tự định nghĩa**.
+`@CurrentActor`, `AuthenticatedActor`, `DataUseForbiddenException`, `RegistrationService`, and `RegistrationSummaryResponse` are examples of **custom application components**.
 
-**Điểm quan trọng:** service thực tế vẫn phải lọc bản ghi theo người dùng/tenant và dùng DTO chỉ chứa trường đã duyệt. Không trả hồ sơ của người khác chỉ vì policy cho phép loại thao tác `READ` nói chung.
+**Key point:** the actual service must still filter records by user/tenant and return DTOs containing only approved fields. Never return someone else’s record simply because policy permits the general `READ` operation.
 
-## 20. Consent và preference không phải “một cờ boolean dùng mọi nơi”
+## 20. Consent and Preferences Are Not “One Boolean Used Everywhere”
 
-Có những hoạt động dựa trên sự đồng ý và những hoạt động có căn cứ độc lập theo luật áp dụng. Quy tắc sử dụng phải phân biệt chúng.
+Some activities rely on consent, while others rest on independent bases under applicable law. Use rules must distinguish them.
 
-Ví dụ:
+Examples:
 
-- `deliver_ticket`: hoạt động giao vé theo mục đích và căn cứ đã đánh giá.
-- `newsletter_optional`: hoạt động bản tin với điều kiện lựa chọn/căn cứ riêng.
-- `security_detection`: hoạt động bảo vệ hệ thống trong phạm vi riêng.
-- `share_public_profile`: công khai thông tin chỉ khi điều kiện cụ thể đáp ứng.
+- `deliver_ticket`: ticket delivery under assessed purpose and basis.
+- `newsletter_optional`: newsletter activity under separate choice/basis conditions.
+- `security_detection`: system protection within its own scope.
+- `share_public_profile`: publishing info only when specific conditions are met.
 
-### 20.1. Trạng thái mặc định phù hợp
+### 20.1. Appropriate Default State
 
-Nếu hoạt động thực sự cần consent, `NOT_ASKED`, `PENDING`, `DENIED`, `WITHDRAWN` hoặc `INVALID` không phải `GRANTED`.
+If an activity genuinely requires consent, `NOT_ASKED`, `PENDING`, `DENIED`, `WITHDRAWN`, or `INVALID` is not `GRANTED`.
 
-**Lỗi nghiêm trọng:**
+**Critical mistake:**
 
 ```java
-// Sai cho mục đích cần consent: không có record lại coi là true.
+// Wrong for consent-based purposes: missing record treated as true.
 boolean allowed = consentRecord == null || consentRecord.isGranted();
 ```
 
-**Tư duy phù hợp hơn:**
+**More appropriate mindset:**
 
 ```java
-// Chỉ là lát cắt. Phải kiểm tra scope/version/evidence
-// và các điều kiện bổ sung theo luật, không chỉ boolean.
+// Slice only. Must verify scope/version/evidence
+// and additional legal conditions, not just a boolean.
 boolean allowed = consentRecord != null
         && consentRecord.isCurrentlyValidFor(purposeId, subjectId);
 ```
 
-Không dùng ví dụ này để buộc mọi hoạt động xử lý phải có consent; hoạt động có cơ sở riêng phải có policy gate riêng. Việc ghi nhận người dùng xem privacy notice không tự chứng minh họ đã đồng ý.
+Do not use this example to force consent onto every processing activity; independently grounded activities must have separate policy gates. Recording that a user viewed a privacy notice does not prove they consented.
 
-### 20.2. Sau khi rút lại
+### 20.2. After Withdrawal
 
-Worker gửi quảng cáo phải kiểm tra trạng thái đủ mới trước khi gửi. Việc người dùng đã rút trên web nhưng provider email vẫn có danh sách cũ là khoảng trống thực thi, không chỉ lỗi giao diện.
+Marketing workers must check sufficiently fresh state before sending. A user withdrawing on the web while the email provider still holds an old list is an enforcement gap, not merely a UI bug.
 
-Quy tắc nên xác định **thời điểm ngừng, các hệ thống phải đồng bộ, bên nhận liên quan và bằng chứng kiểm chứng**, theo quyền và điều kiện áp dụng.
+Rules should define **stop timing, systems to synchronize, relevant recipients, and verification evidence**, per applicable rights and conditions.
 
-## 21. Đưa data use rules vào CI/CD và data contracts
+## 21. Integrating Data Use Rules Into CI/CD and Data Contracts
 
-Các quy tắc theo purpose và field có thể được đưa vào kiểm thử để phát hiện thay đổi vô ý.
+Per-purpose and per-field rules can be tested automatically to catch unintended changes.
 
-### 21.1. DTO allowlist
+### 21.1. DTO Allowlist
 
 ```java
 import java.util.UUID;
@@ -808,9 +808,9 @@ public record TicketDeliveryPayload(
 ) {}
 ```
 
-DTO minh họa tránh tự động gửi `phone`, `dateOfBirth`, `internalNotes` hoặc `riskScore` có thể xuất hiện trên entity nội bộ. Cần thêm **authorization theo đối tượng** và mapping từ nguồn được phép.
+The illustrative DTO prevents accidentally sending `phone`, `dateOfBirth`, `internalNotes`, or `riskScore` present on internal entities. Combine with **object-level authorization** and mapping from approved sources.
 
-### 21.2. JUnit test schema payload
+### 21.2. JUnit Payload Schema Test
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -842,12 +842,12 @@ class TicketDeliveryPayloadTest {
 }
 ```
 
-Test chứng minh **cấu trúc ba trường**, không chứng minh ba trường đó được luật cho phép, cần thiết hay người gọi có quyền. Phải kết hợp với policy review, integration test và request từ người không có quyền.
+This test proves the **three-field structure**, not that those three fields are lawful, necessary, or authorized for the caller. Pair with policy reviews, integration tests, and unauthorized-caller requests.
 
-### 21.3. Test policy decision
+### 21.3. Policy Decision Test
 
 ```java
-// Pseudocode kiểm thử: repository và resource checker giả lập.
+// Test pseudocode: mocked repository and resource checker.
 @Test
 void unknownPurposeMustNotBePermitted() {
     DataUseResult result = service.evaluate(new DataUseRequest(
@@ -863,179 +863,179 @@ void unknownPurposeMustNotBePermitted() {
 }
 ```
 
-Đây là **mẫu test minh họa**; muốn chạy thực tế cần khởi tạo `service` với mock/fake repository và resource checker. Khi viết production test, còn cần kiểm tra rule hết hạn, thay vendor, thiếu condition, consent bị rút, multi-tenant, bulk export, SDK và replay.
+This is an **illustrative test pattern**; running it in practice requires initializing `service` with mock/fake repositories and resource checkers. Production tests also need to verify expired rules, vendor changes, missing conditions, withdrawn consent, multi-tenancy, bulk exports, SDKs, and replays.
 
-### 21.4. Test quan sát mạng và log
+### 21.4. Network and Log Observation Tests
 
-Một kịch bản E2E nên kiểm tra:
+An E2E scenario should verify:
 
-1. Mở app chưa có lựa chọn cho mục đích tùy chọn.
-2. Chặn/quan sát SDK và outbound request.
-3. Bật lựa chọn hợp lệ, xem chỉ dữ liệu và recipient được phép mới xuất hiện.
-4. Rút lựa chọn, thử job đã xếp hàng.
-5. Thay một field/entity và kiểm tra payload không tự mở rộng.
-6. Thử truy cập chéo tài khoản hoặc tenant.
-7. Kiểm tra log, APM, DLQ và cache không nhân bản payload ngoài phạm vi.
-8. Kiểm tra xử lý xóa và hành vi sau backup restore.
+1. Launching the app before any choice is made for an optional purpose.
+2. Blocking/observing SDKs and outbound requests.
+3. Enabling a valid choice and confirming only permitted data and recipients appear.
+4. Withdrawing the choice and testing already-queued jobs.
+5. Modifying a field/entity and checking that payloads do not automatically expand.
+6. Attempting cross-account or cross-tenant access.
+7. Checking logs, APM, DLQs, and caches to ensure payloads are not duplicated out of scope.
+8. Checking deletion behavior and post-backup-restore state.
 
-**Không dùng dữ liệu cá nhân thật không cần thiết để test**; nên dùng dữ liệu giả lập và hệ thống vendor mock.
+**Do not use real personal data unnecessarily in tests**; use synthetic data and mocked vendor endpoints.
 
-## 22. Quản lý ngoại lệ: cần nhưng không thể tùy tiện
+## 22. Exception Management: Necessary, Yet Never Arbitrary
 
-Quy tắc sử dụng dữ liệu có thể cần ngoại lệ vận hành hoặc quyết định theo hoàn cảnh; ví dụ cần mở quyền tạm thời để điều tra sự cố hoặc bổ sung dữ liệu cho một mục đích được phép.
+Data use rules may need operational exceptions or contextual decisions—such as temporary access to investigate an incident or adding data for a permitted purpose.
 
-Nhưng **ngoại lệ chính sách nội bộ không phải ngoại lệ pháp lý**. Tổ chức không thể phê duyệt bằng email để bỏ qua căn cứ xử lý hoặc quyền chủ thể khi luật bắt buộc.
+However, **an internal policy exception is not a legal exemption**. An organization cannot approve bypassing a legal processing basis or subject right via email when required by law.
 
-### 22.1. Quy trình exception review
+### 22.1. Exception Review Workflow
 
 ```mermaid
 flowchart TD
-    REQ[Yêu cầu ngoại lệ hoặc sử dụng mới] --> SCOPE[Xác định actor, field, purpose, scope và thời hạn]
-    SCOPE --> DO[Data Owner xác nhận nhu cầu, phương án ít dữ liệu]
-    DO --> PRIV[Privacy/Legal đánh giá điều kiện, quyền, rủi ro]
-    PRIV --> CAN{Có thể đáp ứng luật và giảm rủi ro?}
-    CAN -->|Không| DENY[Từ chối hoặc thiết kế lại]
-    CAN -->|Có điều kiện| CTRL[Chốt giới hạn, control, owner và evidence]
-    CTRL --> APPROVE[Cấp được ủy quyền ra quyết định]
-    APPROVE --> TTL[Thi hành trong scope, có thời hạn và audit]
-    TTL --> REVIEW[Rà soát, thu hồi, cập nhật policy khi cần]
+    REQ[Exception or new use request] --> SCOPE[Define actor, field, purpose, scope, and duration]
+    SCOPE --> DO[Data Owner confirms need and less-data options]
+    DO --> PRIV[Privacy/Legal assesses conditions, rights, risks]
+    PRIV --> CAN{Can satisfy law and mitigate risk?}
+    CAN -->|No| DENY[Deny or redesign]
+    CAN -->|Conditional| CTRL[Lock limits, controls, owner, and evidence]
+    CTRL --> APPROVE[Authorized authority decides]
+    APPROVE --> TTL[Enforce within scope, time-bound, audited]
+    TTL --> REVIEW[Review, revoke, update policy if needed]
 ```
 
-### 22.2. Trường phải có trong exception record
+### 22.2. Required Fields in an Exception Record
 
-| Trường | Vì sao cần? |
+| Field | Why Needed? |
 | --- | --- |
-| Requester/processing owner | Ai đề xuất và chịu trách nhiệm nghiệp vụ |
-| Mục đích mới hoặc đặc thù | Không chỉ “urgent” |
-| Loại dữ liệu và người bị ảnh hưởng | Xác định phạm vi tác động |
-| Rule nào cần ngoại lệ | Tránh yêu cầu mơ hồ |
-| Căn cứ và điều kiện được xác minh | Không dùng văn bản nội bộ thay luật |
-| Phương án giảm dữ liệu đã thử | Chứng minh tính cần |
-| Risk/PIA/DPIA review | Đánh giá hậu quả cho cá nhân |
-| Decision authority | Người có thẩm quyền, tránh tự ký |
-| Start/end và revocation | Không tạo ngoại lệ vô thời hạn |
-| Evidence và review trigger | Kiểm tra hiệu lực thực tế |
-| Response/notice khi cần | Người có dữ liệu được giải thích theo nghĩa vụ |
+| Requester/processing owner | Who proposes and holds business accountability |
+| New or special purpose | Not merely “urgent” |
+| Data types and affected individuals | Define impact scope |
+| Which rule needs an exception | Avoid vague requests |
+| Verified basis and conditions | Never substitute internal docs for law |
+| Minimization options tried | Prove necessity |
+| Risk/PIA/DPIA review | Assess consequences for individuals |
+| Decision authority | Authorized decider, avoiding self-approval |
+| Start/end and revocation | Avoid indefinite exceptions |
+| Evidence and review triggers | Verify real effectiveness |
+| Response/notice where needed | Inform data subjects per obligations |
 
-### 22.3. Không cho exception phá hỏng default
+### 22.3. Do Not Let Exceptions Break Defaults
 
-Một trường hợp export khẩn cấp **không nên biến thành tài khoản vĩnh viễn có quyền xuất mọi dữ liệu**. Cấp quyền theo thời gian, đối tượng và phạm vi; tự thu hồi; kiểm tra sau sự kiện.
+An emergency export case **must not turn into a permanent account able to export all data**. Grant permissions scoped by time, object, and scope; auto-revoke; audit after the event.
 
-Không dùng `policy_override=true` chung cho mọi service. Cấu hình như vậy thường phá mất mục đích của governance.
+Avoid a global `policy_override=true` flag across services—such configs usually defeat governance.
 
-## 23. Ownership, RACI và quyền ra quyết định
+## 23. Ownership, RACI, and Decision Authority
 
-| Công việc | Processing/Product Owner | Data Owner | Privacy Owner | Engineering/Custodian | Security | Legal/DPO theo vai trò |
+| Activity | Processing/Product Owner | Data Owner | Privacy Owner | Engineering/Custodian | Security | Legal/DPO per Role |
 | --- | --- | --- | --- | --- | --- | --- |
-| Đề xuất mục đích mới | **A/R** nghiệp vụ | C | C | C | C | C |
-| Chốt trường dữ liệu cần | C | **A** | C | **R** mapping | C | C |
-| Kiểm tra điều kiện privacy, notice, rights | C | C | **A/R** quy trình | R evidence | C | C chuyên môn |
-| Rà soát căn cứ pháp lý | A quyết định kinh doanh theo phân quyền | C | R điều phối | I | C | C theo chức năng và thẩm quyền |
-| Thiết kế policy registry/DTO/authz | C | C | C | **A/R** | C | I |
-| Vendor/share review | **A** nghiệp vụ | R dữ liệu | R privacy | R triển khai | C | C |
-| Retention/disposition | C | **A** nhu cầu dữ liệu | C quyền/privacy | **R** job | C | C nghĩa vụ |
-| DSAR xử lý bản ghi | I | **A** miền dữ liệu | R điều phối | **R** | C | C ngoại lệ |
-| Incident response | I | R xác định dữ liệu | C tác động privacy | R khắc phục | **A/R** technical response | C |
-| Exception phức tạp | A theo phân quyền phê duyệt | R nhu cầu | R/C kiểm soát | R thi hành | C | C kết luận luật |
+| Propose new purpose | **A/R** business | C | C | C | C | C |
+| Finalize needed data fields | C | **A** | C | **R** mapping | C | C |
+| Verify privacy, notice, rights conditions | C | C | **A/R** process | R evidence | C | C specialist |
+| Review legal basis | A business decision per delegation | C | R coordination | I | C | C per function & authority |
+| Design policy registry/DTO/authz | C | C | C | **A/R** | C | I |
+| Vendor/share review | **A** business | R data | R privacy | R implementation | C | C |
+| Retention/disposition | C | **A** data need | C rights/privacy | **R** jobs | C | C obligations |
+| DSAR record handling | I | **A** data domain | R coordination | **R** | C | C exceptions |
+| Incident response | I | R data scoping | C privacy impact | R remediation | **A/R** technical response | C |
+| Complex exceptions | A per approval delegation | R need | R/C controls | R execution | C | C legal conclusion |
 
-RACI là **mẫu học tập**, cần điều chỉnh. **A** là trách nhiệm nội bộ trong phạm vi công việc, không đồng nghĩa người này tự là controller theo luật. DPO có thể có yêu cầu độc lập và tránh xung đột lợi ích; không tự giao DPO quyền quyết định mục đích/phương tiện rồi yêu cầu họ giám sát chính quyết định đó nếu trái vai trò luật áp dụng.
+RACI is a **learning template** and requires tailoring. **A** denotes internal accountability within task scope, not legal controller status. A DPO may have independence requirements to avoid conflicts of interest; do not give a DPO authority to decide purposes/means and then require them to oversee their own decisions if contrary to applicable law.
 
-### 23.1. Ai được quyết định khi bất đồng?
+### 23.1. Who Decides When Teams Disagree?
 
-Ví dụ Product muốn giữ dữ liệu định danh lâu để tăng khả năng phân tích, còn Data Owner và Privacy Owner đề xuất dùng số liệu tổng hợp.
+For instance, Product wants to keep identifiable data long-term for deeper analytics, while Data Owner and Privacy Owner recommend aggregated metrics.
 
-Một quy trình có trách nhiệm:
+An accountable process:
 
-1. Viết mục đích và lợi ích đã kiểm chứng.
-2. Nêu dữ liệu tối thiểu và phương án thay thế.
-3. Legal/Privacy kiểm tra điều kiện xử lý và quyền.
-4. Security/Engineering đánh giá kiểm soát.
-5. Ghi rủi ro đối với cá nhân và biện pháp.
-6. Escalate đúng cấp có thẩm quyền nếu còn lựa chọn trong phạm vi pháp luật.
-7. Không phát hành trước khi điều kiện bắt buộc được đáp ứng.
-8. Ghi quyết định có hiệu lực, điều kiện và trigger review.
+1. Document the verified purpose and benefit.
+2. Specify minimal data and alternative options.
+3. Legal/Privacy checks processing conditions and rights.
+4. Security/Engineering assesses controls.
+5. Record risks to individuals and safeguards.
+6. Escalate to proper authority if options remain within legal bounds.
+7. Do not release before mandatory conditions are met.
+8. Record the effective decision, conditions, and review triggers.
 
-**Chấp nhận rủi ro còn lại không phải quyền miễn tuân thủ pháp luật.**
+**Accepting residual risk is not a license to waive legal compliance.**
 
-## 24. Khi nào phải cập nhật quy tắc và thông báo?
+## 24. When Must Rules and Notices Be Updated?
 
-Các trigger phổ biến:
+Common triggers:
 
-- Thêm mục đích, trường, nhóm dữ liệu suy luận.
-- Đổi cách thu từ giao diện sang SDK tự động.
-- Thay Data Owner, Privacy Owner hoặc processing owner.
-- Đổi người nhận, subprocessor, địa bàn xử lý.
-- Mở quyền search/export, chuyển trạng thái từ private sang public.
-- Tăng retention hoặc thay chính sách backup.
-- Đưa dữ liệu sang AI hoặc mô hình chấm điểm.
-- Có sự cố, phát hiện sai mục đích, DSAR lỗi, kiểm thử không đạt.
-- Thay đổi điều kiện pháp luật, hợp đồng hoặc nghĩa vụ được xác minh.
-- Di chuyển hệ thống, ngừng sản phẩm, chuyển giao hợp đồng.
+- Adding purposes, fields, or inferred data categories.
+- Switching collection from UI forms to automated SDKs.
+- Changing Data Owner, Privacy Owner, or processing owner.
+- Changing recipients, subprocessors, or processing geographies.
+- Opening search/export access or switching from private to public.
+- Increasing retention or changing backup policies.
+- Feeding data into AI or scoring models.
+- Incidents, purpose drift discoveries, DSAR failures, or failed tests.
+- Changes in verified laws, contracts, or obligations.
+- System migrations, product retirements, or contract transfers.
 
-Một thay đổi code nhỏ có thể có tác động privacy lớn; ví dụ thêm một field vào DTO vendor hoặc một SDK trên trang đăng ký. Vì vậy policy review nên được gắn với **change management/PR/release gate**, không chỉ lịch kiểm toán năm.
+A small code change can carry major privacy impact—for example, adding a field to a vendor DTO or an SDK on the signup page. Thus, policy reviews should tie into **change management/PR/release gates**, not only annual audits.
 
-### 24.1. Versioning và effective date
+### 24.1. Versioning and Effective Dates
 
-Quy tắc nên có:
+Rules should capture:
 
-- `policy_id`, `version`, trạng thái `DRAFT/APPROVED/RETIRED`.
-- Người soạn, reviewer, người có thẩm quyền phê duyệt.
-- Thời điểm hiệu lực và phạm vi áp dụng.
-- Tham chiếu mục đích, dữ liệu, role, recipient.
-- Bản nội dung được lưu để giải thích quyết định cũ.
-- Trigger rà soát và ngày hết hiệu lực nếu có.
-- Kế hoạch migration/config để hệ thống dùng **đúng phiên bản**.
+- `policy_id`, `version`, status `DRAFT/APPROVED/RETIRED`.
+- Author, reviewers, and authorized approver.
+- Effective timestamp and scope of applicability.
+- References to purpose, data, roles, and recipients.
+- Preserved content to explain historical decisions.
+- Review triggers and expiration date if any.
+- Migration/config plan so systems enforce **the right version**.
 
-Không xóa lịch sử policy để “dọn gọn” khi còn cần giải thích vì sao một hoạt động đã diễn ra; nhưng chính lịch sử này cũng phải có quyền truy cập và hạn lưu phù hợp.
+Do not delete policy history to “tidy up” when needed to explain why past processing occurred; yet history itself requires proper access control and retention.
 
-## 25. Quy tắc xử lý vi phạm và sự cố khác với quy tắc sử dụng bình thường
+## 25. Handling Violations and Incidents Differs From Normal Use Rules
 
-Một nhân viên gửi nhầm file chứa dữ liệu khách, một SDK gửi dữ liệu ngoài phạm vi hoặc một đối tác dùng dữ liệu ngoài hợp đồng có thể là **vi phạm policy**, **sự cố bảo mật**, **sự cố dữ liệu cá nhân** hoặc nhiều nhóm cùng lúc.
+An employee mis-sending a customer file, an SDK sending out-of-scope data, or a partner using data beyond contract may be a **policy violation**, **security incident**, **personal data breach**, or all at once.
 
-Các bước cần tách:
+Separate the steps:
 
-1. **Ngăn/giới hạn tiếp tục:** tắt luồng, thu hồi quyền hoặc chặn endpoint theo quy trình.
-2. **Bảo toàn bằng chứng cần thiết:** không log thêm dữ liệu nhạy cảm tràn lan.
-3. **Xác định thực tế:** field, thời điểm, bên nhận, số chủ thể, mục đích và nơi lưu.
-4. **Đánh giá hậu quả cho cá nhân:** quyền, rủi ro, khả năng liên kết, nhóm dễ bị tổn thương.
-5. **Xác định nghĩa vụ:** báo cáo/thông báo sự cố theo luật và bối cảnh áp dụng.
-6. **Khắc phục và kiểm tra:** xóa bản sao ngoài phạm vi, sửa quyền, điều chỉnh cấu hình, test.
-7. **Theo dõi hệ quả:** quyền chủ thể, hỗ trợ và các hành động tiếp theo khi cần.
-8. **Cập nhật policy/control:** ngăn tái diễn chứ không chỉ đào tạo lại người dùng.
+1. **Contain/limit continuation:** shut off the flow, revoke permissions, or block endpoints per procedure.
+2. **Preserve necessary evidence:** do not log extra sensitive data indiscriminately.
+3. **Establish facts:** fields, timing, recipients, affected count, purposes, and storage locations.
+4. **Assess consequences for individuals:** rights, risks, linkability, vulnerable groups.
+5. **Determine obligations:** incident reporting/notification per applicable laws and context.
+6. **Remediate and verify:** delete out-of-scope copies, fix permissions, adjust configs, test.
+7. **Follow up outcomes:** subject rights, support, and further actions where needed.
+8. **Update policy/controls:** prevent recurrence rather than merely retraining users.
 
-**Thông báo chia sẻ thường lệ không thay thế thông báo vi phạm dữ liệu** khi luật áp dụng đòi hỏi quy trình riêng. Tương tự, việc đã ký một policy không tự chứng minh không có sự cố.
+**Routine sharing disclosures do not substitute for data breach notifications** where applicable laws require a separate process. Likewise, having a signed policy does not prove no incident occurred.
 
-## 26. Ví dụ tổng hợp: dùng tiến độ học tập cho phân tích và marketing
+## 26. Integrated Example: Using Learning Progress for Analytics and Marketing
 
-**Bối cảnh giả định:** nền tảng học tập đang giữ `learner_id`, `lesson_id`, `progress`, `email` và `session_events`. Dịch vụ chính cần lưu tiến độ để học viên học tiếp. Một nhóm mới muốn dự đoán nguy cơ bỏ học và gửi email tiếp thị tự động.
+**Hypothetical context:** a learning platform holds `learner_id`, `lesson_id`, `progress`, `email`, and `session_events`. The core service needs to save progress so learners can resume. A new team wants to predict dropout risk and send automated marketing emails.
 
-### 26.1. Phân rã thành hoạt động riêng
+### 26.1. Decomposing Into Separate Activities
 
-| Activity | Mục đích | Dữ liệu có thể cần | Decision ban đầu |
+| Activity | Purpose | Data Potentially Needed | Initial Decision |
 | --- | --- | --- | --- |
-| `show_my_progress` | Hiển thị tiến độ của chính học viên | ID người học, bài học, trạng thái | Trong phạm vi dịch vụ đã đánh giá, kiểm tra authz |
-| `course_completion_report` | Đếm số hoàn thành theo khóa | Course, ngày, tổng hợp | Cân nhắc aggregation, không tự xuất email |
-| `dropout_risk_prediction` | Dự đoán khả năng bỏ học | Tập đặc trưng cần xác minh | `REVIEW_REQUIRED` cho purpose và rủi ro mới |
-| `marketing_email_trigger` | Tiếp thị khóa học theo dữ liệu dự đoán | Email + điều kiện lựa chọn/căn cứ | `REVIEW_REQUIRED`, không tự dùng data giao dịch |
-| `share_learning_profile` | Chia sẻ hồ sơ với đối tác | Chưa chứng minh nhu cầu | `DENY` hoặc `REVIEW_REQUIRED` tùy policy và đề xuất |
+| `show_my_progress` | Display learner’s own progress | Learner ID, lesson, status | Within assessed service scope, check authz |
+| `course_completion_report` | Count completions per course | Course, date, counts | Consider aggregation, do not export email automatically |
+| `dropout_risk_prediction` | Predict dropout likelihood | Feature set requiring verification | `REVIEW_REQUIRED` for new purpose and risks |
+| `marketing_email_trigger` | Market courses based on prediction | Email + choice/basis conditions | `REVIEW_REQUIRED`, do not reuse transactional data automatically |
+| `share_learning_profile` | Share profile with partner | Need not proven | `DENY` or `REVIEW_REQUIRED` per policy and proposal |
 
-**Không gộp tất cả dưới `learning_analytics`**. Mục đích tổng hợp để cải thiện nội dung không tự đồng nghĩa chấm điểm từng người rồi gửi quảng cáo.
+**Do not lump everything under `learning_analytics`.** Aggregate analysis to improve content does not imply scoring individuals and sending ads.
 
-### 26.2. Data flow
+### 26.2. Data Flow
 
 ```mermaid
 flowchart TD
-    LEARNER[Học viên] --> UI[Learning Web/App]
+    LEARNER[Learner] --> UI[Learning Web/App]
     UI --> API[Learning API + PEP]
     API --> DB[(Progress DB)]
-    API --> LOG[(Log + Trace tối thiểu)]
+    API --> LOG[(Minimal Log + Trace)]
     DB --> REPORT[Aggregated Reporting]
     DB --> MODEL{New Prediction Purpose?}
-    MODEL -->|Chưa review| BLOCK[Block: REVIEW_REQUIRED]
-    MODEL -->|Đủ điều kiện| PRED[Approved Model Pipeline]
+    MODEL -->|Not reviewed| BLOCK[Block: REVIEW_REQUIRED]
+    MODEL -->|Conditions met| PRED[Approved Model Pipeline]
     PRED --> MSG{Marketing Purpose Gate}
-    MSG -->|Chưa đủ điều kiện| STOP[Không gửi]
-    MSG -->|Đủ điều kiện| EMAIL[Approved Email Sender]
+    MSG -->|Conditions unmet| STOP[Do not send]
+    MSG -->|Conditions met| EMAIL[Approved Email Sender]
     DB --> RET[Retention / Rights Workflow]
     CATALOG[Purpose + Policy + Sharing Register] -.-> API
     CATALOG -.-> MODEL
@@ -1043,196 +1043,196 @@ flowchart TD
     PRIVACY[Privacy/Legal + Data Owner Review] -.-> CATALOG
 ```
 
-### 26.3. Rủi ro cần xem
+### 26.3. Risks to Examine
 
-- **Purpose creep:** dữ liệu chỉ dùng học tập chuyển sang tiếp thị mà người học không kỳ vọng.
-- **Profiling:** suy luận điểm nguy cơ có thể sai hoặc gây tác động đến cơ hội học tập.
-- **Re-identification:** dữ liệu tổng hợp theo lớp rất nhỏ có thể suy ra học viên.
-- **Vendor drift:** mô hình hoặc email provider dùng thông tin cho mục đích riêng.
-- **Inaccurate data:** học viên bị phân loại sai vì log lỗi.
-- **Rights gap:** người dùng không sửa hoặc phản đối/rút lựa chọn trong phạm vi áp dụng.
-- **Retention gap:** bản dự đoán lưu lâu hơn dữ liệu nguồn mà không có quyết định riêng.
+- **Purpose creep:** study data shifting to marketing beyond learner expectations.
+- **Profiling:** risk scores may be inaccurate or impact learning opportunities.
+- **Re-identification:** aggregated data in very small cohorts can expose individuals.
+- **Vendor drift:** model or email providers using info for their own purposes.
+- **Inaccurate data:** learners misclassified due to faulty logs.
+- **Rights gap:** users unable to rectify, object, or withdraw choice within applicable scope.
+- **Retention gap:** predictions stored longer than source data without a separate decision.
 
-Từ đó mới quyết định có cần PIA/DPIA, notice hoặc lựa chọn mới theo luật áp dụng, thay đổi kỹ thuật và phương án giảm dữ liệu.
+Only from this analysis can the team decide whether PIA/DPIA, new notices/choices under applicable law, technical changes, and data reduction options are needed.
 
-## 27. Đo lường hiệu quả quy tắc sử dụng dữ liệu
+## 27. Measuring Data Use Rule Effectiveness
 
-Đừng chỉ đếm số người đã ký xác nhận đã đọc policy. Cần xem hoạt động thực tế:
+Do not merely count read-receipt acknowledgments. Examine actual operations:
 
-| Chỉ số | Câu hỏi | Giới hạn |
+| Metric | Question | Limitation |
 | --- | --- | --- |
-| Tỷ lệ processing activity có owner/purpose | Có ai chịu trách nhiệm giải thích dữ liệu không? | Có tên không chứng minh purpose hợp lệ |
-| Tỷ lệ field được map với purpose | Field nào chưa có lý do sử dụng? | Mapping phải đối chiếu code và data |
-| Số policy ngoại lệ còn mở/quá hạn | Có luồng tạm thời trở thành vĩnh viễn không? | Cần xem rủi ro, không chỉ số lượng |
-| Số outbound recipients khớp sharing register | Dữ liệu có đi đến nơi đã review không? | SDK/subprocessor có thể bị bỏ sót |
-| Số field dư bị phát hiện qua contract test | DTO/projection có hiệu quả không? | Test không bao phủ mọi luồng |
-| Tỷ lệ rights request xử lý đầy đủ | Có thể truy vết và thực hiện quyền không? | Queue ACK không phải hoàn thành |
-| Số log chứa PII vượt policy | Có hệ thống sao chép dữ liệu không? | Cần kiểm tra bằng dữ liệu giả lập có kiểm soát |
-| Tỷ lệ retention jobs hoàn tất và được kiểm tra | Dữ liệu có ngừng lưu đúng hạn? | Job báo success chưa chứng minh mọi bản sao |
-| Số trường hợp `REVIEW_REQUIRED` chưa xử lý | Governance có nghẽn hoặc bị bypass? | Không tự xếp thành vi phạm |
-| Tỷ lệ policy version khớp runtime | Config có thực sự dùng phiên bản duyệt? | Policy ID khớp chưa chứng minh mọi condition đúng |
+| % of processing activities with owner/purpose | Is someone accountable for explaining the data? | Having a name does not prove valid purpose |
+| % of fields mapped to purposes | Which fields lack a use rationale? | Mapping must match code and data |
+| Open/overdue policy exceptions | Are temporary flows becoming permanent? | Must inspect risk, not just count |
+| Outbound recipients matching sharing register | Does data go only to reviewed destinations? | SDKs/subprocessors may be missed |
+| Excess fields caught via contract tests | Are DTOs/projections working? | Tests do not cover every path |
+| % of rights requests fully processed | Can rights be traced and executed? | Queue ACK does not mean completion |
+| Logs containing PII beyond policy | Are systems duplicating data? | Must test safely with synthetic data |
+| % of retention jobs completed and verified | Does data stop being kept on time? | Job success does not prove every copy |
+| Unresolved `REVIEW_REQUIRED` cases | Is governance bottlenecked or bypassed? | Do not classify automatically as violations |
+| % policy version matching runtime | Do configs actually run the approved version? | Matching policy ID does not prove every condition holds |
 
-Một chỉ số đẹp nhưng hệ thống **đang gửi dữ liệu cho SDK ngoài sổ** là cảnh báo chất lượng governance, không phải thành công.
+Green metrics while the system **sends data to an unlisted SDK** are a governance quality warning, not a success.
 
-## 28. Privacy by Design và PIA/DPIA cho quy tắc sử dụng
+## 28. Privacy by Design and PIA/DPIA for Use Rules
 
-Quy tắc sử dụng dữ liệu nên xuất hiện ngay trong **thiết kế sản phẩm**, không chỉ lúc kiểm toán.
+Data use rules belong in **product design**, not only at annual audits.
 
-Trong PIA/DPIA hoặc đánh giá tác động tương ứng khi điều kiện luật/rủi ro yêu cầu, nhóm có thể hỏi:
+During a PIA/DPIA or equivalent impact assessment when required by law/risk, teams can ask:
 
-1. Những mục đích nào tồn tại? Có gộp hai mục đích độc lập thành một nhãn không?
-2. Mỗi trường dữ liệu có thật sự cần? Có thể thay bằng dữ liệu ít chi tiết hoặc tổng hợp?
-3. Khi người dùng chưa cấu hình gì, SDK, API, chia sẻ và công khai đang làm gì?
-4. Có bên nhận/địa bàn/nhà thầu phụ mới hoặc dùng tiếp không?
-5. Những dữ liệu suy luận, profiling hoặc quyết định tự động có tác động gì?
-6. Nhóm người dễ bị tổn thương, trẻ em hoặc dữ liệu đặc biệt có bị ảnh hưởng?
-7. Tính minh bạch và lựa chọn có phản ánh **luồng thực tế** không?
-8. Quyền truy cập, sửa, xóa, hạn chế, phản đối hoặc rút lựa chọn được thực hiện thế nào?
-9. Retention, backup, archive và vendor sẽ xử lý khi mục đích kết thúc ra sao?
-10. Kiểm soát nào đã có **bằng chứng**, kiểm soát nào mới dự kiến?
-11. Rủi ro còn lại đối với cá nhân và phương án ít xâm lấn hơn là gì?
-12. Có điều kiện pháp luật đặc thù buộc review hoặc phê duyệt trước khi xử lý không?
+1. Which purposes exist? Are two independent purposes merged under one label?
+2. Is every data field truly necessary? Can less granular or aggregate data work?
+3. Before the user configures anything, what are SDKs, APIs, sharing, and public defaults doing?
+4. Are there new recipients, regions, subprocessors, or secondary uses?
+5. What impacts do inferred data, profiling, or automated decisions carry?
+6. Are vulnerable groups, children, or special data categories affected?
+7. Do transparency and choices reflect **actual flows**?
+8. How are access, rectification, deletion, restriction, objection, or withdrawal executed?
+9. How will retention, backups, archives, and vendors be handled when the purpose ends?
+10. Which controls have **evidence**, and which are merely planned?
+11. What are residual risks to individuals and less-intrusive options?
+12. Are there specific legal requirements mandating pre-processing review or approval?
 
-**PIA/DPIA không phải biểu mẫu tạo quyền xử lý.** Nếu một hoạt động không có căn cứ hoặc điều kiện bắt buộc, không thể “chấp nhận rủi ro” để tiếp tục. Một bảng điểm rủi ro nội bộ cũng không tự quyết định ngưỡng DPIA theo pháp luật.
+**A PIA/DPIA is not a permission-granting form.** If an activity lacks a basis or mandatory condition, one cannot “accept risk” to proceed. Nor does an internal risk score determine statutory DPIA thresholds.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Ai có quyền DB thì dùng dữ liệu được” | Vượt mục đích và nhiệm vụ | Policy theo purpose + actor + scope + field |
-| “Tất cả thuộc mục đích cải thiện dịch vụ” | Không kiểm tra được sự cần thiết | Tách purpose cụ thể và lập field mapping |
-| Chỉ viết policy PDF | Không có bảo vệ khi code hoặc SDK thay đổi | Standard, workflow, runtime control và test |
-| Dùng policy nội bộ làm căn cứ luật | Nhầm vai trò văn bản | Legal/Privacy review điều kiện thực tế |
-| Privacy notice cho phép mọi chia sẻ | Minh bạch bị dùng như giấy phép | Xem mục đích/căn cứ/recipient riêng |
-| Consent chung cho toàn hệ thống | Dùng chéo mục đích, không kiểm soát rút lại | Consent theo purpose/scope và căn cứ riêng |
-| Dùng entity JPA làm payload vendor | Field mới tự lộ khi model thay đổi | DTO/allowlist và exact-field test |
-| Dùng dữ liệu production trong AI cá nhân | Tạo recipient/mục đích mới không được review | Dữ liệu giả lập, review vendor/AI |
-| Gọi UUID hoặc email băm là vô danh | Nguy cơ liên kết và tái nhận diện | Đánh giá thực tế và minimization |
-| Thu mọi trường vì biết đâu cần | Tăng rủi ro mà không có mục đích | Progressive collection, bỏ field |
-| Log request body để debug mặc định | Tạo bản sao PII ở APM/log | Metadata tối thiểu, masking và TTL |
-| “Vendor đã ký NDA nên được nhận mọi thứ” | Bỏ vai trò, mục đích và field limit | Data contract + review + authz |
-| Không biết SDK đang gửi đi đâu | Chia sẻ ngoài sổ, notice sai | Network inspection, recipient inventory |
-| Mặc định giữ dữ liệu vô thời hạn | Retention không có kết thúc | Schedule theo mục đích và nghĩa vụ |
-| Ngoại lệ break-glass không hết hạn | Lối tắt thành quyền rộng vĩnh viễn | TTL, approval, audit, revocation |
-| Đổi purpose nhưng giữ policy cũ | Runtime cho phép ngoài phạm vi hiện tại | Versioning, change trigger, review |
-| Đánh dấu `APPROVED` bằng request client | Bỏ qua workflow và thẩm quyền | Registry tin cậy, phân quyền approval |
-| `REVIEW_REQUIRED` bị coi như `ALLOW` | Chạy hoạt động chưa có căn cứ | Fail closed cho luồng chưa duyệt |
-| Chỉ test UI toggle | Backend/queue/vendor vẫn xử lý | E2E/network/send-time tests |
-| DSAR hoàn tất sau khi chỉ tạo job | Bên nhận/backup còn dữ liệu | Theo dõi và xác minh từng hệ thống |
-| Chấp nhận rủi ro để bỏ qua luật | Nghĩa vụ không được đáp ứng | Dừng/thiết kế lại/đánh giá luật |
+| “Anyone with DB access can use the data” | Exceeds purpose and duties | Policy by purpose + actor + scope + field |
+| “Everything falls under service improvement” | Cannot verify necessity | Split specific purposes and map fields |
+| Writing only a PDF policy | No protection when code or SDKs change | Standards, workflows, runtime controls, tests |
+| Using internal policy as a legal basis | Confuses document roles | Legal/Privacy review of actual conditions |
+| Privacy notice authorizes all sharing | Transparency misused as a license | Evaluate separate purpose/basis/recipients |
+| One global consent for the whole system | Cross-purpose use, broken withdrawal | Per-purpose/scope consent and separate bases |
+| Returning JPA entities as vendor payloads | New fields leak when models change | DTOs/allowlists and exact-field tests |
+| Pasting production data into personal AI tools | Creates unreviewed recipient/purpose | Synthetic data, vendor/AI review |
+| Calling UUIDs or hashed emails anonymous | Linkage and re-identification risk | Realistic assessment and minimization |
+| Collecting every field “just in case” | Raises risk without purpose | Progressive collection, drop unused fields |
+| Logging request bodies by default for debugging | Duplicates PII in APM/logs | Minimal metadata, masking, and TTL |
+| “Vendor signed an NDA so they can get everything” | Ignores roles, purposes, and field limits | Data contract + review + authz |
+| Not knowing where SDKs send data | Off-register sharing, inaccurate notices | Network inspection, recipient inventory |
+| Keeping data indefinitely by default | Unbounded retention | Schedule by purpose and obligations |
+| Non-expiring break-glass exceptions | Shortcut becomes permanent broad access | TTL, approval, audit, revocation |
+| Changing purpose while keeping old policy | Runtime allows out-of-scope use | Versioning, change triggers, review |
+| Marking `APPROVED` from client requests | Bypasses workflow and authority | Trusted registry, approval authorization |
+| Treating `REVIEW_REQUIRED` as `ALLOW` | Runs ungrounded activities | Fail closed for unapproved flows |
+| Testing only UI toggles | Backends/queues/vendors keep processing | E2E/network/send-time tests |
+| Closing DSAR right after job creation | Recipients/backups still hold data | Track and verify per system |
+| Accepting risk to bypass the law | Mandatory obligations unmet | Stop/redesign/assess law |
 
-## 30. Bài tập vận dụng
+## 30. Practice Exercises
 
-### Bài tập 1 — Email vé và bản tin
+### Exercise 1 — Ticket Email and Newsletter
 
-**Bối cảnh:** Ứng dụng thu email để gửi vé điện tử. Marketing muốn tự động gửi bản tin và nói “email đã có nên không phải thu mới”.
+**Context:** An app collects email to send e-tickets. Marketing wants to send newsletters automatically, arguing “we already have the email so we aren’t collecting anything new.”
 
-**Yêu cầu:** Viết hai purpose IDs, xác định trường cần, điều kiện cần rà soát và hành vi đúng của sender khi người dùng không chọn hoặc rút đồng ý nếu hoạt động dựa vào consent.
+**Task:** Write two purpose IDs, identify needed fields, conditions to review, and proper sender behavior when users opt out or withdraw consent if consent-based.
 
-**Gợi ý:** Không gộp email giao dịch với email tiếp thị; kiểm tra trạng thái tại thời điểm gửi và cách ngăn message trong queue.
+**Hint:** Do not merge transactional email with marketing email; verify state at send time and prevent stale queued messages.
 
-### Bài tập 2 — Nhân viên hỗ trợ tự tra cứu hồ sơ
+### Exercise 2 — Support Agent Browsing Profiles Freely
 
-**Bối cảnh:** Nhân viên có `ROLE_SUPPORT` xem được mọi tài khoản và tải danh sách bằng endpoint `/api/customers/export`, kể cả khi không được giao ticket.
+**Context:** Staff with `ROLE_SUPPORT` can view any account and download lists via `/api/customers/export`, even without an assigned ticket.
 
-**Yêu cầu:** Viết rule theo actor, purpose, resource, field, số bản ghi và thời hạn. Nêu ba integration tests.
+**Task:** Write rules covering actor, purpose, resource, fields, record count, and duration. List three integration tests.
 
-**Gợi ý:** Kiểm tra phân công ticket, tenant, quyền theo đối tượng, loại trường và hạn xuất; đừng chỉ ẩn nút Export.
+**Hint:** Enforce ticket assignment, tenant, object-level authorization, field filtering, and export limits; do not just hide the Export button.
 
-### Bài tập 3 — SDK analytics bên ngoài
+### Exercise 3 — External Analytics SDK
 
-**Bối cảnh:** Một SDK mới gửi `deviceId`, URL, email băm và sự kiện sử dụng khi splash screen tải, trước khi có thông báo/lựa chọn phù hợp.
+**Context:** A new SDK sends `deviceId`, URL, hashed email, and usage events on splash-screen load before appropriate notice/choice.
 
-**Yêu cầu:** Phân loại `ALLOW/CONDITIONAL/DENY/REVIEW_REQUIRED`; thiết kế luồng review và kiểm thử mạng.
+**Task:** Classify as `ALLOW/CONDITIONAL/DENY/REVIEW_REQUIRED`; design the review flow and network tests.
 
-**Gợi ý:** Kiểm kê payload/recipient, xác định căn cứ/điều kiện, rủi ro liên kết và phương án tổng hợp; chặn truyền trước khi đáp ứng.
+**Hint:** Inventory payload/recipients, determine basis/conditions, linkability risk, and aggregate alternatives; block transmission until satisfied.
 
-### Bài tập 4 — Dữ liệu học tập dùng huấn luyện AI
+### Exercise 4 — Learning Data Used to Train AI
 
-**Bối cảnh:** Nhóm AI muốn xuất toàn bộ tiến độ, điểm và email học viên cho mô hình bên ngoài, dù nhiệm vụ ban đầu chỉ là hiển thị tiến độ.
+**Context:** The AI team wants to export all learner progress, scores, and emails to an external model, though the original task was only displaying progress.
 
-**Yêu cầu:** Lập decision matrix theo purpose, trường, actor, bên nhận, quyền, retention và PIA/DPIA screening. Đề xuất ít nhất hai phương án ít dữ liệu.
+**Task:** Build a decision matrix covering purpose, fields, actor, recipient, rights, retention, and PIA/DPIA screening. Propose at least two lower-data alternatives.
 
-**Gợi ý:** Tránh dùng nguyên hồ sơ; cân nhắc aggregate, dữ liệu giả lập hoặc tính toán tại nguồn; xem trẻ em/dữ liệu nhạy cảm và vai trò vendor.
+**Hint:** Avoid full profiles; consider aggregation, synthetic data, or local computation; assess minors/sensitive data and vendor roles.
 
-### Bài tập 5 — Ngoại lệ khẩn cấp bị lạm dụng
+### Exercise 5 — Abused Emergency Exception
 
-**Bối cảnh:** Một nhân viên được cấp quyền đọc hồ sơ nhạy cảm để điều tra sự cố hai giờ. Sáu tháng sau, quyền vẫn hoạt động và được dùng cho tìm kiếm cá nhân.
+**Context:** An employee was granted read access to sensitive records for a two-hour incident investigation. Six months later, the permission still works and is used for personal lookups.
 
-**Yêu cầu:** Thiết kế quy tắc break-glass, TTL, evidence và xử lý vi phạm.
+**Task:** Design break-glass rules, TTL, evidence, and violation handling.
 
-**Gợi ý:** Phạm vi, thẩm quyền, lý do, tự thu hồi, giám sát, review độc lập và incident flow phù hợp.
+**Hint:** Scope, authority, rationale, auto-revocation, monitoring, independent review, and proper incident flow.
 
-### Bài tập 6 — Thời hạn lưu không rõ
+### Exercise 6 — Unclear Retention Periods
 
-**Bối cảnh:** Hồ sơ nháp, dữ liệu giao dịch, analytics và log đều được giữ vô hạn vì chưa có bộ phận nào xác nhận retention.
+**Context:** Draft profiles, transaction data, analytics, and logs are kept indefinitely because no team confirmed retention.
 
-**Yêu cầu:** Lập bảng trách nhiệm Data Owner/Privacy/Records/Engineering, phân biệt dữ liệu có nghĩa vụ lưu, đề xuất cơ chế disposal và restore.
+**Task:** Create a responsibility table for Data Owner/Privacy/Records/Engineering, distinguish data with retention obligations, and propose disposal and restore mechanisms.
 
-**Gợi ý:** Không tự bịa số ngày; xác minh nghĩa vụ, giảm dữ liệu, hạn lưu theo purpose và kiểm thử sau restore.
+**Hint:** Do not invent day counts; verify obligations, minimize data, set retention per purpose, and test post-restore behavior.
 
-### Bài tập 7 — Chia sẻ cho đối tác mới
+### Exercise 7 — Sharing With a New Partner
 
-**Bối cảnh:** Đối tác vận chuyển muốn thêm email, ngày sinh và toàn bộ lịch sử đặt hàng để “cải thiện trải nghiệm”, trong khi chỉ cần địa chỉ và kênh liên hệ cho đơn được giao.
+**Context:** A shipping partner wants to add email, date of birth, and full order history to “improve experience,” whereas only address and contact channel for the assigned order are needed.
 
-**Yêu cầu:** Viết data contract, field allowlist, object authorization và các bước review notice/căn cứ/địa bàn.
+**Task:** Write a data contract, field allowlist, object authorization, and notice/basis/geography review steps.
 
-**Gợi ý:** Đối tác không có quyền lấy tất cả chỉ vì hợp đồng hiện hữu; tách mục đích mới.
+**Hint:** A partner has no right to take everything just because an existing contract exists; separate the new purpose.
 
-### Bài tập 8 — Lỗi policy cache
+### Exercise 8 — Policy Cache Bug
 
-**Bối cảnh:** User rút đồng ý bản tin nhưng worker đọc policy/consent cache của 15 phút trước và tiếp tục gửi email.
+**Context:** A user withdraws newsletter consent, yet the worker reads a 15-minute-old policy/consent cache and keeps sending emails.
 
-**Yêu cầu:** Viết thiết kế xử lý sự kiện rút, kiểm tra tại send-time, idempotency, đối soát vendor và trạng thái phản hồi.
+**Task:** Design withdrawal event handling, send-time checks, idempotency, vendor reconciliation, and response status.
 
-**Gợi ý:** Phân biệt approved purpose policy và preference cá nhân; không dùng một cache permit cũ như bằng chứng còn hiệu lực.
+**Hint:** Separate approved purpose policies from individual preferences; never treat a stale cached permit as valid evidence.
 
-### Bài tập 9 — Sửa mục đích nhưng thiếu owner
+### Exercise 9 — Purpose Changed Without an Owner
 
-**Bối cảnh:** Product thêm tính năng phân tích vị trí, Data Owner cũ đã nghỉ, policy register vẫn hiện `APPROVED` nhưng không có review cho dữ liệu GPS.
+**Context:** Product adds location analytics, the former Data Owner left the company, and the policy register still shows `APPROVED` without any review of GPS data.
 
-**Yêu cầu:** Đề xuất governance review, cập nhật owner, mục đích và trigger khi thay đổi schema/SDK; chỉ rõ hoạt động nào phải tạm dừng.
+**Task:** Propose a governance review, owner update, purpose update, and triggers on schema/SDK changes; specify which activities must pause.
 
-**Gợi ý:** Không tự coi approval cũ áp dụng cho mọi field. Cần người nhận trách nhiệm, Legal/Privacy khi phù hợp và kiểm thử trước release.
+**Hint:** Do not assume old approval covers every field. Assign accountability, consult Legal/Privacy where appropriate, and test before release.
 
-## 31. Checklist trước khi phê duyệt hoạt động sử dụng dữ liệu
+## 31. Pre-Approval Checklist for Data Use Activities
 
-- [ ] Có **processing activity và purpose cụ thể** được chủ sở hữu nghiệp vụ xác nhận.
-- [ ] Luật và điều kiện xử lý đã được xem xét theo quốc gia, thời điểm, vai trò, ngành và loại dữ liệu áp dụng.
-- [ ] Có Data Owner, Processing Owner, Privacy Owner/đầu mối review và Technical Custodian.
-- [ ] Mỗi field có mục đích và nhu cầu cụ thể; đã xem phương án giảm thu, độ chính xác, tần suất.
-- [ ] Phân biệt dữ liệu thu trực tiếp, nhận từ bên thứ ba, suy luận và dữ liệu có khả năng liên kết.
-- [ ] Actor, operation, resource/tenant và scope của hoạt động được xác định.
-- [ ] Nội bộ chỉ truy cập dữ liệu theo nhiệm vụ; quyền theo đối tượng và trường được test.
-- [ ] Không mở mục đích mới chỉ vì dữ liệu đã nằm trong database.
-- [ ] Hoạt động analytics/AI, training, profiling hoặc quyết định tự động có review phù hợp.
-- [ ] Dữ liệu đặc biệt và nhóm dễ bị tổn thương được đánh giá điều kiện/rủi ro riêng khi cần.
-- [ ] Recipient, subprocessor, vị trí xử lý và onward transfer được kiểm kê và kiểm soát.
-- [ ] Data contract có field allowlist, purpose, authz, scope, retention và dùng tiếp.
-- [ ] Privacy notice và thông báo theo ngữ cảnh phản ánh **luồng xử lý thực tế** theo nghĩa vụ áp dụng.
-- [ ] Consent/preference (khi cần) có phạm vi, bằng chứng, khả năng rút và gate thực thi.
-- [ ] Policy registry có version, effective date, approval và review trigger.
-- [ ] Runtime PEP không coi `REVIEW_REQUIRED` hoặc thiếu policy là `PERMIT`.
-- [ ] Backend không trả entity nội bộ; DTO/projection chỉ có field đã được đánh giá.
-- [ ] Log, trace, queue, cache, warehouse, archive, backup và export đã được xem như nơi chứa dữ liệu.
-- [ ] Retention có thời hạn/tiêu chí, owner, workflow xóa và ngoại lệ cụ thể.
-- [ ] Legal hold/exception có phạm vi, thẩm quyền, thời hạn và ngày review.
-- [ ] Quyền truy cập, sửa, xóa, rút lựa chọn và xử lý yêu cầu tại bên nhận có quy trình.
-- [ ] Privacy risk screening hoặc PIA/DPIA được thực hiện khi luật/rủi ro yêu cầu.
-- [ ] Có test API, IAM, network/SDK, consent, sharing, retention và restore.
-- [ ] Audit metadata đủ giải trình nhưng không sao chép dữ liệu cá nhân thừa.
-- [ ] Có incident/violation workflow để chặn, đánh giá và khắc phục khi quy tắc bị vượt.
-- [ ] Release gate xác minh **điều kiện thật**, không chỉ có dấu `APPROVED` trong file.
-- [ ] Có người chịu trách nhiệm rà soát khi mục đích, dữ liệu, vendor, luật hoặc công nghệ thay đổi.
+- [ ] Specific **processing activity and purpose** confirmed by the business owner.
+- [ ] Laws and processing conditions reviewed per applicable country, timing, role, sector, and data type.
+- [ ] Data Owner, Processing Owner, Privacy Owner/review lead, and Technical Custodian assigned.
+- [ ] Every field has a specific purpose and necessity; options to reduce collection, precision, and frequency were reviewed.
+- [ ] Directly collected, third-party received, inferred, and linkable data are distinguished.
+- [ ] Actor, operation, resource/tenant, and activity scope are defined.
+- [ ] Internal access follows task need; object- and field-level permissions are tested.
+- [ ] No new purpose is opened solely because data already sits in the database.
+- [ ] Analytics/AI, training, profiling, or automated decision activities have appropriate review.
+- [ ] Special data and vulnerable groups received separate condition/risk assessments where needed.
+- [ ] Recipients, subprocessors, processing locations, and onward transfers are inventoried and controlled.
+- [ ] Data contract specifies field allowlist, purpose, authz, scope, retention, and reuse limits.
+- [ ] Privacy notices and contextual disclosures reflect **actual processing flows** per applicable obligations.
+- [ ] Consent/preferences (where required) have scope, evidence, withdrawal capability, and enforcement gates.
+- [ ] Policy registry tracks version, effective date, approval, and review triggers.
+- [ ] Runtime PEP does not treat `REVIEW_REQUIRED` or missing policy as `PERMIT`.
+- [ ] Backend never returns internal entities; DTOs/projections include only assessed fields.
+- [ ] Logs, traces, queues, caches, warehouses, archives, backups, and exports are treated as data locations.
+- [ ] Retention has approved periods/criteria, owner, deletion workflow, and specific exceptions.
+- [ ] Legal holds/exceptions have scope, authority, duration, and review dates.
+- [ ] Workflows exist for access, rectification, deletion, preference withdrawal, and recipient requests.
+- [ ] Privacy risk screening or PIA/DPIA completed when required by law/risk.
+- [ ] Tests cover APIs, IAM, network/SDK, consent, sharing, retention, and restores.
+- [ ] Audit metadata is sufficiently accountable without copying excessive personal data.
+- [ ] Incident/violation workflow exists to block, assess, and remediate rule breaches.
+- [ ] Release gate verifies **actual conditions**, not merely an `APPROVED` flag in a file.
+- [ ] Named owner reviews when purposes, data, vendors, laws, or technology change.
 
-## 32. Tổng kết
+## 32. Summary
 
-1. **Quy tắc sử dụng dữ liệu là cầu nối giữa mục đích nghiệp vụ, quyền của cá nhân, điều kiện pháp lý và hành vi kỹ thuật.** Có dữ liệu hoặc có quyền DB không tạo quyền sử dụng cho mọi mục đích.
-2. **Một quy tắc rõ phải có ngữ cảnh:** actor, purpose, field, operation, resource, recipient, điều kiện, thời gian và vòng đời.
-3. **Policy phải có control.** Standard, procedure, registry, DTO, authz, purpose gate, consent checks và retention jobs biến lời hứa thành hành động có thể kiểm thử.
-4. **Sử dụng thứ cấp không được tự động hợp lệ.** Analytics, quảng cáo và AI cần đánh giá mục đích/căn cứ, tính cần, minh bạch, quyền và bên nhận.
-5. **Quy tắc theo mục đích tránh hai thái cực:** xử lý quá mức khi thiếu điều kiện và ngừng sai các hoạt động có nghĩa vụ/căn cứ độc lập.
-6. **Không thể viết một policy rồi quên:** thay trường, SDK, vendor, retention, chủ thể, công nghệ hoặc luật đều có thể làm quy tắc lỗi thời.
-7. **Quản trị tốt có thể giải trình:** ai quyết định, ai thực thi, ai kiểm tra, dữ liệu thực sự đã đi đâu và người có dữ liệu thực hiện quyền như thế nào.
+1. **Data use rules bridge business purpose, individual rights, legal conditions, and technical behavior.** Holding data or having DB access does not confer permission to use it for every purpose.
+2. **A clear rule carries context:** actor, purpose, fields, operation, resource, recipient, conditions, duration, and lifecycle.
+3. **Policies need controls.** Standards, procedures, registries, DTOs, authz, purpose gates, consent checks, and retention jobs turn promises into testable behavior.
+4. **Secondary use is never automatically valid.** Analytics, ads, and AI require evaluating purpose/basis, necessity, transparency, rights, and recipients.
+5. **Per-purpose rules avoid two extremes:** over-processing when conditions are missing, and wrongly shutting down activities with independent obligations/bases.
+6. **You cannot write a policy and forget it:** changing fields, SDKs, vendors, retention, subjects, technology, or laws can render rules obsolete.
+7. **Good governance is accountable:** who decided, who enforced, who tested, where data actually went, and how individuals exercise their rights.
 
-> **Câu hỏi design review cuối bài:** “Đối với *trường dữ liệu này*, ai được dùng, cho *mục đích cụ thể nào*, dựa trên điều kiện và quyết định gì, có thể gửi sang đâu, được giữ bao lâu, người có dữ liệu thực hiện quyền bằng cách nào — và **bằng chứng kỹ thuật nào** cho thấy hệ thống thực sự tuân thủ những giới hạn đó?”
+> **Closing Design Review Question:** “For *this data field*, who may use it, for *which specific purpose*, under what conditions and decisions, where may it be sent, how long is it kept, how do data subjects exercise their rights — and **what technical evidence** proves the system truly enforces those boundaries?”

@@ -1,601 +1,601 @@
 # Data tokenization
 
-## 1. Token hóa dữ liệu giải quyết yêu cầu bảo mật nào?
+## 1. What security requirements does data tokenization address?
 
-Data tokenization là việc thay một giá trị dữ liệu cần bảo vệ bằng một giá trị đại diện, gọi là token, để các thành phần được phép vẫn thực hiện công việc mà không cần thường xuyên tiếp xúc với dữ liệu gốc.
+Data tokenization is replacing a protected data value with a representative value, called a token, so authorized components can still perform their work without routinely touching the original data.
 
-Ví dụ, hệ thống quản lý đơn hàng có thể lưu một mã đại diện cho số điện thoại. Hệ thống báo cáo chỉ cần mã đó để đếm số khách hàng quay lại. Dịch vụ giao hàng mới cần lấy lại số điện thoại, trong một nghiệp vụ đã được cấp quyền.
+For example, an order management system can store a representative code for a phone number. A reporting system needs only that code to count returning customers. Only the delivery service needs to recover the phone number, within an authorized business operation.
 
-Mục tiêu bảo mật không phải chỉ là “dữ liệu trông khác đi”. Mục tiêu là giảm số nơi nhìn thấy dữ liệu gốc, giới hạn khả năng khôi phục hoặc suy ra dữ liệu, và kiểm soát những cách token được sử dụng.
+The security goal is not simply “making data look different.” The goal is to reduce the number of places exposed to original data, limit recovery or inference of the data, and control how tokens are used.
 
-Trong phạm vi thiết kế yêu cầu bảo mật, cần trả lời được:
+Within security requirements design, it must answer:
 
-- Trường dữ liệu nào cần được thay thế, ở những đường vào và đầu ra nào?
-- Thành phần nào được nhìn thấy dữ liệu gốc, thành phần nào chỉ được giữ token?
-- Token có cho phép nối các bản ghi của cùng một người không? Trong phạm vi nào?
-- Ai được chuyển token trở lại dữ liệu gốc, cho mục đích gì?
-- Nếu mất kho ánh xạ hoặc khóa, hệ thống chấp nhận mất khả năng nào?
-- Kiểm thử và bằng chứng nào chứng minh dữ liệu gốc không đi vào nơi bị cấm?
+- Which data fields must be replaced, on which inbound and outbound paths?
+- Which components may see original data, and which may hold only tokens?
+- Does the token allow linking records of the same person? Within what scope?
+- Who is allowed to convert tokens back to original data, and for what purpose?
+- If the mapping vault or key is lost, what capability loss does the system accept?
+- What tests and evidence prove original data does not enter prohibited locations?
 
-Thuật ngữ tokenization có thể được dùng cho các cơ chế khác nhau. Chẳng hạn, một nền tảng bảo vệ dữ liệu có thể gọi cả phép biến đổi mật mã hai chiều và HMAC một chiều là cách tạo token. Vì vậy, yêu cầu phải ghi rõ khả năng khôi phục và liên kết, thay vì suy từ tên tính năng. [Tài liệu Pseudonymization của Google Cloud](https://docs.cloud.google.com/sensitive-data-protection/docs/pseudonymization).
+The term tokenization can apply to different mechanisms. For instance, a data protection platform might refer to both reversible cryptographic transformations and one-way HMAC as token-generation methods. Therefore, requirements must state recoverability and linkability explicitly rather than inferring them from feature names. [Google Cloud Pseudonymization documentation](https://docs.cloud.google.com/sensitive-data-protection/docs/pseudonymization).
 
-**Token dữ liệu trong bài này không phải access token hay refresh token dùng để xác thực.** Dù vậy, nếu một API cho phép người giữ token thực hiện hành động mà không kiểm tra quyền bổ sung, token dữ liệu có thể trở thành một phương tiện cấp quyền trên thực tế. Thiết kế phải nhận diện trường hợp đó.
+**Data tokens in this lesson are not access tokens or refresh tokens used for authentication.** Nevertheless, if an API lets a token holder perform actions without additional permission checks, a data token can become a de facto authorization credential. The design must identify that case.
 
-## 2. Phân biệt với những cách bảo vệ dữ liệu gần giống
+## 2. Distinguish from similar data protection approaches
 
-| Cơ chế | Điều nó thực hiện | Giới hạn cần thể hiện trong yêu cầu |
+| Mechanism | What it does | Limits to express in requirements |
 | --- | --- | --- |
-| Token hóa có kho ánh xạ | Thay dữ liệu bằng mã đại diện; kho lưu liên hệ để tra lại | Kho và đường tra lại trở thành tài sản đặc biệt nhạy cảm |
-| Biến đổi mật mã có thể đảo | Tạo giá trị thay thế có thể khôi phục khi có khóa và ngữ cảnh thích hợp | Quyền giữ khóa và sử dụng dịch vụ khôi phục quyết định mức bảo vệ |
-| Băm không khóa | Tạo giá trị băm từ đầu vào | Với miền đầu vào dễ đoán, có thể thử các ứng viên và so sánh |
-| HMAC làm định danh thay thế | Dùng khóa bí mật để tạo giá trị đối chiếu theo thiết kế | Không có thao tác giải mã; khóa hoặc API tính token bị lạm dụng vẫn có thể hỗ trợ dò ứng viên |
-| Masking khi hiển thị | Che một phần hoặc toàn bộ giá trị ở giao diện | Dữ liệu đầy đủ có thể vẫn có trong API, HTML, log hoặc cơ sở dữ liệu |
-| Mã hóa khi lưu trữ | Bảo vệ nội dung lưu bằng khóa | Ứng dụng có quyền giải mã vẫn có thể đọc và phát tán dữ liệu gốc |
-| Ẩn danh hóa | Hướng tới hạn chế khả năng nhận diện trong ngữ cảnh đánh giá cụ thể | Không được kết luận đã ẩn danh chỉ vì đã thay một trường bằng token |
+| Vault-based tokenization | Replaces data with a representative code; vault stores mapping for lookup | Vault and lookup path become highly sensitive assets |
+| Reversible cryptographic transform | Produces a substitute value recoverable with appropriate key and context | Key custody and recovery-service permissions determine protection level |
+| Unkeyed hashing | Computes hash value from input | With predictable input domains, candidates can be tested and compared |
+| HMAC as substitute identifier | Uses a secret key to produce matchable values per design | No decryption operation; compromised key or token-compute API still aids candidate probing |
+| Display masking | Hides part or all of a value in the UI | Full data may still reside in APIs, HTML, logs, or databases |
+| Encryption at rest | Protects stored content with a key | Applications authorized to decrypt can still read and propagate original data |
+| Anonymization | Aims to limit identifiability within a specific assessed context | Must not conclude data is anonymous just because a field was replaced by a token |
 
-Các cơ chế có thể kết hợp. Kho ánh xạ vẫn có thể cần mã hóa khi lưu trữ; giao diện nhận dữ liệu gốc hợp lệ vẫn có thể cần masking. Mỗi cơ chế phải gắn với một rủi ro và một điều kiện kiểm chứng riêng.
+Mechanisms can be combined. A mapping vault may still require encryption at rest; UIs validly receiving original data may still require masking. Each mechanism must tie to a specific risk and verification condition.
 
-### Token hóa không tự xóa khả năng nhận diện
+### Tokenization does not automatically remove identifiability
 
-Một bảng chỉ giữ token khách hàng, thời điểm giao dịch, vị trí và các hành vi hiếm vẫn có thể cho phép liên kết với thông tin khác.
+A table holding only customer tokens, transaction timestamps, locations, and rare behaviors can still enable linking with other information.
 
-Nếu cùng một token xuất hiện ổn định ở nhiều hệ thống, người có các tập dữ liệu đó có thể nối bản ghi mà không biết tên thật. Đây có thể là tính năng cần thiết cho báo cáo, đồng thời là rủi ro cần giới hạn.
+If the same token appears stably across multiple systems, someone holding those datasets can join records without knowing real names. This can be a necessary feature for reporting while simultaneously being a risk to constrain.
 
-Yêu cầu nên chỉ ra dữ liệu phụ nào còn được giữ, ai có thể kết hợp chúng và mục tiêu giảm nhận diện nào cần đánh giá. Không dùng câu “đã token hóa nên có thể chia sẻ công khai” làm tiêu chí chấp nhận.
+Requirements should state what auxiliary data remains, who can combine it, and which re-identification reduction goals need evaluation. Do not use “tokenized so safe to share publicly” as an acceptance criterion.
 
-## 3. Bắt đầu từ luồng dữ liệu và mô hình đe dọa
+## 3. Start from data flows and threat model
 
-Giả sử nền tảng có ba nhóm chức năng:
+Suppose a platform has three functional groups:
 
-1. Dịch vụ hồ sơ tiếp nhận thông tin liên hệ của khách hàng.
-2. Hệ thống đơn hàng lưu quan hệ giữa đơn hàng và khách hàng.
-3. Dịch vụ thực hiện giao hàng cần dùng thông tin liên hệ tại thời điểm giao.
+1. Profile service ingests customer contact information.
+2. Order system stores relationships between orders and customers.
+3. Delivery service needs contact info at delivery time.
 
-Bộ phận phân tích chỉ cần đếm khách quay lại, không cần số điện thoại. Nhân viên hỗ trợ chỉ được xem thông tin trong những yêu cầu hỗ trợ thuộc phạm vi được phân công.
+Analytics only needs returning-customer counts, not phone numbers. Support staff may view info only within assigned support cases.
 
-### 3.1. Tài sản và ranh giới tin cậy
+### 3.1. Assets and trust boundaries
 
-Cần lập danh sách ít nhất các tài sản sau:
+List at least these assets:
 
-- Dữ liệu gốc và mọi bản sao tạm thời.
-- Token, namespace của token và siêu dữ liệu đi kèm.
-- Kho ánh xạ, chỉ mục phục vụ tìm kiếm và bản sao lưu.
-- Khóa mật mã nếu cơ chế sử dụng khóa.
-- Danh tính dịch vụ, chính sách truy cập và quyền vận hành.
-- Sự kiện, log, trace, hàng đợi lỗi, tệp xuất và dữ liệu khôi phục.
+- Original data and any temporary copies.
+- Tokens, token namespaces, and accompanying metadata.
+- Mapping vault, search indexes, and backups.
+- Cryptographic keys if the mechanism uses keys.
+- Service identities, access policies, and operational permissions.
+- Events, logs, traces, error queues, export files, and recovery data.
 
-Một sơ đồ khái niệm cho mô hình có kho:
+A conceptual diagram for a vault-backed model:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu được phép"] --> B["Điểm tiếp nhận và token hóa"]
-    B --> C["Kho ánh xạ được bảo vệ"]
-    B --> D["Dữ liệu nghiệp vụ chỉ chứa token"]
-    D --> E["Báo cáo trong phạm vi được phép"]
-    F["Dịch vụ nghiệp vụ cần dữ liệu gốc"] --> G["Kiểm tra danh tính, quyền và mục đích"]
+    A["Authorized data source"] --> B["Ingestion and tokenization boundary"]
+    B --> C["Protected mapping vault"]
+    B --> D["Business data containing tokens only"]
+    D --> E["Reporting within authorized scope"]
+    F["Business service needing original data"] --> G["Verify identity, permissions, and purpose"]
     G --> C
     C --> F
 ~~~
 
-Mũi tên thể hiện luồng được thiết kế, không tự chứng minh có kiểm soát bảo mật. Đường từ dịch vụ nghiệp vụ tới kho phải được bảo vệ và kiểm chứng như một API nhạy cảm.
+Arrows depict the designed flow; they do not prove security controls exist. The path from business service to vault must be protected and verified like a sensitive API.
 
-### 3.2. Từ đe dọa đến kết quả cần đạt
+### 3.2. From threats to required outcomes
 
-| Đe dọa | Tác động | Kết quả yêu cầu cần hướng tới |
+| Threat | Impact | Outcome requirements must target |
 | --- | --- | --- |
-| Bản sao cơ sở dữ liệu báo cáo bị lấy cắp | Lộ dữ liệu gốc hoặc liên kết hồ sơ ngoài dự kiến | Không chứa trường gốc bị cấm; phạm vi liên kết token được giới hạn |
-| Dịch vụ đơn hàng bị chiếm | Kẻ tấn công gọi khôi phục dữ liệu hàng loạt | Danh tính này không có quyền detokenize; quyền đọc đơn không kéo theo quyền đọc dữ liệu gốc |
-| Người dùng đổi tenant trong request | Tra token của tổ chức khác | Kiểm tra tenant từ ngữ cảnh đáng tin cậy tại phía phục vụ |
-| Người có quyền gọi tokenize nhập nhiều ứng viên | Xây bảng đối chiếu số điện thoại với token | Giới hạn mục đích, phạm vi, tần suất và các đầu ra cho phép |
-| Dữ liệu gốc nằm trong trace hoặc hàng đợi lỗi | Vượt qua ranh giới token hóa | Bảo vệ cả đường lỗi, retry và vận hành |
-| Hai giá trị khác nhau nhận cùng mã đại diện | Gắn nhầm thông tin giữa chủ thể | Phát hiện va chạm và bảo toàn ánh xạ theo hợp đồng |
-| Khôi phục bản sao lưu cũ | Token bị ngừng hoặc ánh xạ đã xóa hoạt động lại | Đối soát trạng thái vòng đời trước khi mở lại dịch vụ |
-| Dịch vụ token hóa không sẵn sàng | Đường dự phòng lưu dữ liệu gốc vào bảng bị cấm | Từ chối hoặc đệm trong vùng đã được phê duyệt, không âm thầm hạ mức bảo vệ |
+| Reporting database copy is stolen | Original data leaked or profiles linked unexpectedly | Contains no forbidden original fields; token linkage scope is bounded |
+| Order service is compromised | Attacker invokes bulk data recovery | That identity lacks detokenize permission; order read rights do not imply original-data read rights |
+| User alters tenant in request | Looks up tokens from another organization | Server checks tenant from trusted context |
+| Caller with tokenize permission submits many candidates | Builds lookup table of phone numbers to tokens | Restrict purpose, scope, rate, and permitted outputs |
+| Original data appears in traces or error queues | Bypasses tokenization boundary | Protect error paths, retries, and operations too |
+| Two distinct values receive the same code | Misattaches data between subjects | Collision detection and mapping preservation per contract |
+| Old backup is restored | Deactivated tokens or deleted mappings work again | Reconcile lifecycle state before reopening service |
+| Tokenization service unavailable | Fallback writes original data into forbidden table | Reject or buffer in approved zone; never silently downgrade protection |
 
-Đối với mỗi rủi ro, cần xác định điểm thực thi, owner và bằng chứng. Một yêu cầu chỉ ghi “dùng tokenization” chưa cho biết rủi ro nào thực sự được giảm.
+For each risk, specify the enforcement point, owner, and evidence. A requirement stating only “use tokenization” does not show which risk is actually mitigated.
 
-## 4. Chọn đặc tính của token trước khi chọn sản phẩm
+## 4. Choose token properties before choosing a product
 
-### 4.1. Khả năng khôi phục
+### 4.1. Recoverability
 
-**Token có thể khôi phục:** hệ thống có đường hợp lệ để lấy lại dữ liệu gốc, bằng kho ánh xạ hoặc cơ chế mật mã phù hợp. Yêu cầu phải bao phủ cả quyền gọi đường đó và quyền truy cập trực tiếp dữ liệu hoặc khóa phía sau.
+**Recoverable tokens:** the system has a valid path to retrieve original data via a mapping vault or appropriate cryptography. Requirements must cover both permission to call that path and direct access to underlying data or keys.
 
-**Token một chiều:** thiết kế không cung cấp thao tác đảo để trả dữ liệu gốc. Tuy nhiên, nếu vẫn giữ một bảng nguồn cùng token hoặc vẫn có thể dò đầu vào qua API, hệ thống có thể còn cách liên kết với danh tính. “Một chiều” của phép biến đổi không phải cam kết rằng toàn bộ hệ thống không thể nhận diện.
+**One-way tokens:** the design provides no reverse operation returning original data. However, if a source table still holds tokens alongside original values or an API allows probing inputs, linkage to identity may remain. A “one-way” transform is not a guarantee that the entire system prevents identification.
 
-Trước khi yêu cầu không thể khôi phục, cần xác định nghiệp vụ có còn cần gửi thông báo, giao hàng, hỗ trợ hoặc sửa dữ liệu hay không. Không gọi một thiết kế là một chiều nếu nó vẫn duy trì một bảng đảo được sử dụng thường xuyên.
+Before requiring irreversibility, confirm whether the business still needs to send notices, deliver orders, support users, or correct data. Do not call a design one-way if it still maintains a regularly queried reverse lookup table.
 
-### 4.2. Tính ổn định và khả năng nối dữ liệu
+### 4.2. Stability and linkability
 
-Cùng một đầu vào có thể được thiết kế để:
+The same input can be designed to:
 
-- Có cùng token trong một tập dữ liệu và một mục đích.
-- Có token khác nhau giữa các tenant hoặc các mục đích.
-- Nhận token mới mỗi lần xuất hiện.
+- Produce the same token within one dataset and purpose.
+- Produce different tokens across tenants or purposes.
+- Receive a new token on every occurrence.
 
-Không được suy rằng token ngẫu nhiên luôn không ổn định. Dịch vụ có thể sinh mã ngẫu nhiên lần đầu rồi tái sử dụng ánh xạ đó khi cùng giá trị xuất hiện lại.
+Do not assume random tokens are always unstable. A service can generate a random code on first encounter and reuse that mapping when the same value recurs.
 
-Ngược lại, một phép biến đổi xác định có thể tạo mã khác nhau khi thay đổi ngữ cảnh hoặc khóa. Đặc tính “xác định” phải được mô tả cùng miền áp dụng.
+Conversely, a deterministic transform can yield different codes when context or keys change. “Deterministic” must be described alongside its domain of applicability.
 
-Ví dụ hợp đồng cho báo cáo:
+Example contract for reporting:
 
 ~~~text
-Trong cùng tenant và cùng mục đích analytics_customer:
-    cùng giá trị đã chuẩn hóa -> cùng token đang được sử dụng
+Within the same tenant and same purpose analytics_customer:
+    same normalized value -> same active token
 
-Giữa hai mục đích analytics_customer và delivery_contact:
-    không dùng chung ánh xạ token
+Between two purposes analytics_customer and delivery_contact:
+    do not share token mappings
 
-Giữa hai tenant:
-    không có API nối token hoặc tra ánh xạ xuyên tenant cho caller thông thường
+Between two tenants:
+    no cross-tenant token-joining or mapping-lookup API for normal callers
 ~~~
 
-Các điều kiện này cần được thực thi bằng cơ chế phù hợp. Thêm tên tenant vào một cột nhưng vẫn dùng cùng token toàn cục không tự ngăn người có hai tập dữ liệu nối chúng lại.
+These conditions must be enforced by appropriate mechanisms. Adding a tenant name column while still sharing a global token does not stop someone holding two datasets from joining them.
 
-### 4.3. Định dạng và không gian token
+### 4.3. Token format and space
 
-Token phải phù hợp schema, độ dài và ký tự mà hệ thống xử lý. Nhưng giữ nguyên định dạng dữ liệu gốc có thể làm giảm không gian giá trị hoặc giữ lại đặc điểm dễ liên kết.
+Tokens must fit the schemas, lengths, and characters handled by the system. Yet preserving original format can shrink the value space or retain linkable traits.
 
-Yêu cầu cần phân biệt:
+Requirements must distinguish:
 
-- Cần đúng độ dài để tương thích hệ thống cũ.
-- Cần giữ tiền tố phục vụ định tuyến.
-- Cần giữ một phần dữ liệu cho người vận hành nhận biết.
-- Chỉ cần một mã đại diện không tiết lộ dữ liệu.
+- Needing exact length for legacy compatibility.
+- Needing a routing prefix preserved.
+- Needing part of the data kept for operator recognition.
+- Needing only an opaque representative code that discloses no data.
 
-Mỗi phần được giữ lại là thông tin có thể lộ. Nếu giữ đuôi số điện thoại, phải ghi rõ bên nào được xem, lý do và rủi ro kết hợp với dữ liệu khác.
+Every retained portion is potentially leaked info. If keeping phone-number suffixes, specify who sees them, why, and combination risks with other data.
 
-Một token có hình thức giống dữ liệu thật cũng có thể bị hệ thống phía sau hiểu nhầm. Cần quy tắc phân biệt loại dữ liệu và ngăn gửi token vào kênh liên lạc như thể đó là số điện thoại thật.
+A token shaped like real data can also be misread by downstream systems. Define type-distinction rules and prevent sending tokens into contact channels as if they were real phone numbers.
 
-## 5. Hai mô hình kiến trúc và các nghĩa vụ đi kèm
+## 5. Two architectural models and their obligations
 
-### 5.1. Token ngẫu nhiên có kho ánh xạ
+### 5.1. Random tokens with a mapping vault
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
 (namespace, token)
-    -> dữ liệu gốc được bảo vệ
-    -> tenant, mục đích, loại dữ liệu
-    -> trạng thái và phiên bản
-    -> thông tin vòng đời cần thiết
+    -> protected original data
+    -> tenant, purpose, data type
+    -> status and version
+    -> required lifecycle metadata
 ~~~
 
-Dịch vụ sinh mã từ nguồn ngẫu nhiên phù hợp, kiểm tra ràng buộc duy nhất và lưu ánh xạ. Nếu chính sách cần token ổn định, dịch vụ còn phải nhận ra giá trị đã có trong đúng namespace mà không phơi bày thêm dữ liệu qua chỉ mục.
+The service generates codes from an appropriate random source, checks uniqueness constraints, and stores mappings. If policy requires stable tokens, it must also recognize existing values in the right namespace without exposing extra data via indexes.
 
-Các yêu cầu quan trọng:
+Key requirements:
 
-- Không dùng số thứ tự dễ đoán nếu yêu cầu dựa vào độ khó đoán của token.
-- Chọn không gian token theo số lượng phát hành, tuổi thọ và mức rủi ro va chạm.
-- Có ràng buộc duy nhất và xử lý va chạm trước khi trả thành công.
-- Chỉ trả token sau khi ánh xạ cần thiết đã được ghi bền.
-- Không để lỗi ghi kho tạo token đã trả cho caller nhưng không thể giải nghĩa theo hợp đồng.
-- Bảo vệ mọi chỉ mục có thể nối giá trị gốc với token.
-- Giới hạn truy cập kho, bản sao và đường xuất dữ liệu.
+- Do not use predictable sequence numbers if requirements rely on token unpredictability.
+- Size the token space for issuance volume, lifetime, and collision risk.
+- Enforce uniqueness constraints and handle collisions before returning success.
+- Return a token only after the required mapping is durably persisted.
+- Never let a store write failure leave a token returned to the caller yet unresolvable under the contract.
+- Protect every index that could link original values to tokens.
+- Restrict access to the vault, copies, and export paths.
 
-Độ khó đoán không thay thế phân quyền. Một token ngẫu nhiên bị lộ từ tệp xuất vẫn có thể bị dùng để yêu cầu dữ liệu nếu API chỉ kiểm tra token tồn tại.
+Unpredictability does not replace authorization. A random token leaked in an export file can still be used to request data if the API only checks token existence.
 
-Với yêu cầu ổn định, hai request đồng thời cho cùng đầu vào cần có kết quả nhất quán trong phạm vi đã định. Với yêu cầu tạo token mới mỗi lần, hệ thống không được tự gom các request khác nhau chỉ vì giá trị gốc giống nhau. Chính sách retry phải phân biệt lỗi lặp của cùng thao tác với một thao tác nghiệp vụ mới.
+With stability requirements, two concurrent requests for the same input must produce consistent results within the defined scope. With single-use token-creation requirements, the system must not merge distinct requests just because original values match. Retry policies must distinguish retrying a failed operation from a new business operation.
 
-### 5.2. Token được tạo bằng biến đổi mật mã
+### 5.2. Cryptographically generated tokens
 
-Thiết kế có thể tạo giá trị đại diện từ dữ liệu, khóa và ngữ cảnh, thay vì lưu một ánh xạ riêng cho từng giá trị.
+Designs can derive representative values from data, keys, and context instead of storing per-value mappings.
 
-Yêu cầu phải chỉ rõ:
+Requirements must specify:
 
-- Phép biến đổi có thể đảo hay một chiều.
-- Cách tách miền giữa tenant, trường dữ liệu và mục đích.
-- Thành phần nào được dùng khóa; thành phần nào chỉ được gọi một thao tác được kiểm soát.
-- Thông tin phiên bản và ngữ cảnh cần giữ để xử lý token về sau.
-- Hành vi khi khóa mất, bị ngừng sử dụng, bị xâm phạm hoặc được thay thế.
-- Hành vi với token bị sửa đổi, sai ngữ cảnh hoặc sai định dạng.
+- Whether the transform is reversible or one-way.
+- Domain separation across tenants, data fields, and purposes.
+- Which components hold keys vs. which only invoke a controlled operation.
+- Version and context metadata needed to handle tokens later.
+- Behavior when keys are lost, deactivated, compromised, or rotated.
+- Behavior on tampered, mis-contextualized, or malformed tokens.
 
-Việc không có bảng ánh xạ từng giá trị không có nghĩa hệ thống không giữ trạng thái hoặc không cần kiểm soát truy cập. Kho khóa, chính sách, dữ liệu nguồn và bản sao lưu vẫn có thể quyết định khả năng tái nhận diện.
+Lacking a per-value mapping table does not mean the system is stateless or needs no access control. Key stores, policies, source data, and backups can still determine re-identification capability.
 
-Không tự ghép các phép biến đổi hoặc tự thiết kế thuật toán chỉ để khớp schema cũ. Khi ràng buộc định dạng xung đột với mục tiêu bảo vệ, yêu cầu cần làm rõ ưu tiên và phần rủi ro phải được đánh giá.
+Do not stitch transforms together or invent custom algorithms just to match legacy schemas. When format constraints conflict with protection goals, requirements must clarify priorities and evaluate residual risk.
 
-### 5.3. Đừng chọn cơ chế trước khi chốt tính chất cần đạt
+### 5.3. Do not pick a mechanism before locking required properties
 
-| Nhu cầu nghiệp vụ | Tính chất phải đặc tả | Điểm phải xem xét |
+| Business need | Property to specify | Aspects to examine |
 | --- | --- | --- |
-| Đếm khách hàng quay lại | Token ổn định trong miền báo cáo | Liên kết ngoài miền, thay đổi phiên bản và dữ liệu phụ |
-| Giao hàng theo đơn | Khôi phục có kiểm soát | Quyền theo đơn, tenant, trạng thái nghiệp vụ và mục đích |
-| Xuất dữ liệu cho bên nhận khác | Token theo phạm vi bên nhận | Bên nhận có nguồn nào để nối với danh tính hay không |
-| Giữ schema cũ | Giới hạn định dạng cụ thể | Không gian token, phân biệt dữ liệu thật và token, tính toàn vẹn |
-| Không cần biết lại dữ liệu gốc | Không cung cấp đường đảo trong thiết kế | Bản sao nguồn, bảng liên kết và khả năng dò ứng viên |
-| Ngừng sử dụng từng token | Trạng thái và thời hạn có hiệu lực | Token có thể được giải mã offline hoặc còn trong cache không |
+| Count returning customers | Stable token in reporting domain | Cross-domain linkage, versioning, auxiliary data |
+| Deliver orders | Controlled recovery | Permissions by order, tenant, business status, purpose |
+| Export to external recipient | Recipient-scoped token | Whether recipient has external sources to link identities |
+| Keep legacy schema | Specific format constraints | Token space, real-vs-token distinction, integrity |
+| Never recover original data | No reverse path in design | Source copies, join tables, candidate probing |
+| Revoke individual tokens | Status and effective lifetime | Whether tokens can be decrypted offline or remain cached |
 
-Nếu mọi consumer đều được giữ khóa để đảo token offline, một yêu cầu vô hiệu hóa riêng một token trong 60 giây cần thêm cơ chế và ranh giới thực thi. Chỉ thay trạng thái ở một API trung tâm không chứng minh các consumer đó đã dừng khôi phục.
+If every consumer holds keys to reverse tokens offline, requiring single-token revocation within 60 seconds needs extra mechanisms and enforcement boundaries. Updating status at a central API does not prove those consumers stopped recovering values.
 
-## 6. Đặc tả miền dữ liệu và quy tắc chuẩn hóa
+## 6. Specify data domains and normalization rules
 
-Token hóa chính xác phải bảo toàn đúng ý nghĩa của dữ liệu. Hai cách viết có thể cùng chỉ một thông tin, hoặc có thể là hai thông tin khác nhau.
+Accurate tokenization must preserve data semantics. Two spellings might mean the same info, or two different pieces of info.
 
-Ví dụ, việc bỏ dấu phân cách trong một mã có thể hợp lệ với loại mã này nhưng sai với loại mã khác. Không được mặc định mọi chuỗi đều có thể đổi thành chữ thường, bỏ khoảng trắng hoặc bỏ số 0 đầu.
+For example, stripping separators may be valid for one code type and wrong for another. Never assume all strings can be lowercased, trimmed of spaces, or stripped of leading zeros.
 
-Yêu cầu chuẩn hóa cần ghi rõ:
+Normalization requirements must state:
 
-1. Loại và encoding của đầu vào.
-2. Dạng nào được chấp nhận, bị từ chối hoặc được chuyển đổi.
-3. Quy tắc xác định hai giá trị tương đương.
-4. Cách xử lý dữ liệu thiếu, null, chuỗi rỗng và giá trị không hợp lệ.
-5. Phiên bản quy tắc và cách chuyển dữ liệu khi quy tắc thay đổi.
+1. Input type and encoding.
+2. Forms accepted, rejected, or converted.
+3. Rules defining equivalence of two values.
+4. Handling of missing data, null, empty strings, and invalid values.
+5. Rule versioning and migration when rules change.
 
-Chỉ thêm trường policy_version mà không cố định cách chọn và áp dụng quy tắc không đủ. Hai dịch vụ dùng hai phiên bản chuẩn hóa khác nhau có thể tạo các liên kết sai hoặc làm báo cáo mất tính nhất quán.
+Merely adding a `policy_version` field without pinning rule selection and enforcement is insufficient. Two services using different normalization versions can create false linkages or corrupt report consistency.
 
-### Tính duy nhất không đồng nghĩa danh tính của một người
+### Uniqueness does not equal a person's identity
 
-Cùng một số điện thoại có thể được nhiều người dùng chung hoặc được cấp lại theo thời gian. Token của giá trị đó không tự trở thành định danh vĩnh viễn của một con người.
+The same phone number can be shared by multiple people or reassigned over time. A token for that value does not become a permanent identifier of one human being.
 
-Nếu nghiệp vụ muốn nối theo khách hàng, cần định nghĩa thực thể khách hàng và vòng đời quan hệ của thực thể với dữ liệu liên hệ. Không dùng token của một trường làm kết luận “hai hồ sơ là cùng một người” khi chưa có căn cứ nghiệp vụ.
+If the business wants to link by customer, define the customer entity and the lifecycle of its relationship to contact data. Do not use one field's token to conclude “two profiles are the same person” without business basis.
 
-### Chỉ mục tìm kiếm cũng là một phần của thiết kế
+### Search indexes are also part of the design
 
-Nếu cần tìm theo dữ liệu gốc, hệ thống có thể có thêm chỉ mục hoặc dịch vụ đối chiếu. Đường này có thể làm lộ việc một giá trị tồn tại hoặc tạo mối nối tới token.
+If lookup by original data is needed, the system may have an index or matching service. That path can reveal whether a value exists or link back to tokens.
 
-Không gọi chỉ mục đó là dữ liệu kỹ thuật để loại khỏi phạm vi bảo vệ. Cần áp dụng phân quyền, tách miền và giới hạn lạm dụng như với các đường có thể tái nhận diện khác.
+Do not call that index “technical data” to exclude it from protection scope. Apply authorization, domain separation, and abuse limits just as for other re-identifying paths.
 
-## 7. Phân quyền tokenize, detokenize và sử dụng token
+## 7. Authorizing tokenization, detokenization, and token use
 
-### 7.1. Tách quyền theo hành động
+### 7.1. Separate permissions by action
 
-Quyền đọc bản ghi chứa token, quyền tạo token và quyền khôi phục dữ liệu gốc là ba quyền khác nhau.
+Reading records with tokens, creating tokens, and recovering original data are three distinct permissions.
 
-| Actor | Quyền cần trong ví dụ | Quyền không được suy ra tự động |
+| Actor | Permission needed in example | Permission not automatically inferred |
 | --- | --- | --- |
-| Dịch vụ đơn hàng | Lưu token liên quan đến đơn | Đọc dữ liệu gốc của mọi khách hàng |
-| Hệ thống báo cáo | Đọc token trong tập báo cáo được cấp | Gọi detokenize hoặc truy cập kho |
-| Dịch vụ giao hàng | Khôi phục thông tin cho đơn đang được phép xử lý | Tra token tùy ý hoặc xuất cả kho |
-| Nhân viên hỗ trợ | Xem thông tin theo hồ sơ được phân công | Khôi phục hàng loạt bằng tài khoản cá nhân |
-| Nhân sự vận hành | Quản lý sức khỏe dịch vụ theo vai trò | Đọc toàn bộ dữ liệu gốc chỉ vì có quyền xem log |
-| Tác vụ quản trị dữ liệu | Chuyển phiên bản hoặc xử lý vòng đời đã được duyệt | Dùng quyền quản trị như đường đọc dữ liệu thường xuyên |
+| Order service | Store tokens tied to orders | Read original data for all customers |
+| Reporting system | Read tokens in granted report sets | Call detokenize or access vault |
+| Delivery service | Recover info for orders eligible for processing | Arbitrary token lookup or full-vault export |
+| Support staff | View info per assigned cases | Bulk recovery via personal accounts |
+| Operations staff | Manage service health per role | Read all original data just from log access |
+| Data governance job | Migrate versions or run approved lifecycle tasks | Use admin privileges as routine data-read path |
 
-Đối với hệ thống nhiều tenant, tenant dùng để quyết định quyền phải được xác lập từ danh tính và quan hệ được kiểm chứng. Trường tenant_id do caller gửi chỉ là dữ liệu yêu cầu, không phải bằng chứng quyền sở hữu.
+In multi-tenant systems, the tenant used for permission checks must come from verified identity and relationships. A caller-supplied `tenant_id` is request data, not proof of ownership.
 
-### 7.2. Mục đích là một điều kiện phải được kiểm chứng
+### 7.2. Purpose is a condition that must be verified
 
-API có trường purpose không có nghĩa đã kiểm soát được mục đích sử dụng. Caller có thể tự khai một giá trị hợp lệ nhưng không có nghiệp vụ tương ứng.
+An API having a `purpose` field does not mean purpose is enforced. Callers can send a valid value without a corresponding business operation.
 
-Đối với yêu cầu khôi phục thông tin giao hàng, cần kiểm tra được:
+For delivery-info recovery requests, verify:
 
-- Danh tính gọi thuộc dịch vụ được phép.
-- Đơn hàng nằm trong tenant và phạm vi mà dịch vụ được giao.
-- Token đang được ràng buộc với đối tượng nghiệp vụ được phép.
-- Trạng thái đơn hàng cho phép thao tác đó.
-- Trường dữ liệu được trả về nằm trong tập tối thiểu cần dùng.
+- Calling identity belongs to an authorized service.
+- Order sits within the tenant and scope assigned to that service.
+- Token is bound to the authorized business object.
+- Order state permits that operation.
+- Returned fields stay within the minimal set needed.
 
-Việc gắn purpose vào token hoặc request chỉ có giá trị khi bên phục vụ áp dụng chính sách đáng tin cậy cho nó.
+Attaching `purpose` to a token or request has value only when the server enforces a trustworthy policy on it.
 
-### 7.3. Token không thay thế kiểm tra quyền trên tài nguyên
+### 7.3. Tokens do not replace resource-level authorization
 
-Một request biết token của khách hàng vẫn phải được kiểm tra quyền đối với khách hàng, đơn hàng hoặc thao tác liên quan.
+A request knowing a customer's token must still pass authorization for that customer, order, or operation.
 
-Cần kiểm thử cả trường hợp lấy token từ tài nguyên A rồi gắn sang tài nguyên B. Token có thể hoàn toàn hợp lệ về định dạng và tồn tại trong kho nhưng vẫn không được dùng trong ngữ cảnh B.
+Test taking a token from resource A and attaching it to resource B. A token can be syntactically valid and present in the vault yet still disallowed in context B.
 
-Đối với tác vụ khôi phục hàng loạt, cần có hợp đồng riêng về actor, phạm vi, đầu ra, thời hạn và audit. Không mở đường bulk chỉ bằng cách lặp API đơn lẻ với quyền không giới hạn.
+For bulk recovery tasks, define a dedicated contract covering actor, scope, outputs, expiration, and auditing. Do not create bulk capability merely by looping a single-item API with unrestricted permissions.
 
-## 8. Chống dò giá trị, liên kết và lạm dụng
+## 8. Preventing probing, linkage, and abuse
 
-### 8.1. Không dùng băm đơn giản như cam kết che giấu đầu vào dễ đoán
+### 8.1. Never use plain hashing to hide predictable inputs
 
-Một tập số điện thoại hoặc mã có cấu trúc có thể nhỏ hơn rất nhiều so với không gian của hàm băm. Người có giá trị băm có thể tạo các đầu vào ứng viên rồi đối chiếu.
+A set of phone numbers or structured codes can be far smaller than a hash function's output space. Anyone holding hashes can generate candidate inputs and match them.
 
-Thêm một giá trị công khai cố định không tự ngăn được cách thử đó. Nếu dùng HMAC, việc giữ kín khóa và kiểm soát nơi được phép tính HMAC là một phần của mục tiêu bảo vệ.
+Adding a fixed public value does not stop such probing. If using HMAC, keeping the key secret and controlling where HMAC may be computed are part of the protection goal.
 
-Ngay cả khi khóa không bị lộ, một API cho phép gửi tùy ý ứng viên và nhận token ổn định vẫn có thể trở thành công cụ lập bảng đối chiếu. Yêu cầu không được chỉ dừng ở thuật toán.
+Even when the key is not leaked, an API letting callers submit arbitrary candidates and receive stable tokens becomes a lookup-table builder. Requirements cannot stop at the algorithm.
 
-### 8.2. Xác định rõ khả năng mà kẻ tấn công có
+### 8.2. Explicitly define attacker capabilities
 
-Cần phân biệt ít nhất các tình huống:
+Distinguish at least these scenarios:
 
-- Chỉ có tệp dữ liệu chứa token.
-- Có nhiều tệp dùng cùng namespace.
-- Có một phần ánh xạ đã biết.
-- Có quyền gọi tokenize nhưng không có quyền detokenize.
-- Có quyền gọi detokenize cho một phạm vi hạn chế.
-- Có quyền đọc kho hoặc sử dụng khóa.
+- Holding only a tokenized dataset file.
+- Holding multiple files sharing the same namespace.
+- Knowing part of the mapping beforehand.
+- Having permission to call tokenize but not detokenize.
+- Having permission to call detokenize for a restricted scope.
+- Having read access to the vault or use of keys.
 
-Một thiết kế chống việc suy ngược từ token bị lộ không tự bảo vệ được trường hợp kho đầy đủ đã bị lấy cắp.
+A design preventing inversion of an exposed token does not automatically protect against full vault theft.
 
-### 8.3. Các biện pháp phải gắn với đường tấn công cụ thể
+### 8.3. Tie controls to specific attack paths
 
-Yêu cầu có thể bao gồm giới hạn tốc độ theo danh tính và tenant, hạn mức khối lượng khôi phục, cảnh báo hành vi bất thường, và chặn các đường không có nhu cầu nghiệp vụ.
+Requirements can include rate limits by identity and tenant, recovery volume quotas, anomaly alerts, and blocking paths lacking business need.
 
-Không coi rate limit là bằng chứng dữ liệu không thể bị dò. Một actor có quyền dài hạn hoặc nhiều danh tính có thể tích lũy kết quả. Cần phối hợp giới hạn phạm vi, mục đích và đầu ra.
+Do not treat rate limits as proof data cannot be probed. A long-lived actor or multiple identities can accumulate results. Combine scope, purpose, and output limits.
 
-Thông báo lỗi cũng không nên trở thành công cụ phân biệt token của người khác với token không tồn tại. Hợp đồng lỗi công khai cần tránh tiết lộ ngoài quyền; audit được bảo vệ vẫn cần giữ lý do đủ cho điều tra.
+Error messages should also not distinguish someone else's token from a nonexistent token. Public error contracts must avoid disclosing out-of-scope info; protected audits still need enough reason detail for investigation.
 
-### 8.4. Chống sửa đổi và nhầm ngữ cảnh
+### 8.4. Guard against tampering and context mismatch
 
-Bên nhận cần phát hiện hoặc từ chối token giả, token sai namespace, token đã ngừng và token được dùng sai loại dữ liệu.
+Recipients must detect or reject forged tokens, wrong-namespace tokens, deactivated tokens, and tokens used for the wrong data type.
 
-Token đúng cú pháp không đủ để được chấp nhận. Với kho ánh xạ, phải kiểm tra bản ghi và ngữ cảnh. Với cơ chế mật mã, phải có cách đáp ứng yêu cầu toàn vẹn và ràng buộc ngữ cảnh; không mặc định mọi phép giữ định dạng đã cung cấp các tính chất đó.
+Valid syntax is not enough for acceptance. With mapping vaults, verify the record and context. With cryptographic schemes, ensure integrity and context binding; do not assume every format-preserving transform provides those properties.
 
-## 9. Dữ liệu gốc được phép tồn tại ở đâu?
+## 9. Where is original data allowed to exist?
 
-### 9.1. Token hóa tại ranh giới đã xác định
+### 9.1. Tokenize at defined boundaries
 
-Nếu mục tiêu là dịch vụ đơn hàng không giữ dữ liệu liên hệ gốc, dữ liệu phải được biến đổi trước khi ghi vào kho hoặc sự kiện mà dịch vụ đó phát hành.
+If the goal is that the order service holds no original contact data, data must be transformed before writing to stores or events emitted by that service.
 
-Phải kiểm tra cả các vị trí dễ bị bỏ qua:
+Check easily overlooked places too:
 
-- Access log chứa query string hoặc request body.
-- Trace, công cụ theo dõi hiệu năng và thông báo lỗi.
-- Hàng đợi retry, dead-letter queue và tệp import tạm.
-- Cache, chỉ mục tìm kiếm và bản sao đọc.
-- Export CSV, tệp debug, công cụ hỗ trợ và dữ liệu kiểm thử.
-- Change-data-capture, sự kiện và bản sao lưu.
+- Access logs containing query strings or request bodies.
+- Traces, performance monitors, and error messages.
+- Retry queues, dead-letter queues, and temporary import files.
+- Caches, search indexes, and read replicas.
+- CSV exports, debug files, support tools, and test data.
+- Change-data-capture streams, events, and backups.
 
-Tránh ghi yêu cầu “không có plaintext ở đâu cả” nếu hệ thống vẫn phải tiếp nhận và sử dụng dữ liệu gốc. Cần chỉ rõ vùng nào được phép xử lý, với thời gian lưu và quyền truy cập nào.
+Avoid writing “no plaintext anywhere” if the system must ingest and use original data. State which zones may process it, with what retention and access permissions.
 
-### 9.2. Đường lỗi không được âm thầm hạ mức bảo vệ
+### 9.2. Error paths must not silently downgrade protection
 
-Khi dịch vụ token hóa không trả kết quả, không được tự chuyển sang lưu giá trị gốc vào trường vốn chỉ cho phép token.
+When the tokenization service returns no result, never fall back to storing the original value in a field restricted to tokens.
 
-Các lựa chọn có thể là từ chối thao tác, giữ tác vụ chờ, hoặc đệm dữ liệu trong vùng được phê duyệt riêng. Nếu dùng bộ đệm, phải đặc tả mã hóa, danh tính truy cập, thời hạn, xử lý tràn và dọn dữ liệu sau thành công.
+Options include rejecting the operation, holding the task, or buffering data in a separately approved zone. If using a buffer, specify encryption, accessor identities, expiration, overflow handling, and cleanup after success.
 
-Một hàng đợi mã hóa nhưng mọi dịch vụ nghiệp vụ đều có quyền giải mã không tự đáp ứng mục tiêu tách quyền.
+An encrypted queue that every business service can decrypt does not satisfy separation of duties.
 
-### 9.3. Audit phải giúp điều tra mà không trở thành kho ánh xạ phụ
+### 9.3. Audits must aid investigation without becoming a second vault
 
-Một sự kiện audit có thể lưu:
+An audit event can store:
 
-- Mã request và mã tham chiếu nội bộ phục vụ điều tra.
-- Actor, tenant và loại hành động.
-- Phiên bản chính sách, kết quả và mã lý do.
-- Mục đích nghiệp vụ đã được kiểm tra.
-- Thời điểm, phạm vi dữ liệu và khối lượng.
+- Request ID and internal investigation reference ID.
+- Actor, tenant, and action type.
+- Policy version, decision, and reason code.
+- Verified business purpose.
+- Timestamp, data scope, and volume.
 
-Không ghi cặp dữ liệu gốc và token vào log thông thường. Token ổn định cũng có thể hỗ trợ nối dữ liệu, nên log chứa token vẫn cần chính sách truy cập và lưu giữ.
+Do not log original-data and token pairs in standard logs. Stable tokens can also aid data joining, so logs containing tokens still need access and retention policies.
 
-Nếu audit là điều kiện bắt buộc trước khi trả dữ liệu gốc, cần xác định hành vi khi không thể ghi nhận sự kiện bền vững. Không tiếp tục trả dữ liệu rồi mặc định sẽ bổ sung bằng chứng sau.
+If auditing is mandatory before returning original data, define behavior when durable audit logging fails. Never return data first and assume evidence can be appended later.
 
-## 10. Vòng đời token, khóa và dữ liệu gốc
+## 10. Lifecycle of tokens, keys, and original data
 
-### 10.1. Tạo, sử dụng và ngừng sử dụng
+### 10.1. Creation, use, and deactivation
 
-Vòng đời khái niệm cho token có kho:
+Conceptual lifecycle for vault-backed tokens:
 
 ~~~text
-Tạo ánh xạ bền vững
-    -> cho phép sử dụng theo chính sách
-    -> ngừng cho phép khôi phục hoặc sử dụng
-    -> xử lý lưu giữ và xóa theo chính sách
+Create durable mapping
+    -> permit usage per policy
+    -> disable recovery or usage
+    -> handle retention and deletion per policy
 ~~~
 
-“Ngừng sử dụng” có thể là một trạng thái truy cập, chưa phải xóa vật lý dữ liệu. Yêu cầu phải phân biệt:
+“Deactivation” can be an access state rather than physical data deletion. Requirements must distinguish:
 
-- Ngừng khôi phục dữ liệu gốc.
-- Ngừng cho token tham gia một nghiệp vụ.
-- Xóa ánh xạ ở kho chính.
-- Xử lý bản sao, hàng đợi, log và backup.
-- Ngừng liên kết các bản ghi bằng token.
+- Stopping recovery of original data.
+- Stopping token participation in a business flow.
+- Deleting mappings in the primary vault.
+- Handling copies, queues, logs, and backups.
+- Stopping record linkage via tokens.
 
-Một token bị chặn ở API detokenize vẫn có thể tiếp tục xuất hiện trong báo cáo hoặc giúp nối các tệp đã phát hành. Nếu mục tiêu là ngừng khả năng liên kết, phải thiết kế thêm phạm vi thay token hoặc xử lý tập dữ liệu đó.
+A token blocked at the detokenize API can still appear in reports or help join already-published files. If the goal is stopping linkability, design token rotation or dataset handling accordingly.
 
-Không gán lại một token cũ cho dữ liệu gốc khác khi vẫn có bản ghi hoặc consumer có thể sử dụng token cũ. Nếu làm vậy, một đơn hàng cũ có thể trỏ đến thông tin của người khác.
+Never reassign an old token to different original data while records or consumers can still reference the old token. Otherwise an old order could point to another person's info.
 
-### 10.2. Thay dữ liệu gốc
+### 10.2. Changing original data
 
-Khi khách hàng đổi thông tin liên hệ, cần xác định token đại diện cho điều gì:
+When a customer updates contact info, define what the token represents:
 
-- Một giá trị cụ thể tại thời điểm tạo.
-- Thuộc tính hiện tại của một hồ sơ.
-- Một quan hệ nghiệp vụ có phiên bản.
+- A specific value at creation time.
+- The current attribute of a profile.
+- A versioned business relationship.
 
-Nếu token đại diện cho một giá trị bất biến, đổi số điện thoại thường cần một ánh xạ hoặc token phù hợp với giá trị mới. Nếu token đại diện cho thuộc tính hiện tại, việc cập nhật có thể làm token cũ trả về thông tin mới; hành vi đó phải phù hợp với nghiệp vụ và lịch sử.
+If the token represents an immutable value, changing a phone number typically requires a mapping or token matching the new value. If it represents a current attribute, updating it makes old tokens return new info; that behavior must match business and historical needs.
 
-Không cập nhật âm thầm một ánh xạ đang được coi là bất biến. Yêu cầu cần nói rõ đơn hàng cũ sử dụng thông tin tại thời điểm đặt hay thông tin mới nhất được phép dùng.
+Never silently update a mapping treated as immutable. Requirements must clarify whether historical orders use info from placement time or latest permitted info.
 
-### 10.3. Thay khóa và chuyển phiên bản
+### 10.3. Key rotation and version migration
 
-Thay khóa mã hóa bao ngoài cho kho ánh xạ không nhất thiết làm token thay đổi. Thay khóa của phép biến đổi xác định có thể làm đầu ra thay đổi. Vì vậy, “đã rotation” chưa đủ để biết điều gì xảy ra với token cũ.
+Rotating a wrapping key protecting a vault does not necessarily change tokens. Changing the key of a deterministic transform can change outputs. Therefore, “rotated” alone does not specify what happens to old tokens.
 
-Kế hoạch chuyển phiên bản cần nêu:
+Version migration plans must state:
 
-- Token nào tiếp tục được chấp nhận.
-- Dữ liệu nào cần được chuyển và bằng chứng hoàn tất.
-- Có tồn tại giai đoạn đọc nhiều phiên bản hay không.
-- Cách giữ hoặc thay quan hệ tham chiếu giữa các hệ thống.
-- Khi nào có thể ngừng khóa cũ mà không phá nghiệp vụ được giữ lại.
-- Đường rollback nào vẫn phải tuân thủ trạng thái ngừng và xóa.
+- Which tokens remain accepted.
+- Which data must be migrated and completion evidence.
+- Whether a dual-version read period exists.
+- How cross-system references are preserved or updated.
+- When old keys can be retired without breaking retained business data.
+- How rollback paths still respect deactivation and deletion states.
 
-Không suy rằng thay khóa tự làm dữ liệu từng bị lộ trở nên bí mật trở lại.
+Do not assume key rotation makes previously leaked data secret again.
 
-### 10.4. Xóa và khả năng khôi phục từ backup
+### 10.4. Deletion and backup recovery
 
-Xóa ánh xạ khỏi kho đang chạy không tự xóa bản sao trong backup. Nếu chính sách cho phép bản sao lưu tồn tại thêm một thời gian, phải có quy tắc bảo vệ, hạn lưu và tái áp dụng yêu cầu xóa sau phục hồi.
+Deleting a mapping from the live vault does not remove copies in backups. If policy permits backups to persist longer, define protection rules, retention limits, and reapplication of deletions upon restore.
 
-Nếu dùng hủy khóa để làm dữ liệu không thể đọc, phải xác định mọi bản sao khóa, bản sao dữ liệu đã giải mã và phạm vi dữ liệu dùng chung khóa. Không hủy một khóa dùng chung rồi chỉ mô tả tác động đối với một hồ sơ.
+If using key destruction to render data unreadable, identify all key copies, decrypted data copies, and shared-key data scope. Never destroy a shared key while describing impact only for a single profile.
 
-Yêu cầu xóa cũng phải tính đến đường tái tạo token. Một ánh xạ đã xóa có thể được tạo lại từ nguồn chưa xử lý nếu luồng nhập dữ liệu vẫn chạy.
+Deletion requirements must also address token-recreation paths. A deleted mapping can be recreated from unprocessed sources if ingestion pipelines still run.
 
-### 10.5. Xử lý lộ token hoặc xâm phạm kho
+### 10.5. Handling token exposure or vault compromise
 
-Mức xử lý phụ thuộc vào tài sản bị lộ:
+Response depends on which asset was exposed:
 
-| Sự cố | Câu hỏi cần trả lời | Hành động có thể phải đặc tả |
+| Incident | Questions to answer | Actions that may need specification |
 | --- | --- | --- |
-| Lộ token đơn lẻ | Token chỉ là tham chiếu hay đang cấp quyền trên thực tế? | Ngừng token, kiểm tra truy cập và thay tham chiếu theo phạm vi |
-| Lộ tập token ổn định | Có thể nối với những tập dữ liệu nào? | Hạn chế chia sẻ, đánh giá liên kết và thay miền token khi phù hợp |
-| Lộ quyền gọi detokenize | Dữ liệu nào đã hoặc có thể được khôi phục? | Thu hồi quyền, chặn đường gọi, điều tra audit và xử lý credential |
-| Lộ kho ánh xạ | Có cả dữ liệu gốc và liên hệ tới bản ghi nào? | Xử lý như sự cố dữ liệu trong phạm vi thực tế, không chỉ đổi token |
-| Lộ khóa | Khóa cho phép tính hoặc đảo những token nào? | Ngừng sử dụng khóa theo kế hoạch, chuyển phiên bản và đánh giá dữ liệu bị ảnh hưởng |
+| Single token leaked | Is the token only a reference or a de facto credential? | Deactivate token, check access, rotate references per scope |
+| Stable token set leaked | Which datasets can be joined? | Restrict sharing, assess linkage, rotate token domain where appropriate |
+| Detokenize permission leaked | Which data was or could be recovered? | Revoke permissions, block call paths, investigate audits, rotate credentials |
+| Vault compromised | Which original data and record links exist? | Treat as real data breach in full scope, not just token rotation |
+| Key leaked | Which tokens can the key compute or invert? | Retire key per plan, migrate versions, assess affected data |
 
-Thay token có thể giảm khả năng sử dụng mã cũ trong tương lai. Nó không thu hồi được dữ liệu gốc mà một bên đã nhận hoặc sao chép trước đó.
+Rotating tokens can curb future use of old codes. It does not recall original data a party already received or copied earlier.
 
-## 11. Sẵn sàng, nhất quán và phục hồi
+## 11. Availability, consistency, and recovery
 
-### 11.1. Cam kết thành công phải tương ứng với trạng thái bền vững
+### 11.1. Success commitments must match durable state
 
-Với mô hình có kho, yêu cầu thành công cần làm rõ token đã được ghi bền ở mức nào và đã sẵn sàng cho những consumer nào.
+With vault models, success requirements must clarify how durably tokens are persisted and for which consumers they are ready.
 
-Nếu API trả token nhưng consumer đọc một replica chưa có ánh xạ, cần có hành vi nhất quán đã định: đọc nguồn thích hợp, retry có giới hạn hoặc trả trạng thái chờ. Không xử lý lỗi bằng cách đoán dữ liệu gốc hoặc ghép một bản ghi gần giống.
+If an API returns a token while a consumer reads a replica lacking the mapping, define consistency behavior: read an appropriate source, retry boundedly, or return pending status. Never handle errors by guessing original data or matching a similar record.
 
-Nếu một sự kiện chứa token chỉ được phép phát sau khi ánh xạ tồn tại, cần cơ chế bảo đảm quan hệ đó qua lỗi và retry. Một ví dụ kiến trúc là ghi nhận công việc phát sự kiện cùng giao dịch phù hợp; yêu cầu nên mô tả kết quả cần đạt, không chỉ tên kỹ thuật.
+If a token-bearing event may emit only after the mapping exists, ensure a mechanism preserves that ordering across errors and retries. One architectural option records the event emission task in the same appropriate transaction; requirements should describe the outcome needed, not only a technical pattern name.
 
-### 11.2. Cache là một bản sao dữ liệu hoặc quyết định
+### 11.2. Caches are copies of data or decisions
 
-Cần phân biệt cache ánh xạ dữ liệu gốc và cache quyết định phân quyền. Hai loại này đều có thể làm trạng thái cũ tiếp tục có hiệu lực.
+Distinguish caches of original-data mappings from caches of authorization decisions. Both can keep stale state effective.
 
-Yêu cầu phải xác định:
+Requirements must specify:
 
-- Có được cache dữ liệu gốc không, ở thành phần nào?
-- Thời hạn và cách phân tách tenant, mục đích.
-- Cách xử lý khi quyền bị thu hồi hoặc token bị ngừng.
-- Cache có được ghi ra đĩa, backup hoặc công cụ chẩn đoán không?
-- Có cần kiểm tra quyền lại trước mỗi lần trả dữ liệu đã cache không?
+- Whether original data may be cached, and in which components.
+- TTLs and tenant/purpose partitioning.
+- Handling when permissions are revoked or tokens deactivated.
+- Whether caches write to disk, backups, or diagnostic tools.
+- Whether permissions must be re-checked before returning cached data.
 
-Không chọn TTL dài hơn giới hạn ngừng sử dụng rồi vẫn cam kết API chặn trong giới hạn ngắn hơn khi không có biện pháp bổ sung.
+Do not pick a TTL longer than the deactivation window and still promise API blocking within the shorter window without extra controls.
 
-### 11.3. Phục hồi không được làm sống lại quyền cũ
+### 11.3. Recovery must not resurrect old permissions
 
-Backup cũ có thể chứa ánh xạ còn active, quyền đã bị thu hồi hoặc khóa đã bị ngừng.
+Old backups may contain active mappings, revoked permissions, or retired keys.
 
-Trước khi mở lại đường detokenize, cần đối soát trạng thái vòng đời với nguồn có thẩm quyền. Nếu không thể xác minh trạng thái bắt buộc, phải áp dụng chính sách lỗi đã định thay vì mặc định cho phép.
+Before reopening detokenization paths, reconcile lifecycle state against an authoritative source. If mandatory state cannot be verified, apply the defined failure policy rather than default-allowing.
 
-Mục tiêu thời gian phục hồi và mục tiêu mất dữ liệu cần áp dụng cả cho kho ánh xạ và dữ liệu nghiệp vụ chứa token. Phục hồi riêng một phía có thể tạo tham chiếu mất ánh xạ hoặc ánh xạ không còn phù hợp.
+Recovery time and recovery point objectives must apply to both the mapping vault and business data holding tokens. Restoring only one side creates dangling references or mismatched mappings.
 
-Một hệ thống khởi động thành công chưa chứng minh việc phục hồi đạt yêu cầu bảo mật.
+A system booting cleanly does not prove recovery satisfies security requirements.
 
-## 12. Bộ yêu cầu và tiêu chí chấp nhận minh họa
+## 12. Illustrative requirement set and acceptance criteria
 
-Giả sử bài toán chọn mô hình token có kho cho thông tin liên hệ. Các ngưỡng dưới đây chỉ phục vụ ví dụ, không phải giá trị mặc định cho mọi hệ thống.
+Suppose the problem chooses a vault-backed token model for contact information. Thresholds below are illustrative examples only, not defaults for every system.
 
-Phạm vi ví dụ gồm API tạo hồ sơ, import theo lô và retry của hai đường này; các đầu ra bị cấm chứa dữ liệu gốc là kho đơn hàng, sự kiện đơn hàng và kho báo cáo. Chỉ dịch vụ thực hiện giao hàng được yêu cầu khôi phục thông tin cho đơn đủ điều kiện.
+Example scope includes profile-creation API, batch import, and retries on both paths; prohibited outputs for original data are the order store, order events, and reporting store. Only the delivery service may request recovery for eligible orders.
 
-| ID | Yêu cầu bảo mật | Tiêu chí chấp nhận |
+| ID | Security requirement | Acceptance criteria |
 | --- | --- | --- |
-| DT-01 | Token hóa trường liên hệ trước khi ghi vào các đầu ra bị cấm trong mọi đường vào đã nêu | Dữ liệu thử nghiệm đi qua API, import, retry; không có giá trị gốc ở các đầu ra đó, kể cả ca lỗi |
-| DT-02 | Tách namespace giữa tenant và giữa mục đích giao hàng với phân tích | Không dùng chung ánh xạ giữa các miền; caller không đọc, tra hoặc nối ánh xạ ngoài phạm vi được cấp |
-| DT-03 | Dịch vụ báo cáo không có quyền detokenize hoặc đọc kho và khóa liên quan | Cả đường API lẫn đường truy cập trực tiếp đều từ chối với danh tính báo cáo |
-| DT-04 | Mỗi lần detokenize phải kiểm tra actor, tenant, token, đơn hàng và trạng thái nghiệp vụ | Token hợp lệ nhưng sai đơn, sai tenant hoặc đơn không đủ điều kiện đều không trả dữ liệu gốc |
-| DT-05 | Token của cùng giá trị đã chuẩn hóa ổn định trong cùng namespace theo chính sách của ví dụ | Request lặp và đồng thời không tạo các liên kết mâu thuẫn; giá trị khác nhau không bị ánh xạ nhầm |
-| DT-06 | Chỉ trả thành công sau khi ánh xạ cần dùng được ghi bền; va chạm không ghi đè bản ghi khác | Lỗi ghi kho không trả token thành công; ca cưỡng bức va chạm không làm thay dữ liệu của token đã có |
-| DT-07 | Ngừng trả dữ liệu gốc trong tối đa 60 giây kể từ khi lệnh ngừng token được ghi bền | Request được kiểm tra tại hoặc sau T0 + 60 giây bị từ chối trên mọi node và cache trong phạm vi |
-| DT-08 | Khi không xác minh được điều kiện khôi phục bắt buộc, không trả dữ liệu gốc | Lỗi kho, chính sách hoặc trạng thái không dẫn tới bỏ qua kiểm tra hoặc fallback plaintext |
-| DT-09 | Mỗi lần trả dữ liệu gốc phải có audit bền vững gắn với actor, phạm vi và quyết định; không chứa giá trị gốc | Đối chiếu được mọi lần trả thành công với audit; khi không ghi được audit bắt buộc, API không trả dữ liệu gốc |
-| DT-10 | Phục hồi phải tái áp dụng trạng thái ngừng và xử lý xóa trước khi mở lại đường khôi phục | Khôi phục bản sao trước lệnh ngừng không làm token cũ được chấp nhận; dữ liệu vòng đời chưa xác minh bị chặn |
-| DT-11 | Hợp đồng schema phân biệt được token với dữ liệu liên hệ gốc ở các consumer liên quan | Consumer không gửi token như số liên hệ thật và không nhận nhầm dữ liệu gốc vào trường chỉ cho phép token |
-| DT-12 | Chuyển phiên bản token, chuẩn hóa hoặc khóa phải bảo toàn quan hệ nghiệp vụ đã xác định | Đơn hàng và báo cáo dùng đúng phiên bản; token ngừng không hoạt động lại trong cả chuyển đổi và rollback |
+| DT-01 | Tokenize contact fields before writing to forbidden outputs across all stated ingestion paths | Test data flows via API, import, retry; no original value appears in those outputs, including error cases |
+| DT-02 | Separate namespaces across tenants and between delivery and analytics purposes | No shared mappings across domains; callers cannot read, look up, or join mappings outside granted scope |
+| DT-03 | Reporting service lacks detokenize permission and access to vault and related keys | Both API and direct access paths deny reporting identity |
+| DT-04 | Every detokenize checks actor, tenant, token, order, and business status | Valid token with wrong order, wrong tenant, or ineligible order returns no original data |
+| DT-05 | Tokens for the same normalized value are stable within the same namespace per example policy | Repeated and concurrent requests create no conflicting links; distinct values do not collide |
+| DT-06 | Return success only after required mapping is durably stored; collisions never overwrite other records | Vault write failures return no token success; forced-collision tests never alter existing token data |
+| DT-07 | Stop returning original data within at most 60 seconds after token deactivation is durably recorded | Requests evaluated at or after T0 + 60 seconds are denied across all in-scope nodes and caches |
+| DT-08 | When mandatory recovery conditions cannot be verified, return no original data | Vault, policy, or state failures never bypass checks or fall back to plaintext |
+| DT-09 | Every return of original data produces durable audit tied to actor, scope, and decision without raw values | Every successful return reconciles to audit; mandatory audit failure prevents returning original data |
+| DT-10 | Recovery reapplies deactivation and deletion states before reopening recovery paths | Restoring copies predating deactivation does not re-enable old tokens; unverified lifecycle data stays blocked |
+| DT-11 | Schema contracts distinguish tokens from original contact data across relevant consumers | Consumers do not treat tokens as real contact numbers and never accept raw data into token-only fields |
+| DT-12 | Token, normalization, or key version migrations preserve defined business relationships | Orders and reports use right versions; deactivated tokens stay inactive across migration and rollback |
 
-### 12.1. Làm rõ phép đo cho DT-07
+### 12.1. Clarifying measurement for DT-07
 
-Chọn các mốc:
+Define anchors:
 
 ~~~text
-T0: lệnh ngừng token đã được nguồn quản trị có thẩm quyền ghi bền
-Tdecision: thời điểm API quyết định có trả dữ liệu gốc hay không
+T0: token deactivation command durably persisted by authoritative governance source
+Tdecision: time the API decides whether to return original data
 
-Nếu Tdecision >= T0 + 60 giây:
-    mọi node trong phạm vi phải từ chối khôi phục token đó
+If Tdecision >= T0 + 60 seconds:
+    every in-scope node must deny recovering that token
 ~~~
 
-Yêu cầu này đo quyết định ở API, không chỉ thời điểm cập nhật một hàng trong kho.
+This requirement measures API decision points, not merely when a row updates in storage.
 
-Các request đang chạy, batch đã được cấp quyền trước đó và dữ liệu gốc đã trả ra cần điều kiện riêng. Trong ví dụ, một batch phải kiểm tra trạng thái đủ thường xuyên để mọi quyết định phát dữ liệu mới sau giới hạn vẫn tuân thủ DT-07. Không cho cả batch một ngoại lệ không giới hạn chỉ vì nó bắt đầu trước T0.
+In-flight requests, previously authorized batches, and already-returned original data need separate conditions. In the example, batches must re-check status frequently enough that every new data-emission decision after the cutoff obeys DT-07. Never grant an entire batch an unbounded exception merely because it started before T0.
 
-Nếu yêu cầu nghiệp vụ đòi hỏi chặn trước lúc gửi phản hồi thay vì tại thời điểm quyết định, phải đặc tả điểm kiểm tra đó và xử lý cuộc đua tương ứng.
+If business needs require blocking before sending a response rather than at decision time, specify that checkpoint and handle the corresponding race condition.
 
-### 12.2. Ví dụ đặc tả có truy vết
+### 12.2. Example traceable specification
 
 ~~~yaml
 requirement_id: DT-04
 risk_id: TH-DATA-02
-risk: Workload bị chiếm dùng token hợp lệ để đọc dữ liệu ngoài đơn được giao
-asset: Thông tin liên hệ gốc
-allowed_actor: Dịch vụ thực hiện giao hàng
+risk: Compromised workload uses valid token to read data beyond assigned orders
+asset: Original contact information
+allowed_actor: Delivery execution service
 scope:
-  - API khôi phục thông tin liên hệ
-  - Mọi node phục vụ và đường cache liên quan
+  - Contact recovery API
+  - All serving nodes and related cache paths
 conditions:
-  - Danh tính dịch vụ được xác thực bằng cơ chế được phê duyệt
-  - Tenant được xác lập từ ngữ cảnh có thẩm quyền
-  - Token thuộc đúng namespace và đơn hàng được yêu cầu
-  - Đơn hàng nằm trong phạm vi được phân công và đủ điều kiện xử lý
-  - Chỉ trả trường dữ liệu cần cho hành động
-required_behavior: Chỉ trả dữ liệu gốc khi tất cả điều kiện đạt
-failure_behavior: Không trả dữ liệu gốc khi điều kiện thiếu hoặc không thể xác minh
+  - Service identity authenticated via approved mechanism
+  - Tenant established from authoritative context
+  - Token belongs to the right namespace and requested order
+  - Order sits within assigned scope and is eligible for processing
+  - Only fields required for action are returned
+required_behavior: Return original data only when all conditions pass
+failure_behavior: Return no original data when conditions are missing or unverifiable
 verification:
-  - Ca đúng phạm vi trả dữ liệu thử nghiệm dự kiến
-  - Sai tenant hoặc sai đơn không trả dữ liệu gốc
-  - Dịch vụ báo cáo bị từ chối
-  - Cache nóng không làm bỏ qua kiểm tra bắt buộc
+  - In-scope case returns expected test data
+  - Wrong tenant or wrong order returns no original data
+  - Reporting service is denied
+  - Warm cache never bypasses mandatory checks
 evidence:
-  - Kết quả phản hồi đã lọc dữ liệu nhạy cảm
-  - Audit của quyết định
-  - Chính sách và danh tính triển khai tương ứng
-owner: Nhóm hồ sơ, nhóm giao hàng và nhóm nền tảng bảo mật
+  - Sanitized response results
+  - Decision audit logs
+  - Corresponding deployed policies and identities
+owner: Profile team, delivery team, and security platform team
 ~~~
 
-Đây là nội dung đặc tả minh họa, không phải cấu hình của một sản phẩm. Trong hồ sơ yêu cầu thực tế cần bổ sung phiên bản, người chịu trách nhiệm phê duyệt và liên kết tới kiến trúc, kiểm thử tương ứng.
+This is illustrative specification content, not a product config. Actual requirements documents need versioning, approver accountability, and links to architecture and tests.
 
-## 13. Thiết kế kiểm chứng theo từng rủi ro
+## 13. Risk-based verification design
 
-### 13.1. Dữ liệu thử nghiệm và bằng chứng
+### 13.1. Test data and evidence
 
-Sử dụng dữ liệu tổng hợp có thể nhận biết, được bộ kiểm tra đầu vào chấp nhận và không lấy từ hồ sơ thật. Tập thử cần có giá trị lặp, giá trị khác nhau, dữ liệu biên và những cặp đầu vào liên quan đến quy tắc chuẩn hóa.
+Use recognizable synthetic data accepted by input validators and never drawn from real profiles. Test sets must include duplicates, distinct values, boundary inputs, and pairs exercising normalization rules.
 
-Không dùng ví dụ duy nhất để kết luận token không thể suy ra hoặc không bao giờ va chạm. Cần kết hợp kiểm tra hành vi với đánh giá cơ chế sinh, ràng buộc dữ liệu và cấu hình triển khai.
+Do not rely on a single example to conclude tokens cannot be guessed or never collide. Combine behavioral checks with evaluation of generation mechanisms, data constraints, and deployment configs.
 
-Bằng chứng kiểm thử cũng phải tránh trở thành bản sao dữ liệu nhạy cảm. Có thể dùng mã ca thử và chỉ báo đạt thay vì ghi toàn bộ dữ liệu gốc vào báo cáo.
+Test evidence must also avoid becoming a sensitive data copy. Use test case IDs and pass indicators rather than logging full original values into reports.
 
-### 13.2. Luồng hợp lệ và tách quyền
+### 13.2. Happy paths and permission separation
 
-Một ca kiểm chứng nền:
+A baseline verification case:
 
-1. Gửi dữ liệu tổng hợp qua đường tạo hồ sơ được phép.
-2. Xác nhận đầu ra nghiệp vụ chứa token và quan hệ đúng.
-3. Dùng danh tính báo cáo để đọc tập dữ liệu được cấp; không nhận dữ liệu gốc.
-4. Thử detokenize bằng danh tính báo cáo; phải bị từ chối.
-5. Dùng danh tính giao hàng với đơn đủ điều kiện; chỉ nhận trường cần thiết.
-6. Đổi token, đơn hàng, tenant và trạng thái lần lượt; các tổ hợp sai không trả dữ liệu gốc.
-7. Đối chiếu phản hồi với audit và chính sách thực thi.
+1. Submit synthetic data through the permitted profile-creation path.
+2. Confirm business outputs contain tokens and proper relationships.
+3. Use reporting identity to read granted datasets; verify no original data appears.
+4. Attempt detokenize using reporting identity; verify denial.
+5. Use delivery identity on an eligible order; verify only required fields return.
+6. Swap token, order, tenant, and status one by one; invalid combinations return no original data.
+7. Reconcile responses with audits and enforced policies.
 
-Nếu chỉ kiểm thử danh tính quản trị có toàn quyền, không chứng minh được mục tiêu tách quyền của kiến trúc.
+Testing only with full-privilege admin identities proves nothing about architectural privilege separation.
 
-### 13.3. Luồng dữ liệu phụ và đường lỗi
+### 13.3. Secondary data flows and error paths
 
-Kiểm tra cả phản hồi lỗi, trace, log, hàng đợi và export trong phạm vi DT-01. Cần biết mỗi đường được quan sát bằng cách nào.
+Check error responses, traces, logs, queues, and exports within DT-01 scope. Know how each path is observed.
 
-Tìm chuỗi dữ liệu tổng hợp có thể phát hiện rò rỉ đơn giản, nhưng không chứng minh mọi biến thể đã biến mất. Dữ liệu có thể đã được chuẩn hóa, chia nhỏ hoặc chuyển encoding. Vì vậy, cần kiểm tra schema và luồng xử lý bên cạnh việc tìm dấu hiệu.
+Searching synthetic strings catches simple leaks, not proof all variants disappeared. Data may be normalized, split, or re-encoded. Combine schema and flow inspection alongside canary searches.
 
-Thử lỗi trước khi tạo token, sau khi ghi ánh xạ, trước khi phát sự kiện và trong lúc retry. Kết quả không được tạo đầu ra plaintext ngoài chính sách hoặc gắn nhầm token.
+Induce errors before token creation, after mapping persistence, before event emission, and during retries. Outcomes must never emit off-policy plaintext or bind wrong tokens.
 
-### 13.4. Đồng thời, va chạm và chuẩn hóa
+### 13.4. Concurrency, collisions, and normalization
 
-Dùng các request đồng thời để kiểm tra hợp đồng ổn định, idempotency và tính duy nhất.
+Use concurrent requests to test stability, idempotency, and uniqueness contracts.
 
-Không chờ ngẫu nhiên gặp va chạm trong kiểm thử thông thường. Có thể dùng cơ chế kiểm thử tách biệt để buộc bộ sinh trả mã đã tồn tại, rồi chứng minh hệ thống không ghi đè ánh xạ. Cơ chế cưỡng bức này không được trở thành cấu hình triển khai ngoài kiểm soát.
+Do not wait around hoping normal tests hit a random collision. Use an isolated test harness to force the generator to return an existing code, then prove the system does not overwrite mappings. That forcing mechanism must never become an uncontrolled deployment configuration.
 
-Kiểm thử cặp đầu vào chỉ khác ở đặc điểm được chuẩn hóa và cặp đầu vào không được coi tương đương. Cần phát hiện cả việc tách sai một giá trị thành nhiều token và việc gộp sai các giá trị khác nhau.
+Test input pairs differing only in normalized features and pairs that must not be treated as equivalent. Catch both wrongly splitting one value into multiple tokens and wrongly merging distinct values.
 
-### 13.5. Trạng thái ngừng, cache và phục hồi
+### 13.5. Deactivation, caches, and recovery
 
-Làm nóng cache trước lệnh ngừng, tiếp tục yêu cầu trên từng điểm thực thi và đo theo DT-07. Bao gồm node mới, replica chậm và đường mất kết nối tới nguồn trạng thái.
+Warm caches before deactivation, continue requesting across every enforcement point, and measure per DT-07. Include new nodes, lagging replicas, and lost connections to state sources.
 
-Với phục hồi, dùng bản sao có trạng thái trước lệnh ngừng hoặc xóa. Xác nhận dịch vụ chỉ mở lại sau khi hoàn tất điều kiện đối soát; token cũ không hoạt động trở lại.
+For recovery, use copies predating deactivation or deletion. Confirm service reopens only after reconciliation conditions complete; old tokens never resume working.
 
-Cần kiểm thử cả rollback chuyển phiên bản. Một lần triển khai cũ chạy lại không được tự khôi phục chính sách cấp quyền đã bị thay đổi.
+Test version-migration rollbacks too. An old deployment re-running must not restore altered authorization policies.
 
-### 13.6. Lạm dụng API và liên kết ngoài dự kiến
+### 13.6. API abuse and unintended linkage
 
-Kiểm thử actor có quyền tokenize nhưng không được detokenize. Xem actor có thể dựng bảng đối chiếu ứng viên hoặc nhận biết dữ liệu của tenant khác qua phản hồi hay không.
+Test actors allowed to tokenize yet barred from detokenize. Check whether they can build candidate lookup tables or infer cross-tenant data from responses.
 
-Đối với xuất dữ liệu, dùng hai tập thuộc hai mục đích để đánh giá những phép nối mà thiết kế cho phép hoặc cần ngăn. Việc token khác nhau không tự chứng minh không thể nối bằng thời gian, địa điểm hoặc thuộc tính hiếm còn lại.
+For exports, inspect two sets from two purposes to assess which joins the design allows or must prevent. Different tokens alone do not prove records cannot be linked via remaining timestamps, locations, or rare attributes.
 
-## 14. Những cách viết yêu cầu cần sửa
+## 14. Specification anti-patterns to fix
 
-| Cách viết chưa đủ | Điều còn thiếu | Cách đặc tả tốt hơn |
+| Inadequate statement | What is missing | Better specification |
 | --- | --- | --- |
-| Dữ liệu nhạy cảm phải được token hóa | Trường, ranh giới và ngoại lệ | Nêu trường nào bị cấm ở kho, sự kiện và đường lỗi nào |
-| Có token thì không còn dữ liệu cá nhân | Khả năng khôi phục và liên kết | Đánh giá dữ liệu phụ, quyền truy cập và ngữ cảnh sử dụng |
-| Băm số điện thoại để không ai biết số thật | Miền đầu vào dễ đoán và đường dò | Nêu mô hình tấn công, cơ chế và kiểm soát API tương ứng |
-| Token ngẫu nhiên nên không cần kiểm tra quyền | Token có thể bị lộ hoặc thay giữa tài nguyên | Kiểm tra actor, tenant và đối tượng nghiệp vụ ở phía phục vụ |
-| Caller gửi purpose là đủ | Mục đích do caller tự khai | Kiểm chứng quan hệ nghiệp vụ và quyền theo chính sách |
-| Không có vault nên không cần bảo vệ gì thêm | Khóa, dữ liệu nguồn và khả năng tính token | Xác định mọi đường tái nhận diện và tài sản liên quan |
-| Xóa mapping là xóa hết dữ liệu | Bản sao, backup, nguồn tái tạo | Đặc tả vòng đời từng bản sao và điều kiện sau phục hồi |
-| Rotation khóa làm token cũ vô hiệu ngay | Cache, phiên bản và giải mã offline | Nêu điểm thực thi, thời hạn và bằng chứng ngừng sử dụng |
-| Khi dịch vụ lỗi thì lưu tạm plaintext | Vùng lưu tạm có thể vi phạm mục tiêu | Chọn hành vi lỗi và vùng đệm được bảo vệ có hạn lưu cụ thể |
-| API không trả dữ liệu gốc nên đã an toàn | Các đường truy cập trực tiếp có thể còn mở | Kiểm tra cả kho, bản sao, chỉ mục, khóa và quyền vận hành |
+| Sensitive data must be tokenized | Fields, boundaries, exceptions | Name forbidden fields per store, event, and error path |
+| Having tokens means no personal data | Recoverability and linkability | Evaluate auxiliary data, access rights, and usage context |
+| Hash phone numbers so nobody knows real ones | Small input domain and probing paths | State attack model, mechanism, and API controls |
+| Random tokens need no permission checks | Token leakage or cross-resource swapping | Check actor, tenant, and business object server-side |
+| Caller sending purpose is enough | Self-declared purpose | Verify business relationship and policy permissions |
+| No vault means no extra protection needed | Keys, source data, token computation | Identify all re-identification paths and related assets |
+| Deleting mapping deletes all data | Copies, backups, re-creation sources | Specify per-copy lifecycle and post-restore conditions |
+| Key rotation immediately invalidates old tokens | Caches, versions, offline decryption | State enforcement points, deadlines, and deactivation evidence |
+| When service fails, temporarily store plaintext | Temp store may violate protection goal | Choose failure behavior and bounded protected buffer |
+| API returns no original data so it is safe | Direct access paths may stay open | Check stores, copies, indexes, keys, and ops permissions |
 
-Một đặc tả token hóa dữ liệu có thể kiểm chứng phải nối được loại dữ liệu, rủi ro, phạm vi liên kết, quyền khôi phục, trạng thái vòng đời và bằng chứng thực thi. Chính mối nối đó quyết định hệ thống đã giảm mức phơi bày dữ liệu đến đâu và còn chấp nhận những rủi ro nào.
+A verifiable data tokenization specification connects data types, risks, linkage scope, recovery rights, lifecycle state, and enforcement evidence. That chain determines how far exposure is reduced and which residual risks remain accepted.

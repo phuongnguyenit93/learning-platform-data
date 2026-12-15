@@ -1,58 +1,58 @@
-# Service sử dụng key
+# Services Using Keys
 
-## 1. “Service sử dụng key” nghĩa là gì?
+## 1. What Does "Service Using a Key" Mean?
 
-Trong **Key inventory (danh mục kiểm kê khóa mật mã)**, **Service sử dụng key** là thông tin cho biết **dịch vụ, workload hoặc thành phần hệ thống nào phụ thuộc vào một khóa hoặc một phiên bản khóa**, để thực hiện thao tác mật mã gì, với danh tính và quyền nào, trong môi trường nào và nhằm bảo vệ tài nguyên nào.
+In a **Key inventory**, **Services using keys** identifies **which services, workloads, or system components depend on a given key or key version**, for which cryptographic operations, under which identity and permissions, in which environment, and to protect which resources.
 
-Ví dụ, khóa `invoice-kek/prod:v4` có thể được sử dụng bởi:
+For example, the key `invoice-kek/prod:v4` may be used by:
 
-- `invoice-writer` để yêu cầu KMS **bọc DEK** cho hóa đơn mới.
-- `invoice-reader` để yêu cầu KMS **mở bọc DEK** khi đọc hóa đơn.
-- `billing-backup-restore` để giải mã những bản backup có quyền khôi phục.
-- Một batch job cũ để đọc những hóa đơn thuộc key version trước.
+- `invoice-writer` calling KMS to **wrap DEKs** for new invoices.
+- `invoice-reader` calling KMS to **unwrap DEKs** when reading invoices.
+- `billing-backup-restore` decrypting authorized backups during recovery.
+- A legacy batch job reading invoices encrypted under earlier key versions.
 
-Nếu inventory chỉ ghi `owner: billing-team` thì **không thể kết luận** chỉ có một service đang sử dụng khóa, và cũng không biết việc vô hiệu hóa phiên bản cũ ảnh hưởng đến thành phần nào.
+If the inventory records only `owner: billing-team`, you **cannot conclude** that only one service uses the key, nor determine which components will break if an older version is disabled.
 
-Trường “Service sử dụng key” vì vậy nên được hiểu là **quan hệ nhiều–nhiều có thể kiểm chứng**, thay vì một chuỗi mô tả duy nhất:
+"Services using keys" must therefore be modeled as a **verifiable many-to-many relationship**, rather than a single descriptive text field:
 
 \[
 \text{Service} \longleftrightarrow \text{Key Version}
 \]
 
-Quan hệ này còn cần ngữ cảnh: **thao tác (`Encrypt`, `Decrypt`, `Sign`, `Verify`, `Wrap`, `Unwrap`, `GenerateMac`, `Decapsulate`...), mục đích, IAM principal, tenant, môi trường, dữ liệu phụ thuộc và vòng đời**.
+This relationship also requires context: **operations (`Encrypt`, `Decrypt`, `Sign`, `Verify`, `Wrap`, `Unwrap`, `GenerateMac`, `Decapsulate`, etc.), purpose, IAM principal, tenant, environment, data dependencies, and lifecycle state**.
 
-Bài thuộc chương **Key inventory** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Để quản lý khóa an toàn từ **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, tổ chức cần liên kết hoạt động sử dụng khóa của service với mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson belongs to the **Key inventory** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. To govern keys securely from **create → provision → store → use → rotate → revoke → destroy**, an organization must tie service key usage to symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-**Kết quả mong đợi:** từ một khóa bất kỳ, bạn trả lời được “những service nào sẽ bị ảnh hưởng nếu khóa này bị thu hồi/hủy?”; từ một service bất kỳ, bạn trả lời được “service có thể sử dụng những khóa nào và với quyền gì?”. Cả hai câu hỏi đều rất quan trọng khi xử lý sự cố.
+**Expected outcome:** given any key, you can answer "which services break if this key is revoked or destroyed?"; given any service, you can answer "which keys can this service access and with what privileges?" Both questions are vital during incidents.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **service owner**, **key owner**, **key consumer**, **IAM principal** và **cryptographic operator**.
-2. Mô hình hóa quan hệ **service ↔ key version ↔ operations ↔ data dependencies**.
-3. Ghi nhận nguồn bằng chứng **declared, configured, observed** thay vì đoán từ tên service.
-4. Thiết kế inventory phục vụ **least privilege**, phân tách quyền và phát hiện truy cập chéo tenant/môi trường.
-5. Phân biệt service sử dụng **DEK/KEK, HMAC key, signing key, public verification key, private decapsulation key**.
-6. Phân tích **blast radius**, rotation, revoke, compromised workload và retirement trước khi Destroyed state.
-7. Xây dựng bảng inventory, truy vấn kiểm tra và ví dụ Java 17 về **policy guard** trước thao tác KMS.
-8. Lập checklist kiểm toán và bộ kiểm thử để quản trị khóa trong môi trường có nhiều microservice.
+1. Distinguish **service owner**, **key owner**, **key consumer**, **IAM principal**, and **cryptographic operator**.
+2. Model **service ↔ key version ↔ operations ↔ data dependencies**.
+3. Capture evidence states **declared, configured, observed** rather than guessing from service names.
+4. Design inventories supporting **least privilege**, separation of duties, and cross-tenant/cross-environment detection.
+5. Distinguish services using **DEKs/KEKs, HMAC keys, signing keys, public verification keys, and private decapsulation keys**.
+6. Analyze **blast radius**, rotation, revocation, compromised workloads, and retirement before reaching `Destroyed`.
+7. Build inventory tables, audit queries, and a Java 17 **policy guard** preceding KMS calls.
+8. Construct audit checklists and test suites for governing keys across microservice architectures.
 
-## 2. Phải phân biệt ai sở hữu khóa và ai sử dụng khóa
+## 2. Separate Who Owns a Key from Who Uses a Key
 
-Một hệ thống có thể có nhiều loại đối tượng liên quan đến một key:
+Multiple entities interact with a single key:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Key owner** | Đơn vị chịu trách nhiệm chính sách, cryptoperiod và quyết định lifecycle | `security-platform` |
-| **Service owner** | Đơn vị vận hành, chịu trách nhiệm sửa code/cấu hình của service | `billing-team` |
-| **Consuming service** | Thành phần thực sự phụ thuộc khóa để làm một việc | `invoice-reader` |
-| **Workload identity / principal** | Danh tính xác thực được dùng để gọi KMS/HSM hoặc nhận quyền secret | `principal:billing-prod-invoice-reader` |
-| **Cryptographic operator** | Thành phần thực hiện thao tác, có thể là KMS, HSM, sidecar hoặc thư viện trong tiến trình | `kms-adapter` |
-| **Data owner** | Đơn vị quyết định quyền đọc/xóa và retention của dữ liệu được khóa bảo vệ | `finance-data-owner` |
-| **Verifier** | Thành phần xác minh chữ ký/MAC hoặc tình trạng dữ liệu | `api-gateway`, `jwt-verifier` |
+| **Key owner** | Accountable for policy, cryptoperiod, and lifecycle decisions | `security-platform` |
+| **Service owner** | Operates the service and maintains its code/config | `billing-team` |
+| **Consuming service** | Component actively depending on the key for a task | `invoice-reader` |
+| **Workload identity / principal** | Authenticated identity calling KMS/HSM or reading secrets | `principal:billing-prod-invoice-reader` |
+| **Cryptographic operator** | Component executing the operation (KMS, HSM, sidecar, or in-process library) | `kms-adapter` |
+| **Data owner** | Governs data access, retention, and deletion rules | `finance-data-owner` |
+| **Verifier** | Component verifying signatures/MACs or data integrity | `api-gateway`, `jwt-verifier` |
 
-**Một tên service không nhất thiết là một principal duy nhất**: một service có thể chạy ở production và staging, nhiều vùng, nhiều account hoặc tenant với các danh tính IAM khác nhau. Ngược lại, một principal dùng chung nhiều service làm giảm khả năng gán trách nhiệm và mở rộng phạm vi tác động khi bị chiếm.
+**One service name does not always map to one principal:** a single service can run across prod and staging, multiple regions, accounts, or tenants with distinct IAM identities. Conversely, sharing one principal across multiple services blurs accountability and widens blast radius upon compromise.
 
-Ví dụ:
+Example:
 
 ```text
 Key owner          : platform-security
@@ -62,104 +62,104 @@ Key purpose        : wrap/unwrap invoice DEK
 Service owner      : billing-team
 Consuming service  : invoice-reader
 Workload principal : principal://prod/billing/invoice-reader
-Allowed operation  : UnwrapKey (chỉ đúng dữ liệu được cấp quyền)
+Allowed operation  : UnwrapKey (scoped strictly to authorized data)
 Environment        : production
 Tenant scope       : billing-tenant-01
 ```
 
-Nếu chỉ lưu `service: billing-api`, sẽ thiếu quyền chi tiết, principal thật, version và đường phụ thuộc. Trong kiểm toán, đây là dấu hiệu inventory **chưa đủ dùng**.
+Storing merely `service: billing-api` omits granular operations, actual principals, key versions, and dependency paths—a classic sign of an **incomplete inventory** during audits.
 
-### 2.1. “Sử dụng khóa” có thể là sử dụng trực tiếp hoặc gián tiếp
+### 2.1. "Using a Key" Can Be Direct or Indirect
 
-Một service có thể dùng khóa theo các hình thức:
+Services consume keys in several ways:
 
-- **Gọi KMS/HSM trực tiếp:** `payments-api` gọi thao tác `Encrypt` hoặc `Sign` bằng identity được IAM cấp quyền.
-- **Gọi qua crypto gateway/broker:** `billing-api` gọi `crypto-service`, còn `crypto-service` mới gọi KMS.
-- **Dùng khóa trong process:** ứng dụng giữ secret được cấp từ secret manager, file, memory hoặc key store.
-- **Xác minh bằng public key:** `resource-server` dùng public verification key từ JWKS; có thể **không gọi KMS và không biết private key**.
-- **Sử dụng gián tiếp thông qua SDK/sidecar:** service ứng dụng gửi dữ liệu vào thư viện/sidecar đã tích hợp.
-- **Phụ thuộc dữ liệu lịch sử:** service ít chạy nhưng còn cần key version cũ để khôi phục backup hoặc xử lý queue.
+- **Direct KMS/HSM calls:** `payments-api` calls `Encrypt` or `Sign` using its IAM identity.
+- **Via crypto gateway/broker:** `billing-api` calls `crypto-service`, which calls KMS on its behalf.
+- **In-process usage:** app holds secrets fetched from a secret manager, file, memory, or keystore.
+- **Public-key verification:** `resource-server` verifies via JWKS public keys, **neither calling KMS nor holding private keys**.
+- **Indirect via SDK/sidecar:** app passes payloads through an embedded library or sidecar.
+- **Historical data dependency:** an infrequently run service still needs old key versions for backup restores or dead-letter queues.
 
-Vì vậy, cần ghi cả **service nghiệp vụ** và **thành phần mật mã thực thi**. Nếu chỉ đọc KMS audit thấy `crypto-service`, bạn chưa chắc đã biết request xuất phát từ `billing-api` hay `risk-worker`.
+Record both the **business service** and the **cryptographic executor**. If KMS logs show only `crypto-service`, you cannot tell whether traffic originated from `billing-api` or `risk-worker`.
 
-### 2.2. Hai kiểu quan hệ phải tách biệt
+### 2.2. Separate Two Distinct Relationship Types
 
-1. **Can-use (authorized/configured):** một service hoặc principal *có quyền* sử dụng khóa.
-2. **Did-use (observed):** có bằng chứng service/principal *đã sử dụng* khóa tại một thời điểm.
+1. **Can-use (authorized/configured):** a service or principal *holds permission* to use the key.
+2. **Did-use (observed):** logs or telemetry show the service/principal *actually used* the key at a point in time.
 
-Một grant IAM có thể tồn tại nhiều năm dù service không còn gọi khóa. Một operation trong log chứng minh đã có sử dụng, nhưng **không chứng minh mọi quyền khác đã bị từ chối** hoặc service đã hết phụ thuộc dữ liệu.
+An IAM grant can sit unused for years. Conversely, observed log events prove past calls, yet **do not prove other permissions were denied** or that data dependencies ended.
 
-Để bảo mật, cần đối chiếu **quyền đang được cấp**, **hành vi quan sát** và **phụ thuộc dữ liệu**. Không lấy mỗi `lastUsedAt` hoặc mỗi file cấu hình làm chân lý duy nhất.
+Reconcile **configured grants**, **observed behavior**, and **data dependencies**—never rely solely on `lastUsedAt` or static config files.
 
-## 3. Mô hình quan hệ Service – Key – Operation – Data
+## 3. Modeling Service – Key – Operation – Data
 
-Một quan hệ inventory hữu ích gồm bốn chiều:
+A complete inventory link spans four dimensions:
 
-- **Service identity:** ai gọi, thuộc team/môi trường/tenant nào.
-- **Key identity:** tài nguyên khóa, **version**, thuật toán, purpose và trạng thái.
-- **Operation:** service được phép thao tác gì, qua kênh nào, trong thời gian nào.
-- **Protected resource:** dữ liệu, ciphertext, token, hợp đồng hoặc phiên có liên hệ đến key.
+- **Service identity:** caller, owning team, environment, tenant.
+- **Key identity:** key resource, **version**, algorithm, purpose, state.
+- **Operation:** permitted calls, access path, time bounds.
+- **Protected resource:** data, ciphertexts, tokens, contracts, or sessions tied to the key.
 
 ```mermaid
 flowchart LR
     S1["invoice-writer"] -->|"Wrap DEK"| K["invoice-kek / v4"]
     S2["invoice-reader"] -->|"Unwrap DEK"| K
-    S3["backup-restore"] -->|"Unwrap dữ liệu backup"| K
-    K -->|"Bảo vệ"| D1["Wrapped DEK / hóa đơn mới"]
-    K -->|"Bảo vệ"| D2["Wrapped DEK / hóa đơn lịch sử"]
-    K -->|"Có phụ thuộc"| D3["Snapshot & DR"]
+    S3["backup-restore"] -->|"Unwrap backup data"| K
+    K -->|"Protects"| D1["Wrapped DEKs / new invoices"]
+    K -->|"Protects"| D2["Wrapped DEKs / historical invoices"]
+    K -->|"Dependencies"| D3["Snapshots & DR"]
     I["IAM / trusted policy"] -.-> S1
     I -.-> S2
     I -.-> S3
 ```
 
-**Nhiều service có thể dùng cùng một key nhưng không nhất thiết cần cùng quyền.** Service ghi hóa đơn mới có thể cần `Wrap` mà không cần `Unwrap` toàn bộ dữ liệu, trong khi service đọc dữ liệu có thể cần `Unwrap` nhưng không được phép thay key policy.
+**Multiple services using the same key rarely need identical permissions.** An invoice writer needs `Wrap` without broad `Unwrap`; a reader needs `Unwrap` without key-policy administration.
 
-### 3.1. Service → Key và Key → Service là hai truy vấn khác nhau
+### 3.1. Service → Key and Key → Service Answer Different Questions
 
-**Từ một service:**
+**Starting from a service:**
 
-- Nó đang sở hữu quyền sử dụng những khóa nào?
-- Có quyền `Decrypt`/`Sign` quá rộng không?
-- Đang dùng khóa cũ hoặc thuật toán ngoài policy không?
-- Có sử dụng secret ở dạng rõ trong tiến trình không?
+- Which keys can it access?
+- Does it hold overly broad `Decrypt`/`Sign` permissions?
+- Is it calling deprecated keys or disallowed algorithms?
+- Does it hold plaintext secrets in memory?
 
-**Từ một key/version:**
+**Starting from a key/version:**
 
-- Ai đang có quyền? Ai đã thực sự gọi API gần đây?
-- Service nào còn decrypt/verify dữ liệu lịch sử?
-- Key bị lộ sẽ ảnh hưởng các tenant hoặc dữ liệu nào?
-- Những thành phần nào cần cập nhật trước khi rotate, revoke hoặc destroy?
+- Who holds permissions? Who actually called it recently?
+- Which services still decrypt/verify historical records?
+- Which tenants or datasets are exposed if the key leaks?
+- Which components must update before rotating, revoking, or destroying?
 
-Để trả lời đầy đủ, inventory nên hỗ trợ **tra cứu hai chiều**, không chỉ danh sách một cột chứa tên service.
+Inventories must support **bidirectional lookups**, not just a flat column of service names.
 
-### 3.2. Không đồng nhất quan hệ truy cập với quyền nghiệp vụ
+### 3.2. Do Not Equate Key Access with Business Authorization
 
-Nếu một identity được KMS cho phép `Decrypt` với KEK, điều đó **không đồng nghĩa** service được phép xem mọi hóa đơn được KEK bảo vệ. Hệ thống vẫn phải kiểm tra **quyền truy cập dữ liệu theo tenant, account, object và mục đích** trước khi thực hiện hoặc trả kết quả giải mã.
+Even if KMS lets an identity call `Decrypt` on a KEK, that **does not authorize** the service to expose every invoice protected by that KEK. Systems must verify **tenant, account, object, and purpose permissions** prior to returning decrypted results.
 
-Một crypto gateway có quyền KMS rộng đặc biệt dễ trở thành **confused deputy**: nhận yêu cầu từ service A rồi sử dụng quyền của gateway để giải mã dữ liệu thuộc service/tenant B. Phải ràng buộc danh tính caller, resource owner, key version, encryption context/AAD và authorization tại điểm thực hiện.
+A crypto gateway holding broad KMS grants easily becomes a **confused deputy**: accepting a request from Service A and using its gateway role to decrypt Service/Tenant B's data. Bind caller identity, resource owner, key version, encryption context/AAD, and authorization at enforcement.
 
-## 4. Những field nên có trong quan hệ Service sử dụng key
+## 4. Essential Fields for Service-Key Relationships
 
-Thông tin này nên được mô hình hóa thành một **binding/access edge** giữa service và key/version, thay vì nhét tất cả vào một trường dạng văn bản.
+Model this relationship as an explicit **binding/access edge** between service and key/version rather than packing strings into a single text column.
 
-| Nhóm | Field minh họa | Tác dụng |
+| Group | Illustrative Fields | Purpose |
 | --- | --- | --- |
-| **Service** | `serviceId`, `serviceOwner`, `environment`, `region`, `tenantScope` | Xác định workload và phạm vi nghiệp vụ. |
-| **Danh tính** | `principalId`, `roleRef`, `authMethod` | Biết identity thực tế gọi KMS/HSM hoặc secret manager. |
-| **Key** | `keyId`, `keyVersion`, `keyType`, `algorithm`, `keyPurpose` | Tránh dùng nhầm tài nguyên/phiên bản/loại vật liệu. |
-| **Hoạt động** | `allowedOperations`, `requiredOperations`, `accessPath` | Phân quyền theo Encrypt/Decrypt/Sign/Verify/Wrap/Unwrap/MAC/Decapsulate. |
-| **Ràng buộc** | `resourceScope`, `tenantBinding`, `encryptionContextPolicy` | Hạn chế truy cập chéo tenant và dữ liệu ngoài mục đích. |
-| **Vòng đời** | `bindingStatus`, `approvedAt`, `reviewBy`, `expiresAt` | Thu hồi quyền thừa và bảo đảm owner duyệt định kỳ. |
-| **Quan sát** | `lastObservedAt`, `firstObservedAt`, `observationSource` | Phân biệt quyền khai báo và hành vi sử dụng. |
-| **Phụ thuộc** | `dataInventoryRef`, `backupRef`, `consumerRef` | Xác định ảnh hưởng rotation/destroy. |
-| **Chứng cứ** | `approvalRef`, `policyVersion`, `evidenceRef` | Kiểm toán và phát hiện drift. |
+| **Service** | `serviceId`, `serviceOwner`, `environment`, `region`, `tenantScope` | Identify workload and business boundary. |
+| **Identity** | `principalId`, `roleRef`, `authMethod` | Identify exact caller calling KMS/HSM or secret manager. |
+| **Key** | `keyId`, `keyVersion`, `keyType`, `algorithm`, `keyPurpose` | Prevent mismatched resources, versions, or key types. |
+| **Operations** | `allowedOperations`, `requiredOperations`, `accessPath` | Scope by Encrypt/Decrypt/Sign/Verify/Wrap/Unwrap/MAC/Decapsulate. |
+| **Constraints** | `resourceScope`, `tenantBinding`, `encryptionContextPolicy` | Block cross-tenant and out-of-purpose usage. |
+| **Lifecycle** | `bindingStatus`, `approvedAt`, `reviewBy`, `expiresAt` | Prune stale grants and ensure periodic owner reviews. |
+| **Observation** | `lastObservedAt`, `firstObservedAt`, `observationSource` | Separate declared grants from actual observed calls. |
+| **Dependencies** | `dataInventoryRef`, `backupRef`, `consumerRef` | Scope rotation and destruction impact. |
+| **Evidence** | `approvalRef`, `policyVersion`, `evidenceRef` | Support audits and drift detection. |
 
-**Key inventory tuyệt đối không cần lưu raw private key, DEK/KEK, MAC secret, password, session token hoặc plaintext.** Chỉ nên lưu **metadata và tham chiếu**, với quyền xem inventory theo mức nhạy cảm. Ngay cả việc tiết lộ cấu trúc quan hệ key–service cũng có thể giúp kẻ tấn công chọn mục tiêu, nên kiểm soát truy cập danh mục.
+**Key inventory must never store raw private keys, DEKs/KEKs, MAC secrets, passwords, session tokens, or plaintext.** Store **metadata and references** under role-appropriate read controls—remembering even key–service graphs reveal valuable targets to attackers.
 
-### 4.1. Mẫu key record và service binding
+### 4.1. Sample Key Record and Service Bindings
 
-Ví dụ YAML **mang tính thiết kế**, không phải schema của một cloud KMS cụ thể:
+Illustrative YAML **design example** (not a vendor-specific KMS schema):
 
 ```yaml
 key:
@@ -209,183 +209,183 @@ serviceBindings:
     observationSource: approved-restore-test
 ```
 
-**Một binding chỉ nên được xem là APPROVED khi phê duyệt thực sự đã được kiểm chứng** từ hệ thống có thẩm quyền. Việc viết một chuỗi `approvalRef` trong file YAML không tự chứng minh có quyết định cấp quyền.
+**Mark a binding `APPROVED` only after verifying actual approval** from an authoritative system. Writing an `approvalRef` string in YAML proves nothing on its own.
 
-### 4.2. Metadata có thể nhạy cảm, nhưng khác key material
+### 4.2. Metadata Is Sensitive, Yet Distinct from Key Material
 
-Khi kiểm kê, có thể ghi **key reference, principal, operation và timestamp**. Không export private key hoặc gọi `GetSecretValue` chỉ để xác nhận rằng một service dùng khóa. Nếu không có dữ liệu đủ rõ để khẳng định, giữ trạng thái `UNKNOWN` hoặc `NEEDS_REVIEW`.
+Record **key references, principals, operations, and timestamps**—never export private keys or invoke `GetSecretValue` merely to confirm service usage. Where evidence is inconclusive, assign `UNKNOWN` or `NEEDS_REVIEW`.
 
-Một trường hợp đặc biệt: với service dùng **public verification key**, cần ghi nguồn public key đáng tin cậy và phạm vi issuer; không nên ghi rằng service có quyền `Sign` chỉ vì nó xác minh chữ ký bằng public key.
+For services using **public verification keys**, record the trusted public-key source and issuer scope; never mark a verifier as holding `Sign` merely because it validates signatures.
 
-## 5. Các cách service sử dụng key trong thực tế
+## 5. How Services Use Keys in Practice
 
-### 5.1. Mã hóa đối xứng và envelope encryption
+### 5.1. Symmetric Encryption and Envelope Encryption
 
-Xét hệ thống hóa đơn có **DEK ngẫu nhiên** dùng AES-GCM để mã hóa nội dung, còn **KEK** tại KMS để bọc DEK:
+Consider an invoicing system using **random DEKs** with AES-GCM for payloads and a KMS **KEK** wrapping DEKs:
 
 ```mermaid
 sequenceDiagram
     participant W as invoice-writer
     participant K as KMS/HSM
     participant D as Invoice DB
-    W->>W: Sinh DEK ngẫu nhiên, AEAD encrypt hóa đơn
-    W->>K: Wrap DEK bằng KEK được cấp quyền
+    W->>W: Generate random DEK, AEAD encrypt invoice
+    W->>K: Wrap DEK using authorized KEK
     K-->>W: Wrapped DEK + key reference/version
-    W->>D: Lưu ciphertext, nonce, tag, wrapped DEK
+    W->>D: Store ciphertext, nonce, tag, wrapped DEK
     participant R as invoice-reader
-    R->>D: Đọc envelope theo quyền nghiệp vụ
+    R->>D: Read envelope per business authorization
     D-->>R: Ciphertext + wrapped DEK + key version
-    R->>K: Unwrap DEK với đúng key/version
-    K-->>R: DEK hoặc kết quả theo cơ chế dịch vụ
-    R->>R: AEAD decrypt + kiểm tra tag/AAD
+    R->>K: Unwrap DEK with exact key/version
+    K-->>R: DEK or service-mediated result
+    R->>R: AEAD decrypt + verify tag/AAD
 ```
 
-Inventory cần ghi **ít nhất hai mối quan hệ service** (writer/reader) và những **data dependencies** tương ứng. Nếu một crypto service thay writer/reader gọi KMS, cần thêm thông tin **caller → crypto service → KMS principal**, tránh mất nguồn gốc thao tác.
+Track **at least both service relationships** (writer and reader) alongside **data dependencies**. If a crypto broker proxies calls to KMS, log **caller → crypto service → KMS principal** so upstream origins are never lost.
 
-**Lưu ý:** không phải tất cả KMS đều có API `Wrap` và `Unwrap` mang đúng tên đó; một số sử dụng `Encrypt`/`Decrypt` hoặc API tạo/giải mã data key. Metadata inventory phải phản ánh **operation thật của provider** và mapping sang ý nghĩa nghiệp vụ.
+**Note:** Not every KMS names APIs `Wrap` and `Unwrap`; some expose `Encrypt`/`Decrypt` or `GenerateDataKey` endpoints. Inventory must capture **actual provider operations** mapped cleanly to business semantics.
 
-### 5.2. Chữ ký số và public verification key
+### 5.2. Digital Signatures and Public Verification Keys
 
-Giả sử `auth-issuer` tạo JWT với private key Ed25519, còn `api-gateway` và `resource-service` chỉ xác minh bằng public key từ JWKS tin cậy.
+Suppose `auth-issuer` signs JWTs with an Ed25519 private key while `api-gateway` and `resource-service` verify via trusted JWKS public keys.
 
-| Service | Key material hoặc tham chiếu | Operation | Điểm bảo vệ |
+| Service | Key Material or Reference | Operation | Protection Focus |
 | --- | --- | --- | --- |
-| `auth-issuer` | Private signing key hoặc quyền KMS/HSM Sign | `Sign` | IAM chặt; non-exportable; phê duyệt nội dung/token được phát hành. |
-| `api-gateway` | Public verification key từ issuer/JWKS | `Verify` | Ràng buộc issuer/algorithm/key ID, cache và trust policy. |
-| `resource-service` | Public verification key | `Verify` | Kiểm tra `iss`, `aud`, `exp`, scope/tenant, không chỉ chữ ký. |
-| `key-admin` | Key lifecycle metadata/policy | `Rotate/Disable` khi được phép | Tách khỏi quyền phát hành token. |
+| `auth-issuer` | Private signing key or KMS/HSM Sign access | `Sign` | Tight IAM; non-exportable; validate issued token contents. |
+| `api-gateway` | Public verification key from issuer/JWKS | `Verify` | Bind issuer/algorithm/key ID, caching, trust policy. |
+| `resource-service` | Public verification key | `Verify` | Validate `iss`, `aud`, `exp`, scope/tenant—beyond signature math. |
+| `key-admin` | Key lifecycle metadata/policy | `Rotate/Disable` when authorized | Separate from token-issuance rights. |
 
-Verifier **không cần quyền dùng private signing key**. Đưa tất cả các service này vào một mục “uses signing key” mà không ghi **Sign hay Verify** sẽ khiến đánh giá blast radius và least privilege sai nghiêm trọng.
+Verifiers **never need private signing key access**. Lumping all services into "uses signing key" without separating **Sign vs. Verify** skews blast-radius analysis and least-privilege reviews.
 
-Nếu private signing key bị lộ, việc xoay khóa không đủ nếu verifier còn tin public key cũ. Inventory phải giúp liệt kê **mọi verifier/JWKS cache** để cập nhật chính sách thu hồi.
+If the private signing key leaks, rotating keys fails if verifiers still trust the old public key. Inventory must enumerate **all verifiers and JWKS caches** needing trust updates.
 
-### 5.3. HMAC/MAC key
+### 5.3. HMAC/MAC Keys
 
-Với **HMAC**, producer và verifier thường có cùng shared secret hoặc quyền tạo/xác minh MAC tương ứng. Nếu verifier giữ raw HMAC key, về mặt mật mã nó **cũng có khả năng tạo tag**.
+In **HMAC**, producers and verifiers often share the same secret or corresponding MAC API access. Any verifier holding raw HMAC key bytes can cryptographically **forge tags too**.
 
-Một số KMS/HSM có thể tách thao tác `GenerateMac` và `VerifyMac` qua IAM, nhưng **không phải mọi nền tảng đều hỗ trợ**, và việc phân quyền API không tự tạo tính không thể chối bỏ như chữ ký số. Inventory phải ghi liệu service **giữ secret bytes**, hay **chỉ gọi một API cụ thể**.
+Some KMS/HSMs separate `GenerateMac` and `VerifyMac` via IAM, though **not all platforms support it**, and API permissions do not create asymmetric non-repudiation. Record whether a service **holds raw secret bytes** or **calls a scoped API**.
 
-Nếu một key MAC dùng chung quá nhiều service, kẻ tấn công chiếm một service có secret có thể mở rộng ảnh hưởng đến những luồng khác. Nên tách key theo mục đích, issuer, môi trường và phạm vi rủi ro.
+Sharing one MAC key across too many services lets one compromised verifier forge messages elsewhere. Partition MAC keys by purpose, issuer, environment, and risk tier.
 
-### 5.4. KEM, ECDH và decapsulation
+### 5.4. KEM, ECDH, and Decapsulation
 
-Trong một giao thức KEM:
+In a KEM protocol:
 
-- Bên gửi `Encapsulate` với **public key** của bên nhận.
-- Bên nhận `Decapsulate` bằng **private key** để tạo shared secret.
-- Phía ứng dụng dùng **key schedule/KDF và AEAD** theo chuẩn để bảo vệ dữ liệu.
+- Senders `Encapsulate` using the recipient's **public key**.
+- Recipients `Decapsulate` using their **private key** to obtain the shared secret.
+- Applications apply standard **key schedules/KDFs and AEAD** to protect data.
 
-Inventory phải phân biệt các service **chỉ cần public encapsulation key** với service **có quyền decapsulation**. Không coi “bên gửi có public key” là có quyền truy cập private key. Với private KEM key tĩnh, việc destroy quá sớm có thể gây mất khả năng mở dữ liệu lịch sử.
+Separate services requiring **only the public encapsulation key** from services holding **decapsulation privileges**. Never treat "sender holds public key" as private-key access. Destroying static private KEM keys too early can lock historical envelopes permanently.
 
-### 5.5. Password KDF và random token
+### 5.5. Password KDFs and Random Tokens
 
-Một service xác thực có thể sử dụng **Argon2id** để tạo/verify password hash, đồng thời sử dụng `SecureRandom` để sinh reset token. Đây **không mặc nhiên là service sử dụng một KMS key cụ thể**.
+An auth service using **Argon2id** for password hashes and `SecureRandom` for reset tokens does **not automatically imply KMS key usage**.
 
-Tuy nhiên, nếu password hashing bổ sung **pepper trong secret manager/KMS**, inventory phải ghi service có thể đọc hoặc sử dụng secret đó. Nếu reset token được lưu bằng `HMAC(serverSecret, token)`, phải ghi quan hệ với HMAC key.
+However, if password hashing adds a **pepper from a secret manager/KMS**, record that read/usage dependency. If reset tokens are indexed via `HMAC(serverSecret, token)`, record the HMAC key binding.
 
-**Không tự đưa mỗi thuật toán hoặc mỗi session token vào key inventory như một key resource riêng**. Chỉ tạo quan hệ service–key khi có vật liệu khóa hoặc secret được quản lý cần kiểm soát vòng đời. Những thuật toán không khóa và token ngắn hạn có thể được ghi trong **asset/secret inventory** riêng theo thiết kế.
+**Do not cram every keyless hash or ephemeral token into the key inventory as standalone key resources.** Create service–key bindings when managed key material or lifecycle-governed secrets exist; track keyless algorithms and short-lived tokens in complementary asset/secret inventories as appropriate.
 
-## 6. Danh tính workload và IAM: service thực sự có quyền gì?
+## 6. Workload Identity and IAM: What Can a Service Actually Do?
 
-Một service có thể được triển khai bằng nhiều cơ chế identity: IAM role/service account, workload identity, mTLS client certificate, Kubernetes service account được liên kết tới quyền cloud, hoặc một principal được HSM công nhận. **Tên deployment không tự là danh tính được KMS xác minh**.
+Services authenticate via IAM roles/service accounts, workload identities, mTLS client certs, Kubernetes service accounts mapped to cloud roles, or HSM principals. **Deployment names are not KMS-verified identities.**
 
-Các ràng buộc quan trọng:
+Key dimensions to bind:
 
-1. **Principal cụ thể:** không chỉ tên team hay hostname.
-2. **Resource/version:** những key ID nào principal được phép dùng.
+1. **Concrete principal:** never just team names or hostnames.
+2. **Resource/version:** exact key IDs permitted.
 3. **Operation:** Encrypt, Decrypt, Wrap, Unwrap, Sign, VerifyMac, GenerateMac, Decapsulate...
-4. **Environment và tenant:** tránh staging/production hoặc tenant A/B dùng chung quyền ngoài thiết kế.
-5. **Purpose/context:** thông điệp hoặc object nào được phép xử lý.
-6. **Điều kiện thời gian:** quyền tạm thời, rotation, review và emergency access.
-7. **Đường truy cập:** direct KMS, proxy/broker, local key store hay secret manager.
+4. **Environment and tenant:** block unintended staging/prod or tenant A/B overlap.
+5. **Purpose/context:** allowed message or object classes.
+6. **Time constraints:** temporary grants, rotations, reviews, emergency windows.
+7. **Access path:** direct KMS, proxy/broker, local keystore, or secret manager.
 
-### 6.1. Mẫu quyền tối thiểu
+### 6.1. Least-Privilege Access Patterns
 
-| Principal | Được phép | Không được mặc định |
+| Principal | Permitted | Denied by Default |
 | --- | --- | --- |
-| `principal://prod/billing/writer` | `Wrap` DEK bằng KEK hóa đơn thuộc tenant cho phép | `Unwrap` mọi DEK, `Sign` token, quản trị KMS. |
-| `principal://prod/billing/reader` | `Unwrap` với key và object context đúng | `Wrap` mới không được ủy quyền, đọc tenant khác. |
-| `principal://prod/identity/issuer` | `Sign` bằng private signing key đã duyệt | Export private key, dùng key thanh toán. |
-| `principal://prod/gateway/verifier` | Đọc public verification key/JWKS tin cậy | `Sign` bằng private key. |
-| `principal://prod/backup/restore` | `Unwrap` trong phiên khôi phục được phê duyệt | Truy cập không giới hạn quanh năm. |
-| `principal://prod/security/auditor` | `List/Describe` metadata và audit | `Decrypt`, `Sign`, xuất secret. |
+| `principal://prod/billing/writer` | `Wrap` DEKs with authorized tenant invoice KEK | Blanket `Unwrap`, token `Sign`, KMS admin. |
+| `principal://prod/billing/reader` | `Unwrap` matching exact key and object context | Unauthorized `Wrap`, cross-tenant reads. |
+| `principal://prod/identity/issuer` | `Sign` with approved private signing key | Export private key, use payment keys. |
+| `principal://prod/gateway/verifier` | Read trusted public verification keys/JWKS | `Sign` with private keys. |
+| `principal://prod/backup/restore` | `Unwrap` during approved recovery windows | Unbounded year-round access. |
+| `principal://prod/security/auditor` | `List/Describe` metadata and audits | `Decrypt`, `Sign`, secret extraction. |
 
-Một số KMS không tách quyền theo chính xác mô hình trên hoặc không có version-level IAM. Khi đó phải dùng **policy ở tầng adapter, service và dữ liệu**, kết hợp giám sát; không ghi vào inventory các quyền tinh vi mà provider thực tế không thực thi được.
+Some KMSes lack fine-grained operation separation or version-level IAM. Compensate at **adapter, service, and data authorization layers** alongside monitoring—never claim granular provider enforcement in inventory that the platform cannot enforce.
 
-### 6.2. Tránh shared identity và quyền thừa
+### 6.2. Avoid Shared Identities and Over-Privileged Accounts
 
-Nếu `billing-api`, `payments-worker` và `audit-job` cùng chạy bằng **một service account** có quyền `Decrypt` mọi key trong production, KMS audit khó xác định service nào thực sự thực hiện thao tác, và một service bị chiếm có thể lạm dụng quyền chung.
+If `billing-api`, `payments-worker`, and `audit-job` share **one service account** holding `Decrypt` across all production keys, KMS audits lose attribution and compromising one service threatens all of them.
 
-Hướng xử lý:
+Mitigations:
 
-- Cấp workload identity riêng và permission theo từng mục đích.
-- Tách production/staging và tenant nếu chính sách yêu cầu.
-- Áp dụng short-lived credentials khi nền tảng hỗ trợ.
-- Không để access token/API credential cố định trong source/config không được bảo vệ.
-- Đưa mọi ngoại lệ shared identity vào finding có owner, thời hạn và kế hoạch cải thiện.
+- Issue distinct workload identities scoped per purpose.
+- Separate prod/staging and tenants where policy requires.
+- Use short-lived credentials wherever supported.
+- Keep static access tokens/API credentials out of unprotected source/config.
+- Track any shared-identity exceptions as findings with owners, deadlines, and remediation plans.
 
-### 6.3. Key policy không thay quyền truy cập dữ liệu
+### 6.3. Key Policy Does Not Replace Data Authorization
 
-Ngay cả khi KMS xác thực caller và cho phép Decrypt, backend vẫn phải:
+Even when KMS authenticates the caller and allows Decrypt, the backend must still:
 
-- Kiểm tra **requester** được quyền đọc object hay không.
-- Giới hạn **tenant** và dữ liệu phù hợp.
-- Ràng buộc **encryption context/AAD** trong phạm vi thuật toán và provider hỗ trợ.
-- Không cho client tùy ý chọn key ID hoặc ciphertext của tenant khác.
-- Ghi metadata audit đủ phân biệt việc KMS cho phép và việc nghiệp vụ chấp nhận.
+- Verify the **requester** is authorized to read that object.
+- Enforce **tenant** and record boundaries.
+- Bind **encryption context/AAD** as supported by algorithm and provider.
+- Prevent clients from picking arbitrary key IDs or cross-tenant ciphertexts.
+- Audit metadata distinguishing KMS permission from business authorization.
 
-Một khóa hoặc một principal có quyền Decrypt rộng có thể cần thiết cho backup/DR, nhưng đó là quyền nhạy cảm phải có **quy trình phê duyệt, break-glass và hậu kiểm**.
+Broad `Decrypt` privileges may be justified for backup/DR, yet require **approvals, break-glass gates, and post-incident auditing**.
 
-## 7. Nguồn dữ liệu để phát hiện service nào thực sự dùng khóa
+## 7. Data Sources for Discovering Which Services Use Keys
 
-Không nên chỉ hỏi developer “service nào dùng key?” rồi lưu một danh sách thủ công. Thực tế có thể tồn tại jobs hiếm chạy, code cũ, bản sao secret hoặc dependency gián tiếp.
+Never merely ask developers "who uses this key?" and save a static list. Forgotten cron jobs, legacy code, secret copies, and indirect brokers routinely lurk undetected.
 
-| Nguồn bằng chứng | Có thể biết được | Giới hạn |
+| Evidence Source | What It Reveals | Limitations |
 | --- | --- | --- |
-| **KMS/HSM audit logs** | Principal gọi operation nào, key reference, thời điểm và kết quả | Nếu dùng proxy, log có thể chỉ thấy principal của proxy; log có thể thiếu/stale. |
-| **IAM/key policies** | Ai được *cấp quyền* dùng khóa | Có quyền không đồng nghĩa đang sử dụng. |
-| **Application tracing** | Request từ service nghiệp vụ đi qua crypto adapter | Cần bảo vệ correlation ID, hạn chế ghi secret. |
-| **Config/deployment metadata** | Key ID/alias, service account, môi trường | Có thể là cấu hình dự phòng/chưa dùng. |
-| **Source/dependency scan** | SDK, key references, API calls | Không chứng minh runtime hiện tại đang gọi hay đã decommission. |
-| **KMS describe/list API** | Key type, state, version, owner/tag, provider ID | Thường không liệt kê đầy đủ mọi consumer bên ngoài. |
-| **Envelope/ciphertext metadata** | Key version nào bảo vệ dữ liệu đang lưu | Không chứng minh service nào có quyền giải mã. |
-| **Backup/DR catalog** | Bản lưu nào còn cần key version | Có thể không phản ánh các external copies. |
-| **Service registry/CMDB** | Owner, service identity, lifecycle | Có thể chậm cập nhật khi service thay đổi. |
-| **Approval/ticket** | Vì sao một binding được cấp | Phê duyệt tồn tại không chứng minh policy đã triển khai đúng. |
+| **KMS/HSM audit logs** | Which principal called which operation, key ref, timestamp, outcome | Proxies hide upstream callers; logs may drop or lag. |
+| **IAM / key policies** | Who is *authorized* to use the key | Permission does not prove active usage. |
+| **Application tracing** | Business service flows passing through crypto adapters | Protect correlation IDs; keep secrets out of traces. |
+| **Config / deployment metadata** | Key IDs/aliases, service accounts, environments | May reflect dormant or fallback configs. |
+| **Source / dependency scans** | SDKs, key references, API calls | Cannot tell live runtime usage from decommissioned code. |
+| **KMS describe/list APIs** | Key type, state, version, tags, provider ID | Often unaware of external consumers. |
+| **Envelope / ciphertext metadata** | Which key version protects stored data | Does not identify which services hold decrypt rights. |
+| **Backup / DR catalogs** | Which archives still need a key version | May omit external or cold copies. |
+| **Service registry / CMDB** | Owners, service identities, lifecycles | Can lag behind rapid service changes. |
+| **Approvals / tickets** | Why a binding was granted | Approval does not prove accurate implementation. |
 
-### 7.1. Ba trạng thái bằng chứng nên lưu
+### 7.1. Three Evidence States to Track
 
-- **DECLARED:** service owner khai báo cần dùng khóa.
-- **CONFIGURED:** policy hoặc config đã gắn service/principal với khóa.
-- **OBSERVED:** có sự kiện sử dụng từ nguồn log/tracing tin cậy.
+- **DECLARED:** service owner declares key usage.
+- **CONFIGURED:** policy or config binds service/principal to key.
+- **OBSERVED:** trusted logs or traces confirm runtime calls.
 
-Những trạng thái này có thể cùng tồn tại. Một binding `CONFIGURED + NOT_OBSERVED` không tự chứng minh đã hết sử dụng; một service khác có thể gọi nó gián tiếp hoặc chỉ hoạt động khi sự cố.
+All three coexist. `CONFIGURED + NOT_OBSERVED` does not prove a key is obsolete; it may serve rare failover or indirect callers.
 
-Nên lưu `evidenceSource`, `observedAt`, `confidence`, `reviewStatus` và liên kết đến log/approval (không copy secret vào inventory).
+Track `evidenceSource`, `observedAt`, `confidence`, `reviewStatus`, and links to logs/approvals (without copying secrets into inventory).
 
-### 7.2. Trường hợp crypto broker: cần correlation đầu-cuối
+### 7.2. Crypto Brokers Require End-to-End Correlation
 
 ```mermaid
 flowchart LR
-    A["billing-api / principal A"] -->|"Request có danh tính A"| B["crypto-broker"]
-    B -->|"KMS call bằng principal B"| K["KMS/HSM key-v4"]
+    A["billing-api / principal A"] -->|"Request with authenticated identity A"| B["crypto-broker"]
+    B -->|"KMS call as principal B"| K["KMS/HSM key-v4"]
     B -->|"Audit: caller A + key + purpose"| L["Trusted audit store"]
     K -->|"Audit: principal B + key + operation"| L
 ```
 
-Nếu inventory chỉ dựa trên audit KMS, kết quả có thể là **chỉ broker dùng key**. Nhưng để truy vết tác động nghiệp vụ, cần giữ cả **upstream service A** và đường phụ thuộc qua broker B.
+Relying solely on KMS audits leaves inventory thinking **only the broker uses the key**. Impact analysis requires preserving **upstream caller A** alongside broker B.
 
-Gateway/broker phải **xác thực caller**, kiểm tra policy trước khi gọi KMS và ghi audit correlation ID. **Không được tin header `X-Service-Name` tự khai báo** nếu chưa được xác thực từ danh tính kết nối hoặc credential đáng tin cậy.
+Gateways/brokers must **authenticate callers**, enforce policy prior to calling KMS, and log correlation IDs. **Never trust self-asserted `X-Service-Name` headers** without authenticated transport/credential verification.
 
-### 7.3. Thời gian không có hoạt động không đồng nghĩa không phụ thuộc
+### 7.3. Inactivity Does Not Equal Zero Dependency
 
-Các tác vụ như `backup-restore`, `annual-report-export` hoặc key access của thiết bị ngoại tuyến có thể chỉ chạy vài tháng một lần. `lastObservedAt` cũ là **dấu hiệu cần xem xét**, không đủ để xóa binding hoặc destroy key.
+Jobs like `backup-restore`, `annual-report-export`, or offline device access may run once every few months. An old `lastObservedAt` is a **review prompt**, never sufficient cause to delete bindings or destroy keys.
 
-Phải phối hợp owner, bản lưu dữ liệu, lịch chạy và restore drill trước quyết định thu hồi quyền hoặc phá hủy vật liệu.
+Consult owners, data catalogs, job schedules, and restore drills before revoking grants or destroying material.
 
-## 8. Inventory dạng bảng: quan hệ nhiều–nhiều
+## 8. Relational Inventory Model: Many-to-Many
 
-Một mô hình quan hệ có thể gồm:
+A relational schema may include:
 
 ```text
 services
@@ -421,13 +421,13 @@ key_data_dependencies
   needs_decrypt_or_verify, retention_until, restore_evidence_ref
 ```
 
-Trong thiết kế production, tránh lưu danh sách operation thành một chuỗi tùy ý nếu cần tìm kiếm/kiểm soát chính xác: có thể tạo **một dòng cho mỗi binding + operation** hoặc bảng con có foreign key và enum hợp lệ.
+In production, avoid storing operations as comma-separated strings if precise querying is required; model **one row per binding + operation** or a normalized child table with foreign keys and enums.
 
-**Key version là một phần của identity**, vì khi rotation, service có thể dùng `v5` để ghi mới nhưng vẫn cần `v3/v4` để đọc dữ liệu cũ.
+**Key version is part of identity** because post-rotation services often write with `v5` while still reading `v3/v4`.
 
-### 8.1. Truy vấn “Service nào bị ảnh hưởng nếu hủy key v3?”
+### 8.1. Query: "Which Services Are Impacted If Key v3 Is Destroyed?"
 
-Ví dụ SQL **khái niệm**:
+Conceptual SQL:
 
 ```sql
 SELECT
@@ -445,9 +445,9 @@ WHERE b.key_id = :target_key_id
 ORDER BY s.service_id, b.operation;
 ```
 
-Truy vấn này liệt kê **bindings đã khai báo/cấp phép**, nhưng không thay thế truy vấn `key_data_dependencies`, vì một bản backup hoặc ciphertext có thể cần khóa ngay cả khi không còn service active thường xuyên gọi đến.
+This lists **declared/authorized bindings**, yet never replaces querying `key_data_dependencies`, since backups or archives may need the key even with zero active services calling it routinely.
 
-### 8.2. Truy vấn “Principal nào có Decrypt rộng?”
+### 8.2. Query: "Which Principals Hold Broad Decrypt Access?"
 
 ```sql
 SELECT
@@ -462,9 +462,9 @@ HAVING COUNT(DISTINCT key_id) > :approved_key_threshold
     OR COUNT(DISTINCT tenant_scope) > :approved_tenant_threshold;
 ```
 
-Đây là **truy vấn phát hiện ứng viên rủi ro**, không tự khẳng định principal vi phạm. Các ngưỡng phải dựa trên phạm vi đúng của service và chính sách; backup/DR có thể cần exception được kiểm soát.
+This flags **risk candidates**, not automatic violations. Tune thresholds to service scope and policy; backup/DR roles may hold controlled exceptions.
 
-### 8.3. Truy vấn “Service có quyền nhưng không còn quan sát”
+### 8.3. Query: "Authorized Services Not Recently Observed"
 
 ```sql
 SELECT service_id, principal_id, key_id, key_version, operation,
@@ -475,13 +475,13 @@ WHERE binding_status = 'APPROVED'
        OR last_observed_at < :review_cutoff);
 ```
 
-Các binding được trả về cần **review với owner**, không xóa tự động khi log thiếu. Cần thêm lịch batch, tần suất truy cập, dependency graph và yêu cầu khôi phục để quyết định có thu hồi grant.
+Returned bindings need **owner review**, never blind deletion when logs are missing. Factor in batch schedules, access cadence, dependency graphs, and recovery needs before revoking grants.
 
-## 9. Java 17: policy guard cho service sử dụng key
+## 9. Java 17: Policy Guard for Service Key Usage
 
-Ví dụ Java dưới đây không thực hiện thao tác KMS thật. Nó minh họa **kiểm tra ràng buộc service–principal–key/version–operation–environment–tenant** bằng một registry đáng tin cậy, **fail closed** khi thiếu binding.
+This Java example executes no live KMS calls. It demonstrates enforcing **service–principal–key/version–operation–environment–tenant** against a trusted registry, **failing closed** whenever a binding is missing.
 
-Trong production, việc đọc trusted registry phải có kiểm soát toàn vẹn/cập nhật; bộ kiểm tra này **không thay thế IAM/key policy tại KMS**, và còn phải có authorization đối với từng resource dữ liệu.
+In production, loading `trustedBindings` requires integrity protection and freshness; this guard **never replaces KMS IAM/key policies** and still requires per-record data authorization.
 
 ```java
 import java.time.Instant;
@@ -579,7 +579,7 @@ public final class ServiceKeyInventoryDemo {
             return Decision.deny("Key is unavailable");
         }
 
-        // Không tạo chữ ký/DEK mới bằng key chỉ dành cho legacy read.
+        // Prevent creating new signatures/DEKs with legacy-read-only keys.
         if (key.state() == KeyState.LEGACY_READ_ONLY
                 && operation != Operation.UNWRAP
                 && operation != Operation.VERIFY
@@ -640,7 +640,7 @@ public final class ServiceKeyInventoryDemo {
         System.out.println(
             check(writer, kek, Operation.UNWRAP, trustedBindings, now)
         );
-        // allowed=false: writer chỉ có quyền WRAP.
+        // allowed=false: writer holds WRAP permission only.
 
         Workload otherTenant = new Workload(
             writer.serviceId(), writer.principalId(),
@@ -654,360 +654,360 @@ public final class ServiceKeyInventoryDemo {
 }
 ```
 
-### 9.1. Ý nghĩa các bước guard
+### 9.1. Meaning of the Guard Steps
 
-- **Match exact key ID và version**: ngăn dùng alias mặc định ngoài dự kiến khi mã hóa/giải mã.
-- **Match service + principal**: một tên service tự khai báo không có giá trị nếu principal không đúng.
-- **Match environment/tenant**: chống nhận nhầm key staging hoặc chéo tenant.
-- **Purpose và operation**: không dùng private signing key để unwrap DEK.
-- **Binding approved, chưa hết hạn**: cấp quyền có vòng đời, không mặc nhiên tồn tại vô thời hạn.
-- **Key state**: khóa disabled/destroyed không được dùng; legacy-only chỉ cho thao tác lịch sử được policy cho phép.
-- **Fail closed**: thiếu thông tin hoặc không thấy grant thì từ chối.
+- **Match exact key ID and version**: prevents unintended fallback to mutable aliases.
+- **Match service + principal**: a self-claimed service name fails without matching principal.
+- **Match environment/tenant**: stops staging or cross-tenant key access.
+- **Purpose and operation**: blocks using a signing key to unwrap DEKs.
+- **Approved, unexpired binding**: grants carry lifetimes rather than existing indefinitely.
+- **Key state**: disabled/destroyed keys fail; legacy-only permits only policy-approved historical operations.
+- **Fail closed**: missing inputs or matching grants result in denial.
 
-### 9.2. Giới hạn của ví dụ
+### 9.2. Example Limitations
 
-Ví dụ vẫn cần nhiều kiểm soát trước production:
+Production requires stronger guarantees:
 
-1. `trustedBindings` phải lấy từ **nguồn policy tin cậy và đã được xác thực**, không phải JSON/header do caller gửi.
-2. `Workload` phải dựa vào danh tính xác thực ở ingress/transport, không đọc từ trường `serviceId` tự khai báo.
-3. Việc dùng cùng `tenantId` với nhiều service/key có thể không đủ: phải xác minh **đúng object và quyền nghiệp vụ**.
-4. API KMS/HSM vẫn phải có **IAM/authorization riêng**, không tin mỗi guard trong code.
-5. KMS có thể quản lý version bằng alias hoặc envelope reference; cần xử lý mapping và API thực tế.
-6. Trạng thái `LEGACY_READ_ONLY` chỉ là quy ước học thuật; policy cho HMAC/verify phải được thiết kế theo rủi ro cụ thể.
-7. Quan hệ đọc dữ liệu có thể đi qua **crypto-broker**, cần audit caller–broker–KMS đầy đủ.
-8. Phải kiểm soát **TOCTOU** nếu key state, binding hoặc authorization thay đổi ngay sau guard.
-9. Hạn chế lộ thông tin khi trả lỗi ra ngoài; log lý do chi tiết trong kênh kiểm toán được bảo vệ.
-10. Không chạy `Sign`/`Decrypt` trên dữ liệu do caller tùy ý cung cấp chỉ vì check này trả `allowed=true`.
+1. `trustedBindings` must load from a **trusted, integrity-verified policy source**, never client headers/JSON.
+2. `Workload` must come from authenticated ingress/transport identity, never a self-reported `serviceId`.
+3. Matching `tenantId` across shared services/keys may not suffice—verify **specific object ownership and business rights**.
+4. KMS/HSM APIs still require independent **IAM/authorization**; never rely solely on app-side guards.
+5. Providers may expose versions via aliases or envelope blobs—adapt mappings to exact APIs.
+6. `LEGACY_READ_ONLY` is an illustrative convention; HMAC verification policies require dedicated replay/risk design.
+7. Access via a **crypto-broker** requires full caller–broker–KMS attribution.
+8. Mitigate **TOCTOU** if key state, bindings, or authorization shift immediately post-check.
+9. Avoid leaking internal details in external error messages; log detailed reasons to protected audit channels.
+10. Never invoke `Sign`/`Decrypt` on arbitrary caller payloads simply because this check returned `allowed=true`.
 
-Ví dụ cho thấy tại sao **inventory theo service** cần gắn **identity, operation, purpose và version**, không chỉ danh sách tên phần mềm.
+This demonstrates why **per-service inventory** needs **identities, operations, purposes, and versions**, not just a column of software names.
 
-## 10. Rotation: làm sao biết service nào cần cập nhật?
+## 10. Rotation: Knowing Which Services Must Update
 
-Khi thay `invoice-kek:v3` bằng `v4`, có thể cần nhiều nhóm service chuyển trạng thái khác nhau.
+Rotating `invoice-kek:v3` to `v4` affects services differently:
 
 ```mermaid
 flowchart TD
-    V3["KEK v3: legacy"] --> R1["invoice-reader: Unwrap dữ liệu cũ"]
-    V3 --> B["backup-restore: Unwrap snapshot"]
-    V4["KEK v4: active"] --> W["invoice-writer: Wrap dữ liệu mới"]
-    V4 --> R2["invoice-reader: Unwrap dữ liệu mới"]
+    V3["KEK v3: legacy"] --> R1["invoice-reader: Unwrap legacy data"]
+    V3 --> B["backup-restore: Unwrap snapshots"]
+    V4["KEK v4: active"] --> W["invoice-writer: Wrap new data"]
+    V4 --> R2["invoice-reader: Unwrap new data"]
     I["Service–Key inventory"] --> V3
     I --> V4
 ```
 
-### 10.1. Runbook rotation dựa trên inventory
+### 10.1. Inventory-Driven Rotation Runbook
 
-1. **Tra key → services:** liệt kê mọi service, principal, operation, tenant, vùng và dữ liệu phụ thuộc `v3`.
-2. **Xác nhận owner:** service owner và data owner kiểm tra mapping, kể cả job chạy hiếm, DR và đối tác.
-3. **Provision `v4`:** sinh key mới với thuật toán và IAM policy được phê duyệt.
-4. **Chuẩn bị consumer:** cập nhật service cần đọc dữ liệu v4 và registry/alias theo đúng API; thử trên môi trường kiểm soát.
-5. **Cutover producer:** writer bắt đầu tạo wrapped DEK hoặc ciphertext mới bằng v4.
-6. **Giữ đọc lịch sử có kiểm soát:** cho reader/restore có quyền Unwrap v3 trong phạm vi cần thiết.
-7. **Theo dõi thực tế:** so sánh log KMS và service tracing để xem còn Write/Wrap mới bằng v3 không.
-8. **Migrate dữ liệu nếu cần:** rewrap DEK hoặc re-encrypt theo design; đối chiếu số bản ghi và restore test backup.
-9. **Thu hồi quyền thừa:** bỏ grant Write/Wrap v3, rồi cân nhắc giữ/thu hồi grant Read/Unwrap theo retention.
-10. **Chỉ Destroy khi đủ bằng chứng:** inventory không còn phụ thuộc bắt buộc, có phê duyệt, trạng thái và audit provider.
+1. **Query key → services:** list every service, principal, operation, tenant, region, and dataset tied to `v3`.
+2. **Confirm with owners:** service and data owners verify mappings, including rare batch jobs, DR, and partners.
+3. **Provision `v4`:** generate the new key with approved algorithm and IAM policy.
+4. **Ready consumers:** roll out v4 decryption/reading support and update registry/alias configs in controlled environments.
+5. **Cut over producers:** switch writers to wrap DEKs or encrypt new data under v4.
+6. **Keep controlled historical reads:** preserve reader/restore `Unwrap` on v3 within required scope.
+7. **Monitor live traffic:** reconcile KMS logs and traces to ensure zero new Writes/Wraps still hit v3.
+8. **Migrate data as needed:** rewrap DEKs or re-encrypt per design; verify record counts and backup restore drills.
+9. **Prune old grants:** strip Write/Wrap from v3, then retain or revoke Read/Unwrap per retention.
+10. **Destroy only with proof:** zero remaining dependencies, formal approval, and provider audit state.
 
-**“Đã chuyển alias current sang v4” không phải bằng chứng mọi service hoặc mọi dữ liệu cũ đều hết phụ thuộc vào v3.**
+**"Switched the current alias to v4" never proves services or legacy data stopped depending on v3.**
 
-### 10.2. Chữ ký số và JWT khác DEK/KEK
+### 10.2. Digital Signatures and JWTs Differ from DEK/KEK
 
-Trong hệ thống JWT:
+In JWT systems:
 
-- **Issuer** chuyển ký mới từ `sign-v3` sang `sign-v4`.
-- **Verifier** phải nhận public key v4 từ JWKS/registry **đáng tin cậy**.
-- Trong overlap bình thường, verifier có thể cần public key v3 để xác minh token còn hợp lệ.
-- Nếu v3 bị compromise, có thể cần **distrust/revoke ngay**, bất kể token cũ chưa hết hạn.
-- Không được hủy/xóa bằng chứng **public verification key** cần cho chữ ký lịch sử theo policy chỉ vì private key đã retire.
+- **Issuer** moves new signing from `sign-v3` to `sign-v4`.
+- **Verifiers** load public key v4 from **trusted** JWKS/registries.
+- During normal overlap, verifiers retain public key v3 for unexpired tokens.
+- If v3 is compromised, **distrust/revoke immediately**, regardless of unexpired tokens.
+- Never delete **public verification key** evidence needed for archival signatures merely because the private key retired.
 
-Inventory phải phân loại service **signer vs verifier**; nếu không, kế hoạch chuyển key có thể làm gián đoạn token hoặc không chặn token giả.
+Inventory must separate **signer vs. verifier** services; otherwise cutovers cause token outages or leave forged tokens accepted.
 
-### 10.3. MAC/KEM và dữ liệu lịch sử
+### 10.3. MAC/KEM and Historical Data
 
-- Với **HMAC**, consumer `VerifyMac` còn cần secret hoặc quyền API tương ứng cho thông điệp hợp lệ cũ; giữ secret đồng nghĩa vẫn có một đường dùng key cần quản trị.
-- Với **KEM**, phía nhận còn cần private decapsulation key cũ nếu encapsulation/envelope lịch sử chưa được migrate.
-- Với **AEAD ciphertext**, decoder phải biết đúng key version, nonce và AAD để giải mã; không thể thử khóa mới thay thế theo suy đoán.
+- For **HMAC**, `VerifyMac` consumers still require the secret or API access for valid recent messages—creating an active key path needing governance.
+- For **KEM**, recipients retain legacy private decapsulation keys if historical envelopes remain unmigrated.
+- For **AEAD ciphertexts**, decoders need exact key version, nonce, and AAD rather than guessing against newer keys.
 
-Do đó, **cùng một key version có thể retired for new use nhưng vẫn active for historical read/verify**. Inventory phải phản ánh sự khác biệt này.
+Thus, **one key version can be retired for new writes yet remain active for historical reads/verifications**. Inventory must model this distinction.
 
-## 11. Thu hồi một service: chặn quyền trước hay xoay key trước?
+## 11. Revoking a Service: Revoke Access First or Rotate Key First?
 
-Khi một service bị xâm nhập, quyết định còn phụ thuộc **service có thể làm gì với khóa**.
+When a service is breached, response depends on **what the service could touch**:
 
-| Tình huống | Nguy cơ | Hành động trọng tâm |
+| Scenario | Threat | Primary Action |
 | --- | --- | --- |
-| Principal bị chiếm, private key nằm non-exportable trong HSM | Có thể lạm dụng `Sign`/`Decrypt` qua API | Thu hồi principal/credential, điều tra operations, rà soát nội dung và policy; xoay/distrust nếu cần. |
-| Service giữ raw symmetric key trong memory/config | Kẻ tấn công có thể **sao chép key bytes** | Coi key có khả năng compromise, rotate và đánh giá dữ liệu đã bị ảnh hưởng. |
-| Gateway có quyền rộng và caller bị chiếm | Có thể phát sinh **confused deputy** qua proxy | Chặn caller, kiểm tra broker authorization, log correlation và các tài nguyên đã truy cập. |
-| JWT issuer bị chiếm | Có thể phát hành token giả bằng signing capability | Thu hồi quyền Sign, xem xét signing key trust và toàn bộ verifier/JWKS. |
-| Backup/DR principal bị chiếm | Có thể giải mã dữ liệu lịch sử số lượng lớn | Cô lập quyền, đánh giá snapshot/restore access và phạm vi dữ liệu. |
-| Chỉ có quyền `Verify` với public key | Không tự cho phép ký giả qua private key | Kiểm tra trust registry và các lỗi khác, không mặc định private key đã lộ. |
+| Principal breached; private key non-exportable in HSM | API abuse of `Sign`/`Decrypt` | Revoke principal/credentials, audit operations, review payloads/policies; rotate/distrust as needed. |
+| Service held raw symmetric key in memory/config | Attacker may have **copied key bytes** | Treat key as potentially compromised; rotate and assess exposed data. |
+| Broad-privilege gateway with breached caller | **Confused deputy** abuse via proxy | Block caller, inspect broker authorization, trace correlation logs and accessed resources. |
+| JWT issuer breached | Forged tokens issued using signing access | Revoke Sign, review signing key trust and all verifiers/JWKS. |
+| Backup/DR principal breached | Bulk historical decryption | Isolate privileges, assess snapshot/restore access and data scope. |
+| Held only public-key `Verify` access | Cannot forge signatures using private key alone | Inspect trust registry and other defects; do not assume private key leaked. |
 
-Một bảng service–key binding chính xác giúp trả lời:
+An accurate service–key binding table answers:
 
-- Kẻ tấn công có thể **gọi những phép toán** nào?
-- Khóa có **exportable** không, hay chỉ dùng qua KMS?
-- **Bao nhiêu dữ liệu, tenant và service khác** dùng chung key?
-- Có những **log/trace** nào chứng minh tác vụ đã thực hiện?
-- Có phải cập nhật **signer, verifier, consumer hoặc key registry** để thu hồi lòng tin không?
+- Which **operations** could the attacker invoke?
+- Was the key **exportable**, or confined behind KMS?
+- How many **datasets, tenants, and other services** share the key?
+- Which **logs/traces** prove what executed?
+- Must **signers, verifiers, consumers, or registries** update to revoke trust?
 
-### 11.1. Từ service bị chiếm đến blast radius
+### 11.1. From Compromised Service to Blast Radius
 
 ```mermaid
 flowchart TD
-    A["Compromised invoice-reader principal"] --> G["IAM grants và service-key bindings"]
+    A["Compromised invoice-reader principal"] --> G["IAM grants and service-key bindings"]
     G --> K1["KEK v4: Unwrap"]
     G --> K2["KEK v3: Unwrap legacy"]
-    K1 --> D1["Invoices thuộc scope hiện hành"]
-    K2 --> D2["Invoices/backup lịch sử"]
+    K1 --> D1["Active-scope invoices"]
+    K2 --> D2["Historical invoices/backups"]
     G --> Q["Audit: operations & object access"]
     Q --> R["Incident assessment"]
     D1 --> R
     D2 --> R
 ```
 
-**Blast radius không thể xác định chỉ từ khóa.** Cần kết hợp IAM scopes, dữ liệu bị khóa bảo vệ, nội dung request, thời gian compromise, log và khả năng service/đối thủ đã lấy plaintext hoặc raw DEK ra ngoài.
+**Blast radius cannot be computed from keys alone.** Combine IAM scopes, protected datasets, request parameters, compromise window, logs, and whether plaintext or raw DEKs could have been exfiltrated.
 
-**Rotation không khôi phục bí mật của dữ liệu đã lộ**; và **hủy key trong KMS không thu hồi bản sao key** đã bị kẻ tấn công export. Runbook ứng cứu phải phân biệt bảo vệ vật liệu khóa và bảo vệ **khả năng sử dụng khóa**.
+**Rotation does not restore confidentiality to already-exposed data**, and **destroying a KMS key does not erase key copies** already exported by an attacker. Incident runbooks must distinguish key-material protection from **key-usage capability**.
 
-## 12. Decommission service và ngừng sử dụng key
+## 12. Service Decommissioning and Key Retirement
 
-Khi retire một service, không nên đơn giản xóa tên khỏi inventory rồi coi như đã xử lý khóa.
+When retiring a service, never simply delete its name from the inventory and call key cleanup done.
 
-Một quy trình tốt:
+Safe decommissioning workflow:
 
-1. Đặt service vào trạng thái **decommission planned**, khóa thời điểm ngừng hoạt động.
-2. Liệt kê tất cả **service→key bindings**, gồm direct/indirect và các phiên bản cũ.
-3. Xem các **job, queue, workflow, DR/backup** còn yêu cầu service hoặc key.
-4. Chuyển dữ liệu và trách nhiệm owner cho service mới nếu cần.
-5. Thu hồi quyền IAM/credential/secret distribution sau khi đã xác minh chuyển đổi.
-6. Đối chiếu audit KMS xem còn operations từ principal cũ hay không.
-7. Chấm dứt hoặc điều chỉnh **key grants**, nhưng **không tự destroy key** nếu service khác hoặc dữ liệu lịch sử còn phụ thuộc.
-8. Lưu hồ sơ decommission, người phê duyệt và timestamp.
-9. Kiểm thử fail-closed: principal cũ không được `Decrypt`/`Sign`; service thay thế hoạt động đúng.
-10. Xem xét hủy key version chỉ theo quy trình lifecycle, retention và backup riêng.
+1. Mark the service **decommission planned** with a target shutdown date.
+2. Enumerate all **service→key bindings**, direct/indirect, including old versions.
+3. Check **cron jobs, queues, workflows, DR/backups** still referencing the service or key.
+4. Hand over data and ownership to successor services where needed.
+5. Revoke IAM permissions, credentials, and secret distribution once cutover verifies.
+6. Monitor KMS audits to confirm zero lingering calls from the old principal.
+7. Terminate or narrow **key grants**, **without auto-destroying keys** still needed by other services or historical data.
+8. Record decommission evidence, approver, and timestamp.
+9. Test fail-closed: old principal cannot `Decrypt`/`Sign`; replacement service succeeds.
+10. Schedule key version destruction solely under lifecycle, retention, and backup workflows.
 
-### 12.1. Ghost services và orphaned grants
+### 12.1. Ghost Services and Orphaned Grants
 
-**Ghost service** là một service đã ngừng vận hành nhưng danh tính hoặc cấu hình cũ vẫn còn. **Orphaned grant** là quyền key chưa có owner hợp lệ hoặc chưa có consumer được xác nhận.
+A **ghost service** is a shut-down service whose identity or stale config lingers. An **orphaned grant** is a key permission lacking a valid owner or confirmed consumer.
 
-Rủi ro bao gồm:
+Risks include:
 
-- Credential hoặc principal cũ vẫn có `Decrypt`/`Sign`.
-- Không ai chịu trách nhiệm rotation khi key sắp hết cryptoperiod.
-- Log hiếm xuất hiện bị bỏ qua vì “service đã xóa”.
-- Không biết backup nào còn phụ thuộc key.
-- Một người mới có thể vô tình sử dụng lại principal/tên service cũ với quyền rộng.
+- Stale credentials/principals still holding `Decrypt`/`Sign`.
+- Nobody rotating keys nearing cryptoperiod expiration.
+- Rare audit entries dismissed because "that service was deleted."
+- Unknown backups still relying on the key.
+- New workloads accidentally reusing old principal/service names with inherited broad access.
 
-Inventory nên có trạng thái `ORPHANED`, `NEEDS_REVIEW` hoặc finding với owner/đề xuất xử lý; không xóa mối quan hệ và bằng chứng chỉ để bảng nhìn gọn.
+Assign `ORPHANED`, `NEEDS_REVIEW`, or open findings with owners—never delete relationships and evidence just to make tables look tidy.
 
-## 13. Rủi ro tenant, region, môi trường và external consumer
+## 13. Risks Across Tenants, Regions, Environments, and External Consumers
 
-### 13.1. Chéo tenant
+### 13.1. Cross-Tenant
 
-Nếu cùng một KMS key được dùng cho nhiều tenant, cần ghi **tenantScope** của mỗi service binding và data scope cụ thể. Một request có header `tenantId` chưa xác thực không đủ để thay đổi quyền sử dụng key.
+If one KMS key spans multiple tenants, document `tenantScope` per service binding and data scope. Unauthenticated `tenantId` request headers must never switch key authorization.
 
-Trong hệ thống nhiều tenant, một crypto broker có quyền KMS chung cần ràng buộc **authenticated tenant**, resource ID và policy trước thao tác. Có thể dùng encryption context/AAD khi provider và sơ đồ hỗ trợ, nhưng nó **không thay thế authorization**.
+In multi-tenant setups, a shared-access crypto broker must bind **authenticated tenant**, resource ID, and policy before execution—using encryption context/AAD where supported, though context **never replaces authorization**.
 
-### 13.2. Staging và production
+### 13.2. Staging vs. Production
 
-Service staging không nên có quyền decrypt key production chỉ vì key ID hoặc alias có tên giống nhau. Inventory phải thể hiện **account/project, environment, identity và key resource** rõ ràng; không dựa vào tên đường dẫn lỏng lẻo hoặc biến môi trường do request điều khiển.
+Staging services must never decrypt production keys simply because key IDs or aliases look alike. Inventory must explicitly track **account/project, environment, identity, and key resource** rather than relying on loose path strings or request-controlled env variables.
 
-Các integration tests nên bảo đảm principal `staging` gọi `production key` bị từ chối, kể cả khi shared library hỗ trợ cả hai môi trường.
+Integration tests should prove a `staging` principal calling a `production` key fails—even if both run shared library code.
 
-### 13.3. Cross-region và DR
+### 13.3. Cross-Region and DR
 
-Một service có thể chạy tại nhiều vùng, KMS key có thể có regional/global semantics tùy provider. Không được tự suy ra replica ở region khác là bản copy có thể dùng hoàn toàn tương đương.
+Services often span regions, while KMS keys follow regional or global vendor semantics. Never assume a cross-region replica acts identically in all scenarios.
 
-Inventory cần ghi **region, provider resource reference, backup dependencies, IAM grants và trạng thái replica**. Kịch bản DR cần kiểm chứng rằng dữ liệu/khóa vẫn khôi phục được **theo quyền đúng**, đồng thời không tạo thêm bản export secret không kiểm soát.
+Inventory **regions, provider resource references, backup dependencies, IAM grants, and replica states**. DR drills must confirm data/keys restore **under proper authorization** without creating uncontrolled secret exports.
 
-### 13.4. Đối tác và consumer bên ngoài
+### 13.4. External Partners and Consumers
 
-Đối tác có thể dùng **public KEM key** để encapsulate, **public verification key** để verify, hoặc có một shared HMAC secret. Họ không nhất thiết xuất hiện trong IAM audit nội bộ.
+Partners may use **public KEM keys** to encapsulate, **public verification keys** to verify, or shared HMAC secrets—often absent from internal IAM audits.
 
-Cần ghi external consumer, owner hợp đồng/tích hợp, kênh phân phối key, thuật toán, phiên bản, thời hạn hỗ trợ, phương thức rotation/revocation và bằng chứng xác nhận chuyển đổi.
+Record external consumers, contract/integration owners, key distribution channels, algorithms, versions, support windows, rotation/revocation mechanisms, and cutover confirmations.
 
-**Không phát private key hoặc raw DEK cho đối tác chỉ để đơn giản hóa inventory.** Phải có kiến trúc phân phối đúng loại khóa và phạm vi tin cậy.
+**Never hand private keys or raw DEKs to partners just to simplify inventory.** Architect proper key-type distribution and trust boundaries.
 
-## 14. Kiểm toán và chất lượng inventory
+## 14. Auditing and Inventory Quality
 
-### 14.1. Các event nên ghi
+### 14.1. Events to Capture
 
-| Event | Metadata quan trọng | Giám sát |
+| Event | Critical Metadata | Monitoring |
 | --- | --- | --- |
-| **Key created/rotated** | Key ID/version, algorithm, owner, environment, policy | Key không có owner hoặc được tạo ngoài quy trình. |
-| **Grant created/changed** | Principal, service, operation, scope, approver, timestamp | Quyền `Decrypt`/`Sign` được mở rộng bất thường. |
-| **Crypto operation** | Key/version, operation, principal, success/failure, correlation ID | Tần suất hoặc vùng/identity bất thường. |
-| **Broker request** | Authenticated caller, target key, purpose, decision | Confused deputy, caller không được ủy quyền. |
-| **Binding review** | Reviewer, evidence, quyết định keep/revoke, due date | Quyền tồn tại khi service đã decommission. |
-| **Key retirement/destroy** | Dependency inventory, restore evidence, approvals, provider state | Hủy khóa vẫn còn service/data phụ thuộc. |
-| **Incident change** | Compromised principal, affected bindings, revoked grants | Verifier/consumer chưa được cập nhật. |
+| **Key created/rotated** | Key ID/version, algorithm, owner, environment, policy | Ownerless keys or out-of-process creations. |
+| **Grant created/changed** | Principal, service, operation, scope, approver, timestamp | Unexpected expansion of `Decrypt`/`Sign`. |
+| **Crypto operation** | Key/version, operation, principal, success/failure, correlation ID | Unusual call rates, regions, or identities. |
+| **Broker request** | Authenticated caller, target key, purpose, verdict | Confused deputy attempts, unauthorized callers. |
+| **Binding review** | Reviewer, evidence, keep/revoke decision, due date | Grants lingering after service decommission. |
+| **Key retirement/destroy** | Dependency inventory, restore proof, approvals, provider state | Destroying keys with live service/data dependencies. |
+| **Incident change** | Compromised principal, impacted bindings, revoked grants | Un-updated verifiers or consumers. |
 
-Không log **raw key, secret, private key, DEK dạng rõ, token đầy đủ hoặc plaintext**. Key ID, service ID và correlation ID cũng cần phân quyền và retention vì có thể tiết lộ cấu trúc hệ thống.
+Never log **raw keys, secrets, private keys, plaintext DEKs, full tokens, or plaintext**. Even key IDs, service IDs, and correlation IDs expose topology and require access controls and retention limits.
 
-### 14.2. Các chỉ số hữu ích
+### 14.2. Useful Metrics
 
-- **Coverage:** tỷ lệ key versions có owner, purpose, service bindings và dependency inventory.
-- **Unowned bindings:** số grant không tìm được service owner hợp lệ.
-- **Excess privilege:** số principal có quyền `Decrypt`/`Sign` vượt scope đã duyệt.
-- **Mismatch:** quyền khai báo không khớp IAM thực tế hoặc observed usage.
-- **Stale grants:** binding quá hạn review hoặc gắn với service ngừng hoạt động.
-- **Legacy operations:** số lượt Encrypt/Sign mới trên key đã retire cho new use.
-- **Rotation readiness:** số service chưa xác nhận hỗ trợ key version mới.
-- **Destroy blockers:** số key versions còn backup/queue/consumer phụ thuộc.
-- **Incident response latency:** thời gian từ khi xác định compromised principal đến khi các grants và consumer cần thiết được xử lý.
+- **Coverage:** percentage of key versions with owners, purposes, service bindings, and dependency mappings.
+- **Unowned bindings:** count of grants lacking valid service owners.
+- **Excess privilege:** count of principals holding `Decrypt`/`Sign` beyond approved scope.
+- **Mismatch:** declared bindings diverging from live IAM or observed usage.
+- **Stale grants:** bindings overdue for review or tied to retired services.
+- **Legacy operations:** count of new Encrypt/Sign calls hitting retired keys.
+- **Rotation readiness:** count of services not yet confirming support for a new key version.
+- **Destroy blockers:** count of key versions with remaining backup/queue/consumer dependencies.
+- **Incident response latency:** time from spotting a compromised principal to revoking grants and updating consumers.
 
-**Coverage cao không tự chứng minh inventory đúng.** Cần lấy mẫu kiểm chứng nguồn, đối chiếu logs và owner, đánh giá các trường hợp `UNKNOWN`/`CONFLICTING_EVIDENCE`.
+**High coverage alone does not prove accuracy.** Sample-verify sources, reconcile logs with owners, and track `UNKNOWN`/`CONFLICTING_EVIDENCE` findings explicitly.
 
-### 14.3. Phát hiện lệch giữa policy và hành vi
+### 14.3. Catching Drift Between Policy and Behavior
 
-Ví dụ:
+Example:
 
 ```text
 Declared:
-  invoice-writer → KEK v4 → Wrap only
+  invoice-writer -> KEK v4 -> Wrap only
 
 Configured:
-  invoice-writer principal → KMS Encrypt + Decrypt
+  invoice-writer principal -> KMS Encrypt + Decrypt
 
 Observed:
-  invoice-writer → KMS Decrypt on v3 (yesterday)
+  invoice-writer -> KMS Decrypt on v3 (yesterday)
 
 Finding:
   unexpected decrypt capability and legacy use
 
 Action:
   verify caller identity, object scope, usage cause;
-  reduce IAM, correct service binding and inspect data impact.
+  reduce IAM, correct service binding, and inspect data impact.
 ```
 
-Không nên tự sửa inventory từ `Wrap only` thành `Wrap + Unwrap` chỉ vì log cho thấy đã có `Decrypt`. Trước hết phải xác định đó là **việc sử dụng được phê duyệt hay dấu hiệu vi phạm**.
+Never quietly update inventory from `Wrap only` to `Wrap + Unwrap` just because logs showed a `Decrypt` call. Determine first whether it was **approved behavior or a policy violation**.
 
-## 15. Case study: xoay KEK của nền tảng hóa đơn
+## 15. Case Study: Rotating an Invoice Platform KEK
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một nền tảng có bốn thành phần:
+A platform runs four components:
 
-- `invoice-writer` tạo hóa đơn và wrapped DEK.
-- `invoice-reader` đọc hóa đơn và mở bọc DEK.
-- `monthly-exporter` chạy cuối tháng để xuất dữ liệu đã được cấp quyền.
-- `backup-restore` phục hồi snapshot khi có sự cố.
+- `invoice-writer` creates invoices and wrapped DEKs.
+- `invoice-reader` reads invoices and unwraps DEKs.
+- `monthly-exporter` runs monthly to export authorized data.
+- `backup-restore` restores snapshots during incidents.
 
-KEK `invoice-kek:v3` sắp hết cryptoperiod. Nhóm security muốn chuyển sang `v4`.
+KEK `invoice-kek:v3` nears end of cryptoperiod. Security plans cutover to `v4`.
 
-Inventory cũ ghi:
+Old inventory shows:
 
 ```yaml
 keyId: invoice-kek
 usedBy: billing-team
 ```
 
-Thông tin này **không cho biết** `monthly-exporter` chạy hiếm, `backup-restore` phụ thuộc backup v3, và service nào có quyền Wrap hay Unwrap.
+This **fails to reveal** the infrequent `monthly-exporter`, `backup-restore`'s dependency on v3 snapshots, or which services hold Wrap vs. Unwrap.
 
-### 15.2. Kiểm kê cải thiện
+### 15.2. Improved Inventory
 
-| Service | Principal | v3 | v4 sau cutover | Phụ thuộc |
+| Service | Principal | v3 | v4 Post-Cutover | Dependencies |
 | --- | --- | --- | --- | --- |
-| `invoice-writer` | `billing-writer-prod` | Không tạo Wrap mới | Wrap | Dữ liệu mới. |
-| `invoice-reader` | `billing-reader-prod` | Unwrap legacy | Unwrap | Hóa đơn cũ và mới. |
-| `monthly-exporter` | `billing-exporter-prod` | Unwrap legacy theo lịch | Unwrap khi cần | Báo cáo cuối tháng. |
-| `backup-restore` | `backup-restore-prod` | Unwrap khi có DR được phê duyệt | Unwrap tương ứng | Snapshot còn lưu theo chính sách. |
+| `invoice-writer` | `billing-writer-prod` | Stop new Wraps | Wrap | New data. |
+| `invoice-reader` | `billing-reader-prod` | Unwrap legacy | Unwrap | Old and new invoices. |
+| `monthly-exporter` | `billing-exporter-prod` | Scheduled legacy Unwrap | Unwrap as needed | Month-end reports. |
+| `backup-restore` | `backup-restore-prod` | Unwrap under approved DR | Unwrap correspondingly | Retained snapshots per policy. |
 
-Hệ thống kiểm thử:
+Verification plan:
 
-1. Writer mã hóa dữ liệu mới với v4 và không còn gọi Wrap v3.
-2. Reader giải mã thành công bản ghi v3 và v4.
-3. Exporter chạy bài kiểm thử batch cho dữ liệu lịch sử.
-4. Backup restore được thử bằng snapshot thực tế cần giữ.
-5. IAM cho writer không có Unwrap rộng.
-6. Audit KMS có principal/operation đúng mapping; luồng qua broker có correlation ID.
-7. Key v3 **chưa được destroy** cho đến khi backup/retention và migration hoàn tất.
+1. Writer encrypts new records under v4 and ceases Wrap calls to v3.
+2. Reader successfully decrypts both v3 and v4 records.
+3. Exporter passes batch test against historical data.
+4. Backup restore succeeds against real retained snapshots.
+5. Writer IAM lacks broad Unwrap.
+6. KMS audits map principals/operations cleanly; broker calls carry correlation IDs.
+7. Key v3 is **not destroyed** until backup retention and migration finish.
 
-### 15.3. Nếu chỉ nhìn lastUsedAt sẽ sai ở đâu?
+### 15.3. How Relying Only on `lastUsedAt` Fails
 
-Giả sử log cho thấy `backup-restore` đã **90 ngày không gọi Unwrap v3**. Đó có thể là vì không có sự cố, **không phải** vì backup đã hết cần v3.
+Suppose logs show `backup-restore` made **zero Unwrap v3 calls in 90 days**. That reflects zero disasters—**not** zero backup dependency on v3.
 
-Nếu destroy v3 dựa trên lastUsedAt, nhóm DR có thể mất khả năng phục hồi dữ liệu. Ngược lại, nếu một principal không còn owner và đang có quyền `Decrypt` nhiều key, cần review ngay dù gần đây không sử dụng.
+Destroying v3 based on `lastUsedAt` destroys DR recoverability. Conversely, an ownerless principal holding `Decrypt` across many keys demands immediate review even if recently idle.
 
-### 15.4. Nếu một service bị chiếm
+### 15.4. If One Service Is Compromised
 
-Nếu `monthly-exporter` bị xâm nhập, inventory cần trả lời key nào mà principal của nó có quyền, những tenant nào có thể bị ảnh hưởng và trong khoảng thời gian nào đã có hoạt động Unwrap. Từ đó đội bảo mật có thể:
+If `monthly-exporter` is breached, inventory immediately shows which keys its principal accesses, which tenants are exposed, and when Unwrap calls occurred—letting security:
 
-- Thu hồi credentials/grants của exporter.
-- Kiểm tra key usage, object access và các phiên xuất dữ liệu.
-- Tạo principal mới với quyền tối thiểu.
-- Đánh giá key material có bị export hay không.
-- Quyết định rotation/re-encrypt hoặc các biện pháp xử lý sự cố theo bằng chứng.
+- Revoke exporter credentials and grants.
+- Audit key usage, object access, and data exports.
+- Provision a new least-privilege principal.
+- Assess whether key material could have been exported.
+- Decide rotation/re-encryption or containment actions based on evidence.
 
-**Không nên tự coi key đã bị lộ chỉ vì service bị lộ**, nhưng cũng không được coi dữ liệu an toàn chỉ vì KEK non-exportable nếu service có thể yêu cầu KMS Unwrap để lấy DEK/plaintext.
+**Do not automatically assume a key leaked because a service was breached**, yet never assume data is safe just because a KEK is non-exportable if the service could call KMS Unwrap for DEKs/plaintext.
 
-## 16. Những hiểu nhầm và lỗi thiết kế thường gặp
+## 16. Common Misconceptions and Design Flaws
 
-| Hiểu nhầm | Tác động | Cách xử lý |
+| Misconception | Impact | Proper Approach |
 | --- | --- | --- |
-| `owner` chính là service sử dụng key | Bỏ sót consumer và blast radius. | Tách key owner, service owner, consumer, principal. |
-| Một service chỉ dùng một khóa | Không thấy nhiều key versions, MAC/Sign/Wrap khác nhau. | Quan hệ nhiều–nhiều và exact version. |
-| KMS audit ghi `crypto-broker` là đã biết đầy đủ consumer | Mất upstream caller. | Correlation caller→broker→KMS có xác thực. |
-| Quyền IAM tồn tại tức là đang dùng key | Lẫn authorized và observed. | Lưu declared/configured/observed riêng. |
-| Không thấy usage gần đây nghĩa là có thể destroy | Mất backup/DR và job hiếm chạy. | Dependency inventory, retention, restore test. |
-| Có quyền `Decrypt` nghĩa là có quyền đọc mọi ciphertext | Cross-tenant và confused deputy. | Authorization object/tenant và encryption context. |
-| Dùng chung principal cho nhiều service | Mở rộng blast radius, khó audit. | Workload identity riêng, least privilege. |
-| Verifier chữ ký cần quyền `Sign` | Tăng nguy cơ giả mạo JWT/chữ ký. | Chỉ public key verify với trust policy. |
-| HMAC verifier biết secret nhưng được coi chỉ có thể verify | Có thể tự tạo tag nếu giữ shared secret bytes. | Ghi đúng access mode; cân nhắc API tách quyền. |
-| Public key có thể lấy từ bất cứ nơi nào | Tráo public key, verify sai issuer hoặc encapsulate cho attacker. | Trusted registry/PKI và key pinning theo policy. |
-| Rotation alias tự làm dữ liệu cũ dùng key mới | Mất khả năng decrypt/unwrap lịch sử. | Key version và rewrap/migration rõ ràng. |
-| Xóa service record đồng nghĩa đã revoke IAM | Orphaned grant vẫn còn. | Thu hồi grants/credentials, xác minh trên provider. |
-| Chỉ kiểm tra production, bỏ staging/DR | Có thể rò quyền và mất khả năng khôi phục. | Mô hình theo environment/region đầy đủ. |
-| Cho client chọn key ID/tenant qua header | Có thể lạm dụng crypto service với scope sai. | Ràng buộc caller đã xác thực và object-level policy. |
-| Dùng raw key để “kiểm kê chính xác hơn” | Tạo bản sao secret và nguy cơ rò rỉ. | Chỉ dùng metadata/list/describe/audit đáng tin cậy. |
-| Destroy key là xóa mọi bản copy từng bị đánh cắp | Kẻ tấn công có thể vẫn có secret/DEK. | Incident scope và đánh giá external copies. |
-| Nhìn `success` từ KMS là đủ chấp nhận nghiệp vụ | Không kiểm tra đúng người dùng/dữ liệu. | Tách cryptographic operation khỏi authorization. |
+| `owner` equals the service using the key | Misses consumers and blast radius | Separate key owner, service owner, consumer, and principal |
+| One service uses only one key | Hides multi-version, MAC/Sign/Wrap usage | Many-to-many bindings with exact versions |
+| KMS log showing `crypto-broker` reveals full consumer | Loses upstream caller attribution | Authenticated caller→broker→KMS correlation |
+| IAM permission proves active key use | Mixes authorized and observed | Track declared/configured/observed separately |
+| No recent usage means safe to destroy | Breaks backups/DR and rare batch jobs | Dependency inventory, retention, restore tests |
+| `Decrypt` permission authorizes reading all ciphertexts | Cross-tenant leaks and confused deputy | Object/tenant authorization and encryption context |
+| Sharing one principal across services | Widens blast radius and obscures audits | Per-workload identity, least privilege |
+| Signature verifiers need `Sign` access | Raises token/signature forgery risk | Public-key verify only with trust policy |
+| HMAC verifier holding secret can "only verify" | Shared secret bytes allow forging tags too | Document access mode; consider separated MAC APIs |
+| Public keys can be fetched from anywhere | Key substitution, spoofed issuers, encrypting to attackers | Trusted registry/PKI and pinned policies |
+| Alias rotation migrates legacy data automatically | Breaks historical decrypt/unwrap | Explicit versions and rewrap/migration workflows |
+| Deleting service record revokes IAM | Leaves orphaned grants behind | Revoke grants/credentials and verify at provider |
+| Checking only prod, ignoring staging/DR | Privilege leaks and broken DR restores | Full environment/region modeling |
+| Letting clients choose key ID/tenant via headers | Abuses crypto services across scopes | Bind to authenticated caller and object policy |
+| Dumping raw keys for "accurate inventory" | Duplicates secrets and adds leak paths | Use trusted metadata/list/describe/audit APIs |
+| Destroying a key deletes stolen copies | Attackers may retain exported secrets/DEKs | Scope incidents and assess external copies |
+| KMS `success` suffices for business approval | Skips user/data authorization | Separate crypto execution from authorization |
 
-## 17. Ma trận kiểm thử service–key inventory
+## 17. Service–Key Inventory Test Matrix
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test Group | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **Đúng principal** | Writer gọi Wrap v4 bằng identity đã được duyệt | Được phép theo IAM và application policy. |
-| **Sai principal** | Cùng service name nhưng credential của caller khác | Từ chối. |
-| **Sai operation** | Writer có Wrap nhưng thử Unwrap | Từ chối. |
-| **Sai mục đích** | JWT signing key bị dùng như KEK | Từ chối. |
-| **Sai tenant** | Tenant A thử Unwrap dữ liệu tenant B | Từ chối tại quyền dữ liệu và key policy. |
-| **Sai môi trường** | Staging principal dùng production key | Từ chối. |
-| **Sai key version** | Ciphertext v3 yêu cầu Unwrap bằng v4 không có migration | Không tự fallback hàng loạt; xử lý đúng version. |
-| **Unapproved binding** | Có IAM grant nhưng chưa có approval hợp lệ | Tạo finding và chặn hoặc xử lý theo chính sách, không tự coi compliant. |
-| **Expired binding** | Grant đã hết review/expiry | Thu hồi hoặc từ chối theo policy, audit. |
-| **Broker attribution** | Caller A gọi qua broker B tới KMS | Log xác định được cả A, B và key/version. |
-| **Public verify** | Gateway verify JWT | Không cần quyền private Sign; kiểm tra issuer/audience/expiry. |
-| **Rotation overlap** | v3 đọc cũ, v4 ghi mới | Đúng theo chính sách, không tạo dữ liệu mới bằng v3. |
-| **Backup restore** | Backup còn wrapped DEK v3 | Không destroy v3 trước khi khôi phục/migrate đầy đủ. |
-| **Orphaned grant** | Service đã decommission, IAM quyền vẫn còn | Phát hiện, giao owner và thu hồi theo quy trình. |
-| **Unknown usage** | KMS log thiếu, chỉ có config hoặc lời khai | Ghi `UNKNOWN`/`REVIEW`, không kết luận đã hết phụ thuộc. |
-| **Compromise** | Principal reader bị chiếm | Tìm được mọi key, operation, tenant, ciphertext scope liên quan. |
-| **Audit hygiene** | Tracing bật khi gọi decrypt/sign | Không chứa raw key/DEK/plaintext/token trong log. |
-| **Destroy preflight** | Key không còn grants nhưng còn backup dependency | Chặn phá hủy và yêu cầu evidence restore/retention. |
+| **Valid principal** | Writer calls Wrap v4 with approved identity | Permitted by IAM and app policy. |
+| **Wrong principal** | Same service name with another caller's credential | Denied. |
+| **Wrong operation** | Writer with Wrap attempts Unwrap | Denied. |
+| **Wrong purpose** | JWT signing key invoked as KEK | Denied. |
+| **Wrong tenant** | Tenant A tries Unwrap on Tenant B data | Denied by data auth and key policy. |
+| **Wrong environment** | Staging principal calls production key | Denied. |
+| **Wrong key version** | Ciphertext v3 tries Unwrap with v4 without migration | No blind bulk fallback; resolve exact version. |
+| **Unapproved binding** | IAM grant exists without valid approval | Flagged and blocked/remediated per policy; not compliant. |
+| **Expired binding** | Grant passed review/expiry cutoff | Revoked or denied per policy, audited. |
+| **Broker attribution** | Caller A calls KMS via Broker B | Logs attribute A, B, and key/version. |
+| **Public verify** | Gateway verifies JWT | Needs zero private Sign access; checks issuer/audience/expiry. |
+| **Rotation overlap** | v3 reads old, v4 writes new | Enforced per policy; no new writes under v3. |
+| **Backup restore** | Backup still holds v3 wrapped DEKs | Blocks v3 destruction until restored/migrated. |
+| **Orphaned grant** | Service decommissioned, IAM grant remains | Detected, assigned to owner, revoked via workflow. |
+| **Unknown usage** | Missing KMS logs, only config/declaration | Marked `UNKNOWN`/`REVIEW`; never assumed dependency-free. |
+| **Compromise** | Reader principal compromised | Immediately reveals all impacted keys, ops, tenants, ciphertexts. |
+| **Audit hygiene** | Tracing enabled during decrypt/sign | Zero raw keys, DEKs, plaintext, or tokens in logs. |
+| **Destroy preflight** | Key has zero grants yet retains backup dependencies | Destruction blocked pending restore/retention evidence. |
 
-## 18. Checklist triển khai Service sử dụng key trong production
+## 18. Production Checklist for Services Using Keys
 
-Trước khi phê duyệt một key binding hoặc một thay đổi lifecycle, hãy xác minh:
+Before approving a key binding or lifecycle change, verify:
 
-1. **Service identity:** đã có service ID ổn định, owner, environment, region và tenant scope?
-2. **Authenticated principal:** đã gắn workload identity thực với service, không chỉ dựa vào tên tự khai báo?
-3. **Key identity:** binding chỉ đúng key ID và **version**, không phụ thuộc alias mơ hồ?
-4. **Key purpose:** khóa dùng Encrypt/Decrypt, Wrap/Unwrap, Sign/Verify, HMAC hay KEM theo mục đích đã duyệt?
-5. **Least privilege:** operation, resource scope và thời gian cấp quyền có tối thiểu?
-6. **Direct/indirect use:** đã ghi cả service nghiệp vụ, crypto broker/sidecar và principal gọi KMS chưa?
-7. **Data authorization:** đã kiểm tra quyền object/tenant và ràng buộc encryption context/AAD khi áp dụng?
-8. **Evidence:** có phân biệt DECLARED, CONFIGURED và OBSERVED, với nguồn và thời điểm đáng tin?
-9. **Public key:** verifier/encapsulator có nguồn public key tin cậy, không bị cấp quyền private key thừa?
-10. **HMAC secret:** đã nhận diện service có raw secret so với service chỉ gọi API kiểm tra MAC?
-11. **Envelope encryption:** đã liên kết KEK với wrapped DEK, DEK với ciphertext, và từng service sử dụng các version?
-12. **Rotation:** biết đầy đủ producer/consumer, batch/DR/backup và những bên cần cập nhật khi đổi key?
-13. **Legacy read:** service chỉ giải mã/xác minh lịch sử được nhận diện riêng với service tạo ciphertext/chữ ký mới?
-14. **Compromise:** có thể truy vấn nhanh principal bị chiếm → các khóa → operations → dữ liệu/tenant có thể bị ảnh hưởng?
-15. **Decommission:** khi service nghỉ hoạt động, có thu hồi grant và kiểm tra dependency trước khi xóa binding?
-16. **Destruction:** có chặn destroy khi còn data dependency, external consumer, retention hoặc restore chưa đạt?
-17. **Audit:** log có identity, operation, key/version, decision, correlation ID mà không lộ secret?
-18. **Quality:** inventory có owner cho trường UNKNOWN/mismatch, kế hoạch review và phát hiện drift định kỳ?
+1. **Service identity:** stable service ID, owner, environment, region, and tenant scope defined?
+2. **Authenticated principal:** real workload identity bound to service rather than self-claimed names?
+3. **Key identity:** binding targets exact key ID and **version**, not ambiguous aliases?
+4. **Key purpose:** key used strictly for approved Encrypt/Decrypt, Wrap/Unwrap, Sign/Verify, HMAC, or KEM?
+5. **Least privilege:** operations, resource scopes, and grant lifetimes minimized?
+6. **Direct/indirect use:** business service, crypto broker/sidecar, and KMS caller principal all recorded?
+7. **Data authorization:** object/tenant access and encryption context/AAD enforced where applicable?
+8. **Evidence:** DECLARED, CONFIGURED, and OBSERVED separated with trusted sources and timestamps?
+9. **Public keys:** verifiers/encapsulators read trusted public keys without excess private-key access?
+10. **HMAC secrets:** services holding raw secrets distinguished from MAC-API callers?
+11. **Envelope encryption:** KEKs linked to wrapped DEKs, DEKs to ciphertexts, and services to exact versions?
+12. **Rotation:** all producers, consumers, batches, DR/backups, and partners identified ahead of cutover?
+13. **Legacy reads:** historical read/verify services tracked separately from new-write services?
+14. **Compromise:** can you rapidly trace compromised principal → keys → operations → impacted data/tenants?
+15. **Decommission:** service shutdown revokes grants and checks dependencies before removing bindings?
+16. **Destruction:** blocked whenever data dependencies, external consumers, retention, or restore checks remain open?
+17. **Audit:** logs capture identity, operation, key/version, decision, and correlation ID without secret leakage?
+18. **Quality:** inventory assigns owners for `UNKNOWN`/mismatch findings, scheduled reviews, and drift checks?
 
-**Ghi nhớ:** **“Service sử dụng key” không chỉ là tên ứng dụng nằm trong một cột của Key inventory**. Đó là **quan hệ được kiểm soát giữa danh tính workload, key ID/version, loại thao tác mật mã, mục đích, phạm vi dữ liệu và bằng chứng sử dụng thực tế**. Khi mô hình này được duy trì đúng, tổ chức mới có thể cấp quyền KMS/HSM tối thiểu, phát hiện truy cập bất thường, đánh giá blast radius khi service hoặc khóa bị xâm phạm, triển khai rotation không gián đoạn và hủy vật liệu khóa mà không vô tình đánh mất dữ liệu cần giữ.
+**Takeaway:** **"Services using keys" is not merely an app name sitting in a Key inventory column.** It is a **governed relationship linking workload identity, key ID/version, cryptographic operation, purpose, data scope, and observed usage evidence**. Maintaining this model empowers least-privilege KMS/HSM access, anomaly detection, rapid blast-radius assessment on service or key compromise, zero-downtime rotations, and safe key destruction without accidentally losing protected data.

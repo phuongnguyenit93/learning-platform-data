@@ -1,100 +1,100 @@
-# Exception policy: chính sách quản lý ngoại lệ trong PAM
+# Exception policy: exception management policy in PAM
 
-## 1. Ngoại lệ là gì?
+## 1. What is an exception?
 
-Trong quản lý truy cập đặc quyền (PAM), **ngoại lệ** là một sai lệch được nhận diện rõ so với yêu cầu kiểm soát đang áp dụng, được xem xét và cho phép trong phạm vi, điều kiện và thời hạn xác định bởi chủ thể có thẩm quyền.
+In Privileged Access Management (PAM), an **exception** is a clearly identified deviation from an applicable control requirement, reviewed and authorized within a defined scope, conditions, and timeframe by an authorized party.
 
-Một hệ thống cũ có thể chưa hỗ trợ rotation tự động. Một công việc khẩn cấp có thể cần thao tác rộng hơn vai trò JEA đã xây dựng. Một tài khoản dịch vụ có thể chưa chuyển được sang credential ngắn hạn do phụ thuộc ứng dụng. Các tình huống này cần cơ chế quản trị, thay vì chỉ ghi chú “tạm thời bỏ qua”.
+A legacy system may not yet support automated rotation. An urgent task may require broader actions than a built JEA role allows. A service account may not yet be migrated to short-lived credentials due to application dependencies. These situations require a governance mechanism rather than merely writing a note saying “temporarily bypass.”
 
-**Exception policy** quy định cách đề xuất, đánh giá, quyết định, thực thi, giám sát và kết thúc các ngoại lệ đó. Chính sách giúp tổ chức biết chính xác kiểm soát nào đang bị giảm, rủi ro còn lại là gì và ai chịu trách nhiệm đưa hệ thống trở về trạng thái phù hợp.
+An **exception policy** defines how those exceptions are proposed, assessed, decided, enforced, monitored, and closed. The policy helps the organization know precisely which control is relaxed, what residual risk remains, and who is accountable for returning the system to compliance.
 
-Ví dụ:
+Example:
 
 ~~~text
-Yêu cầu nền:
-  Credential của tài khoản dịch vụ phải được rotation tự động
-  theo cơ chế và lịch đã được phê duyệt.
+Baseline requirement:
+  Service account credentials must be rotated automatically
+  according to an approved mechanism and schedule.
 
-Ngoại lệ có phạm vi:
-  Tạm dừng tác vụ rotation tự động cho đúng credential của
-  svc-legacy-pay tại hệ thống payment-legacy-prod,
-  trong khoảng thời gian xác định, kèm kiểm soát bù và kế hoạch sửa.
+Scoped exception:
+  Pause the automated rotation task specifically for the credential of
+  svc-legacy-pay on system payment-legacy-prod,
+  for a defined timeframe, with compensating controls and a remediation plan.
 
-Không phải một ngoại lệ đủ rõ:
-  Các hệ thống legacy được miễn PAM cho đến khi nâng cấp xong.
+Not a sufficiently clear exception:
+  Legacy systems are exempt from PAM until upgrades finish.
 ~~~
 
-Ngoại lệ không tự tạo quyền quản trị cho người yêu cầu. Việc cho phép giảm một kiểm soát và việc cấp quyền thực hiện công việc là hai quyết định có liên quan nhưng cần được biểu diễn riêng.
+An exception does not automatically grant administrative privileges to the requester. Authorizing relaxation of a control and granting permission to perform work are two related decisions that must be represented separately.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt ngoại lệ với vi phạm, thay đổi chính sách và truy cập khẩn cấp.
-2. Xây dựng hồ sơ có phạm vi, rủi ro còn lại và chủ thể chịu trách nhiệm.
-3. Đánh giá kiểm soát bù theo cơ chế tác động thực tế.
-4. Quản lý vòng đời, thời hạn, thu hồi và gia hạn.
-5. Lưu bằng chứng để phục vụ rà soát, kiểm toán và ứng phó sự cố.
+1. Distinguish exceptions from violations, policy changes, and emergency access.
+2. Build records with scope, residual risk, and accountable parties.
+3. Evaluate compensating controls by actual mechanisms of effect.
+4. Manage lifecycle, expiration, revocation, and renewal.
+5. Retain evidence for review, audit, and incident response.
 
-## 2. Những khái niệm cần tách rõ
+## 2. Concepts to keep distinct
 
-| Khái niệm | Ý nghĩa |
-|---|---|
-| Chính sách nền | Yêu cầu kiểm soát mà đối tượng phải đáp ứng |
-| Ngoại lệ được chấp thuận | Phần sai lệch cụ thể đã được xem xét theo thẩm quyền |
-| Sai lệch chưa được chấp thuận | Trạng thái không đáp ứng yêu cầu nhưng chưa có quyết định hợp lệ |
-| Finding | Phát hiện cần phân loại, xác minh hoặc khắc phục |
-| Chấp nhận rủi ro | Quyết định chấp nhận phần rủi ro còn lại trong giới hạn được giao |
-| Kiểm soát bù | Biện pháp giảm một phần rủi ro phát sinh do kiểm soát nền chưa đáp ứng |
-| Biện pháp khắc phục | Công việc đưa đối tượng trở lại đáp ứng yêu cầu hoặc loại bỏ nguyên nhân |
-| Thay đổi chính sách | Sửa yêu cầu nền cho một phạm vi theo cơ chế quản trị riêng |
+| Concept | Meaning |
+| --- | --- |
+| Baseline policy | Control requirements the subject/object must satisfy |
+| Approved exception | Specific deviation reviewed under proper authority |
+| Unapproved deviation | Non-compliant state lacking a valid decision |
+| Finding | Observation requiring classification, verification, or remediation |
+| Risk acceptance | Decision accepting residual risk within delegated limits |
+| Compensating control | Measure reducing part of the risk from an unmet baseline control |
+| Remediation | Work bringing the object back into compliance or removing the root cause |
+| Policy change | Modifying baseline requirements for a scope via separate governance |
 
-### 2.1. Finding không tự trở thành ngoại lệ
+### 2.1. A finding does not automatically become an exception
 
-Phát hiện tài khoản chưa đưa vào vault không có nghĩa tài khoản đã được miễn yêu cầu đó. Một ticket đang mở hoặc một email “đã biết vấn đề” cũng chưa chứng minh có quyết định chấp thuận.
+Discovering an account not yet onboarded into the vault does not mean the account is exempt from that requirement. An open ticket or an email stating “issue known” also does not prove an approval decision exists.
 
-Hồ sơ cần thể hiện được trạng thái: mới phát hiện, đang đánh giá, bị từ chối, được duyệt có điều kiện hay đang có hiệu lực.
+Records must represent lifecycle state: newly discovered, under assessment, rejected, approved with conditions, or currently active.
 
-### 2.2. Ngoại lệ không phải thay đổi chính sách ngầm
+### 2.2. Exceptions are not implicit policy changes
 
-Nếu nhiều hệ thống đều cần cùng một ngoại lệ kéo dài, có thể yêu cầu nền hoặc kiến trúc triển khai đang có vấn đề. Khi đó cần xem xét chính sách, nền tảng hoặc lộ trình đầu tư ở cấp phù hợp.
+If many systems require the same prolonged exception, the baseline requirement or deployment architecture may have issues. In that case, review policy, platform, or investment roadmaps at an appropriate level.
 
-Không biến một ngoại lệ cho một tài khoản thành quy tắc chung cho mọi tài khoản cùng tên, cùng nhãn hoặc cùng đội quản lý.
+Do not turn an exception for one account into a blanket rule for all accounts sharing a name, label, or managing team.
 
-### 2.3. Truy cập khẩn cấp không đồng nhất với ngoại lệ
+### 2.3. Emergency access is not identical to an exception
 
-Break-glass là cơ chế truy cập khẩn cấp đã được thiết kế cho những tình huống nhất định. Nếu dùng đúng điều kiện của chính sách nền, việc sử dụng cơ chế đó không nhất thiết là một ngoại lệ.
+Break-glass is an emergency access mechanism pre-designed for specific situations. When used strictly under baseline policy conditions, using that mechanism is not necessarily an exception.
 
-Nếu tình huống khẩn cấp còn yêu cầu lệch khỏi kiểm soát nền, phần sai lệch cần được quản trị theo cơ chế phù hợp. Một đường xử lý khẩn cấp có thể rút ngắn thời gian quyết định, nhưng vẫn cần chủ thể, phạm vi, thời hạn, ghi nhận hoạt động và rà soát sau sự kiện.
+If an emergency still requires deviating from baseline controls, that deviation must be governed through an appropriate mechanism. An emergency handling path may shorten decision time, yet still requires subject, scope, expiration, activity logging, and post-event review.
 
-### 2.4. Chấp nhận rủi ro không làm rủi ro biến mất
+### 2.4. Risk acceptance does not make risk disappear
 
-Một quyết định hợp lệ làm rõ ai chấp nhận rủi ro và trong giới hạn nào. Nó không chứng minh hệ thống đã an toàn tương đương thiết kế chuẩn.
+A valid decision clarifies who accepts risk and within what bounds. It does not prove the system is as secure as the standard design.
 
-Báo cáo phải tiếp tục thể hiện phần kiểm soát chưa đáp ứng, kiểm soát bù và rủi ro còn lại. Không chuyển tài khoản sang nhãn “compliant” chỉ vì có một mã ngoại lệ.
+Reports must continue showing unmet controls, compensating controls, and residual risk. Do not switch an account to a “compliant” label merely because an exception ID exists.
 
-## 3. Nội dung tối thiểu của exception policy
+## 3. Minimum contents of an exception policy
 
-Một chính sách ngoại lệ PAM nên trả lời được:
+A PAM exception policy should answer:
 
-1. Những yêu cầu kiểm soát nào có thể được xem xét ngoại lệ?
-2. Những trường hợp nào nằm ngoài thẩm quyền hoặc không được cho phép?
-3. Ai được đề xuất, đánh giá, chấp thuận và thực thi?
-4. Hồ sơ phải có những bằng chứng gì?
-5. Phạm vi và thời hạn tối đa được xác định theo cách nào?
-6. Khi nào phải thu hồi sớm?
-7. Cách giám sát, gia hạn và chuyển cấp khi quá hạn?
-8. Điều kiện nào đủ để đóng hồ sơ?
-9. Những hệ thống nào phải nhận được trạng thái ngoại lệ?
-10. Ai có trách nhiệm kiểm tra việc áp dụng và khắc phục?
+1. Which control requirements are eligible for exception review?
+2. Which cases lie outside authority or are prohibited?
+3. Who may propose, assess, approve, and enforce?
+4. What evidence must a record contain?
+5. How are scope and maximum duration determined?
+6. When is early revocation required?
+7. How are monitoring, renewal, and overdue escalation handled?
+8. What criteria suffice to close a record?
+9. Which systems must receive exception state?
+10. Who is accountable for verifying enforcement and remediation?
 
-Không cần dùng cùng một thời hạn hay cùng số cấp phê duyệt cho mọi ngoại lệ. Có thể phân theo ảnh hưởng tài nguyên, loại đặc quyền, mức giảm kiểm soát và độ không chắc chắn của bằng chứng.
+Not every exception needs identical duration or approval tiers. Classification can depend on resource impact, privilege type, control reduction level, and evidence uncertainty.
 
-Điều quan trọng là cơ chế phân loại phải công bố rõ và không để người yêu cầu tự hạ mức rủi ro nhằm chọn người duyệt dễ hơn.
+Critically, classification criteria must be published clearly and must not allow requesters to downgrade risk severity to reach an easier approver.
 
-### 3.1. Ngoại lệ phải gắn với phiên bản yêu cầu nền
+### 3.1. Exceptions must bind to the baseline requirement version
 
-Nếu chỉ ghi “miễn rotation”, sau này sẽ khó biết yêu cầu nào đã được miễn và phạm vi ra sao.
+Writing only “exempt from rotation” makes it difficult later to know which requirement was waived and under what scope.
 
-Nên tham chiếu:
+Reference:
 
 ~~~text
 control_id
@@ -104,39 +104,39 @@ deviation_description
 affected_object_ids
 ~~~
 
-Khi yêu cầu nền thay đổi, ngoại lệ có thể cần đánh giá lại. Không mặc định ngoại lệ cũ tiếp tục phù hợp với một chính sách mới có phạm vi hoặc ý nghĩa khác.
+When baseline requirements change, exceptions may require re-evaluation. Do not assume an old exception remains valid under a new policy with different scope or semantics.
 
-### 3.2. Phần còn lại của chính sách vẫn áp dụng
+### 3.2. The rest of the policy still applies
 
-Nếu ngoại lệ chỉ tạm dừng rotation tự động, các yêu cầu khác như quản lý owner, hạn chế đọc credential, xác thực phù hợp, giới hạn quyền và lưu log vẫn áp dụng trừ khi có quyết định riêng rõ ràng.
+If an exception only pauses automated rotation, other requirements—such as owner governance, secret read restrictions, appropriate authentication, privilege limits, and logging—remain in force unless a separate explicit decision states otherwise.
 
-Tránh một cờ chung như “PAM bypass” khiến cả chuỗi kiểm soát bị tắt. Hệ thống thực thi cần biết chính xác phần yêu cầu nào được phép thay đổi.
+Avoid a blanket “PAM bypass” flag that disables the entire control chain. Enforcement systems need to know precisely which requirement fragment may change.
 
-## 4. Phạm vi phải đủ hẹp để thực thi
+## 4. Scope must be narrow enough to enforce
 
-Một phạm vi tốt gồm:
+A solid scope covers:
 
-| Chiều phạm vi | Ví dụ |
-|---|---|
-| Chủ thể hoặc tài khoản | Định danh nguồn của svc-legacy-pay |
-| Credential hoặc phiên bản | Credential được tham chiếu trong vault, không ghi giá trị secret |
-| Tài nguyên | payment-legacy-prod hoặc tập tài nguyên đã liệt kê |
-| Môi trường | Production |
-| Kiểm soát bị lệch | Một yêu cầu rotation cụ thể |
-| Hành động được phép thay đổi | Tạm dừng đúng tác vụ theo lịch được xác định |
-| Thời gian | Có mốc bắt đầu và kết thúc tuyệt đối |
-| Điều kiện | Kiểm soát bù đang hoạt động, kế hoạch sửa có owner |
-| Điều kiện thu hồi | Có dấu hiệu lộ credential hoặc không còn đáp ứng điều kiện |
+| Scope dimension | Example |
+| --- | --- |
+| Subject or account | Source identifier of `svc-legacy-pay` |
+| Credential or version | Referenced vault credential, without recording secret values |
+| Resource | `payment-legacy-prod` or enumerated resource set |
+| Environment | Production |
+| Deviated control | A specific rotation requirement |
+| Permitted change | Pausing the specific task on a defined schedule |
+| Timeframe | Absolute start and end timestamps |
+| Conditions | Compensating controls active, remediation plan owned |
+| Revocation triggers | Signs of credential exposure or conditions no longer met |
 
-Dùng định danh ổn định kèm nguồn quản lý. Tên hiển thị, prefix hoặc tag có thể thay đổi và không nên là căn cứ duy nhất.
+Use stable identifiers alongside authoritative sources. Display names, prefixes, or tags can change and should not be the sole basis.
 
-Nếu cần chọn tài nguyên theo điều kiện động, phải biết tập đối tượng có thể mở rộng tới đâu. Một ngoại lệ theo tag “legacy” có thể vô tình bao phủ tài nguyên mới khi ai đó sửa tag.
+If selecting resources dynamically, understand how far the set could expand. An exception matching a `legacy` tag could inadvertently cover new resources whenever someone edits tags.
 
-### 4.1. Phân biệt thời gian quyết định và thời gian có hiệu lực
+### 4.1. Distinguishing decision time from effective time
 
-Hồ sơ có thể được chấp thuận lúc 09:00 nhưng chỉ có hiệu lực từ 22:00, khi kiểm soát bù đã được xác minh.
+A record may be approved at 09:00 yet take effect only at 22:00 once compensating controls are verified.
 
-Nên giữ riêng:
+Keep these separate:
 
 ~~~text
 requested_at
@@ -148,138 +148,138 @@ revoked_at
 closed_at
 ~~~
 
-Không coi một quyết định approved là đã được áp dụng thành công. Cũng không coi việc đến expires_at là bằng chứng mọi cấu hình liên quan đã trở về chuẩn.
+Do not treat an `approved` decision as successfully enforced. Nor treat reaching `expires_at` as proof all related configurations reverted to baseline.
 
-## 5. Vai trò và thẩm quyền
+## 5. Roles and authority
 
-### 5.1. Không để một người tự hoàn thành mọi bước
+### 5.1. Do not let one person complete every step
 
-Tùy quy mô tổ chức, có thể phân vai:
+Depending on organizational size, divide roles:
 
-| Vai trò | Trách nhiệm chính |
-|---|---|
-| Người đề xuất | Mô tả nhu cầu, đối tượng và lý do chưa đáp ứng yêu cầu |
-| Owner của tài khoản hoặc dịch vụ | Xác nhận nhu cầu nghiệp vụ, phụ thuộc và kế hoạch khắc phục |
-| Bên đánh giá kiểm soát PAM | Phân tích đường tấn công, kiểm soát bù và khả năng thực thi |
-| Chủ thể chấp nhận rủi ro | Quyết định trong giới hạn thẩm quyền được giao |
-| Nhóm thực thi kỹ thuật | Áp dụng đúng phần thay đổi và kiểm soát bù |
-| Bên giám sát hoặc rà soát | Kiểm tra trạng thái, thời hạn, bằng chứng và ngoại lệ còn tồn tại |
+| Role | Primary responsibilities |
+| --- | --- |
+| Proposer | Describe need, target objects, and why requirement is unmet |
+| Account or service owner | Confirm business need, dependencies, and remediation plan |
+| PAM control assessor | Analyze attack paths, compensating controls, and enforceability |
+| Risk acceptance authority | Decide within delegated authority limits |
+| Technical implementation team | Apply exact permitted deviation and compensating controls |
+| Monitoring or review party | Track status, deadlines, evidence, and remaining exceptions |
 
-Một người hoặc nhóm có thể giữ nhiều vai nếu quy định cho phép, nhưng cần xử lý xung đột lợi ích. Việc người đề xuất tự đánh giá, tự chấp nhận rủi ro và tự xác nhận hoàn tất sẽ làm giảm tính độc lập của quyết định.
+One person or group may hold multiple roles if rules allow, provided conflicts of interest are addressed. Letting the proposer self-assess, self-accept risk, and self-confirm completion undermines decision independence.
 
-Không mặc định owner kỹ thuật có thẩm quyền chấp nhận mọi rủi ro của dịch vụ. Giới hạn thẩm quyền có thể phụ thuộc mức ảnh hưởng hoặc phạm vi hệ thống.
+Do not assume a technical owner holds authority to accept every service risk. Authority limits may depend on impact tier or system scope.
 
-### 5.2. Thẩm quyền phải theo đúng phạm vi
+### 5.2. Authority must match exact scope
 
-Một chủ thể có thể được phép quyết định cho một dịch vụ nhưng không cho toàn bộ production. Nếu hồ sơ bao phủ nhiều đơn vị, cần có chủ thể chịu trách nhiệm cuối cùng hoặc cơ chế phối hợp rõ ràng.
+An authority may decide for one service yet lack authority across all of production. If a record spans multiple units, establish a final accountable party or clear coordination mechanism.
 
-Nếu mức rủi ro vượt thẩm quyền hiện có, phải chuyển cấp theo chính sách hoặc từ chối. Không chia nhỏ hồ sơ một cách hình thức để né giới hạn quyết định trong khi thực tế các phần phụ thuộc tạo cùng một rủi ro lớn.
+If risk exceeds available authority, escalate per policy or deny. Do not artificially split records to bypass decision limits when interdependent parts create the same larger risk.
 
-### 5.3. Quyền sửa hồ sơ ngoại lệ cũng cần kiểm soát
+### 5.3. Editing exception records must also be controlled
 
-Người có thể sửa phạm vi, thời hạn hoặc điều kiện ngoại lệ có thể tác động tới việc áp dụng kiểm soát. Các trường quan trọng phải có lịch sử và không được thay đổi sau quyết định mà không để lại dấu vết.
+Anyone able to edit scope, deadlines, or exception conditions can influence control enforcement. Critical fields require change history and must not be altered post-decision without audit trails.
 
-Nếu thay đổi làm mở rộng đối tượng, quyền, thời gian hoặc giảm kiểm soát bù, đó là thay đổi cần đánh giá theo thẩm quyền. Không chỉ sửa một ô expires_at rồi giữ nguyên quyết định cũ như thể không có gì thay đổi.
+If an edit expands objects, privileges, duration, or weakens compensating controls, that edit requires re-evaluation under authority. Do not simply change an `expires_at` field while retaining the old decision as though nothing changed.
 
-## 6. Đánh giá rủi ro còn lại
+## 6. Assessing residual risk
 
-### 6.1. Bắt đầu từ một kịch bản cụ thể
+### 6.1. Start from a concrete scenario
 
-Mô tả “rủi ro bảo mật tăng” quá chung để quyết định. Nên chỉ ra:
+Saying “security risk increases” is too vague for decisions. Trace:
 
 ~~~text
-Tác nhân hoặc sự kiện
-  → điểm yếu phát sinh do sai lệch
-  → đường sử dụng đặc quyền
-  → tài nguyên bị ảnh hưởng
-  → hậu quả có thể xảy ra.
+Actor or event
+  → weakness introduced by deviation
+  → privileged usage path
+  → affected resource
+  → potential consequence.
 ~~~
 
-Ví dụ, credential không được rotation theo cơ chế nền có thể tiếp tục bị lạm dụng lâu hơn nếu đã bị sao chép. Ảnh hưởng phụ thuộc credential dùng được ở đâu, quyền của tài khoản rộng tới mức nào và các đường sử dụng có bị giới hạn không.
+For instance, a credential not rotated per baseline can be abused longer if copied. Impact depends on where the credential works, how broad account rights are, and whether usage paths are restricted.
 
-Không đồng nhất việc credential có tuổi lớn với bằng chứng đã bị lộ. Cũng không vì chưa có cảnh báo mà kết luận không có khả năng lộ lọt.
+Do not equate an old credential with proof of compromise. Neither conclude compromise is impossible merely because no alert fired.
 
-### 6.2. Những chiều cần đánh giá
+### 6.2. Dimensions to evaluate
 
-- Giá trị và mức độ nhạy cảm của tài nguyên.
-- Tập hành động và khả năng tạo thay đổi bền vững.
-- Phạm vi credential có thể sử dụng và khả năng dùng lại ở hệ thống khác.
-- Đường truy cập trực tiếp ngoài PAM hoặc đường quản trị thay thế.
-- Chủ thể có thể đọc secret, sửa chính sách hoặc thay thành viên nhóm.
-- Thời gian tồn tại của sai lệch.
-- Khả năng phát hiện và thời gian phản ứng.
-- Phụ thuộc dịch vụ và ảnh hưởng nếu kiểm soát bù thất bại.
-- Chất lượng bằng chứng và phần chưa biết.
+- Value and sensitivity of target resources.
+- Action set and ability to make persistent changes.
+- Where the credential works and potential reuse on other systems.
+- Direct access paths outside PAM or alternate administrative channels.
+- Whether the subject can read secrets, edit policies, or change group memberships.
+- Duration the deviation remains in effect.
+- Detection capability and response latency.
+- Service dependencies and impact if compensating controls fail.
+- Evidence quality and unknown gaps.
 
-Nếu dùng điểm số hoặc nhãn rủi ro nội bộ, giữ cách tính và giả định. Không tạo độ chính xác giả bằng một con số mà không giải thích cơ sở.
+If internal scores or risk labels are used, preserve calculation rules and assumptions. Do not manufacture false precision with a number without explaining its basis.
 
-### 6.3. Thiếu dữ liệu là một giới hạn của quyết định
+### 6.3. Missing data limits the decision
 
-Nếu chưa biết tài khoản có quyền kế thừa nào hoặc credential có thể dùng ngoài đường đã kiểm soát hay không, chưa đủ cơ sở gọi rủi ro còn lại là thấp.
+If inherited rights or credential usability outside controlled paths remain unknown, there is no basis to label residual risk low.
 
-Có thể cần thu hẹp phạm vi đề xuất, bổ sung discovery hoặc áp dụng biện pháp tạm thời rõ ràng trước khi xem xét tiếp. Bản ghi quyết định nên nêu điều gì đã xác minh và điều gì vẫn chưa biết.
+Narrowing the proposed scope, adding discovery, or applying explicit interim controls may be required before further review. Decision records should note what was verified and what stays unknown.
 
-### 6.4. Đánh giá cả tổ hợp ngoại lệ
+### 6.4. Assessing combined exceptions
 
-Một ngoại lệ về rotation, một ngoại lệ về xác thực và một ngoại lệ về ghi nhận phiên có thể cùng tác động lên một tài khoản. Từng hồ sơ riêng lẻ có vẻ giới hạn, nhưng tổ hợp có thể tạo ra đường truy cập ít được kiểm soát.
+A rotation exception, an authentication exception, and a session-logging exception may affect the same account together. Each individual record looks limited, yet their combination can yield a poorly controlled access path.
 
-Cần liên kết các ngoại lệ có chung chủ thể, credential, tài nguyên hoặc đường truy cập. Không đánh giá chúng như các rủi ro hoàn toàn độc lập nếu chúng làm suy yếu các lớp bảo vệ liên tiếp.
+Link exceptions sharing subjects, credentials, resources, or access paths. Do not evaluate them as completely independent risks if they weaken successive defense layers.
 
-## 7. Kiểm soát bù phải gắn với cơ chế rủi ro
+## 7. Compensating controls must tie to risk mechanisms
 
-### 7.1. Phòng ngừa, phát hiện và ứng phó có tác dụng khác nhau
+### 7.1. Prevention, detection, and response serve different effects
 
-| Biện pháp | Có thể hỗ trợ | Giới hạn cần ghi nhận |
-|---|---|---|
-| Giới hạn nguồn mạng và đường truy cập | Giảm nơi có thể sử dụng credential | Không tự ngăn lạm dụng từ máy hoặc đường đã được cho phép |
-| Thu hẹp quyền tại đích | Giảm hành động và phạm vi ảnh hưởng | Phải xét quyền gián tiếp, kế thừa và khả năng sửa chính sách |
-| Giữ credential khỏi người dùng tương tác | Giảm khả năng sao chép từ luồng truy cập đó | Ứng dụng hoặc nguồn khác vẫn có thể tiếp cận credential |
-| Giới hạn thời hạn grant và phiên | Giảm thời gian sử dụng một phần quyền | Không tự thu hồi credential hoặc mọi đường quyền nền |
-| Theo dõi thao tác và cảnh báo | Tăng khả năng phát hiện | Không thay thế việc ngăn hành động xảy ra |
-| Quy trình thu hồi có thể thực hiện | Giảm thời gian ứng phó | Phụ thuộc phát hiện, nhân sự và khả năng thực thi |
-| Rotation thủ công có kiểm soát | Có thể giảm thời gian giữ nguyên credential | Có độ trễ, phụ thuộc quy trình và nguy cơ cập nhật consumer không đồng bộ |
+| Measure | Can help with | Limitations to record |
+| --- | --- | --- |
+| Restrict network sources and access paths | Narrow where credentials can be used | Does not stop misuse from permitted hosts or paths |
+| Narrow privileges at target | Reduce actions and blast radius | Must examine indirect rights, inheritance, and policy edit powers |
+| Keep credentials out of interactive users’ hands | Reduce copying from that access flow | Apps or other sources may still access credentials |
+| Cap grant and session lifetimes | Limit duration of some privilege uses | Does not revoke underlying credentials or baseline paths |
+| Activity monitoring and alerting | Increase detection likelihood | Does not replace preventing actions from occurring |
+| Executable revocation procedure | Shorten response time | Depends on detection, staffing, and execution capability |
+| Controlled manual rotation | Reduce how long credentials stay static | Has latency, process dependency, and uneven consumer-update risk |
 
-Không ghi hình phiên như thể nó thay thế hoàn toàn xác thực mạnh. Không coi việc có vault là đã loại bỏ mọi bản sao credential ngoài vault. Mỗi biện pháp cần được đánh giá theo đường tấn công đang xét.
+Do not treat session recording as a full substitute for strong authentication. Do not assume having a vault removes all credential copies outside the vault. Evaluate every measure against the attack path in question.
 
-### 7.2. Mỗi kiểm soát bù cần tiêu chí xác nhận
+### 7.2. Every compensating control needs verification criteria
 
-Thay vì ghi “đã hạn chế network”, nên nêu:
+Instead of writing “network restricted,” specify:
 
-- Nguồn nào được phép kết nối tới dịch vụ nào.
-- Đường trực tiếp nào bị chặn.
-- Bản cấu hình hoặc bằng chứng kiểm tra ở đâu.
-- Ai chịu trách nhiệm duy trì.
-- Sự kiện nào làm điều kiện không còn đáp ứng.
-- Khi điều kiện thất bại thì xử lý ngoại lệ như thế nào.
+- Which sources may connect to which services.
+- Which direct paths are blocked.
+- Where configuration records or test evidence reside.
+- Who is accountable for maintaining it.
+- Which events cause the condition to fail.
+- How the exception is handled if the control fails.
 
-Một biện pháp dự kiến triển khai chưa phải kiểm soát đang hoạt động. Nếu đó là điều kiện trước khi kích hoạt, ngoại lệ phải giữ trạng thái chờ cho tới khi có bằng chứng phù hợp.
+A planned measure is not an active control. If required before activation, keep the exception pending until appropriate evidence exists.
 
-### 7.3. Kiểm soát bù không phải lúc nào cũng đủ
+### 7.3. Compensating controls are not always enough
 
-Nếu không thể giới hạn đường sử dụng credential, không có bằng chứng hoạt động và không có khả năng thu hồi phù hợp, có thể không có phương án ngoại lệ chấp nhận được trong phạm vi thẩm quyền.
+If credential usage paths cannot be bounded, activity evidence is absent, and effective revocation is impossible, no acceptable exception option may exist within authority.
 
-Khi đó, quyết định có thể là từ chối, thu hẹp chức năng, đổi cách thực hiện công việc hoặc ưu tiên khắc phục trước. Áp lực tiến độ là dữ kiện cần cân nhắc, không phải bằng chứng kiểm soát bù có hiệu quả.
+Decisions then may include denial, narrowing functionality, changing how work runs, or prioritizing remediation first. Schedule pressure is a factor to weigh, not proof that compensating controls work.
 
-## 8. Hồ sơ ngoại lệ có thể thực thi và kiểm toán
+## 8. Enforceable and auditable exception records
 
-### 8.1. Các nhóm dữ liệu cần có
+### 8.1. Data groups required
 
-| Nhóm | Nội dung |
-|---|---|
-| Định danh | Exception ID, phiên bản, hồ sơ liên quan |
-| Yêu cầu nền | Control ID, phiên bản chính sách, phần yêu cầu bị lệch |
-| Phạm vi | Chủ thể, credential, tài nguyên, môi trường, thao tác |
-| Nhu cầu | Lý do, phụ thuộc, lựa chọn khác đã xem xét |
-| Rủi ro | Kịch bản, ảnh hưởng, phần chưa biết và rủi ro còn lại |
-| Kiểm soát bù | Biện pháp, owner, bằng chứng và điều kiện hoạt động |
-| Quyết định | Kết quả, chủ thể có thẩm quyền, lý do, thời điểm |
-| Thời hạn | Bắt đầu, hết hạn, lịch rà soát và mốc khắc phục |
-| Thực thi | Thay đổi nào đã áp dụng, ở đâu, kết quả đọc lại |
-| Kết thúc | Lý do, bằng chứng khôi phục hoặc loại bỏ đối tượng, phần còn tồn tại |
+| Group | Content |
+| --- | --- |
+| Identity | Exception ID, revision, related records |
+| Baseline requirement | Control ID, policy version, deviated clause |
+| Scope | Subject, credential, resource, environment, operation |
+| Need | Rationale, dependencies, alternatives considered |
+| Risk | Scenario, impact, unknowns, and residual risk |
+| Compensating controls | Measures, owner, evidence, and operating conditions |
+| Decision | Outcome, authorized decision-maker, rationale, timestamp |
+| Timeframe | Start, expiration, review schedule, and remediation milestones |
+| Enforcement | What changes applied, where, and read-back verification |
+| Closure | Reason, evidence of baseline restoration or object removal, residual items |
 
-Không lưu mật khẩu, token hoặc private key trong hồ sơ. Tham chiếu tới đối tượng credential được quản lý là đủ để liên kết bằng chứng khi hệ thống hỗ trợ.
+Never store passwords, tokens, or private keys in exception records. Referencing the managed credential object suffices to link evidence when supported.
 
-### 8.2. Mẫu dữ liệu minh họa
+### 8.2. Illustrative data model
 
 ~~~yaml
 exception_id: EX-PAM-042
@@ -316,101 +316,101 @@ remediation:
   due_at: '2026-12-09T17:00:00+07:00'
 ~~~
 
-Đây là mô hình hồ sơ, không phải cấu hình của sản phẩm PAM. Trường unrelated_controls_remain_required chỉ có ý nghĩa khi quy trình và điểm thực thi thật sự giữ các kiểm soát đó.
+This is a record model, not PAM product config. The field `unrelated_controls_remain_required` matters only when processes and enforcement points genuinely uphold those controls.
 
-Mẫu đã có quyết định có điều kiện nhưng enforcement_state vẫn pending. Vì vậy chưa thể coi phần nới kiểm soát đã được áp dụng hoặc ngoại lệ đang hoạt động.
+The sample holds a conditional approval while `enforcement_state` remains `pending`. Therefore, control relaxation cannot yet be considered applied or active.
 
-## 9. Vòng đời của một ngoại lệ
+## 9. Lifecycle of an exception
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Assessing: Hồ sơ đủ để đánh giá
-    Assessing --> Rejected: Không đáp ứng điều kiện
-    Assessing --> ApprovedPending: Chấp thuận có điều kiện
-    ApprovedPending --> Active: Đến thời điểm và xác nhận điều kiện
-    ApprovedPending --> Cancelled: Hủy hoặc không còn nhu cầu
-    Active --> ReviewRequired: Có thay đổi cần đánh giá lại
-    ReviewRequired --> Active: Xác nhận tiếp tục trong hạn
-    Active --> Revoked: Điều kiện thu hồi xảy ra
-    Active --> Expired: Đến hạn
-    Active --> RemediationVerification: Khắc phục trước hạn
-    Revoked --> RemediationVerification: Xử lý phần còn tồn tại
-    Expired --> RemediationVerification: Xử lý phần còn tồn tại
-    RemediationVerification --> Closed: Đủ bằng chứng kết thúc
+    Requested --> Assessing: Record complete for assessment
+    Assessing --> Rejected: Conditions not met
+    Assessing --> ApprovedPending: Approved with conditions
+    ApprovedPending --> Active: Effective time reached and conditions verified
+    ApprovedPending --> Cancelled: Cancelled or no longer needed
+    Active --> ReviewRequired: Change requiring re-evaluation
+    ReviewRequired --> Active: Confirmed continuation within term
+    Active --> Revoked: Revocation condition occurred
+    Active --> Expired: Reached expiration
+    Active --> RemediationVerification: Remediated before expiration
+    Revoked --> RemediationVerification: Handle residual items
+    Expired --> RemediationVerification: Handle residual items
+    RemediationVerification --> Closed: Sufficient closure evidence
     Rejected --> [*]
     Cancelled --> [*]
     Closed --> [*]
 ~~~
 
-Tên trạng thái có thể khác tùy hệ thống. Điều cần giữ là không đánh đồng approved, active, expired và closed.
+State names may vary by system. What must remain distinct is never equating `approved`, `active`, `expired`, and `closed`.
 
-### 9.1. Tiếp nhận và kiểm tra phạm vi
+### 9.1. Intake and scope check
 
-Trước khi đánh giá rủi ro, xác nhận đúng đối tượng, đúng yêu cầu nền và quyền sở hữu. Hồ sơ thiếu định danh hoặc chưa biết owner cần được bổ sung.
+Before assessing risk, confirm exact objects, baseline requirements, and ownership. Records missing identifiers or owners require completion.
 
-Nếu người đề xuất chỉ yêu cầu “miễn toàn bộ PAM”, cần phân rã thành phần yêu cầu thực tế chưa đáp ứng. Không đánh giá một phạm vi mơ hồ như thể đã có giới hạn cụ thể.
+If a proposer asks broadly to “exempt all of PAM,” decompose into actual unmet requirements. Never assess an ambiguous scope as though clear bounds existed.
 
-### 9.2. Đánh giá phương án thay thế
+### 9.2. Evaluating alternatives
 
-Có thể tránh hoặc giảm ngoại lệ bằng cách:
+Exceptions may be avoided or narrowed by:
 
-- Chạy một tác vụ tự động có đầu vào giới hạn thay cho mở shell quản trị rộng.
-- Dùng tài khoản hoặc credential riêng cho công việc.
-- Thu hẹp vai trò tại tài nguyên.
-- Dùng cơ chế cấp quyền ngắn hạn phù hợp.
-- Chuyển sang endpoint hoặc phương thức xác thực được hỗ trợ.
-- Lập lịch thay đổi để consumer nhận credential mới an toàn.
+- Running a parameterized automated task instead of opening a broad admin shell.
+- Using a dedicated account or credential for the task.
+- Narrowing roles on target resources.
+- Using an appropriate short-lived privilege mechanism.
+- Migrating to supported endpoints or authentication methods.
+- Scheduling changes so consumers receive new credentials safely.
 
-Không bắt buộc mọi phương án đều khả thi. Hồ sơ nên giải thích lựa chọn nào đã xem xét, vì sao chưa dùng được và phần sai lệch tối thiểu còn cần giữ.
+Not every option is feasible. Records should explain which options were evaluated, why they are not yet usable, and the minimal deviation still needed.
 
-### 9.3. Quyết định và điều kiện kích hoạt
+### 9.3. Decision and activation conditions
 
-Quyết định có thể là từ chối, yêu cầu bổ sung hoặc chấp thuận với phạm vi và điều kiện cụ thể.
+Decisions may deny, request more info, or approve with defined scope and conditions.
 
-Nếu các điều kiện phải có trước khi hoạt động, bước kích hoạt cần kiểm tra bằng chứng. Ví dụ, quy tắc mạng chưa áp dụng thì chưa được tắt tác vụ rotation theo ngoại lệ.
+If prerequisites must hold before activation, the activation step must check evidence. For example, if network rules are not yet enforced, do not disable the rotation task under the exception.
 
-Người thực thi không tự mở rộng phạm vi vì phát hiện thêm máy hoặc tài khoản liên quan. Phần phát sinh phải được đối chiếu với quyết định hiện có hoặc đưa qua cơ chế thay đổi phù hợp.
+Implementers must not expand scope independently upon discovering additional hosts or accounts. Newly discovered items must be checked against existing decisions or routed through appropriate change flows.
 
-### 9.4. Giám sát trong thời gian có hiệu lực
+### 9.4. Monitoring while active
 
-Theo dõi cả trạng thái ngoại lệ lẫn tình trạng kiểm soát bù. Những sự kiện cần xem xét lại có thể gồm:
+Monitor both exception state and compensating control health. Re-evaluation triggers may include:
 
-- Phạm vi quyền của tài khoản tăng.
-- Tài nguyên được chuyển sang môi trường nhạy cảm hơn.
-- Credential bị xuất ra ngoài luồng đã kiểm soát.
-- Đường truy cập trực tiếp được mở.
-- Log hoặc cảnh báo không còn hoạt động như điều kiện đã cam kết.
-- Owner thay đổi hoặc kế hoạch khắc phục bị trễ.
-- Có sự cố hoặc bằng chứng lạm dụng liên quan.
+- Account privilege scope expands.
+- Resource moves to a more sensitive environment.
+- Credential is exported outside controlled flows.
+- Direct access paths are opened.
+- Logs or alerts stop functioning as committed.
+- Owner changes or remediation milestones slip.
+- Related incidents or signs of misuse occur.
 
-Không chờ tới lịch rà soát nếu đã xảy ra điều kiện thu hồi sớm.
+Do not wait for scheduled reviews if early revocation conditions occur.
 
-### 9.5. Hết hạn và thu hồi sớm
+### 9.5. Expiration and early revocation
 
-Hết hạn có nghĩa không còn được dùng quyết định đó để cho phép sai lệch mới sau mốc kết thúc. Còn các tác động đã áp dụng cần được xử lý bằng cơ chế thực thi và khắc phục tương ứng.
+Expiration means the decision can no longer authorize new deviation after the end timestamp. Already applied impacts still require handling through corresponding enforcement and remediation mechanisms.
 
-Một ngoại lệ cho phép tạm giữ credential cũ có thể kết thúc về mặt quyết định trong khi credential vẫn chưa được thay. Trạng thái này phải được ghi là sai lệch chưa xử lý hoặc xử lý chưa hoàn tất, không được gọi là đã khôi phục chuẩn.
+An exception permitting temporarily keeping an old credential may end as a decision while the credential remains unrotated. That state must be recorded as an unresolved deviation or incomplete handling—never as restored compliance.
 
-Chính sách cần xác định trước phương án khi không thể khắc phục đúng hạn: hạn chế chức năng, cô lập phạm vi, chuyển sang cách vận hành khác hoặc xin quyết định mới theo thẩm quyền. Không để hệ thống tự chọn gia hạn vô hạn.
+Policy must pre-define actions when timely remediation fails: restricting capabilities, isolating scope, switching operating modes, or seeking a new authorized decision. Do not let systems auto-renew indefinitely.
 
-## 10. Liên kết với điểm thực thi chính sách
+## 10. Connecting to policy enforcement points
 
-### 10.1. Không dùng Exception ID làm một vé bỏ qua
+### 10.1. Do not use Exception ID as a bypass ticket
 
-Client gửi một mã ngoại lệ không đủ để được nới kiểm soát. Điểm thực thi phải lấy hồ sơ từ nguồn tin cậy và xác minh:
+A client submitting an exception ID is insufficient to relax controls. Enforcement points must fetch records from a trusted source and verify:
 
-- Trạng thái có hiệu lực.
-- Đúng phiên bản quyết định.
-- Đúng đối tượng và phạm vi.
-- Đúng phần kiểm soát được phép thay đổi.
-- Thời gian còn hợp lệ.
-- Điều kiện bắt buộc vẫn được đáp ứng.
-- Không có trạng thái thu hồi.
+- Active effective state.
+- Exact decision version.
+- Exact object and scope.
+- Exact control fragment permitted to deviate.
+- Time remains within validity window.
+- Mandatory conditions remain satisfied.
+- No revocation state exists.
 
-Một người biết mã EX-PAM-042 không vì vậy được dùng ngoại lệ cho tài khoản hoặc tài nguyên khác.
+Knowing ID `EX-PAM-042` does not allow anyone to apply that exception to other accounts or resources.
 
-### 10.2. Pseudocode đánh giá một sai lệch
+### 10.2. Pseudocode for evaluating a deviation
 
 ~~~text
 evaluate_control(context, control):
@@ -447,257 +447,257 @@ evaluate_control(context, control):
     return DEVIATION_AUTHORIZED_FOR_THIS_CONTROL
 ~~~
 
-Đây là mô hình đánh giá sai lệch, không phải bộ quyết định cấp quyền đầy đủ. Kết quả DEVIATION_AUTHORIZED_FOR_THIS_CONTROL không đồng nghĩa toàn bộ request được phép. Các kiểm tra danh tính, quyền, tài nguyên và kiểm soát khác vẫn phải được đánh giá.
+This models deviation evaluation, not a complete authorization decision engine. Returning `DEVIATION_AUTHORIZED_FOR_THIS_CONTROL` does not mean the entire request is allowed. Identity, privilege, resource, and other control checks must still pass.
 
-Không xác minh được điều kiện không nên bị coi là điều kiện đã đạt. Cách xử lý phiên hoặc dịch vụ đang hoạt động khi điều kiện trở thành unknown cần được thiết kế theo mức rủi ro và phương án vận hành, thay vì âm thầm bỏ kiểm tra.
+Unverified conditions should not be treated as satisfied. How active sessions or services behave when conditions turn `unknown` must be designed by risk and operational plans rather than silently skipping checks.
 
-### 10.3. Đồng bộ, cache và độ trễ thu hồi
+### 10.3. Sync, caching, and revocation latency
 
-Nếu điểm thực thi cache ngoại lệ, việc thu hồi ở hệ thống quản trị có thể chưa có tác dụng ngay tại mọi nơi.
+If enforcement points cache exceptions, revocations in the governance system may not take effect everywhere immediately.
 
-Cần biết thời gian cache, cơ chế làm mới, mốc hết hạn kiểm tra tại chỗ và cách xử lý khi không liên lạc được với nguồn. Một bản sao trạng thái approved không được tiếp tục cho phép sai lệch vô thời hạn khi mất kết nối.
+Know cache lifetimes, refresh mechanisms, local expiration bounds, and offline handling. A cached `approved` state must not keep allowing deviations indefinitely when connectivity drops.
 
-Theo dõi độ trễ từ quyết định thu hồi tới khi các điểm thực thi ngừng áp dụng ngoại lệ. Với thay đổi cấu hình không tự hoàn tác, cần thêm tác vụ khôi phục và xác nhận kết quả.
+Track latency from revocation decisions to enforcement points ceasing exception application. For non-self-reverting config changes, add restoration tasks and verify results.
 
-## 11. Ví dụ xuyên suốt: tạm hoãn rotation tự động cho hệ thống cũ
+## 11. End-to-end example: pausing automated rotation for a legacy system
 
-### 11.1. Bối cảnh và đề xuất ban đầu
+### 11.1. Context and initial proposal
 
-payment-legacy-prod sử dụng svc-legacy-pay. Ứng dụng giữ credential trong ngữ cảnh chạy và cần cập nhật có phối hợp để tiếp nhận phiên bản mới. Đội kỹ thuật chưa hoàn tất cơ chế cập nhật tự động an toàn.
+`payment-legacy-prod` uses `svc-legacy-pay`. The application holds credentials in its runtime context and requires coordinated updates to adopt new versions. Engineering has not yet finished safe automated updates.
 
-Yêu cầu ban đầu là tạm miễn rotation cho mọi tài khoản của ứng dụng trong ba tháng. Phạm vi này chưa cho biết:
+The initial request sought a three-month rotation exemption for all application accounts. That scope failed to state:
 
-- Tài khoản và credential nào thực sự bị ảnh hưởng.
-- Cơ chế rotation nào chưa đáp ứng.
-- Có quyền nào vượt nhu cầu hay không.
-- Có bản sao credential bên ngoài kho quản lý không.
-- Những biện pháp nào giảm rủi ro trong thời gian chờ.
+- Which accounts and credentials are truly affected.
+- Which rotation mechanism is unmet.
+- Whether privileges exceed need.
+- Whether credential copies exist outside managed stores.
+- Which risk-reduction measures apply while waiting.
 
-Sau rà soát, đề xuất được thu hẹp về đúng một account ID, một credential reference và một tác vụ rotation, từ 17:00 ngày 26/11 đến 17:00 ngày 10/12/2026 theo giờ +07:00. Các mốc này là ví dụ của tình huống.
+After review, the proposal narrowed to one account ID, one credential reference, and one rotation task, from 17:00 on 26/11 to 17:00 on 10/12/2026 (+07:00). These timestamps illustrate the scenario.
 
-### 11.2. Phần yêu cầu được phép thay đổi
+### 11.2. Permitted deviation
 
-Ngoại lệ chỉ cho phép tạm dừng tác vụ rotation tự động đã chỉ định. Nó không cho phép:
+The exception permits pausing only the specified automated rotation task. It does not permit:
 
-- Cấp thêm quyền cho svc-legacy-pay.
-- Phát credential cho người dùng tương tác ngoài chính sách.
-- Mở đường truy cập trực tiếp mới.
-- Tắt log hoặc bỏ trách nhiệm của owner.
-- Bỏ xử lý khi có dấu hiệu credential bị lộ.
+- Granting additional privileges to `svc-legacy-pay`.
+- Issuing credentials to interactive users outside policy.
+- Opening new direct access paths.
+- Disabling logs or dropping owner accountability.
+- Skipping response if signs of credential exposure arise.
 
-Việc rotation thủ công vẫn được thực hiện theo kế hoạch phối hợp và khi tình huống rủi ro yêu cầu. Khả năng thực hiện phải được xác minh, không chỉ viết thành lời cam kết.
+Manual rotation remains executable per coordinated plan and when risk situations demand. Execution feasibility must be verified, not merely stated as a promise.
 
-### 11.3. Kiểm soát bù và bằng chứng
+### 11.3. Compensating controls and evidence
 
-| Kiểm soát | Bằng chứng mong đợi | Rủi ro còn lại |
-|---|---|---|
-| Chỉ workload được xác định dùng credential qua đường cho phép | Cấu hình và kiểm tra các đường liên quan | Workload hoặc máy được cho phép vẫn có thể bị xâm phạm |
-| Thu hẹp quyền tài khoản tại đích | Bản gán quyền và đánh giá phạm vi hành động | Quyền cần thiết vẫn có thể gây tác động nếu bị lạm dụng |
-| Hạn chế đọc hoặc xuất secret | Chính sách vault và log sử dụng liên quan | Bản sao trước đó hoặc trong bộ nhớ ứng dụng cần được xem xét |
-| Theo dõi sử dụng bất thường | Quy tắc cảnh báo, người tiếp nhận và bằng chứng hoạt động | Phát hiện có độ trễ, không ngăn mọi hành động |
-| Kế hoạch rotation thủ công có thể thực hiện | Các bước cập nhật consumer và xác nhận kết quả | Có phụ thuộc vận hành và khả năng gián đoạn |
-| Kế hoạch sửa cơ chế cập nhật | Công việc, owner và mốc hoàn thành | Tiến độ có thể thay đổi, cần giám sát |
+| Control | Expected evidence | Residual risk |
+| --- | --- | --- |
+| Only designated workload uses credential via permitted path | Configuration and checks on relevant paths | Permitted workload or host could still be compromised |
+| Narrow account rights at target | Permission grants and action scope review | Needed rights can still cause impact if abused |
+| Restrict reading or exporting secret | Vault policies and usage logs | Prior copies or in-memory copies require consideration |
+| Monitor anomalous usage | Alert rules, intake owner, and operational evidence | Detection has latency; does not prevent all actions |
+| Executable manual rotation plan | Consumer update steps and result confirmation | Operational dependencies and potential disruption |
+| Update-mechanism fix plan | Work items, owner, and target date | Schedule may slip; requires tracking |
 
-### 11.4. Điều kiện thu hồi sớm
+### 11.4. Early revocation triggers
 
-Trong tình huống này, các điều kiện đã thống nhất có thể gồm:
+In this scenario, agreed triggers may include:
 
-- Có bằng chứng hoặc nghi ngờ đáng kể về lộ credential.
-- Quyền tài khoản được mở rộng ngoài phạm vi đã đánh giá.
-- Xuất hiện đường truy cập ngoài đường đã kiểm soát.
-- Kiểm soát bù quan trọng không còn hoạt động.
-- Dịch vụ được di chuyển sang phạm vi khác mà chưa đánh giá lại.
+- Evidence or credible suspicion of credential exposure.
+- Account privileges expanded beyond assessed scope.
+- Access paths appearing outside controlled channels.
+- Key compensating controls ceasing to operate.
+- Service moving into a different scope without re-evaluation.
 
-Thu hồi sớm phải đi cùng phương án xử lý kỹ thuật và vận hành. Thay một trạng thái trong hồ sơ không tự rotation credential, đóng phiên hoặc chặn các đường sử dụng.
+Early revocation requires technical and operational execution plans. Changing a record status does not automatically rotate credentials, close sessions, or block usage paths.
 
-### 11.5. Kết thúc tình huống
+### 11.5. Closing the scenario
 
-Nếu cơ chế mới đã được triển khai, cần xác minh credential được cập nhật đúng tới consumer, tác vụ rotation hoạt động theo yêu cầu và không còn cấu hình tạm gây sai lệch.
+Once the new mechanism deploys, verify consumers receive updated credentials properly, rotation runs as required, and no temporary config deviation remains.
 
-Chỉ sau khi có bằng chứng phù hợp mới đóng hồ sơ với lý do đã khắc phục. Nếu dịch vụ bị loại bỏ, cần xác minh tài khoản, credential và các quyền liên quan đã được xử lý, thay vì đóng chỉ dựa trên thông báo “đã decommission”.
+Close with a remediated rationale only after appropriate evidence exists. If the service is retired, verify related accounts, credentials, and privileges were handled rather than closing solely on a “decommissioned” announcement.
 
-## 12. Gia hạn, thay đổi và xử lý quá hạn
+## 12. Renewals, changes, and overdue handling
 
-### 12.1. Gia hạn là một quyết định mới về thời gian rủi ro
+### 12.1. Renewal is a new decision about risk duration
 
-Hồ sơ gia hạn nên có:
+A renewal record should include:
 
-1. Kết quả thực hiện kế hoạch khắc phục trước đó.
-2. Lý do chưa hoàn thành và bằng chứng phụ thuộc còn tồn tại.
-3. Thay đổi về tài khoản, quyền, tài nguyên hoặc môi trường.
-4. Tình trạng kiểm soát bù và các sự kiện đã xảy ra.
-5. Rủi ro còn lại được đánh giá lại.
-6. Thời hạn mới, mốc khắc phục và chủ thể có thẩm quyền.
+1. Outcomes of the prior remediation plan.
+2. Reason for non-completion and evidence of remaining dependencies.
+3. Changes to accounts, privileges, resources, or environments.
+4. Compensating control health and events that occurred.
+5. Re-evaluated residual risk.
+6. New deadline, remediation milestone, and authorized decision-maker.
 
-Không lấy lý do “ngoại lệ đã được duyệt trước đây” làm căn cứ đủ cho việc kéo dài. Thời gian tiếp xúc rủi ro dài hơn và những thay đổi tích lũy có thể làm kết luận cũ không còn phù hợp.
+Do not rely on “previously approved exception” as sufficient grounds for extension. Longer risk exposure and cumulative changes can invalidate earlier conclusions.
 
-Một ngoại lệ được gia hạn nhiều lần nên được chuyển tới cấp quản trị phù hợp để xem xét nguyên nhân, nguồn lực khắc phục hoặc thiết kế thay thế.
+Repeatedly renewed exceptions should escalate to appropriate governance tiers to examine root causes, remediation resourcing, or alternative designs.
 
-### 12.2. Thay đổi ngoài phạm vi không được che bằng hồ sơ cũ
+### 12.2. Out-of-scope changes cannot hide under old records
 
-Nếu cần thêm tài khoản, tài nguyên hoặc bỏ một kiểm soát bù, phải ghi thay đổi và đánh giá tác động. Có thể tạo phiên bản mới hoặc hồ sơ liên quan theo mô hình hệ thống, nhưng phải tái hiện được quyết định nào áp dụng cho khoảng thời gian nào.
+Adding accounts, resources, or dropping compensating controls requires recording the change and assessing impact. New revisions or linked records may follow system models, provided it remains reproducible which decision governed which timeframe.
 
-Không sửa lùi valid_from để biến một khoảng sai lệch chưa được phép thành khoảng đã được chấp thuận. Quyết định sau sự kiện cần giữ đúng thời điểm và phân biệt với thẩm quyền đã có trước đó.
+Never backdate `valid_from` to turn an unauthorized deviation window into an approved period. Post-event decisions must retain accurate timestamps and remain distinct from prior authority.
 
-### 12.3. Khi ngoại lệ đã hết mà khắc phục chưa xong
+### 12.3. When expiration passes before remediation finishes
 
-Tách ít nhất ba trạng thái:
+Separate at least three states:
 
 ~~~text
 Decision state:
-  Ngoại lệ đã hết hiệu lực.
+  The exception has expired.
 
 Technical state:
-  Sai lệch tại hệ thống có thể vẫn còn.
+  Deviation on the system may still exist.
 
 Governance state:
-  Cần xử lý quá hạn, chuyển cấp hoặc quyết định tiếp theo.
+  Overdue handling, escalation, or next decision is required.
 ~~~
 
-Không đổi expires_at tự động chỉ để tránh cảnh báo đỏ. Cũng không xóa hồ sơ khi hết hạn, vì đó là bằng chứng quan trọng để theo dõi khoảng sai lệch chưa xử lý.
+Do not bump `expires_at` automatically merely to clear red alerts. Nor delete expired records, as they are critical evidence for tracking unresolved deviations.
 
-Các bước tiếp theo phải theo phương án đã thiết kế: giới hạn công việc mới, áp dụng kiểm soát thay thế có thẩm quyền, khắc phục hoặc xử lý tiếp diễn theo mức rủi ro. Nếu có quyết định mới, giữ rõ khoảng thời gian trước quyết định và trạng thái của nó.
+Next steps must follow designed plans: restricting new work, applying authorized interim controls, remediating, or continuing under risk-based decisions. When a new decision occurs, preserve the prior window and its status clearly.
 
-### 12.4. Ngoại lệ khẩn cấp
+### 12.4. Emergency exceptions
 
-Chính sách có thể có đường quyết định khẩn cấp với chủ thể trực ca hoặc cơ chế ủy quyền đã định trước. Hồ sơ cần ghi lý do không thể dùng luồng thông thường, phạm vi ngắn gọn và thời hạn rõ ràng.
+Policy may define an emergency decision path with on-call authorities or pre-defined delegation. Records must document why normal flows could not be used, concise scope, and explicit expiration.
 
-Sau sự kiện, rà soát hoạt động, thu hồi phần quyền tạm, xử lý credential đã bị tiết lộ nếu có và đánh giá lại nguyên nhân. Rà soát sau sự kiện không tự biến mọi hành động trước đó thành đã có thẩm quyền; phải giữ đúng căn cứ thực tế.
+Post-event, review activity, revoke temporary rights, handle disclosed credentials if any, and re-examine root causes. Post-event review does not retroactively convert prior actions into pre-authorized ones; preserve factual basis.
 
-Không dùng tính khẩn cấp để thiết lập một đường bỏ kiểm soát thường trực mà không có owner hoặc mốc kết thúc.
+Never use emergency status to establish a permanent, ownerless control-bypass channel without end dates.
 
-## 13. Bằng chứng và khả năng kiểm toán
+## 13. Evidence and auditability
 
-### 13.1. Một chuỗi bằng chứng đầy đủ
+### 13.1. A complete evidence chain
 
 ~~~text
-Yêu cầu nền và phiên bản
-  → sai lệch được mô tả
-  → đánh giá rủi ro và lựa chọn thay thế
-  → quyết định theo thẩm quyền
-  → kiểm soát bù được xác nhận
-  → thay đổi thực thi và trạng thái hoạt động
-  → sự kiện sử dụng hoặc giám sát
-  → thu hồi, hết hạn hoặc khắc phục
-  → xác nhận kết thúc trong phạm vi đã nêu.
+Baseline requirement and version
+  → described deviation
+  → risk and alternatives assessment
+  → authorized decision
+  → verified compensating controls
+  → enforced change and active state
+  → usage or monitoring events
+  → revocation, expiration, or remediation
+  → closure confirmed within stated scope.
 ~~~
 
-Mỗi bước cần định danh và thời điểm để liên kết. Nếu một nhóm đóng vai trò quyết định, cần biết chủ thể thực hiện và căn cứ đại diện hoặc ủy quyền tại thời điểm đó.
+Each step needs identifiers and timestamps for linkage. If a group holds decision roles, identify the acting individual and representation or delegation basis at that time.
 
-Danh sách thành viên hiện tại không đủ để chứng minh một người có thẩm quyền vào thời điểm quá khứ. Giữ tham chiếu lịch sử phù hợp với cơ chế quản trị.
+Current group rosters do not prove someone held authority in the past. Retain historical references per governance design.
 
-### 13.2. Bằng chứng thực thi khác bằng chứng quyết định
+### 13.2. Enforcement evidence differs from decision evidence
 
-Một ticket approved chứng minh có quyết định được ghi nhận. Nó chưa chứng minh quy tắc mạng, tác vụ rotation hay chính sách vault đã đổi đúng.
+An `approved` ticket proves a decision was recorded. It does not prove network rules, rotation jobs, or vault policies changed properly.
 
-Có thể cần:
+Needed items may include:
 
-- Bản ghi thay đổi cấu hình.
-- Kết quả đọc lại từ nguồn có thẩm quyền.
-- Kiểm tra phạm vi được áp dụng.
-- Sự kiện từ điểm thực thi.
-- Bằng chứng kiểm soát bù hoạt động.
-- Kết quả xác minh sau khắc phục.
+- Configuration change records.
+- Read-back verification from authoritative sources.
+- Enforced scope checks.
+- Events from enforcement points.
+- Evidence compensating controls operate.
+- Post-remediation verification results.
 
-Một phản hồi API thành công cũng cần được hiểu đúng: đã nhận yêu cầu, đã áp dụng hay đã hoàn tất xác minh. Không dùng các mức đó thay nhau.
+An API success response also needs accurate interpretation: request accepted, change applied, or verification complete. Never treat those levels as interchangeable.
 
-### 13.3. Bảo vệ dữ liệu ngoại lệ
+### 13.3. Protecting exception data
 
-Hồ sơ có thể chứa thông tin về điểm yếu, quyền quản trị, đường truy cập và thời điểm giảm kiểm soát. Cần giới hạn người xem, người sửa và hoạt động xuất dữ liệu.
+Records may reveal weaknesses, admin privileges, access paths, and windows of reduced controls. Restrict viewers, editors, and data exports.
 
-Giữ lịch sử thay đổi và bảo vệ bằng chứng theo yêu cầu của tổ chức. Không lưu giá trị secret trong mô tả, bình luận hoặc ảnh chụp kèm theo.
+Maintain change histories and protect evidence per organizational requirements. Do not store secret values in descriptions, comments, or attached screenshots.
 
-Khi hết thời hạn ngoại lệ, việc lưu bằng chứng vẫn theo chính sách lưu trữ riêng. Hết hiệu lực quyết định không có nghĩa hồ sơ được xóa ngay.
+Once an exception expires, evidence retention still follows dedicated retention policies. Decision expiration does not mean immediate record deletion.
 
-## 14. Tiêu chí đóng ngoại lệ
+## 14. Exception closure criteria
 
-Một hồ sơ có thể kết thúc theo những lý do khác nhau, nhưng phải giữ rõ lý do và bằng chứng.
+Records may close for different reasons while preserving clear rationale and evidence.
 
-| Lý do kết thúc | Điều cần xác minh |
-|---|---|
-| Đã khắc phục | Yêu cầu nền đã được đáp ứng và cấu hình tạm đã được xử lý |
-| Đã loại bỏ đối tượng | Tài khoản, credential, quyền, consumer và tài nguyên liên quan đã được xử lý trong phạm vi tuyên bố |
-| Đã thay bằng thiết kế được chấp thuận | Thiết kế và chính sách mới có hiệu lực, tác động chuyển đổi đã được xác minh |
-| Bị từ chối hoặc hủy trước kích hoạt | Phần nới kiểm soát chưa được áp dụng, hoặc đã được xử lý nếu có thay đổi trước đó |
-| Đã chuyển sang hồ sơ khác | Có liên kết và phạm vi trách nhiệm rõ ràng; không che giấu phần sai lệch vẫn tồn tại |
+| Closure reason | What to verify |
+| --- | --- |
+| Remediated | Baseline requirement satisfied and temporary config removed |
+| Object retired | Related accounts, credentials, rights, consumers, and resources handled within declared scope |
+| Replaced by approved design | New design and policy in effect; transition impact verified |
+| Rejected or cancelled prior to activation | Relaxation never applied, or prior changes reverted |
+| Superseded by another record | Clear linkage and accountability bounds; ongoing deviation not hidden |
 
-Chuyển hồ sơ không tự chứng minh khắc phục. Nếu sai lệch còn tồn tại dưới một quyết định mới, báo cáo cần thể hiện liên tục lịch sử và trạng thái kiểm soát.
+Superseding a record does not prove remediation. If deviation continues under a new decision, reports must reflect continuous history and control state.
 
-Trước khi đóng, kiểm tra:
+Before closing, verify:
 
-1. Đúng đối tượng và phạm vi của ngoại lệ.
-2. Điều kiện kết thúc đã thực sự xảy ra.
-3. Những thay đổi tạm được khôi phục hoặc thay thế có chủ đích.
-4. Các đường quyền, credential, grant và phiên liên quan đã được xem xét.
-5. Bằng chứng còn thiếu đã được ghi và xử lý theo quy định.
-6. Owner và bên có trách nhiệm đã xác nhận trong phạm vi thẩm quyền.
+1. Exact object and scope of the exception.
+2. Closure conditions actually occurred.
+3. Temporary changes were intentionally reverted or replaced.
+4. Related entitlement paths, credentials, grants, and sessions were reviewed.
+5. Missing evidence was documented and addressed per rules.
+6. Owners and accountable parties confirmed within authority.
 
-Không đóng chỉ vì hết ngày, đạt một mốc dự án hoặc người thực hiện nói “đã xong” mà chưa có bằng chứng phù hợp.
+Do not close solely because dates elapsed, project milestones arrived, or implementers said “done” without suitable evidence.
 
-## 15. Chỉ số quản trị hữu ích
+## 15. Useful governance metrics
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Số ngoại lệ đang có hiệu lực theo loại kiểm soát | Nhìn thấy phần kiểm soát đang được giảm |
-| Số ngoại lệ hết hạn nhưng sai lệch chưa xử lý | Theo dõi khoảng trống tiếp diễn |
-| Tỷ lệ hồ sơ có đủ owner, thời hạn và bằng chứng kiểm soát bù | Đánh giá chất lượng quản trị |
-| Số lần gia hạn và tổng thời gian tồn tại | Phát hiện ngoại lệ kéo dài |
-| Thời gian từ thu hồi tới ngừng áp dụng tại điểm thực thi | Đánh giá hiệu quả truyền trạng thái |
-| Tỷ lệ đóng có bằng chứng khắc phục phù hợp | Phân biệt xử lý thực chất và đóng hành chính |
-| Số tổ hợp ngoại lệ cùng tác động một đường đặc quyền | Đánh giá rủi ro tích lũy |
-| Số thay đổi phạm vi không khớp quyết định | Theo dõi việc áp dụng vượt giới hạn |
+| Metric | Meaning |
+| --- | --- |
+| Active exceptions by control type | Shows which controls are currently relaxed |
+| Expired exceptions with unresolved deviation | Tracks ongoing gaps |
+| Records with complete owner, deadline, and compensating-control evidence | Assesses governance quality |
+| Renewal counts and total lifetime | Spots prolonged exceptions |
+| Latency from revocation to enforcement point deactivation | Evaluates state propagation effectiveness |
+| Closures with proper remediation evidence | Separates substantive fixes from administrative closure |
+| Combined exceptions impacting the same privileged path | Assesses cumulative risk |
+| Scope modifications mismatched with decisions | Tracks out-of-bounds enforcement |
 
-Không đánh giá chương trình chỉ bằng mục tiêu giảm số lượng hồ sơ. Xóa hoặc gộp hồ sơ có thể làm con số đẹp hơn mà không giảm rủi ro.
+Never judge the program solely by shrinking record counts. Deleting or merging records makes numbers look cleaner without lowering risk.
 
-Cũng không tính mọi đối tượng có ngoại lệ là đã đáp ứng toàn bộ chính sách. Nên phân biệt đáp ứng chuẩn, sai lệch được chấp thuận, sai lệch chưa được chấp thuận và chưa đủ dữ liệu.
+Likewise, never count every excepted object as meeting full baseline policy. Distinguish baseline compliant, approved deviation, unapproved deviation, and insufficient data.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
-|---|---|---|
-| Phạm vi “mọi hệ thống legacy” | Bao phủ đối tượng chưa được đánh giá | Dùng định danh, loại sai lệch và điều kiện rõ ràng |
-| Chỉ ghi một người biết vấn đề | Không có quyết định theo thẩm quyền | Giữ chủ thể, căn cứ và kết quả quyết định |
-| Approved được hiểu là active | Nới kiểm soát trước khi đủ điều kiện | Tách quyết định và kích hoạt |
-| Dùng Exception ID từ client làm bằng chứng | Có thể áp dụng nhầm hoặc lạm dụng | Tra cứu nguồn tin cậy và kiểm tra toàn bộ phạm vi |
-| Ghi hình được coi là thay thế mọi kiểm soát | Nhầm phát hiện với phòng ngừa | Đánh giá tác dụng và rủi ro còn lại |
-| Gia hạn tự động khi trễ kế hoạch | Ngoại lệ trở thành quyền thường trực | Đánh giá lại và chuyển cấp khi cần |
-| Hết hạn là coi đã khắc phục | Sai lệch thực tế vẫn tồn tại | Theo dõi thực thi và xác nhận kết thúc |
-| Mỗi ngoại lệ được xem độc lập | Bỏ sót tổ hợp làm suy yếu nhiều lớp | Liên kết theo đường truy cập và đối tượng |
-| Sửa lịch sử để phủ khoảng chưa được phép | Mất tính trung thực của bằng chứng | Giữ đúng thời điểm sự kiện và quyết định |
-| Đóng bằng một thông báo hoàn tất | Không chứng minh trạng thái tại nguồn | Đọc lại và xác minh trong phạm vi tuyên bố |
+| Pitfall | Consequence | Remediation |
+| --- | --- | --- |
+| Scope “all legacy systems” | Covers unassessed objects | Use explicit identifiers, deviation types, and conditions |
+| Logging only that someone knows the issue | Lacks authorized decision | Retain decision-maker, basis, and outcome |
+| Treating `approved` as `active` | Relaxes controls before prerequisites hold | Separate decision from activation |
+| Treating client-sent Exception ID as proof | Enables misapplication or abuse | Query trusted source and verify full scope |
+| Treating recording as replacing all controls | Confuses detection with prevention | Assess actual effect and residual risk |
+| Auto-renewing when plans slip | Exceptions become standing privileges | Re-evaluate and escalate when needed |
+| Treating expiration as remediated | Deviation remains in live systems | Track enforcement and confirm closure |
+| Reviewing exceptions in isolation | Misses combinations weakening multiple layers | Link by access path and object |
+| Altering history to cover unauthorized windows | Destroys evidence integrity | Preserve exact event and decision timestamps |
+| Closing on a completion message | Fails to verify source state | Read back and verify within declared scope |
 
-## 17. Bài tập áp dụng
+## 17. Applied exercise
 
-Một đội vận hành đề xuất:
+An operations team proposes:
 
 ~~~text
-Trong hai tháng, mọi quản trị viên của cụm production
-được dùng tài khoản chung qua đường trực tiếp.
-Lý do: cổng PAM hiện chưa hỗ trợ một số thao tác.
-Đội đề xuất sẽ lưu ảnh chụp kết quả công việc.
-Chưa xác định đầy đủ các thao tác bị thiếu.
+For two months, all administrators of the production cluster
+may use a shared account over direct access paths.
+Reason: the PAM gateway does not currently support several operations.
+The team proposes saving screenshots of task results.
+The missing operations have not yet been fully identified.
 ~~~
 
-Hãy phân tích:
+Analyze:
 
-1. Những yêu cầu nền nào có thể đang bị lệch?
-2. Vì sao phạm vi chưa đủ rõ để quyết định?
-3. Ảnh chụp kết quả giảm được rủi ro nào và không giải quyết được điều gì?
-4. Có thể thay bằng tác vụ giới hạn hoặc chỉ mở một đường công việc cụ thể không?
-5. Cần ai đánh giá và ai có thẩm quyền chấp nhận rủi ro?
-6. Những điều kiện kích hoạt, thu hồi và kết thúc nào cần có?
+1. Which baseline requirements may be deviated from?
+2. Why is the scope too vague to decide?
+3. What risk do result screenshots reduce, and what do they fail to address?
+4. Could parameterized tasks or opening only a specific work path replace this?
+5. Who must assess and who holds authority to accept risk?
+6. Which activation, revocation, and closure conditions are needed?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Có thể liên quan tới định danh cá nhân, kiểm soát đường truy cập, quản lý credential, giới hạn thao tác và bằng chứng phiên; phải đối chiếu yêu cầu nền thật.
-- “Mọi quản trị viên”, “cụm production” và “một số thao tác” chưa xác định đủ chủ thể, tài nguyên hoặc năng lực cần thiết.
-- Ảnh chụp kết quả có thể hỗ trợ ghi nhận một phần công việc, nhưng không chứng minh toàn bộ hành động, không ngăn lạm dụng và không tự giải quyết quy trách nhiệm của tài khoản chung.
-- Nên xác định thao tác còn thiếu, đánh giá cách đóng gói tác vụ hoặc cấp quyền hẹp trước khi xem xét đường truy cập rộng.
-- Nếu không có phương án kiểm soát bù và thu hồi phù hợp trong thẩm quyền, quyết định có thể là từ chối hoặc yêu cầu thay cách thực hiện.
-- Mọi thời hạn và điều kiện phải gắn với cơ chế thực thi, owner và bằng chứng xác nhận.
+- Potentially involves individual identification, access-path control, credential management, operation scoping, and session evidence; reconcile against real baseline requirements.
+- “All administrators,” “production cluster,” and “several operations” fail to specify subjects, resources, or required capabilities.
+- Screenshots may support partial work records, yet fail to prove all actions, prevent abuse, or solve shared-account accountability.
+- Identify missing operations and evaluate task packaging or narrow privilege grants before considering broad access paths.
+- Without adequate compensating controls and revocation options within authority, the decision may be denial or requiring an alternate method.
+- All deadlines and conditions must tie to enforcement mechanisms, owners, and verification evidence.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Exception policy giúp quản lý một phần sai lệch PAM bằng phạm vi rõ ràng, quyết định đúng thẩm quyền, kiểm soát bù có bằng chứng và mốc kết thúc có thể thực thi.
+An exception policy governs specific PAM deviations through clear scope, authorized decisions, evidenced compensating controls, and enforceable end dates.
 
-Một ngoại lệ có giá trị phải chỉ ra điều gì được phép khác chuẩn, rủi ro nào vẫn còn, ai chịu trách nhiệm và bằng chứng nào đủ để kết thúc. Quyết định được duyệt, ngoại lệ đang hoạt động, thời hạn đã qua và hệ thống đã khắc phục là những trạng thái cần được quản lý riêng.
+A valid exception must specify what may differ from baseline, what risk remains, who is accountable, and what evidence suffices for closure. Approved decisions, active exceptions, elapsed deadlines, and remediated systems are distinct states that must be managed separately.

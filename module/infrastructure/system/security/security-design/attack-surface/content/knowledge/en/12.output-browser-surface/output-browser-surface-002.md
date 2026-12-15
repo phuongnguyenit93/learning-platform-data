@@ -1,58 +1,58 @@
 # JSON response
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của JSON response và xác định các điểm tạo, biến đổi, cache và tiêu thụ dữ liệu phản hồi.
-- Thiết kế response contract có schema rõ ràng, chỉ chứa trường cần thiết cho use case.
-- Ngăn lộ dữ liệu nhạy cảm và kiểm tra quyền ở cấp object, tenant và property trước khi serialize.
-- Phân biệt JSON serialization với HTML encoding và xử lý an toàn khi đưa dữ liệu JSON vào browser.
-- Cấu hình Content-Type, CORS, CSRF protection, cache và các HTTP header phù hợp.
-- Xử lý lỗi, pagination, dữ liệu lớn và versioning mà không làm lộ thông tin nội bộ.
-- Kiểm thử JSON response trong phạm vi được phê duyệt và theo dõi thay đổi của response contract.
+- Explain the role of JSON responses and identify points where response data is generated, transformed, cached, and consumed.
+- Design response contracts with explicit schemas containing only the fields needed for the use case.
+- Prevent sensitive data exposure and enforce authorization at the object, tenant, and property levels before serialization.
+- Distinguish JSON serialization from HTML encoding and safely handle JSON data brought into the browser.
+- Configure Content-Type, CORS, CSRF protection, caching, and appropriate HTTP headers.
+- Handle errors, pagination, large payloads, and versioning without exposing internal information.
+- Test JSON responses within an approved scope and monitor changes to response contracts.
 
-## 1. JSON response trong output và browser attack surface
+## 1. JSON Responses in the Output and Browser Attack Surface
 
-JSON (JavaScript Object Notation) là định dạng dữ liệu phổ biến để API trao đổi thông tin với browser, mobile app, service và hệ thống tích hợp. JSON response thường được tạo từ dữ liệu nghiệp vụ rồi serialize thành chuỗi JSON và gửi qua HTTP.
+JSON (JavaScript Object Notation) is a common data format for APIs exchanging information with browsers, mobile apps, services, and integrated systems. JSON responses are typically constructed from business data, serialized into JSON strings, and sent over HTTP.
 
-Ví dụ, API hồ sơ có thể trả về tên hiển thị, ngôn ngữ và ảnh đại diện của người dùng. API đơn hàng có thể trả về mã đơn, danh sách sản phẩm, trạng thái và tổng tiền. Response là một phần của attack surface vì nó quyết định dữ liệu nào rời khỏi server, ai có thể nhận dữ liệu và client sẽ diễn giải dữ liệu đó như thế nào.
+For example, a profile API might return a user's display name, language, and avatar. An orders API might return order ID, item list, status, and total amount. Responses are part of the attack surface because they determine what data leaves the server, who can receive it, and how the client interprets it.
 
-Một response được serialize hợp lệ vẫn có thể không an toàn. Nó có thể chứa trường nội bộ, dữ liệu của tenant khác, token hoặc thông tin cá nhân không cần thiết. Khi browser đưa giá trị JSON vào DOM sai cách, nội dung có thể trở thành HTML hoặc script. Nếu response bị cache sai phạm vi, dữ liệu riêng tư có thể được trả cho người dùng khác.
+A validly serialized response can still be insecure. It may contain internal fields, another tenant's data, tokens, or unnecessary personal information. When a browser inserts JSON values into the DOM improperly, content can become HTML or script. If a response is cached with the wrong scope, private data can be returned to another user.
 
-Bề mặt tấn công của JSON response bao gồm:
+The attack surface of a JSON response includes:
 
-- Controller, handler và serializer tạo response.
-- DTO, schema, field mapping và logic lọc dữ liệu.
-- Quyết định authorization trước khi trả object.
-- HTTP status, Content-Type và response headers.
-- CORS, cookie, CSRF và chính sách cross-origin.
-- Browser code parse JSON rồi render dữ liệu.
-- Cache ở browser, proxy, CDN và API gateway.
-- Error handler, pagination, export và endpoint trả dữ liệu lớn.
-- Logging, tracing, analytics và hệ thống lưu response.
+- Controllers, handlers, and serializers that generate responses.
+- DTOs, schemas, field mappings, and data-filtering logic.
+- Authorization decisions before returning objects.
+- HTTP status codes, Content-Type, and response headers.
+- CORS, cookies, CSRF, and cross-origin policies.
+- Browser code that parses JSON and renders data.
+- Caches in browsers, proxies, CDNs, and API gateways.
+- Error handlers, pagination, exports, and endpoints returning large datasets.
+- Logging, tracing, analytics, and systems that store responses.
 
-### 1.1. JSON không tự động an toàn
+### 1.1. JSON Is Not Automatically Safe
 
-JSON là định dạng dữ liệu, không phải cơ chế bảo mật. JSON parser chuẩn không tự thực thi giá trị string như JavaScript. Tuy nhiên, ứng dụng có thể biến dữ liệu thành nội dung chủ động khi đưa nó vào HTML, dùng eval hoặc gán vào DOM bằng API diễn giải markup.
+JSON is a data format, not a security mechanism. Standard JSON parsers do not automatically execute string values as JavaScript. However, an application can turn data into active content when inserting it into HTML, using eval, or assigning it to the DOM via APIs that interpret markup.
 
-Cần tách ba bước:
+Three steps must be separated:
 
-1. **Data authorization:** quyết định dữ liệu nào người gọi được phép nhận.
-2. **Serialization:** chuyển dữ liệu đã được chọn thành JSON theo schema.
-3. **Client-side handling:** browser hoặc consumer parse và sử dụng giá trị theo đúng ngữ cảnh.
+1. **Data authorization:** deciding which data the caller is allowed to receive.
+2. **Serialization:** converting selected data into JSON according to a schema.
+3. **Client-side handling:** the browser or consumer parses and uses values according to context.
 
-Kiểm soát một bước không thay thế kiểm soát các bước còn lại.
+Controlling one step does not replace controlling the remaining steps.
 
-## 2. Response contract và schema
+## 2. Response Contracts and Schemas
 
-Response contract xác định cấu trúc, kiểu dữ liệu, ý nghĩa và quy tắc tương thích của dữ liệu API trả về. Mỗi endpoint nên có contract rõ thay vì serialize trực tiếp toàn bộ object nội bộ.
+A response contract defines the structure, data types, semantics, and compatibility rules of data returned by an API. Each endpoint should have an explicit contract rather than serializing an entire internal object directly.
 
-### 2.1. Thiết kế response DTO
+### 2.1. Designing Response DTOs
 
-Dùng DTO hoặc response model riêng cho từng use case. DTO chỉ chứa các trường được phép xuất hiện trong response. Tránh serialize trực tiếp domain entity, ORM model hoặc object có nhiều thuộc tính nội bộ.
+Use dedicated DTOs or response models per use case. A DTO should contain only fields permitted to appear in the response. Avoid serializing domain entities, ORM models, or objects with numerous internal properties directly.
 
-Ví dụ, response hồ sơ công khai có thể gồm:
+For example, a public profile response might include:
 
 ~~~json
 {
@@ -63,554 +63,553 @@ Ví dụ, response hồ sơ công khai có thể gồm:
 }
 ~~~
 
-Các trường như password hash, reset token, internal note, fraud score, permission flags hoặc credential không nên xuất hiện trong DTO này.
+Fields such as password hashes, reset tokens, internal notes, fraud scores, permission flags, or credentials should not appear in this DTO.
 
-### 2.2. Allowlist field
+### 2.2. Field Allowlisting
 
-Xác định rõ field được trả cho từng endpoint. Nếu thêm thuộc tính mới vào domain model, response không nên tự động bao gồm thuộc tính đó.
+Explicitly define which fields are returned for each endpoint. Adding a new property to a domain model should not automatically include that property in the response.
 
-Có thể phân loại field:
+Fields can be classified as:
 
-- Public: có thể hiển thị cho mọi người.
-- User-private: chỉ chủ thể hoặc vai trò được phép xem.
-- Tenant-private: chỉ người thuộc tenant tương ứng.
-- Restricted: chỉ nhóm đặc quyền hoặc use case cụ thể.
-- Secret: không được trả qua API thông thường.
+- Public: displayable to anyone.
+- User-private: viewable only by the subject or permitted roles.
+- Tenant-private: viewable only by members of the corresponding tenant.
+- Restricted: viewable only by privileged groups or specific use cases.
+- Secret: never returned via standard APIs.
 
-Field classification cần được ghi trong schema hoặc tài liệu contract và được review khi thay đổi.
+Field classifications should be documented in the schema or contract documentation and reviewed upon change.
 
-### 2.3. Kiểu dữ liệu và tính nhất quán
+### 2.3. Data Types and Consistency
 
-Xác định rõ kiểu của từng field:
+Explicitly specify the type of each field:
 
-- ID dùng định dạng ổn định và không thay đổi ý nghĩa theo endpoint.
-- Timestamp dùng chuẩn ISO 8601 với timezone rõ, thường là UTC.
-- Boolean không nên được trả lúc là true/false, lúc là chuỗi.
-- Enum có danh sách giá trị và quy tắc mở rộng.
-- Null và field vắng mặt cần có semantics rõ.
-- Số tiền cần kiểu biểu diễn chính xác theo currency và precision.
+- IDs use a stable format and do not change meaning across endpoints.
+- Timestamps use ISO 8601 with an explicit timezone, typically UTC.
+- Booleans should not be returned sometimes as true/false and other times as strings.
+- Enums have an explicit list of values and extension rules.
+- Nulls and absent fields need clear semantics.
+- Monetary amounts require an exact representation by currency and precision.
 
-JavaScript Number chỉ biểu diễn chính xác số nguyên tới giới hạn an toàn 2^53 - 1. Với số nguyên lớn như database ID hoặc số tiền ở đơn vị nhỏ, cân nhắc chuỗi hoặc định dạng decimal rõ ràng để tránh mất chính xác ở client.
+JavaScript Number only represents integers accurately up to the safe limit of 2^53 - 1. For large integers such as database IDs or minor-unit monetary amounts, consider strings or explicit decimal formats to avoid precision loss on the client.
 
-### 2.4. Unknown field và schema evolution
+### 2.4. Unknown Fields and Schema Evolution
 
-Client có thể bỏ qua field mới nếu contract cho phép mở rộng; server không nên thay đổi kiểu hoặc ý nghĩa field hiện có mà không có kế hoạch tương thích.
+Clients may ignore new fields if the contract permits extension; the server should not change the type or meaning of existing fields without a compatibility plan.
 
-Ghi rõ:
+Document clearly:
 
-- Field bắt buộc và tùy chọn.
-- Kiểu dữ liệu và format.
-- Enum và default.
+- Required and optional fields.
+- Data types and formats.
+- Enums and defaults.
 - Nullability.
-- Phiên bản API hoặc schema.
-- Hành vi khi field bị loại bỏ hoặc đổi tên.
+- API or schema version.
+- Behavior when a field is removed or renamed.
 
-Không dùng tên field chung chung khiến client diễn giải khác nhau theo thời gian.
+Avoid generic field names that cause clients to interpret them differently over time.
 
-## 3. Data minimization và ngăn lộ thông tin
+## 3. Data Minimization and Preventing Information Disclosure
 
-Nguyên tắc quan trọng nhất của JSON response là chỉ trả dữ liệu cần thiết cho mục đích của endpoint. Mọi field được trả đều có thể bị ghi lại, cache, sao chép hoặc hiển thị ở client.
+The most important principle of a JSON response is returning only the data necessary for the endpoint's purpose. Every returned field can be logged, cached, copied, or displayed on the client.
 
-### 3.1. Những dữ liệu không nên trả
+### 3.1. Data That Should Not Be Returned
 
-Tùy use case, cần loại trừ:
+Depending on the use case, exclude:
 
-- Password, password hash và password reset token.
-- Access token, refresh token, API key, client secret và private key.
-- Session ID hoặc cookie value.
-- Internal notes, fraud signals và moderation metadata.
-- Stack trace, filesystem path, database query và connection detail.
-- Dữ liệu cá nhân không liên quan tới chức năng.
-- Thông tin của user hoặc tenant khác.
-- Internal role hoặc feature flag có thể làm lộ logic quản trị.
-- Dữ liệu chưa được phép công khai hoặc chưa qua bước kiểm duyệt.
+- Passwords, password hashes, and password reset tokens.
+- Access tokens, refresh tokens, API keys, client secrets, and private keys.
+- Session IDs or cookie values.
+- Internal notes, fraud signals, and moderation metadata.
+- Stack traces, filesystem paths, database queries, and connection details.
+- Personal data unrelated to the feature.
+- Information belonging to other users or tenants.
+- Internal roles or feature flags that could expose administrative logic.
+- Unapproved or unmoderated data not yet permitted to be public.
 
-Không dựa vào việc client “không hiển thị” field để bảo vệ dữ liệu. Nếu field có trong response, người dùng có thể xem nó qua developer tools hoặc network proxy.
+Do not rely on the client "not displaying" a field to protect data. If a field is in the response, users can inspect it via developer tools or a network proxy.
 
-### 3.2. Field-level authorization
+### 3.2. Field-Level Authorization
 
-Một user có thể được phép xem một object nhưng không được xem mọi thuộc tính của object đó. Ví dụ, nhân viên có thể xem tên và trạng thái đơn hàng nhưng không được xem địa chỉ thanh toán hoặc thông tin xác thực.
+A user may be allowed to view an object without being allowed to view all properties of that object. For example, a staff member may view an order's name and status but not its billing address or authentication details.
 
-Xác định quyền ở cấp property khi cần. Có thể dùng response DTO khác nhau cho owner, support agent, auditor và administrator. Không tạo một response đầy đủ rồi trông chờ frontend ẩn field.
+Enforce property-level permissions when necessary. Different response DTOs can be used for owners, support agents, auditors, and administrators. Do not produce one full response and expect the frontend to hide fields.
 
-### 3.3. Tenant isolation
+### 3.3. Tenant Isolation
 
-Khi API phục vụ nhiều tenant, dữ liệu phải được lọc theo tenant context đã xác thực. Không lấy tenant ID do client gửi làm nguồn có thẩm quyền nếu chưa kiểm tra quyền.
+When an API serves multiple tenants, data must be filtered by the authenticated tenant context. Do not treat a client-supplied tenant ID as authoritative without verifying authorization.
 
-Trước khi serialize:
+Before serializing:
 
-- Xác định principal và tenant từ context đáng tin cậy.
-- Truy vấn object trong phạm vi tenant hoặc kiểm tra quan hệ ownership.
-- Áp dụng field-level policy.
-- Chỉ đưa object đã được phép vào response.
-- Kiểm tra các quan hệ lồng nhau và dữ liệu liên kết.
+- Identify the principal and tenant from a trusted context.
+- Query objects within the tenant scope or verify ownership relationships.
+- Apply field-level policies.
+- Include only authorized objects in the response.
+- Check nested relationships and linked data.
 
-Một response danh sách có thể lộ dữ liệu chéo tenant ngay cả khi endpoint chi tiết đã kiểm tra ownership.
+A list response can leak cross-tenant data even when the detail endpoint checks ownership.
 
-### 3.4. BOLA và excessive data exposure
+### 3.4. BOLA and Excessive Data Exposure
 
-Broken Object Level Authorization (BOLA) xảy ra khi người gọi truy cập object ngoài quyền. Excessive data exposure xảy ra khi API trả nhiều dữ liệu hơn nhu cầu và để client tự lọc.
+Broken Object Level Authorization (BOLA) occurs when a caller accesses objects outside their permissions. Excessive data exposure occurs when an API returns more data than needed and leaves filtering to the client.
 
-Hai vấn đề có thể xuất hiện cùng nhau. Hãy lọc dữ liệu tại server, kiểm tra quyền theo object và field, rồi mới serialize response.
+Both issues can occur together. Filter data on the server, verify object-level and field-level permissions, and only then serialize the response.
 
-## 4. Serialization an toàn
+## 4. Safe Serialization
 
-Serializer chuyển object hoặc DTO thành JSON. Dùng thư viện chuẩn thay vì nối chuỗi JSON thủ công.
+Serializers convert objects or DTOs into JSON. Use standard libraries instead of manually concatenating JSON strings.
 
-### 4.1. Không tự ghép chuỗi JSON
+### 4.1. Never Manually Concatenate JSON Strings
 
-Không tạo response bằng cách nối string từ input:
+Do not construct responses by concatenating input strings:
 
 ~~~javascript
-// Không an toàn: input có thể làm hỏng cấu trúc hoặc chèn nội dung ngoài ý muốn.
+// Unsafe: input can break structure or inject unintended content.
 const body = '{"displayName":"' + userInput + '"}';
 ~~~
 
-Dùng serializer chuẩn:
+Use a standard serializer:
 
 ~~~javascript
-// Serializer xử lý escape ký tự theo cú pháp JSON.
+// Serializer handles character escaping per JSON syntax.
 const body = JSON.stringify({
   displayName: userInput
 });
 ~~~
 
-JSON serializer xử lý các ký tự cần thiết cho cú pháp JSON. Nó không quyết định người dùng có được phép nhận field hay dữ liệu có an toàn khi đưa vào HTML hay không.
+A JSON serializer handles characters required by JSON syntax. It does not decide whether the user is permitted to receive a field or whether the data is safe when placed into HTML.
 
-### 4.2. Serializer và object nội bộ
+### 4.2. Serializers and Internal Objects
 
-Không serialize toàn bộ object chỉ vì thư viện hỗ trợ. Một object có thể chứa property ẩn, lazy-loaded relation, getter hoặc metadata nội bộ. Một số serializer gọi getter hoặc hook trong quá trình tạo output.
+Do not serialize entire objects simply because the library supports it. An object can contain hidden properties, lazy-loaded relations, getters, or internal metadata. Some serializers invoke getters or hooks while generating output.
 
-Tạo response DTO rõ ràng, kiểm tra field và tránh side effect trong quá trình serialize.
+Create explicit response DTOs, inspect fields, and avoid side effects during serialization.
 
-### 4.3. Chu kỳ tham chiếu và object graph
+### 4.3. Circular References and Object Graphs
 
-Object graph có thể chứa tham chiếu vòng hoặc quan hệ lồng sâu. Serializer có thể lỗi, lặp vô hạn hoặc tạo response lớn. Xác định cách biểu diễn quan hệ: dùng ID tham chiếu, nested object có giới hạn hoặc endpoint riêng.
+Object graphs can contain circular references or deeply nested relations. Serializers may fail, loop infinitely, or produce huge responses. Define how relations are represented: use reference IDs, bounded nested objects, or separate endpoints.
 
-Không serialize toàn bộ graph của ORM entity. Chỉ truy xuất và trả các relation cần thiết.
+Do not serialize an entire ORM entity graph. Fetch and return only the required relations.
 
-### 4.4. Null, số và ngày giờ
+### 4.4. Nulls, Numbers, and Dates/Times
 
-Thống nhất cách biểu diễn null, field vắng mặt, số decimal, timezone và độ chính xác. Tránh chuyển số tiền qua floating point nếu nghiệp vụ yêu cầu độ chính xác. Client và server cần cùng hiểu semantics của timestamp và currency.
+Standardize representations for null, absent fields, decimal numbers, timezones, and precision. Avoid passing monetary amounts through floating-point types when business logic requires exact precision. Client and server must share the same understanding of timestamp and currency semantics.
 
-## 5. JSON response và browser rendering
+## 5. JSON Responses and Browser Rendering
 
-JSON response thường được browser parse rồi đưa dữ liệu vào giao diện. XSS có thể xảy ra ở bước sử dụng dữ liệu, không nhất thiết ở bước server serialize.
+JSON responses are commonly parsed by the browser and inserted into the UI. XSS can occur when data is consumed, not necessarily when the server serializes it.
 
-### 5.1. DOM-based và stored XSS
+### 5.1. DOM-Based and Stored XSS
 
-Một giá trị như display name, comment hoặc tên tệp có thể được trả hợp lệ trong JSON. Nếu frontend gán giá trị đó vào innerHTML, browser có thể diễn giải nó như markup.
+A value such as a display name, comment, or filename can be legitimately returned in JSON. If the frontend assigns that value to innerHTML, the browser may interpret it as markup.
 
-Ưu tiên:
+Prefer:
 
-- Dùng textContent hoặc API đặt text an toàn khi chỉ cần hiển thị văn bản.
-- Dùng framework binding có escaping mặc định.
-- Tránh API render HTML thô hoặc tắt escaping.
-- Nếu cần rich HTML, sanitize bằng thư viện được duy trì với allowlist tag và attribute.
-- Kiểm tra cả dữ liệu từ API, local storage, URL và message event.
-- Áp dụng Content Security Policy như lớp phòng vệ bổ sung.
+- Using textContent or safe text-setting APIs when only displaying plain text.
+- Using framework bindings with default escaping.
+- Avoiding raw HTML rendering APIs or disabling escaping.
+- Where rich HTML is required, sanitizing with a maintained library and an allowlist of tags and attributes.
+- Checking data from APIs, local storage, URLs, and message events alike.
+- Applying Content Security Policy as an additional defense layer.
 
-### 5.2. JSON không phải HTML
+### 5.2. JSON Is Not HTML
 
-Một chuỗi JSON hợp lệ không nên được đưa trực tiếp vào vị trí HTML và giả định browser sẽ coi mọi thứ là dữ liệu. Khi nhúng JSON vào script block hoặc HTML attribute, cần xử lý theo quy tắc của ngữ cảnh đó.
+A valid JSON string should not be placed directly into an HTML location with the assumption that the browser will treat everything as data. When embedding JSON into a script block or HTML attribute, follow the rules for that context.
 
-Tốt nhất tải JSON qua API và parse bằng response.json(). Nếu bắt buộc nhúng dữ liệu vào HTML, dùng serializer hoặc framework hỗ trợ safe JSON embedding, escape các ký tự có thể kết thúc script element như dấu nhỏ hơn trong chuỗi kết thúc script, và không tự nối chuỗi.
+Ideally, fetch JSON via an API and parse it with response.json(). If embedding data into HTML is mandatory, use a serializer or framework helper that supports safe JSON embedding, escape characters capable of terminating a script element such as the less-than sign in script-closing sequences, and avoid manual string concatenation.
 
-### 5.3. Không dùng eval
+### 5.3. Do Not Use eval
 
-Không dùng eval, Function constructor hoặc cơ chế tương tự để parse JSON. Dùng JSON.parse hoặc response.json() và xử lý lỗi parse. Eval biến dữ liệu thành code và mở rộng attack surface không cần thiết.
+Do not use eval, the Function constructor, or similar mechanisms to parse JSON. Use JSON.parse or response.json() and handle parse errors. eval turns data into code and unnecessarily expands the attack surface.
 
-### 5.4. URL từ JSON
+### 5.4. URLs from JSON
 
-Nếu response chứa URL do người dùng hoặc đối tác cung cấp, frontend cần kiểm tra scheme và destination trước khi điều hướng hoặc tạo link. Tránh gán URL không tin cậy vào các sink có thể thực thi như javascript URL. Dùng allowlist cho host hoặc scheme nếu use case yêu cầu.
+If a response contains URLs provided by users or partners, the frontend must validate the scheme and destination before navigating or creating links. Avoid assigning untrusted URLs to executable sinks such as javascript URLs. Use a host or scheme allowlist if the use case requires it.
 
-## 6. Content-Type và HTTP response headers
+## 6. Content-Type and HTTP Response Headers
 
 ### 6.1. Content-Type
 
-JSON API nên trả Content-Type phù hợp, thường là application/json. Không trả JSON dưới dạng text/html chỉ vì client cũ mong đợi. Content-Type chính xác giúp browser và intermediary diễn giải response theo đúng định dạng.
+JSON APIs should return an appropriate Content-Type, typically application/json. Do not return JSON as text/html just because an older client expects it. Accurate Content-Type helps browsers and intermediaries interpret responses in the intended format.
 
 ### 6.2. X-Content-Type-Options
 
-Có thể dùng header:
+The following headers can be used:
 
 ~~~http
 Content-Type: application/json; charset=utf-8
 X-Content-Type-Options: nosniff
 ~~~
 
-nosniff yêu cầu browser không tự suy đoán MIME type theo nội dung trong những ngữ cảnh được hỗ trợ. Nó bổ sung cho Content-Type chính xác; không thay thế output encoding hoặc authorization.
+nosniff instructs the browser not to MIME-sniff content in supported contexts. It complements an accurate Content-Type; it does not replace output encoding or authorization.
 
-### 6.3. Content negotiation
+### 6.3. Content Negotiation
 
-Nếu API hỗ trợ nhiều representation, kiểm tra Accept header và trả đúng content type. Không để một endpoint có thể chuyển từ JSON sang HTML hoặc định dạng khác mà không có hợp đồng rõ.
+If an API supports multiple representations, validate the Accept header and return the proper content type. Do not let an endpoint switch from JSON to HTML or another format without an explicit contract.
 
-Nếu không hỗ trợ representation được yêu cầu, trả lỗi phù hợp. Không âm thầm trả HTML login page cho API đang mong JSON vì frontend có thể parse lỗi hoặc xử lý sai.
+If the requested representation is unsupported, return an appropriate error. Do not silently return an HTML login page to an API expecting JSON, as the frontend may fail to parse it or mishandle it.
 
-### 6.4. Response status
+### 6.4. Response Status Codes
 
-Dùng status code nhất quán:
+Use status codes consistently:
 
-- 200 cho request thành công có response body.
-- 201 cho resource được tạo.
-- 202 cho tác vụ được chấp nhận và xử lý bất đồng bộ.
-- 204 khi thành công nhưng không có response body.
-- 400 cho request không hợp lệ theo contract.
-- 401 khi thiếu hoặc credential không hợp lệ.
-- 403 khi đã xác thực nhưng không đủ quyền.
-- 404 khi resource không tồn tại hoặc policy không muốn tiết lộ sự tồn tại.
-- 429 khi vượt giới hạn.
-- 5xx cho lỗi server.
+- 200 for successful requests with a response body.
+- 201 when a resource is created.
+- 202 when a task is accepted for asynchronous processing.
+- 204 on success with no response body.
+- 400 for requests invalid against the contract.
+- 401 when credentials are missing or invalid.
+- 403 when authenticated but lacking sufficient permissions.
+- 404 when a resource does not exist or policy restricts disclosing existence.
+- 429 when rate limits are exceeded.
+- 5xx for server errors.
 
-Không trả 200 với body chứa lỗi nghiệp vụ không nhất quán nếu client cần dựa vào status để xử lý.
+Do not return 200 with inconsistent business-error bodies if clients rely on status codes for handling.
 
-## 7. CORS, CSRF và JSON hijacking
+## 7. CORS, CSRF, and JSON Hijacking
 
-### 7.1. CORS là gì?
+### 7.1. What Is CORS?
 
-Cross-Origin Resource Sharing (CORS) là cơ chế browser dùng để quyết định JavaScript từ một origin có được phép đọc response từ origin khác hay không. CORS chủ yếu điều khiển việc chia sẻ response cho browser; nó không phải cơ chế xác thực và không ngăn mọi request cross-site được gửi đi.
+Cross-Origin Resource Sharing (CORS) is a browser mechanism that determines whether JavaScript from one origin is allowed to read responses from another origin. CORS primarily governs response sharing for browsers; it is not an authentication mechanism and does not prevent all cross-site requests from being sent.
 
-### 7.2. Cấu hình CORS
+### 7.2. Configuring CORS
 
-- Chỉ allow origin cần thiết.
-- Không phản chiếu Origin bất kỳ vào Access-Control-Allow-Origin.
-- Không dùng wildcard origin với credentialed request.
-- Nếu cho phép credentials, xác định origin cụ thể và kiểm soát cookie.
-- Chỉ cho phép method và header cần thiết.
-- Trả Vary: Origin khi response phụ thuộc Origin.
-- Kiểm soát preflight và không coi preflight là authorization.
-- Không cho phép origin của môi trường thử nghiệm truy cập dữ liệu production.
+- Allow only necessary origins.
+- Do not reflect an arbitrary Origin into Access-Control-Allow-Origin.
+- Do not use wildcard origins with credentialed requests.
+- If credentials are permitted, specify exact origins and control cookies.
+- Allow only necessary methods and headers.
+- Return Vary: Origin when the response depends on Origin.
+- Control preflight handling and do not treat preflight as authorization.
+- Do not allow testing environment origins to access production data.
 
-CORS policy cần được review khi thêm frontend, partner domain hoặc subdomain mới.
+CORS policies should be reviewed whenever adding a frontend, partner domain, or new subdomain.
 
-### 7.3. CSRF với cookie authentication
+### 7.3. CSRF with Cookie Authentication
 
-Nếu browser tự gửi cookie để xác thực API, request thay đổi trạng thái có thể chịu CSRF. Cần áp dụng CSRF token hoặc cơ chế tương đương, cookie SameSite phù hợp và kiểm tra Origin/Referer theo policy.
+If the browser automatically sends cookies to authenticate API calls, state-changing requests may be vulnerable to CSRF. Apply CSRF tokens or equivalent controls, appropriate SameSite cookies, and Origin/Referer checks per policy.
 
-Không dựa vào CORS như lớp CSRF duy nhất. Một số request đơn giản có thể được gửi cross-site dù response không được JavaScript đọc. Server vẫn phải xác minh yêu cầu thay đổi trạng thái.
+Do not rely on CORS as the sole CSRF defense. Certain simple requests can be sent cross-site even if JavaScript cannot read the response. The server must still verify state-changing requests.
 
-### 7.4. JSON hijacking
+### 7.4. JSON Hijacking
 
-JSON hijacking là nhóm vấn đề lịch sử liên quan tới browser xử lý response JSON nhạy cảm trong một số ngữ cảnh cross-site, đặc biệt với các endpoint GET trả array hoặc dữ liệu có thể truy cập bằng cookie. Browser hiện đại đã thay đổi nhiều cơ chế, nhưng API vẫn cần kiểm tra threat model của client và chính sách cookie.
+JSON hijacking refers to historical issues involving how browsers handle sensitive JSON responses in certain cross-site contexts, particularly GET endpoints returning arrays or data accessible via cookies. Modern browsers have changed many mechanisms, but APIs still need to check their client threat model and cookie policies.
 
-Biện pháp:
+Controls:
 
-- Không trả dữ liệu nhạy cảm cho request không có authorization hợp lệ.
-- Dùng CSRF protection phù hợp với cookie-authenticated API.
-- Tránh JSONP cho dữ liệu riêng tư.
-- Không dựa vào prefix chống JSON hijacking như lớp bảo vệ duy nhất.
-- Thiết lập Content-Type đúng và không trả JSON nhạy cảm dưới dạng executable JavaScript.
-- Xem xét SameSite cookie và CORS theo kiến trúc.
+- Do not return sensitive data to requests without valid authorization.
+- Use CSRF protection appropriate for cookie-authenticated APIs.
+- Avoid JSONP for private data.
+- Do not rely on anti-JSON-hijacking prefixes as the sole defense.
+- Set proper Content-Type and never return sensitive JSON as executable JavaScript.
+- Review SameSite cookies and CORS according to the architecture.
 
 ### 7.5. JSONP
 
-JSONP bọc dữ liệu trong lời gọi hàm JavaScript và có thể được thực thi khi tải bằng script tag. Không dùng JSONP cho API nhạy cảm. Ưu tiên CORS với JSON response chuẩn và authorization phù hợp.
+JSONP wraps data inside a JavaScript function call and can execute when loaded via a script tag. Do not use JSONP for sensitive APIs. Prefer properly configured CORS with standard JSON responses and appropriate authorization.
 
-## 8. Cache và dữ liệu nhạy cảm
+## 8. Caching and Sensitive Data
 
-JSON response có thể được lưu ở browser cache, reverse proxy, CDN, API gateway hoặc service worker. Cache sai key hoặc sai policy có thể làm dữ liệu của một user được trả cho user khác.
+JSON responses can be stored in browser caches, reverse proxies, CDNs, API gateways, or service workers. Incorrect cache keys or policies can cause one user's data to be served to another user.
 
 ### 8.1. Cache-Control
 
-Với response chứa dữ liệu nhạy cảm hoặc theo người dùng, cân nhắc:
+For responses containing sensitive or per-user data, consider:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-no-store yêu cầu cache không lưu response theo semantics HTTP. private ngăn shared cache lưu response. Với dữ liệu công khai có thể cache, đặt max-age và policy rõ.
+no-store instructs caches not to store the response per HTTP semantics. private prevents shared caches from storing the response. For cacheable public data, set an explicit max-age and policy.
 
-Không dùng một header cache chung cho mọi endpoint. Phân loại response theo độ nhạy cảm và tính cá nhân hóa.
+Do not use a single cache header across all endpoints. Classify responses by sensitivity and personalization.
 
-### 8.2. Shared cache và CDN
+### 8.2. Shared Caches and CDNs
 
-Nếu response được cache ở shared cache, cache key phải phản ánh các yếu tố ảnh hưởng tới representation. Tuy nhiên, không nên dựa vào cache key phức tạp để bảo vệ response riêng tư nếu có thể tắt shared caching.
+If a response is cached in a shared cache, the cache key must reflect the factors that influence the representation. However, do not rely on complex cache keys to protect private responses if shared caching can be disabled.
 
-Kiểm tra:
+Verify:
 
-- CDN có cache Authorization response hay không.
-- Cookie có được đưa vào cache key không.
-- Query parameter nào ảnh hưởng nội dung.
-- Vary header có đúng không.
-- Purge khi quyền hoặc dữ liệu thay đổi.
-- Service worker có lưu response nhạy cảm không.
+- Whether the CDN caches Authorization responses.
+- Whether cookies are included in the cache key.
+- Which query parameters affect content.
+- Whether the Vary header is accurate.
+- Purging when permissions or data change.
+- Whether service workers store sensitive responses.
 
-### 8.3. ETag và conditional request
+### 8.3. ETag and Conditional Requests
 
-ETag có thể giúp client cache representation và gửi If-None-Match. Với dữ liệu riêng tư, ETag không thay thế authorization. Server cần kiểm tra quyền trước khi trả 304 hoặc xác nhận representation vẫn hợp lệ theo user hiện tại.
+ETags allow clients to cache representations and send If-None-Match. For private data, ETags do not replace authorization. The server must check permissions before returning 304 or confirming the representation remains valid for the current user.
 
-Tránh ETag dễ đoán hoặc được dùng làm bearer secret. Không đưa dữ liệu nhạy cảm vào ETag.
+Avoid predictable ETags or ETags used as bearer secrets. Do not include sensitive data in an ETag.
 
-### 8.4. Cache và token
+### 8.4. Caching and Tokens
 
-Không đưa access token, refresh token hoặc session secret vào response body để client cache tùy tiện. Nếu API trả credential theo use case, phải xác định nơi lưu, thời hạn và chính sách cache rõ ràng.
+Do not place access tokens, refresh tokens, or session secrets in response bodies for clients to cache arbitrarily. If an API returns credentials per a use case, explicitly define storage location, lifetime, and caching policy.
 
-## 9. Error response an toàn
+## 9. Safe Error Responses
 
-Error response cũng là JSON output và có thể làm lộ thông tin.
+Error responses are also JSON output and can leak information.
 
-### 9.1. Không trả chi tiết nội bộ
+### 9.1. Do Not Return Internal Details
 
-Tránh trả:
+Avoid returning:
 
-- Stack trace và exception class.
-- SQL query, tên bảng và database connection detail.
-- Filesystem path, internal hostname và IP.
-- Secret, token, cookie hoặc key.
-- Debug configuration và phiên bản dependency không cần thiết.
-- Dữ liệu của object mà người gọi không có quyền xem.
+- Stack traces and exception classes.
+- SQL queries, table names, and database connection details.
+- Filesystem paths, internal hostnames, and IPs.
+- Secrets, tokens, cookies, or keys.
+- Debug configurations and unnecessary dependency versions.
+- Data of objects the caller is not permitted to view.
 
-### 9.2. Cấu trúc lỗi nhất quán
+### 9.2. Consistent Error Structure
 
-Có thể dùng cấu trúc theo Problem Details for HTTP APIs, với type, title, status, detail và instance khi phù hợp. Detail chỉ nên chứa thông tin cần cho client; mã lỗi nội bộ và correlation ID giúp support tra cứu log.
+A structure following Problem Details for HTTP APIs can be used, with type, title, status, detail, and instance where appropriate. Detail should contain only information needed by the client; internal error codes and correlation IDs help support inspect logs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/validation",
-  "title": "Request không hợp lệ",
+  "title": "Invalid request",
   "status": 400,
-  "detail": "Một hoặc nhiều trường không đáp ứng yêu cầu.",
+  "detail": "One or more fields do not meet requirements.",
   "instance": "/v1/profile"
 }
 ~~~
 
-Không trả giá trị input nhạy cảm trong thông báo lỗi. Không phản chiếu nội dung do user gửi mà không encode khi frontend hiển thị lỗi.
+Do not return sensitive input values in error messages. Do not reflect user-submitted content without encoding when the frontend displays errors.
 
 ### 9.3. Enumeration
 
-Lỗi khác nhau có thể tiết lộ account, email hoặc resource tồn tại hay không. Với endpoint nhạy cảm, cân nhắc response nhất quán để giảm khả năng enumeration trong khi vẫn hỗ trợ xử lý hợp lệ.
+Different errors can reveal whether an account, email, or resource exists. For sensitive endpoints, consider consistent responses to reduce enumeration while still supporting valid handling.
 
-Không che giấu mọi lỗi bằng một status chung nếu điều đó làm client không thể xử lý; xác định ranh giới thông tin được phép tiết lộ.
+Do not mask every error with a single generic status if that prevents the client from handling it; define the boundary of information permitted to be disclosed.
 
-## 10. Pagination, filtering và response lớn
+## 10. Pagination, Filtering, and Large Responses
 
-Endpoint danh sách thường trả nhiều record. Nếu không giới hạn, response có thể làm lộ dữ liệu rộng hoặc tiêu tốn tài nguyên.
+List endpoints often return many records. Without limits, responses can expose broad datasets or exhaust resources.
 
-### 10.1. Page size và giới hạn
+### 10.1. Page Size and Limits
 
-- Đặt page size mặc định và tối đa.
-- Giới hạn số filter, sort và field selection.
-- Không cho client yêu cầu toàn bộ dữ liệu không giới hạn.
-- Giới hạn độ sâu nested relation.
-- Kiểm tra authorization trên từng record.
-- Dùng streaming hoặc export job cho dữ liệu lớn.
-- Giới hạn thời gian truy vấn và kích thước response.
+- Set default and maximum page sizes.
+- Limit the number of filters, sorts, and field selections.
+- Do not let clients request unlimited full datasets.
+- Limit the depth of nested relations.
+- Enforce authorization on every record.
+- Use streaming or export jobs for large datasets.
+- Limit query execution time and response size.
 
-### 10.2. Cursor pagination
+### 10.2. Cursor Pagination
 
-Cursor có thể chứa vị trí tiếp tục trong tập kết quả. Cursor cần được tạo và xác minh ở server; không chứa dữ liệu nhạy cảm hoặc quyền tùy ý.
+Cursors can encode the continuation position in a result set. Cursors must be generated and verified on the server; they should not contain sensitive data or arbitrary permissions.
 
-Ràng buộc cursor với filter, sort, tenant và principal phù hợp. Nếu client sửa cursor, server phải từ chối hoặc xử lý theo contract. Cursor opaque không thay thế authorization trên từng record.
+Bind cursors appropriately to filters, sorts, tenant, and principal. If a client modifies a cursor, the server must reject it or handle it per contract. An opaque cursor does not replace per-record authorization.
 
-### 10.3. Field selection
+### 10.3. Field Selection
 
-Một số API cho client chọn field. Đây là tính năng cần kiểm soát vì có thể tạo đường truy cập tới thuộc tính nội bộ.
+Some APIs allow clients to choose fields. This feature must be controlled because it can create access paths to internal properties.
 
-Chỉ cho phép field trong allowlist theo role và use case. Không dùng reflection để serialize mọi property được yêu cầu. Field selection không được vượt qua field-level authorization.
+Only permit fields on an allowlist by role and use case. Do not use reflection to serialize any requested property. Field selection must not bypass field-level authorization.
 
-### 10.4. Nested response
+### 10.4. Nested Responses
 
-Nested object giúp giảm số request nhưng có thể tạo response quá rộng. Giới hạn relation được include, độ sâu và số record lồng nhau. Kiểm tra quyền trên từng relation; quyền đọc parent không tự động bao gồm quyền đọc mọi child object.
+Nested objects reduce request counts but can create overly broad responses. Limit included relations, nesting depth, and nested record counts. Check permissions on each relation; read access to a parent does not automatically grant read access to all child objects.
 
-## 11. Compression và side-channel
+## 11. Compression and Side-Channels
 
-HTTP compression giảm băng thông nhưng có thể tạo rủi ro side-channel trong một số thiết kế. Nếu response chứa secret và đồng thời phản chiếu input do attacker kiểm soát trong cùng vùng nén, độ dài compressed response có thể làm lộ thông tin qua nhiều lần quan sát.
+HTTP compression reduces bandwidth but can introduce side-channel risks in certain designs. If a response contains a secret while simultaneously reflecting attacker-controlled input within the same compression context, compressed response lengths can leak information across repeated observations.
 
-Đánh giá:
+Assess:
 
-- Response có chứa CSRF token, secret hoặc dữ liệu xác thực không?
-- Attacker có thể điều khiển nội dung phản chiếu trong cùng response không?
-- Có thể quan sát kích thước response qua nhiều request không?
-- Compression có cần thiết cho endpoint đó không?
+- Does the response contain CSRF tokens, secrets, or authentication data?
+- Can an attacker control reflected content within the same response?
+- Can response sizes be observed across multiple requests?
+- Is compression necessary for that endpoint?
 
-Với response nhạy cảm có nguy cơ, cân nhắc tắt compression hoặc tách secret khỏi dữ liệu do attacker điều khiển. TLS bảo vệ nội dung trên đường truyền nhưng không loại bỏ mọi side-channel dựa trên kích thước.
+For sensitive responses at risk, consider disabling compression or separating secrets from attacker-controlled data. TLS protects content in transit but does not eliminate all size-based side-channels.
 
-Không tắt compression toàn hệ thống một cách máy móc; đánh giá theo loại response và khả năng quan sát.
+Do not disable compression system-wide mechanically; evaluate by response type and observability.
 
-## 12. Versioning và compatibility
+## 12. Versioning and Compatibility
 
-JSON response contract thay đổi theo thời gian khi thêm, đổi hoặc bỏ field. Thay đổi không tương thích có thể khiến client xử lý sai, hiển thị dữ liệu sai hoặc vô tình bỏ qua kiểm soát.
+JSON response contracts evolve as fields are added, changed, or removed. Breaking changes can cause clients to misprocess data, display incorrect data, or inadvertently bypass controls.
 
-Quản lý:
+Manage:
 
-- API version hoặc schema version.
-- Quy tắc thêm field tùy chọn.
-- Quy trình deprecate và remove field.
-- Thay đổi enum và default.
-- Kiểu số, ngày giờ và nullability.
-- Client cũ và thời gian chuyển đổi.
-- Contract test giữa producer và consumer.
+- API versions or schema versions.
+- Rules for adding optional fields.
+- Deprecation and removal processes for fields.
+- Enum and default value changes.
+- Numeric types, dates/times, and nullability.
+- Legacy clients and transition periods.
+- Contract tests between producers and consumers.
 
-Không thay đổi ý nghĩa field mà giữ nguyên tên và kiểu nếu client có thể dựa vào semantics cũ. Thay đổi dữ liệu nhạy cảm hoặc field quyền cần security review.
+Do not alter a field's meaning while keeping its name and type if clients may rely on old semantics. Changes to sensitive data or permission fields require a security review.
 
-## 13. Logging, monitoring và privacy
+## 13. Logging, Monitoring, and Privacy
 
-### 13.1. Sự kiện cần ghi
+### 13.1. Events to Record
 
-- Endpoint, method, status code và correlation ID.
-- Actor, client và tenant đã xác minh.
-- Response schema/version và loại representation.
-- Quyết định field-level authorization ở mức cần thiết.
-- Cache status, CORS decision và response size.
-- Error category và thời gian xử lý.
-- Sự kiện export hoặc trả dữ liệu nhạy cảm.
-- Thay đổi response DTO, serializer hoặc policy.
+- Endpoint, method, status code, and correlation ID.
+- Verified actor, client, and tenant.
+- Response schema/version and representation type.
+- Field-level authorization decisions at the necessary level.
+- Cache status, CORS decisions, and response size.
+- Error category and processing duration.
+- Events exporting or returning sensitive data.
+- Changes to response DTOs, serializers, or policies.
 
-Không mặc định ghi toàn bộ response body. JSON có thể chứa PII, thông tin tài chính, access token hoặc dữ liệu khách hàng. Nếu cần lưu bằng chứng, dùng kho kiểm soát truy cập, redaction và retention rõ ràng.
+Do not log entire response bodies by default. JSON can contain PII, financial data, access tokens, or customer records. If evidence must be stored, use access-controlled storage, redaction, and explicit retention.
 
-### 13.2. Dấu hiệu cần cảnh báo
+### 13.2. Signals Requiring Alerts
 
-- Response chứa field nhạy cảm ngoài schema.
-- Một user truy cập số lượng lớn object hoặc tenant khác.
-- Response size tăng đột biến.
-- API trả dữ liệu cá nhân qua shared cache.
-- CORS allowlist thay đổi ngoài quy trình.
-- Error response có stack trace hoặc path nội bộ.
-- Một client liên tục yêu cầu field hoặc relation không được phép.
-- Tỷ lệ 304 hoặc cache hit bất thường trên endpoint cá nhân hóa.
-- Browser report hoặc telemetry phát hiện DOM XSS liên quan dữ liệu API.
+- Responses containing sensitive fields outside the schema.
+- One user accessing a large volume of objects or other tenants.
+- Sudden spikes in response size.
+- APIs serving personal data via shared caches.
+- Out-of-process changes to the CORS allowlist.
+- Error responses containing stack traces or internal paths.
+- A client repeatedly requesting unauthorized fields or relations.
+- Unusual 304 rates or cache hits on personalized endpoints.
+- Browser reports or telemetry detecting DOM XSS tied to API data.
 
-### 13.3. Ứng phó sự cố lộ dữ liệu
+### 13.3. Data Exposure Incident Response
 
-1. Xác định endpoint, field, tenant, actor và khoảng thời gian.
-2. Giữ log, response schema/version, cache configuration và bằng chứng truy cập.
-3. Tắt hoặc giới hạn endpoint/field bị lộ nếu cần.
-4. Purge cache hoặc CDN theo phạm vi; kiểm tra browser/service worker cache nếu phù hợp.
-5. Đánh giá người dùng và dữ liệu bị ảnh hưởng.
-6. Thu hồi credential nếu response làm lộ token hoặc secret.
-7. Sửa DTO, authorization, serializer hoặc cache policy.
-8. Kiểm thử lại bằng principal thuộc nhiều role/tenant.
-9. Cập nhật inventory và quy trình review response contract.
+1. Identify the endpoint, fields, tenant, actor, and time window.
+2. Preserve logs, response schema/version, cache configuration, and access evidence.
+3. Disable or restrict the exposed endpoint/fields if necessary.
+4. Purge caches or CDNs within scope; check browser/service worker caches if applicable.
+5. Assess affected users and data.
+6. Revoke credentials if the response exposed tokens or secrets.
+7. Fix the DTO, authorization, serializer, or cache policy.
+8. Retest using principals across multiple roles/tenants.
+9. Update the inventory and response contract review process.
 
-## 14. Kiểm thử JSON response có phạm vi
+## 14. Scoped JSON Response Testing
 
-Kiểm thử cần xác định rõ API, endpoint, môi trường, role, tenant, loại dữ liệu và client. Chỉ dùng account và dữ liệu thử nghiệm được phê duyệt.
+Testing must explicitly define APIs, endpoints, environments, roles, tenants, data types, and clients. Use only approved test accounts and synthetic data.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to verify | Expected result |
 |---|---|---|
-| Field allowlist | Response của từng role | Chỉ có field được phép |
-| Sensitive data | Password hash, token, secret, internal note | Không xuất hiện |
-| Object authorization | Truy vấn object ngoài quyền | Bị từ chối hoặc không tiết lộ theo policy |
-| Tenant isolation | List/detail có dữ liệu tenant khác | Không có record chéo tenant |
-| Property authorization | User được xem object nhưng không được xem field nhạy cảm | Field bị loại hoặc che theo policy |
-| Serialization | Ký tự đặc biệt, Unicode, null và số lớn | JSON hợp lệ, semantics nhất quán |
-| Browser rendering | Dữ liệu được đưa vào DOM | Không diễn giải text không tin cậy thành HTML/script |
-| Content-Type | JSON endpoint | application/json và header phù hợp |
-| CORS | Origin không được phép hoặc credentialed request | Không được cấp quyền đọc ngoài policy |
-| CSRF | Cookie-authenticated state-changing request | Có CSRF control |
-| Cache | Response riêng tư qua CDN/proxy/browser | Không bị shared cache phân phối sai |
-| Error response | Lỗi parser/database/authentication | Không lộ stack trace hoặc dữ liệu nội bộ |
-| Pagination | Page size, cursor và field selection | Có giới hạn, cursor được ràng buộc |
-| Resource limits | Response lớn hoặc nested sâu | Bị giới hạn an toàn |
-| Compression | Secret cùng nội dung attacker-controlled | Được đánh giá side-channel |
-| Logging | Response chứa PII/token | Không log raw body hoặc secret |
-| Versioning | Client cũ và schema mới | Tương thích theo contract |
+| Field allowlist | Responses per role | Only permitted fields present |
+| Sensitive data | Password hashes, tokens, secrets, internal notes | Do not appear |
+| Object authorization | Querying unauthorized objects | Rejected or not disclosed per policy |
+| Tenant isolation | Lists/details with another tenant's data | No cross-tenant records |
+| Property authorization | User can view object but not sensitive field | Field omitted or masked per policy |
+| Serialization | Special characters, Unicode, null, and large numbers | Valid JSON, consistent semantics |
+| Browser rendering | Data inserted into DOM | Untrusted text not interpreted as HTML/script |
+| Content-Type | JSON endpoints | application/json and appropriate headers |
+| CORS | Unauthorized origin or credentialed request | Read access not granted outside policy |
+| CSRF | Cookie-authenticated state-changing requests | CSRF controls enforced |
+| Cache | Private responses via CDN/proxy/browser | Not misdelivered by shared cache |
+| Error response | Parser/database/authentication errors | No stack trace or internal data disclosed |
+| Pagination | Page size, cursor, and field selection | Enforced limits, bound cursors |
+| Resource limits | Large or deeply nested responses | Safely bounded |
+| Compression | Secrets alongside attacker-controlled content | Side-channel evaluated |
+| Logging | Responses containing PII/tokens | Raw bodies or secrets not logged |
+| Versioning | Legacy clients and new schemas | Compatible per contract |
 
-### 14.1. Kiểm thử sau thay đổi
+### 14.1. Post-Change Testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm field, nested relation hoặc endpoint mới.
-- Thay serializer, DTO hoặc ORM mapping.
-- Thay đổi role, tenant hoặc field-level policy.
-- Thay đổi CORS, cookie, CSRF hoặc authentication.
-- Bật CDN, cache, ETag hoặc service worker.
-- Thêm field selection, filtering, export hoặc pagination.
-- Thay error handler hoặc API version.
-- Thay cách frontend đưa JSON vào DOM.
+- Adding fields, nested relations, or new endpoints.
+- Changing serializers, DTOs, or ORM mappings.
+- Changing role, tenant, or field-level policies.
+- Changing CORS, cookies, CSRF, or authentication.
+- Enabling CDN, caching, ETags, or service workers.
+- Adding field selection, filtering, exports, or pagination.
+- Changing error handlers or API versions.
+- Changing how the frontend inserts JSON into the DOM.
 
-Mỗi phát hiện cần liên kết endpoint, field, actor, tenant, schema version, bằng chứng, owner và kết quả xác minh lại.
+Each finding must link the endpoint, field, actor, tenant, schema version, evidence, owner, and re-verification results.
 
-## 15. Ví dụ: JSON response cho hồ sơ khách hàng
+## 15. Example: JSON Response for Customer Profiles
 
-Giả sử một ứng dụng có API trả thông tin hồ sơ. Người dùng cuối được xem thông tin cá nhân của họ; nhân viên hỗ trợ được xem một tập field hạn chế khi có nhiệm vụ hợp lệ.
+Suppose an application has an API returning profile information. End users can view their personal information; support agents can view a restricted set of fields when carrying out a valid task.
 
-### 15.1. Contract theo vai trò
+### 15.1. Role-Based Contracts
 
-Response cho người dùng có thể gồm:
+The response for users may include:
 
-- ID hồ sơ.
-- Tên hiển thị.
-- Email đã xác minh.
-- Ngôn ngữ.
-- Ảnh đại diện.
+- Profile ID.
+- Display name.
+- Verified email.
+- Language.
+- Avatar image.
 
-Response cho support agent có thể thêm trạng thái tài khoản và thời điểm tạo, nếu policy cho phép. Không trả password hash, reset token, internal risk score hoặc private note.
+The response for support agents may additionally include account status and creation timestamp, if policy permits. Do not return password hashes, reset tokens, internal risk scores, or private notes.
 
-### 15.2. Luồng xử lý
+### 15.2. Processing Flow
 
-1. Xác thực principal và xác định tenant.
-2. Truy vấn hồ sơ trong phạm vi tenant và quan hệ ownership.
-3. Xác định role/use case và field policy.
-4. Map dữ liệu sang DTO riêng.
-5. Serialize bằng JSON serializer chuẩn.
-6. Trả Content-Type application/json và cache policy phù hợp.
-7. Frontend parse JSON và render text bằng binding an toàn.
-8. Ghi audit event mà không lưu raw response body.
+1. Authenticate the principal and determine the tenant.
+2. Query the profile within tenant scope and ownership relations.
+3. Determine role/use case and field policy.
+4. Map data to a dedicated DTO.
+5. Serialize using a standard JSON serializer.
+6. Return Content-Type application/json and an appropriate cache policy.
+7. Frontend parses JSON and renders text via safe bindings.
+8. Record audit events without storing raw response bodies.
 
-### 15.3. Kiểm soát theo lớp
+### 15.3. Layered Controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Identity | Principal và tenant context được xác minh |
-| Authorization | Object-level và property-level policy |
-| DTO | Field allowlist theo use case |
-| Serialization | Serializer chuẩn, kiểu và format rõ |
-| HTTP | Content-Type, nosniff, status và cache policy |
-| Browser | Parse JSON, text binding, không dùng innerHTML tùy tiện |
-| Cross-origin | CORS allowlist và CSRF control khi dùng cookie |
-| Operations | Audit, redaction, monitoring và cache purge |
+| Identity | Principal and tenant context verified |
+| Authorization | Object-level and property-level policies |
+| DTO | Use-case field allowlist |
+| Serialization | Standard serializer, clear types and formats |
+| HTTP | Content-Type, nosniff, status, and cache policy |
+| Browser | Parse JSON, text binding, avoid arbitrary innerHTML |
+| Cross-origin | CORS allowlist and CSRF controls when using cookies |
+| Operations | Audit, redaction, monitoring, and cache purge |
 
-### 15.4. Kết quả mong đợi
+### 15.4. Expected Outcome
 
-Người dùng chỉ nhận field thuộc hồ sơ và quyền của họ. Support agent chỉ nhận field cần cho nhiệm vụ. Frontend không diễn giải dữ liệu văn bản thành script. Response riêng tư không bị shared cache lưu hoặc phân phối cho người dùng khác.
+Users receive only fields belonging to their profile and permissions. Support agents receive only fields needed for their task. The frontend does not interpret text data as script. Private responses are not stored or served by shared caches to other users.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-- **Serialize toàn bộ domain object:** vô tình trả field nội bộ hoặc quan hệ không cần thiết.
-- **Để frontend tự lọc dữ liệu nhạy cảm:** field đã gửi qua network vẫn có thể bị xem.
-- **Kiểm tra quyền ở trang nhưng không ở API:** endpoint có thể được gọi trực tiếp.
-- **Chỉ kiểm tra quyền trên parent:** relation lồng nhau có thể thuộc tenant khác.
-- **Ghép chuỗi JSON thủ công:** tạo lỗi escape hoặc cấu trúc không hợp lệ.
-- **Coi JSON là HTML-safe:** đưa JSON vào innerHTML hoặc script context không an toàn.
-- **Dùng eval để parse response:** biến dữ liệu thành code.
-- **Trả JSON dưới Content-Type sai:** browser/intermediary có thể diễn giải ngoài dự kiến.
-- **Cấu hình CORS phản chiếu mọi Origin:** mở rộng quyền đọc response ngoài policy.
-- **Coi CORS là CSRF protection:** request có thể được gửi dù response không được đọc.
-- **Cache response riêng tư ở CDN:** dữ liệu một user có thể tới user khác.
-- **Trả error chi tiết:** lộ schema, path, query hoặc secret.
-- **Không giới hạn pagination:** cho phép trích xuất dữ liệu và gây tải lớn.
-- **Log toàn bộ response:** tạo bản sao dữ liệu nhạy cảm ngoài kiểm soát.
-- **Dùng ETag thay authorization:** conditional request vẫn cần kiểm tra quyền.
+- **Serializing entire domain objects:** accidentally returning internal fields or unnecessary relations.
+- **Letting the frontend filter sensitive data:** fields sent over the network can still be inspected.
+- **Enforcing permissions in the UI but not the API:** endpoints can be called directly.
+- **Checking permissions only on the parent:** nested relations may belong to another tenant.
+- **Manually concatenating JSON strings:** causes escaping errors or invalid structure.
+- **Treating JSON as HTML-safe:** placing JSON into innerHTML or script contexts unsafely.
+- **Using eval to parse responses:** turns data into code.
+- **Returning JSON under the wrong Content-Type:** browsers/intermediaries may interpret it unexpectedly.
+- **Configuring CORS to reflect every Origin:** expands response read access outside policy.
+- **Treating CORS as CSRF protection:** requests can still be sent even if responses cannot be read.
+- **Caching private responses at the CDN:** one user's data can reach another user.
+- **Returning detailed errors:** leaks schemas, paths, queries, or secrets.
+- **Not limiting pagination:** enables broad data extraction and heavy load.
+- **Logging full responses:** creates uncontrolled copies of sensitive data.
+- **Using ETags instead of authorization:** conditional requests still require permission checks.
 
-## 17. Checklist rà soát JSON response
+## 17. JSON Response Review Checklist
 
-- [ ] Mỗi endpoint có response contract và owner rõ.
-- [ ] Response DTO tách khỏi domain/ORM entity.
-- [ ] Field được allowlist theo role, tenant và use case.
-- [ ] Không trả password hash, token, secret, internal note hoặc dữ liệu không cần thiết.
-- [ ] Object-level và property-level authorization được thực hiện ở server.
-- [ ] Nested relation được kiểm tra quyền và tenant riêng.
-- [ ] JSON được tạo bằng serializer chuẩn, không nối chuỗi thủ công.
-- [ ] Kiểu số, timestamp, nullability và enum có semantics rõ.
-- [ ] Browser parse JSON bằng parser chuẩn, không dùng eval.
-- [ ] Dữ liệu hiển thị trong DOM được encode theo ngữ cảnh.
-- [ ] Không đưa JSON vào HTML/script context bằng cách nối chuỗi.
-- [ ] Content-Type là application/json và nosniff được cân nhắc.
-- [ ] CORS dùng allowlist; credentialed request không kết hợp wildcard origin.
-- [ ] CSRF được xử lý nếu API dựa trên cookie authentication.
-- [ ] JSONP không được dùng cho dữ liệu nhạy cảm.
-- [ ] Cache-Control phù hợp; response riêng tư không vào shared cache.
-- [ ] ETag/304 không bỏ qua authorization.
-- [ ] Error response không lộ stack trace, secret hoặc dữ liệu ngoài quyền.
-- [ ] Pagination, field selection, nested depth và response size có giới hạn.
-- [ ] Compression side-channel được đánh giá cho response nhạy cảm.
-- [ ] Log có thể truy vết nhưng không lưu raw response hoặc PII không cần thiết.
-- [ ] Contract và security test được chạy sau thay đổi.
+- [ ] Each endpoint has an explicit response contract and owner.
+- [ ] Response DTOs are separated from domain/ORM entities.
+- [ ] Fields are allowlisted by role, tenant, and use case.
+- [ ] Password hashes, tokens, secrets, internal notes, or unnecessary data are not returned.
+- [ ] Object-level and property-level authorization are enforced on the server.
+- [ ] Nested relations are checked separately for permissions and tenant.
+- [ ] JSON is produced using a standard serializer, not manual string concatenation.
+- [ ] Numeric types, timestamps, nullability, and enums have clear semantics.
+- [ ] Browsers parse JSON using standard parsers, never eval.
+- [ ] Data displayed in the DOM is encoded according to context.
+- [ ] JSON is not inserted into HTML/script contexts via string concatenation.
+- [ ] Content-Type is application/json and nosniff is considered.
+- [ ] CORS uses an allowlist; credentialed requests never combine with wildcard origins.
+- [ ] CSRF is handled if the API relies on cookie authentication.
+- [ ] JSONP is not used for sensitive data.
+- [ ] Cache-Control is appropriate; private responses do not enter shared caches.
+- [ ] ETags/304 do not bypass authorization.
+- [ ] Error responses do not disclose stack traces, secrets, or unauthorized data.
+- [ ] Pagination, field selection, nesting depth, and response size have limits.
+- [ ] Compression side-channels are evaluated for sensitive responses.
+- [ ] Logs provide traceability without storing raw responses or unnecessary PII.
+- [ ] Contract and security tests are executed after changes.
 
-## Kết luận
+## Conclusion
 
-JSON response là ranh giới dữ liệu đi từ server tới browser hoặc consumer khác. Một response an toàn cần trả đúng field cho đúng principal, tenant và use case; serialize bằng thư viện chuẩn; dùng Content-Type, cache và CORS phù hợp; đồng thời bảo đảm browser xử lý dữ liệu theo đúng ngữ cảnh. CORS không thay thế authorization hoặc CSRF protection, JSON serialization không thay thế output encoding, và cache không thay thế kiểm tra quyền. Khi response contract, field policy, browser handling, logging và kiểm thử được quản lý cùng nhau, tổ chức có thể giảm lộ dữ liệu, XSS và truy cập chéo qua output API.
-
+The JSON response is a data boundary flowing from the server to browsers or other consumers. A secure response must return the right fields to the right principal, tenant, and use case; serialize via standard libraries; use appropriate Content-Type, caching, and CORS; and ensure the browser handles data according to context. CORS does not replace authorization or CSRF protection, JSON serialization does not replace output encoding, and caching does not replace permission checks. When response contracts, field policies, browser handling, logging, and testing are managed together, organizations can reduce data leakage, XSS, and cross-tenant access through output APIs.

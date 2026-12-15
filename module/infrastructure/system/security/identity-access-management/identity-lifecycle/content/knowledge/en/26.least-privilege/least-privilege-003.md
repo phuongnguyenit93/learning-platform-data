@@ -1,56 +1,56 @@
-# Quyền theo nhiệm vụ trong Least Privilege: Cấp đúng quyền, đúng việc, đúng thời điểm
+# Task-Based Privileges in Least Privilege: Granting the Right Permission, Right Task, Right Time
 
-**Quyền theo nhiệm vụ** là cách xác định và cấp quyền truy cập dựa trên **công việc cụ thể mà một chủ thể được giao thực hiện**, thay vì cấp sẵn mọi khả năng có thể cần trong tương lai. Trong nguyên tắc **Least Privilege** (*đặc quyền tối thiểu*), một danh tính chỉ nên có **mức quyền nhỏ nhất đủ để hoàn thành nhiệm vụ hợp lệ**, trên **đúng tài nguyên**, trong **đúng phạm vi** và **trong khoảng thời gian cần thiết**.
+**Task-based privileges** (*task-based access*) is an approach to determining and granting access based on **the specific task a principal is assigned to perform**, rather than pre-granting every capability they might ever need in the future. Under the **Least Privilege** principle, an identity should hold **the minimum level of permission sufficient to complete a legitimate task**, on **the right resources**, within **the right scope**, and **for the required time window**.
 
-Ví dụ, nhân viên hỗ trợ được phân công xử lý yêu cầu hoàn tiền `refund-782` cần xem thông tin liên quan và ghi nhận kết quả xử lý; họ **không tự động cần** quyền hoàn tiền mọi giao dịch, đọc mọi hồ sơ khách hàng hay thay đổi cấu hình hệ thống thanh toán. Nếu tác vụ có bước phê duyệt tài chính, quyền đó có thể thuộc **người được phân công phê duyệt khác**, không phải bất kỳ người nào tham gia yêu cầu.
+For example, a support agent assigned to handle refund request `refund-782` needs to view relevant details and record the resolution; they **do not automatically need** permission to refund all transactions, read every customer profile, or change payment system configuration. If the task includes a financial approval step, that permission may belong to **a different assigned approver**, not anyone participating in the request.
 
-Bài thuộc chương **Least privilege** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Trọng tâm module là quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản và cấp quyền, rà soát khi chuyển vai trò, vô hiệu hóa và thu hồi khi quan hệ kết thúc. Nội dung kết nối **IdP, SSO, SCIM, RBAC/ABAC/PBAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.
+This lesson belongs to the **Least privilege** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. The module focuses on identity lifecycle management across **Joiner–Mover–Leaver (JML)**: verification, account creation and access provisioning, role-change review, and disablement and revocation when the relationship ends. The content connects **IdP, SSO, SCIM, RBAC/ABAC/PBAC, service accounts, auditing, and reducing residual access**.
 
-Sau bài học, bạn có thể mô tả quyền theo nhiệm vụ, phân biệt nó với role/chức danh, xây dựng ma trận task–action–resource, đặt phạm vi và thời hạn cấp quyền, triển khai Just-in-Time (JIT) cho nhiệm vụ nhạy cảm, áp dụng Separation of Duties (SoD), xử lý Joiner–Mover–Leaver và đối soát quyền thực tế.
+After this lesson, you can describe task-based privileges, distinguish them from roles/job titles, build a task–action–resource matrix, set access scopes and durations, implement Just-in-Time (JIT) for sensitive tasks, apply Separation of Duties (SoD), handle Joiner–Mover–Leaver, and reconcile actual permissions.
 
-## 1. Quyền theo nhiệm vụ giải quyết điều gì?
+## 1. What do task-based privileges solve?
 
-Các tổ chức thường muốn nhân viên hoàn thành công việc ngay, nên dễ cấp quyền theo cách “cho rộng để khỏi thiếu”. Quyết định thuận tiện ban đầu này có thể tạo **privilege creep**: quyền được tích lũy sau những lần chuyển dự án, đổi bộ phận hoặc hỗ trợ sự cố, nhưng hiếm khi bị gỡ.
+Organizations often want employees to get work done immediately, making it tempting to grant permissions "broadly so nothing is missing." This convenient initial decision can create **privilege creep**: permissions accumulate across project transfers, department moves, or incident support, yet are rarely removed.
 
-Có ba cách nhìn khác nhau:
+There are three different perspectives:
 
-| Cách cấp quyền | Câu hỏi chủ đạo | Ví dụ | Nguy cơ nếu dùng không kiểm soát |
+| Access model | Guiding question | Example | Risk if used without control |
 | --- | --- | --- | --- |
-| **Theo chức danh** | “Người này thuộc đội nào?” | Mọi nhân viên Support có role `support-agent` | Mọi người trong đội đều xem được dữ liệu không liên quan |
-| **Theo nhiệm vụ** | “Người này đang được giao việc gì?” | Chỉ xử lý ticket `support-214` | Không gỡ quyền khi ticket hoàn tất |
-| **Theo ngữ cảnh** | “Trong điều kiện nào quyền được sử dụng?” | Đúng tenant, thiết bị tin cậy, trong ca trực | Tin vào thuộc tính sai hoặc token cũ |
+| **By job title** | "Which team does this person belong to?" | Every Support employee has role `support-agent` | Everyone on the team can view unrelated data |
+| **By task** | "What work is this person currently assigned?" | Handle only ticket `support-214` | Permissions not removed when ticket completes |
+| **By context** | "Under what conditions may the permission be used?" | Right tenant, trusted device, during shift | Trusting wrong attributes or stale tokens |
 
-**Quyền theo nhiệm vụ không nhất thiết là một giao thức hay sản phẩm riêng.** Đây là nguyên tắc thiết kế cấp quyền theo **mục đích công việc có thể kiểm chứng**. Tổ chức có thể hiện thực bằng RBAC, ABAC, PBAC, JIT/PAM, entitlement theo đối tượng, approval workflow hoặc phối hợp nhiều cơ chế.
+**Task-based privileges are not necessarily a separate protocol or product.** It is a design principle for granting access based on **verifiable business purpose**. Organizations can realize it via RBAC, ABAC, PBAC, JIT/PAM, object-level entitlements, approval workflows, or a combination of mechanisms.
 
-Điểm cốt lõi là **nhiệm vụ phải có ranh giới**. “Là nhân viên tài chính” là bối cảnh công việc rộng, còn “phê duyệt hóa đơn INV-782 thuộc đơn vị A trước 17:00 sau khi đã được người khác kiểm tra” là nhiệm vụ cụ thể có hành động, tài nguyên và điều kiện xác định.
+The core point is that **a task must have boundaries**. "Being a finance employee" is a broad job context, whereas "approving invoice INV-782 for unit A before 17:00 after someone else has reviewed it" is a specific task with defined actions, resources, and conditions.
 
-### Lợi ích thực tế
+### Practical benefits
 
-- Giảm tác động khi tài khoản người dùng hoặc workload bị chiếm đoạt.
-- Giảm sai sót do tài khoản có khả năng sửa/xóa dữ liệu ngoài phần việc.
-- Hạn chế xung đột giữa người tạo, người kiểm tra và người phê duyệt.
-- Tạo căn cứ kiểm toán: **quyền này được cấp để làm việc gì, do ai yêu cầu, do ai phê duyệt và hết hạn khi nào?**
-- Thu hồi dễ hơn khi người dùng Mover, Leaver hoặc nhiệm vụ kết thúc.
-- Hỗ trợ cấp quyền tạm thời cho tác vụ hiếm gặp mà không giữ đặc quyền thường trực.
+- Reduces blast radius when a user account or workload is compromised.
+- Reduces human errors caused by accounts holding modify/delete rights outside their assignment.
+- Limits conflicts between creator, reviewer, and approver.
+- Creates audit justification: **what task was this permission granted for, who requested it, who approved it, and when does it expire?**
+- Simplifies revocation when a user undergoes Mover, Leaver, or task completion.
+- Supports temporary access for rare tasks without maintaining standing privileges.
 
-## 2. Một nhiệm vụ phải được mô tả bằng những yếu tố nào?
+## 2. What elements must describe a task?
 
-Để biến công việc thành quyền truy cập, cần xác định tối thiểu **chủ thể, hành động, tài nguyên, phạm vi, thời hạn và căn cứ phê duyệt**.
+To turn a piece of work into access permissions, define at least **subject, action, resource, scope, duration, and approval basis**.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 | --- | --- | --- |
-| **Subject** | Ai thực hiện? | `iam-user-1042`, không chỉ tên/email |
-| **Task** | Việc gì được giao? | Xử lý sự cố `INC-482` |
-| **Action** | Được thao tác nào? | `logs.read`, `service.restart` |
-| **Resource** | Đối tượng nào? | Dịch vụ `order-api` |
-| **Scope** | Giới hạn tenant, hệ thống, dữ liệu, môi trường? | Chỉ `staging`, cụm `cluster-02` |
-| **Time** | Bắt đầu và kết thúc khi nào? | Từ 10:00 đến 11:30 |
-| **Conditions** | Điều kiện được phép? | MFA mạnh, thiết bị tin cậy, ticket còn mở |
-| **Approval** | Ai có thẩm quyền duyệt? | Owner hệ thống và trực ca |
-| **Grant provenance** | Quyền phát sinh từ đâu? | `taskId=INC-482`, `approvalId=APR-22` |
-| **Evidence** | Xác nhận đã cấp, dùng và thu hồi ra sao? | Log PEP, trạng thái PAM, readback target |
+| **Subject** | Who executes? | `iam-user-1042`, not merely name/email |
+| **Task** | What work is assigned? | Investigate incident `INC-482` |
+| **Action** | Which operations are allowed? | `logs.read`, `service.restart` |
+| **Resource** | Which target object? | Service `order-api` |
+| **Scope** | Tenant, system, data, environment bounds? | Only `staging`, cluster `cluster-02` |
+| **Time** | When does it start and end? | From 10:00 to 11:30 |
+| **Conditions** | Required conditions? | Strong MFA, trusted device, ticket still open |
+| **Approval** | Who has approval authority? | System owner and on-call lead |
+| **Grant provenance** | Where did the permission come from? | `taskId=INC-482`, `approvalId=APR-22` |
+| **Evidence** | How are grant, use, and revocation verified? | PEP logs, PAM status, target readback |
 
-Ví dụ dữ liệu đề xuất **minh họa**:
+Illustrative **proposed data example**:
 
 ```yaml
 taskId: INC-482
@@ -73,91 +73,91 @@ conditions:
   ticketMustRemainOpen: true
 ```
 
-Đây **không phải schema bắt buộc** của PAM, IAM hoặc Kubernetes. Nó minh họa cách gắn một quyền với nhiệm vụ có giới hạn rõ ràng. Những thuộc tính như `ticketMustRemainOpen` **chỉ có hiệu lực nếu được một thành phần chính sách thực sự kiểm tra**; ghi trong YAML không tự làm API từ chối khi ticket đóng.
+This is **not a mandatory schema** for PAM, IAM, or Kubernetes. It illustrates how to bind a permission to a clearly bounded task. Attributes such as `ticketMustRemainOpen` **take effect only if an actual policy component enforces them**; writing it in YAML does not automatically make an API deny once the ticket closes.
 
-### Công thức tư duy về quyền tối thiểu
+### Conceptual formula for least privilege
 
-Về mặt khái niệm, tập quyền cần thiết cho nhiệm vụ `t` có thể ký hiệu là:
+Conceptually, the set of permissions required for task `t` can be denoted:
 
 \[
-RequiredPermissions(t)=\{p\mid p\ \text{cần thiết để thực hiện nhiệm vụ }t\}.
+RequiredPermissions(t)=\{p\mid p\ \text{is required to perform task }t\}.
 \]
 
-Một thiết kế hướng tới:
+A design aims for:
 
 \[
 GrantedPermissions(u,t)\subseteq RequiredPermissions(t)\cup ApprovedDependencies(t),
 \]
 
-đồng thời bảo đảm nhiệm vụ hợp lệ vẫn có thể hoàn thành. Đây là **mô hình tư duy**, không phải công thức đủ để triển khai authorization: các permission có thể còn phụ thuộc tài nguyên, thời điểm, role, scope, điều kiện rủi ro và quan hệ giữa các hành động.
+while ensuring the legitimate task can still be completed. This is a **mental model**, not a sufficient formula to implement authorization: permissions may also depend on resource, time, role, scope, risk conditions, and relationships among actions.
 
-**Least privilege không có nghĩa “cấp ít đến mức không làm được việc”.** Nó là cấp **đủ**, không hơn. Nếu một nhiệm vụ thực sự cần nhiều hành động liên quan, phải tài liệu hóa và phê duyệt những phụ thuộc đó thay vì bỏ sót hoặc giải quyết bằng quyền admin toàn cục.
+**Least privilege does not mean "granting so little that the work cannot be done."** It means granting **enough**, no more. If a task truly requires multiple related actions, document and approve those dependencies rather than omitting them or solving the gap with global admin rights.
 
-## 3. Role mô tả chức năng, nhiệm vụ mô tả nhu cầu cụ thể
+## 3. Roles describe functions; tasks describe specific needs
 
-**Role-Based Access Control (RBAC)** phù hợp với các chức năng ổn định như `sales-agent`, `support-reader`, `audit-reviewer`. Nhưng role thường trả lời “người này thuộc nhóm công việc nào?”, chưa chắc trả lời “người này được sửa bản ghi nào hôm nay?”.
+**Role-Based Access Control (RBAC)** fits stable functions like `sales-agent`, `support-reader`, and `audit-reviewer`. Yet a role typically answers "which job group does this person belong to?", not necessarily "which record may this person edit today?".
 
-| Nội dung | Role cơ sở | Quyền theo nhiệm vụ |
+| Aspect | Base role | Task-based privilege |
 | --- | --- | --- |
-| Mức hạt | Chức năng được dùng lặp lại | Công việc, ticket, dự án hoặc đối tượng cụ thể |
-| Thời hạn | Theo quan hệ công việc hoặc kỳ review | Theo ca trực, ticket, bước workflow, hạn công việc |
-| Phạm vi | Có thể rộng theo ứng dụng/nhóm | Hạn chế resource, hành động và dữ liệu gắn nhiệm vụ |
-| Đối tượng cấp | Nhiều người có cùng vai trò | Người/workload được phân công |
-| Bằng chứng | Role catalog, owner, assignment | Task ID, ticket, approver, grant, sử dụng, thu hồi |
-| Rủi ro | Role quá rộng, quyền tích lũy | Nhiệm vụ không được đóng, quyền tạm không hết hạn |
+| Granularity | Repeatable function | Specific job, ticket, project, or object |
+| Duration | Tied to employment or review cycle | Tied to shift, ticket, workflow step, or task deadline |
+| Scope | Can be broad across an app/team | Restricted to task resources, actions, and data |
+| Recipients | Many people sharing a role | Assigned person/workload |
+| Evidence | Role catalog, owner, assignment | Task ID, ticket, approver, grant, usage, revocation |
+| Risk | Overly broad roles, privilege creep | Unclosed tasks, non-expiring temporary grants |
 
-Ví dụ đội Support có role `support-agent` giúp truy cập chức năng tra cứu ticket. Quyền **xem thông tin chi tiết** của khách hàng `customer-542` chỉ được dùng nếu ticket được gán cho nhân viên và dữ liệu đó cần thiết để xử lý. Với giao dịch hoàn tiền, bước thực thi có thể cần role hoặc quyền tạm riêng đã được duyệt.
+For example, the Support team holds `support-agent` to access the ticket lookup feature. Permission to **view details** of customer `customer-542` applies only if the ticket is assigned to that agent and the data is needed to resolve it. For a refund transaction, the execution step may require a separate approved role or temporary grant.
 
-Điều này có thể triển khai bằng **RBAC cho chức năng**, kết hợp **ABAC/PBAC cho scope và ngữ cảnh**. Không cần tạo một role mới cho từng ticket nếu ứng dụng có thể đánh giá quan hệ `ticket.assigneeId == subject.identityId`.
+This can be implemented with **RBAC for capabilities**, combined with **ABAC/PBAC for scope and context**. There is no need to create a new role per ticket if the application can evaluate `ticket.assigneeId == subject.identityId`.
 
-## 4. Quyền theo nhiệm vụ và nguyên tắc Need-to-Know / Need-to-Do
+## 4. Task-based privileges and Need-to-Know / Need-to-Do
 
-Hai khái niệm hỗ trợ thiết kế là:
+Two concepts guide the design:
 
-- **Need-to-know:** chủ thể chỉ được **xem** dữ liệu cần thiết cho nhiệm vụ.
-- **Need-to-do:** chủ thể chỉ được **thao tác** những hành động cần thiết để hoàn thành nhiệm vụ.
+- **Need-to-know:** a principal may **view** only data required for the task.
+- **Need-to-do:** a principal may **execute** only actions required to complete the task.
 
-Một nhân viên có thể cần đọc trạng thái thanh toán nhưng không cần xem toàn bộ thông tin cá nhân của khách hàng. Họ có thể cần cập nhật một trường giải thích xử lý nhưng không cần quyền xóa giao dịch.
+An employee may need to read payment status without viewing all personal customer information. They may need to update a resolution explanation field without having permission to delete transactions.
 
-Ví dụ phân rã nhiệm vụ “giải quyết khiếu nại đơn hàng”:
+Example decomposition of the task "resolve order complaint":
 
-| Bước | Hành động cần | Quyền không nên cấp mặc định |
+| Step | Needed action | Permission not to grant by default |
 | --- | --- | --- |
-| Tìm ticket được giao | `ticket.read.assigned` | `ticket.read.all` |
-| Kiểm tra đơn liên quan | `order.read.linked` | `order.export.all` |
-| Ghi chú kết quả | `ticket.comment.create` | `ticket.delete` |
-| Đề xuất hoàn tiền | `refund.request.create` | `refund.execute` |
-| Duyệt đề xuất | Chuyển cho người có quyền phê duyệt | Không tự cấp quyền duyệt cho người đề xuất |
-| Đóng yêu cầu | `ticket.close.assigned` | `ticket.reopen.all` |
+| Find assigned ticket | `ticket.read.assigned` | `ticket.read.all` |
+| Inspect linked order | `order.read.linked` | `order.export.all` |
+| Record resolution note | `ticket.comment.create` | `ticket.delete` |
+| Propose refund | `refund.request.create` | `refund.execute` |
+| Approve proposal | Route to an authorized approver | Do not grant approval right to proposer |
+| Close request | `ticket.close.assigned` | `ticket.reopen.all` |
 
-**Quyền xem và quyền sửa phải được tách rõ.** Một nhiệm vụ có thể cần đọc toàn bộ thông tin kỹ thuật nhưng chỉ được ghi vào một tài nguyên; tránh cấp chung `read-write-admin` chỉ vì đơn giản cấu hình.
+**Read permissions and modify permissions must be clearly separated.** A task may require reading full technical details while writing to only one resource; avoid granting a blanket `read-write-admin` just for configuration simplicity.
 
-### Resource scope và data minimization
+### Resource scope and data minimization
 
-Ngay cả khi role cho phép `customer.read`, API có thể chỉ trả những trường cần thiết cho nhiệm vụ. Hạn chế ở hai mức:
+Even when a role allows `customer.read`, the API can return only the fields needed for the task. Restrict at two levels:
 
-1. **Object-level:** nhân viên được phép truy cập bản ghi nào?
-2. **Field-level/data-level:** trong bản ghi đó, được xem hoặc sửa trường nào?
+1. **Object-level:** which records is the employee allowed to access?
+2. **Field-level/data-level:** within that record, which fields may be viewed or edited?
 
-Ví dụ ticket hỗ trợ cần địa chỉ giao hàng nhưng không cần số tài khoản ngân hàng đầy đủ. **Masking/redaction** có thể là nghĩa vụ thực thi bổ sung, không chỉ điều kiện kiểm tra Permit/Deny.
+For instance, a support ticket needs the shipping address but not the full bank account number. **Masking/redaction** can be an additional enforcement obligation, not just a Permit/Deny condition.
 
-## 5. Mối liên hệ với RBAC, ABAC và PBAC
+## 5. Relationship to RBAC, ABAC, and PBAC
 
-**Quyền theo nhiệm vụ** không cạnh tranh trực tiếp với RBAC/ABAC/PBAC; nó mô tả **cách xác định nhu cầu tối thiểu**, còn các mô hình kia giúp diễn đạt và thực thi.
+**Task-based privileges** do not compete directly with RBAC/ABAC/PBAC; it describes **how to determine minimal need**, while those models express and enforce it.
 
-| Mô hình | Đóng góp | Ví dụ trong cùng một nhiệm vụ |
+| Model | Contribution | Example in the same task |
 | --- | --- | --- |
-| **RBAC** | Chức năng cơ sở | `support-agent` có khả năng yêu cầu xem ticket |
-| **ABAC** | Ràng buộc theo thuộc tính chủ thể/tài nguyên | `ticket.assignee == identityId` và cùng tenant |
-| **PBAC** | Kết hợp policy, ngoại lệ, guardrail và decision | Chặn nếu Leaver, vượt phạm vi, vi phạm SoD |
-| **JIT/PAM** | Cấp/kích hoạt đặc quyền có hạn | Quyền `deployment.restart` chỉ trong cửa sổ sự cố |
-| **SCIM/provisioning** | Đưa account/group/entitlement kỳ vọng đến hệ thống đích | Đồng bộ quyền ứng dụng theo role/task khi đích hỗ trợ |
-| **PEP/API** | Thực sự chặn hoặc cho thao tác | Từ chối request thay resource ID ngoài ticket |
+| **RBAC** | Baseline capability | `support-agent` has ability to request ticket viewing |
+| **ABAC** | Subject/resource attribute constraints | `ticket.assignee == identityId` and same tenant |
+| **PBAC** | Combines policies, exceptions, guardrails, and decisions | Block if Leaver, out of scope, or SoD violation |
+| **JIT/PAM** | Time-bound privilege granting/activation | `deployment.restart` only during incident window |
+| **SCIM/provisioning** | Pushes expected accounts/groups/entitlements to targets | Syncs app permissions by role/task where target supports |
+| **PEP/API** | Actually blocks or allows the operation | Denies request substituting a resource ID outside the ticket |
 
-Một policy minh họa:
+Illustrative policy:
 
 ```text
-PERMIT ticket.update khi tất cả điều kiện đúng:
+PERMIT ticket.update when all conditions hold:
     subject.status == ACTIVE
     AND subject.hasRole("support-agent")
     AND task.status == OPEN
@@ -166,235 +166,235 @@ PERMIT ticket.update khi tất cả điều kiện đúng:
     AND resource.tenantId == subject.tenantId
     AND action IN task.allowedActions
     AND now BETWEEN task.validFrom AND task.validUntil
-    AND không có policy Deny/SoD áp dụng
+    AND no Deny/SoD policy applies
 
-Nếu thiếu căn cứ đáng tin: DENY hoặc xử lý theo lỗi bảo mật đã thiết kế.
+If trusted basis is missing: DENY or handle per designed security failure policy.
 ```
 
-Đây là **giả mã**, không phải cú pháp một policy engine cụ thể. Những trường `task.status`, `resource.tenantId` và thời hạn phải đến từ **nguồn có thẩm quyền**; không tin giá trị do HTTP client tự khai báo.
+This is **pseudocode**, not syntax for a specific policy engine. Fields like `task.status`, `resource.tenantId`, and deadlines must come from **authoritative sources**; never trust values self-declared by an HTTP client.
 
-### Tránh role explosion
+### Avoiding role explosion
 
-Nếu mỗi nhiệm vụ tạo một static role vĩnh viễn, IAM có thể phát sinh hàng nghìn role khó quản lý. Thay vào đó, role nên mô tả **khả năng theo loại công việc**; task ID, resource ID và thời hạn được kiểm tra bằng policy hoặc entitlement có phạm vi khi truy cập.
+If every task creates a permanent static role, IAM can accumulate thousands of unmanageable roles. Instead, roles should describe **functional capabilities by job type**; task ID, resource ID, and duration are checked via policy or scoped entitlements at access time.
 
-## 6. Authorization tại API: từ task assignment đến Permit/Deny
+## 6. Authorization at the API: from task assignment to Permit/Deny
 
-Một task được giao không tự biến mọi request thành Permit. API phải xác minh **chủ thể, action, resource và trạng thái nhiệm vụ hiện hành**.
+An assigned task does not automatically turn every request into Permit. The API must verify **subject, action, resource, and current task status**.
 
 ```mermaid
 sequenceDiagram
-    participant U as Nhân viên / Client
-    participant APP as Ứng dụng / PEP
+    participant U as Employee / Client
+    participant APP as Application / PEP
     participant IDP as IdP / Token verifier
     participant TASK as Task & Approval Store
     participant PDP as Policy Decision Point
     participant DB as Resource Service
-    U->>APP: Yêu cầu sửa ticket
-    APP->>IDP: Xác minh token/phiên
-    IDP-->>APP: Identity ID và auth context
-    APP->>TASK: Đọc task assignment còn hiệu lực
-    TASK-->>APP: Task ID, scope, thời hạn, phê duyệt
-    APP->>DB: Đọc metadata của ticket thực
-    DB-->>APP: Tenant, owner, trạng thái
+    U->>APP: Request to update ticket
+    APP->>IDP: Verify token/session
+    IDP-->>APP: Identity ID and auth context
+    APP->>TASK: Read active task assignment
+    TASK-->>APP: Task ID, scope, duration, approval
+    APP->>DB: Read real ticket metadata
+    DB-->>APP: Tenant, owner, status
     APP->>PDP: Subject + action + task + resource
-    PDP-->>APP: Permit / Deny + nghĩa vụ
-    alt Permit và nghĩa vụ được thực thi
-        APP->>DB: Cập nhật đúng ticket
-        DB-->>APP: Kết quả
-        APP-->>U: Hoàn thành
-    else Không có Permit hợp lệ
-        APP-->>U: Từ chối
+    PDP-->>APP: Permit / Deny + obligations
+    alt Permit and obligations enforced
+        APP->>DB: Update exact ticket
+        DB-->>APP: Result
+        APP-->>U: Done
+    else No valid Permit
+        APP-->>U: Denied
     end
 ```
 
-Một số hệ thống có PDP nhúng trong backend; không nhất thiết gọi dịch vụ ngoài cho mỗi request. Nhưng **PEP phải bảo vệ mọi đường truy cập**, gồm API batch, admin endpoint và request gọi trực tiếp, chứ không chỉ ẩn nút trên giao diện.
+Some systems embed the PDP inside the backend; calling an external service on every request is not always required. However, **the PEP must protect every access path**, including batch APIs, admin endpoints, and direct requests—not just hide UI buttons.
 
-### Lỗi truy cập đối tượng (BOLA/IDOR)
+### Object-level access flaws (BOLA/IDOR)
 
-Nếu ứng dụng kiểm tra role `support-agent` nhưng cho user sửa `ticketId` do họ gửi tùy ý, họ có thể đổi ID để sửa ticket của người khác. Quyền theo nhiệm vụ đòi hỏi API kiểm tra **ticket cụ thể có nằm trong nhiệm vụ được giao không**.
+If an application checks the `support-agent` role yet lets users modify an arbitrary `ticketId` they submit, they can swap IDs to edit someone else's ticket. Task-based privilege requires the API to check **whether that specific ticket belongs to an assigned task**.
 
-Một request có token hợp lệ vẫn có thể bị Deny vì resource ID không thuộc phạm vi đó. **Authentication không phải authorization** và “có role” không đồng nghĩa “được sửa mọi bản ghi”.
+A request with a valid token can still be Denied because the resource ID is outside that scope. **Authentication is not authorization**, and "having a role" does not mean "allowed to edit any record."
 
-## 7. Just-in-Time: Cấp quyền khi cần, hết việc thì thu hồi
+## 7. Just-in-Time: Grant when needed, revoke when done
 
-Với nhiệm vụ nhạy cảm hoặc hiếm gặp, **Just-in-Time (JIT)** giúp tránh cấp đặc quyền thường trực (*standing privilege*). Quyền có thể được phê duyệt trước nhưng **chỉ kích hoạt trong khoảng thời gian cần thiết**.
+For sensitive or rare tasks, **Just-in-Time (JIT)** avoids granting *standing privileges*. Permissions may be pre-approved, yet **activated only during the required window**.
 
-Ví dụ kỹ sư vận hành cần restart một service trong 45 phút để xử lý sự cố:
+Example: an operations engineer needs to restart a service for 45 minutes to resolve an incident:
 
-1. Người phụ trách tạo ticket hợp lệ, nêu service, môi trường, hành động và rủi ro.
-2. Hệ thống xác minh identity, role cơ sở và điều kiện MFA/PAM.
-3. Owner hoặc người trực ca phê duyệt yêu cầu đặc quyền trong phạm vi cần thiết.
-4. Quyền `service.restart` được cấp cho **đúng service** và **đúng khoảng thời gian**.
-5. Hệ thống ghi nhận phiên/thao tác; yêu cầu ngoài scope bị từ chối.
-6. Khi hết hạn hoặc ticket đóng, thu hồi assignment/credential và kiểm tra phiên/token tồn dư.
-7. Đối soát trạng thái tại đích, lưu bằng chứng, báo lỗi nếu thu hồi chưa thành công.
+1. The responsible engineer creates a valid ticket specifying service, environment, action, and risk.
+2. The system verifies identity, baseline role, and MFA/PAM conditions.
+3. The owner or on-call lead approves the privilege request within the needed scope.
+4. Permission `service.restart` is granted for **that exact service** and **that exact window**.
+5. The system logs session/operations; out-of-scope requests are denied.
+6. Upon expiration or ticket closure, revoke the assignment/credential and check for residual sessions/tokens.
+7. Reconcile state at target, store evidence, and raise an error if revocation fails.
 
 ```mermaid
 flowchart TD
-    A[Task hoặc ticket hợp lệ] --> B[Kiểm tra identity và role cơ sở]
-    B --> C{Có cần đặc quyền tạm?}
-    C -- Không --> D[Tiếp tục bằng quyền cơ sở tối thiểu]
-    C -- Có --> E[Phê duyệt scope và thời hạn]
-    E --> F[Kiểm tra SoD, MFA, ngữ cảnh]
-    F --> G[Cấp hoặc kích hoạt quyền JIT]
-    G --> H[Thực hiện hành động qua PEP]
-    H --> I{Task hoàn tất hoặc hết hạn?}
-    I -- Chưa --> H
-    I -- Rồi --> J[Thu hồi quyền, session hoặc credential]
-    J --> K[Đối soát và ghi audit]
+    A[Valid task or ticket] --> B[Check identity and baseline role]
+    B --> C{Temporary privilege needed?}
+    C -- No --> D[Continue with minimal baseline rights]
+    C -- Yes --> E[Approve scope and duration]
+    E --> F[Check SoD, MFA, context]
+    F --> G[Grant or activate JIT privilege]
+    G --> H[Perform action through PEP]
+    H --> I{Task complete or expired?}
+    I -- No --> H
+    I -- Yes --> J[Revoke privilege, session, or credential]
+    J --> K[Reconcile and record audit]
 ```
 
-**Quyền có ngày hết hạn trong cơ sở dữ liệu IAM nhưng còn hoạt động ở đích chưa phải đã thu hồi thành công.** Cần xử lý token, cache, session và quyền cục bộ theo khả năng nền tảng.
+**A permission with an expiration date in the IAM database that still works at the target is not yet successfully revoked.** Tokens, caches, sessions, and local permissions must be handled according to platform capabilities.
 
-### “Đúng thời gian” gồm những thời điểm nào?
+### Which timestamps make up "on time"?
 
-Nên phân biệt:
+Distinguish:
 
-- **requestedAt:** lúc yêu cầu quyền.
-- **approvedAt:** lúc được phê duyệt.
-- **validFrom/validUntil:** phạm vi hiệu lực của grant.
-- **provisionedAt:** lúc quyền xuất hiện ở đích.
-- **revokedAt:** lúc hệ thống gửi yêu cầu thu hồi.
-- **verifiedAt:** lúc quan sát được quyền đã mất hiệu lực ở đích.
+- **requestedAt:** when permission was requested.
+- **approvedAt:** when approved.
+- **validFrom/validUntil:** grant validity interval.
+- **provisionedAt:** when permission appeared at target.
+- **revokedAt:** when the system sent the revocation request.
+- **verifiedAt:** when the permission was observed inactive at target.
 
-Một grant hết hạn lúc 11:00 nhưng connector chưa gỡ đến 11:20 vẫn có **khoảng tồn dư 20 phút**. Với quyền đặc quyền cao, SLA và biện pháp chặn ở PEP/token phải cân nhắc khoảng này.
+A grant expiring at 11:00 whose connector fails to remove it until 11:20 still creates a **20-minute residual window**. For high privileges, SLAs and PEP/token blocking controls must account for this gap.
 
-## 8. Approval và Separation of Duties theo từng bước nhiệm vụ
+## 8. Approval and Separation of Duties per task step
 
-Một nhiệm vụ nhạy cảm có thể gồm nhiều bước do **những chủ thể khác nhau** thực hiện:
+A sensitive task may span multiple steps executed by **different principals**:
 
-| Bước | Người phù hợp | Quyền cần | Kiểm soát |
+| Step | Appropriate actor | Needed permission | Control |
 | --- | --- | --- | --- |
-| Tạo yêu cầu thanh toán | Người đề nghị | `payment.create` | Đúng đơn vị và hạn mức đề nghị |
-| Kiểm tra chứng từ | Người kiểm tra | `payment.review` | Không tự sửa nguồn chứng từ |
-| Phê duyệt | Người được giao duyệt | `payment.approve` | Không duyệt giao dịch do chính mình tạo |
-| Thực thi thanh toán | Dịch vụ thanh toán | `payment.execute` | Chỉ giao dịch đã duyệt, có bằng chứng |
-| Kiểm toán | Auditor | `payment.audit.read` | Read-only, không sửa/xóa chứng từ |
+| Create payment request | Requester | `payment.create` | Correct unit and request limit |
+| Review supporting documents | Reviewer | `payment.review` | Cannot edit source documents themselves |
+| Approve | Assigned approver | `payment.approve` | Cannot approve transactions they created |
+| Execute payment | Payment service | `payment.execute` | Only approved transactions, with evidence |
+| Audit | Auditor | `payment.audit.read` | Read-only, cannot edit/delete records |
 
-**Separation of Duties (SoD)** không chỉ là cấm gán hai role xung đột. Với workflow, cần kiểm tra trên **từng đối tượng giao dịch**: ai tạo, ai sửa, ai kiểm tra và ai duyệt. Một người chuyển role vẫn không nên tự duyệt một giao dịch họ đã tạo từ phiên trước.
+**Separation of Duties (SoD)** is not just prohibiting two conflicting roles from being assigned together. For workflows, checks must occur on **each transaction object**: who created, who edited, who reviewed, and who approved. Someone who changed roles still should not self-approve a transaction they created in an earlier session.
 
-Phân biệt:
+Distinguish:
 
-- **Static SoD (SSD):** hạn chế gán đồng thời các role xung đột.
-- **Dynamic SoD (DSD):** hạn chế kích hoạt đồng thời những role trong phiên/ngữ cảnh.
-- **Object/workflow SoD:** hạn chế thao tác trên **tài nguyên và lịch sử nhiệm vụ** cụ thể.
+- **Static SoD (SSD):** restricts simultaneous assignment of conflicting roles.
+- **Dynamic SoD (DSD):** restricts simultaneous activation of roles in a session/context.
+- **Object/workflow SoD:** restricts operations on a specific **resource and task history**.
 
-Với hệ thống không hỗ trợ DSD, có thể cần kiểm soát tại **PDP/PEP**, phê duyệt theo nhiệm vụ và quyền JIT. Không nên đặt tên rule “SoD” rồi tin rằng ứng dụng đã thực thi.
+For systems lacking native DSD, controls may be needed at **PDP/PEP**, task approvals, and JIT grants. Never name a rule "SoD" and assume the application enforces it.
 
-## 9. Quyền theo nhiệm vụ trong Joiner
+## 9. Task-based privileges in Joiner
 
-Ở giai đoạn **Joiner**, doanh nghiệp thường cần chuẩn bị tài khoản trước ngày nhận việc. Nhưng **tài khoản tồn tại sớm không đồng nghĩa quyền nghiệp vụ được kích hoạt sớm**.
+In the **Joiner** stage, enterprises often need to prepare accounts before the start date. However, **an account existing early does not mean business permissions should be active early**.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. HRIS xác nhận người, quan hệ, ngày bắt đầu và ID nhân sự ổn định.
-2. IAM liên kết `identityId` với account tại IdP và ứng dụng; không chỉ dựa vào email có thể thay đổi.
-3. Gán **role nền tảng** đúng chức năng nếu đủ căn cứ, theo phê duyệt và thời điểm hiệu lực.
-4. Phân công **task thực tế** qua workflow hoặc hệ thống nghiệp vụ.
-5. Cấp thêm quyền theo nhiệm vụ khi task có người được giao, scope và thời hạn.
-6. IdP/SSO xác thực; PEP kiểm tra quyền theo nhiệm vụ ở ứng dụng.
-7. Đối soát quyền quan sát và quyền hiệu lực tại từng đích.
+1. HRIS confirms person, engagement, start date, and stable employee ID.
+2. IAM links `identityId` to accounts in IdP and applications; do not rely solely on mutable email.
+3. Assign **baseline roles** matching job function if justified, per approval and effective time.
+4. Assign **actual tasks** via workflow or business systems.
+5. Grant additional task-based privileges when a task has an assignee, scope, and deadline.
+6. IdP/SSO authenticates; PEP checks task-based privileges in the application.
+7. Reconcile observed and effective permissions at each target.
 
-Ví dụ nhân viên mới được phân công xử lý hồ sơ hỗ trợ từ ngày 01/12. Trước giờ bắt đầu, họ có thể hoàn tất enrollment MFA nhưng **không được truy cập dữ liệu khách hàng**. Sau khi bắt đầu, role `support-agent` chỉ cho phép sử dụng chức năng; quyền xem hồ sơ cụ thể còn dựa vào ticket được giao.
+For example, a new hire is assigned to handle support cases starting Dec 01. Before start time, they can complete MFA enrollment yet **must not access customer data**. After start time, role `support-agent` only enables the feature; viewing a specific customer record still depends on assigned tickets.
 
-**Không giải quyết chậm provisioning bằng cách cấp vai trò admin cho Joiner.** Nếu thiếu quyền thực sự cần thiết, xác định nguyên nhân từ dữ liệu HR, policy, role mapping hoặc connector, rồi sửa ở lớp đúng.
+**Do not solve provisioning delays by giving a Joiner an admin role.** If truly needed permissions are missing, find the root cause in HR data, policy, role mapping, or connectors, and fix the right layer.
 
-## 10. Quyền theo nhiệm vụ trong Mover
+## 10. Task-based privileges in Mover
 
-**Mover** là thay đổi vai trò, dự án, đơn vị, người quản lý hoặc tư cách làm việc. Một người có thể hoàn thành nhiệm vụ cũ, chuyển sang nhiệm vụ mới và vẫn giữ các grant đã cấp trước đó nếu không có quy trình thu hồi.
+**Mover** is a change in role, project, unit, manager, or worker type. Someone can finish old tasks, move to new ones, and still keep previously issued grants if there is no revocation workflow.
 
-Ví dụ An chuyển từ **Customer Support** sang **Quality Audit**:
+Example: An transfers from **Customer Support** to **Quality Audit**:
 
-| Thành phần | Trước Mover | Sau Mover |
+| Component | Before Mover | After Mover |
 | --- | --- | --- |
-| Role cơ sở | `support-agent` | `audit-reader` |
-| Ticket đang xử lý | Được phân công | Cần bàn giao hoặc kết thúc |
-| Quyền sửa ticket | Trong ticket được giao | Gỡ khi không còn nhiệm vụ |
-| Quyền đọc báo cáo | Chưa có | Cấp theo nhiệm vụ audit |
-| Quyền dữ liệu nhạy cảm | Theo scope hỗ trợ | Chỉ scope kiểm toán được duyệt |
-| Session/token | Có thể chứa claims cũ | Phải xử lý theo chính sách thu hồi |
+| Base role | `support-agent` | `audit-reader` |
+| In-progress tickets | Assigned | Must be handed over or closed |
+| Ticket edit rights | Within assigned tickets | Removed once task ends |
+| Report read rights | Not yet granted | Granted per audit task |
+| Sensitive data rights | Support scope | Only approved audit scope |
+| Sessions/tokens | May contain old claims | Must follow revocation policy |
 
-Quy trình Mover cần:
+Mover workflow requirements:
 
-1. Xác minh sự kiện từ nguồn có thẩm quyền, phiên bản sự kiện và `effectiveAt`.
-2. Xác định **task nào còn thuộc trách nhiệm của người đó** và task nào phải bàn giao.
-3. Tính lại role, entitlement, scope và quyền JIT/ngoại lệ còn hợp lệ.
-4. Gỡ quyền nhiệm vụ cũ, kể cả quyền cấp trực tiếp, nested group và ngoại lệ chưa hết hạn.
-5. Cấp quyền mới đúng phạm vi, tránh thời điểm cùng lúc sở hữu hai quyền xung đột.
-6. Xử lý cache, session và token có thể chứa role cũ.
-7. Đối soát và xác minh người chuyển vai trò **không còn hành động được bằng quyền không hợp lệ**.
+1. Verify the event from an authoritative source, event version, and `effectiveAt`.
+2. Determine **which tasks still belong to that person** and which must be handed over.
+3. Recompute roles, entitlements, scopes, and valid JIT/exception grants.
+4. Remove old task permissions, including direct grants, nested groups, and unexpired exceptions.
+5. Grant new scoped permissions while avoiding simultaneous conflicting permissions.
+6. Handle caches, sessions, and tokens that may hold old roles.
+7. Reconcile and verify the transferee **can no longer act using invalid permissions**.
 
-### Bàn giao task không phải chuyển mọi đặc quyền
+### Handing over a task is not copying all privileges
 
-Nếu An bàn giao ticket cho Bình, Bình cần **những quyền để xử lý ticket đó**, không phải được sao chép tất cả role/permission của An. Hệ thống phải giữ nguồn gốc grant, cập nhật owner/assignee và chấm dứt quyền của An nếu không còn căn cứ.
+If An hands over a ticket to Binh, Binh needs **permissions to handle that ticket**, not a copy of all of An's roles/permissions. The system must preserve grant provenance, update owner/assignee, and end An's permissions if no justification remains.
 
-**Không nên tái cấp quyền dựa trên một sự kiện Mover cũ đến muộn** sau Leaver mới hơn. IAM cần dùng phiên bản nguồn/snapshot đáng tin và xử lý idempotent để tránh bật lại quyền đã bị thu hồi.
+**Do not re-grant permissions from a stale late-arriving Mover event** after a newer Leaver. IAM needs reliable source versioning/snapshots and idempotent handling to avoid re-enabling revoked rights.
 
-## 11. Quyền theo nhiệm vụ trong Leaver
+## 11. Task-based privileges in Leaver
 
-**Leaver** không chỉ làm mất một role hay gỡ một group. Nó làm kết thúc **căn cứ công việc** cho những quyền dựa trên quan hệ đã chấm dứt.
+**Leaver** does more than remove one role or group. It ends the **employment/work basis** for permissions tied to the terminated relationship.
 
-1. Nhận sự kiện Leaver có thẩm quyền, xác minh `identityId`, nguồn và thời điểm hiệu lực.
-2. Vô hiệu hóa/chặn đăng nhập mới tại IdP/directory theo chính sách.
-3. Kết thúc hoặc chuyển giao nhiệm vụ, task assignment, quyền JIT và ngoại lệ liên quan.
-4. Gỡ group, application role, entitlement và quyền trực tiếp ở ứng dụng qua SCIM/API hoặc thủ công có kiểm soát.
-5. Xem xét session, refresh token, access token và các đường đăng nhập local.
-6. Nếu người nghỉ việc quản lý secret kỹ thuật, chuyển owner và luân chuyển/thu hồi credential theo mức rủi ro.
-7. Đối soát từng đích, kiểm tra quyền hiệu lực và lưu audit.
+1. Receive authoritative Leaver event; verify `identityId`, source, and effective time.
+2. Disable/block new logins at IdP/directory per policy.
+3. Terminate or reassign tasks, task assignments, JIT privileges, and related exceptions.
+4. Remove groups, application roles, entitlements, and direct permissions in apps via SCIM/API or controlled manual steps.
+5. Review sessions, refresh tokens, access tokens, and local login paths.
+6. If the departing person managed technical secrets, transfer ownership and rotate/revoke credentials based on risk.
+7. Reconcile each target, verify effective permissions, and retain audit records.
 
-**Chỉ xóa task assignment trong hệ thống quản lý ticket không bảo đảm quyền API đã bị vô hiệu hóa.** Nếu ứng dụng đã cấp role trực tiếp khi mở ticket, cần gỡ role đó; nếu token còn hạn, phải biết chính sách thu hồi; nếu có session local, cần chặn theo cơ chế ứng dụng.
+**Deleting only the task assignment in the ticketing system does not guarantee API permissions are disabled.** If the app granted a direct role when opening the ticket, remove that role; if tokens remain unexpired, account for revocation policy; if local sessions exist, block them via app mechanisms.
 
-### Phải tránh hai cực đoan
+### Avoid two extremes
 
-- **Giữ mọi thứ:** tài khoản bị khóa nhưng secret, quyền ứng dụng hoặc token độc lập vẫn tồn tại.
-- **Xóa mọi thứ:** xóa nhầm account/dữ liệu phục vụ công việc, audit và nhiệm vụ còn cần được chuyển cho người khác.
+- **Keep everything:** account is locked, yet secrets, app permissions, or independent tokens remain.
+- **Delete everything:** accidentally deleting accounts/data needed for operations, audit, and tasks that still require handover.
 
-Thiết kế tốt **ngừng quyền cá nhân**, **bảo toàn dữ liệu theo chính sách** và **bàn giao công việc hợp lệ** mà không mang theo đặc quyền của người nghỉ việc.
+Good design **terminates personal access**, **preserves data per policy**, and **hands over legitimate work** without carrying over the departed person's privileges.
 
-## 12. Workload identity: cấp quyền máy theo đúng job
+## 12. Workload identity: granting machine permissions per job
 
-Nguyên tắc quyền theo nhiệm vụ áp dụng cả **service account, service principal, workload identity và OAuth client**.
+Task-based privilege also applies to **service accounts, service principals, workload identities, and OAuth clients**.
 
-Ví dụ job `report-sync-prod` chỉ cần đọc dữ liệu tổng hợp của `org-17` và ghi báo cáo cuối ngày. Nó không cần role quản trị tenant hoặc khả năng đọc dữ liệu nhân sự ngoài phạm vi.
+For example, job `report-sync-prod` only needs to read aggregated data for `org-17` and write end-of-day reports. It does not need a tenant-admin role or the ability to read out-of-scope HR data.
 
-| Nhu cầu workload | Quyền nên cấp | Không nên mặc định cấp |
+| Workload need | Recommended permission | Do not grant by default |
 | --- | --- | --- |
-| Đồng bộ báo cáo | `reports.read` và `reports.write` trên phạm vi được duyệt | `tenant.admin` |
-| Backup một database | Quyền backup/snapshot đúng database | Toàn quyền mọi database |
-| Deploy staging | Quyền deploy đúng namespace staging | Toàn quyền cụm production |
-| Gửi email thông báo | Chỉ chức năng gửi trong kênh/tenant cho phép | Đọc toàn bộ mailbox |
-| Tạo báo cáo theo lịch | Quyền ngắn hạn hoặc credential được quản lý | Secret cá nhân dùng chung vô thời hạn |
+| Sync reports | `reports.read` and `reports.write` on approved scope | `tenant.admin` |
+| Back up one database | Backup/snapshot rights on that exact database | Full rights across all databases |
+| Deploy staging | Deploy rights in the staging namespace | Full production cluster admin |
+| Send notification emails | Send-only capability in allowed channel/tenant | Read all mailboxes |
+| Generate scheduled reports | Short-lived rights or managed credentials | Shared personal secret indefinitely |
 
-**Client Credentials Grant** thể hiện quyền của **ứng dụng**, không phải bằng chứng một nhân viên đã đăng nhập. API phải phân biệt quyền application-only với quyền delegated user. Một backend có app-only token mạnh không được dùng quyền đó để bỏ qua authorization của người dùng đã phát lệnh — đây là nguy cơ *confused deputy*.
+A **Client Credentials Grant** represents **application** permissions, not proof that an employee logged in. APIs must distinguish application-only rights from delegated user rights. A backend holding a strong app-only token must not use those rights to bypass authorization for the user who triggered the request—this is the *confused deputy* risk.
 
-### Credential lifecycle cho máy
+### Machine credential lifecycle
 
-Mỗi workload cần:
+Each workload needs:
 
-- Owner/team và mục đích rõ ràng, có người chịu trách nhiệm.
-- Scope API/resource chính xác, tách dev/test/prod.
-- Secret/chứng chỉ/workload identity được bảo vệ; ưu tiên credential ngắn hạn hoặc cơ chế federation khi phù hợp.
-- Rotation/revocation có kiểm thử phụ thuộc.
-- Thời điểm hết hạn/decommission và bằng chứng thu hồi quyền.
-- Cảnh báo nếu credential không có owner hoặc còn hoạt động sau khi job ngừng.
+- A clear owner/team and purpose with accountability.
+- Exact API/resource scopes separating dev/test/prod.
+- Protected secrets/certificates/workload identities; prefer short-lived credentials or federation where suitable.
+- Tested rotation/revocation covering dependencies.
+- Expiration/decommission milestones and revocation evidence.
+- Alerts if a credential lacks an owner or remains active after job retirement.
 
-Khi nhân viên sở hữu workload nghỉ việc, **không tự xóa dịch vụ đang cần thiết**; cần chuyển owner, giới hạn quyền và luân chuyển bí mật mà người đó có thể biết.
+When a workload owner leaves, **do not automatically delete an essential service**; transfer ownership, tighten permissions, and rotate secrets the person may have known.
 
-## 13. Thiết kế grant theo nhiệm vụ và provenance
+## 13. Designing task-based grants and provenance
 
-Quyền theo nhiệm vụ chỉ được quản lý bền vững khi hệ thống biết **quyền phát sinh vì đâu** (*grant provenance*).
+Task-based privileges can be governed sustainably only when the system knows **why a permission exists** (*grant provenance*).
 
-Ví dụ một quyền `logs.read` có thể đến từ:
+For instance, `logs.read` may originate from:
 
-- Role cơ sở `platform-observer`;
+- Base role `platform-observer`;
 - Task `INC-482`;
-- Ngoại lệ khẩn `BREAKGLASS-12` có hạn;
-- Quyền cấp trực tiếp từ admin ứng dụng;
-- Group lồng nhau tại directory.
+- Time-bound emergency exception `BREAKGLASS-12`;
+- Direct permission granted by an app admin;
+- Nested directory group.
 
-Nếu một task kết thúc nhưng quyền còn được role cơ sở cho phép, gỡ quyền đó toàn cục có thể làm người dùng mất khả năng làm nhiệm vụ khác. Ngược lại, nếu role cơ sở không cho phép, task kết thúc phải làm mất **căn cứ cấp tạm**.
+If a task ends while the base role still grants the permission, deleting it globally may break other duties. Conversely, if the base role does not grant it, closing the task must remove that **temporary grant basis**.
 
-Một mô hình ghi nhận cấp quyền:
+An illustrative grant record model:
 
 ```yaml
 grantId: grant-6042
@@ -413,31 +413,31 @@ validUntil: "2026-12-01T04:30:00Z"
 status: ACTIVE
 ```
 
-**Tình trạng `ACTIVE` trong bản ghi IAM không chứng minh token/permission đã hiện thực đúng ở đích.** Cần lưu trạng thái provisioning và readback riêng nếu yêu cầu bảo đảm thu hồi cao.
+**An `ACTIVE` status in an IAM record does not prove tokens/permissions are properly realized at the target.** Track provisioning state and readback separately when high revocation assurance is required.
 
-### Gỡ quyền theo căn cứ, không theo suy đoán
+### Remove permissions by basis, not guesswork
 
-Khi task hết hạn:
+When a task expires:
 
-1. Đánh dấu căn cứ `TASK` không còn hợp lệ.
-2. Tính lại **tập entitlement mong đợi** từ **tất cả căn cứ còn hợp lệ**.
-3. Đối chiếu với entitlement thực tế.
-4. Thu hồi phần **không còn bất kỳ căn cứ hợp lệ nào**.
-5. Kiểm tra session/token và xác minh kết quả tại đích.
+1. Mark the `TASK` basis as no longer valid.
+2. Recompute the **expected entitlement set** across **all remaining valid bases**.
+3. Compare against actual entitlements.
+4. Revoke what **no longer has any valid basis**.
+5. Check sessions/tokens and verify outcomes at the target.
 
-Cách này tránh lỗi “gỡ một task thì gỡ luôn quyền cần cho role khác” và lỗi ngược lại “task kết thúc nhưng quyền cấp trực tiếp không bị thu hồi”.
+This avoids both "closing one task deletes rights needed by another role" and "task ended yet direct permissions were never revoked."
 
-## 14. Đối soát Desired, Observed và Effective Access
+## 14. Reconciling Desired, Observed, and Effective Access
 
-Ba khái niệm cần phân biệt:
+Three states must be distinguished:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| **Desired access** | Quyền **được phép có** theo công việc, policy, thời điểm, phê duyệt | An chỉ được `logs.read` ở staging đến 11:30 |
-| **Observed access** | Quyền/account/role **được ghi nhận** tại hệ thống đích | Nhóm `staging-operators` vẫn chứa An |
-| **Effective access** | Hành động mà chủ thể **thực sự có thể thực hiện** với phiên/token hiện tại | An vẫn restart service dù task đã đóng |
+| **Desired access** | Permissions **allowed** by task, policy, time, and approval | An only has `logs.read` in staging until 11:30 |
+| **Observed access** | Permissions/accounts/roles **recorded** at the target system | Group `staging-operators` still contains An |
+| **Effective access** | Actions the principal **can actually execute** with current sessions/tokens | An can still restart services even though the task closed |
 
-Một bản ghi trạng thái mẫu:
+Sample status record:
 
 ```yaml
 identityId: iam-user-1042
@@ -457,9 +457,9 @@ finding:
   severity: HIGH
 ```
 
-Ở đây quyền đã hết thời gian nhưng vẫn có hiệu lực. Không được đóng nhiệm vụ thu hồi chỉ vì đã ghi một request `removeGroupMember` mà chưa xác minh thay đổi đã đến đích.
+Here, the permission expired yet remains effective. Never close a revocation task just because a `removeGroupMember` request was sent without verifying the change reached the target.
 
-### Giả mã reconciliation
+### Reconciliation pseudocode
 
 ```text
 reconcileTaskPrivileges(identityId, asOf):
@@ -490,79 +490,79 @@ reconcileTaskPrivileges(identityId, asOf):
     recordAuditWithoutSecrets()
 ```
 
-Đây là **giả mã học tập**, không phải mã production. Triển khai thật cần xử lý phân trang, sự kiện đến muộn, phiên bản nguồn, concurrency, role hierarchy, quyền của ứng dụng khác sở hữu, cache, loại resource, phạm vi API và trách nhiệm xử lý ngoại lệ.
+This is **educational pseudocode**, not production code. Real implementations must handle pagination, late-arriving events, source versioning, concurrency, role hierarchies, permissions owned by other apps, caching, resource types, API scopes, and exception ownership.
 
-### Dữ liệu thiếu không đồng nghĩa “không còn nhiệm vụ”
+### Missing data does not mean "no tasks remain"
 
-Nếu connector đọc thiếu một trang kết quả hoặc task service timeout, IAM không nên tự suy tất cả grant phải bị xóa hoặc được phép giữ nguyên vô thời hạn mà không cảnh báo. Cần **phân biệt trạng thái không xác định với trạng thái hợp lệ**. Đặc biệt, Leaver khẩn cấp có sự kiện xác thực phải có đường chặn an toàn theo chính sách, không phụ thuộc batch đối soát đang lỗi.
+If a connector misses a result page or the task service times out, IAM must neither assume all grants should be deleted nor let them stay indefinitely without alerting. **Distinguish unknown state from valid state.** In particular, urgent verified Leavers must have a safe blocking path per policy, independent of a failing batch reconciliation job.
 
-## 15. Quyền theo nhiệm vụ và token/session còn hiệu lực
+## 15. Task-based privileges and still-valid tokens/sessions
 
-Một quyền có thể đã bị gỡ khỏi group nhưng **access token tự chứa** được phát trước đó vẫn còn hạn. Nếu API chỉ kiểm tra chữ ký và `exp` mà không cập nhật trạng thái quyền, người dùng vẫn có thể thực hiện action cũ.
+A permission may already be removed from a group, yet a previously issued **self-contained access token** remains unexpired. If the API only verifies signature and `exp` without checking current permission status, the user can still perform the old action.
 
-Những lựa chọn cần đánh giá theo rủi ro:
+Risk-appropriate options to evaluate:
 
-- Token thời hạn ngắn với quyền nhạy cảm.
-- Introspection hoặc kiểm tra trạng thái session/quyền ở server khi cần.
-- Invalidation cache và session version khi grant hết hạn.
-- Kiểm tra task assignment **tại request**, đặc biệt với action ghi/phê duyệt.
-- Revocation hoặc denylist theo khả năng hệ thống.
-- JIT/PAM với điểm thực thi được kiểm soát và cơ chế kết thúc phiên.
+- Short-lived tokens for sensitive privileges.
+- Introspection or server-side session/permission status checks where needed.
+- Cache invalidation and session versioning upon grant expiration.
+- Checking task assignments **at request time**, especially for write/approve actions.
+- Revocation or denylists as supported by the system.
+- JIT/PAM with controlled enforcement points and session termination.
 
-**Không có một TTL phổ quát**. Quyền đọc log staging có thể có mức rủi ro khác quyền chuyển tiền production. Tổ chức phải định nghĩa SLA thu hồi và kiểm chứng **thời gian quyền thực sự biến mất**.
+**There is no universal TTL.** Staging log reading carries different risk from production funds transfer. Organizations must define revocation SLAs and verify **how long permissions actually remain usable**.
 
-### Logout không thay thế deprovisioning
+### Logout does not replace deprovisioning
 
-Federated logout ở IdP có thể kết thúc phiên SSO, nhưng không tự gỡ role trực tiếp hoặc chặn mọi API token tại ứng dụng. Ngược lại, SCIM `active=false` không bảo đảm mọi session đã kết thúc. Quyền theo nhiệm vụ cần được thực thi tại **ứng dụng và API**, phối hợp IdP/SSO, provisioning và session management.
+Federated logout at the IdP can end an SSO session, yet does not automatically remove direct roles or block all API tokens in applications. Conversely, SCIM `active=false` does not guarantee all sessions terminated. Task-based privileges must be enforced at **applications and APIs**, coordinating IdP/SSO, provisioning, and session management.
 
-## 16. Khi nào cần ngoại lệ và break-glass?
+## 16. When are exceptions and break-glass needed?
 
-Có trường hợp sự cố production buộc một người thực hiện tác vụ chưa nằm trong role thường ngày. Hệ thống có thể hỗ trợ **break-glass** hoặc đặc quyền JIT khẩn, nhưng ngoại lệ phải **có chủ đích và có hạn**.
+Production incidents sometimes force someone to perform a task outside their routine role. Systems can support **break-glass** or emergency JIT privileges, provided exceptions are **deliberate and time-bound**.
 
-Một ngoại lệ nên có:
+An exception should include:
 
-- Danh tính được xác minh và phương thức xác thực mạnh.
-- Mục đích/ticket sự cố cụ thể và owner chịu trách nhiệm.
-- Scope hành động/tài nguyên nhỏ nhất có thể.
-- Lý do vượt quy trình thông thường, người phê duyệt hoặc cơ chế khẩn được duyệt trước.
-- Thời hạn ngắn, tự kết thúc hoặc có đường thu hồi nhanh.
-- Ghi audit, cảnh báo sử dụng và review sau sự cố.
-- Cơ chế chặn các hành động ngoài phạm vi ngay cả khi đang ở chế độ khẩn.
+- Verified identity and strong authentication.
+- Specific incident purpose/ticket and accountable owner.
+- Narrowest possible action/resource scope.
+- Justification for bypassing standard flow, plus approver or pre-approved emergency mechanism.
+- Short duration, auto-expiry, or fast revocation path.
+- Audit logging, usage alerts, and post-incident review.
+- Mechanisms blocking out-of-scope actions even during emergency mode.
 
-**Break-glass không phải “tắt kiểm soát truy cập”.** Một tài khoản toàn quyền dùng chung không xác định được người thực hiện, không có hạn và không ghi log là rủi ro lớn. Ngoại lệ nên được thiết kế để hỗ trợ cứu sự cố nhưng vẫn giữ khả năng truy vết, giới hạn và thu hồi.
+**Break-glass is not "turning off access control."** A shared all-powerful account with no individual attribution, no expiration, and no logging poses major risk. Exceptions must support incident recovery while retaining traceability, bounds, and revocability.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cấp admin toàn ứng dụng cho một task nhỏ | Tăng tác động khi account bị chiếm | Quyền chi tiết theo action/resource |
-| Role bộ phận thay thế kiểm tra ticket | Đọc/sửa dữ liệu ngoài nhiệm vụ | Kết hợp role với task assignment và ABAC |
-| Quên gỡ quyền sau ticket | Quyền tồn dư | Grant có hạn, auto-expiry, readback |
-| Sao chép toàn bộ quyền người bàn giao | Privilege creep ở người nhận | Tính entitlement cần cho task |
-| Không kiểm tra người tạo/phê duyệt | Một người tự duyệt giao dịch | SoD trên tài nguyên và lịch sử workflow |
-| Chỉ giới hạn ở UI | API có thể gọi trực tiếp | PEP ở backend/API |
-| Tin dữ liệu do client gửi | Giả role, tenant hoặc task ID | PIP/nguồn thuộc tính đáng tin |
-| Gỡ role làm mất quyền còn căn cứ từ role khác | Gián đoạn hợp lệ | Tính lại desired state theo grant provenance |
-| Cache token/role quá lâu | Quyền Mover/Leaver vẫn sử dụng được | TTL/invalidation, kiểm tra trạng thái |
-| Mọi task đều tạo static role mới | Role explosion | Role cơ sở + điều kiện task |
-| Ngoại lệ không hạn và không owner | Quyền tạm thành vĩnh viễn | Approval, expiry, review, audit |
-| Chỉ đo connector success | Không thấy quyền hiệu lực còn sót | Đối soát observed/effective access |
-| Xóa account máy khi nhân viên sở hữu nghỉ việc | Gián đoạn dịch vụ | Chuyển owner và kiểm soát workload riêng |
-| Ghi secret hoặc dữ liệu nhạy cảm vào audit | Rò rỉ và tăng phạm vi sự cố | Redaction, phân quyền và thời hạn lưu |
+| Granting app-wide admin for a small task | Larger blast radius if account compromised | Granular permissions by action/resource |
+| Department role replacing ticket checks | Reading/editing out-of-task data | Combine roles with task assignments and ABAC |
+| Forgetting to revoke after ticket closes | Residual permissions | Time-bound grants, auto-expiry, readback |
+| Copying all permissions from handover sender | Privilege creep for recipient | Compute only entitlements needed for the task |
+| Not checking creator vs. approver | Self-approved transactions | SoD on resource and workflow history |
+| Restricting only in UI | API can be called directly | Backend/API PEP |
+| Trusting client-supplied data | Forged role, tenant, or task ID | Trusted PIP/attribute sources |
+| Removing a role deletes access justified by another role | Legitimate work disrupted | Recompute desired state from grant provenance |
+| Caching tokens/roles too long | Mover/Leaver rights stay usable | TTL/invalidation and status checks |
+| Creating a new static role per task | Role explosion | Base roles + task conditions |
+| Exceptions with no expiry or owner | Temporary access becomes permanent | Approval, expiry, review, audit |
+| Measuring only connector success | Residual effective access goes unseen | Reconcile observed/effective access |
+| Deleting machine accounts when human owner leaves | Service outage | Transfer owner and govern workload separately |
+| Logging secrets or sensitive data in audit | Data exposure and widened incident scope | Redaction, access control, and retention limits |
 
-## 18. Kiểm toán và chỉ số chất lượng
+## 18. Auditing and quality metrics
 
-Một quyền theo nhiệm vụ cần được giải thích được **vì sao tồn tại** và **khi nào chấm dứt**. Audit nên kết nối:
+A task-based privilege must be explainable regarding **why it exists** and **when it ends**. Audits should link:
 
-- `identityId` / workload principal ID ổn định;
-- `taskId`, mục đích và owner;
-- Requested actions, resource scope, môi trường;
-- Phê duyệt, policy version và SoD checks;
+- Stable `identityId` / workload principal ID;
+- `taskId`, purpose, and owner;
+- Requested actions, resource scope, environment;
+- Approvals, policy version, and SoD checks;
 - Requested/approved/validFrom/validUntil timestamps;
-- Provisioning, enforcement, revocation và verification outcomes;
-- Correlation ID phục vụ điều tra, nhưng **không lộ token hay secret**.
+- Provisioning, enforcement, revocation, and verification outcomes;
+- Correlation ID for investigation, **without exposing tokens or secrets**.
 
-Ví dụ bản ghi audit tối giản:
+Minimal illustrative audit record:
 
 ```yaml
 eventId: task-access-0098
@@ -579,110 +579,110 @@ enforcement: BLOCKED
 correlationId: request-8fb2
 ```
 
-**Không lưu mật khẩu, refresh/access token, client secret, cookie hoặc payload nghiệp vụ nhạy cảm** vào audit. Có thể giữ tham chiếu resource và reason code, kèm chính sách phân quyền và thời hạn lưu.
+**Never store passwords, refresh/access tokens, client secrets, cookies, or sensitive business payloads** in audit logs. Keep resource references and reason codes with access-controlled storage and retention policies.
 
-| Chỉ số | Phản ánh |
+| Metric | Reflects |
 | --- | --- |
-| Tỷ lệ task có owner, scope, expiry | Chất lượng căn cứ cấp quyền |
-| Tỷ lệ grant tạm hết hạn nhưng vẫn active tại đích | Residual privilege |
-| Thời gian từ task close đến verified revoke | Tốc độ thu hồi thực tế |
-| Số quyền admin thường trực so với JIT | Mức giảm standing privilege |
-| Số grant không có task/approval | Quyền mồ côi hoặc không giải thích được |
-| Tỷ lệ Mover giữ quyền nhiệm vụ cũ | Privilege creep |
-| Leaver còn session/token hoặc role đích | Offboarding chưa hoàn tất |
-| SoD conflicts bị chặn | Hiệu quả kiểm soát nhiệm vụ |
-| Tỷ lệ request denied vì sai scope | Phát hiện sử dụng quyền ngoài nhiệm vụ |
-| Tỷ lệ quyền được cấp nhưng không dùng | Cơ hội thu hẹp role hoặc grant |
-| Thời gian phê duyệt và hoàn thành task | Đảm bảo least privilege không vô tình cản trở vận hành |
+| Share of tasks with owner, scope, expiry | Quality of grant justification |
+| Share of expired temporary grants still active at target | Residual privilege |
+| Time from task close to verified revoke | Actual revocation speed |
+| Standing admin rights vs. JIT | Reduction in standing privilege |
+| Grants without task/approval | Orphaned or unexplained access |
+| Share of Movers retaining old task rights | Privilege creep |
+| Leavers with active sessions/tokens or target roles | Incomplete offboarding |
+| SoD conflicts blocked | Effectiveness of task separation controls |
+| Rate of requests denied for wrong scope | Detection of out-of-task usage |
+| Granted but unused permissions | Opportunity to narrow roles or grants |
+| Approval and task completion latency | Ensuring least privilege does not block operations |
 
-**Không chỉ đếm số quyền đã thu hồi**. Thu hồi một quyền không dùng có thể ít giá trị hơn vô hiệu hóa một token vẫn cho phép sửa production. Đánh giá theo **rủi ro, phạm vi dữ liệu, mức đặc quyền và khả năng truy cập thực tế**.
+**Do not count only the number of revoked permissions.** Revoking an unused right may matter far less than invalidating a token that can still alter production. Evaluate by **risk, data scope, privilege level, and actual reachability**.
 
-## 19. Tình huống xuyên suốt: Hỗ trợ khách hàng và sự cố production
+## 19. End-to-end scenario: Customer support and production incident
 
-Giả sử doanh nghiệp có IdP trung tâm, CRM, hệ thống ticket, OrderAPI và dịch vụ báo cáo. Nhân viên **An** ban đầu làm hỗ trợ khách hàng, sau đó chuyển sang giám sát chất lượng.
+Suppose an enterprise runs a central IdP, CRM, ticketing system, OrderAPI, and reporting service. Employee **An** starts in Customer Support and later moves to Quality Audit.
 
-### Giai đoạn 1 — Joiner
+### Phase 1 — Joiner
 
-HR xác nhận An bắt đầu lúc 09:00. IAM provision account và role `support-agent`, nhưng dữ liệu khách hàng chỉ có thể đọc nếu ticket được giao. Khi ticket `SUP-204` được gán cho An, PEP cho xem một số trường của khách hàng liên quan. An **không có quyền export toàn bộ CRM**.
+HR confirms An starts at 09:00. IAM provisions the account and role `support-agent`, yet customer data can be read only if a ticket is assigned. When ticket `SUP-204` is assigned to An, the PEP allows viewing selected fields of the linked customer. An **has no permission to export the whole CRM**.
 
-### Giai đoạn 2 — Xử lý hoàn tiền
+### Phase 2 — Refund handling
 
-An được giao đề xuất hoàn tiền cho đơn `ORD-782`. Task cho `refund.request.create` nhưng **không cho `refund.execute`**. Một nhân viên khác có quyền phê duyệt thực hiện bước kế tiếp sau khi kiểm tra SoD.
+An is assigned to propose a refund for order `ORD-782`. The task grants `refund.request.create` but **not `refund.execute`**. Another authorized approver handles the next step after SoD checks.
 
-### Giai đoạn 3 — Hỗ trợ sự cố kỹ thuật
+### Phase 3 — Technical incident support
 
-An được cử hỗ trợ đọc log OrderAPI trong 45 phút. PAM/JIT cấp `logs.read` cho `staging/cluster-02` sau phê duyệt. An không được restart production. Sau khi ticket đóng, hệ thống gỡ quyền tạm và đọc lại trạng thái ở đích.
+An is assigned to help read OrderAPI logs for 45 minutes. PAM/JIT grants `logs.read` for `staging/cluster-02` upon approval. An cannot restart production. Once the ticket closes, the system removes the temporary grant and reads back target state.
 
-### Giai đoạn 4 — Mover
+### Phase 4 — Mover
 
-An chuyển sang Quality Audit. Role `support-agent` kết thúc, task còn mở được bàn giao cho Bình. IAM cấp `audit-reader` theo căn cứ mới, gỡ quyền sửa ticket và những grant JIT đã hết hạn. API không được tiếp tục chấp nhận role cũ chỉ vì token còn claim trước Mover.
+An moves to Quality Audit. Role `support-agent` ends, and open tickets are handed over to Binh. IAM grants `audit-reader` under the new justification, removes ticket edit permissions, and terminates expired JIT grants. APIs must not keep accepting old roles merely because a token holds pre-Mover claims.
 
-### Giai đoạn 5 — Leaver
+### Phase 5 — Leaver
 
-HR phát Leaver lúc 17:00. IdP chặn xác thực mới, IAM kết thúc assignment và entitlement liên quan, ứng dụng xử lý session/token theo chính sách. Các task đang xử lý được chuyển người phụ trách chứ không giữ quyền An để “đỡ gián đoạn”. Hồ sơ chỉ hoàn tất khi có **bằng chứng thu hồi ở từng đích quan trọng**.
+HR emits Leaver at 17:00. IdP blocks new sign-ins, IAM terminates related assignments and entitlements, and apps handle sessions/tokens per policy. In-progress tasks are reassigned rather than keeping An's access alive "to avoid disruption." Records close only with **revocation evidence across key targets**.
 
-### Tổng hợp quyết định
+### Decision summary
 
-| Tình huống | Quyền cần thiết | Kết quả mong đợi |
+| Scenario | Needed permission | Expected outcome |
 | --- | --- | --- |
-| An đọc ticket được giao khi ACTIVE | `ticket.read.assigned` | Permit |
-| An đổi ticket ID sang ticket của người khác | Không có căn cứ | Deny |
-| An đề xuất hoàn tiền theo task | `refund.request.create` | Permit nếu đủ điều kiện |
-| An tự thực thi hoàn tiền | Không có quyền phê duyệt/thực thi | Deny |
-| An đọc log staging trong cửa sổ JIT | `logs.read` đúng scope | Permit |
-| An restart production bằng grant log | Không nằm trong task | Deny |
-| Ticket JIT đã hết hạn | Grant không còn hợp lệ | Deny và kiểm chứng revoke |
-| Sau Mover, An sửa ticket Support cũ | Không còn assignment | Deny |
-| Sau Leaver, An dùng token cũ | Căn cứ quan hệ đã hết | Chặn theo SLA và cơ chế API |
+| An reads assigned ticket while ACTIVE | `ticket.read.assigned` | Permit |
+| An swaps ticket ID to another user's ticket | No basis | Deny |
+| An proposes refund per task | `refund.request.create` | Permit if conditions met |
+| An self-executes refund | No approval/execution permission | Deny |
+| An reads staging logs inside JIT window | Scoped `logs.read` | Permit |
+| An restarts production using log grant | Outside task | Deny |
+| JIT ticket expired | Grant no longer valid | Deny and verify revocation |
+| After Mover, An edits old Support ticket | No remaining assignment | Deny |
+| After Leaver, An uses old token | Relationship basis ended | Blocked per SLA and API mechanism |
 
-## 20. Checklist thiết kế quyền theo nhiệm vụ
+## 20. Task-based privilege design checklist
 
-1. Nhiệm vụ có **ID, owner, người được giao và nguồn phê duyệt đáng tin** không?
-2. Đã mô tả chính xác **action, resource, scope và môi trường** chưa?
-3. Có giới hạn **validFrom/validUntil** hoặc sự kiện đóng nhiệm vụ không?
-4. Role cơ sở có thật sự cần quyền đặc quyền thường trực không, hay nên dùng JIT/PAM?
-5. Có kiểm tra **SoD** ở mức role và dữ liệu nghiệp vụ không?
-6. API/PEP có ngăn request đổi tài nguyên hoặc tenant trái phạm vi không?
-7. Các thuộc tính quyết định có đến từ PIP/nguồn đáng tin, không do caller tự khai không?
-8. IdP/SSO, SCIM/API và ứng dụng có ánh xạ identity ID ổn định không?
-9. Khi task được bàn giao, người cũ có bị thu hồi quyền và người mới chỉ nhận quyền cần thiết không?
-10. Mover có tính lại quyền, xử lý grant trực tiếp, token và cache cũ không?
-11. Leaver có chặn account, kết thúc task, xử lý session/token và kiểm chứng tại đích không?
-12. Workload identity có owner, scope API và credential lifecycle riêng không?
-13. Có theo dõi **desired–observed–effective access** và xử lý trạng thái chưa xác minh không?
-14. Có audit đủ giải thích mục đích/approval/thời hạn mà không ghi secret không?
-15. Có kiểm thử trực tiếp những hành động bị cấm, không chỉ kiểm tra UI hay group membership không?
+1. Does the task have a **trusted ID, owner, assignee, and approval source**?
+2. Are **action, resource, scope, and environment** precisely defined?
+3. Are **`validFrom`/`validUntil`** or task-closure triggers enforced?
+4. Do base roles truly need standing privileges, or should JIT/PAM be used?
+5. Is **SoD** checked at both role and business-record levels?
+6. Does API/PEP block requests substituting out-of-scope resources or tenants?
+7. Do decision attributes come from trusted PIPs/sources rather than caller input?
+8. Do IdP/SSO, SCIM/APIs, and apps map a stable identity ID?
+9. When a task is handed over, are the prior assignee's permissions revoked while the new assignee gets only needed access?
+10. Does Mover recompute permissions and clean up direct grants, old tokens, and caches?
+11. Does Leaver lock accounts, close tasks, handle sessions/tokens, and verify at targets?
+12. Do workload identities have their own owner, API scopes, and credential lifecycle?
+13. Are **desired–observed–effective access** tracked and unverified states handled?
+14. Do audits sufficiently explain purpose/approval/duration without logging secrets?
+15. Are forbidden actions directly tested, rather than checking only UI or group membership?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Câu 1.** Một nhân viên có role `support-agent`. Điều đó có nghĩa họ được xem mọi ticket và mọi hồ sơ khách hàng không?
+**Question 1.** An employee holds role `support-agent`. Does that mean they can view every ticket and every customer record?
 
-**Trả lời:** Không. Role có thể cho phép **loại chức năng**, còn quyền theo nhiệm vụ/ABAC phải giới hạn ticket được giao, tenant và trường dữ liệu cần thiết.
+**Answer:** No. A role may grant **functional capability**, while task-based/ABAC controls must restrict assigned tickets, tenant, and necessary fields.
 
-**Câu 2.** “Quyền theo nhiệm vụ” có nhất thiết phải là một mô hình kiểm soát truy cập tách biệt RBAC và ABAC không?
+**Question 2.** Must "task-based privileges" be a separate access control model from RBAC and ABAC?
 
-**Trả lời:** Không. Đây là nguyên tắc cấp và kiểm tra quyền gắn với công việc cụ thể; có thể triển khai bằng RBAC cho khả năng cơ sở, ABAC/PBAC cho phạm vi và JIT/PAM cho thời hạn đặc quyền.
+**Answer:** No. It is a principle of granting and checking permissions tied to specific tasks; it can be implemented with RBAC for baseline capabilities, ABAC/PBAC for scope, and JIT/PAM for privileged duration.
 
-**Câu 3.** Task hết hạn nhưng một user vẫn nằm trong nhóm admin ở ứng dụng. Đã hoàn tất thu hồi chưa?
+**Question 3.** A task expired, yet a user remains in an admin group inside the application. Is revocation complete?
 
-**Trả lời:** Chưa. Cần đối soát observed/effective access, gỡ grant không còn căn cứ và đánh giá session/token còn dùng được.
+**Answer:** No. Reconcile observed/effective access, remove unjustified grants, and evaluate usable sessions/tokens.
 
-**Câu 4.** Khi bàn giao ticket từ An sang Bình, có nên sao chép toàn bộ role của An cho Bình không?
+**Question 4.** When handing over a ticket from An to Binh, should all of An's roles be copied to Binh?
 
-**Trả lời:** Không. Chỉ cấp những quyền Bình cần cho ticket và nhiệm vụ mới; thu hồi quyền An nếu không còn căn cứ.
+**Answer:** No. Grant only the permissions Binh needs for the ticket and new duties; revoke An's permissions if no basis remains.
 
-**Câu 5.** Vì sao phải kiểm tra người tạo và người phê duyệt thanh toán dù đã có role phù hợp?
+**Question 5.** Why check creator and approver on a payment even when the approver already has the right role?
 
-**Trả lời:** Để thực thi Separation of Duties trên **giao dịch thực**, tránh một người tự tạo rồi tự duyệt, kể cả qua nhiều phiên hoặc sau Mover.
+**Answer:** To enforce Separation of Duties on **the actual transaction**, preventing one person from both creating and self-approving, even across sessions or after Mover.
 
-**Câu 6.** Workload dùng Client Credentials được cấp `report.write`. Có thể dùng token đó để duyệt yêu cầu thay mặt người dùng mà không kiểm tra quyền người dùng không?
+**Question 6.** A workload using Client Credentials has `report.write`. Can that token approve requests on behalf of a user without checking the user's permissions?
 
-**Trả lời:** Không. Quyền của workload không chứng minh quyền của nhân viên khởi tạo nghiệp vụ. Cần chống *confused deputy* và áp authorization đúng principal/ngữ cảnh.
+**Answer:** No. Workload permissions do not prove the initiating employee's authority. Prevent *confused deputy* issues and apply authorization to the right principal/context.
 
-**Câu 7.** IdP đã disable Leaver nhưng API còn nhận token cũ. Vậy có thể báo quyền đã được thu hồi hoàn toàn không?
+**Question 7.** IdP disabled a Leaver, yet an API still accepts an old token. Can access be reported as fully revoked?
 
-**Trả lời:** Không. Phải xác minh các đường truy cập thực tế, xử lý token/session theo chính sách và theo dõi thời gian tồn dư tại các API đích.
+**Answer:** No. Verify actual access paths, handle tokens/sessions per policy, and track residual windows at target APIs.
 
-## Kết luận
+## Conclusion
 
-**Quyền theo nhiệm vụ** biến nguyên tắc **Least Privilege** thành yêu cầu có thể triển khai: **đúng chủ thể, đúng việc, đúng hành động, đúng tài nguyên, đúng phạm vi và đúng thời hạn**. Role cơ sở giúp quản lý chức năng ổn định, còn task assignment, ABAC/PBAC, SoD và JIT/PAM thu hẹp quyền đến nhu cầu thực tế. Quyền chỉ thực sự được kiểm soát khi **PEP/API thực thi**, grant có provenance và expiry, session/token được quản lý phù hợp, và kết quả thu hồi được **đối soát tại đích**. Trong vòng đời **Joiner–Mover–Leaver**, cách tiếp cận này giúp cấp đủ quyền khi gia nhập, tránh tích lũy đặc quyền khi đổi nhiệm vụ và giảm **quyền truy cập tồn dư** sau khi người dùng hoặc workload không còn căn cứ sử dụng.
+**Task-based privileges** turn **Least Privilege** into actionable requirements: **right principal, right task, right action, right resource, right scope, and right duration**. Base roles manage stable capabilities, while task assignments, ABAC/PBAC, SoD, and JIT/PAM narrow permissions to actual need. Access is truly controlled only when **PEP/APIs enforce it**, grants carry provenance and expiry, sessions/tokens are properly governed, and revocations are **reconciled at targets**. In the **Joiner–Mover–Leaver** lifecycle, this approach provides sufficient onboarding access, prevents privilege creep across role changes, and reduces **residual access** once users or workloads no longer have justification.

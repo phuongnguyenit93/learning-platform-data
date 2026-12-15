@@ -1,83 +1,83 @@
-# Challenge issued event trong luồng khôi phục tài khoản
+# Challenge issued event in account recovery flows
 
-## 1. Sự kiện này xác nhận điều gì?
+## 1. What does this event confirm?
 
-Trong một hệ thống khôi phục theo kiến trúc hướng sự kiện, **challenge issued event** ghi nhận rằng dịch vụ có thẩm quyền đã tạo và lưu bền vững một thử thách xác minh cho một luồng khôi phục cụ thể. Những thành phần khác có thể dùng sự kiện để cập nhật tiến độ, lập kế hoạch gửi hoặc ghi nhận hoạt động an ninh.
+In an event-driven recovery architecture, a **challenge issued event** records that the authoritative service has created and durably stored a verification challenge for a specific recovery flow. Other components can use the event to update progress, schedule delivery, or record security activity.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Phát hành challenge là một bước thu thập bằng chứng trong quá trình lấy lại quyền kiểm soát tài khoản. Nó chưa chứng minh danh tính người yêu cầu và chưa cho phép thay đổi phương thức xác thực.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users may lose a password, MFA, passkey, or authentication device. Issuing a challenge is an evidence-collection step in regaining control of an account. It does not yet prove the requester's identity and does not yet permit changing authentication methods.
 
-Ví dụ, Linh yêu cầu đặt lại mật khẩu. Dịch vụ khôi phục chấp nhận phát hành một challenge qua địa chỉ khôi phục đã được ràng buộc với tài khoản. Sau khi giao dịch dữ liệu commit, sự kiện `recovery.challenge.issued` trở thành một sự thật đã xảy ra. Email có thể chưa được gửi tại thời điểm đó.
+For example, Linh requests a password reset. The recovery service approves issuing a challenge via the recovery address bound to the account. After the database transaction commits, the `recovery.challenge.issued` event becomes a fact that has occurred. The email might not have been sent yet at that moment.
 
-Contract của bài này dùng quy ước:
+This lesson's contract uses the convention:
 
 ```text
-ChallengeIssued = challenge đã được lưu bền vững ở trạng thái ISSUED,
-                  gắn với đúng luồng, chủ thể và mục đích,
-                  có thời hạn cùng điều kiện xác minh xác định.
+ChallengeIssued = challenge has been durably stored in the ISSUED state,
+                  bound to the right flow, subject, and purpose,
+                  with a defined lifetime and verification conditions.
 ```
 
-Đây là quy ước thiết kế cho ví dụ, không phải một tên sự kiện được mọi sản phẩm định nghĩa giống nhau. Khi tích hợp, các bên phải thống nhất ý nghĩa của `issued` và thời điểm tạo sự kiện.
+This is a design convention for the example, not an event name defined identically across all products. When integrating, parties must agree on the meaning of `issued` and when the event is created.
 
-## 2. Phân biệt yêu cầu, sự kiện và kết quả giao nhận
+## 2. Distinguishing requests, events, and delivery outcomes
 
-Một lệnh thể hiện việc cần làm; sự kiện mô tả việc đã xảy ra. Nhầm lẫn hai loại này khiến một thông điệp thông thường trở thành quyền reset hoặc tạo thêm challenge ngoài ý muốn.
+A command expresses work to be done; an event describes work that has happened. Confusing the two turns an ordinary message into reset authority or spawns unintended extra challenges.
 
-| Thông điệp hoặc trạng thái | Ý nghĩa trong ví dụ | Chưa thể kết luận |
+| Message or state | Meaning in the example | Cannot yet conclude |
 | --- | --- | --- |
-| `IssueRecoveryChallenge` | Yêu cầu dịch vụ xem xét phát hành challenge | Yêu cầu đã vượt qua policy |
-| `recovery.challenge.issued` | Challenge đã được ghi nhận sau commit | Kênh gửi đã hoạt động hoặc người dùng đã nhận |
-| `SendRecoveryChallenge` | Lệnh nội bộ gửi theo một kế hoạch đã được cấp quyền | Người nhận đã chứng minh quyền với tài khoản |
-| `ChallengeDeliveryAccepted` | Nhà cung cấp đã nhận yêu cầu gửi theo contract của họ | Email đã vào hộp thư hoặc SMS đã tới người dùng |
-| `ChallengeDelivered` | Có bằng chứng giao nhận theo contract của kênh | Người đang khôi phục là chủ tài khoản |
-| `ChallengeVerified` | Dịch vụ xác minh chấp nhận bằng chứng cho challenge | Toàn bộ điều kiện khôi phục đã hoàn tất |
-| `RecoveryCompleted` | Luồng đã hoàn thành hành động được phép | Mọi phiên cũ đã bị thu hồi nếu việc đó chưa được xác nhận riêng |
+| `IssueRecoveryChallenge` | Request for the service to consider issuing a challenge | That the request passed policy |
+| `recovery.challenge.issued` | Challenge was recorded after commit | That the delivery channel works or the user received it |
+| `SendRecoveryChallenge` | Internal command to send per an authorized delivery plan | That the recipient proved ownership of the account |
+| `ChallengeDeliveryAccepted` | Provider accepted the send request under their contract | That email reached the inbox or SMS reached the user |
+| `ChallengeDelivered` | Delivery evidence exists per the channel's contract | That the person recovering is the account owner |
+| `ChallengeVerified` | Verification service accepted evidence for the challenge | That all recovery conditions are complete |
+| `RecoveryCompleted` | Flow finished permitted actions | That all old sessions were revoked if not confirmed separately |
 
-Một receipt giao nhận không được biến thành `ChallengeVerified`. Một consumer phân tích số liệu nhận `ChallengeIssued` cũng không được cấp quyền gỡ MFA hoặc đăng ký passkey thay người dùng.
+A delivery receipt must not be turned into `ChallengeVerified`. An analytics consumer receiving `ChallengeIssued` must also not be granted authority to remove MFA or register a passkey on the user's behalf.
 
-Luồng khôi phục MFA hoặc passkey có thể yêu cầu nhiều loại bằng chứng, thời gian chờ và phê duyệt bổ sung. Không dùng tên sự kiện chung để ngầm hạ các yêu cầu đó xuống thành “đã gửi email là đủ”.
+MFA or passkey recovery flows may require multiple types of evidence, waiting periods, and additional approvals. Do not use a generic event name to implicitly downgrade those requirements to “sending an email is enough”.
 
-## 3. Điều kiện trước khi phát hành
+## 3. Preconditions before issuance
 
-Producer của sự kiện phải là dịch vụ sở hữu nghiệp vụ challenge hoặc một thành phần được ủy quyền rõ ràng. Một API gateway, ứng dụng di động hoặc nhân viên hỗ trợ không được tự công bố sự kiện như thể challenge đã được tạo hợp lệ.
+The producer of the event must be the service owning challenge business logic or an explicitly authorized component. An API gateway, mobile app, or support agent must not publish the event on their own as if a valid challenge were created.
 
-Trước khi tạo challenge, dịch vụ cần xác định:
+Before creating a challenge, the service must determine:
 
-- Luồng khôi phục, chủ thể đích, tenant và nguồn có thẩm quyền quản lý thông tin xác thực.
-- Mục đích cụ thể, chẳng hạn xác minh kênh cho `PASSWORD_RESET` hoặc một bước bằng chứng trong `MFA_RECOVERY`.
-- Kênh đã được policy chấp nhận, nguồn ràng buộc người nhận và các thay đổi kênh gần đây có liên quan.
-- Điều kiện rủi ro, giới hạn phát hành, thời gian chờ và ngân sách thử xác minh.
-- Quy tắc với challenge đang tồn tại: dùng lại theo policy, chờ, từ chối hoặc phát hành thế hệ mới.
+- The recovery flow, target subject, tenant, and authoritative source managing credentials.
+- The specific purpose, such as channel verification for `PASSWORD_RESET` or an evidence step in `MFA_RECOVERY`.
+- Policy-approved channels, recipient binding source, and relevant recent channel changes.
+- Risk conditions, issuance rate limits, cooldowns, and verification attempt budgets.
+- Rules for existing challenges: reuse per policy, wait, reject, or issue a new generation.
 
-Không gửi challenge tới một địa chỉ mới chỉ vì người gọi điền nó trong trường `recoveryEmail`. Việc chấp nhận hoặc thay kênh khôi phục là một quyết định nghiệp vụ riêng, cần bằng chứng và quyền phù hợp.
+Do not send a challenge to a new address merely because the caller filled it into a `recoveryEmail` field. Accepting or changing a recovery channel is a separate business decision requiring appropriate evidence and authorization.
 
-Đối với danh tính liên kết, dịch vụ phải tôn trọng nguồn có thẩm quyền. Một challenge cục bộ xác minh một bước của sản phẩm không tự cấp cho sản phẩm quyền thay mật khẩu hoặc xóa MFA tại nhà cung cấp danh tính bên ngoài.
+For federated identities, the service must respect the authoritative source. A local challenge verifying a product-specific step does not automatically grant the product authority to change passwords or remove MFA at an external identity provider.
 
-Phản hồi công khai cũng cần tách khỏi kết quả nội bộ. Cùng một thông báo “Nếu yêu cầu phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký” có thể dùng cho nhiều kết quả. Không xuất sự kiện nghiệp vụ giả cho tài khoản không tồn tại chỉ để làm giống đường xử lý thành công. Tính đồng nhất của phản hồi và chống lạm dụng cần được thiết kế trên bề mặt công khai. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị tránh dò tìm tài khoản và hạn chế yêu cầu tự động quá mức.
+Public responses must also be separated from internal outcomes. The same message “If the request matches, instructions will be sent through a registered channel” can be used for multiple outcomes. Do not emit fake business events for non-existent accounts just to mimic the success path. Response uniformity and anti-abuse controls must be designed on the public surface. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends avoiding account enumeration and limiting excessive automated requests.
 
-## 4. Vòng đời challenge khác vòng đời gửi
+## 4. Challenge lifecycle differs from delivery lifecycle
 
-Trong mô hình minh họa, challenge có các trạng thái nghiệp vụ sau:
+In the illustrative model, a challenge has the following business states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Ghi challenge và outbox rồi commit
-    ISSUED --> VERIFIED: Bằng chứng hợp lệ, cập nhật nguyên tử
-    ISSUED --> EXPIRED: Hết thời hạn
-    ISSUED --> REVOKED: Luồng bị hủy hoặc policy thu hồi
-    ISSUED --> SUPERSEDED: Được thay bằng thế hệ mới
+    [*] --> ISSUED: Write challenge and outbox then commit
+    ISSUED --> VERIFIED: Valid evidence, atomic update
+    ISSUED --> EXPIRED: Lifetime elapsed
+    ISSUED --> REVOKED: Flow canceled or policy revoked
+    ISSUED --> SUPERSEDED: Replaced by a new generation
 ```
 
-Các nhánh trong sơ đồ không phải danh sách bắt buộc cho mọi ứng dụng. Một hệ thống có thể lưu thêm trạng thái khóa do vượt số lần thử hoặc trạng thái chờ bằng chứng. Contract phải nêu rõ trạng thái nào còn cho phép xác minh.
+The branches in the diagram are not a mandatory list for every application. A system may store additional states such as locked due to exceeded attempts or awaiting evidence. The contract must state clearly which states still allow verification.
 
-Trạng thái gửi nên được quản lý riêng, ví dụ `PENDING`, `SENDING`, `ACCEPTED`, `UNCERTAIN`, `FAILED` hoặc `SKIPPED_STALE`. Gửi lỗi không đồng nghĩa người dùng đã xác minh sai. Gửi thành công cũng không thay challenge từ `ISSUED` thành `VERIFIED`.
+Delivery state should be managed separately, for example `PENDING`, `SENDING`, `ACCEPTED`, `UNCERTAIN`, `FAILED`, or `SKIPPED_STALE`. Delivery failure does not mean the user failed verification. Delivery success also does not change the challenge from `ISSUED` to `VERIFIED`.
 
-Khi gửi bị chậm, thời hạn không tự kéo dài. Nếu challenge được tạo lúc 10:00 và hết hạn lúc 10:10, việc consumer nhận sự kiện lúc 10:09 không tạo thêm mười phút hiệu lực. Có thể bỏ lần gửi khi thời gian còn lại không đủ cho trải nghiệm hợp lý, theo policy đã định.
+When delivery is delayed, the lifetime does not extend automatically. If a challenge is created at 10:00 and expires at 10:10, a consumer receiving the event at 10:09 does not create ten extra minutes of validity. Sending can be skipped when remaining time is insufficient for a reasonable experience, per defined policy.
 
-Việc hết hạn có hiệu lực ở bước kiểm tra bằng chứng ngay cả khi tác vụ nền chưa cập nhật cột trạng thái sang `EXPIRED`. Không đợi một sự kiện hết hạn mới từ chối token đã quá hạn.
+Expiration takes effect at the evidence-checking step even if a background job has not updated the state column to `EXPIRED`. Do not wait for an expiration event before rejecting an expired token.
 
-## 5. Contract sự kiện tối thiểu
+## 5. Minimal event contract
 
-Payload cần đủ để consumer hiểu và liên kết nghiệp vụ, nhưng không nên trở thành một gói chứa mọi dữ liệu của tài khoản. Ví dụ sau là contract nội bộ do bài học đề xuất; các ID đều là dữ liệu minh họa:
+The payload should be sufficient for consumers to understand and correlate business work, without becoming a bundle containing all account data. The following example is an internal contract proposed by the lesson; all IDs are illustrative data:
 
 ```json
 {
@@ -103,31 +103,31 @@ Payload cần đủ để consumer hiểu và liên kết nghiệp vụ, nhưng 
 }
 ```
 
-Thời hạn mười phút chỉ phục vụ ví dụ. Thời hạn thực tế phụ thuộc loại challenge, rủi ro, kênh, độ trễ và mức đảm bảo cần đạt.
+The ten-minute lifetime is purely illustrative. Actual lifetimes depend on challenge type, risk, channel, latency, and required assurance level.
 
-| Trường | Vai trò | Điều cần tránh |
+| Field | Role | What to avoid |
 | --- | --- | --- |
-| `eventId` | Nhận diện một sự kiện logic, giữ ổn định khi publish lại | Sinh ID mới cho mỗi retry của cùng sự kiện |
-| `eventType`, `schemaVersion` | Chọn contract và cách diễn giải | Dùng cùng phiên bản nhưng đổi ý nghĩa `issued` |
-| `producer` | Mô tả nguồn nghiệp vụ | Tin một chuỗi trong JSON thay cho xác thực nguồn phát |
-| `correlationId` | Liên kết dấu vết của luồng | Dùng nó như token truy cập hoặc khóa chống trùng duy nhất |
-| `causationId` | Chỉ ra lệnh hoặc thông điệp dẫn tới sự kiện | Coi ID có mặt là bằng chứng người gọi được cấp quyền |
-| `tenantId`, `aggregateId` | Định vị phạm vi và luồng khôi phục | Tra cứu chỉ bằng ID do client tùy ý chọn |
-| `aggregateVersion` | Biểu thị vị trí thay đổi trong aggregate | Dùng nó như thứ tự toàn cục của mọi tenant |
-| `challengeId`, `generation` | Phân biệt challenge và lần thay thế | Để sự kiện cũ làm sống lại challenge đã bị thay |
-| `purpose` | Ràng buộc loại bằng chứng đang thu thập | Dùng bằng chứng reset mật khẩu để cho phép gỡ MFA |
-| `issuedAt`, `expiresAt` | Nêu thời điểm nghiệp vụ và hạn đã quyết định | Tính lại hạn từ lúc consumer bắt đầu xử lý |
-| `policyVersion` | Hỗ trợ giải thích quyết định phát hành | Mặc định policy cũ vẫn đủ quyền cho mọi hành động sau này |
+| `eventId` | Identifies one logical event; kept stable on republish | Generating a new ID for each retry of the same event |
+| `eventType`, `schemaVersion` | Selects contract and interpretation | Reusing the same version while changing what `issued` means |
+| `producer` | Describes business origin | Trusting a JSON string instead of authenticating the producer |
+| `correlationId` | Correlates trace of the flow | Using it as an access token or sole deduplication key |
+| `causationId` | Points to the command or message leading to the event | Treating an ID's presence as proof the caller was authorized |
+| `tenantId`, `aggregateId` | Locates scope and recovery flow | Looking up solely by an arbitrary client-chosen ID |
+| `aggregateVersion` | Represents position of change in the aggregate | Using it as a global ordering across all tenants |
+| `challengeId`, `generation` | Distinguishes challenge and replacement generation | Letting an old event revive a superseded challenge |
+| `purpose` | Binds the type of evidence being collected | Using password-reset evidence to allow MFA removal |
+| `issuedAt`, `expiresAt` | States business time and decided expiration | Recalculating expiration from when the consumer starts processing |
+| `policyVersion` | Helps explain issuance decision | Assuming an old policy remains sufficient authority for all later actions |
 
-Không cần đưa account ID vào mọi sự kiện nếu `aggregateId` đã đủ cho consumer được cấp quyền tra cứu. Dù là ID mờ, các trường liên kết vẫn có thể tiết lộ hoạt động khôi phục và phải được phân loại dữ liệu, giới hạn truy cập và thời gian lưu.
+Account IDs do not need to appear in every event if `aggregateId` suffices for authorized consumers to look up. Even as opaque IDs, correlation fields can reveal recovery activity and must have data classification, access limits, and retention periods.
 
-## 6. Bí mật nằm ở đâu nếu không nằm trong event?
+## 6. Where do secrets live if not in the event?
 
-Không đưa OTP, token URL, backup code, khóa bí mật, cookie phiên hoặc giấy tờ xác minh vào sự kiện phát rộng. Một broker thường có nhiều bản sao, consumer, công cụ quan sát, kho lưu trữ và cơ chế replay. Quyền đọc sự kiện không nên đồng nghĩa quyền hoàn tất khôi phục.
+Do not put OTPs, URL tokens, backup codes, secret keys, session cookies, or verification documents into broadcast events. A broker typically has multiple replicas, consumers, observability tools, archives, and replay mechanisms. Permission to read events should not equate to permission to complete recovery.
 
-Đối với challenge có token hoặc mã bí mật, dịch vụ vẫn phải có cách giao bí mật tới kênh đã được chấp nhận. Chỉ lưu hash rồi kỳ vọng consumer khôi phục token từ hash là thiết kế không khả thi.
+For challenges with a token or secret code, the service still needs a way to deliver the secret to the approved channel. Storing only a hash and expecting a consumer to recover the token from the hash is an infeasible design.
 
-Một phương án cụ thể cho bài này là lưu kế hoạch gửi riêng trong cùng cơ sở dữ liệu giao dịch:
+One concrete approach for this lesson is storing a separate delivery plan in the same transactional database:
 
 ```text
 recovery_challenge
@@ -147,62 +147,62 @@ recovery_outbox
   event_type, schema_version, event_payload, publish_state
 ```
 
-`encrypted_delivery_payload` chứa phần tối thiểu cần cho việc giao challenge và được bảo vệ bằng cơ chế mã hóa có quản lý khóa. Dữ liệu xác minh lưu ở `recovery_challenge` không phải bản rõ của token. Với mã ngắn, không coi hash thông thường là đủ để chống vét cạn offline; có thể cần cơ chế kiểm chứng có khóa bí mật được bảo vệ cùng giới hạn thử online.
+`encrypted_delivery_payload` contains the minimum required to deliver the challenge and is protected by encryption with managed keys. Verification data stored in `recovery_challenge` is not plaintext token material. For short codes, do not treat an ordinary hash as sufficient against offline brute force; a keyed verification mechanism with protected keys and online attempt limits may be needed.
 
-Chỉ thành phần gửi chuyên trách được quyền lấy và giải mã kế hoạch. Quyền đó cần ràng buộc tenant, challenge, mục đích, kênh và thời hạn; biết `plan_id` hoặc đọc được event không đủ để truy cập. Mỗi bản mã cũng cần được ràng buộc với ngữ cảnh tương ứng, chẳng hạn bằng authenticated data trong cơ chế mã hóa phù hợp, để hạn chế tráo bản mã giữa các kế hoạch.
+Only the dedicated delivery component may fetch and decrypt the plan. That permission must bind tenant, challenge, purpose, channel, and lifetime; knowing `plan_id` or reading the event is not enough for access. Each ciphertext should also be bound to its corresponding context, such as via authenticated data in an appropriate encryption scheme, to prevent swapping ciphertexts across plans.
 
-Event tổng quát không cần mang `plan_id`. Consumer gửi được cấp quyền có thể yêu cầu dịch vụ kế hoạch tra cứu bằng bộ định danh đã xác thực trong sự kiện; dịch vụ tra cứu kiểm tra lại phạm vi và kế hoạch được phép. Consumer phân tích chỉ đọc metadata và không có đường lấy token.
+General events do not need to carry `plan_id`. Authorized delivery consumers can ask the plan service to look up by verified identifiers from the event; the lookup service re-verifies scope and eligible plans. Analytics consumers only read metadata and have no path to fetch tokens.
 
-Bản mã và các bản sao của nó vẫn là dữ liệu nhạy cảm. Cần vòng đời lưu trữ, giới hạn backup, phân quyền giải mã và quy trình hủy phù hợp. Không giữ vật liệu gửi lâu chỉ vì event có thời hạn lưu dài hơn.
+Ciphertexts and their copies remain sensitive data. They need retention lifecycles, backup limits, decryption authorization, and disposal procedures. Do not retain delivery material long-term merely because events have a longer retention period.
 
-Khuyến nghị token ngẫu nhiên đủ mạnh, dùng một lần, có hạn và lưu an toàn được nêu trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Cách phân tách event, dữ liệu xác minh và kế hoạch gửi ở trên là phương án thiết kế minh họa của bài học.
+Recommendations for strong random, single-use, time-limited, and securely stored tokens are described in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Separating events, verification data, and delivery plans above is this lesson's illustrative design approach.
 
-## 7. Tạo challenge và sự kiện bằng transactional outbox
+## 7. Creating challenges and events via transactional outbox
 
-Nếu ghi challenge rồi gọi broker riêng, có hai kiểu lỗi rõ ràng: cơ sở dữ liệu đã commit nhưng sự kiện bị mất; hoặc sự kiện đã phát trong khi dữ liệu nghiệp vụ bị rollback. [AWS Prescriptive Guidance về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) mô tả việc ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng giao dịch để xử lý bài toán ghi hai nơi.
+Writing a challenge and calling the broker separately yields two clear failure modes: the database commits while the event is lost; or the event is emitted while the business data rolls back. [AWS Prescriptive Guidance on transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) describes writing business changes and outbox records in the same transaction to solve the dual-write problem.
 
-Với mô hình lưu trữ của ví dụ, một lần phát hành đi theo trình tự:
+With the example's storage model, an issuance follows this sequence:
 
 ```text
 BEGIN DATABASE TRANSACTION
 
-  Nạp và kiểm tra luồng khôi phục trong đúng tenant.
-  Kiểm tra điều kiện phát hành và quyền với kênh đã chọn.
-  Bảo vệ quy tắc generation bằng khóa hoặc cập nhật có điều kiện.
-  Áp dụng quy tắc thay thế challenge cũ nếu có.
-  Tạo challenge, thời hạn và vật liệu kiểm chứng.
-  Tạo kế hoạch gửi với payload được mã hóa.
-  Ghi một ChallengeIssued vào outbox với eventId ổn định.
+  Load and validate recovery flow in the correct tenant.
+  Check issuance conditions and permission for the selected channel.
+  Protect generation rules with locking or conditional updates.
+  Apply supersession rules for old challenges if any.
+  Create challenge, lifetime, and verification material.
+  Create delivery plan with encrypted payload.
+  Write one ChallengeIssued into the outbox with a stable eventId.
 
 COMMIT
 
-Relay đọc bản ghi đã commit và publish tới broker.
+Relay reads committed records and publishes to the broker.
 ```
 
-Nếu cơ sở dữ liệu báo xung đột phiên bản hoặc một điều kiện bắt buộc thất bại, transaction không được để lại challenge hoặc event thành công một nửa. Relay chỉ nhìn thấy các bản ghi đã commit.
+If the database reports a version conflict or a mandatory check fails, the transaction must leave neither a partial challenge nor a partial event. The relay only sees committed records.
 
-Khóa mã hóa, quota bên ngoài hoặc công cụ đánh giá rủi ro không tự tham gia giao dịch cơ sở dữ liệu. Thiết kế phải xác định điểm kiểm tra, cách xử lý lỗi và tính nhất quán thực tế. Không gắn nhãn `@Transactional` rồi cho rằng mọi lời gọi từ xa cũng rollback cùng dữ liệu.
+Encryption keys, external quotas, or risk evaluation tools do not automatically participate in the database transaction. The design must define checkpoints, failure handling, and realistic consistency. Do not annotate `@Transactional` and assume every remote call also rolls back with the data.
 
-Nếu kế hoạch gửi nằm ở một kho khác, phương án một transaction ở trên không còn áp dụng nguyên vẹn. Cần thêm giao thức chuẩn bị hoặc điều phối có thể phục hồi, xử lý vật liệu mồ côi và trạng thái chưa sẵn sàng. Đặc biệt, không phát event với nghĩa “đã phát hành và có thể gửi” khi vật liệu gửi chưa được tạo thành công theo contract.
+If the delivery plan lives in another store, the single-transaction pattern above no longer applies directly. You need a preparation protocol or recoverable orchestration handling orphaned material and unready states. Specifically, do not emit an event meaning “issued and ready to send” when the delivery material has not been successfully created per contract.
 
-Outbox giúp giữ quan hệ giữa dữ liệu và sự kiện; nó không làm email trở thành một phần của transaction và không tự bảo đảm side effect bên ngoài xảy ra đúng một lần.
+The outbox preserves the relationship between data and events; it does not make email part of the transaction and does not itself guarantee external side effects happen exactly once.
 
-## 8. Giao nhận lặp và tính idempotent
+## 8. Redelivery and idempotency
 
-Relay có thể publish thành công rồi chết trước khi đánh dấu bản ghi đã gửi. Khi chạy lại, nó publish cùng `eventId`. Consumer cũng có thể xử lý xong rồi chết trước khi ACK. Vì vậy cần thiết kế để nhận lại cùng sự kiện mà không phát hành thêm challenge hoặc làm sai trạng thái.
+The relay can publish successfully and crash before marking the record as sent. When restarted, it publishes the same `eventId`. Consumers can also finish processing and crash before ACK. Thus, designs must handle receiving the same event again without issuing extra challenges or corrupting state.
 
-Cần phân biệt các phạm vi chống trùng sau:
+Distinguish the following deduplication scopes:
 
-| Phạm vi | Khóa minh họa | Mục tiêu |
+| Scope | Illustrative key | Goal |
 | --- | --- | --- |
-| Lệnh phát hành | Tenant, luồng, loại lệnh, khóa yêu cầu đã ràng buộc | Retry HTTP không tự tạo nhiều challenge |
-| Consumer nhận event | `consumer_name` và `event_id` | Cùng consumer không tạo nhiều việc nội bộ cho cùng event |
-| Tác vụ gửi | `plan_id` và mục đích gửi | Nhiều đường xử lý không gửi lại cùng một kế hoạch ngoài policy |
-| Yêu cầu tới nhà cung cấp | Khóa ổn định cho một tác dụng gửi logic | Tận dụng khả năng chống trùng của nhà cung cấp nếu có |
+| Issuance command | Tenant, flow, command type, bound request key | HTTP retries do not automatically create multiple challenges |
+| Consumer receiving event | `consumer_name` and `event_id` | Same consumer does not create multiple internal jobs for the same event |
+| Delivery task | `plan_id` and delivery purpose | Multiple processing paths do not resend the same plan outside policy |
+| Provider request | Stable key for one logical send effect | Leverage provider deduplication if available |
 
-Khóa yêu cầu phải gắn với nội dung nghiệp vụ. Nếu cùng khóa được dùng cho tài khoản, mục đích hoặc kênh khác, cần phát hiện xung đột thay vì trả lại kết quả không liên quan.
+Request keys must bind to business content. If the same key is reused for a different account, purpose, or channel, detect the conflict instead of returning an unrelated result.
 
-Một consumer có thể ghi inbox và tác vụ gửi vào cùng transaction cục bộ:
+A consumer can write the inbox and delivery job in the same local transaction:
 
 ```text
 BEGIN CONSUMER TRANSACTION
@@ -212,43 +212,43 @@ COMMIT
 ACK BROKER MESSAGE
 ```
 
-Nếu inbox đã tồn tại do một transaction trước đã commit, consumer có thể xác nhận thông điệp theo contract. Nếu transaction trước rollback, lần nhận lại vẫn phải được phép tạo công việc. Không đánh dấu đã xử lý trước khi lưu bền vững công việc cần làm.
+If the inbox entry already exists from a previously committed transaction, the consumer can acknowledge the message per contract. If the previous transaction rolled back, redelivery must still be allowed to create the job. Do not mark as processed before durably saving the work to be done.
 
-Transaction này chỉ bảo vệ inbox và hàng đợi công việc trong cùng kho dữ liệu. Việc gọi nhà cung cấp gửi diễn ra sau đó và có cửa sổ lỗi riêng. Không giữ một transaction cơ sở dữ liệu dài trong lúc đợi mạng như một cách giả lập tính nguyên tử của email.
+This transaction only protects the inbox and job queue in the same data store. Calling the delivery provider happens afterward and has its own failure window. Do not hold a long database transaction while waiting on the network to simulate email atomicity.
 
-Nếu nhà cung cấp nhận yêu cầu nhưng phản hồi bị timeout, trạng thái là chưa chắc chắn. Worker cần đối soát bằng mã yêu cầu hoặc dùng cùng idempotency key trong thời hạn được nhà cung cấp hỗ trợ. Nếu nhà cung cấp không có khả năng đó, phải chấp nhận và kiểm soát nguy cơ gửi trùng; không tuyên bố bảo đảm đúng một lần.
+If the provider receives the request but the response times out, the state is uncertain. The worker must reconcile using the request ID or reuse the same idempotency key within the provider's supported window. If the provider lacks that capability, accept and manage duplicate-send risk; do not claim an exactly-once guarantee.
 
-Việc retry gửi không tự tạo token mới, không đặt lại thời hạn và không làm tăng thế hệ challenge. Một lần phát hành mới phải quay lại dịch vụ nghiệp vụ và trải qua policy của lần phát hành mới.
+Delivery retries do not generate new tokens, reset lifetimes, or increment challenge generations. A new issuance must return to the business service and go through policy for a new issuance.
 
-## 9. Sự kiện cũ, sai thứ tự và challenge đã thay thế
+## 9. Stale events, out-of-order events, and superseded challenges
 
-Giả sử challenge C1 thuộc generation 3 được phát hành, sau đó người dùng yêu cầu một challenge mới C2 thuộc generation 4. Do lỗi mạng, consumer nhận sự kiện của C2 trước C1.
+Suppose challenge C1 of generation 3 is issued, and then the user requests a new challenge C2 of generation 4. Due to network issues, the consumer receives C2's event before C1's.
 
-Nếu consumer chỉ nhìn thấy `ChallengeIssued` rồi gửi, người dùng có thể nhận một mã cũ sau mã mới. Một consumer nguy hiểm hơn còn đặt trạng thái challenge về `ISSUED` khi đọc event cũ, khiến bằng chứng đã thu hồi có hiệu lực lại.
+If the consumer blindly sends upon seeing `ChallengeIssued`, the user could receive an old code after the new code. An even more dangerous consumer resets the challenge state to `ISSUED` when reading the old event, making revoked evidence valid again.
 
-Consumer tạo side effect cần kiểm tra trạng thái hiện tại qua nguồn có thẩm quyền:
+Consumers producing side effects must verify current state via the authoritative source:
 
 ```text
-Đúng nguồn event và schema được hỗ trợ?
-Đúng tenant, recovery, challenge, generation và purpose?
-Luồng còn cho phép tác vụ gửi này?
-Challenge còn ISSUED và chưa bị thay thế hoặc thu hồi?
-Chưa hết hạn và còn đủ thời gian để gửi theo policy?
-Kế hoạch gửi còn hiệu lực, đúng kênh đã được phê duyệt?
-Tác vụ chưa hoàn tất hoặc đang ở trạng thái có thể tiếp tục an toàn?
+Valid event source and supported schema?
+Correct tenant, recovery, challenge, generation, and purpose?
+Does the flow still permit this delivery task?
+Is the challenge still ISSUED and neither superseded nor revoked?
+Not expired and enough remaining time to send per policy?
+Is the delivery plan still valid, with the approved channel?
+Is the task not yet completed or in a safely resumable state?
 ```
 
-Một khóa phân vùng theo tenant và recovery có thể hỗ trợ giữ thứ tự trong phạm vi broker cho phép. Nó không thay thế kiểm tra trạng thái khi có nhiều publisher, nhiều consumer, replay hoặc side effect ngoài broker.
+A partition key by tenant and recovery can help preserve ordering within what the broker supports. It does not replace state checks when there are multiple publishers, multiple consumers, replays, or side effects outside the broker.
 
-Không dùng `occurredAt` để quyết định sự kiện nào được phép ghi đè trạng thái an ninh. Đồng hồ giữa máy có thể lệch; timestamp cũng không biểu diễn đầy đủ quan hệ giữa các thay đổi. `aggregateVersion` có ý nghĩa trong aggregate đã định, còn `generation` phân biệt lần thay thế của challenge theo policy.
+Do not use `occurredAt` to decide which event may overwrite security state. Machine clocks can drift; timestamps also fail to capture full causal relationships between changes. `aggregateVersion` has meaning within the defined aggregate, while `generation` distinguishes challenge replacements per policy.
 
-Không nhất thiết đòi `aggregateVersion` của event bằng phiên bản hiện tại của cả luồng: các thay đổi không làm mất hiệu lực challenge có thể đã tăng phiên bản. Điều cần kiểm tra là những ràng buộc hiện hành quyết định tác vụ còn được phép hay không.
+It is not strictly necessary to require the event's `aggregateVersion` to equal the current version of the entire flow: changes that do not invalidate the challenge may have incremented the version. What must be checked are the current constraints deciding whether the task is still permitted.
 
-Việc kiểm tra rồi gọi nhà cung cấp vẫn có một khoảng đua: challenge có thể bị thu hồi ngay sau kiểm tra. Có thể giảm khả năng gửi cũ bằng cổng điều phối và kiểm tra sát thời điểm gửi, nhưng không thể rút lại một email đã ra khỏi hệ thống. Cổng xác minh bắt buộc từ chối challenge cũ để sự cố giao nhận không biến thành quyền truy cập.
+Checking and then calling the provider still leaves a race window: the challenge could be revoked right after the check. Stale sends can be reduced via coordination gates and checks right before sending, but an email that has left the system cannot be pulled back. The verification gate must reject old challenges so a delivery race does not turn into access.
 
-## 10. Ví dụ Java: biểu diễn event không mang bí mật
+## 10. Java example: representing a secret-free event
 
-Ví dụ dùng `record` của Java để biểu diễn phần dữ liệu sự kiện. Đây là mô hình minh họa trong tài liệu; chưa bao gồm serializer, repository, transaction manager hoặc adapter broker.
+This example uses a Java `record` to represent the event payload. This is an illustrative model in documentation; it excludes serializers, repositories, transaction managers, or broker adapters.
 
 ```java
 import java.time.Instant;
@@ -303,87 +303,87 @@ record ChallengeIssued(
 }
 ```
 
-Kiểu dữ liệu không có trường token, mã xác minh, email đầy đủ hoặc URL có bí mật. Việc các trường trong record hợp lệ chỉ kiểm tra cấu trúc cục bộ. Nó không xác nhận producer đáng tin, tenant được phép, policy được thỏa mãn hay transaction đã commit.
+The data type has no token, verification code, full email, or URL with secrets. Having valid fields in the record only validates local structure. It does not confirm the producer is trusted, the tenant is permitted, policy was satisfied, or the transaction committed.
 
-`eventId` cần được sinh và lưu một lần cho sự kiện logic; relay đọc lại giá trị đó từ outbox khi retry. Không đặt việc tạo ID vào serializer hoặc callback gửi vì chúng có thể chạy nhiều lần.
+`eventId` must be generated and stored once per logical event; the relay reads that value back from the outbox on retries. Do not place ID generation inside serializers or send callbacks because they can run multiple times.
 
-Các ID cũng không phải quyền truy cập. Dù không có token, tránh ghi toàn bộ `record.toString()` vào log mặc định; chỉ ghi các trường cần cho mục đích quan sát, theo quyền và chính sách dữ liệu.
+IDs are also not access permissions. Even without tokens, avoid logging full `record.toString()` by default; log only fields needed for observability, per permissions and data policy.
 
-## 11. Ranh giới tenant, producer và consumer
+## 11. Tenant, producer, and consumer boundaries
 
-Chuỗi `producer` trong JSON không xác thực người phát. Cần kiểm soát danh tính dịch vụ, quyền publish, quyền subscribe và đường truyền phù hợp. Nếu dùng chữ ký thông điệp, việc kiểm tra phải bao gồm nội dung và ngữ cảnh cần ràng buộc; chữ ký vẫn không thay cho policy nghiệp vụ hiện tại.
+The `producer` string in JSON does not authenticate the sender. Enforce service identity, publish permissions, subscribe permissions, and appropriate transport security. If using message signatures, verification must cover content and bound context; signatures still do not replace current business policy.
 
-Mỗi consumer chỉ nên có khả năng tương ứng với trách nhiệm:
+Each consumer should have only capabilities matching its responsibility:
 
-| Consumer | Có thể cần | Không nên có mặc định |
+| Consumer | May need | Should not have by default |
 | --- | --- | --- |
-| Gửi challenge | Đọc event liên quan và lấy kế hoạch gửi được cấp quyền | Quyền xác minh challenge hoặc reset tài khoản |
-| Cập nhật tiến độ | Đọc trạng thái nghiệp vụ tối thiểu | Quyền lấy token hoặc đổi địa chỉ khôi phục |
-| Phát hiện lạm dụng | Metadata và tín hiệu đã được phép | Bản rõ bí mật hoặc tài liệu danh tính |
-| Audit | Ghi dấu vết theo contract | Quyền thực thi lại hành động từ log |
-| Phân tích | Dữ liệu tổng hợp hoặc được giảm định danh | Subscription rộng chứa mọi thông tin khôi phục |
+| Challenge delivery | Read relevant events and fetch authorized delivery plans | Permission to verify challenges or reset accounts |
+| Progress updater | Read minimal business state | Permission to fetch tokens or change recovery addresses |
+| Abuse detection | Permitted metadata and signals | Plaintext secrets or identity documents |
+| Audit | Record trails per contract | Permission to re-execute actions from logs |
+| Analytics | Aggregated or de-identified data | Broad subscription containing all recovery details |
 
-Tenant trong event phải khớp dữ liệu challenge và kế hoạch gửi đã được máy chủ quản lý. Không chỉ dùng nó để chọn template hoặc khóa log rồi bỏ điều kiện tenant khi truy vấn kho dữ liệu.
+The tenant in the event must match server-managed challenge and delivery plan data. Do not use it merely to pick templates or log keys while omitting tenant predicates in database queries.
 
-Sự kiện dành cho tenant A không được gửi tới webhook của tenant B vì một trường cấu hình do client lựa chọn. Đích gửi tích hợp, nếu có, cần được đăng ký và cấp quyền riêng. Thông báo cho người dùng và event tích hợp đối tác cũng không nhất thiết dùng chung contract nội bộ.
+Events belonging to tenant A must not be sent to tenant B's webhook because of a client-selected configuration field. Integration targets, if any, must be separately registered and authorized. User notifications and partner integration events also do not necessarily share the same internal contract.
 
-## 12. Retry, hàng đợi lỗi và replay
+## 12. Retries, dead-letter queues, and replay
 
-Retry phải phân biệt lỗi có thể phục hồi với việc nghiệp vụ không còn cho phép:
+Retries must distinguish recoverable errors from cases business rules no longer permit:
 
-| Tình huống | Hướng xử lý minh họa |
+| Scenario | Illustrative handling |
 | --- | --- |
-| Broker tạm không khả dụng sau commit | Relay retry cùng event ID |
-| Kết nối tới dịch vụ kế hoạch tạm lỗi | Retry có giới hạn, backoff và jitter |
-| Challenge đã hết hạn hoặc bị thay thế | Ghi nhận bỏ tác vụ cũ; không gia hạn bằng retry |
-| Schema chưa hỗ trợ | Cách ly để xử lý contract; không đoán cấu trúc rồi thực thi |
-| Tenant hoặc tài nguyên không khớp | Từ chối side effect và chuyển điều tra phù hợp |
-| Nhà cung cấp trả lỗi vĩnh viễn | Kết thúc hoặc chuyển tuyến theo policy; không đổi người nhận tùy ý |
-| Nhà cung cấp timeout sau khi có thể đã nhận | Đối soát hoặc retry có kiểm soát bằng cùng khóa |
+| Broker temporarily unavailable after commit | Relay retries with the same event ID |
+| Connection to plan service temporarily fails | Bounded retry with backoff and jitter |
+| Challenge expired or superseded | Record skipping stale task; do not extend lifetime via retry |
+| Unsupported schema | Quarantine for contract handling; do not guess structure and execute |
+| Tenant or resource mismatch | Reject side effect and route for appropriate investigation |
+| Provider returns permanent error | Terminate or reroute per policy; do not arbitrarily change recipient |
+| Provider times out after possibly receiving | Reconcile or controlled retry using the same key |
 
-Khoảng retry cần phù hợp `expiresAt`. Một tác vụ còn trong DLQ ba ngày không có quyền gửi mã đã hết hạn chỉ vì người vận hành nhấn replay.
+Retry windows must align with `expiresAt`. A task sitting in a DLQ for three days has no authority to send an expired code just because an operator hits replay.
 
-DLQ cũng là một kho dữ liệu cần phân quyền và retention. Không bổ sung token hoặc nội dung email vào thông điệp lỗi để “dễ debug”. Chi tiết lỗi từ nhà cung cấp có thể chứa địa chỉ hoặc dữ liệu nhạy cảm, nên cần lọc trước khi lưu.
+A DLQ is also a data store requiring access controls and retention. Do not append tokens or email contents to error messages for “easier debugging”. Provider error details can contain addresses or sensitive data, so filter them before storing.
 
-Replay phục vụ dựng lại báo cáo hoặc projection nên được tách khỏi consumer gửi thật. Một event lịch sử có thể vẫn hợp lệ để tính số lần phát hành, nhưng đã không còn hợp lệ để gây tác dụng gửi. Quyền replay dữ liệu không mặc nhiên là quyền tái thực hiện nghiệp vụ.
+Replays for rebuilding reports or projections should be separated from real delivery consumers. A historical event may remain valid for counting issuance volume, while no longer valid for triggering a delivery effect. Authority to replay data does not implicitly grant authority to re-execute business actions.
 
-## 13. Quan sát mà không tạo thêm đường lộ dữ liệu
+## 13. Observing without creating new data leak paths
 
-Các chỉ số hữu ích gồm thời gian từ commit tới publish, tuổi bản ghi outbox chưa gửi, độ trễ tới tác vụ gửi, tỷ lệ nhận trùng, số lần bỏ vì hết hạn, lỗi schema và kết quả gửi chưa chắc chắn.
+Useful metrics include time from commit to publish, age of unsent outbox records, latency to delivery task, duplicate delivery rate, expirations skipped, schema errors, and uncertain delivery outcomes.
 
-Phân biệt số sự kiện nhận từ broker với số challenge logic đã phát hành. Nếu cộng một đơn vị cho mỗi lần nhận mà không xử lý trùng, một đợt relay retry có thể bị hiểu nhầm thành tăng đột biến yêu cầu khôi phục.
+Distinguish events received from the broker from logical challenges issued. Incrementing by one for every delivery without deduplication can cause a relay retry wave to be mistaken for a surge in recovery requests.
 
-Không dùng challenge ID, event ID hoặc account ID làm nhãn metric không giới hạn. Dấu vết chi tiết có thể giữ những định danh cần thiết trong kho có quyền truy cập phù hợp; metric tổng hợp nên dùng các chiều có số lượng giá trị được kiểm soát.
+Do not use challenge ID, event ID, or account ID as unbounded metric labels. Detailed traces can retain necessary identifiers in appropriately permissioned stores; aggregate metrics should use dimensions with controlled cardinality.
 
-Audit có thể ghi event ID, recovery ID, tenant, generation, purpose, policy version, loại consumer, kết quả và lý do từ chối. Không ghi token, payload đã giải mã hoặc URL chứa mã. Bảng audit và dashboard cũng cần ranh giới quyền; chúng có thể tiết lộ ai đang khôi phục tài khoản ngay cả khi không chứa bí mật.
+Audit logs can record event ID, recovery ID, tenant, generation, purpose, policy version, consumer type, outcome, and rejection reason. Do not log tokens, decrypted payloads, or URLs containing codes. Audit tables and dashboards also need permission boundaries; they can reveal who is recovering an account even without containing secrets.
 
-Tăng số lần phát hành bất thường có thể là tín hiệu lạm dụng, nhưng không phải bằng chứng đủ để khóa tài khoản nạn nhân. Hành động chống lạm dụng phải xét ngữ cảnh và tránh biến endpoint khôi phục thành công cụ gây mất khả dụng.
+An unusual spike in issuances can be an abuse signal, but is not sufficient evidence to lock the victim's account. Anti-abuse actions must consider context and avoid turning the recovery endpoint into a denial-of-service vector.
 
-## 14. Tình huống xuyên suốt
+## 14. End-to-end walkthrough
 
-Linh mất mật khẩu và gửi yêu cầu khôi phục. Máy chủ xác định đúng tenant, chủ thể, mục đích và địa chỉ khôi phục đã được chấp nhận. Một transaction tạo challenge C1, kế hoạch gửi được mã hóa và event E1 trong outbox. API trả thông báo công khai theo contract của luồng.
+Linh loses her password and submits a recovery request. The server determines the right tenant, subject, purpose, and approved recovery address. One transaction creates challenge C1, an encrypted delivery plan, and event E1 in the outbox. The API returns the public notice per the flow's contract.
 
-Relay publish E1 rồi khởi động lại trước khi lưu kết quả publish. Nó gửi E1 lần nữa. Consumer gửi dùng inbox và tác vụ có ràng buộc duy nhất nên không tạo hai công việc logic cho cùng kế hoạch. Consumer audit và consumer phân tích tự xử lý chống trùng trong phạm vi của mỗi bên.
+The relay publishes E1 and restarts before saving the publish result. It sends E1 again. The delivery consumer uses an inbox and task with unique constraints, so it does not create two logical jobs for the same plan. The audit consumer and analytics consumer handle deduplication independently within each side's scope.
 
-Trước khi email C1 được gửi, một lần phát hành mới được policy cho phép tạo C2 và thay thế C1. Khi công việc cũ được xử lý, cổng gửi đọc trạng thái hiện tại, phát hiện C1 không còn được phép và ghi nhận bỏ tác vụ. Nếu một email cũ đã ra khỏi hệ thống trong khoảng đua, cổng xác minh vẫn từ chối C1.
+Before C1's email is sent, a policy-permitted re-issuance creates C2 and supersedes C1. When the old job is processed, the delivery gate reads the current state, detects C1 is no longer permitted, and records skipping the task. Even if an old email had left the system during a race window, the verification gate still rejects C1.
 
-Nhà cung cấp nhận yêu cầu gửi C2 nhưng phản hồi bị timeout. Worker giữ trạng thái chưa chắc chắn và đối soát hoặc retry theo khả năng chống trùng của nhà cung cấp. Nó không tạo C3 chỉ để giải quyết một lỗi giao nhận.
+The provider receives the request to send C2 but the response times out. The worker holds an uncertain state and reconciles or retries according to the provider's deduplication capability. It does not create C3 merely to resolve a delivery error.
 
-Khi Linh đưa bằng chứng của C2, dịch vụ xác minh kiểm tra đúng challenge, mục đích, luồng, trạng thái, thời hạn và số lần thử; việc chấp nhận bằng chứng phải có kiểm soát cạnh tranh để không chấp nhận dùng lại. Chỉ sau đó mới có thể phát `ChallengeVerified`. Các cổng còn lại quyết định có được thay mật khẩu và xử lý session hay không.
+When Linh submits evidence for C2, the verification service checks the exact challenge, purpose, flow, state, lifetime, and attempt count; accepting evidence must have concurrency control so reuse is not accepted. Only then can `ChallengeVerified` be emitted. The remaining gates decide whether the password may be changed and how sessions are handled.
 
-Nếu Linh đang khôi phục MFA hoặc passkey, cùng một `ChallengeIssued` chỉ phản ánh bước challenge tương ứng. Nó không cho phép consumer gửi email tự gỡ phương thức xác thực, bỏ thời gian chờ hoặc tạo phiên đăng nhập đầy đủ.
+If Linh were recovering MFA or a passkey, the same `ChallengeIssued` reflects only the corresponding challenge step. It does not allow the email consumer to remove authentication factors, skip waiting periods, or create a full login session.
 
-## 15. Những nhầm lẫn làm sai contract
+## 15. Misconceptions that break the contract
 
-| Nhầm lẫn | Hệ quả | Cách diễn giải đúng trong bài |
+| Misconception | Consequence | Correct interpretation in this lesson |
 | --- | --- | --- |
-| Phát event trước commit để giảm độ trễ | Consumer thấy challenge chưa tồn tại hoặc đã rollback | Ghi outbox cùng thay đổi nghiệp vụ, publish sau commit |
-| `issued` nghĩa là người dùng đã nhận | Giao diện báo sai và nghiệp vụ tiến quá sớm | Theo dõi phát hành, giao nhận và xác minh riêng |
-| Token nằm trong event để mọi consumer dùng tiện | Mở rộng số người và hệ thống có thể chiếm luồng | Tách event metadata với vật liệu gửi có quyền riêng |
-| Event ID là idempotency key cho mọi thứ | Retry HTTP hoặc lời gọi gửi vẫn tạo tác dụng trùng | Xác định khóa theo từng tác dụng logic |
-| Replay nghĩa là gửi lại toàn bộ | Gửi challenge cũ và gây lạm dụng kênh | Tách dựng lại projection khỏi side effect hiện hành |
-| Có timestamp là đủ giữ thứ tự | Quyết định sai khi lệch đồng hồ hoặc đảo thứ tự | Dùng phiên bản có phạm vi và trạng thái có thẩm quyền |
-| Consumer gửi thành công thì được reset | Bỏ qua bằng chứng và cổng policy | Chỉ dịch vụ được cấp quyền thực hiện bước tiếp theo |
-| Broker hứa chống trùng nên email đúng một lần | Bỏ qua cửa sổ timeout và side effect ngoài broker | Đánh giá bảo đảm thực tế trên toàn đường gửi |
+| Emit event before commit to reduce latency | Consumers see non-existent or rolled-back challenges | Write outbox with business change, publish after commit |
+| `issued` means the user received it | UI misreports and business logic advances too early | Track issuance, delivery, and verification separately |
+| Put token in event so every consumer has easy access | Expands people and systems that could hijack the flow | Separate event metadata from separately authorized delivery material |
+| Event ID is the idempotency key for everything | HTTP retries or delivery calls still duplicate effects | Define keys per logical side effect |
+| Replay means resend everything | Sends old challenges and causes channel abuse | Separate projection rebuilding from live side effects |
+| Timestamp alone suffices for ordering | Wrong decisions under clock skew or reordering | Use scoped versioning and authoritative state |
+| Delivery consumer succeeding allows reset | Bypasses evidence and policy gates | Only authorized services execute the next step |
+| Broker promises deduplication so email is exactly once | Ignores timeout windows and off-broker side effects | Evaluate real guarantees across the entire delivery path |
 
-Giá trị của challenge issued event nằm ở việc diễn đạt chính xác một sự thật đã được commit, với đủ ràng buộc để các thành phần phối hợp. Độ tin cậy giao nhận, quyền lấy bí mật và quyền khôi phục là các cơ chế riêng; thiết kế cần nối chúng bằng định danh và kiểm tra rõ ràng thay vì suy ra quyền từ tên sự kiện.
+The value of a challenge issued event lies in accurately expressing a committed fact with enough bindings for components to coordinate. Delivery reliability, secret retrieval authority, and recovery authority are separate mechanisms; the design must connect them via explicit identifiers and checks rather than inferring authority from event names.

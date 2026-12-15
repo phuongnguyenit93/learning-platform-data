@@ -1,124 +1,124 @@
-# Thiết kế multi-tenant key
+# Designing Multi-Tenant Keys
 
-Trong chương **Thiết kế case study** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này xây dựng thiết kế quản lý khóa cho một nền tảng SaaS B2B phục vụ nhiều tenant. Mỗi tenant có dữ liệu nghiệp vụ riêng, có thể yêu cầu mức cách ly, vùng lưu trữ, thời hạn lưu giữ và khả năng tự quản lý khóa khác nhau. Thiết kế cần bảo vệ dữ liệu khỏi truy cập chéo tenant, giới hạn tác động khi một key hoặc workload bị compromise, đồng thời hỗ trợ rotation, backup, recovery và offboarding ở quy mô lớn.
+In the **Design Case Study** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson develops a key management design for a multi-tenant B2B SaaS platform. Each tenant owns separate business data and may require different levels of isolation, storage residency, retention periods, and key control capabilities. The design must protect data against cross-tenant access, limit impact if a key or workload is compromised, and support rotation, backup, recovery, and offboarding at scale.
 
-Bài học đi từ yêu cầu và threat model tới kiến trúc key hierarchy, envelope encryption, authorization, lifecycle, vận hành và kiểm thử. Các tên dịch vụ và con số trong case study là giả định để minh họa; khi triển khai cần ánh xạ sang KMS/HSM, cloud account, region và chính sách thực tế của tổ chức.
+The lesson moves from requirements and threat modeling through key hierarchy architecture, envelope encryption, authorization, lifecycle, operations, and testing. Service names and numbers in the case study are illustrative assumptions; when implementing, map them to actual KMS/HSM services, cloud accounts, regions, and organizational policies.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Giả sử công ty cung cấp nền tảng SaaS quản lý đơn hàng, hóa đơn và tài liệu cho doanh nghiệp. Một deployment có hàng nghìn tenant; mỗi tenant có nhiều user, project và dữ liệu được lưu trong database cùng object storage. Một số tenant có yêu cầu hợp đồng về data residency, key ownership hoặc thời gian lưu trữ dài.
+Suppose a company operates a SaaS platform managing orders, invoices, and documents for enterprises. A deployment serves thousands of tenants; each tenant has multiple users, projects, and data stored across databases and object storage. Certain tenants have contractual obligations around data residency, key ownership, or long retention periods.
 
-Các giả định nghiệp vụ:
+Business assumptions:
 
-- Mọi tenant phải được cách ly dữ liệu ở tầng ứng dụng và tầng mật mã.
-- Một user chỉ được truy cập tenant mà identity và authorization context cho phép.
-- Dữ liệu lưu trữ được mã hóa bằng authenticated encryption.
-- Key material được tạo và bảo vệ bởi KMS/HSM; ứng dụng không lưu master key trong database.
-- Mỗi tenant có thể được nâng cấp lên key riêng hoặc customer-managed key.
-- Hệ thống hỗ trợ rotation mà không làm mất khả năng đọc dữ liệu lịch sử.
-- Backup và disaster recovery phải giữ được mapping giữa ciphertext, wrapped DEK và key version.
-- Việc xóa tenant phải tuân theo retention, legal hold và destruction policy.
+- Every tenant's data must be isolated at both the application and cryptographic layers.
+- A user may access only tenants authorized by their identity and authorization context.
+- Stored data is encrypted using authenticated encryption.
+- Key material is generated and protected by KMS/HSM; applications never store master keys in the database.
+- Each tenant can be upgraded to dedicated keys or customer-managed keys.
+- The system supports rotation without losing the ability to read historical data.
+- Backups and disaster recovery must preserve mappings among ciphertext, wrapped DEKs, and key versions.
+- Tenant deletion must comply with retention, legal hold, and destruction policies.
 
-Đây là bài toán multi-tenant key management: key architecture phải cân bằng cách ly, chi phí, độ phức tạp vận hành và khả năng phục hồi.
+This is the core multi-tenant key management problem: the key architecture must balance isolation, cost, operational complexity, and recoverability.
 
-## 2. Yêu cầu chức năng và phi chức năng
+## 2. Functional and Non-Functional Requirements
 
-| Nhóm | Yêu cầu |
+| Area | Requirement |
 |---|---|
-| Confidentiality | Tenant A không thể giải mã dữ liệu của tenant B |
-| Integrity | Thay đổi ciphertext, wrapped DEK hoặc metadata quan trọng phải bị phát hiện |
-| Authorization | Mọi operation với key được ràng buộc principal, tenant, action và purpose |
-| Isolation | Một lỗi cấu hình hoặc compromise không tự động mở quyền trên toàn bộ tenant |
-| Lifecycle | Hỗ trợ create, activate, rotate, retire, revoke, recover và destroy |
-| Availability | KMS/HSM outage không gây mất key hoặc làm dữ liệu không thể phục hồi ngoài kế hoạch |
-| Scalability | Provisioning, encryption và rotation hoạt động khi số tenant tăng |
-| Auditability | Có thể truy vết ai đã sử dụng key nào, cho tenant nào và vì lý do gì |
-| Residency | Key và dữ liệu tuân thủ vùng lưu trữ đã cam kết |
-| Customer control | Hỗ trợ lựa chọn key do nền tảng quản lý hoặc customer-managed key |
-| Portability | Có quy trình migrate tenant, region hoặc key provider mà không mất dữ liệu |
+| Confidentiality | Tenant A cannot decrypt Tenant B's data |
+| Integrity | Tampering with ciphertext, wrapped DEKs, or critical metadata must be detected |
+| Authorization | Every key operation is bound to principal, tenant, action, and purpose |
+| Isolation | A single misconfiguration or compromise does not automatically grant access across all tenants |
+| Lifecycle | Supports create, activate, rotate, retire, revoke, recover, and destroy |
+| Availability | KMS/HSM outages do not cause key loss or unplanned unrecoverable data loss |
+| Scalability | Provisioning, encryption, and rotation scale as tenant counts grow |
+| Auditability | Traceable who used which key, for which tenant, and why |
+| Residency | Keys and data stay within committed storage regions |
+| Customer control | Supports choosing platform-managed keys or customer-managed keys |
+| Portability | Supports migrating tenants, regions, or key providers without data loss |
 
-Yêu cầu cần được định lượng trong thiết kế thực tế, ví dụ latency budget cho KMS call, RTO/RPO, số tenant trên một partition, cryptoperiod, retention và mức độ cô lập tối thiểu.
+Requirements must be quantified in real designs—for example, KMS call latency budgets, RTO/RPO, tenants per partition, cryptoperiods, retention, and minimum isolation levels.
 
-## 3. Threat model cho môi trường nhiều tenant
+## 3. Threat Model for Multi-Tenant Environments
 
-Các tài sản cần bảo vệ gồm plaintext, ciphertext, DEK, KEK, key metadata, tenant-to-key mapping, KMS policy, workload identity, backup và audit record.
+Assets to protect include plaintext, ciphertext, DEKs, KEKs, key metadata, tenant-to-key mappings, KMS policies, workload identities, backups, and audit records.
 
-Các đối tượng hoặc lỗi có thể gây rủi ro:
+Adversaries or faults that create risk:
 
-- Attacker chiếm được user token của một tenant.
-- Tenant administrator cố truy cập dữ liệu tenant khác bằng cách thay tenant ID trong request.
-- Lỗi authorization khiến service dùng tenant ID do client gửi mà không kiểm tra membership.
-- SQL injection hoặc database snapshot làm lộ ciphertext và metadata.
-- Compromised application workload gọi KMS với quyền rộng.
-- Insider có quyền quản trị database hoặc KMS tìm cách giải mã dữ liệu.
-- Một bug trong cache hoặc key resolver dùng nhầm key của tenant khác.
-- KMS policy dùng wildcard hoặc context condition thiếu tenant binding.
-- Backup/restore được thực hiện vào nhầm tenant hoặc region.
-- Một key dùng chung bị lộ và ảnh hưởng đồng thời nhiều tenant.
-- Tenant ngừng dịch vụ nhưng key bị xóa trước khi hết retention hoặc legal hold.
+- Attacker steals a user token belonging to one tenant.
+- Tenant administrator attempts to access another tenant's data by changing the tenant ID in requests.
+- An authorization bug causes a service to trust a client-supplied tenant ID without verifying membership.
+- SQL injection or a database snapshot leaks ciphertext and metadata.
+- A compromised application workload calls KMS with overly broad permissions.
+- An insider with database or KMS administration privileges attempts to decrypt data.
+- A bug in caches or key resolvers picks another tenant's key.
+- KMS policies use wildcards or context conditions missing tenant binding.
+- Backup/restore executes into the wrong tenant or region.
+- A shared key is exposed, impacting multiple tenants simultaneously.
+- A tenant offboards, yet keys are deleted before retention or legal holds expire.
 
-Thiết kế phải giả định database metadata có thể bị đọc hoặc sửa trái phép, request có thể chứa tenant ID giả mạo và event có thể đến trễ hoặc lặp. Không được coi tenant ID do client cung cấp là bằng chứng authorization.
+The design must assume database metadata can be read or tampered with unauthorizedly, requests can carry forged tenant IDs, and events can arrive late or duplicated. Never treat a client-supplied tenant ID as proof of authorization.
 
-## 4. Ranh giới tin cậy và nguyên tắc cách ly
+## 4. Trust Boundaries and Isolation Principles
 
-Một nền tảng multi-tenant có nhiều ranh giới:
+A multi-tenant platform spans multiple boundaries:
 
-1. Identity boundary: user/service identity và membership của tenant.
-2. Application boundary: API, service, background worker và tenant context.
-3. Data boundary: database row, object prefix, partition và backup.
-4. Cryptographic boundary: key, key version, wrapping operation và encryption context.
-5. Administrative boundary: người vận hành, key owner, security approver và customer administrator.
-6. Recovery boundary: account, region, backup vault và recovery identity.
+1. Identity boundary: user/service identities and tenant memberships.
+2. Application boundary: APIs, services, background workers, and tenant context.
+3. Data boundary: database rows, object prefixes, partitions, and backups.
+4. Cryptographic boundary: keys, key versions, wrapping operations, and encryption contexts.
+5. Administrative boundary: operators, key owners, security approvers, and customer administrators.
+6. Recovery boundary: accounts, regions, backup vaults, and recovery identities.
 
-Mã hóa bằng key riêng không thay thế authorization ở API/database. Ngược lại, row-level security không thay thế ràng buộc cryptographic context. Cần nhiều lớp kiểm soát để một lỗi đơn lẻ không dẫn tới cross-tenant disclosure.
+Encrypting with dedicated keys does not replace API/database authorization. Conversely, row-level security does not replace cryptographic context binding. Multiple layers are required so no single bug causes cross-tenant disclosure.
 
-Nguyên tắc nền tảng:
+Foundational principles:
 
-- Tenant context được suy ra từ identity đã xác thực và authorization service.
-- Key resolver chỉ trả key reference thuộc tenant đã được xác minh.
-- KMS/HSM authorization kiểm tra tenant scope và action.
-- Ciphertext được xác thực với tenant/object context bằng AAD.
-- DEK được tạo riêng theo object hoặc data unit phù hợp.
-- Key material không rời khỏi KMS/HSM nếu không cần thiết.
-- Quyền quản trị key, dữ liệu và audit được tách biệt.
-- Mọi thay đổi tenant-to-key mapping đều có audit và kiểm soát cạnh tranh.
+- Derive tenant context from verified identities and authorization services.
+- Key resolvers return only key references belonging to the verified tenant.
+- KMS/HSM authorization validates tenant scope and action.
+- Ciphertext is authenticated against tenant/object context via AAD.
+- DEKs are created per object or appropriate data unit.
+- Key material does not leave KMS/HSM unnecessarily.
+- Key administration, data administration, and auditing privileges are separated.
+- All tenant-to-key mapping changes are audited and concurrency-controlled.
 
-## 5. Các mô hình key isolation
+## 5. Key Isolation Models
 
-Không có một mô hình phù hợp cho mọi tenant. Có thể cung cấp nhiều tier:
+No single model fits every tenant. Multiple tiers can be offered:
 
-| Mô hình | Cách hoạt động | Ưu điểm | Hạn chế |
+| Model | How It Works | Pros | Limitations |
 |---|---|---|---|
-| Shared platform key | Nhiều tenant dùng chung một KEK; DEK riêng cho từng object | Chi phí và số lượng key thấp, vận hành đơn giản | Blast radius lớn hơn; isolation phụ thuộc mạnh vào policy và context |
-| Per-tenant logical key | Mỗi tenant có key riêng trong cùng KMS account/project | Giảm blast radius, mapping rõ ràng, rotation theo tenant | Tăng số key, quota, policy và công việc vận hành |
-| Per-tenant account/project | Key của tenant nằm trong boundary quản trị riêng | Isolation và audit boundary tốt hơn | Provisioning, network, quota và DR phức tạp |
-| Dedicated HSM partition/cluster | Tenant lớn hoặc regulated dùng boundary HSM riêng | Tăng mức cô lập phần cứng và quản trị | Chi phí cao, giới hạn capacity và vận hành |
-| Customer-managed key (CMK) | Khách hàng sở hữu key trong KMS của họ và cấp quyền cho SaaS | Khách hàng kiểm soát disable/revoke và audit key | Phụ thuộc cross-account IAM, availability và phối hợp hỗ trợ |
-| Hold-your-own-key (HYOK) | Khách hàng giữ key trong hệ thống của họ; SaaS gọi operation từ xa hoặc dùng integration | Quyền kiểm soát key material cao | Latency, availability, integration và support phức tạp |
+| Shared platform key | Multiple tenants share one KEK; separate DEKs per object | Low cost and key count, simple operations | Larger blast radius; isolation leans heavily on policies and context |
+| Per-tenant logical key | Each tenant has a separate key in the same KMS account/project | Smaller blast radius, clear mapping, per-tenant rotation | Increases key count, quotas, policies, and operational overhead |
+| Per-tenant account/project | Tenant keys reside in a separate administrative boundary | Stronger isolation and audit boundary | Provisioning, networking, quotas, and DR are complex |
+| Dedicated HSM partition/cluster | Large or regulated tenants use a separate HSM boundary | Stronger hardware and administrative isolation | High cost, capacity limits, and operational effort |
+| Customer-managed key (CMK) | Customer owns the key in their KMS and grants access to SaaS | Customer controls disable/revoke and key audits | Cross-account IAM dependencies, availability, and support coordination |
+| Hold-your-own-key (HYOK) | Customer keeps keys in their own system; SaaS calls remote operations or integrations | High control over key material | Latency, availability, integration, and support complexity |
 
-Shared platform key vẫn có thể đáp ứng một số yêu cầu nếu threat model chấp nhận và tenant binding được thực thi đúng. Tuy nhiên, nếu cam kết là một tenant compromise không ảnh hưởng khả năng giải mã tenant khác, per-tenant key boundary hoặc mạnh hơn thường phù hợp hơn.
+A shared platform key can still satisfy certain requirements if the threat model accepts it and tenant binding is properly enforced. However, if the commitment is that compromising one tenant does not affect decryptability of other tenants, a per-tenant key boundary or stronger is usually more appropriate.
 
-## 6. Mô hình được chọn cho case study
+## 6. Model Selected for the Case Study
 
-Nền tảng cung cấp ba tier:
+The platform offers three tiers:
 
-- **Standard:** mỗi tenant có một logical KEK riêng trong KMS; DEK được tạo theo object hoặc data unit.
-- **Isolated:** mỗi tenant có KMS key resource và policy boundary riêng, có thể tách theo account/project hoặc region.
-- **Customer-managed:** tenant cung cấp key reference trong KMS của họ; SaaS chỉ có quyền operation được cấp.
+- **Standard:** each tenant has a dedicated logical KEK in KMS; DEKs are generated per object or data unit.
+- **Isolated:** each tenant has a dedicated KMS key resource and policy boundary, optionally separated by account/project or region.
+- **Customer-managed:** the tenant supplies a key reference in their own KMS; SaaS receives only granted operation permissions.
 
-Tenant mới mặc định dùng Standard. Tenant có yêu cầu hợp đồng, dữ liệu đặc biệt nhạy cảm hoặc cần giảm blast radius được chuyển sang Isolated. Customer-managed chỉ bật sau khi xác minh cross-account authorization, key availability, audit và recovery responsibility.
+New tenants default to Standard. Tenants with contractual mandates, heightened data sensitivity, or stricter blast-radius requirements move to Isolated. Customer-managed is enabled only after verifying cross-account authorization, key availability, auditing, and recovery responsibilities.
 
-Không quảng cáo tier Standard là hardware-isolated nếu thực tế chỉ có logical key separation trong cùng KMS account. Mức cách ly cần được mô tả chính xác trong tài liệu dịch vụ và hợp đồng.
+Never market the Standard tier as hardware-isolated if it actually uses only logical key separation inside a shared KMS account. Isolation guarantees must be described accurately in service documentation and contracts.
 
-## 7. Key hierarchy và envelope encryption
+## 7. Key Hierarchy and Envelope Encryption
 
-Một thiết kế phổ biến dùng envelope encryption:
+A common design uses envelope encryption:
 
-- **DEK (Data Encryption Key):** mã hóa dữ liệu thực tế.
-- **KEK (Key Encryption Key):** wrap/unwrap DEK.
-- **KMS/HSM protected root:** bảo vệ KEK hoặc thực hiện key operation theo cơ chế nội bộ của provider.
+- **DEK (Data Encryption Key):** encrypts the actual data.
+- **KEK (Key Encryption Key):** wraps/unwraps DEKs.
+- **KMS/HSM protected root:** protects KEKs or executes key operations via the provider's internal mechanisms.
 
-Ở mô hình per-tenant, mỗi tenant có một KEK riêng. Mỗi object hoặc data unit có DEK riêng. Ciphertext và wrapped DEK được lưu cùng metadata không bí mật.
+In the per-tenant model, each tenant has a separate KEK. Each object or data unit has a separate DEK. Ciphertext and wrapped DEKs are stored alongside non-secret metadata.
 
 ~~~mermaid
 flowchart TD
@@ -135,73 +135,73 @@ flowchart TD
     DC --> CC[Encrypt Tenant B data]
 ~~~
 
-Sơ đồ là mô hình logic. Với KMS-managed key, root/master key có thể được provider quản lý hoàn toàn và không xuất hiện như một key resource mà ứng dụng có thể đọc. Với BYOK, customer-managed key hoặc HSM hierarchy, boundary thực tế tùy provider.
+This diagram is a logical model. With KMS-managed keys, the root/master key may be fully managed by the provider and never exposed as an application-readable key resource. With BYOK, customer-managed keys, or HSM hierarchies, actual boundaries vary by provider.
 
-Không nên tự lưu root key trong database hoặc configuration. Ứng dụng chỉ lưu key reference và ciphertext blob do KMS trả về.
+Never store root keys in the database or configuration files. Applications store only key references and KMS-returned ciphertext blobs.
 
-## 8. Per-tenant KEK và per-object DEK
+## 8. Per-Tenant KEK and Per-Object DEK
 
-Per-tenant KEK tạo một boundary quản trị cho tenant. Nó có thể được dùng để wrap nhiều DEK của tenant, nhưng không nên dùng trực tiếp làm data encryption key cho mọi object.
+Per-tenant KEKs establish an administrative boundary per tenant. A KEK can wrap many tenant DEKs, but should not be used directly as the data encryption key for every object.
 
-Per-object DEK giúp:
+Per-object DEKs help:
 
-- Giảm lượng ciphertext phụ thuộc trực tiếp vào cùng một DEK.
-- Cho phép re-encrypt một object mà không phải xử lý toàn tenant.
-- Hạn chế tác động khi DEK bị lộ.
-- Gắn metadata, AAD và lifecycle theo object.
-- Hỗ trợ xóa dữ liệu theo object nếu retention policy cho phép.
+- Reduce the volume of ciphertext directly dependent on the same DEK.
+- Allow re-encrypting one object without touching the entire tenant.
+- Contain blast radius when a DEK is exposed.
+- Bind metadata, AAD, and lifecycle per object.
+- Support per-object data deletion when retention policies permit.
 
-Tạo một DEK cho mỗi object có thể làm tăng số lượng wrapped key và KMS operation. Có thể chọn DEK theo record group, file, backup set hoặc data partition tùy volume và threat model. Nếu dùng DEK theo batch, cần ghi rõ phạm vi dữ liệu và blast radius.
+Generating one DEK per object increases wrapped key counts and KMS calls. DEKs can alternatively be scoped per record group, file, backup set, or data partition depending on volume and threat model. When scoping DEKs per batch, explicitly document data scope and blast radius.
 
-Không dùng một DEK toàn cục cho mọi tenant. Cũng không dùng cùng một key cho encryption, HMAC, signing và TLS; purpose separation phải được giữ.
+Never use one global DEK across all tenants. Also never reuse the same key for encryption, HMAC, signing, and TLS; maintain strict purpose separation.
 
-## 9. Metadata cho ciphertext envelope
+## 9. Metadata for Ciphertext Envelopes
 
-Mỗi encrypted object cần metadata đủ để xác định đúng key và parameters khi decrypt:
+Each encrypted object needs sufficient metadata to resolve the right key and parameters on decryption:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| format_version | Phiên bản định dạng envelope |
-| tenant_ref | Định danh tenant dạng canonical/opaque |
-| object_ref | ID object hoặc data unit |
-| key_ref | Logical key reference hoặc KMS resource ID |
-| key_version | Version tường minh nếu provider cung cấp |
-| algorithm | Thuật toán và mode được allowlist |
-| nonce | Nonce/IV của data encryption |
-| ciphertext | Dữ liệu đã mã hóa và tag theo format |
-| wrapped_dek | DEK được KEK wrap |
-| wrapping_key_ref | Key dùng để wrap DEK |
-| wrapping_key_version | Version của wrapping key nếu có |
-| aad_version | Phiên bản canonical AAD schema |
-| created_at | Thời điểm tạo metadata |
+| format_version | Envelope format version |
+| tenant_ref | Canonical/opaque tenant identifier |
+| object_ref | Object or data unit ID |
+| key_ref | Logical key reference or KMS resource ID |
+| key_version | Explicit version if provided by the provider |
+| algorithm | Allowlisted algorithm and mode |
+| nonce | Data encryption nonce/IV |
+| ciphertext | Encrypted data and tag per format |
+| wrapped_dek | DEK wrapped by the KEK |
+| wrapping_key_ref | Key used to wrap the DEK |
+| wrapping_key_version | Wrapping key version if applicable |
+| aad_version | Canonical AAD schema version |
+| created_at | Metadata creation timestamp |
 
-Metadata không phải secret nhưng có thể nhạy cảm về topology và tenant. Cần giới hạn quyền đọc và tránh đưa key reference nội bộ vào log công khai.
+Metadata is not secret, yet can be sensitive regarding topology and tenants. Restrict read permissions and avoid exposing internal key references in public logs.
 
-Không tin metadata chỉ vì nó nằm cùng ciphertext trong database. Dùng AEAD AAD để ràng buộc các trường quan trọng và dùng KMS encryption context để ràng buộc tenant/purpose trong key operation.
+Never trust metadata merely because it sits next to ciphertext in the database. Use AEAD AAD to bind critical fields and KMS encryption context to bind tenant/purpose inside key operations.
 
-## 10. Tenant identity và authorization context
+## 10. Tenant Identity and Authorization Context
 
-Tenant ID phải được lấy từ security context đã xác thực, ví dụ claim đã được kiểm tra hoặc membership lookup. Không lấy tenant ID từ query parameter hoặc request body rồi dùng trực tiếp để chọn key.
+Tenant IDs must come from verified security contexts, such as validated claims or membership lookups. Never take a tenant ID from query parameters or request bodies and use it directly to select keys.
 
-Luồng xác định tenant:
+Flow for determining tenant context:
 
-1. Xác thực user/service token.
-2. Xác minh issuer, audience, expiry và token integrity.
-3. Kiểm tra principal có membership và action phù hợp trong tenant.
-4. Tạo immutable request context chứa tenant ID canonical, principal, purpose và correlation ID.
-5. Chuyển context này tới data access và key service.
-6. Key service kiểm tra mapping và policy trước khi trả key reference hoặc gọi KMS.
+1. Authenticate the user/service token.
+2. Verify issuer, audience, expiry, and token integrity.
+3. Verify the principal holds membership and permission for the action in that tenant.
+4. Build an immutable request context containing canonical tenant ID, principal, purpose, and correlation ID.
+5. Pass this context to data access and key services.
+6. The key service validates mapping and policy before returning key references or calling KMS.
 
-Nếu service nhận request nội bộ từ một service khác, cần xác thực workload identity và truyền tenant context theo một contract được bảo vệ. Không tin header tenant do client có thể tự đặt.
+When a service receives internal requests from another service, authenticate workload identity and pass tenant context under a protected contract. Never trust client-settable tenant headers.
 
-## 11. KMS encryption context và AEAD AAD
+## 11. KMS Encryption Context and AEAD AAD
 
-Hai cơ chế này có mục đích liên quan nhưng nằm ở hai lớp khác nhau:
+These two mechanisms serve related purposes at different layers:
 
-- **KMS encryption context:** metadata được gửi cùng KMS operation, có thể được policy dùng để ràng buộc operation và thường được provider xác thực cùng ciphertext blob.
-- **AEAD AAD:** dữ liệu bổ sung không được mã hóa nhưng được xác thực cùng ciphertext bởi thuật toán AEAD như AES-GCM.
+- **KMS encryption context:** metadata sent with KMS operations that policies can use to constrain operations and providers typically authenticate alongside the ciphertext blob.
+- **AEAD AAD:** additional unencrypted data authenticated together with ciphertext by an AEAD algorithm such as AES-GCM.
 
-Ví dụ context logic:
+Logical context example:
 
 ~~~json
 {
@@ -212,39 +212,39 @@ Ví dụ context logic:
 }
 ~~~
 
-Các trường này phải được xây dựng từ trusted server-side context và canonical serialization. Không để client tùy ý chọn tenant hoặc purpose. Nếu provider coi encryption context là plaintext metadata, không đưa PII hoặc secret vào đó.
+These fields must be built from trusted server-side context using canonical serialization. Never let clients choose tenant or purpose arbitrarily. Because providers treat encryption context as plaintext metadata, exclude PII and secrets.
 
-KMS context không thay thế AEAD AAD của payload. Nếu wrapped DEK được ràng buộc tenant nhưng ciphertext data không ràng buộc object/tenant, lỗi mapping ở application layer vẫn có thể ghép ciphertext sai. Nên xác thực cả wrapped DEK operation và payload metadata.
+KMS context does not replace payload AEAD AAD. If a wrapped DEK is bound to a tenant while ciphertext data is not bound to the object/tenant, an application-layer mapping bug could still pair the wrong ciphertext. Authenticate both the wrapped DEK operation and payload metadata.
 
-## 12. Canonical AAD và chống tráo dữ liệu
+## 12. Canonical AAD and Tamper/Swap Resistance
 
-AAD cần được serialize ổn định. Nếu cùng một object có nhiều cách biểu diễn JSON, việc thay đổi thứ tự field, encoding hoặc normalization có thể khiến decrypt thất bại hoặc tạo ra mapping không nhất quán.
+AAD must be serialized deterministically. If the same object has multiple JSON representations, altering field order, encoding, or normalization can break decryption or cause inconsistent bindings.
 
-Thiết kế:
+Design rules:
 
-- Chọn một schema version rõ ràng.
-- Chuẩn hóa UTF-8, field name, type và encoding.
-- Không chấp nhận duplicate field.
-- Dùng tenant ID canonical từ server.
-- Bao gồm object ID, purpose và data format version.
-- Không đưa field thay đổi sau khi encrypt vào AAD nếu không có chiến lược cập nhật.
-- Lưu đủ metadata để dựng lại chính xác AAD khi decrypt.
+- Choose an explicit schema version.
+- Standardize UTF-8, field names, types, and encoding.
+- Reject duplicate fields.
+- Use the server-derived canonical tenant ID.
+- Include object ID, purpose, and data format version.
+- Exclude fields that mutate after encryption unless an update strategy exists.
+- Persist enough metadata to reconstruct AAD identically on decryption.
 
-AAD không bí mật và không mã hóa nội dung. Nó chỉ ràng buộc tính toàn vẹn. Nếu cần bảo vệ tenant/object metadata khỏi người đọc database, phải có kiểm soát dữ liệu riêng hoặc mã hóa metadata.
+AAD is not secret and does not encrypt content; it binds integrity only. If tenant/object metadata must be hidden from database readers, enforce separate data controls or encrypt metadata.
 
-## 13. Quy trình encrypt cho một object
+## 13. Encryption Flow for an Object
 
-Với tenant đã được xác thực:
+With an authenticated tenant:
 
-1. Authorization service xác minh principal được ghi object trong tenant.
-2. Data service tạo object ID và immutable tenant context.
-3. Key service tra tenant-to-key mapping từ registry đáng tin cậy.
-4. KMS/HSM tạo DEK hoặc cấp một DEK test/production theo policy.
-5. DEK được dùng để mã hóa payload bằng AEAD.
-6. Tenant/object/purpose context được đưa vào KMS encryption context và payload AAD.
-7. DEK plaintext được giải phóng khỏi bộ nhớ sớm nhất có thể theo runtime.
-8. Ciphertext, wrapped DEK và metadata được ghi một cách nhất quán.
-9. Audit event ghi key reference, tenant reference, operation và kết quả.
+1. Authorization service verifies the principal may write objects in the tenant.
+2. Data service creates the object ID and immutable tenant context.
+3. Key service looks up the tenant-to-key mapping in the trusted registry.
+4. KMS/HSM generates a DEK or issues a test/production DEK per policy.
+5. The DEK encrypts the payload using AEAD.
+6. Tenant/object/purpose context is passed into both KMS encryption context and payload AAD.
+7. Plaintext DEK is cleared from memory as soon as runtime capabilities allow.
+8. Ciphertext, wrapped DEK, and metadata are persisted consistently.
+9. Audit event logs key reference, tenant reference, operation, and outcome.
 
 ~~~mermaid
 sequenceDiagram
@@ -265,32 +265,32 @@ sequenceDiagram
     KS-->>API: Object reference
 ~~~
 
-Trong production, API cụ thể của KMS có thể trả plaintext DEK và encrypted DEK, hoặc cung cấp operation khác. Cần giới hạn nơi plaintext DEK tồn tại và không ghi nó vào log, trace, heap dump hay queue.
+In production, specific KMS APIs may return plaintext DEKs alongside encrypted DEKs, or offer alternate operations. Constrain where plaintext DEKs reside and never write them to logs, traces, heap dumps, or queues.
 
-## 14. Quy trình decrypt cho một object
+## 14. Decryption Flow for an Object
 
-Decrypt là điểm nhạy cảm nhất đối với cross-tenant access:
+Decryption is the most sensitive point for cross-tenant access:
 
-1. Xác thực principal và lấy tenant context từ server.
-2. Kiểm tra quyền đọc object trong tenant.
-3. Đọc encrypted envelope và kiểm tra format version.
-4. So sánh tenant/object reference trong metadata với trusted context.
-5. Tra key mapping hiện hành và xác minh key thuộc đúng tenant.
-6. Gọi KMS unwrap với đúng key reference và encryption context.
-7. Dùng DEK để AEAD decrypt với canonical AAD.
-8. Chỉ trả plaintext sau khi authentication tag hợp lệ.
-9. Ghi audit success/failure với correlation ID.
-10. Giải phóng DEK plaintext và các buffer nhạy cảm khi có thể.
+1. Authenticate the principal and derive tenant context server-side.
+2. Verify read permission for the object inside the tenant.
+3. Load the encrypted envelope and validate format version.
+4. Compare tenant/object references in metadata against trusted context.
+5. Look up active key mapping and confirm the key belongs to that tenant.
+6. Call KMS unwrap with the exact key reference and encryption context.
+7. Use the DEK to AEAD-decrypt with canonical AAD.
+8. Return plaintext only after authentication tag validation succeeds.
+9. Record success/failure audits with correlation ID.
+10. Clear plaintext DEKs and sensitive buffers where possible.
 
-Nếu tenant metadata không khớp, phải fail closed trước khi gọi decrypt. Không thử lần lượt KEK của các tenant khác cho tới khi một key giải mã thành công.
+If tenant metadata mismatches, fail closed before calling decrypt. Never iterate across other tenants' KEKs until one succeeds.
 
-## 15. Key registry và tenant-to-key mapping
+## 15. Key Registry and Tenant-to-Key Mapping
 
-Key registry lưu mapping giữa tenant và key reference. Registry không chứa raw key material.
+The key registry stores mappings between tenants and key references. It never stores raw key material.
 
-Một bản ghi logic có thể gồm:
+A logical record may include:
 
-| Field | Ví dụ |
+| Field | Example |
 |---|---|
 | tenant_id | tenant-7f31 |
 | key_profile | standard |
@@ -303,32 +303,32 @@ Một bản ghi logic có thể gồm:
 | rotation_due_at | timestamp |
 | policy_version | 4 |
 
-Registry cần:
+Registry requirements:
 
-- Kiểm soát write bằng service identity riêng.
-- Read path có authorization và tenant scope.
-- Audit mọi thay đổi key_ref, profile, version và status.
-- Chống race condition khi rotation hoặc migration.
-- Có backup/recovery và integrity protection.
-- Có unique constraint bảo đảm một mapping active theo policy.
-- Không cho tenant admin tự sửa mapping sang key tùy ý nếu chưa qua approval.
+- Constrain writes using a dedicated service identity.
+- Enforce authorization and tenant scoping on read paths.
+- Audit all changes to `key_ref`, profile, version, and status.
+- Protect against race conditions during rotation or migration.
+- Maintain backups/recovery and integrity protection.
+- Enforce unique constraints ensuring one active mapping per policy.
+- Prevent tenant admins from repointing mappings arbitrarily without approval.
 
-Không để ứng dụng lấy key reference từ một bảng cấu hình không có integrity protection rồi gọi KMS trực tiếp. Key registry là control-plane asset quan trọng.
+Never let applications read key references from an integrity-unprotected config table and call KMS blindly. The key registry is a critical control-plane asset.
 
-## 16. Authorization ở KMS/HSM
+## 16. Authorization at KMS/HSM
 
-Application authorization và KMS authorization phải cùng được kiểm tra. Một request được phép đọc object không đồng nghĩa workload có quyền decrypt mọi key.
+Application authorization and KMS authorization must both be enforced. A request authorized to read an object does not mean the workload should be allowed to decrypt every key.
 
-KMS policy nên giới hạn:
+KMS policies should constrain:
 
-- Principal/workload identity được gọi operation.
-- Key resource cụ thể hoặc tenant key set.
-- Action như GenerateDataKey, Encrypt, Decrypt, ReEncrypt hoặc Sign.
-- Encryption context như tenant ID, purpose và environment nếu provider hỗ trợ condition.
-- Account/project/region và network endpoint.
-- Thời hạn credential và session.
+- Allowed principals/workload identities.
+- Specific key resources or tenant key sets.
+- Actions such as `GenerateDataKey`, `Encrypt`, `Decrypt`, `ReEncrypt`, or `Sign`.
+- Encryption context such as tenant ID, purpose, and environment where conditions are supported.
+- Account/project/region and network endpoints.
+- Credential and session lifetimes.
 
-Ví dụ policy logic:
+Logical policy example:
 
 ~~~yaml
 policy_name: tenant-data-decrypt
@@ -348,54 +348,54 @@ explicit_denies:
   - schedule_key_deletion
 ~~~
 
-Đây là pseudo-policy, không phải cú pháp trực tiếp của một KMS. Policy thật cần dùng identity và condition semantics của provider. Nếu một workload có quyền decrypt mọi tenant key, application layer có thể vẫn cách ly bình thường nhưng compromise workload sẽ có blast radius rất lớn.
+This is pseudo-policy, not directly loadable syntax for a specific KMS. Real policies must use the provider's identity and condition semantics. If one workload holds permission to decrypt all tenant keys, application layers may still isolate normally, yet compromising that workload creates a massive blast radius.
 
-## 17. Tách quyền và trách nhiệm
+## 17. Separation of Duties and Responsibilities
 
-Một mô hình trách nhiệm có thể gồm:
+A responsibility model may include:
 
-- Tenant user: thao tác dữ liệu trong tenant.
-- Tenant administrator: quản lý user và cấu hình tenant; không mặc định có quyền dùng key trực tiếp.
-- Application workload: thực hiện encrypt/decrypt theo authorization context.
-- Key service: kiểm tra mapping, purpose và policy.
-- Key administrator: quản lý key resource và lifecycle.
-- Security approver: phê duyệt thao tác rủi ro cao.
-- Auditor: đọc audit evidence, không có quyền sử dụng key.
-- Customer key administrator: quản lý customer-managed key trong boundary của khách hàng.
+- Tenant user: operates on data within the tenant.
+- Tenant administrator: manages users and tenant settings; holds no default direct key usage rights.
+- Application workload: performs encrypt/decrypt under authorization context.
+- Key service: validates mappings, purposes, and policies.
+- Key administrator: manages key resources and lifecycles.
+- Security approver: approves high-risk operations.
+- Auditor: reads audit evidence without key usage permissions.
+- Customer key administrator: manages customer-managed keys within the customer's boundary.
 
-Người thay đổi key policy không nên tự phê duyệt thay đổi đó. Người có quyền quản trị database không mặc nhiên có quyền gọi KMS decrypt. Tách quyền giúp giảm nguy cơ một insider hoặc credential bị compromise có thể vừa sửa dữ liệu vừa giải mã.
+Whoever modifies key policies should not self-approve those changes. Database administrators should not by default hold KMS decrypt permissions. Separation of duties reduces the chance a single insider or compromised credential can both alter data and decrypt it.
 
-## 18. Tenant provisioning và key onboarding
+## 18. Tenant Provisioning and Key Onboarding
 
-Khi tạo tenant:
+When creating a tenant:
 
-1. Tạo tenant ID canonical và trạng thái Pending.
-2. Chọn key profile theo hợp đồng và region.
-3. Tạo hoặc liên kết tenant KEK trong KMS/HSM.
-4. Thiết lập policy, grant và audit routing.
-5. Ghi key mapping vào registry bằng transaction hoặc saga có idempotency.
-6. Kiểm thử một encrypt/decrypt operation bằng workload identity.
-7. Xác nhận backup/replica và recovery path nếu yêu cầu.
-8. Chuyển tenant sang Active sau khi mọi precondition đạt.
+1. Generate a canonical tenant ID and set status to Pending.
+2. Select key profile per contract and region.
+3. Provision or link the tenant KEK inside KMS/HSM.
+4. Configure policies, grants, and audit routing.
+5. Persist key mapping in the registry using a transaction or idempotent saga.
+6. Test an encrypt/decrypt operation under workload identity.
+7. Verify backup/replica and recovery paths if required.
+8. Transition tenant to Active once all preconditions pass.
 
-Không cho tenant ghi dữ liệu trước khi key mapping và policy đã sẵn sàng. Nếu provisioning thất bại sau khi tạo key nhưng trước khi registry commit, workflow cần tìm lại resource bằng provisioning job ID, không tạo vô hạn key rác.
+Do not allow tenant data writes before key mappings and policies are ready. If provisioning fails after creating the key but before committing the registry, workflows must recover the resource by provisioning job ID rather than leaking unbounded orphan keys.
 
-Với customer-managed key, onboarding còn cần xác minh quyền cross-account, key policy, region, key state, audit visibility, contact khẩn cấp và quy trình khi customer revoke access.
+For customer-managed keys, onboarding also requires verifying cross-account permissions, key policies, region, key state, audit visibility, emergency contacts, and procedures when a customer revokes access.
 
-## 19. Rotation cho per-tenant KEK
+## 19. Rotation for Per-Tenant KEKs
 
-Rotation có thể được thực hiện độc lập theo tenant:
+Rotation can be executed independently per tenant:
 
-1. Xác định tenant, key owner và rotation trigger.
-2. Kiểm tra dependency, backup và current key state.
-3. Tạo key version mới hoặc key resource mới theo provider semantics.
-4. Kiểm tra policy và thuộc tính version mới.
-5. Activate version mới cho wrap operation.
-6. Nếu cần, rewrap DEK từ KEK cũ sang KEK mới.
-7. Xác minh unwrap và decrypt trên mẫu dữ liệu.
-8. Theo dõi operation còn dùng KEK cũ.
-9. Giữ KEK cũ cho backup/archive theo retention.
-10. Retire/destroy chỉ khi dependency review và approval đạt.
+1. Identify tenant, key owner, and rotation trigger.
+2. Check dependencies, backups, and current key state.
+3. Create a new key version or key resource per provider semantics.
+4. Verify policy and attributes of the new version.
+5. Activate the new version for wrap operations.
+6. If needed, rewrap DEKs from the old KEK to the new KEK.
+7. Verify unwrap and decryption on sample data.
+8. Monitor operations still referencing the old KEK.
+9. Retain the old KEK for backups/archives per retention.
+10. Retire/destroy only when dependency reviews and approvals pass.
 
 ~~~mermaid
 flowchart TD
@@ -411,64 +411,64 @@ flowchart TD
     I --> J[Destroy only after retention and approval]
 ~~~
 
-Nếu KMS quản lý version dưới một logical key và tự chọn version cũ khi unwrap, rewrap có thể không cần thiết. Nếu thay resource, wrapped DEK có thể phải rewrap. Không áp dụng một quy trình cố định mà không hiểu semantics của provider.
+If KMS manages versions under a single logical key and automatically picks prior versions on unwrap, rewrapping may be unnecessary. If replacing the key resource itself, wrapped DEKs may require rewrapping. Never apply a rigid process without understanding provider semantics.
 
-## 20. Rewrap và re-encryption khác nhau thế nào?
+## 20. How Rewrap and Re-Encryption Differ
 
-| Thao tác | Thành phần thay đổi | Ciphertext payload |
+| Operation | What Changes | Ciphertext Payload |
 |---|---|---|
-| KEK rotation nội bộ KMS | Key material version của KEK | Có thể giữ nguyên |
-| Rewrap DEK | Wrapped DEK và wrapping key reference | Thường giữ nguyên |
-| DEK rotation | DEK mới | Cần re-encrypt payload hoặc tạo object version mới |
-| Data format migration | Envelope/metadata schema | Có thể cần đọc và ghi lại |
-| Tenant migration | Tenant key mapping và có thể KEK | Tùy chính sách và mức cách ly |
+| Internal KMS KEK rotation | Key material version of the KEK | Can remain unchanged |
+| DEK rewrap | Wrapped DEK and wrapping key reference | Usually unchanged |
+| DEK rotation | New DEK | Must re-encrypt payload or write new object version |
+| Data format migration | Envelope/metadata schema | May require reading and rewriting |
+| Tenant migration | Tenant key mapping and potentially KEK | Depends on policy and isolation tier |
 
-Rewrap giữ nguyên DEK và payload ciphertext; nó chỉ thay cách bảo vệ DEK. Re-encryption dùng DEK mới để mã hóa lại dữ liệu. Rewrap thường nhẹ hơn nhưng không xử lý tình huống DEK plaintext đã bị compromise.
+Rewrapping keeps DEKs and payload ciphertext unchanged; it replaces only how the DEK is protected. Re-encryption uses a new DEK to re-encrypt the data. Rewrapping is lighter weight, but does not remediate plaintext DEK compromise.
 
-Nếu DEK bị lộ, chỉ rewrap DEK cũ bằng KEK mới không làm DEK đã lộ trở nên an toàn. Cần tạo DEK mới và re-encrypt dữ liệu trong phạm vi bị ảnh hưởng.
+If a DEK is exposed, rewrapping the old DEK under a new KEK does not make the exposed DEK safe. Generate a fresh DEK and re-encrypt affected data.
 
-## 21. Customer-managed key, BYOK và HYOK
+## 21. Customer-Managed Keys, BYOK, and HYOK
 
-Các mô hình customer key cần phân biệt:
+Distinguish customer key models carefully:
 
-- **BYOK (Bring Your Own Key):** khách hàng cung cấp key material hoặc import key vào KMS của nền tảng theo cơ chế được hỗ trợ. Sau import, key operation có thể do KMS nền tảng quản lý.
-- **Customer-managed key:** khách hàng sở hữu key resource trong KMS của họ và cấp quyền cho workload SaaS.
-- **HYOK (Hold Your Own Key):** khách hàng giữ quyền kiểm soát key trong hệ thống của họ; SaaS có thể cần gọi dịch vụ key operation từ xa.
+- **BYOK (Bring Your Own Key):** customer supplies key material or imports a key into the platform's KMS via supported mechanisms. Post-import, key operations may be managed by the platform KMS.
+- **Customer-managed key:** customer owns the key resource inside their own KMS and grants permissions to SaaS workloads.
+- **HYOK (Hold Your Own Key):** customer retains key control inside their own system; SaaS may invoke remote key operations or integrations.
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Ai kiểm soát key material và ai có thể disable/destroy?
-- KMS API có nằm trong cùng region/account không?
-- Cross-account principal nào được cấp quyền?
-- Nếu khách hàng revoke access, ứng dụng xử lý dữ liệu hiện có ra sao?
-- Có SLA và availability agreement cho key operation không?
-- Ai chịu trách nhiệm backup/recovery và incident response?
-- Có thể export/port key theo hợp đồng hay không?
-- Audit event nào khách hàng và SaaS cùng nhìn thấy?
+- Who controls key material and who can disable/destroy it?
+- Are KMS APIs in the same region/account?
+- Which cross-account principals are granted permissions?
+- If the customer revokes access, how does the application handle existing data?
+- Are there SLAs and availability agreements for key operations?
+- Who owns backup/recovery and incident response?
+- Can keys be exported/ported by contract?
+- Which audit events are visible to both customer and SaaS?
 
-Không gọi BYOK, CMK và HYOK là một mô hình giống nhau. Quyền sở hữu, vị trí key material và trách nhiệm vận hành khác nhau đáng kể.
+Never treat BYOK, CMK, and HYOK as identical models. Ownership, key material location, and operational responsibilities differ substantially.
 
-## 22. Backup, multi-region và disaster recovery
+## 22. Backups, Multi-Region, and Disaster Recovery
 
-Multi-tenant key design cần bảo đảm ciphertext và key dependency được phục hồi cùng nhau.
+Multi-tenant key design must ensure ciphertexts and key dependencies recover together.
 
-Backup cần lưu:
+Backups must preserve:
 
-- Ciphertext và envelope metadata.
-- Wrapped DEK.
-- Key reference/version và provider/region mapping.
-- AAD schema version và encryption context cần để reconstruct operation.
-- Manifest, checksum/signature và backup timestamp.
-- Tenant ownership và retention/legal hold metadata.
+- Ciphertext and envelope metadata.
+- Wrapped DEKs.
+- Key references/versions and provider/region mappings.
+- AAD schema versions and encryption contexts needed to reconstruct operations.
+- Manifests, checksums/signatures, and backup timestamps.
+- Tenant ownership and retention/legal hold metadata.
 
-Key recovery cần:
+Key recovery requires:
 
-- KMS/HSM replication hoặc backup semantics được hiểu rõ.
-- Recovery role riêng, least privilege và dual control khi cần.
-- Region failover đã được kiểm thử.
-- Mapping tenant-to-key được backup có integrity protection.
-- Customer-managed key availability được đưa vào RTO/RPO.
-- Old key version còn khả dụng trong suốt retention.
+- Well-understood KMS/HSM replication or backup semantics.
+- Dedicated recovery roles, least privilege, and dual control where needed.
+- Tested region failovers.
+- Integrity-protected backups of tenant-to-key mappings.
+- Customer-managed key availability factored into RTO/RPO.
+- Old key versions remaining available throughout retention.
 
 ~~~mermaid
 flowchart LR
@@ -490,144 +490,144 @@ flowchart LR
     B3 --> R
 ~~~
 
-Không giả định KMS key replica tự động bao gồm key policy, grants, alias, audit subscription và application configuration. Recovery test phải xác minh toàn bộ dependency.
+Never assume KMS key replicas automatically inherit key policies, grants, aliases, audit subscriptions, and application configurations. Recovery tests must verify every dependency.
 
-## 23. Tenant migration giữa region hoặc key profile
+## 23. Migrating Tenants Across Regions or Key Profiles
 
-Một tenant có thể chuyển region hoặc nâng từ Standard sang Isolated. Quy trình cần giữ nguyên dữ liệu và audit lineage:
+A tenant may move regions or upgrade from Standard to Isolated. The process must preserve data and audit lineage:
 
-1. Xác nhận migration request, residency và approval.
-2. Tạo destination key boundary.
-3. Thiết lập policy và workload identity.
-4. Kiểm thử encrypt/decrypt ở destination.
-5. Copy ciphertext cùng metadata trong phạm vi được phép.
-6. Nếu destination không thể dùng wrapped DEK cũ, unwrap/rewrap bằng hai boundary được phê duyệt.
-7. Xác minh integrity và số lượng object.
-8. Chuyển routing/registry bằng compare-and-set.
-9. Theo dõi read/write sau cutover.
-10. Giữ source key cho rollback/retention cho tới khi hoàn tất dependency review.
-11. Retire source key sau approval và legal hold check.
+1. Confirm migration request, residency, and approvals.
+2. Create the destination key boundary.
+3. Configure policies and workload identities.
+4. Test encrypt/decrypt in the destination.
+5. Copy ciphertext and metadata within authorized bounds.
+6. If the destination cannot use old wrapped DEKs, unwrap/rewrap across the two approved boundaries.
+7. Verify integrity and object counts.
+8. Cut over routing/registry via compare-and-set.
+9. Monitor reads/writes post-cutover.
+10. Retain source keys for rollback/retention until dependency review completes.
+11. Retire source keys after approvals and legal hold checks.
 
-Không đổi tenant ID hoặc object ID trong AAD mà không có migration plan. Nếu AAD gắn với tenant cũ, việc đổi metadata đơn thuần sẽ làm authentication tag không còn hợp lệ.
+Never change tenant IDs or object IDs inside AAD without a migration plan. If AAD binds the old tenant, altering metadata alone invalidates authentication tags.
 
-## 24. Tenant offboarding và crypto-erasure
+## 24. Tenant Offboarding and Crypto-Erasure
 
-Khi tenant kết thúc dịch vụ, không destroy key ngay khi tài khoản bị đóng. Cần xác định:
+When a tenant terminates service, do not destroy keys the instant the account closes. Check:
 
-- Hợp đồng và retention period.
-- Legal hold, dispute hoặc investigation.
-- Backup/archive còn chứa ciphertext.
-- Export data mà khách hàng đã yêu cầu.
-- Wrapped DEK còn tồn tại ở replica hoặc region khác.
-- Customer-managed key còn được khách hàng giữ hay đã revoke.
-- Có yêu cầu crypto-erasure hay chỉ logical deletion.
+- Contractual obligations and retention periods.
+- Legal holds, disputes, or investigations.
+- Backups/archives still holding ciphertext.
+- Customer-requested data exports.
+- Wrapped DEKs lingering in replicas or other regions.
+- Whether customer-managed keys are still held or already revoked by the customer.
+- Whether crypto-erasure or logical deletion is required.
 
-Quy trình:
+Workflow:
 
-1. Chuyển tenant sang Offboarding và chặn write mới.
-2. Xác minh owner, contract, retention và legal hold.
-3. Export/return dữ liệu theo thỏa thuận.
-4. Lập dependency inventory cho key và wrapped DEK.
-5. Xóa dữ liệu theo policy, giữ tombstone chống restore ngoài ý muốn.
-6. Chờ hết retention hoặc có approval crypto-erasure.
-7. Disable/revoke key operation theo đúng thời điểm.
-8. Destroy key khi đủ điều kiện và có bằng chứng.
-9. Kiểm tra backup, replica, escrow và audit.
-10. Lưu destruction evidence không chứa key material.
+1. Transition tenant to Offboarding and block new writes.
+2. Verify owner, contracts, retention, and legal holds.
+3. Export/return data per agreement.
+4. Build a dependency inventory for keys and wrapped DEKs.
+5. Delete data per policy, keeping tombstones against unintended restore.
+6. Wait for retention expiry or obtain crypto-erasure approval.
+7. Disable/revoke key operations at the right milestone.
+8. Destroy keys once eligible and evidenced.
+9. Inspect backups, replicas, escrow, and audits.
+10. Archive destruction evidence containing no key material.
 
-Crypto-erasure chỉ có hiệu quả nếu mọi bản sao key material hoặc wrapping path cần thiết đều không thể phục hồi. Nếu DEK plaintext, raw key hoặc bản copy khác còn tồn tại, hủy KEK đơn lẻ chưa chắc xóa được khả năng giải mã.
+Crypto-erasure is effective only if all copies of key material or required wrapping paths become unrecoverable. If plaintext DEKs, raw keys, or other copies persist, destroying a single KEK alone may not eliminate decryptability.
 
-## 25. Audit và monitoring theo tenant
+## 25. Per-Tenant Auditing and Monitoring
 
-Audit event nên chứa metadata đủ để điều tra:
+Audit events should carry sufficient metadata for investigation:
 
-- Tenant reference và object reference.
-- Key ID/version và purpose.
+- Tenant reference and object reference.
+- Key ID/version and purpose.
 - Principal/workload identity.
-- Action: generate, wrap, unwrap, encrypt, decrypt, rotate, disable hoặc destroy.
-- Request/correlation ID và timestamp.
-- KMS/HSM source, region và policy decision.
-- Success/failure và error category.
-- Approval/incident/change reference khi áp dụng.
+- Action: `generate`, `wrap`, `unwrap`, `encrypt`, `decrypt`, `rotate`, `disable`, or `destroy`.
+- Request/correlation ID and timestamp.
+- KMS/HSM source, region, and policy decision.
+- Success/failure and error category.
+- Approval/incident/change reference where applicable.
 
-Không ghi DEK plaintext, KEK bytes, private key, password, plaintext hoặc token vào log.
+Never log plaintext DEKs, KEK bytes, private keys, passwords, plaintext, or tokens.
 
-Monitoring nên phát hiện:
+Monitoring should detect:
 
-- Một workload gọi key của tenant không thuộc scope.
-- Một tenant có số decrypt/unwrap tăng bất thường.
-- Nhiều tenant bị rotation cùng lúc ngoài change window.
-- Key bị disable/revoke trong khi workload vẫn có dependency.
-- Tenant key mapping thay đổi không có approval.
-- KMS context hoặc AAD mismatch tăng.
-- Backup restore thất bại do key version không tồn tại.
-- Customer-managed key bị revoke hoặc mất availability.
+- A workload invoking a key belonging to an out-of-scope tenant.
+- A tenant showing abnormal spikes in decrypt/unwrap calls.
+- Multiple tenants rotated simultaneously outside change windows.
+- Keys disabled/revoked while workloads still hold dependencies.
+- Unapproved modifications to tenant key mappings.
+- Rising KMS context or AAD mismatches.
+- Backup restore failures due to missing key versions.
+- Revoked or unavailable customer-managed keys.
 
-Audit platform cần tách quyền với key administrator và database administrator. Tenant customer có thể nhận audit view theo phạm vi của họ nhưng không được xem metadata của tenant khác.
+Audit platforms should separate privileges from key administrators and database administrators. Tenant customers may receive scoped audit views for their own tenant without seeing other tenants' metadata.
 
-## 26. Cô lập blast radius
+## 26. Containing Blast Radius
 
-Blast radius phụ thuộc nhiều hơn số lượng key. Cần xem xét:
+Blast radius depends on more than key count. Evaluate:
 
-- Một principal có thể gọi bao nhiêu tenant key?
-- Một KEK bảo vệ bao nhiêu DEK?
-- Một DEK mã hóa bao nhiêu object?
-- Một key policy có áp dụng wildcard không?
-- Một region/account failure ảnh hưởng bao nhiêu tenant?
-- Một bug key resolver có thể chọn sai key trên bao nhiêu request?
-- Một administrator có thể thay đổi mapping hoặc policy của bao nhiêu tenant?
+- How many tenant keys can a single principal invoke?
+- How many DEKs does a single KEK protect?
+- How many objects does a single DEK encrypt?
+- Do key policies use wildcards?
+- How many tenants are affected by one region/account failure?
+- How many requests can a key resolver bug misroute?
+- How many tenants' mappings or policies can one administrator alter?
 
-Các biện pháp giảm blast radius:
+Blast-radius reduction controls:
 
-- Per-tenant key resource cho tenant cần isolation cao.
-- Per-object DEK hoặc DEK scope nhỏ.
-- Workload identity tách theo service và purpose.
-- KMS context condition và default deny.
-- Partition theo account/project/region cho tier phù hợp.
-- Rate limit và anomaly detection theo tenant/key.
-- Dual control cho policy, import, restore và destruction nhạy cảm.
-- Canary rotation và batch giới hạn.
+- Dedicated per-tenant key resources for high-isolation tenants.
+- Per-object DEKs or narrow DEK scopes.
+- Workload identities separated by service and purpose.
+- KMS context conditions and default deny.
+- Account/project/region partitioning for appropriate tiers.
+- Per-tenant/key rate limiting and anomaly detection.
+- Dual control for sensitive policies, imports, restores, and destruction.
+- Canary rotation and bounded batches.
 
-Một shared application role có quyền decrypt mọi tenant key vẫn là rủi ro tập trung. Khi cần isolation mạnh, cân nhắc workload identity theo tenant group, broker service có authorization riêng hoặc key boundary tách biệt.
+A single shared application role authorized to decrypt every tenant's keys remains a concentrated risk. Where strong isolation is required, consider tenant-group workload identities, broker services with dedicated authorization, or separated key boundaries.
 
-## 27. Hiệu năng, quota và chi phí
+## 27. Performance, Quotas, and Cost
 
-Per-tenant key tăng mức cách ly nhưng làm tăng số key resource, policy, audit event, rotation job và quota usage. Per-object DEK làm tăng wrapped key metadata và có thể tăng KMS call.
+Per-tenant keys improve isolation yet increase key resources, policies, audit events, rotation jobs, and quota consumption. Per-object DEKs increase wrapped key metadata and may raise KMS calls.
 
-Các cách tối ưu:
+Optimizations:
 
-- Dùng native GenerateDataKey/envelope encryption để tránh tự quản lý raw key.
-- Cache metadata/key reference, không cache raw DEK lâu hơn cần thiết.
-- Dùng bounded concurrency cho KMS operation.
-- Batch rewrap theo tenant và checkpoint.
-- Dùng key profile phù hợp với mức rủi ro thay vì cấp dedicated HSM cho mọi tenant.
-- Theo dõi quota, latency, throttling và cost per tenant.
-- Tránh gọi KMS cho mỗi byte hoặc mỗi database field nếu có thể mã hóa theo data unit hợp lý.
+- Use native `GenerateDataKey`/envelope encryption to avoid managing raw keys manually.
+- Cache metadata/key references rather than caching raw DEKs longer than necessary.
+- Use bounded concurrency for KMS operations.
+- Batch-rewrap per tenant with checkpoints.
+- Match key profiles to risk levels instead of provisioning dedicated HSMs for every tenant.
+- Monitor quotas, latency, throttling, and cost per tenant.
+- Avoid calling KMS for every byte or every database field if encrypting by reasonable data units is viable.
 
-Caching plaintext DEK có thể giảm latency nhưng tăng thời gian tồn tại của key material và blast radius. Nếu dùng cache, cần TTL ngắn, memory protection, tenant-bound cache key, eviction, zeroization best-effort và audit. Không dùng cache chung không có tenant namespace.
+Caching plaintext DEKs lowers latency at the expense of longer key material lifetime and wider blast radius. When caching, enforce short TTLs, memory protection, tenant-bound cache keys, eviction, best-effort zeroization, and auditing. Never use shared caches lacking tenant namespaces.
 
-## 28. Failure modes và cách xử lý
+## 28. Failure Modes and Handling
 
-| Sự cố | Tác động | Hướng xử lý |
+| Failure | Impact | Handling Approach |
 |---|---|---|
-| Tenant context không xác định | Có thể chọn nhầm key | Fail closed trước KMS call |
-| Key registry unavailable | Không resolve được key | Dùng replica có integrity/consistency; không đoán key |
-| KMS throttling | Encrypt/decrypt chậm hoặc lỗi | Backoff, bounded concurrency và queue |
-| KMS outage | Không thể unwrap DEK | Fail closed; kích hoạt DR đã diễn tập |
-| Wrong encryption context | KMS từ chối decrypt | Kiểm tra tenant/purpose/object mapping |
-| AEAD tag failure | Ciphertext/AAD/key sai hoặc bị sửa | Dừng, giữ dữ liệu gốc và điều tra |
-| Tenant key disabled | Dữ liệu tenant không đọc được | Xác minh lý do, owner và compromise status trước khi enable |
-| Rotation timeout | Không rõ version đã tạo chưa | Reconcile theo request/idempotency reference |
-| Customer revokes CMK | SaaS không còn decrypt được | Theo customer key outage/offboarding contract |
-| Region failover | Key/metadata không đồng bộ | Chạy recovery workflow và verify key version |
-| Registry mapping tampering | Có thể route tới key sai | Kiểm tra integrity, audit và CAS |
-| Tenant offboarding restore race | Dữ liệu/key bị phục hồi ngoài ý muốn | Tombstone, anti-resurrection và restore guard |
+| Unknown tenant context | Risk of choosing wrong key | Fail closed before calling KMS |
+| Key registry unavailable | Cannot resolve key | Use integrity/consistency-checked replica; never guess keys |
+| KMS throttling | Slow or failing encrypt/decrypt | Backoff, bounded concurrency, and queuing |
+| KMS outage | Unable to unwrap DEKs | Fail closed; trigger rehearsed DR |
+| Wrong encryption context | KMS denies decryption | Inspect tenant/purpose/object mappings |
+| AEAD tag failure | Ciphertext/AAD/key wrong or tampered | Halt, preserve original data, and investigate |
+| Tenant key disabled | Tenant data unreadable | Verify reason, owner, and compromise state before re-enabling |
+| Rotation timeout | Unclear if version was created | Reconcile via request/idempotency reference |
+| Customer revokes CMK | SaaS can no longer decrypt | Follow customer key outage/offboarding contract |
+| Region failover | Keys/metadata out of sync | Execute recovery workflow and verify key versions |
+| Registry mapping tampering | Could route to wrong key | Verify integrity, audits, and CAS |
+| Tenant offboarding restore race | Data/key resurrected unintentionally | Tombstones, anti-resurrection, and restore guards |
 
-Không tự động enable key bị disable vì compromise. Cũng không tạo key mới cùng ID rồi giả định ciphertext cũ có thể giải mã bằng key mới.
+Never automatically re-enable a key disabled due to compromise. Also never create a new key with the same ID assuming older ciphertexts can be decrypted by the new key.
 
-## 29. Java example: tenant-aware envelope service
+## 29. Java Example: Tenant-Aware Envelope Service
 
-Ví dụ dưới đây minh họa ranh giới giữa authorization context, key resolver và cryptographic operation. Các interface KMS là abstraction do ứng dụng định nghĩa; không phải API cụ thể của một cloud provider.
+The example below illustrates boundaries among authorization context, key resolver, and cryptographic operations. KMS interfaces are application-defined abstractions, not specific cloud provider APIs.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -792,129 +792,129 @@ public final class TenantEnvelopeService {
 }
 ~~~
 
-Đây là ví dụ kiến trúc, chưa phải implementation production hoàn chỉnh. Cần bổ sung validation đầu vào, canonical serialization không nhập nhằng, lifecycle cho plaintext DEK theo API provider, error mapping, audit, storage transaction, nonce strategy theo volume và integration test KMS/HSM. Ví dụ cũng giả định key resolver kiểm tra tenant binding và KMS encryption context ở mọi operation.
+This is an architectural example, not a complete production implementation. Add input validation, unambiguous canonical serialization, plaintext DEK lifecycle handling per provider API, error mapping, auditing, storage transactions, volume-appropriate nonce strategies, and KMS/HSM integration tests. The example also assumes `keyResolver` enforces tenant binding and KMS encryption context on every operation.
 
-Không lấy TenantContext trực tiếp từ request body. Đối tượng này phải được tạo sau authentication và authorization. Trong production, nên ưu tiên để KMS/HSM tạo DEK và chỉ đưa plaintext DEK vào process trong thời gian cần thiết; nếu provider hỗ trợ operation phù hợp, có thể giảm việc key material xuất hiện trong ứng dụng.
+Never build `TenantContext` directly from request bodies. Construct it only after authentication and authorization. In production, prefer having KMS/HSM generate DEKs and bring plaintext DEKs into the process only as briefly as required; if the provider supports suitable operations, keep key material out of the application altogether.
 
-## 30. Test matrix cho multi-tenant key isolation
+## 30. Test Matrix for Multi-Tenant Key Isolation
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| Same-tenant decrypt | Tenant A đọc object A | Allow, plaintext đúng |
-| Cross-tenant ID tampering | User A gửi tenant ID B | Deny trước KMS call |
-| Envelope tenant mismatch | Envelope B được gửi trong context A | Deny |
-| Wrong KMS context | tenant/purpose context sai | KMS deny |
-| Wrong AAD | Tenant/object AAD khác lúc encrypt | AEAD authentication failure |
-| Registry tampering | Mapping A trỏ sang key B | Integrity/authorization failure |
-| Workload overprivilege | Workload A thử gọi key B | KMS deny |
-| Wrapped DEK substitution | Đổi wrapped DEK giữa hai tenant | Unwrap/decrypt fail |
-| Object substitution | Dùng ciphertext object khác | AAD/tag failure |
-| Key version retired | Đọc dữ liệu lịch sử bằng version còn retained | Allow theo policy |
-| Key version destroyed | Ciphertext còn dependency nhưng key mất | Test phát hiện recovery failure; không giả định thành công |
-| Rotation timeout | Request tạo version không nhận response | Reconcile, không tạo duplicate |
-| Partial rewrap | Một phần DEK đã chuyển | Resume theo checkpoint |
-| KMS outage | Decrypt không tới được KMS | Fail closed và alert |
-| Customer key revoked | CMK không còn grant | Deny và kích hoạt contract/runbook |
-| Backup restore | Restore tenant A vào recovery region | Data/key mapping đúng tenant A |
-| Tenant offboarding | Tenant đang legal hold | Không destroy key |
-| Audit isolation | Tenant A xem audit tenant B | Deny |
-| Rate abuse | Tenant tạo quá nhiều KMS operation | Throttle/rate limit theo policy |
-| Cache isolation | Cache key của tenant A được request B truy cập | Không có cache hit chéo tenant |
+| Same-tenant decrypt | Tenant A reads object A | Allow; exact plaintext |
+| Cross-tenant ID tampering | User A submits Tenant B's ID | Deny before calling KMS |
+| Envelope tenant mismatch | Envelope B submitted under context A | Deny |
+| Wrong KMS context | Incorrect tenant/purpose context | KMS denies |
+| Wrong AAD | Tenant/object AAD differs from encryption time | AEAD authentication failure |
+| Registry tampering | Mapping A repointed to Key B | Integrity/authorization failure |
+| Workload overprivilege | Workload A tries calling Key B | KMS denies |
+| Wrapped DEK substitution | Swap wrapped DEKs between two tenants | Unwrap/decrypt fails |
+| Object substitution | Supply ciphertext from another object | AAD/tag failure |
+| Retired key version | Read historical data under retained version | Allow per policy |
+| Destroyed key version | Ciphertext still depends on missing key | Test detects recovery failure; never assumes success |
+| Rotation timeout | Version creation request receives no response | Reconciles without creating duplicates |
+| Partial rewrap | Subset of DEKs migrated | Resumes from checkpoint |
+| KMS outage | Decrypt cannot reach KMS | Fails closed and alerts |
+| Customer key revoked | CMK grant removed | Denies and triggers contract/runbook |
+| Backup restore | Restore Tenant A into recovery region | Data/key mappings match Tenant A |
+| Tenant offboarding | Tenant under legal hold | Key is not destroyed |
+| Audit isolation | Tenant A queries Tenant B audits | Deny |
+| Rate abuse | Tenant generates excessive KMS operations | Throttled/rate-limited per policy |
+| Cache isolation | Tenant A cached key accessed by request B | Zero cross-tenant cache hits |
 
-Negative test cần xác minh không có plaintext nào được trả về và không có KMS operation ngoài dự kiến. Chỉ kiểm tra HTTP 403 là chưa đủ nếu backend đã gọi decrypt thành công trước khi từ chối response.
+Negative tests must verify zero plaintext is returned and zero unintended KMS operations occur. Checking only HTTP 403 is insufficient if the backend successfully called decrypt before denying the response.
 
-## 31. Kịch bản thực tế: một tenant yêu cầu key riêng
+## 31. Practical Scenario: A Tenant Requests a Dedicated Key
 
-Tenant Northwind đang dùng tier Standard và yêu cầu nâng lên Isolated do hợp đồng mới. Dữ liệu hiện tại đã được mã hóa bằng DEK riêng theo object và bọc bởi tenant KEK hiện tại.
+Tenant Northwind uses the Standard tier and requests upgrading to Isolated due to a new contract. Existing data is already encrypted with per-object DEKs wrapped under its current tenant KEK.
 
-Kế hoạch:
+Plan:
 
-1. Xác minh yêu cầu và region residency.
-2. Tạo isolated KMS key resource trong account/project boundary mới.
-3. Thiết lập policy chỉ cho workload service được phê duyệt.
-4. Kiểm tra key resource mới bằng test encrypt/decrypt.
-5. Lập danh sách wrapped DEK và backup phụ thuộc key cũ.
-6. Rewrap từng DEK bằng key mới theo batch có checkpoint.
-7. Xác minh decrypt payload bằng wrapped DEK mới và AAD cũ.
-8. Chuyển tenant registry sang key reference mới bằng compare-and-set.
-9. Theo dõi operation và lỗi trong giai đoạn cutover.
-10. Giữ key cũ cho backup và rollback trong retention đã duyệt.
-11. Sau dependency review, retire key cũ và destruction theo policy.
+1. Verify requirements and regional residency.
+2. Provision an isolated KMS key resource inside the new account/project boundary.
+3. Configure policy granting access only to approved service workloads.
+4. Validate the new key resource via test encrypt/decrypt.
+5. Enumerate wrapped DEKs and backups depending on the old key.
+6. Batch-rewrap each DEK under the new key with checkpoints.
+7. Verify payload decryption using the new wrapped DEK and existing AAD.
+8. Cut over the tenant registry to the new key reference via compare-and-set.
+9. Monitor operations and errors during cutover.
+10. Retain the old key for backups and rollback throughout approved retention.
+11. After dependency review, retire and destroy the old key per policy.
 
-Vì DEK và payload ciphertext không đổi trong rewrap, migration có thể giảm chi phí xử lý dữ liệu lớn. Tuy nhiên, nếu DEK đã bị lộ hoặc policy yêu cầu thay data key, phải tạo DEK mới và re-encrypt payload.
+Because DEKs and payload ciphertexts do not change during rewrapping, migration avoids reprocessing bulk data. However, if DEKs were exposed or policy mandates rotating data keys, generate fresh DEKs and re-encrypt payloads.
 
-## 32. Kịch bản thực tế: workload bị nghi ngờ compromise
+## 32. Practical Scenario: Suspected Workload Compromise
 
-Một service account có quyền decrypt nhiều tenant key do cấu hình wildcard. SIEM phát hiện service gọi decrypt cho tenant không thuộc request context.
+A service account holds permission to decrypt multiple tenant keys due to a wildcard configuration. SIEM detects the service calling decrypt for tenants outside the request context.
 
-Xử lý:
+Response:
 
-1. Cô lập workload identity và thu hồi session/credential nghi ngờ.
-2. Dừng các job decrypt không thiết yếu.
-3. Xác định key, tenant, object và khoảng thời gian bị truy cập.
-4. Bảo toàn KMS audit, application logs và network evidence.
-5. Thu hẹp policy sang tenant scope và purpose allowlist.
-6. Xác minh không có raw DEK hoặc plaintext bị lưu trong log/cache/dump.
-7. Đánh giá key/DEK compromise; nếu có khả năng key material bị lộ, re-encrypt dữ liệu bị ảnh hưởng.
-8. Tạo workload identity mới và rollout theo canary.
-9. Kiểm thử cross-tenant deny và giám sát operation bất thường.
-10. Hoàn thành incident review và cập nhật threat model.
+1. Isolate workload identity and revoke suspected sessions/credentials.
+2. Halt non-essential decryption jobs.
+3. Identify accessed keys, tenants, objects, and time window.
+4. Preserve KMS audits, application logs, and network evidence.
+5. Narrow policies to tenant scope and purpose allowlists.
+6. Verify no raw DEKs or plaintext were persisted in logs/caches/dumps.
+7. Assess key/DEK compromise; if key material may have leaked, re-encrypt affected data.
+8. Provision a fresh workload identity and roll out via canary.
+9. Test cross-tenant denial and monitor for anomalous operations.
+10. Complete incident review and update the threat model.
 
-Chỉ rotate KEK không đủ nếu attacker đã lấy được plaintext DEK hoặc plaintext dữ liệu. Phải xác định chính xác material nào bị lộ.
+Rotating KEKs alone is insufficient if the attacker captured plaintext DEKs or plaintext data. Pinpoint the exact material exposed.
 
-## 33. Trade-off và quyết định kiến trúc
+## 33. Trade-Offs and Architecture Decisions
 
-| Quyết định | Lựa chọn tiết kiệm | Lựa chọn isolation cao | Câu hỏi quyết định |
+| Decision | Cost-Efficient Choice | High-Isolation Choice | Decision Question |
 |---|---|---|---|
-| KEK scope | Shared platform key | Per-tenant key resource | Blast radius nào chấp nhận được? |
-| Account boundary | Một account/project | Per-tenant hoặc tenant group | Hợp đồng/regulation yêu cầu gì? |
-| DEK scope | Theo batch/data partition | Theo object | Data volume và compromise scope? |
-| Customer key | Platform-managed | CMK/HYOK | Ai chịu trách nhiệm availability và recovery? |
-| KMS call | Cache/batch có kiểm soát | Operation trực tiếp mỗi lần | Latency so với thời gian tồn tại key? |
-| Rotation | Native KMS rotation | Orchestrated per-tenant migration | Provider có giữ old version semantics? |
-| DR | Replication cùng boundary | Independent recovery boundary | Mức chống ransomware/insider cần đạt? |
+| KEK scope | Shared platform key | Per-tenant key resource | What blast radius is acceptable? |
+| Account boundary | Single account/project | Per-tenant or tenant group | What do contracts/regulations require? |
+| DEK scope | Per batch/data partition | Per object | Data volume vs. compromise scope? |
+| Customer keys | Platform-managed | CMK/HYOK | Who owns availability and recovery? |
+| KMS calls | Controlled caching/batching | Direct operation every time | Latency vs. key lifetime? |
+| Rotation | Native KMS rotation | Orchestrated per-tenant migration | Does the provider preserve old version semantics? |
+| DR | Replication in same boundary | Independent recovery boundary | Required resilience against ransomware/insiders? |
 
-Không có một tier nào tự động tốt nhất. Kiến trúc nên cho phép nâng tenant lên tier isolation cao hơn mà không cần viết lại toàn bộ encryption envelope hoặc application data model.
+No single tier is automatically best. The architecture should allow upgrading a tenant to a higher isolation tier without rewriting every encryption envelope or application data model.
 
-## 34. Những sai lầm thường gặp
+## 34. Common Mistakes
 
-- **Dùng một KEK cho mọi tenant mà không có context:** một lỗi policy có thể mở rộng blast radius toàn hệ thống.
-- **Tin tenant ID do client gửi:** attacker có thể chọn key của tenant khác.
-- **Chỉ dùng tenant ID trong database query:** ciphertext không được ràng buộc tenant/object bằng AAD.
-- **Cho workload quyền decrypt mọi tenant key:** compromise một service có thể ảnh hưởng toàn bộ khách hàng.
-- **Dùng chung DEK giữa tenant:** tạo cross-tenant cryptographic dependency.
-- **Không lưu key version/format version:** không thể giải mã lịch sử sau migration.
-- **Coi KMS encryption context là thay thế payload AAD:** hai lớp có phạm vi khác nhau.
-- **Coi non-exportable key là đủ:** API decrypt/sign vẫn có thể bị lạm dụng.
-- **Rewrap khi DEK đã compromise:** key material bị lộ vẫn còn giá trị.
-- **Destroy KEK ngay sau cutover:** backup hoặc archive có thể không còn restore được.
-- **Dùng cache không có tenant namespace:** có thể trả nhầm DEK giữa request.
-- **Không tách BYOK, CMK và HYOK:** trách nhiệm và quyền kiểm soát bị mô tả sai.
-- **Không kiểm thử region failover:** key replica và registry có thể không đồng bộ.
-- **Xóa tenant trước khi xử lý legal hold:** vi phạm retention và mất bằng chứng.
-- **Chỉ kiểm tra API response:** backend có thể đã thực hiện decrypt ngoài scope.
+- **Using one KEK for all tenants without context:** a single policy bug widens blast radius across the whole platform.
+- **Trusting client-supplied tenant IDs:** attackers can select another tenant's key.
+- **Relying solely on tenant ID in database queries:** ciphertext lacks tenant/object binding via AAD.
+- **Granting workloads permission to decrypt all tenant keys:** compromising one service impacts every customer.
+- **Sharing DEKs across tenants:** introduces cross-tenant cryptographic coupling.
+- **Omitting key version/format version:** makes historical data undecryptable after migrations.
+- **Treating KMS encryption context as a substitute for payload AAD:** the two layers protect different scopes.
+- **Assuming non-exportable keys are sufficient:** `Decrypt`/`Sign` APIs can still be abused.
+- **Rewrapping after DEK compromise:** exposed key material remains valid.
+- **Destroying KEKs immediately post-cutover:** backups or archives may become unrestorable.
+- **Using caches without tenant namespaces:** risks returning the wrong DEK across requests.
+- **Conflating BYOK, CMK, and HYOK:** misrepresents ownership and control responsibilities.
+- **Skipping region failover tests:** key replicas and registries may be out of sync.
+- **Deleting a tenant before clearing legal holds:** violates retention and destroys evidence.
+- **Testing only API HTTP responses:** the backend may still execute out-of-scope decrypts.
 
-## 35. Checklist thiết kế multi-tenant key
+## 35. Multi-Tenant Key Design Checklist
 
-- [ ] Có threat model và data classification cho từng tier tenant.
-- [ ] Tenant identity được xác thực và authorization trước khi resolve key.
-- [ ] Tenant-to-key registry có integrity, audit, backup và chống race.
-- [ ] Key isolation tier được mô tả đúng với boundary thực tế.
-- [ ] Có per-tenant KEK hoặc boundary mạnh hơn khi yêu cầu risk/contract cần.
-- [ ] DEK có scope nhỏ và purpose separation.
-- [ ] Envelope lưu key reference/version, algorithm và format version.
-- [ ] KMS encryption context ràng buộc tenant và purpose.
-- [ ] AEAD AAD ràng buộc tenant/object/format theo canonical schema.
-- [ ] KMS/HSM policy dùng least privilege, default deny và condition phù hợp.
-- [ ] Không có raw key material trong database, log, source hoặc queue.
-- [ ] Rotation hỗ trợ native version semantics hoặc rewrap/re-encrypt có checkpoint.
-- [ ] Old key được giữ theo dependency, backup và retention.
-- [ ] Customer-managed key có contract về revoke, availability và recovery.
-- [ ] Backup/DR giữ được ciphertext, wrapped DEK và key mapping nhất quán.
-- [ ] Tenant migration và offboarding có approval, tombstone và anti-resurrection.
-- [ ] Audit/monitoring có tenant scope và phát hiện cross-tenant operation.
-- [ ] Cache, batch và concurrency được partition theo tenant/key scope.
-- [ ] Có test cross-tenant negative, wrong context/AAD và registry tampering.
-- [ ] Có diễn tập KMS outage, rotation failure, compromise và restore.
+- [ ] Threat model and data classification exist per tenant tier.
+- [ ] Tenant identity is authenticated and authorized before resolving keys.
+- [ ] Tenant-to-key registry has integrity, audits, backups, and race protection.
+- [ ] Key isolation tier is described accurately against the actual boundary.
+- [ ] Per-tenant KEKs or stronger boundaries exist where risk/contracts demand.
+- [ ] DEKs are narrowly scoped with purpose separation.
+- [ ] Envelopes persist key reference/version, algorithm, and format version.
+- [ ] KMS encryption context binds tenant and purpose.
+- [ ] AEAD AAD binds tenant/object/format via canonical schema.
+- [ ] KMS/HSM policies use least privilege, default deny, and proper conditions.
+- [ ] Zero raw key material in databases, logs, source code, or queues.
+- [ ] Rotation supports native version semantics or checkpointed rewrap/re-encrypt.
+- [ ] Old keys are retained per dependencies, backups, and retention.
+- [ ] Customer-managed keys have contracts covering revocation, availability, and recovery.
+- [ ] Backups/DR preserve ciphertext, wrapped DEKs, and key mappings consistently.
+- [ ] Tenant migration and offboarding enforce approvals, tombstones, and anti-resurrection.
+- [ ] Audits/monitoring are tenant-scoped and detect cross-tenant operations.
+- [ ] Caches, batches, and concurrency are partitioned by tenant/key scope.
+- [ ] Negative tests cover cross-tenant, wrong context/AAD, and registry tampering.
+- [ ] Drills cover KMS outages, rotation failures, compromises, and restores.
 
-Thiết kế multi-tenant key an toàn phải kết hợp identity, authorization, key isolation, envelope encryption và metadata integrity. Tenant context cần được tạo từ server-side identity, ràng buộc vào KMS operation và AEAD AAD; key registry phải có integrity và audit; DEK/KEK cần scope phù hợp với blast radius. Khi bổ sung rotation, backup, customer-managed key, offboarding và test cross-tenant, nền tảng có thể tăng số lượng tenant mà vẫn duy trì khả năng cách ly, phục hồi và chứng minh trách nhiệm vận hành.
+Secure multi-tenant key design must combine identity, authorization, key isolation, envelope encryption, and metadata integrity. Tenant context must be derived from server-side identity and bound into both KMS operations and AEAD AAD; key registries need integrity and auditing; DEKs/KEKs need blast-radius-appropriate scoping. Combined with rotation, backups, customer-managed keys, offboarding, and cross-tenant testing, a platform can scale tenant count while preserving isolation, recoverability, and operational accountability.

@@ -1,140 +1,140 @@
-# Reviewer thay thế trong Access recertification – định tuyến, thẩm quyền và kiểm toán
+# Alternate Reviewers in Access Recertification – Routing, Authority, and Auditing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **reviewer thay thế (substitute/alternate reviewer)** trong chiến dịch **Access recertification**, phân biệt với reviewer ban đầu, delegate, người được chuyển giao vĩnh viễn, người escalation và người phê duyệt quyền mới.
-- Nêu các tình huống cần thay reviewer: nghỉ phép, Mover, Leaver, thay đổi manager/resource owner, tài nguyên mồ côi, SoD conflict, hết hạn và sự cố dữ liệu.
-- Thiết kế tiêu chí **thẩm quyền, phạm vi, tính độc lập, thời hạn, điều kiện được chuyển việc** trước khi reviewer thay thế ra quyết định.
-- Mô hình hóa **review item, campaign, reviewer assignment, reassignment event, delegated authority, decision, remediation task và audit evidence**.
-- Xây dựng state machine có **deny-by-default** cho việc định tuyến, chuyển reviewer, phê duyệt, thu hồi và kiểm chứng quyền thực tế.
-- Phối hợp **HRIS, IdP/SSO, IGA, SCIM, RBAC/ABAC/PBAC, PAM, ứng dụng đích và reconciliation** trong vòng đời **Joiner–Mover–Leaver**.
-- Chống **self-review, rubber stamping, reviewer không đủ chuyên môn, owner cũ quyết định, phê duyệt hộ không được ủy quyền, race condition và stale decisions**.
-- Thiết kế SLA/escalation, dashboard, test âm tính và tình huống thực tế để hạn chế **quyền truy cập tồn dư**.
+- Explain **alternate reviewers (substitute/alternate reviewers)** in **Access recertification** campaigns, distinguishing them from primary reviewers, delegates, permanent transfers, escalation handlers, and new-access approvers.
+- List situations requiring reviewer replacement: leave, Mover, Leaver, manager/resource-owner change, orphan resources, SoD conflicts, expiries, and data errors.
+- Design criteria for **authority, scope, independence, validity term, and transfer eligibility** before an alternate reviewer makes decisions.
+- Model **review items, campaigns, reviewer assignments, reassignment events, delegated authority, decisions, remediation tasks, and audit evidence**.
+- Build a **deny-by-default** state machine for routing, transferring reviewers, approving, revoking, and verifying effective access.
+- Coordinate **HRIS, IdP/SSO, IGA, SCIM, RBAC/ABAC/PBAC, PAM, target applications, and reconciliation** across the **Joiner–Mover–Leaver** lifecycle.
+- Prevent **self-review, rubber-stamping, under-qualified reviewers, stale-owner decisions, unauthorized proxy approvals, race conditions, and stale decisions**.
+- Design SLAs/escalations, dashboards, negative tests, and realistic scenarios to reduce **residual access**.
 
-## 1. Reviewer thay thế là gì?
+## 1. What Is an Alternate Reviewer?
 
-Trong **Access recertification (tái chứng nhận quyền truy cập)**, **reviewer** là người có thẩm quyền đánh giá một tập quyền đã tồn tại và đưa ra quyết định theo policy: quyền đó **còn phù hợp để giữ, cần thu hồi hoặc phải chuyển xem xét thêm**.
+In **Access recertification**, a **reviewer** is someone authorized to evaluate an existing set of permissions and make a policy decision: whether the access **remains appropriate to keep, must be revoked, or requires further review**.
 
-**Reviewer thay thế** là người hoặc nhóm được workflow **chỉ định lại một cách có kiểm soát** để thực hiện một phần hoặc toàn bộ trách nhiệm review khi reviewer dự kiến ban đầu **không thể, không còn phù hợp hoặc không được phép đưa ra quyết định**.
+An **alternate reviewer** is a person or group **assigned in a controlled manner by the workflow** to assume part or all of the review responsibility when the originally intended reviewer **cannot, is no longer suited to, or is not permitted to decide**.
 
-Ví dụ: một chiến dịch quý yêu cầu quản lý trực tiếp rà soát quyền truy cập CRM của nhân viên. Trước hạn review, manager được chuyển sang bộ phận khác hoặc nghỉ việc. Nếu chiến dịch vẫn giữ người quản lý cũ làm reviewer, kết quả có thể không còn hợp lệ về thẩm quyền. Hệ thống cần xác minh **manager mới**, hoặc chuyển các review item tới **owner/nhóm giám sát có thẩm quyền**, kèm lịch sử đầy đủ.
+Example: a quarterly campaign requires direct managers to review employees' CRM access. Before the review deadline, a manager transfers to another department or leaves the company. Leaving the former manager as reviewer risks invalid authority on outcomes. The system must verify the **new manager** or route items to an **authorized owner/oversight group**, preserving complete history.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, reviewer thay thế là mắt xích giúp việc rà soát quyền diễn ra liên tục giữa các biến động **Joiner–Mover–Leaver**, đồng thời liên kết dữ liệu **HRIS/identity registry, IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và thu hồi quyền tồn dư**.
+Within module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, alternate reviewers ensure access reviews continue uninterrupted across **Joiner–Mover–Leaver** transitions while connecting **HRIS/identity registries, IdP/SSO, SCIM, RBAC/ABAC, service accounts, auditing, and residual-access removal**.
 
-**Điểm quan trọng:** reviewer thay thế không phải “một người bất kỳ được bấm Approve để hoàn thành chiến dịch”. Người đó phải có **thẩm quyền đối với đúng review item, đủ dữ liệu để đánh giá, không xung đột lợi ích, còn hoạt động và có dấu vết được chỉ định**.
+**Key point:** an alternate reviewer is not “just anyone allowed to click Approve to finish the campaign.” They must hold **authority over the exact review item, sufficient data to evaluate, no conflict of interest, active status, and a documented assignment trail**.
 
-### 1.1. Vì sao cần reviewer thay thế?
+### 1.1. Why Are Alternate Reviewers Needed?
 
-| Tình huống | Rủi ro nếu không xử lý | Hành động mong muốn |
+| Situation | Risk If Unhandled | Desired Action |
 | --- | --- | --- |
-| Manager nghỉ phép dài ngày | Review treo tới hết hạn | Delegate có thời hạn hoặc fallback có thẩm quyền |
-| Reviewer Leaver | Identity đã bị vô hiệu nhưng task vẫn gán | Thu hồi assignment, chuyển reviewer mới |
-| Reviewer Mover | Không còn quản lý nhóm hoặc tài nguyên | Kiểm owner/manager mới, reassign |
-| Owner của application đổi | Reviewer cũ thiếu thẩm quyền | Dùng ownership registry hiện hành |
-| Người được review chính là reviewer | Tự đánh giá quyền của mình | Reviewer độc lập theo SoD |
-| Review item sai owner | Quyền được “giữ lại” không có căn cứ | Chuyển đúng owner hoặc unresolved |
-| Không có owner | Không ai chịu trách nhiệm | Escalate quy trình xác minh ownership |
-| Campaign gần hết hạn | Dễ auto-approve để đạt SLA | Nhắc, escalate, exception; không tự coi là APPROVED |
+| Manager on extended leave | Reviews stall until deadline | Time-bound delegation or authorized fallback |
+| Reviewer Leaver | Identity disabled yet task remains assigned | Revoke assignment, transfer to new reviewer |
+| Reviewer Mover | No longer manages the team or resource | Check new owner/manager, reassign |
+| Application owner changes | Old reviewer lacks authority | Use current ownership registry |
+| Subject under review is the reviewer | Self-assessing own permissions | Independent reviewer per SoD |
+| Review item assigned to wrong owner | Access “retained” without valid basis | Transfer to right owner or mark unresolved |
+| Missing owner | Nobody takes accountability | Escalate to ownership verification process |
+| Campaign nearing expiry | Temptation to auto-approve to hit SLA | Remind, escalate, exception; never treat as APPROVED |
 
-## 2. Phân biệt các vai trò dễ nhầm
+## 2. Distinguishing Commonly Confused Roles
 
-| Vai trò/khái niệm | Ý nghĩa | Ghi chú kiểm soát |
+| Role / Concept | Meaning | Control Note |
 | --- | --- | --- |
-| **Primary reviewer** | Người được policy chỉ định review item ban đầu | Có thể là manager, application owner hoặc data owner |
-| **Substitute reviewer** | Người được chỉ định thay reviewer cho item/campaign | Phải xác minh thẩm quyền và SoD |
-| **Delegated reviewer** | Người được primary reviewer ủy quyền trong phạm vi hợp lệ | Có hiệu lực theo delegation, không mở rộng thẩm quyền |
-| **Reassigned reviewer** | Người nhận task do hệ thống/chủ sở hữu quy trình chuyển giao | Cần ghi nguyên nhân và actor thực hiện |
-| **Fallback reviewer** | Người/nhóm dự phòng được policy xác định khi không giải quyết được reviewer chính | Không phải quyền mặc định của mọi IAM admin |
-| **Escalation reviewer** | Người có thẩm quyền xử lý item tồn đọng hoặc rủi ro cao | Có thể chỉ phân xử/định tuyến, không tự giữ quyền |
-| **Certification owner** | Người chịu trách nhiệm chiến dịch, tiêu chí, deadline và evidence | Không mặc định là reviewer đủ thẩm quyền cho mọi quyền |
-| **Access request approver** | Người duyệt yêu cầu cấp quyền mới | Khác reviewer đánh giá quyền đã tồn tại |
-| **Beneficiary / access holder** | Người hoặc workload đang có entitlement được rà soát | Có thể cần cung cấp bối cảnh, không mặc định tự chứng nhận |
+| **Primary reviewer** | Party initially assigned the review item by policy | Can be manager, application owner, or data owner |
+| **Substitute reviewer** | Person designated to review in place of primary for item/campaign | Must verify authority and SoD |
+| **Delegated reviewer** | Person authorized by primary reviewer within valid bounds | Effective per delegation; does not expand authority |
+| **Reassigned reviewer** | Recipient transferred the task by system/process owner | Must log cause and initiating actor |
+| **Fallback reviewer** | Backup person/group defined by policy when primary cannot resolve | Not an automatic right of every IAM admin |
+| **Escalation reviewer** | Authorized party handling overdue or high-risk items | May arbitrate/route rather than auto-retaining |
+| **Certification owner** | Owner of campaign, criteria, deadlines, and evidence | Not automatically authorized to decide all access |
+| **Access request approver** | Approver of requests for new access | Different from reviewers evaluating existing access |
+| **Beneficiary / access holder** | Person or workload holding the entitlement under review | May supply context, not default self-certifier |
 
-### 2.1. Reviewer thay thế khác owner approval ban đầu
+### 2.1. Alternate Reviewer vs. Initial Owner Approval
 
-**Owner approval** trả lời “có nên cấp quyền này theo yêu cầu mới không?”. **Access recertification** trả lời “quyền đang tồn tại này có còn cần thiết và đúng policy không?”.
+**Owner approval** answers “should this access be granted for a new request?” **Access recertification** answers “is this existing access still needed and policy-compliant?”
 
-Một approval cấp quyền hợp lệ lúc Joiner **không bảo đảm** quyền ấy vẫn hợp lệ sau nhiều lần Mover. Ngược lại, reviewer thay thế quyết định **KEEP** trong một đợt recertification không phải quyền cấp role mới hoặc bỏ qua các chặn runtime.
+A valid grant approval at Joiner **does not guarantee** access stays valid after multiple Mover changes. Conversely, an alternate reviewer deciding **KEEP** during recertification does not grant new roles or bypass runtime blocks.
 
-### 2.2. Thay reviewer không đồng nghĩa thay người sở hữu tài nguyên
+### 2.2. Changing Reviewer Does Not Mean Changing Resource Owner
 
-Có thể **ủy quyền thực hiện tác vụ review** cho người khác trong một thời hạn, nhưng **accountable owner** của tài nguyên không tự biến thành người được ủy quyền. Workflow nên lưu riêng **người/nhóm chịu trách nhiệm, người trực tiếp quyết định và nguồn ủy quyền**.
+Review execution may be **delegated** for a limited period, yet the **accountable owner** of the resource does not automatically become the delegate. Workflows should store **accountable owner, actual decision maker, and authorization source** separately.
 
-## 3. RACI và mô hình trách nhiệm
+## 3. RACI and Accountability Model
 
-| Hoạt động | Accountable | Responsible | Bên liên quan |
+| Activity | Accountable | Responsible | Stakeholders |
 | --- | --- | --- | --- |
-| Xác định quyền nào phải review | Access governance/campaign owner | IGA team | Resource owners, security |
-| Xác minh manager của beneficiary | HRIS/identity owner | HRIS/IGA connector | Manager mới |
-| Xác minh owner tài nguyên | Resource governance | Resource catalog/CMDB steward | Application/data owner |
-| Đề xuất reviewer thay thế | Policy/owner phù hợp | IGA workflow | Reviewer cũ, certification owner |
-| Phê chuẩn thay thế khi cần | Owner hoặc authority độc lập theo policy | Workflow | Security/SoD |
-| Đưa ra quyết định recertification | Reviewer hiện hành có thẩm quyền | Reviewer trực tiếp | Manager/resource owner, risk team |
-| Thực hiện revoke sau quyết định | Chủ hệ thống/IAM vận hành | Connector/target admin | IGA |
-| Xác minh quyền đã thay đổi | Access governance | Reconciliation/target | Auditor, resource owner |
-| Kiểm tra audit và ngoại lệ | Compliance/security theo scope | Auditor/IGA | Campaign owner |
+| Define which access requires review | Access governance/campaign owner | IGA team | Resource owners, security |
+| Verify beneficiary's manager | HRIS/identity owner | HRIS/IGA connector | New manager |
+| Verify resource owner | Resource governance | Resource catalog/CMDB steward | Application/data owner |
+| Propose alternate reviewer | Appropriate policy/owner | IGA workflow | Old reviewer, certification owner |
+| Approve substitution when needed | Independent owner or authority per policy | Workflow | Security/SoD |
+| Make recertification decision | Current authorized reviewer | Acting reviewer | Manager/resource owner, risk team |
+| Execute post-decision revocation | System owner/IAM ops | Connector/target admin | IGA |
+| Verify access changed | Access governance | Reconciliation/target | Auditor, resource owner |
+| Check audits and exceptions | Compliance/security per scope | Auditor/IGA | Campaign owner |
 
-Bảng là **mẫu phân công trách nhiệm**, không phải RACI bắt buộc cho mọi doanh nghiệp. Một tổ chức có thể gộp các vai trò ở quyền thông thường nhưng vẫn cần **độc lập hợp lý cho quyền nhạy cảm**.
+This table is a **responsibility template**, not a mandatory RACI for every enterprise. Organizations may combine roles for standard privileges while keeping **appropriate independence for sensitive access**.
 
-### 3.1. Ai phê chuẩn việc thay reviewer?
+### 3.1. Who Approves Reviewer Changes?
 
-Tùy chính sách, có thể là:
+Depending on policy, this can be:
 
-- **Quy tắc tự động** từ HRIS/ownership registry (manager mới, owner mới).
-- **Resource owner hiện hành** hoặc nhóm owner được ủy quyền.
-- **Certification campaign owner** với quyền đổi reviewer trong scope đã được phê duyệt.
-- **Security/IGA governance** khi có xung đột lợi ích, không có owner hoặc quyền đặc quyền.
+- **Automated rules** from HRIS/ownership registry (new manager, new owner).
+- **Current resource owner** or authorized owner group.
+- **Certification campaign owner** authorized to swap reviewers within approved scope.
+- **Security/IGA governance** when conflicts of interest, missing owners, or high privileges exist.
 
-Không nên cho **người bị review tự chỉ định bất kỳ đồng nghiệp nào làm reviewer mới** chỉ bằng cách thay một trường trong giao diện.
+Never allow the **person under review to pick any coworker as their new reviewer** merely by editing a UI field.
 
-## 4. Khi nào cần thay reviewer?
+## 4. When Is Reviewer Replacement Required?
 
-### 4.1. Các nguyên nhân thông thường
+### 4.1. Typical Causes
 
-1. **Absence:** nghỉ phép, nghỉ bệnh, không khả dụng trong một khoảng thời gian.
-2. **Mover:** thay bộ phận, manager line, job hoặc trách nhiệm tài nguyên.
-3. **Leaver:** quan hệ làm việc của reviewer đã hết hạn.
-4. **Ownership change:** resource/application/data owner đổi.
-5. **Delegation expired/revoked:** ủy quyền review không còn hiệu lực.
-6. **SoD conflict:** reviewer là beneficiary hoặc có lợi ích trực tiếp.
-7. **Unresolved ownership:** không tìm được người có thẩm quyền trong registry.
-8. **Scope mismatch:** reviewer được gán quyền ngoài tenant/project mình quản lý.
-9. **Competence gap:** reviewer không có đủ thông tin hoặc vai trò để đánh giá entitlement đặc thù.
-10. **Campaign policy change:** chiến dịch thay định tuyến/quy tắc kiểm soát.
-11. **Deadline escalation:** task quá hạn và policy cho phép chuyển tới reviewer có thẩm quyền.
-12. **Account compromise:** tài khoản reviewer bị security block hoặc nghi chiếm quyền.
+1. **Absence:** vacation, sick leave, temporary unavailability.
+2. **Mover:** changing department, reporting line, job, or resource stewardship.
+3. **Leaver:** reviewer's employment/engagement expired.
+4. **Ownership change:** resource/application/data owner changed.
+5. **Delegation expired/revoked:** review delegation lost validity.
+6. **SoD conflict:** reviewer is the beneficiary or holds direct conflict of interest.
+7. **Unresolved ownership:** no authorized person found in registry.
+8. **Scope mismatch:** reviewer assigned privileges outside their tenant/project.
+9. **Competence gap:** reviewer lacks context or role to assess specialized entitlements.
+10. **Campaign policy change:** campaign updates routing/control rules.
+11. **Deadline escalation:** task overdue and policy routes to an authorized reviewer.
+12. **Account compromise:** reviewer account is security-blocked or suspected compromised.
 
-Không phải mọi lý do đều cho phép **auto-reassign**. Ví dụ người sở hữu tài nguyên vắng ngắn hạn có thể được ủy quyền tạm, trong khi owner không xác định cần xử lý governance trước.
+Not every reason allows **auto-reassign**. For instance, short leave by a resource owner may permit temporary delegation, whereas missing ownership requires governance resolution first.
 
-### 4.2. Trường hợp KHÔNG nên thay tự động
+### 4.2. Cases That Must NOT Auto-Replace
 
-- Reviewer ban đầu từ chối quyết định giữ quyền vì có rủi ro, requester muốn “tìm người dễ duyệt hơn”.
-- Chủ thể bị review muốn tự chọn reviewer.
-- Owner registry mâu thuẫn, chưa rõ ai chịu trách nhiệm.
-- Quyền đặc quyền/cross-tenant cần independent security review mà fallback không đủ thẩm quyền.
-- Một reviewer đã DENY/REVOKE, nhưng người khác muốn “đánh giá lại” không có cơ chế appeal có kiểm soát.
-- Hệ thống chưa xác minh substitute có trạng thái ACTIVE hoặc đang bị security block.
+- Original reviewer refused retention due to risk, and requester tries “finding an easier reviewer.”
+- Reviewed subject attempts to choose their own reviewer.
+- Owner registry conflicts, leaving accountability unclear.
+- Privileged/cross-tenant access requiring independent security review where fallback lacks authority.
+- One reviewer already selected DENY/REVOKE, yet someone asks to “re-evaluate” without a controlled appeal flow.
+- System has not verified whether the substitute is ACTIVE or security-blocked.
 
-**Chuyển reviewer không được trở thành approval shopping**, tức liên tục đổi người đánh giá cho đến khi nhận được KEEP.
+**Changing reviewers must never become approval shopping**—repeatedly cycling evaluators until someone clicks KEEP.
 
-## 5. Xác định reviewer gốc và reviewer thay thế từ nguồn có thẩm quyền
+## 5. Resolving Primary and Alternate Reviewers from Authoritative Sources
 
-Reviewer có thể được chọn từ **manager hierarchy**, **resource ownership registry**, **application ownership**, **data classification**, **privileged access ownership** hoặc **workload ownership**.
+Reviewers may come from **manager hierarchies**, **resource ownership registries**, **application ownership**, **data classification**, **privileged access ownership**, or **workload ownership**.
 
-| Loại recertification | Reviewer thường phù hợp | Fallback phù hợp khi policy cho phép |
+| Recertification Type | Typical Primary Reviewer | Appropriate Fallback When Policy Permits |
 | --- | --- | --- |
-| Quyền ứng dụng theo nhiệm vụ | Line manager hiện hành | Manager cấp trên hoặc người được ủy quyền |
-| Truy cập dữ liệu nhạy cảm | Data/resource owner | Delegate có scope hoặc accountable owner mới |
+| Duty-based app access | Current line manager | Skip-level manager or authorized delegate |
+| Sensitive data access | Data/resource owner | Scoped delegate or new accountable owner |
 | Cloud IAM / admin roles | Privileged resource owner + security | Independent PAM/IGA reviewer |
-| App local roles | Application owner | Chủ thể quản lý ứng dụng được xác minh |
-| Quyền theo tenant | Owner của tenant/resource | Reviewer có authority đúng tenant |
-| Service account/workload | Workload owner và/hoặc resource owner | Owner team/sponsor mới được xác minh |
-| SoD exception | Người chịu trách nhiệm rủi ro, security | Independent security review team |
-| Quyền không rõ nguồn | Governance triage | Không tự động KEEP |
+| App local roles | Application owner | Verified app steward |
+| Tenant-scoped access | Tenant/resource owner | Reviewer holding authority for that tenant |
+| Service account/workload | Workload owner and/or resource owner | Verified new owner team/sponsor |
+| SoD exception | Risk owner, security | Independent security review team |
+| Unclear-source access | Governance triage | Never auto-KEEP |
 
-### 5.1. Dữ liệu registry quan trọng
+### 5.1. Critical Registry Metadata
 
 ~~~yaml
 resourceId: finance-reporting-data
@@ -150,22 +150,22 @@ reviewPolicyVersion: 4
 fallbackAuthority: security-data-governance
 ~~~
 
-Đây là **YAML minh họa**. Không được coi `ownerTeamId` trong request body người dùng là nguồn phê duyệt đã xác minh. Cần registry có nguồn, quy trình sửa đổi và audit.
+This is **illustrative YAML**. Never treat an `ownerTeamId` passed in a user request body as verified approval authority. Require a sourced registry with change controls and audit.
 
-### 5.2. Phân biệt thời điểm snapshot với current owner
+### 5.2. Snapshot Timestamp vs. Current Owner
 
-Một campaign có thể tạo snapshot ngày 01/11 và kết thúc ngày 30/11. Nếu owner đổi ngày 15/11:
+A campaign may take a snapshot on Nov 1 and finish Nov 30. If the owner changes on Nov 15:
 
-- Snapshot cần được giữ để **giải thích vì sao item ban đầu được giao**.
-- Workflow phải kiểm **thẩm quyền hiện hành** trước khi reviewer cũ quyết định.
-- Item chưa quyết định có thể được chuyển tới owner mới.
-- Một decision đã thực hiện hợp lệ trước khi đổi owner không được âm thầm sửa lịch sử; các ngoại lệ hoặc re-review cần event mới.
+- Retain the snapshot to **explain why the item was initially routed**.
+- Workflow must check **current authority** before allowing the old reviewer to decide.
+- Pending items may transfer to the new owner.
+- A decision validly made prior to the owner change must not be silently rewritten in history; exceptions or re-reviews require new events.
 
-**Snapshot là bằng chứng lịch sử; current ownership mới là một đầu vào thẩm quyền tại thời điểm hành động.**
+**Snapshots are historical evidence; current ownership is an authority input at decision time.**
 
-## 6. Điều kiện đủ để trở thành reviewer thay thế
+## 6. Eligibility Conditions for an Alternate Reviewer
 
-Một policy có thể diễn tả điều kiện thay reviewer:
+Policy can express substitution checks as:
 
 ~~~text
 ALLOW substitute_review_decision WHEN
@@ -186,29 +186,29 @@ ALLOW substitute_review_decision WHEN
 ELSE DENY
 ~~~
 
-Đây là **mã giả**, không phải cú pháp một engine PBAC cụ thể.
+This is **pseudocode**, not syntax for any specific PBAC engine.
 
-### 6.1. Những kiểm tra tối thiểu
+### 6.1. Minimum Checks
 
-- **Identity linking:** xác minh actor bằng ID bền vững, không chỉ email.
-- **Lifecycle:** reviewer đang ACTIVE trong quan hệ làm việc/ủy quyền có hiệu lực.
-- **Authority:** reviewer có sở hữu/delegation/fallback authority chính xác.
-- **Scope:** đúng resource, tenant, entitlement, environment, classification.
-- **Independence:** không tự review hoặc vi phạm SoD theo policy.
-- **Freshness:** manager/owner/delegation đã được cập nhật đủ mới.
-- **Campaign state:** item chưa đóng, chưa bị quyết định hợp lệ bởi người khác.
-- **Security posture:** không bị block, đã đáp ứng step-up nếu cần.
-- **Auditability:** có thể lưu vì sao người mới được quyền review.
+- **Identity linking:** verify actor via stable ID, not email alone.
+- **Lifecycle:** reviewer is ACTIVE in an active employment/delegation.
+- **Authority:** reviewer holds exact owner/delegation/fallback authority.
+- **Scope:** matches resource, tenant, entitlement, environment, classification.
+- **Independence:** no self-review or policy SoD violation.
+- **Freshness:** manager/owner/delegation data is sufficiently current.
+- **Campaign state:** item not closed and not validly decided by another.
+- **Security posture:** not blocked; step-up auth satisfied if needed.
+- **Auditability:** able to record why the new person gained review authority.
 
-### 6.2. Reviewer không nhất thiết cần sở hữu toàn bộ tài nguyên
+### 6.2. A Reviewer Need Not Own the Entire Resource
 
-Ở một số chiến dịch, manager đủ thẩm quyền xác nhận **need-to-know** cho nhân viên, còn data owner xác nhận **data classification**; do đó thay manager bằng một data owner hoặc ngược lại không mặc nhiên tương đương.
+In some campaigns, a manager holds authority to confirm **need-to-know** for staff, while the data owner confirms **data classification**; swapping manager for data owner or vice versa is not automatically equivalent.
 
-Hệ thống phải định nghĩa loại reviewer theo **mục đích review**. Nếu policy yêu cầu **hai người đánh giá độc lập**, một substitute không được thay cả hai vai trò trừ khi policy cho phép và SoD vẫn đạt.
+Systems must classify reviewer roles by **review purpose**. Where policy mandates **two independent reviewers**, one substitute must not fill both roles unless policy explicitly allows and SoD still holds.
 
-## 7. Một chiến dịch Access recertification gồm những gì?
+## 7. What Does an Access Recertification Campaign Contain?
 
-**Certification campaign** là tập hợp review item được tạo để kiểm lại quyền đã cấp ở nhiều hệ thống.
+A **certification campaign** is a collection of review items built to re-check granted permissions across multiple systems.
 
 ~~~text
 Campaign
@@ -220,55 +220,55 @@ Campaign
   - evidence + remediation + completion criteria
 ~~~
 
-### 7.1. Cấu trúc review item
+### 7.1. Review Item Structure
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| **campaignId** | `recert-2026-q4` | Đợt rà soát |
-| **reviewItemId** | `item-8472` | Định danh bất biến từng item |
-| **beneficiaryIdentityId** | `person-1042` | Người đang có quyền |
-| **relationshipId** | `employment-A-204` | Quan hệ cấp quyền |
-| **targetAccountId** | `crm-acc-882` | Account ứng dụng đích |
-| **resourceId** | `crm-customer-data` | Tài nguyên được rà soát |
-| **entitlementId** | `CRM_EXPORT` | Quyền thực tế |
-| **tenant/environment** | `tenant-a / production` | Giới hạn quyền |
-| **observedAt** | Timestamp | Thời điểm đọc quyền tại đích |
-| **originalReviewerId** | `person-501` | Người được định tuyến ban đầu |
-| **currentReviewerId** | `person-608` | Người được chỉ định hiện hành |
-| **assignmentVersion** | `3` | Phát hiện item đã được chuyển |
-| **reviewStatus** | `PENDING` | Trạng thái quyết định |
-| **decisionDeadline** | Timestamp | Hạn theo policy |
-| **riskTier** | `HIGH` | Độ nhạy và số cấp review |
-| **decisionId** | Khi quyết định | Truy vết kết quả |
-| **remediationRef** | Khi REVOKE | Kết nối task thu hồi |
+| **campaignId** | `recert-2026-q4` | Review campaign |
+| **reviewItemId** | `item-8472` | Immutable per-item identifier |
+| **beneficiaryIdentityId** | `person-1042` | Access holder |
+| **relationshipId** | `employment-A-204` | Granting relationship |
+| **targetAccountId** | `crm-acc-882` | Target application account |
+| **resourceId** | `crm-customer-data` | Resource under review |
+| **entitlementId** | `CRM_EXPORT` | Actual entitlement |
+| **tenant/environment** | `tenant-a / production` | Access boundaries |
+| **observedAt** | Timestamp | Time target access was read |
+| **originalReviewerId** | `person-501` | Initially routed reviewer |
+| **currentReviewerId** | `person-608` | Currently assigned reviewer |
+| **assignmentVersion** | `3` | Detects item transfers |
+| **reviewStatus** | `PENDING` | Decision status |
+| **decisionDeadline** | Timestamp | Policy due time |
+| **riskTier** | `HIGH` | Sensitivity and review depth |
+| **decisionId** | Upon decision | Traces outcome |
+| **remediationRef** | Upon REVOKE | Links revocation task |
 
-### 7.2. Snapshot có thể cũ
+### 7.2. Snapshots Can Become Stale
 
-Quyền được chụp ở đầu campaign có thể đã bị thu hồi bởi Mover/Leaver trong lúc reviewer chưa quyết định. Một reviewer không nên chọn KEEP để **tái cấp một quyền không còn tồn tại** chỉ vì snapshot cũ hiển thị nó.
+Access captured at campaign start may be revoked by Mover/Leaver before the reviewer decides. A reviewer must not pick KEEP to **re-grant non-existent access** simply because an old snapshot showed it.
 
-Khi thực thi kết quả, IGA phải đối chiếu **desired access và observed access hiện hành**. Đừng biến recertification thành quy trình vô ý tái provision.
+When enforcing results, IGA must reconcile **desired access and current observed access**. Never turn recertification into accidental re-provisioning.
 
-## 8. Quyết định recertification và ý nghĩa
+## 8. Recertification Decisions and Their Meaning
 
-| Decision | Ý nghĩa | Hành động tiếp theo |
+| Decision | Meaning | Next Action |
 | --- | --- | --- |
-| **KEEP / CERTIFY** | Quyền còn cần trong scope đã xem | Ghi căn cứ và có thể đặt lần review sau |
-| **REVOKE / REMOVE** | Quyền không còn hợp lệ hoặc cần thiết | Tạo revoke task, xác minh tại target |
-| **MODIFY / REDUCE** | Quyền quá rộng, cần scope hẹp | Chuyển thành thay đổi entitlement có approval đúng |
-| **REASSIGN** | Reviewer hiện tại không đủ thẩm quyền đánh giá | Chuyển item sang reviewer mới |
-| **ESCALATE** | Cần chuyên gia/security quyết định | Định tuyến cấp có thẩm quyền |
-| **UNDECIDED / EXCEPTION** | Chưa đủ dữ liệu hoặc reviewer | Chưa kết luận KEEP |
-| **NO_LONGER_EXISTS** | Quyền snapshot không còn tại target | Xác minh trạng thái và đóng theo policy |
+| **KEEP / CERTIFY** | Access remains needed in viewed scope | Record rationale, optionally schedule next review |
+| **REVOKE / REMOVE** | Access is no longer valid or needed | Create revoke task, verify at target |
+| **MODIFY / REDUCE** | Access too broad, needs narrower scope | Convert to entitlement change with proper approval |
+| **REASSIGN** | Current reviewer lacks authority to evaluate | Transfer item to new reviewer |
+| **ESCALATE** | Expert/security decision required | Route to authorized tier |
+| **UNDECIDED / EXCEPTION** | Insufficient data or missing reviewer | Do not conclude KEEP |
+| **NO_LONGER_EXISTS** | Snapshot access no longer present at target | Verify state and close per policy |
 
-Các decision là **mô hình minh họa**, không phải tập giá trị tiêu chuẩn thống nhất của mọi IGA platform.
+These decisions are an **illustrative model**, not a uniform value set across all IGA platforms.
 
-### 8.1. Quyết định KEEP không cấp quyền mới
+### 8.1. KEEP Grants Nothing New
 
-KEEP chỉ chứng nhận một entitlement đã tồn tại **trong phạm vi được xem xét**. Nếu quyền đã bị gỡ do Leaver, reviewer không thể dùng KEEP để khôi phục quyền trái policy.
+KEEP certifies only an existing entitlement **within the reviewed scope**. If access was removed due to Leaver, no reviewer can use KEEP to restore out-of-policy privileges.
 
-### 8.2. Quyết định REVOKE không đồng nghĩa đã thu hồi
+### 8.2. REVOKE Does Not Mean Already Removed
 
-Phải phân biệt:
+Distinguish:
 
 ~~~text
 Reviewer decision = REVOKE
@@ -277,37 +277,37 @@ Target entitlement = REMOVED (observed)
 Effective authorization = DENIED
 ~~~
 
-**Quyền vẫn có thể tồn dư** nếu SCIM/API lỗi, target còn local role, cloud credential hoặc session/token cũ. Chỉ đóng VERIFIED khi có bằng chứng đủ theo scope.
+**Access can remain residual** if SCIM/API failed, targets hold local roles, cloud credentials, or stale tokens/sessions. Mark VERIFIED only with sufficient scoped evidence.
 
-## 9. Quy trình chuyển reviewer theo mức hạt
+## 9. Reviewer Transfer Granularity
 
-Reviewer thay thế có thể nhận việc ở nhiều mức:
+Alternate reviewers can take over at different levels:
 
-- **Một review item:** chuyển một quyền cụ thể vì SoD hoặc thiếu chuyên môn.
-- **Một beneficiary:** chuyển mọi quyền của một người khi manager đổi.
-- **Một resource/application:** chuyển toàn bộ các item do owner cũ sở hữu.
-- **Một nhóm/tenant:** chuyển phạm vi nhóm có thẩm quyền.
-- **Toàn campaign:** hiếm hơn, chỉ khi người thay đủ thẩm quyền và có kiểm soát.
+- **Single review item:** transfer one specific privilege due to SoD or expertise gap.
+- **Single beneficiary:** transfer all rights of one person when a manager changes.
+- **Single resource/application:** transfer all items owned by a departing owner.
+- **Single group/tenant:** transfer within an authorized group/tenant boundary.
+- **Entire campaign:** rarer; only when the substitute holds full authority and oversight.
 
-### 9.1. Vì sao scope càng rộng càng rủi ro?
+### 9.1. Why Is Broader Scope Riskier?
 
-Chuyển **toàn campaign** từ data owners chuyên trách sang một IAM admin có thể làm mất yếu tố **người có hiểu biết nghiệp vụ**. Ngay cả khi IAM admin có quyền chỉnh workflow, họ không tự có quyền quyết định tất cả quyền truy cập.
+Transferring an **entire campaign** from specialized data owners to one IAM admin forfeits **business-knowledgeable review**. Even if an IAM admin has permissions to edit workflows, they do not automatically hold authority to decide all access rights.
 
-Ưu tiên **reassign tối thiểu**: chỉ item liên quan, đúng resource, đúng tenant và đúng loại quyền.
+Prefer **minimal reassignment**: only affected items, exact resources, exact tenants, and exact privilege types.
 
-### 9.2. Một reviewer có thể chỉ làm một phần
+### 9.2. A Reviewer May Perform Only One Part
 
-Với item đặc quyền, workflow có thể yêu cầu:
+For privileged items, workflows may require:
 
-- Manager xác nhận nhu cầu công việc.
-- Resource owner kiểm quyền trên hệ thống.
-- Security rà SoD/điều kiện rủi ro.
+- Manager confirms business need.
+- Resource owner verifies system permissions.
+- Security reviews SoD/risk conditions.
 
-Nếu một người nghỉ việc, **chỉ thay vai trò của người đó**, giữ những bước độc lập khác. Không sử dụng một substitute để tự nhận cả ba quyết định trừ khi policy cho phép rõ.
+If one person leaves, **replace only that person's role**, preserving the other independent steps. Never let one substitute fulfill all three decisions unless policy explicitly allows it.
 
-## 10. State machine của assignment và review item
+## 10. State Machine of Assignment and Review Item
 
-Một workflow cần tách **trạng thái giao người review** và **trạng thái quyết định của item**.
+Workflows must separate **reviewer assignment state** from **item decision state**.
 
 ~~~mermaid
 stateDiagram-v2
@@ -331,32 +331,32 @@ stateDiagram-v2
     CLOSED --> [*]
 ~~~
 
-Sơ đồ là mô hình logic. Một số IGA engine có state khác; nguyên tắc là **không được ghi quyết định review hợp lệ khi assignment/authority chưa hợp lệ**.
+The diagram is a logical model. Some IGA engines use different states; the rule is **never record a valid review decision while assignment/authority is invalid**.
 
-### 10.1. Các invariant cần giữ
+### 10.1. Invariants to Maintain
 
-1. Một item chỉ có **một tập reviewer hợp lệ** theo loại review và policy ở một thời điểm; multi-review phải ghi vai trò rõ.
-2. Reviewer cũ không được quyết định sau khi assignment đã chuyển và quyền cũ hết hiệu lực.
-3. Quyết định không được **nhảy từ REASSIGN_REQUESTED sang KEEP**.
-4. Reassignment không thay decision cũ một cách im lặng.
-5. Item đã đóng không được reopen tùy tiện; cần quy trình appeal/re-review có audit.
-6. Revoke task phải gắn với đúng **decisionId, entitlementId và observed target state**.
-7. Timeout hoặc thiếu reviewer không đồng nghĩa KEEP.
-8. Nếu dữ liệu policy/ownership không đủ, item vẫn unresolved hoặc escalation; không auto-certify.
+1. An item has **one valid reviewer set** per review type and policy at any moment; multi-reviews must log roles clearly.
+2. Old reviewers cannot decide once assignment transferred and old authority ended.
+3. Decisions cannot **jump from `REASSIGN_REQUESTED` to `KEEP`**.
+4. Reassignment never silently alters prior decisions.
+5. Closed items cannot be arbitrarily reopened; require an audited appeal/re-review flow.
+6. Revoke tasks must bind to exact **`decisionId`, `entitlementId`, and observed target state**.
+7. Timeout or missing reviewer never means KEEP.
+8. If policy/ownership data is insufficient, items stay unresolved or escalated; never auto-certify.
 
-## 11. Định tuyến reviewer thay thế an toàn
+## 11. Safe Alternate Reviewer Routing
 
-### 11.1. Thứ tự giải quyết gợi ý
+### 11.1. Suggested Resolution Order
 
-1. **Current authoritative reviewer:** manager hoặc owner còn hiệu lực nếu policy chỉ yêu cầu làm mới assignment.
-2. **Valid delegated reviewer:** người được ủy quyền đúng item/resource, thời hạn và risk tier.
-3. **Configured fallback authority:** người/nhóm dự phòng được registry/policy chỉ định.
-4. **Independent governance escalation:** nhóm bảo mật/IGA xử lý ownership hoặc SoD conflict.
-5. **Unresolved/exception:** không tìm được reviewer phù hợp, giữ trạng thái chờ, không chứng nhận.
+1. **Current authoritative reviewer:** active manager or owner if policy merely needs an assignment refresh.
+2. **Valid delegated reviewer:** authorized delegate for the exact item/resource, duration, and risk tier.
+3. **Configured fallback authority:** backup person/group named in registry/policy.
+4. **Independent governance escalation:** security/IGA team resolving ownership or SoD conflicts.
+5. **Unresolved/exception:** no suitable reviewer found; keep pending, never certify.
 
-Đây là **ví dụ thứ tự**, không có precedence chuẩn bắt buộc. Một số quyền đặc quyền phải đưa **security reviewer** trước hoặc không cho manager delegation.
+This is an **example order**, with no mandatory standard precedence. Some high privileges route to **security reviewer** first or disallow manager delegation.
 
-### 11.2. Resolver không dựa trên email do request gửi
+### 11.2. Resolvers Must Not Trust Request-Supplied Emails
 
 ~~~text
 reviewerCandidate =
@@ -370,19 +370,19 @@ reviewerCandidate =
     )
 ~~~
 
-**Không** nhận giá trị `newReviewerEmail` từ người bị review làm đủ căn cứ định tuyến. Hệ thống có thể cho đề xuất một người, nhưng phải **xác minh thẩm quyền ở server**.
+**Never** accept `newReviewerEmail` from the reviewed user as sufficient routing proof. A system may accept a suggestion, yet must **verify authority server-side**.
 
-### 11.3. Vấn đề “vòng ủy quyền”
+### 11.3. The “Delegation Loop” Problem
 
-A ủy quyền B, B ủy quyền C, C gửi lại A. Nếu không giới hạn chuỗi, reviewer có thể không còn biết ai chịu trách nhiệm và SoD có thể bị lách.
+A delegates to B, B delegates to C, C sends back to A. Without chain limits, accountability blurs and SoD can be bypassed.
 
-Cần quy định **độ sâu ủy quyền, quyền re-delegate, xử lý cycle, expiry và điều kiện thẩm quyền của delegator**. Cách an toàn thường là không cho ủy quyền tiếp nếu chính sách không cho phép.
+Define **delegation depth, re-delegation permissions, cycle checks, expiry, and delegator authority conditions**. The safest approach usually prohibits sub-delegation unless policy explicitly permits it.
 
-## 12. Delegation tạm thời và reassignment chính thức
+## 12. Temporary Delegation vs. Formal Reassignment
 
 ### 12.1. Delegation
 
-**Delegation** thường có thời hạn, actor gốc vẫn có thể là accountable reviewer. Ví dụ manager đi nghỉ 7 ngày và ủy quyền chỉ các review item quyền read ít rủi ro.
+**Delegation** is normally time-bound, while the original actor may remain the accountable reviewer. For example, a manager takes 7 days of leave and delegates only low-risk read review items.
 
 ~~~json
 {
@@ -398,15 +398,15 @@ Cần quy định **độ sâu ủy quyền, quyền re-delegate, xử lý cycle
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải schema chuẩn.
+This is **illustrative JSON**, not a standard schema.
 
 ### 12.2. Reassignment
 
-**Reassignment** thay người trực tiếp chịu trách nhiệm review item. Thường dùng khi owner/manager đổi hoặc reviewer cũ Leaver. Cần ghi **previousReviewer, newReviewer, reason, effectiveAt, assignmentVersion, actor/system thực hiện và chứng cứ thẩm quyền**.
+**Reassignment** changes who directly bears review responsibility for the item—typically used when owners/managers change or the old reviewer became Leaver. Record **`previousReviewer`, `newReviewer`, `reason`, `effectiveAt`, `assignmentVersion`, initiating actor/system, and authority evidence**.
 
-### 12.3. Phân biệt lịch sử với hiện hành
+### 12.3. Separating History from Current State
 
-Một item có thể từng qua:
+An item may pass through:
 
 ~~~text
 Campaign item-8472:
@@ -419,28 +419,28 @@ Campaign item-8472:
   Target confirmed removal
 ~~~
 
-Lưu toàn bộ event; không chỉ ghi đè `reviewerId=C` rồi làm mất A/B và lý do thay đổi. **Lịch sử phân công là một phần bằng chứng của tính hợp lệ của decision.**
+Preserve all events; never overwrite `reviewerId=C` and lose A/B and the transfer reasons. **Assignment history is part of decision validity evidence.**
 
-## 13. IdP/SSO và kiểm thẩm quyền người thay thế
+## 13. IdP/SSO and Verifying Substitute Authority
 
-Một reviewer thay thế phải được xác thực như một người dùng có trách nhiệm trong workflow.
+An alternate reviewer must be authenticated as an accountable workflow user.
 
-- **IdP/SSO** chứng minh principal, có thể yêu cầu MFA/step-up theo mức rủi ro.
-- IGA liên kết `issuer + subject` với **identityId** và quan hệ làm việc đáng tin.
-- **PBAC/RBAC/ABAC** đánh giá permission `review.decision` trên review item.
-- **PEP** ở backend kiểm policy tại thời điểm nhấn KEEP/REVOKE.
-- Dữ liệu owner/delegation lấy từ registry hoặc API được bảo vệ.
-- Audit ghi **actor thực**, không giả lập reviewer ban đầu là người đã quyết định.
+- **IdP/SSO** proves the principal, potentially requiring MFA/step-up per risk level.
+- IGA links `issuer + subject` to trusted **`identityId`** and working relationship.
+- **PBAC/RBAC/ABAC** evaluates `review.decision` permission on the review item.
+- Backend **PEP** enforces policy right when KEEP/REVOKE is clicked.
+- Owner/delegation data comes from protected registries or APIs.
+- Audit records the **actual acting actor**, never pretending the original reviewer decided.
 
-### 13.1. Email deep link không tự là thẩm quyền
+### 13.1. Email Deep Links Do Not Grant Authority
 
-Email nhắc có thể dẫn tới review portal. Link bị chuyển tiếp không được cho phép người nhận khác ra quyết định chỉ vì biết URL.
+Reminder emails may link to the review portal. Forwarding a link must never let another recipient decide merely by knowing the URL.
 
-Cần **authentication ở server, anti-CSRF/replay protection, session đúng audience và authorization đối với reviewItemId**.
+Enforce **server-side authentication, anti-CSRF/replay protection, audience-scoped sessions, and authorization on `reviewItemId`**.
 
-### 13.2. Không cho thay reviewer bằng sửa payload
+### 13.2. Never Allow Reviewer Replacement via Payload Tampering
 
-Ví dụ request không an toàn:
+Example unsafe request:
 
 ~~~json
 {
@@ -451,153 +451,153 @@ Ví dụ request không an toàn:
 }
 ~~~
 
-Backend không được tin người gửi có quyền đổi reviewer hoặc KEEP ngay. Cần API riêng cho **request substitution**, kiểm actor được phép thực hiện reassignment, kiểm candidate và state trước khi cập nhật.
+The backend must never trust a sender claiming permission to change reviewers or immediately KEEP. Provide a dedicated **request substitution** API verifying the requester's authority to reassign, candidate eligibility, and item state before updating.
 
-## 14. Chính sách SoD và chống self-certification
+## 14. SoD Policies and Preventing Self-Certification
 
-**Segregation of Duties (SoD)** ngăn các kết hợp vai trò tạo xung đột lợi ích.
+**Segregation of Duties (SoD)** prevents role combinations creating conflicts of interest.
 
-### 14.1. Các xung đột điển hình
+### 14.1. Typical Conflicts
 
-| Tình huống | Rủi ro | Kiểm soát |
+| Scenario | Risk | Control |
 | --- | --- | --- |
-| Reviewer = beneficiary | Người giữ quyền tự chứng nhận | Reviewer độc lập |
-| Reviewer là người đã cấp quyền sai trước đó | Có động cơ che lỗi | Independent second review khi policy yêu cầu |
-| Delegate thuộc nhóm hưởng cùng entitlement đặc quyền | Xung đột lợi ích | SoD review |
-| Manager mới không quản lý người đó tại thời điểm review | Quyết định không đúng thẩm quyền | HRIS current manager check |
-| Owner của resource đã Leaver | Quyền owner không còn | Registry update/reassignment |
-| Reviewer có quyền sửa owner registry | Tự nâng thẩm quyền | Governance SoD, audit thay owner |
-| Một người duyệt cả need-to-know và security exception | Thiếu kiểm soát độc lập | Dual approval/role separation |
-| Reviewer cố chuyển sang đồng nghiệp “dễ duyệt” | Approval shopping | Restrict candidate source và reason |
-| Reviewer xóa audit/chỉnh decision của mình | Không thể truy vết | Immutable audit và quyền tách biệt |
+| Reviewer = beneficiary | Access holder self-certifies | Independent reviewer |
+| Reviewer previously granted the bad access | Incentive to hide errors | Independent second review per policy |
+| Delegate belongs to group receiving same privilege | Conflict of interest | SoD review |
+| New manager did not manage person at review time | Decision lacks proper authority | HRIS current manager check |
+| Resource owner became Leaver | Owner authority ended | Registry update/reassignment |
+| Reviewer can edit owner registry | Self-elevates authority | Governance SoD, owner-change audit |
+| One person approves both need-to-know and security exception | Lacks independent control | Dual approval/role separation |
+| Reviewer tries transferring to an “easy” colleague | Approval shopping | Restrict candidate sources and reasons |
+| Reviewer deletes audits/edits own decisions | Untraceable | Immutable audits and segregated privileges |
 
-### 14.2. Thế nào là self-review?
+### 14.2. What Counts as Self-Review?
 
-Không chỉ khi `reviewerIdentityId == beneficiaryIdentityId`. Với một số hệ thống, còn cần xem reviewer:
+Not only `reviewerIdentityId == beneficiaryIdentityId`. Depending on system, also check if the reviewer:
 
-- Là **owner của service account** và cũng hưởng lợi từ quyền đó.
-- Có thể sửa dữ liệu nguồn làm role hợp lệ.
-- Là người quản trị chính tài khoản shared admin nhưng tự chứng nhận không độc lập.
-- Có mối quan hệ đặc biệt cần kiểm soát theo policy.
+- Is **owner of a service account** and benefits from its access.
+- Can edit source data making the role appear valid.
+- Primary-administers a shared admin account and self-certifies without independence.
+- Has a special relationship controlled by policy.
 
-**SoD phụ thuộc mức rủi ro và quy tắc tổ chức**. Không mặc định mọi self-review đều bị cấm giống nhau, nhưng những quyền đặc quyền phải có kiểm soát độc lập tương xứng.
+**SoD depends on risk level and organizational rules.** Do not assume all self-reviews are prohibited identically, yet privileged rights must carry commensurate independent controls.
 
-### 14.3. Không giải quyết SoD bằng cách đổi tên account
+### 14.3. Do Not Evade SoD via Alternate Account Names
 
-Nếu người dùng có hai account (corporate và privileged), so sánh username khác nhau không phát hiện self-review. Cần liên kết chúng về cùng **identityId** hoặc quan hệ principal được quản trị.
+If someone has two accounts (corporate and privileged), comparing differing usernames misses self-review. Link both to the same **`identityId`** or governed principal relationship.
 
-## 15. Reviewer thay thế được thấy gì?
+## 15. What Should an Alternate Reviewer See?
 
-Reviewer cần **đủ ngữ cảnh để quyết định**, nhưng không phải được xem mọi dữ liệu của campaign hoặc tenant.
+Reviewers need **enough context to decide**, not visibility into every item across the campaign or tenant.
 
-Một review UI nên hiển thị theo scope:
+A review UI should scope display to:
 
-- Beneficiary, department, employment status, manager hiện hành.
+- Beneficiary, department, employment status, current manager.
 - Resource/application, permission/role, tenant, environment, classification.
-- Business justification/owner, lần cấp đầu, lần dùng gần nhất nếu dữ liệu đáng tin.
-- Kỳ hạn quyền, dự án/hợp đồng liên quan, SoD flags.
-- Decision ở lần review trước và lý do (nếu policy cho phép truy cập).
-- Thông tin reviewer assignment, cơ sở substitution và expiry.
-- Nút KEEP, REVOKE, REDUCE, ESCALATE tùy quyền và trạng thái.
+- Business justification/owner, initial grant date, last-used signal if reliable.
+- Entitlement expiration, linked project/contract, SoD flags.
+- Prior cycle's decision and rationale (if policy allows viewing).
+- Reviewer assignment info, substitution basis, and expiry.
+- KEEP, REVOKE, REDUCE, ESCALATE buttons per privilege and state.
 
-**Last-used=never không chứng minh quyền không cần thiết**; có quyền khẩn cấp hoặc dự phòng ít dùng nhưng vẫn hợp lệ. Tương tự, việc dùng thường xuyên không tự chứng minh cần giữ quyền nếu vi phạm SoD hay security policy.
+**Last-used=never does not prove access is unnecessary**; emergency or standby rights are rarely used yet valid. Likewise, frequent usage does not justify keeping access that violates SoD or security policy.
 
-### 15.1. Tách dữ liệu nhạy cảm trong UI
+### 15.1. Separating Sensitive Data in the UI
 
-Reviewer được cấp quyền đánh giá quyền truy cập một dataset **không mặc nhiên được xem dữ liệu đầy đủ trong dataset**. Cần hạn chế PII, chỉ dùng metadata cần thiết và có audit việc reviewer xem dữ liệu review.
+A reviewer authorized to review access to a dataset **is not automatically permitted to read the dataset's full contents**. Minimize PII, display only needed metadata, and audit reviewer views of review data.
 
-### 15.2. Quyền xem khác quyền quyết định
+### 15.2. View Permission vs. Decision Permission
 
-Một investigator có thể được xem evidence nhưng không được KEEP/REVOKE. Một substitute có thể chỉ được đọc item thuộc một tenant, không được bulk-review quyền của người khác.
+An investigator may view evidence without being allowed to KEEP/REVOKE. A substitute may read items within one tenant without bulk-reviewing others' access.
 
-## 16. SLA, hạn review và escalation
+## 16. SLAs, Review Deadlines, and Escalation
 
-Một campaign có thể có các mốc:
+Campaigns typically track these milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| **campaignStartAt** | Bắt đầu review |
-| **reviewDueAt** | Hạn của item/nhóm |
-| **reminderAt** | Mốc nhắc reviewer |
-| **escalationAt** | Mốc chuyển tới authority dự phòng theo policy |
-| **reassignmentEffectiveAt** | Thời điểm reviewer mới được nhận quyền |
-| **decisionAt** | Thời điểm decision được đưa ra |
-| **remediationDueAt** | Hạn gỡ quyền sau REVOKE |
-| **verifiedAt** | Thời điểm target được xác minh |
-| **campaignCloseAt** | Kết thúc đợt sau khi kiểm ngoại lệ |
+| **campaignStartAt** | Review begins |
+| **reviewDueAt** | Item/group deadline |
+| **reminderAt** | Reviewer reminder point |
+| **escalationAt** | Routing point to backup authority per policy |
+| **reassignmentEffectiveAt** | Time new reviewer gained authority |
+| **decisionAt** | Time decision was recorded |
+| **remediationDueAt** | Deadline to remove access after REVOKE |
+| **verifiedAt** | Time target was verified |
+| **campaignCloseAt** | Cycle close after checking exceptions |
 
-### 16.1. Timeout không phải KEEP
+### 16.1. Timeout Is Not KEEP
 
-Một sai lầm nghiêm trọng là tự coi item chưa được duyệt tới hạn thành **KEEP** vì muốn báo cáo 100% hoàn thành. Nếu có auto-certification cho quyền thấp rủi ro, phải là **policy đã được chủ sở hữu phê duyệt trước**, có scope/risk và audit rõ.
+A serious error is defaulting unreviewed items past deadline to **KEEP** just to report 100% completion. If auto-certification exists for low-risk rights, it must be an **owner-pre-approved policy** with explicit scope/risk and audit.
 
-Với quyền đặc quyền/nhạy cảm, overdue có thể dẫn tới **escalation, suspension hoặc revoke theo policy**, chứ không tự cấp quyền.
+For privileged/sensitive rights, overdue status should trigger **escalation, suspension, or policy-driven revocation**, never automatic granting.
 
-### 16.2. Reviewer thay thế không được làm mất mốc SLA
+### 16.2. Alternate Reviewers Must Not Reset SLA Clocks
 
-Khi reassign, hệ thống cần quyết định **giữ hạn cũ hay cấp thời gian mới** theo risk. Không cho lặp thao tác reassign để tự động gia hạn vô hạn một quyền chưa được xem xét.
+On reassignment, define whether to **keep the old deadline or grant limited extra time** by risk. Never allow repeated reassignment to indefinitely postpone reviewing an uncertified privilege.
 
-### 16.3. Deadline và timezone
+### 16.3. Deadlines and Timezones
 
-Dùng timestamp có timezone, lịch ngày làm việc nếu cần và đồng hồ tin cậy. Đừng đánh giá reviewer đã trễ dựa vào `Date.now` ở trình duyệt hoặc timezone đoán từ tên bộ phận.
+Use timezone-aware timestamps, business calendars if needed, and trusted clocks. Never judge reviewer lateness from browser `Date.now` or a timezone guessed from department name.
 
-## 17. Reviewer thay thế khi reviewer ban đầu là Mover
+## 17. Alternate Reviewers When the Original Reviewer Is a Mover
 
-**Mover** có thể thay bộ phận, manager, owner của ứng dụng hoặc phạm vi quản lý. Reviewer cũ vẫn ACTIVE nhưng không còn đủ thẩm quyền quyết định quyền của nhân viên/tài nguyên cũ.
+**Mover** can change department, manager, app owner, or span of control. The old reviewer stays ACTIVE yet loses authority over former staff/resources.
 
-### 17.1. Tình huống manager chuyển bộ phận
+### 17.1. Manager Transfers Departments
 
 ~~~text
-Ngày 01/11:
-  Manager A quản lý employee-1042
-  Campaign tạo review item CRM_READ -> reviewer A
+Nov 01:
+  Manager A manages employee-1042
+  Campaign creates review item CRM_READ -> reviewer A
 
-Ngày 15/11:
-  HRIS cập nhật manager của employee-1042 thành B
-  Reviewer A vẫn ACTIVE nhưng không còn quản lý employee-1042
+Nov 15:
+  HRIS updates employee-1042's manager to B
+  Reviewer A stays ACTIVE yet no longer manages employee-1042
 
-Ngày 20/11:
-  A mở link từ email cũ để chọn KEEP
+Nov 20:
+  A opens old email link to click KEEP
 ~~~
 
-Workflow phải **kiểm current manager authority ở thời điểm quyết định**; nếu A không còn đủ quyền, từ chối thao tác và chuyển item cho B hoặc fallback theo policy.
+The workflow must **check current manager authority at decision time**; if A lost authority, deny the action and transfer to B or policy fallback.
 
-### 17.2. Không chỉ thay trường reviewerId
+### 17.2. Do Not Only Overwrite `reviewerId`
 
-Khi chuyển reviewer:
+When transferring reviewers:
 
-1. Xác nhận HRIS event/ownership change đã có hiệu lực.
-2. Xác định những item nào thực sự bị ảnh hưởng.
-3. Kiểm người thay thuộc đúng loại reviewer (manager, owner, security).
-4. Đánh giá SoD/self-certification.
-5. Đặt assignment mới có version và thời điểm hiệu lực.
-6. Thu hồi khả năng quyết định của reviewer cũ trên item đã chuyển.
-7. Thông báo an toàn cho reviewer mới, tránh lộ dữ liệu.
-8. Ghi audit lý do, nguồn sự kiện, phạm vi và deadline.
-9. Đảm bảo quyết định cũ đã hợp lệ không bị thay đổi lịch sử.
+1. Confirm HRIS event/ownership change is effective.
+2. Identify exactly which items are impacted.
+3. Verify the replacement matches the required reviewer kind (manager, owner, security).
+4. Evaluate SoD/self-certification.
+5. Apply new assignment with version and effective timestamp.
+6. Revoke old reviewer's ability to decide transferred items.
+7. Securely notify the new reviewer without leaking data.
+8. Audit reason, source event, scope, and deadline.
+9. Ensure already-valid past decisions remain historically intact.
 
-### 17.3. Quyền còn tồn tại sau Mover của beneficiary
+### 17.3. Access Remaining After Beneficiary Mover
 
-Nếu chính **người giữ quyền** Mover, item có thể cần re-evaluate ngay, không chờ kết thúc campaign. Quyền của bộ phận cũ có thể phải thu hồi. Reviewer thay thế không được chọn KEEP trên snapshot quyền đã mất căn cứ công việc.
+If the **access holder** becomes Mover, items may need immediate re-evaluation rather than waiting until campaign end. Old department privileges may require revocation. Alternate reviewers must never click KEEP on snapshots where job justification already ended.
 
-**Mover của reviewer** liên quan đến *thẩm quyền ra quyết định*; **Mover của beneficiary** liên quan đến *tính hợp lệ của entitlement*. Hai sự kiện khác nhau và cần xử lý riêng.
+**Reviewer Mover** impacts *decision authority*; **beneficiary Mover** impacts *entitlement validity*. The two events differ and need separate handling.
 
-## 18. Reviewer thay thế khi reviewer Leaver
+## 18. Alternate Reviewers When a Reviewer Becomes Leaver
 
-Khi reviewer nghỉ việc, quyền đăng nhập và quyền quyết định cần được xử lý theo **Leaver lifecycle**, không chờ người đó hoàn tất những item còn lại.
+When a reviewer leaves the company, sign-in and decision rights must follow the **Leaver lifecycle**, rather than waiting for them to finish remaining items.
 
-### 18.1. Chuỗi xử lý gợi ý
+### 18.1. Suggested Handling Sequence
 
 ~~~mermaid
 flowchart TD
-    H["HRIS: reviewer Leaver effectiveAt"] --> I["IGA: xác định reviewer assignments"]
-    I --> R["Thu hồi quyền reviewer theo scope"]
-    I --> C["Kiểm pending review items"]
-    C --> V{"Giải quyết owner/manager mới?"}
-    V -->|"Có"| S["Validate candidate, SoD, delegation"]
-    V -->|"Không"| E["OWNER_UNRESOLVED / escalation"]
-    S --> A["Reassign từng item + assignmentVersion"]
-    A --> N["Thông báo reviewer mới"]
-    N --> D["Review decision được xác thực"]
+    H["HRIS: reviewer Leaver effectiveAt"] --> I["IGA: identify reviewer assignments"]
+    I --> R["Revoke reviewer permissions per scope"]
+    I --> C["Inspect pending review items"]
+    C --> V{"Resolve new owner/manager?"}
+    V -->|"Yes"| S["Validate candidate, SoD, delegation"]
+    V -->|"No"| E["OWNER_UNRESOLVED / escalation"]
+    S --> A["Reassign per item + assignmentVersion"]
+    A --> N["Notify new reviewer"]
+    N --> D["Authenticated review decision"]
     D --> X["Remediation + readback"]
     R --> AUD["Audit/reconciliation"]
     E --> AUD
@@ -605,170 +605,170 @@ flowchart TD
     X --> AUD
 ~~~
 
-### 18.2. Quyền cũ và phiên cũ
+### 18.2. Stale Privileges and Stale Sessions
 
-- IdP vô hiệu hóa login mới nhưng local IGA session có thể còn thời gian.
-- Role `CERTIFICATION_REVIEWER` có thể vẫn tồn tại ở ứng dụng.
-- Email thông báo cũ vẫn chứa link item.
-- Token/session đã phát trước sự kiện Leaver có thể chưa hết hạn.
+- IdP disables new logins yet a local IGA session may still be unexpired.
+- Role `CERTIFICATION_REVIEWER` may still exist in the app.
+- Old notification emails still hold item links.
+- Tokens/sessions issued before Leaver may not have expired.
 
-PEP của review API phải kiểm **thẩm quyền hiện hành trên reviewItemId**, không chỉ xem một claim reviewer ở token cũ.
+The review API PEP must check **current authority on `reviewItemId`**, not merely a reviewer claim inside an old token.
 
-### 18.3. Quyết định đã đưa ra trước Leaver
+### 18.3. Decisions Made Before Leaver
 
-Nếu reviewer A chọn KEEP hợp lệ **trước effectiveAt**, không tự sửa audit thành reviewer B khi A nghỉ việc. Có thể cần **re-review** nếu policy hoặc dữ liệu quyền thay đổi, nhưng phải tạo decision/event mới, bảo tồn lịch sử.
+If reviewer A validly selected KEEP **before `effectiveAt`**, do not overwrite audit history with B when A leaves. A **re-review** may be needed if policy or access data changed, yet it must create a new decision/event preserving history.
 
-Nếu reviewer A chọn KEEP **sau khi mất thẩm quyền**, decision phải được xử lý như **unauthorized/stale**, không tự ghi nhận hợp lệ chỉ vì API trả HTTP 200.
+If reviewer A clicks KEEP **after losing authority**, treat the decision as **unauthorized/stale** rather than recording validity just because an API returned HTTP 200.
 
-## 19. Joiner và onboarding reviewer mới
+## 19. Joiners and Onboarding New Reviewers
 
-Một reviewer thay thế cũng có vòng đời danh tính riêng. Người mới được bổ nhiệm resource owner chưa chắc đã hoàn thành onboarding và training về quyền cần đánh giá.
+An alternate reviewer also has an identity lifecycle. Someone newly named resource owner may not yet have completed onboarding and training on the privileges to review.
 
-### 19.1. Điều kiện đưa reviewer mới vào workflow
+### 19.1. Criteria to Admit New Reviewers
 
-- Identity đã được xác minh và liên kết đúng.
-- Quan hệ làm việc/hợp đồng còn ACTIVE.
-- Registry xác nhận owner/manager hoặc delegation có hiệu lực.
-- Có quyền truy cập công cụ recertification nhưng không có quyền quá rộng.
-- Được cung cấp metadata đủ để review (purpose, data classification, entitlement).
-- Có training hoặc hướng dẫn nghiệp vụ khi policy yêu cầu.
-- Biết xử lý KEEP, REVOKE, ESCALATE và UNKNOWN.
-- Có cách truy cập case hỗ trợ khi thiếu thông tin.
-- Được xác thực đủ mức cho quyết định nhạy cảm.
+- Identity verified and properly correlated.
+- Employment/contract relationship ACTIVE.
+- Registry confirms active owner/manager or delegation.
+- Granted recertification tool access without overly broad privileges.
+- Supplied sufficient metadata to review (purpose, data classification, entitlement).
+- Trained or guided on process where policy requires.
+- Knows how to handle KEEP, REVOKE, ESCALATE, and UNKNOWN.
+- Has support case access when info is missing.
+- Authenticated at sufficient assurance for sensitive decisions.
 
-### 19.2. Preboarding và quyền reviewer
+### 19.2. Preboarding and Reviewer Rights
 
-Tạo account IGA trước ngày nhận việc không đồng nghĩa người đó được quyết định quyền của người khác trước `effectiveAt`. Một reviewer đang preboarding chỉ nên được phân công quyền hoạt động sau khi đủ điều kiện, hoặc dùng fallback khác.
+Creating an IGA account prior to start date does not mean they may decide others' access before `effectiveAt`. A preboarding reviewer should gain active assignments only after eligibility begins, or use another fallback.
 
-### 19.3. Reviewer onboarding không đồng nghĩa cấp quyền tới tài nguyên
+### 19.3. Reviewer Onboarding Does Not Grant Access to Target Resources
 
-Reviewer có thể xem **metadata của quyền** để đánh giá nhưng **không tự được truy cập nội dung dữ liệu** hoặc nhận cùng role như người đang được review. Tránh cấp thêm entitlement nhạy cảm chỉ để reviewer làm nhiệm vụ.
+Reviewers may view **permission metadata** to evaluate without **automatically gaining access to underlying data** or receiving the same role under review. Avoid granting sensitive entitlements merely so a reviewer can review.
 
-## 20. Reviewer thay thế và vòng đời của người bị review
+## 20. Alternate Reviewers and the Reviewed Subject's Lifecycle
 
-Trong chiến dịch, beneficiary có thể **Joiner, Mover, Leaver, bị security block, hết hợp đồng hoặc được rehire**.
+Mid-campaign, a beneficiary may experience **Joiner, Mover, Leaver, security block, contract end, or rehire**.
 
-### 20.1. Review item không phải bản sao vĩnh viễn của quyền
+### 20.1. Review Items Are Not Permanent Copies of Access
 
-Ví dụ:
+Example:
 
 ~~~text
-01/11  CRM_READ được chụp trong campaign
-08/11  Beneficiary Mover khỏi CRM, IGA tạo revoke
-10/11  SCIM gỡ CRM_READ
-12/11  Item vẫn pending trong inbox reviewer
-14/11  Reviewer mới mở item và chọn KEEP
+01/11  CRM_READ captured in campaign
+08/11  Beneficiary Movers out of CRM; IGA creates revoke
+10/11  SCIM removes CRM_READ
+12/11  Item still pending in reviewer inbox
+14/11  New reviewer opens item and picks KEEP
 ~~~
 
-Nếu IGA dùng KEEP để tái cấp quyền, đó là lỗi thiết kế. **Recertification không tự cấp lại entitlement** khi observed state đã thay đổi vì một sự kiện vòng đời hợp lệ.
+If IGA uses KEEP to re-grant access, that is a design bug. **Recertification never re-provisions entitlements** once observed state changed due to a valid lifecycle event.
 
-### 20.2. Leaver trong khi chờ review
+### 20.2. Leaver While Awaiting Review
 
-Một entitlement của Leaver phải được xử lý theo chính sách offboarding; không chờ reviewer chọn REVOKE. Review item có thể được đánh dấu **NO_LONGER_APPLICABLE / AUTO_REVOKE_PENDING** và audit theo ngữ nghĩa hệ thống, nhưng **không được biến quyền đã hết hiệu lực thành KEEP**.
+A Leaver's entitlements must execute under offboarding policy without waiting for a reviewer to pick REVOKE. The review item may be marked **`NO_LONGER_APPLICABLE` / `AUTO_REVOKE_PENDING`** and audited per system semantics, yet **expired access must never turn into KEEP**.
 
 ### 20.3. Rehire
 
-Một người được tái tuyển dụng có thể dùng lại identity liên kết nhưng employment relationship mới. Approval/review của quan hệ cũ không tự chuyển sang quan hệ mới. IAM phải tính entitlement từ trạng thái hiện hành và quyền được duyệt theo công việc mới.
+A rehired person may reuse a linked identity under a new employment relationship. Approvals/reviews from the prior relationship do not carry over automatically. IAM must compute entitlements from current status and newly approved job roles.
 
-## 21. Reviewer dự phòng cho tài nguyên và dữ liệu nhạy cảm
+## 21. Backup Reviewers for Sensitive Resources and Data
 
-Các quyền cần chuyên môn có thể không phù hợp để manager hoặc IAM operator chung xem xét.
+Specialized privileges may be unsuitable for generic managers or IAM operators to review.
 
-| Entitlement | Reviewer ưu tiên | Fallback / bổ sung |
+| Entitlement | Preferred Reviewer | Fallback / Supplement |
 | --- | --- | --- |
-| Quyền đọc CRM theo nhóm | Manager hoặc CRM owner tùy policy | Manager cấp trên/CRM steward hợp lệ |
-| Export dữ liệu khách hàng | Data owner có trách nhiệm | Data governance + security |
-| Quyền sửa dữ liệu tài chính | Business/data owner | Finance risk/SoD reviewer |
-| Cloud organization admin | Cloud platform owner | PAM/security reviewer độc lập |
-| IAM role.grant | IAM resource owner và security | Privileged governance authority |
+| Team-based CRM read | Manager or CRM owner per policy | Skip-level manager/valid CRM steward |
+| Customer data export | Accountable data owner | Data governance + security |
+| Financial data modification | Business/data owner | Finance risk/SoD reviewer |
+| Cloud organization admin | Cloud platform owner | Independent PAM/security reviewer |
+| IAM `role.grant` | IAM resource owner and security | Privileged governance authority |
 | Secret read/manage | Secret owner | Secrets platform/security |
-| Production DB admin | Database owner | DBA lead và security theo policy |
-| Quyền cross-tenant | Owner từng tenant / bên quản trị dữ liệu | Escalation đa bên, không auto KEEP |
+| Production DB admin | Database owner | DBA lead and security per policy |
+| Cross-tenant access | Each tenant owner / data steward | Multi-party escalation, never auto-KEEP |
 
-### 21.1. Không đủ thẩm quyền là lý do ESCALATE
+### 21.1. Insufficient Authority Is a Reason to ESCALATE
 
-Một reviewer thay thế có thể hiểu người dùng cần truy cập nhưng không biết dữ liệu có thể chia sẻ giữa hai pháp nhân hay không. Họ nên **ESCALATE** đến người có năng lực và thẩm quyền phù hợp, thay vì chọn KEEP để hoàn thành KPI.
+An alternate reviewer may confirm a user needs access yet not know whether data may cross legal entities. They should **ESCALATE** to an authoritative and competent party rather than picking KEEP to satisfy KPIs.
 
-### 21.2. Multi-party review
+### 21.2. Multi-Party Review
 
-Với tài nguyên rủi ro cao, workflow có thể cần **hai quyết định độc lập**:
+For high-risk resources, workflows may require **two independent decisions**:
 
 ~~~text
 Need-to-know review: Manager
 Resource classification review: Data Owner
-Security/SoD exception: Security Reviewer (nếu phát sinh)
+Security/SoD exception: Security Reviewer (if triggered)
 ~~~
 
-Nếu manager đi nghỉ, reviewer thay thế chỉ thực hiện **bước manager**, không tự hoàn tất bước data owner hay security.
+If the manager goes on leave, the alternate reviewer completes **only the manager step**, never completing the data owner or security step on their behalf.
 
-## 22. Reviewer thay thế cho service account và workload
+## 22. Alternate Reviewers for Service Accounts and Workloads
 
-**Service account, bot, pipeline CI/CD, managed identity** có thể có quyền rất lớn nhưng không có line manager theo cách của nhân viên.
+**Service accounts, bots, CI/CD pipelines, and managed identities** can carry huge privileges without an employee line manager.
 
-### 22.1. Cách chọn reviewer cho workload
+### 22.1. Selecting Workload Reviewers
 
-- **Workload owner/team:** xác nhận service còn hoạt động và cần permission.
-- **Resource owner:** đánh giá API, secret, database hoặc cloud resource được dùng.
-- **Security/PAM:** rà privileged scopes, credential lifetime và SoD.
-- **Platform owner:** kiểm cấu hình hạ tầng và vòng đời workload.
+- **Workload owner/team:** confirms service still runs and needs permissions.
+- **Resource owner:** evaluates APIs, secrets, databases, or cloud resources accessed.
+- **Security/PAM:** inspects privileged scopes, credential lifetimes, and SoD.
+- **Platform owner:** checks infrastructure config and workload lifecycle.
 
-Nếu workload owner Mover/Leaver, không nên tự gán reviewer sang một admin bất kỳ. Cần xác minh **owner team hoặc người bảo trợ mới**.
+If the workload owner becomes Mover/Leaver, never randomly assign an arbitrary admin. Verify the **new owning team or sponsor**.
 
-### 22.2. Những thông tin reviewer cần biết
+### 22.2. Information Reviewers Need
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| **workloadPrincipalId** | `pipeline-prod-deploy` | Principal thực tế |
-| **workloadOwner** | `platform-team` | Bên chịu trách nhiệm |
-| **resource / scope** | `cluster-prod:deploy.write` | Quyền cần đánh giá |
-| **environment** | `production` | Độ nhạy |
-| **credentialType / expiry** | Federation / short-lived | Rủi ro credential tồn dư |
-| **lastExecutionAt** | Timestamp đáng tin | Nhu cầu vận hành |
-| **projectStatus** | ACTIVE / RETIRED | Căn cứ giữ quyền |
-| **approvalRef** | Workload/resource owner record | Thẩm quyền |
-| **rotation/revocation** | Task và outcome | Bằng chứng xử lý |
+| **workloadPrincipalId** | `pipeline-prod-deploy` | Actual principal |
+| **workloadOwner** | `platform-team` | Accountable party |
+| **resource / scope** | `cluster-prod:deploy.write` | Access under evaluation |
+| **environment** | `production` | Sensitivity |
+| **credentialType / expiry** | Federation / short-lived | Residual credential risk |
+| **lastExecutionAt** | Trusted timestamp | Operational need |
+| **projectStatus** | ACTIVE / RETIRED | Basis for retention |
+| **approvalRef** | Workload/resource owner record | Authority |
+| **rotation/revocation** | Tasks and outcomes | Remediation evidence |
 
-### 22.3. Không tắt nhầm workload production
+### 22.3. Do Not Shut Down Production Workloads by Mistake
 
-Nếu reviewer không biết workload dùng làm gì, **ESCALATE** đến owner kỹ thuật trước khi quyết định thu hồi quyền gây gián đoạn. Nhưng không vì sợ ảnh hưởng mà mặc định KEEP vô hạn. Dùng quy trình đánh giá rủi ro, thời hạn và giám sát.
+If a reviewer does not know what a workload does, **ESCALATE** to the technical owner before revoking disruptive rights. Yet never default to indefinite KEEP out of fear of impact; apply risk assessment, timelines, and monitoring.
 
-### 22.4. Tài khoản mồ côi
+### 22.4. Orphan Accounts
 
-Một service principal không còn owner hoặc ứng dụng đã nghỉ có thể là **orphaned identity**. Recertification phải tìm owner, đánh giá purpose và thu hồi quyền không còn cần sau khi xác minh tác động, thay vì tự duyệt vì không ai phản hồi.
+A service principal lacking an owner or tied to a retired app may be an **orphaned identity**. Recertification must find an owner, assess purpose, and revoke unneeded rights after impact checks, rather than auto-approving due to non-response.
 
-## 23. Thay reviewer trong một chiến dịch nhiều tenant
+## 23. Replacing Reviewers in a Multi-Tenant Campaign
 
-Nếu tập quyền bao gồm nhiều tenant/pháp nhân, reviewer A có thể có authority trên tenant-a nhưng không trên tenant-b.
+Where scope spans multiple tenants/legal entities, reviewer A may hold authority in `tenant-a` but not `tenant-b`.
 
 ~~~text
 review item 1: CRM_READ / tenant-a
 review item 2: CRM_READ / tenant-b
 
-candidate reviewer: owner tenant-a
+candidate reviewer: tenant-a owner
 
-Kết quả:
-  item 1 -> có thể được giao nếu đủ điều kiện
-  item 2 -> không được tự chuyển theo item 1
+Outcome:
+  item 1 -> may be assigned if eligible
+  item 2 -> must not automatically transfer alongside item 1
 ~~~
 
-### 23.1. Chặn cross-tenant assignment
+### 23.1. Blocking Cross-Tenant Assignments
 
-- Resource/tenant context từ registry đáng tin, không lấy từ header client.
-- Mỗi item gắn exact `tenantId, resourceId, entitlementId`.
-- Resolver kiểm quyền ở tenant đúng.
-- Backend PEP bảo vệ cả xem review metadata lẫn ra quyết định.
-- Query phải lọc tenant/resource scope, tránh đưa toàn chiến dịch cho một reviewer.
-- Bulk reassignment phải đánh giá từng item.
+- Pull resource/tenant context from a trusted registry, never client headers.
+- Bind each item to exact `tenantId, resourceId, entitlementId`.
+- Resolvers validate permissions in the exact tenant.
+- Backend PEP protects both viewing review metadata and submitting decisions.
+- Queries must filter by tenant/resource scope rather than exposing the full campaign to one reviewer.
+- Bulk reassignment must evaluate every item individually.
 
-### 23.2. Chính sách khác nhau giữa pháp nhân
+### 23.2. Differing Policies Across Legal Entities
 
-Một pháp nhân có thể cần data owner, trong khi pháp nhân khác cho manager review. Không áp một fallback reviewer chung mà bỏ qua các yêu cầu pháp lý/tổ chức cụ thể; lưu **policy version và jurisdiction/scope** phù hợp.
+One legal entity may require a data owner, while another permits manager review. Do not apply a generic fallback reviewer that bypasses entity-specific legal/organizational rules; store matching **policy version and jurisdiction/scope**.
 
-## 24. Mẫu API và policy backend cho reassignment
+## 24. Backend API and Policy Patterns for Reassignment
 
-Các ví dụ sau là **mã giả để giải thích**. Chúng không phải API tiêu chuẩn của IGA nào và cần bổ sung xử lý transaction, session, errors, event và audit khi triển khai thật.
+The following examples are **illustrative pseudocode**. They are not standard APIs for any IGA product and require proper transactions, sessions, error handling, events, and auditing in real implementations.
 
-### 24.1. Contract đề nghị thay reviewer
+### 24.1. Reassignment Request Contract
 
 ~~~json
 {
@@ -781,9 +781,9 @@ Các ví dụ sau là **mã giả để giải thích**. Chúng không phải AP
 }
 ~~~
 
-Đây là dữ liệu **đầu vào đề nghị**, không phải quyền hợp lệ. Backend phải kiểm **requester có quyền yêu cầu reassignment**, candidate có thẩm quyền thật và item vẫn ở trạng thái cho phép chuyển.
+This is **proposed input data**, not validated authority. Backend must check **requester permission to request reassignment**, real candidate authority, and transferable item state.
 
-### 24.2. Thuật toán định tuyến mẫu
+### 24.2. Sample Routing Algorithm
 
 ~~~text
 resolveSubstitute(item, trustedContext):
@@ -814,12 +814,12 @@ resolveSubstitute(item, trustedContext):
     return chooseAccordingToApprovedRoutingPolicy(candidates)
 ~~~
 
-**Không** thêm fallback cuối cùng là `return campaignCreator`, vì người tạo campaign không mặc nhiên có authority trên tất cả tài nguyên.
+**Never** add a final fallback `return campaignCreator`, because a campaign creator does not inherently hold authority across all resources.
 
-### 24.3. Mẫu Java/Spring pseudocode
+### 24.3. Java/Spring Pseudocode Sample
 
 ~~~java
-// Kiểu dữ liệu và service minh họa, không phải mã có thể build ngay.
+// Illustrative types and service; not buildable production code.
 @Service
 class ReviewReassignmentService {
 
@@ -860,54 +860,54 @@ class ReviewReassignmentService {
 }
 ~~~
 
-**Các class, method và injection là mô hình hướng dẫn.** Khi triển khai:
+**Classes, methods, and injections are illustrative.** In implementation:
 
-- Dùng `authenticatedActor` từ security context, không tin actorId gửi trong body.
-- `findForUpdate` hoặc optimistic concurrency phải phù hợp database.
-- Ghi chuyển assignment và outbox event **nguyên tử** trong transaction.
-- Không gửi email/SCIM trực tiếp trong transaction DB theo cách gây lặp side effect.
-- PEP của endpoint `decideReviewItem` phải **kiểm lại quyền reviewer hiện hành**, ngay cả nếu front-end đã chuyển.
-- Kiểm SoD và tenant/authority từ server; không chỉ kiểm cùng username.
-- Không để actor tự đổi review item khác rồi tiếp tục dùng quyền cũ.
+- Use `authenticatedActor` from security context, never trusting an `actorId` in the request body.
+- `findForUpdate` or optimistic concurrency must match database guarantees.
+- Persist assignment change and outbox event **atomically** in the transaction.
+- Never fire emails/SCIM calls directly inside DB transactions in a way that risks duplicate side effects.
+- The `decideReviewItem` endpoint PEP must **re-verify current reviewer authority**, even if the UI already transferred it.
+- Enforce SoD and tenant/authority checks server-side; never check only matching usernames.
+- Prevent actors from switching review items and retaining stale rights.
 
-## 25. Concurrency, idempotency và replay
+## 25. Concurrency, Idempotency, and Replay
 
-### 25.1. Race khi reviewer cũ cùng reviewer mới quyết định
+### 25.1. Race Between Old Reviewer and New Reviewer Deciding
 
 ~~~text
-10:00:00  Reviewer A mở item ở phiên cũ
-10:00:01  Campaign manager reassign item từ A sang B
-10:00:02  Reviewer B mở item, quyền hợp lệ
-10:00:03  Reviewer A bấm KEEP trên UI cũ
-10:00:04  Reviewer B bấm REVOKE
+10:00:00  Reviewer A opens item in old session
+10:00:01  Campaign manager reassigns item from A to B
+10:00:02  Reviewer B opens item, valid authority
+10:00:03  Reviewer A clicks KEEP in stale UI
+10:00:04  Reviewer B clicks REVOKE
 ~~~
 
-Nếu backend chỉ kiểm user đã từng là reviewer, cả hai decision có thể được ghi, tạo mâu thuẫn. Cần:
+If the backend checks only whether the user was *ever* a reviewer, both decisions might save, creating conflict. Enforce:
 
-- **Assignment version** trong request/decision.
-- Check current authority tại thời điểm commit.
-- Atomic compare-and-set của item status/version.
-- Quy tắc xử lý conflict và audit.
-- Yêu cầu refresh UI khi assignment thay đổi.
-- Không để quyết định cũ tạo/recreate entitlement ngoài desired state.
+- **Assignment version** in decision requests.
+- Check current authority at commit time.
+- Atomic compare-and-set on item status/version.
+- Conflict resolution and auditing rules.
+- Force UI refresh when assignment changes.
+- Prevent stale decisions from creating/recreating entitlements outside desired state.
 
 ### 25.2. Idempotency
 
-Retry gửi decision có thể xảy ra vì mạng timeout. Cần idempotency key gắn với **actor, item, assignmentVersion, decision payload**.
+Retries on decision submission happen on network timeouts. Use an idempotency key bound to **actor, item, `assignmentVersion`, and decision payload**.
 
-Nếu cùng request được gửi hai lần, chỉ một lần có effect. Nhưng **idempotency không thay thế authorization**: một event REVOKE cũ gửi lại sau khi item được reopen theo quy trình vẫn phải kiểm state mới.
+If the same request arrives twice, only one applies. Yet **idempotency does not replace authorization**: an old REVOKE event replayed after an item was properly reopened must still evaluate current state.
 
-### 25.3. Approval shopping và decision replay
+### 25.3. Approval Shopping and Decision Replay
 
-Nếu reviewer A đã REVOKE theo policy, việc chuyển item sang reviewer B để lấy KEEP phải qua **appeal/re-review có thẩm quyền**, không coi đó là reassignment thường.
+If reviewer A already chose REVOKE per policy, transferring the item to reviewer B to obtain KEEP must go through a governed **appeal/re-review**, not normal reassignment.
 
-Phải giữ decision cũ, lý do tranh chấp, người phê chuẩn reopen và liên kết phiên bản. Không xóa lịch sử rồi cho phép một quyết định mới trông như quyết định đầu tiên.
+Keep the old decision, dispute rationale, reopen approver, and version links. Never erase history so a new decision looks like the first one.
 
-## 26. Thu hồi quyền sau quyết định của reviewer thay thế
+## 26. Revoking Access After an Alternate Reviewer's Decision
 
-Reviewer thay thế có thể chọn REVOKE một entitlement đã tồn tại. Công việc tiếp theo thuộc **remediation workflow**, không tự kết thúc tại nút quyết định.
+An alternate reviewer may select REVOKE on an existing entitlement. Follow-up belongs to the **remediation workflow**, never ending at the decision button.
 
-### 26.1. Luồng REVOKE
+### 26.1. REVOKE Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -920,11 +920,11 @@ sequenceDiagram
     participant AUD as Audit/Reconciliation
 
     R->>IGA: REVOKE reviewItemId + assignmentVersion
-    IGA->>PDP: Kiểm actor, SoD, scope, state
-    PDP-->>IGA: Decision hợp lệ
-    IGA->>IGA: Lưu decision và remediation task
-    IGA->>CON: Remove entitlement từ đúng account
-    CON->>TARGET: Revoke group/role/account theo scope
+    IGA->>PDP: Check actor, SoD, scope, state
+    PDP-->>IGA: Valid decision
+    IGA->>IGA: Save decision and remediation task
+    IGA->>CON: Remove entitlement from exact account
+    CON->>TARGET: Revoke group/role/account per scope
     TARGET-->>CON: Result
     CON-->>IGA: Applied / failed / unknown
     IGA->>TARGET: Read observed entitlement
@@ -932,7 +932,7 @@ sequenceDiagram
     IGA->>AUD: Decision + actual outcome + exception
 ~~~
 
-### 26.2. Decision REVOKE khác quyền đã hết
+### 26.2. Decision REVOKE Does Not Mean Access Ended
 
 ~~~text
 REVIEW_DECISION = REVOKE
@@ -942,31 +942,31 @@ ACCESS_TOKEN = STILL_VALID
 PEP_DECISION = PERMIT (if only stale role checked)
 ~~~
 
-Điều này cho thấy **quyền truy cập tồn dư**. Cần follow-up theo mức rủi ro: gỡ role, session/token invalidation khi hỗ trợ, current-state policy và kiểm target API.
+This represents **residual access**. Follow up per risk: remove role, invalidate sessions/tokens where supported, enforce current-state policy, and verify target APIs.
 
-### 26.3. Revoke có thể cần kiểm tác động
+### 26.3. Revocation May Require Impact Assessment
 
-Với workload production hoặc tài khoản break-glass, quyết định REMOVE nên kích hoạt **change control có trách nhiệm**, nhưng không để quyền nguy hiểm tồn tại vô thời hạn. Có thể giảm scope, tạm chặn hành động đặc quyền, theo dõi exception và xác định mốc hoàn tất có owner.
+For production workloads or break-glass accounts, REMOVE decisions should invoke **accountable change control**, without leaving dangerous access indefinitely. Narrow scope, temporarily block privileged actions, track exceptions, and set owned completion deadlines.
 
-## 27. Tích hợp IdP/SSO, SCIM, RBAC/ABAC và PBAC
+## 27. Integrating IdP/SSO, SCIM, RBAC/ABAC, and PBAC
 
-### 27.1. Không trộn nhiệm vụ các thành phần
+### 27.1. Do Not Mix Component Responsibilities
 
-| Thành phần | Liên hệ với reviewer thay thế | Không tự đảm bảo |
+| Component | Relation to Alternate Reviewers | Does Not Guarantee Alone |
 | --- | --- | --- |
-| **HRIS/identity registry** | Trạng thái, manager, quan hệ làm việc | Reviewer có authority tài nguyên nếu chưa có registry |
-| **IdP/SSO** | Xác thực reviewer, MFA/step-up | Quyền recertify một item |
-| **IGA campaign** | Tạo item, routing, quyết định và remediation | Target đã thực thi revoke |
-| **Ownership/delegation registry** | Thẩm quyền owner/manager/delegate | App token/session đã hết quyền |
-| **RBAC** | Role REVIEWER/CERTIFICATION_ADMIN có phạm vi | Tự đảm bảo không self-review |
-| **ABAC/PBAC** | Policy xét identity, item, tenant, thời gian, risk | Thực thi quyền nếu API bỏ qua PEP |
-| **SCIM/API/Directory** | Gỡ/cấp entitlement tại target | Quyền runtime đã chặn tức thì |
-| **PAM/cloud control plane** | Phiên đặc quyền, JIT grant và resource policies | Recertification tự xử lý mọi credential |
-| **Reconciliation/audit** | Đối soát quyết định và target outcome | Tự chặn truy cập khi PEP còn cho phép |
+| **HRIS/identity registry** | Status, manager, working relationships | Resource authority if registry is absent |
+| **IdP/SSO** | Authenticates reviewer, MFA/step-up | Permission to recertify an item |
+| **IGA campaign** | Creates items, routing, decisions, remediation | Target enforced revocation |
+| **Ownership/delegation registry** | Owner/manager/delegate authority | App tokens/sessions lost access |
+| **RBAC** | Scoped REVIEWER/CERTIFICATION_ADMIN roles | Guarantee against self-review |
+| **ABAC/PBAC** | Policies evaluating identity, item, tenant, time, risk | Enforcement if API bypasses PEP |
+| **SCIM/API/Directory** | Adds/removes target entitlements | Instant runtime blocking |
+| **PAM/cloud control plane** | Privileged sessions, JIT grants, resource policies | Recertification handles all credentials |
+| **Reconciliation/audit** | Compares decisions vs. target outcomes | Blocks access if PEP still allows |
 
-### 27.2. Policy enforcement ở backend
+### 27.2. Backend Policy Enforcement
 
-Khi reviewer nhấn KEEP, endpoint phải kiểm:
+When a reviewer clicks KEEP, the endpoint must enforce:
 
 ~~~text
 canDecideReview(actor, item) =
@@ -980,17 +980,17 @@ canDecideReview(actor, item) =
     AND policy.isActiveAt(decisionTime)
 ~~~
 
-Đây là mã giả. **Không tin client gửi `reviewer=manager` hoặc `decision=KEEP` để tự mở quyền**. Kiểm trên backend ở từng request.
+Pseudocode. **Never trust client payloads sending `reviewer=manager` or `decision=KEEP` to self-authorize.** Enforce server-side on every request.
 
-### 27.3. Tác động đến token và phiên
+### 27.3. Impact on Tokens and Sessions
 
-Một reviewer bị Leaver có thể còn access token hợp lệ về chữ ký, nhưng API phải chặn nếu không còn thẩm quyền. Một beneficiary có REVOKE đã được duyệt có thể còn token mang role cũ; PEP tại resource nên có chiến lược **current entitlement check, revoke/introspection/TTL, session invalidation** theo rủi ro và khả năng nền tảng.
+A Leaver reviewer may still hold a cryptographically valid access token, yet the API must block them once authority ends. A beneficiary with an approved REVOKE may still hold a token carrying old roles; resource PEPs need **current entitlement checks, revocation/introspection/short TTLs, or session invalidation** matching risk and platform support.
 
-## 28. Audit, chuỗi chứng cứ và quyền riêng tư
+## 28. Auditing, Evidence Chains, and Privacy
 
-Mỗi thay reviewer cần **lý do, thẩm quyền, người thực hiện, trạng thái trước/sau, item scope và thời điểm**.
+Every reviewer swap needs **rationale, authority, initiating actor, before/after state, item scope, and timestamp**.
 
-### 28.1. Event mẫu cho reviewer transfer
+### 28.1. Sample Reviewer Transfer Event
 
 ~~~json
 {
@@ -1011,9 +1011,9 @@ Mỗi thay reviewer cần **lý do, thẩm quyền, người thực hiện, tr�
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải schema tiêu chuẩn của mọi IGA sản phẩm.
+This is **illustrative JSON**, not a universal IGA product schema.
 
-### 28.2. Event mẫu cho decision
+### 28.2. Sample Decision Event
 
 ~~~json
 {
@@ -1035,152 +1035,152 @@ Mỗi thay reviewer cần **lý do, thẩm quyền, người thực hiện, tr�
 }
 ~~~
 
-### 28.3. Giữ chuỗi thời gian và authority
+### 28.3. Preserving Timeline and Authority
 
-Một điều tra cần chứng minh:
+An investigation must prove:
 
-1. Ai được giao ban đầu, theo policy nào?
-2. Vì sao phải thay reviewer?
-3. Ai và theo thẩm quyền nào được phép đổi?
-4. Reviewer mới có đủ quyền và không có SoD conflict lúc ra quyết định không?
-5. Decision nào được ghi, trên entitlement/resource nào?
-6. Target đã thực thi quyết định ra sao?
-7. Nếu quyền tồn dư, exception được xử lý lúc nào?
+1. Who was initially assigned, under what policy?
+2. Why was reviewer replacement needed?
+3. Who authorized the change and under what authority?
+4. Did the new reviewer hold sufficient rights and zero SoD conflicts at decision time?
+5. Which decision was recorded on which entitlement/resource?
+6. How did the target execute the decision?
+7. If residual access occurred, when was the exception addressed?
 
-Không lưu raw ID/access/refresh token, session cookie, mật khẩu, OTP, private key hoặc dữ liệu không cần thiết vào audit. PII cần retention và phân quyền phù hợp.
+Never store raw ID/access/refresh tokens, session cookies, passwords, OTPs, private keys, or unneeded data in audits. PII needs proper retention and access controls.
 
-### 28.4. Không ghi đè actor
+### 28.4. Never Overwrite the Actor
 
-Nếu manager A là reviewer ban đầu nhưng B được ủy quyền và trực tiếp chọn REVOKE, **actorReviewerIdentityId phải là B**. Giữ A ở trường original/delegator nếu cần; không gán decision cho A để trông như không có thay thế.
+If manager A was primary reviewer yet B was delegated and personally clicked REVOKE, **`actorReviewerIdentityId` must be B**. Keep A in an original/delegator field if needed; never attribute the decision to A to make it look un-substituted.
 
-## 29. Reconciliation và kiểm soát quyền tồn dư
+## 29. Reconciliation and Controlling Residual Access
 
-**Reconciliation** so sánh quyền mong muốn, quyền đích và bằng chứng thực thi.
+**Reconciliation** compares desired access, target access, and execution evidence.
 
-| Review decision / desired state | Observed state | Kết luận |
+| Review Decision / Desired State | Observed State | Conclusion |
 | --- | --- | --- |
-| KEEP hợp lệ | Quyền đúng scope, chủ thể ACTIVE | MATCH theo scope |
-| REVOKE | Role còn trên SaaS | RESIDUAL_ACCESS |
-| REVOKE | Role đã gỡ nhưng session đặc quyền còn | SESSION_RESIDUAL |
-| KEEP từ reviewer không thẩm quyền | Quyền còn | INVALID_DECISION cần xử lý |
-| Item PENDING đã quá hạn | Quyền vẫn tồn tại | OVERDUE_RISK, không tự KEEP |
-| Beneficiary Leaver | Account SaaS ACTIVE | LIFECYCLE_VIOLATION |
-| Service owner không xác định | Service principal còn role admin | OWNER_GAP |
-| Target không phản hồi | Không xác minh quyền thực tế | UNKNOWN, không PASS |
-| Reviewer cũ vẫn có decision privilege | API cho quyền trên item đã chuyển | REVIEWER_AUTHORITY_DRIFT |
+| Valid KEEP | Access matches scope, subject ACTIVE | MATCH within scope |
+| REVOKE | Role remains in SaaS | RESIDUAL_ACCESS |
+| REVOKE | Role removed yet privileged session remains | SESSION_RESIDUAL |
+| KEEP by unauthorized reviewer | Access remains | INVALID_DECISION needing handling |
+| Item PENDING past due | Access still exists | OVERDUE_RISK, no auto-KEEP |
+| Beneficiary Leaver | SaaS account ACTIVE | LIFECYCLE_VIOLATION |
+| Unresolved service owner | Service principal holds admin role | OWNER_GAP |
+| Target unresponsive | Actual access unverified | UNKNOWN, never PASS |
+| Old reviewer retains decision right | API permits action on transferred item | REVIEWER_AUTHORITY_DRIFT |
 
-### 29.1. Khi nào đóng item và campaign?
+### 29.1. When to Close Items and Campaigns?
 
-- Quyết định được đưa bởi actor đủ thẩm quyền.
-- Nếu REVOKE/MODIFY, remediation có bằng chứng hoặc exception có owner theo tiêu chí campaign.
-- SoD, lifecycle và phạm vi đúng.
-- Mọi item chưa kết luận được ghi rõ, không ép thành KEEP.
-- Audit lưu được assignment, quyết định và các trạng thái đích.
-- Những quyền đặc quyền/quyền tồn dư được xử lý theo rủi ro.
+- Decisions made by authorized actors.
+- If REVOKE/MODIFY, remediation has evidence or exception has an owner per campaign criteria.
+- SoD, lifecycle, and scope align.
+- All undecided items are explicitly documented rather than forced to KEEP.
+- Audit preserves assignments, decisions, and target states.
+- Privileged/residual access is handled per risk.
 
-Một campaign có thể kết thúc nghiệp vụ với **exception đã được chấp thuận và theo dõi**, nhưng không nên báo “100% quyền đã được xác minh an toàn” khi các quyền còn UNKNOWN/RESIDUAL.
+A campaign may close administratively with **approved and tracked exceptions**, yet must never claim “100% of access verified secure” while UNKNOWN/RESIDUAL rights persist.
 
-## 30. KPI của reviewer thay thế
+## 30. Alternate Reviewer KPIs
 
-| Chỉ số | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | What to Avoid |
 | --- | --- | --- |
-| **Reassignment rate** | Tỷ lệ item đổi reviewer | Không mặc định càng thấp càng tốt |
-| **Correct substitute authority rate** | Reviewer thay có authority xác minh được | Chỉ đếm trạng thái chuyển thành công |
-| **Reassignment latency** | Thời gian từ nguyên nhân tới assignment hợp lệ | Để review treo sau Leaver |
-| **Owner-unresolved count** | Item không xác minh được owner | Auto-approve để xóa backlog |
-| **Self-review blocked** | Trường hợp SoD chặn đúng | Không nhìn beneficiary identity link |
-| **Stale reviewer decision attempts** | Reviewer cũ cố quyết định sau reassignment | Cần PEP/caching fix |
-| **Overdue unreviewed items** | Review quá hạn mà chưa có quyết định | Gộp UNKNOWN thành KEEP |
-| **Decision reversal/appeal rate** | Số decision bị tranh chấp | Xóa lịch sử decision cũ |
-| **Reviewer workload distribution** | Tập item theo reviewer và risk | Bulk assign quá nhiều quyền nhạy cảm |
-| **REVOKE-to-verified latency** | Từ quyết định tới quyền thực sự bị gỡ | Chỉ đo thời gian connector nhận lệnh |
-| **Leaver reviewer reassignment coverage** | Tỷ lệ task của reviewer Leaver được xử lý | Đếm tài khoản IdP disabled là hoàn tất |
-| **Audit evidence completeness** | Có đủ actor, reason, owner, policy, outcome | Ghi quá nhiều PII/secrets |
-| **Privileged entitlement residual count** | Quyền đặc biệt còn sau REVOKE | Chỉ nhìn quyết định trên portal |
-| **Workload ownership coverage** | Service accounts có reviewer phù hợp | Dồn tất cả cho IAM admin |
+| **Reassignment rate** | Share of items changing reviewers | Do not assume lower is always better |
+| **Correct substitute authority rate** | Substitutes with verified authority | Counting successful status flips alone |
+| **Reassignment latency** | Time from cause to valid assignment | Leaving reviews stalled after Leaver |
+| **Owner-unresolved count** | Items without verifiable owner | Auto-approving to clear backlog |
+| **Self-review blocked** | SoD blocks triggered properly | Ignoring beneficiary identity links |
+| **Stale reviewer decision attempts** | Old reviewers attempting post-transfer decisions | Fix PEP/caching issues |
+| **Overdue unreviewed items** | Overdue items lacking decisions | Merging UNKNOWN into KEEP |
+| **Decision reversal/appeal rate** | Count of disputed decisions | Deleting old decision history |
+| **Reviewer workload distribution** | Item volume per reviewer and risk | Bulk-assigning sensitive access |
+| **REVOKE-to-verified latency** | From decision to actual access removal | Measuring only connector dispatch time |
+| **Leaver reviewer reassignment coverage** | Share of Leaver reviewer tasks handled | Counting disabled IdP account as finished |
+| **Audit evidence completeness** | Presence of actor, reason, owner source, policy, outcome | Logging excessive PII/secrets |
+| **Privileged entitlement residual count** | Privileges persisting post-REVOKE | Looking only at portal decisions |
+| **Workload ownership coverage** | Service accounts with proper reviewers | Dumping everything on IAM admins |
 
-KPI nên có **mẫu số rõ** và phân loại theo rủi ro, không chỉ đo số lần reviewer mới bấm KEEP.
+KPIs need **clear denominators** and risk breakdowns, not just counting how often new reviewers click KEEP.
 
-## 31. Case study: thay reviewer giữa campaign quý
+## 31. Case Study: Replacing Reviewers Mid-Quarterly Campaign
 
-Một doanh nghiệp có chiến dịch recertification **Q4/2026** cho CRM, Finance và cloud. HRIS là nguồn manager, resource catalog giữ owner; IdP/SSO xác thực reviewer và SCIM/API thực thi revocation.
+An enterprise runs its **Q4/2026** recertification campaign across CRM, Finance, and cloud. HRIS supplies managers, a resource catalog holds owners; IdP/SSO authenticates reviewers, and SCIM/APIs enforce revocation.
 
-### 31.1. Case A – manager nghỉ phép
+### 31.1. Case A – Manager on Leave
 
-- Campaign tạo 120 review items cho Manager A.
-- A nghỉ phép hai tuần; chính sách cho delegation tạm các item quyền thấp/trung bình thuộc CRM.
-- Delegated reviewer B đã được xác minh, không là beneficiary của các item.
-- Workflow reassign chỉ 100 item CRM trong scope, giữ 20 item cloud admin cho security escalation.
-- B chọn KEEP/REVOKE với actor identity riêng.
-- Các item không được quyết định trong hạn vẫn giữ trạng thái pending và được escalate theo policy.
+- Campaign generates 120 review items for Manager A.
+- A takes two weeks' leave; policy permits temporary delegation for low/medium-risk CRM items.
+- Delegated reviewer B is verified and not a beneficiary of the items.
+- Workflow reassigns only the 100 in-scope CRM items, routing 20 cloud admin items to security escalation.
+- B decides KEEP/REVOKE under B's own actor identity.
+- Items still undecided at deadline stay pending and escalate per policy.
 
-**Bài học:** delegation chỉ dùng trong **phạm vi hợp lệ**, không tự mở quyền cho mọi entitlement.
+**Lesson:** delegation applies only within **valid boundaries**, never automatically unlocking every entitlement.
 
-### 31.2. Case B – resource owner Mover
+### 31.2. Case B – Resource Owner Mover
 
-- Finance Data Owner C chuyển bộ phận và mất ownership lúc 10:00.
-- C có 18 item Finance đang pending; session browser của C vẫn mở.
-- Ownership registry chỉ định D làm owner mới.
-- Workflow reassign có audit và tăng assignmentVersion từ 2 lên 3.
-- C bấm KEEP lúc 10:05 trên trang cũ; backend **DENY STALE_ASSIGNMENT**.
-- D review, REVOKE 3 quyền không còn cần; connector thực thi và readback ở target.
+- Finance Data Owner C transfers departments and loses ownership at 10:00.
+- C has 18 pending Finance items; C's browser session remains open.
+- Ownership registry designates D as the new owner.
+- Workflow reassigns with audit and bumps `assignmentVersion` from 2 to 3.
+- C clicks KEEP at 10:05 on the stale page; backend returns **DENY STALE_ASSIGNMENT**.
+- D reviews and REVOKEs 3 unneeded privileges; connector executes and reads back at target.
 
-**Bài học:** đổi reviewer phải kèm **chặn quyết định cũ**, không chỉ gửi email mới.
+**Lesson:** changing reviewers requires **blocking stale decisions**, not merely emailing someone new.
 
-### 31.3. Case C – reviewer Leaver và beneficiary Mover
+### 31.3. Case C – Reviewer Leaver and Beneficiary Mover
 
-- Reviewer E nghỉ việc; IdP disabled.
-- Beneficiary F vừa Mover khỏi Operations nhưng cloud role cũ còn tồn tại.
-- Fallback reviewer cloud security được xác minh để xem item đặc quyền.
-- Reviewer không chọn KEEP từ snapshot mà yêu cầu kiểm current role/approval; quyết định REVOKE.
-- PAM/cloud IAM gỡ role theo scope, xử lý phiên/token, reconciliation xác minh không còn effective access.
+- Reviewer E departs; IdP disabled.
+- Beneficiary F recently Moved out of Operations while an old cloud role lingered.
+- Cloud security fallback reviewer is verified to review the privileged item.
+- Rather than clicking KEEP from the snapshot, the reviewer checks current roles/approvals and decides REVOKE.
+- PAM/cloud IAM removes the scoped role, handles sessions/tokens, and reconciliation verifies zero effective access remains.
 
-**Bài học:** quyền được review và thẩm quyền reviewer **đều có lifecycle**, không được sử dụng trạng thái cũ.
+**Lesson:** both reviewed privileges and reviewer authority **have lifecycles**; stale state must never be reused.
 
-### 31.4. Case D – service account mồ côi
+### 31.4. Case D – Orphan Service Account
 
-- Pipeline production có role đọc secrets nhưng workload owner đã Leaver.
-- Campaign thấy owner team không còn hiệu lực.
-- Không tự assign reviewer là người tạo chiến dịch.
-- IGA đưa item `OWNER_UNRESOLVED`, yêu cầu platform team xác nhận owner mới, security review tác động.
-- Sau khi xác minh purpose, owner ra quyết định scope hẹp và expiry; các quyền thừa được revoke, nhưng không tắt nhầm pipeline production.
+- A production pipeline holds a secret-reading role, yet its workload owner became Leaver.
+- Campaign sees the owning team no longer holds valid status.
+- Does not auto-assign the campaign creator as reviewer.
+- IGA flags `OWNER_UNRESOLVED`, requiring the platform team to confirm a new owner and security to review impact.
+- After confirming purpose, the owner sets narrow scope and expiry; excess privileges are revoked without breaking the production pipeline.
 
-**Bài học:** reviewer thay thế phải gắn với **accountability và nghiệp vụ thật**, không phải chỉ hoàn thành campaign.
+**Lesson:** alternate reviewers must tie to **real accountability and business context**, not merely closing campaigns.
 
-## 32. Ma trận kiểm thử âm tính và end-to-end
+## 32. Negative and End-to-End Test Matrix
 
-| Case | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | Reviewer A là beneficiary của item | DENY self-review nếu SoD cấm |
-| 2 | Reviewer thay không thuộc tenant | DENY view/decision |
-| 3 | Reviewer Leaver còn SSO token | DENY quyết định |
-| 4 | Reviewer Mover mất owner role | DENY trên item cũ, reassign |
-| 5 | Delegate đã hết hạn | DENY |
-| 6 | Candidate không được quyền xem classification | DENY hoặc limited context theo policy |
-| 7 | Candidate có group IAM Admin nhưng không có review authority | DENY |
-| 8 | Requester tự gửi `newReviewerIdentityId=self` | DENY nếu không có authority |
-| 9 | Thay toàn campaign cho manager chỉ có scope một nhóm | Chặn items ngoài scope |
-| 10 | Reviewer cũ bấm KEEP sau khi assignmentVersion đổi | DENY stale action |
-| 11 | Hai reviewer cùng quyết định lúc race | Một commit hợp lệ, conflict được audit |
-| 12 | Owner registry không đọc được | OWNER_UNRESOLVED/exception, không auto KEEP |
-| 13 | Item đã REVOKE bị chuyển sang reviewer khác để KEEP | Chặn/re-review có approval riêng |
-| 14 | Item đã CLOSED được submit lại | DENY replay |
-| 15 | Reviewer không trả lời tới deadline | Escalate/exception, không tự KEEP |
-| 16 | Beneficiary Leaver khi item pending | Không dùng KEEP để tái cấp |
-| 17 | Beneficiary Mover, role cũ đã bị gỡ | Không tái provision từ snapshot |
-| 18 | SCIM trả timeout khi revoke | UNKNOWN, retry có idempotency và readback |
-| 19 | Target role đã gỡ nhưng API session vẫn hoạt động | Đánh dấu residual session và xử lý |
-| 20 | Service account thiếu owner | Triage owner; không giả định quyền hợp lệ |
-| 21 | Review item multi-tenant, chỉ có owner tenant-a | Không thấy/duyệt tenant-b |
-| 22 | Bulk-review có một item SoD conflict | Item đó không được KEEP |
-| 23 | Approval delegation bị revoke trong lúc reviewer mở UI | Recheck authority, DENY |
-| 24 | Network mất khi ghi reassignment | Không mất/mâu thuẫn assignment và audit |
-| 25 | Reviewer mới dùng link email forward từ người cũ | Xác thực và kiểm quyền lại |
-| 26 | Resource đã bị xóa trong campaign | Reconcile, không tái cấp role |
-| 27 | Quyền admin JIT hết hạn nhưng phiên còn | Session policy tiếp tục xử lý, không coi KEEP là đủ |
-| 28 | Policy bắt buộc dual review nhưng chỉ substitute manager hoàn tất | Không đóng item nếu thiếu owner/security review |
+| 1 | Reviewer A is beneficiary of item | DENY self-review if SoD prohibits |
+| 2 | Alternate reviewer outside tenant | DENY view/decision |
+| 3 | Leaver reviewer retains valid SSO token | DENY decision |
+| 4 | Mover reviewer loses owner role | DENY on old items, reassign |
+| 5 | Expired delegate | DENY |
+| 6 | Candidate lacks clearance for classification | DENY or restricted context per policy |
+| 7 | Candidate in IAM Admin group lacking review authority | DENY |
+| 8 | Requester sends `newReviewerIdentityId=self` | DENY if lacking authority |
+| 9 | Transfer whole campaign to manager scoped to one team | Block out-of-scope items |
+| 10 | Old reviewer clicks KEEP after `assignmentVersion` changed | DENY stale action |
+| 11 | Two reviewers decide simultaneously during race | One valid commit, conflict audited |
+| 12 | Owner registry unreachable | OWNER_UNRESOLVED/exception, no auto-KEEP |
+| 13 | REVOKE item transferred to another reviewer to get KEEP | Blocked/requires governed appeal/re-review |
+| 14 | CLOSED item resubmitted | DENY replay |
+| 15 | Reviewer unresponsive at deadline | Escalate/exception, no auto-KEEP |
+| 16 | Beneficiary Leaver while item pending | Never use KEEP to re-grant |
+| 17 | Beneficiary Mover, old role removed | Do not re-provision from snapshot |
+| 18 | SCIM times out on revoke | UNKNOWN, idempotent retry and readback |
+| 19 | Target role removed yet API session remains active | Flag residual session and remediate |
+| 20 | Ownerless service account | Triage owner; do not assume valid access |
+| 21 | Multi-tenant items, owner holds tenant-a only | Cannot view/decide tenant-b |
+| 22 | Bulk review contains one SoD-conflicting item | That item cannot receive KEEP |
+| 23 | Delegation revoked while reviewer has UI open | Recheck authority, DENY |
+| 24 | Network drops during reassignment write | No split/lost assignment or audit |
+| 25 | New reviewer uses link forwarded from old reviewer | Re-authenticate and verify permissions |
+| 26 | Resource deleted mid-campaign | Reconcile, never re-provision role |
+| 27 | Admin JIT privilege expired yet session lingers | Session policy continues handling; KEEP insufficient |
+| 28 | Policy requires dual review yet only substitute manager completes | Do not close item missing owner/security review |
 
-### 32.1. Chuỗi test end-to-end
+### 32.1. End-to-End Test Sequence
 
 ~~~text
 HRIS/resource registry transition
@@ -1195,94 +1195,94 @@ HRIS/resource registry transition
   -> reconciliation evidence
 ~~~
 
-Chỉ thấy UI đổi reviewer từ A sang B **không chứng minh** reviewer A đã bị vô hiệu khả năng ra quyết định, hoặc quyết định REVOKE được thực thi ở target.
+Seeing the UI swap reviewer A to B **does not prove** reviewer A lost decision capability or that REVOKE executed at the target.
 
-## 33. Checklist thiết kế và vận hành
+## 33. Design and Operational Checklist
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Có phân biệt reviewer gốc, substitute, delegate, fallback? | Policy/RACI và UI rõ vai trò |
-| Có nguồn đáng tin cho manager và resource owner? | HRIS/registry version |
-| Có tính reviewer eligibility theo loại item? | Resource/action/tenant/risk policy |
-| Reviewer mới đang ACTIVE, không bị security block? | Current identity validation |
-| Có kiểm SoD/self-review bằng identity ID chung? | Negative test, identity linking |
-| Có hạn chế delegation scope và thời hạn? | Delegation record |
-| Có ngăn delegate tự re-delegate trái policy? | Chain/cycle validation |
-| Thay reviewer chỉ đúng item/tenant được phép? | Assignment filtering |
-| Có xử lý owner unresolved thay vì auto-KEEP? | Escalation/exception |
-| Assignment version tăng khi chuyển? | Atomic state transition |
-| Reviewer cũ không quyết định được sau transfer? | Backend PEP tests |
-| Có giữ lịch sử A→B→C và lý do? | Immutable event log |
-| Có chính sách cho overdue/reassignment deadline? | SLA/campaign routing |
-| Có ngăn tăng deadline vô hạn bằng reassign? | Audit và limit |
-| Có tách reviewer xem metadata và xem dữ liệu gốc? | Least privilege for review UI |
-| Campaign snapshot có được phân biệt current state? | Source timestamps/current readback |
-| Beneficiary Mover/Leaver có trigger revalidation? | JML workflows |
-| Quyền service account có workload owner? | Non-human inventory |
-| Quyền privileged có independent reviewer? | PAM/SoD controls |
-| Policy engine và PEP kiểm reviewer trên từng decision? | Decision API authorization |
-| Có chống concurrent decisions/replay? | Version, idempotency, transactions |
-| Có quy trình appeal/re-review decision? | Governance state và audit |
-| REVOKE có remediation, not just status update? | Connector task, target readback |
-| Có kiểm token/session tồn dư sau revoke? | Effective access checks |
-| Có đủ reason, actor, owner source, policy version? | Audit fields |
-| Có bảo vệ PII và secret trong review evidence? | RBAC/retention/redaction |
-| Campaign không auto-certify khi thiếu reviewer? | Negative tests |
-| Có báo cáo exception và residual access? | KPI dashboard, owner |
+| Are primary, substitute, delegate, and fallback reviewers distinct? | Clear policy/RACI and UI roles |
+| Are manager and resource-owner sources trustworthy? | HRIS/registry version |
+| Is reviewer eligibility evaluated per item type? | Resource/action/tenant/risk policy |
+| Is the new reviewer ACTIVE and not security-blocked? | Current identity validation |
+| Are SoD/self-review checked via unified identity ID? | Negative tests, identity linking |
+| Are delegation scope and term bounded? | Delegation record |
+| Are delegates prevented from unauthorized re-delegation? | Chain/cycle validation |
+| Does reviewer replacement stay within permitted items/tenants? | Assignment filtering |
+| Are unresolved owners escalated rather than auto-KEEP? | Escalation/exception |
+| Does `assignmentVersion` increment on transfer? | Atomic state transition |
+| Are old reviewers blocked from deciding post-transfer? | Backend PEP tests |
+| Is history A→B→C and rationale preserved? | Immutable event log |
+| Are overdue/reassignment deadline policies defined? | SLA/campaign routing |
+| Are infinite deadline extensions via reassignment blocked? | Audit and caps |
+| Is viewing metadata separated from reading raw data? | Least privilege for review UI |
+| Are campaign snapshots separated from current state? | Source timestamps/current readback |
+| Do beneficiary Mover/Leaver events trigger revalidation? | JML workflows |
+| Do service account privileges have workload owners? | Non-human inventory |
+| Do privileged rights require independent reviewers? | PAM/SoD controls |
+| Do policy engine and PEP check reviewer on every decision? | Decision API authorization |
+| Are concurrent decisions and replays prevented? | Versions, idempotency, transactions |
+| Is there an appeal/re-review workflow for decisions? | Governance state and audit |
+| Does REVOKE drive remediation, not just a status flip? | Connector tasks, target readback |
+| Are residual tokens/sessions checked post-revoke? | Effective access checks |
+| Are reason, actor, owner source, and policy version logged? | Audit fields |
+| Are PII and secrets protected in review evidence? | RBAC/retention/redaction |
+| Are campaigns prevented from auto-certifying missing reviewers? | Negative tests |
+| Are exceptions and residual access reported? | KPI dashboard, owners |
 
-## 34. Những nhầm lẫn thường gặp
+## 34. Common Misconceptions
 
-1. **“Reviewer thay thế là bất kỳ người nào trong nhóm IAM.”** Phải có thẩm quyền trên item.
-2. **“Chuyển reviewer là chuyển ownership của tài nguyên.”** Assignment và ownership khác nhau.
-3. **“Một email chuyển tiếp đủ để người khác review.”** API phải xác minh actor hiện hành.
-4. **“Manager mới luôn là resource owner mới.”** Hai quan hệ khác nhau.
-5. **“Cùng group reviewer thì được xem mọi tenant.”** Scope phải được kiểm theo item.
-6. **“Reviewer nghỉ thì toàn bộ item tự KEEP để kịp SLA.”** Timeout không tự chứng nhận.
-7. **“Reviewer cũ có thể quyết định vì UI vẫn mở.”** Phải recheck assignment version.
-8. **“Reviewer chỉ cần chọn KEEP, không cần biết resource.”** Cần metadata đáng tin.
-9. **“Người đang giữ quyền có thể tự xác nhận.”** SoD có thể cấm self-review.
-10. **“Delegate có thể ủy quyền tiếp vô hạn.”** Phải có policy và chống cycle.
-11. **“Chuyển một item giúp reviewer có quyền với mọi item khác.”** Chỉ scope được giao.
-12. **“KEEP là cấp quyền mới.”** Recertification đánh giá quyền đang có, không tự provision.
-13. **“REVOKE nghĩa quyền đã hết.”** Phải kiểm connector, target và session.
-14. **“SCIM success nghĩa effective access đã chặn.”** Local role/token có thể tồn dư.
-15. **“Policy mới làm token cũ tự bị vô hiệu.”** Token/session có cơ chế riêng.
-16. **“Một service account không có reviewer thì cứ giữ quyền.”** Cần owner/triage.
-17. **“Đổi reviewer thì ghi đè actor lịch sử cho gọn.”** Mất accountability.
-18. **“Các item đều có cùng deadline sau reassign.”** SLA phải theo policy/risk.
-19. **“Reviewer của cloud admin có thể thay reviewer của data classification.”** Chuyên môn/authority khác nhau.
-20. **“Chiến dịch 100% quyết định nghĩa 100% quyền an toàn.”** Cần remediation/reconciliation.
+1. **“An alternate reviewer is anyone in the IAM team.”** Must hold authority on the item.
+2. **“Changing reviewer transfers resource ownership.”** Assignment and ownership differ.
+3. **“A forwarded email is enough for someone else to review.”** API must authenticate and authorize the current actor.
+4. **“The new manager is always the new resource owner.”** Two distinct relationships.
+5. **“Being in the same reviewer group grants visibility across all tenants.”** Scope must be checked per item.
+6. **“If the reviewer is away, auto-KEEP all items to meet SLA.”** Timeout never self-certifies.
+7. **“The old reviewer can decide while the UI stays open.”** Must recheck assignment version.
+8. **“Reviewers just click KEEP without knowing the resource.”** Trustworthy metadata is mandatory.
+9. **“Privilege holders can self-certify.”** SoD may forbid self-review.
+10. **“Delegates can re-delegate indefinitely.”** Policy limits and cycle checks required.
+11. **“Reassigning one item grants the reviewer rights to all items.”** Only the assigned scope.
+12. **“KEEP grants new access.”** Recertification evaluates existing access, never auto-provisioning.
+13. **“REVOKE means access is gone.”** Must check connectors, targets, and sessions.
+14. **“SCIM success means effective access is blocked.”** Local roles/tokens may linger.
+15. **“New policy automatically invalidates old tokens.”** Tokens/sessions have separate mechanisms.
+16. **“A service account without a reviewer just keeps its rights.”** Requires owner/triage.
+17. **“Overwrite historical actor when switching reviewers to keep things tidy.”** Loses accountability.
+18. **“Every item gets the same fresh deadline after reassignment.”** SLAs follow policy/risk.
+19. **“A cloud admin reviewer can substitute for a data classification reviewer.”** Expertise and authority differ.
+20. **“100% decisions in a campaign means 100% safe access.”** Requires remediation/reconciliation.
 
-## 35. Câu hỏi tự đánh giá
+## 35. Self-Assessment Questions
 
-1. Reviewer thay thế là ai và khác primary reviewer như thế nào?
-2. Delegation tạm thời khác reassignment chính thức ở đâu?
-3. Vì sao manager approval và resource owner review không phải lúc nào cũng thay nhau được?
-4. Tại sao reviewer Leaver cần chặn API decision, không chỉ vô hiệu hóa email?
-5. Một người dùng muốn tự chọn đồng nghiệp làm reviewer của chính quyền admin mình đang giữ. Có rủi ro nào?
-6. Những trường dữ liệu nào quan trọng để kiểm reviewer có authority trên một review item?
-7. Vì sao owner registry snapshot không đủ khi owner đổi trong campaign?
-8. Review item đã REVOKE nhưng SCIM báo timeout: trạng thái nào nên ghi?
-9. SoD theo identityId giúp phát hiện tự review khi một người có hai account như thế nào?
-10. Vì sao không được auto KEEP item không được review trước hạn?
-11. Một quyền cloud admin cần những reviewer/role độc lập nào theo mức rủi ro?
-12. Khi delegate hết hạn giữa lúc đã mở UI, backend phải làm gì?
-13. Vì sao reviewer mới không nên tự có quyền xem dữ liệu gốc của resource?
-14. Assignment version xử lý race giữa hai reviewer ra sao?
-15. Gắn quyết định với actor gốc hay substitute? Cần lưu thông tin gì về cả hai?
-16. Beneficiary Mover khỏi bộ phận cũ nhưng snapshot còn quyền: KEEP có được tái cấp không?
-17. Làm thế nào xử lý service principal mồ côi mà vẫn bảo vệ tính liên tục production?
-18. Quyền khác nhau giữa review.decision và review.reassign là gì?
-19. Cách kiểm cross-tenant khi người được giao chỉ là owner tenant-a?
-20. Một item có manager review và security review: thay manager có hoàn tất cả hai không?
-21. Vì sao một quyết định KEEP hợp lệ ở thời điểm trước Leaver vẫn được giữ trong audit?
-22. Khiếu nại decision REVOKE phải dùng workflow nào để tránh approval shopping?
-23. Nêu ít nhất năm trường cần có trong reviewer reassignment audit event.
-24. Chỉ số nào đánh giá chất lượng reviewer thay thế thay vì chỉ đếm số quyết định?
-25. Nêu ba negative tests cho reassignment, self-review và stale token.
+1. Who is an alternate reviewer and how do they differ from a primary reviewer?
+2. How does temporary delegation differ from formal reassignment?
+3. Why can manager approval and resource-owner review not always substitute for each other?
+4. Why must a Leaver reviewer be blocked at the decision API, not just by disabling email?
+5. A user wants to pick a coworker to review their own admin rights. What are the risks?
+6. Which fields matter when verifying reviewer authority on a review item?
+7. Why is an owner-registry snapshot insufficient when owners change mid-campaign?
+8. An item is marked REVOKE yet SCIM times out: what status should be recorded?
+9. How does `identityId`-based SoD catch self-review when one person holds two accounts?
+10. Why must unreviewed items past deadline never auto-KEEP?
+11. Which independent reviewers/roles does a cloud admin privilege need per risk?
+12. If a delegate expires while the UI is open, what must the backend do?
+13. Why should a new reviewer not automatically gain read access to underlying resource data?
+14. How does `assignmentVersion` resolve races between two reviewers?
+15. Attribute decisions to the original actor or the substitute? What must be logged for both?
+16. Beneficiary Moved out of old unit yet snapshot keeps the role: can KEEP re-grant it?
+17. How do you handle an orphaned service principal while protecting production continuity?
+18. How do `review.decision` and `review.reassign` permissions differ?
+19. How do you enforce cross-tenant boundaries when a substitute owns only `tenant-a`?
+20. An item requires manager review and security review: does substituting the manager satisfy both?
+21. Why is a KEEP decision made validly before Leaver kept in the audit?
+22. Which workflow must appeals of REVOKE decisions use to prevent approval shopping?
+23. Name at least five fields needed in a reviewer reassignment audit event.
+24. Which KPIs measure alternate reviewer quality rather than decision count alone?
+25. Name three negative tests covering reassignment, self-review, and stale tokens.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-**Reviewer thay thế** trong **Access recertification** là người hoặc nhóm được chỉ định để **đánh giá quyền đã tồn tại thay reviewer ban đầu khi reviewer gốc không khả dụng, mất thẩm quyền hoặc có xung đột**. Việc thay thế chỉ hợp lệ khi có **nguồn owner/manager đáng tin, danh tính reviewer ACTIVE, authority đúng resource/tenant/entitlement, SoD không xung đột, hiệu lực delegation và audit phân công rõ ràng**. Phải tách **reviewer gốc, người được giao hiện tại, người thực sự đưa decision, người chịu trách nhiệm tài nguyên** và bảo vệ mọi thay đổi bằng **assignment version, kiểm quyền tại backend và lưu lịch sử**.
+An **alternate reviewer** in **Access recertification** is a person or group designated to **evaluate existing access in place of the primary reviewer when the original reviewer is unavailable, loses authority, or has a conflict**. Replacement is valid only with **trusted owner/manager sources, ACTIVE reviewer identity, matching resource/tenant/entitlement authority, zero SoD conflict, active delegation validity, and clear assignment auditing**. Separate **original reviewer, current assignee, actual decision maker, and accountable resource owner**, protecting all changes with **`assignmentVersion`, backend authorization checks, and immutable history**.
 
-Trong IAM **Joiner–Mover–Leaver**, **HRIS/identity registry** xác định trạng thái người đánh giá và người giữ quyền; **IdP/SSO** xác thực reviewer; **IGA/RBAC/ABAC/PBAC** quyết định thẩm quyền và điều phối campaign; **SCIM/API/PAM** thực thi thu hồi; **PEP** chặn quyết định hoặc truy cập trái quyền; **reconciliation/audit** xác minh kết quả thực tế. **Thay reviewer không tự gia hạn một entitlement, KEEP không cấp lại quyền đã thu hồi và REVOKE không chứng minh target đã chặn truy cập**. Thiết kế tốt phải ngăn **self-certification, reviewer cũ quyết định sau Mover/Leaver, cross-tenant review, timeout auto-approve, replay và quyền truy cập tồn dư**.
+Within **Joiner–Mover–Leaver** IAM, **HRIS/identity registries** establish reviewer and holder lifecycles; **IdP/SSO** authenticates reviewers; **IGA/RBAC/ABAC/PBAC** enforce authority and orchestrate campaigns; **SCIM/API/PAM** execute revocations; **PEPs** block unauthorized decisions or access; and **reconciliation/auditing** verify actual outcomes. **Replacing a reviewer never extends an entitlement, KEEP never re-grants removed rights, and REVOKE never proves the target blocked access.** Sound design prevents **self-certification, post-Mover/Leaver decisions by old reviewers, cross-tenant review leaks, timeout auto-approvals, replays, and residual access**.

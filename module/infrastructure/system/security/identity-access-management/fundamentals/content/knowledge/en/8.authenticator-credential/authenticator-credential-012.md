@@ -1,78 +1,78 @@
-# Authenticator replacement
+# Authenticator Replacement
 
-**Authenticator replacement** là quá trình thay phương tiện xác thực đang gắn với một tài khoản bằng phương tiện khác, đồng thời quản lý trạng thái và mức độ tin cậy của phương tiện cũ. Ví dụ: đổi điện thoại dùng ứng dụng OTP, thay khóa bảo mật bị hỏng hoặc đăng ký khóa mới sau khi nghi ngờ khóa cũ bị lộ.
+**Authenticator replacement** is the process of replacing an authentication mechanism bound to an account with another one while managing the state and trust level of the old mechanism. Examples include switching phones used for an OTP app, replacing a broken security key, or registering a new key after suspecting the old key was exposed.
 
-Đây là một thao tác nhạy cảm trong IAM. Người có thể gắn authenticator của mình vào tài khoản người khác có thể chiếm quyền đăng nhập lâu dài, dù cơ chế xác thực thông thường của ứng dụng rất mạnh.
+This is a sensitive operation in IAM. Anyone able to bind their own authenticator to someone else's account can gain persistent login access, even if the application's normal authentication mechanism is very strong.
 
-Một quy trình thay thế đúng phải giải quyết cả quyền thực hiện thay đổi, việc kiểm chứng authenticator mới, cách ngừng tin cậy authenticator cũ và tác động đến phiên hoặc token đã được cấp.
+A proper replacement process must address authorization to perform the change, verification of the new authenticator, how trust in the old authenticator is ended, and the impact on previously issued sessions or tokens.
 
-## 1. Thay authenticator không đồng nghĩa đổi thiết bị
+## 1. Replacing an Authenticator Is Not the Same as Swapping a Device
 
-Cần phân biệt thiết bị vật lý với liên kết xác thực mà máy chủ quản lý.
+Distinguish the physical device from the authentication binding managed by the server.
 
-Một điện thoại có thể chứa nhiều authenticator hoặc credential cho nhiều tài khoản. Một credential có thể có bản sao hoặc được đồng bộ qua một cơ chế quản lý khác. Vì vậy, “xóa điện thoại cũ” và “thu hồi credential cũ tại máy chủ” có thể là hai việc khác nhau.
+One phone can hold multiple authenticators or credentials for multiple accounts. One credential can have copies or be synced via another management mechanism. Consequently, "wiping the old phone" and "revoking the old credential at the server" can be two distinct tasks.
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-| Thao tác | Nội dung chính | Câu hỏi cần trả lời |
+| Operation | Main Action | Question to Answer |
 | --- | --- | --- |
-| Thêm authenticator | Gắn thêm phương tiện vào tài khoản | Có giữ nguyên các phương tiện cũ không? |
-| Thay authenticator | Đưa phương tiện mới vào và xử lý phương tiện cũ | Khi nào phương tiện cũ ngừng được chấp nhận? |
-| Gia hạn | Tiếp tục sử dụng thông qua quy trình gia hạn phù hợp | Có thay khóa hay chỉ thay thời hạn/chứng thư? |
-| Đổi khóa hoặc seed | Tạo vật liệu bí mật mới | Những bản sao cũ còn tạo bằng chứng hợp lệ không? |
-| Phục hồi tài khoản | Khôi phục khả năng truy cập khi không còn đủ phương tiện xác thực | Dựa vào bằng chứng nào để cấp quyền gắn authenticator mới? |
-| Mở khóa tạm ngưng | Khôi phục trạng thái của một phương tiện cũ | Có cơ sở nào để tin phương tiện đó vẫn an toàn? |
+| Add authenticator | Bind an additional mechanism to the account | Are old mechanisms kept as-is? |
+| Replace authenticator | Introduce a new mechanism and disposition the old one | When does the old mechanism stop being accepted? |
+| Renew | Continue usage through an appropriate renewal process | Is the key rotated or only the lifetime/certificate? |
+| Rotate key or seed | Generate new secret material | Can old copies still generate valid evidence? |
+| Account recovery | Restore access when insufficient authentication methods remain | Based on what evidence is permission granted to bind a new authenticator? |
+| Unsuspend | Restore the state of an older mechanism | Is there grounds to trust that mechanism is still safe? |
 
-Trong mô hình của [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), quản lý authenticator bao gồm liên kết, gia hạn, phục hồi và xử lý mất hoặc xâm phạm. Bài này dùng một thiết kế ứng dụng minh họa; tên trạng thái, loại grant và cách tổ chức giao dịch bên dưới không phải schema bắt buộc của NIST.
+In the model of [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), authenticator management includes binding, renewal, recovery, and handling loss or compromise. This article uses an illustrative application design; state names, grant types, and transaction structures below are not mandatory NIST schemas.
 
-## 2. Phân loại lý do trước khi chọn quy trình
+## 2. Classify the Reason Before Choosing the Workflow
 
-Không phải mọi yêu cầu thay thế đều có cùng rủi ro.
+Not all replacement requests carry the same risk.
 
-### 2.1. Thay có kế hoạch
+### 2.1. Planned Replacement
 
-Linh vẫn giữ điện thoại cũ, authenticator vẫn hoạt động và chưa có dấu hiệu bị xâm phạm. Linh muốn chuyển sang phương tiện mới.
+Lan still holds her old phone, the authenticator still works, and there is no sign of compromise. Lan wants to move to a new device.
 
-Trong tình huống này, có thể xác minh Linh bằng phương tiện đã đăng ký, thiết lập phương tiện mới rồi chuyển đổi theo chính sách. Nếu đăng ký mới thất bại, phương tiện cũ vẫn có thể được giữ hoạt động, miễn là nó chưa bị nghi ngờ.
+In this situation, you can verify Lan using her registered authenticator, set up the new one, and switch over per policy. If the new registration fails, the old authenticator can remain active provided it is not suspected compromised.
 
-### 2.2. Mất, bị đánh cắp hoặc nghi ngờ lộ bí mật
+### 2.2. Lost, Stolen, or Suspected Exposure
 
-Nếu điện thoại bị mất hoặc seed OTP bị sao chép, việc tiếp tục cho phương tiện cũ hoạt động tạo ra rủi ro. Không nên áp dụng máy móc quy tắc “chờ thay xong mới thu hồi” của tình huống có kế hoạch.
+If the phone is lost or an OTP seed was copied, keeping the old authenticator active creates risk. Do not mechanically apply the "wait until replacement finishes before revoking" rule from planned replacement.
 
-Cần có luồng báo sự cố và cơ chế tạm ngưng hoặc vô hiệu hóa phù hợp. Việc khôi phục khả năng đăng nhập sau đó đi qua authenticator dự phòng hoặc quy trình phục hồi.
+An incident-reporting flow and appropriate suspension or disablement mechanism are needed. Restoring login capability afterward goes through a backup authenticator or recovery workflow.
 
-Báo mất và được quyền đăng ký authenticator mới là hai quyết định riêng. Một kênh báo sự cố có thể hỗ trợ hạn chế thiệt hại, nhưng không tự là bằng chứng đủ để gắn khóa mới của người báo vào tài khoản.
+Reporting a loss and being authorized to register a new authenticator are two separate decisions. An incident-reporting channel helps limit damage, yet does not by itself prove authority to attach the reporter's new key to the account.
 
-### 2.3. Thiết bị hỏng hoặc hết hạn
+### 2.3. Broken or Expired Device
 
-Thiết bị hỏng có thể làm người dùng mất khả năng xác thực, nhưng cũng cần xem xét liệu bí mật có thể bị trích xuất hay không. Thiết bị hết hạn có thể được thay theo kế hoạch trước khi thời hạn kết thúc.
+A broken device can prevent the user from authenticating, yet you must still consider whether secrets could be extracted. An expired device can be replaced in a planned way before its lifetime ends.
 
-Không tự kết luận “hỏng thì chắc chắn không ai dùng được”. Trạng thái trên giao diện và tình trạng vật lý do người dùng mô tả không thay thế đánh giá rủi ro.
+Do not conclude "broken means nobody can use it." UI status and a user's description of physical condition do not replace risk assessment.
 
-### 2.4. Không còn phương tiện phù hợp
+### 2.4. No Eligible Authenticator Remains
 
-Nếu Linh không còn đủ phương tiện để đáp ứng chính sách xác thực cho thao tác thay đổi, ứng dụng phải chuyển sang nhánh phục hồi được thiết kế trước.
+If Lan no longer has enough authenticators to satisfy the authentication policy for a replacement operation, the application must transition to a pre-designed recovery branch.
 
-Không nên biến nhánh này thành một endpoint bỏ qua MFA. Phục hồi là một cách thiết lập lại niềm tin có điều kiện, không phải dấu hiệu cho phép giảm mọi yêu cầu bảo mật.
+Never turn this branch into an MFA-bypass endpoint. Recovery is a conditional way to re-establish trust, not permission to drop all security requirements.
 
-## 3. Xác minh ai có quyền thực hiện thay thế
+## 3. Verify Who Is Authorized to Perform Replacement
 
-Một phiên đăng nhập đang tồn tại có thể đã bị chiếm. Vì vậy, quyền thay authenticator không nên được quyết định chỉ từ việc request có session cookie hợp lệ.
+An existing login session may already be hijacked. Therefore, authority to replace an authenticator should not be decided solely from a request carrying a valid session cookie.
 
-Ứng dụng cần xác định:
+The application must determine:
 
-- Principal đang yêu cầu thay đổi là ai.
-- Tài khoản nào là đối tượng của thay đổi.
-- Người dùng có còn authenticator đủ điều kiện để xác minh lại không.
-- Kết quả xác minh còn đủ mới và phù hợp với hành động này không.
-- Loại authenticator mới có đáp ứng chính sách cho tài khoản không.
-- Có dấu hiệu rủi ro hoặc yêu cầu phê duyệt bổ sung không.
+- Who is the principal requesting the change.
+- Which account is the target of the change.
+- Whether the user still has eligible authenticators for reauthentication.
+- Whether the verification result is fresh enough and suited to this action.
+- Whether the new authenticator type meets policy for the account.
+- Whether risk signals or additional approvals apply.
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) xem thay yếu tố MFA là thao tác có rủi ro cao, khuyến nghị xác minh lại bằng yếu tố đã đăng ký và không chỉ dựa vào phiên đang hoạt động.
+The [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) treats changing MFA factors as a high-risk operation, recommending reauthentication with a registered factor rather than relying solely on an active session.
 
-Ví dụ, một kết quả xác minh dùng để xem hồ sơ không mặc nhiên cho phép thay authenticator. Có thể cấp một quyền thao tác ngắn hạn, dùng một lần, chỉ phục vụ quy trình thay thế cụ thể.
+For example, a verification result used to view a profile does not automatically allow replacing an authenticator. A short-lived, single-use operation grant scoped strictly to that replacement flow can be issued.
 
-Không để client tự gửi:
+Never let the client self-submit:
 
 ```json
 {
@@ -81,97 +81,97 @@ Không để client tự gửi:
 }
 ```
 
-rồi coi đó là bằng chứng. Những trạng thái này phải được máy chủ thiết lập từ kết quả xác minh thực tế.
+and treat it as evidence. Such state must be established by the server from actual verification outcomes.
 
-Đối với quản trị viên hoặc bộ phận hỗ trợ, quyền xem thông tin tài khoản không đồng nghĩa quyền thay phương tiện đăng nhập. Quyền hỗ trợ phục hồi cần được cấp riêng, giới hạn phạm vi và ghi nhận actor thực hiện.
+For administrators or support staff, permission to view account information does not equal permission to replace login methods. Recovery-support privileges must be granted separately, scoped tightly, and attributed to the acting operator.
 
-## 4. Tách ba loại bằng chứng
+## 4. Separating Three Types of Evidence
 
-Một thiết kế rõ ràng phân biệt ba câu hỏi:
+A clear design distinguishes three questions:
 
-| Loại bằng chứng | Câu hỏi được giải quyết | Điều chưa được chứng minh |
-| --- | --- | --- |
-| Xác minh chủ thể hoặc phục hồi được phê duyệt | Ai được phép khởi tạo thay đổi cho tài khoản này? | Phương tiện mới có hoạt động không? |
-| Kiểm chứng authenticator mới | Chủ thể kiểm soát được phương tiện mới và phản hồi đăng ký hợp lệ không? | Người đó có quyền thay phương tiện của tài khoản đích không? |
-| Quyết định chuyển đổi | Các điều kiện hiện tại có cho phép kích hoạt mới và xử lý cũ không? | Mọi phiên hay token trước đó đã bị vô hiệu hóa chưa? |
+| Evidence Type | Question Answered | What Remains Unproven |
+|---|---|---|
+| Subject verification or approved recovery | Who is permitted to initiate changes for this account? | Does the new authenticator actually work? |
+| New authenticator verification | Does the subject control the new mechanism and is registration proof valid? | Does that person have authority to replace the target account's mechanism? |
+| Switchover decision | Do current conditions allow activating the new one and dispositioning the old one? | Have all prior sessions or tokens been invalidated? |
 
-Một kẻ tấn công có thể chứng minh rất tốt rằng mình sở hữu một khóa mới. Nếu không kiểm tra quyền đối với tài khoản đích, máy chủ vẫn có thể gắn đúng khóa của sai người.
+An attacker can prove very well that they own a new key. Without checking authority over the target account, the server would bind the right key of the wrong person.
 
-Ngược lại, chủ tài khoản hợp lệ có thể nhập sai thông tin hoặc chưa thiết lập được ứng dụng mới. Chỉ xác minh chủ tài khoản rồi kích hoạt ngay một bản ghi chưa được kiểm chứng sẽ tạo rủi ro mất khả năng đăng nhập.
+Conversely, a legitimate account owner might mistype details or fail to configure the new app. Verifying the owner and immediately activating an unverified record risks locking them out.
 
-Đối với WebAuthn, việc xác minh ceremony đăng ký cần tuân theo giao thức và chính sách của relying party. [Đặc tả WebAuthn](https://www.w3.org/TR/webauthn-3/) mô tả public-key credential gắn với relying party; ứng dụng vẫn phải tự quản lý quyền gắn credential vào đúng tài khoản.
+For WebAuthn, verifying the registration ceremony must follow protocol and relying party policy. The [WebAuthn specification](https://www.w3.org/TR/webauthn-3/) defines public-key credentials bound to a relying party; the application remains responsible for authority to bind the credential to the right account.
 
-## 5. Quy trình thay có kế hoạch
+## 5. Planned Replacement Workflow
 
-Giả sử Linh có authenticator cũ `auth-old-17` và muốn thay bằng `auth-new-31`. Thiết kế minh họa dùng các bước sau:
+Suppose Lan has an old authenticator `auth-old-17` and wants to replace it with `auth-new-31`. An illustrative design uses the following steps:
 
-### Bước 1: Tạo yêu cầu có phạm vi
+### Step 1: Create a Scoped Request
 
-Máy chủ tạo một operation gắn với tài khoản, authenticator cũ, loại phương tiện mới và mục đích thay thế.
+The server creates an operation bound to the account, the old authenticator, the new authenticator type, and the replacement purpose.
 
-User ID trong URL không được dùng như bằng chứng quyền sở hữu. Với tài khoản có nhiều authenticator, máy chủ cần xác định rõ cái nào sẽ được thay và cái nào vẫn được giữ.
+A User ID in the URL must not be treated as proof of ownership. For accounts with multiple authenticators, the server must clearly identify which one is being replaced and which ones are kept.
 
-### Bước 2: Xác minh lại
+### Step 2: Reauthenticate
 
-Người dùng chứng minh quyền thực hiện thay đổi bằng phương tiện đủ điều kiện theo chính sách. Máy chủ ghi nhận kết quả xác minh và cấp quyền thao tác giới hạn.
+The user proves authority to make the change using an eligible mechanism per policy. The server records the verification result and issues a scoped operation grant.
 
-Nếu authenticator cũ đang bị nghi ngờ xâm phạm, không dùng nó làm cơ sở tin cậy duy nhất chỉ vì nó vẫn tạo được mã hoặc chữ ký hợp lệ.
+If the old authenticator is suspected compromised, do not rely on it as the sole basis of trust merely because it can still generate valid codes or signatures.
 
-### Bước 3: Đăng ký mới ở trạng thái chờ
+### Step 3: Register New Authenticator in Pending State
 
-Phương tiện mới được thiết lập ở trạng thái `PENDING`. Trạng thái này chỉ cho phép hoàn tất đăng ký hoặc kiểm tra trong operation tương ứng; nó chưa được dùng để đăng nhập thông thường.
+The new mechanism is set up in `PENDING` state. This state permits only completing registration or testing within that operation; it cannot yet be used for ordinary login.
 
-Dữ liệu mới phải gắn với đúng subject và miền xác thực. Không lấy thông tin tài khoản đích từ payload chưa được đối chiếu với operation.
+New data must bind to the exact subject and authentication realm. Do not pull the target account from a payload unchecked against the operation.
 
-### Bước 4: Kiểm chứng phương tiện mới
+### Step 4: Verify New Authenticator
 
-Ứng dụng xác minh phản hồi đăng ký hoặc thực hiện một bước thử có giới hạn theo loại authenticator. Ví dụ, TOTP cần kiểm tra khả năng tạo mã tương ứng với seed mới; khóa công khai cần được xử lý theo ceremony đăng ký phù hợp.
+The application verifies the registration response or executes a bounded test step per authenticator type. For instance, TOTP needs verification of ability to generate codes matching the new seed; public keys must go through the proper registration ceremony.
 
-Kiểm chứng ở đây không có nghĩa cho một credential chờ đăng ký quyền truy cập đầy đủ vào tài khoản.
+Verification here does not grant a pending registration full account access.
 
-### Bước 5: Chuyển đổi theo chính sách
+### Step 5: Switch Over per Policy
 
-Sau khi các điều kiện đều đạt, ứng dụng kích hoạt phương tiện mới và vô hiệu hóa phương tiện cũ theo kế hoạch chuyển đổi.
+Once all conditions pass, the application activates the new authenticator and disables the old one according to the transition plan.
 
-Thiết kế có thể chọn chuyển đổi ngay hoặc cho phép khoảng chồng lấp có giới hạn khi phương tiện cũ vẫn được tin cậy. Nếu có chồng lấp, cần thời điểm kết thúc, chủ sở hữu theo dõi và cơ chế tự đóng; không để cả hai hoạt động vô thời hạn vì quên xử lý.
+The design may switch immediately or allow a bounded overlap window where the old authenticator remains trusted. If overlap exists, an end time, monitoring owner, and automatic closure mechanism are needed; never leave both active indefinitely due to forgotten cleanup.
 
-### Bước 6: Kiểm tra kết quả và thông báo
+### Step 6: Confirm Outcome and Notify
 
-Người dùng được hướng dẫn xác nhận khả năng sử dụng phương tiện mới. Ứng dụng thông báo thay đổi qua kênh độc lập phù hợp, ghi dấu vết và cung cấp cách báo cáo thay đổi không do người dùng thực hiện.
+The user is guided to confirm usability of the new authenticator. The application notifies of the change via an appropriate independent channel, records an audit trail, and offers a way to report unauthorized changes.
 
-Nếu phương tiện cũ đã bị thu hồi vì xâm phạm, lỗi ở bước mới không được tự động làm phương tiện cũ hoạt động trở lại. Khi đó cần tiếp tục qua nhánh phục hồi.
+If the old authenticator was revoked due to compromise, failure in the new step must not automatically reactivate the old one. In that case, proceed through recovery.
 
-## 6. Nhánh mất phương tiện và phục hồi
+## 6. Loss and Recovery Branch
 
-Luồng khi không còn phương tiện hợp lệ có thể khác hẳn luồng thay có kế hoạch:
+The flow when no eligible authenticator remains can differ markedly from planned replacement:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu thay authenticator"] --> B{"Còn phương tiện đủ điều kiện?"}
-    B -->|"Có"| C["Xác minh lại và cấp quyền thay có phạm vi"]
-    B -->|"Không"| D["Quy trình phục hồi được phê duyệt"]
-    D --> E{"Bằng chứng đạt chính sách?"}
-    E -->|"Không"| F["Từ chối hoặc chuyển xử lý có kiểm soát"]
-    E -->|"Có"| C
-    C --> G["Đăng ký mới ở trạng thái chờ"]
-    G --> H["Kiểm chứng phương tiện mới"]
-    H --> I["Kích hoạt mới và xử lý phương tiện cũ"]
-    I --> J["Xử lý phiên, thông báo và audit"]
+    A["Request to replace authenticator"] --> B{"Eligible authenticator remains?"}
+    B -->|"Yes"| C["Reauthenticate and issue scoped replacement grant"]
+    B -->|"No"| D["Approved recovery workflow"]
+    D --> E{"Evidence meets policy?"}
+    E -->|"No"| F["Deny or escalate for controlled handling"]
+    E -->|"Yes"| C
+    C --> G["Register new authenticator in pending state"]
+    G --> H["Verify new authenticator"]
+    H --> I["Activate new and disposition old authenticator"]
+    I --> J["Handle sessions, notifications, and audit"]
 ```
 
-Tùy mô hình tài khoản, phục hồi có thể dựa trên mã phục hồi đã cấp, phương thức dự phòng, liên hệ phục hồi hoặc thực hiện lại các bước xác minh danh tính phù hợp. Không phải tài khoản nào cũng từng được xác minh danh tính ngoài đời để có thể dùng cùng một quy trình tái xác minh.
+Depending on the account model, recovery may rely on pre-issued recovery codes, backup methods, recovery contacts, or re-performing appropriate identity verification steps. Not every account underwent real-world identity proofing enabling the same re-verification flow.
 
-Một phương thức phục hồi phải được ràng buộc với tài khoản và có giới hạn sử dụng. Mã dùng một lần phải được tiêu thụ nguyên tử. Liên kết hoặc mã phục hồi không được trở thành quyền vô thời hạn để đăng ký nhiều authenticator tùy ý.
+A recovery method must be bound to the account and usage-limited. One-time codes must be consumed atomically. Recovery links or codes must not turn into indefinite authority to register arbitrary numbers of authenticators.
 
-Nếu cần thời gian chờ hoặc phê duyệt bổ sung, đó là biện pháp của chính sách với mục đích rõ ràng. Không coi thời gian chờ là bằng chứng sở hữu tài khoản; kẻ tấn công cũng có thể chờ.
+If waiting periods or additional approvals are required, those are policy controls with explicit goals. Do not treat a waiting period as proof of account ownership; an attacker can wait too.
 
-Cần đặc biệt thận trọng với việc đổi kênh liên hệ ngay trước khi phục hồi. Nếu kẻ tấn công vừa thay email rồi mọi thông báo và mã phục hồi chỉ được gửi đến email mới đó, các lớp bảo vệ có thể cùng mất tác dụng.
+Be especially cautious about changing contact channels right before recovery. If an attacker just changed the email address and all notifications and recovery codes go exclusively to that new email, multiple protective layers can fail together.
 
-Bộ phận hỗ trợ không nên yêu cầu người dùng gửi mật khẩu, seed OTP, khóa riêng hoặc toàn bộ mã phục hồi qua kênh trao đổi thông thường. Bằng chứng và quy trình hỗ trợ phải được xác định trước, thay vì ứng biến theo mức độ khẩn cấp của người gọi.
+Support staff should not ask users to send passwords, OTP seeds, private keys, or full recovery code sets over ordinary communication channels. Evidence and support workflows must be defined upfront rather than improvised based on a caller's urgency.
 
-## 7. Mô hình dữ liệu cho thao tác thay thế
+## 7. Data Model for a Replacement Operation
 
-Một operation cần được quản lý riêng với authenticator. Ví dụ sau chỉ là schema minh họa:
+An operation must be managed separately from the authenticator. The following example is an illustrative schema only:
 
 ```json
 {
@@ -188,16 +188,16 @@ Một operation cần được quản lý riêng với authenticator. Ví dụ s
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `subjectId` được máy chủ ràng buộc với yêu cầu được phép.
-- `oldAuthenticatorId` không phải một ID tùy ý mà người gọi được quyền thu hồi.
-- `authorizationEvidenceRef` tham chiếu kết quả xác minh đã được kiểm tra, không phải nội dung client tự khai.
-- `subjectSecurityVersion` giúp phát hiện ngữ cảnh tài khoản thay đổi trong lúc operation còn mở.
-- `expiresAt` cần được kiểm tra khi sử dụng; việc bản ghi chưa được dọn không chứng minh còn hiệu lực.
-- `version` hỗ trợ xử lý request đồng thời.
+- `subjectId` is server-bound to the authorized request.
+- `oldAuthenticatorId` is not an arbitrary ID the caller is allowed to revoke.
+- `authorizationEvidenceRef` references verified authentication evidence, not client-asserted contents.
+- `subjectSecurityVersion` detects changes to account context while the operation remains open.
+- `expiresAt` must be checked on use; an unpurged record does not prove validity.
+- `version` supports handling concurrent requests.
 
-Một vòng đời operation có thể là:
+An operation lifecycle might look like:
 
 ```text
 REQUESTED
@@ -206,31 +206,31 @@ REQUESTED
     → READY_TO_COMMIT
     → COMPLETED
 
-Các nhánh kết thúc khác:
+Other terminal branches:
     EXPIRED, CANCELLED, REJECTED
 ```
 
-Authenticator có vòng đời khác, chẳng hạn `PENDING → ACTIVE → REVOKED`. Không dùng một trường `mfaEnabled` duy nhất để thay cho toàn bộ danh sách phương tiện, trạng thái và lịch sử thay đổi.
+Authenticators have a separate lifecycle, such as `PENDING → ACTIVE → REVOKED`. Never use a single `mfaEnabled` field in place of the full list of authenticators, states, and change history.
 
-Quyền thao tác được cấp sau xác minh cần ngắn hạn, dùng một lần và giới hạn theo operation. Nếu được truyền dưới dạng bearer secret, bản thân secret cũng phải được bảo vệ và không được đưa vào log hoặc URL dễ bị lưu lại.
+Operation grants issued after verification should be short-lived, single-use, and scoped to the operation. If passed as a bearer secret, the secret itself must be protected and kept out of logs or easily cached URLs.
 
-## 8. Chuyển đổi an toàn khi có request đồng thời
+## 8. Safe Switchover Under Concurrent Requests
 
-Một lỗi thường gặp:
+A common bug:
 
 ```text
-Request A đọc: operation chưa hoàn tất.
-Request B đọc: operation chưa hoàn tất.
+Request A reads: operation incomplete.
+Request B reads: operation incomplete.
 
-A kích hoạt khóa mới thứ nhất.
-B kích hoạt khóa mới thứ hai.
+A activates the first new key.
+B activates the second new key.
 
-Cả hai cùng cho rằng mình là thay thế duy nhất.
+Both believe they are the sole replacement.
 ```
 
-Kết quả có thể là một tài khoản có nhiều phương tiện ngoài dự kiến hoặc phương tiện được giữ lại sai.
+The result can be an account ending up with unexpected multiple authenticators or keeping the wrong one.
 
-Thiết kế cần bảo đảm nhất quán giữa việc kích hoạt phương tiện mới, thu hồi cũ, tiêu thụ quyền thao tác và đánh dấu operation hoàn tất. Mã giả dưới đây chọn một kho dữ liệu hỗ trợ giao dịch cho các trạng thái cốt lõi:
+Design must ensure consistency across activating the new authenticator, revoking the old one, consuming the operation grant, and marking the operation completed. The pseudocode below assumes a transactional data store for core state:
 
 ```text
 completeReplacement(operationId, protocolResponse, clientContext):
@@ -276,90 +276,90 @@ completeReplacement(operationId, protocolResponse, clientContext):
     return replacementResult(operation.id)
 ```
 
-Đây là mã giả kiến trúc, không phải một triển khai giao thức mật mã. Bản ghi chuyển sang `READY_TO_COMMIT` chỉ sau khi bước kiểm chứng cần thiết được ghi nhận. Phản hồi được xác minh phải gắn với đúng challenge, candidate và operation; không dùng một kết quả “proof valid” chung cho tài khoản bất kỳ.
+This is architectural pseudocode, not a cryptographic protocol implementation. The record transitions to `READY_TO_COMMIT` only after the required verification step is recorded. Verified responses must bind to the exact challenge, candidate, and operation; never use a generic "proof valid" result for any account.
 
-Các kiểm tra tại thời điểm commit giúp tránh dùng snapshot đã cũ. Ví dụ, tài khoản có thể bị khóa hoặc operation bị hủy giữa lúc bắt đầu xác minh và lúc chuyển đổi.
+Commit-time checks avoid acting on stale snapshots. For example, the account could be locked or the operation cancelled between starting verification and switching over.
 
-Một request gửi lại sau khi đã thành công có thể trả kết quả đã lưu của cùng operation nếu người gọi vẫn được phép xem kết quả. Nó không được tạo thêm authenticator hoặc tiêu thụ lại quyền thao tác.
+A request retried after success can return the saved outcome of the same operation if the caller is still authorized to view it. It must not create another authenticator or re-consume an operation grant.
 
-### Khi trạng thái nằm ở nhiều dịch vụ
+### When State Spans Multiple Services
 
-Nếu việc thu hồi phương tiện cũ diễn ra ở IdP bên ngoài, một giao dịch database nội bộ chưa đủ để bảo đảm thu hồi ở IdP đã hoàn tất.
+If revoking the old mechanism happens at an external IdP, a local database transaction alone cannot guarantee IdP revocation has completed.
 
-Cần một quy trình điều phối với trạng thái trung gian, thử lại có giới hạn, tính lặp và bằng chứng từ hệ thống có thẩm quyền. Không báo “đã thu hồi” chỉ vì đã phát một message yêu cầu thu hồi.
+An orchestration workflow with intermediate states, bounded retries, idempotency, and confirmation from the authoritative system is needed. Never report "revoked" simply because a revocation message was emitted.
 
-Outbox có thể giúp tránh mất sự kiện sau commit, nhưng không tự làm mọi consumer xử lý tức thời. Ứng dụng cần xác định trạng thái nào được coi là hoàn tất và hành vi khi các bước bên ngoài chưa xác nhận.
+An outbox helps avoid losing post-commit events, yet does not make every consumer process instantaneously. The application must define what state counts as complete and how to behave while external steps remain unconfirmed.
 
-## 9. Những khác biệt theo loại authenticator
+## 9. Differences by Authenticator Type
 
-### 9.1. Ứng dụng HOTP/TOTP
+### 9.1. HOTP/TOTP Apps
 
-Khôi phục cùng seed lên điện thoại mới có thể tạo thêm bản sao của cùng cơ chế xác thực. Điện thoại cũ có thể tiếp tục tạo mã tương ứng nếu vẫn giữ seed.
+Restoring the same seed onto a new phone can create another copy of the same authentication mechanism. The old phone can keep generating matching codes if it retains the seed.
 
-Nếu mục tiêu là loại bỏ khả năng sử dụng của bản sao cũ, cần cấp seed mới và ngừng chấp nhận credential cũ. Máy chủ thường không phân biệt được hai bản sao đang tạo mã từ cùng một seed chỉ dựa vào mã OTP.
+If the goal is eliminating usability of old copies, issue a new seed and stop accepting the old credential. The server generally cannot distinguish two copies generating codes from the same seed based solely on an OTP code.
 
-Không gửi seed cũ qua email để “chuyển máy nhanh”. Thông tin đăng ký seed mới cũng cần được bảo vệ và liên kết đúng operation.
+Never send the old seed over email for a "quick device transfer." Provisioning details for the new seed must also be protected and bound to the exact operation.
 
-### 9.2. Khóa bảo mật và passkey
+### 9.2. Security Keys and Passkeys
 
-Với khóa công khai, thay thế thường tạo một credential mới có public key và liên kết quản lý riêng. Xóa credential trên một thiết bị không đồng nghĩa relying party đã thu hồi bản ghi tương ứng.
+With public keys, replacement typically creates a new credential with its own public key and management binding. Deleting a credential on one device does not mean the relying party revoked the corresponding record.
 
-Ngược lại, vô hiệu hóa bản ghi ở relying party không bảo đảm dữ liệu đã bị xóa vật lý khỏi mọi thiết bị. Nó có nghĩa relying party đó không còn chấp nhận credential theo chính sách của mình.
+Conversely, disabling the record at the relying party does not guarantee data was physically erased from all devices. It means that relying party no longer accepts the credential under its policy.
 
-Một passkey được đồng bộ có thể không tương ứng một-một với điện thoại vật lý. Nếu nhiều bản sao dùng cùng credential, thu hồi bản ghi máy chủ có thể ảnh hưởng tất cả bản sao đó. Giao diện quản lý cần tránh hứa rằng “xóa riêng điện thoại A” nếu hệ thống không có cơ sở để phân biệt nó.
+A synced passkey may not map one-to-one to a physical phone. If multiple copies share the same credential, revoking the server record can affect all of those copies. Management UIs should avoid promising "remove only Phone A" if the system has no basis to distinguish it.
 
-### 9.3. Chứng thư và khóa riêng
+### 9.3. Certificates and Private Keys
 
-Gia hạn một chứng thư và thay cặp khóa là hai quyết định khác nhau. Nếu nghi ngờ khóa riêng đã lộ, chỉ cấp chứng thư mới dùng lại khóa cũ không loại bỏ khả năng kiểm soát khóa của kẻ tấn công.
+Renewing a certificate and rotating a key pair are two different decisions. If private key compromise is suspected, merely issuing a new certificate reusing the old key does not remove the attacker's control of that key.
 
-Quy trình cần xử lý cặp khóa mới, quan hệ tin cậy và việc ngừng chấp nhận credential cũ tại các bên xác minh liên quan.
+The process must cover new key pairs, trust relationships, and ending acceptance of the old credential at relevant verifiers.
 
-### 9.4. PIN hoặc sinh trắc học mở khóa cục bộ
+### 9.4. Local Unlock PINs or Biometrics
 
-Đổi PIN cục bộ hoặc cập nhật dữ liệu sinh trắc học không phải lúc nào cũng thay credential mà máy chủ nhìn thấy. Một số thao tác chỉ thay cách kích hoạt authenticator; các thao tác khác có thể làm mất hoặc tạo lại khóa.
+Changing a local PIN or updating biometric data does not always change the credential the server sees. Some actions only change how an authenticator is activated; others may wipe or regenerate keys.
 
-Ứng dụng cần hiểu hành vi của nền tảng thay vì suy luận từ tên nút “reset”. Không yêu cầu thu thập mẫu sinh trắc học tại máy chủ chỉ để thay một phương tiện vốn xác minh cục bộ.
+Applications must understand platform behavior rather than guessing from a button labeled "reset." Never demand collecting biometric samples on the server merely to replace a mechanism that verifies locally.
 
-### 9.5. Danh tính liên kết và workload
+### 9.5. Federated and Workload Identities
 
-Trong SSO, authenticator có thể thuộc phạm vi quản lý của IdP. RP không nên tạo một đường đặt lại MFA cục bộ có thể bỏ qua chính sách của IdP. Cần xác định hệ thống có thẩm quyền và luồng phục hồi thực sự nằm ở đâu.
+In SSO, authenticators may fall under the IdP's management scope. An RP should not create a local MFA reset path that bypasses IdP policy. Identify where the authoritative system and actual recovery flow reside.
 
-Với workload, việc thay credential thường liên quan cấp khóa hoặc chứng thư mới, cập nhật triển khai và kiểm tra các instance còn dùng credential cũ. Workload không xác minh lại như một người dùng gõ OTP; quyền yêu cầu cấp lại phải dựa trên danh tính và cơ chế cấp phát của workload.
+For workloads, credential replacement typically involves issuing new keys or certificates, updating deployments, and checking for instances still using old credentials. Workloads do not reauthenticate like humans typing OTPs; authority to request re-issuance must rely on workload identity and provisioning mechanisms.
 
-## 10. Xử lý phiên, token và quyền sau thay thế
+## 10. Handling Sessions, Tokens, and Permissions After Replacement
 
-Authenticator là một phần của quá trình xác thực. Phiên và token là các kết quả hoặc cơ chế truy cập có thể tồn tại sau đó.
+An authenticator is part of authentication. Sessions and tokens are outcomes or access mechanisms that can persist afterward.
 
-Vì vậy:
+Therefore:
 
 ```text
-Thu hồi authenticator cũ
-    không tự bảo đảm
-Mọi session và token đã được cấp đều bị thu hồi.
+Revoking the old authenticator
+    does not automatically ensure
+All issued sessions and tokens are revoked.
 ```
 
-Ứng dụng cần có chính sách dựa trên lý do thay thế:
+The application needs policies based on replacement reason:
 
-| Tình huống | Hướng xử lý cần xem xét |
-| --- | --- |
-| Đổi có kế hoạch, không có dấu hiệu xâm phạm | Kiểm tra lại phiên nhạy cảm, ghi nhận thời điểm và phương thức mới |
-| Mất hoặc lộ phương tiện | Đánh giá thu hồi các phiên/token có liên quan và yêu cầu xác thực lại |
-| Khôi phục qua luồng hạn chế | Chỉ cấp khả năng hoàn tất phục hồi, chưa tự nâng mọi phiên lên mức bảo đảm cao |
-| Tài khoản đặc quyền | Áp dụng chính sách phiên và phê duyệt tương ứng với quyền quản trị |
+| Scenario | Handling to Consider |
+|---|---|
+| Planned change, no sign of compromise | Review sensitive sessions, record timestamp and new method |
+| Lost or exposed authenticator | Evaluate revoking related sessions/tokens and requiring reauthentication |
+| Recovered via restricted flow | Grant only capability to finish recovery; do not automatically elevate all sessions to high assurance |
+| Privileged accounts | Apply session policies and approvals matching administrative privileges |
 
-Một cơ chế `securityVersion` có thể giúp các request phát hiện thay đổi nếu chúng thực sự kiểm tra phiên bản hiện hành. Chỉ thêm trường này vào database không tạo ra thu hồi tức thì cho token đang được chấp nhận ngoại tuyến.
+A `securityVersion` mechanism can help requests detect changes if they actually verify the current version. Simply adding this field to a database does not create instant revocation for tokens accepted offline.
 
-Cần biết hệ thống nào kiểm tra trạng thái, dữ liệu được cache bao lâu và token tự chứa còn được chấp nhận đến thời điểm nào. Cửa sổ truy cập còn lại cần được mô tả đúng, đặc biệt trong xử lý xâm phạm.
+You must know which systems check state, how long data is cached, and until when self-contained tokens remain accepted. The residual access window must be described accurately, especially during compromise response.
 
-Thay authenticator cũng không tự thay role, membership hoặc tenant. Người phục hồi được khả năng xác thực vẫn chỉ có các quyền hiện hành của tài khoản. Không tự cấp quyền quản trị để “giúp đăng nhập lại”.
+Replacing an authenticator also does not change roles, memberships, or tenants. Someone who restores authentication capability still holds only the account's current permissions. Never automatically grant admin rights to "help them log back in."
 
-## 11. Thông báo, audit và chống lạm dụng hỗ trợ
+## 11. Notifications, Audit, and Anti-Support-Abuse Controls
 
-Thông báo giúp phát hiện thay đổi không do chủ tài khoản thực hiện. Kênh thông báo nên độc lập phù hợp với thao tác thay đổi; không chỉ hiển thị một thông báo trong chính phiên có thể đã bị chiếm.
+Notifications help detect changes not performed by the account owner. Notification channels should be independent and appropriate to the change; never display a notice solely inside the very session that might be hijacked.
 
-Thông báo cần giúp người nhận hiểu điều gì thay đổi và cách báo sự cố. Nó không nên chứa seed, khóa riêng, mã phục hồi hoặc liên kết bí mật có quyền quá rộng.
+Notifications should help recipients understand what changed and how to report an incident. They must never include seeds, private keys, recovery codes, or overly broad secret links.
 
-Ví dụ audit event do bài học định nghĩa:
+Example audit event defined for this lesson:
 
 ```json
 {
@@ -377,57 +377,57 @@ Ví dụ audit event do bài học định nghĩa:
 }
 ```
 
-Nếu tác nhân là nhân viên hỗ trợ, `actorId` phải thể hiện đúng người thực hiện, cùng mã yêu cầu hoặc quyết định phê duyệt liên quan. Không giả mạo audit như thể chủ tài khoản đã tự thao tác.
+If the actor is a support agent, `actorId` must reflect that exact operator along with the ticket ID or approval decision. Never falsify audit logs as though the account owner acted themselves.
 
-Các tín hiệu cần theo dõi có thể gồm nhiều yêu cầu thay liên tiếp, đăng ký từ môi trường lạ, thay kênh liên hệ rồi phục hồi ngay, hoặc cố thay phương tiện của nhiều tài khoản.
+Signals to monitor can include repeated replacement requests, registration from unfamiliar environments, changing contact channels followed immediately by recovery, or attempts to replace authenticators across many accounts.
 
-Giới hạn tốc độ cần áp dụng cả cho tạo operation, xác minh, gửi thông báo và xử lý phục hồi. Nếu mỗi operation mới làm mới toàn bộ số lần thử, kẻ tấn công có thể bỏ qua giới hạn ở cấp operation.
+Rate limiting must apply across operation creation, verification, notifications, and recovery handling. If every new operation resets the attempt counter, attackers can bypass per-operation limits.
 
-Cũng cần tránh để người ngoài gây khóa tài khoản hàng loạt bằng các báo mất không được kiểm soát. Mức quyền để báo sự cố, để tạm ngưng và để đăng ký mới nên được thiết kế riêng theo tác động.
+Also avoid letting outsiders lock out accounts en masse via uncontrolled loss reports. Permissions to report an incident, to suspend, and to register new methods should be separated by impact.
 
-## 12. Ví dụ và tiêu chí kiểm chứng
+## 12. Example and Verification Criteria
 
-Linh vẫn giữ khóa cũ và muốn thay bằng khóa mới. Một kết quả đúng trong thiết kế minh họa là:
+Lan still holds her old key and wants to replace it with a new key. A valid outcome in the illustrative design is:
 
 ```text
-Trước:
+Before:
     auth-old-17 = ACTIVE
-    auth-new-31 = chưa được liên kết
+    auth-new-31 = not yet bound
 
-Trong quá trình:
-    operation = được cho phép, có thời hạn
+During:
+    operation = authorized, time-limited
     auth-new-31 = PENDING
-    tài khoản chưa chấp nhận khóa mới để đăng nhập thông thường
+    account does not yet accept the new key for ordinary login
 
-Sau khi kiểm chứng và commit:
+After verification and commit:
     auth-new-31 = ACTIVE
-    auth-old-17 = REVOKED theo chính sách chuyển đổi ngay
+    auth-old-17 = REVOKED per immediate-cutover policy
     operation = COMPLETED
     grant = CONSUMED
-    sự kiện và tác vụ thông báo đã được ghi nhận
+    audit event and notification task recorded
 ```
 
-Nếu Linh báo khóa cũ đã bị đánh cắp, thiết kế phải xử lý phương tiện nghi ngờ ngay theo chính sách, thay vì giữ nguyên trạng thái trước đó chỉ để hoàn tất cùng một luồng thuận tiện.
+If Lan reports the old key stolen, the design must disposition the suspected authenticator immediately per policy instead of preserving its previous state merely to complete a convenient flow.
 
-Các tình huống cần chứng minh trong kiểm thử:
+Scenarios to prove in testing:
 
-| Tình huống | Kết quả kỳ vọng |
-| --- | --- |
-| Chỉ có session cũ, thiếu xác minh bổ sung mà chính sách yêu cầu | Không được thay |
-| Có proof của khóa mới nhưng không có quyền với tài khoản đích | Không được liên kết |
-| Sửa subject hoặc authenticator cũ trong payload | Bị từ chối do không khớp operation |
-| Phương tiện mới chưa được kiểm chứng | Chưa được dùng đăng nhập thông thường |
-| Operation hoặc quyền thao tác đã hết hạn | Không kích hoạt mới |
-| Hai request hoàn tất cùng operation | Tối đa một lần chuyển đổi có hiệu lực |
-| Gửi lại request đã thành công | Không tạo thêm authenticator |
-| Tài khoản bị khóa trong lúc đăng ký mới | Không hoàn tất từ ngữ cảnh đã cũ |
-| Thu hồi bên IdP chưa có xác nhận | Không báo như đã thu hồi thành công toàn bộ |
-| Đăng ký mới thất bại trong thay có kế hoạch | Giữ hoặc xử lý cũ theo trạng thái tin cậy thực tế |
-| Đăng ký mới thất bại sau khi cũ bị nghi lộ | Không tự khôi phục cũ |
-| Khôi phục cùng seed OTP trên điện thoại mới | Nhận diện rằng bản sao cũ có thể vẫn tạo mã |
-| Xóa passkey cục bộ | Không suy ra máy chủ đã thu hồi |
-| Thu hồi authenticator nhưng token vẫn còn hạn | Hành vi đúng với chính sách và cửa sổ thu hồi đã công bố |
-| Phục hồi thành công ở tenant Alpha | Không tăng quyền hay mở rộng phạm vi sang tenant khác |
-| Nhân viên hỗ trợ thực hiện thay | Audit thể hiện đúng actor và quyền được sử dụng |
+| Scenario | Expected Outcome |
+|---|---|
+| Old session only, missing additional verification required by policy | Replacement disallowed |
+| Proof of new key present but lacking authority over target account | Binding disallowed |
+| Tampering with subject or old authenticator in payload | Rejected due to operation mismatch |
+| New mechanism not yet verified | Cannot be used for ordinary login |
+| Operation or operation grant expired | New mechanism not activated |
+| Two requests completing the same operation | At most one effective switchover |
+| Retrying an already-succeeded request | Does not create extra authenticators |
+| Account locked during new registration | Cannot complete from stale context |
+| IdP-side revocation unconfirmed | Not reported as fully revoked everywhere |
+| New registration fails during planned replacement | Keeps or handles old one per actual trust state |
+| New registration fails after old one suspected compromised | Does not automatically restore old one |
+| Restoring same OTP seed onto new phone | Recognizes old copy may still generate codes |
+| Deleting passkey locally | Does not infer server revoked it |
+| Authenticator revoked while tokens remain unexpired | Behavior matches published session/token revocation policy and window |
+| Recovery succeeds in tenant Alpha | Does not elevate privileges or expand scope to other tenants |
+| Support staff performs replacement | Audit shows the exact actor and authority used |
 
-Một quy trình thay thế đáng tin cần giữ được hai mục tiêu cùng lúc: chủ tài khoản hợp lệ có thể tiếp tục sử dụng hệ thống, và việc chuyển phương tiện xác thực không trở thành đường chiếm quyền. Điều đó đòi hỏi kiểm soát toàn bộ liên kết mới, trạng thái cũ và các quyền truy cập đã phát sinh từ trước.
+A trustworthy replacement process must uphold two goals simultaneously: legitimate account owners can continue using the system, and switching authentication mechanisms never becomes an account-takeover path. That requires controlling the entire new binding, old state, and previously issued access rights.

@@ -1,140 +1,140 @@
-# Data classification so với data labeling
+# Data Classification vs. Data Labeling
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **data classification** (phân loại dữ liệu) và **data labeling** (gắn nhãn dữ liệu), đồng thời chỉ ra quan hệ giữa chúng.
-2. Xây dựng một bộ mức độ nhạy cảm đơn giản, xác định tiêu chí và người chịu trách nhiệm phân loại.
-3. Thiết kế metadata gắn nhãn đủ để hệ thống thực thi chính sách truy cập, masking, chia sẻ, lưu giữ và xóa dữ liệu.
-4. Phân tích cách xử lý dữ liệu hỗn hợp, dữ liệu dẫn xuất, log, backup và môi trường kiểm thử khi nhãn thay đổi.
-5. Nhận diện lỗi thường gặp: coi nhãn là biện pháp bảo vệ, dùng nhãn tùy tiện, phân loại dựa duy nhất vào tên cột, hoặc thu thập dữ liệu chỉ vì đã có nhãn.
+1. Explain **data classification** and **data labeling**, and identify the relationship between them.
+2. Build a simple sensitivity tier scheme, define criteria, and identify who is accountable for classification.
+3. Design labeling metadata sufficient for systems to enforce access, masking, sharing, retention, and deletion policies.
+4. Analyze how to handle mixed data, derived data, logs, backups, and test environments when labels change.
+5. Recognize common pitfalls: treating labels as protection controls, using arbitrary labels, classifying solely by column name, or collecting data merely because a label exists.
 
-## 1. Vì sao phải phân biệt hai khái niệm?
+## 1. Why Distinguish the Two Concepts?
 
-Trong một tổ chức, cùng một dữ liệu có thể xuất hiện trong cơ sở dữ liệu nghiệp vụ, tệp xuất báo cáo, dịch vụ API, log, kho phân tích, bản sao lưu và bộ dữ liệu kiểm thử. Muốn bảo vệ nhất quán, tổ chức cần biết **dữ liệu có ý nghĩa gì và rủi ro ra sao**, sau đó truyền tải quyết định đó tới các hệ thống có thể thực hiện kiểm soát.
+In an organization, the same data may appear in operational databases, report exports, API services, logs, analytics warehouses, backups, and test datasets. To protect it consistently, the organization must know **what the data means and what risks it carries**, then communicate that decision to systems capable of enforcing controls.
 
-Hai công việc liên quan nhưng khác nhau:
+These are two related but distinct tasks:
 
-- **Data classification:** quá trình đánh giá dữ liệu dựa trên nội dung, bối cảnh sử dụng, tác động khi lộ lọt/sửa đổi/mất mát và chính sách tổ chức, rồi quyết định dữ liệu thuộc loại hoặc cấp độ bảo vệ nào. Kết quả chính là **quyết định phân loại**.
-- **Data labeling:** quá trình **gắn biểu diễn có cấu trúc của quyết định hoặc thuộc tính dữ liệu** vào tài sản dữ liệu, bản ghi metadata, cột, đối tượng lưu trữ hay thông điệp; nhãn có thể được người dùng nhìn thấy hoặc được máy đọc để áp dụng quy tắc. Kết quả chính là **nhãn và vị trí lưu nhãn**.
+- **Data classification:** the process of evaluating data based on content, usage context, impact of exposure/modification/loss, and organizational policy, then deciding what category or protection level the data belongs to. The primary output is a **classification decision**.
+- **Data labeling:** the process of **attaching a structured representation of that decision or data attribute** to a data asset, metadata record, column, storage object, or message; the label may be human-visible or machine-readable for rule enforcement. The primary output is the **label and where it is stored**.
 
-Một hệ thống phát hiện cột chứa địa chỉ email có thể gợi ý loại dữ liệu **thông tin liên hệ cá nhân**. Người quản trị dữ liệu vẫn phải xét mục đích, phạm vi chia sẻ và hậu quả để quyết định mức **Confidential**. Sau đó công cụ catalog gắn nhãn tương ứng để hệ thống kiểm soát quyền biết rằng cột ấy không được xuất nguyên văn cho mọi người.
+A discovery system that detects a column containing email addresses can suggest the data category **personal contact information**. The data steward/owner must still evaluate purpose, sharing scope, and impact to decide on the **Confidential** level. Afterward, the catalog tool attaches the corresponding label so the access control system knows that column must not be exported in plaintext to everyone.
 
-> **Phân loại trả lời: “Dữ liệu này cần được xử lý ở mức nào, vì sao?” Gắn nhãn trả lời: “Quyết định và đặc tính đó được biểu diễn ở đâu, dưới dạng nào để hệ thống dùng được?”**
+> **Classification answers: "At what level must this data be handled, and why?" Labeling answers: "Where and in what form are that decision and property represented so systems can use them?"**
 
-Trong lĩnh vực machine learning, *data labeling* còn có nghĩa là gán nhãn đáp án cho dữ liệu huấn luyện (ví dụ “spam”/“không spam”). Bài này sử dụng nghĩa **security/governance labeling**: metadata phục vụ bảo vệ và quản trị vòng đời dữ liệu. Hai nghĩa không nên trộn lẫn.
+In machine learning, *data labeling* also means assigning ground-truth answers to training data (for example, "spam"/"not spam"). This lesson uses the **security/governance labeling** meaning: metadata supporting lifecycle data protection and governance. The two meanings should not be conflated.
 
-## 2. So sánh trực tiếp
+## 2. Direct Comparison
 
-| Tiêu chí | Data classification | Data labeling |
+| Criterion | Data Classification | Data Labeling |
 |---|---|---|
-| Câu hỏi chính | Dữ liệu nhạy cảm, quan trọng hoặc chịu ràng buộc đến mức nào? | Hệ thống ghi nhận và truyền đạt những thuộc tính đó bằng nhãn gì? |
-| Bản chất | Quyết định quản trị và đánh giá rủi ro | Biểu diễn/đánh dấu metadata, đôi khi hiển thị trực quan |
-| Đầu vào | Kiểm kê dữ liệu, nội dung, nguồn gốc, mục đích, pháp lý, tác động và ngữ cảnh sử dụng | Kết quả phân loại, taxonomy, quy tắc gắn nhãn, định danh tài sản và nguồn bằng chứng |
-| Đầu ra | Ví dụ: Public, Internal, Confidential, Restricted; lý do và chủ sở hữu quyết định | Ví dụ: sensitivity=CONFIDENTIAL, data_category=PERSONAL_CONTACT |
-| Đơn vị áp dụng | Dataset, hệ thống, tệp, bảng, cột, bản ghi, trường hoặc đối tượng | Metadata catalog, tag cột, thuộc tính tệp, object tag, nhãn tài liệu hoặc thuộc tính sự kiện |
-| Người chịu trách nhiệm | Data owner, đơn vị nghiệp vụ và bộ phận quản trị/an toàn thông tin theo chính sách | Chủ tài sản, data steward, nền tảng dữ liệu hoặc công cụ tự động theo quyền được cấp |
-| Kiểm soát chất lượng | Quyết định có đúng bối cảnh, nhất quán, giải thích được và được phê duyệt không? | Nhãn có đúng giá trị, đúng vị trí, cập nhật kịp, bảo toàn khi di chuyển và chống sửa trái phép không? |
-| Thay đổi | Khi mục đích, nguồn, rủi ro, kết hợp dữ liệu hoặc quy định thay đổi | Khi quyết định đổi, tài sản biến đổi, nhãn hỏng hoặc phải đồng bộ sang hệ thống khác |
-| Rủi ro nếu sai | Đánh giá thấp rủi ro hoặc áp đặt kiểm soát không cần thiết | Hệ thống tự động áp chính sách sai, bỏ sót dữ liệu hoặc tạo cảm giác an toàn giả |
+| Core question | How sensitive, critical, or constrained is the data? | By what labels do systems record and communicate those attributes? |
+| Nature | Governance decision and risk assessment | Metadata representation/tagging, sometimes visually displayed |
+| Inputs | Data inventory, content, origin, purpose, legal obligations, impact, and usage context | Classification outcome, taxonomy, labeling rules, asset IDs, and evidence sources |
+| Outputs | E.g., Public, Internal, Confidential, Restricted; rationale and decision owner | E.g., sensitivity=CONFIDENTIAL, data_category=PERSONAL_CONTACT |
+| Unit of application | Dataset, system, file, table, column, record, field, or object | Catalog metadata, column tag, file attribute, object tag, document label, or event attribute |
+| Accountable roles | Data owner, business unit, and governance/infosec teams per policy | Asset owner, data steward, data platform, or automated tools within granted authority |
+| Quality control | Is the decision context-aware, consistent, explainable, and approved? | Does the label have the right value, right location, timely updates, preservation during movement, and tamper protection? |
+| Change triggers | When purpose, source, risk, data combination, or regulations change | When decisions change, assets mutate, labels break, or synchronization to other systems is needed |
+| Risk if wrong | Underestimating risk or imposing unnecessary controls | Automated systems enforce wrong policies, miss data, or create a false sense of security |
 
-**Quan hệ:** phân loại cung cấp ý nghĩa cho nhãn; nhãn làm cho kết quả phân loại có thể tìm kiếm, truyền tải và tự động áp dụng. Phát hiện mẫu dữ liệu và gắn nhãn sơ bộ có thể diễn ra **trước** bước phê duyệt phân loại; vì thế quy trình thực tế là một vòng lặp, không phải một đường thẳng bất biến.
+**Relationship:** classification gives meaning to labels; labels make classification decisions searchable, portable, and automatically enforceable. Pattern discovery and preliminary labeling can occur **before** formal classification approval; therefore, the real workflow is iterative rather than a rigid straight line.
 
-**Nhãn không tự mã hóa, che giấu hoặc xóa dữ liệu.** Chỉ khi policy engine, lớp ứng dụng, kho lưu trữ và các công cụ vận hành sử dụng nhãn để thực thi quyền, masking, retention... thì nhãn mới hỗ trợ bảo vệ trên thực tế.
+**Labels do not encrypt, mask, or delete data by themselves.** Only when policy engines, application layers, storage systems, and operational tools consume labels to enforce permissions, masking, retention, and similar controls do labels contribute to real-world protection.
 
-## 3. Cần phân loại theo những chiều nào?
+## 3. What Dimensions Should Be Classified?
 
-### 3.1. Mức độ nhạy cảm/bảo vệ
+### 3.1. Sensitivity / Protection Level
 
-Một tổ chức có thể dùng bộ mức minh họa sau. Tên mức và cách xử lý thực tế phải được ban hành trong chính sách nội bộ; đây **không phải** bảng phân hạng bắt buộc của một tiêu chuẩn hay luật cụ thể.
+An organization may use the following illustrative tiers. Actual tier names and handling rules must be issued in internal policy; this is **not** a mandatory ranking table from a specific standard or law.
 
-| Mức minh họa | Cách hiểu | Ví dụ theo bối cảnh | Kiểm soát gợi ý |
+| Illustrative Level | Interpretation | Contextual Examples | Suggested Controls |
 |---|---|---|---|
-| **PUBLIC** | Được phép công khai theo quy trình | Tài liệu hướng dẫn đã phê duyệt đăng website | Quản lý toàn vẹn, phê duyệt phát hành, tránh lộ dữ liệu đính kèm |
-| **INTERNAL** | Phục vụ hoạt động nội bộ, chưa duyệt công khai | Thống kê vận hành không chứa dữ liệu nhận diện | Xác thực, giới hạn người trong tổ chức, kiểm soát xuất dữ liệu |
-| **CONFIDENTIAL** | Lộ lọt/sử dụng sai có thể gây thiệt hại đáng kể | Email khách hàng, danh sách đơn hàng kèm thông tin giao nhận | Quyền theo vai trò và mục đích, mã hóa, masking, audit |
-| **RESTRICTED** | Cần bảo vệ chặt do hậu quả cao hoặc yêu cầu đặc thù | Bí mật xác thực, bản xuất chứa dữ liệu định danh rất nhạy cảm | Chỉ truy cập khi thật cần, giám sát, xử lý bí mật chuyên dụng, giới hạn bản sao |
+| **PUBLIC** | Approved for public release per process | Approved documentation published on website | Integrity management, release approval, prevent leaking attached data |
+| **INTERNAL** | For internal operations, not approved for public release | Operational statistics without identifying data | Authentication, restrict to organization members, export controls |
+| **CONFIDENTIAL** | Exposure/misuse may cause significant harm | Customer emails, order lists with delivery details | Role- and purpose-based access, encryption, masking, audit |
+| **RESTRICTED** | Requires strict protection due to severe impact or specific requirements | Authentication secrets, exports containing highly sensitive identity data | Need-to-know access only, monitoring, dedicated secrets handling, copy restrictions |
 
-Không thể kết luận rằng mọi email hoặc mọi số định danh đều có cùng mức trong mọi hoàn cảnh: dữ liệu thử đã tổng hợp, dữ liệu khách hàng thật, dữ liệu đã công khai hợp pháp và dữ liệu ghép với thông tin khác có bối cảnh rủi ro khác nhau. Ngược lại, một tập hợp các trường ít nhạy cảm có thể trở nên nhạy cảm khi ghép để tái nhận diện.
+One cannot conclude that every email or every identifier holds the same level under all circumstances: synthesized test data, real customer data, lawfully published data, and data joined with other information have different risk contexts. Conversely, a collection of low-sensitivity fields can become sensitive when joined for re-identification.
 
-### 3.2. Loại dữ liệu và ràng buộc sử dụng
+### 3.2. Data Categories and Usage Constraints
 
-**Loại dữ liệu** khác **mức độ nhạy cảm**. Một asset có thể đồng thời có nhiều thuộc tính:
+**Data category** differs from **sensitivity level**. A single asset may simultaneously carry multiple attributes:
 
-| Chiều metadata | Ví dụ giá trị | Câu hỏi hỗ trợ |
+| Metadata Dimension | Example Value | Supporting Question |
 |---|---|---|
-| sensitivity | CONFIDENTIAL | Cần mức bảo vệ nào? |
-| data_category | PERSONAL_CONTACT, TRANSACTION | Nó chứa thông tin gì? |
-| business_purpose | ORDER_FULFILLMENT | Được xử lý để làm gì? |
-| owner | Định danh bộ phận/chủ sở hữu | Ai phê duyệt cách dùng? |
-| access_scope | SUPPORT_ORDER_ASSIGNED | Ai được xem và trong điều kiện nào? |
-| retention_policy_id | RET_ORDER_CONTACT_V1 | Giữ bao lâu, dựa trên chính sách nào? |
-| sharing_rule | NO_EXTERNAL_EXPORT | Được truyền cho bên nào và với giới hạn gì? |
-| location/lineage | Định danh nguồn và luồng biến đổi | Dữ liệu đến từ đâu, đã đi đâu? |
-| review_state | PROPOSED, APPROVED, EXPIRED | Nhãn đã được xác nhận chưa? |
+| sensitivity | CONFIDENTIAL | What protection level is needed? |
+| data_category | PERSONAL_CONTACT, TRANSACTION | What information does it contain? |
+| business_purpose | ORDER_FULFILLMENT | What is it processed for? |
+| owner | Department/owner identifier | Who approves usage? |
+| access_scope | SUPPORT_ORDER_ASSIGNED | Who may view it and under what conditions? |
+| retention_policy_id | RET_ORDER_CONTACT_V1 | How long is it kept, under which policy? |
+| sharing_rule | NO_EXTERNAL_EXPORT | To whom may it be sent and with what limits? |
+| location/lineage | Source and transformation flow IDs | Where did the data come from, and where has it gone? |
+| review_state | PROPOSED, APPROVED, EXPIRED | Has the label been confirmed? |
 
-Đặc điểm cần lưu ý:
+Key points to note:
 
-- Một **mức bảo vệ chính** giúp đưa ra quy tắc mặc định; các **nhãn bổ sung** mô tả loại dữ liệu, mục đích và điều kiện xử lý. Không dùng một danh sách tag tự do để thay thế quyết định có chủ sở hữu.
-- “Có dữ liệu cá nhân”, “có bí mật đăng nhập”, “thuộc hợp đồng” hoặc “liên quan quy định” có thể là các cờ phục vụ đánh giá; bản thân một cờ chưa xác định đầy đủ mức bảo vệ và nghĩa vụ.
-- Nhãn phải dựa trên từ điển có quản lý: định nghĩa, giá trị hợp lệ, thứ tự ưu tiên, phiên bản, chủ sở hữu, thời hạn rà soát. Tránh một nơi dùng **secret**, nơi khác dùng **sensitive**, nơi khác dùng **high** mà không có ánh xạ rõ ràng.
+- A **primary protection level** provides baseline rules; **supplementary labels** describe data category, purpose, and handling conditions. Do not use a free-form list of tags in place of an owner-approved decision.
+- "Contains personal data", "contains login secrets", "contractually bound", or "regulated" can serve as assessment flags; a flag alone does not fully determine protection level and obligations.
+- Labels must rely on a governed vocabulary: definitions, valid values, precedence rules, versioning, owners, and review intervals. Avoid one place using **secret**, another **sensitive**, and another **high** without clear mapping.
 
-### 3.3. Phạm vi phân loại
+### 3.3. Scope of Classification
 
-Phân loại ở **mức bảng** nhanh nhưng dễ quá rộng; ở **mức cột** phù hợp để masking từng trường; ở **mức bản ghi** hữu ích khi cùng một bảng chứa các đối tượng với quyền truy cập khác nhau. Việc chọn mức chi tiết phải cân bằng rủi ro, năng lực công cụ và khả năng duy trì.
+**Table-level** classification is fast but easily overly broad; **column-level** fits field masking; **record-level** is useful when the same table holds entities with different access rights. Choosing granularity must balance risk, tooling capabilities, and maintainability.
 
-Ví dụ: bảng **customer_profiles** có trường định danh nội bộ và trường email cá nhân. Bảng có thể mang mức **CONFIDENTIAL** để kiểm soát xuất toàn bộ, trong khi trường email mang thêm nhãn **PERSONAL_CONTACT** để API che bớt khi hiển thị. Quyền xem một bản ghi cụ thể còn phụ thuộc nhân viên có được giao xử lý khách hàng đó hay không.
+For example, a **customer_profiles** table has an internal ID field and a personal email field. The table may carry **CONFIDENTIAL** to govern bulk exports, while the email field carries an additional **PERSONAL_CONTACT** label so the API partially masks it on display. Viewing a specific record may also depend on whether a staff member is assigned to handle that customer.
 
-Khi một tệp chứa nhiều mức dữ liệu, áp dụng mặc định mức bảo vệ tương ứng với phần nhạy cảm nhất **hoặc** tách thành các phần được kiểm soát riêng nếu công cụ hỗ trợ an toàn. Không tự động hạ mức chỉ vì phần nhạy cảm có số lượng nhỏ.
+When a file contains data of multiple levels, default to applying the protection level of the most sensitive portion **or** split it into separately controlled parts if tooling supports doing so safely. Do not automatically downgrade a file merely because the sensitive portion is small in volume.
 
-## 4. Quy trình đi từ phân loại tới thực thi chính sách
+## 4. Workflow from Classification to Policy Enforcement
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê tài sản và luồng dữ liệu"] --> B["Phát hiện loại dữ liệu, nguồn và mục đích"]
-    B --> C["Đánh giá tác động, rủi ro và quy định"]
-    C --> D["Quyết định mức phân loại và phê duyệt"]
-    D --> E["Gắn nhãn metadata có cấu trúc"]
-    E --> F["Áp dụng quyền, masking, lưu giữ và chia sẻ"]
-    F --> G["Giám sát, kiểm tra hiệu lực và audit"]
-    G --> H{"Nguồn, mục đích hay rủi ro đổi?"}
-    H -- "Có" --> B
-    H -- "Không" --> G
-    B -. "Phát hiện tự động gợi ý nhãn" .-> E
+    A["Inventory assets and data flows"] --> B["Discover data categories, sources, and purposes"]
+    B --> C["Assess impact, risk, and regulations"]
+    C --> D["Decide classification level and approve"]
+    D --> E["Attach structured metadata labels"]
+    E --> F["Enforce access, masking, retention, and sharing"]
+    F --> G["Monitor, verify effectiveness, and audit"]
+    G --> H{"Did source, purpose, or risk change?"}
+    H -- "Yes" --> B
+    H -- "No" --> G
+    B -. "Automated discovery suggests labels" .-> E
 ~~~
 
-**Bước 1 — Kiểm kê.** Xác định asset ID, vị trí chính, dữ liệu đầu vào/đầu ra, người sở hữu, người xử lý, hệ thống tiêu thụ, bản sao, báo cáo và luồng chuyển ra ngoài.
+**Step 1 — Inventory.** Identify asset ID, primary location, input/output data, owner, processors, consuming systems, copies, reports, and outbound transfers.
 
-**Bước 2 — Phát hiện.** Dùng schema, mô tả nghiệp vụ, kiểm tra mẫu có kiểm soát hoặc DLP/data discovery để tìm dữ liệu liên hệ, dữ liệu giao dịch, bí mật và thông tin được điều chỉnh. Công cụ phát hiện chỉ đưa ra tín hiệu; từ khóa tên cột không đủ để kết luận.
+**Step 2 — Discovery.** Use schemas, business descriptions, controlled sampling, or DLP/data discovery to locate contact data, transaction data, secrets, and regulated information. Discovery tools only provide signals; column-name keywords are insufficient for a conclusion.
 
-**Bước 3 — Ra quyết định phân loại.** Ghi lại mục đích xử lý, người có thể truy cập, hậu quả nếu dữ liệu bị lộ/sửa/mất, khả năng tái nhận diện và nghĩa vụ có liên quan. Data owner phê duyệt hoặc phân quyền phê duyệt theo chính sách.
+**Step 3 — Classification decision.** Record processing purpose, authorized accessors, consequences of exposure/tampering/loss, re-identification potential, and relevant obligations. The data owner approves or delegates approval per policy.
 
-**Bước 4 — Gắn nhãn.** Ghi mã phân loại, loại dữ liệu, mục đích, chính sách retention, chủ sở hữu, nguồn bằng chứng và thời điểm xác nhận ở nơi hệ thống kiểm soát đọc được. Sử dụng một mã định danh tài sản ổn định để tránh nhãn bị “mồ côi”.
+**Step 4 — Labeling.** Record the classification code, data category, purpose, retention policy, owner, evidence source, and confirmation timestamp where enforcement systems can read it. Use a stable asset identifier to avoid "orphaned" labels.
 
-**Bước 5 — Thực thi.** Kết hợp nhãn với danh tính, vai trò, thuộc tính người dùng, mục đích truy cập, môi trường và thao tác để cấp/chặn quyền; đồng thời cấu hình masking, sao chép, xuất dữ liệu, retention và xóa.
+**Step 5 — Enforcement.** Combine labels with identity, role, user attributes, access purpose, environment, and operation to allow/deny access; also configure masking, copying, data exports, retention, and deletion.
 
-**Bước 6 — Rà soát.** Đối chiếu metadata với dữ liệu thực tế, kiểm tra luồng mới, thay đổi schema, phê duyệt nhãn mới và lưu dấu ai đã thay đổi quyết định, vào lúc nào, theo bằng chứng nào.
+**Step 6 — Review.** Reconcile metadata against actual data, inspect new flows, schema changes, approve new labels, and audit who changed a decision, when, and based on what evidence.
 
-## 5. Ví dụ xuyên suốt: hệ thống bán hàng
+## 5. End-to-End Example: Sales System
 
-Giả sử nền tảng thương mại điện tử xử lý đặt hàng, giao hàng và hỗ trợ khách hàng. Các quyết định dưới đây là **ví dụ chính sách**, có thể điều chỉnh khi biết mục đích và yêu cầu thực tế.
+Suppose an e-commerce platform processes orders, shipping, and customer support. The decisions below are **policy examples** that can be adjusted once actual purposes and requirements are known.
 
-| Tài sản/trường | Đặc tính và mục đích | Classification đề xuất | Label có thể gắn | Hành vi cần thực thi |
+| Asset / Field | Characteristics and Purpose | Proposed Classification | Possible Labels | Behavior to Enforce |
 |---|---|---|---|---|
-| Trang hướng dẫn đổi trả đã duyệt | Nội dung phát hành công khai | PUBLIC | content_type=APPROVED_PUBLIC | Cho đọc công khai, bảo vệ quyền sửa |
-| Tổng số đơn theo ngày, không thể truy ngược cá nhân | Báo cáo vận hành | INTERNAL | data_category=AGGREGATE; purpose=OPERATIONS | Chỉ người nội bộ phù hợp |
-| orders.customer_email | Liên lạc để xử lý đơn | CONFIDENTIAL | data_category=PERSONAL_CONTACT; purpose=ORDER_FULFILLMENT | Nhân viên được phân công xem theo nhu cầu, che một phần ở giao diện chung |
-| orders.shipping_address | Giao hàng cho đơn cụ thể | CONFIDENTIAL | data_category=PERSONAL_LOCATION; purpose=DELIVERY | Chỉ dịch vụ giao hàng và nhân sự liên quan, hạn chế xuất hàng loạt |
-| secrets.payment_provider_key | Bí mật ứng dụng | RESTRICTED | data_category=SECRET; purpose=PAYMENT_INTEGRATION | Lưu trong secret manager; không đưa vào log, bản xuất hay dữ liệu kiểm thử |
-| orders.order_id | Định danh tham chiếu đơn | INTERNAL hoặc cao hơn khi ghép dữ liệu | data_category=BUSINESS_IDENTIFIER | Không mặc định coi là vô hại khi có thể tra cứu hồ sơ cá nhân |
+| Approved returns guide page | Publicly released content | PUBLIC | content_type=APPROVED_PUBLIC | Allow public read, protect edit rights |
+| Daily order count, not traceable to individuals | Operational reporting | INTERNAL | data_category=AGGREGATE; purpose=OPERATIONS | Authorized internal personnel only |
+| orders.customer_email | Contact for order processing | CONFIDENTIAL | data_category=PERSONAL_CONTACT; purpose=ORDER_FULFILLMENT | Assigned staff view as needed; partial masking on general UIs |
+| orders.shipping_address | Delivery for a specific order | CONFIDENTIAL | data_category=PERSONAL_LOCATION; purpose=DELIVERY | Delivery service and relevant staff only; restrict bulk export |
+| secrets.payment_provider_key | Application secret | RESTRICTED | data_category=SECRET; purpose=PAYMENT_INTEGRATION | Store in secret manager; exclude from logs, exports, and test data |
+| orders.order_id | Order reference identifier | INTERNAL or higher when joined | data_category=BUSINESS_IDENTIFIER | Do not assume harmless if it can look up personal profiles |
 
-Cần phân biệt hai hoạt động:
+Two activities must be distinguished:
 
-- **Phân loại:** kết luận **orders.customer_email** có độ nhạy **CONFIDENTIAL** vì liên hệ một cá nhân và có rủi ro sử dụng sai; quyết định có người phê duyệt.
-- **Gắn nhãn:** đặt **sensitivity=CONFIDENTIAL**, **data_category=PERSONAL_CONTACT**, **purpose=ORDER_FULFILLMENT** lên metadata của cột này hoặc định danh tương ứng trong catalog; hệ thống policy dùng các nhãn để ra quyết định.
+- **Classification:** concluding that **orders.customer_email** has **CONFIDENTIAL** sensitivity because it contacts an individual and carries misuse risk; the decision has an approver.
+- **Labeling:** setting **sensitivity=CONFIDENTIAL**, **data_category=PERSONAL_CONTACT**, **purpose=ORDER_FULFILLMENT** on this column's metadata or corresponding catalog entry; the policy engine uses these labels to make decisions.
 
-Ví dụ về bản ghi metadata **không chứa email thực của khách hàng**:
+Example of a metadata record **containing no actual customer email**:
 
 ~~~json
 {
@@ -159,11 +159,11 @@ Ví dụ về bản ghi metadata **không chứa email thực của khách hàng
 }
 ~~~
 
-Đây là **metadata minh họa**, không phải chuẩn JSON bắt buộc. Tên khóa và giá trị phải thống nhất với hệ thống sử dụng. **retention_policy_id** là tham chiếu tới quy tắc được phê duyệt; bản thân chuỗi này chưa nói dữ liệu được lưu bao nhiêu ngày.
+This is **illustrative metadata**, not a mandatory JSON schema. Key names and values must align with the consuming system. **retention_policy_id** is a reference to an approved rule; the string itself does not state how many days the data is kept.
 
-### 5.1. Từ nhãn tới hành động: ví dụ policy
+### 5.1. From Labels to Action: Policy Example
 
-Giả sử ứng dụng cần trả về email cho hai tình huống: nhân viên phụ trách đơn đang xử lý yêu cầu hỗ trợ và nhân viên xem báo cáo tổng hợp.
+Suppose the application needs to return an email in two scenarios: an assigned order-support agent handling a request and an employee viewing aggregate reports.
 
 ~~~text
 function readCustomerEmail(actor, order, operation):
@@ -188,143 +188,143 @@ function readCustomerEmail(actor, order, operation):
     return DENY
 ~~~
 
-Policy này chỉ minh họa ý tưởng: nhãn giúp xác định luật áp dụng, còn quyết định cuối cùng còn dựa vào người dùng, hành động, phạm vi đơn hàng và mục đích. Trong triển khai thật, kiểm tra quyền phải ở phía máy chủ và tại các điểm truy cập liên quan; không coi masking giao diện là cơ chế bảo vệ duy nhất.
+This policy only illustrates the concept: labels help identify applicable rules, while the final decision also depends on the actor, action, order scope, and purpose. In a real implementation, permission checks must run server-side and at all relevant access points; never treat UI masking as the sole protection mechanism.
 
-## 6. Phân loại và gắn nhãn hỗ trợ data minimization như thế nào?
+## 6. How Do Classification and Labeling Support Data Minimization?
 
-**Data minimization (tối thiểu hóa dữ liệu)** là chỉ thu thập, sử dụng, chia sẻ và giữ dữ liệu cần thiết cho mục đích đã xác định. Nó đặt câu hỏi khác với phân loại:
+**Data minimization** means collecting, using, sharing, and retaining only the data necessary for a defined purpose. It asks different questions from classification:
 
-- **Có cần trường này không?** Nếu mục đích giao hàng chỉ cần tên người nhận, số liên lạc và địa chỉ giao, không tự động yêu cầu ngày sinh.
-- **Có cần toàn bộ giá trị không?** Giao diện xác nhận có thể chỉ cần email đã che một phần, không cần bản rõ.
-- **Có cần mọi người đều được xem không?** Hỗ trợ đơn hàng cụ thể chỉ nên đọc các bản ghi họ thực sự cần.
-- **Có cần lưu mãi không?** Thời hạn và điều kiện xóa phải xuất phát từ mục đích, nghĩa vụ và chính sách retention, chứ không suy ra từ mức **CONFIDENTIAL**.
-- **Có cần chuyển tới mọi hệ thống không?** Không nhân bản toàn bộ hồ sơ khách hàng sang công cụ phân tích hoặc log nếu chỉ cần thống kê.
+- **Is this field needed?** If delivery only requires recipient name, contact number, and delivery address, do not automatically request date of birth.
+- **Is the full value needed?** A confirmation screen may only need a partially masked email rather than the plaintext value.
+- **Does everyone need to see it?** Order-specific support should only read the records they genuinely need.
+- **Does it need to be kept forever?** Retention periods and deletion conditions must derive from purpose, obligations, and retention policy—not be inferred from the **CONFIDENTIAL** tier.
+- **Does it need to be sent to every system?** Do not replicate entire customer profiles into analytics tools or logs when only statistics are needed.
 
-Phân loại giúp nhận biết trường nào gây rủi ro; nhãn **purpose**, **data_category** và **retention_policy_id** giúp máy móc kiểm tra các ràng buộc đã quyết định. Tuy nhiên, việc gắn nhãn “PERSONAL_CONTACT” không tự động hợp thức hóa thu thập email, và xóa nhãn cũng không xóa dữ liệu gốc.
+Classification helps identify which fields pose risk; **purpose**, **data_category**, and **retention_policy_id** labels let systems verify agreed constraints. However, labeling a field "PERSONAL_CONTACT" does not automatically justify collecting email, nor does deleting a label delete the underlying data.
 
-Ví dụ, khi tạo báo cáo số đơn theo khu vực: nếu chỉ cần số lượng đơn, hệ thống nên tổng hợp tại nguồn, loại bỏ email và địa chỉ chi tiết trước khi chuyển sang kho phân tích. Bộ dữ liệu mới cần được **đánh giá lại mức phân loại** trên cơ sở nguy cơ tái nhận diện, kích thước nhóm và khả năng kết hợp nguồn khác; không tự động đặt PUBLIC chỉ vì tên trường cá nhân đã bị loại bỏ.
+For example, when building an order-count-by-region report: if only order counts are needed, the system should aggregate at the source and strip emails and detailed addresses before sending data to the analytics warehouse. The new dataset must undergo **classification reassessment** based on re-identification risk, group size, and joinability with other sources; do not automatically assign PUBLIC simply because personal field names were removed.
 
-## 7. Gắn nhãn ở đâu và nhãn đi theo dữ liệu ra sao?
+## 7. Where Are Labels Attached and How Do Labels Follow Data?
 
-Một nhãn hữu ích phải đi đến được nơi dữ liệu được sử dụng:
+A useful label must reach wherever the data is used:
 
-| Nơi lưu | Cách gắn nhãn thường gặp | Điểm cần kiểm tra |
+| Storage Location | Common Labeling Approach | What to Verify |
 |---|---|---|
-| Data catalog | Metadata ở dataset/table/column | Asset ID, người phê duyệt, đồng bộ schema |
-| CSDL | Phân loại cột, chính sách truy cập, catalog ngoài | Kiểm soát ở truy vấn, view, API; không dựa riêng vào chú thích |
-| Object storage/tệp | Object tag, file label hoặc metadata cạnh tệp | Nhãn có được sao chép cùng object, đổi khi nội dung thay đổi? |
-| API/sự kiện | Contract/schema và metadata theo trường | Người nhận có hiểu nhãn, có chặn xuất ngoài phạm vi? |
-| BI/kho phân tích | Nhãn cột và dataset dẫn xuất | Có đường đi dữ liệu, masking và rà soát tái nhận diện? |
-| Log/backup/test | Phân loại theo nguồn, nhãn kho lưu trữ, quy tắc sinh dữ liệu | Có lọt bản rõ, nhãn thất lạc hoặc kéo dài retention không? |
+| Data catalog | Metadata at dataset/table/column level | Asset ID, approver, schema synchronization |
+| Database | Column classification, access policies, external catalog | Enforce at queries, views, APIs; do not rely solely on comments |
+| Object storage / files | Object tags, file labels, or sidecar metadata | Are labels copied with objects and updated when content changes? |
+| API / events | Contract/schema and field-level metadata | Do consumers understand labels, and are out-of-scope exports blocked? |
+| BI / analytics warehouse | Column labels and derived dataset labels | Are lineage, masking, and re-identification reviews in place? |
+| Logs / backups / test | Source-based classification, store labels, data-generation rules | Are plaintext leaks, lost labels, or extended retention occurring? |
 
-Một số nguyên tắc vận hành:
+Key operational principles:
 
-1. **Sao chép:** bản sao có thể thừa hưởng mức bảo vệ tối thiểu của nguồn cho tới khi được đánh giá lại; không mặc nhiên bỏ nhãn khi xuất CSV hoặc chuyển bucket.
-2. **Kết hợp:** tập dữ liệu ghép có thể nhạy cảm hơn từng nguồn. Chạy đánh giá phân loại trên tập kết quả, có xét khả năng liên kết danh tính.
-3. **Biến đổi:** masking, mã hóa, tokenization và tổng hợp có tác động khác nhau đến nguy cơ lộ dữ liệu. Không tự hạ mức chỉ vì có mã hóa: người giữ khóa giải mã vẫn có thể khôi phục bản rõ.
-4. **Tách:** một phần dữ liệu đã loại bỏ thông tin nhạy cảm có thể được phân loại lại, nhưng phải dựa trên đánh giá và người có thẩm quyền, có lưu bằng chứng.
-5. **Schema thay đổi:** cột mới, tên cột mới, pipeline mới hoặc mục đích mới phải kích hoạt rà soát; dùng nhãn cũ cho tài sản có nội dung đã đổi có thể gây cấp quyền sai.
-6. **Nhãn vắng mặt/hết hạn:** đưa tài sản vào trạng thái cần phân loại hoặc áp dụng chế độ hạn chế an toàn theo chính sách. Không coi việc thiếu nhãn đồng nghĩa với **PUBLIC**.
-7. **Bảo vệ metadata:** hạn chế quyền sửa nhãn, ghi audit, kiểm soát phiên bản và nguồn gốc nhãn. Nếu bất kỳ người dùng nào cũng có thể đổi **RESTRICTED** thành **PUBLIC**, toàn bộ hệ thống thực thi tự động có thể bị vô hiệu.
+1. **Copying:** copies should inherit at least the source's protection level until reassessed; do not drop labels by default when exporting CSVs or moving across buckets.
+2. **Combining:** a joined dataset may be more sensitive than each individual source. Run classification review on the resulting dataset, accounting for identity-linkage potential.
+3. **Transforming:** masking, encryption, tokenization, and aggregation have different impacts on exposure risk. Do not downgrade automatically just because encryption is applied: anyone holding the decryption key can still recover plaintext.
+4. **Splitting:** a subset stripped of sensitive data may be reclassified, but only based on evaluation and authorized approval, with evidence recorded.
+5. **Schema changes:** new columns, renamed columns, new pipelines, or new purposes must trigger reviews; applying stale labels to assets whose contents changed can result in misgranted access.
+6. **Missing / expired labels:** place the asset into a needs-classification state or apply safe restrictive defaults per policy. Do not treat a missing label as equivalent to **PUBLIC**.
+7. **Protecting metadata:** restrict label-modification permissions, audit changes, and enforce versioning and label provenance. If any user can change **RESTRICTED** to **PUBLIC**, the entire automated enforcement system can be bypassed.
 
-Ở các hệ thống không hỗ trợ mang nhãn trực tiếp cùng payload, cần cơ chế nối đáng tin cậy từ **định danh tài sản/field** sang catalog hoặc policy registry. Việc truyền nhãn qua nhiều nền tảng cũng cần quy tắc ánh xạ và xử lý nhãn không nhận diện được.
+In systems that do not support carrying labels directly alongside payloads, a reliable lookup mechanism from **asset/field identifier** to the catalog or policy registry is needed. Propagating labels across multiple platforms also requires mapping rules and handling for unrecognized labels.
 
-## 8. Các lớp dữ liệu dễ bị bỏ quên
+## 8. Frequently Overlooked Data Layers
 
-### 8.1. Log và telemetry
+### 8.1. Logs and Telemetry
 
-Log là dữ liệu mới được tạo ra từ hoạt động của hệ thống; không được mặc định là **INTERNAL** chỉ vì đó là log. Nếu chứa token, địa chỉ giao hàng, nội dung yêu cầu hoặc email, log có thể mang mức bảo vệ tương đương hoặc cao hơn nguồn. Cách phòng ngừa tốt nhất là **không ghi các trường không cần thiết**; sau đó mới xét redaction/masking, giới hạn người đọc, retention ngắn phù hợp và kiểm soát xuất log.
+Logs are new data generated from system operations; they must not default to **INTERNAL** simply because they are logs. If logs contain tokens, shipping addresses, ticket messages, or emails, they may carry a protection level equal to or higher than the source. The best prevention is **not logging unnecessary fields**; only after that consider redaction/masking, restricting log readers, short appropriate retention, and export controls.
 
-Không đưa giá trị bí mật vào label hoặc tên tag (ví dụ **token=giá_trị_thật**). Nhãn nên mô tả **loại SECRET** và tham chiếu tới asset, tránh biến metadata thành kênh rò rỉ mới.
+Never put secret values into labels or tag names (e.g., **token=actual_value**). Labels should describe **type SECRET** and reference the asset, avoiding turning metadata into a new leak channel.
 
-### 8.2. Backup và bản chụp
+### 8.2. Backups and Snapshots
 
-Bản sao lưu vẫn chứa dữ liệu được phân loại dù catalog của hệ thống nguồn đã thay đổi. Cần kiểm soát quyền truy cập, mã hóa, vị trí lưu, retention và phục hồi. Khi dữ liệu gốc bị xóa theo chính sách, phải có quy trình xử lý đối với bản sao lưu và bản phục hồi phù hợp yêu cầu kỹ thuật/pháp lý; không khẳng định xóa ở cơ sở dữ liệu chính đồng nghĩa toàn bộ bản sao đã biến mất ngay lập tức.
+Backups still contain classified data even if the source system's catalog has changed. Access permissions, encryption, storage location, retention, and restore procedures must be controlled. When source data is deleted per policy, processes for backups and restores must align with technical/legal requirements; do not claim that deleting from the primary database means all copies vanished immediately.
 
-### 8.3. Dữ liệu thử và phát triển
+### 8.3. Test and Development Data
 
-Dùng dữ liệu tổng hợp hoặc đã loại bỏ thông tin nhận diện một cách được kiểm chứng khi có thể. Việc đổi tên khách hàng hoặc che một vài ký tự đơn lẻ không bảo đảm không thể tái nhận diện. Nếu môi trường kiểm thử buộc phải dùng dữ liệu thật, cần phân loại, phê duyệt, giới hạn truy cập và kế hoạch xóa tương ứng.
+Use synthetic or verified de-identified data whenever possible. Simply renaming customers or masking a few isolated characters does not guarantee immunity from re-identification. If a test environment genuinely requires real data, it needs classification, approval, restricted access, and a corresponding deletion plan.
 
-## 9. Tự động hóa hợp lý và kiểm soát chất lượng
+## 9. Sensible Automation and Quality Control
 
-Tự động hóa hữu ích nhất ở quy mô lớn: phát hiện kiểu dữ liệu, gợi ý nhãn, đánh dấu trường mới, lan truyền thông tin nguồn gốc, phát hiện asset thiếu nhãn và so sánh kết quả với chính sách. Dù vậy, quyết định có hậu quả cao cần cơ chế rà soát và phê duyệt phù hợp.
+Automation is most helpful at scale: detecting data types, suggesting labels, flagging new fields, propagating lineage, finding unlabeled assets, and comparing results against policy. Even so, high-consequence decisions need appropriate review and approval mechanisms.
 
-Có thể dùng một pipeline theo các trạng thái:
+A state-based pipeline can be used:
 
 ~~~text
 DISCOVERED
-    -> SUGGESTED      (công cụ phát hiện đưa ra loại dữ liệu và mức đề xuất)
-    -> UNDER_REVIEW   (data steward/owner kiểm tra bối cảnh)
-    -> APPROVED       (quyết định hợp lệ; policy có thể sử dụng)
-    -> STALE          (schema, mục đích, nguồn hoặc thời hạn rà soát đổi)
-    -> UNDER_REVIEW   (đánh giá lại)
+    -> SUGGESTED      (discovery tool proposes data category and level)
+    -> UNDER_REVIEW   (data steward/owner checks context)
+    -> APPROVED       (valid decision; policies can consume it)
+    -> STALE          (schema, purpose, source, or review deadline changed)
+    -> UNDER_REVIEW   (re-evaluate)
 ~~~
 
-Không để **SUGGESTED** được hiểu là **APPROVED** ở các đường cấp quyền nhạy cảm. Nếu hệ thống chưa có mức phân loại xác thực, cần áp dụng chính sách mặc định an toàn theo mức rủi ro và báo cho chủ sở hữu.
+Do not let **SUGGESTED** be treated as **APPROVED** on sensitive authorization paths. If a system lacks a verified classification level, apply a safe risk-based default policy and notify the owner.
 
-Các chỉ số đánh giá nên bao gồm:
+Evaluation metrics should include:
 
-- **Coverage:** tỷ lệ asset trọng yếu có phân loại đã duyệt và nhãn đọc được bởi hệ thống thực thi.
-- **Freshness:** tỷ lệ nhãn còn hiệu lực sau khi schema, pipeline hoặc mục đích thay đổi.
-- **Precision/recall của công cụ phát hiện:** mức cảnh báo nhầm và bỏ sót khi so với mẫu được xác nhận; đặc biệt chú ý **false negative** với dữ liệu nhạy cảm.
-- **Propagation:** tỷ lệ bản sao/dữ liệu dẫn xuất có nhãn và lineage phù hợp.
-- **Policy enforcement:** tỷ lệ kiểm soát thử nghiệm hoạt động đúng trong các kịch bản được cấp quyền, bị từ chối, xuất hàng loạt và masking.
-- **Review/audit:** tỷ lệ quyết định có owner, lý do, chính sách/phiên bản, thời điểm phê duyệt và khả năng truy vết.
+- **Coverage:** percentage of critical assets with an approved classification and labels readable by enforcement systems.
+- **Freshness:** percentage of labels remaining valid after schema, pipeline, or purpose changes.
+- **Discovery tool precision/recall:** false-alarm and missed-detection rates against verified samples; pay special attention to **false negatives** on sensitive data.
+- **Propagation:** percentage of copies/derived datasets with appropriate labels and lineage.
+- **Policy enforcement:** pass rate of test controls across allowed, denied, bulk-export, and masking scenarios.
+- **Review/audit:** percentage of decisions with owner, rationale, policy/version, approval timestamp, and traceability.
 
-Ví dụ: “100% cột đã có tag” không chứng minh chương trình phân loại tốt nếu tag sai hoặc mọi truy cập vẫn được phép.
+For example, "100% of columns have tags" does not prove a classification program is effective if tags are inaccurate or all access remains permitted.
 
-## 10. Các sai lầm cần tránh
+## 10. Pitfalls to Avoid
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Đồng nhất data classification với data labeling | Gắn tag xong nhưng chưa có đánh giá rủi ro và người chịu trách nhiệm | Quy định rõ quyết định phân loại, người phê duyệt và metadata biểu diễn |
-| Gọi mọi dữ liệu cá nhân là một mức duy nhất | Bỏ qua bối cảnh, mục đích, độ nhạy khác nhau và khả năng ghép | Đánh giá mức nhạy cảm cùng loại dữ liệu và điều kiện sử dụng |
-| Dựa vào tên cột như **email**, **id** để kết luận | Nhầm dữ liệu mẫu, bỏ sót trường có tên khó nhận diện | Kết hợp schema, phát hiện có kiểm soát, nguồn, tác động và xác nhận nghiệp vụ |
-| Dùng tag tự do, trùng nghĩa | Policy engine không hiểu hoặc ánh xạ sai | Dùng taxonomy, tên chuẩn, phiên bản và giá trị hợp lệ |
-| Coi nhãn là biện pháp bảo mật đầy đủ | Dữ liệu vẫn lộ qua SQL, API, export, backup hoặc log | Áp dụng kiểm soát tại các điểm truy cập và sao chép thực tế |
-| Cho phép tự ý sửa/hạ mức | Có thể “rửa nhãn” để né kiểm soát | Chỉ cho thay đổi khi có quyền, lý do, phê duyệt và audit |
-| Mặc định dữ liệu không nhãn là PUBLIC | Asset mới hoặc pipeline mới bị lộ ngay | Đánh dấu cần xem xét, áp dụng kiểm soát mặc định an toàn |
-| Giữ dữ liệu vô thời hạn vì đã phân loại | Vi phạm nguyên tắc tối thiểu hóa và tăng rủi ro | Gắn mục đích, retention policy, trách nhiệm xóa và xử lý bản sao |
-| Hạ mức tự động sau masking/tổng hợp | Vẫn có thể tái nhận diện hoặc truy ngược | Đánh giá hiệu quả biến đổi và dữ liệu còn liên kết được |
+| Equating data classification with data labeling | Tags applied without risk assessment or clear accountability | Explicitly define classification decisions, approvers, and metadata representations |
+| Treating all personal data as one single tier | Ignores differing context, purpose, sensitivity, and joinability | Evaluate sensitivity alongside data category and usage conditions |
+| Concluding solely from column names like **email**, **id** | Misclassifies sample data, misses sensitive fields with obscure names | Combine schema, controlled discovery, source, impact, and business confirmation |
+| Using free-form, overlapping tags | Policy engine fails to parse or maps incorrectly | Use a governed taxonomy, standard names, versions, and valid values |
+| Treating labels as complete security controls | Data still leaks via SQL, APIs, exports, backups, or logs | Enforce controls at actual access and copy points |
+| Allowing arbitrary edits/downgrades | Labels can be "laundered" to bypass controls | Permit changes only with authority, justification, approval, and audit |
+| Defaulting unlabeled data to PUBLIC | New assets or new pipelines are immediately exposed | Flag for review and apply safe default controls |
+| Keeping data indefinitely because it is labeled | Violates minimization principles and increases risk | Attach purpose, retention policy, deletion accountability, and copy handling |
+| Auto-downgrading after masking/aggregation | Data may still be re-identified or traced back | Assess transformation effectiveness and remaining linkable data |
 
-## 11. Thực hành: quyết định rồi mới gắn nhãn
+## 11. Practice: Decide First, Then Label
 
-**Bài tập.** Hệ thống bán hàng chuẩn bị tạo ba tài sản:
+**Exercise.** A sales system is about to create three assets:
 
-- **A:** bảng xuất gồm email, địa chỉ nhận hàng và thời điểm mua từng đơn để một đối tác phân tích tần suất đặt hàng.
-- **B:** báo cáo tổng số đơn theo tháng, không có định danh cá nhân, nhưng chỉ dùng trong buổi họp vận hành.
-- **C:** tệp cấu hình chứa khóa API thanh toán phục vụ dịch vụ backend.
+- **A:** an export table containing email, delivery address, and purchase timestamp per order for a partner to analyze order frequency.
+- **B:** a monthly total-orders report without personal identifiers, used only in internal operations meetings.
+- **C:** a configuration file containing the payment API key for the backend service.
 
-Với mỗi tài sản, hãy ghi: **(1)** có thực sự cần tất cả trường cho mục đích không, **(2)** mức phân loại đề xuất và lý do, **(3)** các nhãn tối thiểu cần thiết, **(4)** kiểm soát tương ứng.
+For each asset, record: **(1)** whether all fields are genuinely needed for the purpose, **(2)** proposed classification level and rationale, **(3)** minimum required labels, **(4)** corresponding controls.
 
-**Lời giải tham khảo:**
+**Reference Solution:**
 
-| Tài sản | Phân loại và giảm dữ liệu | Nhãn gợi ý | Kiểm soát |
+| Asset | Classification and Data Minimization | Suggested Labels | Controls |
 |---|---|---|---|
-| A | Dữ liệu nhận diện từng đơn có thể là **CONFIDENTIAL**; mục đích phân tích tần suất chưa chứng minh cần email/địa chỉ. Nên tạo số liệu tổng hợp hoặc dữ liệu giảm nhận diện theo tiêu chí đã duyệt, rồi đánh giá lại tập mới. | PERSONAL_CONTACT, TRANSACTION, ANALYTICS_PURPOSE, sharing_policy_id | Hạn chế xuất bản thô, phê duyệt đối tác và mục đích, ghi audit; chỉ chia sẻ phần cần thiết |
-| B | Có thể là **INTERNAL**, nếu kiểm tra không thể truy ngược cá nhân và không có yếu tố kinh doanh bí mật làm tăng mức. | AGGREGATE, OPERATIONS | Xem theo quyền nội bộ, bảo vệ tính toàn vẹn |
-| C | **RESTRICTED** vì là bí mật có thể cấp quyền vào hệ thống thanh toán. | SECRET, PAYMENT_INTEGRATION | Chuyển vào secret manager, quản lý vòng đời/luân chuyển khóa, không đưa vào repository/log, giới hạn quyền |
+| A | Per-order identifiable data may be **CONFIDENTIAL**; order-frequency analysis does not justify email/address. Produce aggregated figures or de-identified data per approved criteria, then re-evaluate the new dataset. | PERSONAL_CONTACT, TRANSACTION, ANALYTICS_PURPOSE, sharing_policy_id | Restrict raw exports, approve partner and purpose, audit access; share only what is necessary |
+| B | May be **INTERNAL**, if verified non-traceable to individuals and free of confidential business factors that raise the level. | AGGREGATE, OPERATIONS | Internal authorized access, protect integrity |
+| C | **RESTRICTED** because it is a secret that can grant access to the payment system. | SECRET, PAYMENT_INTEGRATION | Move into secret manager, manage key lifecycle/rotation, exclude from repositories/logs, restrict access |
 
-Lời giải không thay thế quyết định của data owner: quy tắc pháp lý, hợp đồng, loại khách hàng, mức độ kết hợp dữ liệu và môi trường vận hành có thể dẫn đến mức xử lý khác.
+This solution does not replace the data owner's decision: legal rules, contracts, customer types, data combination degree, and operational environment may lead to different handling levels.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Một cột có nhãn **PERSONAL_CONTACT** nhưng **classification** chưa duyệt. Có nên tự động cho phép mọi nhân viên đọc không? **Không**; loại dữ liệu không thay cho quyết định truy cập và việc thiếu phê duyệt cần xử lý an toàn.
-2. Một dataset đã mã hóa và có nhãn **RESTRICTED** có cần giới hạn quyền nữa không? **Có**; người nắm khóa, bản giải mã và dữ liệu xuất ra vẫn có rủi ro.
-3. Một tệp tổng hợp từ dữ liệu khách hàng có thể được hạ từ **CONFIDENTIAL** xuống **INTERNAL** không? **Có thể**, nhưng chỉ sau khi xác minh khả năng tái nhận diện, mục đích, khả năng ghép nguồn và được phê duyệt.
-4. Gắn nhãn retention đã hoàn tất nghĩa vụ xóa chưa? **Chưa**; cần tiến trình xóa, xử lý bản sao, giám sát lỗi và bằng chứng thực thi.
+1. A column is labeled **PERSONAL_CONTACT** but its **classification** is not yet approved. Should all employees automatically be allowed to read it? **No**; data category does not replace access decisions, and missing approval requires safe handling.
+2. Does an encrypted dataset labeled **RESTRICTED** still require access restrictions? **Yes**; key holders, decrypted views, and exported outputs still carry risk.
+3. Can an aggregated file derived from customer data be downgraded from **CONFIDENTIAL** to **INTERNAL**? **Possibly**, but only after verifying re-identification risk, purpose, source joinability, and obtaining approval.
+4. Does attaching a retention label fulfill deletion obligations? **No**; deletion workflows, copy handling, error monitoring, and execution evidence are required.
 
-## 12. Checklist triển khai cho một module bảo vệ dữ liệu
+## 12. Implementation Checklist for a Data Protection Module
 
-Trước khi đưa cơ chế phân loại và gắn nhãn vào môi trường thật, nhóm triển khai nên xác nhận:
+Before putting classification and labeling mechanisms into production, the implementation team should confirm:
 
-- [ ] Có danh mục tài sản dữ liệu, owner, nguồn, luồng di chuyển và bản sao quan trọng.
-- [ ] Có taxonomy mức nhạy cảm, loại dữ liệu, mục đích sử dụng và trạng thái phê duyệt được định nghĩa nhất quán.
-- [ ] Có quy tắc xác định phân loại và trách nhiệm đánh giá/rà soát, kể cả khi dữ liệu kết hợp hoặc mục đích thay đổi.
-- [ ] Nhãn được lưu ở dạng có cấu trúc, truy xuất được bằng định danh ổn định và được bảo vệ khỏi sửa trái phép.
-- [ ] Policy engine hoặc lớp kiểm soát thực sự sử dụng nhãn cùng ngữ cảnh người dùng/hành động để hạn chế truy cập, masking và xuất dữ liệu.
-- [ ] Thiết kế thu thập chỉ lấy dữ liệu cần cho mục đích; retention và xóa có chính sách rõ ràng.
-- [ ] Log, backup, bản sao, dữ liệu dẫn xuất và dữ liệu kiểm thử được đưa vào phạm vi quản trị.
-- [ ] Có cơ chế kiểm tra nhãn thiếu/hết hạn, cập nhật theo lineage và đo lường hiệu quả thực thi.
+- [ ] A catalog of data assets, owners, sources, movement flows, and critical copies exists.
+- [ ] A taxonomy of sensitivity levels, data categories, usage purposes, and approval states is consistently defined.
+- [ ] Rules exist for determining classification and review accountability, including when data is combined or purposes change.
+- [ ] Labels are stored in structured form, retrievable by stable identifiers, and protected from unauthorized modification.
+- [ ] Policy engines or control layers actively consume labels alongside user/action context to restrict access, masking, and exports.
+- [ ] Collection design gathers only data necessary for the purpose; retention and deletion have explicit policies.
+- [ ] Logs, backups, copies, derived data, and test data are brought within governance scope.
+- [ ] Mechanisms exist to detect missing/expired labels, update via lineage, and measure enforcement effectiveness.
 
-Khi kết hợp đúng, **classification** tạo ra quyết định bảo vệ có căn cứ, **labeling** biến quyết định ấy thành metadata có thể áp dụng xuyên hệ thống, và **minimization** giảm lượng dữ liệu cùng thời gian tồn tại cần bảo vệ. Ba hoạt động hỗ trợ lẫn nhau nhưng mỗi hoạt động có mục đích và bằng chứng hoàn thành riêng.
+When combined properly, **classification** yields justified protection decisions, **labeling** turns those decisions into system-wide enforceable metadata, and **minimization** reduces the volume and lifespan of data needing protection. The three activities reinforce one another, yet each has its own distinct purpose and completion evidence.

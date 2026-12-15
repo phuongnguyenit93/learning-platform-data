@@ -1,107 +1,107 @@
-# Khôi phục khi mất ứng dụng xác thực
+# Authenticator Application Loss Recovery
 
-Chủ đề **Authenticator application loss** thuộc chương **Authenticator Recovery**.
+The **Authenticator application loss** topic belongs to the **Authenticator Recovery** chapter.
 
-Người dùng có thể mất khả năng xác thực sau khi xóa ứng dụng, đặt lại điện thoại, đổi thiết bị hoặc mất máy chứa ứng dụng xác thực. Họ có thể vẫn nhớ mật khẩu nhưng không còn mã dùng cho bước MFA. Một quy trình khôi phục an toàn phải giúp người có quyền đăng ký lại phương tiện xác thực mà không biến câu “tôi mất ứng dụng” thành cách bỏ qua MFA.
+Users may lose the ability to authenticate after deleting an app, resetting a phone, switching devices, or losing the device containing their authenticator app. They may still remember their password, yet no longer have the codes needed for the MFA step. A secure recovery process must enable authorized users to re-enroll an authentication factor without turning the claim "I lost my app" into a way to bypass MFA.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tình huống này kết nối đánh giá rủi ro, bằng chứng thay thế, token dùng một lần, chống lạm dụng và kiểm soát session. Mục tiêu là khôi phục quyền xác thực phù hợp, đồng thời xử lý yếu tố cũ có thể còn tồn tại trên thiết bị mất hoặc trong bản sao lưu.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this scenario connects risk assessment, alternative evidence, single-use tokens, abuse prevention, and session controls. The goal is to restore appropriate authentication capabilities while handling the old factor that may still exist on the lost device or in a backup.
 
-## 1. Mất ứng dụng là mất điều gì?
+## 1. What Does Losing an App Mean?
 
-Ứng dụng xác thực là phần mềm chứa hoặc sử dụng thông tin xác thực. Tùy cơ chế, dữ liệu quan trọng có thể là khóa bí mật dùng chung để tạo OTP, khóa riêng của đăng ký nhận thông báo xác nhận, hoặc thông tin xác thực theo giao thức khác.
+An authenticator app is software that stores or uses authentication credentials. Depending on the mechanism, the critical data may be a shared secret key for generating OTPs, a private key for push notification enrollment, or credentials under another protocol.
 
-| Tình huống | Điều cần làm rõ | Hướng xử lý ban đầu |
+| Scenario | What to Clarify | Initial Handling Direction |
 | --- | --- | --- |
-| Xóa ứng dụng nhưng còn bản sao lưu được bảo vệ | Bản sao lưu có chứa đúng thông tin cần thiết và còn truy cập được không? | Khôi phục bằng chức năng chính thức nếu đáp ứng điều kiện |
-| Đổi điện thoại và vẫn giữ máy cũ | Có thể xác thực và thực hiện chuyển đổi có kiểm soát không? | Dùng luồng quản lý yếu tố khi còn quyền xác thực |
-| Đặt lại máy, không có bản sao lưu | Khóa hoặc đăng ký thiết bị đã mất khỏi máy | Dùng bằng chứng khôi phục đã chuẩn bị hoặc đường hỗ trợ phù hợp |
-| Mất hoặc bị lấy cắp điện thoại | Người khác có thể truy cập yếu tố, session hoặc bản sao lưu không? | Đánh giá khả năng bị lộ và chuẩn bị thu hồi yếu tố liên quan |
-| Ứng dụng còn nhưng OTP luôn sai | Có phải chọn nhầm tài khoản, lệch thời gian hoặc dùng bản sao cũ không? | Chẩn đoán lỗi sử dụng trước khi coi là mất yếu tố |
-| Ứng dụng nhận thông báo xác nhận không còn hoạt động | Đăng ký thiết bị hoặc khóa riêng có còn hợp lệ không? | Xác định cơ chế đăng ký lại của loại yếu tố đó |
+| App deleted but a protected backup exists | Does the backup contain the required credentials and remain accessible? | Restore via the official mechanism if conditions are met |
+| Switching phones while still holding the old device | Can the user authenticate and perform a controlled transfer? | Use the factor management flow while valid authentication capability remains |
+| Device reset, no backup | Keys or device registrations have been wiped from the device | Use pre-prepared recovery evidence or an appropriate support path |
+| Phone lost or stolen | Could someone else access the factor, sessions, or backups? | Assess compromise exposure and prepare to revoke related factors |
+| App still exists but OTPs are always wrong | Was the wrong account selected, is the clock skewed, or is an old copy being used? | Diagnose usage issues before treating it as factor loss |
+| Push notification app stops working | Are the device registration or private key still valid? | Identify the re-enrollment mechanism for that factor type |
 
-Cài lại một ứng dụng có cùng tên không đồng nghĩa khôi phục được khóa cũ. Một tài khoản đồng bộ của ứng dụng cũng không bảo đảm mọi mục xác thực đều đã được sao lưu. Không nên hướng dẫn người dùng xóa dữ liệu hoặc đặt lại thêm thiết bị khi chưa hiểu dữ liệu nào còn có thể khôi phục.
+Reinstalling an app with the same name does not mean the old keys are restored. An app's sync account also does not guarantee that every authentication entry was backed up. Do not instruct users to wipe data or reset additional devices before understanding what data may still be recoverable.
 
-Một ứng dụng có thể chứa cả OTP, passkey hoặc chức năng xác nhận đẩy. Các loại này có mô hình khóa và chính sách khôi phục khác nhau. Bài này dùng **TOTP** làm ví dụ chính, đồng thời giữ nguyên tắc rằng việc thay yếu tố phải dựa trên quyền đã được chứng minh.
+A single app may hold OTPs, passkeys, or push confirmation capabilities. These types have different key models and recovery policies. This lesson uses **TOTP** as the primary example, while maintaining the principle that factor replacement must be based on proven authority.
 
-## 2. Hiểu khóa TOTP để tránh khôi phục sai
+## 2. Understanding TOTP Keys to Avoid Flawed Recovery
 
-Với TOTP, ứng dụng và máy chủ cùng biết một khóa bí mật `K`. Ứng dụng kết hợp khóa với bộ đếm bước thời gian để tạo mã ngắn. Có thể biểu diễn ý tưởng như sau:
+With TOTP, the app and the server share a secret key `K`. The app combines the key with a time-step counter to generate a short code. The concept can be represented as follows:
 
 ```text
 counter = floor((currentTime - startTime) / timeStep)
 otp = truncate(HMAC(K, counter)) mod 10^digits
 ```
 
-Đây là mô tả khái niệm; triển khai thực tế cần sử dụng thành phần TOTP đã được kiểm chứng và bộ tham số phù hợp. Điểm cần nhớ là **mã ngắn không phải khóa bí mật**.
+This is a conceptual description; an actual implementation must use a verified TOTP component and an appropriate parameter set. The key point to remember is that **a short code is not the secret key**.
 
-- Một mã đang hiển thị không đủ để khôi phục khóa TOTP theo quy trình sử dụng bình thường.
-- Mã hết hiệu lực sau một khoảng ngắn không có nghĩa khóa `K` cũng hết hiệu lực.
-- Nếu ai đó sao chép `K`, họ có thể tạo các mã tương lai cho đến khi thông tin xác thực đó bị thu hồi.
-- Khôi phục bản sao lưu chứa cùng `K` tạo lại khả năng sinh mã cũ; nó không tự vô hiệu hóa bản sao trên thiết bị mất.
+- A currently displayed code is not sufficient to recover a TOTP key under normal usage workflows.
+- The fact that a code expires after a short interval does not mean key `K` also expires.
+- If someone copies `K`, they can generate future codes until that credential is revoked.
+- Restoring a backup containing the same `K` restores the ability to generate old codes; it does not automatically invalidate copies on a lost device.
 
-TOTP có thể được tạo khi điện thoại không có mạng nếu ứng dụng còn khóa và thời gian thích hợp. Lỗi mất mạng của ứng dụng không tự chứng minh rằng TOTP đã mất. Nếu thời gian tuyệt đối của thiết bị sai, mã có thể không khớp; đổi múi giờ hiển thị riêng lẻ thường không phải nguyên nhân nếu đồng hồ tuyệt đối vẫn đúng.
+TOTP can be generated when a phone is offline if the app still has the key and accurate time. An app losing network connectivity does not by itself prove that TOTP is lost. If the device's absolute time is wrong, codes may fail to match; changing the display time zone alone is usually not the cause if the absolute clock remains accurate.
 
-Không mở rộng tùy tiện cửa sổ chấp nhận thời gian để xử lý mọi trường hợp OTP sai. Chấp nhận nhiều bước thời gian làm tăng số mã có thể được chấp nhận tại một thời điểm và cần được xem xét cùng ngân sách thử.
+Do not arbitrarily widen the time acceptance window to handle every wrong-OTP case. Accepting more time steps increases the number of codes that can be accepted at a given moment and must be evaluated alongside attempt budgets.
 
-Đối với TOTP, máy chủ cần có khả năng tính hoặc kiểm tra mã từ khóa, thông qua lưu trữ khóa được mã hóa hoặc dịch vụ bảo vệ khóa phù hợp. Không thể thay khóa đó bằng một hash một chiều rồi kiểm tra TOTP theo cách thông thường như kiểm tra mật khẩu. Quyền truy cập khóa phải được giới hạn; không cung cấp chức năng hiển thị lại khóa cũ như một lối khôi phục công khai.
+For TOTP, the server must be able to compute or verify codes from the key, via encrypted key storage or an appropriate key protection service. That key cannot be replaced with a one-way hash and verified in the usual way passwords are checked. Access to the key must be restricted; do not provide a feature to re-display the old key as a public recovery path.
 
-## 3. Ba hoạt động cần phân biệt
+## 3. Three Distinct Activities to Differentiate
 
-### Khôi phục dữ liệu của ứng dụng
+### Restoring App Data
 
-Người dùng phục hồi bản sao lưu hợp lệ và tiếp tục tạo mã cho đăng ký còn hoạt động. Phía dịch vụ có thể chưa thay đổi thông tin xác thực nào. Nếu thiết bị cũ bị mất và có nguy cơ còn truy cập được khóa, khả năng đăng nhập trở lại không giải quyết xong nguy cơ đó.
+The user restores a valid backup and resumes generating codes for an active enrollment. The service side may not have changed any credentials yet. If the old device was lost and there is a risk the key can still be accessed on it, regaining login capability does not resolve that risk.
 
-Chỉ sử dụng đường khôi phục chính thức, chú ý quyền truy cập tài khoản sao lưu và dữ liệu được bảo vệ. Không tải seed hoặc mã QR lên một công cụ “khôi phục authenticator” không rõ nguồn gốc.
+Use only official recovery paths, paying attention to backup account access permissions and protected data. Do not upload a seed or QR code to an untrusted "authenticator recovery" tool.
 
-### Thay phương tiện xác thực
+### Replacing the Authentication Factor
 
-Sau khi được cấp quyền thích hợp, người dùng đăng ký khóa mới, chứng minh ứng dụng mới tạo được mã và thu hồi thông tin xác thực cũ cần thay. Đây là thao tác quản lý an ninh của tài khoản, không đơn thuần là cài phần mềm.
+After being granted appropriate authority, the user enrolls a new key, proves the new app can generate codes, and revokes the old credential being replaced. This is an account security management operation, not merely installing software.
 
-### Khôi phục quyền truy cập tài khoản
+### Recovering Account Access
 
-Người dùng không còn đáp ứng cách xác thực bình thường nên cần chứng minh quyền bằng cơ chế khôi phục. Kết quả có thể là một quyền có phạm vi để thay yếu tố đã mất. Nó không nhất thiết phải tạo ngay một session đầy đủ.
+The user can no longer satisfy normal authentication and therefore must prove authority via a recovery mechanism. The outcome may be a scoped permission to replace the lost factor. It does not necessarily create a full session immediately.
 
-Nếu vẫn còn máy cũ và xác thực được, nên dùng luồng chuyển hoặc đăng ký lại khi đang có quyền hợp lệ. Không đưa người dùng sang nhánh khôi phục yếu hơn chỉ vì nhánh đó ít thao tác hơn.
+If the user still has the old device and can authenticate, they should use the transfer or re-enrollment flow while holding valid authority. Do not route users to a weaker recovery branch merely because that branch takes fewer steps.
 
-## 4. Bằng chứng nào có thể được dùng thay thế?
+## 4. What Alternative Evidence Can Be Used?
 
-Máy chủ cần xác định những bằng chứng đã được đăng ký hoặc được chấp nhận theo chính sách trước khi cho thay yếu tố. Một lời khai về việc mất thiết bị là dữ liệu đánh giá rủi ro, không phải bằng chứng sở hữu tài khoản.
+The server must determine which forms of evidence were pre-registered or are permitted by policy before allowing factor replacement. A claim that a device was lost is risk assessment data, not proof of account ownership.
 
-| Bằng chứng hoặc ngữ cảnh | Giá trị có thể có | Điều kiện và giới hạn |
+| Evidence or Context | Potential Value | Conditions and Limitations |
 | --- | --- | --- |
-| Yếu tố độc lập đã đăng ký, như khóa bảo mật hoặc passkey còn dùng được | Chứng minh quyền bằng một phương tiện khác | Kiểm tra giao thức, đăng ký, mức bảo đảm và độ mới của lần xác thực |
-| Mã khôi phục đã cấp trước | Chứng minh biết bí mật dự phòng | Dùng một lần, có đủ entropy, kiểm tra phạm vi và chống sử dụng đồng thời |
-| Mật khẩu còn nhớ | Một phần bằng chứng trong tài khoản dùng mật khẩu | Không tự đủ để vô hiệu hóa MFA đã được đặt ra để bảo vệ mật khẩu |
-| Session đang đăng nhập | Cung cấp ngữ cảnh và có thể chứa lịch sử xác thực phù hợp | Cookie có thể bị đánh cắp; cần xét thời gian, phương thức xác thực và quyền của session |
-| Email hoặc số điện thoại đã xác minh | Bằng chứng tiếp cận một kênh | Mức tin cậy phụ thuộc kênh, thay đổi gần đây và rủi ro bị chiếm |
-| Quy trình hỗ trợ xác minh danh tính | Có thể xử lý trường hợp mất mọi yếu tố trong phạm vi sản phẩm | Cần tiêu chí, phân quyền, lưu vết và biện pháp chống lừa nhân viên |
+| Registered independent factor, such as a still-usable security key or passkey | Proves authority via another factor | Check protocol, enrollment, assurance level, and recency of authentication |
+| Pre-issued recovery codes | Proves knowledge of a backup secret | Single-use, sufficient entropy, scope-checked, and protected against concurrent use |
+| Remembered password | Partial evidence for password-based accounts | Not sufficient on its own to disable MFA that was placed to protect the password |
+| Active logged-in session | Provides context and may contain relevant authentication history | Cookies can be stolen; must evaluate time, authentication method, and session privileges |
+| Verified email or phone number | Evidence of access to a channel | Trust level depends on the channel, recent changes, and takeover risk |
+| Identity verification support workflow | Can handle total factor loss within product scope | Requires criteria, role separation, audit trails, and anti-social-engineering controls |
 
-Một session cũ không nên tự có quyền thay yếu tố chỉ vì đã tồn tại nhiều ngày. Nếu dùng session làm một phần căn cứ, máy chủ phải lấy thông tin phương thức và thời điểm xác thực từ trạng thái đáng tin cậy; không nhận một trường do client tự khai rằng MFA đã hoàn tất.
+An old session should not automatically hold factor-replacement authority merely because it has existed for several days. If using a session as part of the basis, the server must obtain the authentication method and timestamp from trusted state; do not accept a client-asserted field claiming that MFA has been completed.
 
-Tính độc lập của bằng chứng rất quan trọng. Nếu bản sao lưu authenticator, email khôi phục và session đều phụ thuộc vào cùng một tài khoản đám mây đang bị chiếm, cộng số lượng tín hiệu không tạo ra mức bảo đảm tương đương nhiều yếu tố độc lập.
+Evidence independence is critical. If the authenticator backup, recovery email, and session all depend on the same compromised cloud account, adding up signals does not produce assurance equivalent to multiple independent factors.
 
-Với mã khôi phục có entropy cao, có thể lưu giá trị kiểm tra dạng hash phù hợp thay vì mã rõ. Đây là loại bí mật khác với OTP ngắn. Hệ thống cần bảo vệ danh sách mã và tiêu thụ mỗi mã theo cơ chế nguyên tử.
+For high-entropy recovery codes, an appropriate hash verifier can be stored instead of plaintext codes. This is a different kind of secret from a short OTP. The system must protect the code list and consume each code atomically.
 
-Khi một mã khôi phục được chấp nhận để cấp quyền cho một luồng, mã đó nên được đánh dấu đã dùng và ràng buộc với luồng theo thiết kế. Retry hợp lệ tiếp tục cùng luồng; không phục hồi mã về trạng thái chưa dùng chỉ vì người dùng tải lại trang hoặc gián đoạn mạng.
+When a recovery code is accepted to authorize a flow, that code should be marked used and bound to the flow by design. Valid retries continue the same flow; do not restore the code to an unused state merely because the user reloaded the page or suffered a network interruption.
 
-## 5. Đánh giá rủi ro của tình huống mất ứng dụng
+## 5. Risk Assessment for App Loss Scenarios
 
-Cần phân biệt việc mất dữ liệu với khả năng người khác đã có thông tin xác thực:
+Data loss must be distinguished from the possibility that someone else has obtained the credentials:
 
-- Xóa ứng dụng trên thiết bị vẫn do người dùng kiểm soát có thể là vấn đề khả dụng.
-- Điện thoại thất lạc, bị mở khóa hoặc bị phần mềm độc hại kiểm soát có thể liên quan tới lộ khóa, session và email.
-- Mất quyền truy cập tài khoản sao lưu có thể ảnh hưởng nhiều mục xác thực cùng lúc.
-- Yêu cầu từ thiết bị, vị trí hoặc ngữ cảnh bất thường cần được xem xét cùng lịch sử thay đổi an ninh của tài khoản.
+- Deleting the app on a device still controlled by the user may be an availability issue.
+- A misplaced, unlocked, or malware-compromised phone may involve exposure of keys, sessions, and email.
+- Losing access to a backup account can affect multiple authentication entries simultaneously.
+- Requests from an unusual device, location, or context must be evaluated alongside the account's security change history.
 
-Các quyết định có thể là cho tiếp tục, yêu cầu thêm bằng chứng, tạm giữ để xử lý hoặc từ chối nhánh khôi phục hiện tại. Không nên biến một điểm rủi ro thành kết luận danh tính tuyệt đối. Thời gian chờ cũng không tự chứng minh người yêu cầu là chủ tài khoản.
+Decisions may include allowing continuation, requiring additional evidence, holding for review, or rejecting the current recovery branch. Do not turn a risk score into an absolute identity conclusion. Waiting periods also do not by themselves prove the claimant is the account owner.
 
-Việc đình chỉ yếu tố cũ ngay khi nhận một yêu cầu chưa xác minh có thể gây từ chối dịch vụ: người lạ chỉ cần khai “mất authenticator” để làm chủ tài khoản mất khả năng đăng nhập. Nếu có bằng chứng đáng tin về việc bị lộ và quyền thực hiện hành động bảo vệ đã được xác lập, hệ thống có thể đình chỉ hoặc thu hồi sớm theo chính sách. Hai trường hợp đó cần được tách rõ.
+Suspending the old factor immediately upon receiving an unverified request can cause denial of service: a stranger only needs to claim "lost authenticator" to lock the account owner out of logging in. If there is credible evidence of compromise and authority to take protective action has been established, the system may suspend or revoke early per policy. Those two cases must be clearly separated.
 
-Không tạm tắt MFA và chỉ dựa vào mật khẩu trong lúc chờ người dùng đăng ký lại. Khoảng trống đó có thể chính là thời điểm kẻ tấn công sử dụng mật khẩu đã đánh cắp.
+Do not temporarily disable MFA and rely solely on the password while waiting for the user to re-enroll. That gap may be the exact window an attacker uses to exploit a stolen password.
 
-## 6. Luồng khôi phục có phạm vi và thời hạn
+## 6. Scoped and Time-Bounded Recovery Flow
 
-Một tiến trình thay TOTP đã mất có thể được mô tả như sau:
+A process for replacing a lost TOTP can be described as follows:
 
 ```text
 STARTED
@@ -110,26 +110,26 @@ STARTED
     -> NEW_AUTHENTICATOR_PENDING
     -> COMPLETED
 
-Tại các bước thích hợp có thể chuyển sang:
-HELD, REJECTED, EXPIRED hoặc CANCELLED
+At appropriate steps, it may transition to:
+HELD, REJECTED, EXPIRED, or CANCELLED
 ```
 
-Ý nghĩa từng giai đoạn:
+Meaning of each phase:
 
-1. **Bắt đầu:** tạo bản ghi luồng có thời hạn và ràng buộc với trình duyệt, tài khoản, mục đích và yếu tố cần thay.
-2. **Thu thập bằng chứng:** kiểm tra mã dự phòng, yếu tố khác hoặc quy trình được phép; áp dụng giới hạn thử và chống dò tài khoản.
-3. **Cấp quyền có phạm vi:** sau khi đủ điều kiện, tạo quyền chỉ cho phép thay authenticator đã định.
-4. **Chuẩn bị yếu tố mới:** sinh khóa mới, hiển thị dữ liệu đăng ký qua kênh được bảo vệ, giữ ở trạng thái chờ xác nhận.
-5. **Xác nhận và chuyển đổi:** kiểm tra mã từ ứng dụng mới, cập nhật trạng thái yếu tố và tiêu thụ quyền trong một thao tác nhất quán.
-6. **Hoàn tất:** áp dụng chính sách session, thu hồi các quyền liên quan, thông báo và hướng dẫn kiểm tra lại phương án dự phòng.
+1. **Start:** create a time-bounded flow record bound to the browser, account, purpose, and target factor to replace.
+2. **Collect evidence:** verify backup codes, other factors, or permitted workflows; enforce attempt limits and account enumeration protections.
+3. **Grant scoped authority:** once requirements are met, create a grant allowing only replacement of the specified authenticator.
+4. **Prepare new factor:** generate a new key, display enrollment data over a protected channel, and hold it in a pending-confirmation state.
+5. **Confirm and switch:** verify a code from the new app, update factor state, and consume the grant in a single consistent operation.
+6. **Complete:** enforce session policy, revoke related grants, notify, and guide the user to review backup options.
 
-Nếu quy trình cần thời gian chờ dài hoặc xử lý hỗ trợ, chỉ cấp quyền thao tác có thời hạn ngắn sau khi đạt điều kiện. Không phát một token ngắn hạn rồi âm thầm kéo dài nó nhiều lần trong suốt thời gian xử lý.
+If the process requires a long waiting period or support handling, issue a short-lived operational grant only after conditions are satisfied. Do not issue a short-lived token and then silently extend it repeatedly throughout the handling period.
 
-Một chính sách minh họa có thể đặt luồng thao tác tự phục vụ là 20 phút, quyền thay yếu tố là 10 phút và đăng ký chờ xác nhận là 5 phút. Mọi thời hạn con phải nằm trong điều kiện hiệu lực của quyền và luồng tương ứng. Các con số này phục vụ ví dụ; sản phẩm cần lựa chọn theo rủi ro và trải nghiệm thực tế.
+An illustrative policy might set the self-service operation flow to 20 minutes, the factor replacement grant to 10 minutes, and the pending enrollment to 5 minutes. All sub-deadlines must remain within the validity conditions of their corresponding grant and flow. These numbers serve as examples; products must choose values based on actual risk and user experience.
 
-## 7. Dữ liệu và ràng buộc cần lưu
+## 7. Data and Constraints to Persist
 
-Có thể dùng mô hình khái niệm sau:
+The following conceptual model can be used:
 
 ```text
 AuthenticatorCredential
@@ -171,38 +171,38 @@ PendingAuthenticator
   expiresAt
 ```
 
-Quyền khôi phục cần khó đoán, được bảo vệ như một bí mật và được kiểm tra ở phía máy chủ. Nếu dùng token dạng opaque, có thể lưu digest của token đủ entropy để đối chiếu. Nếu dùng token có chữ ký, vẫn cần cơ chế tiêu thụ và thu hồi khi yêu cầu là dùng một lần; chữ ký hợp lệ không tự chống replay.
+Recovery grants must be unpredictable, protected as secrets, and verified server-side. If using an opaque token, a digest of the high-entropy token can be stored for verification. If using a signed token, a consumption and revocation mechanism is still needed when single-use is required; a valid signature does not automatically prevent replay.
 
-`allowedActions` có thể chỉ chứa thao tác thay một yếu tố cụ thể. Quyền đó không mặc nhiên cho thay email, số điện thoại, mật khẩu, mọi passkey hoặc thông tin thanh toán. Nếu cần khôi phục nhiều loại thông tin cùng lúc, chính sách phải cho phép rõ và yêu cầu bằng chứng phù hợp.
+`allowedActions` may contain only the action to replace one specific factor. That grant does not implicitly allow changing email, phone number, password, all passkeys, or payment information. If multiple types of information must be recovered at once, policy must explicitly permit it and require corresponding evidence.
 
-`accountAuthVersionAtAuthorization` giúp phát hiện tài khoản đã thay đổi thông tin an ninh sau khi cấp quyền. Ví dụ, một luồng khác vừa thay yếu tố thành công thì quyền cũ không nên tiếp tục áp dụng lên trạng thái đã thay đổi.
+`accountAuthVersionAtAuthorization` helps detect whether the account's security data changed after the grant was issued. For example, if another flow just replaced a factor successfully, the old grant should not continue to apply against the changed state.
 
-Ràng buộc luồng và trình duyệt không làm hệ thống tự chống được mọi hình thức lừa đảo. Nó có tác dụng giới hạn nơi và mục đích sử dụng quyền, trong khi việc xác minh bằng chứng và đánh giá rủi ro vẫn bắt buộc.
+Flow and browser bindings do not automatically make a system immune to all forms of phishing. They serve to limit where and for what purpose the grant can be used, while evidence verification and risk assessment remain mandatory.
 
-## 8. Đăng ký authenticator mới mà chưa kích hoạt vội
+## 8. Enrolling a New Authenticator Without Premature Activation
 
-Máy chủ tạo khóa mới phù hợp cho TOTP bằng nguồn ngẫu nhiên dành cho mật mã và lưu ở trạng thái `PENDING`. Dữ liệu đăng ký, thường gồm mã QR hoặc chuỗi thiết lập, chứa bí mật cho phép tạo mã trong tương lai.
+The server generates a new key suitable for TOTP using a cryptographic random source and stores it in the `PENDING` state. Enrollment data, typically a QR code or setup string, contains the secret that allows generating future codes.
 
-Cần bảo vệ dữ liệu này:
+This data must be protected:
 
-- Chỉ hiển thị khi quyền thay yếu tố còn hiệu lực và đúng ràng buộc.
-- Sử dụng đường truyền được bảo vệ; tránh lưu cache nội dung nhạy cảm.
-- Không đưa khóa hoặc mã QR vào log, URL truy cập trang, công cụ phân tích hay ảnh chụp gửi hỗ trợ.
-- Không dùng dịch vụ tạo QR bên ngoài bằng cách truyền seed vào URL.
-- Giới hạn thời gian tồn tại của đăng ký chờ và dọn dữ liệu khi bị hủy hoặc hết hạn.
-- Lưu khóa phía máy chủ bằng cơ chế mã hóa và quản lý quyền phù hợp.
+- Display only while the factor replacement grant is valid and bindings match.
+- Use a protected transport channel; avoid caching sensitive content.
+- Do not put the key or QR code into logs, page access URLs, analytics tools, or screenshots sent to support.
+- Do not use an external QR generation service by passing the seed in the URL.
+- Limit the lifetime of the pending enrollment and clean up data when cancelled or expired.
+- Store the key server-side using appropriate encryption and access control mechanisms.
 
-Người dùng quét dữ liệu vào ứng dụng mới và nhập một mã để chứng minh ứng dụng thực sự giữ khóa vừa cấp. **Mã từ ứng dụng mới không phải bằng chứng rằng người đó vốn là chủ tài khoản.** Kẻ tấn công được xem mã QR do chính họ yêu cầu cũng có thể sinh đúng mã. Quyền tạo và kích hoạt đăng ký phải được kiểm tra độc lập trước đó.
+The user scans the data into the new app and enters a code to prove the app actually holds the newly issued key. **A code from the new app is not proof that the user was originally the account owner.** An attacker viewing a QR code they requested themselves can also generate the matching code. Authority to create and activate the enrollment must be independently verified beforehand.
 
-Không xóa yếu tố cũ ngay khi bắt đầu hiển thị QR nếu điều đó để lại tài khoản ở trạng thái không có MFA. Khi chuyển đổi bình thường, có thể giữ yếu tố cũ theo chính sách cho đến lúc yếu tố mới được xác nhận, rồi chuyển trạng thái nhất quán. Nếu yếu tố cũ đã bị đình chỉ có căn cứ vì nghi lộ, hệ thống vẫn phải giữ yêu cầu xác thực thích hợp thay vì tự hạ tài khoản xuống chỉ còn mật khẩu.
+Do not delete the old factor immediately upon displaying the QR code if doing so leaves the account without MFA. During a normal transfer, the old factor can be kept per policy until the new factor is confirmed, then transitioned consistently. If the old factor was already suspended with cause due to suspected compromise, the system must still enforce appropriate authentication requirements rather than downgrading the account to password-only.
 
-Nếu sinh lại QR với khóa mới, dữ liệu đăng ký chờ trước đó phải bị vô hiệu hóa. Không cho mỗi lần sinh lại một tập ngân sách thử mới không giới hạn.
+If a QR code is regenerated with a new key, the previous pending enrollment data must be invalidated. Do not grant a fresh unlimited attempt budget on every regeneration.
 
-## 9. Xác nhận và thay yếu tố theo cơ chế nguyên tử
+## 9. Confirming and Replacing the Factor Atomically
 
-Endpoint xác nhận phải kiểm tra cả quyền thay yếu tố lẫn OTP mới. Chỉ kiểm tra TOTP đúng là chưa đủ.
+The confirmation endpoint must check both the factor replacement grant and the new OTP. Checking that the TOTP is valid alone is insufficient.
 
-Mã giả dưới đây mô tả hợp đồng xử lý, không phải chương trình triển khai hoàn chỉnh:
+The pseudocode below describes the processing contract, not a complete implementation:
 
 ```text
 confirmReplacement(request):
@@ -238,94 +238,94 @@ confirmReplacement(request):
     return replacementCompletedReceipt()
 ```
 
-Những thuộc tính cần được đảm bảo:
+Properties that must be guaranteed:
 
-- Hai request đồng thời không cùng tiêu thụ một quyền khôi phục hoặc cùng kích hoạt hai đăng ký ngoài chính sách.
-- Lượt xác minh sai vẫn được lưu; không dùng ngoại lệ làm transaction tự rollback bộ đếm.
-- Nếu cập nhật thất bại, không trả thành công và không để xuất hiện kết quả nửa chừng như yếu tố cũ bị xóa nhưng yếu tố mới chưa hoạt động.
-- Yếu tố bị thu hồi đúng là yếu tố được phép thay; không tùy tiện xóa các khóa bảo mật hoặc passkey còn khỏe mạnh khác.
-- Request lặp cùng thao tác trả lại kết quả thích hợp, không tạo thêm yếu tố hay quyền mới. Cùng khóa idempotency nhưng thay nội dung phải bị từ chối.
+- Two concurrent requests cannot both consume the same recovery grant or both activate two enrollments outside policy.
+- Failed verification attempts are still persisted; do not use exceptions that cause the transaction to roll back the attempt counter.
+- If the update fails, do not return success and do not leave a half-applied outcome such as the old factor deleted while the new factor is inactive.
+- The revoked factor is strictly the one authorized for replacement; do not arbitrarily delete other healthy security keys or passkeys.
+- Repeated requests for the same operation return the appropriate result without creating new factors or grants. Reusing the same idempotency key with altered payload must be rejected.
 
-Trạng thái chống dùng lại TOTP cần được xem xét ở phạm vi thông tin xác thực và các endpoint có liên quan. Nếu lưu bước thời gian đã chấp nhận, cập nhật đó phải nhất quán để một mã không được tái sử dụng trái chính sách ở request đồng thời hoặc endpoint khác. Không cho rằng mã tự đổi theo thời gian đã giải quyết toàn bộ replay trong bước thời gian hiện tại.
+TOTP replay-prevention state must be considered across the credential scope and related endpoints. If storing the accepted time step, that update must be consistent so a code cannot be reused against policy on a concurrent request or another endpoint. Do not assume that time-changing codes automatically solve all replay within the current time step.
 
-Đối với thông báo hoặc thu hồi session ở hệ thống bên ngoài, outbox hỗ trợ thực thi và đối soát sau transaction. Nó không biến mọi tác dụng bên ngoài thành một transaction cục bộ duy nhất. Khi kho trạng thái quyền hoặc ngân sách lỗi, không bỏ qua kiểm tra để “giúp người dùng vào trước”.
+For notifications or session revocation on external systems, an outbox supports execution and reconciliation after the transaction. It does not turn all external side effects into a single local transaction. When the grant or budget state store fails, do not skip checks to "help the user get in first."
 
-## 10. Thu hồi yếu tố cũ, session và phương án dự phòng
+## 10. Revoking Old Factors, Sessions, and Backup Options
 
-Khi thay khóa TOTP do nguy cơ lộ hoặc mất quyền kiểm soát thiết bị, cần vô hiệu hóa đăng ký dùng khóa cũ. Nếu sau này ứng dụng cũ được khôi phục từ bản sao lưu, mã của nó vẫn phải bị từ chối vì đăng ký đó đã bị thu hồi.
+When replacing a TOTP key due to exposure risk or loss of device control, the enrollment using the old key must be invalidated. If the old app is later restored from a backup, its codes must still be rejected because that enrollment has been revoked.
 
-Với đăng ký nhận thông báo xác nhận, cần xử lý khóa hoặc đăng ký thiết bị tương ứng, không chỉ xóa tên hiển thị. Với một thiết bị chứa nhiều loại yếu tố, việc thu hồi TOTP không tự thu hồi passkey, session hoặc đăng ký khác trên cùng thiết bị; phải đánh giá từng loại theo bằng chứng và phạm vi hành động được phép.
+For push notification enrollments, the corresponding device key or registration must be handled, not just deleting a display name. For a device holding multiple factor types, revoking TOTP does not automatically revoke passkeys, sessions, or other registrations on the same device; each type must be evaluated according to evidence and permitted action scope.
 
-Sau khôi phục, chính sách session có thể yêu cầu:
+After recovery, session policy may require:
 
-- Thu hồi session hoặc refresh token của thiết bị mất và các phiên nghi bị lộ.
-- Yêu cầu xác thực lại bằng yếu tố mới trước hành động nhạy cảm.
-- Vô hiệu hóa quyền khôi phục hoặc đăng ký chờ còn mâu thuẫn với trạng thái mới.
-- Thay bộ mã dự phòng nếu bộ cũ có nguy cơ đã bị truy cập, hoặc theo chính sách cấp lại của sản phẩm.
+- Revoking sessions or refresh tokens of the lost device and any sessions suspected of compromise.
+- Requiring re-authentication with the new factor before sensitive actions.
+- Invalidating recovery grants or pending enrollments that conflict with the new state.
+- Replacing the backup code set if the old set may have been accessed, or per product re-issuance policy.
 
-Tăng `authVersion` chỉ hỗ trợ thu hồi nếu các nơi sử dụng session hoặc token thực sự kiểm tra phiên bản theo thiết kế. Một access token tự chứa được chấp nhận hoàn toàn ngoại tuyến không tự hết hiệu lực ngay vì một số trong cơ sở dữ liệu vừa tăng. Cần xác định rõ cơ chế kiểm tra, thời hạn token và khoảng trễ thực thi được chấp nhận.
+Incrementing `authVersion` only supports revocation if places using sessions or tokens actually check the version by design. A self-contained access token accepted completely offline does not automatically expire immediately just because a number in the database incremented. The checking mechanism, token lifetime, and acceptable enforcement latency must be clearly defined.
 
-Nếu cấp bộ mã dự phòng mới, phải làm rõ bộ cũ còn hiệu lực hay bị thay thế; trong thiết kế thay thế, chỉ duy trì một bộ có hiệu lực theo chính sách và cập nhật nhất quán. Không gửi toàn bộ seed TOTP hoặc mã dự phòng qua email như một bước hoàn tất mặc định.
+If issuing a new set of backup codes, make clear whether the old set remains valid or is replaced; in a replacement design, maintain only one valid set per policy and update consistently. Do not send the entire TOTP seed or backup codes via email as a default completion step.
 
-Thông báo qua kênh đã đăng ký thích hợp giúp người dùng phát hiện việc thay đổi trái phép. Không chỉ gửi thông báo tới một kênh mới được thêm trong cùng tiến trình. Thông báo không chứa seed, OTP, mã dự phòng hoặc token khôi phục đầy đủ.
+Notifications via appropriate registered channels help users detect unauthorized changes. Do not send notifications solely to a channel newly added within the same process. Notifications must not contain seeds, OTPs, backup codes, or full recovery tokens.
 
-## 11. Chống lạm dụng mà không gây khóa tài khoản tùy ý
+## 11. Preventing Abuse Without Arbitrary Account Lockouts
 
-Một kẻ tấn công biết email có thể liên tục mở luồng, thử mã dự phòng, gửi yêu cầu hỗ trợ hoặc làm cạn hạn mức. Các kiểm soát cần bao phủ cả xác minh bằng chứng, cấp quyền và đăng ký yếu tố mới.
+An attacker who knows an email address can repeatedly open flows, guess backup codes, submit support requests, or exhaust quotas. Controls must cover evidence verification, grant issuance, and new factor enrollment.
 
-Các phạm vi thường cần quản lý gồm tài khoản, loại bằng chứng, luồng, nguồn yêu cầu và toàn dịch vụ. Ngân sách theo tài khoản phải tồn tại qua việc đổi trình duyệt, mở luồng mới hoặc chọn một nhánh khác có cùng mục tiêu chiếm tài khoản.
+Scopes that typically need management include account, evidence type, flow, request source, and service-wide. Account-scoped budgets must persist across browser switches, new flow openings, or choosing another branch targeting the same account takeover.
 
-Có thể áp dụng một ngân sách minh họa là 5 phép kiểm tra OTP đăng ký trong một luồng, cùng các giới hạn cộng dồn theo tài khoản. Thời hạn và số lượt cần được chọn phù hợp; không áp dụng máy móc cùng một quy tắc cho OTP ngắn và mã khôi phục entropy cao.
+An illustrative budget of 5 enrollment OTP checks per flow can be applied, alongside cumulative account-level limits. Lifetimes and attempt counts must be chosen appropriately; do not mechanically apply the same rule to short OTPs and high-entropy recovery codes.
 
-Bắt đầu lại đăng ký chờ, đổi QR hoặc gửi lại request không được reset các giới hạn có phạm vi lớn hơn. Lưu trạng thái phía máy chủ; số đếm hoặc nút bị khóa ở frontend chỉ phục vụ trải nghiệm.
+Restarting a pending enrollment, rotating QR codes, or resending requests must not reset broader-scoped limits. Store state server-side; counters or disabled buttons on the frontend are for user experience only.
 
-Phản hồi công khai cần hạn chế lộ tài khoản có tồn tại, có bật TOTP hay có bao nhiêu mã dự phòng. Sau khi có ngữ cảnh đủ tin cậy, giao diện có thể đưa hướng dẫn cụ thể hơn. Cũng cần xem xét thời gian xử lý, mã lỗi và hành vi gửi thông báo để tránh dò tài khoản chỉ qua những kênh khác.
+Public responses must limit disclosing whether an account exists, whether TOTP is enabled, or how many backup codes remain. Once a sufficiently trusted context is established, the UI can provide more specific guidance. Processing timing, error codes, and notification behavior should also be considered to avoid account enumeration via side channels.
 
-Không thu hồi mọi session hoặc tắt yếu tố hợp lệ chỉ vì có một loạt yêu cầu thất bại chưa được xác minh. Phản ứng nên giới hạn đúng hoạt động bị lạm dụng và có đường xử lý cho người dùng có quyền.
+Do not revoke all sessions or disable valid factors merely because a series of unverified failed requests occurred. Responses should rate-limit the abused activity specifically while preserving a path for the authorized user.
 
-## 12. Khi cần hỗ trợ và xác minh danh tính
+## 12. When Support and Identity Verification Are Required
 
-Nếu không còn yếu tố khác, mã dự phòng hay kênh đáp ứng chính sách, người dùng có thể phải qua quy trình hỗ trợ được thiết kế cho sản phẩm. Nhân viên cần tiêu chí bằng chứng, phân quyền thao tác, lưu vết quyết định và cơ chế tăng mức xem xét cho tài khoản nhạy cảm.
+If no other factor, backup code, or policy-compliant channel remains, the user may need to go through a product-designed support workflow. Staff need evidence criteria, action authorization separation, decision audit trails, and elevated review mechanisms for sensitive accounts.
 
-Những dữ kiện dễ biết hoặc dễ lấy từ rò rỉ, như tên, ngày sinh hoặc vài hoạt động công khai, không nên tự đủ để bỏ MFA. Sự khẩn cấp, giọng nói thuyết phục hoặc ảnh chụp màn hình do bên yêu cầu cung cấp cũng không thay thế được bằng chứng phù hợp.
+Easily known or leak-obtainable facts, such as name, date of birth, or a few public activities, should not by themselves be sufficient to bypass MFA. Urgency, a persuasive voice, or screenshots provided by the claimant also do not substitute for proper evidence.
 
-Nếu thu thập giấy tờ hoặc dữ liệu nhạy cảm, chỉ thu thập phần cần thiết theo chính sách của dịch vụ và bảo vệ quyền truy cập, lưu giữ, xử lý. Không mặc định mọi ứng dụng cần cùng một quy trình giấy tờ hoặc có khả năng xác minh danh tính pháp lý.
+If collecting identity documents or sensitive data, collect only what is necessary under service policy and protect access, retention, and processing. Do not assume every application needs the same document workflow or has legal identity verification capability.
 
-Một kết quả hợp lệ của quy trình có thể là chưa thể khôi phục do thiếu bằng chứng. Không nên sáng tạo một cửa sau để bảo đảm mọi người yêu cầu đều lấy lại được tài khoản. Người dùng cần được biết các phương án khả dụng và giới hạn của từng phương án.
+A valid outcome of the process may be that recovery is not possible due to insufficient evidence. Do not invent a backdoor to guarantee everyone who asks can regain their account. Users should be informed of available options and the limitations of each.
 
-## 13. Ví dụ xuyên suốt
+## 13. End-to-End Walkthrough Example
 
-Minh đặt lại điện thoại, mất dữ liệu ứng dụng TOTP và không có bản sao lưu dùng được. Minh vẫn nhớ mật khẩu và giữ một mã khôi phục đã cấp trước trong nơi lưu riêng. Giả sử chính sách sản phẩm cho phép kết hợp hai bằng chứng này để thay authenticator đã mất.
+Minh resets his phone, loses his TOTP app data, and has no usable backup. Minh still remembers his password and holds a pre-issued recovery code in a separate storage location. Suppose product policy permits combining these two pieces of evidence to replace the lost authenticator.
 
-1. Minh mở trang chính thức, chọn mất authenticator và bắt đầu luồng `F1` có thời hạn.
-2. Máy chủ xác minh mật khẩu, kiểm tra mã khôi phục còn hiệu lực và tiêu thụ mã theo cơ chế nguyên tử. Quyền tiếp tục được gắn với `F1`.
-3. Sau đánh giá rủi ro, máy chủ cấp quyền chỉ cho thay TOTP cũ `A1`, ghi lại phiên bản an ninh hiện tại của tài khoản.
-4. Máy chủ sinh khóa mới, tạo đăng ký chờ `P1` và hiển thị QR trong ngữ cảnh được bảo vệ. `P1` chưa được coi là yếu tố hoạt động.
-5. Minh quét QR, nhập nhầm một mã rồi nhập đúng mã mới. Lượt sai vẫn được tính; mã đúng được kiểm tra cùng quyền và các thời hạn.
-6. Trong lần cập nhật hoàn tất, hệ thống kích hoạt `A2`, thu hồi `A1`, tiêu thụ quyền và tăng phiên bản an ninh. MFA vẫn là yêu cầu của tài khoản.
-7. Hệ thống thực thi chính sách session, thông báo thay đổi và hướng dẫn Minh chuẩn bị phương án dự phòng phù hợp.
+1. Minh opens the official page, selects lost authenticator, and starts a time-bounded flow `F1`.
+2. The server verifies the password, checks the valid recovery code, and consumes the code atomically. Continuation authority is bound to `F1`.
+3. After risk assessment, the server issues a grant solely for replacing the old TOTP `A1`, recording the account's current security version.
+4. The server generates a new key, creates pending enrollment `P1`, and displays the QR code in a protected context. `P1` is not yet treated as an active factor.
+5. Minh scans the QR code, enters one wrong code, and then enters the correct new code. The failed attempt is still counted; the valid code is verified alongside the grant and deadlines.
+6. In the completion update, the system activates `A2`, revokes `A1`, consumes the grant, and increments the security version. MFA remains an account requirement.
+7. The system enforces session policy, notifies of the change, and guides Minh to prepare appropriate backup methods.
 
-Sau đó, nếu một bản sao lưu cũ được khôi phục và tiếp tục sinh mã từ khóa của `A1`, những mã đó không được dùng để đăng nhập. Nếu một luồng khác đã thay yếu tố trước bước 6, kiểm tra phiên bản phải ngăn quyền cũ tiếp tục áp dụng lên trạng thái mới.
+Afterward, if an old backup is restored and continues generating codes from `A1`'s key, those codes cannot be used to log in. If another flow already replaced the factor before step 6, the version check must prevent the old grant from applying to the new state.
 
-So sánh với trường hợp kẻ tấn công chỉ biết mật khẩu: họ không được tự đăng ký một seed mới rồi dùng OTP từ seed của chính mình để chứng minh quyền sở hữu tài khoản. Việc quét QR và sinh đúng mã chỉ chứng minh họ giữ khóa vừa được cấp, nên việc cấp quyền thay yếu tố trước đó là ranh giới quyết định.
+Contrast this with an attacker who only knows the password: they must not be allowed to enroll a new seed and then use an OTP from their own seed to prove account ownership. Scanning a QR code and generating a valid code only proves they hold the newly issued key, so prior authorization to replace the factor is the decisive boundary.
 
-## 14. Những tình huống cần kiểm chứng khi triển khai
+## 14. Scenarios to Verify During Implementation
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Người dùng chỉ cài lại ứng dụng, chưa khôi phục khóa | Không giả định TOTP cũ đã trở lại |
-| OTP sai do thời gian hoặc chọn nhầm tài khoản | Có hướng dẫn chẩn đoán, không tự tắt MFA |
-| Chỉ có mật khẩu nhưng thiếu bằng chứng cần thiết | Không cấp quyền thay authenticator |
-| Hai request dùng cùng mã khôi phục | Chỉ một quyền tiêu thụ hợp lệ theo thiết kế |
-| Request đăng ký mới không có quyền phù hợp | Không hiển thị seed hoặc kích hoạt yếu tố |
-| Người yêu cầu tự tạo được OTP từ QR mới | Vẫn phải có quyền thay yếu tố đã được xác lập |
-| Đăng ký chờ hết hạn hoặc bị sinh lại | Dữ liệu chờ cũ không còn được kích hoạt |
-| Hai request xác nhận đồng thời | Không kích hoạt trùng hoặc dùng lại cùng quyền |
-| Tài khoản thay đổi yếu tố sau khi cấp quyền | Quyền cũ bị chặn hoặc được đánh giá lại theo chính sách |
-| Transaction thay yếu tố thất bại | Không trả thành công hoặc để tài khoản rơi vào khoảng trống MFA |
-| Khôi phục bản sao lưu chứa seed cũ đã thu hồi | Mã từ seed cũ bị từ chối |
-| Tăng phiên bản an ninh nhưng có access token tự chứa | Hành vi thu hồi đáp ứng cơ chế thực thi đã công bố |
-| Yêu cầu mất ứng dụng từ người chưa xác minh | Không tự đình chỉ mọi yếu tố và session của nạn nhân |
-| Hỗ trợ hoặc log thu nhận dữ liệu xác thực | Không để lộ seed, QR, mã dự phòng hoặc quyền khôi phục |
+| User only reinstalls the app without restoring keys | Do not assume the old TOTP has returned |
+| Wrong OTP due to clock skew or selecting the wrong account | Provide diagnostic guidance; do not automatically disable MFA |
+| Only password provided without required evidence | Do not issue an authenticator replacement grant |
+| Two requests use the same recovery code | At most one valid consumption per design |
+| New enrollment request lacks proper authority | Do not display the seed or activate the factor |
+| Claimant can generate an OTP from the new QR code | Still requires previously established replacement authority |
+| Pending enrollment expires or is regenerated | Old pending data can no longer be activated |
+| Two concurrent confirmation requests | No duplicate activation or reuse of the same grant |
+| Account replaces a factor after grant issuance | Old grant is blocked or re-evaluated per policy |
+| Factor replacement transaction fails | Do not return success or leave the account in an MFA gap |
+| Backup containing a revoked old seed is restored | Codes from the old seed are rejected |
+| Security version incremented while self-contained access tokens exist | Revocation behavior matches the documented enforcement mechanism |
+| Unverified app-loss claim | Do not automatically suspend all of the victim's factors and sessions |
+| Support or logs capture authentication data | Do not leak seeds, QR codes, backup codes, or recovery grants |
 
-Khôi phục sau khi mất authenticator cần giải quyết cả quyền thay yếu tố lẫn vòng đời của khóa. Khi bằng chứng được kiểm tra trước, đăng ký mới được xác nhận đúng và yếu tố cũ được thu hồi nhất quán, người dùng có thể lấy lại khả năng xác thực mà hệ thống vẫn giữ được yêu cầu bảo vệ tài khoản.
+Recovery after authenticator loss must address both factor-replacement authority and key lifecycle. When evidence is verified upfront, the new enrollment is properly confirmed, and the old factor is consistently revoked, users can regain authentication capability while the system preserves account protection requirements.

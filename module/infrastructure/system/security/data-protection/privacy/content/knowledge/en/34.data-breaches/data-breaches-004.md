@@ -1,400 +1,400 @@
-# Cô lập và giảm tác động
+# Containment and impact mitigation
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson objectives and context
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **cô lập sự cố (containment)** và **giảm tác động (impact mitigation)** trong sự cố liên quan đến dữ liệu cá nhân; phân biệt với điều tra, loại bỏ nguyên nhân và khôi phục.
-- Lựa chọn biện pháp cô lập phù hợp với các đường rò rỉ thường gặp: tài khoản bị chiếm quyền, API cấp quyền sai, kho lưu trữ công khai, khóa/token bị lộ, tích hợp bên thứ ba và dữ liệu xuất ra ngoài.
-- Cân nhắc giữa **dừng rò rỉ nhanh**, **bảo toàn chứng cứ**, **duy trì dịch vụ thiết yếu** và **không làm tăng tác hại đối với chủ thể dữ liệu**.
-- Khoanh vùng hệ thống, loại dữ liệu, tài khoản và đối tượng bị ảnh hưởng bằng chứng cứ, đồng thời ghi rõ các phần chưa xác minh.
-- Phối hợp kỹ thuật, an ninh, pháp chế/quyền riêng tư, vận hành, đối tác và hỗ trợ người dùng trong cùng một quy trình.
-- Xây dựng phương án hạn chế thiệt hại, phục hồi có kiểm chứng và rút kinh nghiệm theo **Privacy by Design**.
+- Explain **incident containment** and **impact mitigation** in incidents involving personal data, distinguishing them from investigation, eradication, and recovery.
+- Select containment measures suited to common leakage paths: compromised accounts, mis-authorized APIs, public storage, leaked keys/tokens, third-party integrations, and outbound data exports.
+- Balance **stopping leaks quickly**, **preserving evidence**, **maintaining essential services**, and **avoiding additional harm to data subjects**.
+- Scope affected systems, data categories, accounts, and individuals using evidence while clearly documenting unverified parts.
+- Coordinate engineering, security, legal/privacy, operations, partners, and user support within one unified workflow.
+- Build harm-reduction plans, verified recovery, and post-incident lessons grounded in **Privacy by Design**.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bảo vệ quyền riêng tư bao trùm toàn bộ vòng đời dữ liệu cá nhân: từ xác định mục đích, giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động. Khi xuất hiện **sự cố và vi phạm dữ liệu**, những lựa chọn kiến trúc trước đó quyết định việc tổ chức có thể cô lập nhanh đến đâu và chủ thể dữ liệu sẽ chịu tác động gì.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, privacy protection spans the entire personal data lifecycle: from purpose definition and data minimization to transparent notice, data subject rights, sharing governance, retention, deletion, and impact assessments. When **data incidents and breaches** arise, prior architectural decisions determine how quickly an organization can contain the issue and what impacts data subjects will endure.
 
-**Tình huống mở đầu:** dịch vụ hỗ trợ khách hàng có lỗi phân quyền khiến tài khoản thuộc doanh nghiệp A đọc được hồ sơ doanh nghiệp B. Phát hiện đầu tiên là một cảnh báo về số lượng truy vấn bất thường. Hành động ban đầu cần chặn đường truy cập vượt quyền và bảo vệ chứng cứ. Sau đó phải xác minh liệu dữ liệu đã được xem, tải về hoặc chia sẻ chưa, xác định người bị ảnh hưởng và giảm tác hại có thể phát sinh.
+**Opening scenario:** a customer support service suffers an authorization flaw allowing an account belonging to company A to read profiles of company B. The first indicator is an alert on unusual query volume. Initial action must block the unauthorized access path and protect evidence. Afterward, teams must verify whether data was viewed, downloaded, or shared, identify affected individuals, and mitigate potential harm.
 
-> **Nguyên tắc:** cô lập hiệu quả nhằm cắt đường gây hại đang diễn ra. Giảm tác động còn phải xử lý **dữ liệu đã đi ra ngoài**, nguy cơ tiếp tục bị sử dụng và hậu quả đối với con người.
+> **Principle:** effective containment cuts off ongoing harm pathways. Impact mitigation must also address **data that has already left the boundary**, risks of continued use, and consequences for people.
 
-## 2. Hiểu đúng bốn giai đoạn của ứng phó sự cố
+## 2. Understanding the four phases of incident response
 
-| Giai đoạn | Câu hỏi | Kết quả cần đạt |
+| Phase | Question | Target outcome |
 | --- | --- | --- |
-| **Phát hiện và xác định phạm vi ban đầu** | Dấu hiệu gì xảy ra, mức độ tin cậy đến đâu, đường rò rỉ nào đang hoạt động? | Ghi nhận sự kiện, kích hoạt người phụ trách, giả thuyết và mức ưu tiên. |
-| **Cô lập (containment)** | Làm sao ngăn truy cập, thay đổi hoặc truyền dữ liệu trái phép tiếp diễn? | Đường tấn công hoặc đường rò rỉ được chặn/giới hạn, có bằng chứng về hiệu lực. |
-| **Giảm tác động (mitigation)** | Làm gì để giảm hậu quả của dữ liệu có thể đã lộ và bảo vệ người bị ảnh hưởng? | Thu hồi truy cập, xử lý bản sao, hỗ trợ người dùng, phối hợp thông báo và kiểm soát nguy cơ thứ cấp. |
-| **Loại bỏ nguyên nhân và phục hồi (eradication/recovery)** | Làm sao sửa nguyên nhân, khôi phục dịch vụ an toàn và tránh tái diễn? | Lỗ hổng được khắc phục, hệ thống kiểm thử đạt yêu cầu, cơ chế giám sát được củng cố. |
+| **Detection and initial scoping** | What indicators appeared, how reliable are they, which leak paths are active? | Event logged, owners activated, hypotheses and priority established. |
+| **Containment** | How do we stop ongoing unauthorized access, alteration, or transmission? | Attack or leak paths blocked/restricted, with evidence of effectiveness. |
+| **Impact mitigation** | What reduces the consequences of potentially exposed data and protects affected individuals? | Access revoked, copies handled, users supported, notifications coordinated, secondary risks controlled. |
+| **Eradication and recovery** | How do we fix root causes, restore services safely, and prevent recurrence? | Vulnerability patched, system tested satisfactorily, monitoring strengthened. |
 
-Các giai đoạn **có thể diễn ra đồng thời**. Chẳng hạn vừa chặn quyền truy cập công khai, nhóm kỹ thuật vẫn thu thập log; nhóm quyền riêng tư đồng thời đánh giá rủi ro và chuẩn bị liên hệ với bên nhận dữ liệu. Không nên trì hoãn một biện pháp cô lập khẩn cấp chỉ để hoàn tất mọi bước điều tra, nhưng cần ghi lại điều gì đã thay đổi để tránh phá hủy chứng cứ quan trọng.
+Phases **can run concurrently**. For example, while closing public access, engineering still collects logs; privacy simultaneously evaluates risk and prepares to contact data recipients. Never delay emergency containment just to complete every investigative step, but document everything changed to avoid destroying crucial evidence.
 
-### 2.1. Phân biệt sự kiện, sự cố và vi phạm dữ liệu
+### 2.1. Distinguishing event, incident, and data breach
 
-- **Sự kiện bảo mật:** dấu hiệu cần xem xét, ví dụ nhiều request bị từ chối hoặc đăng nhập từ vị trí lạ.
-- **Sự cố bảo mật:** tình huống có hoặc có khả năng ảnh hưởng đến tính bí mật, toàn vẹn hoặc khả dụng của hệ thống/dữ liệu, cần xử lý.
-- **Vi phạm dữ liệu cá nhân:** việc dữ liệu cá nhân bị truy cập, tiết lộ, thay đổi, mất hoặc xử lý trái phép trong một tình huống đáp ứng định nghĩa áp dụng; tiêu chí pháp lý cụ thể tùy quy định liên quan.
+- **Security event:** an indicator needing review, such as multiple denied requests or logins from an unusual location.
+- **Security incident:** a situation affecting or potentially affecting the confidentiality, integrity, or availability of systems/data that requires action.
+- **Personal data breach:** personal data being accessed, disclosed, altered, lost, or processed without authorization in a situation meeting applicable definitions; specific legal criteria depend on relevant regulations.
 
-Một cảnh báo chưa tự chứng minh dữ liệu đã bị lấy đi. Ngược lại, chưa thấy bằng chứng tải về cũng **không đủ chứng minh dữ liệu an toàn** nếu audit log chưa bao phủ mọi đường truy cập. Nhóm ứng phó cần ghi nhận mức độ chắc chắn thay vì kết luận sớm.
+An alert alone does not prove data was stolen. Conversely, seeing no download evidence is **not enough to prove data is safe** if audit logs do not cover every access path. The response team must record certainty levels rather than jumping to early conclusions.
 
-## 3. Mục tiêu và thứ tự ưu tiên khi cô lập
+## 3. Goals and priorities during containment
 
-Trong khủng hoảng, mỗi phút có thể làm tăng phạm vi ảnh hưởng. Tuy nhiên một thao tác vội vàng như xóa log, hủy khóa dùng chung hoặc tắt dịch vụ y tế trọng yếu có thể gây tổn hại bổ sung.
+In a crisis, every minute can expand the scope of impact. Yet hasty actions such as deleting logs, destroying shared keys, or shutting down critical healthcare services can cause additional harm.
 
-Các ưu tiên cần được điều chỉnh theo tình huống:
+Priorities must be adapted to the situation:
 
-1. **Ngăn tác động đang tiếp diễn:** chặn đường đọc/xuất, sửa phạm vi quyền, cô lập nguồn bị xâm nhập, thu hồi phiên/tokens liên quan.
-2. **Bảo vệ con người và dịch vụ quan trọng:** cân nhắc ảnh hưởng của việc ngắt truy cập tới chăm sóc y tế, dịch vụ khẩn cấp, giao dịch hoặc quyền tiếp cận dữ liệu cần thiết.
-3. **Giữ bằng chứng đủ tin cậy:** thu log, trạng thái cấu hình, ảnh chụp dữ liệu kỹ thuật hoặc dấu vết cần thiết theo quy trình an toàn; ghi rõ thao tác thay đổi.
-4. **Giới hạn phạm vi cô lập:** sử dụng quyền, hệ thống, tenant, đối tượng và đường truyền phù hợp, tránh tác động lan rộng khi không cần.
-5. **Xác minh hiệu lực:** sau khi áp dụng biện pháp, chủ động thử đường truy cập từng gây lỗi và giám sát lưu lượng còn bất thường.
-6. **Chuẩn bị xử lý hậu quả:** kiểm tra bản sao đã phát tán, khả năng kẻ tấn công còn giữ dữ liệu và những biện pháp hỗ trợ người bị ảnh hưởng.
+1. **Stop ongoing impact:** block read/export paths, tighten permission scopes, isolate compromised sources, revoke related sessions/tokens.
+2. **Protect people and critical services:** weigh the impact of cutting access on medical care, emergency services, transactions, or essential data access.
+3. **Preserve sufficiently reliable evidence:** capture logs, configuration states, technical snapshots, or needed traces via secure procedures; record all modifications.
+4. **Bound containment scope:** target appropriate permissions, systems, tenants, objects, and channels, avoiding unnecessary collateral disruption.
+5. **Verify effectiveness:** after applying measures, actively probe the previously faulty access path and monitor for remaining abnormal traffic.
+6. **Prepare consequence handling:** check distributed copies, whether attackers still hold data, and supportive measures for affected individuals.
 
-**Không đánh đồng “đã tắt tính năng” với “đã cô lập hoàn toàn”.** Các token đang còn hạn, bản sao cache, export job, queue, webhook, URL chia sẻ, replica và truy cập database trực tiếp có thể vẫn hoạt động.
+**Do not equate "feature disabled" with "fully contained."** Unexpired tokens, caches, export jobs, queues, webhooks, sharing URLs, replicas, and direct database access may continue operating.
 
-## 4. Kích hoạt ứng phó: từ cảnh báo đến hành động
+## 4. Activating response: from alert to action
 
-Một quy trình tốt bắt đầu bằng **sự kiện rõ ràng** và **người chịu trách nhiệm**.
+A sound workflow starts with **a clear event** and **an accountable owner**.
 
-### 4.1. Thông tin ghi nhận ban đầu
+### 4.1. Initial intake fields
 
-| Trường | Ví dụ giá trị | Lưu ý |
+| Field | Example value | Notes |
 | --- | --- | --- |
-| Incident ID | INC-2026-0042 | Liên kết mọi hành động và chứng cứ. |
-| Thời điểm phát hiện | UTC timestamp | Giữ cả thời điểm sự kiện và thời điểm đội ứng phó biết. |
-| Nguồn phát hiện | Cảnh báo API, khách hàng báo, nhà cung cấp | Đánh giá độ tin cậy và giới hạn quan sát. |
-| Dấu hiệu | Nhiều lượt đọc vượt tenant | Không kết luận ngay đã xuất dữ liệu. |
-| Hệ thống | customer-profile API, kho xuất | Liệt kê service, môi trường, bản sao liên quan. |
-| Loại dữ liệu | Hồ sơ liên hệ, lịch sử hỗ trợ | Chỉ ghi danh mục và độ nhạy; tránh chép PII vào ticket. |
-| Đường rò rỉ nghi vấn | API endpoint, tài khoản dịch vụ | Mô tả giả thuyết và biện pháp kiểm chứng. |
-| Người phụ trách | Incident commander và các nhóm | Rõ quyền quyết định các thao tác khẩn cấp. |
-| Trạng thái | Đang xác minh/đang cô lập/đã kiểm chứng | Không dùng “đã xử lý xong” khi còn rủi ro mở. |
+| Incident ID | INC-2026-0042 | Links all actions and evidence. |
+| Detection timestamp | UTC timestamp | Keep both event occurrence time and team awareness time. |
+| Detection source | API alert, customer report, vendor | Assess reliability and visibility limits. |
+| Indicator | Multiple cross-tenant reads | Do not conclude data was exported immediately. |
+| Systems | customer-profile API, export store | List involved services, environments, and copies. |
+| Data categories | Contact profiles, support history | Record categories and sensitivity only; avoid copying PII into tickets. |
+| Suspected leak path | API endpoint, service account | Describe hypothesis and verification steps. |
+| Owners | Incident commander and teams | Clear authority for emergency operations. |
+| Status | Verifying/containing/verified | Avoid "resolved" while open risks remain. |
 
-### 4.2. Triage nhanh theo mức độ tác động
+### 4.2. Rapid impact triage
 
-Đánh giá ban đầu có thể dựa trên bốn chiều:
+Initial evaluation can rest on four dimensions:
 
-- **Khả năng tiếp diễn:** kẻ tấn công còn quyền đọc, sửa, xóa hoặc chia sẻ không?
-- **Độ nhạy dữ liệu:** thông tin liên hệ, tài chính, sức khỏe, sinh trắc, dữ liệu trẻ em, token/secret?
-- **Phạm vi:** một tài khoản, một tenant, nhiều tenant, toàn bộ hệ thống; bao nhiêu dữ liệu đã hoặc có thể bị truy cập?
-- **Nguy cơ gây hại:** chiếm tài khoản, lừa đảo, đánh cắp danh tính, kỳ thị, mất an toàn, cản trở dịch vụ, rủi ro lâu dài.
+- **Likelihood of continuation:** does the attacker still have rights to read, modify, delete, or share?
+- **Data sensitivity:** contact info, financial, health, biometrics, children's data, tokens/secrets?
+- **Scope:** single account, single tenant, multiple tenants, entire system; how much data was or could be accessed?
+- **Potential harm:** account takeover, fraud, identity theft, stigma, safety risk, service disruption, long-term risk.
 
-Mức ưu tiên và thẩm quyền ra quyết định cần dựa trên chính sách sự cố của tổ chức. Tránh dùng một con số đếm bản ghi làm tiêu chí duy nhất: chỉ một hồ sơ sức khỏe hoặc template sinh trắc lộ ra cũng có thể rất nghiêm trọng.
+Priority and decision authority must align with organizational incident policy. Avoid using a record count as the sole criterion: exposing even one health record or biometric template can be very severe.
 
-## 5. Khoanh vùng phạm vi ảnh hưởng
+## 5. Scoping the blast radius
 
-Cô lập đúng đòi hỏi xác định **vùng có thể đã bị ảnh hưởng (blast radius)**. Không nên chỉ xem tài nguyên xuất hiện trong cảnh báo đầu tiên.
+Proper containment requires identifying the **potentially affected blast radius**. Never look only at the resource named in the initial alert.
 
-### 5.1. Xác định các chiều của phạm vi
+### 5.1. Mapping scope dimensions
 
-| Chiều | Câu hỏi |
+| Dimension | Questions |
 | --- | --- |
-| **Danh tính** | Tài khoản nào, phiên nào, principal dịch vụ nào, quyền tạm thời nào? |
-| **Tài nguyên** | Database, object, file, bảng, bản ghi, khóa, bucket hoặc API nào? |
-| **Tenant/đơn vị** | Một khách hàng tổ chức hay nhiều tenant? Có rò chéo tenant không? |
-| **Thời gian** | Thời điểm sớm nhất có thể bị khai thác? Lần cuối chứng minh được an toàn? |
-| **Đường truy cập** | Web, mobile, admin, API, database, cache, export, webhook, partner, backup? |
-| **Dữ liệu** | Danh mục, độ nhạy, thuộc tính định danh, dữ liệu trẻ em/sức khỏe/sinh trắc? |
-| **Bên nhận** | Chỉ nội bộ, đối tác, người dùng khác hay truy cập công khai? |
-| **Sự kiện thực tế** | Chỉ có thể đọc, có log đọc, có bằng chứng tạo file, có bằng chứng tải ra? |
+| **Identities** | Which accounts, sessions, service principals, or temporary permissions? |
+| **Resources** | Which databases, objects, files, tables, records, keys, buckets, or APIs? |
+| **Tenants/units** | One enterprise customer or many tenants? Any cross-tenant leakage? |
+| **Timeframe** | Earliest possible exploitation time? Last time proven safe? |
+| **Access paths** | Web, mobile, admin, API, database, cache, export, webhook, partner, backup? |
+| **Data** | Categories, sensitivity, identifying attributes, children's/health/biometric data? |
+| **Recipients** | Internal only, partner, another user, or public internet access? |
+| **Actual events** | Only readable, read logs present, file creation proven, download proven? |
 
-### 5.2. Dựng sơ đồ luồng dữ liệu
+### 5.2. Drawing the data flow diagram
 
 ~~~mermaid
 flowchart LR
-    A["Người dùng / tài khoản dịch vụ"] --> B["API Gateway"]
-    B --> C["Service nghiệp vụ"]
-    C --> D[("Cơ sở dữ liệu")]
+    A["User / service account"] --> B["API Gateway"]
+    B --> C["Business service"]
+    C --> D[("Database")]
     C --> E["Export job"]
     E --> F[("Object storage")]
-    E --> G["Đối tác / webhook"]
+    E --> G["Partner / webhook"]
     D --> H["Backup / replica"]
     C --> I["Audit log"]
     E --> I
     F --> I
 ~~~
 
-Khi lỗi nằm ở API, biện pháp chặn request ở gateway có thể hữu ích, nhưng file xuất trước đó ở object storage vẫn có thể truy cập được. Khi lỗi nằm ở chia sẻ đối tác, tắt webhook chỉ ngăn lần truyền tiếp theo; bản sao tại đối tác vẫn tồn tại.
+When a flaw resides in an API, blocking requests at the gateway helps, yet previously generated export files in object storage may remain accessible. When a flaw involves partner sharing, disabling webhooks stops only subsequent transmissions; copies at the partner still exist.
 
-### 5.3. Mức độ chắc chắn của bằng chứng
+### 5.3. Evidence certainty levels
 
-Nên phân loại phát hiện:
+Findings should be categorized:
 
-- **Đã xác minh:** có bản ghi đủ tin cậy về request, kết quả và phạm vi, hoặc có xác nhận trực tiếp từ nguồn.
-- **Có khả năng:** dấu hiệu nhất quán nhưng log thiếu một phần hoặc dữ liệu chưa đối soát.
-- **Chưa rõ:** có khoảng thời gian không ghi nhận log, đường truy cập phụ chưa được kiểm tra.
-- **Đã loại trừ trong phạm vi kiểm tra:** đã kiểm tra được những đường cụ thể với bằng chứng có giới hạn rõ.
+- **Verified:** backed by reliable records of request, outcome, and scope, or direct confirmation from the source.
+- **Likely:** consistent indicators, though logs are partly missing or data not yet reconciled.
+- **Unknown:** intervals without log coverage, secondary access paths not yet inspected.
+- **Ruled out within inspected scope:** specific paths checked with clearly bounded evidence.
 
-Ví dụ, một dòng HTTP 200 chỉ chứng minh request được xử lý tới mức được gateway ghi nhận. Để kết luận một file đã được tải xuống, cần đối chiếu log object storage/CDN, trạng thái job và giới hạn của cơ chế logging. Không nên tuyên bố “không có rò rỉ” chỉ vì một nguồn log không hiển thị hoạt động.
+For example, an HTTP 200 line proves only that a request was processed to the extent recorded by the gateway. To conclude a file was downloaded, correlate object storage/CDN logs, job status, and logging limitations. Never declare "no leak" merely because one log source shows no activity.
 
-## 6. Biện pháp cô lập theo đường gây sự cố
+## 6. Containment measures by incident vector
 
-Bảng dưới đây là hướng dẫn lựa chọn; thực thi cần phù hợp kiến trúc, thẩm quyền và rủi ro vận hành thực tế.
+The table below guides selection; execution must suit actual architecture, authority, and operational risk.
 
-| Kịch bản | Cô lập trước mắt | Xác minh tiếp theo |
+| Scenario | Immediate containment | Follow-up verification |
 | --- | --- | --- |
-| **Tài khoản người dùng bị chiếm** | Vô hiệu hóa phiên/refresh token, bắt xác thực lại, khóa tác vụ nhạy cảm nếu cần. | Kiểm tra phiên khác, thiết bị, MFA, API token và hành động đã thực hiện. |
-| **Tài khoản dịch vụ lộ secret** | Thu hồi credential, hạn chế vai trò hoặc khóa workload, cấp credential mới theo quy trình. | Tìm mọi nơi secret được dùng, kiểm log, đánh giá việc sử dụng sai quyền. |
-| **API có BOLA/IDOR hoặc truy cập chéo tenant** | Chặn endpoint/đường quyền nguy hiểm, áp dụng kiểm tra resource-owner/tenant phía server, giới hạn truy cập tạm thời. | Test allow/deny theo tenant và các endpoint/batch/export liên quan. |
-| **Bucket/file công khai nhầm** | Thu hồi public ACL/policy, vô hiệu hóa liên kết chia sẻ có thể, giới hạn CDN hoặc token tải. | Kiểm quyền từng object, cache/CDN, snapshot, presigned URL còn hiệu lực. |
-| **Khóa mã hóa bị nghi lộ** | Thu hồi khả năng dùng khóa/định danh liên quan khi phù hợp, chuyển sang khóa mới; giữ lộ trình giải mã dữ liệu cần thiết. | Xác định KEK/DEK bị ảnh hưởng, dữ liệu nào đã lộ và có cần re-encrypt không. |
-| **Analytics/SDK gửi sai dữ liệu** | Tắt tag, mapping, collector rule hoặc destination; chặn trường nhạy cảm tại nguồn. | Rà toàn bộ event lịch sử, người nhận, cache, log, yêu cầu xóa từ vendor. |
-| **Webhook/đối tác nhận dữ liệu ngoài phạm vi** | Tạm dừng kênh truyền hoặc chỉ cho phép schema tối thiểu. | Xác nhận bản sao đã nhận, sử dụng tiếp, chia sẻ tiếp và quy trình khắc phục. |
-| **Endpoint/host nghi bị xâm nhập** | Cách ly mạng hoặc workload bằng biện pháp phù hợp, bảo vệ credential và tài nguyên mà host có quyền truy cập. | Thu chứng cứ trước thao tác phá hủy, điều tra persistence và lateral movement. |
-| **Tác vụ export đang chạy** | Dừng job, tạm chặn quyền export, thu hồi link phân phối, cách ly output. | Kiểm tra file đã tạo, lượt tải, hệ thống nhận, retry và job lập lịch. |
+| **Compromised user account** | Invalidate sessions/refresh tokens, force re-authentication, lock sensitive operations if needed. | Check other sessions, devices, MFA, API tokens, and actions performed. |
+| **Service account secret leaked** | Revoke credentials, restrict roles or lock workload, issue new credentials per procedure. | Find everywhere the secret was used, inspect logs, assess unauthorized usage. |
+| **API with BOLA/IDOR or cross-tenant access** | Block risky endpoint/permission path, enforce server-side resource-owner/tenant checks, temporarily restrict access. | Test tenant allow/deny behavior and related batch/export endpoints. |
+| **Accidentally public bucket/file** | Revoke public ACL/policy, disable sharing links if possible, restrict CDN or download tokens. | Check per-object permissions, cache/CDN, snapshots, active presigned URLs. |
+| **Suspected compromised encryption key** | Revoke related key usage/identities as appropriate, rotate to new key; preserve decryption path for legitimate data. | Identify affected KEK/DEK, exposed data, and whether re-encryption is required. |
+| **Analytics/SDK sending wrong data** | Disable offending tags, mappings, collector rules, or destinations; block sensitive fields at source. | Audit historical events, recipients, caches, logs; request deletion from vendor. |
+| **Webhook/partner receiving out-of-scope data** | Pause transmission channel or enforce minimal allowlisted schema. | Confirm received copies, onward use, onward sharing, and remediation steps. |
+| **Suspected compromised endpoint/host** | Isolate network or workload appropriately; protect credentials and resources reachable by the host. | Capture evidence before destructive steps; investigate persistence and lateral movement. |
+| **Active export job** | Stop job, temporarily block export rights, revoke distribution links, quarantine output. | Check generated files, download counts, receiving systems, retries, and scheduled jobs. |
 
-**Chọn phạm vi hẹp nhất đủ an toàn** khi có thể. Nhưng nếu bằng chứng cho thấy secret quản trị chung bị lộ hoặc lỗ hổng có thể ảnh hưởng toàn nền tảng, chỉ chặn một tenant có thể không đủ.
+**Choose the narrowest safely sufficient scope** when possible. However, if evidence indicates a shared admin secret leaked or a platform-wide flaw exists, blocking a single tenant may be inadequate.
 
-## 7. Các hành động cô lập cụ thể và rủi ro của chúng
+## 7. Specific containment actions and their risks
 
-### 7.1. Thu hồi token, phiên và quyền truy cập
+### 7.1. Revoking tokens, sessions, and access rights
 
-Khi tài khoản có quyền truy cập dữ liệu bị chiếm:
+When an account with data access is compromised:
 
-1. Xác định các phiên, API key, refresh token, access token, service principal và quyền được ủy quyền liên quan.
-2. Hủy phiên hoặc thu hồi credential tại điểm xác thực/ủy quyền; nếu token tự chứa còn hiệu lực, kiểm tra cơ chế từ chối như revocation list, giới hạn thời gian sống hoặc thay đổi khóa theo chiến lược phù hợp.
-3. Kiểm tra permission cache, API gateway, ứng dụng mobile, dịch vụ nền và phiên đã kết nối.
-4. Bắt đăng nhập/xác thực lại hoặc thay thông tin xác thực khi phù hợp, đồng thời bảo vệ kênh khôi phục tài khoản.
-5. Giám sát nỗ lực sử dụng credential cũ và các tài khoản có liên quan.
+1. Identify related sessions, API keys, refresh tokens, access tokens, service principals, and delegated permissions.
+2. Terminate sessions or revoke credentials at the auth/authz authority; if self-contained tokens remain valid, apply denial mechanisms such as revocation lists, short lifetimes, or key rotation per appropriate strategy.
+3. Check permission caches, API gateways, mobile apps, background services, and connected sessions.
+4. Require re-login/re-authentication or credential rotation as appropriate while securing account recovery channels.
+5. Monitor attempts to use old credentials and related accounts.
 
-**Đổi mật khẩu không luôn thu hồi mọi access token.** Ngược lại, xoay khóa ký token dùng chung có thể làm vô hiệu hóa nhiều phiên hợp lệ và ảnh hưởng dịch vụ; cần lựa chọn theo mức nguy cấp và kiến trúc.
+**Changing a password does not always revoke all active access tokens.** Conversely, rotating a shared signing key may invalidate many legitimate sessions and disrupt services; choose based on urgency and architecture.
 
-### 7.2. Cô lập kết nối và dịch vụ
+### 7.2. Isolating connectivity and services
 
-Có thể áp dụng WAF/API gateway rule, network policy, firewall, feature flag phía server, danh sách cho phép client hoặc giới hạn truy cập tạm thời. Nhưng:
+WAF/API gateway rules, network policies, firewalls, server-side feature flags, client allowlists, or temporary access restrictions may be applied. However:
 
-- WAF theo địa chỉ IP có thể bị né qua proxy và có thể chặn người dùng hợp lệ.
-- Rate limit làm giảm tốc độ trích xuất nhưng **không sửa lỗ hổng phân quyền**.
-- Tắt UI không ngăn được client gọi trực tiếp API.
-- Chặn một region/CDN không bảo đảm cache hoặc object origin đã được bảo vệ.
-- Ngắt mạng máy chủ có thể làm mất chứng cứ trong bộ nhớ hoặc gây gián đoạn nghiệp vụ; cần cân nhắc phương án cách ly phù hợp.
+- IP-based WAF rules can be bypassed via proxies and may block legitimate users.
+- Rate limiting slows extraction but **does not fix authorization flaws**.
+- Disabling UI elements does not stop clients from calling APIs directly.
+- Blocking one region/CDN does not guarantee caches or object origins are protected.
+- Severing server network access can lose volatile memory evidence or disrupt operations; select an appropriate isolation approach.
 
-### 7.3. Cách ly dữ liệu và khóa
+### 7.3. Quarantining data and keys
 
-Khi dữ liệu đã nằm ở một nơi truy cập sai, cần kiểm soát:
+When data resides in an improperly accessible location, control:
 
-- Quyền đọc/ghi và quyền export tại nguồn và các bản sao.
-- Chính sách chia sẻ công khai, signed URL, CDN cache, search index.
-- Key usage/unwrap/decrypt permissions, các bản DEK/KEK và secret liên quan.
-- Backup/snapshot và đường khôi phục có thể đưa quyền lỗi quay lại.
-- Data warehouse hoặc môi trường thử nghiệm chứa bản sao dữ liệu thật.
+- Read/write and export permissions at the source and copies.
+- Public sharing policies, signed URLs, CDN caches, search indexes.
+- Key usage/unwrap/decrypt permissions, related DEKs/KEKs, and secrets.
+- Backups/snapshots and restore paths that could reintroduce flawed permissions.
+- Data warehouses or test environments containing copies of real data.
 
-**Hủy một khóa mã hóa đang được dùng chung không phải cách mặc định để cô lập.** Việc này có thể làm mất khả năng phục hồi dữ liệu hợp lệ hoặc ảnh hưởng tenant không liên quan. Nếu đã có plaintext bị sao chép, việc hủy khóa cũng không làm dữ liệu đó biến mất.
+**Destroying a shared encryption key is not a default containment measure.** It can make legitimate data unrecoverable or impact unrelated tenants. If plaintext was already copied, destroying keys will not make that copy vanish.
 
-## 8. Bảo toàn chứng cứ khi xử lý khẩn cấp
+## 8. Preserving evidence during emergency handling
 
-Cô lập và điều tra thường có căng thẳng: thay đổi cấu hình có thể làm mất trạng thái ban đầu, còn giữ nguyên hệ thống quá lâu có thể tiếp tục gây hại.
+Containment and investigation often create tension: configuration changes can overwrite initial state, whereas leaving systems untouched too long allows ongoing harm.
 
-### 8.1. Bằng chứng nên cân nhắc thu thập
+### 8.1. Evidence to consider collecting
 
-| Loại | Ví dụ | Lưu ý riêng tư |
+| Category | Examples | Privacy notes |
 | --- | --- | --- |
-| Log xác thực | Session, token reference, login, thay đổi quyền | Không ghi raw token hay secret vào ticket. |
-| Log API/ứng dụng | Actor, resource, tenant, quyết định ALLOW/DENY, kết quả | Ưu tiên metadata, không copy response chứa hồ sơ. |
-| Audit DB/storage | Truy vấn, hoạt động export, object download, thay policy | Kiểm đường truy cập thiếu log và độ trễ gửi log. |
-| Cấu hình | IAM, bucket policy, gateway rule, tag manager, feature flag | Lưu phiên bản và thời điểm, bảo vệ thông tin nội bộ nhạy cảm. |
-| Trạng thái hệ thống | Snapshot phù hợp, process/network metadata, job/queue | Tránh làm thay đổi chứng cứ hoặc tạo thêm bản sao PII tùy tiện. |
-| Bằng chứng đối tác | Thời điểm nhận, sự kiện truyền, xác nhận tạm dừng/xóa | Quản lý trao đổi và giới hạn dữ liệu theo thỏa thuận. |
+| Auth logs | Sessions, token references, logins, permission changes | Never paste raw tokens or secrets into tickets. |
+| API/app logs | Actor, resource, tenant, ALLOW/DENY decision, outcome | Prefer metadata; do not copy responses containing profiles. |
+| DB/storage audits | Queries, exports, object downloads, policy changes | Check access paths lacking logs and log ingestion lag. |
+| Configurations | IAM, bucket policies, gateway rules, tag managers, feature flags | Save versions and timestamps; protect sensitive internal details. |
+| System state | Appropriate snapshots, process/network metadata, jobs/queues | Avoid altering evidence or casually creating extra PII copies. |
+| Partner evidence | Receipt timestamps, transfer events, pause/deletion confirmations | Govern exchanges and minimize data per agreement. |
 
-### 8.2. Quy trình bảo toàn tối thiểu
+### 8.2. Minimum preservation workflow
 
-1. Tạo incident ID và ghi thời điểm **quan sát, phát hiện, ra quyết định, thực hiện**.
-2. Xác định ai có quyền thu chứng cứ và ai phê duyệt thao tác cô lập.
-3. Thu snapshot/log phù hợp với độ cấp bách; đặt phạm vi dữ liệu và quyền truy cập hạn chế.
-4. Ghi nhận nguồn, người thu, cách trích xuất, thời điểm, checksum/hash nếu phù hợp, vị trí lưu và lịch sử bàn giao.
-5. Khi thay đổi token/quyền/cấu hình, ghi **trạng thái trước–sau** bằng metadata đủ kiểm tra và kết quả thử nghiệm.
-6. Bảo vệ kho chứng cứ, xác định thời hạn lưu, chính sách legal hold hoặc ngoại lệ cần thiết theo quy định áp dụng.
-7. Tránh đưa bản chụp hồ sơ người bị ảnh hưởng lên chat công cộng, ticket phổ biến hoặc laptop cá nhân.
+1. Create an incident ID and log **observation, detection, decision, and execution** timestamps.
+2. Identify who is authorized to collect evidence and who approves containment actions.
+3. Capture snapshots/logs appropriate to urgency; apply strict data scope and restricted access.
+4. Record source, collector, extraction method, timestamp, checksum/hash where appropriate, storage location, and custody history.
+5. When changing tokens/permissions/configs, record **before-and-after states** using verifiable metadata and test outcomes.
+6. Secure the evidence vault and establish retention limits, legal holds, or exceptions per applicable rules.
+7. Avoid putting captures of affected user profiles into public chats, general tickets, or personal laptops.
 
-**Không xóa log để “dọn dấu vết dữ liệu nhạy cảm”.** Nếu log đang chứa PII, cần cô lập quyền truy cập, hạn chế sao chép và xử lý theo quy trình chứng cứ/retention; việc xóa vội vàng có thể làm mất khả năng điều tra và gây mâu thuẫn với nghĩa vụ bảo toàn liên quan.
+**Do not delete logs to "clean up sensitive data traces."** If logs contain PII, isolate access permissions, restrict copying, and handle under evidence/retention policies; hasty deletion destroys investigative capability and conflicts with preservation duties.
 
-## 9. Thiết kế cơ chế cô lập an toàn từ trước
+## 9. Designing safe containment mechanisms upfront
 
-Các quyết định Privacy by Design giúp giảm thiểu phạm vi thiệt hại ngay cả trước khi sự cố xuất hiện.
+Privacy by Design decisions minimize blast radius even before an incident occurs.
 
-### 9.1. Chia ranh giới quyền và dữ liệu
+### 9.1. Establishing permission and data boundaries
 
-- **Phân tách tenant:** kiểm tra tenant ở mọi truy vấn, truy cập đối tượng và export; đừng dựa vào ID do client tự gửi.
-- **Quyền tối thiểu:** ứng dụng hoặc nhân viên chỉ được đọc những trường/phạm vi cần cho mục đích.
-- **Tách khóa/định danh dịch vụ:** tránh một secret có quyền giải mã hoặc trích xuất toàn bộ dữ liệu.
-- **Projection giảm dữ liệu:** API không trả mọi trường của hồ sơ chỉ vì chúng tồn tại trong database.
-- **Giới hạn export:** xác thực mục đích, phê duyệt, số lượng, tốc độ, người nhận và TTL file khi cần.
-- **Giới hạn chia sẻ:** webhook/analytics chỉ nhận schema đã phê duyệt, có khả năng tắt đường truyền độc lập.
-- **Phân vùng thời gian:** raw events, cache, signed URL và dữ liệu tạm có thời hạn phù hợp.
+- **Tenant isolation:** enforce tenant checks on every query, object access, and export; never trust client-supplied IDs.
+- **Least privilege:** apps or staff may read only the fields/scope required for the purpose.
+- **Separate keys/service identities:** avoid a single secret able to decrypt or extract all data.
+- **Data-minimizing projections:** APIs should not return every profile column simply because it exists in the database.
+- **Export limits:** validate purpose, approvals, volume, rate, recipients, and file TTLs when needed.
+- **Sharing limits:** webhooks/analytics receive only approved schemas, with independent transmission kill switches.
+- **Time partitioning:** raw events, caches, signed URLs, and temporary data carry appropriate TTLs.
 
-### 9.2. Các “công tắc” cô lập hữu ích
+### 9.2. Useful containment "kill switches"
 
-Một hệ thống có thể chuẩn bị:
+A system can prepare:
 
-| Cơ chế | Hiệu quả khi sự cố | Điều kiện triển khai |
+| Mechanism | Effect during incident | Implementation conditions |
 | --- | --- | --- |
-| Disable export theo tenant hoặc endpoint | Dừng đường trích xuất nhiều bản ghi | Server thực thi, lưu audit, có người chịu trách nhiệm bật lại. |
-| Thu hồi toàn bộ phiên của một principal | Giảm lạm dụng danh tính đã bị chiếm | Xử lý cả token tự chứa và phiên cached. |
-| Chặn chia sẻ ngoài tổ chức | Dừng thêm luồng truyền cho đối tác | Không làm hỏng dịch vụ thiết yếu nếu không có phương án. |
-| Quarantine dataset/object | Ngăn truy cập hoặc tải thêm | Giữ metadata và chứng cứ, xử lý cache/link. |
-| Khóa quyền nhạy cảm tạm thời | Hạn chế thay đổi IAM và xuất dữ liệu | Cần tài khoản điều tra khẩn cấp có kiểm soát. |
-| Điều chỉnh policy theo mục đích | Dừng mục đích phân tích/quảng cáo riêng | Không chặn nhầm xử lý thực sự thiết yếu. |
+| Disable export per tenant or endpoint | Halts bulk record extraction paths | Server-enforced, audited, designated owner to re-enable. |
+| Revoke all sessions for a principal | Curbs abuse of compromised identities | Covers both self-contained tokens and cached sessions. |
+| Block external sharing | Stops further outbound partner transmissions | Does not break critical services without fallback. |
+| Quarantine dataset/object | Prevents further reads or downloads | Preserves metadata and evidence; handles caches/links. |
+| Temporarily lock sensitive privileges | Restricts IAM changes and data exports | Requires controlled emergency investigation account. |
+| Adjust policy by purpose | Stops analytics/ad purposes independently | Avoids blocking genuinely essential processing. |
 
-Một **feature flag chỉ ở giao diện** thường chưa đủ: API, worker, job nền, queue, webhook và bên nhận phải thực thi chính sách của mình. Sau khi bật chế độ cô lập, cần thử các đường gọi trực tiếp và theo dõi sự kiện còn tiếp diễn.
+A **UI-only feature flag** is usually insufficient: APIs, workers, background jobs, queues, webhooks, and recipients must enforce their own policies. After enabling containment mode, test direct call paths and monitor for continuing events.
 
-## 10. Giảm tác động đối với dữ liệu đã bị tiết lộ
+## 10. Impact mitigation for already-disclosed data
 
-Đây là phần dễ bị bỏ sót: ngăn đường rò rỉ **trong tương lai** không tự thu hồi dữ liệu đã được tải hoặc chia sẻ.
+This area is easily overlooked: blocking **future** leakage paths does not retrieve data already downloaded or shared.
 
-### 10.1. Những biện pháp có thể giảm thiệt hại
+### 10.1. Measures that can reduce harm
 
-| Dữ liệu bị ảnh hưởng | Biện pháp cân nhắc | Giới hạn |
+| Affected data | Measures to consider | Limitations |
 | --- | --- | --- |
-| Mật khẩu, phiên, token, API key | Thu hồi, làm mới và yêu cầu xác thực lại khi cần | Không thể thu hồi dữ liệu khác đã bị truy cập bằng credential cũ. |
-| Liên kết tải xuống | Vô hiệu hóa link/URL, thay quyền object, làm sạch cache theo khả năng | Bản file đã tải vẫn tồn tại. |
-| Thông tin liên hệ | Cảnh báo nguy cơ giả mạo, hạn chế lừa đảo, tăng kiểm soát xác minh tài khoản | Không thể thay đổi email/số điện thoại của mọi người tùy tiện. |
-| Dữ liệu thanh toán | Phối hợp đơn vị thanh toán và bộ phận gian lận, áp dụng bảo vệ phù hợp | Tùy dữ liệu lộ và vai trò của các bên. |
-| Hồ sơ sức khỏe | Hạn chế truy cập tiếp, quản lý người nhận, bảo mật trao đổi và hỗ trợ riêng tư | Không thu hồi được kiến thức đã bị người khác biết. |
-| Sinh trắc học | Vô hiệu hóa kênh xác thực bị ảnh hưởng, xem xét cơ chế khác và chống sử dụng lại mẫu | Không “đổi khuôn mặt/vân tay” như mật khẩu. |
-| Dữ liệu trẻ em | Ưu tiên bảo vệ, điều chỉnh kênh liên hệ với người đại diện và quyền của trẻ | Tránh thông báo lộ thông tin nhạy cảm cho người không có quyền. |
-| Dữ liệu gửi nhầm đối tác | Ngừng gửi, yêu cầu cô lập/xóa, xác nhận xử lý và bên nhận tiếp theo | Một lời hứa xóa không tự chứng minh mọi bản sao đã bị xử lý. |
+| Passwords, sessions, tokens, API keys | Revoke, rotate, and require re-authentication as needed | Cannot undo access to other data already fetched via old credentials. |
+| Download links | Invalidate links/URLs, alter object permissions, purge caches where feasible | Previously downloaded files still exist. |
+| Contact info | Warn of impersonation risk, curb phishing, tighten account verification controls | Cannot arbitrarily change everyone's email/phone number. |
+| Payment data | Coordinate with payment processors and fraud teams, apply suitable protections | Depends on exposed fields and party roles. |
+| Health records | Restrict further access, manage recipients, secure communications, provide privacy support | Cannot erase knowledge already seen by others. |
+| Biometrics | Disable affected authentication channel, review alternatives, prevent template reuse | Cannot "change a face/fingerprint" like a password. |
+| Children's data | Prioritize protection, tailor channels to guardians and child rights | Avoid disclosing sensitive details to unauthorized parties. |
+| Data mis-sent to partner | Halt sending, request isolation/deletion, confirm handling and onward recipients | A deletion promise alone does not prove every copy was handled. |
 
-**Không hứa “đã xóa hết” nếu không thể kiểm chứng.** Với dữ liệu đã công khai hoặc bị bên thứ ba sao chép, tổ chức cần mô tả những gì mình kiểm soát được, bước đã làm và rủi ro còn lại.
+**Never promise "everything was deleted" unless verifiable.** For data made public or copied by third parties, describe what the organization controls, steps taken, and residual risk.
 
-### 10.2. Kiểm tra bản sao và người nhận thứ cấp
+### 10.2. Checking copies and secondary recipients
 
-Danh sách cần kiểm tra gồm:
+Checklist of locations to inspect:
 
-- File xuất, báo cáo, email đính kèm, kho chia sẻ và máy người nhận.
-- Object storage/CDN, signed URL, cache trình duyệt, edge cache.
-- Kho dữ liệu phân tích, các sự kiện telemetry, replay/session recording.
-- Nhà cung cấp SDK, processor, subprocessor và đối tác tiếp nhận.
-- Queue, dead-letter queue, dữ liệu retry, log và snapshot.
-- Backup và đường restore có thể đưa cấu hình hoặc dữ liệu sai quay lại.
+- Export files, reports, email attachments, shared drives, and recipient machines.
+- Object storage/CDNs, signed URLs, browser caches, edge caches.
+- Analytics warehouses, telemetry events, session replays/recordings.
+- SDK vendors, processors, subprocessors, and receiving partners.
+- Queues, dead-letter queues, retry payloads, logs, and snapshots.
+- Backups and restore paths that could bring back flawed configurations or data.
 
-Nếu có bản sao cần được giữ theo nghĩa vụ hợp lệ hoặc phục vụ điều tra, cần giới hạn quyền/mục đích và định thời gian đánh giá lại; không tự xóa chứng cứ hợp pháp hay giữ dữ liệu vô hạn.
+If copies must be retained under valid obligations or for investigation, restrict access/purpose and schedule re-evaluation; neither destroy lawful evidence prematurely nor retain data indefinitely.
 
-## 11. Phối hợp với bên thứ ba và các nhóm nội bộ
+## 11. Coordinating with third parties and internal teams
 
-Trong sự cố rò rỉ dữ liệu, một dịch vụ có thể chỉ thấy phần nhỏ của luồng xử lý. Phải phân công rõ người đưa ra quyết định và kênh liên lạc đáng tin.
+In a data breach, any single service may see only a small piece of the processing flow. Assign clear decision-makers and reliable communication channels.
 
-### 11.1. Phân vai
+### 11.1. Role allocation
 
-| Vai trò | Nhiệm vụ chính |
+| Role | Primary duties |
 | --- | --- |
-| **Incident commander** | Điều phối quyết định, mức ưu tiên, dòng thời gian, chấp nhận rủi ro vận hành và cập nhật trạng thái. |
-| **Security/incident response** | Điều tra nguồn xâm nhập, giám sát đường tấn công, thu chứng cứ và xác minh cô lập. |
-| **Engineering/SRE** | Chặn endpoint/quyền, vá lỗi, kiểm tra dịch vụ, phục hồi và theo dõi hệ quả. |
-| **Privacy/DPO/Legal theo cấu trúc tổ chức** | Đánh giá dữ liệu cá nhân bị ảnh hưởng, điều kiện thông báo, quyền chủ thể, lưu giữ chứng cứ. |
-| **Data owner/product** | Xác định ý nghĩa dữ liệu, mục đích, người nhận và chức năng thiết yếu bị tác động. |
-| **Vendor/partner management** | Liên hệ bên xử lý hoặc đối tác, xác nhận phạm vi, biện pháp hạn chế và bằng chứng khắc phục. |
-| **Customer support/communications** | Chuẩn bị nội dung rõ ràng, kênh hỗ trợ, tiếp nhận phản hồi và bảo vệ người dùng. |
-| **Lãnh đạo/đầu mối có thẩm quyền** | Phê duyệt quyết định gây gián đoạn lớn và nguồn lực ứng phó theo quy trình. |
+| **Incident commander** | Coordinate decisions, priorities, timeline, operational risk acceptance, and status updates. |
+| **Security/incident response** | Investigate intrusion source, monitor attack paths, collect evidence, and verify containment. |
+| **Engineering/SRE** | Block endpoints/permissions, patch bugs, test services, recover, and monitor consequences. |
+| **Privacy/DPO/Legal per org structure** | Assess affected personal data, notification conditions, subject rights, evidence retention. |
+| **Data owner/product** | Identify data meaning, purpose, recipients, and impacted essential functions. |
+| **Vendor/partner management** | Engage processors or partners, confirm scope, containment measures, and remediation proof. |
+| **Customer support/communications** | Prepare clear content, support channels, intake feedback, and protect users. |
+| **Authorized leadership** | Approve major disruptive decisions and response resources per procedure. |
 
-Một người có thể giữ nhiều vai trò trong nhóm nhỏ, nhưng phải rõ **ai được quyết định tắt hệ thống, thu hồi đặc quyền, liên hệ bên nhận hoặc phát hành thông báo**.
+One individual may hold multiple roles in a small team, yet it must be clear **who decides to shut down systems, revoke privileges, contact recipients, or issue notices**.
 
-### 11.2. Làm việc với nhà cung cấp
+### 11.2. Working with vendors
 
-Nếu dữ liệu đi vào bên thứ ba:
+If data reached a third party:
 
-1. Xác định kênh liên hệ xử lý sự cố và mã tham chiếu.
-2. Yêu cầu họ dừng xử lý/chia sẻ tiếp theo trong phạm vi cần thiết, cách ly dữ liệu nghi bị ảnh hưởng.
-3. Làm rõ loại dữ liệu, thời gian, phạm vi, bên nhận tiếp theo, truy cập nội bộ và đường sao lưu.
-4. Yêu cầu xác nhận có căn cứ về thao tác khắc phục, retention, xóa, giới hạn sử dụng và phần chưa thể xác minh.
-5. Kiểm tra trách nhiệm, điều kiện hợp đồng và nghĩa vụ thông báo áp dụng cho từng bên.
-6. Theo dõi các biện pháp còn mở đến khi có bằng chứng hoàn tất.
+1. Identify incident contact channels and reference IDs.
+2. Request halting further processing/sharing as needed and isolating suspected affected data.
+3. Clarify data types, timeframe, scope, onward recipients, internal access, and backup paths.
+4. Request substantiated confirmation of remediation, retention, deletion, usage limits, and unverifiable parts.
+5. Verify liability, contractual terms, and applicable notification duties for each party.
+6. Track open actions until completion evidence is received.
 
-Không gửi nguyên tập hồ sơ bị nghi lộ qua email hoặc chat chỉ để “nhờ nhà cung cấp xác nhận”. Sử dụng định danh vụ việc, category, hash hoặc kênh truyền được bảo vệ và chỉ trao dữ liệu tối thiểu cần cho kiểm chứng.
+Never email or chat entire sets of suspected exposed records just to "ask the vendor to confirm." Use incident IDs, categories, hashes, or secure transfer channels, sharing only the minimum data needed for verification.
 
-## 12. Đánh giá tác động quyền riêng tư trong khi cô lập
+## 12. Privacy impact assessment during containment
 
-Kỹ thuật có thể xác định đường tấn công; nhóm quyền riêng tư cần đánh giá **hậu quả có thể đối với cá nhân**.
+Engineering can identify the attack vector; privacy must evaluate **potential consequences for individuals**.
 
-### 12.1. Những yếu tố ảnh hưởng mức độ nghiêm trọng
+### 12.1. Factors affecting severity
 
-- **Loại dữ liệu:** danh tính, liên hệ, giao dịch, vị trí, sức khỏe, sinh trắc, thông tin trẻ em hoặc dữ liệu có tính riêng tư cao.
-- **Mức độ nhận dạng:** có thể gắn dữ liệu với người cụ thể, nhóm nhỏ hoặc người đại diện hay không.
-- **Tính bảo vệ lúc lộ:** dữ liệu có mã hóa phù hợp không, khóa có bị lộ hoặc kẻ nhận có khả năng giải mã không.
-- **Người nhận:** truy cập nội bộ sai phạm vi, bên thứ ba xác định được hay công khai trên internet.
-- **Khả năng bị sao chép/sử dụng:** đã tải file, tạo ảnh chụp, truyền webhook, huấn luyện mô hình hay chưa.
-- **Hậu quả dự kiến:** giả mạo, lừa đảo, mất tiền, kỳ thị, tổn thương danh dự, sức khỏe/tâm lý, nguy cơ theo dõi.
-- **Bối cảnh:** trẻ em, người dễ bị tổn thương, mối quan hệ quyền lực, dịch vụ thiết yếu.
-- **Biện pháp đã thực hiện:** thu hồi quyền, vô hiệu hóa token, thỏa thuận xóa, hỗ trợ người dùng có thể giảm rủi ro đến mức nào.
+- **Data categories:** identity, contact, transaction, location, health, biometrics, children's data, or highly private data.
+- **Identifiability:** whether data can be tied to specific individuals, small groups, or guardians.
+- **Protection at exposure:** whether data was properly encrypted, keys exposed, or recipient able to decrypt.
+- **Recipients:** out-of-scope internal access, identifiable third party, or public internet.
+- **Copying/usage potential:** downloaded files, screenshots, webhook deliveries, or model training.
+- **Expected harm:** impersonation, phishing, financial loss, stigma, reputational damage, health/psychological harm, stalking risk.
+- **Context:** children, vulnerable groups, power imbalances, essential services.
+- **Measures taken:** how far revoking access, invalidating tokens, deletion agreements, and user support reduce risk.
 
-Không thể lấy một “điểm rủi ro” do hệ thống tự tính làm kết luận duy nhất. Cần người có trách nhiệm xem xét sự kiện, giới hạn bằng chứng và nghĩa vụ theo pháp luật liên quan.
+Never rely on an auto-calculated "risk score" as the sole conclusion. Accountable reviewers must examine facts, evidence gaps, and duties under relevant laws.
 
-### 12.2. Cô lập phải đi cùng quyền của chủ thể dữ liệu
+### 12.2. Containment must coexist with data subject rights
 
-Khi một người yêu cầu truy cập, chỉnh sửa, hạn chế hoặc xóa dữ liệu cá nhân trong thời gian sự cố:
+When an individual requests access, correction, restriction, or erasure of personal data during an incident:
 
-- Vẫn tiếp nhận và ghi nhận yêu cầu theo quy trình, xác minh danh tính với phương thức an toàn.
-- Xác định dữ liệu ở những hệ thống đang bị cô lập và biện pháp tạm thời cần thiết.
-- Không gửi hồ sơ nhạy cảm qua kênh hỗ trợ không được bảo vệ để “giải quyết nhanh”.
-- Nếu có chứng cứ cần giữ hoặc ngoại lệ hợp lệ, phối hợp nhóm chuyên trách xác định phạm vi, mục đích và thời hạn.
-- Kiểm tra các thao tác xóa/thu hồi có thể được thực thi sau khi hệ thống khôi phục và không bị bản sao hoặc replay tái tạo dữ liệu.
-- Cung cấp thông tin rõ ràng về trạng thái xử lý theo điều kiện và thời hạn áp dụng, tránh hứa kết quả không kiểm chứng được.
+- Still receive and log the request per procedure, verifying identity securely.
+- Identify data across quarantined systems and necessary interim measures.
+- Never send sensitive records over unsecured support channels just to "resolve quickly."
+- If evidence retention or a valid exception applies, coordinate with specialized teams to define scope, purpose, and duration.
+- Ensure deletion/revocation actions execute after system recovery and are not undone by copies or replays.
+- Provide clear status information aligned with applicable conditions and deadlines, avoiding unverifiable promises.
 
-Cô lập đôi khi làm chậm khả năng truy cập dữ liệu hợp pháp. Cần có phương án xử lý trường hợp khẩn cấp, ví dụ quyền tiếp cận thông tin cần cho chăm sóc y tế, với phân quyền và audit nghiêm ngặt.
+Containment can sometimes slow legitimate data access. Prepare emergency exceptions—such as access needed for medical care—under strict authorization and auditing.
 
-## 13. Phục hồi không để tái mở lỗ hổng
+## 13. Recovering without reopening the vulnerability
 
-Sau khi chặn đường truy cập sai, tổ chức cần chứng minh dịch vụ có thể vận hành an toàn trước khi đưa trở lại phạm vi bình thường.
+After blocking an improper access path, the organization must prove the service can operate safely before restoring normal operation.
 
-### 13.1. Điều kiện mở lại
+### 13.1. Reopening criteria
 
-| Điều kiện | Bằng chứng nên có |
+| Criterion | Expected evidence |
 | --- | --- |
-| Nguyên nhân đã được khắc phục | Patch, cấu hình, policy hoặc secret mới đã được triển khai đúng. |
-| Quyền đã thu hẹp | IAM, tenant/resource authorization, role/scope và projection đã kiểm thử. |
-| Đường truy cập phụ đã kiểm tra | API trực tiếp, batch, export, admin, storage, cache và dữ liệu chia sẻ. |
-| Mẫu dữ liệu không bị rò tiếp | Test âm tính trên response, logs, tracing, telemetry và destination. |
-| Tài khoản/secret cũ không còn hiệu lực | Kiểm thử yêu cầu bằng token cũ hoặc đường sử dụng cũ bị chặn. |
-| Có phương án rollback kiểm soát | Thao tác rollback không khôi phục policy sai hoặc dữ liệu đã bị chia sẻ. |
-| Giám sát đang hoạt động | Audit pipeline, cảnh báo và metric cần thiết đã được xác minh. |
-| Rủi ro còn lại được chấp nhận có căn cứ | Người có thẩm quyền xác nhận scope và biện pháp tiếp theo. |
+| Root cause fixed | Patch, configuration, policy, or new secret properly deployed. |
+| Permissions narrowed | IAM, tenant/resource authorization, roles/scopes, and projections tested. |
+| Secondary access paths checked | Direct APIs, batch, exports, admin, storage, caches, and shared data. |
+| Data samples no longer leaking | Negative tests on responses, logs, tracing, telemetry, and destinations. |
+| Old accounts/secrets invalidated | Tests confirm requests using old tokens or legacy paths are blocked. |
+| Controlled rollback plan | Rollback does not restore flawed policies or previously shared data. |
+| Monitoring active | Audit pipelines, alerts, and required metrics verified. |
+| Residual risk accepted with basis | Authorized owner signs off on scope and follow-up measures. |
 
-### 13.2. Khôi phục từ backup cẩn thận
+### 13.2. Restoring from backups carefully
 
-Backup có thể chứa **dữ liệu, credential hoặc cấu hình dễ bị khai thác**. Khi restore, cần xem xét:
+Backups may contain **exploitable data, credentials, or configurations**. When restoring, verify:
 
-- Nguồn backup có đáng tin và không chứa tác nhân độc hại không?
-- Có phục hồi quyền public, IAM hoặc cấu hình lỗi cũ không?
-- Có tái tạo dữ liệu người dùng đã yêu cầu xóa hợp lệ không?
-- Có làm mất log và chứng cứ phát sinh sau thời điểm backup không?
-- Các khóa cần giải mã backup có được bảo vệ và phù hợp với tình trạng xoay vòng không?
+- Is the backup source trustworthy and free of malicious artifacts?
+- Does it restore public permissions, old IAM rules, or past misconfigurations?
+- Does it resurrect data users validly requested to be erased?
+- Does it overwrite logs and evidence created after the backup timestamp?
+- Are decryption keys for the backup protected and aligned with rotation status?
 
-Một lần restore thành công về kỹ thuật chưa chứng minh hệ thống đã an toàn và đáp ứng quyền riêng tư.
+A technically successful restore does not automatically prove the system is secure and privacy-compliant.
 
-## 14. Ví dụ thực tế: lỗ hổng truy cập chéo tenant qua API
+## 14. Practical example: cross-tenant API access flaw
 
-Giả định nền tảng SaaS lưu hồ sơ khách hàng cho nhiều doanh nghiệp. Endpoint GET /api/customers/{id} đã xác thực tài khoản nhưng **không kiểm tra quyền trên tài nguyên và tenant**. Một tài khoản hợp lệ đã gọi nhiều ID liên tiếp.
+Assume a multi-tenant SaaS platform stores customer profiles. `GET /api/customers/{id}` authenticates the account yet **fails to verify resource and tenant authorization**. A valid account queried many sequential IDs.
 
-### 14.1. Dấu hiệu ban đầu
+### 14.1. Initial indicators
 
-- Audit cho thấy một principal thuộc tenant A yêu cầu hồ sơ thuộc các tenant khác.
-- Một số request được ghi nhận thành công; chưa rõ payload có được tải hoặc sao chép hay không.
-- Export service và cache cũng dùng chung lớp truy cập dữ liệu.
-- Không có dấu hiệu rõ về quyền quản trị bị chiếm, nhưng chưa kiểm tra hết các đường.
+- Audits show a principal from tenant A requesting profiles belonging to other tenants.
+- Several requests succeeded; unclear whether payloads were downloaded or copied.
+- Export services and caches share the same data-access layer.
+- No clear sign of compromised admin rights, though not all paths have been checked yet.
 
-### 14.2. Kế hoạch cô lập theo từng bước
+### 14.2. Step-by-step containment plan
 
-1. **Tạm chặn đường đọc nguy hiểm:** bật server-side policy từ chối cross-tenant và tạm tắt export nếu chưa kiểm tra được đường quyền.
-2. **Thu hồi phiên liên quan:** vô hiệu hóa credential/phiên nghi vấn theo phạm vi phù hợp, kiểm tra token còn tồn tại.
-3. **Thu dấu vết:** trích audit API, quyết định quyền, dữ liệu metadata về record/tenant và trạng thái export theo incident ID.
-4. **Kiểm tra điểm phát tán:** log storage download, file export, job nền, cache và endpoint tương tự.
-5. **Sửa nguyên nhân:** kiểm tra quyền theo actor–action–resource–tenant ở domain service, không chỉ ở gateway.
-6. **Thử nghiệm:** tài khoản A đọc record A hợp lệ; đọc record B bị từ chối; thử tìm kiếm, export và pagination; kiểm response không có trường ngoài mục đích.
-7. **Đánh giá tác động:** đối chiếu phạm vi dữ liệu, loại thông tin và bằng chứng có thể đã bị xem hoặc tải.
-8. **Khôi phục có điều kiện:** mở lại từng đường sau khi xác minh policy, audit và giám sát, theo dõi hành vi bất thường.
+1. **Temporarily block risky read path:** enable server-side cross-tenant deny policy and pause exports until authorization paths are verified.
+2. **Revoke related sessions:** invalidate suspicious credentials/sessions appropriately and check remaining valid tokens.
+3. **Collect traces:** extract API audits, authorization decisions, record/tenant metadata, and export status tagged with the incident ID.
+4. **Check distribution points:** inspect storage download logs, export files, background jobs, caches, and similar endpoints.
+5. **Fix root cause:** enforce actor–action–resource–tenant authorization in the domain service, not solely at the gateway.
+6. **Test:** account A reads owned record A validly; reading record B is denied; test search, export, and pagination; verify responses exclude out-of-purpose fields.
+7. **Assess impact:** reconcile data scope, information categories, and evidence of potential viewing or downloading.
+8. **Conditional recovery:** re-enable paths incrementally after verifying policy, audits, and monitoring; watch for anomalous activity.
 
-### 14.3. Bảng giả định xác minh
+### 14.3. Illustrative verification table
 
-| Thời gian (UTC) | Sự kiện | Nhận định có thể đưa ra |
+| Time (UTC) | Event | Valid inference |
 | --- | --- | --- |
-| 03:10 | Cảnh báo truy cập chéo tenant | Có dấu hiệu cần điều tra, chưa tự chứng minh rò dữ liệu. |
-| 03:12 | Endpoint nguy hiểm bị chặn tại gateway | Chặn một đường gọi; chưa chứng minh các đường phụ bị chặn. |
-| 03:14 | Chính sách resource/tenant được áp dụng tại service | Một lớp ngăn truy cập thực sự ở service đã được cập nhật. |
-| 03:17 | Test request cross-tenant: DENY | Có bằng chứng tại đường test này; cần đối chiếu các đường khác. |
-| 03:20 | Kiểm log export và object storage | Dùng để xác định liệu có bản sao đã phát tán. |
-| 03:35 | Tổng hợp phạm vi ảnh hưởng sơ bộ | Phải kèm phần chưa xác minh và nguồn dữ liệu kiểm tra. |
+| 03:10 | Cross-tenant access alert | Investigative indicator present; does not alone prove data leak. |
+| 03:12 | Risky endpoint blocked at gateway | Blocks one call path; does not prove secondary paths are blocked. |
+| 03:14 | Resource/tenant policy applied at service | An actual enforcement layer in the service was updated. |
+| 03:17 | Cross-tenant test request: DENY | Evidence on this test path; still must verify other paths. |
+| 03:20 | Inspect export and object storage logs | Used to determine whether copies were distributed. |
+| 03:35 | Compile preliminary impact scope | Must include unverified parts and inspected data sources. |
 
-Các thời điểm là **minh họa**, không phải mục tiêu thời gian chuẩn. Khi báo cáo, cần phân biệt thời điểm sự kiện thực tế, thời điểm log được nhận và thời điểm đội ứng phó biết đến.
+Times are **illustrative**, not standard target SLAs. When reporting, distinguish actual event time, log ingestion time, and response-team awareness time.
 
-### 14.4. Mã giả kiểm quyền sau khắc phục
+### 14.4. Post-fix authorization check pseudocode
 
 ~~~text
 function readCustomer(principal, tenantId, customerId):
@@ -423,83 +423,83 @@ function readCustomer(principal, tenantId, customerId):
     return projected
 ~~~
 
-**Lưu ý:** mã giả không triển khai hoàn chỉnh. Trong thực tế cần tránh điều kiện race, bảo đảm truy vấn lấy dữ liệu cũng bị ràng buộc bởi tenant, không để cache trả nhầm dữ liệu, và xác định cách ghi audit khi đọc thất bại. Trả 404 thay 403 có thể phù hợp để hạn chế tiết lộ sự tồn tại tài nguyên trong một số thiết kế, nhưng không thay thế kiểm tra quyền.
+**Note:** pseudocode is not a complete implementation. Real code must avoid race conditions, ensure the fetch query itself is tenant-scoped, prevent caches from returning wrong data, and define how failed reads are audited. Returning 404 instead of 403 may help conceal resource existence in some designs, but does not replace authorization checks.
 
-## 15. Ví dụ thực tế: SDK gửi dữ liệu sức khỏe ngoài mục đích
+## 15. Practical example: SDK sending health data out of purpose
 
-Ứng dụng theo dõi sức khỏe dùng analytics để đếm lượt mở màn hình. Sau lần nâng cấp SDK, sự kiện screen_view kèm **page title chứa thông tin sức khỏe** và được gửi sang nhà cung cấp phân tích.
+A health-tracking app uses analytics to count screen opens. Following an SDK upgrade, `screen_view` events include **page titles containing health information** and transmit them to the analytics provider.
 
-### 15.1. Những việc không đủ để kết thúc sự cố
+### 15.1. Actions insufficient to close the incident
 
-- Tắt gửi event mới nhưng bỏ qua các sự kiện đã tới nhà cung cấp.
-- Xóa thuộc tính khỏi dashboard nhưng raw events vẫn lưu trong kho đích.
-- Xác nhận “nhà cung cấp xử lý an toàn” mà không hỏi mục đích, bản sao, retention và bên nhận tiếp.
-- Chỉ thông báo cho đội kỹ thuật mà chưa đánh giá tác động quyền riêng tư.
-- Xóa hết log gốc, làm mất khả năng xác định phiên bản SDK và số event.
+- Stopping new events while ignoring events already delivered to the vendor.
+- Removing properties from dashboards while raw events remain in the destination store.
+- Accepting "vendor processes securely" without asking about purpose, copies, retention, and onward recipients.
+- Notifying only engineering without assessing privacy impact.
+- Deleting all original logs, destroying the ability to identify SDK versions and event counts.
 
-### 15.2. Phương án cô lập và giảm tác động
+### 15.2. Containment and impact mitigation plan
 
-1. Tắt mapping/auto-capture vi phạm tại SDK hoặc tag manager và chặn thuộc tính tại collector.
-2. Kiểm network payload thật để chắc chắn page title, URL, referrer, property tự động không còn bị gửi.
-3. Xác định khoảng thời gian SDK lỗi, app version, event type, đích nhận và nhóm dữ liệu có thể bị ảnh hưởng.
-4. Làm việc với vendor để cô lập, hạn chế sử dụng và xử lý sự kiện cũ cùng bản sao/destination tiếp theo trong phạm vi được phép.
-5. Đánh giá liệu dữ liệu có cho phép nhận diện người dùng, có trẻ em hoặc thông tin sức khỏe đặc biệt không.
-6. Phối hợp bộ phận quyền riêng tư/pháp chế xác định thông báo, hỗ trợ hoặc biện pháp khác theo nghĩa vụ thực tế.
-7. Thiết kế tracking plan theo allowlist, giới hạn event/property, retention và quy trình duyệt SDK update.
-8. Kiểm thử ca có thông tin sức khỏe giả, URL chứa dữ liệu giả và màn hình mới để tránh tái diễn.
+1. Disable offending mappings/auto-capture in the SDK or tag manager and block sensitive properties at the collector.
+2. Inspect live network payloads to confirm page titles, URLs, referrers, and auto-properties are no longer sent.
+3. Determine faulty SDK timeframe, app versions, event types, destination endpoints, and potentially affected data categories.
+4. Work with the vendor to isolate, restrict use, and handle historical events plus downstream copies/destinations within permitted scope.
+5. Assess whether data enables user identification or involves children or special health details.
+6. Coordinate with privacy/legal to determine notifications, user support, or other measures per actual obligations.
+7. Establish an allowlist-based tracking plan, event/property restrictions, retention limits, and SDK update review gates.
+8. Test cases with synthetic health details, synthetic data in URLs, and new screens to prevent recurrence.
 
-**Bài học:** cô lập nguồn truyền là bước đầu; **giảm tác động** đòi hỏi hiểu dữ liệu đã đến đâu và giảm khả năng tiếp tục được sử dụng.
+**Lesson:** isolating the transmission source is only the first step; **impact mitigation** requires understanding where data traveled and reducing the likelihood of continued use.
 
-## 16. Giảm tác động khi liên quan đến trẻ em hoặc dữ liệu nhạy cảm
+## 16. Impact mitigation when children or sensitive data are involved
 
-Khi dữ liệu của trẻ em, dữ liệu sức khỏe, sinh trắc học hoặc thông tin có thể gây thiệt hại lớn bị ảnh hưởng, các quyết định cần nhạy cảm với bối cảnh.
+When children's data, health data, biometrics, or high-harm information are affected, decisions must be context-sensitive.
 
-- **Trẻ em:** xác định ai có quyền đại diện và nhận thông báo; tránh vô tình tiết lộ thông tin của trẻ cho người không có quyền, kể cả một số trường hợp quan hệ gia đình đặc biệt.
-- **Dữ liệu sức khỏe:** ưu tiên bảo vệ tính bí mật và khả năng tiếp cận chăm sóc; không đưa chẩn đoán, kết quả xét nghiệm vào email hỗ trợ chung.
-- **Sinh trắc học:** xem xét khả năng mẫu/template đã bị sao chép, cơ chế xác thực khác và rủi ro theo dõi lâu dài. Không giả định thay mật khẩu sẽ khắc phục việc lộ template.
-- **Dữ liệu xác thực:** tránh gửi mã OTP, link đặt lại mật khẩu hoặc thông tin tài khoản qua kênh có thể đã bị chiếm quyền.
-- **Dữ liệu vị trí:** cân nhắc nguy cơ an toàn cá nhân nếu vị trí nhạy cảm bị lộ, đặc biệt người dễ bị tổn thương.
-- **Dữ liệu hồ sơ hỗ trợ:** hạn chế tiết lộ nội dung khiếu nại, lịch sử liên hệ hoặc thông tin của bên thứ ba.
+- **Children:** identify who holds legal representation and notice rights; avoid inadvertently disclosing a child's data to unauthorized parties, including sensitive family situations.
+- **Health data:** prioritize confidentiality and continuity of care; never put diagnoses or lab results in general support emails.
+- **Biometrics:** assess whether templates were copied, alternative authentication options, and long-term tracking risk. Never assume password resets mitigate template leaks.
+- **Authentication data:** avoid sending OTPs, password reset links, or account details over channels that may be compromised.
+- **Location data:** weigh personal safety risks if sensitive locations are exposed, especially for vulnerable persons.
+- **Support records:** limit disclosure of complaint contents, contact histories, or third-party details.
 
-Biện pháp hỗ trợ nên đáp ứng rủi ro cụ thể của dữ liệu đã lộ. Không áp dụng một thông báo hay một hành động chung máy móc cho mọi nhóm người bị ảnh hưởng.
+Support measures must match the specific risk of the exposed data. Avoid applying a generic, one-size-fits-all notice or action to every affected group.
 
-## 17. Thông báo và giao tiếp trong quá trình xử lý
+## 17. Notification and communication during handling
 
-Một sự cố có thể đòi hỏi thông báo cho cơ quan, đối tác, chủ thể dữ liệu hoặc các bên liên quan. **Đối tượng, thời hạn, nội dung và cách thông báo phụ thuộc quy định pháp luật, hợp đồng và vai trò của tổ chức**. Không nên tự ấn định mốc pháp lý chung khi chưa xác định khu vực và trường hợp áp dụng.
+An incident may require notifying authorities, partners, data subjects, or other stakeholders. **Recipients, deadlines, content, and delivery methods depend on laws, contracts, and the organization's role.** Do not establish universal legal deadlines without verifying the applicable jurisdiction and case.
 
-### 17.1. Nội dung thông tin có thể cần chuẩn bị
+### 17.1. Information to prepare
 
-- Điều gì đã xảy ra và thời điểm được biết đến, phân biệt sự kiện đã xác minh với giả thuyết.
-- Loại dữ liệu cá nhân và phạm vi chủ thể có thể bị ảnh hưởng.
-- Tác động có thể có và biện pháp đã thực hiện để hạn chế.
-- Những bước cụ thể người dùng có thể làm nếu phù hợp (đổi mật khẩu qua kênh chính thức, cảnh giác giả mạo, liên hệ hỗ trợ).
-- Đầu mối hỗ trợ và cách tiếp nhận yêu cầu quyền riêng tư.
-- Thông tin sẽ tiếp tục được cập nhật khi điều tra có kết quả.
+- What happened and when it became known, separating verified facts from hypotheses.
+- Personal data categories and scope of potentially affected subjects.
+- Potential impacts and actions taken to contain them.
+- Concrete steps users can take where appropriate (reset passwords via official channels, watch for phishing, contact support).
+- Support contacts and how privacy rights requests are received.
+- Notice that updates will continue as investigation yields results.
 
-Không công bố định danh cá nhân, token, mã bí mật hoặc chi tiết khai thác có thể làm gia tăng rủi ro; cũng tránh mô tả mơ hồ khiến người nhận không biết cần làm gì. Việc thông báo cần có người có thẩm quyền duyệt nhưng quy trình duyệt không nên khiến tổ chức bỏ lỡ nghĩa vụ áp dụng.
+Never publish personal identifiers, tokens, secret keys, or exploitation details that heighten risk; likewise avoid vague descriptions leaving recipients unsure what to do. Notifications require authorized approval, though review workflows must not cause the organization to miss applicable obligations.
 
-### 17.2. Tách thông báo nội bộ và thông báo cho người bị ảnh hưởng
+### 17.2. Separating internal and external affected-user notices
 
-**Nội bộ:** cần chi tiết kỹ thuật để khắc phục, giới hạn theo vai trò và kênh bảo mật. **Người bị ảnh hưởng:** cần thông tin hữu ích, rõ ràng, không yêu cầu họ tự đánh giá các chi tiết hạ tầng. Khi chưa xác minh hết, có thể nói rõ phần chưa rõ và kế hoạch cập nhật thay vì đoán.
+**Internal:** needs technical detail for remediation, scoped by role over secure channels. **Affected individuals:** need clear, useful guidance without expecting them to interpret infrastructure details. When verification is ongoing, state clearly what remains unknown and the update plan rather than guessing.
 
-## 18. Theo dõi hiệu lực cô lập và độ giảm rủi ro
+## 18. Tracking containment effectiveness and risk reduction
 
-Không chỉ ghi thao tác đã làm; cần xác định **điều kiện kiểm chứng**.
+Do not merely record actions taken; define **verification criteria**.
 
-| Chỉ số/bằng chứng | Câu hỏi đánh giá |
+| Indicator/evidence | Assessment question |
 | --- | --- |
-| Yêu cầu vượt quyền sau khi chặn | Còn request ALLOW cho tài nguyên ngoài tenant không? |
-| Token/credential cũ | Có còn được chấp nhận tại API/worker/storage không? |
-| Quyền public hoặc link chia sẻ | Object và CDN còn trả dữ liệu nhạy cảm không? |
-| Export jobs | Có job mới, job pending hoặc file đã tạo vẫn tải được không? |
-| Dòng event/analytics | Event nhạy cảm còn tới collector hoặc đối tác không? |
-| Audit coverage | Có nguồn log ngừng hoạt động khiến không thể quan sát không? |
-| Đường truy cập phụ | Admin, database trực tiếp, batch, API version cũ có còn ảnh hưởng? |
-| Bản sao bên thứ ba | Đã có xác nhận xử lý và bằng chứng theo phạm vi được quản lý chưa? |
-| Nguy cơ đối với người dùng | Những biện pháp hỗ trợ/giảm rủi ro nào đã hoàn thành và còn thiếu? |
-| Kết quả phục hồi | Test chức năng cần thiết có đạt, rủi ro còn lại đã được phê duyệt không? |
+| Out-of-scope requests post-block | Are any ALLOW requests still succeeding for cross-tenant resources? |
+| Old tokens/credentials | Are they still accepted by APIs/workers/storage? |
+| Public permissions or share links | Do objects or CDNs still return sensitive data? |
+| Export jobs | Are new jobs, pending jobs, or existing generated files still downloadable? |
+| Event/analytics stream | Are sensitive events still reaching collectors or partners? |
+| Audit coverage | Has any log source stopped working, creating blind spots? |
+| Secondary access paths | Are admin consoles, direct DBs, batch jobs, or older API versions still affected? |
+| Third-party copies | Has handling confirmation and evidence been received within managed scope? |
+| Risk to users | Which support/risk-reduction steps are complete and which remain open? |
+| Recovery outcome | Did required functional tests pass and is residual risk signed off? |
 
-Ví dụ một dashboard có thể theo dõi:
+Example tracking dashboard payload:
 
 ~~~json
 {
@@ -522,112 +522,111 @@ Ví dụ một dashboard có thể theo dõi:
 }
 ~~~
 
-Đây là dữ liệu minh họa; các giá trị true/false không đủ thay thế link chứng cứ, người xác nhận, thời điểm và phạm vi. Tránh hiển thị danh sách người bị ảnh hưởng hoặc nội dung hồ sơ ngay trên dashboard ứng phó dùng rộng rãi.
+This is illustrative data; true/false flags cannot replace evidence links, verifiers, timestamps, and scope. Avoid displaying affected-person lists or profile contents directly on widely shared response dashboards.
 
-## 19. Bài tập mô phỏng cô lập
+## 19. Containment simulation exercises
 
-### 19.1. Kịch bản A: file xuất công khai nhầm
+### 19.1. Scenario A: accidentally public export file
 
-Một job báo cáo đặt file chứa hồ sơ cá nhân vào object storage có quyền đọc công khai. File tồn tại ở đó một khoảng thời gian trước khi được phát hiện.
+A reporting job places a file containing personal profiles into an object storage bucket with public read access. The file sits there for a period before discovery.
 
-Hãy lập phương án trả lời:
+Prepare answers for:
 
-1. Hành động cần làm ngay để dừng tải tiếp? Có cần xử lý cache/CDN/presigned URL không?
-2. Log nào có thể chứng minh hoặc giúp ước lượng phạm vi download?
-3. Nếu log download không đầy đủ, báo cáo mức độ chắc chắn thế nào?
-4. Làm sao bảo toàn chứng cứ mà không để file tiếp tục công khai?
-5. Xử lý bản sao và các đường chia sẻ tới bên nhận khác ra sao?
-6. Điều kiện nào cho phép bật lại job báo cáo, và test nào cần chạy?
+1. Immediate actions to stop further downloads? Must caches/CDNs/presigned URLs be handled?
+2. Which logs prove or help estimate download scope?
+3. If download logs are incomplete, how should certainty be reported?
+4. How do you preserve evidence without leaving the file public?
+5. How are copies and sharing paths to other recipients handled?
+6. What criteria allow re-enabling the reporting job, and which tests must run?
 
-### 19.2. Kịch bản B: tài khoản quản trị bị chiếm
+### 19.2. Scenario B: compromised admin account
 
-Một tài khoản đặc quyền bị nghi đã cấp thêm quyền export cho service lạ.
+A privileged account is suspected of granting extra export permissions to an unfamiliar service.
 
-Cần xác định: quyền nào bị cấp, credential nào còn dùng được, dữ liệu gì đã có thể truy cập, việc thu hồi quyền ảnh hưởng ai, cách phát hiện thay đổi IAM sau đó và vai trò phê duyệt cô lập. Đừng kết luận chỉ thu hồi tài khoản quản trị là đủ nếu quyền đã cấp vẫn tồn tại trên tài khoản khác.
+Determine: which permissions were granted, which credentials remain usable, what data was accessible, whom revocation impacts, how subsequent IAM changes are detected, and which roles approve containment. Do not assume revoking the admin account alone suffices if granted permissions persist on other accounts.
 
-### 19.3. Kịch bản C: dữ liệu sinh trắc lộ ra ngoài
+### 19.3. Scenario C: external biometric data leak
 
-Nhà cung cấp xác thực xác nhận có khả năng lộ một tập template dùng cho đối sánh. Hãy giải thích vì sao “xoay mật khẩu cho mọi người” là chưa đầy đủ, những khả năng tái sử dụng template nào cần kiểm tra, phương án xác thực thay thế nào có thể cần và cách phối hợp chủ thể dữ liệu, vendor và nhóm quyền riêng tư.
+An authentication vendor confirms potential exposure of a set of matching templates. Explain why "rotating everyone's passwords" is insufficient, which template-reuse risks must be checked, what alternative authentication methods may be needed, and how to coordinate with data subjects, the vendor, and privacy teams.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ sửa bug rồi tuyên bố xong sự cố | Dữ liệu đã tải hoặc chia sẻ vẫn ngoài kiểm soát. | Kiểm tra bản sao và hỗ trợ giảm rủi ro cho người bị ảnh hưởng. |
-| Chặn UI, không chặn API/worker | Đường rò rỉ khác tiếp tục hoạt động. | Kiểm tại điểm thực thi phía server và mọi luồng liên quan. |
-| Đổi mật khẩu nhưng quên phiên/token | Kẻ tấn công có thể tiếp tục dùng credential còn hiệu lực. | Thu hồi và kiểm thử mọi loại phiên/credential. |
-| Hủy khóa dùng chung vội vàng | Mất dữ liệu hợp lệ, gây gián đoạn, không xóa plaintext đã bị lấy. | Khoanh vùng khóa, bảo toàn dữ liệu, có kế hoạch rewrap/re-encrypt. |
-| Xóa log hoặc format máy để “sạch ngay” | Mất chứng cứ, khó đánh giá phạm vi. | Bảo toàn phù hợp trước các thao tác phá hủy nếu tình huống cho phép. |
-| Dựa vào một HTTP 200 để kết luận tải dữ liệu | Đánh giá quá mức hoặc sai phạm vi. | Đối chiếu API, DB, export, storage và giới hạn log. |
-| Không thấy log rồi kết luận không bị lộ | Bỏ sót logging gap, đường phụ hoặc log bị xóa. | Coverage matrix, kiểm nguồn, báo cáo phần chưa rõ. |
-| Quên job nền, cache, DLQ, backup | Dữ liệu có thể tiếp tục được xử lý hoặc xuất hiện lại. | Kiểm kê toàn bộ vòng đời dữ liệu. |
-| Ngừng webhook rồi bỏ qua vendor | Dữ liệu đã nhận vẫn có thể được sử dụng hoặc chia sẻ tiếp. | Yêu cầu cô lập, xác nhận xử lý và theo dõi bản sao. |
-| Tắt mọi dịch vụ mà không đánh giá hệ quả | Có thể gây gián đoạn dịch vụ thiết yếu hoặc ảnh hưởng quyền người dùng. | Xác định mức nguy cấp, phương án cách ly có giới hạn và thẩm quyền. |
-| Cảnh báo người dùng thiếu căn cứ hoặc đổ lỗi | Gây hoang mang, thông tin sai, giảm khả năng tự bảo vệ. | Phối hợp người có trách nhiệm, tách điều xác minh/chưa rõ. |
-| Mở lại khi patch chưa kiểm các đường phụ | Sự cố tái diễn qua API cũ, cache hoặc export. | Kiểm thử âm tính, canary, audit và tiêu chí phục hồi rõ ràng. |
-| Đưa PII thô vào ticket/chat điều tra | Tạo thêm kênh rò rỉ. | Metadata tối thiểu và kho chứng cứ phân quyền. |
+| Fixing the bug and declaring the incident over | Already-downloaded or shared data remains uncontrolled. | Inspect copies and support harm reduction for affected individuals. |
+| Blocking UI without blocking APIs/workers | Other leak paths stay active. | Enforce checks server-side across all related flows. |
+| Changing passwords while forgetting sessions/tokens | Attackers continue using valid credentials. | Revoke and test all session/credential types. |
+| Hastily destroying shared keys | Loss of legitimate data, disruption, does not erase stolen plaintext. | Scope keys, preserve data, plan controlled rewrap/re-encryption. |
+| Deleting logs or wiping machines to "clean up fast" | Loss of evidence, hard to scope impact. | Preserve appropriately before destructive steps if situation allows. |
+| Concluding download occurred from a single HTTP 200 | Over- or mis-estimated scope. | Correlate API, DB, export, storage, and log limits. |
+| Seeing no logs and concluding no leak | Misses logging gaps, side paths, or deleted logs. | Coverage matrix, verify sources, report unknowns. |
+| Forgetting background jobs, caches, DLQs, backups | Data may keep processing or resurface. | Inventory the entire data lifecycle. |
+| Stopping webhooks and ignoring the vendor | Already-received data may still be used or shared onward. | Request isolation, handling confirmation, and track copies. |
+| Shutting down all services without impact review | Can disrupt essential services or harm user rights. | Assess urgency, targeted isolation options, and authority. |
+| Issuing unfounded warnings or blaming users | Causes panic, misinformation, weakens self-protection. | Coordinate accountable owners, separate verified facts from unknowns. |
+| Reopening before patching secondary paths | Incident recurs via legacy APIs, caches, or exports. | Negative tests, canaries, audits, and clear recovery criteria. |
+| Putting raw PII in investigation tickets/chats | Creates secondary leak channels. | Minimal metadata and access-controlled evidence vaults. |
 
-## 21. Danh sách kiểm tra thực hành
+## 21. Practical checklist
 
-- [ ] Có incident ID, chủ sở hữu quyết định, mức ưu tiên và thời điểm phát hiện được ghi rõ.
-- [ ] Xác định các đường truy cập hoặc truyền dữ liệu đang hoạt động và biện pháp chặn khẩn cấp.
-- [ ] Đánh giá tác động tới người dùng và dịch vụ thiết yếu trước thao tác cô lập phạm vi lớn nếu tình huống cho phép.
-- [ ] Bảo toàn log, cấu hình, chứng cứ cần thiết, đồng thời ghi lại những thay đổi đã thực hiện.
-- [ ] Thu hồi đúng phiên, token, secret, quyền, link hoặc object access liên quan.
-- [ ] Kiểm tra cả API, database, admin, export, job nền, cache, queue, webhook, backup và đối tác.
-- [ ] Phân loại dữ liệu cá nhân, mức nhạy cảm, tenant và nhóm chủ thể có thể bị ảnh hưởng.
-- [ ] Phân biệt dữ liệu có khả năng bị truy cập với dữ liệu có chứng cứ đã bị đọc/tải/chia sẻ.
-- [ ] Xác nhận hiệu lực cô lập bằng test và tín hiệu giám sát ở từng đường liên quan.
-- [ ] Có đầu mối privacy/legal và cách đánh giá nghĩa vụ thông báo theo quy định thực tế.
-- [ ] Có biện pháp giảm tác hại cho người dùng và xử lý dữ liệu đã tới bên thứ ba.
-- [ ] Có retention/quyền truy cập riêng cho chứng cứ, hạn chế sao chép PII trong ticket/log.
-- [ ] Sửa nguyên nhân gốc, kiểm soát bản sao, kiểm thử quyền, dữ liệu thừa và các đường phụ.
-- [ ] Điều kiện mở lại/rollback đã được xác minh, chủ thể có thẩm quyền chấp nhận rủi ro còn lại.
-- [ ] Sau sự cố, cập nhật data inventory, threat model, quyền tối thiểu, cảnh báo và quy trình diễn tập.
+- [ ] Incident ID, decision owner, priority, and detection timestamp clearly recorded.
+- [ ] Active access or transmission paths and emergency blocking actions identified.
+- [ ] Impact on users and essential services assessed prior to wide containment if feasible.
+- [ ] Required logs, configurations, and evidence preserved alongside a log of changes made.
+- [ ] Appropriate sessions, tokens, secrets, permissions, links, or object access revoked.
+- [ ] APIs, databases, admin tools, exports, background jobs, caches, queues, webhooks, backups, and partners inspected.
+- [ ] Personal data categories, sensitivity, tenants, and potentially affected subject groups classified.
+- [ ] Potentially accessible data distinguished from data with evidence of reading/downloading/sharing.
+- [ ] Containment effectiveness verified by testing and monitoring each relevant path.
+- [ ] Privacy/legal points of contact engaged to assess notification duties under actual regulations.
+- [ ] Harm-reduction measures for users and handling of third-party data established.
+- [ ] Dedicated retention/access controls set for evidence, limiting PII copies in tickets/logs.
+- [ ] Root cause fixed, copies controlled, permissions, excess data, and secondary paths tested.
+- [ ] Reopening/rollback criteria verified and residual risk accepted by authorized owner.
+- [ ] Post-incident, data inventory, threat model, least privilege, alerts, and exercise procedures updated.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu hỏi 1.** Một API từng cho phép tenant A đọc hồ sơ tenant B. Đội phát triển vừa thêm kiểm tra tenant phía server. Tại sao vẫn cần rà soát export job, cache, object storage và log lịch sử?
+**Question 1.** An API previously allowed tenant A to read tenant B's profiles. Engineering just added server-side tenant checks. Why must export jobs, caches, object storage, and historical logs still be reviewed?
 
-*Gợi ý:* sửa lỗi tương lai không xử lý dữ liệu đã xuất và đường phụ có thể không qua cùng kiểm tra.
+*Hint:* fixing future behavior does not handle already-exported data, and side paths may bypass that check.
 
-**Câu hỏi 2.** Sự kiện truy cập trả HTTP 200 nhưng không có log download từ CDN. Có thể nói chắc chắn dữ liệu chưa được tải không?
+**Question 2.** An access event returned HTTP 200, yet CDN download logs show nothing. Can we state with certainty that data was not downloaded?
 
-*Gợi ý:* hiểu các mức quan sát, việc thiếu log, cache và phạm vi chứng cứ.
+*Hint:* consider observation layers, missing logs, caching, and evidence boundaries.
 
-**Câu hỏi 3.** Khi lộ credential của một dịch vụ, vì sao chỉ thay mật khẩu tài khoản kỹ thuật có thể chưa đủ?
+**Question 3.** When a service credential leaks, why may rotating only the service account's password be insufficient?
 
-*Gợi ý:* access token chưa hết hạn, quyền được cấp tiếp, secret trong job, phiên và tài khoản khác.
+*Hint:* unexpired access tokens, delegated permissions, secrets inside jobs, sessions, and other accounts.
 
-**Câu hỏi 4.** Trong một sự cố lộ template khuôn mặt, vì sao hủy khóa mã hóa không hoàn toàn loại bỏ rủi ro?
+**Question 4.** In a facial-template leak, why does destroying the encryption key not completely eliminate risk?
 
-*Gợi ý:* dữ liệu đã giải mã/sao chép, khả năng đối sánh lại và khó thay đổi đặc điểm sinh trắc.
+*Hint:* already decrypted/copied data, template re-matching risk, and inability to change biometric traits.
 
-**Câu hỏi 5.** Một nhà cung cấp nói đã xóa dữ liệu bị gửi nhầm. Cần hỏi thêm điều gì để đánh giá giảm tác động?
+**Question 5.** A vendor states it deleted mis-sent data. What else must be asked to assess impact mitigation?
 
-*Gợi ý:* bản sao, backup, subprocessor, xử lý tiếp theo, bằng chứng xác nhận và phạm vi không kiểm chứng.
+*Hint:* copies, backups, subprocessors, onward processing, verification proof, and unverifiable scope.
 
-## 23. Bài tập áp dụng: thiết kế playbook cô lập
+## 23. Applied exercise: designing a containment playbook
 
-Một nền tảng quản lý hồ sơ sức khỏe đa tenant phát hiện rằng tài khoản hỗ trợ nội bộ có thể truy vấn hồ sơ ngoài phạm vi được phân công. Trong cùng tuần, nhóm analytics thêm SDK mới có khả năng gửi tên màn hình chứa thông tin sức khỏe sang bên thứ ba. Chưa rõ hai dấu hiệu có liên quan.
+A multi-tenant health-record platform discovers that internal support accounts can query records outside their assigned scope. In the same week, the analytics team adds a new SDK capable of sending screen names containing health details to a third party. It is unclear whether the two indicators are related.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập bảng **phân biệt hai giả thuyết sự cố**, dữ liệu/hệ thống có thể bị ảnh hưởng và chứng cứ cần thu.
-2. Đề xuất tối thiểu **năm hành động cô lập**, nêu người chịu trách nhiệm, ưu tiên, phạm vi và cách xác minh.
-3. Vẽ data-flow từ support console và SDK tới API, database, export, analytics, cloud storage và đối tác.
-4. Xây tiêu chí **không làm gián đoạn việc chăm sóc cần thiết**, đồng thời vẫn chặn truy cập trái phép.
-5. Liệt kê dấu vết giúp phân biệt request được phép, đọc hoàn tất, export đã tạo, file đã tải, dữ liệu gửi tới vendor.
-6. Nêu biện pháp giảm thiệt hại tương ứng nếu có dữ liệu sức khỏe của trẻ em trong tập bị ảnh hưởng.
-7. Mô tả cách giao tiếp với nhà cung cấp, đội pháp chế/quyền riêng tư và chủ thể dữ liệu theo nghĩa vụ áp dụng.
-8. Xây ít nhất tám ca kiểm thử trước khi mở lại các chức năng.
-9. Đề xuất ba thay đổi Privacy by Design giúp giảm phạm vi thiệt hại khi sự cố tương tự tái diễn.
+1. Build a table **distinguishing the two incident hypotheses**, potentially affected data/systems, and evidence to collect.
+2. Propose at least **five containment actions**, stating owner, priority, scope, and verification method.
+3. Draw a data-flow diagram from the support console and SDK through APIs, databases, exports, analytics, cloud storage, and partners.
+4. Establish criteria to **avoid disrupting necessary care** while still blocking unauthorized access.
+5. List traces that distinguish authorized requests, completed reads, generated exports, downloaded files, and vendor-transmitted data.
+6. Specify corresponding harm-reduction measures if children's health data is within the affected set.
+7. Describe how to communicate with the vendor, legal/privacy teams, and data subjects under applicable duties.
+8. Write at least eight test cases before re-enabling features.
+9. Propose three Privacy by Design changes to reduce damage scope if a similar incident recurs.
 
-**Tiêu chí đánh giá:** phương án phải vừa **chặn được đường gây hại hiện tại**, vừa xác định và giảm rủi ro của dữ liệu có thể đã đi ra ngoài; mọi kết luận về phạm vi phải gắn với chứng cứ và phần chưa rõ.
+**Evaluation criteria:** the plan must both **block current harm pathways** and identify/reduce risks from data that may have already exited; every scope conclusion must tie to evidence and explicitly note unknowns.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Cô lập và giảm tác động là hai nhiệm vụ liên kết trong xử lý **sự cố và vi phạm dữ liệu**. Một hệ thống có thể được sửa lỗ hổng và hoạt động bình thường trở lại, nhưng quyền riêng tư của người bị ảnh hưởng vẫn có thể chịu tác động nếu dữ liệu đã bị sao chép, suy luận hoặc chia sẻ ngoài mục đích.
+Containment and impact mitigation are twin tasks in handling **data incidents and breaches**. A system may have its flaw patched and resume normal operation, yet affected individuals' privacy remains impacted if data was copied, inferred, or shared out of purpose.
 
-Một cách ứng phó trưởng thành kết hợp **cô lập nhanh, bảo toàn chứng cứ, khoanh vùng có căn cứ, giảm hậu quả cho con người và phục hồi có kiểm chứng**. Những cơ chế như phân quyền tối thiểu, giảm dữ liệu thu thập, tách tenant, hạn chế chia sẻ, lưu giữ phù hợp, khả năng xóa, audit và Privacy by Design giúp tổ chức không chỉ xử lý sự cố tốt hơn mà còn giảm mức độ tổn hại ngay từ thiết kế.
-
+A mature response combines **rapid containment, evidence preservation, substantiated scoping, human harm reduction, and verified recovery**. Mechanisms such as least privilege, data minimization, tenant isolation, sharing controls, proper retention, deletion capability, auditing, and Privacy by Design not only improve incident handling but also shrink harm by design.

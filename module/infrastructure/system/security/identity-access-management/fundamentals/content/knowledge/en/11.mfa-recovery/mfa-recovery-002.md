@@ -1,78 +1,78 @@
 # MFA challenge
 
-**MFA challenge** là một bước yêu cầu và xác minh bằng chứng xác thực trong một giao dịch đang chờ đạt chính sách đa yếu tố. Ví dụ, sau khi mật khẩu hợp lệ, hệ thống yêu cầu người dùng cung cấp mã từ ứng dụng xác thực hoặc sử dụng khóa bảo mật đã đăng ký trước khi cấp phiên đăng nhập đầy đủ.
+An **MFA challenge** is a step that requests and verifies authentication evidence in a pending transaction to satisfy a multi-factor policy. For example, after a valid password, the system prompts the user to provide a code from an authenticator app or use a registered security key before issuing a full login session.
 
-Challenge không chỉ là màn hình nhập mã. Phía máy chủ phải biết ai đang được xác thực, yêu cầu thuộc phiên nào, dùng cho mục đích gì, chấp nhận phương thức nào và bằng chứng có còn hiệu lực hay chưa. Một mã đúng nhưng được dùng cho sai giao dịch không được xem là thành công.
+A challenge is not just a code-entry screen. The server must know who is authenticating, which session the request belongs to, what purpose it serves, which methods are allowed, and whether the evidence is still valid. A valid code used for the wrong transaction must not be considered successful.
 
-Trong IAM, kết quả MFA bổ sung độ tin cậy của việc xác thực danh tính. Quyền thực hiện hành động vẫn cần được kiểm tra bằng vai trò, thuộc tính hoặc chính sách cấp quyền tương ứng. Hoàn thành MFA không tự cấp quyền quản trị hay bỏ qua giới hạn của tài khoản.
+In IAM, an MFA result adds confidence to identity authentication. Permission to perform an action still needs to be checked by roles, attributes, or applicable authorization policies. Completing MFA does not automatically grant administrative privileges or bypass account restrictions.
 
-Sau bài này, người học có thể mô tả vòng đời challenge, phân biệt các loại bằng chứng, thiết kế ràng buộc và chống phát lại, đồng thời nhận ra giới hạn của luồng khôi phục hoặc SSO.
+After this lesson, learners will be able to describe the challenge lifecycle, distinguish evidence types, design binding and replay protection, and recognize the limits of recovery or SSO flows.
 
-## 1. Hai nghĩa khác nhau của từ challenge
+## 1. Two distinct meanings of the word challenge
 
-Trong ứng dụng IAM, từ này có thể chỉ hai đối tượng:
+In IAM applications, this term can refer to two different objects:
 
-| Nghĩa | Nội dung | Ví dụ |
+| Meaning | Content | Example |
 |---|---|---|
-| Giao dịch xác thực đang chờ | Trạng thái do máy chủ quản lý để theo dõi một lần xác minh | Yêu cầu MFA sau bước mật khẩu |
-| Challenge mật mã | Dữ liệu mới mà một giao thức dùng để tạo phản hồi mật mã | Byte ngẫu nhiên trong một yêu cầu WebAuthn |
+| Pending authentication transaction | Server-managed state tracking a verification attempt | Requesting MFA after a password step |
+| Cryptographic challenge | Fresh data used by a protocol to generate a cryptographic response | Random bytes in a WebAuthn request |
 
-Hai đối tượng có thể xuất hiện cùng lúc nhưng không phải là một. Ứng dụng có thể quản lý `challengeId` cho giao dịch và thêm `protocolChallenge` làm đầu vào WebAuthn.
+Both objects may appear at the same time, but they are not the same thing. An application can manage a `challengeId` for the transaction and add a `protocolChallenge` as WebAuthn input.
 
-TOTP là ví dụ quan trọng: mã được tạo từ bí mật dùng chung và bước thời gian, không phải bằng cách ký `challengeId` mà máy chủ vừa cấp. Ứng dụng vẫn có thể tạo một giao dịch MFA chờ nhập TOTP, nhưng không được suy rằng mã TOTP đã tự gắn về mặt mật mã với giao dịch đó.
+TOTP is an important example: the code is generated from a shared secret and a time step, not by signing the `challengeId` the server just issued. The application can still create a pending MFA transaction awaiting TOTP entry, but must not assume the TOTP code is cryptographically bound to that transaction.
 
-MFA cũng không đơn giản là hỏi hai lần. Hai mật khẩu hoặc một mật khẩu cộng câu hỏi bí mật vẫn là các bằng chứng thuộc nhóm kiến thức. Cần xác định các yếu tố được sử dụng và mức bảo đảm mà cả quy trình đạt được. NIST phân biệt authenticator đơn yếu tố, đa yếu tố và việc nâng mức xác thực trong một phiên. [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html)
+MFA is also not simply asking twice. Two passwords or a password plus a security question are still knowledge-based evidence. It is necessary to identify the factors used and the assurance level achieved by the whole process. NIST distinguishes single-factor authenticators, multi-factor authenticators, and raising authentication assurance within a session. [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-## 2. Khi nào cần tạo challenge?
+## 2. When is a challenge required?
 
-Một chính sách IAM có thể yêu cầu MFA trong các tình huống:
+An IAM policy may require MFA in scenarios such as:
 
-- Thiết lập phiên đăng nhập cho tài khoản đã được yêu cầu MFA.
-- Đăng nhập vào tài khoản đặc quyền hoặc từ ngữ cảnh rủi ro cao.
-- Thực hiện hành động nhạy cảm khi phiên hiện tại chưa có bằng chứng đủ mạnh hoặc đủ mới.
-- Thay phương thức xác thực, thay thông tin khôi phục hoặc quản lý khóa bảo mật.
+- Establishing a login session for an account that requires MFA.
+- Signing into a privileged account or from a high-risk context.
+- Performing a sensitive action when the current session lacks sufficiently strong or recent evidence.
+- Changing authentication methods, updating recovery details, or managing security keys.
 
-Việc yêu cầu thêm bằng chứng trong một phiên đang hoạt động thường được gọi là **step-up authentication**. Ví dụ người dùng được xem hồ sơ bằng phiên hiện có, nhưng phải xác thực lại trước khi đổi phương thức MFA.
+Requesting additional evidence within an active session is often called **step-up authentication**. For example, a user may view their profile with an existing session, but must re-authenticate before changing an MFA method.
 
-Không phải mọi hành động đều nên liên tục tạo một challenge mới. Tần suất và độ mới cần dựa trên mục đích, mức rủi ro và chính sách phiên. Tạo quá nhiều lời nhắc dễ khiến người dùng phê duyệt theo thói quen và làm trải nghiệm khó sử dụng.
+Not every action should constantly trigger a new challenge. Frequency and freshness should be based on purpose, risk level, and session policy. Excessive prompting can train users to approve out of habit and degrade usability.
 
-Máy chủ quyết định chính sách. Một trường `requireMfa: false` hoặc `isTrustedDevice: true` do trình duyệt tự gửi không được tự tắt yêu cầu. Nếu có cơ chế ghi nhớ thiết bị, bằng chứng đó cần được xác minh và có vòng đời riêng.
+The server decides the policy. A `requireMfa: false` or `isTrustedDevice: true` field sent by the browser must not automatically disable the requirement. If a remember-device mechanism exists, that evidence must be verified and have its own lifecycle.
 
-Challenge xác thực dùng một phương thức **đã được đăng ký và còn hiệu lực**. Đăng ký một thiết bị mới là luồng khác: phải chứng minh đủ quyền trước khi coi thiết bị đó là yếu tố của tài khoản. Không cho người vừa biết mật khẩu tự thêm thiết bị rồi dùng chính thiết bị đó để vượt yêu cầu MFA bảo vệ việc đăng nhập.
+An authentication challenge uses a **registered and currently valid** method. Registering a new device is a different flow: sufficient authority must be proven before treating that device as a factor of the account. Do not let someone who just obtained a password add their own device and then use that very device to satisfy the MFA requirement protecting login.
 
-## 3. Luồng đăng nhập và ngữ cảnh trước xác thực đầy đủ
+## 3. Login flow and pre-authentication context
 
-Một luồng dùng mật khẩu trước rồi đến yếu tố bổ sung có thể diễn ra như sau:
+A flow using a password first followed by an additional factor can proceed as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Dịch vụ IAM
-    participant V as Bộ xác minh phương thức
-    participant D as Kho trạng thái
-    U->>A: Gửi thông tin đăng nhập ban đầu
-    A->>A: Xác minh bước đầu và đánh giá chính sách
-    A->>D: Tạo ngữ cảnh hạn chế và challenge PENDING
-    A-->>U: Cần hoàn thành MFA
-    U->>A: Gửi phản hồi cho challenge
-    A->>V: Xác minh bằng chứng theo phương thức
-    V-->>A: Kết quả và định danh bằng chứng
-    A->>D: Kiểm tra lại, chống phát lại và tiêu thụ nguyên tử
-    D-->>A: Chấp nhận đúng một lần
-    A-->>U: Cấp hoặc hoàn tất phiên đạt chính sách
+    participant U as User
+    participant A as IAM Service
+    participant V as Method Verifier
+    participant D as State Store
+    U->>A: Submit initial credentials
+    A->>A: Verify first step and evaluate policy
+    A->>D: Create restricted context and PENDING challenge
+    A-->>U: MFA completion required
+    U->>A: Submit response to challenge
+    A->>V: Verify evidence per method
+    V-->>A: Result and evidence identifier
+    A->>D: Recheck, replay protection, and atomic consumption
+    D-->>A: Accepted exactly once
+    A-->>U: Issue or finalize policy-compliant session
 ```
 
-Trong thời gian chờ MFA, người dùng có thể có một cookie hoặc token **trước xác thực đầy đủ** để tiếp tục giao dịch. Ngữ cảnh này chỉ nên cho phép những hành động cần cho quá trình đang chờ, chẳng hạn xem trạng thái và gửi bằng chứng MFA.
+While waiting for MFA, the user may hold a **pre-authentication** cookie or token to continue the transaction. This context should permit only actions needed for the pending process, such as checking status and submitting MFA evidence.
 
-Không cấp một access token có quyền truy cập thông thường rồi trông chờ giao diện tự chặn các màn hình khác. API phải kiểm tra trạng thái và mức xác thực của bằng chứng truy cập.
+Do not issue an access token with normal access rights and rely on the UI to hide other screens. APIs must check the state and authentication level of the access credential.
 
-Khi hoàn tất đăng nhập, cần xử lý phiên theo thiết kế chống session fixation: tạo hoặc luân chuyển định danh phiên phù hợp, không để một định danh tiền xác thực do kẻ tấn công kiểm soát trở thành phiên đầy đủ có thể tái sử dụng.
+Upon completing login, handle the session under anti-session-fixation design: create or rotate the session identifier appropriately, ensuring an attacker-controlled pre-authentication identifier never becomes a reusable full session.
 
-Với step-up, phiên hiện tại có thể tiếp tục thực hiện các hành động ở mức đã được phép, trong khi hành động nhạy cảm vẫn bị giữ lại. Cần tránh dùng một cờ toàn cục trong tài khoản làm mọi phiên khác đồng thời được nâng mức.
+For step-up, the existing session may continue performing actions already permitted at its level while sensitive actions remain gated. Avoid using a global account-wide flag that simultaneously elevates all other sessions.
 
-## 4. Dữ liệu cần ràng buộc vào giao dịch
+## 4. Data to bind into the transaction
 
-Một bản ghi minh họa có thể chứa:
+An illustrative record may contain:
 
 ```text
 challengeId
@@ -80,9 +80,9 @@ subjectId
 tenantId
 boundContextId
 purpose
-allowedAuthenticators hoặc allowedMethods
-protocolChallenge nếu giao thức cần
-resourceBinding nếu cần gắn một hành động cụ thể
+allowedAuthenticators or allowedMethods
+protocolChallenge if required by protocol
+resourceBinding if binding to a specific action is needed
 securityEpoch
 policyVersion
 createdAt
@@ -92,106 +92,106 @@ status
 rowVersion
 ```
 
-Đây là mô hình ứng dụng để giải thích trách nhiệm, không phải schema chuẩn bắt buộc của một giao thức.
+This is an application model to explain responsibilities, not a mandatory standard schema of any protocol.
 
-| Thành phần | Điều nó giúp ngăn chặn |
+| Component | What it helps prevent |
 |---|---|
-| Chủ thể và tenant | Mang challenge của tài khoản hoặc tổ chức này sang nơi khác |
-| Ngữ cảnh phiên hoặc tiền xác thực | Gắn kết quả vào một phiên không sở hữu giao dịch |
-| Mục đích | Dùng bằng chứng đăng nhập để thay MFA hoặc duyệt việc khác ngoài phạm vi |
-| Phương thức được chấp nhận | Tự hạ cấp sang phương thức yếu hơn |
-| Thời hạn và trạng thái | Dùng giao dịch hết hạn, đã hủy hoặc đã tiêu thụ |
-| Thế hệ trạng thái bảo mật | Tiếp tục dùng challenge sau thay đổi credential hoặc thu hồi liên quan |
-| Tài nguyên hoặc hành động | Mang xác nhận của một thao tác sang một thao tác khác |
+| Subject and tenant | Moving a challenge from one account or organization to another |
+| Session or pre-auth context | Attaching the outcome to a session that does not own the transaction |
+| Purpose | Using login evidence to change MFA or approve an out-of-scope action |
+| Allowed methods | Downgrading to a weaker method |
+| Expiration and status | Using an expired, cancelled, or already consumed transaction |
+| Security state generation | Continuing to use a challenge after credential changes or related revocations |
+| Resource or action | Carrying confirmation of one operation over to another |
 
-`challengeId` cần được tạo khó đoán và không nên chứa dữ liệu cá nhân có thể đọc trực tiếp. Tuy nhiên, khó đoán không thay thế kiểm tra quyền sở hữu. Biết ID của challenge không đủ để xác minh hoặc nhận phiên của tài khoản đó.
+`challengeId` should be unpredictable and should not contain directly readable personal data. However, unpredictability does not replace ownership checks. Knowing a challenge ID is not enough to verify or obtain that account's session.
 
-`securityEpoch` trong ví dụ là một số do ứng dụng quản lý, tăng khi cần làm mất hiệu lực các bằng chứng cũ. Nó không phải claim chuẩn có sẵn cho mọi hệ thống. Mọi thành phần chấp nhận challenge phải thực sự đối chiếu số này nếu thiết kế dựa vào nó.
+`securityEpoch` in the example is an application-managed number incremented when older evidence needs invalidation. It is not a built-in standard claim across all systems. Every component accepting a challenge must actually check this number if the design relies on it.
 
-Nếu challenge bảo vệ một giao dịch nghiệp vụ, phải xác định rõ nội dung nào đã được xác nhận. Sau khi thay người nhận hoặc số tiền, một bằng chứng gắn với giao dịch cũ không tự áp dụng cho nội dung mới. Gắn ở máy chủ là cần thiết; việc giao thức có hiển thị và ràng buộc nội dung cho người dùng hay không còn phụ thuộc thiết kế xác nhận giao dịch.
+If a challenge protects a business transaction, the exact approved content must be defined. After changing the recipient or amount, evidence bound to the old transaction does not automatically apply to the new content. Server-side binding is necessary; whether the protocol displays and binds content for the user depends on the transaction authorization design.
 
-## 5. Vòng đời challenge và ý nghĩa dùng một lần
+## 5. Challenge lifecycle and single-use semantics
 
-Một máy trạng thái tối giản:
+A minimal state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> PENDING: Sai bằng chứng, còn lượt thử
-    PENDING --> CONSUMED: Bằng chứng hợp lệ và chốt kết quả
-    PENDING --> EXPIRED: Quá thời hạn
-    PENDING --> LOCKED: Hết lượt thử cho challenge
-    PENDING --> CANCELLED: Bị hủy hoặc trạng thái nền mất hiệu lực
+    PENDING --> PENDING: Invalid evidence, attempts remaining
+    PENDING --> CONSUMED: Valid evidence and outcome finalized
+    PENDING --> EXPIRED: Past expiration
+    PENDING --> LOCKED: Challenge attempt limit exhausted
+    PENDING --> CANCELLED: Cancelled or underlying state invalidated
     CONSUMED --> [*]
     EXPIRED --> [*]
     LOCKED --> [*]
     CANCELLED --> [*]
 ```
 
-`CONSUMED` nghĩa giao dịch đã được sử dụng để tạo kết quả theo đúng phạm vi. Hệ thống không tiếp tục nhận một bằng chứng mới cho cùng bản ghi như thể đó là giao dịch đang chờ.
+`CONSUMED` means the transaction has been used to produce an outcome within its exact scope. The system must not continue accepting new evidence for the same record as if it were still pending.
 
-Không bắt buộc phải có trạng thái lưu riêng `VERIFIED`. Nếu có, cần bảo đảm trạng thái trung gian không cho phép nhiều yêu cầu cùng đổi nó thành nhiều kết quả cấp phiên. Một thiết kế có thể xác minh, tiêu thụ và ghi kết quả trong cùng một giao dịch thay vì để các bước tách rời không được điều phối.
+A separate stored `VERIFIED` state is not strictly required. If present, ensure the intermediate state does not allow multiple requests to convert it into multiple session issuance outcomes. A design can verify, consume, and record the outcome within the same transaction rather than leaving uncoordinated separate steps.
 
-Challenge hết hạn phải bị từ chối khi xử lý yêu cầu, kể cả khi tác vụ dọn bản ghi chưa chạy. Thời hạn có hiệu lực về logic, không phụ thuộc việc hàng dữ liệu đã bị xóa hay chưa.
+Expired challenges must be rejected during request processing even if the cleanup job has not yet run. Expiration is enforced logically regardless of whether the database row has been deleted.
 
-Trạng thái `LOCKED` ở sơ đồ chỉ nói về challenge. Không tự suy ra toàn bộ tài khoản phải bị khóa vô thời hạn. Cần phối hợp giới hạn trên tài khoản và phương thức để vừa ngăn đoán mã vừa tránh việc người ngoài dễ gây mất quyền truy cập.
+The `LOCKED` state in the diagram refers only to the challenge. Do not automatically infer that the entire account must be locked indefinitely. Combine per-account and per-method limits to prevent code guessing while avoiding easy denial of access by outsiders.
 
-## 6. TOTP: mã theo thời gian và hai lớp chống phát lại
+## 6. TOTP: time-based codes and two layers of replay protection
 
-TOTP tạo mã từ bí mật dùng chung và một giá trị thời gian đã chia thành các bước. Trong một bước thời gian, người dùng có thể nhìn thấy cùng một mã nhiều lần.
+TOTP derives codes from a shared secret and a time value divided into steps. Within one time step, the user may see the same code multiple times.
 
-RFC 6238 yêu cầu không chấp nhận lại OTP sau khi nó đã được xác minh thành công trong thời gian còn hiệu lực. Việc một mã vẫn xuất hiện trên màn hình không làm nó trở thành mã được phép dùng lại. [RFC 6238, mục 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2)
+RFC 6238 requires not re-accepting an OTP after it has been successfully verified within its validity window. The fact that a code remains visible on screen does not make it reusable. [RFC 6238, Section 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2)
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-1. **Chống phát lại giao dịch:** một `challengeId` chỉ được hoàn tất theo đúng quy tắc dùng một lần.
-2. **Chống phát lại bằng chứng:** một OTP đã được chấp nhận không được dùng lại qua một challenge khác khi vẫn còn hiệu lực.
+1. **Transaction replay protection:** one `challengeId` can only be completed under single-use rules.
+2. **Evidence replay protection:** an already accepted OTP cannot be reused through another challenge while still within its validity window.
 
-Chỉ đánh dấu challenge cũ là đã dùng chưa đủ nếu kẻ tấn công có thể tạo challenge mới rồi gửi lại mã TOTP vừa được chấp nhận. Bộ xác minh cần phối hợp trạng thái sử dụng ở phạm vi authenticator, chẳng hạn theo bước thời gian đã được chấp nhận trong thiết kế triển khai.
+Merely marking the old challenge as used is insufficient if an attacker can create a new challenge and replay the just-accepted TOTP code. The verifier must coordinate usage state at the authenticator scope, such as tracking the accepted time step in the implementation design.
 
-Việc chấp nhận một khoảng lệch thời gian cũng có đánh đổi. Cửa sổ rộng hơn làm tăng số mã có thể được chấp nhận và khoảng thời gian một mã bị đánh cắp có thể còn hữu ích. Cần giới hạn phù hợp và đồng bộ thời gian máy chủ; không mở rộng cửa sổ vô hạn để xử lý mọi lỗi đồng hồ.
+Accepting a time-drift window also involves trade-offs. A wider window increases the number of acceptable codes and the time a stolen code remains useful. Bound the window appropriately and synchronize server clocks; do not widen the window indefinitely to mask every clock error.
 
-Một mã ngắn có không gian đoán hữu hạn. Chẳng hạn mã sáu chữ số có một triệu giá trị trước khi xét cửa sổ và quy tắc cụ thể. Hết hạn nhanh không thay thế giới hạn số lần thử, đặc biệt khi kẻ tấn công có thể gửi nhiều yêu cầu song song hoặc tạo challenge mới.
+A short code has a finite guessing space. For example, a six-digit code has one million values before considering the window and specific rules. Fast expiration does not replace attempt limits, especially when an attacker can send parallel requests or create new challenges.
 
-TOTP dùng bí mật mà bộ xác minh cần bảo vệ để tính hoặc kiểm tra mã. Không coi seed như mật khẩu có thể chỉ lưu hash một chiều rồi vẫn tự tính mã bình thường. Quyền đọc seed, mã hóa khi lưu và cơ chế quản lý khóa là phần của thiết kế authenticator.
+TOTP uses a secret that the verifier must protect to compute or check codes. Do not treat the seed like a password that can be stored as a one-way hash and still compute codes normally. Seed read permissions, encryption at rest, and key management are part of authenticator design.
 
-TOTP cũng không tự chống phishing thời gian thực. Một trang giả có thể lấy mã rồi chuyển ngay sang dịch vụ thật trong lúc mã còn hữu ích. Challenge gắn với phiên phía máy chủ giúp điều phối giao dịch nhưng không biến TOTP thành cơ chế ràng buộc origin như WebAuthn.
+TOTP also does not inherently prevent real-time phishing. A fake site can capture the code and relay it immediately to the real service while the code is still valid. Binding the challenge to a server-side session helps coordinate the transaction, but does not turn TOTP into an origin-bound mechanism like WebAuthn.
 
-## 7. WebAuthn: xác minh cả giao thức, không chỉ một ID
+## 7. WebAuthn: verify the full protocol, not just an ID
 
-Với WebAuthn, máy chủ tạo challenge mới và xác minh assertion bằng khóa công khai đã đăng ký. Kiểm tra gồm challenge mong đợi, origin, RP ID, chữ ký, credential phù hợp và các yêu cầu về sự hiện diện hoặc xác minh người dùng. Cần dùng thư viện thực hiện đầy đủ quy trình tương ứng. [WebAuthn — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
+With WebAuthn, the server generates a fresh challenge and verifies the assertion using the registered public key. Checks include the expected challenge, origin, RP ID, signature, matching credential, and user presence or user verification requirements. Use a library that implements the full procedure. [WebAuthn — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
 
-Nhận được một `credentialId` hoặc một trường `success: true` từ trình duyệt không chứng minh người dùng đã xác thực. Máy chủ phải xác minh phản hồi giao thức và gắn credential vào đúng chủ thể của giao dịch.
+Receiving a `credentialId` or a `success: true` field from the browser does not prove the user authenticated. The server must verify the protocol response and bind the credential to the right transaction subject.
 
-Không đồng nhất user presence với user verification. Việc chạm khóa và việc authenticator xác minh người dùng có ý nghĩa khác nhau; chính sách cần kiểm tra kết quả phù hợp.
+Do not equate user presence with user verification. Touching a key and the authenticator verifying the user have different meanings; policy must verify the appropriate result.
 
-Tên gọi “passkey” cũng chưa đủ để tự gán một mức bảo đảm cho mọi lần sử dụng. Phải đánh giá phương thức, yêu cầu xác minh người dùng và bối cảnh triển khai thực tế.
+The label "passkey" is also insufficient to automatically assign a single assurance level to every use. Evaluate the method, user verification requirements, and actual deployment context.
 
-## 8. Push, mã qua kênh khác và nguy cơ hạ cấp
+## 8. Push, out-of-band codes, and downgrade risks
 
 ### Push approval
 
-Với push, người dùng nhận lời nhắc trên thiết bị đã đăng ký. Phản hồi chấp nhận cần đến từ một kênh hoặc nhà cung cấp đã được máy chủ xác minh, đồng thời phải ánh xạ về đúng giao dịch.
+With push, the user receives a prompt on a registered device. The acceptance response must come from a channel or provider verified by the server and must map back to the exact transaction.
 
-Không nhận một body `approved: true` từ trình duyệt rồi cấp phiên. Khi dùng callback của bên cung cấp, cần xác minh nguồn, tính toàn vẹn và định danh giao dịch theo cơ chế tích hợp được hỗ trợ. Callback đến muộn sau khi challenge bị hủy hoặc hết hạn vẫn phải bị từ chối.
+Do not accept an `approved: true` body from the browser and issue a session. When using provider callbacks, verify origin, integrity, and transaction identifier per supported integration mechanisms. Late callbacks arriving after the challenge is cancelled or expired must still be rejected.
 
-Gửi liên tục nhiều lời nhắc có thể khiến người dùng phê duyệt chỉ để chúng ngừng xuất hiện. OWASP mô tả dạng MFA fatigue này và đề xuất giới hạn push, theo dõi bất thường và dùng cơ chế như number matching để giảm phê duyệt mù. Number matching không tự thay thế một phương thức chống phishing. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-fatigue-push-notification-bombing)
+Sending repeated prompts can cause users to approve just to make them stop. OWASP describes this MFA fatigue pattern and recommends push rate limits, anomaly monitoring, and mechanisms like number matching to reduce blind approvals. Number matching does not on its own replace a phishing-resistant method. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-fatigue-push-notification-bombing)
 
-### Mã được gửi qua kênh khác
+### Out-of-band codes
 
-Mã do máy chủ tạo và gửi qua một kênh có các yêu cầu riêng về sinh, lưu, thời hạn và giới hạn thử. Dữ liệu kiểm tra phải gắn với giao dịch và kênh nhận đã được thiết lập đúng cách.
+Server-generated codes sent over a channel have their own requirements for generation, storage, expiration, and attempt limits. Verification data must be bound to the transaction and a properly established receiving channel.
 
-Không để khách đổi số điện thoại nhận mã ngay trong yêu cầu đăng nhập rồi coi mã gửi đến số mới là yếu tố đã đăng ký của chủ tài khoản. SMS còn có rủi ro chiếm số hoặc chuyển SIM; việc lựa chọn phương thức phải theo mức bảo đảm yêu cầu.
+Do not let a client change the receiving phone number during a login request and treat a code sent to the new number as the account owner's registered factor. SMS also carries number hijacking or SIM-swapping risks; method selection must match the required assurance level.
 
-Một mã gửi qua email không tự chứng minh yếu tố độc lập trong mọi tình huống. Cần xem email được bảo vệ bằng gì và chính sách nào cho phép sử dụng nó. Không gọi mọi bước có mã xác nhận là MFA đạt cùng một mức.
+A code sent by email does not automatically prove an independent factor in every situation. Examine how the email itself is protected and which policy permits its use. Do not label every confirmation-code step as equivalent-strength MFA.
 
-### Hạ cấp phương thức
+### Method downgrade
 
-Nếu tài khoản yêu cầu phương thức mạnh, việc chọn “thử cách khác” không được tự mở một đường yếu hơn không được chính sách cho phép. Các phương thức thay thế phải được máy chủ xác định từ đăng ký, chính sách và ngữ cảnh đã xác minh.
+If an account requires a strong method, choosing "try another way" must not silently open a weaker path disallowed by policy. Alternative methods must be determined by the server from enrollments, policy, and verified context.
 
-## 9. API minh họa và ranh giới tin cậy
+## 9. Illustrative API and trust boundaries
 
-Sau bước ban đầu, máy chủ có thể trả một phản hồi hạn chế:
+After the initial step, the server can return a restricted response:
 
 ```json
 {
@@ -202,9 +202,9 @@ Sau bước ban đầu, máy chủ có thể trả một phản hồi hạn ch�
 }
 ```
 
-Đây là ví dụ schema ứng dụng, không phải thông điệp OIDC chuẩn. Danh sách `methods` phải xuất phát từ chính sách phía máy chủ. Không cần trả seed TOTP, khóa riêng hoặc toàn bộ thông tin liên hệ của người dùng.
+This is an example application schema, not a standard OIDC message. The `methods` list must come from server-side policy. Do not return the TOTP seed, private keys, or full user contact details.
 
-Một yêu cầu TOTP có thể có dạng:
+A TOTP verification request may look like:
 
 ```http
 POST /api/auth/mfa/verify HTTP/1.1
@@ -218,17 +218,17 @@ Cookie: pre_auth={bound-pre-auth-context}
 }
 ```
 
-Máy chủ phải kiểm tra ngữ cảnh `pre_auth` thật sự sở hữu giao dịch. Tài khoản đích lấy từ challenge và ngữ cảnh đáng tin cậy, không từ một `subjectId` tùy ý trong body.
+The server must verify that the `pre_auth` context actually owns the transaction. The target account comes from the challenge and trusted context, not from an arbitrary `subjectId` in the body.
 
-Trong triển khai dùng cookie, cần bảo vệ yêu cầu khỏi CSRF theo mô hình của ứng dụng. Toàn bộ luồng dùng kênh truyền được bảo vệ; không đặt mã, bí mật tiền xác thực hoặc phản hồi nhạy cảm vào URL dễ bị ghi lại.
+In cookie-based implementations, protect requests against CSRF according to the application's model. Use protected transport channels throughout; do not place codes, pre-authentication secrets, or sensitive responses in URLs where they can be logged.
 
-Các endpoint xem trạng thái hoặc gửi lại cũng cần kiểm tra quyền sở hữu. Không để người biết ID bất kỳ xem giao dịch của tài khoản khác hay kích hoạt hàng loạt lời nhắc đến thiết bị của họ.
+Status-check or resend endpoints must also enforce ownership checks. Do not let someone holding an arbitrary ID view another account's transaction or trigger mass prompts to their devices.
 
-## 10. Hoàn tất nguyên tử và xử lý yêu cầu song song
+## 10. Atomic completion and concurrent requests
 
-Hai yêu cầu có thể cùng gửi một mã đúng gần như đồng thời. Nếu mỗi yêu cầu chỉ đọc `PENDING`, kiểm tra mã rồi cấp phiên trước khi cập nhật trạng thái, cả hai có thể thành công ngoài ý muốn.
+Two requests may submit a valid code nearly simultaneously. If each request only reads `PENDING`, checks the code, and issues a session before updating state, both may succeed unintentionally.
 
-Một mô hình xử lý khái niệm:
+A conceptual processing model:
 
 ```text
 challenge = loadBoundChallenge(request.challengeId, trustedContext)
@@ -241,104 +241,104 @@ verification = verifyWithAuthenticatorLibrary(
     expectedProtocolContext
 )
 
-nếu bằng chứng không hợp lệ:
-    tăng số lần thất bại nguyên tử và áp dụng trạng thái phù hợp
-    trả thất bại
+if evidence is invalid:
+    atomically increment failure count and apply appropriate state
+    return failure
 
 begin transaction
-    đọc/khóa hoặc kiểm tra version của challenge và trạng thái liên quan
-    yêu cầu challenge vẫn PENDING, còn thời hạn và đúng chủ thể
-    kiểm tra securityEpoch, authenticator và chính sách còn hợp lệ
-    ghi nhận bằng chứng dùng một lần; từ chối nếu đã được chấp nhận
-    tiêu thụ challenge đúng một lần
-    tạo bản ghi kết quả có ràng buộc chủ thể, phiên và mục đích
+    read/lock or check version of challenge and related state
+    require challenge still PENDING, unexpired, and matching subject
+    verify securityEpoch, authenticator, and policy remain valid
+    record single-use evidence; reject if already accepted
+    consume challenge exactly once
+    create outcome record bound to subject, session, and purpose
 commit
 
-hoàn tất cấp phiên hoặc bằng chứng step-up từ kết quả đã chốt
+finalize session or step-up evidence from the committed outcome
 ```
 
-Các bước chống phát lại của authenticator và tiêu thụ challenge phải được điều phối bằng cơ chế nhất quán. Một cặp thao tác đọc rồi ghi không nguyên tử trên hai máy chủ khác nhau có thể để cùng OTP được chấp nhận hai lần.
+Authenticator replay-protection steps and challenge consumption must be coordinated consistently. A non-atomic read-then-write across two different servers can allow the same OTP to be accepted twice.
 
-Nếu xác minh mật mã được thực hiện trước giao dịch để tránh giữ khóa lâu, tại thời điểm commit vẫn cần kiểm tra lại trạng thái challenge, phiên bản credential và quyền sử dụng authenticator. Một khóa vừa bị thu hồi không nên tiếp tục được chấp nhận chỉ vì phép tính chữ ký đã bắt đầu sớm hơn.
+If cryptographic verification runs before the transaction to avoid holding locks for long, commit time must still recheck challenge state, credential version, and authenticator usability. A key that was just revoked should not still be accepted merely because signature verification started slightly earlier.
 
-Bản ghi kết quả có thể gắn duy nhất với challenge để tránh phát sinh nhiều kết quả khi khách retry. Nếu commit thành công nhưng phản hồi bị mất, cơ chế retry phải tham chiếu kết quả đã chốt trong đúng ngữ cảnh; không tạo một lần xác thực mới hoặc trả phiên cho một khách chỉ biết challenge ID.
+The outcome record can be uniquely bound to the challenge to prevent creating multiple outcomes on client retry. If commit succeeds but the response is lost, retry handling must reference the finalized outcome within the proper context; do not create a new authentication or return a session to a client that merely knows the challenge ID.
 
-Mã giả trên mô tả trách nhiệm, không phải mã triển khai hoàn chỉnh. Khi kho challenge, bộ xác minh và dịch vụ cấp token tách nhau, cần thiết kế giao thức điều phối và tính dùng một lần tương ứng.
+The pseudocode describes responsibilities, not complete implementation code. When challenge store, verifier, and token issuer are separate services, design corresponding coordination and single-use protocols.
 
-## 11. Thời hạn, gửi lại và giới hạn thử
+## 11. Expiration, resend, and attempt limits
 
-Thời hạn của giao dịch MFA và thời hạn bằng chứng là hai điều khác nhau. Một challenge còn chờ không cho phép dùng lại OTP đã hết cửa sổ hoặc đã được sử dụng. Ngược lại, bằng chứng mật mã hợp lệ không cứu được giao dịch đã bị hủy.
+MFA transaction expiration and evidence expiration are two different things. A pending challenge does not allow reusing an OTP whose window has passed or that was already used. Conversely, valid cryptographic evidence cannot rescue a cancelled transaction.
 
-Các giới hạn cần phối hợp theo nhiều phạm vi:
+Limits must be coordinated across multiple scopes:
 
-| Phạm vi | Mục tiêu |
+| Scope | Objective |
 |---|---|
-| Một challenge | Chặn thử quá nhiều phản hồi vào cùng giao dịch |
-| Một tài khoản hoặc authenticator | Ngăn tạo challenge mới để đặt lại ngân sách đoán |
-| Một ngữ cảnh phiên | Hạn chế luồng tiền xác thực bị lạm dụng |
-| Nguồn yêu cầu và hệ thống | Hạn chế tự động hóa và cạn tài nguyên |
-| Gửi lại hoặc push | Hạn chế spam thiết bị, SMS hoặc nhà cung cấp |
+| Single challenge | Block excessive response attempts against the same transaction |
+| Single account or authenticator | Prevent creating new challenges to reset guessing budgets |
+| Single session context | Limit abuse of the pre-authentication flow |
+| Request source and system | Limit automation and resource exhaustion |
+| Resend or push | Limit spam against devices, SMS, or providers |
 
-Không tự tăng thời hạn chỉ vì người dùng bấm gửi lại. Với mã do máy chủ phát hành, phải định nghĩa rõ mã cũ còn hiệu lực hay bị thay thế; tránh để nhiều mã cũ không được quản lý cùng tồn tại. Với TOTP, nút gửi lại không sinh ra một bí mật TOTP mới theo cách gửi SMS.
+Do not automatically extend expiration just because the user clicked resend. For server-issued codes, clearly define whether old codes stay valid or are replaced; avoid leaving multiple unmanaged old codes active simultaneously. For TOTP, a resend button does not generate a new TOTP secret the way SMS resend works.
 
-Thời gian đếm ngược trên giao diện chỉ giúp người dùng theo dõi. Quyết định còn hạn dựa trên thời gian đáng tin cậy của máy chủ và quy tắc giao thức, không dựa vào giá trị `expiresAt` mà khách sửa rồi gửi lại.
+Countdown timers in the UI only help the user track time. Expiration decisions rely on trusted server time and protocol rules, not an `expiresAt` value modified and sent back by the client.
 
-Nếu một phương thức hoặc nhà cung cấp bị lỗi, không tự cấp phiên ở mức MFA như thể bước đó đã đạt. Có thể chuyển sang phương thức đã được cho phép, yêu cầu thử lại hoặc đi qua khôi phục; mỗi đường đều cần giữ đúng yêu cầu xác minh.
+If a method or provider fails, do not issue an MFA-level session as if the step had succeeded. The system can fall back to an allowed method, prompt to retry, or route to recovery; each path must maintain proper verification requirements.
 
-## 12. Kết quả MFA trong phiên, SSO và cấp quyền
+## 12. MFA outcomes in sessions, SSO, and authorization
 
-Một hệ thống có thể lưu trong phiên các dữ liệu do máy chủ xác lập: phương thức đã dùng, thời điểm xác thực, lớp bảo đảm và phạm vi kết quả step-up. Cần phân biệt một kết quả cho phép tiếp tục phiên với một kết quả chỉ dành cho một thao tác.
+A system can store server-established attributes in the session: method used, authentication time, assurance class, and scope of a step-up outcome. Distinguish an outcome permitting session continuation from one meant only for a single operation.
 
-Trong OIDC, `amr` mô tả phương thức xác thực, `acr` biểu diễn lớp ngữ cảnh xác thực và `auth_time` cho biết thời điểm xác thực người dùng. Các claim này cần được hiểu theo IdP và thỏa thuận tin cậy. `iat` là thời điểm phát hành token, không thay thế `auth_time`. [OpenID Connect Core — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
+In OIDC, `amr` describes authentication methods, `acr` represents the authentication context class, and `auth_time` indicates when the user authenticated. These claims must be interpreted per the IdP and trust agreement. `iat` is token issuance time and does not replace `auth_time`. [OpenID Connect Core — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
 
-RP phải xác minh ID Token và kiểm tra kết quả đáp ứng chính sách thực tế. Việc gửi `acr_values` hoặc nhận một token mới không tự chứng minh mức mong muốn đã đạt. Nếu claim cần thiết thiếu hoặc không đáp ứng yêu cầu, ứng dụng không tự suy đoán rằng MFA đã hoàn thành.
+The RP must verify the ID Token and check that the outcome meets actual policy. Sending `acr_values` or receiving a new token does not by itself prove the desired level was achieved. If required claims are missing or insufficient, the application must not infer that MFA was completed.
 
-Không nhận một cờ MFA từ tham số URL hoặc body rồi đưa thẳng vào phiên. Cũng không coi việc khách tự giải mã payload JWT là đủ để tin dữ liệu; phải thực hiện xác minh token theo giao thức.
+Do not accept an MFA flag from URL parameters or request bodies and write it directly into the session. Likewise, do not treat client-side JWT payload decoding as sufficient to trust the data; full protocol token verification is required.
 
-Sau khi xác thực đủ mạnh, API vẫn cần kiểm tra tài khoản còn hoạt động, quyền trên tài nguyên, tenant và điều kiện nghiệp vụ. Một nhân viên đã vượt MFA nhưng không có vai trò duyệt chi vẫn không được duyệt chi.
+Even after strong authentication, APIs must still check that the account is active, holds resource permissions, matches the tenant, and meets business conditions. An employee who passed MFA but lacks the approval role still cannot approve disbursements.
 
-Với danh tính workload, luồng chứng minh khóa, token hoặc chứng chỉ của máy có mô hình riêng. Không bắt một dịch vụ nền mô phỏng màn hình OTP của người dùng để gọi đó là MFA.
+For workload identities, flows proving machine keys, tokens, or certificates follow their own model. Do not force a background service to simulate a human OTP screen and call that MFA.
 
-## 13. Recovery, kiểm toán và những tình huống cần xác minh
+## 13. Recovery, auditing, and verification scenarios
 
-### Khôi phục không phải nút bỏ qua challenge
+### Recovery is not a challenge bypass button
 
-Khi mất thiết bị, người dùng cần một quy trình khôi phục có bằng chứng phù hợp, chẳng hạn mã dự phòng đã cấp hoặc thủ tục xác minh được thiết kế từ trước. Một yêu cầu hỗ trợ kèm tên và email không tự đủ để gỡ MFA.
+When a device is lost, users need a recovery flow with appropriate evidence, such as pre-issued backup codes or a pre-designed verification procedure. A support request with a name and email is not on its own sufficient to remove MFA.
 
-Không cho luồng recovery tự gắn `mfaVerified = true` vào mọi phiên. Sau khôi phục, cần xác định quyền tạm thời, việc đăng ký lại phương thức, thu hồi thiết bị cũ và ảnh hưởng đến challenge đang chờ.
+Do not let recovery flows automatically set `mfaVerified = true` on all sessions. After recovery, define temporary permissions, method re-enrollment, revocation of old devices, and impact on pending challenges.
 
-Mã dự phòng dùng một lần cần được tiêu thụ có điều phối như các bằng chứng dùng một lần khác. Nếu hai yêu cầu song song dùng cùng mã mà cả hai đều được chấp nhận, hệ thống chưa bảo đảm tính dùng một lần.
+Single-use backup codes must be consumed with coordination like other single-use evidence. If two parallel requests use the same code and both succeed, single-use semantics are broken.
 
-### Dấu vết kiểm toán
+### Audit trail
 
-Một sự kiện có thể ghi:
+An event can record:
 
 ```text
 eventType: MFA_CHALLENGE_COMPLETED
-subjectId: định danh nội bộ
-challengeReference: mã đối chiếu không dùng làm bí mật truy cập
-purpose: LOGIN hoặc mục đích đã định nghĩa
-method: phương thức đã được máy chủ xác minh
+subjectId: internal identifier
+challengeReference: non-secret correlation reference
+purpose: LOGIN or defined purpose
+method: server-verified method
 result: SUCCESS
-occurredAt: thời điểm chốt kết quả
-requestId: mã tương quan kỹ thuật
+occurredAt: finalization timestamp
+requestId: technical correlation ID
 ```
 
-Không ghi OTP, seed, recovery code, cookie hoặc token đầy đủ vào log. Giới hạn quyền truy cập cả dữ liệu xác minh và dữ liệu kiểm toán. Một nhân viên cần xem kết quả hỗ trợ không mặc nhiên cần quyền đọc bí mật authenticator.
+Do not log OTPs, seeds, recovery codes, cookies, or full tokens. Restrict access to both verification data and audit data. A staff member needing support outcomes does not automatically need read access to authenticator secrets.
 
-Các chỉ số hữu ích gồm số challenge được tạo, thất bại, hết hạn, bị hủy, bị từ chối do phát lại và số push gửi đến người dùng. Cần phân biệt lỗi người dùng, lỗi nhà cung cấp và dấu hiệu tấn công để tránh dùng cùng một hành động xử lý cho mọi trường hợp.
+Useful metrics include challenges created, failed, expired, cancelled, rejected due to replay, and pushes sent to users. Distinguish user errors, provider errors, and attack signals so the same remediation is not applied blindly to every case.
 
-### Tình huống kiểm chứng
+### Verification scenarios
 
-1. Mật khẩu đúng nhưng chưa hoàn thành MFA: không truy cập được API yêu cầu phiên đầy đủ.
-2. Bằng chứng đúng của tài khoản A gửi vào challenge của B: bị từ chối.
-3. Challenge của phiên này gửi từ ngữ cảnh khác: không được cấp phiên hoặc nâng mức.
-4. Challenge hết hạn nhưng bản ghi chưa được dọn: vẫn bị từ chối.
-5. Hai yêu cầu cùng dùng một bằng chứng: chỉ kết quả được chính sách cho phép mới được chốt.
-6. TOTP đã chấp nhận được gửi qua challenge mới trong cùng cửa sổ: bộ xác minh phát hiện dùng lại.
-7. Callback push đến sau khi hủy: không làm challenge sống lại.
-8. Khách đổi sang phương thức không được cho phép: không thể hạ cấp yêu cầu.
-9. Authenticator bị thu hồi trong lúc xác minh: điều kiện tại thời điểm chốt ngăn tiếp tục sử dụng.
-10. Hoàn tất MFA nhưng thiếu quyền trên tài nguyên: API vẫn từ chối hành động.
+1. Correct password without completed MFA: cannot access APIs requiring a full session.
+2. Valid evidence for account A submitted to account B's challenge: rejected.
+3. Challenge for one session submitted from another context: no session issued or elevated.
+4. Expired challenge whose record has not yet been cleaned up: still rejected.
+5. Two requests using the same evidence: only the policy-permitted outcome is finalized.
+6. Already accepted TOTP submitted to a new challenge in the same window: verifier detects reuse.
+7. Push callback arriving after cancellation: does not revive the challenge.
+8. Client switches to a disallowed method: cannot downgrade the requirement.
+9. Authenticator revoked during verification: commit-time check blocks continued use.
+10. MFA completed but missing resource permission: API still denies the action.
 
-Các tình huống này thể hiện điều kiện cốt lõi của một MFA challenge: bằng chứng phải hợp lệ, thuộc đúng chủ thể và giao dịch, còn được phép sử dụng và chỉ tạo kết quả trong phạm vi mà chính sách đã xác định.
+These scenarios reflect the core conditions of an MFA challenge: evidence must be valid, belong to the right subject and transaction, remain permitted for use, and produce outcomes strictly within policy scope.

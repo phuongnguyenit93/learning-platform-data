@@ -1,122 +1,122 @@
 # Data protection requirement
 
-## 1. Yêu cầu bảo vệ dữ liệu phải cụ thể hơn “dữ liệu phải an toàn”
+## 1. Data protection requirements must be more specific than “data must be secure”
 
-Một hệ thống có thể mã hóa database nhưng vẫn trả thông tin của học viên khác qua API. Nó có thể phân quyền đúng ở màn hình chính nhưng để file export công khai. Nó cũng có thể xóa một bản ghi trong database trong khi bản sao còn nằm trong search index, log và báo cáo đã tạo.
+A system might encrypt its database yet still return another learner's information through an API. It might enforce permissions properly on the main screen yet leave export files public. It might also delete a record in the database while copies remain in the search index, logs, and generated reports.
 
-**Data protection requirement** là yêu cầu xác định dữ liệu nào phải được bảo vệ, trước rủi ro nào, trong hoạt động và trạng thái nào, bằng hành vi có thể kiểm chứng của hệ thống cùng quy trình vận hành liên quan.
+A **data protection requirement** is a requirement that specifies which data must be protected, against which risks, in which operations and states, through verifiable system behavior and related operational procedures.
 
-Trong module yêu cầu bảo mật, mục tiêu là chuyển một mong muốn chung thành những điều đủ rõ để thiết kế, triển khai và nghiệm thu:
+In the security requirements module, the goal is to turn a general wish into statements clear enough to design, implement, and verify:
 
 ```text
-Dữ liệu và mục đích sử dụng
-    → rủi ro đối với dữ liệu và chủ thể liên quan
-    → yêu cầu bảo vệ cụ thể
-    → điểm thực thi cùng chủ sở hữu
-    → bằng chứng nghiệm thu và duy trì
+Data and purpose of use
+    → risks to data and relevant subjects
+    → specific protection requirements
+    → enforcement points and owners
+    → acceptance and maintenance evidence
 ```
 
-Ví dụ yếu:
+Weak example:
 
-> Hệ thống phải bảo vệ thông tin học viên.
+> The system must protect learner information.
 
-Ví dụ có thể triển khai và kiểm chứng:
+Implementable and verifiable example:
 
-> Khi học viên đọc tiến độ học tập, server chỉ trả các bản ghi thuộc tenant và tài khoản mà học viên được phép truy cập; những trường phản hồi nằm trong schema đã duyệt. Kiểm tra này áp dụng cho API chi tiết, danh sách và đường export tương ứng, không phụ thuộc việc giao diện có hiển thị dữ liệu hay không.
+> When a learner reads learning progress, the server returns only records belonging to the tenant and account the learner is authorized to access; response fields are restricted to the approved schema. This check applies to the detail API, list API, and corresponding export path, regardless of whether the UI displays the data.
 
-Ví dụ thứ hai nêu được chủ thể, nhóm dữ liệu, hành vi bắt buộc và các đường cần kiểm tra. Các ngưỡng vận hành cùng ngoại lệ, nếu có, vẫn cần được bổ sung theo chức năng cụ thể.
+The second example states the actor, data group, mandatory behavior, and paths to verify. Operational thresholds and exceptions, if any, still need to be added per specific feature.
 
-## 2. Mục tiêu bảo vệ không chỉ là giữ bí mật
+## 2. Protection goals are not limited to confidentiality
 
-Data protection cần xem xét nhiều thuộc tính của dữ liệu:
+Data protection needs to consider multiple data properties:
 
-| Thuộc tính | Câu hỏi | Ví dụ trên nền tảng học tập |
+| Property | Question | Example on a learning platform |
 | --- | --- | --- |
-| Bí mật | Ai được biết dữ liệu hoặc một phần của dữ liệu? | Học viên không đọc được bài làm riêng của người khác |
-| Toàn vẹn | Ai được sửa, sửa qua luồng nào và sai lệch được phát hiện thế nào? | Client không tự đặt điểm số đã chấm |
-| Khả dụng | Dữ liệu cần dùng có thể được truy cập và khôi phục đúng lúc không? | Tiến độ không mất ngoài mục tiêu phục hồi đã chọn |
-| Đúng mục đích và giảm thiểu | Có cần thu thập, dùng hoặc chia sẻ phần dữ liệu này cho chức năng đó không? | Báo cáo tiến độ không cần chứa token đăng nhập hoặc địa chỉ nhà |
-| Khả năng đối chiếu | Có thể xác định những hoạt động quan trọng mà không làm lộ thêm dữ liệu không? | Biết ai tạo export và trong phạm vi khóa học nào |
-| Vòng đời có kiểm soát | Dữ liệu được giữ, chuyển, xóa và phục hồi theo quy tắc nào? | File export hết hạn không tiếp tục được tải qua URL cũ |
+| Confidentiality | Who is allowed to know the data or part of the data? | Learners cannot read other people's private submissions |
+| Integrity | Who is allowed to modify it, through which flow, and how is tampering detected? | Clients cannot set graded scores themselves |
+| Availability | Can needed data be accessed and restored in time? | Progress is not lost beyond the chosen recovery objective |
+| Purpose alignment and minimization | Does this feature need to collect, use, or share this portion of data? | Progress reports do not need login tokens or home addresses |
+| Accountability / traceability | Can key activities be identified without exposing additional data? | Knowing who created an export and within which course scope |
+| Controlled lifecycle | Under what rules are data retained, transferred, deleted, and restored? | Expired export files can no longer be downloaded via old URLs |
 
-Dữ liệu công khai vẫn có yêu cầu toàn vẹn và khả dụng. Một mô tả khóa học không cần bí mật nhưng bị sửa sai có thể ảnh hưởng người học. Ngược lại, một dữ liệu riêng tư có thể vẫn gây rủi ro nếu được sử dụng quá mục đích dù không có truy cập trái phép.
+Public data still has integrity and availability requirements. A course description does not need to be confidential, yet unauthorized modification can impact learners. Conversely, private data can still create risk if used beyond its intended purpose even without unauthorized access.
 
-[NIST Privacy Framework](https://www.nist.gov/privacy-framework) tiếp cận quyền riêng tư qua quản lý rủi ro đối với cá nhân. Trong thiết kế dự án, điều này gợi mở một câu hỏi riêng bên cạnh chống rò rỉ: hoạt động xử lý đã được cho phép có tạo tác động không mong muốn cho người mà dữ liệu mô tả hay không?
+The [NIST Privacy Framework](https://www.nist.gov/privacy-framework) approaches privacy through managing risks to individuals. In project design, this raises a separate question alongside anti-leakage controls: does an authorized processing activity create unintended impacts for the person the data describes?
 
-Không nên gom mọi mục tiêu vào một checkbox “encrypted”. Mã hóa, quyền truy cập, tính đúng của nghiệp vụ và vòng đời dữ liệu có những tiêu chí hoàn thành khác nhau.
+All goals should not be lumped into a single “encrypted” checkbox. Encryption, access control, business correctness, and data lifecycle have different completion criteria.
 
-## 3. Xác định dữ liệu, owner và mục đích trước khi chọn công cụ
+## 3. Identify data, owners, and purpose before choosing tools
 
-Giả sử một nền tảng học tập nhiều tenant xử lý các nhóm sau:
+Suppose a multi-tenant learning platform processes the following groups:
 
-| Nhóm dữ liệu | Mục đích minh họa | Chủ sở hữu nghiệp vụ cần xác định |
+| Data group | Illustrative purpose | Business owner to identify |
 | --- | --- | --- |
-| Hồ sơ tài khoản | Nhận diện người học và liên hệ cho chức năng được chọn | Đơn vị quản lý tài khoản |
-| Tiến độ học | Hiển thị quá trình hoàn thành bài học | Chủ sở hữu sản phẩm học tập |
-| Bài làm và điểm | Chấm, phản hồi và theo dõi kết quả theo phạm vi khóa học | Chủ sở hữu chức năng đánh giá |
-| Danh mục khóa học công khai | Giới thiệu nội dung được phát hành | Đơn vị quản lý nội dung |
-| Log và sự kiện an toàn | Chẩn đoán, đối chiếu và phát hiện lạm dụng | Đơn vị vận hành/an toàn theo policy |
-| File export | Phục vụ một báo cáo có người yêu cầu và người nhận cụ thể | Chủ sở hữu báo cáo |
+| Account profile | Identify learners and contact them for selected features | Account management unit |
+| Learning progress | Display lesson completion progress | Learning product owner |
+| Submissions and grades | Grading, feedback, and result tracking within course scope | Assessment feature owner |
+| Public course catalog | Present published content | Content management unit |
+| Logs and security events | Diagnostics, reconciliation, and abuse detection | Operations/security unit per policy |
+| Export files | Serve a report with a specific requester and recipient | Report owner |
 
-Các nhóm chỉ là ví dụ. Dự án phải xác nhận chủ thể quyết định mục đích, phân loại, quyền sử dụng và thời gian giữ. Người vận hành database không tự mặc định là người có quyền quyết định công khai mọi dữ liệu trong database.
+These groups are only examples. A project must confirm which party decides purpose, classification, usage permissions, and retention duration. Database operators are not automatically authorized to decide to expose all data in a database.
 
-### Câu hỏi cần trả lời cho từng trường hoặc nhóm trường
+### Questions to answer for each field or field group
 
-1. Vì sao chức năng cần dữ liệu này?
-2. Nguồn nào cung cấp, và nguồn nào được xem là có thẩm quyền?
-3. Dữ liệu có mô tả một cá nhân, một tổ chức hay một bí mật hệ thống không?
-4. Ai được đọc, tạo, sửa, xuất hoặc yêu cầu xóa?
-5. Những bản dẫn xuất nào có thể giữ cùng thông tin?
-6. Sự kiện nào bắt đầu hoặc kết thúc thời gian giữ?
-7. Điều gì xảy ra nếu dữ liệu lộ, sai hoặc không dùng được?
+1. Why does the feature need this data?
+2. Which source provides it, and which source is considered authoritative?
+3. Does the data describe an individual, an organization, or a system secret?
+4. Who may read, create, update, export, or request deletion?
+5. Which derived copies may retain the same information?
+6. What event starts or ends the retention period?
+7. What happens if the data is exposed, corrupted, or unavailable?
 
-Không thu thập một trường chỉ vì có thể hữu ích trong tương lai mà chưa có quyết định mục đích và trách nhiệm. Một trường bổ sung cũng làm tăng những đường phải bảo vệ, kiểm tra, lưu giữ và xử lý khi sự cố xảy ra.
+Do not collect a field just because it might be useful in the future without an approved purpose and accountability decision. Every added field also increases the paths that must be protected, tested, retained, and handled during an incident.
 
-## 4. Phân loại theo tác động và ngữ cảnh
+## 4. Classify by impact and context
 
-Các nhãn như công khai, nội bộ, nhạy cảm hoặc hạn chế có thể giúp ánh xạ policy, nhưng nhãn phải có định nghĩa và chủ sở hữu. Không nên tự suy mức bảo vệ chỉ từ tên cột.
+Labels such as public, internal, sensitive, or restricted can help map policies, but labels must have definitions and owners. Protection levels should not be inferred from column names alone.
 
-Một ma trận tác động minh họa:
+An illustrative impact matrix:
 
-| Dữ liệu | Nếu lộ | Nếu bị sửa sai | Nếu không truy cập được |
+| Data | If exposed | If improperly modified | If unavailable |
 | --- | --- | --- | --- |
-| Danh mục khóa học công khai | Có thể ít ảnh hưởng về bí mật | Có thể phát hành nội dung hoặc thông tin sai | Người học không tìm được khóa học |
-| Email tài khoản | Có thể hỗ trợ liên kết danh tính hoặc lừa đảo | Có thể gửi thông báo sai người | Một số luồng liên hệ không hoạt động |
-| Tiến độ và bài làm riêng | Lộ hoạt động hoặc nội dung cá nhân | Ghi nhận sai kết quả và trải nghiệm | Không tiếp tục hoặc đối chiếu được quá trình học |
-| Điểm đánh giá | Lộ kết quả ngoài phạm vi được phép | Có thể làm sai kết luận học tập | Không cung cấp được báo cáo cần thiết |
-| Token hoặc khóa hệ thống | Có thể cấp khả năng truy cập trái phép | Có thể làm hỏng cơ chế xác thực/mật mã | Dịch vụ phụ thuộc không hoạt động |
+| Public course catalog | May have low confidentiality impact | May publish false content or information | Learners cannot find courses |
+| Account email | May aid identity linking or phishing | May send notifications to the wrong person | Some contact flows fail to work |
+| Private progress and submissions | Exposes personal activity or content | Records wrong results and experience | Cannot continue or reconcile learning progress |
+| Assessment grades | Exposes results outside authorized scope | May distort learning conclusions | Cannot provide required reports |
+| System tokens or keys | May grant unauthorized access | May break authentication/cryptographic mechanisms | Dependent services fail to operate |
 
-Phân loại cần xét dữ liệu kết hợp. Một mã học viên không chứa tên nhưng có thể được liên kết với danh sách khác. Một thống kê của nhóm rất nhỏ có thể cho phép suy đoán thông tin từng người.
+Classification must consider combined data. A learner ID without a name can still be linked to another list. Statistics for a very small group may allow inferring information about individuals.
 
-Không tự xem dữ liệu đã băm, che một phần hoặc đổi sang mã giả là dữ liệu vô danh. Yêu cầu phải mô tả phép biến đổi và rủi ro liên kết/suy luận còn lại trong ngữ cảnh sử dụng.
+Do not automatically treat hashed, partially masked, or pseudonymized data as anonymous data. Requirements must describe the transformation and any remaining linkage/inference risks within the usage context.
 
-### Phân loại và quyền không phải cùng một bảng
+### Classification and permissions are not the same table
 
-Nhãn “nhạy cảm” cho biết một thuộc tính của dữ liệu theo policy. Nó chưa nói học viên nào, giảng viên nào hoặc workload nào được phép thao tác với từng tài nguyên.
+A “sensitive” label indicates a data property under policy. It does not specify which learner, instructor, or workload is allowed to act on each resource.
 
-Hệ thống vẫn cần quan hệ với tenant, khóa học, học viên và tác vụ. Một giảng viên được đọc kết quả của lớp mình không mặc nhiên được đọc mọi dữ liệu cùng nhãn trên toàn nền tảng.
+The system still needs relationships to tenant, course, learner, and task. An instructor allowed to read results for their own class is not automatically allowed to read all data with the same label across the platform.
 
-## 5. Theo dõi dữ liệu qua toàn bộ vòng đời
+## 5. Track data across its entire lifecycle
 
-Một luồng tiến độ học có thể tạo nhiều bản lưu:
+A learning progress flow can create multiple stored copies:
 
 ```text
-Ứng dụng người học
-    → API xử lý tiến độ
-        ├── Database chính
-        ├── Cache hoặc search index
-        ├── Sự kiện/hàng đợi xử lý
-        ├── Báo cáo và file export
-        └── Log/trace có chọn lọc
+Learner application
+    → Progress processing API
+        ├── Primary database
+        ├── Cache or search index
+        ├── Events/processing queues
+        ├── Reports and export files
+        └── Selective logs/traces
 
-Các nơi lưu bền vững
-    → Replica / snapshot / backup
-    → Môi trường phục hồi theo quyền được cấp
+Durable stores
+    → Replicas / snapshots / backups
+    → Recovery environments per granted permissions
 ```
 
-Vì một nguồn tạo ra nhiều nhánh, yêu cầu bảo vệ không thể dừng ở database chính. Mỗi bản sao có người được đọc, thời gian giữ và khả năng công khai riêng.
+Because one source branches into many copies, protection requirements cannot stop at the primary database. Each copy has its own authorized readers, retention duration, and exposure surface.
 
-Một inventory có thể có các trường:
+An inventory may include the following fields:
 
 ```yaml
 dataGroup: learner-progress
@@ -135,231 +135,231 @@ copies:
 policyProfile: learner-progress-profile-v1
 ```
 
-Đây là ví dụ mô tả yêu cầu, không phải schema hệ thống hoặc file cần tạo trong dự án. Các tên logic cần được ánh xạ sang thành phần thật trước khi dùng để nghiệm thu.
+This is a requirement description example, not a system schema or file to create in a project. Logical names must be mapped to real components before being used for acceptance verification.
 
-### Dữ liệu dẫn xuất vẫn có owner
+### Derived data still has an owner
 
-Một chỉ mục tìm kiếm chứa email, một file CSV có điểm hoặc payload trong dead-letter queue đều có thể giữ thông tin cần bảo vệ. Không coi chúng là “dữ liệu kỹ thuật” rồi loại khỏi policy của chức năng.
+A search index containing emails, a CSV file with grades, or payloads in a dead-letter queue can all hold information requiring protection. Do not treat them as “technical data” and exclude them from the feature's policy.
 
-Các bước cần kiểm kê gồm thu thập, kiểm tra, sử dụng, lưu, sao chép, chia sẻ, tổng hợp, xuất, lưu giữ, xóa và phục hồi. Những nơi không có trong kiến trúc nên được ghi nhận là không áp dụng với bằng chứng phù hợp, thay vì âm thầm bỏ trống.
+Inventory steps include collection, validation, use, storage, copying, sharing, aggregation, export, retention, deletion, and recovery. Places that do not exist in the architecture should be recorded as not applicable with appropriate evidence rather than silently left blank.
 
-## 6. Chuyển rủi ro thành yêu cầu kiểm chứng được
+## 6. Turn risks into verifiable requirements
 
-Một yêu cầu nên có những thành phần sau:
+A requirement should contain the following components:
 
-| Thành phần | Nội dung cần nêu |
+| Component | Content to state |
 | --- | --- |
-| ID và mục tiêu | Yêu cầu bảo vệ điều gì và liên quan rủi ro nào |
-| Phạm vi dữ liệu | Nhóm dữ liệu, trường, tài nguyên và bản sao |
-| Chủ thể/ngữ cảnh | Ai thao tác, tenant/quan hệ nào, mục đích nào |
-| Hành vi bắt buộc | Hệ thống phải cho phép, từ chối hoặc biến đổi ra sao |
-| Điểm thực thi | Thành phần có thẩm quyền giữ điều kiện đó |
-| Tham số | Thời hạn, giới hạn, profile hoặc ngưỡng đã quyết định |
-| Hành vi lỗi | Điều xảy ra khi không xác định được policy hoặc dependency không khả dụng |
-| Owner và bằng chứng | Ai thực hiện, kiểm chứng bằng cách nào |
-| Ngoại lệ | Phạm vi, lý do, thời hạn và cách quản lý nếu policy cho phép |
+| ID and objective | What the requirement protects and which risk it relates to |
+| Data scope | Data group, fields, resources, and copies |
+| Subject/context | Who performs the action, which tenant/relationship, and for what purpose |
+| Mandatory behavior | How the system must allow, deny, or transform data |
+| Enforcement point | Authoritative component that enforces the condition |
+| Parameters | Decided timeouts, limits, profiles, or thresholds |
+| Failure behavior | What happens when policy cannot be determined or dependencies are unavailable |
+| Owner and evidence | Who implements it and how it is verified |
+| Exceptions | Scope, rationale, expiration, and governance if policy permits |
 
-Ví dụ từ một rủi ro:
+Example derived from a risk:
 
 ```text
-Rủi ro:
-  Giảng viên tải báo cáo có dữ liệu của lớp ngoài phạm vi được giao.
+Risk:
+  An instructor downloads a report containing class data outside their assigned scope.
 
-Yêu cầu:
-  Dịch vụ báo cáo phải xác định phạm vi từ danh tính và phân công có thẩm quyền.
-  Chỉ tạo và cung cấp file với các dòng, trường thuộc biểu diễn được phép.
-  Kiểm tra quyền tại các thời điểm được hợp đồng job/download quy định.
+Requirement:
+  The reporting service must determine scope from authoritative identity and assignments.
+  It must generate and serve files containing only rows and fields within the permitted representation.
+  Permissions must be checked at the points specified by the job/download contract.
 
-Bằng chứng:
-  Thử hai giảng viên ở hai khóa học, một người đã bị thu hồi phân công,
-  một request tự sửa courseId/tenantId và một file được tạo trước thay đổi quyền.
+Evidence:
+  Test two instructors in two courses, one whose assignment was revoked,
+  a request with a tampered courseId/tenantId, and a file generated before a permission change.
 ```
 
-Không biến yêu cầu thành câu mô tả công cụ như “dùng một thư viện mã hóa”. Công cụ phải được gắn với điều kiện an toàn cần giữ. Nếu có thay công cụ, mục tiêu bảo vệ vẫn phải giữ nguyên hoặc được thay đổi theo quy trình của dự án.
+Do not turn requirements into tool-description statements like “use an encryption library.” Tools must be tied to the security condition to uphold. If a tool is replaced, the protection objective must remain intact or change through the project's governance process.
 
-## 7. Thu thập và xử lý đúng phạm vi
+## 7. Collect and process within proper scope
 
-Giảm thiểu dữ liệu bắt đầu trước khi lưu. Nếu một chức năng chỉ cần mã học viên và trạng thái hoàn thành, không nên gửi thêm toàn bộ hồ sơ cho mọi worker hoặc dịch vụ phân tích.
+Data minimization starts before storage. If a feature only needs a learner ID and completion status, do not send the entire profile to every worker or analytics service.
 
-Một yêu cầu thu thập có thể xác định:
+A collection requirement can specify:
 
-- Tập trường được nhận và mục đích sử dụng của từng nhóm.
-- Giới hạn kích thước và loại nội dung.
-- Cách xử lý trường không hỗ trợ.
-- Những giá trị server phải tự tính hoặc lấy từ nguồn có thẩm quyền.
-- Những nơi không được sao chép raw payload.
+- The accepted field set and the purpose of each group.
+- Size and content-type limits.
+- How unsupported fields are handled.
+- Values the server must compute itself or fetch from an authoritative source.
+- Places where raw payloads must not be copied.
 
-Ví dụ, API nộp bài có thể nhận câu trả lời nhưng không nhận `finalScore` như một giá trị có thẩm quyền từ client. Một trường nhìn thấy được ở response không đồng nghĩa client có quyền ghi lại trường ấy.
+For example, a submission API may accept answers but must not accept `finalScore` as an authoritative value from the client. A field visible in a response does not mean the client has permission to write that field back.
 
-Validation giúp giữ cấu trúc và ràng buộc dữ liệu, nhưng không thay quyền truy cập hoặc policy mục đích. Một email đúng định dạng vẫn có thể không cần thiết cho một báo cáo tiến độ.
+Validation preserves data structure and constraints, but it does not replace access control or purpose policy. A well-formed email can still be unnecessary for a progress report.
 
-### Không tự diễn giải lại mục đích từ một tham số request
+### Do not reinterpret purpose from a request parameter
 
-Client có thể gửi `purpose=analytics` hoặc `role=teacher`, nhưng giá trị đó không tự cấp quyền xử lý tương ứng. Mục đích được phép phải gắn với chức năng và chủ thể đã được kiểm tra, không phải một nhãn tùy ý trong body.
+A client may send `purpose=analytics` or `role=teacher`, but that value does not grant corresponding processing authority. Permitted purpose must bind to the verified feature and principal, not an arbitrary label in the body.
 
-Khi mở một tính năng phân tích mới, cần đánh giá lại trường dữ liệu, người nhận và khả năng suy luận, thay vì mặc định mọi dữ liệu đã có trong hệ thống đều sẵn sàng dùng cho chức năng mới.
+When launching a new analytics feature, re-evaluate fields, recipients, and inference potential rather than assuming all data already in the system is ready for the new feature.
 
-## 8. Quyền trên đối tượng, thuộc tính và tenant
+## 8. Object-level, property-level, and tenant permissions
 
-Data protection cần kết nối với authorization. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) đề cập quyền tối thiểu, mặc định từ chối và kiểm tra quyền trên từng request. Các nguyên tắc này phải được ánh xạ tới tài nguyên và quan hệ của ứng dụng.
+Data protection must connect to authorization. The [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) covers least privilege, deny by default, and per-request permission checks. These principles must map to the application's resources and relationships.
 
-Ví dụ ma trận đọc dữ liệu:
+Example data-read matrix:
 
-| Chủ thể | Phạm vi tài nguyên | Biểu diễn có thể được cấp |
+| Subject | Resource scope | Representation that may be granted |
 | --- | --- | --- |
-| Học viên | Tiến độ của chính mình theo tenant/khóa học hợp lệ | Trường tiến độ và kết quả đã được công bố theo chức năng |
-| Giảng viên | Lớp/khóa học được phân công | Báo cáo theo nhiệm vụ, không tự kèm bí mật tài khoản |
-| Hỗ trợ | Vụ việc và phạm vi được giao | Thông tin tối thiểu cho tác vụ hỗ trợ |
-| Workload chấm bài | Bài làm thuộc công việc đã cấp | Dữ liệu cần để chấm, không phải mọi hồ sơ cá nhân |
-| Người dùng công khai | Nội dung đã phát hành công khai | Danh mục và nội dung công khai theo schema |
+| Learner | Own progress within valid tenant/course | Progress fields and results published per feature |
+| Instructor | Assigned classes/courses | Task-scoped reports, without automatically including account secrets |
+| Support | Assigned cases and scope | Minimal information for the support task |
+| Grading workload | Submissions belonging to assigned jobs | Data needed for grading, not all personal profiles |
+| Public user | Publicly published content | Public catalog and content per schema |
 
-Bảng chỉ minh họa một mô hình quyền. Dự án cần xác nhận các điều kiện như trạng thái phân công, thời điểm phát hành kết quả và quan hệ tenant cụ thể.
+This table only illustrates a permission model. A project must confirm conditions such as assignment status, result publication time, and specific tenant relationships.
 
-### Kiểm tra tài nguyên chưa đủ cho mọi trường
+### Checking the resource alone is not enough for every field
 
-[OWASP API Security về quyền ở mức thuộc tính](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/) nhấn mạnh việc chỉ công khai và cho sửa những thuộc tính được phép. Vì vậy, một học viên có quyền đọc hồ sơ của mình vẫn không có lý do nhận password hash, reset token hoặc ghi chú xử lý nội bộ.
+[OWASP API Security on property-level authorization](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/) emphasizes exposing and allowing edits only on permitted properties. Accordingly, a learner authorized to read their own profile still has no reason to receive a password hash, reset token, or internal processing notes.
 
-Ứng dụng nên định nghĩa biểu diễn đầu ra bằng danh sách cho phép. Không serialize toàn bộ entity rồi trông chờ frontend ẩn trường. Các object con, array, metadata và header cũng thuộc đầu ra cần kiểm tra.
+Applications should define output representations using an allowlist. Do not serialize entire entities and rely on the frontend to hide fields. Nested objects, arrays, metadata, and headers are also part of the output to verify.
 
-### Cache và đường dẫn tải phải giữ cùng ranh giới
+### Caches and download paths must preserve the same boundaries
 
-Nếu cùng URL trả biểu diễn khác nhau theo danh tính, cache dùng chung không được phát lại biểu diễn rộng quyền cho một người khác. Một URL tải file khó đoán cũng không thay được chính sách về người nhận, thời hạn và quyền đọc.
+If the same URL returns different representations by identity, shared caches must not replay a broader-privilege representation to another person. An unguessable download URL also cannot replace policy on recipients, expiration, and read permissions.
 
-Yêu cầu phải bao phủ cả đường truy cập trực tiếp tới file/object nếu đường đó tồn tại. Bảo vệ API tạo link nhưng để file công khai vẫn là một khoảng trống trong luồng dữ liệu.
+Requirements must cover direct access paths to files/objects if those paths exist. Protecting the link-generation API while leaving files public still leaves a gap in the data flow.
 
-## 9. Bí mật, toàn vẹn và khả dụng cần các kiểm soát phù hợp
+## 9. Confidentiality, integrity, and availability require appropriate controls
 
-### Bảo vệ khi truyền và lưu
+### Protection in transit and at rest
 
-Cần xác định những chặng truyền và nơi lưu thuộc phạm vi, danh tính hai đầu, profile mã hóa và quyền dùng khóa. [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) lưu ý chọn lớp mã hóa theo threat model và giảm dữ liệu nhạy cảm cần giữ.
+Identify in-scope transit hops and storage locations, endpoint identities, cryptographic profiles, and key usage permissions. The [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) notes choosing encryption layers according to the threat model and minimizing sensitive data retained.
 
-Mã hóa volume/database có thể bảo vệ một bản lưu trước một số cách lấy dữ liệu, nhưng không tự ngăn tài khoản có quyền truy vấn hợp lệ đọc dữ liệu rõ. Mã hóa ở ứng dụng cũng không thay kiểm tra quyền trước khi giải mã và công khai kết quả.
+Volume/database encryption can protect a stored copy against certain data extraction methods, but it does not stop an account with valid query permissions from reading plaintext. Application-layer encryption also does not replace permission checks before decrypting and exposing results.
 
-Yêu cầu phải bao gồm phụ thuộc khóa, backup và hành vi khi không thể mã hóa/giải mã. Không cho phép lưu rõ như fallback ngoài policy chỉ để tác vụ không báo lỗi.
+Requirements must cover key dependencies, backups, and behavior when encryption/decryption is impossible. Do not allow plaintext storage as an off-policy fallback just to keep a task from throwing an error.
 
-### Toàn vẹn dữ liệu nghiệp vụ
+### Business data integrity
 
-Với điểm số, yêu cầu có thể gồm:
+For grades, requirements can include:
 
-- Nguồn có thẩm quyền cho phép tính và thay đổi kết quả.
-- Quyền hiệu chỉnh cùng lý do/sự kiện đối chiếu phù hợp.
-- Kiểm tra phiên bản để tránh ghi đè thay đổi đồng thời ngoài quy tắc.
-- Tính nhất quán giữa bài làm, kết quả và trạng thái công bố.
-- Cách phát hiện và xử lý dữ liệu bị sửa hoặc payload không hợp lệ.
+- An authoritative source allowed to compute and modify results.
+- Adjustment permissions with appropriate reasons/audit events.
+- Version checks to prevent out-of-policy concurrent overwrites.
+- Consistency between submissions, results, and publication state.
+- How modified data or invalid payloads are detected and handled.
 
-Một phép mã hóa hoặc checksum không tự chứng minh giá trị điểm là đúng nghiệp vụ. Nếu client tự gửi điểm và server tin nó, dữ liệu vẫn có thể được mã hóa hoàn toàn đúng nhưng sai ý nghĩa.
+Encryption or a checksum does not prove a grade value is business-valid. If a client submits the grade itself and the server trusts it, the data can be encrypted completely properly yet be semantically wrong.
 
-### Khả dụng và phục hồi có giới hạn
+### Availability and bounded recovery
 
-Mục tiêu phục hồi cần nêu tập dữ liệu, mức mất dữ liệu chấp nhận được, thời gian cần sử dụng lại và những phụ thuộc như khóa, policy hoặc phiên bản định dạng.
+Recovery objectives need to state the dataset, acceptable data loss, time to restore usability, and dependencies such as keys, policies, or format versions.
 
-Một backup hoàn tất về kỹ thuật không đủ nếu môi trường đích thiếu khóa hoặc restore làm công khai kết quả chưa được phép. Bằng chứng cần kiểm tra cả đọc hợp lệ và từ chối truy cập không hợp lệ sau phục hồi.
+A technically complete backup is insufficient if the target environment lacks keys or if restoring exposes unreleased results. Evidence must verify both valid reads and rejection of unauthorized access after recovery.
 
-## 10. Retention và xóa phải có mốc cùng phạm vi
+## 10. Retention and deletion must have anchors and scope
 
-“Giữ dữ liệu khi còn cần” hoặc “xóa sau một thời gian” không đủ để hiện thực. Yêu cầu phải nêu:
+“Keep data as long as needed” or “delete after some time” is not specific enough to implement. Requirements must state:
 
-1. Sự kiện bắt đầu tính thời gian.
-2. Giá trị thời hạn do policy quyết định.
-3. Bản dữ liệu và bản sao nào thuộc phạm vi.
-4. Hạn chót thực hiện và cách đo độ trễ.
-5. Ngoại lệ có điều kiện nào được cho phép.
-6. Bằng chứng kết thúc và cách xử lý job thất bại.
+1. The event that starts the clock.
+2. The retention duration decided by policy.
+3. Which data records and copies are in scope.
+4. Execution deadline and how lag is measured.
+5. Which conditional exceptions are permitted.
+6. Completion evidence and handling of failed jobs.
 
-### Phân biệt hết quyền truy cập với xóa vật lý
+### Distinguishing access expiration from physical deletion
 
-Trong một chính sách export giả định:
+In a hypothetical export policy:
 
 ```text
-File export chỉ được tải trong tối đa 24 giờ kể từ lúc tạo thành công.
-Sau mốc đó, mọi đường tải thuộc hợp đồng phải từ chối.
-Artifact ở kho hoạt động được dọn trong vòng 1 giờ tiếp theo.
-Các bản backup tuân theo retention riêng đã được xác định.
+Export files may be downloaded for at most 24 hours from successful creation.
+After that point, all download paths under the contract must deny access.
+Artifacts in active storage are purged within the next 1 hour.
+Backups follow their separately defined retention policy.
 ```
 
-Các con số chỉ là ví dụ thiết kế, không phải thời hạn dùng chung cho mọi dữ liệu học tập. Dự án cần quyết định chúng theo chức năng, rủi ro và những nghĩa vụ thực sự áp dụng.
+These numbers are only design examples, not universal durations for all learning data. A project must decide them based on feature needs, risks, and applicable obligations.
 
-Một URL hết hạn không chứng minh file đã bị xóa. Một file đã bị xóa ở kho chính cũng không chứng minh mọi cache hoặc bản export khác đã được xử lý.
+An expired URL does not prove the file was deleted. A deleted file in primary storage also does not prove every cache or other export copy has been handled.
 
-### Xóa là một workflow qua các bản sao
+### Deletion is a workflow across copies
 
-Luồng xóa dữ liệu có thể cần cập nhật database, cache, search index, file export và các bản gửi sang hệ thống khác. Nếu không thể thực hiện đồng thời, cần trạng thái tiến trình, retry có kiểm soát và đối chiếu phần tồn đọng.
+A deletion flow may need to update databases, caches, search indexes, export files, and copies sent to other systems. If these cannot execute atomically, progress state, controlled retries, and backlog reconciliation are required.
 
-Không đánh dấu hoàn tất chỉ vì một row chính đã bị xóa. Ngược lại, không hứa xóa tức thì mọi byte trong một kiến trúc có backup lịch sử mà không có cơ chế đáp ứng.
+Do not mark deletion complete just because a primary row was deleted. Conversely, do not promise instant deletion of every byte in an architecture with historical backups without a mechanism to fulfill it.
 
-### Restore không làm sống lại dữ liệu ngoài policy hiện hành
+### Restores must not resurrect data outside current policy
 
-Backup có thể phản ánh một thời điểm trước quyết định xóa hoặc thu hồi quyền. Runbook cần đối chiếu những quyết định hiện hành trước khi đưa dữ liệu được restore trở lại phục vụ.
+Backups may reflect a point in time prior to a deletion or permission-revocation decision. Runbooks must reconcile current decisions before returning restored data to service.
 
-Nguồn ghi nhận việc xóa/thu hồi cũng cần được bảo vệ và có thể dùng trong kịch bản phục hồi. Nếu nguồn duy nhất nằm trong chính snapshot cũ, hệ thống có thể mất thông tin cần để áp dụng policy mới.
+The source recording deletions/revocations must also be protected and usable in recovery scenarios. If the sole record lies inside the old snapshot itself, the system may lose the information needed to enforce current policy.
 
-## 11. Dữ liệu ngoài production và bên nhận bên ngoài
+## 11. Non-production data and external recipients
 
-### Môi trường phát triển và kiểm thử
+### Development and testing environments
 
-Sao chép database production sang môi trường thử không tự trở nên an toàn vì môi trường ấy được gọi là staging. Tập người có quyền, công cụ debug, backup và khả năng gửi dữ liệu có thể khác hẳn.
+Copying a production database to a test environment does not become safe just because the environment is called staging. The set of privileged users, debugging tools, backups, and data export paths may differ completely.
 
-Một yêu cầu của dự án có thể chọn dữ liệu tổng hợp làm mặc định cho phát triển. Nếu phải sử dụng dữ liệu có nguồn từ môi trường thật, cần quyết định rõ tập trường, phép biến đổi, quyền, nơi giữ, thời hạn và kiểm tra rủi ro tái liên kết.
+A project requirement may choose synthetic data as the default for development. If data derived from production must be used, clearly decide the field set, transformations, permissions, storage location, retention, and re-linkage risk checks.
 
-Che tên nhưng giữ email, định danh ổn định, bài làm tự do và lịch sử chi tiết có thể vẫn cho phép nhận diện. Không coi một lần chạy script masking là bằng chứng đủ cho mọi mục đích chia sẻ dữ liệu.
+Masking names while keeping emails, stable identifiers, free-form submissions, and detailed history may still allow identification. Do not treat a single run of a masking script as sufficient evidence for all data-sharing purposes.
 
-### Dịch vụ phân tích hoặc tích hợp đối tác
+### Analytics services or partner integrations
 
-Mỗi luồng gửi dữ liệu ra ngoài cần có:
+Each outbound data flow needs:
 
-- Người nhận và endpoint được phép.
-- Tập trường cùng mục đích gửi.
-- Cơ chế xác thực, bảo vệ truyền tải và kiểm soát quyền.
-- Policy lưu giữ, xử lý lỗi và kết thúc chia sẻ theo hợp đồng được chọn.
-- Khả năng nhận biết hoặc đối chiếu dữ liệu đã gửi.
+- Permitted recipients and endpoints.
+- Field set and transmission purpose.
+- Authentication, transport protection, and access control mechanisms.
+- Retention, error handling, and sharing termination policies under the chosen contract.
+- Ability to identify or reconcile sent data.
 
-Không gửi nguyên entity chỉ vì API đối tác chấp nhận JSON linh hoạt. Khi một chức năng phân tích chỉ cần số lượng hoàn thành, hồ sơ liên hệ của từng học viên không tự trở thành cần thiết.
+Do not send entire entities just because a partner API accepts flexible JSON. When an analytics feature only needs completion counts, individual learners' contact profiles do not become necessary.
 
-Payload webhook, sự kiện hàng đợi và attachment hỗ trợ cũng là đường xuất dữ liệu. Chúng cần cùng cách kiểm kê và quyết định phạm vi, thay vì được xem là phần kỹ thuật nằm ngoài data protection.
+Webhook payloads, queue events, and support attachments are also data export paths. They require the same inventory and scoping decisions rather than being treated as technical details outside data protection.
 
-## 12. Logging và audit không tạo thêm một kho dữ liệu nhạy cảm
+## 12. Logging and auditing must not create another sensitive data store
 
-Hệ thống cần khả năng đối chiếu hoạt động nhưng không cần ghi mọi giá trị. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) nêu các nhóm cần loại bỏ hoặc bảo vệ khi ghi log như token, mật khẩu, khóa và dữ liệu nhạy cảm; đồng thời lưu ý bảo vệ quyền truy cập và tính toàn vẹn của log.
+A system needs operational traceability without logging every value. The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) lists items to exclude or protect when logging—such as tokens, passwords, keys, and sensitive data—while also noting protection of log access and integrity.
 
-Với nền tảng minh họa, một sự kiện export có thể cần mã tác vụ, chủ thể đã xác minh, phạm vi khóa học, số bản ghi và kết quả. Nó thường không cần toàn bộ CSV, raw request hoặc token dùng để tải file.
+In the illustrative platform, an export event may need a job ID, verified principal, course scope, record count, and outcome. It typically does not need the entire CSV, raw request, or download token.
 
-Một hợp đồng quan sát nên xác định:
+An observability contract should specify:
 
-- Sự kiện bắt buộc và những dữ liệu được phép ghi.
-- Định danh nào hỗ trợ liên hệ mà không trở thành credential.
-- Quyền đọc, thời hạn giữ và nơi gửi log/trace.
-- Giới hạn kích thước, kiểu và xử lý dữ liệu không tin cậy.
-- Hành vi khi hệ thống quan sát lỗi.
-- Những operation cần bằng chứng đối chiếu bền vững theo policy riêng.
+- Mandatory events and permitted data fields.
+- Which identifiers aid correlation without becoming credentials.
+- Read permissions, retention period, and log/trace destinations.
+- Size, type, and untrusted-data handling limits.
+- Behavior when the observability system fails.
+- Which operations require durable audit evidence under a separate policy.
 
-Không mặc định một lỗi nghiệp vụ là quyền ghi toàn bộ nội dung người dùng để debug. Không đưa email, raw URL chứa dữ liệu hoặc định danh không giới hạn thành nhãn metric chỉ vì công cụ cho phép.
+Do not treat a business error as permission to log full user content for debugging. Do not put emails, raw URLs containing data, or unbounded identifiers into metric labels just because a tool allows it.
 
-### Audit cũng cần giảm dữ liệu
+### Audits also need data minimization
 
-Một audit log có quyền đọc quá rộng có thể trở thành đường xem tiến độ hoặc điểm ngoài chức năng chính. Policy dữ liệu cần theo được thông tin sang kho audit, bao gồm các bản export từ công cụ audit.
+An audit log with overly broad read permissions can become a side channel for reading progress or grades outside the main feature. Data policy must follow information into the audit store, including exports from audit tools.
 
-Nếu nghiệp vụ cần giữ bằng chứng sau khi dữ liệu gốc được xóa, phải xác định tập thông tin tối thiểu còn cần và thời gian giữ của chính bằng chứng đó. Không giữ toàn bộ nội dung dưới nhãn “audit” vô thời hạn mà chưa có quyết định mục đích.
+If the business needs to retain evidence after source data is deleted, identify the minimal information still needed and the retention duration of that evidence itself. Do not keep full payloads indefinitely under an “audit” label without a purpose decision.
 
-## 13. Hành vi lỗi là một phần của yêu cầu bảo vệ
+## 13. Failure behavior is part of protection requirements
 
-Những tình huống cần được đặc tả gồm:
+Scenarios that need specification include:
 
-- Không tải được policy hoặc không xác định được tenant có thẩm quyền.
-- Không thể mã hóa dữ liệu cần bảo vệ hoặc không thể dùng khóa.
-- Không tạo được bằng chứng bắt buộc của một operation nhạy cảm.
-- Job xóa, export hoặc migration chỉ hoàn tất một phần.
-- Một dịch vụ bên nhận không xác nhận kết quả.
-- Cache chứa dữ liệu hoặc policy cũ ngoài giới hạn được chọn.
+- Failure to load policy or determine the authoritative tenant.
+- Inability to encrypt protected data or use a key.
+- Failure to produce mandatory evidence for a sensitive operation.
+- Deletion, export, or migration jobs completing only partially.
+- A recipient service failing to acknowledge an outcome.
+- Caches holding stale data or policy beyond the selected limit.
 
-Hệ thống không được tự gán một tenant chung, mở toàn bộ trường hoặc ghi rõ ra một đường tạm ngoài policy để vượt qua lỗi. Thay vào đó, hành vi từ chối, chờ, retry hoặc phục hồi phải được xác định cho từng operation.
+The system must not assign a shared fallback tenant, expose all fields, or write plaintext to an off-policy temporary path to bypass an error. Instead, deny, wait, retry, or recovery behavior must be defined per operation.
 
-Không phải mọi lỗi log đều buộc mọi chức năng ngừng hoạt động. Nhưng nếu một yêu cầu của dự án quy định export nhạy cảm chỉ được chạy sau khi có bằng chứng bền vững, đường lỗi của chính operation ấy phải giữ điều kiện đó.
+Not every logging failure forces every feature to halt. However, if a project requirement specifies that sensitive exports may run only after durable evidence is recorded, the error path of that operation must uphold that condition.
 
-Response lỗi cần đủ thông tin để client xử lý theo hợp đồng, không chứa dữ liệu của người khác, credential, raw entity hoặc chi tiết hạ tầng không thuộc phạm vi công khai.
+Error responses need enough information for clients to handle per contract, without containing other people's data, credentials, raw entities, or non-public infrastructure details.
 
-## 14. Ví dụ từ policy tới điểm thực thi
+## 14. Example from policy to enforcement point
 
-Giả sử endpoint đọc tiến độ có luồng logic sau:
+Suppose a progress-reading endpoint has the following logic flow:
 
 ```text
 readLearnerProgress(request):
@@ -377,180 +377,180 @@ readLearnerProgress(request):
     return encodeAccordingToResponseContract(responseView)
 ```
 
-Đây là mã giả về trách nhiệm, không phải implementation framework hay lời khuyên rằng một chuỗi `purpose` bất kỳ do client gửi được tin cậy.
+This is pseudocode for responsibilities, not an implementation framework or advice that an arbitrary `purpose` string sent by the client can be trusted.
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Danh tính đã được xác minh trước khi dùng làm nguồn quyết định.
-- Tham chiếu tài nguyên phải được giải quyết trong phạm vi quyền, không chỉ lookup theo ID.
-- Policy quyết định trường phản hồi ở server.
-- Dữ liệu quan sát là metadata đã được cho phép, không phải toàn bộ nội dung.
-- Những đường khác như export hoặc search cần điểm thực thi tương ứng.
+- Identity is verified before being used as a decision source.
+- Resource references must be resolved within authorized scope, not merely looked up by ID.
+- Policy determines response fields on the server.
+- Observed data is permitted metadata, not full content.
+- Other paths such as export or search require corresponding enforcement points.
 
-Một helper dùng chung có thể giảm bỏ sót, nhưng vẫn phải kiểm tra mọi đường đi thực tế. Việc có một hàm tên `protectData()` không chứng minh các controller, job nền và đường tải file đều dùng nó đúng.
+A shared helper can reduce omissions, yet every real execution path still needs checking. Having a function named `protectData()` does not prove controllers, background jobs, and download paths all use it correctly.
 
-## 15. Mẫu yêu cầu cho chức năng tiến độ và export
+## 15. Sample requirements for progress and export features
 
-### DP-LRN-01 — Phạm vi đọc tiến độ
+### DP-LRN-01 — Progress read scope
 
-> Server chỉ trả tiến độ thuộc quan hệ học viên–tenant–khóa học được phép. Tenant và danh tính dùng cho quyết định không chỉ lấy từ giá trị tự khai trong request. Endpoint danh sách, chi tiết và dữ liệu lồng nhau cùng tuân theo chính sách.
+> The server returns only progress belonging to authorized learner–tenant–course relationships. Tenant and identity used for decisions are not taken solely from self-declared values in the request. List, detail, and nested-data endpoints follow the same policy.
 
-Bằng chứng gồm học viên A/B, tenant khác, ID đoán được, tài khoản đã bị thu hồi quyền và những đường endpoint tương đương.
+Evidence includes learners A/B, another tenant, guessable IDs, revoked accounts, and equivalent endpoints.
 
-### DP-LRN-02 — Tập trường phản hồi
+### DP-LRN-02 — Response field set
 
-> Response tiến độ chỉ có những thuộc tính trong biểu diễn đã duyệt. Việc entity được bổ sung trường nội bộ không tự làm thay đổi đầu ra API.
+> Progress responses contain only properties in the approved representation. Adding internal fields to an entity does not automatically change API output.
 
-Bằng chứng gồm kiểm tra tập trường ở mọi mức, một trường nội bộ mới trong dữ liệu thử và response lỗi có liên quan.
+Evidence includes checking field sets at every level, a new internal field in test data, and related error responses.
 
-### DP-LRN-03 — Toàn vẹn điểm
+### DP-LRN-03 — Grade integrity
 
-> Chỉ thành phần được cấp nhiệm vụ chấm hoặc hiệu chỉnh mới tạo được giá trị điểm có thẩm quyền. Thuộc tính điểm do client không được cấp quyền gửi không được tự bind vào trạng thái kết quả.
+> Only components assigned grading or adjustment authority can produce authoritative grade values. Grade attributes sent by unauthorized clients must not auto-bind to result state.
 
-Bằng chứng gồm request gửi thêm trường, principal không có quyền, thay đổi đồng thời và dấu vết hiệu chỉnh theo policy.
+Evidence includes requests with extra fields, unauthorized principals, concurrent updates, and adjustment trails per policy.
 
-### DP-LRN-04 — Export có thời hạn
+### DP-LRN-04 — Time-limited exports
 
-> File export chỉ chứa dòng/trường trong phạm vi nhiệm vụ và có thời hạn truy cập đã công bố. Quyền tại lúc tạo, chạy job và tải file được xử lý theo hợp đồng; thay đổi quyền trong thời gian đó có hành vi xác định.
+> Export files contain only rows/fields within the assigned scope and have a published access expiration. Permissions at creation, job execution, and download are handled per contract; permission changes during that window have defined behavior.
 
-Bằng chứng gồm job tạo trước khi thu hồi phân công, tải trực tiếp object, URL hết hạn và cache được làm nóng bằng chủ thể có quyền rộng hơn.
+Evidence includes jobs created before assignment revocation, direct object downloads, expired URLs, and caches warmed by a broader-privilege principal.
 
-### DP-LRN-05 — Vòng đời bản sao
+### DP-LRN-05 — Copy lifecycle
 
-> Quyết định kết thúc retention áp dụng qua inventory bản sao và dữ liệu dẫn xuất. Workflow phải ghi nhận phần tồn đọng, retry và kết quả đối chiếu; restore lịch sử không tự tái công khai dữ liệu ngoài policy hiện hành.
+> Retention expiration decisions apply across the inventory of copies and derived data. Workflows must record backlogs, retries, and reconciliation results; historical restores do not automatically re-expose data outside current policy.
 
-Bằng chứng gồm database, cache, index, export và tình huống restore từ bản trước quyết định xóa.
+Evidence includes databases, caches, indexes, exports, and restore scenarios from backups predating deletion decisions.
 
-Các yêu cầu trên là ví dụ thiết kế, chưa thay cho policy chính thức của một nền tảng giáo dục cụ thể.
+The requirements above are design examples and do not replace formal policies of a specific educational platform.
 
-## 16. Danh mục yêu cầu nền tảng có thể nghiệm thu
+## 16. Verifiable baseline requirement catalog
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| DP-01 | Có inventory nhóm dữ liệu, mục đích, owner, nguồn có thẩm quyền và bản sao | Đối chiếu luồng chức năng với nơi lưu, export và tích hợp |
-| DP-02 | Phân loại phản ánh tác động bí mật, toàn vẹn, khả dụng và ngữ cảnh kết hợp | Ma trận tác động được ánh xạ tới policy cụ thể |
-| DP-03 | Chỉ thu thập và truyền những trường cần cho mục đích được cho phép | Kiểm tra schema đầu vào, job payload và luồng sang dịch vụ khác |
-| DP-04 | Quyền trên tài nguyên, thuộc tính và tenant được thực thi ở nơi có thẩm quyền | Thử chủ thể hợp lệ/không hợp lệ cùng request tự sửa phạm vi |
-| DP-05 | Biểu diễn đầu ra dùng tập trường được phép ở mọi mức | Kiểm tra cấu trúc response, lỗi, metadata và dữ liệu lồng nhau |
-| DP-06 | Các chặng truyền và nơi lưu cần bảo vệ có profile cùng phụ thuộc khóa xác định | Cấu hình, hành vi và thử quyền phù hợp threat model |
-| DP-07 | Các giá trị nghiệp vụ có thẩm quyền không bị ghi đè ngoài quy tắc | Thử input thừa, quyền ghi, version và tính nhất quán |
-| DP-08 | Cache, link tải và object storage giữ ranh giới người nhận/thời hạn | Làm nóng cache bằng nhiều chủ thể, thử đường tải trực tiếp và hết hạn |
-| DP-09 | Retention có trigger, phạm vi, hạn thực thi và cơ chế đối chiếu | Đo workflow trên dữ liệu thử sát và vượt mốc |
-| DP-10 | Xóa bao phủ các bản sao đã xác định và trạng thái từng phần | Đối chiếu database, index, cache, export và bên nhận liên quan |
-| DP-11 | Backup/restore giữ tính đọc đúng cùng quyền và quyết định vòng đời hiện hành | Diễn tập phục hồi với dữ liệu cũ, quyền đã thu hồi và khóa cần thiết |
-| DP-12 | Dữ liệu ngoài production và gửi bên ngoài có profile riêng | Kiểm tra tập trường, người nhận, biến đổi, quyền và thời gian giữ |
-| DP-13 | Log/trace/audit có danh mục dữ liệu được phép và quyền đọc | Dùng dấu hiệu thử tổng hợp để kiểm tra luồng thành công và lỗi |
-| DP-14 | Lỗi policy/khóa/job không mở quyền hoặc tạo plaintext fallback ngoài chính sách | Gây lỗi có kiểm soát và quan sát trạng thái dữ liệu thật của phép thử |
-| DP-15 | Ngoại lệ và thay đổi chức năng có owner, phạm vi cùng thời hạn xem xét | Đối chiếu policy, kiểm thử hồi quy và thay đổi inventory |
+| DP-01 | Maintain an inventory of data groups, purposes, owners, authoritative sources, and copies | Reconcile feature flows against stores, exports, and integrations |
+| DP-02 | Classification reflects confidentiality, integrity, availability impacts, and combined context | Impact matrix mapped to specific policies |
+| DP-03 | Collect and transmit only fields needed for permitted purposes | Inspect input schemas, job payloads, and outbound service flows |
+| DP-04 | Resource, property, and tenant permissions are enforced at authoritative points | Test valid/invalid principals and scope-tampering requests |
+| DP-05 | Output representations use allowlisted field sets at all levels | Inspect response structures, errors, metadata, and nested data |
+| DP-06 | Transit hops and stores needing protection have defined profiles and key dependencies | Configuration, behavior, and access tests matching the threat model |
+| DP-07 | Authoritative business values cannot be overwritten out of policy | Test extra inputs, write permissions, versions, and consistency |
+| DP-08 | Caches, download links, and object storage preserve recipient/expiration boundaries | Warm caches with multiple principals, test direct download paths and expiration |
+| DP-09 | Retention has triggers, scope, execution deadlines, and reconciliation mechanisms | Measure workflows on test data around and past thresholds |
+| DP-10 | Deletion covers identified copies and partial-completion states | Reconcile databases, indexes, caches, exports, and relevant recipients |
+| DP-11 | Backup/restore preserves readability along with current permissions and lifecycle decisions | Restore drills with old data, revoked permissions, and required keys |
+| DP-12 | Non-production data and external transfers have dedicated profiles | Inspect field sets, recipients, transformations, permissions, and retention |
+| DP-13 | Logs/traces/audits have allowlisted data catalogs and read permissions | Use synthetic canary markers to check success and error flows |
+| DP-14 | Policy/key/job failures do not open access or create off-policy plaintext fallbacks | Induce controlled failures and observe actual test data state |
+| DP-15 | Exceptions and feature changes have owners, scope, and review deadlines | Reconcile policies, regression tests, and inventory changes |
 
-Tên ID có thể thay theo dự án, nhưng mỗi yêu cầu phải truy được về rủi ro, điểm thực thi và bằng chứng. “Đã dùng công cụ bảo mật” không phải một trạng thái nghiệm thu đủ rõ.
+ID names can vary by project, but every requirement must trace back to risk, enforcement point, and evidence. “Used a security tool” is not a sufficiently clear acceptance state.
 
-## 17. Kịch bản chấp nhận minh họa
+## 17. Illustrative acceptance scenarios
 
-### 17.1. Học viên không nhận tiến độ ngoài phạm vi
-
-```text
-Given:
-  Học viên A có quyền với tiến độ của A trong tenant đã xác định.
-  Có dữ liệu thử của học viên B và một tenant khác.
-
-When:
-  A sửa tham chiếu tài nguyên hoặc tenant trong request đọc.
-
-Then:
-  Server không trả dữ liệu ngoài phạm vi.
-  Không có trường lồng, tổng số hoặc metadata trái chính sách tiết lộ.
-  Đường đọc hợp lệ của A vẫn trả đúng biểu diễn được phép.
-```
-
-### 17.2. Entity có thêm trường nội bộ
+### 17.1. Learner does not receive out-of-scope progress
 
 ```text
 Given:
-  Profile phản hồi tiến độ đã được duyệt.
-  Nguồn dữ liệu thử có thêm internalReviewNote.
+  Learner A has access to A's progress in a specified tenant.
+  Test data exists for learner B and another tenant.
 
 When:
-  API tạo response chi tiết, danh sách và export tương ứng.
+  A alters the resource or tenant reference in a read request.
 
 Then:
-  Trường mới không tự xuất hiện ngoài hợp đồng.
-  Không chỉ kiểm tra giao diện đã ẩn trường đó.
+  The server returns no out-of-scope data.
+  No nested fields, totals, or metadata violate disclosure policy.
+  A's valid read path still returns the permitted representation.
 ```
 
-### 17.3. Thu hồi phân công khi export chưa được tải
+### 17.2. Entity gains an internal field
 
 ```text
 Given:
-  Giảng viên G đã tạo một export trong phạm vi được cấp.
-  Phân công liên quan sau đó bị thu hồi.
-  Hợp đồng download yêu cầu kiểm tra quyền hiện hành.
+  The progress response profile is approved.
+  The test data source adds internalReviewNote.
 
 When:
-  G yêu cầu tải file.
+  The API generates detail, list, and corresponding export responses.
 
 Then:
-  Quyền được đánh giá theo hợp đồng đã chọn.
-  Không có đường object trực tiếp hoặc cache làm bỏ qua quyết định.
-  Audit ghi kết quả mà không ghi nguyên nội dung file hay credential.
+  The new field does not appear outside the contract.
+  Verification does not check only that the UI hid that field.
 ```
 
-### 17.4. Xóa một nhóm dữ liệu có bản dẫn xuất
+### 17.3. Assignment revoked before export is downloaded
 
 ```text
 Given:
-  Có quyết định xóa theo policy và không có ngoại lệ đang áp dụng cho tập dữ liệu thử.
-  Inventory có database, cache, search index và file export.
+  Instructor G created an export within granted scope.
+  The related assignment is subsequently revoked.
+  The download contract requires checking current permissions.
 
 When:
-  Workflow xóa chạy tới hạn hoàn tất đã công bố.
+  G requests to download the file.
 
 Then:
-  Các đường phục vụ dữ liệu phản ánh đúng trạng thái policy.
-  Kết quả của từng bản sao được đối chiếu.
-  Một job lỗi không bị che bằng trạng thái hoàn tất chung.
+  Permissions are evaluated per the selected contract.
+  No direct object path or cache bypasses the decision.
+  Audit records the outcome without logging file contents or credentials.
 ```
 
-### 17.5. Restore từ bản trước quyết định vòng đời
+### 17.4. Deleting a data group with derived copies
 
 ```text
 Given:
-  Backup thử được tạo trước một quyết định xóa hoặc thu hồi quyền.
-  Quy trình phục hồi có nguồn trạng thái hiện hành cần thiết.
+  A policy deletion decision exists and no active exception applies to the test dataset.
+  The inventory includes a database, cache, search index, and export files.
 
 When:
-  Restore được thực hiện trong môi trường kiểm chứng.
+  The deletion workflow runs up to the published completion deadline.
 
 Then:
-  Dữ liệu được đọc đúng trong phạm vi được phép.
-  Quyền cũ hoặc dữ liệu ngoài policy không tự được đưa lại vào phục vụ.
-  Kết quả thể hiện cả khả năng phục hồi và ranh giới dữ liệu.
+  Data-serving paths reflect the policy state accurately.
+  Results for each copy are reconciled.
+  A failed job is not masked by an overall completed status.
 ```
 
-## 18. Bằng chứng và giới hạn của kết luận
+### 17.5. Restoring from a backup predating a lifecycle decision
 
-Một bộ bằng chứng nên kết hợp:
+```text
+Given:
+  A test backup was created before a deletion or permission-revocation decision.
+  The recovery procedure has the required source of current state.
 
-| Mức kiểm tra | Điều cần quan sát |
+When:
+  Restore is executed in a verification environment.
+
+Then:
+  Data is readable accurately within permitted scope.
+  Old permissions or out-of-policy data are not automatically returned to service.
+  Results demonstrate both recoverability and data boundaries.
+```
+
+## 18. Evidence and limits of conclusions
+
+An evidence set should combine:
+
+| Verification level | What to observe |
 | --- | --- |
-| Hợp đồng dữ liệu | Trường, kiểu, chủ thể, mục đích và thời hạn được định nghĩa rõ |
-| Đường gọi thực tế | API, job, file, search, error response và tích hợp có cùng policy tương ứng |
-| Chủ thể/tenant | Không chỉ principal hợp lệ mà cả các trường hợp ngoài phạm vi |
-| Trạng thái vòng đời | Trước/sau hết hạn, thu hồi, xóa và phục hồi |
-| Lưu trữ và khóa | Cơ chế có hiệu lực và quyền đọc/giải mã đúng ranh giới |
-| Kênh quan sát | Không phát tán dữ liệu qua log, trace, báo cáo hoặc công cụ hỗ trợ |
-| Vận hành | Owner, tiến trình tồn đọng, cảnh báo và khả năng khắc phục có thực tế |
+| Data contracts | Fields, types, principals, purposes, and durations clearly defined |
+| Real call paths | APIs, jobs, files, search, error responses, and integrations enforce matching policies |
+| Principals/tenants | Not only valid principals, but also out-of-scope cases |
+| Lifecycle states | Before/after expiration, revocation, deletion, and recovery |
+| Storage and keys | Mechanisms are active and read/decrypt permissions stay within boundaries |
+| Observability channels | No data leakage via logs, traces, reports, or support tools |
+| Operations | Owners, backlog handling, alerts, and remediation capabilities are realistic |
 
-Nên dùng dữ liệu tổng hợp có dấu hiệu dễ nhận diện để kiểm tra nơi thông tin đi tới. Không đưa thông tin thật hoặc credential vào báo cáo nhằm chứng minh đã phát hiện được chúng.
+Use synthetic data with easily recognizable markers to trace where information travels. Do not include real personal data or credentials in reports to prove they were detected.
 
-Một ảnh giao diện ít trường không chứng minh API không trả dư. Một backup restore thành công không chứng minh quyền đã đúng. Một phép tìm không thấy chuỗi rõ không phải bằng chứng mật mã đầy đủ. Từng kết luận phải đi kèm ranh giới của phép thử và các phụ thuộc đã được kiểm tra.
+A UI screenshot with few fields does not prove the API does not over-return. A successful backup restore does not prove permissions are right. A search finding no plaintext strings is not complete cryptographic proof. Each conclusion must state the test boundaries and checked dependencies.
 
-Nếu một yêu cầu chưa thể đo hoặc không rõ ai chịu trách nhiệm, nó chưa đủ chín để đánh dấu hoàn tất chỉ bằng một nhận xét chung “đã an toàn”.
+If a requirement cannot yet be measured or lacks clear ownership, it is not mature enough to mark complete with a generic “secured” comment.
 
-## 19. Duy trì yêu cầu khi chức năng và dữ liệu thay đổi
+## 19. Maintaining requirements as features and data change
 
-Khi thêm một trường, bản export, index hoặc đối tác, nhóm cần xem lại mục đích, phân loại và các đường sao chép. Khi thay quyền giảng viên, cơ chế cache hoặc quy trình phục hồi, cần kiểm tra những trạng thái lịch sử mà người dùng và hệ thống còn giữ.
+When adding a field, export, index, or partner, the team must review purpose, classification, and copy paths. When changing instructor permissions, caching mechanisms, or recovery procedures, check historical states still held by users and systems.
 
-Ngoại lệ nên có phạm vi, owner, lý do và thời hạn xem xét theo policy. Không để một cách xử lý tạm như log đầy đủ payload hoặc giữ export vô thời hạn trở thành cấu hình lâu dài mà không có quyết định rõ.
+Exceptions should have scope, owners, rationale, and review deadlines under policy. Do not let temporary workarounds like full-payload logging or indefinite export retention become permanent configurations without an explicit decision.
 
-Thiết kế data protection đạt mục tiêu khi dữ liệu được thu thập và dùng đúng phạm vi, giữ được bí mật/toàn vẹn/khả dụng cần thiết và kết thúc vòng đời theo quy tắc có thể đối chiếu. Các yêu cầu phải theo dữ liệu qua mọi bản sao và đường xử lý; một điểm kiểm soát tốt ở database hoặc màn hình chính không thay thế được toàn bộ hành vi của hệ thống.
+Data protection design achieves its goal when data is collected and used within proper scope, maintains required confidentiality/integrity/availability, and ends its lifecycle under reconcilable rules. Requirements must follow data through every copy and processing path; one strong control at the database or main screen cannot substitute for whole-system behavior.

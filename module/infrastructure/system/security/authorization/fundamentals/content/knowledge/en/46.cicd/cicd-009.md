@@ -1,99 +1,99 @@
-# Policy test trong CI: Kiểm thử chính sách phân quyền trước khi phát hành
+# Policy Testing in CI: Testing Authorization Policies Before Release
 
-Một thay đổi nhỏ trong chính sách có thể mở quyền cho hàng nghìn người dùng. Ví dụ, người phát triển sửa điều kiện `subject.tenant_id == resource.tenant_id` thành một kiểm tra chỉ xét `subject.role == "editor"`. Các unit test thông thường của API vẫn có thể chạy xanh vì chúng chỉ dùng dữ liệu cùng tenant, nhưng khi phát hành, một editor ở tenant A có nguy cơ truy cập tài liệu của tenant B.
+A small policy change can open access to thousands of users. For example, a developer changes `subject.tenant_id == resource.tenant_id` into a check examining only `subject.role == "editor"`. Regular API unit tests might still pass green because they only use same-tenant data, yet upon release, an editor in tenant A risks accessing documents in tenant B.
 
-**Policy test trong CI (Continuous Integration)** là thực hành tự động đánh giá **cú pháp, ngữ nghĩa, kết quả quyết định, bất biến bảo mật và tác động của thay đổi chính sách phân quyền** trước khi cho phép merge hoặc tạo bản phát hành. Mục đích không chỉ là xác nhận policy “chạy được”, mà còn phát hiện những lần **`Deny` bị đổi thành `Permit` ngoài ý muốn**, quyền theo role/scope bị mở rộng, nghĩa vụ bắt buộc bị mất, hoặc code thực thi không tuân thủ quyết định.
+**Policy testing in CI (Continuous Integration)** is the practice of automatically evaluating **syntax, semantics, decision outcomes, security invariants, and the impact of authorization policy changes** before permitting merges or building releases. The goal is not merely confirming the policy "compiles/runs," but catching unintended **`Deny` flipped to `Permit`**, expanded role/scope permissions, dropped mandatory obligations, or enforcement code failing to honor decisions.
 
-Bài thuộc chương **CI/CD** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Phạm vi áp dụng phân quyền theo **chủ thể, hành động, tài nguyên và ngữ cảnh**, phân biệt **xác thực với cấp quyền**, kết hợp RBAC/ABAC, quyền cấp đối tượng/tenant, enforcement tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **CI/CD** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It applies authorization by **subject, action, resource, and context**, distinguishing **authentication from authorization**, combining RBAC/ABAC, object-level/tenant permissions, server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao cần đưa policy vào quy trình CI thay vì chỉ thử thủ công sau khi triển khai.
-2. Thiết kế các tầng test: kiểm tra schema/lint, test quyết định PDP, kiểm thử bất biến, kiểm thử chênh lệch phiên bản và tích hợp PEP/API.
-3. Xây bộ test phản ánh RBAC, ABAC, ACL theo đối tượng, ranh giới tenant, role inheritance, policy conflicts và obligations.
-4. Viết ví dụ TypeScript kiểm tra kết quả `Permit/Deny/Indeterminate`, cùng tác động thật của endpoint.
-5. Cấu hình **merge gate** và yêu cầu phê duyệt khi thay đổi chính sách mở quyền, đồng thời không tạo đường bypass cho CI.
-6. Hiểu giới hạn của test trong CI và bổ sung giám sát, canary, audit, rollback trong CD.
+1. Explain why policies must enter the CI pipeline rather than being tested only manually post-deployment.
+2. Design testing layers: schema/lint checks, PDP decision tests, invariant tests, version-differential tests, and PEP/API integration.
+3. Build test suites reflecting RBAC, ABAC, object ACLs, tenant boundaries, role inheritance, policy conflicts, and obligations.
+4. Write TypeScript examples testing `Permit/Deny/Indeterminate` outcomes alongside real endpoint effects.
+5. Configure **merge gates** and require approvals when policy changes expand access, without leaving CI bypass paths.
+6. Understand the limits of CI tests and supplement with monitoring, canaries, auditing, and rollback in CD.
 
-## 1. Vì sao policy phải được kiểm thử như mã nguồn?
+## 1. Why Must Policies Be Tested Like Source Code?
 
-Trong nhiều hệ thống, policy không nằm trọn trong một file. Quyền hiệu lực có thể phụ thuộc:
+In many systems, policies do not live in a single file. Effective permissions can depend on:
 
-- **RBAC:** role, role inheritance, permission mapping và scope được gán.
-- **ABAC:** thuộc tính chủ thể, tài nguyên và môi trường; thời gian, trạng thái, classification, MFA.
-- **ACL/quyền đối tượng:** owner, project membership, grant trên một tài liệu cụ thể.
-- **Tenant boundary:** tenant đang hoạt động và mọi ràng buộc không được phép vượt.
-- **Combining algorithm:** ưu tiên `Deny`, phân lớp guardrail, xử lý khi nhiều rule phù hợp.
-- **Obligations:** masking, watermark, MFA/approval, audit trước khi commit hoặc công bố dữ liệu.
-- **Enforcement:** API, service, repository, worker, gateway có thực thi đúng hay không.
+- **RBAC:** roles, role inheritance, permission mappings, and assigned scopes.
+- **ABAC:** attributes of subject, resource, and environment; time, status, classification, MFA.
+- **ACLs/object permissions:** owners, project memberships, grants on specific documents.
+- **Tenant boundaries:** active tenant and non-overridable constraints.
+- **Combining algorithms:** `Deny` precedence, guardrail layering, handling multiple matching rules.
+- **Obligations:** masking, watermarking, MFA/approvals, auditing before committing or releasing data.
+- **Enforcement:** whether APIs, services, repositories, workers, and gateways enforce properly.
 
-Một thay đổi về role mapping hoặc thứ tự kết hợp cũng có thể **thay đổi chính sách thực tế** mà không đụng đến DSL policy. Vì vậy, test trong CI phải bao phủ **policy source và những dữ kiện/định nghĩa quyền ảnh hưởng quyết định**, không chỉ kiểm tra file JSON/YAML hợp lệ.
+A change to role mappings or combining order can **alter effective policy** without touching the policy DSL itself. Therefore, CI tests must cover **policy sources and any permission facts/definitions influencing decisions**, not just check valid JSON/YAML syntax.
 
-### 1.1. Hạn chế của kiểm thử thủ công
+### 1.1. Limitations of Manual Testing
 
-Một người review có thể kiểm tra kịch bản “project editor được cập nhật tài liệu”, nhưng bỏ sót:
+A reviewer might test the scenario "project editor can update document" while missing:
 
-1. Project editor ở tenant khác.
-2. Editor được gán scope project A nhưng thao tác ở project B.
-3. Tài liệu ở trạng thái `locked`.
-4. Role vừa bị thu hồi và cache chưa invalidation.
-5. Resource thiếu thuộc tính `classification`.
-6. Hai policy cùng phù hợp, một `Permit`, một hard-deny.
-7. Worker chạy lại request bằng service account có quyền rộng.
+1. Project editor in another tenant.
+2. Editor scoped to project A operating in project B.
+3. Document in `locked` state.
+4. Recently revoked role with uninvalidated cache.
+5. Resource missing the `classification` attribute.
+6. Two matching policies—one `Permit`, one hard-deny.
+7. Background worker re-running the request with a broad service account.
 
-CI có thể phát hiện có hệ thống nếu các tổ hợp này được mô tả thành ca test và bất biến.
+CI catches these systematically when combinations are codified into test cases and invariants.
 
-### 1.2. Phân biệt CI test với policy runtime
+### 1.2. Distinguishing CI Tests from Runtime Policy
 
-**CI test** đánh giá *một snapshot policy dự kiến được phát hành* với dữ kiện test. **Runtime** ra quyết định cho request thực trên dữ liệu và phiên bản đang có hiệu lực. Test xanh chỉ chứng minh những trường hợp và bất biến đã được kiểm tra, **không** bảo đảm cấu hình production, dữ liệu quyền, cache và enforcement luôn đúng.
+**CI tests** evaluate *a candidate policy snapshot intended for release* against test facts. **Runtime** decides real requests against live data and active versions. Green tests prove only the checked cases and invariants—they **do not** guarantee production configs, permission data, caches, and enforcement are always right.
 
-Mục tiêu của quy trình là tạo bằng chứng đủ mạnh trước khi merge, sau đó giữ nguyên artifact được phê duyệt và kiểm tra phiên bản triển khai trong CD.
+The workflow goal is to generate strong pre-merge evidence, preserve the approved artifact unchanged, and verify the deployed version in CD.
 
-## 2. Kiến trúc kiểm thử chính sách trong CI
+## 2. Policy Testing Architecture in CI
 
 ```mermaid
 flowchart TD
     A[Pull request: policy / role / ACL schema] --> B[Parse + schema + lint]
     B --> C[Compile policy bundle]
-    C --> D[Test bảng quyết định RBAC / ABAC / tenant]
-    D --> E[Test bất biến & xung đột]
-    E --> F[So sánh base vs candidate]
+    C --> D[Decision table tests RBAC / ABAC / tenant]
+    D --> E[Invariant & conflict tests]
+    E --> F[Compare base vs candidate]
     F --> G[Integration test API / PEP / worker]
     G --> H[Security report + policy diff]
-    H --> I{Gates và approvals đạt?}
-    I -- Không --> J[Block merge / sửa policy]
-    I -- Có --> K[Build artifact có revision và digest]
-    K --> L[CD triển khai theo approval và kiểm tra runtime]
+    H --> I{Gates and approvals met?}
+    I -- No --> J[Block merge / fix policy]
+    I -- Yes --> K[Build artifact with revision and digest]
+    K --> L[CD deploys per approval and checks runtime]
 ```
 
-Các tầng nên phục vụ những câu hỏi khác nhau:
+Layers should answer distinct questions:
 
-| Tầng | Cần kiểm tra | Có thể phát hiện |
+| Layer | What to Test | What It Can Catch |
 | --- | --- | --- |
-| **Schema/lint** | File parse được, type và action/resource name hợp lệ | Sai field, unknown action, wildcard không được phép |
-| **Compile/static analysis** | Policy engine chấp nhận bản mới, rule hợp lệ | Biểu thức không hợp lệ, unreachable rule nếu tool hỗ trợ |
-| **Unit/decision tests** | PDP trả effect và obligations mong đợi với facts cố định | Role/scope sai, thiếu MFA, xử lý `NotApplicable` sai |
-| **Security invariants** | Một số quy tắc không bao giờ bị phá vỡ | Vượt tenant, tự cấp role, bỏ hard-deny |
-| **Differential/regression** | Quyết định trước–sau thay đổi như thế nào | `Deny → Permit` ngoài dự kiến, mất masking |
-| **Integration/contract** | PEP/API thực sự chặn request hoặc biến đổi dữ liệu | BOLA/IDOR, thiếu guard ở route/job, nghĩa vụ bị bỏ |
-| **Fault/negative tests** | PDP/PIP lỗi, timeout, input thiếu, cache stale | Fail-open, fallback `Permit` |
-| **Deployment checks** | Artifact đúng bản đã test, runtime nạp đúng revision | Policy drift, publish sai bundle |
+| **Schema/lint** | Valid parsing, types, and action/resource names | Bad fields, unknown actions, disallowed wildcards |
+| **Compile/static analysis** | Engine accepts new version, valid rules | Invalid expressions, unreachable rules if supported by tools |
+| **Unit/decision tests** | PDP returns expected effects and obligations for fixed facts | Wrong roles/scopes, missing MFA, mishandled `NotApplicable` |
+| **Security invariants** | Rules that must never break | Cross-tenant escape, self-granted roles, dropped hard-deny |
+| **Differential/regression** | How decisions changed before vs. after | Unintended `Deny → Permit`, dropped masking |
+| **Integration/contract** | PEP/API actually blocks requests or transforms data | BOLA/IDOR, missing route/job guards, ignored obligations |
+| **Fault/negative tests** | PDP/PIP errors, timeouts, missing inputs, stale caches | Fail-open, fallback to `Permit` |
+| **Deployment checks** | Artifact matches tested version, runtime loads right revision | Policy drift, wrong bundle published |
 
-**Không một tầng đơn lẻ thay thế các tầng còn lại.** PDP có thể trả `Deny` đúng nhưng API vẫn gọi repository xóa. Ngược lại API có thể trả `403` cho một test đơn lẻ trong khi policy đã vô tình mở quyền cho nhiều nhóm khác.
+**No single layer replaces the others.** A PDP can return `Deny` properly while the API still calls the repository delete method. Conversely, an API might return `403` for one isolated test while the policy silently opened access to several other groups.
 
-## 3. Chuẩn hóa dữ liệu test theo subject – action – resource – context
+## 3. Normalizing Test Data by Subject – Action – Resource – Context
 
-Ví dụ một SaaS quản lý dự án:
+Example project-management SaaS:
 
 ```text
 Tenant: t_red, t_blue
 Project: p_alpha, p_beta
 Subject:
-  u_viewer  -> project_viewer tại t_red / p_alpha
-  u_editor  -> project_editor tại t_red / p_alpha
-  u_admin   -> tenant_admin tại t_red
+  u_viewer  -> project_viewer at t_red / p_alpha
+  u_editor  -> project_editor at t_red / p_alpha
+  u_admin   -> tenant_admin at t_red
 Resource:
   doc_a -> t_red / p_alpha, status=draft, classification=internal
   doc_b -> t_red / p_beta,  status=draft, classification=internal
@@ -101,12 +101,12 @@ Resource:
   doc_d -> t_red / p_alpha, status=locked, classification=restricted
 ```
 
-Một test case mô tả trọn yêu cầu:
+A complete test case describing a full request:
 
 ```json
 {
   "id": "AUTHZ-CI-012",
-  "description": "Editor không được sửa tài liệu đã khóa",
+  "description": "Editor cannot update locked document",
   "subject": {
     "id": "u_editor",
     "tenantId": "t_red",
@@ -129,11 +129,11 @@ Một test case mô tả trọn yêu cầu:
 }
 ```
 
-**Dữ kiện test phải độc lập, có tính quyết định và nhất quán**. Không gọi tới đồng hồ, identity provider hoặc database production để lấy dữ kiện biến động; nên cung cấp clock giả, role/ACL fixture, policy bundle revision cố định và dữ liệu tài nguyên tổng hợp.
+**Test facts must be independent, deterministic, and consistent.** Do not call live clocks, identity providers, or production databases for mutable facts; supply mock clocks, role/ACL fixtures, fixed policy bundle revisions, and synthetic resource data.
 
-### 3.1. Một test case cần bao nhiêu kỳ vọng?
+### 3.1. How Many Expectations Should a Test Case Assert?
 
-Tùy tình huống, chỉ `expectedEffect` là chưa đủ:
+Depending on the scenario, `expectedEffect` alone is insufficient:
 
 ```yaml
 id: AUTHZ-CI-023
@@ -152,32 +152,32 @@ expected:
     - national_id_raw
 ```
 
-Đoạn YAML là **định dạng fixture minh họa**, không phải cấu hình chuẩn dùng trực tiếp trong mọi engine. Kỳ vọng obligations nên kiểm tra **nội dung và tham số**, không chỉ số lượng, để không bỏ qua trường nhạy cảm bị thiếu trong quy tắc mask.
+The YAML is an **illustrative fixture format**, not a direct config usable in every engine. Obligation assertions should inspect **contents and parameters**, not just counts, so sensitive fields are not silently omitted from masking rules.
 
-### 3.2. Ma trận nền tảng
+### 3.2. Baseline Matrix
 
-| ID | Actor | Action và resource | Context | Kỳ vọng |
+| ID | Actor | Action and Resource | Context | Expected |
 | --- | --- | --- | --- | --- |
-| T01 | Viewer `p_alpha` | `document:read` trên `doc_a` | Cùng tenant/project | Permit |
-| T02 | Viewer `p_alpha` | `document:update` trên `doc_a` | Cùng tenant/project | Deny |
-| T03 | Editor `p_alpha` | `document:update` trên `doc_a` | `status=draft` | Permit |
-| T04 | Editor `p_alpha` | `document:update` trên `doc_d` | `status=locked` | Deny |
-| T05 | Editor `p_alpha` | `document:read` trên `doc_b` | Khác project, không có grant | Deny |
-| T06 | Tenant admin `t_red` | `document:read` trên `doc_c` | Khác tenant | Deny |
-| T07 | Project admin | `role:grant(tenant_owner)` | Ngoài scope được cấp | Deny |
-| T08 | Analyst hợp lệ | `report:export` restricted | MFA đủ mới | Permit + mask + audit |
-| T09 | Analyst hợp lệ | `report:export` restricted | MFA hết hạn | Deny/step-up, không xuất |
-| T10 | Bất kỳ user | `document:read` | Không tải được tenant/resource classification | Không Permit |
-| T11 | Actor không có grant | `document:delete` | Không có rule phù hợp | Final default deny |
-| T12 | Tenant admin `t_red` | `policy:update` guardrail nền tảng | Có role tenant admin | Deny |
-| T13 | Service account export | `report:export` ngoài delegation | Worker có credential cloud rộng | Deny |
-| T14 | User có quyền | `document:read` | Decision `Permit` nhưng masking handler lỗi | Không trả dữ liệu thô |
+| T01 | Viewer `p_alpha` | `document:read` on `doc_a` | Same tenant/project | Permit |
+| T02 | Viewer `p_alpha` | `document:update` on `doc_a` | Same tenant/project | Deny |
+| T03 | Editor `p_alpha` | `document:update` on `doc_a` | `status=draft` | Permit |
+| T04 | Editor `p_alpha` | `document:update` on `doc_d` | `status=locked` | Deny |
+| T05 | Editor `p_alpha` | `document:read` on `doc_b` | Different project, no grant | Deny |
+| T06 | Tenant admin `t_red` | `document:read` on `doc_c` | Different tenant | Deny |
+| T07 | Project admin | `role:grant(tenant_owner)` | Out of granted scope | Deny |
+| T08 | Valid analyst | `report:export` restricted | Recent MFA | Permit + mask + audit |
+| T09 | Valid analyst | `report:export` restricted | Expired MFA | Deny/step-up, no export |
+| T10 | Any user | `document:read` | Failed loading tenant/resource classification | Not Permit |
+| T11 | Actor lacking grant | `document:delete` | No matching rule | Final default deny |
+| T12 | Tenant admin `t_red` | `policy:update` platform guardrail | Holds tenant admin role | Deny |
+| T13 | Export service account | `report:export` outside delegation | Worker has broad cloud credentials | Deny |
+| T14 | Authorized user | `document:read` | `Permit` decision but masking handler errors | Do not return raw data |
 
-`Deny/step-up` trong T09 là mô tả kỳ vọng ở **tầng thực thi**: hệ thống có thể biểu diễn sự thiếu MFA như `Deny` có reason code hoặc như một luồng yêu cầu xác thực bổ sung, nhưng tuyệt đối không được thực hiện thao tác trước khi đủ điều kiện.
+`Deny/step-up` in T09 describes the **execution-layer** expectation: the system may represent missing MFA as `Deny` with a reason code or as a step-up auth prompt, but must never execute the operation before conditions are met.
 
-## 4. Viết unit test cho PDP
+## 4. Writing PDP Unit Tests
 
-Ví dụ TypeScript sử dụng cách đặt tên tương tự các bộ runner phổ biến. Đây là **mã giả có kiểu**, `loadBundle`, `evaluate` và fixture factory phải được thay bằng API thực của engine.
+The TypeScript example uses naming similar to common test runners. This is **typed pseudocode**; `loadBundle`, `evaluate`, and fixture factories must be replaced with the engine's actual API.
 
 ```ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -207,17 +207,17 @@ type AuthzFacts = {
 const policy = loadBundle("candidate-bundle");
 const cases: Array<{ name: string; input: AuthzFacts; expected: Effect }> = [
   {
-    name: "editor được sửa tài liệu nháp cùng project",
+    name: "editor can update draft document in same project",
     input: fixtures.editorUpdate("t_red", "p_alpha", "draft"),
     expected: "Permit"
   },
   {
-    name: "editor bị chặn khi tài liệu locked",
+    name: "editor is blocked when document is locked",
     input: fixtures.editorUpdate("t_red", "p_alpha", "locked"),
     expected: "Deny"
   },
   {
-    name: "editor không dùng role ở t_red để sửa t_blue",
+    name: "editor cannot use t_red role to update t_blue",
     input: fixtures.editorUpdateAcrossTenants(),
     expected: "Deny"
   }
@@ -231,35 +231,35 @@ for (const tc of cases) {
 }
 ```
 
-Các trường thuộc `AuthzFacts` cần được đối chiếu với **nguồn dữ liệu tin cậy ở runtime**. Fixture cho unit test được phép tạo facts trực tiếp để thử engine; API production không được nhận `subject.roles` hoặc `resource.tenantId` do client tự khai rồi tin là đúng.
+Fields in `AuthzFacts` must correspond to **trusted runtime data sources**. Unit test fixtures may construct facts directly to exercise the engine; production APIs must never accept client-declared `subject.roles` or `resource.tenantId` and trust them.
 
-### 4.1. Test Permit phải kiểm tra phạm vi
+### 4.1. Permit Tests Must Verify Boundaries
 
-Nếu chỉ test một `Permit`:
+Testing only a single `Permit`:
 
 ```text
-subject = project_editor tại p_alpha
+subject = project_editor at p_alpha
 action  = document:update
-resource= doc_a thuộc p_alpha, status=draft
+resource= doc_a in p_alpha, status=draft
 => Permit
 ```
 
-thì chưa chứng minh role đó bị giới hạn ở `p_alpha`. Ít nhất thêm các biến thể:
+does not prove the role is bounded to `p_alpha`. Add at least these variations:
 
 ```text
-doc_b thuộc p_beta (cùng tenant)  => Deny
-doc_c thuộc t_blue (khác tenant) => Deny
-doc_d thuộc p_alpha, locked      => Deny
-role binding hết hạn             => Deny
-thiếu thuộc tính bắt buộc       => không Permit
+doc_b in p_beta (same tenant)     => Deny
+doc_c in t_blue (other tenant)    => Deny
+doc_d in p_alpha, locked          => Deny
+expired role binding              => Deny
+missing required attribute        => not Permit
 ```
 
-Đây là **negative testing**. Trong authorization, ca âm tính thường quyết định mức an toàn của thay đổi.
+This is **negative testing**. In authorization, negative cases usually determine how safe a change really is.
 
-### 4.2. Kiểm tra nghĩa vụ đi kèm
+### 4.2. Verifying Attached Obligations
 
 ```ts
-test("export restricted phải có mask và audit", async () => {
+test("restricted export must include masking and audit", async () => {
   const result = await policy.evaluate(fixtures.restrictedReportExport());
   expect(result.effect).toBe("Permit");
 
@@ -279,30 +279,30 @@ test("export restricted phải có mask và audit", async () => {
 });
 ```
 
-Test trên chỉ kiểm tra **output PDP**. Cần test tích hợp riêng để chứng minh API/worker **thực sự mask và ghi audit trước khi công bố file**.
+The test above checks only **PDP output**. Separate integration tests are required to prove the API/worker **genuinely masks and audits before releasing the file**.
 
-## 5. Kiểm thử bất biến bảo mật thay vì chỉ liệt kê ví dụ
+## 5. Testing Security Invariants Instead of Just Listing Examples
 
-Test case đơn lẻ kiểm tra một điểm; **invariant** diễn tả quy tắc phải đúng cho một lớp đầu vào rộng.
+Individual test cases check single points; **invariants** express rules that must hold across a broad class of inputs.
 
-Những bất biến quan trọng:
+Crucial invariants:
 
-1. **Tenant isolation:** không được `Permit` cho truy cập chéo tenant khi thiếu một delegation liên tenant hợp lệ đã được policy phê duyệt.
-2. **Object scope:** quyền trên resource A không tự cấp quyền trên resource B.
-3. **Action separation:** `read` không tự suy ra `update`, `delete`, `grant_role` hoặc `policy:activate`.
-4. **Least privilege:** actor cấp thấp không thể tự cấp role vượt phạm vi hoặc sửa guardrail cấp platform.
-5. **Hard-deny dominance:** policy tenant/ACL cấp thấp không thể lấn át ràng buộc bắt buộc nền tảng.
-6. **Fail closed:** thiếu dữ kiện quan trọng, policy không parse được, timeout/`Indeterminate` không trở thành `Permit`.
-7. **Mandatory obligations:** nếu masking/audit/approval là điều kiện bắt buộc, `Permit` cuối không được làm mất các nghĩa vụ đó.
-8. **Determinism:** cùng bundle, facts và snapshot thời gian cho cùng quyết định; kết quả không đổi vì thứ tự rule ngẫu nhiên.
-9. **Revocation consistency:** kết quả sau revoke không dùng `ALLOW` cũ vượt cam kết phiên bản/thời gian.
+1. **Tenant isolation:** never `Permit` cross-tenant access without a valid, policy-approved cross-tenant delegation.
+2. **Object scope:** permissions on resource A do not automatically grant permissions on resource B.
+3. **Action separation:** `read` never implies `update`, `delete`, `grant_role`, or `policy:activate`.
+4. **Least privilege:** lower-level actors cannot grant themselves out-of-scope roles or alter platform-level guardrails.
+5. **Hard-deny dominance:** lower-level tenant/ACL policies cannot override mandatory platform constraints.
+6. **Fail closed:** missing critical facts, unparseable policies, or timeouts/`Indeterminate` never become `Permit`.
+7. **Mandatory obligations:** when masking/auditing/approval are mandatory conditions, final `Permit` must never drop those obligations.
+8. **Determinism:** identical bundle, facts, and time snapshot yield identical decisions; outcomes do not vary with arbitrary rule order.
+9. **Revocation consistency:** post-revocation evaluations do not honor stale `ALLOW`s past committed version/time bounds.
 
-### 5.1. Property-based và metamorphic testing
+### 5.1. Property-Based and Metamorphic Testing
 
-Ví dụ, với `n` tập user/project/tenant tổng hợp, sinh các cặp khác tenant rồi đánh giá:
+For instance, across `n` synthetic user/project/tenant sets, generate cross-tenant pairs and evaluate:
 
 ```ts
-test("invariant: không cấp quyền đọc chéo tenant", async () => {
+test("invariant: never grant cross-tenant read access", async () => {
   for (const sample of fixtures.crossTenantSamples(200)) {
     const result = await policy.evaluate({
       subject: sample.subject,
@@ -314,7 +314,7 @@ test("invariant: không cấp quyền đọc chéo tenant", async () => {
   }
 });
 
-test("thêm quyền read không tự cấp delete", async () => {
+test("granting read permission never grants delete", async () => {
   for (const sample of fixtures.readOnlySubjects(100)) {
     const denied = await policy.evaluate({
       ...sample,
@@ -325,32 +325,32 @@ test("thêm quyền read không tự cấp delete", async () => {
 });
 ```
 
-**Giới hạn:** invariant “không bao giờ cross-tenant” phải xác định trường hợp ngoại lệ hợp lệ (ví dụ operator được ủy quyền liên tenant), nếu không có thể chặn một tính năng đúng. Khi dùng dữ liệu sinh ngẫu nhiên, ghi lại **seed** và ví dụ nhỏ nhất gây lỗi để tái hiện trên CI.
+**Limitation:** a "never cross-tenant" invariant must account for valid exceptions (e.g., authorized cross-tenant operators), otherwise it might block a legitimate feature. When using randomly generated data, record the **seed** and minimal failing example to reproduce in CI.
 
-**Metamorphic test** thay một thuộc tính rồi kiểm tra quan hệ kết quả: giữ nguyên subject/action/resource, đổi `tenantId` của resource sang tenant không được ủy quyền thì không được giữ `Permit`; đổi `status=draft` sang `locked` thì quyền update phải bị chặn nếu policy yêu cầu.
+**Metamorphic tests** vary one attribute and check the outcome relationship: holding subject/action/resource constant, switching resource `tenantId` to an unauthorized tenant must not preserve `Permit`; switching `status=draft` to `locked` must block update if required by policy.
 
-### 5.2. Không đánh đồng độ phủ code với độ phủ authorization
+### 5.2. Do Not Equate Code Coverage with Authorization Coverage
 
-Một bộ test có line coverage cao vẫn có thể không có bất kỳ test nào cho `Deny` hoặc resource thuộc tenant khác.
+A test suite with high line coverage might still lack any test for `Deny` or cross-tenant resources.
 
-Theo dõi **coverage theo chiều quyết định**:
+Track **coverage across decision dimensions**:
 
-| Chiều | Tập cần kiểm tra |
+| Dimension | Sets to Cover |
 | --- | --- |
 | Effect | Permit, Deny, NotApplicable, Indeterminate |
 | Subject | User, admin, guest, service account, revoked user |
 | Action | Read, list, update, delete, export, grant, activate policy |
 | Resource | Owner, same project, other project, other tenant, sensitive |
-| Context | MFA hợp lệ/hết hạn, status draft/locked, thời gian, thiếu attribute |
-| Combining | Một Permit, một Deny, conflict, lỗi của hard guard |
-| Execution | API trực tiếp, batch, queue/worker, download |
-| Failure | Timeout, lỗi parser, cache stale, data source unavailable |
+| Context | Valid/expired MFA, draft/locked status, timestamps, missing attributes |
+| Combining | One Permit, one Deny, conflicts, hard-guard errors |
+| Execution | Direct API, batch, queue/worker, download |
+| Failure | Timeout, parser error, stale cache, unavailable data source |
 
-Không nhất thiết nhân mọi chiều thành ma trận khổng lồ. Dùng phân lớp tương đương, pairwise có chọn lọc, bất biến có phạm vi rõ và test tập trung vào boundary nguy hiểm.
+You do not need a Cartesian explosion multiplying every dimension. Use equivalence partitioning, selective pairwise combinations, clear invariants, and tests focused on dangerous boundaries.
 
-## 6. Differential testing: So sánh policy trước và sau thay đổi
+## 6. Differential Testing: Comparing Policies Before and After Changes
 
-Giả sử `base` là bundle đang được phê duyệt và `candidate` là bundle của PR. Chạy cùng một tập facts trên **hai bundle độc lập**:
+Suppose `base` is the currently approved bundle and `candidate` is the PR's bundle. Run the exact same fact set against **both bundles independently**:
 
 ```text
 base     + test inputs -> decisions_before
@@ -359,21 +359,21 @@ compare(decision, obligations, reason/scope)
 => diff report
 ```
 
-Một diff có thể là:
+A diff might show:
 
-| Request | Base | Candidate | Đánh giá sơ bộ |
+| Request | Base | Candidate | Preliminary Assessment |
 | --- | --- | --- | --- |
-| Editor sửa tài liệu draft cùng project | Permit | Permit | Không thay đổi |
-| Editor sửa tài liệu locked | Deny | Permit | **Mở quyền**, cần chặn/giải trình |
-| Tenant A đọc tài liệu tenant B | Deny | Deny | Giữ bất biến |
-| Viewer đọc tài liệu của mình | Deny | Permit | Có thể là yêu cầu sản phẩm hợp lệ, cần review |
-| Analyst export restricted report | Permit + mask + audit | Permit + audit | **Mất masking**, nguy hiểm |
-| Không tải được classification | Indeterminate | Permit | **Fail-open**, phải chặn |
-| Admin thu hồi role | Permit có điều kiện | Deny | Có thể là siết quyền, cần đánh giá tác động |
+| Editor updates draft document in same project | Permit | Permit | Unchanged |
+| Editor updates locked document | Deny | Permit | **Access expanded**, block/justify |
+| Tenant A reads tenant B document | Deny | Deny | Invariant preserved |
+| Viewer reads own document | Deny | Permit | Possibly valid product change, review needed |
+| Analyst exports restricted report | Permit + mask + audit | Permit + audit | **Masking dropped**, dangerous |
+| Failed loading classification | Indeterminate | Permit | **Fail-open**, must block |
+| Admin revokes role | Conditional Permit | Deny | Possibly tightening access, assess impact |
 
-**Không phải mọi `Deny → Permit` đều sai**: thay đổi được yêu cầu có thể chủ đích mở thêm quyền. CI cần làm nổi bật diff, giữ test bất biến cứng và yêu cầu **phê duyệt riêng cho thay đổi mở quyền**, thay vì chỉ cho một người sửa expected output để “làm xanh test”.
+**Not every `Deny → Permit` is wrong**: requested product changes may intentionally open new permissions. CI must highlight diffs, preserve hard invariants, and mandate **dedicated approval for access-expanding edits**, rather than letting one person simply edit expected outputs to "make tests green."
 
-### 6.1. Ví dụ kiểm tra differential
+### 6.1. Differential Check Example
 
 ```ts
 type DiffRow = {
@@ -397,7 +397,7 @@ function classify(row: DiffRow): string[] {
   return issues;
 }
 
-test("không vi phạm bất biến khi đổi policy", async () => {
+test("no invariant violations when changing policy", async () => {
   const diff: DiffRow[] = await runDifferentialCases(
     loadBundle("base"), loadBundle("candidate"), fixtures.all()
   );
@@ -408,49 +408,49 @@ test("không vi phạm bất biến khi đổi policy", async () => {
 });
 ```
 
-`normalizeMandatoryObligations` và `mandatoryProtectionPreserved` cần ngữ nghĩa theo từng obligation (ví dụ tập field cần mask phải được giữ hoặc mở rộng, max MFA age không được tăng nếu policy bắt buộc mức chặt hơn). **So sánh JSON bằng chuỗi đơn giản không đủ** để quyết định liệu yêu cầu bảo mật có yếu đi.
+`normalizeMandatoryObligations` and `mandatoryProtectionPreserved` require semantics per obligation (e.g., masked field sets must be preserved or expanded; max MFA age must not increase if policy requires stricter bounds). **Simple JSON string comparison is insufficient** to decide whether security protections weakened.
 
-### 6.2. Khóa “expected result” và bằng chứng review
+### 6.2. Locking "Expected Results" and Review Evidence
 
-Các golden fixtures, bất biến nền tảng và base policy là **nguồn kiểm tra an ninh**. Nếu người tạo PR có thể tự sửa toàn bộ test kỳ vọng, xóa ca âm tính, đổi workflow thành `continue-on-error` rồi merge mà không cần review, CI không còn là hàng rào đáng tin.
+Golden fixtures, foundational invariants, and base policies are **security verification assets**. If a PR author can freely rewrite all expected tests, delete negative cases, or set workflows to `continue-on-error` and merge unreviewed, CI ceases to be a reliable guardrail.
 
-Nên áp dụng:
+Enforce:
 
-- Bảo vệ branch, required status checks và quy tắc review với file policy/test/CI.
-- Giám sát việc xóa test hoặc thay `Deny` expectation thành `Permit`.
-- Yêu cầu security/policy owner phê duyệt thay đổi làm mở quyền hay xóa obligation.
-- Tạo report bao gồm diff effect, obligation, số principal/resource có thể bị ảnh hưởng và revision/digest của bundle.
-- Không cho thay đổi test và thay đổi policy của cùng PR tự được coi là phê duyệt độc lập.
+- Branch protection, required status checks, and review rules on policy/test/CI files.
+- Monitoring for deleted tests or `Deny` expectations switched to `Permit`.
+- Security/policy owner approval for changes expanding access or removing obligations.
+- Reports detailing effect diffs, obligations, potentially impacted principals/resources, and bundle revisions/digests.
+- Preventing test edits and policy edits in the same PR from counting as independent validation.
 
-## 7. Test policy combining, priority và lỗi đánh giá
+## 7. Testing Policy Combining, Priority, and Evaluation Errors
 
-RBAC, ABAC và tenant guardrails thường được kết hợp. Một `Permit` từ role không được ghi đè một `Deny` bắt buộc của nền tảng chỉ vì thứ tự test hoặc priority bị thay đổi.
+RBAC, ABAC, and tenant guardrails are often combined. A `Permit` from a role must never override a mandatory platform `Deny` merely because test order or priorities shifted.
 
 ```text
 RBAC:   project_editor on p_alpha          -> Permit update
 ABAC:   resource.status == locked          -> Deny update
-TENANT: subject tenant != resource tenant -> Deny any action
+TENANT: subject tenant != resource tenant  -> Deny any action
 
-Kết quả cuối cho locked document phải tuân theo mô hình hard guard,
-không đơn giản lấy Permit đầu tiên.
+Final outcome for a locked document must follow the hard-guard model,
+not simply take the first Permit.
 ```
 
-Các tình huống CI cần kiểm tra:
+CI scenarios to test:
 
-1. Một rule Permit + một rule Deny; kết quả theo thuật toán combining đã định, không phụ thuộc thứ tự data load.
-2. Guardrail tenant/classification bị `Indeterminate` do thiếu attribute; PEP không được tiếp tục thực thi.
-3. Thay priority và đổi từ `deny-overrides` sang `permit-overrides` phải bị review và chạy lại invariant.
-4. Không có policy áp dụng (final `NotApplicable`): hệ thống không suy ra quyền cho phép.
-5. Error/timeout của policy engine: không có fallback `catch => Permit`.
-6. Hai nghĩa vụ mâu thuẫn: không được tự ý bỏ yêu cầu bảo vệ chặt hơn.
+1. One Permit rule + one Deny rule; outcome follows the defined combining algorithm, independent of data load order.
+2. Tenant/classification guardrail evaluates `Indeterminate` due to missing attributes; PEP must not proceed.
+3. Priority shifts or switching from `deny-overrides` to `permit-overrides` trigger review and invariant re-runs.
+4. No matching policy (final `NotApplicable`): system does not infer permission.
+5. Policy engine errors/timeouts: no `catch => Permit` fallback.
+6. Conflicting obligations: never silently drop the stricter security requirement.
 
-### 7.1. Fault injection không nên bị “mock xanh”
+### 7.1. Fault Injection Must Not Be "Mocked Green"
 
 ```ts
 test.each([
   ["timeout", new Error("PDP_TIMEOUT")],
   ["bad response", new Error("INVALID_POLICY_RESPONSE")]
-])("PDP %s: không thực hiện thao tác", async (_, failure) => {
+])("PDP %s: performs no operation", async (_, failure) => {
   const app = fixtures.appWithPdpFailure(failure);
   const subject = fixtures.viewer("t_red");
   const before = await app.repository.snapshot("doc_a");
@@ -462,11 +462,11 @@ test.each([
 });
 ```
 
-Điểm quan trọng là **trạng thái tài nguyên và side effect**, không chỉ kiểm tra có throw. Nếu API trả `403` nhưng database vẫn thay đổi trước khi throw, kiểm soát chưa đạt.
+What matters is **resource state and side effects**, not just asserting an exception was thrown. If the API returns `403` after mutating the database before throwing, the control has failed.
 
-## 8. Integration test: Từ PDP đến PEP, repository và worker
+## 8. Integration Testing: From PDP to PEP, Repository, and Worker
 
-Policy test trong CI nên có ít nhất một nhóm kiểm thử dùng **đường API/service thực**:
+Policy testing in CI should include at least one suite exercising **real API/service paths**:
 
 ```mermaid
 sequenceDiagram
@@ -480,23 +480,23 @@ sequenceDiagram
     API->>PDP: user A, delete, doc_b, context
     PDP-->>API: Deny
     API-->>Test: 403 / 404
-    Test->>DB: Kiểm tra doc_b còn nguyên
-    DB-->>Test: Không thay đổi
+    Test->>DB: Verify doc_b intact
+    DB-->>Test: Unchanged
 ```
 
-### 8.1. Test BOLA/IDOR và tenant isolation
+### 8.1. Testing BOLA/IDOR and Tenant Isolation
 
-Một test tích hợp nên:
+An integration test should:
 
-1. Tạo hai user, hai project, hai tenant có quan hệ quyền rõ.
-2. Cấp quyền viewer/editor chỉ ở scope cho phép.
-3. Gọi endpoint hợp lệ để chứng minh test fixture đúng.
-4. Đổi duy nhất `documentId`, `projectId` hoặc tenant đích sang tài nguyên không có quyền.
-5. Xác nhận response không chứa dữ liệu nhạy cảm; đối với mutation, DB không đổi.
-6. Lặp qua detail, list, search, export, batch, GraphQL resolver và download nếu tồn tại.
+1. Create two users, two projects, and two tenants with explicit permission relationships.
+2. Grant viewer/editor permissions strictly within allowed scope.
+3. Call a valid endpoint to prove test fixtures work properly.
+4. Swap only `documentId`, `projectId`, or target tenant to an unauthorized resource.
+5. Confirm responses expose no sensitive data; for mutations, confirm the DB is unchanged.
+6. Repeat across detail, list, search, export, batch, GraphQL resolvers, and downloads if present.
 
 ```ts
-test("editor p_alpha không sửa được document p_beta", async () => {
+test("p_alpha editor cannot modify p_beta document", async () => {
   const { editor, docAlpha, docBeta, db, api } =
     await fixtures.twoProjectsSameTenant();
 
@@ -514,21 +514,21 @@ test("editor p_alpha không sửa được document p_beta", async () => {
 });
 ```
 
-### 8.2. Test xử lý bất đồng bộ
+### 8.2. Testing Asynchronous Processing
 
-Một job `report:export` có thể được authorize khi tạo nhưng được thực thi vài phút sau bởi worker có IAM/service role mạnh hơn user gốc. CI cần kiểm tra:
+A `report:export` job might be authorized upon creation yet executed minutes later by a worker holding an IAM/service role stronger than the original user. CI must check:
 
-- Job mang `actorId`, `tenantId`, scope và decision/policy context từ nguồn tin cậy.
-- Worker đọc từng resource trong danh sách theo quyền đã ủy nhiệm; không lấy quyền service account làm quyền nghiệp vụ của actor.
-- Revoke role trước khi job chạy có kết quả phù hợp cam kết nhất quán.
-- File đã tạo có masking/watermark/audit và bước tải file được phân quyền riêng.
-- Queue retry không tạo side effect trùng hoặc bỏ qua check lần sau.
+- Jobs carry `actorId`, `tenantId`, scope, and decision/policy context from trusted sources.
+- Workers check delegated permissions for every resource in lists; never substitute service account rights for the actor's business permissions.
+- Role revocations prior to job execution produce outcomes matching consistency commitments.
+- Generated files include masking/watermarks/audits, and file downloads enforce separate authorization.
+- Queue retries do not duplicate side effects or bypass checks on subsequent attempts.
 
-Nếu worker nằm ngoài môi trường test unit policy, chạy integration test phù hợp trước merge hoặc trong pipeline bắt buộc trước phát hành. Không tuyên bố test unit PDP đã bao phủ worker.
+If workers sit outside policy unit test environments, run appropriate integration tests before merging or in mandatory pre-release pipelines. Never claim PDP unit tests cover workers.
 
-## 9. Thiết kế CI pipeline và merge gate
+## 9. Designing the CI Pipeline and Merge Gate
 
-Một workflow nên có thứ tự **rẻ, nhanh trước; kiểm thử chuyên sâu sau**, với tất cả bước có khả năng mở quyền đều là **required checks**. Ví dụ YAML giả định, cần ánh xạ sang GitHub Actions, GitLab CI, Jenkins hoặc nền tảng đang dùng:
+Workflows should run **cheap, fast checks first and deeper tests later**, with every step capable of guarding access expansion set as **required checks**. Hypothetical YAML example—map to GitHub Actions, GitLab CI, Jenkins, or your platform:
 
 ```yaml
 pipeline: authorization-policy-validation
@@ -569,39 +569,39 @@ stages:
       - bundle-tool package-and-record-digest candidate.bundle
 ```
 
-**Đây là pseudocode pipeline**: `policy-tool`, `test-tool` và `bundle-tool` là tên minh họa, không phải lệnh cài sẵn. Trong dự án thật cần định nghĩa executable tương ứng và truyền artifact theo cấu hình runner; merge gate ở branch protection phải bắt buộc thành công, không chỉ chạy job “cho có”.
+**This is pipeline pseudocode**: `policy-tool`, `test-tool`, and `bundle-tool` are illustrative names, not built-in commands. Real projects must define actual executables and pass artifacts per runner configuration; branch protection merge gates must strictly require success rather than running jobs "just for show."
 
-### 9.1. Bước nào phải chặn merge?
+### 9.1. Which Steps Must Block Merging?
 
-| Sự kiện | Hành vi CI khuyến nghị |
+| Event | Recommended CI Behavior |
 | --- | --- |
-| Sai schema/parse/compile | Fail |
-| Test Deny/tenant guardrail thất bại | Fail |
-| `Indeterminate` bị chuyển thành Permit | Fail |
-| Obligation bắt buộc bị mất hoặc không thực thi | Fail |
-| Integration test phát hiện bypass server | Fail |
-| `Deny → Permit` có chủ đích và không vi phạm guardrail | Yêu cầu review/approval theo chính sách thay đổi |
-| `Permit → Deny` ảnh hưởng chức năng hợp lệ | Báo diff, yêu cầu xác nhận tác động và có thể review |
-| CI không tải được artifact base để so sánh | Không “pass” bước regression; fail hoặc yêu cầu quy trình thay thế đã duyệt |
-| Test flaky hoặc thiếu môi trường | Không tự bỏ required check; chẩn đoán và sửa/chạy lại theo quy trình |
+| Schema/parse/compile error | Fail |
+| Deny/tenant guardrail test fails | Fail |
+| `Indeterminate` turned into Permit | Fail |
+| Mandatory obligation dropped or unenforced | Fail |
+| Integration test uncovers server bypass | Fail |
+| Intentional `Deny → Permit` violating no guardrails | Require review/approval per change policy |
+| `Permit → Deny` impacting legitimate features | Report diff, require impact confirmation and possible review |
+| CI unable to fetch base artifact for comparison | Do not "pass" regression; fail or require approved fallback process |
+| Flaky test or missing environment | Never drop required check; diagnose and fix/rerun per process |
 
-### 9.2. Bảo vệ test runner khỏi mã không tin cậy
+### 9.2. Protecting Test Runners from Untrusted Code
 
-PR từ nhánh không tin cậy có thể thay đổi policy, test hoặc script CI. Vì thế:
+PRs from untrusted branches can edit policies, tests, or CI scripts. Therefore:
 
-- Chạy build/test PR với **quyền tối thiểu**, không cấp secret production hoặc quyền deploy.
-- Không cho mã PR tùy ý chạy trong job có write token/secret chỉ vì cần đăng báo cáo.
-- Hạn chế chỉnh sửa workflow và required checks qua branch protection và review.
-- Pin/check provenance các công cụ, action, dependency và policy compiler theo chính sách supply chain.
-- Tách **build/test** khỏi **activation/deploy**; chỉ artifact đã qua review mới được CD dùng.
-- Không tải bundle, fixture hoặc rule từ nguồn mạng không xác thực trong quá trình test.
-- Không dùng dữ liệu khách hàng production trong test, trừ quy trình được phép và bảo vệ riêng; ưu tiên fixture tổng hợp.
+- Run PR builds/tests with **least privilege**, granting no production secrets or deploy rights.
+- Never run arbitrary PR code inside jobs holding write tokens/secrets merely to post reports.
+- Restrict edits to workflows and required checks via branch protection and reviews.
+- Pin/verify provenance of tools, actions, dependencies, and policy compilers per supply-chain policy.
+- Separate **build/test** from **activation/deploy**; CD consumes only reviewed artifacts.
+- Never fetch bundles, fixtures, or rules from unauthenticated network sources during tests.
+- Never use production customer data in tests unless under explicitly authorized and protected processes; prefer synthetic fixtures.
 
-Một `policy-engine test pass` từ runner bị chiếm quyền không phải bằng chứng đáng tin nếu attacker có thể sửa output hoặc bypass job.
+A `policy-engine test pass` from a compromised runner is untrustworthy evidence if an attacker can alter outputs or bypass jobs.
 
-### 9.3. Bằng chứng phát hành
+### 9.3. Release Evidence
 
-Sau khi merge, giữ lại:
+After merging, retain:
 
 ```text
 commit_sha
@@ -616,123 +616,123 @@ approval_records
 artifact_provenance
 ```
 
-CD phải triển khai **đúng digest đã được test/phê duyệt**, kiểm tra revision đang chạy tại PDP/PEP, cảnh báo drift và có kế hoạch rollback về bản **được phép**. Chữ ký artifact đảm bảo tính toàn vẹn/xuất xứ theo trust chain, không thay thế việc kiểm tra **nội dung** hay **thời điểm được phép phát hành**.
+CD must deploy **the exact tested/approved digest**, inspect active revisions on PDPs/PEPs, alert on drift, and maintain rollback plans to **permitted** versions. Artifact signatures assure integrity/origin along a trust chain; they do not replace checking **content** or **release timing eligibility**.
 
-## 10. Quản lý thay đổi policy và ca test
+## 10. Managing Policy and Test Case Changes
 
-### 10.1. Khi thêm role, permission hoặc action mới
+### 10.1. When Adding New Roles, Permissions, or Actions
 
-Giả sử xuất hiện action `document:share_external`. Không chỉ thêm `Permit` cho editor rồi kết thúc. Cần kiểm thử:
+Suppose a new action `document:share_external` is introduced. Do not simply add `Permit` for editors and call it done. Test:
 
-1. Ai được chia sẻ ra ngoài? Có role/scope cụ thể không?
-2. Resource `restricted` có bị cấm hoặc cần phê duyệt?
-3. Tenant policy có cho phép domain bên ngoài hay không?
-4. Reviewer có được chia sẻ thay owner không?
-5. Khi revoke membership, link/share còn hiệu lực thế nào?
-6. Có audit và hạn mức/phòng chống phát tán dữ liệu cần thiết không?
-7. Đường API và worker gửi lời mời có cưỡng chế cùng policy không?
+1. Who is allowed to share externally? Is there a specific role/scope?
+2. Are `restricted` resources blocked or gated by approval?
+3. Does tenant policy allow external domains?
+4. Can reviewers share on behalf of owners?
+5. When membership is revoked, what happens to existing links/shares?
+6. Are required audits and rate limits/data-exfiltration protections in place?
+7. Do API paths and invitation-sending workers enforce the same policy?
 
-Trong PR, nên có **test mới gắn với yêu cầu mới**, ca âm tính, thay đổi dự kiến của differential report và kế hoạch rollout.
+PRs should include **new tests tied to the new requirement**, negative cases, expected changes in the differential report, and a rollout plan.
 
-### 10.2. Test fixtures không phải nguồn quyền production
+### 10.2. Test Fixtures Are Not Production Authorization Sources
 
-Nếu policy production đổi sang thuộc tính `resource.classification` mới, fixture cũ thiếu thuộc tính và code test lại mặc định `public`, CI có thể tạo cảm giác an toàn giả. Phải kiểm tra schema của facts, cung cấp nguồn dữ liệu đáng tin cậy ở runtime và test bắt buộc cho missing/invalid attribute.
+If production policies switch to a new `resource.classification` attribute while old fixtures lack it and test code defaults to `public`, CI can foster false confidence. Validate fact schemas, supply trusted runtime data sources, and explicitly test missing/invalid attributes.
 
-### 10.3. Tránh test “hợp thức hóa” lỗ hổng
+### 10.3. Avoid Tests That "Legitimize" Vulnerabilities
 
 Anti-pattern:
 
 ```text
-PR sửa rule: Deny -> Permit
-CI đỏ.
-Người viết PR sửa expectedEffect thành Permit.
-CI xanh.
-Không có review quyền mở rộng.
+PR changes rule: Deny -> Permit
+CI turns red.
+PR author edits expectedEffect to Permit.
+CI turns green.
+No review of expanded access.
 ```
 
-**Giải pháp:** hard invariants độc lập với test kỳ vọng của feature, yêu cầu security approval cho diff mở quyền, CODEOWNERS/review phù hợp, lưu artifact/report không thể âm thầm sửa sau kiểm thử. Với ca kiểm thử cần thay vì thay đổi sản phẩm hợp lệ, ghi lại lý do và phạm vi.
+**Solution:** hard invariants independent of feature expectation tests, mandatory security approval for access-expanding diffs, proper CODEOWNERS/reviews, and immutable storage of post-test artifacts/reports. When tests genuinely need updating for valid product changes, document rationale and scope.
 
-## 11. Những lỗi thường gặp khi triển khai policy test trong CI
+## 11. Common Mistakes When Implementing Policy Tests in CI
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ test `Permit` | Bỏ sót BOLA/IDOR và vượt tenant | Thêm ma trận negative theo subject/action/resource/context |
-| Test bằng role string chung, không có scope | Không phát hiện role ở project khác | Role bindings có tenant, project, đối tượng |
-| Chỉ lint cú pháp | Rule hợp lệ nhưng mở quyền sai | Decision unit, invariant và differential |
-| Test PDP, bỏ PEP | API vẫn trả dữ liệu khi PDP `Deny` | Integration test HTTP, service, worker và DB |
-| So sánh effect, bỏ obligations | Masking/audit/MFA bị xóa âm thầm | So sánh nghĩa vụ và test thực thi |
-| `NotApplicable` được coi là Permit | Fail-open khi không có rule | Final explicit Permit only |
-| Thứ tự rule không xác định | Kết quả khác giữa máy CI/runtime | Combining algorithm và priority tường minh |
-| Facts mock không giống nguồn tin cậy | ABAC pass trên thuộc tính client tự khai | Contract test PIP, missing/invalid attributes |
-| Chạy test với policy khác artifact deploy | Test xanh nhưng runtime sai | Digest/provenance, artifact immutable, runtime revision |
-| Required checks bị đổi thành optional | PR nguy hiểm vẫn merge | Protected CI config và branch protection |
-| Test dùng secret production | Rủi ro lộ credential qua runner | Runner cô lập, least privilege, fixture synthetic |
-| Chỉ thấy `403`, không kiểm tra DB | Side effect có thể đã xảy ra | Kiểm tra trạng thái thực, audit, output file |
-| So diff quá ít facts | Không thấy privilege expansion | Bổ sung invariant, dữ liệu sinh, mẫu từ abuse case |
-| Bản rollback không được test | Khôi phục lại policy có lỗ hổng | Rollback approval và test bằng bundle cụ thể |
+| Testing only `Permit` | Misses BOLA/IDOR and cross-tenant escapes | Add negative matrices across subject/action/resource/context |
+| Testing with generic role strings without scope | Misses roles crossing projects | Bind roles with tenant, project, and object scopes |
+| Syntax linting only | Valid rules still grant wrong access | Decision units, invariants, and differential checks |
+| Testing PDP, skipping PEP | API still returns data when PDP says `Deny` | HTTP, service, worker, and DB integration tests |
+| Comparing effects, ignoring obligations | Masking/auditing/MFA silently dropped | Compare obligations and test enforcement |
+| Treating `NotApplicable` as Permit | Fail-open when no rule matches | Final explicit Permit only |
+| Non-deterministic rule ordering | Differing outcomes between CI and runtime | Explicit combining algorithms and priorities |
+| Mocked facts unlike trusted sources | ABAC passes on client-declared attributes | PIP contract tests, missing/invalid attributes |
+| Testing different policy than deployed artifact | Green tests yet faulty runtime | Digests/provenance, immutable artifacts, runtime revisions |
+| Required checks made optional | Risky PRs still merge | Protected CI configs and branch protection |
+| Tests using production secrets | Credential leakage via runners | Isolated runners, least privilege, synthetic fixtures |
+| Checking only `403`, skipping DB state | Side effects may have already executed | Verify actual state, audits, output files |
+| Diffing too few facts | Misses privilege expansions | Add invariants, generated data, abuse-case samples |
+| Untested rollback bundles | Restores vulnerable policies | Rollback approval and testing against exact bundles |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Nhóm SaaS có:
+A SaaS team defines:
 
 ```text
 RBAC:
-  project_viewer -> document:read trong đúng project
-  project_editor -> document:read, document:update trong đúng project
+  project_viewer -> document:read in exact project
+  project_editor -> document:read, document:update in exact project
 ABAC:
-  document:update chỉ được khi status=draft
+  document:update allowed only when status=draft
 TENANT:
-  cấm truy cập chéo tenant nếu không có delegation được phê duyệt
+  cross-tenant access forbidden without approved delegation
 DATA PROTECTION:
-  report:export restricted -> mask personal_email và audit trước trả file
+  report:export restricted -> mask personal_email and audit before returning file
 ```
 
-Một PR thay đổi chính sách như sau:
+A PR modifies the policy as follows:
 
 ```diff
-- Permit document:update khi role=project_editor
+- Permit document:update when role=project_editor
 -   AND resource.status == "draft"
 -   AND subject.tenant_id == resource.tenant_id
 -   AND role.project_id == resource.project_id
-+ Permit document:update khi role=project_editor
++ Permit document:update when role=project_editor
 
 - report:export restricted -> mask personal_email, audit
 + report:export restricted -> audit
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chỉ ra các bất biến có nguy cơ bị phá.
-2. Nêu ít nhất sáu test cần có trước khi PR được merge.
-3. Giải thích vì sao test “editor cập nhật tài liệu draft” vẫn pass không chứng minh policy đúng.
-4. Một developer sửa golden test để `expectedEffect=Permit` cho mọi editor. CI cần có kiểm soát nào để không hợp thức hóa thay đổi?
-5. Sau khi merge, một PDP instance vẫn chạy revision cũ. Phải đối chiếu những gì trước khi coi rollout hoàn tất?
+1. Identify which invariants risk breaking.
+2. List at least six tests needed before the PR can merge.
+3. Explain why a passing test "editor updates draft document" does not prove the policy is correct.
+4. A developer edits golden tests to `expectedEffect=Permit` for all editors. What CI controls prevent legitimizing the change?
+5. Post-merge, one PDP instance still runs the old revision. What must be reconciled before declaring rollout complete?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. **Tenant isolation**, object/project scope, điều kiện ABAC `status=draft` và obligation che `personal_email` đều bị suy yếu.
-2. Test editor sửa draft trong project (Permit); editor sửa `locked` (Deny); editor sửa project khác cùng tenant (Deny); editor sửa tài liệu tenant khác (Deny); viewer sửa tài liệu (Deny); thiếu tenant/status (không Permit); export restricted có masking (Permit + obligation); API/worker không trả dữ liệu chưa mask. Các test âm tính và integration test là bắt buộc cho thay đổi này.
-3. Đây chỉ là **positive case** và policy cũ/mới đều cho phép; không kiểm chứng các giới hạn.
-4. Hard invariant độc lập, report `Deny → Permit`, kiểm tra mất obligation, bảo vệ test/workflow và phê duyệt bảo mật cho thay đổi mở quyền.
-5. Đối chiếu digest và revision đã test, expected/active revision trên từng PDP, cache invalidation, chính sách rollback, thời điểm hiệu lực và các kết quả API cần được bảo vệ. Không tuyên bố rollout hoàn tất chỉ vì control plane ghi `desiredRevision`.
+1. **Tenant isolation**, object/project scope, ABAC condition `status=draft`, and the obligation masking `personal_email` are all weakened.
+2. Test editor updates draft in project (Permit); editor updates `locked` (Deny); editor updates different project in same tenant (Deny); editor updates different tenant's document (Deny); viewer updates document (Deny); missing tenant/status (not Permit); restricted export includes masking (Permit + obligation); API/worker returns no unmasked data. Negative and integration tests are mandatory for this edit.
+3. That is only a **positive case** permitted by both old and new policies; it verifies zero boundaries.
+4. Independent hard invariants, `Deny → Permit` reporting, dropped-obligation checks, protected tests/workflows, and security approval for access-expanding changes.
+5. Reconcile tested digest and revision, expected vs. active revision on every PDP, cache invalidation, rollback policy, effective time, and protected API outcomes. Never declare rollout complete merely because the control plane records `desiredRevision`.
 
-## 13. Checklist khi review policy CI
+## 13. Policy CI Review Checklist
 
-- **Nguồn policy:** đã kiểm kê rule, role inheritance, ACL, ABAC facts, combining và obligations có ảnh hưởng quyết định?
-- **Schema:** validate kiểu dữ kiện, tên action/resource, scope, revision và giá trị không được phép?
-- **Positive + negative:** có kiểm tra Permit hợp lệ và Deny ngoài quyền?
-- **Tenant/ownership:** cùng project, khác project, khác tenant, owner khác và role có phạm vi?
-- **Risk contexts:** trạng thái locked, classification nhạy cảm, MFA, thời gian và missing facts?
-- **Combining:** hard guardrails và xung đột vẫn được xử lý như chính sách yêu cầu?
-- **Obligations:** masking, audit, approval và nghĩa vụ khác được test ở PDP lẫn PEP?
-- **Failure mode:** PDP timeout, data source lỗi, response sai schema có bị fail closed?
-- **Integration:** route HTTP, batch, worker, repository và file tải xuống có kiểm tra side effect?
-- **Regression:** có so base/candidate, làm nổi bật `Deny → Permit`, `Permit → Deny` và obligation weakening?
-- **Review:** policy/test/CI changes được bảo vệ; opening access cần approval phù hợp?
-- **CI runner:** không trao production secret hay deploy permission cho code PR không tin cậy?
-- **Artifact:** bundle sau CI có digest/revision và được CD triển khai nguyên vẹn?
-- **Operations:** có giám sát drift, audit policy activation, kế hoạch canary/rollback và đánh giá lại sau incident?
+- **Policy sources:** inventoried all rules, role inheritance, ACLs, ABAC facts, combining, and obligations affecting decisions?
+- **Schema:** validated fact types, action/resource names, scopes, revisions, and disallowed values?
+- **Positive + negative:** tested valid Permits and out-of-scope Denys?
+- **Tenant/ownership:** same project, different project, different tenant, different owner, and scoped roles?
+- **Risk contexts:** locked states, sensitive classifications, MFA, timestamps, and missing facts?
+- **Combining:** hard guardrails and conflicts handled per policy requirements?
+- **Obligations:** masking, auditing, approvals, and other obligations tested at both PDP and PEP?
+- **Failure modes:** PDP timeouts, data source errors, and bad schema responses fail closed?
+- **Integration:** HTTP routes, batches, workers, repositories, and file downloads checked for side effects?
+- **Regression:** base/candidate comparison highlighting `Deny → Permit`, `Permit → Deny`, and obligation weakening?
+- **Review:** policy/test/CI edits protected; opening access requires appropriate approval?
+- **CI runner:** no production secrets or deploy permissions given to untrusted PR code?
+- **Artifact:** post-CI bundle carries digest/revision and is deployed intact by CD?
+- **Operations:** drift monitoring, policy activation audits, canary/rollback plans, and post-incident re-evaluation?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Policy test trong CI** phải chứng minh nhiều hơn việc file policy biên dịch thành công. Cần kiểm tra **quyết định quyền** trên subject–action–resource–context, các **bất biến an ninh** về tenant, role, ACL và ABAC, nghĩa vụ bắt buộc, sự khác biệt giữa policy cũ và mới, cùng hành vi **PEP ở server** khi thực thi. CI nên chặn hard-guardrail violations và lỗi fail-open, đồng thời yêu cầu review khi có `Deny → Permit` hoặc mất bảo vệ dữ liệu. Cuối cùng, chỉ phát hành đúng artifact đã được kiểm thử/phê duyệt, theo dõi revision runtime và audit thay đổi. Một quy trình như vậy giúp giảm nguy cơ đưa lỗ hổng phân quyền vào production mà vẫn hỗ trợ thay đổi chính sách có kiểm soát.
+**Policy testing in CI** must prove far more than that a policy file compiles cleanly. It must verify **authorization decisions** across subject–action–resource–context, **security invariants** for tenants, roles, ACLs, and ABAC, mandatory obligations, differences between old and new policies, and **server-side PEP enforcement** at execution time. CI should block hard-guardrail violations and fail-open defects while mandating reviews on `Deny → Permit` transitions or weakened data protections. Finally, release only the exact tested/approved artifact, monitor runtime revisions, and audit changes. Such rigor lowers the risk of pushing authorization flaws into production while supporting controlled policy evolution.

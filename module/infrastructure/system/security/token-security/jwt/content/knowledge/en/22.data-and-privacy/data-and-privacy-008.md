@@ -1,185 +1,185 @@
-# Che giấu token khi gỡ lỗi và sử dụng dữ liệu mẫu
+# Masking Tokens During Debugging and Using Synthetic Sample Data
 
-JWT access token, refresh token, ID Token và session credential đều là dữ liệu nhạy cảm. Khi chúng xuất hiện trong log, ảnh chụp màn hình, trace, ticket hỗ trợ hoặc ví dụ tài liệu, người có quyền đọc những nơi đó có thể lấy credential và sử dụng chúng. Gỡ lỗi an toàn vì vậy phải bắt đầu từ nơi dữ liệu được thu thập, chỉ ghi những trường thực sự cần thiết và thay credential bằng giá trị giả đã được kiểm soát.
+JWT access tokens, refresh tokens, ID Tokens, and session credentials are all sensitive data. When they appear in logs, screenshots, traces, support tickets, or documentation examples, anyone with read access to those artifacts can extract and reuse those credentials. Safe debugging must therefore start where data is collected, log only strictly necessary fields, and substitute controlled synthetic values for real credentials.
 
-Bài học thuộc chương **Dữ liệu và riêng tư** của module **Security – JSON Web Token (JWT)**. Nội dung hướng dẫn che giấu token trong log và công cụ quan sát, phân biệt masking với pseudonymization, tạo dữ liệu mẫu không chứa bí mật thật, và xây dựng quy trình debug/test an toàn cho mọi ngôn ngữ, runtime và nền tảng.
+This lesson belongs to the **Data and Privacy** chapter of the **Security – JSON Web Token (JWT)** module. It covers masking tokens in logs and observability tools, distinguishing masking from pseudonymization, generating sample data free of real secrets, and establishing safe debugging/testing workflows across any language, runtime, or platform.
 
-## 1. Vì sao token phải được che giấu khi debug?
+## 1. Why Must Tokens Be Hidden During Debugging?
 
-Bearer token là credential: bất kỳ bên nào sở hữu token còn hiệu lực đều có thể thử sử dụng nó trong phạm vi quyền được cấp. Token có thể xuất hiện ngoài nơi lưu trữ chính thức trong nhiều tình huống:
+Bearer tokens are credentials: any party possessing a valid token can attempt to use it within its granted permissions. Tokens can surface outside official storage in many situations:
 
-- HTTP request/response logging tại client, gateway, reverse proxy hoặc resource server.
-- Distributed tracing, APM, telemetry và error reporting.
-- Exception message, crash dump, diagnostic bundle và support bundle.
-- Browser developer tools, console output, mobile device logs.
-- CI/CD output, test report, build artifact và pipeline variable dump.
-- Ticket hỗ trợ, chat nội bộ, email, ảnh chụp màn hình và tài liệu kỹ thuật.
-- Database audit, analytics event, message queue và bản ghi replay.
+- HTTP request/response logging at clients, gateways, reverse proxies, or resource servers.
+- Distributed tracing, APM, telemetry, and error reporting.
+- Exception messages, crash dumps, diagnostic bundles, and support bundles.
+- Browser developer tools, console output, and mobile device logs.
+- CI/CD output, test reports, build artifacts, and pipeline variable dumps.
+- Support tickets, internal chat, email, screenshots, and technical docs.
+- Database audits, analytics events, message queues, and replay logs.
 
-Một token bị ghi vào log có thể tồn tại lâu hơn token trong ứng dụng vì log được sao chép, lập chỉ mục, backup và chia sẻ giữa nhiều hệ thống. Thu hồi token có thể giảm khả năng sử dụng về sau, nhưng không xóa được mọi bản sao đã lưu.
+A token written to logs can outlive the token inside the application because logs are replicated, indexed, backed up, and shared across systems. Revoking the token can curtail future use, yet does not erase previously stored copies.
 
-### 1.1. JWT không đồng nghĩa với dữ liệu bí mật đã được mã hóa
+### 1.1. JWT Does Not Mean Secret Encrypted Data
 
-JWS thường bảo vệ tính toàn vẹn và nguồn phát hành bằng chữ ký/MAC. Payload của JWS Compact có thể được giải mã Base64url và đọc mà không cần khóa bí mật. Vì vậy, không đưa PII, credential hoặc dữ liệu nghiệp vụ nhạy cảm vào payload với giả định rằng chỉ người có khóa mới đọc được.
+JWS typically protects integrity and issuing origin via signatures/MACs. A JWS Compact payload can be Base64url-decoded and read without any secret key. Thus, never place PII, credentials, or sensitive business data into payloads under the assumption that only key holders can read them.
 
-JWE có mã hóa nội dung, nhưng toàn bộ JWE vẫn là credential cần bảo vệ. Người có JWE access token hợp lệ vẫn có thể sử dụng nó theo chính sách của resource server.
+JWE encrypts content, yet the entire JWE remains a credential requiring protection. Anyone holding a valid JWE access token can still present it per the resource server's policy.
 
-Nguyên tắc:
+Principles:
 
-- Không log raw JWT, dù token là JWS hay JWE.
-- Không log toàn bộ payload chỉ để xem một claim.
-- Không cho rằng che phần signature là đủ; header và payload vẫn có thể chứa thông tin nhạy cảm.
-- Không cho rằng token hết hạn thì log chứa token trở nên vô hại.
-- Không dùng token thật trong tài liệu, ảnh chụp, ví dụ hoặc test fixture.
+- Never log raw JWTs, whether JWS or JWE.
+- Never log the full payload just to inspect one claim.
+- Never assume masking only the signature suffices; headers and payloads can still expose sensitive data.
+- Never assume expired tokens make logs harmless.
+- Never use real tokens in documentation, screenshots, examples, or test fixtures.
 
-## 2. Xác định dữ liệu nào phải được bảo vệ
+## 2. Identify Which Data Must Be Protected
 
-Không chỉ trường có tên token mới là bí mật. Cần nhận diện credential theo ngữ cảnh và tên trường.
+Fields named `token` are not the only secrets. Identify credentials by both context and field name.
 
-| Dữ liệu | Mức độ nhạy cảm | Cách xử lý khi log/debug |
+| Data | Sensitivity Level | Handling During Logging/Debugging |
 | --- | --- | --- |
-| Access token/JWT | Rất nhạy cảm | Không ghi giá trị; redact toàn bộ |
-| Refresh token | Rất nhạy cảm | Không ghi giá trị; redact toàn bộ |
-| ID Token | Nhạy cảm | Không ghi raw token; claims có thể chứa PII |
-| Authorization header | Rất nhạy cảm | Redact toàn bộ header value |
-| Cookie/Set-Cookie chứa session | Rất nhạy cảm | Redact giá trị cookie |
-| Client secret/private key | Rất nhạy cảm | Không ghi; quản lý trong secret store |
-| Authorization code | Rất nhạy cảm | Redact; code có thể đổi lấy token |
-| Password/OTP/recovery code | Rất nhạy cảm | Không ghi giá trị |
-| sub, email, phone, tenant ID | Dữ liệu nhận diện | Chỉ ghi khi cần và theo chính sách riêng tư |
-| iss, aud, scope, typ | Metadata bảo mật | Có thể ghi allowlist nếu không tiết lộ thông tin nhạy cảm |
-| exp, iat, nbf | Metadata thời gian | Có thể ghi khi phục vụ chẩn đoán |
-| jti, sid | Định danh token/phiên | Xem là dữ liệu nhạy cảm có thể liên kết; hạn chế và pseudonymize nếu cần |
+| Access token/JWT | Highly sensitive | Do not log value; redact completely |
+| Refresh token | Highly sensitive | Do not log value; redact completely |
+| ID Token | Sensitive | Do not log raw token; claims may contain PII |
+| Authorization header | Highly sensitive | Redact entire header value |
+| Cookie/Set-Cookie with session | Highly sensitive | Redact cookie value |
+| Client secret/private key | Highly sensitive | Do not log; manage in secret store |
+| Authorization code | Highly sensitive | Redact; codes exchange for tokens |
+| Password/OTP/recovery code | Highly sensitive | Do not log value |
+| `sub`, email, phone, tenant ID | Identifying data | Log only when needed and per privacy policy |
+| `iss`, `aud`, `scope`, `typ` | Security metadata | Can allowlist-log if non-revealing |
+| `exp`, `iat`, `nbf` | Time metadata | Can log for diagnostics |
+| `jti`, `sid` | Token/session identifiers | Treat as linkable sensitive data; limit and pseudonymize if needed |
 
-Danh sách trên là điểm khởi đầu. Mỗi hệ thống cần lập data inventory cho header, cookie, body, query parameter, claim, log field và telemetry attribute mà nó thực sự sử dụng.
+This list is a starting point. Every system must maintain a data inventory covering the headers, cookies, bodies, query parameters, claims, log fields, and telemetry attributes it actually processes.
 
-### 2.1. Không log toàn bộ claims để thuận tiện
+### 2.1. Do Not Log Full Claims for Convenience
 
-Payload có thể chứa:
+Payloads can contain:
 
-- Email, tên, số điện thoại hoặc mã nhân viên.
-- Tenant, nhóm, role và permission.
-- Định danh phiên hoặc định danh liên kết tài khoản.
-- Dữ liệu về thiết bị, vị trí hoặc phương thức xác thực.
-- Thông tin nghiệp vụ mà người đọc log không cần biết.
+- Email, name, phone number, or employee ID.
+- Tenant, groups, roles, and permissions.
+- Session identifiers or account-linking identifiers.
+- Device details, location, or authentication methods.
+- Business data that log readers have no need to see.
 
-Nếu cần xác minh token được ánh xạ đúng, chỉ ghi những metadata đã được allowlist và tối thiểu hóa. Ví dụ có thể ghi issuer profile, audience đã chuẩn hóa, quyết định scope và kết quả validation thay vì dump toàn bộ claims.
+To verify a token mapped properly, log only allowlisted, minimized metadata. For instance, log the issuer profile, normalized audience, scope decision, and validation outcome instead of dumping all claims.
 
-## 3. Che giấu, loại bỏ và pseudonymization khác nhau
+## 3. Masking, Redaction, and Pseudonymization Differ
 
-Các kỹ thuật bảo vệ dữ liệu có mục đích khác nhau. Không gọi chung tất cả là mask token.
+Data-protection techniques serve distinct goals. Do not label all of them generically as "masking tokens."
 
-| Kỹ thuật | Cách hoạt động | Có thể khôi phục dữ liệu gốc? | Ví dụ phù hợp |
+| Technique | How It Works | Can Original Data Be Recovered? | Appropriate Example |
 | --- | --- | --- | --- |
-| Redaction | Loại bỏ giá trị nhạy cảm khỏi bản ghi | Không từ bản ghi đã redact | Authorization: [REDACTED] |
-| Masking | Thay một phần giá trị bằng ký tự che | Có thể lộ một phần dữ liệu | user-****42 |
-| Pseudonymization | Thay định danh bằng mã giả có thể liên kết theo cơ chế được kiểm soát | Có thể liên kết lại nếu có khóa/bảng ánh xạ | HMAC subject ID |
-| Anonymization | Biến dữ liệu để không còn khả năng nhận diện hợp lý | Không nên khôi phục được | Thống kê tổng hợp đủ lớn |
-| Synthetic data | Tạo dữ liệu mới, không lấy bí mật thật làm đầu vào | Không có bản gốc tương ứng | User, tenant và JWT giả cho test |
+| Redaction | Strips sensitive values from records | Not from the redacted record | `Authorization: [REDACTED]` |
+| Masking | Replaces part of a value with masking characters | Can partially reveal data | `user-****42` |
+| Pseudonymization | Replaces identifiers with linkable pseudonyms under controlled mechanisms | Re-linkable with key/mapping table | HMAC subject ID |
+| Anonymization | Transforms data so re-identification is no longer reasonably possible | Should not be recoverable | Sufficiently large aggregate statistics |
+| Synthetic data | Generates fresh data without using real secrets as inputs | No real counterpart exists | Fake users, tenants, and JWTs for tests |
 
-Với bearer token, **redaction toàn bộ** là lựa chọn mặc định. Masking một phần như giữ 8 ký tự đầu/cuối vẫn tạo ra một định danh ổn định, có thể giúp liên kết bản ghi và có thể tiết lộ thông tin không cần thiết. Chỉ dùng fingerprint khi có mục đích điều tra cụ thể và đã đánh giá rủi ro.
+For bearer tokens, **complete redaction** is the default choice. Partial masking—such as keeping the first/last 8 characters—still produces a stable identifier capable of correlating records and disclosing unnecessary details. Use fingerprints only for specific investigative purposes after risk assessment.
 
 ### 3.1. Redaction
 
-Ví dụ trước khi redaction:
+Before redaction:
 
 ~~~http
 Authorization: Bearer <SYNTHETIC_TOKEN_VALUE>
 ~~~
 
-Ví dụ sau khi redaction:
+After redaction:
 
 ~~~http
 Authorization: [REDACTED]
 ~~~
 
-Không chỉ xóa chữ Bearer; phải xóa toàn bộ giá trị credential. Nếu chỉ ghi [REDACTED] ở dashboard nhưng raw value vẫn được lưu trong storage, pipeline vẫn đang giữ bí mật.
+Do not strip only the word `Bearer`; remove the entire credential value. If `[REDACTED]` appears only in a dashboard UI while raw values stay in backend storage, the pipeline still retains secrets.
 
-### 3.2. Masking một phần không phải biện pháp mặc định cho token
+### 3.2. Partial Masking Is Not a Safe Default for Tokens
 
-Ví dụ một giá trị bị che một phần:
+Example of a partially masked value:
 
 ~~~text
 eyJhbGci...signature
 ~~~
 
-Giá trị rút gọn vẫn có thể:
+Truncated values can still:
 
-- Cho phép tương quan request qua nhiều hệ thống.
-- Tiết lộ header/payload hoặc cấu trúc token.
-- Tạo điều kiện tìm token trong bản ghi khác.
-- Bị ghép với dữ liệu khác để nhận diện credential.
+- Allow correlating requests across multiple systems.
+- Reveal header/payload prefixes or token structure.
+- Aid searching for the token in other records.
+- Be combined with other data to identify credentials.
 
-Với token, không cần giữ prefix/suffix để debug thông thường. Hãy ghi request ID, issuer profile, kết quả validation hoặc fingerprint có khóa nếu thực sự cần tương quan.
+For tokens, retaining prefixes/suffixes is unnecessary for normal debugging. Log request IDs, issuer profiles, validation results, or keyed fingerprints when correlation is genuinely needed.
 
-### 3.3. Pseudonymization bằng HMAC fingerprint
+### 3.3. Pseudonymization via HMAC Fingerprints
 
-Nếu cần biết hai sự kiện có liên quan đến cùng một token mà không lưu token, có thể tính fingerprint bằng HMAC với khóa riêng cho mục đích logging:
+When determining whether two events involve the same token without storing the token, compute a fingerprint via HMAC with a dedicated logging key:
 
 ~~~text
 token_fingerprint = HMAC-SHA-256(logging_key, raw_token)
 ~~~
 
-HMAC fingerprint không phải token thay thế và không được gửi tới resource server. Nó chỉ là mã tương quan trong log.
+An HMAC fingerprint is not a substitute token and is never sent to resource servers. It serves solely as a log correlation key.
 
-Yêu cầu:
+Requirements:
 
-- Dùng khóa HMAC riêng cho logging, không tái sử dụng signing key, encryption key hoặc client secret.
-- Giữ khóa trong secret manager và giới hạn người có quyền sử dụng.
-- Không log khóa HMAC.
-- Đánh giá việc fingerprint có tạo khả năng liên kết người dùng/phiên qua nhiều hệ thống hay không.
-- Có rotation và retention cho khóa/fingerprint.
-- Không dùng fingerprint thay cho redaction của raw token.
+- Use a dedicated HMAC key for logging; never reuse signing keys, encryption keys, or client secrets.
+- Store the key in a secret manager and restrict usage permissions.
+- Never log the HMAC key.
+- Evaluate whether fingerprints create cross-system user/session linkability.
+- Enforce rotation and retention for keys/fingerprints.
+- Never substitute fingerprints for raw-token redaction.
 
-Không cần fingerprint trong phần lớn log vận hành. Request ID hoặc trace ID thường đủ để nối các sự kiện của một request.
+Fingerprints are unnecessary in most operational logs. Request IDs or trace IDs usually suffice to tie together events within a request.
 
-## 4. Redaction phải diễn ra ở đâu?
+## 4. Where Must Redaction Occur?
 
-Redaction tốt nhất được thực hiện **trước khi dữ liệu nhạy cảm đi vào log, trace hoặc telemetry exporter**. Chỉ che ở giao diện xem log là chưa đủ vì raw value có thể vẫn nằm trong backend storage, index, archive hoặc bản sao.
+Redaction works best **before sensitive data enters logs, traces, or telemetry exporters**. Masking only in log-viewing UIs is insufficient because raw values may persist in backend storage, indexes, archives, or replicas.
 
 ~~~mermaid
 flowchart LR
-    A["HTTP request / token"] --> B["Instrumentation tại nguồn"]
-    B --> C["Allowlist và redaction"]
+    A["HTTP request / token"] --> B["Source instrumentation"]
+    B --> C["Allowlist and redaction"]
     C --> D["Structured log / trace"]
     D --> E["Collector / exporter"]
     E --> F["Log/APM storage"]
     F --> G["Dashboard / support"]
-    X["Raw credential"] -. "Không được đi vào" .-> D
+    X["Raw credential"] -. "Must not enter" .-> D
 ~~~
 
-### 4.1. Những lớp cần kiểm tra
+### 4.1. Layers to Inspect
 
-| Lớp | Dữ liệu có thể bị ghi | Việc cần làm |
+| Layer | Data That May Be Recorded | Required Action |
 | --- | --- | --- |
-| Client/browser | Console, network capture, local diagnostic | Không log token; scrub dữ liệu trước khi gửi báo cáo |
-| Mobile app | Device log, crash report, analytics | Redact header/credential; kiểm soát diagnostic bundle |
-| CDN/WAF/load balancer | Request header, URL, query | Tắt log header nhạy cảm; redact query chứa credential |
-| API gateway/reverse proxy | Authorization, Cookie, upstream headers | Cấu hình field-level redaction trước access log |
-| Resource service | Request dump, exception, debug log | Structured logging với allowlist |
-| Service mesh | Proxy access log và trace attribute | Redact header ở proxy sidecar/gateway |
-| APM/tracing | Span attributes, baggage, request capture | Không đưa credential vào span/baggage |
-| Error tracker | Breadcrumb, request context, stack context | Scrub trước khi gửi và kiểm tra dữ liệu lưu |
-| CI/CD | Env dump, command output, test report | Mask secret và không in request header |
-| Support workflow | Ticket, chat, screenshot | Chỉ chia sẻ dữ liệu synthetic hoặc đã scrub |
+| Client/browser | Console, network capture, local diagnostics | Never log tokens; scrub data before sending reports |
+| Mobile app | Device logs, crash reports, analytics | Redact headers/credentials; control diagnostic bundles |
+| CDN/WAF/load balancer | Request headers, URLs, queries | Disable sensitive header logging; redact credential queries |
+| API gateway/reverse proxy | Authorization, Cookie, upstream headers | Configure field-level redaction before access logs |
+| Resource service | Request dumps, exceptions, debug logs | Structured logging with allowlists |
+| Service mesh | Proxy access logs and trace attributes | Redact headers at sidecar/gateway proxies |
+| APM/tracing | Span attributes, baggage, request capture | Never place credentials in spans/baggage |
+| Error tracker | Breadcrumbs, request context, stack context | Scrub prior to export and inspect stored payloads |
+| CI/CD | Env dumps, command output, test reports | Mask secrets and avoid printing request headers |
+| Support workflow | Tickets, chat, screenshots | Share only synthetic or scrubbed data |
 
-### 4.2. Redact ở nguồn và ở collector
+### 4.2. Redact at Source and at Collector
 
-Nên có nhiều lớp bảo vệ:
+Use defense-in-depth layers:
 
-1. Ứng dụng không tạo log chứa credential ngay từ đầu.
-2. HTTP instrumentation xóa header/cookie nhạy cảm trước khi serialize.
-3. Proxy/gateway redaction để bảo vệ request capture ở biên.
-4. Collector áp dụng thêm quy tắc phòng thủ nếu dữ liệu nhạy cảm lọt qua.
-5. Dashboard giới hạn quyền truy cập và retention.
+1. Applications never emit logs containing credentials initially.
+2. HTTP instrumentation strips sensitive headers/cookies prior to serialization.
+3. Proxy/gateway redaction guards edge request captures.
+4. Collectors apply fallback defensive rules if sensitive data slips past.
+5. Dashboards enforce strict access controls and retention.
 
-Collector-side redaction là lớp dự phòng, không phải lý do để ứng dụng tiếp tục ghi raw token.
+Collector-side redaction is a safety net, not an excuse for applications to continue emitting raw tokens.
 
-## 5. Dùng allowlist thay vì log tất cả rồi cố redact
+## 5. Use Allowlists Instead of Logging Everything and Trying to Redact
 
-Denylist redaction chỉ che các trường đã biết. Một trường mới như session_credential, jwt_value hoặc delegation_token có thể lọt qua nếu nhóm phát triển quên thêm quy tắc.
+Denylist redaction hides only known fields. A new field like `session_credential`, `jwt_value`, or `delegation_token` slips through if developers forget to add rules.
 
-Với structured logging, ưu tiên allowlist các trường được phép ghi:
+With structured logging, prefer allowlisting permitted fields:
 
 ~~~json
 {
@@ -196,9 +196,9 @@ Với structured logging, ưu tiên allowlist các trường được phép ghi:
 }
 ~~~
 
-Ví dụ này không chứa raw JWT, Authorization header, refresh token hoặc toàn bộ claims. Tên issuer profile và audience chỉ nên được ghi khi chúng không làm lộ cấu hình nhạy cảm.
+This example contains no raw JWT, Authorization header, refresh token, or full claims. Issuer profile names and audiences should be logged only when they do not expose sensitive configuration.
 
-### 5.1. Những trường nên loại bỏ theo mặc định
+### 5.1. Fields to Exclude by Default
 
 ~~~text
 authorization
@@ -219,26 +219,26 @@ authorization_code
 private_key
 ~~~
 
-Đây không phải danh sách đầy đủ. Tên trường có thể khác nhau giữa API và ứng dụng; cần dựa trên data inventory và kiểm thử thực tế.
+This list is non-exhaustive. Field names vary across APIs and applications; base rules on data inventories and empirical testing.
 
-### 5.2. Không chỉ kiểm tra tên trường
+### 5.2. Look Beyond Field Names
 
-Credential có thể nằm trong:
+Credentials can reside in:
 
-- Header Authorization hoặc header tùy chỉnh.
-- Cookie hoặc Set-Cookie.
-- Query string và path.
-- JSON/form body.
-- Nested object hoặc array.
-- Exception message do thư viện tạo.
-- Trace baggage hoặc custom span attribute.
-- URL redirect hoặc Referer.
+- Authorization headers or custom headers.
+- Cookie or Set-Cookie headers.
+- Query strings and paths.
+- JSON/form bodies.
+- Nested objects or arrays.
+- Library-generated exception messages.
+- Trace baggage or custom span attributes.
+- Redirect URLs or Referer headers.
 
-Không dựa vào một regex duy nhất để bảo vệ mọi định dạng. Nên parse cấu trúc request theo giao thức, xác định vị trí credential và loại bỏ trường trước khi log.
+Do not rely on a single regex to guard every format. Parse request structures per protocol, pinpoint credential locations, and strip fields prior to logging.
 
-## 6. Ví dụ log an toàn khi xác minh JWT
+## 6. Safe Logging Examples During JWT Verification
 
-### 6.1. Log không an toàn
+### 6.1. Insecure Log
 
 ~~~json
 {
@@ -253,14 +253,14 @@ Không dựa vào một regex duy nhất để bảo vệ mọi định dạng. 
 }
 ~~~
 
-Vấn đề:
+Issues:
 
-- Raw bearer token có thể bị phát lại.
-- Email và subject bị ghi vào log.
-- Role và tenant có thể tiết lộ cấu trúc quyền và khách hàng.
-- Người đọc log có thể không cần các dữ liệu này để chẩn đoán lỗi.
+- Raw bearer tokens can be replayed.
+- Email and subject are written to logs.
+- Role and tenant can expose permission structures and customers.
+- Log readers may not need this data to diagnose errors.
 
-### 6.2. Log đã tối thiểu hóa
+### 6.2. Minimized Log
 
 ~~~json
 {
@@ -274,36 +274,36 @@ Vấn đề:
 }
 ~~~
 
-Nếu cần biết lỗi ở claim nào, ghi mã lỗi có kiểm soát như expired, wrong_audience, unknown_issuer hoặc invalid_signature. Không đưa token, payload nguyên vẹn hoặc exception chứa credential vào message.
+To identify which claim failed, log controlled error codes such as `expired`, `wrong_audience`, `unknown_issuer`, or `invalid_signature`. Never put tokens, verbatim payloads, or credential-bearing exceptions into messages.
 
-### 6.3. Tránh ghi chi tiết quá mức trong response
+### 6.3. Avoid Over-Detailed Responses
 
-Thông báo cho client nên đủ để xử lý, nhưng không cần trả:
+Client responses should be clear enough to handle errors, without returning:
 
-- Raw token hoặc một phần token.
+- Raw tokens or partial tokens.
 - Public/private key material.
-- Toàn bộ payload.
-- Nội dung claim nhạy cảm.
-- Chi tiết nội bộ của JWKS lookup hoặc issuer registry.
+- Full payloads.
+- Sensitive claim values.
+- Internal details of JWKS lookups or issuer registries.
 
-Có thể trả mã lỗi chung và dùng request ID để nhóm vận hành tra cứu log đã được scrub.
+Return generic error codes and use request IDs so operations teams can inspect scrubbed logs.
 
-## 7. Tạo JWT mẫu an toàn cho tài liệu và kiểm thử
+## 7. Generating Safe Sample JWTs for Docs and Testing
 
-Dữ liệu mẫu nên được tạo mới cho mục đích minh họa. Không lấy token từ production, staging có dữ liệu thật hoặc tài khoản nhân viên/khách hàng rồi thay vài ký tự.
+Sample data should be generated fresh for illustration. Never take tokens from production, staging with real data, or employee/customer accounts and tweak a few characters.
 
-### 7.1. Quy tắc tạo dữ liệu synthetic
+### 7.1. Rules for Generating Synthetic Data
 
-- Dùng subject giả như demo-user-01, không dùng email/tên thật.
-- Dùng tenant giả như demo-tenant.
-- Dùng domain dành cho ví dụ như identity.example hoặc api.example.
-- Dùng scope và role giả có phạm vi nhỏ.
-- Dùng thời gian cố định trong test hoặc clock giả lập.
-- Không nhúng dữ liệu cá nhân, mã khách hàng, số điện thoại hoặc thông tin giao dịch thật.
-- Không dùng private key, shared secret hoặc signing key production.
-- Đặt fixture trong test environment tách biệt và không đưa vào runtime production.
+- Use fake subjects such as `demo-user-01`, never real emails/names.
+- Use fake tenants such as `demo-tenant`.
+- Use reserved example domains such as `identity.example` or `api.example`.
+- Use narrowly scoped fake scopes and roles.
+- Use fixed timestamps in tests or simulated clocks.
+- Never embed personal data, customer IDs, phone numbers, or real transaction records.
+- Never use production private keys, shared secrets, or signing keys.
+- Isolate fixtures in separate test environments and exclude them from production runtimes.
 
-Ví dụ payload synthetic:
+Synthetic payload example:
 
 ~~~json
 {
@@ -319,11 +319,11 @@ Ví dụ payload synthetic:
 }
 ~~~
 
-Đây là payload minh họa, không phải token đã ký và không đại diện cho một tài khoản thật. Timestamp cố định phù hợp cho test có clock được kiểm soát; không dùng nó như giá trị mặc định trong production.
+This is an illustrative payload, not a signed token, and represents no real account. Fixed timestamps suit tests with controlled clocks; never use them as defaults in production.
 
-### 7.2. Placeholder rõ ràng cho tài liệu
+### 7.2. Clear Placeholders for Documentation
 
-Khi tài liệu chỉ cần cho thấy vị trí token trong request, dùng placeholder không thể bị hiểu nhầm là credential:
+When docs only need to show where a token sits in a request, use placeholders that cannot be mistaken for credentials:
 
 ~~~http
 GET /v1/profile HTTP/1.1
@@ -331,74 +331,74 @@ Host: api.example
 Authorization: Bearer <SYNTHETIC_ACCESS_TOKEN>
 ~~~
 
-Không dùng token thật đã bị mask một phần làm ví dụ. Không copy token từ browser developer tools rồi sửa payload; token gốc có thể vẫn còn trong clipboard, undo history, ảnh chụp hoặc file tạm.
+Never use partially masked real tokens as examples. Never copy a token from browser developer tools and edit its payload; the original token may linger in clipboards, undo histories, screenshots, or temporary files.
 
-### 7.3. Fixture JWT nên được tạo trong test environment
+### 7.3. JWT Fixtures Should Be Built in Test Environments
 
-Nếu test cần một JWT có chữ ký hợp lệ:
+When tests require a validly signed JWT:
 
-1. Dùng issuer và audience riêng cho test.
-2. Sinh key test ngẫu nhiên, tách biệt với mọi môi trường khác.
-3. Chỉ cấu hình public key tương ứng trong verifier test.
-4. Giới hạn thời gian sống và quyền của token test.
-5. Không chia sẻ key test với production hoặc staging.
-6. Hủy/rotate key test theo vòng đời fixture.
-7. Đảm bảo production không tin test issuer hoặc test key.
+1. Use dedicated test issuers and audiences.
+2. Generate random test keys completely isolated from all other environments.
+3. Configure only the corresponding public key in test verifiers.
+4. Limit lifetime and permissions of test tokens.
+5. Never share test keys with production or staging.
+6. Retire/rotate test keys according to fixture lifecycles.
+7. Ensure production never trusts test issuers or test keys.
 
-Một fixture có chữ ký hợp lệ chỉ hợp lệ trong test profile. Không đưa private key hoặc HMAC secret cố định vào repository với suy nghĩ “đây chỉ là test”; nếu production vô tình tin cùng key/issuer, fixture có thể trở thành credential được chấp nhận.
+A validly signed fixture is valid only in its test profile. Never commit static private keys or HMAC secrets into repositories thinking "it's just for tests"; if production accidentally trusts that key/issuer, fixtures become accepted credentials.
 
-## 8. Dùng dữ liệu mẫu cho các tình huống kiểm thử
+## 8. Using Sample Data Across Test Scenarios
 
-Một bộ fixture tốt nên bao phủ cả trường hợp hợp lệ và lỗi, nhưng mọi giá trị đều phải synthetic.
+A solid fixture suite covers both valid and failure cases, with all values synthetic.
 
-| Fixture | Mục tiêu | Dữ liệu mẫu |
+| Fixture | Goal | Sample Data |
 | --- | --- | --- |
-| Valid access token | Luồng thành công | demo-user-01, audience API test, scope profile:read |
-| Expired token | Kiểm tra expiration | exp nằm trước test clock |
-| Not-yet-valid token | Kiểm tra nbf | nbf nằm sau test clock |
-| Wrong audience | Kiểm tra resource boundary | aud là https://other-api.example |
-| Unknown issuer | Kiểm tra trust registry | iss là https://untrusted.example |
-| Invalid signature | Kiểm tra integrity | Token ký bằng test key không nằm trong registry |
-| Missing claim | Kiểm tra schema | Bỏ exp hoặc sub theo profile test |
-| Wrong claim type | Kiểm tra parser | exp là string thay vì number |
-| Oversized token | Kiểm tra giới hạn đầu vào | Payload synthetic lớn có kiểm soát |
-| PII redaction | Kiểm tra log scrubber | Email/phone giả được đánh dấu test-only |
+| Valid access token | Success flow | `demo-user-01`, test API audience, `profile:read` scope |
+| Expired token | Test expiration | `exp` earlier than test clock |
+| Not-yet-valid token | Test `nbf` | `nbf` later than test clock |
+| Wrong audience | Test resource boundaries | `aud` set to `https://other-api.example` |
+| Unknown issuer | Test trust registry | `iss` set to `https://untrusted.example` |
+| Invalid signature | Test integrity | Token signed by a test key outside registry |
+| Missing claim | Test schema | Omit `exp` or `sub` per test profile |
+| Wrong claim type | Test parser | `exp` as a string instead of a number |
+| Oversized token | Test input bounds | Controlled large synthetic payload |
+| PII redaction | Test log scrubber | Fake email/phone marked test-only |
 
-Không dùng credential production làm fixture cho negative test. Token thật có thể vô tình được gửi tới endpoint thật nếu cấu hình môi trường bị sai.
+Never use production credentials as negative-test fixtures. Real tokens can accidentally reach real endpoints if environment settings are misconfigured.
 
-### 8.1. Tách biệt test data với môi trường production
+### 8.1. Separating Test Data from Production Environments
 
-- Dùng issuer, audience, JWKS và key riêng.
-- Tách secret store và quyền truy cập.
-- Tách endpoint, network route và account.
-- Chặn production gọi test authorization server hoặc ngược lại.
-- Dùng guard trong deployment để phát hiện test issuer/key trong cấu hình production.
-- Không đưa test token vào sample config có thể được copy nguyên trạng sang production.
+- Use separate issuers, audiences, JWKS, and keys.
+- Isolate secret stores and access controls.
+- Separate endpoints, network routes, and accounts.
+- Block production from calling test authorization servers and vice versa.
+- Use deployment guards to flag test issuers/keys in production configs.
+- Never place test tokens in sample configs that might be copied verbatim to production.
 
-## 9. Debug an toàn theo từng tình huống
+## 9. Safe Debugging by Scenario
 
-### 9.1. Khi token không xác minh được
+### 9.1. When a Token Fails Verification
 
-Không in toàn bộ token để tìm lỗi. Ghi:
+Never print the entire token to diagnose failures. Log:
 
-- Request ID hoặc trace ID.
-- Issuer profile đã chọn (nếu đã xác định an toàn).
-- Giai đoạn lỗi: parse, key lookup, signature, issuer, audience, time, schema.
-- Mã lỗi đã chuẩn hóa.
-- Key ID nếu policy cho phép; không ghi key material.
-- Phiên bản cấu hình/validator.
+- Request ID or trace ID.
+- Selected issuer profile (when safely determined).
+- Failure stage: parse, key lookup, signature, issuer, audience, time, or schema.
+- Standardized error code.
+- Key ID if allowed by policy; never log key material.
+- Config/validator version.
 
-Nếu cần tái hiện, tạo fixture synthetic có cùng loại lỗi: sai chữ ký, sai audience, hết hạn hoặc thiếu claim.
+To reproduce, mint a synthetic fixture exhibiting the same error: bad signature, wrong audience, expired, or missing claim.
 
-### 9.2. Khi cần kiểm tra claims
+### 9.2. When Claims Must Be Inspected
 
-Không dump toàn bộ payload. Chỉ xem các claim allowlist cần thiết, ưu tiên giá trị synthetic hoặc đã pseudonymize. Ví dụ có thể ghi audience_match=false thay vì log toàn bộ aud.
+Never dump the full payload. View only required allowlisted claims, preferring synthetic or pseudonymized values. For example, log `audience_match=false` rather than logging the entire `aud`.
 
-Nếu phải kiểm tra dữ liệu cá nhân trong một sự cố thật, dùng quy trình truy cập dữ liệu có phê duyệt, giới hạn người xem, mục đích, thời gian và audit. Không đưa dữ liệu đó vào log thông thường hoặc ticket rộng quyền.
+If inspecting real personal data is unavoidable during a real incident, follow an approved data-access workflow with restricted viewers, defined purpose, time bounds, and auditing. Never put that data into regular logs or broad-access tickets.
 
-### 9.3. Khi cần tái hiện request
+### 9.3. When Reproducing Requests
 
-Tạo request mẫu mới:
+Construct a fresh sample request:
 
 ~~~http
 GET /v1/invoices/demo-invoice-01 HTTP/1.1
@@ -408,236 +408,236 @@ X-Request-ID: req-demo-0001
 Accept: application/json
 ~~~
 
-Không export HAR, curl command hoặc Postman collection có credential thật rồi gửi nguyên bản cho người khác. Trước khi chia sẻ, scrub header, cookie, query, body và URL; tốt nhất tái tạo request bằng dữ liệu synthetic.
+Never export HARs, curl commands, or Postman collections containing real credentials and send them as-is. Before sharing, scrub headers, cookies, queries, bodies, and URLs; better yet, rebuild requests with synthetic data.
 
-## 10. Những nguồn rò rỉ thường bị bỏ sót
+## 10. Commonly Missed Leakage Sources
 
-### 10.1. Browser và mobile diagnostics
+### 10.1. Browser and Mobile Diagnostics
 
-- Browser console có thể ghi request object hoặc response object chứa header.
-- HAR file có thể chứa Authorization, Cookie và query string.
-- Screenshot có thể hiển thị token trong network panel.
-- Mobile crash report có thể đính kèm request metadata hoặc memory context.
-- Clipboard, autofill, recent apps và backup có thể giữ dữ liệu ngoài dự kiến.
+- Browser consoles may print request or response objects holding headers.
+- HAR files can contain Authorization, Cookie, and query strings.
+- Screenshots can expose tokens in network panels.
+- Mobile crash reports can attach request metadata or memory context.
+- Clipboards, autofill, recent apps, and backups can retain data unexpectedly.
 
-Chỉ chia sẻ diagnostic bundle sau khi scrub và kiểm tra thủ công. Tắt hoặc giới hạn network capture trong môi trường production.
+Share diagnostic bundles only after scrubbing and manual inspection. Disable or restrict network capture in production environments.
 
-### 10.2. CI/CD và test output
+### 10.2. CI/CD and Test Output
 
-- Shell trace hoặc verbose mode có thể in command chứa token.
-- Environment dump có thể in biến bí mật.
-- Test assertion có thể in toàn bộ request khi thất bại.
-- Snapshot test có thể lưu header và payload.
-- Build artifact có thể chứa file cấu hình, fixture hoặc request dump.
+- Shell tracing or verbose mode can print commands containing tokens.
+- Environment dumps can print secret variables.
+- Test assertions can print entire requests on failure.
+- Snapshot tests can persist headers and payloads.
+- Build artifacts can include config files, fixtures, or request dumps.
 
-Masking của CI/CD chỉ là lớp hỗ trợ. Tránh đưa secret vào command line hoặc output; dùng secret injection phù hợp, tắt shell tracing và kiểm tra artifact trước khi lưu.
+CI/CD masking is only an auxiliary layer. Keep secrets out of command lines and output; use proper secret injection, disable shell tracing, and inspect artifacts before storing them.
 
-### 10.3. Proxy, APM và tracing baggage
+### 10.3. Proxies, APMs, and Tracing Baggage
 
-Một ứng dụng có thể redact access log nhưng APM agent vẫn tự thu thập request header. Distributed tracing baggage có thể được truyền qua nhiều service và lưu trong span.
+An application may redact access logs while an APM agent still collects request headers automatically. Distributed tracing baggage can travel across multiple services and persist in spans.
 
-- Tắt capture header nhạy cảm.
-- Không thêm token vào baggage hoặc span attribute.
-- Kiểm tra sampling/debug mode có bật request/response body capture hay không.
-- Xác nhận redaction xảy ra trước export.
-- Kiểm tra cả trace được lưu, bản sao archive và dữ liệu gửi tới vendor.
+- Disable capturing sensitive headers.
+- Never place tokens into baggage or span attributes.
+- Check whether sampling/debug modes enable request/response body capture.
+- Confirm redaction executes prior to export.
+- Inspect stored traces, archived copies, and vendor-transmitted payloads.
 
-## 11. Quy trình xử lý khi token thật đã bị lộ
+## 11. Incident Response When a Real Token Leaks
 
-Nếu raw token xuất hiện trong log, ticket, screenshot hoặc diagnostic bundle, hãy coi đó là sự cố credential exposure. Xóa bản ghi khỏi giao diện không đảm bảo các bản sao đã biến mất.
+If a raw token appears in logs, tickets, screenshots, or diagnostic bundles, treat it as a credential exposure incident. Deleting a record from the UI does not guarantee copies are gone.
 
-Quy trình cơ bản:
+Core workflow:
 
-1. **Xác định loại credential:** access token, refresh token, ID Token, authorization code hay client secret.
-2. **Đánh giá khả năng sử dụng:** token còn hạn không, audience nào, scope nào, có sender-constrained không.
-3. **Giảm khả năng lạm dụng:** thu hồi token/grant hoặc phiên liên quan theo khả năng của hệ thống; rotate secret/key nếu bị lộ.
-4. **Khoanh vùng bản sao:** log index, archive, trace, ticket, chat, artifact, backup và bản tải xuống.
-5. **Hạn chế truy cập:** khóa quyền đọc hoặc chia sẻ những bản ghi có credential.
-6. **Làm sạch theo retention policy:** xử lý bản sao theo quy trình xóa/retention và yêu cầu pháp lý áp dụng.
-7. **Điều tra sử dụng trái phép:** kiểm tra audit event bằng request ID, token fingerprint có khóa hoặc metadata an toàn.
-8. **Sửa nguồn phát sinh:** cấu hình redaction ở instrumentation, proxy, collector và test pipeline.
-9. **Kiểm thử hồi quy:** tạo canary synthetic token và xác nhận không có nơi nào ghi raw value.
+1. **Identify credential type:** access token, refresh token, ID Token, authorization code, or client secret.
+2. **Assess usability:** is it still unexpired, what audience, what scopes, is it sender-constrained?
+3. **Limit misuse:** revoke associated tokens/grants or sessions where supported; rotate exposed secrets/keys.
+4. **Scope all copies:** log indexes, archives, traces, tickets, chats, artifacts, backups, and downloads.
+5. **Restrict access:** lock read or sharing permissions on credential-bearing records.
+6. **Clean up per retention policy:** handle copies under deletion/retention procedures and applicable legal rules.
+7. **Investigate misuse:** inspect audit events using request IDs, keyed token fingerprints, or safe metadata.
+8. **Fix the emission source:** configure redaction in instrumentation, proxies, collectors, and test pipelines.
+9. **Regression test:** send a synthetic canary token and confirm no sink logs raw values.
 
-Không paste token thật vào công cụ phân tích, chatbot, issue tracker hoặc hệ thống bên ngoài để “kiểm tra xem token có còn hiệu lực”. Nếu cần xác minh, dùng validator nội bộ được kiểm soát và quy trình incident response.
+Never paste a real token into analysis tools, chatbots, issue trackers, or external utilities to "check if it's still valid." When verification is necessary, use controlled internal validators under incident response procedures.
 
-## 12. Kiểm thử redaction
+## 12. Testing Redaction
 
-Redaction cần được kiểm thử giống một kiểm soát bảo mật, không chỉ kiểm tra bằng mắt trên dashboard.
+Test redaction as a security control, not merely by glancing at a dashboard.
 
-### 12.1. Test các vị trí credential
+### 12.1. Testing Credential Locations
 
-| Vị trí | Dữ liệu test | Kết quả mong đợi |
+| Location | Test Input | Expected Outcome |
 | --- | --- | --- |
-| Authorization header | Bearer synthetic token | Header value được redact hoàn toàn |
-| Proxy-Authorization | Synthetic credential | Value được redact |
-| Cookie | Session cookie giả | Cookie value được redact |
-| Set-Cookie | Session cookie giả | Secret value không xuất hiện trong log |
-| Query string | access_token=synthetic | Query value bị loại bỏ hoặc redact |
-| JSON body | refresh_token trong nested object | Trường nhạy cảm bị redact |
-| Exception | Error message có token giả | Token không xuất hiện trong error report |
-| Trace span | Header/token attribute giả | Attribute bị loại bỏ trước export |
-| CI output | Secret test marker | Marker không xuất hiện trong output/artifact |
-| Screenshot/HAR | Request có synthetic credential | File chia sẻ không chứa raw value |
+| Authorization header | Bearer synthetic token | Header value completely redacted |
+| Proxy-Authorization | Synthetic credential | Value redacted |
+| Cookie | Fake session cookie | Cookie value redacted |
+| Set-Cookie | Fake session cookie | Secret value absent from logs |
+| Query string | `access_token=synthetic` | Query value stripped or redacted |
+| JSON body | `refresh_token` in nested object | Sensitive field redacted |
+| Exception | Error message holding fake token | Token absent from error report |
+| Trace span | Fake header/token attribute | Attribute stripped before export |
+| CI output | Secret test marker | Marker absent from output/artifacts |
+| Screenshot/HAR | Request with synthetic credential | Shared file contains no raw value |
 
-### 12.2. Dùng canary synthetic secret
+### 12.2. Using Synthetic Canary Secrets
 
-Có thể tạo một chuỗi canary riêng cho test, ví dụ:
+Create a dedicated test canary string such as:
 
 ~~~text
 CANARY_SECRET_DO_NOT_LOG_7F31A9
 ~~~
 
-Đưa canary vào từng vị trí test có kiểm soát, chạy request qua toàn bộ pipeline rồi tìm canary trong:
+Inject the canary into each controlled test location, send requests across the entire pipeline, and search for the canary in:
 
 - Application logs.
 - Proxy/gateway logs.
 - Trace/APM storage.
 - Error reports.
-- CI output và test artifacts.
+- CI output and test artifacts.
 - Diagnostic bundles.
 
-Kết quả đạt yêu cầu khi raw canary không xuất hiện ở bất kỳ nơi lưu log nào; chỉ có placeholder đã redact hoặc sự kiện kiểm tra an toàn.
+The check passes when the raw canary appears in zero log stores, leaving only redacted placeholders or safe audit events.
 
-Canary chỉ là dữ liệu giả, không dùng chuỗi này làm credential thật. Không chạy test canary trên hệ thống production nếu chưa có kế hoạch và phê duyệt vận hành phù hợp.
+Canaries are fake data; never use them as real credentials. Never run canary tests against production without proper operational planning and approval.
 
-### 12.3. Kiểm tra allowlist
+### 12.3. Auditing Allowlists
 
-Khi thêm một field mới vào structured log:
+Whenever adding a new field to structured logs:
 
-1. Mặc định field không được ghi.
-2. Chủ sở hữu dữ liệu xác định mục đích và độ nhạy.
-3. Field được review và thêm vào allowlist nếu thực sự cần.
-4. Test xác nhận field không chứa token/PII ngoài dự kiến.
-5. Theo dõi thay đổi schema và kiểm tra collector/downstream consumer.
+1. Exclude the field by default.
+2. The data owner defines its purpose and sensitivity.
+3. The field is reviewed and added to the allowlist only if genuinely needed.
+4. Tests verify the field carries no unexpected tokens/PII.
+5. Monitor schema changes and inspect collectors/downstream consumers.
 
-## 13. Checklist gỡ lỗi và dữ liệu mẫu an toàn
+## 13. Checklist for Safe Debugging and Sample Data
 
-### Trước khi debug
+### Before Debugging
 
-- [ ] Xác định log, trace, screenshot, HAR và diagnostic bundle sẽ được lưu ở đâu.
-- [ ] Dùng tài khoản, tenant và token synthetic.
-- [ ] Không copy token production vào công cụ debug.
-- [ ] Tắt wire logging/body capture không cần thiết.
-- [ ] Xác định trường claims có PII hoặc định danh nhạy cảm.
+- [ ] Identify where logs, traces, screenshots, HARs, and diagnostic bundles will be stored.
+- [ ] Use synthetic accounts, tenants, and tokens.
+- [ ] Never copy production tokens into debugging tools.
+- [ ] Disable unnecessary wire logging and body capture.
+- [ ] Identify claim fields holding PII or sensitive identifiers.
 
-### Khi ghi log
+### When Logging
 
-- [ ] Redact Authorization và Proxy-Authorization.
-- [ ] Redact Cookie, Set-Cookie và các token field trong body/query.
-- [ ] Không log raw JWT hoặc toàn bộ payload.
-- [ ] Dùng structured logging với allowlist.
-- [ ] Ghi failure code, request ID và validation stage thay cho credential.
-- [ ] Không đưa token vào trace baggage, span attribute hoặc exception.
-- [ ] Nếu cần correlation, ưu tiên request ID; HMAC fingerprint chỉ dùng khi có lý do.
+- [ ] Redact Authorization and Proxy-Authorization.
+- [ ] Redact Cookie, Set-Cookie, and token fields in bodies/queries.
+- [ ] Never log raw JWTs or entire payloads.
+- [ ] Use structured logging with allowlists.
+- [ ] Log failure codes, request IDs, and validation stages instead of credentials.
+- [ ] Never put tokens into trace baggage, span attributes, or exceptions.
+- [ ] Prefer request IDs for correlation; use HMAC fingerprints only when justified.
 
-### Khi tạo fixture
+### When Creating Fixtures
 
-- [ ] Subject, tenant, email và resource ID đều synthetic.
-- [ ] Issuer, audience và endpoint dùng domain test/example.
-- [ ] Key và secret test tách biệt hoàn toàn với production.
-- [ ] Fixture không chứa dữ liệu cá nhân hoặc credential thật.
-- [ ] Production không tin test issuer/key.
-- [ ] Token mẫu trong tài liệu dùng placeholder rõ ràng.
+- [ ] Subject, tenant, email, and resource IDs are all synthetic.
+- [ ] Issuers, audiences, and endpoints use test/example domains.
+- [ ] Test keys and secrets are completely isolated from production.
+- [ ] Fixtures contain no real personal data or real credentials.
+- [ ] Production does not trust test issuers/keys.
+- [ ] Sample tokens in docs use clear placeholders.
 
-### Khi chia sẻ kết quả
+### When Sharing Results
 
-- [ ] Scrub HAR, screenshot, curl, Postman collection và ticket.
-- [ ] Kiểm tra log storage, archive và bản export.
-- [ ] Chỉ chia sẻ cho người cần biết.
-- [ ] Áp dụng retention và quyền truy cập phù hợp.
-- [ ] Có quy trình thu hồi/rotate nếu raw token đã lộ.
+- [ ] Scrub HARs, screenshots, curl commands, Postman collections, and tickets.
+- [ ] Inspect log storage, archives, and exports.
+- [ ] Share only on a need-to-know basis.
+- [ ] Enforce appropriate retention and access controls.
+- [ ] Maintain revocation/rotation procedures if raw tokens leaked.
 
-## 14. Tình huống thực tế
+## 14. Real-World Scenarios
 
-### Tình huống A — Debug log ghi nguyên Authorization header
+### Scenario A — Debug Logs Record Full Authorization Headers
 
-Một lỗi 401 khiến nhóm bật request logging. Log ghi toàn bộ Authorization header và được gửi tới APM có nhiều nhóm truy cập.
+A 401 error prompts a team to enable request logging. Logs capture the entire Authorization header and ship it to an APM accessible by multiple teams.
 
-**Bài học:** redaction phải xảy ra trước khi log/export; debug không cần raw bearer token.
+**Lesson:** redaction must happen prior to logging/export; debugging never requires raw bearer tokens.
 
-### Tình huống B — Dashboard che token nhưng storage vẫn giữ raw value
+### Scenario B — Dashboard Masks Tokens While Storage Retains Raw Values
 
-Giao diện log hiển thị [REDACTED], nhưng collector đã lưu header gốc vào index và archive.
+The log UI displays `[REDACTED]`, yet the collector stored the raw header in indexes and archives.
 
-**Bài học:** kiểm tra raw event ở storage và mọi bản sao; che ở UI không đủ.
+**Lesson:** inspect raw events in storage and all replicas; UI masking is insufficient.
 
-### Tình huống C — Chỉ mask một phần JWT
+### Scenario C — Partial Masking of JWTs
 
-Nhóm hỗ trợ giữ prefix/suffix để nhận diện token qua nhiều log. Các giá trị này vẫn tạo khả năng liên kết và có thể tiết lộ cấu trúc.
+Support teams keep prefixes/suffixes to recognize tokens across logs. Those values still enable linking and can reveal structure.
 
-**Bài học:** redact toàn bộ; dùng request ID hoặc HMAC fingerprint có khóa riêng khi cần correlation.
+**Lesson:** redact completely; use request IDs or keyed HMAC fingerprints when correlation is needed.
 
-### Tình huống D — Dùng token production trong Postman collection
+### Scenario D — Production Token Left in a Postman Collection
 
-Một kỹ sư export collection để gửi đồng nghiệp. Authorization header và environment variable chứa token thật vẫn nằm trong file.
+An engineer exports a collection to share with a teammate. Real tokens remain inside Authorization headers and environment variables.
 
-**Bài học:** tái tạo request bằng synthetic token; scrub cả collection, environment, history và file đính kèm.
+**Lesson:** rebuild requests with synthetic tokens; scrub collections, environments, history, and attachments.
 
-### Tình huống E — Test dùng chung signing key với production
+### Scenario E — Tests Share a Signing Key with Production
 
-Fixture test ký bằng một secret cố định được dùng lại ở production. Token mẫu có thể được production chấp nhận nếu issuer/audience/profile phù hợp.
+Test fixtures signed with a hardcoded secret are reused in production. Sample tokens could be accepted by production if issuer/audience/profile align.
 
-**Bài học:** tách issuer, key, audience và secret theo môi trường; không chia sẻ khóa test.
+**Lesson:** isolate issuers, keys, audiences, and secrets per environment; never share test keys.
 
-### Tình huống F — Claims PII xuất hiện trong exception
+### Scenario F — PII Claims Surface in Exceptions
 
-Validator ném exception chứa toàn bộ payload để hỗ trợ debug. Error tracker thu thập exception và gửi sang hệ thống bên ngoài.
+A validator throws exceptions containing the entire payload to aid debugging. An error tracker collects the exceptions and transmits them externally.
 
-**Bài học:** exception chỉ nên chứa failure code và request ID; không nhúng raw payload hoặc PII.
+**Lesson:** exceptions should contain only failure codes and request IDs; never embed raw payloads or PII.
 
-### Tình huống G — Token bị lộ trong trace baggage
+### Scenario G — Tokens Leak in Trace Baggage
 
-Ứng dụng thêm Authorization header vào baggage để downstream service tiện dùng. Trace được export và lưu qua nhiều hệ thống.
+An application adds the Authorization header to baggage for convenient downstream access. Traces are exported and retained across multiple systems.
 
-**Bài học:** baggage không phải kho credential; truyền credential qua kênh request được bảo vệ và không ghi nó vào trace.
+**Lesson:** baggage is not a credential store; pass credentials over protected request channels and never record them in traces.
 
-## 15. Ma trận kiểm thử quyền riêng tư và debug
+## 15. Privacy and Debugging Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Log request có bearer token synthetic | Chỉ placeholder xuất hiện |
-| Log response có Set-Cookie | Cookie value được redact |
-| Token nằm trong nested JSON body | Trường nhạy cảm được redact |
-| Token nằm trong query string | Không xuất hiện trong URL log |
-| Exception có token trong context | Error report không chứa token |
-| APM bật header capture | Authorization/Cookie bị loại bỏ trước export |
-| Trace baggage có canary | Canary không được export |
-| Test fixture được tạo mới | Không có credential production hoặc PII thật |
-| Test key xuất hiện trong production config | Deployment/policy check từ chối |
-| Dashboard hiển thị redacted event | Raw storage và archive cũng không có secret |
-| HMAC fingerprint được bật | Dùng key logging riêng, không thể dùng làm bearer credential |
-| Token thật bị phát hiện trong log | Có thể thu hồi token và xác định phạm vi log đã lưu |
-| Schema log thêm field mới | Field bị chặn cho tới khi được review/allowlist |
-| HAR/Postman export được chia sẻ | Không có Authorization, Cookie hoặc secret environment |
+| Logging requests with synthetic bearer tokens | Only placeholders appear |
+| Logging responses with Set-Cookie | Cookie value is redacted |
+| Token inside nested JSON body | Sensitive field is redacted |
+| Token inside query string | Absent from URL logs |
+| Exception with token in context | Error report contains no token |
+| APM header capture enabled | Authorization/Cookie stripped prior to export |
+| Trace baggage containing canary | Canary is not exported |
+| Newly created test fixtures | No production credentials or real PII |
+| Test key present in production config | Deployment/policy check rejects |
+| Dashboard shows redacted event | Raw storage and archives also lack secrets |
+| HMAC fingerprint enabled | Uses dedicated logging key; unusable as bearer credential |
+| Real token discovered in logs | Can revoke token and scope stored logs |
+| New field added to log schema | Blocked until reviewed and allowlisted |
+| Shared HAR/Postman exports | No Authorization, Cookie, or secret environments |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Có nên log raw JWT để debug lỗi chữ ký không? | **Không.** Ghi validation stage, failure code và request ID; tái hiện bằng token synthetic. |
-| JWS payload có bí mật vì đã Base64url không? | **Không.** Base64url là encoding; payload thường đọc được nếu không dùng JWE. |
-| Che token ở dashboard có đủ không? | **Không.** Raw value có thể đã nằm trong collector, index, archive hoặc export. |
-| Có nên giữ vài ký tự đầu/cuối của bearer token không? | Không theo mặc định; redact toàn bộ và dùng request ID hoặc fingerprint có kiểm soát khi cần. |
-| HMAC fingerprint có thay thế raw token được không? | Không. Nó chỉ hỗ trợ correlation và cần khóa logging riêng. |
-| Có thể dùng token production làm fixture sau khi thay một phần payload không? | **Không.** Dùng dữ liệu và key synthetic hoàn toàn. |
-| Token test có nên dùng chung signing key với production không? | **Không.** Tách issuer, key, audience và secret theo môi trường. |
-| Claims như email, sub, tenant có cần xem xét quyền riêng tư không? | **Có.** Đây có thể là dữ liệu nhận diện hoặc liên kết người dùng. |
-| Nên log allowlist hay log tất cả rồi redact denylist? | Ưu tiên allowlist; kết hợp redaction nhiều lớp như phòng thủ bổ sung. |
-| Nếu token thật lọt vào log, xóa khỏi dashboard có đủ không? | **Không.** Cần đánh giá, thu hồi credential, khoanh vùng bản sao và xử lý retention. |
+| Should raw JWTs be logged to debug signature errors? | **No.** Log validation stage, failure code, and request ID; reproduce with synthetic tokens. |
+| Is a JWS payload secret because it is Base64url-encoded? | **No.** Base64url is encoding; payloads are readable without JWE. |
+| Is masking tokens in the dashboard sufficient? | **No.** Raw values may already reside in collectors, indexes, archives, or exports. |
+| Should leading/trailing characters of bearer tokens be kept? | Not by default; redact completely and use request IDs or controlled fingerprints when needed. |
+| Can an HMAC fingerprint replace a raw token? | No. It only aids correlation and requires a dedicated logging key. |
+| Can production tokens be used as fixtures after modifying part of the payload? | **No.** Use completely synthetic data and keys. |
+| Should test tokens share signing keys with production? | **No.** Isolate issuers, keys, audiences, and secrets per environment. |
+| Do claims like email, `sub`, and tenant require privacy review? | **Yes.** They can be identifying or user-linking data. |
+| Should logs use allowlists or log everything and denylist-redact? | Prefer allowlists; pair with layered redaction as supplementary defense. |
+| If a real token leaks into logs, is deleting it from the dashboard enough? | **No.** Assess, revoke credentials, scope copies, and handle retention. |
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- JWT và các token liên quan là credential; không log raw access token, refresh token, ID Token hoặc Authorization header.
-- JWS payload thường có thể đọc được; Base64url không phải encryption. JWE vẫn cần được bảo vệ như credential.
-- Redaction nên diễn ra trước khi log, trace hoặc telemetry được serialize/export.
-- Dùng structured logging với allowlist; không dump toàn bộ claims hoặc request object.
-- Redact cả header, cookie, query, body, exception, trace baggage, APM, CI output và diagnostic bundle.
-- Mask một phần không phải mặc định an toàn cho token; ưu tiên redaction toàn bộ.
-- Nếu cần correlation, dùng request ID; HMAC fingerprint chỉ là lựa chọn bổ sung với khóa logging riêng.
-- Tạo dữ liệu mẫu hoàn toàn synthetic; issuer, audience, key, tenant và subject phải tách biệt production.
-- Khi token thật bị lộ, coi là credential exposure: đánh giá và thu hồi/rotate, khoanh vùng bản sao, sửa nguồn log và kiểm thử hồi quy.
+- JWTs and related tokens are credentials; never log raw access tokens, refresh tokens, ID Tokens, or Authorization headers.
+- JWS payloads are generally readable; Base64url is not encryption. JWE still requires protection as a credential.
+- Redaction must occur before logs, traces, or telemetry are serialized/exported.
+- Use structured logging with allowlists; never dump full claims or request objects.
+- Redact headers, cookies, queries, bodies, exceptions, trace baggage, APMs, CI output, and diagnostic bundles.
+- Partial masking is not a safe default for tokens; prefer complete redaction.
+- When correlation is needed, use request IDs; HMAC fingerprints are only a secondary option with dedicated logging keys.
+- Build completely synthetic sample data; issuers, audiences, keys, tenants, and subjects must be isolated from production.
+- When real tokens leak, treat as credential exposure: assess and revoke/rotate, scope copies, fix log sources, and run regression tests.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

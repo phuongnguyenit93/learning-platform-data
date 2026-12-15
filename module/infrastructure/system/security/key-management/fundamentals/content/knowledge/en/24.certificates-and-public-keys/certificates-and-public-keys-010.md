@@ -1,91 +1,91 @@
-# CRL: Certificate Revocation List và cách kiểm tra chứng thư bị thu hồi
+# CRL: Certificate Revocation List and How to Check Revoked Certificates
 
-Một API gateway nhận certificate TLS của một service nội bộ. Certificate có chữ ký CA hợp lệ, hostname đúng và vẫn còn hạn. Nhưng private key tương ứng đã bị lộ trong một bản backup cũ. CA đã ghi nhận thu hồi certificate, còn một số client vẫn đang cache danh sách thu hồi từ hôm trước. Nếu chỉ kiểm tra chữ ký certificate và thời hạn, các client đó có thể tiếp tục chấp nhận một danh tính không còn đáng tin.
+An API gateway receives a TLS certificate from an internal service. The certificate has a valid CA signature, matching hostname, and is still within its validity period. However, the corresponding private key was exposed in an old backup. The CA recorded the certificate revocation, yet some clients are still caching yesterday's revocation list. If only certificate signatures and validity are checked, those clients could continue accepting an identity that is no longer trustworthy.
 
-**Certificate Revocation List (CRL)** là cơ chế PKI dùng để công bố danh sách certificate đã bị thu hồi. CA hoặc một CRL issuer được ủy quyền ký danh sách này; relying party tải CRL, xác minh chữ ký/phạm vi/thời gian và kiểm tra serial của certificate cần xác thực. Nếu certificate nằm trong CRL áp dụng, validator từ chối theo policy.
+**Certificate Revocation List (CRL)** is a PKI mechanism used to publish a list of revoked certificates. A CA or an authorized CRL issuer signs this list; relying parties download the CRL, verify its signature/scope/timestamps, and check the serial number of the certificate being authenticated. If the certificate appears in an applicable CRL, the validator rejects it according to policy.
 
-CRL không phải một danh sách serial đơn giản. Nó có **issuer, thisUpdate, nextUpdate, CRL number, authority key identifier, issuing distribution point, reason codes và chữ ký số**. Một CRL chỉ có ý nghĩa khi đúng issuer, đúng scope, còn mới, có chữ ký hợp lệ và được xử lý theo quy tắc PKIX. Với delta hoặc indirect CRL, validator còn phải ghép đúng base CRL và hiểu issuer của từng entry.
+A CRL is not just a simple list of serials. It contains **issuer, thisUpdate, nextUpdate, CRL number, authority key identifier, issuing distribution point, reason codes, and a digital signature**. A CRL is meaningful only when it has the right issuer, right scope, is fresh, has a valid signature, and is processed according to PKIX rules. With delta or indirect CRLs, the validator must also properly merge the base CRL and understand the issuer of each entry.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học kết nối certificate/public key với vòng đời khóa, chữ ký số, KMS/HSM, kiểm soát truy cập và kiểm toán. Mục tiêu là hiểu cách CA công bố trạng thái thu hồi và cách ứng dụng quyết định có tiếp tục tin certificate hay không, đặc biệt khi **private key bị compromise, certificate hết hạn, CA bị thu hồi hoặc hệ thống kiểm tra trạng thái gặp sự cố**.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson connects certificates/public keys to key lifecycles, digital signatures, KMS/HSM, access control, and auditing. The goal is to understand how CAs publish revocation status and how applications decide whether to keep trusting a certificate, particularly when **private keys are compromised, certificates expire, CAs are revoked, or status-checking systems fail**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **CRL** trong PKI/X.509 và phân biệt CRL với certificate, OCSP, trust store và certificate transparency.
-2. Đọc các trường quan trọng trong CRL: **issuer, thisUpdate, nextUpdate, revokedCertificates, CRL number và signature**.
-3. Giải thích vì sao serial number phải được đối chiếu cùng **issuer** và CRL scope.
-4. Phân biệt **base/full CRL, delta CRL, indirect CRL và partitioned CRL**.
-5. Xác minh chữ ký CRL, CRL issuer, KeyUsage cRLSign, Authority Key Identifier và freshness.
-6. Hiểu các **CRL Distribution Points (CDP)**, Freshest CRL, reason codes và invalidityDate.
-7. Phân biệt **revocationDate, invalidityDate và removeFromCRL**.
-8. Đánh giá độ trễ do publication cadence, caching, stale CRL và client behavior.
-9. Cấu hình kiểm tra CRL trong Java 17 bằng **PKIXRevocationChecker và CertStore**, hiểu ranh giới với hostname và business authorization.
-10. Thiết kế runbook CA revoke/publish, kiểm thử positive/negative, monitoring và audit evidence.
+1. Explain the role of **CRLs** in PKI/X.509 and distinguish CRLs from certificates, OCSP, trust stores, and certificate transparency.
+2. Read key fields in a CRL: **issuer, thisUpdate, nextUpdate, revokedCertificates, CRL number, and signature**.
+3. Explain why a serial number must be matched alongside **issuer** and CRL scope.
+4. Distinguish **base/full CRL, delta CRL, indirect CRL, and partitioned CRL**.
+5. Verify CRL signature, CRL issuer, KeyUsage cRLSign, Authority Key Identifier, and freshness.
+6. Understand **CRL Distribution Points (CDP)**, Freshest CRL, reason codes, and invalidityDate.
+7. Distinguish **revocationDate, invalidityDate, and removeFromCRL**.
+8. Assess latency caused by publication cadence, caching, stale CRLs, and client behavior.
+9. Configure CRL checking in Java 17 using **PKIXRevocationChecker and CertStore**, understanding boundaries with hostname and business authorization.
+10. Design CA revoke/publish runbooks, positive/negative testing, monitoring, and audit evidence.
 
-## 2. CRL nằm ở đâu trong PKI?
+## 2. Where Does CRL Sit in PKI?
 
-### 2.1. Certificate và CRL giải quyết hai câu hỏi khác nhau
+### 2.1. Certificates and CRLs Answer Different Questions
 
-**X.509 certificate** do CA ký, liên kết public key với identity, validity và usage constraints. **CRL** do issuer/CRL issuer ký, công bố các certificate bị thu hồi trong một phạm vi.
+An **X.509 certificate** is signed by a CA, binding a public key to an identity, validity, and usage constraints. A **CRL** is signed by an issuer/CRL issuer, publishing certificates revoked within a specific scope.
 
-| Đối tượng | Nội dung | Mục đích |
+| Object | Contents | Purpose |
 |---|---|---|
-| **Certificate** | Subject/SAN, public key, issuer, serial, validity, KeyUsage/EKU, CA signature | Chứng minh liên kết public key với identity theo CA |
-| **CRL** | Issuer, thời gian cập nhật, serial bị thu hồi, reason và CRL signature | Công bố certificate không còn được tin |
-| **Trust store** | Trust anchors và có thể có trust policy | Xác định CA/path nào được tin |
-| **OCSP response** | Trạng thái cho một certificate cụ thể | Hỏi trạng thái online |
-| **Certificate Transparency log** | Bằng chứng công khai về issuance trong phạm vi áp dụng | Phát hiện mis-issuance; không phải danh sách revocation |
+| **Certificate** | Subject/SAN, public key, issuer, serial, validity, KeyUsage/EKU, CA signature | Attests public key binding to identity per CA |
+| **CRL** | Issuer, update timestamps, revoked serials, reasons, and CRL signature | Publishes certificates no longer trusted |
+| **Trust store** | Trust anchors and potentially trust policies | Defines which CAs/paths are trusted |
+| **OCSP response** | Status for a specific certificate | Online status query |
+| **Certificate Transparency log** | Public evidence of issuance within applicable scope | Detects mis-issuance; not a revocation list |
 
-Một certificate có thể:
+A certificate can:
 
-- Có chữ ký CA hợp lệ.
-- Có hostname/SAN đúng.
-- Chưa hết hạn.
-- Nhưng vẫn **đã bị revoke**.
+- Have a valid CA signature.
+- Have a matching hostname/SAN.
+- Not be expired.
+- Yet still **have been revoked**.
 
-Vì vậy, chữ ký certificate và validity period chưa đủ để kết luận certificate được phép sử dụng.
+Therefore, a certificate's signature and validity period are insufficient to conclude the certificate is permitted for use.
 
-### 2.2. CRL trong chuỗi tin cậy
+### 2.2. CRL in the Trust Chain
 
 ~~~mermaid
 flowchart TD
     R["Root CA / Trust anchor"] --> I["Intermediate CA"]
     I --> L["Leaf certificate"]
-    I --> CRL["CRL do issuer hoặc CRL issuer ký"]
+    I --> CRL["CRL signed by issuer or CRL issuer"]
     L --> V["Relying party / PKIX validator"]
     CRL --> V
     R --> V
     I --> V
-    V --> D{"Path, identity, validity và revocation hợp lệ?"}
-    D -->|"Có"| A["Tiếp tục xác thực peer"]
-    D -->|"Không"| X["Từ chối theo policy"]
+    V --> D{"Path, identity, validity, and revocation valid?"}
+    D -->|"Yes"| A["Proceed with peer authentication"]
+    D -->|"No"| X["Reject per policy"]
 ~~~
 
-Relying party cần biết:
+Relying parties need to know:
 
-1. Certificate thuộc issuer nào?
-2. CRL nào áp dụng cho certificate này?
-3. CRL có chữ ký hợp lệ và đúng CRL issuer không?
-4. CRL còn mới và bao phủ certificate không?
-5. Serial có nằm trong revoked entries không?
-6. Các critical extensions và scope có được validator hỗ trợ không?
+1. Which issuer does the certificate belong to?
+2. Which CRL applies to this certificate?
+3. Does the CRL have a valid signature and the right CRL issuer?
+4. Is the CRL fresh and does it cover the certificate?
+5. Does the serial appear in revoked entries?
+6. Are critical extensions and scope supported by the validator?
 
-CRL là một phần của **certificate path validation**. Nó không thay thế trust anchor, hostname/SAN, KeyUsage/EKU, thời hạn hay authorization nghiệp vụ.
+CRL checking is part of **certificate path validation**. It does not replace trust anchors, hostname/SAN, KeyUsage/EKU, validity, or business authorization.
 
-### 2.3. Vì sao CRL quan trọng với key management?
+### 2.3. Why Are CRLs Important to Key Management?
 
-Khi private key của leaf certificate bị lộ, attacker có thể cố chứng minh sở hữu private key đó. CA cần thu hồi certificate gắn với public key đã bị ảnh hưởng. CRL giúp relying parties biết serial đó không còn được chấp nhận.
+When a leaf certificate's private key is exposed, an attacker may attempt to prove possession of that private key. The CA must revoke the certificate attached to the affected public key. CRLs inform relying parties that the serial is no longer accepted.
 
-Khi private key của **Intermediate CA** bị compromise, việc thu hồi Intermediate certificate có thể ảnh hưởng toàn bộ đường dẫn dưới CA đó. Khi **Root CA** bị compromise, trust anchor thường phải được distrust/cập nhật qua trust store; một CRL thông thường không tự gỡ root khỏi mọi client.
+When an **Intermediate CA's** private key is compromised, revoking the Intermediate certificate can affect all paths beneath that CA. When a **Root CA** is compromised, the trust anchor usually must be distrusted/updated via trust stores; an ordinary CRL does not automatically remove a root from every client.
 
-**CRL chỉ truyền thông tin trạng thái.** Nó không xóa private key bị đánh cắp, không tự đóng TLS sessions, không thu hồi KMS grants và không làm mất các bản plaintext đã bị attacker lấy.
+**A CRL only communicates status information.** It does not erase stolen private keys, automatically close TLS sessions, revoke KMS grants, or make plaintext stolen by an attacker disappear.
 
-## 3. Cấu trúc CRL theo X.509
+## 3. CRL Structure Under X.509
 
-### 3.1. CertificateList và TBSCertList
+### 3.1. CertificateList and TBSCertList
 
-Một CRL X.509 có cấu trúc khái quát:
+An X.509 CRL has the high-level structure:
 
 ~~~text
 CertificateList ::= SEQUENCE {
@@ -111,53 +111,53 @@ revokedCertificate ::= SEQUENCE {
 }
 ~~~
 
-Đây là sơ đồ ASN.1 giản lược để hiểu các trường. Encoding thực tế dùng DER/ASN.1 theo profile X.509 và RFC áp dụng.
+This is a simplified ASN.1 diagram to understand the fields. Actual encoding uses DER/ASN.1 per the applicable X.509 profile and RFCs.
 
-### 3.2. Các trường cấp CRL
+### 3.2. CRL-Level Fields
 
-| Trường | Ý nghĩa | Cách validator sử dụng |
+| Field | Meaning | How Validator Uses It |
 |---|---|---|
-| **version** | Phiên bản CRL; CRL v2 có extensions | Xác định cấu trúc và khả năng xử lý |
-| **signature** trong TBSCertList | Thuật toán dùng ký nội dung CRL | Phải phù hợp với signatureAlgorithm bên ngoài |
-| **issuer** | Distinguished Name của CRL issuer | Ràng buộc CRL với issuer được tin |
-| **thisUpdate** | Thời điểm CRL được phát hành/cập nhật | Đánh giá thời điểm thông tin có hiệu lực |
-| **nextUpdate** | Thời điểm dự kiến có CRL tiếp theo, nếu có | Đánh giá freshness/expiry của CRL |
-| **revokedCertificates** | Danh sách certificate entries bị thu hồi | Tra cứu issuer + serial trong scope |
-| **crlExtensions** | CRL number, AKI, IDP, delta indicator... | Xác định version, signer và scope |
-| **signatureAlgorithm** | Thuật toán chữ ký CRL | Kiểm tra thuật toán và policy |
-| **signatureValue** | Chữ ký trên TBSCertList | Xác minh CRL không bị sửa và được signer ký |
+| **version** | CRL version; CRL v2 supports extensions | Determines structure and processing rules |
+| **signature** inside TBSCertList | Algorithm used to sign CRL contents | Must match outer signatureAlgorithm |
+| **issuer** | Distinguished Name of CRL issuer | Binds CRL to trusted issuer |
+| **thisUpdate** | Timestamp when current CRL was issued/updated | Assesses effective timestamp of status info |
+| **nextUpdate** | Expected timestamp for next CRL, if present | Assesses CRL freshness/expiry |
+| **revokedCertificates** | List of revoked certificate entries | Looks up issuer + serial within scope |
+| **crlExtensions** | CRL number, AKI, IDP, delta indicator, etc. | Identifies version, signer, and scope |
+| **signatureAlgorithm** | CRL signature algorithm | Checks algorithm and policy |
+| **signatureValue** | Signature over TBSCertList | Verifies CRL was not modified and was signed by signer |
 
-CRL signature bảo vệ tính toàn vẹn và nguồn gốc của nội dung đã ký, nhưng **không tự chứng minh signer có thẩm quyền**. Validator còn phải xác thực CRL issuer, certificate của signer, KeyUsage và path/authorization liên quan.
+The CRL signature protects integrity and provenance of the signed contents, yet **does not by itself prove the signer is authorized**. The validator must also verify the CRL issuer, signer's certificate, KeyUsage, and related path/authorization.
 
-### 3.3. Các extension quan trọng
+### 3.3. Important Extensions
 
-| Extension | Mục đích |
+| Extension | Purpose |
 |---|---|
-| **CRL Number** | Số thứ tự tăng dần để nhận diện CRL phiên bản mới hơn trong phạm vi issuer/scope |
-| **Authority Key Identifier (AKI)** | Hỗ trợ xác định public key/certificate của authority ký CRL |
-| **Issuing Distribution Point (IDP)** | Xác định scope CRL, ví dụ loại certificate hoặc distribution point |
-| **Delta CRL Indicator** | Cho biết CRL là delta và chỉ ra base CRL number cần áp dụng |
-| **Freshest CRL** | Có thể chỉ nơi lấy delta CRL cho certificate/CRL theo profile |
+| **CRL Number** | Monotonically increasing sequence number identifying newer CRL versions within an issuer/scope |
+| **Authority Key Identifier (AKI)** | Assists in identifying the authority's public key/certificate that signed the CRL |
+| **Issuing Distribution Point (IDP)** | Defines CRL scope, such as certificate types or distribution points |
+| **Delta CRL Indicator** | Marks a CRL as delta and identifies the base CRL number to apply against |
+| **Freshest CRL** | May point to where to retrieve delta CRLs for a certificate/CRL per profile |
 
-CRL v2 extensions có thể chứa critical hoặc non-critical flags. Nếu validator gặp **critical extension không hỗ trợ**, nó không được tùy tiện bỏ qua; path validation phải thất bại theo quy tắc áp dụng.
+CRL v2 extensions may carry critical or non-critical flags. If a validator encounters an **unsupported critical extension**, it must not arbitrarily ignore it; path validation must fail under applicable rules.
 
-### 3.4. CRL entry extensions
+### 3.4. CRL Entry Extensions
 
-Mỗi entry thường có:
+Each entry typically contains:
 
-- **userCertificate:** serial number của certificate bị thu hồi.
-- **revocationDate:** thời điểm CA ghi nhận certificate bị thu hồi.
-- **reasonCode:** lý do thu hồi, nếu được cung cấp.
-- **invalidityDate:** thời điểm private key/certificate được cho là không còn hợp lệ theo evidence, có thể sớm hơn revocationDate.
-- **certificateIssuer:** issuer của certificate entry khi sử dụng indirect CRL.
+- **userCertificate:** serial number of the revoked certificate.
+- **revocationDate:** timestamp when the CA recorded the certificate as revoked.
+- **reasonCode:** revocation reason, if supplied.
+- **invalidityDate:** timestamp when the private key/certificate is known or suspected to have become invalid per evidence, which may be earlier than revocationDate.
+- **certificateIssuer:** issuer of the certificate entry when using indirect CRLs.
 
-Không được diễn giải serial number một mình như một ID toàn cục. **Serial chỉ có ý nghĩa trong namespace của issuer**; cùng một số serial có thể xuất hiện ở hai CA khác nhau.
+Never interpret a serial number alone as a global ID. **A serial is only meaningful within an issuer's namespace**; the exact same serial number can appear in two different CAs.
 
-## 4. CRL Distribution Points và cách tìm CRL
+## 4. CRL Distribution Points and Locating CRLs
 
 ### 4.1. CRL Distribution Points (CDP)
 
-Certificate có thể chứa extension **CRL Distribution Points** để chỉ nơi relying party có thể lấy CRL áp dụng. URI có thể trỏ tới HTTP, LDAP hoặc scheme được profile/hạ tầng hỗ trợ.
+A certificate can include the **CRL Distribution Points** extension indicating where relying parties can fetch the applicable CRL. URIs may point to HTTP, LDAP, or schemes supported by the profile/infrastructure.
 
 ~~~text
 Leaf certificate
@@ -169,75 +169,75 @@ Leaf certificate
             +-- ldap://directory.example.net/cn=intermediate-01,...
 
 Relying party:
-    1. Đọc CDP từ certificate
-    2. Chọn distribution point phù hợp
+    1. Read CDP from certificate
+    2. Select matching distribution point
     3. Fetch CRL
     4. Verify issuer/signature/scope/freshness
-    5. Kiểm tra serial trong CRL
+    5. Check serial in CRL
 ~~~
 
-Địa chỉ CDP trong certificate là **metadata được CA ký**, nhưng việc truy cập URI vẫn là một hoạt động mạng. Validator cần bảo vệ khỏi SSRF, URL scheme không mong muốn, redirect nguy hiểm, DNS manipulation, response quá lớn và timeout không giới hạn.
+The CDP address inside a certificate is **CA-signed metadata**, yet accessing the URI remains a network operation. Validators must guard against SSRF, unwanted URL schemes, dangerous redirects, DNS manipulation, oversized responses, and unbounded timeouts.
 
-### 4.2. CDP không phải AIA
+### 4.2. CDP Is Not AIA
 
-Hai extension thường bị nhầm:
+Two commonly confused extensions:
 
-| Extension | Thường dùng để |
+| Extension | Typically Used For |
 |---|---|
-| **CRL Distribution Points (CDP)** | Tìm CRL |
-| **Authority Information Access (AIA)** | Tìm issuer certificate hoặc OCSP responder, tùy access method |
-| **Freshest CRL** | Tìm delta CRL khi profile sử dụng |
+| **CRL Distribution Points (CDP)** | Locating CRLs |
+| **Authority Information Access (AIA)** | Locating issuer certificates or OCSP responders, depending on access method |
+| **Freshest CRL** | Locating delta CRLs when used by profile |
 
-Không dùng AIA OCSP URL như thể nó là CRL URL. OCSP trả response có cấu trúc cho certificate; CRL là danh sách được ký.
+Do not treat an AIA OCSP URL as if it were a CRL URL. OCSP returns structured responses for a certificate; a CRL is a signed list.
 
-### 4.3. Một certificate có thể có nhiều distribution points
+### 4.3. A Certificate Can Have Multiple Distribution Points
 
-Một certificate có thể chỉ nhiều distribution points hoặc scope. Validator cần hiểu:
+A certificate can specify multiple distribution points or scopes. Validators must understand:
 
-- Distribution point nào bao phủ certificate.
-- Reason flags nào được bao phủ.
-- Issuer/IDP nào áp dụng.
-- Có cần lấy nhiều CRLs để bao phủ tất cả reason categories không.
-- CRL nào thuộc complete/base và CRL nào là delta.
+- Which distribution point covers the certificate.
+- Which reason flags are covered.
+- Which issuer/IDP applies.
+- Whether multiple CRLs must be fetched to cover all reason categories.
+- Which CRLs are complete/base and which are deltas.
 
-**Không lấy CRL đầu tiên tải được rồi coi nó bao phủ mọi trường hợp.** CRL có thể chỉ chứa một partition hoặc một nhóm reason codes.
+**Do not grab the first downloaded CRL and assume it covers all cases.** A CRL may contain only one partition or a subset of reason codes.
 
-### 4.4. CDP không đảm bảo CRL luôn tải được
+### 4.4. CDP Does Not Guarantee CRLs Are Always Downloadable
 
-CRL endpoint có thể:
+A CRL endpoint may:
 
-- Tạm thời không truy cập được.
-- Trả CRL cũ do CDN/cache.
-- Trả nội dung sai định dạng hoặc bị thay thế.
-- Chậm do CRL rất lớn.
-- Bị chặn bởi firewall/proxy hoặc client offline.
+- Be temporarily unreachable.
+- Return a stale CRL due to CDN/caching.
+- Return malformed or tampered contents.
+- Be slow due to a very large CRL.
+- Be blocked by firewalls/proxies or offline clients.
 
-Ứng dụng cần có **timeout, retry có giới hạn, cache, freshness policy và fail-open/fail-closed decision**. Không tải CRL vô hạn trong TLS handshake.
+Applications need **timeouts, bounded retries, caching, freshness policies, and fail-open/fail-closed decisions**. Never block a TLS handshake indefinitely fetching a CRL.
 
-## 5. Xác minh một CRL hợp lệ
+## 5. Validating a Legitimate CRL
 
-### 5.1. Không chỉ kiểm tra chữ ký
+### 5.1. Not Just Signature Verification
 
-Một validator nên kiểm tra theo scope/policy:
+A validator should check according to scope/policy:
 
-1. **Issuer binding:** CRL issuer phù hợp với issuer của certificate hoặc indirect CRL authorization.
-2. **Signature:** Chữ ký CRL verify với public key của signer được tin.
-3. **Signer authorization:** Certificate của CRL signer có KeyUsage **cRLSign** khi profile yêu cầu và có path/ủy quyền hợp lệ.
-4. **Authority Key Identifier:** phù hợp với authority key được dùng.
-5. **Scope:** Issuing Distribution Point, distribution point, certificate class và reason flags bao phủ certificate.
-6. **Freshness:** thisUpdate/nextUpdate phù hợp với clock và policy.
-7. **CRL versioning:** CRL number/base/delta relationships hợp lệ.
-8. **Critical extensions:** validator hiểu các extension bắt buộc.
-9. **Entry semantics:** issuer+serial và entry extensions được xử lý đúng.
-10. **Algorithm policy:** chữ ký và key size không nằm ngoài policy.
+1. **Issuer binding:** CRL issuer matches the certificate's issuer or indirect CRL authorization.
+2. **Signature:** CRL signature verifies with a trusted signer's public key.
+3. **Signer authorization:** CRL signer's certificate has KeyUsage **cRLSign** when required by profile and has a valid path/delegation.
+4. **Authority Key Identifier:** matches the authority key used.
+5. **Scope:** Issuing Distribution Point, distribution point, certificate class, and reason flags cover the certificate.
+6. **Freshness:** thisUpdate/nextUpdate align with clock and policy.
+7. **CRL versioning:** CRL number/base/delta relationships are valid.
+8. **Critical extensions:** validator understands required extensions.
+9. **Entry semantics:** issuer+serial and entry extensions are processed properly.
+10. **Algorithm policy:** signature and key sizes comply with policy.
 
 ### 5.2. KeyUsage cRLSign
 
-Một CA certificate có thể có KeyUsage cho phép **keyCertSign** để ký certificate và **cRLSign** để ký CRL. Trong một số thiết kế, CRL có thể được ký bởi **delegated CRL issuer** thay vì trực tiếp CA.
+A CA certificate may have KeyUsage allowing **keyCertSign** to sign certificates and **cRLSign** to sign CRLs. In some designs, CRLs may be signed by a **delegated CRL issuer** rather than the CA directly.
 
-Không giả định mọi public key trong chain đều được phép ký CRL. Phải kiểm tra certificate/authorization của signer theo PKI profile.
+Do not assume every public key in a chain is permitted to sign CRLs. Verify the signer's certificate/authorization per PKI profile.
 
-### 5.3. Issuer và serial phải đi cùng nhau
+### 5.3. Issuer and Serial Must Go Together
 
 ~~~text
 Certificate:
@@ -248,41 +248,41 @@ CRL:
     issuer = CN=Intermediate-01, O=Example
     revoked entry = 0x04A21F
 
-=> Entry có thể áp dụng nếu CRL scope, signature, freshness hợp lệ.
+=> Entry may apply if CRL scope, signature, and freshness are valid.
 ~~~
 
-Nếu cùng serial 0x04A21F xuất hiện trong certificate do Intermediate-02 phát hành, entry trên CRL Intermediate-01 **không tự áp dụng** cho certificate đó.
+If the same serial 0x04A21F appears in a certificate issued by Intermediate-02, the entry on Intermediate-01's CRL **does not automatically apply** to that certificate.
 
-### 5.4. Khi nào absence khỏi CRL có ý nghĩa?
+### 5.4. When Is Absence from a CRL Meaningful?
 
-CRL không có một entry **good** cho từng certificate. Validator thường suy ra certificate không bị liệt kê trong một CRL hợp lệ, đầy đủ và bao phủ certificate tại thời điểm đó.
+A CRL has no individual **good** entry per certificate. A validator typically infers a certificate is not listed in a valid, complete CRL covering that certificate at that time.
 
-Chỉ có thể dựa vào sự vắng mặt khi:
+Absence can only be relied upon when:
 
-- Đúng issuer hoặc indirect issuer mapping.
-- Đúng distribution point và scope.
-- CRL là complete/base hoặc đã ghép delta đúng.
-- CRL còn mới và chữ ký/extension hợp lệ.
-- Reason coverage đủ theo policy.
+- Exact issuer or indirect issuer mapping matches.
+- Exact distribution point and scope match.
+- The CRL is complete/base or has properly merged deltas.
+- The CRL is fresh and signatures/extensions are valid.
+- Reason coverage is sufficient per policy.
 
-Nếu CRL chỉ là một partition không bao phủ certificate, **không thấy serial không có nghĩa certificate good**.
+If a CRL is merely a partition that does not cover the certificate, **not seeing the serial does not mean the certificate is good**.
 
-## 6. Các loại CRL
+## 6. Types of CRLs
 
 ### 6.1. Complete/Base CRL
 
-**Complete CRL** (thường được gọi là full CRL trong vận hành) công bố các revoked entries thuộc scope của nó tại thời điểm phát hành. Một validator có thể dùng CRL này như trạng thái cơ sở nếu:
+A **Complete CRL** (often called a full CRL in operations) publishes revoked entries within its scope at issuance time. A validator can use this CRL as a baseline state if:
 
-- Đúng issuer và distribution point.
-- Đúng scope/IDP.
-- Chữ ký và freshness hợp lệ.
-- CRL không phải delta cần base CRL khác.
+- Issuer and distribution point match.
+- Scope/IDP matches.
+- Signature and freshness are valid.
+- The CRL is not a delta requiring another base CRL.
 
-Complete CRL có thể lớn khi CA phát hành rất nhiều certificate hoặc giữ revocation entries lâu dài. Client phải tải lại toàn bộ danh sách theo cadence và cache policy.
+Complete CRLs can become large when a CA issues many certificates or retains revocation entries long-term. Clients must re-download the full list per cadence and cache policy.
 
 ### 6.2. Delta CRL
 
-**Delta CRL** chỉ chứa các thay đổi kể từ một base CRL phù hợp. Nó giúp giảm kích thước và lượng dữ liệu truyền khi danh sách lớn, nhưng validator phải kết hợp đúng base và delta.
+A **Delta CRL** contains only changes since an eligible base CRL. It reduces file size and transfer volume when lists are large, yet validators must properly combine the base and delta.
 
 ~~~mermaid
 flowchart TD
@@ -292,39 +292,39 @@ flowchart TD
     V --> Q["Check issuer + serial + scope"]
 ~~~
 
-Các điểm phải kiểm tra:
+Points that must be checked:
 
-1. Delta CRL Indicator xác định **base CRL number** mà delta áp dụng.
-2. Base và delta phải phù hợp về issuer và các scope/IDP semantics.
-3. CRL numbers và thời gian phải được xử lý theo quy tắc versioning, không chọn file chỉ vì tên file mới hơn.
-4. Validator cần giữ base CRL còn phù hợp và áp dụng delta đúng cách.
-5. Nếu delta không có base phù hợp hoặc không thể xác thực, không tự coi delta là complete CRL.
+1. Delta CRL Indicator identifies the **base CRL number** to which the delta applies.
+2. Base and delta must match on issuer and scope/IDP semantics.
+3. CRL numbers and timestamps must be processed by versioning rules, never picking files simply because a filename looks newer.
+4. Validator must retain the applicable base CRL and apply the delta properly.
+5. If a delta lacks a matching base or cannot be validated, never treat the delta as a complete CRL.
 
-Một delta CRL có thể chứa entry mới hoặc cập nhật trạng thái, bao gồm **removeFromCRL** trong trường hợp phù hợp. Không được ghép delta bằng cách nối văn bản hoặc chỉ union tất cả serials.
+A delta CRL can contain new entries or state updates, including **removeFromCRL** where applicable. Never merge deltas by text concatenation or simply taking a union of all serials.
 
 ### 6.3. Indirect CRL
 
-Trong **indirect CRL**, CRL issuer có thể khác issuer của certificate bị liệt kê. CRL entry có thể chứa extension **certificateIssuer** để xác định issuer của certificate entry.
+In an **indirect CRL**, the CRL issuer may differ from the issuer of listed certificates. CRL entries may contain the **certificateIssuer** extension to identify the certificate entry's issuer.
 
-Điều này hữu ích khi một CRL issuer được ủy quyền quản lý revocation cho nhiều CA/issuer. Validator phải:
+This is useful when a designated CRL issuer manages revocation for multiple CAs/issuers. Validators must:
 
-- Xác thực CRL signer và quyền phát hành indirect CRL.
-- Xử lý certificateIssuer theo đúng quy tắc kế thừa entry trong CRL.
-- So khớp certificate issuer + serial, không chỉ serial.
-- Kiểm tra Issuing Distribution Point có chỉ ra indirect CRL theo profile.
+- Authenticate the CRL signer and authority to publish indirect CRLs.
+- Handle certificateIssuer according to entry inheritance rules inside the CRL.
+- Match certificate issuer + serial, not just serial.
+- Check Issuing Distribution Point for indirect CRL indication per profile.
 
-Nếu bỏ qua certificateIssuer, một serial có thể bị gán nhầm cho issuer khác.
+If certificateIssuer is ignored, a serial could be mistakenly attributed to the wrong issuer.
 
-### 6.4. Partitioned CRL và Issuing Distribution Point
+### 6.4. Partitioned CRL and Issuing Distribution Point
 
-CA lớn có thể chia CRL theo:
+Large CAs can partition CRLs by:
 
-- Nhóm certificate/issuer.
-- Phạm vi distribution point.
-- Loại certificate như user, CA hoặc attribute certificate theo profile.
-- Nhóm reason codes được bao phủ.
+- Certificate/issuer groups.
+- Distribution point scope.
+- Certificate type such as user, CA, or attribute certificates per profile.
+- Covered subset of reason codes.
 
-**Issuing Distribution Point (IDP)** giúp xác định scope của CRL, bao gồm một số loại certificate và reason flags. Client cần xác minh CRL thực sự bao phủ certificate đang kiểm tra.
+**Issuing Distribution Point (IDP)** helps identify the CRL's scope, including certain certificate types and reason flags. Clients must verify the CRL actually covers the certificate being checked.
 
 ~~~text
 CRL-Partition-A: certificate class / reason subset A
@@ -332,77 +332,77 @@ CRL-Partition-B: certificate class / reason subset B
 CRL-Partition-C: certificate class / reason subset C
 
 Validator:
-    chọn đúng distribution point
-    kiểm tra IDP và reason coverage
-    không suy diễn absence từ partition không áp dụng
+    select matching distribution point
+    verify IDP and reason coverage
+    do not infer absence from an inapplicable partition
 ~~~
 
-### 6.5. Bảng so sánh
+### 6.5. Comparison Table
 
-| Loại CRL | Nội dung | Ưu điểm | Rủi ro/điều kiện |
+| CRL Type | Contents | Advantages | Risks/Conditions |
 |---|---|---|---|
-| **Complete/Base** | Snapshot entries trong scope | Dễ hiểu, độc lập khi là full CRL hợp lệ | Có thể lớn và tốn bandwidth |
-| **Delta** | Thay đổi kể từ base | Giảm tải truyền và lưu trữ | Phải ghép đúng base, issuer, scope và CRL number |
-| **Indirect** | CRL do issuer khác phát hành cho entries thuộc issuer khác | Hỗ trợ quản trị phân tán | Cần certificateIssuer mapping và authorization |
-| **Partitioned** | Chỉ một phần certificate/reasons | Mở rộng quy mô | Không được coi một partition là toàn bộ trạng thái |
+| **Complete/Base** | Snapshot of entries in scope | Easy to understand, standalone when valid full CRL | Can grow large and consume bandwidth |
+| **Delta** | Changes since base | Reduces transfer and storage overhead | Must properly merge with matching base, issuer, scope, and CRL number |
+| **Indirect** | CRL published by another issuer for entries of different issuers | Supports centralized/delegated governance | Requires certificateIssuer mapping and authorization |
+| **Partitioned** | Only a subset of certificates/reasons | Scales better | Cannot treat one partition as complete status |
 
-## 7. Reason codes và thời điểm thu hồi
+## 7. Reason Codes and Revocation Timestamps
 
-### 7.1. Các reason codes phổ biến
+### 7.1. Common Reason Codes
 
-| Reason code | Ý nghĩa khái quát | Gợi ý xử lý |
+| Reason Code | High-Level Meaning | Handling Guidance |
 |---|---|---|
-| **unspecified** | Không nêu lý do cụ thể | Xử lý theo trạng thái revoked |
-| **keyCompromise** | Private key của subject bị compromise | Sinh keypair mới, revoke certificate, điều tra key exposure |
-| **cACompromise** | Khóa CA bị compromise | Xem xét toàn bộ issuance scope và trust hierarchy |
-| **affiliationChanged** | Thông tin liên kết/tổ chức thay đổi | Cập nhật identity và certificate |
-| **superseded** | Certificate được thay thế | Kiểm tra certificate mới và consumers |
-| **cessationOfOperation** | Hoạt động của subject kết thúc | Deprovision workload/identity |
-| **certificateHold** | Certificate tạm thời bị giữ/treo theo policy | Có thể có xử lý removeFromCRL phù hợp |
-| **privilegeWithdrawn** | Quyền của subject bị rút | Đồng bộ IAM/authorization |
-| **aACompromise** | Attribute authority bị compromise | Đánh giá attribute certificate/trust domain |
+| **unspecified** | No specific reason stated | Handle as revoked status |
+| **keyCompromise** | Subject's private key was compromised | Generate new keypair, revoke certificate, investigate key exposure |
+| **cACompromise** | CA key was compromised | Review entire issuance scope and trust hierarchy |
+| **affiliationChanged** | Affiliation/organizational details changed | Update identity and certificate |
+| **superseded** | Certificate was replaced | Check new certificate and consumers |
+| **cessationOfOperation** | Subject's operations ceased | Deprovision workload/identity |
+| **certificateHold** | Certificate temporarily held/suspended per policy | May support removeFromCRL handling where appropriate |
+| **privilegeWithdrawn** | Subject's privileges were withdrawn | Synchronize IAM/authorization |
+| **aACompromise** | Attribute authority was compromised | Assess attribute certificates/trust domain |
 
-Reason code cung cấp ngữ cảnh cho relying party và incident response. Nó **không thay thế trạng thái revoked**; một certificate bị liệt kê trong CRL vẫn cần bị xử lý theo policy ngay cả khi reason là unspecified.
+Reason codes provide context for relying parties and incident response. They **do not replace revoked status**; a certificate listed in a CRL must still be handled per policy even when the reason is unspecified.
 
-### 7.2. revocationDate và invalidityDate
+### 7.2. revocationDate and invalidityDate
 
-- **revocationDate** là thời điểm ghi trong revoked entry, thường phản ánh thời điểm certificate bị revoke trong CRL.
-- **invalidityDate** là entry extension tùy chọn thể hiện thời điểm mà private key/certificate được cho là đã mất hiệu lực hoặc không còn đáng tin; có thể sớm hơn revocationDate.
+- **revocationDate** is the timestamp recorded in the revoked entry, usually reflecting when the certificate was revoked in the CRL.
+- **invalidityDate** is an optional entry extension indicating the time at which the private key/certificate is known or suspected to have become invalid or untrustworthy; it can be earlier than revocationDate.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày 10: Security phát hiện private key có thể đã bị lấy.
-Ngày 03: Forensics tìm được bằng chứng key đã bị copy.
-Ngày 10: CA phát hành CRL với revocationDate.
-invalidityDate có thể phản ánh ngày 03 nếu policy/evidence cho phép.
+Day 10: Security discovers the private key may have been stolen.
+Day 03: Forensics finds evidence the key was copied.
+Day 10: CA publishes CRL with revocationDate.
+invalidityDate may reflect Day 03 if policy/evidence allows.
 ~~~
 
-Khi đánh giá chữ ký số lịch sử, không được chỉ nhìn revocationDate rồi kết luận mọi chữ ký trước ngày đó đều đáng tin. Cần xét invalidity evidence, trusted timestamp và policy validation tại thời điểm ký.
+When evaluating historical digital signatures, do not look solely at revocationDate and conclude every signature prior to that date is trustworthy. Consider invalidity evidence, trusted timestamps, and validation policies at signing time.
 
-### 7.3. removeFromCRL không phải nút undo chung
+### 7.3. removeFromCRL Is Not a General Undo Button
 
-**removeFromCRL** là một reason code đặc biệt trong CRL entry, thường dùng trong xử lý delta CRL để biểu thị một certificate được loại khỏi CRL theo semantics thích hợp, ví dụ certificate từng ở trạng thái **certificateHold** và được gỡ hold.
+**removeFromCRL** is a special reason code in CRL entries, commonly used in delta CRL processing to indicate a certificate is removed from the CRL under appropriate semantics—for example, a certificate previously in **certificateHold** status whose hold was lifted.
 
-Không diễn giải removeFromCRL là:
+Do not interpret removeFromCRL as:
 
-- Một cách xóa mọi revocation vĩnh viễn.
-- Cách đảo ngược keyCompromise hoặc cACompromise tùy ý.
-- Bằng chứng certificate tự động được tin lại mà không cần path/status validation.
+- A way to permanently erase any revocation.
+- A way to arbitrarily reverse keyCompromise or cACompromise.
+- Proof a certificate is automatically trusted again without path/status validation.
 
-Việc gỡ hold phải được CA thực hiện đúng quy trình và relying party phải xử lý base/delta CRL theo chuẩn. Certificate đã bị revoke vì private key compromise thường cần **keypair/certificate mới**, không nên tái sử dụng material bị lộ.
+Un-holding must be executed by the CA following proper procedures, and relying parties must process base/delta CRLs per standard. A certificate revoked due to private key compromise normally requires a **new keypair/certificate**; exposed material must not be reused.
 
-### 7.4. Reason flags và scope
+### 7.4. Reason Flags and Scope
 
-CRL distribution point có thể chỉ ra một tập reason flags được bao phủ. Nếu một CRL chỉ bao phủ một phần reasons, việc không tìm thấy serial không chứng minh certificate không bị revoke vì lý do thuộc phần còn lại.
+A CRL distribution point may indicate a subset of covered reason flags. If a CRL covers only a subset of reasons, failing to find a serial does not prove the certificate was not revoked for a reason outside that subset.
 
-Validator phải tính **coverage** từ distribution points, IDP và reason flags theo quy tắc X.509/PKIX. Đây là một lý do không nên tự viết CRL validator bằng thao tác parse serial đơn giản.
+Validators must compute **coverage** from distribution points, IDP, and reason flags under X.509/PKIX rules. This is another reason not to write custom CRL validators using simple serial-parsing logic.
 
-## 8. CRL publication, freshness và cache
+## 8. CRL Publication, Freshness, and Caching
 
-### 8.1. CA revoke không đồng nghĩa mọi client biết ngay
+### 8.1. CA Revocation Does Not Mean Immediate Client Awareness
 
-Một lifecycle điển hình:
+A typical lifecycle:
 
 ~~~mermaid
 sequenceDiagram
@@ -421,115 +421,115 @@ sequenceDiagram
     V-->>V: Reject certificate if listed
 ~~~
 
-Các mốc thời gian khác nhau:
+Distinct timeline milestones:
 
-1. **T_detected:** phát hiện compromise.
-2. **T_CA_recorded:** CA ghi nhận revocation.
-3. **T_CRL_published:** CRL mới được publish.
-4. **T_cache_updated:** CDN/proxy/cache nhận CRL mới.
-5. **T_client_refreshed:** relying party tải hoặc cập nhật CRL.
-6. **T_effective_rejection:** client thực tế từ chối certificate.
+1. **T_detected:** compromise detected.
+2. **T_CA_recorded:** CA records revocation.
+3. **T_CRL_published:** new CRL is published.
+4. **T_cache_updated:** CDN/proxy/cache receives new CRL.
+5. **T_client_refreshed:** relying party downloads or refreshes CRL.
+6. **T_effective_rejection:** client actually rejects the certificate.
 
-Incident response phải theo dõi **effective rejection**, không chỉ trạng thái trong CA database.
+Incident response must track **effective rejection**, not just status in the CA database.
 
-### 8.2. thisUpdate và nextUpdate
+### 8.2. thisUpdate and nextUpdate
 
-- **thisUpdate:** thời điểm CRL hiện tại được phát hành/cho biết trạng thái.
-- **nextUpdate:** thời điểm dự kiến có bản CRL tiếp theo.
+- **thisUpdate:** timestamp when the current CRL was issued/reflects status.
+- **nextUpdate:** expected timestamp for the next CRL edition.
 
-Validator cần áp dụng:
+Validators must enforce:
 
-- Maximum CRL age theo threat model.
-- Clock skew được cho phép.
-- Xử lý nextUpdate không có theo profile/policy.
-- Xử lý thisUpdate ở tương lai.
-- Phát hiện CRL bị replay hoặc cache quá cũ.
+- Maximum CRL age per threat model.
+- Permitted clock skew.
+- Handling absent nextUpdate per profile/policy.
+- Handling thisUpdate in the future.
+- Detecting replayed CRLs or overly stale caches.
 
-Chữ ký hợp lệ không làm một CRL cũ trở nên mới. Một CRL được ký hôm qua có thể không phản ánh certificate bị revoke sáng nay.
+A valid signature does not make an old CRL fresh. A CRL signed yesterday may not reflect a certificate revoked this morning.
 
-### 8.3. CRL number và chống rollback
+### 8.3. CRL Number and Rollback Protection
 
-CRL Number hỗ trợ phân biệt phiên bản CRL. Validator/CRL cache nên chống việc thay một CRL mới bằng một bản cũ hơn trong cùng issuer/scope khi policy và implementation có thể xác định.
+CRL Number helps distinguish CRL versions. Validators/CRL caches should prevent replacing a newer CRL with an older one within the same issuer/scope when policy and implementation allow detection.
 
-Không so CRL number giữa các issuer khác nhau như một bộ đếm toàn cục. Không so file modification time hoặc tên file để xác định bản CRL mới.
+Do not compare CRL numbers across different issuers as a global counter. Do not compare file modification times or filenames to determine which CRL is newer.
 
-### 8.4. Cache và refresh
+### 8.4. Caching and Refreshing
 
-Cache giúp giảm bandwidth và latency, đặc biệt khi CRL lớn. Nhưng cache policy phải:
+Caching reduces bandwidth and latency, especially for large CRLs. However, cache policies must:
 
-- Tôn trọng thisUpdate/nextUpdate và max-age.
-- Refresh trước khi CRL hết hạn.
-- Không dùng stale CRL vô hạn khi endpoint lỗi.
-- Phân biệt lỗi fetch với trạng thái revoked.
-- Có giới hạn dung lượng và kiểm soát cache poisoning.
-- Ghi metric cho age, refresh failures và CRL version.
+- Respect thisUpdate/nextUpdate and max-age.
+- Refresh before the CRL expires.
+- Never serve stale CRLs indefinitely when endpoints fail.
+- Distinguish fetch errors from revoked status.
+- Enforce size limits and cache poisoning protections.
+- Emit metrics for age, refresh failures, and CRL version.
 
-### 8.5. Fail-open và fail-closed
+### 8.5. Fail-Open and Fail-Closed
 
-| Tình huống | Fail-closed | Fail-open/soft-fail có kiểm soát |
+| Scenario | Fail-Closed | Controlled Fail-Open/Soft-Fail |
 |---|---|---|
-| CRL mới và hợp lệ, serial không bị liệt kê | Có thể tiếp tục nếu các kiểm tra khác pass | Tương tự |
-| CRL mới và serial bị liệt kê | **Từ chối** | **Vẫn phải từ chối** |
-| CRL hết hạn hoặc stale | Từ chối nếu không có nguồn hợp lệ khác | Có thể tạm chấp nhận theo policy risk |
-| CRL endpoint timeout | Từ chối hoặc fallback hợp lệ | Có thể tạm chấp nhận với cảnh báo/giới hạn |
-| CRL signature sai | Từ chối | Không được coi response không xác thực là good |
-| CRL scope không bao phủ certificate | Không suy ra good; lấy nguồn đúng hoặc từ chối | Không suy ra good; soft-fail không chữa scope mismatch |
+| CRL fresh and valid, serial not listed | May proceed if other checks pass | Same |
+| CRL fresh and serial listed | **Reject** | **Must still reject** |
+| CRL expired or stale | Reject if no other valid source | May temporarily allow per risk policy |
+| CRL endpoint timeout | Reject or valid fallback | May temporarily allow with alerts/limits |
+| Invalid CRL signature | Reject | Must never treat unauthenticated response as good |
+| CRL scope does not cover certificate | Do not infer good; fetch right source or reject | Do not infer good; soft-fail does not cure scope mismatch |
 
-**Soft-fail chỉ có thể áp dụng cho một số lỗi xác định trạng thái theo policy**, không override explicit revoked, signature invalid hoặc issuer mismatch. Với mTLS/KMS/admin endpoints nhạy cảm, cân nhắc fail-closed cùng HA, cache mới và short-lived certificates.
+**Soft-fail may only apply to certain status-determination failures per policy**, never overriding explicit revoked, invalid signature, or issuer mismatch. For sensitive mTLS/KMS/admin endpoints, consider fail-closed paired with HA, fresh caches, and short-lived certificates.
 
-### 8.6. CRL không phải cơ chế realtime tuyệt đối
+### 8.6. CRL Is Not Strictly Real-Time
 
-CRL thường được phát hành theo lịch hoặc sau sự kiện, không nhất thiết thay đổi tức thì ở mọi client. Với yêu cầu kiểm tra trạng thái nhanh theo từng certificate, OCSP có thể phù hợp hơn; tuy vậy OCSP cũng có cache, freshness và outage trade-offs. Short-lived certificates có thể giảm một phần nhu cầu revocation nhưng không thay thế incident response.
+CRLs are typically published on a schedule or event-driven basis and do not update instantaneously across all clients. Where rapid per-certificate checking is needed, OCSP may fit better; nevertheless OCSP carries its own cache, freshness, and outage trade-offs. Short-lived certificates can reduce part of the revocation burden yet do not replace incident response.
 
-## 9. CRL so với OCSP và các cơ chế khác
+## 9. CRL vs. OCSP and Other Mechanisms
 
-| Tiêu chí | CRL | OCSP | Trust store / distrust | Short-lived certificate |
+| Criterion | CRL | OCSP | Trust Store / Distrust | Short-Lived Certificate |
 |---|---|---|---|---|
-| Dữ liệu | Danh sách revoked trong scope | Trạng thái cho certificate cụ thể | Trust anchor/policy được cài | Thời hạn ngắn |
-| Cách lấy | Download/cache CRL | Query responder hoặc stapled response | Kênh cập nhật cấu hình/OS/app | Issuance và renewal |
+| Data | List of revoked entries in scope | Status for specific certificate | Installed trust anchors/policies | Short validity window |
+| Retrieval | Download/cache CRL | Query responder or stapled response | Config/OS/app update channel | Issuance and renewal |
 | Freshness | thisUpdate/nextUpdate, CRL number | thisUpdate/nextUpdate/producedAt | Version/update cadence | notAfter/clock |
-| Privacy | Client tải danh sách; ít lộ query cụ thể hơn OCSP trực tiếp | Query có thể tiết lộ certificate client đang kiểm tra | Phụ thuộc update channel | Không phải status query |
-| Scale | CRL lớn có thể tốn bandwidth/storage | Nhiều request responder | Trust-store distribution rộng | Nhiều issuance/renewal |
-| Outage | Cache/fallback hoặc fail policy | Responder availability/cache/stapling | Update channel outage | CA/renewal outage |
-| Root compromise | Không tự loại trust anchor | Không tự loại trust anchor | Cần distrust root | Không giải quyết root compromise |
+| Privacy | Client downloads list; leaks less about specific queries than direct OCSP | Queries can reveal which certificate client checks | Depends on update channel | Not a status query |
+| Scale | Large CRLs can consume bandwidth/storage | High request volume on responder | Broad trust-store distribution | High issuance/renewal volume |
+| Outage | Cache/fallback or fail policy | Responder availability/cache/stapling | Update channel outage | CA/renewal outage |
+| Root compromise | Does not auto-remove trust anchor | Does not auto-remove trust anchor | Requires distrusting root | Does not solve root compromise |
 
-### 9.1. CRL không có trạng thái good riêng cho từng certificate
+### 9.1. CRLs Have No Individual Good Entry per Certificate
 
-OCSP response có trạng thái **good/revoked/unknown**. CRL là danh sách; validator kiểm tra certificate có entry trong CRL đúng scope hay không. Nếu không có entry, chỉ được suy ra không bị liệt kê khi CRL đầy đủ và bao phủ certificate tại thời điểm hợp lệ.
+An OCSP response has explicit **good/revoked/unknown** statuses. A CRL is a list; the validator checks whether the certificate has an entry in a properly scoped CRL. If no entry exists, absence can only be inferred as unlisted when the CRL is complete and covers the certificate at a valid time.
 
-### 9.2. CRL và OCSP có thể cùng tồn tại
+### 9.2. CRL and OCSP Can Coexist
 
-Một relying party có thể ưu tiên OCSP, dùng CRL fallback, hoặc ưu tiên CRL tùy policy/provider. Nhưng không nên tùy tiện trộn dữ liệu nếu:
+A relying party may prefer OCSP with CRL fallback, or prefer CRL depending on policy/provider. However, do not arbitrarily mix data if:
 
-- Issuer/scope không khớp.
-- Status evidence có freshness khác nhau.
-- Một nguồn báo revoked và nguồn kia vẫn cache good cũ.
-- Provider có quy tắc precedence/fallback riêng.
+- Issuer/scope do not match.
+- Status evidence differs in freshness.
+- One source reports revoked while another still caches an old good status.
+- The provider has explicit precedence/fallback rules.
 
-Với security incident, **evidence revoked đáng tin** phải được xử lý theo policy; không dùng một cache cũ để phủ nhận trạng thái mới.
+During a security incident, **trustworthy revoked evidence** must be enforced per policy; never use an old cache to override newer status.
 
-### 9.3. Root CA và trust anchors
+### 9.3. Root CAs and Trust Anchors
 
-Root CA thường được cấu hình như **trust anchor** ngoài certificate path cần validate. Việc thu hồi root certificate theo CRL không tự động loại root khỏi trust store của tất cả client. Khi root private key bị compromise hoặc root cần distrust, cần **trust-store update/emergency distrust** qua kênh quản trị phù hợp.
+Root CAs are typically configured as **trust anchors** outside the certificate path being validated. Revoking a root certificate via CRL does not automatically remove the root from all clients' trust stores. When a root private key is compromised or needs distrust, **trust-store updates/emergency distrust** via an appropriate administrative channel are required.
 
-## 10. Java 17: Kiểm tra CRL bằng PKIXRevocationChecker
+## 10. Java 17: Checking CRLs with PKIXRevocationChecker
 
-### 10.1. Vì sao không chỉ parse CRL rồi tìm serial?
+### 10.1. Why Not Just Parse the CRL and Search Serials?
 
-Đoạn code tự parse serial và gọi hàm contains có thể bỏ sót:
+Code that manually parses serials and calls `contains` can miss:
 
-- Chữ ký CRL và quyền của CRL signer.
-- Issuer mapping và indirect CRL.
-- Issuing Distribution Point và reason coverage.
-- Base/delta CRL relationship.
-- Freshness, CRL number và critical extensions.
-- Certificate path và trust anchor.
+- CRL signature and CRL signer authorization.
+- Issuer mapping and indirect CRLs.
+- Issuing Distribution Point and reason coverage.
+- Base/delta CRL relationships.
+- Freshness, CRL number, and critical extensions.
+- Certificate path and trust anchors.
 
-Vì vậy, nên dùng **PKIX CertPathValidator** và **PKIXRevocationChecker** từ JCA/JDK, hoặc một validator được duy trì có semantics tương đương. Nếu tự xây parser, cần triển khai đầy đủ các quy tắc X.509/PKIX và kiểm thử kỹ.
+Therefore, use **PKIX CertPathValidator** and **PKIXRevocationChecker** from JCA/JDK, or a maintained validator with equivalent semantics. If building a custom parser, implement full X.509/PKIX rules and test thoroughly.
 
-### 10.2. Ví dụ PKIX với CRL trong CertStore
+### 10.2. PKIX Example with CRLs in CertStore
 
-Ví dụ dưới đây nhận một CertPath đã được xây theo thứ tự leaf tới intermediate, trust anchors đã được phê duyệt, CRLs đã được lấy từ nguồn tin cậy và certificate của issuer/delegated CRL signer cần thiết. Nó yêu cầu **ưu tiên CRL và không fallback sang OCSP**; không bật SOFT_FAIL.
+The example below accepts a CertPath already ordered leaf-to-intermediate, approved trust anchors, CRLs retrieved from a trusted source, and required issuer/delegated CRL signer certificates. It enforces **preferring CRLs with no fallback to OCSP**; SOFT_FAIL is not enabled.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -571,8 +571,8 @@ public final class CrlPkixValidation {
                     "Missing PKIX validation input");
         }
 
-        // CertStore chỉ chứa certificate/CRL đã lấy từ nguồn
-        // được kiểm soát. Không nhận material tùy ý từ caller.
+        // CertStore holds only certificates/CRLs obtained from
+        // controlled sources. Do not accept arbitrary material from callers.
         List<Object> material = new ArrayList<>();
         material.addAll(issuerAndSignerCertificates);
         material.addAll(trustedCrls);
@@ -586,7 +586,7 @@ public final class CrlPkixValidation {
         parameters.setDate(validationTime);
         parameters.addCertStore(store);
 
-        // Dùng checker được cấu hình tường minh bên dưới.
+        // Use the checker explicitly configured below.
         parameters.setRevocationEnabled(false);
 
         CertPathValidator validator =
@@ -594,9 +594,9 @@ public final class CrlPkixValidation {
         PKIXRevocationChecker checker =
                 (PKIXRevocationChecker) validator.getRevocationChecker();
 
-        // CRL là nguồn ưu tiên; không fallback sang OCSP.
-        // Không bật SOFT_FAIL: thiếu CRL phù hợp phải được xử lý
-        // theo hard-fail policy của validator.
+        // Prefer CRL; do not fall back to OCSP.
+        // Do not enable SOFT_FAIL: missing eligible CRL must be handled
+        // under the validator's hard-fail policy.
         checker.setOptions(EnumSet.of(
                 PKIXRevocationChecker.Option.PREFER_CRLS,
                 PKIXRevocationChecker.Option.NO_FALLBACK));
@@ -609,11 +609,11 @@ public final class CrlPkixValidation {
 }
 ~~~
 
-Lưu thành **CrlPkixValidation.java**. Đây là helper tích hợp; caller phải cung cấp **CertPath, trust anchors và CRL materials** đã được lấy từ inventory/PKI theo cách tin cậy. Code không tự tải CDP và không tự xây trust anchor từ certificate do peer gửi.
+Save as **CrlPkixValidation.java**. This is an integration helper; callers must supply **CertPath, trust anchors, and CRL materials** fetched reliably from inventory/PKI. The code does not auto-fetch CDPs and does not build trust anchors from peer-sent certificates.
 
-### 10.3. Cách tạo CRL từ file trong môi trường kiểm thử
+### 10.3. Loading a CRL from File in a Test Environment
 
-Đoạn helper ngắn dưới đây đọc một CRL DER/PEM được cấp trong test fixture:
+The short helper below reads a DER/PEM CRL supplied in a test fixture:
 
 ~~~java
 import java.io.InputStream;
@@ -631,56 +631,56 @@ static X509CRL loadTestCrl(Path path) throws Exception {
 }
 ~~~
 
-Việc parse thành X509CRL **không xác minh trust, signer authorization, freshness hay scope**. Hãy đưa CRL vào PKIX validation với chain/trust anchors và certificate signer phù hợp. Không lấy file CRL từ một URL tùy ý rồi tự coi là trusted.
+Parsing into X509CRL **does not verify trust, signer authorization, freshness, or scope**. Pass the CRL into PKIX validation alongside appropriate chain/trust anchors and signer certificates. Never fetch a CRL file from an arbitrary URL and treat it as trusted.
 
-### 10.4. Các option quan trọng
+### 10.4. Important Options
 
-| Option | Ý nghĩa | Khi sử dụng |
+| Option | Meaning | When to Use |
 |---|---|---|
-| **PREFER_CRLS** | Ưu tiên CRL thay vì OCSP | Khi policy yêu cầu CRL là nguồn ưu tiên |
-| **NO_FALLBACK** | Không chuyển sang cơ chế khác nếu cơ chế ưu tiên không thực hiện được | Khi cần CRL-only/hard-fail theo thiết kế |
-| **SOFT_FAIL** | Cho phép bỏ qua một số lỗi không xác định revocation status theo semantics checker | Chỉ khi có risk acceptance rõ; không override explicit revoked |
-| **ONLY_END_ENTITY** | Chỉ kiểm tra end-entity certificate | Chỉ khi policy chấp nhận không kiểm tra revocation của CA certificates |
+| **PREFER_CRLS** | Prefer CRL over OCSP | When policy mandates CRL as primary source |
+| **NO_FALLBACK** | Do not switch to another mechanism if primary fails | When CRL-only/hard-fail is required by design |
+| **SOFT_FAIL** | Allow ignoring certain failures to determine revocation status per checker semantics | Only with explicit risk acceptance; does not override explicit revoked |
+| **ONLY_END_ENTITY** | Check only the end-entity certificate | Only when policy accepts skipping revocation checks on CA certificates |
 
-Không bật **ONLY_END_ENTITY** theo mặc định trong môi trường mà Intermediate CA compromise là threat quan trọng. Cần xác định path certificates nào phải được kiểm tra revocation theo profile.
+Do not enable **ONLY_END_ENTITY** by default in environments where Intermediate CA compromise is a material threat. Define which path certificates require revocation checking per profile.
 
-### 10.5. CRL retrieval và Java runtime
+### 10.5. CRL Retrieval and the Java Runtime
 
-Ví dụ CertStore ở trên dùng **CRLs được cung cấp tường minh**; đây là cách dễ kiểm soát trong test và các hệ thống có CRL distribution service riêng.
+The CertStore example above uses **explicitly supplied CRLs**, which is straightforward to control in tests and systems with a dedicated CRL distribution service.
 
-Nếu muốn Java tự truy xuất CRL từ CDP, cần kiểm tra cấu hình/runtime/provider. Một số JDK có thuộc tính hệ thống **com.sun.security.enableCRLDP** để bật CRL Distribution Point support. Không giả định mọi runtime, provider hoặc container image đều bật giống nhau; phải cấu hình sớm, kiểm tra outbound network, timeout và integration tests.
+If you want Java to automatically fetch CRLs from CDPs, inspect runtime/provider configuration. Some JDKs have the system property **com.sun.security.enableCRLDP** to enable CRL Distribution Point support. Do not assume every runtime, provider, or container image enables this identically; configure early, check outbound networking, timeouts, and integration tests.
 
-**Không để việc fetch CRL chặn vô hạn TLS handshake.** Quản lý cache và prefetch ở một service/agent phù hợp nếu hệ thống cần kiểm soát latency.
+**Never allow CRL fetching to block TLS handshakes indefinitely.** Manage caching and prefetching in an appropriate service/agent if latency must be controlled.
 
-### 10.6. PKIX validation không phải hostname validation
+### 10.6. PKIX Validation Is Not Hostname Validation
 
-PKIX path validation kiểm tra chain/trust và các constraints theo PKIX. Với TLS client, vẫn phải kiểm tra **expected hostname/SAN** bằng endpoint identification trong JSSE hoặc TLS stack.
+PKIX path validation verifies chain/trust and constraints per PKIX. For TLS clients, you must still verify **expected hostname/SAN** via endpoint identification in JSSE or the TLS stack.
 
-Ngoài ra, certificate hợp lệ không tự cấp quyền nghiệp vụ. Ứng dụng vẫn phải kiểm tra **workload identity, tenant, record authorization và KMS grants** trước khi trả dữ liệu hoặc thực hiện Sign/Decrypt.
+Furthermore, a valid certificate does not automatically grant business permissions. Applications must still check **workload identity, tenant, record authorization, and KMS grants** before returning data or executing Sign/Decrypt.
 
-### 10.7. Giới hạn của ví dụ Java
+### 10.7. Limitations of the Java Example
 
-1. Không tự tạo CertPath; path phải được xây đúng và trust anchors phải đến từ cấu hình tin cậy.
-2. Không tự fetch CRL từ CDP; caller cung cấp CRLs và signer certificates.
-3. Không triển khai delta/indirect CRL parser; việc xử lý phụ thuộc PKIX provider.
-4. Không tự cấu hình TLS hostname verification.
-5. Không chứng minh OCSP/CRL endpoint availability trong production.
-6. Không tự quản lý cache/freshness ngoài các kiểm tra provider thực hiện.
-7. Không thay thế kiểm thử với CA/CRL thật, certificates đã revoke và từng TLS client.
+1. Does not build CertPath itself; paths must be constructed properly and trust anchors must come from trusted config.
+2. Does not fetch CRLs from CDPs; caller supplies CRLs and signer certificates.
+3. Does not implement a custom delta/indirect CRL parser; handling depends on the PKIX provider.
+4. Does not configure TLS hostname verification itself.
+5. Does not prove OCSP/CRL endpoint availability in production.
+6. Does not manage caching/freshness beyond checks performed by the provider.
+7. Does not replace testing against real CAs/CRLs, revoked certificates, and each TLS client.
 
-## 11. Runbook CA revoke và publish CRL
+## 11. Runbook: CA Revocation and CRL Publication
 
-### 11.1. Trước khi revoke
+### 11.1. Before Revoking
 
-1. Xác định **issuer, serial, certificate fingerprint, subject/SAN và key purpose**.
-2. Xác nhận reason phù hợp: keyCompromise, cACompromise, superseded hoặc reason khác.
-3. Nếu có key compromise, xác định **thời điểm nghi lộ** và evidence cho invalidityDate.
-4. Xác định certificate là leaf, Intermediate CA hay loại khác; phân tích blast radius.
-5. Xác định CRL issuer, CDP, distribution point, base/delta policy và relying parties.
-6. Kiểm tra CA signing key/CRL signing key còn an toàn; nếu signer compromise, quy trình phải escalated.
-7. Xác định clients nào cần hard-fail và clients nào có controlled fallback.
+1. Identify **issuer, serial, certificate fingerprint, subject/SAN, and key purpose**.
+2. Confirm appropriate reason: keyCompromise, cACompromise, superseded, or another reason.
+3. If key compromise occurred, determine **suspected exposure time** and evidence for invalidityDate.
+4. Determine whether certificate is leaf, Intermediate CA, or another type; analyze blast radius.
+5. Identify CRL issuer, CDP, distribution point, base/delta policy, and relying parties.
+6. Verify CA signing key/CRL signing key remains secure; if the signer is compromised, escalate immediately.
+7. Identify which clients require hard-fail and which have controlled fallback.
 
-### 11.2. Revoke và publish
+### 11.2. Revoke and Publish
 
 ~~~text
 T0: Incident/RA validates revocation request.
@@ -694,131 +694,131 @@ T7: Test relying parties reject the revoked certificate.
 T8: Record effective rejection time and evidence.
 ~~~
 
-### 11.3. Kiểm tra sau publish
+### 11.3. Post-Publication Checks
 
-- Download CRL từ từng CDP/region được công bố.
-- Kiểm tra issuer, signature algorithm, signature, AKI, CRL number.
-- Kiểm tra thisUpdate/nextUpdate và IDP/scope.
-- Xác nhận serial xuất hiện đúng issuer context và reason.
-- Nếu delta CRL, xác nhận base CRL number và kết quả merge.
-- Kiểm tra cache/CDN không tiếp tục trả bản stale.
-- Kiểm thử certificate revoked trên Java, gateway, service mesh và clients trọng yếu.
-- Ghi nhận thời gian từ CA update đến effective client rejection.
+- Download the CRL from each published CDP/region.
+- Verify issuer, signature algorithm, signature, AKI, and CRL number.
+- Verify thisUpdate/nextUpdate and IDP/scope.
+- Confirm the serial appears under the exact issuer context and reason.
+- If delta CRL, confirm base CRL number and merge result.
+- Confirm caches/CDNs do not continue returning stale editions.
+- Test the revoked certificate on Java, gateways, service meshes, and critical clients.
+- Record elapsed time from CA update to effective client rejection.
 
-### 11.4. Khi CRL publish thất bại
+### 11.4. When CRL Publication Fails
 
-1. Giữ trạng thái incident; không báo relying parties đã được bảo vệ.
-2. Xác định lỗi CA signer, HSM, CRL generation, publication endpoint hay replication.
-3. Nếu policy cho phép, dùng alternate CRL publication path đã được kiểm thử.
-4. Với high-risk service, kích hoạt denylist/emergency distrust hoặc chặn identity ở gateway/IAM theo kế hoạch.
-5. Không tạo CRL tự ký bằng key không được ủy quyền.
-6. Khôi phục publication, verify CRL và chạy lại negative tests.
-7. Ghi rõ client nào chưa nhận được status mới và owner xử lý.
+1. Keep the incident open; do not report relying parties as protected.
+2. Diagnose whether failure is in CA signer, HSM, CRL generation, publication endpoint, or replication.
+3. If policy allows, use a tested alternate CRL publication path.
+4. For high-risk services, activate denylist/emergency distrust or block the identity at gateway/IAM per plan.
+5. Never generate a self-signed CRL using an unauthorized key.
+6. Restore publication, verify the CRL, and rerun negative tests.
+7. Document which clients have not received updated status and assign remediation owners.
 
-## 12. Threat model: Lỗi thường gặp khi dùng CRL
+## 12. Threat Model: Common Mistakes When Using CRLs
 
-| Nguy cơ | Hậu quả | Kiểm soát |
+| Risk | Consequence | Control |
 |---|---|---|
-| **Chỉ tìm serial, bỏ qua issuer** | Revocation áp nhầm certificate | So issuer + serial và indirect mapping |
-| **Dùng CRL sai scope/partition** | Không phát hiện certificate bị revoke | Kiểm tra CDP, IDP và reason coverage |
-| **Chấp nhận stale CRL** | Client tiếp tục tin certificate đã revoke sau lần publish cũ | Freshness/max-age và refresh monitoring |
-| **Không verify CRL signature** | Attacker sửa danh sách hoặc chèn entry giả | PKIX CRL signer validation |
-| **Không kiểm tra cRLSign authorization** | Tin signer không có quyền ký CRL | Validate signer certificate và KeyUsage |
-| **Bỏ qua AKI/issuer binding** | Nhầm CRL signer/key | Kiểm tra authority identity |
-| **Dùng delta CRL không có base** | Trạng thái hiệu lực không chính xác | Validate base number và scope |
-| **Union mọi delta serials** | Xử lý sai removeFromCRL và update semantics | Dùng PKIX implementation đúng chuẩn |
-| **Bỏ qua certificateIssuer trong indirect CRL** | Gán serial sai issuer | Hỗ trợ indirect CRL đúng profile |
-| **Không hiểu reason flags** | Suy ra good từ partition thiếu coverage | Kiểm tra reason coverage |
-| **CRL endpoint timeout không có policy** | Outage hoặc soft-fail ngoài ý muốn | Timeout, fallback và fail policy |
-| **CRL URL gây SSRF** | Validator truy cập endpoint nội bộ nguy hiểm | Scheme/host allowlist, egress controls |
-| **CRL quá lớn không giới hạn** | Memory/CPU exhaustion | Response size limits, cache, streaming/provider controls |
-| **CRL rollback** | Client nhận bản cũ hơn | CRL Number/version and cache anti-rollback |
-| **CA CRL signing key bị lộ** | Attacker có thể tạo CRL giả | HSM, separate cRLSign key, revoke/replace signer |
-| **Root CA compromise chỉ xử lý bằng CRL** | Root vẫn nằm trong trust anchors | Out-of-band distrust/trust-store update |
-| **Tin absence trong CRL partial** | Certificate bị revoke không được phát hiện | Complete scope coverage |
-| **Không test actual TLS stack** | Client âm thầm không enforce CRL | Negative handshake tests |
-| **Không terminate sessions** | Kết nối cũ tiếp tục sau revoke | Session/channel invalidation |
-| **CRL log chứa secret** | Lộ private key/credentials khi debug | Metadata-only logging |
+| **Searching serial only, ignoring issuer** | Revocation applied to wrong certificate | Match issuer + serial and indirect mapping |
+| **Using CRL with wrong scope/partition** | Failing to detect revoked certificate | Check CDP, IDP, and reason coverage |
+| **Accepting stale CRL** | Clients keep trusting revoked certificate after old publication | Freshness/max-age and refresh monitoring |
+| **Not verifying CRL signature** | Attacker modifies list or injects fake entries | PKIX CRL signer validation |
+| **Not checking cRLSign authorization** | Trusting a signer lacking CRL signing authority | Validate signer certificate and KeyUsage |
+| **Ignoring AKI/issuer binding** | Confusing CRL signer/key | Verify authority identity |
+| **Using delta CRL without base** | Effective status is inaccurate | Validate base number and scope |
+| **Unioning all delta serials** | Mishandles removeFromCRL and update semantics | Use compliant PKIX implementation |
+| **Ignoring certificateIssuer in indirect CRL** | Attributes serial to wrong issuer | Support indirect CRL per profile |
+| **Misunderstanding reason flags** | Infers good from partition lacking full coverage | Check reason coverage |
+| **CRL endpoint timeout without policy** | Outages or unintended soft-fail | Timeouts, fallbacks, and fail policy |
+| **CRL URL causing SSRF** | Validator accesses dangerous internal endpoints | Scheme/host allowlist, egress controls |
+| **Unbounded oversized CRL** | Memory/CPU exhaustion | Response size limits, cache, streaming/provider controls |
+| **CRL rollback** | Clients accept older edition | CRL Number/version and cache anti-rollback |
+| **CA CRL signing key exposed** | Attacker can forge CRLs | HSM, separate cRLSign key, revoke/replace signer |
+| **Handling Root CA compromise only with CRL** | Root remains in trust anchors | Out-of-band distrust/trust-store update |
+| **Trusting absence in partial CRL** | Revoked certificate goes undetected | Complete scope coverage |
+| **Not testing actual TLS stack** | Clients silently fail to enforce CRL | Negative handshake tests |
+| **Not terminating active sessions** | Existing connections persist after revocation | Session/channel invalidation |
+| **CRL logs containing secrets** | Exposes private keys/credentials during debug | Metadata-only logging |
 
-### 12.1. CRL signer bị compromise
+### 12.1. Compromised CRL Signer
 
-Nếu private key dùng ký CRL bị lộ, attacker có thể tạo CRL giả tùy khả năng và trust của signer:
+If the private key used to sign CRLs is exposed, an attacker can forge CRLs within the signer's capability and trust:
 
-- Bỏ một certificate đã bị revoke khỏi danh sách.
-- Thêm certificate hợp lệ vào danh sách để gây denial of service.
-- Tạo CRL có freshness/number giả trong phạm vi signer.
+- Omit a revoked certificate from the list.
+- Add a valid certificate to the list to cause denial of service.
+- Produce CRLs with forged freshness/numbers within the signer's scope.
 
-Biện pháp:
+Mitigations:
 
-1. Bảo vệ CRL signing key trong HSM hoặc boundary phù hợp.
-2. Hạn chế key usage chỉ cRLSign khi profile cho phép.
-3. Tách quyền quản trị CA và CRL signer.
-4. Theo dõi CRL number, publication source và audit.
-5. Có kế hoạch thay signer certificate/key và phân phối trust/status mới.
+1. Protect CRL signing keys in an HSM or appropriate boundary.
+2. Restrict key usage to cRLSign only when profile allows.
+3. Separate CA administration and CRL signer administration.
+4. Monitor CRL number, publication source, and audits.
+5. Maintain plans to replace the signer certificate/key and distribute updated trust/status.
 
-### 12.2. CRL endpoint không đáng tin
+### 12.2. Untrusted CRL Endpoints
 
-CDP URI nằm trong certificate được CA ký nhưng endpoint có thể bị chiếm, redirect hoặc bị thay DNS. **Chữ ký CRL** vẫn là lớp xác minh nội dung; endpoint HTTPS không thay thế CRL signature verification.
+The CDP URI sits inside a CA-signed certificate, yet the endpoint itself can be hijacked, redirected, or have its DNS altered. The **CRL signature** remains the content verification layer; HTTPS endpoints do not replace CRL signature verification.
 
-Không được coi CRL là hợp lệ chỉ vì tải từ HTTPS. Ngược lại, CRL có chữ ký hợp lệ nhưng quá hạn hoặc sai scope vẫn không đủ để quyết định certificate good.
+Never treat a CRL as valid solely because it was downloaded over HTTPS. Conversely, a CRL with a valid signature that is expired or wrong-scoped is still insufficient to judge a certificate good.
 
-## 13. Kiểm thử CRL
+## 13. Testing CRLs
 
-### 13.1. Ma trận positive/negative
+### 13.1. Positive/Negative Matrix
 
-| Test case | Kết quả kỳ vọng | Mục tiêu |
+| Test Case | Expected Result | Objective |
 |---|---|---|
-| Certificate không bị revoke, CRL complete/fresh/đúng scope | PASS nếu path và identity hợp lệ | Baseline |
-| Serial certificate nằm trong CRL | **DENY** | Revocation enforcement |
-| Serial giống nhưng issuer khác | Không áp nhầm entry | Issuer binding |
-| CRL signature sai | **DENY** | Integrity |
-| CRL signer thiếu cRLSign authorization | **DENY** | Signer authority |
-| CRL hết nextUpdate | **DENY hoặc fallback hợp lệ theo policy** | Freshness |
-| thisUpdate ở tương lai ngoài clock skew | **DENY** | Clock/freshness |
-| CRL Number thấp hơn bản đã chấp nhận | Không rollback cache | Versioning |
-| IDP không bao phủ certificate | Không suy ra good | Scope |
-| Reason flags không đủ coverage | Không suy ra good | Reason coverage |
-| Delta thiếu base phù hợp | **DENY** | Delta semantics |
-| Delta có removeFromCRL cho certificateHold hợp lệ | Áp dụng đúng merge rules | Hold removal |
-| Indirect CRL có certificateIssuer khác | Đối chiếu đúng issuer | Indirect mapping |
-| Critical extension không hỗ trợ | **DENY** | Extension handling |
-| CRL endpoint timeout | Theo fail policy | Availability |
-| CRL response quá lớn | Bị giới hạn/an toàn | DoS resistance |
-| CRL endpoint redirect sang private IP không cho phép | **DENY** | SSRF/egress |
-| CRL mới publish nhưng cache cũ | Refresh hoặc từ chối theo freshness | Propagation |
-| Intermediate CA bị revoke | Path bị ảnh hưởng phải fail | Chain revocation |
-| Root CA bị distrust nhưng còn trong local trust store | Client phải được cập nhật/deny | Trust anchor management |
+| Certificate not revoked, CRL complete/fresh/in-scope | PASS if path and identity valid | Baseline |
+| Certificate serial appears in CRL | **DENY** | Revocation enforcement |
+| Same serial but different issuer | Do not misapply entry | Issuer binding |
+| Invalid CRL signature | **DENY** | Integrity |
+| CRL signer lacks cRLSign authorization | **DENY** | Signer authority |
+| CRL past nextUpdate | **DENY or valid fallback per policy** | Freshness |
+| thisUpdate in future beyond clock skew | **DENY** | Clock/freshness |
+| CRL Number lower than already accepted edition | No cache rollback | Versioning |
+| IDP does not cover certificate | Do not infer good | Scope |
+| Insufficient reason flags coverage | Do not infer good | Reason coverage |
+| Delta missing matching base | **DENY** | Delta semantics |
+| Delta with valid removeFromCRL for certificateHold | Apply merge rules properly | Hold removal |
+| Indirect CRL with different certificateIssuer | Match right issuer | Indirect mapping |
+| Unsupported critical extension | **DENY** | Extension handling |
+| CRL endpoint timeout | Follow fail policy | Availability |
+| Oversized CRL response | Bounded/handled safely | DoS resistance |
+| CRL endpoint redirects to disallowed private IP | **DENY** | SSRF/egress |
+| New CRL published while cache is stale | Refresh or reject per freshness | Propagation |
+| Intermediate CA revoked | Affected paths must fail | Chain revocation |
+| Root CA distrusted yet still in local trust store | Clients must update/deny | Trust anchor management |
 
-### 13.2. Test cho Java PKIX
+### 13.2. Tests for Java PKIX
 
-- CertPath hợp lệ với CRL fresh và certificate không bị revoke.
-- Leaf serial có trong CRL đúng issuer.
-- Intermediate CA serial có trong CRL.
-- CRL signature sai hoặc CRL signer certificate không trusted.
-- CRL không có cRLSign usage theo profile.
-- CRL stale hoặc thiếu CRL cho certificate cần kiểm tra.
-- Delta CRL với base đúng và base sai.
-- Indirect CRL với certificateIssuer mapping.
-- Hostname sai dù PKIX path hợp lệ.
-- CRL endpoint unreachable khi dùng runtime auto-fetch.
+- Valid CertPath with fresh CRL and unrevoked certificate.
+- Leaf serial present in CRL under exact issuer.
+- Intermediate CA serial present in CRL.
+- Invalid CRL signature or untrusted CRL signer certificate.
+- CRL lacking cRLSign usage per profile.
+- Stale CRL or missing CRL for target certificate.
+- Delta CRL with matching base and mismatched base.
+- Indirect CRL with certificateIssuer mapping.
+- Wrong hostname even when PKIX path is valid.
+- Unreachable CRL endpoint when using runtime auto-fetch.
 
-### 13.3. Test hành vi TLS thật
+### 13.3. Testing Real TLS Behavior
 
-Không chỉ test một hàm parser. Cần chạy handshake trên các client stack thực tế:
+Do not test only a parser function. Run handshakes on real client stacks:
 
-- Java 17 JSSE với truststore mặc định và truststore riêng.
-- API gateway/reverse proxy/load balancer.
-- Service mesh sidecars và mTLS workload clients.
-- Mobile/IoT clients nếu nằm trong scope.
-- Clients có cache CRL riêng hoặc CRL fetching bị giới hạn.
+- Java 17 JSSE with default truststore and custom truststore.
+- API gateways/reverse proxies/load balancers.
+- Service mesh sidecars and mTLS workload clients.
+- Mobile/IoT clients if in scope.
+- Clients with dedicated CRL caches or restricted CRL fetching.
 
-Kiểm tra **certificate revoked bị từ chối**, certificate hợp lệ vẫn hoạt động, CRL stale không bị chấp nhận vô hạn và outage có hành vi đúng policy.
+Verify **revoked certificates are rejected**, valid certificates still work, stale CRLs are not accepted indefinitely, and outages behave per policy.
 
-## 14. Case study: Thu hồi certificate mTLS sau khi private key bị lộ
+## 14. Case Study: Revoking an mTLS Certificate After Private Key Exposure
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nền tảng thanh toán sử dụng internal PKI:
+A payment platform uses an internal PKI:
 
 ~~~text
 Internal Root CA
@@ -839,254 +839,254 @@ Runtime:
     KMS-backed signing and wrapping keys
 ~~~
 
-Một developer phát hiện private key của billing-writer có thể đã bị copy từ một debug archive. Certificate còn hạn 60 ngày. Security yêu cầu revoke ngay, nhưng một số service mesh nodes đang dùng CRL cache cũ.
+A developer discovers the `billing-writer` private key may have been copied from a debug archive. The certificate has 60 days remaining. Security requires immediate revocation, yet some service mesh nodes are using stale CRL caches.
 
-### 14.2. Các hành động sai cần tránh
+### 14.2. Wrong Actions to Avoid
 
-- Chỉ xóa file private key khỏi pod hiện tại và cho rằng bản sao cũ đã biến mất.
-- Phát hành certificate mới bằng chính private key đã lộ.
-- Ghi serial vào một file denylist tự tạo nhưng không cập nhật CRL/PKI.
-- Publish CRL mới nhưng không kiểm tra CDN/cache hoặc client behavior.
-- Chỉ test CRL parser, không test mTLS handshake thật.
-- Nghĩ certificate revoke sẽ tự thu hồi KMS grants và tokens đã cấp cho workload.
+- Only deleting the private key file from the current pod and assuming old copies disappeared.
+- Issuing a new certificate using the exact exposed private key.
+- Recording the serial in a custom denylist file without updating the CRL/PKI.
+- Publishing a new CRL without checking CDNs/caches or client behavior.
+- Testing only a CRL parser without testing real mTLS handshakes.
+- Assuming revoking the certificate automatically revokes KMS grants and tokens issued to the workload.
 
-### 14.3. Quy trình xử lý
+### 14.3. Remediation Workflow
 
-**Bước 1 — Xác định certificate.** Ghi issuer, serial, fingerprint, SAN/URI identity, EKU clientAuth, validity, CDP và service instances dùng certificate.
+**Step 1 — Identify the certificate.** Record issuer, serial, fingerprint, SAN/URI identity, EKU clientAuth, validity, CDP, and service instances using the certificate.
 
-**Bước 2 — Contain.** Cô lập workload/pod nghi bị lộ, bảo toàn debug archive làm evidence, thu hồi credential và sessions liên quan theo incident scope.
+**Step 2 — Contain.** Isolate the suspected compromised workload/pod, preserve the debug archive as evidence, and revoke related credentials and sessions per incident scope.
 
-**Bước 3 — Tạo keypair mới.** Sinh private key mới trong boundary được phê duyệt, tạo CSR, CA xác minh workload identity và issue certificate mới. Không reuse key đã nghi lộ.
+**Step 3 — Generate new keypair.** Generate a new private key inside an approved boundary, create a CSR, have the CA verify workload identity, and issue a new certificate. Never reuse the suspected exposed key.
 
-**Bước 4 — Revoke certificate cũ.** CA ghi nhận issuer + serial, reason keyCompromise nếu phù hợp, và invalidityDate nếu có evidence đủ tin cậy.
+**Step 4 — Revoke old certificate.** CA records issuer + serial, reason keyCompromise if appropriate, and invalidityDate if sufficiently reliable evidence exists.
 
-**Bước 5 — Publish CRL.** CRL issuer tạo CRL mới, ký bằng key được ủy quyền cRLSign, cập nhật CRL number/thisUpdate/nextUpdate và publish tới CDP.
+**Step 5 — Publish CRL.** CRL issuer generates a new CRL, signs with an authorized cRLSign key, updates CRL number/thisUpdate/nextUpdate, and publishes to CDP.
 
-**Bước 6 — Verify distribution.** Download CRL từ từng endpoint/region; kiểm tra signature, issuer, scope, serial và freshness. Kiểm tra cache/CDN không trả bản cũ.
+**Step 6 — Verify distribution.** Download the CRL from each endpoint/region; verify signature, issuer, scope, serial, and freshness. Confirm caches/CDNs do not serve stale editions.
 
-**Bước 7 — Update service mesh.** Đảm bảo sidecars và Java trust managers thực sự refresh CRL hoặc nhận status update qua cơ chế được phê duyệt.
+**Step 7 — Update service mesh.** Ensure sidecars and Java trust managers actually refresh the CRL or receive status updates through an approved mechanism.
 
-**Bước 8 — Test old/new identities.** Certificate cũ phải bị từ chối trên các clients trọng yếu; certificate mới phải kết nối thành công với đúng trust domain.
+**Step 8 — Test old/new identities.** Old certificate must be rejected on critical clients; new certificate must connect cleanly under the right trust domain.
 
-**Bước 9 — Revoke related access.** Kiểm tra KMS grants, API tokens, service sessions và signing permissions gắn với billing-writer. CRL không thay thế IAM revocation.
+**Step 9 — Revoke related access.** Audit KMS grants, API tokens, service sessions, and signing permissions tied to `billing-writer`. CRLs do not replace IAM revocation.
 
-**Bước 10 — Audit.** Ghi T_detected, T_CA_recorded, T_CRL_published, T_cache_updated và T_effective_rejection.
+**Step 10 — Audit.** Record T_detected, T_CA_recorded, T_CRL_published, T_cache_updated, and T_effective_rejection.
 
-### 14.4. Nếu CRL endpoint chưa cập nhật được
+### 14.4. If the CRL Endpoint Cannot Update Yet
 
-Nếu một nhóm clients không thể lấy CRL mới:
+If a subset of clients cannot fetch the new CRL:
 
-1. Không tuyên bố toàn bộ fleet đã từ chối certificate cũ.
-2. Chặn identity/certificate cũ ở gateway hoặc service mesh theo emergency policy.
-3. Cô lập clients có CRL stale hoặc không hỗ trợ revocation.
-4. Dùng alternate CRL publication/cache path đã được kiểm thử nếu có.
-5. Theo dõi từng client group cho tới khi có evidence effective rejection.
-6. Ghi ngoại lệ, owner và thời hạn xử lý.
+1. Do not declare the entire fleet has rejected the old certificate.
+2. Block the old identity/certificate at the gateway or service mesh per emergency policy.
+3. Isolate clients with stale CRLs or lacking revocation support.
+4. Use a tested alternate CRL publication/cache path if available.
+5. Track each client group until effective rejection evidence is confirmed.
+6. Record exceptions, owners, and remediation deadlines.
 
-### 14.5. Điều tra phạm vi key management
+### 14.5. Investigating Key Management Scope
 
-Certificate mTLS bị lộ không mặc nhiên chứng minh KEK/DEK đã lộ. Nhưng cần kiểm tra workload identity có quyền:
+An exposed mTLS certificate does not implicitly prove KEKs/DEKs were exposed. However, check whether the workload identity had permission to:
 
-- Gọi KMS Sign/Decrypt/Unwrap.
-- Lấy access token hoặc assume role.
-- Đọc secret/config từ các service khác.
-- Truy cập debug archives, heap dumps hoặc environment variables.
+- Call KMS Sign/Decrypt/Unwrap.
+- Obtain access tokens or assume roles.
+- Read secrets/configs from other services.
+- Access debug archives, heap dumps, or environment variables.
 
-Nếu attacker dùng workload identity để gọi KMS, phải xem **KMS audit log** và revoke grants/tokens. Nếu plaintext DEK đã bị lấy, chỉ revoke certificate sẽ không thu hồi khả năng giải mã ciphertext mà attacker giữ.
+If an attacker used the workload identity to call KMS, inspect **KMS audit logs** and revoke grants/tokens. If plaintext DEKs were stolen, merely revoking the certificate will not revoke the ability to decrypt ciphertext the attacker holds.
 
-## 15. Audit, monitoring và CRL inventory
+## 15. Auditing, Monitoring, and CRL Inventory
 
-### 15.1. Các sự kiện cần ghi
+### 15.1. Events to Record
 
-| Event | Metadata cần có | Không ghi |
+| Event | Required Metadata | Do Not Log |
 |---|---|---|
 | **Revocation request** | Incident ID, issuer, serial, fingerprint, reason, requester | Private key, PIN |
 | **CA status update** | CA ID, serial, effective time, operator, approval | CA signing secret |
 | **CRL generation** | CRL issuer, CRL number, thisUpdate, nextUpdate, scope | CRL signer private key |
 | **CRL signing** | HSM keyRef, algorithm, operation ID, result | Raw signing key |
-| **CRL publication** | CDP, region, object version, publish time, checksum | Admin credential |
+| **CRL publication** | CDP, region, object version, publish time, checksum | Admin credentials |
 | **CRL fetch/cache** | Client group, CRL number, age, endpoint, result | Customer payload |
 | **Validation decision** | Certificate issuer/serial, path result, reason, policy revision | Session secrets |
 | **TLS rejection** | Service/client group, certificate ref, failure category, time | Raw certificate private key |
 | **Trust update** | Client fleet/version, issuer changes, rollout status | Trust-store admin token |
 
-### 15.2. Metrics hữu ích
+### 15.2. Useful Metrics
 
-- **CRL age** so với thisUpdate/nextUpdate và policy maximum age.
-- **CRL publication lag** từ CA database tới từng CDP/region.
-- **CRL fetch success/failure** theo client group.
-- **CRL number drift** giữa publication endpoints/caches.
-- **Revoked certificate acceptance attempts** và actual handshake outcomes.
+- **CRL age** relative to thisUpdate/nextUpdate and policy maximum age.
+- **CRL publication lag** from CA database to each CDP/region.
+- **CRL fetch success/failure** by client group.
+- **CRL number drift** across publication endpoints/caches.
+- **Revoked certificate acceptance attempts** and actual handshake outcomes.
 - **Unknown issuer/scope mismatch** errors.
 - **CRL signature validation failures**.
-- **Delta CRL base mismatch** và merge failures.
+- **Delta CRL base mismatch** and merge failures.
 - **CRL size, parse time, memory consumption**.
-- **Clients không kiểm tra revocation** hoặc không cập nhật status.
-- **Thời gian từ revoke request tới effective rejection**.
+- **Clients not checking revocation** or failing to refresh status.
+- **Time from revoke request to effective rejection**.
 - **Intermediate/Root distrust rollout coverage**.
 
-Không có fetch error không chứng minh client đã kiểm tra CRL. Một client không fetch CRL có thể đơn giản là không bật revocation checking. Cần đối chiếu **configuration inventory và negative handshake tests**.
+Zero fetch errors does not prove clients are checking CRLs. A client that never fetches CRLs may simply have revocation checking disabled. Reconcile **configuration inventory with negative handshake tests**.
 
-### 15.3. CRL inventory
+### 15.3. CRL Inventory
 
-Với mỗi issuer/PKI profile, quản lý:
+For each issuer/PKI profile, manage:
 
-- Issuer identity, keyRef và CRL signer identity.
+- Issuer identity, keyRef, and CRL signer identity.
 - CDP/Freshest CRL locations.
 - Full/base/delta/indirect/partitioned behavior.
-- CRL Number và publication cadence.
+- CRL Number and publication cadence.
 - thisUpdate/nextUpdate policy.
-- Supported reason codes và reason coverage.
-- Clients/validators phụ thuộc CRL.
+- Supported reason codes and reason coverage.
+- Clients/validators relying on the CRL.
 - Cache/replication topology.
-- Key backup/rotation/revocation của CRL signer.
-- Owner, incident contact và DR publication path.
+- Key backup/rotation/revocation for the CRL signer.
+- Owner, incident contact, and DR publication path.
 
-## 16. Checklist triển khai CRL
+## 16. CRL Implementation Checklist
 
-1. **Issuer binding:** CRL issuer được xác định và xác thực đúng với certificate/path?
-2. **Serial:** Revocation lookup dùng issuer + serial, không chỉ serial?
-3. **Signature:** CRL signature được verify bằng public key signer được tin?
-4. **Signer authorization:** Signer có cRLSign usage/ủy quyền theo profile?
-5. **AKI:** Authority Key Identifier được xử lý đúng?
-6. **Scope:** Issuing Distribution Point và CRL Distribution Point bao phủ certificate?
-7. **Reason coverage:** Reason flags đủ để suy luận trạng thái theo policy?
-8. **Freshness:** thisUpdate/nextUpdate, clock skew và max age được kiểm tra?
-9. **Version:** CRL Number được dùng đúng trong issuer/scope; cache không rollback?
-10. **Base/delta:** Delta CRL có base tương ứng và được merge theo PKIX?
-11. **Indirect:** certificateIssuer mapping được hỗ trợ nếu profile sử dụng indirect CRL?
-12. **Critical extensions:** Extension quan trọng không hỗ trợ dẫn tới validation failure?
-13. **Entry semantics:** reasonCode, revocationDate, invalidityDate và removeFromCRL được hiểu đúng?
-14. **CDP retrieval:** URI/scheme/redirect/timeout/size limits được kiểm soát?
-15. **AIA separation:** Không nhầm AIA OCSP với CRL Distribution Points?
-16. **Caching:** Cache refresh trước expiry, không giữ stale CRL vô hạn?
-17. **Publication:** Tất cả CDP/region có cùng trạng thái/version theo kế hoạch?
-18. **Signer security:** CRL signing key được bảo vệ, ưu tiên HSM/least privilege?
-19. **CA compromise:** Có emergency distrust path cho Intermediate/Root khi CRL không đủ?
-20. **Root trust anchor:** Không giả định root tự bị loại khỏi trust store qua CRL?
-21. **Fail policy:** Explicit revoked luôn bị từ chối; stale/unavailable/unknown có policy riêng?
-22. **Java PKIX:** PKIXRevocationChecker/CertStore được cấu hình và test đúng provider?
-23. **Hostname:** TLS endpoint identification được kiểm tra riêng với path validation?
-24. **IAM:** Certificate revoked được đồng bộ với workload sessions, tokens và KMS grants?
-25. **Session:** Long-lived TLS/gRPC channels có quy trình terminate/re-authenticate?
-26. **Tests:** Có revoked, stale, bad signature, wrong issuer, wrong scope, delta mismatch và outage cases?
-27. **Monitoring:** Có CRL age, publication lag, fetch failures và effective rejection metrics?
-28. **Audit:** Ghi issuer/serial, CRL number, actor, timestamps và decision mà không log secrets?
-29. **Inventory:** Mỗi issuer có owner, cadence, CDP, clients và recovery plan?
-30. **Final acceptance:** Có bằng chứng clients trọng yếu từ chối certificate revoked và vẫn chấp nhận certificate hợp lệ?
+1. **Issuer binding:** Is the CRL issuer identified and validated properly against certificate/path?
+2. **Serial:** Does revocation lookup use issuer + serial, not serial alone?
+3. **Signature:** Is the CRL signature verified using a trusted signer's public key?
+4. **Signer authorization:** Does the signer have cRLSign usage/delegation per profile?
+5. **AKI:** Is Authority Key Identifier handled properly?
+6. **Scope:** Do Issuing Distribution Point and CRL Distribution Point cover the certificate?
+7. **Reason coverage:** Are reason flags sufficient to infer status per policy?
+8. **Freshness:** Are thisUpdate/nextUpdate, clock skew, and max age checked?
+9. **Version:** Is CRL Number used properly within issuer/scope; do caches resist rollback?
+10. **Base/delta:** Does a delta CRL have a matching base and merge per PKIX?
+11. **Indirect:** Is certificateIssuer mapping supported if the profile uses indirect CRLs?
+12. **Critical extensions:** Do unsupported critical extensions cause validation failure?
+13. **Entry semantics:** Are reasonCode, revocationDate, invalidityDate, and removeFromCRL properly understood?
+14. **CDP retrieval:** Are URI/scheme/redirect/timeout/size limits controlled?
+15. **AIA separation:** Are AIA OCSP URLs kept distinct from CRL Distribution Points?
+16. **Caching:** Do caches refresh before expiry without holding stale CRLs indefinitely?
+17. **Publication:** Do all CDPs/regions hold the same planned state/version?
+18. **Signer security:** Are CRL signing keys protected, preferring HSM/least privilege?
+19. **CA compromise:** Is there an emergency distrust path for Intermediate/Root when CRLs do not suffice?
+20. **Root trust anchor:** Are teams avoiding assuming roots auto-vanish from trust stores via CRL?
+21. **Fail policy:** Are explicit revocations always rejected, with clear policies for stale/unavailable/unknown?
+22. **Java PKIX:** Are PKIXRevocationChecker/CertStore configured and tested against the exact provider?
+23. **Hostname:** Is TLS endpoint identification checked separately from path validation?
+24. **IAM:** Are revoked certificates synchronized with workload sessions, tokens, and KMS grants?
+25. **Session:** Do long-lived TLS/gRPC channels have terminate/re-authenticate workflows?
+26. **Tests:** Are revoked, stale, bad signature, wrong issuer, wrong scope, delta mismatch, and outage cases tested?
+27. **Monitoring:** Are CRL age, publication lag, fetch failures, and effective rejection metrics tracked?
+28. **Audit:** Are issuer/serial, CRL number, actor, timestamps, and decisions logged without secrets?
+29. **Inventory:** Does each issuer have an owner, cadence, CDP, clients, and recovery plan?
+30. **Final acceptance:** Is there evidence critical clients reject revoked certificates while still accepting valid ones?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** CRL là gì?
+**Question 1.** What is a CRL?
 
-**Trả lời:** CRL là danh sách X.509 do CA hoặc CRL issuer được ủy quyền ký, chứa các certificate bị thu hồi trong một scope xác định.
+**Answer:** A CRL is an X.509 list signed by a CA or authorized CRL issuer containing certificates revoked within a defined scope.
 
-**Câu 2.** Vì sao CRL cần issuer và serial?
+**Question 2.** Why does a CRL need both issuer and serial?
 
-**Trả lời:** Serial number không phải ID toàn cục; nó chỉ có ý nghĩa trong phạm vi issuer. Phải đối chiếu issuer + serial và CRL scope.
+**Answer:** Serial numbers are not global IDs; they are only meaningful within an issuer's scope. You must match issuer + serial and CRL scope.
 
-**Câu 3.** Chữ ký CRL hợp lệ có đủ để tin CRL không?
+**Question 3.** Is a valid CRL signature enough to trust a CRL?
 
-**Trả lời:** **Không.** Cần xác minh signer authority, cRLSign, issuer/AKI, scope, freshness, critical extensions và policy.
+**Answer:** **No.** You must verify signer authority, cRLSign, issuer/AKI, scope, freshness, critical extensions, and policy.
 
-**Câu 4.** thisUpdate và nextUpdate có ý nghĩa gì?
+**Question 4.** What do thisUpdate and nextUpdate mean?
 
-**Trả lời:** thisUpdate cho biết thời điểm CRL được phát hành/cập nhật; nextUpdate cho biết thời điểm dự kiến có bản mới. Chúng hỗ trợ đánh giá freshness.
+**Answer:** thisUpdate indicates when the CRL was issued/updated; nextUpdate indicates when the next edition is expected. They support freshness evaluation.
 
-**Câu 5.** CRL không có entry của certificate có luôn nghĩa certificate good không?
+**Question 5.** Does a CRL lacking an entry for a certificate always mean the certificate is good?
 
-**Trả lời:** **Không.** Chỉ có ý nghĩa khi CRL đúng issuer, đầy đủ, còn mới, đúng scope và bao phủ certificate/reasons cần kiểm tra.
+**Answer:** **No.** It is only meaningful when the CRL has the right issuer, is complete, fresh, right-scoped, and covers the certificate/reasons under check.
 
-**Câu 6.** CRL Number dùng để làm gì?
+**Question 6.** What is CRL Number used for?
 
-**Trả lời:** Nhận diện/versioning CRL trong issuer/scope và hỗ trợ phát hiện rollback; không so như bộ đếm toàn cục giữa CA khác nhau.
+**Answer:** Identifying/versioning CRLs within an issuer/scope and aiding rollback detection; never compare it as a global counter across different CAs.
 
-**Câu 7.** Base CRL và delta CRL khác nhau thế nào?
+**Question 7.** How do a base CRL and a delta CRL differ?
 
-**Trả lời:** Base/full CRL là snapshot trong scope; delta chỉ chứa thay đổi kể từ base phù hợp. Validator phải ghép đúng base và delta.
+**Answer:** A base/full CRL is a snapshot within scope; a delta contains only changes since a matching base. Validators must properly combine base and delta.
 
-**Câu 8.** Có thể chỉ tải delta CRL rồi dùng như full CRL không?
+**Question 8.** Can you download only a delta CRL and use it as a full CRL?
 
-**Trả lời:** **Không.** Delta cần base CRL tương ứng và merge theo quy tắc PKIX.
+**Answer:** **No.** A delta requires its corresponding base CRL and merging per PKIX rules.
 
-**Câu 9.** Indirect CRL là gì?
+**Question 9.** What is an indirect CRL?
 
-**Trả lời:** CRL do một CRL issuer khác issuer của certificate phát hành; entry có thể dùng certificateIssuer để xác định issuer thật.
+**Answer:** A CRL issued by a CRL issuer different from the certificate's issuer; entries may use certificateIssuer to identify the true issuer.
 
-**Câu 10.** Issuing Distribution Point giúp gì?
+**Question 10.** What does Issuing Distribution Point provide?
 
-**Trả lời:** Xác định scope CRL, có thể giới hạn certificate class, distribution point hoặc reason coverage.
+**Answer:** Defines the CRL scope, potentially restricting certificate class, distribution point, or reason coverage.
 
-**Câu 11.** CDP và AIA khác nhau thế nào?
+**Question 11.** How do CDP and AIA differ?
 
-**Trả lời:** CDP chỉ nơi lấy CRL; AIA thường chỉ issuer certificate hoặc OCSP responder. Không dùng chúng thay thế nhau.
+**Answer:** CDP points to where to retrieve CRLs; AIA typically points to issuer certificates or OCSP responders. Never use them interchangeably.
 
-**Câu 12.** KeyUsage cRLSign có vai trò gì?
+**Question 12.** What is the role of KeyUsage cRLSign?
 
-**Trả lời:** Chỉ ra public key/certificate được phép ký CRL theo profile. Validator phải xác thực quyền của CRL signer.
+**Answer:** Indicates a public key/certificate is permitted to sign CRLs per profile. Validators must verify the CRL signer's authority.
 
-**Câu 13.** revocationDate và invalidityDate có thể khác nhau không?
+**Question 13.** Can revocationDate and invalidityDate differ?
 
-**Trả lời:** **Có.** invalidityDate có thể chỉ thời điểm key/certificate được cho là mất tin cậy, sớm hơn lúc CA ghi nhận revocation.
+**Answer:** **Yes.** invalidityDate can indicate when the key/certificate is believed to have lost trustworthiness, earlier than when the CA recorded revocation.
 
-**Câu 14.** removeFromCRL có nghĩa gì?
+**Question 14.** What does removeFromCRL mean?
 
-**Trả lời:** Entry đặc biệt dùng trong CRL processing, thường cho việc gỡ certificateHold trong delta CRL theo semantics phù hợp; không phải nút undo chung cho key compromise.
+**Answer:** A special entry used in CRL processing, typically for lifting certificateHold in delta CRLs under appropriate semantics; not a general undo button for key compromise.
 
-**Câu 15.** Nếu CRL endpoint timeout, có thể coi certificate good không?
+**Question 15.** If a CRL endpoint times out, can the certificate be treated as good?
 
-**Trả lời:** **Không mặc định.** Phải áp dụng fail-open/fail-closed policy và risk acceptance. Lỗi fetch không phải bằng chứng good.
+**Answer:** **Not by default.** You must apply fail-open/fail-closed policy and risk acceptance. Fetch errors are not proof of good status.
 
-**Câu 16.** Nếu CRL báo certificate revoked rõ ràng, soft-fail có được bỏ qua không?
+**Question 16.** If a CRL explicitly reports a certificate as revoked, may soft-fail ignore it?
 
-**Trả lời:** **Không.** Soft-fail không được override explicit revoked status đã xác thực.
+**Answer:** **No.** Soft-fail must never override an authenticated explicit revoked status.
 
-**Câu 17.** CRL có tự đóng TLS connection đang mở không?
+**Question 17.** Does a CRL automatically close open TLS connections?
 
-**Trả lời:** **Không.** Cần terminate/drain sessions hoặc buộc re-authenticate theo incident policy.
+**Answer:** **No.** You must terminate/drain sessions or force re-authentication per incident policy.
 
-**Câu 18.** CRL có thay thế IAM revoke KMS grants không?
+**Question 18.** Does a CRL replace IAM revocation of KMS grants?
 
-**Trả lời:** **Không.** Certificate trust và KMS authorization là các control plane khác nhau.
+**Answer:** **No.** Certificate trust and KMS authorization are separate control planes.
 
-**Câu 19.** Root CA compromise có thể chỉ publish CRL để mọi client ngừng tin root không?
+**Question 19.** For a Root CA compromise, can you merely publish a CRL to make all clients stop trusting the root?
 
-**Trả lời:** **Không.** Root thường là trust anchor cài sẵn; cần distrust/update trust store qua kênh quản trị riêng.
+**Answer:** **No.** Roots are typically pre-installed trust anchors; distrust/trust-store updates via a separate administrative channel are required.
 
-**Câu 20.** Java X509Certificate.checkValidity() có kiểm tra CRL không?
+**Question 20.** Does Java `X509Certificate.checkValidity()` check CRLs?
 
-**Trả lời:** **Không.** Nó kiểm tra notBefore/notAfter. Revocation cần PKIX checker hoặc cơ chế tương ứng.
+**Answer:** **No.** It checks notBefore/notAfter. Revocation requires a PKIX checker or corresponding mechanism.
 
-**Câu 21.** Parse CRL thành X509CRL có chứng minh chữ ký CRL hợp lệ không?
+**Question 21.** Does parsing a CRL into X509CRL prove the CRL signature is valid?
 
-**Trả lời:** **Không.** Parse chỉ đọc cấu trúc. Cần verify chữ ký và signer authorization, hoặc dùng PKIX validation.
+**Answer:** **No.** Parsing only reads structure. You must verify the signature and signer authorization, or use PKIX validation.
 
-**Câu 22.** PKIX path validation có tự kiểm tra hostname không?
+**Question 22.** Does PKIX path validation automatically verify hostnames?
 
-**Trả lời:** **Không nên giả định.** TLS endpoint identification/SAN validation cần được cấu hình trong TLS client.
+**Answer:** **Do not assume so.** TLS endpoint identification/SAN validation must be configured in the TLS client.
 
-**Câu 23.** CRL signer private key bị lộ có thể gây hậu quả gì?
+**Question 23.** What consequences can an exposed CRL signer private key cause?
 
-**Trả lời:** Attacker có thể tạo CRL giả trong phạm vi signer, bỏ entry revoked hoặc thêm entry để gây DoS. Cần bảo vệ signer key và xử lý compromise.
+**Answer:** An attacker can forge CRLs within the signer's scope, omit revoked entries, or add entries to cause DoS. Protect signer keys and handle compromise.
 
-**Câu 24.** Vì sao cần test actual TLS handshake sau khi publish CRL?
+**Question 24.** Why must you test actual TLS handshakes after publishing a CRL?
 
-**Trả lời:** Vì client có thể không bật CRL checking, cache stale, không hỗ trợ extension hoặc xử lý fallback khác. Chỉ handshake test chứng minh hành vi thực tế của stack được hỗ trợ.
+**Answer:** Because clients may have CRL checking disabled, hold stale caches, lack extension support, or handle fallback differently. Only handshake tests prove actual behavior of supported stacks.
 
-## 18. Tổng kết
+## 18. Summary
 
-**CRL** là cơ chế PKI công bố các certificate đã bị thu hồi, giúp relying parties ngừng tin certificate trước khi hết hạn. Một CRL hợp lệ cần được kiểm tra **issuer, signature, signer authorization, scope, freshness, version và entries**. Việc chỉ tải một file và tìm serial không đủ bảo đảm certificate status đúng.
+**CRL** is a PKI mechanism for publishing revoked certificates, enabling relying parties to stop trusting certificates prior to expiration. A valid CRL must be checked for **issuer, signature, signer authorization, scope, freshness, version, and entries**. Merely downloading a file and searching serials does not guarantee accurate certificate status.
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-- **Issuer + serial:** không coi serial là định danh toàn cục.
-- **Signature + authorization:** xác minh CRL signer và quyền cRLSign.
-- **Scope:** kiểm tra CDP, IDP, reason flags và indirect issuer mapping.
-- **Base/delta:** ghép delta với base đúng; không dùng delta như full CRL.
-- **Freshness:** thisUpdate, nextUpdate, CRL Number và cache phải được quản lý; chữ ký hợp lệ không làm CRL cũ trở nên mới.
-- **Reason semantics:** hiểu keyCompromise, cACompromise, certificateHold, invalidityDate và removeFromCRL.
-- **Client enforcement:** CA publish không chứng minh mọi client đã nhận status; cần negative TLS/mTLS tests.
-- **PKI và IAM:** CRL không xóa private key, không thu hồi KMS grants và không đóng session hiện tại.
-- **Trust anchor:** Root CA compromise cần emergency distrust/trust-store update, không chỉ CRL.
+- **Issuer + serial:** never treat serials as global identifiers.
+- **Signature + authorization:** verify the CRL signer and cRLSign authority.
+- **Scope:** check CDP, IDP, reason flags, and indirect issuer mapping.
+- **Base/delta:** combine deltas with the matching base; never treat a delta as a full CRL.
+- **Freshness:** thisUpdate, nextUpdate, CRL Number, and caching must be managed; a valid signature does not make an old CRL fresh.
+- **Reason semantics:** understand keyCompromise, cACompromise, certificateHold, invalidityDate, and removeFromCRL.
+- **Client enforcement:** CA publication does not prove all clients received status; run negative TLS/mTLS tests.
+- **PKI and IAM:** CRLs do not delete private keys, revoke KMS grants, or close existing sessions.
+- **Trust anchor:** Root CA compromise requires emergency distrust/trust-store updates, not just CRLs.
 
-**Điểm cốt lõi:** CRL chỉ bảo vệ hệ thống khi relying party xác minh đúng **nguồn phát hành, chữ ký, phạm vi, thời gian và trạng thái certificate**, rồi thực sự từ chối credential đã bị thu hồi. Kết hợp **PKIX validation, CRL publication đáng tin, cache/freshness policy, monitoring và kiểm thử TLS thực tế** giúp quá trình revocation có hiệu lực và kiểm chứng được.
+**Key takeaway:** A CRL only protects systems when relying parties verify **issuer provenance, signature, scope, timestamps, and certificate status**, and actually reject revoked credentials. Combining **PKIX validation, reliable CRL publication, cache/freshness policies, monitoring, and real TLS testing** ensures revocation is effective and verifiable.

@@ -1,71 +1,71 @@
-# Recovery support runbook — Sổ tay hỗ trợ khôi phục tài khoản
+# Recovery support runbook — Account recovery support runbook
 
-## 1. Mục tiêu của runbook
+## 1. Runbook objectives
 
-Một người dùng liên hệ hỗ trợ vì mất điện thoại, không còn MFA hoặc passkey, đồng thời cần truy cập tài khoản gấp. Nhân viên hỗ trợ phải biết kiểm tra điều gì, được phép làm gì và khi nào phải dừng. Nếu câu trả lời chỉ là “xác minh người dùng rồi reset”, mỗi người có thể hiểu “xác minh” theo một cách khác.
+A user contacts support because they lost their phone, no longer have MFA or a passkey, and need urgent account access. Support staff must know what to check, what they are permitted to do, and when to stop. If the guidance merely says "verify the user and reset," each agent may interpret "verify" differently.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, recovery support runbook là tài liệu vận hành giúp xử lý các trường hợp mất mật khẩu, yếu tố xác thực hoặc thiết bị mà vẫn giữ kiểm chứng danh tính, chống lạm dụng, token dùng một lần và kiểm soát session.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a recovery support runbook is the operational document guiding staff through lost password, authentication factor, or device cases while preserving identity verification, anti-abuse, single-use tokens, and session controls.
 
-Một runbook tốt không chỉ liệt kê thao tác. Mỗi bước phải có:
+A good runbook does more than list actions. Every step must include:
 
-- Điều kiện bắt đầu.
-- Vai trò được thực hiện.
-- Dữ kiện cần đọc từ nguồn đáng tin.
-- Hành động được phép.
-- Kết quả mong đợi.
-- Nhánh xử lý khi kết quả khác dự kiến.
-- Bằng chứng cần lưu trước khi chuyển bước.
+- Starting conditions.
+- Role authorized to execute.
+- Facts to read from trusted sources.
+- Permitted actions.
+- Expected outcome.
+- Handling branches when the outcome differs from expectations.
+- Evidence to record before advancing steps.
 
-Bài thuộc chương Documentation. Các tên vai trò, mã trạng thái, biểu mẫu và công cụ bên dưới là thiết kế minh họa; chúng không khẳng định repository hay hệ thống hiện có đã triển khai những chức năng đó.
+This lesson belongs to the Documentation chapter. Role names, status codes, forms, and tools below are illustrative designs; they do not assert that the repository or existing systems implement those capabilities.
 
-## 2. Phạm vi và ranh giới của tài liệu
+## 2. Document scope and boundaries
 
-### 2.1. Runbook phục vụ vận hành, không tự tạo chính sách xác minh
+### 2.1. Runbooks guide operations; they do not invent verification policy
 
-Runbook giải thích cách thực hiện chính sách recovery đã được phê duyệt. Nó không trao cho nhân viên quyền tự chọn một phương pháp yếu hơn khi người yêu cầu không vượt qua quy trình.
+A runbook explains how to carry out an approved recovery policy. It does not grant staff authority to pick a weaker method when a requester fails to pass the process.
 
-Ví dụ:
+For example:
 
 ```text
-Policy quyết định:
-  Bằng chứng nào đủ cho hành động thay MFA ở trường hợp này?
+Policy decides:
+  Which evidence suffices for replacing MFA in this scenario?
 
-Runbook quyết định cách thao tác:
-  Mở hồ sơ ở đâu, khởi tạo bước kiểm tra nào,
-  đọc kết quả nào và chuyển cho vai trò nào?
+Runbook decides how to operate:
+  Where to open the case, which verification step to initiate,
+  which outcome to read, and which role to escalate to?
 ```
 
-Nếu chính sách chưa có phương án cho một tình huống, trạng thái vận hành là cần đánh giá chính sách hoặc không thể khôi phục theo chính sách hiện tại. Không biến sự thiếu hướng dẫn thành quyền reset thủ công.
+If policy lacks an option for a situation, the operational state is awaiting policy review or unrecoverable under current policy. Never turn missing guidance into manual reset authority.
 
-### 2.2. Hỗ trợ không phải đường vòng qua MFA
+### 2.2. Support is not an MFA bypass path
 
-OWASP nhấn mạnh cơ chế reset MFA cần cho người mất yếu tố xác thực, nhưng không được trở thành cách để kẻ tấn công vượt MFA và chiếm tài khoản. [Nguồn: OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+OWASP emphasizes that MFA reset mechanisms are necessary for users who lose factors, yet must never become a path for attackers to bypass MFA and take over accounts. [Source: OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Trong thiết kế của bài, các thao tác sau không phải lối tắt hợp lệ:
+In this lesson's design, the following actions are not valid shortcuts:
 
-- Gỡ MFA vì người gọi biết email và thông tin hồ sơ.
-- Chấp nhận ảnh chụp màn hình đăng nhập như bằng chứng duy nhất.
-- Gửi thử thách sang số điện thoại mới do claimant vừa đưa.
-- Tắt giới hạn thử hoặc thời gian chờ để xử lý ticket nhanh.
-- Chỉnh trực tiếp database để bỏ qua máy trạng thái recovery.
+- Removing MFA because the caller knows the email and profile details.
+- Accepting a sign-in screenshot as sole evidence.
+- Sending challenges to a new phone number just provided by the claimant.
+- Disabling attempt limits or waiting periods to close tickets faster.
+- Editing the database directly to bypass the recovery state machine.
 
-Những dữ kiện như chức danh, giọng nói tự tin hoặc mức độ khẩn cấp không thay thế bằng chứng mà chính sách yêu cầu.
+Factors like job title, a confident voice, or urgency do not replace evidence required by policy.
 
-### 2.3. Tách tài liệu theo người được đọc
+### 2.3. Separate documentation by reader access
 
-| Lớp tài liệu | Nội dung phù hợp | Không nên đưa vào |
+| Document tier | Appropriate content | Should not contain |
 | --- | --- | --- |
-| Hướng dẫn công khai | Cách mở yêu cầu, các bước người dùng cần chuẩn bị | Ngưỡng phát hiện lạm dụng và dữ liệu tài khoản khác |
-| Runbook hỗ trợ | Quy trình, vai trò, cách đọc trạng thái và chuyển tuyến | Secret, token thật hoặc quyền truy cập dùng chung |
-| Tài liệu chuyên trách hạn chế | Công cụ bảo vệ tài khoản, điều tra và hành động đặc quyền | Mật khẩu hardcode hoặc cơ chế bỏ kiểm chứng |
+| Public guidance | How to open a request, steps users must prepare | Abuse detection thresholds and other accounts' data |
+| Support runbook | Procedures, roles, how to read states, and escalation | Real secrets, real tokens, or shared credentials |
+| Restricted specialist docs | Account protection tooling, investigation, and privileged actions | Hardcoded passwords or verification bypasses |
 
-Không coi việc giấu quy trình là biện pháp bảo mật chính. Quyền thực thi phải được backend kiểm soát dù người yêu cầu đã biết các bước vận hành.
+Never treat hiding procedures as the primary security measure. Execution rights must be enforced by the backend even if the requester knows operational steps.
 
-## 3. Cấu trúc quản trị tối thiểu của một runbook
+## 3. Minimum governance structure for a runbook
 
-### 3.1. Thông tin kiểm soát tài liệu
+### 3.1. Document control metadata
 
-Một bản runbook triển khai cần có phần đầu tương tự:
+An operational runbook needs a header similar to:
 
 ```yaml
 runbookId: recovery-support
@@ -84,96 +84,96 @@ reviewTrigger:
   - scheduled-review
 ```
 
-Các giá trị là ví dụ định dạng, không phải cấu hình cần ghi vào module.
+These values are format examples, not configuration to write into the module.
 
-Một tài liệu ghi “review định kỳ” nhưng không có owner sẽ khó được cập nhật. Khi policy hoặc công cụ đổi, phải biết ai quyết định tài liệu còn dùng được hay cần tạm dừng một nhánh.
+A document stating `"periodic review"` without an owner is unlikely to stay updated. When policy or tooling changes, it must be clear who decides whether the document remains usable or whether a branch must be paused.
 
-### 3.2. Điều kiện sẵn sàng trước ca trực
+### 3.2. Pre-shift readiness conditions
 
-Nhân viên chỉ nên bắt đầu thao tác đặc quyền khi có:
+Staff should only begin privileged operations when they have:
 
-1. Tài khoản nhân viên riêng, xác thực phù hợp và quyền theo vai trò.
-2. Công cụ đang được phép sử dụng cho đúng môi trường và tenant.
-3. Phiên bản runbook tương thích với policy đang có hiệu lực.
-4. Danh mục chuyển tuyến hiện hành và người nhận ca.
-5. Khả năng ghi audit của các hành động bắt buộc.
+1. An individual staff account, appropriate authentication, and role-based permissions.
+2. Tooling authorized for the exact environment and tenant.
+3. A runbook version compatible with the active policy.
+4. Current escalation directory and on-call recipients.
+5. Working audit logging for mandatory actions.
 
-Nếu công cụ không hiển thị policy hoặc revision cần thiết, không đoán từ thông báo trên ticket cũ. Chuyển cho owner công cụ để xác định đường thao tác an toàn.
+If tooling does not display the required policy or revision, do not guess from notes on an old ticket. Escalate to the tool owner to determine a safe operational path.
 
-Trong thiết kế này, hành động thay đổi recovery yêu cầu audit bền vững. Nếu đường audit bắt buộc không hoạt động, dừng hành động đó và chuyển sự cố vận hành; không thực hiện rồi hứa bổ sung log sau.
+In this design, recovery-mutating actions require durable auditing. If mandatory audit logging is unavailable, halt those actions and escalate an operational incident; never proceed while promising to backfill logs later.
 
-### 3.3. Tên công cụ phải có liên kết thật khi đưa vào vận hành
+### 3.3. Tool names must link to real resources in operations
 
-Bài dùng tên chức năng như “xem trạng thái attempt”, “tạo kế hoạch thay đổi” và “đối soát command”. Chúng mô tả năng lực cần có.
+This lesson uses functional names like `"view attempt status"`, `"create change plan"`, and `"reconcile command"`. They describe required capabilities.
 
-Một runbook thật phải liên kết tới đúng công cụ, quyền truy cập và tài liệu sử dụng đã được duyệt. Không phát hành các lệnh giả hoặc đường dẫn placeholder như thể nhân viên có thể chạy ngay trong production.
+A real runbook must link to exact approved tools, access permissions, and usage docs. Never publish mock commands or placeholder paths as if staff can run them immediately in production.
 
-## 4. Vai trò và quyền quyết định
+## 4. Roles and decision authority
 
-| Vai trò minh họa | Được làm | Cần chuyển tuyến khi |
+| Illustrative role | Permitted actions | Escalate when |
 | --- | --- | --- |
-| Hỗ trợ tuyến đầu | Tiếp nhận, hướng dẫn luồng chính thức, xem dữ liệu được che theo quyền | Cần quyết định bằng chứng hoặc thay đổi nhạy cảm |
-| Chuyên viên recovery | Khởi tạo bước kiểm chứng được phép, chuẩn bị kế hoạch, đối soát trạng thái | Có nghi ngờ chiếm đoạt, tranh chấp hoặc thiếu phương án policy |
-| Người duyệt được ủy quyền | Xét kế hoạch và bằng chứng trong phạm vi được cấp | Kế hoạch vượt quyền hoặc cần điều tra sự cố |
-| Đội an ninh | Đánh giá dấu hiệu lạm dụng, thực hiện bảo vệ theo quyền ứng phó | Cần phối hợp nhiều hệ thống hoặc quyết định chính sách |
-| Dịch vụ IAM/recovery | Kiểm tra điều kiện và thực thi command có giới hạn | Bất kỳ điều kiện bắt buộc nào không còn đúng |
+| Frontline support | Intake, guide to official flows, view role-masked data | Evidence decisions or sensitive changes are needed |
+| Recovery specialist | Initiate permitted verification steps, prepare plans, reconcile state | Suspected takeover, disputes, or missing policy option |
+| Authorized approver | Review plans and evidence within granted scope | Plan exceeds authority or requires incident investigation |
+| Security team | Assess abuse signals, apply protective actions per response authority | Multi-system coordination or policy decisions are needed |
+| IAM/recovery service | Verify conditions and execute scoped commands | Any mandatory condition is no longer true |
 
-Không dùng tài khoản chung cho cả ca trực. Audit phải phân biệt người tiếp nhận, người tạo kế hoạch, người phê duyệt và dịch vụ thực thi.
+Do not use shared accounts across shifts. Audits must distinguish the intake agent, plan creator, approver, and executing service.
 
-Nếu một hành động yêu cầu hai người, người yêu cầu và người duyệt phải là các chủ thể khác nhau với quyền thích hợp. Hai lần nhấn nút của cùng một người không tạo thành kiểm soát hai người.
+If an action requires two people, the requester and approver must be distinct subjects with appropriate permissions. Clicking twice by the same person does not constitute dual control.
 
-Người duyệt không được thay thế kết quả kiểm chứng bằng câu “tôi tin người gọi”. Vai trò phê duyệt chỉ có ý nghĩa trong phạm vi policy và bằng chứng hiện hành.
+Approvers must not substitute verification outcomes with `"I trust the caller."` Approval roles only hold meaning within active policy and current evidence.
 
-Quản trị viên của một tổ chức cũng không tự trở thành chủ sở hữu tài khoản cá nhân của mọi thành viên. Quyền đại diện phải được xác định, kiểm tra và ghi riêng.
+An organization administrator likewise does not automatically become the owner of every member's personal account. Delegation authority must be defined, verified, and recorded separately.
 
-## 5. Mô hình trạng thái giúp nhân viên biết hồ sơ đang ở đâu
+## 5. State model helping staff track case progress
 
-Một support case khác với recovery attempt. Một case có thể theo dõi nhiều attempt do hết hạn hoặc người dùng bắt đầu lại.
+A support case differs from a recovery attempt. One case may track multiple attempts due to expirations or user restarts.
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận case] --> B[Phân loại và đọc trạng thái]
-    B --> C{Có dấu hiệu cần bảo vệ khẩn?}
-    C -->|Có| D[Chuyển nhánh an ninh và bảo vệ theo quyền]
-    C -->|Không| E[Chọn nhánh recovery trong policy]
+    A[Intake case] --> B[Triage and read state]
+    B --> C{Urgent protection signals?}
+    C -->|Yes| D[Route to security and protect per authority]
+    C -->|No| E[Select policy-approved recovery branch]
     D --> E
-    E --> F[Kiểm chứng bằng luồng được duyệt]
-    F --> G{Kết quả hiện hành đủ điều kiện?}
-    G -->|Không| H[Chờ bằng chứng hoặc kết thúc theo policy]
-    G -->|Có| I[Tạo kế hoạch thay đổi]
-    I --> J[Phê duyệt nếu policy yêu cầu]
-    J --> K[Thực thi command có giới hạn]
-    K --> L{Kết quả đã xác định?}
-    L -->|Chưa| M[Đối soát, không chạy lại mù]
+    E --> F[Verify via approved flow]
+    F --> G{Current outcome eligible?}
+    G -->|No| H[Await evidence or close per policy]
+    G -->|Yes| I[Create change plan]
+    I --> J[Approve if policy requires]
+    J --> K[Execute scoped command]
+    K --> L{Outcome determined?}
+    L -->|Not yet| M[Reconcile; do not re-run blindly]
     M --> L
-    L -->|Đã xác định| N[Readback và kiểm tra hậu điều kiện]
-    N --> O[Thông báo và đóng hoặc chuyển tiếp case]
+    L -->|Determined| N[Readback and verify postconditions]
+    N --> O[Notify and close or hand off case]
 ```
 
-Sơ đồ là khung định hướng, không có nghĩa mọi case bị nghi ngờ đều được phép đi tiếp. Một incident hold hoặc quyết định từ chối có thể chặn nhánh thay đổi cho tới khi được xử lý đúng quyền.
+This diagram is an orientation framework, not an assertion that every suspected case is allowed to proceed. An incident hold or denial decision may block mutation branches until handled with proper authority.
 
-Các trạng thái hồ sơ minh họa:
+Illustrative case states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `OPEN_TRIAGE` | Đang phân loại, chưa kết luận danh tính |
-| `WAITING_VERIFICATION` | Đang chờ kết quả luồng kiểm chứng |
-| `WAITING_REVIEW` | Cần vai trò được chỉ định đánh giá |
-| `READY_FOR_CONTROLLED_CHANGE` | Có thể chuẩn bị hoặc thực thi theo điều kiện hiện hành |
-| `EXECUTION_UNCERTAIN` | Command đã được gửi nhưng kết quả chưa rõ |
-| `POSTCHECK_REQUIRED` | Cần kiểm tra hậu điều kiện |
-| `RESOLVED` | Đạt điều kiện đóng case đã định nghĩa |
-| `NOT_RECOVERABLE_UNDER_CURRENT_POLICY` | Không có đủ điều kiện khôi phục theo policy hiện tại |
+| `OPEN_TRIAGE` | Triaging; identity not yet concluded |
+| `WAITING_VERIFICATION` | Awaiting verification flow outcome |
+| `WAITING_REVIEW` | Requires designated role evaluation |
+| `READY_FOR_CONTROLLED_CHANGE` | Ready to prepare or execute under current conditions |
+| `EXECUTION_UNCERTAIN` | Command dispatched but outcome unclear |
+| `POSTCHECK_REQUIRED` | Requires postcondition verification |
+| `RESOLVED` | Defined case closure conditions met |
+| `NOT_RECOVERABLE_UNDER_CURRENT_POLICY` | Insufficient conditions to recover under current policy |
 
-Trạng thái của ticket không phải capability. Sửa ticket sang “approved” không được tự tạo quyền thay authenticator.
+Ticket status is not a capability. Flipping a ticket to `"approved"` must never automatically grant authority to replace authenticators.
 
-## 6. Bước 1 — Tiếp nhận mà chưa xác nhận chủ tài khoản
+## 6. Step 1 — Intake without confirming account ownership
 
-### 6.1. Mục tiêu và dữ liệu tối thiểu
+### 6.1. Objective and minimum data
 
-Vai trò tuyến đầu tạo case, ghi nhận điều người yêu cầu trình bày và xác định đường liên hệ hỗ trợ.
+Frontline support creates the case, records what the requester reports, and establishes the support contact path.
 
-Dữ liệu khởi đầu có thể gồm:
+Initial data may include:
 
 ```text
 case_ref
@@ -183,70 +183,70 @@ claimant_contact_ref
 requested_action
 reported_loss_type
 suspected_unauthorized_change
-existing_attempt_ref nếu có
+existing_attempt_ref if any
 assigned_support_actor
 ```
 
-`claimant_contact_ref` là kênh liên hệ của người đang yêu cầu, chưa mặc định là recovery address của tài khoản. Không lấy nó thay cho địa chỉ đã đăng ký.
+`claimant_contact_ref` is the requester's contact channel, not by default the account's recovery address. Do not substitute it for the registered address.
 
-Khi chưa xác minh, cách gọi đúng là claimant hoặc người yêu cầu. Không đánh dấu `verified_owner = true` vì người đó mở ticket từ một địa chỉ có tên quen thuộc.
+Before verification, the proper term is claimant or requester. Never set `verified_owner = true` because the person opened a ticket from a familiar-looking address.
 
-### 6.2. Hướng dẫn không chia sẻ secret trong hội thoại
+### 6.2. Instruct against sharing secrets in conversation
 
-Nhân viên nhắc người yêu cầu không gửi mật khẩu, OTP, mã khôi phục, seed TOTP, mã mở khóa thiết bị hoặc private key vào ticket/chat.
+Staff remind requesters never to send passwords, OTPs, recovery codes, TOTP seeds, device unlock PINs, or private keys into tickets/chat.
 
-Nếu một bằng chứng dạng secret được policy chấp nhận, người dùng nhập vào luồng xác minh chính thức. Nhân viên đọc kết quả kiểm chứng hoặc tham chiếu quyết định, không đọc giá trị secret.
+If secret-type evidence is accepted by policy, the user submits it inside the official verification flow. Staff read verification outcomes or decision references, not raw secret values.
 
-Không yêu cầu xuất private key passkey hoặc chia sẻ quyền điều khiển thiết bị chỉ để “giúp đăng nhập”. Việc đăng ký authenticator mới phải qua giao diện và quyền thích hợp.
+Never ask to export a passkey private key or share device remote control just to `"help sign in."` Enrolling a new authenticator must proceed through appropriate interfaces and privileges.
 
-### 6.3. Bảo vệ thông tin tài khoản
+### 6.3. Protect account information
 
-Không xác nhận cho người chưa có quyền rằng email nào tồn tại, số nào là recovery address hoặc lần đăng nhập cuối xảy ra ở đâu.
+Do not confirm to unauthorized callers which email exists, which number is the recovery address, or where the last sign-in occurred.
 
-Mẫu phản hồi ban đầu có thể là:
+An initial reply template may be:
 
-> Chúng tôi đã tiếp nhận yêu cầu. Bạn vui lòng sử dụng luồng khôi phục chính thức để thực hiện các bước phù hợp. Không gửi mật khẩu hoặc mã xác thực trong cuộc hội thoại này.
+> We have received your request. Please use the official recovery flow to complete the appropriate steps. Do not send passwords or verification codes in this conversation.
 
-Mẫu này phải được chỉnh theo dịch vụ. Nó không thay thế thông báo về dữ liệu hoặc thông tin cần cung cấp trong luồng xác minh thực tế.
+This template must be tailored to the service. It does not replace notifications about required inputs or data in the actual verification flow.
 
-## 7. Bước 2 — Phân loại khẩn cấp và đọc trạng thái đáng tin
+## 7. Step 2 — Urgent triage and reading trusted state
 
-### 7.1. Phân biệt mất quyền truy cập với nghi bị chiếm đoạt
+### 7.1. Distinguish lost access from suspected compromise
 
-Một số tín hiệu cần đưa vào nhánh an ninh:
+Signals requiring security routing:
 
-- Người dùng báo thay MFA hoặc recovery address mà họ không yêu cầu.
-- Có nhiều case hoặc attempt cạnh tranh trên cùng tài khoản.
-- Yêu cầu đổi ngay cả mật khẩu, kênh recovery và phương thức MFA.
-- Công cụ ghi nhận thay đổi gần đây có rủi ro theo policy.
-- Có sự cố diện rộng ảnh hưởng luồng gửi hoặc kiểm chứng.
+- User reports MFA or recovery address changes they did not request.
+- Multiple competing cases or attempts on the same account.
+- Request to immediately change password, recovery channel, and MFA method all at once.
+- Tooling flags recent high-risk changes per policy.
+- Widespread incident affecting delivery or verification flows.
 
-Đây là tín hiệu cần xem xét, không phải kết luận người yêu cầu là chủ tài khoản hay kẻ tấn công.
+These are signals to investigate, not conclusions about whether the requester is the account owner or an attacker.
 
-Một cuộc gọi khẩn chưa được xác minh cũng có thể là cách gây khóa tài khoản nạn nhân. Hành động bảo vệ tạm thời phải theo policy báo mất và quyền ứng phó, có giới hạn và audit; không cho tuyến đầu khóa vĩnh viễn tài khoản chỉ từ một lời tố cáo.
+An unverified urgent call can also be an attempt to lock a victim's account. Temporary protective actions before verification must follow loss-reporting policy and response authority, with scope and audit; never let frontline support permanently lock an account from one accusation alone.
 
-### 7.2. Đọc snapshot trước khi quyết định
+### 7.2. Read a snapshot before deciding
 
-Công cụ được duyệt nên cung cấp tập dữ kiện theo quyền:
+Approved tooling should provide role-scoped facts:
 
-| Dữ kiện | Mục đích |
+| Fact | Purpose |
 | --- | --- |
-| Tenant và account reference nội bộ | Xác định đúng phạm vi |
-| Attempt reference và trạng thái | Tránh tác động nhầm lần thử |
-| Revision hiện hành | Phát hiện snapshot đã cũ |
-| Policy và phiên bản | Chọn đúng quy trình |
-| Verification decision reference | Đọc kết quả thay vì secret |
-| Incident hold hoặc điều kiện chờ | Biết có được phép tiếp tục không |
-| Command đang chạy và kết quả gần nhất | Tránh thao tác trùng |
-| Tình trạng delivery được phép xem | Phân biệt gửi, giao và kiểm chứng |
+| Internal tenant and account reference | Establish exact scope |
+| Attempt reference and state | Avoid acting on the wrong attempt |
+| Current revision | Detect stale snapshots |
+| Policy and version | Select the right procedure |
+| Verification decision reference | Read outcome instead of secrets |
+| Incident hold or waiting conditions | Know whether continuation is permitted |
+| In-flight commands and latest results | Avoid duplicate operations |
+| Viewable delivery status | Distinguish sent, delivered, and verified |
 
-Không mở rộng phạm vi truy vấn theo dữ liệu client tự khai. Công cụ phải kiểm tra quyền tenant/account ở backend.
+Do not broaden query scope based on client-declared values. Tooling must enforce tenant/account permissions on the backend.
 
-Không tải toàn bộ hồ sơ xác minh chỉ để xem một trạng thái. Khi chỉ cần kết quả, dùng quyết định và provenance thích hợp.
+Do not load entire verification dossiers just to view a status. When only an outcome is needed, use decisions and appropriate provenance.
 
-### 7.3. Kết quả của bước phân loại
+### 7.3. Triage step outputs
 
-Trước khi sang bước sau, case cần có:
+Before moving to the next step, the case needs:
 
 ```text
 triage_category
@@ -256,54 +256,54 @@ current_revision
 risk_review_required
 assigned_owner
 next_action
-next_review_at nếu phải chờ
+next_review_at if waiting
 ```
 
-“Đang xử lý” mà không có owner hoặc bước tiếp theo chưa đủ để bàn giao.
+`"In progress"` without an owner or next action is insufficient for handoff.
 
-## 8. Bước 3 — Chọn nhánh recovery đã được phê duyệt
+## 8. Step 3 — Select an approved recovery branch
 
-### 8.1. Ma trận nhánh hỗ trợ
+### 8.1. Support branch matrix
 
-| Tình huống | Hướng xử lý của runbook | Điều không được suy ra |
+| Situation | Runbook handling direction | What must not be inferred |
 | --- | --- | --- |
-| Quên mật khẩu nhưng còn authenticator khác | Dẫn tới nhánh phù hợp với policy hiện hành | Mọi trường hợp đều cần gỡ MFA |
-| Mất thiết bị nhưng còn phương thức dự phòng | Dùng luồng kiểm tra phương thức dự phòng được duyệt | Chỉ biết địa chỉ nhận đã đủ chứng minh |
-| Mất mọi authenticator cần thiết | Đọc phương án recovery đã cấu hình cho tài khoản | Nhân viên được tự chọn một câu hỏi cá nhân |
-| Hồ sơ từng được identity proofing | Có thể xét nhánh kiểm chứng lại nếu policy cho phép | Mọi giấy tờ có tên trùng đều gắn được với tài khoản |
-| Không có liên kết danh tính đã được thiết lập | Dùng phương án recovery mà policy thực sự hỗ trợ | Thu giấy tờ mới sẽ tự tạo bằng chứng sở hữu quá khứ |
-| Nghi account takeover | Chuyển nhánh an ninh và kiểm tra độc lập | Đổi mật khẩu đơn lẻ đã loại bỏ mọi quyền của kẻ tấn công |
-| Lỗi gửi hoặc lỗi provider | Chẩn đoán vận hành và fallback được phép | Được đổi sang địa chỉ mới tùy claimant |
+| Forgot password, holds another authenticator | Route to flow matching active policy | Every case requires removing MFA |
+| Lost device, still holds backup method | Use approved backup-method verification flow | Knowing the delivery address alone suffices |
+| Lost all required authenticators | Read configured recovery options for the account | Staff may invent a personal security question |
+| Profile previously underwent identity proofing | May evaluate re-verification branch if policy allows | Any document with matching name binds to the account |
+| No established identity linkage | Use recovery options actually supported by policy | Collecting new ID documents proves past ownership |
+| Suspected account takeover | Route to security branch and independent checks | Password change alone strips all attacker access |
+| Delivery or provider failure | Operational diagnosis and permitted fallback | May switch arbitrarily to claimant's new address |
 
-Không có cột “nhân viên thấy hợp lý thì reset”. Mọi nhánh thay đổi phải có policy tương ứng.
+There is no column for `"reset if agent finds it reasonable."` Every mutation branch must have a corresponding policy.
 
-### 8.2. Không tự tạo lại lịch sử identity proofing
+### 8.2. Do not fabricate identity proofing history
 
-Trong phạm vi NIST SP 800-63B-4, yêu cầu recovery phụ thuộc IAL/AAL; tài khoản chưa được identity proofing không có lựa chọn reproofing dựa trên liên kết danh tính ban đầu chưa tồn tại. Hướng dẫn cũng yêu cầu thông báo sự kiện recovery. Khi áp dụng khung này, runbook phải dẫn tới đúng chính sách tương ứng. [Nguồn: NIST SP 800-63B-4, mục 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Under NIST SP 800-63B-4, recovery requirements depend on IAL/AAL; an unproofed account has no reproofing option based on a non-existent initial identity linkage. The guidance also requires notifying recovery events. When applying this framework, the runbook must link to the matching policy. [Source: NIST SP 800-63B-4, Section 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Điều đó giúp tránh một lỗi vận hành: tài khoản ban đầu chỉ đăng ký bằng bí danh, nhưng hỗ trợ nhận ảnh giấy tờ mới rồi coi tên trên giấy là bằng chứng người đó đã tạo tài khoản.
+This prevents an operational mistake: an account originally registered only under an alias, yet support collects a new ID photo and treats the name on the document as proof that person created the account.
 
-Nếu dịch vụ có phương án khác dựa trên phân tích rủi ro, phương án đó phải được thiết kế và phê duyệt trước. Nhân viên không tự sáng tạo nó trong khi xử lý case.
+If the service has another risk-analysis-based option, that option must be designed and approved beforehand. Staff must not invent it mid-case.
 
-### 8.3. Điều kiện dừng ở bước chọn nhánh
+### 8.3. Stop conditions during branch selection
 
-Dừng hành động thay đổi khi:
+Halt mutating actions when:
 
-- Không tìm được policy có hiệu lực cho tình huống.
-- Phạm vi tenant/account không nhất quán.
-- Có incident hold chưa được giải quyết.
-- Có command đang thực thi với kết quả chưa rõ.
-- Yêu cầu vượt quyền của vai trò hiện tại.
+- No effective policy is found for the situation.
+- Tenant/account scope is inconsistent.
+- An unresolved incident hold exists.
+- A command is executing with an unclear outcome.
+- The request exceeds the current role's authority.
 
-Dừng hành động không đồng nghĩa bỏ mặc case. Cần ghi lý do, người nhận chuyển tuyến và nội dung phản hồi phù hợp cho claimant.
+Halting actions does not mean abandoning the case. Record the reason, escalation recipient, and appropriate reply to the claimant.
 
-## 9. Bước 4 — Thực hiện và đọc kết quả kiểm chứng
+## 9. Step 4 — Execute and read verification outcomes
 
-### 9.1. Nhân viên khởi tạo luồng, verifier quyết định kết quả
+### 9.1. Staff initiate the flow; the verifier decides the outcome
 
-Chuyên viên recovery có thể khởi tạo một bước kiểm chứng trong phạm vi được cấp. Người yêu cầu cung cấp bằng chứng qua luồng an toàn tương ứng.
+Recovery specialists may initiate a verification step within granted scope. The requester submits evidence through the corresponding secure flow.
 
-Kết quả cần được backend biểu diễn rõ:
+The backend must represent the result clearly:
 
 ```text
 verification_decision_ref
@@ -314,34 +314,34 @@ outcome
 issued_at
 valid_until
 evidence_scope
-revoked_at nếu có
+revoked_at if any
 ```
 
-Một quyết định PASS cho một mục đích không tự cho phép mọi thay đổi. Ví dụ, kết quả đủ để xem tiến độ hồ sơ không mặc định đủ để thay MFA và recovery address cùng lúc.
+A `PASS` decision for one purpose does not automatically authorize every change. For example, an outcome sufficient to view case progress does not by default suffice to replace MFA and the recovery address simultaneously.
 
-Nếu kết quả là `PENDING`, `FAIL`, `EXPIRED` hoặc đã bị thu hồi, nhân viên không được sửa field thành PASS. Nhánh tiếp theo phải do policy quyết định: tiếp tục chờ, kiểm tra lại, chuyển tuyến hoặc kết thúc.
+If the outcome is `PENDING`, `FAIL`, `EXPIRED`, or revoked, staff must not edit fields to `PASS`. Policy determines the next branch: keep waiting, re-verify, escalate, or close.
 
-### 9.2. Xem provenance thay vì chỉ nhìn một nhãn màu xanh
+### 9.2. Check provenance instead of looking only at a green badge
 
-Cần biết quyết định thuộc account/attempt nào, policy nào, còn hiệu lực không và có đáp ứng hành động đang yêu cầu không.
+Know which account/attempt the decision belongs to, which policy governed it, whether it remains valid, and whether it satisfies the requested action.
 
-Một ảnh chụp kết quả PASS trong ticket không phải nguồn trạng thái hiện hành. Công cụ phải đọc lại từ nguồn quyết định đáng tin.
+A screenshot of a `PASS` result pasted into a ticket is not a live state source. Tooling must re-read from the trusted decision source.
 
-Nếu có bằng chứng mới hoặc dấu hiệu nghi ngờ sau khi PASS, điều kiện có thể thay đổi. Runbook cần dẫn tới việc xem xét lại hoặc áp dụng hold đúng quyền, thay vì coi PASS là vĩnh viễn.
+If new evidence or suspicion arises after `PASS`, conditions can change. The runbook should trigger re-evaluation or apply an authorized hold rather than treating `PASS` as permanent.
 
-### 9.3. Chứng từ nhạy cảm phải ở đúng nơi lưu
+### 9.3. Sensitive artifacts must stay in their designated store
 
-Nếu một nhánh policy cần hồ sơ xác minh, chỉ yêu cầu dữ liệu cần cho nhánh đó và dùng kênh thu thập được duyệt.
+If a policy branch requires identity records, request only data needed for that branch and use the approved collection channel.
 
-Không kéo ảnh giấy tờ từ kho xác minh sang ticket để người bàn giao “dễ xem”. Ticket chỉ nên lưu tham chiếu và thông tin cần thiết cho quyết định hỗ trợ.
+Never copy ID document images from the verification vault into tickets for `"easier viewing"` during handoff. Tickets should hold only references and facts necessary for support decisions.
 
-Bộ phận hỗ trợ không tự đặt thời hạn lưu hồ sơ hoặc lấy consent chung làm quyền sử dụng cho mục đích khác. Các hoạt động đó cần theo chính sách dữ liệu của dịch vụ.
+Support staff do not set record retention periods or treat general consent as permission to reuse data for unrelated purposes. Those activities must follow the service's data policy.
 
-## 10. Bước 5 — Lập kế hoạch thay đổi có phạm vi cụ thể
+## 10. Step 5 — Plan a strictly scoped change
 
-### 10.1. Kế hoạch là dữ liệu backend, không phải lời nhắn tự do
+### 10.1. Plans are backend data, not freeform messages
 
-Sau khi có điều kiện phù hợp, chuyên viên tạo preview của thay đổi. Một cấu trúc minh họa:
+Once conditions align, the specialist generates a preview of the change. An illustrative structure:
 
 ```yaml
 planRef: plan-example-41
@@ -363,41 +363,41 @@ notBefore: server-defined
 expiresAt: server-defined
 ```
 
-Đây là bản mô tả, không phải grant thực thi. Việc biết `planRef` không được coi là đủ quyền chạy kế hoạch.
+This is a descriptor, not an execution grant. Knowing `planRef` must not count as sufficient authority to run the plan.
 
-Preview cần nêu những gì sẽ thay và những gì nằm ngoài phạm vi. Thay MFA không nên âm thầm đổi cả recovery email hoặc cấp quyền quản trị.
+The preview must state what will change and what lies out of scope. Replacing MFA must not silently change the recovery email or grant admin privileges.
 
-`targetAuthenticatorRef` phải liên kết với quá trình đăng ký và kiểm chứng authenticator mới được backend quản lý. Không nhận một private key từ ticket rồi nhập vào hệ thống.
+`targetAuthenticatorRef` must bind to a backend-managed enrollment and verification flow for the new authenticator. Never accept a private key from a ticket and import it into the system.
 
-### 10.2. Đọc lại trước khi xin phê duyệt
+### 10.2. Re-read before requesting approval
 
-Người tạo kế hoạch kiểm tra:
+The plan creator verifies:
 
-- Scope khớp case, account và attempt.
-- Hành động khớp yêu cầu đã được kiểm chứng.
-- Phương thức mới được liên kết đúng luồng.
-- Kết quả verification còn hiệu lực và đúng phạm vi.
-- Policy và revision chưa đổi.
-- Điều kiện chờ, thông báo và session control được nêu rõ.
-- Kế hoạch còn thời hạn và chưa được sử dụng.
+- Scope matches case, account, and attempt.
+- Action matches the verified request.
+- New method is bound via the proper flow.
+- Verification decision remains valid and in scope.
+- Policy and revision have not changed.
+- Waiting, notification, and session-control conditions are explicit.
+- Plan has not expired or been consumed.
 
-Preview không phải một khóa giữ trạng thái. Người dùng có thể hủy attempt, một case khác có thể tạo thay đổi hoặc đội an ninh có thể thêm hold sau khi preview được tạo.
+A preview is not a state lock. The user may cancel the attempt, another case may make changes, or security may place a hold after the preview is built.
 
-Vì vậy, backend vẫn phải kiểm tra lại khi thực thi.
+Therefore, the backend must still re-verify at execution time.
 
-### 10.3. Phê duyệt không phải miễn kiểm chứng
+### 10.3. Approval is not a verification waiver
 
-Nếu policy yêu cầu, người duyệt đọc kế hoạch và các quyết định liên quan qua công cụ chính thức.
+If policy requires it, the approver inspects the plan and related decisions through official tooling.
 
-Approval phải gắn với phiên bản cụ thể của kế hoạch, scope, action và dữ kiện cần thiết. Nếu target hoặc policy thay đổi, không tái dùng approval cũ cho một payload mới.
+Approvals must bind to the exact plan version, scope, action, and required facts. If the target or policy changes, never reuse an old approval for a new payload.
 
-Không chấp nhận ảnh chụp lời đồng ý trên chat thay cho approval record. Không nhờ đồng nghiệp duyệt hộ bằng tài khoản của người khác.
+Never accept a chat screenshot saying `"approved"` in place of an approval record. Never ask a colleague to approve using someone else's account.
 
-## 11. Minh họa Java: chặn kế hoạch đã cũ
+## 11. Java illustration: blocking stale plans
 
-Một runbook dễ thi hành cần được công cụ hỗ trợ. Ví dụ dưới đây minh họa một phần kiểm tra độ hiện hành của plan; nó không phải toàn bộ cơ chế phân quyền hoặc xác minh danh tính.
+An actionable runbook needs tooling support. The example below illustrates part of plan freshness checking; it is not the entire authorization or identity verification mechanism.
 
-Tất cả đối tượng phải do backend tải từ nguồn đáng tin và đã kiểm tra cấu trúc, không phải các cờ do trình duyệt tự khai.
+All objects must be loaded by the backend from trusted sources and schema-validated, not flags declared by the browser.
 
 ```java
 import java.time.Instant;
@@ -466,160 +466,160 @@ final class RecoveryPlanFreshnessGuard {
 }
 ```
 
-Sau khi helper trả thành công, trạng thái vẫn có thể thay đổi. Trong dịch vụ thật, kiểm tra revision và chuyển trạng thái phải nằm trong cơ chế bảo đảm cạnh tranh thích hợp tại điểm thực thi.
+Even after this helper returns cleanly, state can still change. In a real service, revision checks and state transitions must sit inside an appropriate concurrency-control mechanism at the point of execution.
 
-Dịch vụ còn phải kiểm tra quyền nhân viên, action, approval, quyền với target authenticator, grant dùng một lần và idempotency. Không gọi helper này rồi suy ra toàn bộ authorization đã được hoàn tất.
+The service must also check staff permissions, action, approvals, target authenticator authority, single-use grants, and idempotency. Never call this helper and assume full authorization is complete.
 
-Runbook nên ghi rõ: khi nhận lỗi stale, tải trạng thái mới và lập kế hoạch lại nếu policy còn cho phép. Không sửa `expectedRevision` một cách máy móc để ép command qua kiểm tra.
+The runbook should state clearly: upon receiving a stale error, reload current state and re-plan if policy still allows. Never mechanically bump `expectedRevision` to force a command past checks.
 
-## 12. Bước 6 — Thực thi có kiểm soát và xử lý kết quả chưa rõ
+## 12. Step 6 — Controlled execution and handling unknown outcomes
 
-### 12.1. Trước khi gửi command
+### 12.1. Before dispatching a command
 
-Vai trò có quyền thực thi xác định plan hiện hành và command idempotency key do hệ thống quản lý.
+An authorized executing role confirms the current plan and a system-managed command idempotency key.
 
-Backend phải kiểm tra lại các điều kiện trong cùng cơ chế bảo vệ tại thời điểm thực thi. Một approval tồn tại từ trước không làm mất hiệu lực của yêu cầu kiểm tra hold hoặc bằng chứng vừa bị thu hồi.
+The backend must re-check conditions within the same protective mechanism at execution time. A prior approval does not waive checking holds or newly revoked evidence.
 
-Nhân viên dùng command nghiệp vụ được duyệt. Không thực hiện một chuỗi chỉnh database thủ công để mô phỏng kết quả của command.
+Staff use approved business commands. Never execute a series of manual database edits to simulate a command's effect.
 
-### 12.2. Phân loại kết quả ngay sau thao tác
+### 12.2. Classify outcomes immediately after action
 
-| Kết quả | Hành động tiếp theo |
+| Outcome | Next action |
 | --- | --- |
-| Chưa được chấp nhận thực thi | Đọc mã nguyên nhân và xử lý theo nhánh được duyệt |
-| Đã chấp nhận, đang chạy | Theo dõi command hiện có |
-| Hoàn tất với bằng chứng backend | Sang bước kiểm tra hậu điều kiện |
-| Thất bại có kết quả cuối xác định | Giữ nguyên bằng chứng, xét retry theo hợp đồng |
-| Timeout hoặc mất kết nối, kết quả chưa rõ | Chuyển `EXECUTION_UNCERTAIN` và đối soát |
-| Mới hoàn tất một phần | Giữ trạng thái kiểm soát, chuyển chuyên trách nếu cần |
+| Not accepted for execution | Read reason code and follow approved branch |
+| Accepted, running | Monitor existing command |
+| Completed with backend evidence | Advance to postcondition verification |
+| Failed with definitive final outcome | Keep evidence intact; evaluate retry per contract |
+| Timeout or connection drop, outcome unclear | Move to `EXECUTION_UNCERTAIN` and reconcile |
+| Partially completed | Maintain controlled state; escalate to specialists if needed |
 
-HTTP timeout không chứng minh thao tác chưa xảy ra. Không tạo một command mới ngay để “thử lại cho chắc”.
+An HTTP timeout does not prove the operation never happened. Do not immediately create a new command `"to try again safely."`
 
-### 12.3. Đối soát trước khi retry
+### 12.3. Reconcile before retrying
 
-Tra trạng thái bằng `command_ref` hoặc khóa idempotency được hệ thống lưu. Đọc trạng thái từ nguồn thực thi, không chỉ từ log giao diện hỗ trợ.
+Query state using the system-stored `command_ref` or idempotency key. Read state from the execution source, not solely from support UI logs.
 
-Nếu hợp đồng cho phép gửi lại cùng command bằng cùng khóa và cùng payload, thực hiện đúng hợp đồng đó. Không đổi khóa chỉ vì lần gọi trước không trả lời.
+If the contract permits re-sending the exact same command with the same key and payload, follow that exact contract. Never rotate the key merely because the prior call did not answer.
 
-Nếu không xác định được kết quả, tiếp tục chuyển tuyến có owner. Không suy đoán thất bại để chạy thêm thay đổi, cũng không báo thành công chỉ vì người dùng nói đã thấy một email.
+If the outcome cannot be determined, continue escalating with an owner. Do not assume failure to run extra changes, nor declare success simply because the user says they saw an email.
 
-### 12.4. Không rollback bằng cách phục hồi yếu tố đã mất
+### 12.4. Do not roll back by restoring lost factors
 
-Nếu thay đổi chỉ hoàn tất một phần, runbook cần dẫn tới nhánh hoàn tất an toàn hoặc xử lý sự cố.
+If a change only partially completed, the runbook must route to safe completion or incident handling.
 
-Khôi phục lại authenticator cũ, số điện thoại cũ hoặc session cũ không phải rollback mặc định: chúng có thể đã mất hoặc bị xâm phạm.
+Restoring an old authenticator, old phone number, or old session is not a safe default rollback: they may be lost or compromised.
 
-Một thay đổi bảo vệ có thể không đảo ngược được theo cách thông thường. Tài liệu phải nói rõ hành động bù nào đã được duyệt và ai có quyền quyết định, thay vì dùng câu chung “rollback nếu lỗi”.
+A protective mutation may not be normally reversible. Documentation must specify which compensating actions are approved and who decides, rather than writing `"rollback on error."`
 
-## 13. Bước 7 — Kiểm tra hậu điều kiện bằng readback
+## 13. Step 7 — Verify postconditions via readback
 
-### 13.1. Đóng thành công cần hơn một nút xanh
+### 13.1. Closing successfully requires more than a green button
 
-Một bộ hậu điều kiện minh họa cho thay MFA:
+An illustrative postcondition set for MFA replacement:
 
-| Hậu điều kiện | Bằng chứng phù hợp |
+| Postcondition | Appropriate evidence |
 | --- | --- |
-| Target authenticator được gắn đúng account | Trạng thái backend và binding reference |
-| Yếu tố cần vô hiệu không còn được chấp nhận | Kết quả thực thi chính sách authenticator |
-| Quyền recovery dùng một lần đã tiêu thụ | Trạng thái grant/attempt |
-| Session control bắt buộc có hiệu lực | Xác nhận enforcement theo kiến trúc |
-| Attempt và command có kết quả cuối nhất quán | Readback từ nguồn nghiệp vụ |
-| Thông báo bắt buộc đạt mốc chính sách | Notification record và trạng thái tương ứng |
-| Audit chứa actor, action, scope và outcome | Tham chiếu sự kiện audit |
+| Target authenticator bound to right account | Backend state and binding reference |
+| Factors requiring invalidation no longer accepted | Authenticator policy enforcement result |
+| Single-use recovery authority consumed | Grant/attempt state |
+| Mandatory session controls effective | Architecture-aligned enforcement confirmation |
+| Attempt and command hold consistent final outcomes | Readback from business source |
+| Mandatory notifications reached policy milestone | Notification record and matching state |
+| Audit captures actor, action, scope, and outcome | Audit event reference |
 
-Không yêu cầu người dùng gửi mã cũ để nhân viên “thử xem còn dùng được không”. Hậu điều kiện cần được công cụ và dịch vụ xác nhận theo quy trình kiểm tra được phép.
+Never ask the user to send an old code so staff can `"test if it still works."` Postconditions must be confirmed by tooling and services through permitted verification workflows.
 
-### 13.2. “Đã yêu cầu thu hồi session” khác “đã có hiệu lực”
+### 13.2. "Session revocation requested" differs from "effective"
 
-Một công việc thu hồi mới nằm trong hàng đợi chưa chứng minh session cũ đã bị chặn tại các dịch vụ sử dụng nó.
+A revocation job sitting in a queue does not prove old sessions are blocked at consuming services.
 
-Với kiến trúc có access token tự chứa, hiệu lực thu hồi phụ thuộc cơ chế kiểm tra như session state, token version hoặc các điều kiện enforcement đã thiết kế. Không hứa mọi token lập tức vô hiệu nếu hệ thống chưa có cơ chế tương ứng.
+In architectures with self-contained access tokens, revocation effectiveness depends on designed enforcement checks like session state, token version, or policy gates. Do not promise all tokens are immediately void if the system lacks the corresponding mechanism.
 
-Runbook phải liên kết tới hậu điều kiện thực tế của dịch vụ. Nếu chính sách yêu cầu enforcement trước khi hoàn tất, case phải chờ bằng chứng đó.
+The runbook must link to each service's actual postconditions. If policy requires enforcement before completion, the case must wait for that evidence.
 
-Cũng cần phân biệt access session, refresh token, trạng thái “ghi nhớ thiết bị” và capability recovery. Không giả định một thao tác logout duy nhất đã xử lý tất cả.
+Also distinguish access sessions, refresh tokens, `"remember device"` states, and recovery capabilities. Do not assume a single logout action handled everything.
 
-### 13.3. Thông báo cần có trạng thái và phạm vi rõ
+### 13.3. Notifications need clear states and scope
 
-Tạo yêu cầu gửi, provider nhận và người dùng đọc là các mốc khác nhau. Runbook cần dùng mốc mà chính sách thực sự yêu cầu.
+Creating a send request, provider acceptance, and user reading are distinct milestones. The runbook must use the milestone policy actually requires.
 
-Nếu thông báo đang chậm, ghi đúng “notification pending” và chuyển tuyến nếu vượt điều kiện vận hành. Không sửa trạng thái gửi thành delivered để đóng ticket.
+If notification delivery is delayed, record `"notification pending"` truthfully and escalate if operational thresholds are exceeded. Never edit delivery status to `delivered` just to close a ticket.
 
-Kênh nhận thông báo lấy từ chính sách và các dữ kiện đã được kiểm soát. Không âm thầm gửi thông tin nhạy cảm sang địa chỉ mới của claimant.
+Notification recipients come from policy and controlled facts. Never silently route sensitive notices to a claimant's newly provided address.
 
-## 14. Nhánh riêng: nghi tài khoản bị chiếm đoạt
+## 14. Dedicated branch: suspected account takeover
 
-OWASP lưu ý đặt lại mật khẩu đơn lẻ có thể chưa lấy lại quyền kiểm soát khi kẻ tấn công còn session hoặc đã đổi thông tin recovery. Hướng dẫn đề nghị dùng bằng chứng độc lập đã thiết lập trước, xem lại thay đổi trái phép, xử lý authenticator bị xâm phạm và thu hồi quyền còn tồn tại sau recovery. [Nguồn: OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP notes that resetting a password alone may not restore control if an attacker still holds sessions or altered recovery details. Guidance recommends using pre-established independent evidence, reviewing unauthorized changes, handling compromised authenticators, and revoking remaining post-recovery access. [Source: OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Với nhánh này, thiết kế runbook cần có các bước bổ sung:
+For this branch, runbook design needs additional steps:
 
-1. Gán owner an ninh và liên kết incident nếu có.
-2. Đọc timeline thay đổi từ nguồn đáng tin.
-3. Phân biệt thông tin đã được thiết lập với thông tin mới bị nghi thay.
-4. Xác định hành động bảo vệ tạm thời được phép và ảnh hưởng của nó.
-5. Thực hiện kiểm chứng độc lập theo policy.
-6. Lập kế hoạch thay đổi và loại bỏ quyền trái phép trong phạm vi đã duyệt.
-7. Xác minh hậu điều kiện và cung cấp cách phản hồi khi có thay đổi không được yêu cầu.
+1. Assign a security owner and link an incident if applicable.
+2. Read the change timeline from trusted sources.
+3. Separate pre-established info from newly suspected changes.
+4. Determine permitted temporary protective actions and their impact.
+5. Execute independent verification per policy.
+6. Plan changes and strip unauthorized access within approved scope.
+7. Verify postconditions and provide reporting channels for uninitiated changes.
 
-Không tự động dùng địa chỉ cũ nhất làm địa chỉ an toàn. Địa chỉ đó có thể đã được đổi vì mất quyền kiểm soát trước đây.
+Do not automatically treat the oldest address as safe. That address may have been changed due to an earlier compromise.
 
-Không để việc người yêu cầu biết một recovery address mới chứng minh thay đổi đó hợp lệ. Cần kiểm tra provenance và thời điểm thiết lập.
+Do not let the requester knowing a new recovery address prove that change was legitimate. Check provenance and creation timestamp.
 
-Nếu phát hiện credential hoặc quyền ứng dụng khác có thể bị ảnh hưởng, chuyển theo quy trình ứng phó tương ứng. Không tự thu hồi mọi loại khóa ngoài phạm vi chỉ vì runbook đang xử lý reset MFA.
+If other credentials or application permissions appear affected, route to the matching response procedure. Never blindly revoke every unrelated key simply because the runbook is handling an MFA reset.
 
-## 15. Nhánh riêng: sự cố vận hành hoặc provider
+## 15. Dedicated branch: operational or provider outage
 
-### 15.1. Các tình huống dễ bị nhầm với thất bại xác minh
+### 15.1. Situations easily mistaken for verification failure
 
-| Tình huống | Nhân viên nên làm | Không nên làm |
+| Situation | Staff should | Staff must not |
 | --- | --- | --- |
-| Thử thách chưa được giao | Kiểm tra trạng thái gửi được phép xem | Kết luận người dùng nhập sai |
-| Callback mất hoặc chậm | Đối soát theo chức năng được duyệt | Ghi tay delivered |
-| Provider lỗi diện rộng | Liên kết incident và áp dụng routing đã duyệt | Gửi sang một kênh yếu hơn tùy ý |
-| Attempt hết hạn | Hướng dẫn tạo lại theo policy | Gia hạn trực tiếp token cũ |
-| Verification engine lỗi | Chờ hoặc chuyển tuyến vận hành | Đổi kết quả thành PASS |
-| Audit hoặc command service lỗi | Dừng thay đổi cần thành phần đó | Dùng SQL làm đường thay thế |
-| Công cụ hỗ trợ không truy cập được | Tiếp nhận và bàn giao theo quy trình | Dùng tài khoản dùng chung hoặc sao chép secret |
+| Challenge not yet delivered | Check viewable delivery status | Conclude the user entered it wrong |
+| Callback missing or delayed | Reconcile via approved functionality | Manually mark `delivered` |
+| Widespread provider outage | Link incident and apply approved routing | Arbitrarily route to a weaker channel |
+| Attempt expired | Guide re-creation per policy | Directly extend old token |
+| Verification engine failing | Wait or escalate operations | Flip outcome to `PASS` |
+| Audit or command service failing | Halt changes needing that component | Use SQL as an alternative path |
+| Support console unreachable | Intake and hand off per procedure | Use shared accounts or copy secrets |
 
-Một sự cố diện rộng cần incident owner thay vì nhiều nhân viên tự thử các cách reset khác nhau. Case riêng vẫn cần correlation với incident để tránh mất dấu người dùng bị ảnh hưởng.
+A widespread outage needs an incident owner rather than multiple agents testing ad-hoc reset workarounds. Individual cases still need incident correlation so affected users are not lost.
 
-### 15.2. Giới hạn resend và xử lý trường hợp chưa rõ
+### 15.2. Resend limits and unclear cases
 
-Resend cần theo rate limit và chính sách hiệu lực của challenge. Nhân viên không được phát liên tiếp nhiều mã để thử xem kênh nào tới trước.
+Resends must follow rate limits and challenge validity policies. Staff must not fire repeated codes back-to-back to see which channel arrives first.
 
-Nếu chưa rõ provider đã nhận request, cần đối soát trước khi tạo message mới khi hợp đồng yêu cầu. Một timeout có thể vẫn dẫn tới giao thông điệp sau đó.
+If it is unclear whether the provider accepted a request, reconcile before generating a new message when contracted. A timeout may still deliver the message afterward.
 
-Thông điệp đến muộn không làm token hết hạn hoặc attempt đã kết thúc có hiệu lực trở lại.
+Late-arriving messages must not reactivate expired tokens or terminated attempts.
 
-### 15.3. Thời hạn phản hồi khác thời hạn hạ kiểm soát
+### 15.3. Response SLAs differ from lowering controls
 
-Runbook cần có kỳ cập nhật cho case và owner khi phải chờ. Thời gian cam kết hỗ trợ không được hiểu thành “quá giờ thì bỏ kiểm chứng”.
+The runbook needs case update cadences and owners when waiting. Support SLA commitments must never be read as `"past deadline means skip verification."`
 
-Nếu vượt khả năng xử lý, ưu tiên chuyển tuyến và thông báo tiến độ đúng thực tế. Không hứa chắc tài khoản sẽ được khôi phục khi chưa có đủ bằng chứng.
+If beyond handling capacity, prioritize escalation and accurate progress updates. Never promise the account will definitely be recovered before sufficient evidence exists.
 
-## 16. Giao tiếp, audit và bàn giao ca
+## 16. Communication, audit, and shift handoff
 
-### 16.1. Mẫu thông điệp phải khớp trạng thái
+### 16.1. Message templates must match state
 
-**Đang chờ kiểm chứng:**
+**Awaiting verification:**
 
-> Yêu cầu đang chờ hoàn tất bước kiểm chứng trong luồng chính thức. Nhân viên hỗ trợ không yêu cầu bạn gửi mã xác thực hoặc mật khẩu qua cuộc hội thoại.
+> Your request is awaiting completion of the verification step in the official flow. Support staff will never ask you to send verification codes or passwords through chat.
 
-**Kết quả thao tác chưa rõ:**
+**Uncertain operation outcome:**
 
-> Chúng tôi đang đối soát kết quả thao tác để tránh thay đổi trùng. Bạn chưa cần thực hiện lại theo cùng hướng dẫn cho tới khi có cập nhật tiếp theo.
+> We are reconciling the operation result to avoid duplicate changes. You do not need to repeat the same instructions until we provide the next update.
 
-**Không đủ điều kiện khôi phục:**
+**Ineligible for recovery:**
 
-> Với các điều kiện hiện có, yêu cầu chưa đáp ứng phương án khôi phục được hỗ trợ. Chúng tôi sẽ thông tin bước xem xét tiếp theo nếu chính sách có cung cấp.
+> Under current conditions, the request does not meet supported recovery options. We will share further review steps if policy provides them.
 
-Các mẫu phải được điều chỉnh theo policy và thông tin người nhận được phép biết. Không tiết lộ điều kiện phát hiện gian lận chi tiết hoặc địa chỉ recovery khác trong phản hồi.
+Templates must be tailored to policy and what the recipient may know. Never disclose detailed fraud-detection rules or other recovery addresses in replies.
 
-### 16.2. Audit giữ bằng chứng quyết định, không giữ secret
+### 16.2. Audits keep decision evidence, not secrets
 
-OWASP khuyến nghị loại bỏ hoặc bảo vệ các dữ liệu như access token, mật khẩu và secret khỏi log, đồng thời hạn chế truy cập nhật ký. [Nguồn: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends excluding or protecting data such as access tokens, passwords, and secrets from logs while restricting log access. [Source: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Một sự kiện audit cho thay đổi có thể gồm:
+An audit event for a mutation might include:
 
 ```json
 {
@@ -636,11 +636,11 @@ Một sự kiện audit cho thay đổi có thể gồm:
 }
 ```
 
-Case reference và plan reference không được mang quyền bearer. Một hệ thống chỉ biết các ID này vẫn cần xác thực và phân quyền khi đọc hoặc thực thi.
+Case references and plan references must not carry bearer authority. Systems knowing only these IDs still require authentication and authorization when reading or executing.
 
-Không đưa raw OTP, recovery code, ảnh giấy tờ hoặc reset URL vào phần “reason”. Nếu người dùng đã gửi secret vào ticket, xử lý việc lộ secret theo quy trình tương ứng và tránh sao chép nó sang các hệ thống khác.
+Never place raw OTPs, recovery codes, ID document scans, or reset URLs in `"reason"` fields. If a user already pasted a secret into a ticket, handle the secret exposure per procedure and avoid copying it into other systems.
 
-### 16.3. Mẫu bàn giao có thể tiếp tục thực hiện
+### 16.3. Actionable handoff template
 
 ```text
 CASE_REF:
@@ -665,69 +665,69 @@ USER_MESSAGE_LAST_SENT_AT:
 INCIDENT_REF_IF_ANY:
 ```
 
-Chỉ điền dữ liệu theo quyền và nhu cầu. Không dán nội dung hồ sơ nhạy cảm để thay thế tham chiếu.
+Populate only data aligned with permissions and need. Never paste sensitive dossier contents in place of references.
 
-Người nhận ca đọc lại trạng thái hiện hành trước khi hành động. Một snapshot trong bàn giao có thể đã cũ nếu người dùng hủy yêu cầu hoặc hệ thống hoàn tất command sau đó.
+The incoming shift reads live state again before acting. A snapshot in a handoff may already be stale if the user cancelled the request or the system finished the command afterward.
 
-“Đã ping đội khác” chưa xác định ownership. Cần biết vai trò hoặc nhóm nào đã nhận bước tiếp theo theo cơ chế vận hành của dịch vụ.
+`"Pinged another team"` does not establish ownership. Know which role or team accepted the next step per the service's operational workflow.
 
-## 17. Ví dụ một case mất điện thoại được xử lý có kiểm soát
+## 17. Example of a lost-phone case handled under control
 
-Ví dụ giả định: người dùng không còn thiết bị MFA nhưng có phương án dự phòng phù hợp với policy của tài khoản. Bài không ấn định rằng một loại bằng chứng đơn lẻ luôn đủ cho mọi mức bảo đảm.
+Hypothetical example: a user no longer has their MFA device, yet holds a backup option matching account policy. This lesson does not assert that any single evidence type always suffices across all assurance levels.
 
-| Thời điểm minh họa | Dữ kiện và hành động | Bằng chứng được giữ |
+| Illustrative time | Facts and actions | Evidence retained |
 | --- | --- | --- |
-| 09:00 | Tiếp nhận, ghi claimant và loại yêu cầu | Case reference, actor tiếp nhận |
-| 09:05 | Đọc snapshot, không có command chưa rõ hoặc hold chặn | Policy và revision hiện hành |
-| 09:10 | Hướng dẫn luồng dự phòng được phép | Attempt và verification reference |
-| 09:20 | Verifier trả kết quả đủ điều kiện cho hành động | Quyết định còn hiệu lực, đúng scope |
-| 09:23 | Người dùng hoàn tất bước chứng minh khả năng dùng authenticator mới | Staged authenticator reference |
-| 09:25 | Tạo và đọc preview thay MFA | Plan gắn revision và target |
-| 09:28 | Người có quyền khác duyệt theo policy | Approval record cho đúng plan |
-| 09:30 | Gửi command; giao diện timeout | Command reference, chưa kết luận |
-| 09:31 | Đối soát thấy thay đổi đã lưu, kiểm soát session còn chờ | Trạng thái partial/postcheck |
-| 09:34 | Backend xác nhận hậu điều kiện bắt buộc đạt | Binding, enforcement và attempt outcome |
-| 09:36 | Thông báo theo policy, đóng hoặc chuyển việc còn lại | Notification record và case outcome |
+| 09:00 | Intake; record claimant and request type | Case reference, intake actor |
+| 09:05 | Read snapshot; no uncertain commands or blocking holds | Current policy and revision |
+| 09:10 | Guide to permitted backup flow | Attempt and verification reference |
+| 09:20 | Verifier returns eligible outcome for action | Valid decision in matching scope |
+| 09:23 | User completes step proving ability to use new authenticator | Staged authenticator reference |
+| 09:25 | Generate and review MFA replacement preview | Plan bound to revision and target |
+| 09:28 | Distinct authorized approver approves per policy | Approval record for exact plan |
+| 09:30 | Dispatch command; UI times out | Command reference; no premature conclusion |
+| 09:31 | Reconciliation shows mutation persisted; session control pending | Partial/postcheck state |
+| 09:34 | Backend confirms mandatory postconditions satisfied | Binding, enforcement, and attempt outcome |
+| 09:36 | Notify per policy; close or hand off remaining items | Notification record and case outcome |
 
-Điểm đáng chú ý là ở 09:30, nhân viên không chạy command mới chỉ vì timeout. Ở 09:31, việc authenticator mới đã được lưu cũng chưa đủ để báo hoàn tất nếu kiểm soát bắt buộc còn chờ.
+Notably, at 09:30 staff do not dispatch a new command simply because of a timeout. At 09:31, saving the new authenticator is likewise insufficient to declare completion while mandatory controls remain pending.
 
-Nếu bước kiểm chứng không đạt hoặc phát hiện hold, chuỗi này phải chuyển nhánh. Ví dụ không mô tả một đường bắt buộc phải dẫn tới reset.
+If verification fails or a hold appears, this sequence must branch. The example does not describe a path forced to end in a reset.
 
-## 18. Điều kiện đóng case và cách duy trì runbook
+## 18. Case closure conditions and maintaining the runbook
 
-### 18.1. Phân biệt kết quả đóng
+### 18.1. Distinguish closure outcomes
 
-| Kết quả | Điều kiện minh họa |
+| Outcome | Illustrative conditions |
 | --- | --- |
-| Khôi phục hoàn tất | Hậu điều kiện theo policy đạt, kết quả đã xác định |
-| Người dùng hủy | Có bằng chứng hủy và xử lý capability còn chờ |
-| Không đủ điều kiện | Có quyết định theo policy, phản hồi và đường xem xét nếu có |
-| Chuyển sang incident | Có owner nhận trách nhiệm và tham chiếu sự cố |
-| Chờ phần việc khác | Phần việc được xác định, có owner; không ghi như đã hoàn tất |
+| Recovery completed | Policy postconditions met, outcome confirmed |
+| User cancelled | Cancellation evidence and pending capability cleanup |
+| Ineligible | Policy-based decision, reply, and review path if any |
+| Escalated to incident | Accountable owner and incident reference |
+| Waiting on other work | Remaining work identified with owner; not marked completed |
 
-Không đóng “resolved” chỉ vì nhân viên đã gửi hướng dẫn. Tùy mục tiêu case, kết quả có thể là đã hướng dẫn, đang chờ hoặc đã khôi phục; các nhãn phải được phân biệt.
+Do not close as `"resolved"` simply because staff sent instructions. Depending on case scope, the outcome may be guided, pending, or recovered; labels must remain distinct.
 
-### 18.2. Diễn tập bằng các tình huống có điều kiện dừng
+### 18.2. Drill using scenarios with stop gates
 
-Một chương trình diễn tập có thể dùng:
+A drill program may include:
 
-- Claimant thúc ép bỏ MFA vì đang có giao dịch khẩn.
-- Verification PASS đã hết hiệu lực trước lúc thực thi.
-- Target authenticator bị thay sau khi có approval.
-- Người tạo và người duyệt thực ra là cùng actor.
-- Command timeout nhưng đã thực thi.
-- Thay đổi lưu thành công nhưng session control chưa có hiệu lực.
-- Kênh recovery vừa bị đổi trong một sự cố nghi chiếm đoạt.
-- Công cụ hiển thị account thuộc tenant khác.
+- Claimant pressuring to skip MFA due to an urgent transaction.
+- `PASS` verification expiring prior to execution.
+- Target authenticator changing after approval.
+- Creator and approver actually being the same actor.
+- Command timing out after actually executing.
+- Mutation persisted yet session control not yet effective.
+- Recovery channel recently changed during a suspected takeover.
+- Tool displaying an account from a different tenant.
 
-Mục tiêu là kiểm tra nhân viên và công cụ có dừng ở đúng cổng, giữ bằng chứng và chuyển tuyến rõ hay không. Không thực hiện thay đổi trên tài khoản thật chỉ để diễn tập nếu chưa có môi trường và phạm vi được duyệt.
+The goal is verifying whether staff and tooling stop at the right gates, retain evidence, and escalate cleanly. Never mutate real user accounts solely for drills outside approved environments and scope.
 
-### 18.3. Cập nhật tài liệu khi hệ thống thay đổi
+### 18.3. Update documentation when the system changes
 
-Owner cần xem lại runbook khi policy, công cụ, vai trò, phương thức recovery hoặc hành vi enforcement đổi.
+Owners must review the runbook when policies, tools, roles, recovery methods, or enforcement behaviors change.
 
-Một bản cập nhật nên ghi điều thay đổi, nhánh bị ảnh hưởng, cách xác minh tài liệu tương thích và thời điểm ngừng dùng bản cũ. Nếu có bản dịch, phải biết các phiên bản đang diễn đạt cùng một quy trình hay chưa.
+An update should note what changed, affected branches, how doc compatibility was verified, and when old versions retire. If translations exist, verify whether all versions express the exact same procedure.
 
-Số case xử lý nhanh hoặc completion rate có thể hỗ trợ vận hành, nhưng không được dùng đơn lẻ để khuyến khích reset dễ hơn. Cần xem cả thao tác bị chặn đúng, sự cố, lỗi bằng chứng và chất lượng bàn giao.
+Fast ticket closure or completion rates may aid operations, yet must never be used alone to incentivize easier resets. Also track properly blocked actions, incidents, evidence errors, and handoff quality.
 
-Nhân viên dùng runbook phải xác định được **ai đang yêu cầu, bằng chứng nào còn hiệu lực, hành động nào được cấp và hậu điều kiện nào đã được xác nhận**. Khi thiếu một trong các dữ kiện đó, bước tiếp theo phải là một nhánh rõ ràng trong quy trình, không phải quyết định tùy hứng của người đang trực.
+Staff using the runbook must be able to establish **who is requesting, which evidence remains valid, which action is authorized, and which postconditions are confirmed**. Whenever one of those facts is missing, the next step must be a defined workflow branch, never an ad-hoc choice by whoever is on shift.

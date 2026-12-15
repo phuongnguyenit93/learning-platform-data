@@ -1,298 +1,298 @@
-# Knowledge-based verification
+# Knowledge-Based Verification
 
-## 1. Knowledge-based verification là gì?
+## 1. What is Knowledge-Based Verification?
 
-**Knowledge-based verification (KBV)** là cách kiểm tra một người có biết thông tin được cho là chỉ người có liên quan tới một danh tính mới biết hay không. Trong quy trình identity proofing từ xa, hệ thống có thể đặt câu hỏi dựa trên hồ sơ đã được một nguồn dữ liệu tin cậy thu thập trước đó, rồi so sánh câu trả lời với hồ sơ.
+**Knowledge-based verification (KBV)** is a method of checking whether a person knows information presumed to be known only by someone associated with an identity. In a remote identity proofing workflow, the system can ask questions based on a record previously gathered by a trusted data source, then compare the answers against that record.
 
-Ví dụ, một nhà cung cấp dịch vụ muốn kiểm tra người đang yêu cầu mở tài khoản có liên hệ với hồ sơ danh tính đã khai báo. Hệ thống có thể yêu cầu chọn một thông tin trong số các lựa chọn được tạo từ dữ liệu lịch sử đã xác minh. Nếu câu trả lời khớp, đó là một tín hiệu hỗ trợ quy trình kiểm tra.
+For example, a service provider wants to verify that a person requesting to open an account is connected to the claimed identity profile. The system may ask them to select a piece of information among options generated from verified historical data. If the answer matches, it serves as a supporting signal in the verification process.
 
-Tuy nhiên, **biết một thông tin cá nhân không đồng nghĩa với chứng minh chắc chắn danh tính**. Dữ liệu có thể đã bị lộ, được chia sẻ trong gia đình, xuất hiện trên mạng hoặc bị suy đoán. KBV chỉ cho biết người trả lời có khả năng biết thông tin được hỏi; nó không tự chứng minh người đó là chủ thể hợp pháp của hồ sơ.
+However, **knowing personal information is not equivalent to definitively proving identity**. Data may have been leaked, shared within a family, published online, or guessed. KBV only indicates the respondent likely knows the queried information; it does not by itself prove the person is the lawful subject of the profile.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, KBV cần được hiểu trong bối cảnh identity proofing: hệ thống phải đánh giá nguồn dữ liệu, độ tin cậy của câu hỏi, nguy cơ lộ thông tin, sai lệch hồ sơ và hậu quả khi chấp nhận nhầm.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, KBV must be understood within the context of identity proofing: the system must assess data sources, question reliability, information disclosure risks, record discrepancies, and the consequences of false acceptance.
 
-## 2. Phân biệt identity proofing, authentication và KBV
+## 2. Distinguishing Identity Proofing, Authentication, and KBV
 
-Ba khái niệm thường bị gộp làm một:
+Three concepts are frequently conflated:
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Objective | Example |
 | --- | --- | --- |
-| **Identity proofing** | Thu thập và đánh giá bằng chứng để xác lập một danh tính trong một mức bảo đảm cụ thể. | Kiểm tra giấy tờ, đối chiếu dữ liệu với nguồn có thẩm quyền, xác minh người đang hiện diện. |
-| **Authentication** | Xác minh người dùng hiện tại đang kiểm soát credential đã đăng ký với tài khoản. | Passkey ký challenge, mật khẩu và MFA. |
-| **Knowledge-based verification** | Kiểm tra người trả lời có biết một số thông tin liên quan tới hồ sơ hay không. | Trả lời câu hỏi được tạo từ dữ liệu lịch sử đã có. |
+| **Identity proofing** | Collect and evaluate evidence to establish an identity at a specific assurance level. | Checking documents, matching data with authoritative sources, verifying the person present. |
+| **Authentication** | Verify the current user controls the credential registered to the account. | Passkey signing a challenge, password and MFA. |
+| **Knowledge-based verification** | Check whether the respondent knows certain information linked to a profile. | Answering questions generated from existing historical data. |
 
-KBV có thể được dùng như một tín hiệu trong identity proofing hoặc trong một số quy trình hỗ trợ tài khoản. Nó không tự thay thế việc xác minh giấy tờ, xác minh nguồn dữ liệu, kiểm tra quyền kiểm soát credential hay xác thực phiên đăng nhập.
+KBV can serve as one signal in identity proofing or in certain account-support workflows. It does not replace document verification, data-source verification, credential-control checks, or login session authentication.
 
-Một người có thể biết địa chỉ cũ hoặc thông tin giao dịch của người khác vì họ là người thân, đồng nghiệp, nhân viên hỗ trợ hoặc đã mua được dữ liệu bị lộ. Điều đó không chứng minh họ là chính chủ. Ngược lại, chủ thể thật có thể không nhớ chính xác dữ liệu cũ hoặc dữ liệu nguồn có thể sai, khiến họ trả lời không khớp.
+Someone may know an old address or transaction details of another person because they are a relative, coworker, support agent, or purchased leaked data. That does not prove they are the rightful owner. Conversely, the real subject may not accurately remember old data or the source data may be wrong, causing a mismatch.
 
-## 3. Các loại knowledge-based verification
+## 3. Types of Knowledge-Based Verification
 
 ### 3.1. Static KBA
 
-**Static knowledge-based authentication/verification** dùng câu hỏi và câu trả lời được thiết lập trước, thường do người dùng chọn hoặc khai báo khi tạo tài khoản.
+**Static knowledge-based authentication/verification** uses pre-established questions and answers, typically chosen or declared by the user during account creation.
 
-Ví dụ kiểu câu hỏi thường gặp trong các hệ thống cũ là thông tin về nơi sinh, trường học, tên người thân hoặc một sự kiện cá nhân. Những dữ liệu này thường có thể xuất hiện trong mạng xã hội, hồ sơ công khai, rò rỉ dữ liệu hoặc được người quen biết.
+Typical examples in legacy systems involve birthplace, school name, relative's name, or a personal event. Such information often appears on social media, in public records, in data breaches, or is known by acquaintances.
 
-Rủi ro chính:
+Key risks:
 
-- Câu trả lời thường có entropy thấp hoặc có thể suy đoán.
-- Người dùng có thể chọn câu trả lời dễ nhớ nhưng cũng dễ tìm.
-- Cùng một câu trả lời có thể được dùng ở nhiều dịch vụ.
-- Câu trả lời lâu ngày không còn đúng hoặc người dùng quên.
-- Nếu database lưu câu trả lời dạng đọc được, việc lộ dữ liệu có thể tạo thêm một kho bí mật yếu.
+- Answers often have low entropy or can be guessed.
+- Users tend to choose answers that are easy to remember and also easy to find.
+- The same answer may be reused across multiple services.
+- Answers become inaccurate over time or users forget them.
+- If the database stores answers in readable form, a data breach exposes an additional store of weak secrets.
 
-Static KBA không nên được xem là một yếu tố xác thực mạnh hay là biện pháp duy nhất để khôi phục tài khoản nhạy cảm.
+Static KBA should not be treated as a strong authentication factor or the sole means to recover a sensitive account.
 
 ### 3.2. Dynamic KBA
 
-**Dynamic knowledge-based verification** tạo câu hỏi tại thời điểm kiểm tra từ dữ liệu đã tồn tại trong một hoặc nhiều nguồn, ví dụ hồ sơ lịch sử, dữ liệu tài chính hoặc dữ liệu của nhà cung cấp có thẩm quyền.
+**Dynamic knowledge-based verification** generates questions at verification time from data existing in one or more sources, such as historical records, financial records, or authoritative provider records.
 
-Hệ thống thường đưa ra nhiều lựa chọn, trong đó chỉ một lựa chọn khớp với hồ sơ. Người trả lời cần chọn thông tin đúng mà họ được cho là biết.
+The system typically presents multiple choices, where only one choice matches the record. The respondent must pick the accurate item they are expected to know.
 
-Dynamic KBA tránh việc người dùng tự chọn câu trả lời yếu từ đầu, nhưng không giải quyết được vấn đề căn bản: dữ liệu nguồn có thể bị lộ, sai, cũ hoặc được chia sẻ. Nhiều lựa chọn cũng làm giảm lượng thông tin cần đoán so với một câu trả lời mở.
+Dynamic KBA avoids having users pick weak answers upfront, but does not solve the fundamental problem: source data can be leaked, wrong, stale, or shared. Multiple-choice options also reduce the guessing space compared to open-ended answers.
 
-### 3.3. So sánh
+### 3.3. Comparison
 
-| Tiêu chí | Static KBA | Dynamic KBA |
+| Criterion | Static KBA | Dynamic KBA |
 | --- | --- | --- |
-| Nguồn câu hỏi | Người dùng khai báo hoặc chọn trước. | Tạo từ hồ sơ dữ liệu có sẵn. |
-| Trải nghiệm | Có thể quen thuộc nhưng dễ quên. | Có thể bất ngờ và khó hiểu nếu dữ liệu cũ. |
-| Rủi ro đoán | Câu trả lời thường dễ đoán hoặc tìm. | Phụ thuộc chất lượng, độ bí mật và độ phủ của nguồn dữ liệu. |
-| Rủi ro lộ dữ liệu | Câu trả lời có thể bị lộ qua dịch vụ lưu trữ. | Dữ liệu nguồn có thể bị rò rỉ từ nhà cung cấp hoặc nguồn công khai. |
-| Độ chính xác | Phụ thuộc câu trả lời đã đăng ký và khả năng nhớ. | Phụ thuộc độ mới, độ đúng và cách liên kết hồ sơ. |
-| Vai trò phù hợp | Tín hiệu phụ có rủi ro thấp; không dùng làm kiểm soát mạnh duy nhất. | Tín hiệu phụ trong quy trình proofing được thiết kế và đánh giá rủi ro. |
+| Question source | Pre-declared or chosen by the user. | Generated from existing data records. |
+| Experience | May feel familiar but easy to forget. | Can feel surprising and confusing if data is stale. |
+| Guessing risk | Answers are often easy to guess or look up. | Depends on quality, secrecy, and coverage of the data source. |
+| Exposure risk | Answers can leak from the storing service. | Source data can leak from providers or public records. |
+| Accuracy | Depends on registered answers and recall. | Depends on freshness, accuracy, and profile linkage. |
+| Appropriate role | Low-risk secondary signal; never use as the sole strong control. | Secondary signal in a risk-assessed proofing workflow. |
 
-## 4. Luồng dynamic KBV
+## 4. Dynamic KBV Flow
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Claimant
     participant P as Proofing service
-    participant D as Nguồn dữ liệu
+    participant D as Data source
     participant R as Risk / policy engine
-    U->>P: Cung cấp thông tin định danh cần kiểm tra
-    P->>D: Truy vấn dữ liệu theo mục đích được phép
-    D-->>P: Bản ghi và thông tin chất lượng dữ liệu
-    P->>R: Đánh giá khả năng dùng dữ liệu để tạo câu hỏi
-    R-->>P: Cho phép, yêu cầu bổ sung hoặc từ chối KBV
-    P-->>U: Câu hỏi với các lựa chọn
-    U->>P: Gửi câu trả lời
-    P->>R: Đánh giá kết quả cùng tín hiệu khác
-    R-->>P: Quyết định theo policy
-    P-->>U: Tiếp tục, yêu cầu phương thức khác hoặc dừng
+    U->>P: Provide identity info to check
+    P->>D: Query data for permitted purpose
+    D-->>P: Record and data-quality metadata
+    P->>R: Assess suitability of data for question generation
+    R-->>P: Allow, require supplement, or reject KBV
+    P-->>U: Questions with options
+    U->>P: Submit answers
+    P->>R: Evaluate result with other signals
+    R-->>P: Policy-based decision
+    P-->>U: Proceed, require another method, or stop
 ~~~
 
-Luồng này không nên tiết lộ câu trả lời đúng hoặc cho biết quá nhiều về dữ liệu đang được kiểm tra. Hệ thống cũng cần giới hạn số lần thử và thời gian hiệu lực của thử thách.
+This flow must not reveal correct answers or disclose too much about the underlying data being checked. The system must also limit attempt counts and challenge validity windows.
 
-Các bước chính:
+Key steps:
 
-1. Xác định mục đích và mức bảo đảm của quy trình proofing.
-2. Kiểm tra nguồn dữ liệu có được phép sử dụng cho mục đích này hay không.
-3. Đánh giá độ mới, độ chính xác và mức liên kết của hồ sơ với danh tính cần kiểm tra.
-4. Chỉ tạo câu hỏi nếu dữ liệu đủ chất lượng và không có dấu hiệu rủi ro khiến KBV không phù hợp.
-5. Trình bày câu hỏi theo cách dễ hiểu, không gây lộ dữ liệu quá mức.
-6. Kiểm tra câu trả lời, giới hạn số lần thử và ghi nhận kết quả tối thiểu cần thiết.
-7. Kết hợp với các bằng chứng và tín hiệu khác để quyết định bước tiếp theo.
+1. Define the purpose and assurance level of the proofing workflow.
+2. Verify the data source is permitted for this purpose.
+3. Evaluate freshness, accuracy, and linkage of the record to the identity being verified.
+4. Generate questions only if data quality is sufficient and no risk indicators render KBV inappropriate.
+5. Present questions clearly without excessive data exposure.
+6. Check answers, cap attempts, and record the minimum required outcome.
+7. Combine with other evidence and signals to decide the next step.
 
-## 5. Chất lượng nguồn dữ liệu quyết định chất lượng KBV
+## 5. Data Source Quality Determines KBV Quality
 
-Dynamic KBA thường được quảng bá là dựa trên dữ liệu lịch sử, nhưng dữ liệu lịch sử không tự động trở thành dữ liệu đáng tin. Trước khi sử dụng một nguồn, cần đánh giá:
+Dynamic KBA is often marketed as grounded in historical data, yet historical data is not automatically trustworthy. Before using a source, evaluate:
 
-| Thuộc tính | Câu hỏi đánh giá |
+| Attribute | Evaluation Question |
 | --- | --- |
-| **Authority** | Nguồn có thẩm quyền hoặc có quan hệ hợp lệ với thông tin cần xác minh không? |
-| **Provenance** | Dữ liệu đến từ đâu, được thu thập và cập nhật bằng quy trình nào? |
-| **Accuracy** | Tỷ lệ sai, thiếu hoặc gán nhầm bản ghi là bao nhiêu? |
-| **Freshness** | Dữ liệu được cập nhật lần cuối khi nào? |
-| **Coverage** | Nguồn có đủ dữ liệu cho nhóm người dùng mục tiêu không? |
-| **Uniqueness** | Bản ghi có phân biệt được người có cùng tên hoặc thông tin tương tự không? |
-| **Security** | Nhà cung cấp bảo vệ dữ liệu, API, tài khoản và log như thế nào? |
-| **Permitted use** | Hợp đồng, luật và thông báo quyền riêng tư có cho phép dùng dữ liệu để proofing không? |
+| **Authority** | Is the source authoritative or legitimately connected to the information being verified? |
+| **Provenance** | Where did the data come from, and through what process was it collected and updated? |
+| **Accuracy** | What is the rate of erroneous, missing, or mis-attributed records? |
+| **Freshness** | When was the data last updated? |
+| **Coverage** | Does the source have sufficient data for the target user population? |
+| **Uniqueness** | Can the record distinguish people with the same name or similar details? |
+| **Security** | How does the provider protect data, APIs, accounts, and logs? |
+| **Permitted use** | Do contracts, laws, and privacy notices allow using the data for proofing? |
 
-Không nên tạo câu hỏi từ dữ liệu thiếu nguồn gốc, đã lỗi thời hoặc có nhiều bản ghi xung đột. Nếu hồ sơ không đủ chất lượng, hệ thống nên chuyển sang phương thức proofing khác thay vì tạo câu hỏi mà ngay cả chủ thể thật cũng khó trả lời.
+Do not generate questions from data lacking provenance, stale records, or conflicting records. If profile quality is insufficient, the system should fall back to another proofing method rather than generating questions even the real subject struggles to answer.
 
-## 6. Câu hỏi tốt và câu hỏi yếu
+## 6. Good Questions vs. Weak Questions
 
-Một câu hỏi KBV chỉ có ích nếu câu trả lời:
+A KBV question is only useful if the answer:
 
-- Liên quan đủ chặt tới hồ sơ của chủ thể.
-- Không dễ tìm kiếm công khai hoặc suy ra từ dữ liệu phổ biến.
-- Có không gian câu trả lời đủ lớn để khó đoán.
-- Có một đáp án rõ ràng theo nguồn dữ liệu.
-- Không đòi hỏi người dùng tiết lộ thêm thông tin nhạy cảm ngoài mục đích.
-- Không gây bất lợi có hệ thống cho người có lịch sử sống, gia đình hoặc nơi cư trú khác nhau.
+- Ties tightly enough to the subject's record.
+- Cannot easily be searched publicly or inferred from common data.
+- Has a large enough answer space to resist guessing.
+- Has one unambiguous answer according to the data source.
+- Does not require users to disclose extra sensitive info beyond the purpose.
+- Does not systematically disadvantage people with varied residential, family, or living histories.
 
-Ví dụ về câu hỏi yếu:
+Examples of weak questions:
 
-- Thông tin thường xuất hiện trên hồ sơ mạng xã hội.
-- Tên người thân hoặc thú cưng.
-- Địa chỉ hiện tại được đăng công khai.
-- Thông tin dễ đoán từ ngày sinh, tên hoặc nơi làm việc.
+- Details commonly visible on social media profiles.
+- Names of relatives or pets.
+- Publicly listed current addresses.
+- Information easily inferred from date of birth, name, or workplace.
 
-Ngay cả câu hỏi có vẻ riêng tư cũng có thể bị biết bởi người thân, người cùng nhà, nhân viên có quyền truy cập hoặc attacker mua dữ liệu bị lộ. Không nên coi “không công khai trên Google” là “chỉ chủ thể biết”.
+Even seemingly private questions can be known by relatives, housemates, staff with access, or attackers buying leaked data. Never equate "not public on Google" with "known only by the subject."
 
-### 6.1. Không nhầm số lựa chọn với entropy thực
+### 6.1. Do Not Confuse Choice Count with True Entropy
 
-Một câu hỏi có bốn lựa chọn không cung cấp bốn lựa chọn có xác suất ngang nhau nếu một đáp án phổ biến hơn nhiều. Attacker có thể chọn đáp án có xác suất cao nhất hoặc dùng dữ liệu phụ để loại trừ lựa chọn.
+A four-choice question does not offer four equally likely options if one answer is far more common. Attackers can pick the highest-probability answer or use auxiliary data to eliminate options.
 
-Nếu câu trả lời chỉ có một số ít khả năng, nhiều lần thử sẽ làm xác suất đoán thành công tăng lên. Vì vậy cần giới hạn số lần thử, tránh cho phép tạo câu hỏi mới liên tục và không để phản hồi tiết lộ đáp án gần đúng.
+If an answer has only a few plausible possibilities, multiple attempts raise guessing success rates. Therefore, limit attempts, prevent endless regeneration of fresh questions, and ensure error responses never leak near-matches.
 
-### 6.2. Tránh câu hỏi gây phân biệt hoặc loại trừ
+### 6.2. Avoid Discriminatory or Exclusionary Questions
 
-Người dùng có thể:
+Users may:
 
-- Thường xuyên chuyển nhà hoặc chưa từng có địa chỉ tín dụng.
-- Dùng tên hợp pháp khác nhau theo thời gian.
-- Có lịch sử tài chính ngắn hoặc không có hồ sơ tại nguồn dữ liệu.
-- Sống trong gia đình nhiều thế hệ hoặc dùng chung địa chỉ.
-- Có dữ liệu bị ghi sai, thiếu hoặc liên kết nhầm.
+- Move frequently or never have had a credit address.
+- Use different legal names over time.
+- Have thin financial histories or lack records in a data source.
+- Live in multigenerational households or share addresses.
+- Have misrecorded, missing, or mis-linked data.
 
-Những trường hợp này không chứng minh người dùng là gian lận. Quy trình phải có phương án thay thế và hỗ trợ khi dữ liệu không đủ hoặc không khớp.
+These situations do not prove a user is fraudulent. The workflow must offer alternative methods and support when data is insufficient or mismatched.
 
-## 7. Mối đe dọa đối với KBV
+## 7. Threats to KBV
 
-### 7.1. Dữ liệu cá nhân bị rò rỉ
+### 7.1. Leaked Personal Data
 
-Attacker có thể thu thập câu trả lời từ các vụ rò rỉ dữ liệu, môi giới dữ liệu, hồ sơ công khai hoặc tài khoản bị chiếm. Khi đó, câu hỏi vốn được xem là bí mật không còn bí mật.
+Attackers can gather answers from data breaches, data brokers, public records, or compromised accounts. Once exposed, information assumed secret is no longer secret.
 
-### 7.2. OSINT và suy luận
+### 7.2. OSINT and Inference
 
-Thông tin về nơi học, công việc, gia đình, địa chỉ hoặc hoạt động có thể xuất hiện trong nhiều nguồn. Attacker ghép các dữ liệu rời rạc để suy ra đáp án mà không cần truy cập trực tiếp hồ sơ gốc.
+Details about education, employment, family, addresses, or activities can appear across multiple sources. Attackers piece together scattered facts to deduce answers without directly accessing the original file.
 
-### 7.3. Insider hoặc người có quan hệ gần
+### 7.3. Insiders or Close Associates
 
-Người thân, đồng nghiệp, nhân viên hỗ trợ hoặc người từng cùng sống có thể biết thông tin mà hệ thống cho là chỉ chủ tài khoản biết. KBV không chứng minh người trả lời có quyền đại diện cho danh tính đó.
+Relatives, colleagues, support staff, or former housemates may know details the system assumes only the account holder knows. KBV does not prove the respondent is authorized to represent that identity.
 
-### 7.4. Brute force và enumeration
+### 7.4. Brute Force and Enumeration
 
-Nếu hệ thống cho thử nhiều lần, attacker có thể đoán đáp án. Nếu thông báo lỗi khác nhau theo câu trả lời hoặc nguồn dữ liệu, phản hồi có thể tiết lộ thông tin về hồ sơ.
+If the system allows many attempts, attackers can guess answers. If error messages vary by answer or data source, responses can leak details about the profile.
 
-### 7.5. Synthetic identity và hồ sơ bị trộn
+### 7.5. Synthetic Identity and Mixed Profiles
 
-Attacker có thể kết hợp thông tin thật của nhiều người để tạo hồ sơ tổng hợp. Ngược lại, nhà cung cấp dữ liệu có thể ghép nhầm thông tin của nhiều người thành một hồ sơ. Một câu trả lời khớp không loại trừ khả năng hồ sơ đã bị trộn hoặc danh tính bị mạo danh.
+Attackers can combine real data from multiple people to fabricate a synthetic profile. Conversely, data providers can accidentally merge multiple people's records into one file. A matching answer does not rule out a mixed file or impersonated identity.
 
-### 7.6. Tấn công quy trình hỗ trợ
+### 7.6. Support Process Attacks
 
-Nếu nhân viên hỗ trợ được phép bỏ qua KBV hoặc đặt lại kết quả chỉ bằng một cuộc gọi, attacker có thể nhắm vào quy trình con người thay vì phá câu hỏi. Quy trình ngoại lệ phải có xác minh, phân quyền và audit tương xứng.
+If support staff are permitted to bypass KBV or reset outcomes with a single phone call, attackers will target the human workflow rather than breaking the questions. Exception procedures require commensurate verification, authorization, and auditing.
 
-## 8. Biện pháp giảm thiểu
+## 8. Mitigations
 
-KBV không nên là tuyến phòng thủ duy nhất. Khi vẫn sử dụng, cần có các kiểm soát sau:
+KBV should not be the sole line of defense. When still used, apply the following controls:
 
-1. **Data minimization:** chỉ truy vấn và giữ dữ liệu cần thiết cho mục đích proofing.
-2. **Nguồn đáng tin:** đánh giá nguồn, provenance, độ mới, độ chính xác và quyền sử dụng dữ liệu.
-3. **Challenge ngắn hạn:** câu hỏi gắn với một proofing flow, có thời hạn và không dùng lại.
-4. **Attempt limit:** giới hạn số lần trả lời và áp dụng rate limit theo phiên, danh tính, thiết bị và tín hiệu rủi ro.
-5. **Generic failure:** không tiết lộ đáp án đúng, số trường dữ liệu khớp hoặc lý do chi tiết cho attacker.
-6. **Risk-based fallback:** khi dữ liệu thiếu, câu trả lời không khớp hoặc có dấu hiệu rủi ro, chuyển sang phương thức khác đã được phê duyệt.
-7. **Independent evidence:** kết hợp bằng chứng từ nguồn độc lập; không tính nhiều câu hỏi từ cùng một database là nhiều yếu tố độc lập.
-8. **Secure processing:** mã hóa dữ liệu khi truyền/lưu, kiểm soát truy cập, audit và quản lý nhà cung cấp.
-9. **Abuse monitoring:** phát hiện thử nhiều danh tính, nhiều thiết bị, nhiều IP hoặc pattern câu hỏi bất thường; không dựa vào một tín hiệu đơn lẻ.
-10. **Human review:** cung cấp quy trình xử lý ngoại lệ có kiểm soát và kiểm tra lại khi quyết định có tác động lớn.
+1. **Data minimization:** query and retain only data needed for proofing.
+2. **Trusted sources:** evaluate source, provenance, freshness, accuracy, and permitted use.
+3. **Short-lived challenges:** bind questions to a single proofing flow, with expiration and no reuse.
+4. **Attempt limits:** cap answer attempts and rate-limit by session, identity, device, and risk signals.
+5. **Generic failures:** never disclose correct answers, count of matched fields, or detailed clues to attackers.
+6. **Risk-based fallback:** when data is missing, answers mismatch, or risk signals appear, transition to another approved method.
+7. **Independent evidence:** combine evidence from independent sources; do not count multiple questions from the same database as multiple independent factors.
+8. **Secure processing:** encrypt data in transit/at rest, enforce access controls, audit, and govern vendors.
+9. **Abuse monitoring:** detect probing across multiple identities, devices, IPs, or anomalous question patterns; do not rely on a single signal.
+10. **Human review:** provide controlled exception handling and second-level checks when decisions have high impact.
 
-Không nên dùng KBV để khôi phục một tài khoản đặc quyền chỉ vì người yêu cầu trả lời đúng vài câu hỏi. Với thao tác rủi ro cao, cần credential đã đăng ký, proofing độc lập hoặc quy trình phê duyệt có bảo đảm phù hợp.
+Do not use KBV to recover a privileged account solely because the requester answered a few questions correctly. High-risk operations require registered credentials, independent proofing, or an approval workflow with appropriate assurance.
 
-## 9. KBV và các yếu tố xác thực
+## 9. KBV and Authentication Factors
 
-Thông tin người dùng biết có thể được gọi là yếu tố knowledge trong mô hình xác thực. Nhưng KBV dựa trên thông tin cá nhân thường không có đặc tính của một bí mật xác thực tốt:
+Information a user knows may be labeled a knowledge factor in authentication models. Yet KBV based on personal data typically lacks the properties of a good authentication secret:
 
-- Người dùng không kiểm soát độc quyền thông tin.
-- Thông tin có thể bị lộ mà chủ thể không biết.
-- Không thể dễ dàng thay đổi một số dữ kiện lịch sử như nơi sinh hoặc tên trường.
-- Cùng một thông tin có thể được nhiều người biết.
+- The user does not have exclusive control over the information.
+- Information can leak without the subject knowing.
+- Certain historical facts like birthplace or school name cannot easily be changed.
+- The same information can be known by multiple people.
 
-Vì vậy, không nên xem việc trả lời câu hỏi KBV là MFA mạnh. Nó cũng không tương đương passkey, security key hoặc OTP được tạo từ secret đã đăng ký.
+Therefore, answering KBV questions should not be considered strong MFA. Nor is it equivalent to a passkey, security key, or OTP generated from a registered secret.
 
-| Phương thức | Nguồn bằng chứng | Khả năng chống phishing/replay |
+| Method | Source of Evidence | Phishing / Replay Resistance |
 | --- | --- | --- |
-| KBV | Kiến thức về thông tin hồ sơ | Thấp nếu thông tin có thể bị thu thập hoặc đoán; không có ràng buộc origin tự nhiên. |
-| Password | Bí mật người dùng đã đăng ký | Có thể bị phishing, credential stuffing và replay nếu giao thức yếu. |
-| TOTP | Secret chia sẻ và thời gian | Có thể bị relay/phishing trong cửa sổ mã. |
-| Passkey/WebAuthn | Private key được authenticator giữ và ký challenge | Có ràng buộc RP ID/origin giúp chống phishing theo thiết kế. |
-| Security key | Credential khóa công khai trên thiết bị phần cứng | Có thể chống phishing tốt khi dùng đúng giao thức và policy. |
+| KBV | Knowledge of profile information | Low if information can be collected or guessed; no natural origin binding. |
+| Password | User-registered secret | Vulnerable to phishing, credential stuffing, and replay if protocol is weak. |
+| TOTP | Shared secret and time | Vulnerable to real-time relay/phishing within code window. |
+| Passkey/WebAuthn | Private key held by authenticator signing challenge | RP ID/origin binding provides phishing resistance by design. |
+| Security key | Public-key credential on hardware device | Strong phishing resistance when used with proper protocol and policy. |
 
-Nếu cần xác minh danh tính từ xa, nên đánh giá bằng chứng danh tính và kiểm tra quyền kiểm soát credential theo tiêu chuẩn/mức bảo đảm mục tiêu. KBV chỉ nên đóng vai trò phụ khi mô hình rủi ro chứng minh nó có giá trị.
+If remote identity verification is required, evaluate identity evidence and check credential control according to target standards/assurance levels. KBV should only play a supporting role when a risk model demonstrates its value.
 
-## 10. Quyết định khi câu trả lời đúng hoặc sai
+## 10. Deciding on Correct or Incorrect Answers
 
-Không nên xây dựng policy kiểu “đúng một câu là chấp nhận, sai một câu là kết luận gian lận”. Kết quả KBV cần được diễn giải cùng chất lượng nguồn dữ liệu và các tín hiệu độc lập.
+Do not build a policy like "one right answer accepts, one wrong answer flags fraud." KBV results must be interpreted alongside data-source quality and independent signals.
 
-Một mô hình quyết định:
+A decision model:
 
-| Kết quả | Hướng xử lý |
+| Outcome | Handling |
 | --- | --- |
-| Dữ liệu đủ chất lượng, câu trả lời khớp và không có tín hiệu rủi ro khác | Tiếp tục quy trình proofing theo policy; không tự động nâng mức bảo đảm vượt quá bằng chứng. |
-| Dữ liệu thiếu, cũ hoặc không có câu hỏi phù hợp | Chuyển sang bằng chứng/phương thức khác; không xem là thất bại của người dùng. |
-| Câu trả lời không khớp nhưng dữ liệu có thể sai | Cho phép phương án kiểm tra lại hoặc hỗ trợ có kiểm soát. |
-| Vượt giới hạn thử hoặc có dấu hiệu tự động hóa | Tạm dừng, rate limit và đánh giá rủi ro. |
-| Nhiều tín hiệu độc lập cho thấy mạo danh | Chuyển human review hoặc từ chối theo policy có giải trình phù hợp. |
+| Sufficient data quality, answers match, and no other risk signals | Continue proofing workflow per policy; do not auto-elevate assurance beyond the evidence. |
+| Missing/stale data or no suitable questions | Switch to another evidence/method; do not treat as user failure. |
+| Mismatched answers where source data may be wrong | Allow re-verification option or controlled support path. |
+| Attempt limit exceeded or automation indicators | Pause, rate-limit, and evaluate risk. |
+| Multiple independent signals indicate impersonation | Route to human review or reject per policy with proper justification. |
 
-Thông báo tới người dùng nên tránh tiết lộ dữ liệu nguồn. Ví dụ, nói “Chúng tôi chưa thể xác minh bằng phương thức này” an toàn hơn việc chỉ rõ trường dữ liệu nào không khớp.
+User-facing messages should avoid leaking source data. For instance, saying "We couldn't verify you using this method" is safer than specifying which data field mismatched.
 
-## 11. Quyền riêng tư và quản trị dữ liệu
+## 11. Privacy and Data Governance
 
-KBV thường cần truy vấn dữ liệu cá nhân từ bên thứ ba. Đây là hoạt động xử lý dữ liệu cần mục đích rõ ràng và kiểm soát:
+KBV often requires querying personal data from third parties. This is a data-processing activity needing clear purpose and controls:
 
-- Chỉ thu thập trường dữ liệu cần cho câu hỏi.
-- Không lưu câu trả lời thô lâu hơn thời gian cần thiết.
-- Không đưa câu hỏi, đáp án hoặc dữ liệu nguồn vào log ứng dụng, analytics hay ticket hỗ trợ.
-- Mã hóa dữ liệu khi truyền và khi lưu; giới hạn quyền truy cập theo vai trò và mục đích.
-- Xác định thời hạn lưu giữ, xóa và cách xử lý yêu cầu của chủ thể dữ liệu.
-- Đánh giá nhà cung cấp, bên xử lý phụ, nơi lưu trữ và việc chia sẻ dữ liệu.
-- Ghi nhận nguồn và phiên bản dữ liệu đủ để điều tra, nhưng không sao chép toàn bộ hồ sơ nếu không cần.
-- Đánh giá tác động sai lệch và khả năng loại trừ các nhóm người dùng không có hồ sơ trong nguồn dữ liệu.
+- Collect only the data fields needed for the questions.
+- Do not store raw answers longer than necessary.
+- Keep questions, answers, and source data out of application logs, analytics, and support tickets.
+- Encrypt data in transit and at rest; restrict access by role and purpose.
+- Define retention, deletion, and handling of data-subject requests.
+- Assess vendors, subprocessors, storage locations, and data sharing.
+- Record enough source and data version info for investigation without copying full dossiers unnecessarily.
+- Assess bias and exclusion risks for user groups lacking records in the data source.
 
-Nếu lưu một câu trả lời để dùng lại như secret, hệ thống đang tạo ra một kho credential mới. Điều đó làm tăng rủi ro và thường không cần thiết. Nếu cần lưu kết quả proofing, ưu tiên lưu quyết định, thời điểm, phương thức, nguồn và mã tương quan tối thiểu thay vì plaintext answer.
+Storing an answer for reuse as a secret creates a new credential store. That increases risk and is usually unnecessary. When recording proofing outcomes, prefer storing the decision, timestamp, method, source, and minimal correlation ID rather than plaintext answers.
 
-## 12. Ví dụ thiết kế: mở tài khoản dịch vụ trực tuyến
+## 12. Design Example: Opening an Online Service Account
 
-Một dịch vụ tài chính đang xây dựng quy trình onboarding từ xa. Họ cân nhắc dùng dynamic KBV để bổ sung cho kiểm tra giấy tờ và đối chiếu danh tính.
+A financial service is building a remote onboarding workflow. They consider using dynamic KBV to supplement document checks and identity matching.
 
-**Thiết kế có kiểm soát:**
+**Controlled design:**
 
-1. Người dùng cung cấp dữ liệu cần thiết và đồng ý với mục đích xử lý được thông báo.
-2. Dịch vụ kiểm tra dữ liệu từ nguồn có thẩm quyền theo hợp đồng và chính sách.
-3. Risk engine đánh giá hồ sơ có đủ mới, đủ chính xác và đủ độc nhất để tạo câu hỏi không.
-4. Nếu phù hợp, hệ thống tạo một challenge ngẫu nhiên gắn với flow, hết hạn nhanh và giới hạn số lần thử.
-5. Câu hỏi không hiển thị quá nhiều dữ liệu cá nhân; phản hồi sai không tiết lộ trường nào đúng.
-6. Kết quả chỉ là một tín hiệu trong quyết định tổng thể, cùng kiểm tra giấy tờ, kiểm tra tính nhất quán và các bằng chứng độc lập khác.
-7. Nếu dữ liệu không đủ hoặc người dùng không trả lời được, dịch vụ cung cấp phương án thay thế như quy trình kiểm tra thủ công hoặc bằng chứng khác.
-8. Kết quả, nguồn và lý do quyết định được audit ở mức tối thiểu; câu trả lời thô được loại bỏ theo chính sách lưu giữ.
+1. The user supplies required data and acknowledges the disclosed processing purpose.
+2. The service checks data from an authoritative source under contract and policy.
+3. The risk engine evaluates whether the record is fresh, accurate, and unique enough to generate questions.
+4. If suitable, the system creates a random challenge bound to the flow, with short expiration and attempt limits.
+5. Questions do not display excessive personal data; wrong-answer responses do not reveal which fields matched.
+6. The outcome acts solely as one signal in the overall decision, alongside document checks, consistency checks, and other independent evidence.
+7. If data is insufficient or the user cannot answer, the service provides alternatives such as manual review or other evidence.
+8. Minimal outcome, source, and decision reason are audited; raw answers are purged per retention policy.
 
-**Tình huống sai lệch:** người dùng thật vừa chuyển nhà nên hồ sơ nguồn chưa cập nhật. Hệ thống không nên kết luận họ là kẻ mạo danh chỉ vì địa chỉ cũ không khớp với thông tin họ vừa khai. Quy trình cần cho phép xác minh bằng nguồn khác và ghi nhận chất lượng dữ liệu.
+**Discrepancy scenario:** a legitimate user recently moved, so the source record is outdated. The system must not conclude they are an impersonator simply because the old address mismatches their newly entered info. The workflow must allow verification via another source and log data quality issues.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng KBV làm bằng chứng danh tính duy nhất | Người biết hoặc mua được dữ liệu có thể vượt qua. | Kết hợp bằng chứng độc lập và proofing phù hợp mức bảo đảm. |
-| Coi câu hỏi cá nhân là bí mật | Thông tin có thể bị lộ, chia sẻ hoặc suy đoán. | Đánh giá threat model; không dựa vào dữ liệu công khai/dễ tìm. |
-| Không giới hạn số lần thử | Attacker có thể brute force đáp án. | Rate limit, attempt limit và phát hiện lạm dụng. |
-| Phản hồi tiết lộ trường nào sai | Attacker thu thập thêm dữ liệu về hồ sơ. | Dùng thông báo chung và tránh oracle thông tin. |
-| Dùng dữ liệu cũ hoặc sai | Từ chối nhầm chủ thể thật. | Đánh giá freshness/accuracy và cung cấp fallback. |
-| Dùng nhiều câu hỏi từ cùng một nguồn như bằng chứng độc lập | Đánh giá quá cao độ tin cậy. | Xem xét sự phụ thuộc nguồn và kết hợp bằng chứng thực sự độc lập. |
-| Lưu đáp án thô trong log/database | Tạo kho thông tin cá nhân dễ bị khai thác. | Data minimization, mã hóa, hạn chế truy cập và xóa sớm. |
-| Bỏ qua người không có hồ sơ dữ liệu | Loại trừ người dùng hợp lệ. | Có phương thức thay thế và quy trình hỗ trợ dễ tiếp cận. |
-| Cho nhân viên hỗ trợ override không kiểm soát | Attacker chuyển sang social engineering. | Phân quyền, xác minh độc lập, phê duyệt và audit. |
-| Coi KBV là MFA chống phishing | Đánh giá sai mức bảo đảm. | Phân biệt knowledge check với credential authentication và phishing resistance. |
+| Using KBV as sole identity evidence | Anyone who knows or buys the data can pass. | Combine independent evidence and proofing appropriate to assurance level. |
+| Treating personal questions as secrets | Info can be leaked, shared, or guessed. | Evaluate threat model; avoid public/easy-to-find data. |
+| No attempt limits | Attackers can brute-force answers. | Rate-limit, cap attempts, and detect abuse. |
+| Error messages reveal which field failed | Attackers harvest more facts about the profile. | Use generic messages and avoid information oracles. |
+| Using stale or inaccurate data | Wrongly rejects the real subject. | Assess freshness/accuracy and provide fallback. |
+| Treating multiple questions from one source as independent evidence | Overestimates confidence. | Account for source dependence and combine genuinely independent evidence. |
+| Storing raw answers in logs/databases | Creates an exploitable PII store. | Data minimization, encryption, access restrictions, and early deletion. |
+| Ignoring users with thin/no data files | Excludes legitimate users. | Provide accessible alternative methods and support workflows. |
+| Allowing unmonitored support overrides | Attackers pivot to social engineering. | Access control, independent verification, approvals, and auditing. |
+| Treating KBV as phishing-resistant MFA | Misjudges assurance level. | Distinguish knowledge checks from credential authentication and phishing resistance. |
 
-## 14. Checklist đánh giá KBV
+## 14. KBV Evaluation Checklist
 
-Trước khi dùng KBV trong quy trình identity proofing, hãy kiểm tra:
+Before using KBV in an identity proofing workflow, verify:
 
-1. Mục đích sử dụng là gì và mức bảo đảm yêu cầu có phù hợp với KBV không?
-2. KBV đang là static hay dynamic? Vì sao chọn loại đó?
-3. Nguồn dữ liệu có thẩm quyền, provenance, độ chính xác, độ mới và quyền sử dụng hợp lệ không?
-4. Câu hỏi có thể bị tìm thấy, mua, suy luận hoặc biết bởi người thân/insider không?
-5. Đáp án có đủ không gian khó đoán, và hệ thống có giới hạn thử/rate limit không?
-6. Challenge có ngắn hạn, gắn với đúng flow và không thể tái sử dụng không?
-7. Thông báo lỗi có tránh tiết lộ đáp án hoặc thuộc tính hồ sơ không?
-8. Có phương án thay thế cho dữ liệu thiếu, cũ, sai hoặc người dùng không có hồ sơ không?
-9. KBV có được kết hợp với bằng chứng độc lập và risk policy không?
-10. Quy trình hỗ trợ/override có xác minh, phân quyền, phê duyệt và audit không?
-11. Dữ liệu câu hỏi/câu trả lời có được tối thiểu hóa, mã hóa, hạn chế truy cập và xóa đúng hạn không?
-12. Có đánh giá nhà cung cấp, tác động quyền riêng tư, sai lệch và khả năng tiếp cận không?
-13. Có kiểm thử brute force, enumeration, dữ liệu bị lộ, hồ sơ trộn, replay và lỗi nguồn dữ liệu không?
+1. What is the intended use, and does the required assurance level fit KBV?
+2. Is KBV static or dynamic? Why was that type chosen?
+3. Does the data source have authority, provenance, accuracy, freshness, and valid permitted use?
+4. Could questions be searched, purchased, inferred, or known by relatives/insiders?
+5. Do answers have enough unpredictability space, and are attempt limits/rate limits enforced?
+6. Are challenges short-lived, bound to the exact flow, and non-reusable?
+7. Do error notices avoid leaking answers or profile attributes?
+8. Are there alternatives for missing, stale, or wrong data, or users without records?
+9. Is KBV combined with independent evidence and a risk policy?
+10. Do support/override workflows require verification, authorization, approval, and audit?
+11. Are question/answer data minimized, encrypted, access-restricted, and deleted on time?
+12. Have vendors, privacy impacts, bias, and accessibility been evaluated?
+13. Have brute force, enumeration, leaked data, mixed files, replay, and data-source failures been tested?
 
-**Kết luận:** Knowledge-based verification kiểm tra khả năng biết thông tin liên quan tới hồ sơ, nhưng thông tin cá nhân không phải bí mật độc quyền và có thể bị lộ, đoán hoặc chia sẻ. Static KBA và dynamic KBA đều có giới hạn; dynamic KBA còn phụ thuộc mạnh vào chất lượng và quyền sử dụng nguồn dữ liệu. Nếu được dùng, KBV nên là tín hiệu phụ có giới hạn thử, challenge ngắn hạn, bảo vệ quyền riêng tư và phương án thay thế. Không dùng câu trả lời KBV đơn lẻ để kết luận chắc chắn danh tính hoặc thay thế credential authentication chống phishing.
+**Conclusion:** Knowledge-based verification tests whether someone knows information related to a profile, but personal data is not an exclusive secret and can be leaked, guessed, or shared. Both static KBA and dynamic KBA have limitations; dynamic KBA further depends heavily on data-source quality and permitted use. If used, KBV should serve only as a secondary signal with attempt caps, short-lived challenges, privacy protections, and fallback paths. Never rely on KBV answers alone to definitively establish identity or replace phishing-resistant credential authentication.

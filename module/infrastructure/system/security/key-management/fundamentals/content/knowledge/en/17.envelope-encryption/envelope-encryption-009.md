@@ -1,126 +1,126 @@
-# Re-wrap DEK khi rotate KEK – Thay lớp bảo vệ khóa dữ liệu trong envelope encryption
+# Re-wrapping DEK When Rotating KEK – Replacing the Data Key Protection Layer in Envelope Encryption
 
-**Re-wrap DEK khi rotate KEK** là quá trình **tháo lớp bọc hiện tại của Data Encryption Key (DEK) bằng Key Encryption Key (KEK) cũ, rồi bọc lại *chính DEK đó* bằng KEK mới**, với điều kiện bảo vệ và kiểm toán phù hợp. Trong trường hợp re-wrap thuần túy, **giá trị DEK không đổi** và **ciphertext của dữ liệu nghiệp vụ cũng không đổi**; chỉ **wrapped DEK và metadata liên quan đến lớp bọc** được cập nhật.
+**Re-wrapping a DEK when rotating a KEK** is the process of **removing the current wrapping layer of a Data Encryption Key (DEK) using the old Key Encryption Key (KEK), then wrapping *that same DEK* again with the new KEK**, under appropriate protection and auditing conditions. In a pure re-wrap, **the DEK value does not change** and **the business data ciphertext also does not change**; only **the wrapped DEK and wrapping-related metadata** are updated.
 
-Đây là một kỹ thuật quan trọng trong chương **Envelope encryption** thuộc module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**. Nó kết nối vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy** của khóa với KMS/HSM, mật mã đối xứng, chữ ký số, quản lý version, kiểm soát truy cập, backup/DR và kiểm toán.
+This is an important technique in the **Envelope encryption** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module. It connects the key lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction** with KMS/HSM, symmetric cryptography, digital signatures, version management, access control, backup/DR, and auditing.
 
-> **Phân biệt đầu tiên cần nhớ:** **Rotate KEK** là thay khóa bảo vệ DEK; **re-wrap DEK** là chuyển lớp bảo vệ DEK sang KEK mới; còn **rotate DEK và re-encrypt dữ liệu** là thay khóa thực sự mã hóa dữ liệu. Re-wrap không chữa được việc **bản thân DEK đã bị lộ**.
+> **First distinction to remember:** **Rotating a KEK** means replacing the key that protects the DEK; **re-wrapping a DEK** means migrating the DEK's protection layer to the new KEK; whereas **rotating a DEK and re-encrypting data** means replacing the key that actually encrypts the data. Re-wrapping does not fix the case where **the DEK itself has been compromised**.
 
-## 1. Tại sao có DEK, KEK và re-wrap?
+## 1. Why Do We Have DEK, KEK, and Re-wrap?
 
-Giả sử Billing Service mã hóa một triệu hóa đơn bằng AES-GCM. Mỗi hóa đơn hoặc nhóm dữ liệu được mã hóa bằng một **DEK**, còn DEK được mã hóa hoặc bọc bằng **KEK** do KMS/HSM quản lý.
+Suppose Billing Service encrypts one million invoices using AES-GCM. Each invoice or data group is encrypted with a **DEK**, while the DEK is encrypted or wrapped with a **KEK** managed by KMS/HSM.
 
-Nếu mã hóa toàn bộ dữ liệu bằng một khóa duy nhất, việc đổi khóa có thể buộc hệ thống giải mã rồi mã hóa lại khối lượng dữ liệu lớn. **Envelope encryption** tách thành hai lớp:
+If all data were encrypted with a single key, changing the key could force the system to decrypt and re-encrypt a large volume of data. **Envelope encryption** splits this into two layers:
 
-- **DEK:** dùng cho mã hóa/giải mã dữ liệu; chẳng hạn khóa AES-256-GCM, thường chỉ tồn tại dạng rõ trong bộ nhớ ứng dụng khi cần.
-- **KEK:** dùng để **wrap/unwrap DEK**; có thể là khóa đối xứng được bảo vệ trong KMS/HSM và không xuất dưới dạng rõ vào ứng dụng.
-- **Wrapped DEK:** một biểu diễn DEK đã được bảo vệ bởi KEK, thường được lưu cùng ciphertext.
-- **Metadata:** key reference, phiên bản/định dạng, encryption context, nonce/tag/AAD và owner/tenant liên quan.
+- **DEK:** used for encrypting/decrypting data; for example, an AES-256-GCM key, usually existing in plaintext only in application memory when needed.
+- **KEK:** used to **wrap/unwrap the DEK**; it can be a symmetric key protected inside KMS/HSM and not exported in plaintext to the application.
+- **Wrapped DEK:** a representation of the DEK protected by the KEK, typically stored alongside the ciphertext.
+- **Metadata:** key reference, version/format, encryption context, nonce/tag/AAD, and the relevant owner/tenant.
 
-Khi tổ chức phải chuyển **KEK v3 → KEK v4**, DEK cũ có thể vẫn là khóa thích hợp cho dữ liệu đang lưu. Re-wrap cho phép thay lớp bảo vệ của DEK mà không phải chạm vào ciphertext lớn.
+When the organization must move from **KEK v3 → KEK v4**, the old DEK may still remain an appropriate key for stored data. Re-wrapping allows replacing the DEK's protection layer without touching large ciphertexts.
 
-### 1.1. Mô hình trước và sau re-wrap
+### 1.1. Model Before and After Re-wrap
 
 ~~~mermaid
 flowchart LR
-    K3["KEK v3: cũ"] --> W3["Wrapped DEK-A (dưới v3)"]
-    W3 -. "Unwrap an toàn / re-wrap" .-> W4["Wrapped DEK-A (dưới v4)"]
-    K4["KEK v4: mới"] --> W4
-    DEK["DEK-A: không thay đổi"] --> DATA["AES-GCM ciphertext: không thay đổi"]
-    W3 -. "Cùng một DEK-A" .-> DEK
-    W4 -. "Cùng một DEK-A" .-> DEK
+    K3["KEK v3: old"] --> W3["Wrapped DEK-A (under v3)"]
+    W3 -. "Secure unwrap / re-wrap" .-> W4["Wrapped DEK-A (under v4)"]
+    K4["KEK v4: new"] --> W4
+    DEK["DEK-A: unchanged"] --> DATA["AES-GCM ciphertext: unchanged"]
+    W3 -. "Same DEK-A" .-> DEK
+    W4 -. "Same DEK-A" .-> DEK
 ~~~
 
-**Điều thay đổi:** blob của wrapped DEK, KEK reference/version, sự kiện rotation và có thể là encryption context phục vụ thao tác wrap.
+**What changes:** the wrapped DEK blob, KEK reference/version, rotation event, and possibly the encryption context used for the wrap operation.
 
-**Điều không thay đổi trong re-wrap thuần túy:** bytes DEK, thuật toán dùng mã hóa dữ liệu, ciphertext, nonce và authentication tag của dữ liệu.
+**What does not change in a pure re-wrap:** the DEK bytes, the algorithm used to encrypt the data, the ciphertext, the nonce, and the data authentication tag.
 
-**Ngoại lệ quan trọng:** nếu ứng dụng đã đưa **KEK reference hoặc wrapped DEK cũ vào AAD của ciphertext**, thay metadata đó có thể khiến bước xác thực dữ liệu thất bại. Khi đó phải có thiết kế AAD/migration phù hợp; không được sửa field tùy ý rồi giả định ciphertext vẫn giải mã được.
+**Important exception:** if the application has included **the KEK reference or old wrapped DEK inside the ciphertext's AAD**, changing that metadata can cause data authentication to fail. In that case, an appropriate AAD/migration design is required; do not modify fields arbitrarily and assume the ciphertext can still be decrypted.
 
-## 2. Re-wrap, rotate KEK, rotate DEK và re-encrypt khác nhau thế nào?
+## 2. How Do Re-wrap, Rotate KEK, Rotate DEK, and Re-encrypt Differ?
 
-| Hoạt động | Key material đổi? | Ciphertext dữ liệu đổi? | Tác động chính |
+| Operation | Key Material Changes? | Data Ciphertext Changes? | Main Impact |
 | --- | --- | --- | --- |
-| **Rotate KEK** | KEK mới, DEK có thể giữ nguyên. | Không tự đổi. | Có khóa bọc mới cho thao tác tiếp theo. |
-| **Re-wrap DEK** | Thay KEK bảo vệ; **DEK giữ nguyên**. | Thường **không**. | Cập nhật wrapped DEK và metadata lớp bọc. |
-| **Rotate DEK** | **DEK mới**. | Dữ liệu cũ chưa tự đổi. | Cần quy định sử dụng DEK mới và dữ liệu cũ được đọc thế nào. |
-| **Re-encrypt dữ liệu** | Có thể dùng DEK khác hoặc scheme mới. | **Có**, ciphertext/tag/nonce thường thay. | Chuyển dữ liệu sang khóa/chế độ/định dạng mới. |
-| **Đổi alias KEK** | Chưa chắc đổi material hoặc DEK. | Không. | Đổi con trỏ cho các lần gọi mới; không chứng minh dữ liệu cũ đã được migrate. |
-| **Provider-managed key material rotation** | Có thể thay các thế hệ KEK nội bộ. | Tùy dịch vụ, thường dữ liệu đã mã hóa không cần đổi. | Nhà cung cấp xử lý key versions lịch sử theo hợp đồng API. |
+| **Rotate KEK** | New KEK; DEK may stay the same. | Does not change automatically. | Provides a new wrapping key for subsequent operations. |
+| **Re-wrap DEK** | Protecting KEK changes; **DEK stays the same**. | Usually **no**. | Updates the wrapped DEK and wrapping-layer metadata. |
+| **Rotate DEK** | **New DEK**. | Old data does not change automatically. | Requires rules for using the new DEK and how old data is read. |
+| **Re-encrypt data** | May use a different DEK or a new scheme. | **Yes**, ciphertext/tag/nonce usually change. | Moves data to a new key/mode/format. |
+| **Change KEK alias** | Does not necessarily change key material or DEK. | No. | Changes the pointer for new calls; does not prove old data has been migrated. |
+| **Provider-managed key material rotation** | May replace internal KEK generations. | Depends on the service; usually already-encrypted data does not need to change. | The provider handles historical key versions under the API contract. |
 
-**Không có nghĩa mọi lần rotate KEK đều bắt buộc re-wrap.** Một số KMS hỗ trợ xoay vật liệu nội bộ trong cùng key object, vẫn đọc được encrypted data key cũ mà không cần ứng dụng cập nhật từng blob. Re-wrap thường cần khi **muốn ngừng phụ thuộc vào KEK object/version cũ**, chuyển sang KEK mới ở phạm vi khác hoặc đáp ứng mục tiêu vận hành/tuân thủ cụ thể.
+**It is not the case that every KEK rotation mandates a re-wrap.** Some KMS services support rotating internal material within the same key object and can still read old encrypted data keys without requiring the application to update every blob. Re-wrapping is usually needed when **you want to stop depending on the old KEK object/version**, move to a new KEK in another scope, or meet specific operational/compliance goals.
 
-### 2.1. Vì sao re-wrap không giải quyết DEK compromise?
+### 2.1. Why Doesn't Re-wrap Solve a DEK Compromise?
 
-Giả sử kẻ tấn công đã lấy **DEK-A rõ**. Khi re-wrap:
+Suppose an attacker has obtained **plaintext DEK-A**. When re-wrapping:
 
 ~~~text
-Trước:   WrappedDEK-A-v3 = Wrap(KEK-v3, DEK-A)
-Sau:     WrappedDEK-A-v4 = Wrap(KEK-v4, DEK-A)
+Before:  WrappedDEK-A-v3 = Wrap(KEK-v3, DEK-A)
+After:   WrappedDEK-A-v4 = Wrap(KEK-v4, DEK-A)
 
-Dữ liệu: Ciphertext-A = AES-GCM-Encrypt(DEK-A, plaintext, ...)
+Data:    Ciphertext-A = AES-GCM-Encrypt(DEK-A, plaintext, ...)
 ~~~
 
-Nếu người tấn công đã biết **DEK-A**, việc thay `Wrap(KEK-v3, DEK-A)` bằng `Wrap(KEK-v4, DEK-A)` **không lấy lại tính bí mật** của ciphertext đã bảo vệ bởi DEK-A. Cần đánh giá **tạo DEK mới, re-encrypt dữ liệu còn cần giữ bí mật** và tác động của các bản dữ liệu hoặc backup có thể đã bị đọc.
+If the attacker already knows **DEK-A**, replacing `Wrap(KEK-v3, DEK-A)` with `Wrap(KEK-v4, DEK-A)` **does not restore the confidentiality** of ciphertext protected by DEK-A. You must evaluate **generating a new DEK, re-encrypting data that still requires confidentiality**, and the impact of data copies or backups that may already have been read.
 
-Tương tự, nếu KEK v3 bị lộ, phải đánh giá **các wrapped DEK dưới v3 mà attacker có thể tiếp cận và giải bọc**, chứ không chỉ đổi KEK reference.
+Similarly, if KEK v3 was compromised, you must evaluate **the wrapped DEKs under v3 that the attacker could access and unwrap**, rather than merely changing the KEK reference.
 
-## 3. Hai cách thực hiện re-wrap và ranh giới tin cậy
+## 3. Two Ways to Perform Re-wrap and Trust Boundaries
 
-Về mặt khái niệm, re-wrap gồm hai bước: **unwrap DEK** từ lớp bọc cũ và **wrap cùng DEK** dưới lớp bọc mới.
+Conceptually, re-wrapping consists of two steps: **unwrapping the DEK** from the old wrapping layer and **wrapping the same DEK** under the new wrapping layer.
 
-### 3.1. Phương án ưu tiên: re-wrap hoặc re-encrypt bên trong KMS/HSM
+### 3.1. Preferred Approach: Re-wrap or Re-encrypt Inside KMS/HSM
 
-Nếu nhà cung cấp hỗ trợ thao tác phù hợp, ứng dụng hoặc migration worker gửi **wrapped DEK cũ**, source key/context và destination key/context tới KMS/HSM. Dịch vụ thực hiện chuyển lớp bảo vệ trong ranh giới tin cậy và trả **wrapped DEK mới**, không trả **DEK rõ** về ứng dụng.
+If the provider supports an appropriate operation, the application or migration worker sends the **old wrapped DEK**, source key/context, and destination key/context to KMS/HSM. The service transfers the protection layer within its trust boundary and returns the **new wrapped DEK**, without returning the **plaintext DEK** to the application.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Migration worker
     participant K as KMS/HSM
     participant D as Metadata store
-    W->>D: Đọc wrapped DEK + KEK ref/version cũ
+    W->>D: Read wrapped DEK + old KEK ref/version
     W->>K: Rewrap(source, destination, blob, contexts)
-    Note over K: Unwrap và wrap trong ranh giới nhà cung cấp
-    K-->>W: Wrapped DEK mới + destination key ref
+    Note over K: Unwrap and wrap inside provider boundary
+    K-->>W: New wrapped DEK + destination key ref
     W->>D: CAS update wrapped DEK + key ref/version
-    D-->>W: Thành công hoặc conflict
-    Note over W: Không cần nhận DEK rõ hoặc decrypt ciphertext
+    D-->>W: Success or conflict
+    Note over W: No need to receive plaintext DEK or decrypt ciphertext
 ~~~
 
-**Lợi ích:** giảm nguy cơ DEK xuất hiện ở application memory, crash dump, profiler hoặc log, đồng thời để KMS/HSM áp quyền và audit thao tác.
+**Benefits:** reduces the risk of the DEK appearing in application memory, crash dumps, profilers, or logs, while letting KMS/HSM enforce permissions and audit the operation.
 
-**Giới hạn:** không phải mọi KMS có API re-wrap trực tiếp; một số API chỉ hỗ trợ một tập nguồn/đích, loại khóa, encryption context, vùng hoặc tài khoản. Cần kiểm tra **hợp đồng API, điều kiện IAM và khả năng chuyển qua provider**, không tự giả định mọi dịch vụ có thể gọi `ReEncrypt` hay `Rewrap` giống nhau.
+**Limitations:** not every KMS has a direct re-wrap API; some APIs only support a subset of sources/destinations, key types, encryption contexts, regions, or accounts. You must check **the API contract, IAM conditions, and cross-provider portability**, and never assume every service can call `ReEncrypt` or `Rewrap` the same way.
 
-### 3.2. Phương án thay thế: unwrap rồi wrap trong tiến trình được kiểm soát
+### 3.2. Alternative Approach: Unwrap Then Wrap Inside a Controlled Process
 
-Nếu không có KMS-native re-wrap phù hợp, kiến trúc có thể cân nhắc một worker được phép:
+If no suitable KMS-native re-wrap exists, the architecture may consider an authorized worker:
 
-1. Gọi KMS/HSM **unwrap/decrypt wrapped DEK** bằng KEK cũ.
-2. Nhận **DEK rõ trong bộ nhớ tạm** thuộc ranh giới đã được phê duyệt.
-3. Gọi cơ chế **wrap/encrypt key material** bằng KEK mới theo API được hỗ trợ.
-4. Không lưu hoặc log DEK rõ; giảm thời gian giữ trong bộ nhớ và hạn chế quyền của worker.
-5. Kiểm chứng và cập nhật metadata một cách nguyên tử.
+1. Call KMS/HSM to **unwrap/decrypt the wrapped DEK** using the old KEK.
+2. Receive the **plaintext DEK in temporary memory** within an approved boundary.
+3. Call the mechanism to **wrap/encrypt the key material** using the new KEK via a supported API.
+4. Do not persist or log the plaintext DEK; minimize its lifetime in memory and restrict the worker's permissions.
+5. Verify and update metadata atomically.
 
-**Rủi ro lớn hơn:** DEK đi qua runtime của worker; cần kiểm soát memory dumps, quyền máy, debug logging, transport, credential và zeroization trong phạm vi khả thi. Với khóa có yêu cầu **không rời HSM**, phương án này **không hợp lệ**, phải dùng secure HSM migration hoặc thiết kế lại phương án.
+**Higher risk:** the DEK passes through the worker's runtime; you must control memory dumps, host permissions, debug logging, transport, credentials, and zeroization as far as feasible. For keys required **never to leave the HSM**, this approach is **invalid**; you must use secure HSM migration or redesign the approach.
 
-Không tự xây giao thức wrap dựa trên một chuỗi AES tùy ý. Sử dụng **thuật toán/API key wrapping được phê duyệt** (chẳng hạn cơ chế wrap của KMS/HSM) và hiểu đúng tính toàn vẹn của wrapped key.
+Do not build a custom wrapping protocol based on an arbitrary AES chain. Use **an approved key-wrapping algorithm/API** (such as the KMS/HSM wrap mechanism) and understand the integrity properties of the wrapped key properly.
 
-### 3.3. Khi không thể re-wrap trực tiếp
+### 3.3. When Direct Re-wrap Is Not Possible
 
-Một số tình huống cần chiến lược khác:
+Certain situations require a different strategy:
 
-- Chuyển từ **KMS A sang KMS B** không có đường secure re-wrap chung.
-- KEK cũ **non-exportable**, provider không hỗ trợ cross-provider unwrap/wrap trong HSM.
-- Loại key, kích thước hoặc thuật toán không được phép làm source/destination cho cùng API.
-- Encryption context cũ không còn tái dựng được.
-- KEK cũ đã bị disable/destroy nên không thể giải bọc các DEK còn phụ thuộc.
-- Mô hình dữ liệu AAD gắn trực tiếp với wrapped DEK hoặc key reference cần thay.
+- Migrating from **KMS A to KMS B** with no shared secure re-wrap path.
+- The old KEK is **non-exportable**, and the provider does not support cross-provider unwrap/wrap inside an HSM.
+- Key type, size, or algorithm is not permitted as source/destination for the same API.
+- The old encryption context can no longer be reconstructed.
+- The old KEK has been disabled/destroyed, making it impossible to unwrap dependent DEKs.
+- The data AAD model binds directly to the wrapped DEK or key reference that needs to change.
 
-Khi đó có thể phải dùng **hệ thống trung gian HSM được phê duyệt, secure import/export**, hoặc **re-encrypt dữ liệu dưới DEK mới** theo phương án phục hồi có thể thực thi. **Không được giả định “mất KEK cũ” có thể khắc phục bằng cách tạo KEK mới**; nếu không còn đường giải mã DEK thì bản mã có thể vĩnh viễn không đọc được.
+In those cases, you may have to use an **approved HSM intermediary system, secure import/export**, or **re-encrypt data under a new DEK** according to an actionable recovery plan. **Do not assume "losing the old KEK" can be fixed by creating a new KEK**; if no path remains to decrypt the DEK, the ciphertext may become permanently unreadable.
 
-## 4. Mô hình dữ liệu để re-wrap an toàn
+## 4. Data Model for Safe Re-wrapping
 
-Một bản ghi envelope có thể có cấu trúc khái niệm:
+An envelope record may have the conceptual structure:
 
 ~~~yaml
 schemaVersion: "invoice-envelope-v1"
@@ -138,9 +138,9 @@ wrapping:
 recordRevision: 41
 ~~~
 
-Đây là **schema minh họa, không phải schema chuẩn của một KMS**. `wrappedDek` là ciphertext của **DEK**, không phải plaintext key. `kekVersionRef` có thể là version quản trị riêng nếu nhà cung cấp không công khai material version.
+This is an **illustrative schema, not a standard schema of any KMS**. `wrappedDek` is the ciphertext of the **DEK**, not a plaintext key. `kekVersionRef` may be an internal governance version if the provider does not expose material versions.
 
-Khi chuyển sang v4, một bản ghi mới có thể chứa:
+When moving to v4, a new record may contain:
 
 ~~~yaml
 wrapping:
@@ -151,53 +151,53 @@ wrapping:
 recordRevision: 42
 ~~~
 
-**Không đổi `ciphertextWithTag` và `nonce` trong re-wrap thuần túy.** Nếu đổi, đó là một migration lớn hơn và cần làm rõ liệu DEK/ciphertext cũng đã thay.
+**Do not change `ciphertextWithTag` and `nonce` in a pure re-wrap.** If they change, it is a larger migration and must clarify whether the DEK/ciphertext also changed.
 
-### 4.1. Key reference, material version, alias và predecessor
+### 4.1. Key Reference, Material Version, Alias, and Predecessor
 
-| Khái niệm | Ví dụ | Đặc tính cần nhớ |
+| Concept | Example | Key Property to Remember |
 | --- | --- | --- |
-| **Logical key family** | billing-invoice-kek | Tập hợp khóa cùng purpose/owner. |
-| **Provider key object** | kms://prod/billing/kek-v4 | Đối tượng provider cấp. |
-| **Material version** | v4 hoặc provider version ID | Thế hệ vật liệu khóa hoặc định danh logic được xác minh. |
-| **Alias current** | billing-kek-current | Con trỏ có thể thay đổi, không phải lịch sử bất biến. |
-| **Predecessor** | v4 có predecessor là v3 | Quan hệ phiên bản thay thế, không phải quan hệ wrap. |
-| **WRAPS edge** | KEK v4 wraps DEK-A | Quan hệ bảo vệ một DEK cụ thể. |
-| **ENCRYPTS edge** | DEK-A encrypts invoice-123 | Quan hệ giữa DEK và bản mã dữ liệu. |
+| **Logical key family** | billing-invoice-kek | Set of keys sharing the same purpose/owner. |
+| **Provider key object** | kms://prod/billing/kek-v4 | Object provisioned by the provider. |
+| **Material version** | v4 or provider version ID | Key material generation or verified logical identifier. |
+| **Current alias** | billing-kek-current | Mutable pointer, not an immutable history. |
+| **Predecessor** | v4 has predecessor v3 | Version replacement relationship, not a wrapping relationship. |
+| **WRAPS edge** | KEK v4 wraps DEK-A | Protection relationship for a specific DEK. |
+| **ENCRYPTS edge** | DEK-A encrypts invoice-123 | Relationship between the DEK and data ciphertext. |
 
-**Predecessor của KEK v4 là KEK v3; predecessor của DEK-A không thay đổi vì chỉ re-wrap.** DEK-A không được sinh mới, nên không nên giả vờ tạo “DEK-A v2” nếu thực tế giá trị key vẫn như cũ.
+**The predecessor of KEK v4 is KEK v3; the predecessor of DEK-A does not change because only re-wrap occurred.** DEK-A was not newly generated, so you should not pretend to create "DEK-A v2" if the actual key value remained the same.
 
-### 4.2. Không chỉ lưu alias current
+### 4.2. Do Not Store Only the Current Alias
 
-Nếu record cũ dùng KEK v3 nhưng application luôn gọi `billing-kek-current` đã trỏ tới v4, khả năng decrypt phụ thuộc hợp đồng của KMS. Một số provider tự nhận diện key từ encrypted blob; nơi khác yêu cầu đúng key object.
+If an old record used KEK v3 while the application always calls `billing-kek-current` already pointing to v4, decryption capability depends on the KMS contract. Some providers automatically identify the key from the encrypted blob; others require the exact key object.
 
-Vì vậy **phải lưu đúng reference/version hoặc provider encrypted blob có đủ thông tin được bảo đảm**, và quy trình đọc dữ liệu lịch sử phải được kiểm thử với **KEK cũ và mới**.
+Therefore, **you must store the exact reference/version or a provider encrypted blob guaranteed to carry sufficient information**, and historical data read paths must be tested with **both old and new KEKs**.
 
-### 4.3. Ràng buộc metadata với dữ liệu
+### 4.3. Binding Metadata to Data
 
-Để tránh thay một wrapped DEK sang record khác:
+To prevent swapping a wrapped DEK into another record:
 
-- AEAD của dữ liệu nên ràng buộc **tenant, object ID, purpose, format và DEK reference** vào AAD khi giao thức cho phép.
-- KMS wrap context nên ràng buộc **tenant/object/purpose** theo khả năng provider.
-- Lớp ứng dụng vẫn phải kiểm tra **authorization trước Decrypt/Unwrap**, không chỉ dựa vào ciphertext.
-- Metadata nhạy cảm với ngữ cảnh cần **tính toàn vẹn** theo thiết kế, không tin các trường do client tự gửi.
+- The data's AEAD should bind **tenant, object ID, purpose, format, and DEK reference** into the AAD when the protocol allows.
+- The KMS wrap context should bind **tenant/object/purpose** according to provider capabilities.
+- The application layer must still check **authorization before Decrypt/Unwrap**, not rely solely on ciphertext.
+- Context-sensitive metadata requires **integrity** by design; do not trust fields submitted freely by clients.
 
-**Quan trọng:** AAD của ciphertext nên dùng các định danh **ổn định qua KEK rotation**. Nếu AAD chứa `kekRef` hoặc byte `wrappedDek` hiện tại, re-wrap đổi các trường này có thể làm tag AES-GCM của dữ liệu **không còn hợp lệ**. Khi đó phải có phiên bản schema, migration AAD/re-encryption hoặc cơ chế liên kết khác được đánh giá.
+**Important:** ciphertext AAD should use identifiers **stable across KEK rotation**. If AAD includes `kekRef` or the current `wrappedDek` bytes, re-wrapping updates those fields and may render the data's AES-GCM tag **invalid**. In that case, you need schema versioning, an AAD/re-encryption migration, or another evaluated binding mechanism.
 
-## 5. Encryption context, AAD và key wrapping có gì khác?
+## 5. How Do Encryption Context, AAD, and Key Wrapping Differ?
 
-Ba khái niệm có thể tương tác, nhưng không nên trộn:
+These three concepts can interact, but must not be conflated:
 
-| Thành phần | Được dùng ở đâu? | Vai trò |
+| Component | Where Used? | Role |
 | --- | --- | --- |
-| **AES-GCM AAD của dữ liệu** | Khi mã hóa/giải mã ciphertext ứng dụng bằng DEK. | Xác thực ngữ cảnh của dữ liệu, không mã hóa AAD. |
-| **Encryption context của KMS** | Khi gọi API KMS wrap/unwrap/re-encrypt, nếu có hỗ trợ. | Ràng buộc thao tác KMS với dữ liệu ngữ cảnh và policy. |
-| **Key reference/version** | Ở registry, provider key object hoặc blob. | Chỉ ra KEK/DEK nào đang được dùng, phục vụ rotation và audit. |
+| **Data AES-GCM AAD** | When encrypting/decrypting application ciphertext with DEK. | Authenticates data context; AAD is not encrypted. |
+| **KMS encryption context** | When calling KMS wrap/unwrap/re-encrypt APIs, if supported. | Binds KMS operations to contextual data and policies. |
+| **Key reference/version** | In the registry, provider key object, or blob. | Indicates which KEK/DEK is being used, supporting rotation and audit. |
 
-Ví dụ:
+Example:
 
 ~~~text
-Data AEAD AAD (ổn định theo object):
+Data AEAD AAD (stable per object):
   purpose = invoice-data-v1
   tenant  = A
   object  = invoice-123
@@ -213,102 +213,102 @@ Old KEK reference: kek-v3
 New KEK reference: kek-v4
 ~~~
 
-Trong trường hợp này, **AAD của dữ liệu không thay** và context khi re-wrap có thể được giữ nguyên nếu provider yêu cầu. **Một số KMS cho phép source context và destination context khác nhau**, nhưng phải kiểm tra API thật, tính tương thích và semantics.
+In this case, **the data AAD does not change**, and the context during re-wrap can remain unchanged if the provider requires it. **Some KMS services allow different source and destination contexts**, but you must verify the actual API, compatibility, and semantics.
 
-**Đừng đặt PII/secret vào context chỉ để debug**: nhiều provider có thể đưa encryption context vào audit log. Context thường nên dùng giá trị định danh đã được phân loại, không dùng plaintext dữ liệu nghiệp vụ nhạy cảm.
+**Do not put PII/secrets into the context just for debugging**: many providers may include the encryption context in audit logs. The context should typically use classified identifiers, not sensitive plaintext business data.
 
-### 5.1. Cơ chế xác thực dữ liệu vẫn phải được giữ nguyên
+### 5.1. Data Authentication Must Remain Intact
 
-Khi đọc record sau re-wrap:
+When reading a record after re-wrap:
 
-1. Kiểm tra principal có quyền với object/tenant.
-2. Tra metadata và xác định wrapped DEK, KEK reference/context theo format.
-3. KMS/HSM unwrap DEK bằng key còn được phép.
-4. Ứng dụng dùng **DEK thực sự** và đúng AAD để **AES-GCM verify tag**.
-5. Chỉ trả dữ liệu khi xác thực và quyền đều hợp lệ.
+1. Check that the principal has permission for the object/tenant.
+2. Look up metadata and identify the wrapped DEK, KEK reference/context according to format.
+3. KMS/HSM unwraps the DEK using a key that is still permitted.
+4. The application uses the **actual DEK** and exact AAD to **verify the AES-GCM tag**.
+5. Return data only when both authentication and authorization are valid.
 
-**KMS Unwrap thành công không chứng minh người dùng cuối có quyền đọc invoice**. IAM kiểm soát workload gọi KMS; quyền dữ liệu là trách nhiệm kết hợp của ứng dụng và data owner.
+**A successful KMS Unwrap does not prove the end user has permission to read the invoice.** IAM controls the workload calling KMS; data authorization is a shared responsibility of the application and data owner.
 
-## 6. Quy trình rotate KEK và re-wrap DEK an toàn
+## 6. Safe Process for Rotating KEK and Re-wrapping DEK
 
-Một **rotation runbook** nên tách **chuẩn bị, chuyển ghi mới, migration dữ liệu cũ, đối soát, retire và destroy**.
+A **rotation runbook** should separate **preparation, switching new writes, migrating old data, reconciliation, retirement, and destruction**.
 
 ~~~mermaid
 flowchart TD
-    PLAN["Lập kế hoạch: scope, owner, inventory, risk"] --> PREP["Tạo KEK v4 trong KMS, policy/backup/DR"]
-    PREP --> READY["Kiểm tra API, quyền, region, consumer readiness"]
-    READY --> SWITCH["Chuyển new writes sang KEK v4"]
-    SWITCH --> DUAL["Duy trì read bằng v3/v4 theo policy"]
-    DUAL --> REWRAP["Re-wrap DEK cũ qua KMS/HSM được duyệt"]
-    REWRAP --> CAS["CAS cập nhật wrapped DEK + version atomically"]
-    CAS --> RECON["Đối soát DB, archive, snapshot và failures"]
-    RECON --> DECIDE{"Còn dependency hợp lệ vào KEK v3?"}
-    DECIDE -->|Có| DUAL
-    DECIDE -->|Không| RETIRE["Retire/disable theo phê duyệt"]
-    RETIRE --> DESTROY["Destroy khi đủ điều kiện retention/recovery"]
+    PLAN["Planning: scope, owner, inventory, risk"] --> PREP["Create KEK v4 in KMS, policy/backup/DR"]
+    PREP --> READY["Verify API, permissions, region, consumer readiness"]
+    READY --> SWITCH["Switch new writes to KEK v4"]
+    SWITCH --> DUAL["Maintain reads via v3/v4 per policy"]
+    DUAL --> REWRAP["Re-wrap old DEKs via approved KMS/HSM"]
+    REWRAP --> CAS["Atomically CAS-update wrapped DEK + version"]
+    CAS --> RECON["Reconcile DB, archive, snapshots, and failures"]
+    RECON --> DECIDE{"Any valid dependencies on KEK v3 left?"}
+    DECIDE -->|Yes| DUAL
+    DECIDE -->|No| RETIRE["Retire/disable upon approval"]
+    RETIRE --> DESTROY["Destroy when retention/recovery conditions allow"]
 ~~~
 
-### 6.1. Giai đoạn A – Chuẩn bị
+### 6.1. Phase A – Preparation
 
-1. Xác định **KEK family/owner**, key IDs, versions, tenant/environment và **lý do rotation**.
-2. Truy vấn **key inventory**: wrapped DEK nào, ciphertext/backup nào, consumer và archive nào còn phụ thuộc KEK cũ.
-3. Tạo **KEK mới từ nguồn ngẫu nhiên mật mã được phê duyệt** trong KMS/HSM và ghi version/predecessor.
-4. Áp quyền cho migration worker: **source unwrap/re-encrypt-from** và **destination wrap/re-encrypt-to** theo API provider; tránh quyền admin, export hoặc delete.
-5. Xác minh phương án **backup/recovery**, restore test và trạng thái KMS mới.
-6. Kiểm tra tương thích **encryption context, schema, AAD và SDK** với data path cũ/mới.
-7. Đặt các **metrics và audit events** đo tiến độ, lỗi, tỷ lệ thành công và thao tác nhạy cảm.
+1. Identify the **KEK family/owner**, key IDs, versions, tenant/environment, and **reason for rotation**.
+2. Query the **key inventory**: which wrapped DEKs, ciphertexts/backups, consumers, and archives still depend on the old KEK.
+3. Create the **new KEK from an approved cryptographic random source** in KMS/HSM and record its version/predecessor.
+4. Assign permissions to the migration worker: **source unwrap/re-encrypt-from** and **destination wrap/re-encrypt-to** per provider API; avoid admin, export, or delete permissions.
+5. Verify the **backup/recovery** plan, restore tests, and the status of the new KMS key.
+6. Check compatibility of **encryption context, schema, AAD, and SDK** with old/new data paths.
+7. Configure **metrics and audit events** measuring progress, errors, success rates, and sensitive operations.
 
-**Không tắt/xóa KEK cũ trước khi bắt đầu migration**, trừ khi một phương án xử lý sự cố được phê duyệt yêu cầu cô lập khẩn cấp và đã cân nhắc việc mất khả năng đọc dữ liệu.
+**Do not disable/delete the old KEK before starting migration**, unless an approved incident response plan requires emergency isolation and has accounted for losing data readability.
 
-### 6.2. Giai đoạn B – Chuyển new writes
+### 6.2. Phase B – Switch New Writes
 
-Sau khi KEK v4 sẵn sàng, đưa các thao tác **wrap DEK mới** sang v4. Dữ liệu mới không nên tiếp tục phụ thuộc v3 vì một ứng dụng chưa cập nhật cấu hình.
+Once KEK v4 is ready, move operations that **wrap new DEKs** to v4. New data should not continue depending on v3 just because an application has not updated its configuration.
 
-Trong giai đoạn này:
+During this phase:
 
-- **Single-write (v4):** ghi mới dùng KEK v4.
-- **Multi-version read:** đọc bản cũ dùng v3 và bản mới dùng v4 theo key reference/format được xác thực.
-- **Metrics:** giám sát xem còn dịch vụ nào tạo wrapped DEK dưới v3.
-- **Consumer readiness:** mọi reader/restore path cần hiểu format và key reference mới.
+- **Single-write (v4):** new writes use KEK v4.
+- **Multi-version read:** read old records via v3 and new records via v4 according to verified key reference/format.
+- **Metrics:** monitor whether any service is still creating wrapped DEKs under v3.
+- **Consumer readiness:** every reader/restore path must understand the new format and key reference.
 
-**Chuyển alias current không có nghĩa những DEK cũ đã được re-wrap**. Re-wrap backlog là công việc riêng.
+**Switching the current alias does not mean old DEKs have already been re-wrapped.** Re-wrapping the backlog is a separate task.
 
-### 6.3. Giai đoạn C – Re-wrap theo batch có kiểm soát
+### 6.3. Phase C – Controlled Batch Re-wrapping
 
-Với mỗi bản ghi thuộc v3:
+For each record belonging to v3:
 
-1. Đọc bản ghi cùng **revision** và key reference, wrap context, tenant/object mapping được xác thực.
-2. Bảo đảm caller/migration worker được phép xử lý object/key family tương ứng.
-3. Gọi **KMS/HSM re-wrap** theo source v3 và destination v4, giữ DEK không đổi.
-4. Kiểm tra **response destination key identity**, định dạng blob, trạng thái và độ dài phù hợp; không log blob hoặc DEK.
-5. Cập nhật **wrapped DEK + KEK reference/version + record revision** trong một thay đổi nguyên tử.
-6. Nếu có tranh chấp phiên bản, **không ghi đè** record vừa được thay đổi bởi worker khác; đọc lại và xử lý idempotent.
-7. Ghi audit result/record ref đã phân loại, không ghi secret; theo dõi các bản ghi lỗi để retry.
+1. Read the record along with its **revision** and verified key reference, wrap context, and tenant/object mapping.
+2. Ensure the caller/migration worker is authorized to process the corresponding object/key family.
+3. Call **KMS/HSM re-wrap** with source v3 and destination v4, keeping the DEK unchanged.
+4. Validate the **response destination key identity**, blob format, status, and appropriate length; do not log the blob or DEK.
+5. Update **wrapped DEK + KEK reference/version + record revision** in one atomic change.
+6. If there is a version conflict, **do not overwrite** the record just modified by another worker; re-read and handle idempotently.
+7. Write classified audit result/record ref without logging secrets; track failed records for retry.
 
-Đối với rất nhiều bản ghi, dùng **batch có giới hạn tốc độ/concurrency**, checkpoint bền vững, backoff và retry có kiểm soát theo đặc tính API KMS. Không tăng song song vô hạn chỉ để kết thúc nhanh, vì KMS có quota, chi phí và độ trễ.
+For very large record sets, use **batches with rate/concurrency limits**, durable checkpoints, backoff, and controlled retries tailored to KMS API characteristics. Do not increase parallelism unboundedly just to finish quickly, because KMS has quotas, costs, and latency constraints.
 
-### 6.4. Giai đoạn D – Đối soát và retire
+### 6.4. Phase D – Reconciliation and Retirement
 
-Không chỉ dựa vào tiến trình báo “100% completed”. Cần đối soát:
+Do not rely solely on a process reporting "100% completed". Reconcile across:
 
-- **DB live:** còn wrapped DEK nào chỉ dưới v3?
-- **Snapshot và backup:** có bản lưu cũ cần v3 để khôi phục?
-- **Archive/cold storage:** có record cũ không nằm trong bảng đang chạy?
-- **Queues, caches, replica:** có consumer nào giữ phiên bản cũ?
-- **Current write paths:** còn service nào tạo wrapped DEK mới dưới v3?
-- **DR drills:** restore một bản sao lịch sử bằng key/format đúng có thành công?
-- **Policy/retention:** dữ liệu phải giữ bao lâu; có legal hold hoặc ngoại lệ không?
-- **Audit:** điều gì chưa đối soát, ai đã phê duyệt retire/disable/destroy?
+- **Live DB:** are any wrapped DEKs still under v3 only?
+- **Snapshots and backups:** do older backups need v3 to restore?
+- **Archive/cold storage:** are there old records not in active tables?
+- **Queues, caches, replicas:** do any consumers hold old versions?
+- **Current write paths:** are any services still creating new wrapped DEKs under v3?
+- **DR drills:** does restoring a historical backup using the right key/format succeed?
+- **Policy/retention:** how long must old data be retained; are there legal holds or exceptions?
+- **Audit:** what remains unreconciled, and who approved retire/disable/destroy?
 
-**Retire/disable** là trạng thái vận hành, còn **destroy** là mất khả năng phục hồi vật liệu khóa theo cơ chế provider. Chỉ tiến tới destruction khi quyền, phụ thuộc và backup thực sự cho phép.
+**Retire/disable** is an operational state, whereas **destroy** permanently eliminates the ability to recover key material according to provider mechanisms. Only proceed to destruction when permissions, dependencies, and backups truly allow it.
 
-## 7. Idempotency, optimistic concurrency và cập nhật atomically
+## 7. Idempotency, Optimistic Concurrency, and Atomic Updates
 
-Migration có thể chạy đồng thời với hệ thống đang đọc/ghi. Một tác vụ re-wrap có thể bị retry do timeout **sau khi KMS đã thực hiện phép toán** hoặc sau khi DB đã ghi thành công. Phải thiết kế để **retry không làm hỏng record**.
+Migration can run concurrently with an active read/write system. A re-wrap task may be retried due to a timeout **after KMS has already performed the operation** or after the DB write succeeded. You must design so that **retries do not corrupt records**.
 
-### 7.1. Tại sao cần compare-and-swap (CAS)?
+### 7.1. Why Is Compare-and-Swap (CAS) Needed?
 
-Giả sử hai migration workers cùng thấy:
+Suppose two migration workers simultaneously observe:
 
 ~~~text
 recordId = invoice-123
@@ -317,16 +317,16 @@ revision = 41
 wrappedDek = W3
 ~~~
 
-Worker A re-wrap ra `W4a`, worker B re-wrap ra `W4b`. Dù cả hai blob có thể bọc cùng DEK, chúng không nhất thiết byte-for-byte giống nhau vì cơ chế wrap có thể dùng randomness.
+Worker A re-wraps into `W4a`, and worker B re-wraps into `W4b`. Although both blobs may wrap the same DEK, they are not necessarily byte-for-byte identical because wrapping mechanisms can use randomness.
 
-Nếu worker B ghi đè không điều kiện lên kết quả của A, audit và metadata dễ lệch; tệ hơn, nếu đồng thời application đang **re-encrypt dữ liệu bằng DEK mới**, ghi đè có thể khiến ciphertext và wrapped DEK **không còn thuộc cùng DEK**.
+If worker B unconditionally overwrites worker A's result, audit logs and metadata can easily drift; worse, if the application is simultaneously **re-encrypting data with a new DEK**, overwriting could cause the ciphertext and wrapped DEK **to no longer belong to the same DEK**.
 
-Giải pháp: chỉ cập nhật khi **revision hiện tại vẫn bằng 41** và **source KEK vẫn là v3**. Nếu CAS thất bại, bỏ kết quả không còn phù hợp và đọc lại record trước khi quyết định tiếp.
+Solution: update only when **the current revision still equals 41** and **the source KEK is still v3**. If CAS fails, discard the stale result and re-read the record before deciding next steps.
 
-### 7.2. Ví dụ cập nhật điều kiện trong database
+### 7.2. Example Conditional Update in the Database
 
 ~~~sql
--- Chỉ minh họa SQL; tham số được bind, không string-concatenate.
+-- Illustrative SQL only; parameters are bound, not string-concatenated.
 UPDATE encrypted_object
 SET wrapped_dek = :new_wrapped_dek,
     kek_ref = :new_kek_ref,
@@ -339,23 +339,23 @@ WHERE id = :record_id
   AND kek_ref = :expected_old_kek_ref;
 ~~~
 
-**Chỉ coi thao tác hoàn thành nếu số hàng cập nhật đúng bằng 1.** Khi bằng 0, có thể record đã được migrate bởi worker khác, key reference không còn là source hoặc object đã đổi; phải tra lại metadata và xử lý theo chính sách, **không retry mù**.
+**Consider the operation complete only if the number of updated rows equals exactly 1.** When it is 0, the record may have been migrated by another worker, the key reference may no longer match the source, or the object may have changed; re-query metadata and handle per policy rather than **retrying blindly**.
 
-**Không cập nhật wrapped DEK và KEK reference bằng hai transaction riêng**: khoảng trống ở giữa có thể khiến reader dùng sai KEK để unwrap.
+**Do not update the wrapped DEK and KEK reference in two separate transactions**: the gap between them can cause a reader to use the wrong KEK to unwrap.
 
-### 7.3. Không thể giao dịch nguyên tử cả KMS và database
+### 7.3. Cannot Execute a Single Atomic Transaction Across Both KMS and Database
 
-KMS re-wrap và DB CAS thường là hai hệ thống khác nhau, không có một distributed transaction chung. Nếu KMS đã re-wrap thành công nhưng DB ghi thất bại, worker có thể **bỏ blob mới và thử lại theo source cũ**, miễn là KMS operation/retry policy cho phép và KEK cũ vẫn hợp lệ.
+KMS re-wrap and DB CAS are usually two separate systems without a shared distributed transaction. If KMS has already succeeded in re-wrapping but the DB write fails, the worker can **discard the new blob and retry from the old source**, provided KMS operation/retry policies permit it and the old KEK remains valid.
 
-Hãy ghi **migration request/job ID**, checkpoint, attempts và outcome; dùng retry backoff cho lỗi tạm, phân biệt lỗi **AccessDenied, context mismatch, key disabled, invalid ciphertext, quota và DB conflict**.
+Record the **migration request/job ID**, checkpoint, attempts, and outcome; use retry backoff for transient errors, and distinguish **AccessDenied, context mismatch, key disabled, invalid ciphertext, quota, and DB conflict** errors.
 
-**Không coi mọi error là retryable.** Một ciphertext bị sửa hoặc thiếu context không nên được thử vô hạn với nhiều key khác nhau; cần cách ly bản ghi và điều tra.
+**Do not treat every error as retryable.** A modified ciphertext or missing context should not be tried infinitely against different keys; quarantine the record and investigate.
 
-## 8. Java 17: coordinator thực hiện re-wrap bằng KMS và CAS metadata
+## 8. Java 17: Coordinator Performing Re-wrap via KMS and CAS Metadata
 
-Ví dụ sau diễn đạt **đường điều phối an toàn** cho re-wrap. Nó **không tự bọc khóa và không nhận plaintext DEK**. Adapter `KmsRewrapper` chỉ cung cấp `rewrap()` được nhà cung cấp hỗ trợ; nếu provider không có thao tác này, kiến trúc phải chọn phương án khác đã được đánh giá, **không giả vờ có API**.
+The following example expresses a **safe orchestration path** for re-wrapping. It **does not wrap keys itself and does not receive a plaintext DEK**. The `KmsRewrapper` adapter only exposes `rewrap()` supported by the provider; if the provider lacks this operation, the architecture must choose another evaluated approach, **not pretend the API exists**.
 
-`EnvelopeStore` chịu trách nhiệm truy cập DB và **CAS nguyên tử**. KMS adapter, store và quyền người dùng đều là **interface**, cần triển khai bằng hệ thống đáng tin trong production.
+`EnvelopeStore` is responsible for DB access and **atomic CAS**. The KMS adapter, store, and authorization checks are all **interfaces** that must be implemented by trusted systems in production.
 
 ~~~java
 import java.util.Map;
@@ -366,8 +366,8 @@ public final class RewrapDekCoordinator {
         MIGRATED, ALREADY_TARGET, SOURCE_MISMATCH, CONFLICT
     }
 
-    // Metadata của một object; ciphertext và DEK không đổi.
-    // Byte arrays cần defensive copy trong production.
+    // Object metadata; ciphertext and DEK remain unchanged.
+    // Byte arrays require defensive copies in production.
     record EnvelopeRecord(
             String recordId,
             String tenantRef,
@@ -383,8 +383,8 @@ public final class RewrapDekCoordinator {
             byte[] wrappedDek) {}
 
     interface KmsRewrapper {
-        // Provider thực hiện unwrap+wrap trong trust boundary
-        // và KHÔNG trả DEK rõ cho worker.
+        // Provider performs unwrap+wrap inside trust boundary
+        // and does NOT return plaintext DEK to the worker.
         WrappedKeyResult rewrap(
                 String sourceKekRef,
                 String destinationKekRef,
@@ -396,9 +396,9 @@ public final class RewrapDekCoordinator {
     interface EnvelopeStore {
         EnvelopeRecord load(String recordId);
 
-        // CAS bền vững: update wrappedDek, kekRef, revision atomically
-        // nếu ID/tenant, old revision và old KEK vẫn khớp.
-        // Không thay ciphertext, nonce, authentication tag hoặc DEK.
+        // Durable CAS: atomically update wrappedDek, kekRef, revision
+        // if ID/tenant, old revision, and old KEK still match.
+        // Does not alter ciphertext, nonce, authentication tag, or DEK.
         boolean compareAndSwapWrap(
                 EnvelopeRecord observed,
                 String newKekRef,
@@ -406,8 +406,8 @@ public final class RewrapDekCoordinator {
     }
 
     interface Authorization {
-        // Dùng workload identity/actor đã xác thực, không tin
-        // tenantRef/keyRef do caller tùy ý chọn.
+        // Use authenticated workload identity/actor; do not trust
+        // tenantRef/keyRef arbitrarily chosen by caller.
         void requireRewrapPermission(
                 String actorRef, String tenantRef,
                 String sourceKekRef, String targetKekRef);
@@ -419,7 +419,7 @@ public final class RewrapDekCoordinator {
     private final String sourceKekRef;
     private final String targetKekRef;
 
-    // Các ref này phải được cấu hình/registry phê duyệt từ server.
+    // These refs must be approved by server configuration/registry.
     public RewrapDekCoordinator(
             KmsRewrapper kms, EnvelopeStore store,
             Authorization authorization,
@@ -437,8 +437,8 @@ public final class RewrapDekCoordinator {
     }
 
     private static Map<String, String> wrapContext(EnvelopeRecord r) {
-        // Bám theo schema KMS context đã dùng khi wrap lần đầu.
-        // Những trường này cần đủ ổn định và được xác thực.
+        // Follow the KMS context schema used during initial wrap.
+        // These fields must be sufficiently stable and verified.
         return Map.of(
                 "purpose", "billing-dek-wrap-v1",
                 "tenant", r.tenantRef(),
@@ -457,10 +457,10 @@ public final class RewrapDekCoordinator {
                 actorRef, row.tenantRef(), sourceKekRef, targetKekRef);
 
         if (targetKekRef.equals(row.kekRef())) {
-            return Result.ALREADY_TARGET; // Retry an toàn.
+            return Result.ALREADY_TARGET; // Safe retry.
         }
         if (!sourceKekRef.equals(row.kekRef())) {
-            return Result.SOURCE_MISMATCH; // Không thử mọi KEK.
+            return Result.SOURCE_MISMATCH; // Do not try arbitrary KEKs.
         }
         if (row.wrappedDek() == null || row.wrappedDek().length == 0
                 || row.tenantRef() == null || row.tenantRef().isBlank()
@@ -484,50 +484,50 @@ public final class RewrapDekCoordinator {
             throw new SecurityException("Invalid KMS rewrap result");
         }
 
-        // Store implementation phải clone/check các byte arrays
-        // và bảo đảm CAS thật ở database, không phải check-then-put.
+        // Store implementation must clone/check byte arrays
+        // and guarantee true DB-level CAS, not check-then-put.
         boolean changed = store.compareAndSwapWrap(
                 row, targetKekRef, result.wrappedDek().clone());
 
         return changed ? Result.MIGRATED : Result.CONFLICT;
     }
 
-    // Không gọi main với giả KMS/khóa cố định; adapter thực chỉ được
-    // triển khai bằng SDK KMS/HSM đã được phê duyệt và kiểm thử.
+    // Do not call main with mock KMS/hard-coded keys; a real adapter
+    // must only be implemented using an approved and tested KMS/HSM SDK.
 }
 ~~~
 
-### 8.1. Ví dụ trên bảo vệ những gì?
+### 8.1. What Does the Example Above Protect?
 
-1. **Không đụng plaintext DEK:** worker chuyển **wrapped DEK** qua KMS, không tự mã hóa dữ liệu.
-2. **Source/target KEK cố định theo kế hoạch:** không lấy arbitrary key ID từ payload của client.
-3. **Authorization trước KMS:** xác minh actor có quyền re-wrap theo tenant/source/destination; KMS IAM phải kiểm tra độc lập.
-4. **Context ổn định:** sử dụng `tenantRef`, `objectRef`, `dekRef`, `purpose` theo format đã xác định.
-5. **Không thử nhiều key để đoán:** chỉ chấp nhận bản ghi có source KEK đúng; các record khác được bỏ qua hoặc đưa vào quy trình khác.
-6. **Kiểm tra kết quả provider:** chỉ chấp nhận destination key reference mong muốn.
-7. **CAS bảo vệ tính nhất quán:** nếu metadata đổi giữa lúc KMS re-wrap và DB ghi, không ghi đè mù.
-8. **Idempotency:** record đã ở target KEK được coi là không cần migration lại.
-9. **Không sửa ciphertext:** interface Store chỉ có thao tác cập nhật wrap và revision.
+1. **No touching plaintext DEK:** the worker passes the **wrapped DEK** through KMS and does not encrypt data itself.
+2. **Planned source/target KEKs fixed:** never takes an arbitrary key ID from a client payload.
+3. **Authorization before KMS:** verifies that the actor has re-wrap permission for the tenant/source/destination; KMS IAM must also check independently.
+4. **Stable context:** uses `tenantRef`, `objectRef`, `dekRef`, and `purpose` according to the defined format.
+5. **No guessing across multiple keys:** accepts only records with the expected source KEK; other records are skipped or routed to another workflow.
+6. **Provider result validation:** accepts only the expected destination key reference.
+7. **CAS protects consistency:** if metadata changes between KMS re-wrap and DB write, does not overwrite blindly.
+8. **Idempotency:** a record already at the target KEK is treated as needing no further migration.
+9. **No ciphertext modification:** the Store interface only provides an operation to update wrap fields and revision.
 
-### 8.2. Những điểm còn thiếu trước production
+### 8.2. What Is Still Missing Before Production
 
-- **KMS adapter thật:** quyền source/destination, provider encryption context semantics, API quota, retries và kiểm tra response; không nhà cung cấp nào bị giả định có cùng `rewrap()`.
-- **Store thật:** schema, locking/CAS, transaction, immutable/copy-safe byte arrays, audit/event history, backup/restore và record ownership.
-- **Kết nối với dữ liệu:** code không chứa ciphertext/tag để tránh nhầm thao tác re-wrap với re-encrypt; Store phải bảo đảm **DEK và ciphertext không thay**.
-- **Kiểm tra key material/version:** `targetKekRef` là reference giả định có thẩm quyền; nếu provider trả version/other metadata cần xác minh thêm.
-- **Sự cố và lỗi:** retry/backoff, dead-letter queue, classification, target key disabled, context mismatch, KMS outage và rollback.
-- **Thử nghiệm đọc dữ liệu:** unit test hoặc kiểm tra KMS re-wrap chưa chứng minh dữ liệu thật giải mã được; cần decrypt/AEAD verify bằng mẫu được phép.
-- **Giám sát:** progress metrics, principal/operation audit, alert bất thường mà không log DEK, KEK, raw wrapped DEK hoặc plaintext.
-- **Security properties của wrap:** adapter phải bảo đảm rewrap **giữ nguyên DEK**; nếu trả về khóa dữ liệu mới thì đó là thao tác khác, không phù hợp với giả định code.
-- **Multi-tenant:** `recordId` tra cứu phải được gắn với quyền và tenant đã xác thực; không tin metadata được client sửa.
+- **Real KMS adapter:** source/destination permissions, provider encryption context semantics, API quotas, retries, and response validation; no two providers can be assumed to share the same `rewrap()`.
+- **Real Store:** schema, locking/CAS, transactions, immutable/copy-safe byte arrays, audit/event history, backup/restore, and record ownership.
+- **Connection to data:** the code contains no ciphertext/tag to avoid confusing re-wrap with re-encrypt; the Store must ensure **DEK and ciphertext remain unchanged**.
+- **Key material/version validation:** `targetKekRef` is assumed to be authoritative; if the provider returns version or other metadata, verify that as well.
+- **Incidents and errors:** retry/backoff, dead-letter queue, classification, disabled target key, context mismatch, KMS outage, and rollback.
+- **Data read testing:** unit tests or KMS re-wrap checks alone do not prove real data can be decrypted; perform decrypt/AEAD verification using authorized samples.
+- **Monitoring:** progress metrics, principal/operation audits, and anomaly alerts without logging DEKs, KEKs, raw wrapped DEKs, or plaintext.
+- **Security properties of wrap:** the adapter must guarantee rewrap **preserves the same DEK**; if it returns a new data key, that is a different operation incompatible with the code's assumptions.
+- **Multi-tenant:** `recordId` lookup must be bound to verified permissions and tenant; never trust client-modified metadata.
 
-**Lưu ý bảo mật:** Các Java `record` chứa `byte[]` **không tự tạo deep immutability**. Triển khai thực cần clone ở điểm nhận/trả để tránh thay dữ liệu giữa kiểm tra và lưu; những byte đó là wrapped key, không nên ghi log.
+**Security note:** Java `record` types containing `byte[]` **do not automatically provide deep immutability**. A real implementation needs cloning on input/output boundaries to prevent modification between validation and persistence; those bytes are wrapped keys and should not be logged.
 
-## 9. Cách tổ chức migration trên tập dữ liệu lớn
+## 9. How to Organize Migration on Large Datasets
 
-Re-wrap có thể liên quan tới **hàng triệu wrapped DEK**; mỗi KMS call có độ trễ, quota, chi phí và chính sách truy cập riêng.
+Re-wrapping can involve **millions of wrapped DEKs**; each KMS call has its own latency, quota, cost, and access policy.
 
-### 9.1. Tách inventory, coordinator và workers
+### 9.1. Separating Inventory, Coordinator, and Workers
 
 ~~~mermaid
 flowchart LR
@@ -539,157 +539,157 @@ flowchart LR
     W2 --> KMS
     KMS --> CAS["CAS metadata update"]
     CAS --> METRICS["Progress, errors, audit"]
-    METRICS --> RECON["Reconciliation và release old KEK"]
+    METRICS --> RECON["Reconciliation and release of old KEK"]
 ~~~
 
-**Một số nguyên tắc vận hành:**
+**Some operational principles:**
 
-- **Partition work** theo tenant/key family/record ranges để dễ theo dõi.
-- **Giới hạn concurrency** để không phá quota KMS hay làm giảm khả năng giải mã của hệ thống online.
-- **Checkpoint bền vững** để worker có thể tiếp tục sau restart.
-- **Idempotency theo record/source/target key**; cùng job chạy lại không làm hỏng dữ liệu.
-- **Backoff cho lỗi tạm**; đưa lỗi crypto/context/permission vào luồng xử lý riêng.
-- **Metrics còn tồn đọng** theo source KEK/version và backup category, không chỉ tổng số tasks đã chạy.
-- **Audit theo sự kiện** với owner, actor, reason/approvalRef, source/target key refs và kết quả.
-- **Canary** một lượng dữ liệu nhỏ và kiểm tra read path trước khi mở rộng.
+- **Partition work** by tenant/key family/record ranges for easier tracking.
+- **Limit concurrency** so you do not exhaust KMS quotas or degrade online system decryption capacity.
+- **Durable checkpoints** so workers can resume after a restart.
+- **Idempotency by record/source/target key**; re-running the same job must not corrupt data.
+- **Backoff for transient errors**; route crypto/context/permission errors to a separate handling flow.
+- **Remaining backlog metrics** broken down by source KEK/version and backup category, not only total tasks executed.
+- **Event auditing** with owner, actor, reason/approvalRef, source/target key refs, and outcome.
+- **Canary** a small dataset and verify the read path before scaling out.
 
-Không log nguyên wrapped DEK hoặc plaintext vào error queue để “dễ retry”. Queue chỉ cần **record reference, migration plan ID và metadata đã phân loại**; worker đọc blob từ storage được kiểm soát.
+Do not log full wrapped DEKs or plaintext into an error queue to "make retries easier". The queue only needs **record reference, migration plan ID, and classified metadata**; workers read blobs from controlled storage.
 
-### 9.2. Trạng thái và kết quả cần phân biệt
+### 9.2. Statuses and Outcomes to Distinguish
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| **MIGRATED** | CAS ghi wrapped DEK mới thành công. | Ghi audit, tăng counter, tiếp tục. |
-| **ALREADY_TARGET** | Bản ghi đã dùng KEK mới. | Idempotent success; không gọi KMS lần nữa. |
-| **CONFLICT** | Record đổi giữa read và CAS. | Đọc lại, kiểm tra lineage rồi quyết định retry. |
-| **SOURCE_MISMATCH** | Không thuộc KEK nguồn của kế hoạch. | Không thử mọi KEK; phân loại riêng. |
-| **CONTEXT_MISMATCH** | Không thể unwrap vì context khác. | Cách ly record, xác minh schema/context gốc. |
-| **ACCESS_DENIED** | IAM/key policy từ chối. | Sửa quyền theo quy trình; không fallback sang secret. |
-| **SOURCE_KEY_DISABLED** | KEK cũ không dùng để unwrap. | Đánh giá trạng thái sự cố và recovery path; không tự bật lại. |
-| **KMS_UNAVAILABLE/THROTTLED** | Lỗi tạm/quota. | Retry có backoff và giới hạn. |
-| **INVALID_WRAPPED_DEK** | Blob không hợp lệ, bị sửa hoặc sai format. | Điều tra integrity, không ghi kết quả đoán. |
-| **RESTORE_DEPENDENCY_PENDING** | Backup/archive vẫn cần KEK cũ. | Chưa destroy; xử lý theo retention/DR. |
+| **MIGRATED** | CAS successfully wrote the new wrapped DEK. | Record audit, increment counter, continue. |
+| **ALREADY_TARGET** | Record already uses the new KEK. | Idempotent success; do not call KMS again. |
+| **CONFLICT** | Record changed between read and CAS. | Re-read, inspect lineage, then decide on retry. |
+| **SOURCE_MISMATCH** | Does not belong to the plan's source KEK. | Do not try arbitrary KEKs; classify separately. |
+| **CONTEXT_MISMATCH** | Cannot unwrap because context differs. | Quarantine record, verify original schema/context. |
+| **ACCESS_DENIED** | IAM/key policy denied the call. | Fix permissions via process; do not fall back to another secret. |
+| **SOURCE_KEY_DISABLED** | Old KEK cannot be used to unwrap. | Assess incident state and recovery path; do not re-enable automatically. |
+| **KMS_UNAVAILABLE/THROTTLED** | Transient/quota error. | Retry with backoff and limits. |
+| **INVALID_WRAPPED_DEK** | Blob invalid, tampered, or malformed. | Investigate integrity; do not write guessed results. |
+| **RESTORE_DEPENDENCY_PENDING** | Backups/archives still need the old KEK. | Do not destroy yet; handle per retention/DR. |
 
-**Mục tiêu không phải 0 lỗi bằng mọi giá**. Có những bản ghi **không thể migrate tự động** vì dữ liệu hoặc metadata đã hỏng. Phải công bố backlog và mức ảnh hưởng trước khi retire/hủy khóa cũ.
+**The goal is not 0 errors at all costs.** Some records **cannot be migrated automatically** because data or metadata is already corrupted. Publish the backlog and impact level before retiring/destroying the old key.
 
-## 10. Những biến thể và góc cạnh khó
+## 10. Variants and Tricky Edge Cases
 
-### 10.1. KEK rotation tự động bên trong cùng key object
+### 10.1. Automatic KEK Rotation Inside the Same Key Object
 
-Nếu provider tự rotate vật liệu trong cùng một key object và vẫn decrypt được blob cũ, **ứng dụng có thể không cần thay wrapped DEK**. Việc re-wrap ở mức ứng dụng vẫn có thể được yêu cầu để giới hạn phụ thuộc vào bản mã/phiên bản lịch sử, nhưng điều đó phải được **provider hỗ trợ và quan sát được**.
+If the provider automatically rotates material within the same key object and can still decrypt old blobs, **the application may not need to replace wrapped DEKs**. Application-level re-wrapping may still be required to limit dependency on historical ciphertexts/versions, but that must be **supported and observable via the provider**.
 
-Không bịa material version ID khi KMS không cho biết. Inventory nên ghi **key object, thông tin rotation mà provider công khai** và các giới hạn chưa quan sát được.
+Do not invent a material version ID when KMS does not expose one. Inventory should record **the key object, rotation information exposed by the provider**, and unobservable limitations.
 
-### 10.2. KEK v3 bị nghi compromise
+### 10.2. Suspected Compromise of KEK v3
 
-Đây không phải rotation định kỳ thông thường:
+This is not a routine scheduled rotation:
 
-- Đội Security có thể cần **hạn chế ngay thao tác trên v3**.
-- Migration worker có thể cần quyền dùng v3 để re-wrap; đây là một **xung đột availability-security** cần quyết định có thẩm quyền.
-- Nếu attacker có **KEK v3 rõ** và wrapped DEK cũ, họ có thể đã lấy DEK; chuyển blob sang KEK v4 **không thu hồi quyền đã có** của attacker với DEK/ciphertext cũ.
-- Nếu chỉ **quyền KMS API** bị lộ chứ không phải key material, phải điều tra các lượt `Decrypt/Unwrap` đã thực hiện và dữ liệu thực sự bị truy cập.
-- Nếu phạm vi có DEK compromise, cần **rotate DEK + re-encrypt** hoặc biện pháp khác theo đánh giá thiệt hại.
+- Security teams may need to **immediately restrict operations on v3**.
+- Migration workers may need permission to use v3 for re-wrapping; this is an **availability-vs-security conflict** requiring authoritative approval.
+- If an attacker had **plaintext KEK v3** and old wrapped DEKs, they may already have extracted the DEK; moving blobs to KEK v4 **does not revoke the attacker's existing access** to old DEKs/ciphertexts.
+- If only **KMS API permissions** were leaked rather than key material, investigate which `Decrypt/Unwrap` calls occurred and which data was actually accessed.
+- If the scope includes DEK compromise, **rotate the DEK + re-encrypt** or take other measures based on damage assessment.
 
-**Không thiết kế runbook “re-wrap = xử lý mọi compromise”**. Mức đáp ứng cần dựa trên **loại bí mật bị lộ, thời điểm, logs, inventory và khả năng truy cập ciphertext của attacker**.
+**Do not design a runbook stating "re-wrap = handles any compromise".** Response level must depend on **what secret was exposed, when, logs, inventory, and the attacker's access to ciphertext**.
 
-### 10.3. Nhiều wrapped copies của cùng một DEK
+### 10.3. Multiple Wrapped Copies of the Same DEK
 
-Một DEK có thể được bọc dưới **nhiều KEK** để phục vụ DR hoặc nhiều vùng. Nếu giữ đồng thời `W3` và `W4`, policy phải làm rõ:
+A DEK may be wrapped under **multiple KEKs** for DR or multi-region purposes. If both `W3` and `W4` are kept simultaneously, policy must clarify:
 
-- Bản sao nào là **active** để đọc?
-- Bản sao cũ có còn cần cho backup/restore không?
-- Ai được phép tạo thêm recipient/wrapping key?
-- Khi cần crypto-shred, tất cả những đường bọc nào cần hủy?
-- Có trường hợp rewrap một bản sao nhưng quên bản sao ở archive khác không?
+- Which copy is **active** for reading?
+- Is the old copy still needed for backup/restore?
+- Who is allowed to add another recipient/wrapping key?
+- When crypto-shredding is required, which wrapping paths must all be destroyed?
+- Could one copy be re-wrapped while another copy in a different archive is forgotten?
 
-**Một wrapped DEK mới không vô hiệu hóa các wrapped DEK cũ.** Nếu KEK v3 còn tồn tại và có blob dưới v3, DEK vẫn có thể được giải bọc qua đường đó.
+**A new wrapped DEK does not invalidate old wrapped DEKs.** As long as KEK v3 still exists and blobs under v3 remain, the DEK can still be unwrapped through that path.
 
-### 10.4. Multi-region và cross-account
+### 10.4. Multi-Region and Cross-Account
 
-KMS key resources và wrapped blobs có thể phụ thuộc **region, account, provider hoặc domain bảo vệ**. Nếu chuyển sang v4 ở nơi khác:
+KMS key resources and wrapped blobs may depend on **region, account, provider, or protection domain**. If migrating to v4 elsewhere:
 
-- Kiểm tra source/target API có cho phép chuyển **cross-region/cross-account** không.
-- Xác minh **workload identity, network boundary, key policies, grants** ở cả hai bên.
-- Phân biệt **replicated key** với **key object khác**: tên giống nhau không chứng minh cùng vật liệu.
-- Kiểm tra plan DR có bản sao dữ liệu và wrapped DEK **phù hợp với KEK vùng phục hồi**.
-- Không lấy plaintext DEK xuất qua một channel không được phê duyệt để bù cho API thiếu.
+- Check whether source/target APIs allow **cross-region/cross-account** transfers.
+- Verify **workload identity, network boundaries, key policies, and grants** on both sides.
+- Distinguish a **replicated key** from a **different key object**: identical names do not prove identical material.
+- Verify the DR plan has data copies and wrapped DEKs **compatible with the recovery region's KEK**.
+- Never export a plaintext DEK over an unapproved channel to compensate for a missing API.
 
-### 10.5. Thay thuật toán bọc khóa
+### 10.5. Changing the Key-Wrapping Algorithm
 
-Nếu đổi từ một cơ chế wrap sang cơ chế khác, metadata cần ghi **algorithm/format version và các tham số cần thiết**. Không suy mọi wrapped DEK đều có cùng cấu trúc. API KMS/HSM phải bảo đảm **authentication/integrity** của lớp bọc và giới hạn key usage.
+If changing from one wrapping mechanism to another, metadata must record the **algorithm/format version and necessary parameters**. Do not assume all wrapped DEKs share the same structure. KMS/HSM APIs must ensure **authentication/integrity** of the wrapping layer and enforce key usage restrictions.
 
-Đừng coi re-wrap là “mã hóa lại bất kỳ bytes nào”: dữ liệu bọc phải đúng **DEK material** theo giao thức. Nếu key size, purpose hay provider restrictions không tương thích, không thể tự đặt lại `algorithm=...` trong metadata để làm hợp lệ.
+Do not treat re-wrap as "re-encrypting arbitrary bytes": the wrapped payload must be valid **DEK material** per the protocol. If key size, purpose, or provider restrictions are incompatible, you cannot simply overwrite `algorithm=...` in metadata to make it valid.
 
-### 10.6. AAD bao gồm KEK reference cũ
+### 10.6. AAD Including the Old KEK Reference
 
-Đây là tình huống quan trọng: AES-GCM ciphertext được tạo với AAD có chứa `kekRef=kek-v3`. Re-wrap blob rồi cập nhật metadata sang `kek-v4` khiến AAD tính lại khác đi, và **tag verification sẽ thất bại**.
+This is a critical scenario: AES-GCM ciphertext was created with AAD containing `kekRef=kek-v3`. Re-wrapping the blob and updating metadata to `kek-v4` causes the recomputed AAD to differ, and **tag verification will fail**.
 
-Hướng xử lý có thể là:
+Possible handling approaches include:
 
-- **Giữ nguyên AAD gốc** trong một field độc lập với current KEK, theo schema đã thiết kế từ trước.
-- **Định nghĩa phiên bản format mới** tách AAD ổn định và wrapping metadata; migration phải kiểm tra chính xác dữ liệu cũ.
-- Khi cần đổi AAD đã được AEAD bảo vệ, phải **giải mã rồi mã hóa lại dữ liệu với AAD mới** trong quy trình được phép.
+- **Preserve the original AAD** in a field independent of the current KEK, following a pre-designed schema.
+- **Define a new format version** separating stable AAD and wrapping metadata; migration must accurately verify old data.
+- When AEAD-protected AAD must change, **decrypt and re-encrypt the data with the new AAD** under an approved process.
 
-**Không được bỏ qua GCM tag** để “chạy qua” migration. Một lỗi tag là thất bại bảo vệ tính toàn vẹn, không phải cảnh báo nhẹ.
+**Do not skip the GCM tag** just to "push through" a migration. A tag error is an integrity protection failure, not a minor warning.
 
-## 11. Backup, restore, retention và hủy KEK cũ
+## 11. Backup, Restore, Retention, and Destroying Old KEK
 
-Một bản ghi live đã được re-wrap có thể dùng v4, trong khi một **snapshot tháng trước** vẫn chứa wrapped DEK dưới v3. Nếu xóa v3, snapshot đó có thể trở thành dữ liệu **không thể phục hồi**.
+A live record may already be re-wrapped to use v4, while a **snapshot from last month** still contains wrapped DEKs under v3. Deleting v3 could render that snapshot **unrecoverable**.
 
-### 11.1. Những thứ phải đối soát
+### 11.1. What Must Be Reconciled
 
-| Nguồn dữ liệu | Câu hỏi cần trả lời |
+| Data Source | Question to Answer |
 | --- | --- |
-| **Primary database** | Có còn record nào có source KEK v3? |
-| **Read replicas/cache** | Có record hoặc application version cũ dùng v3? |
-| **Object storage/cold archive** | Có wrapped DEK ở tệp lâu năm không được migration? |
-| **Snapshots/backup** | Sau restore, có đủ KEK/material versions để mở DEK không? |
-| **Recovery region** | Có KEK v4 hoặc đường recovery hợp lệ? |
-| **KMS/HSM backups** | Provider có giữ v3; quyền/retention/hủy thế nào? |
-| **Audit/event history** | Có chứng cứ ai đã re-wrap, thất bại nào chưa xử lý? |
-| **Legal hold/retention** | Dữ liệu cũ phải giữ bao lâu; có ngoại lệ không? |
+| **Primary database** | Are any records still referencing source KEK v3? |
+| **Read replicas/cache** | Are any old records or application versions using v3? |
+| **Object storage/cold archive** | Are there wrapped DEKs in long-lived files not covered by migration? |
+| **Snapshots/backup** | After restore, are there enough KEK/material versions to open the DEKs? |
+| **Recovery region** | Does KEK v4 or a valid recovery path exist? |
+| **KMS/HSM backups** | Does the provider retain v3; what are the permissions/retention/destruction rules? |
+| **Audit/event history** | Is there evidence of who re-wrapped and which failures remain unresolved? |
+| **Legal hold/retention** | How long must old data be kept; are there exceptions? |
 
-**Backup policy** phải theo **khả năng phục hồi dữ liệu**, không chỉ theo trạng thái key registry. Nếu retention yêu cầu phục hồi snapshots v3, có thể cần tiếp tục bảo vệ v3 hoặc chủ động **migrate snapshots** trước khi destroy.
+**Backup policy** must follow **data recoverability**, not just key registry state. If retention requires restoring v3 snapshots, you may need to keep protecting v3 or proactively **migrate snapshots** before destruction.
 
-### 11.2. RPO/RTO trong migration
+### 11.2. RPO/RTO During Migration
 
-**RPO** là lượng trạng thái có thể mất, **RTO** là thời gian mục tiêu phục hồi. Cần xét một điểm phục hồi gồm **dữ liệu và metadata khóa nhất quán**:
+**RPO** is the amount of state that can be lost; **RTO** is the recovery time objective. Consider a recovery point consisting of **consistent data and key metadata**:
 
-- Data snapshot có wrapped DEK v4, nhưng recovery KMS chỉ có v3: không đọc được.
-- Data snapshot có wrapped DEK v3, nhưng KEK v3 đã destroyed: không đọc được.
-- DB record được cập nhật thành v4 nhưng `wrappedDek` vẫn là blob v3 do ghi không nguyên tử: có thể lỗi giải bọc.
-- Restore alias current mà bỏ key version: có thể gọi sai khóa.
+- Data snapshot has wrapped DEK v4, while recovery KMS only has v3: unreadable.
+- Data snapshot has wrapped DEK v3, while KEK v3 is destroyed: unreadable.
+- DB record is updated to v4 while `wrappedDek` is still the v3 blob due to non-atomic write: unwrap may fail.
+- Restoring current alias while omitting key version: may call the wrong key.
 
-**DR drill phải thử dữ liệu thật được phép hoặc mẫu đại diện bằng key versions cũ/mới**, không chỉ kiểm tra endpoint KMS trả API health OK.
+**DR drills must test authorized real data or representative samples with old/new key versions**, not merely check that the KMS endpoint returns API health OK.
 
-### 11.3. Re-wrap khác crypto-shredding
+### 11.3. Re-wrap vs. Crypto-Shredding
 
-**Crypto-shredding** đòi hỏi dữ liệu không còn đường giải mã hợp lệ. Re-wrap chỉ đổi cách bảo vệ **cùng DEK**, không khiến dữ liệu mất khả năng đọc; ngược lại, có thể tăng số đường đọc nếu giữ cả W3 và W4.
+**Crypto-shredding** requires that no valid decryption path remain for the data. Re-wrapping merely changes how the **same DEK** is protected and does not make data unreadable; on the contrary, it can increase read paths if both W3 and W4 are retained.
 
-Khi có yêu cầu **hủy KEK v3**, tổ chức phải kiểm kê các bản sao và dependency còn dùng nó; khi có yêu cầu **hủy DEK để làm dữ liệu không đọc được**, phải xem **mọi bản DEK, wrapped copies, escrow, plaintext export và KMS backups** trong phạm vi kiểm soát.
+When **destroying KEK v3** is requested, the organization must inventory copies and dependencies still using it; when **destroying a DEK to make data unreadable** is requested, examine **all DEK copies, wrapped copies, escrow, plaintext exports, and KMS backups** within control scope.
 
-**Đừng khẳng định crypto-shredding hoàn tất** chỉ vì xóa một alias, một blob wrapped DEK hoặc một bản ghi inventory.
+**Do not claim crypto-shredding is complete** merely because an alias, a wrapped DEK blob, or an inventory record was deleted.
 
-## 12. IAM, KMS policy, tách nhiệm vụ và audit
+## 12. IAM, KMS Policy, Separation of Duties, and Audit
 
-Migration worker cần một quyền đặc biệt nhưng có giới hạn.
+Migration workers need special but bounded permissions.
 
-### 12.1. Phân quyền gợi ý
+### 12.1. Recommended Permission Separation
 
-| Vai trò | Quyền cần thiết | Không nên mặc định có |
+| Role | Necessary Permissions | Should Not Have by Default |
 | --- | --- | --- |
-| **Application writer** | Tạo/wrap DEK mới dưới KEK v4. | Quyền dùng mọi key hoặc sửa policy. |
-| **Application reader** | Unwrap/Decrypt với key version được phép cho dữ liệu đã xác thực. | Quyền re-wrap toàn bộ hoặc DeleteKey. |
-| **Re-wrap worker** | Source unwrap/re-encrypt-from và destination wrap/re-encrypt-to theo API, key IDs và context hạn chế. | Export KEK, Sign, chỉnh key policy, xóa key, đọc mọi tenant. |
-| **Security approver** | Duyệt kế hoạch chuyển phiên bản, revoke/retire/destruction. | Tự thực thi toàn bộ luồng mà không cần vận hành. |
-| **KMS/HSM operator** | Quản trị key states/availability/backup theo phạm vi. | Truy cập plaintext dữ liệu nghiệp vụ không cần thiết. |
-| **Auditor** | Xem event, policy và bằng chứng đã lọc. | Plaintext DEK/KEK hoặc quyền KMS crypto. |
+| **Application writer** | Generate/wrap new DEKs under KEK v4. | Access to all keys or policy modification. |
+| **Application reader** | Unwrap/Decrypt with permitted key versions for authenticated data. | Bulk re-wrap permissions or DeleteKey. |
+| **Re-wrap worker** | Source unwrap/re-encrypt-from and destination wrap/re-encrypt-to scoped to specific API, key IDs, and context. | Export KEK, Sign, modify key policy, delete key, read all tenants. |
+| **Security approver** | Approve version transition plans, revoke/retire/destruction. | Execute the entire flow unilaterally without operations. |
+| **KMS/HSM operator** | Administer key states/availability/backup within scope. | Unnecessary access to business plaintext data. |
+| **Auditor** | View filtered events, policies, and evidence. | Plaintext DEK/KEK or KMS cryptographic permissions. |
 
-Quyền của migration worker có thể là **JIT, theo lịch và theo phạm vi** nếu nền tảng hỗ trợ. Khi migration xong, thu hồi grant/session và kiểm tra không còn key policy rộng ngoài ý muốn.
+Migration worker permissions can be **JIT, scheduled, and scoped** if supported by the platform. Once migration completes, revoke grants/sessions and verify no overly broad key policies remain inadvertently.
 
-### 12.2. Audit nên ghi gì?
+### 12.2. What Should Audit Record?
 
-Ví dụ một sự kiện đã lọc:
+Example of a filtered event:
 
 ~~~json
 {
@@ -706,173 +706,173 @@ Ví dụ một sự kiện đã lọc:
 }
 ~~~
 
-**Không log plaintext DEK, KEK, full wrapped DEK, KMS import token, ciphertext dữ liệu hoặc HSM recovery shares.** Ngay cả key ID và record ID cũng là metadata cần phân loại quyền.
+**Do not log plaintext DEKs, KEKs, full wrapped DEKs, KMS import tokens, data ciphertexts, or HSM recovery shares.** Even key IDs and record IDs are metadata requiring permission classification.
 
-### 12.3. Vì sao phải kiểm soát operation và provenance?
+### 12.3. Why Must Operation and Provenance Be Controlled?
 
-Một người có quyền `Decrypt`/ `Unwrap` có thể làm mất bí mật dữ liệu nếu lạm dụng. KMS-native re-wrap giúp giới hạn việc **trả plaintext DEK về ứng dụng**, nhưng bản thân **quyền re-wrap** cũng có thể bị lạm dụng để chuyển DEK sang một destination key do attacker kiểm soát.
+Someone with `Decrypt`/`Unwrap` permissions can compromise data confidentiality if abused. KMS-native re-wrap limits **returning plaintext DEKs to applications**, but **re-wrap permission itself** can also be abused to re-wrap a DEK under a destination key controlled by an attacker.
 
-Do đó source/destination **không được client tự nhập tùy ý**; phải đến từ kế hoạch đã được duyệt/registry có thẩm quyền. KMS policy phải ràng buộc **source key, destination key, principal và các điều kiện thực sự được provider hỗ trợ**.
+Therefore, source/destination **must not be supplied arbitrarily by clients**; they must come from an approved plan/authoritative registry. KMS policy must constrain **source key, destination key, principal, and conditions genuinely supported by the provider**.
 
-## 13. Kiểm thử migration và tiêu chí nghiệm thu
+## 13. Migration Testing and Acceptance Criteria
 
-Một kế hoạch không được coi hoàn tất chỉ vì một KMS call báo thành công.
+A plan is not considered complete merely because one KMS call reported success.
 
-### 13.1. Các kiểm thử cần có
+### 13.1. Required Tests
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Record dưới KEK v3, data AES-GCM hợp lệ | Re-wrap thành v4, ciphertext/nonce/tag không đổi, giải mã đúng. |
-| Record đã ở v4 | Không gọi lại KMS, báo `ALREADY_TARGET`. |
-| Record thuộc KEK khác | Không thử key khác, báo `SOURCE_MISMATCH`. |
-| CAS conflict với worker khác | Không ghi đè metadata, reload và đánh giá. |
-| Consumer đang ghi data mới | New writes dùng v4; old data vẫn đọc theo policy. |
-| Source encryption context sai | KMS từ chối, không thay blob/metadata. |
-| Target KEK không có quyền | AccessDenied, không fallback sang key cố định. |
-| Blob wrapped DEK bị sửa | KMS không chấp nhận theo cơ chế integrity, record được cách ly. |
-| Ciphertext/AAD bị sửa | AES-GCM tag verify thất bại; không bỏ qua. |
-| KEK v3 disabled trước khi migrate hết | Worker báo blocker, restore plan được xem xét. |
-| KMS timeout sau khi đã re-wrap | Retry idempotent; không làm hỏng record đang active. |
-| DB write lỗi sau KMS success | Blob mới chưa được commit; record v3 vẫn đọc được theo policy. |
-| Snapshot trước rotation | Restore được dưới KEK cũ theo retention hoặc đã migrate snapshot. |
-| DEK đã compromise | Không tuyên bố re-wrap hoàn tất nghĩa là dữ liệu an toàn. |
-| Khóa signing key bị rotate | Không nhầm với DEK re-wrap; verifier trust được xử lý riêng. |
-| Multi-tenant record tampered | Không re-wrap hoặc unwrap ngoài scope được phép. |
-| Log và trace được kiểm tra | Không chứa raw DEK/KEK, private key hoặc blobs không cần thiết. |
+| Record under KEK v3, valid AES-GCM data | Re-wrap to v4, ciphertext/nonce/tag unchanged, decrypts properly. |
+| Record already at v4 | Do not call KMS again, report `ALREADY_TARGET`. |
+| Record belongs to another KEK | Do not try other keys, report `SOURCE_MISMATCH`. |
+| CAS conflict with another worker | Do not overwrite metadata, reload and evaluate. |
+| Consumer writing new data | New writes use v4; old data remains readable per policy. |
+| Wrong source encryption context | KMS rejects, blob/metadata unchanged. |
+| No permission on target KEK | AccessDenied, no fallback to hard-coded key. |
+| Modified wrapped DEK blob | KMS rejects via integrity check, record quarantined. |
+| Modified ciphertext/AAD | AES-GCM tag verification fails; never skipped. |
+| KEK v3 disabled before full migration | Worker reports blocker, restore plan reviewed. |
+| KMS timeout after re-wrap succeeded | Idempotent retry; does not corrupt active record. |
+| DB write fails after KMS success | New blob not committed; v3 record remains readable per policy. |
+| Pre-rotation snapshot | Restorable under old KEK per retention or migrated snapshot. |
+| Compromised DEK | Do not claim re-wrap completion means data is safe. |
+| Signing key rotated | Do not confuse with DEK re-wrap; verifier trust handled separately. |
+| Multi-tenant tampered record | Never re-wrapped or unwrapped outside permitted scope. |
+| Logs and traces inspected | Contain no raw DEK/KEK, private keys, or unnecessary blobs. |
 
-### 13.2. Tiêu chí kết thúc gợi ý
+### 13.2. Suggested Completion Criteria
 
-- Toàn bộ **new writes** đã chuyển sang KEK v4 và được giám sát.
-- Migration backlog của v3 đã được xử lý, **ngoại lệ được liệt kê rõ**.
-- Số liệu từ DB, archive, snapshots và inventory được **đối soát**.
-- Đã kiểm thử decrypt/AEAD verify bằng dữ liệu đại diện theo key versions.
-- Restore drill và recovery path đáp ứng chính sách RPO/RTO.
-- Key v3 chỉ được retire/disable sau khi owner/security phê duyệt; **destroy là quyết định riêng**.
-- KMS IAM grants tạm đã được thu hồi; audit và chứng cứ được lưu theo retention.
-- Nếu có incident compromise, hậu quả **DEK/KEK lộ** được đánh giá ngoài phạm vi re-wrap.
+- All **new writes** switched to KEK v4 and monitored.
+- The v3 migration backlog processed, with **exceptions explicitly listed**.
+- Counts across DB, archives, snapshots, and inventory **reconciled**.
+- Decrypt/AEAD verification tested with representative data across key versions.
+- Restore drills and recovery paths meet RPO/RTO policy.
+- Key v3 only retired/disabled after owner/security approval; **destruction is a separate decision**.
+- Temporary KMS IAM grants revoked; audits and evidence retained per retention rules.
+- If a compromise incident occurred, consequences of **DEK/KEK exposure** are assessed outside the scope of re-wrap.
 
-## 14. Tình huống thực tế: Billing chuyển KEK v3 sang v4
+## 14. Real-World Scenario: Billing Migrating KEK v3 to v4
 
-Nền tảng thanh toán có:
+A payment platform has:
 
-- **Billing Service:** mã hóa hóa đơn bằng AES-GCM với DEK.
-- **Payment Service:** ký sự kiện bằng private signing key Ed25519 trong KMS/HSM.
-- **Ledger Service:** Verify chữ ký dựa trên trusted public key và quy tắc nghiệp vụ.
+- **Billing Service:** encrypts invoices using AES-GCM with DEKs.
+- **Payment Service:** signs events using an Ed25519 private signing key in KMS/HSM.
+- **Ledger Service:** verifies signatures based on trusted public keys and business rules.
 
-Chỉ **Billing KEK** thuộc phạm vi re-wrap của tình huống này; khóa ký Ed25519 của Payment là một family khác, **không có quan hệ predecessor hay WRAPS với Billing DEK**.
+Only the **Billing KEK** is in scope for re-wrap in this scenario; Payment's Ed25519 signing key belongs to a different family and **has no predecessor or WRAPS relationship with Billing DEKs**.
 
-### 14.1. Trạng thái trước rotation
+### 14.1. State Before Rotation
 
 ~~~text
 Billing:
-  1.200.000 invoice records
-  live records: 1.000.000
-  archive records: 200.000
+  1,200,000 invoice records
+  live records: 1,000,000
+  archive records: 200,000
 
 KEK: billing-kek-v3
-DEK: riêng theo invoice hoặc partition theo policy
-Dữ liệu: AES-GCM ciphertext + nonce/tag + wrapped DEK(v3)
-Backup: snapshot lịch sử vẫn cần v3
+DEK: per-invoice or partitioned per policy
+Data: AES-GCM ciphertext + nonce/tag + wrapped DEK(v3)
+Backup: historical snapshots still need v3
 ~~~
 
-Các số liệu chỉ để **minh họa tình huống**, không phải dữ liệu hệ thống thực. Inventory phải xác minh số liệu qua nguồn có thẩm quyền.
+Numbers are for **scenario illustration only**, not real system metrics. Inventory must verify numbers through authoritative sources.
 
-### 14.2. Kế hoạch chuyển đổi
+### 14.2. Migration Plan
 
-1. Security và Billing owner xác nhận rotation là **theo lịch**, không phải DEK compromise.
-2. KMS/HSM tạo KEK v4, gắn predecessor v3 trong key registry, áp least-privilege IAM.
-3. Billing chuyển **new writes sang v4**, nhưng vẫn đọc dữ liệu cũ qua v3.
-4. Migration worker lấy record v3 theo batch, gọi KMS-native re-wrap, CAS lưu blob v4.
-5. Với mẫu được phép, Billing giải mã dữ liệu trước/sau và kiểm tra ciphertext/tag không bị thay.
-6. Đối soát live database và archive, chạy restore drill cho backup có key v3.
-7. Nếu backup vẫn phải giữ v3 theo retention, **chưa destroy v3**, dù bản ghi live đã dùng v4.
-8. Thu hồi quyền re-wrap tạm, lưu audit, lên lịch đối soát lại.
+1. Security and Billing owner confirm the rotation is **scheduled**, not a DEK compromise.
+2. KMS/HSM creates KEK v4, attaches predecessor v3 in the key registry, and applies least-privilege IAM.
+3. Billing switches **new writes to v4**, while still reading old data via v3.
+4. Migration worker fetches v3 records in batches, calls KMS-native re-wrap, and CAS-stores v4 blobs.
+5. On authorized samples, Billing decrypts data before/after and verifies ciphertext/tag did not change.
+6. Reconcile live database and archives, and run a restore drill for backups with key v3.
+7. If backups must retain v3 per retention, **do not destroy v3 yet**, even though live records already use v4.
+8. Revoke temporary re-wrap permissions, store audits, and schedule follow-up reconciliation.
 
-### 14.3. Nếu sau đó phát hiện KEK v3 bị lộ?
+### 14.3. What If KEK v3 Is Later Discovered to Be Compromised?
 
-Thay đổi phân loại từ **rotation định kỳ** sang **incident response**:
+Reclassify from **scheduled rotation** to **incident response**:
 
-- Điều tra khả năng attacker tiếp cận wrapped DEK v3 và ciphertext tương ứng.
-- Phân biệt **lộ key material** với **lộ credential có quyền KMS API**.
-- Xác định DEK nào có thể đã bị unwrap/đọc và dữ liệu nào cần **DEK rotation/re-encryption**.
-- Không kết luận bản mã an toàn trở lại chỉ vì wrapped DEK đang dưới v4.
-- Hạn chế quyền trên v3 và xử lý bản sao/backup theo quyết định bảo mật có thẩm quyền.
+- Investigate whether an attacker accessed wrapped DEK v3 and corresponding ciphertexts.
+- Distinguish **key material exposure** from **credential with KMS API permissions exposure**.
+- Identify which DEKs may have been unwrapped/read and which data needs **DEK rotation/re-encryption**.
+- Do not conclude ciphertexts are safe again merely because wrapped DEKs are now under v4.
+- Restrict permissions on v3 and handle copies/backups per authoritative security decision.
 
-### 14.4. Đối chiếu với rotation khóa ký Payment
+### 14.4. Comparison with Payment Signing Key Rotation
 
-Khi Payment chuyển signing key **S1 → S2**, việc cần làm là công bố public key S2, cập nhật verifier trust, ký mới bằng S2 và đánh giá chữ ký S1 theo policy. **Không gọi đó là re-wrap DEK**. Hai loại rotation cần inventory và audit riêng để tránh hiểu lầm giữa **bảo vệ bí mật dữ liệu** và **nguồn xác thực của chữ ký số**.
+When Payment rotates signing key **S1 → S2**, what must be done is publish public key S2, update verifier trust, sign new events with S2, and evaluate S1 signatures per policy. **Do not call that a DEK re-wrap.** Both rotation types require separate inventories and audits to avoid confusion between **protecting data confidentiality** and **authentic provenance of digital signatures**.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi rotate KEK là mọi DEK đã tự re-wrap | Còn wrapped DEK cũ trên DB/backup. | Inventory và migration riêng, kiểm tra provider semantics. |
-| Coi re-wrap là re-encrypt dữ liệu | Tính sai effort, bảo mật và trạng thái ciphertext. | Phân biệt DEK không đổi với DEK rotation. |
-| Chỉ đổi field `kekRef` sang v4 | Blob DEK vẫn dưới v3, unwrap thất bại. | Cập nhật blob và key ref atomically. |
-| Đưa wrapped DEK cũ vào một record khác | Mismatch tenant/object/dek context, rủi ro tráo dữ liệu. | AAD/context binding và authorization. |
-| AAD của dữ liệu có `kekRef` cũ nhưng cập nhật không nhất quán | AES-GCM tag validation thất bại. | Stable AAD hoặc re-encryption theo schema migration. |
-| Disable/destroy KEK v3 trước khi đối soát | Không unwrap được DEK cũ. | Read compatibility, backups và retention trước retire. |
-| Re-wrap bằng cách xuất raw KEK | Phá ranh giới KMS/HSM và tăng nguy cơ lộ. | KMS-native re-wrap hoặc secure workflow được duyệt. |
-| Gọi re-wrap tới destination do client nhập | DEK có thể bị bọc bằng khóa kẻ tấn công quản lý. | Target key allowlist và IAM policy tại provider. |
-| Cho worker quyền `*` trên KMS | Một workload có thể Sign/Decrypt/Delete ngoài scope. | Least privilege và JIT scoped grants. |
-| Log plaintext DEK hoặc toàn bộ KMS response | Rò bí mật qua observability. | Typed audit event, no raw key/blob. |
-| Không có CAS khi hai workers cùng migrate | Metadata bị ghi đè, có thể lệch với DEK/ciphertext. | Optimistic concurrency và atomic update. |
-| Retry vô hạn khi context sai | Tăng chi phí và che giấu corruption. | Phân loại lỗi, quarantine, điều tra schema gốc. |
-| Tin KMS ReEncrypt hỗ trợ mọi source/target | API fail khi cross-provider/region/key type. | Xác minh capabilities và test adapter. |
-| Re-wrap DEK đã lộ rồi tuyên bố dữ liệu an toàn | Attacker đã có DEK có thể giải mã ciphertext cũ. | Đánh giá DEK rotation/re-encryption, incident response. |
-| Chỉ scan live DB, quên archive/snapshot | Không thể restore khi hủy KEK cũ. | Dependency graph và restore drill. |
-| Không khóa đường new writes cũ | Sau migration vẫn có record mới dưới v3. | Single-write v4 và alert legacy writers. |
-| Dùng alias làm material version duy nhất | Sai lịch sử rotation, không tìm đúng old key. | Ghi trusted key references và version metadata. |
-| Coi mã `MIGRATED` là đã verify dữ liệu | Chưa kiểm AAD/tag và read compatibility. | Negative tests và decrypt checks đại diện. |
-| Coi non-exportable là không thể bị lạm dụng | Actor có quyền API vẫn có thể unwrap/re-wrap. | Policy scoped, workflow approval, audit. |
-| Xóa wrapped DEK cũ rồi coi đã crypto-shred | Có thể còn bản sao DEK/KEK và plaintext. | Kiểm kê mọi đường khôi phục và phụ thuộc. |
+| Assuming KEK rotation automatically re-wrapped all DEKs | Old wrapped DEKs remain in DB/backups. | Separate inventory and migration; check provider semantics. |
+| Treating re-wrap as data re-encryption | Miscalculates effort, security, and ciphertext state. | Distinguish unchanged DEK from DEK rotation. |
+| Only changing `kekRef` field to v4 | DEK blob is still under v3; unwrap fails. | Atomically update blob and key ref. |
+| Moving an old wrapped DEK into another record | Tenant/object/dek context mismatch, record-swapping risk. | AAD/context binding and authorization. |
+| Data AAD includes old `kekRef` updated inconsistently | AES-GCM tag validation fails. | Stable AAD or re-encryption via schema migration. |
+| Disabling/destroying KEK v3 before reconciliation | Cannot unwrap old DEKs. | Check read compatibility, backups, and retention before retirement. |
+| Re-wrapping by exporting raw KEK | Breaks KMS/HSM boundary and increases exposure risk. | KMS-native re-wrap or approved secure workflow. |
+| Calling re-wrap to a client-supplied destination | DEK could be wrapped with an attacker-controlled key. | Target key allowlist and IAM policy at provider. |
+| Granting worker `*` permissions on KMS | Workload can Sign/Decrypt/Delete out of scope. | Least privilege and JIT scoped grants. |
+| Logging plaintext DEK or full KMS response | Secret leakage through observability. | Typed audit events, no raw key/blob. |
+| No CAS when two workers migrate concurrently | Metadata overwritten, possibly mismatched with DEK/ciphertext. | Optimistic concurrency and atomic updates. |
+| Infinite retries on context mismatch | Increases cost and masks corruption. | Classify errors, quarantine, investigate original schema. |
+| Trusting KMS ReEncrypt supports every source/target | API fails cross-provider/region/key type. | Verify capabilities and test adapter. |
+| Re-wrapping a compromised DEK and declaring data safe | Attacker holding the DEK can decrypt old ciphertexts. | Assess DEK rotation/re-encryption, incident response. |
+| Scanning only live DB, forgetting archives/snapshots | Cannot restore once old KEK is destroyed. | Dependency graph and restore drills. |
+| Failing to close old new-write paths | New records under v3 continue appearing after migration. | Single-write v4 and alert on legacy writers. |
+| Using alias as the sole material version | Wrong rotation history, unable to locate old keys. | Record trusted key references and version metadata. |
+| Treating `MIGRATED` status as data verification | Has not checked AAD/tag and read compatibility. | Negative tests and representative decrypt checks. |
+| Assuming non-exportable prevents abuse | An actor with API permissions can still unwrap/re-wrap. | Scoped policies, workflow approvals, audit. |
+| Deleting old wrapped DEK and claiming crypto-shredding | Copies of DEK/KEK and plaintext may still exist. | Inventory all recovery paths and dependencies. |
 
-## 16. Checklist thiết kế re-wrap DEK
+## 16. DEK Re-wrap Design Checklist
 
-Trước khi thực hiện rotation, hãy kiểm tra:
+Before performing rotation, verify:
 
-1. **Mục tiêu:** vì sao đổi KEK và có thật sự cần re-wrap từng DEK?
-2. **Compromise status:** có bằng chứng DEK hoặc KEK đã lộ không? Re-wrap thuần có đủ mục tiêu bảo mật không?
-3. **Provider API:** KMS/HSM hỗ trợ re-wrap trong boundary nào; có giới hạn source/target không?
-4. **Source/target trust:** key references, versions và migration plan có đến từ registry đã phê duyệt không?
-5. **Identity/IAM:** migration worker có least privilege và không có quyền ExportKey/Destroy không?
-6. **DEK handling:** có tránh trả plaintext DEK về ứng dụng nếu provider hỗ trợ native re-wrap không?
-7. **Schema:** wrapped DEK, key reference/version, record revision và context có được lưu đầy đủ không?
-8. **AAD:** dữ liệu AES-GCM có gắn KEK ref hoặc wrapped blob cũ vào AAD không? Nếu có, migration xử lý ra sao?
-9. **Authorization:** ứng dụng/worker xác minh tenant và object trước KMS operation chưa?
-10. **New writes:** tất cả writer đã chuyển sang KEK mới trước khi backlog migration chạy chưa?
-11. **Read path:** có thể đọc v3 và v4 theo policy, xử lý disabled/revoked keys đúng không?
-12. **Concurrency:** cập nhật wrapped DEK và key ref/version trong một CAS/transaction chưa?
-13. **Idempotency:** retry sau timeout và conflict có giữ dữ liệu nhất quán không?
-14. **Batching:** có giới hạn KMS quotas, concurrency, cost và backoff theo lỗi không?
-15. **Observability:** có audit migration, error codes và metrics mà không log raw DEK/KEK/blob không?
-16. **Dependencies:** database, archive, snapshots, queues, replicas, consumer và backups đã được kiểm kê chưa?
-17. **DR:** restore point có đồng bộ data snapshot với key/material versions không?
-18. **Verification:** có thử decrypt/AEAD verify mẫu bằng DEK giữ nguyên và ciphertext không đổi không?
-19. **Retirement:** điều kiện retire/disable/destroy v3 có được owner/security phê duyệt không?
-20. **Cleanup:** đã thu hồi grants tạm, kiểm tra không còn new writes dưới v3 và lưu bằng chứng chưa?
+1. **Goal:** why is the KEK changing and is re-wrapping individual DEKs genuinely required?
+2. **Compromise status:** is there evidence the DEK or KEK was exposed? Does pure re-wrap meet security objectives?
+3. **Provider API:** within what boundary does KMS/HSM support re-wrap; are there source/target restrictions?
+4. **Source/target trust:** do key references, versions, and the migration plan come from an approved registry?
+5. **Identity/IAM:** does the migration worker have least privilege without ExportKey/Destroy permissions?
+6. **DEK handling:** is returning plaintext DEKs to the application avoided when the provider supports native re-wrap?
+7. **Schema:** are wrapped DEK, key reference/version, record revision, and context completely stored?
+8. **AAD:** does AES-GCM data bind KEK ref or old wrapped blobs into AAD? If so, how does migration handle it?
+9. **Authorization:** does the application/worker verify tenant and object before the KMS operation?
+10. **New writes:** have all writers switched to the new KEK before backlog migration runs?
+11. **Read path:** can it read v3 and v4 per policy and handle disabled/revoked keys properly?
+12. **Concurrency:** are wrapped DEK and key ref/version updated in one CAS/transaction?
+13. **Idempotency:** do retries after timeout or conflict keep data consistent?
+14. **Batching:** are KMS quotas, concurrency, cost, and error-based backoff bounded?
+15. **Observability:** are migration audits, error codes, and metrics recorded without logging raw DEK/KEK/blobs?
+16. **Dependencies:** have databases, archives, snapshots, queues, replicas, consumers, and backups been inventoried?
+17. **DR:** do restore points synchronize data snapshots with key/material versions?
+18. **Verification:** is sample decrypt/AEAD verification tested with unchanged DEK and unchanged ciphertext?
+19. **Retirement:** are conditions to retire/disable/destroy v3 approved by owner/security?
+20. **Cleanup:** have temporary grants been revoked, absence of new v3 writes verified, and evidence archived?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **DEK** và **KEK** khác nhau ở vai trò nào trong envelope encryption?
-2. Khi re-wrap DEK từ KEK v3 sang v4, những bytes nào đổi và những bytes nào không đổi?
-3. Vì sao không nhất thiết phải re-wrap khi provider tự rotate key material nội bộ?
-4. Phương án KMS-native re-wrap có lợi gì so với unwrap+wrap trong ứng dụng?
-5. Nếu KMS không hỗ trợ cross-provider rewrap, có thể tự xuất raw KEK để hoàn thành không?
-6. **Re-wrap DEK** khác **rotate DEK/re-encrypt ciphertext** về chi phí và rủi ro thế nào?
-7. Vì sao re-wrap cùng DEK không bảo vệ được bản mã khi DEK đã bị lộ?
-8. `predecessor` giữa KEK v3/v4 khác quan hệ `WRAPS` giữa KEK v4 và DEK-A ra sao?
-9. Nếu dữ liệu AES-GCM AAD chứa `kekRef=v3`, điều gì xảy ra khi chỉ cập nhật metadata sang v4?
-10. Vì sao không được cho client tự chọn destination KEK cho re-wrap?
-11. Vì sao ứng dụng vẫn cần kiểm tra tenant authorization trước KMS Decrypt/Unwrap?
-12. Nếu hai workers cùng re-wrap một record, CAS giải quyết vấn đề nào?
-13. KMS re-wrap thành công nhưng DB CAS thất bại thì nên làm gì?
-14. Các lỗi `context mismatch`, `AccessDenied` và `KMS throttling` có cùng cách retry không?
-15. Vì sao một bản backup snapshot cũ có thể vẫn cần KEK v3 dù live DB đã dùng v4?
-16. Việc hủy alias current có đồng nghĩa hủy toàn bộ key material cũ không?
-17. Một key non-exportable có bảo đảm principal không thể lạm dụng quyền ReEncrypt/Decrypt không?
-18. Migration được đánh dấu completed có đủ chứng minh AES-GCM ciphertext vẫn verify được không?
-19. Tại sao khi signing key S1 đổi sang S2 lại không gọi là re-wrap DEK?
-20. KMS audit nên ghi thông tin nào để điều tra re-wrap nhưng không làm lộ secret?
+1. How do **DEK** and **KEK** differ in their roles within envelope encryption?
+2. When re-wrapping a DEK from KEK v3 to v4, which bytes change and which bytes stay the same?
+3. Why is re-wrap not always necessary when a provider rotates key material internally?
+4. What advantage does KMS-native re-wrap have over unwrap+wrap in the application?
+5. If KMS does not support cross-provider rewrap, can you export raw KEKs yourself to complete it?
+6. How does **re-wrapping a DEK** differ from **rotating a DEK / re-encrypting ciphertext** in cost and risk?
+7. Why does re-wrapping the same DEK fail to protect ciphertexts when the DEK has already been compromised?
+8. How does `predecessor` between KEK v3/v4 differ from the `WRAPS` relationship between KEK v4 and DEK-A?
+9. If AES-GCM data AAD contains `kekRef=v3`, what happens when only metadata is updated to v4?
+10. Why must clients never choose the destination KEK for re-wrap themselves?
+11. Why must the application still check tenant authorization before KMS Decrypt/Unwrap?
+12. If two workers re-wrap the same record concurrently, what problem does CAS solve?
+13. What should be done if KMS re-wrap succeeds but DB CAS fails?
+14. Should `context mismatch`, `AccessDenied`, and `KMS throttling` errors use the same retry strategy?
+15. Why might an old backup snapshot still need KEK v3 even though the live DB already uses v4?
+16. Does deleting the current alias mean all old key material is destroyed?
+17. Does a non-exportable key guarantee a principal cannot abuse ReEncrypt/Decrypt permissions?
+18. Is a migration marked completed sufficient to prove AES-GCM ciphertexts still verify?
+19. Why is changing signing key S1 to S2 not called a DEK re-wrap?
+20. What information should KMS audit logs record to investigate re-wrap without exposing secrets?
 
-**Ghi nhớ:** **Re-wrap DEK khi rotate KEK** chuyển **cùng một DEK** sang lớp bảo vệ **KEK mới**, thường **không đụng đến ciphertext dữ liệu**. Để thực hiện an toàn cần kết hợp **KMS/HSM API được hỗ trợ, key reference/version và predecessor rõ ràng, encryption context/AAD ổn định, phân quyền và kiểm toán, idempotency + CAS, new-write cutover, đối soát inventory/backup và restore drill**. Nếu **DEK đã bị lộ**, re-wrap **không đủ**: phải đánh giá **DEK rotation, re-encryption và ứng phó sự cố**. Chỉ retire hoặc hủy KEK cũ khi thực sự không còn dependency cần đường khôi phục và có phê duyệt theo vòng đời khóa.
+**Key takeaway:** **Re-wrapping a DEK when rotating a KEK** moves **the same DEK** under the protection of **a new KEK**, typically **without touching data ciphertext**. Executing it safely requires combining **supported KMS/HSM APIs, clear key references/versions and predecessors, stable encryption context/AAD, authorization and auditing, idempotency + CAS, new-write cutover, inventory/backup reconciliation, and restore drills**. If **the DEK has been compromised**, re-wrap is **not enough**: evaluate **DEK rotation, re-encryption, and incident response**. Only retire or destroy the old KEK when no dependencies truly require a recovery path and key lifecycle approval has been obtained.

@@ -1,202 +1,202 @@
-# Authorization Code Flow cùng PKCE
+# Authorization Code Flow with PKCE
 
-Authorization Code Flow cho phép ứng dụng nhận một mã ủy quyền ngắn hạn qua trình duyệt rồi đổi mã đó tại token endpoint. PKCE bổ sung một ràng buộc: mã chỉ được đổi khi bên gọi chứng minh biết `code_verifier` đã gắn với yêu cầu ban đầu.
+Authorization Code Flow allows an application to receive a short-lived authorization code through the browser and then exchange that code at the token endpoint. PKCE adds a binding: the code can only be exchanged when the caller proves knowledge of the `code_verifier` tied to the initial request.
 
-Trong Keycloak, đây là mô hình quan trọng cho đăng nhập OIDC của web, SPA và ứng dụng native. Public client cần cơ chế phù hợp với việc không giữ được shared secret; confidential client có thể kết hợp xác thực client với PKCE vì hai cơ chế giải quyết những phần khác nhau của giao dịch.
+In Keycloak, this is a core model for OIDC login across web apps, SPAs, and native apps. Public clients need a mechanism suited to not being able to hold a shared secret; confidential clients can combine client authentication with PKCE because the two mechanisms address different parts of the transaction.
 
-Bài học thuộc chương **Luồng OIDC**, trình bày quá trình từ tạo giao dịch tới xác minh token và xử lý lỗi. Nội dung áp dụng cho nhiều nền tảng và ngôn ngữ, không phụ thuộc framework bảo mật của ứng dụng.
+This lesson belongs to the **OIDC Flows** chapter and covers the process from creating a transaction to verifying tokens and handling errors. The content applies across platforms and languages, independent of the application's security framework.
 
-## 1. Các bên tham gia
+## 1. Participating Parties
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Người dùng | Thực hiện xác thực và tương tác cần thiết |
-| User agent, thường là trình duyệt | Điều hướng giữa client và Keycloak |
-| Client | Khởi tạo giao dịch, nhận code, đổi code và kiểm tra kết quả |
-| Keycloak | Xác thực, cấp code, kiểm tra yêu cầu đổi code và phát token |
-| Resource server/API | Xác minh access token và thực thi quyền trên tài nguyên |
+| User | Performs authentication and required interactions |
+| User agent, usually a browser | Navigates between client and Keycloak |
+| Client | Initiates transaction, receives code, exchanges code, and verifies result |
+| Keycloak | Authenticates, issues code, checks exchange request, and issues tokens |
+| Resource server/API | Verifies access token and enforces resource permissions |
 
-Client có thể chạy ở backend, trình duyệt hoặc ứng dụng native. Nơi thực hiện giao thức quyết định cách giữ trạng thái và xác thực client.
+The client may run in a backend, browser, or native application. Where the protocol is executed determines how state is kept and how client authentication works.
 
-### 1.1. Public và confidential vẫn dùng cùng ý tưởng PKCE
+### 1.1. Public and confidential clients still use the same PKCE idea
 
-- Public client không dựa vào secret dùng chung nhúng trong bản phân phối.
-- Confidential client xác thực với Keycloak bằng phương thức được cấu hình, như secret hoặc chữ ký.
-- PKCE gắn authorization code với giao dịch do client khởi tạo.
+- Public clients do not rely on a shared secret embedded in the distribution.
+- Confidential clients authenticate to Keycloak using a configured method, such as a secret or signature.
+- PKCE binds the authorization code to the transaction initiated by the client.
 
-Có client secret không tự thay thế PKCE. Có PKCE cũng không tự thay thế xác thực client của một confidential client.
+Having a client secret does not replace PKCE. Having PKCE does not replace client authentication for a confidential client.
 
-## 2. Vì sao không chỉ nhận code rồi đổi lấy token?
+## 2. Why Not Just Receive the Code and Exchange It for Tokens?
 
-Authorization code đi qua đường điều hướng mà trình duyệt hoặc hệ điều hành xử lý. Nếu một bên khác lấy được code, hệ thống cần ngăn họ đổi code thành token chỉ nhờ biết Client ID và callback.
+The authorization code travels through redirects handled by the browser or operating system. If another party obtains the code, the system needs to prevent them from exchanging the code for tokens merely by knowing the Client ID and callback.
 
-PKCE giải quyết bằng hai giá trị:
+PKCE solves this with two values:
 
 ```text
-code_verifier: bí mật ngẫu nhiên riêng của giao dịch
-code_challenge: giá trị suy ra từ verifier, gửi ở bước khởi tạo
+code_verifier: random secret specific to the transaction
+code_challenge: value derived from the verifier, sent in the initiation step
 ```
 
-Keycloak lưu quan hệ giữa code được phát và challenge đã nhận. Khi đổi code, client đưa verifier; Keycloak tính lại challenge để so sánh.
+Keycloak stores the relationship between the issued code and the received challenge. During code exchange, the client submits the verifier; Keycloak recomputes the challenge to compare.
 
-Với phương thức `S256`:
+For the `S256` method:
 
 ```text
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 ```
 
-Base64URL ở đây dùng dạng phù hợp với PKCE, không giữ padding `=`. Phải băm verifier, không phải băm code hoặc secret của client.
+Base64URL here uses the format appropriate for PKCE, without keeping `=` padding. Hash the verifier, not the code or the client secret.
 
-### 2.1. Yêu cầu đối với verifier
+### 2.1. Requirements for the verifier
 
-Verifier cần ngẫu nhiên từ nguồn mật mã, dùng riêng cho từng giao dịch và đáp ứng tập ký tự/độ dài của PKCE. Độ dài chuẩn nằm trong khoảng 43–128 ký tự thuộc tập ký tự được phép.
+The verifier must be cryptographically random, unique per transaction, and satisfy PKCE character-set and length rules. The standard length is 43–128 characters from the allowed character set.
 
-Một cách tạo thường dùng là sinh 32 byte ngẫu nhiên rồi mã hóa Base64URL phù hợp. Không dùng timestamp, username, mã tenant hoặc một chuỗi cố định làm verifier.
+A common approach is generating 32 random bytes and encoding them with the appropriate Base64URL form. Do not use a timestamp, username, tenant ID, or fixed string as the verifier.
 
-Nên để thư viện OIDC có chất lượng thực hiện phần này và quản lý giao dịch, thay vì tự viết toàn bộ luồng chỉ dựa trên vài đoạn HTTP.
+Let a quality OIDC library handle this part and manage the transaction, rather than hand-rolling the entire flow from a few HTTP snippets.
 
-## 3. state, nonce và PKCE khác nhau thế nào?
+## 3. How Do state, nonce, and PKCE Differ?
 
-| Giá trị | Gửi ở đâu? | Kiểm tra ở đâu? | Vai trò chính |
+| Value | Where sent? | Where checked? | Primary role |
 |---|---|---|---|
-| `state` | Authorization request và được trả lại trong kết quả | Client tại callback | Ràng buộc kết quả với giao dịch và ngữ cảnh trình duyệt phù hợp |
-| `nonce` | Authorization request OIDC | Client đối chiếu trong ID token khi đã yêu cầu | Ràng buộc ID token với yêu cầu xác thực |
-| `code_challenge` | Authorization request | Keycloak lưu cho giao dịch | Cam kết với verifier mà client sẽ chứng minh sau đó |
-| `code_verifier` | Token request | Keycloak tại bước đổi code | Chứng minh quyền sử dụng code theo ràng buộc PKCE |
+| `state` | Authorization request and returned in response | Client at callback | Binds the result to the transaction and appropriate browser context |
+| `nonce` | OIDC authorization request | Client matches in ID token when requested | Binds the ID token to the authentication request |
+| `code_challenge` | Authorization request | Stored by Keycloak for the transaction | Commits to the verifier the client will prove later |
+| `code_verifier` | Token request | Keycloak at code exchange | Proves right to use the code per PKCE binding |
 
-Không gửi verifier trong authorization URL. Không dùng `state` thay cho verifier hoặc so sánh `nonce` với một claim tùy ý trong access token.
+Do not send the verifier in the authorization URL. Do not use `state` in place of the verifier or compare `nonce` against an arbitrary claim in an access token.
 
-`state` phải gắn với giao dịch mà client đã khởi tạo trong ngữ cảnh phù hợp. Một giá trị ngẫu nhiên được chấp nhận từ callback nhưng không đối chiếu trạng thái đã lưu không tạo ra bảo vệ cần thiết.
+`state` must be tied to a transaction initiated by the client in the appropriate context. A random value accepted from the callback without comparing against stored state does not provide the required protection.
 
-## 4. Cấu hình client trong Keycloak
+## 4. Client Configuration in Keycloak
 
-Trước khi chạy luồng:
+Before running the flow:
 
-1. Chọn đúng realm và đăng ký client OIDC.
-2. Bật Standard flow cho Authorization Code.
-3. Đặt client authentication theo khả năng public/confidential của thành phần thực hiện giao thức.
-4. Cấu hình PKCE S256 theo lựa chọn và chính sách được hỗ trợ của phiên bản.
-5. Đăng ký callback cụ thể trong Valid redirect URIs.
-6. Chỉ cấu hình Web origins cần thiết nếu trình duyệt trực tiếp gọi các endpoint liên quan.
-7. Tắt những luồng không được kiến trúc sử dụng, thay vì bật tất cả theo thói quen.
-8. Gắn client scope, mapper và audience phù hợp với tài nguyên đích.
+1. Select the right realm and register an OIDC client.
+2. Enable Standard flow for Authorization Code.
+3. Set client authentication according to the public/confidential capability of the component running the protocol.
+4. Configure PKCE S256 according to the version's supported options and policies.
+5. Register specific callbacks in Valid redirect URIs.
+6. Configure only necessary Web origins if the browser calls relevant endpoints directly.
+7. Disable flows not used by the architecture instead of enabling everything out of habit.
+8. Attach client scopes, mappers, and audiences matching target resources.
 
-Một cấu hình yêu cầu PKCE phải thực sự từ chối giao dịch thiếu hoặc không đáp ứng phương thức được yêu cầu. Không chỉ kiểm tra rằng request hợp lệ có thể gửi `S256`.
+A configuration requiring PKCE must actually reject transactions missing it or failing the required method. Do not test only that a valid request can send `S256`.
 
-### 4.1. Metadata và endpoint
+### 4.1. Metadata and endpoints
 
-Ứng dụng nên dùng issuer đã cấu hình tin cậy và cơ chế discovery của thư viện. Ví dụ địa chỉ discovery của realm có thể là:
+Applications should use a trusted configured issuer and the library's discovery mechanism. For example, a realm's discovery address may be:
 
 ```text
 https://sso.example.com/realms/learning/.well-known/openid-configuration
 ```
 
-Địa chỉ còn phụ thuộc hostname và context path thực tế. Từ metadata, client lấy authorization endpoint, token endpoint, khóa xác minh và các khả năng liên quan theo thư viện.
+The actual address depends on the real hostname and context path. From metadata, the client obtains the authorization endpoint, token endpoint, verification keys, and related capabilities via the library.
 
-Không dùng một issuer tùy ý lấy từ token chưa xác minh để tự chọn nơi tin cậy hoặc tải khóa. Nguồn tin cậy phải được thiết lập trước theo kiến trúc.
+Do not take an arbitrary issuer from an unverified token to choose where to trust or fetch keys. The trust source must be established beforehand by architecture.
 
-## 5. Bước 1: Tạo và lưu giao dịch đăng nhập
+## 5. Step 1: Create and Store the Login Transaction
 
-Trước khi điều hướng, client tạo:
+Before redirecting, the client creates:
 
 ```text
 state
 nonce
 code_verifier
-code_challenge tương ứng
-redirect_uri của giao dịch
-thời điểm tạo và dữ liệu điều phối cần thiết
+corresponding code_challenge
+transaction redirect_uri
+creation timestamp and needed orchestration data
 ```
 
-Các giá trị ngẫu nhiên phải có vòng đời và mục đích riêng theo thư viện. Không tái sử dụng một verifier cho mọi lần đăng nhập.
+Random values must have their own lifecycle and purpose as managed by the library. Do not reuse a single verifier across all logins.
 
-### 5.1. Lưu trạng thái qua redirect
+### 5.1. Persisting state across redirects
 
-Dữ liệu giao dịch phải tồn tại khi người dùng quay lại callback:
+Transaction data must remain available when the user returns to the callback:
 
-- Backend có thể lưu trong session hoặc kho giao dịch dùng chung phù hợp.
-- SPA cần cơ chế lưu trạng thái của thư viện tồn tại qua điều hướng và có phạm vi phù hợp.
-- Native app cần quản lý trạng thái giao dịch cùng callback của nền tảng.
+- A backend can store it in a session or an appropriate shared transaction store.
+- An SPA needs a library state storage mechanism that survives navigation and has proper scoping.
+- A native app must manage transaction state alongside the platform callback.
 
-Nếu một trang bị tải lại hoàn toàn, biến trong bộ nhớ của trang trước có thể không còn. Cách lưu phải phù hợp luồng thực tế, không chỉ hoạt động trong một thử nghiệm không rời trang.
+If a page undergoes a full reload, in-memory variables from the previous page may be gone. The storage approach must fit the real flow, not just work in a test that never leaves the page.
 
-Không đưa verifier vào log, URL hoặc công cụ phân tích. Nó là bí mật ngắn hạn của giao dịch.
+Do not put the verifier into logs, URLs, or analytics tools. It is a short-lived secret of the transaction.
 
-### 5.2. Nhiều tab và nhiều giao dịch
+### 5.2. Multiple tabs and multiple transactions
 
-Mỗi giao dịch cần bản ghi riêng. Nếu mọi lần đăng nhập ghi đè một biến `current_verifier`, người dùng mở hai tab có thể khiến callback của giao dịch thứ nhất dùng verifier của giao dịch thứ hai.
+Each transaction needs its own record. If every login overwrites a single `current_verifier` variable, a user opening two tabs can cause the first transaction's callback to use the second transaction's verifier.
 
-Dùng mã giao dịch và trạng thái được thư viện quản lý để đối chiếu đúng, đồng thời xóa dữ liệu sau khi hoàn tất hoặc hết thời hạn.
+Use transaction IDs and state managed by the library to match accurately, and clean up data after completion or expiration.
 
-## 6. Bước 2: Gửi authorization request
+## 6. Step 2: Send the Authorization Request
 
-Ví dụ public client `learning-spa` dùng callback cố định:
+Example of public client `learning-spa` using a fixed callback:
 
 ```http
 GET /realms/learning/protocol/openid-connect/auth?response_type=code&client_id=learning-spa&redirect_uri=https%3A%2F%2Flearn.example.com%2Fauth%2Fcallback&scope=openid%20profile&state=<random-state>&nonce=<random-nonce>&code_challenge=<derived-challenge>&code_challenge_method=S256 HTTP/1.1
 Host: sso.example.com
 ```
 
-Các giá trị trong dấu ngoặc nhọn là placeholder; request cần được thư viện xây và mã hóa đúng.
+Values in angle brackets are placeholders; the request must be built and encoded properly by the library.
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `response_type=code` | Yêu cầu authorization code |
-| `client_id` | Định danh client đã đăng ký |
-| `redirect_uri` | Callback của giao dịch, phải được phép |
-| `scope=openid ...` | Yêu cầu OIDC và các phạm vi liên quan |
-| `state` | Dữ liệu tương quan được client kiểm tra khi quay lại |
-| `nonce` | Giá trị đối chiếu trong ID token theo giao dịch |
-| `code_challenge` | Kết quả biến đổi verifier |
-| `code_challenge_method=S256` | Phương thức PKCE đang sử dụng |
+| `response_type=code` | Requests an authorization code |
+| `client_id` | Registered client identifier |
+| `redirect_uri` | Transaction callback, must be allowed |
+| `scope=openid ...` | Requests OIDC and related scopes |
+| `state` | Correlation data checked by client on return |
+| `nonce` | Value matched in the ID token for the transaction |
+| `code_challenge` | Transformed output of the verifier |
+| `code_challenge_method=S256` | PKCE method in use |
 
-Không đặt client secret vào URL này. Client secret của backend phải tiếp tục nằm ở backend.
+Do not place a client secret in this URL. A backend's client secret must stay in the backend.
 
-### 6.1. Callback không phải trang quay lại tùy ý
+### 6.1. Callback is not an arbitrary return page
 
-Nên dùng callback ổn định đã đăng ký. Nếu cần trở lại một khóa học hoặc màn hình cụ thể, lưu đích nội bộ trong trạng thái giao dịch và kiểm tra nó trước khi điều hướng sau đăng nhập.
+Use a stable registered callback. If you need to return to a specific course or screen, store the internal target in transaction state and validate it before redirecting after login.
 
-Không dùng một `returnTo` tùy ý từ người dùng để tạo open redirect, dù callback với Keycloak đã hợp lệ.
+Do not use an arbitrary user-supplied `returnTo` to create an open redirect, even when the callback with Keycloak is valid.
 
-## 7. Bước 3: Keycloak xác thực và cấp code
+## 7. Step 3: Keycloak Authenticates and Issues the Code
 
-Keycloak kiểm tra client và yêu cầu, thực hiện luồng xác thực cùng các bước cần thiết như MFA hoặc consent theo cấu hình. Khi thành công, trình duyệt được chuyển về callback với code và dữ liệu tương quan.
+Keycloak validates the client and request, executes the authentication flow along with required steps such as MFA or consent per configuration. On success, the browser is redirected back to the callback with the code and correlation data.
 
-Hình dạng minh họa:
+Illustrative shape:
 
 ```text
 https://learn.example.com/auth/callback?code=<authorization-code>&state=<returned-state>
 ```
 
-Authorization code không phải access token và không phải ID token. Nó có thời hạn ngắn và gắn với ngữ cảnh giao dịch. Không gửi code cho API nghiệp vụ.
+An authorization code is neither an access token nor an ID token. It is short-lived and bound to the transaction context. Do not send the code to business APIs.
 
-### 7.1. Khi người dùng từ chối hoặc hủy
+### 7.1. When the user denies or cancels
 
-Callback có thể mang lỗi giao thức thay vì code. Client vẫn phải kiểm tra tương quan trạng thái và xử lý kết quả an toàn.
+The callback may carry a protocol error instead of a code. The client must still verify state correlation and handle the result safely.
 
-Không tự động chuyển người dùng trở lại cùng luồng vô hạn khi họ vừa từ chối consent hoặc hủy đăng nhập. Cần có trạng thái và hành động tiếp theo rõ ràng trong sản phẩm.
+Do not automatically redirect the user back into the same flow in an infinite loop when they have just denied consent or canceled login. There must be clear state and next actions in the product.
 
-## 8. Bước 4: Client kiểm tra callback
+## 8. Step 4: Client Verifies the Callback
 
-Trước khi đổi code, client cần kiểm tra theo thư viện:
+Before exchanging the code, the client should check via the library:
 
-1. Có giao dịch chờ hợp lệ tương ứng không?
-2. `state` có khớp ngữ cảnh đã lưu không?
-3. Giao dịch còn trong thời hạn và chưa hoàn tất chưa?
-4. Có lỗi giao thức cần xử lý không?
-5. Code được nhận có đúng hình dạng của kết quả mong đợi không?
+1. Is there a corresponding valid pending transaction?
+2. Does `state` match the stored context?
+3. Is the transaction still within its lifetime and not already completed?
+4. Is there a protocol error to handle?
+5. Does the received code have the expected shape of the result?
 
-Không đổi code nếu không tìm được giao dịch phù hợp rồi tự tạo verifier mới. Verifier mới sẽ không khớp challenge của code đó.
+Do not exchange the code by generating a new verifier if no matching transaction is found. A new verifier will not match that code's challenge.
 
-Cũng không dùng callback như một API nhận code tùy ý từ bất kỳ người gọi nào mà bỏ qua trạng thái đã lưu.
+Likewise, do not treat the callback as an API accepting arbitrary codes from any caller while bypassing stored state.
 
-### 8.1. Giảm lưu lại code ngoài ý muốn
+### 8.1. Reducing unintended code exposure
 
-Sau khi xử lý, ứng dụng nên dọn URL callback theo cơ chế thư viện/kiến trúc phù hợp và điều hướng tới trang sạch. Không để code, state hoặc dữ liệu lỗi nhạy cảm bị thu thập bởi analytics và log không cần thiết.
+After processing, the application should clean the callback URL using the appropriate library/architectural mechanism and navigate to a clean page. Keep codes, states, and sensitive error data from being collected by analytics and unnecessary logs.
 
-Không đưa access token hoặc ID token lên URL trang nghiệp vụ để chuyển giữa các phần của ứng dụng.
+Do not pass access tokens or ID tokens in business page URLs to transfer them between parts of the application.
 
-## 9. Bước 5: Đổi code tại token endpoint
+## 9. Step 5: Exchange the Code at the Token Endpoint
 
 ### 9.1. Public client
 
@@ -208,11 +208,11 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=learning-spa&code=<authorization-code>&redirect_uri=https%3A%2F%2Flearn.example.com%2Fauth%2Fcallback&code_verifier=<original-verifier>
 ```
 
-Phải dùng verifier gốc của chính giao dịch và redirect URI khớp yêu cầu tương ứng. Không có shared secret nhúng sẵn của public client trong request này.
+You must use the transaction's original verifier and the matching redirect URI. There is no embedded shared secret for a public client in this request.
 
 ### 9.2. Confidential client
 
-Backend gửi các dữ liệu đổi code và xác thực client bằng phương thức đã cấu hình. Với `client_secret_basic`, hình dạng có thể là:
+The backend sends the exchange data and authenticates the client using the configured method. With `client_secret_basic`, the shape can be:
 
 ```http
 POST /realms/learning/protocol/openid-connect/token HTTP/1.1
@@ -223,23 +223,23 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<authorization-code>&redirect_uri=https%3A%2F%2Fportal.example.com%2Foidc%2Fcallback&code_verifier=<original-verifier>
 ```
 
-Thư viện phải tạo thông tin xác thực đúng định dạng. Nếu dùng private key để ký client assertion, áp dụng phương thức đó thay vì tự thêm secret không phù hợp.
+The library must format the credentials properly. If using a private key to sign a client assertion, apply that method rather than adding an inappropriate secret.
 
-### 9.3. Keycloak kiểm tra những gì?
+### 9.3. What does Keycloak check?
 
-Theo luồng và cấu hình, Keycloak kiểm tra các điều kiện như:
+Depending on the flow and configuration, Keycloak checks conditions such as:
 
-- Code còn hợp lệ và chưa được sử dụng.
-- Client và redirect URI phù hợp với giao dịch.
-- Xác thực client khi client cần xác thực.
-- Verifier khớp challenge đã gắn với code.
-- Những điều kiện phiên, người dùng và chính sách có liên quan.
+- Whether the code is still valid and unused.
+- Whether the client and redirect URI match the transaction.
+- Client authentication when the client requires authentication.
+- Whether the verifier matches the challenge bound to the code.
+- Relevant session, user, and policy conditions.
 
-Đây không phải danh sách mọi kiểm tra nội bộ của mọi phiên bản. Điều quan trọng là không xem PKCE như một thay thế cho các ràng buộc còn lại.
+This is not an exhaustive list of every internal check across all versions. The key point is not to treat PKCE as a replacement for the remaining constraints.
 
-## 10. Bước 6: Xử lý token response
+## 10. Step 6: Handle the Token Response
 
-Phản hồi thành công có thể chứa các thành phần theo scope, luồng và cấu hình:
+A successful response may contain components depending on scope, flow, and configuration:
 
 ```json
 {
@@ -252,29 +252,29 @@ Phản hồi thành công có thể chứa các thành phần theo scope, luồn
 }
 ```
 
-Các giá trị và thời hạn trên chỉ minh họa. Không mặc định mọi triển khai phát refresh token với cùng điều kiện hoặc thời hạn như nhau.
+The values and lifetimes above are illustrative only. Do not assume every deployment issues refresh tokens with the same conditions or lifetimes.
 
-### 10.1. Xác minh ID token
+### 10.1. Verify the ID token
 
-Client dùng thư viện OIDC để kiểm tra chữ ký, issuer, audience, thời hạn và các điều kiện của luồng. Nếu đã gửi nonce, đối chiếu nonce trong ID token với giao dịch tương ứng.
+The client uses the OIDC library to verify signature, issuer, audience, expiration, and flow conditions. If a nonce was sent, match the nonce in the ID token against the corresponding transaction.
 
-Không chỉ giải mã JWT và lấy email để xác định phiên. Danh tính OIDC cần được liên kết theo issuer/subject phù hợp, không dựa vào một địa chỉ email có thể thay đổi.
+Do not simply decode the JWT and grab the email to establish a session. OIDC identity should be linked by the appropriate issuer/subject, not based on a mutable email address.
 
-### 10.2. Dùng access token cho API
+### 10.2. Use the access token for APIs
 
-API nhận access token, xác minh token dành cho mình và thực thi quyền. Không gửi ID token thay access token chỉ vì cả hai đều có chữ ký của Keycloak.
+APIs receive the access token, verify it is intended for them, and enforce permissions. Do not send an ID token in place of an access token just because both are signed by Keycloak.
 
-Token đúng không đồng nghĩa được làm mọi việc. Role, scope/permission và điều kiện tenant/tài nguyên vẫn cần được kiểm tra.
+A valid token does not mean everything is permitted. Roles, scopes/permissions, and tenant/resource conditions still need to be checked.
 
-### 10.3. Hoàn tất và dọn giao dịch
+### 10.3. Finalize and clean up the transaction
 
-Sau khi xử lý thành công hoặc kết thúc bằng lỗi theo thiết kế, đánh dấu giao dịch đã dùng và dọn verifier, nonce cùng dữ liệu tạm phù hợp. Không để callback bị phát lại trở thành một lần đăng nhập mới không có kiểm tra.
+After processing succeeds or ends in a designed failure, mark the transaction used and clean up the verifier, nonce, and temporary data as appropriate. Do not allow a replayed callback to turn into an unchecked fresh login.
 
-Lưu token và tạo phiên theo ranh giới ứng dụng. Backend/BFF có thể giữ token ở máy chủ; SPA/native phải dùng cơ chế phù hợp môi trường và bảo vệ trước mã độc hoặc lộ dữ liệu.
+Store tokens and establish sessions according to application boundaries. A backend/BFF can keep tokens on the server; SPAs/native apps must use environment-appropriate mechanisms and protect against malicious code or data leakage.
 
-## 11. Minh họa tạo PKCE bằng mã phía máy chủ
+## 11. Illustrating PKCE Generation with Server-Side Code
 
-Ví dụ JavaScript với API mật mã chuẩn của môi trường Node.js:
+JavaScript example using the standard Node.js crypto API:
 
 ```javascript
 import { randomBytes, createHash } from 'node:crypto';
@@ -285,95 +285,95 @@ const codeChallenge = createHash('sha256')
   .digest('base64url');
 ```
 
-Đoạn này chỉ minh họa phép tạo verifier/challenge. Nó không phải một triển khai OIDC hoàn chỉnh: còn thiếu quản lý giao dịch, state, nonce, callback, xác minh token và phiên.
+This snippet only illustrates generating a verifier/challenge. It is not a complete OIDC implementation: transaction management, state, nonce, callback handling, token verification, and sessions are still missing.
 
-Không dùng ví dụ mật mã để tự thay toàn bộ cơ chế của thư viện OIDC đã được chọn. Các lỗi thường xuất hiện ở việc gắn đúng dữ liệu với đúng giao dịch, không chỉ ở phép SHA-256.
+Do not use a cryptographic snippet to replace the full mechanics of a chosen OIDC library. Bugs usually arise in binding the right data to the right transaction, not just in the SHA-256 operation.
 
-## 12. Nhiều instance, callback đồng thời và retry
+## 12. Multiple Instances, Concurrent Callbacks, and Retries
 
-### 12.1. Callback có thể tới instance khác
+### 12.1. Callbacks may arrive at a different instance
 
-Nếu backend có nhiều instance, dữ liệu giao dịch phải còn truy cập được khi callback tới một instance khác. Có thể dùng kho session/giao dịch chung hoặc thiết kế phù hợp với topology.
+If the backend has multiple instances, transaction data must remain accessible when the callback lands on a different instance. A shared session/transaction store or a topology-appropriate design can be used.
 
-Một instance tạo verifier còn instance khác không tìm thấy không phải lỗi PKCE của Keycloak; đó là lỗi quản lý trạng thái của client.
+One instance creating a verifier and another failing to find it is not a Keycloak PKCE bug; it is a client state management bug.
 
-### 12.2. Tránh đổi cùng code đồng thời
+### 12.2. Avoid exchanging the same code concurrently
 
-Callback trùng lặp hoặc người dùng tải lại trang có thể khiến nhiều yêu cầu cùng đổi một code. Cần cơ chế xử lý một lần theo thư viện và kho trạng thái của ứng dụng.
+Duplicate callbacks or page reloads by the user can cause multiple requests to exchange one code. A single-use processing mechanism per the library and application state store is needed.
 
-Không mở rộng thời hạn hoặc bỏ kiểm tra để khắc phục lỗi này. Code vốn được thiết kế để không sử dụng lại như một credential lâu dài.
+Do not extend lifetimes or disable checks to work around this error. Codes are deliberately designed not to be reused like long-lived credentials.
 
-### 12.3. Timeout tạo trạng thái kết quả chưa biết
+### 12.3. Timeouts create an unknown result state
 
-Nếu token request timeout, Keycloak có thể đã xử lý code nhưng client chưa nhận response. Gửi lại có thể gặp lỗi vì code đã dùng.
+If a token request times out, Keycloak may have already processed the code while the client did not receive the response. Retrying may fail because the code has already been used.
 
-Không coi một lỗi retry là lý do tạo verifier khác hoặc tiếp tục dùng code cũ vô hạn. Xử lý theo thư viện và chính sách của ứng dụng; nếu không thể khôi phục giao dịch an toàn, bắt đầu một giao dịch đăng nhập mới.
+Do not treat a retry failure as a reason to generate another verifier or keep reusing an old code indefinitely. Handle it per the library and application policy; if the transaction cannot be safely recovered, start a new login transaction.
 
-Các thao tác nghiệp vụ sau đăng nhập cũng cần tránh chạy hai lần chỉ vì callback được tải lại.
+Post-login business operations should also avoid running twice simply because the callback was reloaded.
 
-## 13. PKCE bảo vệ điều gì và không bảo vệ điều gì?
+## 13. What Does PKCE Protect, and What Does It Not Protect?
 
-| Tình huống | Vai trò của PKCE |
+| Scenario | Role of PKCE |
 |---|---|
-| Bên khác có code nhưng không có verifier | Ràng buộc PKCE ngăn đổi code theo điều kiện tương ứng |
-| Public client không có secret | Cung cấp bảo vệ cho giao dịch code mà không giả định shared secret bí mật |
-| Confidential client có secret | Bổ sung ràng buộc giao dịch, không thay phương thức xác thực client |
-| Mã độc chạy trong origin của SPA | Không tự bảo vệ mọi dữ liệu mà mã độc có thể đọc/thao tác |
-| Access token đã bị lộ sau cấp | Không tự thu hồi hoặc ràng buộc lại token đã lộ |
-| API bỏ kiểm tra audience | Không sửa lỗi xác minh token của API |
-| Ứng dụng có open redirect | Không thay thế kiểm soát đích điều hướng của ứng dụng |
-| Claim cấp quyền lấy từ dữ liệu tự sửa | Không xác minh mức tin cậy của nguồn claim |
+| Another party has the code without the verifier | PKCE binding blocks code exchange under the corresponding conditions |
+| Public client without a secret | Protects the code transaction without assuming a confidential shared secret |
+| Confidential client with a secret | Adds transaction binding; does not replace client authentication |
+| Malicious script running in the SPA origin | Does not automatically protect all data the script can read/manipulate |
+| Access token leaked after issuance | Does not automatically revoke or re-bind the leaked token |
+| API skips audience checks | Does not fix the API's token verification bug |
+| Application has an open redirect | Does not replace application navigation target controls |
+| Authorization claims read from self-editable data | Does not verify trust level of the claim source |
 
-Với native app, PKCE đặc biệt quan trọng khi callback đi qua cơ chế của hệ điều hành. Tuy vậy, vẫn cần chọn redirect và tác nhân trình duyệt phù hợp với nền tảng.
+For native apps, PKCE is especially important when callbacks travel through operating system mechanisms. Even so, you must still choose redirects and browser agents appropriate for the platform.
 
-## 14. Lỗi thường gặp và cách kiểm tra
+## 14. Common Errors and How to Check Them
 
-| Hiện tượng | Những điểm cần đối chiếu |
+| Symptom | Points to compare |
 |---|---|
-| Redirect URI bị từ chối | Scheme, host, port, path và allowlist; URL công khai sau proxy |
-| Đổi code thất bại | Code hết hạn/đã dùng, client, redirect URI, verifier và phương thức xác thực |
-| Chỉ lỗi khi mở hai tab | Dữ liệu giao dịch bị ghi đè hoặc ghép sai state/verifier |
-| Chỉ lỗi khi có nhiều instance | Session/giao dịch không dùng được giữa các instance |
-| Backend bị yêu cầu thông tin xác thực khác | Cấu hình client và thư viện không khớp |
-| Public client cố gửi secret | Sai ranh giới public/confidential; không sửa bằng cách nhúng secret |
-| Token hợp lệ nhưng ID token nonce sai | Giao dịch không khớp; không bỏ kiểm tra nonce để tiếp tục |
-| Callback có lỗi nhưng ứng dụng cứ chuyển lại | Luồng xử lý hủy/từ chối hoặc lỗi tương tác chưa đúng |
-| API trả 403 sau đăng nhập thành công | Kiểm tra quyền, scope, audience và tài nguyên; đăng nhập không tự cấp mọi quyền |
+| Redirect URI rejected | Scheme, host, port, path, and allowlist; public URL behind proxy |
+| Code exchange fails | Expired/used code, client, redirect URI, verifier, and authentication method |
+| Only fails when two tabs are open | Transaction data overwritten or mismatched state/verifier |
+| Only fails with multiple instances | Session/transaction not shared across instances |
+| Backend prompted for different credentials | Client configuration and library mismatch |
+| Public client attempts to send secret | Wrong public/confidential boundary; do not fix by embedding secret |
+| Valid token but ID token nonce is wrong | Mismatched transaction; do not skip nonce check to proceed |
+| Callback has an error but app keeps redirecting | Cancel/deny or interaction error handling is flawed |
+| API returns 403 after successful login | Check permissions, scope, audience, and resource; login does not grant all permissions |
 
-Các lỗi như `invalid_grant` hoặc `invalid_client` có nhiều nguyên nhân. Đối chiếu trạng thái giao dịch và log đã lọc bí mật, không chỉ dựa vào một chuỗi lỗi.
+Errors like `invalid_grant` or `invalid_client` have multiple causes. Inspect transaction state and secret-filtered logs rather than relying solely on a single error string.
 
-Không bật log toàn bộ token request để xem verifier hoặc secret. Metadata về giao dịch, client, thời điểm và kết quả thường đủ để thu hẹp vấn đề mà không lộ credential.
+Do not enable full token request logging just to inspect the verifier or secret. Metadata about the transaction, client, timestamp, and outcome is usually enough to narrow down the issue without leaking credentials.
 
-## 15. Ma trận kiểm thử trước khi vận hành
+## 15. Pre-Production Test Matrix
 
-| Kiểm thử | Kết quả cần xác nhận |
+| Test | Outcome to confirm |
 |---|---|
-| Code flow với S256 và verifier đúng | Hoàn tất theo cấu hình |
-| Verifier sai | Token endpoint từ chối |
-| Thiếu verifier khi PKCE bắt buộc | Bị từ chối |
-| Thiếu challenge hoặc dùng phương thức không được phép | Bị từ chối theo chính sách bắt buộc |
-| State không khớp hoặc không có giao dịch | Client không tiếp tục đổi code như giao dịch hợp lệ |
-| Nonce không khớp ID token | Client không chấp nhận kết quả xác thực |
-| Code được sử dụng lại | Không được coi như lần cấp token mới hợp lệ |
-| Redirect URI ngoài danh sách | Bị từ chối |
-| Hai tab đăng nhập đồng thời | Mỗi callback dùng đúng giao dịch và verifier |
-| Callback tới instance khác | Trạng thái vẫn được tìm và kiểm tra đúng |
-| User hủy hoặc từ chối consent | Không có phiên thành công giả và không lặp vô hạn |
-| API nhận ID token hoặc access token sai audience | Bị từ chối theo hợp đồng |
-| Token response bị mất hoặc timeout | Client xử lý kết quả chưa biết an toàn |
+| Code flow with S256 and right verifier | Completes per configuration |
+| Wrong verifier | Token endpoint rejects |
+| Missing verifier when PKCE is required | Rejected |
+| Missing challenge or disallowed method used | Rejected per enforcement policy |
+| Mismatched state or missing transaction | Client does not proceed to exchange code as valid transaction |
+| ID token nonce mismatch | Client does not accept authentication result |
+| Code reused | Not treated as a valid fresh token issuance |
+| Redirect URI outside allowlist | Rejected |
+| Two tabs logging in concurrently | Each callback uses its own transaction and verifier |
+| Callback reaches another instance | State is still found and verified correctly |
+| User cancels or denies consent | No fake success session and no infinite loop |
+| API receives ID token or wrong-audience access token | Rejected per contract |
+| Lost or timed-out token response | Client handles unknown result safely |
 
-Kiểm thử thất bại nên được thực hiện trong realm và client thử nghiệm. Không cố làm yếu cấu hình production để xác nhận một giả thuyết.
+Failure tests should be executed in test realms and clients. Do not weaken production configurations just to confirm a hypothesis.
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Tạo một client thử nghiệm cho ứng dụng do bạn kiểm soát, với callback cụ thể và PKCE S256. Dùng thư viện OIDC để:
+Create a test client for an application you control, with a specific callback and PKCE S256. Use an OIDC library to:
 
-1. Quan sát authorization request có code challenge và không có verifier.
-2. Quan sát callback chỉ mang code/kết quả giao thức, không phải access token theo luồng code này.
-3. Quan sát token request có verifier và phương thức xác thực đúng loại client.
-4. Xác nhận ID token được kiểm tra và API dùng access token.
-5. Thử lỗi verifier trong môi trường kiểm soát.
-6. Mở hai giao dịch ở hai tab để kiểm tra quản lý trạng thái.
-7. Kiểm tra logout/phiên riêng theo thiết kế, không đồng nhất nó với việc hoàn tất PKCE.
+1. Observe the authorization request containing the code challenge and not the verifier.
+2. Observe the callback carrying only the code/protocol result, not an access token under this code flow.
+3. Observe the token request containing the verifier and the authentication method matching the client type.
+4. Confirm the ID token is verified and the API uses the access token.
+5. Test a wrong verifier in a controlled environment.
+6. Open two transactions in two tabs to verify state management.
+7. Test logout/session separately by design, without equating it to completing PKCE.
 
-Kết quả cần đạt là giải thích được code thuộc giao dịch nào, verifier được giữ ở đâu và ai xác minh từng giá trị. Authorization Code với PKCE hoạt động tốt khi toàn bộ chuỗi từ đăng ký client, callback, trạng thái giao dịch tới xác minh token đều giữ đúng ranh giới trách nhiệm.
+The expected outcome is being able to explain which transaction a code belongs to, where the verifier is kept, and who verifies each value. Authorization Code with PKCE works well when the entire chain—from client registration, callback, and transaction state to token verification—maintains clear boundaries of responsibility.

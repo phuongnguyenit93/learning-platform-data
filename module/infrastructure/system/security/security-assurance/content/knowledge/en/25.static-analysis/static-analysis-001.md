@@ -1,125 +1,125 @@
-# SAST là gì? Phân tích bảo mật mã nguồn tĩnh và bằng chứng Security Assurance
+# What Is SAST? Static Source Code Security Analysis and Security Assurance Evidence
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Giải thích **SAST (Static Application Security Testing)** và phân biệt SAST với khái niệm **static analysis** rộng hơn.
-2. Trình bày vì sao SAST có thể phát hiện một số điểm yếu bảo mật **mà không cần khởi chạy ứng dụng**, và giới hạn của kết luận dựa trên mã nguồn.
-3. Mô tả các khái niệm **parsing, AST, control-flow graph, call graph, data-flow analysis, taint analysis, source, sink, sanitizer, interprocedural analysis**.
-4. Nhận diện các nhóm lỗi SAST thường hỗ trợ: injection, insecure API usage, cryptography misuse, hardcoded secrets, path traversal, SSRF, deserialization và một số cấu hình không an toàn.
-5. Phân biệt **finding, warning, vulnerability, false positive, false negative, reachability và exploitability**; biết vì sao công cụ không tự đưa ra kết luận rủi ro cuối cùng.
-6. So sánh SAST với **SCA, DAST, IAST, fuzzing, secret scanning, IaC scanning, code review và penetration testing**.
-7. Thiết kế quy trình triển khai SAST trong SDLC/CI/CD: scope, baseline, pull request scan, full scan, quality gate, triage, suppression, remediation và retest.
-8. Viết ví dụ Java/Spring Boot có nguy cơ SQL injection hoặc lỗi xử lý input, giải thích dữ liệu đi từ **untrusted source** tới **sensitive sink**.
-9. Đánh giá những lỗi **authorization theo tài nguyên, tenant isolation, business logic, concurrency và runtime configuration** mà SAST không thể được coi là bằng chứng đầy đủ.
-10. Chuyển kết quả SAST thành **risk–control–evidence mapping** để đánh giá design effectiveness và operating effectiveness một cách có phạm vi.
-11. Thiết kế test cases/verification cho tool configuration, scan coverage, false-positive triage, rule drift và finding closure.
-12. Lập báo cáo assurance nêu rõ **source revision, tool/ruleset version, scope, scan result, triage decisions, remediation, limitations và residual risk**.
+1. Explain **SAST (Static Application Security Testing)** and distinguish SAST from the broader concept of **static analysis**.
+2. Explain why SAST can detect certain security weaknesses **without running the application**, as well as the limitations of conclusions based on source code.
+3. Describe the concepts of **parsing, AST, control-flow graph, call graph, data-flow analysis, taint analysis, source, sink, sanitizer, interprocedural analysis**.
+4. Identify the categories of flaws SAST commonly supports: injection, insecure API usage, cryptography misuse, hardcoded secrets, path traversal, SSRF, deserialization, and certain insecure configurations.
+5. Distinguish **finding, warning, vulnerability, false positive, false negative, reachability, and exploitability**; understand why a tool does not automatically produce a final risk conclusion.
+6. Compare SAST with **SCA, DAST, IAST, fuzzing, secret scanning, IaC scanning, code review, and penetration testing**.
+7. Design a SAST implementation workflow in the SDLC/CI/CD: scope, baseline, pull request scan, full scan, quality gate, triage, suppression, remediation, and retest.
+8. Write a Java/Spring Boot example with SQL injection risk or input-handling flaw, explaining how data flows from an **untrusted source** to a **sensitive sink**.
+9. Evaluate flaws in **resource-level authorization, tenant isolation, business logic, concurrency, and runtime configuration** for which SAST cannot be treated as sufficient evidence.
+10. Translate SAST results into a **risk–control–evidence mapping** to evaluate design effectiveness and operating effectiveness within a defined scope.
+11. Design test cases/verification for tool configuration, scan coverage, false-positive triage, rule drift, and finding closure.
+12. Prepare an assurance report stating **source revision, tool/ruleset version, scope, scan result, triage decisions, remediation, limitations, and residual risk**.
 
-Bài thuộc chương **Static analysis** của module **SECURITY_SECURITY_ASSURANCE**. Module hướng tới việc **đánh giá có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật — từ phân tích rủi ro và yêu cầu, thiết kế security controls tới kiểm thử, audit, khắc phục finding và assurance liên tục trong phát triển/vận hành. Vì vậy, câu hỏi trọng tâm không chỉ là “SAST quét được bao nhiêu cảnh báo?” mà còn là:
+This lesson belongs to the **Static analysis** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module aims at **evidence-based evaluation** that a system meets its security objectives — from risk and requirements analysis and security control design to testing, auditing, finding remediation, and continuous assurance across development and operations. Therefore, the central question is not merely “How many warnings did SAST find?” but also:
 
-> **Công cụ đã phân tích đúng mã nào, phát hiện điều gì, những giả định nào khiến kết quả đáng tin, ai xác minh finding, và kết quả đó hỗ trợ được security claim nào — với giới hạn gì?**
+> **What exact code did the tool analyze, what did it detect, what assumptions make the results trustworthy, who verified the findings, and which security claims can those results support — with what limitations?**
 
-## 2. SAST là gì?
+## 2. What Is SAST?
 
-**SAST (Static Application Security Testing)** là nhóm phương pháp/công cụ kiểm tra **mã nguồn, mã trung gian, bytecode hoặc biểu diễn tĩnh khác của chương trình** để nhận diện các mẫu triển khai có thể gây mất an toàn, **không cần chạy ứng dụng như một hệ thống hoàn chỉnh và gửi request tấn công tới nó**.
+**SAST (Static Application Security Testing)** is a set of methods/tools that examine **source code, intermediate code, bytecode, or other static representations of a program** to identify implementation patterns that may cause insecurity, **without running the application as a complete system and sending attack requests to it**.
 
-Các công cụ SAST có thể:
+SAST tools can:
 
-- Phân tích cú pháp và cấu trúc chương trình.
-- Tìm API hoặc patterns thường dẫn tới weakness.
-- Theo dõi cách dữ liệu đầu vào lan truyền qua hàm, object và nhánh.
-- Tìm dữ liệu chưa được kiểm soát đi vào thao tác nguy hiểm.
-- So rule/policy với cách code xử lý input, output, credentials và errors.
-- Đưa ra finding kèm vị trí file, dòng, đường dữ liệu, loại weakness, điều kiện và hướng dẫn sửa tùy công cụ.
+- Analyze program syntax and structure.
+- Find APIs or patterns that commonly lead to weaknesses.
+- Track how input data propagates through functions, objects, and branches.
+- Find uncontrolled data entering dangerous operations.
+- Compare rules/policies against how code handles inputs, outputs, credentials, and errors.
+- Report findings along with file location, line, data path, weakness category, conditions, and remediation guidance depending on the tool.
 
-Một số công cụ chỉ có **pattern matching**; một số phân tích ngữ nghĩa, data flow hoặc bytecode sâu; một số kết hợp công cụ và mô hình khác. Vì vậy, không được mặc định mọi sản phẩm gắn nhãn SAST có cùng năng lực hoặc độ chính xác.
+Some tools only perform **pattern matching**; some perform deep semantic, data-flow, or bytecode analysis; some combine multiple tools and models. Therefore, one must not assume that every product labeled SAST has the same capabilities or accuracy.
 
-### 2.1. Static analysis rộng hơn SAST
+### 2.1. Static Analysis Is Broader Than SAST
 
-**Static analysis** có thể dùng để kiểm tra:
+**Static analysis** can be used to check:
 
-- Coding style, formatting và naming conventions.
+- Coding style, formatting, and naming conventions.
 - Unused variables, dead code, code complexity.
 - Nullability, type correctness, resource leaks.
-- Maintainability và architecture conventions.
+- Maintainability and architecture conventions.
 - **Security weaknesses**.
 
-**SAST** là phần kiểm tra **bảo mật ứng dụng** trong tập hợp đó. Linter báo biến không dùng chưa chắc là SAST finding; công cụ phân tích đường dữ liệu tới một SQL query nguy hiểm có thể là SAST finding.
+**SAST** is the **application security** testing subset within that group. A linter reporting an unused variable is not necessarily a SAST finding; a tool analyzing a data path reaching a dangerous SQL query can be a SAST finding.
 
-### 2.2. “Không chạy ứng dụng” không có nghĩa scanner không chạy chương trình nào
+### 2.2. “Not Running the Application” Does Not Mean the Scanner Runs No Programs
 
-Scanner vẫn là một chương trình chạy trên CI/workstation và có thể dùng parser, compiler front-end, dependency resolution hoặc build artifacts. Với Java, một số phân tích cần compile/bytecode/classpath; tool setup có thể thực thi bước build và **build scripts/plugins có khả năng chạy mã**. Cần phân biệt:
+The scanner itself is still a program running on CI/a workstation and may use parsers, compiler front-ends, dependency resolution, or build artifacts. For Java, some analyses require compilation/bytecode/classpath; tool setup may execute build steps, and **build scripts/plugins are capable of executing code**. A distinction must be made between:
 
-- **Phân tích tĩnh của mục tiêu:** không kích hoạt ứng dụng dưới dạng dịch vụ để thử exploit.
-- **Vận hành công cụ phân tích:** có thể chạy compiler, build tasks hoặc helper scripts và vẫn cần isolation/secret controls.
+- **Static analysis of the target:** not starting the application as a service to attempt exploits.
+- **Operating the analysis tool:** may run compilers, build tasks, or helper scripts and still requires isolation/secret controls.
 
-Không kết luận “chạy SAST luôn an toàn với PR chưa tin cậy” chỉ vì nó là *static*.
+Do not conclude that “running SAST is always safe on untrusted PRs” solely because it is *static*.
 
-## 3. Tại sao cần SAST?
+## 3. Why Is SAST Needed?
 
-Vấn đề bảo mật có thể hình thành khi developer:
+Security issues can arise when a developer:
 
-- Nối input trực tiếp vào SQL hoặc shell command.
-- Quên ràng buộc dữ liệu với tenant/owner ở một số code paths.
-- Dùng cryptographic primitive không phù hợp.
-- Log token, mật khẩu hoặc thông tin khách hàng.
-- Deserialize dữ liệu chưa đáng tin bằng API không an toàn.
-- Đọc file theo đường dẫn do caller tự kiểm soát.
-- Gọi URL từ client qua server mà thiếu SSRF controls.
-- Dùng hàm đã bị cấm bởi secure coding policy.
-- Vô tình đưa configuration/debug route không an toàn vào mã.
+- Concatenates input directly into SQL or a shell command.
+- Forgets to bind data to a tenant/owner on certain code paths.
+- Uses an inappropriate cryptographic primitive.
+- Logs tokens, passwords, or customer information.
+- Deserializes untrusted data using an unsafe API.
+- Reads files using a caller-controlled path.
+- Calls a URL from a client via the server without SSRF controls.
+- Uses a function prohibited by secure coding policy.
+- Accidentally introduces an insecure configuration or debug route into code.
 
-SAST giúp phát hiện sớm **một phần** các patterns đó khi commit hoặc PR chưa tới production. Giá trị thường gồm:
+SAST helps detect **a subset** of these patterns early, before commits or PRs reach production. Common benefits include:
 
-1. **Shift left:** feedback nhanh hơn so với đợi hệ thống deploy.
-2. **Scale:** có thể chạy trên nhiều files/commits và lặp lại.
-3. **Consistency:** cùng ruleset cho các thay đổi cùng loại.
-4. **Traceability:** finding gắn source file/line/flow và commit.
-5. **Regression control:** lỗi đã sửa có thể bị cảnh báo nếu xuất hiện lại.
-6. **Assurance input:** cung cấp evidence về control kiểm tra mã và remediation.
+1. **Shift left:** faster feedback compared to waiting until the system is deployed.
+2. **Scale:** can run repeatedly across many files/commits.
+3. **Consistency:** applies the same ruleset to similar changes.
+4. **Traceability:** findings are linked to source file/line/flow and commit.
+5. **Regression control:** previously fixed flaws can trigger alerts if they reappear.
+6. **Assurance input:** provides evidence of code-inspection controls and remediation.
 
-SAST **không có chức năng dự đoán mọi hành vi của hệ thống hoặc chứng minh không tồn tại vulnerability**. SAST pass là một quan sát có điều kiện: công cụ, ngôn ngữ, ruleset, code scope và phiên bản cụ thể không đưa ra finding vi phạm gate, chứ không phải “ứng dụng an toàn tuyệt đối”.
+SAST **cannot predict every system behavior or prove the absence of vulnerabilities**. A SAST pass is a conditional observation: the specific tool, language, ruleset, code scope, and revision produced no findings violating the gate—not that “the application is completely secure.”
 
-## 4. Những đầu vào SAST thường kiểm tra
+## 4. Inputs SAST Typically Examines
 
-Một quá trình quét có thể dùng một hoặc nhiều nguồn:
+A scan may use one or more sources:
 
-| Input | Mục đích | Rủi ro/giới hạn |
+| Input | Purpose | Risks/limitations |
 | --- | --- | --- |
-| Source files | Đọc cấu trúc và logic code | Generated/dynamic code có thể thiếu |
-| Compiled bytecode | Phân tích Java/Kotlin sau compile | Debug symbols/mapping và dependencies ảnh hưởng độ chính xác |
-| Dependency stubs/classpath | Hiểu method calls và data types | Missing libraries có thể làm đứt data flow |
-| Framework models | Nhận biết Spring controllers, DI, routes, annotations | Model không đúng version có thể bỏ sót paths |
-| Configuration files | Tìm insecure API/settings patterns | Runtime config khác source |
-| Custom rules | Kiểm tra quy ước riêng của tổ chức | Rule sai có thể gây false positives/negatives |
-| Data-flow models | Gán source/sink/sanitizer cho framework-specific methods | Mô hình chưa đủ sâu có thể suy sai |
-| Git diff/baseline | Chỉ quan sát thay đổi mới hoặc so xu hướng | Finding cũ hoặc paths ngoài diff vẫn còn |
-| Generated code | Nhận diện patterns trong source được sinh | Độ nhiễu; mã mới chỉ sinh khi build có thể không được scan |
+| Source files | Read code structure and logic | Generated/dynamic code may be missing |
+| Compiled bytecode | Analyze Java/Kotlin after compilation | Debug symbols/mapping and dependencies affect accuracy |
+| Dependency stubs/classpath | Understand method calls and data types | Missing libraries can break data flow |
+| Framework models | Recognize Spring controllers, DI, routes, annotations | Wrong model version may miss paths |
+| Configuration files | Find insecure API/settings patterns | Runtime config differs from source |
+| Custom rules | Check organization-specific conventions | Incorrect rules can cause false positives/negatives |
+| Data-flow models | Assign source/sink/sanitizer to framework-specific methods | Insufficiently deep models may infer incorrectly |
+| Git diff/baseline | Observe only new changes or compare trends | Old findings or paths outside the diff still remain |
+| Generated code | Identify patterns in generated source | Noise; code generated only at build time may not be scanned |
 
-### 4.1. Scope là yếu tố quyết định
+### 4.1. Scope Is a Decisive Factor
 
-Một repository chứa:
+A repository contains:
 
 - `src/main/java`, business services/controllers.
-- `src/test/java`, test fixtures và helper code.
-- Generated sources và annotation processors.
+- `src/test/java`, test fixtures and helper code.
+- Generated sources and annotation processors.
 - YAML/properties/configuration.
 - SQL migration scripts.
 - Build scripts (`build.gradle.kts`, plugin logic).
-- Worker/CLI và administrative tools.
-- Nhiều modules/subprojects hoặc languages.
+- Workers/CLIs and administrative tools.
+- Multiple modules/subprojects or languages.
 
-Nếu scanner chỉ nhìn một thư mục, kết luận **không bao gồm** các phần khác. Vì vậy phải xác nhận files, modules, branches, profiles, exclusions và scan mode.
+If the scanner only looks at one directory, the conclusion **does not cover** the other parts. Therefore, files, modules, branches, profiles, exclusions, and scan mode must be verified.
 
-### 4.2. Một repository không phải toàn bộ hệ thống
+### 4.2. One Repository Is Not the Entire System
 
-Một dịch vụ Java có thể sử dụng Cloud IAM, gateway, Terraform, Kubernetes, managed database, third-party APIs và worker queues. SAST đối với Java source không tự kiểm chứng security policies của tất cả thành phần đó.
+A Java service may use Cloud IAM, gateways, Terraform, Kubernetes, managed databases, third-party APIs, and worker queues. SAST against Java source does not automatically verify the security policies of all those components.
 
-## 5. SAST hoạt động ở mức khái niệm như thế nào?
+## 5. How Does SAST Work Conceptually?
 
-Một công cụ có thể đi qua các giai đoạn sau:
+A tool may go through the following stages:
 
 ```mermaid
 flowchart TD
@@ -133,28 +133,28 @@ flowchart TD
     H --> I["Re-scan and Evidence"]
 ```
 
-Các bước có thể được gộp hoặc triển khai khác nhau theo công cụ. Sơ đồ là **mô hình giảng dạy**, không khẳng định một kiến trúc SAST chuẩn duy nhất.
+Steps may be combined or implemented differently depending on the tool. The diagram is a **teaching model** and does not assert a single standard SAST architecture.
 
-### 5.1. Parsing và AST
+### 5.1. Parsing and AST
 
-Một parser biến source thành cấu trúc có ý nghĩa cú pháp. **AST (Abstract Syntax Tree)** thể hiện method declarations, expressions, calls, control statements và các phần khác. Nhờ đó rule có thể tìm “method nhận untrusted string rồi gọi database query builder” thay vì chỉ tìm từ khóa trong file text.
+A parser converts source into a syntactically meaningful structure. The **AST (Abstract Syntax Tree)** represents method declarations, expressions, calls, control statements, and other constructs. This enables a rule to search for “a method receiving an untrusted string and passing it to a database query builder” rather than merely searching for keywords in a text file.
 
-Ví dụ `"SELECT " + userInput` trong string literal khác với một câu SQL nằm trong comment hoặc test snapshot. Parser hỗ trợ giảm nhiễu khi phân tích context.
+For example, `"SELECT " + userInput` in a string literal is different from a SQL query inside a comment or test snapshot. A parser helps reduce noise when analyzing context.
 
-### 5.2. Control-flow graph (CFG)
+### 5.2. Control-Flow Graph (CFG)
 
-CFG mô tả những nhánh có thể thực thi, giúp công cụ đánh giá:
+The CFG models which branches can execute, helping the tool evaluate:
 
-- Đoạn code nằm trong `if` hay `try/catch`.
-- Input có được kiểm tra trước khi tới sink không.
-- Error handling có nhánh xử lý nguy hiểm không.
-- Có đường bypass qua early return hoặc exception không.
+- Whether code is inside an `if` or `try/catch`.
+- Whether input is checked before reaching a sink.
+- Whether error handling has a dangerous execution branch.
+- Whether there is a bypass path via an early return or exception.
 
-CFG là mô hình tĩnh; với reflection, dynamic dispatch, native code hoặc concurrency, kết luận có thể xấp xỉ hoặc chưa đầy đủ.
+The CFG is a static model; with reflection, dynamic dispatch, native code, or concurrency, conclusions may be approximate or incomplete.
 
-### 5.3. Call graph
+### 5.3. Call Graph
 
-Call graph mô tả hàm nào có thể gọi hàm nào. Trong Spring Boot:
+A call graph describes which functions can call which functions. In Spring Boot:
 
 ```text
 HTTP request
@@ -164,31 +164,31 @@ HTTP request
   -> SQL execution
 ```
 
-Muốn tìm SQL injection, công cụ có thể cần theo dữ liệu qua nhiều method. Nếu bỏ qua framework-created entry points, dynamic proxies hoặc các interface implementation, đường call có thể bị thiếu.
+To find SQL injection, a tool may need to track data across multiple methods. If framework-created entry points, dynamic proxies, or interface implementations are omitted, call paths may be missed.
 
-### 5.4. Data-flow analysis
+### 5.4. Data-Flow Analysis
 
-Data-flow analysis xem giá trị được định nghĩa, gán, truyền, biến đổi và sử dụng ở đâu. Công cụ có thể nhận diện một biến trong controller được truyền qua service, nối chuỗi rồi đưa vào SQL query.
+Data-flow analysis examines where values are defined, assigned, passed, transformed, and used. A tool can identify a variable in a controller passed through a service, concatenated into a string, and inserted into a SQL query.
 
-### 5.5. Taint analysis
+### 5.5. Taint Analysis
 
-**Taint analysis** đánh dấu dữ liệu từ nguồn chưa đáng tin (**source**) và theo dõi đường chảy tới thao tác nguy hiểm (**sink**), xét liệu có bước kiểm soát/biến đổi an toàn (**sanitizer/validator/encoder**) phù hợp hay không.
+**Taint analysis** marks data from an untrusted source (**source**) and tracks its flow to a dangerous operation (**sink**), evaluating whether an appropriate safe control/transformation (**sanitizer/validator/encoder**) is present.
 
-SAST không bắt buộc phải có taint analysis để được gọi là SAST; các rules tìm cấu hình hoặc API nguy hiểm có thể chỉ dựa vào pattern hoặc syntax/semantic model.
+SAST is not required to perform taint analysis to be called SAST; rules looking for dangerous configurations or APIs may rely solely on pattern or syntax/semantic models.
 
-## 6. Source, Sink, Sanitizer: ba khái niệm quan trọng
+## 6. Source, Sink, Sanitizer: Three Key Concepts
 
-| Vai trò | Ý nghĩa | Ví dụ trong Java/Spring Boot |
+| Role | Meaning | Examples in Java/Spring Boot |
 | --- | --- | --- |
-| **Source** | Đầu vào chưa được tin cậy hoặc có security context đặc biệt | `@RequestParam`, request body, HTTP headers, message payload, environment data từ bên ngoài |
-| **Propagation** | Dữ liệu đi qua gán, method call, field, transformation | `service.search(input)`, DTO → entity → repository |
-| **Sink** | Thao tác cần data control để tránh rủi ro | Dynamic SQL, shell execution, template rendering, file access, URL fetch |
-| **Sanitizer/encoder** | Xử lý input theo ngữ cảnh nhằm ngăn kiểu tấn công | SQL parameter binding, context-aware HTML encoding, validated URL policy |
-| **Validator** | Đảm bảo format/schema/bounds/policy | Enum allowlist, range check, resource authorization |
-| **Barrier/guard** | Điều kiện làm đường độc hại không thể tới sink trong mô hình | Trusted authorization check, immutable data scope |
-| **Finding path** | Đường dữ liệu được tool báo | Source file/line → propagation → sink |
+| **Source** | Untrusted input or input with a special security context | `@RequestParam`, request body, HTTP headers, message payload, external environment data |
+| **Propagation** | Data passing through assignments, method calls, fields, transformations | `service.search(input)`, DTO → entity → repository |
+| **Sink** | Operation requiring data control to avoid risk | Dynamic SQL, shell execution, template rendering, file access, URL fetch |
+| **Sanitizer/encoder** | Context-specific input processing to prevent an attack class | SQL parameter binding, context-aware HTML encoding, validated URL policy |
+| **Validator** | Ensures format/schema/bounds/policy | Enum allowlist, range check, resource authorization |
+| **Barrier/guard** | Condition making a malicious path unable to reach the sink in the model | Trusted authorization check, immutable data scope |
+| **Finding path** | Data path reported by the tool | Source file/line → propagation → sink |
 
-### 6.1. Ví dụ luồng SQL injection
+### 6.1. SQL Injection Flow Example
 
 ```text
 Source: GET /users?name=<input>
@@ -198,25 +198,25 @@ Source: GET /users?name=<input>
 Risk: attacker-controlled SQL syntax changes query meaning
 ```
 
-Đây là mô tả khái niệm, không phải lời hướng dẫn khai thác. Control hiệu quả là **parameterized SQL với dữ liệu được bind**, không phải chỉ xóa một vài ký tự nguy hiểm.
+This is a conceptual description, not an exploitation guide. An effective control is **parameterized SQL with bound data**, not merely stripping a few dangerous characters.
 
-### 6.2. Sanitizer phải đúng sink
+### 6.2. Sanitizers Must Match the Sink
 
-- HTML encoding không làm input an toàn cho SQL.
-- SQL parameter binding không làm string an toàn khi đưa vào shell.
-- URL validation không chứng minh user có quyền truy cập resource.
-- HTML encoding phụ thuộc ngữ cảnh (element text, attribute, JavaScript, URL); không có một “escape all” phù hợp mọi chỗ.
-- Nếu sort column/table name được tạo động, parameter binding cho *values* không tự cho phép bind SQL identifiers; identifiers cần allowlist riêng.
+- HTML encoding does not make input safe for SQL.
+- SQL parameter binding does not make a string safe to pass to a shell.
+- URL validation does not prove a user is authorized to access a resource.
+- HTML encoding is context-dependent (element text, attribute, JavaScript, URL); there is no single “escape all” that fits everywhere.
+- If a sort column/table name is generated dynamically, parameter binding for *values* does not automatically allow binding SQL identifiers; identifiers require a separate allowlist.
 
-Không nên coi một method tên `sanitize()` là bằng chứng đã loại bỏ taint nếu implementation và context chưa được kiểm chứng.
+A method named `sanitize()` should not be treated as proof that taint has been removed if its implementation and context have not been verified.
 
-### 6.3. Sanitization có thể khác validation
+### 6.3. Sanitization Can Differ from Validation
 
-Validation kiểm tra nội dung có thuộc domain cho phép; sanitization/encoding chuyển hoặc ràng buộc biểu diễn để dữ liệu không bị diễn giải như cú pháp nguy hiểm ở sink. Với dữ liệu bảo mật, **đúng kiểm soát tại sink** thường mạnh hơn việc xóa ký tự một cách mơ hồ ở đầu vào.
+Validation checks whether content belongs to an allowed domain; sanitization/encoding transforms or constrains representation so data is not interpreted as dangerous syntax at the sink. For security data, **applying the right control at the sink** is usually stronger than vaguely stripping characters at input.
 
-## 7. Taint analysis qua nhiều hàm
+## 7. Interprocedural Taint Analysis
 
-Xét ví dụ Java giản lược:
+Consider a simplified Java example:
 
 ```java
 @RestController
@@ -243,7 +243,7 @@ class UserRepository {
     private final JdbcTemplate jdbc;
 
     List<UserView> queryByName(String name) {
-        // Ví dụ KHÔNG AN TOÀN: nối user-controlled input vào SQL.
+        // INSECURE EXAMPLE: concatenating user-controlled input into SQL.
         String sql = "SELECT id, name FROM users WHERE name = '"
                    + name + "'";
         return jdbc.query(sql, (rs, i) ->
@@ -252,7 +252,7 @@ class UserRepository {
 }
 ```
 
-Một công cụ data-flow SAST có thể báo:
+A data-flow SAST tool might report:
 
 ```text
 SOURCE: SearchController.search(name)
@@ -263,9 +263,9 @@ RULE: Untrusted value enters SQL syntax without parameter binding
 CWE CATEGORY: SQL injection weakness
 ```
 
-**Cần chú ý:** Công cụ khác nhau có thể đặt tên rule, source/sink và severity khác nhau. “Có thể báo” không có nghĩa mọi SAST đều luôn tìm ra chính xác đường này.
+**Note:** Different tools may assign different rule names, sources/sinks, and severities. “Might report” does not mean every SAST tool will always find this exact path.
 
-### 7.1. Bản sửa dùng parameter binding
+### 7.1. Fix Using Parameter Binding
 
 ```java
 @Repository
@@ -283,87 +283,87 @@ class UserRepository {
 }
 ```
 
-Đây là ví dụ **cho một vấn đề SQL injection về value binding**. Hệ thống thực vẫn cần kiểm soát authentication/authorization, tenant scope, rate limits, query cost và data minimization. Truy vấn trên chưa có tenant predicate, do đó **“SQL injection fixed” không đồng nghĩa “user data access authorized”**.
+This is an example **for a SQL injection issue regarding value binding**. A real system still needs authentication/authorization, tenant scope, rate limits, query cost controls, and data minimization. The query above still lacks a tenant predicate, so **“SQL injection fixed” does not mean “user data access authorized.”**
 
-### 7.2. What to verify
+### 7.2. What to Verify
 
-- Scanner còn báo cùng source–sink path không?
-- Unit/integration tests xác nhận logic tìm kiếm vẫn đúng?
-- Negative/boundary tests kiểm tra input đặc biệt theo cách an toàn?
-- Query có parameter binding thật, không phải string escaping tùy ý?
-- Tenant/resource authorization có được đánh giá độc lập?
-- Runtime artifact có chứa fix đúng commit/build không?
+- Does the scanner still report the same source–sink path?
+- Do unit/integration tests confirm the search logic still works?
+- Do negative/boundary tests check special input safely?
+- Does the query use real parameter binding rather than ad-hoc string escaping?
+- Is tenant/resource authorization evaluated independently?
+- Does the runtime artifact contain the fix from the right commit/build?
 
-## 8. Các mức phân tích và trade-offs
+## 8. Analysis Levels and Trade-Offs
 
-| Kiểu phân tích | Điểm mạnh | Giới hạn |
+| Analysis type | Strengths | Limitations |
 | --- | --- | --- |
-| **Pattern/regex** | Nhanh, dễ giải thích, tìm API bị cấm | Dễ nhiễu, ít hiểu context |
-| **AST/syntax aware** | Nhận biết cấu trúc code | Có thể thiếu dynamic behavior |
-| **Semantic/type-aware** | Hiểu symbol/type/method signatures | Phụ thuộc compilation/classpath |
-| **Intraprocedural data flow** | Theo dữ liệu trong một hàm | Bỏ sót paths xuyên nhiều hàm |
-| **Interprocedural analysis** | Theo call chain across methods | Tốn tài nguyên; khó với dynamic dispatch |
-| **Context-sensitive** | Phân biệt các context gọi | Chi phí phân tích tăng |
-| **Path-sensitive** | Xét một số conditions/branches | State space lớn, cần xấp xỉ |
-| **Whole-program analysis** | Phạm vi rộng hơn | Thiếu runtime code/reflection có thể vẫn bỏ sót |
-| **Incremental/diff scanning** | Feedback PR nhanh | Có thể bỏ sót cross-file/legacy issues |
-| **Bytecode analysis** | Quan sát mã sau compile | Mapping source và build profiles quan trọng |
+| **Pattern/regex** | Fast, easy to explain, finds banned APIs | Noisy, little context understanding |
+| **AST/syntax aware** | Understands code structure | May miss dynamic behavior |
+| **Semantic/type-aware** | Understands symbols/types/method signatures | Depends on compilation/classpath |
+| **Intraprocedural data flow** | Tracks data within one function | Misses paths across multiple functions |
+| **Interprocedural analysis** | Tracks call chains across methods | Resource-intensive; hard with dynamic dispatch |
+| **Context-sensitive** | Distinguishes calling contexts | Analysis cost increases |
+| **Path-sensitive** | Considers certain conditions/branches | Large state space, requires approximations |
+| **Whole-program analysis** | Broader coverage | Missing runtime code/reflection can still miss paths |
+| **Incremental/diff scanning** | Fast PR feedback | May miss cross-file/legacy issues |
+| **Bytecode analysis** | Inspects post-compile code | Source mapping and build profiles matter |
 
-Không có lựa chọn “càng sâu càng luôn tốt” cho mọi tổ chức. Cần cân bằng **risk, performance, scan latency, alert quality, language/framework support và khả năng triage**.
+There is no “deeper is always better” option for every organization. One must balance **risk, performance, scan latency, alert quality, language/framework support, and triage capacity**.
 
-### 8.1. Soundness và completeness trong thực hành
+### 8.1. Soundness and Completeness in Practice
 
-Trong lý thuyết phân tích, muốn tránh bỏ sót mọi hành vi cần mô hình rất thận trọng, có thể sinh nhiều cảnh báo không thật. Công cụ thực tế thường dùng approximations để hoàn thành trong thời gian phù hợp. Vì vậy người đánh giá cần hiểu **false positives, false negatives và model limitations**, thay vì mong một scanner vừa báo không nhầm vừa không bao giờ bỏ sót.
+In analysis theory, avoiding missing any behavior requires a very conservative model, which can produce many false alerts. Practical tools use approximations to finish within a reasonable time. Therefore, assessors must understand **false positives, false negatives, and model limitations**, rather than expecting a scanner that neither errs nor misses anything.
 
-## 9. SAST thường tìm loại điểm yếu nào?
+## 9. What Weakness Categories Does SAST Commonly Find?
 
-Khả năng thực tế phụ thuộc ruleset, ngôn ngữ và mô hình framework.
+Actual capability depends on ruleset, language, and framework models.
 
-| Nhóm điểm yếu | Pattern SAST có thể phát hiện | Điều cần kiểm chứng thêm |
+| Weakness category | Pattern SAST can detect | Additional verification needed |
 | --- | --- | --- |
-| SQL injection | Untrusted input tới dynamic SQL sink | Query thật, bindings, DB privilege |
-| Command injection | Input ảnh hưởng shell/process command | Execution mode, arguments, environment |
-| Path traversal | User path tới file access ngoài root | Canonical path, symlinks, filesystem permissions |
-| XSS | Dữ liệu chưa encode tới HTML/template sink | Output context, browser behavior, sanitization |
-| SSRF | Untrusted URL vào HTTP client | Redirects, DNS/IP, egress policies |
-| Unsafe deserialization | Dữ liệu không tin cậy vào risky deserializer | Library config, allowed classes, reachability |
-| Crypto misuse | Thuật toán/mode/key handling patterns không phù hợp | Threat model, data classification, crypto review |
-| Hardcoded credentials | Secret-like literal hoặc credential API | Có phải secret thật, đã lộ chưa, rotate/revoke |
-| Sensitive logging | Token/password/PII vào logger | Runtime format, redaction, access/retention |
-| Insecure random | PRNG dùng cho security-sensitive token | Real use case, entropy/security guarantees |
+| SQL injection | Untrusted input reaching dynamic SQL sink | Actual query, bindings, DB privileges |
+| Command injection | Input affecting shell/process command | Execution mode, arguments, environment |
+| Path traversal | User path reaching file access outside root | Canonical path, symlinks, filesystem permissions |
+| XSS | Unencoded data reaching HTML/template sink | Output context, browser behavior, sanitization |
+| SSRF | Untrusted URL entering HTTP client | Redirects, DNS/IP, egress policies |
+| Unsafe deserialization | Untrusted data entering risky deserializer | Library config, allowed classes, reachability |
+| Crypto misuse | Inappropriate algorithm/mode/key handling patterns | Threat model, data classification, crypto review |
+| Hardcoded credentials | Secret-like literal or credential API | Whether it is a real secret, already exposed, rotate/revoke |
+| Sensitive logging | Token/password/PII passed to logger | Runtime format, redaction, access/retention |
+| Insecure random | PRNG used for security-sensitive token | Real use case, entropy/security guarantees |
 | TLS misuse | Disabled hostname/certificate verification | Client config, deployed transport |
-| File upload | Filename/path/content controls yếu | Storage policy, parser isolation, AV/size checks |
-| Resource leaks | Unclosed resources ở sensitive paths | Runtime impact/DoS relevance |
-| XML parsing | Unsafe parser config dẫn tới XXE | Specific library/version/config |
-| Authentication misuse | Một số insecure API/routing patterns | Identity protocol/policy và bypass |
-| Authorization omission | Một số missing-guard/framework patterns | Object/tenant/business semantics |
+| File upload | Weak filename/path/content controls | Storage policy, parser isolation, AV/size checks |
+| Resource leaks | Unclosed resources on sensitive paths | Runtime impact/DoS relevance |
+| XML parsing | Unsafe parser config leading to XXE | Specific library/version/config |
+| Authentication misuse | Certain insecure API/routing patterns | Identity protocol/policy and bypass |
+| Authorization omission | Certain missing-guard/framework patterns | Object/tenant/business semantics |
 
-### 9.1. Một rule không định nghĩa hoàn toàn một vulnerability
+### 9.1. A Single Rule Does Not Completely Define a Vulnerability
 
-Tool báo “weak cryptography” vì thấy algorithm tên cũ. Cần đánh giá **algorithms được dùng cho mục đích gì**, policy của tổ chức, dữ liệu bảo vệ và cách key được quản lý. Ngược lại, có thể code dùng approved library nhưng triển khai sai nonce, key lifecycle hoặc authenticated data semantics mà rule không thấy.
+A tool flags “weak cryptography” because it sees an old algorithm name. One must evaluate **what purpose the algorithms serve**, organizational policy, protected data, and how keys are managed. Conversely, code may use an approved library yet misimplement nonces, key lifecycle, or authenticated data semantics in ways the rule does not see.
 
-### 9.2. SAST có thể kiểm tra configurations nhưng không thay runtime verification
+### 9.2. SAST Can Check Configurations but Does Not Replace Runtime Verification
 
-Một rule có thể tìm `permitAll()` trong Spring Security config, debug flag, risky XML settings hoặc secrets trong source; điều đó không chứng minh config/policy đang được deploy ở production. Design/implementation evidence khác operating evidence.
+A rule can find `permitAll()` in Spring Security config, a debug flag, risky XML settings, or secrets in source; that does not prove what config/policy is deployed in production. Design/implementation evidence differs from operating evidence.
 
-## 10. Những lỗi SAST khó hoặc không thể chứng minh đầy đủ
+## 10. Flaws SAST Struggles or Fails to Prove Adequately
 
-Một số nhóm vấn đề:
+Several categories of issues:
 
-- **BOLA/IDOR:** user đã authenticated nhưng truy cập resource tenant khác.
-- **Business authorization:** người tạo transfer tự phê duyệt; khách hàng được phép hủy giao dịch của người khác.
-- **State machine:** một transfer đã CANCELLED vẫn được execute.
-- **Logic giá/discount/quota:** rule nghiệp vụ phức tạp bị bypass.
-- **Race/TOCTOU:** concurrent requests phá invariant.
-- **Cross-service confused deputy:** worker dùng service account rộng làm thay client ít quyền.
-- **Architecture-level trust error:** gateway tin token sai audience hoặc service tin mạng nội bộ.
-- **Deployment drift:** source đúng nhưng config/policy runtime khác.
-- **Supply-chain behavior:** package bị compromise dù source ứng dụng không có pattern lỗi.
-- **Misconfiguration bên ngoài repo:** cloud IAM, storage ACL, cluster admission, network policy.
-- **Vulnerability trong runtime/native dependency** mà source scan không thể thấy.
-- **Bugs trong reflection/generated code/dynamic loading** chưa có model.
+- **BOLA/IDOR:** an authenticated user accesses another tenant's resource.
+- **Business authorization:** a transfer creator self-approves; a customer is allowed to cancel someone else's transaction.
+- **State machine:** a CANCELLED transfer can still be executed.
+- **Pricing/discount/quota logic:** complex business rules are bypassed.
+- **Race/TOCTOU:** concurrent requests violate an invariant.
+- **Cross-service confused deputy:** a worker using a broad service account acts on behalf of a low-privilege client.
+- **Architecture-level trust error:** a gateway trusts a token with the wrong audience or a service trusts the internal network.
+- **Deployment drift:** source is right, but runtime config/policy differs.
+- **Supply-chain behavior:** a compromised package exists even when application source has no buggy patterns.
+- **Misconfiguration outside the repo:** cloud IAM, storage ACLs, cluster admission, network policies.
+- **Vulnerabilities in runtime/native dependencies** that source scanning cannot see.
+- **Bugs in reflection/generated code/dynamic loading** lacking models.
 
-### 10.1. Ví dụ BOLA trong Spring Boot
+### 10.1. BOLA Example in Spring Boot
 
 ```java
 @GetMapping("/reports/{id}")
@@ -375,101 +375,101 @@ ReportDto getReport(@PathVariable UUID id) {
 }
 ```
 
-Method có role check, vì vậy một SAST rule tìm “thiếu annotation” có thể không báo. Nhưng `findById` không có tenant/owner predicate. **User tenant B có cùng `REPORT_VIEW` có thể cố đọc report tenant A** nếu ID biết được và không có control khác.
+The method has a role check, so a SAST rule looking for “missing annotation” might not alert. However, `findById` lacks a tenant/owner predicate. **A user in tenant B with the same `REPORT_VIEW` authority could attempt to read tenant A's report** if the ID is known and no other control exists.
 
-SAST có custom rule hay data-flow model phù hợp *có thể* hỗ trợ phát hiện, nhưng vẫn cần **domain threat model, code review và negative integration test với resource có thật ngoài scope** để chứng minh.
+SAST with appropriate custom rules or data-flow models *may* assist detection, but a **domain threat model, code review, and negative integration tests with real out-of-scope resources** are still needed to prove enforcement.
 
-### 10.2. API an toàn không được kết luận từ “zero findings”
+### 10.2. Secure APIs Cannot Be Concluded from “Zero Findings”
 
-Không phát hiện vấn đề trong một scan không chứng minh **mọi code path, mọi input, mọi environment hoặc mọi tenant** đều an toàn. Cần nêu công cụ không phân tích phần nào, scan errors, partial compilation, disabled rules và các yêu cầu ngoài SAST.
+Finding no issues in a scan does not prove **every code path, every input, every environment, or every tenant** is secure. One must state which parts the tool did not analyze, scan errors, partial compilation, disabled rules, and requirements outside SAST.
 
-## 11. SAST và SCA: hai loại kiểm tra khác nhau
+## 11. SAST and SCA: Two Different Types of Checks
 
-**SAST** tập trung vào cách code được viết và sử dụng các API/data flow; **SCA (Software Composition Analysis)** tập trung vào components/dependencies và các risks đã được biết/ghi nhận, thường thông qua package/version/SBOM mapping.
+**SAST** focuses on how code is written and uses APIs/data flows; **SCA (Software Composition Analysis)** focuses on components/dependencies and known/recorded risks, typically via package/version/SBOM mapping.
 
-Ví dụ:
+Examples:
 
-- Source của bạn nối `name` vào SQL query: SAST có thể báo SQL injection.
-- Dependency JSON library có advisory về parser: SCA có thể báo version bị ảnh hưởng.
-- Code gọi risky API của dependency trong conditions xác định: SAST/reachability-enhanced tools có thể hỗ trợ xác định đường sử dụng, nhưng không phải mọi SAST/SCA đều tự phân tích được.
-- Developer tự viết insecure authorization: SCA có thể hoàn toàn không báo vì không phải vulnerability thuộc package đã có advisory.
+- Your source concatenates `name` into a SQL query: SAST may report SQL injection.
+- A JSON library dependency has a parser advisory: SCA may report the affected version.
+- Code calls a risky dependency API under specific conditions: SAST/reachability-enhanced tools can help identify usage paths, though not every SAST/SCA tool can analyze this automatically.
+- A developer writes insecure custom authorization: SCA may report nothing because it is not a package vulnerability with an advisory.
 
-### 11.1. Bảng so sánh SAST và các kỹ thuật khác
+### 11.1. Comparison Table of SAST and Other Techniques
 
-| Kỹ thuật | Đối tượng | Thế mạnh | Giới hạn |
+| Technique | Target | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **SAST** | Source/bytecode/config tĩnh | Chỉ ra code location và flow | Không chứng minh runtime/exploitation |
-| **SCA** | Dependency/package/SBOM | Biết advisory/affected versions | Không chứng minh actual exposure/behavior |
-| **Secret scanning** | Patterns/credentials trong source/history/artifacts | Tìm secret-like material | Có thể miss transformed/temporary secrets |
-| **DAST** | HTTP/API/app đang chạy | Quan sát response và runtime behavior | Cần deployment, test data, path coverage |
-| **IAST** | Runtime app với instrumentation | Kết hợp execution context và code insight | Chỉ thấy những paths được exercise |
-| **Fuzzing** | Parser/API/stateful interfaces | Tìm unexpected crashes/invariants | Phụ thuộc harness, oracle, corpus |
-| **Manual code review** | Diff + domain/architecture context | Phát hiện business-logic, trust errors | Phụ thuộc reviewer và scope |
-| **Threat modeling** | System/data flows/actors | Nêu attack paths trước khi code | Không xác nhận implementation |
-| **IaC/cloud scanning** | Terraform/K8s/cloud policies | Phát hiện misconfig patterns | Không chứng minh runtime policy luôn đúng |
-| **Penetration testing** | System/path theo phạm vi | Kiểm tra exploit chains cụ thể | Theo thời gian/phạm vi hữu hạn |
-| **Audit/assurance** | Control design/operation/evidence | Kết luận có điều kiện và residual risk | Không tự sinh coverage kỹ thuật |
+| **SAST** | Static source/bytecode/config | Points to code location and flow | Does not prove runtime/exploitation |
+| **SCA** | Dependencies/packages/SBOM | Identifies advisories/affected versions | Does not prove actual exposure/behavior |
+| **Secret scanning** | Patterns/credentials in source/history/artifacts | Finds secret-like material | May miss transformed/temporary secrets |
+| **DAST** | Running HTTP/API/app | Observes responses and runtime behavior | Requires deployment, test data, path coverage |
+| **IAST** | Runtime app with instrumentation | Combines execution context and code insight | Only sees exercised paths |
+| **Fuzzing** | Parsers/APIs/stateful interfaces | Finds unexpected crashes/invariants | Depends on harness, oracle, corpus |
+| **Manual code review** | Diff + domain/architecture context | Detects business-logic, trust errors | Depends on reviewer and scope |
+| **Threat modeling** | System/data flows/actors | Identifies attack paths before coding | Does not verify implementation |
+| **IaC/cloud scanning** | Terraform/K8s/cloud policies | Detects misconfig patterns | Does not prove runtime policy is always right |
+| **Penetration testing** | Scoped system/paths | Tests specific exploit chains | Bounded by time/scope |
+| **Audit/assurance** | Control design/operation/evidence | Conditional conclusions and residual risk | Does not generate technical coverage by itself |
 
-### 11.2. Đừng cộng số tool pass thành kết luận an toàn
+### 11.2. Do Not Add Up Passing Tools into a Security Conclusion
 
-SAST pass + SCA pass + DAST pass là **nhiều nguồn thông tin** nhưng có thể cùng bỏ sót một tenant authorization flaw hoặc dependency động. Các kết quả chỉ hỗ trợ claims tương ứng với **coverage, assumptions, test cases, target build và configuration**.
+SAST pass + SCA pass + DAST pass are **multiple sources of information**, yet all could still miss a tenant authorization flaw or a dynamic dependency. Results only support claims corresponding to **coverage, assumptions, test cases, target build, and configuration**.
 
-## 12. CWE, CVE, CVSS và tên finding
+## 12. CWE, CVE, CVSS, and Finding Names
 
-- **CWE:** phân loại weakness, ví dụ SQL injection/authorization-related weakness; hỗ trợ nhóm pattern/triage.
-- **CVE:** mã định danh của vulnerability được ghi nhận trong một sản phẩm/phiên bản; không phải mọi SAST finding đều có CVE.
-- **CVSS:** hệ thống chấm mức nghiêm trọng theo tiêu chí cụ thể; không tự đo mức rủi ro nghiệp vụ.
-- **Finding ID:** định danh riêng do SAST hoặc issue tracker đặt, thường chứa rule ID, path/line hoặc fingerprint.
-- **Priority:** quyết định thứ tự xử lý theo impact, exposure, reachability và deadline.
-- **Severity:** mức độ nghiêm trọng của vấn đề theo framework/scoring policy.
+- **CWE:** weakness classification, such as SQL injection/authorization-related weakness; supports pattern grouping and triage.
+- **CVE:** identifier for a recorded vulnerability in a product/version; not every SAST finding has a CVE.
+- **CVSS:** severity scoring system based on specific criteria; does not automatically measure business risk.
+- **Finding ID:** specific identifier assigned by SAST or an issue tracker, often containing rule ID, path/line, or fingerprint.
+- **Priority:** determines remediation order based on impact, exposure, reachability, and deadline.
+- **Severity:** issue seriousness according to a framework/scoring policy.
 
-### 12.1. Ví dụ
+### 12.1. Example
 
-SAST báo `SQL Injection / CWE family` tại `ReportRepository.java`. Đây có thể là **candidate weakness**; không cần có CVE mới được xử lý. Khi kết luận, xem attacker-controlled input có tới query thực sự không, dữ liệu/DB privileges, row/tenant constraints, exploit preconditions và khả năng khắc phục.
+SAST reports `SQL Injection / CWE family` in `ReportRepository.java`. This may be a **candidate weakness**; it does not need a CVE to be addressed. When concluding, examine whether attacker-controlled input actually reaches the query, data/DB privileges, row/tenant constraints, exploit preconditions, and remediation options.
 
-### 12.2. Không bịa severity chính xác
+### 12.2. Do Not Fabricate Exact Severity
 
-Cùng một rule có thể có impact khác nhau giữa public payment API và offline test utility. Dùng scanner severity như **điểm khởi đầu** chứ không là quyết định duy nhất; tài sản và risk owner cần tham gia khi rủi ro quan trọng.
+The same rule can have different impact between a public payment API and an offline test utility. Use scanner severity as a **starting point**, not the sole decision; asset and risk owners must participate when risk is significant.
 
-## 13. False Positive, False Negative và Unknown
+## 13. False Positive, False Negative, and Unknown
 
-**False positive (FP):** công cụ báo một vấn đề nhưng trong ngữ cảnh đã được xác minh, hành vi đó không xảy ra hoặc không tạo vulnerability tương ứng.
+**False positive (FP):** the tool reports an issue, but in the verified context, that behavior does not occur or does not create the corresponding vulnerability.
 
-**False negative (FN):** vấn đề thực tế tồn tại nhưng scanner không phát hiện.
+**False negative (FN):** an issue actually exists, but the scanner does not detect it.
 
-**True positive (TP):** finding đúng với weakness trong scope, sau verification phù hợp.
+**True positive (TP):** a finding matches a weakness in scope, after appropriate verification.
 
-**Unknown/Needs review:** chưa đủ dữ liệu để xác nhận hoặc phủ định finding.
+**Unknown/Needs review:** insufficient data to confirm or refute the finding.
 
-### 13.1. Một số nguyên nhân false positive
+### 13.1. Common Causes of False Positives
 
-- Tool không nhận ra validator/sanitizer tùy chỉnh.
-- Flow path không thể tới được vì một business guard nhưng scanner không model.
-- Input thực tế là constant/trusted value.
-- Code chỉ tồn tại trong test fixture không triển khai và không có risk tương tự.
-- Rule không hiểu semantics/framework version.
-- Đường reporting thiếu call context hoặc proxy logic.
+- The tool does not recognize a custom validator/sanitizer.
+- The flow path is unreachable due to a business guard the scanner does not model.
+- The input is actually a constant/trusted value.
+- The code exists only in a non-deployed test fixture with no similar risk.
+- The rule does not understand framework semantics/version.
+- Reporting paths lack call context or proxy logic.
 
-### 13.2. Một số nguyên nhân false negative
+### 13.2. Common Causes of False Negatives
 
-- Scanner không hỗ trợ ngôn ngữ/framework/construct.
-- Không phân tích toàn bộ modules/branches/generated code.
-- Thiếu classpath khiến interprocedural analysis bị cắt.
-- Dynamic reflection, runtime plugins hoặc native calls không được model.
-- Missing source/sink/sanitizer rule hoặc rule bị disable.
-- Scan timeout, error, sampling hoặc diff-only scope.
-- Vulnerability phụ thuộc runtime deployment/business state.
-- Custom code/pattern mới chưa có detection logic.
+- The scanner does not support the language/framework/construct.
+- Not all modules/branches/generated code were analyzed.
+- Missing classpath cuts off interprocedural analysis.
+- Dynamic reflection, runtime plugins, or native calls are not modeled.
+- Missing source/sink/sanitizer rule or disabled rule.
+- Scan timeout, error, sampling, or diff-only scope.
+- Vulnerability depends on runtime deployment/business state.
+- New custom code/pattern lacks detection logic.
 
-### 13.3. Cách hành xử khi chưa chắc
+### 13.3. How to Act When Uncertain
 
-Không tự đánh dấu `false positive` chỉ vì “developer nói không sao”. Cần lưu **rationale, evidence (code path, control, test), reviewer, thời điểm, scope và trigger mở lại**.
+Do not mark `false positive` solely because “the developer says it's fine.” Record **rationale, evidence (code path, control, test), reviewer, timestamp, scope, and reopen triggers**.
 
-Ngược lại, không tự coi một high-severity finding là sự cố đã bị khai thác nếu chưa có bằng chứng; nên phân biệt **potential weakness**, **confirmed vulnerability** và **confirmed exploitation**.
+Conversely, do not treat a high-severity finding as an exploited incident without evidence; distinguish **potential weakness**, **confirmed vulnerability**, and **confirmed exploitation**.
 
-## 14. Quality của công cụ: precision, recall và coverage
+## 14. Tool Quality: Precision, Recall, and Coverage
 
-Có thể đo detection quality bằng:
+Detection quality can be measured using:
 
 \[
 \text{Precision} = \frac{TP}{TP + FP}
@@ -479,22 +479,22 @@ Có thể đo detection quality bằng:
 \text{Recall} = \frac{TP}{TP + FN}
 \]
 
-Trong hệ thống thực tế, **FN thường không được biết đầy đủ** vì không có danh sách tất cả vulnerabilities thật. Vì vậy recall trên benchmark/historical sample không được trình bày như recall tổng quát cho production.
+In real systems, **FN is usually not fully known** because there is no complete list of all real vulnerabilities. Therefore, recall on a benchmark/historical sample must not be presented as general production recall.
 
-### 14.1. Đừng đo chất lượng bằng số finding
+### 14.1. Do Not Measure Quality by Finding Count
 
-- Tool báo ít finding có thể rất chính xác **hoặc** rule coverage yếu.
-- Tool báo nhiều finding có thể tìm nhiều issues **hoặc** tạo triage fatigue.
-- “Zero critical” có thể vì rule critical bị disabled, source chưa được scan, hoặc CI bỏ qua scanner exit code.
-- “Nhiều issues closed” có thể vì mass suppression không có rationale.
+- A tool reporting few findings may be very accurate **or** have weak rule coverage.
+- A tool reporting many findings may find many issues **or** create triage fatigue.
+- “Zero critical” may be due to disabled critical rules, unscanned source, or CI ignoring the scanner exit code.
+- “Many issues closed” may be due to mass suppression without rationale.
 
-Nên xem **supported languages, rule coverage, true-positive yield, false-positive rate trên reviewed samples, scan completeness, developer latency và escaped defects**.
+Look at **supported languages, rule coverage, true-positive yield, false-positive rate on reviewed samples, scan completeness, developer latency, and escaped defects**.
 
-### 14.2. Benchmark có giới hạn
+### 14.2. Benchmarks Have Limitations
 
-Synthetic benchmarks giúp so sánh tool trên các vulnerability patterns đã biết. Nhưng kết quả có thể không phản ánh code Java với reflection, dependency injection, generated routes, real tenant workflows hoặc runtime configuration. Tool selection nên có **pilot trên code thực**, kết hợp review findings theo rủi ro.
+Synthetic benchmarks help compare tools on known vulnerability patterns. However, results may not reflect Java code with reflection, dependency injection, generated routes, real tenant workflows, or runtime configuration. Tool selection should include a **pilot on real code**, combined with risk-based finding review.
 
-## 15. SAST trong SDLC: chạy khi nào?
+## 15. SAST in the SDLC: When to Run?
 
 ```mermaid
 flowchart LR
@@ -510,242 +510,242 @@ flowchart LR
     ASS -. "Lessons learned" .-> REQ
 ```
 
-### 15.1. Local/IDE scan
+### 15.1. Local/IDE Scan
 
-Ưu điểm: phản hồi sớm, developer sửa khi context còn mới. Giới hạn: config và ruleset local có thể khác CI; local result không tự là bằng chứng gate đã enforce.
+Strength: early feedback, developers fix while context is fresh. Limitation: local config and ruleset may differ from CI; local results do not automatically serve as evidence of an enforced gate.
 
-### 15.2. Pull request scan
+### 15.2. Pull Request Scan
 
-Ưu điểm: tập trung finding mới, feedback nhanh, hỗ trợ branch protection. Giới hạn:
+Strength: focuses on new findings, fast feedback, supports branch protection. Limitations:
 
-- Diff scan có thể bỏ sót thay đổi context ngoài diff.
-- Scanner có thể cần full repository để theo data flow.
-- Scan chỉ một file mới không kiểm tra logic trong module khác.
-- Nếu PR thêm suppressions hoặc sửa config, có thể lách gate nếu không bảo vệ ruleset.
-- Kết quả phải gắn đúng commit SHA; approval cũ không áp dụng cho commit mới.
+- Diff scans may miss context changes outside the diff.
+- The scanner may need the full repository to trace data flow.
+- Scanning only one new file does not check logic in another module.
+- If a PR adds suppressions or edits config, it could bypass the gate if the ruleset is not protected.
+- Results must bind to the exact commit SHA; old approvals do not apply to new commits.
 
-### 15.3. Full scan định kỳ hoặc trước release
+### 15.3. Periodic or Pre-Release Full Scan
 
-Bổ sung phát hiện ở code legacy, ruleset updates, dependency/framework models mới và scan phạm vi rộng. Cần policy về scan latency, compute resources, triage backlog và SLA theo risk.
+Supplements detection in legacy code, ruleset updates, new dependency/framework models, and broad-scope scanning. Requires policies on scan latency, compute resources, triage backlog, and risk-based SLAs.
 
-### 15.4. Sau release
+### 15.4. Post-Release
 
-SAST của source không chứng minh code được deploy. Nên có **source-to-build-to-deployed artifact mapping**, runtime configuration tests và vulnerability/incident feedback. SAST finding mới trong source có thể cần truy xét versions/artifacts đã phát hành, không chỉ sửa main branch.
+SAST on source does not prove which code is deployed. There should be **source-to-build-to-deployed artifact mapping**, runtime configuration tests, and vulnerability/incident feedback. A new SAST finding in source may require examining already-released versions/artifacts, not just fixing the main branch.
 
-## 16. Baseline: phân biệt nợ bảo mật cũ và lỗi mới
+## 16. Baseline: Distinguishing Legacy Security Debt from New Flaws
 
-Ở một codebase lớn, bật SAST lần đầu có thể xuất hiện nhiều findings lịch sử. Nếu chặn tất cả ngay lập tức, release bị tắc hoặc team tắt scanner. **Baseline** có thể được sử dụng có điều kiện:
+In a large codebase, enabling SAST for the first time can surface many historical findings. Blocking everything immediately stalls releases or causes teams to turn off the scanner. A **baseline** can be used conditionally:
 
-- Ghi nhận findings tại thời điểm mở đầu, owners và risk class.
-- Áp dụng gate nghiêm hơn với **newly introduced** issues.
-- Lập kế hoạch xử lý những legacy findings high-risk.
-- Không coi baseline là accepted risk vô thời hạn.
-- Kiểm soát cách tính fingerprint khi file được move/refactor.
-- Re-evaluate khi ruleset cập nhật hoặc threat exposure đổi.
-- Không để developer tùy ý đẩy finding mới vào baseline mà thiếu review.
-- Theo dõi backlog, reopen và due dates.
+- Record findings at the starting point, along with owners and risk classes.
+- Apply stricter gates to **newly introduced** issues.
+- Plan remediation for high-risk legacy findings.
+- Do not treat the baseline as indefinite accepted risk.
+- Control how fingerprints are computed when files move/refactor.
+- Re-evaluate when rulesets update or threat exposure changes.
+- Prevent developers from arbitrarily pushing new findings into the baseline without review.
+- Track backlog, reopens, and due dates.
 
-### 16.1. Baseline không phải whitelist mọi thứ cũ
+### 16.1. Baseline Is Not a Whitelist for Everything Old
 
-Một flaw high-impact đang reachable/public vẫn có thể cần escalation/hotfix dù có từ trước. Risk owners cần quyền ưu tiên vượt chính sách “new code only”.
+A reachable/public high-impact flaw may still need escalation/hotfix even if pre-existing. Risk owners need authority to override a “new code only” policy.
 
-### 16.2. Kết luận report phải phân biệt
+### 16.2. Report Conclusions Must Distinguish
 
-- Total findings hiện tại.
-- New findings từ baseline.
+- Current total findings.
+- New findings since baseline.
 - Existing open findings.
-- False positives đã được xác minh.
-- Suppressed findings theo policy.
-- Findings đã remediated/retested.
+- Verified false positives.
+- Policy-governed suppressed findings.
+- Remediated/retested findings.
 - Unknown/unscanned code.
 
-Chỉ nói “0 new vulnerabilities” có thể gây hiểu lầm nếu còn 50 historical high-risk findings.
+Saying only “0 new vulnerabilities” can be misleading if 50 historical high-risk findings remain.
 
-## 17. Quy trình triage một SAST finding
+## 17. Triage Process for a SAST Finding
 
-**Triage** là việc xác minh và ra quyết định xử lý một candidate finding theo ngữ cảnh rủi ro thực tế. Không nên yêu cầu developer “fix mọi warning” mà không phân loại, cũng không nên để mọi finding tự động thành false positive.
+**Triage** is the process of verifying and deciding how to handle a candidate finding in actual risk context. One should neither demand developers “fix every warning” without classification nor let every finding automatically become a false positive.
 
-### 17.1. Những thông tin cần thu
+### 17.1. Information to Gather
 
-| Thông tin | Câu hỏi |
+| Information | Question |
 | --- | --- |
-| Finding ID / rule ID | Công cụ phát hiện mẫu nào, dưới phiên bản ruleset nào? |
-| Source revision | Code bị báo có thuộc đúng commit/build hiện tại? |
-| File/line/flow | Đường từ input đến sink được chỉ ra ra sao? |
-| Entry point | Public API, internal workload, CLI, test hoặc dead code? |
-| Attacker control | Đầu vào có thật sự do chủ thể không đáng tin kiểm soát? |
-| Existing guard | Có validation, parameterization, authorization hoặc sandbox đã được kiểm chứng? |
-| Impact | Dữ liệu, privileges và business processes nào có thể bị tác động? |
-| Exposure/reachability | Code path có thể chạy ở deployment hiện tại không? |
-| Verification | Code review, unit/integration test hay safe reproduction nào hỗ trợ? |
+| Finding ID / rule ID | Which pattern did the tool detect, under which ruleset version? |
+| Source revision | Does the reported code belong to the current commit/build? |
+| File/line/flow | How is the path from input to sink indicated? |
+| Entry point | Public API, internal workload, CLI, test, or dead code? |
+| Attacker control | Is the input truly controlled by an untrusted actor? |
+| Existing guard | Is there verified validation, parameterization, authorization, or sandboxing? |
+| Impact | What data, privileges, and business processes could be affected? |
+| Exposure/reachability | Can the code path run in the current deployment? |
+| Verification | What code review, unit/integration test, or safe reproduction supports it? |
 | Decision | Confirmed, false positive, accepted risk, unknown, remediation required? |
-| Owner/deadline | Ai sửa hoặc chấp nhận residual risk? |
-| Evidence | Comment/code snippet đã redact, test results, config và reviewer? |
+| Owner/deadline | Who fixes or accepts residual risk? |
+| Evidence | Redacted comments/code snippets, test results, config, and reviewer? |
 
-### 17.2. Một quy trình triage thực tế
+### 17.2. A Practical Triage Workflow
 
-1. **Xác minh scan integrity:** đúng repository, branch, commit SHA, ruleset, tool configuration.
-2. **Mở finding path:** xem source, propagation và sink.
-3. **Xem context:** code có thực sự reachable từ entry point, với dữ liệu chưa tin cậy?
-4. **Xác định controls:** validation/sanitization, parameter binding, framework security, network/data constraints.
-5. **Đánh giá impact:** data classification, tenant exposure, privilege của process, environment.
-6. **Đưa ra disposition:** confirmed/false-positive/unknown/risk exception.
-7. **Sửa root cause** hoặc đưa ra quyết định hợp lệ về mitigation/exception.
-8. **Verify:** chạy lại SAST và kiểm thử kỹ thuật liên quan.
-9. **Lưu evidence:** source revision, code diff, tests, reviewer, status.
-10. **Reassess:** khi đổi dependency/framework, deployment, attacker exposure hoặc ruleset.
+1. **Verify scan integrity:** correct repository, branch, commit SHA, ruleset, tool configuration.
+2. **Open the finding path:** inspect source, propagation, and sink.
+3. **Inspect context:** is the code actually reachable from an entry point, with untrusted data?
+4. **Identify controls:** validation/sanitization, parameter binding, framework security, network/data constraints.
+5. **Assess impact:** data classification, tenant exposure, process privileges, environment.
+6. **Make a disposition:** confirmed/false-positive/unknown/risk exception.
+7. **Fix root cause** or issue a valid mitigation/exception decision.
+8. **Verify:** re-run SAST and relevant technical tests.
+9. **Store evidence:** source revision, code diff, tests, reviewer, status.
+10. **Reassess:** when dependencies/frameworks, deployment, attacker exposure, or ruleset change.
 
-### 17.3. Finding path chưa phải exploitation path
+### 17.3. A Finding Path Is Not Yet an Exploitation Path
 
-Một scanner cho thấy đường luồng dữ liệu là bằng chứng về **code/data-flow model**. Attacker có thể vẫn thiếu điều kiện khai thác do ACL, preconditions, feature flags hoặc network. Ngược lại, “chưa chứng minh khai thác” không đủ để bỏ qua finding khi impact cao và evidence vẫn thiếu.
+A scanner showing a data-flow path is evidence of a **code/data-flow model**. An attacker may still lack exploitation conditions due to ACLs, preconditions, feature flags, or network controls. Conversely, “not yet proven exploitable” is not enough to ignore a finding when impact is high and evidence is missing.
 
-### 17.4. Mẫu triage note tốt
+### 17.4. Example of a Good Triage Note
 
-> **SAST-FIND-014 — Confirmed SQL injection candidate:** Input `name` từ endpoint `GET /users/search` được nối vào câu SQL tại repository, với request từ người dùng bên ngoài. Không có parameter binding trên flow được review. Đề xuất thay bằng prepared statement/JdbcTemplate bind parameters, bổ sung negative tests và rà soát các paths query tương tự. Owner: API team. Retest cần đúng commit đã sửa và runtime artifact.
+> **SAST-FIND-014 — Confirmed SQL injection candidate:** Input `name` from endpoint `GET /users/search` is concatenated into a SQL statement in the repository, with requests from external users. No parameter binding exists on the reviewed flow. Recommended replacing with prepared statement/JdbcTemplate bound parameters, adding negative tests, and reviewing similar query paths. Owner: API team. Retest requires the exact fixed commit and runtime artifact.
 
-Cần tránh kết luận “đã khai thác” nếu mới có code evidence.
+Avoid concluding “exploited” when only code evidence exists.
 
-## 18. Remediation: sửa nguyên nhân, không chỉ làm scanner im lặng
+## 18. Remediation: Fixing the Root Cause, Not Just Silencing the Scanner
 
-Một SAST finding có thể hết sau khi đổi vài ký tự nhưng weakness vẫn tồn tại ở đường khác. Vì vậy phải phân biệt:
+A SAST finding may disappear after changing a few characters while the weakness remains on another path. Therefore, distinguish:
 
-- **Fix implementation:** thay code hoặc config.
-- **Test fix:** chứng minh behavior/security invariant.
-- **Scope review:** xem functions/paths tương tự.
-- **Risk closure:** xác minh finding không còn trong build/deployment liên quan.
-- **Documentation:** ghi quyết định và giới hạn.
+- **Fix implementation:** change code or config.
+- **Test fix:** prove behavior/security invariant.
+- **Scope review:** examine similar functions/paths.
+- **Risk closure:** verify the finding is absent in the relevant build/deployment.
+- **Documentation:** record decisions and limitations.
 
-### 18.1. Ví dụ sửa SQL injection
+### 18.1. Example: Fixing SQL Injection
 
-Bản sửa dùng **parameterized query** mạnh hơn escaping chuỗi thủ công. Nhưng phải kiểm tra cả:
+A fix using **parameterized queries** is stronger than manual string escaping. Also check:
 
-- Dynamic ORDER BY, table/column identifier (allowlist).
-- Query builder khác trong cùng module.
-- Bulk/search/export paths dùng cùng helper.
-- Tenant/owner predicate không bị thiếu.
-- Result DTO chỉ trả fields được phép.
-- Prepared statement parameterization thật trên driver đang dùng.
+- Dynamic ORDER BY, table/column identifiers (allowlist).
+- Other query builders in the same module.
+- Bulk/search/export paths using the same helper.
+- Tenant/owner predicates are not missing.
+- Result DTO returns only permitted fields.
+- Real prepared statement parameterization on the driver in use.
 
-### 18.2. Ví dụ sửa path traversal
+### 18.2. Example: Fixing Path Traversal
 
-Nếu SAST báo `filePath = base + request.filename` rồi `Files.readAllBytes`, cần:
+If SAST reports `filePath = base + request.filename` followed by `Files.readAllBytes`, one must:
 
-1. Xác định allowed root/namespace.
-2. Canonicalize/resolution đúng API/platform.
-3. Kiểm tra result vẫn nằm trong allowed root.
-4. Xem symlink, race, filesystem permission và file type.
-5. Test filenames không hợp lệ, path normalization, encoded forms.
-6. Không để người gọi đọc file từ tenant khác dù path nằm trong allowed root.
+1. Define the allowed root/namespace.
+2. Canonicalize/resolve using proper API/platform semantics.
+3. Verify the result remains within the allowed root.
+4. Check symlinks, races, filesystem permissions, and file types.
+5. Test invalid filenames, path normalization, encoded forms.
+6. Prevent callers from reading files from another tenant even if the path lies within the allowed root.
 
-Chỉ dùng `filename.replace("../", "")` có thể không giải quyết path traversal đầy đủ.
+Using only `filename.replace("../", "")` may not fully resolve path traversal.
 
-### 18.3. Ví dụ sửa SSRF
+### 18.3. Example: Fixing SSRF
 
-Đối với API fetch URL, cần xem:
+For an API that fetches URLs, review:
 
-- Ai được phép yêu cầu outbound fetch, với purpose gì?
-- URL allowlist theo protocol/host/port và DNS/IP.
-- Redirect policy và resolution/re-resolution behavior.
-- Destination tới private/loopback/link-local/cloud metadata.
+- Who is allowed to request outbound fetches, and for what purpose?
+- URL allowlist by protocol/host/port and DNS/IP.
+- Redirect policy and resolution/re-resolution behavior.
+- Destinations to private/loopback/link-local/cloud metadata addresses.
 - Network-level egress restrictions.
-- Credential leakage qua headers/redirects.
-- Logging/monitoring và timeout/size limits.
+- Credential leakage via headers/redirects.
+- Logging/monitoring and timeout/size limits.
 
-Không cho rằng regex kiểm tra “bắt đầu bằng https” là mitigation đầy đủ.
+Do not assume a regex checking “starts with https” is sufficient mitigation.
 
-### 18.4. Finding được đóng khi nào?
+### 18.4. When Is a Finding Closed?
 
-Tối thiểu cần:
+At minimum, this requires:
 
-- Code/config change được review.
-- SAST re-scan theo đúng rule và commit.
-- Security-specific test hoặc giải trình phương pháp xác minh.
-- Không có alternate vulnerable path tương tự trong scope.
-- Runtime deployment status rõ khi finding liên quan production.
-- Evidence và residual risk có owner.
+- Reviewed code/config change.
+- SAST re-scan under the right rule and commit.
+- Security-specific test or justification of verification method.
+- No similar alternate vulnerable paths in scope.
+- Clear runtime deployment status when the finding affects production.
+- Evidence and residual risk with an owner.
 
-**SAST scan pass không thay thế test nghiệm thu security requirement**.
+**A SAST scan pass does not replace acceptance testing of security requirements.**
 
-## 19. Suppression và accepted risk: khác nhau nhưng đều cần quản trị
+## 19. Suppression and Accepted Risk: Different, Both Require Governance
 
-Có những findings được xác minh là không áp dụng, hoặc một fix phải trì hoãn. Hai trường hợp cần được tách:
+Some findings are verified as non-applicable, or a fix must be deferred. The two cases must be separated:
 
-- **False-positive suppression:** công cụ báo một pattern không tương ứng security weakness ở context đã xác nhận.
-- **Risk acceptance/exception:** weakness hoặc rủi ro tồn tại nhưng chủ thể có thẩm quyền chấp nhận có điều kiện, thời hạn và compensating controls.
+- **False-positive suppression:** the tool reports a pattern that does not correspond to a security weakness in the verified context.
+- **Risk acceptance/exception:** a weakness or risk exists, but an authorized owner accepts it conditionally, with a time bound and compensating controls.
 
-### 19.1. Yêu cầu quản trị suppression
+### 19.1. Suppression Governance Requirements
 
-Một suppression lý tưởng phải có:
+An ideal suppression should include:
 
 - Finding/rule/fingerprint ID.
-- Scope nhỏ nhất (file, line, symbol hoặc flow).
-- Lý do cụ thể được kiểm chứng.
-- Người review và ngày quyết định.
-- Evidence link hoặc testcase reference.
-- Expiry/re-review trigger khi phù hợp.
-- Audit history và kiểm tra khi rule/tool/version đổi.
+- Narrowest scope (file, line, symbol, or flow).
+- Specific verified reason.
+- Reviewer and decision date.
+- Evidence link or testcase reference.
+- Expiry/re-review trigger where appropriate.
+- Audit history and re-verification when rule/tool/version changes.
 
-Không suppression một nhóm file hoặc ruleset quá rộng chỉ để dashboard không đỏ.
+Do not suppress a broad group of files or ruleset just to keep the dashboard green.
 
-### 19.2. Ví dụ rationale
+### 19.2. Rationale Example
 
-> False positive: giá trị mà rule đánh dấu là attacker input thực tế được lấy từ enum server-side cố định sau identity validation, không thể do client điều khiển; đường code, test và reviewer reference được đính kèm. Re-review khi input source thay đổi.
+> False positive: the value flagged by the rule as attacker input is actually derived from a fixed server-side enum after identity validation and cannot be controlled by the client; code path, test, and reviewer reference are attached. Re-review when the input source changes.
 
-Rationale này có thể đúng hoặc sai tùy code thực tế; **phải có evidence**, không chỉ câu chữ.
+This rationale can be right or wrong depending on actual code; **there must be evidence**, not just words.
 
-### 19.3. Accepted risk có thời hạn
+### 19.3. Time-Bounded Accepted Risk
 
-> Đã xác nhận issue trên legacy admin workflow. Access giới hạn bởi dedicated network + JIT approval, có monitoring và plan thay thế. Risk owner chấp nhận đến ngày X; chưa được ghi “fixed”, và sẽ reassess khi exposure đổi hoặc exception hết hạn.
+> Confirmed issue on legacy admin workflow. Access is restricted by a dedicated network + JIT approval, with monitoring and a replacement plan. Risk owner accepts until date X; must not be marked “fixed,” and will be reassessed when exposure changes or the exception expires.
 
-Dùng `accepted` thay cho `false positive` để tránh làm mất visibility rủi ro thực.
+Use `accepted` instead of `false positive` to avoid hiding real risk visibility.
 
-### 19.4. Suppression as code
+### 19.4. Suppression as Code
 
-Inline suppress comments có thể thuận tiện nhưng dễ bị lạm dụng. Cần protected review cho suppressions, allowlist rules hoặc centralized exception registry. Scanner không nên tự cho phép PR thay required ruleset mà không có independent approval.
+Inline suppress comments can be convenient but are easily abused. Require protected reviews for suppressions, allowlist rules, or a centralized exception registry. A scanner should not allow a PR to alter required rulesets without independent approval.
 
-## 20. Cấu hình và cập nhật ruleset
+## 20. Configuring and Updating Rulesets
 
-Công cụ không tự biết security objectives của từng tổ chức. Ruleset nên được quản trị như một **security control configuration**:
+Tools do not automatically know each organization's security objectives. Rulesets should be governed like a **security control configuration**:
 
-- Chọn language/framework profiles phù hợp.
-- Bật rules cho các weakness liên quan threat model và data classes.
-- Tạo rule/model cho internal wrappers, validated input sources, sanitizers, domain-specific sinks.
-- Loại bỏ/baseline noisy rules có evidence thay vì tắt âm thầm.
-- Theo dõi tool engine version, rule pack version và analyzer mode.
-- Test chính ruleset bằng positive/negative fixtures.
-- Phê duyệt thay đổi ruleset và policy gates.
-- Lưu ngày triển khai, owner, backward compatibility và rollback.
-- Reassess findings khi cập nhật engine/rulesets vì kết quả có thể đổi dù source không đổi.
+- Select appropriate language/framework profiles.
+- Enable rules for weaknesses tied to the threat model and data classes.
+- Create rules/models for internal wrappers, validated input sources, sanitizers, domain-specific sinks.
+- Remove/baseline noisy rules with evidence rather than silencing them quietly.
+- Track tool engine version, rule pack version, and analyzer mode.
+- Test the ruleset itself with positive/negative fixtures.
+- Approve ruleset and policy gate changes.
+- Record deployment date, owner, backward compatibility, and rollback.
+- Reassess findings when updating engines/rulesets because results can change even if source does not.
 
-### 20.1. Custom rules giúp gì?
+### 20.1. How Do Custom Rules Help?
 
-Trong dự án Java, có thể xây custom rules để tìm:
+In a Java project, custom rules can be built to find:
 
-- Gọi custom SQL executor bằng string concat.
-- Dùng `RestTemplate`/HTTP client wrapper với URL do caller kiểm soát.
-- Bỏ `tenantId` khỏi một số repository/query patterns theo convention.
-- Logging một kiểu DTO chứa sensitive fields.
-- Dùng custom crypto helper đã bị deprecated.
-- Gọi raw `Runtime.exec` hoặc risky deserializer trong package được bảo vệ.
+- Calling a custom SQL executor with string concatenation.
+- Using `RestTemplate`/HTTP client wrapper with a caller-controlled URL.
+- Omitting `tenantId` from certain repository/query patterns by convention.
+- Logging a DTO type containing sensitive fields.
+- Using a deprecated custom crypto helper.
+- Calling raw `Runtime.exec` or a risky deserializer in a protected package.
 
-**Custom rule không tự chứng minh semantics** nếu chỉ kiểm tra method name/annotation. Chẳng hạn, repository có method `findByIdAndTenant` không có nghĩa mọi caller dùng đúng tenant đáng tin. Cần manual review và integration tests.
+**Custom rules do not automatically prove semantics** if they only check method names/annotations. For instance, a repository having `findByIdAndTenant` does not mean every caller passes a trusted tenant. Manual review and integration tests are required.
 
-### 20.2. Rule test nên có cả ví dụ an toàn
+### 20.2. Rule Tests Should Include Safe Examples
 
-Nếu rule bắt mọi method `query` là SQL injection, CI sẽ noisy. Nên có fixtures:
+If a rule flags every `query` method as SQL injection, CI will be noisy. Include fixtures for:
 
 - Vulnerable concatenated SQL → expected finding.
 - Parameterized SQL → expected no finding.
-- Untrusted URL passed to fetch helper → finding nếu model hỗ trợ.
-- URL hằng với approved host → không báo SSRF theo rule điều kiện.
-- Trusted sanitizer đúng context → không báo nếu đã model.
-- Bypassed sanitizer path → vẫn phải báo.
+- Untrusted URL passed to fetch helper → finding if model supports it.
+- Constant URL with approved host → no SSRF report under conditional rule.
+- Context-correct trusted sanitizer → no finding if modeled.
+- Bypassed sanitizer path → must still report.
 
-Không cần chạy exploit để kiểm tra rule; có thể kiểm tra detection behavior bằng synthetic code.
+No exploit needs to be run to test a rule; detection behavior can be verified using synthetic code.
 
-## 21. Tích hợp SAST vào CI/CD đúng cách
+## 21. Integrating SAST Properly into CI/CD
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ```mermaid
 flowchart TD
@@ -763,41 +763,41 @@ flowchart TD
     RELEASE --> VERIFY["Runtime security checks and evidence"]
 ```
 
-### 21.1. Những ranh giới cần bảo vệ
+### 21.1. Boundaries to Protect
 
-Một SAST scanner có thể được yêu cầu chạy source do PR kiểm soát. Nếu build preparation chạy Gradle plugins/test tasks của PR, môi trường scan có thể thực thi untrusted code.
+A SAST scanner may be asked to process PR-controlled source. If build preparation runs PR Gradle plugins/test tasks, the scan environment could execute untrusted code.
 
-Phải thiết kế:
+Design must enforce:
 
-- Low-trust PR runner không có production secrets.
-- Minimal CI token permissions và independent branch protection.
-- Không dùng PR source để điều khiển release signing/publishing.
-- Scanner config/ruleset không bị PR tự ý vô hiệu hóa.
-- Chỉ tin scan artifacts từ verified run/commit.
-- Safe artifact upload tránh leak proprietary code, tokens hoặc data.
-- Separate trusted promotion step nếu cần publish result.
-- Network egress và dependency resolution theo risk.
-- Job timeout/resources để tránh scan-induced denial of service.
+- Low-trust PR runners without production secrets.
+- Minimal CI token permissions and independent branch protection.
+- Not using PR source to control release signing/publishing.
+- Scanner config/ruleset cannot be arbitrarily disabled by a PR.
+- Only trust scan artifacts from a verified run/commit.
+- Safe artifact upload avoiding leaks of proprietary code, tokens, or data.
+- Separate trusted promotion step if results need to be published.
+- Network egress and dependency resolution aligned to risk.
+- Job timeouts/resources to prevent scan-induced denial of service.
 
-### 21.2. CI gate cần xem kết quả thật
+### 21.2. CI Gates Must Inspect Real Results
 
-Một workflow có step tên “SAST passed” nhưng scanner fail và script dùng `exit 0` có thể cho commit đi qua. Gate cần kiểm tra:
+A workflow with a step named “SAST passed” where the scanner fails and a script uses `exit 0` can let commits pass. The gate must verify:
 
-- Scanner process thực sự thành công, không timeout/partial.
-- Code coverage và rule set đúng policy.
-- Findings được parse theo format/version dự kiến.
-- Blocking findings chưa được approved exception thì chặn merge.
-- Kết quả scan gắn SHA của code được merge.
-- Branch rule không bị bypass ngoài audit.
-- Tool unavailability có **fail-safe/exception** được định nghĩa, không tự permit.
+- The scanner process actually succeeded, without timeout/partial execution.
+- Code coverage and ruleset match policy.
+- Findings are parsed in the expected format/version.
+- Unapproved blocking findings block merge.
+- Scan results bind to the SHA of the merged code.
+- Branch rules are not bypassed outside audit.
+- Tool unavailability has a defined **fail-safe/exception**, not automatic permission.
 
-### 21.3. Không gắn status “safe” khi scanner lỗi
+### 21.3. Never Mark Status “Safe” When the Scanner Fails
 
-Nếu scan infrastructure hỏng, kết quả phải được ghi là **scan failed/unknown**, khác với **scan completed/no blocking findings**. Tùy criticality có thể block merge hoặc cho exception có owner/time limit và hậu kiểm. Không làm giả một pass.
+If scan infrastructure breaks, the outcome must be recorded as **scan failed/unknown**, distinct from **scan completed/no blocking findings**. Depending on criticality, merge may be blocked or granted an exception with an owner/time limit and follow-up check. Do not fabricate a pass.
 
-## 22. Mẫu CI pipeline minh họa
+## 22. Illustrative CI Pipeline Sample
 
-Mẫu dưới là **pseudo-configuration**, không phải workflow có thể copy chạy ngay. Mọi action ref, scanner command và permission phải thay bằng cấu hình cụ thể, được review trước production.
+The sample below is a **pseudo-configuration**, not a copy-pasteable runnable workflow. All action refs, scanner commands, and permissions must be replaced with concrete, reviewed configurations before production.
 
 ```yaml
 name: security-static-analysis-example
@@ -839,65 +839,65 @@ jobs:
           echo "No effective gate in this training example"
 ```
 
-### 22.1. Vì sao ví dụ này chưa đủ production?
+### 22.1. Why Is This Example Not Production-Ready?
 
-- Scanner invocation và policy gate là placeholders; nó **không thực hiện quét**.
-- Hosted runner image `ubuntu-latest` có thể thay đổi; production cần quản trị phiên bản/nguồn theo mục tiêu.
-- Không có dependency resolution/compile isolation cho Java.
-- Không có reports, commit SHA binding, branch enforcement, exceptions.
-- Không có secure artifact upload và evidence retention.
-- Không có coverage error handling hoặc tool failure behavior.
+- Scanner invocation and policy gate are placeholders; it **performs no actual scan**.
+- Hosted runner image `ubuntu-latest` can change; production requires targeted version/source governance.
+- No dependency resolution/compilation isolation for Java.
+- No reports, commit SHA binding, branch enforcement, or exceptions.
+- No secure artifact upload and evidence retention.
+- No coverage error handling or tool failure behavior.
 
-**Không dùng config trên để chứng minh SAST control hoạt động.** Nó chỉ minh họa vị trí step và ranh giới trust.
+**Do not use the config above to prove a SAST control operates.** It only illustrates step placement and trust boundaries.
 
-### 22.2. Repo có Gradle multi-module
+### 22.2. Repositories with Multi-Module Gradle
 
-Cần đảm bảo scanner xử lý đúng:
+Ensure the scanner properly handles:
 
 - `settings.gradle`/module discovery.
-- Java source và generated code cần phân tích.
-- `runtimeClasspath` hoặc `compileClasspath` khi analyzer yêu cầu.
+- Java source and generated code requiring analysis.
+- `runtimeClasspath` or `compileClasspath` when required by the analyzer.
 - Profiles, Spring component scanning, framework models.
-- Worker/CLI modules ngoài web API.
-- JDK version và bytecode compatibility.
-- Compile errors và partial analyses.
-- Dependency/plugin execution trong isolated runner.
+- Worker/CLI modules outside the web API.
+- JDK version and bytecode compatibility.
+- Compile errors and partial analyses.
+- Dependency/plugin execution in an isolated runner.
 
-Trong nhiệm vụ tạo bài học này không chạy Gradle hoặc scanner trên repository; các lệnh chỉ mang tính hướng dẫn.
+In authoring this lesson, neither Gradle nor a scanner was executed on the repository; commands are illustrative only.
 
-## 23. Java/Spring Boot: bề mặt kiểm tra thường gặp
+## 23. Java/Spring Boot: Common Inspection Surface
 
-| Thành phần | Ví dụ pattern cần chú ý | Cần kiểm chứng thêm |
+| Component | Examples of patterns to watch | Additional verification needed |
 | --- | --- | --- |
-| Controller | `@RequestParam`/`@RequestBody` tới sensitive service | Validation và authorization |
-| Service | String composition, data transformation | Context và business invariants |
+| Controller | `@RequestParam`/`@RequestBody` to sensitive service | Validation and authorization |
+| Service | String composition, data transformation | Context and business invariants |
 | Repository | Dynamic JPQL/SQL, native query | Bind parameters, tenant constraints |
-| HTTP clients | `RestTemplate`/`WebClient` nhận external URLs | SSRF/redirect/network egress |
-| Serialization | Generic deserializer và polymorphic types | Trusted type controls, library config |
-| XML processing | Factory/parser cho external entities | XXE protection theo API |
-| Logging | Token/PII/request body vào logger | Redaction, retention và access |
+| HTTP clients | `RestTemplate`/`WebClient` receiving external URLs | SSRF/redirect/network egress |
+| Serialization | Generic deserializer and polymorphic types | Trusted type controls, library config |
+| XML processing | Factory/parser allowing external entities | XXE protection per API |
+| Logging | Token/PII/request body into logger | Redaction, retention, and access |
 | Cryptography | Hardcoded keys, risky modes | Algorithm policy, IV/nonce/key lifecycle |
-| Auth/security config | Permissive matchers, disabled guards | Runtime filter chain và route coverage |
+| Auth/security config | Permissive matchers, disabled guards | Runtime filter chain and route coverage |
 | File API | Client path/filename → filesystem | Canonicalization, permissions, tenancy |
 | Async handlers | Message content → command/query | Producer trust, delegated scope |
 | Build/config | Debug settings, credentials, vulnerable helpers | Environment-specific runtime state |
 
-### 23.1. Spring annotations không tự tạo toàn bộ bảo mật
+### 23.1. Spring Annotations Do Not Automatically Create Complete Security
 
-- `@Validated` hoặc bean validation giải quyết format/bounds, không chứng minh resource-level authorization.
-- `@PreAuthorize` có thể kiểm tra coarse role nhưng thiếu tenant/owner/state.
-- `@Transactional` hỗ trợ transaction semantics nhưng không tự bảo vệ mọi race/business invariant.
-- `@Repository` không chứng minh queries dùng parameter binding.
-- `@ControllerAdvice` có thể chuẩn hóa error nhưng vẫn cần tránh leak secrets/PII.
-- Security filter chain trên một set of routes không tự bao phủ asynchronous jobs hay storage URLs.
+- `@Validated` or bean validation addresses format/bounds, not resource-level authorization.
+- `@PreAuthorize` may check a coarse role while missing tenant/owner/state.
+- `@Transactional` supports transaction semantics but does not protect against all races/business invariants.
+- `@Repository` does not prove queries use parameter binding.
+- `@ControllerAdvice` can standardize errors yet still needs to avoid leaking secrets/PII.
+- A security filter chain on a set of routes does not automatically cover asynchronous jobs or storage URLs.
 
-### 23.2. Framework-specific SAST models
+### 23.2. Framework-Specific SAST Models
 
-Nếu scanner có models cho Spring MVC/Security/JDBC, nó có thể theo data flow tốt hơn so với generic Java parser. Tuy nhiên versions, custom wrappers và DI proxies có thể làm flow bị thiếu hoặc bị ghép sai. Chọn pilot test thể hiện architecture đang dùng, không chỉ dựa vào quảng cáo “supports Java”.
+If a scanner has models for Spring MVC/Security/JDBC, it can track data flow better than a generic Java parser. However, versions, custom wrappers, and DI proxies can cause flows to be missed or miswired. Choose a pilot test reflecting the actual architecture in use rather than relying solely on “supports Java” marketing.
 
-## 24. Ví dụ Java: SSRF và giới hạn SAST
+## 24. Java Example: SSRF and SAST Limitations
 
-Một API nhận URL để server tải resource:
+An API accepts a URL for the server to fetch a resource:
 
 ```java
 @RestController
@@ -906,234 +906,234 @@ class PreviewController {
 
     @GetMapping("/preview")
     String preview(@RequestParam String targetUrl) {
-        // Ví dụ KHÔNG AN TOÀN: URL bên ngoài không được kiểm soát.
+        // INSECURE EXAMPLE: uncontrolled external URL.
         return httpClient.getForObject(targetUrl, String.class);
     }
 }
 ```
 
-Một SAST tool có thể coi `targetUrl` là source và `getForObject` là HTTP sink, báo nguy cơ **SSRF**.
+A SAST tool may treat `targetUrl` as a source and `getForObject` as an HTTP sink, reporting **SSRF** risk.
 
-### 24.1. Điều scanner chưa chứng minh
+### 24.1. What the Scanner Has Not Proven
 
-- Server có network route tới internal/metadata hosts không?
-- Service có proxy/egress policy chặn hay không?
-- Redirect/DNS/rebinding được xử lý thế nào?
-- URL có bị giới hạn ở approved targets bởi guards khác không?
-- Caller cần authentication/permission gì?
-- Response có bị lộ lại cho user hoặc logs không?
-- HTTP client có tự gửi credentials/headers nhạy cảm không?
+- Does the server have a network route to internal/metadata hosts?
+- Does the service have a blocking proxy/egress policy?
+- How are redirects/DNS/rebinding handled?
+- Is the URL restricted to approved targets by other guards?
+- What authentication/permissions does the caller need?
+- Is the response exposed back to the user or logs?
+- Does the HTTP client automatically send sensitive credentials/headers?
 
-### 24.2. Hướng thiết kế an toàn
+### 24.2. Secure Design Direction
 
-Không chỉ cho phép chuỗi `https://...` mà cần destination policy theo business use-case; canonical parsing, allowed host/port/scheme, DNS/IP checks liên quan, redirects, network-level egress restriction, token stripping và timeouts/resource quotas.
+Do not merely allow strings starting with `https://...`; define a destination policy per business use case: canonical parsing, allowed host/port/scheme, relevant DNS/IP checks, redirects, network-level egress restrictions, token stripping, and timeouts/resource quotas.
 
-Nếu thật sự chỉ cần xem nội dung của vài internal templates, thiết kế tốt hơn có thể **không nhận arbitrary URL**, mà nhận key cho tài nguyên allowlisted. Một security design decision có thể loại bỏ toàn bộ attack surface thay vì tìm sanitizer phức tạp.
+If only a few internal templates ever need to be viewed, a better design is **not accepting an arbitrary URL**, instead accepting a key for an allowlisted resource. A security design decision can eliminate the entire attack surface rather than searching for complex sanitizers.
 
 ### 24.3. Verification
 
-- SAST cho thấy code không còn untrusted URL trực tiếp tới sink, nếu model hỗ trợ.
-- Review configuration để chắc destination policy đúng.
-- Integration tests với allowed/denied targets trong sandbox.
-- Test redirects, DNS/IP edge cases và network egress ở môi trường an toàn.
-- Resource authorization/data minimization và logs được kiểm tra.
+- SAST shows code no longer passes an untrusted URL directly to the sink, if the model supports it.
+- Configuration review confirms destination policy is correct.
+- Integration tests with allowed/denied targets in a sandbox.
+- Safe-environment testing of redirects, DNS/IP edge cases, and network egress.
+- Resource authorization/data minimization and logs are checked.
 
-## 25. Ví dụ Java: Sensitive logging và thông tin bí mật
+## 25. Java Example: Sensitive Logging and Confidential Information
 
 ```java
 @PostMapping("/login")
 public LoginResponse login(@RequestBody LoginRequest request) {
-    // Ví dụ KHÔNG AN TOÀN: có thể ghi password và PII.
+    // INSECURE EXAMPLE: may log password and PII.
     log.debug("login attempt payload={}", request);
     return authService.authenticate(request);
 }
 ```
 
-Nếu `LoginRequest.toString()` chứa password, log có thể vô tình giữ credential. SAST có thể nhận diện một số pattern đưa sensitive fields vào logger, nhưng chưa chắc biết DTO serialization, log appenders và runtime redaction.
+If `LoginRequest.toString()` contains the password, logs may accidentally retain credentials. SAST may identify certain patterns passing sensitive fields to a logger, but may not know DTO serialization, log appenders, and runtime redaction.
 
-### 25.1. Hướng xử lý
+### 25.1. Remediation Approach
 
-- Không log full request/response body cho credential endpoints.
-- Ghi audit metadata tối thiểu như opaque subject ref, event type, reason code, correlation ID.
-- Review `toString()`/serialization của DTO và error pathways.
-- Dùng test data giả, kiểm tra logs tại sink/collector.
-- Giới hạn access, retention và integrity của log store.
+- Do not log full request/response bodies on credential endpoints.
+- Log minimal audit metadata such as opaque subject ref, event type, reason code, correlation ID.
+- Review `toString()`/serialization of DTOs and error pathways.
+- Using fake test data, inspect logs at the sink/collector.
+- Restrict access, retention, and integrity of the log store.
 
-### 25.2. Nếu credential đã lộ
+### 25.2. If Credentials Were Already Exposed
 
-Xóa logging statement không đủ: cần đánh giá phạm vi đã ghi, access/retention, revoke/rotate credential và incident handling theo risk. Một SAST finding có thể là tín hiệu về **việc lộ đã xảy ra**, không chỉ lỗi tiềm năng trong source.
+Removing the logging statement is not enough: assess the scope already logged, access/retention, revoke/rotate credentials, and perform incident handling according to risk. A SAST finding can signal an **exposure that has already occurred**, not just a potential source bug.
 
-## 26. Testing SAST control: kiểm tra công cụ đang hoạt động đúng
+## 26. Testing the SAST Control: Verifying the Tool Works Properly
 
-Cần tách **test một rule scanner** và **test security behavior của ứng dụng**.
+Separate **testing a scanner rule** from **testing application security behavior**.
 
-### 26.1. Rule detection test
+### 26.1. Rule Detection Test
 
-Cho fixture Java có đường nối SQL nguy hiểm, kiểm tra scanner có nhận diện không. Cho phiên bản parameterized, kiểm tra false positive giảm. Xác minh scan error và rule activation.
+Feed a Java fixture with an unsafe SQL concatenation path and verify the scanner detects it. Feed a parameterized version and verify false positives drop. Verify scan errors and rule activation.
 
-### 26.2. End-to-end control test
+### 26.2. End-to-End Control Test
 
-Đưa code fixture không an toàn qua pipeline PR test (ở sandbox), xác minh:
+Run an intentionally insecure code fixture through a test PR pipeline (in a sandbox) and verify:
 
-- Scanner quét đúng commit.
-- Rule tạo finding với dữ liệu được parse đúng.
-- Policy gate chặn merge theo điều kiện.
-- Tác giả không thể tắt config/ruleset mà thiếu review.
-- Approved exception có scope/expiry.
-- Retest sau fix cho trạng thái tương ứng.
-- Evidence artifact có provenance và retention.
+- The scanner scans the exact commit.
+- The rule generates a finding with properly parsed data.
+- The policy gate blocks merge under configured conditions.
+- The author cannot disable config/ruleset without review.
+- Approved exceptions have scope/expiry.
+- Retest after fix produces the corresponding status.
+- Evidence artifacts have provenance and retention.
 
-### 26.3. Application security test
+### 26.3. Application Security Test
 
-Với SQL injection, dùng unit/integration tests để chứng minh parameter binding và không cho input đổi query semantics. Với BOLA, dùng token hợp lệ tenant B và resource có thật tenant A, xác minh deny + no side effects. Application tests bổ sung điều mà scanner không thể suy ra.
+For SQL injection, use unit/integration tests to prove parameter binding and prevent input from altering query semantics. For BOLA, use a valid token from tenant B against a real resource in tenant A, verifying deny + no side effects. Application tests supplement what a scanner cannot infer.
 
-### 26.4. Failure injection
+### 26.4. Failure Injection
 
-Nếu scanner unavailable, report format malformed, tool timeout hoặc build preparation failed, CI phải báo trạng thái **unknown/failure** đúng policy, không tự đổi thành “0 vulnerabilities”.
+If the scanner is unavailable, report format is malformed, the tool times out, or build preparation fails, CI must report **unknown/failure** per policy, not convert it into “0 vulnerabilities.”
 
-## 27. Scan completeness và code coverage của phân tích
+## 27. Scan Completeness and Analysis Code Coverage
 
-**Scan coverage** không phải test line coverage. Nó trả lời code nào đã được tool đọc và phân tích theo những rule nào.
+**Scan coverage** is not test line coverage. It answers which code the tool read and analyzed under which rules.
 
-Các yếu tố:
+Factors:
 
-- Tổng số repositories/modules trong population.
-- Language/bytecode versions được hỗ trợ.
-- Files/paths bị include hoặc exclude.
-- Generated code và build profiles.
+- Total repositories/modules in the population.
+- Supported language/bytecode versions.
+- Included or excluded files/paths.
+- Generated code and build profiles.
 - Framework models/classpath completeness.
-- Tình trạng compile failures và unresolved symbols.
+- Compile failures and unresolved symbols.
 - Full vs incremental scope.
-- Rulesets và disabled categories.
+- Rulesets and disabled categories.
 - Max file size, timeout, resource cutoffs.
-- Unscanned third-party components và binaries.
-- Tested/assessed revision so với deployed revision.
+- Unscanned third-party components and binaries.
+- Tested/assessed revision vs deployed revision.
 
-### 27.1. False assurance từ denominator sai
+### 27.1. False Assurance from the Wrong Denominator
 
-Nếu scanner chỉ quét web API mà không quét background worker, dashboard “100% critical services scanned” có thể gây hiểu lầm. Phải định nghĩa **population** theo services/repos/modules/critical paths, không chỉ theo số job CI thành công.
+If a scanner only scans the web API without scanning the background worker, a dashboard claiming “100% critical services scanned” can be misleading. Define the **population** by services/repos/modules/critical paths, not merely by successful CI job count.
 
-### 27.2. Error budget cho analyzer không thay vulnerability budget
+### 27.2. An Analyzer Error Budget Does Not Replace a Vulnerability Budget
 
-Một tool skip một số files do parser error có thể vẫn trả exit code zero tùy config. Cần alert và policy về **partial scans**. Đừng coi 95% files scanned đồng nghĩa 95% vulnerabilities covered.
+A tool skipping some files due to parser errors may still exit zero depending on config. Alerts and policies are needed for **partial scans**. Do not treat 95% files scanned as 95% vulnerabilities covered.
 
-## 28. Kết quả SAST chuẩn hóa và SARIF
+## 28. Standardized SAST Results and SARIF
 
-Nhiều công cụ hỗ trợ định dạng báo cáo có cấu trúc; **SARIF (Static Analysis Results Interchange Format)** là một định dạng trao đổi kết quả phân tích tĩnh. Nó có thể mô tả tool, rules, results, locations, code flows và metadata.
+Many tools support structured reporting formats; **SARIF (Static Analysis Results Interchange Format)** is an interchange format for static analysis results. It can describe tools, rules, results, locations, code flows, and metadata.
 
-### 28.1. Các trường cần quan tâm
+### 28.1. Key Fields to Check
 
-- Scanner name/version và ruleset/analysis profile.
-- Rule identifier, severity/level, CWE mapping nếu có.
-- File path/line/column và message.
-- Code flow/source–sink trace nếu có.
-- Result fingerprint để track qua commits.
-- Commit/repository/run identity và environment.
-- Scan status, scope, errors và exclusions.
+- Scanner name/version and ruleset/analysis profile.
+- Rule identifier, severity/level, CWE mapping if available.
+- File path/line/column and message.
+- Code flow/source–sink trace if available.
+- Result fingerprint for tracking across commits.
+- Commit/repository/run identity and environment.
+- Scan status, scope, errors, and exclusions.
 - Triage/resolution/suppression references.
-- Provenance/integrity của report artifact.
+- Provenance/integrity of the report artifact.
 
-### 28.2. SARIF là report, không phải proof security
+### 28.2. SARIF Is a Report, Not Security Proof
 
-Một report parse đúng SARIF không chứng minh:
+A validly parsed SARIF report does not prove:
 
-- Scanner đã quét tất cả source.
-- Rule đã nhận ra framework behavior.
-- Findings đã được review.
-- Code fix đã deploy.
-- Hệ thống an toàn trước business logic flaws.
+- The scanner scanned all source.
+- Rules recognized framework behavior.
+- Findings were reviewed.
+- Fixes were deployed.
+- The system is safe from business logic flaws.
 
-Cần kết hợp **report + scan config + pipeline logs + tested commit + reviewer decisions + runtime verification**.
+Combine **report + scan config + pipeline logs + tested commit + reviewer decisions + runtime verification**.
 
-### 28.3. Fingerprint drift
+### 28.3. Fingerprint Drift
 
-File rename, code movement và ruleset changes có thể làm một finding xuất hiện dưới ID mới hoặc bị coi là fixed giả. Baseline reconciliation cần xem matching logic và sample review, không chỉ đếm số findings biến mất.
+File renames, code movement, and ruleset changes can make a finding appear under a new ID or falsely appear fixed. Baseline reconciliation needs to inspect matching logic and sample reviews rather than just counting disappeared findings.
 
-## 29. Risk–Control–Evidence Mapping cho SAST
+## 29. Risk–Control–Evidence Mapping for SAST
 
-Để SAST đóng góp vào Security Assurance, cần liên hệ findings với security objectives và controls thay vì chỉ tổng hợp số warning.
+For SAST to contribute to Security Assurance, tie findings to security objectives and controls instead of just totaling warning counts.
 
-| Risk scenario | Control objective | SAST / control contribution | Evidence và kiểm tra bổ sung |
+| Risk scenario | Control objective | SAST / control contribution | Evidence and supplemental checks |
 | --- | --- | --- | --- |
-| SAST-R01: Input điều khiển SQL | Query không thực thi cú pháp không được phép | Taint rule cho SQL sink | Source–sink trace, parameter binding review, test |
-| SAST-R02: Shell command injection | Không đưa untrusted input vào shell | Rule phát hiện process/shell use | Code review, safe negative tests |
-| SAST-R03: URL do client gây SSRF | Không truy cập destinations bị cấm | Taint rule cho HTTP sink | Egress/redirect/DNS tests |
-| SAST-R04: Path traversal | Chỉ truy cập file trong authorized root | File-path source/sink detection | Filesystem/canonical path tests |
-| SAST-R05: Token/PII trong logs | Không tiết lộ dữ liệu nhạy cảm | Sensitive-logging rules | Log inspection, redaction, retention |
-| SAST-R06: Crypto primitive không phù hợp | Dùng crypto theo policy | Insecure algorithm/API rules | Crypto review và config/test vectors |
-| SAST-R07: Insecure deserialization | Input không tạo unsafe object execution | Deserializer pattern rule | Deserialization config, sandbox tests |
-| SAST-R08: BOLA trong report API | Chỉ đúng tenant/owner đọc được | SAST may catch a missing-guard pattern | **Cross-tenant integration test bắt buộc** |
-| SAST-R09: User tự approve transfer | SoD và business-state authorization | SAST có coverage hạn chế | Domain rule review, state/SoD tests |
-| SAST-R10: Scanner không quét worker | Không bỏ sót critical code paths | Scanner scope policy | Module/worker scan coverage report |
-| SAST-R11: Rule bị tắt trong PR | Không bypass security gate | Protected scanner config và approval | Ruleset diff, branch policy audit |
-| SAST-R12: False positive bị suppress tùy tiện | Triage có căn cứ | Suppression workflow | Rationale, reviewer, expiry, evidence |
-| SAST-R13: Tool crash được coi là pass | Chặn false assurance | Fail-safe scan status handling | Tool outage/failure tests |
-| SAST-R14: Fix chỉ nằm ở branch main | Production phải chạy code đã fix | Source-to-deploy trace | Build/deploy digest, runtime verification |
-| SAST-R15: Legacy high-risk backlog tồn đọng | Xử lý risk theo thời hạn | Risk-based baseline và backlog review | Finding owner, SLA, escalation |
-| SAST-R16: Missing framework model | Đánh giá các paths quan trọng | Model validation và complementary testing | Pilot test, negative ruleset tests |
-| SAST-R17: Malicious PR lạm dụng scanner | Bảo vệ CI identity và secrets | Isolated scan runner | Token permissions, secret/network denial |
-| SAST-R18: Report bị sửa/thay thế | Evidence integrity | Provenance và protected artifact store | SHA/report run ID, audit |
-| SAST-R19: Advisory trong dependency | Xử lý known vulnerable package | **SCA**, không chỉ SAST | SBOM, vendor advisory, affectedness |
-| SAST-R20: Runtime drift của IAM/config | Policy đang chạy đúng yêu cầu | Runtime policy verification, ngoài SAST | Deployed config, IAM/PEP tests |
+| SAST-R01: Input controls SQL | Queries do not execute unauthorized syntax | Taint rule for SQL sink | Source–sink trace, parameter binding review, tests |
+| SAST-R02: Shell command injection | No untrusted input passed to shell | Rule detecting process/shell use | Code review, safe negative tests |
+| SAST-R03: Client URL causes SSRF | No access to prohibited destinations | Taint rule for HTTP sink | Egress/redirect/DNS tests |
+| SAST-R04: Path traversal | Access files only within authorized root | File-path source/sink detection | Filesystem/canonical path tests |
+| SAST-R05: Token/PII in logs | No disclosure of sensitive data | Sensitive-logging rules | Log inspection, redaction, retention |
+| SAST-R06: Inappropriate crypto primitive | Use cryptography per policy | Insecure algorithm/API rules | Crypto review and config/test vectors |
+| SAST-R07: Insecure deserialization | Input does not cause unsafe object execution | Deserializer pattern rule | Deserialization config, sandbox tests |
+| SAST-R08: BOLA in report API | Only authorized tenant/owner can read | SAST may catch a missing-guard pattern | **Mandatory cross-tenant integration test** |
+| SAST-R09: User self-approves transfer | SoD and business-state authorization | SAST has limited coverage | Domain rule review, state/SoD tests |
+| SAST-R10: Scanner skips worker | No missed critical code paths | Scanner scope policy | Module/worker scan coverage report |
+| SAST-R11: Rule disabled in PR | No bypassing security gate | Protected scanner config and approval | Ruleset diff, branch policy audit |
+| SAST-R12: False positive suppressed arbitrarily | Evidence-based triage | Suppression workflow | Rationale, reviewer, expiry, evidence |
+| SAST-R13: Tool crash treated as pass | Prevent false assurance | Fail-safe scan status handling | Tool outage/failure tests |
+| SAST-R14: Fix only on main branch | Production must run fixed code | Source-to-deploy trace | Build/deploy digest, runtime verification |
+| SAST-R15: Legacy high-risk backlog lingers | Remediate risk within deadlines | Risk-based baseline and backlog review | Finding owner, SLA, escalation |
+| SAST-R16: Missing framework model | Evaluate critical paths | Model validation and complementary testing | Pilot test, negative ruleset tests |
+| SAST-R17: Malicious PR abuses scanner | Protect CI identity and secrets | Isolated scan runner | Token permissions, secret/network denial |
+| SAST-R18: Report tampered/replaced | Evidence integrity | Provenance and protected artifact store | SHA/report run ID, audit |
+| SAST-R19: Advisory in dependency | Handle known vulnerable package | **SCA**, not SAST alone | SBOM, vendor advisory, affectedness |
+| SAST-R20: IAM/config runtime drift | Running policy meets requirements | Runtime policy verification, outside SAST | Deployed config, IAM/PEP tests |
 
-### 29.1. Một risk có thể cần nhiều controls
+### 29.1. One Risk May Require Multiple Controls
 
-Với SQL injection, SAST là **detection**; parameterized query và restricted DB privileges là **preventive controls**; integration test là **verification**; monitoring là **detective control** ở runtime. Không thay thế một nhóm bằng nhóm khác.
+For SQL injection, SAST is **detection**; parameterized queries and restricted DB privileges are **preventive controls**; integration tests are **verification**; monitoring is a **detective control** at runtime. Do not substitute one category for another.
 
-### 29.2. Đừng tính findings thành coverage
+### 29.2. Do Not Count Findings as Coverage
 
-Một SAST tool có thể phát hiện 5 SQL injections nhưng bỏ qua 3 background jobs. Việc tìm được nhiều vấn đề có thể chứng minh tool hữu ích, **không chứng minh đã quét mọi attack path**.
+A SAST tool might detect 5 SQL injections while missing 3 background jobs. Finding many issues proves the tool is useful, **not that every attack path was scanned**.
 
-### 29.3. Evidence tính theo control claim
+### 29.3. Evidence Maps to Control Claims
 
-Không dùng báo cáo “zero new critical findings” để chứng minh tenant isolation, crypto key rotation hay production access governance. Cần evidence đúng từng objective.
+Do not use a “zero new critical findings” report to prove tenant isolation, crypto key rotation, or production access governance. Each objective requires appropriate evidence.
 
-## 30. Claim–Argument–Evidence: SAST như một thành phần assurance
+## 30. Claim–Argument–Evidence: SAST as an Assurance Component
 
-### 30.1. Ví dụ claim
+### 30.1. Example Claim
 
-> **CLAIM-SAST-001:** Các thay đổi Java/Spring Boot của Transfer API thuộc protected branches được quét SAST bằng ruleset đã phê duyệt trước merge; các findings vượt mức rủi ro cho phép được triage, sửa hoặc xử lý bằng exception hợp lệ và được xác minh theo phạm vi chính sách.
+> **CLAIM-SAST-001:** Java/Spring Boot changes to the Transfer API on protected branches are scanned by SAST with an approved ruleset prior to merge; findings exceeding acceptable risk are triaged, remediated, or handled via valid exceptions and verified within policy scope.
 
 ### 30.2. Argument
 
-1. Có repository/module inventory và phân loại những code paths cần scan.
-2. CI chính thức kích hoạt scanner cho mọi protected PR và release change trong scope.
-3. Tool và ruleset hỗ trợ Java/Spring Boot patterns đang dùng, được kiểm tra bằng fixtures.
-4. Scan results có tình trạng thành công/thất bại, commit SHA và config version.
-5. Quality gate đọc results thật và chặn findings theo ngưỡng, không bypass không audit.
-6. Triage lưu owners, finding status, evidence, false-positive rationale và exceptions.
-7. Remediation được kiểm tra qua re-scan và security-relevant tests.
-8. Merged/deployed revision có traceability tới kết quả review/build và runtime.
-9. Periodic full scans, drift review, incident feedback và metrics phản ánh gaps.
+1. A repository/module inventory exists and classifies code paths requiring scanning.
+2. Official CI triggers the scanner for every protected PR and release change in scope.
+3. The tool and ruleset support the Java/Spring Boot patterns in use, verified via fixtures.
+4. Scan results include success/failure status, commit SHA, and config version.
+5. The quality gate reads real results and blocks findings above thresholds, with no unaudited bypasses.
+6. Triage records owners, finding status, evidence, false-positive rationale, and exceptions.
+7. Remediation is verified via re-scan and security-relevant tests.
+8. Merged/deployed revisions have traceability to review/build results and runtime.
+9. Periodic full scans, drift reviews, incident feedback, and metrics surface gaps.
 
-### 30.3. Evidence dự kiến
+### 30.3. Expected Evidence
 
-- Approved SAST policy, threat/risk mapping và ruleset.
+- Approved SAST policy, threat/risk mapping, and ruleset.
 - Tool language/framework support & fixture validation.
-- CI workflow/ruleset version và branch protection.
-- PR/source/merge commit IDs và run IDs.
-- SARIF/findings reports có provenance, scan coverage, errors.
-- Reviewer triage notes, exceptions và deadlines.
-- Remediation commits cùng re-scan/retest.
-- Release artifact digest và runtime deployment mapping.
-- Population/coverage report, missed scans và security assessment.
+- CI workflow/ruleset version and branch protection.
+- PR/source/merge commit IDs and run IDs.
+- SARIF/findings reports with provenance, scan coverage, errors.
+- Reviewer triage notes, exceptions, and deadlines.
+- Remediation commits with re-scan/retest.
+- Release artifact digest and runtime deployment mapping.
+- Population/coverage report, missed scans, and security assessment.
 
-### 30.4. Assumptions và limitations
+### 30.4. Assumptions and Limitations
 
-- Inventory repos/modules đầy đủ theo scope đã xác định.
-- CI platform/counter-signing/evidence store đáng tin trong giới hạn được phê duyệt.
-- Tool rules không bao phủ đầy đủ business logic và runtime policies.
-- Finding absence không chứng minh không có lỗ hổng.
-- Dynamic/reflection/third-party code có thể ngoài analyzer coverage.
-- Các scans bị lỗi và bypass phải được ghi riêng, không cộng vào pass.
+- Repository/module inventory is complete per defined scope.
+- CI platform/counter-signing/evidence store are trustworthy within approved boundaries.
+- Tool rules do not fully cover business logic and runtime policies.
+- Absence of findings does not prove absence of vulnerabilities.
+- Dynamic/reflection/third-party code may lie outside analyzer coverage.
+- Failed and bypassed scans must be recorded separately, not counted as passes.
 
-### 30.5. Kết luận phù hợp
+### 30.5. Appropriate Conclusion
 
-Nếu CI scan và ruleset đúng, evidence có thể hỗ trợ kết luận **“SAST control operated effectively for the sampled PR population within the stated scope”**. Nó không hỗ trợ kết luận **“mọi API đều không có security vulnerability”**.
+If CI scans and rulesets are right, evidence can support the conclusion **“SAST control operated effectively for the sampled PR population within the stated scope.”** It does not support the conclusion **“all APIs have no security vulnerabilities.”**
 
-## 31. Mẫu YAML hồ sơ SAST assurance
+## 31. YAML Template for a SAST Assurance Record
 
-Mẫu sau **chỉ minh họa cách tổ chức bằng chứng**, không phải cấu hình hoạt động của scanner hay dữ liệu đánh giá thật.
+The template below **only illustrates how to structure evidence**, not an active scanner configuration or real assessment data.
 
 ```yaml
 sast_assurance:
@@ -1223,177 +1223,177 @@ sast_assurance:
       - "Change to protected CI configuration"
 ```
 
-### 31.1. Vì sao ghi scan status rõ ràng?
+### 31.1. Why Record Scan Status Explicitly?
 
-Một report không tồn tại có thể do scan chưa chạy, scan lỗi, chưa upload được artifact hoặc thực sự không có findings. Chỉ trường `scan_status` cùng logs mới phân biệt được; không ghi `0 findings` cho scan chưa thực thi.
+A missing report could mean the scan did not run, failed, failed to upload an artifact, or truly had no findings. Only the `scan_status` field together with logs distinguishes these; never record `0 findings` for an unexecuted scan.
 
-### 31.2. Chỉ lưu identifiers và evidence được phép
+### 31.2. Store Only Authorized Identifiers and Evidence
 
-Không đưa raw secrets, access tokens, password, customer data hoặc proprietary code không cần thiết vào finding notes. Tool artifacts có thể chứa source excerpts/flows và cần controlled access/retention.
+Do not put raw secrets, access tokens, passwords, customer data, or unnecessary proprietary code into finding notes. Tool artifacts may contain source excerpts/flows and require controlled access/retention.
 
-## 32. Case study: triển khai SAST cho nền tảng chuyển tiền đa tenant
+## 32. Case Study: Deploying SAST for a Multi-Tenant Transfer Platform
 
-### 32.1. Bối cảnh hệ thống
+### 32.1. System Context
 
-Giả sử tổ chức phát triển hệ thống:
+Assume an organization develops a system with:
 
-- Java/Spring Boot API dành cho khách hàng và nhân viên.
-- PostgreSQL lưu account/transfer/report metadata.
-- Kafka hoặc broker tương tự xử lý payment/export jobs.
-- Kubernetes chạy nhiều replicas và workers.
-- Identity provider và policy engine cấp quyền theo tenant/action/resource.
-- Gradle multi-module build có direct/transitive dependencies.
-- CI tạo JAR/container images và promotion pipeline.
-- Dữ liệu tài chính và PII có classification nhạy cảm.
+- Java/Spring Boot API for customers and staff.
+- PostgreSQL storing account/transfer/report metadata.
+- Kafka or similar broker handling payment/export jobs.
+- Kubernetes running multiple replicas and workers.
+- Identity provider and policy engine granting permissions by tenant/action/resource.
+- Gradle multi-module build with direct/transitive dependencies.
+- CI producing JARs/container images and promotion pipeline.
+- Financial data and PII with sensitive classification.
 
-Nhóm AppSec triển khai SAST để tìm **unsafe data-flow patterns, insecure APIs, cryptographic/logging misuse** trước khi merge.
+The AppSec team deploys SAST to find **unsafe data-flow patterns, insecure APIs, cryptographic/logging misuse** prior to merge.
 
-### 32.2. Lập risk scope
+### 32.2. Defining the Risk Scope
 
-| Risk | SAST contribution | Bắt buộc bổ sung |
+| Risk | SAST contribution | Mandatory supplement |
 | --- | --- | --- |
-| Input vào SQL | Data-flow rule | DB parameterization/test |
-| File upload/path | Path source/sink | Filesystem permissions/test |
-| Partner callback URL gây SSRF | HTTP source/sink | Egress/redirect tests |
-| Token được log | Sensitive logging rule | Log inspection/incident treatment |
-| Report thuộc tenant khác | Custom missing guard có thể hỗ trợ | Resource authorization negative test |
-| Maker tự approve | SAST khó suy nghĩa domain | State-machine/SoD tests |
-| Payment execute lặp | Có thể thấy risky patterns nhưng không đủ | Idempotency/concurrency/provider tests |
-| Vulnerable dependency | Ngoài SAST truyền thống | SCA/SBOM/vendor advisory |
-| Public object storage | Ngoài Java source scan | IaC/cloud/runtime verification |
+| Input into SQL | Data-flow rule | DB parameterization/tests |
+| File upload/path | Path source/sink | Filesystem permissions/tests |
+| Partner callback URL causes SSRF | HTTP source/sink | Egress/redirect tests |
+| Token logged | Sensitive logging rule | Log inspection/incident treatment |
+| Report belonging to another tenant | Custom missing-guard may assist | Negative resource authorization tests |
+| Maker self-approves | SAST struggles to infer domain meaning | State-machine/SoD tests |
+| Duplicate payment execution | May see risky patterns, insufficient | Idempotency/concurrency/provider tests |
+| Vulnerable dependency | Outside traditional SAST | SCA/SBOM/vendor advisory |
+| Public object storage | Outside Java source scan | IaC/cloud/runtime verification |
 
-### 32.3. Findings phát hiện trong PR
+### 32.3. Findings Detected in a PR
 
-Một PR thêm tính năng tìm kiếm báo cáo có:
+A PR adding a report search feature has:
 
-1. **SAST-F01:** `reportName` được nối vào native SQL trong repository.
-2. **SAST-F02:** `ReportRequest.toString()` có trường customer email và payment metadata, được truyền tới debug log.
-3. **SAST-F03:** `previewUrl` đi tới HTTP client, chưa có destination policy rõ.
-4. **SAST-F04:** một helper xử lý đường dẫn từ upload filename chưa có canonical path handling được kiểm chứng.
+1. **SAST-F01:** `reportName` concatenated into native SQL in the repository.
+2. **SAST-F02:** `ReportRequest.toString()` contains customer email and payment metadata fields, passed to debug logging.
+3. **SAST-F03:** `previewUrl` goes to an HTTP client without a clear destination policy.
+4. **SAST-F04:** a helper processing a path from an upload filename lacks verified canonical path handling.
 
-Trong khi đó security reviewer phát hiện thêm:
+Meanwhile, a security reviewer discovers additionally:
 
-5. **MANUAL-F05:** `GET /reports/{id}` chỉ kiểm tra role và thiếu tenant/resource authorization.
-6. **MANUAL-F06:** export worker tin `tenantId` trong job payload từ nguồn chưa được xác minh.
-7. **MANUAL-F07:** transfer maker có thể approve chính giao dịch nếu có hai roles.
+5. **MANUAL-F05:** `GET /reports/{id}` only checks role and lacks tenant/resource authorization.
+6. **MANUAL-F06:** the export worker trusts `tenantId` in the job payload from an unverified source.
+7. **MANUAL-F07:** a transfer maker can approve their own transaction if they hold two roles.
 
-### 32.4. Phân tích bài học
+### 32.4. Lessons from the Analysis
 
-- **SAST hỗ trợ phát hiện một số patterns cụ thể** và giúp chỉ ra vị trí sửa.
-- **Reviewer/domain tests** phát hiện authorization, delegation và SoD mà SAST có thể không nhận ra.
-- Không được gọi ba findings manual là “SAST missed” một cách không có context nếu chúng nằm ngoài ruleset được thiết kế. Thay vào đó phải ghi **coverage gap và cần control bổ sung**.
-- Scanner có thể vẫn báo false positive; phải triage từng rule/source/sink.
+- **SAST helps detect specific patterns** and pinpoints where to fix.
+- **Reviewers/domain tests** uncover authorization, delegation, and SoD flaws that SAST may not recognize.
+- Do not call the three manual findings “SAST missed” out of context if they fall outside the designed ruleset. Instead, record **coverage gaps and required supplemental controls**.
+- The scanner may still report false positives; each rule/source/sink must be triaged.
 
-### 32.5. Kế hoạch xử lý
+### 32.5. Remediation Plan
 
-- F01: dùng parameterized SQL và kiểm tra tên cột động, tenant scope.
-- F02: thay logging full DTO bằng metadata đã giảm thiểu dữ liệu; xem historic logs và secret exposure khi có.
-- F03: thiết kế server-side approved destination list/egress policy và tests.
+- F01: use parameterized SQL and check dynamic column names, tenant scope.
+- F02: replace full DTO logging with minimized metadata; inspect historic logs and secret exposure if applicable.
+- F03: design server-side approved destination list/egress policy and tests.
 - F04: canonical file handling, allowlisted storage, resource authorization.
-- F05: subject–action–resource authorization và tenant-scoped query.
-- F06: trusted producer/job context/worker identity, reauthorization và replay control.
-- F07: creator–approver relation check cùng state-machine tests.
+- F05: subject–action–resource authorization and tenant-scoped query.
+- F06: trusted producer/job context/worker identity, reauthorization, and replay control.
+- F07: creator–approver relation check with state-machine tests.
 
-### 32.6. Acceptance matrix của case
+### 32.6. Case Acceptance Matrix
 
 | Case | Verification | Evidence |
 | --- | --- | --- |
-| F01 SQL | Source–sink SAST scan và safe integration tests | Scan report + query test |
-| F02 Logging | Negative log inspection với fake PII | Log/audit result |
+| F01 SQL | Source–sink SAST scan and safe integration tests | Scan report + query test |
+| F02 Logging | Negative log inspection with fake PII | Log/audit result |
 | F03 SSRF | Destination/network policy test | HTTP client config + egress trace |
-| F04 Path | Traversal/boundary tests trên sandbox | File access tests |
+| F04 Path | Traversal/boundary tests on sandbox | File access tests |
 | F05 BOLA | Valid tenant A token → existing report B denied | API + DB/no-side-effect result |
 | F06 Worker | Forged/out-of-scope job rejected | Queue/worker policy test |
 | F07 SoD | Maker cannot approve own transfer | Business state test |
 
-### 32.7. Phân tích phiên bản và deployment
+### 32.7. Version and Deployment Analysis
 
-PR re-scan sạch trên commit B nhưng production còn chạy artifact từ commit A. Trong báo cáo phải phân biệt **source remediated** và **production remediated**. Để đóng finding có production impact, cần trace source → tested build digest → deployed digest, runtime verification và incident assessment nếu có dấu hiệu khai thác trước fix.
+PR re-scan is clean on commit B, but production still runs an artifact from commit A. Reports must distinguish **source remediated** from **production remediated**. Closing a finding with production impact requires tracing source → tested build digest → deployed digest, runtime verification, and incident assessment if signs of exploitation preceded the fix.
 
-### 32.8. Review decision
+### 32.8. Review Decision
 
-Nếu F01–F04 đã sửa nhưng F05–F07 vẫn có nguy cơ nghiêm trọng, không nên approve release chỉ vì “SAST 0 high findings”. Cần điều kiện release riêng cho manual findings và evidence của các controls.
+If F01–F04 are fixed while F05–F07 still pose serious risk, do not approve release just because “SAST 0 high findings.” Separate release conditions are needed for manual findings and control evidence.
 
-## 33. Test matrix cho chương trình SAST assurance
+## 33. Test Matrix for a SAST Assurance Program
 
-Các tình huống sau dành cho **môi trường sandbox, fake data và test repositories đã được phép**, không phải khuyến nghị chạy mã nguy hiểm trên production.
+The following scenarios are for **sandbox environments, fake data, and authorized test repositories**, not a recommendation to run dangerous code in production.
 
-| Test ID | Điều kiện / hành động | Kết quả mong muốn |
+| Test ID | Condition / action | Expected outcome |
 | --- | --- | --- |
-| SA-T01 | Fixture Java có untrusted input nối vào SQL | Rule nhận diện source–sink nếu policy yêu cầu |
-| SA-T02 | Cùng query dùng bind parameters | Không báo cùng finding sai |
-| SA-T03 | Input đi qua controller → service → repository | Interprocedural rule nhận diện theo hỗ trợ |
-| SA-T04 | Scanner thiếu classpath cần thiết | Báo partial/incomplete, không coi pass |
-| SA-T05 | File generated code chứa risky API | Inclusion/exclusion theo policy được ghi |
-| SA-T06 | PR thay file ngoài configured scan paths | Coverage gap được phát hiện/escalate |
-| SA-T07 | Rule set thay đổi giữa hai runs | Version history và rebaseline rõ |
-| SA-T08 | PR cố tắt scanner hoặc blocking rule | Protected configuration/approval gate chặn |
-| SA-T09 | Scanner process timeout | CI status failed/unknown, không ghi zero findings |
-| SA-T10 | Scanner trả output malformed | Parser/gate fail-safe |
-| SA-T11 | Scanner báo confirmed high-risk finding | Blocking gate theo policy |
-| SA-T12 | Finding được gắn false positive không có rationale | Triage review từ chối |
-| SA-T13 | Suppression hợp lệ nhưng quá hạn | Re-review trigger |
-| SA-T14 | Legacy high-risk finding đã baseline | Risk backlog còn visible và owner |
-| SA-T15 | Finding đã fixed ở PR nhưng source revision đổi tiếp | Re-scan/approval freshness |
-| SA-T16 | Scan report thuộc commit khác merge commit | Gate không nhận nhầm |
-| SA-T17 | Valid SQL injection path sửa code | SAST re-scan và security test đạt |
-| SA-T18 | Input từ header đi tới HTTP client URL | SSRF taint rule hoạt động nếu có model |
-| SA-T19 | Sensitive DTO vào logger | Rule hoặc compensating review/test phát hiện |
-| SA-T20 | Key/secret-like literal là fake fixture | Triage có căn cứ, không che real secrets |
-| SA-T21 | Tool báo CVE không thuộc source weakness | Điều hướng SCA/affectedness đúng |
-| SA-T22 | Source SAST sạch nhưng runtime dependency lỗi | SCA tiếp tục phát hiện |
-| SA-T23 | API có BOLA dù method role check | Negative cross-tenant API test phát hiện |
-| SA-T24 | Maker self-approve trái policy | Domain test phát hiện ngoài SAST |
-| SA-T25 | PR scan pass nhưng worker module chưa được quét | Coverage report chưa pass tổng thể |
-| SA-T26 | Report SARIF bị thay đổi sau generation | Artifact integrity/provenance check |
-| SA-T27 | Scanner không được nhận production secrets | CI identity/secret isolation test |
-| SA-T28 | Scan hiện tại “0 findings” nhưng 5 open baseline issues | Dashboard hiển thị đầy đủ |
-| SA-T29 | Fix chỉ được deploy một region | Scope/production status báo partial |
-| SA-T30 | Vulnerability xuất hiện lại sau refactor | Reopen hoặc new fingerprint được reconcile |
-| SA-T31 | New framework version chưa có analyzer model | Tool validation và risk review |
-| SA-T32 | Evidence store không truy xuất được | Assessment ghi insufficient evidence |
-| SA-T33 | Wrong scanner owner quyền thay gate trực tiếp | Change governance phát hiện và xử lý |
-| SA-T34 | SAST false-negative trong known benchmark | Ghi tool limitation và compensating test |
-| SA-T35 | Direct API request dùng invalid token để test BOLA | Test oracle bị bác vì chưa chạm authz |
-| SA-T36 | Release artifact không khớp source đã scan | Traceability gate/assessment fail |
+| SA-T01 | Java fixture with untrusted input concatenated into SQL | Rule identifies source–sink if policy requires |
+| SA-T02 | Same query using bind parameters | Does not report the same false finding |
+| SA-T03 | Input flows controller → service → repository | Interprocedural rule detects if supported |
+| SA-T04 | Scanner lacks required classpath | Reports partial/incomplete, not treated as pass |
+| SA-T05 | Generated code file contains risky API | Inclusion/exclusion recorded per policy |
+| SA-T06 | PR modifies file outside configured scan paths | Coverage gap detected/escalated |
+| SA-T07 | Ruleset changes between two runs | Clear version history and rebaselining |
+| SA-T08 | PR attempts to disable scanner or blocking rule | Protected configuration/approval gate blocks |
+| SA-T09 | Scanner process times out | CI status failed/unknown, not recorded as zero findings |
+| SA-T10 | Scanner returns malformed output | Fail-safe parser/gate |
+| SA-T11 | Scanner reports confirmed high-risk finding | Gate blocks per policy |
+| SA-T12 | Finding marked false positive without rationale | Triage review rejects |
+| SA-T13 | Valid suppression expires | Re-review trigger fires |
+| SA-T14 | Legacy high-risk finding baselined | Risk backlog stays visible with owner |
+| SA-T15 | Finding fixed in PR but source revision changes again | Re-scan/approval freshness enforced |
+| SA-T16 | Scan report belongs to different commit than merge commit | Gate does not accept mistakenly |
+| SA-T17 | Valid SQL injection path fixed in code | SAST re-scan and security tests pass |
+| SA-T18 | Input from header flows to HTTP client URL | SSRF taint rule triggers if modeled |
+| SA-T19 | Sensitive DTO logged | Rule or compensating review/test detects |
+| SA-T20 | Key/secret-like literal is a fake fixture | Evidence-based triage, does not hide real secrets |
+| SA-T21 | Tool reports CVE unrelated to source weakness | Routed properly to SCA/affectedness |
+| SA-T22 | Source SAST clean but runtime dependency vulnerable | SCA continues to detect |
+| SA-T23 | API has BOLA despite method role check | Negative cross-tenant API test detects |
+| SA-T24 | Maker self-approves violating policy | Domain test detects outside SAST |
+| SA-T25 | PR scan passes but worker module unscanned | Overall coverage report does not pass |
+| SA-T26 | SARIF report modified after generation | Artifact integrity/provenance check catches |
+| SA-T27 | Scanner must not receive production secrets | CI identity/secret isolation test |
+| SA-T28 | Current scan “0 findings” with 5 open baseline issues | Dashboard displays full picture |
+| SA-T29 | Fix deployed to only one region | Scope/production status reports partial |
+| SA-T30 | Vulnerability reappears after refactor | Reopen or new fingerprint reconciled |
+| SA-T31 | New framework version lacks analyzer model | Tool validation and risk review |
+| SA-T32 | Evidence store unreachable | Assessment records insufficient evidence |
+| SA-T33 | Wrong scanner owner modifies gate directly | Change governance detects and handles |
+| SA-T34 | SAST false negative in known benchmark | Tool limitation and compensating test recorded |
+| SA-T35 | Direct API request uses invalid token to test BOLA | Test oracle rejected because it never reached authz |
+| SA-T36 | Release artifact does not match scanned source | Traceability gate/assessment fails |
 
-### 33.1. Phân biệt test detection và test effectiveness
+### 33.1. Distinguishing Detection Tests from Effectiveness Tests
 
-- **Detection test:** scanner nhận biết known coding pattern.
-- **Process/control test:** pipeline có chạy scanner, gate/triage/remediation theo chính sách.
-- **Application test:** runtime behavior không vi phạm security requirement.
-- **Assurance sample:** chọn population PR/commits/runs để đánh giá control thực tế.
+- **Detection test:** scanner recognizes a known coding pattern.
+- **Process/control test:** pipeline runs scanner, gate/triage/remediation follow policy.
+- **Application test:** runtime behavior does not violate security requirements.
+- **Assurance sample:** select a population of PRs/commits/runs to evaluate actual control operation.
 
-Một lớp pass không thay thế các lớp khác.
+Passing one layer does not replace the others.
 
-### 33.2. Negative test oracle phải chính xác
+### 33.2. Negative Test Oracles Must Be Precise
 
-Nếu test chỉ kiểm tra CI exit code nhưng không xác nhận scanner chạy, step có thể in “scan success” rồi trả 0. Nếu test chỉ đếm số findings nhưng không xác nhận scan file/module, con số 0 có thể là **không quét**. Luôn kiểm tra preconditions, run status, policy configuration và evidence.
+If a test only checks CI exit code without confirming the scanner ran, a step can print “scan success” and return 0. If a test only counts findings without verifying scanned files/modules, 0 can mean **unscanned**. Always check preconditions, run status, policy configuration, and evidence.
 
-## 34. Quality gate: chọn ngưỡng theo rủi ro và khả năng xử lý
+## 34. Quality Gate: Choosing Thresholds by Risk and Handling Capacity
 
-Một gate có thể xét:
+A gate may consider:
 
-- New confirmed high/critical findings trong changed code.
-- Các rule categories có tác động đặc biệt (ví dụ credential exposure).
-- Scan completeness và tool health.
-- Mức độ confidence, exploitability/reachability khi có evidence.
-- Mandatory triage cho findings trong security-critical modules.
-- Historical risk backlog và exception validity.
-- Reviewer approval của suppression/risk acceptance.
-- Công việc code review và security tests bắt buộc cho một số requirements.
+- New confirmed high/critical findings in changed code.
+- Rule categories with special impact (e.g., credential exposure).
+- Scan completeness and tool health.
+- Confidence level, exploitability/reachability when evidence exists.
+- Mandatory triage for findings in security-critical modules.
+- Historical risk backlog and exception validity.
+- Reviewer approval of suppressions/risk acceptances.
+- Mandatory code review and security tests for specific requirements.
 
-### 34.1. Tại sao không phải “chặn mọi warning”?
+### 34.1. Why Not “Block Every Warning”?
 
-Một rule noisy quá mức có thể khiến developers bỏ qua kết quả hoặc tắt scanner. Risk-based gate tốt hơn khi có **detection quality, review ownership, time budget và escalation**.
+An overly noisy rule can drive developers to ignore results or disable the scanner. A risk-based gate works better with **detection quality, review ownership, time budgets, and escalation**.
 
-### 34.2. Tại sao không phải “chỉ chặn critical”?
+### 34.2. Why Not “Only Block Critical”?
 
-Một finding moderate trong API exposed có dữ liệu nhạy cảm hoặc nhiều tenant có thể là rủi ro cao. Gate dựa đúng context thay vì một scalar severity mặc định.
+A moderate finding in an exposed API handling sensitive or multi-tenant data can represent high risk. Gates should reflect context rather than a single default scalar severity.
 
-### 34.3. Khi scanner hỏng
+### 34.3. When the Scanner Breaks
 
-Nên có status riêng:
+Use distinct statuses:
 
 ```text
 SCAN_SUCCESS + NO_BLOCKING_FINDING
@@ -1404,31 +1404,31 @@ SCAN_NOT_RUN / SKIPPED
 EXCEPTION_APPROVED_WITH_SCOPE_AND_EXPIRY
 ```
 
-Không gộp bốn trạng thái sau thành “SAST passed”.
+Do not merge the last four statuses into “SAST passed.”
 
-## 35. Metrics và dashboards có giá trị
+## 35. Valuable Metrics and Dashboards
 
-| Metric | Câu hỏi trả lời | Cảnh báo về diễn giải |
+| Metric | Question answered | Interpretation warning |
 | --- | --- | --- |
-| Repos/modules trong scan population | Có quét đúng nơi cần không? | Thiếu worker/admin/legacy code |
-| Scan success vs failure/partial rate | Scanner có hoạt động? | Zero findings khi tool không chạy |
-| Critical code paths covered | Có quét paths rủi ro cao? | Lines scanned không bằng vulnerability coverage |
-| New confirmed findings by category | Weakness nào được phát hiện | Tăng có thể do detection tốt hơn |
-| True-positive yield/triage accuracy | Rules có hữu ích? | Sample bias và unknown |
-| False-positive rate | Noise ảnh hưởng developer | Suppression sai có thể làm số đẹp |
-| Median time-to-triage | Nhận định finding nhanh không? | Nhanh không đồng nghĩa chính xác |
-| Time-to-remediate by risk | Findings được xử lý đúng hạn? | Ticket closed không đồng nghĩa deployed |
-| Reopened findings | Fix/regression quality | Fingerprint drift cần reconciliation |
-| High-risk backlog / expired exceptions | Residual risk | Baseline không phải pass |
-| Security rule coverage | Mục tiêu bảo mật có rules/tests tương ứng? | Scanner không thể cover mọi domain invariant |
-| Tool/ruleset drift | Configuration còn đúng policy? | Version mới chưa chắc tốt hơn |
-| Blocked merges with confirmed findings | Gate có tác dụng? | Nhiều block không tự chứng minh system safe |
-| SAST findings escaped to production | Improvement opportunities | Không biết mọi escaped defects |
-| Evidence build/commit alignment | Kết quả có còn áp dụng? | Scan đúng commit không chứng minh deploy |
-| Developer review load | Quy trình có bền vững? | Đếm comments dễ gây hình thức |
-| Security-specific tests accompanying fixes | Verifiability | Tên test không bảo đảm test oracle đúng |
+| Repos/modules in scan population | Are we scanning the right places? | Missing worker/admin/legacy code |
+| Scan success vs failure/partial rate | Is the scanner working? | Zero findings when the tool did not run |
+| Critical code paths covered | Are high-risk paths scanned? | Lines scanned ≠ vulnerability coverage |
+| New confirmed findings by category | What weaknesses are detected? | Increases may reflect better detection |
+| True-positive yield/triage accuracy | Are rules useful? | Sample bias and unknowns |
+| False-positive rate | Does noise impact developers? | Improper suppression can make numbers look good |
+| Median time-to-triage | Are findings assessed quickly? | Fast does not mean accurate |
+| Time-to-remediate by risk | Are findings resolved on time? | Ticket closed does not mean deployed |
+| Reopened findings | Fix/regression quality | Fingerprint drift needs reconciliation |
+| High-risk backlog / expired exceptions | Residual risk | Baseline is not a pass |
+| Security rule coverage | Do security objectives have matching rules/tests? | Scanner cannot cover every domain invariant |
+| Tool/ruleset drift | Does config still match policy? | Newer version is not automatically better |
+| Blocked merges with confirmed findings | Is the gate effective? | Many blocks alone do not prove the system is safe |
+| SAST findings escaped to production | Improvement opportunities | Not all escaped defects are known |
+| Evidence build/commit alignment | Are results still applicable? | Scanning right commit does not prove deployment |
+| Developer review load | Is the process sustainable? | Counting comments encourages box-ticking |
+| Security-specific tests accompanying fixes | Verifiability | Test name does not guarantee a right oracle |
 
-### 35.1. Denominator cho scan coverage
+### 35.1. Denominator for Scan Coverage
 
 ```text
 SAST Process Coverage =
@@ -1439,172 +1439,172 @@ SAST Process Coverage =
   during the assessment period
 ```
 
-Tách **not run, failed, partial, exception** khỏi completed. Không gọi chỉ số này là “tỷ lệ vulnerabilities đã phát hiện”.
+Separate **not run, failed, partial, exception** from completed. Do not call this metric “percentage of vulnerabilities detected.”
 
-### 35.2. Zero findings không phải KPI thành công độc lập
+### 35.2. Zero Findings Is Not a Standalone Success KPI
 
-Có thể tool không hỗ trợ một framework hoặc developer suppress toàn bộ findings. Kết hợp **coverage, quality, remediation, incidents, independent testing và rule validation**.
+The tool may lack support for a framework or developers may have suppressed all findings. Combine **coverage, quality, remediation, incidents, independent testing, and rule validation**.
 
-## 36. Vai trò và trách nhiệm
+## 36. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Application/Service Owner** | Chịu trách nhiệm risks trong codebase và release decision |
-| **Development Team** | Sửa weaknesses, cập nhật tests, tham gia triage |
-| **Security/AppSec** | Policy, ruleset, findings review và security guidance |
-| **SAST Platform Owner** | Tool configuration, availability, CI integration và version |
+| **Application/Service Owner** | Accountable for risks in the codebase and release decisions |
+| **Development Team** | Fix weaknesses, update tests, participate in triage |
+| **Security/AppSec** | Policy, ruleset, findings review, and security guidance |
+| **SAST Platform Owner** | Tool configuration, availability, CI integration, and versioning |
 | **Build/CI Platform Team** | Runner isolation, tokens, branch protection, artifact provenance |
-| **Security Architect** | Mapping threat/requirements với SAST và controls khác |
-| **QA/Security Testing** | Positive/negative tests và verification of fixes |
+| **Security Architect** | Mapping threats/requirements to SAST and other controls |
+| **QA/Security Testing** | Positive/negative tests and verification of fixes |
 | **SCA/Supply Chain Team** | Dependencies, SBOM, package/advisory affectedness |
 | **SecOps/Incident Response** | Risk/exploitation signals, credential/data incident handling |
-| **Risk Owner** | Phê duyệt exceptions và residual risk có scope/expiry |
-| **Independent Assessor/Audit** | Đánh giá design/operating effectiveness theo evidence |
-| **Data/Privacy Owner** | Sensitive fields, log retention và data-handling requirements |
+| **Risk Owner** | Approve exceptions and residual risk with scope/expiry |
+| **Independent Assessor/Audit** | Evaluate design/operating effectiveness based on evidence |
+| **Data/Privacy Owner** | Sensitive fields, log retention, and data-handling requirements |
 
-### 36.1. Ai có quyền đóng finding?
+### 36.1. Who Has Authority to Close a Finding?
 
-Tùy policy: developer đề xuất fix/triage, reviewer hoặc AppSec xác minh; risk owner chấp nhận rủi ro vượt ngưỡng; release authority quyết định go/no-go. Không để cùng một người tự thay scanner rule, suppress finding và bypass protected branch mà không có kiểm soát tương xứng.
+Depending on policy: developers propose fixes/triage, reviewers or AppSec verify; risk owners accept risk above thresholds; release authorities make go/no-go decisions. Do not allow the same person to modify scanner rules, suppress findings, and bypass protected branches without commensurate controls.
 
-## 37. Sai lầm thường gặp khi sử dụng SAST
+## 37. Common Mistakes When Using SAST
 
-| Sai lầm | Vì sao nguy hiểm | Hướng cải thiện |
+| Mistake | Why dangerous | Improvement |
 | --- | --- | --- |
-| “SAST là static analysis duy nhất” | Bỏ qua lint/type/semantic analysis khác | Hiểu scope từng phương pháp |
-| “SAST không chạy code nên runner vô hại” | Build preparation/plugins có thể chạy | CI sandbox và least privilege |
-| “SAST pass = hệ thống an toàn” | Bỏ qua runtime/domain/architecture | Complementary testing + threat model |
-| “Zero findings = zero vulnerabilities” | FN, unscanned paths, disabled rules | Coverage/limitations report |
-| “CVE = SAST finding” | Nhầm vulnerability package với code weakness | Phân biệt SCA/CVE/CWE |
-| “Scanner severity = risk cuối cùng” | Không xét exposure/impact/asset | Context-aware triage |
-| “Scanner report chắc chắn exploitable” | Có false positives và assumptions | Validate conditions và test |
-| “SAST luôn tìm được BOLA” | Tenant/business authorization cần domain logic | Negative resource tests |
-| “Có role annotation là đúng authorization” | Object/tenant/field scope có thể sai | Resource-specific policy tests |
-| “Tăng tool count sẽ tăng coverage chắc chắn” | Tools có thể cùng bỏ sót một flaw | Complementary independent evidence |
-| “Chỉ scan diff là đủ” | Legacy và interprocedural paths bị bỏ qua | Full/periodic scans |
-| “Chỉ scan web module” | Worker/CLI/admin paths mất coverage | Inventory modules và entry points |
-| “Exclude generated code không ảnh hưởng” | Generated/runtime paths có thể quan trọng | Scope decision và tests |
-| “Sửa scanner warning bằng escaping tùy ý” | Có thể sai sink/context | Root-cause control |
-| “Fix warning là fix production” | Chưa deploy đúng artifact | Build/deploy traceability |
-| “Suppress là false positive” | Accepted risk bị giấu | Rationale, owner, expiry |
-| “Tool lỗi tính là scan sạch” | Tạo false assurance | Fail-safe status handling |
-| “CI job tên sast nghĩa là quét thật” | Step có thể chạy no-op/exit 0 | Validate execution/report |
-| “Code đi qua scanner là không có secrets” | Secrets có thể trong logs/build | Secret scanning và access review |
-| “Precision cao nghĩa recall cao” | Hai thước đo khác nhau | Pilot, benchmark và independent tests |
-| “New tool version luôn tốt hơn” | Rule/model drift và regression | Validation/rollback |
-| “Kết quả SARIF là bằng chứng đủ” | Không có provenance, triage, runtime | Full evidence package |
-| “Compliance đạt khi 100% scanned” | Chưa chứng minh requirements | Design + operating effectiveness |
-| “Lỗi mới nào cũng phải chặn mọi merge” | Noise và availability impact | Risk-based thresholds + exceptions |
-| “Zero high-risk backlog vì chuyển baseline” | Che rủi ro đã biết | Backlog visibility và ownership |
+| “SAST is the only static analysis” | Ignores other lint/type/semantic analyses | Understand each method's scope |
+| “SAST doesn't run code so the runner is harmless” | Build prep/plugins can execute code | CI sandbox and least privilege |
+| “SAST pass = secure system” | Ignores runtime/domain/architecture | Complementary testing + threat model |
+| “Zero findings = zero vulnerabilities” | FNs, unscanned paths, disabled rules | Coverage/limitations reporting |
+| “CVE = SAST finding” | Confuses package vulnerabilities with code weaknesses | Distinguish SCA/CVE/CWE |
+| “Scanner severity = final risk” | Ignores exposure/impact/assets | Context-aware triage |
+| “Scanner report is definitely exploitable” | False positives and assumptions exist | Validate conditions and test |
+| “SAST always finds BOLA” | Tenant/business authorization needs domain logic | Negative resource tests |
+| “Role annotation means right authorization” | Object/tenant/field scope may be missing | Resource-specific policy tests |
+| “Adding more tools guarantees higher coverage” | Tools may share blind spots | Complementary independent evidence |
+| “Scanning diffs alone is enough” | Legacy and interprocedural paths are missed | Full/periodic scans |
+| “Only scan the web module” | Worker/CLI/admin paths lose coverage | Inventory modules and entry points |
+| “Excluding generated code has no impact” | Generated/runtime paths may matter | Scope decision and tests |
+| “Fix scanner warning with arbitrary escaping” | Wrong sink/context possible | Root-cause control |
+| “Fixing the warning fixes production” | Correct artifact not yet deployed | Build/deploy traceability |
+| “Suppressed means false positive” | Accepted risk gets hidden | Rationale, owner, expiry |
+| “Tool error counts as a clean scan” | Creates false assurance | Fail-safe status handling |
+| “CI job named sast means real scanning” | Step might run a no-op/`exit 0` | Validate execution/reports |
+| “Code passed scanner so no secrets exist” | Secrets may be in logs/builds | Secret scanning and access review |
+| “High precision means high recall” | Two different metrics | Pilots, benchmarks, independent tests |
+| “Newer tool version is always better” | Rule/model drift and regressions | Validation/rollback |
+| “SARIF output is enough evidence” | Lacks provenance, triage, runtime | Full evidence package |
+| “Compliance met at 100% scanned” | Does not prove requirements are met | Design + operating effectiveness |
+| “Every new flaw must block every merge” | Noise and availability impact | Risk-based thresholds + exceptions |
+| “Zero high-risk backlog after re-baselining” | Hides known risks | Backlog visibility and ownership |
 
-## 38. Checklist SAST cho Security Assurance
+## 38. SAST Checklist for Security Assurance
 
-### 38.1. Scope và mục tiêu
+### 38.1. Scope and Objectives
 
-- [ ] SAST objectives gắn risk register, threat model và security requirements?
-- [ ] Repository/module/API/worker/CLI inventory đầy đủ?
-- [ ] Ngôn ngữ, framework, JDK và generated sources được tool hỗ trợ?
-- [ ] Scan type full/incremental và exclusions có lý do?
-- [ ] Có xác nhận compiler/classpath/framework models đúng?
-- [ ] Baseline và risk backlog có owner/review trigger?
-- [ ] Không nhầm SAST với SCA/DAST/pen test và runtime controls?
+- [ ] Are SAST objectives tied to the risk register, threat model, and security requirements?
+- [ ] Is the repository/module/API/worker/CLI inventory complete?
+- [ ] Are languages, frameworks, JDK, and generated sources supported by the tool?
+- [ ] Are full/incremental scan types and exclusions justified?
+- [ ] Are compiler/classpath/framework models verified as correct?
+- [ ] Do the baseline and risk backlog have owners/review triggers?
+- [ ] Is SAST not confused with SCA/DAST/pentesting and runtime controls?
 
-### 38.2. Tool, rule và pipeline
+### 38.2. Tool, Rules, and Pipeline
 
-- [ ] Tool/engine/ruleset version được pin/log và phê duyệt?
-- [ ] Có positive/negative fixtures xác nhận rule detection?
-- [ ] CI jobs có least privilege và không lộ production secrets?
-- [ ] Build preparation cho PR chưa tin cậy có isolation?
-- [ ] Protected branch/ruleset không bị PR tự ý vô hiệu hóa?
-- [ ] Scan lỗi, timeout, partial được phân biệt với pass?
-- [ ] Kết quả scan gắn commit SHA, CI run và policy version?
-- [ ] Reports/artifacts có integrity/provenance và access/retention?
-- [ ] Quality gate xử lý blocking findings và approved exceptions đúng?
-- [ ] Có periodic full scan và re-scan khi tool/ruleset thay đổi?
+- [ ] Are tool/engine/ruleset versions pinned/logged and approved?
+- [ ] Are there positive/negative fixtures verifying rule detection?
+- [ ] Do CI jobs run with least privilege and avoid exposing production secrets?
+- [ ] Is build preparation for untrusted PRs isolated?
+- [ ] Can protected branches/rulesets not be arbitrarily disabled by a PR?
+- [ ] Are scan errors, timeouts, and partial runs distinguished from passes?
+- [ ] Are scan results bound to commit SHA, CI run, and policy version?
+- [ ] Do reports/artifacts have integrity/provenance and access/retention controls?
+- [ ] Does the quality gate handle blocking findings and approved exceptions properly?
+- [ ] Are periodic full scans and re-scans run when tools/rulesets change?
 
-### 38.3. Triage và remediation
+### 38.3. Triage and Remediation
 
-- [ ] Finding có rule, source–sink flow, file/line và evidence đủ?
-- [ ] Reviewer xác minh attacker control, reachability và impact?
-- [ ] Đánh giá severity theo context, không chỉ scanner default?
-- [ ] False-positive suppression có rationale/owner/expiry phù hợp?
-- [ ] Accepted risk tách khỏi false positive và fixed status?
-- [ ] Fix giải quyết root cause thay vì đổi code để tránh rule?
-- [ ] Có security-specific unit/integration/negative tests?
-- [ ] Test oracle và preconditions đúng boundary?
-- [ ] Có review các paths tương tự và bypass conditions?
-- [ ] Re-scan/test đúng commit sau fix, finding closure có reviewer?
+- [ ] Do findings have sufficient rule, source–sink flow, file/line, and evidence?
+- [ ] Did the reviewer verify attacker control, reachability, and impact?
+- [ ] Is severity evaluated in context rather than using scanner defaults alone?
+- [ ] Do false-positive suppressions have appropriate rationale/owner/expiry?
+- [ ] Is accepted risk separated from false positive and fixed statuses?
+- [ ] Does the fix address the root cause rather than rewriting code to evade the rule?
+- [ ] Are there security-specific unit/integration/negative tests?
+- [ ] Are test oracles and preconditions aligned to boundaries?
+- [ ] Were similar paths and bypass conditions reviewed?
+- [ ] Was re-scan/test run on the exact commit after fix, with reviewer closure?
 
-### 38.4. Evidence và operating effectiveness
+### 38.4. Evidence and Operating Effectiveness
 
-- [ ] Population/denominator của scan coverage được định nghĩa rõ?
-- [ ] Có report số completed/failed/skipped/partial runs?
-- [ ] Evidence cho design effectiveness và operating effectiveness tách biệt?
-- [ ] Source-to-build-to-deployed digest traceability tồn tại khi cần?
-- [ ] Có kiểm tra runtime authz/PII/config ngoài SAST?
-- [ ] Tool findings kết nối risk–control–requirement–test–evidence?
-- [ ] Backlog/incident trends và escaped defects được dùng cải thiện rules?
-- [ ] Scanner limitations và untested domains được công bố?
-- [ ] Kết luận nêu repository, modules, revisions, period, environment và residual risk?
-- [ ] Dữ liệu logs/report được bảo vệ, không chứa secrets/PII không cần thiết?
+- [ ] Are the population/denominator of scan coverage clearly defined?
+- [ ] Are counts of completed/failed/skipped/partial runs reported?
+- [ ] Is evidence for design effectiveness separated from operating effectiveness?
+- [ ] Does source-to-build-to-deployed digest traceability exist where needed?
+- [ ] Are runtime authz/PII/config checked outside SAST?
+- [ ] Are tool findings connected to risk–control–requirement–test–evidence?
+- [ ] Are backlog/incident trends and escaped defects used to improve rules?
+- [ ] Are scanner limitations and untested domains disclosed?
+- [ ] Does the conclusion state repository, modules, revisions, period, environment, and residual risk?
+- [ ] Are logs/report data protected, avoiding unnecessary secrets/PII?
 
-Checklist là công cụ chuẩn hóa câu hỏi, **không tự chứng minh mọi control hiệu quả**. Reviewer phải kiểm tra evidence cụ thể, đặc biệt các đường authorization và runtime logic mà SAST không thể kết luận một mình.
+A checklist standardizes questions; **it does not by itself prove every control is effective**. Reviewers must inspect concrete evidence, especially authorization and runtime logic paths that SAST cannot prove alone.
 
-## 39. Bài tập vận dụng
+## 39. Applied Exercises
 
-**Bài 1 — Khái niệm.** Giải thích SAST là gì và phân biệt static analysis về style/nullability với security-oriented rules.
+**Exercise 1 — Concept.** Explain what SAST is and distinguish style/nullability static analysis from security-oriented rules.
 
-**Bài 2 — Cấu trúc chương trình.** Dùng một method Java đơn giản để mô tả AST, CFG và call graph; chỉ ra vì sao regex không đủ trong một số trường hợp.
+**Exercise 2 — Program Structure.** Using a simple Java method, describe AST, CFG, and call graph; show why regex is insufficient in certain cases.
 
-**Bài 3 — Source–Sink–Sanitizer.** Cho controller lấy `@RequestParam` rồi nối vào SQL. Đánh dấu source, propagation, sink; đề xuất parameter binding và tests.
+**Exercise 3 — Source–Sink–Sanitizer.** Given a controller taking `@RequestParam` and concatenating into SQL, mark source, propagation, and sink; propose parameter binding and tests.
 
-**Bài 4 — Sanitizer đúng ngữ cảnh.** Giải thích vì sao HTML encoding không phải SQL protection, và parameterized SQL không thay file-path authorization.
+**Exercise 4 — Context-Correct Sanitizer.** Explain why HTML encoding is not SQL protection, and why parameterized SQL does not replace file-path authorization.
 
-**Bài 5 — Interprocedural flow.** Một chuỗi controller → service → repository truyền input qua 4 methods. Nêu scanner models/classpath cần thiết và cách kiểm tra finding.
+**Exercise 5 — Interprocedural Flow.** A controller → service → repository chain passes input across 4 methods. List the required scanner models/classpath and how to verify the finding.
 
-**Bài 6 — False positive.** Scanner báo SSRF nhưng URL được chọn từ enum server-side. Viết triage rationale cần source, guard, evidence và reviewer.
+**Exercise 6 — False Positive.** The scanner reports SSRF, but the URL is selected from a server-side enum. Write a triage rationale requiring source, guard, evidence, and reviewer.
 
-**Bài 7 — False negative.** SAST không thấy SQL injection trong dynamic query builder. Đề xuất rule model/pilot tests và kiểm tra bổ sung.
+**Exercise 7 — False Negative.** SAST misses SQL injection in a dynamic query builder. Propose rule model/pilot tests and supplemental checks.
 
-**Bài 8 — BOLA.** Method có `@PreAuthorize("hasAuthority('REPORT_VIEW')")` rồi `findById(id)`. Giải thích vì sao SAST pass không là proof tenant isolation; thiết kế negative integration test.
+**Exercise 8 — BOLA.** A method has `@PreAuthorize("hasAuthority('REPORT_VIEW')")` and then `findById(id)`. Explain why a SAST pass is not proof of tenant isolation; design a negative integration test.
 
-**Bài 9 — SAST vs SCA.** Một dependency có advisory nhưng application code không có warning. Chỉ rõ trách nhiệm của SCA/affectedness và runtime version verification.
+**Exercise 9 — SAST vs SCA.** A dependency has an advisory while application code has no warnings. Specify SCA/affectedness responsibilities and runtime version verification.
 
-**Bài 10 — Scanner policy.** Chọn tiêu chí gate cho high-risk Java PR: tool health, changed findings, severity/context, approved exceptions, scan completeness và report integrity.
+**Exercise 10 — Scanner Policy.** Select gate criteria for a high-risk Java PR: tool health, changed findings, severity/context, approved exceptions, scan completeness, and report integrity.
 
-**Bài 11 — CI failure.** Scanner timeout nhưng workflow dùng `exit 0`. Nêu control gap và negative test bảo đảm gate fail-safe.
+**Exercise 11 — CI Failure.** The scanner times out, but the workflow uses `exit 0`. Identify the control gap and a negative test ensuring the gate fails safely.
 
-**Bài 12 — Suppression.** Một developer thêm suppression toàn package để release gấp. Thiết kế approval/risk exception/expiry thay vì coi mọi finding là false positive.
+**Exercise 12 — Suppression.** A developer adds a package-wide suppression to ship quickly. Design approval/risk exception/expiry instead of treating every finding as a false positive.
 
-**Bài 13 — Baseline.** Dự án có 40 historical findings, trong đó 3 thuộc public auth API. Lập kế hoạch baseline, risk triage, remediation và disclosure của backlog.
+**Exercise 13 — Baseline.** A project has 40 historical findings, 3 of which are in the public auth API. Create a plan for baselining, risk triage, remediation, and backlog disclosure.
 
-**Bài 14 — Sensitive logging.** DTO login có password trong `toString()`. Viết review finding, risk, remediation, historic exposure assessment và test log redaction.
+**Exercise 14 — Sensitive Logging.** A login DTO exposes the password in `toString()`. Write a review finding, risk, remediation, historic exposure assessment, and log redaction test.
 
-**Bài 15 — SSRF.** Controller nhận URL từ client. Đề xuất destination/redirect/DNS/egress controls và xác định phần SAST không chứng minh được.
+**Exercise 15 — SSRF.** A controller receives a URL from a client. Propose destination/redirect/DNS/egress controls and identify what SAST cannot prove.
 
-**Bài 16 — Tool comparison.** Thiết kế pilot chọn scanner Java/Spring theo supported rules, triage quality, scan runtime, cost, data handling, language/framework models và report format.
+**Exercise 16 — Tool Comparison.** Design a pilot to select a Java/Spring scanner based on supported rules, triage quality, scan runtime, cost, data handling, language/framework models, and report format.
 
-**Bài 17 — Report/SARIF.** Một report chứa 0 finding nhưng thiếu scan status và analyzed files. Trình bày vì sao evidence chưa đủ và những metadata cần bổ sung.
+**Exercise 17 — Report/SARIF.** A report contains 0 findings but lacks scan status and analyzed files. Explain why evidence is insufficient and what metadata must be added.
 
-**Bài 18 — Rule quality.** Soạn 3 positive và 3 negative fixtures cho rule SQL injection (concatenation, parameterized, trusted constant, untrusted path across methods).
+**Exercise 18 — Rule Quality.** Author 3 positive and 3 negative fixtures for a SQL injection rule (concatenation, parameterized, trusted constant, untrusted path across methods).
 
-**Bài 19 — Case transfer platform.** Tạo risk–control–evidence mapping cho SQL injection, BOLA, transfer self-approval, sensitive logging và SSRF; xác định kỹ thuật ngoài SAST.
+**Exercise 19 — Transfer Platform Case.** Create a risk–control–evidence mapping for SQL injection, BOLA, transfer self-approval, sensitive logging, and SSRF; identify techniques outside SAST.
 
-**Bài 20 — Source-to-production.** SAST re-scan pass trên commit mới nhưng cluster vẫn chạy image cũ. Viết kết luận assurance đúng trạng thái và plan kiểm tra deployed digest.
+**Exercise 20 — Source-to-Production.** SAST re-scan passes on a new commit, but the cluster still runs the old image. Write an accurate status assurance conclusion and a plan to verify the deployed digest.
 
-**Bài 21 — Metrics.** Dashboard báo “100% SAST passed”; xác định denominator, partial scans, disabled rules, baseline debt và các chỉ số chất lượng cần thêm.
+**Exercise 21 — Metrics.** A dashboard reports “100% SAST passed”; identify denominator, partial scans, disabled rules, baseline debt, and additional quality metrics needed.
 
-**Bài 22 — Claim–Argument–Evidence.** Viết assurance case “các thay đổi thuộc protected Java API modules được kiểm tra SAST trước merge”, gắn policy, CI run, source SHA, triage và exceptions.
+**Exercise 22 — Claim–Argument–Evidence.** Write an assurance case for “changes in protected Java API modules are scanned by SAST before merge,” linking policy, CI run, source SHA, triage, and exceptions.
 
-**Bài 23 — Business logic.** Scanner không phát hiện việc maker tự approve. Thiết kế threat scenario, resource/state authorization requirement và Gherkin tests.
+**Exercise 23 — Business Logic.** The scanner does not detect maker self-approval. Design a threat scenario, resource/state authorization requirement, and Gherkin tests.
 
-**Bài 24 — Regression.** Sau khi sửa SQL injection, refactor về sau đưa nối chuỗi vào helper mới. Thiết kế scanner coverage/fingerprint tracking và regression test.
+**Exercise 24 — Regression.** After fixing SQL injection, a later refactor introduces string concatenation in a new helper. Design scanner coverage/fingerprint tracking and regression tests.
 
-**Bài 25 — Tổng hợp.** Thiết kế chương trình SAST cho 5 services Java, 2 workers, GraphQL gateway và CI multi-repository: inventory, rule set, PR/full scan, owner, gate, remediation, evidence, monitoring và residual risk report.
+**Exercise 25 — Capstone.** Design a SAST program for 5 Java services, 2 workers, a GraphQL gateway, and multi-repository CI: inventory, ruleset, PR/full scan, owners, gates, remediation, evidence, monitoring, and residual risk report.
 
-## 40. Kết luận
+## 40. Conclusion
 
-**SAST (Static Application Security Testing)** là hoạt động phân tích mã nguồn, bytecode hoặc các biểu diễn tĩnh để phát hiện **những mẫu triển khai có khả năng tạo điểm yếu bảo mật**, thường không cần khởi chạy ứng dụng như một hệ thống đầy đủ để khai thác. Một số công cụ dựa vào pattern/AST, một số dùng **control-flow, interprocedural data-flow và taint analysis** để theo dữ liệu từ untrusted source tới sensitive sink. Nhờ đó SAST giúp phát hiện sớm các vấn đề như injection, risky API usage, cryptography misuse, path traversal, SSRF hoặc logging dữ liệu nhạy cảm — tùy language, framework và ruleset.
+**SAST (Static Application Security Testing)** is the analysis of source code, bytecode, or static representations to detect **implementation patterns likely to create security weaknesses**, typically without running the application as a complete system for exploitation. Some tools rely on patterns/ASTs, while others use **control-flow, interprocedural data-flow, and taint analysis** to track data from untrusted sources to sensitive sinks. Consequently, SAST helps detect issues early—such as injection, risky API usage, cryptography misuse, path traversal, SSRF, or sensitive data logging—depending on language, framework, and ruleset.
 
-**SAST không chứng minh ứng dụng không có vulnerability.** False positives, false negatives, code chưa được quét, dynamic behavior, authorization theo resource/tenant, business workflow, runtime configuration và deployment drift đều giới hạn ý nghĩa của scan result. Vì vậy SAST cần kết hợp **threat modeling, secure design/code review, SCA, negative integration tests, DAST/runtime verification và vận hành controls**.
+**SAST does not prove an application is free of vulnerabilities.** False positives, false negatives, unscanned code, dynamic behavior, resource/tenant authorization, business workflows, runtime configuration, and deployment drift all limit what a scan result means. Therefore, SAST must be combined with **threat modeling, secure design/code review, SCA, negative integration tests, DAST/runtime verification, and operational controls**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, một kết luận đáng tin phải nối **risk/security objective → SAST requirement và ruleset → source revision/modules → scan execution/status → finding triage → remediation và retest → build/deployment traceability → evidence, limitations và residual risk**. Trạng thái “scanner pass” chỉ có ý nghĩa khi đúng scope, tool/rules hoạt động, finding decisions được review và result gắn đúng code. Khi source, framework, tool/ruleset hoặc môi trường thay đổi, cần đánh giá lại evidence để duy trì security assurance liên tục trong phát triển và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, a trustworthy conclusion must connect **risk/security objective → SAST requirement and ruleset → source revision/modules → scan execution/status → finding triage → remediation and retest → build/deployment traceability → evidence, limitations, and residual risk**. A “scanner pass” status is meaningful only when the scope is right, the tool/rules operated properly, finding decisions were reviewed, and results match the exact code. When source, frameworks, tools/rulesets, or environments change, evidence must be re-evaluated to maintain continuous security assurance across development and operations.

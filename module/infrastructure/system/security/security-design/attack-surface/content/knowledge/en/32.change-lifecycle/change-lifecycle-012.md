@@ -1,400 +1,400 @@
 # Delete orphan resource
 
-Delete orphan resource là quá trình xác định, xác minh và loại bỏ tài nguyên hạ tầng hoặc thành phần hệ thống không còn owner, mục đích sử dụng hay quan hệ phụ thuộc hợp lệ. Tài nguyên mồ côi có thể là địa chỉ IP công khai không còn gắn với workload, volume không còn attach, snapshot cũ, DNS record trỏ tới dịch vụ đã ngừng, load balancer không có backend, service account không còn workload sử dụng, certificate sắp hết hạn nhưng không có owner, storage bucket bị bỏ quên hoặc endpoint thử nghiệm vẫn mở trên Internet.
+Delete orphan resource is the process of identifying, verifying, and removing infrastructure resources or system components that no longer have an owner, usage purpose, or valid dependency relationship. Orphaned resources may include public IP addresses no longer attached to workloads, unattached volumes, old snapshots, DNS records pointing to retired services, load balancers with no backends, service accounts no longer used by workloads, expiring certificates without owners, forgotten storage buckets, or test endpoints still open on the Internet.
 
-Tài nguyên không còn được sử dụng vẫn có thể tạo ra bề mặt tấn công. Một bucket mồ côi có thể chứa dữ liệu nhạy cảm; một IP cũ có thể được tái sử dụng hoặc trỏ nhầm tới dịch vụ khác; một DNS record dangling có thể tạo điều kiện takeover; một access key không còn owner có thể vẫn hoạt động; một snapshot cũ có thể giữ dữ liệu và cấu hình dễ bị tổn thương. Những tài nguyên này cũng làm tăng chi phí, gây nhiễu inventory và khiến monitoring khó phân biệt thay đổi hợp lệ với bất thường.
+Unused resources can still create an attack surface. An orphaned bucket may hold sensitive data; an old IP may be reused or misdirected to another service; a dangling DNS record can enable takeover; an ownerless access key may remain active; an old snapshot may retain sensitive data and vulnerable configurations. These resources also increase costs, pollute inventories, and make it harder for monitoring to distinguish valid changes from anomalies.
 
-Xóa tài nguyên cần được thực hiện dựa trên bằng chứng. Trạng thái không có traffic trong vài ngày, thiếu tag hoặc không xuất hiện trong CMDB chưa đủ để kết luận một tài nguyên là orphan. Có thể đó là tài nguyên dự phòng, phục vụ DR, workload theo mùa, hệ thống pháp lý cần retention hoặc thành phần do vendor quản lý. Quy trình đúng cần xác minh ownership, dependency, retention, scope, approval và khả năng khôi phục trước khi xóa.
+Resource deletion must be evidence-based. A few days with zero traffic, missing tags, or absence from the CMDB is insufficient to conclude a resource is orphaned. It could be a standby resource, DR asset, seasonal workload, legal-retention system, or vendor-managed component. Proper procedures require verifying ownership, dependencies, retention, scope, approval, and recoverability before deletion.
 
-Bài học này trình bày cách phát hiện orphan resource, đánh giá rủi ro, truy tìm owner và dependency, áp dụng quarantine, thực hiện deletion có kiểm soát, lưu evidence, kiểm tra sau xóa và thiết kế cơ chế lifecycle để tài nguyên không bị bỏ quên trở lại.
+This lesson explains how to detect orphaned resources, assess risk, trace owners and dependencies, apply quarantine, perform controlled deletion, retain evidence, verify post-deletion state, and design lifecycle mechanisms so resources are not forgotten again.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích orphan resource là gì và vì sao nó làm tăng attack surface.
-- Phân biệt tài nguyên mồ côi, tài nguyên idle, tài nguyên dự phòng và tài nguyên chưa được inventory.
-- Xác định các loại orphan resource trong cloud, network, identity, storage, DNS, application và software supply chain.
-- Kết hợp inventory, telemetry, owner, IaC và dependency graph để xác minh trạng thái.
-- Đánh giá exposure, dữ liệu, quyền, retention và blast radius trước khi xóa.
-- Thiết kế quy trình quarantine và deletion có phê duyệt.
-- Lập kế hoạch backup, rollback và kiểm tra tác động.
-- Thu thập evidence trước, trong và sau khi xóa.
-- Tự động hóa phát hiện với guardrail, grace period và ngoại lệ.
-- Ngăn tài nguyên mồ côi tái xuất hiện qua ownership, tagging và lifecycle control.
+- Explain what an orphaned resource is and why it increases the attack surface.
+- Distinguish orphaned resources, idle resources, standby resources, and uninventoried resources.
+- Identify types of orphaned resources across cloud, network, identity, storage, DNS, applications, and the software supply chain.
+- Combine inventory, telemetry, owners, IaC, and dependency graphs to verify state.
+- Assess exposure, data, permissions, retention, and blast radius before deletion.
+- Design quarantine and approval-gated deletion workflows.
+- Plan backups, rollbacks, and impact verification.
+- Collect evidence before, during, and after deletion.
+- Automate detection with guardrails, grace periods, and exceptions.
+- Prevent orphaned resources from reappearing through ownership, tagging, and lifecycle controls.
 
-## 1. Orphan resource là gì?
+## 1. What is an orphaned resource?
 
-Orphan resource là tài nguyên vẫn tồn tại trong môi trường nhưng không còn được một workload, dịch vụ, nhóm hoặc quy trình nghiệp vụ xác định sử dụng hay quản lý. Tài nguyên có thể vẫn chạy, vẫn tính phí hoặc vẫn có thể truy cập dù mục đích ban đầu đã kết thúc.
+An orphaned resource is a resource still existing in an environment that is no longer used or managed by a defined workload, service, team, or business process. The resource may still be running, incurring costs, or reachable even though its original purpose has ended.
 
-Ví dụ:
+Examples:
 
-- Public IP không còn gắn với máy chủ hoặc load balancer.
-- Volume không attach vào instance nào và không có owner xác nhận.
-- Snapshot được tạo từ hệ thống đã decommission nhưng vẫn chứa dữ liệu.
-- DNS record trỏ tới hostname hoặc dịch vụ đã bị xóa.
-- Load balancer không có backend nhưng vẫn có public listener.
-- Security group hoặc firewall rule không còn resource nào cần dùng.
-- Service account, API key hoặc certificate không còn workload owner.
-- Storage bucket hoặc object store không có owner, retention hoặc access review.
-- Kubernetes namespace, ingress, secret hoặc persistent volume còn sót sau khi xóa ứng dụng.
-- Repository, package, webhook hoặc CI runner không còn dự án sử dụng.
-- SaaS integration hoặc vendor access còn tồn tại sau khi hợp đồng kết thúc.
+- Public IP no longer attached to a server or load balancer.
+- Volume unattached to any instance and lacking a confirmed owner.
+- Snapshot created from a decommissioned system yet still containing data.
+- DNS record pointing to a deleted hostname or service.
+- Load balancer with no backends yet still maintaining a public listener.
+- Security group or firewall rule no longer needed by any resource.
+- Service account, API key, or certificate without a workload owner.
+- Storage bucket or object store without an owner, retention, or access review.
+- Kubernetes namespace, ingress, secret, or persistent volume left behind after app deletion.
+- Repository, package, webhook, or CI runner no longer used by any project.
+- SaaS integration or vendor access persisting after contract termination.
 
-Tài nguyên orphan có thể là một phần của attack surface dù không tạo ra hoạt động bình thường. Kẻ tấn công có thể lợi dụng cấu hình công khai, credential cũ, DNS dangling, dữ liệu trong snapshot hoặc quyền còn hiệu lực.
+Orphaned resources can be part of the attack surface even when they generate no normal activity. Attackers can exploit public configurations, old credentials, dangling DNS, data in snapshots, or active permissions.
 
-## 2. Phân biệt orphan, idle, unused và standby resource
+## 2. Distinguishing orphan, idle, unused, and standby resources
 
-Các khái niệm này không đồng nghĩa.
+These concepts are not synonymous.
 
-| Loại | Đặc điểm | Hướng xử lý |
+| Type | Characteristics | Action |
 |---|---|---|
-| Orphan | Không có owner hoặc quan hệ sử dụng hợp lệ được xác nhận. | Điều tra, quarantine và có thể xóa sau phê duyệt. |
-| Idle | Có owner và mục đích nhưng ít hoạt động trong một khoảng thời gian. | Xác minh lịch sử sử dụng và tối ưu nếu phù hợp. |
-| Unused | Hiện không được dùng nhưng có thể được giữ cho kế hoạch đã biết. | Kiểm tra kế hoạch, thời hạn và dependency. |
-| Standby/DR | Được giữ để dự phòng hoặc phục hồi, thường ít traffic. | Giữ theo policy và kiểm thử định kỳ. |
-| Unmanaged | Không được inventory hoặc quản lý theo quy trình chuẩn. | Xác định owner, đưa vào quản lý và đánh giá rủi ro. |
-| Decommissioned | Đã có quyết định ngừng nhưng một số thành phần còn tồn tại. | Hoàn tất decommission theo checklist và xác minh residual resource. |
+| Orphan | No confirmed owner or valid usage relationship. | Investigate, quarantine, and potentially delete after approval. |
+| Idle | Has an owner and purpose, but low activity over a period. | Verify usage history and optimize if appropriate. |
+| Unused | Currently unused, but may be held for a known plan. | Check plan, deadline, and dependencies. |
+| Standby/DR | Held for redundancy or recovery, typically low traffic. | Retain per policy and test periodically. |
+| Unmanaged | Not inventoried or managed under standard processes. | Identify owner, bring under management, and assess risk. |
+| Decommissioned | Retirement decided, yet some components persist. | Complete decommissioning per checklist and verify residual resources. |
 
-Một volume không có I/O trong 30 ngày có thể là DR copy. Một DNS record không có query trong một tuần có thể phục vụ quy trình theo quý. Ngược lại, một API key vẫn có request không có nghĩa nó còn hợp lệ; có thể credential đang bị lạm dụng.
+A volume with no I/O for 30 days may be a DR copy. A DNS record with no queries for a week may serve a quarterly workflow. Conversely, an API key still seeing requests does not mean it is valid; the credential might be under abuse.
 
-Không kết luận orphan chỉ dựa trên một tín hiệu. Kết hợp nhiều bằng chứng và xác minh với owner hoặc người có thẩm quyền.
+Never conclude a resource is orphaned from a single signal. Combine multiple pieces of evidence and confirm with the owner or authorized authority.
 
-## 3. Vì sao orphan resource làm tăng attack surface?
+## 3. Why do orphaned resources increase the attack surface?
 
-Orphan resource tạo ra những điểm truy cập, dữ liệu, quyền hoặc cấu hình không còn nằm trong chu trình review thường xuyên.
+Orphaned resources create access points, data, permissions, or configurations that fall outside regular review cycles.
 
-Các rủi ro chính:
+Key risks:
 
-- **Public exposure:** IP, listener, bucket, dashboard hoặc endpoint cũ vẫn truy cập được từ Internet.
-- **Dangling reference:** DNS, CNAME, webhook hoặc callback trỏ tới dịch vụ đã bị xóa và có thể bị bên khác chiếm quyền.
-- **Credential tồn dư:** key, token, service account hoặc certificate không còn owner vẫn có thể xác thực.
-- **Data retention ngoài kiểm soát:** snapshot, backup, disk hoặc export chứa dữ liệu nhạy cảm không được bảo vệ đúng.
-- **Configuration drift:** firewall rule, security group hoặc IAM policy cũ mở quyền không cần thiết.
-- **Ownership gap:** không có nhóm nhận alert, cập nhật bản vá hoặc xử lý incident.
-- **Monitoring gap:** tài nguyên nằm ngoài inventory nên không có telemetry hoặc alert phù hợp.
-- **Supply chain exposure:** repository, package, runner hoặc integration cũ có thể bị dùng để chèn mã hoặc lấy credential.
-- **Cost and noise:** tài nguyên thừa làm tăng chi phí và khiến tín hiệu quan trọng bị chìm.
+- **Public exposure:** old IPs, listeners, buckets, dashboards, or endpoints remain Internet-accessible.
+- **Dangling references:** DNS, CNAMEs, webhooks, or callbacks point to deleted services claimable by others.
+- **Residual credentials:** keys, tokens, service accounts, or certificates without owners can still authenticate.
+- **Uncontrolled data retention:** snapshots, backups, disks, or exports contain sensitive data without proper protection.
+- **Configuration drift:** old firewall rules, security groups, or IAM policies grant unnecessary permissions.
+- **Ownership gaps:** no team receives alerts, applies patches, or handles incidents.
+- **Monitoring gaps:** resources outside inventory lack telemetry or appropriate alerts.
+- **Supply chain exposure:** old repositories, packages, runners, or integrations can be abused to inject code or steal credentials.
+- **Cost and noise:** excess resources increase expenses and drown out important signals.
 
-Attack surface không chỉ là tài nguyên đang phục vụ người dùng. Một tài nguyên không hoạt động vẫn có thể giữ quyền, dữ liệu hoặc tham chiếu mà attacker có thể lợi dụng.
+The attack surface is not only resources serving active users. An inactive resource can still hold permissions, data, or references exploitable by attackers.
 
-## 4. Phân loại tài nguyên cần rà soát
+## 4. Categorizing resources to review
 
-Review nên bao phủ các lớp tài nguyên có thể tồn tại độc lập với workload chính.
+Reviews should cover resource layers capable of existing independently of primary workloads.
 
-| Nhóm | Ví dụ orphan resource | Rủi ro thường gặp |
+| Group | Orphaned resource examples | Common risks |
 |---|---|---|
-| Compute | VM, instance, container, function | OS cũ, agent thiếu cập nhật, public access. |
-| Network | Public IP, load balancer, NAT, route, security group | Điểm vào không owner, rule mở rộng. |
-| Storage | Volume, bucket, snapshot, backup, export | Rò rỉ dữ liệu, retention sai, restore từ image cũ. |
-| DNS/TLS | A/AAAA/CNAME, certificate, validation record | Dangling DNS, takeover, nhầm endpoint. |
-| Identity | User, role, service account, API key, token | Credential còn hiệu lực, privilege thừa. |
-| Application | API, ingress, debug endpoint, webhook | Route cũ, authentication yếu, callback bị lợi dụng. |
-| Kubernetes | Namespace, secret, PV/PVC, ingress, service | Workload còn sót, quyền cluster rộng. |
-| CI/CD | Runner, deploy key, webhook, artifact, repository | Pipeline bị chiếm, secret lộ, artifact không tin cậy. |
-| SaaS/vendor | OAuth app, integration, support account | Quyền bên thứ ba còn hiệu lực. |
-| Security tooling | Scanner target, agent, log sink, alert route | Blind spot, dữ liệu log không còn owner. |
+| Compute | VMs, instances, containers, functions | Outdated OS, unpatched agents, public access. |
+| Network | Public IPs, load balancers, NATs, routes, security groups | Unowned entry points, overly broad rules. |
+| Storage | Volumes, buckets, snapshots, backups, exports | Data leaks, improper retention, restores from old images. |
+| DNS/TLS | A/AAAA/CNAME, certificates, validation records | Dangling DNS, takeover, misdirected endpoints. |
+| Identity | Users, roles, service accounts, API keys, tokens | Still-valid credentials, excess privilege. |
+| Application | APIs, ingresses, debug endpoints, webhooks | Legacy routes, weak auth, abused callbacks. |
+| Kubernetes | Namespaces, secrets, PV/PVCs, ingresses, services | Leftover workloads, overly broad cluster permissions. |
+| CI/CD | Runners, deploy keys, webhooks, artifacts, repositories | Compromised pipelines, leaked secrets, untrusted artifacts. |
+| SaaS/vendor | OAuth apps, integrations, support accounts | Active third-party permissions. |
+| Security tooling | Scanner targets, agents, log sinks, alert routes | Blind spots, unowned log data. |
 
-Một tài nguyên có thể gồm nhiều thành phần. Decommission một VM có thể để lại IP, disk, snapshot, DNS record, certificate, monitoring target và IAM role. Cần theo dõi dependency để không xóa một thành phần trong khi các thành phần liên quan vẫn còn.
+One resource can consist of many parts. Decommissioning a VM can leave behind IPs, disks, snapshots, DNS records, certificates, monitoring targets, and IAM roles. Track dependencies so one component is not deleted while related parts persist.
 
-## 5. Nguồn phát hiện orphan resource
+## 5. Sources for detecting orphaned resources
 
-Không dựa vào một nguồn inventory duy nhất. Đối chiếu nhiều nguồn để phát hiện tài nguyên bị bỏ sót hoặc metadata lỗi thời.
+Do not rely on a single inventory source. Cross-check multiple sources to uncover forgotten resources or stale metadata.
 
-Nguồn thường dùng:
+Common sources:
 
-- Cloud resource inventory và API của provider.
-- CMDB, service catalog và asset register.
-- Infrastructure as Code repository và state.
-- Deployment platform, orchestrator và runtime inventory.
-- DNS zone, certificate inventory và CT log theo phạm vi được phép.
-- Network flow, firewall, proxy và load balancer telemetry.
-- Application logs, access logs và API gateway.
-- IAM last-used, token issuance và authentication logs.
-- Storage access, object access và snapshot inventory.
-- Monitoring, alert routing và agent registry.
-- CI/CD pipeline, artifact registry và source repository.
-- Procurement, contract, vendor register và service owner record.
-- Change/decommission ticket và lịch bảo trì.
-- Backup catalog, retention policy và DR plan.
+- Cloud resource inventories and provider APIs.
+- CMDB, service catalogs, and asset registers.
+- Infrastructure as Code repositories and state.
+- Deployment platforms, orchestrators, and runtime inventories.
+- DNS zones, certificate inventories, and CT logs within authorized scope.
+- Network flow, firewall, proxy, and load balancer telemetry.
+- Application logs, access logs, and API gateways.
+- IAM last-used, token issuance, and authentication logs.
+- Storage access, object access, and snapshot inventories.
+- Monitoring, alert routing, and agent registries.
+- CI/CD pipelines, artifact registries, and source repositories.
+- Procurement, contracts, vendor registers, and service owner records.
+- Change/decommission tickets and maintenance schedules.
+- Backup catalogs, retention policies, and DR plans.
 
-Các nguồn có thể trễ hoặc không đầy đủ. Cloud API có thể phản ánh trạng thái hiện tại nhưng không giải thích mục đích nghiệp vụ. CMDB có thể còn tài nguyên đã xóa. IaC state có thể thiếu resource được tạo thủ công. Hãy ghi nguồn, thời điểm đồng bộ và độ tin cậy.
+Sources may lag or be incomplete. Cloud APIs reflect current state but do not explain business purpose. CMDBs may retain deleted resources. IaC state may lack manually created resources. Record source, sync timestamp, and confidence.
 
-## 6. Phát hiện bằng inventory và metadata
+## 6. Detection via inventory and metadata
 
-Metadata giúp sàng lọc ứng viên orphan nhưng không tự chứng minh một tài nguyên có thể xóa.
+Metadata helps screen orphan candidates but does not by itself prove a resource can be deleted.
 
-Các trường hữu ích:
+Useful fields:
 
-- Owner team và technical contact.
+- Owner team and technical contact.
 - Service/application ID.
-- Environment và business unit.
-- Cost center hoặc billing tag.
-- Created date và last modified.
-- Expiry date hoặc planned decommission date.
+- Environment and business unit.
+- Cost center or billing tag.
+- Created date and last modified.
+- Expiry date or planned decommission date.
 - Data classification.
-- Criticality và recovery tier.
+- Criticality and recovery tier.
 - Managed-by/IaC source.
 - Dependency reference.
-- Retention class và legal hold.
-- Change ticket hoặc approval reference.
+- Retention class and legal hold.
+- Change ticket or approval reference.
 
-Tìm các dấu hiệu:
+Look for indicators:
 
-- Thiếu owner hoặc owner không còn tồn tại.
-- Tag service/environment không khớp.
-- Resource không có IaC owner hoặc không nằm trong CMDB.
-- Resource còn tồn tại sau decommission ticket.
-- Tài nguyên trùng tên hoặc duplicate giữa các account/region.
-- Expiry date đã qua.
-- Không có dependency được khai báo.
-- Resource được tạo bởi tài khoản cá nhân đã rời tổ chức.
+- Missing owner or owner no longer exists.
+- Mismatched service/environment tags.
+- Resource lacks an IaC owner or is absent from CMDB.
+- Resource persists past a decommission ticket.
+- Duplicate names or duplicates across accounts/regions.
+- Expiry date has passed.
+- No declared dependencies.
+- Resource created by an individual account that has left the organization.
 
-Không tự gán owner dựa trên tên tài nguyên hoặc tag cũ. Dùng metadata làm đầu mối, sau đó đối chiếu service catalog, change record và owner xác nhận.
+Do not auto-assign owners based on resource names or old tags. Use metadata as leads, then cross-check the service catalog, change records, and owner confirmations.
 
-## 7. Phát hiện bằng telemetry và mức độ sử dụng
+## 7. Detection via telemetry and usage levels
 
-Telemetry có thể giúp xác định tài nguyên có đang được sử dụng hay không.
+Telemetry helps determine whether a resource is actively used.
 
-Các tín hiệu:
+Signals:
 
-- Network flow và inbound/outbound connection.
-- Request count, access log và API call.
-- CPU, memory, disk I/O và queue depth.
-- Database connection, query và replication activity.
-- Storage object access và lifecycle events.
-- DNS query, certificate handshake và endpoint probe.
-- IAM last-used và credential usage.
-- Deployment, scheduler và job execution.
-- Backup, restore và DR test history.
+- Network flows and inbound/outbound connections.
+- Request counts, access logs, and API calls.
+- CPU, memory, disk I/O, and queue depth.
+- Database connections, queries, and replication activity.
+- Storage object access and lifecycle events.
+- DNS queries, certificate handshakes, and endpoint probes.
+- IAM last-used and credential usage.
+- Deployments, schedulers, and job executions.
+- Backup, restore, and DR test history.
 
-Cần chọn cửa sổ quan sát phù hợp với chu kỳ nghiệp vụ. Tài nguyên phục vụ cuối tháng, cuối quý, mùa cao điểm hoặc DR có thể không phát sinh traffic thường xuyên. Không dùng "không có traffic trong 7 ngày" làm quy tắc xóa chung cho mọi loại tài nguyên.
+Choose observation windows aligned with business cycles. Resources serving month-end, quarter-end, peak seasons, or DR may not generate regular traffic. Do not apply "no traffic in 7 days" as a blanket deletion rule for all resource types.
 
-Phân biệt telemetry không có dữ liệu với bằng chứng không có hoạt động. Sensor có thể bị lỗi, log retention hết hạn, flow sampling bỏ sót hoặc monitoring target chưa được cấu hình.
+Distinguish missing telemetry from proof of inactivity. Sensors may fail, log retention may expire, flow sampling may miss packets, or monitoring targets may be unconfigured.
 
-## 8. Xác minh ownership
+## 8. Verifying ownership
 
-Trước khi thay đổi tài nguyên, xác định ai chịu trách nhiệm về mục đích, dữ liệu, chi phí và tác động của nó.
+Before modifying a resource, identify who is accountable for its purpose, data, cost, and impact.
 
-Quy trình xác minh:
+Verification workflow:
 
-1. Tìm owner trong service catalog và CMDB.
-2. Đối chiếu owner với team hiện tại và hệ thống phân cấp.
-3. Kiểm tra tag, cost center, deployment record và IaC repository.
-4. Tìm change ticket, decommission plan hoặc project closure.
-5. Kiểm tra contract/vendor owner nếu tài nguyên do bên thứ ba quản lý.
-6. Gửi yêu cầu xác nhận theo quy trình nội bộ.
-7. Ghi phản hồi, thời điểm, người xác nhận và giới hạn.
-8. Escalate khi không có owner hoặc các nguồn mâu thuẫn.
+1. Search for owners in the service catalog and CMDB.
+2. Reconcile owners against current teams and org hierarchy.
+3. Inspect tags, cost centers, deployment records, and IaC repositories.
+4. Search change tickets, decommission plans, or project closures.
+5. Check contract/vendor owners if the resource is third-party managed.
+6. Send confirmation requests per internal process.
+7. Record responses, timestamps, confirmers, and limitations.
+8. Escalate when owners are missing or sources conflict.
 
-Không xem việc owner không phản hồi là bằng chứng cho phép xóa ngay. Cần có policy xử lý tài nguyên không rõ owner, thời gian chờ, người phê duyệt thay thế và cơ chế quarantine.
+Never treat an unresponsive owner as authorization to delete immediately. Maintain a policy for unknown-owner resources, wait periods, fallback approvers, and quarantine mechanisms.
 
-Tài nguyên quan trọng, chứa dữ liệu nhạy cảm hoặc nằm trong hệ thống regulated cần có xác nhận từ data owner, security hoặc compliance theo quy định tổ chức.
+Critical resources, those holding sensitive data, or systems in regulated environments require confirmation from data owners, security, or compliance per organizational rules.
 
-## 9. Xác minh dependency và quan hệ liên kết
+## 9. Verifying dependencies and linked relationships
 
-Một resource có thể không nhận traffic trực tiếp nhưng vẫn được một thành phần khác tham chiếu.
+A resource may receive no direct traffic yet still be referenced by another component.
 
-Kiểm tra:
+Check:
 
-- DNS record và service discovery.
-- Load balancer target group và backend registration.
-- Firewall/security group reference.
-- Route table, peering và network interface.
-- IAM trust, policy attachment và role assumption.
-- Secret/certificate reference trong workload.
-- Volume mount, PVC, snapshot chain và backup catalog.
-- Queue, topic, subscription và event trigger.
-- API client, webhook, callback và OAuth integration.
-- IaC module, state file và deployment pipeline.
-- Monitoring target, alert route và log destination.
-- DR runbook, recovery script và scheduled job.
+- DNS records and service discovery.
+- Load balancer target groups and backend registrations.
+- Firewall/security group references.
+- Route tables, peering, and network interfaces.
+- IAM trusts, policy attachments, and role assumptions.
+- Secret/certificate references in workloads.
+- Volume mounts, PVCs, snapshot chains, and backup catalogs.
+- Queues, topics, subscriptions, and event triggers.
+- API clients, webhooks, callbacks, and OAuth integrations.
+- IaC modules, state files, and deployment pipelines.
+- Monitoring targets, alert routes, and log destinations.
+- DR runbooks, recovery scripts, and scheduled jobs.
 
-Dựng dependency graph để thấy upstream/downstream. Nếu không thể chứng minh một tài nguyên không còn dependency, đánh dấu cần điều tra hoặc giữ lại cho tới khi có bằng chứng.
+Build a dependency graph to view upstream/downstream relationships. If you cannot prove a resource has no remaining dependencies, mark it for investigation or retain it until evidence exists.
 
-Ví dụ: một public IP không gắn với VM nhưng có thể là địa chỉ failover được cấu hình trong DNS hoặc firewall allowlist. Một certificate không được dùng bởi service đang chạy có thể được dùng bởi thiết bị dự phòng hoặc mutual TLS integration.
+For example, a public IP unattached to a VM may be a failover address configured in DNS or a firewall allowlist. A certificate unused by running services may be used by a standby appliance or mutual TLS integration.
 
-## 10. Đánh giá exposure và mức độ rủi ro
+## 10. Assessing exposure and risk level
 
-Không phải mọi orphan resource có mức rủi ro giống nhau. Ưu tiên dựa trên khả năng truy cập, dữ liệu, quyền và hậu quả nếu xóa hoặc để lại.
+Not all orphaned resources carry equal risk. Prioritize by reachability, data, permissions, and consequences of deletion vs. retention.
 
-Các yếu tố:
+Factors:
 
-- Có public IP, public DNS hoặc Internet-facing listener không?
-- Có chứa dữ liệu cá nhân, tài chính, secret hoặc dữ liệu regulated không?
-- Có credential còn hiệu lực hoặc role được gán không?
-- Có quyền truy cập control plane hoặc production không?
-- Có thể bị takeover, tái sử dụng hoặc chiếm tên không?
-- Có phụ thuộc hoặc đường truy cập thay thế không?
-- Có legal hold, retention hoặc DR requirement không?
-- Có thể gây outage nếu xóa nhầm không?
-- Có backup và rollback khả dụng không?
-- Resource có xuất hiện trong incident hoặc threat intelligence không?
+- Is there a public IP, public DNS, or Internet-facing listener?
+- Does it contain personal, financial, secret, or regulated data?
+- Are active credentials or assigned roles present?
+- Does it have control-plane or production access?
+- Can it be taken over, reused, or name-squatted?
+- Are there alternative dependencies or access paths?
+- Are there legal holds, retention, or DR requirements?
+- Could accidental deletion cause an outage?
+- Are backups and rollbacks available?
+- Has the resource appeared in incidents or threat intelligence?
 
-Ma trận ưu tiên tham khảo:
+Reference prioritization matrix:
 
-| Exposure | Data/privilege impact | Hướng xử lý |
+| Exposure | Data/privilege impact | Action |
 |---|---|---|
-| Public, chứa dữ liệu hoặc quyền nhạy cảm | Critical/high | Xác minh khẩn cấp, containment phù hợp và ưu tiên remediation. |
-| Public, không rõ owner hoặc dangling reference | High | Kiểm tra takeover/exposure, quarantine theo policy và xác minh owner. |
-| Internal, credential hoặc quyền còn hiệu lực | High | Kiểm tra usage, revoke có kế hoạch và tìm workload liên quan. |
-| Private, không có traffic nhưng có DR/retention | Variable | Xác minh mục đích, lịch sử phục hồi và policy trước khi quyết định. |
-| Không rõ exposure hoặc dependency | Unknown | Thu thập thêm evidence; chưa xóa. |
+| Public, contains sensitive data or permissions | Critical/high | Urgent verification, appropriate containment, and priority remediation. |
+| Public, unknown owner or dangling reference | High | Check takeover/exposure, quarantine per policy, and verify owner. |
+| Internal, active credentials or permissions | High | Check usage, plan revocation, and locate related workloads. |
+| Private, no traffic yet DR/retention applies | Variable | Verify purpose, restore history, and policy before deciding. |
+| Unknown exposure or dependencies | Unknown | Gather more evidence; do not delete yet. |
 
-Nếu phát hiện tài nguyên đang bị truy cập trái phép, xử lý theo incident response. Quy trình xóa orphan không thay thế containment và evidence preservation.
+If unauthorized access to a resource is detected, handle under incident response. Orphan deletion processes do not replace containment and evidence preservation.
 
-## 11. Xác minh orphan public IP và network resource
+## 11. Verifying orphaned public IPs and network resources
 
-Public IP không gắn với compute có thể vẫn bị định tuyến, được tham chiếu trong DNS hoặc giữ trong allowlist của đối tác.
+Public IPs unattached to compute may still be routed, referenced in DNS, or held in partner allowlists.
 
-Kiểm tra:
+Check:
 
-- Association với network interface, load balancer, NAT hoặc managed service.
-- DNS A/AAAA record và reverse DNS.
-- Route, firewall, security group và allowlist.
-- Certificate SAN và endpoint monitoring.
-- Vendor integration và callback.
-- Failover/DR configuration.
-- Flow log và lịch sử association.
-- Owner, cost center và change record.
+- Associations with network interfaces, load balancers, NATs, or managed services.
+- DNS A/AAAA records and reverse DNS.
+- Routes, firewalls, security groups, and allowlists.
+- Certificate SANs and endpoint monitoring.
+- Vendor integrations and callbacks.
+- Failover/DR configurations.
+- Flow logs and association history.
+- Owner, cost center, and change records.
 
-Với load balancer không có backend, kiểm tra listener, DNS, health check, WAF policy và certificate trước khi xóa. Một load balancer có thể là điểm kết thúc TLS hoặc bảo vệ một endpoint khác dù target group hiện rỗng.
+For load balancers with no backends, check listeners, DNS, health checks, WAF policies, and certificates before deleting. A load balancer may terminate TLS or protect another endpoint even if its target group is currently empty.
 
-Sau khi xác minh, có thể gỡ association, đóng listener hoặc quarantine theo quy trình. Chỉ release IP khi đã xác nhận không còn DNS, firewall, vendor hoặc failover dependency. IP được release có thể được provider cấp cho bên khác; do đó cần xử lý mọi tham chiếu trước khi giải phóng.
+After verification, detach associations, close listeners, or quarantine per process. Release an IP only after confirming zero DNS, firewall, vendor, or failover dependencies remain. Released IPs can be reassigned by providers to others; handle all references before release.
 
-## 12. Xác minh orphan storage, volume và snapshot
+## 12. Verifying orphaned storage, volumes, and snapshots
 
-Storage mồ côi có thể chứa dữ liệu lâu hơn vòng đời ứng dụng. Xóa một volume hoặc snapshot có thể làm mất khả năng khôi phục, bằng chứng hoặc dữ liệu phải giữ theo hợp đồng.
+Orphaned storage can retain data long past an application's lifecycle. Deleting a volume or snapshot can destroy recovery capability, evidence, or contractually retained data.
 
-Kiểm tra:
+Check:
 
-- Volume có attach vào instance, container hoặc database không?
-- Snapshot có thuộc backup chain, replication hoặc DR plan không?
-- Bucket có object access, replication, lifecycle hoặc event trigger không?
-- Có legal hold, retention lock hoặc yêu cầu lưu trữ không?
-- Data classification và encryption key là gì?
-- Ai có quyền đọc, ghi, chia sẻ hoặc tạo public link?
-- Có bản export, archive hoặc copy ở account/region khác không?
-- Snapshot được tạo từ image hoặc hệ thống nào?
-- Backup có được kiểm tra restore gần đây không?
+- Is the volume attached to an instance, container, or database?
+- Does the snapshot belong to a backup chain, replication, or DR plan?
+- Does the bucket have object access, replication, lifecycle, or event triggers?
+- Are there legal holds, retention locks, or storage obligations?
+- What are the data classification and encryption key?
+- Who has read, write, share, or public-link permissions?
+- Are there exports, archives, or copies in other accounts/regions?
+- From which image or system was the snapshot created?
+- Have backups been restore-tested recently?
 
-Không xóa snapshot chỉ vì source volume đã bị xóa. Snapshot có thể là bản backup duy nhất hoặc giữ bằng chứng cần thiết. Không xóa storage khi chưa xác minh data owner và retention policy.
+Do not delete a snapshot simply because the source volume was deleted. The snapshot may be the sole backup or hold required evidence. Never delete storage without verifying the data owner and retention policy.
 
-Nếu dữ liệu không còn cần thiết, áp dụng quy trình data disposal phù hợp: xác nhận approval, kiểm tra retention, xóa theo cơ chế provider, xác minh các bản sao và lưu evidence. Với encryption key, xem xét tác động của key deletion và khả năng khôi phục dữ liệu trước khi thực hiện.
+If data is no longer needed, apply proper data disposal procedures: confirm approval, check retention, delete via provider mechanisms, verify replicas, and retain evidence. For encryption keys, assess the impact of key deletion and data recoverability before executing.
 
-## 13. Xác minh DNS dangling và certificate mồ côi
+## 13. Verifying dangling DNS and orphaned certificates
 
-DNS record trỏ tới tài nguyên đã bị xóa có thể tạo điều kiện subdomain takeover nếu nhà cung cấp cho phép người khác claim lại endpoint tương ứng.
+DNS records pointing to deleted resources can enable subdomain takeover if providers allow others to claim the target endpoint.
 
-Kiểm tra:
+Check:
 
-- A/AAAA/CNAME/ALIAS và target hiện tại.
-- Provider ownership và trạng thái resource đích.
-- DNS zone, delegation, wildcard và split-horizon record.
-- TTL, resolver cache và propagation.
-- Certificate SAN, expiry và issuance history.
-- Webhook, OAuth redirect URI và callback.
-- Email/MX/SPF/DKIM/DMARC nếu thay đổi domain ảnh hưởng mail.
-- Monitoring, allowlist và tài liệu tích hợp.
+- A/AAAA/CNAME/ALIAS records and current targets.
+- Provider ownership and target resource state.
+- DNS zones, delegations, wildcards, and split-horizon records.
+- TTL, resolver caches, and propagation.
+- Certificate SANs, expiry, and issuance history.
+- Webhooks, OAuth redirect URIs, and callbacks.
+- Email/MX/SPF/DKIM/DMARC if domain changes affect mail.
+- Monitoring, allowlists, and integration docs.
 
-Không thử claim tài nguyên ở nhà cung cấp bên ngoài để chứng minh takeover nếu không có authorization. Xác minh bằng DNS, provider console/API read-only và xác nhận owner.
+Do not attempt to claim resources at external providers to prove takeover without authorization. Verify using DNS, read-only provider consoles/APIs, and owner confirmation.
 
-Khi decommission endpoint, gỡ DNS record và certificate theo đúng thứ tự dependency. Chờ TTL và propagation theo kế hoạch, sau đó kiểm tra từ resolver phù hợp. Một CNAME đã xóa khỏi zone chính vẫn có thể còn trong secondary zone hoặc cấu hình vendor.
+When decommissioning endpoints, remove DNS records and certificates in dependency order. Wait for TTL and propagation per plan, then verify from appropriate resolvers. A CNAME deleted from a primary zone may still remain in secondary zones or vendor configs.
 
-Certificate không còn được dùng có thể bị revoke nếu policy yêu cầu, nhưng cần kiểm tra mutual TLS, pinning, renewal automation và thiết bị dự phòng trước khi thu hồi.
+Unused certificates may be revoked if policy requires, but verify mutual TLS, pinning, renewal automation, and standby devices before revocation.
 
-## 14. Xác minh orphan identity, key và secret
+## 14. Verifying orphaned identities, keys, and secrets
 
-Identity mồ côi là rủi ro đáng kể vì credential có thể vẫn xác thực dù không còn người hoặc workload chịu trách nhiệm.
+Orphaned identities are a major risk because credentials can still authenticate even when no accountable person or workload remains.
 
-Các đối tượng cần rà soát:
+Items to review:
 
-- User account không còn employee hoặc vendor owner.
-- Service account không còn workload.
-- Cloud access key hoặc API key không có owner.
-- OAuth application, client secret và refresh token cũ.
-- SSH key, certificate và machine identity.
-- Kubernetes service account và secret.
-- CI/CD deploy key, runner token và webhook secret.
-- Role, group hoặc policy attachment không còn dependency.
+- User accounts without current employees or vendor owners.
+- Service accounts without workloads.
+- Cloud access keys or API keys without owners.
+- Old OAuth applications, client secrets, and refresh tokens.
+- SSH keys, certificates, and machine identities.
+- Kubernetes service accounts and secrets.
+- CI/CD deploy keys, runner tokens, and webhook secrets.
+- Roles, groups, or policy attachments without dependencies.
 
-Trước khi disable hoặc revoke:
+Before disabling or revoking:
 
-1. Xác định mọi workload, job và integration dùng credential.
-2. Kiểm tra last-used cùng log authentication và token issuance.
-3. Xác minh owner và business purpose.
-4. Tìm bản sao trong secret manager, environment, pipeline và backup.
-5. Chuẩn bị credential mới nếu workload hợp lệ còn cần truy cập.
-6. Lên lịch rotation/revoke và theo dõi lỗi xác thực.
-7. Xác nhận credential cũ không còn hiệu lực.
-8. Xóa identity hoặc policy khi dependency đã được xử lý.
+1. Identify all workloads, jobs, and integrations using the credential.
+2. Check last-used along with authentication and token-issuance logs.
+3. Verify owner and business purpose.
+4. Locate copies in secret managers, environments, pipelines, and backups.
+5. Prepare replacement credentials if valid workloads still need access.
+6. Schedule rotation/revocation and monitor authentication errors.
+7. Confirm the old credential is no longer valid.
+8. Delete the identity or policy once dependencies are handled.
 
-Không xóa user hoặc service account chỉ vì last-used cũ. Một credential không hoạt động có thể là emergency access hoặc DR identity. Các ngoại lệ phải có owner, kiểm soát và ngày review.
+Do not delete users or service accounts solely because last-used is old. An inactive credential may be emergency access or a DR identity. Exceptions require an owner, controls, and a review date.
 
-## 15. Xác minh orphan application, endpoint và Kubernetes resource
+## 15. Verifying orphaned application, endpoint, and Kubernetes resources
 
-Ứng dụng bị decommission có thể để lại route, ingress, service, namespace, secret, volume hoặc webhook.
+Decommissioned applications can leave behind routes, ingresses, services, namespaces, secrets, volumes, or webhooks.
 
-Kiểm tra:
+Check:
 
-- API catalog, gateway route và version.
-- DNS và load balancer listener.
-- Ingress, service, endpoint slice và network policy.
-- Namespace, deployment, job, cronjob và operator.
-- ConfigMap, secret, service account và role binding.
-- PVC, PV, snapshot và storage class.
-- Admission webhook, mutating/validating webhook.
-- External secret, certificate và service mesh identity.
-- Monitoring target, log sink và alert.
-- Helm release, GitOps manifest và IaC state.
+- API catalogs, gateway routes, and versions.
+- DNS and load balancer listeners.
+- Ingresses, services, endpoint slices, and network policies.
+- Namespaces, deployments, jobs, cronjobs, and operators.
+- ConfigMaps, secrets, service accounts, and role bindings.
+- PVCs, PVs, snapshots, and storage classes.
+- Admission webhooks, mutating/validating webhooks.
+- External secrets, certificates, and service mesh identities.
+- Monitoring targets, log sinks, and alerts.
+- Helm releases, GitOps manifests, and IaC state.
 
-Namespace không có pod hiện tại có thể chứa policy, secret hoặc persistent volume cần giữ. Một ingress không có service backend có thể vẫn công khai hostname hoặc giữ certificate. Kiểm tra cả desired state và actual state; resource có thể được controller tự tạo lại sau khi xóa thủ công.
+A namespace with no running pods may still contain policies, secrets, or persistent volumes that must be kept. An ingress without a backend service may still expose a hostname or hold a certificate. Check both desired state and actual state; controllers may recreate resources after manual deletion.
 
-Decommission ứng dụng nên loại bỏ hoặc cập nhật manifest, pipeline và controller source of truth. Nếu chỉ xóa object runtime, GitOps có thể tạo lại nó ở lần reconcile tiếp theo.
+Decommissioning an application should remove or update manifests, pipelines, and controller sources of truth. Deleting only runtime objects lets GitOps recreate them on the next reconcile.
 
-## 16. Xác minh orphan CI/CD và supply chain resource
+## 16. Verifying orphaned CI/CD and supply chain resources
 
-Tài nguyên pipeline cũ có thể giữ quyền deploy, đọc repository hoặc truy cập secret production.
+Old pipeline resources can retain permissions to deploy, read repositories, or access production secrets.
 
-Rà soát:
+Review:
 
-- Repository không còn maintainer hoặc project owner.
-- Deploy key, token và webhook.
-- Self-hosted runner, build agent và runner group.
-- Artifact, package, image và release channel.
-- Build service account và cloud federation trust.
-- Pipeline variable, environment secret và signing key.
-- Branch protection, release approval và artifact provenance.
-- Mirror repository, fork và package namespace.
-- Integration với ticket, chat, registry và deployment platform.
+- Repositories lacking maintainers or project owners.
+- Deploy keys, tokens, and webhooks.
+- Self-hosted runners, build agents, and runner groups.
+- Artifacts, packages, images, and release channels.
+- Build service accounts and cloud federation trusts.
+- Pipeline variables, environment secrets, and signing keys.
+- Branch protections, release approvals, and artifact provenance.
+- Mirror repositories, forks, and package namespaces.
+- Integrations with ticketing, chat, registries, and deployment platforms.
 
-Runner không có job gần đây có thể vẫn có quyền truy cập production. Một webhook cũ có thể nhận event từ nguồn không còn đáng tin. Package không còn dự án sử dụng vẫn có thể bị tải bởi downstream consumer hoặc được tham chiếu trong lockfile.
+A runner with no recent jobs may still hold production access permissions. An old webhook may receive events from untrusted sources. A package unused by current projects may still be pulled by downstream consumers or referenced in lockfiles.
 
-Trước khi xóa repository hoặc artifact, kiểm tra legal retention, source of truth, dependency consumer và khả năng tái lập build. Thu hồi credential và quyền truy cập độc lập với việc xóa runner.
+Before deleting repositories or artifacts, check legal retention, source of truth, dependency consumers, and build reproducibility. Revoke credentials and access rights independently of deleting runners.
 
-## 17. Xác minh SaaS và vendor integration
+## 17. Verifying SaaS and vendor integrations
 
-Tích hợp bên thứ ba có thể tồn tại sau khi dự án, hợp đồng hoặc người phụ trách đã kết thúc.
+Third-party integrations can persist after projects, contracts, or points of contact have ended.
 
-Kiểm tra:
+Check:
 
-- OAuth app và consent grant.
-- API token, webhook, callback và shared secret.
-- Vendor support account và remote access.
-- SSO/SAML app, SCIM provisioning và group mapping.
-- Data connector, export job và scheduled sync.
-- Service principal và role assignment.
-- Contract, renewal, termination và data return/deletion requirement.
-- Audit log và quyền truy cập của vendor.
-- Các tenant, environment hoặc workspace còn kết nối.
+- OAuth apps and consent grants.
+- API tokens, webhooks, callbacks, and shared secrets.
+- Vendor support accounts and remote access.
+- SSO/SAML apps, SCIM provisioning, and group mappings.
+- Data connectors, export jobs, and scheduled syncs.
+- Service principals and role assignments.
+- Contracts, renewals, terminations, and data return/deletion clauses.
+- Audit logs and vendor access rights.
+- Connected tenants, environments, or workspaces.
 
-Một ứng dụng SaaS không có người dùng đăng nhập gần đây vẫn có thể có refresh token hoặc webhook hoạt động. Trước khi revoke, xác định luồng dữ liệu và hệ thống phụ thuộc để tránh làm gián đoạn đồng bộ hợp lệ.
+A SaaS app with no recent user logins may still have active refresh tokens or webhooks. Before revoking, map data flows and dependent systems to avoid breaking valid syncs.
 
-Khi kết thúc tích hợp, thu hồi token, xóa consent, disable account, gỡ webhook, xóa dữ liệu theo hợp đồng và lưu xác nhận của vendor. Kiểm tra cả credential và callback ở phía tổ chức.
+When terminating an integration, revoke tokens, remove consents, disable accounts, remove webhooks, delete data per contract, and retain vendor confirmation. Inspect credentials and callbacks on the organizational side as well.
 
-## 18. Quy trình lifecycle từ phát hiện đến xóa
+## 18. Lifecycle workflow from detection to deletion
 
-Một quy trình chuẩn nên có các trạng thái rõ ràng và người chịu trách nhiệm.
+A standard workflow should have clear states and accountable roles.
 
 ~~~mermaid
 flowchart TD
@@ -413,202 +413,202 @@ flowchart TD
     L --> M[Update inventory and evidence]
 ~~~
 
-Các bước:
+Steps:
 
-1. Discover: phát hiện ứng viên từ inventory, telemetry hoặc decommission.
-2. Enrich: bổ sung metadata, history, exposure và dependency.
-3. Resolve: xác định owner, data owner và service owner.
-4. Classify: orphan, idle, standby, unmanaged hoặc unknown.
-5. Assess: đánh giá rủi ro bảo mật, dữ liệu, pháp lý và availability.
-6. Plan: xác định thứ tự, cửa sổ, backup, rollback và approval.
-7. Quarantine: hạn chế truy cập hoặc ngừng quảng bá theo policy.
-8. Observe: theo dõi dependency, alert và phản hồi trong grace period.
-9. Delete: thực hiện qua change có kiểm soát.
-10. Verify: xác minh resource và tham chiếu liên quan đã được xử lý.
-11. Record: cập nhật inventory, CMDB, IaC và evidence.
-12. Learn: cải thiện guardrail để ngăn tái phát.
+1. Discover: detect candidates from inventory, telemetry, or decommissioning.
+2. Enrich: add metadata, history, exposure, and dependencies.
+3. Resolve: identify owner, data owner, and service owner.
+4. Classify: orphan, idle, standby, unmanaged, or unknown.
+5. Assess: evaluate security, data, legal, and availability risks.
+6. Plan: define order, window, backup, rollback, and approval.
+7. Quarantine: restrict access or stop advertising per policy.
+8. Observe: monitor dependencies, alerts, and responses during the grace period.
+9. Delete: execute through controlled change.
+10. Verify: verify resource and related references are handled.
+11. Record: update inventory, CMDB, IaC, and evidence.
+12. Learn: improve guardrails to prevent recurrence.
 
-Nếu owner hoặc dependency chưa rõ, giữ trạng thái unknown và tiếp tục xác minh. Không tự động chuyển unknown thành delete.
+If owner or dependencies remain unclear, keep the unknown state and continue investigating. Never automatically transition unknown to delete.
 
-## 19. Quarantine trước khi xóa
+## 19. Quarantine prior to deletion
 
-Quarantine là giai đoạn tạm thời giới hạn khả năng sử dụng hoặc truy cập trong khi xác minh tài nguyên có thể loại bỏ hay không.
+Quarantine is a temporary phase restricting usage or access while verifying whether a resource can be removed.
 
-Biện pháp quarantine tùy loại tài nguyên:
+Quarantine measures vary by resource type:
 
-- Gỡ public association hoặc listener nhưng giữ resource trong thời gian quan sát.
-- Disable key hoặc identity theo quy trình có khả năng khôi phục.
-- Tạm ngừng webhook hoặc integration sau khi xác minh consumer.
-- Chặn truy cập public tới bucket trong khi giữ dữ liệu.
-- Gỡ DNS record sau khi xác minh owner và dependency, theo kế hoạch TTL.
-- Cách ly VM hoặc workload theo incident/change procedure.
-- Gắn tag pending-deletion và ngăn tạo mới reference.
-- Chuyển quyền truy cập sang read-only hoặc restricted group khi phù hợp.
+- Detach public associations or listeners while retaining the resource during observation.
+- Disable keys or identities via a recoverable workflow.
+- Pause webhooks or integrations after checking consumers.
+- Block public access to buckets while preserving data.
+- Remove DNS records after verifying owners and dependencies, following a TTL plan.
+- Isolate VMs or workloads per incident/change procedures.
+- Apply a pending-deletion tag and prevent creating new references.
+- Shift access permissions to read-only or restricted groups when appropriate.
 
-Quarantine có thể ảnh hưởng dịch vụ. Cần xác định tác động, owner, cửa sổ, rollback và monitoring trước khi thực hiện. Với resource chứa evidence của incident, bảo toàn bản gốc và phối hợp với incident response trước khi thay đổi.
+Quarantine can affect services. Define impact, owner, window, rollback, and monitoring before executing. For resources holding incident evidence, preserve originals and coordinate with incident response before making changes.
 
-Một grace period có thể là 7, 14 hoặc 30 ngày tùy policy và loại tài nguyên. Đây chỉ là ví dụ; thời gian thực tế cần phản ánh chu kỳ nghiệp vụ, retention, DR và mức rủi ro.
+A grace period might be 7, 14, or 30 days depending on policy and resource type. These are examples only; actual durations must reflect business cycles, retention, DR, and risk level.
 
-## 20. Approval và change plan
+## 20. Approvals and change plans
 
-Xóa resource cần có phê duyệt tương ứng với mức độ tác động. Người thực hiện không nên tự xác nhận toàn bộ ownership, data retention và approval nếu quy trình yêu cầu phân tách nhiệm vụ.
+Resource deletion requires approval commensurate with impact. Implementers should not unilaterally confirm ownership, data retention, and approval when processes require separation of duties.
 
-Change plan nên ghi:
+The change plan should record:
 
-- Resource ID, account/project/region và loại tài nguyên.
-- Lý do xác định là orphan.
-- Owner, data owner và dependency owner.
-- Evidence inventory, telemetry và decommission.
-- Exposure và risk assessment.
-- Data classification, retention và legal hold.
-- Dependency graph và kết quả kiểm tra consumer.
-- Quarantine/grace period và quan sát.
-- Backup, export hoặc preservation nếu được phép.
-- Các bước xóa theo thứ tự.
-- Cửa sổ thay đổi, người thực hiện và approver.
-- Rollback hoặc recovery plan.
-- Verification criteria và evidence cần lưu.
-- Điều kiện dừng và liên hệ escalation.
+- Resource ID, account/project/region, and resource type.
+- Rationale for classifying as orphaned.
+- Owner, data owner, and dependency owners.
+- Inventory, telemetry, and decommission evidence.
+- Exposure and risk assessment.
+- Data classification, retention, and legal holds.
+- Dependency graph and consumer verification results.
+- Quarantine/grace period and observation details.
+- Backup, export, or preservation if permitted.
+- Ordered deletion steps.
+- Change window, implementer, and approver.
+- Rollback or recovery plan.
+- Verification criteria and evidence to retain.
+- Stop conditions and escalation contacts.
 
-Với resource có dữ liệu nhạy cảm, quyền production, public exposure hoặc khả năng ảnh hưởng nhiều service, yêu cầu reviewer phù hợp theo policy. Không dùng một approval chung cho cả một danh sách resource nếu mỗi resource có owner, dependency hoặc tác động khác nhau.
+For resources with sensitive data, production permissions, public exposure, or multi-service impact, require appropriate reviewers per policy. Do not use one blanket approval for a list of resources if each has different owners, dependencies, or impacts.
 
-## 21. Backup, retention và legal hold
+## 21. Backup, retention, and legal holds
 
-Trước khi xóa, xác định dữ liệu có phải được giữ lại theo policy, hợp đồng, yêu cầu pháp lý hoặc nhu cầu phục hồi không.
+Before deleting, determine whether data must be retained under policy, contract, legal obligation, or recovery needs.
 
-Kiểm tra:
+Check:
 
-- Data classification và record owner.
-- Retention schedule và deletion requirement.
-- Legal hold hoặc investigation hold.
-- Backup policy và recovery point.
-- Replication, archive và immutable storage.
-- Encryption key và khả năng giải mã.
-- Data residency và vị trí lưu.
-- Bản sao do vendor hoặc downstream system giữ.
-- Quy trình chứng minh deletion nếu hợp đồng yêu cầu.
+- Data classification and record owner.
+- Retention schedule and deletion requirements.
+- Legal holds or investigation holds.
+- Backup policy and recovery points.
+- Replication, archives, and immutable storage.
+- Encryption keys and decryption capability.
+- Data residency and storage locations.
+- Copies retained by vendors or downstream systems.
+- Deletion-attestation procedures if contractually required.
 
-Backup không tự động là lý do giữ dữ liệu vô thời hạn. Ngược lại, việc hết hạn retention không cho phép xóa khi có legal hold. Quyết định phải theo policy và người có thẩm quyền.
+Backups are not automatically a reason to keep data indefinitely. Conversely, retention expiration does not authorize deletion when a legal hold applies. Decisions must follow policy and authorized decision-makers.
 
-Nếu cần preservation, tạo bản sao theo quy trình được duyệt, xác minh tính toàn vẹn, quyền truy cập và retention. Không đưa dữ liệu nhạy cảm sang kho không được bảo vệ chỉ để tiện trước khi xóa.
+If preservation is needed, create copies using an approved process, verifying integrity, access controls, and retention. Do not move sensitive data into unprotected storage just for convenience prior to deletion.
 
-## 22. Thực hiện deletion có kiểm soát
+## 22. Executing controlled deletion
 
-Thứ tự xóa phụ thuộc dependency. Ví dụ decommission một public application có thể cần gỡ consumer, route, DNS, certificate, public IP, load balancer, compute, storage, IAM và monitoring reference theo kế hoạch.
+Deletion order depends on dependencies. For example, decommissioning a public application may require removing consumers, routes, DNS, certificates, public IPs, load balancers, compute, storage, IAM, and monitoring references in a planned order.
 
-Nguyên tắc:
+Principles:
 
-- Dùng resource ID chính xác và account/region đã xác minh.
-- Đọc lại target ngay trước thao tác.
-- Xác nhận approval và change window còn hiệu lực.
-- Kiểm tra dependency và retention lần cuối.
-- Thực hiện từng nhóm theo thứ tự đã định.
-- Ghi kết quả và timestamp cho mỗi bước.
-- Dừng nếu có lỗi, dependency mới hoặc dấu hiệu tác động ngoài dự kiến.
-- Không xóa hàng loạt theo tên gần giống hoặc wildcard thiếu kiểm soát.
-- Không dùng credential cá nhân hoặc quyền admin rộng nếu có identity chuyên dụng phù hợp.
-- Bảo đảm thao tác được ghi audit.
+- Use exact resource IDs and verified accounts/regions.
+- Re-read the target immediately before acting.
+- Confirm approval and change window remain valid.
+- Perform a final dependency and retention check.
+- Execute in batches following the defined order.
+- Record outcome and timestamp for each step.
+- Stop on errors, newly discovered dependencies, or unexpected impact.
+- Never bulk-delete using similar names or uncontrolled wildcards.
+- Avoid personal credentials or broad admin rights when dedicated identities fit.
+- Ensure actions are audit-logged.
 
-Với automation, cần dry-run, explicit allowlist, idempotency, rate limit, approval gate và log từng resource ID. Một lệnh xóa không được suy luận target từ output không ổn định hoặc tên display dễ trùng.
+For automation, require dry-runs, explicit allowlists, idempotency, rate limits, approval gates, and per-resource-ID logging. Deletion commands must never infer targets from unstable output or easily duplicated display names.
 
-## 23. Ví dụ quy trình decommission an toàn
+## 23. Example safe decommission workflow
 
-Giả sử một ứng dụng đã được ngừng. Inventory cho thấy một public IP, load balancer, hai volume, một snapshot, DNS record, certificate và service account vẫn còn.
+Suppose an application was shut down. Inventory shows a public IP, load balancer, two volumes, one snapshot, a DNS record, a certificate, and a service account remain.
 
-Quy trình:
+Workflow:
 
-1. Đối chiếu decommission ticket và xác nhận service owner.
-2. Kiểm tra traffic, DNS query, load balancer log và service discovery trong chu kỳ nghiệp vụ phù hợp.
-3. Kiểm tra backend, listener, health check và API route.
-4. Xác minh volume, snapshot và backup có legal/retention/DR dependency không.
-5. Kiểm tra certificate, mutual TLS client và automation renewal.
-6. Tìm service account trong deployment, pipeline, job và secret manager.
-7. Lập dependency graph và change plan theo từng resource ID.
-8. Disable service account sau khi chuyển workload hợp lệ.
-9. Gỡ route/listener và DNS theo thứ tự, theo dõi lỗi hoặc consumer còn sót.
-10. Giữ storage cần thiết theo retention; xóa phần đã được phê duyệt.
-11. Release public IP sau khi xác minh mọi tham chiếu.
-12. Cập nhật CMDB, service catalog, IaC và monitoring.
-13. Chạy post-change verification và lưu evidence.
+1. Cross-check the decommission ticket and confirm the service owner.
+2. Inspect traffic, DNS queries, load balancer logs, and service discovery over an appropriate business cycle.
+3. Inspect backends, listeners, health checks, and API routes.
+4. Verify whether volumes, snapshots, and backups have legal/retention/DR dependencies.
+5. Check certificates, mutual TLS clients, and renewal automation.
+6. Search for the service account in deployments, pipelines, jobs, and secret managers.
+7. Build a dependency graph and per-resource-ID change plan.
+8. Disable the service account after migrating valid workloads.
+9. Remove routes/listeners and DNS in order, monitoring errors or lingering consumers.
+10. Retain storage required by retention; delete approved items.
+11. Release the public IP after verifying all references.
+12. Update CMDB, service catalog, IaC, and monitoring.
+13. Run post-change verification and store evidence.
 
-Không xóa đồng thời mọi resource chỉ vì ticket ứng dụng đã đóng. Tài nguyên lưu trữ, backup hoặc certificate có thể có vòng đời khác ứng dụng.
+Do not delete all resources simultaneously merely because the application ticket closed. Storage, backups, or certificates may have different lifecycles than the application.
 
-## 24. Verification sau khi xóa
+## 24. Post-deletion verification
 
-Deletion API trả thành công chưa chứng minh toàn bộ attack surface đã được loại bỏ. Có thể còn tham chiếu, replica, bản sao hoặc tài nguyên do controller tái tạo.
+A deletion API returning success does not prove the entire attack surface is gone. References, replicas, copies, or controller-recreated resources may persist.
 
-Kiểm tra:
+Check:
 
-- Resource ID không còn trong account/project/region mục tiêu.
-- Public IP, listener, endpoint hoặc DNS reference không còn hoạt động ngoài dự kiến.
-- Certificate và credential đã revoke hoặc hết hiệu lực theo kế hoạch.
-- IAM policy và trust relationship không còn quyền thừa.
-- Storage replica, snapshot, backup và export được xử lý theo retention.
-- Route, firewall, allowlist và security group được cập nhật.
-- Queue, webhook, scheduler và integration không còn gọi resource.
-- IaC state và GitOps desired state không tạo lại resource.
-- Monitoring, alert và inventory không còn target lỗi thời.
-- Billing và resource graph phản ánh trạng thái mới.
-- Service health và business workflow vẫn hoạt động.
+- Resource ID no longer exists in the target account/project/region.
+- Public IPs, listeners, endpoints, or DNS references no longer operate unexpectedly.
+- Certificates and credentials are revoked or expired per plan.
+- IAM policies and trust relationships retain no excess permissions.
+- Storage replicas, snapshots, backups, and exports are handled per retention.
+- Routes, firewalls, allowlists, and security groups are updated.
+- Queues, webhooks, schedulers, and integrations no longer call the resource.
+- IaC state and GitOps desired state do not recreate the resource.
+- Monitoring, alerts, and inventory retain no stale targets.
+- Billing and resource graphs reflect the new state.
+- Service health and business workflows continue operating.
 
-Nếu resource vẫn xuất hiện sau khi xóa, xác định nguồn tạo lại: autoscaling, controller, IaC, backup restore, scheduled job hoặc provider-managed lifecycle. Xử lý source of truth trước khi thử xóa lặp lại.
+If a resource reappears after deletion, identify the recreation source: autoscaling, controllers, IaC, backup restores, scheduled jobs, or provider-managed lifecycles. Fix the source of truth before attempting repeated deletion.
 
-## 25. Rollback và điều kiện dừng
+## 25. Rollback and stop conditions
 
-Một số thao tác có thể đảo ngược, số khác không. Kế hoạch cần phân biệt rõ.
+Some actions are reversible, others are not. Plans must clearly distinguish them.
 
-Có thể đảo ngược trong một số trường hợp:
+Potentially reversible in some cases:
 
-- Disable/enable identity.
-- Gỡ/gắn lại listener hoặc association.
-- Tắt/bật webhook.
-- Chuyển bucket policy sang read-only.
-- Gỡ DNS record nếu còn quyền quản lý và target hợp lệ.
+- Disabling/enabling identities.
+- Detaching/reattaching listeners or associations.
+- Disabling/enabling webhooks.
+- Switching bucket policies to read-only.
+- Removing DNS records if management control and valid targets remain.
 
-Khó hoặc không thể đảo ngược:
+Hard or impossible to reverse:
 
-- Xóa volume hoặc snapshot không có backup.
-- Release public IP có thể làm mất quyền giữ địa chỉ.
-- Xóa encryption key có thể làm dữ liệu không thể giải mã.
-- Xóa account hoặc tenant chứa nhiều resource.
-- Xóa repository hoặc artifact không còn bản sao.
-- Purge dữ liệu bị ràng buộc retention.
+- Deleting volumes or snapshots without backups.
+- Releasing public IPs may forfeit address retention.
+- Deleting encryption keys can render data undecryptable.
+- Deleting accounts or tenants holding many resources.
+- Deleting repositories or artifacts with no copies.
+- Purging retention-bound data.
 
-Điều kiện dừng:
+Stop conditions:
 
-- Owner hoặc data owner phản đối với căn cứ hợp lệ.
-- Dependency mới được phát hiện.
-- Legal hold hoặc retention chưa rõ.
-- Backup/restore không đạt.
-- Resource ID hoặc scope không khớp.
-- Approval hết hiệu lực.
-- Có dấu hiệu outage, data loss hoặc incident.
-- Automation target không xác định duy nhất.
+- Owner or data owner raises a valid objection.
+- New dependencies are discovered.
+- Legal holds or retention remain unclear.
+- Backups/restores fail validation.
+- Resource IDs or scopes mismatch.
+- Approval expires.
+- Indicators of outage, data loss, or incident appear.
+- Automation target is not uniquely identified.
 
-Khi dừng, ghi trạng thái, lý do, người quyết định và hành động tiếp theo. Không tiếp tục vì change window sắp hết.
+When stopping, record state, reason, decision-maker, and next steps. Never press ahead simply because the change window is ending.
 
-## 26. Tự động hóa orphan detection với guardrail
+## 26. Automating orphan detection with guardrails
 
-Tự động hóa phù hợp cho việc phát hiện và ưu tiên ứng viên. Xóa tự động chỉ nên áp dụng cho loại tài nguyên, điều kiện và scope đã được policy phê duyệt rõ ràng.
+Automation suits detecting and prioritizing candidates. Automated deletion should apply only to resource types, conditions, and scopes explicitly approved by policy.
 
-Guardrail cần có:
+Required guardrails:
 
-- Inventory đầy đủ và đồng bộ.
-- Stable resource ID và owner metadata.
-- Rule theo loại tài nguyên.
-- Cửa sổ quan sát phù hợp.
-- Exclusion cho DR, legal hold và regulated asset.
-- Grace period và notification tới owner.
-- Quarantine trước deletion khi cần.
-- Approval gate theo risk tier.
-- Dry-run và preview target list.
-- Explicit allowlist hoặc policy scope.
-- Rate limit và batch size.
-- Audit log bất biến hoặc được bảo vệ.
-- Verification và rollback strategy.
-- Kill switch cho automation.
+- Complete and synchronized inventory.
+- Stable resource IDs and owner metadata.
+- Per-resource-type rules.
+- Appropriate observation windows.
+- Exclusions for DR, legal holds, and regulated assets.
+- Grace periods and owner notifications.
+- Quarantine before deletion where needed.
+- Approval gates by risk tier.
+- Dry-runs and target-list previews.
+- Explicit allowlists or policy scopes.
+- Rate limits and batch sizes.
+- Immutable or protected audit logs.
+- Verification and rollback strategies.
+- Automation kill switch.
 
-Ví dụ logic ở mức khái niệm:
+Conceptual logic example:
 
 ~~~text
 for each candidate resource:
@@ -634,180 +634,179 @@ for each candidate resource:
         record evidence
 ~~~
 
-Đây là pseudocode minh họa. Không dùng trực tiếp làm script xóa trong production. Rule thực tế cần kiểm thử, review và tích hợp với policy của tổ chức.
+This is illustrative pseudocode. Do not use it directly as a production deletion script. Real rules require testing, review, and integration with organizational policies.
 
-## 27. Ngăn orphan resource tái xuất hiện
+## 27. Preventing orphaned resources from reappearing
 
-Phòng ngừa cần bắt đầu từ lúc tạo resource và tiếp tục đến decommission.
+Prevention must begin at resource creation and continue through decommissioning.
 
-Kiểm soát:
+Controls:
 
-- Bắt buộc owner, service ID, environment và cost center khi provision.
-- Dùng IaC hoặc catalog chuẩn để theo dõi nguồn tạo.
-- Gắn expiry date cho resource tạm thời.
-- Tự động nhắc owner trước expiry.
-- Yêu cầu change ticket cho public IP, DNS, listener và privileged identity.
-- Dùng short-lived credential và workload identity.
-- Có quy trình offboarding vendor và project.
-- Tạo dependency graph và service catalog liên kết.
-- Quét định kỳ orphan candidate và unmanaged asset.
-- Tích hợp decommission checklist vào change lifecycle.
-- Kiểm tra IaC drift và resource tạo thủ công.
-- Yêu cầu owner xác nhận định kỳ cho tài nguyên critical.
-- Đưa deletion evidence vào audit và asset lifecycle record.
+- Mandate owner, service ID, environment, and cost center at provisioning time.
+- Use standardized IaC or catalogs to track creation sources.
+- Attach expiry dates to temporary resources.
+- Automatically remind owners before expiry.
+- Require change tickets for public IPs, DNS, listeners, and privileged identities.
+- Use short-lived credentials and workload identities.
+- Maintain vendor and project offboarding workflows.
+- Build linked dependency graphs and service catalogs.
+- Periodically scan for orphan candidates and unmanaged assets.
+- Embed decommission checklists into the change lifecycle.
+- Check IaC drift and manually created resources.
+- Require periodic owner attestations for critical resources.
+- Record deletion evidence in audits and asset lifecycle records.
 
-Tag owner không đủ nếu không có cơ chế kiểm tra người đó còn chịu trách nhiệm. Ownership cần có team, contact hoặc service record có thể chuyển giao khi nhân sự thay đổi.
+Owner tags alone are insufficient without mechanisms verifying the person remains accountable. Ownership needs a team, contact, or service record transferable when personnel change.
 
-## 28. Chỉ số và báo cáo
+## 28. Metrics and reporting
 
-Đo lường giúp đánh giá mức độ giảm attack surface và chất lượng lifecycle.
+Measurement helps assess attack surface reduction and lifecycle quality.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Orphan candidate count | Số tài nguyên được phát hiện cần xác minh. |
-| Confirmed orphan count | Số tài nguyên đã xác nhận không còn owner/dependency hợp lệ. |
-| Time to owner resolution | Thời gian xác định owner cho ứng viên. |
-| Quarantine aging | Thời gian tài nguyên ở trạng thái quarantine. |
-| Deletion completion rate | Tỷ lệ tài nguyên đã được xóa sau approval. |
-| Reappeared resource rate | Tỷ lệ resource tái xuất do IaC/controller hoặc quy trình khác. |
-| Public orphan exposure | Số orphan public IP, DNS, endpoint hoặc storage. |
-| Orphan credential count | Số identity/key/token không còn owner hoặc workload. |
-| Data retention exceptions | Số tài nguyên giữ lại theo legal/retention/DR. |
-| Verification coverage | Tỷ lệ deletion có post-change verification đầy đủ. |
-| False deletion rate | Số trường hợp phải restore hoặc mở lại do xóa nhầm. |
-| Cost reduction | Chi phí được loại bỏ sau khi xác minh resource đã decommission. |
+| Orphan candidate count | Number of detected resources requiring verification. |
+| Confirmed orphan count | Number of resources confirmed lacking valid owners/dependencies. |
+| Time to owner resolution | Time to identify an owner for candidates. |
+| Quarantine aging | Time resources spend in quarantine status. |
+| Deletion completion rate | Percentage of resources deleted after approval. |
+| Reappeared resource rate | Percentage of resources recreated by IaC/controllers or other processes. |
+| Public orphan exposure | Count of orphaned public IPs, DNS, endpoints, or storage. |
+| Orphan credential count | Count of identities/keys/tokens lacking owners or workloads. |
+| Data retention exceptions | Number of resources retained under legal/retention/DR. |
+| Verification coverage | Percentage of deletions with complete post-change verification. |
+| False deletion rate | Cases requiring restore or reopening due to mistaken deletion. |
+| Cost reduction | Cost eliminated after confirming resources are decommissioned. |
 
-Không đặt mục tiêu chỉ dựa trên số lượng xóa. Một nhóm có thể giảm số orphan bằng cách gắn tag tùy tiện hoặc xóa tài nguyên quá sớm. Theo dõi false deletion, service impact, residual exposure và exception aging cùng với cost reduction.
+Do not set targets based solely on deletion counts. A team might lower orphan counts by tagging arbitrarily or deleting resources prematurely. Track false deletions, service impact, residual exposure, and exception aging alongside cost reduction.
 
-## 29. Tình huống thực hành: DNS dangling sau khi ngừng ứng dụng
+## 29. Practical scenario: dangling DNS after application retirement
 
-Một nhóm ngừng ứng dụng portal-old.example.test. Compute và load balancer đã bị xóa, nhưng DNS CNAME vẫn trỏ tới hostname của một dịch vụ cloud đã bị giải phóng. Scanner báo nguy cơ subdomain takeover.
+A team retired the app `portal-old.example.test`. Compute and the load balancer were deleted, yet the DNS CNAME still pointed to a hostname of a released cloud service. A scanner reported subdomain takeover risk.
 
-Phân tích:
+Analysis:
 
-1. Xác minh DNS zone, CNAME target và thời điểm thay đổi.
-2. Kiểm tra service provider resource ID và trạng thái ownership.
-3. Xác định certificate SAN, wildcard và các client còn gọi hostname.
-4. Kiểm tra redirect, OAuth callback, webhook và email link.
-5. Xác nhận owner ứng dụng và change record decommission.
-6. Xác định provider cho phép claim lại target hay không bằng tài liệu/API read-only.
-7. Không thử claim target nếu không có authorization.
-8. Phê duyệt gỡ DNS record và certificate reference.
-9. Theo dõi TTL/propagation từ resolver phù hợp.
-10. Quét lại hostname và tìm record tương tự trong zone khác.
-11. Cập nhật inventory, domain register và decommission checklist.
+1. Verify DNS zone, CNAME target, and change timestamp.
+2. Check service provider resource ID and ownership status.
+3. Identify certificate SANs, wildcards, and clients still calling the hostname.
+4. Check redirects, OAuth callbacks, webhooks, and email links.
+5. Confirm application owner and decommission change record.
+6. Determine whether the provider allows reclaiming the target via docs/read-only API.
+7. Never attempt to claim the target without authorization.
+8. Approve removing the DNS record and certificate references.
+9. Monitor TTL/propagation from appropriate resolvers.
+10. Rescan the hostname and check for similar records in other zones.
+11. Update inventory, domain register, and decommission checklist.
 
-Nếu hostname vẫn được dùng trong callback hoặc tài liệu khách hàng, cần phối hợp migration trước khi xóa. Nếu target có thể bị claim, ưu tiên xử lý exposure theo quy trình incident/security.
+If the hostname is still used in callbacks or customer documentation, coordinate migration before deletion. If the target is claimable, prioritize addressing the exposure under incident/security workflows.
 
-## 30. Tình huống thực hành: service account không còn owner
+## 30. Practical scenario: service account without an owner
 
-Một service account legacy-exporter không có owner hiện tại. IAM báo last-used 120 ngày trước, nhưng account vẫn có quyền đọc bucket chứa dữ liệu khách hàng. Một job chạy theo quý có thể sử dụng account này.
+A service account `legacy-exporter` has no current owner. IAM reports last-used 120 days ago, yet the account still holds read permissions to a bucket containing customer data. A quarterly job may use this account.
 
-Cách xử lý:
+Handling:
 
-- Kiểm tra scheduler, job history, pipeline và audit log trong chu kỳ dài hơn một quý nếu cần.
-- Tìm mọi policy attachment và workload identity reference.
-- Xác định bucket, prefix và loại dữ liệu account có thể đọc.
-- Hỏi owner service catalog và data owner.
-- Kiểm tra DR/runbook và batch processing schedule.
-- Nếu job còn hợp lệ, chuyển sang identity có owner và scope hẹp.
-- Nếu không còn sử dụng, revoke key/token, disable account theo change plan.
-- Xác minh credential cũ không còn xác thực và policy đã gỡ.
-- Theo dõi job thất bại hoặc authentication attempt sau disable.
-- Xóa account khi hết grace period và approval đã đạt.
+- Check schedulers, job histories, pipelines, and audit logs across more than a quarter if needed.
+- Locate all policy attachments and workload identity references.
+- Identify buckets, prefixes, and data types the account can read.
+- Query service catalog owners and data owners.
+- Inspect DR/runbooks and batch processing schedules.
+- If the job remains valid, migrate it to an owned identity with narrowed scope.
+- If no longer used, revoke keys/tokens and disable the account per change plan.
+- Verify old credentials no longer authenticate and policies are removed.
+- Monitor for failed jobs or authentication attempts after disabling.
+- Delete the account once the grace period ends and approval is obtained.
 
-Không xóa account chỉ từ tín hiệu last-used. Quy trình theo quý có thể không xuất hiện trong cửa sổ quan sát ngắn.
+Do not delete an account solely from a last-used signal. Quarterly workflows may not appear in short observation windows.
 
-## 31. Checklist Delete orphan resource
+## 31. Delete orphan resource checklist
 
-### Phát hiện và xác minh
+### Detection and verification
 
-- [ ] Resource có ID ổn định và account/project/region chính xác.
-- [ ] Inventory, CMDB, IaC và telemetry đã được đối chiếu.
-- [ ] Owner, service owner và data owner đã được xác định hoặc escalation.
-- [ ] Dependency graph bao gồm DNS, network, identity, storage và workload.
-- [ ] Đã phân biệt orphan với idle, standby, DR và unmanaged resource.
-- [ ] Exposure, dữ liệu, quyền và business impact đã được đánh giá.
-- [ ] Retention, legal hold, backup và recovery requirement đã được kiểm tra.
+- [ ] Resource has a stable ID and exact account/project/region.
+- [ ] Inventory, CMDB, IaC, and telemetry are reconciled.
+- [ ] Owner, service owner, and data owner are identified or escalated.
+- [ ] Dependency graph covers DNS, network, identity, storage, and workloads.
+- [ ] Orphaned resources are distinguished from idle, standby, DR, and unmanaged resources.
+- [ ] Exposure, data, permissions, and business impact are assessed.
+- [ ] Retention, legal holds, backups, and recovery requirements are checked.
 
-### Phê duyệt và thực hiện
+### Approval and execution
 
-- [ ] Change plan ghi rõ resource ID, thứ tự và người thực hiện.
-- [ ] Approval phù hợp với risk tier.
-- [ ] Quarantine/grace period đã hoàn tất hoặc có lý do ngoại lệ.
-- [ ] Backup/preservation được xác minh nếu cần.
-- [ ] Rollback và điều kiện dừng đã được xác định.
-- [ ] Deletion dùng target chính xác, không wildcard mơ hồ.
-- [ ] Audit log và evidence được ghi nhận.
+- [ ] Change plan states exact resource IDs, sequence, and implementer.
+- [ ] Approval matches risk tier.
+- [ ] Quarantine/grace period is completed or has an exception justification.
+- [ ] Backups/preservation are verified if needed.
+- [ ] Rollback and stop conditions are defined.
+- [ ] Deletion targets exact IDs, never ambiguous wildcards.
+- [ ] Audit logs and evidence are recorded.
 
-### Xác minh và phòng ngừa
+### Verification and prevention
 
-- [ ] Resource đã biến mất khỏi inventory/provider scope.
-- [ ] DNS, route, credential và dependency residual đã được xử lý.
-- [ ] IaC/controller không tạo lại resource ngoài dự kiến.
-- [ ] Service health và workflow hợp lệ không bị ảnh hưởng.
-- [ ] CMDB, service catalog, billing và monitoring đã cập nhật.
-- [ ] Exception có owner, expiry và review date.
-- [ ] Lifecycle guardrail được cải thiện để ngăn tái phát.
+- [ ] Resource no longer exists in inventory/provider scope.
+- [ ] Residual DNS, routes, credentials, and dependencies are handled.
+- [ ] IaC/controllers do not unexpectedly recreate the resource.
+- [ ] Service health and valid workflows are unaffected.
+- [ ] CMDB, service catalog, billing, and monitoring are updated.
+- [ ] Exceptions have an owner, expiry, and review date.
+- [ ] Lifecycle guardrails are improved to prevent recurrence.
 
-## 32. Những sai lầm thường gặp
+## 32. Common mistakes
 
-**Xóa chỉ vì không có traffic.** Tài nguyên có thể phục vụ DR, batch hoặc chu kỳ nghiệp vụ dài. Dùng cửa sổ quan sát phù hợp và xác minh owner.
+**Deleting solely for lack of traffic.** Resources may serve DR, batch jobs, or long business cycles. Use appropriate observation windows and confirm with owners.
 
-**Coi thiếu tag là orphan.** Metadata có thể chưa đồng bộ. Kiểm tra CMDB, IaC, service catalog và owner.
+**Treating missing tags as orphaned.** Metadata may simply be out of sync. Check CMDB, IaC, service catalog, and owners.
 
-**Xóa volume hoặc snapshot theo VM đã decommission.** Storage có thể là backup duy nhất hoặc cần giữ theo retention. Xác minh data owner và recovery requirement.
+**Deleting volumes or snapshots alongside a decommissioned VM.** Storage may be the sole backup or required for retention. Verify data owners and recovery requirements.
 
-**Chỉ xóa resource runtime.** IaC hoặc GitOps có thể tạo lại. Sửa source of truth và kiểm tra reconcile.
+**Deleting only runtime resources.** IaC or GitOps may recreate them. Fix the source of truth and verify reconciliation.
 
-**Release public IP trước khi gỡ DNS.** DNS hoặc vendor allowlist có thể trỏ tới địa chỉ được cấp lại. Xử lý mọi tham chiếu trước khi release.
+**Releasing public IPs before removing DNS.** DNS or vendor allowlists may point to reassigned addresses. Handle all references before release.
 
-**Thu hồi credential mà không tìm consumer.** Job hoặc integration hợp lệ có thể bị gián đoạn. Tìm dependency và chuẩn bị rotation.
+**Revoking credentials without finding consumers.** Valid jobs or integrations may break. Trace dependencies and prepare rotation.
 
-**Xóa hàng loạt theo tên.** Tên có thể trùng giữa account, region hoặc môi trường. Dùng stable resource ID và review target.
+**Bulk deleting by name.** Names can collide across accounts, regions, or environments. Use stable resource IDs and review targets.
 
-**Không có grace period.** Owner hoặc consumer có thể chưa kịp phản hồi. Dùng thời hạn theo policy và risk.
+**Skipping grace periods.** Owners or consumers may not respond immediately. Apply timeframes based on policy and risk.
 
-**Không lưu evidence.** Không thể chứng minh vì sao xóa hoặc điều tra tác động. Lưu approval, target, timestamp và verification.
+**Failing to store evidence.** Unable to prove why deletion occurred or investigate impacts. Retain approvals, targets, timestamps, and verification.
 
-**Đếm số resource đã xóa làm thành tích.** Có thể khuyến khích xóa nhầm. Theo dõi false deletion, residual exposure và recurrence.
+**Counting deleted resources as success.** This can incentivize premature deletion. Track false deletions, residual exposure, and recurrence.
 
-## 33. Tiêu chí hoàn thành
+## 33. Completion criteria
 
-Một quy trình Delete orphan resource đạt chất lượng khi có thể chứng minh:
+A Delete orphan resource process achieves quality when it can prove:
 
-- Orphan candidate được phát hiện từ nguồn inventory và telemetry đáng tin cậy.
-- Owner, data owner và dependency đã được xác minh.
-- Tài nguyên orphan được phân biệt với idle, standby, DR và unmanaged resource.
-- Exposure, dữ liệu, quyền, retention và blast radius đã được đánh giá.
-- Tài nguyên chứa evidence hoặc chịu legal hold được bảo toàn đúng quy trình.
-- Quarantine, grace period và approval tuân thủ policy.
-- Deletion dùng đúng resource ID và change plan có kiểm soát.
-- Backup, rollback và điều kiện dừng đã được xem xét.
-- DNS, credential, policy, storage copy và dependency residual đã được xử lý.
-- Post-delete verification chứng minh tài nguyên không còn và hệ thống hợp lệ vẫn hoạt động.
-- IaC, controller, CMDB, service catalog, billing và monitoring được cập nhật.
-- Có audit trail, owner và bằng chứng cho quyết định xóa.
-- Lifecycle guardrail giúp tài nguyên mới luôn có owner, expiry và decommission path.
-- Chỉ số theo dõi cả giảm exposure lẫn xóa nhầm và tái xuất.
+- Orphan candidates are detected from reliable inventory and telemetry sources.
+- Owners, data owners, and dependencies are verified.
+- Orphaned resources are distinguished from idle, standby, DR, and unmanaged resources.
+- Exposure, data, permissions, retention, and blast radius are assessed.
+- Resources holding evidence or under legal hold are preserved per process.
+- Quarantine, grace periods, and approvals comply with policy.
+- Deletion uses exact resource IDs and a controlled change plan.
+- Backups, rollbacks, and stop conditions are accounted for.
+- Residual DNS, credentials, policies, storage copies, and dependencies are handled.
+- Post-delete verification proves the resource is gone and valid systems remain operational.
+- IaC, controllers, CMDB, service catalog, billing, and monitoring are updated.
+- Audit trails, owners, and evidence exist for the deletion decision.
+- Lifecycle guardrails ensure new resources always have owners, expiry, and decommission paths.
+- Metrics track exposure reduction alongside accidental deletions and reappearances.
 
-Nếu chưa thể xác minh owner, dependency, retention hoặc phạm vi xóa, giữ tài nguyên ở trạng thái cần review hoặc quarantine theo policy. Một tài nguyên chỉ nên được xóa khi bằng chứng và phê duyệt cho thấy việc đó an toàn.
+If ownership, dependencies, retention, or deletion scope cannot be verified, hold the resource in a review or quarantine state per policy. A resource should be deleted only when evidence and approvals show it is safe to do so.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Orphan resource:** tài nguyên còn tồn tại nhưng không còn owner, mục đích hoặc dependency hợp lệ được xác nhận.
-- **Idle resource:** tài nguyên ít hoạt động nhưng vẫn có owner hoặc mục đích.
-- **Standby/DR resource:** tài nguyên dự phòng hoặc phục vụ khôi phục thảm họa.
-- **Asset inventory:** danh mục tài sản, owner, môi trường và trạng thái.
-- **Dependency graph:** mô hình quan hệ giữa tài nguyên và thành phần phụ thuộc.
-- **Quarantine:** trạng thái giới hạn truy cập hoặc sử dụng trong khi xác minh.
-- **Grace period:** khoảng chờ trước khi thực hiện deletion.
-- **Decommission:** quy trình ngừng dịch vụ và xử lý các tài nguyên liên quan.
-- **Dangling DNS:** bản ghi DNS trỏ tới tài nguyên đích không còn được kiểm soát.
-- **Legal hold:** yêu cầu bảo toàn dữ liệu phục vụ pháp lý hoặc điều tra.
-- **Retention:** thời gian và điều kiện lưu giữ dữ liệu.
-- **IaC:** quản lý hạ tầng bằng mã nguồn có thể kiểm soát phiên bản.
-- **Blast radius:** phạm vi tác động có thể xảy ra khi thay đổi hoặc xóa tài nguyên.
-- **Post-delete verification:** kiểm tra sau xóa để xác nhận resource và tham chiếu dư đã được xử lý.
-- **False deletion:** xóa nhầm tài nguyên còn cần thiết, gây gián đoạn hoặc mất dữ liệu.
-
+- **Orphan resource:** a resource still existing yet lacking a confirmed owner, purpose, or valid dependency.
+- **Idle resource:** a resource with low activity that still has an owner or purpose.
+- **Standby/DR resource:** a resource kept for redundancy or disaster recovery.
+- **Asset inventory:** a catalog of assets, owners, environments, and states.
+- **Dependency graph:** a model of relationships between resources and dependent components.
+- **Quarantine:** a state restricting access or usage during verification.
+- **Grace period:** a waiting period prior to executing deletion.
+- **Decommission:** the process of retiring a service and handling related resources.
+- **Dangling DNS:** a DNS record pointing to a target resource no longer under control.
+- **Legal hold:** a requirement to preserve data for legal or investigative purposes.
+- **Retention:** duration and conditions for retaining data.
+- **IaC:** managing infrastructure via version-controlled source code.
+- **Blast radius:** potential scope of impact when changing or deleting a resource.
+- **Post-delete verification:** checks after deletion confirming resources and leftover references are handled.
+- **False deletion:** accidentally deleting a still-needed resource, causing outages or data loss.

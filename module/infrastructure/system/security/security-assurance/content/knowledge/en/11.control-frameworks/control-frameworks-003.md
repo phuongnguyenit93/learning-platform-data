@@ -1,227 +1,227 @@
-# Control statement
+# Control Statement
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **control statement** trong một **control framework** và phân biệt nó với mục tiêu bảo mật, policy, security requirement, control objective, quy trình thực thi và test case.
-- Viết phát biểu kiểm soát có **đối tượng, phạm vi, hành động/kết quả bắt buộc, điều kiện kích hoạt, vai trò chịu trách nhiệm và tiêu chí kiểm chứng** rõ ràng.
-- Ánh xạ **rủi ro → yêu cầu → control statement → cách triển khai → phép kiểm → bằng chứng → quyết định rủi ro còn lại**.
-- Phân biệt **design effectiveness**, **implementation** và **operating effectiveness** để không nhầm việc “đã mô tả control” với “control đã hoạt động”.
-- Thiết kế một tập control statements cho ứng dụng Java/Spring Boot và đánh giá mức bao phủ bằng chứng qua CI/CD, vận hành, audit và quản lý ngoại lệ.
-- Nhận biết phát biểu mơ hồ, thiếu phạm vi, khó đo, trùng lặp hoặc có khả năng che giấu sai lệch.
+- Explain a **control statement** within a **control framework** and distinguish it from security objectives, policies, security requirements, control objectives, execution procedures, and test cases.
+- Write control statements with clear **targets, scope, mandatory actions/outcomes, triggering conditions, accountable roles, and verification criteria**.
+- Map **risk → requirement → control statement → implementation → verification check → evidence → residual risk decision**.
+- Distinguish **design effectiveness**, **implementation**, and **operating effectiveness** so you do not confuse “having described a control” with “the control operating.”
+- Design a set of control statements for a Java/Spring Boot application and assess evidence coverage across CI/CD, operations, audits, and exception management.
+- Recognize vague, unscoped, hard-to-measure, duplicated, or deviation-hiding statements.
 
-## 1. Control statement là gì?
+## 1. What Is a Control Statement?
 
-Trong quản trị và **security assurance**, một **control framework** là cấu trúc dùng để tổ chức các mục tiêu kiểm soát, nhóm biện pháp, trách nhiệm và cơ chế đánh giá. **Control statement (phát biểu kiểm soát)** là câu hoặc tập câu mô tả một **biện pháp kiểm soát cần được thực hiện hoặc một trạng thái bảo vệ cần được duy trì** trong phạm vi cụ thể, để xử lý một hoặc nhiều rủi ro.
+In governance and **security assurance**, a **control framework** is a structure used to organize control objectives, measure groupings, responsibilities, and assessment mechanisms. A **control statement** is a sentence or set of sentences describing a **control measure to be performed or a protective state to be maintained** within a specific scope, in order to address one or more risks.
 
-Ví dụ, câu **“Dữ liệu học viên phải an toàn”** nêu mục tiêu nhưng chưa cho biết kiểm soát nào thực thi được. Một control statement hữu ích hơn:
+For instance, the sentence **“Learner data must be secure”** states a goal without specifying an enforceable control. A more useful control statement:
 
-> **CTRL-AUTHZ-01:** Với mọi API trả dữ liệu tiến độ của học viên, ứng dụng **phải** kiểm tra quyền đối với **học viên được yêu cầu** tại server trước khi trả dữ liệu; yêu cầu của chủ thể không có quyền phải bị từ chối và đường truy cập mới phải được kiểm chứng trước khi phát hành.
+> **CTRL-AUTHZ-01:** For every API returning learner progress data, the application **must** verify permissions against the **requested learner** on the server before returning data; requests from unauthorized subjects must be denied and new access paths must be verified prior to release.
 
-Câu này không tự chứng minh an toàn. Nó tạo **đối tượng và tiêu chí** để kiến trúc sư, developer, Operator và reviewer hỏi: có kiểm tra đúng tài nguyên không; có endpoint phụ bỏ sót không; test có đi qua ứng dụng thật không; bản production đang chạy là bản nào?
+This sentence does not prove security on its own. It establishes **targets and criteria** so architects, developers, operators, and reviewers can ask: are permissions checked on the right resource; were secondary endpoints missed; do tests pass through the real application; which build is running in production?
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, control statement là một **mắt xích giữa rủi ro và bằng chứng**. Một chương trình assurance phải đánh giá được rằng control được yêu cầu, được triển khai và hoạt động hiệu quả trong phạm vi, phiên bản và thời điểm đã xác định.
+In the **SECURITY_SECURITY_ASSURANCE** module, a control statement is a **link between risk and evidence**. An assurance program must be able to evaluate that the control is required, implemented, and operating effectively within the specified scope, version, and point in time.
 
-### 1.1. Phân biệt các tầng khái niệm
+### 1.1. Distinguishing Conceptual Layers
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
-| --- | --- | --- |
-| **Security objective** | Muốn bảo vệ thuộc tính nào? | Chỉ người được phép mới xem được dữ liệu tiến độ. |
-| **Risk scenario** | Điều gì có thể gây hại? | Người dùng thay `learnerId` để đọc tiến độ người khác. |
-| **Policy** | Tổ chức đặt nguyên tắc và nghĩa vụ nào? | Mọi truy cập dữ liệu cá nhân phải được kiểm soát theo quyền hợp lệ. |
-| **Control objective** | Kiểm soát nhằm đạt kết quả bảo vệ gì? | Ngăn truy cập trái phép vào từng hồ sơ học viên. |
-| **Control statement** | Trong phạm vi này, **điều gì phải được thực hiện hoặc duy trì**? | Kiểm tra quyền phía server cho từng `learnerId` trước khi trả dữ liệu. |
-| **Implementation** | Biện pháp được triển khai cụ thể ra sao? | Service Java dùng policy `canReadProgress(principal, learnerId)`, kiểm tra bằng dữ liệu tin cậy. |
-| **Procedure/runbook** | Nhân sự thực hiện, giám sát và xử lý tình huống thế nào? | Review thay đổi quyền; phản ứng khi phát hiện bypass authorization. |
-| **Test/audit procedure** | Cần làm gì để kiểm chứng control? | Dùng hai tài khoản và kiểm tra truy cập chéo bị từ chối. |
-| **Evidence** | Có dữ kiện gì hỗ trợ kết luận? | Kết quả integration test theo build, review các endpoint, runtime evidence. |
+| Concept | Question Answered | Example |
+|---|---|---|
+| **Security objective** | Which property do we want to protect? | Only authorized people may view progress data. |
+| **Risk scenario** | What could cause harm? | A user swaps `learnerId` to read someone else's progress. |
+| **Policy** | What principles and obligations does the organization set? | All personal data access must be controlled by valid authorization. |
+| **Control objective** | What protective outcome does the control aim for? | Prevent unauthorized access to individual learner records. |
+| **Control statement** | Within this scope, **what must be performed or maintained**? | Perform server-side permission checks for each `learnerId` before returning data. |
+| **Implementation** | How is the measure specifically built? | Java service uses `canReadProgress(principal, learnerId)` policy checked against trusted data. |
+| **Procedure/runbook** | How do staff execute, monitor, and handle situations? | Review permission changes; respond when an authorization bypass is detected. |
+| **Test/audit procedure** | What must be done to verify the control? | Use two accounts and verify cross-account access is denied. |
+| **Evidence** | What facts support the conclusion? | Build-linked integration test results, endpoint reviews, runtime evidence. |
 
-**Control statement không phải test case**: một statement có thể cần nhiều phép kiểm; một phép kiểm có thể hỗ trợ nhiều control. **Control statement cũng không nhất thiết là chi tiết của một sản phẩm**: điều kiện “phải kiểm tra quyền theo tài nguyên tại server” thường bền vững hơn câu “phải gọi chính xác hàm X trong thư viện Y”, trừ khi công nghệ cụ thể được tổ chức phê duyệt làm yêu cầu bắt buộc.
+**A control statement is not a test case**: one statement may require multiple checks; one check may support multiple controls. **A control statement does not have to prescribe a specific product detail**: “must check resource permissions on the server” is usually more durable than “must call exact function X in library Y,” unless that specific technology is an organization-approved mandatory requirement.
 
-## 2. Cấu trúc một control statement tốt
+## 2. Structure of a Good Control Statement
 
-Một cấu trúc thực dụng:
+A practical template:
 
 ```text
-ĐỐI VỚI [đối tượng/tài sản/phạm vi],
-[vai trò hoặc hệ thống chịu trách nhiệm]
-PHẢI [thực hiện hành động hoặc duy trì trạng thái bắt buộc]
-KHI [sự kiện, thời điểm hoặc tần suất liên quan],
-NHẰM [mục tiêu bảo vệ hoặc rủi ro cần giảm].
+FOR [target/asset/scope],
+[accountable role or system]
+MUST [perform action or maintain mandatory state]
+WHEN [relevant event, timing, or frequency],
+IN ORDER TO [protection objective or risk to reduce].
 
-ĐẠT khi [tiêu chí có thể quan sát và kiểm tra].
-ĐƯỢC chứng minh bằng [nguồn bằng chứng và điều kiện].
-SAI LỆCH được [ghi nhận, chuyển cấp, khắc phục hoặc xử lý ngoại lệ].
+PASSES when [observable and testable criteria].
+PROVEN BY [evidence sources and conditions].
+DEVIATIONS are [logged, escalated, remediated, or exception-handled].
 ```
 
-Không cần nhồi mọi thành phần vào **một câu dài**. Có thể đặt câu quy định ngắn trong `statement` và dùng trường bổ sung cho `scope`, `frequency`, `owner`, `verification` và `evidence`. Quan trọng là chúng được quản lý **cùng một control ID và phiên bản**.
+You do not need to cram every component into **one long sentence**. You can put a concise normative sentence in `statement` and use additional fields for `scope`, `frequency`, `owner`, `verification`, and `evidence`. What matters is governing them **under the same control ID and version**.
 
-### 2.1. Những trường tối thiểu
+### 2.1. Minimum Fields
 
-| Trường | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Control ID** | Định danh bền vững để liên kết rủi ro, yêu cầu, test và findings. | `CTRL-AUTHZ-01` |
-| **Statement** | Hành động hoặc trạng thái **bắt buộc**, diễn đạt không mơ hồ. | “API phải kiểm tra quyền theo từng tài nguyên ở server.” |
-| **Scope/applicability** | Ứng dụng, tài sản, loại dữ liệu, môi trường và đường truy cập liên quan. | Các API đọc tiến độ trong `learning-progress-api`. |
-| **Purpose/risk link** | Mục tiêu hoặc threat scenario mà control giúp xử lý. | Ngăn truy cập chéo giữa học viên. |
-| **Trigger/frequency** | Khi nào control được thực hiện hoặc phải được kiểm tra lại? | Mỗi request; test trước release và sau thay đổi authorization. |
-| **Owner/performer** | Ai chịu trách nhiệm kết quả và ai thực thi? | Service owner; developer triển khai; Operator vận hành. |
-| **Acceptance criteria** | Trạng thái đạt/không đạt có thể kiểm chứng. | Chủ sở hữu được đọc, người khác bị từ chối trên mọi đường đã kiểm kê. |
-| **Verification method** | Test/review/quan sát runtime theo phạm vi nào? | Integration test, review flow và kiểm tra deploy. |
-| **Evidence expectation** | Bằng chứng cần có nguồn gốc và độ mới nào? | CI run, build ID, code review, config/runtime snapshot. |
-| **Failure handling** | Sai lệch, thiếu bằng chứng hoặc ngoại lệ xử lý thế nào? | Mở finding, chặn gate nếu thuộc ngưỡng, re-test trước khi đóng. |
+| Field | Meaning | Example |
+|---|---|---|
+| **Control ID** | Durable identifier linking risks, requirements, tests, and findings. | `CTRL-AUTHZ-01` |
+| **Statement** | **Mandatory** action or state, phrased unambiguously. | “APIs must check permissions per resource on the server.” |
+| **Scope/applicability** | Applications, assets, data classes, environments, and access paths involved. | Progress-reading APIs in `learning-progress-api`. |
+| **Purpose/risk link** | Objective or threat scenario the control helps address. | Prevent cross-learner access. |
+| **Trigger/frequency** | When is the control executed or required to be re-verified? | Every request; tested pre-release and after authorization changes. |
+| **Owner/performer** | Who is accountable for the outcome and who executes it? | Service owner; developer implements; Operator operates. |
+| **Acceptance criteria** | Verifiable pass/fail state. | Owner can read; others denied across all inventoried paths. |
+| **Verification method** | Tests/reviews/runtime observations within which scope? | Integration tests, flow reviews, and deploy checks. |
+| **Evidence expectation** | Provenance and freshness required for evidence. | CI run, build ID, code review, config/runtime snapshot. |
+| **Failure handling** | How are deviations, missing evidence, or exceptions handled? | Open finding, block gate if over threshold, retest before closing. |
 
-### 2.2. Sử dụng từ ngữ có thể đánh giá
+### 2.2. Using Evaluable Language
 
-Một tổ chức có thể quy định **PHẢI/MUST**, **KHÔNG ĐƯỢC/MUST NOT**, **NÊN/SHOULD** và **CÓ THỂ/MAY**. Nếu dùng `SHOULD`, cần định nghĩa cách tài liệu hóa việc không áp dụng; đừng mặc định yêu cầu khuyến nghị là điều kiện `PASS/FAIL` bắt buộc như `MUST`.
+An organization may standardize **MUST**, **MUST NOT**, **SHOULD**, and **MAY**. When using `SHOULD`, define how non-applicability is documented; do not default recommended items into mandatory `PASS/FAIL` conditions like `MUST`.
 
-So sánh:
+Comparison:
 
-| Phát biểu yếu | Vấn đề | Phát biểu có thể kiểm chứng hơn |
-| --- | --- | --- |
-| “Hệ thống phải an toàn.” | Không rõ threat, hành động và tiêu chí. | “Mỗi API đọc hồ sơ phải kiểm quyền đối với hồ sơ ở server trước khi trả dữ liệu.” |
-| “Kiểm tra quyền thường xuyên.” | Không biết điều kiện và tần suất. | “Thực hiện kiểm tra quyền mỗi request và kiểm thử hồi quy khi thay logic phân quyền.” |
-| “Nhân viên cần tuân thủ least privilege.” | Không xác định tài khoản, cách duyệt và kiểm tra. | “Quyền production phải được cấp theo yêu cầu có phê duyệt và đối soát với quyền runtime theo chu kỳ đã định.” |
-| “Log đầy đủ các hoạt động.” | Mơ hồ, có nguy cơ thu thập dữ liệu nhạy cảm quá mức. | “Các thao tác thay đổi quyền quản trị phải sinh audit event có chủ thể, hành động, kết quả và correlation ID; không ghi credential.” |
-| “Phải vá lỗ hổng nhanh.” | Không rõ phạm vi, risk rating hay cách xác minh. | “Finding đã được xác nhận phải có owner, mức ưu tiên, hạn xử lý theo chính sách và evidence re-test trước khi đóng.” |
-| “Đã bật backup là đạt.” | Không chứng minh khả năng phục hồi. | “Bản sao lưu thuộc phạm vi phải được phục hồi thử theo lịch; kết quả được đối chiếu với RPO/RTO đã phê duyệt.” |
+| Weak Statement | Problem | More Verifiable Statement |
+|---|---|---|
+| “The system must be secure.” | Unclear threat, action, and criteria. | “Each profile-reading API must check profile permissions on the server before returning data.” |
+| “Check permissions regularly.” | Unclear conditions and frequency. | “Enforce permission checks on every request and run regression tests when authorization logic changes.” |
+| “Staff must follow least privilege.” | Unclear accounts, approvals, and checks. | “Production privileges must be granted per approved requests and reconciled against runtime permissions on a defined cadence.” |
+| “Log all activities thoroughly.” | Vague; risks over-collecting sensitive data. | “Admin permission changes must emit an audit event with actor, action, outcome, and correlation ID; do not log credentials.” |
+| “Patch vulnerabilities quickly.” | Unclear scope, risk rating, or verification method. | “Confirmed findings must have an owner, priority, policy-aligned SLA, and retest evidence before closure.” |
+| “Enabling backups passes.” | Does not prove recoverability. | “In-scope backups must undergo scheduled restore tests; results are compared against approved RPO/RTO.” |
 
-Ngưỡng thời gian, định kỳ và phân loại mức độ cần được tổ chức **xác định theo rủi ro, năng lực, cam kết và nghĩa vụ áp dụng**. Không nên gán những giá trị “chuẩn ngành” không có cơ sở vào control statement.
+Timeframes, cadences, and severity tiers must be **defined by the organization based on risk, capability, commitments, and applicable obligations**. Do not hardcode unfounded “industry standard” thresholds into control statements.
 
-## 3. Từ risk scenario đến control statement
+## 3. From Risk Scenario to Control Statement
 
-Một statement có giá trị khi trả lời được **rủi ro nào đang được giảm** và **control tác động vào phần nào của đường gây hại**.
+A statement has value when it answers **which risk is being reduced** and **which segment of the harm path the control affects**.
 
 ```mermaid
 flowchart TD
-    A["Tài sản + mục tiêu security"]
-    B["Threat scenario và giả định"]
-    C["Đánh giá risk và risk appetite"]
+    A["Assets + security objectives"]
+    B["Threat scenario and assumptions"]
+    C["Risk evaluation and risk appetite"]
     D["Control objective"]
     E["Control statement + scope + owner"]
-    F["Triển khai control / quy trình"]
-    G["Kiểm thử, review, audit, runtime evidence"]
-    H{"Control có đạt và evidence đủ?"}
-    I["Kết luận trong phạm vi; theo dõi"]
-    J["Finding, khắc phục hoặc risk decision"]
+    F["Implement control / procedure"]
+    G["Testing, review, audit, runtime evidence"]
+    H{"Does control pass & evidence suffice?"}
+    I["Conclude within scope; monitor"]
+    J["Finding, remediation, or risk decision"]
     A --> B --> C --> D --> E --> F --> G --> H
-    H -->|Có| I
-    H -->|Không / chưa rõ| J --> F
+    H -->|Yes| I
+    H -->|No / unclear| J --> F
 ```
 
-### 3.1. Ví dụ: lỗi phân quyền API
+### 3.1. Example: API Authorization Flaw
 
-**Tài sản:** dữ liệu điểm và tiến độ học viên.
+**Asset:** learner grade and progress data.
 
-**Threat:** một người dùng đã đăng nhập thay `learnerId` để đọc dữ liệu không thuộc quyền; API chỉ kiểm tra authenticated mà không kiểm tra chủ thể có quyền trên hồ sơ được yêu cầu.
+**Threat:** an authenticated user substitutes `learnerId` to read unauthorized data; the API checks authentication only without checking whether the subject is authorized on the requested record.
 
-**Control objective:** ngăn chủ thể không được phép truy cập tiến độ của người khác.
+**Control objective:** prevent unauthorized subjects from accessing another person's progress.
 
 **Control statement:**
 
-> `CTRL-AUTHZ-01` – Mọi endpoint đọc hoặc xuất dữ liệu tiến độ thuộc phạm vi nền tảng phải xác minh quyền của **chủ thể đã xác thực đối với từng tài nguyên yêu cầu** tại phía server trước khi xử lý dữ liệu; các yêu cầu ngoài quyền phải bị từ chối và được ghi nhận sự kiện theo chính sách logging.
+> `CTRL-AUTHZ-01` – Every endpoint within platform scope reading or exporting progress data must verify the **authenticated subject's permissions on each requested resource** on the server side before processing data; unauthorized requests must be denied and events recorded per logging policy.
 
-**Thực thi:** sử dụng quan hệ chủ sở hữu hoặc giáo viên được phân công do server kiểm soát; không tin ID, `role` hoặc `ownerId` do client tự khai.
+**Execution:** rely on server-controlled ownership or assigned-instructor relationships; never trust client-supplied IDs, `role`, or `ownerId`.
 
-**Kiểm chứng:** test các tài khoản đúng/sai quyền trên từng đường đọc và export; review đường bypass, cấu hình security và phiên bản triển khai.
+**Verification:** test authorized/unauthorized accounts across each read and export path; review bypass paths, security configurations, and deployed versions.
 
-**Evidence:** kết quả test có fixture và commit, review service policy, danh mục endpoint liên quan, artifact build, kết quả post-deploy check.
+**Evidence:** test results with fixtures and commit, service policy review, relevant endpoint inventory, build artifacts, post-deploy check results.
 
-**Residual risk:** còn endpoint hoặc cơ chế xuất dữ liệu chưa được đánh giá thì kết luận phải ghi rõ **khoảng trống**, không thể khẳng định control đạt cho toàn hệ thống.
+**Residual risk:** if unassessed endpoints or export mechanisms remain, the conclusion must clearly record the **gap**, and cannot claim the control passes system-wide.
 
-### 3.2. Một threat có thể cần nhiều controls
+### 3.2. One Threat May Require Multiple Controls
 
-Đối với rủi ro lộ dữ liệu tiến độ, phân quyền ở API là **preventive** nhưng có thể cần thêm:
+For the risk of leaking progress data, API authorization is **preventive**, yet you may also need:
 
-- **Identity/authentication:** bảo đảm biết chủ thể và mức tin cậy danh tính.
-- **Object-level authorization:** quyết định quyền trên từng hồ sơ hoặc lớp.
-- **Storage/IAM:** worker và kho tệp chỉ có quyền cần thiết.
-- **Data minimization:** chỉ trả trường dữ liệu cần cho chức năng.
-- **Audit/monitoring:** ghi và phát hiện việc truy cập bất thường.
-- **Response:** cơ chế thu hồi credential, giới hạn ảnh hưởng và điều tra khi có dấu hiệu khai thác.
+- **Identity/authentication:** ensure subject identity and identity assurance level are known.
+- **Object-level authorization:** decide access per profile or class.
+- **Storage/IAM:** workers and file stores hold only necessary privileges.
+- **Data minimization:** return only fields needed by the feature.
+- **Audit/monitoring:** record and detect anomalous access.
+- **Response:** mechanisms to revoke credentials, contain impact, and investigate signs of abuse.
 
-Không nên tạo một control statement khổng lồ “phải làm tất cả bảo mật” rồi coi một test đã bao phủ hết. Nên chia theo **mục tiêu kiểm soát và chủ trách nhiệm hợp lý**, liên kết chúng qua risk ID, đồng thời tránh nhân bản các yêu cầu gần như giống nhau.
+Do not write one giant control statement “must do all security” and assume one test covers it all. Split along **reasonable control objectives and owners**, link them via risk IDs, and avoid duplicating near-identical requirements.
 
-## 4. Phân nhóm control statements trong framework
+## 4. Grouping Control Statements in a Framework
 
-Một control framework có thể tổ chức các statements theo **mục đích bảo vệ**, **phạm vi công nghệ**, **trách nhiệm** hoặc **giai đoạn hoạt động**. Những cách phân nhóm này hỗ trợ lập danh mục và đánh giá; không phải điều kiện bắt buộc để statement hợp lệ.
+A control framework may organize statements by **protective purpose**, **technology scope**, **accountability**, or **operational phase**. These groupings support cataloging and assessment; they are not prerequisites for a statement to be valid.
 
-| Nhóm | Mục đích | Control statement ví dụ |
-| --- | --- | --- |
-| **Preventive** | Ngăn đường khai thác hoặc sai sót trước khi xảy ra hậu quả. | “Mọi thao tác sửa điểm phải được kiểm quyền theo học viên, lớp và chức năng ở server.” |
-| **Detective** | Phát hiện sai lệch hoặc hành động đáng ngờ kịp thời. | “Thay đổi IAM production ngoài change được duyệt phải sinh alert tới đầu mối trực.” |
-| **Corrective** | Khôi phục trạng thái phù hợp sau phát hiện. | “Finding đã xác minh phải có owner và re-test trước khi đóng.” |
-| **Recovery** | Phục hồi dữ liệu, dịch vụ, tính toàn vẹn sau gián đoạn. | “Restore từ backup phải được kiểm thử và so với mục tiêu RPO/RTO được duyệt.” |
-| **Directive/governance** | Định nghĩa trách nhiệm, quyết định và hành vi bắt buộc. | “Ngoại lệ control trọng yếu phải do vai trò có thẩm quyền duyệt với phạm vi và hạn.” |
-| **Monitoring/assurance** | Giữ bằng chứng hiệu lực và phát hiện control mất hiệu lực. | “Sau thay đổi ingress, phải đối chiếu đường mạng thực với exposure baseline.” |
+| Group | Purpose | Example Control Statement |
+|---|---|---|
+| **Preventive** | Block exploit paths or errors before impact occurs. | “Every grade-edit action must be permission-checked by learner, class, and function on the server.” |
+| **Detective** | Detect deviations or suspicious actions in time. | “Production IAM changes outside approved changes must generate an alert to the on-call contact.” |
+| **Corrective** | Restore compliant state after detection. | “Confirmed findings must have an owner and retest before closure.” |
+| **Recovery** | Restore data, services, and integrity after disruption. | “Restores from backup must be tested and compared against approved RPO/RTO targets.” |
+| **Directive/governance** | Define accountability, decisions, and mandatory behavior. | “Critical control exceptions must be approved by an authorized role with scope and expiry.” |
+| **Monitoring/assurance** | Maintain effectiveness evidence and detect control degradation. | “After ingress changes, actual network paths must be reconciled against the exposure baseline.” |
 
-**Một control có thể phục vụ nhiều nhóm.** Ví dụ access review định kỳ là detective khi tìm quyền thừa và corrective khi khởi tạo việc thu hồi; việc cấp quyền có phê duyệt trước là preventive. Nên mô tả cụ thể từng bước cần kiểm chứng thay vì dùng nhãn phân loại thay thế yêu cầu.
+**One control can serve multiple groups.** For instance, periodic access reviews are detective when spotting excess privileges and corrective when initiating revocation; pre-approved provisioning is preventive. Specify the concrete steps to verify rather than substituting category labels for requirements.
 
-### 4.1. Dạng kỹ thuật, thủ công và kết hợp
+### 4.1. Technical, Manual, and Hybrid Forms
 
-| Dạng | Ví dụ control statement | Cách đánh giá đặc thù |
-| --- | --- | --- |
-| **Automated** | “Hệ thống từ chối request đọc tiến độ không có quyền theo tài nguyên.” | Unit/integration/security test, config/runtime, kiểm tra bypass. |
-| **Manual** | “Người sở hữu dịch vụ phải review và ký quyết định cho quyền đặc biệt trước khi cấp.” | Population, nội dung review, thẩm quyền, dấu thời gian, kết quả. |
-| **IT-dependent manual/hybrid** | “Chủ dịch vụ rà soát báo cáo quyền đặc quyền do IAM xuất theo lịch.” | **Cả** chất lượng dữ liệu đầu vào lẫn chất lượng đánh giá, kết quả thu hồi. |
+| Form | Example Control Statement | Specific Assessment Approach |
+|---|---|---|
+| **Automated** | “The system denies unauthorized resource-level progress read requests.” | Unit/integration/security tests, config/runtime checks, bypass checks. |
+| **Manual** | “The service owner must review and sign off on special privilege requests before grant.” | Population, review substance, authority, timestamps, outcomes. |
+| **IT-dependent manual/hybrid** | “Service owners review privileged access reports exported by IAM on schedule.” | **Both** input data quality and review quality, plus revocation outcomes. |
 
-Đừng suy ra rằng nhiều automation luôn tạo assurance mạnh hơn. Một rule tự động sai hoặc dữ liệu nguồn thiếu vẫn có thể tạo `PASS` giả. Ngược lại, manual review có chữ ký nhưng không đối chiếu dữ liệu cũng không phải bằng chứng đủ mạnh.
+Do not assume more automation always yields stronger assurance. A flawed automated rule or incomplete source data can still produce false `PASS` outcomes. Conversely, a signed manual review without data reconciliation is not strong enough evidence either.
 
-## 5. Biến statement thành tiêu chí chấp nhận và phép kiểm
+## 5. Turning Statements Into Acceptance Criteria and Checks
 
-Control statement diễn đạt **điều cần đạt**, còn **verification procedure** chỉ rõ cách kiểm tra điều đó. Một bộ thủ tục kiểm tra thường có nhiều tầng:
+A control statement expresses **what must be achieved**, whereas a **verification procedure** specifies how to check it. Verification procedures typically span multiple layers:
 
-1. **Review thiết kế:** control đặt ở đâu, có xử lý đúng threat, có đường bypass hoặc điểm lỗi chung nào?
-2. **Kiểm tra implementation:** mã, chính sách, cấu hình, quyền và nguồn dữ liệu có phản ánh statement?
-3. **Kiểm tra hoạt động:** test hành vi thực tế trên bản build và môi trường liên quan; có diễn ra đúng khi control được kích hoạt không?
-4. **Kiểm tra vận hành liên tục:** có drift, chủ theo dõi, cảnh báo và bằng chứng sau thay đổi không?
+1. **Design review:** where does the control sit, does it address the right threat, are there bypass paths or common failure points?
+2. **Implementation check:** do code, policies, configurations, permissions, and data sources reflect the statement?
+3. **Operating check:** test actual behavior on the relevant build and environment; does it behave correctly when the control triggers?
+4. **Continuous operational check:** are drift, monitoring owners, alerts, and post-change evidence present?
 
-### 5.1. Bảng test mapping
+### 5.1. Test Mapping Table
 
-| Control | Acceptance criteria | Phương pháp test/review | Evidence cần giữ |
-| --- | --- | --- | --- |
-| `CTRL-AUTHZ-01` | Chủ thể hợp lệ được đọc; không có quyền bị từ chối; không có đường đọc chéo thuộc phạm vi. | Integration test nhiều identity và resource, review service + export. | CI run/build, fixture, review record, post-deploy check. |
-| `CTRL-IAM-02` | Không có quyền đặc quyền ngoài danh sách được phê duyệt; quyền quá hạn được thu hồi. | Đối chiếu IAM runtime, review quyền và test thu hồi. | Snapshot nguồn, approval, review quyết định, revoke evidence. |
-| `CTRL-LOG-03` | Sự kiện thay quyền quản trị sinh ra, được chuyển tới sink và tra cứu được, không chứa bí mật. | Test log end-to-end, kiểm tra access/retention. | Correlation ID, kết quả query, log pipeline status. |
-| `CTRL-CHG-04` | Thay đổi security liên quan có approval phù hợp trước deploy và post-deploy check. | Đối chiếu population change/deploy với hồ sơ. | Change ticket, gate logs, runtime snapshot. |
-| `CTRL-BACKUP-05` | Phục hồi đúng dữ liệu trong giới hạn RPO/RTO đã duyệt cho phạm vi thử. | Restore drill, đối chiếu kết quả và đo thời gian. | Restore report, mục tiêu, số đo, lỗi và remediation. |
-| `CTRL-EXC-06` | Ngoại lệ chỉ hiệu lực trong phạm vi, thời gian, thẩm quyền và điều kiện đã duyệt. | Test ngoại lệ hết hạn/sai scope, audit approvals, review residual risk. | Exception record, risk decision, test gate và expiry. |
+| Control | Acceptance Criteria | Test / Review Method | Evidence to Retain |
+|---|---|---|---|
+| `CTRL-AUTHZ-01` | Valid subject reads; unauthorized denied; no in-scope cross-read paths. | Integration tests across identities and resources, service + export review. | CI run/build, fixtures, review records, post-deploy checks. |
+| `CTRL-IAM-02` | No unapproved privileged access; expired privileges revoked. | Runtime IAM reconciliation, access reviews, and revocation tests. | Source snapshot, approvals, review decisions, revoke evidence. |
+| `CTRL-LOG-03` | Admin permission change events emitted, delivered to sink, queryable, no secrets. | End-to-end log tests, access/retention inspection. | Correlation IDs, query outputs, log pipeline status. |
+| `CTRL-CHG-04` | Security-relevant changes have proper pre-deploy approval and post-deploy checks. | Reconcile change/deploy population against records. | Change tickets, gate logs, runtime snapshots. |
+| `CTRL-BACKUP-05` | Correct data restored within approved RPO/RTO for test scope. | Restore drill, result reconciliation, and timing measurement. | Restore report, targets, metrics, errors, and remediation. |
+| `CTRL-EXC-06` | Exceptions valid only within approved scope, timeframe, authority, and conditions. | Test expired/out-of-scope exceptions, audit approvals, review residual risk. | Exception records, risk decisions, test gates, and expiry. |
 
-Không nên xem số lượng test pass là **đại diện đầy đủ** cho một control. Ví dụ một test `403` có thể pass vì route không tồn tại hoặc authentication bị lỗi, chứ không chứng minh object-level authorization. Cần có **đối chứng tích cực** và xác nhận test đi qua đúng đường kiểm soát.
+Do not treat the number of passing tests as a **complete proxy** for a control. For instance, a `403` test can pass because the route does not exist or authentication failed, without proving object-level authorization. You need **positive controls** and confirmation that tests exercise the right control path.
 
-### 5.2. Ba kết quả đánh giá cần minh bạch
+### 5.2. Three Transparent Assessment Outcomes
 
-| Trạng thái | Ý nghĩa | Quyết định tiếp theo |
-| --- | --- | --- |
-| **PASS trong phạm vi** | Bằng chứng phù hợp và còn hiệu lực hỗ trợ tiêu chí đã chọn. | Duy trì giám sát, ghi rõ build, môi trường, thời điểm và giới hạn. |
-| **FAIL** | Test/review có bằng chứng cho thấy control không đạt yêu cầu. | Tạo finding, đánh giá rủi ro, khắc phục và re-test. |
-| **INSUFFICIENT_EVIDENCE** | Không có kết quả kiểm tra hợp lệ hoặc chưa đủ phạm vi/độ tin cậy. | Bổ sung evidence; không tự đánh dấu pass. |
+| Status | Meaning | Next Decision |
+|---|---|---|
+| **PASS within scope** | Valid, current evidence supports selected criteria. | Maintain monitoring; record exact build, environment, timestamp, and limits. |
+| **FAIL** | Tests/reviews show evidence the control does not meet requirements. | Create finding, assess risk, remediate, and retest. |
+| **INSUFFICIENT_EVIDENCE** | No valid test results or inadequate scope/reliability. | Supplement evidence; do not default to pass. |
 
-Nếu một ngoại lệ chính sách được phê duyệt đúng thẩm quyền, trạng thái riêng như `EXCEPTION_APPLIED` có thể mô tả **quyết định cho phép sai khác**. Nó không biến một yêu cầu đang `FAIL` thành `PASS`, và phải còn thấy risk owner, hiệu lực, hạn và biện pháp bù trừ.
+If a policy exception is approved under proper authority, a distinct status such as `EXCEPTION_APPLIED` can describe the **decision permitting deviation**. It does not turn a `FAIL` requirement into `PASS`, and must still show the risk owner, validity, expiration, and compensating measures.
 
-## 6. Ví dụ Java/Spring Boot: control statement phân quyền theo đối tượng
+## 6. Java/Spring Boot Example: Object-Level Authorization Control Statement
 
-### 6.1. Bối cảnh
+### 6.1. Context
 
-Nền tảng học tập có `GET /api/learners/{learnerId}/progress`. Học viên được xem hồ sơ của mình; giáo viên được xem hồ sơ của học viên trong lớp mình phụ trách; người khác không được xem. Rủi ro là **BOLA/IDOR**: kẻ có tài khoản hợp lệ thay ID để truy cập tài nguyên khác.
+The learning platform exposes `GET /api/learners/{learnerId}/progress`. Learners may view their own records; instructors may view records of learners in classes they oversee; others may not. The risk is **BOLA/IDOR**: an actor with a valid account swaps IDs to access another's resource.
 
 **Control statement `CTRL-AUTHZ-01`:**
 
-> Mọi yêu cầu đọc tiến độ học viên phải được kiểm tra quyền theo **chủ thể và `learnerId`** bằng nguồn phân quyền tin cậy ở server trước khi trả dữ liệu; các đường API đọc hoặc xuất dữ liệu tiến độ phải áp dụng quy tắc tương đương trong phạm vi được duyệt.
+> Every request to read learner progress must verify permissions by **subject and `learnerId`** using a trusted server-side authorization source before returning data; API paths reading or exporting progress data must apply equivalent rules within approved scope.
 
-**Các điều kiện kiểm chứng:**
+**Verification conditions:**
 
-- Chủ học viên được phép đọc hồ sơ của mình.
-- Giáo viên được phân công mới được xem học viên thuộc phạm vi phân công.
-- Học viên khác và giáo viên không được phân công bị từ chối.
-- Truy cập chưa xác thực không được trả dữ liệu được bảo vệ.
-- Các đường tải/export hoặc batch tương ứng được kiểm tra riêng.
-- Thay đổi logic authorization phải kích hoạt test/regression và cập nhật bằng chứng.
+- The learner owner can read their own record.
+- Only assigned instructors may view learners within their assigned scope.
+- Other learners and unassigned instructors are denied.
+- Unauthenticated access must not return protected data.
+- Corresponding download/export or batch paths are checked separately.
+- Changes to authorization logic must trigger regression tests and update evidence.
 
-### 6.2. Triển khai control minh họa
+### 6.2. Illustrative Control Implementation
 
-Ứng dụng có thể triển khai kiểm tra ở tầng service với Spring Security:
+The application may implement service-layer checks with Spring Security:
 
 ```java
 @Configuration
@@ -243,16 +243,16 @@ class ProgressService {
 }
 ```
 
-Đây là **mã minh họa**, giả định `progressAccess` là bean chính sách đọc quan hệ sở hữu/phân công từ dữ liệu tin cậy. Cần lưu ý:
+This is **illustrative code**, assuming `progressAccess` is a policy bean reading ownership/assignment relations from trusted data. Note:
 
-- Đã bật method security và đường gọi đi qua proxy/điểm kiểm soát thực, không có self-invocation hoặc luồng khác bypass.
-- Phép kiểm dùng **authentication thực** từ security context; không tin `ownerId` hay `role` do request tự khai.
-- Nếu hệ thống có endpoint `export`, batch, worker hoặc truy vấn trực tiếp khác, chúng cần được kiểm tra trong phạm vi control.
-- Không đánh đồng `@PreAuthorize` xuất hiện trong code với **hiệu lực triển khai**: phải có test và kiểm tra bản phát hành.
+- Method security is enabled and calls flow through the real proxy/control point without self-invocation or bypass flows.
+- Checks use **real authentication** from the security context; never trust client-supplied `ownerId` or `role`.
+- If the system has `export` endpoints, batches, workers, or direct queries, they must be verified within control scope.
+- Do not equate `@PreAuthorize` appearing in code with **implementation effectiveness**: tests and release verification are required.
 
-### 6.3. Kiểm chứng bằng MockMvc
+### 6.3. Verification With MockMvc
 
-Ví dụ dưới đây giả định ứng dụng đã cấu hình `MockMvc` cùng security filters và fixture: `learnerId=42` thuộc `student-a`, còn `student-b` không có quyền đối với tài nguyên đó.
+The example below assumes the application configures `MockMvc` with security filters and fixtures: `learnerId=42` belongs to `student-a`, while `student-b` lacks permissions on that resource.
 
 ```java
 @SpringBootTest
@@ -277,117 +277,117 @@ class ProgressAuthorizationIT {
 }
 ```
 
-Test phải kiểm tra đúng policy thực thay vì mock bypass `progressAccess`; mã này không đủ để chứng minh quyền giáo viên, endpoint export hay trạng thái production. Với trường hợp chưa xác thực, tùy cơ chế xác thực, hệ thống có thể trả `401` hoặc redirect/response khác **được thiết kế rõ**; tiêu chí bảo mật quan trọng là **không trả dữ liệu trái phép**.
+Tests must exercise the real policy instead of mocking out `progressAccess`; this code alone is not enough to prove instructor access, export endpoints, or production state. For unauthenticated cases, depending on the authentication mechanism, the system may return `401` or a **deliberately designed** redirect/response; the essential security criterion is **never returning unauthorized data**.
 
-### 6.4. Từ code/test đến assurance
+### 6.4. From Code/Tests to Assurance
 
-| Thành phần | Ví dụ dữ liệu/bằng chứng | Giới hạn |
-| --- | --- | --- |
-| Statement | `CTRL-AUTHZ-01` và scope các API. | Nếu thiếu danh mục endpoint, có thể bỏ sót đường truy cập. |
-| Design argument | Quyền gắn chủ thể–học viên hoặc giáo viên–lớp tại server. | Design đúng chưa chứng minh triển khai đúng. |
-| Implementation review | Code review của `ProgressService` và toàn bộ callers. | Không bao phủ code hoặc cấu hình ngoài phạm vi review. |
-| Behavior tests | MockMvc tích cực/tiêu cực cho từng quan hệ quyền. | Fixture và test path phải phản ánh thật; không bao phủ mọi trường hợp chưa viết. |
-| Release evidence | Build/commit, cấu hình active, kết quả CI và review findings. | CI pass không chứng minh môi trường production khớp staging. |
-| Operating evidence | Kiểm tra deploy, audit log/alert, incident/finding nếu có. | Một snapshot chỉ phản ánh thời điểm quan sát. |
+| Component | Data / Evidence Example | Limitation |
+|---|---|---|
+| Statement | `CTRL-AUTHZ-01` and API scope. | Missing endpoint inventory can omit access paths. |
+| Design argument | Permissions bind subject–learner or instructor–class on server. | Sound design does not prove sound code/config. |
+| Implementation review | Code review of `ProgressService` and all callers. | Does not cover code or configs outside review scope. |
+| Behavior tests | Positive/negative MockMvc for each permission relation. | Fixtures and test paths must reflect reality; does not cover unwritten cases. |
+| Release evidence | Build/commit, active config, CI results, and review findings. | CI passing does not prove production matches staging. |
+| Operating evidence | Deploy checks, audit logs/alerts, incidents/findings if any. | A snapshot reflects only the observed moment. |
 
-**Kết luận đúng:** “Control đạt các tiêu chí đã thử trên build X trong môi trường Y, còn thiếu/chưa đánh giá các đường Z”, thay vì “nền tảng không có lỗ hổng authorization”.
+**Accurate conclusion:** “Control passes tested criteria on build X in environment Y; paths Z remain unassessed/missing,” rather than “the platform has no authorization vulnerabilities.”
 
-## 7. Ví dụ control statement vận hành và thủ công
+## 7. Operational and Manual Control Statement Examples
 
-Control framework cần bao phủ cả **hành vi ứng dụng** lẫn **quy trình quản trị và vận hành**, không chỉ API kỹ thuật.
+A control framework must cover both **application behavior** and **governance and operational procedures**, not just technical APIs.
 
-### 7.1. Quản lý quyền production
+### 7.1. Production Privilege Management
 
 **Statement `CTRL-IAM-02`:**
 
-> Mọi quyền đặc quyền đối với hệ thống production thuộc phạm vi phải có yêu cầu được phê duyệt trước khi cấp, được gán theo mức quyền tối thiểu và được chủ tài sản rà soát theo lịch; các quyền bị xác định là không còn hợp lệ phải được thu hồi và kiểm chứng tại nguồn IAM.
+> All privileged access to in-scope production systems must have an approved request prior to grant, be assigned at least privilege, and be reviewed on schedule by asset owners; privileges found no longer valid must be revoked and verified at the authoritative IAM source.
 
-**Thực thi:** workflow cấp quyền, giới hạn người phê duyệt, nguồn IAM đáng tin, đối chiếu quyền thực tế.
+**Execution:** provisioning workflow, approver restrictions, trusted IAM source, actual permission reconciliation.
 
-**Test:** chọn mẫu cấp quyền, kiểm tra approval trước grant, so sánh với role mapping; kiểm tra kết quả revoke ở IAM nguồn.
+**Test:** sample privilege grants, verify approval preceded grant, compare against role mapping; verify revocation outcome at the authoritative IAM source.
 
-**Evidence:** population đầy đủ, quyết định từng quyền, timestamp, người review, grant/revoke events, kết quả đối soát.
+**Evidence:** full population, per-entitlement decisions, timestamps, reviewers, grant/revoke events, reconciliation results.
 
-**Độ không chắc chắn:** một bảng CSV thiếu tài khoản dịch vụ hoặc quyền kế thừa **không đủ** chứng minh tất cả quyền đã được review. Manual approval có chữ ký không đồng nghĩa quyền thực tế đã đúng.
+**Uncertainty:** a CSV missing service accounts or inherited permissions is **insufficient** to prove all privileges were reviewed. A signed manual approval does not guarantee actual permissions are correct.
 
-### 7.2. Ghi nhật ký quản trị
+### 7.2. Administrative Audit Logging
 
 **Statement `CTRL-LOG-03`:**
 
-> Khi thay đổi quyền quản trị trong ứng dụng thuộc phạm vi, hệ thống phải ghi audit event gồm định danh chủ thể, hành động, đối tượng, kết quả và dấu thời gian, chuyển tới hệ thống log được phê duyệt; nội dung không được chứa credential hoặc dữ liệu không cần thiết.
+> When administrative permissions change in an in-scope application, the system must record an audit event containing subject identifier, action, target, outcome, and timestamp, forwarded to the approved logging system; content must not contain credentials or unnecessary data.
 
-**Test:** tạo một thay đổi quyền trong môi trường kiểm thử được phép; xác minh sự kiện sinh ra, đến log sink, truy vấn được và không chứa secret.
+**Test:** perform a permission change in an authorized test environment; verify event generation, arrival at the log sink, queryability, and absence of secrets.
 
-**Evidence:** test run, correlation ID, bản ghi ở sink đã bảo vệ, log pipeline health, quyền đọc và retention theo chính sách.
+**Evidence:** test run, correlation ID, record in protected sink, log pipeline health, read permissions and retention per policy.
 
-**Giới hạn:** chỉ “bật logging” chưa chứng minh event thực sự được phát, gửi, lưu và có thể truy vấn. Logging cũng không thay thế authorization.
+**Limitation:** merely “enabling logging” does not prove events are actually emitted, shipped, stored, and queryable. Logging also does not replace authorization.
 
-### 7.3. Đánh giá và phê duyệt ngoại lệ
+### 7.3. Exception Review and Approval
 
 **Statement `CTRL-EXC-06`:**
 
-> Mọi trường hợp tạm không đáp ứng security standard được phép có ngoại lệ phải có hồ sơ chỉ rõ điều khoản, tài sản, risk assessment, biện pháp bù trừ và hạn hiệu lực; người có thẩm quyền phải phê duyệt trước khi áp dụng, đồng thời điều kiện ngoại lệ phải được theo dõi và xác minh lại khi thay đổi phạm vi hoặc hết hạn.
+> Any temporary non-compliance with a security standard eligible for an exception must have a record specifying the clause, asset, risk assessment, compensating measures, and expiration date; authorized roles must approve prior to application, and exception conditions must be monitored and re-verified upon scope changes or expiration.
 
-**Test:** kiểm tra ngoại lệ đúng/sai ID, tài sản, version, người duyệt và thời hạn; đối chiếu bằng chứng bù trừ với trạng thái runtime.
+**Test:** check exceptions with valid/invalid IDs, assets, versions, approvers, and expirations; reconcile compensating control evidence against runtime state.
 
-**Evidence:** exception register, risk owner decision, reviewer record, policy revision, test gate và trạng thái khắc phục.
+**Evidence:** exception register, risk owner decision, reviewer records, policy revision, test gates, and remediation status.
 
-**Giới hạn:** phê duyệt đúng thủ tục là bằng chứng về **quyết định**, không tự chứng minh điểm yếu đã được sửa hoặc control thay thế có hiệu lực.
+**Limitation:** following approval procedures is evidence of the **decision**, and does not by itself prove the weakness is fixed or compensating controls are effective.
 
-## 8. Ánh xạ framework, tránh trùng lặp và giữ khả năng truy vết
+## 8. Mapping Frameworks, Avoiding Duplication, and Preserving Traceability
 
-Tổ chức có thể tham chiếu những control frameworks như **ISO/IEC 27001 và ISO/IEC 27002**, **NIST SP 800-53** hoặc **CIS Controls**, tùy mục tiêu và phạm vi. Các bộ này không có cùng cấu trúc, mục tiêu hay yêu cầu đánh giá. Tài liệu học này dùng **control IDs tự đặt để minh họa**, không gán mã điều khoản cụ thể của một chuẩn bên ngoài.
+Organizations may reference control frameworks such as **ISO/IEC 27001 and ISO/IEC 27002**, **NIST SP 800-53**, or **CIS Controls**, depending on goals and scope. These sets do not share the same structure, objectives, or assessment requirements. This learning material uses **self-defined illustrative control IDs**, without asserting clause codes from an external standard.
 
-Mục tiêu của mapping là quản trị **nhiều-to-nhiều**:
+The purpose of mapping is managing **many-to-many** links:
 
-- **Một rủi ro** có thể cần nhiều statements (authorization, logging, recovery).
-- **Một statement** có thể hỗ trợ nhiều mục tiêu và nhiều yêu cầu chính sách.
-- **Một control triển khai** có thể đáp ứng một phần của nhiều statements.
-- **Một loại evidence** có thể hỗ trợ nhiều statements, nhưng phải đúng phạm vi và tiêu chí từng statement.
+- **One risk** may require multiple statements (authorization, logging, recovery).
+- **One statement** may support multiple objectives and multiple policy requirements.
+- **One implemented control** may partially satisfy multiple statements.
+- **One piece of evidence** may support multiple statements, provided it matches each statement's exact scope and criteria.
 
-### 8.1. Bảng mapping minh họa
+### 8.1. Illustrative Mapping Table
 
-| Risk/scenario | Internal control statement | Implementation | Verification | Trạng thái |
-| --- | --- | --- | --- | --- |
-| `R-AUTHZ-01`: đọc tiến độ trái quyền | `CTRL-AUTHZ-01` | Service-level object authorization. | Test chủ sở hữu/không sở hữu, review API. | Chờ bằng chứng build mới. |
-| `R-PRIV-02`: dữ liệu cá nhân trong audit logs | `CTRL-LOG-03` | Audit event allowlist và log sink. | Kiểm tra payload/retention/quyền log. | Cần xác minh runtime. |
-| `R-IAM-03`: quyền production quá rộng | `CTRL-IAM-02` | IAM approval + access review. | Population, approval/revoke và đối soát. | Có finding chưa đóng. |
-| `R-GOV-04`: ngoại lệ mất kiểm soát | `CTRL-EXC-06` | Exception workflow có expiry. | Audit hồ sơ/gate/revocation. | Đang đánh giá. |
+| Risk / Scenario | Internal Control Statement | Implementation | Verification | Status |
+|---|---|---|---|---|
+| `R-AUTHZ-01`: unauthorized progress read | `CTRL-AUTHZ-01` | Service-level object authorization. | Owner/non-owner tests, API review. | Pending new build evidence. |
+| `R-PRIV-02`: personal data in audit logs | `CTRL-LOG-03` | Audit event allowlist and log sink. | Inspect payload/retention/log access. | Requires runtime verification. |
+| `R-IAM-03`: overly broad production access | `CTRL-IAM-02` | IAM approvals + access reviews. | Population, approvals/revokes, and reconciliation. | Open finding present. |
+| `R-GOV-04`: uncontrolled exceptions | `CTRL-EXC-06` | Exception workflow with expiry. | Audit records/gates/revocation. | Under assessment. |
 
-Không tự chuyển các nhãn trạng thái minh họa thành `PASS` nếu chưa thực thi kiểm tra. Bảng cần liên kết đến **version của framework mapping và control statement** để có thể trả lời vì sao một chứng cứ từng đủ nhưng hiện đã mất hiệu lực.
+Never flip illustrative status labels to `PASS` without executing verification. Tables must link to the **version of the framework mapping and control statement** so you can explain why previously sufficient evidence has expired.
 
-### 8.2. Nguyên tắc mapping chất lượng
+### 8.2. Principles for Quality Mapping
 
-1. **Không tương đương hóa bằng tên:** hai control cùng chứa từ “access control” chưa chắc có cùng điều kiện, scope hoặc mục tiêu.
-2. **Map từng điều kiện:** nếu chuẩn A yêu cầu review quyền theo định kỳ còn statement nội bộ chỉ kiểm lúc cấp mới, mapping chỉ có thể là **một phần**.
-3. **Giữ provenance:** nguồn yêu cầu, phiên bản, thời gian và cách diễn giải mapping.
-4. **Tách requirement và evidence:** một artifact không được tái sử dụng như bằng chứng cho điều nó không chứng minh.
-5. **Phân công người chịu trách nhiệm:** nếu một control được dùng cho nhiều nghĩa vụ, cần rõ ai sở hữu triển khai và ai xác minh theo từng phạm vi.
-6. **Đánh giá lại khi thay đổi:** cập nhật framework, kiến trúc, nhà cung cấp, môi trường hoặc rủi ro có thể làm mapping cũ không còn hợp lệ.
+1. **Do not equate by name:** two controls containing “access control” may differ in conditions, scope, or objectives.
+2. **Map condition by condition:** if standard A requires periodic access reviews while the internal statement checks only at grant time, the mapping can only be **partial**.
+3. **Preserve provenance:** requirement source, version, timestamp, and mapping interpretation.
+4. **Separate requirements from evidence:** an artifact must not be reused as evidence for something it does not prove.
+5. **Assign accountability:** when one control serves multiple obligations, clarify who owns implementation and who verifies per scope.
+6. **Re-evaluate upon change:** updates to frameworks, architecture, vendors, environments, or risks can invalidate older mappings.
 
-## 9. Claim – Argument – Evidence ở cấp control statement
+## 9. Claim – Argument – Evidence at the Control Statement Level
 
-**Claim – Argument – Evidence (CAE)** là cấu trúc giúp giải thích **điều gì được khẳng định, tại sao và chứng minh bằng gì**. Control statement là điểm tham chiếu để lựa chọn claim và điều kiện chấp nhận.
+**Claim – Argument – Evidence (CAE)** structures **what is claimed, why, and what proves it**. The control statement is the anchor for selecting claims and acceptance conditions.
 
-### 9.1. Ví dụ CAE
+### 9.1. CAE Example
 
-**Control statement:** `CTRL-AUTHZ-01` – kiểm quyền theo từng học viên ở server.
+**Control statement:** `CTRL-AUTHZ-01` – verify permissions per learner on the server.
 
-**Claim:** “Trên bản `release-R` trong phạm vi API đọc tiến độ đã kiểm kê, những chủ thể không có quyền đối với học viên được yêu cầu không được nhận dữ liệu.”
+**Claim:** “On `release-R` within the inventoried progress-reading API scope, subjects lacking permissions for the requested learner do not receive data.”
 
 **Argument:**
 
-1. Danh mục API và luồng đọc/xuất dữ liệu trong phạm vi đã được xác định.
-2. Mọi đường đọc trong phạm vi đều gọi enforcement point dùng quan hệ quyền tin cậy của server.
-3. Các test tích cực/tiêu cực sử dụng identity và fixture khác nhau chứng minh hành vi được phép/từ chối.
-4. Review code và post-deploy checks liên kết kết quả với bản build/config thực đang chạy.
-5. Findings, exceptions và những trường hợp chưa thử được hiển thị độc lập trong đánh giá.
+1. The API inventory and in-scope read/export flows are defined.
+2. All in-scope read paths invoke an enforcement point backed by server-trusted authorization relations.
+3. Positive/negative tests using distinct identities and fixtures demonstrate allowed/denied behavior.
+4. Code reviews and post-deploy checks tie results to the actual running build/configuration.
+5. Findings, exceptions, and untested cases are surfaced independently in the assessment.
 
-**Evidence:** API inventory, data-flow/threat model, code review, integration security test report, commit/build ID, runtime revision, kết quả kiểm tra ngoài ứng dụng nếu liên quan, finding tracker.
+**Evidence:** API inventory, data-flow/threat model, code reviews, integration security test reports, commit/build IDs, runtime revision, external application checks if relevant, finding tracker.
 
-**Giới hạn:** một test thành công trên staging không chứng minh mọi endpoint chưa kiểm kê đều được bảo vệ hoặc cấu hình production giống staging. Claim chỉ đúng trong phạm vi và thời điểm được chứng minh.
+**Limitation:** a successful test on staging does not prove uninventoried endpoints are protected or production config matches staging. Claims hold only within the proven scope and point in time.
 
-### 9.2. Hình dung bằng sơ đồ
+### 9.2. Diagrammatic View
 
 ```mermaid
 flowchart LR
@@ -395,41 +395,41 @@ flowchart LR
     O --> S["Statement CTRL-AUTHZ-01"]
     S --> I["Application control + owner"]
     I --> T["Test/review/runtime checks"]
-    T --> E["Evidence theo build/môi trường"]
-    E --> C{"Claim đủ cơ sở?"}
-    C -->|Có| P["PASS trong phạm vi"]
-    C -->|Fail/thiếu| F["Finding hoặc thiếu bằng chứng"]
+    T --> E["Evidence per build/environment"]
+    E --> C{"Claim well-founded?"}
+    C -->|Yes| P["PASS within scope"]
+    C -->|Fail/missing| F["Finding or missing evidence"]
     F --> A["Remediation / risk decision"]
     A --> T
 ```
 
-Đường đi này phải tồn tại dưới dạng **liên kết thật** trong hồ sơ: ID rủi ro, control, tests, artifact và kết quả đánh giá; không chỉ là một sơ đồ trình bày.
+This chain must exist as **real links** in records—IDs of risks, controls, tests, artifacts, and assessment outcomes—not just a presentation diagram.
 
-## 10. Design effectiveness và operating effectiveness
+## 10. Design Effectiveness and Operating Effectiveness
 
-Hai lớp đánh giá thường bị nhầm lẫn:
+Two frequently confused assessment layers:
 
-| Góc nhìn | Câu hỏi | Ví dụ chứng cứ | Giới hạn |
-| --- | --- | --- | --- |
-| **Thiết kế (design effectiveness)** | Nếu hoạt động như thiết kế, control có thể giảm đúng rủi ro không? | Threat model, policy logic, architecture review. | Thiết kế hợp lý không chứng minh code/config đúng. |
-| **Triển khai (implementation)** | Biện pháp đã thực sự được đặt đúng nơi, đủ phạm vi chưa? | Code review, IaC/config, role mapping, change record. | Source code/config có thể khác trạng thái chạy thật. |
-| **Vận hành (operating effectiveness)** | Control có vận hành đúng, đúng lúc và ổn định trong kỳ/môi trường được xét không? | Behavioral tests, runtime snapshots, log end-to-end, audit sample. | Kết quả giới hạn theo thời điểm, mẫu và điều kiện kiểm tra. |
+| Perspective | Question | Evidence Examples | Limitations |
+|---|---|---|---|
+| **Design effectiveness** | If operating as designed, can the control mitigate the right risk? | Threat model, policy logic, architecture review. | Sound design does not prove code/config is right. |
+| **Implementation** | Is the measure actually placed in the right spots with sufficient scope? | Code review, IaC/config, role mapping, change records. | Source code/config may differ from live runtime state. |
+| **Operating effectiveness** | Did the control operate properly, on time, and consistently during the assessed period/environment? | Behavioral tests, runtime snapshots, end-to-end logs, audit samples. | Results are bounded by timestamp, sample, and test conditions. |
 
-Ví dụ, phát biểu “tất cả quyền production được review định kỳ” có thể có thiết kế tốt và quy trình đủ bước, nhưng báo cáo IAM thực tế thiếu service accounts. Người quản lý ký tên đầy đủ trên một tập không đầy đủ thì **chưa chứng minh** hoạt động kiểm soát đạt toàn bộ scope.
+For instance, the statement “all production permissions are reviewed periodically” may have good design and full procedural steps, yet the actual IAM report omits service accounts. A manager signing off on an incomplete set **does not prove** the control passes across the whole scope.
 
-### 10.1. Dấu hiệu assurance yếu
+### 10.1. Signs of Weak Assurance
 
-- Chỉ có một checklist “Control implemented = Yes”, không có dữ liệu thực thi.
-- Statement và test không cùng scope: statement yêu cầu **mọi API export**, nhưng test chỉ kiểm một endpoint.
-- Không ghi build/version, môi trường hoặc nguồn quyền; khó tái hiện kết quả.
-- Test “403” không có đối chứng “200”, chưa biết từ chối do control nào.
-- Kết quả CI của tháng trước vẫn hiển thị `PASS` sau khi thay authentication hoặc ingress.
-- Finding được đóng do có commit sửa nhưng chưa có re-test trên bản triển khai.
-- Một ngoại lệ hợp lệ bị gộp thành “control đã đạt”, làm sai báo cáo rủi ro còn lại.
+- Only a checklist “Control implemented = Yes,” lacking execution data.
+- Statement and tests mismatch in scope: statement requires **all export APIs**, while tests check only one endpoint.
+- Missing build/version, environment, or permission source; hard to reproduce results.
+- A “403” test with no “200” positive baseline, leaving unclear which control caused denial.
+- Last month's CI results still showing `PASS` after authentication or ingress changed.
+- Findings closed on a fix commit without retesting the deployed release.
+- A valid exception rolled into “control passing,” skewing residual risk reporting.
 
-## 11. Mẫu control statement có thể quản lý như dữ liệu
+## 11. Control Statement Template Manageable as Data
 
-Một tổ chức có thể lưu catalog theo YAML/JSON/database để quản lý phiên bản, owners, mapping, phép kiểm và trạng thái assurance. Ví dụ **không phải định dạng chuẩn**:
+An organization can store its catalog in YAML/JSON/database to manage versions, owners, mappings, checks, and assurance states. Example (**not a standard format**):
 
 ```yaml
 control_id: "CTRL-AUTHZ-01"
@@ -478,129 +478,129 @@ open_findings:
 exception_refs: []
 ```
 
-Đây là **mẫu để hình dung quan hệ dữ liệu**, không phải kết quả đánh giá thực tế và không tự tương thích với một công cụ nào. Đừng ghi `PASS` chỉ vì các trường có giá trị văn bản; evidence phải trỏ tới **artifact tồn tại**, đúng scope, có nguồn gốc, timestamp, phiên bản và người xác minh thích hợp.
+This is a **template to visualize data relationships**, not an actual assessment result or automatically compatible with any tool. Do not mark `PASS` just because fields contain text; evidence must point to **existing artifacts**, properly scoped, with provenance, timestamps, versions, and qualified verifiers.
 
-### 11.1. Quản lý phiên bản và tính bất biến của kết luận
+### 11.1. Versioning and Conclusion Immutability
 
-Khi thay statement, scope hoặc acceptance criteria, phải có version hoặc lịch sử thay đổi và đánh giá tác động tới:
+When changing a statement, scope, or acceptance criteria, maintain versions or changelogs and evaluate impact on:
 
-- Bằng chứng của bản phát hành trước có còn hỗ trợ statement mới không?
-- Test cases, manual controls và runbook nào cần cập nhật?
-- Các findings và ngoại lệ có liên kết tới phiên bản đã hết hiệu lực không?
-- Báo cáo audit có được so sánh giữa các kỳ trên cùng định nghĩa không?
-- Ai phê duyệt thay đổi của catalog, và khi nào hiệu lực bắt đầu?
+- Does prior release evidence still support the updated statement?
+- Which test cases, manual controls, and runbooks need updates?
+- Do open findings and exceptions link to an obsolete version?
+- Are audit reports comparable across periods under the same definition?
+- Who approves catalog updates, and when do they take effect?
 
-Không nên **sửa âm thầm** một statement từ “mọi API” thành “một số API” để làm KPI xanh. Nếu phạm vi cần thay đổi vì lý do hợp lệ, phải quản lý quyết định, thời điểm và lý do.
+Do not **silently edit** a statement from “all APIs” to “some APIs” to turn KPIs green. If scope must narrow for valid reasons, govern the decision, effective date, and rationale.
 
-## 12. Chuyển control statement thành công việc và trách nhiệm
+## 12. Turning Control Statements Into Tasks and Responsibilities
 
-Một statement muốn được thực hiện cần rõ người sở hữu và tuyến trách nhiệm. Ví dụ với `CTRL-AUTHZ-01`:
+A statement needs clear owners and lines of accountability to be executed. Example for `CTRL-AUTHZ-01`:
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Risk owner** | Quyết định xử lý residual risk thuộc thẩm quyền theo appetite/limits. |
-| **Service owner** | Chịu trách nhiệm control được triển khai ở dịch vụ và kế hoạch khắc phục có nguồn lực. |
-| **Security architect/control designer** | Xác định mục tiêu, scope, threat, tiêu chí kiểm chứng; review logic thiết kế. |
-| **Backend developer** | Thực thi authorization ở server, cập nhật tests và sửa finding liên quan. |
-| **Operator/platform** | Triển khai đúng build/config, giám sát drift, cung cấp evidence vận hành. |
-| **Assurance reviewer** | Đánh giá chất lượng evidence và kết luận phạm vi đạt/chưa đạt. |
-| **Auditor độc lập (nếu có)** | Đánh giá thiết kế/quy trình/bằng chứng theo phạm vi audit; báo cáo findings. |
+| Role | Responsibility |
+|---|---|
+| **Risk owner** | Decides residual risk treatment within authority per appetite/limits. |
+| **Service owner** | Accountable that the control is implemented in the service and remediation is resourced. |
+| **Security architect/control designer** | Defines objectives, scope, threats, verification criteria; reviews design logic. |
+| **Backend developer** | Implements server-side authorization, updates tests, and fixes related findings. |
+| **Operator/platform** | Deploys right build/config, monitors drift, provides operational evidence. |
+| **Assurance reviewer** | Assesses evidence quality and concludes in-scope pass/fail status. |
+| **Independent auditor (if any)** | Evaluates design/procedures/evidence per audit scope; reports findings. |
 
-**RACI** có thể phân định `Responsible`, `Accountable`, `Consulted`, `Informed` cho từng bước; không nên chỉ gán “Security team” làm owner của tất cả controls. Quyền **thiết kế**, **thực thi**, **chấp nhận rủi ro** và **đánh giá độc lập** không mặc nhiên thuộc cùng một người.
+**RACI** can distinguish `Responsible`, `Accountable`, `Consulted`, `Informed` per step; do not assign only “Security team” as owner of all controls. The authority to **design**, **execute**, **accept risk**, and **independently assess** should not default to the same person.
 
-### 12.1. Quy trình xử lý khi không đạt
+### 12.1. Handling Failures
 
-1. Tạo finding có control ID, test/evidence, build/môi trường, ảnh hưởng và các giả định.
-2. Triage severity dựa trên threat và hậu quả, không chỉ tên scanner.
-3. Giao chủ xử lý và hạn theo risk limit; chuyển cấp khi rủi ro vượt ngưỡng.
-4. Sửa control hoặc đưa ra biện pháp giảm thiểu phù hợp; nếu xin ngoại lệ, cần quyết định đúng thẩm quyền với phạm vi và hạn.
-5. Kiểm chứng lại bằng cùng attack path và các biến thể cần thiết.
-6. Reviewer xác nhận bằng chứng trước khi đóng; cập nhật residual risk, claim và mapping.
-7. Đưa bài học vào tests, runbook, catalog hoặc guardrail để giảm tái diễn.
+1. Log a finding with control ID, test/evidence, build/environment, impact, and assumptions.
+2. Triage severity by threat and consequence, not solely scanner labels.
+3. Assign action owner and deadline per risk limits; escalate when exceeding thresholds.
+4. Fix the control or apply suitable mitigations; if requesting an exception, secure authorized decision with scope and expiry.
+5. Re-verify using the same attack path and needed variants.
+6. Reviewer confirms evidence before closure; update residual risk, claims, and mappings.
+7. Feed lessons into tests, runbooks, catalogs, or guardrails to reduce recurrence.
 
-Không nên dùng `Risk Accepted` như trạng thái đồng nghĩa `Remediated`; quyết định giữ rủi ro phải được theo dõi riêng.
+Never treat `Risk Accepted` as equivalent to `Remediated`; risk-retention decisions must be tracked separately.
 
-## 13. Continuous assurance ở cấp control statement
+## 13. Continuous Assurance at the Control Statement Level
 
-Một control statement không nên chỉ được xem trong đợt audit cuối năm. Cần giữ **bằng chứng hiệu lực** theo thay đổi và theo thời gian:
+A control statement should not be inspected only during year-end audits. Maintain **effectiveness evidence** across changes and time:
 
-| Sự kiện | Vì sao phải đánh giá lại? | Bằng chứng hoặc hành động |
-| --- | --- | --- |
-| Thêm endpoint hoặc luồng export | Tăng diện truy cập dữ liệu ngoài API cũ. | Cập nhật scope, threat model, test rights, claim. |
-| Thay role/SSO/JWT issuer | Nguồn và cách diễn giải quyền có thể thay đổi. | Test identity, token claims, authorization. |
-| Đổi ingress hoặc cloud IAM | Runtime exposure, quyền service có thể khác. | IaC/runtime review, test đường mạng, quyền thực tế. |
-| Nâng Spring Boot/Security | Filter chain, route hoặc cấu hình có thể có tác động. | Regression tests, config comparison, post-deploy verification. |
-| Có finding audit hoặc incident | Lộ điểm yếu của control hoặc giả định. | Triage, root cause, remediation và re-test. |
-| Evidence cũ hết hạn hoặc mất nguồn | Không còn đủ cơ sở cho kết luận gần hiện tại. | Thu thập mới; báo trạng thái chưa đủ evidence nếu cần. |
-| Control owner hoặc chuẩn thay đổi | Trách nhiệm và acceptance criteria có thể khác. | Review catalog, version mapping, quyết định mới. |
+| Event | Why Reassess? | Evidence or Action |
+|---|---|---|
+| Adding endpoints or export flows | Expands data access surface beyond legacy APIs. | Update scope, threat model, permission tests, claims. |
+| Changing roles/SSO/JWT issuer | Source and interpretation of permissions may shift. | Test identities, token claims, authorization. |
+| Changing ingress or cloud IAM | Runtime exposure and service privileges may differ. | IaC/runtime review, network path tests, actual permissions. |
+| Upgrading Spring Boot/Security | Filter chain, routing, or defaults may be impacted. | Regression tests, config comparison, post-deploy verification. |
+| Audit finding or incident | Exposes control flaw or flawed assumption. | Triage, root cause, remediation, and retest. |
+| Old evidence expires or loses source | No longer supports near-current conclusions. | Recollect; report insufficient evidence if needed. |
+| Control owner or standard changes | Accountability and acceptance criteria may shift. | Catalog review, version mapping, new decision. |
 
-### 13.1. Những chỉ số hữu ích
+### 13.1. Useful Metrics
 
-| Chỉ số | Câu hỏi trả lời được | Lưu ý |
-| --- | --- | --- |
-| Tỷ lệ statements trọng yếu có owner và scope rõ | Có ai chịu trách nhiệm cho từng control cần thiết? | Đủ metadata chưa chứng minh hiệu lực. |
-| Tỷ lệ statements có verification mapping | Có phương pháp kiểm tra được kết luận không? | Một test mapping hình thức có thể chưa đủ phạm vi. |
-| Tỷ lệ statements có evidence còn hiệu lực | Mức độ assurance hiện tại tới đâu? | Phải xét nguồn, scope và chất lượng, không chỉ file tồn tại. |
-| Số control failures và findings quá hạn | Rủi ro nào còn ngoài giới hạn? | Đánh giá theo severity/ngữ cảnh, không chỉ số tuyệt đối. |
-| Số statements ở `INSUFFICIENT_EVIDENCE` | Khoảng trống chứng minh đang ở đâu? | Không coi trạng thái này là pass. |
-| Tỷ lệ ngoại lệ gần hết hạn/đã quá hạn | Sai khác tạm có được quản trị thực sự? | Ngoại lệ hợp lệ vẫn là một loại residual risk. |
-| Tỷ lệ changes trigger re-verification | Bằng chứng có được làm mới khi kiến trúc đổi? | Trigger thiếu có thể làm KPI đẹp giả. |
+| Metric | Question Answered | Caution |
+|---|---|---|
+| Share of critical statements with clear owner and scope | Is someone accountable for each necessary control? | Complete metadata does not prove effectiveness. |
+| Share of statements with verification mapping | Is there a method to test the conclusion? | A superficial test mapping may lack scope. |
+| Share of statements with current valid evidence | Where does current assurance stand? | Check provenance, scope, and quality, not mere file presence. |
+| Open control failures and overdue findings | Which risks exceed limits? | Judge by severity/context, not raw count alone. |
+| Count of statements in `INSUFFICIENT_EVIDENCE` | Where are the proof gaps? | Never treat this status as pass. |
+| Share of exceptions nearing/past expiration | Are temporary deviations truly governed? | Valid exceptions remain a type of residual risk. |
+| Rate of changes triggering re-verification | Is evidence refreshed when architecture evolves? | Missing triggers create falsely green KPIs. |
 
-Một dashboard assurance hữu ích liên kết **mỗi control statement** tới requirement, risk, asset, evidence hiện hành, finding và owner; người xem có thể hiểu **vì sao trạng thái được đánh giá là đạt hoặc chưa đạt**.
+A useful assurance dashboard links **each control statement** to requirements, risks, assets, current evidence, findings, and owners; viewers can understand **why a status is rated passing or failing**.
 
-## 14. Bài tập tình huống: viết và kiểm chứng control statements
+## 14. Case Exercise: Writing and Verifying Control Statements
 
-### Bối cảnh
+### Context
 
-Nền tảng học tập Java/Spring Boot chuẩn bị phát hành ba thay đổi:
+A Java/Spring Boot learning platform prepares to release three changes:
 
-1. Thêm `POST /api/courses/{courseId}/grades/exports` để giáo viên xuất điểm của cả lớp vào object storage.
-2. Chuyển xác thực API sang JWT từ IdP mới; một số token cũ tiếp tục có hiệu lực trong giai đoạn chuyển đổi.
-3. Thay cấu hình logging: ứng dụng vẫn ghi event cục bộ nhưng kênh chuyển audit log lên hệ thống tập trung đôi khi thất bại.
+1. Add `POST /api/courses/{courseId}/grades/exports` so teachers export class grades into object storage.
+2. Migrate API authentication to JWTs from a new IdP; some legacy tokens remain valid during transition.
+3. Change logging configuration: the app still logs events locally, yet the forwarder shipping audit logs to the central system occasionally fails.
 
-Tổ chức mới viết ba control statements:
+The organization drafted three control statements:
 
-- **S1:** “API phải an toàn.”
-- **S2:** “Thường xuyên review quyền.”
-- **S3:** “Luôn ghi log đầy đủ.”
+- **S1:** “APIs must be secure.”
+- **S2:** “Review permissions regularly.”
+- **S3:** “Always log thoroughly.”
 
-Nhóm phát triển thông báo CI xanh, reviewer đã ký checklist và muốn khẳng định tất cả ba control đều `PASS`.
+The dev team reports CI is green, reviewers signed the checklist, and they want to assert all three controls are `PASS`.
 
-### 14.1. Yêu cầu thực hành
+### 14.1. Practice Tasks
 
-1. Chỉ ra **ít nhất ba điểm mơ hồ** của mỗi statement S1–S3: phạm vi, hành động, điều kiện, dữ liệu, vai trò hoặc bằng chứng.
-2. Viết lại thành **ba control statements có ID, scope, owner, trigger và acceptance criteria**: (a) phân quyền tạo/tải export, (b) xác minh token và quyền khi đổi IdP, (c) audit log end-to-end.
-3. Với chức năng export, nêu các **đường tấn công** khi thay `courseId` hoặc `exportId`. Tại sao một test role `TEACHER` thành công chưa chứng minh object-level authorization?
-4. Viết **claim, argument và ít nhất bốn evidence** cho statement phân quyền; tách bằng chứng code, test, IAM/storage và runtime.
-5. Với thay IdP, đề xuất test token sai issuer, sai audience, hết hạn và role/permission không hợp lệ; xác định những giả định cần kiểm tra khi token cũ còn hiệu lực.
-6. Với logging, thiết kế test tạo một sự kiện thay quyền giả định, theo dõi từ ứng dụng tới log sink, kiểm tra quyền và bảo mật nội dung.
-7. Chọn `PASS`, `FAIL` hoặc `INSUFFICIENT_EVIDENCE` cho từng control **dựa trên dữ kiện hiện có**; nêu bằng chứng cần bổ sung để thay đổi kết luận.
-8. Đề xuất cách hiển thị một ngoại lệ đã được phê duyệt trong dashboard mà **không làm sai** tỷ lệ controls thực sự đã đạt.
+1. Point out **at least three ambiguities** in each statement S1–S3: scope, action, conditions, data, roles, or evidence.
+2. Rewrite them into **three control statements with ID, scope, owner, trigger, and acceptance criteria**: (a) export creation/download authorization, (b) token and permission verification during IdP transition, (c) end-to-end audit logging.
+3. For the export feature, identify **attack paths** when altering `courseId` or `exportId`. Why does a passing `TEACHER` role test fail to prove object-level authorization?
+4. Write a **claim, argument, and at least four pieces of evidence** for the authorization statement; separate code, test, IAM/storage, and runtime evidence.
+5. For the IdP switch, propose tests for wrong issuer, wrong audience, expired tokens, and invalid roles/permissions; identify assumptions to verify while legacy tokens remain valid.
+6. For logging, design a test creating a simulated privilege-change event, tracing it from application to log sink, and checking permissions and content confidentiality.
+7. Select `PASS`, `FAIL`, or `INSUFFICIENT_EVIDENCE` for each control **based on the given facts**; list evidence needed to change the conclusion.
+8. Propose how to display an approved exception on a dashboard without **distorting** the percentage of truly passing controls.
 
-### 14.2. Gợi ý tự đối chiếu
+### 14.2. Self-Check Hints
 
-- S1 cần chia rõ **quyền tạo job** và **quyền tải tệp**; cả hai phải xét lớp học hoặc quyền theo tài nguyên, không chỉ role chung.
-- S2 phải ghi ai review, đối tượng quyền nào, trước/sau sự kiện gì và bằng chứng xác nhận quyết định, đặc biệt khi đổi IdP.
-- S3 phải xác định event quan trọng, đường chuyển, nơi lưu, khả năng truy vấn và điều kiện không ghi dữ liệu bí mật.
-- **CI xanh** chỉ chứng minh những test đã thực chạy trong môi trường và phạm vi tương ứng. Checklist có chữ ký không chứng minh runtime và nguồn log có hoạt động đầy đủ.
-- Khi chưa có evidence hợp lệ, chọn **`INSUFFICIENT_EVIDENCE`**. Nếu phép kiểm đã xác nhận audit log không tới nơi nhận theo requirement, trạng thái tương ứng là **`FAIL`**, phải tạo finding và xử lý.
-- Một exception hợp lệ được gắn riêng với **risk owner, scope, expiry và compensating controls**, không thay thế kết luận về hiệu lực control.
+- S1 must distinguish **permission to create a job** from **permission to download the file**; both must check class or resource ownership, not just a generic role.
+- S2 must record who reviews, which permission targets, before/after which events, and confirmation evidence, especially during an IdP migration.
+- S3 must specify critical events, transport path, storage location, queryability, and rules against logging secrets.
+- **Green CI** proves only that executed tests passed in that test environment and scope. A signed checklist does not prove runtime behavior or log pipelines work completely.
+- When valid evidence is absent, select **`INSUFFICIENT_EVIDENCE`**. Where checks already confirmed audit logs fail to reach the required destination, the status is **`FAIL`**, requiring a finding and remediation.
+- A valid exception is tracked separately with **risk owner, scope, expiry, and compensating controls**, not replacing the conclusion on control effectiveness.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| “Có danh sách controls là đạt framework.” | Danh sách chỉ mô tả mong đợi; phải chứng minh design, implementation và operating effectiveness. |
-| “Statement là tên công cụ.” | Statement nên xác định mục tiêu và hành vi kiểm soát; công cụ là một cách triển khai cụ thể. |
-| “Một test pass có thể chứng minh toàn bộ statement.” | Cần xem scope, các đường vào, dữ liệu, điều kiện và môi trường được kiểm tra. |
-| “Càng nhiều statements càng bảo mật.” | Trùng lặp, mơ hồ hoặc không ai sở hữu có thể làm giảm khả năng quản trị. |
-| “Một control có đúng một risk.” | Risk và controls thường quan hệ nhiều-to-nhiều; phải quản lý mapping và điều kiện cụ thể. |
-| “Thiếu bằng chứng có nghĩa đã phát sinh incident.” | Thiếu bằng chứng làm giảm độ tin cậy kết luận, không tự xác nhận một sự cố. |
-| “Có phê duyệt ngoại lệ thì control trở thành PASS.” | Ngoại lệ là quyết định rủi ro riêng; finding và control status phải giữ minh bạch. |
-| “Đã sửa code là finding đóng được.” | Cần triển khai, kiểm tra đúng đường tấn công và re-test trên phiên bản liên quan. |
-| “Statement không cần cập nhật khi hệ thống thay đổi.” | Scope, risk, trust boundary và evidence có thể mất hiệu lực; phải quản lý version và reassessment. |
-| “Map hai frameworks theo tên điều khoản là đủ.” | Cần kiểm tra từng yêu cầu, scope và bằng chứng; mapping có thể chỉ đáp ứng một phần. |
+| Misconception | Accurate Understanding |
+|---|---|
+| “Having a list of controls satisfies the framework.” | A list only states expectations; you must prove design, implementation, and operating effectiveness. |
+| “A statement is a tool name.” | Statements should define control objectives and behaviors; tools are specific implementations. |
+| “One passing test proves the entire statement.” | Examine scope, entry points, data, conditions, and environment tested. |
+| “More statements mean more security.” | Overlap, ambiguity, or unowned statements weaken governance. |
+| “One control maps to exactly one risk.” | Risks and controls typically relate many-to-many; govern specific mappings and conditions. |
+| “Missing evidence means an incident occurred.” | Missing evidence lowers confidence in conclusions; it does not confirm an incident. |
+| “An approved exception turns the control into PASS.” | An exception is a separate risk decision; findings and control status must remain transparent. |
+| “Code is fixed, so the finding can close.” | Requires deployment, checking the exact attack path, and retesting on the relevant version. |
+| “Statements do not need updates when systems change.” | Scope, risk, trust boundaries, and evidence can expire; manage versions and reassessments. |
+| “Mapping two frameworks by clause title is enough.” | Must verify individual requirements, scope, and evidence; mappings may only be partial. |
 
-## Tổng kết
+## Summary
 
-**Control statement** chuyển một **mục tiêu kiểm soát** thành yêu cầu có thể giao việc, triển khai và kiểm chứng trong **control framework**. Một statement tốt nêu rõ **đối tượng, trạng thái/hành động bắt buộc, phạm vi, điều kiện kích hoạt, chủ trách nhiệm và tiêu chí đạt**. Trong security assurance, kết luận đáng tin phải nối được **risk → control statement → implementation → test/audit → evidence theo bản build và môi trường → finding/remediation → residual risk và tái đánh giá**. Điều quan trọng không chỉ là viết một phát biểu đúng, mà còn chứng minh biện pháp mà phát biểu mô tả **thực sự hoạt động trong phạm vi đã công bố**.
+A **control statement** turns a **control objective** into an assignable, implementable, and verifiable requirement inside a **control framework**. A good statement clearly defines **targets, mandatory states/actions, scope, triggers, accountable owners, and passing criteria**. In security assurance, credible conclusions must connect **risk → control statement → implementation → test/audit → build- and environment-linked evidence → finding/remediation → residual risk and reassessment**. What matters is not merely writing an accurate statement, but proving that the measure it describes **genuinely operates within the declared scope**.

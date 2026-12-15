@@ -1,209 +1,209 @@
-# Đã vault credential
+# Credentials Vaulted
 
-## 1. Ý nghĩa của mục kiểm tra
+## 1. Meaning of the Check
 
-Trong checklist đưa hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) vào production, “đã vault credential” có nghĩa là các credential đặc quyền trong phạm vi đã được đưa vào cơ chế quản lý bí mật có kiểm soát, được xác minh với hệ đích và có quy trình sử dụng, luân chuyển, thu hồi rõ ràng.
+In the production checklist for Privileged Access Management (PAM), "credentials vaulted" means that in-scope privileged credentials have been brought under a controlled secret management mechanism, verified against target systems, and given clear usage, rotation, and revocation workflows.
 
-Credential có thể là mật khẩu tài khoản quản trị, mật khẩu tài khoản dịch vụ, private key SSH, khóa API hoặc thông tin xác thực dùng bởi tác vụ tự động. Tùy thiết kế, vault lưu credential tồn tại lâu dài, cấp credential động có thời hạn, hoặc quản lý tham chiếu đến một dịch vụ bí mật chuyên biệt. Không nên ép mọi loại credential vào cùng một cách lưu và cùng một chính sách rotation.
+Credentials may be admin account passwords, service account passwords, SSH private keys, API keys, or authentication material used by automated tasks. Depending on design, a vault stores long-lived credentials, issues time-bound dynamic credentials, or manages references to a specialized secret service. Not every credential type should be forced into the same storage model and rotation policy.
 
-Việc tạo một object trong vault chỉ chứng minh rằng có một bản ghi. Để nghiệm thu production, cần trả lời được những câu hỏi cụ thể:
+Creating an object in the vault only proves a record exists. For production acceptance, specific questions must be answered:
 
-- Credential thuộc tài khoản nào, trên hệ thống và môi trường nào?
-- Giá trị được quản lý có xác thực được với đúng hệ đích không?
-- Ai hoặc workload nào được phép sử dụng; quyền đó có cần thiết không?
-- Consumer thực tế đã dùng luồng được quản lý chưa?
-- Credential có được luân chuyển, thu hồi và giám sát theo chính sách không?
-- Những bản sao hoặc đường truy cập cũ đã được xử lý đến mức nào?
-- Nếu chưa quản lý được một credential, ngoại lệ do ai chịu trách nhiệm và hết hạn khi nào?
+- Which account, on which system and environment, does the credential belong to?
+- Does the managed value authenticate against the exact target system?
+- Which person or workload is permitted to use it, and is that permission needed?
+- Have actual consumers switched to the managed flow?
+- Is the credential rotated, revoked, and monitored per policy?
+- To what extent have legacy copies or old access paths been remediated?
+- If a credential cannot yet be managed, who owns the exception and when does it expire?
 
-Một credential được đặt trong vault nhưng vẫn nằm trong script, được chia sẻ qua chat và không có owner vẫn là một hạng mục chưa được xử lý đầy đủ.
+A credential placed in the vault yet still sitting in scripts, shared in chat, and lacking an owner remains an incompletely handled item.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể lập danh sách credential cần quản lý, xác định bằng chứng nghiệm thu, kiểm tra luồng sử dụng và rotation, tính độ bao phủ có ý nghĩa, đồng thời phân biệt giữa một credential đã lưu và một credential đã sẵn sàng vận hành trong production.
+After this lesson, learners can inventory credentials needing management, define acceptance evidence, verify usage and rotation flows, compute meaningful coverage, and distinguish a stored credential from one ready for production operation.
 
-## 2. Phân biệt các trạng thái dễ bị đánh đồng
+## 2. Distinguishing Commonly Conflated States
 
-| Trạng thái | Chứng minh được điều gì? | Chưa đủ để kết luận điều gì? |
+| State | What Is Proven? | What Is Not Yet Concluded? |
 |---|---|---|
-| Discovered | Đã phát hiện tài khoản hoặc credential cần xem xét | Credential đã vào vault hoặc đã được kiểm soát |
-| Registered | Đã có bản ghi và metadata trong vault | Giá trị đang đúng với hệ đích |
-| Validated | Đã kiểm tra credential hoặc luồng cấp credential với đúng đích | Consumer production đã chuyển đổi đầy đủ |
-| Integrated | Người dùng hoặc workload đã dùng đường truy cập được quản lý | Rotation và thu hồi đã vận hành thành công |
-| Managed | Đã xác minh quyền, sử dụng, rotation hoặc cơ chế tương đương, audit và owner | Không còn bất kỳ rủi ro hoặc ngoại lệ nào |
-| Accepted exception | Có ngoại lệ được phê duyệt, giới hạn và theo dõi | Credential đã đạt trạng thái Managed |
+| Discovered | Account or credential requiring review was found | Credential is in the vault or controlled |
+| Registered | Record and metadata exist in vault | Value matches target system |
+| Validated | Credential or issuance flow tested against target | Production consumers have fully cut over |
+| Integrated | Users or workloads use the managed access path | Rotation and revocation operate successfully |
+| Managed | Verified permissions, usage, rotation/equivalent, audit, and owner | Zero remaining risks or exceptions |
+| Accepted exception | Approved, bounded, and tracked exception exists | Credential achieved Managed state |
 
-Các tên trạng thái trong bảng là mô hình học tập; tổ chức có thể dùng tên khác. Điều cần giữ là điều kiện chuyển trạng thái và bằng chứng tương ứng.
+State names in this table are a learning model; organizations may use different names. What must be preserved are the state transition criteria and corresponding evidence.
 
-Với credential tĩnh, bước xác minh thường kiểm tra khả năng xác thực hiện tại. Với credential động, bước xác minh cần bao gồm luồng cấp, phạm vi quyền, thời hạn và hành vi sau khi credential hết hạn hoặc bị thu hồi. Một bản ghi metadata không thay thế được các kiểm tra này.
+For static credentials, validation typically checks current authentication capability. For dynamic credentials, validation must cover issuance flow, permission scope, lifetime, and behavior after expiration or revocation. A metadata record does not substitute for these checks.
 
-Cũng cần phân biệt ba khả năng:
+Three capabilities must also be distinguished:
 
-1. **Lưu giữ:** bí mật được bảo vệ khi lưu trữ và chỉ được trả cho chủ thể được phép.
-2. **Quản lý vòng đời:** có cơ chế thay đổi, hết hạn, thu hồi và xử lý sai lệch với hệ đích.
-3. **Kiểm soát sử dụng đặc quyền:** có thể bao gồm phê duyệt, JIT/JEA, môi giới phiên hoặc giới hạn lệnh.
+1. **Storage:** secrets are protected at rest and returned only to authorized subjects.
+2. **Lifecycle management:** mechanisms exist for changing, expiring, revoking, and reconciling drift with targets.
+3. **Privileged usage control:** may include approvals, JIT/JEA, session brokering, or command restrictions.
 
-Một vault có chức năng lưu giữ không tự động cung cấp toàn bộ kiểm soát phiên PAM. Nghiệm thu cần đối chiếu đúng các khả năng đã thiết kế và cam kết.
+A vault providing storage does not automatically supply full PAM session controls. Acceptance must reconcile against actual designed and committed capabilities.
 
-## 3. Chốt phạm vi trước khi đếm credential
+## 3. Lock Scope Before Counting Credentials
 
-### 3.1. Đơn vị kiểm kê phải gắn với hệ đích
+### 3.1. Inventory Unit Must Bind to the Target System
 
-Không dùng username làm định danh duy nhất. Hai tài khoản cùng tên `admin` trên hai thiết bị có thể có credential, owner và chính sách khác nhau.
+Do not use username as a unique identifier. Two accounts named `admin` on two devices can have different credentials, owners, and policies.
 
-Một bản ghi kiểm kê nên nhận diện được:
+An inventory record should identify:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| Inventory ID | Đối chiếu tài khoản và bằng chứng qua các công cụ |
-| Asset ID, môi trường | Tránh nhầm development, staging và production |
-| Loại tài khoản, định danh principal | Phân biệt tài khoản cá nhân, dùng chung và workload |
-| Loại credential | Chọn cơ chế lưu, cấp phát và rotation phù hợp |
-| Quyền thực tế | Nhận diện mức ảnh hưởng nếu credential bị lộ |
-| Business owner, technical owner | Chốt trách nhiệm nghiệp vụ và vận hành |
-| Consumer hoặc dependency | Biết ứng dụng, job hay người nào đang sử dụng |
-| Vault object ID hoặc tham chiếu | Liên kết kiểm kê với bản ghi được quản lý |
-| Trạng thái, ngày xác minh | Phân biệt dữ liệu đã kiểm tra và dữ liệu đã cũ |
-| Ngoại lệ, hạn xử lý | Theo dõi phần chưa đáp ứng điều kiện |
+| Inventory ID | Reconcile accounts and evidence across tools |
+| Asset ID, environment | Avoid confusing development, staging, and production |
+| Account type, principal ID | Distinguish personal, shared, and workload accounts |
+| Credential type | Select appropriate storage, issuance, and rotation controls |
+| Actual permissions | Assess blast radius if credential leaks |
+| Business owner, technical owner | Lock business and operational accountability |
+| Consumers or dependencies | Know which apps, jobs, or humans use it |
+| Vault object ID or reference | Link inventory to managed record |
+| Status, verification date | Separate verified data from stale data |
+| Exceptions, remediation deadline | Track items not yet meeting conditions |
 
-Danh sách này chứa metadata cần thiết cho quản lý; không chứa password, private key, token hoặc mã khôi phục.
+This list contains metadata needed for management; it contains no passwords, private keys, tokens, or recovery codes.
 
-### 3.2. Các nhóm thường cần rà soát
+### 3.2. Groups Commonly Requiring Review
 
-Trong phạm vi PAM, nên đối chiếu ít nhất các nhóm đã được tổ chức xác định là đặc quyền:
+Within PAM scope, reconcile at least the groups the organization classifies as privileged:
 
-- Tài khoản quản trị hệ điều hành, cơ sở dữ liệu, thiết bị mạng và thiết bị bảo mật.
-- Tài khoản quản trị nền tảng cloud, cluster, hypervisor và công cụ triển khai.
-- Tài khoản dịch vụ, automation và CI/CD có khả năng thay đổi production.
-- Khóa SSH dùng để quản trị hoặc thực thi tự động trên tài sản nhạy cảm.
-- API credential có quyền quản trị, tạo identity hoặc đọc dữ liệu nhạy cảm.
-- Tài khoản vendor, tài khoản dùng chung và tài khoản ứng cứu khẩn cấp.
-- Credential của connector, tác vụ backup hoặc thành phần PAM cần thiết để quản lý hệ đích.
+- Admin accounts for OS, databases, network devices, and security appliances.
+- Admin accounts for cloud platforms, clusters, hypervisors, and deployment tools.
+- Service accounts, automation, and CI/CD capable of changing production.
+- SSH keys used for administration or automated execution on sensitive assets.
+- API credentials with rights to administer, create identities, or read sensitive data.
+- Vendor accounts, shared accounts, and emergency response accounts.
+- Credentials for connectors, backup jobs, or PAM components needed to manage targets.
 
-Phạm vi chính thức có thể hẹp hoặc rộng hơn theo thiết kế. Không được loại một credential khỏi mẫu số chỉ vì hiện chưa có connector hoặc chưa rotation được.
+Official scope may be narrower or broader by design. Never drop a credential from the denominator simply because a connector is not yet available or rotation is not yet supported.
 
-### 3.3. Những trường hợp không nên onboard như một password tĩnh
+### 3.3. Cases Not to Onboard as a Static Password
 
-Một workload đã dùng identity liên kết để nhận token ngắn hạn có thể không cần thêm một password lâu dài vào vault. Một private key không cho phép xuất khỏi phần cứng có thể được quản lý bằng chính sách sử dụng khóa, thay vì sao chép key vào kho khác. Với SSH certificate, đối tượng cần kiểm soát có thể là quyền ký, thời hạn certificate và cấu hình tin cậy.
+A workload using federated identity for short-lived tokens may not need a long-lived password added to the vault. A private key disallowed from hardware export can be governed by key-usage policy rather than copying the key into another store. For SSH certificates, control targets may be signing authority, certificate lifetimes, and trust config.
 
-Các trường hợp này cần bằng chứng về cơ chế thay thế và quyết định phạm vi. “Không lưu password” và “không cần kiểm soát đặc quyền” là hai kết luận khác nhau.
+These cases need evidence of the compensating mechanism and scope decision. "No password stored" and "no privilege control needed" are two different conclusions.
 
-## 4. Điều kiện để một credential đạt mức nghiệm thu
+## 4. Acceptance Criteria for a Credential
 
-Mỗi credential thuộc phạm vi nên có một hồ sơ nghiệm thu gắn với tài sản cụ thể. Bộ điều kiện dưới đây là ví dụ để tổ chức điều chỉnh theo mức rủi ro.
+Every in-scope credential should have an acceptance record tied to a specific asset. The criteria below are examples for organizations to tailor by risk.
 
-### 4.1. Nhận diện đúng và có owner
+### 4.1. Accurately Identified and Owned
 
-Bản ghi vault phải trỏ đến đúng principal, hệ đích và môi trường. Owner xác nhận mục đích sử dụng, quyền cần thiết và các consumer hiện có.
+The vault record must point to the right principal, target, and environment. The owner confirms usage purpose, required permissions, and existing consumers.
 
-Nếu tài khoản không còn cần thiết, hướng xử lý có thể là vô hiệu hóa và thu hồi thay vì đưa vào vault để tiếp tục duy trì. Việc lưu giữ một tài khoản dư thừa không làm quyền của tài khoản đó trở nên cần thiết.
+If an account is no longer needed, the path forward may be disabling and revoking it rather than onboarding it into the vault to maintain unnecessarily. Storing a redundant account does not make its permissions necessary.
 
-### 4.2. Bí mật được bảo vệ và truy xuất theo least privilege
+### 4.2. Secrets Protected and Accessed per Least Privilege
 
-Chủ thể sử dụng chỉ được đọc hoặc dùng đúng credential cần cho nhiệm vụ. Phải kiểm tra quyền hiệu lực, bao gồm quyền kế thừa qua group, vai trò quản trị và quyền của service identity.
+Using subjects may read or use only the exact credentials needed for their duties. Effective permissions must be checked, including inherited group access, admin roles, and service identity rights.
 
-Các quyền sau cần xem xét riêng nếu sản phẩm hỗ trợ:
+Evaluate these permissions separately if the product supports them:
 
-- Xem metadata và tìm kiếm object.
-- Lấy giá trị bí mật.
-- Dùng credential qua một luồng môi giới mà không hiển thị giá trị.
-- Sửa metadata hoặc chính sách.
-- Thay đổi giá trị, yêu cầu rotation hoặc reconcile.
-- Thay đổi quyền truy cập, xuất dữ liệu hoặc quản trị kho.
+- Viewing metadata and searching objects.
+- Retrieving secret values.
+- Using credentials via a brokered flow without revealing values.
+- Editing metadata or policies.
+- Changing values, triggering rotation, or reconciling.
+- Changing access permissions, exporting data, or administering the store.
 
-Không mặc định người sửa metadata cần quyền đọc bí mật; cũng không mặc định một tài khoản chỉ bị chặn giao diện là đã bị chặn qua API.
+Do not assume someone editing metadata needs secret-read rights; nor assume an account blocked in the UI is also blocked via API.
 
-### 4.3. Giá trị hoặc luồng cấp phát đã được xác minh
+### 4.3. Value or Issuance Flow Verified
 
-Kiểm tra bằng một thao tác được phép, ít tác động và gắn đúng hệ đích. Ghi lại kết quả, thời điểm và người thực hiện; không lưu giá trị bí mật trong bằng chứng.
+Test using an authorized, low-impact operation bound to the exact target. Record result, timestamp, and executor; do not store secret values in evidence.
 
-Nếu connector xác minh đăng nhập thành công nhưng workload dùng cơ chế xác thực khác, kết quả đó chưa chứng minh workload hoạt động. Ví dụ, kiểm tra password qua một giao thức quản trị không tự chứng minh ứng dụng đọc đúng secret hoặc có quyền truy cập cơ sở dữ liệu.
+If a connector verifies login succeeds yet the workload uses a different auth mechanism, that test does not prove the workload works. For instance, testing a password over an admin protocol does not prove an app reads the right secret or holds database access permissions.
 
-### 4.4. Consumer đã tích hợp và tránh phụ thuộc ngầm
+### 4.4. Consumers Integrated Without Hidden Dependencies
 
-Mỗi consumer cần có identity, chính sách và cách nhận credential rõ ràng. Kiểm tra ứng dụng thực sự dùng phiên bản hoặc luồng được quản lý, kể cả sau restart, reconnect và chạy job theo lịch.
+Each consumer needs a clear identity, policy, and credential-retrieval method. Verify apps actually use the managed version or flow, including after restarts, reconnects, and scheduled job runs.
 
-Cấu hình chỉ chứa tham chiếu đến secret không chứng minh rằng secret chưa bao giờ bị ghi ra đĩa, log hoặc artifact. Cần kiểm tra đường truyền dữ liệu thực tế và cách ứng dụng xử lý bí mật sau khi nhận.
+A config containing only a secret reference does not prove the secret is never written to disk, logs, or artifacts. Inspect actual data flows and how the app handles secrets after retrieval.
 
-### 4.5. Vòng đời có thể vận hành
+### 4.5. Operational Lifecycle
 
-Credential tĩnh cần có chính sách rotation và khả năng thực thi hoặc một ngoại lệ được phê duyệt. Credential động cần có giới hạn thời gian, quyền, cơ chế gia hạn nếu có và kiểm tra hết hạn hoặc thu hồi phù hợp.
+Static credentials need an enforceable rotation policy or an approved exception. Dynamic credentials need bounded lifetimes, scoped rights, renewal limits if applicable, and expiration/revocation tests.
 
-Không buộc mọi loại credential đổi theo cùng một chu kỳ. Chu kỳ và sự kiện kích hoạt phụ thuộc khả năng hệ đích, mức rủi ro, dependency và chính sách đã được phê duyệt.
+Do not force every credential type onto one rotation schedule. Cadence and triggers depend on target capability, risk, dependencies, and approved policy.
 
-### 4.6. Có audit, cảnh báo và hướng xử lý sự cố
+### 4.6. Audit, Alerts, and Incident Handling Present
 
-Bản ghi truy cập, thay đổi quyền, xác minh, rotation và lỗi phải đủ để truy vết chủ thể và đối tượng. Cảnh báo cần có nơi tiếp nhận, owner và cách xử lý.
+Records of access, permission changes, verification, rotation, and failures must allow tracing subject and object. Alerts need destinations, owners, and response workflows.
 
-Việc có một file log trên máy vault chưa chứng minh rằng đội vận hành sẽ biết khi rotation thất bại nhiều ngày hoặc một identity tải hàng loạt bí mật.
+Having a log file on the vault server does not prove operations will know when rotation fails for days or when an identity bulk-downloads secrets.
 
-### 4.7. Đường sử dụng cũ đã được xử lý
+### 4.7. Legacy Usage Paths Remediated
 
-Đối chiếu script, cấu hình, hệ thống CI/CD, scheduler, tài liệu vận hành và các kho bí mật khác trong phạm vi chuyển đổi. Thu hồi bản cũ hoặc thay đổi credential theo kế hoạch để bản đã lộ không tiếp tục sử dụng được.
+Reconcile scripts, configs, CI/CD, schedulers, runbooks, and other secret stores within cutover scope. Revoke old values or rotate credentials per plan so exposed copies stop working.
 
-Không chỉ xóa secret khỏi phiên bản hiện tại của một file rồi kết luận đã hết rò rỉ. Lịch sử, artifact và bản sao lưu có thể còn dữ liệu; nếu đã có khả năng lộ, cần xử lý credential và phạm vi ảnh hưởng theo quy trình sự cố.
+Do not merely delete a secret from the current version of a file and conclude leaks are closed. History, artifacts, and backups may still hold data; if exposure was possible, handle the credential and blast radius per incident process.
 
-## 5. Quy trình đưa credential vào quản lý
+## 5. Process for Onboarding Credentials Under Management
 
 ```mermaid
 flowchart TD
-    A[Chốt inventory và owner] --> B[Phân tích quyền và dependency]
-    B --> C[Chọn cơ chế quản lý credential]
-    C --> D[Onboard và thiết lập chính sách]
-    D --> E[Xác minh với đúng hệ đích]
-    E --> F[Tích hợp và thử consumer]
-    F --> G[Thử vòng đời và quan sát audit]
-    G --> H[Xử lý bản sao hoặc đường cũ]
-    H --> I[Nghiệm thu và bàn giao vận hành]
+    A[Lock inventory and owner] --> B[Analyze permissions and dependencies]
+    B --> C[Select credential management mechanism]
+    C --> D[Onboard and set policies]
+    D --> E[Verify against exact target]
+    E --> F[Integrate and test consumers]
+    F --> G[Test lifecycle and observe audit]
+    G --> H[Clean up legacy copies or paths]
+    H --> I[Accept and hand over to operations]
 ```
 
-Mỗi bước cần điều kiện đầu vào và đầu ra. Nếu kiểm tra thất bại, giữ trạng thái phản ánh đúng thực tế và quay lại bước liên quan; không đổi nhãn thành hoàn tất để khớp kế hoạch triển khai.
+Each step needs entry and exit criteria. If a check fails, keep status reflecting reality and return to the relevant step; never flip labels to complete just to match rollout schedules.
 
-### Bước 1 — Chốt baseline và người chịu trách nhiệm
+### Step 1 — Lock Baseline and Accountable Parties
 
-Lập snapshot inventory tại một thời điểm xác định, ghi nguồn phát hiện và xác nhận của owner. Nhận diện tài khoản không sử dụng, tài khoản không rõ chủ và credential dùng chung trên nhiều tài sản.
+Take an inventory snapshot at a defined point in time, noting discovery sources and owner confirmations. Identify unused accounts, unowned accounts, and credentials shared across assets.
 
-Baseline là cơ sở đối soát. Khi phát hiện thêm credential, cập nhật phạm vi và tính lại độ bao phủ, thay vì tiếp tục sử dụng mẫu số cũ.
+The baseline anchors reconciliation. When additional credentials are found, update scope and recompute coverage rather than keeping the stale denominator.
 
-### Bước 2 — Phân tích dependency và phương án chuyển đổi
+### Step 2 — Analyze Dependencies and Cutover Plan
 
-Với mỗi credential, liệt kê các nơi sử dụng: ứng dụng, service, scheduler, agent, pipeline, công cụ quản trị và vendor. Xác định consumer nào cần lấy bí mật, consumer nào có thể dùng môi giới phiên hoặc identity ngắn hạn.
+For each credential, list all usage locations: apps, services, schedulers, agents, pipelines, admin tools, and vendors. Determine which consumers need secret retrieval and which can use session brokering or short-lived identities.
 
-Thống nhất thời gian thay đổi, tiêu chí dừng, phương án phục hồi và người quyết định. Không rotation một tài khoản dịch vụ chưa rõ dependency chỉ để chứng minh connector hoạt động.
+Agree on change windows, stop criteria, recovery plans, and decision-makers. Never rotate a service account with unknown dependencies just to prove a connector works.
 
-### Bước 3 — Thiết lập vùng quản lý và chính sách
+### Step 3 — Establish Management Zones and Policies
 
-Tách quyền truy cập theo môi trường, hệ thống và nhu cầu sử dụng. Gán owner, policy và nhãn phân loại. Xác định ai được yêu cầu truy cập, ai phê duyệt và ai được thay đổi chính sách.
+Separate access rights by environment, system, and usage need. Assign owners, policies, and classification labels. Define who may request access, who approves, and who edits policies.
 
-Nếu có chức năng phê duyệt hoặc giới hạn thời gian, kiểm tra chúng thực sự áp dụng cho các đường truy xuất cần thiết. Đường API, automation và quyền quản trị có thể khác đường tương tác của người dùng.
+If approvals or time limits exist, verify they apply across all necessary retrieval paths. API, automation, and admin rights may differ from human interactive paths.
 
-### Bước 4 — Onboard bằng kênh được kiểm soát
+### Step 4 — Onboard via Controlled Channels
 
-Dùng cơ chế nhập hoặc kết nối đã được phê duyệt. Hạn chế việc tạo file trung gian chứa secret; nếu quy trình bắt buộc cần file tạm, phải có bảo vệ, thời gian tồn tại và cách xử lý phù hợp chính sách.
+Use approved import or connection mechanisms. Minimize creating intermediate files holding secrets; if temporary files are unavoidable, enforce protections, lifetimes, and cleanup per policy.
 
-Không đưa password vào ticket, nội dung chat, ảnh chụp màn hình hoặc tham số lệnh có thể bị ghi vào lịch sử và công cụ giám sát. Báo cáo chỉ cần object ID, tài sản và kết quả thao tác.
+Never put passwords in tickets, chats, screenshots, or CLI arguments captured in history and monitoring tools. Reports only need object IDs, assets, and operation outcomes.
 
-### Bước 5 — Xác minh credential và consumer
+### Step 5 — Verify Credentials and Consumers
 
-Kiểm tra khả năng xác thực hiện tại trước khi thực hiện các thay đổi tiếp theo. Tích hợp consumer qua identity riêng và thử hành vi bình thường, từ chối trái quyền, reconnect và restart theo kế hoạch.
+Confirm current authentication works before making further changes. Integrate consumers under dedicated identities and test normal behavior, unauthorized denial, reconnects, and planned restarts.
 
-Nếu chỉ kiểm thử bằng tài khoản quản trị vault, có thể bỏ sót lỗi quyền của workload production. Kiểm tra phải dùng chủ thể đại diện cho luồng vận hành thực.
+Testing only with a vault admin account can miss permission errors on production workloads. Tests must use subjects representative of real production flows.
 
-### Bước 6 — Thử vòng đời
+### Step 6 — Test Lifecycle
 
-Thực hiện rotation hoặc một vòng cấp phát–sử dụng–hết hạn phù hợp với loại credential. Xác nhận hệ đích, vault và consumer đạt trạng thái nhất quán sau thao tác.
+Run rotation or a full issue–use–expire cycle suited to the credential type. Confirm target, vault, and consumers reach consistent states afterward.
 
-Một job có trạng thái thành công là bằng chứng kỹ thuật cần xem xét, nhưng nghiệm thu còn cần kết quả consumer và các kiểm tra liên quan. Không coi trạng thái xanh ở một màn hình là thay thế cho toàn bộ luồng.
+A job showing success status is technical evidence worth inspecting, yet acceptance still needs consumer results and related checks. Do not substitute a green status on one screen for the entire flow.
 
-### Bước 7 — Xử lý bản sao cũ và bàn giao
+### Step 7 — Clean Up Legacy Copies and Hand Over
 
-Gỡ các tham chiếu hoặc bí mật cũ theo phạm vi đã xác định, thu hồi giá trị cũ khi phù hợp và cập nhật runbook. Bàn giao dashboard, cảnh báo, danh sách ngoại lệ và trách nhiệm xử lý.
+Remove old references or secrets per defined scope, revoking old values where appropriate, and update runbooks. Hand over dashboards, alerts, exception lists, and handling responsibilities.
 
-Hồ sơ nghiệm thu cần ghi rõ phần đã đạt và phần chưa đạt. Người vận hành sau bàn giao phải tìm được owner khi có lỗi mà không cần hỏi lại nhóm dự án.
+Acceptance records must state clearly what passed and what did not. Post-handover operators must be able to locate owners on failures without going back to ask the project team.
 
-## 6. Metadata mẫu cho hồ sơ nghiệm thu
+## 6. Sample Metadata for Acceptance Records
 
-Ví dụ sau là cấu trúc hồ sơ minh họa, không phải cấu hình triển khai của một sản phẩm vault. Mọi tên và mã đều là dữ liệu giả; hồ sơ không chứa giá trị bí mật.
+The example below is an illustrative record structure, not deployment config for a vault product. All names and IDs are dummy data; the record holds no secret values.
 
 ```yaml
 inventory_id: PAM-INV-042
@@ -242,274 +242,274 @@ acceptance:
 exception_ref: null
 ```
 
-Trong hồ sơ thực tế, bằng chứng cần có thời gian thực hiện, người kiểm tra, phạm vi, kết quả và nơi lưu. Tham chiếu không tồn tại hoặc không truy cập được không đủ để nghiệm thu.
+In real records, evidence needs execution timestamps, testers, scope, results, and storage locations. Nonexistent or inaccessible references are insufficient for acceptance.
 
-Không đặt password vào một field tên `example_value` để “dễ đối chiếu”. Không dùng hash của một password yếu như phương án che giấu thay thế; giá trị đó có thể tạo thêm dữ liệu phục vụ dò đoán. ID object, ID phiên bản không nhạy cảm và kết quả xác minh thường phù hợp hơn cho hồ sơ.
+Never put passwords in an `example_value` field for "easy cross-checking." Do not use a weak password's hash as a substitute masking mechanism; that value can aid offline guessing. Object IDs, non-sensitive version IDs, and verification results are usually better suited for records.
 
-Một nhóm owner được ghi trong YAML cũng cần ánh xạ đến người hoặc nhóm thực sự đang trực và có trách nhiệm. Metadata chỉ hữu ích khi có quy trình duy trì nó.
+An owner group listed in YAML must also map to actual on-call accountable people or teams. Metadata is useful only when a process maintains it.
 
-## 7. Ma trận kiểm thử trước khi đánh dấu hoàn tất
+## 7. Pre-Completion Test Matrix
 
-Các kiểm tra phải chạy trong môi trường và cửa sổ thay đổi đã được cho phép. Với production, chọn phương pháp ít tác động và có tiêu chí dừng rõ ràng.
+Checks must run in approved environments and change windows. For production, pick low-impact methods with clear stop criteria.
 
-| Kiểm tra | Kết quả cần quan sát | Bằng chứng phù hợp |
+| Check | Observable Outcome | Appropriate Evidence |
 |---|---|---|
-| Đối chiếu inventory | Đúng principal, tài sản và môi trường | Inventory ID khớp object ID |
-| Xác thực với đích | Credential hoặc luồng cấp phát sử dụng được | Kết quả kiểm tra, thời điểm, đích |
-| Truy xuất hợp lệ | Identity đúng chỉ dùng được secret cần thiết | Audit event và policy hiệu lực |
-| Truy xuất trái quyền | Identity không được cấp quyền bị từ chối | Kết quả từ chối và audit tương ứng |
-| Truy cập qua nhóm kế thừa | Không có quyền mở rộng ngoài thiết kế | Kết quả phân tích effective permission |
-| Rotation hoặc cấp phát lại | Hệ đích và vault đạt trạng thái dự kiến | Job ID, phiên bản tham chiếu, kết quả |
-| Consumer sau thay đổi | Các luồng nghiệp vụ đại diện hoạt động | Kết quả thử ứng dụng hoặc job |
-| Restart hoặc reconnect | Consumer nhận credential hợp lệ theo thiết kế | Kết quả khởi động hoặc kết nối mới |
-| Credential cũ | Không tạo được xác thực mới sau thời gian chồng lấn cho phép | Kết quả thử có kiểm soát |
-| Audit tới nơi giám sát | Sự kiện tới đúng nơi nhận và truy vết được | Correlation ID hoặc event ID |
-| Identity đã bị thu hồi | Không lấy thêm bí mật hoặc cấp credential mới ngoài chính sách | Kết quả từ chối sau thu hồi |
-| Lỗi phụ thuộc vault | Consumer phản ứng đúng chính sách đã thiết kế | Quan sát timeout, retry, cảnh báo |
+| Inventory reconciliation | Right principal, asset, and environment | Inventory ID matching object ID |
+| Target authentication | Credential or issuance flow works | Check result, timestamp, target |
+| Authorized retrieval | Correct identity accesses only needed secret | Audit event and effective policy |
+| Unauthorized retrieval | Unpermitted identity is denied | Deny outcome and matching audit |
+| Inherited group access | No unintended privilege expansion | Effective permission analysis |
+| Rotation or re-issuance | Target and vault reach expected state | Job ID, version ref, outcome |
+| Consumers post-change | Representative business flows work | App or job test results |
+| Restart or reconnect | Consumer picks up valid credential per design | Restart or fresh connection outcome |
+| Old credential | Fails new authentication past overlap window | Controlled test outcome |
+| Audit reaches monitoring | Events arrive at destination and trace properly | Correlation ID or event ID |
+| Revoked identity | Cannot fetch more secrets or issue new credentials | Post-revocation deny result |
+| Vault dependency failure | Consumer reacts per designed policy | Observed timeout, retry, alerts |
 
-Không cố tình thử đăng nhập sai nhiều lần bằng tài khoản production khi có nguy cơ khóa tài khoản. Phương pháp kiểm tra từ chối phải tính đến cơ chế bảo vệ của hệ đích.
+Never deliberately brute-force bad logins on production accounts where lockout risk exists. Negative testing methods must account for target protection controls.
 
-Cần diễn giải cẩn thận hai kết quả thường gặp:
+Interpret two common results carefully:
 
-- Đổi password có thể ngăn xác thực mới bằng password cũ, nhưng một phiên đã mở có thể vẫn tồn tại. Việc kết thúc phiên là một kiểm soát riêng.
-- Thu hồi quyền đọc vault ngăn chủ thể lấy secret tiếp theo; điều đó không tự xóa secret đã được chủ thể lấy trước đó. Có thể cần rotation, thu hồi token hoặc xử lý trên hệ đích theo tình huống.
+- Changing a password blocks new authentication with the old password, yet an open session may persist. Session termination is a separate control.
+- Revoking vault read rights stops the subject from fetching future secrets; it does not erase secrets already retrieved earlier. Rotation, token revocation, or target-side actions may be needed depending on the situation.
 
-Một bài kiểm tra chỉ được ghi PASS cho điều kiện đã thực sự quan sát. Không suy rộng từ một consumer thành toàn bộ dependency.
+A test earns PASS only for conditions actually observed. Do not extrapolate from one consumer to all dependencies.
 
-## 8. Rotation và tính nhất quán với hệ đích
+## 8. Rotation and Consistency with Target Systems
 
-### 8.1. Nhận diện các điểm có thể lệch
+### 8.1. Identifying Potential Divergence Points
 
-Với credential tĩnh, ít nhất ba thành phần cần được xem xét:
+For static credentials, at least three components need inspection:
 
-1. Credential đang được hệ đích chấp nhận.
-2. Credential hoặc phiên bản mà vault coi là hiện hành.
-3. Credential mà từng consumer đang sử dụng, bao gồm cache nếu có.
+1. The credential currently accepted by the target system.
+2. The credential or version the vault considers current.
+3. The credential each consumer is using, including caches if any.
 
-Quy trình rotation phải xử lý khi chỉ một phần thay đổi thành công. Ví dụ, hệ đích đã đổi password nhưng vault chưa cập nhật được; hoặc vault và hệ đích đã đồng bộ nhưng consumer vẫn giữ bản cũ.
+Rotation workflows must handle partial successes. For instance, the target changed the password while the vault failed to update; or vault and target synced while consumers still hold old versions.
 
-Không có một thứ tự rotation chung an toàn cho mọi nền tảng. Thứ tự phụ thuộc khả năng hệ đích, connector, hỗ trợ nhiều credential đồng thời và cách cập nhật consumer.
+No single rotation sequence is universally safe across all platforms. Ordering depends on target capabilities, connectors, multi-credential support, and consumer refresh mechanisms.
 
-### 8.2. Điều kiện nghiệm thu rotation
+### 8.2. Rotation Acceptance Criteria
 
-Một lần rotation có kiểm soát nên chứng minh:
+A controlled rotation should prove:
 
-- Tài khoản dùng để thực hiện thay đổi có đúng quyền cần thiết.
-- Hệ đích nhận giá trị hoặc khóa mới theo thiết kế.
-- Vault lưu hoặc tham chiếu đúng trạng thái hiện hành.
-- Các consumer trong danh sách dependency nhận được credential phù hợp.
-- Xác thực mới bằng credential cũ bị từ chối sau giai đoạn chuyển tiếp đã quy định.
-- Sự kiện và lỗi được ghi nhận, có cảnh báo khi vượt thời gian chờ.
-- Có người và quy trình xử lý trạng thái không nhất quán.
+- The account executing the change holds only the necessary permissions.
+- The target receives the new value or key per design.
+- The vault stores or references the current state accurately.
+- Consumers in the dependency list receive the appropriate credential.
+- New authentication with the old credential fails past the defined transition window.
+- Events and errors are logged, alerting on timeouts.
+- People and procedures exist to handle inconsistent states.
 
-Đối với API key hoặc SSH key, nhiều hệ thống cho phép giai đoạn hai khóa cùng tồn tại để chuyển đổi. Giai đoạn này phải có giới hạn và tiêu chí kết thúc; thêm khóa mới rồi giữ khóa cũ vô thời hạn chưa hoàn thành rotation.
+For API keys or SSH keys, many systems allow two active keys to overlap during cutover. That period must have time bounds and closure criteria; adding a new key and leaving the old key active indefinitely does not complete rotation.
 
-### 8.3. Phân biệt rollback và phục hồi
+### 8.3. Distinguishing Rollback from Recovery
 
-Rollback ứng dụng không đồng nghĩa khôi phục password cũ. Nếu password cũ đã bị lộ hoặc đã bị thu hồi, đưa nó trở lại có thể tái tạo rủi ro.
+Application rollback does not mean restoring an old password. If the old password was exposed or revoked, putting it back can reintroduce risk.
 
-Phương án phục hồi có thể là tạo một credential mới, sửa quyền của workload hoặc khôi phục khả năng kết nối của connector. Runbook phải xác định trạng thái nào là nguồn thực tế, cách xác minh và ai có quyền thực hiện; không dựa vào bản password chép tay làm phương án mặc định.
+Recovery options may include generating a fresh credential, fixing workload permissions, or restoring connector connectivity. Runbooks must define which state is the source of truth, how to verify it, and who may act; never rely on hand-copied passwords as the default plan.
 
-Với credential không hỗ trợ tự động rotation, có thể cần quy trình thủ công có kiểm soát. Hồ sơ phải thể hiện rõ mức quản lý thực tế và ngoại lệ nếu chưa đáp ứng chính sách production.
+For credentials lacking automated rotation support, a controlled manual workflow may be needed. Records must state actual management level and file an exception if production policy is unmet.
 
-## 9. Kiểm tra theo loại credential
+## 9. Checks by Credential Type
 
-### 9.1. Tài khoản quản trị do con người sử dụng
+### 9.1. Human-Used Admin Accounts
 
-Kiểm tra định danh người yêu cầu và khả năng quy trách nhiệm cho từng lần dùng. Tài khoản đích dùng chung càng cần liên kết rõ người dùng thực, lý do, phê duyệt và phiên hoặc lượt checkout khi thiết kế yêu cầu.
+Check requester identification and per-use accountability. Shared target accounts even more strictly require linking real user, rationale, approval, and session or checkout when design requires it.
 
-Nếu hệ thống hỗ trợ môi giới phiên không hiển thị password, nên nghiệm thu đúng luồng đó. Nếu người dùng được phép xem password, cần hiểu họ có thể giữ một bản sao; chính sách checkout không tự ngăn sao chép sau khi secret được hiển thị.
+If the system supports passwordless session brokering, test that exact flow. If users are permitted to view passwords, recognize they can retain a copy; checkout policy alone does not prevent copying once a secret is displayed.
 
-### 9.2. Tài khoản dịch vụ
+### 9.2. Service Accounts
 
-Đây thường là nhóm có nguy cơ gián đoạn khi rotation. Kiểm kê đủ service, scheduler, agent và job chạy ít thường xuyên. Một job cuối tháng có thể không xuất hiện trong đợt thử ngắn.
+These carry the highest disruption risk during rotation. Inventory all services, schedulers, agents, and infrequent jobs. A month-end job may not show up during a short test window.
 
-Tài khoản runtime nên có identity và quyền truy xuất phù hợp với ứng dụng. Tránh chia sẻ một identity đọc toàn bộ kho chỉ để giảm công tích hợp. Xác định cách ứng dụng nhận credential mới, hết cache và reconnect khi secret đổi.
+Runtime accounts should have identities and access rights scoped to the application. Avoid sharing one store-wide reader identity just to save integration effort. Determine how apps pick up new credentials, expire caches, and reconnect when secrets change.
 
-### 9.3. SSH private key
+### 9.3. SSH Private Keys
 
-Phân biệt việc cất private key và việc quản lý quyền truy cập tương ứng trên hệ đích. Private key đã vào vault nhưng public key vẫn được cài trên nhiều máy không được kiểm kê sẽ khiến phạm vi sử dụng khó kiểm soát.
+Separate storing the private key from governing corresponding target access. A private key placed in the vault while its public key remains installed on uninventoried hosts leaves usage scope uncontrolled.
 
-Kiểm tra ánh xạ key–principal–asset, quyền truy xuất private key, các bản sao hiện hữu và cơ chế thay thế hoặc thu hồi. Fingerprint của public key có thể giúp đối chiếu; không đưa private key vào hồ sơ.
+Inspect key–principal–asset mappings, private key retrieval rights, existing copies, and replacement or revocation mechanisms. Public key fingerprints aid reconciliation; never put private keys in records.
 
-### 9.4. API credential và credential automation
+### 9.4. API and Automation Credentials
 
-Xác định scope, môi trường, chủ thể sở hữu và thời hạn. Kiểm tra quyền quản trị gián tiếp: một key có thể không mang nhãn “admin” nhưng vẫn tạo identity hoặc sửa pipeline triển khai.
+Identify scope, environment, owner, and lifetime. Check indirect admin rights: a key without an "admin" label might still create identities or edit deployment pipelines.
 
-Không coi việc đưa một API key quyền rộng vào vault là đã đạt least privilege. Vault kiểm soát ai lấy key; hệ đích vẫn quyết định key làm được gì.
+Putting a broad API key into the vault does not achieve least privilege. The vault controls who fetches the key; the target still decides what the key can do.
 
-### 9.5. Credential động và token ngắn hạn
+### 9.5. Dynamic Credentials and Short-Lived Tokens
 
-Nghiệm thu luồng cấp phát, identity yêu cầu, phạm vi quyền, thời hạn và giới hạn gia hạn. Thử hành vi khi hết hạn hoặc thu hồi bằng cơ chế phù hợp với hệ đích.
+Validate issuance flows, requesting identities, permission scopes, lifetimes, and renewal caps. Test expiration or revocation behavior via target-appropriate mechanisms.
 
-Không giả định mọi loại token đều bị vô hiệu hóa ngay sau thao tác thu hồi ở nơi cấp. Cần xác định cách hệ đích kiểm tra token, độ trễ hiệu lực và xử lý phiên đã tồn tại.
+Do not assume every token type invalidates immediately upon issuer-side revocation. Determine how targets validate tokens, effective lag, and handling of existing sessions.
 
-### 9.6. Tài khoản khẩn cấp
+### 9.6. Emergency Accounts
 
-Một credential khẩn cấp chỉ có thể lấy qua chính thành phần đang gặp sự cố sẽ tạo phụ thuộc vòng. Thiết kế truy cập khẩn cấp phải xét tình huống mất vault, mất dịch vụ identity hoặc mất mạng quản trị.
+An emergency credential retrievable only through the very component experiencing an outage creates circular dependency. Emergency access design must account for vault outages, identity service outages, or management network loss.
 
-Cơ chế khẩn cấp phải được phê duyệt, bảo vệ riêng, giới hạn người sử dụng và có hậu kiểm. Nếu thiết kế cần một bản giữ ngoài luồng vault thông thường, bản đó phải nằm trong cơ chế quản lý ngoại lệ hoặc recovery rõ ràng, không trở thành password chung trong tài liệu.
+Emergency mechanisms must be approved, separately protected, restricted in users, and post-audited. If design requires a copy held outside normal vault flows, it must reside in a clear exception or recovery control rather than becoming a shared password in documentation.
 
-## 10. Đo độ bao phủ và quản lý ngoại lệ
+## 10. Measuring Coverage and Managing Exceptions
 
-### 10.1. Dùng mẫu số đã được xác nhận
+### 10.1. Use a Confirmed Denominator
 
-Một chỉ số cơ bản có thể là:
+A baseline metric may be:
 
 ```text
-Độ bao phủ Managed =
-  Số credential thuộc phạm vi đạt điều kiện Managed
+Managed coverage =
+  In-scope credentials meeting Managed criteria
   ------------------------------------------------ × 100%
-  Tổng credential thuộc phạm vi tại thời điểm đối soát
+  Total in-scope credentials at reconciliation time
 ```
 
-Không lấy tổng số object trong vault chia cho tổng số tài khoản rồi kết luận đã hoàn thành. Một tài khoản có thể có nhiều object trùng; một credential có thể được dùng trên nhiều đích; một bản ghi có thể đã ngừng sử dụng.
+Do not divide total vault objects by total accounts and declare completion. One account can have duplicate objects; one credential can serve multiple targets; a record may belong to a decommissioned account.
 
-Cần chốt đơn vị đếm nhất quán và báo thêm độ bao phủ theo nhóm tài sản hoặc mức rủi ro khi cần. Chỉ số phản ánh chất lượng của inventory; credential chưa phát hiện được sẽ không tự xuất hiện trong mẫu số.
+Lock a consistent counting unit and report coverage broken down by asset group or risk level where needed. Metrics reflect inventory quality; undiscovered credentials will not appear in the denominator.
 
-### 10.2. Ví dụ đối soát
+### 10.2. Reconciliation Example
 
-Giả sử inventory đã xác nhận có 120 credential đặc quyền trong phạm vi:
+Suppose the inventory confirms 120 in-scope privileged credentials:
 
-| Nhóm trạng thái | Số lượng |
+| Status Group | Count |
 |---|---:|
-| Đạt điều kiện Managed | 104 |
-| Đã tạo object nhưng chưa xác minh consumer | 8 |
-| Chưa quản lý được, có ngoại lệ được phê duyệt | 5 |
-| Chưa quản lý được, chưa có ngoại lệ hợp lệ | 3 |
-| Tổng | 120 |
+| Meets Managed criteria | 104 |
+| Object created, consumer unverified | 8 |
+| Unmanaged, approved exception | 5 |
+| Unmanaged, no valid exception | 3 |
+| Total | 120 |
 
-Độ bao phủ Managed là `104 / 120 × 100% ≈ 86,7%`.
+Managed coverage is `104 / 120 × 100% ≈ 86.7%`.
 
-Tám credential mới tạo object chưa được cộng vào nhóm Managed. Năm ngoại lệ được ghi nhận riêng, không được biến thành năm credential đã quản lý. Ba credential chưa có xử lý hợp lệ là một khoảng trống cần được quyết định trước go-live.
+The eight newly created objects cannot be added to Managed yet. The five exceptions are reported separately, never converted into five managed credentials. The three items without valid disposition are an open gap requiring a decision before go-live.
 
-Nếu toàn bộ ba khoảng trống còn lại nằm trên hệ thống trọng yếu, tỷ lệ chung không diễn tả đủ rủi ro. Cần báo danh tính tài sản, mức ảnh hưởng và owner; không dùng một tỷ lệ tổng để che mất nhóm này.
+If all three remaining gaps sit on critical systems, the overall percentage does not capture the risk. Report asset identities, impact levels, and owners; never mask this group behind an aggregate percentage.
 
-### 10.3. Hồ sơ ngoại lệ cần có gì?
+### 10.3. What Must an Exception Record Contain?
 
-Một ngoại lệ hữu ích cần chỉ rõ credential và asset, lý do chưa đáp ứng, rủi ro còn lại, kiểm soát bù, người chấp nhận, owner khắc phục và ngày hết hạn.
+A useful exception identifies the credential and asset, why criteria aren't met, residual risk, compensating controls, acceptor, remediation owner, and expiration date.
 
-Ví dụ: thiết bị chưa có connector phù hợp, tạm thời dùng quy trình thay đổi credential thủ công với quyền truy cập bị giới hạn và kiểm tra định kỳ. Hồ sơ cần nói rõ cách xác minh, cách giám sát và mốc thay thế giải pháp.
+Example: an appliance lacks a suitable connector, so a controlled manual credential-change workflow is used temporarily with restricted access and periodic verification. Records must specify verification steps, monitoring, and solution replacement milestones.
 
-Ngoại lệ hết hạn hoặc không có người chịu trách nhiệm không nên tiếp tục được tính như phần phạm vi đã xử lý. Quyết định go-live phải theo chính sách tổ chức và người có thẩm quyền chấp nhận rủi ro.
+Expired or unowned exceptions should no longer count as handled scope. Go-live decisions must follow organizational policy and authorized risk acceptors.
 
-## 11. Bằng chứng nghiệm thu và bàn giao
+## 11. Acceptance Evidence and Handover
 
-### 11.1. Lưu bằng chứng vừa đủ, tránh tạo thêm bản sao bí mật
+### 11.1. Store Sufficient Evidence Without Creating New Secret Copies
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Snapshot inventory và kết quả đối soát với object vault.
-- Cấu hình hoặc kết quả kiểm tra quyền hiệu lực đã che dữ liệu cần bảo vệ.
-- Kết quả xác thực với đích và kết quả thử consumer.
-- Job ID của rotation hoặc luồng cấp phát, cùng kết quả xác minh sau đó.
-- Event ID, correlation ID hoặc kết quả truy vấn audit đã được giới hạn.
-- Biên bản xử lý đường truy cập cũ và danh sách ngoại lệ.
-- Phiên bản runbook, người nghiệm thu và thời điểm bàn giao.
+- Inventory snapshot and reconciliation results against vault objects.
+- Effective permission configs or test results with sensitive data redacted.
+- Target authentication and consumer test outcomes.
+- Rotation or issuance job IDs alongside post-run verification results.
+- Event IDs, correlation IDs, or scoped audit query results.
+- Remediation logs for legacy paths and exception registers.
+- Runbook version, reviewer, and handover timestamp.
 
-Không đính kèm password, private key, access token, session cookie hoặc ảnh màn hình hiển thị secret. Ngay cả khi không chứa secret, inventory và tên tài sản vẫn là dữ liệu nhạy cảm cần quyền truy cập phù hợp.
+Never attach passwords, private keys, access tokens, session cookies, or screenshots displaying secrets. Even secret-free, inventories and asset names remain sensitive data requiring proper access controls.
 
-### 11.2. Bàn giao phải gắn với thao tác hằng ngày
+### 11.2. Handover Must Tie to Daily Operations
 
-Nhóm vận hành cần biết cách xác định một credential bị lỗi, xem trạng thái xác minh, tiếp nhận cảnh báo rotation và liên hệ owner của consumer. Cũng cần biết khi nào phải dừng thay đổi và chuyển xử lý sự cố.
+Operations teams need to know how to pinpoint a failing credential, check verification status, handle rotation alerts, and contact consumer owners. They also need to know when to halt changes and escalate to incident response.
 
-Phân công nên phân biệt người quản lý vault, owner hệ đích, owner ứng dụng và người chấp nhận ngoại lệ. Một nhóm có thể đảm nhiệm nhiều vai trò theo quy mô, nhưng trách nhiệm phải rõ và quyền phải phù hợp.
+Assignments should distinguish vault admins, target owners, app owners, and exception approvers. Depending on scale, one team may wear multiple hats, yet accountability must remain clear and permissions commensurate.
 
-Bằng chứng nghiệm thu là ảnh chụp tại một thời điểm. Sau thay đổi owner, policy, connector, workload hoặc hệ đích, có thể cần kiểm tra lại các điều kiện bị ảnh hưởng.
+Acceptance evidence is a point-in-time snapshot. After changes to owners, policies, connectors, workloads, or targets, affected criteria may require re-verification.
 
-## 12. Tình huống thực tế: tài khoản dịch vụ đã có trong vault
+## 12. Real-World Scenario: Service Account Already in Vault
 
-Nhóm Orders có tài khoản `svc_orders_runtime` dùng cho một API và một job đối soát. Dự án PAM đã tạo object trong vault, kiểm tra đăng nhập cơ sở dữ liệu thành công và đánh dấu “đã vault”.
+The Orders team has account `svc_orders_runtime` used by an API and a reconciliation job. The PAM project created the vault object, tested database login successfully, and marked "vaulted."
 
-Khi chuẩn bị production, nhóm phát hiện:
+Preparing for production, the team discovers:
 
-- API đã lấy secret qua identity riêng.
-- Job đối soát vẫn đọc password từ cấu hình cũ.
-- Quyền đọc secret còn cấp cho một nhóm hỗ trợ rộng do kế thừa.
-- Chưa thử rotation cùng cả hai consumer.
-- Dashboard chỉ hiển thị object tồn tại, không hiển thị ngày xác minh.
+- The API retrieves the secret via a dedicated identity.
+- The reconciliation job still reads the password from an old config.
+- Secret read access is still granted to a broad support group via inheritance.
+- Rotation has never been tested with both consumers together.
+- The dashboard only displays object existence, not verification date.
 
-Nếu chỉ nhìn object count, tài khoản này trông như đã hoàn tất. Đối chiếu điều kiện nghiệm thu cho thấy trạng thái phù hợp hơn là đã đăng ký, đã xác minh đích và tích hợp chưa đầy đủ.
+Looking only at object counts, this account looks complete. Comparing against acceptance criteria shows a more accurate state: registered, target-verified, and incompletely integrated.
 
-### Cách xử lý theo thứ tự
+### Ordered Remediation Approach
 
-1. Owner xác nhận đủ dependency, bao gồm job đối soát và chu kỳ chạy.
-2. Nhóm PAM sửa policy để chỉ các identity cần thiết có quyền; kiểm tra cả quyền kế thừa.
-3. Owner job chuyển sang cơ chế truy xuất đã được phê duyệt và thử thực thi trong phạm vi cho phép.
-4. Nhóm thống nhất cửa sổ rotation, kiểm tra hoạt động của API và job, kể cả kết nối mới.
-5. Xác minh password cũ không tạo được xác thực mới sau thời gian chuyển tiếp; xử lý các bản sao cũ theo kế hoạch.
-6. Kiểm tra audit, cảnh báo và bàn giao runbook cùng bằng chứng.
+1. Owner confirms full dependency list, including the reconciliation job and schedule.
+2. PAM team updates policy so only required identities have access, checking inherited rights.
+3. Job owner migrates to the approved retrieval mechanism and tests execution within allowed scope.
+4. Team agrees on a rotation window and verifies both API and job behavior, including fresh connections.
+5. Verify old password fails new authentication after transition; handle old copies per plan.
+6. Verify audits, alerts, and hand over runbooks plus evidence.
 
-Chỉ khi các tiêu chí đã thống nhất được đáp ứng, tài khoản mới được tính vào nhóm Managed. Nếu job chưa tích hợp được, cần phản ánh đúng phần tồn đọng và xử lý theo quy trình ngoại lệ, thay vì giữ nhãn hoàn tất.
+Only once agreed criteria are met does the account count toward Managed. If the job cannot integrate yet, reflect that backlog accurately and route via exception process rather than keeping a complete label.
 
-Tình huống này cho thấy dependency và quyền hiệu lực có thể quan trọng hơn việc đã nhập một secret thành công.
+This scenario shows that dependencies and effective permissions can matter more than successfully importing one secret.
 
-## 13. Các lỗi thường làm checklist mất ý nghĩa
+## 13. Common Mistakes That Defeat the Checklist
 
-| Cách làm | Hệ quả | Cách kiểm tra phù hợp |
+| Practice | Consequence | Proper Check |
 |---|---|---|
-| Đếm object làm bằng chứng hoàn tất | Có thể đếm object sai, trùng hoặc chưa dùng | Đối soát inventory và điều kiện Managed |
-| Kiểm tra bằng quyền admin vault | Bỏ sót lỗi quyền của consumer | Thử bằng identity đại diện production |
-| Cấp quyền đọc cho nhóm quá rộng | Tăng số chủ thể có thể lấy bí mật | Kiểm tra quyền hiệu lực và quyền kế thừa |
-| Rotation nhưng bỏ qua dependency | Consumer có thể hỏng sau khi kết nối lại | Thử đủ consumer và tình huống reconnect |
-| Giữ credential cũ để “dự phòng” | Duy trì đường truy cập không được kiểm soát | Phương án phục hồi có phê duyệt và kiểm tra |
-| Ghi secret vào ticket nghiệm thu | Tạo thêm nơi lưu bí mật ngoài vault | Lưu ID và kết quả đã che dữ liệu |
-| Ghi ngoại lệ không có hạn | Tồn đọng có thể kéo dài vô thời hạn | Theo dõi owner, hạn và quyết định gia hạn |
-| Chỉ kiểm tra mật khẩu có đúng | Không chứng minh least privilege hoặc vòng đời | Kiểm tra cả quyền, consumer, lifecycle, audit |
-| Cho phép fallback bằng secret hardcode | Luồng lỗi có thể bỏ qua kiểm soát | Thử lỗi phụ thuộc và đối chiếu thiết kế |
-| Không duy trì inventory | Độ bao phủ giảm mà báo cáo vẫn xanh | Đối soát định kỳ và sau thay đổi |
+| Counting objects as proof of completion | May count wrong, duplicate, or unused objects | Reconcile inventory and Managed criteria |
+| Testing with vault admin rights | Misses consumer permission errors | Test with production-representative identities |
+| Granting read rights to overly broad groups | Increases subjects able to grab secrets | Check effective and inherited permissions |
+| Rotating without checking dependencies | Consumers may break on reconnect | Test all consumers and reconnect flows |
+| Keeping old credentials as "backup" | Sustains uncontrolled access paths | Approved and tested recovery plans |
+| Pasting secrets into acceptance tickets | Creates secret sprawl outside vault | Store IDs and redacted results |
+| Filing open-ended exceptions | Backlog drags on indefinitely | Track owner, deadline, and renewal decisions |
+| Checking only if password works | Fails to prove least privilege or lifecycle | Check permissions, consumers, lifecycle, audit |
+| Allowing hardcoded secret fallbacks | Error paths can bypass controls | Test dependency outages and reconcile with design |
+| Failing to maintain inventory | Coverage drops while reports stay green | Reconcile periodically and post-change |
 
-Không nên tự động giải quyết mọi lỗi phụ thuộc vault bằng cách để workload đọc một file password dự phòng. Nếu thiết kế có cache hoặc chế độ giảm cấp, phải xác định dữ liệu nào được giữ, bảo vệ ra sao, trong bao lâu và khi nào buộc dừng. Đây là một quyết định vận hành cần được kiểm tra, không phải hành vi fallback ngầm.
+Never default to solving every vault dependency outage by letting workloads read a fallback password file. If design includes caching or degraded modes, define what data is held, how it is protected, for how long, and when execution must stop. That is a testable operational decision, not a silent fallback behavior.
 
-## 14. Checklist nghiệm thu có thể dùng trong buổi review
+## 14. Review-Ready Acceptance Checklist
 
-Checklist dưới đây áp dụng cho phạm vi credential đã xác định. Các mục cần điều chỉnh theo loại credential và thiết kế thực tế; mục không áp dụng phải có lý do.
+The checklist below applies to the defined credential scope. Items should be tailored to credential type and actual design; non-applicable items require rationale.
 
-### Phạm vi và trách nhiệm
+### Scope and Accountability
 
-- [ ] Đã có inventory gắn credential với principal, asset và môi trường.
-- [ ] Đã đối soát nhóm tài khoản quản trị, dịch vụ, automation và khẩn cấp trong phạm vi.
-- [ ] Mỗi credential có owner; tài khoản không cần thiết có hướng thu hồi.
-- [ ] Đã nhận diện consumer và các dependency quan trọng.
+- [ ] Inventory binds credentials to principals, assets, and environments.
+- [ ] Admin, service, automation, and emergency account groups in scope are reconciled.
+- [ ] Every credential has an owner; unneeded accounts have a revocation plan.
+- [ ] Consumers and critical dependencies are identified.
 
-### Lưu giữ và quyền sử dụng
+### Storage and Access Rights
 
-- [ ] Có object hoặc tham chiếu quản lý đúng loại credential.
-- [ ] Metadata đủ để nhận diện và vận hành; hồ sơ không chứa secret.
-- [ ] Quyền truy xuất tuân theo nhu cầu thực tế và có kiểm tra quyền kế thừa.
-- [ ] Đã kiểm tra luồng được phép và từ chối trái quyền.
-- [ ] Đã phân biệt quyền lấy secret, quyền quản trị và quyền thay đổi policy.
+- [ ] Vault object or managed reference fits the credential type.
+- [ ] Metadata suffices for identification and operations; records hold no secrets.
+- [ ] Retrieval permissions follow actual need with inheritance checked.
+- [ ] Authorized flows and unauthorized denials have been tested.
+- [ ] Secret retrieval, admin, and policy-edit rights are separated.
 
-### Xác minh và vòng đời
+### Verification and Lifecycle
 
-- [ ] Đã xác minh credential hoặc luồng cấp phát với đúng hệ đích.
-- [ ] Consumer dùng luồng được quản lý và hoạt động sau reconnect hoặc restart cần thiết.
-- [ ] Rotation, hết hạn hoặc thu hồi đã được kiểm tra phù hợp với loại credential.
-- [ ] Đã kiểm tra tính nhất quán giữa vault, hệ đích và consumer.
-- [ ] Đã xác định cách xử lý credential cũ và các phiên đang tồn tại.
-- [ ] Có quy trình xử lý lỗi và phục hồi được người vận hành hiểu rõ.
+- [ ] Credential or issuance flow verified against exact target.
+- [ ] Consumers use managed flows and work across required reconnects or restarts.
+- [ ] Rotation, expiration, or revocation tested appropriately for credential type.
+- [ ] Consistency across vault, target, and consumers verified.
+- [ ] Handling of old credentials and existing sessions defined.
+- [ ] Error handling and recovery workflows understood by operators.
 
-### Bằng chứng và quyết định production
+### Evidence and Production Decision
 
-- [ ] Audit truy vết được chủ thể, đối tượng, thời gian và kết quả.
-- [ ] Cảnh báo đến đúng nhóm tiếp nhận và có owner xử lý.
-- [ ] Các bản sao và đường sử dụng cũ đã được xử lý theo phạm vi chuyển đổi.
-- [ ] Ngoại lệ có phê duyệt, kiểm soát bù, owner và ngày hết hạn.
-- [ ] Độ bao phủ được tính trên inventory đã chốt, tách riêng phần chưa đạt.
-- [ ] Runbook và bằng chứng bàn giao truy cập được bởi người có trách nhiệm.
-- [ ] Người có thẩm quyền đã đưa ra quyết định nghiệm thu cho phạm vi cụ thể.
+- [ ] Audits trace subject, object, timestamp, and outcome.
+- [ ] Alerts reach the right receiving team and have remediation owners.
+- [ ] Legacy copies and old usage paths handled per cutover scope.
+- [ ] Exceptions have approvals, compensating controls, owners, and expiration dates.
+- [ ] Coverage computed on locked inventory, separating unachieved items.
+- [ ] Runbooks and handover evidence accessible to accountable parties.
+- [ ] Authorized decision-maker has signed off acceptance for the specific scope.
 
-## 15. Duy trì trạng thái sau go-live
+## 15. Sustaining State Post-Go-Live
 
-Mục “đã vault credential” cần tiếp tục được duy trì khi hệ thống thay đổi. Những sự kiện như tạo tài khoản mới, thêm máy chủ, đổi owner, thêm job, thay connector hoặc mở rộng quyền ứng dụng có thể làm điều kiện nghiệm thu trước đó không còn đủ.
+The "credentials vaulted" item requires ongoing upkeep as systems evolve. Events like creating new accounts, adding servers, changing owners, adding jobs, swapping connectors, or expanding app permissions can invalidate prior acceptance conditions.
 
-Có thể đưa các hoạt động sau vào vận hành:
+Operationalize these ongoing activities:
 
-- Đối soát phát hiện mới với inventory và bản ghi vault.
-- Theo dõi credential lâu chưa xác minh, rotation thất bại và ngoại lệ sắp hết hạn.
-- Rà soát identity có quyền đọc nhiều secret hoặc có quyền tăng bất thường.
-- Kiểm tra lại dependency khi ứng dụng triển khai phiên bản mới.
-- Thu hồi quyền của người dùng, vendor hoặc workload không còn sử dụng.
-- Lấy mẫu kiểm tra luồng truy cập và bằng chứng theo mức rủi ro.
+- Reconcile new discoveries against inventory and vault records.
+- Track stale verifications, failed rotations, and expiring exceptions.
+- Review identities holding read access to many secrets or unusual permission growth.
+- Re-verify dependencies when applications deploy new versions.
+- Revoke access for departed users, vendors, or retired workloads.
+- Sample-test access flows and evidence based on risk.
 
-Giá trị của vault nằm ở việc credential được nhận diện, sử dụng đúng quyền, quản lý vòng đời và truy vết trong vận hành. Nghiệm thu production cần chứng minh được những điều đó cho phạm vi cụ thể, thay vì chỉ xác nhận đã có một nơi để cất bí mật.
+The value of a vault lies in credentials being identified, used with right-sized access, lifecycle-managed, and traced in operations. Production acceptance must prove those properties for a specific scope rather than merely confirming a place exists to store secrets.

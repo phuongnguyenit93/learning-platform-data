@@ -1,117 +1,117 @@
-# Rotation network device password
+# Network Device Password Rotation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Rotation network device password là luân chuyển mật khẩu dùng để quản trị thiết bị mạng như router, switch, firewall, thiết bị VPN hoặc cân bằng tải. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), quy trình phải phối hợp vault, connector, thiết bị và các bên đang sử dụng tài khoản đó.
+Network device password rotation is rotating passwords used to administer network devices such as routers, switches, firewalls, VPN appliances, or load balancers. In Privileged Access Management (PAM), the process must coordinate the vault, connectors, devices, and parties using the account.
 
-Mục tiêu không dừng ở việc thiết bị chấp nhận một lệnh đổi mật khẩu. Cần bảo đảm giá trị mới được bảo vệ, xác thực được bằng một phiên mới, có hiệu lực ở đúng nguồn danh tính, được lưu bền theo cơ chế thiết bị và được các consumer sử dụng đúng. Với cụm nhiều node, còn phải biết thay đổi đã tới những node nào.
+The goal does not stop at having the device accept a password-change command. You must ensure the new value is protected, can authenticate a fresh session, is effective at the right identity source, is persisted per device mechanisms, and is properly used by consumers. For multi-node clusters, you must also know which nodes the change reached.
 
-Ví dụ, PAM đổi mật khẩu tài khoản local trên firewall active nhưng chưa lưu cấu hình hoặc chưa đồng bộ sang standby. Phiên quản trị cũ vẫn hoạt động và connector báo thành công. Khi thiết bị khởi động lại hoặc đổi vai trò, mật khẩu có thể trở về trạng thái khác với vault. Đây là lỗi vòng đời credential, dù lệnh ban đầu không trả lỗi.
+For example, PAM changes a local account password on an active firewall without saving configuration or syncing to standby. An old administrative session remains active and the connector reports success. When the device reboots or fails over, the password may revert to a state differing from the vault. This is a credential lifecycle failure even though the initial command returned no error.
 
-Bài học thuộc chương Password rotation, tập trung vào tài khoản quản trị và danh tính dịch vụ trên hạ tầng mạng nhạy cảm. Cách triển khai cần gắn với least privilege, quyền JIT/JEA khi phù hợp, vault, giám sát phiên và bằng chứng kiểm toán, ứng phó sự cố. Tên trạng thái và mô hình dưới đây là tham khảo, không phải lệnh hoặc API dùng chung cho mọi hãng thiết bị.
+This lesson belongs to the Password rotation chapter, focusing on administrative accounts and service identities on sensitive network infrastructure. Implementations must connect with least privilege, JIT/JEA privileges where appropriate, vaulting, session monitoring, and evidence for auditing and incident response. State names and models below are references, not universal commands or APIs across all device vendors.
 
-## 2. Xác định đúng loại mật khẩu cần thay
+## 2. Identifying the Exact Password Type to Change
 
-Trước khi tạo một job rotation, phải xác định nơi có thẩm quyền quản lý credential và chức năng của nó.
+Before creating a rotation job, identify the authoritative credential management location and its function.
 
-| Loại bí mật | Nơi quản lý hoặc sử dụng | Điều cần phân biệt |
+| Secret Type | Management or Usage Location | Distinctions to Make |
 |---|---|---|
-| Mật khẩu tài khoản local | Cơ sở tài khoản trên thiết bị hoặc cụm | Có thể riêng từng node hoặc được đồng bộ, tùy nền tảng |
-| Mật khẩu tài khoản AAA tập trung | Hệ thống danh tính hoặc dịch vụ xác thực trung tâm | Đổi trên thiết bị có thể không tác động tới mật khẩu đang được dùng |
-| Mật khẩu nâng mức đặc quyền | Bước chuyển sang chế độ hoặc vai trò đặc quyền | Có thể khác mật khẩu đăng nhập ban đầu |
-| Shared secret giữa thiết bị và dịch vụ AAA | Quan hệ tin cậy giữa client và server xác thực | Không phải mật khẩu của người quản trị; cần phối hợp hai phía |
-| Credential của công cụ quản lý | NMS, hệ thống backup cấu hình, tự động hóa hoặc API client | Có nhiều consumer, cache và phiên đang hoạt động |
-| Bí mật giao thức khác | Credential giám sát, khóa giao thức hoặc bí mật dịch vụ | Có vòng đời và phụ thuộc riêng, không gộp tùy tiện vào job đổi mật khẩu quản trị |
+| Local account password | Account database on device or cluster | May be per-node or synchronized, depending on platform |
+| Centralized AAA account password | Central identity system or authentication service | Changing on device may not affect the password in use |
+| Privilege escalation password | Step transitioning to privileged mode or role | May differ from initial login password |
+| Shared secret between device and AAA service | Trust relationship between client and auth server | Not an admin user password; requires two-sided coordination |
+| Management tool credentials | NMS, config backup systems, automation, or API clients | Have multiple consumers, caches, and active sessions |
+| Other protocol secrets | Monitoring credentials, protocol keys, or service secrets | Have separate lifecycles and dependencies; do not arbitrarily bundle into admin password rotation jobs |
 
-AAA là Authentication, Authorization và Accounting: xác thực, phân quyền và ghi nhận hoạt động. Một thiết bị có thể dùng nhiều nguồn danh tính theo một chuỗi phương thức. Cách chuyển sang nguồn dự phòng phụ thuộc cấu hình và nền tảng; không mặc định một lần AAA từ chối sẽ tự chuyển sang tài khoản local.
+AAA stands for Authentication, Authorization, and Accounting. A device may use multiple identity sources in a method list. Fallback behavior depends on configuration and platform; do not assume a centralized AAA rejection automatically falls back to a local account.
 
-Tài khoản local và tài khoản tập trung có thể trùng tên nhưng là hai danh tính khác nhau. Nếu phép thử đăng nhập đang đi qua AAA, thành công của nó không chứng minh mật khẩu local vừa thay đã hoạt động. Phải biết nguồn xác thực thực tế được dùng.
+A local account and a centralized account may share the same name yet be two distinct identities. If a login test goes through AAA, its success does not prove the newly changed local password works. Know the actual authentication source in use.
 
-Mật khẩu đăng nhập và mật khẩu nâng quyền cũng không được coi là cùng một giá trị chỉ vì cả hai thuộc một thiết bị. Nếu connector cần cả hai, các tham chiếu và phiên bản phải được quản lý nhất quán theo quy trình được hỗ trợ.
+Login passwords and privilege-escalation passwords must not be assumed identical merely because both belong to one device. If the connector needs both, references and versions must be managed consistently per supported workflows.
 
-## 3. Kiểm kê thiết bị, tài khoản và phụ thuộc
+## 3. Inventorying Devices, Accounts, and Dependencies
 
-Mỗi đối tượng rotation cần có thông tin đủ để nhận diện và điều phối.
+Each rotation target needs sufficient information for identification and coordination.
 
-| Nhóm thông tin | Nội dung cần xác định |
+| Information Group | Content to Define |
 |---|---|
-| Tài nguyên | ID thiết bị hoặc cụm, vai trò mạng, môi trường, tenant và chủ sở hữu |
-| Điểm quản trị | Địa chỉ quản trị, API hoặc giao thức, đường mạng và nguồn được phép |
-| Danh tính đích | Tên tài khoản, local hay tập trung, miền hoặc nguồn có thẩm quyền |
-| Quyền | Quyền đăng nhập, quyền đổi mật khẩu, quyền lưu cấu hình và mức tác vụ cần dùng |
-| Nền tảng | Dòng thiết bị, phiên bản phần mềm, connector profile và khả năng đã được kiểm tra |
-| Cấu hình | Thay đổi tác động ngay hay qua candidate/commit; cách lưu bền và hoàn tác |
-| Cụm | Các node, địa chỉ từng node, cơ chế đồng bộ, tài khoản dùng chung hay riêng |
-| Consumer | Broker, script, NMS, backup cấu hình, công cụ tự động và người dùng được phép |
-| Khôi phục | Đường quản trị độc lập, người chịu trách nhiệm, cửa sổ và điều kiện dừng |
+| Resource | Device or cluster ID, network role, environment, tenant, and owner |
+| Management endpoint | Management address, API or protocol, network path, and allowed sources |
+| Target identity | Account name, local vs. centralized, domain or authoritative source |
+| Privileges | Login rights, password-change rights, config-save rights, and required task level |
+| Platform | Device family, software version, connector profile, and tested capabilities |
+| Configuration | Whether changes take effect immediately or via candidate/commit; persistence and rollback |
+| Cluster | Nodes, per-node addresses, sync mechanism, shared vs. per-node accounts |
+| Consumers | Brokers, scripts, NMS, config backups, automation tools, and authorized users |
+| Recovery | Independent management path, accountable handler, window, and stop conditions |
 
-Một địa chỉ quản trị ảo có thể chỉ đưa tới node đang active. Kiểm tra qua địa chỉ đó chưa chứng minh standby hoặc mọi thành viên stack đã có trạng thái phù hợp. Cần danh sách binding giữa credential, tài khoản và từng tài nguyên thực sự chịu tác động.
+A virtual management address may route only to the currently active node. Testing via that address does not prove standby or every stack member is in the right state. You need a binding list linking credentials, accounts, and each impacted resource.
 
-Nếu nhiều bản ghi hoặc nhiều hệ thống tự động cùng quản lý một tài khoản, cần thống nhất nơi điều khiển vòng đời. Hai job đổi cùng mật khẩu có thể làm vault và thiết bị liên tục mất đồng bộ, kể cả khi mỗi job riêng lẻ chạy đúng lệnh.
+If multiple records or automation systems manage the same account, unify lifecycle control. Two jobs rotating the same password can leave the vault and device continually out of sync, even if each job executes valid commands individually.
 
-Consumer không chỉ là người mở phiên. Một hệ thống backup cấu hình chạy cuối tuần có thể vẫn giữ mật khẩu cũ và gây khóa tài khoản sau khi rotation đã đóng. Phải biết cách nạp lại, thời gian cache và cách thử từng consumer theo mức tác động.
+Consumers are not limited to interactive session users. A configuration backup system running on weekends may still hold the old password and lock out the account after rotation closed. Know reload methods, cache lifetimes, and low-impact per-consumer verification.
 
-## 4. Preflight và ranh giới quản trị
+## 4. Preflight and Management Boundaries
 
 ```mermaid
 flowchart LR
-    O[Chủ thiết bị / người điều phối] --> P[Policy và kế hoạch rotation]
-    P --> V[Vault và operation ledger]
-    V --> C[Connector được ủy quyền]
-    C --> M[Mặt phẳng quản trị thiết bị]
-    M --> R[Cấu hình đang chạy / candidate]
-    R --> S[Cấu hình lưu bền theo nền tảng]
-    M --> H[Các node và nguồn xác thực liên quan]
-    B[Broker / consumer] --> V
+    O[Device owner / coordinator] --> P[Rotation policy and plan]
+    P --> V[Vault and operation ledger]
+    V --> C[Authorized connector]
+    C --> M[Device management plane]
+    M --> R[Running / candidate config]
+    R --> S[Persistent config per platform]
+    M --> H[Related nodes and auth sources]
+    B[Broker / consumers] --> V
     B --> M
-    C --> E[Audit không chứa secret]
+    C --> E[Secret-free audit]
     B --> E
 ```
 
-Trước thay đổi, xác minh đường quản trị bằng giao thức được bảo vệ và danh tính máy chủ bằng host key, chứng thư hoặc cơ chế trust phù hợp. Không tự hạ xuống giao thức không bảo vệ hoặc bỏ xác minh máy chủ khi connector gặp lỗi.
+Before making changes, verify the management path uses protected protocols and validate host identity via host keys, certificates, or appropriate trust mechanisms. Do not downgrade to unprotected protocols or disable host verification when a connector encounters errors.
 
-Danh tính rotation chỉ cần quyền phù hợp với phạm vi tài khoản, thao tác và thiết bị. Quyền đổi mật khẩu không nên mặc nhiên kéo theo quyền sửa mọi chính sách mạng. Với quyền lưu cấu hình hoặc quản trị rộng không thể tách trong nền tảng, ghi rõ giới hạn và bổ sung kiểm soát vận hành phù hợp.
+The rotation identity needs only permissions suited to the account, operation, and device scope. Password-change rights should not automatically include permission to modify all network policies. Where config-save or broad admin rights cannot be separated on the platform, document the limit and add compensating operational controls.
 
-Xác nhận điều kiện cửa sổ bảo trì, tình trạng thiết bị, operation cấu hình khác và đường khôi phục độc lập. Một phiên console phụ thuộc cùng nguồn AAA đang lỗi không đương nhiên là đường khôi phục độc lập. Kiểm tra cả quyền và khả năng tiếp cận đường đó theo quy trình cho phép.
+Confirm maintenance window conditions, device health, other configuration operations, and independent recovery paths. A console session relying on the same failing AAA source is not necessarily an independent recovery path. Verify both permissions and reachability of that path per authorized procedures.
 
-Rotation là thay đổi trên mặt phẳng quản trị, nhưng lỗi lệnh hoặc lưu cấu hình không đúng có thể ảnh hưởng dịch vụ mạng. Connector không được đồng thời sửa routing, firewall policy hoặc cấu hình ngoài phạm vi chỉ để thuận tiện đăng nhập.
+Rotation is a management-plane change, yet command errors or improper config saves can impact network services. Connectors must not simultaneously alter routing, firewall policies, or out-of-scope configuration merely for login convenience.
 
-## 5. Chuẩn bị mật khẩu và connector profile
+## 5. Preparing Passwords and Connector Profiles
 
-Mật khẩu mới cần được sinh bằng cơ chế tin cậy, đáp ứng chính sách tổ chức và giới hạn thực tế của thiết bị. Giới hạn có thể liên quan độ dài, tập ký tự, lịch sử mật khẩu hoặc cách nhập qua API và CLI. Kiểm tra các giới hạn trong môi trường được phép trước khi triển khai production.
+New passwords must be generated by a trustworthy mechanism, meeting organizational policy and actual device limits. Limits may involve length, character sets, password history, or input handling over APIs and CLI. Verify limits in an authorized environment before production rollout.
 
-Không sinh một giá trị rồi tự cắt, bỏ khoảng trắng hoặc thay ký tự để connector gửi được. Việc biến đổi có thể làm vault giữ một giá trị còn thiết bị nhận giá trị khác. Đừng hạ độ mạnh một cách âm thầm; cần chọn tập ký tự và chiều dài tương thích ngay trong chính sách sinh.
+Do not generate a value and then truncate, strip whitespace, or substitute characters just so the connector can send it. Transformation can leave the vault holding one value while the device receives another. Do not silently degrade strength; select compatible character sets and lengths directly in the generation policy.
 
-Connector profile phải phù hợp nền tảng, phiên bản phần mềm và phương thức quản lý. Với CLI tương tác, cần xử lý chế độ lệnh, prompt, phân trang, xác nhận, lỗi cú pháp, command authorization và phản hồi bất thường. Một dấu nhắc quay lại không chứng minh lệnh đã áp dụng đúng.
+Connector profiles must match the platform, software version, and management method. For interactive CLI, handle command modes, prompts, pagination, confirmations, syntax errors, command authorization, and unexpected responses. A returned prompt does not prove the command applied properly.
 
-Một số giao diện phân biệt nhập mật khẩu mới với nhập một biểu diễn đã mã hóa hoặc hash. Không sao chép chuỗi trong cấu hình rồi coi đó là mật khẩu plaintext có thể đăng nhập. Cách đọc và ghi phải theo ngữ nghĩa của nền tảng; không đoán từ nhãn một trường hoặc tự chuyển định dạng ngoài khả năng hỗ trợ.
+Some interfaces distinguish entering a new plaintext password from entering an encrypted or hashed representation. Do not copy strings from configuration and treat them as plaintext login passwords. Reading and writing must follow platform semantics; do not guess from a field label or transform formats beyond supported capabilities.
 
-Secret đi qua connector có thể xuất hiện trong dòng lệnh cấu hình, echo của terminal, trace hoặc exception. Cần bảo vệ các điểm đó trước khi đưa dữ liệu tới log, bản ghi phiên và hệ thống hỗ trợ. Lưu tham chiếu phiên bản và mã kết quả, không lưu câu lệnh đầy đủ có mật khẩu. Che ở giao diện xem log chưa đủ nếu stream gốc vẫn chứa giá trị.
+Secrets passing through a connector can appear in config command lines, terminal echo, traces, or exceptions. Protect these points before data reaches logs, session recordings, and support systems. Store version references and result codes, not full commands containing passwords. Masking in a log viewer is insufficient if raw streams still contain the value.
 
-## 6. Quy trình rotation đầu cuối
+## 6. End-to-End Rotation Process
 
-### 6.1. Tạo operation và bảo vệ ứng viên
+### 6.1. Creating Operations and Protecting Candidates
 
-Một quy trình thường có các bước sau:
+A typical process includes these steps:
 
-1. **Xác nhận phạm vi:** đúng tenant, thiết bị, nguồn danh tính, tài khoản và loại mật khẩu; policy và cửa sổ thay đổi còn hợp lệ.
-2. **Điều phối:** nhận quyền thực hiện trên tài khoản và tài nguyên cấu hình liên quan, kiểm tra không có rotation hoặc thay đổi xung đột.
-3. **Preflight:** xác minh đường quản trị, trust, trạng thái tài khoản, quyền thao tác, consumer và phương án khôi phục.
-4. **Chuẩn bị phiên bản:** sinh và lưu mật khẩu ứng viên trong vault theo cơ chế bảo vệ có thể phục hồi; gắn operation ID và revision cần thiết.
-5. **Áp dụng:** connector thực hiện đúng thao tác đổi credential theo profile, không sửa phần cấu hình ngoài phạm vi.
-6. **Xác minh:** tạo phiên mới dùng đúng ứng viên từ vault, đúng nguồn xác thực và tác vụ kiểm tra tối thiểu.
-7. **Hoàn tất cấu hình:** commit, xác nhận hoặc lưu bền theo nền tảng, rồi kiểm tra kết quả và các node liên quan.
-8. **Công bố:** cập nhật phiên bản được cấp phát theo điều kiện đã định nghĩa, ngăn ghi đè một operation khác.
-9. **Chuyển consumer:** nạp lại credential, thử bằng kết nối mới và kiểm tra chức năng từng consumer.
-10. **Kết thúc:** xử lý quyền hoặc phiên cũ theo chính sách, lưu bằng chứng, giải phóng điều phối và theo dõi sau thay đổi.
+1. **Confirm scope:** exact tenant, device, identity source, account, and password type; valid policy and change window.
+2. **Coordinate:** acquire execution rights over the account and related configuration resources, verifying no conflicting rotation or change exists.
+3. **Preflight:** verify management path, trust, account state, operation rights, consumers, and recovery plan.
+4. **Stage version:** generate and store candidate password in the vault under recoverable protection; attach operation ID and required revision.
+5. **Apply:** connector performs the exact credential change per profile without altering out-of-scope configuration.
+6. **Verify:** create a fresh session using the exact candidate from the vault, exact authentication source, and minimal test task.
+7. **Complete config:** commit, confirm, or persist per platform, then verify outcomes and related nodes.
+8. **Publish:** update issued version under defined conditions, preventing overwrites by another operation.
+9. **Migrate consumers:** reload credentials, test with fresh connections, and check functions per consumer.
+10. **Close:** handle old permissions or sessions per policy, store evidence, release coordination lock, and monitor post-change.
 
-Trình tự giữa áp dụng, commit và xác minh phải được điều chỉnh theo nền tảng. Có thiết bị chỉ dùng cấu hình mới sau commit; có thiết bị thay ngay giá trị đang chạy; có cơ chế yêu cầu xác nhận trước hạn để tránh tự hoàn tác. Không áp một chuỗi lệnh cố định cho mọi thiết bị.
+The order among apply, commit, and verify must adapt to the platform. Some devices use new config only after commit; others immediately change the running value; some require confirmation before a timer to prevent auto-rollback. Do not impose one rigid command sequence on every device.
 
-Với hệ thống một mật khẩu, khoảng giữa thay đích và chuyển consumer có thể gây lỗi xác thực. Cần kế hoạch tạm dừng, điều phối hoặc chuyển đổi được nền tảng hỗ trợ. Không mặc định thiết bị chấp nhận hai mật khẩu đồng thời để đạt thay đổi không gián đoạn.
+For single-password systems, the gap between changing the target and migrating consumers can cause auth errors. Have a plan to pause, coordinate, or transition as supported by the platform. Do not assume devices accept two passwords simultaneously for zero-disruption changes.
 
-### 6.2. Theo dõi trạng thái thay vì một cờ thành công
+### 6.2. Tracking State Rather Than a Single Success Flag
 
-Mã giả sau thể hiện ranh giới xử lý, không phải lệnh CLI hoặc mã triển khai hoàn chỉnh:
+The following pseudocode illustrates processing boundaries, not CLI commands or complete implementation code:
 
 ```text
 rotate_network_account(binding, expected_revision, operation_key):
@@ -135,132 +135,132 @@ rotate_network_account(binding, expected_revision, operation_key):
     record_completion_with_evidence(operation)
 ```
 
-Cần định nghĩa rõ điều kiện từng bước và thứ tự phù hợp profile. Không giữ giao dịch cơ sở dữ liệu mở trong suốt các lời gọi mạng dài; trạng thái operation cần được ghi theo các điểm có thể phục hồi. Điều phối thao tác từ xa và cập nhật nguyên tử trong vault là hai trách nhiệm khác nhau.
+Define step conditions and profile-appropriate ordering clearly. Do not hold database transactions open across long network calls; operation state should be persisted at recoverable checkpoints. Coordinating remote operations and atomically updating the vault are distinct responsibilities.
 
-Idempotency giúp một lần retry không tạo thêm operation vô tình, nhưng không tự bảo đảm lệnh ở thiết bị chỉ chạy một lần. Connector phải nhận diện trạng thái hoặc đối soát kết quả. Khóa hết hạn cũng không tự ngăn một tác nhân cũ tiếp tục sửa thiết bị; thiết kế cần cách quản lý tình huống đó theo khả năng nền tảng.
+Idempotency prevents a retry from accidentally creating another operation, yet it does not guarantee a device-side command ran only once. Connectors must inspect state or reconcile outcomes. Expiring locks also do not stop a stale actor from continuing to modify a device; designs need mechanisms to manage that per platform capabilities.
 
-### 6.3. Xác minh bằng phiên mới
+### 6.3. Verifying with a Fresh Session
 
-Phiên đã đăng nhập trước khi đổi mật khẩu thường không xác thực lại chỉ vì credential thay đổi. Có thể giữ một phiên theo kế hoạch để hỗ trợ khôi phục, nhưng không dùng nó làm bằng chứng mật khẩu mới đúng.
+Sessions logged in prior to password change usually do not re-authenticate merely because a credential changed. A planned session may be kept open to assist recovery, but do not use it as evidence the new password works.
 
-Tạo phiên độc lập bằng ứng viên đã lưu trong vault, không dùng giá trị trong bộ nhớ riêng của người vận hành hoặc kết nối ghép kênh cũ. Xác minh đúng device identity, tài khoản và nguồn xác thực. Nếu tài khoản có bước nâng quyền riêng, kiểm tra từng bước theo chức năng connector được cấp.
+Establish an independent session using the vault-stored candidate, not a value in an operator's private memory or an old multiplexed connection. Verify exact device identity, account, and authentication source. If the account has a separate privilege escalation step, verify each step per granted connector capabilities.
 
-Phép thử tác vụ nên là đọc thông tin định danh hoặc trạng thái tối thiểu được cho phép. Nếu đăng nhập thành công nhưng một lệnh bị từ chối do command authorization, ghi nhận đây là lỗi quyền tác vụ; không tự nâng toàn bộ quyền để báo thành công.
+Functional checks should be permitted minimal reads of identity or status. If login succeeds but a command fails due to command authorization, record this as an action-permission error; do not automatically elevate full privileges just to report success.
 
-Nếu cần xác minh tài khoản local nhưng đường vào luôn dùng AAA, phải có cách kiểm tra local được nền tảng và chính sách cho phép. Không ngắt dịch vụ AAA production để ép fallback trong một job rotation thông thường. Khi chưa có phép thử đủ tin cậy, ghi rõ binding chưa được xác minh đầy đủ.
+If verifying a local account when normal ingress always uses AAA, have a platform- and policy-approved local verification method. Do not take down production AAA to force fallback during routine rotation jobs. Where reliable verification is unavailable, record clearly that the binding is not yet fully verified.
 
-## 7. Cấu hình đang chạy, commit và lưu bền
+## 7. Running Config, Commit, and Persistence
 
-### 7.1. Xác định ngữ nghĩa của từng nền tảng
+### 7.1. Understanding Platform Semantics
 
-Trên một số thiết bị, thay đổi có hiệu lực trong cấu hình đang chạy rồi cần lưu để tồn tại sau khởi động. Nền tảng khác dùng candidate và commit hoặc tự lưu theo cơ chế riêng. Không giả định mọi thiết bị có cùng cặp running/startup hay cùng thao tác save.
+On some devices, changes take effect in running configuration and then require saving to survive reboot. Other platforms use candidate and commit models or auto-persist via their own mechanisms. Do not assume all devices share running/startup pairs or identical save operations.
 
-Cần theo dõi các mốc riêng:
+Track distinct milestones:
 
-| Mốc | Bằng chứng cần có |
+| Milestone | Required Evidence |
 |---|---|
-| Thao tác được chấp nhận | Kết quả đã được connector hiểu theo profile, không chỉ có prompt |
-| Credential mới xác thực được | Phiên mới dùng đúng version và nguồn danh tính |
-| Commit hoặc xác nhận hoàn tất | Trạng thái operation trên thiết bị theo cơ chế được hỗ trợ |
-| Lưu bền | Bằng chứng cấu hình liên quan đã được ghi theo ngữ nghĩa nền tảng |
-| Cụm đạt yêu cầu | Trạng thái đồng bộ và phép kiểm tra các binding liên quan |
+| Operation accepted | Result parsed by connector per profile, not merely a prompt returned |
+| New credential authenticates | Fresh session using right version and identity source |
+| Commit or confirm completed | Operation status on device per supported mechanism |
+| Persisted | Evidence relevant configuration was written per platform semantics |
+| Cluster compliant | Sync status and checks across relevant bindings |
 
-Nếu nền tảng có tự hoàn tác sau một khoảng thời gian chưa được xác nhận, phải theo dõi thời hạn và kết quả xác nhận. Mật khẩu mới đăng nhập được trước khi hoàn tác chưa đủ để công bố rằng thay đổi đã bền vững.
+If the platform auto-rolls back after an unconfirmed timeout, track the deadline and confirmation result. Logging in with the new password before rollback triggers is insufficient to declare the change durable.
 
-### 7.2. Không lưu ngoài phạm vi một cách mù quáng
+### 7.2. Do Not Blindly Save Out-of-Scope Changes
 
-Một thao tác lưu hoặc commit có thể bao gồm các thay đổi đang chờ khác, tùy thiết bị. Vì vậy, cần phối hợp với chủ cấu hình, kiểm tra thay đổi xung đột và phạm vi được duyệt. Không tự lưu mọi thay đổi tồn đọng chỉ để giữ mật khẩu mới.
+A save or commit operation may include other pending configuration changes, depending on the device. Coordinate with configuration owners, check for conflicting changes, and verify approved scope. Do not automatically save all pending edits just to persist the new password.
 
-Nếu cần snapshot hoặc diff để phục hồi, bảo vệ chúng như dữ liệu nhạy cảm: cấu hình có thể chứa tài khoản, hash, shared secret và thông tin hạ tầng. Không đưa toàn bộ nội dung cấu hình vào log để chứng minh đã save. Chỉ lưu bằng chứng phù hợp và tham chiếu tới bản được bảo vệ khi cần.
+If snapshots or diffs are needed for recovery, protect them as sensitive data: configs can hold accounts, hashes, shared secrets, and infrastructure details. Do not dump entire config contents into logs to prove a save occurred. Store appropriate evidence and references to protected artifacts when needed.
 
-Không khởi động lại thiết bị production như một phép thử mặc định sau mỗi rotation. Xác nhận persistence bằng cơ chế được hỗ trợ; kiểm thử reboot cần kế hoạch vận hành riêng, phạm vi và cửa sổ phù hợp.
+Do not reboot production devices as a default test after every rotation. Confirm persistence via supported mechanisms; reboot testing requires a separate operational plan, scope, and window.
 
-### 7.3. Khi runtime đã đổi nhưng persistence chưa hoàn tất
+### 7.3. When Runtime Changed but Persistence Is Incomplete
 
-Giữ trạng thái chuyển tiếp rõ ràng. Mật khẩu ứng viên vẫn cần được bảo vệ và có thể dùng bởi thành phần khôi phục được phép, trong khi quyền cấp phát thông thường tuân thủ kế hoạch đã định nghĩa. Không đánh dấu hoàn tất hoặc tự quay về mật khẩu cũ khi chưa biết đích đang chấp nhận giá trị nào.
+Maintain clear transitional state. The candidate password must remain protected and accessible to authorized recovery components while normal issuance follows the defined plan. Do not mark complete or blindly revert to the old password before knowing which value the target currently accepts.
 
-Nếu thao tác lưu timeout, kết quả cũng có thể chưa biết. Cần đối soát trạng thái thiết bị và operation trước khi gửi lại thay đổi. Chỉ công bố hoàn tất khi đạt các điều kiện durability đã cam kết hoặc báo rõ ngoại lệ còn cần xử lý.
+If the save operation times out, the outcome may also be unknown. Reconcile device and operation state before resending changes. Declare completion only when committed durability criteria pass, or report clear remaining exceptions.
 
-## 8. Thiết bị HA, stack và cụm nhiều node
+## 8. HA Appliances, Stacks, and Multi-Node Clusters
 
-### 8.1. Xác định đơn vị rotation thực tế
+### 8.1. Identifying the Actual Unit of Rotation
 
-Trong hệ thống nhiều node, tài khoản có thể là local riêng từng thành viên, đối tượng được đồng bộ trong cụm hoặc danh tính tập trung ngoài cụm. Đơn vị điều phối cần theo nơi thực sự quản lý credential, không chỉ theo số địa chỉ IP.
+In multi-node systems, accounts may be per-member local, cluster-synchronized objects, or centralized external identities. Coordination units must follow where credentials are actually managed, not merely IP address count.
 
-Nếu một cấu hình được đồng bộ tự động, hai job độc lập đổi cùng tài khoản trên hai node có thể tạo xung đột. Nếu tài khoản riêng từng node, đổi ở active chưa xử lý tài khoản standby. Cần connector profile và dữ liệu binding diễn tả đúng mô hình đó.
+If config is automatically synced, two independent jobs changing the same account on two nodes can collide. If accounts are per-node, changing active leaves standby untouched. Connector profiles and binding metadata must accurately represent that model.
 
-Theo dõi ít nhất vai trò node, endpoint quản trị, nguồn xác thực, phiên bản đã xác minh, trạng thái lưu bền và đồng bộ cần thiết. Không lưu mật khẩu hoặc nội dung hash vào bảng theo dõi chỉ để phân biệt node.
+Track at least node role, management endpoint, authentication source, verified version, persistence state, and required sync. Do not store passwords or hash contents in tracking tables just to differentiate nodes.
 
-### 8.2. Chuyển đổi theo kế hoạch và kiểm tra từng binding
+### 8.2. Planned Cutover and Per-Binding Verification
 
-Thứ tự active, standby hoặc thành viên khác phụ thuộc nền tảng và mô hình đồng bộ; không có một thứ tự chung đúng cho mọi cụm. Kế hoạch cần bảo đảm không đồng thời làm mất mọi đường quản trị và có điều kiện dừng nếu node đầu tiên chưa đạt yêu cầu.
+Ordering across active, standby, or other members depends on platform and sync model; no single order fits every cluster. Plans must ensure all management paths are not lost simultaneously and include stop conditions if the first node fails checks.
 
-Khi có endpoint riêng từng node, cần xác minh đúng node và trust tương ứng. Một phiên mới qua địa chỉ ảo chỉ chứng minh đường vào hiện tại, không thay cho bằng chứng ở các binding khác. Nếu không thể kiểm tra trực tiếp một node theo thiết kế, ghi rõ giới hạn và bằng chứng thay thế được chấp thuận.
+When per-node endpoints exist, verify exact node identity and trust. A new session through a virtual IP proves only the current ingress path, not bindings on other nodes. If a node cannot be tested directly by design, document the limitation and approved alternative evidence.
 
-Nếu một node đã dùng mật khẩu mới còn node khác chưa đồng bộ, giữ trạng thái chuyển đổi, hạn chế các tác vụ cạnh tranh và đối soát nguyên nhân. Không tự tạo thêm mật khẩu cho toàn cụm hoặc tự tách một đối tượng dùng chung thành nhiều giá trị mà mô hình đích không hỗ trợ.
+If one node uses the new password while another has not synced, keep transitional state, restrict competing tasks, and reconcile cause. Do not generate extra cluster passwords or split a shared object into multiple values unsupported by the target model.
 
-Không ép failover chỉ để kiểm tra mật khẩu trong một job thông thường. Kiểm thử đổi vai trò là một hoạt động vận hành riêng, chỉ thực hiện khi thuộc kế hoạch đã được cho phép. Bằng chứng routine cần dựa trên phương pháp nền tảng hỗ trợ và giới hạn đã công bố.
+Do not force failover solely to test passwords in a routine job. Failover testing is a separate operational activity performed only under authorized plans. Routine evidence must rely on platform-supported methods and documented boundaries.
 
-## 9. Tích hợp với AAA và tài khoản khẩn cấp
+## 9. Integrating with AAA and Emergency Accounts
 
-### 9.1. Rotation tài khoản tập trung
+### 9.1. Centralized Account Rotation
 
-Nếu thiết bị xác thực qua dịch vụ trung tâm, đổi mật khẩu tài khoản đó phải diễn ra ở nơi có thẩm quyền. Một lần thay có thể ảnh hưởng nhiều thiết bị và cả hệ thống ngoài mạng. Cần kiểm kê consumer trên phạm vi danh tính trung tâm, thay vì mỗi thiết bị tự đổi thành một giá trị khác nhau.
+If devices authenticate via a central service, changing that account's password must occur at the authoritative source. One change may affect numerous devices and non-network systems. Inventory consumers across the centralized identity scope rather than letting each device rotate to a different value.
 
-Xác minh qua đúng nguồn AAA và bằng chứng liên quan. Một tài khoản local trùng tên có thể khiến người kiểm tra hiểu sai kết quả. Đừng cố tình làm nguồn AAA không sẵn sàng để chứng minh fallback hoạt động nếu điều đó không thuộc một kế hoạch kiểm thử được phép.
+Verify against the exact AAA source and related evidence. A same-named local account can mislead testers. Do not intentionally make AAA unavailable to prove fallback works unless part of an authorized test plan.
 
-Command authorization cũng có thể do AAA quyết định. Nếu connector đăng nhập được nhưng không được sửa tài khoản hoặc lưu cấu hình, cần xử lý quyền thao tác cụ thể theo chính sách. Không xóa kiểm soát phân quyền hoặc cấp vai trò quản trị toàn cục như một nhánh tự động.
+Command authorization may also be governed by AAA. If the connector can log in yet lacks permission to edit accounts or save config, address specific action privileges per policy. Do not strip authorization controls or assign global admin roles automatically.
 
-### 9.2. Shared secret và danh tính người dùng
+### 9.2. Shared Secrets and User Identities
 
-Shared secret giữa thiết bị với dịch vụ AAA là một quan hệ khác với mật khẩu người quản trị. Thay một phía không phối hợp có thể làm đường xác thực hoặc accounting gặp lỗi tùy cơ chế tích hợp.
+Shared secrets between devices and AAA services represent a different relationship from admin user passwords. Uncoordinated one-sided changes can break authentication or accounting depending on integration mechanisms.
 
-Cần một đối tượng quản lý, phạm vi phụ thuộc, trình tự chuyển đổi và phép thử riêng cho loại bí mật đó. Không gộp thao tác thay shared secret vào job đổi mật khẩu local chỉ vì cả hai xuất hiện trong cùng phần cấu hình thiết bị.
+Maintain separate managed objects, dependency scopes, transition sequences, and checks for that secret type. Do not bundle shared secret changes into local password rotation jobs merely because both appear in the same device config section.
 
-### 9.3. Tài khoản local khẩn cấp
+### 9.3. Emergency Local Accounts
 
-Tài khoản khẩn cấp cần chủ sở hữu, quyền sử dụng, đường truy cập, thời hạn cấp quyền và bằng chứng riêng. Private management path hoặc console không đủ nếu cơ chế đăng nhập vẫn phụ thuộc hoàn toàn vào thành phần đang gặp sự cố.
+Emergency accounts need separate owners, usage rights, access paths, privilege durations, and evidence. A private management path or console is insufficient if login still depends entirely on a failing component.
 
-Khi rotation nguồn xác thực chính, cần biết đường khôi phục nào vẫn còn hoạt động. Không đồng thời thay mọi credential chính và khẩn cấp mà chưa có trình tự bảo vệ khả năng quản trị. Nếu credential khẩn cấp nghi bị lộ, phải xử lý theo rủi ro; không giữ giá trị đó vô hạn chỉ vì nó là phương án dự phòng.
+When rotating the primary authentication source, know which recovery paths remain operational. Do not simultaneously change all primary and emergency credentials without a sequence protecting manageability. If an emergency credential is suspected exposed, address it by risk; do not keep it indefinitely just because it is a fallback.
 
-Sau sử dụng break-glass, xử lý quyền, phiên và rotation theo chính sách. Việc đóng một cửa sổ checkout không chứng minh người dùng đã quên hoặc xóa mật khẩu đã đọc.
+After break-glass usage, handle privileges, sessions, and rotation per policy. Closing a checkout window does not prove the user forgot or deleted the password they read.
 
-## 10. Lỗi một phần và phương án xử lý
+## 10. Partial Failures and Handling Approaches
 
-| Tình huống | Trạng thái cần giữ | Hành động phù hợp để xem xét |
+| Situation | State to Preserve | Appropriate Action to Consider |
 |---|---|---|
-| Không kết nối được hoặc host trust sai | Chưa xác định được đường quản trị hợp lệ | Chẩn đoán mạng và danh tính đích; không bỏ kiểm tra trust |
-| Mật khẩu ứng viên không đáp ứng policy | Chưa có thay đổi hợp lệ được xác nhận | Sửa chính sách sinh hoặc profile, không tự cắt chuỗi |
-| CLI trả prompt nhưng có lỗi cú pháp hoặc quyền | Chưa chứng minh đã áp dụng | Phân loại phản hồi, kiểm tra bước thao tác và quyền cụ thể |
-| Đổi mật khẩu timeout | Kết quả chưa biết | Đối soát operation, trạng thái thiết bị và một ứng viên có căn cứ |
-| Phiên mới đăng nhập được, save hoặc commit timeout | Runtime đã xác minh, persistence chưa biết | Kiểm tra và hoàn tất đúng operation, không báo hoàn tất |
-| Cơ chế tự hoàn tác có thể đã kích hoạt | Trạng thái thay đổi cần xác định lại | Kiểm tra commit hoặc rollback theo profile và xác thực có giới hạn |
-| Active đạt, standby chưa rõ | Chưa đạt điều kiện cụm | Dừng tiến trình theo kế hoạch, xử lý binding thiếu và đồng bộ |
-| Vault chưa công bố dù đích đã đổi | Chuyển đổi chưa hoàn tất | Hoàn tất phiên bản đã biết theo điều kiện, tránh đổi đích lần nữa |
-| Một consumer giữ mật khẩu cũ | Phụ thuộc chưa chuyển đổi | Dừng nguồn thử sai, sửa cách nạp, thử bằng kết nối mới |
-| Credential nghi lộ hoặc thay ngoài quy trình | Cần điều tra và xử lý quyền thực tế | Thu hồi hoặc thay mới, đối soát phiên và bảo vệ bằng chứng |
+| Unreachable or host trust mismatch | No valid management path established | Diagnose network and target identity; do not disable trust checks |
+| Candidate password fails policy | No valid change confirmed | Fix generation policy or profile; do not truncate strings |
+| CLI returns prompt with syntax or auth error | Application unproven | Classify response, inspect action step and exact privileges |
+| Password change times out | Outcome unknown | Reconcile operation, device state, and grounded candidate |
+| Fresh session logs in, save/commit times out | Runtime verified, persistence unknown | Inspect and complete exact operation; do not report complete |
+| Auto-rollback may have triggered | Change state requires re-determination | Check commit or rollback per profile and bounded auth |
+| Active passes, standby unknown | Cluster criteria unmet | Halt progression per plan, address missing binding and sync |
+| Vault unpublished though target changed | Transition incomplete | Complete known version conditionally; avoid rotating target again |
+| A consumer holds old password | Dependency unmigrated | Stop bad-attempt source, fix loading, test with fresh connection |
+| Suspected exposure or out-of-band change | Requires investigation and privilege review | Revoke or replace, reconcile sessions, and protect evidence |
 
-### 10.1. Retry không được làm tăng mất đồng bộ
+### 10.1. Retries Must Not Increase Desynchronization
 
-Timeout của thao tác thay đổi không chứng minh thiết bị chưa thực hiện. Cần giữ candidate được bảo vệ và operation ID, kiểm tra kết quả bằng cơ chế nền tảng cho phép. Không lặp reset với các giá trị mới hoặc thử mọi phiên bản lịch sử.
+A change timeout does not prove the device did not execute it. Keep the protected candidate and operation ID, checking outcomes via platform-permitted mechanisms. Do not repeatedly reset with new values or test all historical versions.
 
-Phép thử xác thực cũng có thể gây khóa tài khoản. Ngân sách cần tính tổng các consumer và connector dùng cùng danh tính. Nếu tool backup liên tục thử giá trị cũ, một connector chỉ thử vài lần vẫn có thể góp phần chạm ngưỡng khóa. Dừng nguồn thử và xử lý phụ thuộc trước khi unlock theo quyền được cấp.
+Authentication checks can also trigger account lockouts. Budgets must sum across all consumers and connectors sharing the identity. If a backup tool continuously retries the old value, a connector making only a few checks can still push over the lockout threshold. Stop retry sources and fix dependencies before unlocking under granted authority.
 
-### 10.2. Khôi phục không mặc định phục hồi mật khẩu cũ
+### 10.2. Recovery Does Not Default to Restoring the Old Password
 
-Nếu mật khẩu mới dùng được nhưng consumer lỗi, có thể hoàn tất chuyển đổi bằng cách sửa consumer. Nếu cần reset bằng danh tính quản lý độc lập, quyền đó phải đúng phạm vi và kết quả được lưu, xác minh lại.
+If the new password works while consumers fail, transition can be completed by fixing consumers. If reset via an independent management identity is required, that privilege must be properly scoped and results saved and re-verified.
 
-Không khôi phục giá trị cũ khi nghi bị lộ, bị thu hồi hoặc vi phạm chính sách. Ngay cả khi rollback được phép, nó vẫn cần thực thi trên thiết bị, xem xét persistence và consumer; đổi con trỏ vault không tự đổi trạng thái đích.
+Do not restore old values when suspected compromised, revoked, or violating policy. Even when rollback is allowed, it still must execute on the device, accounting for persistence and consumers; flipping a vault pointer does not change target state.
 
-Khôi phục cấu hình cũ cũng có thể làm sống lại credential cũ hoặc làm vault lệch với thiết bị. Sau restore, cần đối soát nguồn xác thực, trạng thái tài khoản và rotation theo kế hoạch. Bản sao cấu hình phải được bảo vệ vì có thể chứa dữ liệu xác thực hoặc thông tin giúp điều tra, không tự xóa toàn bộ để che dấu sự cố.
+Restoring old configuration can also resurrect old credentials or drift the vault from the device. After restoration, reconcile authentication sources, account states, and scheduled rotations. Config backups must be protected since they may hold auth data or forensic clues; do not wipe everything to conceal incidents.
 
-Nếu đường xử lý thông thường không khả dụng, chuyển tới chủ thiết bị hoặc dùng break-glass đã chuẩn bị theo điều kiện được phép. Không tự chuyển sang một tài khoản nền tảng dùng chung có quyền rộng mà thiếu ủy quyền.
+If normal paths are unavailable, escalate to the device owner or use prepared break-glass under permitted conditions. Do not switch to an unauthorized broad shared platform account.
 
-## 11. Ví dụ: firewall HA đã đổi runtime nhưng chưa rõ persistence
+## 11. Example: HA Firewall Changed Runtime with Unknown Persistence
 
-Giả sử một cặp firewall có tài khoản local được quản lý theo profile cụm đã xác nhận. Kế hoạch yêu cầu kiểm tra credential trên cả hai binding quản trị và bằng chứng lưu bền tương ứng. Broker và tool backup cấu hình được điều phối trong cửa sổ chuyển đổi.
+Suppose a firewall pair has a local account managed under a confirmed cluster profile. The plan requires checking credentials on both management bindings and corresponding persistence evidence. Broker and config backup tools are coordinated in the transition window.
 
-Vault đã bảo vệ V12 làm ứng viên, còn V11 là phiên bản công bố trước thay đổi. Sau thao tác, cả hai node xác thực được V12 qua phiên mới, nhưng phản hồi lưu bền của node thứ hai bị mất. Metadata minh họa có thể là:
+The vault protected V12 as candidate, with V11 as the published version prior to change. After execution, both nodes authenticate V12 via fresh sessions, but persistence response from the second node is lost. Illustrative metadata might look like:
 
 ```json
 {
@@ -285,94 +285,93 @@ Vault đã bảo vệ V12 làm ứng viên, còn V11 là phiên bản công bố
 }
 ```
 
-Đây là metadata giả, không phải API thiết bị và không chứa secret. V11 vẫn là tham chiếu công bố cũ nhưng không được mặc định cấp để mở phiên mới trong khoảng chuyển đổi đã bị giữ theo kế hoạch. Thành phần khôi phục được phép cần truy cập đúng ứng viên và trạng thái operation.
+This is synthetic metadata, not a device API, and contains no secrets. V11 remains the old published reference yet is not issued for new sessions during the planned transition hold. Authorized recovery components must access the exact candidate and operation state.
 
-Nhóm xử lý không tạo V13 để chạy lại toàn bộ job. Họ đối soát trạng thái lưu bền của node B bằng phương pháp profile hỗ trợ, xác định thao tác đã hoàn tất hay cần hoàn tất thêm, đồng thời bảo vệ khỏi thay đổi cấu hình cạnh tranh.
+The response team does not generate V13 to rerun the whole job. They reconcile node B's persistence state using profile-supported methods, determining whether the operation finished or needs completion, while protecting against concurrent config edits.
 
-Khi persistence và điều kiện đồng bộ đã xác nhận, quy trình công bố V12 theo operation và revision hiện hành. Broker cùng tool backup nạp phiên bản mới, tạo kết nối mới và được kiểm tra tác vụ. Chỉ sau khi các điều kiện bàn giao đạt, trạng thái mới được đóng hoàn tất.
+Once persistence and sync conditions confirm, the process publishes V12 under the current operation and revision. Broker and backup tool load the new version, establish fresh connections, and pass functional checks. Only after handover conditions pass is status closed complete.
 
-Nếu không xác định được node B hoặc có cơ chế tự hoàn tác đang chờ, giữ trạng thái chưa hoàn tất và chuyển đúng chủ sở hữu. Không ép failover, reboot hoặc bỏ qua bằng chứng durability chỉ để làm dashboard chuyển sang xanh.
+If node B cannot be determined or auto-rollback is pending, keep incomplete status and escalate to the accountable owner. Do not force failover, reboot, or skip durability evidence just to make the dashboard green.
 
-## 12. Bằng chứng và giám sát sau rotation
+## 12. Evidence and Post-Rotation Monitoring
 
-Bằng chứng cần nối được yêu cầu thay đổi, actor, tenant, credential, phiên bản, thiết bị hoặc cụm, operation và các consumer. Tách các mốc áp dụng, xác thực mới, commit, lưu bền, đồng bộ và chuyển consumer thay vì chỉ ghi một sự kiện “password changed”.
+Evidence must link change request, actor, tenant, credential, versions, device or cluster, operation, and consumers. Separate timestamps for apply, fresh auth, commit, persistence, sync, and consumer cutover rather than logging one "password changed" event.
 
-Những dữ liệu hữu ích gồm:
+Useful data includes:
 
-- Object và version reference, operation ID, profile và phạm vi tài khoản.
-- Device hoặc node ID, nguồn xác thực thực tế và điểm quản trị đã kiểm tra.
-- Thời điểm, kết quả có cấu trúc, mã lỗi và trạng thái chưa biết nếu có.
-- Bằng chứng persistence, commit hoặc đồng bộ theo khả năng nền tảng.
-- Kết quả từng consumer, số lần probe và các thao tác khôi phục được phép.
-- Quyết định công bố, actor phê duyệt nếu áp dụng và kết quả bàn giao.
+- Object and version references, operation ID, profile, and account scope.
+- Device or node IDs, actual authentication source, and tested management endpoints.
+- Timestamps, structured outcomes, error codes, and unknown states if any.
+- Persistence, commit, or sync evidence per platform capabilities.
+- Per-consumer results, probe counts, and authorized recovery actions.
+- Publication decision, approving actor if applicable, and handover outcomes.
 
-Không lưu mật khẩu, raw session có câu lệnh chứa secret hoặc toàn bộ cấu hình vào audit thông thường. Nếu cần giữ snapshot để khôi phục, lưu ở nơi được bảo vệ và dùng tham chiếu trong hồ sơ thay đổi.
+Do not store passwords, raw sessions containing secret commands, or full configs in ordinary audit logs. If snapshots must be kept for recovery, store them in a protected location and reference them in the change record.
 
-Cần kiểm tra cả nguồn log tại thiết bị, connector, broker, dịch vụ AAA và hệ thống tập trung. Câu lệnh nhập mật khẩu có thể đi qua accounting hoặc trace theo khả năng nền tảng; redaction ở client không tự bảo vệ các bản đã được ghi ở nơi khác. Dùng dữ liệu giả trong phép thử được phép để đánh giá đường ghi nhận và chọn cách quản lý phù hợp, không tự tắt toàn bộ accounting để tránh lộ secret.
+Check log sources on devices, connectors, brokers, AAA services, and central aggregators. Password entry commands can flow through accounting or traces depending on platform behavior; client-side redaction does not protect copies already written elsewhere. Use dummy data in authorized tests to inspect logging paths and choose proper controls rather than disabling all accounting to avoid leaking secrets.
 
-Theo dõi các trạng thái tồn đọng như persistence chưa biết, node chưa xác minh, consumer còn dùng phiên bản cũ, lỗi khóa tài khoản và drift sau restore. Một lần xác thực thành công phải gắn thời điểm, version và binding; không coi đó là chứng minh mật khẩu sẽ luôn còn đúng.
+Monitor remaining states such as unknown persistence, unverified nodes, consumers still using old versions, lockout errors, and post-restore drift. A successful auth check must bind to timestamp, version, and binding; do not treat it as proof the password will stay valid forever.
 
-Sau nâng cấp phần mềm thiết bị hoặc connector, khả năng nhận diện prompt, lỗi, commit và policy mật khẩu có thể thay đổi. Profile cần được kiểm tra lại theo phạm vi thay đổi trước khi mở rộng triển khai. Không dùng việc job trước từng thành công để bỏ qua khả năng tích hợp đã khác.
+After device software or connector upgrades, prompt recognition, errors, commits, and password policies may change. Re-verify profiles within change scope before expanding rollout. Do not rely on past job success to ignore changed integration behavior.
 
-## 13. Ma trận kiểm tra thiết kế
+## 13. Design Test Matrix
 
-Các phép thử dưới đây cần được thực hiện trong môi trường và phạm vi được phép, bằng tài khoản hoặc credential lab. Bài học không yêu cầu gây lỗi trên thiết bị production.
+Perform these tests in authorized environments and scopes using lab accounts or credentials. This lesson does not call for inducing failures on production devices.
 
-| Tình huống | Hành vi cần đạt | Bằng chứng cần xem |
+| Scenario | Required Behavior | Evidence to Inspect |
 |---|---|---|
-| Tài khoản local và AAA trùng tên | Xác minh đúng nguồn, không coi kết quả AAA là bằng chứng local | Nguồn xác thực và binding được kiểm tra |
-| Host key hoặc chứng thư không khớp | Dừng tại bước trust, không hạ mức bảo vệ | Quyết định và không gửi credential tới đích chưa xác minh |
-| Mật khẩu có ký tự hoặc độ dài không hỗ trợ | Phát hiện theo policy và profile; không cắt hoặc sửa âm thầm | Kết quả kiểm tra và phiên bản được bảo vệ |
-| CLI trả prompt cùng lỗi cú pháp | Không báo đã đổi thành công | Phân loại phản hồi và trạng thái operation |
-| Đăng nhập được nhưng thiếu quyền save | Phân biệt xác thực và phân quyền thao tác | Kết quả từng bước, không tự nâng toàn bộ quyền |
-| Thiết bị thay ngay runtime nhưng chưa lưu bền | Giữ trạng thái chuyển tiếp | Xác thực mới và persistence riêng |
-| Commit hoặc save bị timeout | Đối soát kết quả, không reset bằng giá trị mới liên tiếp | Operation ID và trạng thái thực tế của thiết bị |
-| Có cơ chế tự hoàn tác sau hạn | Theo dõi xác nhận hoặc kết quả hoàn tác theo profile | Trạng thái commit và phép kiểm tra sau đó |
-| Có cấu hình khác đang chờ lưu | Không lưu ngoài phạm vi một cách mù quáng | Điều phối thay đổi và phạm vi được duyệt |
-| Cụm có một node chưa đồng bộ | Không đóng hoàn tất cho toàn cụm | Kết quả từng node và nguồn đồng bộ |
-| Địa chỉ ảo chỉ đưa tới active | Không suy ra mọi node đã đạt | Binding và phép kiểm tra phù hợp các node liên quan |
-| Vault chưa công bố dù đích đã đổi | Tiếp tục cùng operation và ứng viên khi đủ căn cứ | Revision, version và kết quả công bố |
-| Tool backup còn cache mật khẩu cũ | Dừng nguồn thử sai, cập nhật và xác thực mới | Version thực dùng, lỗi và kiểm tra chức năng |
-| Các consumer cùng retry | Giới hạn theo tác động tài khoản thực tế | Số lần tại đích và điều phối retry |
-| Raw log hoặc AAA accounting có dữ liệu nhạy cảm | Phát hiện và bảo vệ từ nguồn, xử lý bản đã ghi theo chính sách | Log nguồn, collector, index và export |
-| Restore cấu hình cũ | Đối soát credential và nguồn xác thực trước cấp phát bình thường | Trạng thái phục hồi, verify và reconcile nếu cần |
+| Same-named local and AAA accounts | Verify exact source; do not treat AAA result as local proof | Verified authentication source and binding |
+| Host key or certificate mismatch | Halt at trust step; do not lower protection | Decision and no credential sent to unverified target |
+| Password has unsupported characters or length | Caught by policy and profile; no silent truncation or edits | Validation results and protected version |
+| CLI returns prompt with syntax error | Do not report change succeeded | Response classification and operation state |
+| Login succeeds but lacks save permission | Separate authentication from operation authorization | Per-step results; do not elevate full privileges |
+| Device updates runtime immediately without persisting | Keep transitional state | Separate fresh auth and persistence |
+| Commit or save times out | Reconcile outcome; do not reset sequentially with new values | Operation ID and actual device state |
+| Auto-rollback exists after timeout | Track confirmation or rollback result per profile | Commit state and subsequent check |
+| Other config changes pending save | Do not blindly save out-of-scope edits | Change coordination and approved scope |
+| Cluster has one unsynced node | Do not close complete for entire cluster | Per-node results and sync source |
+| Virtual IP routes only to active | Do not infer all nodes passed | Bindings and appropriate checks for relevant nodes |
+| Vault unpublished though target changed | Resume same operation and candidate when justified | Revision, version, and publication outcome |
+| Backup tool still caches old password | Stop bad-attempt source, update, and re-authenticate fresh | Actual version used, errors, and functional check |
+| Consumers retry concurrently | Bounded by actual account impact | Target attempt count and retry coordination |
+| Raw logs or AAA accounting contain sensitive data | Detect and protect at source; handle recorded copies per policy | Source logs, collectors, indexes, and exports |
+| Old config restored | Reconcile credentials and auth sources before normal issuance | Recovery state, verification, and reconciliation if needed |
 
-Với timeout sau thay đổi, kiểm tra riêng trường hợp đích đã đổi và trường hợp chưa đổi. Với HA, kiểm tra các mô hình tài khoản riêng và dùng chung đúng theo nền tảng trong phạm vi thiết kế. Với consumer, bắt buộc có lần xác thực mới thay vì chỉ nhìn một phiên cũ vẫn còn hoạt động.
+For post-change timeouts, test both target-changed and target-unchanged cases separately. For HA, test per-node and shared account models matching the platform within design scope. For consumers, require a fresh authentication rather than watching an old session stay alive.
 
-Kết quả kiểm tra cần nêu giới hạn. Nếu chưa thể xác minh persistence hoặc một binding, trạng thái đó phải được bàn giao cùng người chịu trách nhiệm, không thay bằng kết quả suy đoán từ prompt hoặc địa chỉ cụm.
+Test results must state limitations. If persistence or a binding could not be verified, hand over that state with an accountable owner rather than substituting guesses from a prompt or cluster IP.
 
-## 14. Tiêu chí nghiệm thu
+## 14. Acceptance Criteria
 
-Có thể dùng checklist sau khi triển khai quy trình rotation:
+You can use this checklist when deploying the rotation process:
 
-- [ ] Xác định đúng loại mật khẩu, nguồn danh tính và nơi có thẩm quyền thay đổi; không nhầm với shared secret hoặc bí mật giao thức khác.
-- [ ] Có chủ thiết bị, phạm vi tài khoản, tenant, binding và danh sách consumer được xác nhận.
-- [ ] Connector profile phù hợp nền tảng, kiểu thao tác và policy mật khẩu; không có biến đổi giá trị bí mật ngoài thiết kế.
-- [ ] Đường quản trị xác minh đúng host identity, danh tính thao tác có quyền phù hợp và đường khôi phục được kiểm tra.
-- [ ] Operation được điều phối với rotation và thay đổi cấu hình khác; retry và kết quả chưa biết có cách đối soát.
-- [ ] Mật khẩu ứng viên được bảo vệ và có khả năng phục hồi theo mô hình trước khoảng lỗi cần xử lý.
-- [ ] Thiết bị chấp nhận thay đổi, phiên mới dùng đúng ứng viên, tài khoản và nguồn xác thực đã được kiểm tra.
-- [ ] Commit, xác nhận hoặc persistence đạt điều kiện nền tảng; không chỉ dựa vào việc phiên cũ còn sống.
-- [ ] Các node và cơ chế đồng bộ cần thiết đã được đối soát, hoặc ngoại lệ được ghi rõ thay vì báo hoàn tất toàn cụm.
-- [ ] Phiên bản được công bố theo điều kiện, consumer đã nạp đúng và có phép thử chức năng bằng kết nối mới.
-- [ ] Mật khẩu cũ và phiên hiện hữu được xử lý theo chính sách, đặc biệt khi có nghi vấn lộ credential.
-- [ ] Log, trace, accounting và snapshot không phát tán secret ngoài mô hình bảo vệ; bằng chứng đủ để truy vết từng mốc.
-- [ ] Có theo dõi sau thay đổi, đầu mối xử lý và tiêu chí cảnh báo lại cho drift, khóa tài khoản hoặc lỗi consumer.
+- [ ] Exact password type, identity source, and change authority identified; not confused with shared secrets or other protocol secrets.
+- [ ] Device owner, account scope, tenant, bindings, and consumer list confirmed.
+- [ ] Connector profile matches platform, operation style, and password policy; no unapproved transformations of secret values.
+- [ ] Management path verifies exact host identity, executing identity has scoped rights, and recovery path is tested.
+- [ ] Operations coordinated with other rotations and config changes; retries and uncertain outcomes have reconciliation paths.
+- [ ] Candidate password protected and recoverable under model before failure windows requiring handling.
+- [ ] Device accepted change; fresh session using exact candidate, account, and auth source verified.
+- [ ] Commit, confirmation, or persistence meets platform conditions; not relying solely on old sessions remaining alive.
+- [ ] Required nodes and sync mechanisms reconciled, or exceptions explicitly recorded rather than reporting cluster-wide completion.
+- [ ] Version published conditionally, consumers loaded properly, and functional checks passed with fresh connections.
+- [ ] Old passwords and existing sessions handled per policy, especially on suspected credential exposure.
+- [ ] Logs, traces, accounting, and snapshots do not leak secrets outside protection boundaries; evidence traces every milestone.
+- [ ] Post-change monitoring, escalation points, and re-alert criteria exist for drift, lockouts, or consumer errors.
 
-Nếu chỉ hoàn tất một phần, báo đúng phần đó. Ví dụ, “mật khẩu mới xác thực được ở hai node, còn persistence node B chưa xác định” là trạng thái cần được xử lý tiếp. Việc tách mốc giúp người trực chọn đúng thao tác thay vì chạy lại toàn bộ rotation.
+If only partially complete, report that exact portion. For example, "new password authenticates on two nodes, node B persistence indeterminate" is an actionable state requiring follow-up. Separating milestones helps on-call responders pick the right action instead of rerunning the entire rotation.
 
-## 15. Bài thực hành thiết kế
+## 15. Design Practice Exercise
 
-Dùng bối cảnh một cặp firewall HA, một tài khoản local, một tài khoản AAA và hai consumer là broker cùng tool backup cấu hình. Dùng dữ liệu giả; không đưa credential thật vào sơ đồ hoặc công cụ chia sẻ.
+Use a context with an HA firewall pair, one local account, one AAA account, and two consumers: a broker and a config backup tool. Use dummy data; do not put real credentials into diagrams or shared tools.
 
-1. Vẽ nguồn danh tính của từng tài khoản, các endpoint quản trị, quan hệ node và cơ chế đồng bộ theo mô hình lab đã chọn.
-2. Phân biệt job đổi mật khẩu local, job đổi mật khẩu tập trung và việc thay shared secret với dịch vụ AAA. Nêu vì sao không gộp chúng tùy tiện.
-3. Lập kế hoạch stage ứng viên, áp dụng, xác minh bằng phiên mới, commit hoặc lưu bền, công bố và chuyển consumer.
-4. Xác định bằng chứng nào chứng minh mật khẩu local được dùng, thay vì một tài khoản AAA trùng tên.
-5. Mô tả tình huống runtime đã đổi nhưng phản hồi lưu bền bị mất. Chỉ ra trạng thái giữ lại, phép đối soát và hành động không được lặp mù quáng.
-6. Thiết kế bảng kết quả từng node và consumer; nêu cách xử lý khi một binding chưa xác minh hoặc tool backup còn giữ mật khẩu cũ.
-7. Liệt kê nơi có thể ghi câu lệnh hoặc secret, cách bảo vệ và bằng chứng audit không chứa giá trị mật khẩu.
-8. Mô tả đường khôi phục độc lập và tiêu chí kết thúc, không dùng reboot, failover hoặc tắt AAA như phép thử mặc định.
+1. Diagram each account's identity source, management endpoints, node relationships, and sync mechanism under your chosen lab model.
+2. Distinguish local password rotation jobs, centralized password rotation jobs, and AAA shared secret rotation. Explain why they must not be merged arbitrarily.
+3. Plan staging candidate, applying, verifying via fresh session, committing or persisting, publishing, and migrating consumers.
+4. Define what evidence proves the local password was used rather than a same-named AAA account.
+5. Describe a scenario where runtime changed but persistence response was lost. Show retained states, reconciliation checks, and actions forbidden from blind repetition.
+6. Design a per-node and per-consumer results table; explain handling when one binding is unverified or the backup tool still holds the old password.
+7. List where commands or secrets might be logged, how to protect them, and secret-free audit evidence.
+8. Describe an independent recovery path and closure criteria without using reboot, failover, or disabling AAA as default tests.
 
-Hồ sơ bàn giao cần cho thấy credential mới có hiệu lực đúng nguồn, cấu hình đạt điều kiện lưu bền, các binding và consumer đã được kiểm tra. Những mốc đó quyết định phạm vi rotation thực sự hoàn tất trên thiết bị mạng.
-
+Handover records must demonstrate the new credential is effective at the right source, configuration meets persistence conditions, and bindings and consumers were checked. Those milestones determine the scope of rotation actually completed on network devices.

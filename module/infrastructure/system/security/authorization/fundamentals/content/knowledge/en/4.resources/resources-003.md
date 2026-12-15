@@ -1,88 +1,88 @@
-# Resource hierarchy — Phân cấp tài nguyên trong hệ thống phân quyền
+# Resource Hierarchy — Resource Hierarchies in Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, tài nguyên (*resource*) là đối tượng mà một chủ thể (*principal*) muốn thực hiện hành động. Bài này thuộc chương **Resource (bổ sung 2)** và tập trung vào câu hỏi: **quan hệ cha–con giữa các tài nguyên ảnh hưởng thế nào đến quyết định cấp quyền?**
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, a *resource* is an object on which a *principal* wants to perform an action. This lesson belongs to the **Resource (supplement 2)** chapter and focuses on the question: **how do parent–child relationships between resources affect authorization decisions?**
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện cây tài nguyên và phân biệt **quan hệ chứa đựng**, **quan hệ sở hữu**, **liên kết tham chiếu** với **kế thừa quyền truy cập**.
-2. Thiết kế quy tắc kế thừa quyền rõ ràng, bao gồm quyền ở tài nguyên cha, quyền ở tài nguyên con, ngoại lệ và ranh giới không cho kế thừa.
-3. Áp dụng RBAC, ABAC và quyền cấp đối tượng trong một hệ thống nhiều tenant mà không để quyền rò rỉ qua các nhánh tài nguyên.
-4. Xác minh chuỗi tổ tiên từ dữ liệu server, kiểm tra quyền khi đọc/ghi/chuyển tài nguyên và xử lý chính sách **deny by default**.
-5. Viết kiểm thử đối với BOLA/IDOR, thao tác di chuyển tài nguyên, thay đổi quyền ở cha và liên kết xuyên tenant; ghi audit đủ để giải thích quyết định.
+1. Identify resource trees and distinguish **containment relationships**, **ownership relationships**, and **reference links** from **access permission inheritance**.
+2. Design explicit permission inheritance rules, covering permissions on parent resources, permissions on child resources, exceptions, and inheritance-stopping boundaries.
+3. Apply RBAC, ABAC, and object-level permissions in a multi-tenant system without leaking permissions across resource branches.
+4. Verify ancestor chains from server data, check permissions on read/write/move operations, and handle **deny-by-default** policies.
+5. Write tests for BOLA/IDOR, resource move operations, parent permission changes, and cross-tenant links; record audits sufficient to explain decisions.
 
-## 1. Resource hierarchy là gì?
+## 1. What Is a Resource Hierarchy?
 
-**Resource hierarchy** là mô hình tổ chức tài nguyên theo các cấp hoặc các quan hệ có hướng, thường là từ **cha** đến **con**. Ví dụ, một hệ thống quản lý tài liệu có tổ chức (*tenant*), không gian làm việc, dự án, thư mục và tệp.
+A **resource hierarchy** is a model that organizes resources into levels or directed relationships, typically from **parent** to **child**. For example, a document management system has organizations (*tenants*), workspaces, projects, folders, and files.
 
 ```mermaid
 flowchart TD
-    T["Tenant: công ty A"] --> W["Workspace: Kỹ thuật"]
+    T["Tenant: Company A"] --> W["Workspace: Engineering"]
     W --> P["Project: Apollo"]
-    P --> F["Folder: Thiết kế"]
+    P --> F["Folder: Design"]
     F --> D1["Document: API.md"]
     F --> D2["Document: schema.sql"]
-    T --> H["Workspace: Nhân sự"]
-    H --> S["Document: Hợp đồng"]
+    T --> H["Workspace: HR"]
+    H --> S["Document: Contracts"]
 ```
 
-Mỗi nút trong sơ đồ là một tài nguyên có thể có danh tính, loại, tenant và chính sách quyền riêng. Quan hệ cha–con giúp hệ thống xác định một tệp nằm dưới thư mục nào, một dự án thuộc workspace nào, hoặc một tác vụ thuộc dự án nào.
+Each node in the diagram is a resource that can have its own identity, type, tenant, and permission policy. Parent–child relationships help the system determine which folder contains a file, which workspace owns a project, or which project owns a task.
 
-Trong phân quyền, việc sử dụng cấu trúc phân cấp thường phục vụ hai mục tiêu:
+In authorization, hierarchical structures typically serve two purposes:
 
-- **Giới hạn phạm vi:** một principal được quản lý tài nguyên trong workspace A không mặc nhiên quản lý workspace B.
-- **Quản lý quyền tập trung:** thay vì cấp thủ công cho hàng nghìn tệp, chính sách có thể cho phép quyền đọc trên một thư mục được áp dụng xuống các tệp con.
+- **Scoping:** a principal allowed to manage resources in workspace A does not automatically manage workspace B.
+- **Centralized permission management:** instead of granting permissions manually on thousands of files, a policy can allow a read grant on a folder to apply down to child files.
 
-Điều quan trọng là **cây tài nguyên tự nó không tạo ra quyền**. Quyền được kế thừa hay không phải do **chính sách phân quyền** quy định. Một tài liệu nằm trong thư mục người dùng đọc được chưa chắc cũng được đọc nếu nó là tài liệu bí mật có quy tắc riêng.
+Crucially, **a resource tree does not create permissions by itself**. Whether permissions are inherited is determined by the **authorization policy**. A document placed inside a folder a user can read is not necessarily readable if it is a confidential document with its own rules.
 
-## 2. Phân biệt các loại quan hệ giữa tài nguyên
+## 2. Distinguishing Types of Relationships Between Resources
 
-Nhiều lỗi phân quyền xuất phát từ việc nhầm một kiểu quan hệ với một kiểu khác.
+Many authorization bugs arise from confusing one type of relationship with another.
 
-| Quan hệ | Ví dụ | Ý nghĩa đối với cấp quyền |
+| Relationship | Example | Implication for authorization |
 | --- | --- | --- |
-| **Containment / parent–child** | Thư mục `design` chứa `api.md` | Có thể là cơ sở để kế thừa quyền nếu chính sách cho phép |
-| **Ownership** | `usr_12` là người tạo `api.md` | Chỉ tạo quyền khi chính sách định nghĩa quyền theo chủ sở hữu; không suy từ vị trí của tệp |
-| **Membership** | Người dùng thuộc dự án `apollo` | Có thể tạo quyền qua RBAC hoặc quan hệ, tùy chính sách dự án |
-| **Reference / link** | Tài liệu A chứa URL trỏ đến tài liệu B | Không mặc nhiên cấp quyền đọc B |
-| **Dependency** | Task X phụ thuộc task Y | Không mặc nhiên cấp quyền thực hiện Y |
-| **Share / delegation** | Chủ tài liệu chia sẻ riêng cho `usr_31` | Là grant cấp đối tượng, cần kiểm chứng người cấp có quyền chia sẻ |
+| **Containment / parent–child** | Folder `design` contains `api.md` | Can serve as a basis for permission inheritance if policy permits |
+| **Ownership** | `usr_12` created `api.md` | Grants rights only when policy defines owner permissions; not inferred from file location |
+| **Membership** | User belongs to project `apollo` | Can confer permissions via RBAC or relationships, depending on project policy |
+| **Reference / link** | Document A contains a URL pointing to Document B | Does not automatically grant permission to read B |
+| **Dependency** | Task X depends on task Y | Does not automatically grant permission to act on Y |
+| **Share / delegation** | Document owner shares directly with `usr_31` | Object-level grant; must verify the granter has sharing rights |
 
-**Ví dụ:** Một báo cáo của tenant B được gắn liên kết trong trang wiki của tenant A. Người có quyền xem wiki A **không** được tự động xem nội dung báo cáo B. Nếu hệ thống hỗ trợ chia sẻ xuyên tenant, cần một cơ chế chia sẻ riêng với đối tượng, scope, người cấp quyền và thời hạn được kiểm soát. Một URL hoặc một khóa ngoại tham chiếu không đủ để vượt ranh giới tenant.
+**Example:** A report from tenant B is linked on a wiki page in tenant A. A user permitted to view wiki A is **not** automatically allowed to read report B. If the system supports cross-tenant sharing, it needs a dedicated sharing mechanism with controlled target, scope, granter, and expiration. A URL or foreign-key reference is never enough to cross tenant boundaries.
 
-### 2.1. Cây, DAG và đồ thị tổng quát
+### 2.1. Trees, DAGs, and General Graphs
 
-Không phải ứng dụng nào cũng có cùng cấu trúc:
+Not every application uses the same structure:
 
-- **Tree (cây):** mỗi nút con có nhiều nhất một cha; giữa nút và gốc có một đường tổ tiên. Phù hợp với tenant → workspace → project → folder → file.
-- **DAG (đồ thị có hướng không chu trình):** một tài nguyên có thể có nhiều cha, ví dụ một tài liệu xuất hiện trong nhiều bộ sưu tập. Khi đó cần quyết định quyền từ **một** hay **tất cả** đường tổ tiên, quyền `DENY` có ưu tiên hay không và làm sao tránh mở quyền ngoài ý muốn.
-- **Graph (đồ thị tổng quát):** quan hệ có thể tạo chu trình hoặc nhiều kiểu cạnh. Cần chính sách kiểm soát đường đi và loại cạnh; không nên áp dụng thuật toán kế thừa kiểu cây cho mọi cạnh một cách mù quáng.
+- **Tree:** each child node has at most one parent; there is a single ancestor path between a node and the root. Fits tenant → workspace → project → folder → file.
+- **DAG (directed acyclic graph):** a resource can have multiple parents, such as a document appearing in multiple collections. You must decide whether permissions derive from **one** or **all** ancestor paths, whether `DENY` takes precedence, and how to prevent unintended exposure.
+- **General graph:** relationships may contain cycles or multiple edge types. Policies must control path traversal and edge types; never blindly apply tree-style inheritance across arbitrary edges.
 
-Bài này chọn **cây một cha** làm mô hình thực hành. Khi ứng dụng cần nhiều cha, phải thiết kế rõ semantics của từng quan hệ và ngăn chu trình trước khi triển khai suy diễn quyền.
+This lesson chooses a **single-parent tree** as the working model. When an application needs multiple parents, you must define the exact semantics of each relationship and prevent cycles before implementing permission derivation.
 
-## 3. Quy tắc kế thừa quyền: thiết kế trước khi viết code
+## 3. Permission Inheritance Rules: Design Before Writing Code
 
-Giả sử hệ thống tài liệu hỗ trợ hai hành động `resource.read` và `resource.update`, với các grant cấp tại từng nút. Có nhiều mô hình hợp lệ, nhưng **phải chọn và tài liệu hóa chính xác một mô hình**.
+Suppose a document system supports two actions, `resource.read` and `resource.update`, with grants assigned at individual nodes. Several valid models exist, but **you must select and document one exact model**.
 
-| Mô hình | Ý nghĩa | Điểm cần cân nhắc |
+| Model | Meaning | Considerations |
 | --- | --- | --- |
-| **Không kế thừa** | Grant trên thư mục chỉ áp dụng cho chính thư mục | Chặt chẽ, nhưng phải cấp quyền riêng cho từng con hoặc dùng cơ chế nhóm khác |
-| **Kế thừa xuống** | Grant `ALLOW` trên cha áp dụng cho con, trừ khi chính sách khác hạn chế | Quản trị thuận tiện; dễ tạo quyền rộng nếu người quản trị không hiểu phạm vi |
-| **Kế thừa có điểm dừng** | Một nhánh đặt ranh giới và chỉ xét grant dưới ranh giới đó | Phù hợp thư mục bí mật; cần triển khai và kiểm thử rõ |
-| **Kết hợp ALLOW và DENY** | Quyền từ cha có thể được từ chối tường minh ở con | Cần thứ tự ưu tiên và cách giải quyết xung đột nhất quán |
+| **No inheritance** | A grant on a folder applies only to the folder itself | Strict, but requires separate grants on each child or another group mechanism |
+| **Downward inheritance** | An `ALLOW` grant on a parent applies to children unless restricted by another policy | Convenient administration; easy to over-grant if admins misunderstand the scope |
+| **Bounded inheritance** | A branch sets a boundary and evaluates only grants below that boundary | Suits sensitive folders; requires explicit implementation and testing |
+| **Combined ALLOW and DENY** | Inherited permissions from a parent can be explicitly denied at a child | Requires consistent precedence and conflict-resolution rules |
 
-Đối với ví dụ xuyên suốt, ta chọn **chính sách minh họa**:
+For our running examples, we choose an **illustrative policy**:
 
-1. Grant `ALLOW` ở một nút có thể áp dụng cho nút đó và các hậu duệ qua các cạnh cha–con hợp lệ.
-2. Grant `DENY` tường minh ở bất kỳ nút nào trên chuỗi tổ tiên được xét sẽ **ưu tiên hơn** `ALLOW` đối với cùng principal và action.
-3. Nếu không có `ALLOW` phù hợp thì **DENY** (*deny by default*).
-4. Mỗi nút có thể đặt `inheritPermissions = false` để **dừng xét grant từ các tổ tiên phía trên**. Grant ngay tại nút này và bên dưới vẫn được xét.
-5. Không xét grant từ tài nguyên thuộc tenant khác. Việc chia sẻ xuyên tenant là một luồng riêng, không được mô phỏng bằng cách gắn nút sang cây của tenant khác.
+1. An `ALLOW` grant on a node applies to that node and its descendants along valid parent–child edges.
+2. An explicit `DENY` grant on any node along the evaluated ancestor chain **overrides** `ALLOW` for the same principal and action.
+3. Without a matching `ALLOW`, default to **DENY** (*deny by default*).
+4. Any node may set `inheritPermissions = false` to **stop evaluating grants from ancestors above it**. Grants on that node itself and below are still evaluated.
+5. Never evaluate grants from resources belonging to another tenant. Cross-tenant sharing is a separate flow and must never be simulated by attaching a node to another tenant's tree.
 
-Đây là **quy tắc được chọn cho bài thực hành**, không phải hành vi mặc định của mọi cơ sở dữ liệu, framework hay nhà cung cấp danh tính. Một số hệ thống dùng mô hình từ chối chỉ ở nút hiện tại; một số không có `DENY` tường minh. Không nên trộn các semantics trong cùng API.
+These are **rules chosen for this exercise**, not the universal default behavior of every database, framework, or identity provider. Some systems support denial only on the current node; some lack explicit `DENY` altogether. Never mix semantics within the same API.
 
-### 3.1. Ví dụ thực tế về kế thừa
+### 3.1. Concrete Inheritance Example
 
 ```mermaid
 flowchart TD
@@ -94,60 +94,60 @@ flowchart TD
     W --> R["File roadmap.md<br/>DENY usr_12: resource.read"]
 ```
 
-Trong mô hình đã chọn:
+Under the chosen model:
 
-| Yêu cầu của `usr_12` | Kết quả | Giải thích |
+| Request from `usr_12` | Result | Explanation |
 | --- | --- | --- |
-| Đọc `guide.md` | `ALLOW` | Kế thừa `ALLOW` từ workspace |
-| Đọc `roadmap.md` | `DENY` | `DENY` trực tiếp trên tệp có ưu tiên |
-| Đọc `keys.md` | `DENY` | Nhánh `Secrets` dừng kế thừa; không có `ALLOW` phía dưới |
-| Đọc `keys.md` sau khi được cấp `ALLOW` tại `Secrets` | `ALLOW` | Grant mới nằm trong phần chuỗi được phép xét, nếu không có `DENY` áp dụng |
+| Read `guide.md` | `ALLOW` | Inherits `ALLOW` from workspace |
+| Read `roadmap.md` | `DENY` | Direct `DENY` on the file takes precedence |
+| Read `keys.md` | `DENY` | The `Secrets` branch stops inheritance; no `ALLOW` exists below |
+| Read `keys.md` after granting `ALLOW` on `Secrets` | `ALLOW` | New grant sits within the evaluated portion of the chain, assuming no `DENY` applies |
 
-**Phân biệt hai cách kiểm tra:** một hệ thống có thể yêu cầu quyền `traverse` hoặc `list` trên từng thư mục để đi qua đường dẫn; hệ thống khác có thể cho mở trực tiếp tệp khi có `read` trên chính tệp. Quy tắc *traversal* phải được định nghĩa độc lập, không thể suy từ `read` một cách phổ quát.
+**Distinguishing two check styles:** some systems require `traverse` or `list` permission on each intermediate folder to walk a path; others let users open a file directly when they hold `read` on the file itself. *Traversal* rules must be defined independently and cannot be universally inferred from `read`.
 
-## 4. Principal, action, resource và context trong cây tài nguyên
+## 4. Principal, Action, Resource, and Context in a Resource Tree
 
-Đối với một request, bộ kiểm tra quyền nhận bốn loại đầu vào:
+For a request, the authorization checker receives four categories of input:
 
 ```text
 authorize(principal, action, resource, context) -> ALLOW | DENY
 ```
 
-Ví dụ một nhà phát triển gửi yêu cầu đọc tài liệu:
+For example, a developer sends a request to read a document:
 
 ```http
 GET /api/tenants/tenant-a/workspaces/eng/documents/doc-708 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-- **Principal:** người dùng hoặc dịch vụ được ánh xạ từ phiên/token **đã xác thực**.
-- **Action:** `resource.read` (hoặc một permission được chuẩn hóa cho loại tài nguyên thực tế).
-- **Resource:** `doc-708` cùng các thuộc tính được tải từ kho dữ liệu phía server: `tenantId`, `parentId`, `classification`, trạng thái.
-- **Context:** tenant đang được đề nghị, thời điểm, mức xác thực, phiên bản chính sách, điều kiện môi trường hoặc mối liên hệ với tác vụ.
+- **Principal:** the user or service mapped from an **authenticated** session or token.
+- **Action:** `resource.read` (or a normalized permission for the actual resource type).
+- **Resource:** `doc-708` along with attributes loaded from the server data store: `tenantId`, `parentId`, `classification`, status.
+- **Context:** proposed active tenant, timestamp, authentication level, policy version, environmental conditions, or task association.
 
-Đường dẫn `/tenants/tenant-a/...` chỉ là **đề nghị phạm vi từ client**. Server phải xác minh tenant mà principal được phép hoạt động, tenant thực của tài liệu và các nút tổ tiên; không chấp nhận đường dẫn làm bằng chứng quyền.
+The path `/tenants/tenant-a/...` is only a **client-proposed scope**. The server must verify which tenant the principal is permitted to operate in, the actual tenant of the document, and all ancestor nodes; never accept the path as proof of permission.
 
-### 4.1. RBAC gắn với phạm vi trong hierarchy
+### 4.1. Scoped RBAC Within a Hierarchy
 
-Role có thể được gán ở cấp tenant, workspace hoặc project. Ví dụ:
+Roles can be assigned at the tenant, workspace, or project level. For example:
 
-| Principal | Scope | Role | Phạm vi áp dụng dự kiến |
+| Principal | Scope | Role | Expected applicable scope |
 | --- | --- | --- | --- |
-| `usr_12` | Workspace `eng` của tenant A | `viewer` | Chỉ các tài nguyên trong phạm vi `eng` mà chính sách cho kế thừa |
-| `usr_30` | Project `apollo` của tenant A | `editor` | Các tài nguyên thuộc `apollo` theo định nghĩa role |
-| `usr_70` | Tenant B | `tenant_admin` | Tài nguyên tenant B; không áp dụng cho tenant A |
+| `usr_12` | Workspace `eng` of tenant A | `viewer` | Only resources within `eng` where policy permits inheritance |
+| `usr_30` | Project `apollo` of tenant A | `editor` | Resources belonging to `apollo` per role definition |
+| `usr_70` | Tenant B | `tenant_admin` | Tenant B resources; does not apply to tenant A |
 
-**Role là quan hệ gán quyền, không phải đường tổ tiên.** Thiết kế có thể chuyển role thành grant phù hợp khi đánh giá, nhưng phải giữ ranh giới scope và loại hành động: có quyền sửa tài liệu không mặc nhiên có quyền thay đổi ACL, di chuyển thư mục hoặc quản trị tenant.
+**A role is a permission assignment relationship, not an ancestor path.** A design may translate roles into appropriate grants during evaluation, but must preserve scope and action boundaries: having permission to edit a document does not imply permission to change ACLs, move folders, or administer a tenant.
 
-### 4.2. ABAC và quyền cấp đối tượng
+### 4.2. ABAC and Object-Level Permissions
 
-ABAC có thể cấm đọc tài liệu `classification=restricted` nếu principal không thuộc nhóm đủ điều kiện, hoặc yêu cầu MFA cho thao tác xuất dữ liệu. Các điều kiện này có thể **hạn chế một `ALLOW` kế thừa**; không nên để quyền từ thư mục cha vô hiệu hóa các điều kiện bảo mật của tài nguyên con.
+ABAC can forbid reading documents with `classification=restricted` if the principal lacks qualifying group membership, or require MFA for export operations. Such conditions can **restrict an inherited `ALLOW`**; permissions on a parent folder must never override security constraints on child resources.
 
-Quyền cấp đối tượng cho phép chia sẻ trực tiếp `doc-708` với `usr_44`. Một grant trực tiếp trên tệp cần đi qua cùng quy trình xác thực, kiểm tra tenant và hạn chế ABAC. Khi chia sẻ riêng, hệ thống phải xác minh **người chia sẻ có quyền cấp quyền** (`resource.share`) đối với chính đối tượng; quyền `read` không tự đồng nghĩa với quyền `share`.
+Object-level permissions allow sharing `doc-708` directly with `usr_44`. A direct grant on a file must still pass through the same authentication, tenant checks, and ABAC restrictions. When sharing directly, the system must verify that **the sharer has permission to grant permissions** (`resource.share`) on that exact object; holding `read` does not imply holding `share`.
 
-## 5. Mô hình dữ liệu cây tài nguyên
+## 5. Data Model for Resource Trees
 
-Với cơ sở dữ liệu quan hệ, cách phổ biến là lưu **adjacency list**: mỗi nút có `parent_id` trỏ tới cha trực tiếp.
+In relational databases, a common approach is an **adjacency list**: each node has a `parent_id` pointing to its immediate parent.
 
 ```sql
 CREATE TABLE resources (
@@ -171,11 +171,11 @@ CREATE TABLE resource_acl (
 );
 ```
 
-Đây là lược đồ đơn giản phục vụ học tập. Ở hệ thống thực tế cần ràng buộc hoặc logic giao dịch để bảo đảm **cùng tenant**, **không có chu trình**, **đúng loại cha được phép** và **không có cha khi tài nguyên là root**. Khóa ngoại `parent_id` ở trên **chưa tự đảm bảo** tất cả các điều kiện này. Nếu ID không duy nhất trên toàn hệ thống, cần khóa/phép tham chiếu kết hợp `tenant_id` phù hợp.
+This is a simplified schema for learning purposes. Production systems need constraints or transactional logic to enforce **same-tenant consistency**, **no cycles**, **valid parent types**, and **no parent on root resources**. The `parent_id` foreign key above **does not automatically enforce** all of these conditions. If IDs are not globally unique, keys and references must include `tenant_id`.
 
-### 5.1. Lấy chuỗi tổ tiên đáng tin cậy
+### 5.1. Retrieving a Trusted Ancestor Chain
 
-Truy vấn sau dùng PostgreSQL và lấy tổ tiên của tài nguyên **từ con lên cha**, giới hạn cùng tenant. Mảng `visited` giúp chặn lặp vô hạn nếu dữ liệu có lỗi chu trình; đó không phải biện pháp thay thế xác thực dữ liệu khi ghi.
+The following PostgreSQL query retrieves a resource's ancestors **bottom-up**, constrained to the same tenant. The `visited` array prevents infinite loops if data contains an accidental cycle; it is not a replacement for write-time validation.
 
 ```sql
 WITH RECURSIVE chain AS (
@@ -193,7 +193,7 @@ WITH RECURSIVE chain AS (
     WHERE p.tenant_id = $2
       AND NOT p.id = ANY(c.visited)
       AND c.depth < 100
-      -- Nếu nút hiện tại dừng kế thừa, không đọc grant của cha phía trên.
+      -- If the current node stops inheritance, do not read grants from upper parents.
       AND c.inherit_permissions = TRUE
 )
 SELECT id, tenant_id, parent_id, inherit_permissions, depth
@@ -201,16 +201,16 @@ FROM chain
 ORDER BY depth ASC;
 ```
 
-Lưu ý hai điều độc lập:
+Note two separate points:
 
-1. **Lấy chuỗi tổ tiên** chỉ tạo dữ liệu cho bộ đánh giá quyền; không chứng minh principal có quyền với nút nào.
-2. Nếu chuỗi bị thiếu do cấu trúc sai, parent khác tenant, vượt giới hạn độ sâu hoặc phát hiện chu trình, hệ thống cần **từ chối** và báo lỗi dữ liệu/chính sách. Không được coi một chuỗi bị cắt bất thường là bằng chứng đủ để cho phép.
+1. **Fetching the ancestor chain** only prepares data for the authorization evaluator; it does not prove the principal has permission on any node.
+2. If the chain is broken due to malformed structure, cross-tenant parent, exceeded depth limit, or a detected cycle, the system must **deny** and report a data/policy error. Never treat an abnormally truncated chain as sufficient evidence to allow access.
 
-Trong thực tế có thể dùng closure table, materialized path hoặc cơ chế phân cấp của cơ sở dữ liệu để tăng hiệu năng. Mỗi cách cần bảo toàn tenant và quyền khi đổi cha. Đường dẫn chuỗi như `/tenant-a/eng/apollo/` do client truyền lên không được dùng như nguồn có thẩm quyền để suy quyền.
+In practice, closure tables, materialized paths, or native database hierarchy mechanisms can improve performance. Each approach must preserve tenant boundaries and permission consistency when parents change. Client-supplied path strings such as `/tenant-a/eng/apollo/` must never be treated as authoritative sources for deriving permissions.
 
-## 6. Triển khai kiểm tra kế thừa quyền ở server
+## 6. Implementing Server-Side Inheritance Checks
 
-Ví dụ TypeScript dưới đây triển khai đúng chính sách tại mục 3: **`DENY` ưu tiên**, có `inheritPermissions=false`, và **từ chối mặc định**. Hệ thống đã xác thực principal trước khi gọi hàm; các nút và grant được server tải từ cơ sở dữ liệu, không nhận trực tiếp từ body người dùng.
+The TypeScript example below implements the exact policy from Section 3: **`DENY` precedence**, `inheritPermissions=false`, and **deny by default**. The system has already authenticated the principal before calling this function; nodes and grants are loaded by the server from the database, never taken directly from the request body.
 
 ```ts
 type Action = "resource.read" | "resource.update";
@@ -219,7 +219,7 @@ type Effect = "ALLOW" | "DENY";
 type Principal = {
   id: string;
   activeTenantId: string;
-  tenantMembershipActive: boolean; // Tra từ nguồn có thẩm quyền.
+  tenantMembershipActive: boolean; // Queried from an authoritative source.
 };
 
 type ResourceNode = {
@@ -237,7 +237,7 @@ type Grant = {
 };
 
 type AuthorizationData = {
-  // Mỗi nút trong map được server tải từ kho dữ liệu đáng tin cậy.
+  // Every node in the map is loaded by the server from a trusted data store.
   nodesById: ReadonlyMap<string, ResourceNode>;
   grants: readonly Grant[];
 };
@@ -262,7 +262,7 @@ function canAccess(
     if (!node || node.tenantId !== principal.activeTenantId) return false;
     lineage.push(node);
 
-    // Grant tại nút này vẫn áp dụng; các grant phía trên không áp dụng nữa.
+    // Grants on this node still apply; grants above it no longer apply.
     if (!node.inheritPermissions) break;
     currentId = node.parentId;
   }
@@ -279,115 +279,115 @@ function canAccess(
 }
 ```
 
-**Giả định của ví dụ:** `nodesById` chứa toàn bộ tổ tiên cần xét; root hợp lệ là nút có `parentId=null`. Ở trường hợp nút đánh dấu dừng kế thừa, chuỗi được kết thúc có chủ đích. Code này **chưa** triển khai chính sách ABAC, role và group; các điều kiện bổ sung phải được kiểm tra bởi bộ đánh giá quyền tổng thể trước khi hành động được thực thi. Tài nguyên được đánh dấu riêng tư hoặc có yêu cầu MFA không thể được phép chỉ vì hàm `canAccess` trả `true`.
+**Example assumptions:** `nodesById` contains all ancestors to evaluate; a valid root node has `parentId=null`. When a node stops inheritance, the chain terminates intentionally. This code **does not yet** implement ABAC policies, roles, or groups; additional conditions must be evaluated by the overall authorization engine before executing an action. A resource marked private or requiring MFA cannot be permitted solely because `canAccess` returns `true`.
 
-Trong hệ thống production cần tải và xác minh toàn bộ chuỗi theo transaction/snapshot phù hợp, phát hiện chuỗi không hoàn chỉnh và xác thực tính hợp lệ cấu trúc; không để caller tự xây dựng `nodesById` hoặc `grants`. Nếu dùng RLS (*Row-Level Security*), hãy xem đó là thêm một lớp bảo vệ và vẫn định nghĩa rõ chính sách truy cập trên API; một truy vấn không trả dữ liệu không thay thế toàn bộ kiểm tra quyền nghiệp vụ.
+In production systems, load and verify the entire chain under an appropriate transaction/snapshot, detect incomplete chains, and validate structural integrity; never let callers construct `nodesById` or `grants`. If using RLS (*Row-Level Security*), treat it as an extra defense layer while still defining explicit API access policies; a query returning empty results does not replace complete business authorization checks.
 
-### 6.1. Điều kiện bổ sung trước khi `ALLOW`
+### 6.1. Additional Conditions Before Returning `ALLOW`
 
-Một quy trình thực tế có thể mô tả như sau:
+A realistic flow can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu"] --> B["Xác thực token/session"]
-    B -->|Không hợp lệ| U["401 Unauthorized"]
-    B -->|Hợp lệ| C["Xác định principal và tenant được phép"]
-    C --> D["Tải resource + chuỗi tổ tiên từ server"]
-    D -->|Sai tenant/cấu trúc| X["DENY"]
-    D --> E["Kiểm tra grant và kế thừa quyền"]
-    E -->|Không có ALLOW / có DENY| X
-    E --> F["Kiểm tra ABAC, loại resource và điều kiện context"]
-    F -->|Không thỏa| X
-    F --> G["Thực thi action trong phạm vi đã kiểm tra"]
+    A["Receive request"] --> B["Authenticate token/session"]
+    B -->|Invalid| U["401 Unauthorized"]
+    B -->|Valid| C["Identify principal and permitted tenant"]
+    C --> D["Load resource + ancestor chain from server"]
+    D -->|Wrong tenant/structure| X["DENY"]
+    D --> E["Evaluate grants and permission inheritance"]
+    E -->|No ALLOW / has DENY| X
+    E --> F["Check ABAC, resource type, and context conditions"]
+    F -->|Not satisfied| X
+    F --> G["Execute action within verified scope"]
 ```
 
-Khi không tìm thấy tài nguyên, API có thể trả `404 Not Found`; khi xác thực hợp lệ nhưng thiếu quyền, có thể trả `403 Forbidden` hoặc `404` để che giấu sự tồn tại của tài nguyên, tùy chính sách công khai dữ liệu. Quyết định từ chối vẫn phải được thực thi nhất quán ở backend.
+When a resource is not found, the API may return `404 Not Found`; when authentication is valid but permission is missing, it may return `403 Forbidden` or `404` to hide resource existence, depending on data-disclosure policy. Denials must still be enforced consistently on the backend.
 
-## 7. Các thay đổi cấu trúc phải kích hoạt kiểm tra lại quyền
+## 7. Structural Changes Must Re-Trigger Permission Checks
 
-Resource hierarchy không phải dữ liệu bất biến. Những thao tác thay đổi cây có thể làm thay đổi quyền của **toàn bộ cây con**, ngay cả khi ACL không đổi.
+A resource hierarchy is not immutable data. Operations that modify the tree can alter permissions across an **entire subtree**, even when ACLs remain unchanged.
 
-### 7.1. Di chuyển tài nguyên (`move`)
+### 7.1. Moving Resources (`move`)
 
-Giả sử `folder-private` chỉ người quản trị được đọc. Một người có quyền sửa metadata của `folder-private` cố di chuyển nó vào `folder-public`, nơi mọi nhân viên có quyền `resource.read` kế thừa. Nếu hệ thống tự cho kế thừa quyền từ cha mới, toàn bộ tệp trong thư mục riêng tư có thể bị lộ.
+Suppose `folder-private` is readable only by administrators. Someone with permission to edit `folder-private`'s metadata attempts to move it into `folder-public`, where all employees inherit `resource.read`. If the system automatically inherits permissions from the new parent, every file in the private folder could be exposed.
 
-Trước khi `move`, server cần xác minh tối thiểu:
+Before a `move`, the server must verify at minimum:
 
-1. Principal có quyền thao tác chuyển tài nguyên, theo chính sách đối với **nguồn** và **đích** (ví dụ `resource.move`, `resource.attach`), không suy từ quyền `read`.
-2. Nút nguồn và cha mới là các loại tương thích; không di chuyển nút vào hậu duệ của chính nó.
-3. Tenant/phạm vi được duy trì đúng; không cho phép chuyển xuyên tenant trừ quy trình được thiết kế riêng.
-4. Mức phân loại, ranh giới kế thừa và ACL hiệu lực của **cây con sau di chuyển** không tạo truy cập ngoài ý muốn.
-5. Cập nhật quan hệ cha–con và các chỉ mục/cache liên quan **một cách nhất quán**, ghi audit trước/sau khi chuyển.
+1. The principal has permission to move the resource under policies for both **source** and **destination** (e.g., `resource.move`, `resource.attach`), not inferred from `read`.
+2. The source node and new parent are compatible types; never move a node under one of its own descendants.
+3. Tenant/scope boundaries are preserved; forbid cross-tenant moves unless a dedicated workflow exists.
+4. Classification levels, inheritance boundaries, and effective ACLs of the **post-move subtree** do not introduce unintended access.
+5. Parent–child relationships and related indexes/caches are updated **consistently**, with before/after move audits recorded.
 
-Việc kiểm tra quyền trước khi ghi và cập nhật cây nên được thực hiện trong giao dịch hoặc cơ chế bảo đảm nhất quán thích hợp để tránh *time-of-check to time-of-use* (TOCTOU). Nếu không có khả năng đánh giá hậu quả chính sách sau di chuyển một cách an toàn, **từ chối thao tác** là lựa chọn hợp lý.
+Pre-write permission checks and tree updates should run within a transaction or appropriate consistency mechanism to prevent *time-of-check to time-of-use* (TOCTOU) issues. If post-move policy consequences cannot be evaluated safely, **denying the operation** is the reasonable choice.
 
-### 7.2. Thay đổi quyền trên nút cha
+### 7.2. Changing Permissions on a Parent Node
 
-Thêm `ALLOW` tại thư mục gốc có thể mở quyền cho hàng nghìn nút con. Thu hồi grant tại cha có thể chặn quyền kế thừa ở toàn bộ subtree; nhưng grant trực tiếp tại con có thể vẫn cho phép truy cập theo chính sách đã chọn. Cần xác định rõ ý nghĩa nghiệp vụ của thao tác **thu hồi quyền**: thu hồi một grant cha hay thu hồi mọi quyền trên cả cây con. Hai thao tác này không giống nhau.
+Adding `ALLOW` on a root folder can open access to thousands of child nodes. Revoking a grant on a parent removes inherited access across the entire subtree, though direct grants on children may still allow access under the chosen policy. Clarify the business meaning of **revoking permissions**: revoking a single parent grant versus revoking all permissions across the subtree. Those two operations are not identical.
 
-Nếu hệ thống sử dụng cache quyết định quyền, phải có cơ chế invalidation hoặc giới hạn thời gian sống khi ACL, membership, tenant, quan hệ cha–con hay thuộc tính resource thay đổi. Cache dựa vào `resourceId` nhưng bỏ qua `principalId`, `tenantId`, `action` hoặc phiên bản chính sách rất dễ dẫn tới áp dụng nhầm quyền.
+If the system caches authorization decisions, it must have invalidation or time-to-live bounds when ACLs, memberships, tenants, parent–child links, or resource attributes change. A cache keyed on `resourceId` while ignoring `principalId`, `tenantId`, `action`, or policy version easily serves wrong permissions.
 
-### 7.3. Xóa, khôi phục và sao chép
+### 7.3. Deleting, Restoring, and Copying
 
-- **Xóa:** quyết định xóa nút cha phải xác định số phận các nút con và quyền yêu cầu; thao tác `delete` không tự động đồng nghĩa với quyền xóa toàn bộ subtree.
-- **Khôi phục:** khi trả tài nguyên về vị trí cũ hoặc vị trí mới, phải xét lại ACL hiệu lực và tenant.
-- **Sao chép:** không tự động sao chép ACL nhạy cảm sang tài nguyên mới nếu chính sách không cho phép; phải xác định quyền chủ sở hữu và kế thừa ở đích.
+- **Deleting:** deleting a parent node must define the fate of child nodes and required permissions; `delete` on a parent does not automatically imply permission to delete the entire subtree.
+- **Restoring:** returning a resource to its old or a new location requires re-evaluating effective ACLs and tenant scope.
+- **Copying:** do not automatically copy sensitive ACLs to a new resource unless policy permits it; determine ownership and inheritance rules at the destination.
 
-## 8. Lỗ hổng thường gặp khi phân quyền theo hierarchy
+## 8. Common Vulnerabilities in Hierarchical Authorization
 
-| Lỗ hổng | Ví dụ | Cách ngăn chặn |
+| Vulnerability | Example | Prevention |
 | --- | --- | --- |
-| **BOLA/IDOR** | Đổi `/documents/doc-708` thành ID tài liệu người khác | Kiểm tra quyền trên đối tượng thực, không dựa vào việc đăng nhập |
-| **Path traversal theo quyền** | Caller truyền `/workspace/public/../private/secret` | Canonicalize đường dẫn an toàn và ánh xạ bằng resource ID/server-side hierarchy; không suy quyền từ chuỗi path tự khai |
-| **Kế thừa qua sai loại quan hệ** | Có link đến báo cáo thì tự được đọc báo cáo | Chỉ cạnh cha–con thuộc chính sách mới tham gia suy quyền; link không cấp quyền |
-| **Rò rỉ xuyên tenant** | Grant ở tenant A được xét cho file tenant B | Kiểm tra tenant của principal, resource và toàn bộ chuỗi tổ tiên |
-| **Thiếu ranh giới tại nhánh nhạy cảm** | File mật kế thừa `ALLOW` từ thư mục công khai | Định nghĩa cơ chế dừng kế thừa và điều kiện ABAC/deny rõ ràng |
-| **Chuyển tài nguyên để mở quyền** | Move tài liệu riêng tư vào thư mục được chia sẻ rộng | Thẩm định quyền move, cha đích và quyền hiệu lực sau move |
-| **Chu trình hierarchy** | Đặt A làm cha của B khi B đã là hậu duệ của A | Ngăn chu trình ở thao tác ghi; truy vấn cũng phải giới hạn/phát hiện chu trình |
-| **Cache quyền cũ** | ACL bị thu hồi nhưng kết quả `ALLOW` còn trong cache | Key cache đủ ngữ cảnh, invalidation/version và TTL phù hợp |
-| **Quyền UI thay cho server** | Ẩn nút xóa nhưng API vẫn cho xóa tài nguyên con | Thực thi authorization ở API/tầng tin cậy cho mọi action |
+| **BOLA/IDOR** | Changing `/documents/doc-708` to another user's document ID | Check permissions on the actual object rather than relying on login alone |
+| **Permission-level path traversal** | Caller passes `/workspace/public/../private/secret` | Canonicalize paths safely and resolve via resource ID/server-side hierarchy; never infer permissions from self-reported path strings |
+| **Inheritance across wrong relationship types** | Having a link to a report grants read access to the report | Only policy-defined parent–child edges participate in inheritance; links grant no rights |
+| **Cross-tenant leakage** | Grant in tenant A is evaluated for a file in tenant B | Verify tenant on principal, resource, and the entire ancestor chain |
+| **Missing boundary on sensitive branches** | Secret file inherits `ALLOW` from a public folder | Define explicit inheritance stops and ABAC/deny rules |
+| **Moving resources to escalate access** | Moving a private document into a broadly shared folder | Validate move permissions, target parent, and effective post-move permissions |
+| **Hierarchy cycles** | Making A a child of B when B is already a descendant of A | Prevent cycles on write; queries must also bound/detect cycles |
+| **Stale permission cache** | ACL revoked, yet cached `ALLOW` remains valid | Include full context in cache keys, use invalidation/versioning, and set appropriate TTLs |
+| **UI checks replacing server enforcement** | Hiding the delete button while the API still deletes child resources | Enforce authorization in the API/trusted tier for every action |
 
-**Nguyên tắc:** thiếu thông tin hoặc không thể chứng minh chuỗi tổ tiên hợp lệ phải dẫn tới `DENY` (*fail closed*). Không có grant phù hợp phải dẫn tới `DENY` (*deny by default*). Các mã lỗi HTTP và chi tiết audit cần được thiết kế để không làm lộ tài nguyên nhạy cảm.
+**Principle:** missing information or inability to prove a valid ancestor chain must result in `DENY` (*fail closed*). Having no matching grant must result in `DENY` (*deny by default*). HTTP status codes and audit details must be designed to avoid disclosing sensitive resources.
 
-## 9. Audit cho quyết định theo phân cấp
+## 9. Auditing Hierarchical Decisions
 
-Audit chỉ ghi `principalId` và `resourceId` đôi khi không đủ để giải thích vì sao một tài liệu được cho phép đọc. Đối với chính sách kế thừa, nhật ký quyết định nên ghi hoặc tham chiếu một cách có kiểm soát:
+Audits that log only `principalId` and `resourceId` are sometimes insufficient to explain why a document was readable. For inheritance policies, decision logs should record or reference in a controlled manner:
 
-| Trường | Ví dụ | Công dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `principalId` | `usr_12` | Xác định chủ thể |
-| `action` | `resource.read` | Hành động được yêu cầu |
-| `resourceId`, `tenantId` | `doc-708`, `tenant-a` | Xác định tài nguyên/phạm vi |
-| `decision` | `DENY` | Kết quả cuối cùng |
-| `matchedRule` | `acl-deny-doc-708` | Giải thích rule quyết định (nếu có) |
-| `policyVersion` | `v12` | Tái hiện phiên bản chính sách đã dùng |
-| `hierarchyVersion` | `tree-341` | Xác định cấu trúc tại thời điểm đánh giá |
-| `requestId`, `timestamp` | `req-981`, thời điểm xử lý | Hỗ trợ điều tra sự cố và tương quan request |
+| `principalId` | `usr_12` | Identifies the subject |
+| `action` | `resource.read` | Requested action |
+| `resourceId`, `tenantId` | `doc-708`, `tenant-a` | Identifies the resource and scope |
+| `decision` | `DENY` | Final decision |
+| `matchedRule` | `acl-deny-doc-708` | Explains the deciding rule (if any) |
+| `policyVersion` | `v12` | Reproduces the policy version used |
+| `hierarchyVersion` | `tree-341` | Identifies tree structure at evaluation time |
+| `requestId`, `timestamp` | `req-981`, processing time | Supports incident investigation and request correlation |
 
-Hệ thống có thể thêm ID của grant kế thừa và nút phát sinh grant, nhưng cần cân đối giữa khả năng truy vết, dung lượng log và bảo mật. Không ghi access token, mật khẩu, secret hay nội dung nhạy cảm của tài nguyên. Đối với thao tác `move`, nên có bản ghi riêng cho **nguồn, đích, actor và các thay đổi quan hệ**.
+Systems may also log the inherited grant ID and originating node, balancing traceability, log volume, and security. Never log access tokens, passwords, secrets, or sensitive resource contents. For `move` operations, record dedicated entries for **source, destination, actor, and relationship changes**.
 
-## 10. Ma trận kiểm thử thực hành
+## 10. Practice Test Matrix
 
-Thiết lập hai tenant `A` và `B`. Tenant A có `workspace-public` với grant `ALLOW resource.read` cho `usr_12`, một thư mục con `private` đặt `inheritPermissions=false`, và một tài liệu `blocked.md` có `DENY resource.read` cho `usr_12`. Tenant B có `workspace-b` và `doc-b`.
+Set up two tenants `A` and `B`. Tenant A has `workspace-public` with `ALLOW resource.read` for `usr_12`, a child folder `private` with `inheritPermissions=false`, and a document `blocked.md` with `DENY resource.read` for `usr_12`. Tenant B has `workspace-b` and `doc-b`.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| `usr_12` đọc tệp con thông thường của `workspace-public` | `ALLOW` nếu không có điều kiện hạn chế khác |
-| `usr_12` đọc `blocked.md` | `DENY` vì rule `DENY` ưu tiên |
-| `usr_12` đọc tệp trong `private` mà không có grant bên dưới ranh giới | `DENY` vì không kế thừa từ `workspace-public` |
-| Cấp `ALLOW` trực tiếp tại `private`, rồi đọc tệp con không bị deny | `ALLOW` trong phạm vi chính sách minh họa |
-| Dùng principal thuộc tenant A để đọc `doc-b` của tenant B | `DENY` nếu không có cơ chế chia sẻ xuyên tenant được cấp rõ |
-| Thêm link trỏ đến `doc-b` vào tài liệu ở tenant A | Không phát sinh quyền đọc `doc-b` |
-| Thử di chuyển `private` vào thư mục khác mà không có quyền `resource.move` | `DENY`, không đổi quan hệ cha–con |
-| Thử chuyển một thư mục thành con của chính hậu duệ của nó | Thao tác bị từ chối; cấu trúc không tạo chu trình |
-| Thu hồi `ALLOW` trên workspace rồi kiểm tra tệp con | Không còn quyền kế thừa từ grant đó sau thời điểm hiệu lực quy định |
-| Client gửi path hoặc header `X-Tenant-Id` giả | Không tự làm thay đổi quyền thực tế ở server |
+| `usr_12` reads an ordinary child file in `workspace-public` | `ALLOW` unless other restricting conditions apply |
+| `usr_12` reads `blocked.md` | `DENY` because `DENY` rule takes precedence |
+| `usr_12` reads a file in `private` with no grant below the boundary | `DENY` because it does not inherit from `workspace-public` |
+| Grant `ALLOW` directly on `private`, then read a non-denied child file | `ALLOW` under the illustrative policy |
+| Use a tenant A principal to read `doc-b` in tenant B | `DENY` without an explicitly granted cross-tenant sharing mechanism |
+| Add a link pointing to `doc-b` inside a tenant A document | Does not grant permission to read `doc-b` |
+| Attempt to move `private` into another folder without `resource.move` | `DENY`, parent–child relationship unchanged |
+| Attempt to make a folder a child of its own descendant | Operation rejected; structure remains acyclic |
+| Revoke `ALLOW` on workspace, then check child file | No longer holds inherited permission from that grant after effective time |
+| Client sends spoofed path or `X-Tenant-Id` header | Does not alter actual server-side permissions |
 
-Với API danh sách, không chỉ kiểm tra quyền trên thư mục chứa: kết quả phải được lọc theo chính sách hiển thị từng đối tượng (và có thể theo quyền `list` trên thư mục). Các đường tải file, xem bản nháp, lịch sử phiên bản, xuất dữ liệu, tác vụ nền và API truy cập trực tiếp đều cần những phép kiểm tra tương ứng.
+For list APIs, do not check only the containing folder's permissions: results must be filtered by each item's visibility policy (and optionally `list` permission on the folder). File download paths, draft previews, version histories, data exports, background jobs, and direct-access APIs all require matching checks.
 
-## 11. Bài tập tình huống: phân quyền dự án
+## 11. Scenario Exercise: Project Authorization
 
-**Bối cảnh:** Tenant `acme` có cấu trúc:
+**Context:** Tenant `acme` has the following structure:
 
 ```text
 acme/
@@ -399,24 +399,24 @@ acme/
     └── release-plan.md           DENY usr_42: resource.read
 ```
 
-Một quản trị viên muốn chuyển `project-hr` vào `workspace-shared`, nơi có grant đọc cho đông đảo nhân viên. Người dùng `usr_42` hiện chỉ có grant đọc tại `workspace-engineering`.
+An administrator wants to move `project-hr` into `workspace-shared`, which has a read grant for a broad set of employees. User `usr_42` currently only has a read grant on `workspace-engineering`.
 
-Hãy tự phân tích:
+Analyze the following:
 
-1. Với chính sách ở mục 3, `usr_42` được đọc `handbook.md`, `salaries.xlsx` và `release-plan.md` hay không? Vì sao?
-2. Nếu quản trị viên xóa `inheritPermissions=false` tại `project-hr`, quyền hiệu lực của `salaries.xlsx` có thể thay đổi thế nào?
-3. Trước khi chuyển `project-hr` sang `workspace-shared`, server cần kiểm tra những gì ngoài quyền sửa metadata của thư mục?
-4. Nếu nhân viên tạo liên kết từ `handbook.md` sang `salaries.xlsx`, liên kết có làm phát sinh quyền đọc bảng lương không?
-5. Sau khi thu hồi quyền đọc tại `workspace-engineering`, vì sao vẫn phải xem xét các grant trực tiếp ở tài nguyên con và cache quyền?
+1. Under the policy in Section 3, can `usr_42` read `handbook.md`, `salaries.xlsx`, and `release-plan.md`? Why?
+2. If the administrator removes `inheritPermissions=false` on `project-hr`, how could effective permissions on `salaries.xlsx` change?
+3. Before moving `project-hr` into `workspace-shared`, what must the server check besides permission to edit folder metadata?
+4. If an employee adds a link from `handbook.md` to `salaries.xlsx`, does that link create permission to read the salary spreadsheet?
+5. After revoking the read grant on `workspace-engineering`, why must you still inspect direct grants on child resources and permission caches?
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-1. `handbook.md`: `ALLOW` từ workspace nếu không có điều kiện khác; `salaries.xlsx`: `DENY` vì ranh giới ngắt kế thừa và chưa có `ALLOW` tại nhánh HR; `release-plan.md`: `DENY` bởi grant từ chối trực tiếp.
-2. Nếu không còn ranh giới, grant đọc tại workspace có thể truyền xuống `salaries.xlsx`, làm lộ dữ liệu. Chính sách ABAC về dữ liệu nhạy cảm có thể vẫn chặn; không nên phụ thuộc hoàn toàn vào một cờ cấu trúc.
-3. Kiểm tra action `move`/`attach`, quyền đối với nguồn và cha đích, cùng tenant, tính hợp lệ cây, ngữ cảnh phân loại và **tập quyền hiệu lực sau di chuyển**; cập nhật nhất quán và ghi audit.
-4. Không. Liên kết tham chiếu không phải grant và không thay thế kiểm tra quyền trên tài liệu đích.
-5. Thu hồi một grant ở cha chưa chắc xóa các grant con; đồng thời cache có thể còn giữ quyết định cũ cho đến khi được cập nhật hoặc hết hạn.
+1. `handbook.md`: `ALLOW` from the workspace unless other conditions restrict it; `salaries.xlsx`: `DENY` because the boundary stops inheritance and there is no `ALLOW` on the HR branch; `release-plan.md`: `DENY` due to the direct deny grant.
+2. Without the boundary, the workspace read grant could propagate down to `salaries.xlsx`, exposing data. ABAC policies on sensitive data might still block it; never rely solely on a single structural flag.
+3. Check the `move`/`attach` action, permissions on both source and target parent, same-tenant consistency, tree validity, classification context, and **the effective post-move permissions**; update consistently and write audit logs.
+4. No. A reference link is not a grant and does not replace permission checks on the target document.
+5. Revoking a parent grant may leave child grants intact; meanwhile, caches may retain old decisions until updated or expired.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Resource hierarchy mô tả cấu trúc tài nguyên; authorization policy mới quyết định quyền được kế thừa như thế nào.** Mọi quyết định truy cập phải xét **principal, action, resource và context**, kiểm chứng tenant và chuỗi tổ tiên bằng dữ liệu đáng tin cậy ở server. Thiết kế cần làm rõ hiệu lực `ALLOW`/`DENY`, ranh giới kế thừa, thay đổi cấu trúc, quyền ở cấp đối tượng và thuộc tính ABAC. Với dữ liệu nhạy cảm, chính sách an toàn mặc định từ chối khi thiếu bằng chứng, đồng thời kiểm toán và kiểm thử những hành vi thay đổi hoặc vượt ranh giới của cây tài nguyên.
+**A resource hierarchy describes resource structure; the authorization policy determines how permissions are inherited.** Every access decision must evaluate **principal, action, resource, and context**, verifying tenant scope and ancestor chains using trusted server data. Designs must clarify `ALLOW`/`DENY` precedence, inheritance boundaries, structural changes, object-level grants, and ABAC attributes. For sensitive data, safe policies default to deny when evidence is missing, while auditing and testing actions that modify or cross tree boundaries.

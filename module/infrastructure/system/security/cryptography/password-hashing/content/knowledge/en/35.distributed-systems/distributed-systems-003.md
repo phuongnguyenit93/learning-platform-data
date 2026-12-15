@@ -1,73 +1,73 @@
-# Version giữa service khi triển khai password hashing phân tán
+# Cross-Service Versioning in Distributed Password Hashing Deployments
 
-## 1. Một hệ thống, nhiều phiên bản: vì sao đây là bài toán bảo mật?
+## 1. One System, Multiple Versions: Why Is This a Security Problem?
 
-Một ứng dụng ban đầu chỉ có một tiến trình đăng nhập có thể gọi thư viện `bcrypt.checkpw` và ghi verifier bcrypt vào database. Khi tăng trưởng, hệ thống thường có nhiều **authentication service**, API gateway, password-change/reset service, worker import tài khoản, kho phiên, cache, replica cơ sở dữ liệu và nhiều vùng triển khai. Những thành phần này không nhất thiết được cập nhật cùng lúc.
+An application starting out as a single login process might simply call `bcrypt.checkpw` and write bcrypt verifiers to a database. As it grows, the system typically spans multiple **authentication services**, API gateways, password-change/reset services, account import workers, session stores, caches, database replicas, and deployment regions. These components are not always updated simultaneously.
 
-Giả sử service A đã nâng cấp để **ghi Argon2id**, nhưng service B ở một vùng khác chỉ biết xác minh **bcrypt**. Người dùng đổi mật khẩu ở A, rồi request đăng nhập tiếp theo được cân bằng tải sang B: mật khẩu đúng lại bị báo sai. Ngược lại, nếu B vẫn còn quyền **ghi bcrypt** sau khi A đã nâng chính sách, một lần reset qua B có thể **hạ chuẩn lưu trữ** của tài khoản đã di trú.
+Suppose service A upgrades to **write Argon2id**, while service B in another region only knows how to verify **bcrypt**. A user changes their password on A, and their next login request is load-balanced to B: the right password is reported as wrong. Conversely, if B retains permission to **write bcrypt** after A raised policy, a password reset routed through B could **downgrade the storage** of an already-migrated account.
 
-Đề bài **“Version giữa service”** thuộc chương **Hệ thống phân tán** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** tập trung giải quyết chính sự khác biệt phiên bản này. Mục tiêu module là nắm cách lưu và xác minh mật khẩu an toàn trước **dò đoán ngoại tuyến**, phân biệt password hashing và mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+This topic, **"Cross-Service Versioning"**, in the **Distributed Systems** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, focuses specifically on resolving these version discrepancies. The module's objective is understanding how to store and verify passwords securely against **offline guessing**, distinguish password hashing from general encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, apply salts, tune cost, upgrade hashes, and protect the login flow.
 
-**Thách thức cốt lõi:** một password verifier là dữ liệu được **service phiên bản này ghi** nhưng có thể cần được **service phiên bản khác đọc**, trong khi credential của tài khoản có thể bị **đổi/reset/thu hồi đồng thời**. Hệ thống phải bảo đảm cả **tương thích dữ liệu** và **tính đúng đắn của quyền đăng nhập**, không chỉ bảo đảm API trả HTTP 200.
+**Core challenge:** a password verifier is data **written by one service version** that may need to be **read by another service version**, while an account's credential can be **changed, reset, or revoked concurrently**. The system must guarantee both **data compatibility** and **correctness of login authorization**, not merely that APIs return HTTP 200.
 
-> **Nguyên tắc:** Tách bạch **khả năng đọc verifier cũ**, **quyền ghi verifier mới**, **phiên bản credential** và **chính sách bảo mật bắt buộc**. Triển khai reader tương thích trước khi bật writer mới; không dùng rollback code làm lý do tự động hạ thuật toán hoặc khôi phục mật khẩu đã đổi.
+> **Principle:** Decouple **capability to read old verifiers**, **permission to write new verifiers**, **credential state versions**, and **mandatory security policy**. Deploy compatible readers before enabling new writers; never use code rollback as an excuse to silently downgrade algorithms or restore changed passwords.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại các loại version trong hệ thống xác thực phân tán và giải thích vì sao chúng **không thay thế cho nhau**.
-2. Thiết lập ma trận tương thích giữa service đọc, service ghi, format hash và tham số KDF.
-3. Thiết kế rollout **expand → migrate → contract**, hay **dual-reader/single-writer**, có kiểm chứng từng giai đoạn.
-4. Phòng lỗi **ghi đè credential** bằng CAS/transaction và tách thay đổi mật khẩu thực khỏi rehash chỉ thay định dạng.
-5. Xử lý cache, replica, message bus, event trễ/lặp và multi-region mà không chấp nhận phiên bản credential đã bị thu hồi.
-6. Phiên bản hóa pepper/key, schema và API contract, đồng thời tránh **downgrade** khi một service hoặc dependency bị lỗi.
-7. Lập kế hoạch canary, rollback, observability, kiểm thử kết hợp phiên bản và xử lý sự cố khi triển khai không đồng đều.
+1. Classify the types of versions in a distributed authentication system and explain why they are **not interchangeable**.
+2. Build a compatibility matrix across reader services, writer services, hash formats, and KDF parameters.
+3. Design an **expand → migrate → contract**, or **dual-reader/single-writer**, rollout verified at each stage.
+4. Prevent **credential overwrite** bugs using CAS/transactions and separate real password changes from format-only rehashes.
+5. Handle caches, replicas, message buses, delayed/duplicate events, and multi-region setups without accepting revoked credential versions.
+6. Version pepper/keys, schemas, and API contracts while avoiding **downgrades** when a service or dependency fails.
+7. Plan canaries, rollbacks, observability, mixed-version testing, and incident response during uneven deployments.
 
-## 2. Những loại “version” cần phân biệt
+## 2. Types of "Versions" to Distinguish
 
-Không nên dùng một trường `version=3` chung rồi suy luận tất cả thành phần đều ở thế hệ 3. Có ít nhất **bảy trục phiên bản** độc lập:
+Never rely on a single generic `version=3` field and assume every component is on generation 3. There are at least **seven independent versioning axes**:
 
-| Trục | Ví dụ | Quyết định điều gì? | Không nên nhầm với |
+| Axis | Example | What It Governs | Do Not Confuse With |
 | --- | --- | --- | --- |
-| **Phiên bản service/image** | `auth-service 4.8.2` | Code và dependency được deploy | Định dạng hiện lưu cho từng user |
-| **Phiên bản API contract** | `/auth/v2` hoặc message `schema_version=2` | Cấu trúc request/response/event | Work factor của KDF |
-| **Định dạng verifier** | `argon2id-phc-v19`, `bcrypt-2b`, `pbkdf2-v1` | Parser, thuật toán và encoding cần đọc | Chính sách ghi mới của toàn hệ thống |
-| **Version thuật toán/metadata KDF** | Argon2 `v=19`, bcrypt prefix; `m/t/p`, iterations | Cách tính để verify chính xác một record | SemVer của microservice |
-| **Phiên bản chính sách hash** | `password-policy-2026Q4` | Thuật toán đích, cost, độ dài, migration rules | Credential đã thay đổi thực sự hay chưa |
-| **Phiên bản pepper/key** | `pepper-key-v3` | Bí mật/version dùng trong scheme password verifier | Salt của từng tài khoản |
-| **Phiên bản trạng thái credential** | `verifier_revision=17`, `credential_epoch=6` | Kiểm soát ghi đồng thời và thu hồi phiên | Library version hoặc policy version |
+| **Service/image version** | `auth-service 4.8.2` | Deployed code and dependencies | Stored format of individual users |
+| **API contract version** | `/auth/v2` or message `schema_version=2` | Request/response/event structure | KDF work factor |
+| **Verifier format** | `argon2id-phc-v19`, `bcrypt-2b`, `pbkdf2-v1` | Parser, algorithm, and encoding to read | System-wide new-write policy |
+| **KDF algorithm/metadata version** | Argon2 `v=19`, bcrypt prefix; `m/t/p`, iterations | How to compute and verify a specific record accurately | Microservice SemVer |
+| **Hash policy version** | `password-policy-2026Q4` | Target algorithm, cost, lengths, migration rules | Whether the credential itself actually changed |
+| **Pepper/key version** | `pepper-key-v3` | Secret/version used in the password verifier scheme | Per-account salt |
+| **Credential state version** | `verifier_revision=17`, `credential_epoch=6` | Concurrent write control and session revocation | Library version or policy version |
 
-**Điểm đặc biệt quan trọng:** thay đổi từ bcrypt sang Argon2id **không đồng nghĩa** người dùng đã đổi mật khẩu. Rehash cùng mật khẩu bằng cost mới **không nhất thiết nên thu hồi tất cả session**. Ngược lại, đổi/reset mật khẩu có thể vẫn cùng thuật toán, nhưng phải cập nhật **epoch của credential** để áp chính sách vô hiệu hóa phiên.
+**Especially important:** changing from bcrypt to Argon2id **does not mean** the user changed their password. Rehashing the same password at a new cost **should not necessarily revoke all sessions**. Conversely, changing/resetting a password may keep the same algorithm, yet must advance the **credential epoch** to apply session invalidation policies.
 
-### 2.1. Verifier lưu được đọc trong tương lai
+### 2.1. Stored Verifiers Are Read in the Future
 
-Một encoded verifier Argon2id có thể trông như:
+An encoded Argon2id verifier might look like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<encoded_salt>$<encoded_digest>
 ```
 
-Đây là **chuỗi minh họa chứa placeholder**, không phải giá trị có thể verify. Nó mô tả rằng **record tự mang metadata để verifier đọc đúng salt và cost đã dùng lúc tạo**. Service đọc không được thay `m/t/p` bằng thông số policy mới để so với digest cũ.
+This is an **illustrative string with placeholders**, not a verifiable value. It demonstrates that the **record carries its own metadata so verifiers read the exact salt and cost used at creation**. Reading services must never substitute new policy `m/t/p` values to compare against an old digest.
 
-Với bcrypt, prefix/cost và salt nằm trong chuỗi; với PBKDF2/scrypt, nhiều ứng dụng lưu thông số ở các cột hoặc format riêng. Định dạng phải có **allowlist**, version và giới hạn tài nguyên rõ ràng trước khi chạy KDF.
+With bcrypt, prefix/cost and salt sit inside the string; with PBKDF2/scrypt, many applications store parameters in separate columns or custom formats. Formats must have explicit **allowlists**, versions, and resource bounds enforced before running the KDF.
 
-### 2.2. Version ứng dụng mới không có nghĩa tất cả record mới
+### 2.2. New Application Version Does Not Mean All Records Are New
 
-Ngay cả sau khi 100% Pod đang chạy phiên bản service mới, DB vẫn có thể chứa **bcrypt hoặc PBKDF2 cũ** của tài khoản chưa đăng nhập lại. Một ứng dụng có thể có **code phiên bản mới**, **chính sách ghi Argon2id** và **dữ liệu lưu nhiều phiên bản**. Cả ba nhận định đều đúng cùng lúc.
+Even after 100% of Pods run the new service version, the DB can still hold **old bcrypt or PBKDF2** records for accounts that have not logged in yet. An application can simultaneously have **new service code**, an **Argon2id write policy**, and **stored data spanning multiple versions**. All three statements hold true at once.
 
-## 3. Mô hình hệ thống thực tế
+## 3. Practical System Model
 
-Xét một deployment có các thành phần:
+Consider a deployment with these components:
 
-- **Auth API:** nhận yêu cầu đăng nhập, kiểm soát tốc độ, xác minh mật khẩu và phối hợp MFA.
-- **Password-change/reset API:** kiểm tra quyền đổi/reset và tạo verifier mới.
-- **Credential store:** lưu encoded verifier, format ID và trạng thái credential.
-- **Session service:** cấp hoặc thu hồi phiên theo quy tắc account/session và credential epoch.
-- **Worker/import:** đôi khi tạo hoặc kích hoạt credential cho tài khoản đã nhập.
-- **Cache/replica:** giảm độ trễ nhưng có thể chứa trạng thái cũ.
-- **Secret manager/KMS:** cung cấp thao tác hoặc key pepper theo phiên bản được cấp quyền.
-- **Event bus:** lan truyền sự kiện credential thay đổi cho các consumer.
+- **Auth API:** accepts login requests, enforces rate limits, verifies passwords, and coordinates MFA.
+- **Password-change/reset API:** verifies change/reset authorization and creates new verifiers.
+- **Credential store:** stores encoded verifiers, format IDs, and credential state.
+- **Session service:** issues or revokes sessions per account/session rules and credential epoch.
+- **Worker/import:** sometimes creates or activates credentials for imported accounts.
+- **Cache/replica:** reduces latency but may hold stale state.
+- **Secret manager/KMS:** provides pepper operations or keys per authorized version.
+- **Event bus:** propagates credential-change events to consumers.
 
 ```mermaid
 flowchart TD
@@ -88,110 +88,110 @@ flowchart TD
     P --> K
 ```
 
-**Không nhất thiết phải tách thành nhiều service.** Một số tổ chức hợp nhất Auth và Password API để giảm khả năng bất nhất và giữ một **quyền sở hữu credential** rõ ràng. Dù triển khai monolith hay microservices, bất kỳ node/version nào có thể đọc hoặc ghi verifier đều cần tuân theo cùng contract.
+**Splitting into many services is not mandatory.** Some organizations combine Auth and Password APIs to reduce inconsistency risks and preserve single **credential ownership**. Whether deployed as a monolith or microservices, any node or version able to read or write verifiers must obey the same contract.
 
-### 3.1. Service nào thực sự cần thấy password?
+### 3.1. Which Services Actually Need to See the Password?
 
-Ưu tiên **giảm số service nhận mật khẩu rõ**:
+Prefer **minimizing services that receive plaintext passwords**:
 
-- Client gửi mật khẩu qua HTTPS tới **đầu mối xác thực được phân quyền**; các service khác nhận kết quả xác thực/claims hoặc token đã được phát hành đúng protocol.
-- Không gửi mật khẩu, hash trung gian hay pepper qua event bus để “dịch vụ khác verify lại”.
-- Gateway không nên log request body có mật khẩu; tracing phải có allowlist trường.
-- Password-change service có thể cần plaintext **mật khẩu mới** để hash, nhưng không nên chuyển plaintext qua queue cho một worker bất đồng bộ xử lý lúc khác.
+- Clients send passwords over HTTPS to an **authorized authentication entry point**; other services receive verified auth claims/results or properly issued protocol tokens.
+- Never send passwords, intermediate hashes, or pepper over an event bus for "other services to re-verify".
+- Gateways must not log request bodies containing passwords; tracing must use field allowlists.
+- A password-change service needs the **new** plaintext password to hash it, but must never pass plaintext through a queue for an asynchronous worker to process later.
 
-Việc service A không cần mật khẩu rõ là lợi ích bảo mật riêng, ngoài vấn đề tương thích version.
+Keeping service A free of plaintext passwords is an independent security benefit beyond versioning compatibility.
 
-## 4. Ma trận tương thích giữa writer và reader
+## 4. Compatibility Matrix Between Writers and Readers
 
-Tưởng tượng trong một thời gian có hai format:
+Imagine two formats coexist for a period:
 
-- **F1:** bcrypt legacy với thông số đã lưu.
-- **F2:** Argon2id PHC format hiện hành.
+- **F1:** legacy bcrypt with stored parameters.
+- **F2:** current Argon2id PHC format.
 
-Ta có các phiên bản service:
+Consider these service types:
 
-| Loại service | Đọc F1 | Đọc F2 | Ghi F1 | Ghi F2 | Vai trò rollout |
+| Service Type | Reads F1 | Reads F2 | Writes F1 | Writes F2 | Rollout Role |
 | --- | :---: | :---: | :---: | :---: | --- |
-| **S0 — legacy** | Có | **Không** | Có | Không | Phải rời khỏi đường đọc trước khi phát hành F2 |
-| **S1 — compatible** | Có | Có | Theo policy chuyển tiếp | Theo policy, ban đầu chưa bật | Deploy reader tương thích |
-| **S2 — new-writer** | Có | Có | **Không** | Có | Phát hành F2 trong khi còn đọc F1 |
-| **S3 — legacy-closed** | Không cho login | Có | Không | Có | Cutoff sau xử lý tài khoản còn F1 |
+| **S0 — legacy** | Yes | **No** | Yes | No | Must leave the read path before F2 is issued |
+| **S1 — compatible** | Yes | Yes | Per transition policy | Per policy, initially off | Deploy compatible reader |
+| **S2 — new-writer** | Yes | Yes | **No** | Yes | Issue F2 while still reading F1 |
+| **S3 — legacy-closed** | Login denied | Yes | No | Yes | Cutoff after handling remaining F1 accounts |
 
-Một ma trận này mô tả **khả năng**, nhưng chưa xác định một rollout có an toàn hay không. Cần biết **node nào có thể nhận traffic, writer nào có quyền ghi**, vùng DR có thể failover và cache/replica đang có gì.
+This matrix describes **capabilities**, not yet whether a rollout is safe. You must know **which nodes can receive traffic, which writers hold write access**, whether DR regions can fail over, and what caches/replicas hold.
 
-### 4.1. Quy tắc tương thích cơ bản
+### 4.1. Fundamental Compatibility Rule
 
-Nếu **bất kỳ active reader nào** có thể được phân phối một record F2, reader ấy phải **hỗ trợ F2** trước khi writer bắt đầu ghi F2. Nếu không, thành công đăng nhập phụ thuộc vào load balancer chọn Pod nào.
+If **any active reader** can be routed an F2 record, that reader must **support F2** before writers begin writing F2. Otherwise, login success depends on which Pod the load balancer picks.
 
-Viết gọn:
+Concisely:
 
 ```text
-Mọi record có thể được tạo bởi writer đang hoạt động
-    phải đọc được bởi mọi reader có thể nhận record đó.
+Every record an active writer can produce
+    must be readable by every reader that can receive it.
 
 For all active writer outputs W:
     W ⊆ intersection(read_capabilities of reachable readers)
 ```
 
-Điều kiện trên có thể được thực hiện bằng **một auth service tập trung có khả năng đọc mới**, hoặc **phân vùng/traffic routing được kiểm soát chặt**. Nếu dùng routing để cô lập vùng, phải chứng minh failover, cache, background job, replica và DR không dẫn tới reader cũ thấy F2. Thiết kế “sticky session sẽ luôn đưa user vào đúng node” thường **không đủ làm invariant bảo mật**.
+This condition can be met via **a centralized auth service capable of reading the new format**, or **strictly controlled partitioning/traffic routing**. If using routing to isolate zones, you must prove failover, caches, background jobs, replicas, and DR cannot route F2 to an old reader. Relying on "sticky sessions will always route users to the right node" is usually **insufficient as a security invariant**.
 
-### 4.2. Mỗi service giữ policy riêng là một dạng split-brain
+### 4.2. Separate Policies Per Service Are a Form of Split-Brain
 
-Nếu `reset-service` ghi Argon2id, nhưng `admin-tool` vẫn dùng bcrypt, **một tài khoản có thể đi ngược lộ trình migration** mỗi lần người dùng yêu cầu hỗ trợ. Vì vậy mọi luồng tạo verifier phải dùng **chính sách writer chung**, được áp dụng bằng ownership, API contract và quyền ghi DB, không chỉ chia sẻ một file cấu hình không có kiểm soát.
+If `reset-service` writes Argon2id while `admin-tool` still writes bcrypt, **an account can regress along the migration path** whenever the user contacts support. All verifier-creating paths must therefore enforce a **single writer policy** via ownership, API contracts, and DB write permissions, rather than merely sharing an unchecked config file.
 
-**Ưu tiên một authority cho credential writes.** Chỉ cấp quyền ghi password verifier cho credential service hoặc lớp lưu trữ trung gian được quản lý. Nếu nhiều service cần ghi trực tiếp, chúng phải dùng cùng **policy version được cưỡng chế ở server**, chứ không tự chọn thuật toán.
+**Prefer a single authority for credential writes.** Grant password verifier write access only to a credential service or governed storage layer. If multiple services write directly, all must enforce the same **server-enforced policy version**, never choosing algorithms independently.
 
-## 5. Trình tự rollout an toàn: expand → migrate → contract
+## 5. Safe Rollout Sequence: Expand → Migrate → Contract
 
-Thay đổi cần **nhiều giai đoạn** vì không thể cập nhật đồng thời mọi reader, writer, worker và vùng triển khai.
+Changes require **multiple phases** because every reader, writer, worker, and deployment region cannot update simultaneously.
 
 ```mermaid
 flowchart TD
-    A["S0: chỉ reader/writer legacy"] --> B["EXPAND: deploy reader hiểu F1 và F2"]
-    B --> C{"Mọi reader reachable/DR đã hiểu F2?"}
-    C -- "Chưa" --> D["Không bật ghi F2; đo và sửa coverage"]
+    A["S0: legacy reader/writer only"] --> B["EXPAND: deploy readers understanding F1 and F2"]
+    B --> C{"Do all reachable/DR readers understand F2?"}
+    C -- "No" --> D["Do not enable F2 writes; measure and fix coverage"]
     D --> C
-    C -- "Rồi" --> E["MIGRATE: chỉ writer F2, reader vẫn F1/F2"]
-    E --> F["Rehash khi MATCH; reset/đổi dùng F2"]
-    F --> G["Inventory legacy + xử lý tài khoản dormant"]
-    G --> H{"Đạt cutoff/recovery readiness?"}
-    H -- "Chưa" --> G
-    H -- "Rồi" --> I["CONTRACT: legacy login bị từ chối, recovery an toàn"]
-    I --> J["Gỡ reader/dependency cũ, giữ policy history riêng nếu cần"]
-    J --> K["Quản lý backup/retention và regression tests"]
+    C -- "Yes" --> E["MIGRATE: F2-only writer, readers still F1/F2"]
+    E --> F["Rehash on MATCH; reset/change uses F2"]
+    F --> G["Inventory legacy + handle dormant accounts"]
+    G --> H{"Cutoff / recovery readiness met?"}
+    H -- "No" --> G
+    H -- "Yes" --> I["CONTRACT: legacy login rejected, safe recovery"]
+    I --> J["Remove old reader/dependency, isolate history policy if needed"]
+    J --> K["Manage backups/retention and regression tests"]
 ```
 
-### Giai đoạn A — EXPAND reader
+### Phase A — EXPAND Reader
 
-1. Đưa adapter đọc **F1 và F2** vào tất cả node có thể xử lý login, gồm vùng dự phòng.
-2. Trong giai đoạn này **chưa bật writer F2**, vì node phiên bản cũ chưa rời traffic có thể vẫn không biết F2.
-3. Kiểm tra format/algorithm allowlist, giới hạn `m/t/p`, bcrypt cost, PBKDF2 iterations và scrypt `N/r/p` **trước KDF**.
-4. Triển khai schema có thể chứa metadata mới mà không làm gãy binary cũ, nếu hệ thống dùng cột phiên bản/format riêng.
-5. Chứng minh phiên bản mới hiểu cả **verifier thật được tạo bằng thư viện** lẫn dữ liệu legacy đã được cấp phép, không chỉ một chuỗi placeholder.
+1. Ship adapters reading **F1 and F2** to every node capable of handling logins, including standby regions.
+2. During this phase **do not enable the F2 writer**, as older nodes not yet drained from traffic still lack F2 support.
+3. Enforce format/algorithm allowlists and bounds on `m/t/p`, bcrypt cost, PBKDF2 iterations, and scrypt `N/r/p` **pre-KDF**.
+4. Deploy schema changes holding new metadata without breaking old binaries, if using dedicated version/format columns.
+5. Prove the new version understands both **real library-generated verifiers** and permitted legacy data, not just placeholder strings.
 
-### Giai đoạn B — MIGRATE writer
+### Phase B — MIGRATE Writer
 
-1. Sau khi xác nhận coverage reader, đặt writer policy thành **F2-only** ở tất cả registration, change, reset, admin và import flows.
-2. Các account F1 vẫn có thể đăng nhập trong thời gian chuyển tiếp qua adapter được phê duyệt.
-3. Sau `MATCH` với F1, service **hash lại mật khẩu rõ vừa xác minh** bằng F2 với salt mới, rồi cập nhật DB theo CAS/version.
-4. Ghi nhận `hash_created_format` sau **commit**, không chỉ khi code nhảy vào branch.
-5. Cảnh báo lập tức nếu xuất hiện **bất kỳ writer F1 mới**.
+1. After confirming reader coverage, set writer policy to **F2-only** across all registration, change, reset, admin, and import flows.
+2. F1 accounts can still log in during transition via approved adapters.
+3. Upon `MATCH` against F1, the service **rehashes the just-verified plaintext password** with F2 and a fresh salt, updating DB via CAS/version.
+4. Record `hash_created_format` after **commit**, not merely on entering a code branch.
+5. Alert immediately if **any new F1 write** appears.
 
-### Giai đoạn C — CONTRACT reader
+### Phase C — CONTRACT Reader
 
-1. Kiểm kê tất cả **current verifier** F1 và tài khoản chưa hoạt động; không kết luận đủ điều kiện từ log 30 ngày không có F1.
-2. Chuẩn bị **recovery/reset an toàn** cho account chưa được di trú, hoặc vô hiệu hóa password credential khi đã có phương thức hợp lệ khác.
-3. Bật **server-side cutoff**: không verify F1 trong login; response công khai không tiết lộ account đang dùng F1.
-4. Đo tỉ lệ recovery, support load, KDF saturation và sự kiện legacy sau cutoff.
-5. Chỉ sau khi không còn phụ thuộc hợp lệ mới gỡ code/library F1 cho login. **History-only verifier** nếu còn phải được cô lập và có retention rõ.
+1. Inventory all **current F1 verifiers** and inactive accounts; never assume readiness simply because 30 days of logs showed no F1 logins.
+2. Prepare **safe recovery/reset** for unmigrated accounts, or disable password credentials where another valid method exists.
+3. Enable **server-side cutoff**: reject F1 verification on login; public responses must not leak that an account uses F1.
+4. Monitor recovery rates, support load, KDF saturation, and post-cutoff legacy attempts.
+5. Only after no valid dependency remains, remove F1 login code/libraries. Any remaining **history-only verifier** must be isolated with explicit retention.
 
-**Không đảo thứ tự:** bật F2 writer trước khi reader sẵn sàng gây lỗi đăng nhập; tắt F1 reader trước khi có recovery gây khóa account; giữ F1 writer trong khi đã bật policy mới có thể **downgrade** dữ liệu đã nâng cấp.
+**Never invert the order:** enabling the F2 writer before readers are ready breaks logins; disabling the F1 reader before recovery is ready locks out accounts; leaving an F1 writer active under the new policy can **downgrade** already-upgraded data.
 
-## 6. Version của API contract và version của verifier
+## 6. API Contract Version vs. Verifier Version
 
-Khi một auth endpoint dùng `/v2/login`, điều đó **không buộc** nó chỉ hỗ trợ Argon2id. Version API mô tả **cách client trao đổi** với service; format verifier được xác định bởi **dữ liệu phía server** và policy nội bộ.
+When an auth endpoint uses `/v2/login`, that **does not require** it to support only Argon2id. The API version describes **how clients talk** to the service; the verifier format is determined by **server-side data** and internal policy.
 
-Ví dụ:
+Example:
 
 ```http
 POST /auth/v2/login HTTP/1.1
@@ -203,23 +203,23 @@ Content-Type: application/json
 }
 ```
 
-Đây là **request minh họa**, không phải mật khẩu thực. Client không được truyền `algorithm=sha1`, `allow_legacy=true`, `pepper_version=1` hoặc `skip_mfa=true` để điều khiển máy chủ.
+This is an **illustrative request**, not a real password. Clients must never pass `algorithm=sha1`, `allow_legacy=true`, `pepper_version=1`, or `skip_mfa=true` to steer the server.
 
-### 6.1. Response công khai và contract nội bộ
+### 6.1. Public Responses and Internal Contracts
 
-| Thành phần | Contract nên có | Không nên có |
+| Component | Contract Should Include | Must Exclude |
 | --- | --- | --- |
-| **Client login** | Kết quả chung, MFA challenge hoặc session an toàn | Raw password hash, salt, cost, key ID, `account_exists` |
-| **Auth service → credential repository** | User ref nội bộ, encoded verifier + format metadata + row revision | User-supplied verifier từ request |
-| **Auth → session service** | Auth context đã chứng minh, `credential_epoch` và policy outcome được bảo vệ | Mật khẩu rõ hoặc pepper |
+| **Client login** | Generic outcome, MFA challenge, or secure session | Raw password hash, salt, cost, key ID, `account_exists` |
+| **Auth service → credential repository** | Internal user ref, encoded verifier + format metadata + row revision | Client-supplied verifier from request |
+| **Auth → session service** | Verified auth context, `credential_epoch`, and protected policy outcome | Plaintext password or pepper |
 | **Credential → event consumers** | `event_id`, `user_ref`, `credential_epoch`, event schema/version, timestamp | Candidate password, PHC string, reset token |
-| **Metrics/analytics** | Số lượng theo nhóm format/policy/outcome, latency bucket | Email/password/hash làm metric label |
+| **Metrics/analytics** | Counts by format/policy/outcome group, latency buckets | Email/password/hash as metric labels |
 
-Nếu một service con cần “biết mật khẩu đúng chưa”, hãy cho nó nhận **xác nhận đã được xác thực theo cơ chế tin cậy**, không lặp lại mật khẩu ở mỗi microservice. Điều này cũng giảm nhu cầu duy trì tất cả thư viện KDF ở khắp hệ thống.
+If a downstream service needs to "know whether the password was valid", pass it a **trusted verified authentication assertion**, rather than repeating password checks in every microservice. This also avoids maintaining every KDF library everywhere.
 
-### 6.2. Dùng version để thay đổi event schema
+### 6.2. Using Versions to Evolve Event Schemas
 
-Ví dụ một event **không chứa bí mật**:
+Example of a **secret-free** event:
 
 ```json
 {
@@ -233,44 +233,44 @@ Ví dụ một event **không chứa bí mật**:
 }
 ```
 
-Những giá trị này là **mẫu giả**, không phải sự kiện sản xuất. `schema_version` quy định parser message; `credential_epoch` biểu diễn thay đổi credential thật; `verifier_revision` quản lý ghi DB. Consumer cần phiên bản hóa event **tương thích tiến/lùi**, có policy khi gặp phiên bản không biết và chống xử lý event cũ đến trễ.
+These values are **synthetic samples**, not production events. `schema_version` selects the message parser; `credential_epoch` marks a real credential change; `verifier_revision` governs DB writes. Consumers must version events for **forward/backward compatibility**, enforce policies for unknown versions, and ignore late-arriving stale events.
 
-## 7. Hai counter đặc biệt: verifier_revision và credential_epoch
+## 7. Two Special Counters: `verifier_revision` and `credential_epoch`
 
-Trong hệ thống phân tán, chỉ có một cột `version` dễ gây lỗi logic. Hãy xem xét **hai khái niệm tách biệt**:
+In distributed systems, a single `version` column invites logic bugs. Consider **two distinct concepts**:
 
-- **`verifier_revision`**: tăng khi nội dung lưu credential thay đổi, bao gồm rehash đổi format/cost và đổi/reset mật khẩu. Dùng để **CAS**, phát hiện ghi đồng thời và tránh ghi đè.
-- **`credential_epoch`**: tăng khi **quyền sử dụng mật khẩu hoặc trạng thái xác thực được thay đổi về bản chất**, như đổi/reset/thu hồi password credential theo policy. Dùng trong đánh giá phiên, sự kiện thu hồi và chống cấp session dựa trên trạng thái lỗi thời.
+- **`verifier_revision`**: increments whenever stored credential content changes, including format/cost rehashes and password changes/resets. Used for **CAS**, detecting concurrent writes, and preventing overwrites.
+- **`credential_epoch`**: increments when **password usability or authentication state changes substantively**, such as password changes, resets, or policy-driven credential revocation. Used in session checks, revocation events, and preventing sessions issued from stale state.
 
-### 7.1. Bảng minh họa
+### 7.1. Illustrative Table
 
-| Thao tác | verifier_revision | credential_epoch | Giải thích |
+| Operation | `verifier_revision` | `credential_epoch` | Explanation |
 | --- | :---: | :---: | --- |
-| Đăng ký tài khoản mới | Khởi tạo | Khởi tạo | Đặt trạng thái đầu tiên |
-| **Rehash-on-login**: bcrypt → Argon2id nhưng cùng password | **Tăng** | Thường **giữ nguyên** | Đổi biểu diễn lưu trữ, không phải người dùng đổi mật khẩu |
-| **Tăng Argon2id cost** sau MATCH | **Tăng** | Thường **giữ nguyên** | Thay work factor, không cấp quyền mới |
-| **Đổi mật khẩu** hợp lệ | **Tăng** | **Tăng** | Credential cũ cần bị vô hiệu theo policy |
-| **Reset mật khẩu** hợp lệ | **Tăng** | **Tăng** | Đánh giá thu hồi các session/token trước đó |
-| **Vô hiệu hóa password login** | Có thể tăng | **Tăng** hoặc phiên bản trạng thái auth riêng | Chính sách xác thực đã đổi |
-| **Phát hành phiên mới** | Không đổi | Không đổi | Session ghi nhận epoch hiện tại |
+| New account registration | Initialized | Initialized | Sets initial state |
+| **Rehash-on-login**: bcrypt → Argon2id, same password | **Incremented** | Normally **unchanged** | Storage representation changed, not the user's password |
+| **Raise Argon2id cost** after MATCH | **Incremented** | Normally **unchanged** | Work factor changed, no new grant issued |
+| Valid **password change** | **Incremented** | **Incremented** | Old credentials should be invalidated per policy |
+| Valid **password reset** | **Incremented** | **Incremented** | Evaluate revocation of prior sessions/tokens |
+| **Disable password login** | May increment | **Incremented** or separate auth state version | Authentication policy changed |
+| **Issue new session** | Unchanged | Unchanged | Session records current epoch |
 
-Đây là một mô hình đề xuất, không phải định nghĩa bắt buộc của mọi hệ thống. Có hệ thống dùng tên `credential_generation`, `security_stamp`, `password_changed_at` hoặc một số epoch riêng. Điều quan trọng là **định nghĩa bất biến** và kiểm thử. Dùng timestamp đơn lẻ có thể gặp độ phân giải thấp, lệch đồng hồ và race; counter tăng **nguyên tử tại authority** thường dễ lập luận hơn.
+This is a recommended model, not a universal requirement across all systems. Some systems name these `credential_generation`, `security_stamp`, `password_changed_at`, or dedicated epoch integers. What matters is **defining invariants** and testing them. Using timestamps alone risks coarse resolution, clock skew, and races; counters incremented **atomically at the authority** are easier to reason about.
 
-### 7.2. Vì sao không tăng credential_epoch khi chỉ rehash?
+### 7.2. Why Not Increment `credential_epoch` on Rehash Alone?
 
-Nếu một user login qua vùng A và A nâng cost, rồi vùng B cũng nâng cost vì policy khác, tăng epoch mỗi lần rehash có thể làm **phiên đăng nhập hợp lệ bị thu hồi hàng loạt** dù người dùng không đổi password. Một luồng “tối ưu hóa lưu trữ” trở thành sự kiện an ninh làm gián đoạn sản phẩm.
+If a user logs in through region A and A raises cost, and then region B raises cost under another policy, incrementing the epoch on every rehash can trigger **mass logouts of legitimate sessions** even though users never changed passwords. A "storage optimization" turns into a disruptive security event.
 
-Vì vậy cần tách thay đổi **biểu diễn verifier** khỏi thay đổi **quyền xác thực**. Nhưng nếu một sự kiện rehash thực sự có hàm ý bảo mật khác theo tổ chức, chính sách có thể quyết định cách xử lý khác — phải được ghi rõ, không phải hành vi phát sinh ngẫu nhiên từ cột version dùng chung.
+Separate changes in **verifier representation** from changes in **authentication authority**. If a rehash event actually carries another security implication in an organization, policy can mandate different handling—explicitly documented, not emerging accidentally from a shared version column.
 
-### 7.3. Vì sao session cần chú ý tới credential_epoch?
+### 7.3. Why Sessions Must Track `credential_epoch`
 
-Một session hoặc auth flow có thể được tạo từ trạng thái `epoch=7`. Khi user reset mật khẩu, DB tăng epoch lên 8. Nếu session service hoặc resource server tiếp tục chấp nhận phiên có epoch 7 **mà không kiểm tra chính sách thu hồi**, người dùng có thể đã đổi password nhưng phiên cũ vẫn hợp lệ ngoài dự kiến.
+A session or auth flow may be created under `epoch=7`. When the user resets their password, the DB advances epoch to 8. If the session service or resource server keeps accepting `epoch=7` sessions **without checking revocation policy**, the user changed their password yet old sessions remain unexpectedly valid.
 
-Với JWT tự chứa, kiểm tra epoch có thể yêu cầu tra trạng thái revocation/epoch từ authority hoặc chấp nhận một **cửa sổ mất hiệu lực được xác định** đến khi token hết hạn; không có phép màu vừa hoàn toàn stateless vừa thu hồi ngay mọi token mà không có kênh kiểm tra/trạng thái khác.
+For self-contained JWTs, epoch checking may require querying revocation/epoch state from an authority or accepting a **defined invalidation window** until token expiry; no magic makes a token simultaneously 100% stateless and immediately revocable everywhere without a state/check channel.
 
-## 8. Schema lưu trữ gợi ý và transaction CAS
+## 8. Suggested Storage Schema and CAS Transactions
 
-Ví dụ schema đơn giản, **không phải migration SQL áp dụng trực tiếp**:
+Simple illustrative schema, **not a drop-in production migration SQL**:
 
 ```sql
 CREATE TABLE account_credentials (
@@ -286,12 +286,12 @@ CREATE TABLE account_credentials (
 );
 ```
 
-Các tên cột chỉ minh họa. Nếu một tài khoản có **nhiều phương thức đăng nhập** (password, passkey, SSO), cần mô hình identity/credential tách biệt và định nghĩa epoch theo **phạm vi thu hồi** của từng phương thức.
+Column names are illustrative. If an account has **multiple login methods** (password, passkey, SSO), model identity/credentials separately and define epochs per **revocation scope** for each method.
 
-### 8.1. CAS khi rehash cùng mật khẩu
+### 8.1. CAS When Rehashing the Same Password
 
 ```sql
--- PSEUDOCODE SQL: hash mới được tính từ candidate đã verify MATCH.
+-- PSEUDOCODE SQL: new hash computed from candidate verified as MATCH.
 UPDATE account_credentials
 SET encoded_verifier = :new_encoded_argon2id,
     verifier_format = 'argon2id-phc-v19',
@@ -302,17 +302,17 @@ WHERE user_id = :user_id
   AND verifier_revision = :observed_revision
   AND credential_epoch = :observed_epoch;
 
--- Updated rows = 1: rehash thành công.
--- Updated rows = 0: đã có write cạnh tranh; KHÔNG ghi đè mù quáng.
--- Không tăng credential_epoch chỉ vì rehash đổi format/cost.
+-- Updated rows = 1: rehash succeeded.
+-- Updated rows = 0: concurrent write occurred; DO NOT blindly overwrite.
+-- Do not increment credential_epoch merely for a format/cost rehash.
 ```
 
-**Điều kiện quan trọng:** dữ liệu dùng trong `WHERE` phải đến từ snapshot tin cậy; counter được tăng nguyên tử tại **writer authority**. Nếu một node ở region A chỉ cập nhật bản local rồi hai region khác nhau cùng chấp nhận write, CAS trên local replica **không đủ** để bảo đảm global ordering.
+**Critical condition:** values used in `WHERE` must come from a trusted snapshot; counters are incremented atomically at the **writer authority**. If a node in region A updates only a local copy while two regions independently accept writes, CAS on a local replica **is insufficient** for global ordering.
 
-### 8.2. Đổi/reset mật khẩu phải tăng epoch
+### 8.2. Password Change/Reset Must Increment Epoch
 
 ```sql
--- PSEUDOCODE SQL: trong một transaction có quyền đổi/reset hợp lệ.
+-- PSEUDOCODE SQL: within an authorized change/reset transaction.
 UPDATE account_credentials
 SET encoded_verifier = :new_encoded_verifier,
     verifier_format = :new_format,
@@ -323,16 +323,16 @@ SET encoded_verifier = :new_encoded_verifier,
 WHERE user_id = :user_id
   AND verifier_revision = :observed_revision;
 
--- Trong transaction/atomic boundary tương thích:
---   consume valid reset token (nếu là reset);
---   add previous verifier to password_history theo retention;
---   record outbox intent để revoke sessions/notify user;
+-- Within compatible transaction / atomic boundary:
+--   consume valid reset token (if reset);
+--   add previous verifier to password_history per retention;
+--   record outbox intent to revoke sessions / notify user;
 --   COMMIT.
 ```
 
-Nếu session store hoặc email provider nằm ngoài database transaction, cần **outbox + xử lý có thể retry/reconcile**. Không báo “đã thu hồi tất cả phiên” nếu event chưa được xử lý xong theo độ bảo đảm của kiến trúc.
+If the session store or email provider sits outside the database transaction, **outbox + retryable/reconcilable processing** is needed. Never report "all sessions revoked" while the event has not yet been processed per the architecture's guarantees.
 
-### 8.3. Hai request đến từ hai service version khác nhau
+### 8.3. Two Requests Arriving at Different Service Versions
 
 ```mermaid
 sequenceDiagram
@@ -340,82 +340,82 @@ sequenceDiagram
     participant A as Auth S2
     participant B as Reset S2
     participant DB as Credential authority
-    U->>A: Login với mật khẩu hiện tại
+    U->>A: Login with current password
     A->>DB: Read F1, revision=10, epoch=4
-    DB-->>A: Snapshot verifier F1
-    Note over A: Verify F1 MATCH; chuẩn bị rehash F2
-    U->>B: Reset hợp lệ sang mật khẩu mới
+    DB-->>A: Verifier F1 snapshot
+    Note over A: Verify F1 MATCH; prepare F2 rehash
+    U->>B: Valid reset to new password
     B->>DB: Change password; revision=11, epoch=5
     DB-->>B: Commit OK
     A->>DB: Rehash CAS expected revision=10, epoch=4
     DB-->>A: Conflict — 0 rows updated
-    Note over A: Không hồi sinh mật khẩu cũ
-    A->>DB: Re-check epoch/state trước cấp session
+    Note over A: Do not resurrect old password
+    A->>DB: Re-check epoch/state before issuing session
     DB-->>A: Epoch=5
-    A-->>U: Yêu cầu xác thực lại theo policy
+    A-->>U: Require reauthentication per policy
 ```
 
-Đây là lý do không thể chỉ nói “service version mới chạy ổn”. **Tính đúng đắn của credential** cần cơ chế nhất quán và điều kiện ghi cả khi mọi service đều dùng cùng library.
+This is why "the new service version runs fine" is never enough. **Credential correctness** requires consistency mechanisms and conditional writes even when every service uses the same library.
 
-## 9. Chọn một authority cho credential trong multi-region
+## 9. Choosing a Single Authority for Credentials in Multi-Region
 
-### 9.1. Vấn đề eventual consistency
+### 9.1. The Eventual Consistency Problem
 
-Nếu region A và B đọc/ghi password verifier vào **hai bản sao cuối cùng mới hội tụ**, có thể xảy ra:
+If regions A and B read/write password verifiers to **two eventually converging copies**, this can occur:
 
-1. A chấp nhận reset password từ P1 sang P2 và tăng epoch.
-2. B vẫn có snapshot cũ P1; tiếp tục verify P1 và tạo session.
-3. B đồng thời rehash P1 hoặc cập nhật phiên bản local.
-4. Khi replication hội tụ, hệ thống phải chọn xung đột giữa P1/P2. Một chính sách last-write-wins theo timestamp có thể **làm sống lại P1**.
+1. A accepts a password reset from P1 to P2 and increments the epoch.
+2. B still has the stale snapshot P1; continues verifying P1 and issuing sessions.
+3. B concurrently rehashes P1 or updates a local version.
+4. When replication converges, the system must resolve conflicts between P1/P2. Timestamp-based last-write-wins can **resurrect P1**.
 
-Đối với credential và việc thu hồi truy cập, cách giải quyết xung đột “eventual last write wins” **không nên được xem là an toàn mặc định**. Lệch đồng hồ, đồng bộ trễ và failover làm lý luận về “bản mới nhất” phức tạp.
+For credentials and access revocation, "eventual last write wins" conflict resolution **should not be considered safe by default**. Clock skew, replication lag, and failovers complicate reasoning about "the latest version".
 
-### 9.2. Một số kiến trúc khả thi
+### 9.2. Viable Architectures
 
-| Kiến trúc | Ưu điểm | Điều phải kiểm soát |
+| Architecture | Advantage | Must Control |
 | --- | --- | --- |
-| **Single primary/leader credential store** | Thứ tự write rõ ràng, CAS mạnh | Failover, quorum và độ trễ cross-region |
-| **Per-user home region** | Có một writer/authority cho từng user | Routing/fencing khi chuyển home region và xử lý region outage |
-| **Distributed strongly consistent DB** | Điều kiện ghi/đọc có linearizable semantics theo thiết kế | Chi phí latency, tính sẵn sàng và giới hạn triển khai |
-| **Eventual replica chỉ phục vụ cache/read** | Giảm latency/DB load | Không dùng stale verifier để cấp session trái policy |
-| **All-region active-active writes** | Khả dụng rộng | Cần conflict resolution nghiêm ngặt; CAS local không đủ |
+| **Single primary/leader credential store** | Clear write order, strong CAS | Failover, quorum, and cross-region latency |
+| **Per-user home region** | Single writer/authority per user | Routing/fencing when moving home region and handling region outages |
+| **Distributed strongly consistent DB** | Linearizable read/write semantics by design | Latency cost, availability, and deployment limits |
+| **Eventual replicas for cache/read only** | Lower latency/DB load | Never use stale verifiers to issue sessions violating policy |
+| **All-region active-active writes** | Broad availability | Strict conflict resolution needed; local CAS is insufficient |
 
-**Khuyến nghị thiết kế:** Có một **nguồn sự thật có thứ tự nhất quán** cho mỗi account/credential và quy tắc **read freshness** tại thời điểm phát hành session. Một read replica có thể dùng cho dữ liệu ít nhạy cảm, nhưng **read stale password verifier** và **read stale credential_epoch** có thể làm sai chính sách đổi/reset.
+**Design recommendation:** maintain **one consistently ordered source of truth** per account/credential and **read-freshness rules** at session issuance. Read replicas serve less-sensitive data well, yet **reading a stale password verifier** or **stale `credential_epoch`** can defeat change/reset policies.
 
-### 9.3. Fencing khi failover
+### 9.3. Fencing During Failover
 
-Trong một hệ thống có leader, nếu leader cũ chưa biết mình đã mất quyền, nó có thể tiếp tục nhận write trong một khoảng ngắn. Dùng **fencing token/term** hoặc cơ chế của database/consensus để bảo đảm writer có epoch lãnh đạo cũ **không thể commit** khi leader mới đã được chọn.
+In a leader-based system, if an old leader has not yet learned it lost authority, it may briefly continue accepting writes. Use **fencing tokens/terms** or database/consensus mechanisms so writers holding an old leadership epoch **cannot commit** once a new leader is elected.
 
-Không dùng timestamp của máy ứng dụng như bằng chứng tuyệt đối writer mới hơn. Đồng hồ có thể lệch; muốn bảo đảm thứ tự credential cần authority cung cấp ordering hoặc transaction semantics đúng.
+Never use application-host timestamps as absolute proof that one writer is newer. Clocks drift; credential ordering requires authority-supplied ordering or proper transaction semantics.
 
-## 10. Cache verifier và session: stale data là vấn đề bảo mật
+## 10. Caching Verifiers and Sessions: Stale Data Is a Security Issue
 
-### 10.1. Cache password verifier thường không phải tối ưu miễn phí
+### 10.1. Password Verifier Caching Is Rarely a Free Optimization
 
-Cache `encoded_verifier` trong nhiều service tạo các bản sao nhạy cảm và có thể cho đăng nhập bằng mật khẩu cũ **sau khi user reset**, nếu cache chưa bị vô hiệu. Ngay cả khi dùng Argon2id tốt, **KDF được thực hiện trên candidate phù hợp với bản verifier cũ** vẫn có thể trả MATCH.
+Caching `encoded_verifier` across services creates additional sensitive copies and can allow logins with an old password **after a user resets**, if caches are not invalidated. Even with strong Argon2id, **running the KDF on a candidate matching the old cached verifier** still yields `MATCH`.
 
-Nếu cần cache:
+If caching is required:
 
-- Xác định **TTL rất rõ** và rủi ro stale credential được chấp nhận (nếu có).
-- Dùng **revision/epoch** để quyết định cache entry còn hợp lệ, tránh đọc vô hạn.
-- Chủ động invalidation sau password change/reset bằng event và/hoặc kiểm tra authority.
-- Với hành vi an ninh nhạy cảm, có thể yêu cầu **strong read** từ credential authority thay vì dựa hoàn toàn vào cache.
-- Không chia sẻ cache verifier rộng cho service không cần password verify; bảo vệ RAM, dump, logs và quyền truy cập.
+- Define **explicit TTLs** and accepted stale-credential risk (if any).
+- Use **revision/epoch** to validate cache entries rather than reading blindly.
+- Actively invalidate after password change/reset via events and/or authority checks.
+- For high-sensitivity actions, require a **strong read** from the credential authority instead of relying solely on cache.
+- Do not share verifier caches broadly with services that do not verify passwords; protect RAM, dumps, logs, and access controls.
 
-### 10.2. Event-driven invalidation không đồng nghĩa thu hồi tức thì
+### 10.2. Event-Driven Invalidation Does Not Mean Instant Revocation
 
-Một event `auth.credential.changed` có thể bị trễ, được phát **ít nhất một lần**, tới sai thứ tự hoặc consumer bị downtime. Nếu session service chỉ dựa vào event để cập nhật local cache, có một **cửa sổ stale**.
+An `auth.credential.changed` event can be delayed, delivered **at least once**, arrive out of order, or miss a downed consumer. If the session service relies solely on events to update a local cache, a **stale window** exists.
 
-Những lựa chọn cần mô tả trung thực:
+Options to state honestly:
 
-1. **Introspection/authoritative epoch check** khi cần quyết định truy cập: tăng độ mới nhưng tốn latency/dependency.
-2. **Short-lived token + eventual revocation:** giảm cửa sổ nhưng không phải thu hồi tức thì.
-3. **Push invalidation + periodic reconciliation:** giảm stale trong vận hành bình thường, vẫn cần xử lý mất event/outage.
-4. **Session DB với transactional authority** cho các quyết định đặc biệt nhạy cảm.
+1. **Introspection / authoritative epoch check** when making access decisions: increases freshness at the cost of latency/dependency.
+2. **Short-lived tokens + eventual revocation:** shrinks the window, though not instant revocation.
+3. **Push invalidation + periodic reconciliation:** reduces staleness in normal operation, while still handling lost events/outages.
+4. **Transactional authority session DB** for especially sensitive decisions.
 
-Không tuyên bố “reset mật khẩu sẽ tự thu hồi ngay mọi JWT” chỉ vì đã publish một event bất đồng bộ.
+Never claim "resetting a password immediately revokes every JWT" solely because an asynchronous event was published.
 
-### 10.3. Mã giả consumer idempotent và monotonic
+### 10.3. Pseudocode: Idempotent and Monotonic Consumer
 
 ```python
 from dataclasses import dataclass
@@ -430,8 +430,8 @@ class CredentialChanged:
 
 
 def apply_epoch_event(event: CredentialChanged, epoch_store) -> str:
-    # epoch_store là một adapter atomic, dùng schema đã xác minh và
-    # nguồn sự kiện được xác thực; không phải dict in-memory production.
+    # epoch_store is an atomic adapter using verified schemas and
+    # authenticated event sources; not a production in-memory dict.
     if not isinstance(event, CredentialChanged):
         return "invalid"
     if event.schema_version != 2 or event.credential_epoch < 1:
@@ -439,8 +439,8 @@ def apply_epoch_event(event: CredentialChanged, epoch_store) -> str:
     if not event.event_id or not event.user_ref:
         return "invalid"
 
-    # atomic_max là thao tác có tính nguyên tử/tính đơn điệu trên
-    # cùng key user_ref, tránh event cũ ghi lùi epoch mới hơn.
+    # atomic_max is an atomic/monotonic operation on the same
+    # user_ref key, preventing stale events from rolling back newer epochs.
     applied = epoch_store.atomic_max(
         user_ref=event.user_ref,
         new_epoch=event.credential_epoch,
@@ -449,25 +449,25 @@ def apply_epoch_event(event: CredentialChanged, epoch_store) -> str:
     return "applied" if applied else "duplicate_or_old"
 ```
 
-**Giới hạn:** ví dụ chỉ biểu diễn consumer và invariant **epoch không giảm**. Nó chưa triển khai transport authentication, authorization, replay window, transactional outbox hoặc session invalidation. Việc tin một event đến từ bus phải dựa trên danh tính nguồn được cấp quyền, không dựa vào `schema_version=2` do một client tùy ý gửi.
+**Limitations:** the example only illustrates the consumer and the **non-decreasing epoch** invariant. It does not implement transport authentication, authorization, replay windows, transactional outbox, or session invalidation. Trusting an event from a bus must rest on authorized source identity, not an arbitrary client-supplied `schema_version=2`.
 
-## 11. Policy version giữa service: tránh cấu hình “trôi”
+## 11. Policy Versioning Across Services: Preventing Configuration Drift
 
-Ngay cả khi mọi service đều đọc Argon2id, chúng có thể **khác policy cost**:
+Even when every service reads Argon2id, they may have **different cost policies**:
 
-- A tạo `m=65536,t=3,p=1`, B tạo `m=32768,t=2,p=1`.
-- A tự động rehash lên cost của nó; B thấy hash “khác policy” và rehash **xuống cost thấp hơn**.
-- Hai request qua A/B gây **rehash ping-pong**, tốn CPU/RAM và tạo thêm CAS conflict.
+- A writes `m=65536,t=3,p=1`, B writes `m=32768,t=2,p=1`.
+- A automatically rehashes up to its cost; B sees a hash "different from policy" and rehashes **down to lower cost**.
+- Requests bouncing between A and B cause **rehash ping-pong**, wasting CPU/RAM and increasing CAS conflicts.
 
-Do đó phải phân biệt **reader tương thích với nhiều cost hợp lệ** và **writer buộc dùng policy mục tiêu duy nhất**.
+You must distinguish **readers compatible with multiple valid costs** from **writers bound to a single target policy**.
 
-### 11.1. Invariant không downgrade
+### 11.1. Non-Downgrade Invariant
 
-Một cách đặt luật:
+One way to specify the rules:
 
 ```text
 Reader:
-    verify(stored_format, stored_parameters) theo allowlist + cost bounds
+    verify(stored_format, stored_parameters) per allowlist + cost bounds
 
 Writer:
     create_hash(candidate, approved_active_policy)
@@ -478,66 +478,66 @@ Rehash decision:
     never rehash to a policy known to be weaker or retired
 ```
 
-Không lấy `check_needs_rehash` giữa hai instance có cấu hình khác nhau làm cơ chế quyết định **tính mới hơn** của policy. Hàm `check_needs_rehash` của thư viện có thể so tham số với config cục bộ, **không biết chính sách bảo mật toàn hệ thống**. Chỉ tiến hành rehash khi policy version/target đã được cấp quyền rõ ràng.
+Never use `check_needs_rehash` across differently configured instances as the arbiter of policy **recency**. A library's `check_needs_rehash` compares parameters against local config and **has no knowledge of system-wide security policy**. Rehash only when the target policy version is explicitly authorized.
 
-### 11.2. Policy authority và drift detection
+### 11.2. Policy Authority and Drift Detection
 
-| Yêu cầu | Cách thực hiện |
+| Requirement | Implementation |
 | --- | --- |
-| Tất cả writer biết target | Một nguồn policy ký/xác thực, triển khai có phê duyệt |
-| Không ghi format cũ khi config bị lùi | Storage/credential API từ chối writer policy đã retired |
-| Phiên bản hỗ trợ cũ nhưng không downgrade | Reader allowlist tách writer allowlist |
-| Service cũ quay lại do rollback | Startup/health check xác nhận **minimum writer policy** |
-| Rollout multi-region khác tốc độ | Báo cáo coverage từng region/worker/DR, không chỉ một dashboard tổng |
-| Có nhu cầu FIPS/khả năng thư viện khác | Target algorithm theo quy định phù hợp, không giả định mọi hệ thống đều giống nhau |
+| Every writer knows the target | Signed/authenticated policy source, approved deployment |
+| No old formats written on config regression | Storage/credential API rejects retired writer policies |
+| Support old versions without downgrading | Separate reader allowlist from writer allowlist |
+| Old service returns via rollback | Startup/health checks validate **minimum writer policy** |
+| Uneven multi-region rollout speed | Report coverage per region/worker/DR, not just one global dashboard |
+| FIPS needs / differing library capabilities | Target algorithm per applicable regulation; never assume identical setups |
 
-**Không có “một số cost an toàn tuyệt đối”.** Argon2id/bcrypt/scrypt/PBKDF2 cần benchmark memory/latency/tải và tuân thủ yêu cầu hiện hành. Điều cốt lõi của bài là **mọi service ghi theo cùng chính sách đang có hiệu lực**, không tự ý chỉnh cost riêng.
+**There is no single "universally safe cost number".** Argon2id/bcrypt/scrypt/PBKDF2 require memory/latency/load benchmarking and compliance with current standards. The crux of this lesson is that **every writer service enforces the same active policy**, never tweaking costs independently.
 
-## 12. Pepper và key version khi triển khai không đồng đều
+## 12. Pepper and Key Versions Under Uneven Deployments
 
-Một số hệ thống bổ sung **pepper hoặc thao tác HMAC** để bảo vệ password verifier theo threat model. Pepper khác salt: **salt ngẫu nhiên riêng cho từng verifier thường không phải bí mật**, còn pepper phải ở secret manager/KMS/HSM với quyền và vòng đời riêng.
+Some systems add **pepper or HMAC operations** to protect password verifiers under their threat model. Pepper differs from salt: **per-verifier random salts are usually non-secret**, whereas pepper must live in a secret manager/KMS/HSM with separate permissions and lifecycles.
 
-### 12.1. Phân tách khả năng dùng key và policy writer
+### 12.1. Separating Key Usage Capability From Writer Policy
 
-| Tình trạng | Reader | Writer |
+| State | Reader | Writer |
 | --- | --- | --- |
-| Transition từ key K1 sang K2 | Có thể cần xác minh scheme K1 và K2 theo policy | **Chỉ tạo verifier dùng K2** khi đã đủ readiness |
-| Sau cutoff K1 | Không còn dùng K1 cho login; account chưa chuyển cần recovery | Chỉ K2 |
-| Pepper/KMS outage | `ERROR/UNAVAILABLE`, xử lý fallback đã phê duyệt không bypass key | Không tạo hash bằng scheme yếu hơn |
-| Kho history/backup còn K1 | Xem xét retention và reader history chuyên biệt | Không tự mở lại login bằng K1 |
+| Transition from key K1 to K2 | May need to verify K1 and K2 schemes per policy | **Only create verifiers using K2** once ready |
+| Post-K1 cutoff | K1 no longer used for login; unmigrated accounts use recovery | K2 only |
+| Pepper/KMS outage | `ERROR/UNAVAILABLE`, approved fallback without bypassing key | Never create hashes using a weaker scheme |
+| History/backup store still has K1 | Plan retention and dedicated history readers | Never re-enable K1 logins automatically |
 
-**Không bật K2 writer khi một auth node cần thiết không thể xác minh K2**. Ngược lại, không cho node còn K1 dùng **K1 để ghi mới** chỉ vì nó chưa được cập nhật.
+**Never enable the K2 writer while any required auth node cannot verify K2.** Conversely, never let a node still on K1 **write new records with K1** merely because it has not been updated.
 
-### 12.2. Thiết kế key version có quyền hạn rõ
+### 12.2. Designing Explicit Key Versioning
 
-- Ghi **key ID/version không bí mật** trong record theo scheme được phê duyệt, nhưng không ghi key material.
-- Nếu một scheme dùng pepper **trước KDF**, adapter phải áp dụng **đúng scheme của verifier cũ**; không tự thay thứ tự phép toán rồi mong verify đúng.
-- Nếu dùng KMS/HSM cho HMAC, đánh giá whether key material có xuất vào process hay thao tác được thực hiện bên trong dịch vụ quản lý khóa.
-- Secret rotation cần **readiness, key access, migration, recovery và cutoff** như format migration.
-- Hạn chế quyền đọc/verify theo key version; không để service bất kỳ có thể tải mọi key cũ.
+- Record a **non-secret key ID/version** in the record per approved scheme, never raw key material.
+- If a scheme applies pepper **pre-KDF**, adapters must execute the **exact scheme of the old verifier**; never alter operation order and expect verification to succeed.
+- When using KMS/HSM for HMAC, evaluate whether key material exports into the process or operations run inside the key management service.
+- Secret rotation requires **readiness, key access, migration, recovery, and cutoff** just like format migration.
+- Restrict read/verify permissions by key version; do not let arbitrary services fetch every historical key.
 
-**Không mặc định “pepper ở KMS” nghĩa process hoàn toàn không thấy secret hoặc input nhạy cảm.** Nó phụ thuộc API và thiết kế crypto cụ thể.
+**Never assume "pepper in KMS" means the process never sees secrets or sensitive inputs.** That depends on specific APIs and cryptographic designs.
 
-## 13. Bảo mật khi service cũ hoặc lỗi cố tình downgrade
+## 13. Security When Old or Compromised Services Try to Downgrade
 
-Trong rollout phân tán, service cũ có thể **vô tình** hoặc **do bị chiếm quyền** tạo verifier yếu, gửi event schema cũ hoặc chấp nhận token đã thu hồi. Mô hình phòng vệ không thể chỉ tin rằng “nhóm đã deploy đúng phiên bản”.
+During distributed rollouts, an old service—**accidentally** or **if compromised**—can create weak verifiers, emit old-schema events, or accept revoked tokens. The defense model cannot rely solely on assuming "the team deployed the right version".
 
-### 13.1. Những đường downgrade cần chặn
+### 13.1. Downgrade Paths to Block
 
-| Đường | Ví dụ | Biện pháp |
+| Path | Example | Countermeasure |
 | --- | --- | --- |
-| **Writer downgrade** | Old reset worker ghi bcrypt sau khi user đã có Argon2id | Writer authority cưỡng chế target policy + quyền ghi tối thiểu |
-| **Reader fallback yếu** | Parse F2 lỗi rồi tự thử MD5/SHA-1 | Format allowlist, `ERROR` và recovery; không guessing |
-| **Rehash downgrade** | Node cost thấp ghi đè hash cost cao | Policy authority và điều kiện chỉ upgrade |
-| **Event downgrade** | Event epoch 8 đến sau epoch 9 và cache bị ghi lùi | Atomic max/monotonic state + idempotency |
-| **Credential rollback** | Restore DB snapshot trước lúc reset | Reconciliation và fencing, không hồi sinh password cũ |
-| **Key downgrade** | KMS lỗi thì bỏ pepper/HMAC | Fail-safe theo scheme, không bypass |
-| **Auth bypass** | Node cũ cấp session khi password MATCH nhưng chưa MFA | Session service kiểm tra assurance/policy tối thiểu |
-| **Client-driven version** | Client gửi `format=md5` | Bỏ qua/loại request; source of truth là server |
+| **Writer downgrade** | Old reset worker writes bcrypt after user upgraded to Argon2id | Writer authority enforces target policy + least-privilege write access |
+| **Weak reader fallback** | F2 parse fails, tries MD5/SHA-1 | Format allowlist, `ERROR`, and recovery; no guessing |
+| **Rehash downgrade** | Low-cost node overwrites high-cost hash | Policy authority and upgrade-only rule |
+| **Event downgrade** | Epoch-8 event arrives after epoch 9, rolling back cache | Atomic max / monotonic state + idempotency |
+| **Credential rollback** | Restoring DB snapshot from before reset | Reconciliation and fencing; never resurrect old passwords |
+| **Key downgrade** | KMS error drops pepper/HMAC | Fail-safe per scheme, no bypass |
+| **Auth bypass** | Old node issues session after password MATCH without MFA | Session service enforces minimum assurance/policy |
+| **Client-driven version** | Client sends `format=md5` | Ignore/reject request; server is source of truth |
 
-### 13.2. Không gửi password/hash qua service bus để giải bài toán version
+### 13.2. Never Send Passwords/Hashes Over a Service Bus to Solve Versioning
 
-Một anti-pattern là phát message:
+An anti-pattern is publishing a message:
 
 ```json
 {
@@ -549,11 +549,11 @@ Một anti-pattern là phát message:
 }
 ```
 
-Đây là **mẫu phản diện**. Queue/bus có thể lưu message vào retry/DLQ, debug consumer, trace, snapshot và backup; nó tạo nhiều nơi giữ bí mật hơn và làm mọi consumer phải đồng bộ version của KDF. Tập trung việc verify ở service tin cậy, trả kết quả xác thực đã được chứng minh, không phát tán vật liệu mật mã qua event stream.
+This is an **anti-pattern**. Queues/buses can persist messages in retries/DLQs, consumer debug logs, traces, snapshots, and backups; it multiplies places holding secrets and forces all consumers to keep KDF versions synced. Centralize verification in a trusted service, emit verified authentication outcomes, and never broadcast cryptographic material over event streams.
 
-## 14. Cơ chế “compatibility gate” bằng Python
+## 14. Python Compatibility Gate Mechanism
 
-Ví dụ sau **không triển khai Argon2id/bcrypt thật**, mà kiểm soát điều kiện **được phép bật writer format F2** khi mọi reader có khả năng truy cập F2 đều tương thích. Đây là logic kiểm tra configuration/capability dùng cho rollout; trong production phải lấy dữ liệu từ **deployment inventory tin cậy** và có xét routing, DR, worker, replica, health, phiên bản image thực.
+The example below **does not implement real Argon2id/bcrypt**, instead gating **when writer format F2 may be activated** once all readers that could reach F2 are compatible. This is configuration/capability validation logic for rollouts; production must pull from a **trusted deployment inventory** accounting for routing, DR, workers, replicas, health, and real image versions.
 
 ```python
 from dataclasses import dataclass
@@ -593,8 +593,8 @@ def can_activate_writer_format(
         return Readiness.BLOCKED
 
     for reader in readers:
-        # Inventory phải bao gồm tất cả reader có thể nhận verifier F2,
-        # kể cả region dự phòng/canary/instance rollback còn reachable.
+        # Inventory must cover every reader that could receive an F2 verifier,
+        # including standby regions, canaries, and reachable rollback instances.
         if reader.reachable_for_auth:
             if not reader.ready:
                 return Readiness.BLOCKED
@@ -622,19 +622,19 @@ assert can_activate_writer_format(before_rollout, target) == Readiness.BLOCKED
 assert can_activate_writer_format(after_rollout, target) == Readiness.READY
 ```
 
-**Bốn giới hạn bắt buộc nhớ:**
+**Four mandatory caveats to remember:**
 
-1. Đây là **gate minh họa**, không phải nguồn chân lý cho những service khác. Một inventory **thiếu node** có thể trả READY sai; phải chứng minh phạm vi khám phá đầy đủ.
-2. Nó kiểm tra **format support**, không chứng minh thư viện verify đúng, cost bounds, pepper KMS, Unicode hay mọi phiên bản protocol.
-3. Nếu có reader chỉ dùng cho history hoặc một service có quyền ghi bằng đường khác, phải kiểm riêng; một `frozenset` capability không đủ cho toàn topology.
-4. Một policy `minimum_policy_generation` cần được **cưỡng chế tại writer authority** và lưu/audit đúng phiên bản. Chỉ có trường số không tự chặn một Pod cũ.
+1. This is an **illustrative gate**, not a source of truth for other services. An **incomplete node inventory** can falsely return `READY`; full discovery coverage must be proven.
+2. It checks **format support**, not correct library verification, cost bounds, KMS pepper, Unicode handling, or protocol versions.
+3. If history-only readers or alternative write paths exist, check them separately; one `frozenset` capability is not enough for the entire topology.
+4. `minimum_policy_generation` must be **enforced at the writer authority** and persisted/audited properly. An integer field alone does not stop an old Pod.
 
-### 14.1. Kiểm tra writer không được ghi thấp hơn policy authority
+### 14.1. Ensuring Writers Cannot Write Below Policy Authority
 
-Mã giả cấp API:
+API-level pseudocode:
 
 ```text
-PSEUDOCODE — request của một service có danh tính được xác thực:
+PSEUDOCODE — request from an authenticated service identity:
 
 write_credential(command):
     authorize_service_identity(command.caller)
@@ -657,361 +657,361 @@ write_credential(command):
         commit()
 ```
 
-Các điều kiện này phải chạy **ở trusted service**, không chỉ trong frontend hoặc code của chính client gọi API. Nếu một worker có quyền sửa thẳng DB, policy ở API có thể bị bypass; thu hẹp quyền write và audit đường DB là phần của thiết kế.
+These checks must execute **in a trusted service**, not just on the frontend or inside client-side API callers. If a worker holds direct DB write permissions, API-level policies can be bypassed; restricting write privileges and auditing DB paths are part of the design.
 
-## 15. Deployment, dependency và schema version
+## 15. Deployment, Dependencies, and Schema Versions
 
-### 15.1. Thư viện Argon2id/bcrypt khác phiên bản giữa node
+### 15.1. Differing Argon2id/bcrypt Library Versions Across Nodes
 
-Node A có thư viện đọc PHC và xử lý input dài khác node B; PBKDF2 backend có behavior giới hạn khác; bcrypt Python ở phiên bản mới có thể từ chối input quá 72 byte trong khi bản cũ từng xử lý khác. Những khác biệt này có thể làm cùng password/hash cho kết quả **khác nhau**.
+Node A may run a library that parses PHCs and handles long inputs differently from node B; PBKDF2 backends may differ in limit behavior; newer Python bcrypt versions may reject inputs over 72 bytes while older versions behaved differently. Such differences can cause the same password/hash to yield **different results**.
 
-Để kiểm soát:
+To control this:
 
-- Pin version dependency và OS crypto backend được duyệt; test matrix theo **thư viện/runtime**, không chỉ tên service.
-- Dùng verifier test vectors giả gồm mật khẩu đúng/sai, Unicode, khoảng trắng, input dài, format/version legacy.
-- Kiểm tra behavior bcrypt 72 byte và pre-hash legacy **đúng với dữ liệu tạo từ phiên bản cũ**.
-- Parser/cost bounds được cập nhật đồng bộ trước khi bật format mới.
-- Khi parser gặp encoded format không biết, trả **lỗi nội bộ an toàn**, không fallback thử SHA-1/MD5 hoặc “mật khẩu sai”.
+- Pin approved dependency versions and OS crypto backends; test a matrix by **library/runtime**, not only service name.
+- Run verifier test vectors using synthetic valid/invalid passwords, Unicode, whitespace, long inputs, and legacy formats/versions.
+- Test bcrypt 72-byte behavior and legacy pre-hashing **against data produced by old versions**.
+- Update parsers/cost bounds across nodes before enabling new formats.
+- When a parser sees an unknown encoded format, return a **safe internal error**, never falling back to SHA-1/MD5 or "wrong password".
 
-### 15.2. Schema migration theo kiểu expand-contract
+### 15.2. Expand–Contract Schema Migrations
 
-Khi đổi schema:
+When changing schema:
 
-1. **Expand:** thêm cột `verifier_format`, `verifier_revision`, `credential_epoch`, `policy_version` với default/backfill rõ ràng; service cũ vẫn hoạt động theo contract được hỗ trợ.
-2. **Backfill:** bổ sung metadata từ **record đáng tin cậy**, có idempotency và kiểm tra bất thường; không tự đoán thuật toán bằng chiều dài digest đơn thuần.
-3. **Switch:** service mới ghi schema/policy mới; kiểm tra mọi reader có thể đọc.
-4. **Contract:** sau khi không còn binary cũ và dữ liệu phù hợp, mới bỏ cột/field không còn dùng.
+1. **Expand:** add `verifier_format`, `verifier_revision`, `credential_epoch`, and `policy_version` columns with clear defaults/backfills; older services keep running under supported contracts.
+2. **Backfill:** populate metadata from **trusted records**, with idempotency and anomaly checks; never guess algorithms from digest length alone.
+3. **Switch:** new services write the new schema/policy; confirm all readers can parse it.
+4. **Contract:** only after no old binaries remain and data is aligned, drop obsolete columns/fields.
 
-Không thực hiện `DROP COLUMN old_password_hash` trước khi xác nhận mọi reader/writer/DR đã dùng cấu trúc mới và recovery đã sẵn sàng. Ngược lại, giữ hai cột hash độc lập như hai nguồn sự thật lâu dài cũng dễ tạo **split-brain credential**; nên có một trường current verifier có authority rõ, các cột cũ chỉ phục vụ quá trình di trú được kiểm soát.
+Never execute `DROP COLUMN old_password_hash` before verifying all readers, writers, and DR instances use the new structure and recovery is ready. Conversely, keeping two independent hash columns as dual sources of truth long-term breeds **split-brain credentials**; maintain one authoritative current verifier field, using old columns solely during controlled migration.
 
-### 15.3. Vấn đề rolling deployment
+### 15.3. Rolling Deployment Nuances
 
-Một cluster Kubernetes có thể cập nhật từng Pod. Tại cùng thời điểm:
+A Kubernetes cluster updates Pods one by one. At the same instant:
 
-- Pod cũ đang phục vụ request in-flight;
-- Pod mới đã ready nhưng cache chưa ấm;
-- Region khác chưa cập nhật;
-- Job nền/cron/DR vẫn chạy binary cũ;
-- Load balancer vẫn có thể route vào Pod sắp terminate.
+- Old Pods are draining in-flight requests;
+- New Pods are ready with cold caches;
+- Another region has not yet updated;
+- Background/cron/DR jobs still run old binaries;
+- Load balancers may still route to terminating Pods.
 
-Vì vậy cần **readiness gate, draining, deployment inventory, canary và quan sát post-deploy**; không lấy việc CI build mới đã thành công làm bằng chứng toàn hệ thống đã chuyển version.
+This is why **readiness gates, draining, deployment inventory, canaries, and post-deploy observability** are necessary; a green CI build is never proof that the entire system transitioned versions.
 
-## 16. Khác phiên bản có thể gây account enumeration và DoS
+## 16. Version Differences Can Cause Account Enumeration and DoS
 
-### 16.1. Account enumeration từ lỗi format
+### 16.1. Account Enumeration From Format Errors
 
-Nếu HTTP trả “Tài khoản cũ dùng bcrypt, vui lòng đổi mật khẩu” cho identifier tồn tại, nhưng “Tài khoản không tồn tại” cho identifier lạ, kẻ tấn công có thể phân loại account và biết security posture.
+If HTTP returns "Legacy account uses bcrypt, please change password" for an existing identifier, versus "Account does not exist" for an unknown one, attackers can classify accounts and discover security posture.
 
-Nguyên tắc:
+Principles:
 
-- Dùng thông điệp công khai trung tính cho **sai identifier, sai mật khẩu, legacy cần recovery** khi chưa chứng minh quyền.
-- Không xuất `stored_format`, `policy_generation`, `pepper_key_id` vào response client.
-- Trong recovery, chỉ cung cấp hướng dẫn cụ thể sau khi xác minh người dùng theo kênh đáng tin.
-- Kiểm tra sự khác biệt **timing, HTTP status, MFA/challenge rendering**, không chỉ text.
+- Return neutral public messages for **bad identifier, wrong password, and legacy recovery needed** before ownership is proven.
+- Never expose `stored_format`, `policy_generation`, or `pepper_key_id` in client responses.
+- During recovery, provide specific instructions only after verifying the user via a trusted channel.
+- Check for differences in **timing, HTTP status, and MFA/challenge rendering**, not just text.
 
-Không hứa mọi luồng có độ trễ bằng nhau tuyệt đối; quan trọng là tránh **sự khác biệt dễ khai thác** trong threat model đã đánh giá.
+Do not promise identical absolute latency across all flows; the goal is preventing **easily exploitable differences** under the evaluated threat model.
 
-### 16.2. DoS từ nhiều policy và cost khác nhau
+### 16.2. DoS From Multiple Policies and Differing Costs
 
-Một login có thể dùng Argon2id với memory cost lớn. Nếu hàng trăm request đến trên nhiều node, việc **chọn đúng stored cost** là cần thiết nhưng có thể làm cạn RAM nếu không giới hạn số KDF đồng thời.
+One login may run Argon2id with a large memory cost. If hundreds of requests arrive across nodes, **picking the exact stored cost** is necessary yet can exhaust RAM unless concurrent KDF executions are bounded.
 
-Kiểm soát:
+Controls:
 
-- Validate **độ dài password/verifier** và **tham số KDF** trước khi chạy thư viện;
-- Rate limiting theo nguồn, account/flow và risk signals, không chỉ mỗi IP;
-- Semaphore/queue **theo ngân sách bộ nhớ** và backpressure ở mỗi node, kết hợp quota chung khi cần;
-- Điều phối **rehash-on-login** vì một request có thể tốn **verify + hash mới**;
-- Giám sát p95/p99, RAM peak, KDF queue, concurrency và lỗi timeout theo policy/version;
-- Không hạ work factor để giải quyết brute-force/DoS tức thời; phải dùng bảo vệ tải phù hợp.
+- Validate **password/verifier lengths** and **KDF parameters** before invoking libraries;
+- Rate-limit by source, account/flow, and risk signals, not IP alone;
+- Enforce **memory-budgeted** semaphores/queues and backpressure on every node, paired with shared quotas as needed;
+- Throttle **rehash-on-login**, since one request can pay **verify + new hash**;
+- Monitor p95/p99, peak RAM, KDF queues, concurrency, and timeout errors by policy/version;
+- Never lower work factors to mitigate active brute-force/DoS; use proper load protections.
 
-Khi một node không hỗ trợ format/pepper đang dùng, **đừng gửi lại mật khẩu rõ qua nhiều service để thử từng thuật toán**. Xử lý như lỗi compatibility/dependency và bảo vệ luồng xác thực.
+When a node lacks support for the active format/pepper, **never forward plaintext passwords across multiple services to try algorithms sequentially**. Handle it as a compatibility/dependency error while protecting the authentication flow.
 
-## 17. Canary, feature flags và rollback
+## 17. Canaries, Feature Flags, and Rollbacks
 
-### 17.1. Feature flag chỉ được thay đổi hành vi đã chuẩn bị sẵn
+### 17.1. Feature Flags Must Only Switch Already-Prepared Behavior
 
-Một flag có thể bật **writer policy mới** sau khi reader capability đã được triển khai. Nhưng nếu bật `write_argon2id=true` ở một vùng trong khi vùng khác vẫn có reader bcrypt-only, flag có thể tạo dữ liệu không đọc được.
+A flag can enable the **new writer policy** once reader capability is deployed. Yet flipping `write_argon2id=true` in one region while another still has bcrypt-only readers produces unreadable records.
 
-Vì vậy flag cần:
+Flags must therefore be:
 
-1. **Chỉ được điều khiển từ server/operation authority**, không do client.
-2. Gắn với **policy generation và các điều kiện readiness**.
-3. Có audit ai thay đổi, khi nào, vùng nào, thời hạn và lý do.
-4. Không tự cho phép hạ từ Argon2id xuống bcrypt/SHA-1 khi API mới lỗi.
-5. Xem xét failover/DR trước khi canary viết dữ liệu format mới; một account đã ghi F2 có thể đi sang reader cũ sau failover.
+1. **Controlled solely by server/operational authority**, never by clients.
+2. Tied to **policy generation and readiness preconditions**.
+3. Audited with who changed them, when, which region, duration, and reason.
+4. Unable to automatically downgrade from Argon2id to bcrypt/SHA-1 when a new API errors.
+5. Checked against failover/DR before canarying new-format writes; an F2-written account could fail over to an old reader.
 
-### 17.2. Rollback của code khác rollback của credential
+### 17.2. Code Rollback Differs From Credential Rollback
 
-| Rollback | Có thể làm an toàn không? | Rủi ro chính |
+| Rollback Target | Safe to Perform? | Primary Risk |
 | --- | --- | --- |
-| **UI thay đổi form** | Có, nếu không đổi policy server-side | UX/recovery có thể lỗi |
-| **Auth binary** | Chỉ nếu binary cũ vẫn đọc **mọi format đang có** | Reader không hiểu F2 làm login lỗi |
-| **Writer policy** | Chỉ theo quy trình bảo mật, không downgrade tùy tiện | Tạo verifier yếu mới |
-| **Database snapshot** | Cần reconciliation credential/epoch/token | **Mật khẩu đã reset có thể sống lại** |
-| **Pepper key** | Chỉ theo key rotation/recovery plan | Không verify được account hoặc bypass pepper |
-| **Event consumer** | Cần tương thích schema và giữ epoch monotonic | Cache/session bị ghi lùi vì event cũ |
+| **UI form changes** | Yes, if server-side policy unchanged | UX/recovery bugs |
+| **Auth binary** | Only if old binary still reads **all existing formats** | Reader unaware of F2 breaks logins |
+| **Writer policy** | Only per security procedure, no arbitrary downgrade | Writes weak new verifiers |
+| **Database snapshot** | Requires credential/epoch/token reconciliation | **Reset passwords may come back to life** |
+| **Pepper key** | Only per key rotation/recovery plan | Accounts fail verification or pepper bypassed |
+| **Event consumer** | Requires schema compatibility and monotonic epochs | Cache/session rolled back by stale events |
 
-**Quy tắc bảo vệ:** sau khi một tài khoản đã có verifier F2, quay lại binary F1-only **không phải rollback tương thích**. Và sau khi password P1 đã được đổi thành P2, restore snapshot chứa P1 **không phải chỉ là lỗi UX** mà có thể khôi phục một credential đã bị thu hồi.
+**Protective rule:** once an account holds an F2 verifier, reverting to an F1-only binary **is not a compatible rollback**. And once password P1 changes to P2, restoring a snapshot holding P1 **is not merely a UX glitch**—it can restore a revoked credential.
 
-### 17.3. Khi canary thất bại
+### 17.3. When a Canary Fails
 
-Ví dụ: 1% account đã được rehash F2 rồi phát hiện bản service mới có lỗi. Hành động an toàn **không** phải xóa F2 và yêu cầu các node khác dùng F1. Cần:
+Example: 1% of accounts were rehashed to F2 before a bug is spotted in the new service release. The safe action is **not** deleting F2 and telling other nodes to use F1. Instead:
 
-- Dừng **writer F2 thêm** nếu cần, nhưng giữ **reader hiểu F2** cho những record đã tạo;
-- Sửa/hotfix phiên bản reader/writer vẫn giữ chính sách chặn downgrade;
-- Kiểm tra các account đã ghi F2, không làm mất password hiện tại;
-- Dùng recovery có xác minh khi thực sự cần, thay vì khôi phục verifier cũ;
-- Giám sát vùng chưa cập nhật, canary và DR trước khi mở traffic trở lại.
+- Pause **further F2 writes** if needed, while keeping **F2-capable readers** for records already created;
+- Patch/hotfix a reader/writer build that preserves anti-downgrade rules;
+- Inspect F2-written accounts without losing current passwords;
+- Use verified recovery where genuinely required, rather than restoring old verifiers;
+- Monitor un-updated regions, canaries, and DR before reopening traffic.
 
-## 18. Observability: đo được version drift mà không lộ secret
+## 18. Observability: Measuring Version Drift Without Leaking Secrets
 
-Một rollout cần quan sát **cả capability, format dữ liệu và quyết định xác thực**.
+A rollout must observe **capabilities, stored formats, and authentication decisions**.
 
-### 18.1. Các metrics và event gợi ý
+### 18.1. Suggested Metrics and Events
 
-| Metric/event | Ý nghĩa | Không nên chứa |
+| Metric / Event | Meaning | Must Never Contain |
 | --- | --- | --- |
-| `auth_reader_supported_format` | Capability theo release/region | Password, verifier raw |
-| `credential_writer_policy_generation` | Generation đang áp dụng theo writer | Pepper material, account ID |
-| `credential_hash_created_total` | Số hash ghi thành công theo format/policy | Full hash và salt |
-| `credential_verifier_format_count` | Inventory current verifier theo format | Email/password làm label |
-| `auth_verify_outcome_total` | MATCH/MISMATCH/ERROR, bounded algorithm family | Mật khẩu ứng viên |
-| `auth_rehash_cas_conflict_total` | Có race giữa rehash và thay đổi credential | Raw token/PHC string |
-| `auth_credential_epoch_lag` | Độ trễ lan truyền epoch/event tới cache | Bearer tokens |
-| `auth_legacy_after_cutoff_total` | Legacy login vẫn được thử sau cutoff | Identifier thật trong metric labels |
-| `auth_kdf_memory_pressure` | KDF CPU/RAM/queue theo policy generation | Request body |
-| `deployment_auth_version_coverage` | Những image/version còn reachable | Environment secret |
+| `auth_reader_supported_format` | Capability by release/region | Password, raw verifier |
+| `credential_writer_policy_generation` | Active generation per writer | Pepper material, account ID |
+| `credential_hash_created_total` | Successful hash writes by format/policy | Full hash and salt |
+| `credential_verifier_format_count` | Inventory of current verifiers by format | Email/password as labels |
+| `auth_verify_outcome_total` | MATCH/MISMATCH/ERROR, bounded algorithm family | Candidate password |
+| `auth_rehash_cas_conflict_total` | Races between rehash and credential change | Raw tokens / PHC strings |
+| `auth_credential_epoch_lag` | Propagation delay of epoch/events to caches | Bearer tokens |
+| `auth_legacy_after_cutoff_total` | Legacy login attempts post-cutoff | Real identifiers in metric labels |
+| `auth_kdf_memory_pressure` | KDF CPU/RAM/queues by policy generation | Request body |
+| `deployment_auth_version_coverage` | Reachable images/versions | Environment secrets |
 
-### 18.2. Kiểm kê định kỳ quan trọng hơn một cửa sổ log
+### 18.2. Periodic Inventory Matters More Than a Log Window
 
-Nếu 30 ngày không thấy login bcrypt, có thể vẫn còn **current verifier bcrypt** của account lâu không đăng nhập. Cần aggregate từ credential DB theo format và trạng thái password login, kết hợp inventory vùng triển khai. Ngoài ra, một account đã migrate có thể còn bcrypt trong **password history hoặc backup**: đó là **bề mặt lưu trữ**, khác với bề mặt login active.
+Seeing zero bcrypt logins over 30 days can still leave **current bcrypt verifiers** on dormant accounts. Aggregate format counts and password-login status directly from the credential DB alongside deployment-region inventory. Additionally, a migrated account can still retain bcrypt in **password history or backups**: that is a **storage surface**, distinct from active login exposure.
 
-Không ghi toàn bộ verifier hoặc pepper key vào analytics để xác định format. Nếu metadata có thể truy xuất bằng parser/field đã lưu, chỉ lưu **nhóm format/version và số lượng**.
+Never log full verifiers or pepper keys into analytics just to determine formats. Where parsers or stored fields provide metadata, record only **format/version categories and counts**.
 
-### 18.3. Alert cần có
+### 18.3. Essential Alerts
 
-- Một writer tạo format đã bị retire.
-- Một reader active không hỗ trợ target format sau khi writer mới bật.
-- Hai region báo target policy generation khác nhau ngoài cửa sổ rollout.
-- Tăng `unsupported_format`, `pepper_key_unavailable`, `invalid_cost`.
-- CAS conflict hoặc rehash ping-pong bất thường.
-- Rejected login tăng sau rollback/failover và phụ thuộc theo region.
-- Event epoch bị ghi lùi, duplicate không được idempotent hoặc độ trễ session revocation vượt policy.
-- Replica/DR restore dữ liệu credential epoch cũ hơn mốc an toàn.
+- A writer creating a retired format.
+- An active reader lacking target format support after the new writer is enabled.
+- Two regions reporting different target policy generations outside a rollout window.
+- Spikes in `unsupported_format`, `pepper_key_unavailable`, or `invalid_cost`.
+- Unusual CAS conflicts or rehash ping-pong.
+- Elevated rejected logins following rollback/failover, correlated by region.
+- Epoch events rolling backward, un-deduplicated duplicates, or session revocation lag exceeding policy.
+- Replicas/DR restoring credential epoch data older than safe thresholds.
 
-Một alert không phải kết luận có tấn công; nó là tín hiệu cần phân loại. Không tiết lộ password hoặc verifier để tăng “chi tiết chẩn đoán”.
+An alert is not proof of an attack; it is a signal for triage. Never expose passwords or verifiers for "richer diagnostic detail".
 
-## 19. Kiểm thử tích hợp nhiều phiên bản service
+## 19. Multi-Version Service Integration Testing
 
-### 19.1. Test matrix tối thiểu
+### 19.1. Minimum Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| S0 reader bcrypt-only gặp F2 | **Không được cho writer F2 bật** khi S0 còn reachable |
-| S1 reader F1/F2 và writer chỉ F1 | Có thể deploy an toàn trong giai đoạn EXPAND |
-| Tất cả reader S1/S2 ready, writer F2-only | F1 vẫn login trong transition; F2 được đọc ở mọi node |
-| Một import job còn tạo F1 | Writer policy/DB authority từ chối và alert |
-| F1 password MATCH và rehash F2 | Tạo F2 với salt mới, CAS thành công, session vẫn theo MFA/policy |
-| Rehash F2 bị CAS conflict với reset | Không ghi đè, kiểm tra lại credential_epoch |
-| Rehash F2 chỉ đổi cost | Tăng verifier_revision, không vô cớ thu hồi phiên |
-| Password reset P1→P2 | Tăng credential_epoch, session policy xử lý epoch cũ |
-| Consumer nhận event epoch 8 sau epoch 9 | Không ghi lùi cache/session state |
-| Cùng event được gửi lặp | Idempotency, không tạo side effect sai |
-| Region B dùng verifier cache cũ sau reset | Không cấp phiên trái chính sách thu hồi |
-| JDWP/inspector/debug logs ở node cũ | Không rò plaintext, verifier, pepper hay token |
-| Pepper K1 không khả dụng | `ERROR` an toàn, không bỏ pepper |
-| Bcrypt legacy input dài >72 byte | Hành vi verify đúng version lịch sử, không cắt tùy tiện |
-| Format PHC có `m/t/p` bất thường | Không chạy KDF vượt resource bounds |
-| Rollback auth image chỉ biết F1 | Bị chặn nếu DB đã có F2 |
-| Restore DB snapshot epoch cũ | Không làm mật khẩu đã thu hồi hợp lệ trở lại |
-| Tắt F1 reader khi còn dormant account | Có flow reset/recovery và phản hồi chống enumeration |
-| Password history có F1 sau cutoff | Không bypass reuse âm thầm; retention/adapter riêng |
+| S0 bcrypt-only reader encounters F2 | **F2 writer must not be enabled** while S0 remains reachable |
+| S1 F1/F2 reader with F1-only writer | Safe to deploy during EXPAND phase |
+| All readers S1/S2 ready, F2-only writer | F1 still logs in during transition; F2 readable on every node |
+| An import job still creates F1 | Writer policy / DB authority rejects and alerts |
+| F1 password MATCH and rehash to F2 | Writes F2 with fresh salt, CAS succeeds, session still obeys MFA/policy |
+| F2 rehash hits CAS conflict with reset | No overwrite; `credential_epoch` rechecked |
+| F2 rehash changes cost only | Increments `verifier_revision`, does not needlessly revoke sessions |
+| Password reset P1→P2 | Increments `credential_epoch`, session policy rejects/handles old epochs |
+| Consumer receives epoch-8 event after epoch 9 | Does not roll back cache/session state |
+| Duplicate event delivery | Idempotent, no erroneous side effects |
+| Region B uses stale verifier cache after reset | Does not issue sessions violating revocation policy |
+| JDWP/inspector/debug logs on old nodes | Zero leaks of plaintext, verifiers, pepper, or tokens |
+| Pepper K1 unavailable | Safe `ERROR`, never drops pepper |
+| Legacy bcrypt input > 72 bytes | Verification matches historical version behavior, no arbitrary truncation |
+| PHC format with abnormal `m/t/p` | Does not run KDF past resource bounds |
+| Rollback to F1-only auth image | Blocked if DB already contains F2 |
+| Restore DB snapshot from old epoch | Never makes revoked passwords valid again |
+| Disable F1 reader while dormant accounts exist | Safe reset/recovery flow and anti-enumeration responses |
+| Password history holds F1 post-cutoff | Does not silently bypass reuse checks; separate retention/adapter |
 
-### 19.2. Test phối hợp theo thời gian
+### 19.2. Time-Ordered Integration Test
 
 ```text
-T0: Deploy reader R1 hiểu F1 + F2; writer vẫn ghi F1.
-T1: Mọi reader/DR đều R1; kiểm tra capability và sample F2.
-T2: Bật writer policy F2-only trên mọi đường ghi.
-T3: User login F1 ở region A; bắt đầu rehash.
-T4: User reset sang P2 ở region B; epoch tăng.
-T5: Rehash cũ cố commit => CAS conflict; không thể sống lại P1.
-T6: Event epoch mới tới session/cache chậm hoặc bị duplicate.
-T7: Session authority vẫn áp chính sách revocation; cache không ghi lùi.
-T8: Rollback một region: binary phải vẫn đọc được F2.
-T9: Đạt readiness; cutoff F1 login, bật recovery.
-T10: Gỡ adapter F1 login, kiểm soát history/backups theo retention.
+T0: Deploy reader R1 understanding F1 + F2; writer still writes F1.
+T1: All readers/DR on R1; verify capabilities and sample F2.
+T2: Enable F2-only writer policy on all write paths.
+T3: User logs in with F1 in region A; begins rehash.
+T4: User resets to P2 in region B; epoch increments.
+T5: Stale rehash tries to commit => CAS conflict; P1 cannot resurrect.
+T6: New epoch event arrives late or duplicated at session/cache.
+T7: Session authority still enforces revocation; cache never rolls back.
+T8: Roll back one region: binary must still read F2.
+T9: Readiness met; cut off F1 login, enable recovery.
+T10: Remove F1 login adapter; manage history/backups per retention.
 ```
 
-Test này cần chạy trên môi trường **test với mật khẩu/identity giả**, không chứa người dùng thật. Nên chủ động bơm **latency, duplicate events, replica lag, failover, rolling deploy và worker retry** để nhìn thấy lỗi chỉ xuất hiện khi phân tán.
+Run this suite in a **test environment with synthetic passwords/identities**, never real users. Actively inject **latency, duplicate events, replica lag, failovers, rolling deploys, and worker retries** to surface distributed bugs.
 
-### 19.3. Kiểm thử tính nhất quán của session
+### 19.3. Testing Session Consistency
 
-- Login đã verify password ở epoch `e`, nhưng epoch tăng trước session issuance: session service xử lý thế nào?
-- Một access token được phát trước reset nhưng chưa hết hạn: policy có cho dùng tới TTL hay cần introspection/deny list?
-- Nếu event `credential.changed` mất hoặc đến muộn, cơ chế reconcile có phát hiện không?
-- User có MFA/passkey/SSO: epoch của password thay đổi có thu hồi tất cả credential hay chỉ password-related session?
-- Làm sao tránh **cấp session mới từ verifier stale** sau reset khi failover sang vùng khác?
+- Login verified the password at epoch `e`, then epoch incremented before session issuance: how does the session service behave?
+- An access token issued before reset has not expired: does policy allow it until TTL or require introspection/deny lists?
+- If a `credential.changed` event is lost or delayed, does a reconciliation mechanism catch it?
+- User has MFA/passkeys/SSO: does a password epoch change revoke all credentials or only password-derived sessions?
+- How do you avoid **issuing a new session from a stale verifier** after a reset when failing over to another region?
 
-Không thể trả lời bằng một flag `session_valid=true` từ client. Phải thiết kế **nguồn authority**, thời điểm kiểm tra và độ trễ thu hồi được chấp nhận theo threat model.
+A client-supplied `session_valid=true` flag is never an answer. Design the **authority source**, check timing, and acceptable revocation latency per threat model.
 
-## 20. Những lỗi thiết kế dễ gặp
+## 20. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ cập nhật một Auth Pod, bật Argon2id writer ngay | Pod khác không verify được | Expand reader toàn vùng trước writer |
-| Chỉ nhìn version binary | DB vẫn còn verifier cũ | Inventory current/history và rollout state |
-| Gộp API version với KDF version | Tưởng client /v2 luôn phải có Argon2id | Tách contract API và stored verifier metadata |
-| Writer tự chọn cost theo cấu hình riêng | Argon2id ping-pong/downgrade | Policy authority một chiều |
-| Dùng `check_needs_rehash` không biết policy generation | Rehash xuống cost của node lỗi thời | Gate theo active target policy |
-| Chỉ có một `version` cho cả CAS và thu hồi phiên | Rehash thu hồi phiên không cần thiết | Phân biệt revision và epoch |
-| Rehash không CAS | Mật khẩu cũ sống lại sau reset | Transaction/version + revalidate |
-| CAS local ở hai region eventual | Có hai write đều “thành công” | Authority có ordering/fencing |
-| Cache verifier không có invalidation | Password cũ còn được verify | Epoch/freshness/strong read theo policy |
-| Coi event bus delivered là session revoked ngay | Cửa sổ stale không đo được | Introspection/reconcile, nêu rõ guarantee |
-| Consumer xử lý event cũ rồi ghi lùi epoch | Phục hồi quyền đã thu hồi | Atomic max + idempotency |
-| Restore snapshot DB tùy tiện | Phục hồi credential/reset token đã thu hồi | DR reconciliation và fencing |
-| Pepper key mới chưa có ở mọi reader | Đăng nhập bị lỗi theo region | Key readiness và key-version plan |
-| KMS lỗi thì bỏ pepper | Downgrade scheme | Fail-safe, error monitoring/recovery |
-| Client chọn `algorithm=md5` | Mở đường yếu | Server-driven allowlist |
-| Gửi password/hash qua message bus | Rò secret tại retry/DLQ | Tập trung verify, event không chứa bí mật |
-| Login MATCH là cấp session ngay | Bỏ MFA/account policy | Auth flow đầy đủ và session commit |
-| Tắt legacy adapter khi history còn dùng | Bypass password reuse | History-only policy hoặc retention |
-| Lấy “30 ngày không thấy F1” làm bằng chứng đóng | Dormant/DR chưa migrate | Aggregate DB + inventory rollout |
-| Logger ghi full PHC để so version | Tạo kho verifier bị dò ngoại tuyến | Log format family/policy/outcome |
+| Update one Auth Pod, immediately turn on Argon2id writer | Other Pods fail to verify | Expand readers across all regions before writer |
+| Inspecting only binary versions | DB still contains legacy verifiers | Inventory current/history and rollout state |
+| Conflating API version with KDF version | Assuming `/v2` clients always have Argon2id | Separate API contract from stored verifier metadata |
+| Writers pick costs from local config | Argon2id ping-pong / downgrade | One-way policy authority |
+| Calling `check_needs_rehash` unaware of policy generation | Rehashes down to stale node's cost | Gate against active target policy |
+| Single `version` for both CAS and session revocation | Rehashes unnecessarily revoke sessions | Separate revision from epoch |
+| Rehashing without CAS | Old password resurrects after reset | Transaction/version + revalidation |
+| Local CAS on two eventual regions | Two writes both "succeed" | Authority with ordering/fencing |
+| Caching verifiers without invalidation | Old password remains verifiable | Epoch/freshness/strong read per policy |
+| Treating event-bus publish as instant session revocation | Unmeasured stale window | Introspection/reconciliation, state guarantees |
+| Consumer processes old event and rolls back epoch | Restores revoked access | Atomic max + idempotency |
+| Blindly restoring DB snapshots | Restores revoked credentials/reset tokens | DR reconciliation and fencing |
+| New pepper key missing on some readers | Logins fail by region | Key readiness and key-version planning |
+| KMS error drops pepper | Scheme downgrade | Fail-safe, error monitoring/recovery |
+| Client chooses `algorithm=md5` | Opens weak path | Server-driven allowlist |
+| Sending passwords/hashes over message bus | Secrets leak into retries/DLQ | Centralize verification, secret-free events |
+| Issuing full session right on password MATCH | Skips MFA / account policies | Complete auth flow and session commit |
+| Turning off legacy adapter while history still uses it | Silent reuse bypass | History-only policy or retention |
+| Treating "30 days without F1" as proof to shut down | Dormant/DR accounts unmigrated | DB aggregates + rollout inventory |
+| Logging full PHCs to compare versions | Creates a verifier dump for offline cracking | Log format family/policy/outcome |
 
-## 21. Bài tập tình huống kèm lời giải
+## 21. Case Study Exercises With Solutions
 
-### Bài 1 — Reader chưa cập nhật
+### Case 1 — Un-Updated Readers
 
-**Đề:** Có 10 Pod. Bốn Pod S2 đọc bcrypt và Argon2id, sáu Pod S0 chỉ đọc bcrypt. Product muốn bật Argon2id writer hôm nay. Có được không?
+**Prompt:** There are 10 Pods. Four S2 Pods read bcrypt and Argon2id; six S0 Pods read only bcrypt. Product wants to enable the Argon2id writer today. Is that allowed?
 
-**Lời giải:** Chưa. Nếu F2 được ghi, request sau đó có thể gặp S0 không hiểu F2. Cần cập nhật **mọi reachable reader** (gồm failover/DR), chứng minh parser và cost bounds tương thích, rồi mới bật writer F2 theo policy chung.
+**Solution:** Not yet. Once F2 is written, subsequent requests can hit S0 Pods that do not understand F2. Update **every reachable reader** (including failover/DR), verify parser and cost bounds compatibility, and only then enable the F2 writer under shared policy.
 
-### Bài 2 — Version API và verifier
+### Case 2 — API Version and Verifiers
 
-**Đề:** Client gọi `POST /auth/v2/login`, nhưng DB chứa bcrypt của một user lâu chưa đăng nhập. Có phải API version 2 buộc phải từ chối ngay?
+**Prompt:** A client calls `POST /auth/v2/login`, yet the DB holds bcrypt for a user who rarely logs in. Must API version 2 reject them immediately?
 
-**Lời giải:** Không nhất thiết. **Version API** nói về protocol; chấp nhận verifier bcrypt phụ thuộc **migration policy của server**. Trong transition, reader có thể verify bcrypt rồi rehash. Sau cutoff, không verify legacy và hướng recovery an toàn.
+**Solution:** Not necessarily. **API version** describes the protocol; accepting a bcrypt verifier depends on **server migration policy**. During transition, readers can verify bcrypt and rehash. After cutoff, reject legacy verification and route to safe recovery.
 
-### Bài 3 — Rehash và credential_epoch
+### Case 3 — Rehash and `credential_epoch`
 
-**Đề:** Người dùng đăng nhập với bcrypt đúng. Service chuyển sang Argon2id cùng mật khẩu; có phải tăng epoch để hủy tất cả phiên?
+**Prompt:** A user logs in with a valid bcrypt password. The service converts it to Argon2id for the same password; must `credential_epoch` increment to terminate all sessions?
 
-**Lời giải:** Thường **không cần** nếu chỉ đổi encoding/KDF cost. Tăng `verifier_revision` để bảo vệ CAS; `credential_epoch` dành cho thay đổi có ý nghĩa thu hồi như password change/reset. Quy tắc phải được ghi rõ cho kiến trúc thực.
+**Solution:** Usually **no**, if only encoding or KDF cost changed. Increment `verifier_revision` for CAS protection; reserve `credential_epoch` for revocation-significant events like password changes/resets. Document the rule clearly for your architecture.
 
-### Bài 4 — Race khi reset
+### Case 4 — Race During Reset
 
-**Đề:** A verify mật khẩu cũ và chuẩn bị rehash. B reset mật khẩu mới thành công; A commit hash của mật khẩu cũ sau đó. Lỗi?
+**Prompt:** A verifies an old password and prepares a rehash. B succeeds in resetting to a new password; A commits the old password's hash afterward. What went wrong?
 
-**Lời giải:** Thiếu CAS/fencing. A phải cập nhật theo snapshot `verifier_revision` (và epoch cần thiết). Khi B đã tăng version, A không được ghi đè. Trước khi cấp session, recheck trạng thái credential mới theo policy.
+**Solution:** Missing CAS/fencing. A must update conditioned on its snapshot `verifier_revision` (and epoch as needed). Once B increments the version, A must not overwrite. Before issuing a session, recheck current credential state per policy.
 
-### Bài 5 — Event đến sai thứ tự
+### Case 5 — Out-of-Order Events
 
-**Đề:** Session cache đang có epoch 9, rồi event epoch 8 đến muộn. Consumer ghi lại 8 và chấp nhận phiên cũ. Sửa?
+**Prompt:** The session cache holds epoch 9, then a late epoch-8 event arrives. The consumer writes 8 back and accepts old sessions. Fix?
 
-**Lời giải:** Dùng **monotonic update** như atomic max trên epoch do authority cấp, idempotency theo `event_id` và xử lý nguồn event đã được xác thực. Không bao giờ để event cũ ghi lùi trạng thái mới.
+**Solution:** Use a **monotonic update** such as an atomic max on authority-issued epochs, idempotency by `event_id`, and authenticated event sources. Never let an older event roll back newer state.
 
-### Bài 6 — Dùng replica để verify
+### Case 6 — Using a Replica for Verification
 
-**Đề:** User reset P1→P2 ở primary. Region B đọc replica còn P1 rồi verify thành công P1 và cấp phiên. Vấn đề cốt lõi?
+**Prompt:** A user resets P1→P2 on the primary. Region B reads a replica still holding P1, verifies P1 successfully, and issues a session. Core issue?
 
-**Lời giải:** **Stale credential read** tại thời điểm ra quyết định xác thực. Cần bảo đảm freshness/authority hoặc kiểm tra epoch/current credential theo mô hình đủ mạnh trước khi cấp session; eventual replica đơn thuần không có bảo đảm thu hồi tức thì.
+**Solution:** **Stale credential read** at authentication decision time. Guarantee freshness/authority or validate epoch/current credentials with sufficient consistency before issuing a session; bare eventual replicas do not guarantee immediate revocation.
 
-### Bài 7 — Rehash ping-pong
+### Case 7 — Rehash Ping-Pong
 
-**Đề:** Node A có Argon2id cost cao, B cost thấp. Cả hai gọi `check_needs_rehash` theo config riêng rồi ghi hash mới mỗi login. Có thể xảy ra gì?
+**Prompt:** Node A has a high Argon2id cost, B has a low cost. Both invoke `check_needs_rehash` against local config and write a new hash on every login. What can happen?
 
-**Lời giải:** Hash có thể bị rehash đi lại, thậm chí **downgrade** ở B. Dùng một **policy authority** và luật chỉ nâng cấp, writer không được ghi format/cost đã retire; library helper không tự biết policy toàn cluster.
+**Solution:** Hashes bounce back and forth, even **downgrading** on B. Use a single **policy authority** and upgrade-only rules; writers must never write retired formats/costs, as library helpers do not know cluster-wide policy.
 
-### Bài 8 — Bcrypt legacy dài
+### Case 8 — Long Legacy Bcrypt Inputs
 
-**Đề:** Runtime bcrypt mới từ chối input trên 72 byte, nhưng bản cũ từng chấp nhận/cắt. Vì sao “cả hai đều dùng bcrypt” vẫn chưa đủ tương thích?
+**Prompt:** A newer bcrypt runtime rejects inputs over 72 bytes, whereas the old version accepted/truncated them. Why is "both use bcrypt" not enough for compatibility?
 
-**Lời giải:** Thư viện/phiên bản và **hành vi encoding legacy** có thể khác. Cần test vectors theo old runtime, plan migration/recovery phù hợp; không tự truncate input của người dùng mà chưa xác minh contract.
+**Solution:** Libraries, versions, and **legacy encoding behavior** can diverge. Test vectors against old-runtime outputs, plan migration/recovery accordingly, and never silently truncate user input without verifying the contract.
 
-### Bài 9 — Key pepper K2
+### Case 9 — Pepper Key K2
 
-**Đề:** Reset service đã tạo verifier scheme K2, nhưng region B không có quyền dùng K2. Cần làm gì?
+**Prompt:** The reset service created verifiers under scheme K2, yet region B lacks permission to use K2. What must be done?
 
-**Lời giải:** Trước khi bật writer K2 phải chứng minh **mọi reader reachable** có khả năng verify scheme K2 theo policy, KMS và quyền key tương ứng. Nếu sự cố, dùng error/recovery an toàn, không bỏ pepper hoặc tự quay về K1.
+**Solution:** Before enabling a K2 writer, prove **every reachable reader** can verify scheme K2 per policy, KMS, and key permissions. On failure, use safe errors/recovery—never drop pepper or fall back to K1.
 
-### Bài 10 — Rollback binary
+### Case 10 — Binary Rollback
 
-**Đề:** Sau khi 2% user đã có F2, đội muốn rollback về bản S0 chỉ đọc F1 vì sự cố UI. Có an toàn không?
+**Prompt:** After 2% of users have F2, the team wants to roll back to S0 (F1-only) due to a UI bug. Is this safe?
 
-**Lời giải:** Không nếu S0 có thể gặp F2. Rollback **UI** hoặc bản auth vẫn có reader F2; dừng tạo F2 thêm nếu cần nhưng không xóa/ghi đè F2 đã lưu. Recovery có quyền khi cần.
+**Solution:** Not if S0 could encounter F2. Roll back the **UI** or an auth build that still includes an F2 reader; halt further F2 writes if needed, but never delete or overwrite existing F2 records. Provide authorized recovery if necessary.
 
-### Bài 11 — Feature flag client
+### Case 11 — Client Feature Flag
 
-**Đề:** Frontend có tham số `legacy_mode=true` làm server dùng bcrypt hoặc SHA-1 khi login lỗi. Rủi ro?
+**Prompt:** The frontend passes `legacy_mode=true` so the server falls back to bcrypt or SHA-1 when login fails. Risk?
 
-**Lời giải:** Client được tự chọn đường xác minh yếu hơn, có thể tạo **downgrade/oracle**. Format và scheme phải lấy từ **stored verifier server-side** và policy allowlist; lỗi thì xử lý an toàn, không thử ngẫu nhiên các thuật toán.
+**Solution:** Clients get to pick weaker verification paths, creating **downgrade/oracle risks**. Format and scheme must come solely from **server-side stored verifiers** and policy allowlists; handle errors safely without cycling through arbitrary algorithms.
 
-### Bài 12 — Đăng nhập thành công nhưng MFA lỗi
+### Case 12 — Valid Login, Broken MFA
 
-**Đề:** Service auth phiên bản mới verify Argon2id MATCH, sau đó session service cũ cấp token mà không kiểm tra MFA. Đây là lỗi KDF hay contract?
+**Prompt:** A newer auth service verifies an Argon2id MATCH, and an older session service issues a token without enforcing MFA. Is this a KDF bug or a contract bug?
 
-**Lời giải:** Là lỗi **auth contract giữa service**: password MATCH chỉ là một yếu tố; session service cần assurance context và policy tin cậy, không suy ra toàn bộ login thành công.
+**Solution:** An **inter-service auth contract bug**: password MATCH is only one factor; the session service needs trusted assurance context and policy, never inferring full login completion from password verification alone.
 
-### Bài 13 — Inventory trước cutoff
+### Case 13 — Pre-Cutoff Inventory
 
-**Đề:** Dashboard báo 0 successful bcrypt login trong 60 ngày. Có thể đóng verifier cũ ngay không?
+**Prompt:** A dashboard shows 0 successful bcrypt logins over 60 days. Can we shut down the old verifier immediately?
 
-**Lời giải:** Chưa thể kết luận. Cần kiểm kê **current legacy records**, dormant accounts, history, DR/worker cũ, recovery readiness và phép kiểm thử sau cutoff. Zero traffic không chứng minh zero dữ liệu.
+**Solution:** Not proven yet. Inventory **current legacy records**, dormant accounts, history, old DR/workers, recovery readiness, and post-cutoff checks. Zero traffic does not prove zero data.
 
-### Bài 14 — Ghi hash qua queue
+### Case 14 — Writing Hashes via a Queue
 
-**Đề:** Một đội đề xuất gửi mật khẩu mới và pepper vào Kafka để worker tạo Argon2id bất đồng bộ, nhằm giải quyết khác biệt version. Nêu rủi ro.
+**Prompt:** A team proposes sending new passwords and pepper into Kafka so workers compute Argon2id asynchronously, avoiding version skew. State the risks.
 
-**Lời giải:** Queue, retry, DLQ và telemetry có thể lưu **plaintext secret** rất lâu, mở rộng quyền truy cập. Giữ hash/verify trong vùng tin cậy khi mật khẩu đang được cung cấp hợp lệ; dùng event **không chứa secret** để đồng bộ trạng thái sau commit.
+**Solution:** Queues, retries, DLQs, and telemetry can retain **plaintext secrets** for long periods, widening access exposure. Keep hashing/verification inside trusted boundaries while passwords are live in request context; use **secret-free** events to sync post-commit state.
 
-### Bài 15 — Restore backup và credential version
+### Case 15 — Backup Restore and Credential Version
 
-**Đề:** Snapshot hôm qua có epoch 11 và mật khẩu P1, hôm nay user đã reset thành P2/epoch 12. DR restore snapshot và tiếp tục cấp session với P1. Sai ở đâu?
+**Prompt:** Yesterday's snapshot had epoch 11 and password P1; today the user reset to P2/epoch 12. DR restores the snapshot and issues sessions for P1. What failed?
 
-**Lời giải:** Đã **rollback credential state**, không chỉ sai format. Cần DR reconciliation/fencing, bảo đảm epoch và trạng thái thu hồi không bị lùi, có thể yêu cầu recovery/reset hợp lệ trước khi cho đăng nhập lại.
+**Solution:** **Credential state was rolled back**, not just a format mismatch. DR reconciliation/fencing is needed to ensure epochs and revocations never regress, potentially requiring valid recovery/reset before re-enabling login.
 
-### Bài 16 — Capability gate thiếu vùng dự phòng
+### Case 16 — Capability Gate Misses Standby Region
 
-**Đề:** Compatibility gate kiểm tra mọi Pod đang nhận traffic trong region chính nhưng quên cluster DR có thể failover, rồi báo READY. Kết luận có đáng tin không?
+**Prompt:** The compatibility gate checked all Pods taking traffic in the primary region, forgot the failover DR cluster, and reported READY. Is that trustworthy?
 
-**Lời giải:** Không. Reader coverage cần gồm mọi **reader có thể gặp record F2**, kể cả DR, batch, rollback image, route đặc biệt. Inventory thiếu làm gate trả READY sai; phải bổ sung khám phá và test failover.
+**Solution:** No. Reader coverage must span every **reader that might see F2 records**, including DR, batch jobs, rollback images, and special routes. Incomplete inventory makes gates falsely report READY; add full discovery and failover testing.
 
-## 22. Checklist triển khai và tiêu chí hoàn thành
+## 22. Implementation Checklist and Completion Criteria
 
-- [ ] Đã phân biệt **service version**, API/event schema, verifier format, KDF parameters, policy generation, pepper/key version và credential state.
-- [ ] Các format verifier lưu đủ thuật toán/version/salt/cost để verify theo bản ghi đã tạo.
-- [ ] Có **allowlist reader** và **single-writer policy** được cưỡng chế tại authority, không phụ thuộc flag client.
-- [ ] Reader support cho target format được triển khai/test ở **mọi node có thể nhận credential**, gồm multi-region, DR và rollback images.
-- [ ] Chỉ bật target writer sau khi **compatibility gate có bằng chứng**, không dựa một region hoặc số release.
-- [ ] Không tạo verifier legacy mới qua registration, reset/change, admin, import, worker hoặc batch jobs.
-- [ ] Trong transition, legacy verify có cost bounds, rate limiting, policy deadline và rehash sau MATCH.
-- [ ] Rehash dùng **salt mới, policy mới, CAS/version**, không hash hash cũ và không làm sống lại password vừa reset.
-- [ ] Đã định nghĩa **verifier_revision** khác **credential_epoch**, có test cho rehash vs password change/reset.
-- [ ] Session/MFA/step-up chỉ hoàn tất sau khi auth context và credential state được xác minh theo policy.
-- [ ] Có authority/order/fencing cho multi-region writes; không coi local CAS trên eventual replica là toàn cục.
-- [ ] Cache verifier/credential_epoch có freshness/invalidation/reconciliation rõ, không dùng stale data để vượt thu hồi.
-- [ ] Event có `schema_version`, `event_id`, `credential_epoch`, xử lý duplicate/out-of-order bằng monotonic update.
-- [ ] Pepper/KMS key version có capability/readiness và rotation độc lập; không bypass secret khi dependency outage.
-- [ ] KDF library versions, Unicode, bcrypt 72 byte, PHC parsing, PBKDF2/scrypt metadata được kiểm thử theo matrix.
-- [ ] API/client không được chọn thuật toán, bypass MFA, yêu cầu legacy hoặc biết account có format gì.
-- [ ] Input/verifier/cost bounds và KDF concurrency bảo vệ CPU/RAM khi workload phân tán.
-- [ ] Metrics và audit có format/policy/outcome/latency nhưng không chứa plaintext, encoded verifier, token hoặc pepper.
-- [ ] Có rollout **expand → migrate → contract**, canary, go/no-go, recovery và đường rollback **không downgrade**.
-- [ ] Dormant accounts còn legacy có kênh reset/recovery an toàn; history/backup có retention và kế hoạch riêng.
-- [ ] Kiểm thử matrix S0/S1/S2/S3, rolling deploy, failover, replica lag, event trễ/lặp, CAS conflict và DR restore.
-- [ ] Sau cutoff, regression test ngăn legacy writer/reader login quay lại qua phiên bản cũ hoặc cấu hình sai.
+- [ ] Distinguished **service versions**, API/event schemas, verifier formats, KDF parameters, policy generations, pepper/key versions, and credential states.
+- [ ] Verifier formats store sufficient algorithm/version/salt/cost to verify against the record as created.
+- [ ] **Reader allowlist** and **single-writer policy** enforced at an authority, independent of client flags.
+- [ ] Reader support for the target format deployed/tested on **every node that could receive credentials**, including multi-region, DR, and rollback images.
+- [ ] Target writer enabled only after an **evidence-backed compatibility gate**, not based on a single region or release number.
+- [ ] No new legacy verifiers created by registration, reset/change, admin, import, workers, or batch jobs.
+- [ ] During transition, legacy verification enforces cost bounds, rate limits, policy deadlines, and rehash on MATCH.
+- [ ] Rehashes use **fresh salts, new policy, and CAS/version**, never hashing old hashes or resurrecting reset passwords.
+- [ ] Defined **`verifier_revision`** distinct from **`credential_epoch`**, with tests covering rehash vs. password change/reset.
+- [ ] Session/MFA/step-up completes only after auth context and credential state are verified per policy.
+- [ ] Authority/ordering/fencing in place for multi-region writes; local CAS on eventual replicas is not treated as global.
+- [ ] Verifier/`credential_epoch` caches define freshness/invalidation/reconciliation, never bypassing revocation with stale data.
+- [ ] Events include `schema_version`, `event_id`, and `credential_epoch`, handling duplicates/reordering via monotonic updates.
+- [ ] Pepper/KMS key versions have capability/readiness checks and independent rotation; dependencies outages never bypass secrets.
+- [ ] Matrix tests cover KDF library versions, Unicode, bcrypt 72-byte behavior, PHC parsing, and PBKDF2/scrypt metadata.
+- [ ] APIs/clients cannot pick algorithms, skip MFA, force legacy paths, or discover an account's hash format.
+- [ ] Input/verifier/cost bounds and KDF concurrency protect CPU/RAM across distributed workloads.
+- [ ] Metrics and audits capture format/policy/outcome/latency without plaintext, encoded verifiers, tokens, or pepper.
+- [ ] Rollout uses **expand → migrate → contract**, canaries, go/no-go gates, recovery, and **non-downgrading** rollbacks.
+- [ ] Dormant legacy accounts have safe reset/recovery channels; history/backups have dedicated retention and plans.
+- [ ] Matrix tests cover S0/S1/S2/S3, rolling deploys, failovers, replica lag, delayed/duplicate events, CAS conflicts, and DR restores.
+- [ ] Post-cutoff regression tests prevent legacy login writers/readers from returning via old releases or misconfiguration.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được chiến lược **version giữa service** cho hệ thống password hashing phân tán: các reader hỗ trợ định dạng mới trước khi writer phát hành, một authority cưỡng chế policy ghi, rehash được bảo vệ bằng CAS, `credential_epoch` không bị lùi bởi cache/event/restore, phiên bản pepper và API không bị nhầm với KDF format, và rollout/rollback đa vùng **không làm yếu bảo mật, không phục hồi mật khẩu đã thu hồi và không tiết lộ bí mật**.
+**Completion criteria:** You can design a **cross-service versioning** strategy for distributed password hashing: readers support new formats before writers issue them, a single authority enforces write policy, rehashes are CAS-protected, `credential_epoch` cannot regress via caches/events/restores, pepper and API versions are never conflated with KDF formats, and multi-region rollouts/rollbacks **never weaken security, never restore revoked passwords, and never leak secrets**.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt, cost, pepper và migration.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực, quản lý lỗi và bảo vệ phiên.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời phiên, token và kiểm soát truy cập.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset an toàn và tránh reuse token.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): key/pepper và vòng đời secret.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifier, bảo vệ truy cập và lifecycle.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `verify`, `hash`, `check_needs_rehash` và khác biệt policy.
-- [Martin Fowler — Expand and Contract](https://martinfowler.com/bliki/ParallelChange.html): phương pháp triển khai thay đổi contract theo pha, áp dụng như một mô hình kỹ thuật.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salts, costs, pepper, and migration.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication, error handling, and session protection.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycles, tokens, and access controls.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): safe resets and avoiding token reuse.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): keys/pepper and secret lifecycles.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifiers, access protection, and lifecycles.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `verify`, `hash`, `check_needs_rehash`, and policy differences.
+- [Martin Fowler — Expand and Contract](https://martinfowler.com/bliki/ParallelChange.html): phased contract evolution applied as an engineering pattern.

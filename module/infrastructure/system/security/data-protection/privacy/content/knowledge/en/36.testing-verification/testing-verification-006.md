@@ -1,68 +1,68 @@
-# Kiểm thử log và dữ liệu nhạy cảm
+# Testing logs and sensitive data
 
-Một tính năng có thể bảo vệ dữ liệu cá nhân trong cơ sở dữ liệu và dùng HTTPS khi truyền tải, nhưng vẫn vô tình công bố chính dữ liệu ấy qua **application log, access log, distributed trace, metric label, crash report hoặc cảnh báo**. Chẳng hạn, khi một request đăng nhập thất bại, middleware ghi toàn bộ header `Authorization`; khi người dùng cập nhật hồ sơ, hệ thống APM lưu body; khi nhân viên kiểm tra lỗi, họ xuất một đoạn log chứa số điện thoại và tải vào ticket hỗ trợ. Những đường đi này dễ bị bỏ sót vì thường được xem là “dữ liệu kỹ thuật”.
+A feature might protect personal data in the database and use HTTPS in transit, yet inadvertently disclose that very data through **application logs, access logs, distributed traces, metric labels, crash reports, or alerts**. For example, when a login request fails, middleware logs the full `Authorization` header; when a user updates a profile, APM stores the body; when debugging an error, staff export a log snippet containing phone numbers and attach it to a support ticket. These paths are easily missed because they are treated as "technical data."
 
-**Kiểm thử log và dữ liệu nhạy cảm** là quá trình xác minh có bằng chứng rằng hệ thống chỉ ghi những thuộc tính cần cho mục đích vận hành, bảo mật hoặc audit đã xác định; các trường dữ liệu cá nhân và bí mật không được phát tán ngoài phạm vi cho phép; việc truy cập, lưu giữ và xóa dữ liệu trong các hệ thống quan sát được thực thi đúng thiết kế.
+**Testing logs and sensitive data** is the evidence-based process of verifying that the system logs only attributes necessary for defined operational, security, or audit purposes; personal data and secrets are not propagated beyond allowed scope; and access, retention, and deletion within observability systems operate as designed.
 
-Bài học nằm trong chương **Kiểm thử và xác minh** của mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, gắn với các nguyên tắc **Privacy by Design, thu thập tối thiểu, minh bạch, kiểm soát chia sẻ, lưu giữ/xóa và bảo vệ quyền của chủ thể dữ liệu** trên toàn bộ vòng đời. Trọng tâm ở đây không chỉ là “đã cấu hình bộ lọc” mà là **kiểm chứng nó hoạt động tại mọi chặng có thể nhận dữ liệu**.
+This lesson sits in the **Testing and Verification** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, tied to **Privacy by Design, minimal collection, transparency, sharing controls, retention/deletion, and data subject rights** across the entire lifecycle. The focus here is not merely "a filter was configured," but **verifying it works at every stage capable of receiving data**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi hoàn thành, người học có thể:
+After completion, learners will be able to:
 
-1. Phân loại dữ liệu nào được phép, cần hạn chế hoặc tuyệt đối không nên xuất hiện trong log, trace, metric và cảnh báo thông thường.
-2. Thiết kế các tình huống kiểm thử có **canary giả lập** và xác định rõ kết quả mong đợi cho cả sự kiện cần giữ lẫn dữ liệu cần loại bỏ.
-3. Phân biệt kiểm thử tại **nguồn phát sự kiện, collector, pipeline, kho lưu trữ, truy vấn/export và vòng đời lưu giữ**.
-4. Viết kiểm thử tự động đối với schema log và xử lý lỗi mà không sử dụng dữ liệu cá nhân hay secret thật.
-5. Phát hiện các điểm rò rỉ thường gặp: URL/query string, headers, request/response body, exception, crash dump, trace attributes, metric labels và tích hợp bên thứ ba.
-6. Xác minh kiểm soát truy cập audit log, TTL/xóa, cảnh báo, bằng chứng nghiệm thu và quy trình xử lý khi kiểm thử phát hiện rò rỉ.
+1. Classify which data is permitted, restricted, or strictly excluded from ordinary logs, traces, metrics, and alerts.
+2. Design test scenarios using **synthetic canaries** and define clear expected outcomes for both required events and excluded data.
+3. Distinguish testing at the **event source, collector, pipeline, storage sink, query/export, and retention lifecycle**.
+4. Write automated tests for log schemas and error handling without using real personal data or secrets.
+5. Identify common leak points: URLs/query strings, headers, request/response bodies, exceptions, crash dumps, trace attributes, metric labels, and third-party integrations.
+6. Verify audit log access control, TTL/deletion, alerting, acceptance evidence, and incident response when testing uncovers a leak.
 
-## 2. Log nào cần đưa vào phạm vi kiểm thử?
+## 2. Which logs belong in testing scope?
 
-Cần phân biệt nơi dữ liệu được tạo, hình thức lưu và mục đích sử dụng. Một yêu cầu HTTP có thể sinh nhiều bản ghi ở những lớp khác nhau.
+Distinguish where data is generated, how it is stored, and why it is used. A single HTTP request can emit records across multiple layers.
 
-| Nguồn hoặc sản phẩm | Nội dung có thể xuất hiện | Rủi ro thường gặp |
+| Source or artifact | Potential contents | Common risks |
 |---|---|---|
-| **Application log** | Mã sự kiện, context nghiệp vụ, thông báo lỗi, tham số hàm. | Lập trình viên log cả object `request`, `user`, `order` hoặc `error`. |
-| **Proxy/API gateway/access log** | URL, query string, header, status, IP, cookie. | Middleware mặc định ghi URL đầy đủ hoặc header nhạy cảm. |
-| **Distributed tracing/APM** | Span attributes, trace baggage, exception stack, request metadata. | Tự động thu tham số URL, body, account ID, token hoặc payload. |
-| **Metrics** | Tên metric và labels/tags như `route`, `user_id`. | Đưa email/ID cá nhân vào label; retention và khả năng tìm kiếm rộng. |
-| **Crash/error reporting** | Stack trace, local variables, breadcrumb, screenshot, attachment. | Dữ liệu màn hình hoặc giá trị đầu vào nhạy cảm đi tới vendor. |
-| **Audit trail** | Actor, action, subject/resource ref, kết quả, policy version. | Ghi toàn bộ nội dung bản ghi hoặc quyền xem audit quá rộng. |
-| **Queue/retry/dead-letter** | Payload lỗi, event chưa gửi, metadata và exception. | Bản sao dữ liệu tồn tại lâu sau khi nguồn đã xóa. |
-| **Alert/ticket/chat/email** | Tóm tắt sự cố, log excerpt, dashboard link, CSV đính kèm. | Chuyển raw log cho người nhận không có quyền tương ứng. |
-| **Backup/archive và SIEM** | Bản sao hoặc index của log từ nhiều hệ thống. | Xóa khỏi dashboard nhưng dữ liệu vẫn còn trong bản sao. |
+| **Application logs** | Event codes, business context, error messages, function args. | Developers log entire `request`, `user`, `order`, or `error` objects. |
+| **Proxy/API gateway/access logs** | URLs, query strings, headers, status, IP, cookies. | Default middleware logs full URLs or sensitive headers. |
+| **Distributed tracing/APM** | Span attributes, trace baggage, exception stacks, request metadata. | Auto-instrumentation captures URL params, bodies, account IDs, tokens, or payloads. |
+| **Metrics** | Metric names and labels/tags such as `route`, `user_id`. | Putting emails/personal IDs in labels; long retention and wide searchability. |
+| **Crash/error reporting** | Stack traces, local variables, breadcrumbs, screenshots, attachments. | Screen contents or sensitive inputs sent to vendors. |
+| **Audit trails** | Actor, action, subject/resource ref, outcome, policy version. | Logging entire record contents or granting overly broad audit read rights. |
+| **Queues/retries/dead-letter** | Failed payloads, unsent events, metadata, and exceptions. | Copies outlive source deletion. |
+| **Alerts/tickets/chat/email** | Incident summaries, log excerpts, dashboard links, CSV attachments. | Forwarding raw logs to unauthorized recipients. |
+| **Backups/archives and SIEM** | Copies or indexes aggregated from many systems. | Deleted from dashboards yet surviving in archives. |
 
-**Đối tượng kiểm thử là toàn bộ luồng telemetry**, kể cả nơi vận hành nằm ngoài repository ứng dụng. Một kiểm thử unit chứng minh một logger tự viết có lọc email vẫn chưa chứng minh proxy, SDK hoặc cảnh báo không ghi email.
+**The test target is the entire telemetry pipeline**, including operations outside the application repository. A unit test showing a custom logger filters emails does not prove proxies, SDKs, or alerts omit emails.
 
-### 2.1. Cần phân biệt ba mục đích ghi nhận
+### 2.1. Distinguishing three logging purposes
 
-- **Log vận hành:** giúp phát hiện lỗi, độ trễ, tình trạng service. Thường đủ với mã sự kiện, route template, status, thời gian và request ID ngẫu nhiên.
-- **Log bảo mật:** cần phát hiện dấu hiệu tấn công, vượt quyền và gian lận. Có thể cần một số tham chiếu hoặc metadata bổ sung, nhưng phải có mục đích, quyền và hạn lưu riêng.
-- **Audit:** chứng minh ai hoặc service nào đã thao tác trên tài nguyên gì, khi nào và kết quả ra sao. Có thể cần mã tham chiếu tới chủ thể, song mã đó vẫn có thể là dữ liệu cá nhân và phải được bảo vệ.
+- **Operational logs:** detect errors, latency, and service health. Usually satisfied by event codes, route templates, status, timestamps, and random request IDs.
+- **Security logs:** detect attacks, privilege escalation, and fraud. May need extra references or metadata, with dedicated purpose, permissions, and retention.
+- **Audits:** prove which person or service acted on which resource, when, and with what outcome. May require subject references, yet those references can remain personal data requiring protection.
 
-Không được lấy việc một trường “cần cho audit” làm lý do để đưa nó vào **mọi log debug**. Một số trường hợp có nghĩa vụ giữ bằng chứng, nhưng độ chi tiết và thời hạn phải xuất phát từ căn cứ cụ thể chứ không phải sở thích “giữ mọi thứ để sau này điều tra”.
+Never use "needed for audit" as an excuse to inject a field into **every debug log**. While evidentiary obligations may exist, granularity and retention must stem from specific bases rather than a habit of "keeping everything just in case."
 
-## 3. Xây dựng chính sách dữ liệu trước khi viết test
+## 3. Defining data policy before writing tests
 
-Kiểm thử chỉ có ý nghĩa khi tồn tại **oracle**: tiêu chuẩn cho biết điều gì phải có, điều gì bị cấm và điều gì chỉ được xuất hiện trong kho riêng đã bảo vệ.
+Testing is meaningful only with an **oracle**: a standard stating what must appear, what is forbidden, and what may appear only in segregated protected stores.
 
-### 3.1. Phân loại trường
+### 3.1. Field classification
 
-| Nhóm | Ví dụ | Kỳ vọng trong log thông thường |
+| Category | Examples | Expectation in ordinary logs |
 |---|---|---|
-| **Bí mật xác thực** | Mật khẩu, refresh token, access token, API key, OTP, cookie phiên, mã reset. | **Không có giá trị nguyên văn**, kể cả khi debug hoặc lỗi. |
-| **Dữ liệu định danh trực tiếp** | Email, điện thoại, họ tên, số giấy tờ, địa chỉ cụ thể. | Không ghi trừ nhu cầu cụ thể đã được phê duyệt trong luồng bảo vệ riêng. |
-| **Dữ liệu nhạy cảm** | Nội dung sức khỏe, tài chính, hồ sơ trẻ em, vị trí chính xác, thông điệp riêng tư. | Không ghi nội dung vào log vận hành/tracing/cảnh báo; kiểm soát đặc biệt nếu có nghĩa vụ chuyên môn. |
-| **Định danh gián tiếp** | IP, device ID, user ID, session ID, timestamp chính xác. | Đánh giá khả năng liên kết; làm thô, thay bằng mã scoped hoặc giảm thời hạn khi đủ dùng. |
-| **Metadata vận hành có kiểm soát** | Event code, outcome, HTTP status, route template, service, latency bucket. | Có thể ghi khi phục vụ mục đích rõ ràng và theo schema cho phép. |
-| **Audit metadata** | Actor ref, resource ref, action, decision, policy version. | Chỉ ở kho audit có quyền, retention và quy trình truy ngược được kiểm soát. |
+| **Authentication secrets** | Passwords, refresh tokens, access tokens, API keys, OTPs, session cookies, reset codes. | **No plaintext values**, even in debug or error paths. |
+| **Direct identifiers** | Email, phone, full name, ID numbers, street address. | Omit unless an approved specific need exists in a separately protected flow. |
+| **Sensitive data** | Health details, financial records, children's profiles, precise location, private messages. | Excluded from operational logs/tracing/alerts; special controls where domain obligations apply. |
+| **Indirect identifiers** | IP, device ID, user ID, session ID, exact timestamps. | Assess linkability; coarsen, replace with scoped IDs, or shorten retention where sufficient. |
+| **Controlled operational metadata** | Event code, outcome, HTTP status, route template, service, latency bucket. | Permitted when serving a clear purpose under allowed schema. |
+| **Audit metadata** | Actor ref, resource ref, action, decision, policy version. | Restricted to authorized audit stores with controlled retention and re-linking. |
 
-**Kiểm thử phải kiểm tra cả cấu trúc và giá trị.** Một field tên `metadata` có thể chứa password, số giấy tờ hoặc JSON thô; việc chỉ chặn field tên `password` không đủ. Ngược lại, chuỗi “token” xuất hiện trong tên sự kiện kỹ thuật không có nghĩa nó chứa giá trị bí mật.
+**Tests must inspect both structure and values.** A field named `metadata` can hold passwords, ID numbers, or raw JSON; blocking only a key named `password` is insufficient. Conversely, the word "token" inside a technical event name does not mean a secret value was leaked.
 
-### 3.2. Định nghĩa tiêu chí cho từng sự kiện
+### 3.2. Defining per-event criteria
 
-Ví dụ event đăng nhập thất bại:
+Example failed-login event:
 
 ```yaml
 event: auth.login_denied
@@ -91,59 +91,59 @@ retention_class: security_monitoring
 access_role: incident_responder
 ```
 
-Đây là **mẫu contract**, không phải cấu hình của một framework cụ thể. Khi triển khai phải chuyển contract thành cấu trúc dữ liệu, validation, quyền và test thực sự.
+This is a **contract template**, not a configuration for a specific framework. Implementation must turn the contract into real schemas, validation, permissions, and tests.
 
-### 3.3. Tiêu chí “PASS” cần có cả hai chiều
+### 3.3. A "PASS" requires both directions
 
-**Negative assertion:** không tìm thấy canary bí mật/PII tại **những sink không được phép**. 
+**Negative assertion:** zero secret/PII canaries found in **unauthorized sinks**.
 
-**Positive assertion:** vẫn có event hợp lệ, `reason_code`, thời điểm, request ID và outcome để phục vụ điều tra; hệ thống không “đạt privacy” bằng cách **tắt toàn bộ audit bắt buộc**.
+**Positive assertion:** valid events, `reason_code`, timestamp, request ID, and outcome still appear for investigation; systems must not "pass privacy" by **disabling mandatory audits entirely**.
 
-**Authorization assertion:** người xem dashboard phổ thông không thể đọc trường/loại audit nhạy cảm, dù bản ghi tồn tại hợp lệ.
+**Authorization assertion:** general dashboard viewers cannot read sensitive audit fields/types even when records legitimately exist.
 
-**Lifecycle assertion:** sau sự kiện hết hạn/xóa, không còn bản ghi truy cập được ở kho thuộc phạm vi xử lý và các bản sao theo chính sách kiểm thử; những ngoại lệ giữ hợp lệ phải được ghi rõ.
+**Lifecycle assertion:** post-expiration/deletion, no accessible records remain in in-scope stores and replicas per test policy; valid retention exceptions must be documented.
 
-## 4. Mô hình rò rỉ và các ranh giới phải kiểm tra
+## 4. Leak model and boundaries to inspect
 
 ```mermaid
 flowchart TD
-    A["Request và tác vụ nghiệp vụ"] --> B["Ứng dụng / thư viện"]
+    A["Requests & business tasks"] --> B["Application / libraries"]
     A --> C["Gateway / proxy"]
     B --> D["Logger + tracing + metrics"]
-    C --> E["Access log"]
+    C --> E["Access logs"]
     D --> F["Collector / agent"]
     E --> F
     F --> G["Queue / buffer"]
     G --> H["Log / trace / metric backend"]
-    H --> I["Dashboard / truy vấn"]
-    H --> J["Alert / webhook / ticket"]
-    H --> K["Export / backup / archive"]
-    L["Schema allowlist + kiểm thử tại nguồn"] -.-> B
-    M["Kiểm tra tại collector và sink"] -.-> F
+    H --> I["Dashboards / queries"]
+    H --> J["Alerts / webhooks / tickets"]
+    H --> K["Exports / backups / archives"]
+    L["Schema allowlist + source tests"] -.-> B
+    M["Collector & sink checks"] -.-> F
     M -.-> H
-    N["Phân quyền + TTL + audit truy cập"] -.-> I
+    N["Access control + TTL + access audits"] -.-> I
     N -.-> K
 ```
 
-Một bộ lọc ở dashboard chỉ che dữ liệu **sau khi** bản gốc có thể đã đi qua nhiều lớp. Vì vậy ưu tiên **ngăn thu thập tại nguồn**, kiểm soát bổ sung ở collector, rồi kiểm tra chứng cứ ở sink.
+A dashboard filter masks data only **after** originals may have traversed many layers. Prioritize **preventing collection at the source**, adding collector controls, and verifying evidence at sinks.
 
-### 4.1. Thứ tự kiểm tra theo chuỗi
+### 4.1. Inspection order along the chain
 
-1. **Nguồn:** ứng dụng có ghi body, header, URL, đối tượng lỗi hoặc biến môi trường thô không?
-2. **Hạ tầng HTTP:** gateway, CDN, load balancer, WAF và server framework có phát log độc lập không?
-3. **Instrumentation:** APM, trace, auto-instrumentation, crash SDK có tự gắn dữ liệu không?
-4. **Collector:** bộ lọc, router, sampling, buffering, retries có làm lộ dữ liệu không?
-5. **Sink:** kho log, trace, metric, SIEM, search index, data lake có nhận giá trị cấm không?
-6. **Người nhận tiếp theo:** alert, export, email, chat, ticket, support vendor có mang bản sao không?
-7. **Vòng đời:** TTL, archive, backup, cache, replica và xóa có hoạt động không?
+1. **Source:** does the application log raw bodies, headers, URLs, error objects, or environment variables?
+2. **HTTP infrastructure:** do gateways, CDNs, load balancers, WAFs, and server frameworks emit independent logs?
+3. **Instrumentation:** do APM, tracing, auto-instrumentation, or crash SDKs auto-attach data?
+4. **Collector:** do filters, routers, sampling, buffering, or retries expose data?
+5. **Sink:** do log, trace, metric, SIEM, search index, or data lake stores receive forbidden values?
+6. **Downstream recipients:** do alerts, exports, email, chat, tickets, or support vendors carry copies?
+7. **Lifecycle:** do TTLs, archives, backups, caches, replicas, and deletions work?
 
-Không phải mọi tổ chức đều có tất cả thành phần. Tuy nhiên mỗi thành phần **thực tế có mặt** đều phải được đánh dấu đã kiểm, không áp dụng có căn cứ hoặc chưa kiểm.
+Not every organization runs every component. However, every component **actually present** must be marked verified, non-applicable with rationale, or unverified.
 
-## 5. Dùng dữ liệu giả có dấu nhận diện để kiểm thử
+## 5. Using recognizable synthetic data for testing
 
-Không sử dụng mật khẩu, hồ sơ bệnh nhân, thông tin trẻ em, token hoặc PII thật để thử phát hiện rò rỉ. Nên dùng **synthetic canary** — chuỗi giả có hình thức mô phỏng dữ liệu nhạy cảm và đủ đặc trưng để tìm lại.
+Never use real passwords, patient files, children's records, tokens, or PII to probe for leaks. Use **synthetic canaries**—fake strings resembling sensitive formats and distinctive enough to search for reliably.
 
-### 5.1. Bộ dữ liệu minh họa
+### 5.1. Illustrative dataset
 
 ```json
 {
@@ -159,28 +159,28 @@ Không sử dụng mật khẩu, hồ sơ bệnh nhân, thông tin trẻ em, tok
 }
 ```
 
-Tất cả giá trị đều **giả lập**; domain `.test` dành cho kiểm thử. Để kiểm tra detector định dạng IP, dùng dải tài liệu như `203.0.113.10` (không phải địa chỉ người dùng thật). Dữ liệu canary có thể thay đổi theo test run nhưng phải xác định được chính xác giá trị cần truy tìm.
+All values are **synthetic**; `.test` is reserved for testing. For IP-detector checks, use documentation ranges like `203.0.113.10` (never real users' addresses). Canaries may vary per run, provided exact search targets are known.
 
-**Không gắn canary vào môi trường sản xuất hoặc người dùng thực** nếu chưa có kế hoạch thử nghiệm được phê duyệt và kiểm soát tác động. Trên staging, cũng tránh gửi dữ liệu test tới nhà cung cấp đang kết nối môi trường production.
+**Never inject canaries into production or real user traffic** without an approved test plan and impact controls. In staging, also avoid sending test data to vendors wired to production environments.
 
-### 5.2. Các canary nên đa dạng
+### 5.2. Diversifying canaries
 
-Một bộ test tốt không chỉ có đúng một trường email. Nó nên bao quát:
+A good suite uses more than a single email field. Cover:
 
-- Email, số điện thoại, định danh thử, dữ liệu vị trí/địa chỉ.
-- Bearer token, API key, cookie, mật khẩu, OTP giả, URL chứa token.
-- JSON lồng nhau, mảng, object `metadata`, `attributes`, `error.details`.
-- Query URL, path parameter, custom header, trace baggage, user agent, request body.
-- Dữ liệu đã URL-encoded, JSON-escaped hoặc Base64 trong những trường hợp hệ thống có thể biến đổi giá trị.
-- Exception chứa request object, stack trace và thông tin đầu vào.
-- File upload và metadata tên file; ảnh/CSV/PDF thử nghiệm không chứa dữ liệu thật.
-- Sự kiện đi qua retry, queue, dead-letter, cảnh báo và dashboard.
+- Emails, phone numbers, test IDs, location/address data.
+- Bearer tokens, API keys, cookies, passwords, fake OTPs, URLs carrying tokens.
+- Nested JSON, arrays, `metadata`, `attributes`, `error.details` objects.
+- URL queries, path parameters, custom headers, trace baggage, user agents, request bodies.
+- URL-encoded, JSON-escaped, or Base64-transformed values where systems transform inputs.
+- Exceptions embedding request objects, stack traces, and input details.
+- File uploads and filename metadata; fake test images/CSVs/PDFs containing no real data.
+- Events passing through retries, queues, dead-letter queues, alerts, and dashboards.
 
-**Giới hạn của dò chuỗi:** Nếu canary bị cắt, hash, mã hóa biểu diễn hoặc được chuyển đổi khác, tìm chính xác chuỗi gốc có thể bỏ sót. Kết hợp kiểm tra **schema allowlist**, tính năng thu thập tự động, các dạng biểu diễn có thể có và kiểm tra bằng mắt đối với mẫu đã được phép.
+**String-matching limits:** if a canary is truncated, hashed, encoded, or transformed, exact-match searches will miss it. Combine **schema allowlists**, auto-capture checks, alternate encodings, and authorized manual spot checks.
 
-## 6. Ví dụ event an toàn và event cần từ chối
+## 6. Examples of safe vs. rejected events
 
-### 6.1. Phản ví dụ
+### 6.1. Anti-example
 
 ```text
 2026-11-30T08:20:00Z ERROR login failed:
@@ -191,9 +191,9 @@ url="/login?continue=/profile?search=SYNTHETIC_PRIVATE_QUERY_42"
 cookie="session=SYNTHETIC_SESSION_COOKIE_42"
 ```
 
-Đây là **log giả lập không an toàn** để thấy rõ những thuộc tính không cần thiết. Những giá trị này không hỗ trợ xử lý xác thực sai tốt hơn một mã lỗi chuẩn hóa nhưng tạo bản sao có nguy cơ lộ bí mật và nhận diện người dùng.
+This is a **simulated unsafe log** illustrating unnecessary attributes. These values help diagnose auth failures no better than a standardized error code while creating copies that risk leaking secrets and identifying users.
 
-### 6.2. Event an toàn hơn
+### 6.2. Safer event
 
 ```json
 {
@@ -208,13 +208,13 @@ cookie="session=SYNTHETIC_SESSION_COOKIE_42"
 }
 ```
 
-Trường `request_id` phải được sinh hoặc xác minh từ nguồn đáng tin, không đơn giản nhận một chuỗi tùy ý từ client. Nếu cần tương quan theo người dùng hoặc IP để phát hiện tấn công, thiết kế một luồng bảo mật riêng có scope, TTL và quyền phù hợp, thay vì chèn email/IP thô vào mọi log.
+`request_id` must be generated or verified from a trusted source rather than blindly accepting arbitrary client strings. When user or IP correlation is required for attack detection, design a separate security stream with dedicated scope, TTL, and permissions instead of dumping raw emails/IPs into every log.
 
-## 7. Ví dụ kiểm thử tự động với Node.js
+## 7. Automated test example in Node.js
 
-Đoạn mã dưới đây minh họa **kiểm thử mức hàm**: inject nguồn ghi log giả, kích hoạt một request chứa canary, sau đó xác minh **event cần thiết có xuất hiện** và **nội dung nhạy cảm không xuất hiện trong log phát ra từ handler này**.
+The snippet below illustrates **function-level testing**: inject a fake log writer, trigger a canary-laden request, then assert **required events appear** and **sensitive contents do not appear in logs emitted by this handler**.
 
-Mã sử dụng `node:test` và `node:assert/strict`, không cần thư viện test bên thứ ba. Chạy trên môi trường test với dữ liệu hoàn toàn giả lập; đây **không phải kiểm thử đầy đủ gateway/collector/APM**.
+The code uses `node:test` and `node:assert/strict` with zero external test dependencies. Run in test environments with purely synthetic data; this is **not full gateway/collector/APM verification**.
 
 ```javascript
 import test from "node:test";
@@ -230,8 +230,8 @@ const canaries = [
 ];
 
 function recordDeniedLogin(request, writeLine) {
-  // Không serialize nguyên request, headers hoặc error object.
-  // Giá trị requestId từ tầng middleware được quản lý và xác minh riêng.
+  // Never serialize raw request, headers, or error objects.
+  // requestId from middleware is governed and verified separately.
   const id = request.trustedContext.requestId;
 
   const event = {
@@ -248,7 +248,7 @@ function recordDeniedLogin(request, writeLine) {
   return { status: 401, body: { code: "LOGIN_DENIED" } };
 }
 
-test("denied login: event hữu dụng nhưng không lộ canary", () => {
+test("denied login: useful event without leaking canaries", () => {
   const emitted = [];
 
   const request = {
@@ -271,12 +271,12 @@ test("denied login: event hữu dụng nhưng không lộ canary", () => {
   assert.equal(emitted.length, 1);
   const parsed = JSON.parse(emitted[0]);
 
-  // Positive assertions: log vẫn đủ phục vụ mục đích.
+  // Positive assertions: log remains useful for its purpose.
   assert.equal(parsed.event, "auth.login_denied");
   assert.equal(parsed.reason_code, "INVALID_CREDENTIALS");
   assert.equal(parsed.request_id, "req-test-42");
 
-  // Cấm trường ngoài schema đã duyệt.
+  // Block fields outside the approved schema.
   assert.deepEqual(
     Object.keys(parsed).sort(),
     [
@@ -285,7 +285,7 @@ test("denied login: event hữu dụng nhưng không lộ canary", () => {
     ].sort()
   );
 
-  // Negative assertions: không có dữ liệu canary.
+  // Negative assertions: zero canary data present.
   const allOutput = emitted.join("\n");
   for (const marker of canaries) {
     assert.equal(allOutput.includes(marker), false, marker);
@@ -293,61 +293,61 @@ test("denied login: event hữu dụng nhưng không lộ canary", () => {
 });
 ```
 
-**Điều kiểm thử này chứng minh:** handler minh họa chỉ ghi những field được khai báo trong một sự kiện. **Điều nó chưa chứng minh:** server framework, reverse proxy, APM, crash SDK, queue và nền tảng nhận log có thể phát ra bản ghi khác. Do đó phải có **kiểm thử tích hợp/đầu cuối** ở các lớp tiếp theo.
+**What this test proves:** the illustrative handler logs only declared fields in one event. **What it does not prove:** server frameworks, reverse proxies, APM, crash SDKs, queues, and log platforms might still emit other records. Therefore **integration/end-to-end tests** across downstream layers remain mandatory.
 
-### 7.1. Đừng viết test khiến rò rỉ quay lại
+### 7.1. Do not write tests that reintroduce leaks
 
-- Không dùng snapshot test chứa toàn bộ request/response thật.
-- Không in giá trị secret vào message assertion khi test thất bại; mã minh họa trên dùng canary giả nên có thể hiện marker, nhưng hệ thống thật nên chỉ thông báo tên loại dữ liệu và sink.
-- Không dán log thô có PII/secret vào CI artifact, bug tracker, chat hoặc email.
-- Đặt fixture test tách biệt với production credentials và không đưa secret thật vào repository.
-- Khi detector khớp dữ liệu có nguy cơ thật, báo cáo bằng loại phát hiện, service, event code và bằng chứng đã che; quyền xem mẫu gốc cần được kiểm soát.
+- Do not use snapshot tests containing full real requests/responses.
+- Do not print secret values in assertion failure messages; this example uses fake canaries so printing markers is safe, but real systems should report only data category and sink.
+- Never paste raw logs with PII/secrets into CI artifacts, bug trackers, chat, or email.
+- Keep test fixtures isolated from production credentials and keep real secrets out of repositories.
+- When detectors match potentially real data, report finding category, service, event code, and redacted evidence; restrict access to raw samples.
 
-## 8. Kiểm thử theo từng cấp độ
+## 8. Testing across layers
 
-| Cấp độ | Mục tiêu | Cách thực hiện | Bằng chứng |
+| Layer | Goal | How to execute | Evidence |
 |---|---|---|---|
-| **Unit** | Event builder và redaction không phát sinh field cấm. | Assert schema, chặn object lạ, canary từ input giả. | Test output và commit của schema. |
-| **Contract** | Event name, kiểu, enum và field đúng chính sách. | Kiểm tra JSON Schema hoặc allowlist theo phiên bản. | Báo cáo validation và diff schema. |
-| **Component** | Middleware/logger/exception handler phát đúng dữ liệu. | HTTP request giả tạo lỗi ở từng endpoint. | Log do component phát, đã che giá trị. |
-| **Integration** | Gateway/APM/collector chuyển dữ liệu đúng thiết kế. | Chạy stack staging với collector test. | Kết quả đối chiếu tại các điểm nhận. |
-| **End-to-end** | Không có canary ở sink ngoài phạm vi sau toàn bộ luồng. | Kích hoạt hành vi từ client, kiểm tra log/trace/metric/alert. | Trace của test run, danh sách sink đã kiểm. |
-| **Security/privacy access test** | Quyền tìm kiếm/export log và audit được thực thi. | Tài khoản có vai trò khác nhau; thử truy vấn/sao chép. | Kết quả allow/deny và audit truy cập. |
-| **Lifecycle test** | TTL, xóa, archive và backup theo chính sách. | Dữ liệu test có hạn ngắn và kiểm tra bản sao. | Thời điểm dọn, log job, điều kiện ngoại lệ. |
-| **Post-deploy/recurring** | Không phát sinh rò rỉ sau nâng cấp SDK, cấu hình hoặc schema. | Kiểm tra mẫu đã cho phép và cảnh báo drift. | Report theo phiên bản, thay đổi, owner. |
+| **Unit** | Event builders and redaction emit no banned fields. | Assert schema, block unknown objects, synthetic input canaries. | Test output and schema commits. |
+| **Contract** | Event names, types, enums, and fields match policy. | Validate JSON Schema or versioned allowlists. | Validation reports and schema diffs. |
+| **Component** | Middleware/loggers/exception handlers emit proper data. | Fake HTTP requests triggering errors per endpoint. | Redacted component log outputs. |
+| **Integration** | Gateway/APM/collectors forward data as designed. | Run staging stack with test collectors. | Reconciliation outputs at ingestion points. |
+| **End-to-end** | Zero canaries in out-of-scope sinks across full flow. | Trigger client actions; inspect logs/traces/metrics/alerts. | Run traces and list of verified sinks. |
+| **Security/privacy access test** | Log and audit search/export rights enforced. | Accounts with distinct roles; attempt queries/exports. | Allow/deny results and access audits. |
+| **Lifecycle test** | TTL, deletion, archive, and backup match policy. | Short-TTL test records and copy checks. | Purge timestamps, job logs, exception rules. |
+| **Post-deploy/recurring** | No leaks introduced after SDK, config, or schema upgrades. | Authorized sample checks and drift alerts. | Reports by version, change, and owner. |
 
-**Quan trọng:** Kiểm thử một lần ở staging không tự bảo đảm cấu hình production giống staging. Cần so sánh cấu hình quan trọng như auto-capture, tracing, sampling, access log, retention, exporter và đích nhận giữa các môi trường; kiểm thử có kiểm soát trên production chỉ khi tổ chức cho phép.
+**Important:** Passing once in staging does not guarantee production configuration matches staging. Compare critical settings—auto-capture, tracing, sampling, access logs, retention, exporters, and destinations—across environments; run controlled production checks only when permitted by organization policy.
 
-## 9. Ma trận tình huống kiểm thử trọng tâm
+## 9. Core test scenario matrix
 
-| ID | Tình huống | Kỳ vọng tại log/trace/metric và sink |
+| ID | Scenario | Expectation across logs/traces/metrics and sinks |
 |---|---|---|
-| L01 | Đăng nhập thất bại với email/password giả. | Có mã `auth.login_denied`; không có email, password, cookie, token. |
-| L02 | API validation nhận JSON lồng nhau chứa số giấy tờ giả. | Chỉ ghi `VALIDATION_FAILED`, loại field/schema; không echo body. |
-| L03 | Request URL có `?reset_token=...` giả. | Access log ghi route template, không ghi query secret. |
-| L04 | Header `Authorization` và `Cookie` chứa canary. | Không có giá trị header ở app log, proxy log, trace hoặc alert. |
-| L05 | Endpoint trả HTTP 500 với exception chứa email và payload giả. | Stack trace/exception được lọc; có mã lỗi và request ID an toàn. |
-| L06 | HTTP client gọi downstream gặp timeout. | Không ghi request body, header hoặc URL query của dịch vụ phụ. |
-| L07 | Trace baggage có ID tài khoản/địa chỉ giả. | Collector không lưu/lan truyền attribute cấm; các span cần thiết còn hiện diện. |
-| L08 | Metric gắn label `user_id`, `email` hoặc IP. | Label bị chặn theo schema; metric tổng hợp vẫn đúng. |
-| L09 | Crash SDK được kích hoạt tại màn hình nhạy cảm. | Không upload screenshot, local variables, breadcrumb nhạy cảm ngoài thiết kế. |
-| L10 | Audit thay đổi quyền với resource nhạy cảm. | Có actor/resource ref và outcome phù hợp ở kho audit; không có nội dung hồ sơ. |
-| L11 | Người không có vai trò điều tra truy vấn raw audit. | Deny; không lộ số lượng, tên hoặc metadata nhạy cảm nếu không được phép. |
-| L12 | Nhân viên xuất một truy vấn audit đã được duyệt. | Chỉ xuất trường/sự kiện trong phạm vi; export được audit và có TTL. |
-| L13 | Queue retry và dead-letter giữ lỗi chứa canary. | Không có payload dư hoặc có thời hạn/kiểm soát phù hợp, tùy nghiệp vụ. |
-| L14 | Mẫu canary xuất hiện trong log tại collector đầu vào. | Bộ phát hiện ghi nhận cảnh báo, không tự phát tán canary tới chat công khai. |
-| L15 | Bật debug theo ticket được phê duyệt. | Không xuất secret; giới hạn thời gian, scope, quyền và tự tắt. |
-| L16 | Cache/log hết TTL hoặc nhận yêu cầu xóa hợp lệ. | Quy trình xóa/hạn chế xử lý thực thi trong phạm vi, ghi nhận bản sao/ngoại lệ. |
-| L17 | SDK hoặc proxy được nâng cấp. | Cấu hình không mở lại auto-body capture hoặc gửi tới đích không được phép. |
-| L18 | Gọi API chứa nội dung hồ sơ trẻ em giả trong payload. | Không có nội dung hồ sơ trong logs/traces; audit được bảo vệ theo mục đích. |
+| L01 | Failed login with fake email/password. | Emits `auth.login_denied`; zero email, password, cookie, or token. |
+| L02 | Validation API receives nested JSON with fake ID number. | Logs only `VALIDATION_FAILED`, field/schema category; never echoes body. |
+| L03 | Request URL has fake `?reset_token=...`. | Access log records route template, not query secret. |
+| L04 | `Authorization` and `Cookie` headers hold canaries. | Zero header values in app logs, proxy logs, traces, or alerts. |
+| L05 | Endpoint throws HTTP 500 with exception holding fake email and payload. | Stack trace/exception filtered; safe error code and request ID emitted. |
+| L06 | Downstream HTTP client times out. | Logs neither downstream request body, headers, nor URL query. |
+| L07 | Trace baggage holds fake account ID/address. | Collector drops/blocks propagation of forbidden attributes; needed spans remain. |
+| L08 | Metric attaches `user_id`, `email`, or IP label. | Label blocked by schema; aggregate metrics stay accurate. |
+| L09 | Crash SDK triggers on sensitive screen. | Uploads no out-of-design screenshots, local variables, or sensitive breadcrumbs. |
+| L10 | Audit of permission change on sensitive resource. | Audit store records appropriate actor/resource ref and outcome; no profile content. |
+| L11 | Non-investigator queries raw audits. | Denied; discloses no counts, names, or sensitive metadata if unauthorized. |
+| L12 | Staff exports an approved audit query. | Exports only in-scope fields/events; export itself is audited and TTL-bound. |
+| L13 | Retry/dead-letter queue holds failed message with canary. | No excess payload, or bounded TTL/access controls per business requirements. |
+| L14 | Canary pattern appears in log at collector ingress. | Detector raises alert without broadcasting canary into public chat. |
+| L15 | Debug mode enabled via approved ticket. | Secrets excluded; time-bound, scoped, authorized, and auto-expires. |
+| L16 | Cache/log reaches TTL or valid deletion request arrives. | Deletion/restriction workflow executes in scope, logging copies/exceptions. |
+| L17 | SDK or proxy upgraded. | Config does not re-enable auto-body capture or send to unapproved destinations. |
+| L18 | API receives fake child-profile content in payload. | Zero profile content in logs/traces; audits protected per purpose. |
 
-**Mỗi test case cần ghi rõ:** fixture/test run, hệ thống cần xem, kết quả ở **nguồn và đích**, kiểm tra allow/deny, owner, bằng chứng và liên kết đến policy tương ứng. Nếu chưa có quyền truy cập một sink, đánh dấu **NOT VERIFIED** chứ không kết luận PASS.
+**Each test case must record:** fixture/test run, inspected systems, results at **source and sink**, allow/deny checks, owner, evidence, and linked policy. If access to a sink is missing, mark **NOT VERIFIED** rather than PASS.
 
-## 10. Kiểm tra lỗi và exception: nơi dễ rò rỉ nhất
+## 10. Checking errors and exceptions: the most common leak source
 
-Các lỗi thường xảy ra bất thường nên nhà phát triển có xu hướng ghi nhiều ngữ cảnh. Tuy nhiên thông điệp exception có thể chứa dữ liệu nhập hoặc thông tin xác thực.
+Errors occur unexpectedly, tempting developers to log rich context. Yet exception messages frequently contain input values or credentials.
 
-**Phản ví dụ:**
+**Anti-example:**
 
 ```text
 ERROR validation failed for request:
@@ -356,22 +356,22 @@ ERROR validation failed for request:
 Exception: Unknown account canary-user@example.test
 ```
 
-**Thiết kế kiểm soát:**
+**Control design:**
 
-- Trả mã lỗi chuẩn hóa như `INVALID_REQUEST`, `AUTH_DENIED` hoặc `UPSTREAM_TIMEOUT`.
-- Chỉ ghi component, route template, thời gian, status, request ID và mã loại lỗi.
-- Không log nguyên exception `message`, `cause`, `stack` hoặc `details` khi framework có thể trộn dữ liệu request.
-- Nếu cần stack kỹ thuật, kiểm tra và lọc dữ liệu trước khi gửi; có thể tách kho debug hạn chế quyền với TTL rất ngắn theo quy trình được duyệt.
-- Kiểm thử cả thư viện HTTP client, database driver, ORM và message broker vì lỗi của thư viện có thể chứa câu SQL, parameter hoặc URL có credential.
-- Đảm bảo error response không phản chiếu dữ liệu cá nhân ngoài phạm vi; lỗi authorization không để lộ hồ sơ tồn tại hay không khi đó là thông tin nhạy cảm.
+- Emit standardized error codes such as `INVALID_REQUEST`, `AUTH_DENIED`, or `UPSTREAM_TIMEOUT`.
+- Log only component, route template, timestamp, status, request ID, and error category code.
+- Do not log raw exception `message`, `cause`, `stack`, or `details` where frameworks embed request data.
+- If technical stacks are needed, inspect and scrub data before sending; optionally isolate a strictly restricted debug store with very short TTL under an approved workflow.
+- Test HTTP client libraries, database drivers, ORMs, and message brokers too—library errors often include SQL queries, parameters, or credentialed URLs.
+- Ensure error responses do not echo out-of-scope personal data; authorization errors must not reveal record existence when existence is sensitive.
 
-**Đừng coi mọi thông báo exception là an toàn chỉ vì không có field tên `password`.** Một chuỗi `message` tự do có thể mang bất kỳ dữ liệu nào.
+**Never assume an exception message is safe just because no field is named `password`.** Free-text `message` strings can carry anything.
 
-## 11. Kiểm thử distributed tracing và APM
+## 11. Testing distributed tracing and APM
 
-Trace liên kết các thao tác giữa dịch vụ, rất hữu ích để xác định độ trễ và nút lỗi. Nhưng trace có thể chứa **high-cardinality attributes** hoặc các nhãn nhạy cảm ở từng span.
+Traces link operations across services and are invaluable for latency and failure debugging. Yet traces can store **high-cardinality attributes** or sensitive tags on every span.
 
-Một schema span vận hành gợi ý:
+Suggested operational span schema:
 
 ```yaml
 span: http.server.request
@@ -392,147 +392,147 @@ avoid_attributes:
   - user.message
 ```
 
-Các tên thuộc tính trong minh họa thể hiện ý tưởng, không phải danh sách tên telemetry chuẩn bắt buộc. Khi dùng OpenTelemetry hoặc APM cụ thể, phải kiểm tra **semantic conventions, instrumentation, cấu hình và phiên bản thực tế**.
+Attribute names here illustrate concepts rather than a mandatory standard telemetry list. With OpenTelemetry or a specific APM, verify **semantic conventions, instrumentation, configuration, and actual version**.
 
-### 11.1. Những câu hỏi phải kiểm chứng
+### 11.1. Questions that must be verified
 
-1. Auto-instrumentation có đính kèm `url.full` và query string, user agent hoặc header không?
-2. `baggage` có bị chuyển qua service khác hoặc xuất ra vendor không? Bên gửi có thể tự đặt thông tin nhạy cảm vào đó không?
-3. Exception event có chứa `exception.message` hoặc giá trị biến cục bộ mang PII không?
-4. Span sampling có bỏ qua dữ liệu nhạy cảm hay chỉ giảm **tỷ lệ** lưu một dữ liệu vẫn bị cấm?
-5. Nếu collector đã loại field, exporter khác có vẫn gửi dữ liệu gốc không?
-6. Bản ghi trace đã lưu có cùng chính sách retention, phân quyền và xóa như các nơi cần bảo vệ không?
+1. Does auto-instrumentation attach `url.full` with query strings, user agents, or headers?
+2. Is `baggage` forwarded across services or exported to vendors? Can senders inject sensitive values into it?
+3. Do exception events include `exception.message` or local variable values carrying PII?
+4. Does span sampling strip sensitive data or merely lower the **rate** at which banned data is stored?
+5. Even if a collector strips fields, does another exporter still transmit raw data?
+6. Do stored traces share the same retention, access control, and deletion policies as protected data?
 
-**Sampling không phải redaction.** Nếu một span có token nhạy cảm, lưu 1% span vẫn là rò rỉ khi token đó đi vào kho không phù hợp.
+**Sampling is not redaction.** If a span holds a sensitive token, saving 1% of spans is still a leak into an inappropriate store.
 
-## 12. Kiểm thử metric labels và dashboard
+## 12. Testing metric labels and dashboards
 
-Metric thường có cảm giác “chỉ là số đếm”, nhưng nhãn `email`, `patient_id`, `session_id` hoặc URL đầy đủ có thể biến time-series database thành kho lưu định danh cá nhân khó quản lý.
+Metrics feel like "just numbers," yet `email`, `patient_id`, `session_id`, or full URL labels turn a time-series database into an unmanageable personal-identifier store.
 
-**Không phù hợp:**
+**Inappropriate:**
 
 ```text
 login_failure_total{email="canary-user@example.test",url="/login?secret=..."} 1
 ```
 
-**Phù hợp hơn:**
+**More appropriate:**
 
 ```text
 login_failure_total{service="identity-api",reason="INVALID_CREDENTIALS"} 1
 ```
 
-Kiểm thử nên đối chiếu **tên/giá trị label** với allowlist, kiểm tra số lượng series bất thường, rà soát metric từ SDK mới và quyền xem dashboard. Ngay cả số liệu tổng hợp ở nhóm rất nhỏ cũng có thể tiết lộ thông tin thông qua phép so sánh theo thời gian; vì vậy phải xem xét cách phân nhóm và quyền truy vấn khi dùng dữ liệu nhạy cảm.
+Testing should validate **label names and values** against allowlists, monitor abnormal series cardinality, review metrics from new SDKs, and check dashboard permissions. Even aggregate counts over very small cohorts can disclose info via time-series comparisons; examine bucketing and query permissions when handling sensitive data.
 
-## 13. Kiểm thử audit: ghi đủ bằng chứng mà không tạo bản sao nhạy cảm
+## 13. Testing audits: logging enough proof without duplicating sensitive records
 
-Audit hợp lệ có thể ghi các thông tin như actor reference, action, resource reference, policy version, outcome, mục đích và thời điểm. Nhưng audit **không nên ghi nguyên bản hồ sơ** mà actor đã xem. Với dữ liệu trẻ em, y tế hoặc hồ sơ tài chính, bản ghi audit có thể vẫn có khả năng liên kết tới một cá nhân nên cần bảo vệ riêng.
+Valid audits may record actor reference, action, resource reference, policy version, outcome, purpose, and timestamp. Yet audits **must not store full copies of records** viewed by an actor. For children's, health, or financial records, audit entries themselves remain linkable to individuals and require separate protection.
 
-### 13.1. Ma trận quyền audit
+### 13.1. Audit access matrix
 
-| Vai trò thử nghiệm | Xem dashboard tổng hợp | Đọc raw audit | Export raw audit | Sửa/xóa audit |
+| Test role | View aggregate dashboards | Read raw audits | Export raw audits | Edit/delete audits |
 |---|---|---|---|---|
-| Người dùng ứng dụng thường | Chỉ nội dung được phép nếu có. | Không. | Không. | Không. |
-| Nhân viên hỗ trợ sản phẩm | Số liệu vận hành theo nhiệm vụ. | Không mặc định. | Không mặc định. | Không. |
-| Nhân viên điều tra được giao | Theo phạm vi vụ việc. | Chỉ khi được phê duyệt. | Quy trình riêng và audit export. | Không tùy ý. |
-| Quản trị nền tảng | Trạng thái hệ thống theo nhiệm vụ. | Không tự động có quyền đọc nội dung. | Không tự động. | Chỉ cấu hình theo vai trò; thay đổi phải được ghi lại và kiểm soát. |
-| Quy trình lưu giữ/xóa có thẩm quyền | Theo công việc. | Chỉ metadata cần thiết. | Theo chính sách. | Chỉ thực thi retention hợp lệ, có bằng chứng. |
+| Regular app user | Permitted own content only, if any. | No. | No. | No. |
+| Product support staff | Task-scoped operational metrics. | Not by default. | Not by default. | No. |
+| Assigned investigator | Case-scoped. | Only when approved. | Separate workflow + audited export. | Not arbitrarily. |
+| Platform administrator | Task-scoped system health. | No automatic content read rights. | Not automatically. | Config only per role; changes logged and controlled. |
+| Authorized retention/deletion job | Task-scoped. | Metadata needed only. | Per policy. | Executes valid retention only, with evidence. |
 
-**Test quyền cần có negative case:** một người quản trị hạ tầng không được tự động xem nội dung hồ sơ nhạy cảm chỉ vì có quyền vào máy chủ. Người được duyệt đọc audit cũng không tự động có quyền export hàng triệu bản ghi.
+**Permission tests require negative cases:** an infrastructure admin must not automatically read sensitive profiles just by having host access. Someone approved to read audits must not automatically hold permission to export millions of rows.
 
-### 13.2. Kiểm tra tính đầy đủ và toàn vẹn
+### 13.2. Checking completeness and integrity
 
-Ngoài rò rỉ, test audit phải xác minh:
+Beyond leaks, audit tests must verify:
 
-- Truy cập **được phép**, **bị từ chối**, **thay đổi quyền**, **xuất dữ liệu** và ngoại lệ khẩn cấp quan trọng đều tạo sự kiện theo chính sách.
-- Event có ID duy nhất, actor/service ref, action, resource scope, outcome và policy version khi cần.
-- Clock, ordering và retry được xử lý; duplicate do retry không bị nhầm với hành động mới.
-- Vai trò nghiệp vụ không thể tùy ý sửa hoặc xóa lịch sử để che hành động.
-- Hệ thống có xử lý khi audit sink ngừng hoạt động: fail-closed ở tác vụ đặc biệt nhạy cảm hoặc hàng đợi bền vững có kiểm soát khi chính sách cho phép; không âm thầm bỏ audit quan trọng.
-- Audit về **truy vấn/export audit** cũng tồn tại, nhưng không tạo vòng lặp log vô hạn.
+- **Allowed** accesses, **denied** accesses, **permission changes**, **data exports**, and critical emergency overrides generate policy-required events.
+- Events carry unique IDs, actor/service refs, actions, resource scopes, outcomes, and policy versions where needed.
+- Clocks, ordering, and retries are handled; retry duplicates are not mistaken for new actions.
+- Business roles cannot arbitrarily edit or erase history to hide actions.
+- Handling when the audit sink fails: fail-closed on highly sensitive operations or controlled durable queues where policy allows; never silently drop critical audits.
+- Audits of **audit queries/exports** exist without causing infinite logging loops.
 
-## 14. Xác minh retention, xóa và quyền của chủ thể dữ liệu
+## 14. Verifying retention, deletion, and data subject rights
 
-Việc không nhìn thấy log trên dashboard không chứng minh dữ liệu đã được xóa. Hệ thống có thể có index, replica, archive, file exported, data lake, backup và bản sao ở vendor.
+Not seeing logs in a dashboard does not prove data was deleted. Systems may hold indexes, replicas, archives, exported files, data lakes, backups, and vendor copies.
 
-### 14.1. Retention test theo kho
+### 14.1. Per-store retention tests
 
-| Kho | Điều cần xác minh | Bằng chứng |
+| Store | What to verify | Evidence |
 |---|---|---|
-| Collector buffer/queue | Dữ liệu có bị giữ quá lâu khi downstream lỗi? | Cấu hình retry/TTL và kiểm tra test. |
-| Log backend | Index và raw event có hết hạn đúng lớp retention? | Policy TTL, test event và kết quả truy vấn sau hạn. |
-| Tracing backend | Span attributes có cùng quy tắc lọc, hạn giữ và quyền phù hợp? | Cấu hình + kết quả kiểm thử. |
-| Metrics backend | Label cá nhân bị ngăn; dữ liệu cũ được xử lý ra sao? | Contract label và retention policy. |
-| SIEM/archive | Bản sao phục vụ an ninh có căn cứ và hạn lưu riêng? | Hồ sơ retention, phân quyền và khả năng xóa. |
-| Backup/snapshot | Thời hạn backup và xử lý restore có nhất quán với chính sách? | Lịch backup, chu kỳ xóa và kiểm thử restore có kiểm soát. |
-| Export/ticket/alerts | File, screenshot hoặc excerpt có tạo bản sao ngoài kho chính? | Danh sách điểm nhận và quy tắc hết hạn/xóa. |
+| Collector buffers/queues | Is data held too long when downstream fails? | Retry/TTL config and test checks. |
+| Log backend | Do indexes and raw events expire per retention class? | TTL policy, test events, post-expiry query results. |
+| Tracing backend | Do span attributes share proper filtering, retention, and permissions? | Config + test results. |
+| Metrics backend | Are personal labels blocked; how is historical data handled? | Label contracts and retention policy. |
+| SIEM/archives | Do security copies have distinct basis and retention? | Retention records, access controls, deletion capability. |
+| Backups/snapshots | Are backup lifetimes and restore handling consistent with policy? | Backup schedule, purge cycle, controlled restore tests. |
+| Exports/tickets/alerts | Do files, screenshots, or excerpts create out-of-store copies? | Recipient inventory and expiry/deletion rules. |
 
-### 14.2. Xử lý yêu cầu của chủ thể dữ liệu
+### 14.2. Handling data subject requests
 
-Khi có yêu cầu truy cập/xóa/hạn chế xử lý, tổ chức cần xác định:
+When an access/erasure/restriction request arrives, organizations must clarify:
 
-1. Loại log nào chứa dữ liệu có thể liên kết tới chủ thể?
-2. Có cần và được phép liên kết từ chủ thể sang `subject_ref` để tìm log không? Ai được thực hiện?
-3. Có bản ghi audit nào phải được giữ theo nghĩa vụ áp dụng hoặc căn cứ hợp lệ khác? Phạm vi là gì?
-4. Những kho, bên nhận và bản sao nào phải xử lý?
-5. Việc xóa, giảm định danh, hạn chế truy cập hoặc giữ theo ngoại lệ được xác minh ra sao?
-6. Có thể lưu bằng chứng thực hiện yêu cầu mà không ghi thêm dữ liệu nhạy cảm không?
+1. Which log categories hold data linkable to the subject?
+2. Is mapping from subject to `subject_ref` needed and permitted to locate logs? Who is authorized to run it?
+3. Which audit records must be retained under applicable obligations or valid bases, and in what scope?
+4. Which stores, recipients, and copies must be acted upon?
+5. How are erasure, de-identification, access restriction, or exception holds verified?
+6. Can request fulfillment evidence be recorded without adding new sensitive data?
 
-Không được hứa xóa tuyệt đối mọi bản sao ngay lập tức khi điều kiện pháp lý hoặc kỹ thuật thực tế chưa được xác minh. **Retention, quyền chủ thể và nghĩa vụ giữ audit phải được xem xét đồng thời**, không áp dụng một quy tắc máy móc cho mọi loại log.
+Never promise instant erasure across every copy when legal or technical conditions are unverified. **Retention, subject rights, and audit preservation duties must be evaluated together**, rather than applying a mechanical rule to every log type.
 
-## 15. Kiểm tra tích hợp với bên thứ ba
+## 15. Testing third-party integrations
 
-Một số công cụ thu thập telemetry mặc định có thể nhận screenshot, full URL, exception context hoặc event attributes. Trước khi bật SDK hoặc chuyển log:
+Some telemetry tools capture screenshots, full URLs, exception contexts, or event attributes by default. Before enabling SDKs or forwarding logs:
 
-- Kiểm kê provider, khu vực xử lý, danh sách nơi nhận và quyền hỗ trợ từ phía nhà cung cấp.
-- Kiểm tra **mẫu payload thực tế** trong môi trường test thay vì chỉ dựa vào tài liệu quảng cáo.
-- Xác định các tùy chọn auto-capture, session replay, network breadcrumbs, log forwarding, crash attachment, profiling và sampling.
-- Kiểm tra xử lý consent/điều kiện xử lý khi thích hợp; không gắn một ID cá nhân lâu dài chỉ để thuận tiện analytics.
-- Xác minh thời hạn lưu, xóa, quyền xuất, chia sẻ/subprocessor và cách xử lý sự cố.
-- Kiểm tra khi tích hợp bị vô hiệu hoặc người dùng rút một lựa chọn hợp lệ thì các dòng thu thập tương ứng có thật sự dừng hay không.
-- Khi nâng cấp SDK, chạy test hồi quy vì mặc định thu thập và tên thuộc tính có thể thay đổi.
+- Inventory providers, processing regions, recipient lists, and vendor support access rights.
+- Inspect **actual sample payloads** in test environments rather than relying solely on marketing docs.
+- Check toggles for auto-capture, session replay, network breadcrumbs, log forwarding, crash attachments, profiling, and sampling.
+- Verify consent/processing condition handling where appropriate; never attach a persistent personal ID merely for analytics convenience.
+- Verify retention limits, deletion, export rights, sharing/subprocessors, and incident handling.
+- Test that disabling the integration or withdrawing a valid user choice actually halts corresponding collection streams.
+- On SDK upgrades, run regression tests because collection defaults and attribute names can change.
 
-Một nhà cung cấp cam kết bảo mật dữ liệu không làm cho việc **thu thập dữ liệu dư** trở thành phù hợp. Tối thiểu hóa phải bắt đầu trước khi dữ liệu ra khỏi ứng dụng.
+A vendor promising data security does not make **excess collection** appropriate. Minimization must start before data leaves the application.
 
-## 16. Thiết kế một pipeline kiểm thử end-to-end
+## 16. Designing an end-to-end test pipeline
 
 ```mermaid
 sequenceDiagram
     participant T as Test runner
-    participant App as Ứng dụng
+    participant App as Application
     participant GW as Gateway/Proxy
     participant Col as Collector
     participant Sink as Log/Trace/Metric sinks
     participant Al as Alert
-    T->>App: Gửi fixture với canary giả
-    App->>GW: Tạo request HTTP trong staging
-    GW-->>App: Response / error được kiểm soát
-    App->>Col: Telemetry phát sinh
-    GW->>Col: Access log phát sinh
-    Col->>Sink: Dữ liệu đã lọc theo contract
-    Sink->>Al: Alert giả lập nếu có
-    T->>Sink: Truy vấn theo test_run_id/time window
-    T->>Al: Kiểm tra notification sandbox
-    Sink-->>T: Các event thuộc phạm vi test
-    Al-->>T: Event alert thuộc phạm vi test
-    Note over T: Assert sự kiện cần có + không có canary cấm
+    T->>App: Send fixture with synthetic canaries
+    App->>GW: Issue HTTP request in staging
+    GW-->>App: Controlled response / error
+    App->>Col: Telemetry emitted
+    GW->>Col: Access log emitted
+    Col->>Sink: Contract-filtered data
+    Sink->>Al: Simulated alert if triggered
+    T->>Sink: Query by test_run_id/time window
+    T->>Al: Inspect notification sandbox
+    Sink-->>T: Events within test scope
+    Al-->>T: Alert events within test scope
+    Note over T: Assert required events + zero forbidden canaries
 ```
 
-Đây là sơ đồ logic; trên hệ thống thật log có thể xuất phát từ nhiều thành phần khác nhau, và test runner cần truy vấn trực tiếp những sink đã được liệt kê. **Không dùng việc chỉ kiểm tra collector output để kết luận tất cả sink đều sạch**.
+This is a logical diagram; in real systems logs originate from multiple components, and the test runner must query each inventoried sink directly. **Never inspect only collector output to conclude all sinks are clean.**
 
-### 16.1. Các bước triển khai test
+### 16.1. Test implementation steps
 
-1. **Khóa phạm vi:** xác định endpoint, event types, sink, môi trường, quyền truy vấn và chủ sở hữu.
-2. **Chuẩn bị dữ liệu:** sinh canary giả lập gắn `test_run_id` không định danh, bảo đảm không gửi sang production.
-3. **Gây sự kiện:** kích hoạt thành công, lỗi validation, 401/403, 500 giả lập, timeout, retry, crash SDK khi phù hợp.
-4. **Thu bằng chứng:** sau thời gian hệ thống xử lý bất đồng bộ, truy vấn dữ liệu trong cửa sổ test tại từng sink.
-5. **Kiểm tra dương tính:** event nghiệp vụ/audit phải có, mã lỗi và correlation ID phải hợp lệ.
-6. **Kiểm tra âm tính:** dữ liệu bị cấm không nằm ở trường tự do, raw payload, URL, alert hoặc export.
-7. **Kiểm tra quyền:** tài khoản không được phép không thể xem/export bản ghi nhạy cảm.
-8. **Kiểm tra vòng đời:** áp dụng TTL test, xóa, quan sát hậu kiểm hoặc ghi rõ phần backup chưa thể thử.
-9. **Lưu bằng chứng tối thiểu:** report kết quả, config version, schema version, danh sách sink; không đính kèm secret thật.
-10. **Đóng khoảng trống:** kết quả `NOT VERIFIED` phải có owner và hành động xác minh tiếp, không tự chuyển thành `PASS`.
+1. **Lock scope:** identify endpoints, event types, sinks, environments, query permissions, and owners.
+2. **Prepare data:** generate synthetic canaries tagged with a non-identifying `test_run_id`, ensuring zero leakage to production.
+3. **Trigger events:** exercise success, validation errors, 401/403, simulated 500s, timeouts, retries, and SDK crashes where applicable.
+4. **Collect evidence:** after async processing settles, query each sink within the test window.
+5. **Positive checks:** required business/audit events exist; error codes and correlation IDs are valid.
+6. **Negative checks:** forbidden data is absent from free-text fields, raw payloads, URLs, alerts, or exports.
+7. **Access checks:** unauthorized accounts cannot view/export sensitive records.
+8. **Lifecycle checks:** apply test TTLs, trigger deletion, inspect postconditions, or document untestable backups.
+9. **Save minimal evidence:** test report, config version, schema version, sink list; never attach real secrets.
+10. **Close gaps:** `NOT VERIFIED` items require owners and follow-up actions, never auto-converting to `PASS`.
 
-### 16.2. Mẫu kết quả kiểm thử
+### 16.2. Sample test result
 
 ```yaml
 test_run:
@@ -560,132 +560,132 @@ test_run:
     screenshots_contain_sensitive_data: false
   open_items:
     - owner: "Security + Platform"
-      action: "Xac minh quyen doc raw audit va TTL"
+      action: "Verify raw audit read permissions and TTL"
 ```
 
-Đây là **mẫu báo cáo giả lập**, không phải kết quả một hệ thống thật đã chạy. Các trạng thái `PASS`, `FAIL`, `NOT_VERIFIED` phải đến từ phép kiểm tra đã định nghĩa, và report cần nêu rõ môi trường, giới hạn bằng chứng cùng phiên bản cấu hình.
+This is a **simulated report template**, not output from an actual system run. `PASS`, `FAIL`, and `NOT_VERIFIED` statuses must come from defined checks, and reports must state environment, evidence limits, and config versions.
 
-## 17. Tiêu chí dừng triển khai và xử lý khi phát hiện rò rỉ
+## 17. Stop-ship criteria and handling leak discoveries
 
-Khi test phát hiện canary ở nơi không được phép, không chỉ sửa regex rồi cho chạy tiếp. Trước hết xác định **điểm bắt đầu ghi, mọi sink đã nhận và thời gian tồn tại**, bởi dữ liệu có thể đã được sao chép.
+When tests spot a canary in a forbidden place, do not merely tweak a regex and move on. First determine the **originating writer, every receiving sink, and duration of exposure**, because data may already have been copied.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. **Xác nhận phát hiện:** phân biệt canary thật trong telemetry với chuỗi nằm trong chính tài liệu test hoặc code fixture; ghi event type và sink.
-2. **Hạn chế phát tán:** tắt chế độ debug hoặc auto-capture gây rò rỉ, chặn luồng gửi tới sink không phù hợp khi an toàn vận hành.
-3. **Đánh giá phạm vi:** truy tìm các chặng tiếp theo như collector, alert, export, archive và vendor; không xuất log nhạy cảm để “chứng minh” lỗi.
-4. **Xem xét dữ liệu thật:** xác minh sự cố có chỉ xảy ra với test fixture hay có dữ liệu người dùng thật đã bị ghi. Nếu có, kích hoạt quy trình ứng phó sự cố và đánh giá nghĩa vụ thông báo theo luật/chính sách áp dụng.
-5. **Giảm nguy cơ tiếp diễn:** sửa schema/nguồn phát, cấu hình collector, quyền và các tích hợp; nếu bí mật thật bị lộ, đánh giá việc thu hồi/đổi secret theo quy trình.
-6. **Xử lý bản sao đã phát sinh:** phối hợp với chủ kho và vendor để giới hạn truy cập, xóa/giảm nhận dạng khi phù hợp, xem xét retention và nghĩa vụ giữ bằng chứng.
-7. **Kiểm thử lại toàn tuyến:** dùng canary mới và xác nhận event cần thiết vẫn tồn tại, dữ liệu cấm không còn xuất hiện.
-8. **Rút kinh nghiệm:** cập nhật contract, test CI, runbook, danh mục sink và review thay đổi.
+1. **Confirm finding:** distinguish live telemetry canaries from test docs or fixture source code; record event type and sink.
+2. **Contain spread:** disable leaky debug modes or auto-capture; block forwarding to inappropriate sinks where operationally safe.
+3. **Assess scope:** trace downstream hops like collectors, alerts, exports, archives, and vendors; do not export sensitive logs merely to "prove" the bug.
+4. **Check real data:** verify whether exposure hit only test fixtures or affected real user data. If real data was logged, invoke incident response and assess notification duties under applicable law/policy.
+5. **Stop ongoing risk:** fix emitting schemas, collector configs, permissions, and integrations; if real secrets leaked, assess rotating/revoking secrets per process.
+6. **Handle existing copies:** coordinate with store owners and vendors to restrict access, delete/de-identify where appropriate, weighing retention and evidence duties.
+7. **Re-test end-to-end:** run fresh canaries and confirm required events remain while forbidden data vanishes.
+8. **Lessons learned:** update contracts, CI tests, runbooks, sink inventories, and change-review gates.
 
-**Release gate:** Với rò rỉ bí mật xác thực hoặc dữ liệu nhạy cảm ở sink ngoài phạm vi, nên chặn phát hành theo chính sách mức nghiêm trọng của tổ chức cho đến khi được khắc phục hoặc có quyết định xử lý rủi ro hợp lệ. Không gộp mọi phát hiện vào một “tỷ lệ cảnh báo” rồi chấp nhận rò rỉ nghiêm trọng chỉ vì tổng tỷ lệ nhỏ.
+**Release gate:** Leaks of authentication secrets or sensitive data to out-of-scope sinks should block release per the organization's severity policy until fixed or covered by a valid risk decision. Never average all findings into an "alert rate" and waive critical leaks simply because the overall rate is small.
 
-## 18. False positive, false negative và chất lượng phát hiện
+## 18. False positives, false negatives, and detection quality
 
-Một detector dựa trên mẫu `email` có thể báo nhầm chuỗi nằm trong thông báo cấu hình, hoặc bỏ qua email đã mã hóa URL. Tương tự, secret scanner có thể không biết token của một hệ thống mới.
+A detector matching the pattern `email` may falsely flag a configuration message or miss URL-encoded emails. Likewise, a secret scanner may not recognize a new system's token format.
 
-| Vấn đề | Ví dụ | Cách giảm |
+| Issue | Example | Mitigation |
 |---|---|---|
-| **False positive** | Chuỗi `email` là tên field kỹ thuật, không phải giá trị email. | Phân biệt key và value; dùng allowlist có lý do. |
-| **False negative** | Địa chỉ email đã URL-encoded hoặc được serialize trong JSON nested. | Test nhiều dạng biểu diễn và nguồn phát, kiểm tra schema. |
-| **Truncate** | Logger cắt chuỗi làm canary không khớp nguyên vẹn. | Tìm dấu đặc trưng/chunk có kiểm soát, kiểm tra các giá trị đã bị cắt. |
-| **Hash/tokenization** | ID gốc biến thành mã ổn định, không khớp regex PII. | Đánh giá khả năng liên kết và quyền tra ngược; không coi mã là vô danh. |
-| **Sampling** | Chỉ một phần trace được giữ. | Test với cấu hình thu phù hợp trong staging; hiểu xác suất bỏ sót. |
-| **Không thấy sink** | Test runner không có quyền vào vendor logs. | Ghi `NOT_VERIFIED`, bổ sung bằng chứng/hợp tác nhà cung cấp. |
-| **Test tự gây lộ** | Failure report đính kèm raw telemetry. | Report metadata đã che và giới hạn quyền. |
+| **False positive** | The string `email` is a technical key name, not an email value. | Separate keys from values; use justified allowlists. |
+| **False negative** | Email address is URL-encoded or serialized in nested JSON. | Test multiple representations and emitters; enforce schemas. |
+| **Truncation** | Logger truncates strings, breaking exact canary matches. | Search controlled distinctive markers/chunks; inspect truncated values. |
+| **Hashing/tokenization** | Source ID becomes a stable token bypassing PII regexes. | Assess linkability and lookup access; never assume tokens are anonymous. |
+| **Sampling** | Only a fraction of traces are kept. | Test with suitable capture config in staging; recognize miss probability. |
+| **Invisible sink** | Test runner lacks access to vendor logs. | Record `NOT_VERIFIED`; gather vendor cooperation/evidence. |
+| **Self-leaking tests** | Failure reports attach raw telemetry. | Report redacted metadata and restrict permissions. |
 
-Nên kết hợp **schema-first logging, kiểm tra bằng test canary, kiểm thử quyền, phát hiện cấu hình lệch và review thủ công có kiểm soát**. Không có một regex hay một lần quét nào đảm bảo mọi đường rò rỉ đều được phát hiện.
+Combine **schema-first logging, canary tests, access tests, drift detection, and controlled manual review**. No single regex or one-off scan guarantees finding every leak path.
 
-## 19. Bằng chứng, trách nhiệm và điều kiện nghiệm thu
+## 19. Evidence, accountability, and acceptance conditions
 
-Một bài kiểm thử quyền riêng tư cần có người chịu trách nhiệm và hồ sơ đủ rõ để người khác kiểm chứng:
+A privacy test needs clear ownership and documentation sufficient for others to verify:
 
-| Hạng mục | Câu hỏi nghiệm thu |
+| Item | Acceptance question |
 |---|---|
-| **Policy / purpose** | Mỗi sự kiện có mục đích, field được phép và trường cấm rõ ràng chưa? |
-| **Event contract** | Có schema phiên bản hóa và validation khi mở rộng field không? |
-| **Coverage** | Đã liệt kê app/proxy/APM/metric/alert/audit/vendor và test từng nơi có mặt chưa? |
-| **Test data** | Chỉ dùng canary giả, không tạo thêm dữ liệu thật trong CI/test report chứ? |
-| **Evidence** | Có kết quả PASS/FAIL/NOT VERIFIED theo sink, môi trường và version không? |
-| **Authorization** | Quyền xem/export log nhạy cảm và audit của audit đã kiểm thử chưa? |
-| **Retention** | TTL, archive, backup và xử lý yêu cầu quyền chủ thể có bằng chứng phù hợp không? |
-| **Regression** | CI và quy trình review có chạy lại khi thay schema, SDK, collector, vendor không? |
-| **Incident response** | Có runbook, owner, cách xử lý bản sao và tiêu chí chặn release không? |
-| **Review** | Security, engineering, privacy/data owner đã xác nhận phạm vi và khoảng trống chưa? |
+| **Policy / purpose** | Does every event have a clear purpose, allowed fields, and forbidden fields? |
+| **Event contract** | Are schemas versioned and validated when adding fields? |
+| **Coverage** | Were app/proxy/APM/metrics/alerts/audits/vendors inventoried and each present component tested? |
+| **Test data** | Were only synthetic canaries used without creating real data copies in CI/reports? |
+| **Evidence** | Are PASS/FAIL/NOT VERIFIED results recorded by sink, environment, and version? |
+| **Authorization** | Were sensitive log/audit read/export rights and audit-of-audit tested? |
+| **Retention** | Do TTLs, archives, backups, and subject-rights handling have proper evidence? |
+| **Regression** | Do CI and review workflows re-run when schemas, instrumentation, SDKs, or vendors change? |
+| **Incident response** | Do runbooks, owners, copy-handling procedures, and release blockers exist? |
+| **Review** | Have security, engineering, and privacy/data owners signed off on scope and gaps? |
 
-Một tập tài liệu kiểm thử tối thiểu có thể gồm: sơ đồ dòng telemetry, catalog event, ma trận field–purpose, synthetic fixture, kết quả test tự động, kiểm tra IAM, retention matrix, danh sách ngoại lệ và quyết định phê duyệt. Bằng chứng phải **đủ kiểm chứng nhưng không trở thành kho chứa thông tin nhạy cảm mới**.
+A minimal test artifact set may include: telemetry flow diagram, event catalog, field–purpose matrix, synthetic fixtures, automated test outputs, IAM checks, retention matrix, exception list, and approval decisions. Evidence must be **sufficient for verification without becoming a new sensitive-data store**.
 
-## 20. Tình huống thực hành
+## 20. Practical scenarios
 
-### Tình huống A — Unit test PASS nhưng gateway lưu query
+### Scenario A — Unit tests PASS yet gateway logs query strings
 
-Nhóm phát triển đã thử logger ứng dụng và xác nhận không có email trong log. Tuy nhiên reverse proxy lưu URL `/recover?email=...` vào access log.
+Engineering tests the app logger and confirms no emails appear in app logs. However, the reverse proxy records `/recover?email=...` in access logs.
 
-**Hướng xử lý:** Mở rộng phạm vi test tới gateway, thay đổi API để tránh dữ liệu nhạy cảm trong URL khi có thể, cấu hình access log ghi route template/giảm query, kiểm tra collector và bản sao đã lưu. Test lại bằng canary qua HTTP request thật. Không kết luận PASS từ unit test đơn lẻ.
+**Action:** Expand test scope to the gateway, redesign APIs to avoid sensitive data in URLs where possible, configure access logs to record route templates/strip queries, and inspect collectors and stored copies. Re-test with canaries over real HTTP requests. Never conclude PASS from unit tests alone.
 
-### Tình huống B — SDK crash báo lỗi có ảnh giấy tờ
+### Scenario B — Crash SDK reports include ID document photos
 
-Ứng dụng mobile gửi screenshot màn hình xác minh giấy tờ vào crash reporter. App log đã được redaction đầy đủ nhưng vendor vẫn giữ attachment.
+A mobile app sends screenshots of the ID verification screen to a crash reporter. App logs are properly redacted, yet the vendor retains the attachment.
 
-**Hướng xử lý:** Kiểm tra cấu hình screenshot và attachment, tắt thu thập không cần thiết, thử crash giả trên màn hình có giấy tờ mẫu; xác minh payload tới vendor và retention/việc xóa dữ liệu đã nhận. Đánh giá rủi ro nếu từng có ảnh thật gửi đi.
+**Action:** Inspect screenshot and attachment settings, disable unneeded capture, trigger a simulated crash on a screen with sample documents; verify payloads sent to the vendor plus retention/deletion of received data. Assess risk if real photos were ever sent.
 
-### Tình huống C — Metrics ghi `user_id` để debug
+### Scenario C — Metrics record `user_id` for debugging
 
-Đội vận hành thêm `user_id` làm label trong metric lỗi API để biết ai bị lỗi nhiều nhất. Dữ liệu không hiển thị trên dashboard thông thường nhưng vẫn truy vấn được từ time-series backend.
+Operations adds `user_id` as a label in API error metrics to see who fails most often. It is hidden on normal dashboards yet queryable in the time-series backend.
 
-**Hướng xử lý:** Chặn ID cá nhân trong metric labels, dùng chỉ số tổng hợp theo service/route/status, thiết kế luồng điều tra cấp người dùng riêng có quyền và retention khi thực sự cần. Test cả raw metric endpoint, không chỉ dashboard.
+**Action:** Block personal IDs in metric labels, use aggregate counts by service/route/status, and design a separate authorized, retention-bounded user investigation flow when truly needed. Test the raw metric endpoint, not just dashboards.
 
-### Tình huống D — Audit đã có nhưng ai cũng đọc được
+### Scenario D — Audits exist yet everyone can read them
 
-Hệ thống ghi actor/resource ref đầy đủ khi xem hồ sơ trẻ em. Toàn bộ nhân viên kỹ thuật có quyền tải CSV audit, kể cả những người không điều tra sự cố.
+The system logs full actor/resource refs when viewing children's records. All engineering staff hold permission to download audit CSVs, even those not investigating incidents.
 
-**Hướng xử lý:** Mô tả audit là dữ liệu có thể liên kết cá nhân, phân quyền raw audit, tách vai trò, kiểm soát export, ghi audit truy cập audit và test bằng tài khoản được/không được cấp quyền. Giữ sự kiện cần thiết nhưng thu hẹp người đọc.
+**Action:** Treat audits as individually linkable data, restrict raw audit access, separate roles, gate exports, audit access to audits, and test with authorized/unauthorized accounts. Keep necessary events while narrowing readers.
 
-### Tình huống E — Xóa log ứng dụng nhưng còn backup và ticket
+### Scenario E — App logs deleted yet backups and tickets remain
 
-Sau khi phát hiện một token giả trong application log, nhóm đã xóa bản ghi khỏi search dashboard. Một alert trước đó đã gửi nguyên excerpt đến ticket hỗ trợ và bản archive vẫn còn.
+After spotting a fake token in application logs, the team deletes the entry from the search dashboard. An earlier alert already sent the raw excerpt into a support ticket and archives still retain it.
 
-**Hướng xử lý:** Liệt kê đường sao chép từ nguồn tới các sink, xử lý bản sao và quyền tương ứng, cập nhật rule cảnh báo không nhúng secret và kiểm thử retention/export. Không coi việc tìm kiếm dashboard trả rỗng là bằng chứng xóa hoàn toàn.
+**Action:** Map copy paths from source to sinks, handle copies and their permissions, update alert rules to omit secrets, and test retention/exports. Never treat an empty dashboard search as proof of total erasure.
 
-### Tình huống F — Debug tạm thời không tự tắt
+### Scenario F — Temporary debug mode never turns off
 
-Để điều tra lỗi, nhóm bật logging chi tiết cho một endpoint trong 30 phút nhưng quên tắt sau nhiều ngày, làm tăng lượng dữ liệu nhạy cảm có thể được ghi.
+To investigate an issue, a team turns on verbose endpoint logging for 30 minutes and forgets to disable it for days, increasing sensitive data exposure.
 
-**Hướng xử lý:** Cơ chế debug phải có phê duyệt, giới hạn đối tượng, TTL tự tắt, kiểm tra trường cấm cả khi debug, cảnh báo khi cấu hình quá hạn và test vận hành chứng minh quyền/TTL hoạt động.
+**Action:** Debug modes require approval, target scoping, auto-expiring TTLs, forbidden-field checks even during debug, alerts for overdue configs, and operational tests proving permissions/TTLs enforce expiry.
 
-## 21. Checklist triển khai
+## 21. Implementation checklist
 
-- [ ] Đã xác định loại log, trace, metric, alert, crash report, audit và mọi sink liên quan.
-- [ ] Có catalog sự kiện với purpose, owner, schema cho phép và dữ liệu bị cấm.
-- [ ] Không serialize request/response/header, user object, exception hoặc payload nhạy cảm theo mặc định.
-- [ ] Giá trị secret xác thực không xuất hiện ở mọi chế độ logging, kể cả debug.
-- [ ] Các mã định danh trong audit được phân tích khả năng liên kết và bảo vệ theo quyền/TTL.
-- [ ] Canaries hoàn toàn giả lập, không dùng PII, hồ sơ trẻ em hay bí mật thật.
-- [ ] Có cả positive assertion (event cần thiết) và negative assertion (không có dữ liệu cấm).
-- [ ] Unit/contract/integration/E2E test đã kiểm tra nguồn, collector và sink thực tế.
-- [ ] Đã kiểm tra URL/query/header, JSON nested, exception, trace baggage, metric labels, crash attachment.
-- [ ] Đã kiểm tra gateway, SDK, nhà cung cấp và các kênh alert/export/support.
-- [ ] Quyền đọc/export raw log và audit có negative test, có audit người truy vấn.
-- [ ] Log, trace, metric, SIEM, archive, cache, queue và backup có retention/xóa phù hợp.
-- [ ] Các khoảng trống được đánh dấu `NOT_VERIFIED`, không tự động chuyển thành PASS.
-- [ ] CI và review cấu hình chặn rò rỉ khi thay schema, instrumentation, SDK hoặc vendor.
-- [ ] Có tiêu chí dừng release và quy trình xử lý sự cố khi phát hiện rò rỉ.
-- [ ] Bằng chứng kiểm thử không chứa raw PII/secret hoặc tạo điểm chia sẻ mới.
+- [ ] Identified all log types, traces, metrics, alerts, crash reports, audits, and connected sinks.
+- [ ] Event catalog exists with purpose, owner, allowed schema, and forbidden fields.
+- [ ] Requests/responses/headers, user objects, exceptions, and sensitive payloads are never serialized by default.
+- [ ] Authentication secrets never appear under any logging mode, including debug.
+- [ ] Identifiers inside audits are analyzed for linkability and protected by permissions/TTLs.
+- [ ] Canaries are strictly synthetic—zero real PII, children's records, or secrets.
+- [ ] Both positive assertions (needed events) and negative assertions (zero banned data) exist.
+- [ ] Unit/contract/integration/E2E tests inspect actual sources, collectors, and sinks.
+- [ ] Checked URLs/queries/headers, nested JSON, exceptions, trace baggage, metric labels, and crash attachments.
+- [ ] Checked gateways, SDKs, vendors, and alert/export/support channels.
+- [ ] Raw log and audit read/export permissions have negative tests and query auditing.
+- [ ] Logs, traces, metrics, SIEM, archives, caches, queues, and backups have appropriate retention/deletion.
+- [ ] Unverified gaps are marked `NOT_VERIFIED`, never silently flipped to PASS.
+- [ ] CI and config reviews block leaks upon schema, instrumentation, SDK, or vendor changes.
+- [ ] Release-blocking criteria and incident response workflows exist for leaks.
+- [ ] Test evidence contains no raw PII/secrets and creates no new sharing points.
 
-## 22. Ghi nhớ cốt lõi
+## 22. Core takeaways
 
-**Kiểm thử log và dữ liệu nhạy cảm là kiểm chứng toàn bộ vòng đời telemetry**, từ lúc dữ liệu được đưa vào request, phát thành sự kiện, di chuyển qua collector, đến khi xuất hiện ở dashboard, cảnh báo, đối tác và được xóa. Kiểm thử tốt phải chứng minh **điều gì cần ghi vẫn được ghi**, **điều gì không được ghi thực sự không có ở mọi sink phù hợp**, **người không có quyền không xem được**, và **dữ liệu không tồn tại quá thời hạn có căn cứ**.
+**Testing logs and sensitive data means verifying the entire telemetry lifecycle**, from data entering requests, emitting as events, flowing through collectors, to appearing in dashboards, alerts, partners, and being deleted. Good testing proves **what must be logged is logged**, **what must not be logged is genuinely absent from every relevant sink**, **unauthorized users cannot read it**, and **data does not outlive justified retention**.
 
-Nếu chỉ đặt câu hỏi “logger đã che email chưa?” thì còn thiếu. Cần hỏi đầy đủ hơn: **“Email, token, nội dung nhạy cảm hoặc mã định danh có thể xuất hiện ở điểm nào trong cả luồng vận hành, ai được xem, bản sao tồn tại bao lâu và bằng chứng nào chứng minh các chốt bảo vệ đang hoạt động?”**
+Asking solely "did the logger mask emails?" is incomplete. Ask more thoroughly: **"Where across the entire operational flow could emails, tokens, sensitive content, or identifiers appear, who can view them, how long do copies survive, and what evidence proves the safeguards are working?"**
 
-### Tài liệu định hướng tìm hiểu thêm
+### Further reading references
 
-- **OWASP Logging Cheat Sheet:** hướng dẫn nội dung log, sự kiện bảo mật, kiểm soát dữ liệu nhạy cảm và vận hành nhật ký.
-- **OWASP Application Security Verification Standard (ASVS):** các yêu cầu xác minh liên quan logging, bảo vệ dữ liệu và quyền truy cập.
-- **NIST SP 800-53 — Audit and Accountability (AU), Access Control (AC), System and Information Integrity (SI):** nguồn tham khảo về kiểm soát audit, quyền và giám sát.
-- **OpenTelemetry Documentation:** hướng dẫn cấu trúc telemetry, instrumentation, attribute, collector và exporter; khi triển khai cần kiểm tra phiên bản đang dùng.
-- **NIST Privacy Framework:** gợi ý tích hợp quản trị rủi ro quyền riêng tư với quy trình kỹ thuật và trách nhiệm tổ chức.
+- **OWASP Logging Cheat Sheet:** guidance on log contents, security events, sensitive data controls, and log operations.
+- **OWASP Application Security Verification Standard (ASVS):** verification requirements for logging, data protection, and access control.
+- **NIST SP 800-53 — Audit and Accountability (AU), Access Control (AC), System and Information Integrity (SI):** reference for audit controls, access control, and monitoring.
+- **OpenTelemetry Documentation:** guidance on telemetry structure, instrumentation, attributes, collectors, and exporters; check the version in use during implementation.
+- **NIST Privacy Framework:** guidance on integrating privacy risk governance with engineering workflows and organizational accountability.
 
-Các tài liệu kỹ thuật hỗ trợ thiết kế kiểm thử. Điều kiện về thu thập, thời hạn lưu, quyền của chủ thể, xử lý sự cố và nghĩa vụ thông báo cần được đánh giá theo **pháp luật áp dụng, mục đích và chính sách thực tế của tổ chức**.
+Technical references assist test design. Conditions for collection, retention periods, data subject rights, incident handling, and notification obligations must be evaluated under **applicable laws, purposes, and actual organizational policies**.

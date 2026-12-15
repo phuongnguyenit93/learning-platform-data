@@ -1,28 +1,28 @@
 # ABAC
 
-## 1. ABAC giải quyết yêu cầu phân quyền nào?
+## 1. Which authorization requirements does ABAC address?
 
-**ABAC — Attribute-Based Access Control** là cách kiểm soát truy cập bằng chính sách đánh giá các thuộc tính của chủ thể, tài nguyên, hành động và ngữ cảnh. Một quyết định không chỉ hỏi người dùng có vai trò gì, mà còn hỏi vai trò đó có hiệu lực đối với tài nguyên nào, trong tenant nào, vào thời điểm nào và với điều kiện gì.
+**ABAC — Attribute-Based Access Control** is an approach to access control using policies that evaluate attributes of the subject, resource, action, and context. A decision does not ask only what role a user holds, but also which resource that role applies to, in which tenant, at what time, and under what conditions.
 
-Ví dụ, câu “giảng viên được xem hồ sơ đánh giá” còn thiếu phạm vi. Một đặc tả đầy đủ hơn có thể là:
+For example, saying “instructors may view assessment records” lacks scope. A more complete specification might be:
 
-> Giảng viên đang hoạt động chỉ được đọc hồ sơ đánh giá của học phần mà họ đang được phân công trong cùng tenant. Hồ sơ hạn chế yêu cầu xác thực đủ mạnh còn mới. Hệ thống chỉ trả các trường được phép và phải từ chối nếu không xác nhận được phân công hoặc trạng thái thành viên.
+> Active instructors may read assessment records only for courses to which they are currently assigned within the same tenant. Restricted records require sufficiently fresh strong authentication. The system must return only permitted fields and deny access if assignment or membership status cannot be confirmed.
 
-Đây là một yêu cầu về **authorization**, tức quyết định chủ thể được làm gì với tài nguyên. Authentication, tức xác thực, cung cấp bằng chứng về danh tính và cách đăng nhập; đăng nhập thành công không tự tạo quyền đọc mọi tài nguyên.
+This is an **authorization** requirement—deciding what a subject may do with a resource. Authentication provides identity and login evidence; successful login does not automatically grant permission to read all resources.
 
-Trong phạm vi thiết kế yêu cầu bảo mật, ABAC cần được mô tả đủ để:
+Within security requirements design, ABAC must be described well enough to:
 
-- Liên kết điều kiện cho phép với rủi ro cần kiểm soát.
-- Xác định nguồn và thời hạn tin cậy của từng thuộc tính.
-- Chỉ ra nơi ra quyết định và nơi cưỡng chế quyết định.
-- Đặc tả trường hợp thiếu dữ liệu, lỗi phụ thuộc, thu hồi quyền và cạnh tranh cập nhật.
-- Tạo được tiêu chí nghiệm thu cho cả trường hợp được phép và bị từ chối.
+- Link allow conditions to the risks being controlled.
+- Define authoritative sources and trust windows for each attribute.
+- Identify where decisions are evaluated and where they are enforced.
+- Specify missing data, dependency failures, permission revocation, and concurrent update races.
+- Derive acceptance criteria for both allowed and denied cases.
 
-ABAC không đồng nghĩa phải sử dụng một sản phẩm hay ngôn ngữ chính sách cụ thể. Một thư viện trong ứng dụng hoặc một dịch vụ quyết định tập trung đều có thể thực hiện mô hình này; giá trị nằm ở nghĩa của chính sách và khả năng cưỡng chế nhất quán.
+ABAC does not require using a specific product or policy language. An in-app library or a centralized decision service can both implement this model; its value lies in policy semantics and consistent enforcement.
 
-## 2. Mô hình quyết định và quan hệ với các cách phân quyền khác
+## 2. Decision model and relationships with other approaches
 
-Có thể biểu diễn một yêu cầu quyết định như sau:
+A decision request can be expressed as:
 
 ~~~text
 decision = evaluate(
@@ -34,30 +34,30 @@ decision = evaluate(
 )
 ~~~
 
-| Nhóm đầu vào | Ví dụ | Câu hỏi cần trả lời |
+| Input group | Example | Question to answer |
 | --- | --- | --- |
-| Chủ thể — subject | ID, trạng thái thành viên, vai trò, tổ chức, mức xác thực | Ai đang thực hiện và có tư cách gì? |
-| Hành động — action | assessment.read, grade.update, grade.publish, grade.export | Đang xin thực hiện đúng thao tác nào? |
-| Tài nguyên — resource | ID hồ sơ, tenant, chủ sở hữu, học phần, trạng thái, mức nhạy cảm | Quyền đang áp dụng lên đối tượng nào? |
-| Ngữ cảnh — environment | Thời gian máy chủ, mức rủi ro phiên, mục đích đã phê duyệt | Điều kiện hiện tại có đáp ứng chính sách không? |
-| Chính sách | Phiên bản quy tắc, cách kết hợp, nghĩa vụ kèm theo | Điều kiện nào quyết định và cần làm gì sau khi cho phép? |
+| Subject | ID, membership status, roles, organization, authentication strength | Who is acting and what standing do they have? |
+| Action | `assessment.read`, `grade.update`, `grade.publish`, `grade.export` | Exactly which operation is being requested? |
+| Resource | Record ID, tenant, owner, course, state, sensitivity level | To which object does the permission apply? |
+| Environment / context | Server time, session risk level, approved purpose | Do current conditions satisfy policy? |
+| Policy | Rule version, combination mode, accompanying obligations | Which rules decide and what must happen after allow? |
 
-Một thuộc tính chỉ có ý nghĩa bảo mật nếu có kiểu dữ liệu, nguồn tin cậy và cách xác định hiệu lực. Trường JSON tên “role” hoặc “tenantId” do client gửi không tự trở thành thuộc tính đáng tin.
+An attribute has security meaning only if it has a defined data type, trusted source, and validity check. A JSON field named “role” or “tenantId” sent by the client does not automatically become a trusted attribute.
 
-ABAC có thể kết hợp với các mô hình khác:
+ABAC can combine with other models:
 
-| Cách biểu diễn | Trọng tâm | Cách phối hợp với ABAC |
+| Representation | Focus | How it coordinates with ABAC |
 | --- | --- | --- |
-| RBAC | Quyền theo vai trò | Vai trò có thể là một thuộc tính, kèm điều kiện tenant, học phần và trạng thái |
-| ACL | Danh sách quyền trên đối tượng | Mục cấp quyền cụ thể có thể trở thành bằng chứng cho một quy tắc |
-| Quyền sở hữu | Quan hệ giữa người dùng và tài nguyên | So sánh subject ID với owner ID đáng tin |
-| Phân quyền theo quan hệ | Đồ thị quan hệ như giảng viên của học phần | Dùng quan hệ đã được xác nhận làm dữ kiện của chính sách |
+| RBAC | Role-based permissions | Role can serve as an attribute alongside tenant, course, and state conditions |
+| ACL | Per-object permission lists | Specific grant entries can serve as evidence for a rule |
+| Ownership | Relationship between user and resource | Compare subject ID against trusted owner ID |
+| Relationship-based access | Relationship graph such as course instructor | Use confirmed relationships as policy facts |
 
-Không nên khẳng định cứ nhiều thuộc tính là an toàn hơn. Thêm một thuộc tính dễ giả mạo hoặc không rõ thời hạn có thể làm quyết định khó kiểm chứng hơn. Nếu vai trò đã diễn đạt đủ yêu cầu của một thao tác, không cần bổ sung ngữ cảnh không có mục đích.
+Never claim that more attributes automatically means safer. Adding an easily spoofed attribute or one lacking clear expiration can make decisions harder to verify. If a role already expresses an operation's requirement adequately, do not add purposeless context.
 
-## 3. Tình huống mẫu: hồ sơ đánh giá trong nền tảng học tập
+## 3. Sample scenario: assessment records in a learning platform
 
-Xét nền tảng phục vụ nhiều đơn vị đào tạo. Mỗi tenant có học viên, giảng viên và người duyệt kết quả. Một hồ sơ đánh giá có các thuộc tính:
+Consider a platform serving multiple training units. Each tenant has learners, instructors, and result approvers. An assessment record has attributes:
 
 ~~~yaml
 assessment:
@@ -71,79 +71,79 @@ assessment:
   version: 12
 ~~~
 
-Các giá trị chỉ dùng để minh họa hợp đồng dữ liệu. Mức nhạy cảm trong tình huống này gồm INTERNAL và RESTRICTED, được định nghĩa bằng enum; không suy ra thứ bậc từ phép so sánh chuỗi theo bảng chữ cái.
+Values are solely for illustrating the data contract. Sensitivity levels in this scenario are INTERNAL and RESTRICTED, defined by enum; do not infer ordering from alphabetical string comparison.
 
-Một số rủi ro cần chuyển thành yêu cầu:
+Several risks to translate into requirements:
 
-| Mã rủi ro | Tình huống | Tác động | Điều kiện bảo vệ cần thiết |
+| Risk ID | Scenario | Impact | Required protection condition |
 | --- | --- | --- | --- |
-| R-AB-01 | Sửa ID tài nguyên hoặc tenant trong request | Đọc dữ liệu đơn vị khác | Ràng buộc tenant giữa chủ thể, quyền và tài nguyên |
-| R-AB-02 | Tự khai vai trò hoặc phân công | Nhận quyền không được cấp | Thuộc tính từ nguồn có thẩm quyền |
-| R-AB-03 | Dùng thông tin thành viên cũ sau khi bị thu hồi | Tiếp tục truy cập trái phép | Thời hạn thuộc tính và độ trễ thu hồi hữu hạn |
-| R-AB-04 | Dùng endpoint danh sách, export hoặc trường lồng nhau | Lộ hàng hoặc trường ngoài quyền | Cưỡng chế trên tập kết quả và từng trường |
-| R-AB-05 | Thay trạng thái hồ sơ sau kiểm tra quyền | Ghi vào tài nguyên đã không còn đủ điều kiện | Liên kết quyết định với phiên bản và thao tác ghi |
-| R-AB-06 | Dùng quyền rộng của dịch vụ thay quyền người dùng | Dịch vụ trở thành bên thực hiện thay trái phép | Kiểm soát actor, người ủy quyền và phạm vi ủy quyền |
-| R-AB-07 | Lỗi bộ quyết định nhưng ứng dụng vẫn cho qua | Mất kiểm soát truy cập | Không cấp quyền khi không có quyết định hợp lệ |
-| R-AB-08 | Cùng người sửa và tự công bố kết quả | Bỏ qua kiểm soát nghiệp vụ | Tách nhiệm vụ tại thời điểm công bố |
+| R-AB-01 | Modifying resource or tenant ID in request | Reading another unit's data | Tenant binding across subject, permissions, and resource |
+| R-AB-02 | Self-declaring roles or assignments | Gaining ungranted permissions | Attributes from authoritative sources |
+| R-AB-03 | Using stale membership info after revocation | Continuing unauthorized access | Attribute lifetimes and bounded revocation latency |
+| R-AB-04 | Using list, export endpoints, or nested fields | Leaking rows or unauthorized fields | Enforcement on result sets and per field |
+| R-AB-05 | Changing record state after permission check | Writing to a resource no longer eligible | Bind decision to version and write operation |
+| R-AB-06 | Using broad service permissions instead of user permissions | Service becomes unauthorized proxy | Control actor, delegator, and delegation scope |
+| R-AB-07 | Decision engine fails yet app allows traffic through | Loss of access control | Never grant permission without a valid allow decision |
+| R-AB-08 | Same person edits and self-publishes results | Bypassing business controls | Separation of duties at publication time |
 
-Hệ thống chọn các quy tắc nghiệp vụ minh họa sau:
+The system chooses these illustrative business rules:
 
-| Chủ thể và hành động | Điều kiện cần | Phạm vi kết quả |
+| Subject and action | Required conditions | Result scope |
 | --- | --- | --- |
-| Học viên đọc hồ sơ | Thành viên còn hiệu lực, cùng tenant, đúng learner ID, hồ sơ PUBLISHED | Chỉ điểm và phản hồi công khai của mình |
-| Giảng viên đọc hồ sơ | Thành viên còn hiệu lực, cùng tenant, đang được phân công học phần | Các trường phục vụ chấm và rà soát theo chính sách |
-| Giảng viên sửa điểm | Đủ điều kiện phân công, hồ sơ DRAFT | Chỉ các trường được phép sửa; không đổi tenant hoặc chủ sở hữu |
-| Người duyệt công bố | Có quyền duyệt học phần, hồ sơ REVIEWED, khác lastEditorId | Chuyển trạng thái theo luồng công bố |
-| Người xuất báo cáo | Có quyền export riêng và phê duyệt phạm vi còn hiệu lực | Chỉ tenant, học phần, hàng và trường đã được duyệt |
-| Quản trị thành viên | Có quyền quản lý thành viên | Không mặc nhiên có quyền đọc nội dung đánh giá |
+| Learner reads record | Active membership, same tenant, matching learner ID, record PUBLISHED | Only own score and public feedback |
+| Instructor reads record | Active membership, same tenant, currently assigned to course | Fields for grading and review per policy |
+| Instructor edits grade | Valid assignment conditions, record DRAFT | Only editable fields; cannot change tenant or owner |
+| Approver publishes | Course approval permission, record REVIEWED, differs from `lastEditorId` | State transition per publishing flow |
+| Report exporter | Dedicated export permission and still-valid scope approval | Only approved tenant, course, rows, and fields |
+| Membership admin | Membership management permission | Does not automatically include permission to read assessment contents |
 
-Với hồ sơ RESTRICTED, thao tác đọc của cán bộ trong ví dụ yêu cầu bằng chứng xác thực mạnh có tuổi không quá 15 phút; công bố yêu cầu không quá 5 phút. Đây là ngưỡng giả định cho tình huống, không phải chuẩn mặc định cho mọi hệ thống.
+For RESTRICTED records, staff reading in this example requires strong authentication evidence no older than 15 minutes; publishing requires no older than 5 minutes. These are hypothetical thresholds for the scenario, not defaults for every system.
 
-“Xác thực mạnh” cần được ánh xạ sang các phương thức và claim mà hệ thống thực sự xác minh. Không kiểm tra một boolean “mfa=true” do client tự khai.
+“Strong authentication” must map to methods and claims the system genuinely verifies. Do not check a client-declared boolean `mfa=true`.
 
-## 4. Đặc tả thuộc tính như một hợp đồng dữ liệu bảo mật
+## 4. Specifying attributes as a security data contract
 
-### 4.1. Mỗi thuộc tính cần có chủ sở hữu
+### 4.1. Every attribute needs an owner
 
-Một danh mục thuộc tính nên nêu kiểu, nguồn, ai được thay đổi, phạm vi và thời hạn. Ví dụ:
+An attribute catalog should state type, source, who may modify it, scope, and expiration. Example:
 
-| Thuộc tính | Nguồn có thẩm quyền | Kiểu và ý nghĩa | Quy tắc tin cậy |
+| Attribute | Authoritative source | Type and meaning | Trust rules |
 | --- | --- | --- | --- |
-| subject.id | Hệ thống định danh đã xác minh | ID ổn định của chủ thể | Không thay bằng ID tùy ý trong request |
-| subject.membership | Sổ thành viên của tenant | Tenant, trạng thái, phiên bản | Quyền tenant được kiểm tra trên bản ghi còn hiệu lực |
-| subject.courseAssignments | Sổ phân công học phần | Tập quan hệ có thời gian hiệu lực | Không suy ra chỉ từ tên vai trò “giảng viên” |
-| authentication.strength | Kết quả xác thực được xác minh | Mức/phương thức có định nghĩa | Kiểm tra nguồn, đối tượng nhận và ngữ nghĩa claim |
-| authentication.authenticatedAt | Sự kiện xác thực phù hợp | Thời điểm UTC | Không thay bằng thời điểm refresh token hoặc thời điểm mở trang |
-| resource.tenantId | Kho dữ liệu sở hữu hồ sơ | ID tenant | Không lấy tenant của tài nguyên từ body để quyết định |
-| resource.state, version | Bản ghi nghiệp vụ | Enum và số phiên bản | Dùng trong cả kiểm tra quyền và điều kiện ghi |
-| delegation.scope | Kho phê duyệt hoặc bằng chứng ủy quyền hợp lệ | Người ủy quyền, actor, hành động, tài nguyên, hạn dùng | Phải gắn với đúng mục đích và bên nhận |
-| environment.now | Đồng hồ máy chủ được kiểm soát | Thời gian UTC | Không dùng giờ do client cung cấp để kéo dài quyền |
+| `subject.id` | Verified identity system | Stable ID of the subject | Never replace with arbitrary ID in request |
+| `subject.membership` | Tenant membership ledger | Tenant, status, version | Tenant permissions checked against active record |
+| `subject.courseAssignments` | Course assignment ledger | Time-bounded relationship set | Do not infer merely from role name “instructor” |
+| `authentication.strength` | Verified authentication result | Defined level/method | Check issuer, audience, and claim semantics |
+| `authentication.authenticatedAt` | Relevant auth event | UTC timestamp | Do not substitute token refresh time or page open time |
+| `resource.tenantId` | Resource-owning data store | Tenant ID | Do not take resource tenant from body to decide |
+| `resource.state`, `version` | Business record | Enum and version number | Used in both permission checks and write conditions |
+| `delegation.scope` | Approval store or valid delegation evidence | Delegator, actor, action, resource, expiry | Must bind to exact purpose and recipient |
+| `environment.now` | Controlled server clock | UTC time | Never use client-provided time to extend permissions |
 
-Nếu thuộc tính đi qua token hoặc thông điệp ký số, chữ ký chỉ là một phần của việc xác minh. Cần kiểm tra bên phát hành, bên nhận, thời hạn, phạm vi và ánh xạ claim. Một token hợp lệ về mật mã vẫn có thể chứa quyền đã cũ hoặc không dành cho dịch vụ hiện tại.
+If attributes pass through tokens or signed messages, signatures are only part of verification. Check issuer, audience, expiration, scope, and claim mapping. A cryptographically valid token can still contain stale permissions or be intended for another service.
 
-Định danh tài nguyên trong request có thể được dùng để tìm đối tượng. Các thuộc tính để ra quyết định phải lấy từ đối tượng thật hoặc bằng chứng đáng tin gắn đúng đối tượng đó. Không cho phép client ghi đè chúng bằng cùng tên trường.
+Resource identifiers in the request can be used to locate the object. Decision-making attributes must come from the real object or trusted evidence bound to that object. Never let clients overwrite them using the same field names.
 
-### 4.2. Thuộc tính thiếu, sai kiểu và chưa biết
+### 4.2. Missing, mistyped, and unknown attributes
 
-Chính sách cần phân biệt:
+Policies must distinguish:
 
-- Thuộc tính tồn tại và có giá trị không đáp ứng điều kiện.
-- Thuộc tính không có.
-- Nguồn thuộc tính không truy cập được.
-- Dữ liệu sai kiểu, enum không biết hoặc thời điểm không hợp lệ.
-- Dữ liệu có mặt nhưng quá cũ so với hành động yêu cầu.
+- Attribute exists and its value fails the condition.
+- Attribute is absent.
+- Attribute source is unreachable.
+- Wrong data type, unknown enum, or invalid timestamp.
+- Data is present yet too stale for the requested action.
 
-Ví dụ, classification thiếu không được mặc định thành INTERNAL. Một timestamp parse lỗi không được biến thành “vừa xác thực xong”. Danh sách phân công không tải được không được hiểu là mọi học phần đều hợp lệ.
+For example, a missing `classification` must not default to INTERNAL. A failed timestamp parse must not turn into “just authenticated.” An unloadable assignment list must not be interpreted as every course being permitted.
 
-Nếu thuộc tính là điều kiện bắt buộc của quyền đang xét, không có giá trị đáng tin thì không được cấp quyền. Có thể biểu diễn kết quả là không xác định hoặc từ chối theo hợp đồng; điều quan trọng là điểm thực thi không diễn giải lỗi thành cho phép.
+If an attribute is a mandatory condition of the evaluated permission, lacking a trusted value must deny permission. Outcome may be represented as indeterminate or deny per contract; what matters is the enforcement point never interprets errors as allow.
 
-Với thời gian, cần quy định biên. Trong ví dụ, bằng chứng còn mới khi tuổi không âm và không lớn hơn ngưỡng đã chọn. Timestamp tương lai ngoài sai lệch đồng hồ được cho phép phải bị xử lý như dữ liệu không hợp lệ, không làm tuổi xác thực âm rồi được chấp nhận.
+For timestamps, specify boundary rules. In the example, evidence is fresh when age is non-negative and not greater than the chosen threshold. Future timestamps outside allowed clock skew must be treated as invalid data, never producing negative authentication age that gets accepted.
 
-## 5. Viết chính sách có ngữ nghĩa rõ ràng
+## 5. Writing policies with unambiguous semantics
 
-### 5.1. Không suy ra quyền từ một thuộc tính riêng lẻ
+### 5.1. Never infer permission from a single attribute
 
-Ví dụ một quy tắc đọc dành cho giảng viên, viết dưới dạng mã giả:
+Example read rule for instructors, written in pseudocode:
 
 ~~~text
 permit assessment.read when:
@@ -163,9 +163,9 @@ permit assessment.read when:
     )
 ~~~
 
-Đây chỉ là một quy tắc cho phép, không phải toàn bộ chính sách. Các thuộc tính active, role, membership và phân công phải tuân theo danh mục nguồn ở trên. Cấu trúc if/and/or cần được kiểm thử để tránh một nhánh làm mất điều kiện tenant hoặc trạng thái.
+This is only one allow rule, not the entire policy. Attributes `active`, `role`, `membership`, and assignments must obey the source catalog above. `if`/`and`/`or` structures must be tested so one branch never drops tenant or state conditions.
 
-Đối với công bố, bổ sung điều kiện:
+For publishing, add conditions:
 
 ~~~text
 permit grade.publish when:
@@ -177,33 +177,33 @@ permit grade.publish when:
     and 0 <= authentication.ageSeconds <= 300
 ~~~
 
-So sánh với lastEditorId phải sử dụng người thực sự sửa gần nhất theo dữ liệu nghiệp vụ. Khi có dịch vụ sửa thay người dùng, lưu cả actor và người chịu trách nhiệm nghiệp vụ để không vô tình vượt yêu cầu tách nhiệm vụ.
+Comparing against `lastEditorId` must use the person who genuinely edited most recently per business data. When a service edits on a user's behalf, store both actor and accountable business user so separation of duties is not accidentally bypassed.
 
-### 5.2. Quy định cách kết hợp nhiều quy tắc
+### 5.2. Specifying how multiple rules combine
 
-Một bộ chính sách có thể tạo các kết quả:
+A policy engine can produce outcomes:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Permit | Có quy tắc cho phép với đủ dữ kiện |
-| Deny | Có quy tắc cấm áp dụng |
-| NotApplicable | Quy tắc không áp dụng cho yêu cầu này |
-| Indeterminate | Không quyết định được do lỗi, thiếu dữ kiện hoặc biểu thức không hợp lệ |
+| Permit | Matching allow rule with sufficient facts |
+| Deny | Applicable forbid rule |
+| NotApplicable | Rule does not apply to this request |
+| Indeterminate | Cannot decide due to error, missing facts, or invalid expression |
 
-Hệ thống mẫu chọn cách kết hợp cho tập chính sách áp dụng:
+The sample system selects this combination behavior for applicable policy sets:
 
-1. Có Deny thì kết quả cuối là Deny.
-2. Nếu không có Deny nhưng có Indeterminate thì không cho phép; trả kết quả Indeterminate cho điểm thực thi.
-3. Nếu không có hai kết quả trên và có ít nhất một Permit thì kết quả là Permit.
-4. Chỉ có NotApplicable hoặc không có quy tắc cho phép thì kết quả cuối là Deny.
+1. If any Deny exists, final outcome is Deny.
+2. If no Deny exists but Indeterminate exists, do not allow; return Indeterminate to the enforcement point.
+3. If neither of the above exists and at least one Permit exists, outcome is Permit.
+4. Only NotApplicable or no allow rule leads to final outcome Deny.
 
-Nếu không xác định được bộ chính sách nào cần áp dụng, kết quả cũng không được là Permit. Quy tắc mặc định từ chối giúp một action mới không tự mở quyền vì chưa được cấu hình.
+If it cannot be determined which policy set applies, the outcome must also not be Permit. Deny-by-default prevents an unconfigured new action from automatically opening permissions.
 
-Các cách kết hợp khác có thể hợp lệ ở thiết kế khác. Tuy nhiên, phải mô tả rõ ưu tiên, phạm vi áp dụng và xử lý lỗi; không để mỗi thư viện hoặc mỗi nhóm tự chọn. Không nên dùng thứ tự file ngẫu nhiên như một cơ chế ưu tiên ngầm.
+Other combination modes may be valid in other designs. However, precedence, scope, and error handling must be explicitly described rather than left for each library or team to choose. Never use arbitrary file ordering as an implicit precedence mechanism.
 
-### 5.3. Permit có thể kèm nghĩa vụ bắt buộc
+### 5.3. Permit may carry mandatory obligations
 
-Một quyết định có thể yêu cầu:
+A decision may require:
 
 ~~~yaml
 decision:
@@ -218,126 +218,126 @@ decision:
       event: ASSESSMENT_READ
 ~~~
 
-Điểm thực thi phải hiểu và hoàn thành các nghĩa vụ bắt buộc trước khi phát hành dữ liệu hoặc hoàn tất hành động tương ứng. Nếu không hỗ trợ FIELD_PROJECTION thì không được trả toàn bộ đối tượng để “tạm cho chạy”.
+The enforcement point must understand and fulfill mandatory obligations before releasing data or completing the corresponding action. If it does not support FIELD_PROJECTION, it must not return the full object as a “temporary workaround.”
 
-Việc nhận Permit không kết thúc trách nhiệm bảo mật. Dữ liệu đầu ra, nghĩa vụ audit và điều kiện cập nhật vẫn phải tuân theo hợp đồng quyết định.
+Receiving Permit does not end security responsibilities. Output data, audit obligations, and update conditions must still obey the decision contract.
 
-## 6. Xác định nơi ra quyết định và nơi thực thi
+## 6. Identifying decision point and enforcement point
 
-Bốn vai trò kiến trúc thường dùng khi mô tả ABAC:
+Four architectural roles are commonly used when describing ABAC:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| PAP — Policy Administration Point | Soạn, phê duyệt, phiên bản hóa và phát hành chính sách |
-| PIP — Policy Information Point | Cung cấp thuộc tính hoặc thông tin cần đánh giá |
-| PDP — Policy Decision Point | Đánh giá chính sách trên bộ dữ kiện |
-| PEP — Policy Enforcement Point | Chặn hoặc cho thao tác tiếp tục và thực hiện nghĩa vụ |
+| PAP — Policy Administration Point | Author, approve, version, and publish policies |
+| PIP — Policy Information Point | Supply attributes or info needed for evaluation |
+| PDP — Policy Decision Point | Evaluate policies over the fact set |
+| PEP — Policy Enforcement Point | Block or allow operations and carry out obligations |
 
-Các vai trò không bắt buộc là bốn dịch vụ riêng. Dù triển khai cùng tiến trình hay qua mạng, yêu cầu vẫn phải chỉ ra ai sở hữu từng trách nhiệm.
+These roles do not have to be four separate services. Whether deployed in-process or over the network, requirements must specify who owns each responsibility.
 
 ~~~mermaid
 flowchart LR
-    C["Client"] --> S["API / nghiệp vụ với PEP"]
-    S -->|"Chủ thể, action, resource reference"| D["PDP"]
-    D --> I["PIP: thành viên, phân công, ngữ cảnh"]
-    D --> P["Chính sách đã phát hành từ PAP"]
-    S --> R["Kho tài nguyên có tenant và version"]
-    D -->|"Quyết định và nghĩa vụ"| S
-    S --> O["Kết quả được lọc / thao tác có điều kiện"]
-    S --> A["Audit đã giảm thiểu dữ liệu"]
+    C["Client"] --> S["API / business logic with PEP"]
+    S -->|"Subject, action, resource reference"| D["PDP"]
+    D --> I["PIP: membership, assignment, context"]
+    D --> P["Published policy from PAP"]
+    S --> R["Resource store with tenant and version"]
+    D -->|"Decision and obligations"| S
+    S --> O["Filtered result / conditional action"]
+    S --> A["Data-minimized audit"]
 ~~~
 
-PEP phải có mặt ở nơi thực sự trả dữ liệu hoặc tạo tác động, bao gồm API, xử lý thông điệp và tác vụ nền. Ẩn nút trong giao diện chỉ cải thiện trải nghiệm; người dùng vẫn có thể gọi API trực tiếp.
+PEP must sit wherever data is actually returned or side effects occur, including APIs, message handlers, and background tasks. Hiding UI buttons only improves UX; users can still call APIs directly.
 
-Trong một kiến trúc dịch vụ, cần nêu có tin cậy quyết định từ bên gọi hay đánh giá lại. Nếu truyền một bằng chứng quyết định, nó phải gắn đúng chủ thể, actor, action, tài nguyên, phiên bản, thời hạn và bên nhận. Không chấp nhận một header “authorized=true” do client hoặc một dịch vụ không được ủy quyền tự gửi.
+In a service architecture, state whether decisions from callers are trusted or re-evaluated. If passing decision evidence, bind it to exact subject, actor, action, resource, version, expiration, and recipient. Never accept an `authorized=true` header sent by the client or an unauthorized service.
 
-PEP phải giới hạn thời gian đợi PDP. Trong tình huống mẫu, hết thời gian hoặc không có kết quả hợp lệ thì dừng thao tác và trả lỗi dịch vụ phù hợp; không chuyển sang chế độ cho phép mặc định. Việc chọn timeout cụ thể phải gắn với mục tiêu hiệu năng và tính sẵn sàng của sản phẩm.
+PEP must bound how long it waits for PDP. In the sample scenario, timeout or invalid outcome halts the operation and returns an appropriate service error; never fail over to default allow. Specific timeout choices must align with product performance and availability goals.
 
-## 7. Cưỡng chế trên hàng, trường và thao tác tổng hợp
+## 7. Enforcing on rows, fields, and aggregate operations
 
-### 7.1. Quyền đọc một hồ sơ khác quyền đọc một danh sách
+### 7.1. Permission to read one record differs from reading a list
 
-Một endpoint danh sách có thể trả dữ liệu của nhiều chủ thể. Yêu cầu “kiểm tra quyền với ID đầu tiên” không bao phủ các hàng còn lại.
+A list endpoint can return data belonging to many subjects. Requiring “check permissions on the first ID” does not cover remaining rows.
 
-Trong tình huống mẫu, danh sách của học viên phải giới hạn theo tenant, learner ID và trạng thái PUBLISHED, sau đó chỉ chiếu các trường cho phép. Phân trang, tổng số bản ghi, biểu đồ và kết quả tìm kiếm cũng phải tính trên phạm vi được phép. Không để count hoặc facet làm lộ hồ sơ mà các hàng đã bị ẩn.
+In the sample scenario, learner lists must restrict by tenant, learner ID, and PUBLISHED status, then project only permitted fields. Pagination, record totals, charts, and search results must also be calculated over the permitted scope. Never let counts or facets expose records whose rows were hidden.
 
-Có thể đưa điều kiện lọc vào truy vấn hoặc đánh giá từng đối tượng trong một tập hữu hạn. Cần chứng minh rằng tập hàng được trả không rộng hơn chính sách. Nếu một bộ dịch chính sách không hỗ trợ biểu thức nào đó, phải từ chối hoặc dùng đường xử lý đã được chứng minh tương đương; không tự bỏ điều kiện khó dịch.
+Filter conditions can be pushed into queries or evaluated per object in a finite set. Prove that the returned row set is never broader than policy. If a policy translator does not support an expression, deny or use a proven-equivalent path; never silently drop hard-to-translate conditions.
 
-Đọc dữ liệu rộng rồi lọc sau có thể vẫn làm lộ qua cache, debug hoặc telemetry. Thiết kế cần giảm dữ liệu đi qua ranh giới không cần thiết và kiểm soát đường xử lý nội bộ.
+Reading broad data and filtering later can still leak via caches, debug logs, or telemetry. Designs should minimize data crossing unnecessary boundaries and control internal pipelines.
 
-### 7.2. Đọc và ghi từng trường là các quyền khác nhau
+### 7.2. Per-field read and write are distinct permissions
 
-Quyền đọc hồ sơ không tự bao gồm quyền đọc internalReview hoặc dữ liệu liên hệ của học viên. Quyền sửa điểm không bao gồm sửa tenantId, learnerId, courseId hay trạng thái công bố.
+Record read permission does not imply reading `internalReview` or learner contact details. Score editing permission does not include editing `tenantId`, `learnerId`, `courseId`, or publication status.
 
-Danh sách trường được phép ghi phải được cưỡng chế ở máy chủ. Nếu client gửi thêm trường nhạy cảm, hệ thống phải từ chối hoặc xử lý theo hợp đồng API đã công bố; không bind toàn bộ body vào đối tượng lưu trữ rồi hy vọng chính sách cấp đối tượng đã đủ.
+Writable field lists must be enforced server-side. If clients send extra sensitive fields, reject or handle per published API contract; never bind the whole body onto storage entities hoping object-level policy suffices.
 
-Các trường lồng nhau, resolver GraphQL và tài nguyên liên kết cần cùng sự chú ý. Quyền với hồ sơ không mặc nhiên là quyền với mọi đối tượng được tham chiếu từ hồ sơ đó.
+Nested fields, GraphQL resolvers, and linked resources need equal care. Permission on a record does not automatically grant permission on every object referenced from it.
 
-### 7.3. Export và xử lý hàng loạt cần hợp đồng riêng
+### 7.3. Exports and batch operations need separate contracts
 
-Trong ví dụ, grade.export là action riêng, có phê duyệt phạm vi và mục đích từ nguồn tin cậy. Tham số purpose do client gửi chỉ là thông tin xin phép; nó không chứng minh phê duyệt.
+In the example, `grade.export` is a distinct action with scope and purpose approvals from trusted sources. A client-sent `purpose` parameter is merely a request hint; it does not prove approval.
 
-Yêu cầu export cần xác định:
+Export requirements must specify:
 
-- Tenant, học phần, hàng và trường thuộc phạm vi được duyệt.
-- Cách xử lý khi một phần dữ liệu không được phép.
-- Thời điểm đánh giá quyền khi tạo job, khi job chạy và khi tải kết quả.
-- Thời hạn giữ file và cơ chế ngăn người khác tải bằng cách chia sẻ ID.
-- Hành vi khi quyền bị thu hồi trước khi job kết thúc.
+- Approved tenant, courses, rows, and fields in scope.
+- Handling when part of the data is unauthorized.
+- Evaluation timing at job creation, job execution, and result download.
+- File retention period and mechanisms preventing others from downloading by sharing IDs.
+- Behavior when permissions are revoked before the job finishes.
 
-Tình huống mẫu chọn từ chối toàn bộ một lệnh ghi hàng loạt nếu có phần tử không được phép; không ghi một phần ngoài ý muốn. Export chỉ tạo dữ liệu theo phạm vi được phép và phải kiểm tra quyền tải ở thời điểm tải.
+The sample scenario chooses to reject an entire bulk write command if any element is unauthorized; no partial unintended writes. Exports generate data only within permitted scope and must check download permissions at download time.
 
-Một liên kết ký sẵn có thể tiếp tục cấp khả năng tải đến khi hết hạn. Nếu nó không hỗ trợ kiểm tra lại và thu hồi trong giới hạn đã cam kết, cần chọn cơ chế tải khác hoặc điều chỉnh yêu cầu một cách minh bạch. Không tuyên bố đã thu hồi quyền trong khi file vẫn công khai hoặc liên kết còn dùng được.
+A presigned link can continue granting download capability until expiration. If it does not support re-checking and revocation within committed bounds, pick another download mechanism or transparently adjust requirements. Never claim permissions are revoked while the file stays public or links remain usable.
 
-## 8. Cache, độ mới và thu hồi quyền
+## 8. Caching, freshness, and permission revocation
 
-### 8.1. Phân biệt cache thuộc tính với cache quyết định
+### 8.1. Distinguishing attribute cache from decision cache
 
-Cache thuộc tính lưu dữ kiện như thành viên hoặc phân công. Cache quyết định lưu kết quả cho một tổ hợp chủ thể, action, tài nguyên và ngữ cảnh. Hai loại có thể có thời hạn khác nhau, nhưng tổng hành vi phải đáp ứng yêu cầu thu hồi.
+Attribute caches store facts like membership or assignments. Decision caches store outcomes for a combination of subject, action, resource, and context. The two can have different lifetimes, yet combined behavior must meet revocation requirements.
 
-Hệ thống mẫu đặt mục tiêu: sau khi việc thu hồi thành viên hoặc phân công được commit tại nguồn có thẩm quyền, không cho phép quyết định mới dựa vào quyền đó sau tối đa 60 giây. Mốc 60 giây là yêu cầu minh họa, cần được chứng minh từ kiến trúc; chỉ đặt TTL bằng 60 giây ở một lớp chưa đủ.
+The sample system sets the target: after membership or assignment revocation commits at the authoritative source, no new decisions relying on that permission are allowed after at most 60 seconds. The 60-second mark is an illustrative requirement that must be proven architecturally; setting a 60s TTL on one layer alone is insufficient.
 
-Nếu cache nhiều tầng tự làm mới tuổi khi sao chép dữ liệu cũ, tuổi thực có thể vượt giới hạn. Dữ kiện phải giữ thời điểm quan sát, thời điểm hiệu lực hoặc version của nguồn; sao chép từ cache không được biến dữ liệu cũ thành mới.
+If multi-tier caches reset age when copying stale data, effective age can exceed limits. Facts must retain observation time, effective time, or source version; copying from cache must never turn stale data into fresh data.
 
-### 8.2. Khóa và thời hạn cache phải bao phủ mọi phụ thuộc
+### 8.2. Cache keys and lifetimes must cover all dependencies
 
-Một cache chỉ dùng subject ID và resource ID có thể trả nhầm quyền giữa action đọc và export, giữa hai tenant, hoặc giữa các actor ủy quyền khác nhau.
+A cache keyed only by subject ID and resource ID can return wrong permissions across read vs. export actions, across tenants, or across different delegated actors.
 
-Khóa hoặc điều kiện kiểm tra cache cần bao phủ các dữ kiện ảnh hưởng quyết định, chẳng hạn:
+Cache keys or validation checks must cover decision-affecting facts, such as:
 
-- Chủ thể, realm và tenant được xét.
-- Actor và phạm vi ủy quyền nếu có.
-- Action cụ thể, tài nguyên và phiên bản liên quan.
-- Phiên bản chính sách và phiên bản thuộc tính bảo mật.
-- Mức xác thực, thời điểm xác thực và ngữ cảnh có hiệu lực.
+- Subject, realm, and tenant under evaluation.
+- Actor and delegation scope if present.
+- Specific action, resource, and relevant version.
+- Policy version and security attribute versions.
+- Authentication level, auth timestamp, and active context.
 
-Nếu không thể biểu diễn một phụ thuộc thay đổi an toàn trong cache, có thể không cache quyết định đó. Không chọn khóa ngắn hơn chỉ để tăng tỷ lệ cache hit.
+If a dynamic dependency cannot be represented safely in cache, do not cache that decision. Never choose shorter keys merely to raise cache hit rates.
 
-Thời điểm hết hiệu lực của kết quả không được muộn hơn ràng buộc sớm nhất:
+Result expiration must be no later than the earliest constraint:
 
 ~~~text
 decision.validUntil <= min(
-    thời hạn thuộc tính dùng để quyết định,
-    thời hạn bằng chứng ủy quyền,
-    thời điểm hết độ mới của xác thực,
-    biên thời gian của điều kiện môi trường,
-    thời hạn cache theo chính sách
+    lifetime of attributes used in decision,
+    delegation evidence expiry,
+    authentication freshness expiry,
+    environment condition time bounds,
+    policy-defined cache lifetime
 )
 ~~~
 
-Ví dụ, bằng chứng xác thực đã gần hết ngưỡng 5 phút không được tạo một quyết định công bố còn sống thêm 5 phút tính từ lúc đánh giá. Phải giữ mốc thời gian gốc.
+For example, auth evidence nearing its 5-minute threshold must not yield a publish decision living another 5 minutes from evaluation time. Retain the original timestamp.
 
-### 8.3. Thu hồi có phạm vi thực tế
+### 8.3. Revocation with realistic scope
 
-Thu hồi quyền có thể ngăn lần đọc mới nhưng không thu lại được nội dung đã tải về. Với stream, job và file export, cần định nghĩa điểm kiểm tra tiếp theo, cách hủy và phần dữ liệu có thể đã được phát hành.
+Revoking permissions can prevent new reads, yet cannot retrieve content already downloaded. For streams, jobs, and export files, define subsequent check points, cancellation methods, and potentially already-released data portions.
 
-Không dùng thông báo vô hiệu hóa cache như bảo đảm duy nhất nếu thông báo có thể thất lạc. Cần có giới hạn độ cũ hoặc cơ chế đồng bộ đủ để giữ cam kết. Khi không xác nhận được trạng thái đáng tin cho hành động nhạy cảm, dừng cấp quyền theo hợp đồng lỗi đã chọn.
+Do not rely on cache invalidation notifications as the sole guarantee if notifications can be dropped. Staleness bounds or sufficient sync mechanisms are needed to uphold commitments. When trusted state cannot be confirmed for sensitive actions, stop granting access per chosen failure contract.
 
-## 9. Ngăn sai lệch giữa kiểm tra quyền và thực hiện thao tác
+## 9. Preventing gaps between check and operation execution
 
-**TOCTOU — time of check to time of use** là khoảng cách giữa lúc kiểm tra điều kiện và lúc sử dụng kết quả. Ví dụ, giảng viên được phép sửa một hồ sơ DRAFT ở version 12; trước khi ghi, người khác chuyển hồ sơ sang PUBLISHED ở version 13.
+**TOCTOU — time of check to time of use** is the gap between checking conditions and using the result. For example, an instructor is permitted to edit a DRAFT record at version 12; before writing, someone transitions the record to PUBLISHED at version 13.
 
-Nếu ứng dụng vẫn cập nhật theo ID mà không kiểm tra phiên bản, quyền vừa đánh giá không còn gắn với trạng thái được dùng. Một cách biểu diễn điều kiện ghi:
+If the app updates solely by ID without checking version, the evaluated permission no longer binds to the state being used. One way to express the write condition:
 
 ~~~sql
 UPDATE assessment
@@ -350,47 +350,47 @@ WHERE id = :resourceId
   AND version = :authorizedVersion;
 ~~~
 
-Đây là ví dụ điều kiện dữ liệu, không thay thế PDP hoặc toàn bộ giao dịch nghiệp vụ. Nếu không cập nhật được hàng nào, không được tự thử lại bằng cách bỏ tenant, state hay version; cần đọc và đánh giá lại hoặc trả xung đột theo hợp đồng.
+This is an example data condition, not a replacement for the PDP or full business transaction. If zero rows update, never retry by dropping tenant, state, or version; re-read and re-evaluate or return a conflict per contract.
 
-Những điều kiện liên quan đến cùng kho dữ liệu có thể được bảo đảm bằng giao dịch, khóa hoặc kiểm tra phiên bản phù hợp. Với thuộc tính nằm ở dịch vụ khác, cần xác định mô hình nhất quán và độ trễ được chấp nhận; không giả định một giao dịch cục bộ đã đóng mọi khoảng cạnh tranh.
+Conditions tied to the same data store can be guaranteed via transactions, locks, or suitable version checks. For attributes held in other services, define consistency models and acceptable latency; do not assume one local transaction closes every race window.
 
-Trong ví dụ, độ trễ thu hồi quyền bên ngoài vẫn chịu giới hạn 60 giây đã công bố. Nếu một hành động cần thu hồi có hiệu lực tức thời tại commit, phải thiết kế cơ chế phối hợp tương ứng và có bằng chứng; không chỉ đổi câu mô tả thành “kiểm tra lại”.
+In the example, external permission revocation latency still respects the published 60-second limit. If an action demands immediate revocation at commit, design matching coordination with evidence rather than merely changing wording to “re-check.”
 
-Đối với công bố kết quả, quy tắc khác lastEditorId và state REVIEWED phải được kiểm tra trên trạng thái được commit. Đổi người chịu trách nhiệm trong request hoặc dùng tài khoản dịch vụ không được vô hiệu hóa tách nhiệm vụ.
+For publishing results, rules differing from `lastEditorId` and `state == REVIEWED` must be verified against committed state. Swapping accountable persons in requests or using service accounts must not defeat separation of duties.
 
-## 10. Ủy quyền và phân biệt người dùng với dịch vụ
+## 10. Delegation and distinguishing users from services
 
-Khi một dịch vụ xử lý thay người dùng, có thể có ít nhất hai danh tính:
+When a service acts on behalf of a user, at least two identities may exist:
 
-| Danh tính | Ý nghĩa |
+| Identity | Meaning |
 | --- | --- |
-| Subject nghiệp vụ | Người mà quyền truy cập đang được đánh giá |
-| Actor thực thi | Dịch vụ hoặc người đang thực hiện yêu cầu |
-| Người ủy quyền, nếu khác subject | Bên đã cấp một phạm vi thực hiện thay |
+| Business subject | Person whose access rights are being evaluated |
+| Executing actor | Service or person executing the request |
+| Delegator, if distinct from subject | Party that granted an act-on-behalf scope |
 
-Cần mô tả rõ trường hợp nào hệ thống dùng quyền của dịch vụ, trường hợp nào dùng phạm vi ủy quyền và trường hợp nào cần điều kiện của cả hai. Trong ví dụ export thay học viên, quyền kỹ thuật đọc kho dữ liệu của worker không tự trở thành quyền xuất mọi hồ sơ.
+Clarify when the system uses service permissions, when it uses delegation scope, and when both conditions are required. In exporting on behalf of a learner, the worker's technical permission to read the data store does not automatically allow exporting all records.
 
-Một hợp đồng an toàn cho tác vụ thực hiện thay có thể yêu cầu actor được phép làm loại tác vụ đó, bằng chứng ủy quyền còn hiệu lực, action và tài nguyên nằm trong phạm vi được cấp, đồng thời các điều kiện nghiệp vụ áp dụng vẫn đạt. Việc ủy quyền không được mở rộng phạm vi chỉ vì worker có tài khoản cơ sở dữ liệu rộng.
+A safe contract for on-behalf-of tasks can require the actor to be permitted for that task type, valid delegation evidence, action and resource within granted scope, and applicable business conditions still satisfied. Delegation must not expand scope simply because the worker holds a broad database account.
 
-Job nền cần lưu tham chiếu subject, actor, tenant, scope và nguồn phê duyệt; không lưu mật khẩu hay token dài hạn của người dùng để “giữ quyền”. Khi chạy trễ, đánh giá lại theo chính sách dành cho thời điểm thực thi.
+Background jobs should store references to subject, actor, tenant, scope, and approval source; do not store user passwords or long-lived tokens to “retain permissions.” When running delayed, re-evaluate under policies for runtime.
 
-Nếu có truy cập khẩn cấp, cần một chính sách ngoại lệ riêng: người được quyền kích hoạt, lý do có thể kiểm chứng, thời hạn, phạm vi, audit và rà soát sau đó. Không thêm một điều kiện “admin=true thì bỏ mọi kiểm tra” làm đường vòng không quản lý.
+If emergency access exists, create a dedicated exception policy: authorized activators, verifiable justification, duration, scope, auditing, and post-event review. Never add an unmanaged “if `admin=true` skip all checks” bypass.
 
-## 11. Quản trị chính sách, audit và hành vi lỗi
+## 11. Policy governance, audit, and failure behavior
 
-### 11.1. Chính sách là thành phần có vòng đời
+### 11.1. Policies are lifecycle components
 
-Người sửa policy có thể làm thay đổi quyền của nhiều người dùng. Do đó cần quyền riêng cho quản trị chính sách, lịch sử thay đổi, phê duyệt tương ứng mức rủi ro và khả năng quay lại phiên bản trước.
+Anyone editing policies can alter permissions for many users. Require dedicated policy admin permissions, change history, risk-proportional approvals, and rollback capability.
 
-Bản chính sách cần có ID, version, phạm vi action/resource, phiên bản lược đồ thuộc tính và thời điểm có hiệu lực. Một yêu cầu không được vô tình đánh giá nửa bộ quy tắc cũ và nửa bộ mới vì đang cập nhật.
+Policies need ID, version, action/resource scope, attribute schema version, and effective timestamp. Requests must never accidentally evaluate half old rules and half new rules mid-update.
 
-Trước phát hành, cần kiểm tra cú pháp, kiểu thuộc tính và các vector cho phép/từ chối quan trọng. Có thể đánh giá song song một bản ứng viên để so sánh kết quả; bản ứng viên không được cấp quyền thật chỉ vì đang ở chế độ thử.
+Before release, verify syntax, attribute types, and key allow/deny vectors. Shadow evaluation of candidate policies can compare outcomes; candidate policies must not grant real permissions while in test mode.
 
-Khi rollback, phải xét cả cache và schema thuộc tính. Khôi phục file policy nhưng giữ cache Permit của phiên bản vừa thu hồi không tạo ra trạng thái nhất quán.
+On rollback, address both caches and attribute schemas. Reverting policy files while keeping Permit caches from the rolled-back version does not produce consistent state.
 
-### 11.2. Audit đủ giải thích nhưng không làm lộ dữ liệu
+### 11.2. Auditing sufficient to explain without exposing data
 
-Một sự kiện quyết định có thể bao gồm:
+A decision event can include:
 
 ~~~json
 {
@@ -408,102 +408,102 @@ Một sự kiện quyết định có thể bao gồm:
 }
 ~~~
 
-Ví dụ chỉ chứa dữ liệu giả. Mã lý do nội bộ giúp điều tra, nhưng không nhất thiết được trả nguyên vẹn cho client. Không ghi toàn bộ hồ sơ, điểm, nhận xét, token hoặc toàn bộ tập thuộc tính vào log chỉ để giải thích một quyết định.
+Examples use dummy data. Internal reason codes help investigation, yet need not be returned verbatim to clients. Never log full records, scores, feedback, tokens, or entire attribute sets just to explain one decision.
 
-Phải xác định dữ liệu nào cần giữ để tái hiện quyết định: version policy, version dữ kiện hoặc tham chiếu đến snapshot được bảo vệ. Chỉ giữ version policy mà không biết thuộc tính lúc đó có thể không đủ giải thích.
+Specify which data to keep to reproduce decisions: policy version, fact versions, or references to protected snapshots. Keeping only policy version without knowing attribute values then may not explain enough.
 
-Nếu audit là nghĩa vụ bắt buộc, yêu cầu phải nói khi nào được coi là đã hoàn thành. Tình huống mẫu đòi hỏi sự kiện được ghi bền vững hoặc đưa vào outbox bền vững được chấp nhận trước khi phát hành dữ liệu nhạy cảm hay commit tác động liên quan. Nếu không thực hiện được nghĩa vụ, không tiếp tục trả dữ liệu. Không yêu cầu phải đợi hệ thống phân tích tập trung xử lý xong sự kiện nếu hợp đồng đã cho phép outbox.
+If auditing is a mandatory obligation, specify when it counts as complete. The sample scenario requires events to be written durably or placed into an accepted durable outbox before releasing sensitive data or committing related side effects. If the obligation cannot be fulfilled, stop returning data. Do not require waiting for centralized analytics ingestion if the contract permits an outbox.
 
-### 11.3. Phân loại lỗi mà vẫn giữ mặc định không cấp quyền
+### 11.3. Categorizing errors while preserving default non-grant
 
-| Tình huống | Hành vi yêu cầu |
+| Situation | Required behavior |
 | --- | --- |
-| Không có policy cho action mới | Từ chối |
-| Thuộc tính bắt buộc thiếu, sai kiểu hoặc quá cũ | Không cấp quyền; ghi mã lỗi nội bộ phù hợp |
-| PDP timeout hoặc trả cấu trúc không hợp lệ | Dừng thao tác; không dùng Permit mặc định |
-| Nghĩa vụ lọc trường không được hỗ trợ | Không trả đối tượng đầy đủ |
-| Version tài nguyên thay đổi trước ghi | Đánh giá lại hoặc trả xung đột; không bỏ điều kiện |
-| Cache không xác nhận được version/quyền hiệu lực | Không dùng kết quả cũ ngoài hợp đồng |
-| Audit bắt buộc không ghi được bền vững | Không hoàn tất thao tác được nghĩa vụ bảo vệ |
+| No policy for new action | Deny |
+| Mandatory attribute missing, mistyped, or too stale | Do not grant permission; log appropriate internal error code |
+| PDP timeout or invalid structure | Halt operation; do not fall back to default Permit |
+| Field-filtering obligation unsupported | Do not return full object |
+| Resource version changed before write | Re-evaluate or return conflict; do not drop condition |
+| Cache cannot confirm valid version/permissions | Do not use stale data outside contract |
+| Mandatory audit cannot be persisted durably | Do not complete the obligation-protected operation |
 
-Từ chối do chính sách và lỗi hệ thống có thể dùng mã phản hồi khác theo hợp đồng API. Tuy nhiên, phản hồi công khai không được tiết lộ dữ liệu tài nguyên để giải thích vì sao người gọi không được xem. Có thể chọn 403 hoặc che sự tồn tại bằng 404 cho một số tài nguyên, miễn thực hiện nhất quán trên danh sách, chi tiết và tuyến liên quan.
+Policy denials and system errors can use different response codes per API contract. Still, public responses must not disclose resource data to explain why callers are barred from viewing. Choosing `403` or hiding existence via `404` for certain resources is acceptable if applied consistently across lists, details, and related routes.
 
-## 12. Viết yêu cầu ABAC và truy vết đến tiêu chí kiểm thử
+## 12. Writing ABAC requirements and tracing to test criteria
 
-Một yêu cầu mẫu đầy đủ:
+A complete sample requirement:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
 | ID | SR-ABAC-02 |
-| Mục tiêu | Ngăn truy cập hồ sơ ngoài tenant được cấp |
-| Rủi ro | R-AB-01, R-AB-02 |
-| Phạm vi | Đọc, tìm kiếm, ghi, export và tải hồ sơ đánh giá |
-| Nghĩa vụ | Chỉ cho phép khi tenant của tài nguyên khớp phạm vi tenant còn hiệu lực của chủ thể; điều kiện lấy từ nguồn tin cậy |
-| Điểm cưỡng chế | PEP tại API và job; điều kiện dữ liệu ở nơi truy xuất hoặc cập nhật |
-| Hành vi lỗi | Không xác nhận được tenant hoặc membership thì không cấp quyền |
-| Bằng chứng | Ca sửa ID, tenant, alias, tác vụ nền, truy vấn danh sách và cache |
-| Chủ sở hữu | Nhóm nghiệp vụ xác định phạm vi; nhóm định danh/quyền triển khai; nhóm dữ liệu bảo đảm điều kiện truy xuất |
-| Giới hạn | Không thu hồi bản dữ liệu đã được người dùng tải hợp lệ |
-| Ngoại lệ | Có phạm vi, người chịu trách nhiệm, thời hạn và kiểm soát bù được duyệt |
+| Goal | Prevent access to records outside granted tenant |
+| Risks | R-AB-01, R-AB-02 |
+| Scope | Reading, searching, writing, exporting, and downloading assessment records |
+| Obligation | Allow only when resource tenant matches subject's active tenant scope; conditions from trusted sources |
+| Enforcement point | PEP at APIs and jobs; data conditions at query or update site |
+| Failure behavior | Cannot confirm tenant or membership means no permission granted |
+| Evidence | Cases modifying IDs, tenants, aliases, background tasks, list queries, and caches |
+| Owners | Business team defines scope; IAM team implements; data team ensures query conditions |
+| Limits | Does not revoke data copies already validly downloaded by users |
+| Exceptions | Have scope, accountable owner, expiry, and approved compensating controls |
 
-Một bộ yêu cầu cho tình huống có thể được tổ chức như sau:
+A requirements set for the scenario can be organized as:
 
-| ID | Nghĩa vụ chính | Rủi ro và bằng chứng |
+| ID | Key obligation | Risks and evidence |
 | --- | --- | --- |
-| SR-ABAC-01 | Đầu vào quyết định gắn đúng subject, actor, action và tài nguyên | Chống thay danh tính/action; kiểm thử request bị sửa |
-| SR-ABAC-02 | Cách ly tenant trên mọi đường truy cập | R-AB-01; kiểm thử chéo tenant và dữ liệu tổng hợp |
-| SR-ABAC-03 | Nguồn, kiểu, hiệu lực và độ mới của thuộc tính có hợp đồng | R-AB-02, R-AB-03; giả mạo, null, enum lạ, dữ liệu cũ |
-| SR-ABAC-04 | Ngữ nghĩa kết hợp và mặc định từ chối được cố định | R-AB-07; Permit/Deny/Indeterminate/NotApplicable |
-| SR-ABAC-05 | Mọi đường tạo tác động có PEP và thực hiện nghĩa vụ | R-AB-04, R-AB-07; API trực tiếp, job, resolver |
-| SR-ABAC-06 | Quyền theo hàng, trường, bulk và export có phạm vi | R-AB-04; count, projection, mass assignment, file tải |
-| SR-ABAC-07 | Cache và thu hồi giữ giới hạn 60 giây của tình huống | R-AB-03; cache nhiều tầng, mất thông báo, token cũ |
-| SR-ABAC-08 | Quyết định ghi gắn với trạng thái và version thực thi | R-AB-05; cạnh tranh cập nhật và điều kiện commit |
-| SR-ABAC-09 | Phạm vi ủy quyền không bị mở rộng bởi actor | R-AB-06; worker và job chạy trễ |
-| SR-ABAC-10 | Phát hành, kiểm thử và rollback policy có quản trị | R-AB-07; phiên bản, cache và schema |
-| SR-ABAC-11 | Audit có thể giải thích quyết định và giảm thiểu dữ liệu | Điều tra sự cố; lỗi audit và kiểm tra dữ liệu ghi |
-| SR-ABAC-12 | Tách nhiệm vụ và độ mới xác thực được cưỡng chế | R-AB-08; người sửa tự công bố và bằng chứng quá hạn |
+| SR-ABAC-01 | Decision inputs bind right subject, actor, action, and resource | Anti-spoofing identity/action; test modified requests |
+| SR-ABAC-02 | Tenant isolation across all access paths | R-AB-01; cross-tenant and aggregate data tests |
+| SR-ABAC-03 | Attribute sources, types, validity, and freshness under contract | R-AB-02, R-AB-03; spoofing, null, unknown enum, stale data |
+| SR-ABAC-04 | Combination semantics and deny-by-default locked down | R-AB-07; Permit/Deny/Indeterminate/NotApplicable |
+| SR-ABAC-05 | All side-effect paths have PEP and enforce obligations | R-AB-04, R-AB-07; direct APIs, jobs, resolvers |
+| SR-ABAC-06 | Scoped permissions across rows, fields, bulk, and exports | R-AB-04; count, projection, mass assignment, file downloads |
+| SR-ABAC-07 | Caches and revocation keep the scenario's 60-second limit | R-AB-03; multi-tier caches, dropped events, old tokens |
+| SR-ABAC-08 | Write decisions bind to execution state and version | R-AB-05; update races and commit conditions |
+| SR-ABAC-09 | Delegation scope not widened by actor | R-AB-06; workers and delayed jobs |
+| SR-ABAC-10 | Policy publishing, testing, and rollback governed | R-AB-07; versions, caches, and schemas |
+| SR-ABAC-11 | Auditing can explain decisions and minimizes data | Incident investigation; audit failures and logged-field checks |
+| SR-ABAC-12 | Separation of duties and auth freshness enforced | R-AB-08; editor self-publishing and expired evidence |
 
-Mỗi ID cần được nối với thiết kế và bằng chứng thực tế. Các mã trên là minh họa cấu trúc đặc tả, không phải bộ yêu cầu mặc định áp dụng cho mọi module hay sản phẩm.
+Each ID must connect to actual design and evidence. These IDs illustrate specification structure, not a mandatory default set for every module or product.
 
-## 13. Kế hoạch nghiệm thu: chứng minh quyền đúng cả khi có lỗi
+## 13. Acceptance plan: proving permissions hold even under failure
 
-Các ca sau là kế hoạch kiểm thử của tình huống, không phải kết quả đã thực hiện.
+The cases below are the scenario's test plan, not executed results.
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected outcome |
 | --- | --- | --- |
-| AT-AB-01 | Học viên đọc hồ sơ PUBLISHED của mình | Chỉ nhận trường được phép |
-| AT-AB-02 | Đổi learner ID hoặc resource ID sang người khác | Không nhận hồ sơ, trường hoặc số đếm ngoài quyền |
-| AT-AB-03 | Giữ vai trò hợp lệ nhưng sửa tenant trong URL/body/header | Không vượt cách ly tenant |
-| AT-AB-04 | Giảng viên cùng tenant nhưng không có phân công học phần | Bị từ chối dù có vai trò INSTRUCTOR |
-| AT-AB-05 | Tự gửi role, membership, classification hoặc mfa trong body | Thuộc tính không được dùng thay nguồn có thẩm quyền |
-| AT-AB-06 | Thiếu classification, enum lạ hoặc không tải được phân công | Không mặc định sang mức ít nhạy cảm hoặc phân công rộng |
-| AT-AB-07 | Một Permit cạnh tranh với Deny hoặc Indeterminate | Kết quả đúng ngữ nghĩa kết hợp đã chọn |
-| AT-AB-08 | Gọi action chưa khai báo policy | Bị từ chối mặc định |
-| AT-AB-09 | Gọi API trực tiếp, resolver lồng nhau và tuyến job | Điểm thực thi vẫn bảo vệ dữ liệu và tác động |
-| AT-AB-10 | Thử ghi thêm tenantId hoặc learnerId cùng trường score | Không sửa được trường ngoài quyền |
-| AT-AB-11 | Tìm kiếm, phân trang và lấy tổng số | Chỉ phản ánh tập dữ liệu trong quyền |
-| AT-AB-12 | Bộ dịch lọc không hỗ trợ một điều kiện policy | Không trả tập dữ liệu rộng hơn bằng cách bỏ điều kiện |
-| AT-AB-13 | Dùng cache cho action, tenant hoặc actor khác | Không tái sử dụng Permit ngoài phạm vi |
-| AT-AB-14 | Thu hồi membership khi các cache đang nóng, làm mất sự kiện vô hiệu hóa | Sau tối đa 60 giây không cấp quyết định mới dựa trên quyền cũ |
-| AT-AB-15 | Bằng chứng xác thực ở đúng ngưỡng 300 giây và ngay sau ngưỡng khi công bố | Đúng biên thời gian đã định nghĩa; không kéo dài bằng refresh token |
-| AT-AB-16 | Chuyển hồ sơ từ DRAFT sang trạng thái khác giữa kiểm tra và ghi | Không ghi theo quyết định cũ; điều kiện version/state giữ hiệu lực |
-| AT-AB-17 | Người vừa sửa kết quả tự công bố, kể cả qua worker | Không vượt tách nhiệm vụ bằng actor dịch vụ |
-| AT-AB-18 | Thu hồi quyền sau khi tạo export nhưng trước khi chạy hoặc tải | Xử lý theo điểm kiểm tra và cam kết thu hồi của luồng |
-| AT-AB-19 | PDP timeout, mất nguồn thuộc tính hoặc nghĩa vụ projection lỗi | Không trả dữ liệu hoặc tạo tác động trái hợp đồng |
-| AT-AB-20 | Audit bắt buộc không có nơi ghi bền vững | Không hoàn tất thao tác được nghĩa vụ bảo vệ |
-| AT-AB-21 | Phát hành policy mới trong khi có request và cache cũ | Mỗi quyết định dùng một phiên bản hợp lệ, không trộn ngữ nghĩa |
-| AT-AB-22 | Rollback policy và dùng token/thuộc tính schema khác phiên bản | Không dùng Permit cũ hoặc dữ kiện không tương thích |
+| AT-AB-01 | Learner reads own PUBLISHED record | Receives only permitted fields |
+| AT-AB-02 | Swap learner ID or resource ID to another person | Receives no unauthorized records, fields, or counts |
+| AT-AB-03 | Keep valid role yet modify tenant in URL/body/header | Does not bypass tenant isolation |
+| AT-AB-04 | Instructor in same tenant lacking course assignment | Denied despite INSTRUCTOR role |
+| AT-AB-05 | Self-send role, membership, classification, or mfa in body | Attributes not used instead of authoritative sources |
+| AT-AB-06 | Missing classification, unknown enum, or failed assignment load | Does not default to lower sensitivity or broad assignment |
+| AT-AB-07 | One Permit competes with Deny or Indeterminate | Outcome matches chosen combination semantics |
+| AT-AB-08 | Call action lacking policy declaration | Denied by default |
+| AT-AB-09 | Call direct APIs, nested resolvers, and job routes | Enforcement points still protect data and side effects |
+| AT-AB-10 | Try writing extra `tenantId` or `learnerId` alongside `score` | Cannot alter out-of-permission fields |
+| AT-AB-11 | Search, paginate, and fetch totals | Reflects only permitted dataset |
+| AT-AB-12 | Filter translator does not support a policy condition | Does not return broader dataset by dropping the condition |
+| AT-AB-13 | Reuse cache for different action, tenant, or actor | Does not reuse Permit out of scope |
+| AT-AB-14 | Revoke membership while caches are warm and drop invalidation events | After at most 60s, no new decisions use stale permissions |
+| AT-AB-15 | Auth evidence right at 300s mark and just past it during publish | Matches defined time boundary; not extended via refresh token |
+| AT-AB-16 | Transition record from DRAFT to another state between check and write | Does not write under old decision; version/state conditions hold |
+| AT-AB-17 | Recent editor self-publishes, including via worker | Cannot bypass separation of duties via service actor |
+| AT-AB-18 | Revoke permissions after creating export yet before running or downloading | Handled per checkpoint and flow's revocation commitment |
+| AT-AB-19 | PDP timeout, lost attribute source, or projection obligation failure | Returns no data or creates no contract-violating side effects |
+| AT-AB-20 | Mandatory audit lacks durable write location | Does not complete obligation-protected operation |
+| AT-AB-21 | Publish new policy amid active requests and old caches | Each decision uses one valid version without mixing semantics |
+| AT-AB-22 | Roll back policy while tokens/attribute schemas differ in version | Does not use old Permit or incompatible facts |
 
-Cần có cả ca được phép để chứng minh chính sách không vô tình chặn toàn bộ người dùng. Khi có quyền đọc một phần, kiểm tra chính xác các trường vắng mặt và các tác động không xảy ra; chỉ nhìn mã HTTP là chưa đủ.
+Positive cases are also needed to prove policies do not accidentally block all users. For partial reads, verify exact absent fields and non-occurring side effects; checking HTTP codes alone is insufficient.
 
-Đối với ca thu hồi, đo từ thời điểm commit tại nguồn đến quyết định mới cuối cùng còn dùng quyền cũ, qua mọi điểm truy cập liên quan. Đối với TOCTOU, điều khiển thứ tự hai giao dịch để chứng minh cửa sổ cạnh tranh được xử lý, thay vì chỉ chạy tuần tự.
+For revocation tests, measure from source commit timestamp to the last new decision still using old permissions across all relevant access points. For TOCTOU, control ordering of two transactions to prove race windows are handled rather than running only sequentially.
 
-## 14. Duy trì ABAC trong vòng đời phát triển
+## 14. Maintaining ABAC across the development lifecycle
 
-Ở giai đoạn phân tích, chủ sở hữu nghiệp vụ xác định ai được làm gì với tài nguyên nào và tác động của việc cấp sai. Ở giai đoạn thiết kế, nhóm chuyển các điều kiện thành thuộc tính có nguồn, policy có ngữ nghĩa và điểm thực thi rõ ràng.
+During analysis, business owners identify who may do what with which resources and the impact of mis-grants. During design, teams translate conditions into sourced attributes, clear policy semantics, and explicit enforcement points.
 
-Khi triển khai, lược đồ thuộc tính, action và obligation cần có quản lý phiên bản. Khi nghiệm thu, nối từng rủi ro với ca kiểm thử và dữ liệu quan sát. Trong vận hành, theo dõi tỷ lệ lỗi PDP/PIP, quyết định không xác định, độ trễ thu hồi, số lần từ chối bất thường và tác động lên người dùng hợp lệ.
+During implementation, attribute schemas, actions, and obligations need versioning. During acceptance, link each risk to test cases and observed data. In operations, monitor PDP/PIP error rates, indeterminate outcomes, revocation latency, anomalous denials, and impacts on legitimate users.
 
-Những thay đổi cần đánh giá lại gồm thêm tenant, thêm action, đổi nơi giữ dữ liệu thành viên, mở tuyến export, thay phiên bản token, thêm cache hoặc cho phép dịch vụ thực hiện thay người dùng. Một thuộc tính mới có cùng tên nhưng khác nghĩa cũng là thay đổi hợp đồng bảo mật.
+Changes requiring re-evaluation include adding tenants, adding actions, moving membership storage, opening export paths, changing token versions, adding caches, or letting services act on behalf of users. A new attribute keeping an old name with different meaning is also a security contract change.
 
-ABAC hữu ích khi chính sách diễn đạt được quyền theo bối cảnh mà vẫn giải thích và kiểm chứng được. Yêu cầu hoàn chỉnh phải nối được mục tiêu bảo vệ với thuộc tính đáng tin, quy tắc rõ nghĩa, nơi cưỡng chế, độ trễ thu hồi và bằng chứng rằng dữ liệu không đi ra ngoài phạm vi đã cấp.
+ABAC is useful when policies express contextual permissions while remaining explainable and verifiable. Complete requirements connect protection goals to trusted attributes, unambiguous rules, enforcement points, revocation latency, and evidence proving data stays within granted boundaries.

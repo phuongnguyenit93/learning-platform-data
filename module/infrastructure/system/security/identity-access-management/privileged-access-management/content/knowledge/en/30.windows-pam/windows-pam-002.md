@@ -1,77 +1,77 @@
 # Enterprise Admin control
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Enterprise Admins (EA) là nhóm đặc quyền của Active Directory Domain Services (AD DS) có tác động tới toàn bộ forest. Kiểm soát nhóm này không chỉ là giảm số người có tên trong danh sách thành viên. Một thiết kế Privileged Access Management (PAM) phải kiểm soát được ai có thể nhận quyền, ai có thể cấp quyền, quyền được dùng từ đâu, trong bao lâu và bằng chứng nào chứng minh quyền đã được thu hồi.
+Enterprise Admins (EA) is a privileged group in Active Directory Domain Services (AD DS) with impact across the entire forest. Controlling this group is not merely reducing the number of people listed as members. A Privileged Access Management (PAM) design must control who can receive the privilege, who can grant it, where it can be used from, for how long, and what evidence proves the privilege has been revoked.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Enterprise Admins với Domain Admins, Schema Admins và vai trò quản trị Microsoft Entra ID.
-- Kiểm kê thành viên trực tiếp, thành viên lồng nhau và các đường kiểm soát gián tiếp.
-- Thiết kế quy trình cấp quyền theo yêu cầu, phê duyệt độc lập và giới hạn thời gian.
-- Kết hợp tài khoản quản trị riêng, máy quản trị tin cậy, vault và giám sát phiên.
-- Xác minh thu hồi cả membership lẫn phiên làm việc.
-- Thu thập bằng chứng phục vụ kiểm toán và ứng phó sự cố cấp forest.
+- Distinguish Enterprise Admins from Domain Admins, Schema Admins, and Microsoft Entra ID administrative roles.
+- Inventory direct members, nested members, and indirect control paths.
+- Design a request-based, independently approved, time-bound privilege-granting workflow.
+- Combine separate administrative accounts, trusted administrative machines, a vault, and session monitoring.
+- Verify revocation of both membership and active sessions.
+- Collect evidence for forest-level auditing and incident response.
 
-Phạm vi bài là AD DS do tổ chức quản lý. Ví dụ sử dụng forest giả định `corp.example`, root domain `corp.example` và child domain `vn.corp.example`.
+The scope of this lesson is organization-managed AD DS. Examples use the hypothetical forest `corp.example`, root domain `corp.example`, and child domain `vn.corp.example`.
 
-## 2. Enterprise Admins nắm quyền gì?
+## 2. What does Enterprise Admins control?
 
-### 2.1. Vị trí và danh tính của nhóm
+### 2.1. Group location and identity
 
-Enterprise Admins tồn tại trong forest root domain. Trong AD DS hiện đại, đây là universal security group; RID của nhóm là `519`. SID đầy đủ được tạo từ SID của root domain cộng với RID này:
+Enterprise Admins resides in the forest root domain. In modern AD DS, it is a universal security group; the group's RID is `519`. The full SID is formed from the root domain's SID plus this RID:
 
 ```text
 <RootDomainSID>-519
 ```
 
-Tên hiển thị có thể thay đổi hoặc được bản địa hóa. Hệ thống kiểm kê và cảnh báo nên nhận diện nhóm bằng SID thay vì chỉ so sánh chuỗi `Enterprise Admins`. Vị trí, phạm vi và RID được mô tả trong [tài liệu giao thức AD DS của Microsoft](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/7799841e-1963-46cd-99f3-99dfa2e4dab2).
+Display names can be changed or localized. Inventory and alerting systems should identify the group by SID rather than only comparing the string `Enterprise Admins`. Location, scope, and RID are described in [Microsoft's AD DS protocol documentation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/7799841e-1963-46cd-99f3-99dfa2e4dab2).
 
-Không lấy SID của child domain rồi thêm `-519` để tìm EA. Việc đó không xác định đúng nhóm Enterprise Admins của forest.
+Do not take a child domain's SID and append `-519` to look for EA. Doing so does not identify the forest's Enterprise Admins group.
 
-### 2.2. Phân biệt các nhóm và vai trò
+### 2.2. Distinguishing groups and roles
 
-| Nhóm hoặc vai trò | Phạm vi cần quan tâm | Ý nghĩa khi thiết kế PAM |
+| Group or role | Scope of concern | Meaning for PAM design |
 | --- | --- | --- |
-| Enterprise Admins | Các thay đổi và khả năng quản trị cấp forest | Chỉ kích hoạt khi công việc thực sự cần quyền này |
-| Domain Admins | Quyền quản trị rộng trong một domain | Không thay bằng EA chỉ để thuận tiện |
-| Schema Admins | Các thao tác thay đổi schema được cấp cho nhóm | Xét riêng nhu cầu và quy trình phê duyệt |
-| Administrators trong domain | Quyền mạnh đối với domain và domain controller | Kiểm tra membership và quyền thực tế |
-| Local Administrators trên member server | Quản trị một máy hoặc nhóm máy | Dùng delegation hoặc server/endpoint PAM phù hợp |
-| Global Administrator trong Microsoft Entra ID | Vai trò trong tenant Entra ID | Không đồng nhất với EA của AD DS |
+| Enterprise Admins | Forest-level changes and administrative capabilities | Activate only when the work truly requires this privilege |
+| Domain Admins | Broad administrative privileges within a single domain | Do not substitute with EA merely for convenience |
+| Schema Admins | Schema modification operations granted to the group | Evaluate need and approval workflow separately |
+| Administrators in a domain | Strong privileges over the domain and domain controllers | Verify membership and effective permissions |
+| Local Administrators on a member server | Administration of one machine or machine group | Use appropriate delegation or server/endpoint PAM |
+| Global Administrator in Microsoft Entra ID | Role in an Entra ID tenant | Not identical to AD DS EA |
 
-Bảng mô tả phạm vi vận hành, không khẳng định các nhóm là những ranh giới cách ly tuyệt đối. Một quyền mạnh trong domain có thể tạo đường ảnh hưởng rộng hơn tùy cấu hình và quan hệ tin cậy.
+This table describes operational scope; it does not assert that these groups are absolute isolation boundaries. A strong privilege in one domain can create broader impact paths depending on configuration and trust relationships.
 
-EA được thêm mặc định vào Administrators của từng domain trong forest. Microsoft mô tả EA là nhóm dành cho một số thay đổi cấp forest; delegation đúng thiết kế giúp giảm nhu cầu dùng nhóm này. Xem [Privileged Accounts and Groups in Active Directory](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-b--privileged-accounts-and-groups-in-active-directory).
+EA is added by default to the Administrators group of each domain in the forest. Microsoft describes EA as a group intended for certain forest-level changes; well-designed delegation reduces the need to use this group. See [Privileged Accounts and Groups in Active Directory](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-b--privileged-accounts-and-groups-in-active-directory).
 
-### 2.3. Vì sao không dùng EA cho mọi công việc?
+### 2.3. Why not use EA for every task?
 
-Một kỹ sư cần khởi động lại dịch vụ trên application server không vì thế cần quyền cấp forest. Thêm người đó vào EA có thể làm thao tác thành công nhưng che khuất vấn đề phân quyền.
+An engineer who needs to restart a service on an application server does not therefore need forest-level privileges. Adding that person to EA might make the operation succeed while masking an authorization design issue.
 
-Câu hỏi đầu tiên của quy trình PAM phải là:
+The first question of a PAM workflow must be:
 
-> Công việc này cần quyền cụ thể nào trên đối tượng nào, và đã loại trừ giải pháp có phạm vi nhỏ hơn chưa?
+> Which specific permissions on which objects does this job need, and have narrower-scope solutions been ruled out?
 
-Reset mật khẩu trong một OU, quản lý nhóm nghiệp vụ, vận hành máy chủ và quản trị ứng dụng phải được đánh giá bằng delegation tương ứng. Không dùng EA như cách xử lý mọi lỗi Access Denied.
+Resetting passwords in an OU, managing business groups, operating servers, and administering applications must be evaluated with corresponding delegation. Do not use EA as a workaround for every Access Denied error.
 
-Đối với thay đổi sản phẩm tích hợp AD, hãy đọc yêu cầu quyền cho từng giai đoạn cài đặt và vận hành. Một bước chuẩn bị có thể cần quyền mạnh nhưng không có nghĩa tài khoản chạy dịch vụ sau đó cũng cần giữ quyền đó.
+For changes involving AD-integrated products, read the permission requirements for each installation and operational phase. A preparation step may need high privileges, which does not mean the service-running account needs to retain those privileges afterward.
 
-## 3. Mô hình rủi ro: nhìn vượt ra ngoài membership
+## 3. Risk model: looking beyond membership
 
-Báo cáo “EA không có người dùng thường trực” là tín hiệu tốt, nhưng chưa chứng minh forest đã an toàn.
+A report stating "EA has no standing users" is a good signal, but it does not prove the forest is secure.
 
-Có bốn lớp cần kiểm soát:
+There are four layers to control:
 
-1. **Membership hiện tại:** tài khoản hoặc nhóm nào đang trực tiếp, gián tiếp nhận quyền.
-2. **Khả năng thay đổi membership:** ai có thể thêm chính mình hoặc người khác.
-3. **Khả năng chiếm tài khoản:** ai có thể reset mật khẩu hoặc điều khiển máy quản trị.
-4. **Khả năng điều khiển hạ tầng danh tính:** ai quản trị DC, nền tảng ảo hóa, backup và các hệ thống có thể tác động tới AD.
+1. **Current membership:** which accounts or groups directly or indirectly receive the privilege.
+2. **Ability to change membership:** who can add themselves or others.
+3. **Ability to take over accounts:** who can reset passwords or control administrative machines.
+4. **Ability to control identity infrastructure:** who administers DCs, virtualization platforms, backups, and systems capable of affecting AD.
 
-Một nhóm hỗ trợ không nằm trong EA nhưng có thể reset mật khẩu tài khoản cấp EA vẫn là một phần của đường kiểm soát đặc quyền. Tương tự, tài khoản connector có quyền sửa membership EA phải được bảo vệ theo tác động cấp forest của nó.
+A support group that is not in EA but can reset passwords for EA-eligible accounts is still part of the privileged control path. Likewise, a connector account with permission to modify EA membership must be protected commensurate with its forest-level impact.
 
-### 3.1. Thành viên lồng nhau
+### 3.1. Nested members
 
-Giả sử cấu trúc nhóm như sau:
+Suppose the group structure is as follows:
 
 ```text
 Enterprise Admins
@@ -80,65 +80,65 @@ Enterprise Admins
         └── adm.linh
 ```
 
-Nếu owner của `Emergency-Operators` có thể thêm người mà không qua phê duyệt cấp forest, họ có thể gián tiếp làm tăng số người có EA.
+If the owner of `Emergency-Operators` can add members without forest-level approval, they can indirectly increase the number of people with EA.
 
-Membership lồng nhau đòi hỏi kiểm soát toàn bộ chuỗi nhóm. Một chính sách dễ đối soát là chỉ chấp nhận tài khoản quản trị định danh đã được phê duyệt, hoặc cấu trúc nhóm được thiết kế và giám sát rõ ràng. Tên nhóm có chữ “Admin” không phải bằng chứng về chất lượng kiểm soát.
+Nested membership requires controlling the entire group chain. An easily reconcilable policy is to accept only approved, named administrative accounts, or a group structure that is explicitly designed and monitored. A group name containing the word "Admin" is not proof of control quality.
 
-### 3.2. Nhóm rỗng không xóa hậu quả của phiên trước
+### 3.2. An empty group does not erase effects of prior sessions
 
-Một người từng có EA có thể đã tạo tài khoản, thay ACL, sửa chính sách hoặc thay đổi hạ tầng. Loại bỏ membership không tự đảo ngược các thay đổi đó.
+Someone who previously held EA could have created accounts, modified ACLs, altered policies, or changed infrastructure. Removing membership does not automatically reverse those changes.
 
-Cần phân biệt hai kết luận:
+Two conclusions must be distinguished:
 
-- Hiện không có membership EA đang được cấp.
-- Không phát hiện đường đặc quyền ngoài phạm vi đã phê duyệt sau phiên làm việc.
+- No EA membership is currently granted.
+- No out-of-scope privileged paths created after the session were detected.
 
-Kết luận thứ hai cần đối chiếu thay đổi và điều tra phù hợp, không thể suy ra chỉ từ kết luận thứ nhất.
+The second conclusion requires change reconciliation and appropriate investigation; it cannot be inferred from the first conclusion alone.
 
-## 4. Chính sách cấp quyền Enterprise Admins
+## 4. Enterprise Admins granting policy
 
-Mục tiêu vận hành là không dùng EA thường trực cho công việc hằng ngày. Microsoft khuyến nghị nhóm này không chứa người dùng trong vận hành thường nhật, với ngoại lệ có điều kiện đối với Administrator của root domain được bảo vệ phù hợp. Đây không phải yêu cầu xóa tài khoản built-in hoặc loại bỏ mọi đường khôi phục. Xem [Securing Enterprise Admins Groups in Active Directory](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
+The operational goal is not to hold standing EA for daily work. Microsoft recommends keeping this group empty of users during routine operations, with a conditional exception for a properly protected root domain Administrator. This is not a requirement to delete built-in accounts or remove all recovery paths. See [Securing Enterprise Admins Groups in Active Directory](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
 
-Mẫu chính sách nội bộ:
+Sample internal policy:
 
-| Nội dung | Quy định minh họa |
+| Item | Illustrative rule |
 | --- | --- |
-| Điều kiện xin EA | Tác vụ được xác định cần quyền cấp forest |
-| Danh tính được cấp | Tài khoản quản trị riêng, gắn với một cá nhân |
-| Phê duyệt | Người duyệt độc lập với người thực hiện |
-| Thời gian | Cửa sổ ngắn theo tác vụ, ví dụ 30 phút |
-| Điểm truy cập | Máy quản trị được phê duyệt cho hệ thống danh tính |
-| Xác thực | Kiểm tra danh tính mạnh tại điểm truy cập và đường đăng nhập liên quan |
-| Kết thúc | Thu hồi membership, đóng phiên và kiểm tra bằng chứng |
-| Ngoại lệ | Có owner, lý do, hạn sử dụng và review định kỳ |
+| Condition to request EA | Task confirmed to require forest-level privilege |
+| Account granted | Dedicated administrative account tied to one individual |
+| Approval | Approver independent of the executor |
+| Duration | Short window matched to the task, e.g., 30 minutes |
+| Access point | Approved administrative machine for identity systems |
+| Authentication | Strong identity verification at the access point and relevant logon paths |
+| Closure | Revoke membership, close session, and verify evidence |
+| Exceptions | Assigned owner, justification, expiration date, and periodic review |
 
-Con số 30 phút là ví dụ thiết kế, không phải thời hạn mặc định của Windows.
+The 30-minute figure is a design example, not a Windows default limit.
 
-Yêu cầu “cần EA trong một tuần để xử lý nhiều việc” phải được tách thành hoạt động cụ thể hoặc giải quyết bằng delegation. Nếu không, quy trình JIT dễ trở thành membership thường trực có ngày hết hạn.
+A request saying "need EA for one week to handle multiple tasks" must be broken down into specific activities or solved through delegation. Otherwise, the JIT workflow easily becomes standing membership with an expiration date.
 
-### 4.1. Phân vai trong quy trình
+### 4.1. Role separation in the workflow
 
-Tối thiểu cần phân biệt:
+At minimum, distinguish:
 
-- Người yêu cầu: giải thích công việc và phạm vi.
-- Người phê duyệt: xác nhận nhu cầu quyền và cửa sổ thay đổi.
-- Người thực hiện: dùng tài khoản quản trị được định danh.
-- Hệ thống hoặc người cấp quyền: thêm và thu hồi membership.
-- Người giám sát: tiếp nhận cảnh báo, kiểm tra bằng chứng.
+- Requester: explains the work and scope.
+- Approver: confirms the privilege need and change window.
+- Executor: uses a named administrative account.
+- Provisioning system or operator: adds and revokes membership.
+- Monitor: receives alerts and inspects evidence.
 
-Không nhất thiết mỗi vai trò luôn là một người riêng. Tuy nhiên, không để cùng một cá nhân tự yêu cầu, tự duyệt, tự cấp và tự đóng bằng chứng mà không có kiểm soát bù trừ.
+Each role does not always have to be a separate individual. However, never allow the same person to self-request, self-approve, self-provision, and self-close evidence without compensating controls.
 
-### 4.2. Điều kiện ngoại lệ
+### 4.2. Exception conditions
 
-Một ngoại lệ phải mô tả điều kiện tồn tại, tác động, người chịu trách nhiệm và ngày đánh giá lại. “Ứng dụng cũ cần quyền” chưa đủ: phải chỉ rõ thao tác nào cần quyền và kế hoạch loại bỏ phụ thuộc.
+An exception must describe the condition of existence, impact, accountable owner, and re-evaluation date. "Legacy app needs privileges" is not enough: it must specify which operation needs the privilege and the plan to remove the dependency.
 
-Theo dõi ngoại lệ theo tuổi và số lần gia hạn. Một ngoại lệ được gia hạn liên tục là đầu việc thiết kế quyền chưa được xử lý, không phải trạng thái vận hành đã ổn định.
+Track exceptions by age and renewal count. A repeatedly renewed exception is an unresolved privilege-design work item, not a stabilized operational state.
 
-## 5. Kiểm kê bằng PowerShell chỉ đọc
+## 5. Read-only inventory with PowerShell
 
-Các ví dụ cần RSAT Active Directory module, kết nối AD và quyền đọc phù hợp. Script trong phần này không thay đổi AD.
+Examples require the RSAT Active Directory module, AD connectivity, and appropriate read permissions. Scripts in this section do not modify AD.
 
-### 5.1. Xác định nhóm bằng root domain SID
+### 5.1. Identifying the group via root domain SID
 
 ```powershell
 Import-Module ActiveDirectory
@@ -161,13 +161,13 @@ $eaGroup |
                   GroupScope, GroupCategory, whenChanged
 ```
 
-Chỉ định `-Server` giúp tránh tình huống phiên đang kết nối child domain nhưng tìm đối tượng root domain ở ngữ cảnh không phù hợp.
+Specifying `-Server` avoids situations where the session is connected to a child domain and queries a root domain object in an inappropriate context.
 
-`whenChanged` là dấu mốc hỗ trợ khảo sát, không phải lịch sử đầy đủ của membership. Nó không thay thế Security log hoặc lịch sử yêu cầu PAM.
+`whenChanged` is a survey marker, not a full membership history. It does not replace Security logs or PAM request history.
 
-### 5.2. Thành viên trực tiếp và đệ quy
+### 5.2. Direct and recursive members
 
-Chạy tiếp trong cùng phiên:
+Continue running in the same session:
 
 ```powershell
 $memberQuery = @{
@@ -192,122 +192,122 @@ $recursiveLeafMembers |
 }
 ```
 
-Giữ cả hai góc nhìn:
+Keep both views:
 
-- Danh sách trực tiếp cho biết nhóm nào được lồng vào EA.
-- `-Recursive` giúp thấy principal ở cuối chuỗi nhưng không trình bày đầy đủ đường đi qua các nhóm trung gian.
+- The direct list shows which groups are nested into EA.
+- `-Recursive` surfaces principals at the end of the chain, but does not fully present the path through intermediate groups.
 
-Không dùng số lượng kết quả đệ quy làm bằng chứng duy nhất về quyền hiệu lực. Principal không phân giải được hoặc chuỗi nhóm chưa truy vấn hết phải được ghi là phần chưa kiểm tra xong.
+Do not use the count of recursive results as sole proof of effective permissions. Unresolvable principals or partially queried group chains must be recorded as unverified portions.
 
-Nếu truy vấn thất bại, báo cáo phải thể hiện thất bại. Không thay kết quả lỗi bằng mảng rỗng rồi kết luận “không có thành viên”.
+If a query fails, the report must indicate failure. Do not replace a failed result with an empty array and conclude "no members."
 
-### 5.3. Kiểm tra quyền gián tiếp
+### 5.3. Checking indirect permissions
 
-Bổ sung việc xem security descriptor của EA và các đối tượng liên quan qua công cụ AD phù hợp.
+Supplement this by reviewing the security descriptor of EA and related objects using appropriate AD tools.
 
-Chú ý khả năng sửa thuộc tính thành viên, thay DACL, thay owner hoặc điều khiển tài khoản được cấp quyền. Phải đọc phạm vi áp dụng, ACE cho phép/từ chối, inheritance và membership của principal nhận quyền. Chỉ thấy tên một quyền trong ACL chưa đủ kết luận quyền hiệu lực.
+Pay attention to the ability to edit membership attributes, change DACLs, change owner, or control privileged accounts. You must read applicability scope, allow/deny ACEs, inheritance, and the membership of grantee principals. Simply seeing a permission name in an ACL is not enough to conclude effective rights.
 
-Không mở rộng ACL trên EA cho nhóm hỗ trợ thông thường để tiện tích hợp. Nếu hệ thống PAM có thể thay đổi EA, tài khoản thực thi, máy chạy connector, cấu hình và đường cập nhật của nó đều thuộc phạm vi kiểm soát đặc quyền.
+Do not broaden the ACL on EA for ordinary support groups for integration convenience. If a PAM system can modify EA, its execution account, connector host, configuration, and update paths all fall under privileged control scope.
 
-Kết quả kiểm kê nên ghi thời điểm quan sát, DC nguồn, lỗi truy vấn và người thực hiện. Một ảnh chụp không có thời gian và nguồn dữ liệu rất khó đối chiếu khi điều tra thay đổi.
+Inventory outputs should record the observation timestamp, source DC, query errors, and operator. A snapshot without timestamp and data source is very difficult to reconcile when investigating changes.
 
-## 6. Kiến trúc đường truy cập quản trị
+## 6. Administrative access path architecture
 
 ```mermaid
 flowchart LR
-    U["Người quản trị định danh"] --> P["Thiết bị quản trị tin cậy"]
-    P --> G["Cổng PAM và xác thực"]
-    G --> A["Yêu cầu và phê duyệt"]
-    A --> J["Kích hoạt quyền có thời hạn"]
-    J --> S["Phiên quản trị giới hạn"]
-    S --> T["Tác vụ cấp forest"]
-    S --> E["Thu hồi và đóng phiên"]
-    A --> L["Bằng chứng độc lập"]
+    U["Named administrator"] --> P["Trusted administrative device"]
+    P --> G["PAM gateway and authentication"]
+    G --> A["Request and approval"]
+    A --> J["Time-bound privilege activation"]
+    J --> S["Constrained administrative session"]
+    S --> T["Forest-level task"]
+    S --> E["Revocation and session closure"]
+    A --> L["Independent evidence"]
     J --> L
     S --> L
     E --> L
 ```
 
-Đây là mô hình tham chiếu; không phải sản phẩm nào cũng triển khai từng khối bằng một thành phần riêng.
+This is a reference model; not every product implements each block as a separate component.
 
-### 6.1. Tài khoản và thiết bị
+### 6.1. Accounts and devices
 
-Dùng tài khoản thông thường cho email, duyệt web và công việc văn phòng; dùng tài khoản riêng cho quản trị danh tính. Chỉ kích hoạt quyền trong điều kiện đã kiểm tra.
+Use regular accounts for email, web browsing, and office work; use separate accounts for identity administration. Activate privileges only under verified conditions.
 
-Thiết bị quản trị cần hạn chế phần mềm và kết nối không phục vụ quản trị. Jump server dùng chung cho hỗ trợ desktop và thay đổi cấp forest có thể trở thành nơi hội tụ credential từ nhiều mức tin cậy.
+Administrative devices need restrictions on software and connections that do not serve administration. A jump server shared between desktop support and forest-level changes can become a convergence point for credentials from multiple trust levels.
 
-Kiểm tra đường đi thực tế của credential. Có cổng PAM ở đầu đường không chứng minh credential không xuất hiện trên máy đích hoặc trong phiên ngoài kiểm soát.
+Trace the actual path of credentials. Having a PAM gateway at the front of the path does not prove credentials do not appear on the target machine or in an uncontrolled session.
 
-Các đường cập nhật phần mềm, quản trị từ xa và khôi phục thiết bị quản trị cũng cần được xem xét. Nếu một nhóm quản trị máy văn phòng có thể thay toàn bộ cấu hình máy dùng EA, việc tách tài khoản chưa tạo ra mức bảo vệ mong muốn.
+Software update paths, remote management, and recovery paths of the administrative device itself also require review. If an office-workstation admin team can alter the entire configuration of a machine used for EA, account separation alone has not achieved the desired protection.
 
-### 6.2. Vai trò của vault
+### 6.2. Role of the vault
 
-Vault hỗ trợ lưu bí mật, checkout, giới hạn truy cập và luân chuyển theo cơ chế tích hợp. Cất mật khẩu EA thường trực trong vault vẫn để lại quyền thường trực trong AD.
+A vault supports secret storage, checkout, access restriction, and rotation via integrated mechanisms. Storing a standing EA password in a vault still leaves standing privilege in AD.
 
-Cần trả lời riêng:
+You must answer separately:
 
-1. Ai được yêu cầu hoặc lấy credential?
-2. Credential có lộ trực tiếp cho người dùng không?
-3. Tài khoản nhận EA khi nào?
-4. Hệ thống nào đảm bảo thu hồi khi hết hạn?
-5. Nếu vault hoặc connector ngừng hoạt động, đường khôi phục là gì?
+1. Who can request or retrieve the credentials?
+2. Are credentials exposed directly to the user?
+3. When does the account receive EA?
+4. Which system ensures revocation upon expiration?
+5. If the vault or connector goes down, what is the recovery path?
 
-Với tài khoản định danh, không tự đặt lại mật khẩu sau mọi phiên nếu thiết kế xác thực và chính sách không yêu cầu. Với bí mật dùng chung hoặc đã tiết lộ, phải có quy trình luân chuyển tương ứng. Mục tiêu là kiểm soát credential theo mô hình thực tế, không chỉ có nút Rotate trên dashboard.
+For named accounts, do not automatically reset the password after every session if authentication design and policy do not require it. For shared or exposed secrets, there must be a corresponding rotation workflow. The goal is credential control aligned with the actual model, not just having a Rotate button on a dashboard.
 
-Không dùng cùng một bí mật quản trị cho tất cả automation. Một lần lộ credential không nên làm mất khả năng phân biệt ai hoặc hệ thống nào đã thực hiện hoạt động.
+Do not use the same administrative secret for all automation. A single credential exposure should not destroy the ability to distinguish which person or system performed an activity.
 
-### 6.3. MFA và phạm vi bảo vệ
+### 6.3. MFA and protection scope
 
-MFA tại cổng PAM bảo vệ việc vào cổng đó; nó không tự áp dụng cho mọi giao thức hoặc đường đăng nhập trực tiếp vào AD.
+MFA at the PAM gateway protects entry to that gateway; it does not automatically apply to every protocol or direct logon path into AD.
 
-Kiểm tra các đường ngoài cổng: máy quản trị khác, RDP trực tiếp, công cụ dòng lệnh và credential từ phiên trước. Nếu chúng vẫn dùng được ngoài chính sách mong muốn, cần giải quyết bằng kiến trúc truy cập và cấu hình xác thực phù hợp.
+Check out-of-band paths: other admin machines, direct RDP, command-line tools, and credentials from prior sessions. If they still work outside desired policy, address them through access architecture and appropriate authentication configuration.
 
-EA trong AD DS cũng không tự trở thành vai trò được quản trị bởi Microsoft Entra PIM. Tích hợp hybrid cần được chứng minh cụ thể; không suy ra cấu hình PIM trên tenant đã thu hồi membership EA trong AD.
+EA in AD DS also does not automatically become a role managed by Microsoft Entra PIM. Hybrid integration must be specifically demonstrated; do not assume PIM configuration in the tenant has revoked EA membership in AD.
 
-## 7. Quy trình cấp quyền có thời hạn
+## 7. Time-bound privilege-granting workflow
 
-### 7.1. Trước khi kích hoạt
+### 7.1. Before activation
 
-Mỗi yêu cầu cần ghi:
+Each request should record:
 
-- Ticket hoặc mã change.
-- Tài khoản và người chịu trách nhiệm.
-- Tác vụ, đối tượng và thành phần bị tác động.
-- Vì sao delegation hoặc quyền nhỏ hơn không đáp ứng.
-- Thời điểm bắt đầu, hạn tối đa và điều kiện dừng.
-- Máy quản trị, đường kết nối, người duyệt.
-- Cách hoàn tác và cách phục hồi nếu quản trị AD bị gián đoạn.
+- Ticket or change ID.
+- Account and accountable person.
+- Task, target objects, and affected components.
+- Why delegation or narrower privileges do not suffice.
+- Start time, maximum limit, and stop condition.
+- Administrative machine, connection path, approver.
+- Rollback plan and recovery procedure if AD administration is disrupted.
 
-Không cấp EA trước rồi bổ sung ticket sau trong luồng thông thường. Khi khẩn cấp, dùng quy trình break-glass đã thiết kế với ngoại lệ và bằng chứng tương ứng.
+Do not grant EA first and add a ticket later in normal workflows. In emergencies, use the designed break-glass workflow with corresponding exceptions and evidence.
 
-### 7.2. Khi kích hoạt
+### 7.2. Upon activation
 
-Sau khi quyền được cấp:
+After the privilege is granted:
 
-1. Kiểm tra tài khoản, SID nhóm và thời hạn đúng yêu cầu.
-2. Xác nhận trạng thái tại DC liên quan và replication theo nhu cầu phiên.
-3. Tạo phiên đăng nhập mới theo cơ chế đã thiết kế để nhận quyền.
-4. Chỉ thực hiện tác vụ được duyệt.
-5. Dừng hoặc xin phê duyệt bổ sung nếu phạm vi thay đổi.
+1. Verify the account, group SID, and duration match the request.
+2. Confirm state on the relevant DC and replication according to session needs.
+3. Start a new logon session using the designed mechanism to receive the privilege.
+4. Perform only the approved task.
+5. Stop or request additional approval if scope changes.
 
-Không kỳ vọng mọi cửa sổ PowerShell mở trước khi cấp quyền tự cập nhật quyền đồng nhất. Membership trong directory và quyền trong access token đang tồn tại là hai lớp khác nhau.
+Do not expect every PowerShell window opened prior to privilege grant to automatically update permissions uniformly. Directory membership and privileges inside an existing access token are two different layers.
 
-Nếu một tác vụ cần thời gian dài hơn dự kiến, gia hạn phải là quyết định có ghi nhận. Không tự nối tiếp các yêu cầu ngắn để vượt giới hạn tổng thời gian.
+If a task takes longer than expected, extending must be a recorded decision. Do not chain consecutive short requests to bypass total duration limits.
 
-### 7.3. Hai cách triển khai thời hạn
+### 7.3. Two ways to implement duration
 
-**Membership thông thường do PAM điều phối:** hệ thống thêm principal, ghi hạn và chủ động xóa membership. Thiết kế cần xử lý connector lỗi, hàng đợi dừng và retry. Một scheduled task đơn lẻ không đủ nếu thiếu giám sát và đối soát độc lập.
+**Standard membership orchestrated by PAM:** the system adds the principal, records the limit, and actively deletes membership. The design must handle connector errors, stalled queues, and retries. A lone scheduled task is insufficient without monitoring and independent reconciliation.
 
-**Membership có TTL của AD:** môi trường đáp ứng điều kiện có thể dùng thành viên có thời hạn. `Add-ADGroupMember` có tham số `-MemberTimeToLive`; điều này không có nghĩa mọi forest đã sẵn sàng dùng TTL. Xem [tài liệu Add-ADGroupMember](https://learn.microsoft.com/en-us/powershell/module/activedirectory/add-adgroupmember?view=windowsserver2025-ps).
+**AD TTL-based membership:** environments meeting prerequisites can use time-limited membership. `Add-ADGroupMember` has a `-MemberTimeToLive` parameter; this does not mean every forest is ready for TTL. See [Add-ADGroupMember documentation](https://learn.microsoft.com/en-us/powershell/module/activedirectory/add-adgroupmember?view=windowsserver2025-ps).
 
-Đội nền tảng phải xác nhận forest functional level, tính năng PAM cần thiết, DC, replication và hệ thống điều phối đều phù hợp. Không bật optional feature cấp forest như bước phụ trong yêu cầu cấp EA.
+The platform team must confirm forest functional level, required PAM features, DCs, replication, and orchestration systems are all compatible. Do not enable a forest-wide optional feature as a side step inside an EA grant request.
 
-Ví dụ minh họa cho lab đã chuẩn bị đủ điều kiện:
+Illustrative example for a lab verified to meet prerequisites:
 
 ```powershell
-# Lenh Add-ADGroupMember se thay doi AD neu bo -WhatIf.
-# Chi dung trong lab da xac nhan dieu kien TTL.
-# $eaGroup va $rootPdc duoc xac dinh o phan kiem ke.
+# Add-ADGroupMember will modify AD if -WhatIf is removed.
+# Use only in a lab where TTL prerequisites are confirmed.
+# $eaGroup and $rootPdc are defined in the inventory section.
 
 $labAdmin = Get-ADUser -Identity 'adm.lab-change' -Server $rootPdc
 $requestedDuration = New-TimeSpan -Minutes 15
@@ -322,28 +322,28 @@ $grantPreview = @{
 Add-ADGroupMember @grantPreview
 ```
 
-`-WhatIf` chỉ mô phỏng tác động được cmdlet hỗ trợ, không cấp quyền và không chứng minh đường TTL hoạt động hoàn chỉnh. Không bỏ tùy chọn này chỉ để thử trên forest chưa được đánh giá.
+`-WhatIf` only simulates the impact supported by the cmdlet; it does not grant privileges and does not prove the full TTL path works end-to-end. Do not remove this option just to test on an unassessed forest.
 
-TTL chỉ giải quyết một phần vòng đời membership. JIT vẫn cần phê duyệt, định danh, kiểm soát phiên và xác minh kết thúc.
+TTL only solves part of the membership lifecycle. JIT still requires approval, identification, session control, and closure verification.
 
-## 8. Thu hồi quyền: nhiều hơn xóa thành viên
+## 8. Revoking privileges: more than removing members
 
-Khi membership bị xóa hoặc hết hạn, phiên đăng nhập và access token đã phát hành không nhất thiết biến mất ngay. Ticket Kerberos, phiên dịch vụ và trạng thái xác thực liên quan cần được xem xét theo cơ chế và đường truy cập thực tế.
+When membership is removed or expires, existing logon sessions and issued access tokens do not necessarily vanish immediately. Kerberos tickets, service sessions, and related authentication states must be reviewed according to actual mechanisms and access paths.
 
-Quy trình đóng phiên phải kiểm tra:
+Session closure procedures must check:
 
-1. Không còn membership trực tiếp hoặc qua nhóm khác.
-2. Thu hồi đã đến các DC mà đường truy cập sử dụng.
-3. Phiên quản trị đã đóng ở cổng PAM và máy đích liên quan.
-4. Không còn phiên ngoài cổng hoặc tiến trình tiếp tục chạy bằng context đã cấp.
-5. Lần truy cập mới không còn nhận EA theo thiết kế.
-6. Thay đổi đã thực hiện khớp với yêu cầu.
+1. No remaining direct or nested membership.
+2. Revocation has reached the DCs used by the access path.
+3. Administrative sessions are closed at the PAM gateway and relevant target machines.
+4. No out-of-gateway sessions or processes continue running with the granted context.
+5. New access attempts no longer receive EA as designed.
+6. Changes performed match the request.
 
-Không coi `klist purge` trên một máy là cách thu hồi toàn forest. Nó không tự đóng mọi phiên, hủy mọi access token hoặc đảo ngược thay đổi.
+Do not treat `klist purge` on one machine as a forest-wide revocation method. It does not automatically close all sessions, cancel all access tokens, or revert changes.
 
-Đặt lại mật khẩu cũng không phải bằng chứng duy nhất rằng mọi quyền sử dụng credential đã phát hành đều kết thúc. Khi nghi bị xâm nhập, dùng quy trình ứng phó sự cố thay vì chỉ đóng ticket PAM.
+Resetting a password is also not sole proof that all access using issued credentials has ended. When compromise is suspected, follow incident response procedures rather than just closing the PAM ticket.
 
-### 8.1. Định nghĩa hoàn tất
+### 8.1. Definition of done
 
 ```text
 Approved
@@ -357,72 +357,72 @@ Approved
   -> Closed
 ```
 
-Thu hồi thất bại phải tạo lỗi cần xử lý, không đổi thành thành công chỉ vì đồng hồ portal đã đến hạn.
+Failed revocation must generate an error requiring action, not turn into success merely because the portal timer expired.
 
-Đối soát nên chạy độc lập với workflow cấp quyền. Nếu cùng một connector vừa cấp, vừa thu hồi, vừa tự tuyên bố mọi bước thành công mà không có quan sát bên ngoài, một lỗi của connector có thể che luôn sai lệch.
+Reconciliation should run independently of the provisioning workflow. If the same connector grants, revokes, and self-declares every step successful without external observation, a connector bug can hide discrepancies.
 
-## 9. Giới hạn nơi được sử dụng EA
+## 9. Restricting where EA can be used
 
-Mục tiêu là tránh đưa credential hoặc phiên cấp forest xuống máy có mức tin cậy thấp hơn.
+The objective is to avoid exposing forest-level credentials or sessions onto machines with lower trust levels.
 
-Với workstation và member server không phục vụ quản trị danh tính, có thể thiết kế chính sách ngăn các kiểu đăng nhập EA không phù hợp. Microsoft liệt kê các quyền từ chối network, batch, service, local và Remote Desktop Services trong [hướng dẫn bảo vệ Enterprise Admins](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
+For workstations and member servers not used for identity administration, policies can be designed to block inappropriate EA logon types. Microsoft lists deny rights for network, batch, service, local, and Remote Desktop Services in [guidance on securing Enterprise Admins](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
 
-Áp dụng phải có phạm vi OU, nhóm máy và ngoại lệ rõ ràng. Không sao chép chính sách workstation vào DC hoặc liên kết ở domain root khi chưa kiểm tra tác động.
+Application must have clear OU scope, machine groups, and exceptions. Do not copy a workstation policy to DCs or link it at the domain root without testing impact.
 
-Trong lab cần xác minh:
+In the lab, verify:
 
-- Máy nào nhận GPO và máy nào không.
-- Có xung đột giữa quyền cho phép và từ chối không.
-- Đường quản trị danh tính hợp lệ còn hoạt động.
-- Đường khôi phục dùng được đúng nơi thiết kế.
-- Không có service hoặc scheduled task phụ thuộc EA.
+- Which machines receive the GPO and which do not.
+- Whether there are conflicts between allow and deny rights.
+- Valid identity administration paths still work.
+- Recovery paths work at the designed locations.
+- No service or scheduled task depends on EA.
 
-Nếu service dùng EA, phải thiết kế lại quyền dịch vụ. Ngoại lệ vô thời hạn chỉ tiếp tục giữ nguyên phụ thuộc đó.
+If a service uses EA, redesign the service's permissions. Indefinite exceptions merely preserve that dependency.
 
-Không xóa EA khỏi Administrators của các domain chỉ để làm giảm con số quyền trên báo cáo. Giữ cấu trúc khôi phục có chủ đích và giảm việc cấp membership, theo [khuyến nghị Microsoft](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
+Do not remove EA from domain Administrators groups just to reduce privilege counts on reports. Preserve intentional recovery structure and reduce membership grants, per [Microsoft recommendations](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-e--securing-enterprise-admins-groups-in-active-directory).
 
-## 10. AdminSDHolder và tài khoản từng có đặc quyền
+## 10. AdminSDHolder and previously privileged accounts
 
-EA thuộc các nhóm được bảo vệ trong AD DS. AdminSDHolder và SDProp có thể ảnh hưởng tới security descriptor và inheritance của principal được bảo vệ. Delegation trên OU vì vậy không nhất thiết tác động như mong đợi tới tài khoản vừa được cấp quyền quản trị.
+EA belongs to AD DS protected groups. AdminSDHolder and SDProp can affect the security descriptor and inheritance of protected principals. OU delegation therefore does not necessarily take effect as expected on an account that was recently granted administrative privileges.
 
-Cần nhớ:
+Remember:
 
-- Tài khoản từng thuộc nhóm được bảo vệ có thể còn `adminCount=1` sau khi rời nhóm.
-- Inheritance không tự trở về trạng thái mong muốn chỉ vì membership bị xóa.
-- `adminCount` không phải nguồn duy nhất để xác định ai đang có EA.
-- Không sửa AdminSDHolder hoặc bật inheritance hàng loạt để xử lý nhanh lỗi quyền.
+- An account that once belonged to a protected group may retain `adminCount=1` after leaving the group.
+- Inheritance does not automatically return to the desired state merely because membership was removed.
+- `adminCount` is not the sole source for determining who currently holds EA.
+- Do not modify AdminSDHolder or bulk-enable inheritance as a quick fix for permission errors.
 
-Microsoft mô tả cơ chế bảo vệ trong [Appendix C: Protected Accounts and Groups](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory), và trạng thái sau khi rời nhóm trong [Reducing the Active Directory Attack Surface](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/reducing-the-active-directory-attack-surface).
+Microsoft describes the protection mechanism in [Appendix C: Protected Accounts and Groups](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory), and post-removal state in [Reducing the Active Directory Attack Surface](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/reducing-the-active-directory-attack-surface).
 
-Nếu thường xuyên đưa tài khoản vào và ra EA, đội AD phải đánh giá trước tác động tới lifecycle. Khôi phục ACL cần quy trình riêng, dựa trên toàn bộ membership và mục tiêu bảo vệ tài khoản.
+If accounts are frequently added to and removed from EA, the AD team must evaluate lifecycle impact in advance. ACL restoration requires a separate procedure based on total membership and account-protection goals.
 
-Không dùng sự tồn tại của adminCount như lý do giữ quyền EA. Đó là hai vấn đề khác nhau: một bên là trạng thái bảo vệ đối tượng, một bên là quyền quản trị hiện tại.
+Do not use the presence of adminCount as a reason to keep EA privileges. Those are two distinct issues: one is object-protection state, the other is current administrative privilege.
 
-## 11. Giám sát và cảnh báo
+## 11. Monitoring and alerting
 
-### 11.1. Đúng nhóm, đúng sự kiện, đúng DC
+### 11.1. Right group, right events, right DCs
 
-Với EA là universal security group, các sự kiện đáng chú ý gồm:
+With EA being a universal security group, notable events include:
 
-| Event ID | Ý nghĩa | Cách dùng |
+| Event ID | Meaning | Usage |
 | --- | --- | --- |
-| 4756 | Thêm thành viên vào security-enabled universal group | Đối chiếu SID nhóm, principal, actor, ticket |
-| 4757 | Xóa thành viên khỏi nhóm loại trên | Kiểm tra thu hồi membership thông thường |
-| 4755 | Thay đổi universal security group | Điều tra thuộc tính và actor |
-| 5136 | Đối tượng directory bị sửa | Bổ sung quan sát khi audit policy và SACL phù hợp |
-| 4624 | Đăng nhập thành công | Tương quan tài khoản, máy và thời gian |
-| 4672 | Đặc quyền nhạy cảm được gán cho phiên mới | Dữ liệu hỗ trợ, không riêng cho EA |
-| 1102 | Security audit log bị xóa | Cảnh báo tác động tới bằng chứng |
+| 4756 | A member was added to a security-enabled universal group | Reconcile group SID, principal, actor, ticket |
+| 4757 | A member was removed from such a group | Verify normal membership revocation |
+| 4755 | A security-enabled universal group was changed | Investigate attributes and actor |
+| 5136 | A directory service object was modified | Supplementary observation with appropriate audit policy and SACLs |
+| 4624 | Successful logon | Correlate account, machine, and timestamp |
+| 4672 | Special privileges assigned to new logon | Supporting data, not specific to EA |
+| 1102 | The Security audit log was cleared | Alert on evidence tampering |
 
-Ý nghĩa và nhóm audit được trình bày trong [Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration). Không coi 4672 là sự kiện “người dùng vừa được thêm vào EA”.
+Audit meanings and categories are covered in [Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration). Do not treat 4672 as an event meaning "a user was just added to EA."
 
-Cần bật audit phù hợp trên DC, kiểm tra thu thập, đồng bộ thời gian và chuyển log tới nơi lưu độc lập. Sự kiện membership xuất hiện tại DC xử lý thay đổi; chỉ thu từ PDC không đảm bảo bao phủ mọi đường ghi.
+Appropriate auditing must be enabled on DCs, with collection, time synchronization, and forwarding to independent storage verified. Membership events appear on the DC processing the change; collecting only from the PDC does not guarantee coverage of all write paths.
 
-Với TTL, kiểm thử tín hiệu khi membership hết hạn. Không mặc định tự hết hạn tạo cùng chuỗi sự kiện như xóa thủ công.
+With TTL, test the signal emitted when membership expires. Do not assume automatic expiration produces the exact same event sequence as manual removal.
 
-### 11.2. Truy vấn membership event theo SID
+### 11.2. Querying membership events by SID
 
-Ví dụ chỉ đọc dưới đây dùng biến ở phần kiểm kê:
+The read-only example below uses variables from the inventory section:
 
 ```powershell
 $rootDCs = @(
@@ -472,180 +472,180 @@ $membershipEvents |
     Format-Table -AutoSize
 ```
 
-Đọc XML theo tên field tránh phụ thuộc ngôn ngữ thông điệp hiển thị.
+Reading XML by field name avoids depending on localized message display text.
 
-Đây là script khảo sát, không phải bộ thu thập vận hành hoàn chỉnh. Lỗi truy cập DC, log bị ghi đè hoặc thiếu audit là khoảng trống dữ liệu. Không trả ra dòng nào chưa chứng minh không có thay đổi.
+This is a survey script, not a complete operational collector. DC access errors, overwritten logs, or missing audit policies are data gaps. Returning zero rows does not prove no changes occurred.
 
-Nếu connector thêm thành viên, actor trong AD log có thể là connector. Muốn tìm người yêu cầu phải nối sự kiện với nhật ký PAM, approval và phiên.
+If a connector adds members, the actor in AD logs may be the connector. To find the requester, correlate the event with PAM logs, approvals, and sessions.
 
-### 11.3. Cảnh báo có ngữ cảnh nghiệp vụ
+### 11.3. Alerts with business context
 
-Nên phát hiện:
+You should detect:
 
-- Membership EA không có yêu cầu đã duyệt đang hiệu lực.
-- Principal, actor hoặc thời gian khác dữ liệu ticket.
-- Membership tồn tại quá hạn.
-- Nhóm mới được lồng vào EA.
-- Membership hoặc ACL của nhóm trung gian thay đổi.
-- Tài khoản EA đăng nhập từ máy ngoài đường quản trị.
-- Connector không thể thu hồi.
-- Cấu hình cấp quyền hoặc audit bị sửa ngoài kế hoạch.
-- Thu thập log ngừng hoạt động.
+- EA membership without an active approved request.
+- Principal, actor, or timing differing from ticket data.
+- Membership persisting past expiration.
+- New group nested into EA.
+- Membership or ACL of an intermediate group changing.
+- EA account logging on from a machine outside the administrative path.
+- Connector failing to revoke.
+- Provisioning or audit configuration modified outside planned changes.
+- Log collection stopping.
 
-Mỗi cảnh báo cần owner và hành động. Dashboard chuyển đỏ nhưng không có người xử lý khi quyền quá hạn không tạo ra kiểm soát hiệu quả.
+Every alert needs an owner and an action. A dashboard turning red with no one handling expired privileges does not produce effective control.
 
-Các hoạt động được phê duyệt vẫn cần ghi log. Không tắt cảnh báo bằng cách bỏ hoàn toàn dữ liệu; nên đánh dấu hoạt động khớp ticket và giữ lại bằng chứng để review.
+Approved activities still need logging. Do not silence alerts by dropping data completely; instead mark activities matching tickets and retain evidence for review.
 
-## 12. Bằng chứng cho mỗi lần dùng EA
+## 12. Evidence for each EA usage
 
-| Nhóm bằng chứng | Trường tối thiểu minh họa |
+| Evidence group | Minimum illustrative fields |
 | --- | --- |
-| Yêu cầu | Ticket, lý do, tác vụ, phạm vi |
-| Danh tính | Người thực hiện, tài khoản, SID |
-| Phê duyệt | Người duyệt, thời gian, quyết định, hạn |
-| Cấp quyền | SID nhóm, principal, DC, thời điểm, cơ chế thời hạn |
-| Phiên | Máy nguồn, máy đích, mã phiên, thời gian |
-| Thay đổi | Kết quả tác vụ, diff cấu hình hoặc log phù hợp |
-| Thu hồi | Membership sau thu hồi, trạng thái phiên, truy cập mới |
-| Kết luận | Người review, sai lệch, hành động tiếp theo |
+| Request | Ticket, reason, task, scope |
+| Identity | Executor, account, SID |
+| Approval | Approver, timestamp, decision, expiration |
+| Provisioning | Group SID, principal, DC, timestamp, duration mechanism |
+| Session | Source machine, target machine, session ID, timestamps |
+| Change | Task outcome, configuration diff, or appropriate logs |
+| Revocation | Post-revocation membership, session state, new access test |
+| Conclusion | Reviewer, discrepancies, follow-up actions |
 
-Session recording hữu ích nhưng không nhất thiết thấy mọi tác động của script, API, tác vụ nền hoặc kết nối ngoài phiên. Cần tương quan recording với log và thay đổi đối tượng.
+Session recording is useful, but it does not necessarily capture all effects of scripts, APIs, background tasks, or out-of-session connections. Recordings must be correlated with logs and object changes.
 
-Lưu bằng chứng tại nơi người đang dùng EA không dễ sửa hoặc xóa toàn bộ. Chính sách lưu giữ và quyền đọc phải tính tới dữ liệu nhạy cảm trong transcript. Không ghi mật khẩu vào log để chứng minh đã dùng vault.
+Store evidence where the person currently using EA cannot easily alter or delete all of it. Retention policies and read permissions must account for sensitive data in transcripts. Do not log passwords just to prove the vault was used.
 
-Đối với thay đổi cấu hình, một kết quả “command completed” chưa cho biết trạng thái cuối đúng hay sai. Cần xác định trước kết quả mong đợi và lưu quan sát sau tác vụ.
+For configuration changes, a "command completed" result does not show whether the final state is right or wrong. Define expected outcomes in advance and store post-task observations.
 
-### 12.1. Chỉ số vận hành
+### 12.1. Operational metrics
 
-Các chỉ số có thể theo dõi:
+Trackable metrics include:
 
-- Số principal có EA ngoài cửa sổ được duyệt.
-- Số lần cấp quyền không nối được với ticket.
-- Số lần thu hồi hoặc đóng phiên thất bại.
-- Khoảng thời gian sai lệch từ khi hết hạn đến khi xử lý xong.
-- Số ngoại lệ thường trực và tuổi ngoại lệ.
-- Tỷ lệ phiên thiếu bằng chứng kết thúc.
-- Khoảng thời gian mất thu thập log.
+- Number of principals holding EA outside approved windows.
+- Number of grants not linked to a ticket.
+- Number of failed revocations or session closures.
+- Delay between expiration and completed remediation.
+- Number of standing exceptions and exception age.
+- Percentage of sessions missing closure evidence.
+- Duration of log-collection outages.
 
-Không tối ưu chỉ số “số người trong nhóm” bằng cách chuyển toàn bộ quyền vào một tài khoản dùng chung. Việc đó giảm số dòng nhưng làm yếu khả năng quy trách nhiệm.
+Do not optimize the "people in group" metric by consolidating all privileges into one shared account. That reduces row count while weakening accountability.
 
-## 13. Tình huống minh họa
+## 13. Illustrative scenario
 
-Công ty An Phúc có ba domain trong một forest và sáu tài khoản EA thường trực. Một kỹ sư dùng EA để vận hành ứng dụng, đôi khi đăng nhập workstation hỗ trợ.
+An Phuc Company has three domains in one forest and six standing EA accounts. One engineer uses EA to run applications and occasionally logs on to a support workstation.
 
-Đội PAM kiểm kê công việc và phát hiện:
+The PAM team inventories the work and discovers:
 
-- Ba tài khoản chỉ quản trị member server.
-- Hai tài khoản reset mật khẩu và quản lý nhóm trong OU nghiệp vụ.
-- Một tài khoản dùng khi thay đổi hạ tầng danh tính cấp forest.
-- Một scheduled task chạy bằng credential của tài khoản đầu tiên.
+- Three accounts only administer member servers.
+- Two accounts reset passwords and manage groups in business OUs.
+- One account is used for forest-level identity infrastructure changes.
+- One scheduled task runs using the credentials of the first account.
 
-### 13.1. Thiết kế lại
+### 13.1. Redesign
 
-Đội hạ tầng thiết kế quyền có phạm vi cho server và OU. Scheduled task chuyển sang danh tính dịch vụ với quyền thích hợp sau kiểm thử. Các công việc này không còn cần EA.
+The infrastructure team designs scoped permissions for servers and OUs. The scheduled task moves to a service identity with appropriate permissions after testing. These tasks no longer require EA.
 
-Với thay đổi cấp forest, tổ chức yêu cầu tài khoản riêng, ticket có lý do, người duyệt độc lập và cửa sổ minh họa 30 phút. Phiên chỉ bắt đầu từ thiết bị quản trị đã đăng ký.
+For forest-level changes, the organization requires a dedicated account, a justified ticket, an independent approver, and an illustrative 30-minute window. Sessions start only from registered administrative devices.
 
-Tài khoản khôi phục được quản lý bằng quy trình riêng và có diễn tập; không dùng để vượt quy trình hằng ngày.
+Recovery accounts are managed via a separate workflow with drills; they are not used to bypass daily workflows.
 
-### 13.2. Sai lệch trong lần chạy thử
+### 13.2. Discrepancy during pilot run
 
-Portal báo Expired, membership biến mất trên DC của connector, nhưng phiên quản trị trên máy đích vẫn mở. Đây là lỗi định nghĩa hoàn tất.
+The portal reports Expired and membership disappears on the connector's DC, yet the administrative session on the target machine remains open. This is a failure in the definition of done.
 
-Đội PAM bổ sung đóng phiên, xác minh trên đường truy cập thực tế và kiểm tra truy cập mới. Ticket chỉ đóng khi hoàn tất hoặc chuyển thành sự cố có owner.
+The PAM team adds session closure, verification on the actual access path, and a new-access check. Tickets close only when verified complete or escalate to an owned incident.
 
-Sau đó một lần cấp quyền xuất hiện actor là tài khoản connector chứ không phải kỹ sư. Đội nối mã yêu cầu PAM, thời điểm cấp, SID tài khoản nhận quyền và phiên để xác định người đã yêu cầu. Không đổi tên tài khoản connector thành tên người dùng chỉ để làm đẹp log.
+Later, one grant shows the actor as the connector account rather than the engineer. The team links the PAM request ID, grant timestamp, grantee account SID, and session to identify the requester. Do not rename the connector account to a user's name just to make logs look neat.
 
-Tình huống cho thấy phải quan sát directory, phiên và thay đổi thực tế. Một nhãn trạng thái trên portal không thay thế được ba lớp này.
+The scenario shows that directory state, sessions, and actual changes must all be observed. A status label on a portal does not replace these three layers.
 
-## 14. Khi nghi EA bị sử dụng trái phép
+## 14. When unauthorized EA use is suspected
 
-Trình tự tham chiếu:
+Reference sequence:
 
-1. Xác nhận SID nhóm, principal và DC phát sinh sự kiện.
-2. Đối chiếu ticket, hoạt động khẩn cấp và actor connector.
-3. Bảo toàn log DC, PAM, thiết bị quản trị và máy đích.
-4. Ngăn phiên và đường truy cập trái phép theo kế hoạch ứng phó.
-5. Thu hồi membership và đường cấp quyền ngoài quy trình.
-6. Kiểm tra tài khoản mới, nhóm lồng nhau, ACL, chính sách và thay đổi hạ tầng trong khoảng liên quan.
-7. Quyết định phạm vi khôi phục cùng đội AD và ứng phó sự cố.
-8. Theo dõi sự tái xuất hiện của quyền hoặc hành vi đáng ngờ.
+1. Confirm the group SID, principal, and DC generating the event.
+2. Reconcile tickets, emergency activities, and connector actors.
+3. Preserve DC, PAM, administrative device, and target machine logs.
+4. Block unauthorized sessions and access paths per the response plan.
+5. Revoke out-of-band membership and provisioning paths.
+6. Check for new accounts, nested groups, ACLs, policies, and infrastructure changes within the relevant window.
+7. Decide recovery scope together with the AD and incident response teams.
+8. Monitor for reappearance of privileges or suspicious activity.
 
-Không xóa principal khỏi EA rồi kết luận đã xử lý xong. Người từng có quyền có thể tạo cơ chế truy cập khác.
+Do not remove the principal from EA and conclude the issue is resolved. Someone who held the privilege may have created other access mechanisms.
 
-Khôi phục cấp forest và thay đổi bí mật quan trọng phải theo runbook chuyên biệt. Không tự động thực hiện hàng loạt thay đổi chỉ dựa trên một sự kiện membership.
+Forest-level recovery and rotating critical secrets must follow dedicated runbooks. Do not automatically make sweeping bulk changes based solely on one membership event.
 
-Cũng không xóa log hoặc reset toàn bộ máy ngay trước khi bảo toàn bằng chứng cần thiết. Ưu tiên thực tế giữa cô lập và thu thập phải được đội ứng phó quyết định theo diễn biến sự cố.
+Nor should you delete logs or immediately reset all machines before preserving necessary evidence. Practical priority between containment and collection must be decided by the response team based on how the incident unfolds.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Dùng tên nhóm thay SID | Bỏ sót đổi tên hoặc khác ngôn ngữ | Tìm từ root domain SID và RID 519 |
-| Chỉ kiểm kê user trực tiếp | Bỏ sót nhóm lồng nhau | Giữ danh sách trực tiếp và đường membership |
-| Vault giữ EA thường trực | Bí mật được quản lý nhưng quyền còn dài hạn | Tách quản lý bí mật khỏi vòng đời quyền |
-| Tự duyệt mọi yêu cầu | Mất kiểm soát độc lập | Phân vai và review ngoại lệ |
-| Hết hạn portal là đóng ticket | Membership hoặc phiên còn tồn tại | Xác minh ở directory và đường truy cập |
-| Chỉ lấy log một DC | Thiếu sự kiện thay đổi | Thu thập đủ DC liên quan |
-| EA chạy service | Credential cấp forest tồn tại dài hạn | Thiết kế danh tính dịch vụ phù hợp |
-| Deny logon quá rộng | Hỏng đường quản trị/khôi phục | Thử nghiệm phạm vi theo nhóm máy |
-| Xóa adminCount hàng loạt | Thay đổi bảo vệ ACL thiếu căn cứ | Kiểm tra lifecycle từng đối tượng |
-| MFA portal được coi là bảo vệ mọi giao thức | Đường trực tiếp còn tồn tại | Kiểm tra từng đường thực tế |
+| Using group name instead of SID | Misses renames or localization | Locate via root domain SID and RID 519 |
+| Inventorying only direct users | Misses nested groups | Keep direct list and membership paths |
+| Vault holding standing EA | Secret is managed but privilege remains long-lived | Separate secret management from privilege lifecycle |
+| Self-approving every request | Loses independent control | Separate roles and review exceptions |
+| Closing ticket upon portal expiration | Membership or sessions may persist | Verify at the directory and access path |
+| Collecting logs from only one DC | Misses change events | Collect from all relevant DCs |
+| Running services with EA | Forest-level credentials exist long-term | Design appropriate service identities |
+| Overly broad deny logon | Breaks admin/recovery paths | Test scope by machine group |
+| Bulk-clearing adminCount | Unjustified ACL protection changes | Check object lifecycle individually |
+| Treating portal MFA as protecting all protocols | Direct paths still exist | Verify each actual path |
 
-## 16. Bài thực hành trong lab
+## 16. Hands-on lab exercise
 
-### 16.1. Chuẩn bị
+### 16.1. Preparation
 
-Dùng forest lab tách biệt, ít nhất một DC và máy quản trị có RSAT. Nếu có điều kiện, thêm child domain để quan sát khác biệt giữa root domain và domain đang đăng nhập.
+Use an isolated lab forest with at least one DC and an administrative machine with RSAT. If available, add a child domain to observe differences between the root domain and the logged-on domain.
 
-Chuẩn bị tài khoản lab, nhóm trung gian và thu thập log. Không dùng tài khoản hoặc credential sản xuất.
+Prepare lab accounts, an intermediate group, and log collection. Do not use production accounts or credentials.
 
-### 16.2. Thực hiện
+### 16.2. Execution
 
-1. Xác định forest root domain và SID EA bằng script chỉ đọc.
-2. Chụp thành viên trực tiếp và đệ quy.
-3. Trong hoạt động lab được cho phép, quan sát membership qua nhóm trung gian.
-4. Tìm sự kiện theo SID; đối chiếu actor và DC.
-5. Viết yêu cầu EA giả định với tác vụ, approval, hạn và máy nguồn.
-6. Mô phỏng cấp và thu hồi; chỉ dùng TTL nếu lab hỗ trợ.
-7. So sánh phiên mở trước và sau khi cấp quyền.
-8. Sau thu hồi, kiểm tra membership, phiên đang mở và truy cập mới.
-9. Lập bảng bằng chứng, ghi rõ phần đã xác minh và chưa xác minh.
-10. Đưa lab về trạng thái ban đầu theo kế hoạch.
+1. Identify the forest root domain and EA SID using the read-only script.
+2. Capture direct and recursive members.
+3. In an authorized lab activity, observe membership via an intermediate group.
+4. Search events by SID; reconcile actor and DC.
+5. Write a mock EA request with task, approval, duration, and source machine.
+6. Simulate grant and revocation; use TTL only if the lab supports it.
+7. Compare sessions opened before and after the privilege grant.
+8. After revocation, verify membership, open sessions, and new access attempts.
+9. Build an evidence table clearly recording verified and unverified items.
+10. Return the lab to its initial state per plan.
 
-Không cần thực hiện một thay đổi nguy hiểm cấp forest để kiểm tra kỹ năng điều phối PAM. Chọn thao tác lab an toàn và tập trung vòng đời quyền.
+You do not need to perform a dangerous forest-level change to test PAM orchestration skills. Choose safe lab operations and focus on the privilege lifecycle.
 
-### 16.3. Tiêu chí hoàn thành
+### 16.3. Completion criteria
 
-Người học cần chứng minh:
+Learners must demonstrate:
 
-- Đã tìm đúng nhóm của root domain.
-- Không kết luận an toàn từ truy vấn lỗi hoặc thiếu dữ liệu.
-- Phân biệt thành viên trực tiếp và đường lồng nhau.
-- Có người yêu cầu, người duyệt và tài khoản thực hiện rõ ràng.
-- Có thời hạn và cách phát hiện thu hồi thất bại.
-- Không đồng nhất hết hạn membership với mọi phiên đã kết thúc.
-- Có bằng chứng sau phiên và không còn thay đổi lab ngoài dự kiến.
+- Identifying the correct group in the root domain.
+- Not concluding safety from failed queries or missing data.
+- Distinguishing direct members from nested paths.
+- Having clear requester, approver, and executor accounts.
+- Having a duration limit and a way to detect failed revocation.
+- Not equating membership expiration with all sessions having ended.
+- Retaining post-session evidence and leaving no unintended lab changes.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao không lấy SID của child domain cộng RID 519 để tìm EA?
-2. EA rỗng có chứng minh không ai tự cấp EA được không?
-3. Vì sao lưu mật khẩu trong vault chưa giải quyết quyền thường trực?
-4. Nhóm lồng nhau làm tăng phạm vi cần giám sát như thế nào?
-5. Portal báo Expired nhưng phiên máy đích còn mở: yêu cầu hoàn tất chưa?
-6. Event 4672 có chứng minh một người vừa được thêm vào EA không?
-7. Vì sao chỉ thu Security log từ PDC có thể thiếu bằng chứng?
-8. Có nên tự xóa adminCount sau mỗi lần rời EA không?
-9. Yêu cầu kéo dài nhiều ngày cần được xem xét lại ra sao?
-10. Khi actor AD là connector, cần nối dữ liệu nào để tìm người yêu cầu?
+1. Why can't you take a child domain SID plus RID 519 to find EA?
+2. Does an empty EA group prove no one can grant EA to themselves?
+3. Why does storing a password in a vault not solve standing privilege?
+4. How do nested groups expand the scope that must be monitored?
+5. Portal shows Expired, yet a target machine session remains open: is the request complete?
+6. Does Event 4672 prove someone was just added to EA?
+7. Why might collecting Security logs only from the PDC miss evidence?
+8. Should `adminCount` be automatically cleared after every removal from EA?
+9. How should multi-day requests be re-evaluated?
+10. When the AD actor is a connector, what data must be joined to find the requester?
 
-Gợi ý lập luận: bắt đầu từ tác vụ và đối tượng, rồi kiểm tra đường cấp quyền, sử dụng và thu hồi. Mỗi kết luận cần bằng chứng ở đúng lớp mà nó mô tả.
+Reasoning hint: start from the task and target objects, then trace the grant, usage, and revocation paths. Every conclusion requires evidence at the exact layer it describes.
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Principles to remember
 
-Enterprise Admin control là kiểm soát một năng lực tác động toàn forest. Giữ nhóm ít thành viên chỉ là điểm khởi đầu.
+Enterprise Admin control is controlling a forest-wide impact capability. Keeping the group small is only the starting point.
 
-Thiết kế có hiệu quả khi quyền được dùng đúng tác vụ, đúng danh tính, qua đường quản trị tin cậy và trong thời gian đã duyệt. Tổ chức đồng thời phải phát hiện cấp quyền ngoài quy trình, thu hồi quyền và kiểm chứng trạng thái sau phiên.
+Design is effective when privileges are used for the right task, by the right identity, through a trusted administrative path, and within an approved window. The organization must simultaneously detect out-of-band grants, revoke privileges, and verify post-session state.
 
-Khi chưa chứng minh được một bước, hãy ghi khoảng trống và giao owner xử lý. Không biến truy vấn rỗng, việc không thấy cảnh báo hoặc nhãn Expired thành bằng chứng rằng quyền đã được kiểm soát đầy đủ.
+When a step cannot yet be proved, record the gap and assign an owner to address it. Do not turn empty queries, absence of alerts, or an Expired label into proof that privileges are fully controlled.

@@ -1,50 +1,50 @@
-# Role — Vai trò trong phân quyền
+# Role — Roles in Authorization
 
-## 1. Vai trò là một đơn vị tổ chức quyền
+## 1. A role is a unit for organizing permissions
 
-Role, hay vai trò, biểu diễn một nhóm quyền gắn với trách nhiệm trong hệ thống. Thay vì cấp từng quyền riêng lẻ cho mỗi tài khoản, hệ thống định nghĩa những vai trò như người xem hồ sơ, người chỉnh sửa thông tin công việc hoặc người quản trị danh tính, rồi gán vai trò phù hợp cho chủ thể.
+A role represents a group of permissions tied to a responsibility in a system. Rather than granting individual permissions to each account, the system defines roles such as profile viewer, work-info editor, or identity administrator, and assigns appropriate roles to subjects.
 
-Trong mô hình RBAC, hai quan hệ nền tảng là gán người dùng vào vai trò và gán quyền vào vai trò. Mô hình còn có khái niệm kích hoạt vai trò trong phiên. Đây là các khái niệm được trình bày trong tài liệu mô hình RBAC của NIST; trang dự án hiện được lưu trữ để tham khảo lịch sử, không phải tài liệu cập nhật cho một sản phẩm cụ thể. [Nguồn: NIST, Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+In the RBAC model, two foundational relationships are assigning users to roles and assigning permissions to roles. The model also includes the concept of activating roles within a session. These concepts are presented in NIST's RBAC model documentation; the project page is now archived for historical reference rather than current product documentation. [Source: NIST, Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-Ví dụ, một nhân viên nhân sự cần đọc hồ sơ và sửa thông tin công việc. Nếu có 50 người cùng trách nhiệm đó, cấp một role đã được duyệt giúp nhóm IAM quản lý nhất quán hơn so với tự chọn lại hàng chục permission cho từng người.
+For example, an HR specialist needs to read profiles and edit work information. If 50 people share that responsibility, assigning an approved role helps the IAM team manage access more consistently than manually picking dozens of permissions per person.
 
-Role không chứng minh danh tính người dùng. Xác thực xác định ngữ cảnh chủ thể; phân quyền dùng role cùng các điều kiện khác để quyết định chủ thể được làm gì. Việc đăng nhập bằng MFA cũng không tự cấp một role quản trị.
+A role does not prove a user's identity. Authentication establishes the subject context; authorization uses roles along with other conditions to decide what the subject may do. Logging in with MFA also does not automatically grant an administrative role.
 
-## 2. Role khác permission, group và scope như thế nào?
+## 2. How does a role differ from permission, group, and scope?
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Subject | Ai hoặc workload nào đang yêu cầu? | Tài khoản `u-104`, dịch vụ đồng bộ nhân sự |
-| Permission | Được thực hiện hành động nào? | `profile:work-info:update` |
-| Role | Những quyền nào đi cùng một trách nhiệm? | `HR_EDITOR` |
-| Group | Những chủ thể nào được tập hợp theo một tiêu chí? | Nhóm nhân sự chi nhánh phía Nam |
-| Scope của assignment | Vai trò có hiệu lực ở đâu? | Tenant A, phòng ban D1 hoặc một dự án |
-| Policy hoặc constraint | Còn điều kiện nào phải thỏa? | Không tự phê duyệt yêu cầu của mình |
+| Subject | Who or which workload is requesting? | Account `u-104`, HR sync service |
+| Permission | Which action is allowed? | `profile:work-info:update` |
+| Role | Which permissions go with a responsibility? | `HR_EDITOR` |
+| Group | Which subjects are grouped by a criterion? | Southern branch HR group |
+| Assignment scope | Where is the role effective? | Tenant A, department D1, or a project |
+| Policy or constraint | What other conditions must hold? | Cannot self-approve one's own request |
 
-Một group có thể được ánh xạ tới role, nhưng hai khái niệm không tự đồng nhất. Nhóm thư mục “Phòng Nhân sự” mô tả tập người; role `HR_EDITOR` mô tả quyền theo trách nhiệm của ứng dụng. Không phải mọi thành viên phòng nhân sự đều cần quyền chỉnh sửa cùng một loại dữ liệu.
+A group can be mapped to a role, but the two concepts are not identical. A directory group “HR Department” describes a set of people; the `HR_EDITOR` role describes permissions tied to an application responsibility. Not every member of HR needs permission to edit the same kinds of data.
 
-Tương tự, chức danh “trưởng phòng” là dữ liệu tổ chức, không phải một bộ quyền kỹ thuật cố định cho mọi dịch vụ. Ứng dụng phải định nghĩa rõ chức danh hoặc quan hệ tổ chức nào dẫn đến quyền nào và trong phạm vi nào.
+Similarly, an organizational job title like “department head” is organizational data, not a fixed technical permission set across all services. The application must explicitly define which titles or organizational relationships lead to which permissions and in which scope.
 
-Trong bài, “scope của assignment” là phạm vi tài nguyên áp dụng cho một lần gán vai trò. Nó không mặc nhiên có cùng nghĩa với tham số OAuth `scope`. Nếu một token OAuth có scope truy cập API, hệ thống vẫn cần hiểu chủ thể, quyền và phạm vi tài nguyên theo hợp đồng của dịch vụ.
+In this lesson, “assignment scope” is the resource scope applied to a role assignment. It does not implicitly mean the same thing as an OAuth `scope` parameter. Even if an OAuth token carries a scope to access an API, the system must still understand the subject, permissions, and resource scope per the service's contract.
 
-## 3. Mô hình Subject → Role → Permission
+## 3. The Subject → Role → Permission model
 
-Mối quan hệ cơ bản có thể biểu diễn như sau:
+The basic relationship can be represented as follows:
 
 ```text
-An ── được gán ──> HR_EDITOR
-                         ├── profile:basic:read
-                         └── profile:work-info:update
+An ── assigned ──> HR_EDITOR
+                     ├── profile:basic:read
+                     └── profile:work-info:update
 
-Bình ─ được gán ──> HR_VIEWER
-                         └── profile:basic:read
+Binh ─ assigned ──> HR_VIEWER
+                     └── profile:basic:read
 ```
 
-Một role có thể được gán cho nhiều chủ thể. Một chủ thể cũng có thể được gán nhiều role. Tên role là định danh của một tập quyền theo chính sách, không phải một từ khóa tự có quyền lực.
+One role can be assigned to many subjects. One subject can also be assigned many roles. A role name is an identifier for a policy-defined permission set, not a keyword with innate power.
 
-Nếu ứng dụng chỉ lưu chuỗi `ADMIN` nhưng không định nghĩa nó được làm gì, role đó chưa tạo thành một mô hình phân quyền có thể kiểm chứng. Tương tự, đặt tên `SUPER_ADMIN` không tự khiến framework hiểu rằng nó kế thừa mọi quyền.
+If an application only stores the string `ADMIN` without defining what it can do, that role does not yet form a verifiable authorization model. Likewise, naming a role `SUPER_ADMIN` does not make the framework automatically understand that it inherits all permissions.
 
-Mô hình dữ liệu khái niệm:
+Conceptual data model:
 
 ```text
 role
@@ -69,111 +69,111 @@ subject_role_assignment
   approved_by
 ```
 
-Các trường trên minh họa trách nhiệm quản lý, không phải schema bắt buộc. Cần phân biệt sửa định nghĩa role với gán role cho một người: thêm permission vào một role có thể làm thay đổi quyền của tất cả chủ thể đang được gán role đó.
+These fields illustrate management responsibilities, not a mandatory schema. Distinguish editing a role definition from assigning a role to a person: adding a permission to a role can change the rights of all subjects currently assigned that role.
 
-## 4. Ví dụ phân vai cho cổng nhân sự
+## 4. Role design example for an HR portal
 
-Cổng nhân sự giả định có các trách nhiệm sau. Dấu “Có” chỉ cho biết quyền thuộc role; mọi quyết định vẫn chịu scope và điều kiện liên quan.
+A hypothetical HR portal has the following responsibilities. “Yes” indicates the permission belongs to the role; every decision remains subject to scope and relevant conditions.
 
-| Role | Đọc hồ sơ cơ bản | Sửa thông tin công việc | Xem dữ liệu lương | Quản lý gán role |
+| Role | Read basic profile | Edit work info | View payroll data | Manage role assignments |
 | --- | --- | --- | --- | --- |
-| `EMPLOYEE` | Có, trong phạm vi bản thân | Không | Không qua quyền này | Không |
-| `HR_VIEWER` | Có, trong phạm vi được cấp | Không | Không | Không |
-| `HR_EDITOR` | Có, trong phạm vi được cấp | Có, trong phạm vi được cấp | Không | Không |
-| `PAYROLL_VIEWER` | Theo quyền bổ sung được duyệt | Không | Có, trong phạm vi được cấp | Không |
-| `IAM_ADMIN` | Không tự được cấp | Không | Không | Có, theo giới hạn ủy quyền |
+| `EMPLOYEE` | Yes, within self scope | No | Not via this permission | No |
+| `HR_VIEWER` | Yes, within granted scope | No | No | No |
+| `HR_EDITOR` | Yes, within granted scope | Yes, within granted scope | No | No |
+| `PAYROLL_VIEWER` | Per separately approved permission | No | Yes, within granted scope | No |
+| `IAM_ADMIN` | Not implicitly granted | No | No | Yes, within delegation bounds |
 
-Ví dụ này chủ động tách quản trị danh tính khỏi truy cập dữ liệu lương. Người hỗ trợ cấp quyền không nhất thiết phải đọc mọi dữ liệu của người mà họ hỗ trợ.
+This example intentionally separates identity administration from payroll data access. Someone assisting with granting permissions does not necessarily need to read all data of the people they support.
 
-Role `EMPLOYEE` ở đây không bao gồm mọi chức năng tự phục vụ có thể có trong một sản phẩm thực tế. Nếu cần sửa địa chỉ liên hệ hoặc xem phiếu lương của bản thân, nhóm thiết kế bổ sung permission và quy tắc phù hợp; không suy diễn từ tên “nhân viên” rằng mọi quyền đó đã tồn tại.
+The `EMPLOYEE` role here does not include every self-service feature a real product might offer. If editing contact addresses or viewing one's own payslips is needed, the design team adds appropriate permissions and rules; do not infer from the name “employee” that all such permissions already exist.
 
-`IAM_ADMIN` cũng không được phép gán bất kỳ role nào cho bất kỳ ai. Chức năng quản lý assignment cần biết người quản trị được quản lý tenant nào, được gán những role nào và có cần phê duyệt hay không. Một permission quản trị quá rộng có thể trở thành đường tự nâng quyền.
+`IAM_ADMIN` is also not permitted to assign any role to anyone. Assignment management must know which tenants the administrator may manage, which roles they may assign, and whether approval is required. An overly broad administrative permission can become a self-escalation path.
 
-## 5. Gán role phải có phạm vi
+## 5. Role assignments must be scoped
 
-Xét hai assignment:
+Consider two assignments:
 
 ```text
 An → HR_EDITOR → tenant A, department D1
 An → HR_VIEWER → tenant A, department D2
 ```
 
-An có thể sửa thông tin công việc thuộc D1 và chỉ xem hồ sơ được cấp ở D2. Không được lấy toàn bộ role của An thành một tập không có phạm vi rồi kết luận An có quyền sửa mọi hồ sơ ở tenant A.
+An can edit work information in D1 and only view granted profiles in D2. You must not flatten all of An's roles into an unscoped set and conclude An has permission to edit every profile in tenant A.
 
-Một request cập nhật hồ sơ cần đánh giá tối thiểu các quan hệ sau:
-
-```text
-chủ thể đang hoạt động
-    AND assignment còn hiệu lực
-    AND role có permission cho hành động
-    AND assignment bao phủ tenant và tài nguyên đích
-    AND các ràng buộc nghiệp vụ được thỏa mãn
-```
-
-Tenant và phòng ban của tài nguyên phải đến từ dữ liệu tin cậy. Nếu client gửi `departmentId=D1` nhưng hồ sơ thật thuộc D2, backend không được dùng khai báo của client để cho phép cập nhật.
-
-Một role quản trị tenant A không tự trở thành role quản trị tenant B. Khi cùng một người tham gia nhiều tổ chức, các assignment phải giữ được quan hệ giữa chủ thể, role và scope tương ứng.
-
-Scope cũng không chỉ là bộ lọc giao diện. API đọc chi tiết, cập nhật, xuất báo cáo, tìm kiếm và xử lý hàng loạt đều cần áp dụng phạm vi phù hợp. Một endpoint được bỏ sót có thể làm người có role đúng truy cập sai dữ liệu.
-
-## 6. Nhiều role, kế thừa và xung đột
-
-Trong một mô hình đơn giản chỉ có permission cho phép, các role hợp lệ có thể đóng góp quyền theo phép hợp. Tuy nhiên, khi có scope, điều kiện hoặc quy tắc từ chối, không thể chỉ hợp nhất các chuỗi permission rồi bỏ qua phần còn lại.
-
-Ví dụ, An có `HR_EDITOR` trong D1 và `HR_VIEWER` trong D2. Hợp các permission toàn cục sẽ làm mất thông tin khiến một quyền chỉ được dùng ở D1. Quyết định phải giữ nguồn assignment hoặc một biểu diễn quyền hiệu lực có cùng ý nghĩa.
-
-Role hierarchy là quan hệ kế thừa quyền được định nghĩa rõ. Trong cổng nhân sự có thể chọn `HR_EDITOR` kế thừa quyền đọc của `HR_VIEWER`, nhưng phải kiểm tra tác động và scope. Không suy ra hierarchy từ chức danh hoặc sơ đồ tổ chức.
-
-Nếu sản phẩm có explicit deny, phải xác định cách kết hợp chính sách: deny có ưu tiên không, phạm vi nào áp dụng và xử lý xung đột thế nào. RBAC cơ bản không tự định nghĩa một quy tắc ưu tiên chung cho mọi hệ thống có allow và deny.
-
-Không giải quyết xung đột bằng cách chọn role có tên “cao nhất” theo thứ tự chuỗi. Quyền hiệu lực phải đến từ quan hệ và chính sách, không đến từ cách sắp xếp tên.
-
-## 7. Tách nhiệm vụ và kích hoạt đặc quyền
-
-Không phải mọi tập role đều nên được kết hợp tự do. Ví dụ, người tạo yêu cầu cấp quyền không nên tự phê duyệt chính yêu cầu đó. Một số tổ chức còn không cho cùng một người đồng thời giữ hai vai trò có trách nhiệm xung đột.
-
-Cần phân biệt:
-
-- Ràng buộc khi gán: ngăn cấp đồng thời những role không được phép cùng tồn tại trên một chủ thể.
-- Ràng buộc khi kích hoạt hoặc sử dụng: người có nhiều role vẫn phải chọn vai trò hoặc tuân thủ điều kiện cho phiên, giao dịch cụ thể.
-
-Tài liệu mô hình RBAC của NIST phân biệt static separation of duty và dynamic separation of duty, cũng như việc kích hoạt một tập con các role đã được gán trong phiên. [Nguồn: NIST, RBAC Model Components](https://csrc.nist.gov/projects/role-based-access-control/faqs).
-
-Đối với role đặc quyền, một assignment có thể chưa đủ để sử dụng ngay. Chính sách có thể yêu cầu kích hoạt có thời hạn, lý do công việc, phê duyệt hoặc MFA đủ mới. Các điều kiện này phải được backend kiểm tra, không chỉ ghi trong hướng dẫn người dùng.
-
-Xác thực lại thành công không tạo role chưa được cấp. Ngược lại, có role đặc quyền không tự làm mọi phiên của chủ thể đạt mức MFA cần thiết. Phân quyền và mức xác thực là hai chiều cần phối hợp.
-
-## 8. Role được kiểm tra ở đâu trong request?
-
-Một luồng xử lý có thể đi như sau:
+A profile update request must evaluate at minimum the following relationships:
 
 ```text
-Xác minh credential hoặc phiên
-        ↓
-Xác định chủ thể và tenant hợp lệ
-        ↓
-Lấy assignment và định nghĩa role có hiệu lực
-        ↓
-Xác định tài nguyên, hành động và scope thực tế
-        ↓
-Đánh giá permission cùng các ràng buộc
-        ↓
-Cho phép hoặc từ chối trước khi đọc hoặc sửa dữ liệu bảo vệ
+subject is active
+    AND assignment is valid
+    AND role has permission for the action
+    AND assignment covers the target tenant and resource
+    AND business constraints are satisfied
 ```
 
-OWASP khuyến nghị ít quyền nhất, từ chối mặc định và kiểm tra quyền trên mọi request. Đăng nhập thành công hoặc biết định danh tài nguyên không thay thế kiểm tra quyền. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+The resource's tenant and department must come from trustworthy data. If the client sends `departmentId=D1` while the actual profile belongs to D2, the backend must not use the client's claim to allow the update.
 
-Một đường dẫn như `/admin/**` có thể dùng role để chặn truy cập ở mức tổng quát, nhưng tài nguyên cụ thể vẫn cần kiểm tra quyền ở lớp thích hợp. Người có role quản trị một phạm vi không nên đi qua cổng `/admin` rồi đọc được mọi tenant.
+A tenant A admin role does not automatically become a tenant B admin role. When the same person participates in multiple organizations, assignments must preserve the binding between subject, role, and corresponding scope.
 
-Tương tự, ẩn nút “Sửa” giúp giao diện dễ sử dụng, nhưng request trực tiếp vẫn phải bị từ chối khi thiếu quyền. Không dùng UUID khó đoán để thay thế authorization ở mức đối tượng.
+Scope is also not merely a UI filter. Detail read, update, export, search, and bulk-processing APIs all need appropriate scoping. One overlooked endpoint can let someone with a legitimate role access the wrong data.
 
-Nếu dịch vụ khác hoặc job nền gọi cùng nghiệp vụ, cần biết nó hoạt động dưới danh tính nào và quyền được ủy quyền ra sao. Không mặc định một lời gọi nội bộ được bỏ qua scope và kiểm soát đặc quyền.
+## 6. Multiple roles, inheritance, and conflicts
 
-## 9. Ví dụ với Spring Security
+In a simple model with only allow permissions, valid roles can contribute permissions via set union. However, when scope, conditions, or deny rules exist, you cannot simply merge permission strings and discard the rest.
 
-Trong Spring Security, `hasRole('HR_EDITOR')` theo cấu hình mặc định kiểm tra authority `ROLE_HR_EDITOR`; `hasAuthority(...)` kiểm tra trực tiếp giá trị authority được cung cấp. Muốn dùng annotation phương thức cần bật method security và gọi qua thành phần Spring được bảo vệ. [Nguồn: Spring Security, Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
+For example, An holds `HR_EDITOR` in D1 and `HR_VIEWER` in D2. Merging permissions globally loses the fact that one permission applies only in D1. Decisions must preserve the assignment source or an effective-permission representation carrying the same meaning.
 
-Ví dụ cấu hình:
+A role hierarchy is an explicitly defined permission-inheritance relationship. In the HR portal, one might choose `HR_EDITOR` to inherit read rights from `HR_VIEWER`, but its impact and scope must be verified. Do not infer hierarchies from job titles or org charts.
+
+If a product has explicit deny, policy combining rules must be defined: does deny take precedence, what scope applies, and how are conflicts resolved? Basic RBAC does not define a universal precedence rule across all systems that have allow and deny.
+
+Do not resolve conflicts by picking the “highest” role alphabetically. Effective permissions must derive from relationships and policies, not string sorting.
+
+## 7. Separation of duties and privilege activation
+
+Not every set of roles should be freely combinable. For example, someone submitting a permission request should not self-approve that request. Some organizations also prohibit the same person from simultaneously holding two conflicting roles.
+
+Distinguish between:
+
+- Assignment-time constraints: preventing simultaneous assignment of roles not permitted to coexist on one subject.
+- Activation- or usage-time constraints: a person holding multiple roles must still choose a role or satisfy conditions for a specific session or transaction.
+
+NIST's RBAC documentation distinguishes static separation of duty and dynamic separation of duty, as well as activating a subset of assigned roles in a session. [Source: NIST, RBAC Model Components](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+
+For privileged roles, an assignment alone may be insufficient for immediate use. Policy may require time-bounded activation, business justification, approval, or sufficiently fresh MFA. These conditions must be checked by the backend, not merely documented in user guides.
+
+Successful re-authentication does not create an unassigned role. Conversely, holding a privileged role does not automatically satisfy required MFA levels across all of a subject's sessions. Authorization and authentication assurance are two dimensions that must work together.
+
+## 8. Where are roles checked in a request?
+
+A processing flow might proceed as follows:
+
+```text
+Verify credentials or session
+        ↓
+Identify valid subject and tenant
+        ↓
+Retrieve effective assignments and role definitions
+        ↓
+Determine actual resource, action, and scope
+        ↓
+Evaluate permissions and constraints
+        ↓
+Allow or deny before reading or modifying protected data
+```
+
+OWASP recommends least privilege, deny by default, and checking permissions on every request. Successful login or knowing a resource identifier does not replace authorization checks. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+
+A path like `/admin/**` can use roles to block access broadly, but specific resources still need permission checks at the appropriate layer. Someone holding an admin role for one scope must not pass through `/admin` and read every tenant.
+
+Likewise, hiding an “Edit” button improves UX, but direct requests must still be denied when permissions are lacking. Do not use hard-to-guess UUIDs as a substitute for object-level authorization.
+
+If another service or background job invokes the same business logic, clarify under which identity it acts and what permissions are delegated. Do not assume an internal call bypasses scope and privilege controls.
+
+## 9. Example with Spring Security
+
+In Spring Security, `hasRole('HR_EDITOR')` in the default configuration checks the authority `ROLE_HR_EDITOR`; `hasAuthority(...)` checks the exact provided authority value. To use method annotations, enable method security and invoke through a Spring-protected component. [Source: Spring Security, Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
+
+Configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -185,7 +185,7 @@ class MethodSecurityConfiguration {
 }
 ```
 
-Một phương thức minh họa có thể kiểm tra role ở mức tổng quát:
+An illustrative method can check the role broadly:
 
 ```java
 @PreAuthorize("hasRole('HR_EDITOR')")
@@ -194,107 +194,107 @@ public void updateWorkInfo(UUID profileId, WorkInfoPatch patch) {
 }
 ```
 
-Đây là đoạn trích về vị trí kiểm tra, không phải một service hoàn chỉnh. `workInfoService` phải thực sự xác định chủ thể hiện tại, đọc metadata tài nguyên từ nguồn tin cậy và kiểm tra assignment bao phủ hành động, tenant và phòng ban. Tên method không tự tạo kiểm soát scope.
+This is an excerpt showing check placement, not a complete service. `workInfoService` must actually determine the current subject, read resource metadata from a trusted source, and verify that an assignment covers the action, tenant, and department. A method name does not create scope control.
 
-Một thiết kế khác ánh xạ role thành authority về permission rồi dùng biểu thức:
+Another design maps roles to permission authorities and uses expressions:
 
 ```java
 @PreAuthorize("hasAuthority('profile:work-info:update')")
 ```
 
-Cách này vẫn cần scope ở lớp quyết định quyền. Nếu authority chỉ giữ tên permission mà không giữ phạm vi, không được coi annotation đã phân quyền ở mức đối tượng.
+This approach still requires scope at the authorization decision layer. If an authority holds only the permission name without scope, do not assume the annotation provides object-level authorization.
 
-Framework không tự tải mọi quan hệ role–permission nghiệp vụ chỉ từ tên role. Thành phần tạo `Authentication` hoặc dịch vụ authorization cần có ánh xạ được quản lý. Cũng cần kiểm tra đường gọi nội bộ trong bean và các endpoint khác để không vô tình đi ngoài cơ chế bảo vệ đã cấu hình.
+The framework does not automatically load business role–permission relationships from role names alone. The component constructing `Authentication` or the authorization service must hold managed mappings. Also verify internal calls within beans and other endpoints so none inadvertently bypass configured protections.
 
-## 10. Vòng đời assignment và thay đổi quyền
+## 10. Assignment lifecycle and permission changes
 
-Một role assignment nên gắn với nhu cầu công việc, có người chịu trách nhiệm và có khả năng thu hồi. Trong cổng nhân sự, vòng đời có thể là:
+A role assignment should tie to a business need, have an accountable owner, and be revocable. In the HR portal, the lifecycle can look like:
 
 ```text
-Yêu cầu cấp quyền
+Request permission grant
     ↓
-Kiểm tra trách nhiệm, scope và xung đột nhiệm vụ
+Check responsibility, scope, and duty conflicts
     ↓
-Phê duyệt nếu cần
+Approve if required
     ↓
-Assignment có hiệu lực trong thời hạn cho phép
+Assignment active for permitted duration
     ↓
-Rà soát, thay đổi hoặc thu hồi khi nhu cầu kết thúc
+Review, modify, or revoke when need ends
 ```
 
-Khi người dùng chuyển bộ phận, cần đánh giá quyền cũ trước khi bổ sung quyền mới. Chỉ cộng role theo mỗi lần đổi công việc sẽ gây tích lũy đặc quyền.
+When a user transfers departments, evaluate old permissions before adding new ones. Only adding roles on each job change causes privilege accumulation.
 
-Một assignment hết hạn phải không còn được dùng trong quyết định quyền, kể cả khi job dọn dữ liệu chưa xóa bản ghi. Role bị vô hiệu hóa hoặc permission bị rút khỏi role cũng phải được phản ánh theo cơ chế cập nhật của hệ thống.
+An expired assignment must no longer count in permission decisions, even if a cleanup job has not deleted the record. Disabled roles or permissions removed from a role must also be reflected according to the system's update mechanism.
 
-Thay định nghĩa role có phạm vi tác động khác với thu hồi role của một người. Trước khi thêm permission nhạy cảm vào role đang được sử dụng rộng, cần biết những chủ thể và assignment nào sẽ được hưởng quyền mới.
+Changing a role definition has a different blast radius than revoking one person's role. Before adding a sensitive permission to a widely used role, identify which subjects and assignments will inherit the new capability.
 
-Audit nên ghi người yêu cầu, người phê duyệt, role, scope, thời điểm, lý do và thay đổi. Không ghi credential hoặc token thô chỉ để chứng minh thao tác cấp quyền đã xảy ra.
+Audit logs should record requester, approver, role, scope, timestamp, reason, and change. Do not log raw credentials or tokens just to prove an assignment action occurred.
 
-## 11. Role trong phiên, token và liên kết danh tính
+## 11. Roles in sessions, tokens, and identity federation
 
-Một token hoặc phiên có thể mang snapshot role tại thời điểm phát hành. Nếu assignment bị thu hồi sau đó, chữ ký token vẫn có thể hợp lệ về mặt mật mã. Điều đó không chứng minh role cũ còn được tổ chức cho phép.
+A token or session may carry a snapshot of roles at issuance time. If an assignment is later revoked, the token's signature may remain cryptographically valid. That does not prove the old role is still permitted by the organization.
 
-Hệ thống cần quyết định cách cập nhật quyền: tra trạng thái hiện tại, dùng phiên bản phân quyền, vô hiệu hóa phiên hoặc token theo cơ chế hỗ trợ, hay chấp nhận một khoảng trễ đã được định nghĩa. Không viết “role đã thu hồi” trong database rồi cho rằng mọi API tự biết ngay.
+The system must decide how permissions update: query current state, use permission versioning, invalidate sessions or tokens where supported, or accept a defined latency window. Do not write “role revoked” in a database and assume every API immediately knows.
 
-Trong SSO/OIDC, role hoặc group do IdP gửi chỉ được dùng sau khi xác minh nguồn và hợp đồng ánh xạ. Một role tên `admin` ở IdP không mặc nhiên là quản trị toàn bộ ứng dụng. Cần xét issuer, ứng dụng nhận quyền, tenant và những giá trị được phép ánh xạ.
+In SSO/OIDC, roles or groups sent by an IdP may be used only after verifying source and mapping contracts. A role named `admin` at the IdP is not implicitly an admin across the entire application. Examine issuer, target application, tenant, and allowed mappable values.
 
-Không tin role trong request body, cookie tự sửa hoặc payload token chỉ được decode mà chưa xác minh. Cũng không cho dữ liệu hồ sơ tự phục vụ như chức danh hiển thị trở thành role có hiệu lực mà thiếu quy trình cấp quyền.
+Do not trust roles in request bodies, self-edited cookies, or decoded-but-unverified token payloads. Also do not let self-service profile fields like display title become effective roles without an authorization process.
 
-Workload identity cũng có thể được gán role. Assignment của workload nên phản ánh tác vụ của dịch vụ với scope phù hợp, thay vì dùng role quản trị của một nhân viên hoặc sao chép phiên người dùng để chạy tự động hóa.
+Workload identities can also be assigned roles. Workload assignments should reflect the service's tasks with appropriate scope, rather than using an employee's admin role or copying a user session to run automation.
 
-## 12. Đặt tên và tránh role explosion
+## 12. Naming and avoiding role explosion
 
-Tên role nên phản ánh trách nhiệm ổn định, còn mô tả cần nêu quyền, phạm vi được sử dụng và chủ sở hữu chính sách. Những tên quá chung như `POWER_USER`, `LEVEL_9` hoặc `ADMIN_2` khiến người cấp quyền khó biết thực sự đang cho phép điều gì.
+Role names should reflect stable responsibilities, while descriptions should state permissions, permitted scopes, and policy owners. Overly generic names like `POWER_USER`, `LEVEL_9`, or `ADMIN_2` make it hard for grantors to know what they are actually allowing.
 
-Không nên tạo một role mới cho mọi tổ hợp người dùng, phòng ban và tài nguyên nếu có thể biểu diễn bằng assignment có scope. Ví dụ:
+Avoid creating a new role for every combination of user, department, and resource if it can be expressed with scoped assignments. Example:
 
 ```text
-Khó quản lý khi nhân rộng:
+Hard to manage at scale:
 HR_EDITOR_D1_TENANT_A
 HR_EDITOR_D2_TENANT_A
 HR_EDITOR_D1_TENANT_B
 ...
 
-Một hướng biểu diễn khác:
+Another representation:
 role = HR_EDITOR
 assignment.scope = tenant A, department D1
 ```
 
-Đây là lựa chọn mô hình, không phải quy tắc cấm mọi role chuyên biệt. Một trách nhiệm hoặc quy trình khác thực sự có thể cần role khác. Vấn đề là không dùng tên role để mã hóa mọi chi tiết vốn thay đổi độc lập.
+This is a modeling choice, not a rule forbidding all specialized roles. A genuinely distinct responsibility or workflow may need a distinct role. The point is not to encode every independently changing detail into the role name.
 
-Khi quyết định còn phụ thuộc quan hệ với tài nguyên, trạng thái hồ sơ hoặc thuộc tính chủ thể, role có thể phối hợp với ABAC hoặc kiểm tra quan hệ. Ví dụ, quyền “phê duyệt yêu cầu của nhân viên thuộc nhóm mình” không chỉ được giải quyết bằng việc mọi trưởng nhóm đều có chuỗi `MANAGER`.
+When decisions also depend on resource relationships, profile state, or subject attributes, roles can combine with ABAC or relationship checks. For instance, “approve requests of employees on one's team” is not solved solely by every team lead holding the string `MANAGER`.
 
-Không xem role là phương án thay thế toàn bộ policy. Nó là một đơn vị tổ chức quyền có ích khi trách nhiệm được định nghĩa rõ và những điều kiện còn lại không bị bỏ quên.
+Do not view roles as a replacement for an entire policy. They are a useful unit for organizing permissions when responsibilities are clearly defined and the remaining conditions are not forgotten.
 
-## 13. Tình huống kiểm chứng thiết kế
+## 13. Design verification scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người dùng không có assignment phù hợp | Mặc định từ chối hành động bảo vệ |
-| Có `HR_VIEWER` nhưng gọi API cập nhật | Bị từ chối |
-| Có `HR_EDITOR` ở D1 nhưng sửa hồ sơ D2 | Bị từ chối nếu không có assignment khác bao phủ |
-| Có role ở tenant A nhưng truy cập tenant B | Không được dùng role A để vượt phạm vi |
-| Client sửa trường role hoặc department | Không tạo quyền mới |
-| Assignment hết hạn nhưng bản ghi chưa bị dọn | Không còn đóng góp quyền |
-| Token còn hợp lệ sau khi thu hồi role | Áp dụng cơ chế cập nhật hoặc khoảng trễ đã được thiết kế |
-| Người quản trị gán role ngoài giới hạn được ủy quyền | Bị từ chối |
-| Role mới xung đột với nhiệm vụ hiện có | Xử lý theo ràng buộc gán hoặc kích hoạt |
-| UI ẩn nút nhưng client gọi trực tiếp API | Backend vẫn thực thi quyết định quyền |
-| Thêm permission vào role phổ biến | Xác định và kiểm tra được phạm vi chủ thể bị ảnh hưởng |
-| Gọi nghiệp vụ qua job hoặc dịch vụ khác | Có danh tính và scope phù hợp, không được bỏ qua policy |
+| User has no matching assignment | Protected action denied by default |
+| Holds `HR_VIEWER` but calls update API | Denied |
+| Holds `HR_EDITOR` in D1 but edits D2 profile | Denied unless covered by another assignment |
+| Holds role in tenant A but accesses tenant B | Role A cannot cross tenant scope |
+| Client modifies role or department field | Creates no new permissions |
+| Assignment expired but record uncleaned | No longer contributes permissions |
+| Token still valid after role revocation | Applies designed refresh mechanism or latency bound |
+| Admin assigns role beyond delegated limits | Denied |
+| New role conflicts with existing duties | Handled per assignment or activation constraints |
+| UI hides button but client calls API directly | Backend still enforces permission decision |
+| Permission added to widely used role | Affected subjects and assignments can be identified and verified |
+| Business logic invoked via job or another service | Uses appropriate identity and scope, cannot bypass policy |
 
-Kiểm tra role không chỉ là kiểm tra một người được phép vào trang. Cần kiểm tra cả hành động, đối tượng, phạm vi, thời điểm và các đường gọi khác nhau tới cùng nghiệp vụ.
+Checking roles is not just checking whether someone may load a page. Check actions, objects, scope, timing, and all different call paths reaching the same business logic.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercise
 
-Một cổng nhân sự gán `HR_EDITOR` cho An tại phòng D1 và `HR_VIEWER` tại phòng D2. API hợp mọi permission của An thành một tập toàn cục rồi kiểm tra `profile:work-info:update`. Bộ phận hỗ trợ còn có thể gán bất kỳ role nào nếu giữ `IAM_ADMIN`; token đã phát không được đánh giá lại khi assignment thay đổi.
+An HR portal assigns `HR_EDITOR` to An in department D1 and `HR_VIEWER` in department D2. The API merges all of An's permissions into a global set and then checks `profile:work-info:update`. Support staff can also assign any role as long as they hold `IAM_ADMIN`; issued tokens are not re-evaluated when assignments change.
 
-Hãy thiết kế lại và giải thích:
+Redesign and explain:
 
-1. Cần giữ những quan hệ nào để permission cập nhật chỉ có hiệu lực ở phạm vi được cấp?
-2. Vì sao có role quản trị assignment không đồng nghĩa được gán mọi role?
-3. Việc thêm permission vào định nghĩa role khác gì với cấp role cho một người?
-4. Backend cần thực thi thay đổi assignment ra sao đối với phiên và token đang tồn tại?
-5. Những trường hợp nào nên dùng role riêng, và trường hợp nào nên dùng scope hoặc điều kiện trên tài nguyên?
+1. Which relationships must be preserved so the update permission takes effect only within the granted scope?
+2. Why does holding an assignment-management role not mean being able to assign every role?
+3. How does adding a permission to a role definition differ from assigning a role to a person?
+4. How should the backend enforce assignment changes for existing sessions and tokens?
+5. When should a dedicated role be used, and when should scope or resource conditions be used?
 
-Một mô hình role tốt phải giúp người cấp quyền giải thích được trách nhiệm được giao, đồng thời giúp backend quyết định đúng trên tài nguyên cụ thể. Vai trò chỉ hỗ trợ nguyên tắc ít quyền nhất khi quyền bên trong, phạm vi gán và vòng đời sử dụng đều được quản lý rõ ràng.
+A good role model helps grantors explain assigned responsibilities while helping the backend decide accurately on specific resources. Roles support least privilege only when their inner permissions, assignment scope, and usage lifecycle are all clearly managed.

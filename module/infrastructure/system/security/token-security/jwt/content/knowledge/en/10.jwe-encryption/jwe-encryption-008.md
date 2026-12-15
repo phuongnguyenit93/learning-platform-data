@@ -1,184 +1,184 @@
-# Không chấp nhận cơ chế mã hóa yếu hoặc không phù hợp hồ sơ
+# Rejecting Weak or Out-of-Profile Encryption Mechanisms
 
-## 1. Vì sao JWE cần chính sách từ chối rõ ràng?
+## 1. Why Does JWE Need an Explicit Rejection Policy?
 
-JSON Web Encryption (JWE) hỗ trợ nhiều thuật toán quản lý khóa và mã hóa nội dung. Một số thuật toán được thiết kế cho hệ thống hiện đại; một số khác tồn tại chủ yếu để tương thích với triển khai cũ. Việc một thuật toán có tên trong tiêu chuẩn hoặc được thư viện hỗ trợ **không có nghĩa là hệ thống nên bật nó**.
+JSON Web Encryption (JWE) supports numerous key management and content encryption algorithms. Some algorithms are designed for modern systems; others exist primarily for compatibility with legacy implementations. The fact that an algorithm appears in a standard or is supported by a library **does not mean a system should enable it**.
 
-Bên nhận phải kiểm tra token theo chính sách bảo mật đã được phê duyệt. Chính sách đó cần xác định:
+The recipient must validate tokens against an approved security policy. That policy should define:
 
-- Các thuật toán quản lý khóa `alg` và mã hóa nội dung `enc` được phép.
-- Những cặp thuật toán nào được chấp nhận trong từng profile tích hợp.
-- Loại khóa, độ dài, curve, mục đích và trạng thái khóa.
-- Những tham số bắt buộc, giới hạn tài nguyên và serialization được hỗ trợ.
-- Những thuật toán hoặc cấu hình bị cấm, chỉ được dùng tạm thời, hoặc chỉ được giữ để giải mã dữ liệu cũ.
+- Permitted key management algorithms `alg` and content encryption algorithms `enc`.
+- Which algorithm pairs are accepted within each integration profile.
+- Key type, length, curve, purpose, and key status.
+- Mandatory parameters, resource limits, and supported serializations.
+- Algorithms or configurations that are banned, allowed only temporarily, or retained solely for decrypting legacy data.
 
-Một protected header JWE có thể khai báo `alg` và `enc`, nhưng đó là dữ liệu do bên tạo token cung cấp. Bên nhận phải đối chiếu với policy cục bộ, không để token tự lựa chọn mức bảo mật mà hệ thống sẽ chấp nhận.
+A JWE protected header may declare `alg` and `enc`, yet that is data provided by the token creator. The recipient must check against local policy and never let a token choose the security level the system will accept.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung tập trung vào việc loại bỏ thuật toán yếu, cấu hình lỗi thời và tổ hợp không phù hợp trong chuẩn JOSE nói chung, không phụ thuộc Java hay framework.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content focuses on eliminating weak algorithms, outdated configurations, and unsuitable combinations in the JOSE standard generally, independent of Java or any framework.
 
-## 2. Phân biệt thuật toán yếu, cấu hình yếu và cấu hình không tương thích
+## 2. Distinguishing Weak Algorithms, Weak Configurations, and Incompatible Configurations
 
-Không phải mọi lỗi đều có cùng nguyên nhân:
+Not every failure shares the same root cause:
 
-| Loại vấn đề | Ví dụ | Cách xử lý |
+| Issue Type | Example | Handling |
 | --- | --- | --- |
-| Thuật toán lỗi thời hoặc có rủi ro đã biết | `RSA1_5` trong JWE | Không dùng cho thiết kế mới; lập kế hoạch loại bỏ |
-| Thuật toán được chuẩn định nghĩa nhưng profile không cho phép | Đối tác chỉ được dùng `RSA-OAEP-256` nhưng gửi `RSA-OAEP` | Từ chối theo profile |
-| Khóa không đủ mạnh | RSA modulus quá ngắn, KEK sai độ dài | Từ chối khóa trước khi dùng |
-| Sai mục đích khóa | Khóa chỉ dành cho ký lại được dùng để giải mã JWE | Từ chối do sai key usage |
-| Tham số không hợp lệ hoặc vượt giới hạn | PBES2 có `p2c` quá lớn, header chứa critical parameter không hỗ trợ | Từ chối có kiểm soát |
-| Thuật toán hợp lệ nhưng triển khai không an toàn | AES-GCM tái sử dụng nonce với cùng CEK | Sửa thiết kế nonce và vòng đời khóa |
-| Không liên thông | Hai bên khác serialization, key type hoặc cách tạo AAD | Thống nhất profile và kiểm thử chéo |
+| Deprecated algorithm or known risk | `RSA1_5` in JWE | Do not use for new designs; plan removal |
+| Standard-defined algorithm disallowed by profile | Partner is only allowed `RSA-OAEP-256` yet sends `RSA-OAEP` | Reject per profile |
+| Insufficient key strength | RSA modulus too short, wrong KEK length | Reject key before use |
+| Wrong key purpose | Signing-only key used to decrypt JWE | Reject due to invalid key usage |
+| Invalid or out-of-bounds parameter | PBES2 with excessively high `p2c`, header with unsupported critical parameter | Reject cleanly |
+| Valid algorithm yet insecure implementation | AES-GCM reusing nonce with same CEK | Fix nonce design and key lifecycle |
+| Interoperability mismatch | Parties differ on serialization, key type, or AAD construction | Align profile and cross-test |
 
-Cần phân biệt **không an toàn** với **không được phép trong một hợp đồng cụ thể**. Ví dụ, `A128GCM` vẫn là thuật toán JWE chuẩn và có thể đáp ứng yêu cầu bảo mật; một tổ chức có thể chọn chỉ cho phép `A256GCM` theo policy nội bộ. Khi đó `A128GCM` bị từ chối vì profile không cho phép, không phải vì AES-128 mặc nhiên đã mất an toàn.
+Distinguish **insecure** from **not permitted under a specific contract**. For example, `A128GCM` remains a standard JWE algorithm and can satisfy security requirements; an organization may choose to allow only `A256GCM` per internal policy. In that case `A128GCM` is rejected because the profile disallows it, not because AES-128 is inherently broken.
 
-## 3. Những thuật toán và cấu hình cần đặc biệt thận trọng
+## 3. Algorithms and Configurations Requiring Special Caution
 
-### 3.1. RSA1_5: thuật toán quản lý khóa cũ
+### 3.1. RSA1_5: legacy key management algorithm
 
-`RSA1_5` dùng RSAES-PKCS1-v1_5 để mã hóa CEK. Cơ chế này có lịch sử bị khai thác qua các dạng **padding oracle**: kẻ tấn công gửi nhiều ciphertext được sửa đổi và quan sát phản hồi để thu thập thông tin về quá trình giải mã.
+`RSA1_5` uses RSAES-PKCS1-v1_5 to encrypt the CEK. This mechanism has a history of exploitation via **padding oracle** attacks: an attacker submits many modified ciphertexts and observes responses to gather information about the decryption process.
 
-Rủi ro tăng khi hệ thống:
+Risk increases when a system:
 
-- Phân biệt lỗi padding, lỗi khóa, lỗi tag hoặc các trạng thái giải mã ra bên ngoài.
-- Có phản hồi hoặc thời gian xử lý khác nhau cho từng loại lỗi.
-- Cho phép gửi số lượng lớn ciphertext tùy ý tới endpoint giải mã.
-- Dùng cùng khóa RSA cho nhiều giao thức hoặc nhiều ngữ cảnh.
+- Externally distinguishes padding errors, key errors, tag errors, or decryption states.
+- Exhibits different responses or processing times across error types.
+- Allows sending large numbers of arbitrary ciphertexts to the decryption endpoint.
+- Reuses the same RSA key across multiple protocols or contexts.
 
-RFC 7518 đánh dấu `RSA1_5` là thuật toán đã bị deprecate và yêu cầu triển khai không sử dụng trừ khi không thể dùng thuật toán mới hơn. Với thiết kế mới, hãy chọn phương thức quản lý khóa hiện đại được policy phê duyệt, thường là `RSA-OAEP-256` nếu kiến trúc dùng RSA.
+RFC 7518 marks `RSA1_5` as deprecated and instructs implementations not to use it unless newer algorithms cannot be used. For new designs, choose a modern, policy-approved key management method, typically `RSA-OAEP-256` if the architecture uses RSA.
 
-**Không bật `RSA1_5` chỉ để làm cho một đối tác cũ tiếp tục hoạt động.** Nếu buộc phải duy trì tương thích trong một hệ thống cũ, cần có ngoại lệ được quản trị, giới hạn đối tác và thời hạn kết thúc cụ thể; không để nó trở thành mặc định chung.
+**Do not enable `RSA1_5` merely to keep a legacy partner working.** If compatibility in a legacy system is unavoidable, require a governed exception, scope it to specific partners, and set a concrete sunset date; never allow it as a global default.
 
-### 3.2. RSA-OAEP và RSA-OAEP-256 không giống nhau
+### 3.2. RSA-OAEP and RSA-OAEP-256 are not the same
 
-JWA định nghĩa các biến thể:
+JWA defines distinct variants:
 
-- `RSA-OAEP` dùng OAEP với SHA-1 theo profile của RFC 7518.
-- `RSA-OAEP-256` dùng OAEP với SHA-256.
+- `RSA-OAEP` uses OAEP with SHA-1 per the RFC 7518 profile.
+- `RSA-OAEP-256` uses OAEP with SHA-256.
 
-Không được thay thế hai tên này cho nhau trong quá trình tích hợp. SHA-1 trong OAEP không giống với việc dùng SHA-1 làm chữ ký số, nhưng vẫn là lựa chọn cũ hơn. Với hệ thống mới, thường nên ưu tiên `RSA-OAEP-256` khi các bên hỗ trợ.
+Do not substitute these two names for each other during integration. SHA-1 inside OAEP is not the same as using SHA-1 for digital signatures, yet it remains the older option. For new systems, generally prefer `RSA-OAEP-256` when supported by both sides.
 
-Việc nâng cấp không chỉ là đổi chuỗi `alg`. Bên gửi và nhận phải thống nhất lại profile, kiểm tra hỗ trợ thư viện, kiểm thử với khóa thật của môi trường thử nghiệm và có kế hoạch chuyển đổi key version.
+Upgrading is more than changing the `alg` string. Sender and receiver must re-align their profile, verify library support, test with realistic keys in staging environments, and plan key version transitions.
 
-### 3.3. AES-CBC-HMAC không tự động là thuật toán yếu
+### 3.3. AES-CBC-HMAC is not automatically a weak algorithm
 
-Các thuật toán `A128CBC-HS256`, `A192CBC-HS384` và `A256CBC-HS512` là các tổ hợp mã hóa nội dung được JWA định nghĩa. Chúng kết hợp AES-CBC với HMAC để cung cấp mã hóa và xác thực.
+The algorithms `A128CBC-HS256`, `A192CBC-HS384`, and `A256CBC-HS512` are standard content encryption combinations defined by JWA. They combine AES-CBC with HMAC to deliver encryption and authentication.
 
-Rủi ro thường đến từ triển khai sai:
+Risks typically stem from flawed implementations:
 
-- Giải mã CBC trước khi xác minh MAC.
-- Tiết lộ lỗi padding khác với lỗi xác thực.
-- Tự cắt ngắn tag hoặc thay đổi thứ tự chia CEK.
-- Dùng phép so sánh MAC không an toàn.
-- Tự xây dựng thuật toán thay vì dùng thư viện JOSE đã được kiểm chứng.
+- Decrypting CBC before verifying the MAC.
+- Revealing padding errors differently from authentication failures.
+- Manually truncating tags or changing the CEK split order.
+- Using insecure MAC comparison functions.
+- Implementing custom algorithms instead of using a vetted JOSE library.
 
-Không cần tuyên bố mọi JWE CBC-HMAC đều yếu. Tuy nhiên, nếu profile mới có thể dùng AES-GCM và các bên hỗ trợ tốt, AES-GCM thường đơn giản hơn để triển khai đúng. Với hệ thống còn dùng CBC-HMAC, phải kiểm thử quy trình xác thực theo đúng JWA và chống padding oracle.
+There is no need to declare all CBC-HMAC JWEs weak. However, if a new profile can use AES-GCM and both sides support it well, AES-GCM is usually simpler to implement safely. For systems still using CBC-HMAC, verify the JWA-compliant authentication flow and padding-oracle protections.
 
-### 3.4. PBES2 và nguy cơ dò mật khẩu ngoại tuyến
+### 3.4. PBES2 and offline password-guessing risk
 
-Nhóm thuật toán `PBES2` dùng mật khẩu để suy ra KEK, rồi dùng KEK wrap CEK. Các tham số như `p2s` (salt input) và `p2c` (số vòng lặp) ảnh hưởng trực tiếp đến chi phí dẫn xuất khóa.
+The `PBES2` algorithm family uses a password to derive a KEK, then wraps the CEK with that KEK. Parameters such as `p2s` (salt input) and `p2c` (iteration count) directly affect key derivation cost.
 
-Mật khẩu do con người chọn thường có entropy thấp. Nếu kẻ tấn công có JWE, họ có thể thử đoán mật khẩu ngoại tuyến tùy theo cấu hình và thông tin có trong token. Vì vậy:
+Human-chosen passwords typically have low entropy. If an attacker obtains the JWE, they can perform offline password guessing depending on the configuration and token contents. Therefore:
 
-- Chỉ dùng PBES2 khi mô hình tích hợp thật sự cần dựa trên mật khẩu.
-- Dùng mật khẩu có entropy cao, duy nhất cho đúng phạm vi.
-- Kiểm tra salt và giới hạn `p2c` theo profile.
-- Đặt **giới hạn trên** cho số vòng lặp để tránh token yêu cầu tính toán quá lớn gây DoS.
-- Không dùng một giá trị `p2c` thấp chỉ để tăng tốc.
-- Không để header tự do quyết định chi phí tính toán mà không qua policy.
+- Only use PBES2 when the integration model genuinely requires password-based protection.
+- Use high-entropy passwords unique to the proper scope.
+- Validate the salt and constrain `p2c` per profile.
+- Enforce an **upper bound** on the iteration count to prevent tokens from forcing excessive computation and causing DoS.
+- Do not use a low `p2c` value merely for speed.
+- Do not let an unvalidated header freely dictate computational cost without policy checks.
 
-Nếu có thể sử dụng khóa ngẫu nhiên được quản lý bằng KMS/HSM hoặc một cơ chế phân phối khóa phù hợp hơn, hãy cân nhắc phương án đó.
+If random keys managed by KMS/HSM or a more suitable key distribution mechanism can be used, consider that approach instead.
 
-### 3.5. Compression trong JWE
+### 3.5. Compression in JWE
 
-JWE có tham số `zip` cho biết nội dung đã được nén trước khi mã hóa; RFC 7518 định nghĩa giá trị `DEF` cho DEFLATE. Tuy nhiên, nén dữ liệu chứa bí mật cùng dữ liệu có thể bị kẻ tấn công kiểm soát có thể tạo kênh rò rỉ qua kích thước ciphertext hoặc độ dài phản hồi.
+JWE has a `zip` parameter indicating the content was compressed prior to encryption; RFC 7518 defines the value `DEF` for DEFLATE. However, compressing data that contains secrets alongside attacker-controllable data can create an information leakage channel via ciphertext size or response length.
 
-RFC 8725 khuyến cáo tránh nén đầu vào trước khi mã hóa JWT. Với token chứa claim nhạy cảm, lựa chọn an toàn thường là **không dùng `zip`** trừ khi đã có phân tích rủi ro và biện pháp giảm thiểu cụ thể.
+RFC 8725 recommends avoiding compressing input before encrypting a JWT. For tokens containing sensitive claims, the safe default is **not using `zip`** unless a specific risk analysis and mitigations have been established.
 
-Bên nhận cũng nên giới hạn kích thước dữ liệu sau giải nén, tỷ lệ nén và tài nguyên xử lý để tránh các payload nén bất thường hoặc quá lớn.
+The recipient should also bound decompressed data size, compression ratio, and processing resources to guard against abnormal or oversized compressed payloads.
 
-## 4. Thuật toán chuẩn vẫn có thể không phù hợp với profile
+## 4. Standard Algorithms Can Still Be Unsuitable for a Profile
 
-Một thuật toán được RFC định nghĩa không tự động phù hợp với mọi hệ thống. Cần xem xét cả chính sách, khả năng khóa và mô hình vận hành.
+An algorithm defined by an RFC does not automatically suit every system. Policy, key capabilities, and operational model must also be evaluated.
 
-### 4.1. Ví dụ về những lựa chọn cần giới hạn
+### 4.1. Examples of choices requiring restriction
 
-| Cấu hình | Đánh giá | Hướng xử lý |
+| Configuration | Assessment | Handling |
 | --- | --- | --- |
-| `RSA1_5` | Legacy, có rủi ro oracle đã biết | Loại khỏi profile mới; chỉ ngoại lệ có kiểm soát nếu không thể thay ngay |
-| `RSA-OAEP` | Chuẩn JWA nhưng dùng SHA-1 trong OAEP | Chỉ giữ nếu profile/đối tác yêu cầu; ưu tiên biến thể SHA-256 cho thiết kế mới |
-| `RSA-OAEP-256` | Phương án RSA-OAEP dùng SHA-256 | Kiểm tra kích thước RSA, nguồn và mục đích khóa |
-| `A128GCM` | AEAD chuẩn, khóa AES 128 bit | Có thể phù hợp nếu policy cho phép và nonce được quản lý đúng |
-| `A256GCM` | AEAD chuẩn, khóa AES 256 bit | Lựa chọn phổ biến; vẫn phải bảo đảm nonce uniqueness |
-| AES-CBC-HMAC | Chuẩn JWA nhưng yêu cầu quy trình kết hợp chính xác | Chỉ dùng với thư viện đã kiểm chứng và xử lý MAC đúng |
-| `dir` | Dùng khóa chia sẻ trực tiếp làm CEK | Chỉ dùng khi phạm vi chia sẻ và nonce được kiểm soát |
-| PBES2 | Có thể phù hợp với tích hợp dựa trên mật khẩu | Giới hạn mật khẩu, salt, `p2c` và tài nguyên |
-| `zip = DEF` | Có thể tạo kênh rò rỉ qua kích thước khi nén bí mật | Mặc định không nén payload JWT nhạy cảm |
+| `RSA1_5` | Legacy, known oracle risk | Exclude from new profiles; controlled exception only if immediate replacement is impossible |
+| `RSA-OAEP` | Standard JWA yet uses SHA-1 in OAEP | Keep only if profile/partner requires; prefer SHA-256 variant for new designs |
+| `RSA-OAEP-256` | RSA-OAEP option using SHA-256 | Check RSA size, key source, and intended usage |
+| `A128GCM` | Standard AEAD, 128-bit AES key | Suitable if policy permits and nonces are properly managed |
+| `A256GCM` | Standard AEAD, 256-bit AES key | Common choice; must still ensure nonce uniqueness |
+| AES-CBC-HMAC | Standard JWA yet requires exact combination workflow | Use only with vetted libraries and proper MAC handling |
+| `dir` | Direct shared key as CEK | Use only when sharing scope and nonces are controlled |
+| PBES2 | May fit password-based integration | Constrain password strength, salt, `p2c`, and resources |
+| `zip = DEF` | Can create length side-channel when compressing secrets | Disable by default for sensitive JWT payloads |
 
-### 4.2. Không nhầm độ dài khóa với toàn bộ mức an toàn
+### 4.2. Do not confuse key length with overall security
 
-Một con số lớn hơn không tự động làm toàn bộ hệ thống an toàn hơn. Ví dụ:
+A larger number does not automatically make the entire system more secure. For example:
 
-- AES-256 không bù được việc tái sử dụng nonce GCM.
-- RSA key dài không bù được việc private key bị lộ hoặc public key không được xác thực.
-- HMAC tag dài không bù được việc ứng dụng chấp nhận plaintext trước khi kiểm tra tag.
-- KEK mạnh không giúp ích nếu CEK hoặc plaintext bị ghi vào log.
-- Thuật toán hiện đại không sửa được lỗi kiểm tra issuer, audience, thời hạn hoặc quyền.
+- AES-256 does not compensate for reusing a GCM nonce.
+- Long RSA keys do not compensate for a leaked private key or an unauthenticated public key.
+- Long HMAC tags do not compensate for an application accepting plaintext before checking the tag.
+- Strong KEKs do not help if CEKs or plaintexts are written to logs.
+- Modern algorithms do not fix missing issuer, audience, expiration, or permission checks.
 
-Chọn kích thước khóa theo tiêu chuẩn, policy và vòng đời dữ liệu. Tránh tự đặt một kích thước riêng chỉ dựa trên cảm giác “càng lớn càng tốt”.
+Choose key sizes per standards, policy, and data retention lifecycles. Avoid inventing custom key sizes based merely on "bigger is better."
 
-## 5. Kiểm tra key strength và key usage
+## 5. Checking Key Strength and Key Usage
 
-Thuật toán phải phù hợp với khóa được cung cấp.
+The algorithm must match the supplied key.
 
-### 5.1. Kiểm tra loại và kích thước khóa
+### 5.1. Checking key type and size
 
-Ví dụ các điều kiện cần kiểm tra:
+Example checks:
 
-- RSA: modulus đủ lớn theo policy hiện hành; nhiều profile hiện dùng tối thiểu 2048 bit, nhưng yêu cầu cụ thể phụ thuộc tiêu chuẩn tổ chức và thời gian bảo vệ dữ liệu.
-- AES Key Wrap: KEK phải có đúng độ dài mà thuật toán yêu cầu.
-- AES-GCM: CEK phải là 128, 192 hoặc 256 bit tương ứng với `enc`.
-- AES-CBC-HMAC: CEK phải có tổng độ dài và cách chia MAC/ENC đúng JWA.
-- ECDH: curve và loại khóa phải nằm trong tập được profile hỗ trợ; khóa riêng phải hợp lệ và được bảo vệ.
-- Direct encryption: khóa dùng làm CEK phải có đúng độ dài và phạm vi chia sẻ được kiểm soát.
+- RSA: modulus sufficiently large per current policy; many profiles currently require a minimum of 2048 bits, though exact requirements depend on organizational standards and data protection lifetimes.
+- AES Key Wrap: KEK must have the exact length required by the algorithm.
+- AES-GCM: CEK must be 128, 192, or 256 bits matching `enc`.
+- AES-CBC-HMAC: CEK must have the total length and MAC/ENC split required by JWA.
+- ECDH: curve and key type must be within the set supported by the profile; private keys must be valid and protected.
+- Direct encryption: the key used as CEK must have the exact length and controlled sharing scope.
 
-Không tự sửa khóa sai kích thước bằng cách cắt ngắn, nối byte hoặc chuyển đổi định dạng tùy ý.
+Do not fix a wrong-sized key by truncating, appending bytes, or arbitrarily converting formats.
 
-### 5.2. Kiểm tra mục đích sử dụng
+### 5.2. Checking intended usage
 
-Nếu khóa được biểu diễn bằng JWK, cần kiểm tra các thuộc tính khi có:
+If the key is represented as a JWK, check its attributes when present:
 
-| Thuộc tính | Ý nghĩa | Điều cần xác minh |
+| Attribute | Meaning | What to Verify |
 | --- | --- | --- |
-| `kty` | Loại khóa | Phù hợp với thuật toán quản lý khóa |
-| `use` | Mục đích tổng quát | Không dùng khóa chỉ dành cho signature để giải mã |
-| `key_ops` | Thao tác được phép | Phù hợp với encrypt/decrypt/wrap/unwrap/derive tương ứng |
-| `alg` | Thuật toán gắn với khóa | Không mâu thuẫn với profile và policy |
-| `kid` | Định danh khóa | Ánh xạ vào kho khóa tin cậy, không tự chứng minh nguồn gốc |
-| `crv` | Curve của khóa EC/OKP | Nằm trong danh sách curve được hỗ trợ và phê duyệt |
+| `kty` | Key type | Matches the key management algorithm |
+| `use` | General purpose | Do not use a signature-only key to decrypt |
+| `key_ops` | Allowed operations | Matches encrypt/decrypt/wrap/unwrap/derive as appropriate |
+| `alg` | Algorithm bound to key | Does not conflict with profile and policy |
+| `kid` | Key identifier | Maps to a trusted keystore; does not by itself prove origin |
+| `crv` | Curve of EC/OKP key | Within supported and approved curve list |
 
-Cần tách khóa ký JWS, khóa giải mã JWE, KEK và CEK theo mục đích. Không dùng cùng một khóa cho nhiều giao thức chỉ vì định dạng khóa cho phép.
+Separate JWS signing keys, JWE decryption keys, KEKs, and CEKs by purpose. Never reuse a single key across multiple protocols simply because the key format permits it.
 
-## 6. Chống algorithm confusion và downgrade
+## 6. Preventing Algorithm Confusion and Downgrades
 
-### 6.1. Không tin header trước khi đối chiếu policy
+### 6.1. Do not trust headers before checking against policy
 
-Protected header sẽ được xác thực trong quá trình JWE authenticated decryption, nhưng trước khi xác thực thành công, nội dung header vẫn là đầu vào chưa đáng tin. Bên nhận phải kiểm tra cú pháp và đối chiếu thuật toán với policy trước khi gọi phép toán mật mã.
+The protected header will be authenticated during JWE authenticated decryption, yet prior to successful authentication, header contents remain untrusted input. The recipient must validate syntax and check algorithms against policy before invoking cryptographic operations.
 
-Một số nguyên tắc:
+Principles:
 
-- Allowlist do ứng dụng cấu hình, không được tạo từ giá trị token gửi lên.
-- Ràng buộc theo cặp `alg` + `enc` và ngữ cảnh issuer/recipient.
-- Gắn loại khóa và key usage với profile đã duyệt.
-- Không để `kid` chọn một thuật toán khác với policy của khóa.
-- Từ chối critical parameter không hỗ trợ.
-- Không tự động chuyển giữa JWE và JWS khi xử lý thất bại.
+- The allowlist is configured by the application, never derived from submitted token values.
+- Bind `alg` + `enc` pairs and the issuer/recipient context.
+- Tie key type and key usage to the approved profile.
+- Do not allow `kid` to select an algorithm outside the key's policy.
+- Reject unsupported critical parameters.
+- Do not automatically switch between JWE and JWS upon processing failure.
 
-### 6.2. Không fallback sang thuật toán yếu hơn
+### 6.2. Do not fall back to weaker algorithms
 
-Ví dụ hệ thống chỉ cho phép `RSA-OAEP-256 + A256GCM`. Khi nhận token dùng `RSA1_5` hoặc `RSA-OAEP`, phải từ chối theo profile.
+Suppose the system only allows `RSA-OAEP-256 + A256GCM`. When receiving a token using `RSA1_5` or `RSA-OAEP`, it must reject per profile.
 
-Không triển khai kiểu:
+Never implement logic like:
 
 ```text
 try RSA-OAEP-256 + A256GCM
@@ -188,116 +188,116 @@ if failed:
     try RSA1_5 + A128CBC-HS256
 ```
 
-Fallback kiểu này có thể biến endpoint thành oracle, làm mờ chính sách và khiến kẻ tấn công ép hệ thống xuống cấu hình cũ. Nếu cần hỗ trợ profile cũ trong giai đoạn chuyển đổi, profile phải được xác định trước theo đối tác và thời hạn, không dựa vào việc thử nhiều thuật toán khi giải mã.
+This fallback can turn the endpoint into an oracle, blur policy, and allow attackers to force the system down to legacy configurations. If legacy profiles must be supported during a transition window, the profile must be predetermined per partner and deadline, not by trying multiple algorithms at decryption time.
 
-### 6.3. Phản hồi lỗi không được tiết lộ chi tiết giải mã
+### 6.3. Error responses must not leak decryption details
 
-Bên ngoài nên nhận một lỗi chung khi JWE không hợp lệ. Không tiết lộ khác biệt giữa:
+Externally, return a generic error when a JWE is invalid. Do not disclose differences between:
 
-- Padding RSA không hợp lệ.
-- Không tìm thấy khóa.
-- Không giải mã được encrypted key.
-- Tag sai.
-- Padding CBC sai.
-- Thuật toán không được hỗ trợ.
+- Invalid RSA padding.
+- Key not found.
+- Failed to decrypt encrypted key.
+- Invalid tag.
+- Invalid CBC padding.
+- Unsupported algorithm.
 
-Khác biệt về nội dung phản hồi hoặc thời gian xử lý có thể tạo oracle. Log nội bộ vẫn có thể ghi mã lỗi đã làm sạch để vận hành, nhưng không ghi khóa, CEK, plaintext hoặc token nhạy cảm.
+Differences in response body or processing time can create oracles. Internal logs may record sanitized error codes for operations, yet must never record keys, CEKs, plaintexts, or sensitive tokens.
 
-## 7. Quy trình từ chối JWE không phù hợp
+## 7. Workflow for Rejecting Non-Compliant JWEs
 
-Bên nhận nên có một quy trình thống nhất:
+The recipient should enforce a consistent workflow:
 
 ```mermaid
 flowchart TD
-    A[Nhận JWE] --> B[Kiểm tra cấu trúc và serialization]
-    B -->|Sai| X[Từ chối]
-    B --> C[Đọc protected / recipient headers]
-    C --> D[Đối chiếu profile và allowlist]
-    D -->|Ngoài policy| X
-    D --> E[Kiểm tra loại, kích thước và mục đích khóa]
-    E -->|Không phù hợp| X
-    E --> F[Chọn khóa từ trust store]
-    F -->|Không tin cậy hoặc đã thu hồi| X
-    F --> G[Quản lý CEK và authenticated decryption]
-    G -->|Tag hoặc giải mã lỗi| X
-    G --> H[Kiểm tra plaintext và claim]
-    H -->|Issuer, audience, thời hạn hoặc quyền sai| X
-    H --> I[Chấp nhận theo policy]
+    A[Receive JWE] --> B[Validate structure and serialization]
+    B -->|Invalid| X[Reject]
+    B --> C[Read protected / recipient headers]
+    C --> D[Check against profile and allowlist]
+    D -->|Out of policy| X
+    D --> E[Verify key type, size, and purpose]
+    E -->|Incompatible| X
+    E --> F[Select key from trust store]
+    F -->|Untrusted or revoked| X
+    F --> G[Manage CEK and authenticated decryption]
+    G -->|Tag or decryption error| X
+    G --> H[Validate plaintext and claims]
+    H -->|Wrong issuer, audience, expiry, or permissions| X
+    H --> I[Accept per policy]
 ```
 
-Các bước kiểm tra cú pháp, profile và key metadata cần diễn ra trước khi thực hiện thao tác mật mã tốn kém. Sau giải mã, vẫn phải kiểm tra nội dung và claim. Việc vượt qua một lớp không có nghĩa token đã được chấp nhận hoàn toàn.
+Syntax, profile, and key metadata checks should occur before expensive cryptographic operations. After decryption, content and claims must still be checked. Passing one layer does not mean the token is fully accepted.
 
-## 8. Di chuyển khỏi thuật toán hoặc profile cũ
+## 8. Migrating Off Legacy Algorithms or Profiles
 
-Loại bỏ thuật toán yếu khỏi hệ thống đang hoạt động cần kế hoạch để tránh làm gián đoạn đối tác.
+Removing weak algorithms from a live system requires planning to avoid breaking partners.
 
-### 8.1. Kiểm kê
+### 8.1. Inventory
 
-Ghi nhận:
+Record:
 
-- Các issuer và recipient đang trao đổi JWE.
-- `alg`, `enc`, serialization và header thực tế.
-- Loại, kích thước, nguồn và key version.
-- Số lượng token còn được phát hành hoặc chấp nhận theo từng profile.
-- Các thư viện và phiên bản thư viện đang dùng.
+- Issuers and recipients exchanging JWEs.
+- Actual `alg`, `enc`, serializations, and headers in use.
+- Key types, sizes, sources, and key versions.
+- Volume of tokens still issued or accepted per profile.
+- Libraries and library versions in use.
 
-Không lưu token hoặc plaintext nhạy cảm vào báo cáo kiểm kê. Có thể ghi metadata đã làm sạch như tên profile, thuật toán, thời điểm và trạng thái.
+Never store sensitive tokens or plaintext in inventory reports. Record sanitized metadata such as profile name, algorithms, timestamps, and status.
 
-### 8.2. Lập profile đích
+### 8.2. Define the target profile
 
-Chọn tổ hợp thuật toán mới phù hợp với:
+Select a new algorithm combination aligned with:
 
-- Chính sách mật mã hiện hành.
-- Khả năng hỗ trợ của bên gửi và bên nhận.
-- Loại khóa, kích thước khóa và KMS/HSM.
-- Yêu cầu tương thích và thời gian bảo vệ dữ liệu.
-- Khả năng kiểm thử và giám sát.
+- Current cryptographic policy.
+- Sender and recipient support capabilities.
+- Key type, key size, and KMS/HSM support.
+- Compatibility requirements and data protection lifetimes.
+- Testing and monitoring capabilities.
 
-Ví dụ một profile mới có thể dùng `RSA-OAEP-256 + A256GCM`, nhưng đó chỉ là một ví dụ. Không nên sao chép profile này nếu hệ thống dùng ECDH hoặc KEK đối xứng phù hợp hơn.
+For example, a new profile might use `RSA-OAEP-256 + A256GCM`, yet that is merely one example. Do not copy this profile if ECDH or symmetric KEKs fit the system better.
 
-### 8.3. Chuyển đổi theo giai đoạn
+### 8.3. Phased migration
 
-1. Triển khai khả năng **nhận** profile mới ở bên nhận.
-2. Kiểm thử liên thông và các ca từ chối.
-3. Cập nhật bên phát hành để tạo JWE mới theo profile đích.
-4. Chỉ giữ profile cũ cho đối tác đã được phê duyệt và trong thời hạn chuyển tiếp.
-5. Theo dõi tỷ lệ token theo profile và lỗi giải mã.
-6. Ngừng phát hành theo profile cũ.
-7. Khi không còn nhu cầu xử lý token cũ, loại profile cũ khỏi allowlist và ngừng key version tương ứng theo chính sách.
+1. Deploy support for **receiving** the new profile on the recipient side.
+2. Run interoperability tests and rejection test cases.
+3. Update issuers to produce new JWEs using the target profile.
+4. Retain the legacy profile only for approved partners within a transition deadline.
+5. Monitor token ratios by profile and decryption errors.
+6. Stop issuing under the legacy profile.
+7. Once legacy tokens no longer require processing, remove the legacy profile from the allowlist and retire corresponding key versions per policy.
 
-Không giữ ngoại lệ vô thời hạn. Mỗi ngoại lệ cần có người chịu trách nhiệm, phạm vi đối tác, biện pháp bù đắp và ngày hết hiệu lực.
+Never keep exceptions open-ended. Every exception needs an accountable owner, partner scope, compensating controls, and an expiration date.
 
-### 8.4. Không thể “nâng cấp” một token cũ bằng cách sửa header
+### 8.4. An old token cannot be "upgraded" by editing its header
 
-Đổi `alg` hoặc `enc` trong protected header không biến một JWE cũ thành JWE mới an toàn. Header tham gia vào AAD và authentication tag; thay đổi nó làm xác thực thất bại. Muốn thay thuật toán, cần giải mã bằng profile cũ được phép, kiểm tra tính hợp lệ của nội dung, rồi phát hành JWE mới theo profile đích. Nếu plaintext là nested JWS, vẫn phải xác minh chữ ký JWS theo chính sách trước khi tái mã hóa.
+Changing `alg` or `enc` in the protected header does not turn an old JWE into a secure new JWE. The header participates in the AAD and authentication tag; altering it causes authentication to fail. To change algorithms, decrypt under the permitted old profile, validate the content's validity, and issue a new JWE under the target profile. If the plaintext is a nested JWS, verify the JWS signature per policy before re-encrypting.
 
-## 9. Kiểm thử các thuật toán bị từ chối
+## 9. Testing Rejected Algorithms
 
-Kiểm thử bảo mật cần chứng minh hệ thống từ chối đúng, không chỉ chứng minh token hợp lệ có thể giải mã.
+Security testing must prove that the system properly rejects bad tokens, not merely that valid tokens decrypt.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| `alg` là `RSA1_5` | Từ chối nếu profile không cho phép |
-| `alg` là `RSA-OAEP` trong profile chỉ cho SHA-256 | Từ chối |
-| `enc` không nằm trong allowlist | Từ chối |
-| Cặp `alg` + `enc` không được duyệt | Từ chối |
-| RSA modulus thấp hơn policy | Từ chối |
-| JWK có `use` hoặc `key_ops` xung đột | Từ chối |
-| `kid` không có trong trust store | Từ chối |
-| Khóa đã thu hồi hoặc hết hạn | Từ chối theo policy |
-| PBES2 `p2c` vượt giới hạn | Từ chối trước khi chạy KDF |
-| `zip` xuất hiện trong profile cấm compression | Từ chối |
-| Critical parameter không hỗ trợ | Từ chối |
-| Authentication tag bị thay đổi | Từ chối |
-| Token chỉ có thể giải mã bằng fallback cũ | Từ chối |
-| Nested JWS có chữ ký không hợp lệ | Từ chối |
-| Issuer, audience hoặc thời hạn không hợp lệ | Từ chối |
+| `alg` is `RSA1_5` | Reject if disallowed by profile |
+| `alg` is `RSA-OAEP` in a SHA-256-only profile | Reject |
+| `enc` not in allowlist | Reject |
+| `alg` + `enc` pair not approved | Reject |
+| RSA modulus below policy minimum | Reject |
+| JWK has conflicting `use` or `key_ops` | Reject |
+| `kid` absent from trust store | Reject |
+| Key revoked or expired | Reject per policy |
+| PBES2 `p2c` exceeds limit | Reject before running KDF |
+| `zip` appears in a profile banning compression | Reject |
+| Unsupported critical parameter | Reject |
+| Authentication tag modified | Reject |
+| Token only decryptable via legacy fallback | Reject |
+| Nested JWS has invalid signature | Reject |
+| Invalid issuer, audience, or expiration | Reject |
 
-Nên kiểm thử trên nhiều thư viện JOSE độc lập và dùng test vectors đã biết. Không dùng khóa production hoặc dữ liệu nhạy cảm trong bộ kiểm thử.
+Test across multiple independent JOSE libraries and use known test vectors. Never use production keys or sensitive data in test suites.
 
-## 10. Ví dụ policy JWE
+## 10. Example JWE Policy
 
-Đây là cấu hình minh họa cho một profile tích hợp; không phải schema chuẩn của JOSE:
+This is an illustrative configuration for an integration profile; it is not a standard JOSE schema:
 
 ```yaml
 profile: partner-jwe-v2
@@ -334,27 +334,27 @@ migration:
       exception_owner: security-team
 ```
 
-Policy thực tế cần có cơ chế quản lý phiên bản và ngày hết hạn ngoại lệ. Ví dụ ngày ở trên chỉ minh họa, không phải khuyến nghị thời gian chuyển đổi chung.
+A production policy needs versioning and exception expiration mechanisms. The example date above is illustrative, not a universal transition timeline recommendation.
 
-## 11. Checklist từ chối thuật toán yếu và cấu hình không phù hợp
+## 11. Checklist for Rejecting Weak Algorithms and Unsuitable Configurations
 
-- [ ] Allowlist `alg`, `enc` và cặp thuật toán do ứng dụng kiểm soát.
-- [ ] `RSA1_5` không được bật cho profile mới.
-- [ ] `RSA-OAEP` và `RSA-OAEP-256` được phân biệt rõ; không thay thế âm thầm.
-- [ ] AES-GCM có CEK đúng độ dài và nonce uniqueness.
-- [ ] CBC-HMAC chỉ được dùng khi triển khai xác thực theo đúng JWA và chống padding oracle.
-- [ ] PBES2 có yêu cầu mật khẩu, salt và giới hạn `p2c` rõ ràng.
-- [ ] Compression `zip` bị tắt cho JWT trừ khi có phân tích rủi ro và phê duyệt cụ thể.
-- [ ] Loại, kích thước, curve và mục đích khóa được kiểm tra.
-- [ ] Không có fallback tự động sang thuật toán yếu hơn.
-- [ ] Lỗi bên ngoài không tiết lộ chi tiết giải mã hoặc padding.
-- [ ] Có profile migration, ngoại lệ có thời hạn và lịch ngừng thuật toán cũ.
-- [ ] Có test âm tính cho thuật toán, khóa, tag, compression và critical parameter không hợp lệ.
-- [ ] Sau khi JWE giải mã, vẫn xác minh chữ ký JWS nếu cần xác thực nguồn phát hành và kiểm tra claim.
+- [ ] `alg`, `enc`, and algorithm pair allowlists are controlled by the application.
+- [ ] `RSA1_5` is disabled for new profiles.
+- [ ] `RSA-OAEP` and `RSA-OAEP-256` are clearly distinguished; never silently substituted.
+- [ ] AES-GCM has proper CEK lengths and nonce uniqueness.
+- [ ] CBC-HMAC is used only when authentication is implemented per JWA with padding-oracle prevention.
+- [ ] PBES2 enforces clear password, salt, and `p2c` limits.
+- [ ] Compression `zip` is disabled for JWTs unless backed by specific risk analysis and approval.
+- [ ] Key type, size, curve, and intended purpose are verified.
+- [ ] No automatic fallback to weaker algorithms.
+- [ ] External errors do not disclose decryption or padding details.
+- [ ] Migration profiles, time-bound exceptions, and legacy algorithm sunset schedules exist.
+- [ ] Negative tests cover invalid algorithms, keys, tags, compression, and critical parameters.
+- [ ] After JWE decryption, JWS signatures (if origin authentication is required) and claims are still verified.
 
-**Kết luận:** Một hệ thống JWE an toàn phải chủ động từ chối thuật toán lỗi thời, khóa không đủ mạnh và cấu hình nằm ngoài profile đã phê duyệt. `RSA1_5` cần được loại khỏi thiết kế mới; `RSA-OAEP` phải được phân biệt với biến thể SHA-256; CBC-HMAC và PBES2 cần giới hạn triển khai; compression cần được cân nhắc vì nguy cơ rò rỉ. Không fallback khi giải mã thất bại. Việc chuyển đổi thuật toán phải qua profile có phiên bản, kiểm thử liên thông và thời hạn loại bỏ rõ ràng.
+**Conclusion:** A secure JWE system must actively reject outdated algorithms, weak keys, and out-of-profile configurations. `RSA1_5` should be excluded from new designs; `RSA-OAEP` must be distinguished from its SHA-256 variant; CBC-HMAC and PBES2 require constrained deployment; compression requires careful consideration due to leakage risks. Never fall back when decryption fails. Algorithm transitions must follow versioned profiles, interoperability testing, and explicit deprecation deadlines.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)

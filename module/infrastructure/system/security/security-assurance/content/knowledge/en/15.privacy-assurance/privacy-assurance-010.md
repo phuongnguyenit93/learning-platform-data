@@ -1,104 +1,104 @@
-# Kiểm tra privacy control: Từ yêu cầu quyền riêng tư đến bằng chứng assurance
+# Testing privacy controls: From privacy requirements to assurance evidence
 
-## 1. Kiểm tra privacy control là gì?
+## 1. What is privacy control testing?
 
-**Kiểm tra privacy control** (*privacy control assessment/testing*) là quá trình đánh giá có hệ thống, dựa trên bằng chứng, xem những biện pháp bảo vệ quyền riêng tư của một tổ chức hoặc hệ thống có **được thiết kế phù hợp, triển khai đúng và vận hành hiệu quả** trong phạm vi được xác định hay không.
+**Privacy control testing** (*privacy control assessment/testing*) is the systematic, evidence-based process of evaluating whether an organization's or system's privacy protection measures are **appropriately designed, properly implemented, and operating effectively** within a defined scope.
 
-Một **privacy control** có thể là biện pháp kỹ thuật, quy trình, quản trị hoặc tổ chức nhằm bảo vệ dữ liệu cá nhân và các quyền/lợi ích riêng tư. Ví dụ:
+A **privacy control** can be a technical, procedural, governance, or organizational measure protecting personal data and privacy rights/interests. For example:
 
-- Chỉ thu thập trường dữ liệu thực sự cần cho mục đích đã xác định.
-- Không dùng dữ liệu cho mục đích mới khi chưa có cơ sở xử lý phù hợp.
-- Ghi nhận, thực thi và kiểm chứng việc người dùng rút lại sự đồng ý **khi consent là cơ sở được yêu cầu**.
-- Giới hạn thời gian lưu giữ, xóa hoặc hạn chế xử lý đúng theo chính sách và nghĩa vụ có áp dụng.
-- Tạo cơ chế tiếp nhận, xác minh, xử lý và phản hồi yêu cầu của chủ thể dữ liệu.
-- Kiểm tra việc chia sẻ dữ liệu cho đối tác/nhà cung cấp theo mục đích, phạm vi và điều kiện được phê duyệt.
-- Hạn chế dữ liệu cá nhân trong log, analytics, backup, môi trường kiểm thử và bằng chứng bảo mật.
-- Kiểm soát khả năng tái nhận diện đối với dữ liệu đã được ẩn danh hóa hoặc giả danh hóa.
+- Collecting only data fields truly needed for the defined purpose.
+- Never using data for a new purpose without an appropriate processing basis.
+- Recording, enforcing, and verifying user consent withdrawal **when consent is the required basis**.
+- Limiting retention periods, deleting, or restricting processing per policy and applicable obligations.
+- Providing mechanisms to intake, verify, process, and respond to data subject requests.
+- Checking data sharing with partners/vendors against approved purposes, scopes, and conditions.
+- Minimizing personal data in logs, analytics, backups, test environments, and security evidence.
+- Controlling re-identification risk on anonymized or pseudonymized data.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, trọng tâm không chỉ là viết một chính sách quyền riêng tư hoặc triển khai tính năng “Xóa tài khoản”, mà là xây dựng **kết luận có bằng chứng**: một yêu cầu privacy cụ thể dẫn tới control nào, kiểm tra được bằng phương pháp nào, đã quan sát thấy điều gì, còn giới hạn nào, và ai chịu trách nhiệm khắc phục.
+In module **SECURITY_SECURITY_ASSURANCE**, the focus is not merely writing a privacy policy or implementing a "Delete account" button, but building **evidence-backed conclusions**: which specific privacy requirement leads to which control, how it can be verified, what was observed, what limits remain, and who owns remediation.
 
-> **Nguyên tắc:** “Có trang Privacy Policy”, “đã bật mã hóa” hoặc “đã gửi thông báo consent” không tự động chứng minh các yêu cầu quyền riêng tư đang được đáp ứng. Mỗi kết luận phải gắn với **mục đích, loại dữ liệu, chủ thể, hoạt động xử lý, hệ thống, khoảng thời gian và bằng chứng thích hợp**.
+> **Principle:** "Having a Privacy Policy page", "encryption enabled", or "sending a consent prompt" does not automatically prove privacy requirements are met. Every conclusion must bind to **purpose, data type, data subject, processing activity, systems, timeframe, and suitable evidence**.
 
-### 1.1. Privacy assurance khác privacy compliance và security assurance thế nào?
+### 1.1. How privacy assurance differs from privacy compliance and security assurance
 
-| Khái niệm | Câu hỏi cần trả lời | Giới hạn thường gặp |
-| --- | --- | --- |
-| **Privacy control** | Biện pháp nào bảo vệ một mục tiêu/quyền lợi riêng tư? | Có control không có nghĩa control hoạt động |
-| **Privacy compliance** | Hoạt động xử lý có đáp ứng các nghĩa vụ thực sự áp dụng không? | Một checklist pháp lý không tự chứng minh thực thi trong production |
-| **Privacy assurance** | Bằng chứng nào tạo cơ sở tin cậy rằng control đạt mục tiêu trong phạm vi? | Phải nêu sai lệch, vùng chưa đánh giá và độ tin cậy |
-| **Security assurance** | Bằng chứng nào cho thấy security controls bảo vệ bí mật, toàn vẹn, sẵn sàng và mục tiêu bảo mật khác? | Bảo mật kỹ thuật tốt chưa đủ bảo đảm mọi mục đích xử lý là phù hợp |
-| **Privacy impact/risk assessment** | Một hoạt động xử lý tạo rủi ro riêng tư nào và cần biện pháp giảm thiểu gì? | Đánh giá rủi ro dự kiến không thay kiểm tra vận hành |
+| Concept | Question to answer | Common limitations |
+|---|---|---|
+| **Privacy control** | Which measure protects a privacy objective/interest? | Having a control does not mean it operates |
+| **Privacy compliance** | Does processing meet actually applicable obligations? | A legal checklist does not prove production enforcement |
+| **Privacy assurance** | What evidence builds confidence the control meets its goal in scope? | Must state deviations, unassessed zones, and confidence |
+| **Security assurance** | What evidence shows security controls protect confidentiality, integrity, availability, and other security goals? | Good technical security is insufficient to ensure all processing purposes are appropriate |
+| **Privacy impact/risk assessment** | Which privacy risks does an activity create and what mitigations are needed? | Projected risk assessment does not replace operational checks |
 
-**Security là thành phần quan trọng của privacy, nhưng privacy rộng hơn security.** Một hệ thống có thể mã hóa dữ liệu và phân quyền đúng mà vẫn thu thập quá nhiều trường không cần thiết, lưu quá lâu hoặc dùng dữ liệu ngoài mục đích được công bố. Ngược lại, một cơ chế thực thi quyền xóa có thể đúng về logic nhưng thiếu kiểm tra phân quyền và vô tình xóa dữ liệu của người khác.
+**Security is a critical component of privacy, yet privacy is broader than security.** A system can encrypt data and enforce permissions properly while still collecting unnecessary fields, keeping data too long, or using data outside disclosed purposes. Conversely, an erasure-execution mechanism may have sound logic yet lack authorization checks and accidentally delete someone else's data.
 
-### 1.2. Khi nào nên kiểm tra privacy control?
+### 1.2. When should privacy controls be tested?
 
-- Trước khi triển khai sản phẩm/tính năng xử lý dữ liệu cá nhân.
-- Khi thay đổi mục đích xử lý, loại dữ liệu, đối tác, vị trí lưu hoặc thời hạn lưu.
-- Khi mở rộng analytics, AI, personalization, quảng cáo hoặc dùng dữ liệu thứ cấp.
-- Khi ra mắt self-service privacy settings, export, correction hoặc deletion.
-- Sau thay đổi consent management, identity, logging, data pipeline hoặc backup.
-- Theo kỳ đánh giá dựa trên rủi ro/chuẩn áp dụng.
-- Sau sự cố, audit finding, khiếu nại hoặc sai lệch được phát hiện.
-- Khi thay đổi nghĩa vụ pháp lý/hợp đồng **đã được xác nhận có áp dụng**.
+- Before deploying a product/feature processing personal data.
+- When changing processing purposes, data types, partners, storage locations, or retention periods.
+- When expanding analytics, AI, personalization, advertising, or secondary data use.
+- When launching self-service privacy settings, exports, rectification, or deletion.
+- After changes to consent management, identity, logging, data pipelines, or backups.
+- On assessment cadences driven by risk/applicable standards.
+- After incidents, audit findings, complaints, or detected deviations.
+- When legal/contractual obligations **confirmed to apply** change.
 
-Không có một tần suất cố định phù hợp với mọi tổ chức. Rủi ro, độ nhạy dữ liệu, quy mô và mức biến động phải quyết định phạm vi và chu kỳ kiểm tra.
+No single fixed cadence suits every organization. Risk, data sensitivity, scale, and volatility must dictate testing scope and frequency.
 
-## 2. Xác định phạm vi và chuẩn đánh giá trước khi thử nghiệm
+## 2. Defining scope and assessment criteria before testing
 
-### 2.1. Không thể đánh giá “đạt privacy” trong chân không
+### 2.1. You cannot evaluate "privacy passed" in a vacuum
 
-Một cuộc kiểm tra cần chốt những thông tin tối thiểu:
+An assessment must lock down minimum context:
 
-1. **Bối cảnh hệ thống:** ứng dụng, dịch vụ, vùng triển khai, data store, event bus, nhà cung cấp và chủ sở hữu.
-2. **Dữ liệu:** loại dữ liệu cá nhân, độ nhạy cảm, nguồn, người liên quan, nơi lưu và bản sao.
-3. **Hoạt động xử lý:** thu thập, tạo, đọc, kết hợp, phân tích, chia sẻ, lưu giữ, xóa hoặc chuyển.
-4. **Mục đích:** tại sao từng trường dữ liệu được dùng, mục đích nào đã được phê duyệt.
-5. **Yêu cầu áp dụng:** policy, standard, hợp đồng và nghĩa vụ pháp lý trong đúng phạm vi, phiên bản và khu vực liên quan.
-6. **Cơ sở xử lý:** lý do/căn cứ được tổ chức xác định cho từng mục đích theo quy tắc áp dụng.
-7. **Đối tượng đánh giá:** production, pre-production, data processor, nhóm tài khoản, user journey.
-8. **Thời kỳ:** hiện trạng tại một thời điểm hay hiệu quả vận hành trong một khoảng thời gian.
-9. **Bằng chứng:** design, configuration, code, test, audit, monitoring và records vận hành.
-10. **Giới hạn:** những hệ thống/đường xử lý ngoài phạm vi và phần chưa có bằng chứng.
+1. **System context:** applications, services, deployment regions, data stores, event buses, vendors, and owners.
+2. **Data:** personal data categories, sensitivity, sources, involved people, storage locations, and copies.
+3. **Processing operations:** collection, creation, reading, combining, analyzing, sharing, retaining, deleting, or transferring.
+4. **Purpose:** why each data field is used, and which purposes are approved.
+5. **Applicable requirements:** policies, standards, contracts, and legal duties in the right scope, version, and jurisdiction.
+6. **Processing basis:** rationale/basis determined by the organization per purpose under applicable rules.
+7. **Evaluation targets:** production, pre-production, data processors, account groups, user journeys.
+8. **Period:** point-in-time state or operating effectiveness over a timeframe.
+9. **Evidence:** design, configurations, code, tests, audits, monitoring, and operational records.
+10. **Limitations:** out-of-scope systems/paths and areas lacking evidence.
 
-Một privacy control có thể **đạt** cho đơn hàng ở ứng dụng A nhưng **chưa được xác minh** ở analytics lake hoặc đối tác B. Không suy rộng kết luận ra các hệ thống chưa đánh giá.
+A privacy control may **pass** for orders in App A yet remain **unverified** in the analytics lake or Partner B. Never extrapolate conclusions to unassessed systems.
 
-### 2.2. Đừng mặc định mọi mục đích đều dựa trên consent
+### 2.2. Do not assume all purposes rely on consent
 
-**Consent** (sự đồng ý) chỉ là **một dạng cơ sở hoặc điều kiện xử lý** trong những hệ thống pháp luật/quy tắc có áp dụng. Một hoạt động xử lý có thể có cơ sở hợp lệ khác tùy bối cảnh; và mỗi cơ sở có nghĩa vụ, giới hạn, quyền hoặc ngoại lệ riêng.
+**Consent** is only **one form of processing basis or condition** in legal systems/rules where applicable. A processing activity may have another valid basis depending on context; each basis carries its own obligations, limits, rights, or exceptions.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Xử lý địa chỉ giao hàng để thực hiện đơn hàng có thể được đánh giá theo cơ sở/điều kiện liên quan việc cung cấp dịch vụ, tùy quy định áp dụng.
-- Gửi quảng cáo cá nhân hóa có thể yêu cầu **sự đồng ý riêng**, tùy đối tượng, khu vực và hoạt động.
-- Lưu chứng từ phục vụ một nghĩa vụ bắt buộc có thể cần tiếp tục trong thời hạn luật định dù người dùng yêu cầu xóa các dữ liệu khác.
+- Processing a shipping address to fulfill an order may be evaluated under a service-delivery basis/condition, depending on applicable rules.
+- Sending personalized advertisements may require **separate consent**, depending on subjects, regions, and activities.
+- Retaining records for a mandatory obligation may need to continue during the statutory period even if the user requests deleting other data.
 
-**Không được tự lập luận** “user đồng ý với mọi thứ” hoặc “user rút consent nên phải xóa tất cả dữ liệu ngay”. Bộ phận phụ trách privacy/legal cần xác nhận căn cứ, quyền và ngoại lệ thực sự áp dụng. Ví dụ kỹ thuật trong bài **chỉ giả định một mục đích quảng bá có yêu cầu consent**, không áp đặt lên mọi loại xử lý.
+**Never argue on your own** "user agreed to everything" or "user withdrew consent so all data must be deleted immediately". Privacy/legal functions must confirm bases, rights, and exceptions that truly apply. Technical examples in this lesson **merely assume a promotional purpose requires consent**, not imposing it on every processing type.
 
-### 2.3. Gắn tiêu chí với nguồn yêu cầu có hiệu lực
+### 2.3. Tying criteria to effective requirement sources
 
-Một mẫu mapping:
+Sample mapping:
 
-| Nguồn yêu cầu | Privacy objective kiểm chứng được | Control | Người chịu trách nhiệm |
-| --- | --- | --- | --- |
-| Chính sách giảm thiểu dữ liệu | Không thu thập trường ngoài tập được phê duyệt cho đăng ký tài khoản | API schema allowlist, review payload | App/data owner |
-| Quy tắc xử lý theo mục đích | Event quảng bá chỉ được tạo/gửi khi điều kiện xử lý hợp lệ | Purpose policy và consent state | Privacy platform/marketing owner |
-| Chính sách lưu giữ | Dữ liệu hết hạn được xử lý theo retention schedule và ngoại lệ được quản lý | Retention job, deletion workflow | Data/platform owner |
-| Quy trình quyền chủ thể dữ liệu | Request hợp lệ được xác minh, phân loại, xử lý và phản hồi | DSAR workflow, identity verification | Privacy operations |
-| Quy tắc chia sẻ dữ liệu | Chỉ chia sẻ đúng trường/đích/phạm vi với nhà xử lý được duyệt | Vendor contract, API/data transfer control | Data owner/vendor owner |
-| Quy tắc bảo vệ log | Không đưa dữ liệu cá nhân nhạy cảm không cần thiết vào trace/ticket | Logging filter, access, retention | SRE/security owner |
+| Requirement source | Verifiable privacy objective | Control | Accountable owner |
+|---|---|---|---|
+| Data minimization policy | Collect no fields outside approved set for registration | API schema allowlists, payload reviews | App/data owner |
+| Purpose-based processing rules | Promo events created/sent only under valid processing conditions | Purpose policy and consent state | Privacy platform/marketing owner |
+| Retention policy | Expired data handled per retention schedule with governed exceptions | Retention jobs, deletion workflows | Data/platform owner |
+| Data subject rights workflow | Valid requests verified, classified, handled, and responded | DSAR workflow, identity verification | Privacy operations |
+| Data sharing rules | Share only exact fields/purpose/scope with approved processors | Vendor contracts, API/data transfer controls | Data owner/vendor owner |
+| Log protection rules | Keep unneeded sensitive personal data out of traces/tickets | Logging filters, access, retention | SRE/security owner |
 
-Các hàng trên là **yêu cầu nội bộ minh họa**. Để đánh giá tuân thủ quy định cụ thể, phải xác nhận **văn bản, phiên bản, nơi áp dụng và nội dung thực tế**, không dùng bảng trên như kết luận pháp lý.
+The rows above are **illustrative internal requirements**. To assess compliance with specific regulations, verify **the exact text, version, applicability, and content**, rather than using the table as a legal conclusion.
 
-## 3. Đánh giá theo vòng đời dữ liệu
+## 3. Evaluating across the data lifecycle
 
-### 3.1. Data inventory và data flow là nền tảng
+### 3.1. Data inventory and data flows are foundational
 
-Một privacy assessment không nên bắt đầu bằng câu “chúng tôi có công cụ quét PII”. Trước tiên cần biết **dữ liệu thực sự đi đâu**.
+A privacy assessment should not begin with "we have a PII scanner". First know **where data actually goes**.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Thông tin phục vụ đơn hàng"| API["Orders API"]
+    U["User"] -->|"Order fulfillment info"| API["Orders API"]
     API --> DB[("Orders DB")]
     API --> E["Outbox / Event Bus"]
     E --> M["Marketing Worker"]
@@ -114,367 +114,367 @@ flowchart LR
     WF --> BACKUP
 ~~~
 
-Sơ đồ nhấn mạnh rằng dữ liệu có thể xuất hiện trong **hệ thống giao dịch, event, analytics, nhà cung cấp, log và backup**. Một request xóa trên Orders DB chưa chứng minh dữ liệu liên quan đã được xử lý trên toàn bộ vòng đời.
+The diagram highlights that data can live in **transactional systems, events, analytics, providers, logs, and backups**. An erasure request on Orders DB does not prove related data was handled across the entire lifecycle.
 
-Các câu hỏi cần ghi:
+Questions to record:
 
-- Ai/nguồn nào tạo dữ liệu?
-- Dữ liệu là **trực tiếp định danh**, **gián tiếp định danh** hay dữ liệu đã biến đổi?
-- Dữ liệu được chuyển tới những nơi nào và vì mục đích gì?
-- Có bản sao, cache, indexing, audit, data lake và hệ thống downstream?
-- Mỗi nơi có controller/processor/owner thích hợp theo bối cảnh và thỏa thuận?
-- Thời hạn lưu, hành động khi hết hạn và ngoại lệ nào đang áp dụng?
-- Control nào có thể ngăn hoặc phát hiện sử dụng sai mục đích?
+- Who/which source creates the data?
+- Is the data **directly identifying**, **indirectly identifying**, or transformed?
+- Where is data transferred and for what purpose?
+- Are there copies, caches, indices, audits, data lakes, and downstream systems?
+- Does each place have an appropriate controller/processor/owner per context and agreements?
+- What are retention periods, expiry actions, and active exceptions?
+- Which controls prevent or detect out-of-purpose use?
 
-### 3.2. Ma trận privacy controls theo vòng đời
+### 3.2. Lifecycle-based privacy controls matrix
 
-| Giai đoạn | Privacy risk điển hình | Control cần kiểm tra | Bằng chứng hữu ích |
-| --- | --- | --- | --- |
-| **Thu thập** | Thu quá nhiều, thu không có mục đích rõ | Schema allowlist, collection notice, purpose mapping | API test, data dictionary, UX/notice review |
-| **Ghi nhận căn cứ xử lý** | Không phân biệt mục đích hoặc trạng thái consent | Purpose registry, consent evidence/version | Consent events, state machine, test rút consent |
-| **Lưu trữ** | Dữ liệu nằm ở nơi không được biết hoặc sai classification | Inventory, access, encryption, location governance | Storage inventory, IAM config, discovery scan |
-| **Sử dụng** | Secondary use ngoài mục đích đã xác định | Purpose gate, query policy, data minimization | Code review, negative tests, business approvals |
-| **Phân tích** | Re-identification, suy luận quá mức, dùng dữ liệu không phù hợp | Privacy review, aggregation, restriction, PETs | Model/data review, re-identification risk assessment |
-| **Chia sẻ** | Gửi sai đối tác, quá nhiều trường, không kiểm soát downstream | Data contract, recipient scope, transfer controls | API payload tests, transfer record, vendor review |
-| **Hiển thị/xuất dữ liệu** | Truy cập nhầm người, lộ dữ liệu của tenant khác | Object-level authorization, field masking, export limit | Cross-tenant tests, DLP/authorization review |
-| **Truy cập/chỉnh sửa theo yêu cầu** | Giả mạo người yêu cầu hoặc sửa nhầm dữ liệu | Identity verification, scope-based workflow | Request case, authorization tests |
-| **Lưu giữ** | Giữ lâu hơn lịch đã phê duyệt | Retention schedule, expiration tags/jobs | Data age report, job run, exception register |
-| **Xóa/hạn chế xử lý** | Xóa thiếu bản sao hoặc xóa dữ liệu phải giữ hợp lệ | Deletion/restriction workflow, dependency tracking | Deletion jobs, reconciliation, holds |
-| **Backup/khôi phục** | Dữ liệu xóa bị hồi sinh khi restore | Backup lifecycle và post-restore reconciliation | Restore test, tombstone policy, replay controls |
-| **Giám sát/audit** | Log chứa PII hoặc chia sẻ cho quá nhiều người | Minimization, RBAC, retention và protected evidence | Log scanning, access review, audit trail |
+| Stage | Typical privacy risk | Controls to verify | Useful evidence |
+|---|---|---|---|
+| **Collection** | Over-collecting, unclear purpose | Schema allowlists, collection notices, purpose mappings | API tests, data dictionary, UX/notice reviews |
+| **Recording basis** | Failing to separate purposes or consent states | Purpose registry, consent evidence/versions | Consent events, state machines, withdrawal tests |
+| **Storage** | Data sitting in unknown places or misclassified | Inventory, access, encryption, location governance | Storage inventory, IAM configs, discovery scans |
+| **Use** | Secondary use outside defined purposes | Purpose gates, query policies, data minimization | Code reviews, negative tests, business approvals |
+| **Analytics** | Re-identification, over-inference, improper data use | Privacy reviews, aggregation, restrictions, PETs | Model/data reviews, re-identification risk assessments |
+| **Sharing** | Wrong partners, excess fields, missing downstream controls | Data contracts, recipient scopes, transfer controls | API payload tests, transfer records, vendor reviews |
+| **Display/export** | Wrong-person access, cross-tenant data leaks | Object-level authorization, field masking, export limits | Cross-tenant tests, DLP/authorization reviews |
+| **Request access/edit** | Requester impersonation or wrong edits | Identity verification, scope-based workflows | Request cases, authorization tests |
+| **Retention** | Keeping past approved schedule | Retention schedules, expiration tags/jobs | Data age reports, job runs, exception registers |
+| **Erasure/restriction** | Incomplete copy deletion or deleting mandatory data | Deletion/restriction workflows, dependency tracking | Deletion jobs, reconciliation, holds |
+| **Backup/recovery** | Deleted data resurrected upon restore | Backup lifecycle and post-restore reconciliation | Restore tests, tombstone policies, replay controls |
+| **Monitoring/audit** | Logs hold PII or shared too broadly | Minimization, RBAC, retention, and protected evidence | Log scans, access reviews, audit trails |
 
-Mỗi hàng có thể cần nhiều control. **Một control phục vụ một mục tiêu trong một system** không tự bao phủ mọi hệ thống sử dụng cùng loại dữ liệu.
+Each row may need multiple controls. **One control serving one goal in one system** does not automatically cover every system using the same data.
 
-## 4. Những nhóm privacy control cần kiểm chứng
+## 4. Privacy control categories to verify
 
-### 4.1. Data minimization – giảm thiểu dữ liệu
+### 4.1. Data minimization
 
-Mục tiêu: chỉ thu thập/xử lý/lưu những dữ liệu **thực sự cần** cho mục đích đã xác định.
+Objective: collect/process/store only data **truly needed** for defined purposes.
 
-Kiểm tra:
+Check:
 
-- Request body có cho phép gửi các trường ngoài schema cần thiết?
-- Backend có vô tình lưu toàn bộ payload vào JSON column?
-- API trả về trường nhạy cảm không được yêu cầu?
-- Analytics/event có gửi raw email, địa chỉ, tên khi chỉ cần ID giả danh?
-- Có trường hợp mặc định thu telemetry hoặc tracking không liên quan mục đích?
-- Cache, debug log và tracing có giữ bản sao vô tình?
+- Do request bodies allow fields beyond the necessary schema?
+- Does the backend accidentally dump entire payloads into JSON columns?
+- Do APIs return unrequested sensitive fields?
+- Do analytics/events send raw emails, addresses, or names when pseudonymous IDs suffice?
+- Is telemetry or tracking collected by default unrelated to purpose?
+- Do caches, debug logs, and tracing hold accidental copies?
 
-**Test âm:** gửi các thuộc tính không được cho phép trong request và xác nhận hệ thống **không lưu/truyền** chúng. Nếu có chế độ mở rộng schema có kiểm soát, cần test ranh giới rõ.
+**Negative test:** send unpermitted attributes in requests and verify the system **neither stores nor forwards** them. If controlled schema expansion exists, test boundaries clearly.
 
-### 4.2. Purpose limitation – giới hạn mục đích
+### 4.2. Purpose limitation
 
-Dữ liệu được cung cấp cho mục đích A **không tự được dùng cho B**. Đây là control ở cả mức **policy lẫn implementation**.
+Data provided for purpose A **cannot automatically be used for B**. This control operates at both **policy and implementation** levels.
 
-Ví dụ: số điện thoại giao hàng được lưu để đơn vị vận chuyển liên hệ nhưng không tự được coi là được phép đưa vào danh sách quảng cáo.
+For example, a delivery phone number stored so couriers can call is not automatically permitted for promotional lists.
 
-Kiểm tra:
+Check:
 
-- Mỗi use case và data flow có **purpose ID** và người phê duyệt?
-- Có cơ sở xử lý/điều kiện hợp lệ cho mục đích đó?
-- Code/job/event pipeline có kiểm tra purpose tại thời điểm xử lý phù hợp?
-- Marketing worker có nhận dữ liệu không được phép trong event?
-- Data lake có ngăn query hoặc export cho mục đích không được duyệt?
-- Một mục đích mới có kích hoạt privacy review và cập nhật thông tin minh bạch không?
+- Does each use case and data flow have a **purpose ID** and approver?
+- Is there a valid processing basis/condition for that purpose?
+- Do code/jobs/event pipelines check purpose at the right processing time?
+- Do marketing workers receive unpermitted data in events?
+- Does the data lake block queries or exports for unapproved purposes?
+- Does a new purpose trigger privacy review and transparency updates?
 
-**Purpose trong header do client gửi** không tự phải được tin. Server phải xác định mục đích theo chức năng, actor, dữ liệu và policy đang hiệu lực.
+**Client-sent purpose headers** must never be trusted by default. The server must determine purpose from feature, actor, data, and effective policy.
 
-### 4.3. Transparency – minh bạch thông tin xử lý
+### 4.3. Transparency
 
-Mục tiêu: chủ thể dữ liệu được cung cấp thông tin đúng, rõ và phù hợp về các hoạt động xử lý theo yêu cầu áp dụng.
+Objective: data subjects receive accurate, clear, and suitable info about processing under applicable requirements.
 
-Kiểm tra:
+Check:
 
-- Tài liệu/notice có phản ánh **các trường và use case thực tế** không?
-- Có phiên bản, ngày hiệu lực và nơi hiển thị liên quan đến thời điểm thu thập?
-- Có thay đổi mục đích hay đối tác sau khi notice được ban hành?
-- Có ngôn ngữ/UX phù hợp người dùng và ngữ cảnh?
-- Những điểm chạm thu thập dữ liệu có hiển thị notice phù hợp?
-- Có lịch sử cập nhật và review nội dung với privacy/legal owner?
+- Do documents/notices reflect **actual fields and use cases**?
+- Are versions, effective dates, and display points tied to collection timing?
+- Did purposes or partners change after the notice was published?
+- Are language/UX suitable for users and context?
+- Do data collection touchpoints display appropriate notices?
+- Is there an update history and content review with privacy/legal owners?
 
-Một **đường link Privacy Policy** không chứng minh người dùng nhận thông tin phù hợp trước hoặc tại thời điểm cần thiết; cần kiểm tra luồng UX và bản ghi phiên bản.
+A **Privacy Policy link** does not prove users received appropriate info before or when needed; inspect UX flows and version records.
 
-### 4.4. Consent management – khi consent là yêu cầu
+### 4.4. Consent management – when consent is required
 
-Nếu một hoạt động được tổ chức xác định **phải dựa trên consent**, control cần bảo đảm:
+If an activity is determined by the organization to **rely on consent**, controls must ensure:
 
-- Consent **được ghi nhận theo mục đích cụ thể**, không dùng một boolean toàn cục vô nghĩa.
-- Quy trình thu nhận đáp ứng các điều kiện hợp lệ theo nghĩa vụ áp dụng.
-- Có **bản ghi chứng cứ**: subject, purpose, status, thời điểm, nguồn/luồng, notice version và các metadata cần thiết.
-- **Không giả định im lặng hoặc dữ liệu có sẵn** là đồng ý.
-- User có cách **rút consent** phù hợp, và việc rút được thực thi theo quy tắc thời điểm.
-- Những event, queue, job hoặc cache đang chờ không tiếp tục xử lý trái chính sách.
-- Không dùng consent cho một mục đích để tự hợp thức hóa một mục đích khác.
-- Có quy định rõ xử lý những hành động đã diễn ra hợp lệ trước khi rút consent và nghĩa vụ lưu giữ khác.
+- Consent is **recorded per specific purpose**, not via a meaningless global boolean.
+- Intake flows meet validity conditions under applicable obligations.
+- **Evidence records** exist: subject, purpose, status, timestamp, source/flow, notice version, and needed metadata.
+- **Never assume silence or pre-existing data** equals consent.
+- Users have a suitable way to **withdraw consent**, and withdrawal enforces per timing rules.
+- Pending events, queues, jobs, or caches do not keep processing against policy.
+- Consent for one purpose never auto-authorizes another.
+- Clear rules exist for actions validly taken prior to withdrawal and other retention duties.
 
-**Không phải mọi xử lý dữ liệu cá nhân phải ngừng chỉ vì rút consent** nếu có cơ sở khác được xác nhận áp dụng cho hoạt động độc lập. Ngược lại, không thể tùy tiện đổi tên cơ sở xử lý sau khi user rút consent nhằm tiếp tục mục đích cũ trái quy tắc.
+**Not all personal data processing must stop upon consent withdrawal** if another confirmed basis applies to independent activities. Conversely, never arbitrarily rename a processing basis after withdrawal to keep pursuing the old purpose against rules.
 
-### 4.5. Data subject rights (DSAR) – yêu cầu của chủ thể dữ liệu
+### 4.5. Data subject rights (DSAR)
 
-Các quyền cụ thể phụ thuộc luật, vai trò và hoàn cảnh. Một privacy program có thể cần xử lý yêu cầu:
+Specific rights depend on law, roles, and circumstances. A privacy program may need to handle requests for:
 
-- Truy cập hoặc cung cấp bản sao thông tin.
-- Chỉnh sửa dữ liệu không chính xác.
-- Xóa hoặc hạn chế xử lý trong những điều kiện thích hợp.
-- Phản đối một số hoạt động xử lý.
-- Rút sự đồng ý khi có thể áp dụng.
-- Portability hoặc quyền khác theo nguồn yêu cầu thực sự áp dụng.
+- Accessing or obtaining copies of information.
+- Rectifying inaccurate data.
+- Erasing or restricting processing under appropriate conditions.
+- Objecting to certain processing activities.
+- Withdrawing consent where applicable.
+- Portability or other rights per truly applicable requirements.
 
-Kiểm tra:
+Check:
 
-1. Nhận diện và **xác minh người yêu cầu** phù hợp, không tiết lộ dữ liệu cho người giả mạo.
-2. Xác định scope của dữ liệu, mục đích và hệ thống liên quan.
-3. Phân loại yêu cầu, ngoại lệ, giới hạn và nghĩa vụ lưu giữ có áp dụng.
-4. Thực hiện ở hệ thống gốc và downstream theo trách nhiệm.
-5. Bảo đảm phản hồi đúng đối tượng, không lộ dữ liệu của người khác.
-6. Ghi tiến độ, thời hạn được xác nhận, trách nhiệm, kết quả và bằng chứng.
-7. Có khả năng xử lý case thất bại, kháng nghị hoặc yêu cầu phức tạp.
+1. Identify and **verify requesters** appropriately without leaking data to impersonators.
+2. Determine scope of data, purposes, and involved systems.
+3. Classify requests, exceptions, limits, and applicable retention duties.
+4. Execute in source systems and downstream per responsibilities.
+5. Ensure responses go to right subjects without leaking others' data.
+6. Track progress, confirmed deadlines, responsibilities, outcomes, and evidence.
+7. Handle failed cases, appeals, or complex requests.
 
-**Một nút “Download my data” không chứng minh đầy đủ quyền truy cập** nếu bản tải thiếu dữ liệu thuộc scope, không xem dữ liệu ở processor hoặc vô tình lộ dữ liệu người khác.
+**A "Download my data" button does not prove full access rights** if downloads omit in-scope data, miss processor data, or accidentally leak others' data.
 
-### 4.6. Retention và deletion – lưu giữ, xóa, hạn chế xử lý
+### 4.6. Retention and deletion
 
-Control cần có:
+Controls should include:
 
-- **Retention rule** theo loại dữ liệu và mục đích; kỳ bắt đầu tính được định nghĩa.
-- **Tình huống phải giữ** vì yêu cầu bắt buộc, tranh chấp/hợp đồng hoặc hold được phê duyệt.
-- **Lịch chạy** và điều kiện xử lý khi dữ liệu hết hạn.
-- **Deletion/restriction action** cho mỗi kho và bản sao có liên quan.
-- **Reconciliation** giữa request, job, data store và kết quả.
-- **Khả năng phục hồi** khi job bị lỗi hoặc một nhà cung cấp không phản hồi.
-- **Bằng chứng**, nhưng không lưu toàn bộ dữ liệu đã xóa trong hồ sơ kiểm toán.
-- **Chính sách backup** để ngăn dữ liệu đã xóa quay lại sử dụng sau restore.
+- **Retention rules** per data type and purpose, with defined clock start.
+- **Mandatory retention situations** for statutory obligations, disputes/contracts, or approved holds.
+- **Schedules** and handling conditions upon data expiry.
+- **Deletion/restriction actions** for each relevant store and copy.
+- **Reconciliation** between requests, jobs, data stores, and outcomes.
+- **Resilience** when jobs fail or a vendor fails to respond.
+- **Evidence**, without storing all deleted data inside audit records.
+- **Backup policies** preventing deleted data from returning to use after restore.
 
-Xóa có thể là **hard delete, tombstone, crypto-erasure hoặc hạn chế xử lý** tùy kiến trúc và nghĩa vụ. Không tự coi đặt cờ **deleted=true** là xóa thực tế nếu bản ghi vẫn được truy vấn hoặc dùng trong analytics.
+Deletion can be **hard delete, tombstone, crypto-erasure, or processing restriction** depending on architecture and obligations. Never treat setting **`deleted=true`** as actual deletion if records remain queryable or used in analytics.
 
 ### 4.7. Third-party / processor controls
 
-Cần xem nhà cung cấp hoặc bên nhận dữ liệu:
+Inspect vendors or data recipients:
 
-- Có mục đích, điều kiện và phạm vi xử lý được xác định?
-- Có thỏa thuận và phân vai phù hợp theo yêu cầu áp dụng?
-- Chỉ nhận **trường dữ liệu tối thiểu**?
-- Có kiểm soát quyền, retention, subcontractor và cách xử lý sự cố?
-- Có quy trình hỗ trợ DSAR/deletion/consent status ở hệ thống downstream?
-- Đã xác định vị trí xử lý và yêu cầu chuyển dữ liệu nếu có?
-- Có bằng chứng đối chiếu và biện pháp theo dõi khi data flow thay đổi?
+- Are purposes, conditions, and processing scope defined?
+- Are agreements and role allocations aligned with applicable requirements?
+- Do they receive only **minimal data fields**?
+- Are permissions, retention, subcontractors, and incident handling controlled?
+- Are there workflows supporting DSAR/deletion/consent status downstream?
+- Are processing locations and transfer requirements identified if applicable?
+- Are reconciliation evidence and drift-monitoring measures in place?
 
-Một bản **hợp đồng với vendor** là bằng chứng quản trị nhưng **không tự chứng minh** API gửi đúng tập trường hoặc nhà cung cấp đã xóa bản sao theo yêu cầu.
+A **vendor contract** is governance evidence, yet **does not prove** APIs send only right fields or providers deleted copies on request.
 
-### 4.8. Privacy-enhancing technologies và giảm khả năng tái nhận diện
+### 4.8. Privacy-enhancing technologies and reducing re-identification
 
-Những kỹ thuật như masking, pseudonymization, aggregation, access restriction, tokenization, differential privacy hoặc encryption có thể giúp giảm rủi ro trong bối cảnh phù hợp.
+Techniques like masking, pseudonymization, aggregation, access restriction, tokenization, differential privacy, or encryption can reduce risk in suitable contexts.
 
-Phân biệt:
+Distinguish:
 
-- **Pseudonymization/giả danh hóa:** dữ liệu vẫn có thể liên kết lại với người bằng thông tin bổ sung; không tự trở thành dữ liệu không còn liên quan đến người.
-- **Anonymization/ẩn danh hóa:** mục tiêu ngăn nhận diện theo giả định, phương pháp và bối cảnh phù hợp; phải đánh giá **re-identification risk** thay vì chỉ xóa tên/email.
-- **Hash trực tiếp của email/số điện thoại:** thường vẫn có thể dò bằng từ điển hoặc liên kết; không tự chứng minh ẩn danh.
-- **Aggregation:** tập rất nhỏ hoặc nhiều chiều có thể vẫn cho phép suy luận về cá nhân.
-- **Differential privacy:** chỉ có ý nghĩa khi cơ chế, privacy parameters, composition/budget và cách áp dụng đúng mục tiêu; không phải chỉ gắn nhãn “DP enabled”.
+- **Pseudonymization:** data can still link back to a person via auxiliary info; does not become non-personal data.
+- **Anonymization:** aims to prevent identification under suitable assumptions, methods, and context; must assess **re-identification risk** rather than just dropping names/emails.
+- **Direct hashes of emails/phone numbers:** often still brute-forceable via dictionary or linkable; do not prove anonymity.
+- **Aggregation:** tiny cohorts or high-dimensional slices can still allow inferring individuals.
+- **Differential privacy:** meaningful only when mechanisms, privacy parameters, composition/budgets, and application match goals; never just stamp "DP enabled".
 
-Bất kỳ kỹ thuật nào cũng cần **security/privacy claim và test** phù hợp, tránh kết luận quá mức.
+Every technique needs corresponding **security/privacy claims and tests**, avoiding over-claiming.
 
-## 5. Quy trình kiểm tra privacy control từ đầu đến cuối
+## 5. End-to-end privacy control testing workflow
 
-### Bước 1. Xác định risk scenario, mục tiêu và phạm vi
+### Step 1. Define risk scenario, objective, and scope
 
-Ví dụ:
+Example:
 
-- Asset: dữ liệu đơn hàng, email và số điện thoại.
-- Processing: giao dịch đơn hàng và gửi thông điệp quảng bá.
-- Privacy risk: dữ liệu được dùng cho quảng bá dù user chưa cho phép hoặc đã rút sự đồng ý, trong phạm vi giả định phải có consent.
-- Security/privacy objective: chỉ phát event quảng bá khi có căn cứ và trạng thái consent hợp lệ tại điểm quyết định.
-- Scope: Orders API, event queue, marketing worker và nhà cung cấp gửi thông điệp.
-- Period: release cụ thể và vận hành sau phát hành.
+- Asset: order data, email, and phone number.
+- Processing: order fulfillment and promotional messaging.
+- Privacy risk: data used for promos despite user not permitting or having withdrawn consent, within an exercise scope assuming consent is required.
+- Security/privacy objective: emit promo events only when valid basis and consent state exist at decision points.
+- Scope: Orders API, event queue, marketing worker, and messaging provider.
+- Period: specific release and post-release operations.
 
-Ghi **risk owner, privacy owner, data owner, control owner và giới hạn dữ liệu**. Không dùng tên sản phẩm làm mô tả scope duy nhất.
+Record **risk owner, privacy owner, data owner, control owner, and data boundaries**. Never use a product name as the sole scope description.
 
-### Bước 2. Lập dữ liệu/hoạt động xử lý và applicability matrix
+### Step 2. Map data/processing activities and applicability matrix
 
-Đối chiếu data catalog, schema, database, logs, queue, analytics, processor và backup. Tạo ma trận:
+Reconcile data catalogs, schemas, databases, logs, queues, analytics, processors, and backups. Build a matrix:
 
-| Use case | Data fields | Purpose ID | Điều kiện xử lý | Data destination | Control |
-| --- | --- | --- | --- | --- | --- |
-| Giao đơn hàng | Tên, địa chỉ giao hàng, thông tin liên lạc cần thiết | ORDER_FULFILLMENT | Theo cơ sở áp dụng được privacy owner xác nhận | Delivery partner đã duyệt | Field minimization, access, transfer |
-| Khuyến mại qua email | Email, một số thông tin được phép dùng | PROMOTION_EMAIL | **Giả định yêu cầu consent** | Marketing provider được duyệt | Consent purpose gate, revoke, outbox filter |
-| Báo cáo vận hành | Order ID, trạng thái, tổng số tiền | OPS_REPORT | Theo chính sách nội bộ và nghĩa vụ áp dụng | Internal analytics | Aggregation/access/retention |
-| Điều tra sự cố | Audit metadata tối thiểu | SECURITY_AUDIT | Theo căn cứ/ngoại lệ đã xác định | Protected log storage | Minimization, RBAC, retention |
+| Use case | Data fields | Purpose ID | Processing condition | Data destination | Control |
+|---|---|---|---|---|---|
+| Order delivery | Name, shipping address, needed contact info | ORDER_FULFILLMENT | Per applicable basis confirmed by privacy owner | Approved delivery partner | Field minimization, access, transfer |
+| Email promos | Email, permitted info | PROMOTION_EMAIL | **Assumed requiring consent** | Approved marketing provider | Consent purpose gate, revoke, outbox filter |
+| Ops reporting | Order ID, status, total amount | OPS_REPORT | Per internal policy and applicable duties | Internal analytics | Aggregation/access/retention |
+| Incident investigation | Minimal audit metadata | SECURITY_AUDIT | Per defined basis/exceptions | Protected log storage | Minimization, RBAC, retention |
 
-Các điều kiện trong ví dụ **không phải kết luận pháp lý** cho mọi nơi. Phải có căn cứ do bộ phận có thẩm quyền xác nhận.
+Conditions in examples **are not legal conclusions** everywhere. Bases must be confirmed by empowered functions.
 
-### Bước 3. Chuyển mục tiêu thành security/privacy claims đo được
+### Step 3. Translate objectives into measurable security/privacy claims
 
-Ví dụ:
+Examples:
 
-- **MIN-01:** API đăng ký không lưu trường ngoài allowlist theo mục đích đã được phê duyệt.
-- **PUR-01:** Marketing event chỉ được phát khi user có consent hiệu lực cho mục đích PROMOTION_EMAIL theo policy áp dụng.
-- **PUR-02:** Rút consent làm các dispatch tiếp theo không tiếp tục gửi từ queue trái quy định.
-- **RET-01:** Bản ghi đến kỳ retention được xử lý bởi job và được đối chiếu, trừ hold hợp lệ.
-- **DSAR-01:** Yêu cầu truy cập của A không trả dữ liệu của B dù biết ID.
-- **DSAR-02:** Request xóa được phân loại theo từng hệ thống và ngoại lệ lưu giữ, có trạng thái hoàn tất minh bạch.
-- **SHARE-01:** Payload tới provider chỉ gồm các trường được phê duyệt cho purpose và processor đó.
-- **LOG-01:** Token, email đầy đủ hoặc trường nhạy cảm không bị đưa vào audit/log nếu không có căn cứ cần thiết.
+- **MIN-01:** Registration API stores no fields outside the approved purpose allowlist.
+- **PUR-01:** Marketing events emit only when the user holds valid consent for `PROMOTION_EMAIL` per applicable policy.
+- **PUR-02:** Withdrawing consent prevents pending queue dispatches from continuing against policy.
+- **RET-01:** Records reaching retention expiry are handled by jobs and reconciled, barring valid holds.
+- **DSAR-01:** Access request by A returns no data of B even when ID is known.
+- **DSAR-02:** Erasure requests classify per system and retention exceptions, with transparent completion states.
+- **SHARE-01:** Payloads to providers contain only fields approved for that purpose and processor.
+- **LOG-01:** Tokens, full emails, or sensitive fields are excluded from audits/logs unless strictly grounded.
 
-**Security claim tốt** phải đủ cụ thể để xác định test, scope và kết quả **đạt/không đạt**; không dùng câu “người dùng được tôn trọng quyền riêng tư” làm tiêu chí duy nhất.
+A **good security claim** is concrete enough to define tests, scope, and **pass/fail** outcomes; never use "users' privacy is respected" as the sole criterion.
 
-### Bước 4. Review thiết kế control
+### Step 4. Review control design
 
-Hỏi:
+Ask:
 
-- Dữ liệu được lưu/truyền đến đâu và lý do?
-- Có nơi xử lý bị bỏ qua trong sơ đồ không?
-- Quyết định dựa trên **nguồn dữ liệu đáng tin** hay client tự khai?
-- Có mục đích và quy tắc xử lý riêng cho từng data flow?
-- Race condition, cache, queue và retry có làm trạng thái privacy bị cũ?
-- Khi dependency privacy service không hoạt động, hệ thống có **fail safely** với mục đích nhạy cảm?
-- Logging, metrics và error handling có tạo bản sao ngoài mong muốn?
-- Có cơ chế kiểm soát quyền trên request của chủ thể dữ liệu?
-- Có cách kiểm tra bản lưu/backup và processor?
-- Có phương án hỗ trợ người dùng hợp lệ và khắc phục tình huống thất bại?
+- Where is data stored/transmitted and why?
+- Are any processing spots missing from the diagram?
+- Do decisions rely on **trusted data sources** or client declarations?
+- Are there distinct purposes and handling rules per data flow?
+- Can race conditions, caches, queues, and retries make privacy state stale?
+- When privacy service dependencies fail, does the system **fail safely** for sensitive purposes?
+- Do logging, metrics, and error handling create unintended copies?
+- Are authorization controls present on data subject requests?
+- Is there a way to inspect saved/backup copies and processors?
+- Are there workflows for valid user support and handling failures?
 
-**Design review chỉ chứng minh tính hợp lý của cơ chế dự kiến**, không tự chứng minh các service production đã thực thi.
+**Design review only proves reasonableness of the planned mechanism**, not that production services actually enforce it.
 
-### Bước 5. Kiểm tra implementation và configuration
+### Step 5. Inspect implementation and configuration
 
-Thu thập:
+Collect:
 
-- API contract, DTO, validation, object mapping, database schema.
-- Code thực thi purpose/consent/access checks.
-- Cấu hình retention scheduler, queue, retry và lifecycle storage.
-- IAM, bucket policy, log filtering, access to support tools.
-- Vendor integration payload, webhook, data contract.
-- Deployment manifest, feature flags, config và artifact version.
-- Quy trình approval/DSAR và bản ghi case.
+- API contracts, DTOs, validation, object mappings, database schemas.
+- Code enforcing purpose/consent/access checks.
+- Retention scheduler, queue, retry, and storage lifecycle configs.
+- IAM, bucket policies, log filtering, access to support tools.
+- Vendor integration payloads, webhooks, data contracts.
+- Deployment manifests, feature flags, configs, and artifact versions.
+- Approval/DSAR workflows and case records.
 
-Không chỉ nhìn PR. Cần xác minh **đúng bản build, môi trường và điểm thực thi**; một policy guard ở controller có thể bị bypass bởi worker hoặc API nội bộ.
+Do not inspect only PRs. Verify **exact builds, environments, and enforcement points**; a policy guard in a controller can be bypassed by workers or internal APIs.
 
-### Bước 6. Thiết kế behavioral tests – cả positive và negative
+### Step 6. Design behavioral tests – both positive and negative
 
-Test tối thiểu cho từng claim phải có:
+Minimum tests per claim must cover:
 
-1. **Positive:** dữ liệu/hành động hợp lệ được xử lý đúng.
-2. **Negative:** điều kiện không hợp lệ bị từ chối/không xử lý.
-3. **Boundary:** thay purpose, role, user, tenant, thời gian, notice version hoặc data type.
-4. **Race/retry:** trạng thái đổi giữa khi kiểm tra và khi thực thi.
-5. **Failure:** privacy service, database, provider, queue hoặc backup không sẵn sàng.
-6. **Cross-system:** dữ liệu downstream chịu cùng điều kiện khi cần.
-7. **Audit/privacy:** bằng chứng đủ nhưng không lộ dữ liệu không cần thiết.
-8. **Operational:** control còn hoạt động sau deploy hoặc qua khoảng thời gian đánh giá.
+1. **Positive:** valid data/actions processed properly.
+2. **Negative:** invalid conditions denied/unprocessed.
+3. **Boundary:** changing purpose, role, user, tenant, time, notice version, or data type.
+4. **Race/retry:** state changes between check and execution.
+5. **Failure:** privacy service, database, provider, queue, or backup unavailable.
+6. **Cross-system:** downstream data respects the same conditions when needed.
+7. **Audit/privacy:** sufficient evidence without leaking unneeded data.
+8. **Operational:** controls stay active post-deploy and across the assessment period.
 
-Test có thể là unit, integration, end-to-end, config review, data scan, sampled case review, restore exercise và kiểm toán độc lập tùy control. Không dùng một loại test cho tất cả.
+Tests may be unit, integration, end-to-end, config reviews, data scans, sampled case reviews, restore exercises, and independent audits depending on the control. Never rely on one test type for all.
 
-### Bước 7. Kiểm tra operating effectiveness
+### Step 7. Verify operating effectiveness
 
-Với privacy control chạy theo sự kiện hoặc theo lịch, cần xem:
+For event- or schedule-driven privacy controls, inspect:
 
-- Các consent events và trạng thái hiện hành có đồng nhất không.
-- Các marketing dispatch thực tế có tương ứng trạng thái purpose/consent khi thực thi không.
-- Retention jobs có chạy đúng lịch và xử lý toàn bộ dữ liệu thuộc scope không.
-- DSAR cases có owner, quyết định, bằng chứng xử lý và phản hồi không.
-- Deletion failures có được retry và chuyển cấp không.
-- Processor có phản hồi/xác nhận yêu cầu downstream đúng phạm vi không.
-- Audit event có bảo vệ dữ liệu cá nhân, được truy cập đúng quyền không.
-- Những thay đổi sản phẩm gần đây có làm phát sinh data flow chưa được kiểm soát không.
+- Whether consent events and current effective states are consistent.
+- Whether actual marketing dispatches matched purpose/consent states at execution time.
+- Whether retention jobs ran on schedule and processed all in-scope data.
+- Whether DSAR cases have owners, decisions, execution evidence, and responses.
+- Whether deletion failures retry and escalate.
+- Whether processors respond/confirm downstream requests within scope.
+- Whether audit events protect personal data and have proper access rights.
+- Whether recent product changes introduced uncontrolled data flows.
 
-Một lần test PASS không tự chứng minh control **vận hành liên tục**. Khoảng quan sát và cách lấy mẫu phải phù hợp tần suất hoạt động của control.
+One passing test does not prove controls **operate continuously**. Observation windows and sampling must match control frequency.
 
-### Bước 8. Đánh giá bằng chứng và đưa kết luận có giới hạn
+### Step 8. Evaluate evidence and issue scoped conclusions
 
-Đánh giá **relevance, accuracy, integrity, freshness, coverage, repeatability, independence và protection** của evidence. Gắn:
+Assess **relevance, accuracy, integrity, freshness, coverage, repeatability, independence, and protection** of evidence. Attach:
 
-- Privacy requirement/control IDs và phiên bản.
-- Data class, purpose, asset, service, build, environment.
-- Test run hoặc record đã kiểm tra.
-- Kết quả, sai lệch, phạm vi chưa kiểm tra.
-- Người thực hiện/reviewer, thời gian và confidence.
-- Các quyết định ngoại lệ, treatment và residual risk.
+- Privacy requirement/control IDs and versions.
+- Data classes, purposes, assets, services, builds, environments.
+- Inspected test runs or records.
+- Results, deviations, untested scope.
+- Executor/reviewer, timestamps, and confidence.
+- Exception decisions, treatments, and residual risk.
 
-Kết luận “đạt” phải nêu **trong phạm vi nào**. Trạng thái **chưa đủ bằng chứng** khác **có bằng chứng không đạt**.
+A "pass" conclusion must state **within which scope**. Status **insufficient evidence** differs from **evidence of failure**.
 
-### Bước 9. Phân loại finding và quản lý khắc phục
+### Step 9. Classify findings and manage remediation
 
-| Gap | Ví dụ | Hành động |
-| --- | --- | --- |
-| **Requirement/applicability gap** | Chưa xác định mục đích và cơ sở xử lý cho data flow mới | Privacy/legal/data owner xác nhận điều kiện |
-| **Design gap** | Kiểm tra consent lúc queue nhưng không kiểm tra khi gửi, dù policy yêu cầu | Sửa kiến trúc và acceptance criteria |
-| **Implementation gap** | Worker bỏ qua purpose gate hoặc gửi thêm raw PII | Sửa code, mapping và test |
-| **Operating gap** | Retention job dừng chạy, data hết hạn còn lưu | Sửa vận hành, theo dõi và kiểm tra backlog |
-| **Evidence gap** | Có xóa dữ liệu nhưng thiếu bằng chứng downstream/backup | Bổ sung reconciliation hoặc kiểm chứng |
-| **Ownership gap** | Không ai nhận trách nhiệm xử lý DSAR ở provider | Giao owner, cập nhật hợp đồng/quy trình |
-| **Process gap** | Support tự phê duyệt yêu cầu xóa không xác minh identity | Sửa workflow, approval và audit |
-| **Scope gap** | Data lake hoặc log còn giữ dữ liệu ngoài mục tiêu | Mở rộng inventory, rules và remediation |
+| Gap | Example | Action |
+|---|---|---|
+| **Requirement/applicability gap** | Purpose and processing basis undefined for new flow | Privacy/legal/data owner confirm conditions |
+| **Design gap** | Checks consent at queue time yet not send time, despite policy | Fix architecture and acceptance criteria |
+| **Implementation gap** | Worker skips purpose gate or sends raw PII | Fix code, mappings, and tests |
+| **Operating gap** | Retention job stopped running; expired data stays | Fix operations, monitor, and check backlogs |
+| **Evidence gap** | Deleted data yet lacks downstream/backup evidence | Add reconciliation or verification |
+| **Ownership gap** | Nobody owns DSAR handling at provider | Assign owner, update contracts/processes |
+| **Process gap** | Support self-approves erasure without identity verification | Fix workflows, approvals, and audits |
+| **Scope gap** | Data lake or logs hold out-of-goal data | Expand inventory, rules, and remediation |
 
-Mỗi finding nên có **ID, yêu cầu, hệ thống, risk scenario, bằng chứng, mức ảnh hưởng, action owner, thời hạn, tiêu chí đóng và retest**. Không hạ yêu cầu privacy chỉ để báo tỷ lệ tuân thủ cao hơn.
+Each finding needs **ID, requirement, system, risk scenario, evidence, impact level, action owner, deadline, closure criteria, and retest**. Never lower privacy requirements just to report higher compliance percentages.
 
-### Bước 10. Retest và trigger đánh giá lại
+### Step 10. Retest and reassessment triggers
 
-Một finding chỉ nên được đóng khi:
+Close a finding only when:
 
-- Fix đã đến **đúng build/môi trường/tập dữ liệu**.
-- Kịch bản lỗi ban đầu được kiểm tra lại.
-- Các regression tests liên quan đạt.
-- Điều kiện vận hành hoặc data migration được xử lý.
-- Bằng chứng được gắn và review phù hợp.
-- Residual risk/ngoại lệ được quyết định đúng quyền.
-- Có trigger/tần suất đánh giá lại.
+- Fix reached the **exact build/environment/dataset**.
+- Original failing scenario was retested.
+- Relevant regression tests pass.
+- Operational conditions or data migrations are handled.
+- Evidence is attached and properly reviewed.
+- Residual risk/exceptions decided under right authority.
+- Reassessment triggers/cadences exist.
 
-Các trigger đáng chú ý: thêm SDK tracking, đổi purpose, áp dụng AI/analytics mới, thêm data processor, chuyển vùng lưu trữ, sửa consent library, thay retention hoặc restore từ backup.
+Notable triggers: adding tracking SDKs, changing purposes, introducing AI/analytics, adding processors, moving storage regions, updating consent libraries, changing retention, or restoring from backups.
 
-## 6. Quy trình đánh giá tổng thể (Mermaid)
+## 6. Overall assessment workflow (Mermaid)
 
 ~~~mermaid
 flowchart TD
-    A["Privacy risk / processing purpose"] --> B["Xác nhận requirement, scope, data inventory"]
+    A["Privacy risk / processing purpose"] --> B["Confirm requirements, scope, data inventory"]
     B --> C["Map requirement → control → security/privacy claim"]
-    C --> D["Review design và data flows"]
-    D --> E["Kiểm tra code/config và đường downstream"]
-    E --> F["Positive, negative, boundary và failure tests"]
+    C --> D["Review design and data flows"]
+    D --> E["Inspect code/configs and downstream paths"]
+    E --> F["Positive, negative, boundary, and failure tests"]
     F --> G["Review evidence + operating effectiveness"]
-    G --> H{"Đạt trong phạm vi và bằng chứng đủ?"}
-    H -- "Thiếu bằng chứng" --> I["Mở evidence gap và đánh giá bổ sung"]
+    G --> H{"Passes in scope with sufficient evidence?"}
+    H -- "Missing evidence" --> I["Open evidence gap and supplement assessment"]
     I --> G
-    H -- "Không đạt" --> J["Finding, risk assessment, owner và remediation"]
-    J --> K["Deploy, retest và reconcile downstream"]
+    H -- "Failed" --> J["Finding, risk assessment, owner, and remediation"]
+    J --> K["Deploy, retest, and reconcile downstream"]
     K --> G
-    H -- "Đạt" --> L["Kết luận có điều kiện + confidence"]
-    L --> M["Theo dõi thay đổi / DSAR / retention / incident"]
+    H -- "Passed" --> L["Conditional conclusion + confidence"]
+    L --> M["Monitor changes / DSAR / retention / incidents"]
     M --> A
 ~~~
 
-Trong trường hợp có dấu hiệu tiết lộ dữ liệu nghiêm trọng, cần **giảm thiểu và ứng cứu phù hợp ngay** theo quy trình, không đợi toàn bộ ma trận đánh giá hoàn tất.
+Upon signs of severe data exposure, **mitigate and respond immediately** per workflow without waiting for the entire assessment matrix to finish.
 
-## 7. Ví dụ xuyên suốt: privacy control cho Orders API và marketing workflow
+## 7. End-to-end example: privacy controls for Orders API and marketing workflow
 
-### 7.1. Bối cảnh và mục tiêu
+### 7.1. Context and objectives
 
-Giả sử một nền tảng thương mại điện tử dùng **Java/Spring Boot** cho Orders API. Hệ thống có:
+Suppose an e-commerce platform uses **Java/Spring Boot** for Orders API. Components:
 
-- Database đơn hàng, địa chỉ giao hàng, thông tin liên hệ.
-- Outbox/event bus cho các sự kiện nghiệp vụ.
-- Marketing worker gửi thông điệp khuyến mại qua bên thứ ba.
-- Consent management service quản lý quyết định cho mục đích **PROMOTION_EMAIL**.
-- Analytics pipeline, support tooling, audit logging và backup.
+- Orders database, shipping addresses, contact details.
+- Outbox/event bus for business events.
+- Marketing worker sending promo messages via a third party.
+- Consent management service governing decisions for **`PROMOTION_EMAIL`**.
+- Analytics pipeline, support tooling, audit logging, and backups.
 
-**Giả định về yêu cầu đã được privacy owner phê duyệt trong bài tập:** marketing email cá nhân hóa chỉ được gửi khi có consent hợp lệ theo purpose PROMOTION_EMAIL; người dùng có thể rút sự đồng ý và mọi dispatch tiếp theo phải tuân theo semantics thời điểm đã định.
+**Assumed requirement approved by privacy owner in this exercise:** personalized marketing emails may be sent only with valid consent for purpose `PROMOTION_EMAIL`; users may withdraw consent and subsequent dispatches must follow defined timing semantics.
 
-Đây là **bối cảnh giả định**, không phải khẳng định mọi marketing đều luôn phải xử lý dựa trên consent.
+This is a **hypothetical context**, not asserting all marketing always relies on consent.
 
-### 7.2. Privacy claims kiểm chứng được
+### 7.2. Verifiable privacy claims
 
-| Claim ID | Yêu cầu | Kết quả phải chứng minh |
-| --- | --- | --- |
-| **CONSENT-01** | Không tạo/sử dụng marketing event nếu consent hiện tại không hợp lệ cho PROMOTION_EMAIL | Request sai trạng thái/purpose không được enqueue |
-| **CONSENT-02** | Rút consent ngăn dispatch chưa thực hiện theo policy | Worker kiểm tra trạng thái khi gửi, không tin bản snapshot cũ vô hạn |
-| **PURPOSE-01** | Consent cho mục đích A không tự cho mục đích B | Test purpose mismatch |
-| **MIN-01** | Marketing payload chỉ gồm thông tin được phê duyệt | Không dùng toàn bộ OrderEntity hoặc full customer profile |
-| **ACCESS-01** | Actor không được thay consent của user khác trái quyền | Cross-subject negative test |
-| **AUDIT-01** | Có evidence của quyết định và thay đổi consent | Actor, purpose, version, time, decision; không log token/PII không cần thiết |
-| **SHARE-01** | Provider chỉ nhận dữ liệu hợp lệ theo contract và mục đích | Contract test, payload review, delivery evidence |
-| **FAIL-01** | Consent service unavailable không tự dẫn đến gửi marketing trái điều kiện | Failure-mode test, retry/dead-letter process |
-| **RET-01** | Marketing artifacts được xử lý theo retention đã duyệt | Job/run và data scan theo scope |
+| Claim ID | Requirement | Must prove |
+|---|---|---|
+| **CONSENT-01** | Do not create/use marketing events if current consent is invalid for `PROMOTION_EMAIL` | Invalid state/purpose requests not enqueued |
+| **CONSENT-02** | Withdrawal blocks unexecuted dispatches per policy | Worker checks state at send time, never blindly trusting stale snapshots |
+| **PURPOSE-01** | Consent for Purpose A does not authorize Purpose B | Purpose mismatch tests |
+| **MIN-01** | Marketing payload contains only approved info | Never use full `OrderEntity` or customer profile |
+| **ACCESS-01** | Actor cannot alter another user's consent unauthorized | Cross-subject negative tests |
+| **AUDIT-01** | Evidence of consent decisions and changes exists | Actor, purpose, version, time, decision; no unneeded tokens/PII logged |
+| **SHARE-01** | Provider receives only valid data per contract and purpose | Contract tests, payload reviews, delivery evidence |
+| **FAIL-01** | Consent service unavailable does not auto-send marketing | Failure-mode tests, retry/DLQ processes |
+| **RET-01** | Marketing artifacts handled per approved retention | Job/run and in-scope data scans |
 
-### 7.3. Data flow ở điểm quyết định
+### 7.3. Data flow at decision points
 
 ~~~mermaid
 flowchart LR
@@ -491,15 +491,15 @@ flowchart LR
     O --> LOG
 ~~~
 
-**Tại sao kiểm tra hai lần?** Consent có thể hợp lệ khi Orders API tạo event nhưng user rút consent **trước khi worker gửi**. Nếu policy yêu cầu các dispatch chưa thực hiện phải dừng, worker cần **revalidate** theo trạng thái cập nhật thay vì tin hoàn toàn vào event cũ.
+**Why check twice?** Consent may be valid when Orders API creates an event, yet the user withdraws consent **before the worker sends**. If policy requires pending dispatches to halt, the worker must **revalidate** against updated state rather than trusting old events completely.
 
-Tuy nhiên hai lần kiểm tra **không loại bỏ toàn bộ race** giữa lúc worker đọc consent và lúc provider thực sự chấp nhận thông điệp. Hệ thống phải định nghĩa **ranh giới thời điểm và consistency semantics**, quản lý retry, audit và phản hồi từ provider. Nếu yêu cầu mạnh hơn, cần thiết kế cơ chế đồng bộ, invalidation và protocol phù hợp; không tuyên bố hai lệnh kiểm tra tự bảo đảm tính nguyên tử end-to-end.
+However, checking twice **does not eliminate all races** between worker reading consent and the provider accepting the message. Systems must define **timing boundaries and consistency semantics**, managing retries, audits, and provider callbacks. Where stronger guarantees are needed, design appropriate synchronization, invalidation, and protocols; never claim two checks ensure end-to-end atomicity on their own.
 
-## 8. Java/Spring Boot minh họa: purpose gate và consent recheck
+## 8. Illustrative Java/Spring Boot: purpose gate and consent recheck
 
-### 8.1. Phân biệt trusted state và input do client gửi
+### 8.1. Distinguishing trusted state from client-sent inputs
 
-Một thiết kế nguy hiểm là backend tin payload từ client:
+A dangerous design lets the backend trust client payloads:
 
 ~~~json
 {
@@ -510,11 +510,11 @@ Một thiết kế nguy hiểm là backend tin payload từ client:
 }
 ~~~
 
-Nếu user A có thể tự gửi **consentGranted=true** cho user B, client đang cấp quyền xử lý thay server. Consent phải được quản lý qua **workflow có xác thực, kiểm tra quyền, evidence và trạng thái tin cậy**. Không dùng boolean tự khai trong request gửi đơn hàng để chứng minh consent còn hiệu lực.
+If user A can submit `consentGranted=true` for user B, the client is authorizing processing instead of the server. Consent must be governed via **authenticated workflows, authorization checks, evidence, and trusted state**. Never rely on self-declared booleans in order requests to prove valid consent.
 
-### 8.2. Ví dụ service tạo event có giới hạn mục đích
+### 8.2. Example purpose-limited event creation service
 
-Đoạn Java dưới đây minh họa **control invariant**, không phải chương trình độc lập. Các interface và domain type cần được triển khai phù hợp.
+The Java snippet below illustrates **control invariants**, not a standalone program. Interfaces and domain types must be implemented appropriately.
 
 ~~~java
 @Service
@@ -547,7 +547,7 @@ public class MarketingEventApplicationService {
     public UUID queuePromotion(UUID subjectId, OrderSummary order) {
         VerifiedActor actor = currentSubject.requireAuthenticated();
 
-        // Khong tin subjectId hay "consentGranted" client tu khai.
+        // Never trust client-declared subjectId or "consentGranted".
         permissions.requireCanActFor(actor, subjectId);
 
         ConsentSnapshot state =
@@ -558,7 +558,7 @@ public class MarketingEventApplicationService {
             throw new ProcessingNotPermittedException();
         }
 
-        // Chi dua truong da duoc phe duyet cho muc dich vao event.
+        // Put only fields approved for the purpose into the event.
         PromotionPayload limited = mapper.toApprovedFields(order);
 
         UUID eventId = UUID.randomUUID();
@@ -575,17 +575,17 @@ public class MarketingEventApplicationService {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **CurrentSubject** và **SubjectPermission** cần xác thực và kiểm tra actor thật, không đọc userId tùy ý từ HTTP header.
-2. **ConsentRegistry** là trạng thái server-side đáng tin theo **subject + purpose + phiên bản/thời điểm**; phương thức isCurrentlyValid() phải kiểm tra điều kiện policy thực tế.
-3. **MarketingPayloadMapper** chỉ tạo các trường đã được phép sử dụng cho mục đích; không serialize toàn bộ OrderEntity.
-4. **Outbox** hỗ trợ ghi sự kiện cùng giao dịch database nếu cùng nguồn dữ liệu; tránh phát message tới bên ngoài rồi rollback transaction mà vẫn gửi.
-5. **PrivacyDecisionAudit** cần bảo vệ consistency: transaction/outbox/audit phải được thiết kế phù hợp để tránh lưu “đã cho phép” khi commit thất bại hoặc không có audit khi event phát.
-6. **Không dùng UUID.randomUUID() như bằng chứng của sự đồng ý**; ID event chỉ hỗ trợ truy vết, còn consent evidence là bản ghi khác.
-7. **Trạng thái consent có thể thay đổi** sau khi enqueue, nên dispatcher phải recheck khi policy yêu cầu.
+1. **`CurrentSubject`** and **`SubjectPermission`** must authenticate and verify the real actor, never reading arbitrary `userId` from HTTP headers.
+2. **`ConsentRegistry`** is trusted server-side state per **subject + purpose + version/time**; `isCurrentlyValid()` must check actual policy conditions.
+3. **`MarketingPayloadMapper`** produces only fields permitted for the purpose; never serialize full `OrderEntity`.
+4. **`Outbox`** supports writing events in the same database transaction when sharing the data source, avoiding publishing externally and rolling back DB transactions.
+5. **`PrivacyDecisionAudit`** must protect consistency: transactions/outbox/audits must be designed to avoid recording "allowed" when commits fail or missing audits when events emit.
+6. **Never use `UUID.randomUUID()` as proof of consent**; event IDs only aid tracing, while consent evidence is a separate record.
+7. **Consent state can change** after enqueueing, so dispatchers must re-check when policy requires.
 
-### 8.3. Kiểm tra lại trong dispatcher
+### 8.3. Re-checking inside the dispatcher
 
 ~~~java
 @Service
@@ -621,8 +621,8 @@ public class MarketingDispatcher {
             return;
         }
 
-        // Event, retry, provider callback va revocation timing
-        // can co semantics thong nhat voi privacy policy.
+        // Events, retries, provider callbacks, and revocation timing
+        // need semantics aligned with the privacy policy.
         provider.sendApproved(event.payload(), event.idempotencyKey());
 
         audit.recordDecision(event.subjectId(), PURPOSE, "SENT");
@@ -630,380 +630,380 @@ public class MarketingDispatcher {
 }
 ~~~
 
-Đây là mã **minh họa**, chưa xử lý đầy đủ lỗi network, retry, cache, transaction boundary, idempotency, duplicate delivery, rate limit, validation của provider, mối liên hệ event–recipient hoặc quy trình thu hồi khi đã gửi.
+This is **illustrative** code, not fully handling network errors, retries, caches, transaction boundaries, idempotency, duplicate delivery, rate limits, provider validation, event–recipient binding, or post-send revocation.
 
-**Không được mặc định** recheck trước send giải quyết hoàn toàn race giữa việc user rút consent và provider nhận thông điệp. Phải xác định khi nào một dispatch được coi là đã bắt đầu/hoàn tất, cách xử lý các message đang gửi, và thiết kế đảm bảo phù hợp với chính sách. Nếu consent service lỗi, **không sử dụng trạng thái mặc định cho phép** đối với mục đích trong ví dụ yêu cầu consent; có thể trì hoãn/đưa vào queue chờ xử lý và theo dõi.
+**Never assume** pre-send rechecking completely solves races between consent withdrawal and provider acceptance. Define when a dispatch is considered started/completed, how in-flight messages are handled, and align design with policy. If consent service errors, **never default to allowing** for consent-required examples; defer/queue for handling and monitor.
 
-### 8.4. Ma trận kiểm thử consent và purpose limitation
+### 8.4. Consent and purpose limitation test matrix
 
-| Test | Điều kiện | Kết quả kỳ vọng |
-| --- | --- | --- |
-| User chưa cấp consent | Không có bản ghi hợp lệ cho PROMOTION_EMAIL | Không enqueue marketing event |
-| User đã rút consent | Status revoked/withdrawn | Không enqueue; dispatcher không gửi event chưa xử lý theo policy |
-| Consent cho mục đích khác | Có consent ANALYTICS nhưng không có PROMOTION_EMAIL | Không cho phép PROMOTION_EMAIL |
-| Consent hợp lệ | Đúng subject, purpose, version và điều kiện | Chỉ enqueue payload tối thiểu |
-| User A yêu cầu thay consent của B | Không có quyền trên subject B | API từ chối trước khi ghi state |
-| User rút consent giữa enqueue và dispatch | Event đang chờ trong outbox | Không tiếp tục dispatch trái semantics đã phê duyệt |
-| Consent service unavailable | Không xác minh được state | Không tự gửi do fail-open |
-| Nhận webhook retry | Cùng event ID nhiều lần | Không gửi trùng trái yêu cầu; audit rõ |
-| Trường dữ liệu thừa | Order có địa chỉ/ghi chú không cần cho marketing | Payload không chứa trường thừa |
-| Notice version không phù hợp | Policy yêu cầu review hoặc re-collection | Không tự coi consent cũ hợp lệ |
-| Event purpose bị sửa | Purpose lạ hoặc metadata không đáng tin | Bị từ chối hoặc cách ly |
-| Cache dữ liệu consent cũ | State đã withdraw nhưng cache còn allow | Không bypass được điều kiện hiệu lực được đặt ra |
-| Provider destination sai | Chuyển sang processor chưa được duyệt | Không gửi; phát finding/alert theo policy |
-| Log/telemetry | Có deny, enqueue, skip, send | Ghi metadata cần thiết, không raw PII/token |
+| Test | Condition | Expected outcome |
+|---|---|---|
+| User never granted consent | No valid record for `PROMOTION_EMAIL` | Marketing event not enqueued |
+| User withdrew consent | Status revoked/withdrawn | Not enqueued; dispatcher skips unhandled events per policy |
+| Consent for another purpose | Holds `ANALYTICS` consent, not `PROMOTION_EMAIL` | `PROMOTION_EMAIL` denied |
+| Valid consent | Matching subject, purpose, version, and conditions | Only minimal payload enqueued |
+| User A requests changing B's consent | Lacks permission on subject B | API rejects before writing state |
+| User withdraws between enqueue and dispatch | Event pending in outbox | Does not continue dispatching against approved semantics |
+| Consent service unavailable | State unverifiable | Never auto-sends via fail-open |
+| Duplicate webhook retry | Same event ID multiple times | No duplicate sends against rules; clear audit |
+| Excess data fields | Order holds shipping address/notes unneeded for marketing | Payload excludes excess fields |
+| Mismatched notice version | Policy requires review or re-collection | Does not treat old consent as valid |
+| Tampered event purpose | Unknown purpose or untrusted metadata | Rejected or quarantined |
+| Stale cached consent data | State withdrawn while cache still says allow | Cannot bypass effective-time conditions |
+| Wrong provider destination | Routes to unapproved processor | Not sent; raises finding/alert per policy |
+| Logging/telemetry | Denials, enqueues, skips, sends occur | Logs required metadata, no raw PII/tokens |
 
-Những test này cần được nối tới **build, consent policy/version, data fixture, environment, thời điểm và reviewer**. Một unit test với mocked ConsentRegistry không thay thế integration test của registry, outbox và dispatcher trong môi trường thực tế.
+Link these tests to **build, consent policy/version, data fixtures, environment, timestamp, and reviewer**. Unit tests with a mocked `ConsentRegistry` do not replace integration tests of the registry, outbox, and dispatcher in real environments.
 
-## 9. Kiểm tra quyền truy cập và xóa dữ liệu (DSAR/erasure)
+## 9. Testing data access and erasure rights (DSAR/erasure)
 
-### 9.1. Một request “xóa dữ liệu” không phải một lệnh DELETE đơn giản
+### 9.1. A "delete data" request is not one simple DELETE statement
 
-Một yêu cầu xóa có thể liên quan nhiều hệ thống và nghĩa vụ khác nhau:
+An erasure request can span multiple systems and distinct obligations:
 
-1. **Xác minh người yêu cầu** đúng tài khoản và không lộ dữ liệu của người khác.
-2. **Xác định dữ liệu thuộc scope:** đơn hàng, hồ sơ, consent events, analytics, cache, processor, backup.
-3. **Phân loại điều kiện:** dữ liệu nào có thể xóa, dữ liệu nào cần hạn chế xử lý, dữ liệu nào phải giữ theo căn cứ đã xác nhận.
-4. **Lập kế hoạch xử lý** theo data owner, system owner và processor.
-5. **Thực thi và đối chiếu** kết quả xóa/hạn chế ở hệ thống gốc và downstream.
-6. **Ngăn dữ liệu được tạo lại** qua replay event, restore backup hoặc sync ngược.
-7. **Phản hồi đúng người yêu cầu** theo quy trình/thời hạn có áp dụng.
-8. **Lưu bằng chứng tối thiểu**, có bảo vệ, không tái tạo hồ sơ cá nhân vừa xóa.
+1. **Verify requester** matches account without exposing others' data.
+2. **Identify in-scope data:** orders, profiles, consent events, analytics, caches, processors, backups.
+3. **Classify conditions:** which data can be deleted, which needs processing restriction, which must stay under confirmed bases.
+4. **Build handling plan** across data owners, system owners, and processors.
+5. **Execute and reconcile** deletion/restriction outcomes across primary and downstream.
+6. **Prevent data recreation** via event replay, backup restore, or reverse sync.
+7. **Respond to exact requester** per applicable workflows/deadlines.
+8. **Store minimal evidence**, protected, without rebuilding the deleted personal profile.
 
-Không nên khẳng định user có quyền tuyệt đối xóa mọi chứng từ trong mọi trường hợp; bộ phận privacy/legal phải xác định **nghĩa vụ lưu giữ và ngoại lệ hợp lệ**.
+Never assert users hold absolute rights to delete every record in every situation; privacy/legal must determine **retention duties and valid exceptions**.
 
-### 9.2. State machine cho erasure request
+### 9.2. State machine for erasure requests
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> IDENTITY_CHECK
-    IDENTITY_CHECK --> REJECTED: Người yêu cầu không hợp lệ
-    IDENTITY_CHECK --> SCOPED: Xác minh hợp lệ
+    IDENTITY_CHECK --> REJECTED: Invalid requester
+    IDENTITY_CHECK --> SCOPED: Validated verification
     SCOPED --> ASSESS_RETENTION
-    ASSESS_RETENTION --> APPROVED: Thuộc phạm vi xử lý
-    ASSESS_RETENTION --> RESTRICTED_WITH_REASON: Phải hạn chế/giữ theo căn cứ áp dụng
+    ASSESS_RETENTION --> APPROVED: In handling scope
+    ASSESS_RETENTION --> RESTRICTED_WITH_REASON: Must restrict/retain per applicable basis
     APPROVED --> PROCESSING
     PROCESSING --> RECONCILING
-    RECONCILING --> COMPLETED: Các bước cần thiết đạt
-    RECONCILING --> PARTIAL: Một hoặc nhiều hệ thống chưa xác minh
-    PARTIAL --> PROCESSING: Khắc phục / retry
+    RECONCILING --> COMPLETED: Required steps passed
+    RECONCILING --> PARTIAL: One or more systems unverified
+    PARTIAL --> PROCESSING: Remediate / retry
     RESTRICTED_WITH_REASON --> NOTIFIED
     COMPLETED --> NOTIFIED
     REJECTED --> NOTIFIED
     NOTIFIED --> [*]
 ~~~
 
-Không tự chuyển sang **COMPLETED** chỉ vì một database trả HTTP 200 hoặc đã xóa dòng gốc, khi những hệ thống downstream cần xử lý vẫn chưa có kết quả.
+Never transition to **`COMPLETED`** merely because one database returned HTTP 200 or deleted the primary row while required downstream systems still lack outcomes.
 
-### 9.3. Test matrix cho quyền chủ thể dữ liệu
+### 9.3. Data subject rights test matrix
 
-| Kịch bản | Kết quả kiểm chứng |
-| --- | --- |
-| A yêu cầu dữ liệu của A | Chỉ cung cấp đúng phần dữ liệu A có quyền nhận theo phạm vi |
-| A yêu cầu dữ liệu của B | Từ chối và không lộ dữ liệu B |
-| Tài khoản bị nghi compromise yêu cầu xóa | Đòi hỏi xác minh và xử lý rủi ro theo policy |
-| Request hợp lệ có bản sao analytics | Các hệ thống thuộc phạm vi nhận action và có reconciliation |
-| Có dữ liệu cần giữ theo nghĩa vụ | Được phân loại, hạn chế/giữ với lý do và trách nhiệm phù hợp |
-| Downstream processor timeout | Request chuyển trạng thái chờ, retry/chuyển cấp; không báo hoàn tất giả |
-| Request lặp lại | Xử lý idempotent, không tạo xóa sai hoặc ghi trùng không kiểm soát |
-| Data restore từ backup cũ | Không tái sử dụng dữ liệu lẽ ra phải xóa/hạn chế trái policy |
-| Job xóa hoàn tất | Có evidence tối thiểu ở đúng scope, không lưu lại raw PII trái mục tiêu |
-| Người yêu cầu rút/cập nhật request | Workflow xử lý theo policy và trạng thái thực tế |
-| Response gửi sai email/subject | Không tiết lộ dữ liệu cho người không được xác minh |
-| Exception hết hạn | Được xem xét lại, không tự giữ dữ liệu vô thời hạn |
+| Scenario | Verification outcome |
+|---|---|
+| A requests A's data | Supplies strictly the data A is entitled to within scope |
+| A requests B's data | Denied without leaking B's data |
+| Suspected-compromised account requests erasure | Requires verification and risk handling per policy |
+| Valid request with analytics copies | In-scope systems receive actions and reconcile |
+| Data requiring retention under obligations | Classified, restricted/retained with proper rationale and accountability |
+| Downstream processor times out | Request moves to pending, retries/escalates; no false completion |
+| Duplicate request | Idempotent handling, preventing wrong deletions or uncontrolled duplicates |
+| Data restored from old backup | Does not reuse data that should stay erased/restricted against policy |
+| Deletion job finishes | Minimal in-scope evidence without re-storing out-of-goal raw PII |
+| Requester withdraws/updates request | Workflow follows policy and actual state |
+| Response sent to wrong email/subject | Never discloses data to unverified parties |
+| Exception expires | Re-reviewed, never retaining data indefinitely |
 
-### 9.4. Backup và dữ liệu được phục hồi
+### 9.4. Backups and restored data
 
-Dữ liệu trong backup có thể không hỗ trợ xóa từng bản ghi ngay lập tức. Privacy assurance cần xem **thiết kế bảo vệ và thời hạn thực tế**, bao gồm:
+Backup data may not support instant per-record deletion. Privacy assurance must inspect **protection designs and actual timeframes**, including:
 
-- Backup có thời hạn lưu, bảo vệ quyền, encryption và quy tắc không sử dụng ngoài mục đích phục hồi.
-- Điều kiện restore, quyền người thực hiện, môi trường restore và audit.
-- Có cơ chế **deletion ledger/tombstone** hoặc reconciliation để ngăn dữ liệu đã xóa trở lại trạng thái sử dụng không phù hợp sau phục hồi.
-- Các bản sao được đánh giá theo nghĩa vụ áp dụng, không tự xác định rằng backup được miễn mọi yêu cầu xóa.
-- Có test restore kiểm tra privacy state và data deletion semantics, không chỉ kiểm tra dữ liệu nghiệp vụ phục hồi thành công.
+- Backups with retention limits, permission protections, encryption, and rules barring non-recovery use.
+- Restore conditions, executor permissions, target environments, and audits.
+- **Deletion ledger/tombstone** or reconciliation mechanisms preventing deleted data from re-entering active improper use post-restore.
+- Copies evaluated against applicable obligations, never assuming backups are exempt from all erasure rules.
+- Restore tests checking privacy states and deletion semantics, not just whether business data recovered.
 
-**Privacy deletion và backup recoverability là hai yêu cầu cần được thiết kế cùng nhau**, không phải xem riêng từng đội.
+**Privacy deletion and backup recoverability must be designed together**, not treated separately by siloed teams.
 
-## 10. Kiểm tra minimization, logging và analytics
+## 10. Testing minimization, logging, and analytics
 
-### 10.1. Test minimization trên API và dữ liệu lưu
+### 10.1. Minimization tests on APIs and stored data
 
-Một bài test có thể:
+A test can:
 
-1. Gửi request hợp lệ với dữ liệu cần thiết và **trường thừa** không được phê duyệt.
-2. Xác minh API từ chối trường thừa hoặc bỏ qua mà **không lưu/truyền**.
-3. Query database, outbox, cache và audit trong phạm vi để kiểm tra trường không xuất hiện.
-4. Kiểm tra response và các bản ghi analytics; chỉ xuất những trường được phép.
-5. Thử các biến thể JSON nested, optional fields và serializer.
-6. Lưu kết quả dưới dạng assertion/metadata, không chứa raw PII thật.
+1. Send a valid request with needed data plus **unapproved extra fields**.
+2. Verify API rejects extra fields or strips them **without storing/forwarding**.
+3. Query databases, outboxes, caches, and audits in scope to confirm fields do not appear.
+4. Inspect responses and analytics records; only permitted fields output.
+5. Test nested JSON variants, optional fields, and serializers.
+6. Store outcomes as assertions/metadata, containing no real raw PII.
 
-Không thể kết luận “đã minimization” chỉ vì DTO có ít trường nếu logging middleware lưu **toàn bộ request body** trước khi mapping.
+You cannot conclude "minimized" solely from small DTOs if logging middleware dumps **entire request bodies** prior to mapping.
 
-### 10.2. Log, trace và dữ liệu gỡ lỗi
+### 10.2. Logs, traces, and debugging data
 
-Rủi ro:
+Risks:
 
-- Access log chứa query string có email, token hoặc dữ liệu cá nhân.
-- Exception ghi toàn bộ user record hoặc request body.
-- APM, profiling, crash dump và telemetry gửi PII tới dịch vụ thứ ba.
-- Debug mode/feature flag không được tắt sau sự cố.
-- Evidence từ test dùng dữ liệu thật được chia sẻ quá rộng.
+- Access logs holding query strings with emails, tokens, or personal data.
+- Exceptions printing entire user records or request bodies.
+- APM, profiling, crash dumps, and telemetry sending PII to third parties.
+- Debug modes/feature flags left on after incidents.
+- Evidence from tests using real data shared too broadly.
 
-Control kiểm tra:
+Controls to check:
 
-- **Field-level logging policy**, redaction và allowlist.
-- Pseudonymous IDs khi đủ phục vụ điều tra.
-- Giới hạn truy cập, retention, encryption và audit view.
-- Test cố ý tạo lỗi với **canary/synthetic sensitive marker** rồi kiểm tra log/trace/queue.
-- Giám sát thay đổi cấu hình làm logging tăng độ chi tiết.
-- Quy trình trích xuất log cho incident không tạo bản sao không kiểm soát.
+- **Field-level logging policies**, redaction, and allowlists.
+- Pseudonymous IDs when sufficient for investigation.
+- Access limits, retention, encryption, and audit views.
+- Tests intentionally triggering errors with **canary/synthetic sensitive markers** then checking logs/traces/queues.
+- Monitoring config changes that raise logging verbosity.
+- Log extraction procedures for incidents avoiding uncontrolled copies.
 
-**Không lưu log toàn bộ payload “để có bằng chứng”**; evidence phải thỏa cả an ninh lẫn privacy.
+**Never log full payloads "for evidence"**; evidence must satisfy both security and privacy.
 
-### 10.3. Analytics và rủi ro tái nhận diện
+### 10.3. Analytics and re-identification risk
 
-Ví dụ một pipeline bỏ tên/email nhưng vẫn chứa tổ hợp thời gian, vị trí chi tiết, đơn hàng hiếm và device ID. Các trường này có thể cho phép liên kết với người cụ thể.
+Suppose a pipeline strips names/emails yet keeps precise timestamps, exact locations, rare orders, and device IDs. Those fields can still link back to specific people.
 
-Kiểm tra:
+Check:
 
-- Có cần dữ liệu ở cấp cá nhân hay có thể aggregate?
-- Join keys có tạo khả năng nhận diện khi kết hợp dataset khác?
-- Có kịch bản re-identification hợp lý theo threat model?
-- Dữ liệu phân tích có mục đích và thời hạn riêng?
-- Những người nhận truy vấn được giới hạn ra sao?
-- Các lớp masking/pseudonymization có tương ứng claim thực tế?
+- Is individual-level data needed or can data aggregate?
+- Do join keys enable identification when combined with other datasets?
+- Are there plausible re-identification scenarios under the threat model?
+- Does analytics data have distinct purposes and retention?
+- How are query recipients restricted?
+- Do masking/pseudonymization layers match actual claims?
 
-**Không có một công thức chung** bảo đảm dữ liệu đã trở thành anonymous chỉ vì đã xóa hai trường trực tiếp định danh. Kết luận phải dựa trên phương pháp, context và khả năng liên kết thực tế.
+**No universal formula** guarantees data became anonymous merely by dropping two direct identifiers. Conclusions must rest on method, context, and actual linkability.
 
-## 11. Kiểm tra bên thứ ba, chia sẻ và thay đổi data flow
+## 11. Testing third parties, sharing, and data flow changes
 
-### 11.1. Vendor assessment không chỉ là xem hợp đồng
+### 11.1. Vendor assessment goes beyond reading contracts
 
-Một bộ hồ sơ đánh giá có thể gồm:
+An assessment dossier may cover:
 
-| Đối tượng | Câu hỏi và bằng chứng |
-| --- | --- |
-| **Mục đích** | Vendor nhận dữ liệu để làm gì, có được phê duyệt cho mục đích đó không? |
-| **Tập trường** | Data contract và payload có được giảm thiểu đúng không? |
-| **Phạm vi** | Vendor xử lý cho sản phẩm, vùng và nhóm người dùng nào? |
-| **Access** | Những tài khoản, service, subprocessors nào có quyền? |
-| **Retention** | Có hạn lưu, delete/reconciliation và điều kiện backup? |
-| **DSAR** | Có khả năng hỗ trợ yêu cầu hợp lệ và trả evidence? |
-| **Sự cố** | Có quy trình báo cáo, phối hợp và phản ứng theo thỏa thuận? |
-| **Bằng chứng** | Test payload, audit, báo cáo, attestation có đúng scope và đủ mới? |
-| **Thay đổi** | Vendor thêm subprocessor, chuyển vùng hoặc mở mục đích sẽ kích hoạt review nào? |
+| Subject | Questions and evidence |
+|---|---|
+| **Purpose** | Why does vendor receive data; approved for that purpose? |
+| **Field set** | Are data contracts and payloads properly minimized? |
+| **Scope** | For which products, regions, and user groups does vendor process? |
+| **Access** | Which accounts, services, and subprocessors hold permissions? |
+| **Retention** | Are retention limits, deletion/reconciliation, and backup terms present? |
+| **DSAR** | Capable of supporting valid requests and returning evidence? |
+| **Incidents** | Reporting, coordination, and response workflows per terms? |
+| **Evidence** | Are payload tests, audits, reports, and attestations rightly scoped and fresh? |
+| **Changes** | Which review triggers if vendor adds subprocessors, shifts regions, or widens purpose? |
 
-Có thể tồn tại các yêu cầu riêng đối với **chuyển dữ liệu xuyên biên giới**, nhưng không được giả định một cơ chế/điều kiện áp dụng cho mọi quốc gia. Privacy/legal cần đánh giá nghĩa vụ thực tế và cập nhật control mapping.
+Specific requirements may exist for **cross-border data transfers**, yet never assume one mechanism/condition applies to every country. Privacy/legal must assess actual duties and update control mappings.
 
-### 11.2. Contract test của payload
+### 11.2. Payload contract tests
 
-Ví dụ marketing provider chỉ cần **recipient token và template parameters tối thiểu**, không cần toàn bộ địa chỉ giao hàng. Test cần kiểm tra:
+For example, a marketing provider needs only **recipient token and minimal template parameters**, not full shipping addresses. Tests must check:
 
-- JSON schema không chứa các trường ngoài allowlist.
-- Không dùng raw OrderEntity làm payload.
-- Webhook callback chỉ chứa reference ID cần thiết.
-- Có ràng buộc recipient và purpose.
-- Retry và dead-letter queue không lưu raw PII quá hạn hoặc sai quyền.
-- Provider metadata/logs được quản lý theo mục đích và retention đã duyệt.
+- JSON schemas contain no fields outside allowlists.
+- Raw `OrderEntity` never used as payload.
+- Webhook callbacks hold only needed reference IDs.
+- Recipients and purposes are bound.
+- Retries and dead-letter queues do not hold raw PII past expiry or under wrong access.
+- Provider metadata/logs are governed under approved purposes and retention.
 
-Một report “API trả 200” chỉ chứng minh một request được nhận xử lý ở mức giao thức; nó **không chứng minh dữ liệu được xử lý đúng privacy purpose hoặc đã bị xóa ở downstream**.
+An "API returned 200" report only proves protocol-level receipt; it **does not prove data was processed for the right privacy purpose or deleted downstream**.
 
-## 12. Bằng chứng: tiêu chí tin cậy và kỹ thuật đánh giá
+## 12. Evidence: trust criteria and assessment techniques
 
-### 12.1. Các lớp bằng chứng
+### 12.1. Layers of evidence
 
-| Loại | Ví dụ | Điều không thể tự suy ra |
-| --- | --- | --- |
-| **Governance** | Privacy policy, retention schedule, data owner approval | Production đã làm đúng |
-| **Design** | DFD, threat/privacy risk model, DPIA/PIA, data contract | Code đã triển khai đầy đủ |
-| **Implementation** | Code review, policy-as-code, schema, IAM config | Control đã vận hành đúng suốt kỳ |
-| **Behavioral test** | Consent negative tests, DSAR cross-account, deletion reconciliation | Bao phủ mọi data flow ngoài test |
-| **Operational** | Consent events, job logs, DSAR case samples, processor receipts | Không có lỗi ngoài phần đã quan sát |
-| **Independent review** | Audit, assessment từ bên độc lập | Kết luận tự động mở rộng đến mọi hệ thống |
-| **Remediation** | PR, deploy record, retest, risk decision | Ticket Done không thay evidence retest |
+| Type | Examples | Cannot infer on its own |
+|---|---|---|
+| **Governance** | Privacy policies, retention schedules, data owner approvals | That production complies |
+| **Design** | DFDs, threat/privacy risk models, DPIA/PIA, data contracts | That code is fully implemented |
+| **Implementation** | Code reviews, policy-as-code, schemas, IAM configs | That control operated all period |
+| **Behavioral tests** | Consent negative tests, cross-account DSAR, deletion reconciliation | Coverage of flows outside tests |
+| **Operational** | Consent events, job logs, DSAR case samples, processor receipts | Absence of bugs outside observed set |
+| **Independent review** | Audits, assessments by independent parties | Conclusions auto-extending to all systems |
+| **Remediation** | PRs, deploy records, retests, risk decisions | Ticket Done replaces retest evidence |
 
-Một assessment tốt xem xét **mối liên hệ giữa các lớp**. Ví dụ:
+A good assessment examines **links across layers**. Example:
 
-**Notice version → consent evidence → purpose gate code → event/dispatch test → production decision logs → reviewer conclusion.**
+**Notice version → consent evidence → purpose gate code → event/dispatch tests → production decision logs → reviewer conclusion.**
 
-Nếu một mắt xích không có, cần xác định đó là **evidence gap** hay **control gap**, không tự điền trạng thái “PASS”.
+If any link is missing, identify whether it is an **evidence gap** or **control gap**, never filling in "PASS".
 
-### 12.2. Chất lượng evidence
+### 12.2. Evidence quality
 
-Đánh giá:
+Evaluate:
 
-- **Relevance:** có trả lời đúng privacy claim không?
-- **Completeness:** data flow/subject/purpose/processor nào trong phạm vi?
-- **Correctness:** expected và observed có nhất quán?
-- **Freshness:** có đúng build, policy version, data contract và kỳ hoạt động?
-- **Integrity:** evidence có nguồn, không sửa đổi tùy ý?
-- **Repeatability:** có thể tái chạy/tái dựng với dữ liệu thử phù hợp?
-- **Independence:** người đánh giá có đủ độc lập theo rủi ro?
-- **Protection:** evidence có bản thân tạo privacy risk không?
-- **Traceability:** link requirement–control–test–finding–action–retest có rõ?
+- **Relevance:** does it answer the exact privacy claim?
+- **Completeness:** which data flows/subjects/purposes/processors are in scope?
+- **Correctness:** are expected and observed consistent?
+- **Freshness:** matches current builds, policy versions, data contracts, and active period?
+- **Integrity:** clear provenance, protected from arbitrary edits?
+- **Repeatability:** reproducible with managed test data?
+- **Independence:** reviewer sufficiently independent for risk level?
+- **Protection:** does evidence itself create privacy risk?
+- **Traceability:** clear requirement–control–test–finding–action–retest links?
 
-Đối với privacy assurance, thuộc tính **protection** đặc biệt quan trọng: hồ sơ test hoặc audit không được trở thành một kho dữ liệu cá nhân vượt quá mục đích.
+For privacy assurance, **protection** is vital: test or audit files must not become an out-of-purpose personal data store.
 
-### 12.3. Data fixture và privacy-safe testing
+### 12.3. Data fixtures and privacy-safe testing
 
-Nên ưu tiên:
+Prioritize:
 
-- **Synthetic test data** đủ đại diện cho schema và edge cases.
-- Canary markers không mang dữ liệu cá nhân thật để kiểm tra rò qua log/queue.
-- Dữ liệu đã được kiểm soát, che hoặc giảm mức nhạy cảm khi phải đánh giá vấn đề gần thực tế.
-- Tài khoản và consent trạng thái giả lập có kiểm tra quyền rõ ràng.
-- Không tải dữ liệu production vào laptop/dev environment chỉ để test.
-- Có thời hạn lưu và phương án xóa dữ liệu test.
-- Quy trình cấp quyền đặc biệt khi cần dùng dữ liệu thực, đánh giá rủi ro và lưu evidence tối thiểu.
+- **Synthetic test data** representative of schemas and edge cases.
+- Canary markers carrying no real personal data to check log/queue leaks.
+- Controlled, masked, or de-sensitized data when assessing near-realistic issues.
+- Simulated accounts and consent states with clear permission checks.
+- Never downloading production data onto laptops/dev environments just to test.
+- Retention limits and deletion plans for test data.
+- Special approval workflows when real data is unavoidable, assessing risk and keeping minimal evidence.
 
-**Synthetic data** vẫn cần được thiết kế cẩn thận để mô phỏng trường hợp xử lý thật; một tập test quá đơn giản có thể bỏ qua dữ liệu nested, delayed events hoặc multi-tenant.
+**Synthetic data** still needs careful design to mirror real processing cases; overly simple fixtures miss nested fields, delayed events, or multi-tenancy.
 
-### 12.4. Lấy mẫu privacy control
+### 12.4. Sampling privacy controls
 
-Nếu không thể đánh giá mọi bản ghi:
+When inspecting every record is impossible:
 
-1. Xác định **population**: số yêu cầu DSAR, số job xóa, số marketing event, số processor, số data store.
-2. Nêu **kỳ**, cách chọn mẫu, rủi ro và quy mô mẫu.
-3. Bao gồm trường hợp **edge, exception, failure và change**.
-4. Phân biệt test một lần với lấy mẫu vận hành theo khoảng thời gian.
-5. Không gọi kết quả của mẫu nhỏ là đại diện thống kê nếu không thiết kế phương pháp phù hợp.
-6. Tăng cường kiểm tra với dữ liệu nhạy cảm, đối tác mới hoặc hệ thống từng có finding.
+1. Define **population**: number of DSAR requests, deletion jobs, marketing events, processors, data stores.
+2. State **period**, sampling method, risks, and sample size.
+3. Include **edge, exception, failure, and change** cases.
+4. Distinguish point-in-time tests from operational sampling over a period.
+5. Do not claim small samples are statistically representative without proper methodology.
+6. Increase sampling for sensitive data, new partners, or systems with prior findings.
 
-Ví dụ kiểm tra **20/200 yêu cầu DSAR**, tất cả đạt, chỉ hỗ trợ kết luận trong phạm vi mẫu và giả định đã ghi; không tự chứng minh 180 yêu cầu còn lại hoàn toàn đúng.
+For example, inspecting **20/200 DSAR requests** and finding all pass supports conclusions strictly within that sample and stated assumptions; it does not prove the remaining 180 were completely right.
 
-## 13. Quy trình DPIA/PIA và vị trí của control testing
+## 13. DPIA/PIA workflows and the role of control testing
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** là cách đánh giá rủi ro/ảnh hưởng quyền riêng tư, có thể bắt buộc trong những điều kiện pháp lý cụ thể. Tên, thời điểm, tiêu chí và nghĩa vụ khác nhau theo phạm vi áp dụng.
+**Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** assesses privacy risks/impacts, potentially mandatory under specific legal conditions. Names, timing, criteria, and obligations vary by applicable scope.
 
-Một đánh giá tác động thường giúp:
+Impact assessments typically help:
 
-- Mô tả xử lý và mục đích.
-- Nhận diện loại dữ liệu, nhóm chủ thể và mức nhạy cảm.
-- Phân tích necessity/proportionality trong phạm vi yêu cầu.
-- Xác định risk scenario và tác động với người liên quan.
-- Lựa chọn control giảm rủi ro.
-- Ghi quyết định, owner, residual risk và kế hoạch theo dõi.
+- Describe processing and purposes.
+- Identify data categories, subject groups, and sensitivity.
+- Analyze necessity/proportionality within required scope.
+- Identify risk scenarios and impacts on affected people.
+- Select risk-reducing controls.
+- Record decisions, owners, residual risk, and monitoring plans.
 
-**Kiểm tra privacy control** sau đó xác minh rằng những biện pháp nêu trong PIA/DPIA **đã thực sự được triển khai và hoạt động**, với bằng chứng phù hợp. Không coi việc đã ký DPIA/PIA là kết quả cuối cùng khi phần triển khai còn thay đổi.
+**Privacy control testing** then verifies that measures stated in the PIA/DPIA **were genuinely implemented and are operating**, with suitable evidence. Never treat a signed DPIA/PIA as final when implementation keeps evolving.
 
-Ví dụ:
+Example:
 
-| Privacy risk trong assessment | Biện pháp đề xuất | Kiểm tra sau triển khai |
-| --- | --- | --- |
-| Analytics có thể tái nhận diện user | Giảm trường, giới hạn join và truy cập | Schema/permissions review, test liên kết |
-| Marketing dùng dữ liệu sai purpose | Consent purpose gate | Negative tests, revoke/queue tests, operational sample |
-| Xóa dữ liệu không tới provider | DSAR orchestration | End-to-end case, processor receipt/reconciliation |
-| Retention không nhất quán | Lifecycle rules và owner | Job run, data age scan, exceptions |
-| Support có thể xem quá nhiều hồ sơ | Scoped access và masking | Role/resource test, audit review |
+| Privacy risk in assessment | Proposed measure | Post-implementation check |
+|---|---|---|
+| Analytics could re-identify users | Reduce fields, limit joins and access | Schema/permissions reviews, linkage tests |
+| Marketing uses data for wrong purpose | Consent purpose gate | Negative tests, revoke/queue tests, operational samples |
+| Deletion fails to reach providers | DSAR orchestration | End-to-end cases, processor receipts/reconciliation |
+| Inconsistent retention | Lifecycle rules and owners | Job runs, data age scans, exceptions |
+| Support can view too many profiles | Scoped access and masking | Role/resource tests, audit reviews |
 
-Trong trường hợp rủi ro tồn đọng cao, phải chuyển cấp đúng thẩm quyền trước khi triển khai nếu quy tắc áp dụng yêu cầu.
+Where residual risk remains high, escalate to proper authority before deployment if applicable rules require.
 
-## 14. Đo hiệu quả privacy controls bằng KPI/KRI
+## 14. Measuring privacy control effectiveness with KPIs/KRIs
 
-| Chỉ số | Điều phản ánh | Không nên suy ra |
-| --- | --- | --- |
-| **Purpose mapping coverage** | Data flow thuộc phạm vi có purpose và owner rõ | Mọi hoạt động đều hợp lệ |
-| **Minimization coverage** | API/event được kiểm tra không truyền trường thừa theo rule | Toàn bộ dữ liệu cá nhân đã được giảm thiểu |
-| **Consent decision correctness in tested cases** | Các test trạng thái/purpose/revoke đạt | Không có race ngoài phạm vi test |
-| **DSAR verified completion** | Case đã xử lý với bằng chứng phù hợp trong scope | Có thể đáp ứng mọi quyền trong mọi bối cảnh |
-| **DSAR overdue or exception age** | Các case chậm/có ngoại lệ cần theo dõi | Thời gian xử lý tự nó thể hiện tính hợp lệ |
-| **Retention job completion** | Job chạy và xử lý các đối tượng đến hạn trong scope | Không có bản sao ngoài scope |
-| **Downstream reconciliation rate** | Tỷ lệ tác vụ xử lý được xác nhận ở hệ thống mục tiêu | Email xác nhận từ vendor tự chứng minh mọi bản ghi |
-| **PII in logs findings** | Kết quả quét/log review phát hiện dữ liệu không phù hợp | Không có finding nghĩa là không có rò |
-| **Vendor/privacy review currency** | Data processors có đánh giá trong kỳ được xác định | Hợp đồng đủ chứng minh thực thi |
-| **Privacy control evidence freshness** | Bằng chứng tương ứng build/version hiện hành | Có file test nghĩa là control đạt |
-| **Repeat findings** | Gap đã xử lý nhưng tái diễn | Cần đánh giá nguyên nhân gốc và phạm vi |
-| **Verified remediation time** | Từ phát hiện đến retest đạt | Ticket Done là đủ |
-| **High-risk processing unassessed** | Những hoạt động rủi ro cao chưa đủ evidence | Không được lẫn vào nhóm compliant |
+| Metric | Reflects | Must not infer |
+|---|---|---|
+| **Purpose mapping coverage** | In-scope flows have clear purposes and owners | All activities are lawful |
+| **Minimization coverage** | Inspected APIs/events transmit no excess fields per rules | All personal data is minimized |
+| **Consent decision correctness in tested cases** | State/purpose/revoke tests pass | No races exist outside test scope |
+| **DSAR verified completion** | Cases handled with suitable evidence in scope | Can fulfill every right in all contexts |
+| **DSAR overdue or exception age** | Delayed/exception cases needing tracking | Speed alone shows validity |
+| **Retention job completion** | Jobs run and process due objects in scope | No out-of-scope copies exist |
+| **Downstream reconciliation rate** | % tasks confirmed at target systems | Vendor confirmation email proves every record |
+| **PII in logs findings** | Scan/log review findings of improper data | Zero findings means zero leaks |
+| **Vendor/privacy review currency** | Data processors assessed within defined period | Contracts suffice to prove execution |
+| **Privacy control evidence freshness** | Evidence matches current build/version | Having a test file means control passes |
+| **Repeat findings** | Remediated gaps recurring | Need root-cause and scope evaluation |
+| **Verified remediation time** | From discovery to passing retest | Ticket Done suffices |
+| **High-risk processing unassessed** | High-risk activities lacking sufficient evidence | Never blend into compliant buckets |
 
-**Ví dụ giả định:** trong 30 data flows thuộc scope, 21 flow đã được kiểm tra đủ bộ yêu cầu và evidence được review, 5 flow đang xử lý và 4 flow chưa đánh giá. **Coverage = 21/30 = 70%** đối với việc kiểm chứng, **không có nghĩa tổ chức bảo vệ quyền riêng tư được 70%**. Bốn flow chưa đánh giá có thể là những flow rủi ro cao nhất.
+**Hypothetical example:** across 30 in-scope data flows, 21 passed full requirement checks with reviewed evidence, 5 are in progress, and 4 remain unassessed. **Coverage = 21/30 = 70%** for verification, **not meaning the organization protects privacy 70%**. The four unassessed flows might carry the highest risks.
 
-### 14.1. Không dùng tỷ lệ PASS che lỗi nghiêm trọng
+### 14.1. Never hide critical bugs behind PASS rates
 
-Nếu 99 test consent đạt nhưng một test cho phép marketing worker tiếp tục gửi sau khi rút sự đồng ý theo điều kiện phải dừng, cần xem **impact, số người có thể bị ảnh hưởng và thời gian phơi nhiễm**, không chỉ báo “99% PASS”.
+If 99 consent tests pass yet one lets the marketing worker keep sending after withdrawal where it must stop, examine **impact, potentially affected people, and exposure window**, rather than reporting "99% PASS".
 
-Tương tự, một request xóa dữ liệu đã được xử lý trên 8/9 hệ thống nhưng hệ thống thứ chín giữ toàn bộ hồ sơ nhạy cảm có thể chưa thỏa tiêu chí đóng. Phải kết luận theo **requirement và risk**, không lấy trung bình không có ý nghĩa.
+Similarly, an erasure request handled on 8/9 systems while the ninth retains all sensitive profiles may fail closure criteria. Conclude by **requirement and risk**, never meaningless averages.
 
-## 15. Ngoại lệ, residual privacy risk và các quyết định khó
+## 15. Exceptions, residual privacy risk, and hard decisions
 
-### 15.1. Ngoại lệ phải phân biệt với nghĩa vụ bắt buộc
+### 15.1. Exceptions must stay separate from mandatory obligations
 
-Một team có thể đề nghị ngoại lệ vì dữ liệu cũ chưa thể xóa, provider chưa hỗ trợ hoặc tính năng logging còn lưu trường nhạy cảm. Nhưng:
+A team might request an exception because legacy data cannot be erased yet, a provider lacks support, or logging still captures sensitive fields. However:
 
-- Ngoại lệ chỉ hợp lệ khi có **thẩm quyền, phạm vi và căn cứ phù hợp**.
-- Phải có **risk owner**, thời hạn, control bù trừ, mốc xử lý và kế hoạch đánh giá lại.
-- Phải xác định rõ những nghĩa vụ bắt buộc **không thể miễn trừ bằng quyết định nội bộ**.
-- Trạng thái **Exception approved** không bằng **Control effective**.
-- Bằng chứng phải cho thấy control bù trừ thực sự giảm rủi ro trong scope.
+- Exceptions are valid only with **proper authority, scope, and rationale**.
+- Must include **risk owner**, expiry date, compensating controls, remediation milestones, and reassessment plan.
+- Must clearly separate mandatory obligations **unwaivable by internal decision**.
+- Status **Exception approved** does not equal **Control effective**.
+- Evidence must show compensating controls genuinely reduce risk in scope.
 
-Ví dụ, khi một data lake chưa thể xóa ngay bản ghi theo cơ chế hiện tại, tổ chức có thể xem **hạn chế truy cập/xử lý tạm thời** nếu được pháp lý và quản trị cho phép, đồng thời có kế hoạch chuyển sang xử lý đúng; không được tự tuyên bố yêu cầu xóa đã hoàn tất.
+For example, when a data lake cannot delete records immediately under current mechanics, the organization may examine **temporary access/processing restriction** if permitted by legal and governance, paired with a migration plan; never declare the deletion request completed.
 
-### 15.2. Trạng thái kết luận đáng tin
+### 15.2. Credible conclusion statuses
 
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| **Effective in assessed scope** | Có bằng chứng đủ phù hợp cho requirement đã đánh giá |
-| **Partially effective** | Một phần đạt, còn sai lệch hoặc phần chưa được kiểm chứng |
-| **Ineffective** | Có bằng chứng control không đáp ứng mục tiêu quan trọng |
-| **Insufficient evidence** | Chưa đủ căn cứ kết luận đạt hay không |
-| **Approved exception with residual risk** | Chưa đáp ứng đầy đủ nhưng có quyết định có điều kiện và theo dõi |
-| **Not applicable with rationale** | Có căn cứ chính thức một requirement không áp dụng trong scope |
+| Status | Meaning |
+|---|---|
+| **Effective in assessed scope** | Sufficient suitable evidence for evaluated requirements |
+| **Partially effective** | Partially passes, with remaining deviations or unverified portions |
+| **Ineffective** | Evidence shows control fails key objectives |
+| **Insufficient evidence** | Lacks basis to conclude pass or fail |
+| **Approved exception with residual risk** | Unmet yet holds conditional decision and tracking |
+| **Not applicable with rationale** | Formal basis that a requirement does not apply in scope |
 
-**Insufficient evidence** không đồng nghĩa “không có lỗi”, cũng không tự đồng nghĩa “đã vi phạm”. Tùy mức rủi ro, có thể cần giới hạn xử lý tạm thời hoặc tăng giám sát trước khi có kết luận.
+**Insufficient evidence** equals neither "bug-free" nor "violation". Depending on risk, temporary processing limits or heightened monitoring may be needed before concluding.
 
-### 15.3. Khi có nghi ngờ privacy incident
+### 15.3. Suspecting a privacy incident
 
-Nếu phát hiện dữ liệu bị chia sẻ trái phạm vi, ghi log không phù hợp hoặc có sự cố deletion, cần:
+Upon spotting out-of-scope data sharing, improper logging, or deletion failures:
 
-1. Xác minh và giảm thiểu tiếp diễn.
-2. Bảo toàn bằng chứng ở mức tối thiểu, an toàn.
-3. Đánh giá loại dữ liệu, số người/phạm vi, thời gian và các bên nhận.
-4. Phối hợp incident response, privacy/legal và risk owner theo trách nhiệm.
-5. Xác định nghĩa vụ thông báo hoặc hành động bắt buộc **thực sự có áp dụng**.
-6. Sửa control, retest và theo dõi rủi ro còn lại.
-7. Cập nhật data flow, policy, test plan và bài học.
+1. Verify and curb ongoing exposure.
+2. Preserve minimal evidence securely.
+3. Assess data types, headcount/scope, duration, and recipients.
+4. Coordinate incident response, privacy/legal, and risk owners per roles.
+5. Determine **truly applicable** notification duties or mandatory actions.
+6. Fix controls, retest, and monitor residual risk.
+7. Update data flows, policies, test plans, and lessons learned.
 
-Một audit finding không tự đồng nghĩa incident đã xảy ra; nhưng một privacy incident có thể làm lộ **design gap, operating gap hoặc thiếu bằng chứng** cần giải quyết.
+An audit finding does not automatically mean an incident occurred; yet a privacy incident can reveal **design gaps, operating gaps, or missing evidence** needing resolution.
 
-## 16. Quản trị và RACI của privacy assurance
+## 16. Governance and RACI of privacy assurance
 
-| Vai trò | Trách nhiệm | Không tự suy |
-| --- | --- | --- |
-| **Privacy/data protection owner** | Xác định mục tiêu và yêu cầu privacy, điều phối review | Không tự chứng minh production đã áp dụng |
-| **Data owner** | Xác định mục đích, classification, phạm vi chia sẻ, retention theo thẩm quyền | Không tự miễn trừ nghĩa vụ bắt buộc |
-| **Legal/compliance** | Xác nhận nghĩa vụ và cơ sở xử lý thực sự áp dụng | Không thay thế test kỹ thuật |
-| **Application/control owner** | Enforce purpose, minimization, access, deletion và evidence | Không có quyền chấp nhận mọi rủi ro |
-| **Platform/SRE/engineering** | Vận hành data pipelines, logs, retention jobs, processor integration | Health check không chứng minh toàn bộ privacy control |
-| **DSAR/privacy operations** | Tiếp nhận, xác minh, điều phối, theo dõi và phản hồi request | Không được tùy ý cấp dữ liệu cho người chưa xác minh |
-| **Risk owner** | Quyết định xử lý residual risk trong thẩm quyền | Không thay review technical/privacy |
-| **Assurance reviewer/auditor** | Kiểm tra bằng chứng, nêu kết luận, phát hiện và giới hạn | Không tự động chịu trách nhiệm sửa control |
-| **Vendor/processor owner** | Quản lý data contract, đối tác và bằng chứng downstream | Không mặc định hợp đồng đã kiểm chứng thực thi |
+| Role | Responsibilities | Do not infer |
+|---|---|---|
+| **Privacy/data protection owner** | Defines privacy objectives and requirements, coordinates reviews | Does not prove production complies |
+| **Data owner** | Defines purposes, classification, sharing scope, retention within authority | Cannot waive mandatory obligations |
+| **Legal/compliance** | Confirms actually applicable duties and processing bases | Does not replace technical tests |
+| **Application/control owner** | Enforces purpose, minimization, access, deletion, and evidence | Lacks authority to accept all risks |
+| **Platform/SRE/engineering** | Operates pipelines, logs, retention jobs, processor integrations | Health checks do not prove all privacy controls |
+| **DSAR/privacy operations** | Intake, verification, orchestration, tracking, and responses | Cannot grant data to unverified requesters |
+| **Risk owner** | Decides residual risk treatment within authority | Does not replace technical/privacy reviews |
+| **Assurance reviewer/auditor** | Inspects evidence, states conclusions, findings, and limits | Not automatically responsible for fixing controls |
+| **Vendor/processor owner** | Manages data contracts, partners, and downstream evidence | Contracts do not prove operational execution |
 
-Một RACI **minh họa** (*R: thực hiện, A: chịu trách nhiệm cuối cùng, C: tham vấn, I: thông báo*):
+An **illustrative** RACI (*R: Responsible, A: Accountable, C: Consulted, I: Informed*):
 
-| Hoạt động | Privacy owner | Data owner | App/platform owner | Risk owner | Assurance |
-| --- | --- | --- | --- | --- | --- |
-| Xác định policy và mục tiêu privacy | **A/R** | C | C | C | C |
-| Phê duyệt purpose/data fields trong quyền của data owner | C | **A/R** | C | C | I |
-| Triển khai privacy controls | C | C | **A/R** | I | C |
-| Điều phối DSAR cross-system | **A/R** | C | R | C | C |
-| Thu thập test và runtime evidence | C | C | **A/R** | I | C |
-| Đánh giá assurance độc lập khi cần | C | C | C | I | **A/R** |
-| Chấp nhận residual risk thuộc quyền được giao | C | C | C | **A/R** | I |
-| Khắc phục gap kỹ thuật và retest | C | C | **A/R** | C | C |
+| Activity | Privacy owner | Data owner | App/platform owner | Risk owner | Assurance |
+|---|---|---|---|---|---|
+| Define privacy policies and objectives | **A/R** | C | C | C | C |
+| Approve purposes/fields within Data Owner authority | C | **A/R** | C | C | I |
+| Implement privacy controls | C | C | **A/R** | I | C |
+| Orchestrate cross-system DSARs | **A/R** | C | R | C | C |
+| Collect test and runtime evidence | C | C | **A/R** | I | C |
+| Independent assurance evaluation when needed | C | C | C | I | **A/R** |
+| Accept residual risk within delegated authority | C | C | C | **A/R** | I |
+| Fix technical gaps and retest | C | C | **A/R** | C | C |
 
-RACI phải điều chỉnh theo quy chế tổ chức. Có thể có nhiều người thực hiện nhưng cần nhận diện rõ **chủ thể chịu trách nhiệm và cấp phê duyệt** cho từng quyết định.
+RACI must adapt to organizational charters. Multiple parties may execute, yet **clear accountability and approval authority** are needed for every decision.
 
-## 17. Mẫu kế hoạch kiểm tra và hồ sơ đánh giá
+## 17. Sample test plan and assessment record
 
-Dưới đây là YAML **giả định** mô tả một cuộc kiểm tra privacy controls. Không dùng nó làm chứng nhận compliance hay evidence production:
+Below is **hypothetical** YAML describing a privacy control assessment. Never use it as compliance certification or production evidence:
 
 ~~~yaml
 assessment_id: "PRIVACY-CONTROL-DEMO-010"
 service: "orders-api"
 module: "SECURITY_SECURITY_ASSURANCE"
-title: "Kiem tra privacy control"
+title: "Privacy control assessment"
 assessment_scope:
   business_process: "Order fulfillment and promotional messages"
   environments:
@@ -1058,168 +1058,168 @@ exception:
   approval_ref: null
 ~~~
 
-Trạng thái **PENDING/NOT_VERIFIED/INSUFFICIENT_EVIDENCE** là có chủ ý. Đối với cuộc đánh giá thật, cần điền test run, expected/actual, scope, policy revision, người review, tình trạng data stores và quyết định của cấp có quyền.
+Statuses **`PENDING`/`NOT_VERIFIED`/`INSUFFICIENT_EVIDENCE`** are intentional. For a real assessment, populate test runs, expected/actual, scope, policy revisions, reviewers, data store statuses, and empowered decisions.
 
-### 17.1. Mẫu finding record
+### 17.1. Finding record template
 
-| Trường | Nội dung |
-| --- | --- |
-| **Finding ID** | Định danh ổn định |
-| **Requirement / control** | Chính sách/tiêu chí nào không được chứng minh hoặc không đạt |
-| **Affected processing** | Purpose, dataset, service, processor và môi trường |
-| **Evidence** | Test ID, sample, log/record tham chiếu, thời điểm |
-| **Gap type** | Design, implementation, operation, evidence, ownership hoặc applicability |
-| **Risk assessment** | Loại dữ liệu, số người, khả năng/tác động, độ chắc chắn |
-| **Treatment** | Sửa, hạn chế xử lý, giảm thiểu, ngoại lệ hợp lệ hoặc chuyển cấp |
-| **Action owner / due date** | Người thực hiện và mốc |
-| **Closure criteria** | Những test/reconciliation và phê duyệt cần đạt |
-| **Retest result** | Build, môi trường, reviewer và kết luận sau sửa |
-| **Residual risk decision** | Người quyết định, phạm vi, điều kiện và thời hạn |
+| Field | Content |
+|---|---|
+| **Finding ID** | Stable identifier |
+| **Requirement / control** | Which policy/criterion went unproven or failed |
+| **Affected processing** | Purpose, dataset, service, processor, and environment |
+| **Evidence** | Test ID, samples, referenced logs/records, timestamps |
+| **Gap type** | Design, implementation, operation, evidence, ownership, or applicability |
+| **Risk assessment** | Data types, headcounts, likelihood/impact, certainty |
+| **Treatment** | Fix, restrict processing, mitigate, valid exception, or escalate |
+| **Action owner / due date** | Handler and deadline |
+| **Closure criteria** | Required tests/reconciliation and approvals |
+| **Retest result** | Build, environment, reviewer, and post-fix conclusion |
+| **Residual risk decision** | Decision-maker, scope, conditions, and expiry |
 
-Không đưa raw PII, consent secret, token hoặc toàn bộ yêu cầu khách hàng vào finding khi có thể dùng mã tham chiếu và evidence được bảo vệ.
+Keep raw PII, consent secrets, tokens, or full customer requests out of findings whenever reference IDs and protected evidence suffice.
 
-## 18. Các sai lầm phổ biến khi kiểm tra privacy control
+## 18. Common mistakes when testing privacy controls
 
-### 18.1. Kiểm tra “có Privacy Policy” rồi kết luận đạt
+### 18.1. Checking "has Privacy Policy" and concluding pass
 
-**Vấn đề:** tài liệu có thể không phản ánh hệ thống thật.
+**Issue:** documentation may not match the real system.
 
-**Cách đúng:** ánh xạ từng mục đích/data flow tới yêu cầu, kiểm tra code, payload, UX, logs, processor và bằng chứng vận hành.
+**Right approach:** map each purpose/data flow to requirements, inspect code, payloads, UX, logs, processors, and operational evidence.
 
-### 18.2. Giả định privacy = security
+### 18.2. Assuming privacy = security
 
-Một API được mã hóa và authenticated vẫn có thể thu thập quá nhiều dữ liệu hoặc dùng dữ liệu sai purpose.
+An encrypted, authenticated API can still collect too much data or use data out of purpose.
 
-**Cách đúng:** đánh giá minimization, purpose, retention, transparency và các quyền phù hợp bên cạnh bảo mật kỹ thuật.
+**Right approach:** assess minimization, purpose, retention, transparency, and applicable rights alongside technical security.
 
-### 18.3. Áp consent cho mọi hoạt động mà không xét cơ sở khác
+### 18.3. Applying consent to every activity without checking other bases
 
-Một boolean consent chung không chứng minh tính hợp lệ của mọi mục đích.
+One generic consent boolean does not validate every purpose.
 
-**Cách đúng:** xác nhận basis/điều kiện áp dụng theo từng purpose với privacy/legal owner; kiểm thử consent ở những luồng thực sự dùng consent.
+**Right approach:** confirm applicable bases/conditions per purpose with privacy/legal owners; test consent on flows genuinely using consent.
 
-### 18.4. Tin trạng thái consent do client gửi
+### 18.4. Trusting client-sent consent state
 
-Client có thể giả mạo “granted=true” cho subject khác.
+Clients can spoof `granted=true` for another subject.
 
-**Cách đúng:** dùng consent registry tin cậy, identity verification và purpose-specific state; có test cross-subject.
+**Right approach:** use trusted consent registries, identity verification, and purpose-specific states; add cross-subject tests.
 
-### 18.5. Chỉ kiểm tra lúc enqueue mà không xem worker
+### 18.5. Checking only at enqueue time without inspecting workers
 
-User có thể rút consent khi message đang chờ.
+Users can withdraw consent while messages wait in queues.
 
-**Cách đúng:** định nghĩa semantics thời điểm, kiểm tra worker, retry, cache và các trường hợp race theo policy.
+**Right approach:** define timing semantics, test workers, retries, caches, and race conditions per policy.
 
-### 18.6. Dùng soft-delete là bằng chứng đã xóa
+### 18.6. Using soft-delete as proof of deletion
 
-Bản ghi có thể còn ở analytics, cache, backup hoặc provider.
+Records may persist in analytics, caches, backups, or providers.
 
-**Cách đúng:** xây data lineage, xử lý hoặc hạn chế theo scope, reconcile downstream và kiểm tra restore.
+**Right approach:** map data lineage, delete or restrict per scope, reconcile downstream, and test restores.
 
-### 18.7. Xóa tất cả dữ liệu bất kể nghĩa vụ lưu giữ
+### 18.7. Deleting all data regardless of retention duties
 
-Có thể trái nghĩa vụ khác hoặc làm mất hồ sơ cần giữ hợp lệ.
+May breach other obligations or erase mandatory records.
 
-**Cách đúng:** phân loại dữ liệu, retention basis, legal hold, phạm vi hạn chế xử lý và quyết định có căn cứ.
+**Right approach:** classify data, retention bases, legal holds, restriction scope, and substantiated decisions.
 
-### 18.8. Lưu raw PII trong evidence
+### 18.8. Storing raw PII inside evidence
 
-Test/audit lại tạo một bản sao dữ liệu không cần thiết.
+Testing/auditing creates an unnecessary copy of data.
 
-**Cách đúng:** synthetic data, masked references, metadata tối thiểu, access control và retention.
+**Right approach:** synthetic data, masked references, minimal metadata, access control, and retention.
 
-### 18.9. Hợp đồng vendor được xem là chứng minh hoạt động
+### 18.9. Treating vendor contracts as operational proof
 
-Data processor có thể nhận thêm trường hoặc chưa xóa bản sao.
+Data processors may receive extra fields or fail to delete copies.
 
-**Cách đúng:** kết hợp contract review với API/payload tests, processor evidence và reconciliation khi có thể.
+**Right approach:** combine contract reviews with API/payload tests, processor evidence, and reconciliation where feasible.
 
-### 18.10. Không kiểm tra log và dữ liệu thứ cấp
+### 18.10. Skipping logs and secondary data
 
-Dữ liệu có thể tiếp tục xuất hiện trong telemetry, crash report, backup, analytics.
+Data keeps surfacing in telemetry, crash reports, backups, analytics.
 
-**Cách đúng:** inventory toàn bộ luồng, quét dấu canary trong phạm vi được phép, kiểm tra logging schema và retention.
+**Right approach:** inventory all flows, scan canary markers in authorized scope, inspect logging schemas and retention.
 
-### 18.11. Chỉ kiểm thử đường thành công
+### 18.11. Testing only the happy path
 
-Không kiểm tra wrong subject, purpose mismatch, timeout, revoke race hoặc processor failure.
+Failing to test wrong subjects, purpose mismatches, timeouts, revoke races, or processor failures.
 
-**Cách đúng:** negative/failure-mode tests và end-to-end reconciliation theo threat scenario.
+**Right approach:** negative/failure-mode tests and end-to-end reconciliation per threat scenario.
 
-### 18.12. Coi kiểm tra một lần là assurance vô thời hạn
+### 18.12. Treating one-off testing as perpetual assurance
 
-Data flow, SDK, notice, nhà cung cấp và policy thay đổi liên tục.
+Data flows, SDKs, notices, providers, and policies continuously shift.
 
-**Cách đúng:** thêm trigger trong SDLC, change review, monitoring và re-assessment dựa trên rủi ro.
+**Right approach:** embed triggers in the SDLC, change reviews, monitoring, and risk-based reassessment.
 
-### 18.13. Báo phần trăm compliance không có mẫu số
+### 18.13. Reporting compliance percentages without denominators
 
-“90% privacy secure” không thể hiện 10% còn lại là các processing có dữ liệu nhạy cảm hay không.
+"90% privacy secure" fails to show whether the remaining 10% involves sensitive data processing.
 
-**Cách đúng:** báo scope, applicable requirements, verified/failed/unknown và severity từng finding.
+**Right approach:** report scope, applicable requirements, verified/failed/unknown counts, and per-finding severity.
 
-### 18.14. Tự kết luận đáp ứng luật khi chưa xác định phạm vi áp dụng
+### 18.14. Concluding legal compliance without confirming applicability
 
-Các quy tắc privacy có thể khác nhau theo khu vực, loại hoạt động và vai trò xử lý.
+Privacy rules vary by region, activity type, and processing role.
 
-**Cách đúng:** gắn kết luận với nguồn nghĩa vụ đã được chủ thể có thẩm quyền xác nhận, không suy đoán từ tên framework.
+**Right approach:** bind conclusions to obligation sources confirmed by empowered roles, never guessing from framework names.
 
-## 19. Checklist thực hành privacy control assessment
+## 19. Practical privacy control assessment checklist
 
-- [ ] Đã ghi **assessment ID, purpose, scope, environment và risk owner**.
-- [ ] Có data inventory và data flow gồm hệ thống gốc, log, event, analytics, processor, backup.
-- [ ] Phân loại dữ liệu và chủ thể, có data owner và mục đích được phê duyệt.
-- [ ] Có nguồn yêu cầu privacy, phiên bản và căn cứ áp dụng được xác nhận.
-- [ ] Không giả định mọi xử lý đều dựa trên consent.
-- [ ] Mỗi requirement có control ID, security/privacy claim và tiêu chí đạt.
-- [ ] Đã kiểm tra **data minimization** từ API tới storage/log/event/response.
-- [ ] Đã kiểm tra **purpose limitation** tại nơi thực thi và downstream.
-- [ ] Nếu cần consent, đã kiểm tra thu nhận, lưu evidence, purpose/version và withdrawal.
-- [ ] Đã thử race giữa revoke và queue/dispatch, cùng tình huống service lỗi.
-- [ ] Có kiểm tra quyền subject trên DSAR/access/export/deletion.
-- [ ] DSAR có quy trình identity verification, scope, ngoại lệ, phản hồi và audit.
-- [ ] Retention jobs có owner, lịch, reconciliation, monitoring và retry.
-- [ ] Deletion không được báo hoàn tất khi downstream cần xử lý vẫn thiếu xác minh.
-- [ ] Backup/restore có chính sách ngăn hồi sinh dữ liệu đã xóa trái quy định.
-- [ ] Dữ liệu analytics được kiểm tra minimization, liên kết và nguy cơ re-identification.
-- [ ] Đã xem payload/contract, subprocessor và kiểm soát của bên thứ ba.
-- [ ] Log/telemetry không chứa raw PII/token không cần thiết, có quyền và retention.
-- [ ] Test dùng synthetic data hoặc dữ liệu được bảo vệ và cho phép theo quy trình.
-- [ ] Đã kiểm tra **design, implementation và operating effectiveness**.
-- [ ] Negative tests gồm cross-subject, wrong purpose, revoked, expired và failure.
-- [ ] Evidence gắn policy/standard version, build, environment, period và reviewer.
-- [ ] Có ghi coverage, sampling method, limitations và confidence.
-- [ ] Findings có mức ảnh hưởng, owner, hạn, control bù trừ và tiêu chí retest.
-- [ ] Residual risk/ngoại lệ được quyết định theo đúng thẩm quyền.
-- [ ] Có trigger re-assessment khi data flow, mục đích, vendor, SDK, retention hoặc luật áp dụng thay đổi.
+- [ ] Recorded **assessment ID, purpose, scope, environment, and risk owner**.
+- [ ] Data inventory and data flows cover primary systems, logs, events, analytics, processors, and backups.
+- [ ] Data and subjects classified, with data owners and approved purposes.
+- [ ] Privacy requirement sources, versions, and applicability bases confirmed.
+- [ ] Never assumed all processing relies on consent.
+- [ ] Each requirement has control ID, security/privacy claim, and pass criteria.
+- [ ] Verified **data minimization** from API to storage/logs/events/responses.
+- [ ] Verified **purpose limitation** at enforcement points and downstream.
+- [ ] Where consent needed, verified intake, evidence storage, purpose/version, and withdrawal.
+- [ ] Tested races between revocation and queue/dispatch, plus service failure cases.
+- [ ] Verified subject rights across DSAR/access/export/deletion.
+- [ ] DSAR includes identity verification, scope, exceptions, responses, and audits.
+- [ ] Retention jobs have owners, schedules, reconciliation, monitoring, and retries.
+- [ ] Erasure never marked complete while required downstream lacks verification.
+- [ ] Backup/restore has policies preventing unlawful resurrection of deleted data.
+- [ ] Analytics data verified for minimization, linkage, and re-identification risk.
+- [ ] Inspected payloads/contracts, subprocessors, and third-party controls.
+- [ ] Logs/telemetry exclude unnecessary raw PII/tokens, with permissions and retention.
+- [ ] Tests use synthetic data or data protected and authorized per process.
+- [ ] Checked **design, implementation, and operating effectiveness**.
+- [ ] Negative tests cover cross-subject, wrong purpose, revoked, expired, and failures.
+- [ ] Evidence binds policy/standard version, build, environment, period, and reviewer.
+- [ ] Coverage, sampling methods, limitations, and confidence recorded.
+- [ ] Findings include impact, owner, deadline, compensating controls, and retest criteria.
+- [ ] Residual risks/exceptions decided under right authority.
+- [ ] Reassessment triggers exist for changes in data flows, purposes, vendors, SDKs, retention, or applicable laws.
 
-Checklist là công cụ hỗ trợ phương pháp; một danh sách đã đánh dấu **không thay thế kết quả kiểm chứng** ở hệ thống thực tế.
+Checklists support methodology; a checked list **does not replace verification results** on real systems.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Privacy control khác security control ở những mục tiêu nào? Khi nào hai loại control giao nhau?
-2. Vì sao hệ thống mã hóa và phân quyền đúng vẫn có thể xâm phạm nguyên tắc giảm thiểu dữ liệu?
-3. Những yếu tố nào cần được xác định trước khi kết luận một privacy requirement áp dụng cho hệ thống?
-4. Tại sao không được mặc định mọi mục đích xử lý dữ liệu cá nhân đều dựa trên consent?
-5. Khi user rút consent giữa lúc enqueue và dispatch, những control và test nào cần xem?
-6. Vì sao consentGranted từ HTTP request của client không phải bằng chứng hợp lệ?
-7. Có thể dùng kiểm thử unit của purpose gate để chứng minh marketing provider chỉ nhận dữ liệu hợp lệ không? Cần kiểm tra thêm gì?
-8. Trong ví dụ Orders API, những trường nào không nên gửi cho provider nếu không cần cho mục đích PROMOTION_EMAIL?
-9. Retention job chạy “success” có đủ chứng minh mọi bản ghi đã hết hạn đều được xử lý không?
-10. Vì sao soft delete trên database gốc chưa bảo đảm xử lý yêu cầu xóa ở các processor khác?
-11. Nếu một backup cũ được restore sau khi user đã được xử lý xóa dữ liệu, cần kiểm tra những điều kiện nào?
-12. Một yêu cầu DSAR của A có thể bị lạm dụng để đọc dữ liệu B ra sao? Test âm nào giúp phát hiện?
-13. Sự khác biệt giữa pseudonymization và anonymization là gì? Hash email đã phải ẩn danh không?
-14. Vì sao privacy audit evidence cũng có thể tạo privacy risk?
-15. Khi một vendor có hợp đồng và báo cáo compliance, tổ chức còn cần kiểm tra những bằng chứng thực thi nào?
-16. Phân biệt design, implementation, operating và evidence gap qua ví dụ consent worker.
-17. Nếu chỉ 21/30 data flows được verified, tỷ lệ 70% nói lên điều gì và không nói lên điều gì?
-18. Ai có quyền quyết định residual risk, ai chịu trách nhiệm control, ai xác nhận nghĩa vụ privacy?
-19. Một ngoại lệ được phê duyệt có biến control không đạt thành effective không? Vì sao?
-20. Những thay đổi nào trong SDLC phải kích hoạt rà soát lại privacy controls?
-21. Sau khi sửa một finding về log chứa PII, cần thu thập những bằng chứng nào để đóng finding?
-22. Hãy thiết kế ba negative tests cho một luồng xóa dữ liệu có queue và provider downstream.
+1. In what objectives do privacy controls differ from security controls? When do the two overlap?
+2. Why can a system with proper encryption and authorization still violate data minimization?
+3. Which factors must be determined before concluding a privacy requirement applies to a system?
+4. Why must you not assume every personal data processing purpose relies on consent?
+5. When a user withdraws consent between enqueue and dispatch, which controls and tests matter?
+6. Why is `consentGranted` in a client HTTP request invalid as evidence?
+7. Can unit testing the purpose gate prove a marketing provider receives only valid data? What else must be checked?
+8. In the Orders API example, which fields should stay out of provider payloads if unneeded for `PROMOTION_EMAIL`?
+9. Does a retention job finishing with "success" prove all expired records were handled?
+10. Why does soft delete on the primary DB fail to ensure erasure at other processors?
+11. If an old backup restores after a user's erasure was processed, which conditions must be checked?
+12. How could A's DSAR be abused to read B's data? Which negative tests catch it?
+13. What is the difference between pseudonymization and anonymization? Is a hashed email already anonymous?
+14. Why can privacy audit evidence itself create privacy risk?
+15. When a vendor holds a contract and compliance report, which execution evidence must the organization still verify?
+16. Distinguish design, implementation, operating, and evidence gaps using the consent worker example.
+17. If only 21/30 data flows are verified, what does 70% indicate and what does it not indicate?
+18. Who holds authority to decide residual risk, who owns controls, and who confirms privacy obligations?
+19. Does an approved exception turn a failing control into effective? Why?
+20. Which SDLC changes must trigger re-reviewing privacy controls?
+21. After fixing a finding about PII in logs, what evidence is needed to close the finding?
+22. Design three negative tests for a data deletion flow involving queues and downstream providers.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Kiểm tra privacy control** là việc đánh giá **có bằng chứng** rằng những biện pháp bảo vệ dữ liệu cá nhân và quyền riêng tư **đạt mục tiêu trong phạm vi xử lý cụ thể**. Phương pháp hiệu quả bắt đầu từ **data inventory, mục đích, nghĩa vụ áp dụng và privacy risk**, sau đó ánh xạ từng yêu cầu tới control và security/privacy claim, kiểm tra **thiết kế, triển khai, hành vi, hoạt động vận hành và các hệ thống downstream**. Các lĩnh vực quan trọng gồm **data minimization, purpose limitation, consent khi có áp dụng, minh bạch, quyền chủ thể dữ liệu, retention/deletion, chia sẻ với vendor, log/analytics và nguy cơ tái nhận diện**. Trong chương trình **SECURITY_SECURITY_ASSURANCE**, kết luận phải gắn với **test/audit/evidence đúng phiên bản, môi trường và thời gian**, phân biệt rõ **không đạt** với **chưa đủ bằng chứng**, và theo dõi finding đến khi **khắc phục và retest**. Mục tiêu không phải tạo một checklist đẹp, mà là duy trì **privacy assurance liên tục** khi sản phẩm và luồng dữ liệu thay đổi.
+**Testing privacy controls** is the **evidence-based** evaluation that measures protecting personal data and privacy **meet objectives within a specific processing scope**. Effective methodology starts from **data inventory, purposes, applicable obligations, and privacy risks**, maps each requirement to controls and security/privacy claims, and verifies **design, implementation, behavior, operations, and downstream systems**. Key domains include **data minimization, purpose limitation, consent where applicable, transparency, data subject rights, retention/deletion, vendor sharing, logs/analytics, and re-identification risk**. Within the **SECURITY_SECURITY_ASSURANCE** program, conclusions must bind to **tests/audits/evidence for the exact version, environment, and timeframe**, clearly separating **failed** from **insufficient evidence**, and tracking findings through **remediation and retest**. The goal is not producing a pretty checklist, but sustaining **continuous privacy assurance** as products and data flows evolve.

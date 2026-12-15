@@ -1,25 +1,25 @@
-# SQL injection qua JSON: khi dữ liệu API bị biến thành cú pháp truy vấn
+# SQL Injection via JSON: When API Data Turns into Query Syntax
 
-JSON là định dạng phổ biến để trao đổi dữ liệu giữa frontend, mobile app, API, webhook, đối tác và message queue. Một request tìm kiếm có thể gửi tên khách hàng, mã đơn, trạng thái, khoảng thời gian, bộ lọc và cách sắp xếp dưới dạng JSON. Sau khi được parse, các giá trị này thường được dùng để dựng truy vấn database.
+JSON is a ubiquitous format for exchanging data among frontends, mobile apps, APIs, webhooks, partners, and message queues. A search request can carry customer names, order codes, statuses, date ranges, filters, and sort preferences as JSON. Once parsed, these values are frequently used to build database queries.
 
-**SQL injection qua JSON** xảy ra khi ứng dụng đưa một giá trị hoặc lựa chọn cấu trúc lấy từ JSON vào **cú pháp SQL** theo cách không an toàn. JSON có cấu trúc hợp lệ không có nghĩa dữ liệu bên trong đã an toàn cho SQL. Bộ parser JSON không thể biết ứng dụng sẽ dùng một chuỗi làm giá trị, tên cột, điều kiện WHERE, JSONPath hay một đoạn SQL tùy ý.
+**SQL injection via JSON** occurs when an application passes a value or structural choice extracted from JSON into **SQL syntax** unsafely. Syntactically valid JSON does not imply the data inside is safe for SQL. A JSON parser cannot know whether the application will use a string as a value, column name, WHERE condition, JSONPath, or an arbitrary SQL snippet.
 
-Bài học thuộc chương **SQL injection** trong module phòng chống injection. Trọng tâm là đường đi **JSON → dữ liệu đã parse → câu truy vấn**, những lỗi thường gặp với SQL/JSONB và cách phối hợp parameter binding, structural allowlist, kiểm tra quyền và kiểm thử.
+This lesson belongs to the **SQL injection** chapter of the injection prevention module. It focuses on the path **JSON → parsed data → query statement**, common pitfalls with SQL/JSONB, and combining parameter binding, structural allowlists, permission checks, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao dùng **application/json** hoặc **JSON.parse** không tự ngăn SQL injection.
-- Phát hiện chỗ giá trị JSON bị nối vào SQL, chỗ key/operator từ JSON bị biến thành identifier hay cấu trúc truy vấn.
-- Dùng prepared statement và query builder để truyền **giá trị** tách biệt khỏi **SQL text**.
-- Thiết kế API tìm kiếm có schema chặt, enum cho sort/filter, giới hạn số lượng và authorization theo tenant.
-- Phân biệt SQL injection với lạm dụng cú pháp **JSONB**, **JSONPath**, **LIKE** và **NoSQL query operator**.
-- Viết kiểm thử có ý nghĩa cho input chứa dấu nháy, sai kiểu, JSON lồng nhau, saved filter và lỗi phân quyền.
+- Explain why using **application/json** or **JSON.parse** does not prevent SQL injection by itself.
+- Spot where JSON values are concatenated into SQL, and where JSON keys/operators turn into identifiers or query structure.
+- Use prepared statements and query builders to pass **values** separately from **SQL text**.
+- Design search APIs with strict schemas, enums for sort/filter, count limits, and tenant-level authorization.
+- Distinguish SQL injection from **JSONB**, **JSONPath**, **LIKE**, and **NoSQL query operator** abuse.
+- Write meaningful tests for quoted inputs, mistyped fields, nested JSON, saved filters, and authorization flaws.
 
-## 2. JSON là định dạng dữ liệu, không phải bộ lọc SQL
+## 2. JSON Is a Data Format, Not a SQL Filter
 
-Request hợp lệ về cú pháp:
+A syntactically valid request:
 
 ~~~json
 {
@@ -33,19 +33,19 @@ Request hợp lệ về cú pháp:
 }
 ~~~
 
-JSON parser phân tích dấu ngoặc, dấu phẩy, chuỗi escape và kiểu dữ liệu, sau đó trả object/array/string/number tương ứng. Với Express, **express.json()** thường đặt kết quả trong **req.body**.
+The JSON parser processes braces, commas, escaped strings, and data types, returning corresponding objects/arrays/strings/numbers. In Express, **express.json()** typically places the result in **req.body**.
 
-Từ đó có ít nhất ba ngôn ngữ/ngữ cảnh khác nhau:
+From there, at least three distinct languages/contexts come into play:
 
-| Ngữ cảnh | Người diễn giải | Thành phần cú pháp | Kiểm soát cần có |
+| Context | Interpreter | Syntax Elements | Required Controls |
 | --- | --- | --- | --- |
-| JSON | JSON parser | Object, array, string, escape JSON | Parser chuẩn, giới hạn kích thước, schema |
-| SQL | SQL parser của database | SELECT, WHERE, JOIN, dấu nháy SQL, ORDER BY | Bind parameter, SQL text cố định, allowlist identifier |
-| Ngôn ngữ con trong giá trị | LIKE, JSONPath, full-text search, filter DSL | Wildcard, toán tử, selector, expression | Grammar/allowlist riêng, giới hạn độ phức tạp |
+| JSON | JSON parser | Objects, arrays, strings, JSON escapes | Standard parser, size limits, schema |
+| SQL | Database SQL parser | SELECT, WHERE, JOIN, SQL quotes, ORDER BY | Bind parameters, fixed SQL text, identifier allowlist |
+| Embedded sub-languages in values | LIKE, JSONPath, full-text search, filter DSL | Wildcards, operators, selectors, expressions | Separate grammar/allowlist, complexity limits |
 
-JSON escaping chỉ giúp biểu diễn chuỗi trong JSON. Sau khi parse, một dấu nháy đơn vẫn là dấu nháy đơn; nếu nối nó vào SQL literal, SQL parser vẫn có thể hiểu nó là cú pháp.
+JSON escaping only serves to represent strings inside JSON. Once parsed, an escaped single quote becomes an actual single quote; if concatenated into a SQL literal, the SQL parser can still interpret it as syntax.
 
-### Ví dụ với dữ liệu hoàn toàn hợp lệ
+### Example with Completely Valid Data
 
 ~~~json
 {
@@ -53,39 +53,39 @@ JSON escaping chỉ giúp biểu diễn chuỗi trong JSON. Sau khi parse, một
 }
 ~~~
 
-Tên khách hàng trên không nên bị từ chối chỉ vì có dấu nháy. Lỗi sẽ xuất hiện nếu lập trình viên đưa chuỗi này vào SQL bằng phép nối, thay vì bind nó như một giá trị.
+That customer name should not be rejected merely for having an apostrophe. A bug appears only if the developer puts that string into SQL via concatenation instead of binding it as a value.
 
-**Nguyên tắc:** Không phân loại input an toàn dựa trên hình thức truyền JSON. Xác định cách từng field được sử dụng ở **điểm đích (sink)**.
+**Rule:** Never classify input as safe based on JSON transport. Determine how each field is used at **its destination (sink)**.
 
-## 3. Trust boundary của JSON → SQL
+## 3. Trust Boundary of JSON → SQL
 
 ~~~mermaid
 flowchart TD
-    A["HTTP, webhook, queue, stored JSON<br/>Nguồn chưa tin cậy"] --> B["Hạn mức body, JSON parser"]
-    B --> C["Schema: field, kiểu, enum,<br/>range và độ sâu"]
+    A["HTTP, webhook, queue, stored JSON<br/>Untrusted source"] --> B["Body limit, JSON parser"]
+    B --> C["Schema: fields, types, enums,<br/>ranges and depth"]
     C --> D["Authentication / authorization<br/>tenant, owner, role"]
-    D --> E["Map lựa chọn cấu trúc<br/>theo allowlist trong code"]
-    E --> F["SQL tĩnh hoặc query builder<br/>parameter binding"]
+    D --> E["Map structural choices<br/>via code allowlist"]
+    E --> F["Static SQL or query builder<br/>parameter binding"]
     F --> G["Driver / database<br/>SQL parser"]
-    G --> H["Kết quả có giới hạn và<br/>quyền truy cập được kiểm tra"]
+    G --> H["Bounded results with<br/>verified access control"]
 ~~~
 
-Một trường JSON có thể đi qua nhiều boundary:
+A JSON field can cross multiple boundaries:
 
-1. **Raw body → object:** Parse JSON, giới hạn kích thước, kiểm tra kiểu và schema.
-2. **Object → cấu trúc truy vấn:** Chọn field, toán tử, sort, join và aggregation được phép.
-3. **Giá trị → SQL:** Sử dụng parameter binding, không nội suy giá trị thành SQL text.
-4. **SQL → dữ liệu có quyền truy cập:** Bảo đảm điều kiện tenant/owner không bị thay đổi bởi filter.
-5. **Dữ liệu truy vấn → ngữ cảnh khác:** Khi hiển thị phải encode HTML; khi đưa cho shell, template hoặc LLM vẫn phải phòng vệ theo ngữ cảnh mới.
+1. **Raw body → object:** Parse JSON, limit size, validate types and schema.
+2. **Object → query structure:** Pick permitted fields, operators, sorts, joins, and aggregations.
+3. **Value → SQL:** Use parameter binding; never interpolate values into SQL text.
+4. **SQL → authorized data:** Ensure tenant/owner conditions cannot be broken by filters.
+5. **Query data → downstream contexts:** HTML-encode when rendering; protect appropriately when passing to shells, templates, or LLMs.
 
-Nếu JSON được lưu vào database rồi ngày sau một worker dùng nó để tạo SQL, điểm bước 2–4 **vẫn tồn tại**. Dữ liệu lưu trước không tự trở thành đáng tin.
+If JSON is saved in the database and a worker uses it days later to build SQL, steps 2–4 **still apply**. Previously stored data never becomes trusted automatically.
 
-## 4. Lỗi điển hình: nối giá trị string từ JSON vào SQL
+## 4. Classic Bug: Concatenating JSON String Values into SQL
 
-### 4.1. Mã có lỗi
+### 4.1. Vulnerable Code
 
 ~~~typescript
-// Ví dụ chống mẫu sai; không dùng trong production.
+// Anti-pattern example; do not use in production.
 app.post("/api/accounts/search", express.json(), async (req, res) => {
   const sql =
     "SELECT id, email FROM accounts WHERE email = '" +
@@ -97,9 +97,9 @@ app.post("/api/accounts/search", express.json(), async (req, res) => {
 });
 ~~~
 
-**req.body.email** có thể chứa dấu nháy hoặc chuỗi khiến SQL cuối cùng khác ý định. SQL parser không biết phần nào do developer viết và phần nào do client cung cấp; nó nhận một chuỗi SQL đã bị ghép.
+**req.body.email** can contain quotes or strings making the final SQL differ from intent. The SQL parser does not know which part the developer wrote and which part the client sent; it receives one concatenated SQL string.
 
-### 4.2. Sửa bằng prepared statement
+### 4.2. Fixing with a Prepared Statement
 
 ~~~typescript
 app.post("/api/accounts/search", express.json(), async (req, res) => {
@@ -118,27 +118,27 @@ app.post("/api/accounts/search", express.json(), async (req, res) => {
 });
 ~~~
 
-Ví dụ dùng PostgreSQL với driver **pg**. **$1** đại diện cho một **giá trị**, được bind riêng khỏi SQL text. Dấu nháy trong email không thể trở thành dấu kết thúc string literal của câu SQL.
+This example uses PostgreSQL with the **pg** driver. **$1** represents a **value**, bound separately from SQL text. Quotes inside the email cannot terminate the SQL string literal.
 
-Ví dụ sửa này mới minh họa một phòng vệ; ứng dụng thực tế còn phải áp dụng authentication/authorization, giới hạn body, kiểm soát lỗi và chống lạm dụng endpoint tra cứu tài khoản.
+This fix illustrates one defense; real applications also require authentication/authorization, body size limits, error controls, and anti-abuse measures on account-lookup endpoints.
 
-### 4.3. Tại sao không nên tự escape dấu nháy?
+### 4.3. Why Should You Not Escape Quotes Manually?
 
-Một hàm thay dấu nháy có thể bỏ sót ngữ cảnh, dialect, encoding, kiểu dữ liệu, fragment động và các đường gọi khác. Cấm dấu nháy còn có thể làm hỏng dữ liệu hợp lệ.
+A quote-replacement function can miss contexts, dialects, encodings, data types, dynamic fragments, and other call paths. Banning quotes can also break valid data.
 
-Phân biệt:
+Distinguish:
 
-- **JSON escaping:** bảo đảm JSON parse đúng.
-- **SQL literal escaping:** phụ thuộc cú pháp SQL và cấu hình database.
-- **Parameter binding:** cho driver/database biết phần nào là giá trị, giúp giữ cấu trúc câu truy vấn cố định.
+- **JSON escaping:** ensures JSON parses cleanly.
+- **SQL literal escaping:** depends on SQL syntax and database configuration.
+- **Parameter binding:** tells the driver/database which part is a value, keeping query structure fixed.
 
-**Parameter binding** là cơ chế nên ưu tiên cho mọi giá trị động ở SQL sink.
+**Parameter binding** is the preferred mechanism for all dynamic values at SQL sinks.
 
-## 5. Dữ liệu JSON dạng object/array và quyền điều khiển cấu trúc
+## 5. Object/Array JSON Data and Structural Control
 
-Một lỗi khác xuất hiện khi API nhận object rồi trực tiếp đưa nó vào bộ dựng truy vấn hoặc dùng key của object để tạo SQL.
+Another bug arises when an API accepts an object and feeds it straight into a query builder or uses object keys to construct SQL.
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -150,36 +150,36 @@ Ví dụ request:
 }
 ~~~
 
-Đây có thể là hợp đồng hợp lệ nếu server chỉ hỗ trợ các field/operator nhất định. Nhưng cách dựng SQL sau đây là không an toàn:
+This can be a valid contract if the server supports only specific fields/operators. However, building SQL like this is unsafe:
 
 ~~~typescript
-// Cả field/operator/value đều được phép quyết định cú pháp SQL.
+// Field, operator, and value are all allowed to dictate SQL syntax.
 const condition =
   filter.field + " " + filter.operator + " '" + filter.value + "'";
 
 const sql = "SELECT * FROM orders WHERE " + condition;
 ~~~
 
-Trong trường hợp này, chỉ sửa **filter.value** thành parameter vẫn chưa đủ nếu **filter.field** và **filter.operator** tiếp tục do client tự định nghĩa. Parameter SQL thông thường đại diện cho **giá trị**, không thay thế an toàn cả tên bảng, cột hoặc toán tử.
+In this case, fixing only **filter.value** into a parameter is insufficient if **filter.field** and **filter.operator** remain client-defined. Standard SQL parameters represent **values**, and do not safely substitute table names, column names, or operators.
 
-| Thành phần JSON | Chỗ dùng | Phương pháp bảo vệ |
+| JSON Element | Usage Site | Protection Method |
 | --- | --- | --- |
-| **"email"** | Giá trị so sánh | Kiểm tra kiểu, bind parameter |
-| **"limit"** | Giới hạn số dòng | Số nguyên có range, API limit hoặc bind giá trị |
-| **"sort"** | Tên cột/hướng ORDER BY | Enum → mapping cố định |
-| **"operator"** | =, >=, <=, LIKE | Enum hợp lệ theo loại field, map trong code |
-| **"table"**, **"join"** | Identifier/cấu trúc SQL | Ưu tiên template/query do server sở hữu |
-| **"metadata"** | Object JSONB | Serialize đúng JSON và bind dưới kiểu jsonb |
-| **"jsonPath"** | Biểu thức JSONPath | Path/grammar hạn chế và kiểm tra quyền |
-| **"rawSql"** | SQL fragment | Không nhận từ client |
+| **"email"** | Comparison value | Type validation, bind parameter |
+| **"limit"** | Row count cap | Bounded integer, API limit or bound value |
+| **"sort"** | ORDER BY column/direction | Enum → fixed mapping |
+| **"operator"** | =, >=, <=, LIKE | Enum valid per field type, mapped in code |
+| **"table"**, **"join"** | Identifier/SQL structure | Prefer server-owned templates/queries |
+| **"metadata"** | JSONB object | Serialize valid JSON and bind as jsonb type |
+| **"jsonPath"** | JSONPath expression | Restricted path/grammar and permission checks |
+| **"rawSql"** | SQL fragment | Never accept from client |
 
-Nếu API chỉ yêu cầu **email là string**, payload **{"email":{"value":"x"}}** phải bị từ chối theo schema. Đừng ngầm ép object thành string rồi đẩy vào SQL hoặc giao nguyên object cho query builder.
+If an API expects **email as a string**, a payload **{"email":{"value":"x"}}** must be rejected by schema. Never implicitly coerce objects to strings and push them into SQL or hand raw objects to a query builder.
 
-## 6. API TypeScript/Express: tìm kiếm đơn hàng bằng JSON an toàn hơn
+## 6. TypeScript/Express API: Safer JSON Order Search
 
-Giả sử ứng dụng đa tenant có bảng PostgreSQL **orders** với các cột **id**, **tenant_id**, **status**, **created_at** và **metadata jsonb**. API cho phép tìm theo trạng thái, cấp khách hàng được lưu trong JSONB và thứ tự ngày tạo.
+Suppose a multi-tenant application has a PostgreSQL **orders** table with columns **id**, **tenant_id**, **status**, **created_at**, and **metadata jsonb**. The API lets users search by status, customer tier stored in JSONB, and creation date order.
 
-Request hợp lệ:
+Valid request:
 
 ~~~json
 {
@@ -191,16 +191,16 @@ Request hợp lệ:
 }
 ~~~
 
-Hợp đồng được định nghĩa rõ:
+Explicitly defined contract:
 
-| Field | Kiểu | Ràng buộc |
+| Field | Type | Constraints |
 | --- | --- | --- |
-| status | Enum tùy chọn | pending, paid, cancelled |
-| customerTier | Enum tùy chọn | standard, premium |
-| sort | Enum | newest hoặc oldest |
-| page | JSON number | Số nguyên 1–50 |
-| pageSize | JSON number | Số nguyên 1–100 |
-| tenantId | Không nhận trong body | Server lấy từ identity/authorization |
+| status | Optional enum | pending, paid, cancelled |
+| customerTier | Optional enum | standard, premium |
+| sort | Enum | newest or oldest |
+| page | JSON number | Integer 1–50 |
+| pageSize | JSON number | Integer 1–100 |
+| tenantId | Not accepted in body | Server obtains from identity/authorization |
 
 ~~~typescript
 import express from "express";
@@ -218,14 +218,14 @@ const searchSchema = z.object({
   pageSize: z.number().int().min(1).max(100).default(20)
 }).strict();
 
-// Mọi SQL fragment trong map đều được viết cố định bởi developer.
+// Every SQL fragment in the map is hardcoded by the developer.
 const SORT_SQL = {
   newest: "created_at DESC, id DESC",
   oldest: "created_at ASC, id ASC"
 } as const;
 
-// Ví dụ giả định middleware authn/authz đã chạy trước endpoint,
-// xác minh người dùng và đặt tenantId hợp lệ trong res.locals.
+// Assumes authn/authz middleware ran before the endpoint,
+// verified the user, and placed a valid tenantId in res.locals.
 app.post(
   "/api/orders/search",
   express.json({ limit: "16kb", strict: true }),
@@ -276,47 +276,47 @@ app.post(
 );
 ~~~
 
-### Tại sao ví dụ này kiểm soát được injection?
+### Why Does This Example Control Injection?
 
-**Schema chặt:** **.strict()** từ chối field lạ. Không có **whereSql**, **rawQuery**, **table** hoặc **sortColumn** từ body. **page/pageSize** được kiểm tra là số nguyên trong range.
+**Strict schema:** **.strict()** rejects unknown fields. There is no **whereSql**, **rawQuery**, **table**, or **sortColumn** from the body. **page/pageSize** are validated as integers in range.
 
-**Quyền:** **tenantId** đến từ ngữ cảnh đã xác thực và được giả định là tenant mà user có quyền xem. Nếu user có nhiều tenant, server phải kiểm tra tenant mục tiêu thuộc tập được cấp quyền. Không tin trường **tenantId** do client tự khai báo.
+**Authorization:** **tenantId** comes from authenticated context and is assumed to be a tenant the user may view. If users belong to multiple tenants, the server must verify the target tenant belongs to their authorized set. Never trust a client-declared **tenantId** field.
 
-**Giá trị:** **$1 ... $5** nhận giá trị động. Client không thể khiến ký tự trong status hay metadata trở thành fragment SQL.
+**Values:** **$1 ... $5** accept dynamic values. Clients cannot turn characters in status or metadata into SQL fragments.
 
-**JSONB:** Ứng dụng tự tạo object **{ customerTier: ... }** từ enum đã kiểm tra. Hàm **JSON.stringify** tạo văn bản JSON, sau đó driver **bind** như giá trị kiểu **jsonb**. Toán tử **@>** và tên cột metadata được định nghĩa sẵn.
+**JSONB:** The application constructs **{ customerTier: ... }** itself from a validated enum. **JSON.stringify** produces JSON text, then the driver **binds** it as a **jsonb** value. The **@>** operator and metadata column name are predefined.
 
-**Sắp xếp:** **SORT_SQL[input.sort]** chỉ có thể chọn một trong hai hằng SQL cố định, vì **sort** đã qua enum. Đây là ví dụ có phần SQL text được xây động nhưng thành phần động là cấu trúc do code sở hữu, không phải giá trị tùy ý do client truyền.
+**Sorting:** **SORT_SQL[input.sort]** can pick only one of two fixed SQL constants because **sort** passed an enum check. This illustrates dynamically assembled SQL text where the dynamic element is code-owned structure, not arbitrary client values.
 
-**Tài nguyên:** offset tối đa theo contract là **4.900**. Vẫn cần database index, query timeout, giới hạn result, rate limit và quan sát kế hoạch truy vấn. Dạng điều kiện **OR $n IS NULL** có thể ảnh hưởng đến kế hoạch truy vấn; khi tải lớn có thể dựng các điều kiện tùy chọn với builder từ nhánh cố định.
+**Resources:** maximum offset under the contract is **4,900**. Database indexes, query timeouts, result caps, rate limits, and query plan monitoring are still needed. Patterns like **OR $n IS NULL** can affect query plans; under heavy load, build optional conditions with a builder from fixed branches.
 
-**Phạm vi:** Đoạn code không cài đặt middleware xác thực, bảng database, connection lifecycle, error handler hoặc chính sách log. Nó minh họa đường bind và structural allowlist, chưa phải một dịch vụ production hoàn chỉnh.
+**Scope:** The snippet omits authentication middleware, database tables, connection lifecycle, error handlers, or logging policies. It illustrates binding and structural allowlists, not a complete production service.
 
-## 7. JSON.stringify không phải SQL sanitizer
+## 7. JSON.stringify Is Not a SQL Sanitizer
 
-Khi chuẩn bị một giá trị JSONB:
+When preparing a JSONB value:
 
 ~~~typescript
 const jsonText = JSON.stringify(req.body.metadata);
 
-// Sai: JSON text được nối trực tiếp vào cú pháp SQL.
+// Wrong: JSON text is concatenated directly into SQL syntax.
 const badSql =
   "SELECT id FROM orders WHERE metadata = '" + jsonText + "'";
 
-// Đúng về kỹ thuật parameterization:
+// Correct regarding parameterization:
 const sql =
   "SELECT id FROM orders WHERE metadata = $1::jsonb";
 
 await db.query(sql, [jsonText]);
 ~~~
 
-**JSON.stringify** chỉ chuyển object sang văn bản JSON. Nó không làm văn bản thành SQL literal an toàn. Cách đúng là truyền văn bản JSON như **giá trị được bind**.
+**JSON.stringify** only converts objects to JSON text. It does not make text a safe SQL literal. The proper way is passing JSON text as a **bound value**.
 
-Ngay cả với cơ chế bind đúng, nếu client được phép gửi object metadata tùy ý thì ứng dụng phải kiểm tra các **key được phép truy vấn**, kiểu value, kích thước và tác động nghiệp vụ. Parameter binding bảo vệ SQL syntax; nó không tự quyết định người dùng được lọc theo thuộc tính nào.
+Even with proper binding, if clients may submit arbitrary metadata objects, the application must check **allowed query keys**, value types, sizes, and business impact. Parameter binding protects SQL syntax; it does not decide which attributes users may filter by.
 
-## 8. Dựng bộ lọc động từ JSON bằng allowlist
+## 8. Building Dynamic Filters from JSON with Allowlists
 
-Một ứng dụng báo cáo có thể cần các điều kiện linh hoạt:
+A reporting application may need flexible conditions:
 
 ~~~json
 {
@@ -327,7 +327,7 @@ Một ứng dụng báo cáo có thể cần các điều kiện linh hoạt:
 }
 ~~~
 
-Thay vì nhận SQL fragment, ứng dụng định nghĩa **cặp field/operator/kiểu value hợp lệ**:
+Instead of accepting SQL fragments, the application defines **valid field/operator/value-type tuples**:
 
 ~~~typescript
 import { z } from "zod";
@@ -354,7 +354,7 @@ const filtersSchema = z.object({
 }).strict();
 ~~~
 
-Sau parse, code tự map toán tử và cột:
+After parsing, code maps operators and columns itself:
 
 ~~~typescript
 const SQL_OPERATOR = {
@@ -363,7 +363,7 @@ const SQL_OPERATOR = {
   lt: "<"
 } as const;
 
-// query được server tạo với điều kiện tenant từ identity.
+// query is created by the server with a tenant condition from identity.
 for (const filter of parsed.filters) {
   if (filter.field === "totalCents") {
     query.andWhere(
@@ -381,26 +381,26 @@ for (const filter of parsed.filters) {
 }
 ~~~
 
-Ví dụ dùng API query builder có value binding. **query** phải được khởi tạo bởi ứng dụng, không đến từ request. Nếu hệ thống cần AND/OR lồng nhau, hãy dùng cây biểu thức có **node type, operator, độ sâu, tổng node và quy tắc nhóm** do server định nghĩa.
+The example uses a query builder API with value binding. **query** must be initialized by the application, never from the request. If nested AND/OR logic is needed, use an expression tree with server-defined **node types, operators, depth, total node count, and grouping rules**.
 
-### AND/OR sai có thể phá ràng buộc quyền
+### Wrong AND/OR Grouping Can Break Authorization Constraints
 
 ~~~sql
--- Sai: nhánh pending có thể vượt giới hạn tenant.
+-- Wrong: the pending branch can bypass tenant restriction.
 WHERE tenant_id = $1 AND status = 'paid' OR status = 'pending';
 
--- Đúng:
+-- Right:
 WHERE tenant_id = $1
   AND (status = 'paid' OR status = 'pending');
 ~~~
 
-Hai truy vấn trên có thể đều không có SQL injection, nhưng câu đầu có nguy cơ **authorization bypass**. Query builder phải đặt ngoặc và ràng buộc tenant/owner trên toàn bộ cây filter.
+Both queries above may have zero SQL injection, yet the first risks **authorization bypass**. The query builder must parenthesize and apply tenant/owner constraints across the entire filter tree.
 
-## 9. JSONB trong PostgreSQL: giá trị JSON, key và path
+## 9. JSONB in PostgreSQL: JSON Values, Keys, and Paths
 
-PostgreSQL có kiểu **json/jsonb** cùng các toán tử như **@>**, **->**, **->>** và **#>>**. Chúng làm tăng tính linh hoạt, nhưng ứng dụng phải phân biệt **giá trị JSON** với **cấu trúc đường dẫn, selector và biểu thức SQL**.
+PostgreSQL provides **json/jsonb** types alongside operators like **@>**, **->**, **->>**, and **#>>**. They add flexibility, yet applications must separate **JSON values** from **path structures, selectors, and SQL expressions**.
 
-### 9.1. JSONB value binding
+### 9.1. JSONB Value Binding
 
 ~~~sql
 SELECT id
@@ -409,7 +409,7 @@ WHERE tenant_id = $1
   AND metadata @> $2::jsonb;
 ~~~
 
-Backend truyền:
+Backend passes:
 
 ~~~typescript
 const jsonPredicate = JSON.stringify({
@@ -422,21 +422,21 @@ await db.query(sql, [
 ]);
 ~~~
 
-Đây là cách dùng JSONB như **giá trị được bind**, còn tên cột và toán tử thuộc SQL text cố định. Cần tiếp tục kiểm tra quyền lọc theo **customerTier** và hiệu năng của điều kiện JSONB.
+This uses JSONB as a **bound value**, while column name and operator remain fixed SQL text. Continue enforcing permission to filter by **customerTier** and monitoring JSONB query performance.
 
-### 9.2. Key JSONB do client gửi
+### 9.2. Client-Supplied JSONB Keys
 
-Mẫu sai:
+Wrong pattern:
 
 ~~~typescript
-// Không an toàn: jsonKey được nối thành fragment của SQL.
+// Unsafe: jsonKey is concatenated into a SQL fragment.
 const sql =
   "SELECT id FROM orders WHERE metadata->>'" +
   req.body.jsonKey +
   "' = $1";
 ~~~
 
-Giải pháp là ánh xạ lựa chọn nghiệp vụ sang key được phép, hoặc dùng API nhận path như giá trị nếu phù hợp:
+The solution maps business choices to allowed keys, or uses an API taking path as a value where appropriate:
 
 ~~~typescript
 const JSON_KEYS = {
@@ -444,7 +444,7 @@ const JSON_KEYS = {
   region: "region"
 } as const;
 
-// key đã qua enum ("tier" | "region").
+// key passed enum check ("tier" | "region").
 const pathSegments = [JSON_KEYS[validatedKey]];
 
 const sql = [
@@ -460,13 +460,13 @@ await db.query(sql, [
 ]);
 ~~~
 
-Trong PostgreSQL, **#>>** có operand đường dẫn là **text[]**. Ở đây các segment được bind như giá trị, không bị ghép thành SQL text. Allowlist vẫn cần thiết để client không được lọc thuộc tính nhạy cảm hoặc tạo truy vấn ngoài use case.
+In PostgreSQL, **#>>** takes a **text[]** path operand. Here segments are bound as values rather than concatenated into SQL text. Allowlists remain necessary so clients cannot filter sensitive attributes or run queries outside the intended use case.
 
-### 9.3. JSONPath có grammar riêng
+### 9.3. JSONPath Has Its Own Grammar
 
-Hàm **jsonb_path_exists** và kiểu **jsonpath** cho phép biểu thức điều kiện trên JSON. Nếu client được gửi một chuỗi JSONPath bất kỳ, hệ thống có thể tránh SQL string injection bằng cách bind chuỗi ấy nhưng vẫn trao quyền diễn giải một **ngôn ngữ biểu thức phụ** ngoài chính sách.
+The **jsonb_path_exists** function and **jsonpath** type allow conditional expressions over JSON. If clients can submit arbitrary JSONPath strings, the system may avoid SQL string injection by binding that string while still delegating interpretation of a **secondary expression language** outside policy.
 
-Ví dụ ứng dụng sở hữu JSONPath và bind giá trị biến:
+Example where the application owns JSONPath and binds variable values:
 
 ~~~sql
 SELECT id
@@ -479,47 +479,47 @@ WHERE tenant_id = $1
   );
 ~~~
 
-Backend phải xác thực **minScore** là numeric trong range, kiểm tra quyền lọc theo thuộc tính **riskScore**, và đặt hạn mức truy vấn. Trường hợp cần chọn nhiều path, map enum sang các biểu thức JSONPath tĩnh hoặc thiết kế grammar con được giới hạn.
+The backend must validate **minScore** as numeric within range, check authorization to filter by **riskScore**, and enforce query limits. If multiple paths must be selectable, map enums to static JSONPath expressions or design a constrained sub-grammar.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **SQL injection:** Chèn dữ liệu vào SQL text để SQL parser hiểu thành cú pháp.
-- **JSONPath expression abuse:** Người dùng điều khiển biểu thức JSONPath được database đánh giá, có thể thay đổi phạm vi/chi phí truy vấn ngay cả khi chuỗi JSONPath được bind dưới dạng một SQL value.
+- **SQL injection:** Injecting data into SQL text so the SQL parser treats it as syntax.
+- **JSONPath expression abuse:** User controlling a JSONPath expression evaluated by the database, potentially altering query scope/cost even when the JSONPath string is bound as a SQL value.
 
-Không dùng một hàm escape chung cho SQL string, SQL identifier, JSON text và JSONPath. Mỗi ngôn ngữ có semantics khác nhau.
+Never use one shared escape function for SQL strings, SQL identifiers, JSON text, and JSONPath. Each language has distinct semantics.
 
-## 10. Những ngữ cảnh khác: MySQL, SQL Server, ORM và stored procedure
+## 10. Other Contexts: MySQL, SQL Server, ORMs, and Stored Procedures
 
-| Công nghệ | Điểm cần chú ý | Phòng vệ |
+| Technology | Points of Attention | Defense |
 | --- | --- | --- |
-| PostgreSQL jsonb | Key/path, **@>**, JSONPath | Bind JSON value, allowlist key/path |
-| MySQL JSON functions | JSON path và giá trị so sánh | Parameter binding; không nối raw path/SQL từ client |
-| SQL Server JSON functions | JSON_VALUE, OPENJSON, path expression | Kiểm tra path/column và quyền; bind value theo driver |
-| Query builder/ORM | Raw fragment, literal expression, tên cột động | API có cấu trúc, map identifier/operator |
-| Stored procedure | Procedure tự tạo dynamic SQL từ input JSON | Tham số hóa ngay bên trong procedure; không nối chuỗi SQL động |
-| Hệ thống báo cáo | Saved JSON filter/metric | Revalidate và compile qua DSL có kiểm soát |
+| PostgreSQL jsonb | Keys/paths, **@>**, JSONPath | Bind JSON values, allowlist keys/paths |
+| MySQL JSON functions | JSON paths and comparison values | Parameter binding; never concatenate raw client paths/SQL |
+| SQL Server JSON functions | JSON_VALUE, OPENJSON, path expressions | Validate paths/columns and permissions; bind values per driver |
+| Query builders/ORMs | Raw fragments, literal expressions, dynamic column names | Structured APIs, map identifiers/operators |
+| Stored procedures | Procedures building dynamic SQL from JSON input | Parameterize inside the procedure; never concatenate dynamic SQL strings |
+| Reporting systems | Saved JSON filters/metrics | Revalidate and compile through a controlled DSL |
 
-**Một prepared statement ở tầng API không thể sửa lỗi dynamic SQL được tạo không an toàn bên trong stored procedure.** Tương tự, dùng ORM không có nghĩa tất cả đường **raw query** đã an toàn.
+**A prepared statement at the API layer cannot fix unsafe dynamic SQL constructed inside a stored procedure.** Likewise, using an ORM does not mean all **raw query** paths are safe.
 
 ~~~typescript
-// Sai: ORM raw query vẫn nhận SQL text tự ghép.
+// Wrong: ORM raw query still accepts manually concatenated SQL text.
 db.raw(
   "SELECT * FROM orders WHERE external_id = '" +
   body.orderId + "'"
 );
 
-// Đúng: SQL cố định và giá trị bind.
+// Right: fixed SQL and bound value.
 db.raw(
   "SELECT * FROM orders WHERE external_id = ?",
   [validatedOrderId]
 );
 ~~~
 
-Tên bảng/cột không thể được parameterize như giá trị theo cách thông thường. Nếu cần identifier động, phải dùng **allowlist** và API identifier quoting của thư viện, đồng thời đánh giá quyền trên các trường được phép chọn.
+Table/column names cannot be parameterized like values in standard ways. When dynamic identifiers are needed, use **allowlists** and the library's identifier-quoting API, while assessing authorization on selectable fields.
 
-## 11. Phân biệt SQL injection qua JSON với NoSQL injection
+## 11. Distinguishing SQL Injection via JSON from NoSQL Injection
 
-JSON cũng là định dạng request phổ biến cho MongoDB và các hệ NoSQL. Một payload như:
+JSON is also a common request format for MongoDB and NoSQL engines. A payload such as:
 
 ~~~json
 {
@@ -529,17 +529,17 @@ JSON cũng là định dạng request phổ biến cho MongoDB và các hệ NoS
 }
 ~~~
 
-có thể nguy hiểm nếu backend lấy nguyên **email** object làm điều kiện MongoDB, vì **$ne** là operator của NoSQL query language. Đây là **NoSQL injection**, không phải tự động là SQL injection.
+can be dangerous if the backend passes the raw **email** object as a MongoDB condition, because **$ne** is a NoSQL query language operator. That is **NoSQL injection**, not automatically SQL injection.
 
-Trong SQL, một object JSON gây rủi ro khi code **chuyển object thành SQL string/expression sai cách**, hoặc đưa các key/operator của nó thành cấu trúc truy vấn. Dù database nào, cách phòng vệ có điểm chung: schema có kiểu rõ, allowlist cấu trúc và API an toàn tại sink.
+In SQL, a JSON object poses a risk when code **converts the object into a SQL string/expression improperly**, or turns its keys/operators into query structure. Regardless of database, defenses share common themes: strictly typed schemas, structural allowlists, and safe sink APIs.
 
-Không gọi mọi JSON object lạ là SQL injection; cần chỉ ra **ngôn ngữ nào đã bị dữ liệu không tin cậy điều khiển**.
+Do not label every unusual JSON object as SQL injection; specify **which language untrusted data ended up controlling**.
 
-## 12. Sai khác parser, ép kiểu và dữ liệu JSON lồng nhau
+## 12. Parser Differentials, Type Coercion, and Nested JSON Data
 
-### 12.1. Duplicate JSON keys
+### 12.1. Duplicate JSON Keys
 
-Một request có thể có key trùng:
+A request can carry duplicate keys:
 
 ~~~json
 {
@@ -548,13 +548,13 @@ Một request có thể có key trùng:
 }
 ~~~
 
-Nhiều parser giữ giá trị xuất hiện sau; các tầng khác như gateway, WAF, framework hoặc dịch vụ downstream có thể xử lý khác nhau. Nếu lớp validation xem một giá trị mà lớp thực thi xem giá trị khác, quyền và truy vấn có thể lệch nhau.
+Many parsers retain the last value; other tiers such as gateways, WAFs, frameworks, or downstream services may behave differently. If validation inspects one value while execution sees another, permissions and queries can diverge.
 
-Nếu hợp đồng cấm key trùng, cần parser hoặc bước phát hiện đủ khả năng từ chối trên dữ liệu gốc. **JSON.parse** của JavaScript thông thường không báo lỗi key trùng.
+If the contract forbids duplicate keys, use a parser or detector capable of rejecting them on raw input. Standard JavaScript **JSON.parse** does not throw on duplicate keys.
 
-Một trường **role** do client gửi cũng không tự chứng minh quyền dù JSON có cú pháp hoàn toàn đúng. Role/tenant phải lấy từ identity và dữ liệu server.
+A client-sent **role** field also never proves authorization even when JSON syntax is valid. Roles/tenants must come from verified identity and server data.
 
-### 12.2. Ép kiểu lỏng
+### 12.2. Loose Type Coercion
 
 ~~~javascript
 Number("")        // 0
@@ -562,33 +562,33 @@ Number("0x10")    // 16
 parseInt("12abc")  // 12
 ~~~
 
-Nếu API yêu cầu JSON number, không âm thầm nhận string rồi ép kiểu bằng các hàm rộng. Sai khác kiểu và phạm vi có thể làm **LIMIT**, **OFFSET**, giá tiền hoặc ID trở thành giá trị không mong muốn.
+If the API expects a JSON number, never silently accept strings and coerce via permissive functions. Type and range mismatches can turn **LIMIT**, **OFFSET**, monetary amounts, or IDs into unexpected values.
 
-Cần kiểm tra finite number, integer/safe integer, min/max, decimal precision hoặc BigInt khi nghiệp vụ yêu cầu. JSON không biểu diễn trực tiếp NaN/Infinity theo chuẩn, nhưng những giá trị này có thể xuất hiện từ nguồn khác hoặc kết quả tính toán.
+Validate finite numbers, integers/safe integers, min/max bounds, decimal precision, or BigInt when business rules demand them. Standard JSON does not directly represent NaN/Infinity, yet such values can arise from other sources or intermediate calculations.
 
-### 12.3. Unicode và nhiều lớp giải mã
+### 12.3. Unicode and Multi-Layer Decoding
 
-Một chuỗi có thể được biểu diễn bằng Unicode escape trong JSON; sau parse, ứng dụng nhận ký tự thật. Đừng để lớp validation kiểm tra bản thô trong khi lớp SQL dùng chuỗi đã decode theo cách khác.
+A string can be encoded with JSON Unicode escapes; after parsing, the application receives the actual characters. Never let validation inspect the raw text while SQL consumes a differently decoded string.
 
-Nếu nhận JSON bên trong một JSON string (double-encoded JSON), cần một contract rõ cho phép parse lần nữa. Không tự động parse hay decode nhiều lần để “làm sạch” input, vì mỗi phép chuyển đổi có thể làm thay đổi ý nghĩa.
+If receiving JSON inside a JSON string (double-encoded JSON), establish an explicit contract allowing a second parse. Never automatically parse or decode multiple times to "clean" input, because every transformation can change meaning.
 
-### 12.4. Độ sâu và tổng số phần tử
+### 12.4. Depth and Total Element Count
 
-Một request có thể chứa hàng nghìn điều kiện, mảng lồng nhau hoặc chuỗi rất dài. Giới hạn body ở ingress chưa đủ nếu dữ liệu nhỏ vẫn dẫn đến truy vấn cực nặng. Cần giới hạn số filter, depth, tổng node, thời gian xử lý, số row, timeout và rate limit.
+A request can contain thousands of conditions, nested arrays, or very long strings. Body size limits at ingress are insufficient if small payloads still trigger hugely expensive queries. Limit filter counts, depth, total nodes, processing time, row counts, timeouts, and rate limits.
 
-Range limit giảm rủi ro tài nguyên; nó **không thay thế parameter binding**. Một chuỗi ngắn vẫn có thể chứa ký tự SQL có ý nghĩa.
+Range limits mitigate resource risks; they **do not replace parameter binding**. Even a short string can carry meaningful SQL characters.
 
-## 13. Second-order SQL injection qua JSON đã lưu
+## 13. Second-Order SQL Injection via Stored JSON
 
-Tình huống:
+Scenario:
 
-1. Một user lưu cấu hình báo cáo JSON trong database, dùng prepared statement.
-2. Một worker định kỳ đọc trường **sortExpression** hoặc **whereSql** từ bản ghi ấy.
-3. Worker ghép trường đó vào câu SQL để tạo báo cáo.
+1. A user saves a JSON report configuration in the database using a prepared statement.
+2. A scheduled worker reads **sortExpression** or **whereSql** from that record.
+3. The worker concatenates that field into a SQL statement to generate the report.
 
-Lần ghi an toàn **không bảo vệ** lần dựng SQL tiếp theo. Đây là **second-order injection**: dữ liệu không tin cậy được lưu dưới dạng giá trị rồi về sau mới bị diễn giải như mã truy vấn.
+A safe initial write **does not protect** subsequent SQL construction. This is **second-order injection**: untrusted data is stored as a value and later interpreted as query code.
 
-Nên lưu các lựa chọn nghiệp vụ:
+Store business selections instead:
 
 ~~~json
 {
@@ -600,60 +600,60 @@ Nên lưu các lựa chọn nghiệp vụ:
 }
 ~~~
 
-Worker phải:
+The worker must:
 
-1. Kiểm tra schema/version của saved JSON theo hợp đồng hiện hành.
-2. Map **reportType/sort** sang query template do code sở hữu.
-3. Bind các giá trị trong filter.
-4. Kiểm tra lại quyền của chủ báo cáo hoặc principal thực thi.
-5. Giới hạn số hàng, timeout, quyền database và side effect.
+1. Validate schema/version of the saved JSON against the current contract.
+2. Map **reportType/sort** to code-owned query templates.
+3. Bind filter values.
+4. Re-verify permissions of the report owner or executing principal.
+5. Limit row counts, timeouts, database privileges, and side effects.
 
-Một bản ghi ở database, queue hay hệ thống nội bộ **không tự biến thành trusted SQL structure**.
+A record in a database, queue, or internal system **never turns itself into trusted SQL structure**.
 
-## 14. Phòng vệ nhiều tầng cho API JSON
+## 14. Layered Defense for JSON APIs
 
-| Tầng | Trách nhiệm | Biện pháp |
+| Layer | Responsibility | Controls |
 | --- | --- | --- |
-| Ingress | Bảo vệ tài nguyên/giao thức | Body limit, Content-Type, rate limit, timeout |
-| Parser | Giải mã nhất quán | Parser chuẩn, chính sách key trùng, giới hạn depth |
-| Schema | Giữ hợp đồng dữ liệu | Strict field, type, enum, range, max array length |
-| Authorization | Hạn chế tài nguyên và hành động | Identity, tenant, owner, role/scope |
-| Structural allowlist | Không cho client quyết định grammar | Mapping field/operator/sort/JSON key/path |
-| SQL sink | Tách dữ liệu khỏi cú pháp | Prepared statement, driver binding, builder an toàn |
-| Database | Giữ bất biến/giảm tác động | Role quyền tối thiểu, constraint, RLS nếu phù hợp |
-| Vận hành | Phát hiện và giới hạn sự cố | Query timeout, metrics, structured log |
-| Downstream | Ngăn second-order injection | Revalidate saved JSON tại consumer |
+| Ingress | Protect resources/protocol | Body limits, Content-Type, rate limits, timeouts |
+| Parser | Consistent decoding | Standard parser, duplicate key policy, depth limits |
+| Schema | Maintain data contract | Strict fields, types, enums, ranges, max array lengths |
+| Authorization | Restrict resources and actions | Identity, tenant, owner, role/scope |
+| Structural allowlist | Keep clients from dictating grammar | Field/operator/sort/JSON key/path mappings |
+| SQL sink | Separate data from syntax | Prepared statements, driver binding, safe builders |
+| Database | Preserve invariants/limit blast radius | Least-privilege roles, constraints, RLS if appropriate |
+| Operations | Detect and contain incidents | Query timeouts, metrics, structured logging |
+| Downstream | Prevent second-order injection | Revalidate saved JSON at consumers |
 
-Log nên ghi request ID, identity đã xác thực, mã lỗi schema, thông tin thời gian truy vấn và trạng thái xử lý; không ghi nguyên JSON chứa token hoặc PII nếu không có chính sách phù hợp. Trả lỗi có cấu trúc như **400/422** cho input không hợp lệ; kiểm tra quyền riêng và tránh lộ SQL text, thông tin kết nối, stack trace.
+Logs should record request IDs, verified identities, schema error codes, query timing, and processing statuses; avoid logging raw JSON with tokens or PII without explicit policy. Return structured errors such as **400/422** for invalid inputs; verify permissions separately and avoid exposing SQL text, connection info, or stack traces.
 
-Một truy vấn không bị SQL injection vẫn có thể làm lộ dữ liệu khi thiếu tenant filter, nhóm AND/OR sai hoặc dùng tài khoản DB có quyền quá rộng. Các lớp trên phải được thực thi đồng thời.
+A query free of SQL injection can still disclose data when missing tenant filters, misgrouping AND/OR logic, or running under an overly privileged DB account. All layers above must operate together.
 
-## 15. Kiểm thử SQL injection qua JSON
+## 15. Testing SQL Injection via JSON
 
-### 15.1. Ma trận test đầu vào và cấu trúc
+### 15.1. Input and Structure Test Matrix
 
-| Nhóm | Dữ liệu/thao tác kiểm thử | Kết quả mong đợi |
+| Category | Test Input/Action | Expected Outcome |
 | --- | --- | --- |
-| String có dấu nháy | **email = "O'Reilly@example.invalid"** | Tìm như dữ liệu, không làm đổi SQL syntax |
-| Sai kiểu | **email** là object/array | Schema từ chối |
-| Số dạng chuỗi | **pageSize = "20"** | Từ chối nếu hợp đồng yêu cầu number |
-| Số vượt range | **pageSize = -1** hoặc quá lớn | Từ chối trước query |
-| Field lạ | **rawSql**, **whereSql**, **table** | Schema từ chối |
-| Sort ngoài enum | **sort = "internal_secret"** | Không sinh ORDER BY từ client |
-| Operator lạ | **op = "raw"** | Từ chối |
-| JSONB value | **customerTier = "premium"** | Bind JSONB, chỉ lọc key được phép |
-| JSON key nhạy cảm | **jsonKey = "internalToken"** | Bị chặn bởi allowlist và quyền |
-| JSONPath tự do | Expression chưa công bố | Không biến thành query được phép |
-| OR nhiều nhánh | Status paid/pending | Tenant restriction áp dụng cho mọi nhánh |
-| Khác tenant | User tenant A truy vấn ID tenant B | Không trả dữ liệu tenant B |
-| Key trùng | JSON chứa cùng key hai lần | Xử lý đúng chính sách parser |
-| Filter lồng sâu | Nhiều cấp hoặc nhiều phần tử | Chặn theo hạn mức tài nguyên |
-| Saved report | JSON có fragment lưu trước | Revalidate và không thực thi raw fragment |
-| Driver/database lỗi | JSON hợp lệ nhưng query hỏng ở một nhánh | Lỗi được xử lý, không lộ thông tin nội bộ |
+| String with apostrophe | **email = "O'Reilly@example.invalid"** | Searched as data, does not alter SQL syntax |
+| Wrong type | **email** as object/array | Rejected by schema |
+| Numeric string | **pageSize = "20"** | Rejected if contract requires number |
+| Out-of-range number | **pageSize = -1** or huge value | Rejected before querying |
+| Unknown field | **rawSql**, **whereSql**, **table** | Rejected by schema |
+| Sort outside enum | **sort = "internal_secret"** | Never builds ORDER BY from client |
+| Unknown operator | **op = "raw"** | Rejected |
+| JSONB value | **customerTier = "premium"** | Bound JSONB, filters only allowed keys |
+| Sensitive JSON key | **jsonKey = "internalToken"** | Blocked by allowlist and permissions |
+| Arbitrary JSONPath | Unpublished expression | Never becomes an allowed query |
+| Multi-branch OR | Status paid/pending | Tenant restriction applies to every branch |
+| Cross-tenant | Tenant A user queries Tenant B ID | Returns no Tenant B data |
+| Duplicate keys | JSON containing same key twice | Handled per parser policy |
+| Deeply nested filters | Many levels or many elements | Blocked by resource quotas |
+| Saved report | JSON with previously saved fragment | Revalidated and never executes raw fragment |
+| Driver/database error | Valid JSON yet query fails on one branch | Error handled without exposing internal info |
 
-### 15.2. Kiểm tra SQL text và bindings
+### 15.2. Inspecting SQL Text and Bindings
 
-Với query builder cho phép compile truy vấn:
+With query builders that expose compiled statements:
 
 ~~~typescript
 const unusualEmail = "O'Reilly@example.invalid";
@@ -668,63 +668,63 @@ const compiled = query.toSQL();
 expect(compiled.bindings).toContain(unusualEmail);
 ~~~
 
-Test này xác minh rằng email được đưa vào binding. Tuy nhiên, cần kiểm thử thêm **SQL structure, điều kiện tenant, grouping AND/OR và kết quả thực tế**. Việc không nhìn thấy input trong SQL text chưa chứng minh ứng dụng có quyền đúng hoặc query rẻ.
+This test verifies that the email enters bindings. Still, also test **SQL structure, tenant conditions, AND/OR grouping, and actual outcomes**. Not seeing input in SQL text alone does not prove authorization is right or the query is cheap.
 
-### 15.3. Kiểm thử tác động thực
+### 15.3. Testing Real Impact
 
-Khi request bị từ chối, xác minh không có side effect: không đọc dữ liệu tenant khác, không ghi/xóa trái phép, không chạy truy vấn quá lớn và không làm hỏng log. Khi request hợp lệ, xác minh chuỗi Unicode, dấu nháy và ký tự đặc biệt được lưu/tìm đúng như dữ liệu.
+When requests are rejected, verify no side effects occur: no reading other tenants' data, no unauthorized writes/deletes, no runaway queries, and no log corruption. When requests are valid, verify Unicode strings, quotes, and special characters are stored/searched accurately as data.
 
-Có thể kết hợp property-based/fuzz testing để sinh JSON với các loại string, number, null, object, array, key trùng và cấu trúc lồng nhau. Thuộc tính cần chứng minh: **mọi request được chấp nhận chỉ tạo cấu trúc truy vấn trong tập đã định nghĩa, với các giá trị được bind và điều kiện quyền không biến mất**.
+You can combine property-based/fuzz testing to generate JSON with strings, numbers, nulls, objects, arrays, duplicate keys, and nested structures. Property to prove: **every accepted request produces only query structures in the defined set, with bound values and intact authorization conditions**.
 
-## 16. Checklist review
+## 16. Review Checklist
 
-- [ ] Có giới hạn kích thước body, thời gian xử lý, số phần tử và độ sâu JSON.
-- [ ] JSON được parse thống nhất; có chính sách cho key trùng và field lạ.
-- [ ] Schema kiểm tra đúng loại string/number/object/array, enum và range.
-- [ ] Không nối input JSON hay output của JSON.stringify vào SQL text.
-- [ ] Mọi giá trị động đi qua prepared statement/parameter binding.
-- [ ] Identifier, operator, sort, join, group/aggregate chỉ lấy từ allowlist.
-- [ ] JSONB key/path và JSONPath được giới hạn theo use case và authorization.
-- [ ] Không truyền nguyên object filter tùy ý vào raw SQL hoặc dynamic query.
-- [ ] Điều kiện tenant/owner và quyền trên từng field áp dụng trên mọi nhánh.
-- [ ] Phân trang, query timeout, quyền database và giám sát tài nguyên được cấu hình.
-- [ ] Stored JSON, webhook và queue consumer được kiểm tra lại tại sink.
-- [ ] Có test cho chuỗi đặc biệt hợp lệ, sai kiểu, sort ngoài enum, cross-tenant và second-order injection.
+- [ ] Limits enforced on body size, processing time, element counts, and JSON depth.
+- [ ] JSON parsed consistently; explicit policy for duplicate keys and unknown fields.
+- [ ] Schema validates exact string/number/object/array types, enums, and ranges.
+- [ ] Neither JSON input nor `JSON.stringify` output is concatenated into SQL text.
+- [ ] All dynamic values pass through prepared statements/parameter binding.
+- [ ] Identifiers, operators, sorts, joins, and groups/aggregates come strictly from allowlists.
+- [ ] JSONB keys/paths and JSONPath expressions are restricted by use case and authorization.
+- [ ] Arbitrary filter objects are never passed directly into raw SQL or dynamic queries.
+- [ ] Tenant/owner conditions and field-level permissions apply across every branch.
+- [ ] Pagination, query timeouts, database privileges, and resource monitoring are configured.
+- [ ] Stored JSON, webhooks, and queue consumers revalidate at the sink.
+- [ ] Tests cover valid special strings, wrong types, out-of-enum sorts, cross-tenant access, and second-order injection.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**Câu 1.** Request JSON parse thành công và có **Content-Type: application/json**. Điều đó có ngăn SQL injection không?
+**Question 1.** A JSON request parses cleanly and carries **Content-Type: application/json**. Does that prevent SQL injection?
 
-**Trả lời:** Không. JSON parser chỉ xác nhận cú pháp JSON. SQL injection xảy ra khi ứng dụng đưa dữ liệu đã parse thành SQL text thay vì bind giá trị.
+**Answer:** No. The JSON parser only validates JSON syntax. SQL injection happens when the application places parsed data into SQL text instead of binding values.
 
-**Câu 2.** API nhận tên khách hàng **O'Reilly**. Có nên cấm dấu nháy để chống injection?
+**Question 2.** An API receives customer name **O'Reilly**. Should apostrophes be banned to prevent injection?
 
-**Trả lời:** Không cần. Tên có dấu nháy có thể hợp lệ. Cần kiểm tra kiểu/độ dài và dùng prepared statement để giữ nguyên ý nghĩa dữ liệu.
+**Answer:** No. Names with apostrophes can be valid. Validate type/length and use prepared statements to preserve data semantics.
 
-**Câu 3.** API truyền chuỗi **"created_at DESC"** vào parameter **ORDER BY $1**. Vì sao không thể dùng nó như một cột và hướng sắp xếp?
+**Question 3.** An API passes **"created_at DESC"** into parameter **ORDER BY $1**. Why cannot it act as a column and sort direction?
 
-**Trả lời:** Parameter thông thường là giá trị, không phải SQL identifier/keyword. Phải map enum sort sang SQL fragment cố định do code sở hữu.
+**Answer:** Standard parameters are values, not SQL identifiers/keywords. Map a sort enum to code-owned fixed SQL fragments.
 
-**Câu 4.** Hàm **JSON.stringify** đã chuyển metadata thành JSON text. Có thể nối JSON text đó vào SQL string không?
+**Question 4.** **JSON.stringify** serialized metadata into JSON text. Can that JSON text be concatenated into a SQL string?
 
-**Trả lời:** Không. JSON serialization không bảo vệ SQL grammar. Cần bind JSON text thành một giá trị, ví dụ **$1::jsonb** ở PostgreSQL.
+**Answer:** No. JSON serialization does not protect SQL grammar. Bind JSON text as a value, such as **$1::jsonb** in PostgreSQL.
 
-**Câu 5.** JSONPath được bind bằng SQL parameter. Vì sao vẫn phải kiểm tra quyền và grammar của JSONPath?
+**Question 5.** JSONPath is bound via a SQL parameter. Why must JSONPath permissions and grammar still be checked?
 
-**Trả lời:** Binding có thể ngăn phá cú pháp SQL, nhưng biểu thức JSONPath vẫn là một ngôn ngữ có selector và operator riêng. Nó có thể lọc thuộc tính nhạy cảm hoặc tạo công việc vượt phạm vi nghiệp vụ.
+**Answer:** Binding can stop SQL syntax breakage, yet JSONPath expressions remain a language with its own selectors and operators. It could filter sensitive attributes or trigger work beyond business scope.
 
-**Câu 6.** Prepared statement đã dùng đúng nhưng **OR** làm điều kiện tenant chỉ áp dụng cho một nhánh. Ứng dụng an toàn chưa?
+**Question 6.** Prepared statements are used properly, yet **OR** causes the tenant condition to apply to only one branch. Is the application safe?
 
-**Trả lời:** Chưa. Đó là lỗi logic/phân quyền. Cần đặt ngoặc và test để tenant restriction áp dụng cho toàn bộ cây filter.
+**Answer:** No. That is a logic/authorization flaw. Parenthesize and test so tenant restrictions govern the entire filter tree.
 
-**Câu 7.** Saved report trong database chứa **whereSql**. Vì báo cáo được lưu bằng prepared statement, worker có thể ghép field này vào SQL không?
+**Question 7.** A saved report in the database holds **whereSql**. Since the report was saved via a prepared statement, can a worker concatenate that field into SQL?
 
-**Trả lời:** Không. Đây có thể là second-order SQL injection. Worker phải revalidate saved JSON và dựng query từ các lựa chọn được phép, đồng thời bind giá trị.
+**Answer:** No. That can cause second-order SQL injection. The worker must revalidate saved JSON and build queries from permitted options while binding values.
 
-**Câu 8.** Vì sao **{"email":{"$ne":null}}** không nên được gọi tự động là SQL injection?
+**Question 8.** Why should **{"email":{"$ne":null}}** not automatically be called SQL injection?
 
-**Trả lời:** **$ne** là toán tử phổ biến trong ngôn ngữ truy vấn NoSQL. Rủi ro cụ thể phụ thuộc sink: nếu object được chuyển trực tiếp tới MongoDB filter thì đó có thể là NoSQL injection; nếu SQL text được dựng sai từ JSON thì mới là SQL injection. Phải chỉ rõ ngôn ngữ nào bị điều khiển.
+**Answer:** **$ne** is a common operator in NoSQL query languages. Exact risk depends on the sink: passing the object straight to a MongoDB filter may be NoSQL injection; misbuilding SQL text from JSON would be SQL injection. Specify clearly which language is controlled.
 
-## Kết luận
+## Conclusion
 
-**SQL injection qua JSON là lỗi chuyển dữ liệu không tin cậy từ một định dạng trao đổi sang cú pháp SQL.** JSON parser và schema giúp xác định dữ liệu đúng hợp đồng; prepared statement tách giá trị khỏi SQL text; allowlist cấu trúc kiểm soát identifier, toán tử, sort và biểu thức; authorization bảo đảm truy cập đúng tenant và tài nguyên. Khi API sử dụng JSONB, JSONPath, filter động hoặc JSON đã lưu, cần kiểm tra thêm ngôn ngữ biểu thức, nguồn gốc dữ liệu và giới hạn tài nguyên tại mỗi điểm sử dụng.
+**SQL injection via JSON is the flaw of turning untrusted data from an interchange format into SQL syntax.** JSON parsers and schemas enforce data contracts; prepared statements separate values from SQL text; structural allowlists govern identifiers, operators, sorts, and expressions; authorization ensures proper tenant and resource access. When APIs use JSONB, JSONPath, dynamic filters, or stored JSON, inspect expression languages, data provenance, and resource bounds at every point of use.

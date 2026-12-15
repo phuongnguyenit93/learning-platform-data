@@ -1,25 +1,25 @@
-# New dependency review: đánh giá bảo mật trước khi thêm dependency
+# New dependency review: assessing security before adding a dependency
 
-**New dependency review** là quy trình đánh giá một package, library, SDK, plugin, module, container base image hoặc công cụ build trước khi đưa nó vào source, pipeline hoặc môi trường chạy. Review xác định dependency có thật sự cần thiết, đến từ nguồn đáng tin cậy, có thể được cập nhật và kiểm soát, có quyền phù hợp, đáp ứng yêu cầu license và không mở thêm attack path ngoài mức chấp nhận được.
+**New dependency review** is the process of evaluating a package, library, SDK, plugin, module, container base image, or build tool before introducing it into source code, pipelines, or runtime environments. The review determines whether the dependency is genuinely necessary, comes from a trusted source, can be updated and controlled, holds appropriate permissions, meets licensing requirements, and does not open additional attack paths beyond acceptable levels.
 
-Một dependency mới có thể giải quyết vấn đề nhanh, nhưng cũng đưa thêm mã bên ngoài vào trust boundary của tổ chức. Package có thể chạy trong process của ứng dụng, đọc dữ liệu mà ứng dụng đọc được, mở network connection, thực thi install script, tải binary khác hoặc tác động đến artifact phát hành. Một SDK tích hợp thanh toán có thể nhận dữ liệu giao dịch; một plugin build có thể đọc source và token CI; một thư viện parser có thể xử lý file không tin cậy. Rủi ro phụ thuộc vào vị trí chạy, dữ liệu được xử lý, quyền được cấp và độ tin cậy của maintainer/release process.
+A new dependency can solve a problem quickly, but it also introduces external code into the organization's trust boundary. A package may run inside the application's process, read data the application can read, open network connections, execute install scripts, download additional binaries, or impact release artifacts. A payment-integration SDK may receive transaction data; a build plugin may read source code and CI tokens; a parser library may process untrusted files. Risk depends on execution location, processed data, granted permissions, and the trustworthiness of maintainers and release processes.
 
-New dependency review là một phần của change lifecycle và software supply chain security. Review tốt không chỉ hỏi package có CVE hay không; nó đánh giá nhu cầu, nguồn gốc, dependency tree, maintainer, release integrity, quyền, data flow, license, khả năng thay thế và kế hoạch vòng đời. Mục tiêu là đưa ra quyết định có căn cứ: approve, approve có điều kiện, yêu cầu thay thế, giới hạn phạm vi hoặc từ chối.
+New dependency review is part of the change lifecycle and software supply chain security. A good review does not merely ask whether a package has CVEs; it evaluates need, origin, dependency tree, maintainers, release integrity, permissions, data flows, licensing, replaceability, and lifecycle plans. The goal is to reach an evidence-based decision: approve, approve with conditions, request replacement, limit scope, or reject.
 
-## Dependency mới đi vào hệ thống qua đâu?
+## Where do new dependencies enter the system?
 
-Dependency có thể được thêm vào nhiều nơi:
+Dependencies can be added in many places:
 
-- Runtime application manifest.
-- Build plugin, compiler, code generator hoặc package manager extension.
-- Test framework và development tool.
-- Container base image hoặc image layer.
-- Helm chart, operator, sidecar hoặc agent.
-- SDK, API client và integration connector.
-- Browser/mobile bundle hoặc frontend package.
-- Script tải binary hoặc module trong CI.
-- Vendored source hoặc binary được copy vào repository.
-- Model, plugin hoặc package được nạp động khi runtime.
+- Runtime application manifests.
+- Build plugins, compilers, code generators, or package manager extensions.
+- Test frameworks and development tools.
+- Container base images or image layers.
+- Helm charts, operators, sidecars, or agents.
+- SDKs, API clients, and integration connectors.
+- Browser/mobile bundles or frontend packages.
+- Scripts that download binaries or modules in CI.
+- Vendored source or binaries copied into a repository.
+- Models, plugins, or packages dynamically loaded at runtime.
 
 ~~~mermaid
 flowchart TD
@@ -39,445 +39,445 @@ flowchart TD
     RELEASE --> REVIEW[Lifecycle review]
 ~~~
 
-Sơ đồ mô tả quy trình tổng quát. Với dependency rủi ro thấp, một số bước có thể được tự động hóa. Với package có quyền cao, xử lý dữ liệu nhạy cảm hoặc chạy trong CI, cần review sâu và approval phù hợp.
+The diagram illustrates the general workflow. For low-risk dependencies, some steps can be automated. For packages with high privileges, handling sensitive data, or running in CI, deep review and appropriate approval are required.
 
-## Vì sao cần review trước khi thêm?
+## Why review before adding?
 
-### Mở rộng mã được tin cậy
+### Expanding trusted code
 
-Dependency chạy trong process của ứng dụng thường thừa hưởng quyền của process. Nếu ứng dụng có thể đọc file, truy cập database hoặc gọi cloud API, package có thể có khả năng tương tự tùy sandbox và kiến trúc.
+Dependencies running inside an application's process typically inherit the process's permissions. If the application can read files, access databases, or call cloud APIs, the package may have similar capabilities depending on sandboxing and architecture.
 
-### Mở rộng dependency tree
+### Expanding the dependency tree
 
-Một package nhỏ có thể kéo thêm hàng chục transitive dependency. Mỗi package có maintainer, version, release process, license và khả năng có lỗ hổng riêng. Review chỉ package trực tiếp mà bỏ qua dependency tree sẽ không phản ánh đầy đủ rủi ro.
+A small package can pull in dozens of transitive dependencies. Each package has its own maintainers, versions, release processes, licenses, and potential vulnerabilities. Reviewing only the direct package while ignoring the dependency tree does not accurately reflect risk.
 
-### Thêm hành vi build hoặc install
+### Adding build or install behavior
 
-Package manager, build plugin và installer có thể chạy script trong quá trình resolve, install, compile hoặc package. Nếu chạy trong CI có token hoặc quyền publish, mã độc có thể ảnh hưởng repository và artifact.
+Package managers, build plugins, and installers can run scripts during resolution, installation, compilation, or packaging. If executed in CI with tokens or publish permissions, malicious code can compromise repositories and artifacts.
 
-### Tạo data flow hoặc trust boundary mới
+### Creating new data flows or trust boundaries
 
-SDK có thể gửi telemetry, crash report hoặc dữ liệu nghiệp vụ đến vendor. Parser có thể đọc file không tin cậy. Agent có thể chạy với quyền root. Một package có thể tạo network call hoặc lưu cache mà kiến trúc ban đầu chưa tính đến.
+An SDK may send telemetry, crash reports, or business data to a vendor. A parser may read untrusted files. An agent may run as root. A package may make network calls or store caches not accounted for in the initial architecture.
 
-### Tạo nghĩa vụ license và vận hành
+### Creating licensing and operational obligations
 
-Dependency có thể áp dụng license yêu cầu attribution, notice hoặc điều kiện phân phối. Package ít được bảo trì hoặc chỉ hỗ trợ một số platform có thể tạo chi phí nâng cấp và rủi ro vận hành.
+Dependencies may carry licenses requiring attribution, notices, or distribution terms. Poorly maintained packages or those supporting only certain platforms can create upgrade costs and operational risks.
 
-## Bắt đầu từ nhu cầu và phạm vi
+## Starting from need and scope
 
-Không nên chọn package trước rồi mới tìm lý do sử dụng. Request cần mô tả vấn đề, yêu cầu và phạm vi:
+Do not pick a package first and look for a justification afterward. The request must describe the problem, requirements, and scope:
 
-- Vấn đề kỹ thuật hoặc nghiệp vụ cần giải quyết.
-- Feature, service, repository và environment sử dụng.
-- Dữ liệu package sẽ đọc, ghi hoặc truyền ra ngoài.
-- Hành động và quyền cần có.
-- Runtime, build, test hay tool-only.
-- Số lượng workload hoặc tenant bị ảnh hưởng.
-- Yêu cầu performance, availability và compatibility.
-- Thời gian dự kiến sử dụng và owner.
-- Điều kiện ngừng sử dụng hoặc thay thế.
+- Technical or business problem to solve.
+- Features, services, repositories, and environments using it.
+- Data the package will read, write, or transmit externally.
+- Actions and permissions required.
+- Runtime, build, test, or tool-only usage.
+- Number of workloads or tenants affected.
+- Performance, availability, and compatibility requirements.
+- Expected usage duration and owner.
+- Conditions for retirement or replacement.
 
-### Kiểm tra có thật sự cần dependency không
+### Checking whether a dependency is truly needed
 
-So sánh các lựa chọn:
+Compare alternatives:
 
-- Chức năng sẵn có trong platform hoặc standard library.
-- Mã nội bộ đã được duy trì và review.
-- Dịch vụ nền tảng được quản lý.
-- Dependency đã được tổ chức phê duyệt.
-- Một package khác có phạm vi và quyền nhỏ hơn.
-- Thay đổi kiến trúc để không cần package.
+- Built-in functionality in the platform or standard library.
+- Internally maintained and reviewed code.
+- Managed platform services.
+- Dependencies already approved by the organization.
+- Another package with smaller scope and fewer permissions.
+- Architectural adjustments that eliminate the need for the package.
 
-Không tự viết lại thư viện mật mã, parser phức tạp hoặc protocol implementation chỉ để tránh dependency. Một package được duy trì tốt có thể an toàn hơn mã tự phát triển. Quyết định cần so sánh khả năng bảo trì, security expertise và attack surface tổng thể.
+Do not reimplement cryptographic libraries, complex parsers, or protocol implementations from scratch just to avoid a dependency. A well-maintained package can be safer than custom-built code. Decisions must weigh maintainability, security expertise, and total attack surface.
 
-## Phân loại dependency và vị trí thực thi
+## Classifying dependencies and execution locations
 
-| Loại | Ví dụ | Trọng tâm review |
+| Type | Examples | Review focus |
 |---|---|---|
-| Runtime library | Parser, database driver, HTTP client | Dữ liệu, quyền process, network và lỗ hổng |
-| SDK/integration | Payment, analytics, identity SDK | Data sharing, credential, vendor và API scope |
-| Build plugin | Compiler plugin, code generator | CI identity, lifecycle script và artifact integrity |
-| Test/dev tool | Test runner, linter, mock server | Có đi vào production artifact không |
-| Container image | Base image, sidecar, agent | OS packages, user, capabilities và provenance |
-| Frontend package | UI component, browser SDK | Browser permissions, bundle, XSS và telemetry |
-| Native/binary dependency | Driver, shared library | Platform, signing, ABI và update channel |
-| Optional plugin | Extension được nạp động | Discovery, isolation và runtime permission |
-| Model/data package | Model artifact hoặc rule bundle | Nguồn, integrity, data lineage và execution |
+| Runtime library | Parser, database driver, HTTP client | Data, process permissions, network, and vulnerabilities |
+| SDK/integration | Payment, analytics, identity SDK | Data sharing, credentials, vendor, and API scope |
+| Build plugin | Compiler plugin, code generator | CI identity, lifecycle scripts, and artifact integrity |
+| Test/dev tool | Test runner, linter, mock server | Whether it enters production artifacts |
+| Container image | Base image, sidecar, agent | OS packages, user, capabilities, and provenance |
+| Frontend package | UI component, browser SDK | Browser permissions, bundle, XSS, and telemetry |
+| Native/binary dependency | Driver, shared library | Platform, signing, ABI, and update channel |
+| Optional plugin | Dynamically loaded extension | Discovery, isolation, and runtime permissions |
+| Model/data package | Model artifact or rule bundle | Source, integrity, data lineage, and execution |
 
-Vị trí thực thi quyết định mức độ tin cậy. Một package chỉ chạy trong sandbox test có thể có rủi ro khác package được nạp vào API production. Tuy nhiên, test tool vẫn có thể truy cập source, secret test, registry hoặc CI token nên không được bỏ qua supply chain review.
+Execution location determines trust level. A package running only in a test sandbox may carry different risks than one loaded into a production API. However, test tools can still access source code, test secrets, registries, or CI tokens, so supply chain review must not be skipped.
 
-## Đánh giá nguồn package và maintainer
+## Evaluating package source and maintainers
 
-### Nguồn phát hành
+### Release source
 
-Xác minh:
+Verify:
 
-- Registry/repository chính thức và namespace.
-- Organization hoặc maintainer sở hữu package.
-- Repository source có liên kết rõ với package đã phát hành.
-- Release artifact được tạo qua quy trình có thể kiểm tra.
-- Package có checksum, signature hoặc provenance khi phù hợp.
-- Registry mirror và source priority có được quản lý.
-- Package có dấu hiệu typosquatting hoặc dependency confusion không.
+- Official registry/repository and namespace.
+- Organization or maintainer owning the package.
+- Source repository clearly linked to the published package.
+- Release artifacts built through an inspectable process.
+- Package has checksums, signatures, or provenance where appropriate.
+- Registry mirrors and source priority are managed.
+- Package shows no signs of typosquatting or dependency confusion.
 
-Không dựa vào tên package giống tên dự án nổi tiếng. Cần kiểm tra namespace, publisher, repository, release history và nguồn tải thực tế.
+Do not rely on a package name resembling a well-known project. Check the namespace, publisher, repository, release history, and actual download source.
 
-### Maintainer và sức khỏe dự án
+### Maintainers and project health
 
-Đánh giá:
+Assess:
 
-- Có maintainer hoặc organization chịu trách nhiệm không?
-- Lịch sử release có đều và có ghi changelog không?
-- Security advisory được xử lý như thế nào?
-- Có quy trình báo cáo vulnerability không?
-- Issue và pull request có được phản hồi không?
-- Dự án có dấu hiệu bị bỏ rơi, đổi chủ hoặc có maintainer concentration không?
-- Có chính sách hỗ trợ phiên bản và thời hạn bảo trì không?
-- Có lịch sử release bất thường hoặc package bị chiếm quyền không?
+- Is there an accountable maintainer or organization?
+- Is the release history consistent with documented changelogs?
+- How are security advisories handled?
+- Is there a vulnerability reporting process?
+- Are issues and pull requests responded to?
+- Are there signs of abandonment, ownership transfer, or maintainer concentration?
+- Is there a version support policy and maintenance timeline?
+- Is there an unusual release history or sign of package hijacking?
 
-Một package phổ biến không mặc nhiên đáng tin. Một package ít phổ biến cũng không mặc nhiên xấu; cần đánh giá bằng evidence, mức criticality và phương án thay thế.
+A popular package is not inherently trustworthy. An obscure package is not inherently bad; evaluate using evidence, criticality, and replacement options.
 
-## Đánh giá version, integrity và provenance
+## Evaluating version, integrity, and provenance
 
-### Pin version và lockfile
+### Version pinning and lockfiles
 
-Manifest nên khai báo constraint phù hợp, lockfile ghi version đã resolve và integrity metadata. Với môi trường production, build cần dùng dependency graph đã được review và lock.
+Manifests should declare appropriate constraints, and lockfiles should record resolved versions and integrity metadata. For production environments, builds must use a reviewed and locked dependency graph.
 
-Nguyên tắc:
+Principles:
 
-- Pin version hoặc revision theo policy.
-- Commit lockfile khi ecosystem yêu cầu.
-- Không dùng floating reference cho dependency quan trọng nếu không có kiểm soát.
-- Xác minh checksum/signature khi package manager hỗ trợ.
-- Ghi registry/source đã resolve.
-- Kiểm tra platform-specific và optional dependency.
-- Review lockfile diff để nhận diện transitive package mới.
+- Pin versions or revisions per policy.
+- Commit lockfiles where required by the ecosystem.
+- Do not use floating references for critical dependencies without controls.
+- Verify checksums/signatures where supported by the package manager.
+- Record the resolved registry/source.
+- Inspect platform-specific and optional dependencies.
+- Review lockfile diffs to identify new transitive packages.
 
-Pin version không chứng minh package an toàn. Nó giúp tái tạo dependency graph và tránh thay đổi ngoài ý muốn; vẫn cần vulnerability, source và provenance review.
+Pinning versions does not prove a package is safe. It makes the dependency graph reproducible and prevents unintended changes; vulnerability, source, and provenance reviews are still required.
 
-### Provenance và build origin
+### Provenance and build origin
 
-Với dependency quan trọng, xem xét:
+For critical dependencies, examine:
 
-- Source repository và commit.
+- Source repository and commit.
 - Builder/workflow identity.
-- Build parameters và materials.
+- Build parameters and materials.
 - Artifact digest.
-- Signature hoặc attestation.
-- Transparency evidence nếu có.
+- Signatures or attestations.
+- Transparency evidence if available.
 
-Provenance giúp xác minh package được tạo từ đâu và bằng cách nào. Nó không chứng minh source code không có lỗ hổng hoặc maintainer không có ý đồ xấu. Cần kết hợp source review, scanning và runtime control.
+Provenance helps verify where and how a package was built. It does not prove source code is free of vulnerabilities or that maintainers have no malicious intent. Combine it with source review, scanning, and runtime controls.
 
-## Đánh giá toàn bộ dependency graph
+## Evaluating the full dependency graph
 
-Một package mới có thể thêm nhiều package bắc cầu. Cần biết:
+A new package can pull in many transitive packages. Know:
 
-- Số lượng direct/transitive dependency mới.
-- Dependency nào được thêm, nâng cấp hoặc downgrade.
-- Có package trùng tên/namespace không.
-- Có package lấy từ Git URL, tarball hoặc custom registry không.
-- Có native binary hoặc install script không.
-- Có dependency không còn được duy trì không.
-- Có lỗ hổng đã biết hoặc license conflict không.
-- Có package optional được bật ngoài dự kiến không.
+- Number of new direct/transitive dependencies.
+- Which dependencies are added, upgraded, or downgraded.
+- Whether there are packages with conflicting names/namespaces.
+- Whether any package is fetched from a Git URL, tarball, or custom registry.
+- Whether there are native binaries or install scripts.
+- Whether any dependencies are unmaintained.
+- Whether there are known vulnerabilities or license conflicts.
+- Whether optional packages are unexpectedly enabled.
 
-### Dependency graph và blast radius
+### Dependency graph and blast radius
 
-Package được dùng bởi nhiều service có thể ảnh hưởng rộng hơn package chỉ nằm trong một tool riêng. Review cần ghi consumer, owner và artifact bị ảnh hưởng.
+A package used by many services can have broader impact than one in a single standalone tool. The review must record affected consumers, owners, and artifacts.
 
-Nếu dependency mới là transitive, xác định package cha và feature kéo nó vào. Nếu package cha chỉ cần một phần chức năng, xem có thể tắt optional feature hoặc chọn cấu hình khác mà nhà cung cấp hỗ trợ hay không.
+If a new dependency is transitive, identify the parent package and feature pulling it in. If the parent package only needs a subset of functionality, check whether optional features can be disabled or a vendor-supported alternative configuration chosen.
 
-## Đánh giá vulnerability và security posture
+## Evaluating vulnerabilities and security posture
 
-Kiểm tra:
+Check:
 
-- CVE/advisory hiện có và affected version.
-- Exploit maturity và mức độ public exposure của chức năng liên quan.
-- Security history và thời gian xử lý lỗ hổng.
-- Static/dynamic analysis hoặc code review khi cần.
-- Package có parser xử lý input không tin cậy không.
-- Có xử lý authentication, authorization, cryptography hoặc serialization không.
-- Có mở network listener, outbound connection hoặc local service không.
-- Có quyền file system, process execution hoặc native code không.
-- Có thể chạy với least privilege và sandbox không.
+- Existing CVEs/advisories and affected versions.
+- Exploit maturity and public exposure of the related functionality.
+- Security history and vulnerability remediation turnaround.
+- Static/dynamic analysis or code review when needed.
+- Whether the package contains parsers processing untrusted input.
+- Whether it handles authentication, authorization, cryptography, or serialization.
+- Whether it opens network listeners, outbound connections, or local services.
+- Whether it has file system, process execution, or native code privileges.
+- Whether it can run with least privilege and sandboxing.
 
-Không chỉ xem số CVE. Một package không có CVE vẫn có thể chứa hành vi nguy hiểm, supply chain compromise hoặc thiếu cơ chế bảo vệ phù hợp.
+Do not look only at CVE counts. A package with zero CVEs may still contain dangerous behavior, supply chain compromise, or lack proper protective mechanisms.
 
-## Đánh giá quyền và hành vi runtime
+## Evaluating permissions and runtime behavior
 
-Một dependency mới cần quyền tối thiểu để thực hiện chức năng:
+A new dependency needs least privilege to perform its function:
 
-- File/path được đọc và ghi.
-- Network destination, protocol và port.
-- Environment variable hoặc secret được truy cập.
-- Database schema, table và operation.
-- Cloud IAM action/resource.
-- Process execution, native capability hoặc device access.
-- Browser API hoặc permission.
-- Telemetry, crash reporting và analytics.
+- Files/paths read and written.
+- Network destinations, protocols, and ports.
+- Environment variables or secrets accessed.
+- Database schemas, tables, and operations.
+- Cloud IAM actions/resources.
+- Process execution, native capabilities, or device access.
+- Browser APIs or permissions.
+- Telemetry, crash reporting, and analytics.
 
-Nếu package yêu cầu quyền rộng, xem xét tách process, sandbox, sidecar, service identity riêng hoặc broker API có scope hẹp. Không cấp quyền quản trị chỉ vì SDK yêu cầu một token rộng.
+If a package demands broad permissions, consider process isolation, sandboxing, sidecars, separate service identities, or narrowed broker APIs. Do not grant admin rights just because an SDK asks for a broad token.
 
-### Hành vi cần kiểm tra
+### Behaviors to inspect
 
-- Install/postinstall/build script.
-- Auto-update hoặc tải binary runtime.
-- Telemetry mặc định.
+- Install/postinstall/build scripts.
+- Auto-updates or runtime binary downloads.
+- Default telemetry.
 - Remote configuration.
-- DNS/network call ngoài tài liệu.
-- File cache, temporary file và log.
-- Dynamic code loading hoặc plugin.
-- Background worker, thread và scheduled task.
-- Crash dump hoặc diagnostic upload.
+- Undocumented DNS/network calls.
+- File caches, temporary files, and logs.
+- Dynamic code loading or plugins.
+- Background workers, threads, and scheduled tasks.
+- Crash dumps or diagnostic uploads.
 
-Nếu hành vi không cần thiết, tắt theo cấu hình được hỗ trợ và xác minh bằng test/telemetry. Không dựa vào một flag chưa được xác nhận.
+If a behavior is unnecessary, disable it via supported configuration and verify through tests/telemetry. Do not rely on an unverified flag.
 
-## Privacy và data flow review
+## Privacy and data flow review
 
-SDK hoặc library có thể gửi dữ liệu đến vendor, kể cả khi feature chính chỉ xử lý nội bộ. Xác định:
+An SDK or library may send data to a vendor even when the primary feature processes locally. Determine:
 
-- Dữ liệu đầu vào và output.
-- Metadata, identifier và telemetry được gửi.
-- Destination, region và subprocessor.
-- Mục đích xử lý và legal basis.
-- Retention, deletion và data subject request.
-- Encryption, key ownership và access control.
-- Data processing agreement và contractual terms.
-- Có thể tắt telemetry hoặc giảm field không cần thiết không.
+- Inputs and outputs.
+- Metadata, identifiers, and telemetry transmitted.
+- Destinations, regions, and subprocessors.
+- Processing purpose and legal basis.
+- Retention, deletion, and data subject requests.
+- Encryption, key ownership, and access controls.
+- Data processing agreements and contractual terms.
+- Whether telemetry can be disabled or unnecessary fields reduced.
 
-Không gửi production data cho vendor chỉ để thử package nếu chưa có approval và kiểm soát phù hợp. Dùng synthetic data hoặc sandbox.
+Do not send production data to a vendor merely to test a package without approval and appropriate controls. Use synthetic data or a sandbox.
 
-## License và điều kiện sử dụng
+## Licenses and usage terms
 
-Review license của package trực tiếp và transitive dependency. Kiểm tra:
+Review licenses of direct and transitive dependencies. Check:
 
-- License identifier và version.
-- Attribution/notice requirement.
-- Copyleft hoặc source disclosure obligation.
-- Patent clause và trademark condition.
-- Dual licensing hoặc commercial terms.
-- Restriction theo use case hoặc distribution.
-- License compatibility với sản phẩm và các dependency khác.
+- License identifier and version.
+- Attribution/notice requirements.
+- Copyleft or source disclosure obligations.
+- Patent clauses and trademark conditions.
+- Dual licensing or commercial terms.
+- Restrictions by use case or distribution.
+- License compatibility with the product and other dependencies.
 
-Khi scanner không nhận diện được license hoặc package có license tùy biến, chuyển cho owner/pháp chế theo quy trình. Không suy luận license chỉ từ README hoặc website marketing.
+When scanners cannot identify a license or a package has a custom license, escalate to owners/legal per process. Do not infer licensing solely from a README or marketing website.
 
-## Build và supply chain controls
+## Build and supply chain controls
 
-Nếu dependency chạy trong build:
+If the dependency runs during builds:
 
-- Dùng runner ephemeral hoặc môi trường build cô lập.
-- Giới hạn token và quyền publish.
-- Không cấp signing key production cho script không cần thiết.
-- Pin plugin version và build image.
-- Kiểm tra install hook và script.
-- Hạn chế network egress của build job.
-- Tách pull request untrusted khỏi release credential.
-- Tạo provenance và SBOM cho artifact.
-- Bảo vệ cache và artifact store.
+- Use ephemeral runners or isolated build environments.
+- Restrict tokens and publish permissions.
+- Do not expose production signing keys to unnecessary scripts.
+- Pin plugin versions and build images.
+- Inspect install hooks and scripts.
+- Restrict network egress from build jobs.
+- Separate untrusted pull requests from release credentials.
+- Generate provenance and SBOMs for artifacts.
+- Protect caches and artifact stores.
 
-Nếu dependency được đưa vào runtime:
+If the dependency enters runtime:
 
-- Chỉ copy package cần thiết vào production image.
-- Dùng non-root user và filesystem hạn chế.
-- Giới hạn network và capability.
-- Kiểm tra SBOM image cuối.
-- Giữ quy trình patch/upgrade và rollback.
+- Copy only required packages into production images.
+- Use a non-root user and restricted filesystem.
+- Restrict network and capabilities.
+- Inspect the final image SBOM.
+- Maintain patch/upgrade and rollback procedures.
 
-## Quyết định review và điều kiện phê duyệt
+## Review decisions and approval conditions
 
-Một quyết định cần phản ánh nhu cầu, rủi ro và bằng chứng.
+A decision must reflect need, risk, and evidence.
 
-| Quyết định | Khi áp dụng | Điều kiện |
+| Decision | When applicable | Conditions |
 |---|---|---|
-| Approve | Nhu cầu rõ, source đáng tin, risk chấp nhận được | Pin version, owner, inventory và monitoring |
-| Approve with conditions | Có rủi ro có thể kiểm soát hoặc evidence còn thiếu nhỏ | Giới hạn scope, compensating control, deadline và approver |
-| Replace | Có lựa chọn tốt hơn hoặc package không đáp ứng policy | Review package thay thế và migration |
-| Defer | Chưa đủ evidence hoặc chưa có owner | Không đưa vào production trước khi hoàn tất |
-| Reject | Rủi ro không thể chấp nhận hoặc nguồn không đáng tin | Ghi rationale và lựa chọn khác |
+| Approve | Clear need, trusted source, acceptable risk | Pin version, owner, inventory, and monitoring |
+| Approve with conditions | Controllable risk or minor missing evidence | Scope limit, compensating controls, deadline, and approver |
+| Replace | Better alternative exists or package violates policy | Review replacement package and migration |
+| Defer | Insufficient evidence or missing owner | Do not deploy to production until completed |
+| Reject | Unacceptable risk or untrusted source | Record rationale and alternatives |
 
-### Exception
+### Exceptions
 
-Nếu cần exception:
+If an exception is needed:
 
-- Ghi lý do nghiệp vụ và rủi ro chấp nhận.
-- Xác định package/version, service, environment và data scope.
-- Ghi approver, owner và compensating controls.
-- Đặt expiry và ngày review.
-- Xác định điều kiện thu hồi exception.
-- Gắn exception với change record và SBOM.
+- Record the business justification and accepted risk.
+- Specify package/version, service, environment, and data scope.
+- Record approver, owner, and compensating controls.
+- Set an expiry and review date.
+- Define triggers to revoke the exception.
+- Link the exception to the change record and SBOM.
 
-Không để exception vô thời hạn hoặc áp dụng cho mọi service chỉ vì một team đã được duyệt.
+Do not allow indefinite exceptions or apply an exception to all services simply because one team received approval.
 
-## Ví dụ: review SDK OCR mới
+## Example: reviewing a new OCR SDK
 
-Một nhóm muốn thêm SDK OCR để trích xuất văn bản từ hóa đơn. SDK chạy trong worker xử lý file và có tùy chọn gửi mẫu lỗi đến dịch vụ vendor.
+A team wants to add an OCR SDK to extract text from invoices. The SDK runs in a file-processing worker and has an option to send failure samples to a vendor service.
 
-### Nhu cầu và lựa chọn
+### Need and alternatives
 
-- Business need: giảm thời gian nhập dữ liệu hóa đơn.
-- Data class: tài liệu có thể chứa tên, địa chỉ và thông tin tài chính.
-- Scope: worker riêng trong production.
-- Alternatives: dịch vụ OCR nội bộ, managed service đã phê duyệt hoặc SDK khác.
-- Owner: team xử lý tài liệu.
+- Business need: reduce manual invoice data entry time.
+- Data class: documents may contain names, addresses, and financial info.
+- Scope: dedicated worker in production.
+- Alternatives: internal OCR service, approved managed service, or another SDK.
+- Owner: document processing team.
 
-### Evidence cần xem
+### Evidence to examine
 
-- Package source, publisher, release history và maintainer.
-- Version pin, lockfile và registry.
-- Transitive dependency graph và license.
-- Install/build script và binary native.
-- Network destination và telemetry mặc định.
-- Data region, retention và vendor terms.
-- API credential scope và file permission.
-- Vulnerability scan, SBOM và provenance.
-- Test bằng tài liệu tổng hợp.
+- Package source, publisher, release history, and maintainers.
+- Version pinning, lockfile, and registry.
+- Transitive dependency graph and licenses.
+- Install/build scripts and native binaries.
+- Network destinations and default telemetry.
+- Data region, retention, and vendor terms.
+- API credential scope and file permissions.
+- Vulnerability scan, SBOM, and provenance.
+- Testing with synthetic documents.
 
-### Điều kiện phê duyệt
+### Approval conditions
 
-1. Chỉ worker OCR được cài SDK; không thêm vào mọi service.
-2. Tắt diagnostic upload mặc định hoặc chỉ gửi metadata đã redacted.
-3. Dùng service identity chỉ có quyền đọc input bucket và ghi output bucket riêng.
-4. Egress chỉ đến endpoint vendor đã phê duyệt.
-5. Pin version, lockfile và xác minh artifact integrity.
-6. Lưu SBOM/provenance và owner trong inventory.
-7. Dùng synthetic invoice để kiểm tra và xác minh không upload dữ liệu thật ngoài mục đích.
-8. Có timeout, file size limit, retention và quy trình thay SDK.
+1. Install the SDK only in the OCR worker; do not add it to all services.
+2. Disable diagnostic uploads by default or send only redacted metadata.
+3. Use a service identity scoped solely to read the input bucket and write a dedicated output bucket.
+4. Restrict egress strictly to approved vendor endpoints.
+5. Pin version, lockfile, and verify artifact integrity.
+6. Record SBOM/provenance and owner in the inventory.
+7. Test using synthetic invoices and verify no real data is uploaded outside purpose.
+8. Enforce timeouts, file size limits, retention, and an SDK replacement process.
 
-Nếu vendor yêu cầu quyền truy cập rộng hoặc không giải thích data handling, request cần được defer hoặc chọn phương án khác.
+If the vendor demands broad access permissions or fails to explain data handling, the request must be deferred or an alternative chosen.
 
-## Thiết kế New dependency review inventory
+## Designing a New dependency review inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Request ID | Định danh change/request |
-| Requester/owner | Người đề xuất và team chịu trách nhiệm |
-| Package | Name, ecosystem, version và source |
-| Purpose | Vấn đề và chức năng cần giải quyết |
-| Scope | Service, environment, artifact và consumer |
-| Dependency type | Runtime, build, test, dev, plugin, image hoặc SDK |
-| Dependency graph | Direct/transitive và package mới kéo vào |
-| Maintainer/source | Publisher, repository, registry và release history |
-| Integrity/provenance | Digest, signature, attestation và lockfile |
-| Vulnerability | Advisory, scan và exploitability context |
-| Permissions | File, network, process, cloud, browser và secret |
-| Data flow | Input/output, destination, region và telemetry |
-| License | License, notice và approval |
-| Alternatives | Built-in, internal, approved service hoặc package khác |
-| Decision | Approve, conditional, replace, defer hoặc reject |
-| Conditions | Scope, control, expiry và review |
-| Evidence | PR, test, SBOM, scan, provenance và approval |
-| Lifecycle | Owner, upgrade, deprecation và removal plan |
+| Request ID | Change/request identifier |
+| Requester/owner | Requester and accountable team |
+| Package | Name, ecosystem, version, and source |
+| Purpose | Problem and functionality to solve |
+| Scope | Service, environment, artifact, and consumers |
+| Dependency type | Runtime, build, test, dev, plugin, image, or SDK |
+| Dependency graph | Direct/transitive and newly pulled packages |
+| Maintainer/source | Publisher, repository, registry, and release history |
+| Integrity/provenance | Digest, signature, attestation, and lockfile |
+| Vulnerability | Advisories, scans, and exploitability context |
+| Permissions | File, network, process, cloud, browser, and secret |
+| Data flow | Input/output, destination, region, and telemetry |
+| License | License, notices, and approval |
+| Alternatives | Built-in, internal, approved service, or other package |
+| Decision | Approve, conditional, replace, defer, or reject |
+| Conditions | Scope, controls, expiry, and review |
+| Evidence | PR, tests, SBOM, scans, provenance, and approval |
+| Lifecycle | Owner, upgrade, deprecation, and removal plan |
 
-Không lưu token, private key hoặc dữ liệu production trong inventory. Dùng reference đến secret store, evidence store và approval record.
+Do not store tokens, private keys, or production data in the inventory. Use references to secret stores, evidence stores, and approval records.
 
-## Quy trình khám phá và đánh giá New dependency review
+## Discovery and evaluation process for New dependency review
 
-### 1. Nhận request và xác định nhu cầu
+### 1. Receive request and determine need
 
-Ghi vấn đề, feature, owner, data class, environment và vị trí thực thi. Xác định package có thật sự cần hay chức năng sẵn có đã đáp ứng.
+Record problem, feature, owner, data class, environment, and execution location. Determine whether the package is truly needed or built-in capabilities suffice.
 
-### 2. So sánh alternatives và scope
+### 2. Compare alternatives and scope
 
-So sánh built-in, internal library, approved service và package khác. Giới hạn service, runtime/build/test và consumer bị ảnh hưởng.
+Compare built-in options, internal libraries, approved services, and alternative packages. Limit affected services, runtime/build/test scope, and consumers.
 
-### 3. Xác minh source và maintainer
+### 3. Verify source and maintainers
 
-Kiểm tra publisher, repository, registry, release history, maintainer, security policy và dấu hiệu package giả mạo.
+Inspect publisher, repository, registry, release history, maintainers, security policy, and signs of forged packages.
 
-### 4. Phân tích dependency graph và integrity
+### 4. Analyze dependency graph and integrity
 
-Resolve direct/transitive graph, lockfile, source, checksum, signature, provenance, lifecycle script và binary.
+Resolve direct/transitive graph, lockfile, sources, checksums, signatures, provenance, lifecycle scripts, and binaries.
 
-### 5. Đánh giá security, privacy và license
+### 5. Evaluate security, privacy, and licensing
 
-Xem vulnerability, quyền, network, data flow, telemetry, region, retention, license và compatibility.
+Examine vulnerabilities, permissions, network, data flows, telemetry, regions, retention, licenses, and compatibility.
 
-### 6. Chọn quyết định và điều kiện
+### 6. Select decision and conditions
 
-Approve, approve có điều kiện, replace, defer hoặc reject. Ghi owner, approver, scope, compensating control và expiry.
+Approve, approve with conditions, replace, defer, or reject. Record owner, approver, scope, compensating controls, and expiry.
 
-### 7. Thêm package và xác minh
+### 7. Add package and verify
 
-Pin version, cập nhật lockfile, build/test, scan, SBOM, provenance và runtime behavior. Kiểm tra package chỉ xuất hiện ở đúng artifact/environment.
+Pin version, update lockfile, build/test, scan, generate SBOM, verify provenance, and inspect runtime behavior. Check that the package appears only in permitted artifacts/environments.
 
-### 8. Duy trì vòng đời
+### 8. Maintain lifecycle
 
-Theo dõi advisory, release, maintainer, license, usage và deprecation. Đặt review date và phương án upgrade/removal.
+Monitor advisories, releases, maintainers, licenses, usage, and deprecation. Set review dates and upgrade/removal plans.
 
-## Kiểm thử và xác minh sau khi thêm dependency
+## Testing and verification after adding a dependency
 
-Kiểm thử cần chứng minh package đáp ứng nhu cầu và không tạo quyền ngoài dự kiến:
+Testing must prove the package meets requirements and creates no unexpected privileges:
 
-- Package source và publisher đúng với request.
-- Version và lockfile tái tạo được.
-- Dependency graph không có package ngoài dự kiến.
-- Lifecycle script và build plugin đã được đánh giá.
-- Provenance/signature được xác minh khi policy yêu cầu.
-- License/notice phù hợp.
-- Package chỉ có mặt trong scope cần thiết.
-- Runtime identity chỉ có quyền cần thiết.
-- Network destination và egress đúng allowlist.
-- Telemetry/data sharing được xác minh.
-- Secret không xuất hiện trong log hoặc package config.
-- Build sạch và test trên platform được hỗ trợ.
-- SBOM phản ánh package trong artifact cuối.
-- Rollback và removal path được ghi nhận.
-- Owner xác nhận kết quả và review date.
+- Package source and publisher match the request.
+- Version and lockfile are reproducible.
+- Dependency graph contains no unexpected packages.
+- Lifecycle scripts and build plugins are evaluated.
+- Provenance/signatures are verified when required by policy.
+- Licenses/notices are compliant.
+- Package is present only in required scope.
+- Runtime identity has only necessary permissions.
+- Network destinations and egress match the allowlist.
+- Telemetry/data sharing is verified.
+- Secrets do not appear in logs or package configs.
+- Clean build and tests pass on supported platforms.
+- SBOM reflects packages in the final artifact.
+- Rollback and removal paths are documented.
+- Owner confirms results and review date.
 
-Dùng synthetic data và sandbox để xác minh hành vi gửi dữ liệu. Không dùng dữ liệu khách hàng thật hoặc credential production trong giai đoạn đánh giá nếu chưa được phê duyệt.
+Use synthetic data and sandboxes to verify data transmission behavior. Do not use real customer data or production credentials during evaluation without approval.
 
-## Duy trì review theo vòng đời
+## Maintaining reviews across the lifecycle
 
-Review lại khi:
+Re-review when:
 
-- Package đổi maintainer, publisher hoặc repository.
-- Có release bất thường, advisory hoặc dấu hiệu compromise.
-- Thay version, registry, lockfile hoặc build plugin.
-- Package thêm transitive dependency hoặc binary.
-- Thay quyền, network destination hoặc data handling.
-- Thay license hoặc điều khoản vendor.
-- Service chuyển environment, region hoặc runtime.
-- Feature không còn dùng hoặc có package thay thế.
-- Owner rời team hoặc exception hết hạn.
+- The package changes maintainers, publishers, or repositories.
+- Unusual releases, advisories, or signs of compromise occur.
+- Versions, registries, lockfiles, or build plugins change.
+- The package adds transitive dependencies or binaries.
+- Permissions, network destinations, or data handling change.
+- Licenses or vendor terms change.
+- The service moves environments, regions, or runtimes.
+- The feature is no longer used or a replacement package exists.
+- The owner leaves the team or an exception expires.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ dependency mới có owner và review record.
-- Tỷ lệ package có source/version/integrity rõ.
-- Số dependency mới bị reject/defer do risk.
-- Số package có transitive dependency bất thường.
-- Tỷ lệ package có SBOM/provenance.
-- Số exception quá hạn.
-- Số package không có maintainer hoặc advisory process.
-- Thời gian từ request đến review decision.
-- Tỷ lệ dependency được review lại đúng hạn.
+- Percentage of new dependencies with an owner and review record.
+- Percentage of packages with clear source/version/integrity.
+- Number of new dependencies rejected/deferred due to risk.
+- Number of packages with abnormal transitive dependencies.
+- Percentage of packages with SBOM/provenance.
+- Number of overdue exceptions.
+- Number of packages lacking maintainers or an advisory process.
+- Time from request to review decision.
+- Percentage of dependencies re-reviewed on schedule.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Package phổ biến thì mặc nhiên đáng tin.** Publisher, source, release integrity và quyền vẫn cần được xác minh.
-- **Không có CVE nghĩa là an toàn.** Supply chain compromise và hành vi không mong muốn có thể chưa có advisory.
-- **Chỉ review package trực tiếp.** Transitive dependency có thể chiếm phần lớn graph mới.
-- **Package chỉ dùng trong CI không cần review.** Build plugin có thể truy cập source, token và artifact.
-- **Lockfile chứng minh package an toàn.** Lockfile hỗ trợ tái tạo graph, không chứng minh publisher hoặc source đáng tin.
-- **Pin version thay thế vulnerability review.** Pin giúp ổn định nhưng version vẫn có thể chứa lỗ hổng.
-- **SDK chỉ gửi dữ liệu khi gọi API chính.** Telemetry, crash report và remote config có thể gửi dữ liệu riêng.
-- **License scanner là quyết định pháp lý cuối cùng.** License cần được diễn giải theo cách phân phối và sử dụng thực tế.
-- **Một lần approve áp dụng cho mọi service.** Scope, data class, permission và runtime khác nhau.
-- **Dependency đã được thêm thì không cần review lại.** Maintainer, advisory, permission và behavior thay đổi theo thời gian.
+- **Popular packages are inherently trustworthy.** Publishers, sources, release integrity, and permissions still need verification.
+- **No CVEs means safe.** Supply chain compromise and unwanted behavior may lack advisories.
+- **Only direct dependencies matter.** Transitive dependencies can make up most of the new graph.
+- **CI-only packages need no review.** Build plugins can access source, tokens, and artifacts.
+- **Lockfiles prove safety.** Lockfiles support graph reproducibility, not publisher or source trustworthiness.
+- **Version pinning replaces vulnerability review.** Pinning stabilizes builds, but pinned versions can still contain vulnerabilities.
+- **SDKs send data only on primary API calls.** Telemetry, crash reports, and remote configs can transmit data independently.
+- **License scanners are the final legal authority.** Licenses must be interpreted according to actual distribution and usage.
+- **One approval applies to all services.** Scopes, data classes, permissions, and runtimes differ.
+- **Once added, a dependency needs no re-review.** Maintainers, advisories, permissions, and behaviors change over time.
 
-## Tự kiểm tra
+## Self-check
 
-1. New dependency review khác việc scan vulnerability sau khi cài package như thế nào?
-2. Vì sao cần đánh giá cả transitive dependency?
-3. Những evidence nào giúp xác minh publisher và nguồn package?
-4. Build plugin có thể tạo rủi ro gì dù không chạy trong runtime?
-5. Cần đánh giá những quyền và data flow nào của SDK?
-6. Pin version, lockfile và provenance bổ sung cho nhau ra sao?
-7. Khi nào nên approve có điều kiện hoặc defer một dependency?
-8. Những yếu tố nào cần có trong exception?
-9. Làm thế nào xác minh dependency chỉ có trong artifact/environment được phép?
-10. Những sự kiện nào kích hoạt review lại dependency đã phê duyệt?
+1. How does a New dependency review differ from vulnerability scanning after installing a package?
+2. Why must transitive dependencies also be evaluated?
+3. What evidence helps verify a package's publisher and source?
+4. What risks can a build plugin pose even if it does not run at runtime?
+5. Which permissions and data flows of an SDK must be assessed?
+6. How do version pinning, lockfiles, and provenance complement one another?
+7. When should a dependency be approved with conditions or deferred?
+8. What elements must be included in an exception?
+9. How do you verify a dependency exists only in permitted artifacts/environments?
+10. What events trigger re-review of an approved dependency?
 
-## Kết luận
+## Conclusion
 
-New dependency review kiểm soát rủi ro trước khi mã bên ngoài được đưa vào ứng dụng, build pipeline hoặc runtime. Review cần bắt đầu từ nhu cầu và scope, xác minh source/maintainer, phân tích toàn bộ dependency graph, integrity/provenance, vulnerability, permission, data flow, license và khả năng bảo trì. Quyết định phải có owner, evidence và điều kiện rõ; sau khi thêm cần pin version, build/test, cập nhật SBOM và theo dõi vòng đời. Cách làm này giúp tổ chức chỉ chấp nhận dependency cần thiết, có nguồn gốc rõ và được giới hạn đúng phạm vi.
+New dependency review controls risk before external code enters applications, build pipelines, or runtimes. Reviews must start from need and scope, verify source/maintainers, analyze the entire dependency graph, integrity/provenance, vulnerabilities, permissions, data flows, licenses, and maintainability. Decisions must have clear owners, evidence, and conditions; afterward, pin versions, build/test, update the SBOM, and monitor the lifecycle. This approach ensures the organization accepts only necessary dependencies with clear origins and tightly bounded scope.

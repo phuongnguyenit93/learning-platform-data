@@ -1,158 +1,158 @@
-# Identity và account
+# Identity and Account
 
-## 1. Vì sao cần phân biệt identity và account?
+## 1. Why Must We Distinguish Identity and Account?
 
-Một nhân viên tên **Linh** làm việc trong tổ chức sử dụng hệ thống nhân sự, nền tảng đăng nhập tập trung, email, Git, CRM và hệ thống cloud. Linh là **một con người** có quan hệ làm việc với tổ chức, nhưng có thể có **nhiều tài khoản** ở những ứng dụng khác nhau. Mỗi tài khoản lại có quyền, phiên đăng nhập, thông tin xác thực và trạng thái riêng.
+An employee named **Linh** works in an organization that uses an HR system, a centralized login platform, email, Git, a CRM, and a cloud platform. Linh is **one person** with an employment relationship with the organization, but may have **multiple accounts** across different applications. Each account has its own permissions, login sessions, authentication credentials, and status.
 
-Giả sử Linh chuyển từ nhóm Hỗ trợ sang nhóm Vận hành. Tổ chức không cần tạo ra một con người mới, nhưng phải cập nhật thuộc tính và quyền trên một số tài khoản. Khi Linh nghỉ việc, việc khóa tài khoản đăng nhập tập trung có thể chưa đủ: tài khoản Git cục bộ hoặc token cá nhân có thể vẫn hoạt động.
+Suppose Linh transfers from Support to Operations. The organization does not need to create a new person, but it must update attributes and permissions across several accounts. When Linh leaves the company, locking the centralized login account may not be enough: a local Git account or personal access token may still work.
 
-**Identity (danh tính số)** trả lời: **“Chúng ta đang quản lý ai hoặc thực thể nào?”**
+**Identity** answers: **“Who or which entity are we managing?”**
 
-**Account (tài khoản)** trả lời: **“Danh tính đó được biểu diễn và sử dụng như thế nào trong một hệ thống cụ thể?”**
+**Account** answers: **“How is that identity represented and used within a specific system?”**
 
-Phân biệt hai khái niệm là điều kiện đầu tiên để xây dựng quản lý vòng đời danh tính (identity lifecycle management) theo **Joiner–Mover–Leaver (JML)**: xác minh nguồn danh tính, tạo tài khoản khi gia nhập, điều chỉnh quyền khi chuyển vai trò và thu hồi các đường truy cập khi rời tổ chức.
+Distinguishing these two concepts is the first condition for building identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verifying the identity source, creating accounts on onboarding, adjusting permissions on role changes, and revoking access paths on departure.
 
-Bài này thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, tập trung vào IAM (Identity and Access Management) cho con người và workload, liên hệ **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và bài toán giảm **quyền truy cập tồn dư**.
+This lesson belongs to the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module and focuses on IAM (Identity and Access Management) for humans and workloads, connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the problem of reducing **residual access**.
 
-## 2. Định nghĩa identity: Đối tượng được tổ chức nhận biết
+## 2. Defining Identity: The Entity Recognized by the Organization
 
-Một **identity** là biểu diễn số của **người, tổ chức, ứng dụng hoặc workload** mà hệ thống cần phân biệt, nhận biết thuộc tính và quản lý trong một phạm vi tin cậy.
+An **identity** is the digital representation of a **person, organization, application, or workload** that a system must distinguish, recognize attributes for, and manage within a trust scope.
 
-Identity có thể mang những thông tin như:
+An identity can carry information such as:
 
-| Nhóm thông tin | Ví dụ với nhân viên | Ví dụ với workload |
+| Information Group | Example for an Employee | Example for a Workload |
 | --- | --- | --- |
-| **Định danh ổn định** | Mã nhân sự nội bộ `person-1042` | Mã dịch vụ `service-billing-01` |
-| **Nguồn có thẩm quyền** | HRIS hoặc quy trình nhân sự được phê duyệt | Service catalog hoặc nền tảng triển khai |
-| **Trạng thái vòng đời** | Pending, active, suspended, terminated | Planned, deployed, suspended, decommissioned |
-| **Thuộc tính nghiệp vụ** | Bộ phận, vai trò công việc, ngày bắt đầu, người quản lý | Đội sở hữu, môi trường, mục đích, ứng dụng liên quan |
-| **Mối liên kết** | Các tài khoản SaaS, IdP, hệ thống nội bộ | Service accounts, workload identities, tài khoản cloud |
-| **Căn cứ quản trị** | Người phê duyệt, hợp đồng, thời điểm hiệu lực | Owner, tài liệu phê duyệt, ngày hết hạn hoặc lịch rà soát |
+| **Stable identifier** | Internal employee ID `person-1042` | Service ID `service-billing-01` |
+| **Authoritative source** | HRIS or approved HR workflow | Service catalog or deployment platform |
+| **Lifecycle status** | Pending, active, suspended, terminated | Planned, deployed, suspended, decommissioned |
+| **Business attributes** | Department, job role, start date, manager | Owning team, environment, purpose, associated application |
+| **Linkages** | SaaS, IdP, and internal system accounts | Service accounts, workload identities, cloud accounts |
+| **Governance basis** | Approver, contract, effective timestamp | Owner, approval document, expiration date or review schedule |
 
-**Điểm quan trọng:** identity là **bản ghi quản trị về chủ thể**, không phải một mật khẩu, một địa chỉ email hay một tài khoản ở một ứng dụng.
+**Key point:** an identity is a **governed record about a subject**, not a password, an email address, or an account in a single application.
 
-Ví dụ: nhân viên Linh đổi họ tên hoặc địa chỉ email sau khi thay đổi thông tin nhân sự. Vẫn là một identity nếu các bằng chứng từ nguồn đáng tin và ID ổn định cho thấy đó là cùng một người.
+Example: employee Linh changes their full name or email address after an HR information update. It remains the same identity if evidence from the trusted source and the stable ID show it is the same person.
 
-### Identity không đồng nhất với dữ liệu cá nhân
+### Identity Is Not Identical to Personal Data
 
-Một identity có thể chứa hoặc tham chiếu dữ liệu cá nhân, nhưng IAM chỉ nên thu thập và đồng bộ **những thuộc tính cần thiết** cho xác minh, cấp quyền và vận hành. Không nên sao chép toàn bộ hồ sơ nhân sự sang mọi ứng dụng chỉ vì ứng dụng có tài khoản liên quan.
+An identity may contain or reference personal data, but IAM should only collect and synchronize **attributes necessary** for verification, provisioning, and operations. One should not replicate an entire HR record to every application merely because the application has an associated account.
 
-### Tính duy nhất luôn có phạm vi
+### Uniqueness Always Has a Scope
 
-Một mã như `1042` chỉ có thể duy nhất **trong một tổ chức hoặc hệ thống nguồn**. Khi liên kết nhiều tenant, tổ chức hoặc đối tác, cần xác định **namespace/source/tenant** để tránh đụng khóa. Có thể sử dụng định danh nội bộ toàn hệ thống, hoặc khóa tổng hợp gắn với nguồn, tùy kiến trúc.
+An ID like `1042` may only be unique **within a single organization or source system**. When linking multiple tenants, organizations, or partners, a **namespace/source/tenant** must be specified to avoid key collisions. A system-wide internal identifier or a composite key tied to the source can be used, depending on the architecture.
 
-## 3. Định nghĩa account: Bản ghi sử dụng trong một hệ thống cụ thể
+## 3. Defining Account: The Record Used in a Specific System
 
-Một **account** là bản ghi tại một hệ thống, ứng dụng, directory hoặc nhà cung cấp danh tính, đại diện cho chủ thể khi hệ thống đó xác thực, phân quyền hoặc quản trị truy cập.
+An **account** is a record in a system, application, directory, or identity provider representing a subject when that system authenticates, authorizes, or governs access.
 
-Một account thường chứa:
+An account typically contains:
 
-- **Account ID** do hệ thống đích cấp, chỉ duy nhất trong phạm vi của hệ thống/tenant đó;
-- **username/email hiển thị**, có thể thay đổi;
-- **trạng thái** như enabled, disabled, locked hoặc deleted;
-- **nhóm, vai trò và entitlement** được hệ thống đích áp dụng;
-- **cơ chế xác thực hoặc liên kết SSO** và dữ liệu đăng nhập phù hợp;
-- **dấu thời gian** tạo, sửa, đăng nhập, vô hiệu hóa nếu hệ thống hỗ trợ;
-- **liên kết về identity nguồn** hoặc người/ứng dụng sở hữu.
+- an **Account ID** issued by the target system, unique only within that system/tenant scope;
+- a **username/display email**, which may change;
+- a **status** such as enabled, disabled, locked, or deleted;
+- **groups, roles, and entitlements** applied by the target system;
+- an **authentication mechanism or SSO link** and appropriate login data;
+- **timestamps** for creation, modification, login, and disabling if supported by the system;
+- a **link back to the source identity** or owning person/application.
 
-Ví dụ, Linh có thể sở hữu các account sau:
+For example, Linh might own the following accounts:
 
-| Hệ thống | Account ID minh họa | Mục đích |
+| System | Illustrative Account ID | Purpose |
 | --- | --- | --- |
-| IdP của tổ chức | `idp-user-482` | Xác thực tập trung, tham gia nhóm tổ chức |
-| Email | `mailbox-902` | Nhận/gửi email và tài nguyên cộng tác |
-| Git | `git-user-731` | Truy cập repository, pull request |
-| CRM | `crm-user-114` | Xem và xử lý phiếu khách hàng |
-| Cloud | `cloud-principal-52` | Truy cập tài nguyên cloud theo chính sách |
+| Organization IdP | `idp-user-482` | Centralized authentication, membership in org groups |
+| Email | `mailbox-902` | Sending/receiving email and collaboration resources |
+| Git | `git-user-731` | Repository access, pull requests |
+| CRM | `crm-user-114` | Viewing and handling customer tickets |
+| Cloud | `cloud-principal-52` | Accessing cloud resources per policy |
 
-Cả năm account có thể liên kết với **cùng identity** `person-1042`. Nếu Linh rời tổ chức, IAM phải biết tài khoản nào liên quan để áp dụng chính sách deprovision cho từng hệ thống.
+All five accounts can link to the **same identity** `person-1042`. If Linh leaves the organization, IAM must know which accounts are linked so it can apply deprovisioning policies for each system.
 
-Một account cũng có thể tồn tại trước khi danh tính được kích hoạt chính thức, ví dụ tài khoản “pre-provisioned” để chuẩn bị ngày bắt đầu. Điều đó không có nghĩa quyền truy cập của nó đã được phép sử dụng ngay.
+An account can also exist before the identity is formally activated, such as a “pre-provisioned” account prepared for a start date. That does not mean its access rights are permitted for immediate use.
 
-## 4. So sánh identity và account
+## 4. Comparing Identity and Account
 
-| Tiêu chí | Identity | Account |
+| Criterion | Identity | Account |
 | --- | --- | --- |
-| **Đại diện cho** | Người, đối tác hoặc workload được quản trị | Bản ghi của chủ thể trong một hệ thống |
-| **Phạm vi** | Nguồn và mô hình danh tính của tổ chức | Ứng dụng, directory, tenant hoặc hệ thống đích |
-| **Định danh** | ID chủ thể ổn định, gắn với namespace đáng tin | ID do hệ thống đích cấp, username hoặc thông tin đăng nhập |
-| **Thời điểm tạo** | Khi có căn cứ nhận biết chủ thể | Khi hệ thống đích cần tạo/provision account |
-| **Số lượng** | Thường một identity quản trị cho mỗi chủ thể trong phạm vi | Một identity có thể liên kết nhiều account |
-| **Thuộc tính cốt lõi** | Trạng thái quan hệ, loại chủ thể, owner, bộ phận | Account status, nhóm ứng dụng, vai trò cục bộ |
-| **Thay đổi khi chuyển vai trò** | Cập nhật thuộc tính và tập quyền mục tiêu | Cập nhật nhóm/quyền hoặc vô hiệu hóa account không cần thiết |
-| **Khi nghỉ việc/ngừng dịch vụ** | Chuyển sang trạng thái chấm dứt theo chính sách | Khóa hoặc thu hồi quyền từng account, xử lý credential/phiên |
-| **Kiểm toán** | Ai được đại diện, nguồn nào xác nhận và vì sao còn hợp lệ? | Account nào đã truy cập, được cấp quyền nào, thu hồi lúc nào? |
+| **Represents** | A governed person, partner, or workload | A subject's record within a system |
+| **Scope** | The organization's source and identity model | An application, directory, tenant, or target system |
+| **Identifier** | Stable subject ID tied to a trusted namespace | Target-system-issued ID, username, or login identifier |
+| **Creation time** | When there is a basis to recognize the subject | When a target system needs an account created/provisioned |
+| **Cardinality** | Typically one governed identity per subject in scope | One identity can link to multiple accounts |
+| **Core attributes** | Relationship status, subject type, owner, department | Account status, app groups, local roles |
+| **On role change** | Update attributes and target entitlement set | Update groups/permissions or disable unneeded accounts |
+| **On departure / service retirement** | Transition to terminated status per policy | Lock or revoke each account's access; handle credentials/sessions |
+| **Auditing** | Who is represented, which source confirmed it, and why it is still valid? | Which account accessed what, what permissions were granted, and when were they revoked? |
 
-**Một identity có thể có 0, 1 hoặc nhiều account.** Identity đang ở trạng thái chờ bắt đầu có thể chưa có account nào; nhân viên đang làm việc có thể có nhiều account. Bản ghi identity vẫn có thể được giữ sau khi account bị vô hiệu hóa, tùy chính sách lưu trữ.
+**One identity can have 0, 1, or many accounts.** A pending identity before start date may have zero accounts yet; an active employee may have many accounts. The identity record may still be retained after accounts are disabled, depending on retention policies.
 
-**Một account nên ánh xạ tới một chủ thể hoặc mục đích sử dụng có thể truy trách nhiệm.** Tài khoản dùng chung giữa nhiều người làm suy giảm khả năng truy vết; nếu không thể tránh trong trường hợp đặc biệt, cần các kiểm soát bổ sung để ghi nhận người thực hiện và thời hạn sử dụng.
+**One account should map to one accountable subject or usage purpose.** Accounts shared among multiple people degrade traceability; if unavoidable in special cases, additional controls are needed to record the actual actor and time limits.
 
-## 5. Những khái niệm gần nhau nhưng không thay thế nhau
+## 5. Related Concepts That Are Not Interchangeable
 
-Khi thiết kế IAM, nhiều thuật ngữ liên quan thường bị gọi chung là “user account”. Phân biệt rõ giúp tránh triển khai sai.
+When designing IAM, many related terms are often lumped together as “user account.” Distinguishing them clearly avoids flawed implementations.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Identity** | Ai hoặc cái gì được quản trị? | Nhân viên Linh, workload `billing-api` |
-| **Account** | Bản ghi truy cập ở hệ thống nào? | Tài khoản Git `git-user-731` |
-| **Principal** | Hệ thống bảo mật đang xét yêu cầu từ chủ thể nào? | Subject trong phiên OIDC, service principal cloud |
-| **Credential** | Chủ thể chứng minh danh tính bằng gì? | Passkey, mật khẩu, chứng chỉ, API key |
-| **Authenticator** | Phương tiện/yếu tố dùng để xác thực | Thiết bị FIDO2, ứng dụng xác thực |
-| **Session** | Trạng thái đăng nhập đã thiết lập tồn tại bao lâu? | Phiên web tại CRM |
-| **Token** | Bằng chứng/ủy quyền theo giao thức gì? | ID token OIDC, OAuth access token, refresh token |
-| **Entitlement** | Quyền cụ thể đang được cấp là gì? | `ticket.update`, nhóm `ops-readers` |
-| **Role** | Tập quyền hoặc trách nhiệm được gom như thế nào? | `SupportAgent`, `FinanceViewer` |
-| **Resource** | Đối tượng nào cần bảo vệ? | API, hóa đơn, repository, bucket |
-| **Policy** | Điều kiện nào cho phép hoặc từ chối thao tác? | Chỉ đọc hóa đơn thuộc khu vực được giao |
+| **Identity** | Who or what is being governed? | Employee Linh, workload `billing-api` |
+| **Account** | Which system's access record is it? | Git account `git-user-731` |
+| **Principal** | Which subject is the security system evaluating the request from? | Subject in an OIDC session, cloud service principal |
+| **Credential** | What does the subject prove its identity with? | Passkey, password, certificate, API key |
+| **Authenticator** | Medium/factor used for authentication | FIDO2 device, authenticator app |
+| **Session** | How long does an established login state persist? | Web session in the CRM |
+| **Token** | What proof/delegation artifact is carried per protocol? | OIDC ID token, OAuth access token, refresh token |
+| **Entitlement** | What specific permission is currently granted? | `ticket.update`, `ops-readers` group |
+| **Role** | How are permission sets or responsibilities grouped? | `SupportAgent`, `FinanceViewer` |
+| **Resource** | Which object needs protection? | API, invoice, repository, bucket |
+| **Policy** | What conditions permit or deny an action? | Read invoices only for the assigned region |
 
-### Identity, authentication và authorization
+### Identity, Authentication, and Authorization
 
-Một yêu cầu sử dụng tài nguyên thường gồm ba bước logic:
+A resource usage request typically involves three logical steps:
 
-1. **Identification:** chủ thể khai báo hoặc hệ thống nhận diện danh tính được dùng.
-2. **Authentication (AuthN):** hệ thống kiểm tra chứng cứ cho danh tính hoặc principal được khai báo.
-3. **Authorization (AuthZ):** hệ thống đánh giá principal đã xác thực được làm hành động gì trên tài nguyên nào trong bối cảnh hiện tại.
+1. **Identification:** the subject declares, or the system identifies, the identity being used.
+2. **Authentication (AuthN):** the system verifies evidence for the declared identity or principal.
+3. **Authorization (AuthZ):** the system evaluates which actions the authenticated principal may perform on which resources in the current context.
 
-Có account hợp lệ và đăng nhập thành công **không đồng nghĩa** được phép xem mọi dữ liệu. Account không còn quyền hoặc danh tính ở trạng thái suspended có thể bị từ chối tại bước authorization.
+Having a valid account and logging in successfully **does not mean** being allowed to view all data. An account with no remaining permissions or a suspended identity can still be denied at the authorization step.
 
-### Credential không phải là identity
+### Credentials Are Not Identities
 
-Một người có thể đăng ký nhiều passkey hoặc thay mật khẩu mà identity không đổi. Một tài khoản dịch vụ có thể luân chuyển secret mà không cần tạo workload mới. Ngược lại, khi credential bị lộ, phải thu hồi hoặc thay credential và đánh giá quyền liên quan; xóa tên hiển thị của account không giải quyết sự cố.
+A person can register multiple passkeys or change passwords without changing their identity. A service account can rotate secrets without creating a new workload. Conversely, when a credential is compromised, the credential must be revoked or rotated and related permissions reviewed; changing an account's display name does not resolve the incident.
 
-## 6. Mối quan hệ giữa identity và account qua nhiều hệ thống
+## 6. Relationships Between Identity and Accounts Across Multiple Systems
 
-Mô hình đơn giản:
+Simple model:
 
 ```mermaid
 flowchart TD
-    I["Identity: person-1042<br/>Nguồn HRIS"] --> A["Account IdP<br/>idp-user-482"]
-    I --> B["Account Git<br/>git-user-731"]
-    I --> C["Account CRM<br/>crm-user-114"]
-    I --> D["Account Cloud<br/>cloud-principal-52"]
+    I["Identity: person-1042<br/>Source HRIS"] --> A["IdP Account<br/>idp-user-482"]
+    I --> B["Git Account<br/>git-user-731"]
+    I --> C["CRM Account<br/>crm-user-114"]
+    I --> D["Cloud Account<br/>cloud-principal-52"]
 
     A --> S["Authentication / SSO"]
-    B --> G["Quyền repository"]
-    C --> R["Quyền CRM"]
-    D --> P["Quyền cloud"]
+    B --> G["Repository permissions"]
+    C --> R["CRM permissions"]
+    D --> P["Cloud permissions"]
 ```
 
-**Điểm quan trọng:** có thể có nhiều account liên kết với một identity, nhưng mỗi account vẫn có **trạng thái, quyền và phiên riêng**. Khi identity chuyển trạng thái, quy trình IAM phải tác động tới tất cả account chịu ảnh hưởng.
+**Key point:** multiple accounts may link to one identity, yet each account still has its own **status, permissions, and sessions**. When an identity changes state, IAM workflows must act on all affected accounts.
 
-Các kiểu quan hệ thường gặp:
+Common relationship patterns:
 
-- **Một identity → nhiều account:** tình huống thông thường của nhân viên dùng nhiều SaaS.
-- **Một identity → nhiều account trong cùng ứng dụng:** đôi khi tồn tại account chuẩn và account đặc quyền riêng, ví dụ quản trị viên có tài khoản dùng hàng ngày và tài khoản quản trị được kiểm soát đặc biệt.
-- **Account chưa được liên kết:** tài khoản mồ côi (orphan account) hoặc dữ liệu migration chưa đối soát; cần xác minh trước khi gán owner.
-- **Một account dùng chung bởi nhiều người:** trường hợp ngoại lệ có rủi ro cao về accountability, nên hạn chế, thay bằng account riêng hoặc truy cập qua cơ chế có lưu dấu thực thể gốc.
-- **Một workload sử dụng nhiều danh tính kỹ thuật:** ứng dụng có thể dùng service principal khác nhau theo môi trường hoặc chức năng; tất cả phải có chủ sở hữu và mục đích rõ ràng.
+- **One identity → many accounts:** the normal case for employees using multiple SaaS apps.
+- **One identity → multiple accounts in the same app:** sometimes a standard account and a separate privileged account exist, e.g., an admin has a daily-use account and a specially controlled admin account.
+- **Unlinked account:** an orphan account or unreconciled migration data; must be verified before assigning an owner.
+- **One account shared by many people:** a high-risk exception for accountability that should be avoided, replaced by individual accounts or access mechanisms that log the underlying human entity.
+- **One workload using multiple technical identities:** an application may use different service principals by environment or function; all must have a clear owner and purpose.
 
-### Không suy ra quan hệ chỉ từ email
+### Do Not Infer Relationships from Email Alone
 
-Hai account có email giống nhau **chưa chắc** thuộc cùng danh tính; một người có thể đổi email. Việc join dữ liệu IAM nên dựa trên **mã nguồn ổn định và mapping có nguồn gốc**, không ghép tự động theo chuỗi email nếu không có bước xác minh.
+Two accounts sharing the same email are **not necessarily** the same identity; a person can change emails. Joining IAM data should rely on **stable source IDs and sourced mappings**, not automatic matching by email string without verification.
 
-## 7. Cách thiết kế bảng ánh xạ identity ↔ account
+## 7. Designing an Identity ↔ Account Mapping Table
 
-Một hệ thống quản lý vòng đời thường cần **identity registry** và **account inventory**. Sau đây là dữ liệu minh họa, không phải schema bắt buộc cho mọi sản phẩm.
+A lifecycle management system typically needs an **identity registry** and an **account inventory**. Below is illustrative data, not a mandatory schema for every product.
 
 **Identity record:**
 
@@ -187,67 +187,67 @@ Một hệ thống quản lý vòng đời thường cần **identity registry**
 }
 ```
 
-Các trường tối thiểu nên xác định được:
+Minimum fields that should be identifiable:
 
-1. **Định danh chủ thể ổn định** (ví dụ `identityId`) và **nguồn có thẩm quyền**.
-2. **Hệ thống và tenant đích** để xác định phạm vi duy nhất của account.
-3. **Account ID do hệ thống đích cấp**, không phụ thuộc email hay tên hiển thị.
-4. **Nguồn liên kết/bằng chứng mapping** để tránh tự ghép nhầm.
-5. **Trạng thái mong muốn và thực tế** cùng thời điểm đồng bộ/đối soát.
-6. **Chủ sở hữu và người chịu trách nhiệm xử lý lỗi** nếu account không còn khớp identity.
-7. **Lịch sử thay đổi có thể kiểm toán** theo chính sách lưu giữ.
+1. **Stable subject identifier** (e.g., `identityId`) and **authoritative source**.
+2. **Target system and tenant** to establish the account's uniqueness scope.
+3. **Target-issued Account ID**, independent of email or display name.
+4. **Linkage source / mapping evidence** to avoid erroneous auto-linking.
+5. **Desired and actual status** along with sync/reconciliation timestamps.
+6. **Owner and error-handling assignee** if the account no longer matches an identity.
+7. **Auditable change history** per retention policies.
 
-Dữ liệu tham chiếu trong ví dụ dùng địa chỉ miền `example.org` và ID giả; không đại diện cho người dùng thật.
+Reference data in examples uses the `example.org` domain and fictitious IDs; they do not represent real users.
 
-### Định danh OIDC và SCIM cần hiểu đúng
+### OIDC and SCIM Identifiers to Understand Correctly
 
-Trong OIDC, cặp **`iss` (issuer) + `sub` (subject)** xác định chủ thể trong bối cảnh nhà phát hành; không nên mặc định `sub` toàn cục hay dùng địa chỉ email làm khóa thay thế. Một IdP có thể dùng định danh cặp theo ứng dụng (pairwise subject), nên cách ánh xạ phải dựa trên hợp đồng tích hợp.
+In OIDC, the pair **`iss` (issuer) + `sub` (subject)** identifies a subject within the issuer's context; one should not assume `sub` is globally unique or use an email address as a replacement key. An IdP may issue pairwise subject identifiers per application, so mapping must follow the integration contract.
 
-Trong SCIM, trường **`id`** là mã tài nguyên do **SCIM service provider** cấp; **`externalId`** thường phục vụ ánh xạ với định danh từ hệ thống provisioning. `userName` là tên dùng để đăng nhập/hiển thị theo quy định của service provider, không nên mặc định bất biến. Tổ chức cần hiểu cơ chế ánh xạ của từng ứng dụng và tenant.
+In SCIM, the **`id`** field is the resource identifier assigned by the **SCIM service provider**; **`externalId`** is typically used to map back to the identifier from the provisioning system. `userName` is the login/display name defined by the service provider and should not be assumed immutable. Organizations must understand each application's and tenant's mapping behavior.
 
-## 8. IdP và SSO thay đổi mối quan hệ identity–account như thế nào?
+## 8. How Do IdP and SSO Change the Identity–Account Relationship?
 
-**Identity Provider (IdP)** là thành phần xác thực và phát hành thông tin danh tính cho ứng dụng tin cậy. **Single Sign-On (SSO)** dùng quan hệ tin cậy này để người dùng đăng nhập nhiều ứng dụng mà không phải xác thực lại riêng rẽ ở từng ứng dụng trong những tình huống phù hợp.
+An **Identity Provider (IdP)** is the component that authenticates and issues identity information to trusting applications. **Single Sign-On (SSO)** uses this trust relationship so users can log into multiple applications without re-authenticating separately at each application under appropriate conditions.
 
-Ví dụ:
+Example:
 
-1. Linh có **identity** `person-1042` theo HRIS.
-2. IdP có **account** `idp-user-482` liên kết với identity.
-3. Linh xác thực tại IdP bằng cơ chế được hỗ trợ, chẳng hạn passkey hoặc MFA.
-4. Ứng dụng CRM chấp nhận thông tin xác thực liên kết qua **OIDC hoặc SAML** và tạo phiên truy cập.
-5. CRM xác định account cục bộ tương ứng, rồi kiểm tra quyền `ticket.read` hoặc `ticket.update` cho yêu cầu cụ thể.
+1. Linh has **identity** `person-1042` from HRIS.
+2. The IdP has **account** `idp-user-482` linked to that identity.
+3. Linh authenticates at the IdP using a supported mechanism, such as a passkey or MFA.
+4. The CRM application accepts the federated authentication assertion/token via **OIDC or SAML** and creates an access session.
+5. The CRM identifies the corresponding local account, then checks `ticket.read` or `ticket.update` permissions for the specific request.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng CRM
+    participant U as User
+    participant A as CRM App
     participant I as IdP
-    U->>A: Truy cập tài nguyên
-    A->>I: Chuyển hướng yêu cầu xác thực
-    U->>I: Xác thực (theo chính sách)
-    I-->>A: Thông tin đăng nhập liên kết
-    A->>A: Ánh xạ account / tạo phiên
-    A->>A: Kiểm tra quyền ứng dụng
-    A-->>U: Trả tài nguyên nếu được phép
+    U->>A: Access resource
+    A->>I: Redirect authentication request
+    U->>I: Authenticate (per policy)
+    I-->>A: Federated login assertion/token
+    A->>A: Map account / create session
+    A->>A: Check application permissions
+    A-->>U: Return resource if permitted
 ```
 
-SSO giúp nhất quán cơ chế xác thực, nhưng **không đảm bảo** hệ thống đã tạo tài khoản hoặc thu hồi tài khoản đích. Một số ứng dụng hỗ trợ **JIT (just-in-time) account provisioning** khi đăng nhập lần đầu; ứng dụng khác cần account đã được provision trước bằng SCIM hoặc API. Chính sách, hành vi tạo account và thu hồi phiên cần được kiểm tra cho từng tích hợp.
+SSO unifies the authentication mechanism, but **does not guarantee** that the system has created or revoked target accounts. Some applications support **JIT (just-in-time) account provisioning** on first login; others require accounts to be pre-provisioned via SCIM or API. Policies, account creation behavior, and session revocation must be verified for each integration.
 
-**Không nên đồng nhất:** “IdP đã khóa account của Linh” với “mọi account, phiên và token ứng dụng của Linh đều đã bị vô hiệu hóa”.
+**Do not equate:** “The IdP locked Linh's account” with “all of Linh's application accounts, sessions, and tokens have been disabled.”
 
-## 9. SCIM giải quyết phần quản lý account nào?
+## 9. Which Part of Account Management Does SCIM Solve?
 
-**SCIM (System for Cross-domain Identity Management)** là chuẩn giao diện và mô hình tài nguyên phục vụ **provisioning và đồng bộ danh tính/tài khoản** giữa hệ thống quản lý và dịch vụ đích.
+**SCIM (System for Cross-domain Identity Management)** is an interface and resource model standard for **provisioning and synchronizing identities/accounts** between a management system and target services.
 
-Những tác vụ phổ biến:
+Common operations:
 
-- Tạo account người dùng tại ứng dụng đích khi Joiner.
-- Cập nhật thuộc tính, ví dụ tên hiển thị, phòng ban hoặc email đã thay đổi.
-- Quản lý thành viên nhóm theo khả năng hỗ trợ của ứng dụng.
-- Vô hiệu hóa account khi Leaver hoặc khi chính sách yêu cầu.
-- Đọc trạng thái và xác định sai lệch để đối soát.
+- Creating user accounts in target applications on Joiner.
+- Updating attributes, such as changed display name, department, or email.
+- Managing group memberships as supported by the application.
+- Disabling accounts on Leaver or when policy requires.
+- Reading status and identifying drift for reconciliation.
 
-Ví dụ PATCH để vô hiệu hóa account SCIM, dùng ID giả:
+Example PATCH to disable a SCIM account, using a fictitious ID:
 
 ```http
 PATCH /scim/v2/Users/7ce6d65b-9ae6-4b26-8bd5-2b2d6f6d96c2 HTTP/1.1
@@ -266,31 +266,31 @@ Authorization: Bearer <redacted>
 }
 ```
 
-Thay đổi `active=false` thể hiện trạng thái không hoạt động theo SCIM User schema. Tuy nhiên, **cách ứng dụng thực thi vô hiệu hóa, xử lý session/token, và kiểm soát group** phụ thuộc triển khai của nhà cung cấp. Trả về phản hồi thành công không chứng minh mọi đường truy cập đã hết hiệu lực nếu ứng dụng còn phiên, credential hoặc đặc quyền độc lập.
+Setting `active=false` represents an inactive status under the SCIM User schema. However, **how the application enforces disabling, handles sessions/tokens, and controls groups** depends on the vendor's implementation. Returning a success response does not prove every access path has expired if the application retains independent sessions, credentials, or privileges.
 
-### Khi hệ thống đích không hỗ trợ SCIM
+### When the Target System Does Not Support SCIM
 
-Có thể dùng API quản trị, connector, đồng bộ theo file hoặc quy trình thủ công có kiểm soát. Dù dùng cơ chế nào, quy trình cần **kiểm tra account đích đã có trạng thái mong muốn** và có người xử lý khi thay đổi thất bại.
+Admin APIs, connectors, file-based sync, or controlled manual workflows can be used. Regardless of mechanism, the process must **verify that the target account reached the desired state** and assign someone to handle failures.
 
-## 10. Account không đồng nghĩa với quyền: RBAC và ABAC
+## 10. Having an Account Does Not Equal Having Permissions: RBAC and ABAC
 
-Một account có thể tồn tại để duy trì hồ sơ hoặc ứng dụng cần lưu lịch sử, nhưng tài khoản đó **không nên có quyền truy cập** khi danh tính không hợp lệ. Ngược lại, một account hoạt động có thể chỉ được cấp quyền rất hẹp.
+An account may exist to preserve records or because an application must keep history, yet that account **should have no access rights** when the identity is invalid. Conversely, an active account might be granted very narrow permissions.
 
-### RBAC: quyền theo vai trò
+### RBAC: Role-Based Permissions
 
-Với **Role-Based Access Control (RBAC)**, quyền được nhóm thành vai trò và gán cho chủ thể/account theo trách nhiệm công việc.
+With **Role-Based Access Control (RBAC)**, permissions are grouped into roles and assigned to subjects/accounts based on job responsibilities.
 
-| Vai trò | Ví dụ quyền | Điều kiện nghiệp vụ |
+| Role | Example Permissions | Business Condition |
 | --- | --- | --- |
-| `SupportAgent` | Xem và cập nhật ticket được giao | Nhân viên đang làm trong nhóm Hỗ trợ |
-| `FinanceViewer` | Đọc báo cáo tài chính cho phạm vi được giao | Nhân viên được phê duyệt ở vai trò Tài chính |
-| `CloudOperator` | Vận hành tài nguyên cloud cần thiết | Đã qua kiểm soát đặc quyền và giới hạn môi trường |
+| `SupportAgent` | View and update assigned tickets | Employee actively working in Support |
+| `FinanceViewer` | Read financial reports for assigned scope | Approved employee in a Finance role |
+| `CloudOperator` | Operate required cloud resources | Passed privileged controls and environment limits |
 
-Trong Mover, RBAC hỗ trợ **thu hồi role cũ và cấp role mới**. Chỉ cấp role mới mà không thu hồi role cũ dẫn tới tích lũy quyền.
+In Mover, RBAC supports **revoking old roles and granting new roles**. Granting only the new role without revoking the old role causes privilege accumulation.
 
-### ABAC: quyền theo thuộc tính và bối cảnh
+### ABAC: Attribute- and Context-Based Permissions
 
-Với **Attribute-Based Access Control (ABAC)**, chính sách kiểm tra thuộc tính danh tính, tài nguyên và yêu cầu. Ví dụ giả mã:
+With **Attribute-Based Access Control (ABAC)**, policies inspect attributes of the identity, resource, and request. Pseudocode example:
 
 ```text
 ALLOW customerRecord.read WHEN
@@ -302,141 +302,141 @@ ALLOW customerRecord.read WHEN
 OTHERWISE DENY
 ```
 
-Thuộc tính của identity phải cập nhật chính xác và được cung cấp an toàn cho điểm ra quyết định. Account cục bộ hoặc token chứa thuộc tính cũ có thể dẫn tới quyết định lỗi thời nếu ứng dụng không có chính sách làm mới/kiểm tra.
+Identity attributes must be updated accurately and supplied securely to the decision point. Local accounts or tokens containing stale attributes can cause outdated decisions if the application lacks refresh/checking policies.
 
-### Ba câu hỏi khác nhau
+### Three Distinct Questions
 
-- **Identity hợp lệ?** HRIS hoặc nguồn tin cậy xác nhận quan hệ làm việc còn hiệu lực chưa?
-- **Account sẵn sàng?** CRM có tài khoản tương ứng và account không bị khóa chưa?
-- **Truy cập được phép?** Người dùng có quyền đọc bản ghi cụ thể theo chính sách hiện tại không?
+- **Is the identity valid?** Has HRIS or a trusted source confirmed the work relationship is still active?
+- **Is the account ready?** Does the CRM have a matching account and is that account unlocked?
+- **Is access permitted?** Does the user have permission to read the specific record under current policy?
 
-Chỉ khi các điều kiện cần thiết đều thỏa, tài nguyên mới nên được phép truy cập.
+Resource access should be granted only when all required conditions are satisfied.
 
-## 11. Vòng đời Identity và Account qua Joiner–Mover–Leaver
+## 11. Identity and Account Lifecycle Through Joiner–Mover–Leaver
 
-Nhìn dưới góc identity, một quy trình JML thay đổi **trạng thái quan hệ** và **thuộc tính**. Nhìn dưới góc account, quy trình đó tạo/cập nhật/khóa những bản ghi cụ thể. Đầu ra phải được đối chiếu với hệ thống thực.
+Viewed from the identity perspective, a JML workflow changes **relationship status** and **attributes**. Viewed from the account perspective, it creates/updates/locks specific records. Outputs must be reconciled against real systems.
 
-| Sự kiện | Identity cần thay đổi | Account cần thay đổi | Quyền và credential cần thay đổi |
+| Event | Identity Changes Needed | Account Changes Needed | Permission and Credential Changes Needed |
 | --- | --- | --- | --- |
-| **Joiner** | Xác minh nguồn, tạo identity ổn định, xác định thời điểm hiệu lực | Provision IdP và những account bắt buộc | Cấp baseline theo vai trò; thiết lập xác thực và MFA; quyền đặc biệt qua phê duyệt |
-| **Mover** | Cập nhật bộ phận, công việc, manager hoặc thuộc tính liên quan | Đồng bộ thuộc tính, nhóm/account theo nhu cầu mới | Thu hồi quyền cũ, cấp quyền mới, xử lý quyền ngoại lệ có hạn |
-| **Leaver** | Chuyển trạng thái theo ngày hiệu lực; chặn quyền truy cập | Disable/deprovision account tại từng ứng dụng phù hợp | Thu hồi role, phiên, token và credential liên quan theo khả năng hệ thống; chuyển giao sở hữu |
-| **Rehire** | Xác minh quan hệ mới, quyết định liên kết identity cũ theo chính sách | Provision/reactivate account thích hợp có kiểm soát | Tính quyền mới từ đầu, không tự phục hồi mọi quyền đã có |
-| **Suspend** | Ghi lý do, thời điểm và điều kiện khôi phục | Khóa/hạn chế account theo chính sách | Dừng quyền hoặc phiên nhạy cảm, xác minh trạng thái trước khi mở lại |
+| **Joiner** | Verify source, create stable identity, set effective timestamp | Provision IdP and mandatory accounts | Grant role-based baseline; set up auth and MFA; special permissions via approval |
+| **Mover** | Update department, job, manager, or relevant attributes | Sync attributes, groups/accounts per new needs | Revoke old permissions, grant new permissions, handle time-bound exceptions |
+| **Leaver** | Transition to terminated status at effective date; block access | Disable/deprovision accounts in each relevant app | Revoke roles, sessions, tokens, and related credentials as supported; transfer ownership |
+| **Rehire** | Verify new relationship, decide whether to link old identity per policy | Provision/reactivate appropriate accounts with controls | Compute new permissions from scratch; never auto-restore all past permissions |
+| **Suspend** | Record reason, timestamp, and restoration conditions | Lock/restrict accounts per policy | Pause sensitive permissions or sessions; verify state before reopening |
 
-### Ví dụ Joiner
+### Joiner Example
 
-Linh có identity đang chờ bắt đầu: `person-1042` với `status=pending`. Trước ngày làm việc, IAM chuẩn bị account IdP và email. Đến thời điểm có hiệu lực, tổ chức cấp quyền nền cho nhóm Hỗ trợ. Quyền nâng cao cần phê duyệt riêng.
+Linh has a pending identity: `person-1042` with `status=pending`. Before the start date, IAM prepares the IdP and email accounts. At the effective time, the organization grants baseline permissions for the Support team. Elevated privileges require separate approval.
 
-### Ví dụ Mover
+### Mover Example
 
-Linh chuyển sang Vận hành. Identity `person-1042` **không đổi**, nhưng `department` và tập quyền mục tiêu thay đổi. CRM giảm quyền ticket; cloud có thể thêm quyền đọc log theo phê duyệt; Git giữ quyền repository nếu nhiệm vụ vẫn cần. Nếu một hệ thống không xử lý thu hồi, trạng thái account tại hệ thống đó trở thành ngoại lệ cần khắc phục.
+Linh transfers to Operations. Identity `person-1042` **does not change**, but `department` and the target entitlement set change. The CRM reduces ticket permissions; cloud may add log-read access upon approval; Git retains repository permissions if duties still require them. If a system fails to revoke access, that account's state becomes an exception requiring remediation.
 
-### Ví dụ Leaver
+### Leaver Example
 
-HRIS xác nhận Linh nghỉ việc. Identity chuyển sang `terminated` khi sự kiện có hiệu lực. IAM khóa IdP, vô hiệu hóa tài khoản ứng dụng, thu hồi quyền đặc quyền, xử lý phiên và credential. Bản ghi identity có thể được lưu phục vụ kiểm toán, còn quyền truy cập phải chấm dứt theo chính sách.
+HRIS confirms Linh resigned. The identity transitions to `terminated` when the event takes effect. IAM locks the IdP, disables application accounts, revokes privileged access, and handles sessions and credentials. The identity record may be retained for auditing while access rights cease per policy.
 
-**Tách biệt quan trọng:** account bị disabled có thể vẫn tồn tại phục vụ lịch sử. **Không cần xóa identity/account ngay để chặn truy cập**; xóa dữ liệu và giữ hồ sơ là quyết định vòng đời dữ liệu khác, chịu chính sách riêng.
+**Important separation:** a disabled account may continue existing for history. **Deleting the identity/account immediately is not required to block access**; data deletion and record retention are separate data-lifecycle decisions governed by their own policies.
 
-## 12. Cách xử lý tài khoản dịch vụ và identity của workload
+## 12. Handling Service Accounts and Workload Identities
 
-Con người không phải chủ thể duy nhất của IAM. Một ứng dụng gọi API, pipeline CI/CD hoặc dịch vụ cloud cũng cần identity và account.
+Humans are not the only IAM principals. An API-calling app, CI/CD pipeline, or cloud service also needs an identity and accounts.
 
-Ví dụ dịch vụ `invoice-worker` xử lý hóa đơn:
+Example `invoice-worker` service processing invoices:
 
-- **Workload identity:** bản ghi `service-invoice-worker`, liên kết với ứng dụng, môi trường, owner và mục đích sử dụng.
-- **Cloud service principal/account:** bản ghi được nhà cung cấp cloud hoặc nền tảng hạ tầng sử dụng để nhận diện workload.
-- **Credential:** cơ chế liên kết workload, chứng chỉ hoặc key dùng để xác thực; ưu tiên thông tin xác thực ngắn hạn nếu nền tảng hỗ trợ.
-- **Entitlement:** quyền chỉ đọc hàng đợi `invoice-events` và ghi vào kho xử lý cụ thể.
-- **Resource:** hàng đợi, bảng dữ liệu hoặc bucket mà workload được phép sử dụng.
+- **Workload identity:** record `service-invoice-worker`, linked to application, environment, owner, and usage purpose.
+- **Cloud service principal/account:** record used by the cloud provider or infrastructure platform to recognize the workload.
+- **Credential:** workload federation mechanism, certificate, or key used for authentication; prefer short-lived credentials if supported by the platform.
+- **Entitlement:** permission only to read the `invoice-events` queue and write to a specific processing store.
+- **Resource:** the queue, database table, or bucket the workload is allowed to use.
 
-Khi workload đổi đội phụ trách, **identity/mục đích có thể giữ nguyên** nhưng owner, account liên quan và quyền phải được đánh giá lại. Khi dịch vụ ngừng, phải thu hồi quyền và credential, decommission account liên quan. Một service account chưa có owner hợp lệ là rủi ro kiểm toán và vận hành, dù chưa từng đăng nhập bằng giao diện người dùng.
+When a workload changes owning team, the **identity/purpose may remain the same**, but the owner, linked accounts, and permissions must be re-evaluated. When the service retires, permissions and credentials must be revoked and associated accounts decommissioned. A service account without a valid owner is an audit and operational risk, even if it has never logged in via a UI.
 
-### Đặc điểm của non-human identity
+### Characteristics of Non-Human Identities
 
-| Đặc điểm | Nhân sự | Workload |
+| Characteristic | Workforce | Workload |
 | --- | --- | --- |
-| Nguồn có thẩm quyền | HRIS, hợp đồng | Service catalog, deployment registry, IaC |
-| Chứng minh danh tính | MFA, passkey, cơ chế người dùng | Workload federation, chứng chỉ, token, secret |
-| Thay đổi vòng đời | Đổi vị trí, chuyển nhóm | Đổi dịch vụ, môi trường, owner, phạm vi |
-| Rủi ro nổi bật | Quyền tồn dư sau Mover/Leaver | Key tồn tại lâu, quyền rộng, owner biến mất |
-| Kiểm soát khuyến nghị | JML, phê duyệt, review, offboarding | Owner, least privilege, rotation, expiry, decommission |
+| Authoritative source | HRIS, contracts | Service catalog, deployment registry, IaC |
+| Proof of identity | MFA, passkeys, user mechanisms | Workload federation, certificates, tokens, secrets |
+| Lifecycle changes | Position change, team transfer | Service, environment, owner, or scope change |
+| Prominent risks | Residual access after Mover/Leaver | Long-lived keys, broad permissions, vanishing owner |
+| Recommended controls | JML, approvals, reviews, offboarding | Owner, least privilege, rotation, expiry, decommission |
 
-**Không dùng một service account chung cho nhiều ứng dụng** nếu việc đó khiến không thể xác định workload nào thực hiện thao tác. Khi không thể tránh một account chia sẻ, cần thiết kế kiểm soát và ghi log bổ sung để giữ khả năng truy vết.
+**Do not share one service account across multiple applications** if doing so makes it impossible to determine which workload performed an action. When a shared account is unavoidable, build additional controls and logging to preserve traceability.
 
-## 13. Sai lầm thường gặp khi ánh xạ identity–account
+## 13. Common Mistakes When Mapping Identity ↔ Account
 
-### 13.1. Sử dụng email làm khóa duy nhất
+### 13.1. Using Email as the Sole Unique Key
 
-Ví dụ hai người dùng ở các thời kỳ khác nhau đều từng được cấp email `support@example.org`. Nếu liên kết các account cũ và mới chỉ theo email, hệ thống có thể gán nhầm dữ liệu hoặc quyền.
+Suppose two users at different times were both assigned `support@example.org`. If old and new accounts are linked only by email, the system could misassign data or permissions.
 
-**Giải pháp:** mapping bằng định danh ổn định, nguồn xác thực đáng tin, tenant và ID đích; thay đổi email là sự kiện cập nhật thuộc tính, không phải điều kiện tự tạo identity mới.
+**Solution:** map using stable identifiers, trusted authoritative sources, tenant, and target IDs; an email change is an attribute update event, not a trigger to auto-create a new identity.
 
-### 13.2. Cấp quyền tại account nhưng không biết identity sở hữu
+### 13.2. Granting Permissions on an Account Without Knowing the Owning Identity
 
-Một tài khoản cloud `ops-admin-old` có quyền cao và chưa rõ người sở hữu. Khi nhân viên cũ rời tổ chức, IAM không thu hồi vì account không nằm trong danh sách liên kết.
+A cloud account `ops-admin-old` holds high privileges and has no clear owner. When the former employee leaves, IAM does not revoke it because the account is missing from the linkage list.
 
-**Giải pháp:** định kỳ đối soát account inventory với identity registry. Account không xác định được owner phải được phân loại, điều tra và giới hạn truy cập theo rủi ro.
+**Solution:** periodically reconcile the account inventory against the identity registry. Accounts with no identifiable owner must be triaged, investigated, and restricted based on risk.
 
-### 13.3. Tin rằng khóa IdP là đủ
+### 13.3. Believing Locking the IdP Is Enough
 
-Tài khoản IdP disabled nhưng ứng dụng vẫn chấp nhận token đã phát hành hoặc giữ account cục bộ hoạt động.
+The IdP account is disabled, yet applications continue accepting already-issued tokens or keep local accounts active.
 
-**Giải pháp:** thiết kế bước deprovision tại ứng dụng và cơ chế thu hồi session/token/credential theo khả năng nền tảng; đo thời gian thực thi, không chỉ trạng thái IdP.
+**Solution:** design application-level deprovisioning steps and session/token/credential revocation mechanisms per platform capability; measure enforcement latency, not just IdP status.
 
-### 13.4. Đồng nhất trạng thái identity với trạng thái account
+### 13.4. Equating Identity Status with Account Status
 
-Identity `terminated` nhưng account Git vẫn `active`. Ngược lại, account CRM có thể bị khóa tạm do vi phạm chính sách dù identity nhân sự vẫn `active`.
+The identity is `terminated`, yet the Git account remains `active`. Conversely, a CRM account might be temporarily locked due to a policy violation while the workforce identity remains `active`.
 
-**Giải pháp:** lưu riêng **desired state** từ chính sách và **actual state** từ ứng dụng; so sánh và cảnh báo độ lệch.
+**Solution:** store **desired state** from policy separately from **actual state** from applications; compare them and alert on drift.
 
-### 13.5. Rehire tự động phục hồi mọi quyền cũ
+### 13.5. Auto-Restoring All Old Permissions on Rehire
 
-Người từng làm quản trị cloud quay lại với vai trò phân tích dữ liệu. Nếu bật lại account và toàn bộ nhóm cũ, người đó có thể được cấp đặc quyền không cần thiết.
+Someone who used to be a cloud admin returns in a data analyst role. Reactivating the old account and all previous groups may grant unneeded privileges.
 
-**Giải pháp:** xác minh quan hệ mới, tính quyền dựa trên vai trò hiện tại và phê duyệt lại quyền đặc biệt.
+**Solution:** verify the new relationship, compute permissions based on the current role, and require fresh approval for special privileges.
 
-### 13.6. Chuyển quyền sở hữu tài khoản dịch vụ mà không quản lý khóa
+### 13.6. Transferring Service Account Ownership Without Managing Keys
 
-Một workload còn chạy bình thường nhưng người từng tạo API key đã nghỉ. Việc chỉ đổi owner trong bảng danh tính không làm key cũ mất hiệu lực.
+A workload still runs normally, but the person who created its API key resigned. Changing only the owner in an identity table does not invalidate the old key.
 
-**Giải pháp:** rà soát credential, secret, token và trust relationship; rotate/revoke theo quy trình tránh gián đoạn dịch vụ.
+**Solution:** review credentials, secrets, tokens, and trust relationships; rotate/revoke via a process that avoids service disruption.
 
-## 14. Xây dựng cơ chế đồng bộ an toàn giữa identity và account
+## 14. Building a Safe Synchronization Mechanism Between Identity and Account
 
-Một kiến trúc IAM thường nhận sự kiện từ nguồn có thẩm quyền và chuyển thành thay đổi trên nhiều ứng dụng:
+An IAM architecture typically receives events from an authoritative source and translates them into changes across multiple applications:
 
 ```mermaid
 flowchart TD
-    H["Nguồn có thẩm quyền<br/>HRIS / service catalog"] --> E["Sự kiện JML<br/>identity + version + effective time"]
-    E --> I["Identity registry<br/>ID ổn định, trạng thái, thuộc tính"]
-    I --> D["Policy / RBAC / ABAC<br/>Tập quyền mục tiêu"]
-    D --> M["Account mappings<br/>Hệ thống + tenant + account ID"]
+    H["Authoritative source<br/>HRIS / service catalog"] --> E["JML event<br/>identity + version + effective time"]
+    E --> I["Identity registry<br/>Stable ID, status, attributes"]
+    I --> D["Policy / RBAC / ABAC<br/>Target entitlement set"]
+    D --> M["Account mappings<br/>System + tenant + account ID"]
     M --> P["Provision / update / revoke<br/>SCIM / API / connector"]
     P --> A["IdP / Directory"]
-    P --> B["Ứng dụng SaaS"]
+    P --> B["SaaS apps"]
     P --> C["Cloud / On-premises"]
     A --> R["Readback / reconciliation"]
     B --> R
     C --> R
-    R -->|"Mismatch / failure"| Q["Retry, cảnh báo, xử lý ngoại lệ"]
+    R -->|"Mismatch / failure"| Q["Retry, alert, exception handling"]
     Q --> P
-    R --> U["Audit: ai, làm gì, khi nào, kết quả"]
+    R --> U["Audit: who, what, when, outcome"]
 ```
 
-### Điều kiện cần để hệ thống tin cậy
+### Conditions Required for a Reliable System
 
-1. **Authoritative source:** chỉ nguồn được phép mới cập nhật trạng thái/thuộc tính quan trọng.
-2. **Stable identity key:** liên kết bằng ID ổn định thay vì email, có quản lý phạm vi tenant và nguồn.
-3. **Idempotency:** nhận lại sự kiện không tạo account mới hoặc cấp trùng quyền.
-4. **Event ordering/versioning:** sự kiện cũ đến trễ không kích hoạt lại account đã terminated.
-5. **Effective time:** áp dụng thay đổi theo thời điểm có hiệu lực, chú ý múi giờ và điều kiện khẩn cấp.
-6. **Least privilege:** tính tập quyền tối thiểu theo vai trò và bối cảnh; phê duyệt ngoại lệ.
-7. **Retry và lỗi từng phần:** ứng dụng lỗi thì ghi nhận và xử lý lại, không giả định giao dịch nguyên tử xuyên nhiều hệ thống.
-8. **Reconciliation:** đọc trạng thái đích để biết tài khoản/quyền còn sai lệch không.
-9. **Audit và ownership:** mọi account và entitlement có thể truy ngược chủ thể, căn cứ và kết quả thực thi.
+1. **Authoritative source:** only authorized sources may update critical statuses/attributes.
+2. **Stable identity key:** link by stable ID rather than email, managing tenant and source scope.
+3. **Idempotency:** receiving the same event again does not create new accounts or duplicate permissions.
+4. **Event ordering/versioning:** late stale events do not reactivate terminated accounts.
+5. **Effective time:** apply changes at the effective timestamp, minding time zones and emergency conditions.
+6. **Least privilege:** compute minimal entitlement sets by role and context; require approvals for exceptions.
+7. **Retries and partial failures:** if an app fails, record and retry it without assuming atomic cross-system transactions.
+8. **Reconciliation:** read target state to see if accounts/permissions still have drift.
+9. **Auditing and ownership:** every account and entitlement can be traced back to its subject, basis, and execution outcome.
 
-### Ví dụ giả mã xử lý sự kiện
+### Illustrative Event-Processing Pseudocode
 
 ```text
 onLifecycleEvent(event):
@@ -462,13 +462,13 @@ onLifecycleEvent(event):
     reconcileLinkedAccounts(identity)
 ```
 
-Đây là mô hình tư duy, không phải mã production hoàn chỉnh. Trong thực tế, cập nhật version và trạng thái phải có kiểm soát tranh chấp đồng thời (concurrency control); khi Leaver khẩn cấp, việc chặn truy cập có thể phải được ưu tiên trước các tác vụ ít quan trọng.
+This is a mental model, not production-ready code. In reality, version and status updates require concurrency control; during urgent Leavers, blocking access may need priority over less critical tasks.
 
-## 15. Kiểm toán nên ghi ở cấp identity hay account?
+## 15. Should Auditing Be Recorded at the Identity or Account Level?
 
-Cần **cả hai**. Nếu log chỉ ghi `crm-user-114`, người điều tra có thể không biết đó là Linh tại thời điểm sự kiện. Nếu chỉ ghi `person-1042`, người điều tra lại không biết ứng dụng và account nào thực hiện thao tác.
+**Both** are needed. If logs only record `crm-user-114`, an investigator might not know it belonged to Linh at the time of the event. If they only record `person-1042`, the investigator will not know which application and account performed the action.
 
-Ví dụ sự kiện thu hồi quyền:
+Example entitlement revocation event:
 
 ```json
 {
@@ -488,90 +488,89 @@ Ví dụ sự kiện thu hồi quyền:
 }
 ```
 
-Những trường nên có trong audit trail:
+Fields that should appear in an audit trail:
 
-- **Ai hoặc cái gì:** identity ID, loại chủ thể, account ID, tác nhân thực thi;
-- **Ở đâu:** ứng dụng, tài nguyên, tenant;
-- **Thay đổi gì:** account state, role/group/entitlement, credential hoặc session liên quan;
-- **Vì sao:** sự kiện JML, yêu cầu/đơn phê duyệt, policy version;
-- **Khi nào:** thời điểm hiệu lực, gửi lệnh, áp dụng và xác minh;
-- **Kết quả:** thành công, thất bại, retry, xử lý thủ công và bằng chứng;
-- **Liên kết:** correlation ID để nối các sự kiện qua HRIS, IAM, IdP và ứng dụng.
+- **Who or what:** identity ID, subject type, account ID, executing actor;
+- **Where:** application, resource, tenant;
+- **What changed:** account state, role/group/entitlement, related credential or session;
+- **Why:** JML event, request/approval record, policy version;
+- **When:** effective time, dispatch time, enforcement time, verification time;
+- **Outcome:** success, failure, retry, manual handling, and evidence;
+- **Linkage:** correlation ID connecting events across HRIS, IAM, IdP, and applications.
 
-Log cần có kiểm soát truy cập, cơ chế giữ tính toàn vẹn và thời hạn lưu phù hợp. **Không lưu mật khẩu, API key, access token hoặc secret ở dạng rõ** trong audit log.
+Logs need access control, integrity protection, and appropriate retention periods. **Do not log passwords, API keys, access tokens, or secrets in plaintext** in audit logs.
 
-### Chỉ số gắn trực tiếp identity với account
+### Metrics Directly Linking Identity to Account
 
-| Chỉ số | Cách đo / ý nghĩa |
+| Metric | Measurement / Meaning |
 | --- | --- |
-| **Account linkage coverage** | Tỷ lệ account ứng dụng ánh xạ được tới identity hoặc owner hợp lệ |
-| **Orphan account count** | Số account không tìm được danh tính/chủ sở hữu được xác minh |
-| **Identity–account state drift** | Số account có trạng thái không phù hợp lifecycle/policy |
-| **Joiner account readiness** | Tỷ lệ account cần thiết sẵn sàng tại ngày hiệu lực |
-| **Mover residual entitlements** | Số quyền còn trên account sau khi không còn thuộc tập quyền mục tiêu |
-| **Leaver revocation latency** | Độ trễ từ sự kiện hợp lệ tới khi từng account/đường truy cập được xác nhận đã chặn |
-| **Credential ownership coverage** | Tỷ lệ key/token/service account xác định được owner và vòng đời |
+| **Account linkage coverage** | Percentage of application accounts mapped to a valid identity or owner |
+| **Orphan account count** | Number of accounts with no verified identity/owner |
+| **Identity–account state drift** | Number of accounts whose state conflicts with lifecycle/policy |
+| **Joiner account readiness** | Percentage of required accounts ready on the effective date |
+| **Mover residual entitlements** | Number of permissions remaining on accounts after leaving the target entitlement set |
+| **Leaver revocation latency** | Latency from a valid departure event until each account/access path is confirmed blocked |
+| **Credential ownership coverage** | Percentage of keys/tokens/service accounts with an identified owner and lifecycle |
 
-Mục tiêu SLA/SLO tùy mức độ nhạy cảm, yêu cầu nghiệp vụ và khả năng nền tảng; không có một ngưỡng duy nhất cho mọi hệ thống.
+SLA/SLO targets depend on sensitivity, business requirements, and platform capabilities; there is no single threshold for every system.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercises
 
-### Tình huống 1: Đổi email
+### Scenario 1: Email Change
 
-Nhân viên `person-1042` đổi email từ `linh.old@example.org` sang `linh.new@example.org` nhưng vẫn cùng mã nhân sự.
+Employee `person-1042` changes email from `linh.old@example.org` to `linh.new@example.org` while keeping the same employee ID.
 
-**Câu hỏi:** Cần tạo identity mới không? Account Git và CRM phải xử lý thế nào?
+**Question:** Should a new identity be created? How should Git and CRM accounts be handled?
 
-**Hướng giải:** Giữ identity và ID ổn định. Cập nhật thuộc tính email ở account liên kết nếu ứng dụng yêu cầu; xác minh mapping bằng ID đích thay vì chỉ theo email. Kiểm tra ứng dụng nào sử dụng email làm login/identifier để có quy trình chuyển đổi an toàn.
+**Solution guide:** Keep the identity and stable ID. Update the email attribute on linked accounts if required by the application; verify mapping by target ID rather than email alone. Check which applications use email as login/identifier to ensure a safe transition.
 
-### Tình huống 2: Chuyển phòng ban
+### Scenario 2: Department Transfer
 
-Account CRM vẫn có role `SupportAgent` dù identity đã có `department=Finance`.
+The CRM account still has the `SupportAgent` role even though the identity already has `department=Finance`.
 
-**Câu hỏi:** Identity hay account đang sai? Vì sao RBAC/ABAC có thể chịu ảnh hưởng?
+**Question:** Is the identity or the account wrong? Why might RBAC/ABAC be affected?
 
-**Hướng giải:** Identity có thể đã đúng, nhưng trạng thái entitlement trên account bị drift. So sánh desired với actual; thu hồi role cũ, cấp quyền mới theo phê duyệt và xác minh tại CRM. Nếu ABAC dùng thuộc tính cũ trong phiên, cần xử lý làm mới dữ liệu chính sách.
+**Solution guide:** The identity may already be right, while entitlement state on the account has drifted. Compare desired vs. actual; revoke the old role, grant new permissions per approval, and verify in the CRM. If ABAC relies on stale session attributes, refresh policy data.
 
-### Tình huống 3: Nhân viên nghỉ việc
+### Scenario 3: Employee Departure
 
-IdP disabled account `idp-user-482` nhưng account Git `git-user-731` và personal access token vẫn hoạt động.
+The IdP disabled account `idp-user-482`, but Git account `git-user-731` and a personal access token still work.
 
-**Câu hỏi:** Có thể tuyên bố Leaver đã hoàn tất không?
+**Question:** Can Leaver be declared complete?
 
-**Hướng giải:** Chưa. Phải kiểm tra và deprovision account Git, thu hồi token/phiên/credential phù hợp, đối soát và ghi nhận thời điểm thực thi tại từng hệ thống.
+**Solution guide:** Not yet. The Git account must be checked and deprovisioned, relevant tokens/sessions/credentials revoked, reconciled, and enforcement timestamps recorded per system.
 
-### Tình huống 4: Service account vô chủ
+### Scenario 4: Ownerless Service Account
 
-Một service account có quyền production và credential dài hạn; người tạo account đã chuyển nhóm.
+A service account has production permissions and long-lived credentials; its creator transferred teams.
 
-**Câu hỏi:** Chủ thể nào cần được quản lý?
+**Question:** Which entity needs to be managed?
 
-**Hướng giải:** Xác định workload/ứng dụng sử dụng, nguồn có thẩm quyền và owner hiện tại. Liên kết account với workload identity hoặc đăng ký quản trị phù hợp, đánh giá lại quyền tối thiểu và thực hiện rotation/revocation khi cần.
+**Solution guide:** Identify the using workload/application, authoritative source, and current owner. Link the account to a workload identity or proper governance registry, re-evaluate least privilege, and perform rotation/revocation as needed.
 
-### Tình huống 5: Tái tuyển dụng
+### Scenario 5: Rehire
 
-Một nhân viên từng là quản trị viên trở lại sau một năm với công việc hỗ trợ khách hàng.
+A former administrator returns after one year in a customer support role.
 
-**Câu hỏi:** Có thể kích hoạt lại account cũ và giữ nguyên role không?
+**Question:** Can the old account be reactivated with its original roles intact?
 
-**Hướng giải:** Không tự khôi phục quyền. Cần xác minh mối quan hệ mới, quyết định tái sử dụng identity/account theo chính sách, tính quyền mới và phê duyệt lại mọi đặc quyền.
+**Solution guide:** Do not auto-restore permissions. Verify the new relationship, decide on reusing the identity/account per policy, compute new permissions, and require fresh approval for any special privileges.
 
-## 17. Danh sách tự kiểm tra khi thiết kế hệ thống
+## 17. System Design Self-Checklist
 
-Trước khi tích hợp một ứng dụng mới vào IAM, hãy tự trả lời:
+Before integrating a new application into IAM, answer:
 
-1. **Identity nào** đại diện cho chủ thể và nguồn nào xác nhận danh tính đó?
-2. **Account ID** ở ứng dụng đích là gì, có tenant/namespace nào và được liên kết bằng khóa nào?
-3. Username/email có thể đổi không? Nếu đổi, mapping có còn chính xác?
-4. Ai là **chủ sở hữu** của account, đặc biệt account dịch vụ và account đặc quyền?
-5. Ứng dụng dùng **SSO/OIDC/SAML** để xác thực? Có tài khoản cục bộ hoặc JIT provisioning không?
-6. Có **SCIM/API/connector** để tạo, cập nhật, vô hiệu hóa account và nhóm không?
-7. Quyền được quyết định bằng **RBAC, ABAC** hay chính sách cục bộ nào? Quyền có thời hạn không?
-8. Khi **Mover**, account nào phải giảm quyền? Khi **Leaver**, tài khoản, phiên, token, key nào phải thu hồi?
-9. Nếu ứng dụng lỗi hoặc sự kiện tới sai thứ tự, hệ thống có retry, versioning và reconciliation không?
-10. Có thể truy vết từ identity đến **từng account, quyền và kết quả thu hồi thực tế** không?
+1. **Which identity** represents the subject, and which source confirms that identity?
+2. What is the **Account ID** in the target app, which tenant/namespace does it live in, and which key links it?
+3. Can username/email change? If it changes, does the mapping stay accurate?
+4. Who is the **owner** of the account, especially for service accounts and privileged accounts?
+5. Does the app use **SSO/OIDC/SAML** for authentication? Are there local accounts or JIT provisioning?
+6. Is there **SCIM/API/connector** support to create, update, and disable accounts and groups?
+7. Are permissions decided by **RBAC, ABAC**, or local policies? Do permissions have expiration times?
+8. On **Mover**, which accounts must lose permissions? On **Leaver**, which accounts, sessions, tokens, and keys must be revoked?
+9. If the app fails or events arrive out of order, does the system have retries, versioning, and reconciliation?
+10. Can you trace from an identity to **every account, permission, and actual revocation result**?
 
-### Ghi nhớ
+### Key Takeaways
 
-**Identity là danh tính được tổ chức quản trị; account là sự hiện diện của danh tính đó trong một hệ thống cụ thể.** Một identity có thể liên kết nhiều account, và mỗi account có trạng thái, quyền, credential, phiên và lịch sử riêng. Quản lý vòng đời IAM theo **Joiner–Mover–Leaver** chỉ thực sự hiệu quả khi **trạng thái identity từ nguồn có thẩm quyền được chuyển thành thay đổi đúng trên mọi account liên quan**, sử dụng IdP/SSO, SCIM, RBAC/ABAC và cơ chế đối soát, kiểm toán để ngăn quyền truy cập tồn dư.
-
+**An identity is the entity governed by the organization; an account is that identity's presence in a specific system.** One identity can link to multiple accounts, and each account has its own status, permissions, credentials, sessions, and history. IAM lifecycle management under **Joiner–Mover–Leaver** is truly effective only when **identity state from authoritative sources translates into accurate changes across every linked account**, using IdP/SSO, SCIM, RBAC/ABAC, reconciliation, and auditing to prevent residual access.

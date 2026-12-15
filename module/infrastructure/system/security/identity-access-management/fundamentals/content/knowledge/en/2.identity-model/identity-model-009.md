@@ -1,46 +1,46 @@
 # Pseudonymous identity
 
-## 1. Danh tính dùng bí danh là gì?
+## 1. What is a pseudonymous identity?
 
-**Pseudonymous identity** là danh tính được biểu diễn bằng một bí danh hoặc định danh thay thế, cho phép hệ thống nhận biết chủ thể trong một phạm vi nhất định mà không cần trực tiếp sử dụng tên thật hay các thuộc tính nhận diện trực tiếp.
+A **pseudonymous identity** is an identity represented by an alias or substitute identifier, allowing a system to recognize a subject within a defined scope without directly using their real name or direct identifying attributes.
 
-Ví dụ, ứng dụng đào tạo có thể nhận biết một nhân viên bằng mã `p_train_7cf2`. Ứng dụng lưu tiến độ học và kiểm tra quyền của chủ thể này mà không cần biết họ tên, email hoặc mã nhân viên dùng chung trong toàn doanh nghiệp.
+For example, a training application may recognize an employee by the code `p_train_7cf2`. The application saves learning progress and checks this subject's permissions without needing to know their full name, email, or enterprise-wide employee ID.
 
-Pseudonymous identity vẫn có thể là danh tính đã xác thực. Người dùng có thể đăng nhập bằng một phương thức mạnh; sau đó ứng dụng chỉ nhận một định danh có phạm vi phù hợp. **Ẩn tên thật với ứng dụng không đồng nghĩa bỏ xác thực.**
+A pseudonymous identity can still be an authenticated identity. A user can sign in with a strong method; the application then receives only an appropriately scoped identifier. **Hiding the real name from the application does not mean skipping authentication.**
 
-Mục tiêu của cách biểu diễn này là giảm thông tin nhận diện được đưa đến nơi không cần, đồng thời kiểm soát khả năng liên kết hoạt động của cùng một chủ thể giữa các hệ thống. Nó không tự bảo đảm rằng chủ thể không thể bị nhận diện lại.
+The goal of this representation is to reduce identifying information sent where it is not needed, while controlling the ability to link activities of the same subject across systems. It does not by itself guarantee that the subject cannot be re-identified.
 
-Trong IAM, danh tính dùng bí danh cần phối hợp với xác thực, quản lý phiên, RBAC/ABAC, SSO, liên kết danh tính và kiểm toán. Đổi tên người dùng thành một chuỗi khó đọc chỉ là một phần nhỏ của thiết kế.
+In IAM, pseudonymous identities must work alongside authentication, session management, RBAC/ABAC, SSO, identity federation, and auditing. Replacing a user's name with an opaque string is only a small part of the design.
 
-Sau bài này, người học cần giải thích được bí danh hoạt động trong phạm vi nào, nhận ra các đường liên kết ngoài định danh chính và lựa chọn mô hình định danh phù hợp với nhu cầu sử dụng.
+After this lesson, learners should be able to explain within what scope an alias operates, recognize correlation paths outside the primary identifier, and choose an identity model suited to usage requirements.
 
-## 2. Phân biệt pseudonymity với các khái niệm gần nhau
+## 2. Distinguishing pseudonymity from closely related concepts
 
-| Khái niệm | Đặc điểm | Ví dụ | Giới hạn cần nhớ |
+| Concept | Characteristic | Example | Limitation to remember |
 | --- | --- | --- | --- |
-| Named identity | Biểu diễn trực tiếp bằng thông tin nhận diện | Hồ sơ có họ tên và email công việc | Dễ làm lộ thông tin hơn mức ứng dụng cần |
-| Pseudonymous identity | Dùng định danh thay thế trong một phạm vi | Chủ thể `p_train_7cf2` trong ứng dụng học tập | Vẫn có thể bị liên kết hoặc nhận diện lại |
-| Anonymous access | Không thiết lập một danh tính người dùng được nhận biết theo mô hình của dịch vụ | Xem một trang công khai mà không đăng nhập | Metadata vẫn có thể cho phép theo dõi hoặc suy luận |
-| Pseudonymization | Quá trình thay thông tin nhận diện bằng bí danh | Thay mã nhân viên bằng mã riêng của ứng dụng | Cần bảo vệ ánh xạ và các dữ liệu còn lại |
-| Anonymization | Xử lý nhằm loại bỏ khả năng nhận diện theo mô hình đánh giá đã xác định | Dữ liệu được xử lý để không còn quy về cá nhân trong phạm vi đánh giá | Không đạt được chỉ bằng cách bỏ tên hoặc thay bằng ID |
-| Encryption | Bảo vệ nội dung bằng cơ chế mật mã có khóa | Mã hóa một trường dữ liệu khi lưu | Không tự tạo sự tách biệt danh tính giữa các ứng dụng |
-| Tokenization | Thay dữ liệu bằng một giá trị đại diện, thường có cơ chế ánh xạ | Dùng mã thay thế từ một kho ánh xạ | “Token” ở đây không tự là OAuth access token |
+| Named identity | Represented directly by identifying information | Profile with full name and work email | Easily exposes more information than the application needs |
+| Pseudonymous identity | Uses a substitute identifier within a scope | Subject `p_train_7cf2` in the learning application | Can still be correlated or re-identified |
+| Anonymous access | Does not establish a recognized user identity under the service's model | Viewing a public page without signing in | Metadata may still permit tracking or inference |
+| Pseudonymization | Process of replacing identifying information with an alias | Replacing employee ID with an app-specific code | Mapping and remaining data must be protected |
+| Anonymization | Processing aimed at eliminating identifiability under a defined evaluation model | Data processed so it can no longer be attributed to an individual within the evaluation scope | Not achieved merely by dropping names or replacing with IDs |
+| Encryption | Protecting content via a keyed cryptographic mechanism | Encrypting a data field at rest | Does not by itself create identity separation across applications |
+| Tokenization | Replacing data with a surrogate value, typically with a mapping mechanism | Using a substitute code from a token vault | "Token" here is not automatically an OAuth access token |
 
-Một tài khoản diễn đàn mang tên “Gió Biển” có thể là pseudonymous identity nếu dịch vụ nhận biết cùng một chủ thể qua các lần sử dụng mà không cần công khai tên thật. Tuy nhiên, nếu hồ sơ vẫn hiển thị email công việc và ảnh chân dung, mức che giấu danh tính thực tế có thể rất thấp.
+A forum account named "Sea Breeze" can be a pseudonymous identity if the service recognizes the same subject across uses without disclosing their real name. However, if the profile still displays a work email and portrait photo, actual identity concealment may be very low.
 
-Tương tự, một bảng sự kiện chỉ có `user_id` nhưng mỗi dòng gắn với lịch trình, vị trí và chức danh hiếm chưa chắc khó quy về một người cụ thể.
+Similarly, an event table containing only `user_id` where each row is paired with schedule, location, and a rare job title is not necessarily hard to attribute to a specific person.
 
-## 3. Bí danh không phải thông tin xác thực hay quyền truy cập
+## 3. An alias is neither an authentication credential nor an access permission
 
-Cần tách ba vai trò:
+Three roles must be separated:
 
-1. **Định danh:** mã nào dùng để tham chiếu chủ thể?
-2. **Xác thực:** bằng chứng nào cho phép chấp nhận yêu cầu là của chủ thể đó?
-3. **Authorization:** chủ thể được làm gì trên tài nguyên nào?
+1. **Identification:** which code is used to reference the subject?
+2. **Authentication:** what evidence allows accepting the request as belonging to that subject?
+3. **Authorization:** what is the subject allowed to do on which resources?
 
-Một bí danh thường chỉ làm nhiệm vụ thứ nhất. Biết mã `p_train_7cf2` không cho phép người khác đăng nhập hoặc đọc tiến độ học của chủ thể đó.
+An alias typically performs only the first role. Knowing the code `p_train_7cf2` does not allow someone else to sign in or read that subject's learning progress.
 
-Ví dụ:
+For example:
 
 ```text
 subject = p_train_7cf2
@@ -48,86 +48,86 @@ action = learning-progress.read
 resource.owner = p_train_7cf2
 ```
 
-API vẫn phải xác thực yêu cầu và kiểm tra quan hệ sở hữu. Không nhận một `subjectId` do client tự gửi rồi coi đó là danh tính đã xác thực.
+The API must still authenticate the request and verify ownership. Do not accept a `subjectId` self-sent by the client and treat it as an authenticated identity.
 
-Bí danh khó đoán có thể giảm một số cách dò tìm định danh, nhưng không thay thế kiểm tra quyền trên từng đối tượng. Một URL chứa mã ngẫu nhiên vẫn cần kiểm soát truy cập nếu tài nguyên không được thiết kế để chia sẻ công khai.
+Unpredictable aliases can reduce certain forms of identifier enumeration, yet do not replace object-level permission checks. A URL containing a random code still needs access control if the resource is not designed for public sharing.
 
-Ngược lại, nếu hệ thống chủ động dùng một đường dẫn bí mật như capability để cấp quyền, giá trị đó đang đóng thêm vai trò thông tin mang quyền truy cập. Không nên nhầm mô hình này với một định danh chủ thể thông thường.
+Conversely, if the system intentionally uses a secret link as a capability to grant permissions, that value is also acting as an access-bearing credential. That model should not be confused with an ordinary subject identifier.
 
-## 4. Ba câu hỏi xác định phạm vi của bí danh
+## 4. Three questions defining the scope of an alias
 
-### 4.1. Ai cần nhận biết cùng một chủ thể?
+### 4.1. Who needs to recognize the same subject?
 
-Ứng dụng học tập cần liên kết nhiều lần đăng nhập để khôi phục tiến độ. Vì vậy, nó thường cần bí danh ổn định trong phạm vi tài khoản học tập.
+A learning application needs to link multiple sign-ins to restore progress. Therefore, it usually needs a stable alias within the learning account scope.
 
-Một báo cáo tổng hợp có thể không cần mã người dùng. Một hoạt động chỉ cần phân biệt các phiên có thể dùng định danh ngắn hạn, nhưng không được mặc định rằng thay ID mỗi phiên đã loại bỏ khả năng liên kết bằng dữ liệu khác.
+An aggregate report might not need user IDs at all. An activity that only needs to distinguish sessions can use short-lived identifiers, though you must not assume changing IDs every session eliminates linkability via other data.
 
-Độ ổn định của bí danh phải phục vụ mục đích cụ thể. Mã càng bền vững và xuất hiện càng rộng thì càng thuận tiện cho truy vết, nhưng cũng càng dễ trở thành điểm nối dữ liệu.
+Alias stability must serve a specific purpose. The more durable and widely visible a code is, the more convenient it is for tracing, yet the easier it becomes a data join key.
 
-### 4.2. Những hệ thống nào được phép liên kết hoạt động?
+### 4.2. Which systems are allowed to correlate activities?
 
-Giả sử doanh nghiệp có ứng dụng đào tạo và diễn đàn trao đổi. Cả hai cần xác thực tư cách thành viên, nhưng không cần tự động ghép lịch sử hoạt động của người dùng với nhau.
+Suppose an enterprise has a training application and a discussion forum. Both must verify membership, yet do not need to automatically merge users' activity histories together.
 
-Có thể cấp hai bí danh khác nhau:
+Two different aliases can be issued:
 
 ```text
-Chủ thể nội bộ: usr_710
+Internal subject: usr_710
 
-Trong ứng dụng đào tạo: p_train_7cf2
-Trong diễn đàn:         p_forum_a918
+In training app: p_train_7cf2
+In forum:        p_forum_a918
 ```
 
-Nếu cả hai ứng dụng đều nhận thêm `employeeId = E0710`, việc đổi `sub` không ngăn chúng ghép dữ liệu bằng mã nhân viên. Phạm vi không chỉ nằm ở định danh chính mà còn ở toàn bộ dữ liệu được chia sẻ.
+If both applications also receive `employeeId = E0710`, changing `sub` does not stop them from joining data by employee ID. Scope lies not only in the primary identifier, but across all shared data.
 
-Phạm vi có thể dựa trên ứng dụng, nhóm ứng dụng, tenant hoặc mục đích xử lý. Cần định nghĩa rõ thay vì mặc định “mỗi nơi một mã” là đủ cho mọi trường hợp.
+Scope can be based on application, application group, tenant, or processing purpose. It must be clearly defined rather than assuming "one code per place" suffices for all cases.
 
-### 4.3. Ai được phép biết hoặc khôi phục liên kết?
+### 4.3. Who is allowed to know or recover the link?
 
-Trong mô hình liên kết danh tính, IdP hoặc dịch vụ ánh xạ có thể biết bí danh thuộc chủ thể nội bộ nào. Ứng dụng chỉ biết bí danh của mình.
+In a federated identity model, the IdP or mapping service may know which internal subject an alias belongs to. The application knows only its own alias.
 
-Một số dịch vụ dùng bí danh do người dùng tự tạo và không lưu tên thật hay ánh xạ tới danh tính ngoài đời. Vì vậy, không phải mọi pseudonymous identity đều có một bảng để tìm ra tên thật.
+Some services use user-chosen aliases and store neither real names nor mappings to real-world identities. Therefore, not every pseudonymous identity has a table to look up a real name.
 
-Khi có cơ chế nhận diện lại, cần xác định ai có thể sử dụng, vì mục đích nào và để lại dấu vết gì. Không nên cấp cho mọi quản trị viên ứng dụng quyền truy cập toàn bộ ánh xạ danh tính.
+When a re-identification mechanism exists, you must define who can use it, for what purpose, and what audit trail it leaves. Not every application administrator should be granted access to the full identity mapping.
 
-## 5. Mô hình tách danh tính trong hệ thống IAM
+## 5. Identity separation model in an IAM system
 
 ```mermaid
 flowchart TD
-    U["Người dùng"]
-    IDP["IdP: xác thực chủ thể"]
-    M["Dịch vụ tạo và quản lý bí danh theo phạm vi"]
-    V["Kho ánh xạ được bảo vệ"]
-    A["Ứng dụng đào tạo: p_train_7cf2"]
-    B["Diễn đàn: p_forum_a918"]
-    C["Quy trình truy vết được cấp quyền"]
+    U["User"]
+    IDP["IdP: authenticates subject"]
+    M["Scoped alias creation and management service"]
+    V["Protected mapping store"]
+    A["Training app: p_train_7cf2"]
+    B["Forum: p_forum_a918"]
+    C["Authorized tracing workflow"]
 
-    U -->|"Cung cấp bằng chứng xác thực"| IDP
-    IDP -->|"Chủ thể nội bộ đã được xác định"| M
-    M <-->|"Đọc hoặc tạo liên kết có kiểm soát"| V
-    M -->|"Kết quả xác thực cho phạm vi đào tạo"| A
-    M -->|"Kết quả xác thực cho phạm vi diễn đàn"| B
-    C -->|"Yêu cầu liên kết theo mục đích được phép"| V
+    U -->|"Provides authentication evidence"| IDP
+    IDP -->|"Identified internal subject"| M
+    M <-->|"Controlled read or create link"| V
+    M -->|"Auth result for training scope"| A
+    M -->|"Auth result for forum scope"| B
+    C -->|"Requests link for permitted purpose"| V
 ```
 
-Sơ đồ mô tả một phương án có kho ánh xạ, không phải cấu trúc bắt buộc của mọi hệ thống. Việc truyền kết quả xác thực cần dùng giao thức và cơ chế bảo vệ phù hợp; không chỉ gửi một chuỗi bí danh rồi yêu cầu ứng dụng tin.
+The diagram describes one option using a mapping store, not a mandatory structure for every system. Passing authentication results must use appropriate protocols and protections; do not simply send an alias string and expect the application to trust it.
 
-Tại ứng dụng đào tạo, principal có thể được ánh xạ từ định danh bên ngoài sang tài khoản cục bộ. Ứng dụng lưu tiến độ dưới khóa cục bộ đó và không cần lưu mã nhân sự gốc.
+At the training application, the principal can be mapped from the external identifier to a local account. The application stores progress under that local key and does not need to store the original HR ID.
 
-Dịch vụ giữ ánh xạ trở thành thành phần nhạy cảm. Nếu bị truy cập trái phép, nó có thể làm lộ liên kết giữa nhiều ứng dụng dù từng ứng dụng riêng lẻ chỉ giữ một bí danh.
+The service holding mappings becomes a sensitive component. If accessed without authorization, it can expose links across multiple applications even though each individual application only holds one alias.
 
-## 6. Bí danh trong SSO và OIDC
+## 6. Aliases in SSO and OIDC
 
-### 6.1. SSO không bắt buộc mọi ứng dụng thấy cùng một mã người dùng
+### 6.1. SSO does not require every application to see the same user ID
 
-SSO cho phép tái sử dụng kết quả đăng nhập trong một quan hệ tin cậy phù hợp. Các ứng dụng vẫn có thể nhận những định danh chủ thể khác nhau.
+SSO allows reusing a sign-in result within an appropriate trust relationship. Applications can still receive different subject identifiers.
 
-Trong OIDC, subject identifier có thể được phát hành theo mô hình public hoặc pairwise. Với pairwise subject identifier, giá trị `sub` được phân biệt theo sector mà client thuộc về. Các client trong cùng sector có thể nhận cùng giá trị cho một chủ thể.
+In OIDC, subject identifiers can be issued under a public or pairwise model. With pairwise subject identifiers, the `sub` value is differentiated by the sector to which the client belongs. Clients in the same sector may receive the same value for a subject.
 
-Do đó, không nên mô tả pairwise là “mỗi client chắc chắn luôn có một mã khác nhau”. Việc nhóm client và cấu hình sector quyết định ranh giới liên kết.
+Therefore, pairwise should not be described as "every client is guaranteed to always have a different code." Client grouping and sector configuration determine correlation boundaries.
 
-### 6.2. Ứng dụng vẫn phải xác minh kết quả xác thực
+### 6.2. Applications must still verify authentication results
 
-Trích đoạn claims minh họa cho hai bên nhận:
+Illustrative claims excerpts for two audiences:
 
 ```json
 {
@@ -145,45 +145,45 @@ Trích đoạn claims minh họa cho hai bên nhận:
 }
 ```
 
-Đây chỉ là trích đoạn dữ liệu để minh họa phạm vi định danh, không phải token hoàn chỉnh. Ứng dụng phải kiểm tra bằng chứng và các ràng buộc của giao thức trước khi tin claims.
+These are data excerpts illustrating identifier scope, not complete tokens. The application must verify evidence and protocol constraints before trusting claims.
 
-Trong phạm vi issuer, ứng dụng dùng `sub` phù hợp để nhận diện chủ thể. Khi lưu liên kết bên ngoài, cần giữ cả issuer và subject; không mặc định `sub` là duy nhất toàn cục.
+Within the issuer's scope, the application uses the appropriate `sub` to identify the subject. When storing external links, both issuer and subject must be preserved; do not assume `sub` is globally unique.
 
-Một `sub` có dạng chuỗi khó đọc không tự chứng minh hệ thống đã có thiết kế bảo vệ riêng tư tốt. Cần xem thêm các claims, cấu hình sector, metadata và các API mà ứng dụng có thể gọi.
+An opaque-looking `sub` string does not by itself prove the system has a sound privacy-preserving design. You must also inspect other claims, sector configuration, metadata, and the APIs the application can call.
 
-### 6.3. Pairwise subject không chặn mọi cách liên kết
+### 6.3. Pairwise subjects do not block every form of correlation
 
-Hai ứng dụng vẫn có thể liên kết người dùng nếu cùng nhận:
+Two applications can still link users if both receive:
 
-- Email hoặc số điện thoại.
-- Mã nhân viên dùng chung.
-- Một định danh ổn định khác trong custom claim.
-- Một tập thuộc tính hiếm đủ để suy luận.
-- Dữ liệu theo dõi hoặc thông tin từ một hệ thống trung gian dùng chung.
+- Email or phone number.
+- Shared employee ID.
+- Another stable identifier in a custom claim.
+- A rare set of attributes sufficient for inference.
+- Tracking data or information from a shared intermediary system.
 
-IdP cũng có thể biết người dùng đăng nhập vào những ứng dụng nào. Pairwise subject chủ yếu giới hạn việc dùng trực tiếp subject identifier để liên kết giữa các phạm vi được tách; nó không làm hoạt động vô hình với mọi bên.
+The IdP also knows which applications a user signs in to. Pairwise subjects primarily limit using the subject identifier directly to correlate across separated scopes; they do not make activity invisible to all parties.
 
-Nếu nền tảng danh tính đã hỗ trợ pairwise identifier, cần cấu hình và kiểm tra phạm vi của tính năng đó thay vì tự xây một cơ chế thay thế mà không hiểu hợp đồng định danh.
+If the identity platform already supports pairwise identifiers, configure and test the scope of that feature rather than building a custom replacement without understanding the identifier contract.
 
-## 7. Các cách tạo bí danh và đánh đổi
+## 7. Ways to generate aliases and trade-offs
 
-### 7.1. Mã ngẫu nhiên cùng kho ánh xạ
+### 7.1. Random codes with a mapping store
 
-Một cách là cấp mã ngẫu nhiên đủ mạnh cho mỗi cặp chủ thể và phạm vi, sau đó lưu ánh xạ:
+One approach is issuing a sufficiently strong random code for each subject-and-scope pair, then storing the mapping:
 
 ```text
 (internalSubjectId, pseudonymScope) -> pseudonymousId
 ```
 
-Kho dữ liệu cần ràng buộc duy nhất thích hợp và xử lý va chạm khi cấp mã. Cùng chủ thể đăng nhập lại trong cùng phạm vi phải nhận đúng bí danh trước đó nếu ứng dụng yêu cầu tính liên tục.
+The data store needs appropriate uniqueness constraints and collision handling when issuing codes. The same subject signing in again within the same scope must receive the exact prior alias if the application requires continuity.
 
-Ưu điểm là dễ quản lý từng liên kết, không cần để lộ cấu trúc mã nội bộ. Đánh đổi là phải bảo vệ, sao lưu và vận hành kho ánh xạ.
+The advantage is easy per-link management without exposing internal code structure. The trade-off is having to protect, back up, and operate the mapping store.
 
-Nên dùng nguồn ngẫu nhiên phù hợp cho mục tiêu bảo mật. Mã tuần tự hoặc mã chứa trực tiếp tenant, phòng ban và số nhân viên có thể tiết lộ cấu trúc không cần thiết.
+A randomness source suited to security objectives should be used. Sequential codes or codes directly embedding tenant, department, and employee number can reveal unnecessary structure.
 
-### 7.2. Giá trị dẫn xuất có khóa và có phạm vi
+### 7.2. Keyed and scoped derived values
 
-Một phương án khác là dẫn xuất mã bằng cơ chế có khóa, chẳng hạn mô hình logic sau:
+Another option is deriving codes via a keyed mechanism, such as the following logical model:
 
 ```text
 pseudonym = Encode(
@@ -199,99 +199,99 @@ pseudonym = Encode(
 )
 ```
 
-Đây là mô tả khái niệm, không phải hướng dẫn triển khai mật mã hoàn chỉnh. Việc quản lý khóa, cách mã hóa dữ liệu đầu vào, độ dài đầu ra và quá trình đổi phiên bản cần được thiết kế thích hợp.
+This is a conceptual description, not a complete cryptographic implementation guide. Key management, input encoding, output length, and version rotation processes must be properly designed.
 
-`scopeId` trong công thức là phạm vi bí danh do hệ thống quản lý, không đồng nghĩa với OAuth scope. Không cho client tùy ý chọn phạm vi để lấy định danh của ứng dụng khác.
+`scopeId` in the formula is a system-managed alias scope, not synonymous with OAuth scope. Do not allow clients to arbitrarily pick a scope to obtain another application's identifier.
 
-Cách này có thể giảm nhu cầu lưu từng ánh xạ, nhưng tạo sự phụ thuộc vào khóa và quy tắc dẫn xuất. Nếu khóa bị lộ cùng các dữ liệu cần thiết, khả năng tách biệt có thể suy giảm. Đổi khóa cũng có thể làm thay đổi toàn bộ mã đầu ra nếu không có kế hoạch chuyển tiếp.
+This approach can reduce the need to store individual mappings, yet creates dependency on the key and derivation rules. If the key is exposed alongside required input data, separation can be weakened. Rotating keys can also change all output codes without a migration plan.
 
-### 7.3. Vì sao hash trực tiếp email thường không đủ?
+### 7.3. Why directly hashing emails is usually insufficient
 
-Ví dụ đơn giản:
+Simple example:
 
 ```text
 pseudonym = SHA256(email)
 ```
 
-Có ít nhất ba vấn đề:
+There are at least three problems:
 
-1. Email có thể đoán hoặc liệt kê; bên nhận có thể hash các giá trị ứng viên rồi so sánh.
-2. Dùng cùng công thức ở nhiều ứng dụng tạo cùng đầu ra, thuận tiện cho liên kết chéo.
-3. Email thay đổi hoặc được cấp lại có thể làm hỏng tính liên tục và ánh xạ tài khoản.
+1. Emails can be guessed or enumerated; a receiving party can hash candidate values and compare.
+2. Using the same formula across multiple applications yields the same output, facilitating cross-app correlation.
+3. Email changes or reassignments can break continuity and account mappings.
 
-Thêm một hằng số công khai không tự loại bỏ việc thử các giá trị ứng viên. Cơ chế có khóa và phân tách phạm vi xử lý được một số rủi ro khác với hash trực tiếp, nhưng vẫn cần bảo vệ dữ liệu đi kèm và vòng đời khóa.
+Adding a public constant does not eliminate testing candidate values. Keyed mechanisms with scope separation address several risks differently from direct hashing, yet still require protecting accompanying data and key lifecycles.
 
-### 7.4. Bảng lựa chọn theo nhu cầu
+### 7.4. Selection table by need
 
-| Cách | Phù hợp khi | Cần chú ý |
+| Approach | Suitable when | Watch out for |
 | --- | --- | --- |
-| Mã ngẫu nhiên có ánh xạ | Cần kiểm soát từng liên kết và giữ mã ổn định | Kho ánh xạ là tài sản nhạy cảm |
-| Dẫn xuất có khóa theo phạm vi | Cần đầu ra xác định từ chủ thể và phạm vi | Bảo vệ khóa, đổi phiên bản và duy trì liên kết |
-| Pairwise identifier của IdP | Dùng liên kết danh tính qua nền tảng hỗ trợ | Cấu hình sector, claims và ánh xạ của từng ứng dụng |
-| Bí danh do người dùng chọn | Cộng đồng hoặc sản phẩm cần tên hiển thị riêng | Tên có thể trùng, đổi hoặc tiết lộ danh tính; nên tách khỏi khóa tài khoản |
+| Random code with mapping | Need per-link control and stable codes | The mapping store is a sensitive asset |
+| Scoped keyed derivation | Need deterministic output from subject and scope | Key protection, version changes, and maintaining links |
+| IdP pairwise identifier | Using identity federation via a supporting platform | Sector configuration, claims, and per-application mapping |
+| User-chosen alias | Communities or products needing custom display names | Names can collide, change, or leak identity; separate from account keys |
 
-Mã hóa một email có thể bảo vệ nội dung khi lưu hoặc truyền trong thiết kế phù hợp, nhưng không tự bảo đảm các ứng dụng không liên kết được dữ liệu. Cần đánh giá ai có khóa giải mã, đầu ra có ổn định hay không và các định danh khác còn xuất hiện ở đâu.
+Encrypting an email can protect content at rest or in transit in an appropriate design, yet does not automatically prevent applications from correlating data. You must assess who holds decryption keys, whether output is deterministic, and where else other identifiers appear.
 
-## 8. Bí danh ổn định, thay đổi và vòng đời tài khoản
+## 8. Stable aliases, changes, and account lifecycle
 
-### 8.1. Giữ tính liên tục trong đúng phạm vi
+### 8.1. Keep continuity in the right scope
 
-Nếu ứng dụng cần lưu tiến độ, thay bí danh sau mỗi lần đăng nhập có thể tạo nhiều tài khoản rời rạc. Nếu cần thay mã, phải có cơ chế chuyển tiếp được cấp quyền để bảo toàn dữ liệu và quan hệ sở hữu.
+If an application needs to save progress, changing the alias after every login can create fragmented accounts. If a code must change, an authorized migration mechanism is needed to preserve data and ownership.
 
-Không nên tái cấp bí danh của người dùng đã rời hệ thống cho người dùng khác. Nếu ứng dụng coi mã đó là khóa chủ thể cũ, người mới có thể nhận nhầm dữ liệu hoặc quyền.
+Do not reassign aliases of departed users to other users. If the application treats that code as the old subject key, the new user may wrongly receive old data or permissions.
 
-Trong hệ thống nhiều tenant, cần xác định bí danh có thay đổi khi chủ thể gia nhập, rời hoặc chuyển tổ chức hay không. Không có một lựa chọn đúng cho mọi sản phẩm; điều quan trọng là giữ đúng phạm vi và tránh kế thừa quyền ngoài dự kiến.
+In multi-tenant systems, determine whether aliases change when a subject joins, leaves, or switches organizations. There is no single right choice for every product; what matters is preserving exact scope and avoiding unintended permission inheritance.
 
-### 8.2. Đổi bí danh không tự xóa liên kết lịch sử
+### 8.2. Changing an alias does not automatically erase historical links
 
-Nếu ứng dụng lưu bảng nối mã cũ và mã mới, nó vẫn có thể liên kết hoạt động. Nếu URL, log hoặc hồ sơ khác giữ mã cũ, việc thay mã hiển thị cũng không loại bỏ các điểm nối đó.
+If the application stores a table linking old and new codes, it can still correlate activity. If URLs, logs, or other records retain old codes, changing the display code does not remove those join points either.
 
-Đổi bí danh có thể đáp ứng nhu cầu cụ thể, nhưng không nên được mô tả như thao tác tự động xóa dấu vết hoặc làm dữ liệu thành vô danh.
+Rotating an alias can meet specific needs, yet should not be described as automatically erasing trails or making data anonymous.
 
-### 8.3. Khôi phục tài khoản vẫn cần bằng chứng phù hợp
+### 8.3. Account recovery still needs appropriate evidence
 
-Người dùng quên thông tin đăng nhập không thể chỉ cung cấp một bí danh công khai để được đặt lại tài khoản. Khôi phục phải kiểm tra bằng chứng theo mô hình của dịch vụ.
+Users who forget login details cannot simply supply a public alias to reset an account. Recovery must verify evidence according to the service's model.
 
-Với danh tính liên kết, ứng dụng có thể dựa vào quy trình xác thực và khôi phục của IdP. Với tài khoản dùng bí danh độc lập, dịch vụ cần cơ chế riêng. Nếu không giữ thông tin có thể khôi phục, cần hiểu giới hạn đó ngay khi thiết kế.
+With federated identities, the application can rely on the IdP's authentication and recovery workflows. With standalone pseudonymous accounts, the service needs its own mechanism. If no recoverable information is retained, that limitation must be understood at design time.
 
-Không tự liên kết lại tài khoản chỉ vì người yêu cầu đưa ra cùng email hoặc tên hiển thị. Các thuộc tính này có thể thay đổi, bị chiếm hoặc được cấp lại.
+Do not automatically relink accounts merely because the requester provides the same email or display name. Those attributes can change, be compromised, or be reassigned.
 
-### 8.4. Đổi khóa và sao lưu là vấn đề danh tính
+### 8.4. Key changes and backups are identity issues
 
-Nếu bí danh được dẫn xuất từ khóa, thay khóa không có kế hoạch có thể khiến ứng dụng nhận người cũ như một chủ thể mới. Nếu dùng kho ánh xạ, mất kho có thể khiến dữ liệu ứng dụng không còn liên kết được với tài khoản đăng nhập.
+If aliases are derived from a key, unplanned key rotation can cause the application to treat an existing user as a new subject. If a mapping store is used, losing the store can disconnect application data from login accounts.
 
-Cần xác định cách phục hồi, chuyển phiên bản và xử lý bản sao lưu. Khả năng khôi phục phải được cân bằng với việc giới hạn những ai có thể truy cập liên kết danh tính.
+Recovery, version migration, and backup handling must be defined. Recoverability must be balanced with restricting who can access identity links.
 
-## 9. Giảm khả năng nhận diện lại từ dữ liệu đi kèm
+## 9. Reducing re-identification from accompanying data
 
-Không chỉ định danh chính mới tiết lộ chủ thể. Các thuộc tính có vẻ vô hại có thể kết hợp thành một dấu hiệu rất riêng.
+It is not only the primary identifier that reveals a subject. Seemingly harmless attributes can combine into a very distinctive signature.
 
-Ví dụ, diễn đàn chỉ nhận một bí danh nhưng hồ sơ có:
+For example, a forum receives only an alias, yet the profile has:
 
 ```text
-Phòng ban: kiểm toán nội bộ
-Văn phòng: chi nhánh có 8 người
-Chức danh: trưởng bộ phận
-Ngày bắt đầu làm việc: một ngày cụ thể
+Department: internal audit
+Office: 8-person branch
+Job title: department head
+Start date: a specific date
 ```
 
-Những người biết cơ cấu tổ chức có thể đoán được người dùng dù không có tên thật.
+People familiar with the organizational structure can guess the user even without a real name.
 
-Các câu hỏi hữu ích khi quyết định claims hoặc trường dữ liệu:
+Useful questions when deciding on claims or data fields:
 
-- Ứng dụng có thật sự cần trường này không?
-- Có thể dùng giá trị thô hơn, như nhóm phòng ban thay vì chức danh cụ thể không?
-- Có cần gửi dữ liệu trong mọi lần đăng nhập hay chỉ khi một chức năng yêu cầu?
-- Có định danh ổn định nào khác đang vô tình được chia sẻ không?
-- Nội dung người dùng tự đăng, tệp đính kèm hoặc đường dẫn có lộ danh tính không?
+- Does the application truly need this field?
+- Can a coarser value be used, such as department group instead of specific job title?
+- Does the data need to be sent on every login, or only when a feature requests it?
+- Is another stable identifier accidentally being shared?
+- Do user-posted content, attachments, or URLs reveal identity?
 
-Địa chỉ mạng, thiết bị, thời gian hoạt động và công cụ phân tích dùng chung cũng có thể tạo khả năng liên kết. Pseudonymous identity là một phần của thiết kế giảm dữ liệu và giới hạn liên kết, không thay thế việc xem xét toàn bộ luồng dữ liệu.
+Network addresses, devices, activity timing, and shared analytics tools can also create linkability. Pseudonymous identity is part of data minimization and correlation restriction, not a replacement for reviewing the entire data flow.
 
-## 10. Kiểm soát quyền trên dữ liệu dùng bí danh
+## 10. Controlling permissions on pseudonymous data
 
-Pseudonymity không làm dữ liệu trở nên không nhạy cảm. Tiến độ học, nội dung thảo luận, lịch sử truy cập hoặc hồ sơ sử dụng sản phẩm vẫn cần được bảo vệ theo tính chất của chúng.
+Pseudonymity does not make data non-sensitive. Learning progress, discussion content, access history, or product usage records still require protection appropriate to their nature.
 
-Tại ứng dụng, có thể dùng khóa chủ thể cục bộ để kiểm tra quyền sở hữu:
+At the application, a local subject key can be used to check ownership:
 
 ```text
 function readLearningProgress(request, progressId):
@@ -313,17 +313,17 @@ function readLearningProgress(request, progressId):
     return permittedProgressFields(progress, principal)
 ```
 
-Đoạn mã chỉ minh họa trách nhiệm logic. Danh tính người thực hiện phải đến từ ngữ cảnh đã xác minh; mã chủ thể trong URL hoặc body không phải nguồn xác thực.
+This snippet illustrates logical responsibilities only. The acting identity must come from the verified context; a subject ID in a URL or body is not an authentication source.
 
-RBAC có thể cấp quyền quản lý học tập; ABAC có thể giới hạn theo tenant, lớp học hoặc quan hệ phụ trách. Những quyền này vẫn cần phạm vi rõ ràng. Không cấp khả năng đọc mọi hồ sơ chỉ vì dữ liệu đang sử dụng bí danh.
+RBAC can grant learning-management permissions; ABAC can restrict by tenant, class, or supervisory relationship. These permissions still need clear scope. Do not grant permission to read all records simply because data uses aliases.
 
-Với workload phân tích dữ liệu, cũng cần giới hạn quyền đọc, xuất và nối dữ liệu. Một dịch vụ có thể không cần tên người dùng nhưng vẫn có thể tạo hồ sơ hành vi chi tiết từ một bí danh ổn định.
+For data-analytics workloads, reading, exporting, and joining permissions must also be restricted. A service may not need user names yet still build detailed behavioral profiles from a stable alias.
 
-## 11. Kiểm toán mà không mở rộng liên kết quá mức
+## 11. Auditing without excessively expanding linkability
 
-Ứng dụng có thể cần trả lời “chủ thể nào đã sửa tài nguyên này?” bằng bí danh trong phạm vi của mình. Không phải mọi bản ghi kiểm toán đều cần tên thật hay mã nhân sự toàn cục.
+An application may need to answer "which subject modified this resource?" using an alias within its scope. Not every audit record requires a real name or global employee ID.
 
-Có thể ghi các dữ kiện cần thiết như:
+Necessary facts can be logged such as:
 
 ```json
 {
@@ -336,60 +336,60 @@ Có thể ghi các dữ kiện cần thiết như:
 }
 ```
 
-Thông tin bổ sung như tenant, thời điểm và phiên bản chính sách được chọn theo nhu cầu truy vết. Không ghi toàn bộ token, thông tin xác thực hoặc bảng ánh xạ vào log ứng dụng.
+Additional information such as tenant, timestamp, and policy version is chosen per tracing needs. Do not log full tokens, credentials, or mapping tables into application logs.
 
-Nếu có yêu cầu hợp lệ để liên kết một sự kiện với danh tính nội bộ, nên dùng quy trình được cấp quyền tại nơi quản lý ánh xạ. Quy trình có thể ghi nhận mục đích, phạm vi, người thực hiện và kết quả. Mức phê duyệt cần tương xứng với tác động.
+If there is a legitimate requirement to link an event to an internal identity, use an authorized workflow where mappings are managed. The workflow can record purpose, scope, operator, and result. Approval level should be commensurate with impact.
 
-Một hệ thống log tập trung chứa cả mã nội bộ toàn cục lẫn mọi bí danh có thể vô tình trở thành kho liên kết giữa các ứng dụng. Cần kiểm soát nơi này chặt chẽ như một thành phần giữ ánh xạ, thay vì coi log là dữ liệu ít nhạy cảm.
+A centralized logging system holding both global internal IDs and all aliases can inadvertently become a cross-application correlation store. That store must be controlled as strictly as a mapping component, rather than treating logs as low-sensitivity data.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Nhầm lẫn | Vì sao không đủ | Hướng xử lý |
+| Confusion | Why it is insufficient | How to handle |
 | --- | --- | --- |
-| Không lưu tên thật là đã vô danh | Thuộc tính và lịch sử vẫn có thể nhận diện lại | Đánh giá cả khả năng liên kết và suy luận |
-| UUID ngẫu nhiên tự tạo tính riêng tư | Cùng UUID dùng khắp nơi vẫn nối được dữ liệu | Xác định phạm vi sử dụng và dữ liệu đi kèm |
-| Hash email là bí danh an toàn trong mọi trường hợp | Email dễ đoán và đầu ra có thể dùng chung | Chọn cơ chế tạo mã theo mô hình rủi ro |
-| Pairwise subject chặn mọi cách liên kết | Email, custom claims và metadata vẫn tạo điểm nối | Giảm dữ liệu và kiểm tra toàn bộ luồng |
-| Biết bí danh là được truy cập tài khoản | Định danh không phải bằng chứng xác thực | Xác thực và kiểm tra quyền riêng |
-| Dữ liệu dùng bí danh không cần phân quyền | Dữ liệu vẫn có thể nhạy cảm và liên kết được | Áp dụng ít quyền nhất trên dữ liệu và ánh xạ |
-| Đổi bí danh là xóa lịch sử | Mã cũ và bảng nối có thể vẫn tồn tại | Quản lý vòng đời dữ liệu và các điểm liên kết |
-| Mọi quản trị viên đều cần biết tên thật | Nhiệm vụ vận hành có thể chỉ cần mã cục bộ | Tách quyền quản trị ứng dụng khỏi quyền nhận diện lại |
+| Not storing real names means anonymous | Attributes and history can still re-identify | Evaluate both linkability and inference |
+| Random UUIDs automatically create privacy | Same UUID used everywhere still joins data | Define usage scope and accompanying data |
+| Hashing email is a safe alias in all cases | Emails are guessable and outputs can be shared | Choose code-generation mechanism by risk model |
+| Pairwise subjects block every form of linking | Emails, custom claims, and metadata still create join points | Minimize data and inspect the entire flow |
+| Knowing an alias grants account access | Identifier is not authentication evidence | Authenticate and check permissions separately |
+| Pseudonymous data needs no authorization | Data can still be sensitive and linkable | Apply least privilege to data and mappings |
+| Changing an alias erases history | Old codes and join tables may still exist | Manage data lifecycle and correlation points |
+| Every administrator needs to know real names | Operational tasks may only need local codes | Separate application admin rights from re-identification rights |
 
-## 13. Các tình huống để tự phân tích
+## 13. Scenarios for self-analysis
 
-### Tình huống 1: khác subject nhưng cùng email
+### Scenario 1: different subjects yet same email
 
-Hai ứng dụng nhận pairwise subject khác nhau nhưng đều nhận email công việc.
+Two applications receive different pairwise subjects, yet both receive the work email.
 
-**Phân tích:** subject identifier đã được tách nhưng email vẫn cho phép ghép trực tiếp. Nếu một ứng dụng không cần email, nên tránh phát hành thuộc tính đó cho ứng dụng. Không đánh giá khả năng tách biệt chỉ bằng trường `sub`.
+**Analysis:** subject identifiers were separated, yet email still allows direct joining. If one application does not need email, avoid releasing that attribute to it. Do not evaluate separation solely by the `sub` field.
 
-### Tình huống 2: đổi khóa làm xuất hiện tài khoản mới
+### Scenario 2: rotating keys causes a new account to appear
 
-Dịch vụ dẫn xuất bí danh thay khóa. Lần đăng nhập tiếp theo, ứng dụng tạo hồ sơ mới vì không tìm thấy mã cũ.
+The alias-derivation service rotates its key. On the next login, the application creates a new profile because it cannot find the old code.
 
-**Phân tích:** việc đổi khóa đã thay đổi khóa định danh mà ứng dụng dựa vào. Cần kế hoạch chuyển tiếp có kiểm soát, tránh mất dữ liệu hoặc tự gộp tài khoản bằng thuộc tính dễ nhầm như email.
+**Analysis:** rotating the key changed the identifier key the application relied on. A controlled migration plan is needed to avoid data loss or automatically merging accounts via error-prone attributes like email.
 
-### Tình huống 3: bộ phận hỗ trợ cần xử lý sự cố
+### Scenario 3: support needs to handle an incident
 
-Nhân viên hỗ trợ có mã yêu cầu và bí danh nhưng không biết tên thật của người dùng.
+A support agent has a request ID and an alias without knowing the user's real name.
 
-**Phân tích:** nhiều việc có thể xử lý ngay trong phạm vi ứng dụng bằng mã yêu cầu và tài khoản cục bộ. Nếu cần liên kết sang danh tính nội bộ, nên dùng quyền và quy trình thích hợp; không mở toàn bộ kho ánh xạ chỉ để thuận tiện.
+**Analysis:** many issues can be handled right within the application scope using the request ID and local account. If linking to an internal identity is needed, use appropriate permissions and workflows; do not open the entire mapping store merely for convenience.
 
-### Tình huống 4: xuất dữ liệu “đã bỏ tên”
+### Scenario 4: exporting "de-named" data
 
-Một nhóm xuất lịch sử hoạt động với mã người dùng ổn định, chức danh hiếm và thời gian chi tiết, rồi gọi đó là dữ liệu vô danh.
+A team exports activity history with a durable user ID, rare job title, and detailed timestamps, then calls it anonymous data.
 
-**Phân tích:** bỏ tên chưa loại bỏ định danh bền vững hoặc các thuộc tính có thể suy luận. Cần xác định mục đích, người nhận và mức chi tiết cần thiết trước khi đánh giá khả năng nhận diện lại.
+**Analysis:** removing names does not eliminate durable identifiers or inferable attributes. Purpose, recipients, and required level of detail must be established before evaluating re-identifiability.
 
-## 14. Chọn mô hình phù hợp với mục đích
+## 14. Choosing a model fit for purpose
 
-Khi thiết kế pseudonymous identity, hãy xác định rõ:
+When designing pseudonymous identity, clearly define:
 
-1. Ứng dụng cần nhận biết cùng một chủ thể trong bao lâu?
-2. Phạm vi nào được phép chia sẻ cùng bí danh?
-3. Ai giữ ánh xạ hoặc khóa dẫn xuất, và ai được sử dụng?
-4. Claims, log và metadata còn tạo điểm liên kết nào?
-5. Đổi bí danh, khôi phục tài khoản và thu hồi quyền diễn ra ra sao?
-6. Cách xác thực và kiểm tra quyền có còn đầy đủ không?
+1. How long does the application need to recognize the same subject?
+2. Which scope is permitted to share the same alias?
+3. Who holds the mapping or derivation key, and who may use it?
+4. Which claims, logs, and metadata still create correlation points?
+5. How do alias rotation, account recovery, and permission revocation occur?
+6. Are authentication and permission checks still complete?
 
-Một mô hình tốt cho phép hệ thống giữ tính liên tục và trách nhiệm cần thiết trong đúng phạm vi, đồng thời giảm việc phân phối danh tính trực tiếp và khả năng nối dữ liệu ngoài mục đích. Bí danh là lựa chọn về cách biểu diễn và liên kết danh tính; chất lượng của nó phụ thuộc vào toàn bộ cách IAM cấp, truyền, sử dụng và quản lý định danh đó.
+A sound model lets a system maintain necessary continuity and accountability within the right scope, while reducing distribution of direct identifiers and out-of-purpose data linking. An alias is a choice about how identity is represented and linked; its quality depends on the entirety of how IAM issues, transmits, uses, and manages that identifier.

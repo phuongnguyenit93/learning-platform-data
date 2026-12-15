@@ -1,70 +1,70 @@
-# Alert severity
+# Alert Severity
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** IDS và IPS  
-> **Chủ đề:** Cách hiểu, chuẩn hóa, hiệu chỉnh và sử dụng **mức độ nghiêm trọng của cảnh báo (alert severity)** để ưu tiên phân tích, phản ứng và giám sát các sự kiện an ninh mạng.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** IDS and IPS  
+> **Topic:** How to understand, normalize, calibrate, and use **alert severity** to prioritize analysis, response, and monitoring of network security events.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt rõ **severity**, **confidence**, **risk**, **priority**, **impact** và **trạng thái xử lý** của một cảnh báo IDS/IPS.
-2. Giải thích vì sao cùng một chữ ký IDS có thể có mức nghiêm trọng khác nhau tùy tài sản, vùng mạng, hành vi quan sát được và bằng chứng bổ sung.
-3. Thiết kế thang severity nhất quán, ánh xạ dữ liệu từ sensor/IPS/WAF/NDR/SIEM mà không giả định mọi nhà cung cấp dùng cùng thứ tự số.
-4. Thực hiện triage cảnh báo theo ngữ cảnh: phân đoạn, firewall, VPN, DNS, Wi-Fi, cloud flow logs, danh tính, asset criticality và chuỗi hành vi.
-5. Phân biệt dấu hiệu tấn công, khai thác thành công, hành động IPS đã chặn và những cảnh báo có khả năng là false positive.
-6. Thiết lập quy tắc correlation, deduplication, enrichment, escalation, tuning, kiểm thử và audit để giảm *alert fatigue* mà không che mất rủi ro thật.
+1. Clearly distinguish **severity**, **confidence**, **risk**, **priority**, **impact**, and **handling status** of an IDS/IPS alert.
+2. Explain why the same IDS signature can carry different severity depending on asset, network zone, observed behavior, and corroborating evidence.
+3. Design a consistent severity scale, mapping data from sensors/IPS/WAF/NDR/SIEM without assuming all vendors share the same numeric ordering.
+4. Perform contextual alert triage across segmentation, firewalls, VPNs, DNS, Wi-Fi, cloud flow logs, identity, asset criticality, and behavior chains.
+5. Distinguish attack indicators, successful exploitation, IPS blocking actions, and likely false positives.
+6. Establish correlation, deduplication, enrichment, escalation, tuning, testing, and audit rules to curb *alert fatigue* without hiding real risk.
 
-## 1. Vì sao alert severity quan trọng?
+## 1. Why Does Alert Severity Matter?
 
-**IDS (Intrusion Detection System)** phát hiện và tạo cảnh báo khi nhìn thấy sự kiện hoặc mẫu lưu lượng có dấu hiệu liên quan đến an ninh. **IPS (Intrusion Prevention System)** còn có khả năng thực thi hành động ngăn chặn phù hợp với chính sách và vị trí triển khai, ví dụ drop một gói hoặc từ chối một luồng.
+An **IDS (Intrusion Detection System)** detects and emits alerts when observing events or traffic patterns showing security-relevant indicators. An **IPS (Intrusion Prevention System)** can also enforce blocking actions per policy and placement, such as dropping a packet or rejecting a flow.
 
-Một hệ thống giám sát có thể tạo ra hàng nghìn cảnh báo mỗi ngày: kết nối đến cổng không được mở, truy vấn DNS bất thường, mẫu HTTP đáng ngờ, sự kiện mạng trông giống khai thác hoặc tín hiệu truyền dữ liệu ra ngoài. **Không phải mọi cảnh báo đều có mức nguy hiểm ngang nhau.**
+A monitoring platform can generate thousands of alerts daily: connections to closed ports, unusual DNS queries, suspicious HTTP patterns, exploit-like network events, or outbound transfer signals. **Not all alerts carry equal danger.**
 
-**Alert severity** là nhãn phản ánh **mức độ nghiêm trọng được đánh giá** của một sự kiện hoặc tình huống. Nhãn có thể được engine rule định sẵn, do hệ thống SIEM chuẩn hóa hoặc được SOC điều chỉnh sau khi bổ sung ngữ cảnh.
+**Alert severity** is a label reflecting the **assessed seriousness** of an event or situation. The label may be preset by the rule engine, normalized by a SIEM, or adjusted by the SOC after adding context.
 
-Ví dụ:
+For example:
 
-- Một request có dấu hiệu thăm dò URL bị WAF/IPS **chặn trước khi đến ứng dụng** thường cần xử lý khác với việc backend đã xác nhận truy cập trái phép vào tệp nhạy cảm.
-- Một luồng kết nối lạ từ laptop thử nghiệm trong lab có thể cần phân tích ở mức thấp hơn cùng tín hiệu đó phát sinh từ **domain controller**, **máy quản trị mạng** hoặc **workload thanh toán**.
-- Nhiều cảnh báo riêng lẻ trông không nghiêm trọng nhưng khi ghép **VPN login → truy cập quản trị lạ → thay IAM policy** có thể tạo một vụ việc ưu tiên cao.
+- A request probing URLs that is **blocked by a WAF/IPS before reaching the app** typically calls for different handling than a backend audit confirming unauthorized access to a sensitive file.
+- An odd outbound flow from a lab test laptop warrants lower urgency than the exact same signal originating from a **domain controller**, **network management host**, or **payment workload**.
+- Several individually minor alerts chained together—**VPN login → odd admin access → IAM policy edit**—can form a high-priority case.
 
-**Severity là công cụ ra quyết định, không phải sự thật tuyệt đối về việc tấn công đã thành công.** Nó phải được đặt cạnh bằng chứng, mức tin cậy, loại tài sản và chính sách ứng phó.
+**Severity is a decision-making tool, not absolute truth that an attack succeeded.** It must sit alongside evidence, confidence, asset type, and response policy.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Commonly Confused Terms
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Term | Question to Answer | Example |
 |---|---|---|
-| **Alert severity** | Sự kiện/vụ việc này nghiêm trọng đến đâu theo chính sách phân loại? | `High` |
-| **Detection confidence** | Ta tin ở mức nào rằng tín hiệu thực sự thể hiện hành vi đã mô tả? | `Medium confidence` vì chỉ có một flow bất thường |
-| **Asset criticality** | Tài sản chịu ảnh hưởng quan trọng đến đâu với tổ chức? | Máy quản trị IAM quan trọng hơn máy demo không chứa dữ liệu |
-| **Impact** | Nếu tình huống là thật, thiệt hại hoặc phạm vi ảnh hưởng là gì? | Rò rỉ dữ liệu khách hàng, gián đoạn dịch vụ thanh toán |
-| **Likelihood** | Khả năng mối đe dọa/tình huống xảy ra trong ngữ cảnh hiện tại ra sao? | Có dấu hiệu khai thác và hệ thống đang phơi lộ |
-| **Risk** | Rủi ro tổng hợp theo khả năng, tác động và kiểm soát hiện có là gì? | Rủi ro cao dù alert gốc chỉ “medium” |
-| **Response priority** | Đội trực nên xử lý việc nào trước, với nguồn lực hiện có? | `P1` được xử lý ngay |
-| **Disposition / status** | Kết luận và tiến độ xử lý cảnh báo hiện tại là gì? | `New`, `Investigating`, `Benign`, `Confirmed`, `Closed` |
-| **IPS action** | Thiết bị đã làm gì với traffic? | `Alert`, `Drop`, `Reject`, tùy nền tảng |
+| **Alert severity** | How serious is this event/case under classification policy? | `High` |
+| **Detection confidence** | How confident are we that the signal truly reflects the described behavior? | `Medium confidence` because only one flow anomaly exists |
+| **Asset criticality** | How critical is the impacted asset to the organization? | An IAM admin host outranks an empty demo box |
+| **Impact** | If true, what is the damage or blast radius? | Customer data leak, payment service outage |
+| **Likelihood** | How probable is the threat/scenario in current context? | Exploitation indicators present and system exposed |
+| **Risk** | What is the combined risk given likelihood, impact, and existing controls? | High risk even though raw alert was "medium" |
+| **Response priority** | Which item should the on-call team handle first with current resources? | `P1` handled immediately |
+| **Disposition / status** | What is the current conclusion and handling progress? | `New`, `Investigating`, `Benign`, `Confirmed`, `Closed` |
+| **IPS action** | What did the device actually do to the traffic? | `Alert`, `Drop`, `Reject`, per platform |
 
-**Không nên đồng nhất:**
+**Do not equate:**
 
-- `High severity` **không có nghĩa** độ chính xác phát hiện cao.
-- `High confidence` **không có nghĩa** tác động lớn; một cấu hình sai nhỏ có thể được xác nhận chắc chắn.
-- `IPS dropped` **không có nghĩa** mọi thành phần của chuỗi tấn công đã bị ngăn.
-- `P1` là mức ưu tiên hành động theo quy trình SOC; **không nhất thiết** đồng nghĩa nhãn severity của sensor.
-- `Closed as false positive` mô tả kết luận sau điều tra, **không phải** một cấp severity.
+- `High severity` **does not mean** high detection accuracy.
+- `High confidence` **does not mean** severe impact; a minor misconfiguration can be confirmed with 100% certainty.
+- `IPS dropped` **does not mean** every stage of an attack chain was stopped.
+- `P1` is an operational SOC response tier; it is **not necessarily** identical to a sensor's severity label.
+- `Closed as false positive` describes an investigation conclusion, **not** a severity level.
 
-### Ví dụ trực giác
+### Intuitive Example
 
-Hai cảnh báo đều có chữ ký “kết nối bất thường trên TCP 443”:
+Two alerts share the signature "unusual connection on TCP 443":
 
-- **A:** Workstation ở mạng lab gọi endpoint mô phỏng được đội SOC cho phép; không có dữ liệu nhạy cảm. Tín hiệu thật, nhưng ngữ cảnh hợp lệ.
-- **B:** Database sản xuất vốn không được đi Internet lại phát sinh outbound tới đích chưa được duyệt, sau một sự kiện đăng nhập quản trị lạ. Có nhiều tín hiệu độc lập; cần điều tra khẩn hơn.
+- **A:** A workstation in the lab calls a simulated endpoint approved by the SOC; no sensitive data present. Signal is real, context is benign.
+- **B:** A production database forbidden from Internet access initiates outbound traffic to an unapproved target immediately after an odd admin login. Multiple independent signals exist; urgent investigation is needed.
 
-Tên chữ ký có thể giống nhau, nhưng **severity ở mức vụ việc** không nhất thiết giống nhau.
+The signature name is identical, yet **case-level severity** should not be the same.
 
-## 3. Từ rule severity đến incident severity
+## 3. From Rule Severity to Incident Severity
 
-IDS/IPS thường tạo một mức ưu tiên hoặc mức nghiêm trọng **gắn với rule/signature**. Hệ thống giám sát sau đó có thể thay đổi mức theo **ngữ cảnh doanh nghiệp**.
+An IDS/IPS usually assigns a priority or severity **tied to the rule/signature**. Monitoring platforms can then adjust it using **enterprise context**.
 
 ```mermaid
 flowchart LR
@@ -72,64 +72,64 @@ flowchart LR
     B --> C["Raw alert + rule metadata"]
     C --> D["Normalize severity / category / action"]
     D --> E["Enrich asset / identity / zone / threat intel"]
-    E --> F["Correlate nhiều dấu hiệu và asset"]
+    E --> F["Correlate multiple signals and assets"]
     F --> G["Case / incident severity"]
     G --> H["Response priority & owner"]
     H --> I["Triage / Containment / Review"]
     I -. "Feedback, false-positive analysis" .-> D
 ```
 
-Có thể chia thành ba cấp để tránh nhầm lẫn:
+Separate three tiers to prevent confusion:
 
-1. **Rule severity / priority:** Nhà viết rule hoặc nhà cung cấp đánh giá mẫu phát hiện nguy hiểm đến đâu nói chung.
-2. **Event severity:** SIEM/NDR đánh giá một lần xuất hiện cụ thể, sau khi xét nguồn, đích, hành động IPS, độ phủ quan sát và các tín hiệu liên quan.
-3. **Case/incident severity:** SOC đánh giá **toàn bộ tình huống**, tác động đã xác nhận hoặc có khả năng xảy ra, số tài sản và mức khẩn cấp phản ứng.
+1. **Rule severity / priority:** How dangerous the rule author or vendor considers the pattern generally.
+2. **Event severity:** How the SIEM/NDR scores a specific occurrence after inspecting source, destination, IPS action, visibility, and related signals.
+3. **Case/incident severity:** How the SOC rates the **overall situation**, confirmed or plausible impact, affected asset count, and response urgency.
 
-Một sự kiện có thể bắt đầu ở `Low` rồi trở thành `High` sau correlation. Ngược lại, một alert `High` từ chữ ký có thể được hạ mức ưu tiên sau khi xác minh là hoạt động thử nghiệm được phê duyệt.
+An event can start as `Low` and escalate to `High` after correlation. Conversely, a `High` signature alert may be deprioritized once verified as an approved test.
 
-**Không ghi đè mất giá trị ban đầu.** Nên lưu song song `original_severity`, `normalized_severity`, `case_severity`, lý do thay đổi và chính sách/phiên bản đã áp.
+**Never overwrite original values.** Keep `original_severity`, `normalized_severity`, `case_severity`, rationale for changes, and applied policy/version side by side.
 
-## 4. Thang mức độ nghiêm trọng tham khảo
+## 4. Reference Severity Scale
 
-Nhiều SOC dùng bốn hoặc năm cấp. Ví dụ dưới đây dùng **Informational, Low, Medium, High, Critical**; đây là **thang thiết kế minh họa**, không phải tiêu chuẩn bắt buộc cho tất cả IDS/IPS.
+Many SOCs use four or five tiers. Below uses **Informational, Low, Medium, High, Critical**; this is an **illustrative design scale**, not a mandatory standard across all IDS/IPS tools.
 
-| Severity | Ý nghĩa vận hành gợi ý | Ví dụ tương đối | Hướng xử lý |
+| Severity | Suggested Operational Meaning | Relative Example | Handling Direction |
 |---|---|---|---|
-| **Informational** | Quan sát giúp xây baseline; chưa có dấu hiệu ảnh hưởng rõ | Một luồng liên lạc hợp lệ hoặc sự kiện policy đã biết | Ghi nhận, tổng hợp xu hướng |
-| **Low** | Tín hiệu yếu hoặc tình huống ít ảnh hưởng; chưa có bằng chứng rõ của chuỗi nguy hiểm | Probe đơn lẻ bị chặn ở tài sản thử nghiệm | Xếp hàng review, làm giàu bối cảnh |
-| **Medium** | Dấu hiệu đáng tin cần điều tra, ảnh hưởng chưa xác định hoặc phạm vi có giới hạn | Nhiều lần kết nối tới port không được cấp ở mạng nội bộ | Triage, xác minh owner và tài sản |
-| **High** | Hành vi đe dọa đáng kể trên tài sản quan trọng, hoặc nhiều bằng chứng liên quan | Workload sản xuất liên hệ đích ngoài chính sách và xuất hiện bất thường danh tính | Điều tra ưu tiên cao, đánh giá cô lập |
-| **Critical** | Đã xác nhận hoặc có bằng chứng mạnh về ảnh hưởng nghiêm trọng, phạm vi rộng hay mất kiểm soát tài sản đặc quyền | Hoạt động thay đổi IAM trái phép được xác nhận đồng thời có dấu hiệu lan rộng | Kích hoạt điều phối sự cố theo quy trình |
+| **Informational** | Observation aiding baseline awareness; no clear signs of impact | Legitimate communication flow or known policy event | Log, aggregate trends |
+| **Low** | Weak signal or minimal impact; no clear evidence of a dangerous chain | Isolated probe blocked on a test asset | Queue for review, enrich context |
+| **Medium** | Credible indicator requiring investigation; impact unknown or limited scope | Repeated attempts to unapproved ports on internal network | Triage, verify owner and asset |
+| **High** | Significant threatening behavior on critical assets, or corroborated evidence | Production workload contacts unapproved target alongside identity anomaly | High-priority investigation, assess isolation |
+| **Critical** | Confirmed or strong evidence of severe impact, wide scope, or lost control of privileged assets | Confirmed unauthorized IAM edit paired with lateral spread indicators | Trigger formal incident coordination |
 
-**Lưu ý:** Một sự kiện `Critical` có thể xảy ra ngay cả khi chữ ký gốc không được đặt mức `Critical`. Ngược lại, không nên gắn `Critical` chỉ vì một chuỗi byte trông giống exploit mà chưa kiểm tra asset, action và bằng chứng.
+**Note:** A `Critical` incident can arise even when the original signature was not marked `Critical`. Conversely, do not assign `Critical` solely because bytes look like an exploit without verifying asset, action, and evidence.
 
-### Các tham số tổ chức nên định nghĩa
+### Parameters an Organization Should Define
 
-- Tên cấp độ, ý nghĩa, màu/số nếu có và **thứ tự chính xác**.
-- Sự khác nhau giữa nhãn **severity của event** và **severity của incident**.
-- Ai được nâng/hạ severity, điều kiện và log quyết định.
-- Quy tắc ảnh hưởng của data classification, service criticality và số hệ thống bị tác động.
-- Ngưỡng kích hoạt on-call, quản lý sự cố, nhóm pháp chế/quyền riêng tư và lãnh đạo khi phù hợp.
-- Thời điểm rà soát lại severity khi bằng chứng thay đổi.
+- Level names, definitions, colors/numbers if used, and **exact ordering**.
+- Distinction between **event severity** labels and **incident severity** labels.
+- Who may raise/lower severity, under what conditions, and decision logging.
+- Rules incorporating data classification, service criticality, and affected system count.
+- Thresholds for paging on-call, incident commanders, legal/privacy teams, and leadership where appropriate.
+- When to re-evaluate severity as new evidence arrives.
 
-## 5. Vendor mapping: cẩn thận với số thứ tự
+## 5. Vendor Mapping: Watch the Numeric Order
 
-Mỗi engine hoặc schema có thể dùng **thang và thứ tự số khác nhau**. Ví dụ, nhiều công cụ IDS có trường gọi là `priority` hoặc `severity` với giá trị số, nhưng ý nghĩa phải được giải thích theo chính tài liệu của nguồn và phiên bản cấu hình.
+Each engine or schema can use **different numeric scales and directions**. For instance, many IDS tools include fields named `priority` or `severity` with integer values whose meaning must come strictly from that source's documentation and config version.
 
-**Sai lầm nguy hiểm:** Mặc định “số càng lớn càng nghiêm trọng” rồi gộp dữ liệu từ các nguồn. Một số hệ thống dùng **giá trị số nhỏ hơn để biểu thị mức ưu tiên cao hơn**; hệ thống khác lại ngược lại.
+**Dangerous mistake:** Assuming "larger number = more severe" and merging feeds. Some systems use **smaller numbers for higher priority**, while others do the exact reverse.
 
-| Nguồn | Thuộc tính cần tìm | Cách xử lý an toàn |
+| Source | Attributes to Look For | Safe Handling |
 |---|---|---|
-| Signature IDS/IPS | Rule ID, classification, priority/severity, message | Giữ nguyên số và ánh xạ có tài liệu nguồn/phiên bản |
-| WAF | Rule ID, action, anomaly score, severity metadata | Không đồng nhất anomaly score với incident severity |
-| NDR / behavioral detection | Score/confidence, category, entity | Phân biệt model confidence và mức tác động |
-| SIEM | Normalized severity, risk score, incident priority | Kiểm tra mapping và correlation đã tạo ra mức mới |
-| Endpoint/EDR | Detection severity, disposition, device criticality | Nối theo endpoint identity, không chỉ IP |
-| Cloud security findings | Provider severity, resource importance, trạng thái | Ánh xạ theo loại finding và tài nguyên thực tế |
-| CVE/CVSS context | Điểm severity của lỗ hổng | **Không** coi CVSS score là bằng chứng khai thác đã diễn ra |
-| Firewall log | Allow/Deny/Drop, rule, zone | Hành động policy tự nó không đủ xác định severity |
+| Signature IDS/IPS | Rule ID, classification, priority/severity, message | Keep raw number and map with documented source/version |
+| WAF | Rule ID, action, anomaly score, severity metadata | Do not equate WAF anomaly score with incident severity |
+| NDR / behavioral detection | Score/confidence, category, entity | Separate model confidence from impact |
+| SIEM | Normalized severity, risk score, incident priority | Verify mapping and correlation rules generating the new level |
+| Endpoint/EDR | Detection severity, disposition, device criticality | Join by endpoint identity, not IP alone |
+| Cloud security findings | Provider severity, resource importance, status | Map by finding type and actual resource |
+| CVE/CVSS context | Vulnerability severity score | **Never** treat CVSS score as proof exploitation occurred |
+| Firewall logs | Allow/Deny/Drop, rule, zone | Policy action alone cannot determine severity |
 
-Ví dụ bộ dữ liệu giả định:
+Hypothetical data record:
 
 ```json
 {
@@ -149,16 +149,16 @@ Ví dụ bộ dữ liệu giả định:
 }
 ```
 
-Đây **không** phải schema chính thức của Suricata, Snort hay bất kỳ sản phẩm cụ thể nào. Các giá trị là dữ liệu học tập. IP `203.0.113.77` thuộc dải dùng cho tài liệu, không phải chỉ dấu đe dọa thật.
+This is **not** an official schema for Suricata, Snort, or any specific product. Values are learning data. IP `203.0.113.77` belongs to a documentation range, not a real threat indicator.
 
-### Quy tắc chuẩn hóa minh họa
+### Illustrative Normalization Rules
 
 ```yaml
 severityMapping:
   source: "Example-IDS"
   mappingVersion: "1.0"
-  # Các giá trị dưới đây là quy ước giả định, KHÔNG phải bảng
-  # áp dụng chung cho mọi IDS, IPS hoặc mọi phiên bản sản phẩm.
+  # Values below are hypothetical conventions, NOT a universal
+  # table across all IDS, IPS, or product versions.
   originalPriority:
     1: high
     2: medium
@@ -167,56 +167,56 @@ severityMapping:
 preserveOriginalFields: true
 ```
 
-Khi xuất sang SIEM, cần kiểm tra thứ tự mapping, giá trị ngoài bảng, trường null, rule mới và phiên bản signature update. Mỗi thay đổi mapping nên có test để phát hiện việc **đảo ngược** Low/High.
+When ingesting into a SIEM, test mapping order, out-of-range values, null fields, new rules, and signature update versions. Every mapping edit should have tests catching accidental **Low/High inversions**.
 
-## 6. Xây dựng severity dựa trên bằng chứng và ngữ cảnh
+## 6. Evidence- and Context-Driven Severity Assessment
 
-Để đánh giá severity chính xác hơn, xem ít nhất sáu nhóm thông tin:
+To evaluate severity accurately, review at least six groups of information:
 
-1. **Tín hiệu phát hiện:** chữ ký hay hành vi nào, nguồn phát hiện, rule đã được tuning chưa?
-2. **Trạng thái thực thi:** IDS chỉ alert; IPS đã drop một packet, reject session hay kết nối đã tiếp tục?
-3. **Tài sản chịu ảnh hưởng:** production/staging, dữ liệu nhạy cảm, quyền quản trị, vai trò trong nghiệp vụ.
-4. **Vị trí và ranh giới:** Internet → DMZ, user → data, guest Wi-Fi → management, cloud workload → control plane.
-5. **Bằng chứng bổ sung:** DNS, flow log, proxy, VPN/IdP, WAF, EDR, endpoint, ứng dụng và IAM audit có nhất quán không?
-6. **Tác động và phạm vi:** Sự kiện bị chặn hoàn toàn, một máy bị ảnh hưởng hay có nhiều tài sản và dữ liệu liên quan?
+1. **Detection signal:** which signature or behavior, source detector, and whether the rule is tuned.
+2. **Enforcement state:** did IDS only alert, or did IPS drop a packet, reject a session, or let the connection continue?
+3. **Impacted asset:** production/staging, sensitive data, administrative privilege, business role.
+4. **Location and boundary:** Internet → DMZ, user → data, guest Wi-Fi → management, cloud workload → control plane.
+5. **Corroborating evidence:** do DNS, flow logs, proxy, VPN/IdP, WAF, EDR, endpoint, app, and IAM audits agree?
+6. **Impact and scope:** completely blocked, one host affected, or multiple assets and sensitive data involved?
 
-### Ví dụ cùng chữ ký, khác mức ưu tiên
+### Example: Same Signature, Different Urgency
 
-| Quan sát | Ngữ cảnh thêm | Đánh giá triage ban đầu |
+| Observation | Added Context | Initial Triage Assessment |
 |---|---|---|
-| Một request path traversal bị WAF chặn | Endpoint demo, không có backend access hoặc file read | Low/Medium tùy chính sách |
-| Nhiều request traversal tới website public | Tần suất cao, nhiều nguồn, không rõ exploit thành công | Medium, xem xu hướng và mục tiêu |
-| Request traversal qua WAF | Backend file audit cho thấy file nhạy cảm ngoài root bị đọc | High/Critical theo dữ liệu và mức tác động |
-| Kết nối outbound lạ từ database | Data zone vốn không được đi Internet, flow được cho phép | High, cần điều tra đường egress |
-| DNS query đến domain ít gặp | Có trong kiểm thử được cấp và không có dấu hiệu khác | Informational/Low |
-| DNS query đáng ngờ + đăng nhập quản trị lạ | Cùng workload, gần thời điểm, thêm thay đổi cloud IAM | High/Critical tùy xác nhận |
+| One path traversal request blocked by WAF | Demo endpoint, no backend access or file reads | Low/Medium depending on policy |
+| Many traversal requests to public website | High frequency, multiple sources, exploit success unclear | Medium; check trend and targets |
+| Traversal request bypasses WAF | Backend file audit shows out-of-root sensitive file read | High/Critical based on data and impact |
+| Odd outbound connection from database | Data zone forbidden from Internet, flow permitted | High; investigate egress path |
+| DNS query to rare domain | Part of authorized test, no other indicators | Informational/Low |
+| Suspicious DNS query + odd admin login | Same workload, close timestamps, plus cloud IAM edit | High/Critical pending verification |
 
-Đây là **ví dụ phân tích**, không phải luật tự động nâng/hạ áp dụng cho mọi môi trường. Việc bị chặn bởi WAF/IPS có thể giảm khả năng tác động tại một ranh giới, nhưng **không xác nhận** host khác chưa bị ảnh hưởng hoặc kẻ tấn công không có đường đi khác.
+These are **analytical illustrations**, not universal auto-escalation/de-escalation rules. Being blocked by WAF/IPS reduces risk at one boundary, yet **does not prove** other hosts are clean or attackers lack alternate paths.
 
-## 7. Một mô hình điểm ưu tiên có thể giải thích
+## 7. An Explainable Priority Scoring Model
 
-Có thể dùng **risk-based triage** để hỗ trợ sắp xếp công việc. Một mô hình minh họa lấy điểm 1–5 cho các yếu tố:
+**Risk-based triage** can help order queues. An illustrative model scores factors from 1–5:
 
-- `T` — **Threat evidence:** bằng chứng nguy hiểm của hành vi (1–5).
-- `A` — **Asset impact:** mức ảnh hưởng nếu tài sản bị tác động (1–5).
-- `E` — **Exposure / reachability:** đường tới tài sản và phạm vi phơi lộ (1–5).
-- `C` — **Confidence:** độ tin cậy của phát hiện (1–5).
+- `T` — **Threat evidence:** behavioral threat strength (1–5).
+- `A` — **Asset impact:** damage if asset is compromised (1–5).
+- `E` — **Exposure / reachability:** path to asset and exposure scope (1–5).
+- `C` — **Confidence:** detection reliability (1–5).
 
-Ví dụ điểm hỗ trợ sắp hàng (không phải công thức chuẩn):
+Example queue-ordering score (not an industry formula):
 
 \[
 S = 0.35T + 0.35A + 0.15E + 0.15C
 \]
 
-| Trường hợp minh họa | T | A | E | C | Điểm S | Diễn giải |
+| Illustrative Case | T | A | E | C | Score S | Interpretation |
 |---|---:|---:|---:|---:|---:|---|
-| Scanner ngoài Internet bị chặn ở lab | 2 | 1 | 2 | 4 | 1.95 | Thường thấp; theo dõi xu hướng |
-| Backend production gọi đích lạ | 4 | 4 | 4 | 3 | 3.85 | Cần điều tra nhanh |
-| File nhạy cảm bị đọc trái phép có audit | 5 | 5 | 4 | 5 | 4.85 | Mức rất cao |
+| External scanner blocked in lab | 2 | 1 | 2 | 4 | 1.95 | Usually low; monitor trend |
+| Production backend calls unfamiliar target | 4 | 4 | 4 | 3 | 3.85 | Needs rapid investigation |
+| Sensitive file read without auth confirmed in audit | 5 | 5 | 4 | 5 | 4.85 | Very high priority |
 
-**Không biến điểm số thành quyết định tuyệt đối.** Những tình huống có tác động pháp lý, an toàn con người, mất kiểm soát tài khoản đặc quyền hoặc sự cố diện rộng có thể được nâng cấp **theo điều kiện bắt buộc** ngay cả khi mô hình điểm cho giá trị trung bình.
+**Do not turn scores into absolute decisions.** Events involving regulatory impact, human safety, lost control of privileged accounts, or widespread outages may trigger **mandatory overrides** even if a formula yields a moderate score.
 
-Ví dụ pseudo-policy:
+Pseudo-policy example:
 
 ```text
 IF confirmed_unauthorized_privileged_change
@@ -233,11 +233,11 @@ ALWAYS:
     record rationale, reviewer, timestamp and rule version
 ```
 
-Mục đích của bảng và công thức là **dạy cách xây chính sách có thể giải thích**. Một SOC thực tế cần hiệu chỉnh dựa trên dữ liệu, định nghĩa cấp độ chính thức và kiểm tra khả năng phát hiện tình huống quan trọng bị bỏ lọt.
+This table and formula aim to **teach how to design explainable policies**. A real SOC must calibrate against live data, formal tier definitions, and checks for missed high-impact cases.
 
-## 8. Tương quan tín hiệu từ các lớp phòng vệ mạng
+## 8. Correlating Signals Across Network Defense Layers
 
-Mức severity không nên phụ thuộc chỉ một sensor khi có thể dùng thông tin liên quan.
+Severity should not rely on a single sensor when related context is available.
 
 ```mermaid
 flowchart TB
@@ -260,102 +260,102 @@ flowchart TB
     SIEM --> CASE
 ```
 
-### Giá trị từng nguồn
+### Value of Each Source
 
-| Nguồn | Câu hỏi có thể trả lời | Giới hạn |
+| Source | Questions It Answers | Limitations |
 |---|---|---|
-| **Firewall / flow** | Kết nối có đường qua vùng nào, được cho phép hay bị từ chối? | Không tự xác minh payload hoặc quyền ứng dụng |
-| **DNS resolver** | Host/client đã hỏi tên miền nào? | Cache, DoH/DoT, direct IP, resolver khác |
-| **VPN / NAC / Wi-Fi** | User hoặc thiết bị nào đang dùng IP/zone tại thời điểm đó? | IP có thể đổi, NAT, session ngắn, identity mapping cần đúng thời gian |
-| **WAF** | Request HTTP nào bị chặn, tới endpoint nào? | Cần giải mã/quan sát HTTP và có thể false positive |
-| **EDR** | Tiến trình nào mở kết nối, hành vi host ra sao? | Không phải mọi host đều được quản lý và có telemetry |
-| **Application/DB** | Hành động nghiệp vụ, kết quả authz và dữ liệu tác động? | Cần audit đúng chỗ, tránh log secret |
-| **Cloud audit** | IAM role, resource policy hoặc control plane có thay đổi? | Hệ log cung cấp độ trễ/độ phủ khác nhau |
-| **Asset inventory** | Tài sản nào là production, chứa dữ liệu gì, ai sở hữu? | Dữ liệu có thể stale; cần quản lý liên tục |
+| **Firewall / flow** | Which zones did the connection cross; allowed or denied? | Does not validate payloads or app permissions |
+| **DNS resolver** | Which domains did the host/client query? | Caching, DoH/DoT, direct IPs, alternate resolvers |
+| **VPN / NAC / Wi-Fi** | Which user or device held the IP/zone at that time? | IP churn, NAT, short sessions require time-accurate mapping |
+| **WAF** | Which HTTP request was blocked and to which endpoint? | Requires HTTP decryption/visibility; prone to FPs |
+| **EDR** | Which process opened the connection; what host behavior occurred? | Not all hosts are managed with telemetry |
+| **Application/DB** | Business actions, authz results, and affected data? | Requires proper auditing without logging secrets |
+| **Cloud audit** | Were IAM roles, resource policies, or control plane modified? | Log sources vary in latency and coverage |
+| **Asset inventory** | Is the asset production, what data does it hold, who owns it? | Data goes stale without continuous maintenance |
 
-**Cẩn thận khi nối theo IP:** Với NAT, DHCP, proxy và Kubernetes, cùng IP có thể đại diện nhiều workload hoặc nhiều user ở các thời điểm khác nhau. Khi correlation, dùng **timestamp có múi giờ**, session ID, process ID, workload identity, device identity và các khóa liên kết đáng tin khác.
+**Be careful joining on IP:** under NAT, DHCP, proxies, and Kubernetes, one IP can represent many workloads or users over time. Correlate using **timezone-aware timestamps**, session IDs, process IDs, workload identities, device identities, and reliable join keys.
 
-## 9. Những tình huống alert severity điển hình
+## 9. Typical Alert Severity Scenarios
 
-### 9.1 Reconnaissance / port scanning
+### 9.1 Reconnaissance / Port Scanning
 
-Một IDS báo nhiều kết nối tới các cổng khác nhau. Chữ ký có thể phản ánh hành vi thăm dò, nhưng chưa đủ kết luận host đích bị chiếm.
+An IDS reports connections across multiple ports. The signature reflects probing behavior, yet cannot prove target compromise.
 
 **Triage:**
 
-- Đích là asset nào và có phơi lộ Internet hay chỉ nội bộ?
-- Nguồn có phải scanner đã đăng ký, đội kiểm thử hay hệ quản lý lỗ hổng không?
-- Firewall đã deny hay có kết nối được chấp nhận?
-- Có thêm sự kiện đăng nhập thất bại/thành công, exploit hoặc thay đổi trạng thái không?
+- Which asset is targeted—Internet-exposed or internal-only?
+- Is the source a registered scanner, test team, or vulnerability management tool?
+- Did the firewall deny traffic, or were connections accepted?
+- Are there follow-on failed/successful logins, exploits, or state changes?
 
-Một đợt quét ở mạng lab có thể Low; cùng hành vi từ **guest VLAN sang management zone**, kết hợp session thành công và quyền sai, có thể cần High hơn.
+A scan inside a lab network may be Low; the same activity from a **guest VLAN into the management zone** paired with successful sessions and wrong permissions demands Higher severity.
 
-### 9.2 DNS bất thường
+### 9.2 Unusual DNS
 
-IDS/NDR phát hiện mẫu DNS lạ hoặc nhiều truy vấn đến một số hostname. Một số hành vi có thể liên quan **DNS tunneling**, nhưng cũng có thể do phần mềm telemetry, CDN, service discovery hoặc hệ kiểm thử.
+IDS/NDR spots strange DNS patterns or heavy queries to specific hostnames. While some relate to **DNS tunneling**, others come from software telemetry, CDNs, service discovery, or test tools.
 
-**Không suy diễn “domain dài = độc hại”.** Cần xét nhịp truy vấn, kiểu record, kích thước phản hồi, danh tính tiến trình, resolver, đích đã biết và dữ liệu exfil có bằng chứng hay không. Severity phải dựa vào **hành vi đã kiểm chứng**, không phải duy nhất độ dài QNAME.
+**Do not infer "long domain = malicious."** Check query cadence, record types, response sizes, process identity, resolver, known destinations, and evidence of data exfiltration. Severity must rest on **verified behavior**, not QNAME length alone.
 
-### 9.3 Mẫu khai thác ứng dụng web
+### 9.3 Web Application Exploitation Patterns
 
-WAF/IDS báo request có đặc điểm path traversal hoặc injection vào API. Nếu WAF trả BLOCK và backend không nhận request, tác động từ request đó có thể thấp hơn trường hợp backend đã trả dữ liệu ngoài phạm vi.
+WAF/IDS flags a request with path traversal or API injection traits. If the WAF returns BLOCK and the backend never receives it, impact from that request is lower than if the backend returned out-of-scope data.
 
-Cần kiểm tra *request ID → WAF decision → backend response → file/DB audit*. Một HTTP `200` không tự chứng minh khai thác thành công; phải biết API đã thực hiện hành động gì.
+Verify *request ID → WAF decision → backend response → file/DB audit*. An HTTP `200` alone does not prove exploitation succeeded; check what the API actually executed.
 
-### 9.4 Truy cập bất thường đến control plane
+### 9.4 Unusual Access to Control Plane
 
-Một user VPN thông thường hoặc workload app phát sinh kết nối đến quản trị firewall, Kubernetes API hay cloud IAM. Đường mạng **reachability** chưa chứng minh đã có quyền, nhưng nếu kết hợp log thay đổi policy trái phép, severity có thể tăng đáng kể.
+A standard VPN user or app workload opens connections to firewall management, the Kubernetes API, or cloud IAM. Network **reachability** does not prove permission, yet paired with unauthorized policy changes, severity rises sharply.
 
-Thêm bối cảnh: role trước/sau, MFA, change ticket, session, action, resource và asset criticality.
+Add context: before/after roles, MFA, change tickets, sessions, actions, resources, and asset criticality.
 
-### 9.5 C2 / egress bất thường
+### 9.5 C2 / Unusual Outbound Egress
 
-Một database vốn không có nhu cầu outbound lại mở kết nối lặp lại đến đích không thuộc allowlist. IDS có thể cảnh báo mẫu lưu lượng, firewall/proxy có thể ghi ALLOW/DENY.
+A database needing no outbound Internet access repeatedly opens connections to an unlisted destination. IDS may flag traffic patterns while firewalls/proxies log ALLOW/DENY.
 
-Nếu chỉ có **kết nối bị chặn**, cần xác nhận có tác động hoặc đường thay thế hay không. Nếu kèm tiến trình lạ trên host và dữ liệu được gửi ra ngoài, severity của vụ việc phải được đánh giá lại.
+If only **blocked attempts** exist, check for real impact or alternate paths. If accompanied by an unfamiliar host process and outbound transfers, re-assess case severity upward.
 
-### 9.6 DDoS hoặc lượng kết nối tăng mạnh
+### 9.6 DDoS or Connection Surge
 
-Alert về volumetric traffic hoặc SYN bất thường có thể ảnh hưởng tính sẵn sàng. Đánh giá severity bằng **dịch vụ bị ảnh hưởng, lưu lượng hợp lệ bị suy giảm, vùng tác động và khả năng chống chịu**, không đơn thuần bằng packet count.
+Alerts on volumetric traffic or SYN floods threaten availability. Rate severity by **impacted services, degraded legitimate traffic, blast radius, and resilience**, not raw packet counts.
 
-Một traffic spike do chiến dịch hợp lệ chưa phải tấn công; ngược lại, DDoS tốc độ không quá lớn có thể nghiêm trọng nếu gây nghẽn tài nguyên nhạy cảm.
+A traffic spike from a valid marketing campaign is not an attack; conversely, a moderate-rate DDoS can be severe if it saturates a fragile resource.
 
-## 10. IPS action ảnh hưởng cách phân loại như thế nào?
+## 10. How Does IPS Action Affect Classification?
 
-IPS thường được triển khai **inline** trên đường lưu lượng; IDS thường chỉ phát hiện/thông báo. Tuy nhiên hành vi cụ thể phụ thuộc platform, mode, fail-open/fail-close, rule action và đường đi thực tế.
+IPS is typically deployed **inline** in the path; IDS usually only detects/notifies. Exact behavior depends on platform, mode, fail-open/fail-closed, rule actions, and actual routing.
 
-| IPS/IDS event | Có thể kết luận | Không thể kết luận chỉ từ sự kiện |
+| IPS/IDS Event | Valid Conclusion | Invalid Conclusion from Event Alone |
 |---|---|---|
-| `Alert` | Sensor phát hiện một tín hiệu và ghi nhận | Request đã bị chặn hoặc exploit thành công |
-| `Drop` | Có packet/traffic bị IPS loại bỏ theo cơ chế áp dụng | Toàn bộ chuỗi tấn công đã bị chặn, hoặc không có gói khác đến đích |
-| `Reject` | Thiết bị từ chối theo chế độ/cơ chế cụ thể | Ứng dụng hoàn toàn không bị tác động bởi các request khác |
-| `Pass` | Rule/policy cho traffic đi qua theo cơ chế được cấu hình | Traffic an toàn hoặc user có đủ quyền nghiệp vụ |
-| `Would block / monitor` | Hệ thống đánh giá là đủ điều kiện chặn trong chế độ quan sát | Có block thực tế xảy ra |
+| `Alert` | Sensor detected and logged a signal | Request was blocked or exploit succeeded |
+| `Drop` | Packets/traffic discarded by IPS per enforcement config | Entire attack campaign stopped, or zero packets reached target |
+| `Reject` | Device rejected via specific mechanism/mode | Application completely untouched by other requests |
+| `Pass` | Rule/policy allowed traffic per configured logic | Traffic is safe or user is authorized |
+| `Would block / monitor` | Engine evaluated condition as block-worthy in monitor mode | Traffic was actually blocked |
 
-**IPS hành động thành công không đồng nghĩa mức severity luôn giảm thành Low.** Ví dụ, hàng loạt nguồn cố xâm nhập dịch vụ trọng yếu, dù bị chặn ở điểm chính, vẫn có thể là một chiến dịch cần xử lý High do phạm vi và nguy cơ đường khác.
+**Effective IPS action does not automatically reduce severity to Low.** For example, waves of sources targeting critical services—even when blocked at one boundary—may constitute a High-severity campaign due to scope and alternate-path risks.
 
-Ngược lại, một alert `High` do rule mặc định nhưng áp trên test traffic được phê duyệt có thể được đóng benign sau khi xác minh.
+Conversely, a `High` default-rule alert triggered by approved test traffic can be closed as benign after verification.
 
-### Kiểm soát khi dùng IPS tự động
+### Controls for Automated IPS
 
-- Bật prevent theo những rule đã được kiểm thử, có baseline và có phương án rollback.
-- Xác định traffic nào có thể bị drop làm gián đoạn ứng dụng, đặc biệt ở môi trường OT/IoT, thanh toán và hệ thống thời gian thực.
-- Quản lý fail-open/fail-close theo yêu cầu an toàn và tính sẵn sàng; kiểm tra thực tế thiết bị.
-- Dùng severity **cùng** confidence, asset criticality và policy để quyết định phản ứng, không cho một nhãn số tự động khóa tài sản trọng yếu vô điều kiện.
-- Ghi audit đầy đủ về việc engine đã alert hay drop và người/cơ chế nào thay đổi mode.
+- Enable prevention only on tested, baselined rules with rollback plans.
+- Identify traffic sensitive to drops, especially in OT/IoT, payments, and real-time systems.
+- Govern fail-open/fail-closed per safety and availability requirements; test real hardware.
+- Combine severity **with** confidence, asset criticality, and policy for responses—never let a single numeric label unconditionally lock down critical assets.
+- Keep full audit logs showing whether the engine alerted or dropped and who/what changed modes.
 
-## 11. False positive, false negative và detection confidence
+## 11. False Positives, False Negatives, and Detection Confidence
 
-Một alert tốt phải cân bằng khả năng phát hiện với số sự kiện làm mất thời gian.
+A good alert balances detection power against wasted analyst time.
 
-- **True positive (TP):** Alert phản ánh đúng một sự kiện thuộc phạm vi phát hiện được định nghĩa.
-- **False positive (FP):** Alert báo một hành vi nằm trong nhóm đáng ngờ nhưng thực tế không thỏa định nghĩa mối đe dọa cần báo.
-- **False negative (FN):** Hoạt động thuộc phạm vi cần phát hiện xảy ra nhưng sensor không tạo alert.
-- **True negative (TN):** Trường hợp bình thường được hệ thống nhận định đúng là không đáng báo.
+- **True positive (TP):** Alert accurately reflects an event within the defined detection scope.
+- **False positive (FP):** Alert flags behavior matching criteria yet failing the definition of a target threat.
+- **False negative (FN):** Target activity occurs without the sensor generating an alert.
+- **True negative (TN):** Normal traffic accurately left unflagged.
 
-Đối với hệ IDS, cách phân loại cần dựa trên **ground truth có kiểm chứng**. Một alert phát hiện request giống khai thác có thể là **true positive về hành vi thăm dò** dù exploit không thành công. Vì thế nên ghi rõ “phát hiện đúng *điều gì*?” trước khi gắn TP/FP.
+For IDS, classification relies on **verified ground truth**. An alert catching an exploit-like probe can be a **true positive for probing** even if exploitation failed. Specify "correctly detected *what*?" before labeling TP/FP.
 
-### Một số chỉ số
+### Selected Metrics
 
 \[
 \text{Precision}=\frac{TP}{TP+FP}
@@ -369,51 +369,51 @@ Một alert tốt phải cân bằng khả năng phát hiện với số sự ki
 \text{False Positive Rate}=\frac{FP}{FP+TN}
 \]
 
-Trong vận hành IDS/IPS, khó xác định mọi `FN` và `TN` trên traffic thật; số liệu thường chỉ được ước tính từ tập kiểm thử, incident review hoặc mẫu được gắn nhãn. Đừng báo “99% accuracy” nếu chưa định nghĩa tập dữ liệu và mẫu số.
+In live IDS/IPS operations, tracking every `FN` and `TN` is hard; metrics are typically estimated from test suites, incident reviews, or labeled samples. Never claim "99% accuracy" without defining the dataset and denominator.
 
-**Detection confidence** nên thể hiện lý do: chữ ký có độ chính xác cao, hai nguồn log độc lập xác nhận, endpoint telemetry chứng minh process hay chỉ có traffic mẫu mơ hồ. Mức confidence có thể thay đổi khi thêm bằng chứng; nó không nhất thiết tăng cùng severity.
+**Detection confidence** should explain why: high-precision signature, two independent log sources agreeing, endpoint telemetry confirming the process, or ambiguous traffic traits. Confidence can evolve as evidence grows without necessarily moving in lockstep with severity.
 
-## 12. Tuning alert severity mà không che mất rủi ro
+## 12. Tuning Alert Severity Without Hiding Risk
 
-**Alert fatigue** xuất hiện khi số alert vượt khả năng xử lý hoặc nhiều alert lặp lại thiếu bối cảnh, khiến cảnh báo quan trọng bị bỏ qua. Một quy trình tuning tốt giảm nhiễu **mà không xóa dấu vết cần điều tra**.
+**Alert fatigue** sets in when alert volume exceeds capacity or repeated alerts lack context, causing critical signals to be missed. Good tuning cuts noise **without erasing investigative trails**.
 
-Các kỹ thuật:
+Techniques:
 
-1. **Thresholding:** Chỉ tạo case khi số event trong cửa sổ thời gian vượt điều kiện phù hợp.
-2. **Deduplication:** Hợp nhất event trùng về rule, asset, principal, thời gian hoặc hành vi để giảm số case mở.
-3. **Suppression có phạm vi:** Tạm không gửi thông báo cho hoạt động đã được phê duyệt, nhưng vẫn giữ raw event/audit theo chính sách.
-4. **Contextual allowlist:** Nhận diện scanner nội bộ, change window hoặc hệ thống bảo trì với thời hạn và chủ sở hữu.
-5. **Correlation:** Nâng mức khi nhiều tín hiệu liên quan xuất hiện theo chuỗi, thay vì chỉ đếm số gói.
-6. **Rule tuning:** Điều chỉnh điều kiện match hoặc parsing phù hợp với ứng dụng, kiểm thử false positive và detection gap.
-7. **Severity enrichment:** Gắn nhãn tài sản quan trọng, quyền danh tính, dữ liệu nhạy cảm và hậu quả có thể có.
-8. **Review định kỳ:** Kiểm tra các trường hợp incident đã bị lỡ, những rule im lặng bất thường và các ngoại lệ sắp hết hạn.
+1. **Thresholding:** Open cases only when event counts in a window cross justified criteria.
+2. **Deduplication:** Merge duplicate events sharing rule, asset, principal, time, or behavior to shrink open cases.
+3. **Scoped suppression:** Silence notifications for approved activities while keeping raw events/audits per policy.
+4. **Contextual allowlisting:** Recognize internal scanners, change windows, or maintenance hosts with expirations and owners.
+5. **Correlation:** Escalate when multiple related signals form a sequence instead of counting raw packets.
+6. **Rule tuning:** Adjust matching criteria or parsing to fit the application, testing for false positives and gaps.
+7. **Severity enrichment:** Tag critical assets, privileged identities, sensitive data, and plausible impact.
+8. **Periodic review:** Audit missed incidents, suspiciously silent rules, and expiring exceptions.
 
-### Những điều không nên làm
+### What Not to Do
 
-- **Tắt cả loại chữ ký** chỉ vì một ứng dụng gây nhiều FP mà không kiểm tra phạm vi ảnh hưởng.
-- **Hạ mọi alert của một subnet xuống Low**, đặc biệt khi subnet chứa dịch vụ quan trọng.
-- **Xóa raw event** khi dedup case; điều này làm mất bằng chứng chuỗi hành vi.
-- **Đặt suppression vĩnh viễn** theo IP nếu IP thay đổi chủ sở hữu hoặc nhiều workload dùng chung.
-- **Đổi severity nhưng không ghi lý do**, dẫn đến đánh giá chất lượng không thể giải thích.
-- **Chỉ nhìn alert được phát sinh** mà không giám sát số sensor mất kết nối hoặc rớt packet.
+- **Disable an entire signature category** over one noisy application without assessing exposure gaps.
+- **Downgrade all alerts in a subnet to Low**, especially if critical services live there.
+- **Drop raw events** during case deduplication; that destroys behavioral timeline evidence.
+- **Create permanent IP suppressions** when IPs reassign or host shared workloads.
+- **Override severity without logging reasons**, making quality audits unexplainable.
+- **Watch only fired alerts** while ignoring disconnected sensors or packet drops.
 
-### Ví dụ tuning có kiểm soát
+### Controlled Tuning Example
 
-Một scanner nội bộ được phê duyệt tạo 5.000 event “port scan” vào giờ kiểm kê. Hướng xử lý:
+An approved internal scanner generates 5,000 "port scan" events during inventory hours. Proper handling:
 
-- Đối chiếu identity, IP, ticket, lịch quét, danh sách đích và thời gian.
-- Định nghĩa suppression **chỉ** cho scanner/đích/rule/cửa sổ được phê duyệt.
-- Giữ tổng số event và audit rule suppression.
-- Bất kỳ luồng ngoài lịch, ngoài đích hoặc có tín hiệu khai thác khác vẫn được phân tích.
-- Đánh giá lại sau khi lịch quét hoặc địa chỉ thay đổi.
+- Verify identity, IP, ticket, scan schedule, target list, and timeframe.
+- Define suppression **strictly** for that approved scanner/target/rule/window.
+- Preserve total event counts and audit logs of suppression rules.
+- Investigate any off-schedule, out-of-scope flows or exploit signatures.
+- Re-review when scan schedules or IP addresses change.
 
-Tuning không phải “giấu alert”; mục tiêu là **đúng người nhận được đúng cảnh báo vào đúng thời điểm**.
+Tuning is not "hiding alerts"; the goal is **delivering the right alert to the right person at the right time**.
 
-## 13. Deduplication và correlation: event khác incident
+## 13. Deduplication and Correlation: Events Are Not Incidents
 
-Một host có thể tạo hàng trăm packet liên quan **một** hành vi; ngược lại, một incident có thể trải qua nhiều host, nhiều user và nhiều rule.
+A single host can emit hundreds of packets tied to **one** activity; conversely, one incident can span multiple hosts, users, and rules.
 
-### Nhóm event thành case
+### Grouping Events into Cases
 
 ```text
 Input: normalized IDS/IPS events
@@ -432,90 +432,90 @@ For each event:
     route case by response priority and escalation policy
 ```
 
-**Correlation key phải đúng ngữ nghĩa.** Ghép theo IP mà bỏ NAT, DHCP, Kubernetes pod churn hoặc VPN lease có thể nối nhầm người/tài sản. Đếm 10.000 alert từ một scanner không mặc nhiên là 10.000 incident; một alert duy nhất có bằng chứng lộ dữ liệu có thể quan trọng hơn rất nhiều.
+**Correlation keys must make semantic sense.** Joining solely on IP while ignoring NAT, DHCP, Kubernetes pod churn, or VPN leases merges unrelated people/assets. Counting 10,000 alerts from one scanner does not equal 10,000 incidents; a single alert with confirmed data exfiltration can outweigh them all.
 
-### Correlation minh họa
+### Illustrative Correlation
 
-| Thời điểm | Nguồn | Sự kiện | Nhìn đơn lẻ | Khi ghép chuỗi |
+| Time | Source | Event | Viewed Alone | Correlated Chain |
 |---|---|---|---|---|
-| 09:00 | VPN | Đăng nhập thành công từ thiết bị chưa thường thấy | Có thể Informational | Là mốc identity |
-| 09:03 | IDS | Workstation → management zone qua port lạ | Medium | Liên quan user/thiết bị |
-| 09:05 | Firewall | Một số luồng tới admin API được ALLOW | Medium/High theo boundary | Xác nhận có reachability |
-| 09:07 | Cloud audit | Cùng principal có thay đổi role trái phép | High | Bằng chứng thao tác đặc quyền |
-| 09:09 | EDR | Process bất thường trên thiết bị đó | High | Tăng confidence và phạm vi |
+| 09:00 | VPN | Successful login from uncommon device | Possibly Informational | Identity anchor |
+| 09:03 | IDS | Workstation → management zone on unusual port | Medium | Tied to user/device |
+| 09:05 | Firewall | Several flows to admin API ALLOWED | Medium/High per boundary | Confirms reachability |
+| 09:07 | Cloud audit | Same principal makes unauthorized role edit | High | Privileged action proof |
+| 09:09 | EDR | Unusual process on that endpoint | High | Raises confidence and scope |
 
-Nếu các bản ghi xác thực được cùng principal và thời gian hợp lệ, case có thể được nâng severity. **Không kết luận theo trùng IP đơn thuần** nếu IP NAT được chia sẻ hoặc không biết lease tại thời điểm đó.
+When logs corroborate the same principal and valid timestamps, case severity can escalate. **Never conclude solely from matching IPs** across shared NATs without lease data at that timestamp.
 
-## 14. Quy trình triage theo severity trong SOC
+## 14. Severity-Driven Triage Workflow in the SOC
 
-Một quy trình triage minh bạch gồm:
+A transparent triage workflow includes:
 
 ```mermaid
 flowchart TD
-    A["Alert mới"] --> B{"Dữ liệu đầy đủ và đúng nguồn?"}
-    B -- "Không" --> C["Gắn nhãn telemetry gap / yêu cầu bổ sung"]
-    B -- "Có" --> D["Xác minh event, rule, action"]
+    A["New alert"] --> B{"Data complete and valid source?"}
+    B -- "No" --> C["Tag telemetry gap / request enrichment"]
+    B -- "Yes" --> D["Verify event, rule, action"]
     D --> E["Enrich asset, user, zone, criticality"]
-    E --> F["Correlation với DNS, firewall, endpoint, cloud, app"]
-    F --> G{"Có tác động nghiêm trọng hoặc dấu hiệu cấp bách?"}
-    G -- "Có" --> H["Nâng severity, kích hoạt quy trình ứng phó"]
-    G -- "Chưa rõ" --> I["Đặt severity có giải thích, thu thập bằng chứng"]
-    G -- "Không" --> J["Giảm ưu tiên/đóng benign theo bằng chứng"]
-    I --> K["Phân công owner và thời hạn"]
+    E --> F["Correlate with DNS, firewall, endpoint, cloud, app"]
+    F --> G{"Severe impact or urgent indicators?"}
+    G -- "Yes" --> H["Raise severity, trigger response workflow"]
+    G -- "Unclear" --> I["Set explainable severity, gather evidence"]
+    G -- "No" --> J["Deprioritize/close benign with evidence"]
+    I --> K["Assign owner and SLA"]
     H --> K
-    K --> L["Containment, xác minh, khắc phục và review"]
-    J --> M["Feedback cho detection rule / suppression"]
+    K --> L["Containment, verification, remediation, review"]
+    J --> M["Feed back to detection rules / suppression"]
     L --> M
 ```
 
-### Các bước cụ thể
+### Detailed Steps
 
-**Bước 1 — Xác nhận nguồn và độ tin cậy dữ liệu.** Sensor đang online không? Có mất gói, backlog ingestion, lệch đồng hồ, trùng event, rule mới cập nhật hoặc cấu hình đang chạy ở monitor mode không?
+**Step 1 — Verify source and data trustworthiness.** Is the sensor online? Are there packet drops, ingestion backlogs, clock skew, duplicates, newly deployed rules, or monitor-only settings?
 
-**Bước 2 — Đọc event đúng cách.** Xem timestamp, event ID, signature/category, source/destination, interface/zone, protocol, action, rule priority và log gốc. Đọc mô tả rule để hiểu phát hiện một **mẫu giao tiếp** hay một **kết quả khai thác**.
+**Step 2 — Read the event properly.** Check timestamp, event ID, signature/category, source/destination, interface/zone, protocol, action, rule priority, and raw log. Read rule logic to tell whether it detects a **communication pattern** or an **exploitation outcome**.
 
-**Bước 3 — Làm giàu tài sản.** Xác định tên, owner, business service, môi trường, dữ liệu nhạy cảm, loại thiết bị, IAM/service identity và những luồng mạng hợp lệ.
+**Step 3 — Enrich the asset.** Determine hostname, owner, business service, environment, sensitive data, device type, IAM/service identity, and permitted network flows.
 
-**Bước 4 — Đối chiếu bằng chứng.** Kết nối firewall, DNS, VPN, EDR, WAF, ứng dụng, database và cloud audit theo khóa tin cậy. Hỏi liệu hoạt động chỉ là attempt, được chặn hay đã dẫn tới hành động ngoài quyền.
+**Step 4 — Correlate evidence.** Join firewall, DNS, VPN, EDR, WAF, application, database, and cloud audits using reliable keys. Ask whether activity remained an attempt, got blocked, or led to unauthorized actions.
 
-**Bước 5 — Gán severity và priority.** Dùng thang chính thức; ghi rõ “vì sao High” hoặc “vì sao chỉ Medium”. Nếu bằng chứng thiếu nhưng hậu quả có thể cực lớn, có thể tạm nâng mức để xác minh nhanh theo playbook.
+**Step 5 — Assign severity and priority.** Apply official rubrics; document "why High" or "why only Medium." When evidence is missing yet potential damage is huge, temporarily escalate for rapid verification per playbook.
 
-**Bước 6 — Quyết định phản ứng.** Trong trường hợp có căn cứ và thẩm quyền, cân nhắc chặn luồng, cô lập endpoint, thu hồi token hoặc kích hoạt incident response. Cần đánh giá rủi ro gián đoạn dịch vụ, đặc biệt với production/OT.
+**Step 6 — Decide response.** Where justified and authorized, consider blocking flows, isolating endpoints, revoking tokens, or activating incident response. Assess outage risk, especially for production/OT.
 
-**Bước 7 — Kết thúc và học hỏi.** Lưu disposition, nguyên nhân, bằng chứng, các thay đổi rule/asset inventory, false positive, detection gap và bài học cho lần sau.
+**Step 7 — Close and learn.** Record disposition, root cause, evidence, rule/inventory updates, false positives, detection gaps, and lessons learned.
 
-## 15. Ví dụ quy ước escalation và SLO
+## 15. Example Escalation Conventions and SLOs
 
-Dưới đây chỉ là **ví dụ nội bộ giả định**, không phải SLA/SLO bắt buộc. Tổ chức phải điều chỉnh theo quy mô, nhân lực, giờ trực, yêu cầu pháp lý và mức rủi ro.
+Below are **hypothetical internal examples**, not mandatory SLAs/SLOs. Organizations must tailor targets to scale, staffing, shift coverage, compliance, and risk appetite.
 
-| Case severity | Mức ưu tiên mẫu | Mục tiêu bắt đầu triage minh họa | Hướng điều phối |
+| Case Severity | Sample Priority | Illustrative Triage Start Target | Coordination Path |
 |---|---|---|---|
-| **Critical** | P1 | Trong 15 phút khi ca trực được kích hoạt | Incident commander, SOC, owner hệ thống, đội ứng phó |
-| **High** | P2 | Trong 1 giờ | SOC L2/IR và owner tài sản |
-| **Medium** | P3 | Trong ngày làm việc | Analyst triage, enrichment và quyết định follow-up |
-| **Low** | P4 | Theo lịch review | Gộp xu hướng, rule tuning và baseline |
-| **Informational** | Không tạo case riêng nếu policy không yêu cầu | Lưu/aggregate | Thống kê và phát hiện xu hướng |
+| **Critical** | P1 | Within 15 minutes when on-call triggers | Incident commander, SOC, system owner, response team |
+| **High** | P2 | Within 1 hour | SOC L2/IR and asset owner |
+| **Medium** | P3 | Within business day | Analyst triage, enrichment, follow-up decision |
+| **Low** | P4 | Scheduled review | Trend aggregation, rule tuning, baselining |
+| **Informational** | No standalone case unless policy demands | Store/aggregate | Metrics and trend detection |
 
-**SLO phản ứng** đo việc bắt đầu điều tra hoặc thực hiện bước được định nghĩa, **không hứa mọi incident sẽ được xử lý xong** trong khoảng đó. Quy định rõ giờ làm việc hay 24/7, cách xử lý cảnh báo ngoài giờ, tình huống không có owner và cơ chế tự nâng mức khi vụ việc lan rộng.
+**Response SLOs** measure starting investigations or defined actions, **not a promise to resolve every incident** within that window. Clarify business-hours vs. 24/7 coverage, after-hours handling, unowned assets, and auto-escalation when scope expands.
 
-### Các chỉ số theo dõi chất lượng
+### Quality Tracking Metrics
 
-- **MTTA:** thời gian từ khi alert/case đến khi được analyst tiếp nhận; xác định mốc bắt đầu cụ thể.
-- **MTTD:** thời gian từ hoạt động thực tế đến khi phát hiện, khi có ground truth đáng tin.
-- **MTTR:** cần định nghĩa rõ là response hay remediation/recovery; không dùng mơ hồ.
-- Tỷ lệ alert theo severity, tỷ lệ triage đúng hạn và backlog tồn đọng.
-- Tỷ lệ FP hoặc benign theo rule/detection source, sau khi xác định cách gắn nhãn.
-- Số case nghiêm trọng bị phát hiện muộn/đánh giá sai mức.
-- Thời gian cập nhật severity sau khi có bằng chứng mới.
-- Tỷ lệ sensor mất telemetry, packet drops và sự kiện không chuẩn hóa được severity.
+- **MTTA:** time from alert/case creation to analyst acknowledgment; specify exact start point.
+- **MTTD:** time from actual activity to detection, given reliable ground truth.
+- **MTTR:** specify clearly whether response or full remediation/recovery; avoid ambiguity.
+- Alert distribution by severity, on-time triage rate, and open backlog.
+- FP or benign rate by rule/source once labeling criteria are defined.
+- High-severity cases detected late or initially misclassified.
+- Time to update severity when new evidence emerges.
+- Rates of sensor telemetry loss, packet drops, and un-normalized events.
 
-Các chỉ số phải đi kèm mẫu số và phạm vi. **Giảm số alert không tự đồng nghĩa hệ thống an toàn hơn**; có thể do sensor tắt hoặc rule suppression quá rộng.
+Always pair metrics with denominators and scope. **Falling alert counts do not mean improved security**; sensors could be off or suppressions overly broad.
 
-## 16. Một case study đầy đủ: kết nối DNS và egress của backend
+## 16. Full Case Study: Backend DNS and Outbound Egress
 
-**Bối cảnh giả lập:** Backend `billing-api` trong application zone xử lý thanh toán, được phép kết nối DB và một API đối tác qua proxy. Bình thường workload không tạo kết nối Internet trực tiếp. IDS báo “anomalous outbound behavior”, còn DNS resolver ghi một chuỗi truy vấn không phổ biến.
+**Simulated context:** Backend `billing-api` in the application zone processes payments and is allowed to reach the DB and a partner API via proxy. Normally, the workload makes no direct Internet connections. The IDS reports "anomalous outbound behavior," and the DNS resolver logs an uncommon query sequence.
 
-### Dữ liệu quan sát ban đầu
+### Initial Observations
 
 ```text
 10:01  IDS    billing-api -> 203.0.113.55:443   signature=outbound-pattern
@@ -525,37 +525,37 @@ Các chỉ số phải đi kèm mẫu số và phạm vi. **Giảm số alert kh
 10:04  APP    no confirmed unauthorized transaction in current audit scope
 ```
 
-Địa chỉ `203.0.113.55` và tên `example-lab.invalid` chỉ dành cho mô phỏng. Không nên coi chúng là IOC thực.
+Address `203.0.113.55` and name `example-lab.invalid` are for simulation only. Do not treat them as real IOCs.
 
-**Đánh giá bước đầu:**
+**Initial assessment:**
 
-- Nguồn là **workload sản xuất quan trọng** và luồng khác với allowlist.
-- Firewall ghi nhận kết nối **bị từ chối**; đây là bằng chứng một đường outbound cụ thể đã bị chặn.
-- Chỉ có DNS query và pattern IDS chưa chứng minh có C2 hoặc rò rỉ dữ liệu.
-- Không thấy hành động trái quyền trong phạm vi app audit hiện có, nhưng vẫn cần biết audit có đầy đủ không.
+- The source is a **critical production workload**, and the flow breaks the allowlist.
+- The firewall logged a **denied connection**, proving this specific outbound attempt was blocked.
+- DNS queries and an IDS pattern alone do not prove C2 or data exfiltration.
+- No unauthorized actions appear in current app audits, though audit completeness must be checked.
 
-**Triage minh họa:** Có thể đánh dấu **High để điều tra ưu tiên** vì tài sản quan trọng và kết nối không phù hợp, đồng thời ghi `confidence=medium` về giả thuyết C2 cho đến khi có EDR/process evidence hoặc indicator độc lập.
+**Illustrative triage:** Flag as **High for priority investigation** due to asset criticality and anomalous outbound attempt, while recording `confidence=medium` on the C2 hypothesis until EDR/process evidence or independent indicators confirm.
 
-### Bằng chứng phát sinh sau đó — hai nhánh
+### Subsequent Evidence — Two Branches
 
-**Nhánh A: benign misconfiguration**
+**Branch A: Benign misconfiguration**
 
-- Release mới giới thiệu thư viện telemetry thử nghiệm có chức năng gọi endpoint không được phê duyệt.
-- Owner và change ticket xác nhận nguồn request.
-- Không có dữ liệu nhạy cảm được gửi; firewall chặn đúng.
-- SOC hạ severity của case và xử lý như cấu hình sai/tuân thủ policy; không mở Internet trực tiếp khi không có nhu cầu.
+- A new release shipped an experimental telemetry library calling an unapproved endpoint.
+- The owner and change ticket confirm the request source.
+- No sensitive data left; firewall blocked cleanly.
+- SOC lowers case severity and handles it as misconfiguration/policy compliance without opening direct Internet access unnecessarily.
 
-**Nhánh B: hoạt động không được phép**
+**Branch B: Unauthorized activity**
 
-- EDR xác nhận một process lạ trong container cùng thời điểm.
-- Proxy/cloud log cho thấy có đường egress khác đã cho phép gửi dữ liệu trái phép.
-- IAM/app audit phát hiện dữ liệu nhạy cảm bị truy xuất ngoài nhiệm vụ.
+- EDR confirms an unfamiliar process inside the container at that timestamp.
+- Proxy/cloud logs reveal another permitted egress path transmitting unauthorized data.
+- IAM/app audits show sensitive data queried outside normal duties.
 
-SOC nâng case lên **Critical** hoặc mức tương ứng chính sách, kích hoạt incident response, kiểm soát đường egress, danh tính workload và phạm vi dữ liệu. Từ một alert giống nhau, sự khác biệt đến từ **bằng chứng và tác động**, không phải chỉ đổi nhãn chữ ký.
+SOC upgrades the case to **Critical** or equivalent policy level, triggers incident response, locks down egress, workload identities, and data exposure. From identical starting alerts, the divergence comes from **evidence and impact**, not swapping signature labels.
 
-## 17. Mẫu quy tắc phân loại và dữ liệu case
+## 17. Policy Rule and Case Record Templates
 
-### Cấu hình chính sách minh họa
+### Illustrative Policy Configuration
 
 ```yaml
 policy: soc-ids-alert-severity
@@ -594,9 +594,9 @@ review:
   unknownPriority: needs_review
 ```
 
-Đây là **schema học tập**, không phải cấu hình có thể nạp trực tiếp vào SIEM/IDS/IPS. Điều kiện `confirmedSensitiveDataExfiltration` phải được xác minh theo policy và có thể có mức severity khác tùy tổ chức.
+This is a **learning schema**, not a config file to load directly into a SIEM/IDS/IPS. Conditions like `confirmedSensitiveDataExfiltration` must be verified per policy and may map to different tiers across organizations.
 
-### Mẫu bản ghi case
+### Sample Case Record
 
 ```json
 {
@@ -618,26 +618,26 @@ review:
 }
 ```
 
-Đảm bảo giữ **evidence references** và thay đổi severity theo thời gian; một chuỗi ghi log không chứa đủ bằng chứng không nên được xem là xác nhận lây nhiễm hoặc khai thác thành công.
+Ensure **evidence references** and severity-change histories are preserved; a log chain lacking sufficient evidence must not be treated as proof of infection or successful exploitation.
 
-## 18. Thực hành trong lab và kiểm thử chính sách
+## 18. Lab Practice and Policy Testing
 
-Tất cả ca thử dùng **dữ liệu nhân tạo hoặc môi trường được phép**. Không cần tạo traffic gây hại vào hệ thống bên ngoài để kiểm tra logic severity.
+All test cases use **synthetic data or authorized environments**. Never inject harmful traffic into external systems to test severity logic.
 
-### Bài tập A — Phân loại các cảnh báo
+### Exercise A — Classifying Alerts
 
-| Event | Tình huống | Severity đề xuất sơ bộ | Lý do cần cân nhắc |
+| Event | Scenario | Preliminary Suggested Severity | Factors to Consider |
 |---|---|---|---|
-| A | IDS phát hiện một request bị WAF chặn ở trang demo | Low/Medium | Không có bằng chứng hậu quả; tài sản ít quan trọng |
-| B | Guest Wi-Fi cố vào mạng quản trị, firewall từ chối | Medium | Boundary nhạy cảm, nhưng không có phiên thành công |
-| C | DNS bất thường + EDR process lạ trên máy nhân viên | High nếu correlation vững | Hai nguồn độc lập, cần xác minh hoạt động host |
-| D | Cloud audit xác nhận role admin bị cấp trái phép | Critical/High | Hành động đặc quyền thực tế và phạm vi có thể lớn |
-| E | Flow tăng đột biến do backup theo lịch | Informational/benign sau xác minh | Có change/owner, không thuộc hành vi tấn công |
-| F | IPS báo drop nhiều lần vào public API production | Medium/High tùy chiến dịch/tác động | Bị chặn ở một điểm nhưng cần đánh giá phạm vi |
+| A | IDS detects a request blocked by WAF on a demo page | Low/Medium | No impact evidence; low-value asset |
+| B | Guest Wi-Fi attempts to reach management network; firewall denies | Medium | Sensitive boundary, but zero successful sessions |
+| C | Unusual DNS + unfamiliar EDR process on employee laptop | High if correlation holds | Two independent sources; verify host activity |
+| D | Cloud audit confirms unauthorized admin role grant | Critical/High | Actual privileged action with potentially wide blast radius |
+| E | Flow spike caused by scheduled backup | Informational/benign once verified | Ticket/owner confirmed; non-attack activity |
+| F | IPS logs repeated drops toward public production API | Medium/High depending on campaign/impact | Blocked at one point, yet scope needs review |
 
-**Đề bài:** Với mỗi event, bổ sung hai nguồn bằng chứng cần xem và mô tả điều kiện sẽ khiến severity tăng hoặc giảm. Cần ghi lý do, không chỉ chọn một nhãn.
+**Assignment:** For each event, list two corroborating evidence sources to check and describe conditions raising or lowering severity. Provide rationale rather than a bare label.
 
-### Bài tập B — Kiểm thử normalization
+### Exercise B — Testing Normalization
 
 ```gherkin
 Feature: IDS/IPS alert severity normalization
@@ -672,60 +672,60 @@ Feature: IDS/IPS alert severity normalization
     And out-of-scope alerts are still investigated
 ```
 
-### Bài tập C — Đánh giá tình huống
+### Exercise C — Scenario Evaluation
 
-Một SIEM ghi 4.000 alert Low từ một sensor và 1 alert High từ một hệ thống dữ liệu quan trọng. Hệ thống có giới hạn xử lý 50 case mỗi giờ.
+A SIEM logs 4,000 Low alerts from one sensor and 1 High alert from a critical data system. Analysts can process 50 cases per hour.
 
-**Cách xử lý phù hợp:**
+**Appropriate handling:**
 
-1. Không ưu tiên chỉ theo **số lượng** event. Xem case High với mức tác động và bằng chứng.
-2. Nhóm trùng lặp các alert Low theo rule/asset/time, giữ raw event để điều tra.
-3. Kiểm tra sensor health và khả năng bị flood làm mất các tín hiệu khác.
-4. So sánh nhãn từ engine với mức severity/case priority sau enrichment.
-5. Điều phối người xử lý theo policy; nếu xác định chiến dịch diện rộng, điều chỉnh severity của case liên quan.
-6. Rà soát lại threshold, false positive và việc xử lý đúng SLO.
+1. Do not prioritize by **event volume** alone. Inspect the High case given its impact and evidence.
+2. Deduplicate the Low alerts by rule/asset/time while keeping raw events for investigation.
+3. Check sensor health and whether alert flooding risks dropping other signals.
+4. Compare engine labels with post-enrichment severity/case priority.
+5. Assign handlers per policy; if a wide campaign emerges, adjust linked case severities.
+6. Review thresholds, false positives, and SLO compliance afterward.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**“High trên sensor đồng nghĩa phải mở P1.”** Không luôn đúng. P1 là mức ưu tiên phản ứng theo chính sách, còn nhãn sensor không có đầy đủ business context.
+**"High on the sensor means open a P1."** Not always. P1 is a policy response priority, whereas sensor labels lack full business context.
 
-**“IPS đã drop nên chuyển mọi alert xuống Low.”** Sai. IPS có thể chỉ chặn một phần traffic; nhiều nguồn hoặc đường khác vẫn có thể còn nguy hiểm.
+**"IPS dropped it, so downgrade all alerts to Low."** Wrong. The IPS may have blocked only part of the traffic; other sources or paths may remain exposed.
 
-**“Không có IDS alert nghĩa là không có xâm nhập.”** Sai. Traffic mã hóa, sai vị trí sensor, packet drop, signature chưa có, sampling hoặc kết nối qua đường khác đều có thể gây điểm mù.
+**"Zero IDS alerts means zero intrusions."** Wrong. Encrypted traffic, misplaced sensors, packet drops, missing signatures, sampling, or alternate paths all create blind spots.
 
-**“CVSS Critical nghĩa là incident Critical.”** Không. CVSS đánh giá độ nghiêm trọng của lỗ hổng theo hệ thống chấm điểm; incident severity còn phụ thuộc khai thác thực tế, tài sản, kiểm soát và hậu quả.
+**"Critical CVSS means a Critical incident."** No. CVSS scores vulnerability severity; incident severity also depends on actual exploitation, asset value, controls, and impact.
 
-**“Severity = confidence.”** Không. Có thể có vụ việc rất nghiêm trọng nhưng bằng chứng chưa đủ, cần ưu tiên xác minh; cũng có thể có alert chắc chắn nhưng ít ảnh hưởng.
+**"Severity = confidence."** No. An incident can be potentially catastrophic with weak initial evidence requiring urgent verification, or completely certain with trivial impact.
 
-**“Số priority càng lớn càng khẩn cấp.”** Không thể giả định; mỗi sản phẩm/schema có thứ tự riêng. Mapping sai có thể đảo ngược ưu tiên xử lý.
+**"Higher priority numbers mean more urgent."** Never assume; each product/schema defines its own direction. Bad mapping inverts response priorities.
 
-**“False positive là sensor sai hoàn toàn.”** Có những cảnh báo **đúng về mẫu mạng** nhưng bị diễn giải sai là khai thác thành công. Cần định nghĩa detection objective trước khi kết luận.
+**"A false positive means the sensor failed completely."** Some alerts are **accurate on the network pattern** yet misread as successful exploitation. Define detection objectives before judging.
 
-**“Tắt rule ồn ào sẽ tăng chất lượng SOC.”** Không nhất thiết. Có thể làm tăng false negative và giảm độ phủ. Cần suppression có phạm vi, correlation và kiểm thử.
+**"Disabling noisy rules improves SOC quality."** Not necessarily. It can inflate false negatives and cut coverage. Use scoped suppression, correlation, and testing instead.
 
-**“Đếm alert là đủ đo mức an toàn.”** Không. Phải đo độ phủ sensor, data quality, case outcome, thời gian triage và những incident bị bỏ sót.
+**"Counting alerts measures security posture."** No. Measure sensor coverage, data quality, case outcomes, triage times, and missed incidents.
 
-## 20. Checklist vận hành alert severity
+## 20. Alert Severity Operations Checklist
 
-- [ ] Đã định nghĩa thang severity, ý nghĩa từng mức và thứ tự số rõ ràng.
-- [ ] Tách rule priority, normalized event severity, case severity, confidence và response priority.
-- [ ] Lưu source product/version, raw severity, mapping policy/version, rule ID và IPS action.
-- [ ] Có inventory asset criticality, data classification, owner, production/staging và security zone.
-- [ ] Correlation có xem NAT, DHCP, VPN lease, user/workload identity và thời gian.
-- [ ] Có log firewall/flow, DNS, VPN/NAC, WAF, EDR, cloud IAM và app audit khi phù hợp.
-- [ ] Đã phân biệt attempt, blocked traffic, successful connection và impact đã được xác nhận.
-- [ ] Unknown/invalid priority không bị mặc định hạ xuống mức thấp.
-- [ ] Có tiêu chí nâng/hạ case severity và bắt buộc ghi reason/evidence.
-- [ ] Dedup/suppression giữ raw event, scope và expiry; không che sự kiện ngoài phạm vi.
-- [ ] Đã kiểm thử false positive và false negative trên tập sự kiện được gắn nhãn.
-- [ ] IPS prevention mode có risk assessment, rollout có kiểm thử và rollback.
-- [ ] Có playbook escalation, owner, SLO và xử lý ca trực ngoài giờ theo nhu cầu thực tế.
-- [ ] Giám sát packet drop, sensor health, ingestion lag và điểm mù TLS/overlay/IPv6.
-- [ ] Rule và policy được rà soát khi đổi topology, thêm cloud/VPN/Wi-Fi hoặc đổi dịch vụ.
-- [ ] Bản ghi sự cố bảo vệ dữ liệu cá nhân và secret, không sao chép payload thô không cần thiết.
+- [ ] Defined severity tiers, clear meanings, and explicit numeric ordering.
+- [ ] Separated rule priority, normalized event severity, case severity, confidence, and response priority.
+- [ ] Preserved source product/version, raw severity, mapping policy/version, rule ID, and IPS action.
+- [ ] Maintained inventory of asset criticality, data classification, owner, production/staging, and security zone.
+- [ ] Accounted for NAT, DHCP, VPN leases, user/workload identity, and timestamps during correlation.
+- [ ] Integrated firewall/flow, DNS, VPN/NAC, WAF, EDR, cloud IAM, and app audits where appropriate.
+- [ ] Distinguished attempts, blocked traffic, successful connections, and confirmed impacts.
+- [ ] Prevented unknown/invalid priorities from silently defaulting to low.
+- [ ] Enforced criteria for raising/lowering case severity with mandatory reason/evidence logs.
+- [ ] Preserved raw events, scope, and expiry in dedup/suppression without hiding out-of-scope events.
+- [ ] Tested false positives and false negatives on labeled event sets.
+- [ ] Backed IPS prevention mode with risk assessment, tested rollouts, and rollback plans.
+- [ ] Established escalation playbooks, owners, SLOs, and after-hours coverage matching operational needs.
+- [ ] Monitored packet drops, sensor health, ingestion lag, and TLS/overlay/IPv6 blind spots.
+- [ ] Reviewed rules and policies after topology shifts, new cloud/VPN/Wi-Fi setups, or service changes.
+- [ ] Protected personal data and secrets in incident records without unnecessary raw payload copies.
 
-## Kết luận
+## Conclusion
 
-**Alert severity** biến các tín hiệu kỹ thuật từ IDS/IPS thành thông tin hỗ trợ SOC ra quyết định. Nhãn từ một rule là điểm bắt đầu, nhưng mức nghiêm trọng thực sự cần được đánh giá bằng **tài sản bị ảnh hưởng, ranh giới mạng, quyền danh tính, hành động IPS, bằng chứng tương quan, khả năng và tác động của sự cố**. Phối hợp IDS/IPS với firewall, DNS, VPN, NAC/Wi-Fi, WAF, phân đoạn, cloud IAM, endpoint và ứng dụng giúp giảm đánh giá sai mức. Một quy trình tốt phải **giữ dữ liệu gốc, chuẩn hóa rõ ràng, giải thích được quyết định, phát hiện điểm mù và cải tiến từ kết quả điều tra**.
+**Alert severity** turns raw technical signals from IDS/IPS into actionable guidance for SOC decisions. A rule label is only the starting point; true seriousness must be judged by **affected assets, network boundaries, identity privileges, IPS actions, corroborated evidence, likelihood, and impact**. Coordinating IDS/IPS with firewalls, DNS, VPN, NAC/Wi-Fi, WAF, segmentation, cloud IAM, endpoints, and applications prevents misprioritization. A sound process **preserves raw data, normalizes transparently, explains decisions, uncovers blind spots, and learns from every investigation**.
 
-**Tài liệu học sâu:** NIST SP 800-94 (*Guide to Intrusion Detection and Prevention Systems*), NIST SP 800-61 (*Computer Security Incident Handling Guide* và các bản cập nhật tương ứng), NIST SP 800-92 (*Guide to Computer Security Log Management*), MITRE ATT&CK (tactic/technique mapping), OWASP *Logging Cheat Sheet*, tài liệu rule/alert của Suricata và Snort theo phiên bản đang triển khai. Khi áp dụng thực tế, cần kiểm tra schema severity/priority và action chính xác của công cụ.
+**Further reading:** NIST SP 800-94 (*Guide to Intrusion Detection and Prevention Systems*), NIST SP 800-61 (*Computer Security Incident Handling Guide* and updates), NIST SP 800-92 (*Guide to Computer Security Log Management*), MITRE ATT&CK (tactic/technique mapping), OWASP *Logging Cheat Sheet*, and Suricata/Snort documentation for your deployed versions. In production, always verify exact severity/priority schemas and action semantics of your tools.

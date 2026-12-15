@@ -1,115 +1,115 @@
-# Chính sách theo người dùng, role, nhóm, client hoặc thời gian
+# User-, Role-, Group-, Client-, and Time-Based Policies
 
-## Mục tiêu và tình huống xuyên suốt
+## Objectives and Running Scenario
 
-Trong Keycloak Authorization Services, một policy biểu diễn điều kiện để xem xét cấp quyền. Những điều kiện thường gặp là người gọi thuộc một danh sách người dùng, có role, là thành viên nhóm, sử dụng client được phép hoặc truy cập trong khoảng thời gian hợp lệ.
+In Keycloak Authorization Services, a policy represents a condition for considering whether to grant permission. Common conditions check whether the caller is in a user list, holds a role, is a group member, uses a permitted client, or accesses within a valid time range.
 
-Bài học sử dụng tình huống xuất báo cáo tài chính của tenant A. Yêu cầu nghiệp vụ là:
+This lesson uses the scenario of exporting financial reports for tenant A. The business requirement is:
 
-> Người thuộc nhóm tài chính tenant A, có trách nhiệm xuất báo cáo, đi qua client báo cáo được duyệt và thực hiện trong cửa sổ vận hành mới được xuất dữ liệu. Một số chuyên gia kiểm toán được chỉ định có thể được cấp quyền theo một nhánh ngoại lệ được phê duyệt riêng.
+> Users who belong to tenant A's finance group, hold report-export responsibility, go through an approved reporting client, and act within the operational window may export data. Certain designated audit specialists may be granted permission through a separately approved exception branch.
 
-Sau bài này, người học có thể chọn đúng loại policy, dự đoán phạm vi tác động và kết hợp các điều kiện mà không vô tình mở rộng quyền. Nội dung áp dụng cho API và dịch vụ nói chung, độc lập với ngôn ngữ hay framework.
+After this lesson, learners can choose the right policy type, predict its scope of impact, and combine conditions without accidentally broadening permissions. The content applies to APIs and services in general, independent of language or framework.
 
-## 1. Policy là điều kiện; permission gắn điều kiện với việc được bảo vệ
+## 1. Policies Are Conditions; Permissions Bind Conditions to What Is Protected
 
-Cần tách ba câu hỏi:
+Three questions must be kept separate:
 
-- **Bảo vệ cái gì?** Ví dụ resource `tenant-a-financial-report`.
-- **Bảo vệ hành động nào?** Ví dụ authorization scope `export`.
-- **Khi nào được phép?** Ví dụ người gọi có role thích hợp và thuộc nhóm tài chính tenant A.
+- **What is protected?** For example, resource `tenant-a-financial-report`.
+- **Which action is protected?** For example, authorization scope `export`.
+- **When is it permitted?** For example, the caller holds the appropriate role and belongs to tenant A's finance group.
 
-Một policy tên `has-report-export-role` chưa tự bảo vệ endpoint nào. Policy phải được gắn vào permission có phạm vi resource/scope phù hợp; API sở hữu dữ liệu phải thực thi kết quả quyền trước khi trả dữ liệu.
+A policy named `has-report-export-role` does not protect any endpoint on its own. The policy must be attached to a permission with an appropriate resource/scope; the API owning the data must enforce the permission result before returning data.
 
 ```text
 Resource: tenant-a-financial-report
 Scope: export
 Permission: export-tenant-a-financial-report
-Policies: các điều kiện được kết hợp theo yêu cầu nghiệp vụ
+Policies: conditions combined per business requirements
 ```
 
-Các tên trên là ví dụ thiết kế, không phải cú pháp import cấu hình Keycloak. Không giả định tạo policy xong là mọi endpoint tự được bảo vệ.
+These names are design examples, not Keycloak configuration import syntax. Do not assume that once a policy is created, every endpoint is automatically protected.
 
-Bảng lựa chọn ban đầu:
+Initial selection table:
 
-| Loại policy | Câu hỏi chính | Phù hợp khi |
+| Policy type | Primary question | Suitable when |
 |---|---|---|
-| User | Có phải người dùng đã được chỉ định không? | Danh sách nhỏ, ngoại lệ cần quản trị trực tiếp |
-| Role | Có trách nhiệm hoặc nhóm năng lực được yêu cầu không? | Quyền đi cùng chức trách |
-| Group | Có thuộc nhóm tổ chức được chấp nhận không? | Quyền đi cùng đơn vị, nhóm công tác hoặc cây tổ chức |
-| Client | Có phải client nằm trong tập cho phép không? | Hành động chỉ nên đi qua ứng dụng xác định |
-| Time | Thời điểm đánh giá có nằm trong điều kiện cho phép không? | Cửa sổ vận hành hoặc quyền có thời hạn |
+| User | Is this a designated user? | Small list, exceptions requiring direct administration |
+| Role | Does the subject hold the required responsibility or capability group? | Permissions go with job duties |
+| Group | Does the subject belong to an accepted organizational group? | Permissions follow departments, working groups, or org trees |
+| Client | Is the client within the permitted set? | Action should only go through specific applications |
+| Time | Does the evaluation timestamp satisfy time conditions? | Operational windows or time-limited permissions |
 
-Không có loại nào trong bảng tự kiểm tra đầy đủ quyền trên từng dòng dữ liệu. Ranh giới tenant, tài nguyên thực tế và điều kiện nghiệp vụ vẫn phải được mô hình hóa hoặc kiểm tra tại dịch vụ.
+None of the types in this table automatically checks full row-level permissions. Tenant boundaries, actual resources, and business conditions still have to be modeled or verified in the service.
 
-## 2. User-based policy: cấp điều kiện theo người được chỉ định
+## 2. User-Based Policy: Granting Conditions by Designated Users
 
-User-based policy cho phép chọn một hoặc nhiều người dùng trong cấu hình `Users`. Đây là điều kiện dựa trên danh tính cụ thể, thay vì yêu cầu người đó phải có một role hoặc thuộc một group. Xem [đặc tả User policy trong tài liệu nguồn Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-user-policy.adoc).
+A user-based policy lets you select one or more users in the `Users` configuration. This is a condition based on specific identity rather than requiring the user to hold a role or belong to a group. See the [User policy specification in Keycloak source docs](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-user-policy.adoc).
 
-Ví dụ, nhóm kiểm toán có hai chuyên gia được phép xem một báo cáo điều tra riêng. Một User policy có thể liệt kê đúng hai người đó, rồi gắn vào permission `view-investigation-report`.
+For example, the audit team has two specialists permitted to view a private investigation report. A User policy can list those exact two people and attach to the `view-investigation-report` permission.
 
-Cách này thuận tiện khi ngoại lệ nhỏ và có thời gian rà soát rõ ràng. Tuy nhiên, nếu hàng trăm người được cấp cùng quyền theo chức trách, liệt kê từng người sẽ làm quản trị quyền khó kiểm soát hơn role hoặc group.
+This approach is convenient when exceptions are small and have a clear review period. However, if hundreds of people receive the same permission by duty, listing individuals makes permission administration harder to control than roles or groups.
 
-Một mẫu quản trị cho ví dụ:
+A governance template for the example:
 
 ```text
 Policy: named-auditors-2026
 Type: User
-Users: kiểm toán viên An, kiểm toán viên Bình
+Users: auditor An, auditor Binh
 Logic: Positive
-Mục đích: điều kiện danh tính cho quyền xem bộ báo cáo kiểm toán 2026
+Purpose: identity condition for viewing the 2026 audit report set
 ```
 
-Những điểm cần quyết định:
+Points that need decisions:
 
-- Ai chịu trách nhiệm bổ sung và gỡ người khỏi danh sách?
-- Ngoại lệ hết hiệu lực khi nào?
-- Người dùng bị chuyển công tác hoặc ngừng hợp tác có được gỡ đúng hạn không?
-- Quyền đã cấp từ các permission khác có làm ngoại lệ trở nên rộng hơn dự kiến không?
+- Who is responsible for adding and removing people from the list?
+- When does the exception expire?
+- Are users who transfer departments or leave collaboration removed on time?
+- Do permissions already granted by other permissions make the exception broader than intended?
 
-Không dùng email hay tên hiển thị do request tự gửi để xác định người trong policy. API phải có ngữ cảnh danh tính đã xác thực; dữ liệu hiển thị chỉ giúp người quản trị chọn và kiểm tra đúng tài khoản.
+Do not use an email or display name self-submitted in the request to identify users in the policy. The API must have an authenticated identity context; display data only helps administrators select and verify the right accounts.
 
-Một User policy cũng không tự diễn đạt “chủ sở hữu của tài liệu đang được yêu cầu”. Danh sách người dùng được chọn trước khác với quan hệ động giữa subject và từng tài nguyên.
+A User policy also cannot express "owner of the currently requested document". A pre-selected list of users differs from a dynamic relationship between a subject and each resource.
 
-## 3. Role-based policy: dựa trên chức trách nhưng phải hiểu nguồn role
+## 3. Role-Based Policy: Based on Duties, but Must Understand Role Sources
 
-Role-based policy sử dụng realm role hoặc client role để đánh giá điều kiện. Với client role, cần xác định cả client sở hữu role, vì tên `exporter` của hai client có thể biểu diễn hai miền quyền khác nhau.
+A role-based policy uses realm roles or client roles to evaluate conditions. For client roles, you must identify the client owning the role, because the name `exporter` on two different clients can represent two different permission domains.
 
-Theo cấu hình được mô tả trong [tài liệu Role policy của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-role-policy.adoc), các role được thêm vào mặc định không là `Required`; khớp một role có thể đủ cho điều kiện đó. Có thể đánh dấu role cần bắt buộc. `Fetch Roles` đổi nguồn đánh giá từ role trong token sang role gắn với người dùng.
+According to the configuration described in [Keycloak's Role policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-role-policy.adoc), added roles are not `Required` by default; matching one role can satisfy that condition. You can mark roles as required. `Fetch Roles` switches the evaluation source from roles in the token to roles assigned to the user.
 
-### 3.1. Không mặc định rằng thêm hai role nghĩa là cần cả hai
+### 3.1. Do Not Assume Adding Two Roles Means Both Are Required
 
-Giả sử người quản trị chọn:
+Suppose an administrator selects:
 
 ```text
 report-viewer
 report-exporter
 ```
 
-Nếu mục tiêu là người xem **hoặc** người xuất đều được xem báo cáo, một policy chấp nhận bất kỳ role nào có thể phù hợp. Nhưng nếu xuất dữ liệu đòi hỏi đồng thời `finance-member` và `report-exporter`, cần thể hiện hai điều kiện bắt buộc rõ ràng.
+If the goal is that viewers **or** exporters can view reports, a policy accepting any role may fit. However, if exporting data requires both `finance-member` and `report-exporter` simultaneously, the two mandatory conditions must be expressed explicitly.
 
-Một cách dễ đọc là tạo hai Role policy, mỗi policy kiểm tra một role, rồi kết hợp cả hai bằng AND qua aggregated policy có chiến lược phù hợp. Cách khác là dùng cấu hình `Required` đúng với yêu cầu và kiểm tra các trường hợp chỉ có một role.
+A readable approach is creating two Role policies, each checking one role, and then combining both with AND via an aggregated policy using the appropriate strategy. Another approach is using the `Required` setting accurately for the requirement and testing cases with only one role.
 
-Khi trộn role Required và không Required trong một policy, không suy diễn semantics chỉ từ giao diện. Hãy đối chiếu phiên bản triển khai và thử các tổ hợp thiếu role bắt buộc, chỉ có role tùy chọn và có đủ role. Một biểu thức đơn giản, tường minh thường dễ rà soát hơn cấu hình trộn nhiều ngoại lệ.
+When mixing Required and non-Required roles in one policy, do not infer semantics solely from the UI. Verify against the deployed version and test combinations missing the required role, having only optional roles, and having all roles. A simple, explicit expression is usually easier to review than a configuration mixing multiple exceptions.
 
-### 3.2. Fetch Roles là thay đổi nguồn quyền
+### 3.2. Fetch Roles Changes the Permission Source
 
-Nếu API hoặc authorization request dùng token đã được lọc role theo client scope, việc bật `Fetch Roles` có thể làm policy nhìn thấy những role gắn với người dùng mà token không mang. Vì vậy, đây là quyết định thiết kế về nguồn quyền, không phải thao tác sửa lỗi thiếu role một cách vô điều kiện.
+If an API or authorization request uses a token whose roles were filtered by client scopes, enabling `Fetch Roles` can cause the policy to see roles assigned to the user that the token does not carry. Therefore, this is a design decision about permission sources, not an unconditional quick fix for missing roles.
 
-Khi gặp từ chối ngoài dự kiến, nên kiểm tra:
+When encountering an unexpected denial, check:
 
-1. Role được gán trực tiếp, qua group hay composite role?
-2. Role thuộc realm hay client nào?
-3. Token dùng để đánh giá có đúng issuer, subject và ngữ cảnh client không?
-4. Role scope mappings và mapper có đưa role dự kiến vào token không?
-5. Chính sách có chủ ý dùng quyền trong token hay quyền tra từ nguồn quản trị?
+1. Is the role assigned directly, through a group, or via a composite role?
+2. Which realm or client does the role belong to?
+3. Does the token used for evaluation have the right issuer, subject, and client context?
+4. Do role scope mappings and mappers put the expected role into the token?
+5. Does the policy intentionally use permissions in the token or permissions fetched from the administrative source?
 
-Không bật một tùy chọn nguồn dữ liệu chỉ để biến một ca bị từ chối thành được phép mà chưa xác định giới hạn quyền mong muốn.
+Do not enable a data-source option just to flip a denied case to permitted without confirming the intended permission boundaries.
 
-## 4. Group-based policy: dựa trên tổ chức và phạm vi cây nhóm
+## 4. Group-Based Policy: Based on Organization and Group Tree Scope
 
-Group-based policy đánh giá theo membership của nhóm được chọn. Tùy chọn `Extend to Children` cho phép mở điều kiện sang nhóm con; nếu không bật, không được tự coi mọi thành viên nhóm con đều thuộc phạm vi được cấp. `Groups Claim` quy định nguồn claim nhóm khi sử dụng; cách ưu tiên claim và fallback cần đối chiếu phiên bản triển khai. Xem [tài liệu Group policy của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-group-policy.adoc).
+A group-based policy evaluates against membership in selected groups. The `Extend to Children` option extends the condition to subgroups; if not enabled, subgroup members must not be assumed to fall within the granted scope. `Groups Claim` specifies the group claim source when used; claim precedence and fallbacks must be checked against the deployed version. See [Keycloak's Group policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-group-policy.adoc).
 
-Ví dụ cây nhóm:
+Example group tree:
 
 ```text
 /tenants
@@ -122,17 +122,17 @@ Ví dụ cây nhóm:
     /finance
 ```
 
-Yêu cầu “mọi thành viên khối tài chính tenant A, gồm kế toán và ngân quỹ” khác với “chỉ thành viên gắn trực tiếp vào nhóm finance”. Tùy chọn bao gồm nhóm con phải phản ánh đúng khác biệt đó.
+The requirement "all members of tenant A's finance division, including accounting and treasury" differs from "only members assigned directly to the finance group". The extend-to-children option must reflect that exact distinction.
 
-Tác động quản trị đáng chú ý: khi mở quyền cho cả cây con, việc thêm một nhóm con mới có thể đưa thêm người vào phạm vi quyền mà không sửa policy. Người quản trị cơ cấu nhóm vì thế có thể gián tiếp ảnh hưởng quyền truy cập.
+Notable governance impact: when opening permission to an entire subtree, adding a new subgroup can bring more people into the permission scope without editing the policy. Administrators of group structure can thus indirectly affect access rights.
 
-### 4.1. Tên giống nhau ở hai tenant không đồng nghĩa cùng nhóm
+### 4.1. Identical Names in Two Tenants Do Not Mean the Same Group
 
-Trong ví dụ, `/tenants/tenant-a/finance` và `/tenants/tenant-b/finance` đều kết thúc bằng `finance`. Nếu tích hợp chỉ nhìn tên ngắn, ranh giới tenant dễ bị mất.
+In the example, `/tenants/tenant-a/finance` and `/tenants/tenant-b/finance` both end in `finance`. If an integration only looks at the short name, tenant boundaries are easily lost.
 
-Một thiết kế an toàn hơn là dùng định danh nhóm hoặc đường dẫn đầy đủ theo hợp đồng dữ liệu, xác định mapper và kiểm tra đường dẫn thực tế trong token nếu đánh giá từ claim. Đường dẫn đầy đủ vẫn cần được quản trị khi đổi tên hoặc di chuyển cây nhóm.
+A safer design is using group identifiers or full paths per the data contract, configuring mappers, and checking the full path in the token if evaluating from claims. Full paths still require governance when renaming or moving group trees.
 
-Ví dụ payload minh họa, không phải tập claim mặc định của mọi deployment:
+Illustrative payload example, not the default claim set of every deployment:
 
 ```json
 {
@@ -143,84 +143,84 @@ Ví dụ payload minh họa, không phải tập claim mặc định của mọi
 }
 ```
 
-Không giả định claim `groups` luôn tồn tại hoặc group hierarchy tự được phát hành như mong muốn. Cần cấu hình và xác minh nguồn dữ liệu thực tế.
+Do not assume the `groups` claim always exists or that group hierarchy is automatically emitted as desired. The actual data source must be configured and verified.
 
-### 4.2. Group và role có ý nghĩa khác nhau
+### 4.2. Groups and Roles Have Different Meanings
 
-“Thuộc bộ phận tài chính” là quan hệ tổ chức. “Được xuất báo cáo” là năng lực thực hiện hành động. Một người có thể thuộc tài chính nhưng chưa được cấp trách nhiệm xuất dữ liệu.
+"Belongs to the finance department" is an organizational relationship. "Permitted to export reports" is a capability to perform an action. Someone may belong to finance without yet being granted responsibility to export data.
 
-Trong tình huống bài học, kết hợp Group policy và Role policy có ích nếu nghiệp vụ yêu cầu cả membership lẫn chức trách. Nếu role đã được tổ chức định nghĩa chính xác bao gồm toàn bộ điều kiện và được quản trị như vậy, không cần thêm điều kiện trùng lặp chỉ để làm policy có vẻ chi tiết hơn.
+In the lesson scenario, combining a Group policy and a Role policy is useful if the business requires both membership and duty. If the organization has defined a role accurately encompassing all conditions and governs it as such, there is no need to add redundant conditions just to make the policy look more detailed.
 
-## 5. Client-based policy: kiểm soát ứng dụng trong ngữ cảnh đánh giá
+## 5. Client-Based Policy: Controlling Applications in the Evaluation Context
 
-Client-based policy cho phép xác định một tập client được chấp nhận. Cấu hình cơ bản gồm danh sách `Clients` và `Logic`. Xem [tài liệu Client policy của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-client-policy.adoc).
+A client-based policy lets you specify an accepted set of clients. Basic configuration consists of the `Clients` list and `Logic`. See [Keycloak's Client policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-client-policy.adoc).
 
-Ví dụ, báo cáo tài chính chỉ được xuất qua ứng dụng `finance-portal`, trong khi một client dùng cho phần mềm thử nghiệm không được phép yêu cầu cùng hành động.
+For example, financial reports may only be exported via the `finance-portal` application, whereas a client used for experimental software is not permitted to request the same action.
 
-Một policy như vậy không có nghĩa:
+Such a policy does not mean:
 
-- Mọi người dùng đi qua `finance-portal` đều được xuất dữ liệu.
-- Chuỗi `client_id=finance-portal` trong body do caller tự khai là bằng chứng đủ.
-- Token dành cho API khác trở nên hợp lệ chỉ vì client được đưa vào policy.
-- Một public client có client ID được biết đến là một môi trường có thể bảo mật secret.
+- Every user going through `finance-portal` is allowed to export data.
+- A `client_id=finance-portal` string self-declared in the request body is sufficient proof.
+- A token meant for another API becomes valid just because the client was added to the policy.
+- A public client with a known client ID is an environment capable of keeping a secret confidential.
 
-Client được đánh giá phải đến từ ngữ cảnh xác thực và luồng authorization đã thiết kế. Trong các luồng có backend trung gian, token exchange hoặc service account, cần thử nghiệm client mà policy thực sự nhìn thấy; không ánh xạ máy móc một header hay một claim tùy ý thành kết luận về client.
+The evaluated client must come from the authenticated context and designed authorization flow. In flows involving intermediate backends, token exchange, or service accounts, test which client the policy actually sees; do not mechanically map an arbitrary header or claim into a conclusion about the client.
 
-Đặc biệt, `client` và `audience` trả lời hai câu hỏi khác nhau. Danh tính ứng dụng tham gia lời gọi không thay thế việc API kiểm tra token có được phát hành cho chính API đó hay không.
+In particular, `client` and `audience` answer two different questions. The identity of the application participating in the call does not replace the API checking whether the token was issued for that API itself.
 
-Một mẫu kết hợp cho portal:
-
-```text
-Được xuất = client phù hợp
-            AND người dùng có trách nhiệm xuất
-            AND thuộc phạm vi tenant A
-            AND tài nguyên được yêu cầu thuộc tenant A
-```
-
-Nhánh “tài nguyên thuộc tenant A” không được suy ra chỉ vì người gọi đăng nhập qua portal tài chính. Dữ liệu đích vẫn phải được xác minh.
-
-## 6. Time-based policy: cửa sổ được phép không phải thời hạn token
-
-Time-based policy hỗ trợ điều kiện như thời điểm bắt đầu, hết hạn và các thành phần ngày, tháng, năm, giờ, phút. Các điều kiện được cấu hình trong cùng Time policy phải cùng thỏa mãn. Xem [tài liệu Time policy của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-time-policy.adoc).
-
-Hai yêu cầu cần tách biệt:
-
-- Quyền được sử dụng từ một thời điểm cụ thể đến một thời điểm cụ thể.
-- Quyền chỉ được sử dụng trong một khung giờ lặp lại.
-
-Một token chưa hết hạn không tự chứng minh rằng hiện tại vẫn nằm trong cửa sổ xuất dữ liệu. Ngược lại, đang trong giờ cho phép không làm token hết hạn trở nên hợp lệ.
-
-### 6.1. Viết yêu cầu bằng múi giờ và mốc chính xác
-
-“Giờ làm việc” là yêu cầu chưa đủ để cấu hình. Cần ghi rõ, chẳng hạn:
+A combined pattern for the portal:
 
 ```text
-Múi giờ nghiệp vụ: Asia/Ho_Chi_Minh
-Khoảng cho phép: từ 09:00:00 đến trước 17:00:00
-Ngày áp dụng: theo lịch vận hành đã được phê duyệt
+MayExport = appropriate client
+            AND user has export responsibility
+            AND within tenant A scope
+            AND requested resource belongs to tenant A
 ```
 
-Sau đó đối chiếu cách provider của phiên bản đang chạy diễn giải thời gian và cấu hình môi trường. Không suy ra rằng múi giờ trình duyệt quản trị hoặc vị trí người dùng tự quyết định thời gian đánh giá.
+The branch "requested resource belongs to tenant A" cannot be inferred just because the caller logged in through the finance portal. Target data must still be verified.
 
-Trong môi trường nhiều node, đồng hồ và cấu hình múi giờ phải nhất quán. Một node lệch thời gian có thể cho quyết định khác node còn lại ngay tại biên cửa sổ.
+## 6. Time-Based Policy: Allowed Windows Are Not Token Lifetimes
 
-### 6.2. Cẩn thận với điều kiện theo thành phần thời gian
+A time-based policy supports conditions such as start time, expiration, and components of day, month, year, hour, and minute. Conditions configured within the same Time policy must be satisfied together. See [Keycloak's Time policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-time-policy.adoc).
 
-Nếu cấu hình Hour là khoảng 9 đến 17 theo so sánh giá trị giờ có bao gồm hai đầu, thì 17:30 vẫn có thành phần giờ bằng 17. Điều đó không diễn đạt yêu cầu “trước 17:00”. Với cùng cách so sánh, khoảng giờ 9 đến 16 và không hạn chế phút mới tương ứng với 09:00 đến 16:59 theo độ phân giải phút.
+Two requirements must be separated:
 
-Đây là ví dụ phân tích logic để kiểm tra cấu hình, không phải cam kết về mọi định dạng giao diện. Hãy thử sát các biên, bao gồm giây nếu nghiệp vụ cần.
+- Permission usable from a specific point in time to a specific point in time.
+- Permission usable only within a recurring time window.
 
-`Day of Month` là ngày trong tháng, không phải ngày trong tuần. Không mặc định rằng chọn một khoảng ngày trong tháng tạo được lịch thứ Hai đến thứ Sáu hoặc tự loại ngày nghỉ lễ. Nếu yêu cầu có lịch làm việc phức tạp, cần kiểm tra khả năng provider và chọn cách tích hợp hoặc kiểm soát nghiệp vụ phù hợp.
+An unexpired token does not prove the current time still lies inside the data-export window. Conversely, being within allowed hours does not make an expired token valid.
 
-### 6.3. Quyền được cấp trước đó có thể sống lâu hơn cửa sổ
+### 6.1. Write Requirements with Time Zones and Exact Bounds
 
-Nếu quyền được đánh giá lúc 16:59 và API dùng token quyền hoặc cache quyết định trong 15 phút, request lúc 17:05 có thể vẫn dùng kết quả cũ nếu không có cơ chế giới hạn độ mới.
+"Business hours" is an insufficient requirement for configuration. Specify clearly, for example:
 
-Do đó, thiết kế phải quy định một trong các cách phù hợp: kiểm tra lại tại thời điểm thao tác, giới hạn thời gian tái sử dụng quyết định đến biên cửa sổ hoặc có cơ chế chặn tại API. Chỉ thêm Time policy mà không xem xét vòng đời quyền đã cấp sẽ không bảo đảm thực thi đúng mốc đóng cửa.
+```text
+Business time zone: Asia/Ho_Chi_Minh
+Allowed range: from 09:00:00 until before 17:00:00
+Applicable days: per approved operational calendar
+```
 
-## 7. Kết hợp policy: biểu thức nghiệp vụ phải xuất hiện rõ ràng
+Then check how the running version's provider interprets time and environment settings. Do not infer that the admin browser's time zone or user location automatically determines evaluation time.
 
-Quay lại báo cáo tenant A, thiết kế thông thường có thể là:
+In multi-node environments, clocks and time zone configurations must be consistent. A node with clock drift can yield a different decision from another node right at window boundaries.
+
+### 6.2. Be Careful with Time-Component Conditions
+
+If Hour is configured as range 9 to 17 using inclusive bounds on the hour value, 17:30 still has an hour component of 17. That does not express "before 17:00". Under that same comparison, hours 9 to 16 with unrestricted minutes correspond to 09:00 through 16:59 at minute resolution.
+
+This is a logic analysis example for checking configuration, not a guarantee about every UI format. Test tightly around boundaries, including seconds if required by the business.
+
+`Day of Month` is the calendar day of the month, not the day of the week. Do not assume selecting a range of days of the month creates a Monday-to-Friday schedule or automatically excludes public holidays. If requirements involve complex business calendars, check provider capabilities and select an appropriate integration or business-level control.
+
+### 6.3. Previously Granted Permissions Can Outlive the Window
+
+If permission is evaluated at 16:59 and the API reuses a permission token or cached decision for 15 minutes, a request at 17:05 may still use the old result unless there is a freshness limit mechanism.
+
+Therefore, the design must mandate one of the appropriate options: re-evaluate at operation time, cap decision reuse duration to the window boundary, or enforce a cutoff check in the API. Simply adding a Time policy without examining granted-permission lifecycles will not guarantee enforcement at closing time.
+
+## 7. Combining Policies: Business Expressions Must Appear Explicitly
+
+Returning to tenant A's report, the standard design can be:
 
 ```text
 RegularExport = FinanceGroup
@@ -229,7 +229,7 @@ RegularExport = FinanceGroup
                 AND ExportWindow
 ```
 
-Nhánh ngoại lệ cho kiểm toán viên cần được viết riêng:
+The exception branch for auditors needs to be written separately:
 
 ```text
 AuditorExport = NamedAuditors
@@ -239,76 +239,76 @@ AuditorExport = NamedAuditors
 FinalDecision = RegularExport OR AuditorExport
 ```
 
-Ngoại lệ vẫn bị giới hạn bởi tài nguyên và scope của permission. Một người thuộc danh sách kiểm toán không tự được xuất mọi báo cáo của mọi tenant.
+The exception remains bounded by the permission's resource and scope. Someone on the audit list does not automatically gain permission to export every report of every tenant.
 
 ```mermaid
 flowchart TD
-    F[Thành viên nhóm Finance tenant A] --> R[Nhánh xuất thông thường: AND]
-    E[Có role Report Exporter] --> R
-    C[Client đã duyệt] --> R
-    T[Trong cửa sổ xuất] --> R
-    U[Kiểm toán viên được chỉ định] --> A[Nhánh kiểm toán: AND]
-    AC[Client kiểm toán đã duyệt] --> A
-    AT[Trong cửa sổ kiểm toán] --> A
-    R --> O[Kết hợp hai nhánh: OR]
+    F[Member of tenant A Finance group] --> R[Regular export branch: AND]
+    E[Has Report Exporter role] --> R
+    C[Approved client] --> R
+    T[Within export window] --> R
+    U[Designated auditor] --> A[Audit branch: AND]
+    AC[Approved auditor client] --> A
+    AT[Within audit window] --> A
+    R --> O[Combine two branches: OR]
     A --> O
-    O --> P[Permission export đúng resource tenant A]
-    P --> API[API kiểm tra và thực thi]
+    O --> P[Export permission on exact tenant A resource]
+    P --> API[API checks and enforces]
 ```
 
-### 7.1. Decision strategy và Logic là hai cấu hình khác nhau
+### 7.1. Decision Strategy and Logic Are Two Different Settings
 
-Aggregated policy có thể kết hợp nhiều policy. `Unanimous` yêu cầu mọi policy thành phần cho kết quả dương; `Affirmative` yêu cầu ít nhất một kết quả dương; `Consensus` yêu cầu số kết quả dương lớn hơn số âm và từ chối khi bằng nhau. Xem [tài liệu aggregated policy](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-aggregated-policy.adoc).
+An aggregated policy can combine multiple policies. `Unanimous` requires all component policies to return a positive result; `Affirmative` requires at least one positive result; `Consensus` requires positive results to exceed negative ones and denies on a tie. See [aggregated policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-aggregated-policy.adoc).
 
-`Logic: Negative` đảo kết quả policy, trong khi `Positive` giữ kết quả. Đây không phải cơ chế bảo đảm “deny luôn thắng mọi permission khác”. Xem [Positive and negative logic](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-logic.adoc).
+`Logic: Negative` inverts the policy's result, whereas `Positive` preserves it. This is not a mechanism guaranteeing "deny always beats every other permission". See [Positive and negative logic](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-logic.adoc).
 
-Ví dụ, ghép bốn điều kiện bắt buộc của nhánh thông thường bằng `Affirmative` sẽ cho phép chỉ cần một điều kiện đạt. Người thuộc nhóm Finance có thể được phép dù sai client hoặc ngoài giờ. Đó là lỗi biểu diễn AND thành OR.
+For example, combining the four mandatory conditions of the regular branch with `Affirmative` will grant permission when just one condition passes. Someone in the Finance group could be permitted even with the wrong client or outside hours. That is an error of expressing AND as OR.
 
-Tương tự, một policy phủ định nhóm “bị hạn chế” có thể là một điều kiện của nhánh AND; không được suy ra chỉ cần gắn nó đâu đó là mọi đường cấp quyền khác đều bị chặn. Cần kiểm tra quyết định cuối cùng qua toàn bộ permission liên quan.
+Similarly, a negated policy for a "restricted" group can be one condition in an AND branch; do not infer that placing it somewhere automatically blocks every other grant path. You must check the final decision across all relevant permissions.
 
-## 8. Quy trình cấu hình và kiểm chứng theo yêu cầu
+## 8. Configuration and Verification Workflow per Requirements
 
-Các nhãn giao diện có thể thay đổi theo phiên bản. Một quy trình khái niệm cho resource server đã bật Authorization Services gồm:
+UI labels may vary across versions. A conceptual workflow for a resource server with Authorization Services enabled includes:
 
-1. Xác định resource và scope `export` cần bảo vệ.
-2. Viết điều kiện nghiệp vụ bằng biểu thức AND/OR, kèm phạm vi tenant.
-3. Trong phần quản lý policy của resource server, tạo từng policy theo loại tương ứng.
-4. Đặt tên, mô tả, nguồn dữ liệu và người chịu trách nhiệm cho từng policy.
-5. Tạo aggregated policy nếu cần kết hợp; đặt chiến lược và logic tường minh.
-6. Gắn policy vào permission có resource/scope đúng.
-7. Dùng chức năng đánh giá của phiên bản đang chạy để kiểm tra các tổ hợp dữ liệu.
-8. Kiểm tra tích hợp tại API thật: token, client, tài nguyên và hành động phải khớp với quyết định đã dùng.
+1. Identify the resource and `export` scope to protect.
+2. Write the business conditions as AND/OR expressions, including tenant scope.
+3. In the resource server's policy management section, create each policy according to its corresponding type.
+4. Document the name, description, data source, and owner responsible for each policy.
+5. Create aggregated policies if combining is needed; set explicit strategy and logic.
+6. Attach the policies to a permission with the right resource/scope.
+7. Use the running version's evaluation tool to test data combinations.
+8. Verify integration at the real API: token, client, resource, and action must match the decision used.
 
-Không chỉ kiểm tra một tài khoản được phép. Một ma trận tối thiểu cho nhánh thông thường:
+Do not test only one permitted account. A minimum matrix for the regular branch:
 
-| Membership | Role xuất | Client | Thời gian | Kết quả mong đợi |
+| Membership | Export role | Client | Time | Expected result |
 |---|---|---|---|---|
-| Finance tenant A | Có | Đúng | Trong cửa sổ | Cho phép nếu tài nguyên và điều kiện chung hợp lệ |
-| Finance tenant A | Không | Đúng | Trong cửa sổ | Từ chối |
-| Finance tenant B | Có | Đúng | Trong cửa sổ | Từ chối |
-| Finance tenant A | Có | Sai | Trong cửa sổ | Từ chối |
-| Finance tenant A | Có | Đúng | Ngoài cửa sổ | Từ chối |
-| Nhóm con Finance A | Có | Đúng | Trong cửa sổ | Phụ thuộc chủ ý của Extend to Children |
-| Chỉ được liệt kê trong User policy kiểm toán | Không | Client thường | Trong cửa sổ thường | Không tự vượt các điều kiện của nhánh kiểm toán |
+| Finance tenant A | Yes | Right | Within window | Permit if resource and general conditions are valid |
+| Finance tenant A | No | Right | Within window | Deny |
+| Finance tenant B | Yes | Right | Within window | Deny |
+| Finance tenant A | Yes | Wrong | Within window | Deny |
+| Finance tenant A | Yes | Right | Outside window | Deny |
+| Finance A subgroup | Yes | Right | Within window | Depends on intent of Extend to Children |
+| Only listed in audit User policy | No | Regular client | Regular window | Must not bypass conditions of the audit branch |
 
-Các kịch bản trong bảng là tiêu chí triển khai, chưa phải kết quả chạy thử một hệ thống thực tế trong bài học này.
+The scenarios in this table are implementation criteria, not test run results from a live system in this lesson.
 
-Cần bổ sung ca quyền thay đổi sau khi token hoặc cache đã được tạo: gỡ role, chuyển nhóm, hết cửa sổ và thay đổi client tham gia luồng. Chức năng đánh giá policy thành công không thay thế kiểm tra rằng API thực sự từ chối yêu cầu trái phép.
+Add test cases where permissions change after a token or cache has been created: removing roles, moving groups, passing the window end, and changing the client participating in the flow. A successful policy evaluation tool run does not replace verifying that the API actually rejects unauthorized requests.
 
-## 9. Quản trị vòng đời policy để tránh quyền trôi dạt
+## 9. Policy Lifecycle Governance to Avoid Permission Drift
 
-Mỗi policy nên có mô tả trả lời được: điều kiện này phục vụ quy tắc nào, bảo vệ scope nào, lấy dữ liệu từ đâu và ai chịu trách nhiệm sửa đổi. Với ngoại lệ, nên có mốc rà soát và hồ sơ phê duyệt tương ứng trong quy trình quản trị.
+Each policy should have a description answering: which rule this condition serves, which scope it protects, where its data comes from, and who is responsible for modifying it. For exceptions, there should be a review date and corresponding approval record in the governance process.
 
-Những thay đổi nhìn có vẻ thuộc quản lý danh tính vẫn có thể ảnh hưởng phân quyền:
+Changes that appear to belong to identity management can still affect authorization:
 
-- Thêm người vào group hoặc thêm nhóm con.
-- Thêm composite role hoặc đổi role scope mappings.
-- Bật Fetch Roles.
-- Thay mapper của claim nhóm.
-- Thêm client vào danh sách được phép.
-- Đổi múi giờ hoặc cơ chế cache quyết định.
-- Gắn cùng policy vào permission rộng hơn dự kiến.
+- Adding users to groups or adding subgroups.
+- Adding composite roles or changing role scope mappings.
+- Enabling Fetch Roles.
+- Changing the group claim mapper.
+- Adding clients to the allowed list.
+- Changing time zones or decision caching mechanisms.
+- Attaching the same policy to a broader permission than intended.
 
-Audit nên liên kết được subject, client trong ngữ cảnh đáng tin cậy, resource, scope, tenant, quyết định và thời điểm. Nếu khả thi, ghi thêm phiên bản chính sách hoặc thông tin thay đổi giúp giải thích vì sao một lời gọi được phép vào thời điểm đó. Không ghi client secret hoặc toàn bộ bearer token vào log.
+Auditing should link subject, client in a trusted context, resource, scope, tenant, decision, and timestamp. When feasible, also record policy version or change metadata helping explain why a call was permitted at that time. Do not log client secrets or full bearer tokens.
 
-Chọn policy tốt bắt đầu bằng việc xác định đúng câu hỏi: người nào, chức trách nào, quan hệ tổ chức nào, ứng dụng nào và thời điểm nào. Kết quả chỉ trở thành kiểm soát bảo mật khi các điều kiện được kết hợp đúng, gắn vào đúng tài nguyên và được API thực thi bằng dữ liệu đáng tin cậy.
+Choosing the right policy begins by asking the right questions: which user, which duty, which organizational relationship, which application, and at what time. The result only becomes a security control when conditions are combined properly, attached to the right resources, and enforced by the API with trustworthy data.

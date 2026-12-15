@@ -1,72 +1,72 @@
 # JavaScript encoding
 
-## 1. Dữ liệu phải giữ vai trò dữ liệu khi đi vào browser
+## 1. Data must remain data when entering the browser
 
-JavaScript encoding trong thiết kế bảo mật là việc biểu diễn dữ liệu đúng với ngữ cảnh JavaScript mà nó đi vào, để dữ liệu không làm thay đổi cấu trúc chương trình ngoài ý muốn. Tuy nhiên, cách bảo vệ dễ kiểm chứng hơn trong nhiều luồng là không tạo JavaScript source bằng dữ liệu ngoài biên tin cậy ngay từ đầu.
+JavaScript encoding in security design is the representation of data appropriate for the JavaScript context it enters, so that data does not alter program structure unexpectedly. However, a more easily verifiable protection in many flows is not constructing JavaScript source using data from outside the trust boundary in the first place.
 
-Ví dụ, ứng dụng muốn hiển thị tên người dùng. Nếu server tạo một đoạn mã như sau bằng cách thay placeholder trực tiếp, tên người dùng đang được đặt vào cú pháp JavaScript:
+For example, an application wants to display a username. If the server builds a snippet like the following by directly substituting a placeholder, the username is being placed into JavaScript syntax:
 
 ```javascript
-// Minh họa một vị trí chèn source, không phải mẫu triển khai an toàn.
+// Illustrates a source insertion position, not a safe implementation pattern.
 const displayName = '<USER_VALUE>';
 ```
 
-Một giá trị có dấu nháy, backslash hoặc xuống dòng có thể làm đoạn source không còn cấu trúc dự định. Chỉ kiểm tra tên không chứa một từ khóa quen thuộc không tạo ra bảo đảm giữ nguyên ngữ pháp của chương trình.
+A value containing quotes, backslashes, or newlines can break the intended grammar of the source snippet. Merely checking that the name does not contain a familiar keyword does not guarantee preservation of program grammar.
 
-Nếu cùng tên đó được lấy qua JSON API rồi gán bằng `textContent`, dữ liệu không cần trở thành source JavaScript. Đây là một khác biệt kiến trúc quan trọng khi viết yêu cầu bảo mật.
+If that same name is fetched via a JSON API and then assigned via `textContent`, the data never needs to become JavaScript source. This is an important architectural distinction when writing security requirements.
 
-Yêu cầu không nên dừng ở câu “escape input cho JavaScript”. Cần chỉ rõ dữ liệu đi vào đâu, parser nào sẽ đọc nó trước, serializer hoặc API nào bảo vệ ranh giới và bằng chứng nào cho thấy dữ liệu không trở thành mã thực thi.
+Requirements should not stop at "escape input for JavaScript." They must specify where data enters, which parser reads it first, which serializer or API protects the boundary, and what evidence demonstrates data does not become executable code.
 
-## 2. Các ngữ cảnh khác nhau không dùng chung một encoder
+## 2. Different contexts do not share a single encoder
 
-| Vị trí dữ liệu | Những lớp diễn giải liên quan | Hướng thiết kế |
+| Data position | Interpreting layers involved | Design direction |
 | --- | --- | --- |
-| Response JSON riêng | JSON parser | Serialize JSON chuẩn, trả media type phù hợp, dùng parser JSON |
-| Dữ liệu runtime được gán vào DOM text | JavaScript thực thi code cố định rồi DOM nhận text | Dùng API như `textContent` cho nội dung plain text |
-| String literal trong script inline | HTML parser rồi JavaScript parser | Ưu tiên chuyển dữ liệu sang kênh riêng; nếu giữ lại phải bảo vệ cả hai ngữ cảnh |
-| Template literal JavaScript | Cú pháp backtick và nội suy biểu thức | Không dùng dữ liệu để dựng source; encoder cho string thường không tự bảo vệ được vị trí này |
-| Inline event handler | HTML attribute rồi JavaScript | Dùng event listener với code cố định, tách dữ liệu khỏi handler source |
-| URL có khả năng thực thi mã | URL policy và cơ chế browser xử lý | Không cho dữ liệu không tin cậy quyết định một URL thực thi mã |
-| Data block `application/json` trong HTML | HTML parser rồi JSON parser khi ứng dụng đọc | Serialize JSON và bảo vệ ranh giới phần tử script của HTML |
-| `data-*` attribute | HTML attribute rồi giá trị String trong DOM | Encode theo thuộc tính HTML; không tự coi giá trị đọc lại là source JavaScript |
+| Separate JSON response | JSON parser | Standard JSON serialization, return proper media type, use JSON parser |
+| Runtime data assigned to DOM text | JavaScript runs fixed code then DOM receives text | Use APIs like `textContent` for plain text content |
+| String literal in inline script | HTML parser then JavaScript parser | Prefer moving data to a separate channel; if retained, protect both contexts |
+| JavaScript template literal | Backtick syntax and expression interpolation | Do not use data to construct source; ordinary string encoders do not automatically protect this position |
+| Inline event handler | HTML attribute then JavaScript | Use event listeners with fixed code, separate data from handler source |
+| URL capable of executing code | URL policy and browser handling mechanism | Do not allow untrusted data to determine an executable URL |
+| `application/json` data block in HTML | HTML parser then JSON parser when read by application | Serialize JSON and protect the HTML script element boundary |
+| `data-*` attribute | HTML attribute then String value in DOM | Encode per HTML attribute; do not treat read-back values as JavaScript source |
 
-Tên “JavaScript encoding” không làm mọi hàng trong bảng trở thành cùng một bài toán. Một encoder cho string JavaScript không tự bảo vệ HTML attribute. JSON đúng cú pháp cũng không tự an toàn khi được nhúng vào mọi vị trí trong một trang HTML.
+The label "JavaScript encoding" does not make every row in the table the same problem. A JavaScript string encoder does not automatically protect HTML attributes. Syntactically valid JSON is also not automatically safe when embedded in every position of an HTML page.
 
-## 3. HTML parser có thể kết thúc script trước JavaScript parser
+## 3. HTML parser can terminate a script before the JavaScript parser
 
-Một trang HTML có script inline được HTML parser xác định ranh giới phần tử trước khi nội dung script được thực thi như JavaScript. Chuỗi trông như thẻ kết thúc script có ý nghĩa ở lớp HTML, ngay cả khi tác giả nghĩ nó chỉ nằm trong một string JavaScript.
+An HTML page with an inline script has its element boundaries determined by the HTML parser before the script content is executed as JavaScript. A string resembling a script closing tag has meaning at the HTML layer, even if the author thinks it sits merely inside a JavaScript string.
 
-Điều đó tạo ra hai trách nhiệm khác nhau:
+That creates two distinct responsibilities:
 
-1. Giữ giá trị không thoát khỏi cấu trúc dữ liệu hoặc string mà JavaScript sẽ hiểu.
-2. Giữ nội dung không kết thúc hoặc làm thay đổi vùng mà HTML parser đang xử lý.
+1. Keep values from breaking out of the data structure or string that JavaScript will interpret.
+2. Keep content from terminating or altering the region being processed by the HTML parser.
 
-Chỉ escape dấu nháy cho JavaScript chưa chứng minh trách nhiệm thứ hai. Ngược lại, HTML-encode toàn bộ JSON hoặc source không tự tạo ra một chương trình hoặc một giá trị JSON đúng nghĩa.
+Escaping only quotes for JavaScript does not prove the second responsibility. Conversely, HTML-encoding all JSON or source does not automatically produce a valid program or JSON value.
 
-Thẻ script chứa JSON không thực thi cũng vẫn nằm trong tài liệu HTML. Việc đặt `type="application/json"` thay đổi cách nội dung được dùng, nhưng không loại bỏ trách nhiệm bảo vệ ranh giới phần tử khỏi nội dung dữ liệu.
+A script tag containing non-executing JSON still resides inside the HTML document. Setting `type="application/json"` changes how the content is used, but does not remove the responsibility of protecting element boundaries from data content.
 
 ```mermaid
 flowchart TD
-    A[Server serialize dữ liệu] --> B[Trang HTML được trả về]
-    B --> C[HTML parser xác định phần tử và ranh giới script]
-    C --> D[Code cố định đọc text của data block]
-    D --> E[JSON parser tạo giá trị ứng dụng]
-    E --> F[DOM API nhận dữ liệu đúng vai trò]
+    A[Server serializes data] --> B[HTML page is returned]
+    B --> C[HTML parser determines elements and script boundaries]
+    C --> D[Fixed code reads data block text]
+    D --> E[JSON parser creates application values]
+    E --> F[DOM API receives data in proper role]
 ```
 
-Nếu dữ liệu đã phá ranh giới tại bước HTML parser, một JSON parser chạy sau đó không thể đảo ngược việc tài liệu đã được phân tích khác dự định.
+If data has already broken the boundary at the HTML parser step, a JSON parser running afterward cannot undo the fact that the document was parsed differently than intended.
 
-## 4. Thiết kế ưu tiên: JavaScript cố định và JSON API riêng
+## 4. Preferred design: fixed JavaScript and separate JSON API
 
-Một cấu trúc dễ kiểm chứng là đặt code trong asset JavaScript do ứng dụng quản lý, còn dữ liệu được lấy qua endpoint JSON. Response dữ liệu không được ghép vào chương trình.
+An easily verifiable structure places code in application-managed JavaScript assets, while data is fetched through a JSON endpoint. The data response is not concatenated into programs.
 
-Ví dụ server trả:
+For example, the server returns:
 
 ```http
 Content-Type: application/json
 ```
 
-với body được tạo bằng JSON serializer. JavaScript phía client dùng JSON parser và kiểm tra hợp đồng dữ liệu trước khi dùng:
+with a body produced by a JSON serializer. Client-side JavaScript uses the JSON parser and validates the data contract before use:
 
 ```javascript
 async function loadProfile() {
@@ -95,15 +95,15 @@ async function loadProfile() {
 }
 ```
 
-Đoạn code không dùng `eval()`, không dựng hàm từ chuỗi và không đưa tên người dùng vào một lời gọi parse HTML. Một tên có dấu nháy hoặc chuỗi giống mã vẫn là String được gán vào text của phần tử.
+The code does not use `eval()`, does not build functions from strings, and does not pass the username into an HTML-parsing call. A name containing quotes or code-like strings remains a String assigned to the element's text.
 
-Giới hạn `length` trong ví dụ là số UTF-16 code unit của JavaScript, không phải số ký tự người dùng cảm nhận. Chính sách tên đầy đủ và giới hạn response phía server phải được đặc tả riêng; kiểm tra phía client không thay thế kiểm soát tại server.
+The `length` limit in the example is the number of JavaScript UTF-16 code units, not user-perceived characters. Full name policies and server-side response limits must be specified separately; client-side checks do not replace server-side controls.
 
-JSON parser chỉ xử lý cú pháp dữ liệu. Nếu code phía sau lấy một field JSON rồi truyền vào `innerHTML`, `eval()` hoặc một API nhạy cảm khác, rủi ro xuất hiện lại tại điểm sử dụng đó. Kênh JSON riêng không làm mọi String trong response trở thành an toàn cho mọi sink.
+The JSON parser handles only data syntax. If subsequent code takes a JSON field and passes it to `innerHTML`, `eval()`, or another sensitive API, the risk reappears at that usage site. A separate JSON channel does not make every String in the response safe for every sink.
 
-## 5. Khi cần dữ liệu khởi tạo ngay trong HTML
+## 5. When initialization data is needed directly in HTML
 
-Một số trang cần dữ liệu cùng response HTML để khởi tạo giao diện. Có thể dùng một data block có ID cố định, sau đó để code cố định đọc và parse dữ liệu.
+Some pages need data alongside the HTML response to initialize the UI. You can use a data block with a fixed ID, then have fixed code read and parse the data.
 
 ```html
 <script type="application/json" id="profile-data">
@@ -112,7 +112,7 @@ Một số trang cần dữ liệu cùng response HTML để khởi tạo giao d
 <script src="/assets/profile.js" defer></script>
 ```
 
-Code trong asset có thể đọc:
+Code in the asset can read:
 
 ```javascript
 const dataBlock = document.getElementById('profile-data');
@@ -133,19 +133,19 @@ if (target === null) {
 target.textContent = profile.displayName;
 ```
 
-Trong mẫu HTML, `\u003C` là escape của JSON. Sau `JSON.parse()`, giá trị `notice` là `A < B`. Escape này giữ nguyên giá trị dữ liệu nhưng không đưa ký tự `<` literal vào nội dung data block.
+In the HTML sample, `\u003C` is a JSON escape. After `JSON.parse()`, the value of `notice` is `A < B`. This escape preserves the data value while keeping a literal `<` character out of the data block content.
 
-Để dùng mô hình này, hợp đồng serializer dành cho data block cần bảo đảm không có ký tự `<` literal xuất phát từ dữ liệu trong JSON được nhúng. Điều đó ngăn dữ liệu tạo dấu mở của một thẻ kết thúc script hoặc các cấu trúc HTML liên quan trong vùng này.
+To use this pattern, the serializer contract for the data block must ensure no literal `<` character originating from data appears inside the embedded JSON. That prevents data from forming the opening of a script closing tag or related HTML structures in this region.
 
-Không nên HTML-encode JSON thành các chuỗi như `&quot;` rồi mặc định JSON parser sẽ hiểu chúng là dấu nháy. Nội dung script không có cùng quy tắc giải mã entity như một đoạn text HTML thông thường. Cần tạo đúng artifact JSON cho data block, không nối thêm một vòng HTML entity decoding để sửa một artifact sai ngữ cảnh.
+Do not HTML-encode JSON into strings like `&quot;` and assume the JSON parser will treat them as quotes. Script content does not follow the same entity decoding rules as ordinary HTML text. Produce the right JSON artifact for the data block rather than adding an HTML entity decoding step to fix a wrong-context artifact.
 
-Nếu template engine bật autoescape mặc định, cần một điểm tích hợp có phạm vi rõ để chèn đúng artifact do serializer data block tạo ra. Không mở quyền “raw HTML” cho mọi String trong model chỉ để giải quyết trường hợp này.
+If the template engine enables autoescape by default, a clearly scoped integration point is needed to insert the exact artifact produced by the data block serializer. Do not grant "raw HTML" permission to every String in the model just to solve this case.
 
-## 6. Minh họa Java: hai loại output có hợp đồng riêng
+## 6. Java illustration: two output types with separate contracts
 
-Ví dụ sau dùng API JSON serializer phổ biến của Jackson để minh họa; giả định dự án đã cung cấp và cấu hình `ObjectMapper` phù hợp. Bài học không yêu cầu thay dependency của dự án.
+The following example uses Jackson's common JSON serializer API for illustration; it assumes the project already provides and configures an appropriate `ObjectMapper`. The lesson does not require changing project dependencies.
 
-DTO chỉ có dữ liệu String. Serializer phải sinh JSON chuẩn từ DTO, không dùng raw serializer hoặc cơ chế chèn source do người dùng điều khiển.
+The DTO contains only String data. The serializer must generate standard JSON from the DTO, without using raw serializers or user-controlled source insertion mechanisms.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -168,8 +168,8 @@ public final class ProfileJsonOutput {
             throws JsonProcessingException {
         String serialized = json.writeValueAsString(view);
 
-        // Escape cho JSON được đặt trong nội dung script data block.
-        // Kết quả này không phải encoder chung cho mọi vị trí HTML/JS.
+        // Escape for JSON placed inside a script data block.
+        // This output is not a generic encoder for all HTML/JS positions.
         return serialized.replace("<", "\\u003C");
     }
 
@@ -178,28 +178,28 @@ public final class ProfileJsonOutput {
 }
 ```
 
-Thứ tự ở đây có ý nghĩa:
+The order here matters:
 
-1. JSON serializer xử lý cấu trúc object và escape đúng cho các String.
-2. Phép thay thế diễn ra trên JSON đã serialize, đưa mọi `<` literal thành JSON escape `\u003C`.
-3. JSON đó chỉ được chèn vào nội dung của data block theo mẫu đã công bố.
-4. Client đọc text và dùng `JSON.parse()` đúng một lần.
+1. The JSON serializer handles object structure and proper escaping for Strings.
+2. The replacement runs on already-serialized JSON, converting every literal `<` into the JSON escape `\u003C`.
+3. That JSON is inserted solely into the data block content according to the published pattern.
+4. The client reads text and runs `JSON.parse()` exactly once.
 
-Trong JSON chuẩn, ký tự `<` literal chỉ có thể nằm trong nội dung String, không phải là token cấu trúc JSON. Việc thay nó bằng escape tương đương sau serialization giữ nguyên giá trị khi parse lại. Đây là một phép biến đổi có phạm vi cụ thể, không phải cách tự viết lại toàn bộ JSON serializer.
+In standard JSON, a literal `<` character can only appear inside String content, never as a JSON structural token. Replacing it with an equivalent escape after serialization preserves the value upon re-parsing. This is a specifically scoped transformation, not a custom rewrite of an entire JSON serializer.
 
-Nếu biến đổi String đầu vào thành các ký tự `\u003C` trước rồi mới đưa vào serializer, serializer có thể escape backslash để giữ nó là văn bản literal. Khi đó kết quả dữ liệu có thể khác với mục đích ban đầu. Vì vậy cần xác định rõ thao tác nào chạy trên giá trị và thao tác nào chạy trên artifact đã serialize.
+If an input String is transformed into the characters `\u003C` beforehand and then passed to the serializer, the serializer may escape the backslash to preserve it as literal text. In that case, the resulting data will differ from the original intent. Therefore, specify clearly which operation runs on values and which runs on the serialized artifact.
 
-Implementation thực tế còn cần giới hạn DTO, kích thước output sau biến đổi, xử lý lỗi và kiểm thử với cấu hình serializer đang triển khai. Nếu thay serializer, thêm custom serializer hoặc đổi kiểu DTO, cần xác minh lại hợp đồng.
+A real implementation also needs DTO limits, post-transform output size limits, error handling, and tests against the deployed serializer configuration. If changing serializers, adding custom serializers, or changing DTO types, re-verify the contract.
 
-Kết quả của `forHtmlJsonDataBlock()` không được tái sử dụng như một HTML attribute đã encode, một event handler hoặc một đoạn source JavaScript bất kỳ. Tên phương thức cố ý gắn với đúng ngữ cảnh được bảo vệ.
+The output of `forHtmlJsonDataBlock()` must not be reused as an encoded HTML attribute, an event handler, or an arbitrary JavaScript source snippet. The method name is intentionally tied to the exact context protected.
 
-## 7. Các vị trí nên tránh đưa dữ liệu vào source
+## 7. Positions to avoid placing data into source
 
-### 7.1. Inline event handler
+### 7.1. Inline event handlers
 
-Một thuộc tính như `onclick` tạo ra ngữ cảnh lồng giữa HTML attribute và JavaScript. Chỉ encode dấu nháy cho HTML không chứng minh dữ liệu bên trong đã an toàn như source của handler.
+An attribute like `onclick` creates a nested context between an HTML attribute and JavaScript. Escaping quotes for HTML alone does not prove the inner data is safe as handler source.
 
-Thiết kế dễ kiểm chứng hơn là dùng phần tử với ID hoặc khóa cố định, rồi đăng ký handler bằng code do ứng dụng quản lý:
+A more verifiable design uses an element with a fixed ID or key, then registers the handler using application-managed code:
 
 ```javascript
 const button = document.getElementById('show-profile');
@@ -209,113 +209,113 @@ button.addEventListener('click', () => {
 });
 ```
 
-Ví dụ giả định các phần tử đã tồn tại và `currentProfile` đã đạt hợp đồng dữ liệu. Dữ liệu không được ghép vào body của handler. Nếu cần một ID cho thao tác tiếp theo, giữ nó trong trạng thái ứng dụng hoặc thuộc tính dữ liệu có hợp đồng, rồi xử lý như giá trị.
+The example assumes elements exist and `currentProfile` meets the data contract. Data is not concatenated into the handler body. If an ID is needed for a subsequent operation, keep it in application state or a contracted data attribute, and handle it as a value.
 
-### 7.2. Template literal và nội suy
+### 7.2. Template literals and interpolation
 
-Template literal dùng backtick có cú pháp nội suy biểu thức. Một cơ chế chỉ escape dấu nháy đơn hoặc dấu nháy kép không tự bảo vệ được dữ liệu chèn vào source dạng này.
+Template literals using backticks have expression interpolation syntax. A mechanism that escapes only single or double quotes does not automatically protect data inserted into this form of source.
 
-Yêu cầu nên cấm tạo code bằng cách thay dữ liệu vào template literal của chương trình. Nếu chỉ cần tạo văn bản ở runtime, nối hoặc nội suy các String đã là giá trị trong code cố định không giống với việc compile lại kết quả thành chương trình.
+The requirement should prohibit generating code by substituting data into program template literals. When only runtime text creation is needed, concatenating or interpolating Strings that are already values in fixed code is not the same as recompiling the result into a program.
 
-### 7.3. `eval`, constructor tạo hàm và timer nhận source
+### 7.3. `eval`, function constructors, and string-accepting timers
 
-Không dùng JSON hoặc field dữ liệu làm đầu vào cho cơ chế thực thi source. JSON phải được parse bằng JSON parser, không được dùng như một lý do để gọi `eval()`.
+Do not use JSON or data fields as input to source execution mechanisms. JSON must be parsed with a JSON parser, never used as an excuse to call `eval()`.
 
-Timer hoặc callback nên nhận function do code quản lý, thay vì chuỗi chứa mã. Khi dữ liệu cần ảnh hưởng hành vi, dùng các lựa chọn được ánh xạ rõ ràng sang những thao tác đã định nghĩa, không cho dữ liệu quyết định source của thao tác.
+Timers or callbacks should accept code-managed functions rather than strings containing code. When data must influence behavior, use choices explicitly mapped to defined operations rather than letting data dictate the source of the operation.
 
-### 7.4. URL có thể mang chỉ thị thực thi
+### 7.4. URLs can carry execution directives
 
-Gán một String vào thuộc tính URL không chỉ là bài toán escape dấu nháy. Cần chính sách scheme và đích phù hợp. Một giá trị vẫn có thể không phù hợp dù nó không thoát khỏi dấu nháy của thuộc tính HTML.
+Assigning a String to a URL attribute is not merely a quote-escaping problem. Appropriate scheme and destination policies are needed. A value can still be inappropriate even if it does not break out of HTML attribute quotes.
 
-Đối với các liên kết do dữ liệu cung cấp, phải xác định URL nào được phép và cách tạo, parse, serialize chúng. Không dùng khái niệm “đã JavaScript-encode” như bằng chứng cho tính hợp lệ của URL.
+For data-supplied links, specify which URLs are permitted and how to construct, parse, and serialize them. Do not use the notion of "JavaScript-encoded" as proof of URL validity.
 
-## 8. Dữ liệu từ database, API và third-party vẫn cần đúng sink
+## 8. Data from databases, APIs, and third parties still needs the right sink
 
-Một chuỗi được lưu không tự có bảo đảm an toàn cho JavaScript. Dữ liệu đó có thể đến từ hồ sơ người dùng, import cũ, CMS hoặc đối tác, rồi được hiển thị trong một trang quản trị có quyền cao hơn.
+A stored string carries no built-in safety guarantee for JavaScript. That data may come from user profiles, legacy imports, CMS, or partners, and then be displayed on a higher-privileged admin page.
 
-Validation đầu vào giữ miền giá trị của field, còn output encoding bảo vệ cách field được diễn giải tại nơi xuất. Không nên cấm mọi dấu nháy trong tên chỉ để làm việc chèn tên vào script source thuận tiện hơn.
+Input validation maintains a field's value domain, while output encoding protects how the field is interpreted at the output point. Do not ban all quotes in names solely to make inserting names into script source more convenient.
 
-Response từ service nội bộ cũng không tự là source được phép thực thi. Một endpoint có thể trả dữ liệu đúng JSON nhưng code phía client vẫn dùng sai sink. Cần theo dõi giá trị đến thao tác DOM, URL hoặc execution cuối cùng.
+Responses from internal services are also not automatically executable source. An endpoint may return valid JSON while client-side code still uses the wrong sink. Track values through to the final DOM, URL, or execution operation.
 
-Nếu một thư viện UI có API nhận HTML hoặc template, phải phân biệt nó với API nhận plain text. Tên phương thức như `render()` hoặc `setContent()` chưa đủ để biết dữ liệu có được parse thành nội dung chủ động hay không.
+If a UI library exposes APIs accepting HTML or templates, distinguish them from APIs accepting plain text. Method names like `render()` or `setContent()` are not enough to know whether data is parsed into active content.
 
-## 9. Chuyển thiết kế thành yêu cầu bảo mật
+## 9. Translating design into security requirements
 
-Một bộ yêu cầu cho trang hồ sơ có thể viết như sau:
+A requirement set for the profile page can be written as follows:
 
 ```text
-SEC-JS-01: Dữ liệu người dùng không được nối vào JavaScript source.
-SEC-JS-02: Code phía client lấy dữ liệu qua JSON parser và kiểm tra schema cần thiết.
-SEC-JS-03: Không dùng eval hoặc cơ chế compile source để xử lý dữ liệu JSON.
-SEC-JS-04: Plain text được gán bằng text sink phù hợp, không qua API parse HTML.
-SEC-JS-05: Script data block dùng serializer có hợp đồng không đưa < literal từ dữ liệu vào block.
-SEC-JS-06: Không chèn dữ liệu vào inline event handler hoặc source của template literal.
-SEC-JS-07: Encoder hoặc serializer được lựa chọn theo đúng ngữ cảnh cuối.
-SEC-JS-08: Dữ liệu đã serialize cho một ngữ cảnh không được đánh dấu an toàn chung.
-SEC-JS-09: URL được kiểm tra theo chính sách scheme và đích độc lập với escaping.
-SEC-JS-10: Lỗi serialization hoặc parse không dẫn tới fallback thực thi source.
-SEC-JS-11: Giới hạn dữ liệu và output được thực thi với đơn vị được công bố.
-SEC-JS-12: Các đường preview, admin và dữ liệu đã lưu giữ cùng ranh giới dữ liệu/mã.
+SEC-JS-01: User data must not be concatenated into JavaScript source.
+SEC-JS-02: Client-side code retrieves data via a JSON parser and validates required schemas.
+SEC-JS-03: Do not use eval or source-compilation mechanisms to process JSON data.
+SEC-JS-04: Plain text is assigned via an appropriate text sink, not an HTML-parsing API.
+SEC-JS-05: Script data blocks use a serializer contracted not to emit literal < from data into the block.
+SEC-JS-06: Do not insert data into inline event handlers or template literal source.
+SEC-JS-07: Encoders or serializers are selected matching the exact final context.
+SEC-JS-08: Data serialized for one context must not be marked generically safe.
+SEC-JS-09: URLs are validated against scheme and destination policy independently of escaping.
+SEC-JS-10: Serialization or parsing failures do not fall back to executing source.
+SEC-JS-11: Data and output limits are enforced using published units.
+SEC-JS-12: Preview paths, admin paths, and stored data maintain the same data/code boundary.
 ```
 
-Các yêu cầu cần có chủ sở hữu: server serializer bảo vệ artifact dữ liệu; template tích hợp artifact đúng vị trí; code client dùng parser và sink đúng; application service xác định quyền đọc dữ liệu; nền tảng cung cấp các lớp bảo vệ bổ sung theo chính sách.
+Requirements must have owners: the server serializer protects data artifacts; the template integrates artifacts at exact positions; client code uses the right parser and sink; application services enforce read authorization; the platform provides supplementary layers per policy.
 
-Một field xuất vào nhiều nơi cần nhiều mapping ngữ cảnh. Ví dụ `displayName` dùng trong HTML text, thuộc tính dữ liệu và một file JSON không nên dùng chung một giá trị đã encode trước theo cách mơ hồ.
+A field output to multiple places requires multiple context mappings. For instance, `displayName` used in HTML text, a data attribute, and a JSON file should not share a vaguely pre-encoded value.
 
-## 10. Thiết kế bằng chứng kiểm thử
+## 10. Designing test evidence
 
-Phần này mô tả tiêu chí để kiểm chứng yêu cầu, không phải một vòng thực thi QA nội dung hoặc chạy bộ kiểm thử của dự án.
+This section describes criteria to verify requirements, not a content QA run or execution of a project test suite.
 
-### 10.1. Kiểm thử serializer và round trip
+### 10.1. Serializer and round-trip tests
 
-Cần các trường hợp có dấu nháy đơn, dấu nháy kép, backslash, xuống dòng, chữ có dấu và code point ngoài BMP. Với JSON riêng, parse output phải khôi phục đúng giá trị dữ liệu theo hợp đồng.
+Cases are needed containing single quotes, double quotes, backslashes, newlines, accented characters, and non-BMP code points. For standalone JSON, parsing the output must recover the exact data value per contract.
 
-Với data block HTML, cần thêm các chuỗi giống ranh giới script và cấu trúc mà HTML parser có thể nhận diện. Có thể dùng sentinel vô hại như một chuỗi thẻ kết thúc script kèm một phần tử đánh dấu không thực thi, trong môi trường kiểm thử được kiểm soát.
+For HTML data blocks, add strings resembling script boundaries and structures the HTML parser can recognize. Harmless sentinels such as a script closing tag string followed by a non-executing marker element can be used in a controlled test environment.
 
-| Tình huống | Thuộc tính mong đợi |
+| Scenario | Expected property |
 | --- | --- |
-| Tên chứa dấu nháy và backslash | JSON đúng cú pháp, khôi phục đúng String |
-| Dữ liệu có xuống dòng | Không làm hỏng cấu trúc JSON hoặc source cố định |
-| Dữ liệu giống cú pháp nội suy | Giữ vai trò dữ liệu, không được compile thành expression |
-| Dữ liệu chứa thẻ kết thúc script với biến thể hoa thường | Không kết thúc data block hoặc tạo phần tử ngoài dự định |
-| Dữ liệu chứa `<` và chuỗi giống mở comment HTML | Không đưa `<` literal từ dữ liệu vào block theo hợp đồng |
-| Dữ liệu đã lưu rồi đọc lên trang quản trị | Vẫn đi qua serializer và sink tương ứng |
-| JSON hoặc schema không hợp lệ | Lỗi có kiểm soát, không fallback sang eval hoặc chèn HTML |
+| Name containing quotes and backslashes | Syntactically valid JSON, recovers exact String |
+| Data with newlines | Does not break JSON structure or fixed source |
+| Data resembling interpolation syntax | Remains data, not compiled into an expression |
+| Data containing script closing tag with mixed casing | Does not close the data block or create unintended elements |
+| Data containing `<` and HTML comment-opening-like sequences | Emits no literal `<` from data into the block per contract |
+| Stored data read onto admin page | Still passes through corresponding serializer and sink |
+| Invalid JSON or schema | Controlled error, no fallback to `eval` or HTML insertion |
 
-Nếu hỗ trợ các code point có hành vi khác nhau giữa môi trường JavaScript hoặc công cụ xử lý source, bộ kiểm thử phải phản ánh các môi trường được sản phẩm hỗ trợ. Không dùng một giả định chung về mọi parser thay cho ma trận tương thích thực tế.
+If code points that behave differently across JavaScript environments or source-processing tools are supported, test suites must reflect the environments supported by the product. Do not substitute a single assumption about all parsers for an actual compatibility matrix.
 
-### 10.2. Kiểm thử bằng browser cho ngữ cảnh HTML
+### 10.2. Browser testing for HTML contexts
 
-Một unit test chỉ gọi `JSON.parse()` trên String chưa chứng minh HTML parser giữ đúng ranh giới data block. Cần kiểm tra trang HTML hoàn chỉnh trong browser để xác nhận cấu trúc DOM không bị thay đổi ngoài ý muốn.
+A unit test calling only `JSON.parse()` on a String does not prove the HTML parser preserves data block boundaries. Inspect the complete HTML page in a browser to confirm DOM structure is not altered unexpectedly.
 
-Các thuộc tính cần quan sát gồm số phần tử script dự kiến, sự vắng mặt của phần tử sentinel ngoài dữ liệu, nội dung hiển thị đúng và không có hành vi thực thi phát sinh từ field dữ liệu.
+Properties to observe include expected count of script elements, absence of sentinel elements outside data, accurate displayed content, and no execution behavior originating from data fields.
 
-Không chỉ dựa vào việc “không có alert” hoặc “console không báo lỗi”. Dữ liệu có thể làm sai cấu trúc tài liệu mà chưa tạo một hiệu ứng hiển thị rõ ràng. Kiểm thử phải khẳng định đúng ranh giới và sink.
+Do not rely solely on "no alert popped up" or "no console errors." Data can corrupt document structure without producing an obvious visible effect. Tests must assert exact boundaries and sinks.
 
-### 10.3. Kiểm thử các đường đi thực tế
+### 10.3. Testing real execution paths
 
-Cần kiểm tra trang thường, preview, giao diện quản trị và các component dùng chung. Một đường dùng `textContent` đúng không chứng minh một component khác đã tránh `innerHTML` cho cùng dữ liệu.
+Test standard pages, previews, admin interfaces, and shared components. One path using `textContent` properly does not prove another component avoided `innerHTML` for the same data.
 
-Nếu template engine có cơ chế raw output, xác nhận chỉ artifact được serializer có hợp đồng tạo ra mới đi qua điểm tích hợp đó. Một kiểu wrapper hoặc tên biến `safeJson` không tự ngăn lập trình viên gói một String tùy ý vào cùng đường raw output.
+If the template engine has a raw output mechanism, confirm only artifacts generated by contracted serializers pass through that integration point. A wrapper type or variable name like `safeJson` does not inherently prevent a developer from wrapping an arbitrary String into the same raw output path.
 
-Khi thay thư viện, custom serializer hoặc cơ chế hydration, cần kiểm tra lại giả định về ngữ cảnh. Dữ liệu từ API có thể được một lớp phía sau đưa vào template source nếu không theo dõi tới sink cuối.
+When changing libraries, custom serializers, or hydration mechanisms, re-verify context assumptions. Data from an API can be placed into template source by a downstream layer if not traced to the final sink.
 
-## 11. Các lớp bảo vệ bổ sung và giới hạn của chúng
+## 11. Supplementary defense layers and their limits
 
-Chính sách browser như CSP có thể giảm một số đường thực thi ngoài dự kiến khi được thiết kế và triển khai phù hợp. Nó không thay thế việc giữ dữ liệu khỏi source, chọn đúng serializer hoặc tránh sink nguy hiểm.
+Browser policies such as CSP can reduce certain unintended execution paths when properly designed and deployed. It does not replace keeping data out of source, choosing the right serializer, or avoiding dangerous sinks.
 
-Tương tự, một nonce hoặc một asset được phép tải không biến dữ liệu được nối vào code của asset đó thành an toàn. Kiểm soát nguồn script và kiểm soát nội dung dữ liệu là các trách nhiệm cần phối hợp.
+Similarly, a nonce or an allowed asset load does not make data concatenated into that asset's code safe. Controlling script sources and controlling data content are responsibilities that must work together.
 
-Các cơ chế kiểm soát sink của nền tảng hoặc framework có thể hỗ trợ ngăn một số thao tác nhạy cảm, nhưng cần có chính sách cụ thể và kiểm thử integration. Không chỉ dựa vào tên “safe”, “trusted” hoặc “sanitized” mà bỏ qua provenance của giá trị.
+Platform or framework sink-control mechanisms can help block certain sensitive operations, but require explicit policies and integration tests. Do not rely solely on names like "safe," "trusted," or "sanitized" while ignoring value provenance.
 
-Authorization cũng độc lập với JavaScript encoding. Một response JSON được serialize hoàn hảo vẫn có thể làm lộ dữ liệu nếu endpoint trả hồ sơ ngoài quyền. Output encoding bảo vệ cách dữ liệu được diễn giải, không quyết định ai được đọc dữ liệu đó.
+Authorization is also independent of JavaScript encoding. A perfectly serialized JSON response can still leak data if the endpoint returns profiles outside authorized access. Output encoding protects how data is interpreted, not who is permitted to read that data.
 
-## 12. Vận hành và review thay đổi
+## 12. Operations and change review
 
-Trong review, cần tìm những vị trí chèn dữ liệu vào script inline, inline handler, template literal hoặc lời gọi execution API. Đồng thời theo dõi các điểm dữ liệu JSON được chuyển sang DOM, URL hay template UI.
+During reviews, look for places inserting data into inline scripts, inline handlers, template literals, or execution API calls. Also trace points where JSON data is passed into DOM, URLs, or UI templates.
 
-Những thay đổi tưởng như trình bày đơn giản có thể đổi ngữ cảnh: chuyển một tên từ text node sang thuộc tính, chuyển dữ liệu từ JSON API sang inline script, hoặc thay một component text bằng component rich HTML. Mỗi thay đổi cần cập nhật yêu cầu encoding và bằng chứng tương ứng.
+Seemingly simple presentation changes can alter context: moving a name from a text node to an attribute, moving data from a JSON API to an inline script, or swapping a text component for a rich HTML component. Each change requires updating the corresponding encoding requirement and evidence.
 
-Lỗi serialization và parse nên có mã ổn định cùng correlation ID khi phù hợp. Không ghi nguyên model nhạy cảm hoặc phản chiếu payload chưa được xử lý vào một trang lỗi HTML. Đường quan sát và lỗi cũng là các điểm xuất dữ liệu cần hợp đồng.
+Serialization and parsing errors should have stable error codes and correlation IDs where appropriate. Do not log entire sensitive models or reflect unprocessed payloads into an HTML error page. Observability and error paths are also data output points requiring contracts.
 
-Một thiết kế JavaScript encoding tốt giữ code do ứng dụng quản lý và dữ liệu ở các kênh có ngữ nghĩa rõ. Khi cần nhúng dữ liệu vào HTML, thiết kế chỉ ra cả ranh giới HTML và JSON hoặc JavaScript liên quan, rồi kiểm chứng rằng browser vẫn nhận dữ liệu đúng vai trò tại sink cuối cùng.
+A good JavaScript encoding design keeps code managed by the application and data in semantically clear channels. When data must be embedded into HTML, the design identifies both the HTML boundary and the associated JSON or JavaScript boundary, then verifies that the browser still receives data in its proper role at the final sink.

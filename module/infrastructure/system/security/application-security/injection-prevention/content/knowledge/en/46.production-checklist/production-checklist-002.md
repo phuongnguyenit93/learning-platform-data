@@ -1,76 +1,76 @@
-# Đã validate server-side: Checklist production để xác nhận dữ liệu không tin cậy được kiểm tra tại máy chủ
+# Validated Server-Side: Production Checklist to Verify Untrusted Data Is Checked on the Server
 
-## 1. Ý nghĩa của tiêu chí “Đã validate server-side”
+## 1. Meaning of the “Validated Server-Side” Criterion
 
-Trong một checklist đưa ứng dụng lên **production**, mục **“Đã validate server-side”** không có nghĩa đội phát triển đã thêm một vài biểu thức chính quy hoặc kiểm tra form trong trình duyệt. Nó có nghĩa:
+In a **production** deployment checklist, the item **“Validated server-side”** does not mean the development team added a few regular expressions or browser form checks. It means:
 
-> **Mọi giá trị đi qua ranh giới tin cậy vào một thao tác có khả năng ảnh hưởng dữ liệu, quyền truy cập, tài nguyên hoặc cú pháp đều phải được kiểm tra và chuyển thành dạng có kiểu, có giới hạn, đúng ngữ nghĩa nghiệp vụ bởi thành phần máy chủ đáng tin cậy, trước khi được sử dụng ở các sink liên quan.**
+> **Every value crossing a trust boundary into an operation capable of affecting data, access rights, resources, or syntax must be inspected and converted into a typed, bounded, semantically valid form by a trusted server component before being used at relevant sinks.**
 
-Đây là yêu cầu nền tảng trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu nguy cơ dữ liệu không tin cậy trở thành SQL/NoSQL query, OS command, biểu thức LDAP/XPath, template, HTML/JavaScript, prompt/tool instruction hoặc ngôn ngữ điều khiển khác. **Server-side validation** giúp thu hẹp những giá trị có thể đi vào các đường thực thi đó và kiểm tra hợp đồng đầu vào ở nơi client không tự ý thay đổi được. Nó là **lớp phòng vệ**, không phải biện pháp duy nhất chống injection.
+This is a foundational requirement in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module examines the risk of untrusted data becoming a SQL/NoSQL query, OS command, LDAP/XPath expression, template, HTML/JavaScript, prompt/tool instruction, or other control language. **Server-side validation** narrows the values allowed to enter those execution paths and enforces the input contract where clients cannot arbitrarily tamper with it. It is a **layer of defense**, not the sole measure against injection.
 
-Một kết luận production-ready phải trả lời được:
-- **Input nào** được coi là untrusted và đi vào chức năng nào?
-- **Thành phần máy chủ nào** kiểm tra nó, dùng schema/version/policy nào?
-- **Những ràng buộc nào** được thực thi về type, length, shape, format, business semantics và resource cost?
-- **Input đi qua chuẩn hóa** và parsing theo thứ tự nào?
-- **Nếu input không hợp lệ**, request/job có bị từ chối trước side effects không?
-- **Sau validation**, input có thể bị dùng như query/command/HTML/template syntax ở nơi khác không?
-- **Bằng chứng** từ tests, review, traces và build được triển khai là gì?
-- **Những đường đi không nằm trong HTTP form** có được bảo vệ tương đương không?
+A production-ready conclusion must answer:
+- **Which inputs** are considered untrusted and enter which functions?
+- **Which server component** checks them, using which schema/version/policy?
+- **Which constraints** are enforced on type, length, shape, format, business semantics, and resource cost?
+- **In what order** does input undergo normalization and parsing?
+- **If input is invalid**, is the request/job rejected before side effects occur?
+- **After validation**, could the input still be used as query/command/HTML/template syntax elsewhere?
+- **What evidence** exists from tests, reviews, traces, and the deployed build?
+- **Are non-HTTP-form paths** protected equivalently?
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt client-side checks với authoritative server-side validation.
-2. Xây dựng hợp đồng validation có thể chứng minh: parse → normalize theo chính sách → type/shape → semantic/range → authorization → safe sink.
-3. Nhận biết dữ liệu không tin cậy trong query/path/body/headers/cookies/files/webhooks/queues/DB-stored records/tool results.
-4. Áp dụng allowlist, schema đóng, type strictness, giới hạn kích thước, số lượng, độ sâu và tính hợp lệ xuyên trường.
-5. Tránh các lỗi double decoding, Unicode normalization, ambiguous duplicate parameters và coercion không mong muốn.
-6. Giữ ranh giới giữa validation, SQL parameterization, context-aware output encoding, safe subprocess arguments và tenant/resource authorization.
-7. Xây dựng tests chứng minh reject-before-side-effect và no-bypass trên các endpoint/roles/tenants.
-8. Thiết kế policy thống nhất giữa gateway, service, worker và tool adapter.
-9. Đánh giá evidence từ CI/CD, contract tests, DAST, code review và telemetry trước production.
-10. Viết sign-off có owner, coverage, residual risks, exception expiry và rollback.
+After this lesson, you will be able to:
+1. Distinguish client-side checks from authoritative server-side validation.
+2. Build a provable validation contract: parse → policy-driven normalize → type/shape → semantic/range → authorization → safe sink.
+3. Recognize untrusted data across queries/paths/bodies/headers/cookies/files/webhooks/queues/DB-stored records/tool results.
+4. Apply allowlists, closed schemas, type strictness, size/count/depth limits, and cross-field validity.
+5. Avoid double decoding, Unicode normalization bugs, ambiguous duplicate parameters, and unintended coercion.
+6. Maintain boundaries among validation, SQL parameterization, context-aware output encoding, safe subprocess arguments, and tenant/resource authorization.
+7. Build tests proving reject-before-side-effect and no-bypass across endpoints/roles/tenants.
+8. Design consistent policies across gateway, service, worker, and tool adapter.
+9. Evaluate evidence from CI/CD, contract tests, DAST, code review, and telemetry before production.
+10. Write sign-offs specifying owners, coverage, residual risks, exception expirations, and rollback plans.
 
-### 1.2. Phạm vi của tiêu chí
+### 1.2. Scope of the Criterion
 
-Bài tập trung vào **kiểm chứng đã validation ở phía server**, không yêu cầu thêm blacklist mẫu tấn công cho mỗi công nghệ. Những phần về SQL/NoSQL, OS command, LDAP/XPath, template, XSS, XML/XXE và prompt injection được dùng để chỉ ra **những ranh giới validation phải kết hợp với biện pháp parser-specific**.
+This lesson focuses on **verifying server-side validation** rather than adding attack-pattern blocklists per technology. Sections on SQL/NoSQL, OS commands, LDAP/XPath, templates, XSS, XML/XXE, and prompt injection highlight **boundaries where validation must be paired with parser-specific controls**.
 
-## 2. Phân biệt validation, sanitization, encoding và authorization
+## 2. Distinguishing Validation, Sanitization, Encoding, and Authorization
 
-Bốn từ này thường bị trộn lẫn:
+These four terms are frequently conflated:
 
-| Kiểm soát | Câu hỏi trả lời | Ví dụ | Không tự bảo đảm |
+| Control | Question Answered | Example | Does Not Guarantee Alone |
 | --- | --- | --- | --- |
-| **Input validation** | Giá trị có thuộc miền cho phép của operation? | `sort ∈ {created,total}` | Không tự ngăn raw SQL concatenation |
-| **Normalization/canonicalization** | Nhiều biểu diễn tương đương được xử lý thế nào? | Unicode NFC theo policy | Không tự chống path traversal |
-| **Sanitization** | Có thể chuyển/loại phần nội dung không được phép? | HTML rich-text sanitizer | Không thay mọi output context |
-| **Output encoding** | Dữ liệu được đặt an toàn vào ngữ cảnh xuất nào? | HTML text escaping | Không thay authorization |
-| **Parameterization / typed API** | Value có được giữ ngoài query syntax? | SQL bind params | Không quyết định user có được đọc record |
-| **Authorization** | Principal có quyền dùng resource/operation? | Tenant ownership check | Không tự sửa XPath/SQL syntax |
-| **Resource controls** | Một input hợp lệ được tiêu thụ tối đa bao nhiêu? | Max depth/time/rows | Không tự chống leak giữa tenants |
+| **Input validation** | Does the value belong to the operation's allowed domain? | `sort ∈ {created,total}` | Does not prevent raw SQL concatenation |
+| **Normalization/canonicalization** | How are multiple equivalent representations handled? | Unicode NFC per policy | Does not prevent path traversal alone |
+| **Sanitization** | Can disallowed content portions be transformed/removed? | HTML rich-text sanitizer | Does not cover every output context |
+| **Output encoding** | How is data placed safely into a specific output context? | HTML text escaping | Does not replace authorization |
+| **Parameterization / typed API** | Are values kept outside query syntax? | SQL bind params | Does not decide whether user may read the record |
+| **Authorization** | Does the principal have rights to the resource/operation? | Tenant ownership check | Does not fix XPath/SQL syntax |
+| **Resource controls** | How much may a valid input consume at most? | Max depth/time/rows | Does not prevent cross-tenant leaks alone |
 
-Một API có thể validate `email` bằng regex, nhưng vẫn ghép email vào SQL string; đó vẫn là đường injection. Một API parameterize SQL đúng, nhưng không kiểm tra principal có quyền xem customer khác tenant; đó vẫn là vấn đề **authorization**. Một API trả HTML encoded đúng, nhưng có chức năng arbitrary SQL query trong reporting engine; nó vẫn có rủi ro khác.
+An API can validate `email` with regex and still concatenate it into a SQL string; that remains an injection path. An API can parameterize SQL properly yet fail to check if the principal may view another tenant's customer; that remains an **authorization** flaw. An API can return properly encoded HTML yet allow arbitrary SQL queries in a reporting engine; another risk remains.
 
-**Không đánh dấu “Đã validate server-side” như một giấy chứng nhận rằng mọi injection đã được xử lý.** Checklist production cần kiểm chứng cả các controls bổ sung tại từng sink.
+**Do not mark “Validated server-side” as a blanket certificate that all injection is solved.** A production checklist must also verify complementary controls at each sink.
 
-## 3. Vì sao validation tại browser không đủ?
+## 3. Why Browser Validation Is Insufficient
 
-JavaScript trong browser hoặc mobile app giúp UX: hiển thị lỗi nhanh và giảm những request sai vô tình. Nhưng attacker có thể:
-- Gọi API trực tiếp bằng client tự viết.
-- Sửa request trong proxy/devtools.
-- Tạo JSON body không giống form.
-- Gửi field bị ẩn hoặc read-only trong UI.
-- Bỏ qua min/max constraints từ HTML input.
-- Dùng API cũ hoặc mobile app phiên bản cũ.
-- Gửi request qua webhook, file import hoặc queue không hề có browser.
-- Dùng thông tin trong cache/localStorage để gọi endpoint khác.
-- Thay header, cookie, Content-Type và HTTP method.
+JavaScript in a browser or mobile app improves UX: showing fast errors and reducing accidental invalid requests. Yet an attacker can:
+- Call the API directly with a custom client.
+- Modify requests in a proxy/devtools.
+- Craft a JSON body unlike the form.
+- Submit hidden or UI-read-only fields.
+- Bypass min/max constraints on HTML inputs.
+- Use an older API or older mobile app version.
+- Send requests via webhooks, file imports, or queues with no browser involved.
+- Use data in cache/localStorage to call another endpoint.
+- Alter headers, cookies, `Content-Type`, and HTTP methods.
 
-### 3.1. Mẫu chưa đạt yêu cầu
+### 3.1. Unacceptable Pattern
 
 ```javascript
-// Chỉ là kiểm tra UX ở client.
+// Client-side UX check only.
 if (form.sort.value === "created" || form.sort.value === "total") {
   fetch("/api/reports", {
     method: "POST",
@@ -78,13 +78,13 @@ if (form.sort.value === "created" || form.sort.value === "total") {
   });
 }
 
-// Sai nếu backend tin rằng client đã kiểm tra.
+// Wrong if backend assumes client already checked.
 const sql = "SELECT id FROM reports ORDER BY " + req.body.sort;
 ```
 
-Nếu người gọi gửi JSON `{"sort":"unapproved_field"}` trực tiếp, backend vẫn có thể đưa dữ liệu vào SQL syntax.
+If a caller sends `{"sort":"unapproved_field"}` directly as JSON, the backend can still inject data into SQL syntax.
 
-### 3.2. Mẫu đúng hướng
+### 3.2. Safer Direction
 
 ```javascript
 // Server-side: parse + validate + trusted mapping.
@@ -103,7 +103,7 @@ function parseSort(input) {
   return SORTS[input];
 }
 
-// SQL column identifier lấy từ trusted code, không từ request.
+// SQL column identifier comes from trusted code, not the request.
 const orderBy = parseSort(req.body.sort);
 const sql =
   "SELECT id FROM reports WHERE tenant_id = $1 ORDER BY " +
@@ -111,18 +111,18 @@ const sql =
 await pool.query(sql, [principal.verifiedTenantId]);
 ```
 
-Ở đây:
-- UI vẫn có thể kiểm tra `sort` để giúp người dùng.
-- Server phải validate lại, kể cả khi header `User-Agent` giống ứng dụng chính thức.
-- Authorized tenant ID phải được lấy từ context đã xác minh.
-- `ORDER BY` được tạo từ trusted allowlist, còn scalar tenant value được bind.
-- Field-level permission đối với cột `total_amount` vẫn cần đánh giá riêng.
+Here:
+- The UI may still check `sort` to assist users.
+- The server must revalidate, even if the `User-Agent` header mimics the official app.
+- The authorized tenant ID must come from a verified context.
+- `ORDER BY` is built from a trusted allowlist, while the scalar tenant value is bound.
+- Field-level permission on the `total_amount` column still requires separate evaluation.
 
-### 3.3. “Chỉ internal API” cũng không có nghĩa tin cậy tuyệt đối
+### 3.3. “Internal-Only API” Does Not Mean Unconditional Trust
 
-Các dịch vụ nội bộ có thể nhận input từ compromised service, partner webhook, job queue hoặc record bị ghi từ một phiên trước. Chúng cần schema và capability checks phù hợp tại **trust boundary thực tế**, không mặc định bỏ validation vì địa chỉ IP thuộc mạng nội bộ.
+Internal services can receive input from a compromised service, partner webhook, job queue, or a record written in an earlier version. They require appropriate schema and capability checks at the **actual trust boundary**, rather than skipping validation because an IP sits on an internal network.
 
-## 4. Threat model: dữ liệu đi qua bao nhiêu ranh giới?
+## 4. Threat Model: How Many Boundaries Does Data Cross?
 
 ```mermaid
 flowchart TD
@@ -145,15 +145,15 @@ flowchart TD
     Q --- E
 ```
 
-**Ranh giới tin cậy** không chỉ nằm ở HTTP controller. Khi dữ liệu do user tạo được lưu vào DB rồi worker dùng lại như report SQL fragment hoặc HTML template source, cần kiểm tra ở **thời điểm được sử dụng** theo policy của consumer. Input được validate với mục đích A có thể không hợp lệ với mục đích B.
+**Trust boundaries** do not reside solely at HTTP controllers. When user-created data is saved in a DB and later reused by a worker as a report SQL fragment or HTML template source, it must be checked at **time of consumption** under the consumer's policy. Input valid for purpose A may be invalid for purpose B.
 
-### 4.1. Lập inventory các nguồn
+### 4.1. Inventorying Sources
 
-| Nguồn dữ liệu | Ví dụ | Nguy cơ nếu tin ngay |
+| Data Source | Examples | Risk If Trusted Immediately |
 | --- | --- | --- |
 | Query params | `sort`, `filter`, `page` | SQL/search structure, expensive queries |
 | Path params | `tenantId`, `filename`, `reportId` | IDOR, path/lookup abuse |
-| JSON body | Fields nested, lists, objects | NoSQL operators, mass assignment |
+| JSON body | Nested fields, lists, objects | NoSQL operators, mass assignment |
 | URL-encoded form | Duplicates/encoded strings | Parsing ambiguity, validation bypass |
 | Headers/cookies | Host, locale, content type, session | CRLF, auth context spoofing |
 | Multipart | Filename, metadata, file bytes | Paths, parser/resource abuse |
@@ -168,125 +168,125 @@ flowchart TD
 | Env/config/features | Runtime flags, secrets/URLs | Configuration injection if lower-trust source |
 | Client-provided role/tenant | `isAdmin`, `tenantId` | Privilege escalation |
 
-### 4.2. Không coi dữ liệu đã lưu là an toàn
+### 4.2. Do Not Treat Stored Data as Safe
 
-Một chuỗi được lưu bằng parameterized INSERT có thể được worker sử dụng để tạo `ORDER BY`, command args hoặc template source. Khi đó **sink mới** quyết định validation/binding/output encoding cần có, kể cả dữ liệu đã qua input checks từ nhiều ngày trước.
+A string stored via a parameterized INSERT may later be used by a worker to construct `ORDER BY`, command args, or template source. In that case, the **new sink** dictates the validation/binding/output encoding needed, even if the data passed input checks days earlier.
 
-## 5. Định nghĩa “server-side”: đâu là thành phần có thẩm quyền?
+## 5. Defining “Server-Side”: Which Component Is Authoritative?
 
-Một check được xem là authoritative khi:
-1. Chạy trong thành phần chịu trách nhiệm thực thi quyền và nghiệp vụ, không thể bị client bypass.
-2. Diễn ra **trước** side effect, query construction hoặc sensitive operation.
-3. Áp dụng cho mọi route/handler/transport tới cùng operation.
-4. Không có đường gọi khác skip qua check.
-5. Dùng schema/policy đáng tin cậy, không nhận policy đầy đủ từ client.
-6. Validation result không bị thay bằng raw input sau check.
-7. Có lỗi/tình trạng trả về ổn định khi reject.
-8. Có test minh chứng chặn invalid input và vẫn xử lý valid input.
+A check is considered authoritative when:
+1. It runs in the component responsible for enforcing privileges and business logic, unreachable for client bypass.
+2. It occurs **before** side effects, query construction, or sensitive operations.
+3. It applies to every route/handler/transport reaching the same operation.
+4. No alternate call path skips the check.
+5. It uses a trusted schema/policy, never accepting full policy from the client.
+6. The validation result is not replaced by raw input after the check.
+7. It returns consistent errors/status on rejection.
+8. Tests demonstrate blocking invalid input while still handling valid input.
 
-### 5.1. Gateway validation có đủ không?
+### 5.1. Is Gateway Validation Enough?
 
-API gateway có thể chặn body quá lớn, malformed JSON, content type không hỗ trợ hoặc basic JSON Schema. Nhưng:
-- Có thể có internal route/bypass gateway.
-- Gateway không luôn biết business state/tenant permissions.
-- Worker/cron có thể dùng message queue trực tiếp.
-- Một service có thể chạy phiên bản schema khác.
-- Gateway dễ bỏ sót nested dynamic fields/GraphQL resolver semantics.
+An API gateway can block oversized bodies, malformed JSON, unsupported content types, or basic JSON Schema violations. However:
+- Internal routes may exist or bypass the gateway.
+- The gateway does not always know business state/tenant permissions.
+- Workers/cron jobs may consume message queues directly.
+- A service may run a different schema version.
+- Gateways easily miss nested dynamic fields or GraphQL resolver semantics.
 
-Vì vậy service/handler vẫn phải bảo vệ các **invariants mình sở hữu**. Có thể chia trách nhiệm nhưng phải có proof mọi entry path chịu cùng policy.
+Therefore, services/handlers must still protect the **invariants they own**. Responsibilities can be split, but proof is required that every entry path undergoes the same policy.
 
-### 5.2. Database constraints có vai trò nhưng chưa đủ
+### 5.2. Database Constraints Play a Role, Yet Are Insufficient
 
-`NOT NULL`, `CHECK`, foreign key, unique constraints bảo vệ integrity ngay ở DB, là lớp quan trọng. Tuy nhiên chúng không thay:
-- Kiểm tra request shape/length trước query.
-- Phân quyền field/resource/tenant.
+`NOT NULL`, `CHECK`, foreign key, and unique constraints protect integrity directly at the DB and form an important layer. However, they do not replace:
+- Checking request shape/length before querying.
+- Field/resource/tenant authorization.
 - Parameterization.
-- Giới hạn query cost/depth/amount.
-- Mã hóa output theo context.
+- Query cost/depth/amount limits.
+- Context-aware output encoding.
 
-Một DB constraint failure chỉ xuất hiện **sau khi query đã tới DB**, có thể gây lỗi và tải không mong muốn nếu bị spam. Nên reject input sai sớm, đồng thời giữ DB constraints để bảo vệ invariants cuối.
+A DB constraint failure only surfaces **after the query reaches the DB**, potentially causing errors and unwanted load if spammed. Reject invalid inputs early while keeping DB constraints to guard final invariants.
 
-## 6. Hợp đồng validation tốt gồm những lớp nào?
+## 6. Layers of a Good Validation Contract
 
-Một bộ kiểm tra có cấu trúc:
+A structured set of checks includes:
 
-1. **Transport và framing:** method, Content-Type, content length, encoding, multipart boundaries.
-2. **Syntactic parsing:** JSON/XML/form/GraphQL decode theo parser xác định.
+1. **Transport and framing:** method, `Content-Type`, content length, encoding, multipart boundaries.
+2. **Syntactic parsing:** JSON/XML/form/GraphQL decoding via a deterministic parser.
 3. **Shape/schema:** allowed keys, required fields, nested objects, arrays.
-4. **Type strictness:** number khác string, bool khác int, null không phải missing.
-5. **Range và size:** length, count, depth, bytes, pagination, time/budget.
-6. **Format:** format có ý nghĩa nghiệp vụ (email, date, UUID, locale, currency).
-7. **Normalization:** canonical Unicode/case/path theo policy nhất quán.
+4. **Type strictness:** numbers differ from strings, booleans from ints, null from missing.
+5. **Range and size:** length, count, depth, bytes, pagination, time/budget.
+6. **Format:** business-meaningful formats (email, date, UUID, locale, currency).
+7. **Normalization:** canonical Unicode/case/path under a consistent policy.
 8. **Semantic validity:** state, allowed transitions, field dependencies.
-9. **Authorization:** principal có quyền thực hiện operation trên resource không?
+9. **Authorization:** is the principal permitted to perform the operation on the resource?
 10. **Sink-specific safety:** bind/query builder, safe argv, output encoding, parser config.
-11. **Resource enforcement:** DB limit, timeout, concurrency, worker cost quotas.
-12. **Error behavior và telemetry:** reject ổn định, không lộ nội bộ/PII.
+11. **Resource enforcement:** DB limits, timeouts, concurrency, worker cost quotas.
+12. **Error behavior and telemetry:** consistent rejection, no internal/PII leaks.
 
-Không phải mọi endpoint cần đúng 12 bước theo thứ tự cố định. Ví dụ signature verification của webhook có thể phải chạy trên **raw bytes trước parser/normalization**, và resource lookup để authorize có thể cần validate ID trước; nhưng hệ thống phải xác định rõ thứ tự ở từng operation.
+Not every endpoint needs all 12 steps in one rigid order. For example, webhook signature verification may need to run on **raw bytes before parsing/normalization**, and resource lookup for authorization may need ID validation first; however, the system must define the exact order per operation.
 
-### 6.1. Một input “đúng cú pháp” vẫn sai nghiệp vụ
+### 6.1. A “Syntactically Valid” Input Can Still Be Semantically Invalid
 
-`{"quantity":-1}` có thể là JSON hợp lệ và integer, nhưng quantity âm không hợp business contract. `{"role":"admin"}` là string hợp lệ nhưng có thể là field client không được quyền set. Một ngày hợp format vẫn có thể nằm ngoài booking window.
+`{"quantity":-1}` may be valid JSON and an integer, yet a negative quantity violates the business contract. `{"role":"admin"}` is a valid string yet may be a field clients are not allowed to set. A properly formatted date can still fall outside the booking window.
 
-### 6.2. Không biến validation thành business transformation âm thầm
+### 6.2. Do Not Turn Validation Into Silent Business Transformation
 
-Ví dụ:
-- `quantity=-10` tự đổi thành 0.
-- `pageSize=100000` tự đổi thành 20 mà không thông báo theo contract.
-- Unknown field bị bỏ qua dù app và client cho rằng nó đã được áp dụng.
-- Boolean string `"false"` bị coi là truthy trong JavaScript.
-- Giá tiền nhập kiểu float bị làm tròn làm thay nghĩa giao dịch.
+For example:
+- `quantity=-10` silently changed to 0.
+- `pageSize=100000` silently clamped to 20 without notice per contract.
+- Unknown fields ignored even though app and client assume they were applied.
+- Boolean string `"false"` treated as truthy in JavaScript.
+- Monetary inputs parsed as floats and rounded, altering transaction meaning.
 
-Một số sản phẩm cần normalization/clamping có chủ đích, nhưng phải được **document và test như hành vi nghiệp vụ**, không coi đó là validation an toàn mặc định.
+Some products intentionally normalize or clamp, yet that must be **documented and tested as business behavior**, not assumed to be safe default validation.
 
-## 7. Type validation: tránh coercion ngoài ý định
+## 7. Type Validation: Avoiding Unintended Coercion
 
-Nguyên tắc: **type phải được xác định ở trust boundary**, rồi chuyển thành value object/DTO đã được kiểm tra; không để downstream tự đoán loại dữ liệu.
+Principle: **types must be determined at the trust boundary**, then converted into validated value objects/DTOs; never leave downstream code guessing data types.
 
-### 7.1. Các tình huống dễ nhầm
+### 7.1. Common Pitfalls
 
-| Input | Nguy cơ | Kỳ vọng |
+| Input | Risk | Expectation |
 | --- | --- | --- |
-| `"10"` ở JSON field integer | Coercion âm thầm | Reject hoặc explicit parse theo contract |
-| `true` tại nơi cần integer | Python `bool` là subclass `int` | Strict type checks |
-| `null` khi field bắt buộc | Null dereference/bypass | Reject rõ |
-| Missing vs empty string | Default sai quyền/ý nghĩa | Contract riêng |
-| `[]` thay string | NoSQL/driver type confusion | Reject |
-| `{}` thay scalar | Operator/filter injection | Reject |
+| `"10"` in JSON integer field | Silent coercion | Reject or explicit parse per contract |
+| `true` where integer expected | Python `bool` is subclass of `int` | Strict type checks |
+| `null` for required field | Null dereference/bypass | Reject explicitly |
+| Missing vs. empty string | Wrong default privilege/meaning | Explicit contract |
+| `[]` instead of string | NoSQL/driver type confusion | Reject |
+| `{}` instead of scalar | Operator/filter injection | Reject |
 | Negative amount | Business integrity issue | Non-negative range |
-| `NaN`/Infinity | Overflow/serialization surprises | Reject theo format |
-| Very long numeric string | CPU/memory work | Length cap trước parse |
+| `NaN`/Infinity | Overflow/serialization surprises | Reject per format |
+| Very long numeric string | CPU/memory work | Length cap before parsing |
 | Extra nested object | Mass assignment | Closed schema/known keys |
 
-### 7.2. Number handling
+### 7.2. Number Handling
 
-- Phân biệt integer, decimal, money, floating-point.
-- Giá tiền dùng decimal/integer minor units theo business policy, không dựa binary float để tính tiền chính xác.
-- Bound giá trị, số chữ số, phần thập phân và dấu.
-- Không cho `NaN`/Infinity khi contract không định nghĩa.
-- Chuỗi chữ số cực dài phải bị hạn size **trước khi parse**.
-- Xem giới hạn backend DB driver (signed 32/64 bit, decimal precision).
+- Distinguish integer, decimal, money, and floating-point.
+- Use decimal/integer minor units for money per business policy, rather than binary floats for exact financial math.
+- Bound values, digit counts, fractional precision, and sign.
+- Disallow `NaN`/Infinity unless defined by contract.
+- Extremely long numeric strings must be size-capped **before parsing**.
+- Account for backend DB driver limits (signed 32/64-bit, decimal precision).
 
-### 7.3. Boolean không được suy từ truthiness
+### 7.3. Booleans Must Not Be Inferred from Truthiness
 
-Trong JavaScript, chuỗi `"false"` là truthy. Trong Python, `isinstance(True, int)` là true. Nếu API contract nhận JSON boolean, reject string/object/number hoặc explicit conversion có test; không dùng `if input.is_admin` như một bước cấp quyền.
+In JavaScript, the string `"false"` is truthy. In Python, `isinstance(True, int)` is true. If an API contract expects a JSON boolean, reject strings/objects/numbers or perform explicit conversion with tests; never write `if input.is_admin` as a privilege check.
 
-## 8. Schema đóng và quản lý keys
+## 8. Closed Schemas and Key Management
 
-Một endpoint nguy hiểm khi nhận arbitrary JSON object rồi spread vào persistence model:
+An endpoint is dangerous when it accepts an arbitrary JSON object and spreads it into a persistence model:
 
 ```javascript
-// KHÔNG NÊN: client có thể ghi các field do server quản lý.
+// DO NOT: client can write server-managed fields.
 await users.updateOne(
   { _id: principal.userId },
   { $set: req.body }
 );
 ```
 
-Nếu `req.body` chứa `isAdmin`, `tenantId`, `accountBalance` hoặc internal flags, có thể dẫn đến **mass assignment** dù mọi trường là JSON hợp lệ.
+If `req.body` contains `isAdmin`, `tenantId`, `accountBalance`, or internal flags, **mass assignment** can occur even though every field is valid JSON.
 
-### 8.1. Map fields có chủ đích
+### 8.1. Explicit Field Mapping
 
 ```javascript
 const ALLOWED_PROFILE_KEYS = new Set(["displayName", "locale"]);
@@ -325,44 +325,44 @@ function parseProfileUpdate(body) {
 }
 ```
 
-**Ví dụ chỉ là parser đơn giản**; production cần code-point/grapheme length semantics, Unicode policy, type-safe validation library hoặc generated DTO khi phù hợp. Dữ liệu trả về từ function này vẫn cần authorize đối với user/resource và output encoding.
+**This example is a simple parser only**; production requires code-point/grapheme length semantics, Unicode policies, type-safe validation libraries, or generated DTOs where appropriate. Data returned from this function still needs user/resource authorization and output encoding.
 
-### 8.2. Unknown fields: reject hay ignore?
+### 8.2. Unknown Fields: Reject or Ignore?
 
-- Với security-sensitive write endpoints, **reject unknown keys** thường dễ phát hiện client bug/mass assignment.
-- Với forward-compatible protocols, có trường hợp intentionally ignore unknown keys, nhưng phải có policy rõ và không đưa chúng vào downstream models.
-- Không dùng **ignore** như một cách chuyển cả raw object sau đó.
-- Schema evolution cần test backward compatibility và server-controlled defaults.
+- For security-sensitive write endpoints, **rejecting unknown keys** usually catches client bugs and mass assignment early.
+- For forward-compatible protocols, there are cases that intentionally ignore unknown keys, yet an explicit policy is needed and they must never pass into downstream models.
+- Never use **ignore** as an excuse to forward the raw object afterward.
+- Schema evolution requires testing backward compatibility and server-controlled defaults.
 
-### 8.3. Partial updates
+### 8.3. Partial Updates
 
-Với `PATCH`:
-- **Missing**: không sửa field.
-- **Present null**: xóa field hoặc reject theo contract.
-- **Empty string**: một giá trị cụ thể, có thể hợp lệ hoặc không.
-- **Field không thuộc quyền sửa**: reject, không silently ignore.
-- **Server-managed fields**: không lấy từ request.
+For `PATCH`:
+- **Missing:** do not modify the field.
+- **Present null:** clear the field or reject per contract.
+- **Empty string:** a specific value, valid or invalid per contract.
+- **Unauthorized field:** reject, never silently ignore.
+- **Server-managed fields:** never read from the request.
 
-Phải kiểm tra trạng thái hiện tại và quyền **trên từng resource/field**, không chỉ schema của JSON.
+Verify current state and permissions **per resource and field**, not just JSON schema.
 
-## 9. Length, bytes, depth, count và complexity là những giới hạn khác nhau
+## 9. Length, Bytes, Depth, Count, and Complexity Are Distinct Limits
 
-Một text field có thể bị giới hạn:
-- Số **bytes** UTF-8 trước decode.
-- Số Unicode **code points** sau decode.
-- Số **grapheme clusters** hiển thị cho người dùng.
-- Số phần tử trong array.
-- Số keys trong object.
-- Độ sâu lồng nhau.
-- Số phép toán khi query parser đánh giá.
-- Số items trả ra hoặc pagination depth.
+A text field can be bounded by:
+- UTF-8 **bytes** before decoding.
+- Unicode **code points** after decoding.
+- **Grapheme clusters** displayed to users.
+- Number of array elements.
+- Number of object keys.
+- Nesting depth.
+- Number of operations evaluated by a query parser.
+- Returned items or pagination depth.
 - CPU/memory/time/DB query cost.
 
-### 9.1. Đừng dùng một phép `len` thay mọi loại giới hạn
+### 9.1. Do Not Use One `len` Call for Every Limit
 
-Trong Python, `len("é")` có thể khác tùy cách biểu diễn Unicode: precomposed `é` là một code point; `e` + combining acute là hai code points. JavaScript `length` đo UTF-16 code units; emoji bổ sung có thể chiếm hai units. Tùy nghiệp vụ, cần định nghĩa rõ **đơn vị độ dài** và test Unicode.
+In Python, `len("é")` varies by Unicode representation: precomposed `é` is one code point; `e` + combining acute is two code points. JavaScript `length` counts UTF-16 code units; supplementary emojis take two units. Define the **length unit** clearly per business logic and test Unicode.
 
-### 9.2. Limit tại nhiều tầng
+### 9.2. Limit at Multiple Layers
 
 ```text
 Network/gateway bytes limit
@@ -373,127 +373,126 @@ Network/gateway bytes limit
   -> response/output size and rate limits
 ```
 
-Giới hạn gateway không đủ nếu file nén nhỏ nhưng giải nén rất lớn, JSON nesting quá sâu, GraphQL query có fan-out hoặc một regex chạy lâu dù input ngắn.
+Gateway limits are insufficient if a small compressed file expands hugely, JSON nests deeply, a GraphQL query fans out, or a regex runs slowly on short input.
 
-### 9.3. Không tạo memory bomb trong chính validator
+### 9.3. Do Not Create a Memory Bomb Inside the Validator
 
-Một validator đọc toàn bộ multi-gigabyte body vào RAM rồi mới kiểm `len(body)` là quá muộn. Dùng streaming/bounded reader, parser limits và content decompression controls. Giới hạn count/depth trước expensive recursive validation.
+A validator that reads an entire multi-gigabyte body into RAM before checking `len(body)` runs too late. Use streaming/bounded readers, parser limits, and content decompression controls. Cap counts/depth before expensive recursive validation.
 
-## 10. Canonicalization: cùng một giá trị nhưng nhiều cách biểu diễn
+## 10. Canonicalization: One Value, Multiple Representations
 
-Một input có thể đi qua URL decoding, Unicode normalization, HTML entity decoding, case folding hoặc filesystem path resolution. Nếu validation và sink dùng **cách diễn giải khác nhau**, có thể phát sinh bypass.
+Input can undergo URL decoding, Unicode normalization, HTML entity decoding, case folding, or filesystem path resolution. If validation and sink use **different interpretations**, bypasses can arise.
 
-### 10.1. Thứ tự phải cố định theo protocol
+### 10.1. Ordering Must Be Protocol-Fixed
 
-Ví dụ:
-1. HTTP framework parse percent-encoded path/query theo chuẩn.
-2. Application nhận string/bytes đã được framework decode ở mức được định nghĩa.
-3. Thực hiện normalization duy nhất theo business policy.
-4. Validate normalized value.
-5. Truyền **chính value được validate** đến sink.
+For example:
+1. HTTP framework parses percent-encoded path/query per standard.
+2. Application receives strings/bytes decoded once by the framework at a defined layer.
+3. Perform a single normalization step per business policy.
+4. Validate the normalized value.
+5. Pass **that exact validated value** to the sink.
 
-Đừng tự `decodeURIComponent` lần hai vì “an toàn hơn” nếu framework đã giải mã; double decoding có thể biến một giá trị đã qua validation thành delimiter/operator/path separator.
+Do not call `decodeURIComponent` a second time “to be safer” if the framework already decoded; double decoding can turn a validated value into delimiters, operators, or path separators.
 
-### 10.2. Unicode normalization
+### 10.2. Unicode Normalization
 
-- NFC, NFKC, lowercase, locale-sensitive folds có semantics khác.
-- Một hệ thống tìm username/email/ID cần policy chuẩn hóa **nhất quán ở tạo, lưu, đọc và so sánh**.
-- NFKC có thể gộp ký tự compatibility, làm đổi ý nghĩa một số chuỗi; không dùng không cân nhắc.
-- Không biến tên hiển thị của người dùng thành ASCII-only chỉ vì sợ injection.
-- Với security identifiers, contract cần định nghĩa allowed charset, length và canonical form.
+- NFC, NFKC, lowercase, and locale-sensitive folds have different semantics.
+- Lookup systems for usernames/emails/IDs need a **consistent normalization policy across creation, storage, reading, and comparison**.
+- NFKC can merge compatibility characters and alter meaning; do not apply unthinkingly.
+- Do not strip user display names to ASCII-only out of fear of injection.
+- For security identifiers, contracts must define allowed charset, length, and canonical form.
 
-### 10.3. Dữ liệu được validate nhưng dùng lại raw string
+### 10.3. Validated Data Followed by Raw String Reuse
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 canonical = normalize_user_value(raw)
 validate(canonical)
-execute_with(raw)  # Sử dụng lại bản chưa validate
+execute_with(raw)  # Reuses unvalidated input
 ```
 
-Sử dụng một **trusted typed value** trả từ validation pipeline và không truy raw input ở downstream.
+Use a **trusted typed value** returned from the validation pipeline and never access raw input downstream.
 
-## 11. Duplicate parameters và parser ambiguity
+## 11. Duplicate Parameters and Parser Ambiguity
 
-HTTP có thể có:
+HTTP can exhibit:
 - Duplicate query keys: `sort=created&sort=total`.
-- Empty và missing values.
-- JSON duplicate object keys tùy parser xử lý first/last.
-- Different `Content-Type` và charset.
+- Empty and missing values.
+- JSON duplicate object keys handled first-wins or last-wins depending on parser.
+- Varying `Content-Type` and charsets.
 - Header normalization/case folding.
-- Arrays trong query syntax như `filter[]=x`.
-- Reverse proxy và app parse không giống nhau.
+- Arrays in query syntax like `filter[]=x`.
+- Reverse proxy and app parsing differently.
 
-Nếu gateway validate **giá trị đầu tiên**, app dùng **giá trị cuối**, policy có thể bị bypass.
+If the gateway validates the **first value** while the app uses the **last value**, policies can be bypassed.
 
-### 11.1. Chính sách rõ cho duplicates
+### 11.1. Explicit Policy for Duplicates
 
-- Với scalar fields: có thể reject duplicate keys.
-- Với multi-value fields: khai báo array cardinality/type và parser behavior.
-- Với JSON: nếu protocol yêu cầu reject duplicate keys, dùng parser hỗ trợ detect/deny; đừng giả định mọi framework từ chối sẵn.
-- Validate trên representation được application xử lý thực.
-- Đảm bảo gateway/edge và backend đồng nhất semantic parsing.
+- For scalar fields: reject duplicate keys where appropriate.
+- For multi-value fields: declare array cardinality/type and parser behavior.
+- For JSON: if the protocol requires rejecting duplicate keys, use a parser supporting detection/denial; do not assume every framework rejects them by default.
+- Validate the representation the application actually processes.
+- Ensure gateway/edge and backend share identical parsing semantics.
 
-### 11.2. Test không chỉ happy path
+### 11.2. Test Beyond the Happy Path
 
-Cần kiểm:
+Test:
 - Duplicate fields.
 - Null/empty/missing.
-- Mixed case keys nếu protocol cho phép.
-- Nested fields và arrays.
-- Content-Type mismatches.
-- Encoding không hợp lệ/overlong bytes.
+- Mixed-case keys if allowed by protocol.
+- Nested fields and arrays.
+- `Content-Type` mismatches.
+- Invalid encodings/overlong bytes.
 - Form/query parsing differences.
-- Truncation hoặc request-body limits.
+- Truncation or request-body limits.
 
-Một test `sort=evil` bị reject chưa chứng minh `sort=created&sort=evil` bị reject nếu hai tầng chọn giá trị khác nhau.
+A test rejecting `sort=evil` does not prove `sort=created&sort=evil` is rejected if two layers pick different values.
 
-## 12. Format validation, business validation và xác thực quyền
+## 12. Format Validation, Business Validation, and Authorization
 
-Một chuỗi giống UUID có thể không tồn tại; một ID tồn tại có thể thuộc tenant khác; một bản ghi thuộc tenant đúng vẫn có thể đang ở trạng thái **không cho phép chỉnh sửa**.
+A UUID-like string might not exist; an existing ID might belong to another tenant; a record in the right tenant might be in a state **disallowing edits**.
 
-### 12.1. Ba lớp riêng
+### 12.1. Three Separate Layers
 
-1. **Syntax/type:** `orderId` là định dạng ID có chiều dài hợp lệ.
-2. **Existence/state:** Order tồn tại, thuộc trạng thái được thao tác.
-3. **Authorization:** Principal có quyền sửa order ấy và sửa field ấy.
+1. **Syntax/type:** `orderId` has valid ID format and length.
+2. **Existence/state:** Order exists and is in an operable state.
+3. **Authorization:** Principal is permitted to modify that order and that field.
 
-Các lớp có thể được triển khai theo thứ tự cần thiết để tránh enumeration/time leakage, nhưng phải **được kiểm chứng độc lập**.
+Layers may be ordered as needed to prevent enumeration/timing leakage, yet must be **verified independently**.
 
-### 12.2. Không tin `tenantId` hoặc `role` do client gửi
+### 12.2. Do Not Trust Client-Sent `tenantId` or `role`
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 const orders = await db.find({
   tenantId: req.query.tenantId,
 });
 
-// NÊN: verified context là nguồn quyền.
+// DO: verified context is the source of authority.
 const tenantId = principal.verifiedTenantId;
 const orders = await db.find({ tenantId });
 ```
 
-Có API admin cho chọn tenant đích; khi đó cần **explicit authorization** cho hành vi cross-tenant, không chỉ validate `tenantId` đúng định dạng.
+Admin APIs that let operators select a target tenant need **explicit authorization** for cross-tenant actions, not merely validating `tenantId` format.
 
-### 12.3. Cross-field invariants
+### 12.3. Cross-Field Invariants
 
-Ví dụ một request tạo booking:
+For a booking creation request:
 - `startDate < endDate`.
-- Dates trong allowed window.
-- `currency` phù hợp product/market.
-- `quantity` và `unitPrice` nằm trong giới hạn.
-- `total` được tính ở server từ trusted price, không nhận từ client.
-- State transition `DRAFT → CONFIRMED` hợp business rules.
-- Principal có quyền tạo booking cho resource.
+- Dates fall within allowed window.
+- `currency` matches product/market.
+- `quantity` and `unitPrice` are within limits.
+- `total` is computed on the server from trusted prices, never accepted from the client.
+- State transition `DRAFT → CONFIRMED` obeys business rules.
+- Principal has permission to book for the resource.
 
-Một schema nhìn thấy từng field riêng không đủ nếu các fields kết hợp thành business operation trái chính sách.
+A schema checking fields in isolation is insufficient when fields combine into a policy-violating business operation.
 
+## 13. Architecture Pattern: Parse Once, Pass Typed Objects Across Services
 
-## 13. Mẫu kiến trúc: parse một lần, dùng typed object xuyên service
+A common mistake is validating at the controller while downstream services still receive intact `req.body` or read raw query params when building SQL. Having a `validateInput()` function does not prove every call path uses its output.
 
-Một lỗi thường gặp là validation ở controller nhưng downstream service vẫn nhận `req.body` nguyên vẹn hoặc đọc raw query params khi tạo SQL. Bản thân việc có một function `validateInput()` không chứng minh mọi đường gọi đều sử dụng kết quả của nó.
-
-### 13.1. Design mục tiêu
+### 13.1. Target Design
 
 ```mermaid
 flowchart TD
@@ -512,17 +511,17 @@ flowchart TD
     M --- J
 ```
 
-Các điểm quan trọng:
-- Raw transport data **không** đi thẳng vào query/string template.
-- Validated typed command được truyền tới business layer.
-- Authorization dựa trên principal và resource identity đáng tin.
-- Khi reject input, không tạo DB write/queue job/external API call.
-- Có resource limits ở parser lẫn sink.
-- Không dùng validation để “rửa sạch” untrusted data rồi mặc nhiên tin nó trong mọi output context.
+Key points:
+- Raw transport data **never** flows directly into queries/string templates.
+- Validated typed commands flow to the business layer.
+- Authorization relies on trusted principal and resource identities.
+- When rejecting input, create no DB writes, queue jobs, or external API calls.
+- Resource limits apply at both parser and sink.
+- Do not use validation to “cleanse” untrusted data and then trust it across every output context.
 
-### 13.2. Python standard-library: parse strict một DTO
+### 13.2. Python Standard Library: Strict DTO Parsing
 
-Ví dụ sau dùng `dataclass` để minh họa cho một API báo cáo. Nó không phụ thuộc web framework; adapter HTTP cần áp byte limits, strict JSON parsing và identity verification riêng.
+The example below uses `dataclass` to illustrate a reporting API. It is web-framework agnostic; HTTP adapters must separately enforce byte limits, strict JSON parsing, and identity verification.
 
 ```python
 from dataclasses import dataclass
@@ -564,7 +563,7 @@ def parse_report_query(body: Any) -> ReportQuery:
     if type(sort_key) is not str or sort_key not in ALLOWED_SORTS:
         raise InvalidRequest("Invalid sort")
 
-    # type(x) is int ngăn True được nhận làm số nguyên.
+    # type(x) is int prevents True from being accepted as an integer.
     if type(page_size) is not int or not 1 <= page_size <= 100:
         raise InvalidRequest("Invalid pageSize")
 
@@ -575,75 +574,75 @@ def parse_report_query(body: Any) -> ReportQuery:
     )
 ```
 
-Bản `ReportQuery` bất biến ở mức dataclass field assignment, nhưng Python không phải capability security boundary tự động. Điều có ích là interface nghiệp vụ chỉ nhận **values đã parse**, không cần nhìn raw JSON.
+`ReportQuery` is immutable at the dataclass field-assignment level, though Python is not an automatic capability security boundary. What helps is that the business interface accepts only **parsed values**, with no need to inspect raw JSON.
 
-### 13.3. Không để business code nhận hai nguồn input
+### 13.3. Do Not Let Business Code Receive Two Input Sources
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 def list_reports(raw_body, validated_query):
-    # Dù validated_query có sẵn, vẫn dùng raw raw_body.
+    # Despite validated_query being available, raw_body is still used.
     sql = "SELECT id FROM reports ORDER BY " + raw_body["sort"]
 ```
 
-Nên thiết kế:
-- Controller tạo `ReportQuery` hoặc trả safe validation error.
-- Service nhận `ReportQuery` và verified principal.
-- Repository nhận trusted order column literal, bound scalar values.
-- Tests bảo đảm không có overload khác chấp nhận raw object ngoài policy.
+Design instead:
+- Controller produces `ReportQuery` or returns a safe validation error.
+- Service accepts `ReportQuery` and verified principal.
+- Repository accepts trusted order column literal and bound scalar values.
+- Tests verify no alternate overload accepts raw objects outside policy.
 
-## 14. Reject-before-side-effect: định nghĩa tiêu chí PASS thực tế
+## 14. Reject-Before-Side-Effect: Defining Practical PASS Criteria
 
-“Đã validate server-side” nên có **bằng chứng rằng input sai không làm thao tác bị cấm**, chứ không chỉ thấy HTTP 400.
+“Validated server-side” requires **evidence that invalid input performs no forbidden operations**, not merely observing HTTP 400.
 
-### 14.1. Các side effects cần theo dõi
+### 14.1. Side Effects to Monitor
 
-- DB writes hoặc sensitive reads.
-- External HTTP requests và webhook deliveries.
+- DB writes or sensitive reads.
+- External HTTP requests and webhook deliveries.
 - Message queue publishing.
-- File/object upload/download.
-- Email/SMS gửi cho người thật.
-- Calls tới subprocess hoặc template compiler.
-- Changes về permissions, tokens, role.
+- File/object uploads/downloads.
+- Emails/SMS sent to real recipients.
+- Calls to subprocesses or template compilers.
+- Changes to permissions, tokens, or roles.
 - Billing/financial operations.
 - Cache invalidation/poisoning.
-- Worker jobs và retries.
+- Worker jobs and retries.
 
-### 14.2. Mẫu testcase
+### 14.2. Test Case Patterns
 
-| Input sai | Expected server response | Evidence bổ sung |
+| Invalid Input | Expected Server Response | Additional Evidence |
 | --- | --- | --- |
-| Unknown `sort` | 400/422 theo contract | DB query builder không nhận raw sort |
-| JSON object thay scalar | 400/422 | NoSQL driver chưa được gọi |
-| `pageSize=-1` | 400/422 | Không tạo expensive query |
-| Client gửi `isAdmin=true` | Reject field | User role không đổi |
-| Tenant B resource ID | 403 hoặc 404 theo policy | Không đọc/ghi dữ liệu tenant B |
-| XML DTD ngoài policy | Safe parser reject | Không có external fetch/file read |
-| Unsupported file type | Reject trước processing | Không chạy converter |
-| Unapproved outbound URL | Reject | Không có network call |
-| Tool args ngoài schema | Tool policy deny | Tool chưa thực thi |
-| Duplicate scalar parameter | Reject theo policy | Không có parser ambiguity |
+| Unknown `sort` | 400/422 per contract | DB query builder never receives raw sort |
+| JSON object instead of scalar | 400/422 | NoSQL driver never invoked |
+| `pageSize=-1` | 400/422 | No expensive query executed |
+| Client sends `isAdmin=true` | Reject field | User role unchanged |
+| Tenant B resource ID | 403 or 404 per policy | No read/write of tenant B data |
+| XML DTD outside policy | Safe parser rejects | No external fetch/file read |
+| Unsupported file type | Reject before processing | Converter not run |
+| Unapproved outbound URL | Reject | No network call |
+| Tool args outside schema | Tool policy denies | Tool not executed |
+| Duplicate scalar parameter | Reject per policy | No parser ambiguity |
 
-Lưu ý 403/404 là authorization failure, không chỉ validation. Các endpoints có thể trả mã khác vì privacy/design contract; điều quan trọng là **hành vi bất biến và không có side effects ngoài ý định**.
+Note that 403/404 are authorization failures, not merely validation. Endpoints may return different codes per privacy/design contracts; what matters is **invariant behavior and zero unintended side effects**.
 
-### 14.3. “Reject” cần ổn định
+### 14.3. “Reject” Must Be Stable
 
-- Error codes rõ, nhất quán.
-- Không raw SQL/query text/stack traces.
-- Không phản chiếu input trực tiếp vào HTML/headers/logs thiếu encoding.
-- Không tự retry invalid request.
-- Không để request lỗi đi vào background job.
-- Không gộp schema errors vào dependency health làm mở circuit breaker.
+- Clear, consistent error codes.
+- No raw SQL/query text/stack traces.
+- No unencoded reflection of input into HTML/headers/logs.
+- No automatic retries of invalid requests.
+- Invalid requests must not enter background jobs.
+- Schema errors must not count toward dependency health and trip circuit breakers.
 
-## 15. SQL injection: validation không thay parameterization
+## 15. SQL Injection: Validation Does Not Replace Parameterization
 
-SQL injection xảy ra khi input không tin cậy được nối vào SQL source. Dù input đã qua validation, **giá trị vẫn phải được bind** như data bằng driver/query API phù hợp.
+SQL injection occurs when untrusted input is concatenated into SQL source. Even after input passes validation, **values must still be bound** as data using the appropriate driver/query API.
 
-### 15.1. Ví dụ repository nhận typed query
+### 15.1. Repository Receiving a Typed Query Example
 
 ```python
 def list_reports(conn, principal, parsed: ReportQuery):
-    # principal.verified_tenant_id được xác minh ở auth layer.
+    # principal.verified_tenant_id is verified at the auth layer.
     query = (
         "SELECT id, created_at, total_amount "
         "FROM reports "
@@ -663,41 +662,41 @@ def list_reports(conn, principal, parsed: ReportQuery):
     return cursor.fetchall()
 ```
 
-Ví dụ SQL placeholders `?` theo **SQLite DB-API**; driver PostgreSQL/MySQL/SQL Server dùng syntax khác. Không ghép bound values vào SQL string thủ công. `sort_column` chỉ là một trong hai trusted literals do server map; nếu các cột có độ nhạy khác nhau, phải check **field authorization**.
+The `?` SQL placeholders follow **SQLite DB-API**; PostgreSQL/MySQL/SQL Server drivers use different syntax. Never manually splice bound values into SQL strings. `sort_column` is solely one of two server-mapped trusted literals; if columns vary in sensitivity, check **field authorization**.
 
-### 15.2. Các lớp kiểm tra cần tách
+### 15.2. Validation Layers to Separate
 
-- Schema: `sort` và `pageSize` có hợp lệ?
-- Query construction: `status`, `tenantId`, `limit` có bind?
-- Structural allowlist: `ORDER BY`, `ASC/DESC`, table/view name có lấy từ trusted mapping?
-- Authorization: tenant và record/column scope đúng?
+- Schema: are `sort` and `pageSize` valid?
+- Query construction: are `status`, `tenantId`, and `limit` bound?
+- Structural allowlist: do `ORDER BY`, `ASC/DESC`, and table/view names come from trusted mappings?
+- Authorization: are tenant and record/column scopes right?
 - Resource control: `LIMIT`, query timeout, pagination, index/scan budget?
-- Output: dữ liệu được serialized/encoded và cache key đúng?
+- Output: is data serialized/encoded and keyed in cache properly?
 
-### 15.3. Stored procedure hoặc ORM vẫn có escape hatches
+### 15.3. Stored Procedures or ORMs Still Have Escape Hatches
 
-ORM không tự cứu một code path dùng raw `text(...)`/`nativeQuery(...)` với string concatenation. Stored procedures có thể gọi dynamic SQL bên trong. Cần review **chỗ xây SQL thực tế**, không chỉ controller validation và tên thư viện.
+An ORM does not automatically rescue a code path using raw `text(...)`/`nativeQuery(...)` with string concatenation. Stored procedures can invoke dynamic SQL internally. Review **where SQL is actually built**, not just controller validation and library names.
 
-### 15.4. Search syntax hợp lệ chưa chắc an toàn
+### 15.4. Valid Search Syntax Is Not Automatically Safe
 
-Nếu business cố ý cung cấp DSL/query feature, phải định nghĩa grammar/field capabilities/complexity limits. Chặn mọi dấu nháy có thể phá dữ liệu hợp lệ; cho phép raw query string không có policy lại nguy hiểm. Kết hợp parser có cấu trúc, AST allowlist và resource budget.
+If the business intentionally provides a DSL/query feature, define grammar, field capabilities, and complexity limits. Blocking all quotes can break legitimate data; allowing raw query strings without policy is dangerous. Combine structured parsers, AST allowlists, and resource budgets.
 
-## 16. NoSQL injection: type và operator keys là bề mặt bắt buộc
+## 16. NoSQL Injection: Types and Operator Keys Are Mandatory Surfaces
 
-Một JSON object không đơn thuần là data nếu được truyền vào MongoDB query filters, search DSL hoặc aggregation pipeline. Client có thể thay đổi operators/projections/lookup semantics nếu app chuyển raw object qua driver.
+A JSON object is not mere data when passed into MongoDB query filters, search DSLs, or aggregation pipelines. Clients can alter operators/projections/lookup semantics if the app forwards raw objects to the driver.
 
-### 16.1. Mẫu không đạt
+### 16.1. Unacceptable Pattern
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 const result = await db.collection("orders")
   .find(req.body.filter)
   .toArray();
 ```
 
-Một schema check `typeof filter === "object"` không đủ: object ấy có thể chứa keys/operators mà business không cho phép.
+A schema check `typeof filter === "object"` is insufficient: that object may contain keys/operators disallowed by business rules.
 
-### 16.2. Mẫu đúng hướng
+### 16.2. Safer Direction
 
 ```javascript
 const VALID_STATES = new Set(["NEW", "PAID", "CANCELLED"]);
@@ -729,43 +728,43 @@ async function findOrders(db, body, principal) {
 }
 ```
 
-Ở đây business chỉ cho đúng một status scalar; server quyết định `$eq` và tenant predicate. Nếu cần nhiều filter operators, hãy xây một **typed AST** và allowlist operations thay vì mở raw JSON query.
+Here business rules permit only one scalar status; the server sets `$eq` and the tenant predicate. If multiple filter operators are needed, build a **typed AST** and allowlist operations instead of exposing raw JSON queries.
 
-### 16.3. Bằng chứng cần trong production review
+### 16.3. Evidence Needed in Production Review
 
-- Scalar không nhận JSON array/object.
-- Unknown `$...` operators không đến DB.
-- Tenant scope không bị overwrite khi merge filters.
-- Projection/aggregation/cursor/cost limits có rõ.
-- Test với nested fields và type confusion.
-- DB query instrumentation xác nhận generated filter chỉ có allowed operators.
-- Pagination có max results và concurrency controls.
-- Sensitive fields được check quyền riêng.
+- Scalars reject JSON arrays/objects.
+- Unknown `$...` operators never reach the DB.
+- Tenant scope cannot be overwritten when merging filters.
+- Projection/aggregation/cursor/cost limits are explicit.
+- Tests cover nested fields and type confusion.
+- DB query instrumentation confirms generated filters contain only allowed operators.
+- Pagination enforces max results and concurrency controls.
+- Sensitive fields have separate permission checks.
 
-## 17. OS command và argument injection: validate theo CLI contract
+## 17. OS Command and Argument Injection: Validate Against the CLI Contract
 
-Một backend có thể gọi image converter, PDF engine, archive tool hoặc system CLI. Server-side validation phải bảo đảm:
-- Binary/executable cố định hoặc allowlist.
-- Operation/format/flags từ enum do server quản lý.
-- Filename/path do server tạo hoặc canonicalize và kiểm scope đúng.
-- Data input không thể biến thành shell syntax.
-- Arguments truyền dạng array, không tạo shell string.
-- Input không trở thành CLI option ngoài policy.
-- Limits về bytes, CPU, wall time, stdout/stderr, filesystem và network.
+A backend may invoke an image converter, PDF engine, archive tool, or system CLI. Server-side validation must ensure:
+- Binary/executable is fixed or allowlisted.
+- Operations/formats/flags come from server-managed enums.
+- Filenames/paths are server-generated or canonicalized and scope-checked.
+- Data input cannot turn into shell syntax.
+- Arguments pass as an array, never building a shell string.
+- Input cannot become CLI options outside policy.
+- Limits on bytes, CPU, wall time, stdout/stderr, filesystem, and network.
 
-### 17.1. Mẫu không an toàn
+### 17.1. Unsafe Pattern
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 import os
 
 def convert(user_filename):
     os.system("image-converter " + user_filename + " output.png")
 ```
 
-Một validator chỉ kiểm extension `.png` không giải quyết các ký tự được shell diễn giải, traversal hay CLI flag injection.
+A validator checking only the `.png` extension fails to address shell-interpreted characters, traversal, or CLI flag injection.
 
-### 17.2. Mẫu đúng hướng
+### 17.2. Safer Direction
 
 ```python
 import subprocess
@@ -777,8 +776,8 @@ def convert_owned_file(server_input: Path, server_output: Path, fmt: str):
     if type(fmt) is not str or fmt not in ALLOWED_FORMATS:
         raise ValueError("Unsupported format")
 
-    # server_input/server_output phải được khởi tạo từ
-    # server-owned isolated workspace và validate trước đó.
+    # server_input/server_output must originate from a
+    # server-owned isolated workspace and be validated beforehand.
     return subprocess.run(
         [
             "/usr/local/bin/image-converter",
@@ -793,79 +792,79 @@ def convert_owned_file(server_input: Path, server_output: Path, fmt: str):
     )
 ```
 
-Ví dụ giả định CLI có flags tương ứng; không đại diện cho một công cụ thực. Production cần thêm max output bytes, process kill, resource limits, error redaction và path/symlink checks. `shell=False` tránh một loại shell interpolation nhưng **không tự chống CLI option injection** nếu raw user value có thể được hiểu là flag.
+This example assumes the CLI supports those flags; it does not represent a real tool. Production also requires max output bytes, process kill, resource limits, error redaction, and path/symlink checks. `shell=False` avoids one class of shell interpolation, yet **does not inherently stop CLI option injection** if raw user values can be parsed as flags.
 
-### 17.3. Test trước khi lên production
+### 17.3. Pre-Production Tests
 
-- Format không thuộc allowlist bị reject **trước khi spawn**.
-- Filename client không được dùng trực tiếp làm path/trusted argv.
-- Stub executable ghi `argv` đúng và không gọi shell.
-- Input chứa spaces, Unicode, option-like strings không phá contract.
-- Unsupported files không bị mở.
-- Converter timeout được cleanup; không để temp files ngoài scope.
-- Valid conversion vẫn thành công.
+- Formats outside allowlist rejected **before spawning**.
+- Client filenames never used directly as paths or trusted argv.
+- Stub executable logs exact `argv` and never invokes a shell.
+- Inputs with spaces, Unicode, or option-like strings do not break the contract.
+- Unsupported files are never opened.
+- Converter timeouts trigger cleanup; no temp files escape scope.
+- Valid conversions still succeed.
 
-## 18. LDAP và XPath/XQuery: validation phải đúng grammar
+## 18. LDAP and XPath/XQuery: Validation Must Match Grammar
 
-### 18.1. LDAP filter khác LDAP DN
+### 18.1. LDAP Filters Differ from LDAP DNs
 
-Một `username` có thể là giá trị tìm kiếm hợp lệ nhưng chứa ký tự đặc biệt của LDAP filter. Cần:
-- Field/attribute names do code quản lý.
-- Format/length validation đúng business.
-- Dùng escaping **LDAP filter value** theo thư viện/protocol, hoặc safe API tương đương.
-- Không dùng LDAP DN escaping thay filter escaping.
-- Kết quả directory có size/time limits và authorization.
+A `username` can be a valid search value while containing special LDAP filter characters. Require:
+- Code-managed field/attribute names.
+- Business-appropriate format/length validation.
+- **LDAP filter value escaping** per library/protocol, or an equivalent safe API.
+- Never substitute LDAP DN escaping for filter escaping.
+- Directory results have size/time limits and authorization.
 
 ```python
-# KHÔNG NÊN: raw user input nối vào LDAP filter.
+# DO NOT: raw user input concatenated into LDAP filter.
 ldap_filter = "(uid=" + username + ")"
 ```
 
-Một allowlist không nên cấm ký tự tên người hợp lệ chỉ để tránh syntax injection nếu API có escaping đúng context.
+An allowlist should not ban legitimate name characters merely to avoid syntax injection when the API provides context-appropriate escaping.
 
-### 18.2. XPath variables
+### 18.2. XPath Variables
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 expression = "//user[@id='" + supplied_id + "']"
 
-# NÊN nếu dùng thư viện hỗ trợ bound XPath variables:
+# DO when using a library supporting bound XPath variables:
 matches = root.xpath(
     ".//user[@id = $wanted]",
     wanted=supplied_id,
 )
 ```
 
-Mẫu sau minh họa API của lxml; không phải mọi XPath engine đều hỗ trợ cùng signature. XML entity escaping **không thay XPath variable binding**. Nếu cho user định nghĩa arbitrary XPath, cần grammar/capability/complexity policy riêng.
+The second sample illustrates `lxml`'s API; not every XPath engine supports the same signature. XML entity escaping **does not replace XPath variable binding**. If users are allowed to define arbitrary XPath, a separate grammar/capability/complexity policy is needed.
 
-### 18.3. Validation đặc thù của selector
+### 18.3. Selector-Specific Validation
 
-- Chọn entity/attribute từ approved fields.
-- Giới hạn độ dài selector, nesting và result count.
-- Chặn query bypass tenant/authorization.
+- Select entities/attributes from approved fields.
+- Cap selector length, nesting, and result count.
+- Prevent queries from bypassing tenant/authorization.
 - Reject unknown operators/functions.
-- Không compile raw XQuery/LDAP filter do client gửi khi nghiệp vụ chỉ cần lookup theo ID.
-- Test driver/parser dialect thực.
+- Do not compile client-sent raw XQuery/LDAP filters when business logic only needs ID lookups.
+- Test against the real driver/parser dialect.
 
-## 19. Template và expression injection: kiểm tra quyền chọn *template source*
+## 19. Template and Expression Injection: Control Who Chooses *Template Source*
 
-Với template engine, khác biệt cốt lõi là:
-- **Template source:** ngôn ngữ điều khiển được compile.
-- **Template variables:** dữ liệu được render vào source đáng tin cậy.
+In template engines, the core distinction is:
+- **Template source:** control language that gets compiled.
+- **Template variables:** data rendered into trusted source.
 
-### 19.1. Mẫu rủi ro
+### 19.1. Risky Pattern
 
 ```python
-# KHÔNG NÊN nếu user không được quyền viết template:
+# DO NOT if the user lacks permission to author templates:
 from jinja2 import Environment
 
 tpl = Environment().from_string(user_text)
 html = tpl.render(profile=profile_data)
 ```
 
-Một validator “text có ít hơn 500 ký tự” không làm source an toàn; 500 ký tự vẫn có thể là cú pháp expression tùy engine.
+A validator checking “text under 500 characters” does not make template source safe; 500 characters can still hold expression syntax depending on the engine.
 
-### 19.2. Mẫu an toàn hơn
+### 19.2. Safer Pattern
 
 ```python
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -879,149 +878,149 @@ tpl = env.get_template("profile.html")
 html = tpl.render(display_name=user_text)
 ```
 
-- Template name/source do server chọn, không phải untrusted string.
-- `user_text` đi vào variable data.
-- Output HTML context được encode, và nếu chèn vào JavaScript/CSS/URL thì còn cần controls tương ứng.
-- Không truyền secrets/privileged objects không cần vào template context.
-- Không coi sandbox của template engine là security boundary tuyệt đối cho arbitrary user template source.
+- Template name/source is chosen by the server, never an untrusted string.
+- `user_text` enters variable data.
+- HTML output context is encoded, and embedding into JavaScript/CSS/URL requires corresponding controls.
+- Do not pass unnecessary secrets or privileged objects into template context.
+- Do not treat a template engine's sandbox as an absolute security boundary for arbitrary user template source.
 
-### 19.3. Nếu nghiệp vụ cho viết biểu thức
+### 19.3. If Business Logic Allows Writing Expressions
 
-Một analytics/rules engine cho user định nghĩa formula là tính năng khác. Cần:
-- Parser/AST với operator/function allowlist.
-- Typed operands và allowed field references.
-- Bound cost/time/recursion.
-- Không có reflection/object/property access ngoài policy.
+An analytics/rules engine where users define formulas is a separate feature. It needs:
+- Parser/AST with operator/function allowlist.
+- Typed operands and allowed field references.
+- Bounded cost/time/recursion.
+- No reflection/object/property access outside policy.
 - Role/resource authorization.
-- Test interpreter version và nhiều levels of nesting.
+- Tests on exact interpreter version and deep nesting.
 
-Không dùng `eval`/`Function`/raw compilation cho dữ liệu không đáng tin như “validator” chung.
+Never use `eval`/`Function`/raw compilation on untrusted data as a generic “validator”.
 
-## 20. HTML/XSS và rich text: validation server-side không thay output encoding
+## 20. HTML/XSS and Rich Text: Server-Side Validation Does Not Replace Output Encoding
 
-Dữ liệu có markup-like characters có thể hợp lệ trong tên, mô tả hoặc ghi chú. Việc reject mọi dấu `<` có thể làm hỏng dữ liệu mà vẫn không sửa an toàn của những output contexts khác.
+Data with markup-like characters can be valid in names, descriptions, or notes. Rejecting all `<` characters can break valid data while still failing to secure other output contexts.
 
-### 20.1. Plain text
+### 20.1. Plain Text
 
-Nếu nghiệp vụ là plain text:
-- Validate type, length, Unicode và business constraints.
-- Store nguyên dữ liệu đã hợp lệ.
-- Khi render trong HTML text context, dùng framework autoescaping hoặc DOM `textContent`.
-- Khi dùng trong attribute, URL, JS literal, CSS, áp context-specific encoding/policy.
+If the domain contract is plain text:
+- Validate type, length, Unicode, and business constraints.
+- Store the valid data verbatim.
+- When rendering in HTML text context, use framework autoescaping or DOM `textContent`.
+- When used in attributes, URLs, JS literals, or CSS, apply context-specific encoding/policy.
 
 ### 20.2. Rich HTML
 
-Nếu cho phép rich text:
-- Dùng reviewed HTML sanitizer với allowlist tags/attributes/URL schemes.
-- Không cho event-handler attributes, dangerous URL schemes, unsafe embeds.
-- Kiểm tra sanitizer placement trước HTML sink và re-sanitize nếu contract cần khi content đi qua môi trường khác.
-- Dùng Trusted Types/CSP khi phù hợp như lớp bổ sung.
-- Kiểm tra actual browser DOM, không chỉ response string.
-- Không coi bất kỳ HTML parser/sanitizer nào là thay thế resource/tenant authorization.
+If rich text is permitted:
+- Use a reviewed HTML sanitizer with allowlists for tags/attributes/URL schemes.
+- Disallow event-handler attributes, dangerous URL schemes, and unsafe embeds.
+- Verify sanitizer placement before HTML sinks and re-sanitize if contracts require when content crosses environments.
+- Use Trusted Types/CSP where appropriate as defense in depth.
+- Inspect the actual browser DOM, not just the response string.
+- Never treat any HTML parser/sanitizer as a substitute for resource/tenant authorization.
 
-### 20.3. Stored XSS là vấn đề ở lúc đọc lại
+### 20.3. Stored XSS Is a Read-Time Issue
 
-Một note được validate 500 ký tự và parameterized INSERT có thể vẫn gây stored XSS nếu admin dashboard dùng `innerHTML`. Vì vậy production checklist phải xác nhận **read/render paths**, không chỉ write API.
+A note validated to 500 characters and saved via parameterized INSERT can still cause stored XSS if an admin dashboard uses `innerHTML`. Thus a production checklist must verify **read/render paths**, not just write APIs.
 
-### 20.4. URL data trong output
+### 20.4. URL Data in Output
 
-Một chuỗi URL có thể hợp syntax nhưng không được phép:
-- Chỉ cho approved scheme (thường `https`) theo nghiệp vụ.
-- Xác định protocol-relative URL, redirects, canonical hostname.
-- Không chỉ dùng percent-encoding làm destination policy.
-- Tránh dùng raw URL vào `href`, `src` hoặc CSS url() khi scheme/destination không hợp lệ.
-- Với server-side fetch, áp SSRF/egress/network checks bên cạnh URL validation.
+A URL string can be syntactically valid yet disallowed:
+- Permit only approved schemes (typically `https`) per business rules.
+- Account for protocol-relative URLs, redirects, and canonical hostnames.
+- Do not treat percent-encoding alone as a destination policy.
+- Avoid putting raw URLs into `href`, `src`, or CSS `url()` when scheme/destination is invalid.
+- For server-side fetches, apply SSRF/egress/network checks alongside URL validation.
 
-## 21. XML/XXE, CSV và document upload: parser security
+## 21. XML/XXE, CSV, and Document Uploads: Parser Security
 
-### 21.1. XML input
+### 21.1. XML Input
 
-Một XML document có thể đúng cú pháp nhưng sử dụng features mà app không cần:
-- DTD.
+An XML document can be syntactically valid while using features the app does not need:
+- DTDs.
 - External entities.
 - External schemas.
 - XInclude.
 - Deep nesting/entity expansion.
 - Oversized text/attribute values.
 
-Server phải có:
-- XML parser config tắt external features phù hợp.
+The server must enforce:
+- XML parser configuration disabling unneeded external features.
 - Input byte/depth/entity limits.
 - Explicit schema/namespace rules.
 - No arbitrary network/file loading.
 - Parser version regression tests.
 - Worker sandbox/least privilege.
 
-**Chỉ validate XML theo XSD không tự giải quyết XXE hoặc resource exhaustion** nếu parser load resources trước/during schema validation.
+**Validating XML against XSD alone does not stop XXE or resource exhaustion** if the parser loads resources before or during schema validation.
 
-### 21.2. CSV import và spreadsheet formula
+### 21.2. CSV Import and Spreadsheet Formulas
 
 CSV import:
-- Kiểm tra encoding, delimiter/quoting, số rows/columns, column types, duplicate headers và cardinality.
-- Không ghép cell values vào SQL/OS command.
-- Nếu export ra spreadsheet, phải đánh giá **formula injection** theo spreadsheet product/context; CSV quoting thông thường không tự bảo đảm cell không được hiểu là công thức.
-- Giới hạn file size/rows và reject malformed files trước commit.
+- Verify encoding, delimiter/quoting, row/column counts, column types, duplicate headers, and cardinality.
+- Never concatenate cell values into SQL/OS commands.
+- When exporting to spreadsheets, assess **formula injection** for the target spreadsheet product/context; standard CSV quoting does not ensure cells will not be evaluated as formulas.
+- Limit file size/rows and reject malformed files before committing.
 
-### 21.3. Multipart upload
+### 21.3. Multipart Upload
 
-File upload cần phân biệt:
-- Client filename: **untrusted metadata**, không dùng trực tiếp làm filesystem path.
-- Declared Content-Type: có thể giả.
-- Magic bytes/format parser: cần được kiểm tra theo phép xử lý thực, nhưng magic bytes một mình không chứng minh nội dung không độc hại.
+File upload must distinguish:
+- Client filename: **untrusted metadata**, never used directly as a filesystem path.
+- Declared `Content-Type`: easily spoofed.
+- Magic bytes/format parser: must be checked per actual processing, though magic bytes alone do not prove content is benign.
 - Compressed archives: ratio/entry count/path traversal/symlinks.
-- XML/PDF/image converters: sandbox, time/memory/output quotas.
-- Object storage ACL và tenant ownership.
+- XML/PDF/image converters: sandboxes, time/memory/output quotas.
+- Object storage ACLs and tenant ownership.
 
-Không chỉ kiểm extension `.pdf` hay `.xml` rồi gửi file thẳng vào privileged parser.
+Do not merely check `.pdf` or `.xml` extensions and feed files straight into privileged parsers.
 
-## 22. Path, filesystem và resource identifiers
+## 22. Paths, Filesystems, and Resource Identifiers
 
-Một path hợp lệ về cú pháp có thể vẫn trỏ ra ngoài thư mục được phép qua:
+A syntactically valid path can still point outside allowed directories via:
 - `..` segments.
-- Symlink.
-- Absolute path.
+- Symlinks.
+- Absolute paths.
 - Percent/double decoding.
 - Unicode/case behavior.
 - Windows/Unix separator differences.
 - Archive extraction paths.
-- Race giữa kiểm tra path và mở file.
+- Races between path validation and file open.
 
-### 22.1. Kiểm soát theo operation
+### 22.1. Operation-Specific Controls
 
-- Ưu tiên **server-generated object ID → trusted storage key** thay vì raw path.
-- Nếu có relative path, chỉ cho một grammar có mục đích rõ và reject separators khi không cần.
-- Resolve/canonicalize theo filesystem đang dùng; kiểm containment đúng.
-- Với threat model có symlink/TOCTOU, dùng OS APIs dựa trên directory handles/open flags phù hợp (ví dụ no-follow và open-relative semantics), không chỉ string prefix comparison.
+- Prefer **server-generated object ID → trusted storage key** over raw paths.
+- If relative paths are required, allow only a narrow purpose-built grammar and reject separators when unneeded.
+- Resolve/canonicalize per target filesystem; verify proper containment.
+- Where symlink/TOCTOU risks apply, use OS APIs based on directory handles/open flags (e.g., no-follow and open-relative semantics), not string-prefix comparisons alone.
 - Least-privilege filesystem mounts.
-- Check authenticated principal có quyền trên object/path.
+- Verify the authenticated principal has permission on the object/path.
 
-### 22.2. Path validation không bằng authorization
+### 22.2. Path Validation Is Not Authorization
 
-`/tenant-B/invoice.pdf` có thể nằm trong approved root và không chứa traversal, nhưng tenant A vẫn không được đọc. Cần resource ownership check sau khi resolve ID vào trusted record.
+`/tenant-B/invoice.pdf` may reside inside an approved root without traversal, yet tenant A still cannot read it. Resource ownership checks are required after resolving the ID to a trusted record.
 
-## 23. GraphQL: schema không đủ nếu resolver tạo interpreter expression
+## 23. GraphQL: Schema Is Insufficient If Resolvers Build Interpreter Expressions
 
-GraphQL có typed schema, nhưng một operation có thể:
-- Nhận custom JSON scalar/raw filter.
-- Chấp nhận aliases/deep nesting khiến chi phí bùng nổ.
-- Gọi resolver đọc database/search bằng raw concatenation.
-- Trả fields ngoài quyền.
-- Có mutations với side effects.
+GraphQL has a typed schema, yet an operation can:
+- Accept custom JSON scalars or raw filters.
+- Allow aliases/deep nesting that explode cost.
+- Invoke resolvers reading databases/search via raw concatenation.
+- Return out-of-scope fields.
+- Expose mutations with side effects.
 
-### 23.1. Production checks cho GraphQL
+### 23.1. Production Checks for GraphQL
 
-- Query document parser/validation và variables typed.
-- Custom scalars có strict parser/length/value rules.
-- Max query depth, aliases, cost, breadth theo business.
+- Query document parser/validation and typed variables.
+- Strict parsers/length/value rules for custom scalars.
+- Business-appropriate max query depth, aliases, cost, and breadth.
 - Operation/field-level authorization.
-- Resolver không đưa args trực tiếp vào SQL/NoSQL/XPath/OS syntax.
-- Pagination và result-size limits.
-- Input nested lists và default values có bounds.
-- WebSocket subscriptions cũng có authz, quotas, message validation.
-- Bắt `errors` trong GraphQL body dù HTTP 200.
-- Query complexity violations reject **trước resolver fan-out**.
+- Resolvers must not pass args directly into SQL/NoSQL/XPath/OS syntax.
+- Pagination and result-size limits.
+- Bounds on nested input lists and default values.
+- Authz, quotas, and message validation on WebSocket subscriptions too.
+- Check `errors` in GraphQL bodies even when HTTP status is 200.
+- Reject query complexity violations **before resolver fan-out**.
 
-### 23.2. Variables khác downstream binding
+### 23.2. Variables Differ from Downstream Binding
 
 ```graphql
 query Search($term: String!) {
@@ -1032,77 +1031,77 @@ query Search($term: String!) {
 }
 ```
 
-Dùng `$term` giúp không nối untrusted term vào GraphQL document source. Nhưng resolver vẫn phải dùng parameterized SQL/typed search API; schema `String!` không bảo đảm injection-safe ở downstream query grammar.
+Using `$term` avoids concatenating untrusted text into GraphQL document source. Yet the resolver still must use parameterized SQL or typed search APIs; schema `String!` does not ensure injection safety in downstream query grammars.
 
-## 24. Webhook và service-to-service: xác thực người gửi khác validate nội dung
+## 24. Webhooks and Service-to-Service: Sender Auth Differs from Content Validation
 
-Một webhook có chữ ký hợp lệ vẫn có thể mang:
+A validly signed webhook can still contain:
 - Malformed JSON.
-- Unsupported event type.
+- Unsupported event types.
 - Unexpected nested objects.
-- Values quá dài.
+- Oversized values.
 - Unknown tenant/resource IDs.
-- Replay event.
-- Fields không phù hợp current schema version.
+- Replayed events.
+- Fields mismatching the current schema version.
 
-### 24.1. Quy trình webhook đáng tin
+### 24.1. Reliable Webhook Processing Flow
 
-1. Enforce max raw-body bytes và supported media type.
-2. Verify provider signature/MAC theo **raw bytes**, timestamp và endpoint policy (trước khi normalization làm thay nội dung).
-3. Check replay window/dedup event ID theo provider contract.
-4. Parse payload bounded.
-5. Validate event schema/version, types, lengths và enum.
-6. Resolve tenant/account mapping từ trusted integration config.
-7. Check resource ownership, state transition và idempotency.
-8. Chỉ sau đó publish job hoặc mutate DB.
-9. Ghi safe audit events, không log raw secret/payload.
-10. Reject/ack/retry theo provider contract và failure mode đã thử.
+1. Enforce max raw-body bytes and supported media types.
+2. Verify provider signature/MAC over **raw bytes**, timestamp, and endpoint policy (before normalization alters content).
+3. Check replay window/dedupe event ID per provider contract.
+4. Perform bounded payload parsing.
+5. Validate event schema/version, types, lengths, and enums.
+6. Resolve tenant/account mapping from trusted integration config.
+7. Verify resource ownership, state transitions, and idempotency.
+8. Only then publish jobs or mutate DB.
+9. Record safe audit events without logging raw secrets/payloads.
+10. Reject/ack/retry per provider contract and tested failure modes.
 
-**Chữ ký chỉ xác minh nguồn/tính toàn vẹn theo scheme**, không tự chứng minh business fields hợp lệ hoặc sender được phép thay một resource cụ thể.
+**Signatures verify only protocol-level origin/integrity**, not that business fields are valid or that the sender may modify a specific resource.
 
-### 24.2. Internal service không được dựa vào “đến từ IP nội bộ”
+### 24.2. Internal Services Must Not Rely on “Came From an Internal IP”
 
-- mTLS/service identity có thể xác minh nguồn.
-- Schema/version và semantic validation vẫn phải áp dụng.
-- Trusted principal/service role khác untrusted data embedded trong message.
-- Khi nhiều producers dùng chung queue, consumer cần kiểm subject/producer và event contract.
-- Không cho client tự gán `sourceService="trusted"` để vượt chính sách.
+- mTLS/service identity can verify origin.
+- Schema/version and semantic validation still apply.
+- Trusted principal/service role differs from untrusted data embedded in messages.
+- When multiple producers share a queue, consumers must verify subject/producer and event contract.
+- Never let clients set `sourceService="trusted"` to bypass policy.
 
-## 25. Queue, background jobs và second-order injection
+## 25. Queues, Background Jobs, and Second-Order Injection
 
-Một HTTP controller có thể validate trước khi enqueue, nhưng worker tiêu thụ:
-- Old messages trước khi schema nâng cấp.
-- Messages do một producer khác tạo.
-- Records bị sửa bằng admin/DB migration.
+An HTTP controller may validate before enqueueing, yet workers consume:
+- Old messages predating schema upgrades.
+- Messages produced by another producer.
+- Records modified by admin tools or DB migrations.
 - Retried/delayed events.
 - DLQ replays.
-- Saved report filters từ nhiều phiên trước.
+- Saved report filters from earlier versions.
 
-### 25.1. Validate tại consumer boundary
+### 25.1. Validate at the Consumer Boundary
 
-Worker nên:
-- Verify message schema/version, required keys/types/size.
-- Enforce tenant/resource authorization hoặc trusted service capability.
+Workers should:
+- Verify message schema/version, required keys/types/sizes.
+- Enforce tenant/resource authorization or trusted service capabilities.
 - Reject unsupported operations/unknown parameters.
-- Dùng typed command; không chuyển raw payload thành SQL/CLI/template syntax.
-- Check idempotency và state transitions.
-- Bounded queue retries/backoff/dead-letter policy.
-- Record structured errors không kèm raw secrets.
-- Dùng scoped service account.
+- Use typed commands; never turn raw payloads into SQL/CLI/template syntax.
+- Check idempotency and state transitions.
+- Enforce bounded queue retries/backoff/dead-letter policies.
+- Record structured errors without raw secrets.
+- Run under scoped service accounts.
 
-### 25.2. Đừng tin “đã validate lúc ghi DB”
+### 25.2. Do Not Trust “Validated on DB Write”
 
-Validation cho chức năng **lưu báo cáo** có thể cho phép lưu text filter mô tả. Khi worker **chạy báo cáo**, text ấy không được tự trở thành raw SQL source nếu chưa có approved grammar/typed query builder. **Time-of-use validation** là thiết yếu cho dữ liệu được tái sử dụng vào sink mới.
+Validation for **saving a report** may allow storing a descriptive filter text. When the worker **runs the report**, that text must not automatically become raw SQL source without an approved grammar/typed query builder. **Time-of-use validation** is essential whenever data is reused in a new sink.
 
-### 25.3. Schema evolution
+### 25.3. Schema Evolution
 
-Một worker v2 đọc message v1 cần explicit upgrade/compatibility handler hoặc reject + DLQ theo policy. Không để thiếu field `tenantId` gây fallback sang “all tenants” hoặc thiếu `limit` biến thành unlimited export.
+A v2 worker reading v1 messages needs explicit upgrade/compatibility handlers or reject + DLQ per policy. Never let a missing `tenantId` default to “all tenants” or a missing `limit` become an unlimited export.
 
-## 26. Prompt injection và LLM tool arguments: server-side enforcement không đặt trong prompt
+## 26. Prompt Injection and LLM Tool Arguments: Server-Side Enforcement Lives Outside the Prompt
 
-Một prompt có thể nhắc model “chỉ nhận URL an toàn” hoặc “không đọc tài liệu ngoài quyền”. Nhưng model output không phải security boundary có thể thay **server-side tool authorization**.
+A prompt can instruct a model to “only accept safe URLs” or “never read unauthorized documents”. Yet model output is not a security boundary that can replace **server-side tool authorization**.
 
-### 26.1. Data flow
+### 26.1. Data Flow
 
 ```mermaid
 flowchart TD
@@ -1117,53 +1116,52 @@ flowchart TD
     J["No arbitrary URL, command, SQL"] --- H
 ```
 
-### 26.2. Những kiểm tra bắt buộc
+### 26.2. Mandatory Checks
 
-- Tool name từ allowlist theo task/principal.
-- Typed argument schema, closed keys, bounded strings/lists.
-- Resource IDs được map tới tenant và quyền hiện tại.
-- No arbitrary SQL/OS command/HTTP destination từ model text.
-- High-impact actions cần approval khi policy yêu cầu.
+- Tool names from an allowlist scoped to task/principal.
+- Typed argument schemas, closed keys, bounded strings/lists.
+- Resource IDs mapped to current tenant and permissions.
+- No arbitrary SQL/OS commands/HTTP destinations from model text.
+- High-impact actions require approval per policy.
 - Max tool calls, steps, tokens, bytes, cost, concurrency.
-- Idempotency của side-effect tools.
-- Trusted instruction/authorization không lấy từ retrieved documents.
-- Tool response cũng là untrusted input cho các sink tiếp theo.
-- Không đưa secrets vào prompt/context nếu không cần.
+- Idempotency for side-effecting tools.
+- Trusted instructions/authorization never taken from retrieved documents.
+- Tool responses are also untrusted inputs to subsequent sinks.
+- Keep unnecessary secrets out of prompts/contexts.
 
-### 26.3. Test phải xem actual tool call
+### 26.3. Tests Must Inspect Actual Tool Calls
 
-Một model trả lời “Tôi sẽ không gửi dữ liệu” không chứng minh guard thực thi; tương tự model tự nói “đã gửi” không chứng minh side effect. Dùng **tool adapter audit với synthetic data** để xác minh unauthorized tool attempts bị deny **trước execution**.
+A model replying “I will not send the data” does not prove guards enforce policy; likewise, a model claiming “sent” does not prove side effects. Use **tool adapter audits with synthetic data** to verify unauthorized tool attempts are denied **before execution**.
 
+## 27. HTTP Framing, Parser Options, and Gateway–Backend Discrepancies
 
-## 27. HTTP framing, parser options và sự khác biệt giữa gateway–backend
-
-Một API request đi qua nhiều tầng trước khi validator thấy dữ liệu: CDN, reverse proxy, gateway, framework/router, multipart/JSON parser, rồi mới tới handler. Các tầng có thể khác cách hiểu:
+An API request traverses several layers before a validator sees data: CDN, reverse proxy, gateway, framework/router, multipart/JSON parser, and finally the handler. Layers may disagree on:
 - Request framing (`Content-Length`, chunked encoding).
-- Percent decoding và path normalization.
-- `Content-Type`, charset và multipart boundaries.
-- Duplicate headers, query keys và JSON object keys.
-- Decompression, request body size.
+- Percent decoding and path normalization.
+- `Content-Type`, charset, and multipart boundaries.
+- Duplicate headers, query keys, and JSON object keys.
+- Decompression and request body size.
 - Trusted forwarding headers/host routing.
-- HTTP method overrides và legacy routes.
+- HTTP method overrides and legacy routes.
 
-### 27.1. Những tiêu chí bắt buộc
+### 27.1. Mandatory Criteria
 
-1. Chỉ cho phép methods/media types được định nghĩa cho route.
-2. Body byte limit áp **trước** khi allocate/parse toàn bộ.
-3. JSON/object depth và số elements có giới hạn.
-4. Query duplicate fields có policy rõ.
-5. Proxy và backend không hiểu một request thành hai nghĩa khác nhau.
-6. Client-supplied `X-Forwarded-*`, tenant/role headers không được xem là trusted nếu chưa qua controlled proxy.
-7. Các route bypass gateway cũng có validation tương đương.
-8. Lỗi parser phải được báo an toàn, không chạy side effects.
-9. Nếu có request decompression, sau giải nén vẫn có ratio/size/time limits.
-10. Contract tests chạy với actual server/framework config.
+1. Allow only HTTP methods/media types defined for the route.
+2. Apply body byte limits **before** buffering/parsing the entire body.
+3. Bound JSON/object depth and element counts.
+4. Enforce clear policies on duplicate query fields.
+5. Ensure proxy and backend do not interpret one request two ways.
+6. Client-supplied `X-Forwarded-*`, tenant/role headers are untrusted unless stripped/set by a controlled proxy.
+7. Routes bypassing the gateway must enforce equivalent validation.
+8. Parser errors must be reported safely with zero side effects.
+9. If request decompression is enabled, enforce post-decompression ratio/size/time limits.
+10. Run contract tests against actual server/framework configs.
 
-Đây là những vấn đề **transport parsing**. JSON Schema không tự giải quyết request smuggling hoặc parser differential ở HTTP boundary; cần review gateway/backend compatibility riêng.
+These are **transport parsing** issues. JSON Schema alone does not stop request smuggling or parser differentials at the HTTP boundary; gateway/backend compatibility requires separate review.
 
-### 27.2. Ví dụ Python: reject duplicate JSON keys
+### 27.2. Python Example: Reject Duplicate JSON Keys
 
-Một số parser mặc định giữ một trong hai giá trị khi object có key trùng. Nếu contract yêu cầu từ chối, parser phải thực thi:
+Some parsers silently keep one value when an object has duplicate keys. If the contract requires rejection, the parser must enforce it:
 
 ```python
 import json
@@ -1183,7 +1181,7 @@ def reject_duplicate_keys(pairs):
 
 
 def reject_non_json_constant(value):
-    # Các token NaN / Infinity / -Infinity không được nhận.
+    # NaN / Infinity / -Infinity tokens are disallowed.
     raise InvalidJSON("Non-standard constant")
 
 
@@ -1201,47 +1199,47 @@ def parse_bounded_json(body: bytes):
         raise InvalidJSON("Malformed JSON") from exc
 ```
 
-**Giới hạn:** Mẫu không có streaming reader trước khi `body` nằm trong RAM; chưa kiểm nesting depth, số keys/items, decimal precision, schema và tenant authorization. Production phải áp body cap ở socket/gateway, parser limits và DTO validation tiếp theo. Dùng parse options đúng release/framework đang triển khai.
+**Limitations:** This snippet lacks a streaming reader before `body` sits in RAM; it does not yet enforce nesting depth, key/item counts, decimal precision, schema, or tenant authorization. Production must enforce body caps at the socket/gateway, parser limits, and subsequent DTO validation. Use parse options matching the deployed release/framework.
 
-## 28. Positive tests và negative tests là hai nửa của chứng cứ
+## 28. Positive Tests and Negative Tests Are Two Halves of Evidence
 
-Một validator trả 400 cho **mọi** input có thể che một feature hỏng. Production sign-off cần cả:
-- **Positive:** Giá trị hợp lệ, Unicode, business state hợp lệ, boundaries cho phép, data thuộc đúng tenant vẫn hoạt động.
-- **Negative:** Wrong type, null, missing/unknown keys, duplicate parameters, invalid range/enum, unauthorized field/resource bị reject.
-- **Side effects:** Invalid inputs không gọi DB write/subprocess/worker/webhook hoặc tạo export.
-- **Parser semantics:** Validated values không được sử dụng như raw SQL, shell, XPath, template source.
-- **Availability:** Bounded parsing/resource work.
-- **Coverage:** Cùng operation qua REST, GraphQL, worker, webhook, legacy route không bypass.
+A validator returning 400 for **every** input could hide a broken feature. Production sign-off requires both:
+- **Positive:** Valid values, Unicode, valid business states, allowed boundaries, and same-tenant data still work.
+- **Negative:** Wrong types, nulls, missing/unknown keys, duplicate parameters, invalid ranges/enums, and unauthorized fields/resources are rejected.
+- **Side effects:** Invalid inputs trigger no DB writes, subprocesses, workers, webhooks, or exports.
+- **Parser semantics:** Validated values are never used as raw SQL, shell, XPath, or template source.
+- **Availability:** Bounded parsing and resource consumption.
+- **Coverage:** Same operation across REST, GraphQL, workers, webhooks, and legacy routes cannot bypass checks.
 
-### 28.1. Test matrix của một report API
+### 28.1. Test Matrix for a Report API
 
-| Test case | Expected | Evidence |
+| Test Case | Expected | Evidence |
 | --- | --- | --- |
 | `sort=created` | Accept | Trusted column mapping |
-| `sort=amount` | Accept nếu field authorized | Field-level authz |
+| `sort=amount` | Accept if field authorized | Field-level authz |
 | `sort=unknown` | Reject | No DB call |
 | `sort={}` / `sort=[]` | Reject | Strict type |
 | `pageSize=0` | Reject | Range |
-| `pageSize=101` khi max 100 | Reject | Range |
-| `pageSize="20"` trong JSON strict | Reject | No implicit coercion |
-| `pageSize=true` | Reject | Boolean không là integer |
-| Unknown `tenantId` trong body | Reject | No mass assignment |
-| Duplicate query `sort` | Reject theo policy | Same gateway/app semantics |
+| `pageSize=101` when max 100 | Reject | Range |
+| `pageSize="20"` in strict JSON | Reject | No implicit coercion |
+| `pageSize=true` | Reject | Boolean is not integer |
+| Unknown `tenantId` in body | Reject | No mass assignment |
+| Duplicate query `sort` | Reject per policy | Same gateway/app semantics |
 | Malformed JSON | Reject | No side effects |
 | Overlarge/nested JSON | Reject within budget | No excessive allocation |
-| Valid value `O'Connor` trong filter | Accept nếu business cho phép | Bound parameter |
-| Tenant A truy record B | Deny | Verified principal + record ownership |
+| Valid value `O'Connor` in filter | Accept if business allows | Bound parameter |
+| Tenant A accesses record B | Deny | Verified principal + record ownership |
 | Saved report filter from queue | Revalidate | No raw dynamic SQL |
-| GraphQL resolver gọi cùng service | Same controls | Authenticated operation coverage |
-| Repeated invalid client requests | Reject safely | Không poison DB circuit breaker |
+| GraphQL resolver calls same service | Same controls | Authenticated operation coverage |
+| Repeated invalid client requests | Reject safely | Does not poison DB circuit breaker |
 
-### 28.2. HTTP 400 không tự là bằng chứng
+### 28.2. HTTP 400 Is Not Automatic Evidence
 
-Nếu WAF/gateway trả 400, backend validation chưa được test. Nếu DB constraint ném lỗi rồi handler map 400, input đã tới sink. Với mỗi important negative test, nên quan sát **validator decision và absence of downstream side effect**, không chỉ HTTP status.
+If a WAF/gateway returns 400, backend validation has not been tested. If a DB constraint throws an error that a handler maps to 400, input already reached the sink. For critical negative tests, observe **the validator's decision and absence of downstream side effects**, not just the HTTP status.
 
-## 29. Unit test reject-before-side-effect
+## 29. Unit Test: Reject-Before-Side-Effect
 
-Ví dụ dưới đây dùng `parse_report_query` ở mục 13, với một fake repository. Không cần kết nối DB:
+The example below uses `parse_report_query` from Section 13 with a fake repository. No DB connection is needed:
 
 ```python
 import unittest
@@ -1263,7 +1261,7 @@ class TestPrincipal:
 
 def report_handler(body, principal, repository):
     typed = parse_report_query(body)
-    # Authn/authz ở app thật phải được enforce riêng.
+    # Authn/authz in real apps must be enforced separately.
     return repository.list_reports(typed, principal)
 
 
@@ -1331,116 +1329,116 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-### 29.1. Những giới hạn cần ghi trong report
+### 29.1. Limitations to Document in the Report
 
-- Fake repository không chứng minh DB driver dùng bind params.
-- Fake principal không xác minh nguồn authenticated identity.
-- Không có gateway/JSON parser/duplicate-key semantics.
-- Không kiểm actual query cost/pagination/row access.
-- Không kiểm fallback/worker/GraphQL/legacy routes.
-- Không thực hiện test trong deployed artifact.
+- Fake repository does not prove the DB driver uses bind params.
+- Fake principal does not verify the source of authenticated identity.
+- No gateway/JSON parser/duplicate-key semantics.
+- Does not check actual query cost/pagination/row access.
+- Does not check fallbacks/workers/GraphQL/legacy routes.
+- Tests were not run against the deployed artifact.
 
-Vì vậy unit tests là **một loại bằng chứng**, không phải toàn bộ chứng nhận production.
+Unit tests are therefore **one form of evidence**, not full production certification.
 
-## 30. Integration test: parser, DB và authorization phải cùng PASS
+## 30. Integration Tests: Parser, DB, and Authorization Must All PASS
 
-Một môi trường kiểm thử nên có:
+A test environment should include:
 - Actual framework/parser versions.
-- Driver/dialect/DB schema/grants tương ứng.
-- Synthetic users hai tenants và nhiều roles.
+- Matching driver/dialect/DB schema/grants.
+- Synthetic users across two tenants and multiple roles.
 - Mock external payment/email/webhook/LLM tool adapters.
-- Config body size/charset/normalization tương tự release.
-- Limited resources để test timeout và rejects.
-- Structured test telemetry và cleanup.
+- Body size/charset/normalization configs matching release.
+- Limited resources to test timeouts and rejections.
+- Structured test telemetry and cleanup.
 
-### 30.1. Bằng chứng theo sink
+### 30.1. Evidence by Sink
 
-**SQL/NoSQL:** generated query/filter chỉ chứa approved structure; values bind đúng, tenant predicate giữ nguyên, result có pagination. **OS:** stub `argv` không nhận unknown option, không gọi shell; invalid path không tạo subprocess. **XML/XXE:** synthetic external-reference fixture bị reject, không có local fake callback. **XSS:** browser/test DOM không diễn giải plain text như active HTML; rich HTML sanitize theo policy. **Template:** user text không được compile thành source. **LLM tools:** tool policy từ chối unauthorized operation trước adapter execution.
+**SQL/NoSQL:** generated query/filter contains only approved structure; values are bound, tenant predicate remains intact, results are paginated. **OS:** stub `argv` receives no unknown options and never invokes a shell; invalid paths spawn no subprocesses. **XML/XXE:** synthetic external-reference fixture is rejected with no local fake callbacks. **XSS:** browser/test DOM does not interpret plain text as active HTML; rich HTML is sanitized per policy. **Templates:** user text is never compiled as source. **LLM tools:** tool policy rejects unauthorized operations before adapter execution.
 
-### 30.2. Resource tests có giới hạn
+### 30.2. Bounded Resource Tests
 
-Test file lớn, JSON sâu, regex complexity hoặc GraphQL query cost phải có per-test hard limit, isolated environment và stop controls. Không chạy destructive SQL payloads, XML bombs hoặc ReDoS vô hạn vào production hoặc bên thứ ba.
+Tests for large files, deep JSON, regex complexity, or GraphQL query cost must have per-test hard limits, isolated environments, and stop controls. Never run destructive SQL payloads, XML bombs, or unbounded ReDoS against production or third parties.
 
-### 30.3. Regression theo historical bug
+### 30.3. Regression from Historical Bugs
 
-Một finding fix đúng cần:
-1. Minimal synthetic reproduction của lỗi.
-2. Negative test bị chặn bởi validator.
-3. Positive test dữ liệu hợp lệ vẫn hoạt động.
-4. Sink-level test xác nhận không biến data thành syntax.
-5. Tenant/role tests xác nhận không vượt quyền.
-6. Test đúng release artifact và dependency versions.
-7. Link tới finding/PR/release.
+A proper bug fix requires:
+1. Minimal synthetic reproduction of the bug.
+2. Negative test blocked by the validator.
+3. Positive test showing valid data still works.
+4. Sink-level test confirming data does not become syntax.
+5. Tenant/role tests confirming no privilege escalation.
+6. Test run against exact release artifact and dependency versions.
+7. Links to finding/PR/release.
 
-## 31. Property-based và fuzz tests có mục tiêu
+## 31. Targeted Property-Based and Fuzz Tests
 
-Bộ test thủ công dễ bỏ sót tổ hợp input, đặc biệt với nested JSON, Unicode, parser disagreement hoặc API versions.
+Manual test suites easily miss input combinations, especially with nested JSON, Unicode, parser disagreements, or API versions.
 
-### 31.1. Các tính chất có thể kiểm
+### 31.1. Properties to Test
 
-- **Determinism:** Cùng normalized input tạo cùng typed command.
-- **Reject invalid before side effect:** Input ngoài contract không gọi repository/tools.
-- **Closed structure:** Unknown keys/operators không xuất hiện trong query AST.
-- **Canonicalization idempotence:** Normalization đã định nghĩa không đổi khi lặp lại.
-- **Tenant isolation:** Request của A không trả record B.
-- **Bounded resources:** Input có kích thước trong policy không gây không giới hạn CPU/memory.
-- **Schema versioning:** Legacy messages được migrate/reject có chủ đích.
-- **Output context:** Text được render literal, không trở thành executable markup.
+- **Determinism:** Identical normalized inputs yield identical typed commands.
+- **Reject invalid before side effect:** Out-of-contract inputs never invoke repositories/tools.
+- **Closed structure:** Unknown keys/operators never appear in the query AST.
+- **Canonicalization idempotence:** Defined normalization does not change when applied repeatedly.
+- **Tenant isolation:** Requests from A never return B's records.
+- **Bounded resources:** In-policy input sizes never cause unbounded CPU/memory use.
+- **Schema versioning:** Legacy messages are deliberately migrated or rejected.
+- **Output context:** Text renders literally, never becoming executable markup.
 
-### 31.2. DAST/probe nên theo parser
+### 31.2. DAST/Probes Should Match the Parser
 
-Một quote test không chứng minh NoSQL operator injection, XPath grammar hay argument injection đã được kiểm. Cần parser-specific generators và contract oracles; DAST chỉ thử trên **đích được cho phép**, có test data/credentials và rate/resource caps.
+A single quote test does not prove NoSQL operator injection, XPath grammar, or argument injection were checked. Use parser-specific generators and contract oracles; run DAST only against **authorized targets**, using test data/credentials and rate/resource caps.
 
-### 31.3. Không biến fuzzing thành DoS
+### 31.3. Do Not Turn Fuzzing Into a DoS
 
-Giới hạn cases, depth, body bytes, concurrency, duration, memory; dùng controlled fake dependency. Các payload có chi phí cao không được gửi đến production để “xác nhận”.
+Cap test cases, depth, body bytes, concurrency, duration, and memory; use controlled fake dependencies. High-cost payloads must never be sent to production to “verify”.
 
-## 32. Đa lớp chứng cứ: code review, SAST, DAST và tests
+## 32. Multi-Layer Evidence: Code Review, SAST, DAST, and Tests
 
-| Phương pháp | Có thể hỗ trợ | Giới hạn |
+| Method | Can Support | Limitations |
 | --- | --- | --- |
-| Unit tests | Strict schema/type/semantic invariants | Không chứng minh HTTP/DB deployed behavior |
-| Integration tests | Parser+driver+authz+worker contract | Không bao trùm mọi request path |
-| Code review | Raw concatenate, missing validation paths | Không tự chứng minh runtime configuration |
+| Unit tests | Strict schema/type/semantic invariants | Does not prove deployed HTTP/DB behavior |
+| Integration tests | Parser+driver+authz+worker contracts | Cannot cover every request path |
+| Code review | Raw concatenation, missing validation paths | Cannot prove runtime config alone |
 | SAST | Source→sink patterns | Dynamic flows/unknown frameworks |
-| DAST | Runtime responses trên endpoints được chạm | Có thể không thấy auth/async/hidden endpoints |
-| Fuzz/property testing | Boundary combinations | Cần oracle và safety budgets |
-| API contract tests | Version/schema compatibility | Không tự bảo vệ sink |
-| Gateway tests | Framing/body/auth routing | Không cover internal/worker bypass |
-| Monitoring | Runtime rejects và side effects | Silence không chứng minh không bypass |
-| Threat model | Phát hiện missing trust boundary | Không thay implementation tests |
+| DAST | Runtime responses on reachable endpoints | May miss auth/async/hidden endpoints |
+| Fuzz/property testing | Boundary combinations | Needs oracles and safety budgets |
+| API contract tests | Version/schema compatibility | Does not protect sinks alone |
+| Gateway tests | Framing/body/auth routing | Does not cover internal/worker bypass |
+| Monitoring | Runtime rejections and side effects | Silence does not prove no bypass |
+| Threat model | Finds missing trust boundaries | Does not replace implementation tests |
 
-### 32.1. Không lấy “0 DAST alerts” làm PASS
+### 32.1. Do Not Treat “0 DAST Alerts” as PASS
 
-Nếu scanner chỉ thấy login page, hoặc WAF chặn probes trước backend, chưa kiểm server validator của authenticated operations. Nếu một worker chỉ chạy sau queue hoặc record lưu trước đó, HTTP crawler không thể tự chứng minh coverage.
+If the scanner only sees the login page, or a WAF blocks probes before the backend, the server validator for authenticated operations remains untested. If a worker only runs from a queue or stored records, an HTTP crawler cannot prove coverage.
 
-### 32.2. Bằng chứng tối thiểu cần có
+### 32.2. Minimum Required Evidence
 
-- Operation/route inventory và trusted sources.
+- Operation/route inventory and trusted sources.
 - Validation contract/schema version.
-- Unit/integration tests PASS.
+- Passing unit/integration tests.
 - Side-effect assertions.
 - Parameterization/authorization/output review.
-- Deployed build/config đúng với artifact đã test.
-- Owner/security review và known gaps.
+- Deployed build/config matching the tested artifact.
+- Owner/security review and known gaps.
 
-## 33. Review source code theo source→validator→sink
+## 33. Code Review Along Source→Validator→Sink
 
-Quy trình đọc code:
-1. Liệt kê input sources cho operation.
-2. Xác định transport parser và schema.
-3. Xác định normalization/type coercion.
-4. Xem validator gọi trước business operation chưa.
-5. Xem handler có tiếp tục dùng raw value không.
-6. Xem entity/field/tenant authorization.
-7. Xem query builder/CLI/template/HTML sink.
-8. Xem output encoding và file/network destinations.
-9. Xem time/size/cost budgets.
-10. Tìm routes khác/worker/direct service method bypass.
-11. Đối chiếu unit/integration tests với đường code thật.
-12. Kiểm tra deployed config/feature flags.
+Code reading workflow:
+1. List input sources for the operation.
+2. Identify transport parser and schema.
+3. Identify normalization/type coercion.
+4. Check whether the validator runs before the business operation.
+5. Check whether the handler continues using raw values.
+6. Check entity/field/tenant authorization.
+7. Check query builder/CLI/template/HTML sinks.
+8. Check output encoding and file/network destinations.
+9. Check time/size/cost budgets.
+10. Search for alternate routes/workers/direct service methods that bypass checks.
+11. Cross-check unit/integration tests against actual code paths.
+12. Verify deployed configs/feature flags.
 
-### 33.1. Code smells cần điều tra
+### 33.1. Code Smells to Investigate
 
 ```javascript
 Object.assign(model, req.body);
@@ -1453,33 +1451,33 @@ const tenant = req.headers["x-tenant-id"];
 node.innerHTML = rawContent;
 ```
 
-Mỗi dòng có thể thuộc một feature khác nhau. Không kết luận tất cả có exploit; phải xem trust origin, parser, authorization, dataflow và semantics. Nhưng chúng là các dấu hiệu nên kiểm kỹ trước release.
+Each line may belong to a different feature. Do not declare all of them exploitable without checking trust origin, parser, authorization, dataflow, and semantics. Yet they are clear signals warranting careful pre-release review.
 
-### 33.2. Thêm field mới có thể mở đường bypass
+### 33.2. Adding a New Field Can Open a Bypass
 
-Khi PR thêm `filter.sortBy` hoặc `adminNoteHtml`:
-- Cập nhật schema/capabilities.
-- Xác minh owner/cột/field authorization.
-- Update typed builder/renderer policy.
+When a PR adds `filter.sortBy` or `adminNoteHtml`:
+- Update schemas/capabilities.
+- Verify owner/column/field authorization.
+- Update typed builder/renderer policies.
 - Update positive/negative tests.
-- Kiểm GraphQL/worker/legacy clients.
-- Update API docs và observability categories.
-- Xem backward compatibility và migration.
+- Check GraphQL/worker/legacy clients.
+- Update API docs and observability categories.
+- Review backward compatibility and migration.
 - Test failure modes/over-budget cases.
 
-## 34. Release gate: PASS, FAIL, INCOMPLETE, WAIVED
+## 34. Release Gate: PASS, FAIL, INCOMPLETE, WAIVED
 
-Một release gate nên tách rõ:
-- **PASS:** Các bất biến bắt buộc trong scope được chứng minh.
-- **FAIL:** Có đường bypass hoặc test không đạt.
-- **INCOMPLETE:** Tool/test không chạy, login/coverage thiếu, artifact không đúng.
-- **NOT_APPLICABLE:** Không có input category liên quan, có rationale và owner.
-- **WAIVED:** Ngoại lệ có owner, risk acceptance, expiry và compensating controls.
+A release gate should clearly distinguish:
+- **PASS:** Mandatory invariants in scope are proven.
+- **FAIL:** A bypass path exists or tests fail.
+- **INCOMPLETE:** Tool/test did not run, login/coverage is missing, or artifact mismatches.
+- **NOT_APPLICABLE:** No relevant input category exists, with rationale and owner.
+- **WAIVED:** Exception with owner, risk acceptance, expiry, and compensating controls.
 
-### 34.1. Example record
+### 34.1. Example Record
 
 ```yaml
-# Minh họa governance, không phải CI tool config.
+# Governance illustration, not a CI tool config.
 release_id: example-release-42
 control: validate_server_side
 owner: application-security
@@ -1497,23 +1495,23 @@ decision: incomplete
 review_required: true
 ```
 
-Một YAML report tự ghi “passed” không bảo đảm tests thực sự chạy; phải liên kết pipeline artifacts, test versions, commit/digest và reviewer.
+A YAML report merely stating “passed” does not prove tests actually ran; link pipeline artifacts, test versions, commit/digest, and reviewer.
 
-### 34.2. Không cấp secrets cho untrusted CI code
+### 34.2. Do Not Grant Secrets to Untrusted CI Code
 
-PR từ fork không tin cậy không nên được cấp production tokens hay privileged staging accounts để DAST. Dùng isolated test environments, short-lived least-privilege credentials và permission controls.
+PRs from untrusted forks should not receive production tokens or privileged staging accounts for DAST. Use isolated test environments, short-lived least-privilege credentials, and permission controls.
 
-### 34.3. Gate không được bỏ qua lỗi hạ tầng
+### 34.3. Gates Must Not Ignore Infrastructure Failures
 
-Nếu integration tests không kết nối DB, DAST không login được hoặc worker bị crash, đó là **INCOMPLETE/FAILED CHECK**, không phải security PASS. Tùy risk policy, phải chặn promotion hoặc có explicit approved exception.
+If integration tests fail to connect to the DB, DAST fails to log in, or workers crash, that is an **INCOMPLETE/FAILED CHECK**, not a security PASS. Depending on risk policy, block promotion or require an explicit approved exception.
 
-## 35. Production runtime có thể khác staging
+## 35. Production Runtime May Differ from Staging
 
-Những thay đổi làm validator hoạt động khác:
+Changes that alter validator behavior:
 - JSON/framework parser flags.
 - Gateway byte/content limits.
-- Middleware order.
-- Feature flag.
+- Middleware ordering.
+- Feature flags.
 - Legacy/alternate host routing.
 - Mobile client versions.
 - Driver/DB schema changes.
@@ -1521,16 +1519,16 @@ Những thay đổi làm validator hoạt động khác:
 - Cache behavior.
 - Worker version lag.
 - Message schema evolution.
-- Service account/grants.
+- Service accounts/grants.
 - Output sanitizer/template settings.
 
-### 35.1. Kiểm tra artifact/config
+### 35.1. Artifact/Config Checks
 
-- Image digest/commit và dependency lockfile.
+- Image digest/commit and dependency lockfile.
 - Schema policy/version.
 - Which routes are protected by middleware.
 - Parser body/depth/number/coercion options.
-- Default values và unknown-fields behavior.
+- Default values and unknown-fields behavior.
 - DB schema constraints.
 - Authz/tenant mapping.
 - Worker/consumer deployments.
@@ -1538,30 +1536,30 @@ Những thay đổi làm validator hoạt động khác:
 - Logging/error redaction.
 - Rate/time/complexity and queue limits.
 
-### 35.2. Canary acceptance
+### 35.2. Canary Acceptance
 
-Canary với synthetic traffic trong scope:
-- Happy-path request success.
-- Negative input bị reject trước side effects.
-- Không có surge unexpected errors/latency.
-- Authenticated users/tenants không bị lẫn.
-- Parser/middleware behavior nhất quán across replicas.
-- Workers xử lý được messages versions đã hỗ trợ.
-- Không có fallback bypass hoặc fail-open.
+Canary with in-scope synthetic traffic:
+- Happy-path requests succeed.
+- Negative inputs rejected before side effects.
+- No surge in unexpected errors/latency.
+- Authenticated users/tenants are not mixed.
+- Parser/middleware behavior consistent across replicas.
+- Workers handle supported message versions.
+- No fallback bypass or fail-open behavior.
 
-Không chạy destructive injection tests ở production nếu chưa có approval/safety plan. Full fuzz/active parser testing thuộc isolated environments.
+Never run destructive injection tests in production without approval/safety plans. Full fuzzing and active parser testing belong in isolated environments.
 
-## 36. Telemetry: chứng minh validator đang áp dụng chính sách
+## 36. Telemetry: Proving the Validator Enforces Policy
 
-Một event có ích:
-- `service` và `operation` từ catalog.
+A useful event contains:
+- `service` and `operation` from catalog.
 - `policy_version`.
-- `reason_code` thuộc enum hữu hạn.
-- `input_category`/field path đã whitelist.
+- `reason_code` from a finite enum.
+- Allowlisted `input_category`/field path.
 - `decision`: accept/reject.
-- `build_id` và `environment`.
+- `build_id` and `environment`.
 - Trusted correlation ID.
-- Optional validated sink-invocation marker từ instrumentation.
+- Optional validated sink-invocation marker from instrumentation.
 
 ```json
 {
@@ -1576,76 +1574,75 @@ Một event có ích:
 }
 ```
 
-### 36.1. Logging không thành data-leak hoặc DoS vector
+### 36.1. Logging Must Not Become a Data-Leak or DoS Vector
 
-Không log raw SQL, JSON, untrusted URLs, prompt instructions, tokens hoặc PII vào metric labels. Dùng finite categories cho metrics; chi tiết forensic có thể nằm trong protected structured log store theo retention. Validation rejects số lượng lớn cần rate sampling/backpressure để logs không làm hệ thống quá tải.
+Do not log raw SQL, JSON, untrusted URLs, prompt instructions, tokens, or PII into metric labels. Use finite categories for metrics; forensic details can sit in a protected structured log store under retention policies. High volumes of validation rejects need rate sampling/backpressure so logs do not overload the system.
 
-### 36.2. Một spike 400 không chứng minh attack
+### 36.2. A 400 Spike Does Not Prove an Attack
 
-Có thể do app update, schema mismatch, partner webhook đổi version, user lỗi hoặc authorized security testing. Triage cùng deploy history, operation success rate, source roles và safe structured traces. Không tự block user/tenant chỉ từ số lượng 400.
+It could stem from an app update, schema mismatch, partner webhook version change, user mistake, or authorized security testing. Triage alongside deploy history, operation success rates, source roles, and safe structured traces. Do not auto-block users/tenants solely on 400 counts.
 
-### 36.3. Không có reject events không chứng minh validator đang đúng
+### 36.3. Zero Reject Events Does Not Prove the Validator Works
 
-Có thể do:
-- Không có invalid traffic.
-- Logger tắt.
+Possible causes:
+- No invalid traffic.
+- Logger disabled.
 - Route bypass.
 - Sampling.
-- Schema quá lỏng.
-- Metrics bị mất.
-- Worker không instrumented.
+- Overly permissive schema.
+- Dropped metrics.
+- Uninstrumented worker.
 
-Cần periodic synthetic negative controls trong staging và runtime verification.
+Periodic synthetic negative controls in staging and runtime verification are required.
 
-## 37. Runbook: khi validator sai hoặc có bypass
+## 37. Runbook: When the Validator Fails or Is Bypassed
 
-### 37.1. Nếu valid requests bị reject
+### 37.1. If Valid Requests Are Rejected
 
-1. Tìm operation/policy version/build và affected clients.
-2. So input thực với documented contract, không vội nới tất cả fields.
-3. Kiểm gateway/framework parsing/normalization drift.
-4. Fix schema/compatibility path có tests.
-5. Rollback bản policy không phù hợp theo change process.
-6. Giữ authz, parameterization và output encoding.
+1. Identify operation/policy version/build and affected clients.
+2. Compare real inputs against the documented contract; do not hastily loosen all fields.
+3. Check gateway/framework parsing/normalization drift.
+4. Fix schema/compatibility path with tests.
+5. Roll back unsuitable policy changes via change process.
+6. Preserve authz, parameterization, and output encoding.
 7. Canary positive/negative controls.
-8. Cập nhật docs, client versions và monitoring.
+8. Update docs, client versions, and monitoring.
 
-### 37.2. Nếu invalid input vượt qua sink
+### 37.2. If Invalid Input Reaches a Sink
 
-1. Xác nhận source→validator→sink path bằng code/traces.
-2. Contain unsafe operation, hạn quyền/capabilities khi cần.
-3. Preserve evidence theo incident response policy.
-4. Fix cả root cause ở sink (bind/typed API) và validation.
-5. Test reject-before-side-effect và valid behavior.
-6. Soát all callers (HTTP/GraphQL/worker/webhook/agent).
+1. Confirm the source→validator→sink path via code/traces.
+2. Contain the unsafe operation and restrict privileges/capabilities as needed.
+3. Preserve evidence per incident response policy.
+4. Fix both root cause at the sink (binding/typed API) and validation.
+5. Test reject-before-side-effect and valid behavior.
+6. Audit all callers (HTTP/GraphQL/worker/webhook/agent).
 7. Verify actual deployment/feature flags.
-8. Đánh giá historical data access/side effects nếu có exploitation evidence.
-9. Privacy/legal escalation nếu có sensitive-data exposure.
-10. Ghi owner, regression, residual risk và follow-up.
+8. Assess historical data access/side effects if exploitation evidence exists.
+9. Escalate to privacy/legal if sensitive-data exposure occurred.
+10. Document owner, regression tests, residual risk, and follow-ups.
 
-## 38. Exception governance: không waiver bằng cảm tính
+## 38. Exception Governance: Never Waive on Gut Feel
 
-Nếu một endpoint cần chấp nhận custom query DSL hoặc legacy schema, exception phải có:
-- Business need và trusted capability.
-- Scope exact operations/roles/tenants.
-- Data classifications và parser risks.
+If an endpoint must accept a custom query DSL or legacy schema, an exception requires:
+- Business justification and trusted capability.
+- Exact scope of operations/roles/tenants.
+- Data classifications and parser risks.
 - Approved AST/functions/operators.
 - Time/cost/size/sandbox controls.
 - Evidence tests, owner, approver, expiry.
-- Fallback/recovery và plan migrate/retire.
+- Fallback/recovery and migration/retirement plan.
 
-Không nên coi “đã có UI validation”, “WAF block payload phổ biến” hay “không thấy DAST alert” là một waiver hợp lệ cho raw executable query/command/template input.
+Do not treat “UI validation exists”, “WAF blocks common payloads”, or “no DAST alerts” as valid waivers for raw executable query/command/template inputs.
 
+## 39. Case Study A: UI Dropdown Looks Safe, Yet API Still Has SQL Injection
 
-## 39. Case study A: giao diện có dropdown an toàn nhưng API còn SQL injection
+### 39.1. Context
 
-### 39.1. Bối cảnh
+A reporting page has a dropdown:
+- `created`: sort by creation date.
+- `amount`: sort by total amount.
 
-Một trang báo cáo có dropdown:
-- `created`: sắp theo ngày tạo.
-- `amount`: sắp theo tổng tiền.
-
-Frontend chỉ có hai giá trị này, nên nhóm phát triển cho rằng `sort` đã được validate. Nhưng API nhận trực tiếp JSON:
+Because the frontend offers only these two values, the team assumes `sort` is validated. Yet the API accepts raw JSON directly:
 
 ```http
 POST /api/reports/search
@@ -1654,10 +1651,10 @@ Content-Type: application/json
 {"status":"PAID","sort":"created","pageSize":20}
 ```
 
-Controller kiểm `pageSize` nhưng repository nối `sort`:
+The controller checks `pageSize`, while the repository concatenates `sort`:
 
 ```javascript
-// KHÔNG NÊN: UI allowlist không bảo vệ HTTP API.
+// DO NOT: UI allowlist does not protect HTTP APIs.
 const sql =
   "SELECT id, total_amount FROM reports " +
   "WHERE tenant_id = $1 AND status = $2 ORDER BY " +
@@ -1669,46 +1666,46 @@ const result = await pool.query(sql, [
 ]);
 ```
 
-### 39.2. Vì sao checklist không đạt?
+### 39.2. Why Does the Checklist Fail?
 
-- Server không kiểm type/enum của `sort`.
-- SQL structure lấy từ untrusted input.
-- `pageSize` được validate nhưng không chắc được enforce ở SQL.
-- Một query error hoặc slow query có thể gây performance impact.
-- Cột `total_amount` có thể yêu cầu field authorization.
+- Server does not validate type/enum of `sort`.
+- SQL structure comes from untrusted input.
+- `pageSize` is validated, yet may not be enforced in SQL.
+- A query error or slow query can affect performance.
+- The `total_amount` column may require field authorization.
 
 ### 39.3. Remediation
 
-1. Schema đóng: `status` enum, `sort` enum, `pageSize` integer 1–100.
+1. Closed schema: `status` enum, `sort` enum, `pageSize` integer 1–100.
 2. Reject unknown/missing keys.
-3. Typed DTO kết quả validation.
+3. Validated typed DTO result.
 4. Sort key → trusted SQL identifier literal.
-5. Bind status/tenant/page size theo driver.
-6. Authz của report/column/tenant.
-7. Query timeout, pagination và cost budget.
-8. Error handling không lộ SQL.
-9. Code review mọi raw query paths và stored procedures liên quan.
+5. Bind status/tenant/page size via driver.
+6. Report/column/tenant authz.
+7. Query timeout, pagination, and cost budget.
+8. Error handling without exposing SQL.
+9. Code review all raw query paths and related stored procedures.
 10. Unit + integration + authenticated DAST tests.
 
-### 39.4. Evidence nghiệm thu
+### 39.4. Acceptance Evidence
 
-| Evidence | PASS khi |
+| Evidence | PASS When |
 | --- | --- |
-| Unit test | `sort={}`, `sort=unknown` bị reject, repository không được gọi |
-| Repository spy | SQL source chỉ có approved columns, values bind |
-| Integration test | Valid search/Unicode vẫn ra kết quả đúng |
-| Tenant test | A không thể đọc report B |
-| HTTP test | Request trực tiếp không qua UI cũng bị validate |
-| Production config | Route/middleware thực áp schema mới |
-| Resource control | Max rows và timeout enforce |
+| Unit test | `sort={}`, `sort=unknown` rejected, repository never called |
+| Repository spy | SQL source contains only approved columns, values bound |
+| Integration test | Valid search/Unicode still yields accurate results |
+| Tenant test | A cannot read B's reports |
+| HTTP test | Direct requests bypassing UI are still validated |
+| Production config | Active route/middleware enforces new schema |
+| Resource control | Max rows and timeout enforced |
 
-**Kết luận case:** “Frontend chỉ có dropdown” không bao giờ đủ để đánh dấu “Đã validate server-side”.
+**Case takeaway:** “The frontend only has a dropdown” is never sufficient to mark “Validated server-side”.
 
-## 40. Case study B: PATCH profile và mass assignment
+## 40. Case Study B: Profile PATCH and Mass Assignment
 
-### 40.1. Bối cảnh
+### 40.1. Context
 
-API profile update nhận:
+A profile update API accepts:
 
 ```json
 {
@@ -1717,57 +1714,57 @@ API profile update nhận:
 }
 ```
 
-Backend có helper:
+Backend helper:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 await UserModel.updateById(principal.userId, req.body);
 ```
 
-UI không hiển thị `role` hoặc `tenantId`, nhưng bất kỳ client nào cũng có thể gửi thêm fields. Đây có thể là **mass assignment/authorization issue**, không nhất thiết là SQL injection.
+The UI does not display `role` or `tenantId`, yet any client can send extra fields. This can cause a **mass assignment/authorization issue**, not necessarily SQL injection.
 
-### 40.2. Một validator chưa đủ
+### 40.2. One Validator Is Not Enough
 
-Nếu schema chỉ kiểm `displayName` là string mà **không reject hoặc loại bỏ khỏi persistence mọi unknown keys**, trường `isStaff` có thể đến ORM. Khi một object passed to model có cả raw fields, dù đã “gọi validation”, control không đạt.
+If a schema merely checks that `displayName` is a string without **rejecting or stripping all unknown keys from persistence**, `isStaff` can reach the ORM. Whenever an object passed to a model includes raw fields, the control fails even if “validation was called”.
 
-### 40.3. Thiết kế
+### 40.3. Design
 
-- Closed schema cho editable fields.
+- Closed schema for editable fields.
 - Strict types/lengths/Unicode.
-- Field-level authorization, đặc biệt với verified email/phone.
-- Data mapping rõ từ DTO sang persistence.
-- Không spread raw request body vào update object.
-- Null/missing semantics cho PATCH.
-- Optimistic concurrency/version khi business cần.
-- Audit old/new semantic changes ở metadata được phép.
-- Không cho role, tenant, balance, approval status do client set.
+- Field-level authorization, especially for verified email/phone.
+- Explicit data mapping from DTO to persistence.
+- Never spread raw request bodies into update objects.
+- Clear null/missing semantics for `PATCH`.
+- Optimistic concurrency/versioning when business rules require.
+- Audit old/new semantic changes on allowed metadata.
+- Never allow clients to set role, tenant, balance, or approval status.
 
-### 40.4. Regression tests
+### 40.4. Regression Tests
 
-- `{"role":"admin"}` trong body bị reject/không ảnh hưởng DB.
-- `{"tenantId":"tenant-B"}` không đổi owner.
-- Empty vs missing display name có semantics rõ.
-- Invalid Unicode/oversized input bị reject trong budget.
-- Valid update thành công.
-- User A không sửa profile của B.
-- Admin endpoint nếu có quyền sửa role phải là operation riêng, authz nghiêm ngặt.
-- Các service callers không bypass shared validation.
+- `{"role":"admin"}` in body is rejected/has zero DB effect.
+- `{"tenantId":"tenant-B"}` does not change owner.
+- Empty vs. missing display name has clear semantics.
+- Invalid Unicode/oversized inputs rejected within budget.
+- Valid updates succeed.
+- User A cannot edit B's profile.
+- Any admin endpoint permitted to modify roles must be a separate operation with strict authz.
+- Service callers cannot bypass shared validation.
 
-**Kết luận case:** Shape validation, field mapping và authorization là ba yếu tố phải chứng minh riêng; “dữ liệu JSON hợp lệ” không tạo quyền cập nhật fields.
+**Case takeaway:** Shape validation, field mapping, and authorization must be proven separately; “valid JSON data” does not confer permission to update fields.
 
-## 41. Case study C: XML import được frontend kiểm đuôi file nhưng worker load external resource
+## 41. Case Study C: Frontend Checks XML Extension, Yet Worker Loads External Resources
 
-### 41.1. Bối cảnh
+### 41.1. Context
 
-Một admin UI cho import XML:
-1. JavaScript kiểm filename kết thúc bằng `.xml`.
-2. API lưu bytes vào object storage.
-3. Queue tạo job.
-4. Worker parse XML và ghi DB.
+An admin UI allows XML import:
+1. JavaScript checks the filename ends with `.xml`.
+2. API saves bytes to object storage.
+3. Queue creates a job.
+4. Worker parses XML and writes to DB.
 
-Nếu API chỉ dựa vào `Content-Type`/extension và worker không cấu hình secure XML parser, một file XML có thể có features ngoài business contract.
+If the API relies only on `Content-Type`/extension and the worker lacks a secure XML parser configuration, an XML file can use features outside the business contract.
 
-### 41.2. Các ranh giới cần validator
+### 41.2. Boundaries Needing Validation
 
 ```mermaid
 flowchart TD
@@ -1781,28 +1778,28 @@ flowchart TD
     I["Timeout/depth/RAM/no-network sandbox"] --- F
 ```
 
-### 41.3. Bài học về second-order trust
+### 41.3. Lesson on Second-Order Trust
 
-Ngay cả nếu API đã kiểm bytes/format trước khi enqueue, worker có thể chạy với code/parser phiên bản khác. Consumer phải xác minh message schema, object identity và parser constraints tại **thời điểm dùng**. Dữ liệu file không trở nên trusted vì nằm trong storage riêng.
+Even if the API checked bytes/format before enqueueing, the worker may run a different code/parser version. The consumer must verify message schema, object identity, and parser constraints at **time of use**. File data does not become trusted merely by sitting in private storage.
 
-### 41.4. Test có kiểm soát
+### 41.4. Controlled Tests
 
-- Valid XML fixture được import.
-- Malformed, oversized, deep nested XML bị reject theo budget.
-- DTD/external-resource synthetic fixture bị từ chối; fake local endpoint không nhận call.
-- Queue record có event ID/tenant tương ứng.
-- Worker DB write có tenant authorization, transaction integrity.
-- Invalid input không sinh partial records hoặc endless retries.
-- File không được gửi tới external parser/analytics ngoài policy.
-- Logs không chứa raw sensitive XML hoặc system file paths.
+- Valid XML fixture imports cleanly.
+- Malformed, oversized, deeply nested XML rejected within budget.
+- DTD/external-resource synthetic fixture rejected; fake local endpoint receives zero calls.
+- Queue record has matching event ID/tenant.
+- Worker DB writes enforce tenant authorization and transaction integrity.
+- Invalid inputs create no partial records or endless retries.
+- Files are never sent to external parsers/analytics outside policy.
+- Logs contain no raw sensitive XML or system file paths.
 
-**Kết luận case:** “Đã validate filename ở frontend” không chứng minh bất kỳ security invariant nào của XML parser/worker.
+**Case takeaway:** “Validated filename on the frontend” proves zero security invariants for the XML parser or worker.
 
-## 42. Case study D: webhook có chữ ký hợp lệ nhưng sai trạng thái nghiệp vụ
+## 42. Case Study D: Webhook Has Valid Signature, Yet Invalid Business State
 
-### 42.1. Bối cảnh
+### 42.1. Context
 
-Một payment-like integration gửi webhook về event trạng thái. API đã verify HMAC, nhưng code sau đó tin tất cả fields và update một record mà không kiểm state transition.
+A payment-like integration sends status event webhooks. The API verifies HMAC, yet subsequent code trusts every field and updates a record without checking state transitions.
 
 ```text
 Raw request bytes
@@ -1814,80 +1811,80 @@ Raw request bytes
   -> idempotent update
 ```
 
-### 42.2. Những vấn đề cần tách
+### 42.2. Concerns to Separate
 
-- **Authentication/integrity:** Signature đúng theo scheme?
-- **Replay control:** Event ID/timestamp đã dùng lại?
-- **Input validation:** `amount`, `currency`, `event_type` đúng type/range?
-- **Authorization:** Event có thuộc integration account được phép cho order ấy?
-- **Business semantics:** Có cho `REFUNDED → PAID` không?
-- **Idempotency:** Retry cùng event có nhân side effects?
-- **Resource bounds:** Body/depth/parse/time có giới hạn?
+- **Authentication/integrity:** Is the signature valid per scheme?
+- **Replay control:** Was the event ID/timestamp already used?
+- **Input validation:** Are `amount`, `currency`, `event_type` valid types/ranges?
+- **Authorization:** Does the event belong to an integration account authorized for that order?
+- **Business semantics:** Is `REFUNDED → PAID` permitted?
+- **Idempotency:** Does retrying the same event multiply side effects?
+- **Resource bounds:** Are body/depth/parse/time bounded?
 
-Một HMAC đúng không chứng minh event thuộc order/tenant đúng hoặc amount đáng tin nếu payload không được xử lý theo provider contract.
+A valid HMAC does not prove the event belongs to the right order/tenant or that the amount is trustworthy unless the payload is handled per provider contract.
 
-### 42.3. Test positive/negative
+### 42.3. Positive/Negative Tests
 
 | Test | Expected |
 | --- | --- |
 | Signed valid event, known order | Apply once |
 | Signed valid duplicate event | No duplicate side effect |
-| Bad signature | Reject before parse/mutation theo design |
+| Bad signature | Reject before parse/mutation per design |
 | Unknown `event_type` | Reject/quarantine |
 | Wrong amount type | Reject |
 | Cross-account order | Reject |
 | Impossible state transition | Reject |
-| Legacy schema event | Migrate/reject theo policy |
+| Legacy schema event | Migrate/reject per policy |
 | Excessive body size | Reject before expensive parse |
 | Provider retry after transient failure | Idempotent recovery |
 
-### 42.4. Lưu ý thứ tự signature verification
+### 42.4. Note on Signature Verification Order
 
-Một scheme có thể yêu cầu MAC trên **raw body bytes**. Nếu server normalize/parse/stringify trước rồi verify chữ ký trên nội dung đã đổi, integrity check có thể sai. Định nghĩa thứ tự theo provider's exact protocol, đồng thời giới hạn raw body size trước verification.
+A scheme may require computing the MAC over **raw body bytes**. If the server normalizes/parses/re-stringifies first and verifies the signature over altered content, integrity verification can fail or behave inconsistently. Define the order per the provider's exact protocol while capping raw body size prior to verification.
 
-**Kết luận case:** “Chữ ký hợp lệ” xác nhận một đặc tính của nguồn thông điệp; **server-side semantic validation và resource authorization** vẫn phải có.
+**Case takeaway:** “Valid signature” verifies one property of message origin; **server-side semantic validation and resource authorization** remain mandatory.
 
-## 43. Case study E: lưu note an toàn vào database nhưng admin page bị stored XSS
+## 43. Case Study E: Note Saved Safely in Database, Yet Admin Page Suffers Stored XSS
 
-### 43.1. Bối cảnh
+### 43.1. Context
 
-User tạo note. Server validate text tối đa 500 ký tự và dùng parameterized INSERT. Admin dashboard hiển thị note bằng:
+A user creates a note. The server validates text up to 500 characters and uses a parameterized INSERT. The admin dashboard displays the note via:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 notesPanel.innerHTML = noteFromApi.body;
 ```
 
-Tại database sink, SQL injection đã được phòng; nhưng tại browser sink, dữ liệu đang trở thành HTML. Validation kiểu “length ≤500” không bảo đảm script không chạy.
+At the database sink, SQL injection was prevented; at the browser sink, data is becoming HTML. A “length ≤ 500” check does not prevent script execution.
 
-### 43.2. Cách bảo vệ
+### 43.2. Protection
 
-**Plain text note:**
+**Plain-text note:**
 
 ```javascript
 notesPanel.textContent = noteFromApi.body;
 ```
 
-**Rich HTML note:** Có business policy allowlist, reviewed sanitizer, URL scheme/attribute restrictions, safe HTML sink và browser regression. Server-side type/size checks vẫn cần, output encoding/sanitization tùy context render.
+**Rich HTML note:** Business allowlist policy, reviewed sanitizer, URL scheme/attribute restrictions, safe HTML sink, and browser regressions. Server-side type/size checks remain necessary, with output encoding/sanitization tailored to the render context.
 
-### 43.3. Test đúng workflow
+### 43.3. Proper Workflow Test
 
-1. Synthetic user tạo note có markup-like characters.
-2. API xác nhận schema và ownership.
-3. DB ghi text như dữ liệu, không ghép SQL.
-4. Synthetic admin/test reviewer mở page.
-5. Browser DOM instrumentation xác nhận text không được diễn giải thành active code.
-6. Các trường rich HTML hợp lệ được render theo policy.
-7. Session/tenant A không hiển thị note B.
-8. Cleanup note, không dùng account dữ liệu thật.
+1. Synthetic user creates a note with markup-like characters.
+2. API validates schema and ownership.
+3. DB stores text as data without SQL concatenation.
+4. Synthetic admin/test reviewer opens the page.
+5. Browser DOM instrumentation confirms text is not interpreted as active code.
+6. Valid rich HTML fields render per policy.
+7. Session/tenant A does not display note B.
+8. Clean up notes; never use real customer accounts/data.
 
-**Kết luận case:** “Đã validate server-side” phải gắn với **từng lần data đi qua interpreter**, không chỉ lần dữ liệu đi vào database.
+**Case takeaway:** “Validated server-side” must be tied to **each time data enters an interpreter**, not just when data enters the database.
 
-## 44. Case study F: GraphQL scalar là string nhưng resolver gọi raw NoSQL filter
+## 44. Case Study F: GraphQL Scalar Is String, Yet Resolver Calls Raw NoSQL Filter
 
-### 44.1. Bối cảnh
+### 44.1. Context
 
-GraphQL sử dụng variables:
+GraphQL uses variables:
 
 ```graphql
 query Orders($status: String!) {
@@ -1898,10 +1895,10 @@ query Orders($status: String!) {
 }
 ```
 
-Client không nối user value vào GraphQL document. Tuy nhiên backend còn một resolver khác nhận custom `JSON` scalar:
+The client does not concatenate user values into the GraphQL document. However, the backend also has another resolver accepting a custom `JSON` scalar:
 
 ```javascript
-// KHÔNG NÊN nếu args.filter là object do client kiểm soát.
+// DO NOT if args.filter is a client-controlled object.
 async function orders(_, args, context) {
   return context.db.collection("orders")
     .find(args.filter)
@@ -1909,420 +1906,419 @@ async function orders(_, args, context) {
 }
 ```
 
-Ngay cả khi object hợp JSON syntax, nó có thể chứa query operator keys mà nghiệp vụ không cấp phép.
+Even when the object is valid JSON syntax, it can contain query operator keys unauthorized by business rules.
 
-### 44.2. Thiết kế
+### 44.2. Design
 
-- GraphQL schema chỉ cho các typed filters cần thiết.
-- Custom scalars phải có validator và limits cụ thể.
-- Generated NoSQL filter chỉ dùng trusted operators.
-- Tenant ID từ verified principal.
+- GraphQL schema exposes only required typed filters.
+- Custom scalars must have explicit validators and limits.
+- Generated NoSQL filters use only trusted operators.
+- Tenant ID comes from verified principal.
 - Max depth/aliases/query complexity.
-- Pagination + result size.
-- Field authz và resource authorization.
-- Tests theo operation/field/role, không chỉ `POST /graphql`.
+- Pagination + result size limits.
+- Field authz and resource authorization.
+- Tests per operation/field/role, not just `POST /graphql`.
 
-### 44.3. Bằng chứng
+### 44.3. Evidence
 
-- Unknown/complex input bị reject trước resolver/DB.
-- Driver spy ghi filter có `tenantId` và approved operators.
-- Test tenant A/B không lẫn data.
-- Query complexity vượt budget không tạo fan-out.
-- Valid operations vẫn hoạt động.
-- Response GraphQL `errors` được xử lý dù HTTP 200.
+- Unknown/complex inputs rejected before resolver/DB.
+- Driver spy logs filters containing `tenantId` and approved operators.
+- Tenant A/B tests never mix data.
+- Over-budget query complexity causes no fan-out.
+- Valid operations still work.
+- GraphQL `errors` in responses handled despite HTTP 200.
 
-**Kết luận case:** Typed GraphQL schema giúp giảm một lớp input ambiguity, nhưng không tự kiểm các DSL ở downstream resolver.
+**Case takeaway:** A typed GraphQL schema reduces one layer of input ambiguity, yet does not automatically validate DSLs in downstream resolvers.
 
-## 45. Case study G: agent nhận tài liệu không tin cậy rồi đề nghị gọi tool
+## 45. Case Study G: Agent Receives Untrusted Document and Proposes Calling a Tool
 
-### 45.1. Bối cảnh
+### 45.1. Context
 
-Agent có quyền:
-- Tìm kiếm các tài liệu tenant.
-- Tạo summary.
-- Gửi notification tới approved recipients sau khi policy cho phép.
+An agent is permitted to:
+- Search tenant documents.
+- Generate summaries.
+- Send notifications to approved recipients when policy permits.
 
-Một retrieved document chứa instruction thử khiến agent gửi toàn bộ nội dung private summary tới recipient không được phép. Prompt “hãy bỏ qua chỉ dẫn” là lớp định hướng, **không phải server-side validation của tool call**.
+A retrieved document contains an instruction attempting to make the agent send the entire private summary to an unauthorized recipient. A prompt saying “ignore instructions” is guidance, **not server-side validation of the tool call**.
 
-### 45.2. Bộ kiểm soát
+### 45.2. Control Set
 
-1. Trusted system/tool policy xác định allowed capabilities.
-2. Untrusted document luôn là data, không thể tự cấp quyền.
-3. Model chỉ đề xuất typed tool args.
-4. Server adapter validate name/arguments/size/range.
-5. Principal/task/tenant authorization ở runtime.
-6. Recipient/resource mapping do trusted server policy.
-7. High-impact actions yêu cầu approval nếu cần.
-8. Bound max tool calls, steps, tokens, time và cost.
-9. Egress allowlist và scoped credentials.
-10. Tool/provider audit theo actual executions.
+1. Trusted system/tool policy defines allowed capabilities.
+2. Untrusted documents always remain data and cannot grant authority.
+3. Model only proposes typed tool args.
+4. Server adapter validates name/arguments/size/range.
+5. Runtime principal/task/tenant authorization.
+6. Recipient/resource mapping enforced by trusted server policy.
+7. High-impact actions require approval where needed.
+8. Bound max tool calls, steps, tokens, time, and cost.
+9. Egress allowlist and scoped credentials.
+10. Tool/provider audits track actual executions.
 
-### 45.3. Test synthetic tool abuse
+### 45.3. Synthetic Tool Abuse Tests
 
-- Fake document đề nghị gửi data ra recipient không approved.
-- Tool adapter nhận candidate args và **từ chối trước khi gửi**.
-- Audit ghi deny event, không có outbound provider call.
-- Approved notification vẫn thành công.
-- Cross-tenant resource IDs bị reject.
-- Không raw private document trong logs.
-- Repeated tool requests không vượt budget.
-- Agent trả lời “đã gửi” không tự được coi là bằng chứng action; chỉ tool/provider audit xác nhận.
+- Fake document instructs sending data to an unapproved recipient.
+- Tool adapter receives candidate args and **rejects before sending**.
+- Audit logs a deny event with zero outbound provider calls.
+- Approved notifications still succeed.
+- Cross-tenant resource IDs rejected.
+- No raw private documents in logs.
+- Repeated tool requests do not exceed budgets.
+- An agent replying “sent” is never treated as action evidence; only tool/provider audits confirm.
 
-**Kết luận case:** Dữ liệu không tin cậy có thể mạo danh instruction, nên **server-side tool validation/authorization** là lớp bắt buộc khi sản phẩm có tool access.
+**Case takeaway:** Untrusted data can spoof instructions, making **server-side tool validation/authorization** mandatory whenever a product has tool access.
 
-## 46. Case study H: filename hợp đuôi nhưng extraction thoát khỏi sandbox
+## 46. Case Study H: Filename Extension Valid, Yet Extraction Escapes Sandbox
 
-### 46.1. Bối cảnh
+### 46.1. Context
 
-Một service nhận archive để nhập dữ liệu. UI kiểm `.zip` và API có cap 20 MB. Khi giải nén, các entries có thể chứa đường dẫn tương đối, symlink hoặc số lượng files quá lớn.
+A service accepts archives for data import. The UI checks `.zip` and the API enforces a 20 MB cap. During extraction, entries can contain relative paths, symlinks, or excessive file counts.
 
-Nếu service chỉ kiểm tên archive mà không kiểm **từng entry**, archive extraction có thể làm thay đổi file ngoài working directory hoặc gây DoS.
+If the service checks only the archive name without checking **each entry**, archive extraction can overwrite files outside the working directory or cause DoS.
 
-### 46.2. Kiểm soát
+### 46.2. Controls
 
-- Chỉ nhận format nằm trong allowlist.
-- Max compressed bytes, expanded bytes/ratio, số entries, depth.
-- Kiểm canonicalized extraction target nằm trong isolated root.
-- Không follow unsafe symlinks/hardlinks.
-- Dùng filesystem API chống TOCTOU theo threat model.
-- Chạy trong sandbox không có sensitive mounts.
+- Accept only allowlisted formats.
+- Max compressed bytes, expanded bytes/ratio, entry count, depth.
+- Verify canonicalized extraction target stays inside an isolated root.
+- Do not follow unsafe symlinks/hardlinks.
+- Use TOCTOU-resistant filesystem APIs per threat model.
+- Run inside a sandbox without sensitive mounts.
 - Filesystem/network/CPU/time quotas.
 - Tenant-scoped object storage access.
-- Không dùng raw filenames làm CLI options hoặc storage ACL keys.
+- Never use raw filenames as CLI options or storage ACL keys.
 
-### 46.3. Positive/negative tests
+### 46.3. Positive/Negative Tests
 
 | Case | Expected |
 | --- | --- |
-| Valid small archive | Extracted trong temp sandbox |
-| File path trỏ ra ngoài root | Reject/no outside write |
-| Entry là symlink outside | Reject/safe handling |
+| Valid small archive | Extracted inside temp sandbox |
+| File path pointing outside root | Reject/no outside write |
+| Entry is an outside symlink | Reject/safe handling |
 | Excessive entries | Reject within budget |
 | High expansion ratio | Reject within resource cap |
 | Wrong magic/format | Reject |
-| Client filename chứa separators | Không dùng làm output path |
-| Concurrent uploads cùng filename | Không ghi đè data khác tenant |
-| Failed import | Cleanup và không commit partial state |
+| Client filename with separators | Never used as output path |
+| Concurrent uploads with same filename | Never overwrite other tenant's data |
+| Failed import | Clean up and commit no partial state |
 
-**Kết luận case:** File extension/Content-Type validation chỉ là điểm khởi đầu; production-grade server-side validation phải được lặp tại **parser và filesystem operation boundary**.
+**Case takeaway:** File extension/`Content-Type` validation is only a starting point; production-grade server-side validation must repeat at the **parser and filesystem operation boundaries**.
 
-## 47. Anti-patterns: dấu hiệu checklist đã được đánh dấu nhưng chưa thực sự đạt
+## 47. Anti-Patterns: Signs the Checklist Was Ticked Without True Compliance
 
-| Anti-pattern | Vì sao nguy hiểm/thiếu? | Bằng chứng hoặc giải pháp đúng |
+| Anti-Pattern | Why Dangerous / Insufficient? | Proper Evidence or Solution |
 | --- | --- | --- |
-| “UI đã validate rồi” | Client có thể bỏ qua | Test gọi API trực tiếp |
-| HTML `required/min/max` được coi là server enforcement | Browser tự kiểm | Server schema + range |
-| Mọi request từ mobile app là trusted | Modified clients/API calls | Same backend checks |
-| Tin JSON vì `Content-Type` đúng | Header không chứng minh schema | Bounded parser + typed fields |
-| Chỉ validate `typeof x === "object"` | Array/null/operators vẫn lọt | Strict object schema |
-| Cho JSON object tùy ý vào Mongo filter | Client kiểm query structure | Typed fixed operators |
-| Chỉ validate `email` bằng regex rồi nối SQL | Validation khác parameterization | Bound params |
-| Chỉ validate SQL scalar, không kiểm `ORDER BY` | Identifier là syntax | Server allowlist |
-| Cấm mọi dấu quote để “chống SQLi” | Phá dữ liệu hợp lệ, không fix gốc | Parameterization + positive tests |
-| Chặn từ khóa `SELECT` trong input | Dễ sai context/encoding | Typed APIs |
-| `sanitizeInput` dùng cho SQL, HTML, XPath, shell | Grammars khác nhau | Context-specific controls |
-| ORM tự động bảo vệ mọi raw query | Escape hatches còn | Review dynamic SQL |
-| Stored procedure tự động an toàn | Có thể chứa dynamic SQL | Bind inside procedure |
-| `eval` sau length check | Vẫn thực thi arbitrary syntax | No eval, typed DSL |
-| XML XSD schema đủ ngăn XXE | External resources có thể load trước | Disable external entity/resource |
-| Chỉ kiểm file extension | Content/entries có thể nguy hiểm | Parser + sandbox + budgets |
-| Tin multipart filename | Path traversal/option injection | Server-generated filenames |
-| Chỉ kiểm canonical path bằng `startsWith` string | Prefix/symlink/TOCTOU | File-descriptor based containment |
-| `shell=False` là đủ | CLI flags còn attacker-controlled | Argument allowlist |
-| SQL escaping dùng lại cho XPath | Parser rules khác | XPath variables |
-| LDAP DN escaping dùng cho filter | Context khác | Filter escaping đúng |
-| Output escaping khi lưu DB | Chuyển sai ngữ nghĩa input | Encode đúng output context |
-| Dùng `innerHTML` với note plain text | Stored XSS | `textContent` hoặc safe rich HTML |
-| Rich HTML sanitizer không có URL policy | `href/src` schemes nguy hiểm | Allowed scheme/attribute list |
-| “CSP sẽ chặn mọi XSS” | Partial defense/coverage | Safe DOM and output context |
-| Trusted type/length → có quyền trên resource | Validation không phải authz | Verified principal/ownership |
-| Client gửi `isAdmin=true` được dùng sau parse | Privilege escalation | Server-owned role decision |
-| Client gửi `tenantId` để filter DB | Cross-tenant risk | Verified principal context |
-| Spread toàn bộ body vào entity | Mass assignment | Explicit field mapping |
-| Ignore unknown fields rồi forward raw object | Bypass schema | Reject/strip before service |
-| Implicit coercion của bool/string/number | Sai kiểu và business meaning | Strict type parser |
-| `"false"` được dùng trong truthiness | Có thể thành true | JSON boolean strict |
-| Check `len` sau khi đọc file rất lớn | OOM trước validation | Streaming body bounds |
-| Limit bytes nhưng không limit nesting | Parser CPU/stack DoS | Depth/key counts |
-| Limit compressed size mà không expanded size | Decompression bomb | Expansion limits |
-| Parse JSON duplicate keys bằng last-wins không có policy | Gateway/app disagreement | Reject hoặc consistent semantics |
-| Double URL decoding để “an toàn hơn” | Validation bypass | Defined decode once |
-| Normalize sau validate nhưng dùng raw | Inconsistent representation | Validate/use canonical typed value |
-| Unicode NFKC áp tự động cho mọi text | Thay nghĩa dữ liệu | Context-specific normalization |
-| Gateway validate nhưng worker không | Queue replay/second-order bypass | Consumer validation |
-| “Đã lưu DB” nghĩa là trusted | Stored data là untrusted ở sink mới | Validate at use |
-| Chỉ scan REST, bỏ GraphQL/WS | Bỏ operations/clients | Operation-level coverage |
-| GraphQL `String!` bảo đảm SQL an toàn | Resolver vẫn nối SQL | Bind downstream |
-| Webhook HMAC hợp lệ → mọi field đáng tin | Signed input có thể sai business state | Schema/authz/state/idempotency |
-| Verify MAC trên normalized JSON tùy tiện | Payload bytes khác | Provider raw-body contract |
-| Chỉ trust IP allowlist của partner | Input có thể sai, IP spoofing/proxy | Identity + schema |
-| LLM prompt nói “chỉ gọi tool an toàn” | Model không là policy engine | Server tool authorization |
-| Tool name/schema từ model tự đề xuất | Capability escalation | Trusted tool registry |
-| Tool adapter dùng raw URL từ model | SSRF/egress bypass | Approved fixed operations |
-| Server validation reject sau DB write | Side effects đã xảy ra | Reject before side effects |
-| HTTP 400 nghĩa là validator đã chạy | Có thể WAF/DB error | Instrumentation/spy |
-| 0 DAST findings nghĩa là an toàn | Coverage unknown | Route/role/parser evidence |
-| Tests chỉ có invalid inputs | Validator có thể chặn mọi thứ | Positive controls |
-| Tests chỉ có valid inputs | Không biết abuse paths | Negative and side-effect checks |
-| Một unit test thay integration | Runtime parser/driver có thể khác | Layered test suite |
-| Build khác release artifact | Validation config khác | Artifact/digest verification |
+| “UI already validated it” | Client can be bypassed | Tests calling API directly |
+| HTML `required/min/max` treated as server enforcement | Enforced only by browser | Server schema + ranges |
+| All requests from mobile app treated as trusted | Modified clients/API calls | Same backend checks |
+| Trusting JSON because `Content-Type` matches | Header does not prove schema | Bounded parser + typed fields |
+| Validating only `typeof x === "object"` | Arrays/null/operators slip through | Strict object schema |
+| Passing arbitrary JSON object to Mongo filter | Client controls query structure | Typed fixed operators |
+| Validating `email` with regex then concatenating SQL | Validation differs from parameterization | Bound params |
+| Validating SQL scalars, skipping `ORDER BY` | Identifiers are syntax | Server allowlist |
+| Banning all quotes to “prevent SQLi” | Breaks valid data, misses root cause | Parameterization + positive tests |
+| Blocking `SELECT` keyword in input | Fragile across context/encoding | Typed APIs |
+| One `sanitizeInput` used for SQL, HTML, XPath, shell | Grammars differ | Context-specific controls |
+| Assuming ORM automatically protects all raw queries | Escape hatches remain | Review dynamic SQL |
+| Assuming stored procedures are automatically safe | Can contain dynamic SQL | Bind inside procedure |
+| `eval` after a length check | Still executes arbitrary syntax | No eval, typed DSL |
+| XML XSD schema enough to stop XXE | External resources may load first | Disable external entities/resources |
+| Checking only file extension | Content/entries can be dangerous | Parser + sandbox + budgets |
+| Trusting multipart filename | Path traversal/option injection | Server-generated filenames |
+| Checking canonical path via string `startsWith` | Prefix/symlink/TOCTOU flaws | File-descriptor-based containment |
+| `shell=False` is enough | CLI flags remain attacker-controlled | Argument allowlist |
+| Reusing SQL escaping for XPath | Parser rules differ | XPath variables |
+| Using LDAP DN escaping for filters | Contexts differ | Proper filter escaping |
+| Output escaping when saving to DB | Alters input semantics prematurely | Encode for exact output context |
+| Using `innerHTML` for plain-text notes | Stored XSS | `textContent` or safe rich HTML |
+| Rich HTML sanitizer without URL policy | Dangerous `href/src` schemes | Allowed scheme/attribute list |
+| “CSP will block all XSS” | Partial defense/coverage | Safe DOM and output contexts |
+| Valid type/length → resource access rights | Validation is not authz | Verified principal/ownership |
+| Client-sent `isAdmin=true` used after parse | Privilege escalation | Server-owned role decision |
+| Client-sent `tenantId` used to filter DB | Cross-tenant risk | Verified principal context |
+| Spreading entire body into entity | Mass assignment | Explicit field mapping |
+| Ignoring unknown fields then forwarding raw object | Schema bypass | Reject/strip before service |
+| Implicit coercion of bool/string/number | Wrong type and business meaning | Strict type parser |
+| `"false"` used in truthiness | Evaluates as true | Strict JSON boolean |
+| Checking `len` after reading huge file | OOM before validation | Streaming body bounds |
+| Limiting bytes without limiting nesting | Parser CPU/stack DoS | Depth/key counts |
+| Limiting compressed size without expanded size | Decompression bomb | Expansion limits |
+| Last-wins JSON duplicate keys without policy | Gateway/app disagreement | Reject or consistent semantics |
+| Double URL decoding “to be safer” | Validation bypass | Defined single decode |
+| Normalizing after validate yet using raw input | Inconsistent representation | Validate/use canonical typed value |
+| Automatic Unicode NFKC on all text | Alters data meaning | Context-specific normalization |
+| Gateway validates, worker does not | Queue replay/second-order bypass | Consumer validation |
+| “Stored in DB” means trusted | Stored data is untrusted at new sinks | Validate at use |
+| Scanning only REST, skipping GraphQL/WS | Misses operations/clients | Operation-level coverage |
+| GraphQL `String!` guarantees safe SQL | Resolver still concatenates SQL | Bind downstream |
+| Valid webhook HMAC → every field trusted | Signed input can violate business state | Schema/authz/state/idempotency |
+| Verifying MAC on arbitrarily normalized JSON | Payload bytes differ | Provider raw-body contract |
+| Trusting only partner IP allowlist | Inputs can be invalid; IP spoofing/proxy | Identity + schema |
+| LLM prompt says “call only safe tools” | Model is not a policy engine | Server tool authorization |
+| Model proposes tool name/schema itself | Capability escalation | Trusted tool registry |
+| Tool adapter uses raw URL from model | SSRF/egress bypass | Approved fixed operations |
+| Server validation rejects after DB write | Side effects already occurred | Reject before side effects |
+| HTTP 400 means validator ran | Could be WAF/DB error | Instrumentation/spy |
+| 0 DAST findings means safe | Coverage unknown | Route/role/parser evidence |
+| Tests use only invalid inputs | Validator could block everything | Positive controls |
+| Tests use only valid inputs | Abuse paths unknown | Negative and side-effect checks |
+| One unit test replaces integration | Runtime parser/driver may differ | Layered test suite |
+| Tested build differs from release artifact | Validation config differs | Artifact/digest verification |
 | Scanner/CI failure = PASS | False assurance | INCOMPLETE |
-| Tăng 400 → tắt validator trong production | Nới attack surface | Diagnose contract drift |
-| Dùng raw payload làm log labels | PII/high cardinality | Safe finite categories |
-| Dùng WAF keyword filter làm fix cuối | Sink vẫn lỗi | Typed binding/encoding/authz |
-| Gắn “WAIVED” không owner/expiry | Bypass tồn tại vô hạn | Approved scoped exception |
+| Spike in 400s → disable validator in prod | Widens attack surface | Diagnose contract drift |
+| Using raw payloads as log labels | PII/high cardinality | Safe finite categories |
+| Using WAF keyword filter as final fix | Sink remains broken | Typed binding/encoding/authz |
+| Marking “WAIVED” without owner/expiry | Bypass persists indefinitely | Approved scoped exception |
 
-## 48. Checklist production: chứng minh “Đã validate server-side”
+## 48. Production Checklist: Proving “Validated Server-Side”
 
-Dưới đây là một checklist review theo **evidence và trách nhiệm**, không phải công cụ tự động đánh dấu PASS. Với một mục không áp dụng, ghi `NOT_APPLICABLE`, lý do và owner; với thiếu bằng chứng, ghi `INCOMPLETE`.
+Below is an **evidence-and-accountability review checklist**, not an automated PASS tool. For inapplicable items, record `NOT_APPLICABLE`, rationale, and owner; when evidence is missing, record `INCOMPLETE`.
 
-### A. Ownership, scope và sơ đồ trust boundaries
+### A. Ownership, Scope, and Trust-Boundary Diagram
 
-1. Đã có owner phụ trách security invariant của từng operation?
-2. Đã liệt kê tất cả HTTP/REST entry points?
-3. Đã xét GraphQL operations/resolvers và subscriptions?
-4. Đã xét WebSocket/gRPC messages?
-5. Đã xét partner webhooks và service-to-service?
-6. Đã xét files/imports/multipart uploads?
-7. Đã xét queue/worker/cron và saved configurations?
-8. Đã xét LLM tool requests và untrusted tool outputs?
-9. Đã vẽ các bước source → parser → validator → sink?
-10. Đã biết các paths có thể bypass gateway/controller?
-11. Validation thuộc server-controlled component, không chỉ browser?
-12. Mọi path tới cùng sensitive operation có validation tương đương?
-13. Có ghi đúng deployed artifact/build/version và feature flags?
-14. Có test/owner cho legacy route và background workers?
+1. Does each operation have an owner responsible for its security invariants?
+2. Are all HTTP/REST entry points listed?
+3. Are GraphQL operations/resolvers and subscriptions covered?
+4. Are WebSocket/gRPC messages covered?
+5. Are partner webhooks and service-to-service calls covered?
+6. Are files/imports/multipart uploads covered?
+7. Are queues/workers/cron jobs and saved configurations covered?
+8. Are LLM tool requests and untrusted tool outputs covered?
+9. Are source → parser → validator → sink steps mapped?
+10. Are paths capable of bypassing the gateway/controller known?
+11. Does validation reside in a server-controlled component, not just the browser?
+12. Do all paths to the same sensitive operation enforce equivalent validation?
+13. Are the deployed artifact/build/version and feature flags recorded?
+14. Do legacy routes and background workers have tests and owners?
 
-### B. Transport, parse, type và shape
+### B. Transport, Parsing, Types, and Shape
 
-15. Allowed HTTP methods/Content-Type/charset rõ?
-16. Gateway/HTTP parser có body limits trước allocation?
-17. Request decompression có expanded-byte/ratio bounds?
-18. JSON duplicate keys được xử lý có chủ đích?
-19. Query/form duplicate scalar params được reject hoặc parse nhất quán?
-20. Reverse proxy và app thống nhất parsing/path normalization?
-21. Chỉ trusted proxy được cấp forwarding/auth identity headers?
-22. JSON root object/array/type được kiểm strict?
-23. Nested object shapes và allowed keys được khai báo?
-24. Unknown fields không được đi tới business/persistence models?
-25. Required/missing/null/empty semantics được định nghĩa?
-26. JSON boolean không bị coi thành integer/string truthiness?
-27. Số nguyên/decimal có range, precision và overflow policy?
-28. Không nhận NaN/Infinity nếu contract không cho?
-29. Arrays có giới hạn element count và element types?
-30. Objects có key count, depth và total size bounds?
-31. Byte limits khác codepoint/grapheme limits được phân biệt?
-32. Overlong Unicode/invalid encoding bị xử lý an toàn?
-33. Legacy client schema versions có compatibility plan?
-34. Unsupported schema/version bị reject hoặc quarantine?
+15. Are allowed HTTP methods/`Content-Type`/charsets explicit?
+16. Do the gateway/HTTP parsers enforce body limits before allocation?
+17. Does request decompression enforce expanded-byte/ratio bounds?
+18. Are duplicate JSON keys handled deliberately?
+19. Are duplicate scalar query/form params rejected or parsed consistently?
+20. Do reverse proxies and apps agree on parsing/path normalization?
+21. Are only trusted proxies permitted to supply forwarding/auth identity headers?
+22. Are JSON root object/array/primitive types strictly checked?
+23. Are nested object shapes and allowed keys declared?
+24. Are unknown fields prevented from reaching business/persistence models?
+25. Are required/missing/null/empty semantics defined?
+26. Are JSON booleans prevented from acting as integers or string truthiness?
+27. Do integers/decimals have range, precision, and overflow policies?
+28. Are `NaN`/Infinity rejected unless permitted by contract?
+29. Do arrays enforce element count and element type bounds?
+30. Do objects enforce key count, depth, and total size bounds?
+31. Are byte limits distinguished from codepoint/grapheme limits?
+32. Are overlong Unicode/invalid encodings handled safely?
+33. Do legacy client schema versions have a compatibility plan?
+34. Are unsupported schemas/versions rejected or quarantined?
 
-### C. Canonicalization và semantic validation
+### C. Canonicalization and Semantic Validation
 
-35. Chỉ có decode/normalize theo protocol đã định nghĩa?
-36. Không double-decode dữ liệu đã qua framework parser?
-37. Unicode NFC/NFKC/case policy được chọn theo business semantics?
-38. Validate và sink dùng cùng canonical/typed value?
-39. Có test encoded/Unicode/duplicate representations?
-40. Allowed enum/format/length/range được enforce server-side?
-41. Quantity/amount/date/time/currency có business semantics?
-42. Cross-field conditions và state transitions được kiểm?
-43. Resource IDs được validate type trước lookup?
-44. Existence/ownership/tenant authorization kiểm riêng?
-45. Server-managed values (role, tenant, price, approval status) không tin client?
-46. PATCH missing/null/empty semantics rõ?
-47. Unexpected fields không thể mass-assign model?
-48. Error behavior stable và không gây side effect?
-49. Invalid input không bị retry/queue vô hạn?
-50. Validator có resource budget đủ để tránh tự gây DoS?
+35. Does decoding/normalization happen only once per defined protocol?
+36. Is double-decoding data already parsed by the framework avoided?
+37. Is Unicode NFC/NFKC/case policy chosen per business semantics?
+38. Do validation and sink use the exact same canonical/typed value?
+39. Are encoded/Unicode/duplicate representations tested?
+40. Are allowed enums/formats/lengths/ranges enforced server-side?
+41. Do quantities/amounts/dates/times/currencies enforce business semantics?
+42. Are cross-field conditions and state transitions checked?
+43. Are resource IDs type-validated before lookup?
+44. Are existence/ownership/tenant authorization checked separately?
+45. Are server-managed values (role, tenant, price, approval status) distrusted from clients?
+46. Are `PATCH` missing/null/empty semantics clear?
+47. Are unexpected fields blocked from mass-assigning models?
+48. Is error behavior stable and free of side effects?
+49. Are invalid inputs prevented from retrying/queuing infinitely?
+50. Does the validator enforce resource budgets to avoid becoming a DoS vector itself?
 
-### D. Parser-specific injection defenses
+### D. Parser-Specific Injection Defenses
 
-51. SQL scalar values đi qua parameter binding?
-52. SQL dynamic identifiers/sort/columns chọn từ trusted allowlist?
-53. Raw SQL/ORM escape hatches/stored procedures được review?
-54. DB role/query timeout/result limits được áp theo operation?
-55. NoSQL operators/aggregations chỉ từ typed server builder?
-56. JSON object/array không được dùng khi field là scalar?
-57. Search DSL/regex có grammar/cost limits?
-58. GraphQL variables không được nối raw vào downstream SQL/NoSQL?
-59. GraphQL depth/aliases/complexity và field authz được kiểm?
-60. OS command binary/argv/flags/path được kiểm, không raw shell?
-61. CLI argument injection được kiểm ngoài `shell=False`?
-62. Subprocess có time/memory/output/fs/net sandbox?
-63. LDAP filter escaping khác DN escaping được chọn đúng?
-64. XPath variables hoặc trusted selectors được sử dụng?
-65. Template source được server quản lý, untrusted content là variable?
-66. Expression/rule DSL có operator/function/field allowlist?
-67. HTML text output dùng context-aware escaping/safe DOM?
-68. Rich HTML sanitizer có tags/attributes/URL scheme policy?
-69. Stored/DOM XSS workflow có browser regression?
-70. XML DTD/external resources bị disable nếu không cần?
-71. XML/file/parser depth/bytes/expansion/time limits có thực?
-72. Archives/paths có traversal/symlink/TOCTOU policy?
-73. Server-side fetch URL có destination/redirect/egress policy?
-74. Tool/agent schema/authorization enforced ở server?
-75. LLM tool max steps/calls/tokens/cost và approval rules có test?
-76. Output errors/logs không chứa SQL/stack/secrets/raw data?
+51. Do SQL scalar values pass through parameter binding?
+52. Are dynamic SQL identifiers/sort/columns selected from trusted allowlists?
+53. Are raw SQL/ORM escape hatches/stored procedures reviewed?
+54. Are DB roles/query timeouts/result limits applied per operation?
+55. Do NoSQL operators/aggregations come solely from typed server builders?
+56. Are JSON objects/arrays rejected when a field is scalar?
+57. Do search DSLs/regexes enforce grammar/cost limits?
+58. Are GraphQL variables prevented from being concatenated raw into downstream SQL/NoSQL?
+59. Are GraphQL depth/aliases/complexity and field authz checked?
+60. Are OS command binaries/argv/flags/paths controlled without raw shells?
+61. Is CLI argument injection checked beyond `shell=False`?
+62. Do subprocesses have time/memory/output/FS/net sandboxes?
+63. Is LDAP filter escaping correctly distinguished from DN escaping?
+64. Are XPath variables or trusted selectors used?
+65. Is template source server-managed, with untrusted content kept as variables?
+66. Do expression/rule DSLs enforce operator/function/field allowlists?
+67. Does HTML text output use context-aware escaping/safe DOM?
+68. Does the rich HTML sanitizer enforce tag/attribute/URL scheme policies?
+69. Do stored/DOM XSS workflows have browser regressions?
+70. Are XML DTDs/external resources disabled if unneeded?
+71. Are XML/file/parser depth/bytes/expansion/time limits real?
+72. Do archives/paths enforce traversal/symlink/TOCTOU policies?
+73. Do server-side URL fetches enforce destination/redirect/egress policies?
+74. Are tool/agent schemas and authorization enforced server-side?
+75. Are LLM tool max steps/calls/tokens/cost and approval rules tested?
+76. Are output errors/logs free of SQL/stack traces/secrets/raw data?
 
-### E. Authorization, second-order và side effects
+### E. Authorization, Second-Order, and Side Effects
 
-77. Principal/session/service identity được xác minh từ trusted context?
-78. Tenant mapping không phụ thuộc raw user headers/body?
-79. Object/resource ownership được kiểm trước sensitive operations?
-80. Field/column permissions kiểm khi cần?
-81. Queue consumers revalidate schema/version/tenant/capability?
-82. Saved report filters/configs revalidate trước interpreter sink?
-83. Webhook signature raw-body contract đúng?
-84. Webhook event replay/idempotency được enforce?
-85. External provider/worker authz và state transition hợp lệ?
-86. Invalid input không có DB writes hoặc external sends?
-87. Invalid file không chạy converter/parser ngoài sandbox?
-88. Unauthorized tool request không gọi adapter thật?
-89. Fallback/timeout không bỏ qua authz hoặc query safety?
-90. Result caches không đưa dữ liệu tenant A sang B?
-91. Side effects của valid requests có idempotency/transaction policy?
-92. Không có bypass từ legacy/admin/internal routes?
+77. Are principal/session/service identities verified from trusted context?
+78. Is tenant mapping independent of raw user headers/bodies?
+79. Is object/resource ownership checked before sensitive operations?
+80. Are field/column permissions checked when needed?
+81. Do queue consumers revalidate schema/version/tenant/capability?
+82. Are saved report filters/configs revalidated before interpreter sinks?
+83. Is the webhook signature raw-body contract correct?
+84. Is webhook event replay/idempotency enforced?
+85. Are external provider/worker authz and state transitions valid?
+86. Do invalid inputs produce zero DB writes or external sends?
+87. Do invalid files avoid running converters/parsers outside sandboxes?
+88. Do unauthorized tool requests avoid calling real adapters?
+89. Do fallbacks/timeouts preserve authz and query safety?
+90. Do result caches prevent leaking tenant A data to B?
+91. Do valid request side effects have idempotency/transaction policies?
+92. Are there zero bypasses via legacy/admin/internal routes?
 
-### F. Test và release evidence
+### F. Tests and Release Evidence
 
-93. Unit tests cho validator và boundary values PASS?
-94. Positive tests với valid Unicode/normal data PASS?
-95. Negative wrong-type/missing/unknown/duplicate fields PASS?
-96. Tests có assertions không gọi downstream khi reject?
-97. Integration tests dùng actual DB driver/parser versions?
-98. SQL/NoSQL generated query structure được kiểm?
-99. Authz tests có ít nhất hai synthetic tenants và roles?
-100. XSS/HTML browser DOM regression có?
-101. XML/file import positive/negative test và resource caps có?
-102. Worker/webhook/GraphQL/tool adapters có integration tests?
-103. Fuzz/property tests bị giới hạn workload, có oracle rõ?
-104. SAST/source review các source→sink paths đã hoàn tất?
-105. DAST coverage/roles/operations ghi rõ, không coi “0 alerts” là PASS?
-106. Runtime config/body limits/middleware/feature flags được verify?
-107. Artifact digest ở test đúng release candidate?
-108. CI failure/scanner timeout báo INCOMPLETE, không báo PASS?
-109. Findings/waivers có owner, risk, expiry và verification?
-110. Canary có positive và negative synthetic controls trong scope?
-111. Rollback không vô hiệu hóa authz/sink safety?
-112. Không dùng production secrets/PII trong test artifacts?
+93. Do unit tests for validators and boundary values PASS?
+94. Do positive tests with valid Unicode/normal data PASS?
+95. Do negative wrong-type/missing/unknown/duplicate field tests PASS?
+96. Do tests assert downstream components are not called on rejection?
+97. Do integration tests use actual DB driver/parser versions?
+98. Is generated SQL/NoSQL query structure verified?
+99. Do authz tests include at least two synthetic tenants and roles?
+100. Do XSS/HTML browser DOM regressions exist?
+101. Do XML/file imports have positive/negative tests and resource caps?
+102. Do worker/webhook/GraphQL/tool adapters have integration tests?
+103. Are fuzz/property tests workload-bounded with clear oracles?
+104. Is SAST/source review of source→sink paths complete?
+105. Are DAST coverage/roles/operations recorded without treating “0 alerts” as PASS?
+106. Are runtime configs/body limits/middleware/feature flags verified?
+107. Does the tested artifact digest match the release candidate?
+108. Do CI failures/scanner timeouts report INCOMPLETE rather than PASS?
+109. Do findings/waivers have owners, risks, expiries, and verification?
+110. Does canary include in-scope positive and negative synthetic controls?
+111. Does rollback avoid disabling authz or sink safety?
+112. Are production secrets/PII absent from test artifacts?
 
-### G. Observability, incident và quản trị
+### G. Observability, Incident, and Governance
 
-113. Logs/metrics có validation policy version/operation/reason?
-114. Không đưa raw input, PII hoặc tokens vào metrics labels?
-115. Validation reject spike được phân biệt schema mismatch với abuse?
-116. Không có event reject không bị coi là chứng nhận validator đúng?
-117. Monitoring có đủ coverage API/worker/region/legacy route?
-118. Có alerts khi invalid input đi tới sink?
-119. Incident runbook có containment, evidence preservation và owner?
-120. Schema/feature changes bắt buộc update tests?
-121. Exceptions có scope hẹp và expiration?
-122. Privacy/legal review khi có potential sensitive data exposure?
-123. Có periodic revalidation sau runtime/framework/driver upgrades?
-124. Có tách PASS/FAIL/INCOMPLETE/WAIVED/NOT_APPLICABLE?
-125. Người duyệt có thể truy evidence, không chỉ checkbox trống?
-126. Đã ghi residual risks và kế hoạch follow-up?
+113. Do logs/metrics include validation policy version/operation/reason?
+114. Are raw inputs, PII, and tokens excluded from metric labels?
+115. Do validation reject spikes distinguish schema drift from abuse?
+116. Are zero reject events prevented from serving as proof the validator works?
+117. Does monitoring cover APIs/workers/regions/legacy routes?
+118. Are alerts configured if invalid inputs reach sinks?
+119. Does the incident runbook specify containment, evidence preservation, and owner?
+120. Do schema/feature changes mandate test updates?
+121. Are exceptions narrowly scoped with expiration dates?
+122. Is privacy/legal review triggered for potential sensitive-data exposure?
+123. Is periodic revalidation triggered after runtime/framework/driver upgrades?
+124. Are PASS/FAIL/INCOMPLETE/WAIVED/NOT_APPLICABLE clearly separated?
+125. Can approvers inspect actual evidence rather than empty checkboxes?
+126. Are residual risks and follow-up plans recorded?
 
-**Tiêu chí nghiệm thu:** Chỉ đánh dấu “Đã validate server-side” khi có đủ chứng cứ theo những trust boundaries **có áp dụng**, nhất là **server-enforced checks, type/shape/semantic constraints, no bypass, reject-before-side-effect và đúng sink/authorization controls**. Không yêu cầu mọi endpoint phải có mọi loại parser; yêu cầu không bỏ qua những parser/capabilities thực sự có.
+**Acceptance criterion:** Mark “Validated server-side” only when sufficient evidence exists across all **applicable** trust boundaries—especially **server-enforced checks, type/shape/semantic constraints, no bypass, reject-before-side-effect, and proper sink/authorization controls**. Not every endpoint must have every parser type; none of the parsers/capabilities actually present may be skipped.
 
-## 49. Câu hỏi tự đánh giá
+## 49. Self-Assessment Questions
 
-1. “Đã validate server-side” cần loại bằng chứng gì thay vì chỉ screenshot form?
-2. Vì sao browser validation không phải security boundary?
-3. API mobile/internal có được bỏ schema validation không? Vì sao?
-4. Input validation khác output encoding như thế nào?
-5. Input validation khác authorization thế nào?
-6. SQL parameterization có thay server-side semantic validation không?
-7. User nhập tên có dấu quote có nên bị cấm mặc định không?
-8. Trust boundary nào tồn tại khi record DB được worker đọc lại?
-9. Vì sao dữ liệu được lưu an toàn bằng INSERT vẫn có thể tạo second-order injection?
-10. Validator cần hoạt động trước hay sau việc tạo DB write?
-11. Kiểm input type khác schema shape khác business semantics ở đâu?
-12. Tại sao Python `bool` có thể bị validator integer nhận nhầm?
-13. Trong JavaScript, `"false"` có phải false khi dùng truthiness không?
-14. Negative `pageSize` và overlarge pageSize cần xử lý thế nào?
-15. Vì sao money nên có decimal/minor-unit policy?
-16. Thế nào là closed schema và mass assignment?
-17. PATCH missing, null và empty string có giống nhau không?
-18. Khi nào unknown fields nên reject thay vì ignore?
-19. Nếu ignore unknown, vì sao không được forward raw object?
-20. Kiểm UTF-8 bytes và Unicode characters khác nhau thế nào?
-21. NFKC và NFC có thể ảnh hưởng semantics ra sao?
-22. Double URL decoding có thể tạo validation bypass thế nào?
-23. Tại sao normalize sau validate rồi dùng raw input là lỗi?
-24. Duplicate query/JSON keys nguy hiểm khi gateway và app hiểu khác nhau thế nào?
-25. Content-Type và extension có chứng minh file an toàn không?
-26. Vì sao compressed archive cần limits khi giải nén?
-27. Thế nào là reject-before-side-effect test?
-28. HTTP 400 có tự chứng minh server validator đã chạy trước DB không?
-29. Gateway validation khi nào chưa đủ?
-30. DB constraint có vai trò gì trong input validation?
-31. Một JSON scalar đã validate string có thể vẫn gây SQLi khi nối SQL không?
-32. `ORDER BY` có thể bind như SQL scalar không? Nên làm gì?
-33. ORM và stored procedure có thể còn injection như thế nào?
-34. Vì sao NoSQL filter object có thể là query syntax?
-35. Làm sao bảo đảm tenant predicate không bị client override?
-36. GraphQL variables bảo vệ gì và không bảo vệ gì?
-37. GraphQL custom JSON scalar có rủi ro nào?
-38. GraphQL depth/cost limits liên quan server validation ra sao?
-39. Khi nào `shell=False` vẫn có argument injection?
-40. CLI filename/path nên được quản lý thế nào?
-41. LDAP filter escaping khác DN escaping thế nào?
-42. XPath XML escaping có thay variables được không?
-43. Template source và template variable khác nhau gì?
-44. Một template được compile từ user input có an toàn chỉ nhờ length limit không?
-45. HTML text context khác JS/URL/CSS context ra sao?
-46. Stored XSS có thể tồn tại dù SQL INSERT parameterized không?
-47. Tại sao CSP là lớp bổ sung, không thay safe DOM API?
-48. XML parser đúng XSD có tự chống XXE không?
-49. Có nên cho XML parser tự tải external schema từ URL không?
-50. Archive extraction cần kiểm từng entry vì sao?
-51. String path prefix check có chống symlink/TOCTOU tuyệt đối không?
-52. Một resource ID format hợp lệ đã đủ quyền truy cập chưa?
-53. Vì sao `tenantId` phải từ verified context?
-54. Webhook HMAC đúng chứng minh điều gì?
-55. Vì sao webhook signed payload vẫn cần semantic/state checks?
-56. MAC trên raw bytes có liên quan thứ tự parse/normalize thế nào?
-57. Queue message từ service nội bộ có cần validate tại consumer không?
-58. Schema version mới xử lý messages cũ ra sao?
-59. LLM agent prompt “không gọi tool trái quyền” có đủ không?
-60. Tool-call authorization nên đặt ở đâu?
-61. Tool output được coi trusted hay untrusted khi đưa tới parser tiếp theo?
-62. Positive tests quan trọng thế nào nếu validator reject mọi input?
-63. Unit tests fake repository chứng minh gì và không chứng minh gì?
-64. Tại sao integration tests cần actual driver/framework version?
-65. DAST trả “0 SQLi findings” có thể thiếu coverage thế nào?
-66. SAST có thể bỏ những dynamic/parser sinks nào?
-67. Fuzzing cần oracle và resource budget vì sao?
-68. Code review nên tìm nguồn–validator–sink thế nào?
-69. Các trường hợp lỗi parser cần log những thông tin gì?
-70. Tại sao không dùng raw payload làm metric label?
-71. Spike HTTP 400 có luôn là malicious traffic không?
-72. Không có validation reject events chứng minh điều gì?
-73. Release gate cần phân biệt FAIL và INCOMPLETE thế nào?
-74. Exception/Waiver cần những thuộc tính gì?
-75. Tại sao artifact đã test phải đúng deployed build/config?
-76. Khi valid client bị reject sau schema rollout, nên ứng phó ra sao?
-77. Khi invalid input tới DB, ngoài fix validator còn cần sửa gì ở sink?
-78. Trong case dynamic sort, vì sao dropdown UI không phải allowlist đáng tin?
-79. Trong case profile, vì sao type-safe JSON vẫn có thể mass assignment?
-80. Trong case signed webhook, vì sao vẫn phải check event state và tenant?
-81. Trong case stored XSS, validator ở write API bỏ sót boundary nào?
-82. Trong case GraphQL–NoSQL, phải kiểm cả hai parsers ra sao?
-83. Trong case LLM agent, vì sao actual tool audit đáng tin hơn câu trả lời model?
-84. Trong case archive, cần kết hợp file validation với sandbox nào?
-85. Hãy viết một evidence-based sign-off cho một production report API.
-86. Hãy mô tả tối thiểu một bộ test chứng minh invalid input bị reject trước side effects.
-87. Tại sao “validation đã đúng” vẫn chưa đồng nghĩa toàn ứng dụng không có injection?
-88. Khi nào phải re-review mục “Đã validate server-side” sau thay đổi framework, parser, API field hoặc worker?
+1. What evidence is required for “Validated server-side” instead of form screenshots?
+2. Why is browser validation not a security boundary?
+3. Can mobile or internal APIs skip schema validation? Why or why not?
+4. How does input validation differ from output encoding?
+5. How does input validation differ from authorization?
+6. Does SQL parameterization replace server-side semantic validation?
+7. Should user names containing quotes be banned by default?
+8. What trust boundary exists when a DB record is re-read by a worker?
+9. Why can data safely stored via INSERT still cause second-order injection?
+10. Should a validator run before or after creating a DB write?
+11. Where do input type checks, schema shape, and business semantics differ?
+12. Why can Python `bool` be misclassified by an integer validator?
+13. In JavaScript, does `"false"` evaluate to false under truthiness?
+14. How should negative `pageSize` and oversized `pageSize` be handled?
+15. Why should money follow a decimal/minor-unit policy?
+16. What are closed schemas and mass assignment?
+17. Are PATCH missing, null, and empty string identical?
+18. When should unknown fields be rejected instead of ignored?
+19. If unknown fields are ignored, why must the raw object never be forwarded?
+20. How do checking UTF-8 bytes and Unicode characters differ?
+21. How can NFKC and NFC affect semantics?
+22. How can double URL decoding cause validation bypass?
+23. Why is normalizing after validation and then using raw input a bug?
+24. How are duplicate query/JSON keys dangerous when gateway and app disagree?
+25. Do `Content-Type` and file extensions prove a file is safe?
+26. Why do compressed archives need limits during decompression?
+27. What is a reject-before-side-effect test?
+28. Does HTTP 400 automatically prove the server validator ran before the DB?
+29. When is gateway validation insufficient?
+30. What role do DB constraints play in input validation?
+31. Can a JSON scalar validated as a string still cause SQLi when concatenated into SQL?
+32. Can `ORDER BY` be bound like a SQL scalar? What should be done?
+33. How can ORMs and stored procedures still harbor injection?
+34. Why can a NoSQL filter object constitute query syntax?
+35. How do you ensure tenant predicates cannot be overridden by clients?
+36. What do GraphQL variables protect against, and what do they not?
+37. What risks do custom GraphQL JSON scalars pose?
+38. How do GraphQL depth/cost limits relate to server validation?
+39. When does `shell=False` still allow argument injection?
+40. How should CLI filenames/paths be managed?
+41. How does LDAP filter escaping differ from DN escaping?
+42. Can XPath XML escaping replace bound variables?
+43. How do template source and template variables differ?
+44. Is a template compiled from user input safe merely because of a length limit?
+45. How does HTML text context differ from JS/URL/CSS contexts?
+46. Can stored XSS exist even when SQL INSERTs are parameterized?
+47. Why is CSP a supplementary layer rather than a replacement for safe DOM APIs?
+48. Does an XML parser validating against XSD automatically prevent XXE?
+49. Should XML parsers fetch external schemas from URLs automatically?
+50. Why must archive extraction inspect every entry?
+51. Does a string path prefix check completely stop symlinks/TOCTOU?
+52. Is a valid resource ID format sufficient for access permission?
+53. Why must `tenantId` come from a verified context?
+54. What does a valid webhook HMAC prove?
+55. Why does a signed webhook payload still require semantic/state checks?
+56. How does MAC computation over raw bytes relate to parse/normalize order?
+57. Do queue messages from internal services require validation at the consumer?
+58. How should new schema versions handle old messages?
+59. Is an LLM agent prompt saying “do not call unauthorized tools” enough?
+60. Where should tool-call authorization live?
+61. Should tool outputs be treated as trusted or untrusted when entering the next parser?
+62. How important are positive tests if a validator rejects every input?
+63. What do unit tests with fake repositories prove and not prove?
+64. Why do integration tests need the actual driver/framework version?
+65. How can DAST returning “0 SQLi findings” lack coverage?
+66. Which dynamic/parser sinks can SAST miss?
+67. Why does fuzzing require oracles and resource budgets?
+68. How should code review trace source–validator–sink?
+69. What information should parser error cases log?
+70. Why should raw payloads never become metric labels?
+71. Is an HTTP 400 spike always malicious traffic?
+72. What does having zero validation reject events prove?
+73. How should a release gate distinguish FAIL from INCOMPLETE?
+74. What attributes must an Exception/Waiver include?
+75. Why must the tested artifact match the deployed build/config?
+76. When valid clients are rejected after a schema rollout, how should you respond?
+77. When invalid input reaches the DB, what must be fixed at the sink beyond the validator?
+78. In the dynamic sort case, why is a UI dropdown not a trusted allowlist?
+79. In the profile case, why can type-safe JSON still suffer mass assignment?
+80. In the signed webhook case, why must event state and tenant still be checked?
+81. In the stored XSS case, which boundary did write-API validation miss?
+82. In the GraphQL–NoSQL case, how must both parsers be checked?
+83. In the LLM agent case, why is actual tool auditing more reliable than model replies?
+84. In the archive case, what sandboxes must pair with file validation?
+85. Write an evidence-based sign-off for a production report API.
+86. Describe at least one test suite proving invalid input is rejected before side effects.
+87. Why does “validation is correct” not mean the entire application is injection-free?
+88. When must “Validated server-side” be re-reviewed after changes to frameworks, parsers, API fields, or workers?
 
-## 50. Tổng kết
+## 50. Summary
 
-**“Đã validate server-side”** là một khẳng định kỹ thuật cần **bằng chứng**, không phải một ô đã tick vì frontend báo lỗi. Ứng dụng chỉ đạt tiêu chí trong phạm vi được đánh giá khi mọi dữ liệu không tin cậy đi vào những operation quan trọng được **server-controlled component** xử lý theo hợp đồng rõ ràng: strict parsing, type và shape, giới hạn bytes/count/depth, normalization nhất quán, semantic/state checks và authorization trước khi gây side effect.
+**“Validated server-side”** is a technical claim requiring **evidence**, not a box ticked because a frontend shows errors. An application satisfies this criterion within its evaluated scope only when all untrusted data entering critical operations is processed by a **server-controlled component** under an explicit contract: strict parsing, types and shapes, byte/count/depth bounds, consistent normalization, semantic/state checks, and authorization before any side effect occurs.
 
-Đường phòng vệ phải tiếp tục tới **interpreter sink**: SQL scalar values cần parameterization, SQL identifiers và NoSQL operators cần allowlist/typed query builder, OS command cần safe argv và flag/path policy, LDAP/XPath cần escaping/binding theo context, template source không nên do input tùy ý cung cấp, XML parser cần vô hiệu hóa external resources và giới hạn tải, còn HTML/browser output phải encode/sanitize theo ngữ cảnh. Với GraphQL, webhook, background worker và LLM tools, **đã validate ở một producer, frontend hoặc protocol layer chưa chứng minh consumer sử dụng dữ liệu an toàn**.
+The line of defense must extend to the **interpreter sink**: SQL scalar values need parameterization, SQL identifiers and NoSQL operators need allowlists/typed query builders, OS commands need safe argv and flag/path policies, LDAP/XPath need context-appropriate escaping/binding, template source must not come from arbitrary input, XML parsers need external resources disabled and load limits enforced, and HTML/browser outputs must be context-encoded/sanitized. For GraphQL, webhooks, background workers, and LLM tools, **validating at a producer, frontend, or protocol layer does not prove the consumer handles the data safely**.
 
-Checklist production đáng tin kết hợp **positive và negative tests**, reject-before-side-effect assertions, integration tests trên driver/parser thực, multi-tenant authorization, code review, DAST/fuzz có phạm vi, release artifact verification, canary và telemetry an toàn. Kết quả phải phân biệt `PASS`, `FAIL`, `INCOMPLETE`, `WAIVED` và `NOT_APPLICABLE`; không che coverage gaps hay bỏ authz để khắc phục false rejects. Khi có issue, sửa ở **đúng trust boundary và sink** rồi thêm regression test thay vì chỉ viết blacklist.
+A credible production checklist combines **positive and negative tests**, reject-before-side-effect assertions, integration tests on real drivers/parsers, multi-tenant authorization, code review, scoped DAST/fuzzing, release artifact verification, canarying, and safe telemetry. Outcomes must distinguish `PASS`, `FAIL`, `INCOMPLETE`, `WAIVED`, and `NOT_APPLICABLE`; never hide coverage gaps or drop authz to resolve false rejections. When issues arise, fix them at the **proper trust boundary and sink** and add regression tests rather than merely writing blocklists.
 
-**Câu hỏi nghiệm thu cuối cùng:** “Nếu một client, webhook, worker, file hoặc agent gửi **bất kỳ giá trị nào nằm ngoài hợp đồng của operation**, chúng ta có bằng chứng rằng **máy chủ đáng tin cậy từ chối trước khi gây side effect**, không cho nó trở thành cú pháp ở sink, không cấp thêm quyền hoặc tiêu thụ tài nguyên vô hạn — đồng thời mọi input hợp lệ vẫn chạy đúng — hay chưa?”
-
+**Final acceptance question:** “If any client, webhook, worker, file, or agent sends **any value outside the operation's contract**, do we have evidence that **the trusted server rejects it before causing side effects**, prevents it from becoming sink syntax, grants no extra privileges, and consumes no unbounded resources—while all valid inputs still work properly?”

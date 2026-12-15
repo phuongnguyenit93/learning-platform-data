@@ -1,42 +1,42 @@
-# RSA-PSS và nhóm thuật toán PS256, PS384, PS512
+# RSA-PSS and the PS256, PS384, PS512 Algorithm Family
 
-## 1. RSA-PSS trong hệ sinh thái JWT
+## 1. RSA-PSS in the JWT Ecosystem
 
-Trong **Security - JSON Web Token (JWT)**, một JWT có chữ ký thường được biểu diễn theo chuẩn **JSON Web Signature (JWS)**. Bên phát hành ký dữ liệu bằng khóa riêng; bên nhận dùng khóa công khai tương ứng để xác minh. Nhóm thuật toán `PS256`, `PS384`, `PS512` sử dụng RSA với lược đồ chữ ký **RSASSA-PSS** và các hàm băm SHA-2.
+In **Security - JSON Web Token (JWT)**, a signed JWT is typically represented according to the **JSON Web Signature (JWS)** standard. The issuer signs data using a private key; the recipient uses the corresponding public key to verify. The `PS256`, `PS384`, and `PS512` algorithm family uses RSA with the **RSASSA-PSS** signature scheme and SHA-2 hash functions.
 
-RSA-PSS là một lược đồ chữ ký bất đối xứng:
+RSA-PSS is an asymmetric signature scheme:
 
-- **Private key** được issuer giữ bí mật và dùng để tạo chữ ký.
-- **Public key** được phân phối cho các verifier đáng tin cậy để kiểm tra chữ ký.
-- Bên chỉ có public key có thể xác minh chữ ký hợp lệ, nhưng không thể tạo chữ ký mới tương ứng với private key trong điều kiện bảo mật thông thường.
+- **The private key** is kept secret by the issuer and used to create signatures.
+- **The public key** is distributed to trusted verifiers to check signatures.
+- A party holding only the public key can verify valid signatures, but cannot forge new signatures corresponding to the private key under normal security conditions.
 
-Đặc điểm nổi bật của PSS là dùng **salt ngẫu nhiên** trong quá trình mã hóa thông điệp trước phép toán RSA. Vì vậy, cùng một thông điệp, cùng khóa riêng và cùng thuật toán có thể tạo ra những chữ ký khác nhau ở mỗi lần ký. Bộ xác minh vẫn kiểm tra được chúng bằng public key và các tham số PSS tương ứng.
+A defining characteristic of PSS is its use of a **random salt** during message encoding prior to the RSA primitive. Consequently, the same message, same private key, and same algorithm can produce different signatures on each signing invocation. The verifier can still verify them using the public key and the corresponding PSS parameters.
 
-Chữ ký RSA-PSS cung cấp khả năng phát hiện sửa đổi và xác thực nguồn theo khóa ký. Nó **không mã hóa nội dung JWT**. Với JWS Compact, header và payload thường chỉ được mã hóa biểu diễn bằng Base64URL nên người có token có thể đọc chúng. Nếu cần giữ bí mật dữ liệu, cần thiết kế claims phù hợp hoặc dùng cơ chế mã hóa như JWE.
+An RSA-PSS signature provides tamper detection and key-based source authenticity. It **does not encrypt JWT contents**. In JWS Compact, the header and payload are typically only encoded for representation with Base64URL, so anyone holding the token can read them. If data confidentiality is needed, design claims appropriately or use an encryption mechanism such as JWE.
 
-Bài học thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**. Nội dung tập trung vào chuẩn RSA-PSS, ánh xạ thuật toán JWA, định dạng JWS, quản lý khóa và xác minh an toàn; không phụ thuộc Java hay bất kỳ framework cụ thể nào.
+This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module. Content focuses on the RSA-PSS standard, JWA algorithm mappings, JWS format, key management, and secure verification; it is independent of Java or any specific framework.
 
-## 2. RSA-PSS là gì?
+## 2. What Is RSA-PSS?
 
-### 2.1. RSA là nền tảng, PSS là lược đồ chữ ký
+### 2.1. RSA Is the Foundation, PSS Is the Signature Scheme
 
-RSA là hệ mật mã khóa công khai dựa trên cặp khóa có quan hệ toán học:
+RSA is a public-key cryptosystem built on a mathematically related key pair:
 
-- Public key gồm mô-đun `n` và số mũ công khai `e`.
-- Private key chứa thông tin bí mật để thực hiện phép toán ký, thường gồm số mũ riêng `d` và các tham số RSA liên quan.
+- The public key comprises modulus `n` and public exponent `e`.
+- The private key contains secret information needed to execute the signing operation, typically private exponent `d` and related RSA parameters.
 
-Chỉ nói “ký bằng RSA” là chưa đủ để xác định cách tạo và kiểm tra chữ ký. Một lược đồ chữ ký còn quy định cách băm thông điệp, cách mã hóa kết quả băm, padding và cách xác minh.
+Merely saying "signed with RSA" is insufficient to specify how a signature is generated and checked. A signature scheme also defines how the message is hashed, how the hash output is encoded, padding, and verification rules.
 
-Hai lược đồ RSA phổ biến trong JWS là:
+Two common RSA schemes in JWS are:
 
-- **RSASSA-PKCS1-v1_5:** nhóm `RS256`, `RS384`, `RS512`.
-- **RSASSA-PSS:** nhóm `PS256`, `PS384`, `PS512`.
+- **RSASSA-PKCS1-v1_5:** the `RS256`, `RS384`, `RS512` family.
+- **RSASSA-PSS:** the `PS256`, `PS384`, `PS512` family.
 
-Chúng dùng cùng nền tảng RSA nhưng cách tạo cấu trúc đầu vào cho phép toán RSA khác nhau. Chữ ký tạo bởi RS256 không thể đem xác minh như PS256, dù cả hai đều dùng SHA-256 và cùng cặp khóa RSA.
+They share the same RSA foundation, yet construct the input structure for the RSA operation differently. A signature created by RS256 cannot be verified as PS256, even though both use SHA-256 and the same RSA key pair.
 
-### 2.2. Cấu trúc EMSA-PSS
+### 2.2. EMSA-PSS Structure
 
-Trong RSASSA-PSS, thông điệp trước hết được băm. Sau đó lược đồ **EMSA-PSS** kết hợp digest với một salt ngẫu nhiên để tạo encoded message (`EM`). Ở mức khái niệm, với thông điệp `M`, hàm băm `H`, salt `salt` và độ dài digest `hLen`:
+In RSASSA-PSS, the message is hashed first. Then the **EMSA-PSS** scheme combines the digest with a random salt to produce an encoded message (`EM`). Conceptually, for message `M`, hash function `H`, salt `salt`, and digest length `hLen`:
 
 ```text
 mHash = H(M)
@@ -52,97 +52,97 @@ clear the leftmost unused bits of maskedDB's first octet
 EM = maskedDB || H' || 0xBC
 ```
 
-Trong đó:
+Where:
 
-- `salt` là chuỗi byte ngẫu nhiên có độ dài do cấu hình lược đồ quy định.
-- `PS` là chuỗi byte `0x00` có độ dài phù hợp để toàn bộ cấu trúc đạt đúng kích thước.
-- `MGF1` (Mask Generation Function 1) tạo mặt nạ từ digest và độ dài yêu cầu.
-- Sau phép XOR, các bit cao không sử dụng ở octet đầu của `maskedDB` phải được xóa theo `emBits`; đây là một phần của mã hóa EMSA-PSS.
-- `0x01` phân tách phần đệm với salt.
-- `0xBC` là trailer byte của EMSA-PSS.
-- `emLen` là độ dài encoded message tính theo byte; theo chuẩn, nó được xác định từ số bit của mô-đun RSA trừ một bit.
+- `salt` is a random byte string whose length is dictated by the scheme configuration.
+- `PS` is a sequence of `0x00` bytes of suitable length so the entire structure reaches the exact required size.
+- `MGF1` (Mask Generation Function 1) generates a mask from the digest and requested length.
+- After XORing, the unused leftmost bits in the first octet of `maskedDB` must be cleared according to `emBits`; this is part of EMSA-PSS encoding.
+- `0x01` separates the padding from the salt.
+- `0xBC` is the EMSA-PSS trailer byte.
+- `emLen` is the encoded message length in bytes; per the standard, it is determined from the RSA modulus bit length minus one bit.
 
-Sau khi tạo `EM`, phép toán RSA với private key tạo ra chữ ký. Khi xác minh, public key được dùng để khôi phục encoded message và kiểm tra cấu trúc PSS, digest, salt cùng các tham số theo chuẩn.
+After building `EM`, the RSA operation with the private key produces the signature. Upon verification, the public key is used to recover the encoded message and check the PSS structure, digest, salt, and parameters per the standard.
 
-Đây là mô tả khái niệm của cấu trúc. Trong triển khai thực tế, không tự ghép padding, tự tạo mask hoặc tự thực hiện phép toán RSA. Hãy dùng thư viện mật mã/JOSE đã được kiểm chứng để tránh lỗi ở các chi tiết như độ dài, bit không sử dụng, MGF1 và kiểm tra salt.
+This is a conceptual description of the structure. In actual implementations, never assemble padding, build masks, or execute RSA primitives manually. Use a vetted cryptographic/JOSE library to avoid bugs in details like lengths, unused bits, MGF1, and salt validation.
 
-### 2.3. Vì sao PSS có salt ngẫu nhiên?
+### 2.3. Why Does PSS Have a Random Salt?
 
-Salt là thành phần riêng biệt được đưa vào quá trình tạo digest PSS. Nó làm cho quá trình ký có tính ngẫu nhiên:
+The salt is a distinct component incorporated during PSS digest construction. It makes the signing process randomized:
 
-1. Lần ký thứ nhất tạo salt ngẫu nhiên A và chữ ký tương ứng.
-2. Lần ký thứ hai với cùng thông điệp và khóa tạo salt ngẫu nhiên B.
-3. Nếu A khác B, chữ ký tạo ra thường cũng khác nhau.
-4. Cả hai chữ ký đều có thể xác minh thành công nếu được tạo đúng tham số.
+1. A first signing run generates random salt A and a corresponding signature.
+2. A second signing run on the same message and key generates random salt B.
+3. When A differs from B, the resulting signature typically differs as well.
+4. Both signatures verify successfully if created with the proper parameters.
 
-Salt không phải mật khẩu, không phải khóa bí mật và không cần được giữ bí mật. Nó được mã hóa bên trong cấu trúc chữ ký để verifier khôi phục và kiểm tra. Yêu cầu quan trọng là nguồn ngẫu nhiên phải an toàn và độ dài salt phải đúng với profile đang dùng.
+The salt is neither a password nor a secret key and does not need to be kept secret. It is encoded inside the signature structure so the verifier can recover and validate it. The critical requirements are that the randomness source is secure and the salt length matches the active profile.
 
-Với các thuật toán PS trong JWA, độ dài salt được cố định bằng độ dài digest tương ứng. Điều này giúp các hệ thống độc lập có thể thống nhất tham số khi ký và xác minh.
+For PS algorithms in JWA, the salt length is fixed equal to the corresponding digest length. This enables independent systems to agree on parameters during signing and verification.
 
-## 3. PS256, PS384 và PS512 theo chuẩn JWA
+## 3. PS256, PS384, and PS512 per the JWA Standard
 
-**JSON Web Algorithms (JWA), RFC 7518** định nghĩa ba thuật toán RSA-PSS dành cho JWS:
+**JSON Web Algorithms (JWA), RFC 7518** defines three RSA-PSS algorithms for JWS:
 
-| Giá trị `alg` | Lược đồ | Hàm băm | MGF | Độ dài salt |
+| `alg` Value | Scheme | Hash Function | MGF | Salt Length |
 | --- | --- | --- | --- | --- |
-| `PS256` | RSASSA-PSS | SHA-256 | MGF1 với SHA-256 | 32 byte |
-| `PS384` | RSASSA-PSS | SHA-384 | MGF1 với SHA-384 | 48 byte |
-| `PS512` | RSASSA-PSS | SHA-512 | MGF1 với SHA-512 | 64 byte |
+| `PS256` | RSASSA-PSS | SHA-256 | MGF1 with SHA-256 | 32 bytes |
+| `PS384` | RSASSA-PSS | SHA-384 | MGF1 with SHA-384 | 48 bytes |
+| `PS512` | RSASSA-PSS | SHA-512 | MGF1 with SHA-512 | 64 bytes |
 
-Các tham số này là một phần của định nghĩa thuật toán JWA, không phải tùy chọn để mỗi bên tự chọn. Cụ thể, MGF1 dùng cùng hàm băm với thuật toán chính; salt có độ dài bằng digest; trailer field sử dụng giá trị chuẩn của PSS là `1` (byte cuối `0xBC`).
+These parameters are part of the JWA algorithm definition, not options for each party to pick independently. Specifically, MGF1 uses the same hash function as the main algorithm; the salt length equals the digest length; the trailer field uses the standard PSS value of `1` (trailing byte `0xBC`).
 
-**RFC 7518, mục 3.5 yêu cầu khóa RSA có kích thước mô-đun ít nhất 2.048 bit.** Đây là mức tối thiểu tương thích JWA. Tổ chức có thể yêu cầu kích thước lớn hơn theo chính sách mật mã, thời gian cần bảo vệ dữ liệu, hiệu năng và khuyến nghị an toàn hiện hành.
+**RFC 7518, Section 3.5 requires an RSA key with a modulus size of at least 2,048 bits.** This is the minimum for JWA interoperability. Organizations may require larger sizes based on cryptographic policy, data protection lifetime, performance, and current security recommendations.
 
-### 3.1. Độ dài chữ ký phụ thuộc khóa RSA
+### 3.1. Signature Length Depends on the RSA Key
 
-Hậu tố `256`, `384`, `512` biểu thị hàm băm, không phải số bit của khóa RSA hoặc độ dài chữ ký. Chữ ký RSA có độ dài bằng kích thước mô-đun tính theo byte:
+The suffixes `256`, `384`, and `512` indicate the hash function, not the RSA key bit length or signature length. An RSA signature has a length equal to the modulus size in bytes:
 
-| Kích thước mô-đun RSA | Chữ ký nhị phân | Base64URL không padding |
+| RSA Modulus Size | Binary Signature | Unpadded Base64URL |
 | --- | --- | --- |
-| 2.048 bit | 256 byte | 342 ký tự |
-| 3.072 bit | 384 byte | 512 ký tự |
-| 4.096 bit | 512 byte | 683 ký tự |
+| 2,048 bits | 256 bytes | 342 characters |
+| 3,072 bits | 384 bytes | 512 characters |
+| 4,096 bits | 512 bytes | 683 characters |
 
-Vì vậy, với cùng một khóa RSA 2.048 bit, PS256, PS384 và PS512 đều tạo chữ ký có độ dài 256 byte. Digest và salt bên trong PSS khác nhau, nhưng độ dài chữ ký cuối cùng vẫn do mô-đun RSA quyết định.
+Thus, with the same 2,048-bit RSA key, PS256, PS384, and PS512 all produce 256-byte signatures. The internal digest and salt inside PSS differ, yet the final signature length is still dictated by the RSA modulus.
 
-### 3.2. Bảng tham số phải khớp giữa hai phía
+### 3.2. Parameter Table Must Match Between Both Sides
 
-Để xác minh thành công, issuer và verifier phải thống nhất toàn bộ profile:
+For verification to succeed, the issuer and verifier must agree on the full profile:
 
-- Cùng họ lược đồ: RSASSA-PSS.
-- Cùng hàm băm: SHA-256, SHA-384 hoặc SHA-512.
-- Cùng hàm tạo mặt nạ: MGF1.
-- MGF1 dùng cùng hàm băm với thuật toán PS tương ứng.
-- Độ dài salt đúng bằng số byte của digest.
-- Cùng cặp khóa RSA và định dạng signing input JWS.
+- Same scheme family: RSASSA-PSS.
+- Same hash function: SHA-256, SHA-384, or SHA-512.
+- Same mask generation function: MGF1.
+- MGF1 using the same hash function as the corresponding PS algorithm.
+- Salt length exactly equal to the digest byte length.
+- Same RSA key pair and JWS signing input format.
 
-Một triển khai PSS tổng quát có thể cho phép nhiều lựa chọn salt length hoặc MGF1 hash. Tuy nhiên, verifier JWS không được tự do chấp nhận mọi cấu hình PSS: phải tuân theo tham số cố định của PS256/PS384/PS512.
+A general-purpose PSS implementation may offer multiple choices for salt length or MGF1 hash. However, a JWS verifier must not freely accept arbitrary PSS configurations: it must adhere to the fixed parameters of PS256/PS384/PS512.
 
-## 4. Phân biệt PS với RS
+## 4. Distinguishing PS from RS
 
-Nhóm `RS256` và `PS256` đều dùng RSA và SHA-256, nhưng padding/lược đồ chữ ký khác nhau:
+`RS256` and `PS256` both use RSA and SHA-256, but their padding/signature schemes differ:
 
-| Tiêu chí | RS256 | PS256 |
+| Criterion | RS256 | PS256 |
 | --- | --- | --- |
-| Lược đồ | RSASSA-PKCS1-v1_5 | RSASSA-PSS |
-| Hàm băm | SHA-256 | SHA-256 |
-| Padding/encoding | Cấu trúc PKCS#1 v1.5 | PSS với MGF1 và salt |
-| Salt ngẫu nhiên | Không | Có, 32 byte theo JWA |
-| Tính xác định | Cùng khóa và thông điệp tạo cùng chữ ký | Salt mới khiến chữ ký thay đổi giữa các lần ký |
-| Cấu hình xác minh | Phải dùng RSASSA-PKCS1-v1_5 | Phải dùng đúng profile PSS của JWA |
+| Scheme | RSASSA-PKCS1-v1_5 | RSASSA-PSS |
+| Hash function | SHA-256 | SHA-256 |
+| Padding/encoding | PKCS#1 v1.5 structure | PSS with MGF1 and salt |
+| Random salt | No | Yes, 32 bytes per JWA |
+| Determinism | Same key and message yield identical signature | New salt changes the signature across signing runs |
+| Verification config | Must use RSASSA-PKCS1-v1_5 | Must use exact JWA PSS profile |
 
-Các cặp tương ứng khác cũng cùng nguyên tắc:
+The other corresponding pairs follow the same principle:
 
-- `RS384` và `PS384` đều dùng SHA-384, nhưng khác lược đồ.
-- `RS512` và `PS512` đều dùng SHA-512, nhưng khác lược đồ.
+- `RS384` and `PS384` both use SHA-384, but differ in scheme.
+- `RS512` and `PS512` both use SHA-512, but differ in scheme.
 
-PSS được thiết kế với các đặc tính bảo mật hiện đại và thường được ưu tiên trong những hệ thống mới khi các bên hỗ trợ đầy đủ. PKCS#1 v1.5 vẫn được dùng rộng rãi vì khả năng tương thích với hệ thống cũ. Việc chọn thuật toán cần xét chính sách, hỗ trợ của các bên tích hợp và yêu cầu vận hành; không thể đổi tên `alg` mà giữ nguyên chữ ký cũ.
+PSS is designed with modern security properties and is often preferred in new systems when all parties fully support it. PKCS#1 v1.5 remains widely used for compatibility with legacy systems. Algorithm selection should consider policy, partner support, and operational requirements; you cannot rename `alg` while keeping an old signature.
 
-## 5. Tạo chữ ký PS trong JWS/JWT
+## 5. Creating PS Signatures in JWS/JWT
 
-### 5.1. Cấu trúc JWS Compact
+### 5.1. JWS Compact Structure
 
-JWT có chữ ký thường dùng JWS Compact với ba đoạn:
+Signed JWTs commonly use JWS Compact with three segments:
 
 ```text
 BASE64URL(UTF8(protectedHeaderJSON))
@@ -152,7 +152,7 @@ BASE64URL(UTF8(payloadJSON))
 BASE64URL(signatureBytes)
 ```
 
-Ví dụ protected header trước khi mã hóa:
+Example protected header before encoding:
 
 ```json
 {
@@ -162,7 +162,7 @@ Ví dụ protected header trước khi mã hóa:
 }
 ```
 
-Ví dụ payload trước khi mã hóa:
+Example payload before encoding:
 
 ```json
 {
@@ -174,13 +174,13 @@ Ví dụ payload trước khi mã hóa:
 }
 ```
 
-Đây là dữ liệu minh họa. `iat` và `exp` là **NumericDate**, biểu diễn giây tính từ Unix epoch theo UTC. `kid` là mã định danh khóa; `typ` hỗ trợ phân biệt loại token. Các giá trị header này chưa được xác thực cho đến khi chữ ký hợp lệ.
+This is illustrative data. `iat` and `exp` are **NumericDate**, representing seconds from the Unix epoch in UTC. `kid` is the key identifier; `typ` helps distinguish token types. These header values are unauthenticated until the signature is valid.
 
-Base64URL chỉ là cách biểu diễn byte an toàn cho URL, không phải mã hóa bí mật. Người có token có thể giải mã header và payload để đọc claims.
+Base64URL is solely a URL-safe byte representation, not confidential encryption. Anyone with the token can decode the header and payload to read claims.
 
-### 5.2. Signing input
+### 5.2. Signing Input
 
-JWS Compact tạo signing input bằng cách nối nguyên văn hai đoạn Base64URL đầu tiên với dấu chấm:
+JWS Compact builds the signing input by concatenating the verbatim first two Base64URL segments with a dot:
 
 ```text
 header64 = BASE64URL(UTF8(protectedHeaderJSON))
@@ -189,7 +189,7 @@ payload64 = BASE64URL(UTF8(payloadJSON))
 signingInput = ASCII(header64 + "." + payload64)
 ```
 
-Sau đó PS256 ký signing input bằng private key RSA:
+Then PS256 signs the signing input with the RSA private key:
 
 ```text
 signatureBytes = RSASSA_PSS_SIGN(
@@ -203,45 +203,45 @@ signatureBytes = RSASSA_PSS_SIGN(
 jwt = header64 + "." + payload64 + "." + BASE64URL(signatureBytes)
 ```
 
-Với PS384, dùng SHA-384, MGF1(SHA-384), salt 48 byte; với PS512, dùng SHA-512, MGF1(SHA-512), salt 64 byte.
+For PS384, use SHA-384, MGF1(SHA-384), and a 48-byte salt; for PS512, use SHA-512, MGF1(SHA-512), and a 64-byte salt.
 
-**Không ký riêng payload JSON** và không ký chuỗi JSON tùy ý sau khi đã parse. Dấu chấm cùng hai đoạn Base64URL là một phần của dữ liệu ký. Thứ tự trường, khoảng trắng hoặc cách escape JSON có thể làm thay đổi byte sau khi mã hóa; vì vậy verifier phải dùng chính xác hai đoạn gốc nhận được.
+**Do not sign the payload JSON alone** and do not sign an arbitrary JSON string after parsing. The dot and both Base64URL segments are part of the signed data. Field order, whitespace, or JSON escaping can alter the encoded bytes; therefore, the verifier must use the exact two original segments received.
 
 ```mermaid
 flowchart TD
-    H[Protected header JSON] --> HE[UTF-8 và Base64URL]
-    P[Payload JSON] --> PE[UTF-8 và Base64URL]
+    H[Protected header JSON] --> HE[UTF-8 and Base64URL]
+    P[Payload JSON] --> PE[UTF-8 and Base64URL]
     HE --> I[header64.payload64]
     PE --> I
-    I --> S[RSASSA-PSS theo profile PS]
-    K[Private key RSA] --> S
-    R[Salt ngẫu nhiên an toàn] --> S
-    S --> B[Base64URL chữ ký]
-    I --> T[JWT ba đoạn]
+    I --> S[RSASSA-PSS per PS profile]
+    K[RSA private key] --> S
+    R[Secure random salt] --> S
+    S --> B[Base64URL signature]
+    I --> T[Three-segment JWT]
     B --> T
 ```
 
-### 5.3. Tính ngẫu nhiên và khả năng xác minh
+### 5.3. Randomness and Verifiability
 
-Nếu issuer ký cùng một JWT hai lần bằng PS256, hai chữ ký thường khác nhau do salt khác nhau. Đây là hành vi đúng của PSS. Verifier không được so sánh chữ ký với một giá trị đã lưu hoặc kỳ vọng chữ ký luôn giống nhau; phải thực hiện phép xác minh theo chuẩn trên token nhận được.
+If an issuer signs the same JWT twice using PS256, the two signatures will typically differ due to different salts. This is expected PSS behavior. The verifier must not compare the signature against a stored value or expect identical signatures every time; it must perform standard verification on the received token.
 
-Sự ngẫu nhiên của salt không làm token tự hết hạn, không chống replay và không thay thế việc quản lý phiên. Một bearer token hợp lệ vẫn có thể bị gửi lại trong thời gian hiệu lực nếu bị đánh cắp.
+Salt randomness does not make tokens expire automatically, does not prevent replay, and does not replace session management. A valid bearer token can still be replayed during its validity window if stolen.
 
-## 6. Phát hành và xác minh JWT bằng RSA-PSS
+## 6. Issuing and Verifying JWTs with RSA-PSS
 
-### 6.1. Phát hành bằng private key
+### 6.1. Issuing with the Private Key
 
-Quy trình phát hành:
+Issuance workflow:
 
-1. Chọn thuật toán từ cấu hình tin cậy của issuer, chẳng hạn PS256.
-2. Lấy private key RSA thuộc đúng issuer và đáp ứng kích thước khóa tối thiểu.
-3. Tạo protected header với `alg` đã chọn và `kid` tương ứng.
-4. Tạo claims cần thiết: issuer, subject, audience, thời hạn, quyền và thông tin nghiệp vụ tối thiểu.
-5. Mã hóa header và payload theo Base64URL, ghép signing input.
-6. Ký bằng đúng profile PSS của JWA, bao gồm hash, MGF1 và salt length.
-7. Base64URL chữ ký và ghép thành token ba đoạn.
+1. Choose the algorithm from trusted issuer configuration, such as PS256.
+2. Retrieve the RSA private key belonging to the right issuer and meeting the minimum key size.
+3. Build the protected header with the selected `alg` and corresponding `kid`.
+4. Build necessary claims: issuer, subject, audience, expiration, permissions, and minimal business data.
+5. Base64URL-encode the header and payload, and assemble the signing input.
+6. Sign with the exact JWA PSS profile, including hash, MGF1, and salt length.
+7. Base64URL-encode the signature and assemble the three-segment token.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function issueJwt(claims, signerConfig):
@@ -269,21 +269,21 @@ function issueJwt(claims, signerConfig):
     return header64 + "." + payload64 + "." + BASE64URL(signature)
 ```
 
-Hàm `jwaPssParameters` trong mã giả đại diện cho profile cố định của PS256/384/512, không phải hàm cho phép người gọi tùy chọn salt length hoặc MGF1 hash ngoài tiêu chuẩn.
+The `jwaPssParameters` function in the pseudocode represents the fixed profile of PS256/384/512, not a function letting callers supply non-standard salt lengths or MGF1 hashes.
 
-### 6.2. Xác minh bằng public key
+### 6.2. Verifying with the Public Key
 
-Verifier cần thực hiện các bước:
+The verifier must execute these steps:
 
-1. Giới hạn kích thước token và parse JWS Compact nghiêm ngặt thành đúng ba đoạn.
-2. Parse protected header như dữ liệu chưa xác thực. Kiểm tra `alg` nằm trong allowlist được cấu hình và được hỗ trợ.
-3. Chọn public key RSA từ tập khóa đã tin cậy của issuer; dùng `kid` để tra cứu trong tập này, không để header chỉ định nguồn khóa tùy ý.
-4. Ràng buộc public key với issuer, mục đích sử dụng và thuật toán PS được phép.
-5. Dựng signing input từ nguyên văn `header64.payload64`.
-6. Giải mã chữ ký Base64URL và xác minh bằng đúng profile PSS: hash, MGF1 cùng hash, salt length theo JWA.
-7. Chỉ sau khi chữ ký hợp lệ mới sử dụng claims để kiểm tra issuer, audience, thời hạn, loại token và quyền.
+1. Enforce token size limits and strictly parse JWS Compact into exactly three segments.
+2. Parse the protected header as unauthenticated data. Verify `alg` is in the configured and supported allowlist.
+3. Select the RSA public key from the issuer's trusted key set; use `kid` to look up within this set, never letting the header specify an arbitrary key source.
+4. Bind the public key to the issuer, usage purpose, and permitted PS algorithm.
+5. Construct the signing input from the verbatim `header64.payload64`.
+6. Base64URL-decode the signature and verify using the exact PSS profile: hash, MGF1 with the same hash, and JWA salt length.
+7. Only after signature verification succeeds should claims be used to check issuer, audience, expiration, token type, and permissions.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function verifyJwt(token, policy, trustedKeySet):
@@ -326,51 +326,51 @@ function verifyJwt(token, policy, trustedKeySet):
     return claims
 ```
 
-Đây là mã giả mô tả trình tự. Hệ thống thật cần xử lý NumericDate theo giây UTC, sai lệch đồng hồ nếu chính sách cho phép, audience có thể là chuỗi hoặc mảng, JSON không hợp lệ hoặc có tên trường trùng, giới hạn thời gian sống và các quy tắc riêng của ứng dụng. Nếu loại token bắt buộc có `exp`, phải từ chối khi claim này vắng mặt.
+This pseudocode illustrates the sequence. A real system must handle NumericDate in UTC seconds, clock skew if permitted by policy, `aud` as string or array, malformed JSON or duplicate keys, lifetime bounds, and application-specific rules. If the token type mandates `exp`, reject the token when that claim is absent.
 
-### 6.3. Chữ ký hợp lệ chưa đồng nghĩa token được phép
+### 6.3. A Valid Signature Does Not Mean the Token Is Authorized
 
-Xác minh mật mã trả lời câu hỏi: token có được ký bằng private key tương ứng với public key tin cậy, theo đúng thuật toán hay không? Nó không trả lời token có dành cho API hiện tại hay còn hiệu lực hay không.
+Cryptographic verification answers the question: was the token signed with the private key corresponding to a trusted public key, using the expected algorithm? It does not answer whether the token is meant for the current API or still valid.
 
-| Kiểm tra | Ý nghĩa | Ví dụ từ chối |
+| Check | Meaning | Rejection Examples |
 | --- | --- | --- |
-| Chữ ký PSS | Toàn vẹn và nguồn ký theo khóa | Payload bị sửa, chữ ký sai, thuật toán không được phép |
-| `iss` | Đúng issuer tin cậy | Token do issuer khác phát hành |
-| `aud` | Đúng đối tượng nhận | Token dành cho API khác |
-| `exp`, `nbf` | Đúng thời điểm sử dụng | Token hết hạn hoặc chưa có hiệu lực |
-| Token type | Đúng loại thông tin xác thực | ID token bị dùng thay access token |
-| Scope/role | Có quyền thao tác | Người dùng không có quyền với tài nguyên |
+| PSS signature | Integrity and key-based signing origin | Tampered payload, invalid signature, disallowed algorithm |
+| `iss` | Trusted issuer | Token issued by another issuer |
+| `aud` | Intended recipient | Token intended for a different API |
+| `exp`, `nbf` | Valid usage time window | Expired or not yet valid |
+| Token type | Expected credential type | ID token used in place of an access token |
+| Scope/role | Authorization to act | User lacks permission for the resource |
 
-Ví dụ, một token ký PS256 hợp lệ với `aud: inventory-api` phải bị Billing API từ chối nếu audience dự kiến là `billing-api`.
+For example, a validly PS256-signed token with `aud: inventory-api` must be rejected by Billing API if the expected audience is `billing-api`.
 
-## 7. Quản lý khóa RSA-PSS và JWKS
+## 7. RSA-PSS Key Management and JWKS
 
-### 7.1. Sinh và bảo vệ khóa
+### 7.1. Key Generation and Protection
 
-- Sinh cặp khóa bằng thư viện mật mã đáng tin cậy và bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG).
-- Dùng mô-đun RSA tối thiểu 2.048 bit theo JWA; cân nhắc kích thước lớn hơn theo chính sách và thời hạn bảo vệ.
-- Giữ private key trong KMS, HSM hoặc secret manager phù hợp; giới hạn quyền ký theo nguyên tắc ít quyền nhất.
-- Không đưa private key vào source code, kho Git, log, URL, payload JWT hoặc cấu hình công khai.
-- Tách khóa theo môi trường, issuer, tenant hoặc mục đích khi cần để giảm phạm vi ảnh hưởng.
-- Kiểm soát truy cập, theo dõi thao tác ký và chuẩn bị quy trình xử lý khi nghi ngờ lộ khóa.
+- Generate key pairs using a trusted cryptographic library and a Cryptographically Secure Pseudorandom Number Generator (CSPRNG).
+- Use an RSA modulus of at least 2,048 bits per JWA; consider larger sizes based on policy and protection lifetime.
+- Store private keys in a suitable KMS, HSM, or secret manager; restrict signing permissions according to least privilege.
+- Never place private keys in source code, Git repositories, logs, URLs, JWT payloads, or public configurations.
+- Segregate keys by environment, issuer, tenant, or purpose as needed to reduce blast radius.
+- Control access, monitor signing operations, and prepare incident response procedures for suspected key compromise.
 
-Public key có thể được phân phối rộng hơn private key, nhưng vẫn phải đảm bảo nguồn phân phối đúng issuer. Nếu attacker thay được public key mà verifier tin cậy, họ có thể tạo một cặp khóa riêng của mình và giả mạo issuer trong phạm vi verifier bị ảnh hưởng.
+Public keys may be distributed more broadly than private keys, yet distribution must still ensure authenticity to the right issuer. If an attacker can substitute the public key trusted by a verifier, they can generate their own key pair and impersonate the issuer across affected verifiers.
 
-### 7.2. JWK và JWKS
+### 7.2. JWK and JWKS
 
-**JSON Web Key (JWK)** biểu diễn một khóa mật mã dưới dạng JSON. Public JWK cho RSA thường có:
+**JSON Web Key (JWK)** represents a cryptographic key as JSON. A public JWK for RSA typically includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `kty` | Loại khóa; với RSA là `RSA` |
-| `n` | Mô-đun RSA dạng Base64URLUInt |
-| `e` | Số mũ công khai dạng Base64URLUInt |
-| `kid` | Định danh khóa |
-| `use` | Mục đích, thường là `sig` cho chữ ký |
-| `alg` | Thuật toán dự kiến, nếu được công bố |
-| `key_ops` | Các thao tác được phép, ví dụ `verify` |
+| `kty` | Key type; `RSA` for RSA |
+| `n` | RSA modulus in Base64URLUInt |
+| `e` | Public exponent in Base64URLUInt |
+| `kid` | Key identifier |
+| `use` | Usage, typically `sig` for signatures |
+| `alg` | Intended algorithm, if published |
+| `key_ops` | Allowed operations, e.g. `verify` |
 
-Ví dụ minh họa, không phải khóa có thể dùng thật:
+Illustrative example, not a usable production key:
 
 ```json
 {
@@ -384,106 +384,106 @@ Ví dụ minh họa, không phải khóa có thể dùng thật:
 }
 ```
 
-Trường `n` là placeholder. `e = AQAB` biểu diễn số mũ công khai phổ biến 65537. Public JWK không được chứa các tham số private như `d`, `p`, `q`, `dp`, `dq`, `qi`.
+Field `n` is a placeholder. `e = AQAB` represents the common public exponent 65537. A public JWK must never include private parameters such as `d`, `p`, `q`, `dp`, `dq`, or `qi`.
 
-**JWKS (JSON Web Key Set)** là một tập JWK. Issuer thường công bố JWKS qua endpoint HTTPS đã được cấu hình trong hệ thống xác minh. Verifier phải gắn tập khóa với đúng issuer và chính sách tin cậy. Không được tin một URL do JWT chưa xác thực cung cấp chỉ vì URL đó có vẻ hợp lệ.
+**JWKS (JSON Web Key Set)** is a collection of JWKs. Issuers typically publish JWKS at an HTTPS endpoint configured in the verification system. The verifier must bind the key set to the right issuer and trust policy. Never trust a URL supplied by an unauthenticated JWT merely because the URL looks valid.
 
-### 7.3. Luân chuyển khóa
+### 7.3. Key Rotation
 
-Một đợt rotation có kế hoạch có thể thực hiện như sau:
+A planned rotation can proceed as follows:
 
-1. Tạo cặp khóa RSA mới, kiểm tra kích thước và lưu private key an toàn.
-2. Công bố public key mới trong JWKS để các verifier cập nhật trước khi issuer bắt đầu dùng nó.
-3. Trong giai đoạn chuyển tiếp, giữ cả public key cũ và mới; issuer bắt đầu ký token mới bằng private key mới và đặt `kid` tương ứng.
-4. Chờ các token được ký bằng khóa cũ hết hạn, cộng khoảng trễ hoặc clock skew mà chính sách cho phép.
-5. Gỡ public key cũ khỏi JWKS và verifier, sau đó xử lý private key cũ theo chính sách lưu trữ/hủy.
+1. Generate a new RSA key pair, verify key size, and store the private key securely.
+2. Publish the new public key in JWKS so verifiers update before the issuer starts using it.
+3. During the transition window, retain both old and new public keys; the issuer begins signing new tokens with the new private key and sets the corresponding `kid`.
+4. Wait for tokens signed with the old key to expire, plus any allowed delay or clock skew under policy.
+5. Remove the old public key from JWKS and verifiers, then handle the old private key per retention/destruction policy.
 
-Nếu private key bị lộ, đây là xử lý sự cố chứ không còn là rotation thông thường. Cần ngừng tin tưởng khóa bị lộ, đánh giá token đã phát hành, thu hồi phiên/token liên quan bằng cơ chế phù hợp và triển khai khóa mới. Không thể chỉ đổi PS256 thành PS512 rồi coi sự cố đã được giải quyết.
+If a private key is compromised, this becomes incident response rather than routine rotation. You must cease trusting the compromised key, assess issued tokens, revoke affected sessions/tokens via appropriate mechanisms, and deploy a new key. Simply switching PS256 to PS512 does not resolve the incident.
 
-### 7.4. Header chưa xác thực và nguồn khóa
+### 7.4. Unauthenticated Headers and Key Sources
 
-`kid` có thể được dùng để tìm public key trong tập khóa tin cậy, nhưng header chứa `kid` chưa được xác thực trước khi chữ ký kiểm tra thành công. Do đó:
+`kid` may be used to locate a public key in the trusted key set, but the header containing `kid` is unauthenticated until signature verification succeeds. Therefore:
 
-- Tra `kid` trong danh sách khóa được quản trị; không dùng trực tiếp làm đường dẫn file hoặc câu truy vấn không an toàn.
-- Ràng buộc khóa với issuer và thuật toán được phép; cùng một `kid` có thể xuất hiện ở các issuer khác nhau.
-- Không tự động tải `jku` hoặc `x5u` từ URL tùy ý trong token; có thể tạo nguy cơ SSRF hoặc làm verifier tin khóa của attacker.
-- Nếu tải JWKS từ xa, endpoint phải được cấu hình tin cậy, kết nối bảo vệ bằng TLS, kiểm soát redirect, cache và lỗi cập nhật.
+- Look up `kid` in a managed key list; never use it directly as a file path or unsafe query.
+- Bind keys to the issuer and permitted algorithms; the same `kid` can appear across different issuers.
+- Do not automatically fetch `jku` or `x5u` from arbitrary URLs in a token; this can introduce SSRF risks or cause the verifier to trust an attacker's key.
+- When fetching JWKS remotely, the endpoint must be trustedly configured, transport protected with TLS, and redirects, caching, and update errors properly controlled.
 
-## 8. Lỗi triển khai và rủi ro bảo mật
+## 8. Implementation Mistakes and Security Risks
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra tên `alg` mà không allowlist | Token có thể chọn thuật toán ngoài chính sách | Cấu hình danh sách thuật toán chấp nhận ở verifier |
-| Dùng tham số PSS tùy ý | MGF1 hash hoặc salt length khác profile JWA làm kết quả không tương thích; kiểm tra lỏng có thể tạo lỗ hổng | Dùng đúng profile PS256/384/512 do thư viện JOSE hỗ trợ |
-| Nhầm PS256 với RS256 | Sai lược đồ padding, xác minh thất bại hoặc triển khai sai đường xử lý | Gắn từng thuật toán với đúng kiểu khóa và lược đồ |
-| Dùng public key RSA như secret HMAC | Có thể dẫn tới algorithm confusion nếu verifier trộn các họ thuật toán | Phân tách thuật toán, kiểu khóa và cấu hình; không tự suy luận từ token |
-| Dùng RNG yếu để tạo salt | Tính ngẫu nhiên PSS không đạt yêu cầu, ảnh hưởng giả định bảo mật | Dùng CSPRNG và thư viện mật mã tiêu chuẩn |
-| Tự viết EMSA-PSS | Dễ sai MGF1, bit mask, salt, độ dài hoặc trailer | Không tự triển khai primitive mật mã trong mã nghiệp vụ |
-| Tin public key từ URL trong header | Attacker có thể điều khiển khóa verifier sử dụng hoặc gây SSRF | Chỉ lấy khóa từ issuer/endpoint đã cấu hình tin cậy |
-| Chỉ kiểm tra chữ ký | Token sai audience, hết hạn hoặc sai loại vẫn được chấp nhận | Kiểm tra claims và chính sách sau xác minh |
-| Nghĩ salt ngẫu nhiên ngăn replay | Bearer token vẫn có thể bị sử dụng lại | Dùng hạn token, audience, thu hồi và biện pháp chống replay phù hợp |
-| Nghĩ chữ ký làm payload bí mật | Người có token vẫn đọc được claims | Không đưa dữ liệu nhạy cảm vào JWS; dùng JWE nếu cần |
+| Checking `alg` name without an allowlist | Tokens can choose algorithms outside policy | Configure an accepted algorithm allowlist on the verifier |
+| Using arbitrary PSS parameters | MGF1 hash or salt length differing from JWA profile breaks compatibility; loose checks can create vulnerabilities | Use exact PS256/384/512 profiles supported by the JOSE library |
+| Confusing PS256 with RS256 | Wrong padding scheme, verification failure, or wrong processing path | Bind each algorithm to the exact key type and scheme |
+| Using an RSA public key as an HMAC secret | Can lead to algorithm confusion if the verifier mixes algorithm families | Segregate algorithms, key types, and configuration; never infer from token alone |
+| Using a weak RNG to generate the salt | PSS randomness falls short of requirements, undermining security assumptions | Use a CSPRNG and standard cryptographic library |
+| Writing EMSA-PSS manually | Easy to get MGF1, bit masks, salt, lengths, or trailer wrong | Never hand-roll cryptographic primitives in business code |
+| Trusting a public key from a header URL | Attackers can control the key the verifier uses or trigger SSRF | Obtain keys solely from trustedly configured issuers/endpoints |
+| Checking only the signature | Wrong-audience, expired, or wrong-type tokens are accepted | Validate claims and policies after verification |
+| Assuming random salt stops replay | Bearer tokens can still be replayed | Enforce token lifetimes, audience, revocation, and suitable anti-replay measures |
+| Assuming signature makes payload secret | Holders of the token can still read claims | Keep sensitive data out of JWS; use JWE if needed |
 
-### 8.1. Algorithm confusion
+### 8.1. Algorithm Confusion
 
-Giả sử verifier dự kiến chỉ nhận PS256 bằng public key RSA nhưng lại cho phép cả HS256 và dùng cùng byte biểu diễn public key làm secret HMAC. Kẻ tấn công biết public key có thể tự tính chữ ký HMAC cho token giả mạo. Một verifier cấu hình sai có thể chấp nhận token đó.
+Suppose a verifier expects only PS256 with an RSA public key, yet also permits HS256 and uses the same raw bytes representing the public key as the HMAC secret. An attacker knowing the public key can compute an HMAC signature for a forged token. A misconfigured verifier might accept that token.
 
-Biện pháp bảo vệ là **ràng buộc thuật toán với cấu hình tin cậy**, phân biệt kiểu khóa RSA với secret HMAC và chỉ chấp nhận thuật toán đã được chỉ định cho issuer/loại token. Không để giá trị `alg` trong header tự quyết định toàn bộ cơ chế xác minh.
+The defense is **binding algorithms to trusted configuration**, separating RSA key types from HMAC secrets, and accepting only algorithms designated for the issuer/token type. Never let the header's `alg` value alone dictate the entire verification mechanism.
 
-### 8.2. Sai salt length hoặc MGF1
+### 8.2. Wrong Salt Length or MGF1
 
-Một thư viện PSS tổng quát có thể cung cấp các tùy chọn:
+A general-purpose PSS library might expose options such as:
 
-- MGF1 dùng SHA-1 hoặc một hàm băm khác.
-- Salt có độ dài cố định, bằng digest hoặc tự động theo kích thước thông điệp.
-- Trailer field theo cấu hình riêng.
+- MGF1 using SHA-1 or another hash function.
+- Salt with a fixed length, equal to digest length, or auto-sized to message size.
+- Custom trailer field values.
 
-Các tùy chọn đó không có nghĩa verifier JWT được phép chấp nhận mọi cấu hình. Ví dụ PS256 của JWA yêu cầu SHA-256, MGF1-SHA-256 và salt 32 byte. Nếu issuer dùng salt 20 byte hoặc MGF1-SHA-1, chữ ký không phải PS256 đúng chuẩn và verifier tuân thủ JWA phải từ chối.
+Those options do not mean a JWT verifier is allowed to accept any configuration. For instance, JWA's PS256 requires SHA-256, MGF1-SHA-256, and a 32-byte salt. If an issuer uses a 20-byte salt or MGF1-SHA-1, the signature is not standard-compliant PS256 and a JWA-compliant verifier must reject it.
 
-## 9. Khi nào nên chọn PS256, PS384 hoặc PS512?
+## 9. When Should You Choose PS256, PS384, or PS512?
 
-**Tình huống A — Thiết kế issuer mới và toàn bộ hệ thống hỗ trợ PSS.** Có thể chọn PS256 làm profile thực dụng nếu đáp ứng chính sách. Cần xác nhận thư viện ký, verifier, dịch vụ tích hợp và công cụ vận hành đều hỗ trợ đúng PSS parameters của JWA.
+**Scenario A — Designing a new issuer where the entire system supports PSS.** You can choose PS256 as a pragmatic profile if it meets policy. Confirm that the signing library, verifiers, integrated services, and operational tools all support JWA's exact PSS parameters.
 
-**Tình huống B — Chính sách yêu cầu SHA-384 hoặc SHA-512.** Chọn PS384 hoặc PS512 nếu các thành phần hỗ trợ và kích thước khóa phù hợp. Độ dài chữ ký vẫn phụ thuộc mô-đun RSA, không tăng chỉ vì đổi hàm băm.
+**Scenario B — Policy requires SHA-384 or SHA-512.** Choose PS384 or PS512 if components support them and key size is suitable. Signature length still depends on the RSA modulus and does not grow merely by changing the hash function.
 
-**Tình huống C — Phải tích hợp hệ thống cũ chỉ hỗ trợ PKCS#1 v1.5.** Có thể cần nhóm RS theo yêu cầu tương thích và chính sách được phê duyệt. Không tự đổi `alg` trong header của token đã ký; cần cấu hình issuer và verifier nhất quán.
+**Scenario C — Integrating with legacy systems that only support PKCS#1 v1.5.** The RS family may be required for compatibility under an approved policy. Never edit `alg` inside an already-signed token's header; configure issuer and verifiers consistently.
 
-**Tình huống D — Muốn verifier không có quyền phát hành token.** RSA-PSS phù hợp với mô hình issuer giữ private key, còn API nhận public key để xác minh. Cần bảo vệ nguồn public key và giới hạn quyền truy cập private key.
+**Scenario D — Ensuring verifiers cannot issue tokens.** RSA-PSS fits the model where the issuer retains the private key and APIs receive the public key to verify. Protect the public key source and restrict access to the private key.
 
-**Tình huống E — Cần JWT nhỏ hơn.** PS256, PS384, PS512 có cùng độ dài chữ ký khi dùng cùng mô-đun RSA. Giảm hậu tố SHA không làm chữ ký RSA ngắn hơn; phải cân nhắc kích thước khóa hoặc họ thuật toán khác theo yêu cầu bảo mật và tương thích.
+**Scenario E — Needing smaller JWTs.** PS256, PS384, and PS512 have the same signature length when using the same RSA modulus. Reducing the SHA suffix does not make RSA signatures shorter; evaluate key size or another algorithm family against security and compatibility needs.
 
-**Tình huống F — Cần giữ bí mật claims.** Chuyển RS sang PS hoặc PS512 không mã hóa payload. Cần hạn chế dữ liệu đưa vào token hoặc dùng cơ chế mã hóa phù hợp.
+**Scenario F — Keeping claims confidential.** Moving from RS to PS or PS512 does not encrypt the payload. Minimize data placed in the token or use an appropriate encryption mechanism.
 
-## 10. Những hiểu lầm phổ biến
+## 10. Common Misconceptions
 
-**“PS512 tạo chữ ký dài gấp đôi PS256.”** Sai khi dùng cùng cặp khóa RSA. Hậu tố chỉ hàm băm; độ dài chữ ký phụ thuộc mô-đun RSA.
+**"PS512 produces a signature twice as long as PS256."** False when using the same RSA key pair. The suffix denotes the hash function; signature length depends on the RSA modulus.
 
-**“Ký cùng một JWT luôn cho cùng chữ ký.”** Sai với PSS. Salt ngẫu nhiên làm chữ ký thay đổi giữa các lần ký, dù nội dung và khóa giống nhau.
+**"Signing the same JWT always produces the same signature."** False with PSS. The random salt causes the signature to change across signing operations even with identical content and key.
 
-**“Verifier cần biết salt bí mật.”** Sai. Salt được chứa trong cấu trúc chữ ký và được khôi phục trong quá trình xác minh; nó không phải khóa bí mật.
+**"The verifier needs to know the secret salt."** False. The salt is embedded within the signature structure and recovered during verification; it is not a secret key.
 
-**“PS256 và RS256 có thể xác minh thay thế nhau vì đều là RSA/SHA-256.”** Sai. PSS và PKCS#1 v1.5 là hai lược đồ khác nhau, có cấu trúc mã hóa và quy tắc xác minh riêng.
+**"PS256 and RS256 can verify interchangeably because both are RSA/SHA-256."** False. PSS and PKCS#1 v1.5 are two distinct schemes with separate encoding structures and verification rules.
 
-**“Chữ ký hợp lệ có nghĩa token hợp lệ trong mọi API.”** Sai. Verifier còn phải kiểm tra issuer, audience, thời hạn, loại token và quyền.
+**"A valid signature means the token is valid across every API."** False. The verifier must still check issuer, audience, expiration, token type, and permissions.
 
-**“PSS tự ngăn token bị phát lại.”** Sai. Salt chỉ tham gia tạo chữ ký; một bearer JWT hợp lệ vẫn có thể được gửi lại cho tới khi hết hạn hoặc bị thu hồi.
+**"PSS inherently prevents token replay."** False. The salt only participates in signature creation; a valid bearer JWT can still be replayed until expiration or revocation.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Điểm khác nhau cốt lõi giữa RSASSA-PSS và RSASSA-PKCS1-v1_5 là gì?
-2. Vì sao hai lần ký cùng một thông điệp bằng PS256 có thể tạo hai chữ ký khác nhau nhưng cả hai đều hợp lệ?
-3. Theo JWA, PS256 sử dụng hash, MGF1 và salt length nào?
-4. Vì sao verifier không nên cho phép cấu hình salt length tùy ý khi xác minh PS256?
-5. Nếu dùng cùng khóa RSA 2.048 bit, PS256 và PS512 có độ dài chữ ký khác nhau không? Giải thích.
-6. Vì sao phải xác minh nguyên văn `header64.payload64` thay vì parse rồi serialize lại JSON?
-7. Một token có chữ ký PS256 hợp lệ nhưng `aud` không khớp API hiện tại có được chấp nhận không?
-8. Khi private key bị lộ, cần làm gì ngoài việc tạo một khóa mới?
+1. What is the core difference between RSASSA-PSS and RSASSA-PKCS1-v1_5?
+2. Why can signing the same message twice with PS256 produce two different signatures that are both valid?
+3. According to JWA, which hash, MGF1, and salt length does PS256 use?
+4. Why should a verifier not allow arbitrary salt-length configurations when verifying PS256?
+5. If using the same 2,048-bit RSA key, do PS256 and PS512 have different signature lengths? Explain.
+6. Why must you verify the verbatim `header64.payload64` instead of parsing and re-serializing JSON?
+7. Should a token with a valid PS256 signature whose `aud` does not match the current API be accepted?
+8. When a private key is compromised, what must be done besides generating a new key?
 
-## 12. Tiêu chuẩn và tài liệu tham khảo
+## 12. Standards and References
 
-- [RFC 8017 — PKCS #1: RSA Cryptography Specifications Version 2.2](https://www.rfc-editor.org/rfc/rfc8017), đặc biệt các mục về RSASSA-PSS và EMSA-PSS.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), định dạng JWS Compact và signing input.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), đặc biệt **mục 3.5** định nghĩa PS256, PS384, PS512 và tham số PSS.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), cấu trúc JWK/JWKS và metadata khóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), cấu trúc JWT và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), khuyến nghị về thuật toán, nguồn khóa, xác minh và phân biệt loại token.
+- [RFC 8017 — PKCS #1: RSA Cryptography Specifications Version 2.2](https://www.rfc-editor.org/rfc/rfc8017), especially sections on RSASSA-PSS and EMSA-PSS.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact format and signing input.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), especially **Section 3.5** defining PS256, PS384, PS512, and PSS parameters.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS structure and key metadata.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), JWT structure and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on algorithms, key sources, verification, and distinguishing token types.

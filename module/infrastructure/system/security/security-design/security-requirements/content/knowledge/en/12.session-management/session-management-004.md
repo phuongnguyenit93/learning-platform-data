@@ -1,192 +1,192 @@
 # Session hijacking
 
-## 1. Session hijacking là gì?
+## 1. What is session hijacking?
 
-**Session hijacking, hay chiếm đoạt phiên**, là việc một bên trái phép sử dụng hoặc kiểm soát phiên đã được xác thực để thực hiện hành động dưới danh nghĩa người dùng hợp lệ.
+**Session hijacking** is when an unauthorized party uses or takes control of an authenticated session to perform actions on behalf of a legitimate user.
 
-Trong mô hình phiên dùng bearer credential, hệ thống thường chấp nhận ai xuất trình đúng cookie phiên hoặc token còn hợp lệ. Nếu kẻ tấn công lấy được credential này, họ có thể không cần biết mật khẩu và không cần thực hiện lại bước MFA đã dùng khi đăng nhập.
+In a session model using bearer credentials, the system typically accepts whoever presents a valid session cookie or token. If an attacker obtains this credential, they may not need to know the password or repeat the MFA step used at login.
 
-Ví dụ, nhân viên đăng nhập cổng quản trị bằng MFA. Sau đó cookie phiên bị lộ qua một công cụ ghi log. Kẻ tấn công gửi cookie đó tới ứng dụng và được nhận diện như nhân viên. Bước MFA ban đầu vẫn đã hoạt động đúng, nhưng phiên sau xác thực bị chiếm đoạt.
+For example, an employee logs into an administrative portal using MFA. Later, the session cookie is leaked through a logging tool. An attacker sends that cookie to the application and is recognized as the employee. The initial MFA step worked properly, yet the post-authentication session was hijacked.
 
-Bài học này tập trung chuyển rủi ro đó thành yêu cầu bảo mật: bảo vệ credential phiên, giới hạn khả năng sử dụng lại, phát hiện dấu hiệu bất thường, thu hồi truy cập và kiểm chứng hiệu quả. Các con số trong ví dụ là lựa chọn cho một hệ thống giả định, cần được quyết định lại theo mức rủi ro thực tế.
+This lesson focuses on translating that risk into security requirements: protecting session credentials, limiting reuse, detecting anomalous indicators, revoking access, and verifying effectiveness. Numbers in the examples are choices for a hypothetical system and must be determined anew according to actual risk levels.
 
-## 2. Phân biệt các tình huống dễ nhầm
+## 2. Distinguishing easily confused scenarios
 
-| Tình huống | Bản chất | Quan hệ với chiếm đoạt phiên |
+| Scenario | Nature | Relationship to session hijacking |
 |---|---|---|
-| Đánh cắp mật khẩu | Lấy credential dùng để xác thực | Có thể tạo phiên mới; khác việc lấy phiên đã tồn tại |
-| Session hijacking bằng credential bị lộ | Dùng credential của một phiên hợp lệ | Trọng tâm của kiểm soát bí mật và chống phát lại phiên |
-| Session fixation | Làm nạn nhân dùng định danh phiên mà kẻ tấn công đã biết hoặc kiểm soát trước khi xác thực | Có thể dẫn tới chiếm phiên nếu đăng nhập không đổi định danh và vô hiệu hóa liên kết cũ |
-| CSRF | Khiến trình duyệt nạn nhân gửi yêu cầu ngoài ý muốn với credential đang có | Không nhất thiết cần đọc hoặc đánh cắp cookie |
-| XSS | Chạy mã trái phép trong ngữ cảnh ứng dụng | Có thể lấy token mà script đọc được hoặc dùng phiên ngay trong trình duyệt |
-| Lỗi phân quyền | Người đã xác thực truy cập tài nguyên vượt quyền | Có thể làm tăng thiệt hại sau khi chiếm phiên, nhưng là một vấn đề độc lập |
+| Password theft | Obtaining credentials used to authenticate | Can create a new session; distinct from taking over an existing session |
+| Session hijacking with leaked credential | Using a valid session’s credential | Focus of secrecy controls and session anti-replay |
+| Session fixation | Making the victim use a session ID already known or controlled by the attacker before authentication | Can lead to session takeover if login fails to rotate ID and invalidate old binding |
+| CSRF | Causing the victim’s browser to send unintended requests with existing credentials | Does not necessarily require reading or stealing the cookie |
+| XSS | Running unauthorized code in the application’s context | Can read script-accessible tokens or use the session directly within the browser |
+| Authorization flaw | Authenticated user accesses resources beyond their permissions | Can amplify damage after session hijacking, though it is an independent issue |
 
-Sự phân biệt ảnh hưởng trực tiếp tới yêu cầu. `HttpOnly` giúp hạn chế script đọc cookie, nhưng không ngăn script độc hại trong cùng ứng dụng gửi yêu cầu kèm cookie đó. `SameSite` giúp hạn chế một số yêu cầu cross-site, nhưng không biến credential bị đánh cắp thành không thể dùng lại.
+These distinctions directly affect requirements. `HttpOnly` helps restrict scripts from reading cookies, yet does not stop malicious scripts within the same application from sending requests carrying that cookie. `SameSite` helps restrict certain cross-site requests, yet does not render a stolen credential non-replayable.
 
-Đổi session ID khi đăng nhập giải quyết rủi ro fixation ở ranh giới xác thực. Nó không bảo vệ được một session ID mới bị đánh cắp sau đó.
+Rotating the session ID at login addresses fixation risk at the authentication boundary. It does not protect a newly issued session ID stolen afterward.
 
-## 3. Mô hình đe dọa của phiên
+## 3. Session threat model
 
-### 3.1. Tài sản và điểm phơi lộ
+### 3.1. Assets and exposure points
 
-Credential phiên có thể đi qua nhiều thành phần:
+Session credentials can pass through multiple components:
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt] --> E[Reverse proxy hoặc gateway]
-    E --> A[Ứng dụng]
-    A --> S[Kho phiên]
-    E -. Nguy cơ ghi header bí mật .-> L[Log và telemetry]
-    A -. Nguy cơ ghi credential .-> L
-    S -. Nguy cơ bản sao hoặc backup .-> D[Kho dữ liệu vận hành]
+    B[Browser] --> E[Reverse proxy or gateway]
+    E --> A[Application]
+    A --> S[Session store]
+    E -. Risk of logging secret headers .-> L[Logs and telemetry]
+    A -. Risk of logging credentials .-> L
+    S -. Risk of replicas or backups .-> D[Operational data stores]
 ```
 
-Cần xác định nơi credential được tạo, lưu, truyền, kiểm tra và hủy. Bảo vệ cookie trong trình duyệt không đủ nếu proxy ghi toàn bộ header Cookie vào log hoặc một endpoint debug trả lại session ID.
+Identify where credentials are created, stored, transmitted, verified, and destroyed. Protecting cookies in the browser is insufficient if a proxy logs the entire `Cookie` header or a debug endpoint echoes the session ID.
 
-Các nguồn rủi ro thường gặp gồm:
+Common risk sources include:
 
-- Kênh truyền không được bảo vệ hoặc cấu hình TLS kết thúc không đúng ranh giới tin cậy.
-- XSS, script bên thứ ba hoặc thành phần phía client bị xâm phạm.
-- Session ID xuất hiện trong URL, lịch sử, log, thông báo lỗi hoặc bản ghi hỗ trợ.
-- Kho phiên, bản sao dữ liệu hoặc công cụ quan sát bị truy cập trái phép.
-- Cookie có phạm vi rộng hơn cần thiết, làm tăng ảnh hưởng khi host liên quan bị xâm phạm.
-- Định danh có thể đoán, chấp nhận định danh do client tùy ý chọn hoặc quản lý vòng đời sai.
-- Thu hồi chỉ có tác dụng ở một node trong khi node khác vẫn chấp nhận phiên.
+- Unprotected transport channels or TLS termination configured at the wrong trust boundary.
+- XSS, third-party scripts, or compromised client-side components.
+- Session IDs appearing in URLs, history, logs, error messages, or support records.
+- Session stores, data replicas, or observability tools accessed without authorization.
+- Overly broad cookie scopes, increasing impact when a related host is compromised.
+- Predictable identifiers, accepting arbitrary client-chosen identifiers, or flawed lifecycle management.
+- Revocation taking effect on one node while another node still accepts the session.
 
-Trình duyệt hoặc thiết bị bị chiếm toàn quyền là một ranh giới nghiêm trọng: cookie flags không thể bảo đảm bí mật trước mọi phần mềm độc hại hoặc thành phần có đặc quyền trên thiết bị.
+A fully compromised browser or device is a critical boundary: cookie flags cannot guarantee secrecy against malware or privileged components on the device.
 
-### 3.2. Chuỗi lạm dụng minh họa
+### 3.2. Illustrative abuse chain
 
-1. Người dùng xác thực và được cấp credential phiên.
-2. Credential bị lộ qua một điểm phơi lộ.
-3. Kẻ tấn công dùng nó từ một môi trường khác.
-4. Ứng dụng chỉ kiểm tra credential còn hợp lệ và cho phép truy cập.
-5. Kẻ tấn công đọc dữ liệu hoặc thực hiện thao tác nhạy cảm.
-6. Người dùng đăng xuất, nhưng phiên hoặc credential liên quan chưa bị thu hồi đầy đủ.
+1. User authenticates and is issued a session credential.
+2. Credential leaks through an exposure point.
+3. Attacker uses it from another environment.
+4. Application only verifies the credential is still valid and grants access.
+5. Attacker reads data or performs sensitive operations.
+6. User logs out, yet related sessions or credentials are not fully revoked.
 
-Yêu cầu bảo mật cần cắt chuỗi ở nhiều điểm: giảm khả năng lộ, giới hạn cửa sổ lạm dụng, yêu cầu bảo đảm bổ sung cho thao tác nhạy cảm và chấm dứt truy cập có thể kiểm chứng.
+Security requirements must break this chain at multiple points: reduce exposure likelihood, limit the abuse window, require additional assurance for sensitive operations, and enforce verifiable access termination.
 
-Không phải hệ thống nào cũng phát hiện được bước 3 ngay lập tức. Nếu credential là bearer và không có ràng buộc bổ sung, request của kẻ tấn công có thể rất giống request hợp lệ.
+Not every system can detect step 3 immediately. If the credential is a bearer token without additional binding, the attacker’s requests can look very similar to legitimate requests.
 
-## 4. Yêu cầu về cấp và nhận credential phiên
+## 4. Requirements for issuing and accepting session credentials
 
-### 4.1. Không thể đoán và không mang ý nghĩa nghiệp vụ
+### 4.1. Unpredictable and carrying no business meaning
 
-Một thiết kế phiên opaque có thể đặt yêu cầu:
+An opaque session design may specify:
 
-> Session secret phải được tạo bằng bộ sinh số ngẫu nhiên mật mã, có ít nhất 128 bit entropy thực, không chứa dữ liệu định danh hoặc quyền dưới dạng mà client có thể sửa để quyết định trạng thái phiên.
+> Session secrets must be generated using a cryptographic random number generator with at least 128 bits of effective entropy, containing no identity or permission data in a form the client can modify to dictate session state.
 
-Độ dài chuỗi không tương đương entropy. Ghép timestamp, user ID và một giá trị nhỏ có thể tạo chuỗi dài nhưng vẫn đoán được. Mã hóa một giá trị tuần tự cũng không tự biến thiết kế thành cơ chế cấp phiên an toàn.
+String length does not equal entropy. Concatenating a timestamp, user ID, and small value can produce a long string that remains guessable. Encrypting a sequential value also does not automatically turn a design into a secure session issuance mechanism.
 
-Ưu tiên cơ chế phiên của framework được cấu hình phù hợp; nếu tự thiết kế, cần nêu rõ nguồn ngẫu nhiên, cách biểu diễn và kiểm tra tính duy nhất. Hướng dẫn về các thuộc tính session ID có trong [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-properties).
+Prefer properly configured framework session mechanisms; if custom-designed, specify the randomness source, representation, and uniqueness checks. Guidance on session ID properties is available in [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-properties).
 
-Đối với token tự chứa như JWT, chữ ký bảo vệ tính toàn vẹn theo profile. Nó không tự ngăn người đã lấy được token phát lại token đó.
+For self-contained tokens such as JWTs, signatures protect integrity according to the profile. They do not prevent someone who obtained the token from replaying it.
 
-### 4.2. Chỉ nhận credential qua kênh được thiết kế
+### 4.2. Accept credentials only via designated channels
 
-Một yêu cầu mẫu cho ứng dụng web:
+Example requirement for a web application:
 
-> Ứng dụng chỉ nhận credential phiên qua cookie đã chỉ định; không nhận session ID từ query string, path parameter hoặc form field như một cơ chế thay thế.
+> The application accepts session credentials only via the designated cookie; it does not accept session IDs from query strings, path parameters, or form fields as a fallback mechanism.
 
-Nếu hỗ trợ nhiều loại client, phải mô tả profile riêng. API dùng Authorization header không có nghĩa trình duyệt cũng phải lưu bearer token ở nơi script đọc được.
+If multiple client types are supported, describe separate profiles. APIs using an `Authorization` header do not mean browsers must also store bearer tokens where scripts can read them.
 
-Không chấp nhận một session ID chưa từng được máy chủ cấp rồi gắn nó vào tài khoản sau đăng nhập. Khi gặp credential không hợp lệ, hệ thống không được suy ra identity từ một trường do client tự khai.
+Do not accept a session ID never issued by the server and then bind it to an account after login. Upon receiving an invalid credential, the system must not infer identity from a client-asserted field.
 
-### 4.3. Bảo vệ kho phiên
+### 4.3. Protect the session store
 
-Kho phiên và bản sao của nó là tài sản bảo mật. Cần giới hạn quyền đọc, quyền sửa, truy cập mạng và thời gian lưu.
+The session store and its replicas are security assets. Restrict read permissions, write permissions, network access, and retention duration.
 
-Nếu mô hình đe dọa bao gồm rò rỉ chỉ đọc của kho phiên, có thể chọn lưu một chiều phần secret dùng để xác minh thay vì lưu credential có thể phát lại trực tiếp. Đây là một quyết định thiết kế cần tương thích với framework và cơ chế tra cứu.
+If the threat model includes read-only leakage of the session store, one may choose one-way storage of the verification secret instead of storing directly replayable credentials. This is a design decision that must align with the framework and lookup mechanism.
 
-Lưu một chiều không bảo vệ trước việc credential bị lấy từ trình duyệt, cũng không chống được bên có quyền sửa trạng thái phiên hoặc kiểm soát ứng dụng. Không ghi secret gốc bên cạnh giá trị xác minh của nó.
+One-way storage does not protect against credentials stolen from the browser, nor against parties authorized to modify session state or control the application. Do not store the raw secret alongside its verifier value.
 
-## 5. Bảo vệ trên đường truyền và trong trình duyệt
+## 5. Protection in transit and in the browser
 
-### 5.1. Bảo vệ toàn bộ vòng đời bằng TLS
+### 5.1. Protect the entire lifecycle with TLS
 
-Yêu cầu TLS phải bao phủ các request mang credential và nội dung nhạy cảm, không chỉ trang đăng nhập.
+TLS requirements must cover requests carrying credentials and sensitive content, not only the login page.
 
-> Credential phiên không được truyền trên kết nối không được bảo vệ. Cookie phiên phải có Secure; các điểm kết thúc TLS và kết nối phía sau phải được bảo vệ theo ranh giới triển khai đã xác định.
+> Session credentials must not be transmitted over unprotected connections. Session cookies must carry `Secure`; TLS termination points and downstream connections must be protected according to defined deployment boundaries.
 
-Nếu gateway kết thúc TLS, cần chỉ rõ đoạn gateway–ứng dụng có được mã hóa không, ai có thể truy cập đoạn mạng đó và cách bảo vệ header định danh do proxy thêm.
+If a gateway terminates TLS, specify whether the gateway-to-application leg is encrypted, who can access that network segment, and how identity headers added by the proxy are protected.
 
-Không tin một header “đã dùng HTTPS” do client tùy ý gửi. Ứng dụng chỉ được dùng thông tin chuyển tiếp từ proxy được tin cậy.
+Do not trust a client-supplied “used HTTPS” header. Applications may rely only on forwarded metadata from trusted proxies.
 
-HSTS có thể bổ trợ việc dùng HTTPS theo chính sách triển khai, nhưng không thay thế cấu hình kênh truyền và cookie.
+HSTS can complement HTTPS usage per deployment policy, but it does not replace channel and cookie configuration.
 
-### 5.2. Cookie phiên với phạm vi rõ ràng
+### 5.2. Session cookies with clear scope
 
-Ví dụ cấu hình cho một ứng dụng web chạy tại một host:
+Example configuration for a web application running on a single host:
 
 ```http
 Set-Cookie: __Host-session=<opaque-random-secret>; Secure; HttpOnly; Path=/; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Giá trị trong dấu ngoặc là placeholder, không phải credential mẫu để đưa vào hệ thống.
+Values in angle brackets are placeholders, not sample credentials to put into systems.
 
-Các thuộc tính có mục đích riêng:
+Attributes serve distinct purposes:
 
-- `Secure`: giới hạn gửi cookie trên kênh HTTPS theo cơ chế trình duyệt.
-- `HttpOnly`: hạn chế truy cập cookie từ API script như document.cookie.
-- Không có `Domain`: giới hạn cookie cho host đã cấp.
-- `Path=/`: đáp ứng điều kiện của tiền tố trong ví dụ; Path không phải ranh giới cô lập ứng dụng đáng tin.
-- `SameSite=Lax`: lựa chọn của ví dụ cho một số luồng điều hướng; mức phù hợp phải được đánh giá theo nghiệp vụ.
+- `Secure`: restricts sending the cookie over HTTPS connections per browser mechanics.
+- `HttpOnly`: restricts cookie access from script APIs such as `document.cookie`.
+- Omit `Domain`: restricts the cookie to the issuing host.
+- `Path=/`: satisfies the prefix condition in the example; `Path` is not a trustworthy application isolation boundary.
+- `SameSite=Lax`: example choice for certain navigation flows; suitability must be evaluated against business needs.
 
-Trình duyệt hỗ trợ tiền tố `__Host-` yêu cầu cookie có Secure, Path=/ và không có Domain. Chi tiết thuộc tính và tiền tố nằm tại [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Browsers supporting the `__Host-` prefix require the cookie to have `Secure`, `Path=/`, and no `Domain`. Details on attributes and prefixes are at [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Nếu cần SSO hoặc luồng cross-site, phải kiểm thử callback và chính sách cookie tương ứng. Không mở rộng phạm vi cookie cho mọi subdomain chỉ để sửa nhanh một luồng đăng nhập.
+If SSO or cross-site flows are needed, test callbacks and corresponding cookie policies. Do not broaden cookie scope across all subdomains just to quick-fix a login flow.
 
-Các ứng dụng không cùng mức tin cậy nên được cô lập theo host và kiến trúc phù hợp, thay vì dựa vào khác biệt Path.
+Applications without the same trust level should be isolated by appropriate host and architecture rather than relying on `Path` differences.
 
-### 5.3. Cookie flags không giải quyết toàn bộ XSS và CSRF
+### 5.3. Cookie flags do not solve all XSS and CSRF
 
-Script độc hại chạy trong ngữ cảnh ứng dụng vẫn có thể gửi yêu cầu với cookie HttpOnly. Vì vậy cần phòng XSS bằng API an toàn, encoding đúng ngữ cảnh và sanitization khi thực sự cho phép HTML do người dùng cung cấp. CSP là một lớp bổ trợ, không thay thế việc xử lý nội dung an toàn. Xem [OWASP — XSS Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
+Malicious scripts running in the application’s context can still send requests carrying an `HttpOnly` cookie. Therefore, prevent XSS via safe APIs, context-appropriate encoding, and sanitization whenever user-supplied HTML is genuinely permitted. CSP is a supplementary layer, not a substitute for safe content handling. See [OWASP — XSS Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 
-Với request thay đổi trạng thái dùng cookie, cần cơ chế chống CSRF theo thiết kế: token chống giả mạo, kiểm tra nguồn hoặc biện pháp phù hợp cho profile. SameSite là một lớp hỗ trợ; “same-site” không đồng nghĩa “same-origin”, và host liên quan có thể không cùng mức tin cậy.
+For state-changing requests using cookies, require CSRF defenses per design: anti-forgery tokens, origin checks, or measures suitable for the profile. `SameSite` is a supporting layer; “same-site” does not mean “same-origin”, and related hosts may not share the same trust level.
 
-Trong profile web dùng cookie phiên của bài này, không sao chép credential phiên vào localStorage, sessionStorage hoặc biến cấu hình JavaScript chỉ để tiện gọi API. Những nơi script đọc được làm thay đổi rõ rệt mô hình phơi lộ credential.
+In this article’s cookie-based web profile, do not copy session credentials into `localStorage`, `sessionStorage`, or JavaScript config variables merely for API call convenience. Script-accessible locations fundamentally alter the credential exposure model.
 
-## 6. Ngăn fixation và quản lý thay đổi phiên
+## 6. Preventing fixation and managing session transitions
 
-### 6.1. Đổi định danh tại ranh giới bảo mật
+### 6.1. Rotate identifiers at security boundaries
 
-Một yêu cầu mẫu:
+Example requirement:
 
-> Sau xác thực thành công, ứng dụng phải cấp credential phiên mới và làm cho định danh trước xác thực không thể truy cập trạng thái đã xác thực. Việc chuyển dữ liệu từ phiên cũ chỉ được thực hiện cho các trường đã được cho phép.
+> Upon successful authentication, the application must issue a new session credential and make the pre-authentication identifier unable to access authenticated state. Carrying data over from the old session must occur only for allowlisted fields.
 
-Không sao chép quyền, identity, mức xác thực hoặc một cờ “đã MFA” từ trạng thái trước xác thực do client có thể ảnh hưởng.
+Do not copy permissions, identity, authentication level, or an “MFA completed” flag from pre-authentication state that the client can influence.
 
-Các ranh giới khác cần đánh giá gồm nâng đặc quyền, xác thực lại, đổi người dùng và chuyển ngữ cảnh bảo mật. Việc đổi tenant phải luôn kiểm tra membership; tạo ID mới không thay thế kiểm tra quyền.
+Other boundaries to evaluate include privilege elevation, re-authentication, user switching, and security-context switching. Tenant switching must always check membership; creating a new ID does not replace authorization checks.
 
-### 6.2. Xử lý request đồng thời
+### 6.2. Handling concurrent requests
 
-Đổi định danh có thể gặp request đang chạy từ nhiều tab. Đặc tả phải nêu credential cũ bị từ chối từ thời điểm nào, cách chuyển trạng thái và phản hồi cho request cũ.
+Identifier rotation can encounter in-flight requests from multiple tabs. The specification must state when the old credential is rejected, how state transitions, and the response for stale requests.
 
-Đối với cổng quản trị giả định:
+For the hypothetical administrative portal:
 
-> Không có khoảng gia hạn cho credential trước xác thực truy cập phiên đã xác thực. Request dùng credential cũ phải được xử lý như chưa xác thực, kể cả khi cùng lúc có request đăng nhập hoàn tất.
+> There is no grace window for a pre-authentication credential to access the authenticated session. Requests using the old credential must be treated as unauthenticated, even if a login request completes concurrently.
 
-Nếu framework dùng một cơ chế tương thích khác, phải chứng minh vẫn giữ bất biến này. Không giữ alias vô thời hạn từ ID cũ sang phiên mới.
+If a framework uses another compatibility mechanism, prove this invariant still holds. Do not keep an indefinite alias from the old ID to the new session.
 
-### 6.3. Rotation không chữa được mọi vụ chiếm phiên
+### 6.3. Rotation does not cure all session takeovers
 
-Nếu kẻ tấn công có credential hiện tại và chính credential đó đủ để đổi sang credential tiếp theo, họ có thể tiếp tục phiên. Rotation định kỳ đơn thuần không chứng minh người đang sử dụng là chủ tài khoản.
+If an attacker holds the current credential and that credential alone suffices to rotate to the next credential, they can continue the session. Routine rotation alone does not prove the active user is the account owner.
 
-Đối với refresh token trong OAuth, cần chọn cơ chế phù hợp với loại client. RFC 9700 quy định refresh token của public client phải được sender-constrained hoặc sử dụng rotation nhằm hỗ trợ phát hiện replay. Xem [RFC 9700, mục 2.2.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2.2).
+For OAuth refresh tokens, choose a mechanism suited to the client type. RFC 9700 requires public-client refresh tokens to be sender-constrained or use rotation to assist replay detection. See [RFC 9700, section 2.2.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2.2).
 
-Nếu hệ thống dùng rotation, phải đặc tả quan hệ giữa các token, tiêu thụ nguyên tử, phản ứng khi dùng lại token cũ và hành vi khi request đồng thời. Không biến mọi token cũ thành alias hợp lệ lâu dài để tránh lỗi vận hành.
+If the system uses rotation, specify token relationships, atomic consumption, response upon old-token reuse, and behavior under concurrent requests. Do not turn old tokens into long-lived valid aliases just to avoid operational errors.
 
-## 7. Giới hạn thời gian và tác động của phiên bị lộ
+## 7. Time limits and impact of exposed sessions
 
-### 7.1. Idle timeout và absolute timeout
+### 7.1. Idle timeout and absolute timeout
 
-Hai giới hạn có ý nghĩa khác nhau:
+The two limits have distinct meanings:
 
-- **Idle timeout:** hết hiệu lực sau một khoảng không có hoạt động được chính sách coi là hợp lệ.
-- **Absolute timeout:** hết hiệu lực sau thời gian tối đa tính từ mốc phiên được định nghĩa, dù vẫn có hoạt động.
+- **Idle timeout:** expires after a period without activity recognized as valid by policy.
+- **Absolute timeout:** expires after a maximum duration from the defined session origin, even with ongoing activity.
 
-Ví dụ cho cổng quản trị:
+Example for an administrative portal:
 
 ```yaml
 sessionPolicy:
@@ -196,98 +196,98 @@ sessionPolicy:
   browserCookiePersistence: SESSION
 ```
 
-Đây là mô tả chính sách minh họa, không phải schema của framework.
+This is an illustrative policy description, not a framework schema.
 
-Các giới hạn phải được thực thi ở phía máy chủ. Thời hạn cookie hoặc bộ đếm JavaScript không thể làm nguồn chuẩn cho hiệu lực phiên.
+Limits must be enforced server-side. Cookie expiry or JavaScript timers cannot serve as the authoritative source of session validity.
 
-Cần xác định hoạt động nào làm mới idle timeout. Một heartbeat hoặc polling nền không nên mặc định giữ phiên sống mãi. Absolute timeout phải có mốc ổn định; nếu mọi lần refresh đều đặt lại mốc mà không cần xác thực phù hợp, giới hạn tuyệt đối mất ý nghĩa.
+Define which activities reset the idle timeout. Background heartbeats or polling should not by default keep a session alive forever. Absolute timeout must have a stable origin; if every refresh resets the origin without appropriate authentication, the absolute limit loses meaning.
 
-Cookie không có thời hạn lưu bền vững cũng không chứng minh mọi phiên kết thúc ngay khi đóng cửa sổ: trình duyệt có thể có cơ chế khôi phục phiên. Hiệu lực phía máy chủ vẫn cần được kiểm soát.
+Non-persistent cookies also do not prove all sessions end immediately when closing the window: browsers may have session-restore features. Server-side validity still requires control.
 
-### 7.2. Xác thực bổ sung cho thao tác nhạy cảm
+### 7.2. Step-up authentication for sensitive operations
 
-Các hành động như thêm phương thức xác thực, thay địa chỉ khôi phục, xuất dữ liệu nhạy cảm hoặc thay quyền quản trị cần yêu cầu bảo đảm phù hợp.
+Actions such as adding an authentication method, changing a recovery address, exporting sensitive data, or altering administrative privileges require appropriate assurance.
 
-Một yêu cầu mẫu:
+Example requirement:
 
-> Trước khi thay đổi phương thức khôi phục tài khoản, ứng dụng phải yêu cầu xác thực bổ sung còn mới và phù hợp với mức rủi ro; kết quả chấp thuận phải được ràng buộc với hành động và dữ liệu đang được xác nhận.
+> Before changing account recovery methods, the application must require fresh additional authentication commensurate with risk; the approval result must be bound to the action and data being confirmed.
 
-Không chỉ kiểm tra “phiên này từng MFA lúc đăng nhập” nếu mục tiêu là chống kẻ đang giữ phiên bị đánh cắp. Cần quyết định bằng chứng bổ sung nào không thể đạt được chỉ bằng credential phiên đó.
+Do not merely check “this session had MFA at login” if the goal is stopping someone holding a stolen session. Decide what additional evidence cannot be satisfied by the session credential alone.
 
-Một phiên có rủi ro cao cũng không nên được dùng đơn phương để gỡ yếu tố xác thực bảo vệ tài khoản hoặc đăng ký yếu tố mới mà không có kiểm soát bổ sung.
+A high-risk session should also not be used unilaterally to remove account-protecting authentication factors or enroll new factors without additional controls.
 
-Step-up giúp hạn chế một số hành động nhưng không chống được mọi dạng thiết bị bị kiểm soát, lừa người dùng xác nhận hoặc chiếm cả phương thức xác thực.
+Step-up restricts certain actions, yet does not defend against all forms of compromised devices, user-confirmation trickery, or compromise of the authentication method itself.
 
-## 8. Thu hồi phải có tác dụng tại nơi truy cập xảy ra
+## 8. Revocation must take effect where access occurs
 
-### 8.1. Xóa cookie khác với vô hiệu hóa phiên
+### 8.1. Deleting cookies differs from invalidating sessions
 
-Đăng xuất cần xử lý cả trạng thái phía máy chủ và credential phía client.
+Logout must handle both server-side state and client-side credentials.
 
-> Khi đăng xuất, ứng dụng phải vô hiệu hóa phiên theo chính sách và gửi chỉ thị xóa cookie với tên và phạm vi phù hợp. Credential cũ không được tiếp tục được chấp nhận chỉ vì client chưa xóa cookie.
+> Upon logout, the application must invalidate the session per policy and send a cookie deletion directive with matching name and scope. Old credentials must not remain accepted merely because the client did not delete the cookie.
 
-Ví dụ cho cookie trước đó:
+Example for the earlier cookie:
 
 ```http
 Set-Cookie: __Host-session=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Chỉ trả header xóa cookie không thu hồi bản sao mà kẻ tấn công đã giữ. Ngược lại, khi đã thu hồi đúng phía máy chủ, request phát lại credential cũ phải thất bại kể cả trình duyệt vẫn gửi nó.
+Returning only a cookie-deletion header does not revoke a copy already held by an attacker. Conversely, once properly revoked server-side, replaying the old credential must fail even if the browser still sends it.
 
-Đổi mật khẩu, báo cáo mất thiết bị, khóa tài khoản và sự cố bảo mật cần có quy tắc thu hồi riêng. Không giả định mọi framework tự thu hồi mọi phiên sau các sự kiện đó.
+Password changes, lost-device reports, account locks, and security incidents require dedicated revocation rules. Do not assume frameworks automatically revoke all sessions after those events.
 
-### 8.2. Nhiều node, cache và mốc thời gian
+### 8.2. Multiple nodes, caches, and timelines
 
-Một yêu cầu có thể đo được:
+A measurable requirement:
 
-> Sau khi thao tác thu hồi được ghi bền vững tại nguồn trạng thái có thẩm quyền, mọi node HTTP phải ngừng chấp nhận credential phiên đó trong tối đa 5 giây.
+> After a revocation operation is durably recorded at the authoritative state source, all HTTP nodes must stop accepting that session credential within at most 5 seconds.
 
-Yêu cầu này cần chỉ rõ cách đo và phạm vi. Nếu API còn chấp nhận access token liên quan trong tối đa 2 phút, phải ghi đó là một ngân sách riêng, không tuyên bố “thu hồi toàn bộ truy cập trong 5 giây”.
+This requirement must state how it is measured and its scope. If APIs still accept related access tokens for up to 2 minutes, record that as a separate budget rather than claiming “all access revoked in 5 seconds”.
 
-Thiết kế có thể dùng kho trạng thái tập trung, phiên bản thu hồi theo tài khoản, sự kiện vô hiệu hóa cache hoặc cơ chế phù hợp khác. Một cờ revoked trong database không có tác dụng nếu node vẫn tin cache cũ trong một giờ.
+Designs may use a centralized state store, per-account revocation versions, cache invalidation events, or other suitable mechanisms. A `revoked` flag in the database is ineffective if nodes trust stale caches for an hour.
 
-Khi không xác minh được trạng thái bắt buộc do kho phiên lỗi, request bảo vệ đặc quyền phải bị từ chối theo chính sách. Không coi “không có câu trả lời” là “phiên còn tốt”.
+When mandatory state cannot be verified due to session store failure, privileged protected requests must be denied per policy. Do not treat “no answer” as “session is still good”.
 
-### 8.3. Request đang chạy và kết nối dài
+### 8.3. In-flight requests and long-lived connections
 
-Request đã vượt qua kiểm tra trước thời điểm thu hồi có thể đang thực hiện nghiệp vụ. Cần xác định giới hạn của việc thu hồi đối với thao tác đang chạy.
+Requests that passed checks prior to revocation time may still be executing business logic. Define revocation boundaries for in-flight operations.
 
-Đối với hành động không thể đảo ngược hoặc có tác động cao, thiết kế cần một điểm quyết định cuối có thẩm quyền, phối hợp kiểm tra hiệu lực phiên và ghi nhận hành động sao cho đáp ứng bất biến đã chọn. Chỉ thêm một lần đọc trạng thái rời rạc trước ghi dữ liệu không tự loại bỏ race condition.
+For irreversible or high-impact actions, the design needs an authoritative final decision point coordinating session validity checks and action recording to satisfy the chosen invariant. Simply adding a separate state read before writing data does not automatically eliminate race conditions.
 
-Tương tự, WebSocket hoặc stream đã mở có thể sống sau khi cookie hết hiệu lực. Đặc tả phải nêu cách kiểm tra lại, ngắt kết nối và chặn thông điệp mới sau thu hồi; chỉ kiểm tra lúc handshake là chưa đủ nếu mục tiêu đòi hỏi chấm dứt truy cập nhanh.
+Similarly, an open WebSocket or stream can outlive cookie validity. The specification must state how re-checking, disconnecting, and blocking new messages after revocation occur; checking only at handshake is insufficient if rapid access termination is required.
 
-## 9. Phát hiện dấu hiệu bất thường
+## 9. Detecting anomalous indicators
 
-Các tín hiệu có thể hỗ trợ phát hiện gồm:
+Signals that can aid detection include:
 
-- Sử dụng cùng phiên từ các ngữ cảnh không tương thích trong thời gian ngắn.
-- Chuỗi thao tác nhạy cảm khác thường.
-- Dùng lại credential đã bị thu hồi hoặc token cũ trong một cơ chế rotation.
-- Thay đổi mạnh môi trường thiết bị kết hợp với hành vi bất thường.
-- Nhiều lần thất bại kiểm tra credential hoặc thử định danh không hợp lệ.
+- Using the same session from incompatible contexts within a short timeframe.
+- Unusual sequences of sensitive operations.
+- Reusing a revoked credential or old token in a rotation mechanism.
+- Drastic device environment changes combined with anomalous behavior.
+- Repeated credential validation failures or invalid identifier probes.
 
-Không dùng một tín hiệu đơn lẻ như bằng chứng tuyệt đối. Đổi IP có thể do mạng di động, NAT, VPN hoặc thay điểm truy cập. User-Agent có thể bị giả mạo; dấu vân tay thiết bị cũng có giới hạn và tác động riêng tư.
+Do not treat a single signal as absolute proof. IP changes can come from mobile networks, NAT, VPNs, or switching access points. User-Agent can be spoofed; device fingerprinting also has limitations and privacy impacts.
 
-Một chính sách phản ứng có thể phân tầng:
+A tiered response policy may look like:
 
-| Mức đánh giá | Phản ứng minh họa |
+| Assessment level | Illustrative response |
 |---|---|
-| Thay đổi ngữ cảnh nhẹ, chưa có hành vi nhạy cảm | Ghi tín hiệu và tiếp tục theo chính sách |
-| Rủi ro tăng khi thực hiện hành động nhạy cảm | Yêu cầu xác thực bổ sung hoặc chặn hành động |
-| Bằng chứng credential đã bị phát lại trái phép | Thu hồi phạm vi liên quan, cảnh báo và bắt đầu phục hồi |
-| Dấu hiệu chiếm quyền trên diện rộng | Đình chỉ phiên hoặc tài khoản theo quy trình sự cố |
+| Minor context change, no sensitive behavior | Log signal and continue per policy |
+| Elevated risk during sensitive action | Require additional authentication or block action |
+| Evidence of unauthorized credential replay | Revoke affected scope, alert, and initiate recovery |
+| Indicators of widespread takeover | Suspend sessions or account per incident procedure |
 
-Cần kiểm thử cả phát hiện đúng và tác động khi nhận diện nhầm. Một quy tắc khóa mọi lần đổi IP có thể gây gián đoạn lớn mà không ngăn được kẻ tấn công cùng mạng hoặc có khả năng giả ngữ cảnh.
+Test both true detection and false-positive impact. A rule locking every IP change can cause heavy disruption without stopping attackers sharing a network or spoofing context.
 
-Nếu dùng ràng buộc credential với khóa của client để hạn chế phát lại, phải xác định giao thức và mức bảo vệ khóa. Không coi việc lưu một device ID do client tự khai là chứng minh sở hữu thiết bị.
+If binding credentials to a client key to curb replay, specify the protocol and key protection level. Do not treat storing a client-declared device ID as proof of device possession.
 
-## 10. Bằng chứng và ứng phó sự cố
+## 10. Evidence and incident response
 
-### 10.1. Log được sự kiện, không log credential
+### 10.1. Log events, do not log credentials
 
-Sự kiện cần hỗ trợ trả lời: phiên nào theo định danh kiểm toán đã xảy ra chuyện gì, liên quan identity nào, tại đâu, theo chính sách nào và hệ thống đã phản ứng ra sao.
+Events should help answer: which session (by audit identifier) experienced what, involving which identity, where, under which policy, and how the system responded.
 
-Ví dụ:
+Example:
 
 ```yaml
 eventType: SESSION_REVOKED
@@ -300,84 +300,83 @@ correlationId: incident-915
 outcome: SUCCESS
 ```
 
-`auditSessionId` trong ví dụ là định danh quan sát riêng, không phải secret dùng để xác thực.
+`auditSessionId` in the example is a separate observability identifier, not a secret usable for authentication.
 
-Không ghi raw cookie, Authorization header đầy đủ, refresh token hoặc URL có credential vào log. Phải áp dụng bảo vệ này cả ở ứng dụng, gateway, APM, trace, báo cáo lỗi và công cụ hỗ trợ.
+Do not log raw cookies, full `Authorization` headers, refresh tokens, or URLs containing credentials. Apply this protection across applications, gateways, APM, traces, error reports, and support tools.
 
-Các dữ liệu như IP, thiết bị và thời điểm sử dụng cần có mục đích, thời hạn lưu và giới hạn người xem rõ ràng. Thu thập thêm không tự làm phát hiện chính xác hơn.
+Data such as IPs, devices, and usage timestamps require clear purpose, retention limits, and viewer restrictions. Collecting more data does not automatically make detection more accurate.
 
-### 10.2. Phục hồi không chỉ là cấp phiên mới
+### 10.2. Recovery is more than issuing a new session
 
-Khi xác nhận phiên bị chiếm, quy trình có thể bao gồm:
+When session compromise is confirmed, the procedure may include:
 
-1. Xác định các phiên và credential liên quan cần thu hồi.
-2. Ghi nhận thu hồi bền vững và xác minh có tác dụng trên các điểm truy cập.
-3. Ngăn cơ chế nhớ đăng nhập hoặc refresh tạo lại quyền truy cập trái phép.
-4. Yêu cầu người dùng xác thực lại bằng phương thức phù hợp và thông báo qua kênh đã xác minh.
-5. Rà soát thay đổi nhạy cảm trong khoảng bị ảnh hưởng: quyền, yếu tố xác thực, địa chỉ khôi phục và tích hợp mới.
-6. Khắc phục nguồn lộ credential và giữ bằng chứng cần thiết.
+1. Identify affected sessions and related credentials to revoke.
+2. Durably record revocation and verify effectiveness across access points.
+3. Prevent remember-me or refresh mechanisms from recreating unauthorized access.
+4. Require the user to re-authenticate using an appropriate method and notify via a verified channel.
+5. Review sensitive changes during the affected window: permissions, auth factors, recovery addresses, and new integrations.
+6. Remediate the credential exposure source and preserve necessary evidence.
 
-Không xóa mọi log hoặc hồ sơ phiên ngay lập tức chỉ để “dọn sạch”; có thể giữ bản ghi đã thu hồi theo chính sách điều tra, nhưng không để nó tiếp tục xác thực.
+Do not immediately delete all logs or session records just to “clean up”; revoked records may be retained per investigative policy without allowing them to continue authenticating.
 
-Nếu nguồn lộ vẫn tồn tại, cấp cookie mới rồi yêu cầu người dùng thử lại có thể chỉ tạo thêm credential để bị lấy tiếp.
+If the leakage source remains open, issuing a new cookie and asking the user to try again may simply generate another credential to be stolen.
 
-## 11. Bộ yêu cầu bảo mật mẫu
+## 11. Sample security requirement set
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| SH-01 | Credential phiên phải khó đoán và chỉ được nhận qua kênh được phê duyệt | Thiết kế nguồn ngẫu nhiên, cấu hình framework và kiểm thử kênh nhận |
-| SH-02 | Credential không được truyền qua HTTP hoặc xuất hiện trong URL và log | Quan sát HTTP, kiểm tra gateway, log và trace |
-| SH-03 | Cookie web phải có thuộc tính và phạm vi đã định nghĩa | Header thực tế và hành vi trên trình duyệt hỗ trợ |
-| SH-04 | Xác thực thành công phải tạo credential mới; ID trước xác thực không truy cập được phiên đã xác thực | Test fixation và request đồng thời |
-| SH-05 | Hiệu lực phiên phải được kiểm tra phía máy chủ, gồm timeout, trạng thái tài khoản và thu hồi | Request phát lại sau từng sự kiện |
-| SH-06 | Hành động nhạy cảm phải đáp ứng mức xác thực và độ mới theo chính sách | Test với phiên bị sao chép nhưng thiếu bằng chứng bổ sung |
-| SH-07 | Thu hồi phải có ngân sách thời gian theo HTTP, API và kết nối dài | Đo từ mốc có thẩm quyền tới lần chấp nhận cuối |
-| SH-08 | Dấu hiệu chiếm phiên phải có quy tắc phản ứng và audit | Sự kiện mô phỏng, quyết định và hồ sơ phản ứng |
-| SH-09 | Khi nguồn trạng thái bắt buộc không khả dụng, request đặc quyền không được bỏ kiểm tra | Test lỗi kho phiên và cache |
-| SH-10 | Phục hồi phải thu hồi đường tái cấp quyền và xử lý nguồn rò rỉ | Kiểm thử refresh, remember-me và phiên liên quan |
+| SH-01 | Session credentials must be unpredictable and accepted only via approved channels | Randomness source design, framework config, and channel-acceptance tests |
+| SH-02 | Credentials must not be sent over plain HTTP or appear in URLs and logs | HTTP observation, gateway, log, and trace inspection |
+| SH-03 | Web cookies must carry defined attributes and scope | Actual headers and behavior on supported browsers |
+| SH-04 | Successful authentication must issue a new credential; pre-auth IDs cannot access the authenticated session | Fixation tests and concurrent request tests |
+| SH-05 | Session validity must be checked server-side, including timeouts, account state, and revocation | Replay requests after each event |
+| SH-06 | Sensitive actions must meet policy authentication level and freshness | Tests with copied sessions lacking additional evidence |
+| SH-07 | Revocation must have time budgets across HTTP, APIs, and long-lived connections | Measured from authoritative timestamp to last acceptance |
+| SH-08 | Hijacking indicators must have response rules and audit logs | Simulated events, decisions, and response records |
+| SH-09 | When required state sources are unavailable, privileged requests must not bypass checks | Session store and cache outage tests |
+| SH-10 | Recovery must revoke re-issuance paths and address leakage sources | Tests covering refresh, remember-me, and related sessions |
 
-Các yêu cầu này phải được cụ thể hóa cho từng loại client. Một cấu hình cookie web không thay được profile cho ứng dụng native hoặc service-to-service.
+These requirements must be concretized for each client type. A web cookie configuration does not substitute for a native-app or service-to-service profile.
 
-## 12. Kiểm thử tình huống có thể gây chiếm phiên
+## 12. Testing scenarios that can cause session takeover
 
-Các ca thử dưới đây là tiêu chí cho quá trình triển khai và nghiệm thu; việc viết chúng không có nghĩa hệ thống đã được kiểm thử.
+The test cases below are criteria for implementation and acceptance; writing them does not mean the system has been tested.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 |---|---|
-| Gửi một ID phiên chưa từng được cấp | Không được xác thực hoặc gắn ID đó với tài khoản sau đăng nhập |
-| Giữ ID trước xác thực, đăng nhập rồi phát lại ID cũ | ID cũ không dùng được quyền của phiên đã xác thực |
-| Đọc cookie phiên bằng API script thông thường | Không đọc được cookie HttpOnly |
-| Mã trái phép trong trang cố gửi request bằng phiên | Kiểm tra rõ giới hạn của HttpOnly; các lớp phòng XSS và hành động nhạy cảm phải được đánh giá riêng |
-| Gửi request cross-site làm đổi trạng thái | Bị xử lý theo chính sách chống CSRF đã chọn |
-| Gọi HTTP thay cho HTTPS | Không phát lộ credential phiên qua kênh không bảo vệ |
-| Truyền session ID qua URL thay vì cookie | Không được nhận như credential phiên của profile web |
-| Gửi cookie đã sao chép trước khi thu hồi | Có thể còn được chấp nhận với bearer session; đây là rủi ro cần kiểm soát, không phải mặc định có chống replay |
-| Đăng xuất rồi phát lại credential từ môi trường khác | Bị từ chối trong ngân sách thu hồi |
-| Đổi mật khẩu hoặc khóa tài khoản | Các phiên bị ảnh hưởng được xử lý đúng chính sách đã công bố |
-| Thu hồi tại node A, tiếp tục gọi node B | Không vượt giới hạn độ trễ thu hồi |
-| Kho phiên không khả dụng nhưng cache đã quá tuổi cho phép | Không tiếp tục request đặc quyền bằng trạng thái chưa được xác minh |
-| Gửi polling nền trong suốt nhiều giờ | Không vượt absolute timeout hoặc chính sách hoạt động được định nghĩa |
-| Mở WebSocket rồi thu hồi phiên | Kết nối và thông điệp sau đó được xử lý trong giới hạn đã cam kết |
-| Dùng lại refresh token cũ trong profile có rotation | Hành vi phát hiện, từ chối và thu hồi đúng đặc tả |
-| Kiểm tra log sau ca thành công, lỗi và sự cố | Có dữ liệu truy vết nhưng không có credential phát lại được |
+| Send a never-issued session ID | Not authenticated and not bound to an account after login |
+| Hold pre-auth ID, log in, then replay old ID | Old ID cannot use privileges of the authenticated session |
+| Read session cookie via standard script APIs | `HttpOnly` cookie cannot be read |
+| Unauthorized script in page attempts to send a request using session | Clearly verifies limits of `HttpOnly`; XSS defenses and sensitive-action controls must be evaluated separately |
+| Send state-changing cross-site request | Handled per chosen anti-CSRF policy |
+| Call HTTP instead of HTTPS | Does not expose session credential over unprotected channel |
+| Pass session ID via URL instead of cookie | Not accepted as a web-profile session credential |
+| Send cookie copied before revocation | May still be accepted with bearer sessions; this is a risk to control, not assumed replay-resistant by default |
+| Log out then replay credential from another environment | Rejected within the revocation budget |
+| Change password or lock account | Affected sessions handled per published policy |
+| Revoke at node A, continue calling node B | Does not exceed revocation latency limit |
+| Session store unavailable with cache past allowed age | Does not proceed with privileged requests using unverified state |
+| Send background polling for many hours | Does not exceed absolute timeout or defined activity policy |
+| Open WebSocket then revoke session | Connection and subsequent messages handled within committed limits |
+| Reuse old refresh token in a rotation profile | Detection, rejection, and revocation behave per specification |
+| Inspect logs after success, error, and incident cases | Traceability data present without replayable credentials |
 
-Các phép thử sao chép credential chỉ thực hiện với tài khoản và môi trường kiểm thử được phép. Phải kiểm tra tác động thực ở endpoint được bảo vệ, không chỉ quan sát thông báo “đã đăng xuất” trên UI.
+Credential-copying tests must only be performed with authorized test accounts and environments. Verify actual effects at protected endpoints, not just UI “logged out” messages.
 
-### Ví dụ đo độ trễ thu hồi
+### Example revocation latency measurement
 
-Với ngân sách HTTP 5 giây của hệ thống giả định:
+With the hypothetical system’s 5-second HTTP budget:
 
-- T0: thao tác thu hồi được ghi bền vững tại nguồn có thẩm quyền.
-- T1: node cuối cùng ngừng chấp nhận credential.
-- Điều kiện đạt: T1 − T0 không vượt 5 giây.
+- T0: revocation operation is durably written at the authoritative source.
+- T1: last node stops accepting the credential.
+- Pass condition: T1 − T0 does not exceed 5 seconds.
 
-Cần thử nhiều node, cache còn dữ liệu cũ và đường truy cập có kết nối dài. Nếu kiểm tra không thể quan sát liên tục, báo cả độ phân giải đo; không khẳng định chính xác tuyệt đối chỉ từ vài request thưa.
+Test multiple nodes, caches holding stale entries, and long-lived connection paths. If tests cannot observe continuously, report measurement resolution as well; do not claim absolute precision from a few sparse requests.
 
-Đối với request bắt đầu trước T0, đánh giá theo quy tắc request đang chạy đã được đặc tả, không trộn với request mới sau thu hồi.
+For requests started before T0, evaluate against the specified in-flight request rules rather than mixing them with post-revocation new requests.
 
-## 13. Những kết luận thiết kế cần giữ
+## 13. Design conclusions to maintain
 
-Session hijacking cho thấy ranh giới bảo mật không kết thúc ở bước đăng nhập. Credential của phiên đang hoạt động có thể là chìa khóa đủ để sử dụng danh tính của người dùng.
+Session hijacking demonstrates that security boundaries do not end at login. An active session credential can be a sufficient key to wield a user’s identity.
 
-Một thiết kế có thể kiểm chứng phải làm rõ credential được bảo vệ thế nào, phiên hết hiệu lực lúc nào, cách chấm dứt truy cập trên mọi đường liên quan và yêu cầu bổ sung cho hành động nhạy cảm. Cookie flags, MFA, rotation, timeout và phát hiện bất thường mỗi biện pháp xử lý một phần rủi ro; hiệu quả của toàn bộ cơ chế phụ thuộc vào cách chúng phối hợp và được thực thi tại điểm truy cập thực tế.
-
+A verifiable design must clarify how credentials are protected, when sessions lose validity, how access is terminated across all relevant paths, and additional requirements for sensitive actions. Cookie flags, MFA, rotation, timeouts, and anomaly detection each address a portion of the risk; the effectiveness of the whole mechanism depends on how they work together and are enforced at actual access points.

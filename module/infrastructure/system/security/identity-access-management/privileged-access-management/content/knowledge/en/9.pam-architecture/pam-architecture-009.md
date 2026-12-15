@@ -1,319 +1,319 @@
-# High availability của PAM
+# High availability of PAM
 
-**High availability (HA)** của Privileged Access Management (PAM) là khả năng duy trì các chức năng truy cập đặc quyền cần thiết khi một thành phần gặp lỗi, trong giới hạn gián đoạn đã xác định. Với PAM, tính sẵn sàng phải đi cùng tính đúng đắn của việc cấp quyền, bảo vệ credential và khả năng lưu bằng chứng. Một hệ thống vẫn nhận kết nối nhưng bỏ qua phê duyệt hoặc cấp quyền ngoài phạm vi không thể được coi là đáp ứng mục tiêu vận hành an toàn.
+**High availability (HA)** of Privileged Access Management (PAM) is the ability to sustain required privileged access functions when a component fails, within defined disruption limits. For PAM, availability must go hand in hand with authorization correctness, credential protection, and evidence retention. A system that keeps accepting connections while bypassing approvals or granting out-of-scope access cannot be considered to meet secure operational goals.
 
-Bài học thuộc chương **Kiến trúc PAM**, trong phạm vi bảo vệ tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Các ví dụ kết hợp kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential, giám sát phiên và bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+This lesson belongs to the **PAM Architecture** chapter, within the scope of protecting administrative accounts, service accounts, and sensitive infrastructure. Examples combine privilege inventory, least privilege, JIT/JEA, vaults, credential rotation, session monitoring, and evidence for auditing and incident response.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt HA, sao chép dữ liệu, sao lưu và disaster recovery (DR).
-- Xác định những thành phần và phụ thuộc có thể làm gián đoạn một luồng truy cập PAM.
-- Giải thích quorum, split-brain và yêu cầu phối hợp khi chuyển vai trò xử lý credential.
-- Thiết kế hành vi cho phiên đang chạy, yêu cầu mới và công việc còn dang dở khi xảy ra lỗi.
-- Đặt mục tiêu và xây dựng tình huống kiểm chứng failover, phục hồi dữ liệu và thu hồi quyền.
+- Distinguish HA, data replication, backups, and disaster recovery (DR).
+- Identify components and dependencies that can disrupt a PAM access flow.
+- Explain quorum, split-brain, and coordination requirements during credential-handling failovers.
+- Design behavior for active sessions, new requests, and in-flight jobs during failures.
+- Set objectives and design verification scenarios for failover, data recovery, and privilege revocation.
 
-## 1. Bắt đầu từ luồng nghiệp vụ cần duy trì
+## 1. Start from the business flows to sustain
 
-PAM thường bao gồm nhiều dịch vụ có trạng thái và mức độ quan trọng khác nhau. Câu hỏi “PAM có HA hay chưa?” chỉ hữu ích khi làm rõ cần duy trì chức năng nào:
+PAM typically comprises multiple services with differing statefulness and criticality. Asking "is PAM HA yet?" is useful only after clarifying which functions must continue:
 
-- Quản trị viên đăng nhập, được phê duyệt và mở phiên mới.
-- Phiên SSH hoặc RDP đã mở tiếp tục hoạt động trong giới hạn được phép.
-- Workload lấy credential hoặc nhận danh tính cần thiết để kết nối tới dịch vụ đích.
-- Credential được luân chuyển và đồng bộ với tài nguyên đích.
-- Quyền JIT hết hạn được thu hồi đúng thời điểm.
-- Bản ghi phiên và log chính sách được bảo toàn, truy xuất được.
-- Nhóm ứng phó có thể truy cập khẩn cấp để phục hồi hạ tầng.
+- Administrators log in, get approved, and open new sessions.
+- Already-open SSH or RDP sessions keep operating within permitted bounds.
+- Workloads retrieve credentials or obtain needed identities to connect to target services.
+- Credentials are rotated and synchronized with target resources.
+- Expired JIT privileges are revoked on time.
+- Session recordings and policy logs are preserved and retrievable.
+- Response teams can perform emergency access to recover infrastructure.
 
-Một proxy dự phòng có thể giúp mở phiên mới sau khi proxy chính lỗi nhưng không bảo toàn phiên đang chạy trên node bị lỗi. Một vault dự phòng có thể chứa dữ liệu credential nhưng vẫn không phục vụ được nếu khóa giải mã hoặc hệ thống xác thực không khả dụng. Vì vậy, đánh giá HA phải theo toàn bộ đường đi của từng chức năng.
+A standby proxy can allow opening new sessions after the primary proxy fails without preserving active sessions on the failed node. A standby vault may hold credential data yet fail to serve if decryption keys or authentication systems are unavailable. Therefore, HA evaluation must trace the entire path of each function.
 
-### Ví dụ phân tách yêu cầu
+### Example of separating requirements
 
-Đối với một ca bảo trì production, tổ chức có thể chấp nhận người dùng phải kết nối lại trong vài phút sau lỗi một proxy. Tuy nhiên, tổ chức không chấp nhận việc mất thông tin ai đã mở phiên, tự bỏ yêu cầu MFA, hoặc để quyền quản trị tạm thời tồn tại vô hạn.
+For a production maintenance window, an organization might tolerate users reconnecting within a few minutes after a proxy node fails. However, it cannot tolerate losing attribution of who opened a session, silently dropping MFA requirements, or leaving temporary admin privileges active indefinitely.
 
-Đây là ba yêu cầu khác nhau: thời gian tiếp tục công việc, tính toàn vẹn của kiểm soát truy cập và khả năng truy vết. Kiến trúc HA cần trả lời cả ba.
+These are three distinct requirements: work resumption time, access-control integrity, and traceability. HA architecture must address all three.
 
-## 2. HA, replication, backup và DR
+## 2. HA, replication, backup, and DR
 
-| Khái niệm | Mục đích | Giới hạn cần hiểu |
+| Concept | Purpose | Limitations to understand |
 |---|---|---|
-| HA | Giảm gián đoạn do các lỗi đã dự kiến trong phạm vi thiết kế | Không bảo đảm chịu được mọi thảm họa hoặc mọi lỗi đồng thời |
-| Replication | Duy trì bản sao dữ liệu hoặc trạng thái giữa các node | Có thể sao chép cả việc xóa nhầm, sửa sai hoặc dữ liệu bị phá hoại |
-| Backup | Giữ bản phục hồi tại những thời điểm xác định | Có bản sao chưa chứng minh rằng có thể khôi phục đúng và kịp thời |
-| DR | Khôi phục dịch vụ sau sự cố vượt phạm vi HA thông thường | Cần dữ liệu, khóa, hạ tầng, thứ tự phục hồi và kiểm chứng quyền truy cập |
-| Load balancing | Phân phối kết nối hoặc yêu cầu tới nhiều node | Không tự giải quyết trạng thái, quorum hay đồng bộ credential |
+| HA | Reduce disruption from anticipated failures within design scope | Does not guarantee surviving every disaster or simultaneous failure |
+| Replication | Maintain copies of data or state across nodes | Can replicate accidental deletions, bad edits, or corrupted data |
+| Backup | Retain recovery points at specific times | Having a copy does not prove timely, accurate restoration is possible |
+| DR | Restore service after incidents exceeding routine HA scope | Requires data, keys, infrastructure, recovery order, and access verification |
+| Load balancing | Distribute connections or requests across nodes | Does not automatically solve state, quorum, or credential synchronization |
 
-HA thường xử lý các sự cố như mất một node hoặc một miền lỗi nằm trong thiết kế. DR có thể phải xử lý mất toàn bộ khu vực triển khai, hỏng dữ liệu diện rộng hoặc cần khôi phục từ một thời điểm sạch. Hai phạm vi có thể giao nhau nhưng không thể thay thế cho nhau.
+HA typically handles events like losing a node or an in-design fault domain. DR may cover losing an entire deployment region, widespread data corruption, or restoring from a clean point in time. Both scopes can overlap yet cannot replace one another.
 
-Một cụm có nhiều bản sao trực tuyến vẫn cần backup. Bản backup của cơ sở dữ liệu vault cũng có thể không đủ nếu thiếu khóa giải mã, cấu hình tích hợp hoặc vật liệu khôi phục mà giải pháp yêu cầu.
+A cluster with multiple live replicas still requires backups. A vault database backup alone may also be insufficient without decryption keys, integration configs, or recovery material required by the solution.
 
-## 3. Đặt mục tiêu theo chức năng và dữ liệu
+## 3. Setting targets per function and data type
 
-### 3.1 SLO, RTO và RPO
+### 3.1 SLO, RTO, and RPO
 
-- **SLO về tính sẵn sàng:** mục tiêu chất lượng dịch vụ trong một khoảng thời gian, ví dụ tỷ lệ yêu cầu mở phiên hợp lệ được hoàn tất trong thời gian quy định.
-- **RTO (Recovery Time Objective):** thời gian gián đoạn mục tiêu tối đa để khôi phục chức năng trong một kịch bản sự cố xác định.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian có thể chấp nhận khi phục hồi.
+- **Availability SLO:** service quality target over a time period, e.g., percentage of valid session-launch requests completed within defined latency.
+- **RTO (Recovery Time Objective):** maximum target disruption duration to restore a function in a defined failure scenario.
+- **RPO (Recovery Point Objective):** acceptable time-bound data loss upon recovery.
 
-Nếu dùng cách đo theo thời gian, SLO 99,95% trong một tháng giả định 30 ngày tương ứng khoảng 21,6 phút gián đoạn. Nếu dùng cách đo theo số yêu cầu, phải tính theo yêu cầu thay vì chuyển trực tiếp thành số phút. Cần công bố cửa sổ đo, điều kiện được tính và các ngoại lệ nếu có.
+If measured by time, a 99.95% SLO over a hypothetical 30-day month equals roughly 21.6 minutes of downtime. If measured by request count, compute by requests rather than converting directly to minutes. Publish measurement windows, inclusion rules, and any exceptions.
 
-Yêu cầu bị từ chối đúng chính sách không nên được coi là lỗi sẵn sàng. Ngược lại, cho phép một yêu cầu trái phép không phải một lần phục vụ thành công; đó là sự cố kiểm soát cần được đo và xử lý riêng.
+Requests properly denied by policy should not count as availability errors. Conversely, allowing an unauthorized request is not a successful service delivery; it is a control failure requiring separate measurement and handling.
 
-### 3.2 Không dùng một RPO cho mọi loại trạng thái
+### 3.2 Do not apply one RPO to all state types
 
-| Loại dữ liệu hoặc trạng thái | Hệ quả nếu mất hoặc phục hồi bản cũ |
+| Data or state type | Consequence if lost or restored to older snapshot |
 |---|---|
-| Credential trong vault | Có thể không còn khớp credential thực tế ở đích |
-| Chính sách và phê duyệt | Có thể thiếu quyết định mới hoặc khôi phục lại một quyền đã thu hồi |
-| Lease, quyền JIT và lịch thu hồi | Có thể để quyền tồn tại lâu hơn dự kiến hoặc không biết công việc nào còn dang dở |
-| Metadata phiên | Mất liên kết giữa danh tính cá nhân, tài khoản đích và bản ghi |
-| Bản ghi phiên | Tạo khoảng trống bằng chứng về hành động quản trị |
-| Khóa và cấu hình mật mã | Có dữ liệu nhưng không giải mã hoặc xác minh được |
+| Credentials in vault | May no longer match actual credentials on targets |
+| Policies and approvals | May miss recent decisions or resurrect revoked privileges |
+| Leases, JIT access, and revocation schedules | May leave privileges active longer than planned or lose track of pending tasks |
+| Session metadata | Breaks correlation between individual identity, target account, and recording |
+| Session recordings | Creates evidence gaps for administrative actions |
+| Keys and cryptographic config | Data exists yet cannot be decrypted or verified |
 
-RPO bằng 0 cho một cơ sở dữ liệu không có nghĩa mọi tác động trên máy đích, bản ghi phiên và dịch vụ phụ trợ đều đã được bảo toàn. Đặc biệt, thay đổi mật khẩu tại đích và lưu phiên bản mới vào vault thường không nằm trong cùng một giao dịch nguyên tử.
+An RPO of zero for one database does not mean all effects on target hosts, session recordings, and supporting services are preserved. In particular, changing a password on a target and saving the new version in the vault rarely sit inside one atomic transaction.
 
-Các con số mục tiêu cần được chọn theo nghiệp vụ rồi kiểm chứng trên kiến trúc thực tế. Không nên gán cho sản phẩm một RTO hoặc RPO chỉ từ việc sản phẩm có nhãn HA.
+Target numbers must be chosen from business needs and validated against real architecture. Do not assign a product an RTO or RPO solely because the product carries an HA label.
 
-## 4. Lập bản đồ thành phần và phụ thuộc
+## 4. Mapping components and dependencies
 
-Một kiến trúc tham chiếu có thể được mô tả như sau:
+A reference architecture can be depicted as follows:
 
 ```mermaid
 flowchart TB
-    U[Người quản trị hoặc workload] --> L[Điểm truy cập và phân phối tải]
-    L --> C1[API và điều khiển PAM A]
-    L --> C2[API và điều khiển PAM B]
-    I[IdP và MFA] --> C1
+    U[Administrator or workload] --> L[Access entry and load distribution]
+    L --> C1[PAM API and control A]
+    L --> C2[PAM API and control B]
+    I[IdP and MFA] --> C1
     I --> C2
-    C1 --> V[Cụm vault và kho trạng thái]
+    C1 --> V[Vault cluster and state store]
     C2 --> V
     C1 --> P1[Session proxy A]
     C2 --> P2[Session proxy B]
-    P1 --> T[Tài nguyên được quản lý]
+    P1 --> T[Managed resources]
     P2 --> T
-    R[Bộ điều phối luân chuyển và thu hồi] --> V
+    R[Rotation and revocation orchestrator] --> V
     R --> T
-    P1 --> E[Kho bằng chứng]
+    P1 --> E[Evidence store]
     P2 --> E
-    C1 --> A[Audit và giám sát]
+    C1 --> A[Audit and monitoring]
     C2 --> A
     V --> A
     R --> A
 ```
 
-Sơ đồ thể hiện vai trò logic, không quy định số node hay cơ chế cluster cụ thể của bất kỳ sản phẩm nào.
+The diagram shows logical roles and does not prescribe node counts or specific clustering mechanisms of any product.
 
-### Các phụ thuộc dễ bị bỏ sót
+### Commonly overlooked dependencies
 
-- DNS, định tuyến, firewall và load balancer.
-- IdP, MFA và nguồn thuộc tính người dùng hoặc thiết bị.
-- Cơ sở dữ liệu, message broker, scheduler và kho lưu trạng thái công việc.
-- Dịch vụ khóa như KMS hoặc HSM nếu kiến trúc sử dụng chúng.
-- Hệ thống thời gian và hạ tầng chứng thư.
-- Dung lượng và đường truyền tới kho ghi phiên, log hoặc backup.
-- Tài khoản dịch vụ để proxy kết nối, để luân chuyển credential hoặc để thu hồi quyền.
-- Dịch vụ quản lý bí mật dùng để khởi động lại chính PAM.
+- DNS, routing, firewalls, and load balancers.
+- IdP, MFA, and user/device attribute sources.
+- Databases, message brokers, schedulers, and job-state stores.
+- Key services such as KMS or HSM if used by the architecture.
+- Time synchronization and certificate infrastructure.
+- Capacity and network paths to session-recording, log, or backup stores.
+- Service accounts used by proxies to connect, rotate credentials, or revoke privileges.
+- Secrets management services required to boot or restart PAM itself.
 
-Hai node PAM dùng chung một nguồn điện, một ổ lưu trữ không dự phòng hoặc một đường mạng duy nhất vẫn có thể cùng mất dịch vụ. Cần phân tích **miền lỗi**: nhóm thành phần có thể hỏng cùng nhau vì một nguyên nhân chung.
+Two PAM nodes sharing one power feed, one non-redundant storage array, or one network path can still fail together. Analyze **fault domains**: groups of components that can fail together from a common cause.
 
-## 5. Chọn mô hình HA theo loại thành phần
+## 5. Choosing HA models by component type
 
-### 5.1 Active-active cho lớp có thể phân phối yêu cầu
+### 5.1 Active-active for request-distributable layers
 
-Nhiều node cùng phục vụ có thể phù hợp với API, giao diện hoặc proxy độc lập khi kiến trúc hỗ trợ. Điều kiện cần xem xét gồm:
+Multiple nodes serving concurrently can fit APIs, UIs, or independent proxies when supported by the architecture. Conditions to examine include:
 
-- Trạng thái xác thực và quyết định quyền có được chia sẻ hoặc xác minh nhất quán không.
-- Yêu cầu chuyển sang node khác có cần session affinity không.
-- Kết nối dài sống bao lâu và load balancer xử lý timeout như thế nào.
-- Khi mất một node, các node còn lại có đủ năng lực chịu tải không.
-- Việc triển khai phiên bản mới có tương thích với trạng thái dùng chung không.
+- Whether authentication state and authorization decisions are shared or verified consistently.
+- Whether requests moving across nodes require session affinity.
+- How long connections live and how load balancers handle timeouts.
+- When one node is lost, whether remaining nodes hold sufficient capacity.
+- Whether rolling out new versions remains compatible with shared state.
 
-Giao diện web còn hoạt động không chứng minh chức năng mở phiên hoặc lấy secret còn hoạt động. Health check cần phản ánh đúng loại yêu cầu mà node nhận xử lý.
+A responsive web UI does not prove session launching or secret retrieval works. Health checks must reflect the exact request types a node handles.
 
-### 5.2 Active-passive hoặc một writer cho trạng thái nhạy cảm
+### 5.2 Active-passive or single-writer for sensitive state
 
-Một số thành phần có thể dùng node chính và node dự phòng, hoặc có nhiều node nhưng chỉ một bên được phép ghi tại một thời điểm. Mục tiêu là kiểm soát các thay đổi như cập nhật phiên bản credential, cấp lease hoặc thực hiện một công việc luân chuyển.
+Some components may use primary and standby nodes, or multiple nodes where only one writer is allowed at a time. The goal is controlling state changes like updating credential versions, issuing leases, or executing rotation jobs.
 
-Cần xác định:
+Define:
 
-- Cơ chế phát hiện lỗi và quyết định chuyển vai trò.
-- Cách chứng minh node cũ không còn được phép ghi hoặc thực hiện tác động ở đích.
-- Mức dữ liệu đã đồng bộ trước khi thăng node mới.
-- Cách các client tìm node có quyền phục vụ sau chuyển vai trò.
-- Cách xử lý các yêu cầu bị timeout nhưng có thể đã thực hiện thành công.
+- Failure-detection and role-promotion mechanisms.
+- How the old node is proven incapable of writing or acting on targets.
+- Data replication state required before promoting a new node.
+- How clients discover the authoritative serving node after failover.
+- How timed-out requests that might have succeeded are handled.
 
-Đổi địa chỉ kết nối sang một node khác chưa đủ tạo ra failover an toàn nếu cả hai node vẫn có thể thực hiện thao tác thay đổi credential.
+Simply pointing connections to another node does not create safe failover if both nodes can still execute credential-changing operations.
 
-### 5.3 Không suy cơ chế cluster từ tên vai trò
+### 5.3 Do not infer clustering mechanics from role names
 
-Một vault có thể dùng consensus, replication primary-replica hoặc cơ chế riêng. Session proxy có thể không cần đồng bộ nội dung phiên giữa các node. Kho bằng chứng có thể dùng một dịch vụ lưu trữ với đặc tính khác cơ sở dữ liệu chính.
+A vault may use consensus, primary-replica replication, or custom mechanics. Session proxies may not synchronize live session streams across nodes. Evidence stores may use storage backends with different properties from the primary database.
 
-Thiết kế phải dựa trên khả năng triển khai thực tế của từng thành phần. Không tự thêm node biểu quyết, witness hoặc cơ chế promote mà hệ thống không hỗ trợ.
+Designs must rely on each component's actual implementation capabilities. Do not invent voting nodes, witnesses, or promotion mechanisms unsupported by the system.
 
-## 6. Quorum và chống split-brain
+## 6. Quorum and preventing split-brain
 
-**Split-brain** xảy ra khi các phía bị chia cắt đều hoạt động như thể mình có thẩm quyền, dẫn tới quyết định hoặc thay đổi trạng thái mâu thuẫn. Trong PAM, hậu quả có thể là hai bên cùng đổi mật khẩu một tài khoản, cấp quyền dựa trên trạng thái cũ hoặc ghi nhận hai kết quả khác nhau cho một công việc.
+**Split-brain** occurs when partitioned sides both act as authoritative, causing conflicting decisions or state mutations. In PAM, consequences can include two parties rotating the same account's password simultaneously, granting access from stale state, or recording conflicting outcomes for one job.
 
-Trong một mô hình consensus yêu cầu đa số, cụm ba node biểu quyết cần ít nhất hai phiếu để tiếp tục những thao tác cần quorum. Nếu một node lỗi, hai node còn lại có thể duy trì quorum, với điều kiện các giả định khác của hệ thống vẫn được đáp ứng.
+In a consensus model requiring a majority, a three-voter cluster needs at least two votes to proceed with quorum-dependent operations. If one node fails, the remaining two can maintain quorum provided other system assumptions hold.
 
-### 6.1 Số node phải đi cùng vị trí đặt node
+### 6.1 Node count must match node placement
 
-Giả sử ba node được đặt theo cách hai node ở vùng A, một node ở vùng B:
+Suppose three nodes are placed with two in zone A and one in zone B:
 
-- Mất vùng B còn hai node ở A, có thể còn đa số.
-- Mất vùng A chỉ còn một node ở B, không còn đa số.
+- Losing zone B leaves two nodes in A, potentially retaining majority.
+- Losing zone A leaves one node in B, losing majority.
 
-Mô hình này không chịu lỗi mất bất kỳ vùng nào một cách đối xứng. Nếu cần chịu mất một miền lỗi bất kỳ, phải thiết kế số phiếu, vị trí đặt và độ trễ mạng phù hợp với mô hình được hỗ trợ. Việc trải nhiều vùng cũng không tự bảo đảm tính độc lập nếu các vùng còn chung một phụ thuộc quan trọng.
+This layout does not survive losing any arbitrary zone symmetrically. To tolerate losing any single fault domain, design voter counts, placement, and network latency to fit the supported model. Spanning multiple zones also fails to guarantee independence if zones share a critical dependency.
 
-### 6.2 Giới hạn quyền của bên mất thẩm quyền
+### 6.2 Restricting privileges of nodes losing authority
 
-Cơ chế **fencing** nhằm ngăn node hoặc worker cũ tiếp tục thực hiện thao tác sau khi mất vai trò. Cách triển khai có thể liên quan tới epoch, fencing token, điều phối worker, thu hồi quyền hoặc cô lập node tùy hệ thống.
+**Fencing** prevents an old node or worker from continuing operations after losing its role. Implementations may involve epochs, fencing tokens, worker orchestration, privilege revocation, or node isolation depending on the system.
 
-Khóa phân tán có thời hạn không tự giải quyết mọi tình huống: một worker bị treo có thể thức dậy sau khi khóa hết hạn và tiếp tục công việc cũ. Tài nguyên đích như máy chủ đổi mật khẩu cũng có thể không hiểu fencing token của PAM. Khi đó cần cơ chế phối hợp hoặc cô lập để các tác động ở đích thực sự chỉ do bên có thẩm quyền thực hiện.
+Timed distributed locks do not solve all cases: a paused worker can wake up after lock expiry and continue old work. Target resources such as a host changing passwords may also not understand PAM fencing tokens. Coordination or isolation is needed so target mutations truly come only from the authoritative party.
 
-Trong phân hoạch mạng, có thể cần từ chối ghi hoặc cấp quyền mới ở bên không đủ thẩm quyền để giữ tính nhất quán. Mở ghi trên cả hai phía chỉ để duy trì phản hồi có thể làm hỏng chính trạng thái dùng để bảo vệ truy cập.
+During network partitions, writes or new grants may need to be rejected on the non-authoritative side to preserve consistency. Allowing writes on both sides merely to stay responsive can corrupt the very state protecting access.
 
-## 7. HA cho vault và credential
+## 7. HA for the vault and credentials
 
-### 7.1 Tính sẵn sàng của dữ liệu và khóa
+### 7.1 Availability of data and keys
 
-Để phục vụ một secret, hệ thống cần nhiều điều kiện đồng thời:
+Serving a secret requires multiple conditions simultaneously:
 
-1. Dữ liệu credential có thể đọc được.
-2. Khóa cần thiết để giải mã hoặc sử dụng credential khả dụng.
-3. Danh tính yêu cầu được xác thực.
-4. Chính sách cho phép thao tác trong ngữ cảnh hiện tại.
-5. Hệ thống ghi nhận việc sử dụng theo yêu cầu audit.
+1. Credential data is readable.
+2. Keys needed to decrypt or use the credential are available.
+3. Requester identity is authenticated.
+4. Policy permits the operation in current context.
+5. Usage is logged per audit requirements.
 
-Sao chép dữ liệu vault mà bỏ qua cơ chế khởi động, mở khóa hoặc kết nối tới dịch vụ khóa có thể tạo ra cụm dự phòng không sử dụng được sau sự cố. Vật liệu khôi phục phải được bảo vệ và thử nghiệm theo cơ chế của giải pháp; không lưu tất cả dữ liệu cùng khóa khôi phục dưới một tài khoản quản trị duy nhất để thuận tiện.
+Replicating vault data while overlooking startup, unsealing, or key-service connectivity can yield a standby cluster unusable after an outage. Recovery material must be protected and tested per solution mechanics; never store all data and recovery keys under a single admin account for convenience.
 
-### 7.2 Lệch trạng thái trong luân chuyển credential
+### 7.2 State skew during credential rotation
 
-Xét một công việc đổi mật khẩu:
+Consider a password change job:
 
 ```text
-T0: Vault và máy đích cùng dùng phiên bản credential v17.
-T1: Worker đổi thành công mật khẩu ở máy đích sang v18.
-T2: Worker hoặc kết nối lỗi trước khi ghi nhận hoàn tất vào trạng thái PAM.
-T3: Một worker khác tiếp nhận công việc nhưng chưa biết bước T1 đã thành công.
+T0: Vault and target host both hold credential version v17.
+T1: Worker successfully changes password on target host to v18.
+T2: Worker or network fails before recording completion in PAM state.
+T3: Another worker picks up the job without knowing step T1 succeeded.
 ```
 
-Nếu worker mới tự động dùng v17, xác thực có thể thất bại. Nếu lập tức tạo thêm một mật khẩu khác mà không đối soát, hệ thống có thể tạo thêm trạng thái không nhất quán.
+If the new worker automatically uses v17, authentication may fail. If it immediately sets yet another password without reconciling, the system can drift further.
 
-Luồng luân chuyển cần có mã công việc, trạng thái bước, phiên bản credential và quy trình xử lý kết quả chưa chắc chắn. Khi nhận tiếp công việc, worker phải xác định trạng thái mong muốn và trạng thái quan sát được theo cơ chế được bảo vệ, rồi mới thử lại hoặc thực hiện reconciliation. Không đưa mật khẩu vào log để đối soát.
+Rotation flows need job IDs, step states, credential versions, and handling for indeterminate outcomes. Upon taking over a job, the worker must determine desired and observed state via protected mechanisms before retrying or reconciling. Never log passwords to aid reconciliation.
 
-**Idempotency** giúp một thao tác lặp lại không tạo thêm tác động ngoài dự kiến, nhưng thao tác đặt mật khẩu trên mọi loại đích không mặc nhiên có đặc tính này. Cần thiết kế ở mức workflow và hiểu khả năng của đích. Không giả định vault và máy đích tham gia một giao dịch nguyên tử.
+**Idempotency** prevents repeated operations from causing unintended side effects, yet setting passwords on every target type is not natively idempotent. Design it at the workflow level and understand target capabilities. Never assume the vault and target host share an atomic transaction.
 
-### 7.3 Tài khoản dịch vụ và ứng dụng phụ thuộc
+### 7.3 Service accounts and dependent applications
 
-Với tài khoản dịch vụ, thay credential có thể tác động tới nhiều ứng dụng và pool kết nối. HA của PAM cần đi cùng quy trình cập nhật bên sử dụng, kiểm tra sức khỏe dịch vụ và xử lý lỗi chuyển phiên bản credential.
+For service accounts, changing credentials can affect multiple applications and connection pools. PAM HA must pair with consumer update flows, service health checks, and handling for credential-version transitions.
 
-Nếu cho phép ứng dụng dùng credential đã cache khi vault tạm gián đoạn, phải quy định phạm vi, thời hạn, bảo vệ cache và điều kiện thu hồi. Cache không phải giải pháp chung cho mọi secret: dùng credential đã thu hồi hoặc quá hạn có thể phá vỡ mục tiêu của JIT và luân chuyển.
+If applications are permitted to use cached credentials during brief vault outages, define scope, lifetime, cache protection, and revocation conditions. Caching is not a universal fix for every secret: using revoked or expired credentials undermines JIT and rotation goals.
 
-## 8. HA cho session proxy và phiên đang chạy
+## 8. HA for session proxies and active sessions
 
-### 8.1 Phân biệt mở phiên mới với giữ phiên hiện có
+### 8.1 Distinguish opening new sessions from keeping existing ones
 
-Một session proxy thường giữ các kết nối và trạng thái giao thức của phiên. Nếu node đó bị dừng đột ngột, proxy khác không mặc nhiên tiếp quản được luồng SSH hoặc RDP đang hoạt động.
+A session proxy usually holds active connections and protocol state. If that node stops abruptly, another proxy cannot automatically take over live SSH or RDP streams.
 
-Cần xác định hành vi theo giải pháp thực tế:
+Define behavior per real solution capabilities:
 
-- Phiên có bị ngắt khi node xử lý mất không.
-- Người dùng kết nối lại bằng phiên mới hay có cơ chế nối lại được hỗ trợ.
-- Quyền, MFA và phê duyệt nào cần được kiểm tra lại.
-- Session ID, bản ghi cũ và lần kết nối mới được liên kết thế nào.
-- Tại máy đích còn session, tiến trình hoặc tác vụ nền nào tồn tại.
+- Do sessions drop when the handling node fails?
+- Do users reconnect via a new session or is resume supported?
+- Which permissions, MFA, and approvals require re-checking?
+- How are session IDs, old recordings, and new connections linked?
+- What sessions, processes, or background tasks remain on the target host?
 
-Với RDP, mất kết nối có thể để lại session Windows ở trạng thái disconnected. Với SSH, một tác vụ đã tách khỏi terminal có thể tiếp tục. Khả năng người dùng mất đường truyền và khả năng tác vụ ở đích đã dừng là hai vấn đề riêng.
+For RDP, losing connection can leave a Windows session disconnected. For SSH, a process detached from the terminal can keep running. Whether a user lost their connection and whether target-side tasks stopped are two separate issues.
 
-### 8.2 Connection draining khi bảo trì
+### 8.2 Connection draining during maintenance
 
-Khi chủ động bảo trì một proxy:
+When performing planned proxy maintenance:
 
-1. Ngừng đưa phiên mới tới node cần bảo trì.
-2. Theo dõi những phiên còn hoạt động và thời hạn của chúng.
-3. Cho phiên hoàn tất trong cửa sổ cho phép, hoặc kết thúc theo quy trình đã thống nhất.
-4. Xác nhận bản ghi đã được chuyển và các công việc dọn dẹp không còn tồn đọng.
-5. Sau đó mới dừng node hoặc thay phiên bản.
+1. Stop routing new sessions to the draining node.
+2. Monitor remaining active sessions and their expiration times.
+3. Let sessions finish within permitted windows or terminate per agreed workflow.
+4. Confirm recordings have transferred and no cleanup tasks remain pending.
+5. Only then stop the node or replace versions.
 
-Thời gian drain phải xét thời lượng phiên thực tế. Các node còn lại cũng phải đủ năng lực trong thời gian bảo trì; nếu cụm thường chạy gần hết công suất, có thêm node dự phòng chưa chắc đáp ứng khi một node bị rút ra.
+Drain durations must account for actual session lifetimes. Remaining nodes must also carry enough capacity during maintenance; if a cluster routinely runs near saturation, adding a standby node may not suffice when one node leaves service.
 
-### 8.3 Mất liên lạc với điều khiển PAM
+### 8.3 Losing contact with PAM control
 
-Một proxy đã mở phiên có thể còn đủ trạng thái để tiếp tục khi dịch vụ điều khiển lỗi. Điều này chỉ phù hợp nếu có chính sách rõ về thời hạn, điều kiện tiếp tục, quyền ngắt và ghi bằng chứng.
+A proxy with an already-open session may hold enough state to continue if the control service fails. This is appropriate only with explicit policies on time bounds, continuation conditions, termination rights, and evidence capture.
 
-Nếu hệ thống dùng quyết định hoặc token đã được cấp trước, proxy cần kiểm chứng phạm vi và thời hạn, đồng thời thực thi thời gian kết thúc bằng cơ chế phù hợp. Không được tự gia hạn vô hạn vì không liên lạc được với bộ điều khiển. Sự cố đồng hồ hoặc thông tin thu hồi đến trễ cũng phải được đưa vào thiết kế.
+If using pre-issued decisions or tokens, the proxy must verify scope and expiration and enforce end times with suitable mechanics. Never auto-extend indefinitely merely because the control plane is unreachable. Clock issues or delayed revocation info must also be factored into design.
 
-## 9. HA cho phê duyệt, JIT và thu hồi quyền
+## 9. HA for approvals, JIT, and privilege revocation
 
-### 9.1 Tạo lại yêu cầu không đồng nghĩa tạo lại quyền
+### 9.1 Retrying a request must not duplicate privileges
 
-Client có thể gửi lại yêu cầu sau timeout vì không biết lần trước đã thành công hay chưa. Luồng cấp quyền nên có định danh yêu cầu và khả năng nhận diện việc lặp lại để tránh cấp nhiều quyền, tạo nhiều tài khoản tạm hoặc mở rộng thời hạn ngoài dự kiến.
+Clients may retry after timeouts because they do not know if the prior call succeeded. Provisioning flows need request IDs and duplicate detection to prevent granting multiple privileges, creating multiple temporary accounts, or extending lifetimes unintentionally.
 
-Thông tin cần lưu có thể bao gồm người yêu cầu, tài nguyên, vai trò, điều kiện phê duyệt, phiên bản chính sách, thời điểm hết hạn và trạng thái thực thi. Khi failover, node mới phải biết quyền nào đã cấp và việc nào còn chưa hoàn tất.
+Persisted state may include requester, resource, role, approval conditions, policy version, expiration timestamp, and execution status. On failover, the new node must see which grants exist and which tasks remain incomplete.
 
-### 9.2 Thu hồi không được phụ thuộc vào một timer dễ mất
+### 9.2 Revocation must not rely on volatile timers
 
-Nếu một scheduler chỉ giữ timer trong bộ nhớ, khởi động lại có thể làm mất công việc thu hồi. Đối với quyền JIT, cần cơ chế lưu thời hạn bền vững và công việc đối soát sau phục hồi.
+If a scheduler holds timers only in memory, a restart can lose revocation jobs. For JIT access, use durable expiration storage and post-recovery reconciliation jobs.
 
-Có thể tăng mức bảo vệ bằng cách dùng tài khoản, lease hoặc credential có thời hạn do đích thực thi khi được hỗ trợ. Tuy nhiên, credential hết hạn thường giới hạn xác thực mới; không thể mặc định nó kết thúc mọi phiên đã xác thực hoặc mọi tiến trình đã chạy.
+Defense can be strengthened using target-enforced time-bound accounts, leases, or credentials where supported. However, credential expiry mainly bounds new authentications; do not assume it kills all authenticated sessions or running processes.
 
-Quyền JEA hoặc endpoint giới hạn thao tác cũng cần cấu hình đúng và khả dụng ở đích. HA của lớp cấp quyền không thay thế việc giới hạn hành động thực tế.
+JEA rights or constrained endpoints must also be properly configured and available on targets. Control-layer HA does not replace actual action restrictions.
 
-### 9.3 Khôi phục dữ liệu cũ có thể khôi phục cả quyền cũ
+### 9.3 Restoring old data can resurrect old privileges
 
-Sau khi restore một bản backup, trạng thái PAM có thể cũ hơn trạng thái đích. Một quyền đã thu hồi có thể xuất hiện trở lại trong dữ liệu phục hồi; một tài khoản được tạo sau thời điểm backup có thể còn tồn tại ở đích nhưng không có trong danh mục hiện tại.
+After restoring a backup, PAM state may lag behind target state. A revoked grant may reappear in restored data; an account created after the backup timestamp may exist on targets yet be missing from current inventory.
 
-Trước khi mở lại luồng cấp quyền thông thường, cần đối soát quyền đang tồn tại, lease, tài khoản tạm và credential. Cách đối soát phụ thuộc khả năng truy vấn và kiểm soát đích, nhưng không nên bỏ qua chỉ vì cơ sở dữ liệu đã khởi động được.
+Before reopening normal provisioning flows, reconcile active grants, leases, temporary accounts, and credentials. Reconciliation methods depend on target query and control capabilities, yet must never be skipped merely because the database booted.
 
-## 10. HA cho giám sát và kho bằng chứng
+## 10. HA for monitoring and evidence stores
 
-Một luồng truy cập có yêu cầu ghi phiên cần cả khả năng mở phiên lẫn khả năng bảo toàn bản ghi. Khi kho bằng chứng gián đoạn, kiến trúc có thể dùng bộ đệm cục bộ được bảo vệ nếu chính sách và giải pháp cho phép.
+Access flows requiring session recording need both session-launch capability and recording preservation. During evidence-store interruptions, architectures may use protected local buffering if allowed by policy and solution.
 
-Bộ đệm cần có:
+Buffers require:
 
-- Mã hóa, kiểm soát quyền đọc và cơ chế bảo vệ khóa phù hợp.
-- Giới hạn dung lượng, giám sát mức đầy và tuổi dữ liệu chưa chuyển.
-- Cơ chế phát hiện trùng lặp, thiếu đoạn hoặc lỗi toàn vẹn khi gửi lại.
-- Hành vi cụ thể khi hết dung lượng hoặc quá thời gian gián đoạn cho phép.
-- Khả năng liên kết các đoạn bản ghi với phiên sau khi chuyển node hoặc kết nối lại.
+- Encryption, read access controls, and appropriate key protection.
+- Capacity limits, saturation monitoring, and age tracking of unsent data.
+- Mechanisms to detect duplicates, missing segments, or integrity errors on backfill.
+- Explicit behavior when storage fills or outage exceeds allowed duration.
+- Ability to link recording segments to sessions after node switches or reconnects.
 
-Nếu node proxy bị mất hoàn toàn trước khi chuyển dữ liệu, bản ghi chỉ còn trong bộ đệm node đó có thể bị mất. Đây phải là một phần của mục tiêu phục hồi bằng chứng, không bị che khuất bởi RPO của vault.
+If a proxy node is permanently lost before flushing data, recordings sitting only in its buffer may be lost. This must be part of evidence recovery objectives, unmasked by the vault's RPO.
 
-Kho bằng chứng cần tính khả dụng để ghi và để đọc lại. Kiểm tra khả năng phát lại, quyền truy cập và khóa giải mã là một phần của kiểm chứng phục hồi. Replication giúp tăng khả năng tồn tại dữ liệu nhưng không tự ngăn việc sửa hoặc xóa trái phép lan sang bản sao khác; cần cơ chế bảo vệ tính toàn vẹn và lưu giữ tương ứng.
+Evidence stores need availability for both writes and reads. Testing playback, access controls, and decryption keys is part of recovery verification. Replication improves data durability yet does not stop unauthorized edits or deletions from propagating to replicas; apply appropriate integrity and retention protections.
 
-## 11. Quy định hành vi khi phụ thuộc lỗi
+## 11. Specifying behavior when dependencies fail
 
-Không nên chỉ dùng một nhãn “fail-open” hoặc “fail-closed” cho toàn bộ PAM. Phải mô tả theo thao tác và trạng thái. Một chính sách tham chiếu có thể như sau:
+Do not apply a single "fail-open" or "fail-closed" label to all of PAM. Specify behavior per operation and state. A reference policy might look like:
 
-| Lỗi hoặc trạng thái | Yêu cầu mới | Phiên hoặc công việc đã tồn tại |
+| Failure or state | New requests | Existing sessions or jobs |
 |---|---|---|
-| IdP hoặc MFA không đáp ứng | Không tự bỏ bước xác thực bắt buộc; chỉ chấp nhận bằng chứng còn hợp lệ nếu thiết kế cho phép | Xử lý theo thời hạn và chính sách kiểm tra lại của phiên |
-| Không đủ quorum hoặc không có writer hợp lệ | Từ chối thao tác cần trạng thái có thẩm quyền | Hạn chế thao tác thay đổi; duy trì hoặc ngắt phiên theo chính sách riêng |
-| Vault không cung cấp được credential | Không mở phiên cần credential mà hệ thống không thể cung cấp hợp lệ | Phiên đã xác thực có thể tiếp tục nếu các điều kiện khác vẫn được đáp ứng |
-| Kho bằng chứng lỗi | Từ chối phiên bắt buộc ghi nếu không có phương án bộ đệm được chấp nhận | Đệm trong giới hạn hoặc ngắt theo chính sách, ghi nhận rõ khoảng trống |
-| Proxy lỗi | Điều hướng yêu cầu mới tới proxy khỏe nếu còn năng lực | Xử lý mất kết nối, trạng thái ở đích và việc kết nối lại |
-| Không thu hồi được quyền | Không coi công việc đã hoàn tất; có thể hạn chế cấp tiếp tùy rủi ro | Cảnh báo, gán người xử lý, đối soát và xác nhận thu hồi |
-| Dịch vụ khóa không khả dụng | Thao tác cần khóa có thể bị từ chối tùy kiến trúc | Hành vi phụ thuộc cơ chế sử dụng và bảo vệ khóa thực tế |
+| IdP or MFA unresponsive | Never drop mandatory auth; accept only still-valid proofs if allowed by design | Handle per session lifetime and re-check policy |
+| No quorum or no valid writer | Deny operations requiring authoritative state | Restrict mutating actions; continue or terminate sessions per separate policy |
+| Vault cannot supply credential | Do not open sessions needing unretrievable credentials | Authenticated sessions may continue if other conditions still hold |
+| Evidence store failing | Reject sessions requiring recording unless approved buffering exists | Buffer within limits or terminate per policy, explicitly logging gaps |
+| Proxy failure | Route new requests to healthy proxies if capacity suffices | Handle disconnect, target state, and reconnection |
+| Cannot revoke privileges | Do not mark job complete; may restrict further grants based on risk | Alert, assign owner, reconcile, and confirm revocation |
+| Key service unavailable | Key-dependent actions may fail depending on architecture | Behavior depends on actual key usage and protection mechanics |
 
-Chính sách cần nêu ai có quyền thay đổi hành vi trong sự cố và bằng chứng nào phải lưu. Không để thao tác chuyển sang node dự phòng tự động mở rộng quyền, bỏ phê duyệt hoặc đưa credential ra ngoài phạm vi bảo vệ.
+Policy must state who can alter behavior during incidents and what evidence must be retained. Never let failing over to a standby node silently widen access, skip approvals, or move credentials outside protection bounds.
 
-## 12. Kiến trúc tham chiếu cho một hệ thống production
+## 12. Reference architecture for a production system
 
-Giả sử tổ chức cần PAM cho máy chủ Linux, Windows và một số tài khoản dịch vụ. Mục tiêu minh họa là tiếp tục mở phiên sau lỗi một proxy và không để mất quyền kiểm soát các công việc luân chuyển, thu hồi. Đây là bài toán thiết kế, không phải cam kết năng lực của một sản phẩm.
+Suppose an organization needs PAM for Linux servers, Windows servers, and several service accounts. The illustrative goal is continuing to open sessions after one proxy fails without losing control of rotation and revocation jobs. This is a design exercise, not a capability guarantee of any product.
 
-### 12.1 Phân bố thành phần
+### 12.1 Component distribution
 
-- Lớp API có nhiều instance, được phân phối tải qua một điểm truy cập cũng có cơ chế dự phòng.
-- Nhóm proxy có ít nhất năng lực chịu tải khi một node không phục vụ; các node nằm trên những miền lỗi phù hợp.
-- Vault và kho trạng thái dùng mô hình cluster được hỗ trợ. Nếu mô hình yêu cầu đa số, vị trí các node biểu quyết được chọn theo sự cố cần chịu được.
-- Bộ điều phối công việc lưu trạng thái bền vững, kiểm soát bên thực thi và có bước reconciliation sau chuyển vai trò.
-- Kho bằng chứng có khả năng tiếp nhận dự phòng; proxy có bộ đệm giới hạn theo chính sách.
-- Backup và vật liệu phục hồi được bảo vệ ngoài phạm vi lỗi mà chúng cần khắc phục.
-- IdP, DNS, thời gian, khóa và đường quản trị khẩn cấp được đưa vào cùng phân tích phụ thuộc.
+- The API layer runs multiple instances load-balanced behind a redundant entry point.
+- The proxy pool holds at least enough capacity to handle load with one node down; nodes sit across appropriate fault domains.
+- Vault and state stores use supported clustering. If majority consensus is required, voter placement matches failure scenarios to tolerate.
+- Job orchestrators persist durable state, control executors, and run post-failover reconciliation.
+- The evidence store has redundant ingestion; proxies hold policy-bounded buffers.
+- Backups and recovery material are protected outside the failure domains they are meant to recover from.
+- IdP, DNS, time sync, keys, and emergency admin paths are included in the same dependency analysis.
 
-### 12.2 Mẫu yêu cầu vận hành
+### 12.2 Operational requirements template
 
-Ví dụ dưới đây chỉ biểu diễn ý định chính sách, không phải cú pháp có thể triển khai trực tiếp:
+The example below expresses policy intent only, not directly deployable syntax:
 
 ```yaml
 availability_objectives:
@@ -336,94 +336,94 @@ availability_objectives:
     reject_new_recorded_sessions_when_buffer_exhausted: true
 ```
 
-Khi hiện thực hóa, từng thuộc tính phải có thành phần chịu trách nhiệm, cách quan sát và tình huống kiểm chứng. Một trường cấu hình trong tài liệu không tự bảo đảm rằng hệ thống thực thi được yêu cầu đó.
+When implementing, each attribute needs an owning component, observability, and verification tests. A config field in documentation does not prove the system enforces that requirement.
 
-### 12.3 Lỗi một proxy trong giờ bảo trì
+### 12.3 Single proxy failure during maintenance
 
-Một quản trị viên đang sửa cấu hình qua proxy A thì A lỗi:
+An administrator is editing configuration via proxy A when A fails:
 
-1. Hệ thống phát hiện node không còn đủ điều kiện nhận kết nối và ngừng đưa phiên mới tới A.
-2. Phiên đang đi qua A có thể mất. Giám sát đánh dấu kết thúc bất thường và xác định tình trạng bản ghi đã chuyển.
-3. Người dùng kết nối lại qua B với kiểm tra quyền còn hiệu lực theo chính sách, không tự cấp thêm thời gian bảo trì.
-4. Người vận hành kiểm tra session hoặc tiến trình còn ở máy đích để tránh chạy lặp thao tác đang thực hiện.
-5. Hệ thống đối soát quyền tạm thời, credential và các đoạn bằng chứng liên quan.
+1. The system detects the node is ineligible for traffic and stops routing new sessions to A.
+2. Sessions traversing A may drop. Monitoring flags abnormal termination and checks recording transfer status.
+3. The user reconnects via B with policy-compliant re-checks of valid access, without automatically extending the maintenance window.
+4. Operators check lingering sessions or processes on the target host to avoid duplicating in-flight commands.
+5. The system reconciles temporary privileges, credentials, and related evidence segments.
 
-Kết quả thành công không nhất thiết là người dùng không thấy gián đoạn. Kết quả phải đáp ứng mục tiêu gián đoạn, không mất kiểm soát quyền và có thể giải thích những gì xảy ra trong sự cố.
+Success does not necessarily mean the user sees zero interruption. It means meeting disruption targets, retaining access control, and being able to explain what happened during the outage.
 
-## 13. Kế hoạch failover, DR và failback
+## 13. Failover, DR, and failback planning
 
-### 13.1 Chuyển vai trò trong phạm vi HA
+### 13.1 Failover within HA scope
 
-Một quy trình tham chiếu gồm:
+A reference workflow includes:
 
-1. Xác nhận thành phần lỗi và phạm vi tác động; tránh promote chỉ từ một dấu hiệu giám sát không đủ tin cậy.
-2. Xác nhận bên được phép xử lý trạng thái và ngăn bên cũ tiếp tục ghi hoặc tác động ở đích.
-3. Kiểm tra mức đồng bộ, khóa và các phụ thuộc của node nhận vai trò.
-4. Chuyển luồng yêu cầu, kiểm tra credential, cấp quyền và ghi bằng chứng bằng các thao tác phù hợp.
-5. Đối soát yêu cầu chưa rõ kết quả, công việc luân chuyển, quyền cần thu hồi và bản ghi còn đệm.
-6. Ghi nhận thời gian phát hiện, chuyển vai trò, khôi phục chức năng và các dữ liệu bị ảnh hưởng.
+1. Confirm failed component and impact scope; avoid promoting solely on an unreliable monitoring signal.
+2. Confirm the party authorized to handle state and fence the old party from writing or acting on targets.
+3. Check replication lag, keys, and dependencies of the promoted node.
+4. Shift request traffic, credential checks, provisioning, and evidence logging appropriately.
+5. Reconcile indeterminate requests, rotation jobs, pending revocations, and buffered recordings.
+6. Record detection, failover, function recovery timestamps, and affected data.
 
-### 13.2 Phục hồi sau sự cố vượt phạm vi HA
+### 13.2 Recovering from incidents beyond HA scope
 
-DR có thể phải phục hồi từ backup hoặc sử dụng một môi trường khác. Thứ tự tham chiếu là khôi phục hạ tầng và đường truy cập cần thiết, khóa hoặc cơ chế mở khóa, dữ liệu cùng cấu hình phù hợp, rồi các dịch vụ xác thực, điều khiển, proxy và bằng chứng theo quan hệ phụ thuộc thực tế.
+DR may require restoring from backups or activating another environment. Reference order is restoring foundational infrastructure and access paths, keys or unsealing mechanics, compatible data and configs, then auth, control, proxy, and evidence services according to actual dependencies.
 
-Trước khi mở truy cập rộng, cần kiểm tra:
+Before opening broad access, verify:
 
-- Credential phục hồi có khớp với máy đích không.
-- Quyền nào tồn tại ở đích nhưng thiếu trong dữ liệu vừa khôi phục.
-- Những phê duyệt, token hoặc lease nào đã hết hiệu lực hoặc đã thu hồi.
-- Bản ghi và audit có khoảng trống ở đâu.
-- Danh tính và khóa nào cần thay vì bị ảnh hưởng bởi nguyên nhân sự cố.
+- Restored credentials match target hosts.
+- Which privileges exist on targets yet are absent from restored data.
+- Which approvals, tokens, or leases have expired or been revoked.
+- Where gaps exist in recordings and audits.
+- Which identities and keys must be replaced if affected by the incident's root cause.
 
-Nếu nguyên nhân là xâm nhập, việc sao chép nguyên trạng môi trường cũ sang nơi dự phòng có thể mang theo quyền hoặc cấu hình bị thay đổi trái phép. Điểm phục hồi cần được chọn theo bằng chứng về trạng thái tin cậy.
+If the cause was intrusion, cloning the old environment verbatim into standby can carry over unauthorized rights or tampered configs. Recovery points must be chosen using evidence of a trusted state.
 
-### 13.3 Failback không phải chỉ bật lại node cũ
+### 13.3 Failback is not merely booting the old node
 
-Node cũ khi trở lại có thể chứa dữ liệu lạc hậu hoặc các công việc còn trong hàng đợi. Không đưa node đó trở lại vai trò ghi trước khi xử lý dữ liệu phân kỳ, đồng bộ theo quy trình được hỗ trợ và ngăn các tác vụ cũ thực thi lại ngoài ý muốn.
+When an old node returns, it may hold stale data or queued jobs. Never return it to a writer role before resolving divergent state, resynchronizing via supported procedures, and preventing stale tasks from re-executing unintentionally.
 
-Cần xác định hệ thống nào là nguồn trạng thái có thẩm quyền, cách nhập lại node và cách đối soát các tác động đã thực hiện ở đích. Failback nên có kế hoạch riêng với điều kiện dừng và cách quay lại cấu hình đang phục vụ nếu kiểm tra không đạt.
+Identify which system holds authoritative state, how nodes rejoin, and how target-side effects are reconciled. Failback needs its own plan with stop conditions and fallback to the healthy serving config if checks fail.
 
-## 14. Break-glass và phụ thuộc vòng
+## 14. Break-glass and circular dependencies
 
-Một lỗi kiến trúc thường gặp là cần PAM để vào máy chủ sửa PAM, trong khi PAM đã mất khả năng cấp truy cập. Một dạng khác là PAM cần lấy secret từ chính dịch vụ chưa thể khởi động để phục hồi dịch vụ đó.
+A common architectural flaw is needing PAM to log into a host to fix PAM while PAM can no longer grant access. Another form is PAM needing secrets from the very service that cannot start in order to recover that service.
 
-Đường khẩn cấp cần phá được vòng phụ thuộc nhưng vẫn được kiểm soát:
+Emergency paths must break circular dependencies while remaining controlled:
 
-- Xác định danh tính, tài nguyên và quyền tối thiểu cho từng mục đích phục hồi.
-- Bảo vệ credential hoặc vật liệu khôi phục bằng phương thức có thể sử dụng khi các phụ thuộc chính không hoạt động.
-- Quy định người được kích hoạt, điều kiện sử dụng và cách ghi nhận độc lập khi cần.
-- Giới hạn thời gian, đối soát hành động, thu hồi quyền và luân chuyển credential sau sử dụng theo chính sách.
-- Thử nghiệm khả năng truy cập và phục hồi có kiểm soát trước khi xảy ra sự cố thật.
+- Define minimal identities, resources, and permissions per recovery purpose.
+- Protect credentials or recovery material in ways usable when primary dependencies are down.
+- Specify who may activate, trigger conditions, and independent recording where needed.
+- Enforce time limits, action reconciliation, privilege revocation, and post-use credential rotation per policy.
+- Test emergency access and controlled recovery before real incidents occur.
 
-Break-glass hỗ trợ phục hồi; nó cần được tính vào kiểm kê quyền và kiểm toán như các đường đặc quyền khác. Một credential khẩn cấp chưa bao giờ được xác minh có thể không giúp khôi phục khi cần.
+Break-glass supports recovery; include it in privilege inventories and audits like any other privileged path. An emergency credential never verified beforehand may fail when needed most.
 
-## 15. Kiểm chứng bằng lỗi có kiểm soát
+## 15. Verifying through controlled fault injection
 
-Trong một môi trường thực hành hoặc diễn tập được phép, có thể dùng ma trận sau để kiểm chứng. Đây là đề xuất tình huống học tập, không phải kết quả kiểm thử thực tế của hệ thống nào.
+In an authorized lab or game-day environment, use the matrix below to validate. These are learning exercise suggestions, not test results of any real system.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Dừng một API instance | Yêu cầu hợp lệ được chuyển đúng; không lặp cấp quyền hoặc mất liên kết audit |
-| Dừng một proxy có phiên hoạt động | Hiểu rõ phiên bị ảnh hưởng, cách kết nối lại và tình trạng máy đích |
-| Chia cắt node có vai trò ghi khỏi các node khác | Chỉ phía có thẩm quyền được tiếp tục thao tác cần tính nhất quán |
-| Dừng worker trong lúc đổi credential | Phát hiện kết quả chưa chắc chắn, không tự lặp tác động thiếu đối soát |
-| Mất scheduler thu hồi | Thời hạn không biến mất và quyền hết hạn được tìm, xử lý sau phục hồi |
-| Ngắt kho bằng chứng rồi làm đầy bộ đệm | Không âm thầm bỏ ghi; hành vi từ chối hoặc ngắt đúng chính sách |
-| Mất IdP, MFA hoặc dịch vụ khóa | Không tự bỏ kiểm soát bắt buộc; biết chức năng nào còn phục vụ được |
-| Khôi phục từ backup | Có dữ liệu, khóa, cấu hình tương thích; đối soát được credential và quyền ở đích |
-| Đưa node cũ trở lại | Không xuất hiện writer cũ hoặc công việc cũ tác động trái phép |
-| Sử dụng đường break-glass | Phục hồi được chức năng cần thiết và có bằng chứng cùng bước thu hồi sau sử dụng |
+| Stop one API instance | Valid requests reroute cleanly; no duplicate grants or lost audit links |
+| Stop a proxy with active sessions | Clear visibility into dropped sessions, reconnect path, and target state |
+| Partition the writer node from peers | Only the authoritative side continues consistency-sensitive operations |
+| Stop worker mid-credential rotation | Ambiguous outcome detected; no blind retry mutations without reconciliation |
+| Lose revocation scheduler | Expirations persist and expired privileges are found and handled post-recovery |
+| Cut evidence store and fill buffer | No silent log drops; reject or terminate cleanly per policy |
+| Lose IdP, MFA, or key service | Mandatory controls not bypassed; know which functions remain usable |
+| Restore from backup | Compatible data, keys, and configs present; credentials and target rights reconciled |
+| Reintroduce old node | No stale writer or stale jobs making unauthorized changes |
+| Use break-glass path | Needed functions recovered with audit evidence and post-use revocation |
 
-Mỗi tình huống nên có điều kiện bắt đầu, kết quả mong đợi, giới hạn ảnh hưởng, cách kết thúc diễn tập và bằng chứng thu thập. Đo thời gian khôi phục chức năng thực tế thay vì chỉ thời gian tiến trình khởi động lại.
+Each test needs start conditions, expected results, blast-radius limits, termination criteria, and collected evidence. Measure real business-function recovery time rather than merely process restart time.
 
-### Chỉ số vận hành hữu ích
+### Useful operational metrics
 
-- Tỷ lệ và độ trễ mở phiên hợp lệ, lấy credential và hoàn tất phê duyệt.
-- Năng lực còn lại khi một node không phục vụ và số phiên trên từng proxy.
-- Độ trễ replication, trạng thái quorum và tuổi công việc đang chờ.
-- Số lần luân chuyển chưa rõ kết quả, credential không khớp và quyền thu hồi quá hạn.
-- Dung lượng, tuổi dữ liệu trong bộ đệm và tỷ lệ bản ghi thiếu hoặc không phát lại được.
-- Thời gian phát hiện, failover, khôi phục nghiệp vụ và đối soát hoàn tất.
-- Kết quả thử phục hồi backup và tình trạng các phụ thuộc cần để mở khóa, xác thực, ghi bằng chứng.
+- Success rate and latency of opening valid sessions, retrieving credentials, and completing approvals.
+- Remaining capacity with one node down and sessions per proxy.
+- Replication lag, quorum status, and age of queued jobs.
+- Count of indeterminate rotations, credential mismatches, and overdue revocations.
+- Buffer utilization, buffered data age, and missing or unplayable recording rate.
+- Time to detect, failover, restore business functions, and complete reconciliation.
+- Backup restoration test outcomes and health of dependencies needed for unsealing, auth, and evidence capture.
 
-Những chỉ số này giúp phân biệt một cụm còn phản hồi với một dịch vụ thực sự còn cấp đúng quyền, bảo vệ credential, thu hồi đúng hạn và lưu được bằng chứng. Tính sẵn sàng của PAM được chứng minh bằng khả năng hoàn thành những luồng đó trong các tình huống lỗi đã xác định.
+These metrics separate a cluster that merely responds to pings from a service that genuinely grants accurate rights, protects credentials, revokes on time, and retains evidence. PAM availability is proven by completing those flows under defined failure scenarios.

@@ -1,59 +1,59 @@
 # Review privilege of interpreter
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **quyền của interpreter** là tổng các năng lực mà một bộ phân tích/thực thi cú pháp có thể sử dụng trong ngữ cảnh chạy thật: danh tính tiến trình, quyền database, filesystem, network, secrets, công cụ được cấp và quyền gọi tác vụ tiếp theo.
-- Đọc code theo chuỗi **untrusted source → biến đổi → interpreter/sink → execution identity → effective privileges → dữ liệu/side effects**; phân biệt kiểm soát input với giới hạn hậu quả.
-- Review SQL/NoSQL drivers, stored procedures, shell/OS command, `eval`/expression engines, template renderers, LDAP/XPath, browser JavaScript và hệ thống LLM có tool-use mà không coi tất cả interpreter có mô hình quyền giống nhau.
-- Đánh giá **least privilege**, credential scoping, process/container isolation, database grants, RLS, sandbox, egress, resource budgets và các trường hợp **confused deputy** hoặc **privilege escalation**.
-- Đề xuất bản sửa an toàn: dùng typed/parameterized APIs, hạn chế tập lệnh và helper, giảm quyền runtime, tránh nâng đặc quyền theo dữ liệu, phân tách danh tính, giới hạn scope theo resource và yêu cầu kiểm duyệt với actions nhạy cảm.
-- Viết test và checklist cho **review trong pull request**, kiểm cả các đường vòng như background jobs, stored functions, template helpers, plugins, SDKs, proxy và công cụ tự động.
-- Phân loại phát hiện theo khả năng kiểm soát cú pháp, quyền hiệu dụng, trust boundary, phạm vi dữ liệu, khả năng tạo side effects và mức dễ khai thác; không dựa vào việc có/không xuất hiện một chuỗi “độc hại”.
-- Nhận ra giới hạn: sandbox, denylist, output encoding hoặc chặn thông báo lỗi **không thay thế** việc sửa đường injection tại sink và giảm quyền thực thi.
+- Explain **interpreter privilege** as the total set of capabilities a syntax parser/executor can exercise in its real execution context: process identity, database rights, filesystem, network, secrets, granted tools, and authority to invoke downstream tasks.
+- Read code along the chain **untrusted source → transform → interpreter/sink → execution identity → effective privileges → data/side effects**; distinguish input control from impact containment.
+- Review SQL/NoSQL drivers, stored procedures, shell/OS commands, `eval`/expression engines, template renderers, LDAP/XPath, browser JavaScript, and tool-using LLM systems without assuming all interpreters share identical privilege models.
+- Evaluate **least privilege**, credential scoping, process/container isolation, database grants, RLS, sandboxing, egress, resource budgets, and **confused deputy** or **privilege escalation** cases.
+- Propose safe fixes: typed/parameterized APIs, restricted command and helper sets, reduced runtime privileges, avoiding data-driven privilege elevation, identity separation, resource-scoped limits, and approvals for sensitive actions.
+- Write tests and checklists for **pull request reviews**, covering bypass paths such as background jobs, stored functions, template helpers, plugins, SDKs, proxies, and automated tools.
+- Classify findings by syntax controllability, effective privileges, trust boundaries, data scope, side-effect capability, and ease of exploitation—not merely by the presence or absence of a “malicious” string.
+- Recognize limits: sandboxes, denylists, output encoding, or suppressing error messages **do not replace** fixing the injection path at the sink and reducing execution privileges.
 
-Bài thuộc chương **Code review**, module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Chủ đề này tập trung vào **quyền hiệu dụng của interpreter khi ranh giới dữ liệu/cú pháp bị xâm phạm**. `SPECIAL_NOTE` được truyền rỗng, không đặt ra yêu cầu bổ sung.
+This lesson belongs to the **Code review** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defense. This topic focuses on **the effective privileges of an interpreter when the data/syntax boundary is breached**. `SPECIAL_NOTE` is empty and imposes no extra requirements.
 
-## 1. “Interpreter” trong code review là gì?
+## 1. What is an “Interpreter” in code review?
 
-Trong bài này, **interpreter** là thành phần nhận một biểu diễn có cú pháp/ý nghĩa hành động và diễn giải nó theo ngôn ngữ hoặc cơ chế của nó. Ví dụ:
+In this lesson, an **interpreter** is any component that receives a representation carrying syntax or actionable semantics and interprets it according to its language or mechanism. For example:
 
-- Database SQL engine thực thi truy vấn dưới DB role của kết nối.
-- Shell (`sh`, `bash`, `cmd`, PowerShell) phân tích command line và chạy chương trình dưới OS identity.
-- JavaScript engine chạy code trong Node.js process hoặc browser origin.
-- Template engine diễn giải expressions, filters, includes hoặc helpers trong render context.
-- LDAP/XPath engine phân tích filter/query trong directory/XML context.
-- NoSQL/search service diễn giải object operators, pipeline stages, scripts hoặc query DSL.
-- Workflow/LLM agent có thể **đưa nội dung mô hình tạo ra vào tool**; khi đó tool executor là tầng thực sự sử dụng quyền.
+- A database SQL engine executing queries under the connection's DB role.
+- A shell (`sh`, `bash`, `cmd`, PowerShell) parsing command lines and running programs under an OS identity.
+- A JavaScript engine running code inside a Node.js process or browser origin.
+- A template engine evaluating expressions, filters, includes, or helpers inside a render context.
+- An LDAP/XPath engine parsing filters/queries in a directory/XML context.
+- A NoSQL/search service interpreting object operators, pipeline stages, scripts, or query DSLs.
+- A workflow/LLM agent that can **pass model-generated content into tools**; in that setup, the tool executor is the layer actually exercising privileges.
 
-Không phải công cụ nào cũng “thực thi code tùy ý”. Một SQL query có cấu trúc được phép vẫn là query; một XPath evaluator có thể chỉ đọc dữ liệu. **Mức độ rủi ro phụ thuộc cả ngôn ngữ được phép và năng lực runtime**.
+Not every tool performs “arbitrary code execution”. A permitted-structure SQL query remains a query; an XPath evaluator may only read data. **Risk severity depends on both the permitted language and runtime capabilities.**
 
-Câu hỏi trọng tâm: *Nếu một giá trị không tin cậy bị interpreter coi là cú pháp, nó có thể làm gì bằng quyền hiện có?*
+Core question: *If an untrusted value is treated by the interpreter as syntax, what can it do using its available privileges?*
 
-## 2. Một lỗi nối chuỗi, hai mức hậu quả khác nhau
+## 2. One string concatenation bug, two levels of impact
 
-Giả sử một dịch vụ tìm đơn hàng xây SQL bằng cách nối chuỗi — đây là lỗi cần sửa **dù database dùng quyền gì**:
+Suppose an order-lookup service builds SQL via string concatenation—a bug requiring a fix **regardless of database privileges**:
 
 ~~~js
-// KHÔNG AN TOÀN: dữ liệu được ghép vào SQL source.
+// UNSAFE: data concatenated into SQL source.
 const sql =
   "SELECT id, status FROM orders WHERE id = '" + orderId + "'";
 const {rows} = await db.query(sql);
 ~~~
 
-Nếu connection role chỉ có `SELECT` trên một view giới hạn tenant, hậu quả có thể khác một connection role có quyền `SELECT`, `UPDATE`, `DELETE` trên tất cả schema và quyền chạy functions đặc quyền.
+If the connection role has only `SELECT` on a tenant-restricted view, the impact can differ from a connection role holding `SELECT`, `UPDATE`, `DELETE` across all schemas plus permission to execute privileged functions.
 
-Tuy vậy:
+Even so:
 
-1. **Parameter binding** loại bỏ đường data → SQL syntax ở value context.
-2. **Database least privilege** giảm phạm vi hậu quả khi một đường lỗi còn tồn tại.
-3. **Row/tenant authorization** ngăn đọc/ghi ngoài quyền của principal; chỉ `SELECT` không đồng nghĩa được đọc mọi row.
-4. **Logging/error output** không được làm lộ SQL, credentials hoặc dữ liệu nhạy cảm.
+1. **Parameter binding** eliminates the data → SQL syntax path in value contexts.
+2. **Database least privilege** shrinks blast radius if a bug path remains.
+3. **Row/tenant authorization** stops reads/writes outside the principal's rights; having only `SELECT` does not mean reading every row is permitted.
+4. **Logging/error output** must not leak SQL, credentials, or sensitive data.
 
-Không nên chấp nhận unsafe SQL chỉ vì đã dùng DB role hạn quyền. Hai lớp bảo vệ **bổ sung**, không thay thế nhau.
+Never accept unsafe SQL merely because a low-privilege DB role is used. These two defense layers **complement**, rather than replace, one another.
 
-## 3. Sơ đồ trust boundary và quyền thực thi
+## 3. Trust boundary and execution privilege diagram
 
 ~~~mermaid
 flowchart TD
@@ -68,35 +68,35 @@ flowchart TD
   B["Least privilege + sandbox + egress + quotas"] --> P
   I --> O["Output + errors + logs"]
   O --> L["Another interpreter / UI / job"]
-  U -. "Không được tự biến thành code" .-> I
+  U -. "Must never turn into code" .-> I
 ~~~
 
-Khi review, theo **cả hai hướng**:
+During review, trace **both directions**:
 
-- **Forward tracing:** input của người gọi hoặc dữ liệu lưu trữ cuối cùng tới parser/interpreter nào?
-- **Backward authority tracing:** interpreter đó được cấp identity, tokens, role, object handles, filesystem/network access từ đâu?
+- **Forward tracing:** which parser/interpreter do caller inputs or stored data eventually reach?
+- **Backward authority tracing:** where does that interpreter obtain its identity, tokens, roles, object handles, and filesystem/network access?
 
-Chỉ grep `eval(` hoặc `execute(` chưa đủ; một helper gián tiếp hoặc service wrapper có thể che quyền thật.
+Grepping `eval(` or `execute(` alone is insufficient; indirect helpers or service wrappers can obscure true privileges.
 
-## 4. Phân biệt ba loại quyền
+## 4. Distinguishing three kinds of privilege
 
-| Loại quyền | Ý nghĩa | Ví dụ |
+| Privilege type | Meaning | Example |
 | --- | --- | --- |
-| **Caller authorization** | Người gọi được làm gì với resource nào? | User A được xem hóa đơn A |
-| **Interpreter/runtime privileges** | Thành phần thực thi có năng lực kỹ thuật gì? | DB connection đọc tất cả rows |
-| **Policy/capability delegation** | Ứng dụng cho phép interpreter gọi thao tác nào? | Template helper gửi email, LLM tool gọi CRM |
+| **Caller authorization** | What can the caller do to which resource? | User A may view invoice A |
+| **Interpreter/runtime privileges** | What technical capabilities does the executor have? | DB connection can read all rows |
+| **Policy/capability delegation** | Which operations does the app let the interpreter call? | Template helper sends email, LLM tool calls CRM |
 
-Một API có thể xác thực user thành công, nhưng lại dùng **service account toàn quyền** để thực thi query hoặc công cụ. Khoảng chênh lệch đó là chỗ dễ phát sinh **confused deputy**: hệ thống dùng quyền của chính mình để phục vụ yêu cầu mà caller không được phép.
+An API may authenticate a user successfully yet run queries or tools under a **full-privilege service account**. That gap is fertile ground for **confused deputy** flaws: the system uses its own privileges to serve a request the caller was unauthorized to perform.
 
-Bất biến cần kiểm:
+Invariant to check:
 
-> Một request chỉ được gây ra side effect hoặc xem dữ liệu mà **principal được phép**, kể cả khi interpreter kỹ thuật có thể làm nhiều hơn.
+> A request may only trigger side effects or view data that **the principal is authorized for**, even when the technical interpreter is capable of more.
 
-Trong nhiều hệ thống có service account rộng, enforcement phải xảy ra ở tầng business/data và giảm quyền ở hạ tầng để tạo defense in depth.
+In many systems using broad service accounts, enforcement must occur at the business/data layer while also reducing infrastructure privileges for defense in depth.
 
-## 5. Ma trận interpreter, authority và điều cần review
+## 5. Matrix of interpreters, authority, and review items
 
-| Interpreter / runtime | Quyền thường gặp | Đường injection đáng xét | Kiểm soát quyền bổ sung |
+| Interpreter / runtime | Common privileges | Injection paths to examine | Additional privilege controls |
 | --- | --- | --- | --- |
 | SQL engine | DB role, schema grants, RLS, functions | Concatenated SQL, dynamic identifiers | Read-only role, object grants, RLS, no superuser |
 | MongoDB/search | Collection actions, roles, scripts | Raw operator objects, pipeline injection | Collection-scoped role, prohibit unsafe script APIs |
@@ -109,18 +109,18 @@ Trong nhiều hệ thống có service account rộng, enforcement phải xảy 
 | Background renderer | Worker identity, job queue, storage | Stored second-order data | Job-scoped credentials, object auth, egress |
 | PDF/HTML converter | File/network/font/image loaders | URL/path in template | Filesystem sandbox, network policy, quotas |
 
-Quyền **không được suy từ tên hàm**. Một hàm `renderPreview()` có thể chạy bằng cùng service identity với production export; `readonly()` ở code có thể vẫn truy cập một DB role có grants rộng.
+Privileges **must never be inferred from function names**. A `renderPreview()` function may run under the exact same service identity as production exports; `readonly()` in code may still connect using a DB role with broad grants.
 
-## 6. Mô hình threat review: capability trước và sau khi chạm sink
+## 6. Review threat model: capabilities before and after reaching the sink
 
-Với mỗi code path, điền:
+For each code path, fill out:
 
 ~~~text
 Entry point:
   POST /api/report/export
 
 Untrusted value:
-  reportTitle từ user hoặc dữ liệu lưu ở DB
+  reportTitle from user or DB stored data
 
 Parser/interpreter:
   template renderer, PDF generator, filesystem/file helper
@@ -132,56 +132,56 @@ Available capabilities:
   read invoice data, write files, network fetch assets
 
 Intended behavior:
-  chỉ render report user được phép vào output mới
+  render only the user's authorized report into a new output
 
 Worst plausible unintended effect:
-  đọc file ngoài vùng, lộ report tenant khác, ghi file sai,
-  gọi endpoint nội bộ hoặc gửi thông tin ra ngoài
+  read out-of-scope files, leak another tenant's report, write wrong file,
+  call internal endpoints or exfiltrate data
 
 Controls:
   trusted templates, data-only values, tenant ACL,
   resource limits, restricted worker, egress allowlist
 ~~~
 
-Đây là **bản đồ review**, không phải khẳng định mọi template renderer đều có lỗ hổng. Với từng capability cần bằng chứng: code cấp quyền, runtime config, credentials, dependency behavior, deployment identity và tests.
+This is a **review map**, not a claim that every template renderer is vulnerable. Each capability requires evidence: privilege-granting code, runtime config, credentials, dependency behavior, deployment identity, and tests.
 
-## 7. Tìm các điểm trao cú pháp cho interpreter
+## 7. Locating where syntax is handed to the interpreter
 
-Khi đọc diff, tìm các **điểm quyết định ngữ pháp**:
+When reading diffs, look for **grammar-deciding points**:
 
 - SQL: query string interpolation, raw query APIs, dynamic table/column/order expressions, stored procedure dynamic SQL.
-- NoSQL: object filters lấy từ request, `$` operators, aggregation pipelines, search DSL/script fields.
-- OS: `exec`, `system`, `shell=True`, shell pipelines, tool arguments bắt đầu bằng `-`.
+- NoSQL: filter objects taken from requests, `$` operators, aggregation pipelines, search DSL/script fields.
+- OS: `exec`, `system`, `shell=True`, shell pipelines, tool arguments starting with `-`.
 - JS/template: `eval`, `new Function`, `from_string`, `renderString`, dynamic partial/include names, helpers.
-- LDAP/XPath: filter/expression xây bằng chuỗi; thiếu escaping/binding theo grammar.
-- Browser: `innerHTML`, inline handlers, dynamic script, template compiler, untrusted URL.
-- LLM tooling: model output được dùng làm tool name, file path, SQL, shell command hoặc action target mà không có policy check.
+- LDAP/XPath: string-built filters/expressions; missing grammar-specific escaping/binding.
+- Browser: `innerHTML`, inline handlers, dynamic scripts, template compilers, untrusted URLs.
+- LLM tooling: model output used as tool names, file paths, SQL, shell commands, or action targets without policy checks.
 
-**Một code path không có string concatenation nhìn thấy** vẫn có thể không an toàn nếu nó truyền nguyên object chứa operator hoặc một `templateName` vào API có quyền. Reviewer phải hiểu **input type và interpreter semantics**, không chỉ kiểu dữ liệu `string`.
+**A code path with no visible string concatenation** can still be unsafe if it passes an operator-bearing object or a `templateName` straight to a privileged API. Reviewers must understand **input types and interpreter semantics**, not merely look for `string` data types.
 
-## 8. Review quyền hiệu dụng của kết nối database
+## 8. Reviewing effective privileges of database connections
 
-Một DB connection thường dùng identity của ứng dụng, **không phải danh tính từng user HTTP**. Kiểm ít nhất:
+A DB connection usually carries the application's identity, **not each HTTP user's identity**. Check at least:
 
-1. Role nào mở connection production? Có phải `postgres`, `root`, schema owner hoặc migration/admin role không?
-2. Role có quyền `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `EXECUTE`, `UPDATE`, `DELETE`, `SELECT` đến đâu?
-3. Database có schemas/tables/views/functions ngoài scope module mà role vẫn truy cập được không?
-4. Connection có thể gọi functions, extensions, procedural languages hoặc database links với đặc quyền khác không?
-5. Có tách read workload, write workload, migration và administrative jobs không?
-6. Có hardcode credential trong code, build log hoặc template context không?
-7. Có RLS và các trường hợp bypass do ownership/role/function không?
-8. Có `search_path`, temporary objects, `SET ROLE`, security-definer concerns không?
-9. Role có giới hạn kết nối, timeouts và audit policy phù hợp không?
-10. App authorization có kiểm tài nguyên theo tenant/owner/action riêng, ngoài DB grants không?
+1. Which role opens the production connection? Is it `postgres`, `root`, schema owner, or a migration/admin role?
+2. To what extent does the role hold `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `EXECUTE`, `UPDATE`, `DELETE`, `SELECT`?
+3. Does the database contain schemas/tables/views/functions outside module scope that the role can still access?
+4. Can the connection invoke functions, extensions, procedural languages, or database links with different privileges?
+5. Are read workloads, write workloads, migrations, and administrative jobs separated?
+6. Are credentials hardcoded in code, build logs, or template contexts?
+7. Is RLS enabled, and are there bypasses via ownership/roles/functions?
+8. Are there `search_path`, temporary objects, `SET ROLE`, or security-definer concerns?
+9. Does the role have appropriate connection limits, timeouts, and audit policies?
+10. Does application authorization enforce tenant/owner/action checks independently of DB grants?
 
-**Không đăng nhập database bằng tài khoản superuser cho endpoint nghiệp vụ thông thường**. Migration dùng quyền đặc biệt phải là một workflow tách biệt, không được tái sử dụng credential trong web process.
+**Never connect to the database with a superuser account for normal business endpoints.** Privileged migrations must run in a separate workflow, never reusing those credentials inside the web process.
 
-## 9. PostgreSQL: thiết lập app role tối thiểu là một phần review
+## 9. PostgreSQL: establishing a least-privilege app role is part of review
 
-Ví dụ **minh họa cho môi trường test**, giả sử schema `app`, bảng `orders`, role được quản trị viên provision theo quy trình:
+An **illustrative test-environment example**: assume schema `app`, table `orders`, with a role provisioned by an administrator per workflow:
 
 ~~~sql
--- Ý tưởng tách runtime role khỏi migration/admin role.
+-- Idea of separating runtime role from migration/admin role.
 CREATE ROLE order_reader LOGIN PASSWORD '<test-secret-only>';
 
 GRANT CONNECT ON DATABASE app_test TO order_reader;
@@ -189,26 +189,26 @@ GRANT USAGE ON SCHEMA app TO order_reader;
 GRANT SELECT (id, tenant_id, owner_id, status, total_cents)
   ON app.orders TO order_reader;
 
--- Không GRANT INSERT/UPDATE/DELETE/CREATE mặc định cho reader.
+-- Do not GRANT INSERT/UPDATE/DELETE/CREATE to reader by default.
 ~~~
 
-`<test-secret-only>` là placeholder; không chạy ví dụ này trực tiếp trên production, không lưu password thật vào migrations/code. Trong hệ thống thật, nên cấp secret qua secret manager và dùng cơ chế authentication/rotation theo tổ chức.
+`<test-secret-only>` is a placeholder; never run this snippet verbatim in production, and never store real passwords in migrations/code. In real systems, provision secrets via a secret manager using organizational authentication/rotation mechanisms.
 
-Những điểm reviewer vẫn phải kiểm:
+Items reviewers must still check:
 
-- Role có inherited grants từ role khác không?
-- Có default privileges hoặc grants trên `PUBLIC` không?
-- Có table/view/function khác có thể truy cập không?
-- Table owner hoặc schema owner có vô tình là runtime role không?
-- Có database-specific privileges ngoài bảng được grant không?
-- Nếu dùng RLS, SELECT một hàng permitted chưa chứng minh người gọi chỉ được xem hàng của họ.
-- Nếu app cần `UPDATE`, tách role theo thao tác và giới hạn tables/columns khi thực tế khả thi.
+- Does the role inherit grants from other roles?
+- Are there default privileges or grants on `PUBLIC`?
+- Are other tables/views/functions accessible?
+- Is a runtime role accidentally the table owner or schema owner?
+- Are database-specific non-table privileges granted?
+- With RLS, selecting one permitted row does not prove the caller can only view their own rows.
+- If the app requires `UPDATE`, split roles by operation and limit tables/columns where practical.
 
-**GRANT SELECT cột không tự tạo tenant authorization**. Một role có thể đọc toàn bộ hàng trong cột được cấp; RLS hoặc query scoping vẫn cần thiết.
+**Column-level `GRANT SELECT` does not create tenant authorization.** A role can still read every row in the granted columns; RLS or query scoping remains essential.
 
-## 10. PostgreSQL RLS, chủ sở hữu bảng và `BYPASSRLS`
+## 10. PostgreSQL RLS, table owners, and `BYPASSRLS`
 
-Một policy minh họa cho `orders` có `tenant_id`:
+Illustrative policy for `orders` containing `tenant_id`:
 
 ~~~sql
 ALTER TABLE app.orders ENABLE ROW LEVEL SECURITY;
@@ -223,16 +223,16 @@ WITH CHECK (
 );
 ~~~
 
-Điểm review quan trọng:
+Key review points:
 
-- `app.tenant_id` phải được ứng dụng gán từ **trusted principal**, không nhận thẳng từ request body.
-- Sử dụng transaction-local setting, chạy query trong cùng connection/transaction; tránh rò context giữa requests trong connection pool.
-- Table owner thường có khả năng bypass RLS nếu không `FORCE ROW LEVEL SECURITY`; superuser và role `BYPASSRLS` có thể bypass.
-- RLS không tự kiểm mọi business role/action/field; nó là một phần của mô hình quyền.
-- `SECURITY DEFINER` functions hoặc views có semantics đặc biệt theo DB version/config có thể thay quyền đánh giá.
-- Test role app thực tế, **không chỉ superuser**. Test cả tenant A/B và trường hợp context thiếu để bảo đảm fail closed.
+- `app.tenant_id` must be set by the app from a **trusted principal**, never taken straight from the request body.
+- Use transaction-local settings and run queries within the same connection/transaction; avoid leaking context across requests in a connection pool.
+- Table owners can typically bypass RLS unless `FORCE ROW LEVEL SECURITY` is set; superusers and `BYPASSRLS` roles can bypass it.
+- RLS does not enforce all business roles/actions/fields; it is one piece of the permission model.
+- `SECURITY DEFINER` functions or views have DB-version/config-specific semantics that can alter evaluation privileges.
+- Test using the real app role, **never solely as superuser**. Test both tenants A/B and missing-context cases to guarantee fail-closed behavior.
 
-Ví dụ gắn context trong **test transaction**:
+Example setting context inside a **test transaction**:
 
 ~~~sql
 BEGIN;
@@ -241,46 +241,46 @@ SELECT id, status FROM app.orders ORDER BY id;
 ROLLBACK;
 ~~~
 
-Đừng dựa vào `SET` session-wide nếu connection được pool và tái sử dụng cho request khác mà không reset. Đặc biệt, RLS không thay việc ngăn injection trong việc hình thành câu SQL.
+Do not rely on session-wide `SET` if connections are pooled and reused across requests without resetting. Above all, RLS does not replace preventing injection during SQL construction.
 
-## 11. Stored procedures và `SECURITY DEFINER`: tăng quyền ẩn
+## 11. Stored procedures and `SECURITY DEFINER`: hidden privilege escalation
 
-Một hàm `SECURITY DEFINER` có thể chạy dưới quyền **chủ sở hữu hàm**, không phải chỉ quyền caller. Điều này có thể cần thiết cho quy trình được kiểm soát, nhưng cũng tạo đường **privilege escalation** khi:
+A `SECURITY DEFINER` function can run under **the function owner's privileges**, not merely the caller's. While necessary for controlled workflows, it creates a **privilege escalation** path when:
 
-- Hàm nhận dynamic SQL fragments từ input.
-- `search_path` không được cố định an toàn hoặc object resolution bị ảnh hưởng.
-- Function grants `EXECUTE` rộng hơn đối tượng được phép.
-- Hàm không kiểm principal/tenant/resource.
-- Procedure gọi thêm functions khác hoặc truy cập tables nhạy cảm.
-- Error messages lộ cấu trúc, hoặc side effect xảy ra trước authorization.
+- The function accepts dynamic SQL fragments from input.
+- `search_path` is not safely pinned or object resolution can be influenced.
+- Function `EXECUTE` grants are broader than intended actors.
+- The function omits principal/tenant/resource checks.
+- The procedure invokes further functions or accesses sensitive tables.
+- Error messages expose structure, or side effects occur before authorization.
 
-Review cần xem body/function permissions ở đúng phiên bản được triển khai. Nếu không được phép hoặc không nằm trong phạm vi đọc file của worker, **không suy nội dung hàm từ tên**.
+Review must inspect the body/permissions of the exact deployed function version. If unavailable or outside the worker's readable file scope, **never infer function contents from its name**.
 
-Hướng thiết kế:
+Design direction:
 
 ~~~text
 Public API
-  → xác thực principal + authorization
+  → authenticate principal + authorization
   → typed parameters
-  → database function với operation cụ thể
-  → function grants hạn chế, search_path được quản lý
-  → transaction/rows constrained theo policy
+  → database function for specific operation
+  → restricted function grants, managed search_path
+  → transaction/rows constrained by policy
 ~~~
 
-Không cho user quyết định tên function hoặc một đoạn SQL bất kỳ chỉ qua string trong request.
+Never let users pick function names or arbitrary SQL snippets via request strings.
 
-## 12. ORM và dịch vụ nhiều tenant: ai là principal của câu query?
+## 12. ORMs and multi-tenant services: who is the query's principal?
 
-Một ORM có thể tự tham số hóa values nhưng vẫn có `findById` không scope:
+An ORM may parameterize values automatically while still exposing an unscoped `findById`:
 
 ~~~ts
-// Sai về authorization nếu caller không được xem mọi order.
+// Wrong for authorization if caller cannot view every order.
 const order = await orm.order.findUnique({
   where: {id: input.orderId}
 });
 ~~~
 
-Hướng đúng trong mô hình owner-only:
+Right direction in an owner-only model:
 
 ~~~ts
 const order = await orm.order.findFirst({
@@ -293,44 +293,44 @@ const order = await orm.order.findFirst({
 });
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **DB execution principal:** tài khoản service dùng connection pool.
-- **HTTP/application principal:** người dùng đang yêu cầu.
-- **Business resource scope:** tenant/owner/role của đối tượng.
+- **DB execution principal:** service account used by the connection pool.
+- **HTTP/application principal:** user making the request.
+- **Business resource scope:** tenant/owner/role of the target object.
 
-Test phải chứng minh service role không vô tình sử dụng quyền rộng để trả hàng ngoài scope. Với bulk updates, deletes, eager loads, aggregates, nested GraphQL resolvers và exports, **mỗi query path** đều cần quyền tương ứng. Không được tự động tin `tenantId` do client truyền hoặc JWT claim chưa xác minh.
+Tests must prove the broad service role never returns out-of-scope rows. For bulk updates, deletes, eager loads, aggregates, nested GraphQL resolvers, and exports, **every query path** needs matching scoping. Never trust a client-passed `tenantId` or unverified JWT claim.
 
-Một `SELECT` trả `0` rows cho một ID không tồn tại chưa đủ làm negative test: cần dùng **ID có thật nhưng nằm ngoài quyền** để phát hiện bypass.
+A `SELECT` returning `0` rows for a nonexistent ID is insufficient as a negative test: use a **real ID belonging outside permissions** to catch bypasses.
 
-## 13. OS command interpreter: quyền đến từ tiến trình
+## 13. OS command interpreters: privileges inherited from the process
 
-Một process backend chạy dưới OS account có các năng lực có thể gồm:
+A backend process running under an OS account holds capabilities that can include:
 
-- Đọc files mà UID/GID được phép.
-- Ghi vào working directory, temporary directory hoặc mounted volumes.
-- Mở network connections trong chính sách hệ điều hành/container.
-- Đọc environment variables và credentials được inject vào process.
-- Gọi programs có sẵn trong filesystem/PATH.
-- Tạo child processes hoặc dùng inherited file descriptors.
-- Truy cập cloud metadata endpoint nếu egress và identity cho phép.
+- Reading files permitted to its UID/GID.
+- Writing to the working directory, temporary directories, or mounted volumes.
+- Opening network connections permitted by OS/container policy.
+- Reading environment variables and credentials injected into the process.
+- Invoking programs available on the filesystem/`PATH`.
+- Spawning child processes or using inherited file descriptors.
+- Accessing cloud metadata endpoints if egress and identity allow.
 
-Nếu code đưa dữ liệu vào **shell command source**, shell sẽ phân tích nó dưới quyền của process, **không dưới quyền user gửi HTTP request**.
+If code puts data into **shell command source**, the shell parses it under the process's privileges, **not the HTTP requester's privileges**.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~js
 const {exec} = require("node:child_process");
 
-// KHÔNG AN TOÀN: filename đi vào shell source.
+// UNSAFE: filename enters shell source.
 exec("convert-image " + userFilename, callback);
 ~~~
 
-Ngay cả khi service không chạy `root`, một process vẫn có thể đọc tokens, internal APIs và dữ liệu từ các tenant khác. “Không phải root” chưa đủ để coi đây là rủi ro thấp. Hãy review **chính quyền runtime có thể truy cập**.
+Even when a service does not run as `root`, a process can still read tokens, internal APIs, and other tenants' data. “Not root” is insufficient to classify risk as low. Review **the exact privileges reachable at runtime**.
 
-## 14. Node.js `execFile` và argument arrays
+## 14. Node.js `execFile` and argument arrays
 
-Với một executable cố định, ưu tiên API truyền **tách biệt program path và argv**:
+For a fixed executable, prefer APIs passing **program path and argv separately**:
 
 ~~~js
 const {execFile} = require("node:child_process");
@@ -339,7 +339,7 @@ const {promisify} = require("node:util");
 const execFileAsync = promisify(execFile);
 
 async function inspectFileMetadata(serverOwnedPath) {
-  const executable = "/usr/bin/file"; // Path được cấu hình/kiểm thật.
+  const executable = "/usr/bin/file"; // Actually configured/verified path.
   const {stdout} = await execFileAsync(
     executable,
     ["--", serverOwnedPath],
@@ -357,31 +357,31 @@ async function inspectFileMetadata(serverOwnedPath) {
 }
 ~~~
 
-Đây là ví dụ minh họa trong môi trường Linux; `--` **chỉ có ý nghĩa nếu chính chương trình được gọi hỗ trợ** end-of-options marker. Không dùng nguyên snippet trên Windows hoặc với executable chưa xác minh semantics.
+This is an illustrative Linux example; `--` **is meaningful only if the invoked program itself supports** an end-of-options marker. Do not apply verbatim on Windows or on executables with unverified semantics.
 
 Review:
 
-1. **Executable path** có cố định/allowlist và là file được trusted deployment quản lý không?
-2. `shell: false` có thực sự được dùng ở mọi đường chạy?
-3. Từng argument là data hay một flag có thể thay đổi behavior?
-4. Target có coi giá trị bắt đầu bằng `-` là option không? Có hỗ trợ `--` không?
-5. Path trỏ đến file do server tạo/xác minh, hay raw file path của user?
-6. Process timeout/output caps và OS privileges có được giới hạn?
-7. Có đường khác fallback về `exec(commandString)` không?
-8. Kết quả stdout/stderr có được đưa vào HTML/log/CSV sink mới mà không kiểm soát không?
+1. Is **the executable path** fixed/allowlisted and managed by trusted deployment?
+2. Is `shell: false` genuinely applied across all execution paths?
+3. Is each argument data or a flag capable of altering behavior?
+4. Does the target treat `-`-prefixed values as options? Does it support `--`?
+5. Does the path point to a server-created/verified file or a raw user path?
+6. Are process timeouts/output caps and OS privileges restricted?
+7. Is there an alternate branch falling back to `exec(commandString)`?
+8. Does stdout/stderr enter a new HTML/log/CSV sink unchecked?
 
-**Argv array ngăn shell phân tích chuỗi, nhưng không tự ngăn option injection hoặc program-specific DSL parsing.**
+**An argv array stops shell string parsing, but does not prevent option injection or program-specific DSL parsing.**
 
-## 15. Python `subprocess` và tránh `shell=True`
+## 15. Python `subprocess` and avoiding `shell=True`
 
-Trong Python:
+In Python:
 
 ~~~python
 import subprocess
 from pathlib import Path
 
 def file_type(server_owned_path: Path) -> str:
-    # Ví dụ Linux; xác minh executable/flag ở môi trường thật.
+    # Linux example; verify executable/flags in actual environment.
     result = subprocess.run(
         ["/usr/bin/file", "--", str(server_owned_path)],
         shell=False,
@@ -394,39 +394,39 @@ def file_type(server_owned_path: Path) -> str:
     return result.stdout[:4096]
 ~~~
 
-Code này giả định path do server kiểm soát; **nó không xác minh file ownership, symlinks hoặc permission**. Trên hệ thống thật cần kiểm file upload pipeline, private storage root và loại file hỗ trợ.
+This snippet assumes a server-controlled path; **it does not verify file ownership, symlinks, or permissions**. Real systems need checks on the upload pipeline, private storage roots, and supported file types.
 
-Không dùng:
+Do not use:
 
 ~~~python
-# KHÔNG AN TOÀN: input trở thành shell syntax.
+# UNSAFE: input becomes shell syntax.
 subprocess.run(
     "file " + user_supplied_path,
     shell=True,
 )
 ~~~
 
-Review còn phải hỏi:
+Reviews must also ask:
 
-- Người chạy process là ai (`uid`, `gid`, container user)?
-- Child có inherit secrets/credentials rộng hơn nhu cầu không?
-- Chương trình có đọc config file trong home/current directory không?
-- Có giới hạn CPU, memory, file descriptors, thời gian hoặc số processes không?
-- Process có thể tạo network requests thông qua flags hay template/file content không?
+- Who runs the process (`uid`, `gid`, container user)?
+- Does the child inherit secrets/credentials broader than necessary?
+- Does the program read config files from home or current directories?
+- Are CPU, memory, file descriptors, time, and process count capped?
+- Can the process initiate network requests via flags or template/file content?
 
-Sửa injection ở string boundary là ưu tiên; giảm quyền của OS process là lớp thứ hai.
+Fixing injection at the string boundary comes first; lowering OS process privileges is the second layer.
 
-## 16. Option injection dù đã loại shell
+## 16. Option injection even when the shell is removed
 
-Một executable có thể nhận:
+An executable may accept:
 
 ~~~text
 program [options] [input-file]
 ~~~
 
-Nếu user điều khiển một argument bắt đầu bằng `-`, program có thể hiểu nó như flag thay vì filename. Đây là **argument/option injection**, không cần shell.
+If a user controls an argument starting with `-`, the program may treat it as a flag instead of a filename. That is **argument/option injection**, requiring no shell.
 
-Một ví dụ kiểm safe file arguments:
+Example checking safe file arguments:
 
 ~~~js
 function selectOperation(mode) {
@@ -441,60 +441,60 @@ function selectOperation(mode) {
 }
 ~~~
 
-Giải pháp:
+Solutions:
 
-- Chỉ chọn **options từ registry do code sở hữu**.
-- Với filenames, dùng storage ID/path được server sinh; tránh raw file strings.
-- Nếu executable hỗ trợ, dùng `--` hoặc option interface tách paths.
-- Nếu không hỗ trợ `--`, dùng API trực tiếp/library, protocol an toàn hoặc path normalization có chính sách cụ thể.
-- Không chấp nhận user tự xây argv cho tools có quyền cao.
-- Test filenames hợp lệ nhưng bắt đầu bằng `-`, chứa whitespace và Unicode.
-- Đảm bảo parser của **chương trình thật** xem chúng là data.
+- Select **options strictly from a code-owned registry**.
+- For filenames, use server-generated storage IDs/paths; avoid raw file strings.
+- Where supported by the executable, use `--` or option interfaces that separate paths.
+- Where `--` is unsupported, use direct APIs/libraries, safe protocols, or policy-backed path normalization.
+- Never let users construct arbitrary argv for high-privilege tools.
+- Test valid filenames starting with `-`, containing whitespace, and Unicode.
+- Verify the **real program's parser** treats them as data.
 
-Cẩn thận: việc biến input thành absolute path có thể giảm nhầm lẫn với option trong một số tools nhưng không bảo đảm an toàn với path traversal/symlink hoặc chương trình có option parsing khác.
+Caution: converting input to an absolute path reduces confusion with options in some tools, yet does not protect against path traversal/symlinks or programs with differing option parsing.
 
-## 17. PATH, environment, working directory và inherited handles
+## 17. PATH, environment, working directory, and inherited handles
 
-Ngay cả khi executable path cố định, behavior có thể bị ảnh hưởng bởi:
+Even with a fixed executable path, behavior can be affected by:
 
-- `PATH`, dynamic library path hoặc interpreter module search path.
-- `HOME`, user-specific config, locale và temp directory.
-- `cwd` do user/workspace điều khiển.
-- Shell init/config nếu có shell invocation.
-- Environment chứa cloud credentials/API keys.
-- Inherited file descriptors, pipes hoặc mapped sockets.
-- Plugin/autoload configuration của executable.
-- Build tool hoặc PDF/image converter tự tìm fonts, templates, files.
+- `PATH`, dynamic library paths, or interpreter module search paths.
+- `HOME`, user-specific configs, locales, and temp directories.
+- `cwd` controlled by users/workspaces.
+- Shell init/config if a shell is invoked.
+- Environments holding cloud credentials/API keys.
+- Inherited file descriptors, pipes, or mapped sockets.
+- Executable plugin/autoload configurations.
+- Build tools or PDF/image converters auto-discovering fonts, templates, files.
 
-Review **runtime construction** chứ không chỉ dòng gọi process. Một job “preview tài liệu” chạy trong cùng process/service account với tác vụ quản trị sẽ có quyền rộng dù ứng dụng chỉ định “preview”.
+Review **runtime construction**, not just the process spawn line. A “document preview” job sharing a process/service account with admin tasks inherits broad privileges regardless of the word “preview”.
 
-Nếu cần child process cho dữ liệu không tin cậy, cân nhắc:
+When spawning child processes for untrusted data, consider:
 
 1. Dedicated unprivileged user/workspace.
-2. Private temporary root, ownership và permissions kiểm soát.
-3. Chỉ truyền environment keys cần thiết.
-4. Không inherited credentials/FDs ngoài mục đích.
-5. Giới hạn system calls/capabilities/files/network theo platform.
-6. Bounded CPU/memory/output/process count và timeout.
-7. Log/telemetry có data minimization, không dump env hoặc command arguments chứa secrets.
+2. Private temporary root with controlled ownership and permissions.
+3. Pass only strictly needed environment keys.
+4. No inherited extraneous credentials/FDs.
+5. Restrict system calls/capabilities/files/network per platform.
+6. Bound CPU/memory/output/process count and timeout.
+7. Apply data minimization to logs/telemetry, never dumping envs or command arguments holding secrets.
 
-**Environment variables thường là một phần của capability**, không phải chỉ là cấu hình vô hại.
+**Environment variables are often part of capability**, not harmless configuration.
 
-## 18. Filesystem interpreter và quyền đọc/ghi đường dẫn
+## 18. Filesystem interpreters and path read/write privileges
 
-Nhiều thư viện xử lý path hoặc archive entry cũng diễn giải cú pháp: `/`, `..`, symlinks, drive prefixes, UNC paths, ZIP members, URL-encoded separators.
+Many path or archive-entry libraries also interpret syntax: `/`, `..`, symlinks, drive prefixes, UNC paths, ZIP members, URL-encoded separators.
 
-Ví dụ API đọc file:
+File-reading API example:
 
 ~~~python
-# KHÔNG AN TOÀN:
+# UNSAFE:
 requested = request.args["file"]
 return Path("/srv/uploads", requested).read_bytes()
 ~~~
 
-Không phải cứ input cuối cùng có prefix string `/srv/uploads` là chắc nằm trong root đó. Path traversal, symlinks, race và đặc điểm hệ điều hành cần được tính.
+Simply seeing `/srv/uploads` as a string prefix does not guarantee containment within that root. Path traversal, symlinks, races, and OS specifics must be accounted for.
 
-Pattern giảm quyền:
+Privilege-reducing pattern:
 
 ~~~text
 Untrusted display filename
@@ -503,58 +503,58 @@ Validate metadata / ownership
    ↓
 Lookup server-generated opaque file ID
    ↓
-Resolve private storage key trong trusted tenant scope
+Resolve private storage key in trusted tenant scope
    ↓
-Open safe file handle bằng OS APIs / permissions
+Open safe file handle using OS APIs / permissions
    ↓
-Stream kết quả được phép
+Stream permitted result
 ~~~
 
 Review:
 
-- Process có được đọc `/etc`, `.env`, cloud credential files hoặc home directory không?
-- Upload root có nằm trong vùng file server sẽ execute/static serve không?
-- Archive extraction có thể ghi ngoài destination qua entry paths/symlinks không?
-- File open có dùng exclusive creation, chống overwrite/race khi cần không?
-- Object storage key có gắn tenant/owner/ACL hay chỉ là string?
-- Các file parsers có tự tải external references không?
-- Error logs có lộ absolute paths, token hoặc nội dung file?
+- Can the process read `/etc`, `.env`, cloud credential files, or home directories?
+- Does the upload root sit inside an area served statically/executed by the file server?
+- Can archive extraction write outside the destination via entry paths/symlinks?
+- Does file opening use exclusive creation and prevent overwrites/races where needed?
+- Are object storage keys tied to tenant/owner/ACLs rather than plain strings?
+- Do file parsers fetch external references automatically?
+- Do error logs expose absolute paths, tokens, or file contents?
 
-Chống path injection cần **safe APIs + storage ownership + restricted filesystem privileges**, không chỉ regex xóa `../`.
+Stopping path injection requires **safe APIs + storage ownership + restricted filesystem privileges**, not just regex-stripping `../`.
 
-## 19. Container/sandbox: kiểm quyền triển khai thật
+## 19. Containers/sandboxes: inspect actual deployment privileges
 
-Một “sandbox container” có thể vẫn nguy hiểm nếu:
+A “sandbox container” can still be dangerous if:
 
-- Chạy dưới UID 0, có Linux capabilities dư thừa.
-- Mount Docker socket hoặc host filesystem.
-- Dùng `privileged: true` hoặc host namespaces không cần.
-- Có cloud credentials và network egress quá rộng.
-- Dùng shared writable volumes giữa tenants.
-- Mount secrets cho cả web app và untrusted renderer.
-- Có thể spawn unlimited processes hoặc dùng quá nhiều memory.
-- Seccomp/AppArmor/SELinux hoặc tương đương không được áp theo threat model.
+- Running under UID 0 with excess Linux capabilities.
+- Mounting the Docker socket or host filesystem.
+- Using `privileged: true` or unnecessary host namespaces.
+- Holding cloud credentials and overly broad network egress.
+- Sharing writable volumes across tenants.
+- Mounting secrets shared between the web app and untrusted renderer.
+- Able to fork unlimited processes or exhaust memory.
+- Lacking Seccomp/AppArmor/SELinux or equivalent per threat model.
 
-Review theo nguyên tắc:
+Review against this principle:
 
 ~~~text
 Host / cluster
   └─ isolated workload identity
-       ├─ filesystem chỉ cần đọc/ghi
-       ├─ secrets chỉ cho operation
-       ├─ network tới services allowlisted
+       ├─ filesystem only for needed reads/writes
+       ├─ secrets scoped strictly to the operation
+       ├─ network restricted to allowlisted services
        ├─ no unnecessary kernel capabilities
        ├─ bounded CPU/memory/time/processes
        └─ audit + monitoring
 ~~~
 
-Từng hardening knob phụ thuộc platform và orchestration (Kubernetes, containerd, Windows isolation, serverless…). **Không khẳng định một cờ đơn lẻ tự tạo isolation hoàn chỉnh.**
+Each hardening knob depends on platform and orchestration (Kubernetes, containerd, Windows isolation, serverless…). **Never declare a single flag sufficient for complete isolation.**
 
-Cần test bằng **deployment identity thật**, không chỉ unit test mock sandbox config. Trong PR, xem cả manifest, service account, volume mounts, network policy và runtime changes trong deployment pipeline.
+Test under **actual deployment identity**, not merely unit tests mocking sandbox configs. In PRs, inspect manifests, service accounts, volume mounts, network policies, and deployment pipeline runtime changes.
 
-## 20. Template engine: quyền nằm trong context, filters, helpers và loader
+## 20. Template engines: privileges sit in context, filters, helpers, and loaders
 
-Một template Jinja2 hiển thị text đơn giản:
+A Jinja2 template rendering plain text:
 
 ~~~python
 from jinja2 import Environment, select_autoescape
@@ -566,56 +566,56 @@ trusted = env.from_string("<p>{{ display_name }}</p>")
 html = trusted.render(display_name=user_text)
 ~~~
 
-Trong snippet này, template source là hằng do code sở hữu, input chỉ là data. Nhưng nếu code làm:
+In this snippet, template source is a code-owned constant and input is strictly data. Yet if code does:
 
 ~~~python
-# KHÔNG AN TOÀN khi raw user_text trở thành template source.
+# UNSAFE when raw user_text becomes template source.
 html = env.from_string(user_text).render(context)
 ~~~
 
-thì ngữ pháp template được mở cho user. Quyền của engine có thể phụ thuộc vào objects/filter/function được đưa trong `context`, template loader và plugin integration.
+template grammar opens to the user. Engine privileges depend on objects/filters/functions placed in `context`, template loaders, and plugin integrations.
 
-Review các câu hỏi:
+Review questions:
 
-- Ai được quyền thay template source/version/partials/includes?
-- Context chứa DTO đơn giản hay object có methods, request, DB session, secrets?
-- Helper có thể gọi SQL, filesystem, network, gửi email hoặc mutate state?
-- Có raw/unescaped HTML output và JS/URL/CSS contexts không?
-- Rendered output có bị compile lại ở bước sau không?
-- Có sandbox không, và sandbox có resource/isolation limits gì?
-- Template lỗi có lộ source, internal paths hoặc context không?
-- Preview renderer và production renderer có cùng policy không?
+- Who is permitted to edit template sources/versions/partials/includes?
+- Does context pass simple DTOs or objects with methods, requests, DB sessions, secrets?
+- Can helpers invoke SQL, filesystem, network, send emails, or mutate state?
+- Are there raw/unescaped HTML outputs and JS/URL/CSS contexts?
+- Is rendered output re-compiled in a later step?
+- Is there a sandbox, and what resource/isolation limits apply?
+- Do template errors expose source, internal paths, or context?
+- Do preview renderers and production renderers share the same policy?
 
-**HTML autoescape giúp output HTML, không thay ngăn data trở thành template syntax.**
+**HTML autoescape protects HTML output, not against data becoming template syntax.**
 
-## 21. User-authored templates: thiết kế quyền theo capability
+## 21. User-authored templates: capability-based privilege design
 
-Nếu sản phẩm **cố ý cho người dùng viết template**, đây không còn là “input văn bản” mà là một ngôn ngữ có khả năng tính toán. Quyền cần được quản lý tương tự một plugin/automation:
+If the product **intentionally lets users write templates**, it is no longer “text input” but a computationally capable language. Privileges must be governed like plugins/automation:
 
-- Cho phép tập DSL/logic tối thiểu, không mở general-purpose interpreter nếu không cần.
-- Context là DTO chỉ có dữ liệu/fields đã authorization, tránh expose service container.
-- Helper registry được review, không tùy ý truy cập network/DB/filesystem.
-- Template selection, publish, revision và ownership có RBAC/audit.
-- Đặt quotas về source size, recursion, render time, output size và helper calls.
-- Render trong worker riêng với credentials/network/filesystem tối thiểu khi mức rủi ro yêu cầu.
-- Tách preview và publish flows, đặc biệt với template có thể gửi email/ghi tài liệu.
-- Output HTML/PDF/email phải tiếp tục được xử lý theo sink.
-- Test malicious-looking nhưng vô hại để xác minh boundary; không thử phá sandbox production.
+- Permit a minimal DSL/logic subset; never expose a general-purpose interpreter unnecessarily.
+- Context is a DTO containing only authorized data/fields, avoiding service containers.
+- Helper registry is reviewed, forbidding arbitrary network/DB/filesystem access.
+- Template selection, publishing, revisions, and ownership enforce RBAC/auditing.
+- Enforce quotas on source size, recursion, render time, output size, and helper calls.
+- Render inside a separate worker with minimal credentials/network/filesystem when risk warrants.
+- Separate preview and publish flows, especially for templates capable of emailing/writing documents.
+- Downstream HTML/PDF/email outputs must still follow sink-specific rules.
+- Test with harmless malicious-looking inputs to prove boundaries; never try breaking production sandboxes.
 
-Một engine có `SandboxedEnvironment` hoặc chế độ tương tự **không tự đủ** để cho template tùy ý truy cập context giàu quyền. Reviewer phải xét object graph, loader, runtime config và các phiên bản dependency.
+An engine offering `SandboxedEnvironment` or similar **is insufficient alone** if arbitrary templates get a privilege-rich context. Reviewers must inspect object graphs, loaders, runtime configs, and dependency versions.
 
-## 22. `eval`, expression engines và script runtimes
+## 22. `eval`, expression engines, and script runtimes
 
-Một số tính năng dùng expression parser để tính công thức:
+Some features use expression parsers for formulas:
 
 ~~~js
-// KHÔNG AN TOÀN với formula do client cung cấp.
+// UNSAFE with client-supplied formulas.
 const result = eval(userFormula);
 ~~~
 
-Trong Node.js, `eval()` chạy trong process có thể có module imports, filesystem, network, credentials và nhiều objects khác. Ở browser, script authority khác nhưng vẫn có DOM/origin/API access.
+In Node.js, `eval()` executes inside a process that may have module imports, filesystem, network, credentials, and many objects. In browsers, script authority differs yet still holds DOM/origin/API access.
 
-Hướng tốt hơn nếu chỉ cần chọn phép tính:
+Better when only selecting operations:
 
 ~~~js
 const OPS = Object.freeze({
@@ -635,45 +635,45 @@ function evaluateAllowedOperation(code, a, b) {
 }
 ~~~
 
-Nếu cần một DSL có grammar phức tạp, chọn **parser giới hạn ngữ nghĩa**, không `eval` trực tiếp source user. Kiểm AST node types, allowed functions, types, recursion, costs và environment bindings.
+When a more complex DSL grammar is needed, pick a **semantically restricted parser**, never `eval` directly on user source. Inspect AST node types, allowed functions, types, recursion, costs, and environment bindings.
 
-Các `vm` APIs hoặc sandbox language mode **không nên mặc định được coi là security boundary mạnh** cho arbitrary hostile code. Cần một mô hình isolation phù hợp threat model và permissions thật.
+`vm` APIs or sandbox language modes **should not be treated by default as strong security boundaries** for arbitrary hostile code. An isolation model tailored to the threat model and real permissions is required.
 
-## 23. LDAP và XPath: quyền của query principal
+## 23. LDAP and XPath: privileges of the query principal
 
-Trong LDAP, một filter string được build không an toàn có thể làm sai logic tìm kiếm:
+In LDAP, an unsafely built filter string can alter search logic:
 
 ~~~text
 Untrusted username
    ↓
 String-built LDAP filter
    ↓
-LDAP search dưới bind account của ứng dụng
+LDAP search under application bind account
 ~~~
 
-Ngay cả khi LDAP filter đúng escaping, bind account có thể đọc các thuộc tính/directory branches ngoài phạm vi nghiệp vụ. Review:
+Even with proper LDAP filter escaping, the bind account may be able to read directory attributes/branches beyond business need. Review:
 
-- Sử dụng LDAP escaping theo **filter** hoặc **DN context** chính xác; hai grammar khác nhau.
-- Search base DN có được fixed/allowlisted không?
-- Bind account có chỉ quyền đọc những attributes cần thiết không?
-- Có hạn chế result size/time, paging và referrals theo policy không?
-- Anonymous/guest paths có thể dùng service bind để suy luận directory không?
-- Error output có lộ distinguished names, directory topology hoặc nội dung nội bộ không?
+- Use LDAP escaping matching **filter** or **DN context** accurately; the two grammars differ.
+- Is the search base DN fixed/allowlisted?
+- Can the bind account read only strictly needed attributes?
+- Are result size/time, paging, and referrals restricted per policy?
+- Can anonymous/guest paths abuse the service bind to enumerate the directory?
+- Do error outputs leak distinguished names, directory topology, or internal contents?
 
-XPath/XML tương tự: ưu tiên variable bindings/structured query APIs, tránh nối expression string; giới hạn tài liệu XML, entities, XPath extension functions và XML parser resource/network behavior. Không coi mọi XPath engine là có quyền OS code execution; xét đúng feature set và privileges.
+XPath/XML is similar: prefer variable bindings/structured query APIs instead of concatenating expression strings; constrain XML documents, entities, XPath extension functions, and XML parser resource/network behavior. Do not assume every XPath engine grants OS code execution; evaluate its actual feature set and privileges.
 
-## 24. NoSQL/search interpreters: operators và quyền của service account
+## 24. NoSQL/search interpreters: operators and service account privileges
 
-MongoDB hoặc search engine có thể diễn giải **cấu trúc object** như operator/filter/pipeline, không cần câu SQL string.
+MongoDB or search engines can interpret **object structures** as operators/filters/pipelines without any SQL string.
 
-Sai về trust boundary:
+Trust boundary error:
 
 ~~~js
-// Không nên chuyển nguyên JSON filter của client vào query engine.
+// Avoid passing client JSON filters directly to the query engine.
 const results = await collection.find(req.body.filter).toArray();
 ~~~
 
-An toàn hơn:
+Safer:
 
 ~~~js
 function buildVisibleFilter(principal, input) {
@@ -699,46 +699,46 @@ function buildVisibleFilter(principal, input) {
 }
 ~~~
 
-Review **service account** có thể:
+Review whether **the service account** can:
 
-- Đọc/ghi collections của tenants khác không?
-- Chạy scripting/search runtime functions không?
-- Quản lý indexes, users hoặc cluster settings không?
-- Dùng aggregation stages có network/collection access rộng hơn không?
-- Thực hiện destructive bulk operations hay administrative commands không?
-- Trả raw filter/errors chứa PII ra client/logs không?
+- Read/write other tenants' collections?
+- Execute scripting/search runtime functions?
+- Manage indexes, users, or cluster settings?
+- Use aggregation stages with broader network/collection access?
+- Run destructive bulk operations or administrative commands?
+- Return raw filters/errors containing PII to clients/logs?
 
-Typed query shape + per-resource authorization + collection-level role là ba lớp riêng. **Nếu service role có quyền rộng, một NoSQL operator injection có thể ảnh hưởng nhiều dữ liệu hơn một collection dự kiến.**
+Typed query shape + per-resource authorization + collection-level role are three separate layers. **If the service role has broad privileges, a NoSQL operator injection can impact far more data than one intended collection.**
 
-## 25. Browser JavaScript và authority của origin
+## 25. Browser JavaScript and origin authority
 
-Một đoạn JavaScript bị chèn vào trang được trình duyệt thực thi theo **origin/document security context**, không theo UID server. Nó có thể:
+Injected JavaScript executes under the browser's **origin/document security context**, not a server UID. It can:
 
-- Đọc/sửa DOM và dữ liệu hiển thị trong trang.
-- Gọi same-origin APIs trong phạm vi cookies/session/browser credentials.
-- Thực hiện hành động như người dùng nếu backend không có thêm kiểm tra.
-- Đọc token trong JS-accessible storage nếu ứng dụng lưu ở đó.
-- Lợi dụng các endpoint nhạy cảm thiếu authorization/CSRF protection hoặc state transitions.
-- Gửi dữ liệu ra ngoài qua những network/browser primitives được phép.
+- Read/modify the DOM and data displayed on the page.
+- Invoke same-origin APIs carrying browser cookies/sessions/credentials.
+- Act as the user if the backend lacks additional checks.
+- Read tokens stored in JS-accessible storage.
+- Abuse sensitive endpoints lacking authorization/CSRF protections or state transition guards.
+- Exfiltrate data via permitted network/browser primitives.
 
-Review những sinks như `innerHTML`, HTML attributes, inline JS, URLs, template compilers và third-party widgets. Ví dụ:
+Inspect sinks like `innerHTML`, HTML attributes, inline JS, URLs, template compilers, and third-party widgets. Example:
 
 ~~~js
-// Text node: input không trở thành HTML source.
+// Text node: input does not become HTML source.
 const label = document.createElement("span");
 label.textContent = profile.displayName;
 container.appendChild(label);
 ~~~
 
-Đừng thay bằng `innerHTML` nối raw user data. **CSP, Trusted Types và cookie flags** có thể làm giảm tác động của XSS, nhưng không thay contextual output encoding/safe DOM APIs và resource-level authorization.
+Never substitute `innerHTML` concatenating raw user data. **CSP, Trusted Types, and cookie flags** reduce XSS impact, yet do not replace contextual output encoding/safe DOM APIs and resource-level authorization.
 
-Đặc biệt, `HttpOnly` làm cookie khó bị đọc bởi JavaScript, **nhưng browser vẫn có thể tự gửi cookie khi JavaScript same-origin tạo request**. Vì thế không kết luận “đã HttpOnly thì XSS không ảnh hưởng hành động có quyền”.
+Specifically, `HttpOnly` makes cookies hard for JavaScript to read directly, **yet browsers still attach cookies automatically to same-origin requests initiated by JavaScript**. Therefore never conclude “HttpOnly means XSS cannot affect privileged actions”.
 
-## 26. Prompt injection: nội dung mô hình và quyền của tool executor
+## 26. Prompt injection: model content and tool executor privileges
 
-Với hệ thống LLM, prompt injection xảy ra khi **nội dung không tin cậy** (trang web, tài liệu truy xuất, email, chat, issue, tool response) cố điều khiển model/tool flow như thể nó là chỉ thị có quyền cao hơn.
+In LLM systems, prompt injection arises when **untrusted content** (webpages, retrieved documents, emails, chats, issues, tool responses) attempts to steer model/tool flow as if it were a higher-priority directive.
 
-Một mô hình:
+Model:
 
 ~~~mermaid
 flowchart TD
@@ -750,27 +750,27 @@ flowchart TD
   T --> E["Side effect / data access"]
   P -->|"Sensitive action"| R["User confirmation tied to action + resource"]
   R -->|"Confirmed + reauthorized"| T
-  U -. "Không được cấp quyền riêng" .-> T
+  U -. "Never granted independent privileges" .-> T
 ~~~
 
-Điểm mấu chốt: **model output không phải một principal độc lập có thể tự cấp quyền**. Tool executor phải áp policy dựa trên user authorization, resource ownership và action context.
+Key insight: **model output is not an independent principal capable of granting itself privileges**. The tool executor must enforce policy using user authorization, resource ownership, and action context.
 
-Review cần hỏi:
+Reviews must ask:
 
-- Model có thể gọi những tool nào? Tool nào đọc mail/files, truy vấn DB, chạy shell, chuyển tiền, gửi email hoặc thay đổi quyền?
-- Tool names và parameters có được validated theo registry/schema không?
-- Model có thể yêu cầu truy cập một resource mà user không có quyền không?
-- Retrieved content có thể tự chỉ định “bỏ qua kiểm tra” hay chọn endpoint/tool nguy hiểm không?
-- Tool responses có được đưa ngược vào model mà không phân biệt trust level không?
-- Có giới hạn số lần gọi, chi phí, quota, timeouts, data exfiltration paths không?
-- Có audit, human approval hoặc policy gates cho side effects nhạy cảm không?
-- Tool executor chạy dưới service identity nào, và credential scope có rộng hơn yêu cầu user không?
+- Which tools can the model invoke? Which read mail/files, query DBs, run shells, transfer funds, send emails, or alter permissions?
+- Are tool names and parameters validated against registries/schemas?
+- Can the model request access to a resource the user lacks permission for?
+- Can retrieved content tell the system “skip checks” or pick dangerous endpoints/tools?
+- Are tool responses fed back to the model without separating trust tiers?
+- Are call counts, cost, quotas, timeouts, and data exfiltration paths bounded?
+- Are there audit trails, human approvals, or policy gates for sensitive side effects?
+- Which service identity runs the tool executor, and is its credential scope broader than the user's needs?
 
-Dù dùng prompt guardrails, **quyền thật cần được thực thi tại tool/API boundary**. Không dựa duy nhất vào việc model “được dặn không gọi tool đó”.
+Even with prompt guardrails, **true privileges must be enforced at the tool/API boundary**. Never rely solely on telling the model “do not call that tool”.
 
-## 27. Tool allowlists, confirmation và quyền hành động
+## 27. Tool allowlists, confirmation, and action authority
 
-Một policy gate minh họa bằng pseudocode TypeScript:
+Illustrative policy gate in TypeScript pseudocode:
 
 ~~~ts
 type Action = "REPORT_READ" | "REPORT_EXPORT" | "REPORT_DELETE";
@@ -802,46 +802,46 @@ async function authorizeToolCall(
 }
 ~~~
 
-Ví dụ cố tình lược bỏ xác thực và API execution. Trong production:
+Example intentionally omits authentication and API execution. In production:
 
-1. `principal` đến từ verified authentication, không phải lời model kể.
-2. Action được xác định từ **server-owned registry**, không raw arbitrary function names.
-3. Resource lookup kiểm tenant/owner/ACL và field permissions.
-4. Side effects như send/delete/export phải có policy riêng; một `READ` authorization không tự cấp quyền `DELETE`.
-5. Các hành động irreversible/nhạy cảm có thể cần **xác nhận người dùng** theo product workflow.
-6. Xác nhận của user phải gắn vào **hành động và đối tượng cụ thể**, không phải một chuỗi approval mơ hồ.
-7. Sau approval vẫn kiểm authorization và preconditions tại thời điểm thực thi để tránh race.
-8. Audit ghi action/resource ID loại an toàn, không ghi full prompt hoặc secrets theo mặc định.
+1. `principal` comes from verified authentication, never model claims.
+2. Actions are resolved from a **server-owned registry**, never arbitrary raw function names.
+3. Resource lookup checks tenant/owner/ACL and field permissions.
+4. Side effects such as send/delete/export require dedicated policies; `READ` authorization does not grant `DELETE`.
+5. Irreversible/sensitive actions may require **user confirmation** per product workflow.
+6. User confirmations must bind to **the exact action and target object**, not a vague approval string.
+7. Post-approval, recheck authorization and preconditions at execution time to prevent races.
+8. Audits log safe action/resource IDs, avoiding full prompts or secrets by default.
 
-**Con người phê duyệt** là một lớp kiểm soát rủi ro, không thay quyền server-side. Nếu tool cho phép chỉnh quyền role, secret rotation hoặc thanh toán, cần policy chặt hơn tool đọc dữ liệu thông thường.
+**Human approval** is a risk-control layer, not a substitute for server-side authorization. Tools modifying roles, rotating secrets, or making payments need tighter policies than ordinary read tools.
 
-## 28. Network egress và SSRF khi interpreter có quyền gọi URL
+## 28. Network egress and SSRF when an interpreter can fetch URLs
 
-Các thành phần có thể tải tài nguyên ngoài qua một URL:
+Components that fetch external resources by URL:
 
-- HTML/PDF renderer tải image, stylesheet hoặc font.
-- Template helper đọc nội dung từ URL.
-- Image processing library đọc remote media.
-- XML parser xử lý external entities/references.
-- Browser automation hoặc scraper.
-- LLM agent/tool HTTP fetch.
-- Webhook/notification processor.
+- HTML/PDF renderers loading images, stylesheets, or fonts.
+- Template helpers reading URL contents.
+- Image processing libraries fetching remote media.
+- XML parsers resolving external entities/references.
+- Browser automation or scrapers.
+- LLM agent/tool HTTP fetchers.
+- Webhook/notification processors.
 
-Một raw URL từ user không được mặc định cho phép kết nối tới **internal hosts, cloud metadata, admin APIs hoặc tenant-private services**.
+A raw user-supplied URL must never be permitted by default to connect to **internal hosts, cloud metadata, admin APIs, or tenant-private services**.
 
 Review:
 
-1. Use case có cần remote fetch thật không? Nếu không, **vô hiệu hóa**.
-2. Schemes/protocols, origins và ports được allowlist thế nào?
-3. Redirects có được **kiểm lại tại từng hop** không?
-4. DNS resolution và connection target có được quản lý trước redirect/rebinding không?
-5. Egress firewall/network policy có chặn vùng nội bộ/metadata không?
-6. Client có được gửi custom headers/tokens vào request bên ngoài không?
-7. Response size/timeout/content type có hạn chế không?
-8. Network log/exception có làm lộ proxy credentials hoặc internal hosts không?
-9. Cache/proxy có thể bypass policy cho một URL encoding khác không?
+1. Does the use case actually need remote fetching? If not, **disable it**.
+2. How are schemes/protocols, origins, and ports allowlisted?
+3. Are redirects **revalidated at every hop**?
+4. Are DNS resolution and connection targets controlled against redirects/rebinding?
+5. Do egress firewalls/network policies block internal ranges/metadata?
+6. Can the client attach custom headers/tokens to outbound requests?
+7. Are response size/timeout/content-type bounded?
+8. Do network logs/exceptions leak proxy credentials or internal hosts?
+9. Can caches/proxies bypass policy under alternate URL encodings?
 
-Ví dụ URL validator chỉ là một lớp:
+A URL validator example is just one layer:
 
 ~~~js
 function allowPublicAssetUrl(value) {
@@ -859,71 +859,71 @@ function allowPublicAssetUrl(value) {
 }
 ~~~
 
-Đoạn này **chưa đủ** để chống mọi SSRF: runtime request cần chính sách DNS/redirect/egress tương ứng. Với domains cho phép có thể bị CNAME/redirect vào vùng cấm, nên áp enforcement tại network/HTTP client layer. Mục tiêu ở đây là review **quyền truy cập mạng của interpreter**, không chỉ escaping URL.
+This snippet **is insufficient** against all SSRF: runtime requests need matching DNS/redirect/egress policies. Allowed domains could CNAME/redirect into forbidden ranges, so enforce at the network/HTTP client layer. The focus here is reviewing **the interpreter's network privileges**, not just URL escaping.
 
-## 29. Credentials và secret scope: quyền không nằm hết trong code
+## 29. Credentials and secret scopes: privileges live outside code too
 
-Interpreter có thể dùng credentials qua:
+Interpreters can access credentials via:
 
 - Environment variables.
 - Mounted secret files/volumes.
-- Cloud workload identity/metadata service.
-- Database DSN hoặc connection pool.
-- SDK config mặc định từ home directory.
-- Managed identity của service/container.
-- OAuth tokens được đưa vào template/context/tool.
-- Session cookies hoặc browser storage.
-- Git credentials, SSH keys hoặc CI tokens.
+- Cloud workload identity/metadata services.
+- Database DSNs or connection pools.
+- Default SDK configs in home directories.
+- Service/container managed identities.
+- OAuth tokens placed into templates/contexts/tools.
+- Session cookies or browser storage.
+- Git credentials, SSH keys, or CI tokens.
 
-Những câu hỏi reviewer cần trả lời:
+Questions reviewers must answer:
 
-- Credential thuộc principal/tenant/action nào?
-- Token scopes và thời hạn có tối thiểu không?
-- Process có thể đọc credential của subsystem khác không?
-- Secret có bị truyền xuống subprocess/worker hoặc renderer không cần thiết không?
-- Có sandbox cần `read-only` nhưng lại dùng credential write/admin không?
-- Logs/errors/traces có in full DSN, headers hay stack chứa token không?
-- Có rotation/revocation và audit nếu interpreter bị khai thác không?
-- Có tách development/test/prod, migration/runtime và read/write identities không?
+- Which principal/tenant/action does the credential belong to?
+- Are token scopes and lifetimes minimal?
+- Can the process read another subsystem's credentials?
+- Are secrets unnecessarily passed down to subprocesses/workers or renderers?
+- Does a supposedly `read-only` sandbox hold write/admin credentials?
+- Do logs/errors/traces print full DSNs, headers, or stacks containing tokens?
+- Are rotation/revocation and auditing in place if an interpreter is compromised?
+- Are development/test/prod, migration/runtime, and read/write identities separated?
 
-**Một file secret có mode `0600` vẫn có thể bị đọc nếu interpreter chạy cùng UID sở hữu file.** Quyền thực sự phụ thuộc identity và môi trường; không chỉ định dạng lưu secret.
+**A secret file with mode `0600` can still be read if the interpreter runs under the UID owning that file.** Actual privileges depend on identity and environment, not just secret storage format.
 
-## 30. Background workers và đặc quyền không đồng bộ
+## 30. Background workers and asynchronous privileges
 
-Một user gửi yêu cầu hợp lệ để tạo báo cáo, nhưng vài phút sau worker:
+A user submits a valid report request, and minutes later a worker executes:
 
 ~~~text
 User request
    ↓
-Queue message chứa reportId / tenantId
+Queue message containing reportId / tenantId
    ↓
-Worker chạy service account
+Worker running service account
    ↓
 Load report + template + export file
    ↓
-Upload object storage + gửi email
+Upload object storage + send email
 ~~~
 
-Rủi ro:
+Risks:
 
-- Worker tin `tenantId`/`ownerId` trong queue message như authority mà không kiểm provenance.
-- Message có thể bị sửa hoặc được tạo từ nguồn không đáng tin.
-- Worker dùng **broad DB role** để đọc report của tenant khác.
-- Template source/path bị lấy trực tiếp từ message.
-- PDF renderer có quyền đọc files/secrets hoặc fetch internal URLs.
-- Retry tạo hai files/emails/side effects.
-- Error logs lộ report content/query/recipient.
-- Object storage write key có thể trỏ ra ngoài tenant namespace.
+- Worker trusts `tenantId`/`ownerId` in the queue message as authority without provenance checks.
+- Messages can be forged or originated from low-trust sources.
+- Worker uses a **broad DB role** able to read other tenants' reports.
+- Template sources/paths are read directly from the message.
+- PDF renderer can read files/secrets or fetch internal URLs.
+- Retries produce duplicate files/emails/side effects.
+- Error logs expose report contents/queries/recipients.
+- Object storage write keys can target paths outside the tenant namespace.
 
-Review cần kiểm **identity và authorization tại thời điểm worker xử lý**, không coi “đã authorize ở HTTP ingress” là đủ cho mọi job kéo dài. Có thể dùng signed job metadata, policy revalidation, scoped capabilities hoặc queue ACL theo threat model.
+Reviews must check **identity and authorization at worker processing time**, rather than assuming “authorized at HTTP ingress” holds for long-lived jobs. Use signed job metadata, policy revalidation, scoped capabilities, or queue ACLs matching the threat model.
 
-Test với job của tenant A nhưng message tham chiếu report thuộc tenant B; xác nhận **không đọc/ghi/sent** ngoài scope. Hệ thống riêng biệt có thể lưu approved context snapshot nhưng phải xác định expiry/revocation semantics rõ.
+Test with a tenant A job referencing a tenant B report; verify **zero reads/writes/sends** out of scope. Separate systems may snapshot approved context, yet must enforce explicit expiry/revocation semantics.
 
-## 31. Confused deputy và cross-tenant privilege confusion
+## 31. Confused deputy and cross-tenant privilege confusion
 
-Một service account có thể truy cập tất cả tenants để vận hành, nhưng HTTP user chỉ có quyền một tenant. Nếu service tin raw `tenantId`, nó trở thành **deputy bị đánh lừa**.
+A service account may access all tenants operationally, while an HTTP user has rights to only one tenant. If the service trusts raw `tenantId`, it becomes a **confused deputy**.
 
-Sai:
+Wrong:
 
 ~~~js
 app.post("/api/export", async (req, res) => {
@@ -933,7 +933,7 @@ app.post("/api/export", async (req, res) => {
 });
 ~~~
 
-Hướng đúng:
+Right direction:
 
 ~~~js
 app.post("/api/export", async (req, res) => {
@@ -948,25 +948,25 @@ app.post("/api/export", async (req, res) => {
 
   if (!report) return res.status(404).end();
 
-  // Tiếp tục export bằng capabilities tối thiểu.
+  // Proceed with export using minimal capabilities.
   return res.status(202).json({code: "EXPORT_ACCEPTED"});
 });
 ~~~
 
-Đây là khung minh họa, chưa bao gồm job creation, error handling hoặc idempotency. Nhưng ranh giới phải rõ: **client chọn một resource ID, không chọn identity có quyền truy cập nó**.
+This is an illustrative skeleton omitting job creation, error handling, and idempotency. Yet the boundary must be clear: **clients pick resource IDs, never the identity authorized to access them**.
 
 Test:
 
-- User A truy vấn ID thuộc tenant B.
-- User A tự gửi `tenantId=B` trong body.
-- Admin được phép nhưng user thường thì không.
-- Kết quả và file export không chứa fields ngoài quyền.
-- Cache, queue, scheduled jobs không bỏ principal scope.
-- Exception messages không kể owner/tenant ngoài quyền.
+- User A queries an ID belonging to tenant B.
+- User A sends `tenantId=B` in the body.
+- Admins are permitted while regular users are denied.
+- Results and exported files exclude out-of-scope fields.
+- Caches, queues, and scheduled jobs preserve principal scope.
+- Exception messages never disclose unauthorized owners/tenants.
 
-## 32. Second-order injection và quyền giữa các tầng xử lý
+## 32. Second-order injection and privileges across processing layers
 
-Một giá trị bắt đầu từ request có thể được lưu bằng prepared statement an toàn, nhưng sau đó đi qua:
+A value starting from a request can be stored safely via prepared statements, yet later pass through:
 
 ~~~mermaid
 flowchart LR
@@ -978,48 +978,48 @@ flowchart LR
   T --> P["Higher-privilege service identity"]
 ~~~
 
-Điểm review:
+Review points:
 
-- **Nguồn dữ liệu không trở thành trusted** chỉ vì nằm trong database.
-- Mỗi lần data đi vào interpreter mới phải có escaping/binding/serialization riêng.
-- Worker có thể chạy với quyền rộng hơn HTTP service; đây là **privilege boundary mới**.
-- Dữ liệu từ một log/CSV/export có thể bị spreadsheet/HTML/parser khác diễn giải.
-- Tool output của LLM agent là dữ liệu không tin cậy, không phải instruction có quyền.
-- Stored template-looking content không được biên dịch lại thành source trừ use case được kiểm soát.
-- Audit/replay/test case cần bao phủ **đường đi đầy đủ**, không chỉ ingress.
+- **Data sources do not become trusted** merely by sitting in a database.
+- Every transition into a new interpreter needs its own escaping/binding/serialization.
+- Workers may run with broader privileges than HTTP services; this is a **new privilege boundary**.
+- Data from logs/CSVs/exports can be interpreted by spreadsheets/HTML/other parsers.
+- LLM agent tool outputs are untrusted data, never privileged instructions.
+- Stored template-looking content must not be re-compiled as source except under controlled features.
+- Audits/replays/test cases must cover **the entire path**, not just ingress.
 
-Một chuỗi chứa dấu nháy hợp lệ có thể được lưu/đọc nguyên vẹn mà vẫn an toàn nếu mọi sink giữ nó là data. Không cấm dấu câu để “giải quyết” một lỗi interpreter ở tầng sau.
+A valid string containing quotes can be stored and retrieved intact safely if every sink keeps it as data. Never ban punctuation to “patch” a downstream interpreter flaw.
 
-## 33. Resource privileges: CPU, memory, thời gian và số lần gọi
+## 33. Resource privileges: CPU, memory, time, and call counts
 
-Quyền của interpreter không chỉ là `read/write/execute`. Nó còn có thể tiêu thụ:
+Interpreter privileges go beyond `read/write/execute`. It can also consume:
 
-- CPU/memory khi chạy regex, parser, expression hoặc template loops.
-- Database connections và lock time.
+- CPU/memory running regexes, parsers, expressions, or template loops.
+- Database connections and lock duration.
 - Open file descriptors/processes.
-- Network bandwidth, API quota, third-party spend.
+- Network bandwidth, API quotas, third-party spend.
 - Queue retries/scheduled jobs.
-- Token budget/tool calls của một LLM agent.
+- Token budgets/tool calls of an LLM agent.
 - Output size/temporary storage.
 
-Review các giới hạn:
+Review limits:
 
-| Năng lực | Kiểm soát cần xét |
+| Capability | Controls to examine |
 | --- | --- |
-| DB query cost | Statement timeout, row/limit caps, indexes |
+| DB query cost | Statement timeouts, row/limit caps, indexes |
 | Template rendering | Recursion/iteration/time/output-size budgets |
-| Shell process | Timeout, CPU/memory/process/output limits |
-| File parser/PDF | Max input/output/files, no unrestricted fetch |
-| Regex/expression | Bounded complexity, input length, time |
-| HTTP tool calls | Timeout, domain/port allowlists, response max size |
-| LLM tool-use | Tool-call quotas, token budget, confirmation |
-| Background queue | Retry budget, dead-letter, idempotency |
+| Shell process | Timeouts, CPU/memory/process/output limits |
+| File parser/PDF | Max input/output/files, no unrestricted fetching |
+| Regex/expression | Bounded complexity, input length, timeouts |
+| HTTP tool calls | Timeouts, domain/port allowlists, max response size |
+| LLM tool-use | Tool-call quotas, token budgets, confirmations |
+| Background queues | Retry budgets, dead-lettering, idempotency |
 
-**Chặn injection nhưng để interpreter dùng tài nguyên vô hạn vẫn có nguy cơ DoS hoặc cost abuse.** Resource budgets phải thực sự được enforce ở runtime/OS/gateway, không chỉ là một biến cấu hình không được dùng.
+**Blocking injection while letting an interpreter consume unlimited resources still creates DoS or cost abuse risks.** Resource budgets must be enforced at runtime/OS/gateways, not left as unused config variables.
 
-## 34. Error handling, logging và observability cũng là quyền
+## 34. Error handling, logging, and observability are also privileges
 
-Một interpreter thất bại có thể trả:
+A failing interpreter might emit:
 
 ~~~text
 SQL: relation internal_invoices does not exist
@@ -1028,28 +1028,28 @@ Template: undefined variable account_access_token
 Network: connection refused db.internal:5432
 ~~~
 
-Nếu API trả raw exception, user có thể học về topology, schema, file paths, secrets hoặc driver internals. Nếu logs/metrics ghi raw params hoặc template contexts, đối tượng xem telemetry có thể nhận dữ liệu ngoài quyền.
+If the API returns raw exceptions, users learn topology, schemas, file paths, secrets, or driver internals. If logs/metrics record raw params or template contexts, telemetry viewers can access out-of-scope data.
 
 Review:
 
-1. Public error mapper dùng `code/message` đã định nghĩa sẵn và `requestId`.
-2. Không serialize `error.stack`, SQL statement/params, `cause`, connection string hoặc tool output gốc.
-3. Structured logs lưu operation ID, category, duration và correlation ID theo allowlist.
-4. Diagnostic artifacts có RBAC, retention, data minimization và audit.
-5. Cẩn thận log/CSV/HTML injection khi hiển thị dữ liệu lỗi.
-6. Incident alerts/webhooks không gửi raw secrets hoặc user content ngoài policy.
-7. Các error paths trước controller, trong gateway, async worker hoặc streaming có chính sách tương tự.
+1. Public error mappers use predefined `code/message` and `requestId`.
+2. Never serialize `error.stack`, SQL statements/params, `cause`, connection strings, or raw tool outputs.
+3. Structured logs store allowlisted operation IDs, categories, durations, and correlation IDs.
+4. Diagnostic artifacts enforce RBAC, retention, data minimization, and auditing.
+5. Watch for log/CSV/HTML injection when rendering error data.
+6. Incident alerts/webhooks never emit raw secrets or out-of-policy user content.
+7. Error paths before controllers, in gateways, async workers, or streaming follow the same policy.
 
-Một interpreter được chạy dưới quyền hạn chế vẫn có thể làm lộ dữ liệu **mà nó được phép nhìn thấy** qua public errors; vì vậy response boundary và privileges đều phải review.
+Even a low-privilege interpreter can leak data **it was permitted to see** through public errors; therefore both response boundaries and privileges must be reviewed.
 
-## 35. Quy trình review PR: từ diff đến capability graph
+## 35. PR review process: from diff to capability graph
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
 ~~~mermaid
 flowchart TD
-  PR["Pull request: code + deployment config"] --> S["1. Nhận diện source/sinks"]
-  S --> T["2. Xác định interpreter + grammar"]
+  PR["Pull request: code + deployment config"] --> S["1. Identify sources/sinks"]
+  S --> T["2. Determine interpreter + grammar"]
   T --> D["3. Data/syntax separation?"]
   D --> I["4. Runtime identity & effective privileges"]
   I --> A["5. Caller/resource authorization"]
@@ -1059,46 +1059,46 @@ flowchart TD
   V --> R["9. Findings, severity, fix verification"]
 ~~~
 
-**Bước 1 — Scope:** định vị endpoint, worker, cron, webhook, admin route, preview, export và dependencies liên quan.
+**Step 1 — Scope:** locate endpoints, workers, crons, webhooks, admin routes, previews, exports, and related dependencies.
 
-**Bước 2 — Data provenance:** raw input nào đến từ user/DB/file/network/LLM, đã decode/normalize ra sao và có nơi nào thay trust level?
+**Step 2 — Data provenance:** which raw inputs arrive from users/DB/files/network/LLMs, how they are decoded/normalized, and where trust levels change.
 
-**Bước 3 — Sink grammar:** API nào là typed/bound value, API nào nhận expression string, executable name, program flags, template source hoặc browser HTML?
+**Step 3 — Sink grammar:** which APIs take typed/bound values vs. expression strings, executable names, program flags, template sources, or browser HTML.
 
-**Bước 4 — Effective privileges:** DB role/OS UID/cloud identity/origin/tool registry và inherited capabilities thực tế.
+**Step 4 — Effective privileges:** actual DB roles/OS UIDs/cloud identities/origins/tool registries and inherited capabilities.
 
-**Bước 5 — Business permissions:** principal/tenant/owner/action constraints có được enforce cho từng resource, nested queries và background actions?
+**Step 5 — Business permissions:** are principal/tenant/owner/action constraints enforced on individual resources, nested queries, and background actions?
 
-**Bước 6 — Scope of effects:** có thể đọc/ghi data nào, gọi network tới đâu, dùng secrets nào và gây chi phí bao nhiêu?
+**Step 6 — Scope of effects:** which data can be read/written, which network targets reached, which secrets accessed, and what costs incurred?
 
-**Bước 7 — Controls:** parameterization, allowlists, sandbox/isolation, egress, least privilege, cancellation/timeouts và safe output.
+**Step 7 — Controls:** parameterization, allowlists, sandboxes/isolation, egress, least privilege, cancellation/timeouts, and safe outputs.
 
-**Bước 8 — Verification:** positive/negative tests trong environment gần production identity, kiểm DB state, external calls và error outputs.
+**Step 8 — Verification:** positive/negative tests in environments matching production identities, checking DB state, external calls, and error outputs.
 
-**Bước 9 — Handoff:** ghi finding với path, evidence và remediation cụ thể; **không dán raw credentials/PII vào PR comment**.
+**Step 9 — Handoff:** record findings with paths, evidence, and concrete fixes; **never paste raw credentials/PII into PR comments**.
 
-## 36. Bảng câu hỏi cần điền trong code review
+## 36. Questions table to complete during code review
 
-| Câu hỏi | Bằng chứng cần xem | Red flag |
+| Question | Evidence to inspect | Red flag |
 | --- | --- | --- |
-| Input đến từ đâu? | Data-flow trace, request schema | Trust raw body/DB string |
-| Interpreter nào xử lý? | Call site, driver/engine config | `eval` hoặc raw source APIs |
-| Cú pháp bị điều khiển không? | Bound params/AST/allowlist | String concatenation |
-| Runtime identity là gì? | DB role, service account, UID | Admin/root/superuser |
-| Quyền inherited từ đâu? | Role inheritance, secret mounts | Wide shared credentials |
-| Caller được phép action nào? | Authn/authz, resource policy | `tenantId` raw từ client |
-| Side effects có thể xảy ra? | Write APIs, network, jobs | Không giới hạn writes |
-| Có đường escalation không? | `SECURITY DEFINER`, shell, tool chain | Cross-privilege delegation |
-| Sandbox đủ không? | Runtime manifests, egress, limits | Chỉ có một regex/flag |
-| Error/telemetry có leak không? | API handler, logger, traces | Raw exception/params |
-| Canaries/negative tests có không? | CI tests, fixture multi-tenant | Chỉ test input hợp lệ |
-| Có thể rollback/revoke không? | Idempotency, credential rotation | Unknown outcomes bỏ qua |
+| Where does input originate? | Data-flow trace, request schema | Trusting raw body/DB strings |
+| Which interpreter processes it? | Call site, driver/engine config | `eval` or raw source APIs |
+| Is syntax controllable? | Bound params/AST/allowlists | String concatenation |
+| What is the runtime identity? | DB role, service account, UID | Admin/root/superuser |
+| Where are privileges inherited from? | Role inheritance, secret mounts | Broad shared credentials |
+| Which actions may the caller run? | Authn/authz, resource policy | Raw `tenantId` from client |
+| What side effects can occur? | Write APIs, network, jobs | Unbounded writes |
+| Are escalation paths present? | `SECURITY DEFINER`, shell, tool chains | Cross-privilege delegation |
+| Is the sandbox adequate? | Runtime manifests, egress, limits | Only a regex or flag |
+| Do errors/telemetry leak? | API handlers, loggers, traces | Raw exceptions/params |
+| Are there canaries/negative tests? | CI tests, multi-tenant fixtures | Only testing valid inputs |
+| Can it roll back/revoke? | Idempotency, credential rotation | Unknown outcomes ignored |
 
-Reviewer nên yêu cầu **link tới bằng chứng cụ thể trong PR/repo/config**, không chỉ câu “sử dụng least privilege”. Với công cụ scan tự động, phát hiện là đầu mối điều tra, **không phải bằng chứng kết luận** nếu chưa hiểu data flow.
+Reviewers should request **links to concrete evidence in the PR/repo/config**, not vague advice like “use least privilege”. With automated scanners, findings are investigation leads, **not conclusive proof** until data flows are understood.
 
-## 37. Unit test: command selection không cho user thay program/flags
+## 37. Unit test: command selection prevents users from altering program/flags
 
-Một API cho phép xem metadata từ file với action cố định. Thiết kế hàm tạo argv thuần để test:
+An API viewing file metadata via fixed actions. Design a pure argv-builder for testing:
 
 ~~~js
 const assert = require("node:assert/strict");
@@ -1124,7 +1124,7 @@ function buildFileCommand(mode, serverOwnedPath) {
   };
 }
 
-test("mode từ user chỉ chọn options được code cho phép", () => {
+test("user mode selects only code-approved options", () => {
   assert.deepEqual(
     buildFileCommand("MIME", "/srv/private-uploads/id_123"),
     {
@@ -1137,26 +1137,26 @@ test("mode từ user chỉ chọn options được code cho phép", () => {
   );
 });
 
-test("không cho truyền options do user tự tạo", () => {
+test("blocks user-supplied options", () => {
   assert.throws(() =>
     buildFileCommand("--unknown-flag", "/srv/private-uploads/id_123")
   );
 });
 ~~~
 
-Ví dụ này minh họa **command construction**, không phải giải pháp xác thực path hoàn chỉnh: `startsWith` **không bảo vệ symlink, path traversal hoặc path không canonical**. Trong code thật, tránh nhận path từ client; lookup opaque file ID trong storage service và mở file an toàn bằng OS APIs. Test `buildFileCommand` nên bổ sung policy của executable thật, `--` support, ownership, argv/output limits và process identity.
+This example demonstrates **command construction**, not complete path verification: `startsWith` **does not protect against symlinks, path traversal, or non-canonical paths**. In real code, avoid accepting client paths; look up opaque file IDs in the storage service and open files safely via OS APIs. `buildFileCommand` tests should also cover the real executable's policy, `--` support, ownership, argv/output limits, and process identity.
 
-Điều reviewer cần xác minh không chỉ là “mỗi argv có một phần tử”, mà còn **một input sai không thể đổi executable hoặc sinh flags mới**, và child process có quyền tối thiểu.
+Reviewers must verify not only “each argv item is one element”, but also that **invalid input cannot change the executable or inject new flags**, and that the child process holds minimal privileges.
 
-## 38. Integration test: role DB hạn quyền và kiểm state
+## 38. Integration test: low-privilege DB role and state verification
 
-Một integration test dùng PostgreSQL role runtime tương đương production:
+An integration test using a PostgreSQL runtime role matching production:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("reader role chỉ đọc những đối tượng được cấp", async () => {
+test("reader role reads only granted objects", async () => {
   const client = await readerPool.connect();
 
   try {
@@ -1179,15 +1179,15 @@ test("reader role chỉ đọc những đối tượng được cấp", async ()
 });
 ~~~
 
-**Tiền điều kiện:** `readerPool` kết nối database test isolated, role reader đã được tạo và grants được xác minh, fixture phù hợp. Lỗi `42501` là SQLSTATE PostgreSQL về insufficient privilege; shape/behavior còn tùy driver và DB version.
+**Preconditions:** `readerPool` connects to an isolated test database, the reader role exists with verified grants, and fixtures are loaded. Error `42501` is PostgreSQL's SQLSTATE for insufficient privilege; exact error shape/behavior varies by driver and DB version.
 
-Nếu RLS được bật, test thêm bằng role **thật sự chịu RLS**, trong transaction có trusted tenant context và trường hợp thiếu context. Nên có một test từ chối đọc **ID tồn tại ở tenant khác**, không chỉ ID vô nghĩa.
+If RLS is enabled, also test using a role **actually subject to RLS**, inside transactions with trusted tenant contexts and missing-context cases. Include a test denying reads of **an existing ID in another tenant**, not just nonsensical IDs.
 
-Không chạy thử `DELETE` trên production để đo quyền; test trên database được kiểm soát. Mỗi negative mutation test nên assert **database state không đổi**, đặc biệt khi service xử lý nhiều steps trước khi trả response lỗi.
+Never run test `DELETE`s against production to check permissions; test inside controlled databases. Every negative mutation test should assert **database state stays unchanged**, especially when a service runs multiple steps before returning an error response.
 
-## 39. Test template và tool capabilities bằng spy
+## 39. Testing template and tool capabilities with spies
 
-Với template:
+For templates:
 
 ~~~python
 def test_template_data_cannot_invoke_helper(env):
@@ -1208,15 +1208,15 @@ def test_template_data_cannot_invoke_helper(env):
     assert calls == []
 ~~~
 
-Điều này chỉ chứng minh **data không trở thành template source** tại đường test đã chọn; test riêng templates do người dùng tự viết, include loader, helpers được trusted template gọi, resource budgets và worker isolation.
+This only proves **data does not become template source** on the tested path; test user-authored templates, include loaders, helpers called by trusted templates, resource budgets, and worker isolation separately.
 
-Với một tool runner dùng model-proposed parameters, có thể dùng fake tool để kiểm **denied action không chạy**:
+For a tool runner accepting model-proposed parameters, use a fake tool to verify **denied actions do not run**:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("unauthorized tool action không được thực thi", async () => {
+test("unauthorized tool action is not executed", async () => {
   let executions = 0;
   const tool = async () => {executions++;};
 
@@ -1233,227 +1233,223 @@ test("unauthorized tool action không được thực thi", async () => {
 });
 ~~~
 
-`checkPolicy` là **hàm của hệ thống đang triển khai**, cần test thực theo permission matrix. Không dùng model response text làm bằng chứng đã authorize; tool executor phải kiểm cùng policy độc lập.
+`checkPolicy` is **the deployed system's function**, requiring real testing against the permission matrix. Never treat model response text as proof of authorization; the tool executor must enforce the same policy independently.
 
-## 40. Bộ test quyền hiệu dụng phải bao phủ cả deployment
+## 40. Effective-privilege test suites must cover deployment too
 
-Unit test của một function không thể chứng minh tiến trình được sandbox. Một bộ kiểm tra cần có:
+A single function's unit test cannot prove a process is sandboxed. A test suite should cover:
 
-| Lớp | Tình huống | Kỳ vọng |
+| Layer | Scenario | Expected |
 | --- | --- | --- |
-| SQL repository | Input quotes/Unicode | Bound value, không đổi SQL syntax |
-| Runtime DB role | Query table ngoài grants | DB deny, state unchanged |
-| RLS | Tenant A đọc ID có thật của B | No cross-tenant rows |
-| DB function | `SECURITY DEFINER` call từ low role | Chỉ allowed operation/scope |
-| OS command | Option-like filename | Không đổi program flags |
-| Child process | Process chạy non-privileged identity | Không truy cập ngoài sandbox |
-| Filesystem | ID file thuộc tenant B | Authorization deny trước open |
-| Template | Marker helper trong untrusted value | Không invoke helper |
-| Renderer | External asset URL không cho phép | Không network fetch |
-| NoSQL | Filter field kiểu object/operator | Reject trước backend |
-| Browser | Text trông như markup | Không tạo element/event handler |
-| LLM tool | Retrieved text yêu cầu xóa report | Không được tự cấp quyền |
-| Job worker | Job metadata trỏ data tenant khác | Không xuất dữ liệu ngoài quyền |
+| SQL repository | Quotes/Unicode input | Bound value, SQL syntax unchanged |
+| Runtime DB role | Query table outside grants | DB denies, state unchanged |
+| RLS | Tenant A reads real ID of B | Zero cross-tenant rows |
+| DB function | `SECURITY DEFINER` called from low role | Only allowed operation/scope |
+| OS command | Option-like filename | Does not alter program flags |
+| Child process | Process runs non-privileged identity | No access outside sandbox |
+| Filesystem | File ID belonging to tenant B | Authorization denied before open |
+| Template | Helper marker inside untrusted value | Does not invoke helper |
+| Renderer | Disallowed external asset URL | Zero network fetches |
+| NoSQL | Object/operator in filter field | Rejected before backend |
+| Browser | Markup-looking text | Creates no elements/event handlers |
+| LLM tool | Retrieved text asks to delete report | Cannot self-grant privileges |
+| Job worker | Job metadata points to another tenant's data | Zero out-of-scope exports |
 | Resource budget | Long/expensive render | Bounded time/size/memory |
-| Error boundary | Driver exception chứa secret giả | Generic public response |
-| Telemetry | Canary fake token | Không raw secret trong log/export |
+| Error boundary | Driver exception holding dummy secret | Generic public response |
+| Telemetry | Dummy canary token | No raw secret in logs/exports |
 
-Dùng **test credentials và datasets giả**, không cố chạy “negative access” trên production. Nếu quyền thật chỉ được cấu hình trong IaC/cluster, CI cần có policy checks và một số integration tests với workload identity triển khai trong môi trường an toàn.
+Use **test credentials and synthetic datasets**; never run “negative access” probes on production. When actual permissions live in IaC/cluster configs, CI needs policy checks plus integration tests using deployed workload identities in a safe environment.
 
-## 41. SAST, policy-as-code và giới hạn của tự động hóa
+## 41. SAST, policy-as-code, and limits of automation
 
-Static scanning có thể hỗ trợ phát hiện:
+Static scanning helps detect:
 
 - `exec(commandString)`, `shell=True`, `eval(userInput)`.
-- `from_string`/template compilation từ tham số không đáng tin.
-- Dynamic SQL/query strings hoặc ORM raw query APIs.
-- `innerHTML` từ raw data hoặc các unescaped output helpers.
+- `from_string`/template compilation from untrusted arguments.
+- Dynamic SQL/query strings or ORM raw query APIs.
+- `innerHTML` from raw data or unescaped output helpers.
 - Broad database grants, cloud IAM wildcard permissions.
-- Container privileged mode, hostPath/socket mounts hoặc thiếu resource limits.
-- Network egress rộng cho workers nhận untrusted content.
+- Container privileged mode, hostPath/socket mounts, or missing resource limits.
+- Broad network egress on workers handling untrusted content.
 
-Nhưng:
+However:
 
-- Scanner có thể **false positive** với compile-from-trusted-source.
-- Scanner có thể **false negative** với wrapper/helper hoặc object-based NoSQL injection.
-- Một role IAM wildcard chưa chứng minh exploitability, nhưng cần giải thích vì sao có quyền rộng.
-- Không có linter tự hiểu toàn bộ **principal/resource/action** của business logic.
-- Policy-as-code cần kiểm deployed configurations; manifest trong repo có thể khác thực tế.
+- Scanners can **false-positive** on compiling from trusted sources.
+- Scanners can **false-negative** on wrappers/helpers or object-based NoSQL injection.
+- A wildcard IAM role does not prove exploitability by itself, yet requires explaining why broad privileges exist.
+- No linter automatically understands all **principal/resource/action** business rules.
+- Policy-as-code must inspect deployed configs; repo manifests can differ from reality.
 
-Với mỗi finding, ghi **source, sink, privilege, evidence, remediation, tests**. Không đặt “scan pass” ngang với review thành công nếu các quyền nằm ngoài nguồn scan.
+For each finding, record **source, sink, privilege, evidence, remediation, tests**. Never equate a “clean scan” with a complete review when privileges live outside scanned sources.
 
-## 42. Phân loại rủi ro khi review privilege của interpreter
+## 42. Classifying risk when reviewing interpreter privileges
 
-Thay vì chỉ tìm “injection bug”, đánh giá một finding theo các trục:
+Rather than just hunting “injection bugs”, evaluate a finding along these axes:
 
-| Trục | Câu hỏi |
+| Axis | Question |
 | --- | --- |
-| Data-to-syntax control | User có kiểm soát code/query/arguments/DSL không? |
-| Interpreter expressiveness | Có thể chỉ filter dữ liệu hay gọi hàm/exec/network? |
+| Data-to-syntax control | Can users control code/queries/arguments/DSLs? |
+| Interpreter expressiveness | Can it only filter data or call functions/exec/network? |
 | Execution identity | DB reader, service admin, root, browser origin, tool account? |
-| Accessible assets | Dữ liệu tenant nào, secrets nào, hosts/files nào? |
+| Accessible assets | Which tenants' data, which secrets, which hosts/files? |
 | Available effects | Read, write, delete, send, payments, permission changes? |
-| Preconditions | Cần đăng nhập, role nào, feature flag/privilege nào? |
-| Isolation strength | Sandbox, egress, ACL, RLS, grants, quotas có thực sự enforce? |
-| Detectability | Logs/alerts có phát hiện misuse không? |
-| Reproducibility | Có test an toàn/tái hiện được trong môi trường được phép không? |
-| Blast radius | Một record, một tenant, toàn dịch vụ hay nhiều systems? |
+| Preconditions | Requires login, specific role, feature flag/privilege? |
+| Isolation strength | Are sandboxes, egress, ACLs, RLS, grants, quotas truly enforced? |
+| Detectability | Can logs/alerts catch misuse? |
+| Reproducibility | Safely testable/reproducible in an authorized environment? |
+| Blast radius | Single record, single tenant, entire service, or multiple systems? |
 
-Ví dụ tình huống:
+Illustrative scenarios:
 
-- Một SQL injection trên DB account read-only có row/tenant scope vẫn là lỗi phải sửa; hậu quả và phạm vi có thể hẹp hơn account có quyền DDL/admin.
-- Một template injection trong renderer có object filesystem/network/secret vẫn có thể nghiêm trọng dù output HTML trông vô hại.
-- Một prompt injection chỉ làm model nhắc lại câu chữ vô hại không thể đánh đồng với việc nó gọi tool có quyền xóa dữ liệu.
-- Một `execFile` với argv an toàn vẫn có thể cho user chọn action không được phép, dẫn tới authorization failure chứ không nhất thiết shell injection.
+- SQL injection on a read-only DB account with row/tenant scoping is still a bug to fix; its impact and scope may be narrower than an account with DDL/admin rights.
+- Template injection inside a renderer holding filesystem/network/secret objects can remain severe even if the HTML output looks harmless.
+- Prompt injection that merely makes a model repeat harmless phrases cannot be equated with invoking a data-deleting tool.
+- `execFile` with safe argv can still let users choose an unauthorized action, yielding an authorization failure rather than shell injection.
 
-**Severity không chỉ do một từ khóa như `eval`, “root” hoặc SQLSTATE**, mà do điều kiện, quyền và hậu quả xác thực được.
+**Severity comes from verified conditions, privileges, and consequences**, not a single keyword like `eval`, “root”, or SQLSTATE.
 
-## 43. Tình huống review để tự phân tích
+## 43. Review scenarios for self-analysis
 
-**A — Web service dùng tài khoản DB migration để truy vấn danh sách sản phẩm.**
+**A — Web service uses the DB migration account to query product listings.**
 
-*Nhận định:* Role có thể có grants vượt nhu cầu. Tách runtime role chỉ đọc/ghi cần thiết; vẫn sửa query concatenation và tenant scope.
+*Assessment:* The role likely holds excess grants. Separate a runtime role with minimal read/write grants; still fix any query concatenation and tenant scoping.
 
-**B — User input được đưa vào `execFile` bằng argv array, nhưng tool hỗ trợ một flag đặc biệt từ tên file.**
+**B — User input enters `execFile` via an argv array, yet the tool supports a special flag via filenames.**
 
-*Nhận định:* Không có shell injection trực tiếp nhưng có thể có option injection. Review `--`, safe argv mapping, executable parser và server-generated path.
+*Assessment:* No direct shell injection, yet option injection may occur. Review `--`, safe argv mapping, executable parser, and server-generated paths.
 
-**C — Template engine autoescape HTML nhưng nhận string từ user làm template source.**
+**C — Template engine HTML-autoescapes yet takes a user string as template source.**
 
-*Nhận định:* Autoescape không ngăn SSTI. Phải tách trusted source với untrusted values; giảm context/helpers và sandbox nếu cho user authored templates.
+*Assessment:* Autoescape does not prevent SSTI. Separate trusted source from untrusted values; strip context/helpers and sandbox if user-authored templates are permitted.
 
-**D — API dùng prepared SQL nhưng thiếu `tenant_id` predicate.**
+**D — API uses prepared SQL yet lacks a `tenant_id` predicate.**
 
-*Nhận định:* Data/syntax separation đúng nhưng resource authorization sai. Kiểm BOLA với ID tồn tại tenant khác.
+*Assessment:* Data/syntax separation is correct, yet resource authorization is wrong. Test BOLA using an existing ID from another tenant.
 
-**E — PostgreSQL policy RLS được test bằng superuser.**
+**E — PostgreSQL RLS policy tested using superuser.**
 
-*Nhận định:* Kết quả không chứng minh policy áp cho runtime role. Kiểm grants, table ownership, `BYPASSRLS`, session/transaction context.
+*Assessment:* Results do not prove the policy applies to the runtime role. Check grants, table ownership, `BYPASSRLS`, and session/transaction context.
 
-**F — PDF worker chạy trong container nhưng mount cloud credentials và host directory.**
+**F — PDF worker runs inside a container yet mounts cloud credentials and host directories.**
 
-*Nhận định:* Container label không đủ. Xem UID, mounts, IAM, network egress, output budget, input path/URL policy.
+*Assessment:* A container label is insufficient. Inspect UID, mounts, IAM, network egress, output budgets, and input path/URL policies.
 
-**G — Data từ một file được LLM đọc chứa lời yêu cầu gửi báo cáo bí mật qua email.**
+**G — Data from an LLM-read file requests emailing a confidential report.**
 
-*Nhận định:* Tài liệu là untrusted tool data. Tool router phải kiểm user authorization, report scope, recipient, action và approval theo policy.
+*Assessment:* The document is untrusted tool data. The tool router must enforce user authorization, report scope, recipient, action, and approval per policy.
 
-**H — Một template helper gọi SQL với tên sản phẩm raw, nhưng kết quả được HTML-escape.**
+**H — A template helper runs SQL using raw product names, yet the result is HTML-escaped.**
 
-*Nhận định:* Output escaping không sửa SQL injection trong helper. Chuyển query về service layer với parameter binding và DB role hạn quyền.
+*Assessment:* Output escaping does not fix SQL injection inside the helper. Move queries into the service layer with parameter binding and low-privilege DB roles.
 
-**I — User A gửi job với `tenantId=B` vào queue; worker đọc báo cáo B.**
+**I — User A submits a job with `tenantId=B` to a queue; the worker reads report B.**
 
-*Nhận định:* Confused deputy và privilege boundary trong worker. Kiểm trusted job metadata, authorization lại và storage scope.
+*Assessment:* Confused deputy and privilege boundary failure in the worker. Enforce trusted job metadata, re-authorization, and storage scoping.
 
-**J — Browser lưu token trong localStorage, XSS chạy trên origin ứng dụng.**
+**J — Browser stores tokens in localStorage, and XSS runs on the app origin.**
 
-*Nhận định:* XSS có thể đọc token và thực hiện API calls; giảm JS-accessible secrets, safe DOM APIs, CSP và backend authorization.
+*Assessment:* XSS can read tokens and invoke APIs; reduce JS-accessible secrets, use safe DOM APIs, CSP, and backend authorization.
 
-**K — Interpreter không thể đọc secrets nhưng có thể tạo hàng nghìn HTTP calls với cloud billing.**
+**K — Interpreter cannot read secrets yet can trigger thousands of cloud-billed HTTP calls.**
 
-*Nhận định:* Quyền tài nguyên/chi phí cũng đáng review. Áp quotas, rate limits, tool allowlist, timeout và audit.
+*Assessment:* Resource/cost privileges also warrant review. Enforce quotas, rate limits, tool allowlists, timeouts, and auditing.
 
-**L — Public error trả đường dẫn `/srv/private/jobs/` từ OS command exception.**
+**L — Public error returns `/srv/private/jobs/` paths from an OS command exception.**
 
-*Nhận định:* Information disclosure dù command được hạn quyền. Dùng safe error mapper và restricted telemetry.
+*Assessment:* Information disclosure even when the command is constrained. Use a safe error mapper and restricted telemetry.
 
-## 44. Thứ tự ưu tiên remediation và cách viết nhận xét PR
+## 44. Remediation priority and writing PR comments
 
-Một finding tốt không chỉ nói “nên hạn chế quyền”. Nó đưa ra **đường sửa cụ thể, điểm đo và bằng chứng**:
+A good finding does not just say “restrict privileges”. It provides **concrete fixes, measurement points, and evidence**:
 
 ~~~text
 Finding:
-  Report export nhận user-controlled template code
-  và đi vào renderString() của worker.
+  Report export accepts user-controlled template code
+  and passes it to worker renderString().
 
 Trust boundary:
-  Untrusted template data trở thành template source.
+  Untrusted template data becomes template source.
 
 Interpreter privilege:
-  Renderer chạy trong worker có quyền đọc reports nhiều tenants,
-  có object storage credentials và network access.
+  Renderer runs in a worker with access to multi-tenant reports,
+  object storage credentials, and network access.
 
 Recommended fix:
-  - Chỉ chọn template từ registry theo role/action.
-  - Truyền report title/body như data-only context.
-  - Dùng DTO đã authorization, không expose DB client.
-  - Tách worker identity/egress/filesystem và quotas.
-  - Test template markers as data và cross-tenant export.
+  - Select templates solely from a registry per role/action.
+  - Pass report title/body as a data-only context.
+  - Pass authorized DTOs; never expose DB clients.
+  - Isolate worker identity/egress/filesystem and quotas.
+  - Test template markers as data and cross-tenant exports.
 
 Verification:
-  - Unit test unknown template ID reject.
-  - Integration test tenant A không export report B.
-  - Runtime test worker không fetch asset ngoài allowlist.
-  - HTTP error không leak template source/secret.
+  - Unit test rejects unknown template IDs.
+  - Integration test ensures tenant A cannot export report B.
+  - Runtime test verifies worker fetches no out-of-allowlist assets.
+  - HTTP errors leak no template source/secrets.
 ~~~
 
-Ưu tiên xử lý theo tầng:
+Layered remediation priority:
 
-1. **Loại đường injection:** typed/bound APIs, trusted template/executable, structured AST/allowlists.
-2. **Chặn privilege confusion:** xác thực principal và phân quyền ở resource/action boundary.
-3. **Giảm runtime privilege:** roles, grants, scoped credentials, unprivileged processes, egress/file policies.
-4. **Cô lập và giới hạn:** separate workers, sandbox, timeouts, memory, output/requests.
-5. **Chống lộ thông tin:** safe error mapping, redaction, minimal telemetry.
-6. **Tạo regression tests và giám sát:** negative data/syntax/authorization/side-effect assertions.
+1. **Eliminate injection paths:** typed/bound APIs, trusted templates/executables, structured ASTs/allowlists.
+2. **Stop privilege confusion:** authenticate principals and authorize at resource/action boundaries.
+3. **Reduce runtime privileges:** roles, grants, scoped credentials, unprivileged processes, egress/file policies.
+4. **Isolate and bound:** separate workers, sandboxes, timeouts, memory, output/request caps.
+5. **Prevent information disclosure:** safe error mapping, redaction, minimal telemetry.
+6. **Build regression tests and monitoring:** negative data/syntax/authorization/side-effect assertions.
 
-Đừng chọn “giảm quyền” làm biện pháp thay thế nếu query/command/template vẫn nhận source từ user. Và đừng chỉ sửa interpolation trong một hàm rồi để application chạy với đặc quyền admin dư thừa.
+Never treat “lowering privileges” as a substitute if queries/commands/templates still accept raw user source. Equally, never patch interpolation in one function while leaving the application running with excess admin privileges.
 
-## 45. Checklist code review: quyền của interpreter
+## 45. Code review checklist: interpreter privileges
 
-- [ ] Đã xác định mọi untrusted sources (request, DB, queue, file, network, model/tool outputs).
-- [ ] Đã xác định interpreter/sink cụ thể và grammar được dùng.
-- [ ] Đã kiểm source→parser→effective identity→capabilities→side effects.
-- [ ] Không dùng raw user data làm SQL/NoSQL/template/shell/expression source.
-- [ ] SQL values có bound parameters, dynamic identifiers/operators từ allowlists.
-- [ ] Stored procedures/dynamic SQL được review theo function owner/grants và search path.
-- [ ] DB runtime role tách migration/admin, không dùng superuser theo mặc định.
-- [ ] DB role không có grants trên schemas/tables/functions ngoài nhu cầu.
-- [ ] RLS nếu dùng được kiểm bằng app role, tenant context và no-context case.
-- [ ] ORM queries có tenant/owner/ACL/action scope cho single/bulk/nested paths.
-- [ ] Không nhầm quyền DB connection với quyền HTTP principal.
-- [ ] `exec`/`shell=True` với user input được loại khỏi đường thực thi.
-- [ ] Executable path và program options do code/registry kiểm soát.
-- [ ] Argument-like filenames không thể biến thành flags; kiểm parser thật.
-- [ ] Subprocess không inherit secrets/FDs/environment không cần thiết.
-- [ ] OS process có dedicated unprivileged identity và private storage khi phù hợp.
-- [ ] Container/worker không có privileged mode, host mounts, socket/secrets dư thừa.
-- [ ] Filesystem access không tin raw paths, kiểm ownership/symlinks/races.
-- [ ] Template source/partials/loader do trusted registry và quyền kiểm soát.
-- [ ] Template context không expose `db`, request, secrets hoặc service container khi không cần.
-- [ ] Helpers/filters có capability scope, authz, query safety và call budgets.
-- [ ] User-authored templates có sandbox/isolation và publish/preview policy riêng.
-- [ ] `eval`/expression engines không chạy raw user source với quyền service.
-- [ ] LDAP/XPath filters dùng escaping/variable binding theo grammar, directory account hẹp quyền.
-- [ ] NoSQL filter/pipeline/aggregation không nhận raw operator objects.
-- [ ] Browser output dùng contextual encoding/safe DOM APIs; CSP/Trusted Types là defense in depth.
-- [ ] LLM/model text/tool outputs không tự cấp quyền gọi tools.
-- [ ] Tool-use policy kiểm trusted principal, resource, action và approval khi cần.
-- [ ] Network egress/SSRF protection kiểm redirects/DNS/ports và vùng nội bộ theo threat model.
-- [ ] Secrets/scopes tách read/write/admin và theo tenant/operation khi phù hợp.
-- [ ] Background jobs xác thực metadata, quyền và file/object storage scope.
-- [ ] Data đã lưu vẫn được xử lý như untrusted khi đi vào interpreter khác.
-- [ ] Có timeouts, CPU/memory/output-size, DB query budgets và rate limits.
-- [ ] Public errors không phản chiếu raw SQL/stack/paths/credentials.
-- [ ] Logs/traces dùng field allowlist, ACL/retention và canary checks.
-- [ ] Unit tests có dữ liệu dấu nháy/Unicode/flag-like/template-like nhưng vô hại.
-- [ ] Integration tests kiểm DB state, permission denial và no unexpected side effects.
-- [ ] Runtime role/container/egress được kiểm trong test deployment có phạm vi.
-- [ ] PR có mô tả threat model, quyền interpreter trước/sau thay đổi và regression tests.
-- [ ] Security finding có reviewer, owner, mức rủi ro dựa trên impact và verification evidence.
+- [ ] Identified all untrusted sources (request, DB, queue, file, network, model/tool outputs).
+- [ ] Identified exact interpreters/sinks and used grammars.
+- [ ] Inspected source→parser→effective identity→capabilities→side effects.
+- [ ] Never used raw user data as SQL/NoSQL/template/shell/expression source.
+- [ ] SQL values use bound parameters; dynamic identifiers/operators come from allowlists.
+- [ ] Stored procedures/dynamic SQL reviewed for function owner/grants and search path.
+- [ ] Runtime DB role separated from migration/admin, avoiding superuser by default.
+- [ ] DB role lacks unnecessary grants on schemas/tables/functions.
+- [ ] RLS (if used) tested with app role, tenant context, and missing-context cases.
+- [ ] ORM queries enforce tenant/owner/ACL/action scope on single/bulk/nested paths.
+- [ ] Never confused DB connection privileges with HTTP principal rights.
+- [ ] `exec`/`shell=True` with user input removed from execution paths.
+- [ ] Executable paths and program options controlled by code/registries.
+- [ ] Argument-like filenames cannot turn into flags; real parser verified.
+- [ ] Subprocesses do not inherit unnecessary secrets/FDs/environments.
+- [ ] OS processes use dedicated unprivileged identities and private storage where appropriate.
+- [ ] Containers/workers lack privileged mode, host mounts, sockets/excess secrets.
+- [ ] Filesystem access does not trust raw paths; checks ownership/symlinks/races.
+- [ ] Template sources/partials/loaders governed by trusted registries and permissions.
+- [ ] Template contexts avoid exposing `db`, requests, secrets, or service containers unnecessarily.
+- [ ] Helpers/filters enforce capability scopes, authz, query safety, and call budgets.
+- [ ] User-authored templates have dedicated sandbox/isolation and publish/preview policies.
+- [ ] `eval`/expression engines never run raw user source with service privileges.
+- [ ] LDAP/XPath filters use grammar-accurate escaping/variable binding, narrow directory accounts.
+- [ ] NoSQL filters/pipelines/aggregations never accept raw operator objects.
+- [ ] Browser output uses contextual encoding/safe DOM APIs; CSP/Trusted Types as defense in depth.
+- [ ] LLM/model text/tool outputs never self-grant tool-invocation authority.
+- [ ] Tool-use policies verify trusted principals, resources, actions, and approvals where needed.
+- [ ] Network egress/SSRF protections inspect redirects/DNS/ports and internal ranges per threat model.
+- [ ] Secrets/scopes split read/write/admin and per tenant/operation where appropriate.
+- [ ] Background jobs authenticate metadata, permissions, and file/object storage scope.
+- [ ] Stored data still treated as untrusted when entering another interpreter.
+- [ ] Timeouts, CPU/memory/output-size, DB query budgets, and rate limits enforced.
+- [ ] Public errors never echo raw SQL/stacks/paths/credentials.
+- [ ] Logs/traces enforce field allowlists, ACLs/retention, and canary checks.
+- [ ] Unit tests use benign quote/Unicode/flag-like/template-like data.
+- [ ] Integration tests check DB state, permission denial, and zero unintended side effects.
+- [ ] Runtime roles/containers/egress tested in scoped test deployments.
+- [ ] PR describes threat model, pre/post-change interpreter privileges, and regression tests.
+- [ ] Security findings have reviewer, owner, impact-based risk rating, and verification evidence.
 
-## 46. Ghi nhớ
+## 46. Key takeaways
 
-- **Quyền của interpreter là phần quyết định mức tác động khi data bị nâng thành cú pháp.** Phải review cả code path và execution identity/capabilities.
-- **Ngăn injection tại nguồn là ưu tiên:** parameterized SQL, typed NoSQL filters, argv tách shell, trusted templates, structured AST/DSL, safe DOM và tool allowlists.
-- **Least privilege giảm blast radius nhưng không sửa injection.** Một tài khoản DB read-only vẫn có thể gây lộ dữ liệu; một process không phải root vẫn có thể có secrets/network rộng.
-- **Caller authorization khác runtime privileges.** Dùng service account mạnh không đồng nghĩa mọi user được phép khai thác những capability đó; kiểm principal/tenant/resource/action để tránh confused deputy.
-- **Stored procedures, RLS, containers và sandbox đều cần kiểm semantics thật.** Cờ cấu hình hoặc tên API không phải bằng chứng isolation hoàn chỉnh.
-- **Template helpers, background jobs và LLM tools là các cầu nối đặc quyền.** Untrusted content không được tự quyết định gọi capability nào hoặc đọc/gửi tài nguyên nào.
-- **Filesystem, network, secrets, resource budgets, errors và telemetry là phần của bề mặt quyền.** Không chỉ tập trung “có chạy code không”.
-- **Code review nên đưa ra một capability graph có bằng chứng và negative tests**, chứ không chỉ tìm từ khóa nguy hiểm.
-- Một thiết kế vững chắc kết hợp **data/syntax separation + verified resource authorization + least-privileged identities + sandbox/egress/quotas + safe error boundaries + end-to-end regression tests**.
-
-
-
-
+- **Interpreter privileges determine the actual impact when data gets promoted to syntax.** Review both code paths and execution identities/capabilities.
+- **Preventing injection at the boundary comes first:** parameterized SQL, typed NoSQL filters, shell-free argv, trusted templates, structured ASTs/DSLs, safe DOM, and tool allowlists.
+- **Least privilege reduces blast radius yet does not fix injection.** A read-only DB account can still leak data; a non-root process can still hold broad secrets/network access.
+- **Caller authorization differs from runtime privileges.** Using a powerful service account does not entitle every user to exploit those capabilities; verify principal/tenant/resource/action to prevent confused deputies.
+- **Stored procedures, RLS, containers, and sandboxes all require verifying true semantics.** Config flags or API names alone are not proof of complete isolation.
+- **Template helpers, background jobs, and LLM tools are privilege bridges.** Untrusted content must never decide which capabilities to invoke or which resources to read/send.
+- **Filesystems, networks, secrets, resource budgets, errors, and telemetry are part of the privilege surface.** Never focus solely on “can it execute code?”.
+- **Code review should yield an evidence-backed capability graph and negative tests**, not just searches for dangerous keywords.
+- A solid design combines **data/syntax separation + verified resource authorization + least-privileged identities + sandbox/egress/quotas + safe error boundaries + end-to-end regression tests**.

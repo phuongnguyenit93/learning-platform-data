@@ -1,86 +1,86 @@
-# Hành vi khôi phục tài khoản trong vòng đời mật khẩu
+# Account Recovery Behavior in the Password Lifecycle
 
-## 1. Khôi phục tài khoản là một phần của hệ thống xác thực
+## 1. Account recovery is part of the authentication system
 
-Người dùng có thể quên mật khẩu, mất thiết bị xác thực, không còn truy cập email hoặc phát hiện tài khoản bị chiếm. Một dịch vụ cần đường khôi phục hợp lý để người dùng chính đáng lấy lại quyền truy cập. Nhưng chính đường này cũng có thể trở thành **cách vượt qua cơ chế xác thực thông thường** nếu thiết kế quá dễ dãi.
+Users may forget passwords, lose authentication devices, lose access to email, or discover an account compromise. A service needs a sensible recovery path so legitimate users can regain access. Yet that very path can become **a way to bypass normal authentication controls** if designed too permissively.
 
-Trong mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mật khẩu phải được lưu bằng password hashing chuyên dụng như Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và chi phí thích hợp. Hệ thống **không lưu và không thể gửi lại mật khẩu cũ** cho người dùng. Khi người dùng không còn nhớ mật khẩu, hành vi đúng là **xác minh quyền khôi phục rồi cho đặt mật khẩu mới**, không «giải mã hash».
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, passwords must be stored using dedicated password hashing such as Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate salts and costs. The system **does not store and cannot resend the old password** to the user. When a user forgets their password, the right behavior is **verifying recovery authority and letting them set a new password**, not "decrypting the hash".
 
-Khôi phục tài khoản có ba trường hợp cần tách bạch:
+Account recovery has three cases that must be separated:
 
-| Tình huống | Người dùng còn gì? | Hành động điển hình |
+| Scenario | What does the user still have? | Typical action |
 | --- | --- | --- |
-| **Đổi mật khẩu** | Đang đăng nhập và có thể xác minh lại danh tính | Kiểm tra mật khẩu hiện tại hoặc cơ chế xác thực mạnh tương đương, rồi đổi sang mật khẩu mới |
-| **Quên mật khẩu / đặt lại mật khẩu** | Không nhớ mật khẩu nhưng còn kiểm soát kênh khôi phục đã xác minh, ví dụ hộp thư | Gửi liên kết/mã khôi phục giới hạn thời gian, kiểm tra chứng cứ rồi đặt mật khẩu mới |
-| **Mất phương thức xác thực hoặc mất kênh khôi phục** | Có thể mất cả email, passkey, ứng dụng MFA hoặc mã dự phòng | Áp dụng quy trình khôi phục danh tính riêng, cân nhắc thời gian chờ và kiểm tra bổ sung theo rủi ro |
+| **Password change** | Currently signed in and able to reauthenticate | Verify current password or equivalent strong auth, then change to a new password |
+| **Forgot password / password reset** | Does not remember password, yet still controls a verified recovery channel such as email | Send a time-limited recovery link/code, verify proof, then set a new password |
+| **Lost authentication factors or lost recovery channel** | May have lost email, passkey, MFA app, and backup codes | Apply a dedicated identity recovery process, considering waiting periods and additional risk-based checks |
 
-**Nguyên tắc thiết kế:** bằng chứng khôi phục phải đủ mạnh vì bất cứ ai vượt qua bước này đều có thể thay đổi thông tin đăng nhập của tài khoản. Cơ chế khôi phục không được vô hiệu hóa MFA hoặc kiểm tra danh tính chỉ vì người dùng nhấn «Quên mật khẩu».
+**Design principle:** recovery evidence must be sufficiently strong because anyone who passes this step can alter the account's login credentials. Recovery mechanisms must never disable MFA or identity checks merely because someone clicked "Forgot password".
 
-## 2. Mô hình đe dọa của luồng khôi phục
+## 2. Threat model of the recovery flow
 
-Giả sử dịch vụ có email đã xác minh, cơ sở dữ liệu tài khoản và giao diện đăng nhập. Kẻ tấn công có thể gọi API công khai, gửi nhiều yêu cầu, kiểm tra phản hồi và tìm cách lấy token gửi đến người dùng.
+Assume a service has verified emails, an account database, and a login UI. An attacker can invoke public APIs, send high volumes of requests, inspect responses, and try to intercept tokens sent to users.
 
-| Mục tiêu của kẻ tấn công | Cách khai thác thường gặp | Phòng vệ cốt lõi |
+| Attacker goal | Common exploitation | Core defense |
 | --- | --- | --- |
-| Tìm email nào có tài khoản | So sánh thông báo lỗi, mã HTTP, thời gian phản hồi | Phản hồi chung, chính sách thời gian và giới hạn yêu cầu nhất quán |
-| Làm phiền hoặc làm cạn tài nguyên | Gửi hàng nghìn email/SMS khôi phục | Rate limit theo IP/tài khoản/thiết bị, quota gửi và giám sát |
-| Đoán mã đặt lại | Mã quá ngắn, token tuần tự hoặc sinh bằng random không an toàn | Token ngẫu nhiên đủ entropy, giới hạn thử, thời hạn ngắn |
-| Chiếm token | Đọc email, log, URL, Referer, script hoặc trang của bên thứ ba | HTTPS, host cố định, loại bỏ log nhạy cảm, không nhúng tài nguyên bên thứ ba trên trang xử lý token |
-| Dùng lại token | Đường dẫn hoạt động nhiều lần, token không bị thu hồi | Token một lần, ràng buộc mục đích, tiêu thụ nguyên tử |
-| Thay đổi mật khẩu khi chưa đủ quyền | Lỗ hổng kiểm tra token, IDOR, race condition | Kiểm tra token phía máy chủ và cập nhật trong transaction |
-| Lách MFA hoặc chiếm kênh khôi phục | Lấy email, SIM swap, lừa bộ phận hỗ trợ | Quy trình thu hồi/xác minh phương thức MFA riêng, cảnh báo và kiểm tra bổ sung |
-| Chiếm phiên cũ sau khi mật khẩu đổi | Session/token hiện hữu không bị thu hồi | Chính sách vô hiệu hóa phiên, thu hồi refresh token, đánh giá rủi ro phiên |
+| Find which emails have accounts | Compare error messages, HTTP codes, response times | Generic responses, consistent timing policy, and request limits |
+| Harass or exhaust resources | Send thousands of recovery emails/SMS | Rate limits by IP/account/device, sending quotas, and monitoring |
+| Guess reset codes | Short codes, sequential tokens, or weak RNG | High-entropy random tokens, attempt caps, short lifetimes |
+| Capture tokens | Read email, logs, URLs, Referer, third-party scripts/pages | HTTPS, fixed host, strip sensitive logs, no third-party resources on token-handling pages |
+| Reuse tokens | Reusable endpoints, unrevoked tokens | Single-use tokens, purpose binding, atomic consumption |
+| Change password without authorization | Flawed token checks, IDOR, race conditions | Server-side token validation and transactional updates |
+| Bypass MFA or hijack recovery channel | Email takeover, SIM swap, social engineering support | Separate MFA revocation/verification process, alerts, and extra checks |
+| Abuse old sessions after password change | Existing sessions/tokens stay unrevoked | Session invalidation policy, refresh token revocation, session risk evaluation |
 
-**Ví dụ:** người dùng bật MFA bằng khóa bảo mật, nhưng chức năng quên mật khẩu chỉ cần một email rồi tự đăng nhập và tắt MFA. Khi hộp thư bị chiếm, kẻ tấn công có thể chiếm tài khoản dù chưa bao giờ vượt qua MFA. Vì thế **reset mật khẩu** và **khôi phục hoàn toàn quyền truy cập tài khoản có MFA** là hai quyết định bảo mật khác nhau.
+**Example:** a user enables MFA with a security key, yet "forgot password" only requires an email to auto-login and disable MFA. If the inbox is compromised, an attacker can take over the account without ever passing MFA. Therefore, **password reset** and **full account access recovery for MFA-protected accounts** are two separate security decisions.
 
-## 3. Luồng quên mật khẩu an toàn ở góc nhìn người dùng
+## 3. Secure forgot-password flow from the user's perspective
 
-Một quy trình thường có các trạng thái sau:
+A typical workflow has these states:
 
 ```mermaid
 flowchart TD
-    A["Người dùng chọn Quên mật khẩu"] --> B["Nhập email hoặc định danh"]
-    B --> C["Hệ thống trả thông báo chung"]
-    C --> D{"Có tài khoản phù hợp và được phép gửi?"}
-    D -->|Không| X["Kết thúc mà không tiết lộ sự tồn tại tài khoản"]
-    D -->|Có| E["Tạo token một lần, gửi đến kênh đã xác minh"]
-    E --> F["Người dùng mở liên kết khôi phục"]
-    F --> G{"Token còn hạn, đúng mục đích, chưa dùng?"}
-    G -->|Không| H["Thông báo liên kết không hợp lệ/hết hạn, mời yêu cầu lại"]
-    G -->|Có| I["Nhập mật khẩu mới và xác nhận"]
-    I --> J{"Đạt chính sách mật khẩu?"}
-    J -->|Không| I
-    J -->|Có| K["Hash mật khẩu mới, tiêu thụ token trong transaction"]
-    K --> L["Xử lý phiên, gửi thông báo bảo mật"]
-    L --> M["Yêu cầu đăng nhập lại theo chính sách"]
+    A["User selects Forgot password"] --> B["Enter email or identifier"]
+    B --> C["System returns generic notice"]
+    C --> D{"Matching account eligible to send?"}
+    D -->|No| X["End without revealing account existence"]
+    D -->|Yes| E["Generate single-use token, send to verified channel"]
+    E --> F["User opens recovery link"]
+    F --> G{"Token unexpired, right purpose, unused?"}
+    G -->|No| H["Report invalid/expired link, invite new request"]
+    G -->|Yes| I["Enter new password and confirm"]
+    I --> J{"Meets password policy?"}
+    J -->|No| I
+    J -->|Yes| K["Hash new password, consume token in transaction"]
+    K --> L["Handle sessions, send security notice"]
+    L --> M["Require re-login per policy"]
 ```
 
-Điểm quan trọng của giao diện:
+Key UI considerations:
 
-1. **Trước khi gửi email:** thông báo trung tính, ví dụ «Nếu thông tin trùng với tài khoản, chúng tôi sẽ gửi hướng dẫn khôi phục». Không hiển thị «Email này chưa đăng ký» trên API công khai.
-2. **Trong email:** nêu rõ đây là yêu cầu đặt lại mật khẩu, thời điểm, thời hạn sử dụng, cách bỏ qua nếu không phải người dùng yêu cầu, và kênh hỗ trợ đáng tin cậy. Không bao giờ đưa mật khẩu mới hay mật khẩu cũ vào email.
-3. **Trên trang đặt mật khẩu:** hiển thị yêu cầu mật khẩu dễ hiểu, cho phép trình quản lý mật khẩu điền/tạo mật khẩu dài và không buộc quy tắc thành phần phức tạp thiếu cơ sở.
-4. **Sau khi thành công:** xác nhận thay đổi, thông báo qua kênh đã xác minh và hướng dẫn đăng nhập lại; không âm thầm biến reset mật khẩu thành quyền đăng nhập đầy đủ.
-5. **Khi token sai hoặc hết hạn:** xử lý gọn, cho phép yêu cầu lại nhưng vẫn áp dụng giới hạn. Không hiển thị thông tin về chủ sở hữu tài khoản.
+1. **Before sending email:** show a neutral notice, such as "If your details match an account, we will send recovery instructions." Never show "This email is not registered" on a public API.
+2. **Inside the email:** state clearly that it is a password reset request, timestamp, expiration, how to ignore if unrequested, and a trusted support channel. Never include a new or old password in the email.
+3. **On the password-setting page:** display clear password requirements, let password managers autofill/generate long passwords, and avoid forcing unfounded composition rules.
+4. **After completion:** confirm the change, notify via verified channels, and instruct the user to log in again; never silently turn a password reset into full authenticated access.
+5. **When a token is invalid or expired:** handle cleanly and allow requesting again while maintaining limits. Never display information about the account owner.
 
-Với hệ thống nhạy cảm, có thể bổ sung xác minh rủi ro hoặc bước xác thực mạnh; không nên buộc người dùng tiếp tục dùng mật khẩu cũ mà họ đã quên.
+For sensitive systems, add risk verification or strong authentication steps; never force users to keep using an old password they have forgotten.
 
-## 4. Thiết kế reset token
+## 4. Reset token design
 
-Reset token là một **bearer secret**: người sở hữu token hợp lệ có khả năng thực hiện hành động khôi phục được phép. Vì vậy token phải được coi như một bằng chứng xác thực có thời hạn.
+A reset token is a **bearer secret**: anyone holding a valid token can execute the permitted recovery action. Treat the token as a time-bounded authentication credential.
 
-### Yêu cầu tối thiểu
+### Minimum requirements
 
-- **Ngẫu nhiên mật mã:** sinh bằng CSPRNG, ví dụ 32 byte ngẫu nhiên (256 bit entropy); không dùng thời gian, email, ID hay `random` thông thường để xây token.
-- **Không đoán được:** token không suy ra từ dữ liệu công khai hoặc token trước đó.
-- **Một lần và ngắn hạn:** đặt giới hạn phù hợp rủi ro và trải nghiệm, ví dụ 15–30 phút cho liên kết email; đây là khoảng minh họa, phải điều chỉnh theo dịch vụ.
-- **Ràng buộc:** server ghi rõ tài khoản, mục đích `password_reset`, thời điểm tạo/hết hạn, trạng thái sử dụng và phiên bản/đợt phát hành nếu cần.
-- **Lưu dạng băm:** lưu bản băm token, không lưu token gốc trong database hay log. Khi kiểm tra, hash token người dùng cung cấp và đối chiếu với bản ghi.
-- **Thu hồi:** khi phát hành token mới, có thể vô hiệu hóa các token reset cũ của cùng tài khoản; sau khi dùng thành công, không được dùng lại.
+- **Cryptographic randomness:** generated with a CSPRNG, e.g., 32 random bytes (256 bits of entropy); never derive tokens from timestamps, emails, IDs, or non-cryptographic `random`.
+- **Unpredictability:** tokens must not be inferable from public data or prior tokens.
+- **Single-use and short-lived:** set lifetimes suited to risk and UX, e.g., 15–30 minutes for email links; this is an illustrative range that must be tuned per service.
+- **Strict binding:** the server records the account, purpose `password_reset`, creation/expiration timestamps, usage status, and credential version/issuance batch if needed.
+- **Hashed storage:** store a hash of the token, never the raw token in databases or logs. When verifying, hash the user-supplied token and compare against the stored record.
+- **Revocation:** when issuing a new token, optionally invalidate prior reset tokens for the same account; after successful use, prevent reuse.
 
-Một token ngẫu nhiên đủ dài **không giống mật khẩu do con người chọn**. Có thể dùng SHA-256 để lưu dấu vân tay của reset token có 256 bit entropy, bởi kẻ tấn công không có không gian ứng viên nhỏ, dễ đoán như mật khẩu người dùng. **Mật khẩu vẫn phải dùng Argon2id/scrypt/bcrypt/PBKDF2 với cấu hình đúng**, không dùng SHA-256 đơn thuần.
+A sufficiently long random token **is not like a human-chosen password**. Using SHA-256 to store a fingerprint of a 256-bit-entropy reset token is appropriate because attackers have no small, guessable candidate space like user passwords. **Passwords must still use properly configured Argon2id/scrypt/bcrypt/PBKDF2**, not raw SHA-256.
 
-Ví dụ Python chỉ minh họa cách sinh và băm token:
+Python snippet illustrating token generation and hashing only:
 
 ```python
 import hashlib
@@ -88,87 +88,87 @@ import secrets
 
 
 def issue_reset_token() -> tuple[str, str]:
-    # 32 byte do CSPRNG sinh; token dùng trong email chỉ được gửi một lần.
+    # 32 bytes from CSPRNG; the email token is sent once.
     raw_token = secrets.token_urlsafe(32)
     return raw_token, digest_reset_token(raw_token)
 
 
 def digest_reset_token(raw_token: str) -> str:
-    # Tiền tố tách mục đích để tránh dùng chung digest cho các loại token.
+    # Domain-separation prefix avoids digest collisions across token types.
     payload = b"password-reset:v1:" + raw_token.encode("ascii")
     return hashlib.sha256(payload).hexdigest()
 ```
 
-Trong cơ sở dữ liệu chỉ lưu `token_digest` kèm `user_id`, `purpose`, `expires_at` và `consumed_at`. Token gốc chỉ dùng để tạo liên kết gửi đến đúng email đã xác minh. Cấu trúc hoàn chỉnh có thể thêm `created_at`, `requested_ip` đã xử lý theo chính sách bảo vệ dữ liệu, và một khóa duy nhất trên `token_digest`.
+Only `token_digest` alongside `user_id`, `purpose`, `expires_at`, and `consumed_at` is stored in the database. The raw token is used solely to build the link sent to the verified email. A complete schema may include `created_at`, `requested_ip` processed per data-protection policy, and a unique constraint on `token_digest`.
 
-### Bảo vệ token trong liên kết
+### Protecting tokens in links
 
-Một liên kết minh họa:
+An illustrative link:
 
 ```text
 https://accounts.example.test/reset-password?token=<random-token>
 ```
 
-Để tránh mất token qua hạ tầng web:
+To avoid losing tokens through web infrastructure:
 
-- Chỉ tạo liên kết từ **origin đã cấu hình cố định**; không ghép host từ header `Host`/`X-Forwarded-Host` chưa tin cậy, tránh host header poisoning.
-- Chỉ phục vụ qua HTTPS; bảo vệ cookie/session liên quan bằng cấu hình thích hợp.
-- Không ghi đầy đủ URL chứa token vào access log, analytics, error report, lịch sử sự kiện ứng dụng hoặc hệ thống giám sát.
-- Trang nhận token đặt `Referrer-Policy: no-referrer`, không tải script/ảnh/analytics của bên thứ ba và không gửi token tới domain khác. Cân nhắc chuyển token từ URL vào trạng thái xử lý ngắn hạn rồi xóa khỏi thanh địa chỉ.
-- Không chấp nhận tham số redirect tự do dẫn sang website do kẻ tấn công kiểm soát; tránh biến luồng khôi phục thành open redirect.
-- Nếu hệ thống gửi mã ngắn thay vì liên kết có entropy cao, phải bổ sung giới hạn số lần nhập nghiêm ngặt, chống brute force và chính sách hết hạn; không áp dụng giả định bảo mật của token 256 bit cho mã sáu chữ số.
+- Construct links only from a **statically configured origin**; never assemble hosts from untrusted `Host`/`X-Forwarded-Host` headers to prevent host header poisoning.
+- Serve solely over HTTPS; protect related cookies/sessions with proper attributes.
+- Never log full URLs containing tokens in access logs, analytics, error reports, application event histories, or monitoring systems.
+- Set `Referrer-Policy: no-referrer` on the token-receiving page, load no third-party scripts/images/analytics, and never send tokens to other domains. Consider moving the token into short-lived processing state and removing it from the address bar.
+- Never accept unconstrained redirect parameters pointing to attacker-controlled websites, avoiding open redirects in recovery flows.
+- If the system sends short codes instead of high-entropy links, add strict attempt caps, brute-force defenses, and expiration policies; never apply 256-bit token security assumptions to six-digit codes.
 
-## 5. Các bước xử lý phía máy chủ
+## 5. Server-side processing steps
 
-### 5.1. Yêu cầu gửi khôi phục
+### 5.1. Requesting recovery delivery
 
-Endpoint minh họa `POST /auth/password-reset/request`:
+Illustrative endpoint `POST /auth/password-reset/request`:
 
-1. Nhận định danh và chuẩn hóa theo chính sách tài khoản. Không dựa vào riêng dữ liệu người dùng cung cấp để chọn địa chỉ nhận email; chỉ gửi đến kênh **đã đăng ký và xác minh**.
-2. Áp dụng quota theo IP, tài khoản, thiết bị hoặc dấu hiệu bất thường; giới hạn tổng số email gửi để tránh quấy rối và bảo vệ hạ tầng.
-3. Nếu đủ điều kiện, tạo token, lưu **digest** của token, mục đích, tài khoản và hạn dùng. Gửi liên kết qua hàng đợi an toàn; xử lý lỗi gửi theo chính sách dịch vụ.
-4. Trả về cùng một thông điệp chung đối với tài khoản tồn tại và không tồn tại. Thiết kế để sự khác biệt về mã HTTP, hình dạng payload và thời gian phản hồi không biến thành kênh liệt kê tài khoản.
+1. Receive the identifier and normalize per account policy. Never rely solely on user-supplied fields to choose the delivery destination; send only to a **registered and verified** channel.
+2. Enforce quotas by IP, account, device, or anomaly signals; cap total emails sent to prevent harassment and protect infrastructure.
+3. If eligible, generate a token and store the token **digest**, purpose, account, and expiration. Dispatch the link via a secure queue; handle delivery errors per service policy.
+4. Return the exact same generic message for existing and non-existing accounts. Design so differences in HTTP status, payload shape, and response time cannot become an enumeration channel.
 
-Một phản hồi thích hợp:
+An appropriate response:
 
 ```json
 {
-  "message": "Nếu tài khoản tồn tại và đủ điều kiện, hướng dẫn khôi phục sẽ được gửi."
+  "message": "If an eligible account exists, recovery instructions will be sent."
 }
 ```
 
-Không để rate limit vô tình tiết lộ tài khoản nào có tồn tại, chẳng hạn chỉ trả lỗi 429 cho email hợp lệ hoặc chỉ tạo độ trễ lớn khi có tài khoản.
+Ensure rate limits do not inadvertently reveal which accounts exist—for example, by returning 429 only for valid emails or introducing noticeable delays only when an account is present.
 
-### 5.2. Kiểm tra token và đặt mật khẩu mới
+### 5.2. Verifying the token and setting a new password
 
-Endpoint minh họa `POST /auth/password-reset/complete` nhận `token` và `new_password`. Tất cả kiểm tra phải diễn ra **phía server**, kể cả khi giao diện đã đánh dấu token hợp lệ trước đó.
+Illustrative endpoint `POST /auth/password-reset/complete` receives `token` and `new_password`. All checks must execute **server-side**, even if the UI pre-checked token validity earlier.
 
 ```text
-1. Kiểm tra định dạng token và chính sách mật khẩu mới.
-2. Tính digest của token do người dùng gửi.
-3. Bắt đầu transaction:
-   a. Khóa bản ghi token ứng với digest.
-   b. Xác minh purpose = password_reset, chưa tiêu thụ, chưa hết hạn.
-   c. Xác định user_id từ bản ghi token, KHÔNG từ user_id phía client.
-   d. Tính password_hash mới bằng thuật toán password hashing chuyên dụng.
-   e. Cập nhật mật khẩu tài khoản và ghi thời điểm đổi.
-   f. Đánh dấu token đã dùng / xóa token; vô hiệu hóa token reset còn lại.
-   g. Ghi sự kiện bảo mật cần thiết để thu hồi phiên sau commit.
-4. Commit transaction; thất bại ở bất kỳ bước nào phải rollback.
-5. Thu hồi các phiên/refresh token theo chính sách và xác nhận trạng thái.
-6. Gửi thông báo đổi mật khẩu qua kênh đã xác minh.
+1. Validate token format and new password policy.
+2. Compute digest of the user-submitted token.
+3. Begin transaction:
+   a. Lock the token record matching the digest.
+   b. Verify purpose = password_reset, unconsumed, unexpired.
+   c. Derive user_id from the token record, NOT a client-supplied user_id.
+   d. Compute new password_hash using dedicated password hashing.
+   e. Update account password and record change timestamp.
+   f. Mark token consumed / delete token; invalidate remaining reset tokens.
+   g. Record required security event for post-commit session revocation.
+4. Commit transaction; failures at any step must roll back.
+5. Revoke sessions/refresh tokens per policy and confirm state.
+6. Send password-change notification via verified channel.
 ```
 
-Việc **khóa và tiêu thụ token nguyên tử** ngăn hai yêu cầu đồng thời dùng cùng một token đặt hai mật khẩu khác nhau. Đối với hệ thống phân tán, cần bảo đảm cơ chế thu hồi phiên và phát sự kiện sau commit không mất sự kiện; có thể dùng transactional outbox hoặc cơ chế tin cậy tương đương.
+**Atomic locking and token consumption** prevents two concurrent requests from using the same token to set two different passwords. In distributed systems, ensure post-commit session revocation and event emission cannot lose events, using a transactional outbox or equivalent reliable mechanism.
 
-Một phần mẫu Python cho hashing:
+Python hashing snippet:
 
 ```python
 from argon2 import PasswordHasher
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # 64 MiB; cần benchmark trên hạ tầng thực tế
+    memory_cost=65536,  # 64 MiB; must be benchmarked on real infrastructure
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -176,105 +176,105 @@ password_hasher = PasswordHasher(
 
 
 def hash_new_password(new_password: str) -> str:
-    # Tạo salt ngẫu nhiên mới và lưu tham số cùng hash.
+    # Generates a fresh random salt and embeds parameters with the hash.
     return password_hasher.hash(new_password)
 ```
 
-Các tham số trên **chỉ là ví dụ để diễn giải**. Chọn cấu hình sau khi đo độ trễ, mức tiêu thụ RAM, tải đồng thời, độ dài mật khẩu được hỗ trợ và hướng dẫn bảo mật đang áp dụng. Tuyệt đối không tự tạo thuật toán băm mật khẩu hoặc lưu mật khẩu mới vào log.
+These parameters are **illustrative only**. Select your configuration after measuring latency, RAM usage, concurrent load, supported password lengths, and applicable security guidance. Never roll your own password hashing algorithm or log new passwords.
 
-### 5.3. Xử lý phiên và yếu tố xác thực khác
+### 5.3. Handling sessions and other authentication factors
 
-Đặt lại mật khẩu thường cần **thu hồi các phiên đang hoạt động**, tối thiểu các phiên đáng ngờ, và thu hồi refresh token để giảm nguy cơ kẻ tấn công còn giữ quyền truy cập. Tùy mô hình rủi ro, hệ thống có thể buộc đăng nhập lại trên mọi thiết bị và yêu cầu MFA.
+Password reset typically needs to **revoke active sessions**—at a minimum suspicious ones—and revoke refresh tokens to reduce the risk of attackers retaining access. Depending on the risk model, systems may force re-login across all devices and require MFA.
 
-Password reset **không tự động vô hiệu hóa hoặc thay đổi MFA/passkey**. Nếu người dùng không còn phương thức MFA, họ phải đi qua quy trình khôi phục MFA riêng với mức xác minh phù hợp. Không nên tự đăng nhập người dùng sau reset nếu như vậy làm bỏ qua MFA, ràng buộc thiết bị hoặc quy trình phát hành session thông thường.
+Password reset **does not automatically disable or change MFA/passkeys**. If a user has lost their MFA method, they must go through a dedicated MFA recovery process with matching assurance. Never auto-login users after reset if doing so bypasses MFA, device binding, or standard session-issuance checks.
 
-## 6. Khôi phục kênh liên hệ và mất MFA
+## 6. Contact-channel recovery and lost MFA
 
-Khi người dùng mất hộp thư hoặc thiết bị MFA, câu hỏi bảo mật trở nên khó hơn: **hệ thống dựa vào chứng cứ nào để tin người đang yêu cầu khôi phục là chủ tài khoản?**
+When users lose both their inbox and their MFA device, the security question becomes harder: **what evidence lets the system trust that the person requesting recovery is the account owner?**
 
-| Phương án | Lợi ích | Nguy cơ và lưu ý |
+| Option | Benefit | Risks and caveats |
 | --- | --- | --- |
-| Email khôi phục đã xác minh trước đó | Quen thuộc, dễ dùng | Phụ thuộc bảo mật hộp thư; kẻ chiếm email có thể nhận liên kết reset |
-| Mã khôi phục dùng một lần | Hoạt động ngay cả khi mất điện thoại/MFA | Phải phát sinh bằng CSPRNG, lưu an toàn, vô hiệu hóa sau khi dùng; hướng dẫn người dùng cất giữ ngoại tuyến |
-| Phương thức MFA dự phòng đã đăng ký | Giảm khả năng bị khóa tài khoản | Quyền đăng ký hoặc gỡ bỏ MFA phải được bảo vệ; kiểm tra lại khi thêm thiết bị |
-| Quy trình hỗ trợ có xác minh danh tính | Cần thiết cho một số trường hợp đặc biệt | Dễ bị social engineering; cần chính sách bằng chứng, giới hạn thẩm quyền, audit và cơ chế rà soát |
-| Số điện thoại/SMS | Có thể là kênh dự phòng tại một số dịch vụ | Rủi ro SIM swap, chuyển số và lừa đảo; không phù hợp làm yếu tố duy nhất cho tình huống rủi ro cao |
-| Câu hỏi bảo mật kiểu «tên thú cưng đầu tiên» | Dễ triển khai | Thông tin thường đoán hoặc tìm được trên mạng; **không nên dùng làm chứng cứ phục hồi độc lập** |
+| Previously verified recovery email | Familiar, easy to use | Depends on inbox security; an email attacker can receive reset links |
+| Single-use recovery codes | Works even if phone/MFA device is lost | Must be CSPRNG-generated, stored safely, invalidated after use; guide users to store offline |
+| Registered backup MFA method | Reduces account lockout risk | Enrolling or removing MFA must be protected; re-verify when adding devices |
+| Support workflow with identity verification | Needed for exceptional cases | Vulnerable to social engineering; needs evidence policy, privilege bounds, audits, and review |
+| Phone number / SMS | Can serve as fallback on some services | SIM swap, porting, and phishing risks; unsuitable as sole factor in high-risk contexts |
+| Knowledge questions like "first pet's name" | Easy to implement | Answers are often guessable or discoverable online; **should not be used as standalone recovery proof** |
 
-Các mã khôi phục dài, ngẫu nhiên, dùng một lần cần được bảo quản như secret. Với mã ngắn có không gian nhỏ, chỉ lưu hash nhanh sẽ không đủ ngăn dò đoán khi database bị lộ; cần lựa chọn thiết kế và giới hạn thử tương xứng. Không dùng một mã dự phòng cho vô hạn lần khôi phục.
+Long, random, single-use recovery codes must be protected like secrets. For short codes with a small search space, storing only a fast hash is insufficient against offline guessing if the database leaks; design storage and attempt limits accordingly. Never allow one backup code to be reused indefinitely.
 
-Trong tài khoản giá trị cao (quản trị, tài chính, dữ liệu nhạy cảm), việc đổi email khôi phục, gỡ MFA hoặc thêm passkey mới có thể cần **xác thực mạnh bổ sung**, thời gian trì hoãn, cảnh báo qua kênh cũ, hoặc xét duyệt nhiều bước. Thời gian chờ một mình không chứng minh quyền sở hữu tài khoản; nó chỉ tạo cơ hội phát hiện và phản ứng.
+For high-value accounts (administrative, financial, sensitive data), changing a recovery email, removing MFA, or adding a new passkey may require **additional strong authentication**, time delays, alerts to prior channels, or multi-step review. Waiting periods alone do not prove account ownership; they only create a window for detection and response.
 
-### Trường hợp người dùng báo «tài khoản đã bị chiếm»
+### When a user reports "my account has been compromised"
 
-Nếu người dùng tin rằng kẻ tấn công đã chiếm email hoặc phiên đăng nhập, chỉ gửi link về email đó có thể vô tình **trao quyền khôi phục cho kẻ tấn công**. Luồng hỗ trợ nên có hướng dẫn khóa rủi ro, xác minh độc lập, thu hồi phiên liên quan, xem lại thay đổi email/MFA gần đây và cân nhắc các dấu hiệu chiếm quyền trước khi cho đổi phương thức khôi phục.
+If a user believes an attacker took over their email or login session, simply sending a reset link to that email can inadvertently **hand recovery control to the attacker**. Support workflows should include risk locking, independent verification, revoking related sessions, reviewing recent email/MFA changes, and evaluating takeover signs before permitting recovery-method updates.
 
-Khi thay email hoặc phương thức MFA, nên thông báo đến các kênh cũ còn tin cậy, tránh nội dung tiết lộ secret và có quy trình phản hồi khẩn cấp nếu thay đổi không được chủ tài khoản cho phép.
+When changing email or MFA methods, notify older trusted channels without exposing secrets, and provide an emergency response path if the change was unauthorized.
 
-## 7. Phân biệt khôi phục, đổi mật khẩu và nâng cấp hash
+## 7. Distinguishing recovery, password change, and hash upgrade
 
-Ba thao tác này đều có thể tạo `password_hash` mới, nhưng **điều kiện cấp phép khác nhau**:
+All three operations can produce a new `password_hash`, yet **authorization conditions differ**:
 
-| Hành động | Bằng chứng đầu vào | Cách cập nhật hash | Vấn đề cần kiểm tra |
+| Action | Input proof | How hash is updated | Key concerns |
 | --- | --- | --- | --- |
-| Đổi mật khẩu khi đăng nhập | Session hợp lệ và xác minh lại phù hợp, thường là mật khẩu hiện tại hoặc yếu tố mạnh khác | Hash mật khẩu mới bằng Argon2id/scrypt/bcrypt/PBKDF2 theo chính sách | Chống CSRF, session bị đánh cắp, bước xác thực nhạy cảm |
-| Quên mật khẩu | Token khôi phục một lần, còn hạn, phát đến kênh đã xác minh | Hash mật khẩu mới với salt riêng | Token không bị giả mạo, dùng lại, lộ hoặc truy cập chéo tài khoản |
-| Nâng cấp hash | Người dùng đã xác minh thành công mật khẩu hiện tại | Rehash *chính mật khẩu vừa xác minh* bằng cấu hình mới | Không thể suy ra mật khẩu từ hash cũ để rehash hàng loạt |
+| Password change while logged in | Valid session and proper reauth, usually current password or strong factor | Hash new password with Argon2id/scrypt/bcrypt/PBKDF2 per policy | CSRF, stolen sessions, sensitive action verification |
+| Forgot password | Single-use, unexpired recovery token sent to verified channel | Hash new password with a fresh salt | Forged, reused, leaked tokens or cross-account access |
+| Hash upgrade | User successfully verified current password | Rehash *the exact verified password* with new config | Cannot derive password from old hash for bulk rehashing |
 
-Hash mới thay thế hash cũ; không giữ cả mật khẩu dạng rõ lẫn bản mã có thể giải mã để «phục vụ quên mật khẩu». Không khởi tạo lại mật khẩu về một chuỗi mặc định, không gửi «mật khẩu tạm» dùng chung cho nhiều người, và không cho bộ phận hỗ trợ xem hoặc đặt một mật khẩu cố định mà không có biện pháp ràng buộc an toàn.
+The new hash replaces the old one; never retain plaintext or decryptable ciphertext "for forgot-password support". Never reset passwords to a default string, send a shared "temporary password", or let support view or set static passwords without secure constraints.
 
-Nếu sản phẩm dùng Argon2id, hàm kiểm tra khi đăng nhập sẽ xác minh theo tham số được lưu cùng hash cũ, rồi có thể tạo hash mới nếu cấu hình hiện tại mạnh hơn. Quá trình này độc lập với việc **khôi phục** tài khoản; không được tạo yêu cầu email reset chỉ vì hash cần nâng cấp.
+If a product uses Argon2id, login verification checks using the parameters stored with the old hash, and can then generate a new hash if the current config is stronger. This process is independent of **account recovery**; never trigger reset emails merely because a hash needs upgrading.
 
-## 8. Tính chất bảo mật cần kiểm tra
+## 8. Security properties to test
 
-Đội phát triển và QA có thể dùng bảng sau khi thiết kế, thử nghiệm và rà soát luồng khôi phục:
+Development and QA teams can use the table below when designing, testing, and reviewing recovery flows:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Yêu cầu khôi phục với email có và không có tài khoản | Nội dung và cấu trúc phản hồi trung tính, không tiết lộ sự tồn tại tài khoản |
-| Gửi lặp rất nhiều yêu cầu trên một tài khoản/IP | Có giới hạn và giám sát; không thể tạo bão email/SMS |
-| Token bị sửa một ký tự hoặc bị thay bằng chuỗi đoán được | Bị từ chối, không thay đổi mật khẩu |
-| Token hết hạn, đã dùng hoặc bị thu hồi | Bị từ chối ngay cả khi liên kết còn mở trong trình duyệt |
-| Hai yêu cầu đồng thời sử dụng cùng token | Tối đa một yêu cầu thành công, trạng thái mật khẩu nhất quán |
-| Thay `user_id` trên request hoàn tất reset | Server lấy tài khoản từ token, không đổi nhầm tài khoản |
-| Token xuất hiện trong Referer, log hoặc tài nguyên bên thứ ba | Không rò rỉ secret qua những kênh này |
-| Mật khẩu mới không đạt chính sách, hoặc không thể hash | Không tiêu thụ token/không tạo trạng thái mật khẩu nửa chừng |
-| Mật khẩu reset thành công khi có phiên cũ | Phiên và refresh token được xử lý theo chính sách đã công bố |
-| Reset mật khẩu cho tài khoản bật MFA | Luồng đăng nhập vẫn yêu cầu MFA; không tự gỡ MFA |
-| Kẻ tấn công đã có quyền đọc email khôi phục | Đánh giá kênh bị chiếm; đường hỗ trợ rủi ro cao có xác minh độc lập |
-| Tài khoản dùng hash legacy | Reset tạo hash mới theo thuật toán/chính sách hiện tại, không lưu lại hash yếu |
+| Recovery requests for existing and non-existing emails | Neutral response content and structure, not leaking account existence |
+| Flooding requests against one account/IP | Throttling and monitoring active; cannot trigger email/SMS storms |
+| Token altered by one character or replaced with guessable string | Rejected, password unchanged |
+| Expired, already-used, or revoked token | Rejected even if the link remains open in a browser |
+| Two concurrent requests using the same token | At most one request succeeds, password state remains consistent |
+| Tampering `user_id` on reset completion request | Server derives account from token, never modifies the wrong account |
+| Token appearing in Referer, logs, or third-party resources | No secret leaks through these channels |
+| New password fails policy or hashing fails | Token is not consumed / no half-baked password state |
+| Password reset succeeds while old sessions exist | Sessions and refresh tokens handled per published policy |
+| Password reset for MFA-enabled account | Login flow still requires MFA; MFA is not auto-disabled |
+| Attacker has read access to recovery email | Channel takeover assessed; high-risk support path requires independent verification |
+| Account using legacy hash | Reset creates a new hash under current algorithm/policy, never keeps weak hash |
 
-### Quan sát vận hành
+### Operational observability
 
-Các tín hiệu hữu ích: lượng yêu cầu reset theo thời gian/IP/tài khoản, tỷ lệ email gửi thành công, tỷ lệ token sai/hết hạn, số lần reset hoàn tất, đăng nhập bất thường sau reset và số vụ hỗ trợ liên quan mất MFA. Log nên dùng mã sự kiện và định danh giả danh hóa theo chính sách bảo vệ dữ liệu; **không log token thô, mật khẩu hoặc toàn bộ URL reset**. Cần cảnh báo khi số lượng reset tăng bất thường nhưng không công khai những tín hiệu có thể giúp liệt kê tài khoản.
+Useful signals: reset request volume over time/IP/account, email delivery success rate, invalid/expired token rate, completed reset count, anomalous post-reset logins, and MFA-loss support tickets. Logs should use event codes and pseudonymized identifiers per data-protection policy; **never log raw tokens, passwords, or full reset URLs**. Alert on abnormal reset spikes without exposing signals that aid account enumeration.
 
-## 9. Ví dụ phân tích thiết kế
+## 9. Design analysis example
 
-Một nền tảng học tập có 30.000 người dùng. Một người báo quên mật khẩu; người này vẫn truy cập email nhưng đã mất điện thoại tạo mã MFA.
+A learning platform has 30,000 users. One user reports forgetting their password; they still have email access but lost the phone generating MFA codes.
 
-Đề xuất sai: gửi đường link email, cho đổi mật khẩu, đăng nhập ngay và tự động tắt MFA. Thiết kế này biến email thành phương thức duy nhất để vượt qua toàn bộ bảo vệ MFA. Nếu email bị chiếm, tài khoản học tập, thông tin cá nhân hoặc quyền quản trị của người dùng có thể bị mất.
+Flawed proposal: send an email link, let them change the password, log them in immediately, and automatically disable MFA. This design turns email into a single factor capable of bypassing all MFA protections. If the email is compromised, the user's learning account, personal data, or administrative privileges can be lost.
 
-Đề xuất phù hợp hơn:
+Better proposal:
 
-1. Gửi liên kết reset ngẫu nhiên, một lần, ngắn hạn về email đã xác minh; yêu cầu vẫn phải qua rate limit và không lộ trạng thái tài khoản.
-2. Cho đặt mật khẩu mới và lưu bằng password hashing phù hợp; tiêu thụ token nguyên tử, thu hồi/đánh giá các phiên theo chính sách và thông báo thay đổi.
-3. Khi đăng nhập lại, **vẫn yêu cầu MFA**. Người dùng có thể dùng phương thức MFA dự phòng hoặc mã khôi phục chưa dùng.
-4. Nếu mất toàn bộ MFA, chuyển sang luồng phục hồi MFA có xác minh riêng; việc email đã được sử dụng để reset mật khẩu không mặc nhiên cho phép gỡ MFA.
-5. Nếu có dấu hiệu email hoặc tài khoản bị xâm nhập, kích hoạt luồng xử lý sự cố với xác minh độc lập và đánh giá thay đổi nhạy cảm gần đây.
+1. Send a random, single-use, short-lived reset link to the verified email; keep request rate limits and account-existence neutrality.
+2. Allow setting a new password and store it with proper password hashing; atomically consume the token, revoke/evaluate sessions per policy, and send a change notice.
+3. On next login, **still require MFA**. The user can use a backup MFA method or an unused recovery code.
+4. If all MFA methods are lost, route to a dedicated MFA recovery workflow with independent verification; using email to reset a password does not automatically permit removing MFA.
+5. If signs point to email or account compromise, trigger an incident workflow with independent verification and review of recent sensitive changes.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao backend chỉ được gửi liên kết khôi phục đến địa chỉ đã xác minh, thay vì địa chỉ bất kỳ người gọi API nhập vào?
-2. Token reset ngẫu nhiên 256 bit và mật khẩu người dùng khác nhau thế nào về cách lưu hash?
-3. Điều gì xảy ra nếu hai request cùng sử dụng một token reset chưa hết hạn mà backend không khóa/tiêu thụ nguyên tử?
-4. Đổi mật khẩu thông qua email có đủ bằng chứng để gỡ MFA không? Vì sao?
-5. Nếu access log ghi URL chứa token, nguy cơ là gì ngay cả khi database chỉ lưu digest?
-6. Khi người dùng chỉ quên mật khẩu, tại sao hệ thống không cần truy xuất mật khẩu gốc từ hash?
+1. Why must the backend send recovery links only to a verified address rather than any address passed by the API caller?
+2. How do a 256-bit random reset token and a user password differ in how their hashes are stored?
+3. What happens if two requests concurrently redeem an unexpired reset token without atomic locking/consumption?
+4. Is resetting a password via email sufficient proof to disable MFA? Why or why not?
+5. If access logs record URLs containing tokens, what is the risk even when the database stores only digests?
+6. When a user merely forgets their password, why does the system not need to retrieve the original password from its hash?
 
-**Ghi nhớ:** hành vi khôi phục tài khoản là một đường đi vào hệ thống xác thực, phải được bảo vệ nghiêm túc như đăng nhập. Token khôi phục cần khó đoán, có hạn, dùng một lần và không lộ; mật khẩu mới phải được hash chuyên dụng với salt và chi phí phù hợp; MFA, phiên và kênh hỗ trợ cần có chính sách độc lập, nhất quán theo mức rủi ro của tài khoản.
+**Takeaway:** account recovery is an entry path into the authentication system and must be protected as strictly as login. Recovery tokens must be unpredictable, time-bounded, single-use, and never leaked; new passwords must use dedicated hashing with appropriate salts and costs; MFA, sessions, and support channels require independent, consistent policies aligned with account risk.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — nguyên tắc trả lời trung tính, token khôi phục, thay đổi mật khẩu và phiên.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — thuật toán password hashing, salt và chi phí.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — xác thực lại và bảo vệ hành động nhạy cảm.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — neutral responses, recovery tokens, password changes, and sessions.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password hashing algorithms, salts, and cost.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication and protecting sensitive actions.

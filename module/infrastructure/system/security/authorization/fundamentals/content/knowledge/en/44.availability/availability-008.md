@@ -1,67 +1,67 @@
-# Version consistency: Bảo đảm các điểm thực thi dùng đúng phiên bản chính sách phân quyền
+# Version consistency: Ensuring enforcement points use the right authorization policy version
 
-## 1. Vì sao version consistency quan trọng?
+## 1. Why does version consistency matter?
 
-Trong một hệ thống phân quyền, quyết định ALLOW hoặc DENY phụ thuộc vào chính sách đang có hiệu lực. Khi policy được cập nhật, các API, worker, gateway và Policy Decision Point (PDP) có thể nhận phiên bản mới ở những thời điểm khác nhau. Trong một khoảng rollout, một request tới node A có thể được đánh giá bằng policy v12, trong khi request tương tự tới node B vẫn dùng v11.
+In an authorization system, ALLOW or DENY outcomes depend on the active policy. When policies update, APIs, workers, gateways, and Policy Decision Points (PDPs) may receive the new version at different times. During a rollout window, a request hitting node A might evaluate against policy v12 while an identical request hitting node B still runs v11.
 
-**Version consistency** là khả năng bảo đảm các thành phần đưa ra quyết định phân quyền dựa trên phiên bản policy và dữ kiện quyền phù hợp với yêu cầu nhất quán đã định nghĩa. Mục tiêu là tránh những quyết định khác nhau ngoài ý muốn do node, cache, region hoặc service đang chạy phiên bản khác nhau.
+**Version consistency** is the capability to ensure decision components evaluate using policy versions and permission facts that satisfy defined consistency requirements. The goal is avoiding unintended divergent decisions caused by nodes, caches, regions, or services running mismatched versions.
 
-Ví dụ:
+Example:
 
 ~~~text
-08:00  Policy v11 cho phép role REPORT_VIEWER đọc report.
-08:10  Security team publish v12 để thu hồi quyền đó.
-08:11  PDP-A đã kích hoạt v12.
-08:11  PDP-B vẫn chạy v11 do rollout chậm.
-08:12  Cùng một user gọi cùng API:
-       request qua A -> DENY
-       request qua B -> ALLOW
+08:00  Policy v11 permits role REPORT_VIEWER to read reports.
+08:10  Security team publishes v12 revoking that permission.
+08:11  PDP-A activates v12.
+08:11  PDP-B still runs v11 due to rollout lag.
+08:12  Same user calls the same API:
+       request via A -> DENY
+       request via B -> ALLOW
 ~~~
 
-Sự khác biệt này có thể gây rò rỉ dữ liệu hoặc tạo trạng thái nghiệp vụ không nhất quán. Với thao tác nhạy cảm, một node cũ có thể tiếp tục cho phép hành động đã bị thu hồi.
+This divergence can leak sensitive data or produce inconsistent business state. For high-risk actions, a lagging node can keep permitting an explicitly revoked operation.
 
-Bài học thuộc chương **Availability** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung liên kết tính sẵn sàng với RBAC, ABAC, ACL cấp đối tượng, tenant, PEP/PDP, quản lý policy, kiểm toán và kiểm thử phân quyền.
+This lesson belongs to the **Availability** chapter of `SECURITY_AUTHORIZATION_FUNDAMENTALS`, connecting availability to RBAC, ABAC, object-level ACLs, tenants, PEP/PDP, policy management, auditing, and authorization testing.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt policy được tạo, được duyệt, được publish và thực sự được kích hoạt tại từng điểm thực thi.
-- Thiết kế version manifest có policy ID, scope, sequence, digest, engine/schema compatibility.
-- Chọn mô hình nhất quán phù hợp với mức rủi ro của action.
-- Triển khai rollout, acknowledgement, fencing và xử lý node stale.
-- Kết hợp policy version với membership, role, ACL, resource revision và cache.
-- Thiết kế rollback có lịch sử, audit và khả năng tái hiện quyết định.
-- Kiểm thử multi-node, multi-region, partial rollout, cache stale, partition và version downgrade.
+- Distinguish when a policy is authored, approved, published, and actually activated at each enforcement point.
+- Design version manifests carrying policy ID, scope, sequence, digest, and engine/schema compatibility.
+- Select consistency models matched to action risk levels.
+- Implement rollouts, acknowledgements, fencing, and stale-node handling.
+- Combine policy versions with membership, roles, ACLs, resource revisions, and caching.
+- Design auditable rollbacks preserving decision reproducibility and history.
+- Test multi-node, multi-region, partial rollouts, stale caches, partitions, and version downgrades.
 
-## 2. Những thứ có version trong một quyết định authorization
+## 2. What is versioned inside an authorization decision?
 
-Một quyết định phân quyền không nhất thiết phụ thuộc vào một version duy nhất. Nó có thể phụ thuộc vào nhiều thành phần:
+An authorization decision rarely depends on a single version number. It can depend on many components:
 
-| Thành phần | Ví dụ version | Thay đổi khi |
+| Component | Version example | Changes when |
 | --- | --- | --- |
-| Policy bundle | `document-access v12` | Rule, target, effect, condition hoặc combining algorithm đổi |
-| Policy schema | `schema-v3` | Cấu trúc input/output hoặc semantics DSL đổi |
-| Policy engine | `engine-5.2` | Cách parse/evaluate hoặc built-in function đổi |
-| Role definition | `role-revision-18` | Role-to-permission mapping đổi |
-| Membership | `membership-rev-8` | User được cấp/thu hồi role hoặc rời tenant |
-| Object ACL | `resource-authz-rev-21` | Owner, grant, visibility hoặc ACL đổi |
-| Resource state | `resource-version-44` | Trạng thái nghiệp vụ ảnh hưởng condition đổi |
-| Context/facts | `facts-snapshot-90` | Thuộc tính động dùng trong ABAC thay đổi |
+| Policy bundle | `document-access v12` | Rules, targets, effects, conditions, or combining algorithms change |
+| Policy schema | `schema-v3` | Input/output shape or DSL semantics change |
+| Policy engine | `engine-5.2` | Parsing, evaluation, or built-in functions change |
+| Role definition | `role-revision-18` | Role-to-permission mappings change |
+| Membership | `membership-rev-8` | User is granted/revoked a role or leaves a tenant |
+| Object ACL | `resource-authz-rev-21` | Owner, grants, visibility, or ACLs change |
+| Resource state | `resource-version-44` | Business state referenced by conditions changes |
+| Context/facts | `facts-snapshot-90` | Dynamic ABAC attributes change |
 
-Một policy bundle v12 có thể được evaluate trên engine v5.2, nhưng nếu policy yêu cầu engine v6 hoặc schema input v4 thì không tương thích. Tương tự, policy v12 có thể đã được cập nhật nhưng membership revision vẫn là dữ liệu cũ.
+Bundle v12 might run on engine v5.2, yet fail or misbehave if it requires engine v6 or input schema v4. Likewise, policy v12 may be live while membership revision remains stale.
 
-Do đó, hệ thống cần phân biệt:
+Therefore, systems must distinguish:
 
-- **Policy version consistency:** các node dùng đúng bundle và semantics policy.
-- **Authorization data consistency:** các node đánh giá trên membership, role, ACL và resource attributes đủ mới.
-- **Decision consistency:** cùng một input snapshot và cùng semantics cho kết quả tương đương.
-- **Enforcement consistency:** PEP thực sự áp dụng quyết định và obligations theo contract.
-- **Audit consistency:** có thể truy ra phiên bản nào đã tạo quyết định và phiên bản nào đang có hiệu lực.
+- **Policy version consistency:** nodes enforce identical policy bundles and semantics.
+- **Authorization data consistency:** nodes evaluate against sufficiently fresh memberships, roles, ACLs, and resource attributes.
+- **Decision consistency:** identical input snapshots and semantics yield identical results.
+- **Enforcement consistency:** PEPs enforce decisions and obligations identically per contract.
+- **Audit consistency:** logs reconstruct exactly which versions produced a decision and which were active.
 
-Chỉ đồng bộ file policy không bảo đảm toàn bộ quyết định đã nhất quán.
+Syncing policy files alone never guarantees end-to-end decision consistency.
 
-## 3. Publish không đồng nghĩa activate
+## 3. Publish does not mean activate
 
-Một thay đổi policy thường đi qua nhiều trạng thái:
+Policy changes typically traverse multiple states:
 
 ~~~text
 DRAFT
@@ -69,28 +69,28 @@ DRAFT
   -> APPROVED
   -> PUBLISHED
   -> DISTRIBUTING
-  -> ACTIVATED (theo từng target)
+  -> ACTIVATED (per target)
   -> VERIFIED
 ~~~
 
-| Trạng thái | Ý nghĩa | Bằng chứng cần có |
+| State | Meaning | Required evidence |
 | --- | --- | --- |
-| DRAFT | Bản nháp đang chỉnh sửa | Author, base version, change ID |
-| VALIDATED | Cú pháp, schema, test cơ bản đạt | Validator/engine version, test result |
-| APPROVED | Được phê duyệt đúng scope và nội dung | Approver, digest được duyệt |
-| PUBLISHED | Bundle bất biến được phát hành | Bundle ID, digest, registry reference |
-| DISTRIBUTING | Các target đang nhận bundle | Target list, delivery status |
-| ACTIVATED | Target đã tải và dùng version mới | Target ID, active version, digest, thời điểm |
-| VERIFIED | Rollout đạt tiêu chí đã định | Acknowledgements, health/consistency checks |
-| FAILED/PARTIAL | Một hoặc nhiều target chưa cập nhật | Lỗi, phạm vi bị ảnh hưởng, remediation |
+| DRAFT | Draft under edit | Author, base version, change ID |
+| VALIDATED | Syntax, schema, baseline tests pass | Validator/engine version, test outcomes |
+| APPROVED | Approved for exact scope and content | Approver, approved digest |
+| PUBLISHED | Immutable bundle released | Bundle ID, digest, registry reference |
+| DISTRIBUTING | Targets receiving bundle | Target list, delivery status |
+| ACTIVATED | Target loaded and serves new version | Target ID, active version, digest, timestamp |
+| VERIFIED | Rollout meets defined criteria | Acknowledgements, health/consistency checks |
+| FAILED/PARTIAL | One or more targets failed to update | Error details, impacted scope, remediation |
 
-**Approved không có nghĩa deployed; published không có nghĩa active trên mọi node.** Khi điều tra một request lúc 08:12, phải biết PDP thực sự dùng bundle nào tại thời điểm đó, không chỉ xem version mới nhất trong registry.
+**Approved does not mean deployed; published does not mean active on every node.** When investigating a 08:12 request, you must know which bundle the PDP actually ran at that instant—not merely the latest version in the registry.
 
-Cần xác định rõ semantics của trạng thái ACTIVE: có thể là active tại một node, tại một region, hay active trên toàn bộ target bắt buộc. Tránh một cột `status=ACTIVE` chung chung che giấu rollout từng phần.
+Define ACTIVE semantics explicitly: active on one node, in one region, or across all mandatory targets. Avoid a vague `status=ACTIVE` column hiding partial rollouts.
 
-## 4. Manifest của một policy bundle
+## 4. Manifest of a policy bundle
 
-Một bundle nên có manifest bất biến để PEP/PDP kiểm tra trước khi kích hoạt.
+Each bundle should ship an immutable manifest verified before activation.
 
 ~~~yaml
 bundle_id: document-access-v12
@@ -110,23 +110,23 @@ approved_change_id: chg-731
 approved_digest: sha256:example-digest
 ~~~
 
-Đây là ví dụ minh họa, digest không phải giá trị hash thật. Manifest có thể bổ sung issuer/signature, environment, dependencies, tenant/global inheritance và thời điểm có hiệu lực.
+This is illustrative; the digest is not a real hash. Manifests can also carry issuer/signature, environment, dependencies, tenant/global inheritance, and effective timestamps.
 
-Một target chỉ nên activate bundle sau khi:
+A target should activate a bundle only after:
 
-1. Xác minh nguồn phát hành và chữ ký nếu dùng signed bundle.
-2. Kiểm tra digest của nội dung nhận được khớp manifest.
-3. Kiểm tra policy schema và engine compatibility.
-4. Xác minh scope đúng môi trường/tenant.
-5. Chạy validation/evaluation smoke test.
-6. Kiểm tra approval gắn với **đúng digest**.
-7. Chuyển active pointer một cách nguyên tử hoặc theo cơ chế không để request thấy bundle nửa ghi.
+1. Verifying publisher provenance and signature (for signed bundles).
+2. Confirming received content digest matches the manifest.
+3. Checking policy schema and engine compatibility.
+4. Confirming scope matches the target environment/tenant.
+5. Running validation/evaluation smoke tests.
+6. Verifying approval binds to the **exact digest**.
+7. Atomically swapping the active pointer so requests never observe half-written bundles.
 
-Version nên có thứ tự so sánh rõ, ví dụ sequence tăng đơn điệu trong một scope. Không so sánh version dạng chuỗi tùy tiện: `v10` có thể bị xếp trước `v9` theo lexicographic order. Nếu có branch hoặc nhiều policy bundle độc lập, định nghĩa version namespace và dependency rõ ràng.
+Versions need an unambiguous ordering, such as monotonically increasing integers per scope. Never sort arbitrary strings: `v10` sorts before `v9` lexicographically. With branches or multiple independent bundles, define explicit version namespaces and dependency references.
 
-## 5. Policy scope: global, tenant và project
+## 5. Policy scopes: global, tenant, and project
 
-Hệ thống đa tenant có thể có policy ở nhiều cấp:
+Multi-tenant platforms often layer policies:
 
 ~~~text
 Platform policy
@@ -135,14 +135,14 @@ Platform policy
               └── Resource ACL / grants
 ~~~
 
-Cần định nghĩa cách kế thừa và kết hợp:
+Define inheritance and combination explicitly:
 
-- Global guard có thể đặt các điều kiện bắt buộc như chặn tài khoản disabled hoặc cấm cross-tenant.
-- Tenant policy có thể bổ sung quyền theo role và quy trình của tenant.
-- Project/resource ACL có thể cấp hoặc thu hẹp quyền trên đối tượng cụ thể, theo combining semantics đã chọn.
-- Exception có thể có scope, expiry, approval và audit riêng.
+- Global guardrails enforce mandatory rules like blocking disabled accounts or forbidding cross-tenant access.
+- Tenant policies add role permissions and tenant workflows.
+- Project/resource ACLs grant or narrow object-level access under chosen combining semantics.
+- Exceptions carry dedicated scopes, expiries, approvals, and audits.
 
-Không được giả định version `tenant-A/v12` thay thế version global hoặc project. Quyết định có thể phụ thuộc một **effective policy composition** gồm nhiều version:
+Never assume `tenant-A/v12` replaces global or project policies. A decision can depend on an **effective policy composition** spanning multiple versions:
 
 ~~~text
 effectivePolicy = compose(
@@ -153,65 +153,65 @@ effectivePolicy = compose(
 )
 ~~~
 
-Một cách triển khai là dùng manifest tổng hợp ghi digest và version của từng dependency. Khi một thành phần đổi, effective policy fingerprint thay đổi. Một cách khác là giữ các revision độc lập trong decision input/key và audit. Chọn một cách có thể truy vết, tránh tạo một con số version duy nhất nhưng không rõ nó đại diện cho những gì.
+One option is generating a composite manifest recording every dependency's digest and version so any change yields a new effective policy fingerprint. Another is tracking independent revisions in decision inputs/keys and audits. Choose a traceable approach rather than inventing a single opaque version number hiding what changed.
 
-**Tenant admin không được thay đổi global policy chỉ vì có quyền quản trị tenant.** Phạm vi publish và activation phải được authorize như một action riêng trên đúng policy resource.
+**Tenant admins must never alter global policies simply because they administer a tenant.** Publishing and activating policies must be authorized separately on the specific policy resource.
 
-## 6. Consistency models và trade-off
+## 6. Consistency models and trade-offs
 
-Không phải mọi action đều cần cùng mức nhất quán. Một số mô hình:
+Not every action requires identical consistency. Common models:
 
-| Mô hình | Ý nghĩa | Đặc điểm |
+| Model | Meaning | Characteristics |
 | --- | --- | --- |
-| Strong/linearizable read | Request đọc được trạng thái mới nhất theo điểm đồng bộ xác định | Chi phí/độ trễ và phụ thuộc nguồn đồng bộ cao hơn |
-| Read-your-writes | Actor thấy thay đổi mình vừa commit trong các request sau | Không tự bảo đảm mọi user/node thấy ngay |
-| Monotonic reads | Một client không quay về version cũ sau khi đã thấy version mới | Cần theo dõi minimum version/session affinity hoặc nguồn version |
-| Bounded staleness | Cho phép dữ liệu cũ trong giới hạn đã định | Phải đo và thực thi giới hạn stale |
-| Eventual consistency | Các node hội tụ sau khi event/replication hoàn tất | Có cửa sổ quyết định khác nhau trong rollout |
+| Strong/linearizable read | Requests observe the latest state past a defined sync point | Higher latency/cost and stronger dependency on sync authority |
+| Read-your-writes | Actors see their own committed edits on subsequent requests | Does not automatically update other users or nodes immediately |
+| Monotonic reads | A client never regresses to an older version after observing a newer one | Requires minimum-version tracking, session affinity, or authoritative reads |
+| Bounded staleness | Permits stale data within a fixed limit | Must measure and enforce staleness ceilings |
+| Eventual consistency | Nodes converge once events/replication complete | Creates divergent decision windows during rollouts |
 
-Đây là các khái niệm nhất quán tổng quát; triển khai cụ thể có thể cung cấp bảo đảm khác nhau. Cần định nghĩa **mốc bắt đầu**, **phạm vi** và **giới hạn** cho từng bảo đảm.
+These are general consistency concepts; specific implementations offer varying guarantees. Define the **starting clock**, **scope**, and **bounds** for each guarantee.
 
-Ví dụ:
+Examples:
 
-- Đọc dashboard ít nhạy cảm có thể chấp nhận bounded staleness vài giây nếu policy và risk owner cho phép.
-- Thu hồi quyền export dữ liệu nhạy cảm có thể yêu cầu request mới sau commit không dùng policy cũ.
-- Cấp quyền admin hoặc thay đổi policy cấp hệ thống cần strong check tại điểm publish/commit.
-- Đối với action thanh toán, policy version nhất quán thôi chưa đủ; trạng thái giao dịch và hạn mức cũng phải đủ mới.
+- Reading low-sensitivity dashboards may tolerate a few seconds of bounded staleness if policy and risk owners approve.
+- Revoking sensitive export access may mandate zero stale-policy usage on new requests after commit.
+- Granting admin roles or editing system-wide policies requires strong checks at publish/commit time.
+- For payment approvals, consistent policy versions alone are insufficient; transaction states and limits must also be fresh.
 
-Không chọn eventual consistency cho mọi thứ chỉ vì triển khai dễ. Cũng không cần strong consistency cho mọi request nếu chi phí làm hệ thống mất sẵn sàng mà không giảm rủi ro đáng kể. Phải đưa yêu cầu vào policy/SLO cụ thể theo action.
+Never pick eventual consistency everywhere merely for ease of implementation. Conversely, do not demand strong consistency everywhere if it sacrifices availability without meaningfully lowering risk. Put explicit requirements into action-level policies/SLOs.
 
-## 7. Xác định consistency contract theo action
+## 7. Defining per-action consistency contracts
 
-Một contract có thể định nghĩa:
+A sample contract:
 
 ~~~text
 Action                         Max accepted policy staleness
 document.read (internal)       5 seconds
-document.export (sensitive)   0 stale version after revocation barrier
-role.grant                    authoritative version at commit
-policy.publish                current approved digest and scope
-payment.approve               current policy + current transaction state
+document.export (sensitive)    0 stale version after revocation barrier
+role.grant                     authoritative version at commit
+policy.publish                 current approved digest and scope
+payment.approve                current policy + current transaction state
 ~~~
 
-Các con số chỉ là ví dụ. Tổ chức phải xác định dựa trên mức nhạy cảm, yêu cầu vận hành và khả năng kỹ thuật.
+Numbers are illustrative only. Organizations must set them based on sensitivity, operational needs, and technical architecture.
 
-Contract nên trả lời:
+Contracts should answer:
 
-1. Tính từ lúc nào: lúc admin submit, approval, database commit hay publish?
-2. Áp dụng cho request mới hay cả request đang chạy/stream đang mở?
-3. Phạm vi node, region, tenant và loại action nào?
-4. Nếu target không xác nhận version mới thì có tiếp tục phục vụ không?
-5. Ai được phép chấp nhận degraded mode và trong bao lâu?
-6. Có cần audit, cảnh báo và hậu kiểm không?
+1. When does the clock start: admin submit, approval, database commit, or publish?
+2. Does it apply to new requests only, or also in-flight requests and open streams?
+3. Which nodes, regions, tenants, and action classes are covered?
+4. If a target fails to confirm the new version, does it keep serving or stop?
+5. Who may authorize degraded mode and for how long?
+6. Are audits, alerts, and post-incident reviews required?
 
-Với **revocation barrier**, hệ thống có thể đánh dấu một revision tối thiểu mà mọi request sau barrier phải đạt trước khi cho phép. Node chưa đạt revision đó phải chặn action tương ứng hoặc route sang target đã cập nhật.
+With a **revocation barrier**, the system sets a minimum revision every post-barrier request must meet before permitting. Nodes below that revision must block affected actions or route to updated targets.
 
-## 8. Control plane và data plane
+## 8. Control plane and data plane
 
-Tách **control plane** quản lý policy khỏi **data plane** thực thi request giúp tổ chức rollout có kiểm soát.
+Separating the policy-managing **control plane** from the request-enforcing **data plane** enables controlled rollouts.
 
-- Control plane: quản trị policy, validate, approve, publish, quản lý manifest/version và theo dõi rollout.
-- Data plane: API/PEP/PDP nhận bundle, activate, đánh giá request và báo trạng thái version đang dùng.
+- Control plane: policy governance, validation, approval, publishing, manifest/version tracking, and rollout monitoring.
+- Data plane: APIs/PEPs/PDPs fetching bundles, activating snapshots, evaluating requests, and reporting active versions.
 
 ~~~mermaid
 flowchart TD
@@ -228,54 +228,54 @@ flowchart TD
   I --> J[Rollout status and audit]
 ~~~
 
-Control plane có thể tạm thời không sẵn sàng trong khi data plane vẫn xử lý request bằng bundle đã kích hoạt, nếu consistency contract cho phép. Ngược lại, nếu policy bắt buộc cập nhật ngay để thu hồi quyền, data plane phải có cơ chế nhận biết target stale và không tiếp tục cấp quyền rủi ro.
+The control plane can go temporarily offline while the data plane continues serving with active bundles if the consistency contract allows. Conversely, when an urgent policy revocation lands, the data plane must detect stale targets and refuse risky grants.
 
-**Availability không có nghĩa cứ giữ node cũ phục vụ mọi action.** Cần định nghĩa action nào có thể degraded và action nào phải fail closed khi không đạt version tối thiểu.
+**Availability does not mean letting stale nodes serve every action.** Specify which actions degrade safely and which must fail closed below minimum versions.
 
-## 9. Rollout policy an toàn
+## 9. Safe policy rollouts
 
-Một quy trình rollout:
+A rollout pipeline:
 
-1. Build bundle từ source đã review.
-2. Validate schema, engine compatibility, dependency và digest.
-3. Chạy test corpus và impact analysis.
-4. Approve digest cụ thể, không chỉ approve policy ID.
-5. Publish bundle bất biến.
-6. Deploy canary tới một số target.
-7. Kiểm tra target báo đúng digest, version và health.
-8. Mở rộng rollout theo batch.
-9. Xác minh toàn bộ target bắt buộc đã đạt version.
-10. Chỉ tuyên bố VERIFIED khi tiêu chí rollout đã được thỏa.
+1. Build bundle from reviewed source.
+2. Validate schema, engine compatibility, dependencies, and digest.
+3. Run test corpus and impact analysis.
+4. Approve the exact digest, not just the policy ID.
+5. Publish immutable bundle.
+6. Deploy canary to a subset of targets.
+7. Verify targets report exact digest, version, and health.
+8. Expand rollout in batches.
+9. Verify all mandatory targets reached the version.
+10. Declare VERIFIED only once rollout criteria are satisfied.
 
-Các chiến lược:
+Rollout strategies:
 
-| Chiến lược | Mô tả | Rủi ro/điều kiện |
+| Strategy | Description | Risks / conditions |
 | --- | --- | --- |
-| Rolling | Cập nhật từng node | Có thời gian chạy song song hai version |
-| Blue/green | Chuẩn bị nhóm mới rồi chuyển traffic | Cần đồng bộ trạng thái/traffic và readiness |
-| Canary | Thử version mới trên một phần target/request | Chọn traffic đại diện, có tiêu chí dừng |
-| Coordinated barrier | Chờ target đạt minimum version trước khi cho action tiếp tục | Có thể giảm availability nếu node không đạt |
-| Shadow evaluation | Evaluate version mới song song nhưng chưa dùng để quyết định | Không thay thế activation; tránh side effect |
+| Rolling | Update nodes sequentially | Two versions run concurrently during transition |
+| Blue/green | Stage new fleet, then shift traffic | Requires state/traffic sync and readiness checks |
+| Canary | Test new version on a slice of targets/requests | Pick representative traffic and explicit abort criteria |
+| Coordinated barrier | Wait until targets hit minimum version before allowing actions | Can hurt availability if nodes lag |
+| Shadow evaluation | Evaluate new version in parallel without affecting decisions | Never replaces activation; avoid side effects |
 
-Với policy mở rộng quyền, canary cần tránh chỉ nhìn tỷ lệ ALLOW/DENY tổng thể; phải phân tích theo action, tenant và test scenario. Với policy thu hồi quyền, một số request canary có thể vẫn bị node cũ cho phép; cần giới hạn traffic và không xem shadow evaluation là biện pháp chặn.
+For permission-expanding policies, canarying must inspect per-action, per-tenant, and test-scenario outcomes—not just aggregate ALLOW/DENY ratios. For permission-revoking policies, canary windows can leave older nodes still permitting; restrict traffic and never treat shadow evaluation as enforcement.
 
-## 10. Activation phải nguyên tử ở từng PDP
+## 10. Activation must be atomic on every PDP
 
-Một PDP không nên để request đọc một bundle đang được ghi dở. Mẫu thực hiện:
+A PDP must never let requests read a partially written bundle. Pattern:
 
 ~~~text
-1. Download bundle v12 vào vùng staging.
-2. Verify signature, digest, schema và engine compatibility.
-3. Compile/prepare evaluator v12 độc lập.
+1. Download bundle v12 into staging area.
+2. Verify signature, digest, schema, and engine compatibility.
+3. Compile/prepare evaluator v12 independently.
 4. Run local smoke tests.
 5. Atomically swap active evaluator pointer: v11 -> v12.
 6. Record active version/digest and activation timestamp.
 7. Emit acknowledgement.
 ~~~
 
-Nếu bước 2–4 thất bại, v12 không được thành active. Nếu swap thất bại, giữ trạng thái cũ theo policy vận hành và báo rollout failure. Nhưng với một **revocation khẩn cấp**, tiếp tục dùng v11 có thể không được phép; controller cần đặt barrier hoặc ngừng action nhạy cảm ở target chưa đạt version.
+If steps 2–4 fail, v12 never becomes active. If the swap fails, retain the prior state per operational policy and report rollout failure. For an **emergency revocation**, however, continuing v11 may be forbidden; the controller must erect a barrier or halt sensitive actions on un-updated targets.
 
-Acknowledgement nên chứa ít nhất:
+Acknowledgements should include at least:
 
 ~~~json
 {
@@ -290,13 +290,13 @@ Acknowledgement nên chứa ít nhất:
 }
 ~~~
 
-Một status `ACTIVE` không có target ID hoặc digest không đủ chứng minh node đã chạy đúng nội dung được duyệt.
+A generic `ACTIVE` status lacking `target_id` or `digest` does not prove the node runs the exact approved content.
 
-## 11. Stale node và version fencing
+## 11. Stale nodes and version fencing
 
-Một node có thể chậm do mất kết nối registry, event bus, replication hoặc do lỗi deploy. Đừng giả định node stale tự biết nó stale.
+Nodes can fall behind due to registry disconnects, event-bus loss, replication lag, or failed deploys. Never assume stale nodes realize they are stale.
 
-Một cơ chế **fencing** có thể yêu cầu request/action nhạy cảm phải đạt minimum sequence:
+A **fencing** mechanism can mandate a minimum sequence for sensitive requests/actions:
 
 ~~~text
 requiredPolicySequence(tenant, policy) = 12
@@ -305,20 +305,20 @@ PDP-A active sequence = 12 -> action may proceed
 PDP-B active sequence = 11 -> action is fenced
 ~~~
 
-PEP có thể:
+The PEP can:
 
-- Route request sang target đủ version.
-- Từ chối action nhạy cảm với lỗi availability có thể retry.
-- Chặn một nhóm action cho tới khi node cập nhật.
-- Tiếp tục các action ít nhạy cảm theo bounded-staleness contract nếu được cho phép.
+- Route requests to up-to-date targets.
+- Reject sensitive actions with a retryable availability error.
+- Pause an action class until the node catches up.
+- Continue low-sensitivity actions under bounded-staleness rules if permitted.
 
-Fencing token/minimum sequence phải đến từ nguồn có thẩm quyền, được xác thực và không thể bị client hạ xuống. Nếu PEP lấy minimum sequence từ cache stale, fence có thể mất tác dụng.
+Fencing tokens/minimum sequences must come from an authenticated, authoritative source that clients cannot downgrade. If a PEP reads minimum sequences from a stale cache, fencing breaks down.
 
-Khi node reconnect, nó phải lấy current manifest/revision, xác minh rồi activate. Không phát lại một version cũ chỉ vì nó là message đến sau.
+On reconnect, nodes pull the current manifest/revision, verify, and activate. Never replay an older version just because its message arrived last.
 
-## 12. Version monotonicity và chống downgrade
+## 12. Version monotonicity and anti-downgrade protection
 
-Một node không nên tự động quay từ v12 về v11 chỉ vì event v11 đến trễ. Version sequence cần so sánh theo scope và chỉ cho phép chuyển tiến trong quy trình bình thường.
+A node must never revert from v12 to v11 simply because an old v11 event arrived late. Compare sequences within scope and enforce forward progression during normal workflows.
 
 ~~~text
 if incoming.sequence < active.sequence:
@@ -329,17 +329,17 @@ else:
     validate and prepare incoming version
 ~~~
 
-Nếu cùng sequence nhưng digest khác, đây là xung đột nghiêm trọng: cùng một version ID đang đại diện cho hai nội dung. Không tự chọn bản nhận sau cùng.
+Identical sequence numbers with different digests signal a critical conflict: one version ID maps to two contents. Never silently pick whichever arrived last.
 
-Rollback cũng không nên được biểu diễn như downgrade âm thầm. Nếu v12 có lỗi và cần khôi phục hành vi tương đương v11, hãy phát hành **v13** chứa nội dung phục hồi hoặc bundle được tham chiếu/đóng gói lại theo contract. Như vậy lịch sử cho biết v12 từng có hiệu lực và v13 được tạo để phục hồi.
+Rollbacks should also never be silent downgrades. If v12 has a bug and v11 semantics must return, publish **v13** carrying the restored/re-referenced bundle per contract. History then accurately shows v12 was once active and v13 restored prior behavior.
 
-Trong môi trường có branch/parallel tenant policy, sequence phải nằm trong đúng namespace. Không so sequence của Acme với sequence của Beta hoặc global policy như thể chúng cùng một bộ đếm.
+With branched or per-tenant policies, keep sequences scoped to their exact namespace. Never compare Acme's sequence numbers against Beta's or global policy counters as if they shared one counter.
 
-## 13. Policy version và authorization data version phải khớp
+## 13. Policy versions and authorization data versions must align
 
-Giả sử policy v12 yêu cầu role `REPORT_EXPORTER`, nhưng một replica membership vẫn trả role mapping cũ. PDP dùng policy mới trên dữ kiện cũ vẫn có thể cấp quyền sai. Chiều ngược lại, policy v11 cũ có thể kết hợp với ACL v21 mới tạo quyết định không theo một snapshot được mong muốn.
+Suppose policy v12 requires `REPORT_EXPORTER`, yet a stale membership replica returns old role mappings. Even with the new policy, stale facts yield wrong grants. Conversely, old policy v11 combined with new ACL v21 creates unintended mixed snapshots.
 
-Một decision input có thể mang version vector:
+Decision inputs can carry a version vector:
 
 ~~~json
 {
@@ -364,19 +364,19 @@ Một decision input có thể mang version vector:
 }
 ~~~
 
-Đây là một ví dụ **version vector**, không phải một version duy nhất. Có thể không cần mọi thành phần cho mọi policy, nhưng dependency nào ảnh hưởng condition phải được đưa vào consistency contract.
+This illustrates a **version vector**, not one scalar version. Not every policy needs every field, yet every dependency referenced by conditions belongs in the consistency contract.
 
-Các chiến lược:
+Strategies:
 
-- Đọc các revision từ nguồn có thẩm quyền đủ mới.
-- Nếu nhiều nguồn không có transaction chung, định nghĩa snapshot/version contract hoặc chấp nhận bounded staleness rõ ràng.
-- Không trộn fact từ hai phiên bản không tương thích mà không có semantics.
-- Khi facts cần thiết không thể xác minh, trả ERROR/INDETERMINATE và PEP fail closed.
-- Lưu revision đã dùng trong decision audit để có thể điều tra.
+- Read revisions from sufficiently fresh authoritative sources.
+- When multiple stores lack shared transactions, define snapshot/version contracts or explicit bounded staleness.
+- Never mix facts across incompatible versions without defined semantics.
+- Whenever required facts cannot be verified, return ERROR/INDETERMINATE and fail closed at the PEP.
+- Record used revisions in decision audits for investigation.
 
-## 14. Cache phải gắn với policy và fact versions
+## 14. Caches must bind policy and fact versions
 
-Cache key chỉ chứa subject/action/resource có thể tái sử dụng kết quả sau khi policy hoặc ACL đổi.
+Cache keys keyed only by subject/action/resource serve stale outcomes after policies or ACLs change.
 
 ~~~text
 authz:{tenant}:{subject}:{action}:{resource}:
@@ -387,25 +387,25 @@ authz:{tenant}:{subject}:{action}:{resource}:
   context={fingerprint}
 ~~~
 
-Khi request mới đọc version mới, nó tạo key mới; entry cũ có thể được dọn theo TTL/LRU. Cách này giúp tránh đọc nhầm decision cũ **nếu revision được lấy đủ mới**.
+When new requests read updated revisions, keys rotate automatically while old entries age out via TTL/LRU. This prevents stale hits **provided revision numbers themselves are read fresh enough**.
 
-Eviction event hỗ trợ dọn L1/L2, nhưng không thay thế version authoritative. Một node offline có thể bỏ lỡ broadcast. TTL cũng chỉ giới hạn thời gian, không bảo đảm quyền mới có hiệu lực tức thời.
+Eviction broadcasts help clear L1/L2 caches but cannot replace authoritative versioning; offline nodes miss broadcasts, and TTLs bound time rather than guaranteeing instant effect.
 
-Không cache ERROR như ALLOW/DENY. Không để cache decision sống lâu hơn token, session, temporary grant hoặc thời hạn context liên quan. Với action nhạy cảm, có thể bỏ qua decision cache và kiểm tra lại quyền ở thời điểm commit.
+Never cache ERROR as ALLOW or DENY. Never let cached decisions outlive tokens, sessions, temporary grants, or context lifetimes. For sensitive actions, bypass decision caches and re-check permissions at commit time.
 
-## 15. Request đang chạy khi policy thay đổi
+## 15. In-flight requests during policy changes
 
-Một câu hỏi khó: nếu request bắt đầu lúc policy v11 còn active, nhưng policy v12 được kích hoạt trước khi request commit, request nên dùng version nào?
+A subtle question: if a request starts while v11 is active, yet v12 activates before commit, which version governs?
 
-Cần định nghĩa theo loại action:
+Define rules by action type:
 
-- **Read request ngắn:** có thể pin một policy snapshot tại thời điểm authorize và dùng nhất quán trong toàn request, nếu contract cho phép.
-- **Long-running stream/download:** cần quy tắc về thời điểm mở stream, thời gian stream và việc revocation có dừng stream đang chạy không.
-- **Async export/job:** cần xác định quyền được kiểm tra khi tạo job, khi worker thực thi và khi user tải kết quả.
-- **Sensitive mutation:** kiểm tra quyền và trạng thái tại transaction/commit hoặc dùng version fence để ngăn commit theo policy đã hết hiệu lực.
-- **Admin action/policy publish:** cần kiểm tra version/digest hiện hành và approval tại điểm commit.
+- **Short read requests:** may pin one policy snapshot at authorization time for intra-request consistency, if permitted by contract.
+- **Long-running streams/downloads:** define rules at stream open, periodic re-checks, and whether revocations terminate active streams.
+- **Async exports/jobs:** define checks at enqueue time, worker execution time, and download time.
+- **Sensitive mutations:** re-check permissions and state at transaction/commit time or enforce version fences rejecting obsolete-policy commits.
+- **Admin actions / policy publishing:** verify current versions/digests and approvals at commit time.
 
-Một request nên **pin** decision metadata:
+Requests should **pin** decision metadata:
 
 ~~~text
 requestId
@@ -419,69 +419,69 @@ resourceAuthorizationRevision
 decisionTime
 ~~~
 
-Pin giúp request nhất quán với chính nó và audit được version. Nhưng pin không tự cho phép một action nhạy cảm commit theo version đã bị thu hồi; điều đó phụ thuộc revocation contract và điểm kiểm tra cuối.
+Pinning keeps a single request internally consistent and auditable, yet never permits sensitive mutations to commit under revoked versions—that depends on revocation contracts and commit-time checks.
 
-## 16. Rollback là version mới và có audit
+## 16. Rollbacks are new audited versions
 
-Ví dụ:
+Example:
 
 ~~~text
-v11: policy trước thay đổi
-v12: policy mở quyền export quá rộng
-v13: khôi phục logic gần với v11 sau khi phát hiện sự cố
+v11: pre-change policy
+v12: policy overly broadening export permissions
+v13: restores logic near v11 after incident discovery
 ~~~
 
-Không xóa v12 hoặc ghi đè nội dung v12 bằng v11. Giữ snapshot/digest để điều tra các request đã dùng v12.
+Never delete v12 or overwrite v12 with v11's bytes. Preserve v12's snapshot and digest to investigate requests evaluated while v12 was live.
 
-Rollback phải có:
+Rollbacks require:
 
-- Người yêu cầu, người phê duyệt và lý do/incident.
-- Bundle mới có sequence và digest mới.
-- Kiểm tra engine/schema compatibility.
-- Phạm vi target và trạng thái activation.
-- Minimum version/fencing nếu cần chặn v12.
-- Kiểm tra lại các decision cache và facts revision.
-- Audit về thời điểm từng node rời version lỗi.
-- Hậu kiểm dữ liệu đã được truy cập hoặc thay đổi trong thời gian v12 active.
+- Requester, approver, and incident rationale.
+- A new bundle carrying a new sequence and digest.
+- Engine/schema compatibility checks.
+- Target scope and activation verification.
+- Minimum version/fencing if v12 must be actively fenced out.
+- Re-checking decision caches and fact revisions.
+- Auditing when each node left the faulty version.
+- Post-incident review of data accessed or modified while v12 was active.
 
-Rollback không thể hoàn tác một dữ liệu đã bị đọc, tải hoặc gửi ra ngoài. Nếu v12 đã cho phép export, cần điều tra các export job và file đã phát hành; policy v13 chỉ ngăn hành vi tiếp diễn.
+Rollbacks cannot un-read or un-download leaked data. If v12 permitted unauthorized exports, investigate export jobs and generated files; v13 only stops ongoing exposure.
 
-## 17. Multi-region và replication lag
+## 17. Multi-region and replication lag
 
-Trong hệ thống đa vùng, control plane có thể publish ở region A trước, sau đó bundle được replicate sang region B/C. Nếu traffic được định tuyến theo latency, cùng user có thể nhận quyết định khác nhau khi đi qua các region.
+In multi-region deployments, the control plane may publish in region A first, then replicate bundles to regions B/C. Latency-based routing can send the same user to regions running different versions.
 
-Các lựa chọn:
+Options:
 
-1. **Regional activation tracking:** mỗi region báo version/digest active.
-2. **Global barrier:** chỉ cho action nhạy cảm khi tất cả region bắt buộc đạt minimum version.
-3. **Routing theo version:** route request tới region đủ version trong thời gian rollout.
-4. **Bounded staleness:** cho phép một số action tiếp tục với version cũ trong giới hạn được chấp thuận.
-5. **Emergency deny/fence:** truyền một guard/epoch thu hồi tối thiểu qua cơ chế có thẩm quyền.
+1. **Regional activation tracking:** each region reports its active version/digest.
+2. **Global barriers:** permit sensitive actions only after all mandatory regions reach the minimum version.
+3. **Version-aware routing:** route requests to up-to-date regions during rollouts.
+4. **Bounded staleness:** allow low-sensitivity actions on older versions within approved bounds.
+5. **Emergency deny/fence:** push a minimal authoritative revocation epoch/guard.
 
-Cần phân biệt bundle replication thành công với PDP thật sự đã activate. Region B có thể đã download v12 nhưng chưa load thành công; registry replica ghi v12 không chứng minh data plane đã dùng nó.
+Distinguish successful bundle replication from actual PDP activation. Region B might have downloaded v12 without loading it; registry replicas showing v12 do not prove the data plane enforces it.
 
-Khi network partition xảy ra, không thể đồng thời giả định mọi node vừa phục vụ action nhạy cảm như bình thường vừa có được version mới nhất. Policy cần chọn giữa availability và việc chặn action cho tới khi consistency được khôi phục.
+During network partitions, systems cannot simultaneously serve sensitive actions everywhere and guarantee every node holds the latest version. Policy must choose between availability and blocking until consistency recovers.
 
-## 18. Availability khi không thể lấy version mới
+## 18. Availability when new versions cannot be fetched
 
-Một PDP có thể không truy cập registry hoặc version service. Cách xử lý phải theo action và consistency contract:
+A PDP may lose access to the registry or version service. Handling depends on action sensitivity and consistency contracts:
 
-| Tình huống | Hướng xử lý |
-| --- | --- |
-| Node có bundle đã verify, còn trong bounded-staleness cho action đọc ít nhạy cảm | Có thể tiếp tục theo contract, ghi metric |
-| Node chưa đạt minimum version của action nhạy cảm | Fence/route/reject; không dùng policy cũ để cấp quyền |
-| Không xác minh được digest/chữ ký | Không activate bundle |
-| Policy schema không tương thích engine | Giữ trạng thái chưa activate, báo lỗi |
-| PIP không lấy được membership/ACL bắt buộc | ERROR, không cấp quyền từ dữ kiện tùy tiện |
-| Control plane tạm offline, không có revocation khẩn cấp | Data plane có thể tiếp tục bundle active nếu contract cho phép |
-| Có revocation khẩn cấp trong lúc partition | Dùng barrier/fence đáng tin cậy hoặc chặn action bị ảnh hưởng |
-| Rollout chỉ thành công một phần | Trạng thái PARTIAL, không báo toàn hệ thống VERIFIED |
+| Situation | Handling |
+|---|---|
+| Node holds verified bundle within bounded staleness for low-risk reads | May continue per contract; emit metrics |
+| Node lacks minimum version for sensitive action | Fence/route/reject; never authorize via stale policy |
+| Unable to verify digest/signature | Do not activate bundle |
+| Policy schema incompatible with engine | Keep unactivated; report error |
+| PIP fails to fetch mandatory membership/ACL | ERROR; never authorize from guessed attributes |
+| Control plane temporarily offline, no emergency revocation | Data plane may continue active bundle if contract permits |
+| Emergency revocation during partition | Enforce reliable barriers/fences or block affected actions |
+| Partial rollout succeeds on subset of nodes | Report PARTIAL status, never global VERIFIED |
 
-**Fail closed không đồng nghĩa toàn bộ hệ thống phải ngừng hoạt động.** Có thể giới hạn fail-closed cho các action bị ảnh hưởng, còn những action công khai hoặc ít nhạy cảm tiếp tục theo policy riêng. Ngược lại, không dùng availability làm lý do mặc định chấp nhận stale ALLOW cho mọi action.
+**Fail closed does not mean shutting down the whole system.** Restrict fail-closed behavior to impacted actions while letting public or low-risk paths follow separate policies. Conversely, never use availability as an excuse to accept stale ALLOWs universally.
 
-## 19. PEP và PDP cần biết version của nhau
+## 19. PEPs and PDPs must know each other's versions
 
-Nếu PEP gọi PDP từ xa, response nên có metadata version:
+When PEPs call remote PDPs, responses should return version metadata:
 
 ~~~json
 {
@@ -498,17 +498,17 @@ Nếu PEP gọi PDP từ xa, response nên có metadata version:
 }
 ~~~
 
-PEP có thể kiểm tra response có đáp ứng minimum version/freshness yêu cầu của action không. Nếu PDP trả v11 nhưng request yêu cầu tối thiểu v12, PEP không được coi ALLOW v11 là đủ.
+The PEP can check whether the response meets the action's minimum version/freshness requirement. If the PDP returns v11 while the request demands at least v12, the PEP must refuse to honor v11's ALLOW.
 
-Với embedded PDP, version metadata nên gắn với evaluator instance được swap nguyên tử. Với distributed PDP, PEP cần xác thực nguồn response và tránh nhận response cũ/replayed ngoài contract.
+For embedded PDPs, tie version metadata to atomically swapped evaluator instances. For distributed PDPs, authenticate response origins and block stale/replayed responses outside contract bounds.
 
-Nếu có nhiều PEP độc lập, hãy thống nhất protocol version, action naming, tenant scope, handling của ERROR và obligations. Một service trả ALLOW nhưng service downstream hiểu obligation khác nhau cũng là một dạng enforcement inconsistency.
+With multiple independent PEPs, standardize protocol versions, action names, tenant scoping, ERROR handling, and obligations. One service emitting ALLOW while downstream services misinterpret obligations causes enforcement inconsistency too.
 
-## 20. Policy compatibility và thay đổi schema
+## 20. Policy compatibility and schema evolution
 
-Một bundle mới có thể dùng thuộc tính mới `subject.clearance_rank` hoặc function mới `isManagedDevice`. Nếu một PDP cũ chưa hiểu thuộc tính/function đó, nó không nên âm thầm bỏ qua condition.
+A new bundle may reference a new attribute `subject.clearance_rank` or function `isManagedDevice`. Older PDPs unfamiliar with that attribute/function must never silently ignore the condition.
 
-Ví dụ:
+Example:
 
 ~~~text
 v11:
@@ -520,22 +520,22 @@ v12:
     AND subject.deviceTrust == "MANAGED"
 ~~~
 
-Nếu engine cũ không nhận ra `deviceTrust` và coi điều kiện đó là true hoặc bỏ qua, v12 có thể mở quyền rộng hơn. Ngược lại, coi mọi thuộc tính mới là false có thể gây outage. Contract nên quy định unknown field/function là validation error hoặc ERROR/INDETERMINATE; bundle không tương thích không được activate.
+If an old engine ignores unknown `deviceTrust` or treats it as true, v12 accidentally widens access. Conversely, treating any unknown attribute as false can cause outages. Contracts should reject unknown fields/functions as validation errors or ERROR/INDETERMINATE; incompatible bundles must never activate.
 
-Một chiến lược migration:
+Migration sequence:
 
-1. Triển khai PIP/PEP hỗ trợ field/function mới trước.
-2. Kiểm tra version capability của mọi target.
-3. Publish policy bundle yêu cầu capability mới.
-4. Fence node chưa hỗ trợ.
-5. Xác nhận activation và kết quả test.
-6. Chỉ sau đó loại bỏ code/field cũ theo kế hoạch.
+1. Deploy PIPs/PEPs supporting the new fields/functions first.
+2. Verify capability versions across all targets.
+3. Publish policy bundles using the new capabilities.
+4. Fence out targets lacking support.
+5. Verify activation and tests.
+6. Retire legacy code/fields afterward on schedule.
 
-Dùng schema version và engine compatibility range trong manifest. Không dựa vào “cùng file YAML nên node nào cũng chạy được”.
+Specify schema versions and engine compatibility ranges in manifests rather than assuming "it's the same YAML file so every node can run it."
 
-## 21. Monitoring và audit version consistency
+## 21. Monitoring and auditing version consistency
 
-Metrics vận hành nên có:
+Operational metrics should include:
 
 ~~~text
 authorization_policy_active_sequence{region="a",scope="tenant"} 12
@@ -546,52 +546,52 @@ authorization_policy_eval_error_total 7
 authorization_policy_min_version_rejected_total 4
 ~~~
 
-Tên metric minh họa. Tránh đưa raw user ID, resource ID hoặc tenant nhạy cảm làm label cardinality cao. Có thể dùng region, action class, policy family hoặc tenant tier nếu phù hợp.
+Metric names are illustrative. Avoid high-cardinality labels like raw user IDs, resource IDs, or sensitive tenant IDs; use region, action class, policy family, or tenant tier where helpful.
 
-Audit decision nên ghi:
+Decision audits should capture:
 
-- Request/trace ID và actor reference.
-- Action, resource type/reference an toàn, tenant scope.
+- Request/trace ID and actor reference.
+- Action, safe resource type/reference, tenant scope.
 - Decision ALLOW/DENY/ERROR.
-- Policy ID, sequence, digest, engine/schema version.
-- Membership/role/ACL/resource revisions đã dùng.
-- PDP target/region và decision source (local/remote/cache).
-- Thời điểm đánh giá và outcome thực tế.
+- Policy ID, sequence, digest, and engine/schema versions.
+- Membership/role/ACL/resource revisions used.
+- PDP target/region and decision source (local/remote/cache).
+- Evaluation timestamp and actual outcome.
 
-Sự kiện rollout cần ghi ai publish, digest được duyệt, target nào đã activate, target nào stale và khi nào hoàn tất. Nếu cùng request qua nhiều service, trace/correlation ID giúp liên kết các quyết định và version được dùng.
+Rollout events should record publisher, approved digest, targets activated, stale targets, and completion time. Trace/correlation IDs link multi-service decisions and versions across hops.
 
-Không log token, credential, nội dung policy nhạy cảm hoặc full input facts nếu không có mục đích và quyền truy cập. Audit store cũng phải có retention, integrity và phân quyền đọc phù hợp.
+Never log tokens, credentials, sensitive policy contents, or full raw inputs without clear authorization and access controls. Audit stores also require retention, integrity, and read access controls.
 
-## 22. Kiểm thử version consistency
+## 22. Testing version consistency
 
-Tạo môi trường test gồm ít nhất hai API/PDP instances và hai tenant. Có policy v11/v12/v13, membership revision 7/8, ACL revision 3/4, bundle registry, event bus có thể delay/duplicate/out-of-order và controlled clock.
+Build a test environment with at least two API/PDP instances and two tenants, plus policies v11/v12/v13, membership revisions 7/8, ACL revisions 3/4, a bundle registry, a delay/duplicate/reorder-capable event bus, and controllable clocks.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Hai PDP cùng active v12, cùng input snapshot | Decision tương đương |
-| PDP-A v12, PDP-B v11 trong rollout | Target/version được ghi rõ; action theo contract được fence hoặc bounded stale |
-| Publish v12 nhưng PDP chưa activate | Không báo toàn bộ hệ thống đã active |
-| Bundle digest không khớp manifest | Reject, không activate |
-| Approver duyệt digest A, deploy digest B | Publish/activation bị chặn |
-| Engine không hỗ trợ schema/function yêu cầu | Không activate |
-| Event v12 đến trước v11 | Active sequence không lùi |
-| Cùng sequence nhưng digest khác | Conflict/security alert |
-| Node offline bỏ lỡ invalidation | Không dùng stale version vượt freshness/minimum-version contract |
-| Một region active v12, region khác v11 | Global status là PARTIAL; action theo policy |
-| Role bị thu hồi nhưng policy version không đổi | Membership revision phải làm decision đổi |
-| Policy đổi nhưng ACL revision cũ | Không dùng snapshot không tương thích nếu contract yêu cầu đồng bộ |
-| Cache key thiếu policy sequence | Test phải phát hiện decision v11 được dùng dưới v12 |
-| Request đã authorize v11, commit sau revocation barrier | Sensitive mutation bị chặn/rechecked |
-| Rollback v12 bằng v13 | Lịch sử v12 giữ nguyên; v13 có digest mới |
-| PDP timeout khi cần version mới | Không dùng stale ALLOW ngoài contract |
-| Control plane offline, node có bundle hợp lệ | Hành vi đúng bounded-staleness/degraded-mode policy |
-| Node mới khởi động | Lấy manifest/version có thẩm quyền trước action nhạy cảm |
-| Tenant Acme publish policy | Không thay version policy của Beta/global ngoài scope |
-| Audit quyết định | Có policy digest, engine và input revisions |
-| PEP yêu cầu min version 12, PDP trả v11 ALLOW | PEP không thực thi |
-| Search/export/worker dùng policy khác API đọc | Integration test phát hiện enforcement mismatch |
+| Both PDPs active on v12, identical input snapshot | Equivalent decisions |
+| PDP-A v12, PDP-B v11 mid-rollout | Target versions visible; actions fenced or bounded-stale per contract |
+| Publish v12 before PDPs activate | System does not report global activation |
+| Bundle digest mismatches manifest | Rejected, never activated |
+| Approver approves digest A, deploy attempts digest B | Publish/activation blocked |
+| Engine lacks required schema/function | Never activates |
+| v12 event arrives before v11 | Active sequence never regresses |
+| Same sequence with different digests | Conflict / security alert |
+| Offline node misses invalidation | Never uses stale versions past freshness/min-version bounds |
+| One region active v12, another v11 | Global status is PARTIAL; actions obey policy |
+| Role revoked without policy version change | Updated membership revision flips decision |
+| Policy updates while ACL revision is stale | Incompatible snapshot rejected if sync required |
+| Cache key omits policy sequence | Test catches v11 decision leaking under v12 |
+| Request authorized under v11 commits post-revocation barrier | Sensitive mutation blocked/rechecked |
+| Rollback v12 via v13 | v12 history preserved; v13 carries new digest |
+| PDP times out needing fresh version | Rejects stale ALLOW beyond contract |
+| Control plane offline, node holds valid bundle | Obeys bounded-staleness / degraded-mode policy |
+| Newly booted node | Fetches authoritative manifest/version before sensitive actions |
+| Tenant Acme publishes policy | Beta/global policies remain untouched |
+| Decision audit | Captures policy digest, engine, and fact revisions |
+| PEP requires min version 12, PDP returns v11 ALLOW | PEP refuses to execute |
+| Search/export/worker uses different policy than read API | Integration test catches enforcement mismatch |
 
-### Bất biến tự động hóa
+### Automated invariants
 
 ~~~text
 assert activated_bundle_digest == approved_bundle_digest
@@ -605,39 +605,39 @@ assert sensitive_action_never_uses_stale_allow_beyond_contract
 assert tenant_policy_update_does_not_change_unrelated_scope
 ~~~
 
-Không chỉ unit test parser hoặc deployment controller. Cần integration test qua PEP thật, multi-instance, multi-region simulation, cache, worker, search và export. Test phải xác minh cả **decision** lẫn **side effect**.
+Do not stop at parser or controller unit tests. Run integration tests across real PEPs, multi-instance/multi-region simulations, caches, workers, search, and exports, verifying both **decisions** and **side effects**.
 
-## 23. Bài tập thực hành: triển khai policy v12 trên nhiều PDP
+## 23. Hands-on exercise: deploying policy v12 across multiple PDPs
 
-Một SaaS có hai tenant Acme và Beta. Policy `document-access` v11 cho phép `REPORT_VIEWER` đọc tài liệu cùng tenant. v12 yêu cầu thêm điều kiện clearance và thu hồi quyền đọc tài liệu `RESTRICTED` cho role này. Có ba PDP: hai node ở region A, một node ở region B; API có L1 decision cache và PIP membership/ACL.
+A SaaS hosts tenants Acme and Beta. Policy `document-access` v11 permits `REPORT_VIEWER` to read same-tenant documents. v12 adds a clearance condition and revokes reading `RESTRICTED` documents for that role. Three PDPs run: two in region A, one in region B; the API has an L1 decision cache and PIP membership/ACL lookups.
 
-Yêu cầu:
+Requirements:
 
-1. Định nghĩa manifest v11/v12, policy scope, sequence, digest, engine/schema compatibility.
-2. Thiết kế trạng thái draft/approved/published/distributing/active/verified.
-3. Chọn consistency contract riêng cho document.read, document.export và policy.publish.
-4. Thiết kế canary/rolling rollout và cách xác nhận từng target active đúng digest.
-5. Định nghĩa minimum version/fencing cho action nhạy cảm trong lúc rollout.
-6. Gắn membership revision, ACL revision và policy sequence vào decision/cache/audit.
-7. Mô phỏng event đến sai thứ tự, node offline, cache fill race, region partition và engine cũ.
-8. Thiết kế rollback bằng v13, giữ bằng chứng các request đã dùng v12.
-9. Viết integration test chứng minh user không đọc được tài liệu RESTRICTED sau khi revocation barrier có hiệu lực.
-10. Xác định hành vi khi control plane không khả dụng nhưng data plane vẫn có bundle active.
+1. Define v11/v12 manifests, policy scopes, sequences, digests, and engine/schema compatibility.
+2. Design draft/approved/published/distributing/active/verified lifecycle states.
+3. Define distinct consistency contracts for `document.read`, `document.export`, and `policy.publish`.
+4. Design canary/rolling rollout and verification that each target activated the exact digest.
+5. Define minimum-version fencing for sensitive actions during rollout.
+6. Bind membership revisions, ACL revisions, and policy sequences across decisions, caches, and audits.
+7. Simulate out-of-order events, offline nodes, cache-fill races, region partitions, and legacy engines.
+8. Design rollback via v13 while preserving evidence of requests served under v12.
+9. Write an integration test proving users cannot read RESTRICTED documents once the revocation barrier takes effect.
+10. Specify behavior when the control plane is down while the data plane holds active bundles.
 
-### Checklist trước khi phát hành
+### Pre-release checklist
 
-- Có phân biệt version được approve, publish và thực sự active tại mỗi target không?
-- Bundle có digest bất biến và approval gắn đúng digest/scope không?
-- Policy schema, engine version và function/attribute dependency có tương thích?
-- Version sequence có monotonic theo đúng policy scope?
-- Có consistency contract theo action và mốc bắt đầu rõ?
-- Request nhạy cảm có minimum version hoặc revocation barrier?
-- Membership, role, ACL và resource revision có được tính cùng policy version?
-- L1/L2 cache có gắn version và xử lý node bỏ lỡ event?
-- Multi-region partial rollout có được thể hiện đúng trạng thái?
-- Rollback tạo version mới, không xóa lịch sử?
-- PEP có kiểm tra PDP version/freshness và không thực thi stale ALLOW?
-- Audit có thể tái hiện policy, engine và fact versions đã dùng?
-- Integration tests có mô phỏng partition, race, downgrade và side effect?
+- Are approved, published, and target-activated versions clearly distinguished?
+- Do bundles have immutable digests with approvals bound to exact digests and scopes?
+- Are policy schemas, engine versions, and function/attribute dependencies compatible?
+- Are version sequences monotonic within exact policy scopes?
+- Are per-action consistency contracts and clock start points clear?
+- Do sensitive requests enforce minimum versions or revocation barriers?
+- Are membership, role, ACL, and resource revisions tracked alongside policy versions?
+- Do L1/L2 caches include versions and handle nodes that missed events?
+- Are multi-region partial rollouts surfaced accurately?
+- Do rollbacks create new versions without erasing history?
+- Do PEPs check PDP versions/freshness and reject stale ALLOWs?
+- Can audits reconstruct exact policy, engine, and fact versions used?
+- Do integration tests simulate partitions, races, downgrades, and side effects?
 
-**Ghi nhớ:** **Version consistency bảo đảm các điểm thực thi đưa ra quyết định theo đúng phiên bản policy và dữ kiện quyền mà hệ thống cam kết.** Publish không đồng nghĩa activate, và activate ở một node không chứng minh toàn cluster đã cập nhật. Cần bundle bất biến, digest được duyệt, rollout có acknowledgement, version monotonic, revision cho membership/ACL, consistency contract theo action, fencing khi cần, rollback có lịch sử và kiểm thử phân tán. Với hành động nhạy cảm, không được dùng stale ALLOW vượt giới hạn đã định chỉ để duy trì availability.
+**Key takeaway:** **Version consistency ensures enforcement points decide using the exact policy versions and permission facts the system committed to.** Publishing is not activating, and one node activating does not update the whole cluster. Success requires immutable bundles, digest-bound approvals, acknowledged rollouts, monotonic versions, membership/ACL revisions, action-specific consistency contracts, fencing where needed, history-preserving rollbacks, and distributed testing. For sensitive actions, never honor stale ALLOWs past defined bounds merely to preserve availability.

@@ -1,110 +1,110 @@
-# Federated identity — Danh tính liên kết giữa các hệ thống
+# Federated identity — Identity federation across systems
 
-## 1. Federated identity là gì?
+## 1. What is federated identity?
 
-**Federated identity** (danh tính liên kết, hay liên kết định danh) là mô hình trong đó một hệ thống **dựa vào kết quả xác thực do một hệ thống khác phát hành** theo một quan hệ tin cậy đã thiết lập. Ứng dụng không cần trực tiếp quản lý mật khẩu của mọi người dùng: một **nhà cung cấp danh tính** xác thực người dùng, rồi chuyển cho ứng dụng một bằng chứng có thể kiểm tra được.
+**Federated identity** is a model in which one system **relies on authentication results issued by another system** under an established trust relationship. An application does not have to manage passwords for every user directly: an **identity provider** authenticates the user and then delivers verifiable evidence to the application.
 
-Ví dụ: nhân viên đăng nhập cổng quản trị của công ty bằng tài khoản doanh nghiệp do bộ phận CNTT quản lý. Cổng quản trị nhận bằng chứng từ hệ thống danh tính của công ty và tạo phiên sử dụng riêng. Một nhân viên rời công ty có thể bị vô hiệu hóa tại hệ thống danh tính tập trung, giúp giảm nguy cơ vẫn đăng nhập vào các ứng dụng tích hợp.
+For example, an employee logs into a company admin portal using a corporate account managed by IT. The admin portal receives evidence from the corporate identity system and creates its own session. When an employee leaves the company, disabling them in the central identity system reduces the risk of continued logins across integrated applications.
 
-Đây là một chủ đề thuộc chương **Identity** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Khi học về credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản, cần hiểu **danh tính đi qua ranh giới tin cậy như thế nào**. Mục tiêu không chỉ là cho phép đăng nhập thuận tiện, mà còn chống phishing, replay, lạm dụng đăng nhập và các lỗi dẫn đến chiếm tài khoản.
+This topic belongs to the **Identity** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. When studying credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery, it is essential to understand **how identity crosses trust boundaries**. The goal is not merely convenient login, but also defending against phishing, replay, login abuse, and flaws leading to account takeover.
 
-Ba khái niệm gần nhau nhưng không đồng nghĩa:
+Three closely related concepts that are not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity federation** | Hai hoặc nhiều miền tin cậy có thỏa thuận để một bên chấp nhận bằng chứng danh tính của bên khác. | Ứng dụng của đối tác chấp nhận người dùng từ IdP doanh nghiệp. |
-| **Single Sign-On (SSO)** | Người dùng có thể sử dụng nhiều ứng dụng với ít lần đăng nhập tương tác hơn. | Sau khi đăng nhập IdP, người dùng mở thêm một ứng dụng mà không phải gõ lại mật khẩu. |
-| **Account linking** | Gắn một danh tính bên ngoài với một tài khoản nội bộ cụ thể. | Tài khoản trong ứng dụng được liên kết với danh tính OIDC của một IdP. |
+| **Identity federation** | Two or more trust domains agree that one party accepts identity evidence from another. | A partner application accepts users from an enterprise IdP. |
+| **Single Sign-On (SSO)** | Users can access multiple applications with fewer interactive logins. | After signing into the IdP, a user opens another app without re-entering a password. |
+| **Account linking** | Binding an external identity to a specific internal account. | An app account is linked to an OIDC identity from an IdP. |
 
-**SSO là một trải nghiệm** có thể được triển khai qua federation, nhưng federation không tự đảm bảo mọi ứng dụng có cùng một phiên hoặc cùng chính sách đăng xuất. **Liên kết tài khoản là một quyết định bảo mật riêng**: xác thực thành công với IdP không mặc nhiên chứng minh người đó sở hữu một tài khoản nội bộ có cùng địa chỉ email.
+**SSO is a user experience** that can be implemented via federation, yet federation does not automatically give every application the same session or logout policy. **Account linking is a separate security decision**: authenticating successfully with an IdP does not inherently prove the person owns an internal account sharing the same email address.
 
-## 2. Các bên tham gia và ranh giới tin cậy
+## 2. Participating parties and trust boundaries
 
-- **Người dùng / trình duyệt (user agent):** nơi bắt đầu luồng đăng nhập và vận chuyển một số thông điệp qua chuyển hướng. Trình duyệt, tham số URL và biểu mẫu không phải nguồn dữ liệu đáng tin chỉ vì chúng hiển thị đúng giao diện.
-- **Identity Provider (IdP):** hệ thống xác thực người dùng, có thể yêu cầu mật khẩu, MFA, passkey hoặc xác thực bằng chứng chỉ; phát hành thông tin danh tính theo giao thức đã cấu hình.
-- **Relying Party (RP) trong OpenID Connect hoặc Service Provider (SP) trong SAML:** ứng dụng sử dụng bằng chứng danh tính từ IdP, kiểm chứng bằng chứng đó và quyết định có tạo phiên nội bộ hay không.
-- **Tài khoản/phiên nội bộ:** ánh xạ từ danh tính đã xác minh bên ngoài sang một người dùng nội bộ; phiên của ứng dụng có vòng đời và quyền riêng.
-- **API/tài nguyên:** tiếp tục kiểm tra quyền truy cập, không chỉ dựa vào việc người dùng đã đi qua IdP.
+- **User / browser (user agent):** initiates the login flow and transports certain messages via redirects. Browsers, URL parameters, and forms are not trusted data sources merely because they display the right UI.
+- **Identity Provider (IdP):** authenticates the user, potentially requiring password, MFA, passkey, or certificate authentication; issues identity info according to the configured protocol.
+- **Relying Party (RP) in OpenID Connect or Service Provider (SP) in SAML:** the application consuming identity evidence from the IdP, verifying that evidence, and deciding whether to establish an internal session.
+- **Internal account/session:** mapping from the externally verified identity to an internal user; the app's session has its own lifecycle and permissions.
+- **API/resource:** continues checking access permissions rather than relying solely on the user having passed through the IdP.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / trình duyệt"]
-    I["IdP<br/>xác thực danh tính"]
-    R["RP / SP<br/>xác minh bằng chứng"]
-    M[("Ánh xạ tài khoản<br/>và chính sách nội bộ")]
-    S[("Phiên của ứng dụng")]
-    A["API / tài nguyên"]
-    U -->|"Yêu cầu đăng nhập"| R
-    R -->|"Chuyển hướng / yêu cầu xác thực"| I
-    U <-->|"Tương tác đăng nhập"| I
-    I -->|"Bằng chứng qua kênh giao thức"| R
-    R -->|"Đối chiếu danh tính"| M
-    R -->|"Tạo phiên sau kiểm chứng"| S
-    U -->|"Gọi tài nguyên với phiên"| A
-    A -->|"Kiểm tra phiên và phân quyền"| S
+    U["User / browser"]
+    I["IdP<br/>authenticates identity"]
+    R["RP / SP<br/>verifies evidence"]
+    M[("Account mapping<br/>and internal policy")]
+    S[("Application session")]
+    A["API / resource"]
+    U -->|"Login request"| R
+    R -->|"Redirect / auth request"| I
+    U <-->|"Login interaction"| I
+    I -->|"Protocol-channel evidence"| R
+    R -->|"Resolve identity"| M
+    R -->|"Create session after check"| S
+    U -->|"Call resource with session"| A
+    A -->|"Check session and authz"| S
 ~~~
 
-Sơ đồ trên minh họa **quan hệ trách nhiệm**; đường đi thực tế phụ thuộc giao thức. Trong OIDC, mã ủy quyền thường đi qua trình duyệt nhưng RP đổi mã lấy token bằng yêu cầu tới token endpoint; trong SAML Web Browser SSO, trình duyệt có thể chuyển tiếp SAML Response cho SP. Dù theo cách nào, **RP/SP phải tự kiểm chứng bằng chứng và chính sách tin cậy trước khi tạo phiên**.
+The diagram illustrates **responsibility boundaries**; exact message paths depend on the protocol. In OIDC, authorization codes typically pass through the browser, while the RP exchanges the code for tokens via a request to the token endpoint; in SAML Web Browser SSO, the browser may forward a SAML Response to the SP. Either way, **the RP/SP must independently verify evidence and trust policy before creating a session**.
 
-Quan hệ tin cậy thường gồm các cấu hình hoặc dữ liệu được thiết lập từ trước:
+A trust relationship typically consists of pre-established configurations or data:
 
-1. **Ai được phép phát hành bằng chứng:** issuer hoặc entityID và nơi nhận thông điệp đã đăng ký.
-2. **Bằng chứng được bảo vệ ra sao:** khóa xác thực chữ ký, metadata/cấu hình tin cậy, thuật toán được phép.
-3. **Bằng chứng dành cho ai:** client ID hoặc audience của ứng dụng, điểm nhận phản hồi và loại token.
-4. **Bằng chứng dùng được khi nào:** thời hạn hiệu lực, challenge/nonce, mã yêu cầu hoặc các điều kiện chống phát lại.
-5. **Thông tin nào được ứng dụng sử dụng:** subject ổn định, thuộc tính người dùng và mức bảo đảm xác thực; quy tắc cấp quyền vẫn do ứng dụng quyết định.
+1. **Who may issue evidence:** issuer or entityID and registered message endpoints.
+2. **How evidence is protected:** signature verification keys, metadata/trust config, allowed algorithms.
+3. **Who evidence is intended for:** application client ID or audience, callback destination, and token type.
+4. **When evidence is valid:** expiration windows, challenge/nonce, request IDs, or anti-replay constraints.
+5. **What information the app uses:** stable subject, user attributes, and authentication assurance level; authorization rules remain decided by the application.
 
-Đặt một nút “Đăng nhập bằng công ty” lên giao diện **không** tự tạo quan hệ tin cậy. RP chỉ được chấp nhận phản hồi đến từ IdP đã cấu hình và thỏa mọi kiểm tra tương ứng với giao thức.
+Putting a "Sign in with Company" button on a UI **does not** create a trust relationship. The RP must accept responses only from a configured IdP that satisfy every check required by the protocol.
 
-## 3. Các giao thức thường gặp: OIDC, OAuth 2.0 và SAML
+## 3. Common protocols: OIDC, OAuth 2.0, and SAML
 
-| Giao thức | Vai trò chính | Thông điệp thường gặp | Ngữ cảnh triển khai |
+| Protocol | Primary role | Common messages | Deployment context |
 | --- | --- | --- | --- |
-| **OpenID Connect (OIDC)** | Lớp xác thực danh tính xây trên OAuth 2.0. | ID token, authorization code, UserInfo, discovery/JWKS. | Web/mobile hiện đại, đăng nhập doanh nghiệp hoặc xã hội. |
-| **OAuth 2.0** | Khung **ủy quyền** truy cập tài nguyên thay mặt chủ thể hoặc ứng dụng. | Access token, scopes, authorization code, refresh token. | Ứng dụng gọi API theo quyền được cấp. |
-| **SAML 2.0** | Trao đổi các assertion về xác thực và thuộc tính giữa IdP/SP. | SAML AuthnRequest, Response, Assertion, metadata. | SSO doanh nghiệp, tích hợp hệ thống lâu năm. |
+| **OpenID Connect (OIDC)** | Identity authentication layer built on OAuth 2.0. | ID token, authorization code, UserInfo, discovery/JWKS. | Modern web/mobile apps, enterprise or social login. |
+| **OAuth 2.0** | **Authorization** framework for accessing resources on behalf of a subject or app. | Access token, scopes, authorization code, refresh token. | Apps calling APIs with granted permissions. |
+| **SAML 2.0** | Exchanging XML assertions about authentication and attributes between IdP/SP. | SAML AuthnRequest, Response, Assertion, metadata. | Enterprise SSO, legacy system integrations. |
 
-**Access token không mặc nhiên là “thẻ căn cước” cho ứng dụng.** Token truy cập được phát hành để gọi một tài nguyên cụ thể, với audience, scope và chính sách của tài nguyên đó. Trong OIDC, **ID token** mới là loại token mang thông tin về sự kiện xác thực cho RP; RP phải kiểm tra ID token theo giao thức trước khi sử dụng.
+**An access token is not automatically an "ID card" for an application.** Access tokens are issued to call a specific resource with that resource's audience, scopes, and policies. In OIDC, the **ID token** is the token carrying information about the authentication event to the RP; the RP must validate the ID token per protocol before using it.
 
-SAML và OIDC có thể cùng được dùng trong một kiến trúc thông qua **identity broker**: broker tin cậy một hoặc nhiều IdP ở phía trên và lại đóng vai trò IdP với ứng dụng ở phía dưới. Mô hình này giúp tập trung tích hợp nhưng tạo thêm một ranh giới tin cậy: ứng dụng cần hiểu broker đã kiểm chứng nguồn danh tính, ánh xạ subject và chuyển tiếp mức bảo đảm như thế nào.
+SAML and OIDC can coexist in one architecture via an **identity broker**: the broker trusts one or more upstream IdPs while acting as an IdP to downstream applications. This centralizes integration yet introduces another trust boundary: downstream apps must understand how the broker verifies identity sources, maps subjects, and forwards assurance levels.
 
-## 4. Luồng OIDC Authorization Code với PKCE
+## 4. OIDC Authorization Code flow with PKCE
 
-Một cách triển khai OIDC phổ biến cho ứng dụng mới là **Authorization Code Flow**, kết hợp **PKCE** để giảm nguy cơ mã ủy quyền bị chặn và đổi lấy token bởi bên khác. Với ứng dụng web có backend, phần trao đổi token thường diễn ra giữa backend và IdP; client public như mobile hoặc SPA cần bảo vệ token theo mô hình phù hợp của mình.
+A common OIDC approach for modern apps is the **Authorization Code Flow** combined with **PKCE** to mitigate authorization codes being intercepted and exchanged for tokens by another party. For web apps with backends, token exchange typically occurs between backend and IdP; public clients such as mobile apps or SPAs must protect tokens using models suited to their environment.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant R as RP / Ứng dụng
+    participant B as Browser
+    participant R as RP / Application
     participant I as OIDC IdP
-    B->>R: Mở ứng dụng, chọn đăng nhập
-    R->>R: Sinh state, nonce và PKCE verifier/challenge
-    R-->>B: Redirect tới authorization endpoint
-    B->>I: Gửi yêu cầu đăng nhập với state, nonce, challenge
-    I->>B: Xác thực (có thể yêu cầu MFA/passkey)
-    I-->>B: Redirect về callback kèm code và state
-    B->>R: Chuyển code và state
-    R->>R: Kiểm tra state và giao dịch đăng nhập
-    R->>I: Đổi code bằng PKCE verifier tại token endpoint
-    I-->>R: Trả token theo giao thức
-    R->>R: Kiểm chứng ID token, issuer, audience, nonce, thời hạn
-    R->>R: Ánh xạ issuer + sub sang tài khoản
-    R-->>B: Tạo phiên ứng dụng và chuyển tới trang đích
+    B->>R: Open app, choose login
+    R->>R: Generate state, nonce, and PKCE verifier/challenge
+    R-->>B: Redirect to authorization endpoint
+    B->>I: Send auth request with state, nonce, challenge
+    I->>B: Authenticate (may require MFA/passkey)
+    I-->>B: Redirect to callback with code and state
+    B->>R: Forward code and state
+    R->>R: Verify state and login transaction
+    R->>I: Exchange code with PKCE verifier at token endpoint
+    I-->>R: Return tokens per protocol
+    R->>R: Verify ID token, issuer, audience, nonce, expiration
+    R->>R: Map issuer + sub to local account
+    R-->>B: Create app session and redirect to destination
 ~~~
 
-**Các bước cần hiểu sâu:**
+**Steps to understand deeply:**
 
-1. **Bắt đầu giao dịch:** RP tạo trạng thái đăng nhập gắn với phiên trình duyệt. Giá trị **state** khó đoán được dùng để ràng buộc phản hồi với giao dịch, giúp phòng login CSRF và phản hồi không mong đợi. RP sinh **code_verifier** bí mật cho PKCE và gửi **code_challenge** tương ứng. Nếu dùng **nonce**, RP phải lưu và đối chiếu nonce trong ID token.
-2. **Chuyển sang IdP được tin cậy:** RP gửi client ID, redirect URI đã đăng ký, response type, scope phù hợp, state, code challenge và các tham số OIDC cần thiết. Redirect URI phải khớp chính sách đăng ký; tránh open redirect và endpoint callback chung chấp nhận tùy tiện đích chuyển hướng.
-3. **IdP xác thực người dùng:** IdP có thể sử dụng mật khẩu, MFA, passkey hoặc phiên IdP đã có. RP không được tự suy ra phương thức xác thực chỉ từ việc không thấy màn hình mật khẩu.
-4. **Callback nhận code:** RP đối chiếu state với giao dịch còn hiệu lực, ràng buộc issuer/IdP đã chọn, ngăn dùng lại giao dịch. **Code là giá trị tạm**, không phải ID token và không được coi là bằng chứng danh tính trước khi đổi và kiểm chứng token.
-5. **Trao đổi token:** RP gửi code, redirect URI và code_verifier tới đúng token endpoint qua TLS; nếu là confidential client thì dùng cơ chế xác thực client đã đăng ký. PKCE giúp buộc code với bên đã tạo challenge; **PKCE không thay thế state** trong việc bảo vệ trạng thái giao dịch.
-6. **Xác minh ID token:** Kiểm tra chữ ký bằng khóa tin cậy của issuer; đối chiếu issuer, audience/client ID, thời hạn, nonce đã gửi, và các điều kiện khác theo bối cảnh như azp nếu cần. Không tin JWT chỉ vì có thể base64-decode được payload.
-7. **Ánh xạ và tạo phiên:** Dùng cặp **issuer + sub** làm khóa danh tính liên kết (với quy tắc phù hợp cho broker), tra bản ghi nội bộ rồi mới tạo phiên. Ứng dụng vẫn thực hiện phân quyền trên tài nguyên của chính mình.
+1. **Start transaction:** RP creates login state bound to the browser session. An unpredictable **state** value binds the response to the transaction, helping prevent login CSRF and unexpected responses. RP generates a secret PKCE **code_verifier** and sends the corresponding **code_challenge**. When using **nonce**, RP stores and matches the nonce in the ID token.
+2. **Redirect to trusted IdP:** RP sends client ID, registered redirect URI, response type, appropriate scopes, state, code challenge, and required OIDC parameters. Redirect URIs must match registered policy; avoid open redirects and generic callbacks accepting arbitrary redirect targets.
+3. **IdP authenticates user:** IdP may use password, MFA, passkey, or an existing IdP session. RP must not guess the authentication method simply because no password screen was seen.
+4. **Callback receives code:** RP matches `state` against an active transaction, binds to the selected issuer/IdP, and prevents transaction reuse. **Code is a temporary value**, not an ID token, and must not be treated as identity proof prior to token exchange and validation.
+5. **Exchange token:** RP sends code, redirect URI, and `code_verifier` to the exact token endpoint over TLS; confidential clients also use registered client authentication. PKCE binds the code to the party that created the challenge; **PKCE does not replace `state`** for transaction binding.
+6. **Verify ID token:** verify signature using trusted keys of the issuer; match issuer, audience/client ID, expiration, expected nonce, and context checks such as `azp` if needed. Never trust a JWT just because its payload base64-decodes.
+7. **Map and create session:** use the **`issuer + sub`** pair as the federated identity key (with appropriate broker rules), look up the internal record, and only then create a session. The application still enforces authorization on its own resources.
 
-### Ví dụ dữ liệu đã kiểm chứng
+### Example of verified payload data
 
-ID token OIDC có thể mang các claim tương tự ví dụ khái niệm sau:
+An OIDC ID token may carry claims similar to the following conceptual example:
 
 ~~~json
 {
@@ -120,33 +120,33 @@ ID token OIDC có thể mang các claim tương tự ví dụ khái niệm sau:
 }
 ~~~
 
-**Đây chỉ là payload minh họa, không phải ID token có chữ ký hợp lệ.** Ứng dụng không nên lấy các trường trên từ một chuỗi JSON do trình duyệt gửi rồi xem như đã xác thực. Cần kiểm tra token nguyên vẹn, thuật toán/chữ ký và toàn bộ điều kiện giao thức. Giá trị **sub** định danh một chủ thể trong phạm vi issuer; một giá trị sub giống nhau do **hai issuer khác nhau** phát hành không bảo đảm chỉ cùng một người.
+**This is an illustrative payload only, not a validly signed ID token.** An application must never take these fields from a browser-sent JSON string and treat them as authenticated. Verify the intact token, algorithm/signature, and all protocol constraints. **`sub`** identifies a subject within the issuer's scope; an identical `sub` value issued by **two different issuers** does not guarantee the same person.
 
-**JWKS** là tập thông tin khóa công khai mà IdP có thể công bố để RP kiểm chứng chữ ký. Việc lấy/cập nhật khóa phải gắn với **issuer đã tin cậy**, không tùy ý theo URL do token tự chỉ định. Xử lý quay vòng khóa theo cấu hình đáng tin và không chấp nhận thuật toán bất ngờ, chữ ký không hợp lệ hay khóa không có quan hệ với issuer.
+**JWKS** is a set of public keys an IdP may publish for RPs to verify signatures. Fetching/updating keys must be bound to a **trusted issuer**, never arbitrarily fetched from a URL specified inside an untrusted token. Handle key rotation via trusted configuration and reject unexpected algorithms, invalid signatures, or keys unrelated to the issuer.
 
-## 5. Luồng SAML Web Browser SSO
+## 5. SAML Web Browser SSO flow
 
-SAML 2.0 sử dụng các **assertion XML** để mô tả chủ thể, sự kiện xác thực và/hoặc thuộc tính. Một luồng **SP-initiated** điển hình:
+SAML 2.0 uses **XML assertions** to describe subjects, authentication events, and/or attributes. A typical **SP-initiated** flow:
 
-1. Người dùng tới SP và chọn đăng nhập. SP tạo **AuthnRequest**, lưu ID/yêu cầu đang chờ và chuyển hướng trình duyệt tới IdP đã cấu hình.
-2. IdP xác thực người dùng. Tùy binding, IdP gửi một **SAML Response** về **Assertion Consumer Service (ACS)** của SP qua trình duyệt.
-3. SP xác minh chữ ký đúng đối tượng cần tin cậy theo hồ sơ tích hợp, issuer và khóa IdP đã cấu hình; kiểm tra **Destination**, **InResponseTo** (khi có yêu cầu), **AudienceRestriction**, **SubjectConfirmationData** với recipient và điều kiện thời gian, cùng các điều kiện khác áp dụng cho assertion.
-4. SP kiểm soát replay thông qua ID assertion/response đã xử lý, cửa sổ thời gian ngắn và ràng buộc với giao dịch ban đầu, rồi ánh xạ subject vào người dùng nội bộ.
-5. SP tạo phiên ứng dụng của chính mình; assertion không thay cho mọi lần kiểm tra quyền về sau.
+1. User visits SP and initiates login. SP generates an **AuthnRequest**, saves the pending request ID, and redirects the browser to the configured IdP.
+2. IdP authenticates the user. Depending on binding, IdP sends a **SAML Response** back to the SP's **Assertion Consumer Service (ACS)** via the browser.
+3. SP verifies the signature on the exact trusted element per integration profile, configured issuer, and IdP key; validates **Destination**, **InResponseTo** (when required), **AudienceRestriction**, **SubjectConfirmationData** with recipient and time bounds, and other assertion conditions.
+4. SP prevents replay via processed assertion/response IDs, short time windows, and binding to the initial transaction, then maps the subject to an internal user.
+5. SP creates its own application session; the assertion does not replace subsequent authorization checks.
 
-**Những điều dễ làm sai trong SAML:**
+**Common SAML pitfalls:**
 
-- **Tin XML chưa đúng phạm vi chữ ký:** XML Signature có cấu trúc phức tạp; lỗi *signature wrapping* có thể xảy ra nếu phần được ứng dụng đọc để cấp quyền khác với phần thực sự được xác minh chữ ký. Dùng thư viện SAML được duy trì và cấu hình chặt, không tự ghép bộ phân tích XML/chữ ký.
-- **Chấp nhận assertion sai đích:** một assertion dành cho SP khác hoặc ACS khác không được dùng để đăng nhập SP này.
-- **Bỏ qua replay và điều kiện thời gian:** assertion cũ bị sao chép có thể dẫn đến đăng nhập lại nếu không kiểm tra ID, thời hạn và ngữ cảnh phản hồi.
-- **Tự động tin metadata không xác minh:** metadata và chứng chỉ ký phải đến từ nguồn đã được xác lập tin cậy; thay chứng chỉ cần có quy trình quay vòng, kiểm thử và giám sát.
-- **Không phân biệt SP-initiated và IdP-initiated:** trong IdP-initiated SSO, có thể không có AuthnRequest/InResponseTo để so khớp; vì vậy cần đánh giá riêng khả năng login CSRF, replay và các ràng buộc bù đắp, thay vì bỏ qua kiểm tra chung.
+- **Trusting XML outside signature scope:** XML Signature is structurally complex; *signature wrapping* flaws arise if the element read by the application differs from the element whose signature was verified. Use a maintained, strictly configured SAML library—never roll your own XML/signature parser.
+- **Accepting assertions meant for the wrong target:** an assertion intended for another SP or ACS must not log into this SP.
+- **Skipping replay and time checks:** replayed old assertions can trigger re-login if IDs, timestamps, and response context are unchecked.
+- **Blindly trusting unverified metadata:** metadata and signing certificates must come from established trusted sources; certificate updates require rotation, testing, and monitoring workflows.
+- **Conflating SP-initiated and IdP-initiated SSO:** in IdP-initiated SSO, there may be no `AuthnRequest`/`InResponseTo` to match; evaluate login CSRF, replay, and compensating controls separately instead of disabling checks across the board.
 
-OIDC và SAML khác định dạng, nhưng điểm chung là **RP/SP phải kiểm tra bằng chứng trong ngữ cảnh của chính giao dịch và đúng đối tác tin cậy**.
+OIDC and SAML differ in format, yet both require the **RP/SP to verify evidence in the context of the exact transaction and trusted partner**.
 
-## 6. Ánh xạ danh tính và liên kết tài khoản an toàn
+## 6. Identity mapping and safe account linking
 
-Một tài khoản ứng dụng thường có ID nội bộ bất biến, chẳng hạn ID hồ sơ người dùng. Federation thêm một **bảng ánh xạ** từ danh tính được IdP xác nhận tới tài khoản đó:
+An application account typically has an immutable internal ID, such as a user profile ID. Federation adds a **mapping table** from IdP-verified identity to that account:
 
 ~~~text
 ExternalIdentity
@@ -154,80 +154,80 @@ ExternalIdentity
 provider_issuer      https://idp.example.org
 provider_subject     user-4f8c2
 local_user_id        u-00815
-linked_at            <thời điểm liên kết>
+linked_at            <link timestamp>
 ~~~
 
-Với OIDC trực tiếp, khóa tra cứu thích hợp thường là **(iss, sub)**. Với SAML, phải dùng bộ định danh chủ thể có ngữ nghĩa, phạm vi và độ bền phù hợp với thỏa thuận IdP/SP; không mặc định mọi NameID đều bất biến qua thời gian. Các IdP có thể dùng *pairwise subject identifiers*, nên cùng người dùng có thể mang sub khác nhau giữa các ứng dụng.
+With direct OIDC, the proper lookup key is usually **`(iss, sub)`**. With SAML, use a subject identifier whose semantics, scope, and durability align with the IdP/SP agreement; do not assume every `NameID` is immutable over time. IdPs may use *pairwise subject identifiers*, meaning the same user receives different `sub` values across different applications.
 
-### Vì sao không nên nối tài khoản chỉ bằng email?
+### Why shouldn't accounts be linked solely by email?
 
-Email có thể thay đổi, được tái cấp phát hoặc có quy tắc xác minh khác nhau giữa các IdP. Ngay cả claim **email_verified=true** cũng chỉ phản ánh tuyên bố xác minh của issuer theo chính sách của họ, **không chứng minh quyền sở hữu một tài khoản nội bộ khác**. Nếu tự động gộp tài khoản khi chuỗi email trùng nhau, người mới kiểm soát địa chỉ email hoặc IdP có cấu hình yếu có thể chiếm dữ liệu của người dùng cũ.
+Emails can change, be reassigned, or follow different verification rules across IdPs. Even **`email_verified=true`** only reflects the issuer's verification statement under its own policy—**it does not prove ownership of another internal account**. Automatically merging accounts on matching email strings allows a new email holder or a weakly configured IdP to take over an existing user's data.
 
-Quy trình liên kết an toàn thường yêu cầu:
+A safe linking workflow typically requires:
 
-1. Người dùng đang ở một **phiên nội bộ đã xác thực đủ mạnh** hoặc thực hiện bước xác minh sở hữu tài khoản nội bộ.
-2. Người dùng chủ động chọn IdP muốn liên kết; ứng dụng bắt đầu giao dịch federation mới với state/nonce và biện pháp chống replay.
-3. Sau khi kiểm chứng phản hồi từ IdP, ứng dụng kiểm tra danh tính ngoài chưa bị liên kết với tài khoản khác và xác nhận thao tác liên kết theo mức rủi ro.
-4. Lưu cặp định danh ngoài và ID nội bộ bằng thao tác có tính nhất quán, ngăn hai yêu cầu đồng thời tạo liên kết chồng chéo.
-5. Ghi sự kiện, thông báo cho chủ tài khoản khi cần và cung cấp cơ chế gỡ liên kết có kiểm soát. Không cho gỡ phương thức đăng nhập cuối cùng nếu không có đường khôi phục an toàn khác.
+1. The user holds a **sufficiently authenticated internal session** or completes proof of ownership of the internal account.
+2. The user explicitly chooses the IdP to link; the app initiates a fresh federation transaction with state/nonce and anti-replay protections.
+3. After verifying the IdP response, the app checks that the external identity is not already linked to another account and confirms the linking action per risk level.
+4. Store the external identifier pair and internal ID atomically, preventing concurrent requests from creating overlapping links.
+5. Audit the event, notify the account owner when appropriate, and provide controlled unlinking. Prevent removing the sole login method if no other safe recovery path exists.
 
-Khi **vừa đăng nhập lần đầu** bằng IdP được tin cậy, ứng dụng có thể tạo người dùng mới bằng **Just-in-Time (JIT) provisioning** theo chính sách. Điều đó khác với việc tự ý **ghép** người dùng vừa xác thực vào một tài khoản đã tồn tại. Cần thiết kế rõ xử lý tài khoản trùng, đổi email, đổi IdP và chuyển đổi nhà cung cấp danh tính.
+On **first-time login** via a trusted IdP, an application may create a new user through **Just-in-Time (JIT) provisioning** per policy. That differs from silently **attaching** a newly authenticated user to an existing account. Explicitly design handling for duplicate accounts, email changes, IdP migrations, and provider switches.
 
-## 7. Federation không tự động giải quyết phân quyền
+## 7. Federation does not automatically solve authorization
 
-IdP cung cấp thông tin về việc **ai đã xác thực** và có thể phát hành thuộc tính, nhóm, vai trò hoặc mức bảo đảm đăng nhập. Ứng dụng vẫn cần quyết định người đó **được làm gì**, dựa trên chính sách và nguồn dữ liệu phù hợp.
+An IdP provides information about **who authenticated** and may emit attributes, groups, roles, or login assurance levels. The application must still decide **what that person is allowed to do**, based on its own policies and authoritative data sources.
 
-Ví dụ: đối tác A và đối tác B cùng đăng nhập vào một cổng quản lý đơn hàng. Dù cả hai được xác thực bởi một IdP, API phải kiểm tra quyền trên **từng đơn hàng thuộc đúng tổ chức**. Không thể coi claim “đã đăng nhập” hoặc chuỗi “role=admin” do client gửi là đủ để mở mọi tài nguyên.
+Example: partner A and partner B both log into an order portal. Even if both authenticate through the same IdP, the API must enforce permissions on **each order belonging to the right organization**. A `"logged in"` claim or client-sent `"role=admin"` string is never sufficient to unlock all resources.
 
-Một số cách quản lý quyền và vòng đời:
+Ways to manage permissions and lifecycles:
 
-- **Ánh xạ nhóm/role từ IdP:** chỉ tin claim đã được xác minh từ nguồn cấu hình; xác định phạm vi tenant, đặt mặc định quyền tối thiểu và hiểu độ trễ khi nhóm thay đổi.
-- **JIT provisioning:** tạo hồ sơ khi người dùng đăng nhập lần đầu, nhưng chưa chắc cập nhật việc vô hiệu hóa giữa các lần đăng nhập.
-- **SCIM hoặc tích hợp cấp phát vòng đời:** đồng bộ tạo, sửa, vô hiệu hóa tài khoản; là **quy trình provisioning**, không phải bằng chứng đăng nhập.
-- **Kiểm tra quyền ở API:** đánh giá user, tenant, resource, action tại điểm sử dụng; không trao quyền chỉ vì danh tính từng vượt qua federation.
+- **Mapping IdP groups/roles:** trust only verified claims from configured sources; scope to tenant, default to least privilege, and account for propagation delays when groups change.
+- **JIT provisioning:** creates profiles on first login, yet may not propagate deactivations between logins.
+- **SCIM or lifecycle provisioning integrations:** syncs account creation, updates, and deactivation; it is a **provisioning workflow**, not login evidence.
+- **API-level permission checks:** evaluate user, tenant, resource, and action at the point of use; never grant permissions simply because an identity passed federation.
 
-Khi IdP khóa một tài khoản, **phiên cũ tại RP có thể vẫn còn hiệu lực**. Nếu yêu cầu thu hồi gần như tức thì, cần thiết kế thời hạn phiên, đồng bộ trạng thái, cơ chế thu hồi hoặc xác minh lại theo rủi ro. Không được giả định “vô hiệu hóa tại IdP” lập tức đăng xuất ở tất cả ứng dụng.
+When an IdP locks an account, **existing RP sessions may still remain valid**. If near-instant revocation is required, design short session lifetimes, state syncing, revocation hooks, or risk-based re-verification. Never assume "disabled in IdP" immediately logs the user out of all apps.
 
-## 8. MFA, passkey, mức bảo đảm và phiên
+## 8. MFA, passkeys, assurance levels, and sessions
 
-Federation giúp đưa **quyết định xác thực** về IdP, nhưng mức bảo đảm của từng lần đăng nhập có thể khác nhau:
+Federation delegates **authentication decisions** to the IdP, yet assurance levels across login events can differ:
 
-- **Mật khẩu đơn lẻ** dễ bị phishing, tái sử dụng hoặc lộ từ dịch vụ khác.
-- **MFA với OTP** cải thiện khả năng chống dùng mật khẩu lộ đơn lẻ, song OTP vẫn có thể bị chuyển tiếp trên trang giả.
-- **Passkey/WebAuthn** với kiểm tra origin và RP ID cung cấp khả năng chống phishing mạnh hơn, khi được triển khai và kiểm chứng đúng.
-- **Chứng chỉ/mTLS** có thể hữu ích trong xác thực thiết bị hoặc dịch vụ; chứng chỉ thiết bị không tự suy ra người đang dùng thiết bị là chủ tài khoản được phép.
+- **Password alone** is vulnerable to phishing, reuse, or leaks from other services.
+- **MFA with OTP** defends against leaked passwords alone, yet OTPs can still be proxied through phishing pages.
+- **Passkey/WebAuthn** with origin and RP ID checks provides stronger phishing resistance when implemented and verified properly.
+- **Certificates/mTLS** can assist device or service authentication; a device certificate does not prove the current user on that device is the authorized account owner.
 
-Trong OIDC, các claim như **amr** (phương thức xác thực), **acr** (ngữ cảnh/lớp bảo đảm theo thỏa thuận) và **auth_time** có thể hỗ trợ RP đánh giá yêu cầu đăng nhập tăng cường. Không nên gán một giá trị amr/acr thành “an toàn cao” khi chưa có thỏa thuận ngữ nghĩa với IdP và chưa kiểm chứng ID token. Với SAML, cần hiểu **AuthnContext** theo cấu hình tích hợp.
+In OIDC, claims like **`amr`** (Authentication Methods References), **`acr`** (Authentication Context Class Reference), and **`auth_time`** can help RPs evaluate step-up login requirements. Do not treat an `amr`/`acr` value as "high security" without an agreed semantic contract with the IdP and full ID token validation. In SAML, interpret **`AuthnContext`** per integration profile.
 
-Đối với thao tác nhạy cảm như thay phương thức đăng nhập, đổi email, liên kết IdP mới, rút tiền hoặc xuất dữ liệu, ứng dụng có thể yêu cầu **xác thực lại gần thời điểm thao tác** và mức bảo đảm phù hợp. Việc chỉ còn một phiên RP cũ không chứng minh chủ tài khoản vẫn đang thao tác.
+For sensitive actions such as changing login methods, updating email, linking a new IdP, withdrawing funds, or exporting data, an application can require **recent re-authentication** and appropriate assurance. An old RP session alone does not prove the account owner is still at the keyboard.
 
-**Hai loại phiên riêng biệt:**
+**Two separate session types:**
 
-1. **Phiên IdP:** cho phép IdP nhớ người dùng đã được xác thực và có thể cấp trải nghiệm SSO sang ứng dụng khác.
-2. **Phiên RP/SP:** ứng dụng tự tạo sau khi kiểm chứng kết quả federation; có cookie/token, thời hạn, chống CSRF, chính sách thu hồi và logout riêng.
+1. **IdP session:** lets the IdP remember the authenticated user and provide SSO across other applications.
+2. **RP/SP session:** created independently by the app after verifying federation results; has its own cookie/token, TTL, CSRF protection, revocation policy, and logout behavior.
 
-Đăng xuất RP thường kết thúc phiên RP; **không chắc** phiên IdP hoặc phiên của các ứng dụng khác cũng kết thúc. Các cơ chế single logout/front-channel/back-channel logout nếu sử dụng phải được kiểm thử rõ, đặc biệt khi mạng gián đoạn, tab bị đóng hoặc phía nhận không xử lý được thông báo.
+Logging out of an RP usually ends the RP session; **it does not guarantee** the IdP session or other applications' sessions also end. If single logout / front-channel / back-channel logout is used, test it thoroughly—especially under network drops, closed tabs, or receivers failing to process logout notifications.
 
-## 9. Các tấn công điển hình và lớp kiểm soát
+## 9. Typical attacks and control layers
 
-| Rủi ro | Điều gì có thể xảy ra? | Kiểm soát phù hợp |
+| Risk | What can happen? | Appropriate controls |
 | --- | --- | --- |
-| **Login CSRF / nhầm giao dịch** | Kẻ tấn công khiến trình duyệt nạn nhân hoàn thành đăng nhập vào tài khoản do kẻ tấn công chọn. | Kiểm tra state, giao dịch, ngữ cảnh phiên, issuer; bảo vệ callback. |
-| **Mix-up giữa nhiều IdP** | RP gửi code/token tới endpoint sai hoặc chấp nhận issuer không phải bên đã chọn. | Gắn giao dịch với issuer, kiểm tra issuer/response; dùng cấu hình IdP tĩnh, đáng tin. |
-| **Token substitution / audience confusion** | Dùng token của ứng dụng hoặc API khác để đăng nhập RP này. | Kiểm tra loại token, issuer, audience, client, chữ ký và các claim bắt buộc. |
-| **Replay code/assertion** | Phát lại code hoặc assertion đã dùng. | Code dùng một lần, PKCE, nonce, state, cache ID SAML đã xử lý và kiểm tra thời hạn. |
-| **Open redirect / rò rỉ code** | Tham số redirect không kiểm soát đưa code/token sang trang của kẻ tấn công. | Đăng ký redirect URI chính xác, tránh chuyển hướng tùy ý và loại token khỏi URL/log. |
-| **Liên kết nhầm email** | Claim email trùng bị dùng để chiếm tài khoản nội bộ. | Khóa danh tính ổn định, xác minh cả tài khoản cũ và mới khi liên kết. |
-| **Tin role không đúng nguồn** | Claim tùy ý hoặc dữ liệu chưa xác minh thành quyền quản trị. | Kiểm chứng chữ ký/nguồn, ánh xạ role có kiểm soát và kiểm tra quyền ở API. |
-| **IdP hoặc khóa ký bị xâm phạm** | Bằng chứng giả có thể vượt kiểm tra nếu bên phát hành thực sự bị chiếm. | Quy trình quản trị IdP, bảo vệ và quay vòng khóa, phân quyền quản trị, giám sát và phương án xử lý sự cố. |
-| **Phiên RP tồn tại sau khi vô hiệu hóa IdP** | Nhân viên đã nghỉ vẫn dùng session chưa hết hạn. | Đồng bộ trạng thái, thu hồi RP, TTL hợp lý, kiểm tra lại cho hành động nhạy cảm. |
-| **Lỗi khôi phục tài khoản IdP** | Kẻ tấn công chiếm IdP qua email/SMS hoặc quy trình hỗ trợ yếu. | Đánh giá chính sách khôi phục của IdP, phát hiện bất thường và bước xác minh tăng cường khi cần. |
+| **Login CSRF / transaction confusion** | Attacker forces victim's browser to complete login into an attacker-chosen account. | Check state, transaction, session context, issuer; protect callback. |
+| **Multi-IdP mix-up** | RP sends code/token to wrong endpoint or accepts an issuer other than the one selected. | Bind transaction to issuer, verify issuer/response; use static, trusted IdP config. |
+| **Token substitution / audience confusion** | Using a token meant for another app or API to log into this RP. | Verify token type, issuer, audience, client, signature, and required claims. |
+| **Code/assertion replay** | Replaying a previously used code or assertion. | Single-use codes, PKCE, nonce, state, cache processed SAML IDs, and check expiration. |
+| **Open redirect / code leakage** | Unchecked redirect parameters leak codes/tokens to attacker sites. | Exact redirect URI registration, avoid arbitrary redirects, keep tokens out of URLs/logs. |
+| **Wrongful email linking** | Matching email claim used to hijack an internal account. | Stable identity keys; verify both old and new accounts during linking. |
+| **Trusting unverified roles** | Arbitrary claims or unverified input turned into admin rights. | Verify signature/source, map roles safely, and enforce API-level authorization. |
+| **Compromised IdP or signing key** | Forged evidence can pass checks if the issuer itself is compromised. | IdP governance, key protection and rotation, admin RBAC, monitoring, and incident response. |
+| **RP session surviving IdP deactivation** | Departed employee keeps using unexpired session. | State sync, RP revocation, reasonable TTL, re-check for sensitive actions. |
+| **Weak IdP account recovery** | Attacker hijacks IdP via weak email/SMS or support workflow. | Assess IdP recovery policies, anomaly detection, and step-up verification where needed. |
 
-**Bảo mật liên kết là bảo mật chuỗi phụ thuộc.** Một RP kiểm tra chữ ký đúng vẫn có thể gặp nguy cơ nếu IdP chấp nhận quy trình khôi phục quá yếu hoặc nếu RP tự động ghép người dùng theo email. Ngược lại, IdP dùng MFA mạnh vẫn không bảo vệ dữ liệu nếu RP bỏ qua audience hoặc API cấp quyền quá rộng.
+**Federation security is dependency-chain security.** An RP that validates signatures correctly can still be compromised if the IdP allows weak recovery or if the RP auto-links users by email. Conversely, an IdP enforcing strong MFA will not protect data if the RP ignores `audience` or the API grants overly broad permissions.
 
-## 10. Mã giả: xử lý callback OIDC một cách có kiểm soát
+## 10. Pseudocode: handling an OIDC callback safely
 
-Mã giả này diễn tả những quyết định bắt buộc; **không phải mã sẵn sàng đưa vào production**. Khi triển khai, nên dùng thư viện OIDC phù hợp đã được kiểm thử và duy trì.
+This pseudocode expresses mandatory security decisions; **it is not production-ready code**. In production, use a tested, actively maintained OIDC library.
 
 ~~~text
 handleOidcCallback(request):
@@ -264,7 +264,7 @@ handleOidcCallback(request):
 
     if localAccount == null:
         localAccount = applyExplicitProvisioningOrLinkPolicy(claims)
-        // Không tự động nhận tài khoản chỉ vì claims.email trùng.
+        // Never auto-claim an account solely because claims.email matches.
 
     require localAccount.active
     require policy.allowsLogin(localAccount, claims.authenticationContext)
@@ -274,43 +274,43 @@ handleOidcCallback(request):
     return secureSessionResponse(session)
 ~~~
 
-Trong thực tế cần quản lý kết quả lỗi và khả năng thực hiện lại một cách nguyên tử để tránh chấp nhận callback cũ; kiểm soát hành vi khi IdP không khả dụng; đặt timeout và retry hợp lý; lưu nonce/verifier bên server hoặc theo cơ chế bảo vệ tương đương; tránh log code, state bí mật, token và thông tin nhận dạng không cần thiết. Hàm **responseBelongsToIssuer** là một yêu cầu bảo mật cần được thực hiện theo giao thức thực tế, không phải lời gọi tùy ý trên một URL hoặc tham số do client tự chọn.
+In practice, handle failures and replay atomically to avoid accepting stale callbacks; handle IdP unavailability gracefully; configure sensible timeouts and retries; store nonces/verifiers server-side or via equivalent protection; and avoid logging authorization codes, secret states, tokens, or unnecessary PII. **`responseBelongsToIssuer`** is a security requirement enforced per protocol specifics—not an arbitrary call to a client-chosen URL or parameter.
 
-## 11. Tình huống thực tế: ba doanh nghiệp dùng chung cổng đối tác
+## 11. Real-world scenario: three enterprises sharing a partner portal
 
-Một công ty xây dựng cổng đặt hàng cho ba đối tác A, B và C. Mỗi đối tác có IdP riêng; một số nhân viên đăng nhập bằng OIDC, một số qua SAML. Cổng có một dịch vụ tài khoản nội bộ và API quản lý đơn hàng.
+A company builds an order portal for three partners A, B, and C. Each partner has its own IdP; some employees sign in via OIDC, others via SAML. The portal maintains an internal account service and an order-management API.
 
-**Thiết kế dễ gây lỗi:**
+**Error-prone design:**
 
-- Callback nhận token từ bất kỳ issuer nào có thể phân giải được URL JWKS.
-- Nếu claim email trùng tài khoản đang có, hệ thống nối luôn vào tài khoản đó.
-- Role “admin” được cấp nguyên văn từ claim bất kỳ IdP nào gửi.
-- Khi tài khoản bên IdP bị khóa, RP giữ session 60 ngày và không có cách thu hồi.
+- Callback accepts tokens from any issuer whose JWKS URL resolves.
+- If an email claim matches an existing account, the system attaches it immediately.
+- Role `"admin"` is granted verbatim from a claim sent by any IdP.
+- When an account is locked at an IdP, the RP keeps sessions alive for 60 days with no revocation path.
 
-**Thiết kế theo ranh giới tin cậy:**
+**Trust-boundary-aligned design:**
 
-1. Quản trị viên cấu hình và phê duyệt **từng issuer/entityID**, endpoint, khóa/chứng chỉ và phương thức xác minh với từng đối tác. Hệ thống không tự tin bất kỳ issuer do client đưa vào.
-2. Mỗi giao dịch đăng nhập gắn với IdP đã chọn; callback OIDC hoặc SAML phải qua kiểm tra giao thức và chống replay trước khi ánh xạ người dùng.
-3. Bảng danh tính ngoài gắn với tài khoản nội bộ bằng khóa ổn định theo IdP; quy trình JIT tạo mới và quy trình liên kết vào tài khoản cũ là hai trường hợp xử lý riêng.
-4. Cổng ánh xạ role theo chính sách của **từng tenant**, giới hạn quyền mặc định và kiểm tra tenant/resource/action trên mỗi yêu cầu API.
-5. Cổng quản lý vòng đời phiên độc lập, tiếp nhận sự kiện vô hiệu hóa hoặc đồng bộ vòng đời khi có, và yêu cầu xác thực lại cho hành động nhạy cảm.
+1. Administrators configure and approve **each issuer/entityID**, endpoint, key/certificate, and verification method per partner. The system never trusts arbitrary client-supplied issuers.
+2. Every login transaction binds to the chosen IdP; OIDC or SAML callbacks undergo full protocol and anti-replay checks before mapping users.
+3. The external identity table binds to internal accounts via IdP-scoped stable keys; JIT account creation and linking to existing accounts are handled as separate workflows.
+4. The portal maps roles under **per-tenant** policy, applies least-privilege defaults, and enforces tenant/resource/action checks on every API call.
+5. The portal manages session lifecycles independently, consumes deactivation events or lifecycle sync where available, and requires re-authentication for sensitive actions.
 
-**Câu hỏi phân tích:** Nếu hai nhân viên của hai đối tác đều có email sales@example.org nhưng IdP khác nhau, có nên gộp tài khoản không? **Không.** Việc trùng địa chỉ email không thay thế bằng chứng sở hữu tài khoản; khi thật sự cần hợp nhất, phải có luồng liên kết được chủ tài khoản xác nhận.
+**Analysis question:** If two employees from two partners both have `sales@example.org` from different IdPs, should their accounts be merged? **No.** Matching email strings do not replace proof of account ownership; if merging is genuinely needed, it must go through a linking flow confirmed by the account owner.
 
-## 12. Danh sách kiểm tra trước khi đưa federation vào sử dụng
+## 12. Pre-deployment checklist for federation
 
-- [ ] Danh sách IdP được cho phép và quy trình thiết lập trust rõ ràng; khóa/metadata được quản lý, quay vòng và giám sát.
-- [ ] RP/SP kiểm tra đúng giao thức: issuer, chữ ký, audience/recipient, thời hạn, ràng buộc giao dịch và chống replay.
-- [ ] OIDC dùng luồng phù hợp, state và PKCE; xác minh ID token trước khi dùng làm danh tính, bảo vệ redirect URI và token.
-- [ ] Với SAML, sử dụng thư viện xử lý XML Signature đáng tin, kiểm tra điều kiện assertion và ACS/Response.
-- [ ] Bảng ánh xạ danh tính dùng định danh ngoài ổn định; không tự động ghép tài khoản theo email.
-- [ ] Việc thêm, gỡ hoặc thay đổi IdP liên kết yêu cầu xác minh sở hữu tài khoản tương ứng với rủi ro.
-- [ ] Chính sách role, tenant và quyền tài nguyên được thực thi bởi ứng dụng/API, kể cả khi IdP đã xác thực.
-- [ ] Mức bảo đảm đăng nhập và các yêu cầu xác thực lại thao tác nhạy cảm có ngữ nghĩa được thỏa thuận.
-- [ ] Phiên RP có TTL, cookie/token an toàn, chống CSRF, đăng xuất/thu hồi và kế hoạch xử lý tài khoản bị vô hiệu hóa.
-- [ ] Đã thử tình huống sai issuer, sai audience, token hết hạn, code/assertion lặp lại, login CSRF, mất khóa ký và IdP tạm ngừng hoạt động.
-- [ ] Log đủ để điều tra, nhưng không ghi code ủy quyền, access token, ID token, mật khẩu hoặc mã khôi phục.
+- [ ] Explicit allowlist of IdPs and clear trust onboarding process; keys/metadata managed, rotated, and monitored.
+- [ ] RP/SP validates protocol checks: issuer, signature, audience/recipient, expiration, transaction binding, and anti-replay.
+- [ ] OIDC uses the appropriate flow, `state`, and PKCE; verifies ID token before deriving identity, protecting redirect URIs and tokens.
+- [ ] For SAML, use a trusted XML Signature library and validate assertion and ACS/Response conditions.
+- [ ] Identity mapping table uses stable external identifiers; never auto-merges accounts by email.
+- [ ] Adding, removing, or changing linked IdPs requires proof of account ownership commensurate with risk.
+- [ ] Role, tenant, and resource permissions are enforced by the application/API even after IdP authentication.
+- [ ] Login assurance levels and sensitive-action re-authentication requirements have agreed semantics.
+- [ ] RP sessions have TTLs, secure cookies/tokens, CSRF defense, logout/revocation, and handling for deactivated accounts.
+- [ ] Tested wrong issuer, wrong audience, expired tokens, replayed code/assertion, login CSRF, key rotation/loss, and IdP downtime.
+- [ ] Logs suffice for investigation without recording authorization codes, access tokens, ID tokens, passwords, or recovery codes.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Federated identity là việc chuyển giao bằng chứng xác thực giữa các miền tin cậy có quy tắc**, không phải một nút đăng nhập hay một chuỗi email trùng nhau. IdP chịu trách nhiệm xác thực và phát hành bằng chứng; RP/SP kiểm chứng đúng bên phát hành, đúng người nhận, đúng giao dịch và đúng thời hạn; ứng dụng ánh xạ danh tính, cấp phiên và tự quyết định quyền truy cập. Khi các ranh giới này được thiết kế rõ ràng, federation hỗ trợ SSO thuận tiện đồng thời giảm rủi ro phishing, replay, liên kết nhầm tài khoản và duy trì quyền truy cập trái phép.
+**Federated identity is the transfer of authentication evidence across governed trust boundaries**, not merely a login button or matching email strings. The IdP authenticates and issues evidence; the RP/SP verifies the exact issuer, recipient, transaction, and expiration; the application maps identity, issues a session, and makes its own access-control decisions. With these boundaries clearly designed, federation enables convenient SSO while reducing risks of phishing, replay, wrongful account linking, and lingering unauthorized access.

@@ -1,61 +1,61 @@
-# Thuộc tính chỉ quản trị viên được phép thay đổi
+# Admin-Only Editable Attributes
 
-## 1. Không phải dữ liệu nào trong hồ sơ cũng do người dùng tự khai
+## 1. Not All Profile Data Is User-Assertable
 
-Một hồ sơ người dùng có thể chứa cả thông tin phục vụ giao diện và dữ liệu được một tổ chức xác nhận. Người dùng có thể tự chọn ngôn ngữ ưa thích, nhưng mã nhân sự, đơn vị công tác hoặc trạng thái được một tổ chức phê duyệt thường cần nguồn quản lý có thẩm quyền.
+A user profile may contain both UI display preferences and data verified by an organization. Users may choose their preferred language, whereas employee numbers, organizational units, or organization-approved statuses typically require an authoritative management source.
 
-Nếu ứng dụng tin một thuộc tính do người dùng tự sửa để quyết định quyền, thuộc tính đó có thể trở thành đường nâng quyền. Ví dụ, người dùng sửa `department` thành `finance` hoặc đổi `tenantId` sang tổ chức khác trong khi API chỉ đọc claim rồi cho phép truy cập.
+If an application trusts a user-editable attribute to make authorization decisions, that attribute can become a privilege escalation path. For example, a user changes `department` to `finance` or switches `tenantId` to another organization while an API simply reads the claim and grants access.
 
-Trong Keycloak, User Profile có thể mô tả thuộc tính chỉ cho phía quản trị chỉnh sửa. Mục tiêu không chỉ là làm ô nhập bị khóa trên giao diện, mà là duy trì một bất biến: **người dùng không thể dùng các đường cập nhật hồ sơ của mình để thay đổi giá trị thuộc quyền quản trị**.
+In Keycloak, User Profile can describe attributes editable only by administrative contexts. The goal is not merely locking an input field in the UI, but maintaining an invariant: **users cannot use their profile update paths to alter admin-owned values**.
 
-Bài học tập trung cách thiết kế, cấu hình và kiểm chứng bất biến này trong một nền tảng danh tính chung, không phụ thuộc ngôn ngữ của ứng dụng.
+This lesson focuses on designing, configuring, and verifying that invariant in a shared identity platform, regardless of application language.
 
-## 2. Chọn đúng dữ liệu cần được quản lý
+## 2. Choose the Right Data to Manage
 
-| Thuộc tính ví dụ | Nguồn thường phù hợp | Điều cần cân nhắc |
+| Example Attribute | Typically Appropriate Source | Considerations |
 |---|---|---|
-| `preferredLanguage` | Người dùng | Thường có thể tự sửa, vẫn cần validation |
-| `employeeNumber` | Hệ thống nhân sự hoặc admin được ủy quyền | Không tự khai, có thể cần kiểm tra duy nhất ngoài profile |
-| `department` | HR/directory hoặc quản trị tổ chức | Không để thông tin tự khai quyết định quyền nhạy cảm |
-| `accountTier` | Hệ thống hợp đồng/thanh toán hoặc quy trình quản trị | Cần nguồn và vòng đời rõ ràng |
-| `tenantId`/quan hệ thành viên | Cơ chế quản lý tenant | Một chuỗi thuộc tính không tự thay thế mô hình thành viên |
-| Role/group | Mô hình phân quyền của Keycloak và hệ thống nghiệp vụ | Không thay bằng trường tự nhập có tên giống role |
+| `preferredLanguage` | User | Usually self-editable, still requires validation |
+| `employeeNumber` | HR system or authorized admin | Not self-asserted; may require uniqueness checks outside profile |
+| `department` | HR/directory or org admin | Do not let self-asserted info decide sensitive permissions |
+| `accountTier` | Contract/billing system or admin workflow | Requires clear source and lifecycle |
+| `tenantId` / membership | Tenant management mechanism | A string attribute does not replace a membership model |
+| Roles/groups | Keycloak and business authorization model | Do not replace with a free-text field named like a role |
 
-Không nên gom mọi loại quyền vào custom attributes vì dễ cấu hình. Nếu dữ liệu thực chất là role, group hoặc quan hệ thành viên tổ chức, hãy chọn mô hình phù hợp rồi xác định cách đưa thông tin cần thiết đến ứng dụng.
+Do not dump every type of permission into custom attributes just because they are easy to configure. If the data actually represents a role, group, or organizational membership, choose the proper model and then determine how to deliver needed information to applications.
 
-Các trường đặc biệt như trạng thái xác minh email hoặc trạng thái bật/tắt tài khoản có cơ chế quản trị riêng. Không tạo một custom attribute cùng tên gần giống rồi coi nó có cùng ý nghĩa bảo mật.
+Special fields such as email verification status or account enabled/disabled status have dedicated administrative mechanisms. Do not create a similarly named custom attribute and assume it carries the same security semantics.
 
-## 3. Tách quyền xem, quyền sửa và quyền phát hành
+## 3. Separate View, Edit, and Issuance Permissions
 
-Với một thuộc tính, cần quyết định độc lập:
+For each attribute, decide independently:
 
-1. Người dùng có được biết giá trị không?
-2. Người dùng có được sửa giá trị không?
-3. Quản trị viên nào được sửa, theo quyền và quy trình nào?
-4. Tích hợp nào được quyền cập nhật từ nguồn chính?
-5. Client hoặc API nào được nhận giá trị?
+1. May the user know the value?
+2. May the user edit the value?
+3. Which administrators may edit it, under what permissions and procedures?
+4. Which integrations are authorized to update it from the primary source?
+5. Which clients or APIs may receive the value?
 
-Ví dụ:
+Example:
 
-| Thuộc tính | User xem | User sửa | Phía quản trị sửa | Đầu ra ứng dụng |
+| Attribute | User View | User Edit | Admin Edit | Application Output |
 |---|---|---|---|---|
-| `department` | Có | Không | Có theo quyền | Chỉ client cần biết |
-| `employeeNumber` | Có nếu phù hợp | Không | Có theo quy trình | Hạn chế vì có thể là dữ liệu nội bộ |
-| `reviewStatus` | Tùy yêu cầu | Không | Bộ phận được ủy quyền | Không mặc định phát hành cho mọi client |
-| `preferredLanguage` | Có | Có | Có theo quyền | Dùng cho trải nghiệm giao diện |
+| `department` | Yes | No | Yes per permissions | Only clients that need to know |
+| `employeeNumber` | Yes if appropriate | No | Yes per workflow | Restricted as it may be internal data |
+| `reviewStatus` | Depends on requirement | No | Authorized review team | Not published to all clients by default |
+| `preferredLanguage` | Yes | Yes | Yes per permissions | Used for UI experience |
 
-Một trường chỉ admin sửa vẫn có thể cho user xem. Một trường user không được xem vẫn phải được kiểm tra ở token, UserInfo và các API khác; ẩn trường trên Account Console không tự bảo đảm toàn bộ hệ thống giữ kín giá trị đó.
+An admin-only editable field can still be viewable by users. A field users cannot view must still be checked in tokens, UserInfo, and other APIs; hiding a field in Account Console does not guarantee the entire system keeps that value secret.
 
-## 4. Cấu hình edit permission trong User Profile
+## 4. Configuring Edit Permissions in User Profile
 
-### 4.1. Khai báo managed attribute
+### 4.1. Declaring a Managed Attribute
 
-Thuộc tính cần được khai báo trong User Profile để có metadata riêng về quyền và validation. Ví dụ phần tử thuộc tính:
+An attribute must be declared in User Profile to carry dedicated permission and validation metadata. Example attribute element:
 
 ```json
 {
   "name": "employeeNumber",
-  "displayName": "Ma nhan su",
+  "displayName": "Employee Number",
   "permissions": {
     "view": ["admin", "user"],
     "edit": ["admin"]
@@ -73,24 +73,24 @@ Thuộc tính cần được khai báo trong User Profile để có metadata ri�
 }
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of this example:
 
-- Thuộc tính có tên kỹ thuật ổn định là `employeeNumber`.
-- User và phía quản trị có thể xem trong các ngữ cảnh profile tương ứng.
-- Chỉ ngữ cảnh quản trị được chỉnh sửa theo metadata này.
-- Thuộc tính được thiết kế là một giá trị.
-- Giá trị phải đáp ứng quy tắc định dạng đã khai báo.
+- The attribute has a stable technical name `employeeNumber`.
+- Users and administrative contexts can view it in their respective profile contexts.
+- Only administrative contexts may edit it per this metadata.
+- The attribute is designed to be single-valued.
+- Values must satisfy the declared format rules.
 
-Đây là một phần tử để thêm hoặc sửa trong cấu hình User Profile hiện có, không phải payload đầy đủ để thay toàn bộ schema. Cần giữ các thuộc tính chuẩn và đối chiếu cấu trúc với phiên bản Keycloak đang dùng.
+This is a single element to add or update within an existing User Profile configuration, not a full payload to replace the entire schema. Standard attributes must be preserved and the structure verified against the Keycloak version in use.
 
-### 4.2. Khi chỉ phía quản trị được xem
+### 4.2. When Only Admins May View
 
-Một trường nội bộ có thể dùng quyền khác:
+An internal field can use different permissions:
 
 ```json
 {
   "name": "reviewStatus",
-  "displayName": "Trang thai tham dinh noi bo",
+  "displayName": "Internal Review Status",
   "permissions": {
     "view": ["admin"],
     "edit": ["admin"]
@@ -104,81 +104,81 @@ Một trường nội bộ có thể dùng quyền khác:
 }
 ```
 
-Ví dụ chỉ mô tả quyền trong cơ chế profile. Nếu một protocol mapper vẫn đưa `reviewStatus` vào token của client người dùng, dữ liệu có thể được phát hành qua đường đó. Cần rà soát toàn bộ đường đọc, không dừng ở permissions của biểu mẫu.
+This example only describes permissions within the profile mechanism. If a protocol mapper still places `reviewStatus` into a user client's token, the data can still be exposed via that path. Review all read paths rather than stopping at form permissions.
 
-### 4.3. `admin` không phải tên tùy ý của một tài khoản
+### 4.3. `admin` Is Not an Arbitrary Account Name
 
-Nhãn `admin` trong metadata User Profile biểu diễn ngữ cảnh được hệ thống nhận biết. Nó không cấp quyền Admin API cho bất kỳ người dùng nào có username `admin`, một custom attribute `isAdmin=true` hoặc một role tự đặt không liên quan đến mô hình quản trị.
+The `admin` label in User Profile metadata represents a system-recognized context. It does not grant Admin API permissions to any user with username `admin`, a custom attribute `isAdmin=true`, or an arbitrary custom role unrelated to the administrative model.
 
-Người gọi vẫn phải có quyền quản trị người dùng phù hợp. Cần hạn chế ai được cấp quyền đó theo khả năng của phiên bản và mô hình quản trị đang dùng. Không trao quyền toàn realm hoặc toàn nền tảng chỉ để một tác vụ cập nhật một số thuộc tính.
+Callers still require appropriate user management permissions. Restrict who holds those permissions according to the capabilities of the deployed version and admin model. Do not grant full realm or platform administrative privileges just so a job can update a few attributes.
 
-## 5. Validator không thay thế quyền sửa hoặc kiểm chứng nguồn
+## 5. Validators Do Not Replace Edit Permissions or Source Verification
 
-Regex `^EMP-[0-9]{6}$` chỉ kiểm tra hình thức. Một người dùng có thể đoán một giá trị đúng hình thức nhưng không thuộc về mình.
+The regex `^EMP-[0-9]{6}$` checks format only. A user could guess a properly formatted value that does not belong to them.
 
-Do đó, cần cả hai nhóm điều kiện:
-
-```text
-Chủ thể được phép cập nhật trường này
-AND giá trị đáp ứng schema/validation
-AND quy trình nguồn dữ liệu chấp nhận giá trị đó
-```
-
-Nếu yêu cầu mã nhân sự duy nhất, cần xác định nơi bảo đảm tính duy nhất và cách xử lý hai cập nhật đồng thời. Không mặc định custom attribute có uniqueness toàn realm nhờ một validator độ dài hoặc pattern.
-
-Tương tự, một giá trị `department=finance` đúng trong tập lựa chọn chưa chứng minh người dùng làm việc tại phòng tài chính. Nguồn có thẩm quyền và quy trình cập nhật mới tạo ra ý nghĩa đó.
-
-## 6. Không bắt người dùng sửa một trường họ không được sửa
-
-Một cấu hình dễ gây bế tắc là:
+Therefore, both sets of conditions are needed:
 
 ```text
-employeeNumber bắt buộc với user
-employeeNumber chỉ admin được sửa
-User hiện tại chưa có employeeNumber
-Flow yêu cầu user hoàn thiện hồ sơ trước khi tiếp tục
+Principal is authorized to update this field
+AND value satisfies schema/validation
+AND data source workflow accepts that value
 ```
 
-Người dùng bị yêu cầu bổ sung một giá trị nhưng không có quyền làm việc đó.
+If employee numbers must be unique, define where uniqueness is enforced and how concurrent updates are handled. Do not assume a custom attribute gains realm-wide uniqueness from a length or pattern validator.
 
-Trước khi bật required, cần giải quyết:
+Likewise, a `department=finance` value inside the allowed option list does not prove the user works in finance. The authoritative source and update workflow establish that meaning.
 
-- Dữ liệu hiện hữu đã được nguồn chính điền đủ chưa?
-- Khi nào trường trở thành bắt buộc và trong ngữ cảnh nào?
-- User thiếu dữ liệu được hướng đến quy trình hỗ trợ nào?
-- Tài khoản mới được cấp giá trị trước hay sau lần đăng nhập đầu?
-- Flow/required action của phiên bản thực sự kiểm tra profile ở những bước nào?
+## 6. Do Not Force Users to Edit a Field They Cannot Edit
 
-Có thể cần provision thuộc tính trước khi cho tài khoản sử dụng một chức năng nghiệp vụ, thay vì buộc mọi user tự hoàn thiện trên biểu mẫu. Không nới edit permission chỉ để thoát một bước đăng nhập bị cấu hình sai.
+A configuration prone to deadlock is:
 
-## 7. Kiểm soát mọi đường cập nhật
+```text
+employeeNumber is required for user
+employeeNumber is editable only by admin
+Current user does not yet have employeeNumber
+Flow requires user to complete profile before continuing
+```
 
-Các đường ghi cần được kiểm kê gồm:
+The user is asked to supply a value they lack permission to edit.
 
-| Đường cập nhật | Điều cần kiểm chứng |
+Before enabling `required`, resolve:
+
+- Has existing data already been populated by the primary source?
+- When does the field become required and in which context?
+- Which support workflow are users missing data directed to?
+- Are new accounts provisioned with the value before or after first login?
+- Which steps of the version's flow/required actions actually check the profile?
+
+You may need to provision the attribute before allowing the account to use a business feature, rather than forcing every user to complete it on a form. Do not loosen edit permissions just to get past a misconfigured login step.
+
+## 7. Control Every Update Path
+
+Write paths to inventory include:
+
+| Update Path | What to Verify |
 |---|---|
-| Account Console | User không đổi được trường thuộc quyền quản trị |
-| Đăng ký tài khoản | Dữ liệu tự gửi thêm không trở thành giá trị tin cậy của trường |
-| Required action cập nhật profile | Không cho phép lách quyền và không tạo bế tắc |
-| Admin Console | Chỉ admin có quyền phù hợp cập nhật được |
-| Admin REST API | Quyền gọi, metadata profile và semantics cập nhật được áp dụng đúng |
-| Backend ứng dụng | Không nhận payload user rồi chuyển nguyên vẹn bằng quyền admin |
-| LDAP/IdP/provisioning | Chỉ nguồn được ủy quyền cập nhật theo chính sách đã định |
-| Import/migration | Không mang vào giá trị hoặc quyền ngoài dự kiến |
+| Account Console | Users cannot change admin-owned fields |
+| Account registration | Extra self-submitted data does not become trusted field values |
+| Profile update required action | Cannot bypass permissions and causes no deadlocks |
+| Admin Console | Only admins with appropriate permissions can update |
+| Admin REST API | Caller permissions, profile metadata, and update semantics are enforced properly |
+| Application backend | Does not forward raw user payloads using admin privileges |
+| LDAP/IdP/provisioning | Only authorized sources update per defined policy |
+| Import/migration | Does not introduce unintended values or permissions |
 
-Không cần mọi đường đều hành xử bằng cùng một mã HTTP. Một số cơ chế có thể từ chối request, một số bỏ qua trường không được phép theo quy tắc của API. Bất biến phải kiểm tra là giá trị được bảo vệ không bị user thay đổi và việc xử lý không mở một đường ghi khác.
+Not every path needs to respond with the exact same HTTP status code. Some mechanisms reject requests, while others ignore disallowed fields per API rules. The invariant to test is that protected values are not changed by the user and handling does not open an alternate write path.
 
-### Cẩn thận khi ứng dụng dùng credential quản trị
+### Be Careful When Applications Use Admin Credentials
 
-Giả sử ứng dụng nhận payload từ user rồi gọi Admin API bằng service account có quyền sửa người dùng:
+Suppose an application accepts a payload from a user and calls the Admin API using a service account with user-editing permissions:
 
 ```text
-User → API hồ sơ của ứng dụng → Admin API Keycloak
+User → Application Profile API → Keycloak Admin API
 ```
 
-Nếu backend gửi nguyên `attributes` do user đưa lên, yêu cầu đến Keycloak có thể mang ngữ cảnh quản trị. Metadata “user không được sửa” không tự hiểu rằng phía trước vừa có một end user không đáng tin.
+If the backend forwards raw `attributes` submitted by the user, the request reaching Keycloak carries an administrative context. Metadata stating "user cannot edit" does not automatically know an untrusted end user sits upstream.
 
-Backend cần danh sách trường cho phép ở endpoint tự phục vụ và loại quyền phù hợp với thao tác. Mã giả:
+The backend needs an allowlist of self-service fields on the self-service endpoint and permissions tailored to the operation. Pseudocode:
 
 ```text
 function updateOwnProfile(currentUser, submittedData):
@@ -191,13 +191,13 @@ function updateOwnProfile(currentUser, submittedData):
     performSupportedProfileUpdate(currentUser, data)
 ```
 
-Không cho user chọn tùy ý `targetUserId`. Không gộp endpoint cập nhật thông tin cá nhân với endpoint quản trị thuộc tính nhạy cảm rồi dựa vào việc giao diện không gửi trường đó.
+Do not let users pick an arbitrary `targetUserId`. Do not combine personal info update endpoints with sensitive attribute admin endpoints and rely on the UI not sending those fields.
 
-## 8. Không dựa vào tên trường hoặc giao diện để bảo vệ dữ liệu
+## 8. Do Not Rely on Field Names or UI to Protect Data
 
-Một input bị `disabled`, một nhãn “chỉ quản trị” hoặc một trường bị CSS ẩn không ngăn người dùng gửi request khác với giao diện tạo ra.
+A `disabled` input, an "admin only" label, or a CSS-hidden field does not stop a user from sending a request different from what the UI constructs.
 
-Cũng cần tránh các tên tương đương không được quản lý:
+Also avoid unmanaged lookalike names:
 
 ```text
 employeeNumber
@@ -206,159 +206,159 @@ EmployeeNumber
 staffCode
 ```
 
-Các tên này có thể là những thuộc tính khác nhau. Nếu một mapper hoặc ứng dụng có logic chuẩn hóa không nhất quán, dữ liệu có thể bị hiểu theo một đường ngoài dự kiến.
+These names may represent distinct attributes. If a mapper or application has inconsistent normalization logic, data can be interpreted via an unintended path.
 
-Cần thống nhất tên kỹ thuật và rà soát unmanaged attribute policy. Không mở quyền thêm thuộc tính tùy ý cho user để giải quyết một lỗi tích hợp mà chưa kiểm tra những tên có thể được hệ thống nhận sử dụng.
+Standardize technical names and audit the unmanaged attribute policy. Do not allow users to add arbitrary attributes to fix an integration error without checking which names downstream consumers read.
 
-Không mặc định việc tắt unmanaged attributes sẽ xóa dữ liệu cũ hoặc bảo vệ mọi protocol mapper. Chính sách profile, dữ liệu lưu và các đầu ra token cần được đánh giá riêng.
+Do not assume turning off unmanaged attributes deletes old data or protects every protocol mapper. Profile policies, stored data, and token outputs must be evaluated separately.
 
-## 9. Phân biệt admin nhập liệu với nguồn tự động có thẩm quyền
+## 9. Distinguish Manual Admin Entry from Authoritative Automated Sources
 
-“Chỉ quản trị được sửa” thường mô tả trải nghiệm tự phục vụ, nhưng hệ thống vẫn có thể cần đồng bộ từ HR hoặc directory. Hãy ghi rõ ai sở hữu giá trị và cập nhật theo chiều nào.
+"Admin-only editable" often describes the self-service experience, yet the system may still need synchronization from HR or a directory. Explicitly document who owns the value and in which direction updates flow.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Nguồn chính | Cập nhật thủ công | Khi có xung đột |
+| Attribute | Primary Source | Manual Update | On Conflict |
 |---|---|---|---|
-| `employeeNumber` | HR | Chỉ quy trình ngoại lệ được duyệt | HR quyết định theo quy tắc đã định |
-| `department` | Directory | Có thể cấm hoặc giới hạn | Không âm thầm giữ hai giá trị khác nhau |
-| `reviewStatus` | Bộ phận thẩm định | Admin được ủy quyền | Có audit và lý do thay đổi |
-| `accountTier` | Hệ thống hợp đồng | Theo quy trình nghiệp vụ | Cần đối chiếu hiệu lực và thời điểm |
+| `employeeNumber` | HR | Approved exception workflow only | HR decides per defined rules |
+| `department` | Directory | May be prohibited or restricted | Do not silently retain two differing values |
+| `reviewStatus` | Review team | Authorized admin | Audited with change reason |
+| `accountTier` | Billing/contract system | Per business workflow | Must reconcile validity and timestamps |
 
-Một thuộc tính managed vẫn có thể lấy từ nguồn liên kết. Permission trong User Profile không tự cấu hình chế độ ghi của LDAP hoặc mapping IdP.
+A managed attribute can still come from a federated source. Permissions in User Profile do not automatically configure write modes in LDAP or IdP mappings.
 
-Nếu admin sửa được nhưng lần đăng nhập sau IdP lại ghi đè, cần sửa hợp đồng nguồn dữ liệu, không chỉ sửa ô input. Nếu một tích hợp có quyền ghi rộng, phải đánh giá phạm vi ủy quyền của tích hợp đó và cơ chế audit.
+If an admin edits a field only for the IdP to overwrite it on the next login, fix the data source contract, not just the input field. If an integration holds broad write permissions, assess its delegation scope and audit mechanisms.
 
-## 10. Phát hành claim và sử dụng để phân quyền
+## 10. Issuing Claims and Using Them for Authorization
 
-Trước khi đưa thuộc tính vào ID token, access token hoặc UserInfo, cần xác định:
+Before placing an attribute into ID tokens, access tokens, or UserInfo, determine:
 
 ```text
-Thuộc tính có nguồn đáng tin nào?
-Ai có quyền sửa qua mọi đường?
-Client nào cần nhận?
-Claim có tên và kiểu dữ liệu gì?
-Có tiết lộ dữ liệu nội bộ không?
-Ứng dụng dùng để hiển thị hay quyết định quyền?
-Độ trễ cập nhật chấp nhận được là bao lâu?
+Which trusted source supplies the attribute?
+Who can edit it across all paths?
+Which clients need to receive it?
+What are the claim name and data type?
+Does it expose internal data?
+Does the application use it for display or authorization decisions?
+What update latency is acceptable?
 ```
 
-Một thuộc tính chỉ admin sửa không tự trở thành một quyền truy cập đầy đủ. Ví dụ, `department=training` có thể là thông tin nhân sự nhưng quyền sửa một khóa học còn phụ thuộc tenant, tài nguyên, role và quan hệ công việc.
+An admin-only editable attribute does not automatically become a complete access permission. For instance, `department=training` may be HR info, yet permission to edit a course still depends on tenant, resource, role, and job assignments.
 
-Nếu claim được dùng trong quyết định quyền, API cần kiểm tra token hợp lệ, audience phù hợp và ngữ cảnh tài nguyên. Không chấp nhận một header tự khai hoặc một trường trong body thay cho claim đã được xác minh.
+If claims are used in authorization decisions, APIs must check token validity, proper audience, and resource context. Do not accept a self-asserted header or body field in place of verified claims.
 
-### Giá trị trong token có thể không còn mới
+### Values in Tokens May Be Stale
 
-Admin đổi `department` không sửa payload của access token đã phát hành. Một API xác minh JWT tại chỗ có thể tiếp tục nhận giá trị cũ đến khi token không còn được chấp nhận theo chính sách.
+An admin changing `department` does not rewrite the payload of an already-issued access token. An API verifying JWTs locally may continue accepting the old value until the token ceases to be accepted under policy.
 
-Với thay đổi ảnh hưởng quyền nhạy cảm, cần thiết kế thời hạn token, làm mới và cơ chế kiểm tra/thu hồi phù hợp. Không xem việc giá trị mới đã xuất hiện trong Admin Console là bằng chứng mọi ứng dụng đã áp dụng ngay.
+For changes affecting sensitive permissions, design token lifetimes, refresh behavior, and status/revocation checks accordingly. Do not treat a new value appearing in the Admin Console as proof that all applications have applied it immediately.
 
-## 11. Bài thực hành cấu hình và thử quyền
+## 11. Lab Exercise: Configuring and Testing Permissions
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Dùng một realm riêng, ví dụ `profile-lab`, với user thử nghiệm `learner01`. Mở profile trình duyệt quản trị và profile người dùng tách biệt.
+Use a dedicated realm, such as `profile-lab`, with test user `learner01`. Open separate browser profiles for admin and user.
 
-Chọn ba trường:
+Choose three fields:
 
-| Trường | Quyền lab |
+| Field | Lab Permission |
 |---|---|
-| `preferredLanguage` | User và admin xem/sửa |
-| `department` | User xem, admin sửa |
-| `employeeNumber` | User xem theo mục tiêu lab, admin sửa và có validator |
+| `preferredLanguage` | User and admin view/edit |
+| `department` | User view, admin edit |
+| `employeeNumber` | User view per lab goal, admin edit with validator |
 
-Giữ bản cấu hình profile hiện tại theo cách an toàn. Khi thêm metadata, giữ nguyên các trường chuẩn và kiểm tra JSON theo schema của phiên bản đang dùng.
+Safely back up the current profile configuration. When adding metadata, preserve standard fields and verify JSON against the schema of the version in use.
 
-### 11.2. Cấp dữ liệu ban đầu bằng ngữ cảnh quản trị
+### 11.2. Seed Initial Data Using Administrative Context
 
-Admin đặt:
+Admin sets:
 
 ```text
 department = training
 employeeNumber = EMP-000123
 ```
 
-Ghi lại giá trị ban đầu. Không dùng một bản ghi thật hoặc mã nhân sự thật để làm dữ liệu thử.
+Record the initial values. Do not use a real record or real employee ID as test data.
 
-Nếu sử dụng Admin API, đọc đúng semantics của thao tác cập nhật. Không mặc định một `PUT` có map `attributes` rút gọn hoạt động như `PATCH` từng trường và luôn giữ lại mọi giá trị không được gửi. Chọn cách cập nhật được hỗ trợ và kiểm chứng các thuộc tính không liên quan vẫn đúng.
+If using the Admin API, verify the exact semantics of the update operation. Do not assume a `PUT` with a partial `attributes` map behaves like a field-level `PATCH` and always preserves unsent values. Choose a supported update approach and verify unrelated attributes remain intact.
 
-### 11.3. Kiểm tra giao diện tự phục vụ
+### 11.3. Test Self-Service UI
 
-Đăng nhập Account Console bằng `learner01`:
+Log in to Account Console as `learner01`:
 
-1. Xem `department` và `employeeNumber` theo quyền view đã chọn.
-2. Xác nhận user không có khả năng chỉnh sửa hợp lệ hai trường đó.
-3. Đổi `preferredLanguage` và lưu thành công.
-4. Đối chiếu lại hồ sơ phía quản trị.
+1. View `department` and `employeeNumber` per selected view permissions.
+2. Confirm the user has no legitimate ability to edit those two fields.
+3. Change `preferredLanguage` and save successfully.
+4. Cross-check the profile from the admin side.
 
-Kết quả này kiểm tra trải nghiệm, chưa đủ chứng minh mọi đường ghi an toàn.
+This tests the UX, which is not sufficient to prove all write paths are secure.
 
-### 11.4. Kiểm tra request bằng quyền user
+### 11.4. Test Direct Request Under User Permissions
 
-Trong phạm vi lab của chính mình, dùng công cụ mạng để quan sát một request cập nhật hồ sơ được phiên bản hỗ trợ. Nếu thử gửi thêm trường bị bảo vệ, phải dùng đúng phiên/token của `learner01`, không vô tình dùng credential quản trị.
+Within your own lab scope, use network inspection tools to observe a profile update request supported by the version. When attempting to include a protected field, make sure you use `learner01`'s session/token rather than accidentally using admin credentials.
 
-Quan sát:
+Observe:
 
-- Request được từ chối hay trường bị bỏ qua theo cơ chế API?
-- `department` và `employeeNumber` có giữ nguyên không?
-- Trường được phép sửa có được xử lý đúng không?
-- Có thông báo lỗi hoặc sự kiện phù hợp không?
+- Is the request rejected or the field ignored per API mechanics?
+- Do `department` and `employeeNumber` remain unchanged?
+- Is the allowed field processed properly?
+- Are appropriate error messages or events recorded?
 
-Không sao chép token hoặc cookie vào báo cáo. Không phát lại request sang realm hay tài khoản ngoài phạm vi lab.
+Do not copy tokens or cookies into reports. Do not replay requests against realms or accounts outside lab scope.
 
-### 11.5. Kiểm tra cập nhật quản trị và validator
+### 11.5. Test Admin Updates and Validators
 
-Admin thử một mã sai định dạng, ví dụ `ABC`, rồi một mã hợp lệ của lab. Xác nhận validator vẫn có ý nghĩa khi chủ thể có quyền edit.
+Have the admin test an invalid format, such as `ABC`, followed by a valid lab code. Confirm validators still apply when the principal holds edit permission.
 
-Nếu có một tài khoản quản trị hạn chế, thử quyền của tài khoản đó theo mô hình ủy quyền đang dùng. Không suy ra từ việc một tài khoản toàn quyền sửa được rằng cơ chế phân quyền quản trị tối thiểu đã đúng.
+If a limited administrative account is available, test that account's permissions under the delegation model in use. Do not infer from a super-admin succeeding that least-privilege admin delegation is configured properly.
 
-## 12. Ma trận kiểm chứng đầy đủ
+## 12. Comprehensive Verification Matrix
 
-| Chủ thể/đường | Thao tác | Kết quả mong đợi |
+| Principal / Path | Operation | Expected Result |
 |---|---|---|
-| User qua Account Console | Đổi ngôn ngữ được phép | Thành công nếu dữ liệu hợp lệ |
-| User qua đường cập nhật được hỗ trợ | Đổi `employeeNumber` | Giá trị được bảo vệ không thay đổi |
-| User đăng ký mới | Gửi kèm mã nhân sự tùy ý | Không được coi là mã đã được nguồn thẩm quyền cấp |
-| User qua required action | Hoàn thiện profile | Không mở quyền sửa trái phép và không bế tắc |
-| Admin có quyền | Đổi trường bằng giá trị hợp lệ | Thành công trong phạm vi được cấp |
-| Admin có quyền | Gửi giá trị sai schema | Bị xử lý theo validation, không lưu dữ liệu không hợp lệ |
-| Backend tự phục vụ | Chuyển payload từ user | Chỉ trường được cho phép đến đường ghi |
-| Đồng bộ HR/IdP | Cập nhật từ nguồn chính | Đúng chiều và quy tắc xung đột |
-| Client nhận token | Nhận claim | Chỉ dữ liệu cần thiết, đúng mapper và nguồn |
-| Token đã phát hành | Admin thay giá trị | Hành vi độ mới đúng chính sách đã thiết kế |
+| User via Account Console | Change allowed language | Succeeds if data is valid |
+| User via supported update path | Change `employeeNumber` | Protected value remains unchanged |
+| New user registration | Submit arbitrary employee code | Not treated as authoritatively issued |
+| User via required action | Complete profile | Neither allows unauthorized edits nor deadlocks |
+| Authorized admin | Change field to valid value | Succeeds within granted scope |
+| Authorized admin | Submit schema-invalid value | Handled by validation; invalid data not saved |
+| Self-service backend | Forward payload from user | Only allowed fields reach write path |
+| HR/IdP sync | Update from primary source | Follows direction and conflict rules |
+| Token-receiving client | Receive claims | Only necessary data, matching mapper and source |
+| Issued tokens | Admin changes value | Freshness behavior matches designed policy |
 
-Kiểm tra dữ liệu cuối cùng ở nguồn phù hợp, không chỉ dựa vào mã phản hồi hoặc thông báo Save của giao diện. Nếu có nhiều nguồn đồng bộ, cần quan sát sau một chu kỳ đăng nhập/đồng bộ để phát hiện việc ghi đè muộn.
+Verify final data at the appropriate source rather than relying solely on response codes or UI Save banners. If multiple sync sources exist, observe after a login/sync cycle to catch delayed overwrites.
 
-## 13. Audit và quy trình thay đổi thuộc tính
+## 13. Auditing and Attribute Change Procedures
 
-Với thuộc tính ảnh hưởng quyền hoặc trạng thái nghiệp vụ, cần theo dõi ai thay đổi, đối tượng nào bị tác động, thời điểm và lý do phù hợp. Khả năng ghi nhận cụ thể phụ thuộc sự kiện quản trị và cấu hình log đang dùng.
+For attributes affecting permissions or business state, track who made the change, which object was affected, when, and an appropriate reason. Specific recording capabilities depend on admin events and logging configurations in use.
 
-Không mặc định mọi giá trị trước/sau đã được audit đầy đủ. Cần kiểm tra dữ liệu thực sự được ghi và quyền truy cập log. Mặt khác, log quá chi tiết có thể làm lộ dữ liệu hồ sơ hoặc credential; chỉ giữ những gì cần cho trách nhiệm giải trình.
+Do not assume before/after values are automatically audited in full. Check what data is actually logged and who has access to logs. On the other hand, overly verbose logs can expose profile data or credentials; keep only what is needed for accountability.
 
-Một quy trình cập nhật có thể gồm:
+An update workflow may include:
 
 ```text
-Yêu cầu thay đổi
-→ xác minh nguồn và quyền phê duyệt
-→ thực hiện bằng chủ thể được ủy quyền
-→ kiểm tra dữ liệu lưu
-→ kiểm tra tác động claim/quyền
-→ ghi nhận kết quả và theo dõi đồng bộ
+Change request
+→ verify source and approval authority
+→ execute via authorized principal
+→ verify persisted data
+→ verify claim/permission impact
+→ record outcome and monitor sync
 ```
 
-Không dùng một tài khoản admin chung để mọi người sửa thủ công nếu cần truy vết cá nhân. Với tích hợp tự động, tách định danh dịch vụ và quyền của nó khỏi quyền tự phục vụ của người dùng.
+Do not use a shared admin account for manual edits if individual accountability is required. For automated integrations, separate the service identity and its permissions from user self-service permissions.
 
-## 14. Các lỗi thường gặp và cách sửa đúng lớp
+## 14. Common Mistakes and Fixing the Right Layer
 
-| Lỗi | Cách xử lý |
+| Mistake | Resolution |
 |---|---|
-| Chỉ khóa input trên giao diện | Cấu hình quyền máy chủ và thử đường cập nhật bằng user |
-| User vẫn sửa được qua backend ứng dụng | Giới hạn trường đầu vào, đối tượng đích và quyền gọi Admin API |
-| Thuộc tính bị IdP ghi đè | Làm rõ nguồn chính và mapping, không chỉ sửa permissions |
-| User không thể hoàn tất required action | Điều chỉnh provisioning/required cho phù hợp quyền edit |
-| Admin nhập đúng định dạng nhưng mã trùng | Bổ sung cơ chế uniqueness có thẩm quyền, không dựa vào regex |
-| Trường admin-only vẫn có trong token | Rà soát client scope/protocol mapper và nhu cầu phát hành |
-| API vẫn dùng giá trị cũ | Xem vòng đời token và cơ chế cập nhật/thu hồi |
-| Xuất hiện tên gần giống để lách quy ước | Chuẩn hóa schema, unmanaged policy và cách hệ thống nhận đọc dữ liệu |
+| Only disabling input in the UI | Configure server permissions and test update paths as a user |
+| User still edits via app backend | Restrict input fields, target object, and Admin API calling permissions |
+| Attribute overwritten by IdP | Clarify primary source and mapping, not just permissions |
+| User cannot complete required action | Align provisioning/required rules with edit permissions |
+| Admin enters valid format but duplicate code | Add authoritative uniqueness mechanism rather than relying on regex |
+| Admin-only field still appears in tokens | Review client scopes/protocol mappers and issuance needs |
+| API keeps using stale value | Review token lifetimes and update/revocation mechanisms |
+| Lookalike names appear to bypass rules | Standardize schema, unmanaged policy, and how consumers read data |
 
-Thuộc tính chỉ quản trị được thay đổi cần một chuỗi kiểm soát thống nhất: metadata User Profile, quyền quản trị, giới hạn ở các backend trung gian, nguồn dữ liệu và đường phát hành claim. Khi chuỗi này được kiểm chứng, hồ sơ có thể cung cấp thông tin được tổ chức quản lý mà không biến biểu mẫu tự phục vụ thành đường sửa dữ liệu nhạy cảm.
+Admin-only editable attributes require a consistent chain of controls: User Profile metadata, administrative permissions, restrictions in intermediary backends, authoritative data sources, and claim issuance paths. When this chain is verified, profiles can supply organization-managed information without turning self-service forms into paths for altering sensitive data.

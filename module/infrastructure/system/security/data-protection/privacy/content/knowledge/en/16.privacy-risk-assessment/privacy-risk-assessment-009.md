@@ -1,129 +1,129 @@
-# Ma trận rủi ro và mức chấp nhận
+# Risk Matrix and Acceptance Levels
 
-> **Chương:** Đánh giá rủi ro privacy  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và tối thiểu hóa dữ liệu đến minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động.  
-> **Trọng tâm:** Cách lập **ma trận rủi ro quyền riêng tư**, đánh giá khả năng xảy ra và mức độ tác động lên cá nhân, xác định rủi ro trước/sau kiểm soát, ngưỡng xử lý và người có thẩm quyền chấp nhận. Điểm số chỉ hỗ trợ ra quyết định; không thay thế yêu cầu pháp luật hoặc đánh giá tác động chuyên sâu.
+> **Chapter:** Privacy Risk Assessment  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose definition and data minimization to transparency, data subject rights, Privacy by Design, sharing governance, retention, deletion, and impact assessment.  
+> **Focus:** How to build a **privacy risk matrix**, evaluate likelihood and impact on individuals, determine pre/post-control risk, treatment thresholds, and acceptance authority. Scores support decision-making; they do not replace legal requirements or deep impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **rủi ro privacy đối với chủ thể dữ liệu** và phân biệt nó với rủi ro an ninh, tài chính, danh tiếng hoặc chậm tiến độ của tổ chức.
-2. Viết kịch bản rủi ro gồm **nguồn/nguyên nhân, sự kiện xử lý, nhóm người bị ảnh hưởng, hậu quả và bằng chứng**.
-3. Xây dựng thang đánh giá **khả năng xảy ra (likelihood)** và **mức độ nghiêm trọng của hậu quả (severity/impact)** đủ nhất quán cho một tổ chức.
-4. Sử dụng ma trận 5×5 như **công cụ sàng lọc**, hiểu cách tính `likelihood × impact` và các trường hợp phải ưu tiên dù tích số không quá lớn.
-5. Phân biệt **rủi ro vốn có (inherent risk)**, **hiệu quả kiểm soát** và **rủi ro còn lại (residual risk)**; không giảm điểm chỉ vì một biện pháp được ghi trong kế hoạch.
-6. Xác định **ngưỡng chấp nhận, quyền quyết định, điều kiện chặn phát hành và thời điểm tái đánh giá**.
-7. Chọn cách xử lý rủi ro bằng **tránh, giảm, hạn chế/chuyển trách nhiệm theo hợp đồng trong phạm vi phù hợp, hoặc chấp nhận có căn cứ**, không dùng quyết định nội bộ để miễn nghĩa vụ pháp lý.
-8. Lập risk register cho một tính năng phần mềm, liên hệ kết quả với **PIA/DPIA, data map, threat modeling, kiểm thử quyền dữ liệu và giám sát sau triển khai**.
+1. Identify **privacy risks to data subjects** and distinguish them from organizational security, financial, reputational, or schedule risks.
+2. Write risk scenarios containing **source/cause, processing event, affected groups, consequences, and evidence**.
+3. Build **likelihood** and **severity/impact** scales sufficiently consistent for an organization.
+4. Use a 5×5 matrix as a **screening tool**, understanding `likelihood × impact` calculation and cases requiring prioritization despite moderate products.
+5. Distinguish **inherent risk**, **control effectiveness**, and **residual risk**; never lower scores simply because a control is written in a plan.
+6. Define **acceptance thresholds, decision authority, release-blocking conditions, and reassessment timing**.
+7. Choose risk treatments via **avoidance, mitigation, restricting/allocating contractual responsibility within proper bounds, or justified acceptance**, never using internal decisions to waive legal duties.
+8. Build a risk register for a software feature, linking findings to **PIA/DPIA, data maps, threat modeling, data-rights testing, and post-deployment monitoring**.
 
-## 1. Tình huống mở đầu: “Rủi ro trung bình, có thể phát hành?”
+## 1. Opening Scenario: “Medium Risk, Ready to Ship?”
 
-Một nền tảng học tập có ý tưởng thu thập **tọa độ GPS chính xác** mỗi lần người học mở ứng dụng để xác định múi giờ và cá nhân hóa giờ nhắc bài. Nhóm Product nhận định:
+A learning platform proposes collecting **precise GPS coordinates** every time learners open the app to determine time zones and personalize reminder times. The Product team notes:
 
-- Việc lấy vị trí là tính năng tiện lợi.
-- Backend đã bật HTTPS và mã hóa database.
-- Sự cố lộ dữ liệu có xác suất thấp vì hệ thống bảo mật tốt.
-- Mức rủi ro được ghi là “Trung bình” và xin phê duyệt phát hành.
+- Capturing location is a convenient feature.
+- Backend uses HTTPS and encrypts the database.
+- Data exposure probability is low because system security is strong.
+- Risk is rated “Medium” and release approval is requested.
 
-Nhưng việc chấm điểm trên còn thiếu các câu hỏi căn bản:
+Yet that rating misses fundamental questions:
 
-- **Có thật cần GPS chính xác để biết múi giờ không?** Người học có thể tự chọn múi giờ hoặc ứng dụng dùng thiết lập trên thiết bị.
-- Dữ liệu vị trí chính xác có thể **suy luận nhà riêng, nơi làm việc, lịch sinh hoạt hoặc thông tin nhạy cảm** không?
-- Ai là người bị ảnh hưởng, trong đó có **trẻ em** hoặc nhóm dễ bị tổn thương?
-- Dữ liệu có được gửi cho SDK, analytics, log, vendor hoặc giữ trong backup không?
-- Rủi ro chỉ xuất hiện khi hacker tấn công, hay **ngay cả việc thu thập đúng như thiết kế** cũng là vấn đề?
-- Có cơ sở/điều kiện xử lý và thông báo phù hợp không? Nếu không, tổ chức không thể lấy “điểm rủi ro chấp nhận được” làm lý do bỏ qua.
+- **Is precise GPS genuinely needed just to know time zones?** Learners can select their time zone or the app can read OS settings.
+- Could precise location **infer home address, workplace, daily routines, or sensitive information**?
+- Who is affected, including **children** or vulnerable groups?
+- Is data sent to SDKs, analytics, logs, vendors, or retained in backups?
+- Does risk arise only when hackers attack, or is **collection working exactly as designed** already a problem?
+- Are proper legal basis/processing conditions and notices in place? If not, the organization cannot use an “acceptable risk score” to skip them.
 
-Một thiết kế khác có thể dùng **múi giờ do người dùng chọn hoặc múi giờ hệ điều hành**, không thu GPS. Đây là ví dụ cho thấy đánh giá privacy tốt có thể dẫn tới **đổi thiết kế hoặc bỏ dữ liệu**, chứ không chỉ thêm mã hóa.
+An alternative design could use **user-selected time zones or OS time zones** without collecting GPS. This shows how sound privacy assessment can drive **design changes or dropping data**, rather than merely adding encryption.
 
-> **Điểm mấu chốt:** Ma trận rủi ro là phương tiện **ưu tiên, so sánh, giải trình và theo dõi**. Việc tổ chức chấp nhận một số rủi ro còn lại **không hợp thức hóa** hoạt động xử lý thiếu căn cứ, vượt mục đích hoặc vi phạm quyền của chủ thể dữ liệu.
+> **Key takeaway:** A risk matrix is a vehicle for **prioritization, comparison, accountability, and tracking**. Accepting certain residual risks internally **does not legitimize** processing lacking legal basis, exceeding purpose, or violating data subject rights.
 
-## 2. Rủi ro privacy khác gì rủi ro an ninh và rủi ro kinh doanh?
+## 2. How Does Privacy Risk Differ from Security Risk and Business Risk?
 
-### 2.1. Góc nhìn của người chịu ảnh hưởng
+### 2.1. Perspective of the Affected Person
 
-Rủi ro an ninh thường bắt đầu từ tính bí mật, toàn vẹn và sẵn sàng của hệ thống. Rủi ro kinh doanh có thể đánh giá doanh thu, chi phí, pháp lý, vận hành hoặc uy tín. Rủi ro privacy cần hỏi thêm:
+Security risk typically starts with system confidentiality, integrity, and availability. Business risk may evaluate revenue, cost, legal, operational, or reputational loss. Privacy risk must also ask:
 
-**“Việc xử lý dữ liệu này có thể gây hậu quả gì cho quyền, tự do và lợi ích của những người có dữ liệu?”**
+**“What consequences could this data processing cause for the rights, freedoms, and interests of the people whose data it is?”**
 
-| Tình huống | Rủi ro an ninh/vận hành | Rủi ro privacy đối với cá nhân |
+| Situation | Security/operational risk | Privacy risk to individuals |
 | --- | --- | --- |
-| Rò rỉ lịch sử học | Mất tính bí mật, sự cố hệ thống | Người khác suy luận năng lực, sức khỏe, sở thích; kỳ thị hoặc mất cơ hội. |
-| Thu GPS dù chỉ cần múi giờ | Có thể không có lỗi bảo mật nào | Thu thập quá mức, theo dõi sinh hoạt, suy luận địa điểm nhạy cảm. |
-| Bỏ qua yêu cầu rút lại đồng ý | Job/cached state lỗi | Dữ liệu tiếp tục bị dùng cho mục đích mà cá nhân đã rút lại trong phạm vi áp dụng. |
-| Hồ sơ học mặc định công khai | Có thể hoạt động đúng specification | Người học không dự đoán việc tiết lộ điểm số, chứng chỉ hoặc danh tính. |
-| Xuất dữ liệu trả nhầm tài khoản | Lỗi kiểm tra quyền | Tiết lộ dữ liệu một người cho người khác; ảnh hưởng quyền riêng tư. |
-| Định dạng báo cáo có nhóm quá nhỏ | Không phải tấn công hạ tầng | Có thể nhận diện lại người học từ tổ hợp số liệu. |
+| Learning history leak | Loss of confidentiality, system incident | Others infer competence, health, preferences; stigma or lost opportunity. |
+| Collecting GPS when only time zone needed | Possibly zero security flaw | Overcollection, routine tracking, sensitive place inference. |
+| Ignoring consent withdrawal | Job/cached state bug | Data keeps getting used for a purpose the individual withdrew from within applicable scope. |
+| Learning profiles public by default | May work strictly per spec | Learners do not anticipate disclosure of grades, certificates, or identity. |
+| Data export returning wrong account | Authorization check bug | Exposes one person's data to another; impacts privacy. |
+| Report format with overly small groups | Not an infrastructure attack | Learners can be re-identified from metric combinations. |
 
-Một hệ thống có bảo mật mạnh vẫn có thể gây rủi ro privacy vì **mục đích xử lý không phù hợp, thu thập quá mức, thiếu minh bạch hoặc quyết định tự động bất công**.
+A strongly secured system can still create privacy risk through **inappropriate processing purposes, overcollection, lack of transparency, or unfair automated decisions**.
 
-### 2.2. Không chấm điểm từ góc độ phạt tiền của doanh nghiệp
+### 2.2. Do Not Score from the Angle of Corporate Fines
 
-Có thể lập risk register riêng về tiền phạt, chi phí pháp lý hoặc danh tiếng công ty. Nhưng **ma trận rủi ro privacy** cần ưu tiên tác động với chủ thể dữ liệu: mất kiểm soát thông tin, phân biệt đối xử, thiệt hại kinh tế, tổn hại thể chất/tinh thần, mất cơ hội, bị theo dõi hoặc không thực hiện được quyền.
+Separate risk registers can track fines, legal fees, or corporate reputation. Yet a **privacy risk matrix** must prioritize impacts on data subjects: loss of informational control, discrimination, financial loss, physical/psychological harm, lost opportunities, surveillance, or inability to exercise rights.
 
-Nếu một rủi ro gây hại nghiêm trọng cho một nhóm nhỏ nhưng doanh nghiệp ít chịu thiệt hại, không được tự đánh giá nó là “thấp” chỉ vì **financial exposure** thấp.
+If a risk severely harms a small group while causing minimal loss to the company, never rate it “low” simply because **financial exposure** is low.
 
-### 2.3. Vi phạm nghĩa vụ không phải lựa chọn theo khẩu vị rủi ro
+### 2.3. Breaching Duties Is Not a Matter of Risk Appetite
 
-Ma trận có thể cho điểm một tình huống, nhưng phải kiểm tra riêng các **điều kiện bắt buộc**: căn cứ xử lý, giới hạn mục đích, thông báo, quyền cá nhân, điều kiện chia sẻ/chuyển dữ liệu, retention và những nghĩa vụ khác theo luật áp dụng. Nếu chưa đáp ứng, cần sửa vấn đề tuân thủ thay vì ký “accept risk” và tiếp tục.
+A matrix can score a situation, yet **mandatory conditions** must be checked separately: legal basis, purpose limitation, notice, individual rights, sharing/transfer rules, retention, and other obligations under applicable law. If unmet, fix compliance rather than signing “accept risk” and proceeding.
 
-## 3. Một rủi ro được mô tả đầy đủ cần những thành phần nào?
+## 3. What Components Does a Complete Risk Description Need?
 
-Một risk statement tốt không chỉ là “Có nguy cơ lộ dữ liệu”.
+A good risk statement is not merely “Risk of data leak”.
 
-Mẫu hữu ích:
+Useful template:
 
-> **Do** [nguồn/nguyên nhân hoặc điều kiện] **khi** [hoạt động xử lý], **có thể xảy ra** [sự kiện], **dẫn đến** [hậu quả cụ thể] **đối với** [nhóm chủ thể dữ liệu], **trong bối cảnh** [phạm vi, dữ liệu, bên nhận].
+> **Because of** [source/cause or condition] **during** [processing activity], [event] **may occur**, **leading to** [specific consequence] **for** [data subject group], **within** [scope, data, recipients].
 
-### 3.1. Ví dụ chưa tốt và đã cải thiện
+### 3.1. Weak vs. Improved Examples
 
-**Chưa tốt:** “Risk-01: Data privacy, mức cao”.
+**Weak:** “Risk-01: Data privacy, high”.
 
-**Rõ hơn:** “Do `Analytics Service` phát event tiến độ kèm `learner_id` cho tất cả consumer không giới hạn mục đích, một consumer marketing có thể nối dữ liệu học tập vào hồ sơ quảng cáo; người học có thể bị theo dõi ngoài kỳ vọng, mất kiểm soát dữ liệu và chịu tác động từ phân loại hành vi không phù hợp”.
+**Clearer:** “Because `Analytics Service` emits progress events with `learner_id` to all consumers without purpose restrictions, a marketing consumer can join study data into ad profiles; learners may face unexpected tracking, loss of data control, and impacts from improper behavioral classification”.
 
-**Chưa tốt:** “Risk-02: Có thể bị hacker tấn công”.
+**Weak:** “Risk-02: Could be hacked”.
 
-**Rõ hơn:** “Nếu kho lưu bài kiểm tra không thực thi kiểm soát quyền theo người dùng, người ngoài có thể truy vấn kết quả của tài khoản khác qua ID dự đoán được; người học có thể bị tiết lộ điểm, đánh giá và lịch sử học”.
+**Clearer:** “If the quiz store does not enforce per-user authorization, outsiders can query other accounts' scores via guessable IDs; learners risk exposure of grades, evaluations, and study history”.
 
-### 3.2. Danh mục thông tin tối thiểu
+### 3.2. Minimum Information Checklist
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| **Risk ID** | Rủi ro có mã ổn định để đối soát qua các lần review không? |
-| **Processing activity** | Mục đích/hoạt động xử lý cụ thể nào tạo rủi ro? |
-| **Data subjects** | Ai bị ảnh hưởng: học viên, trẻ em, giảng viên, nhân viên, đối tác? |
-| **Data categories** | Dữ liệu trực tiếp, gián tiếp, nhạy cảm, suy luận hoặc dẫn xuất nào? |
-| **Threat/event** | Điều gì có thể xảy ra, kể cả khi hệ thống vận hành đúng ý định? |
-| **Consequences** | Quyền/lợi ích nào của cá nhân bị ảnh hưởng và đến mức nào? |
-| **Existing controls** | Những biện pháp nào **đã hoạt động và được chứng minh**? |
-| **Likelihood and severity** | Căn cứ đánh giá khả năng xảy ra và tác động là gì? |
-| **Residual risk** | Sau kiểm soát, mức rủi ro còn lại là gì? |
-| **Owner and decision** | Ai chịu trách nhiệm xử lý, ai có thẩm quyền kết luận? |
-| **Evidence and review trigger** | Kết quả kiểm thử, mốc kiểm tra lại, sự kiện thay đổi nào? |
+| **Risk ID** | Does the risk have a stable ID to track across reviews? |
+| **Processing activity** | Which specific purpose/processing activity creates the risk? |
+| **Data subjects** | Who is affected: learners, children, instructors, employees, partners? |
+| **Data categories** | Which direct, indirect, sensitive, inferred, or derived data? |
+| **Threat/event** | What could happen, including when systems run as intended? |
+| **Consequences** | Which individual rights/interests are affected and to what degree? |
+| **Existing controls** | Which measures are **operating and verified**? |
+| **Likelihood and severity** | What is the basis for rating likelihood and impact? |
+| **Residual risk** | Post-control, what risk level remains? |
+| **Owner and decision** | Who is accountable for treatment, who holds authority to conclude? |
+| **Evidence and review trigger** | Test results, re-check milestones, what change triggers review? |
 
-Không cần đưa dữ liệu cá nhân thật vào risk register. Dùng nhóm dữ liệu, sơ đồ luồng, ví dụ giả và tham chiếu tới bằng chứng được phân quyền.
+No need to place real personal data inside the risk register. Use data categories, flow diagrams, synthetic examples, and references to permissioned evidence.
 
-## 4. Xác định ranh giới đánh giá trước khi chấm điểm
+## 4. Define Assessment Boundaries Before Scoring
 
-Một rủi ro không thể được chấm đúng nếu chưa biết **ranh giới xử lý**.
+A risk cannot be scored accurately without knowing **processing boundaries**.
 
-### 4.1. Phạm vi cần được chốt
+### 4.1. Scope to Lock Down
 
-1. **Mục đích:** tại sao tổ chức muốn xử lý?
-2. **Dữ liệu:** trường nào cần, mức chi tiết nào, có dữ liệu suy luận không?
-3. **Đối tượng:** ai được xử lý và nhóm nào cần bảo vệ đặc biệt?
-4. **Hoạt động:** thu, đọc, biến đổi, phân tích, chia sẻ, lưu, xóa hay ra quyết định?
-5. **Hệ thống:** client, gateway, service, broker, warehouse, cache, backup, vendor.
-6. **Thời gian:** tần suất thu, độ trễ, retention, vòng đời dữ liệu dẫn xuất.
-7. **Điều kiện pháp lý:** căn cứ, lựa chọn, quyền và ngoại lệ theo khu vực pháp lý.
-8. **Đầu ra/hệ quả:** ai xem hoặc dùng kết quả, quyết định có ảnh hưởng thế nào?
+1. **Purpose:** why does the organization want to process?
+2. **Data:** which fields are needed, at what granularity, any inferred data?
+3. **Subjects:** whose data is processed and which groups need extra protection?
+4. **Operations:** collect, read, transform, analyze, share, store, delete, or decide?
+5. **Systems:** client, gateway, service, broker, warehouse, cache, backup, vendor.
+6. **Timeframe:** collection frequency, latency, retention, derived-data lifecycle.
+7. **Legal conditions:** basis, choice, rights, and exceptions by jurisdiction.
+8. **Outputs/consequences:** who views or uses outputs; how impactful are decisions?
 
-### 4.2. Data map là điểm xuất phát
+### 4.2. Data Map Is the Starting Point
 
 ~~~mermaid
 flowchart LR
-    U["Người học"] --> APP["Web / Mobile"]
+    U["Learner"] --> APP["Web / Mobile"]
     APP --> API["Learning API"]
     API --> DB[("Learning Database")]
     API --> OUT["Event Outbox"]
@@ -141,405 +141,405 @@ flowchart LR
     SDK -.-> RISK
 ~~~
 
-Sơ đồ biểu diễn **những bề mặt cần hỏi về rủi ro**, không khẳng định mọi cạnh đều được phép. Phải đối chiếu design với payload thực tế, consumer, nhà cung cấp và nơi lưu dữ liệu.
+The diagram shows **surfaces to question for risk**, without claiming every edge is permitted. Reconcile design against live payloads, consumers, vendors, and storage locations.
 
-### 4.3. Đánh giá cả hoạt động “bình thường”
+### 4.3. Assess “Normal” Operations Too
 
-Threat modeling an ninh thường hỏi kẻ xấu khai thác điều gì. Đánh giá privacy phải hỏi thêm:
+Security threat modeling asks what attackers can exploit. Privacy assessment must also ask:
 
-- Một pipeline cá nhân hóa chạy **đúng theo thiết kế** có đang lập hồ sơ quá mức không?
-- Một nhà cung cấp xử lý dữ liệu đúng hợp đồng nhưng với **mục đích chưa được minh bạch** có tạo tác động không?
-- Một dashboard không bị hack nhưng cho phép nhân viên xem quá nhiều thông tin có gây mất quyền kiểm soát không?
-- Một kết quả AI đúng về mặt thống kê có thể tạo **suy luận nhạy cảm** hoặc gây bất công cho một nhóm không?
+- Does a personalization pipeline running **strictly as designed** build excessive profiles?
+- Does a vendor processing data per contract yet with **undisclosed purposes** create impact?
+- Does an unhacked dashboard letting staff view too much cause loss of control?
+- Can a statistically accurate AI output produce **sensitive inferences** or unfairness to a group?
 
-## 5. Phân loại nguyên nhân và hậu quả để tránh bỏ sót
+## 5. Categorizing Causes and Consequences to Avoid Blind Spots
 
-### 5.1. Nhóm tình huống rủi ro
+### 5.1. Risk Situation Categories
 
-| Nhóm | Ví dụ |
+| Category | Example |
 | --- | --- |
-| **Thu thập quá mức** | Thu GPS chính xác trong khi chỉ cần múi giờ hoặc khu vực. |
-| **Mục đích không rõ/mở rộng** | Dùng log đăng nhập phục vụ bảo mật để quảng cáo hành vi. |
-| **Thiếu minh bạch** | Người dùng không biết dữ liệu được chuyển cho một nền tảng bên ngoài. |
-| **Lựa chọn không có hiệu lực** | Công tắc OFF nhưng SDK vẫn gửi sự kiện. |
-| **Lộ dữ liệu/không kiểm soát quyền** | IDOR/API cho phép truy cập điểm của học viên khác. |
-| **Liên kết và tái nhận diện** | Kết hợp nhóm thời gian, khóa học hiếm và khu vực để nhận ra cá nhân. |
-| **Dữ liệu sai hoặc suy luận sai** | Hệ thống đánh giá người học “nguy cơ cao” từ dữ liệu không đầy đủ. |
-| **Lưu giữ quá lâu** | Log chi tiết, bản export hoặc thông tin hỗ trợ không có cơ chế xóa. |
-| **Không thực hiện quyền** | Yêu cầu xóa dừng ở DB chính trong khi warehouse/vendor tiếp tục xử lý. |
-| **Chuyển dữ liệu/bên thứ ba** | Bên nhận mới có mục đích, quyền và nơi lưu chưa được đánh giá. |
-| **Thiếu kiểm soát quyết định tự động** | Gắn nhãn ảnh hưởng cơ hội học tập mà không có cơ chế xem xét phù hợp. |
-| **Rủi ro phục hồi** | Backup khôi phục dữ liệu đã xóa hoặc trạng thái consent cũ. |
+| **Overcollection** | Collecting precise GPS when only time zone or region is needed. |
+| **Unclear/expanded purpose** | Using security login logs for behavioral advertising. |
+| **Lack of transparency** | Users unaware data transfers to an external platform. |
+| **Ineffective choice** | Toggle OFF yet SDK keeps sending events. |
+| **Data exposure/missing authz** | IDOR/API lets users access other learners' grades. |
+| **Linkage and re-identification** | Joining time brackets, rare courses, and regions to identify individuals. |
+| **Inaccurate data or flawed inference** | System rates learners “high risk” from incomplete data. |
+| **Excessive retention** | Detailed logs, exports, or support info lack deletion mechanisms. |
+| **Unfulfilled rights** | Deletion stops at main DB while warehouse/vendor keep processing. |
+| **Data transfers/third parties** | New recipients hold unassessed purposes, permissions, and storage locations. |
+| **Uncontrolled automated decisions** | Labeling affecting learning opportunities without proper review mechanisms. |
+| **Recovery risks** | Backups restore deleted data or stale consent states. |
 
-### 5.2. Nhóm hậu quả với cá nhân
+### 5.2. Categories of Consequences to Individuals
 
-Có thể ghi nhận nhiều chiều hậu quả song song, không chỉ một điểm tổng:
+Multiple consequence dimensions can be recorded in parallel, not just one composite score:
 
-- Mất bí mật, mất kiểm soát hoặc bị tiết lộ thông tin riêng tư.
-- Theo dõi, giám sát hoặc phân loại ngoài kỳ vọng.
-- Tổn hại danh tiếng, quan hệ xã hội hoặc cảm xúc.
-- Thiệt hại tài chính, gian lận, chiếm đoạt danh tính.
-- Phân biệt đối xử, bị loại khỏi cơ hội học tập, việc làm hoặc dịch vụ.
-- Tác động đến an toàn cá nhân, tự do đi lại hoặc sức khỏe.
-- Không thể thực hiện quyền, không thể sửa dữ liệu sai hoặc xóa dữ liệu đủ điều kiện.
-- Mất tự chủ trước quyết định tự động hoặc suy luận không thể kiểm chứng.
-- Tác động kéo dài vì dữ liệu đã được chia sẻ, sao chép hoặc khó thu hồi.
+- Loss of confidentiality, control, or exposure of private information.
+- Tracking, surveillance, or classification beyond expectations.
+- Harm to reputation, social relationships, or emotions.
+- Financial loss, fraud, identity theft.
+- Discrimination, exclusion from educational, career, or service opportunities.
+- Impacts on personal safety, freedom of movement, or health.
+- Inability to exercise rights, fix wrong data, or delete eligible data.
+- Loss of autonomy facing automated decisions or unverifiable inferences.
+- Prolonged impact because data was shared, copied, or hard to recall.
 
-Một rủi ro có thể có xác suất thấp nhưng hậu quả **nghiêm trọng hoặc không thể đảo ngược**. Đó là lý do không được dùng phép nhân giản đơn để che lấp các trường hợp hậu quả đặc biệt.
+A risk can have low probability yet **severe or irreversible** consequences. That is why simple multiplication must not obscure special high-consequence cases.
 
-## 6. Chấm khả năng xảy ra (Likelihood) theo thang 1–5
+## 6. Scoring Likelihood on a 1–5 Scale
 
-**Likelihood** là đánh giá mức khả dĩ của **kịch bản rủi ro được mô tả**, trong một phạm vi và khoảng thời gian xác định. Không nên hiểu chỉ là “xác suất hacker xâm nhập”.
+**Likelihood** assesses how plausible the **described risk scenario** is within a defined scope and timeframe. Do not treat it merely as “probability of hacker intrusion”.
 
-Thang ví dụ:
+Example scale:
 
-| Điểm | Mức | Diễn giải định tính | Gợi ý bằng chứng |
+| Score | Level | Qualitative interpretation | Evidence cues |
 | --- | --- | --- | --- |
-| **1** | Rất khó xảy ra | Điều kiện cần cho sự kiện hiếm và có bằng chứng giảm khả năng đáng kể | Thiết kế ít dữ liệu, đường xử lý đóng, kiểm soát đã kiểm chứng, không có đường tiếp xúc dễ dàng |
-| **2** | Khó xảy ra | Có đường xảy ra nhưng bị hạn chế rõ và được giám sát | Phân quyền theo mục đích, giới hạn tần suất/đích, kết quả test |
-| **3** | Có thể xảy ra | Sự kiện khả dĩ trong hoạt động thông thường hoặc khi có một số sai sót | Lịch sử lỗi tương tự, nhiều thao tác thủ công hoặc consumer |
-| **4** | Dễ xảy ra | Nhiều điều kiện thuận lợi, đã từng có sai lệch hoặc xử lý lặp lại với quy mô lớn | Log sự cố, bài kiểm tra phát hiện lặp, thiếu chặn ở một số điểm |
-| **5** | Gần như chắc chắn | Sự kiện nằm ngay trong thiết kế hiện tại hoặc có thể lặp lại thường xuyên | Tính năng đang thu/chia sẻ dữ liệu ngoài phạm vi, chứng cứ thử nghiệm trực tiếp |
+| **1** | Very unlikely | Necessary event conditions are rare with strong evidence cutting likelihood | Low-data design, closed paths, verified controls, no easy exposure vector |
+| **2** | Unlikely | Pathway exists yet clearly restricted and monitored | Purpose-scoped authz, frequency/sink limits, test results |
+| **3** | Possible | Event plausible in normal operations or minor errors | History of similar bugs, many manual steps or consumers |
+| **4** | Likely | Multiple favorable conditions, prior deviations, or large-scale repetition | Incident logs, recurring test findings, unblocked points |
+| **5** | Almost certain | Event sits inside current design or repeats continually | Feature actively collects/shares out-of-scope data, direct test proof |
 
-**Quan trọng:** mức 5 có thể áp dụng khi **việc xử lý gây rủi ro đang được thực hiện như thiết kế**, không cần có hacker. Ví dụ SDK gửi dữ liệu mỗi phiên dù người dùng đã chọn từ chối là một hành vi có thể lặp lại đều đặn, không phải sự kiện tấn công ngẫu nhiên.
+**Important:** Level 5 applies when **risk-causing processing executes by design**, requiring no hacker. For example, an SDK firing every session despite user opt-out is steady repeatable behavior, not a random attack.
 
-### 6.1. Chọn khoảng thời gian và cơ sở so sánh
+### 6.1. Pick Timeframe and Comparison Baseline
 
-“Khả năng xảy ra” cần nêu phạm vi: một request đơn lẻ, một người dùng trong tháng, toàn bộ người dùng trong năm hay một đợt phát hành? Nếu không, đội A chấm 2 theo “một phiên” còn đội B chấm 4 theo “một năm”, khiến kết quả không thể so sánh.
+“Likelihood” must state scope: a single request, one user over a month, all users over a year, or one release cycle? Otherwise Team A scores 2 for “one session” while Team B scores 4 for “one year”, making ratings incomparable.
 
-Đối với hệ thống mới thiếu dữ liệu thực tế, ghi rõ **độ bất định và giả định**, không tự cho điểm 1 vì “chưa từng có sự cố”.
+For new systems lacking live data, note **uncertainty and assumptions**, never defaulting to 1 because “never had an incident”.
 
-### 6.2. Những yếu tố có thể làm likelihood tăng
+### 6.2. Factors That Can Increase Likelihood
 
-- Nhiều bên nhận, consumer hoặc chỗ sao chép dữ liệu.
-- Dữ liệu xuất vào log, URL, CSV hoặc hệ thống không có phân quyền thích hợp.
-- Event/batch chạy thường xuyên hoặc xử lý quy mô lớn.
-- Người dùng không thể đổi lựa chọn, hạn chế hoặc ngăn chia sẻ.
-- Vendor không hỗ trợ dừng xử lý hay đối soát quyền dữ liệu.
-- Cấu hình mặc định làm phát sinh hoạt động xử lý ngoài mục đích.
-- Thiếu kiểm thử, monitoring và ownership ở ranh giới hệ thống.
+- Many recipients, consumers, or data copy locations.
+- Data dumped into logs, URLs, CSVs, or unpermissioned systems.
+- Frequent or large-scale events/batches.
+- Users unable to change choices, restrict, or block sharing.
+- Vendors failing to support halting processing or reconciling rights.
+- Default configurations triggering out-of-purpose processing.
+- Missing tests, monitoring, and ownership at system boundaries.
 
-## 7. Chấm mức độ nghiêm trọng (Severity/Impact) theo thang 1–5
+## 7. Scoring Severity/Impact on a 1–5 Scale
 
-**Impact** đánh giá **mức độ hậu quả đối với con người** nếu kịch bản xảy ra. Không nên dùng duy nhất số bản ghi hoặc thiệt hại của doanh nghiệp.
+**Impact** evaluates **severity of consequences to people** if the scenario happens. Never rely solely on record counts or corporate damage.
 
-| Điểm | Mức | Mô tả hậu quả đối với cá nhân |
+| Score | Level | Description of consequences to individuals |
 | --- | --- | --- |
-| **1** | Không đáng kể | Ảnh hưởng rất hạn chế, ngắn, dễ khắc phục, ít xâm phạm quyền/lợi ích |
-| **2** | Nhẹ | Bất tiện hoặc mất kiểm soát có giới hạn, có thể khắc phục tương đối dễ, ít hệ quả lâu dài |
-| **3** | Đáng kể | Lộ/khai thác thông tin hoặc sai lệch có thể ảnh hưởng thực tế đến cá nhân; cần can thiệp và có thể kéo dài |
-| **4** | Nghiêm trọng | Có thể dẫn đến thiệt hại đáng kể về quyền, tài chính, danh tiếng, cơ hội hoặc mức theo dõi khó thu hồi |
-| **5** | Rất nghiêm trọng | Có thể gây hậu quả nghiêm trọng, khó đảo ngược, ảnh hưởng an toàn, tự do, đối xử công bằng hoặc nhóm dễ bị tổn thương |
+| **1** | Negligible | Very limited, brief, easily remediated effect, minimal intrusion on rights/interests |
+| **2** | Minor | Limited inconvenience or loss of control, fairly easy to fix, little lasting consequence |
+| **3** | Significant | Disclosure/exploitation or error with real effects on individuals; needs intervention and may persist |
+| **4** | Severe | Can cause substantial damage to rights, finances, reputation, opportunities, or hard-to-undo tracking |
+| **5** | Very severe | Can cause severe, hard-to-reverse consequences affecting safety, freedom, fair treatment, or vulnerable groups |
 
-Thang này là **mẫu học tập**. Tổ chức cần hiệu chỉnh bằng các trường hợp thực tế, ngữ cảnh pháp lý và đánh giá của người có trách nhiệm. Không mặc định trẻ em hoặc dữ liệu nhạy cảm luôn phải chấm một số cố định, nhưng phải **xem xét khả năng và mức hậu quả đặc thù**.
+This scale is an **instructional template**. Organizations must calibrate it using real cases, legal contexts, and accountable judgment. Do not automatically pin children or sensitive data to one fixed score, yet **examine specific consequence likelihood and severity**.
 
-### 7.1. Đánh giá nhiều chiều, không “trung bình hóa” tổn hại nghiêm trọng
+### 7.1. Multi-Dimensional Evaluation—Do Not “Average Out” Severe Harm
 
-Một trường hợp có thể có:
+A case may look like:
 
-| Chiều tác động | Mức sơ bộ |
+| Impact dimension | Preliminary level |
 | --- | --- |
-| Tổn hại tài chính | 2 |
-| Lộ dữ liệu nhạy cảm hoặc suy luận sức khỏe | 5 |
-| Tổn hại danh tiếng | 4 |
-| Khả năng khắc phục | Rất khó |
-| Quy mô đối tượng | Nhóm nhỏ nhưng dễ nhận diện |
+| Financial harm | 2 |
+| Sensitive exposure or health inference | 5 |
+| Reputational harm | 4 |
+| Remediation difficulty | Very hard |
+| Subject scale | Small group yet easily identifiable |
 
-Không nên lấy trung bình `(2+5+4)/3` rồi kết luận 3,67 và bỏ qua mức 5. Có thể dùng **mức tác động nghiêm trọng nhất có căn cứ**, hoặc quy tắc kết hợp đã được công bố của tổ chức, cùng ghi rõ các chiều hậu quả.
+Do not average `(2+5+4)/3` into 3.67 and ignore level 5. Use the **highest justified consequence level**, or a published organizational combination rule, while recording all consequence dimensions clearly.
 
-### 7.2. Quy mô và đặc điểm đối tượng
+### 7.2. Scale and Subject Characteristics
 
-Số người bị ảnh hưởng có thể tăng mức độ nghiêm trọng và nhu cầu ưu tiên, nhưng không phải điều kiện duy nhất. Một bản ghi của **một trẻ em** có thông tin cực kỳ nhạy cảm hoặc một trường hợp có nguy cơ bạo lực có thể cần xử lý cấp bách hơn một lỗi bất tiện ở hàng nghìn người.
+Headcount can raise severity and priority, yet is not the sole factor. One record of **one child** holding extremely sensitive info or someone facing violence risk may demand more urgent action than a mild annoyance affecting thousands.
 
-Các yếu tố cần cân nhắc: tuổi, quan hệ quyền lực, khả năng lựa chọn, mức độ phụ thuộc vào dịch vụ, điều kiện dễ bị tổn thương, tính nhạy cảm của dữ liệu, khả năng liên kết lại, phạm vi chia sẻ và tính đảo ngược.
+Factors to weigh: age, power relationships, choice availability, service dependency, vulnerability, data sensitivity, re-linkability, sharing breadth, and reversibility.
 
-## 8. Ma trận rủi ro 5×5: cách tính và cách đọc
+## 8. The 5×5 Risk Matrix: Computing and Reading It
 
-Một mô hình phổ biến dùng:
+A common model uses:
 
 ~~~text
 Risk score = Likelihood (1..5) × Severity (1..5)
 ~~~
 
-Ví dụ quy ước sàng lọc:
+Illustrative screening convention:
 
-- **1–4:** Thấp (L).
-- **5–9:** Trung bình (M).
-- **10–16:** Cao (H).
-- **17–25:** Rất cao/Cấp thiết (C).
-- **Quy tắc bổ sung:** nếu `Severity = 5`, ít nhất đánh dấu **Cao**, ngay cả khi tích số bằng 5; các điều kiện bắt buộc có thể yêu cầu escalations khác.
+- **1–4:** Low (L).
+- **5–9:** Medium (M).
+- **10–16:** High (H).
+- **17–25:** Very High/Critical (C).
+- **Override rule:** if `Severity = 5`, flag at least **High**, even if product equals 5; mandatory conditions may trigger other escalations.
 
-Đây **không phải thang chuẩn pháp lý**, cũng không phải một ước tính xác suất bằng phần trăm. Ngưỡng chỉ có ý nghĩa khi tổ chức thống nhất định nghĩa, cách hiệu chỉnh và người duyệt.
+This is **not a statutory scale**, nor a percentage probability estimate. Thresholds only have meaning when organizations agree on definitions, calibration, and approvers.
 
-### 8.1. Bảng ma trận minh họa
+### 8.1. Illustrative Matrix Table
 
-Dòng là **Impact**, cột là **Likelihood**. Mỗi ô ghi `điểm / mức`, trong đó **L** = thấp, **M** = trung bình, **H** = cao, **C** = rất cao.
+Rows are **Impact**, columns are **Likelihood**. Each cell shows `score / level`, where **L** = low, **M** = medium, **H** = high, **C** = critical.
 
-| Impact ↓ / Likelihood → | **1** Rất khó | **2** Khó | **3** Có thể | **4** Dễ | **5** Gần chắc chắn |
+| Impact ↓ / Likelihood → | **1** Very unlikely | **2** Unlikely | **3** Possible | **4** Likely | **5** Almost certain |
 | --- | --- | --- | --- | --- | --- |
-| **5 — Rất nghiêm trọng** | 5/H* | 10/H | 15/H | 20/C | 25/C |
-| **4 — Nghiêm trọng** | 4/L | 8/M | 12/H | 16/H | 20/C |
-| **3 — Đáng kể** | 3/L | 6/M | 9/M | 12/H | 15/H |
-| **2 — Nhẹ** | 2/L | 4/L | 6/M | 8/M | 10/H |
-| **1 — Không đáng kể** | 1/L | 2/L | 3/L | 4/L | 5/M |
+| **5 — Very severe** | 5/H* | 10/H | 15/H | 20/C | 25/C |
+| **4 — Severe** | 4/L | 8/M | 12/H | 16/H | 20/C |
+| **3 — Significant** | 3/L | 6/M | 9/M | 12/H | 15/H |
+| **2 — Minor** | 2/L | 4/L | 6/M | 8/M | 10/H |
+| **1 — Negligible** | 1/L | 2/L | 3/L | 4/L | 5/M |
 
-\* Ô `5/H` dùng quy tắc nâng mức khi tác động cực kỳ nghiêm trọng. Tổ chức có thể chọn quy tắc nghiêm hơn, nhưng **không được bỏ qua sự bất định hoặc yêu cầu bắt buộc** chỉ vì ô có điểm số thấp.
+\* Cell `5/H` applies the uplift rule for extremely severe impact. Organizations may pick stricter rules, yet **must never ignore uncertainty or mandatory rules** just because a cell holds a low score.
 
-### 8.2. Các ví dụ đọc ma trận
+### 8.2. Examples Reading the Matrix
 
-- **Likelihood 4, Impact 4:** `4 × 4 = 16` → **Cao**.
-- **Likelihood 2, Impact 3:** `2 × 3 = 6` → **Trung bình**.
-- **Likelihood 5, Impact 4:** `5 × 4 = 20` → **Rất cao**.
-- **Likelihood 1, Impact 5:** `1 × 5 = 5` nhưng được **nâng lên Cao** theo quy tắc xử lý hậu quả cực kỳ nghiêm trọng.
+- **Likelihood 4, Impact 4:** `4 × 4 = 16` → **High**.
+- **Likelihood 2, Impact 3:** `2 × 3 = 6` → **Medium**.
+- **Likelihood 5, Impact 4:** `5 × 4 = 20` → **Very High**.
+- **Likelihood 1, Impact 5:** `1 × 5 = 5` yet **uplifted to High** per critical-consequence rule.
 
-Chấm điểm không phải mục tiêu. Điều quan trọng là **quyết định quản trị và thay đổi thiết kế** từ kết quả đó.
+Scoring is not the goal. What counts is **governance decisions and design changes** driven by results.
 
-## 9. Mức chấp nhận rủi ro: từ “màu sắc” đến hành động
+## 9. Risk Acceptance Levels: From “Colors” to Action
 
-**Risk appetite** là mức rủi ro tổ chức sẵn sàng gánh chịu trong khuôn khổ mục tiêu, nghĩa vụ và sự bảo vệ quyền của cá nhân. **Risk tolerance** có thể diễn đạt khoảng dao động cho từng hoạt động. **Risk acceptance** là **quyết định có trách nhiệm đối với một rủi ro còn lại cụ thể** sau đánh giá.
+**Risk appetite** is the level of risk an organization is willing to bear within its goals, duties, and individual rights protections. **Risk tolerance** can express acceptable variation per activity. **Risk acceptance** is an **accountable decision regarding a specific residual risk** post-assessment.
 
-Không nên đồng nhất:
+Do not equate:
 
-- “Rủi ro được đánh giá thấp” với “hoạt động xử lý chắc chắn hợp pháp”.
-- “Product Owner đồng ý” với “đã đáp ứng mọi nghĩa vụ pháp luật”.
-- “Có bảo hiểm/vendor” với “tác động tới cá nhân đã biến mất”.
-- “Có chữ ký chấp nhận” với “không cần biện pháp xử lý nào khác”.
+- “Assessed low risk” with “processing is certainly lawful”.
+- “Product Owner agrees” with “all legal obligations met”.
+- “Have insurance/vendor” with “impact on individuals vanished”.
+- “Signed acceptance” with “no further treatment needed”.
 
-### 9.1. Một quy tắc quyết định minh họa
+### 9.1. Illustrative Decision Rules
 
-| Mức còn lại | Hướng xử lý thông thường | Quyền quyết định gợi ý |
+| Residual level | Typical treatment direction | Suggested decision authority |
 | --- | --- | --- |
-| **Thấp** | Có thể vận hành nếu toàn bộ nghĩa vụ pháp lý và kiểm soát tối thiểu đã được đáp ứng; theo dõi định kỳ | Chủ hoạt động xử lý theo quy trình được duyệt |
-| **Trung bình** | Lập biện pháp, thời hạn và owner; có thể chấp nhận có điều kiện khi phù hợp | Product/Data Owner cùng Privacy/Security review theo phân công |
-| **Cao** | Ưu tiên đổi thiết kế/giảm rủi ro; review chuyên sâu, DPIA khi cần; không tự phát hành | Cấp quản trị có thẩm quyền cùng Privacy/Legal; điều kiện chặn rõ |
-| **Rất cao/Cấp thiết** | Dừng/chưa triển khai hoạt động theo phương án hiện tại; xem xét tránh hoặc thiết kế lại; escalation | Quy trình quản trị cấp cao và chuyên môn bắt buộc, không mặc định được ký chấp nhận |
+| **Low** | Can operate if all legal duties and baseline controls are met; periodic tracking | Activity owner per approved workflow |
+| **Medium** | Set actions, deadlines, and owners; conditional acceptance where suitable | Product/Data Owner with Privacy/Security review per delegation |
+| **High** | Prioritize redesign/risk reduction; deep review, DPIA where needed; no self-shipping | Authorized leadership with Privacy/Legal; explicit release blockers |
+| **Very High/Critical** | Halt/withhold current approach; evaluate avoidance or redesign; escalation | Senior governance and mandatory expert workflow; never auto-approved for acceptance |
 
-Bảng trên chỉ là **một policy mẫu**, không phải quy định bắt buộc áp dụng cho mọi tổ chức. Điểm rủi ro đơn lẻ không thể trao quyền bỏ qua nghĩa vụ. Có trường hợp phải dừng dù ma trận chỉ chấm trung bình vì **thiếu căn cứ xử lý hoặc vi phạm quy tắc bắt buộc**.
+This table is **one sample policy**, not mandatory across all organizations. A single risk score never grants permission to skip obligations. Some cases must halt even at Medium if **legal basis is missing or mandatory rules are violated**.
 
-### 9.2. Các “điều kiện chặn” ngoài ma trận
+### 9.2. “Blocking Conditions” Outside the Matrix
 
-Nên có một danh sách **hard stops hoặc escalations** riêng:
+Maintain a separate list of **hard stops or escalations**:
 
-1. Hoạt động thiếu căn cứ/điều kiện xử lý theo luật áp dụng.
-2. Dữ liệu thu thập vượt mức cần thiết cho mục đích mà không có phương án giải thích phù hợp.
-3. Không thể cung cấp thông báo bắt buộc hoặc thực hiện quyền cơ bản khi áp dụng.
-4. Dữ liệu nhạy cảm, trẻ em hoặc nhóm dễ bị tổn thương có nguy cơ cao chưa được đánh giá.
-5. Chuyển/chia sẻ dữ liệu không đáp ứng điều kiện hoặc nhà cung cấp không có kiểm soát phù hợp.
-6. DPIA bắt buộc chưa hoàn tất hoặc còn **rủi ro cao cần xử lý theo luật**.
-7. Quyết định tự động có tác động đáng kể nhưng thiếu đánh giá hoặc biện pháp bảo vệ theo yêu cầu.
-8. Không có chủ sở hữu chịu trách nhiệm cho một hệ quả nghiêm trọng.
+1. Activity lacks legal basis/processing conditions under applicable law.
+2. Data collected exceeds purpose needs without justifiable explanation.
+3. Unable to deliver mandatory notices or honor core rights where applicable.
+4. High unassessed risk to sensitive data, children, or vulnerable groups.
+5. Data transfers/sharing fail conditions or vendors lack suitable controls.
+6. Mandatory DPIA incomplete or **high residual risk requiring statutory action**.
+7. Impactful automated decisions lacking required assessment or safeguards.
+8. No accountable owner for a severe consequence.
 
-**Các cổng tuân thủ phải được kiểm tra riêng**. Không tính trung bình chúng thành điểm risk score.
+**Compliance gates must be checked independently.** Never average them into risk scores.
 
-## 10. Rủi ro vốn có, kiểm soát và rủi ro còn lại
+## 10. Inherent Risk, Controls, and Residual Risk
 
-### 10.1. Inherent risk
+### 10.1. Inherent Risk
 
-**Rủi ro vốn có (inherent risk)** là mức đánh giá của kịch bản **trước khi tính các kiểm soát giảm thiểu được thiết kế cho kịch bản đó**, theo một giả định cơ sở được ghi rõ.
+**Inherent risk** is the scenario rating **before accounting for mitigation controls designed for that scenario**, under a clearly documented baseline assumption.
 
-Không nên hiểu inherent risk là “không có bất kỳ cơ chế nào của thế giới thực”. Mục tiêu là có baseline nhất quán để so sánh, không bịa một môi trường không tồn tại.
+Do not interpret inherent risk as “zero protections anywhere in the real world”. The aim is a consistent baseline for comparison, not inventing a nonexistent environment.
 
-Ví dụ: pipeline gửi dữ liệu tiến độ mức cá nhân cho nhiều bên nhận. Trước khi giới hạn consumer, quyền truy cập, dữ liệu hoặc lưu giữ, kịch bản liên kết dữ liệu để lập hồ sơ ngoài kỳ vọng có thể được đánh giá `L=4, I=4, score=16 (Cao)`.
+Example: pipeline sends individual progress data to multiple recipients. Before restricting consumers, permissions, fields, or retention, the scenario of cross-context linkage for unexpected profiling might score `L=4, I=4, score=16 (High)`.
 
-### 10.2. Control design và control effectiveness
+### 10.2. Control Design and Control Effectiveness
 
-**Control design:** biện pháp nào được đề xuất? Ví dụ tách purpose, giảm dữ liệu, kiểm tra consent, RBAC, TTL.
+**Control design:** which safeguards are proposed? E.g., purpose separation, data reduction, consent checks, RBAC, TTL.
 
-**Control effectiveness:** biện pháp đã **triển khai, hoạt động, được kiểm thử và có owner** chưa? Một dòng “Encrypt at rest” trong tài liệu chưa đủ để chứng minh loại rủi ro cần xét đã giảm. Mã hóa lưu trữ cũng không ngăn một service có quyền dùng dữ liệu cho mục đích không phù hợp.
+**Control effectiveness:** are safeguards **implemented, operating, tested, and owned**? One line “Encrypt at rest” in docs does not prove the examined risk dropped. Storage encryption also fails to stop an authorized service from misusing data out of purpose.
 
-### 10.3. Residual risk
+### 10.3. Residual Risk
 
-**Rủi ro còn lại (residual risk)** là mức sau khi tính **hiệu lực thực tế của các biện pháp đã được áp dụng**. Không tính bằng cách tự trừ một số điểm cố định.
+**Residual risk** is the level after accounting for **actual effectiveness of applied controls**. Never compute it by subtracting fixed score offsets.
 
-Ví dụ:
+Example:
 
-| Bước | Likelihood | Impact | Mức |
+| Step | Likelihood | Impact | Level |
 | --- | --- | --- | --- |
-| Trước kiểm soát | 4 | 4 | 16 — Cao |
-| Đề xuất giảm trường dữ liệu, giới hạn consumer và TTL | Chưa chấm lại nếu chưa có bằng chứng | Chưa chấm lại | Trạng thái kế hoạch |
-| Sau khi triển khai và kiểm thử giới hạn dữ liệu + quyền + retention | 2 | 3 | 6 — Trung bình |
-| Sau khi xác minh phương án tổng hợp không còn hồ sơ mức cá nhân ở đích | Cần đánh giá lại rủi ro mới | Cần đánh giá lại | Không tự suy “vô danh tuyệt đối” |
+| Pre-control | 4 | 4 | 16 — High |
+| Proposed field reduction, consumer limits, and TTL | Not re-scored without evidence | Not re-scored | Planned state |
+| After deploying and testing data + permission + retention limits | 2 | 3 | 6 — Medium |
+| After verifying aggregate approach leaves zero individual profiles at sink | Must assess new risks | Must assess new risks | Never assume “absolute anonymity” |
 
-Bước giảm có thể thay đổi **likelihood**, **impact** hoặc cả hai. Phải giải thích cơ chế. Ví dụ giới hạn quyền truy cập có thể giảm likelihood truy cập sai; loại bỏ GPS chính xác có thể giảm **mức nghiêm trọng nếu lộ**. Nếu chỉ thêm dashboard cảnh báo, nhiều khả năng cải thiện khả năng phát hiện/ứng phó chứ chưa chắc làm giảm tác động của hoạt động xử lý đúng thiết kế.
+Mitigation can shift **likelihood**, **impact**, or both. Explain the mechanism. For instance, access limits may cut wrong-access likelihood; dropping precise GPS may cut **severity upon leak**. Adding only an alert dashboard likely improves detection/response rather than reducing impact of intended processing.
 
-## 11. Ba điều kiện để được ghi nhận control là “đã có hiệu lực”
+## 11. Three Conditions to Credit a Control as “Effective”
 
-Một control không nên được dùng để giảm điểm rủi ro chỉ vì nó xuất hiện trong backlog.
+A control should not lower risk scores simply for sitting in the backlog.
 
-| Điều kiện | Ví dụ bằng chứng | Câu hỏi kiểm tra |
+| Condition | Evidence example | Verification question |
 | --- | --- | --- |
-| **Đã thiết kế phù hợp** | Threat/privacy review, data contract, policy | Biện pháp có thực sự chặn đúng kịch bản đã mô tả không? |
-| **Đã triển khai** | Code review, cấu hình runtime, migration, quyền | Tất cả đường xử lý chính đã được áp dụng, kể cả batch và vendor chưa? |
-| **Đã kiểm chứng** | Test, audit event, network capture, reconciliation | Có bằng chứng ở môi trường và phạm vi phù hợp không? |
+| **Properly designed** | Threat/privacy review, data contract, policy | Does the safeguard truly block the exact described scenario? |
+| **Deployed** | Code review, runtime config, migration, permissions | Applied across all key paths, including batch jobs and vendors? |
+| **Verified** | Tests, audit events, network captures, reconciliation | Evidence gathered in matching environment and scope? |
 
-Nên gắn `control_owner`, `implementation_status`, `test_reference`, `last_verified_at`, `expiry_or_review_trigger` vào risk register. Nếu kiểm soát bị tắt hoặc mất hiệu lực, **risk score phải được xem lại**, không tiếp tục giữ số dư giảm như cũ.
+Attach `control_owner`, `implementation_status`, `test_reference`, `last_verified_at`, `expiry_or_review_trigger` to risk registers. If a control is disabled or fails, **risk scores must be re-examined**, not kept artificially lowered.
 
-### 11.1. Nguy cơ “hạ điểm bằng giấy”
+### 11.1. Danger of “Paper Score Reduction”
 
-Một nhóm có thể nói: “Sẽ có quy trình xóa dữ liệu”, “Sắp có dashboard”, “Đã gửi yêu cầu vendor”. Các hành động này hữu ích nhưng **chưa chứng minh** dữ liệu đã bị xóa, luồng đã dừng hoặc quyền đã được bảo vệ.
+A team might say: “Will build a deletion workflow”, “Dashboard coming soon”, “Sent request to vendor”. Helpful steps, yet **unproven** that data was deleted, flows stopped, or rights protected.
 
-Rủi ro còn lại trước phát hành phải phản ánh **điều đang được bảo đảm tại thời điểm quyết định**, đồng thời đánh dấu rủi ro tương lai nếu các nhiệm vụ mới được hoàn thành.
+Pre-release residual risk must reflect **what is assured at decision time**, while noting future projections once pending tasks complete.
 
-## 12. Chọn biện pháp xử lý rủi ro
+## 12. Choosing Risk Treatment Strategies
 
-Không phải rủi ro nào cũng nên được xử lý bằng thêm một lớp mã hóa.
+Not every risk should be treated by adding another encryption layer.
 
-| Chiến lược | Ý nghĩa trong privacy | Ví dụ |
+| Strategy | Meaning in privacy | Example |
 | --- | --- | --- |
-| **Tránh (avoid)** | Bỏ hoạt động hoặc thay thiết kế để không tạo kịch bản rủi ro | Không thu GPS khi chỉ cần múi giờ. |
-| **Giảm (mitigate)** | Hạn chế khả năng xảy ra và/hoặc hậu quả đối với cá nhân | Tối thiểu hóa trường, phân quyền, giới hạn thời gian, tách mục đích và kiểm tra quyền. |
-| **Hạn chế chia sẻ hoặc phân bổ trách nhiệm** | Dùng hợp đồng/quy trình nhà xử lý để tăng kiểm soát và trách nhiệm thực thi | Điều khoản nhà xử lý, hạn vendor, review và đối soát yêu cầu xóa. |
-| **Chấp nhận có điều kiện (accept)** | Cấp có thẩm quyền ghi nhận rủi ro còn lại trong mức chấp nhận, có bằng chứng và theo dõi | Chấp nhận độ trễ kỹ thuật nhỏ đã đánh giá sau khi kiểm soát đầy đủ và đáp ứng nghĩa vụ. |
-| **Dừng hoặc chưa triển khai** | Không đủ điều kiện pháp lý hoặc mức rủi ro chưa thể xử lý phù hợp | Không mở pipeline chia sẻ dữ liệu nhạy cảm khi không có điều kiện và biện pháp cần thiết. |
+| **Avoid** | Drop activity or alter design so risk scenario does not arise | Skip GPS when only time zone is needed. |
+| **Mitigate** | Limit likelihood and/or consequences to individuals | Minimize fields, authorize, limit duration, separate purposes, verify permissions. |
+| **Limit sharing or allocate duties** | Use processor contracts/workflows to boost control and execution | Processor clauses, vendor limits, reviews, and deletion reconciliation. |
+| **Accept conditionally** | Authorized party records residual risk within tolerance, with evidence and tracking | Accept minor assessed technical latency after full controls and meeting duties. |
+| **Halt or withhold deployment** | Legal conditions unmet or risk unmitigable adequately | Do not open sensitive sharing pipeline lacking needed conditions and controls. |
 
-Trong quản trị rủi ro chung có thể dùng thuật ngữ **transfer/share risk** qua hợp đồng hoặc bảo hiểm. Tuy nhiên, **không thể chuyển hậu quả với cá nhân ra khỏi thực tế**, và hợp đồng không tự chuyển hết nghĩa vụ của bên kiểm soát xử lý. Vì vậy trong privacy, cách diễn đạt hữu ích là **quản lý trách nhiệm và giảm rủi ro bên nhận**, không coi việc mua bảo hiểm là đã xử lý tác động với chủ thể dữ liệu.
+General risk management uses **transfer/share risk** via contracts or insurance. However, **consequences to individuals cannot be transferred out of reality**, and contracts do not offload all controller obligations. Thus in privacy, clearer phrasing is **governing accountability and mitigating recipient risk**, never assuming insurance handles data-subject impacts.
 
-### 12.1. Thứ tự ưu tiên theo Privacy by Design
+### 12.1. Priority Order Under Privacy by Design
 
-Thường nên xem xét theo trình tự:
+Typically evaluate in order:
 
-1. Không xử lý dữ liệu cá nhân nếu mục đích không cần.
-2. Giảm trường, độ chi tiết, tần suất, quy mô hoặc thời gian giữ.
-3. Xử lý tại nguồn, tạo thống kê tổng hợp phù hợp hoặc giảm chia sẻ ra ngoài.
-4. Tách hệ thống và kiểm soát mục đích/quyền.
-5. Bảo mật, giám sát, kiểm tra trước khi xử lý và đáp ứng quyền.
-6. Đánh giá rủi ro còn lại và quyết định theo thẩm quyền.
+1. Do not process personal data if purpose does not need it.
+2. Reduce fields, granularity, frequency, scale, or retention.
+3. Process at source, create proper aggregates, or cut external sharing.
+4. Separate systems and enforce purpose/permission limits.
+5. Security, monitoring, pre-processing checks, and rights fulfillment.
+6. Assess residual risk and decide per authority.
 
-Không phải thứ tự cứng cho mọi trường hợp; nó giúp tránh tình huống **thu thập quá nhiều trước rồi cố khắc phục bằng mã hóa sau**.
+Not a rigid order for every case; prevents **overcollecting first and trying to patch with encryption later**.
 
-## 13. Những biện pháp gắn với từng giai đoạn vòng đời dữ liệu
+## 13. Controls Tied to Data Lifecycle Stages
 
-| Giai đoạn | Rủi ro điển hình | Kiểm soát cần đánh giá |
+| Stage | Typical risk | Controls to assess |
 | --- | --- | --- |
-| **Xác định mục đích** | Mục đích mơ hồ, mở rộng không kiểm soát | Purpose register, review căn cứ, giới hạn sử dụng lại |
-| **Thu thập** | Thu quá nhiều, không minh bạch | Field allowlist, notice theo ngữ cảnh, giảm chi tiết, lựa chọn phù hợp |
-| **Truyền và chia sẻ** | Lộ payload, bên nhận mới | Data contract, encryption in transit, recipient allowlist, kiểm tra vendor |
-| **Lưu trữ** | Truy cập sai, dữ liệu cũ bị liên kết | RBAC/ABAC, phân vùng, retention, mã hóa và log có giới hạn |
-| **Phân tích và suy luận** | Lập hồ sơ ngoài kỳ vọng, suy luận nhạy cảm | Purpose check, hạn đặc trưng, đánh giá bias/ảnh hưởng, mô hình giải thích |
-| **Hiển thị** | Công khai ngoài ý muốn, search/cache lưu cũ | Privacy-protective defaults, authorization server-side, cache invalidation |
-| **Thực hiện quyền** | Bỏ qua request hoặc xử lý nhầm | Rights workflow, xác minh tương xứng, task per service, evidence |
-| **Xóa/retention** | Dữ liệu tồn lâu ở log, warehouse, backup | TTL, lịch dọn, vendor confirmation, restore control |
-| **Sự cố và thay đổi** | Rủi ro mở rộng sau feature mới | Incident review, change gate, đánh giá lại khi có dữ liệu/vendor mới |
+| **Purpose definition** | Vague purpose, uncontrolled expansion | Purpose register, basis review, reuse limits |
+| **Collection** | Overcollection, lack of transparency | Field allowlist, contextual notice, lower granularity, proper choice |
+| **Transfer and sharing** | Payload leaks, new recipients | Data contracts, encryption in transit, recipient allowlist, vendor checks |
+| **Storage** | Wrong access, old data linked | RBAC/ABAC, partitioning, retention, encryption, and limited logs |
+| **Analytics and inference** | Unexpected profiling, sensitive inference | Purpose checks, feature limits, bias/impact reviews, model explainability |
+| **Display** | Unintended publication, stale search/caches | Privacy-protective defaults, server-side authz, cache invalidation |
+| **Rights execution** | Ignored requests or wrong handling | Rights workflows, proportionate verification, per-service tasks, evidence |
+| **Deletion/retention** | Data lingers in logs, warehouse, backups | TTL, cleanup schedules, vendor confirmations, restore controls |
+| **Incidents and changes** | Risk expands after new features | Incident review, change gates, reassess on new data/vendors |
 
-Mỗi biện pháp cần trả lời **giảm kịch bản rủi ro nào, bằng cơ chế gì**. Không nên sao chép một bộ “checklist security” chung rồi mặc nhiên hạ điểm mọi rủi ro privacy.
+Each control must state **which risk scenario it mitigates and by what mechanism**. Never copy a generic “security checklist” and automatically drop every privacy score.
 
-## 14. Ví dụ tính toán 1: vị trí chính xác để đề xuất giờ học
+## 14. Calculation Example 1: Precise Location for Study-Hour Suggestions
 
-### 14.1. Thiết kế ban đầu
+### 14.1. Initial Design
 
-Ứng dụng dự định lấy GPS có độ chính xác cao mỗi khi mở để ước lượng múi giờ, ghi lịch sử tọa độ vào cơ sở dữ liệu và gửi trường `location` cùng event tới analytics.
+The app plans to fetch high-accuracy GPS on every launch to estimate time zone, store coordinate history in the DB, and send `location` in analytics events.
 
-**Mục đích thật sự:** hiển thị thời khóa biểu theo múi giờ.
+**True purpose:** display class schedules in local time.
 
-**Kịch bản rủi ro:** việc thu vị trí chính xác có thể tạo chuỗi dữ liệu cho phép suy luận nhà riêng hoặc nơi sinh hoạt; khi bị chia sẻ, truy cập hoặc phân tích ngoài kỳ vọng, người học có thể bị theo dõi hoặc mất kiểm soát thông tin.
+**Risk scenario:** collecting precise location builds traces enabling home or daily-routine inference; when shared, accessed, or analyzed beyond expectations, learners face tracking or loss of info control.
 
-Chấm sơ bộ:
+Preliminary rating:
 
-- `Likelihood = 4`: hoạt động thu diễn ra thường xuyên, dữ liệu được lưu và gửi nhiều đích.
-- `Impact = 4`: địa điểm chính xác có thể tiết lộ sinh hoạt và địa điểm nhạy cảm.
-- **Inherent score = 4 × 4 = 16 (Cao)**.
+- `Likelihood = 4`: collection runs frequently, data stored and sent to multiple sinks.
+- `Impact = 4`: precise venues can reveal routines and sensitive places.
+- **Inherent score = 4 × 4 = 16 (High)**.
 
-### 14.2. So sánh biện pháp
+### 14.2. Comparing Options
 
-| Phương án | Dữ liệu cần | Ảnh hưởng privacy | Hiệu quả chức năng |
+| Option | Data needed | Privacy effect | Functional effectiveness |
 | --- | --- | --- | --- |
-| Thu GPS chính xác và lưu lịch sử | Tọa độ nhiều thời điểm | Cao do tạo lịch sử vị trí | Quá chi tiết nếu chỉ để hiển thị giờ |
-| Chỉ lấy múi giờ từ thiết bị khi mở app | Chuỗi múi giờ, không có tọa độ | Thấp hơn đáng kể | Đủ cho đa số hiển thị theo giờ |
-| Cho người dùng tự chọn múi giờ | Giá trị múi giờ do người dùng nhập | Rất hạn chế | Đủ nếu UI quản lý được trường hợp du lịch |
-| Lưu quốc gia hoặc vùng rộng | Dữ liệu thô hơn GPS, vẫn có thể là dữ liệu cá nhân | Phụ thuộc mục đích, vẫn cần đánh giá | Có thể không chính xác cho khu vực nhiều múi giờ |
+| Collect precise GPS and keep history | Coordinates across timestamps | High due to location history | Overly detailed just for local time |
+| Read device time zone only on app launch | Time zone string, no coordinates | Markedly lower | Sufficient for most schedule display |
+| Let user select time zone | User-entered time zone value | Very limited | Sufficient if UI handles travel cases |
+| Store country or broad region | Coarser than GPS, still potentially personal data | Depends on purpose, still needs assessment | Can be inaccurate for multi-timezone countries |
 
-Nếu chuyển sang **múi giờ do người dùng chọn** và không thu lịch sử vị trí chính xác, một phần kịch bản rủi ro ban đầu có thể được **tránh từ thiết kế**. Không nhất thiết phải gọi đó là “residual GPS risk = 1”; phù hợp hơn là **đóng rủi ro của luồng GPS không được triển khai**, rồi đánh giá rủi ro còn lại của luồng múi giờ thực tế.
+Switching to **user-selected time zone** without collecting precise location history **avoids part of the initial risk scenario by design**. Calling that “residual GPS risk = 1” is unnecessary; better to **close the unimplemented GPS flow risk** and assess residual risk of the actual time-zone flow.
 
-### 14.3. Bài học
+### 14.3. Lesson
 
-**Loại bỏ dữ liệu không cần thiết** đôi khi mang lại hiệu quả lớn hơn nhiều biện pháp bảo mật thêm vào một pipeline quá rộng. Bản ghi đánh giá cần nêu rõ hoạt động đã bị loại bỏ, các payload/SDK/log liên quan cũng không còn thu vị trí, và việc kiểm chứng này đã hoàn tất.
+**Eliminating unneeded data** sometimes achieves far more than bolting security onto an oversized pipeline. Assessment records must state the flow was dropped, related payloads/SDKs/logs no longer collect location, and verification completed.
 
-## 15. Ví dụ tính toán 2: chia sẻ sự kiện học tập với bên phân tích
+## 15. Calculation Example 2: Sharing Learning Events with Analytics
 
-### 15.1. Kịch bản
+### 15.1. Scenario
 
-`Learning Service` phát `lesson.completed` gồm `learner_id`, `course_id`, timestamp chính xác và metadata thiết bị. Topic có nhiều consumer, trong đó có hệ thống báo cáo và một nhà cung cấp analytics ngoài tổ chức.
+`Learning Service` emits `lesson.completed` containing `learner_id`, `course_id`, exact timestamp, and device metadata. Topic has multiple consumers, including reporting and an external analytics vendor.
 
-**Risk statement:** do sự kiện chứa định danh ổn định và metadata chi tiết được phát tới nhiều bên nhận, một consumer/vendor có thể kết hợp chúng để tạo hồ sơ hành vi học tập ngoài mục đích đã được đánh giá; cá nhân có thể bị theo dõi, suy luận đặc điểm và mất khả năng kiểm soát.
+**Risk statement:** because events hold stable identifiers and granular metadata sent to multiple recipients, a consumer/vendor can combine them to build behavioral learning profiles outside assessed purposes; individuals risk tracking, trait inference, and loss of control.
 
-### 15.2. Đánh giá vốn có
+### 15.2. Inherent Assessment
 
-| Thành phần | Đánh giá | Lý do |
+| Component | Rating | Rationale |
 | --- | --- | --- |
-| Likelihood | **4** | Nhiều consumer, payload rộng, dữ liệu chảy thường xuyên và vendor ngoài. |
-| Impact | **4** | Hồ sơ liên kết dài hạn có thể ảnh hưởng kỳ vọng, tự chủ và thông tin riêng tư. |
-| Score | **16 — Cao** | Cần thiết kế lại và đánh giá điều kiện xử lý. |
+| Likelihood | **4** | Multiple consumers, broad payloads, frequent flow, and external vendor. |
+| Impact | **4** | Long-term linked profiles affect expectations, autonomy, and private info. |
+| Score | **16 — High** | Needs redesign and processing-condition evaluation. |
 
-### 15.3. Biện pháp dự kiến
+### 15.3. Planned Controls
 
-- Tách `course_progress` khỏi `optional_analytics` theo mục đích.
-- Không phát bản ghi chi tiết không cần thiết cho mọi consumer.
-- Tạo luồng báo cáo nội bộ với thống kê/giảm độ chi tiết phù hợp.
-- Kiểm soát điều kiện xử lý trước khi gửi cho vendor.
-- Dùng data contract allowlist trường và recipient allowlist.
-- Có thời hạn lưu và quyền truy cập rõ cho broker, warehouse, log, DLQ.
-- Kiểm tra nhà xử lý về mục đích, nhà thầu phụ, nơi lưu và khả năng thực hiện quyền.
-- Ghi network/integration test và cơ chế ngừng xử lý sau thay đổi lựa chọn.
+- Split `course_progress` from `optional_analytics` by purpose.
+- Stop broadcasting unneeded granular records to all consumers.
+- Build internal reporting flows with suitable stats/reduced detail.
+- Enforce processing conditions before sending to vendors.
+- Apply field-allowlist data contracts and recipient allowlists.
+- Set explicit retention and access rights for broker, warehouse, logs, DLQ.
+- Verify processor on purposes, subprocessors, storage locations, and rights support.
+- Record network/integration tests and halt mechanisms after choice changes.
 
-### 15.4. Đánh giá còn lại có điều kiện
+### 15.4. Conditional Residual Assessment
 
-Giả sử các biện pháp đã **triển khai và được kiểm chứng**:
+Suppose controls are **deployed and verified**:
 
-- `Likelihood = 2`: đường gửi ngoài được hạn và kiểm soát.
-- `Impact = 3`: dữ liệu ở đích giảm chi tiết; còn một số nguy cơ liên kết/hậu quả cần theo dõi.
-- **Residual score = 2 × 3 = 6 (Trung bình)**.
+- `Likelihood = 2`: external paths restricted and controlled.
+- `Impact = 3`: sink data granularity cut; some residual linkage/consequence risks remain to monitor.
+- **Residual score = 2 × 3 = 6 (Medium)**.
 
-Đây là **số học minh họa**, không tự là kết luận pháp lý hoặc phê duyệt phát hành. Cần có bằng chứng test, xác định trách nhiệm và xem liệu vẫn còn quyền nào bị ảnh hưởng nghiêm trọng. Nếu vendor không xác nhận kiểm soát hoặc SDK vẫn gửi raw data, **không được dùng residual score=6**.
+This is **illustrative arithmetic**, not a legal ruling or release approval. Test evidence, accountability, and checks on whether any rights remain severely affected are needed. If the vendor fails to confirm controls or the SDK still sends raw data, **never use residual score=6**.
 
-### 15.5. Nếu biện pháp không đạt?
+### 15.5. What If Controls Are Incomplete?
 
-Nếu chỉ viết “sẽ giảm dữ liệu trong Q1 tới”, đánh giá hiện tại vẫn nên phản ánh đường xử lý đang có hoặc trạng thái chưa sẵn sàng phát hành. Risk acceptance không được ghi như thể control đã hoạt động.
+If the record merely states “will reduce data in Q1”, current evaluation must reflect existing processing paths or unready-to-ship status. Risk acceptance must never read as if controls already work.
 
-## 16. Ví dụ 3: xác suất hiếm nhưng hậu quả rất nghiêm trọng
+## 16. Example 3: Rare Probability Yet Very Severe Consequence
 
-Một công cụ hỗ trợ có chức năng export hồ sơ học tập và dữ liệu nhạy cảm của người dùng. Một nhân viên có thể vô tình gửi nhầm file tới sai người; sự kiện này ít xảy ra nhờ kiểm tra quyền và xác nhận người nhận.
+A support tool exports learner academic records and sensitive user data. An agent could accidentally email the wrong file to the wrong person; this happens rarely thanks to auth checks and recipient prompts.
 
-Giả sử đánh giá sơ bộ:
+Suppose preliminary assessment:
 
-- `Likelihood = 1` — rất khó xảy ra theo bằng chứng hiện có.
-- `Impact = 5` — dữ liệu nhạy cảm có thể gây tác hại nặng, khó thu hồi.
-- Tích số bằng `1 × 5 = 5`; theo bảng sàng lọc đơn thuần là Trung bình, nhưng **quy tắc nâng mức đưa lên Cao**.
+- `Likelihood = 1` — very unlikely under current evidence.
+- `Impact = 5` — sensitive data can cause heavy, hard-to-recall harm.
+- Product equals `1 × 5 = 5`; pure table says Medium, yet the **uplift rule marks High**.
 
-**Hành động phù hợp** không phải mặc định “được chấp nhận vì xác suất hiếm”, mà xem:
+**Appropriate action** is not defaulting to “accepted because rare”, but checking:
 
-- Có thể tránh gửi file qua email, thay bằng cổng tải bảo mật theo đúng người không?
-- Có kiểm tra hai bước hoặc approval với export nhạy cảm không?
-- Có giảm trường và tự động hết hạn link không?
-- Có phát hiện gửi nhầm, thu hồi và phản ứng sự cố không?
-- Có cần DPIA/đánh giá chuyên môn theo hoạt động và luật áp dụng không?
+- Can email attachments be replaced with person-scoped secure download portals?
+- Are two-step checks or approvals required for sensitive exports?
+- Are fields minimized and links auto-expiring?
+- Can mis-sends be detected, revoked, and handled via incident response?
+- Is a DPIA/expert assessment needed given activity and applicable law?
 
-Tình huống này minh họa hạn chế của phép nhân: **một mức hậu quả rất cao không nên bị triệt tiêu chỉ bằng con số likelihood thấp thiếu bằng chứng**.
+This illustrates the limit of multiplication: **very severe consequence must not be canceled out by an under-evidenced low likelihood score**.
 
-## 17. Risk register: cấu trúc nên lưu
+## 17. Risk Register: Structure to Store
 
-Một risk register tốt cần đọc được bởi Product, Privacy, Engineering, Legal và người phê duyệt.
+A solid risk register must be readable by Product, Privacy, Engineering, Legal, and approvers.
 
-### 17.1. Các trường quan trọng
+### 17.1. Key Fields
 
-| Nhóm | Nội dung |
+| Group | Content |
 | --- | --- |
-| **Nhận diện** | Risk ID, tiêu đề, processing activity ID, phiên bản đánh giá |
-| **Ngữ cảnh** | Mục đích, đối tượng, nhóm dữ liệu, ranh giới, bên nhận |
-| **Kịch bản** | Nguồn/nguyên nhân, sự kiện và hậu quả cụ thể với cá nhân |
-| **Đánh giá vốn có** | Likelihood, impact, lý do, độ bất định, cơ sở dữ liệu/evidence |
-| **Kiểm soát** | Control ID, cơ chế, owner, trạng thái, test và bằng chứng |
-| **Đánh giá còn lại** | Likelihood/impact sau kiểm soát, lý do và giới hạn |
-| **Tuân thủ** | Căn cứ/điều kiện xử lý, hard stop, PIA/DPIA khi cần |
-| **Quyết định** | Avoid, mitigate, accept hoặc chưa triển khai; thẩm quyền |
-| **Tiến độ** | Việc cần làm, thời hạn, phụ thuộc và trạng thái |
-| **Tái đánh giá** | Trigger, ngày review, người kiểm tra, sự cố hoặc thay đổi |
+| **Identity** | Risk ID, title, processing activity ID, assessment version |
+| **Context** | Purpose, subjects, data groups, boundaries, recipients |
+| **Scenario** | Source/cause, event, and concrete individual consequences |
+| **Inherent assessment** | Likelihood, impact, rationale, uncertainty, data basis/evidence |
+| **Controls** | Control ID, mechanism, owner, state, tests, and evidence |
+| **Residual assessment** | Post-control likelihood/impact, rationale, and limits |
+| **Compliance** | Legal basis/conditions, hard stops, PIA/DPIA where needed |
+| **Decision** | Avoid, mitigate, accept, or hold; authority |
+| **Progress** | Action items, deadlines, dependencies, and status |
+| **Reassessment** | Triggers, review date, reviewers, incidents, or changes |
 
-### 17.2. Mẫu YAML minh họa
+### 17.2. Illustrative YAML Template
 
 ~~~yaml
 risk_id: PRIV-RISK-EXAMPLE-017
 assessment_version: "1.0"
-title: "Liên kết lịch sử học cho mục đích ngoài phạm vi"
+title: "Linking study history for out-of-scope purposes"
 processing_activity_id: optional_learning_analytics
 purpose_id: learning_usage_reporting
 
@@ -557,9 +557,9 @@ data_flow:
     - approved_vendor_pending_review
 
 scenario:
-  cause: "Event chứa định danh ổn định và nhiều consumer"
-  event: "Dữ liệu bị kết hợp ngoài mục đích hoặc được mở quyền quá rộng"
-  consequence: "Theo dõi hành vi và suy luận ảnh hưởng quyền riêng tư"
+  cause: "Events carry stable IDs and multiple consumers"
+  event: "Data joined out of purpose or permissions opened too broadly"
+  consequence: "Behavioral tracking and privacy-impacting inference"
 
 inherent:
   likelihood: 4
@@ -571,12 +571,12 @@ inherent:
 
 controls:
   - id: CTRL-PURPOSE-GATE
-    mechanism: "Kiểm tra mục đích tại điểm xử lý"
+    mechanism: "Check purpose at processing point"
     status: IMPLEMENTATION_PENDING
     owner: data_platform_team
     evidence_ref: null
   - id: CTRL-SCHEMA-REDUCTION
-    mechanism: "Giảm trường và độ chi tiết ở luồng analytics"
+    mechanism: "Reduce fields and granularity in analytics flow"
     status: TEST_PENDING
     owner: analytics_team
     evidence_ref: null
@@ -609,206 +609,206 @@ review:
   due_date: SET_BY_OWNER
 ~~~
 
-Mẫu trên **cố ý để residual chưa có điểm** vì kiểm soát chưa được chứng minh. Không điền con số dư rủi ro “mong muốn” vào hồ sơ phát hành rồi xem như bằng chứng.
+This template **deliberately leaves residual unscored** because controls are unproven. Never enter “desired” residual numbers into release records as evidence.
 
-### 17.3. Khi nào cần tách nhiều rủi ro?
+### 17.3. When to Split into Multiple Risks?
 
-Nếu cùng pipeline có hai kịch bản **khác hậu quả hoặc cách kiểm soát**, nên tách. Ví dụ:
+If the same pipeline has two scenarios with **different consequences or controls**, split them. Example:
 
-- Rủi ro A: SDK phát dữ liệu trái với lựa chọn người dùng.
-- Rủi ro B: warehouse giữ dữ liệu quá lâu.
-- Rủi ro C: một admin xem dữ liệu của người khác ngoài nhiệm vụ.
-- Rủi ro D: báo cáo nhóm nhỏ dẫn tới nhận diện lại.
+- Risk A: SDK sends data against user choices.
+- Risk B: warehouse retains data too long.
+- Risk C: an admin views others' data outside duties.
+- Risk D: small-group reports enable re-identification.
 
-Không tạo một dòng “Privacy Risk” duy nhất với điểm trung bình vì sẽ khó xác định biện pháp và chủ sở hữu phù hợp.
+Do not create one generic “Privacy Risk” row with an averaged score, as that obscures exact controls and owners.
 
-## 18. Quy trình đánh giá và ra quyết định
+## 18. Assessment and Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất tính năng hoặc thay đổi xử lý"] --> B["Xác định mục đích,<br/>căn cứ, dữ liệu và data map"]
-    B --> C{"Đã đáp ứng điều kiện<br/>pháp lý bắt buộc?"}
-    C -->|"Không / chưa rõ"| X["Dừng hoặc làm rõ trước<br/>không dùng risk acceptance để bỏ qua"]
-    C -->|"Có căn cứ để đánh giá"| D["Viết các kịch bản rủi ro<br/>hậu quả với cá nhân"]
-    D --> E["Chấm likelihood / impact<br/>và mức bất định"]
-    E --> F["Xác định biện pháp<br/>Privacy by Design"]
-    F --> G{"Control đã thực thi<br/>và kiểm chứng?"}
-    G -->|"Chưa"| H["Giữ rủi ro chưa giảm;<br/>theo dõi việc cần làm"]
+    A["Propose feature or processing change"] --> B["Define purpose,<br/>basis, data, and data map"]
+    B --> C{"Mandatory legal<br/>conditions met?"}
+    C -->|"No / unclear"| X["Halt or clarify first;<br/>never use risk acceptance to bypass"]
+    C -->|"Grounded to assess"| D["Write risk scenarios<br/>with individual consequences"]
+    D --> E["Score likelihood / impact<br/>and uncertainty"]
+    E --> F["Define Privacy by Design<br/>mitigations"]
+    F --> G{"Controls implemented<br/>and verified?"}
+    G -->|"No"| H["Keep risk unmitigated;<br/>track action items"]
     H --> F
-    G -->|"Rồi"| I["Chấm residual risk<br/>và rà DPIA/PIA"]
-    I --> J{"Còn rủi ro cao, hard stop<br/>hoặc điều kiện đặc biệt?"}
-    J -->|"Có"| K["Escalate / đổi thiết kế /<br/>thủ tục bắt buộc khi áp dụng"]
-    J -->|"Không"| L["Quyết định theo thẩm quyền,<br/>đặt owner và thời điểm review"]
-    L --> M["Triển khai, giám sát,<br/>đánh giá lại khi thay đổi"]
+    G -->|"Yes"| I["Score residual risk<br/>and screen DPIA/PIA"]
+    I --> J{"High risk, hard stop,<br/>or special conditions remain?"}
+    J -->|"Yes"| K["Escalate / redesign /<br/>mandatory statutory steps"]
+    J -->|"No"| L["Decide per authority,<br/>set owner and review date"]
+    L --> M["Deploy, monitor,<br/>reassess upon change"]
 ~~~
 
-Điểm mấu chốt là **các cổng không thể thay nhau**: phải đánh giá điều kiện xử lý, sau đó mức rủi ro và biện pháp, rồi quyết định quyền phát hành. Trong trường hợp luật yêu cầu tham vấn cơ quan giám sát trước xử lý vì còn rủi ro cao không được giảm thiểu đủ, **phê duyệt nội bộ không thay thế quy trình đó**.
+The crux is that **gates cannot substitute for one another**: check processing conditions, then risk levels and safeguards, then release authority. Where law mandates supervisory authority consultation prior to processing due to unmitigated high risk, **internal approval cannot replace that process**.
 
-## 19. DPIA/PIA và ma trận rủi ro: liên quan nhưng không giống nhau
+## 19. DPIA/PIA and Risk Matrix: Related Yet Distinct
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** là hoạt động đánh giá có cấu trúc hơn: xem sự cần thiết, tương xứng, hoạt động xử lý, hậu quả với người có dữ liệu, kiểm soát và rủi ro còn lại.
+**Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** is a more structured evaluation examining necessity, proportionality, processing activities, data-subject consequences, controls, and residual risks.
 
-**Ma trận rủi ro** là một công cụ **bên trong** đánh giá đó, giúp trình bày các kịch bản và ưu tiên hành động. Một bảng 5×5 không thay thế hồ sơ DPIA nếu luật áp dụng yêu cầu.
+A **risk matrix** is a tool **inside** that assessment helping present scenarios and prioritize actions. A 5×5 table never replaces a DPIA dossier when applicable law mandates one.
 
-### 19.1. Ví dụ GDPR
+### 19.1. GDPR Example
 
-Trong phạm vi **GDPR Điều 35**, DPIA được yêu cầu khi một loại xử lý có khả năng gây **rủi ro cao đối với quyền và tự do của cá nhân** theo điều kiện luật; cần xét đặc điểm xử lý, mục đích, mức độ và ngữ cảnh. Với **Điều 36**, một số trường hợp còn rủi ro cao không được giảm thiểu đủ có thể yêu cầu **tham vấn trước** với cơ quan giám sát.
+Under **GDPR Article 35**, a DPIA is required when a processing type is likely to create a **high risk to individuals' rights and freedoms** per statutory criteria; processing traits, purposes, scale, and context must be examined. Under **Article 36**, cases with remaining high risk unmitigated adequately may require **prior consultation** with the supervisory authority.
 
-Bài học không áp dụng tự động điều khoản GDPR cho mọi dịch vụ tại Việt Nam. Tổ chức phải xác định **luật áp dụng và quy định chi tiết tại thời điểm triển khai**, đồng thời xem các nghĩa vụ đánh giá tác động ở Việt Nam hoặc khu vực liên quan.
+Do not auto-apply GDPR clauses to every service in Vietnam. Organizations must identify **applicable law and detailed regulations at deployment time**, alongside impact assessment obligations in Vietnam or relevant jurisdictions.
 
-### 19.2. DPIA thường đi sâu hơn điểm số
+### 19.2. DPIA Usually Goes Deeper Than Scores
 
-| Câu hỏi | Ma trận 5×5 | Đánh giá tác động chuyên sâu |
+| Question | 5×5 Matrix | Deep Impact Assessment |
 | --- | --- | --- |
-| Kịch bản nào ưu tiên xử lý? | Hỗ trợ sàng lọc | Xem hệ quả rộng và liên hệ giữa các rủi ro |
-| Dữ liệu có cần để đạt mục đích không? | Không tự kết luận | Phân tích tính cần thiết và phương án ít xâm phạm |
-| Hoạt động có tương xứng không? | Không thể tính tự động từ điểm | Xem tác động/quyền, lựa chọn thay thế, safeguards |
-| Người dùng bị ảnh hưởng thế nào? | Tóm tắt trên thang severity | Phân tích nhóm, hậu quả ngắn/dài hạn, tính đảo ngược |
-| Kiểm soát có đủ không? | Hỗ trợ chấm lại residual | Đánh giá mức bao phủ, hiệu quả và rủi ro còn lại |
-| Có nghĩa vụ tham vấn hay thông báo không? | Không tự trả lời | Xác định theo luật, loại xử lý, kết luận đánh giá |
-| Có thể phát hành không? | Hỗ trợ quyết định | Phải đáp ứng pháp luật, governance và các điều kiện bắt buộc |
+| Which scenario gets treatment priority? | Supports screening | Examines broader effects and inter-risk links |
+| Is data needed for the purpose? | Cannot auto-conclude | Analyzes necessity and least-intrusive options |
+| Is processing proportionate? | Cannot compute from scores | Weighs impact/rights, alternatives, safeguards |
+| How are users affected? | Summarized on severity scale | Analyzes groups, short/long-term harms, reversibility |
+| Are controls sufficient? | Supports residual re-scoring | Assesses coverage, effectiveness, and residual risk |
+| Are consultation or notification duties triggered? | Cannot answer | Determined by law, activity type, assessment findings |
+| Can it ship? | Supports decisions | Must satisfy law, governance, and mandatory conditions |
 
-## 20. Quyền quyết định chấp nhận rủi ro: ai làm gì?
+## 20. Authority to Accept Risk: Who Does What?
 
-### 20.1. Vai trò minh họa
+### 20.1. Illustrative Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Product/Data Owner** | Mô tả mục đích, giá trị sản phẩm, người bị ảnh hưởng và các phương án thay thế |
-| **Engineering/Architecture** | Cung cấp data map, thiết kế kiểm soát, bằng chứng kiểm thử và khả năng xử lý quyền |
-| **Security** | Đánh giá các kịch bản lộ dữ liệu, vượt quyền, giả mạo, sự cố và biện pháp bảo vệ |
-| **Privacy/DPO nếu có** | Đánh giá tác động với cá nhân, tính tối thiểu hóa, minh bạch, quyền và quy trình quản trị |
-| **Legal/Compliance** | Xác định nghĩa vụ và điều kiện pháp lý, trường hợp phải thực hiện DPIA/tham vấn theo luật |
-| **Risk Owner** | Chịu trách nhiệm theo dõi rủi ro còn lại và thực hiện kế hoạch xử lý |
-| **Approver có thẩm quyền** | Ra quyết định theo policy, ghi điều kiện, phạm vi và trách nhiệm; không bỏ qua hard stop |
+| **Product/Data Owner** | Describe purpose, product value, affected people, and alternatives |
+| **Engineering/Architecture** | Supply data maps, design controls, test evidence, and rights execution |
+| **Security** | Assess leak, over-privilege, spoofing, incident scenarios, and security safeguards |
+| **Privacy/DPO if present** | Assess individual impacts, minimization, transparency, rights, and governance |
+| **Legal/Compliance** | Define legal obligations and conditions, statutory DPIA/consultation cases |
+| **Risk Owner** | Accountable for monitoring residual risk and executing treatment plans |
+| **Authorized Approver** | Decide per policy, record conditions, scope, and accountability; never override hard stops |
 
-Một người có thể nắm nhiều vai trò trong tổ chức nhỏ, nhưng nên **tránh tự đánh giá, tự kiểm chứng và tự chấp nhận mọi rủi ro nghiêm trọng** mà không có đánh giá độc lập phù hợp.
+One person may wear multiple hats in small firms, yet **avoid letting one person self-assess, self-verify, and self-accept severe risks** without appropriate independent review.
 
-### 20.2. Một quyết định chấp nhận hợp lệ về mặt quản trị cần gì?
+### 20.2. What Does a Governance-Valid Acceptance Decision Require?
 
-- Risk ID và kịch bản chính xác.
-- Trạng thái điều kiện pháp lý.
-- Inherent score, residual score và bằng chứng kiểm soát.
-- Lý do vì sao phần còn lại nằm trong ngưỡng, hoặc giải trình quy trình escalation khi ngoại lệ được phép.
-- Người chấp nhận có thẩm quyền, thời điểm và phạm vi áp dụng.
-- Thời hạn hiệu lực, trigger và ngày đánh giá lại.
-- Nghĩa vụ giám sát và cơ chế dừng khi rủi ro tăng.
-- Các việc còn mở cùng owner và deadline; không che dấu biện pháp bắt buộc chưa làm.
+- Exact Risk ID and scenario.
+- Status of legal conditions.
+- Inherent score, residual score, and control evidence.
+- Rationale for why remainder sits within tolerance, or justification for escalation when exceptions are allowed.
+- Authorized acceptor, timestamp, and applicability scope.
+- Validity duration, triggers, and reassessment date.
+- Monitoring duties and halt mechanisms if risk rises.
+- Open tasks with owners and deadlines; never hide uncompleted mandatory controls.
 
-Một dòng `accepted_by=PM` không đủ nếu chính sách yêu cầu Privacy/Legal hoặc đã phát hiện hard stop.
+A line `accepted_by=PM` fails if policy requires Privacy/Legal or a hard stop was detected.
 
-## 21. Chấp nhận rủi ro có điều kiện và ngoại lệ tạm thời
+## 21. Conditional Risk Acceptance and Temporary Exceptions
 
-Trong thực tế, một tính năng có thể tồn tại rủi ro còn lại không bằng 0. Điều đó không có nghĩa mọi dự án phải chờ rủi ro bằng 0 mới được vận hành, nhưng sự chấp nhận cần **có giới hạn và dựa trên bằng chứng**.
+In reality, a feature may carry non-zero residual risk. That does not mean every project awaits zero risk to operate, yet acceptance must be **bounded and evidence-backed**.
 
-### 21.1. Ví dụ điều kiện chấp nhận
+### 21.1. Example Acceptance Conditions
 
-Một luồng thống kê tổng hợp không còn gửi lịch sử học mức cá nhân cho vendor, đã có test về nhóm quá nhỏ, data map và retention. Residual được đánh giá Trung bình, không có hard stop hoặc nghĩa vụ đánh giá chưa hoàn tất.
+An aggregate statistics flow stops sending individual learning history to vendors, passed tiny-group tests, has data maps and retention. Residual risk is Medium, with no hard stops or incomplete assessments.
 
-Quyết định có thể ghi:
+Decision might state:
 
-- Phạm vi chỉ bao gồm `monthly_course_completion_summary`, không bao gồm dữ liệu cá nhân ở cấp sự kiện.
-- Cho phép vận hành sau khi test suppression/giảm chi tiết và phân quyền đã đạt.
-- Tái đánh giá nếu thêm chiều phân nhóm, export mới, consumer mới hoặc retention dài hơn.
-- Chủ sở hữu kiểm tra mỗi kỳ đã xác định và báo cáo sự cố/ngoại lệ.
-- Không cho dùng quyết định này làm phê duyệt cho mục đích tiếp thị cá nhân.
+- Scope covers only `monthly_course_completion_summary`, excluding event-level personal data.
+- Allowed to run after suppression/granularity reduction and authorization tests pass.
+- Reassess if adding segmentation dimensions, new exports, new consumers, or longer retention.
+- Owner checks every defined period and reports incidents/exceptions.
+- Prohibits using this approval to license individual marketing.
 
-### 21.2. Ngoại lệ phải có thời hạn
+### 21.2. Exceptions Must Be Time-Bounded
 
-Một ngoại lệ tạm thời nên có `exception_id`, phạm vi, lý do, owner, ngày hết hạn, các biện pháp tạm thời, trigger ngừng hoạt động và người phê duyệt. **Không tự gia hạn vô hạn** chỉ bằng cách lùi deadline.
+A temporary exception needs `exception_id`, scope, rationale, owner, expiry date, interim safeguards, stop triggers, and approver. **Never auto-renew indefinitely** merely by pushing deadlines.
 
-Trong trường hợp không thể đáp ứng nghĩa vụ bắt buộc, không tạo “ngoại lệ kinh doanh” để tiếp tục xử lý trái yêu cầu.
+Where mandatory duties cannot be met, never manufacture a “business exception” to keep processing unlawfully.
 
-## 22. Tính bất định và sai lệch khi chấm điểm
+## 22. Uncertainty and Bias in Scoring
 
-Ma trận là **thang thứ bậc định tính**, không phải phép đo xác suất có độ chính xác khoa học. Dễ xảy ra các sai lệch:
+Matrices are **qualitative ordinal scales**, not scientifically precise probability meters. Common biases:
 
-- **Optimism bias:** chấm likelihood thấp vì tin “đội mình làm tốt”.
-- **Absence-of-evidence bias:** không thấy sự cố nên coi không có rủi ro.
-- **Availability bias:** một sự cố gần đây khiến mọi kịch bản tương tự đều bị đánh giá quá cao mà thiếu bối cảnh.
-- **False precision:** coi điểm 12 chính xác gấp đôi điểm 6.
-- **Averaging bias:** lấy trung bình để che một hậu quả nghiêm trọng với nhóm nhỏ.
-- **Organizational-interest bias:** tối ưu tác động kinh doanh thay vì hậu quả với chủ thể dữ liệu.
-- **Control optimism:** giảm điểm nhờ biện pháp chưa triển khai.
-- **Scope blindness:** bỏ qua SDK, vendor, warehouse, export và dữ liệu suy luận.
+- **Optimism bias:** scoring likelihood low believing “our team does good work”.
+- **Absence-of-evidence bias:** seeing no incidents so assuming zero risk.
+- **Availability bias:** one recent incident skews every similar scenario overly high lacking context.
+- **False precision:** treating score 12 as exactly twice score 6.
+- **Averaging bias:** averaging away severe consequences to small groups.
+- **Organizational-interest bias:** optimizing business impact over data-subject consequences.
+- **Control optimism:** cutting scores via undeployed measures.
+- **Scope blindness:** overlooking SDKs, vendors, warehouses, exports, and inferred data.
 
-### 22.1. Cách giảm sai lệch
+### 22.1. Ways to Reduce Bias
 
-1. Dùng định nghĩa thang điểm với **ví dụ chuẩn**.
-2. Chấm kịch bản cụ thể, không chấm chung tên công nghệ.
-3. Mời nhiều góc nhìn: Product, Privacy, Engineering, Security, Legal và người hiểu nhóm người dùng.
-4. Ghi giả định, bằng chứng và **độ tin cậy** của mỗi điểm.
-5. Xem tác động nghiêm trọng nhất có căn cứ, không chỉ số người và tiền phạt.
-6. Dùng chính sách escalation độc lập với phép nhân.
-7. Hiệu chỉnh đánh giá từ sự cố, khiếu nại, test, feedback và thay đổi thiết kế.
-8. Với rủi ro không chắc chắn nhưng có khả năng hậu quả rất nặng, cân nhắc **đánh giá chuyên sâu trước khi phát hành**.
+1. Use scale definitions with **calibrated anchor examples**.
+2. Score specific scenarios, not generic technology names.
+3. Include diverse lenses: Product, Privacy, Engineering, Security, Legal, and people understanding users.
+4. Record assumptions, evidence, and **confidence** per score.
+5. Check worst justified consequence, not just headcounts and fines.
+6. Enforce escalation rules independent of multiplication.
+7. Calibrate assessments from incidents, complaints, tests, feedback, and design shifts.
+8. For uncertain risks carrying potential severe harm, consider **deep pre-release assessment**.
 
-### 22.2. Ghi mức tin cậy
+### 22.2. Recording Confidence
 
 ~~~yaml
 assessment_confidence:
   likelihood: low
-  reason: "Chưa kiểm tra thực tế danh sách consumer và vendor"
+  reason: "Live consumer and vendor list not yet inspected"
   impact: medium
-  reason_impact: "Đã biết loại dữ liệu; chưa đánh giá nhóm trẻ em"
-  action: "Thu thập bằng chứng rồi chấm lại trước quyết định phát hành"
+  reason_impact: "Data categories known; child group not yet assessed"
+  action: "Gather evidence then re-score before release decision"
 ~~~
 
-Không tự biến `confidence=low` thành lý do hạ rủi ro. Nó là dấu hiệu cần bổ sung bằng chứng hoặc chọn phương án ít xâm phạm hơn.
+Never turn `confidence=low` into an excuse to lower risk. It signals a need for more evidence or less intrusive options.
 
-## 23. Giám sát sau triển khai và trigger đánh giá lại
+## 23. Post-Deployment Monitoring and Reassessment Triggers
 
-Rủi ro privacy thay đổi khi dữ liệu, sản phẩm, con người và bên nhận thay đổi. Một đánh giá lúc thiết kế có thể trở nên lỗi thời.
+Privacy risk changes as data, products, people, and recipients evolve. A design-time assessment can go stale.
 
-### 23.1. Các trigger quan trọng
+### 23.1. Key Triggers
 
-- Bổ sung mục đích xử lý hoặc tái sử dụng dữ liệu cho mục đích khác.
-- Thêm trường dữ liệu nhạy cảm, vị trí chính xác hoặc lịch sử hành vi chi tiết.
-- Thay đổi từ thống kê tổng hợp sang theo dõi theo người dùng.
-- Mở rộng đối tượng sang trẻ em hoặc nhóm dễ bị tổn thương.
-- Thêm vendor, consumer, SDK, nơi lưu hoặc vùng xử lý dữ liệu.
-- Tăng retention hoặc mở bản export dữ liệu mới.
-- Bổ sung AI/profiling/quyết định có ảnh hưởng đáng kể.
-- Tăng quy mô người dùng hoặc tần suất sự kiện.
-- Một control bị tắt, kiểm thử thất bại hoặc xảy ra sự cố.
-- Có khiếu nại, yêu cầu quyền dữ liệu hoặc phát hiện hậu quả không dự kiến.
-- Thay đổi pháp luật, chính sách xử lý hoặc hướng dẫn áp dụng.
+- Adding processing purposes or reusing data for other goals.
+- Adding sensitive fields, precise location, or detailed behavioral history.
+- Switching from aggregate stats to per-user tracking.
+- Expanding audience to children or vulnerable groups.
+- Adding vendors, consumers, SDKs, storage locations, or processing regions.
+- Increasing retention or opening new data exports.
+- Adding AI/profiling/impactful decisions.
+- Growing user count or event frequency.
+- Control disabled, test failed, or incident occurred.
+- Complaints, data rights requests, or unexpected consequences detected.
+- Changes in laws, processing policies, or applicable guidance.
 
-### 23.2. Chỉ số nên đo
+### 23.2. Metrics to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Rủi ro Cao/Rất cao chưa có quyết định xử lý | Tồn đọng cần escalation |
-| Control chưa kiểm chứng nhưng đã giảm residual | Sai lệch cần sửa ngay |
-| Bên nhận hoặc consumer chưa có data map/purpose | Nguy cơ xử lý ngoài phạm vi |
-| Dữ liệu cá nhân xuất hiện bất ngờ trong log | Thiếu tối thiểu hóa và bảo vệ |
-| Job chạy sau withdrawal | Hiệu lực lựa chọn có vấn đề |
-| Yêu cầu xóa chậm hoặc vendor chưa xác nhận | Rủi ro không thực hiện quyền |
-| Record quá hạn retention | Nguy cơ tăng dần theo thời gian |
-| Thay đổi schema chưa được privacy review | Mở rộng dữ liệu ngoài kiểm soát |
-| Rủi ro được đánh giá lại sau sự cố/feature | Khả năng thích ứng của governance |
+| High/Very High risks lacking treatment decisions | Backlog needing escalation |
+| Unverified controls credited with lower residual risk | Error needing immediate correction |
+| Recipients or consumers missing data maps/purposes | Risk of out-of-scope processing |
+| Personal data appearing unexpectedly in logs | Lacking minimization and protection |
+| Jobs executing post-withdrawal | Choice-effectiveness issue |
+| Slow deletion requests or unconfirmed vendors | Risk of unfulfilled rights |
+| Records past retention limit | Risk growing over time |
+| Schema changes lacking privacy review | Uncontrolled data expansion |
+| Risks reassessed post-incident/feature | Governance adaptability |
 
-Không nên xây dashboard giám sát toàn bộ hành vi cá nhân chỉ để theo dõi chỉ số rủi ro. Dùng thống kê tổng hợp và bằng chứng có quyền truy cập giới hạn.
+Never build dashboards tracking every individual's behavior just to track risk metrics. Use aggregate stats and permission-restricted evidence.
 
-## 24. Gắn ma trận với pipeline kỹ thuật và release gate
+## 24. Tying the Matrix to Engineering Pipelines and Release Gates
 
-Một risk register chỉ có giá trị khi quyết định được chuyển thành công việc và kiểm tra cụ thể.
+A risk register adds value only when decisions translate into concrete tasks and checks.
 
-### 24.1. Từ risk ID đến acceptance criteria
+### 24.1. From Risk ID to Acceptance Criteria
 
-Ví dụ `PRIV-RISK-017` về chia sẻ event tiến độ:
+Example `PRIV-RISK-017` on sharing progress events:
 
-| Hành động | Chủ sở hữu | Tiêu chí kiểm chứng |
+| Action | Owner | Verification criteria |
 | --- | --- | --- |
-| Loại trường thừa trong event | Backend | Contract test không còn raw IP/location/PII không cần |
-| Giới hạn consumer | Platform | Chỉ consumer đã duyệt nhận topic, kiểm tra permission |
-| Chặn mục đích analytics khi không đủ điều kiện | Analytics | Integration test không phát event ra vendor sau DENY/WITHDRAW |
-| TTL cho DLQ và warehouse | Data Platform | Cấu hình và kiểm thử dọn dữ liệu |
-| Kiểm tra vendor | Privacy/Procurement | Phạm vi dữ liệu, mục đích, nơi xử lý và cơ chế quyền đã xác nhận |
-| Xóa dữ liệu dẫn xuất đủ điều kiện | Data Owner | Rights workflow thực thi và đối soát từng đích |
-| Review residual | Privacy/Risk Owner | Bằng chứng control đủ, chấm lại có lý do |
+| Strip excess fields in events | Backend | Contract test confirms no raw IP/location/unneeded PII |
+| Restrict consumers | Platform | Only approved consumers read topic, permissions tested |
+| Block analytics purpose when unconditioned | Analytics | Integration test emits zero events to vendor post DENY/WITHDRAW |
+| TTL for DLQ and warehouse | Data Platform | Config and data-purge testing |
+| Vendor check | Privacy/Procurement | Data scope, purpose, processing locations, and rights mechanisms confirmed |
+| Delete eligible derived data | Data Owner | Rights workflow executes and reconciles each sink |
+| Residual review | Privacy/Risk Owner | Control evidence complete, re-scored with rationale |
 
-### 24.2. Ví dụ rule trong release checklist
+### 24.2. Example Rule in Release Checklist
 
 ~~~text
 if any legally_required_condition == NOT_MET:
@@ -823,146 +823,146 @@ else:
     release_according_to_approved_governance_policy()
 ~~~
 
-Đây là **mã giả quản trị**, không phải bộ máy tự xác định luật. Mức `HIGH` không có nghĩa có thể vượt mọi nghĩa vụ nếu được ký đủ chữ; các thủ tục bắt buộc phải được hoàn tất trước khi phát hành theo yêu cầu áp dụng.
+This is **governance pseudocode**, not an automated legal engine. `HIGH` does not mean bypassing duties if enough signatures exist; mandatory steps must finish pre-release as applicable.
 
-## 25. Tình huống tổng hợp: nền tảng học cho nhiều đối tượng
+## 25. Integrated Scenario: Multi-Audience Learning Platform
 
-**Bối cảnh giả định:** `LearningHub` phục vụ học viên tự đăng ký, người dùng trẻ tuổi và các tổ chức đào tạo. Đội sản phẩm đề xuất ba thay đổi:
+**Hypothetical context:** `LearningHub` serves self-registered learners, young users, and training organizations. Product proposes three changes:
 
-- **A — Gợi ý lộ trình:** dùng lịch sử học chi tiết và sở thích để cá nhân hóa.
-- **B — Báo cáo cho doanh nghiệp:** xuất tỷ lệ hoàn thành khóa học theo nhóm nhân viên.
-- **C — Chia sẻ với đối tác quảng cáo:** gửi event hoạt động học tập kèm ID ổn định cho một nền tảng tiếp thị ngoài hệ thống.
+- **A — Path recommendations:** use detailed study history and preferences to personalize.
+- **B — Enterprise reporting:** export course completion rates by employee groups.
+- **C — Ad partner sharing:** send learning activity events with stable IDs to an external marketing platform.
 
-### 25.1. Bước 1: viết kịch bản rủi ro
+### 25.1. Step 1: Write Risk Scenarios
 
-**A:** nếu mô hình gợi ý dựa trên dữ liệu không đủ đại diện hoặc suy luận ngoài mục đích, người học có thể bị xếp hạng sai hoặc không được giới thiệu cơ hội học phù hợp; rủi ro tăng nếu kết quả quyết định quyền lợi đáng kể.
+**A:** if the recommender rests on unrepresentative data or infers beyond purpose, learners may be misclassified or miss fitting learning opportunities; risk rises if outputs decide significant benefits.
 
-**B:** nếu nhóm nhân viên quá nhỏ hoặc nhiều bộ lọc được cho phép, người quản lý có thể suy ra kết quả của một cá nhân, dù báo cáo được gọi là “tổng hợp”.
+**B:** if employee groups are tiny or fine filters are allowed, managers can infer an individual's results despite the report being called “aggregate”.
 
-**C:** nếu event cá nhân được chuyển và liên kết với dữ liệu bên thứ ba, người học có thể bị theo dõi/lập hồ sơ ngoài kỳ vọng; tác động tăng nếu dữ liệu về khóa học tiết lộ chủ đề nhạy cảm.
+**C:** if individual events transfer and link with third-party data, learners face unexpected tracking/profiling; impact rises if course data reveals sensitive topics.
 
-### 25.2. Bước 2: đánh giá vốn có minh họa
+### 25.2. Step 2: Illustrative Inherent Assessment
 
-| Kịch bản | Likelihood | Impact | Score / Mức | Giả định cần kiểm tra |
+| Scenario | Likelihood | Impact | Score / Level | Assumptions to verify |
 | --- | --- | --- | --- | --- |
-| A — Cá nhân hóa gây suy luận sai | 3 | 3 | 9 — Trung bình | Mô hình chỉ gợi ý, chưa ảnh hưởng quyết định quan trọng |
-| B — Nhận diện lại từ nhóm nhỏ | 4 | 4 | 16 — Cao | Có bộ lọc chi tiết và nhóm rất nhỏ |
-| C — Liên kết hồ sơ quảng cáo | 4 | 5 | 20 — Rất cao | ID ổn định, chia sẻ rộng, dữ liệu hoạt động nhạy cảm |
+| A — Personalization causing flawed inference | 3 | 3 | 9 — Medium | Model only suggests, does not decide key rights |
+| B — Re-identification from small groups | 4 | 4 | 16 — High | Granular filters and very small groups exist |
+| C — Ad profile linkage | 4 | 5 | 20 — Very High | Stable IDs, broad sharing, sensitive activity data |
 
-Đây là **số điểm giả định để học cách áp dụng thang**, không phải đánh giá một dịch vụ thực tế. Nếu nhóm người dùng có trẻ em hoặc kết quả AI ảnh hưởng lớn tới quyền lợi, cần xem lại kịch bản A và có thể thay thang tác động.
+These are **hypothetical scores to practice applying scales**, not a real service audit. If users include children or AI outputs heavily impact rights, revisit Scenario A and potentially adjust impact scales.
 
-### 25.3. Bước 3: chọn biện pháp theo kịch bản
+### 25.3. Step 3: Pick Controls by Scenario
 
-| Kịch bản | Thiết kế giảm thiểu hoặc tránh | Bằng chứng cần |
+| Scenario | Mitigation or avoidance design | Evidence needed |
 | --- | --- | --- |
-| A | Chỉ dùng chủ đề cần thiết, nêu rõ gợi ý không quyết định quyền lợi; cho đổi lựa chọn và sửa dữ liệu sai | Mô tả mục đích, kiểm thử đầu ra, quyền, mô hình và data contract |
-| B | Không xuất nhóm quá nhỏ, hạn bộ lọc, kiểm tra liên kết nhiều dashboard; chỉ cho quản lý xem báo cáo phù hợp | Test differencing/small groups, export control, permission |
-| C | Xem phương án **không chia sẻ event cá nhân**, dùng số liệu tổng hợp nếu đáp ứng; đánh giá căn cứ, vendor và mục đích độc lập | Data map, privacy/legal review, test outbound, DPA/điều kiện chia sẻ phù hợp |
+| A | Use only needed topics, clarify suggestions decide no rights; allow choice edits and data correction | Purpose description, output tests, rights, model and data contract |
+| B | Suppress tiny groups, limit filters, test cross-dashboard linkage; let managers view only proper reports | Differencing/small-group tests, export control, permissions |
+| C | Consider **not sharing individual events**, using aggregates if sufficient; assess basis, vendor, and separate purpose | Data map, privacy/legal review, outbound tests, proper DPA/sharing terms |
 
-### 25.4. Bước 4: quyết định có điều kiện
+### 25.4. Step 4: Conditional Decisions
 
-- **A:** có thể tiếp tục đánh giá nếu mục đích, căn cứ và tác động được xác định; không tự coi “gợi ý” là luôn vô hại.
-- **B:** chưa mở chức năng bộ lọc chi tiết nếu nhóm nhỏ có thể nhận diện lại; ưu tiên thử phương án tổng hợp/hạn chế xuất.
-- **C:** nếu không chứng minh được mục đích và điều kiện xử lý phù hợp hoặc hậu quả còn rất cao, **không triển khai theo phương án hiện tại**; risk appetite không thay nghĩa vụ pháp luật.
+- **A:** can proceed with assessment if purpose, basis, and impact are defined; never assume “recommendations” are harmless.
+- **B:** hold fine-grained filter features if tiny groups risk re-identification; prioritize aggregate/export-restricted tests.
+- **C:** if proper purpose and processing conditions cannot be proven or consequences stay very high, **do not deploy under current approach**; risk appetite never overrides legal duties.
 
-### 25.5. Bước 5: đánh giá sau thay đổi
+### 25.5. Step 5: Post-Change Assessment
 
-Khi biện pháp đã thực thi:
+Once controls execute:
 
-| Kịch bản | Residual giả định | Điều kiện đi kèm |
+| Scenario | Hypothetical residual | Accompanying conditions |
 | --- | --- | --- |
-| A | 2 × 2 = 4 — Thấp | Đã test dữ liệu tối thiểu, quyền thay đổi và giới hạn sử dụng kết quả |
-| B | 2 × 3 = 6 — Trung bình | Đã kiểm thử nhóm nhỏ, hạn bộ lọc, export và nhận diện lại |
-| C | Nếu bỏ toàn bộ luồng cá nhân, **đóng rủi ro của luồng không triển khai** | Đánh giá riêng rủi ro của báo cáo thay thế, nếu có |
+| A | 2 × 2 = 4 — Low | Tested minimal data, choice changes, and output usage limits |
+| B | 2 × 3 = 6 — Medium | Tested small groups, filter limits, exports, and re-identification |
+| C | If full individual flow dropped, **close risk of undeployed flow** | Separately assess risk of replacement report, if any |
 
-Không tự chọn những con số residual này nếu thiếu bằng chứng. Điểm học tập: **tránh một hoạt động rủi ro có thể tốt hơn cố giảm điểm cho chính hoạt động đó**.
+Never pick these residual numbers without evidence. Instructional point: **avoiding a risky activity can beat trying to score-reduce that same activity**.
 
-## 26. Bài tập tự luyện: chấm điểm và chọn cách xử lý
+## 26. Self-Practice Exercise: Scoring and Choosing Treatments
 
-### Đề bài
+### Prompt
 
-Một ứng dụng học trực tuyến có bốn phát hiện:
+An online learning app has four findings:
 
-1. `R-01`: Backend log đầy đủ request body của chức năng cập nhật hồ sơ, có thể chứa email, thông tin riêng và token.
-2. `R-02`: Dashboard báo cáo tỷ lệ học viên hoàn thành theo tháng và lớp học, cho phép chọn bộ lọc đến nhóm 1–2 người.
-3. `R-03`: Người dùng rút lại đồng ý phân tích tùy chọn, nhưng consumer còn chờ trong queue không kiểm tra lại trạng thái khi xử lý.
-4. `R-04`: Sự kiện email dịch vụ được gửi tới một nhà cung cấp đã có hợp đồng nhưng chưa có bằng chứng quá trình xóa bản sao khi nhận yêu cầu hợp lệ.
+1. `R-01`: Backend logs full request bodies on profile updates, potentially holding emails, private info, and tokens.
+2. `R-02`: Dashboard reports learner completion rates by month and class, allowing filters down to 1–2 person groups.
+3. `R-03`: User withdraws optional analytics consent, yet queued consumers fail to re-check state on execution.
+4. `R-04`: Transactional email events go to a contracted vendor lacking evidence of copy deletion upon valid requests.
 
-Hãy thực hiện:
+Execute:
 
-- Viết **một risk statement** cho mỗi phát hiện theo mẫu nguyên nhân → sự kiện → hậu quả → người bị ảnh hưởng.
-- Chấm `Likelihood` và `Impact` từ 1 đến 5, giải thích lý do và mức bất định.
-- Tính điểm, xác định ngưỡng, xem có **hard stop/escalation** nào không.
-- Chọn một hoặc nhiều biện pháp: tránh, giảm, thay đổi vendor, thu hẹp dữ liệu hoặc chưa triển khai.
-- Xác định **bằng chứng kiểm thử** cần có trước khi chấm lại residual.
-- Nêu ai là risk owner và ai phải review/phê duyệt theo policy tổ chức.
-- Xác định trigger đánh giá lại sau khi sản phẩm thay đổi.
+- Write **one risk statement** per finding using cause → event → consequence → affected people.
+- Score `Likelihood` and `Impact` from 1 to 5, explaining rationale and uncertainty.
+- Compute scores, assign tiers, check for **hard stops/escalations**.
+- Pick one or more treatments: avoid, mitigate, change vendor, narrow data, or withhold launch.
+- Specify **test evidence** needed before re-scoring residual risk.
+- Name the risk owner and who must review/approve per organizational policy.
+- Define reassessment triggers post-product changes.
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**R-01 — Log payload:** có thể xảy ra thường xuyên nếu middleware ghi mọi request. Hậu quả phụ thuộc loại dữ liệu thực tế; token/PII có thể tăng mức nghiêm trọng. Ưu tiên **không log nội dung thừa**, loại/che trường, giảm quyền truy cập và retention; test log thực tế trước khi giảm điểm.
+**R-01 — Payload logging:** can happen continually if middleware logs all requests. Consequences depend on real data types; tokens/PII elevate severity. Prioritize **not logging excess content**, drop/redact fields, cut access and retention; test live logs before dropping scores.
 
-**R-02 — Nhóm quá nhỏ:** nếu dashboard cho phép nhóm 1–2 người, có đường suy ra thông tin cá nhân dù không lộ tên. Kiểm tra số lượng nhóm tối thiểu phù hợp, truy vấn chênh lệch giữa nhiều bộ lọc, hạn export và quyền; không tự gọi số liệu là vô danh.
+**R-02 — Overly small groups:** if dashboard permits 1–2 person groups, personal info can be inferred even without names. Check appropriate minimum group thresholds, differencing queries across filters, export limits, and permissions; never call stats anonymous lightly.
 
-**R-03 — Queue sau withdrawal:** nếu consumer vẫn xử lý mỗi lần, likelihood có thể cao dù hạ tầng không bị tấn công. Đưa **policy check tại điểm thực thi**, revision, idempotency và test event cũ đến trễ; kiểm tra tác vụ tồn và nhà nhận.
+**R-03 — Post-withdrawal queue:** if consumers still process every time, likelihood can be high without infrastructure attacks. Add **execution-time policy checks**, revisions, idempotency, and late-event tests; check pending tasks and recipients.
 
-**R-04 — Vendor evidence:** không có xác nhận xóa có thể là rủi ro **không thực hiện đầy đủ quyền**. Cần xem vai trò bên nhận, quy định/hợp đồng, callback/ticket, đối soát và retention của vendor. Không tự đánh dấu yêu cầu hoàn tất chỉ vì đã gửi API.
+**R-04 — Vendor evidence:** missing deletion confirmation risks **incomplete rights fulfillment**. Review recipient role, rules/contracts, callbacks/tickets, reconciliation, and vendor retention. Never mark requests done simply for firing an API.
 
-**Bài học:** điểm số chỉ là một phần. Có tình huống cần **dừng xử lý hoặc sửa điều kiện pháp lý** dù phép nhân không cao. Mỗi quyết định cần gắn với rủi ro cụ thể và bằng chứng kiểm soát thực tế.
+**Lesson:** scores are only one part. Situations may demand **halting processing or fixing legal conditions** even when multiplied scores are low. Each decision must bind to specific risks and real control evidence.
 
-## 27. Checklist đánh giá và chấp nhận rủi ro privacy
+## 27. Privacy Risk Assessment and Acceptance Checklist
 
-### Mô tả và phạm vi
+### Description and Scope
 
-- [ ] Mục đích, căn cứ/điều kiện xử lý và phạm vi pháp lý đã được xác định.
-- [ ] Đã lập data map qua client, API, service, event broker, warehouse, log, backup và vendor.
-- [ ] Đã xác định nhóm người có dữ liệu, gồm trẻ em hoặc nhóm dễ bị tổn thương nếu có.
-- [ ] Rủi ro được viết thành kịch bản có nguyên nhân, sự kiện, hậu quả cụ thể.
-- [ ] Đã xét các nguy cơ xảy ra **ngay cả khi hệ thống chạy đúng thiết kế**.
+- [ ] Purpose, legal basis/processing conditions, and legal scope identified.
+- [ ] Data map spans client, API, service, event broker, warehouse, logs, backups, and vendors.
+- [ ] Identified data subject groups, including children or vulnerable groups if present.
+- [ ] Risks written as scenarios with concrete cause, event, and consequences.
+- [ ] Examined dangers occurring **even when systems operate strictly as designed**.
 
-### Chấm điểm và độ bất định
+### Scoring and Uncertainty
 
-- [ ] Thang likelihood/impact có định nghĩa và kỳ đánh giá nhất quán.
-- [ ] Impact phản ánh tác động với quyền/lợi ích của cá nhân, không chỉ thiệt hại doanh nghiệp.
-- [ ] Đã xem tác động nghiêm trọng với nhóm nhỏ, dữ liệu nhạy cảm và tính khó khắc phục.
-- [ ] Có ma trận, ngưỡng và quy tắc escalation ngoài phép nhân.
-- [ ] Mỗi điểm có lý do, bằng chứng và mức độ tin cậy; chưa đủ thông tin thì không tự chấm thấp.
+- [ ] Likelihood/impact scales have consistent definitions and assessment periods.
+- [ ] Impact reflects effects on individual rights/interests, not just corporate losses.
+- [ ] Considered severe impacts on small groups, sensitive data, and hard-to-fix harm.
+- [ ] Matrix, thresholds, and escalation rules exist outside multiplication.
+- [ ] Each score has rationale, evidence, and confidence; insufficient info never auto-scores low.
 
-### Kiểm soát và residual
+### Controls and Residual
 
-- [ ] Đã cân nhắc loại bỏ mục đích hoặc dữ liệu không cần trước khi thêm kiểm soát.
-- [ ] Mỗi control gắn một kịch bản cụ thể và chỉ rõ cơ chế giảm likelihood/impact.
-- [ ] Chỉ dùng biện pháp **đã triển khai và kiểm chứng** để giảm điểm residual.
-- [ ] Đã kiểm thử quyền truy cập, default, chia sẻ, retention, quyền cá nhân và các đường async.
-- [ ] Rủi ro vốn có, kế hoạch và rủi ro còn lại được lưu tách biệt.
-- [ ] Không dùng bảo hiểm/hợp đồng để giả định đã loại bỏ ảnh hưởng tới cá nhân.
+- [ ] Considered dropping unneeded purposes or data before adding controls.
+- [ ] Each control ties to one concrete scenario and states how it cuts likelihood/impact.
+- [ ] Only **deployed and verified** measures lower residual scores.
+- [ ] Tested permissions, defaults, sharing, retention, individual rights, and async paths.
+- [ ] Inherent, planned, and residual risks stored separately.
+- [ ] Insurance/contracts not assumed to eliminate individual impacts.
 
-### Chấp nhận và tuân thủ
+### Acceptance and Compliance
 
-- [ ] Đã kiểm tra hard stop/điều kiện pháp luật riêng với risk score.
-- [ ] Đã xem PIA/DPIA và thủ tục cần thiết theo luật áp dụng.
-- [ ] Có risk owner, người review, approver đủ thẩm quyền và quyết định có phạm vi.
-- [ ] Quyết định chấp nhận có lý do, thời hạn, chỉ số giám sát và trigger đánh giá lại.
-- [ ] Không phát hành khi còn biện pháp bắt buộc chưa hoàn tất hoặc rủi ro không được xử lý theo nghĩa vụ.
+- [ ] Checked hard stops/legal conditions independently of risk scores.
+- [ ] Reviewed PIA/DPIA and statutory procedures under applicable law.
+- [ ] Risk owner, reviewer, authorized approver, and scoped decision exist.
+- [ ] Acceptance decision holds rationale, duration, monitoring metrics, and reassessment triggers.
+- [ ] Release blocked while mandatory controls remain incomplete or risks unaddressed per duties.
 
-### Giám sát vận hành
+### Operational Monitoring
 
-- [ ] Có chỉ số và quy trình phát hiện dữ liệu thừa, sai mục đích, vendor chưa xác nhận và quyền chưa được thực thi.
-- [ ] Có cơ chế mở lại đánh giá sau thay đổi schema, purpose, SDK, vendor, quy mô hoặc retention.
-- [ ] Đã định nghĩa đường escalation cho rủi ro cao, sự cố hoặc hậu quả bất ngờ.
-- [ ] Audit/risk evidence được phân quyền, tối thiểu hóa và giới hạn thời hạn lưu phù hợp.
-- [ ] Các ví dụ, ma trận và phương án xử lý được hiệu chỉnh qua kiểm thử thực tế.
+- [ ] Metrics and workflows detect excess data, wrong purpose, unconfirmed vendors, and unfulfilled rights.
+- [ ] Mechanisms reopen assessments after schema, purpose, SDK, vendor, scale, or retention changes.
+- [ ] Escalation paths defined for high risks, incidents, or unforeseen consequences.
+- [ ] Audit/risk evidence permission-scoped, minimized, and retention-bounded.
+- [ ] Examples, matrices, and treatments calibrated via real-world testing.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- **GDPR — Regulation (EU) 2016/679:** [Văn bản chính thức](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Điều 5 (nguyên tắc xử lý), Điều 24–25 (trách nhiệm và bảo vệ dữ liệu theo thiết kế/mặc định), Điều 32 (an ninh xử lý), Điều 35 (DPIA) và Điều 36 (tham vấn trước khi áp dụng).
-- **EDPB / Nhóm công tác Điều 29:** Hướng dẫn về **Data Protection Impact Assessment (DPIA) và xác định trường hợp có nguy cơ cao** (WP248 rev.01, được EDPB xác nhận). Nên đối chiếu tài liệu chính thức tại [EDPB](https://www.edpb.europa.eu/) khi triển khai.
-- **ISO 31000:** *Risk management — Guidelines*, tham khảo nguyên tắc quản trị, ranh giới, phân tích, đánh giá, xử lý và giám sát rủi ro. **Không đồng nghĩa** có một ma trận số 5×5 bắt buộc cho privacy.
-- **ISO/IEC 29134:** *Guidelines for privacy impact assessment*, tham khảo cách lập kế hoạch, thực hiện và báo cáo đánh giá tác động quyền riêng tư. Kiểm tra phiên bản tiêu chuẩn hiện hành khi sử dụng thực tế.
-- **Việt Nam:** Luật Bảo vệ dữ liệu cá nhân số **91/2025/QH15** và các quy định chi tiết, pháp luật chuyên ngành có hiệu lực tại thời điểm xử lý. Các điều kiện đánh giá, quản lý và bảo vệ dữ liệu cần được xác định theo bối cảnh thực tế, không tự áp dụng nguyên mẫu GDPR hoặc điểm số minh họa.
+- **GDPR — Regulation (EU) 2016/679:** [Official Text](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), especially Articles 5 (processing principles), 24–25 (accountability and data protection by design/default), 32 (security of processing), 35 (DPIA), and 36 (prior consultation).
+- **EDPB / Article 29 Working Party:** Guidelines on **Data Protection Impact Assessment (DPIA) and determining high risk** (WP248 rev.01, endorsed by EDPB). Check official docs at [EDPB](https://www.edpb.europa.eu/) on deployment.
+- **ISO 31000:** *Risk management — Guidelines*, reference for governance principles, scope, analysis, evaluation, treatment, and monitoring. **Does not mandate** a fixed 5×5 numeric matrix for privacy.
+- **ISO/IEC 29134:** *Guidelines for privacy impact assessment*, reference for planning, conducting, and reporting privacy impact assessments. Verify current standard editions in practice.
+- **Vietnam:** Law on Personal Data Protection No. **91/2025/QH15** and implementing decrees, sector laws in force at processing time. Assessment, governance, and protection conditions must reflect real context rather than copying GDPR templates or illustrative scores verbatim.
 
-Các nguồn là định hướng học tập, **không phải căn cứ để kết luận một hoạt động xử lý cụ thể đã tuân thủ pháp luật**. Tổ chức cần xác định luật áp dụng, quyền/lợi ích của cá nhân, điều kiện xử lý, quy trình và thẩm quyền tương ứng.
+Sources serve educational orientation, **not grounds to conclude a specific processing activity complies with law**. Organizations must verify applicable law, individual rights/interests, processing conditions, workflows, and relevant authority.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ma trận rủi ro privacy giúp chuyển một nguy cơ mơ hồ thành kịch bản có thể đánh giá, ưu tiên và kiểm chứng.** Hãy mô tả hậu quả **đối với người có dữ liệu**, chấm likelihood và impact có lý do, ghi rõ rủi ro vốn có, **chỉ giảm điểm khi biện pháp đã hoạt động**, rồi đánh giá rủi ro còn lại theo ngưỡng và thẩm quyền. **Mức chấp nhận của tổ chức không thay thế nghĩa vụ pháp lý, không xóa đi tác động với cá nhân và không phải lý do bỏ qua DPIA hoặc những điều kiện bắt buộc.** Privacy by Design ưu tiên tránh thu thập/chia sẻ không cần thiết, giảm dữ liệu, kiểm soát mục đích và quyền, theo dõi bằng chứng và đánh giá lại khi hệ thống thay đổi.
+**A privacy risk matrix turns vague hazards into assessable, prioritizable, testable scenarios.** Describe consequences **to the people whose data it is**, score likelihood and impact with rationale, document inherent risk, **lower scores only when controls work**, and evaluate residual risk against thresholds and authority. **Organizational tolerance does not replace legal duties, erase individual impacts, or excuse skipping DPIA or mandatory rules.** Privacy by Design prioritizes avoiding needless collection/sharing, minimizing data, controlling purposes and rights, tracking evidence, and reassessing when systems change.

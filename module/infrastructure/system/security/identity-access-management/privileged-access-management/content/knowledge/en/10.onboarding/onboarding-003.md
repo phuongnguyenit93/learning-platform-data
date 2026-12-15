@@ -1,303 +1,303 @@
-# Onboard database
+# Onboarding a Database
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Onboarding**, onboard database vào **Privileged Access Management (PAM)** là quá trình đưa các tài khoản, credential và đường sử dụng đặc quyền của cơ sở dữ liệu vào cơ chế quản lý có chủ sở hữu, chính sách và bằng chứng.
+In the **Onboarding** chapter, onboarding a database into **Privileged Access Management (PAM)** is the process of bringing database accounts, credentials, and privileged usage paths under a management mechanism with ownership, policies, and evidence.
 
-Phạm vi bao gồm tài khoản quản trị, tài khoản dịch vụ, danh tính triển khai và đường truy cập khẩn cấp trên hạ tầng dữ liệu nhạy cảm. Kết quả cần hỗ trợ kiểm kê quyền, least privilege, JIT/JEA khi phù hợp, lưu giữ bí mật trong vault, luân chuyển credential, giám sát phiên và ứng phó sự cố.
+The scope includes administrative accounts, service accounts, deployment identities, and emergency access paths on sensitive data infrastructure. The outcome must support privilege inventory, least privilege, JIT/JEA where appropriate, secret storage in the vault, credential rotation, session monitoring, and incident response.
 
-**Tạo một bản ghi chứa mật khẩu trong vault chưa đủ để coi cơ sở dữ liệu đã được onboard.** Cần chứng minh đúng tài khoản được quản lý, tác vụ hợp lệ vẫn hoạt động, đường sử dụng được kiểm soát và credential có vòng đời đã xác minh.
+**Creating a record containing a password in the vault is not enough to consider a database onboarded.** You must prove the right account is managed, legitimate tasks continue working, usage paths are controlled, and credentials have a verified lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định đối tượng và phạm vi của một đợt onboarding cơ sở dữ liệu.
-- Phân biệt tài khoản quản trị, tài khoản ứng dụng, tài khoản triển khai và tài khoản khẩn cấp.
-- Chuẩn bị quyền, kết nối, phụ thuộc và cơ chế phục hồi trước thay đổi.
-- Thiết kế lưu credential, kiểm soát phiên và rotation phù hợp với hệ thống đích.
-- Thực hiện cutover theo giai đoạn và xác định tiêu chí nghiệm thu.
-- Lưu bằng chứng đủ để giải thích trạng thái quản lý và điều tra sự cố.
+- Define the targets and scope of a database onboarding effort.
+- Distinguish administrative accounts, application accounts, deployment accounts, and emergency accounts.
+- Prepare privileges, connectivity, dependencies, and recovery mechanisms before changes.
+- Design credential storage, session controls, and rotation suited to the target system.
+- Perform phased cutover and define acceptance criteria.
+- Retain sufficient evidence to explain management state and investigate incidents.
 
-## 1. “Onboard database” thực sự đưa những gì vào PAM?
+## 1. What Does "Onboarding a Database" Actually Bring into PAM?
 
-Trong bài này, onboarding không phải thao tác tạo mới một cơ sở dữ liệu. Đối tượng được đưa vào quản lý là các danh tính và đường đặc quyền liên quan đến một hệ thống cơ sở dữ liệu.
+In this lesson, onboarding is not the operation of creating a new database. The objects brought under management are the identities and privileged paths associated with a database system.
 
-Một cơ sở dữ liệu có thể có nhiều lớp:
-
-~~~text
-Nền tảng hoặc máy chủ
-        |
-        v
-Instance hoặc cụm cơ sở dữ liệu
-        |
-        v
-Database và phạm vi dữ liệu
-        |
-        v
-Schema, đối tượng và thao tác
-~~~
-
-Quyền quản trị hệ điều hành, quyền quản trị dịch vụ cơ sở dữ liệu và quyền trên dữ liệu là những lớp khác nhau. Quản lý tài khoản ở một lớp không tự bao phủ các lớp còn lại.
-
-Ngoài ra, mô hình danh tính khác nhau giữa các hệ quản trị:
-
-- Có hệ thống tách danh tính đăng nhập với người dùng trong từng database.
-- Role có thể là tập quyền, principal đăng nhập hoặc có hành vi khác tùy nền tảng.
-- Xác thực có thể do cơ sở dữ liệu thực hiện hoặc được ủy quyền cho nguồn bên ngoài.
-- Phạm vi thay đổi credential có thể nằm ở tài khoản, instance, cụm hoặc nguồn danh tính.
-
-Vì vậy, phải ánh xạ theo mô hình thực tế. Không áp dụng một chuỗi lệnh SQL chung cho mọi hệ quản trị.
-
-### Những ranh giới cần ghi rõ
-
-| Ranh giới | Ví dụ câu hỏi |
-| --- | --- |
-| Hệ thống đích | Đây là môi trường thử nghiệm hay production? |
-| Phạm vi tài khoản | Tài khoản thuộc instance nào, database nào hoặc nguồn danh tính nào? |
-| Phạm vi quyền | Có quyền trên một schema, toàn database hay toàn nền tảng? |
-| Đường truy cập | Qua broker, công cụ DBA, ứng dụng hay pipeline? |
-| Vòng đời credential | Ai đổi, đổi tại đâu và bên nào nhận phiên bản mới? |
-| Bằng chứng | Có thể liên kết danh tính ban đầu với hoạt động ở đích không? |
-
-## 2. Xác định loại tài khoản trước khi chọn cách quản lý
-
-Không nên dùng cùng một chính sách cho mọi tài khoản.
-
-| Nhóm | Nhu cầu điển hình | Hướng kiểm soát cần đánh giá |
-| --- | --- | --- |
-| Tài khoản DBA | Chẩn đoán, bảo trì, thay đổi quản trị | Danh tính cá nhân, phê duyệt, broker, giới hạn nhiệm vụ hoặc thời gian |
-| Tài khoản ứng dụng | Kết nối liên tục để thực hiện chức năng dịch vụ | Quyền dữ liệu hẹp, lấy bí mật có kiểm soát, rotation gắn với phụ thuộc |
-| Tài khoản triển khai | Migration hoặc thay đổi cấu trúc theo đợt | Tách khỏi runtime, giới hạn scope và thời gian |
-| Tài khoản rotation | Đổi và kiểm tra credential được giao | Quyền tối thiểu theo connector và hệ thống đích |
-| Tài khoản đối soát hoặc phục hồi | Khôi phục trạng thái khi credential không còn khớp | Quyền mạnh được bảo vệ riêng, sử dụng có kiểm soát |
-| Tài khoản khẩn cấp | Phục hồi khi đường truy cập thông thường mất | Quy trình break-glass, kiểm tra khả dụng, review sau sử dụng |
-
-Một tài khoản dùng đồng thời cho ứng dụng và người vận hành tạo khó khăn cho rotation, truy vết và thu hồi. Phương án ưu tiên là tách theo nhiệm vụ nếu hệ thống và kế hoạch chuyển đổi cho phép.
-
-Không phải mọi tài khoản kết nối cơ sở dữ liệu đều cần đặc quyền cao. Việc onboarding cần đi cùng đánh giá nhu cầu, tránh hợp thức hóa quyền quản trị rộng chỉ vì tài khoản đã được đưa vào vault.
-
-## 3. Xác định trách nhiệm và điều kiện bắt đầu
-
-Một đợt onboarding cần có người chịu trách nhiệm cho cả bảo mật lẫn hoạt động dịch vụ.
-
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| Chủ sở hữu dịch vụ | Xác nhận nhu cầu, phụ thuộc và tác động đến người dùng |
-| Chủ sở hữu cơ sở dữ liệu hoặc DBA | Xác nhận principal, quyền và cơ chế đích |
-| Nhóm PAM/IAM | Thiết kế chính sách, vault, danh tính và luồng sử dụng |
-| Nhóm ứng dụng | Chuyển cách nhận credential, kiểm tra hành vi runtime |
-| Nhóm nền tảng hoặc mạng | Chuẩn bị tuyến kết nối, endpoint, chứng thư và khả năng phục hồi |
-| Người chấp nhận thay đổi | Xác nhận phạm vi, thời điểm và rủi ro còn lại |
-| Người xác minh | Kiểm tra tiêu chí nghiệm thu và lưu bằng chứng |
-
-Tùy quy mô, một người có thể đảm nhiệm nhiều vai trò. Những thao tác mạnh như sửa chính sách vault, dùng tài khoản reset hoặc thay đổi quyền quản trị cần mức kiểm soát độc lập phù hợp.
-
-### Điều kiện đầu vào
-
-Trước khi thay đổi credential trên production, tối thiểu cần xác định:
-
-1. Hệ thống đích và tài khoản đúng.
-2. Chủ sở hữu và mục đích sử dụng.
-3. Quyền hiện tại và quyền cần giữ.
-4. Các bên phụ thuộc đã biết cùng giới hạn kiểm kê.
-5. Cách cập nhật, xác minh và xử lý lỗi credential.
-6. Người thực hiện, thời điểm và tiêu chí dừng.
-7. Phương án truy cập phục hồi phù hợp.
-8. Cách thu thập bằng chứng.
-
-Nếu thiếu thông tin làm ảnh hưởng trực tiếp đến khả năng khôi phục hoặc tính liên tục dịch vụ, cần giữ trạng thái chờ xử lý cho phần liên quan. Không nên đổi mật khẩu trước rồi mới tìm ứng dụng đang dùng.
-
-## 4. Khảo sát kiến trúc và lập phạm vi
-
-Cần mô tả hệ thống đủ để tránh thay đổi nhầm principal hoặc endpoint.
-
-Những thông tin cần có:
-
-- Hệ quản trị và kiểu triển khai.
-- Instance, cụm, database, môi trường và định danh tài nguyên.
-- Endpoint dùng bởi ứng dụng, DBA và bộ rotation.
-- Nguồn xác thực: nội bộ database, thư mục, nền tảng hoặc cơ chế khác.
-- Cơ chế kết nối bảo vệ đường truyền và xác thực máy chủ.
-- Vai trò các node, tuyến truy cập và hành vi failover.
-- Cách lưu và đồng bộ tài khoản theo thiết kế thực tế.
-- Nguồn audit và khả năng liên kết phiên.
-
-### Cụm và failover
-
-Một địa chỉ kết nối có thể đại diện cho cả cụm, còn một node vật lý có thể đổi vai trò sau failover. Bản ghi PAM phải liên kết được với đúng tài khoản và cơ chế quản lý trong cấu trúc đó.
-
-Cần xác nhận:
-
-- Thao tác đổi credential phải đi đến endpoint nào?
-- Có được phép thao tác trên node chỉ đọc không?
-- Credential hoặc principal có được đồng bộ giữa các node không, theo cách nào?
-- Sau failover, connector và broker còn tìm đúng đích không?
-- Có nguy cơ tạo nhiều bản ghi PAM độc lập cùng quản lý một principal không?
-
-Không mặc định đổi mật khẩu ở mọi node là an toàn. Cũng không mặc định thay đổi trên một node luôn tự lan đến toàn cụm.
-
-### Xác thực bên ngoài
-
-Nếu database sử dụng nguồn danh tính bên ngoài, nơi có thẩm quyền thay đổi credential có thể nằm ngoài database. Cần quản lý đúng nguồn, đồng thời review quyền được ánh xạ vào database.
-
-Trong trường hợp không sử dụng mật khẩu database tĩnh, PAM vẫn cần xét quyền nhận danh tính, vòng đời token hoặc chứng thư, quyền ở đích và khả năng truy vết.
-
-## 5. Kiểm kê tài khoản, quyền và đường truy cập
-
-### 5.1. Định danh chính xác
-
-Không dùng tên tài khoản đơn lẻ làm định danh duy nhất. Cùng một tên có thể tồn tại trên nhiều instance hoặc môi trường nhưng đại diện cho những principal khác nhau.
-
-Bản kiểm kê nên liên kết được:
+A database may have multiple layers:
 
 ~~~text
-Nguồn danh tính hoặc hệ thống
-        + phạm vi instance/cụm/database
-        + ID principal hoặc định danh gốc
-        + mục đích và chủ sở hữu
+Platform or host
+        |
+        v
+Database instance or cluster
+        |
+        v
+Database and data scope
+        |
+        v
+Schemas, objects, and operations
 ~~~
 
-Nếu nền tảng không có ID ổn định, cần ghi giới hạn và quy tắc đối soát.
+Operating system administrative privileges, database service administrative privileges, and data permissions are different layers. Managing an account at one layer does not automatically cover the remaining layers.
 
-### 5.2. Review quyền hiệu lực
+Furthermore, identity models differ across database management systems:
 
-Cần xét quyền trực tiếp, role, nhóm, kế thừa, sở hữu đối tượng, điều kiện và các khả năng quản trị gián tiếp theo quy tắc của hệ quản trị.
+- Some systems separate login identities from users within each database.
+- A role may be a privilege set, a login principal, or behave differently depending on the platform.
+- Authentication may be performed by the database or delegated to an external source.
+- Credential change scope may reside at the account, instance, cluster, or identity source.
 
-Những câu hỏi quan trọng:
+Therefore, you must map according to the actual model. Do not apply one generic SQL command sequence to every database engine.
 
-- Tài khoản có thể tạo hoặc sửa principal khác không?
-- Có thể cấp role hoặc thay đổi cơ chế xác thực không?
-- Có thể thay audit, backup hoặc cấu hình nhạy cảm không?
-- Có quyền ngoài database ứng dụng thực sự cần không?
-- Có thể sửa công việc hoặc mã chạy dưới danh tính mạnh hơn không?
+### Boundaries to Specify Clearly
 
-Không nên chỉ nhìn tên role rồi kết luận phạm vi. Một role tên “operator” vẫn có thể chứa khả năng rất mạnh.
-
-### 5.3. Xác định đường sử dụng hiện tại
-
-Phải tìm cả:
-
-- Công cụ DBA và phiên quản trị tương tác.
-- Ứng dụng runtime và worker nền.
-- Job theo lịch, báo cáo, đồng bộ và tác vụ bảo trì.
-- Pipeline triển khai hoặc migration.
-- Script vận hành và công cụ giám sát.
-- Credential đã được phát hành hoặc sao chép ngoài đường quản lý dự kiến.
-
-Không đưa giá trị bí mật vào hồ sơ kiểm kê. Dùng tham chiếu được bảo vệ, thông tin phiên bản và nơi phân phối thay vì sao chép mật khẩu.
-
-## 6. Phụ thuộc ứng dụng quyết định kế hoạch rotation
-
-Với tài khoản dịch vụ, cần hiểu ứng dụng sử dụng credential thế nào.
-
-| Câu hỏi | Ảnh hưởng đến onboarding |
+| Boundary | Example Questions |
 | --- | --- |
-| Bí mật được đọc lúc khởi động hay khi cần? | Có thể cần nạp lại hoặc khởi động lại sau thay đổi |
-| Có connection pool không? | Kết nối cũ và kết nối mới có hành vi khác nhau |
-| Có cache credential không? | Phiên bản cũ có thể tiếp tục tồn tại bên ngoài vault |
-| Có nhiều instance ứng dụng không? | Cần chuyển đổi và xác minh đủ các bên |
-| Có job chạy hiếm không? | Cửa sổ quan sát ngắn có thể bỏ sót phụ thuộc |
-| Đích hỗ trợ nhiều credential đồng thời không? | Quyết định có thể chuyển tiếp theo giai đoạn hay không |
-| Ứng dụng xử lý lỗi xác thực ra sao? | Retry không phù hợp có thể gây tải hoặc khóa tài khoản |
+| Target system | Is this a test environment or production? |
+| Account scope | Which instance, database, or identity source does the account belong to? |
+| Privilege scope | Does it have privileges on one schema, an entire database, or the entire platform? |
+| Access path | Via broker, DBA tools, applications, or pipelines? |
+| Credential lifecycle | Who changes it, where is it changed, and which parties receive the new version? |
+| Evidence | Can the original identity be linked to activity on the target? |
 
-Một kiểm tra kết nối thành công từ máy DBA không chứng minh ứng dụng sẽ hoạt động sau rotation.
+## 2. Identifying Account Types Before Choosing Management Approaches
 
-Cũng không thể chỉ kiểm tra một connection pool đang giữ kết nối cũ. Cần có cách xác nhận kết nối mới sử dụng đúng credential mới theo kế hoạch thử nghiệm.
+Do not use the same policy for every account.
 
-### Khi chưa đủ thông tin
-
-Có thể tiếp tục những phần độc lập như xác nhận principal, thiết kế policy hoặc chuẩn bị môi trường thử nghiệm. Với phần phụ thuộc chưa rõ, phải ghi rõ giới hạn và người chịu trách nhiệm xác nhận trước cutover tương ứng.
-
-Không coi “chưa thấy ứng dụng nào khác” là bằng chứng chắc chắn không còn bên phụ thuộc.
-
-## 7. Thiết kế trạng thái đích theo least privilege
-
-Onboarding là thời điểm phù hợp để phân tách những nhu cầu đang bị gộp chung.
-
-Ví dụ, một tài khoản quản trị đang phục vụ cả ứng dụng A, migration và DBA. Có thể thiết kế:
-
-| Danh tính hoặc vai trò | Nhu cầu | Giới hạn mong muốn |
+| Group | Typical Need | Control Direction to Evaluate |
 | --- | --- | --- |
-| Runtime ứng dụng A | Đọc/ghi dữ liệu phục vụ chức năng A | Chỉ phạm vi dữ liệu và hành động cần thiết |
-| Triển khai A | Thay đổi cấu trúc được chấp nhận | Theo đợt triển khai, đúng database và quy trình |
-| Người vận hành | Chẩn đoán hoặc bảo trì | Danh tính có thể truy vết, nhiệm vụ và thời gian phù hợp |
-| Phục hồi khẩn cấp | Khôi phục trong tình huống đã định nghĩa | Điều kiện kích hoạt, bảo vệ riêng và review sau dùng |
+| DBA account | Diagnostics, maintenance, administrative changes | Individual identity, approval, broker, task or time restrictions |
+| Application account | Continuous connections to perform service functions | Narrow data privileges, controlled secret retrieval, dependency-aware rotation |
+| Deployment account | Batch migrations or structural changes | Separated from runtime, restricted scope and time |
+| Rotation account | Changing and verifying assigned credentials | Minimum privileges per connector and target system |
+| Reconciliation or recovery account | Restoring state when credentials no longer match | Powerful privileges protected separately, controlled usage |
+| Emergency account | Recovery when normal access paths are lost | Break-glass procedure, availability testing, post-use review |
 
-Đây là mô tả nhu cầu, không phải danh sách quyền SQL có thể sao chép nguyên trạng. Quyền cụ thể cần được ánh xạ theo hệ quản trị.
+An account used simultaneously by applications and operators creates difficulties for rotation, traceability, and revocation. The preferred option is separating by duty if the system and transition plan allow it.
 
-### JIT và JEA
+Not every account connecting to a database needs high privileges. Onboarding must go hand in hand with needs assessment, avoiding legitimizing broad administrative rights simply because the account was placed in the vault.
 
-**JIT** giới hạn thời điểm hoặc thời gian quyền có hiệu lực. Cần kiểm tra cơ chế cấp, hết hạn, thu hồi và phiên tại đích.
+## 3. Defining Responsibilities and Entry Conditions
 
-**JEA** giới hạn khả năng thực thi theo nhiệm vụ. Một công cụ “chạy script bảo trì” nhưng cho sửa script tùy ý có thể vẫn tạo quyền rộng.
+An onboarding effort needs accountable people for both security and service operations.
 
-Không coi thời hạn yêu cầu trong PAM là bằng chứng mọi quyền trên database đã hết. Credential, role được cấp thêm và phiên đang tồn tại có thể có vòng đời riêng.
+| Role | Responsibility |
+| --- | --- |
+| Service owner | Confirms needs, dependencies, and impact on users |
+| Database owner or DBA | Confirms principals, privileges, and target mechanisms |
+| PAM/IAM team | Designs policies, vault, identities, and usage flows |
+| Application team | Migrates credential retrieval, verifies runtime behavior |
+| Platform or network team | Prepares network routes, endpoints, certificates, and recovery capability |
+| Change approver | Confirms scope, timing, and residual risk |
+| Verifier | Checks acceptance criteria and retains evidence |
 
-## 8. Chuẩn bị kết nối và quyền của thành phần PAM
+Depending on scale, one person may hold multiple roles. Powerful operations such as modifying vault policies, using reset accounts, or changing administrative privileges require an appropriate level of independent control.
 
-Mô hình logic thường gồm:
+### Entry Conditions
+
+Before changing credentials in production, at minimum identify:
+
+1. The exact target system and account.
+2. Owner and usage purpose.
+3. Current privileges and privileges to retain.
+4. Known dependencies along with inventory limitations.
+5. How to update, verify, and handle credential failures.
+6. Executor, timing, and stop criteria.
+7. Suitable recovery access option.
+8. How evidence is collected.
+
+If missing information directly impacts recoverability or service continuity, keep the relevant part in a pending state. Do not change the password first and look for using applications afterward.
+
+## 4. Surveying Architecture and Defining Scope
+
+Describe the system sufficiently to avoid modifying the wrong principal or endpoint.
+
+Information needed:
+
+- Database engine and deployment topology.
+- Instance, cluster, database, environment, and resource identifiers.
+- Endpoints used by applications, DBAs, and the rotation engine.
+- Authentication source: internal database, directory, platform, or other mechanism.
+- Connection mechanism protecting transport and verifying the server.
+- Node roles, access paths, and failover behavior.
+- How accounts are stored and synchronized per actual design.
+- Audit sources and session correlation capabilities.
+
+### Clusters and Failover
+
+One connection address may represent an entire cluster, while a physical node may change roles after failover. The PAM record must link to the right account and management mechanism within that topology.
+
+Confirm:
+
+- Which endpoint must credential change operations go to?
+- Are operations allowed on read-only nodes?
+- Are credentials or principals synchronized across nodes, and how?
+- After failover, can the connector and broker still find the right target?
+- Is there a risk of creating multiple independent PAM records managing the same principal?
+
+Do not assume changing the password on every node is safe. Nor assume changing on one node always automatically propagates to the whole cluster.
+
+### External Authentication
+
+If the database uses an external identity source, the authority to change credentials may lie outside the database. Manage the right source while reviewing privileges mapped into the database.
+
+When static database passwords are not used, PAM must still consider identity acquisition permissions, token or certificate lifecycles, target-side privileges, and traceability.
+
+## 5. Inventorying Accounts, Privileges, and Access Paths
+
+### 5.1. Accurate Identification
+
+Do not use a standalone account name as a unique identifier. The same name can exist across multiple instances or environments while representing different principals.
+
+The inventory should link:
+
+~~~text
+Identity source or system
+        + instance/cluster/database scope
+        + principal ID or native identifier
+        + purpose and owner
+~~~
+
+If the platform lacks stable IDs, document the limitation and reconciliation rules.
+
+### 5.2. Reviewing Effective Privileges
+
+Evaluate direct privileges, roles, groups, inheritance, object ownership, conditions, and indirect administrative capabilities per the database engine's rules.
+
+Key questions:
+
+- Can the account create or modify other principals?
+- Can it grant roles or alter authentication mechanisms?
+- Can it modify auditing, backups, or sensitive configurations?
+- Does it have privileges outside the database the application actually needs?
+- Can it modify jobs or code running under a stronger identity?
+
+Do not look only at a role name to conclude scope. A role named "operator" can still contain very powerful capabilities.
+
+### 5.3. Identifying Current Usage Paths
+
+Must find all of:
+
+- DBA tools and interactive administrative sessions.
+- Runtime applications and background workers.
+- Scheduled jobs, reporting, synchronization, and maintenance tasks.
+- Deployment or migration pipelines.
+- Operational scripts and monitoring tools.
+- Credentials issued or copied outside intended management paths.
+
+Do not put secret values into the inventory record. Use protected references, version information, and distribution locations instead of copying passwords.
+
+## 6. Application Dependencies Determine the Rotation Plan
+
+For service accounts, understand how the application uses credentials.
+
+| Question | Impact on Onboarding |
+| --- | --- |
+| Is the secret read at startup or on demand? | May require reloading or restarting after changes |
+| Is there a connection pool? | Existing connections and new connections behave differently |
+| Is there credential caching? | Old versions may continue existing outside the vault |
+| Are there multiple application instances? | All parties must be transitioned and verified |
+| Are there rarely run jobs? | Short observation windows may miss dependencies |
+| Does the target support multiple concurrent credentials? | Determines whether phased transition is possible |
+| How does the application handle auth errors? | Improper retries can cause load or account lockouts |
+
+A successful connection test from a DBA machine does not prove the application will work after rotation.
+
+Nor can you test only a connection pool holding old connections. There must be a way to confirm new connections use the exact new credential per the test plan.
+
+### When Information Is Incomplete
+
+You can proceed with independent parts such as confirming principals, designing policies, or preparing test environments. For unclear dependencies, clearly record the limitation and the accountable person to confirm before the corresponding cutover.
+
+Do not treat "haven't seen any other application" as definitive proof no dependencies remain.
+
+## 7. Designing the Target State with Least Privilege
+
+Onboarding is the right time to separate needs that have been combined.
+
+For example, an administrative account is serving application A, migrations, and DBAs. You can design:
+
+| Identity or Role | Need | Desired Boundaries |
+| --- | --- | --- |
+| Application A runtime | Read/write data for function A | Only necessary data scope and actions |
+| Deployment A | Approved structural changes | Per deployment batch, exact database and workflow |
+| Operator | Diagnostics or maintenance | Traceable identity, appropriate tasks and duration |
+| Emergency recovery | Recovery in defined scenarios | Activation conditions, separate protection, and post-use review |
+
+This is a description of needs, not a SQL privilege list to be copied verbatim. Specific privileges must be mapped per the database engine.
+
+### JIT and JEA
+
+**JIT** restricts when or for how long privileges are active. Check provisioning, expiration, revocation, and session mechanisms at the target.
+
+**JEA** restricts execution capabilities by task. A "run maintenance script" tool that allows arbitrary script editing can still create broad privileges.
+
+Do not treat a request duration in PAM as proof that all privileges on the database have expired. Credentials, additionally granted roles, and existing sessions may have separate lifecycles.
+
+## 8. Preparing Connectivity and PAM Component Permissions
+
+The logical model typically includes:
 
 ~~~mermaid
 flowchart TD
-    Human[Người vận hành] --> Access[Cổng PAM và chính sách]
-    Access --> Broker[Broker hoặc đường truy cập được chấp nhận]
-    App[Ứng dụng hoặc pipeline] --> SecretAPI[Đường nhận credential theo danh tính]
+    Human[Operator] --> Access[PAM Portal and Policies]
+    Access --> Broker[Broker or Approved Access Path]
+    App[Application or Pipeline] --> SecretAPI[Identity-Based Credential Retrieval Path]
     SecretAPI --> Vault[Vault]
     Broker --> Vault
-    Rotation[Bộ rotation] --> Vault
-    Broker --> DB[Cơ sở dữ liệu]
+    Rotation[Rotation Engine] --> Vault
+    Broker --> DB[Database]
     App --> DB
     Rotation --> DB
-    Broker --> Audit[Bằng chứng được bảo vệ]
+    Broker --> Audit[Protected Evidence]
     Rotation --> Audit
     DB --> Audit
 ~~~
 
-Ứng dụng có thể nhận credential có kiểm soát rồi kết nối trực tiếp đến database theo thiết kế. Không phải mọi kết nối ứng dụng đều phải đi qua broker phiên của người dùng.
+Applications may retrieve credentials under control and then connect directly to the database by design. Not every application connection must pass through a human session broker.
 
-### 8.1. Kết nối mạng và xác thực đích
+### 8.1. Network Connectivity and Target Authentication
 
-Cần kiểm tra tuyến kết nối của broker, rotation và ứng dụng riêng biệt. Một tuyến hoạt động không chứng minh các tuyến còn lại hoạt động.
+Test the connection paths of the broker, rotation engine, and application separately. One working path does not prove the others work.
 
-Xác thực máy chủ và bảo vệ đường truyền phải phù hợp với giao thức. Không nên giải quyết lỗi kết nối bằng cách bỏ kiểm tra đích hoặc mở truy cập rộng cho mọi nguồn.
+Server authentication and transport protection must fit the protocol. Do not resolve connection errors by skipping target verification or opening broad access for all sources.
 
-### 8.2. Quyền rotation và đối soát
+### 8.2. Rotation and Reconciliation Permissions
 
-Connector có thể đổi credential bằng tài khoản tự đổi mật khẩu hoặc bằng danh tính quản lý khác, tùy khả năng đích.
+The connector may change credentials using the account's own password-change capability or another management identity, depending on target capabilities.
 
-Cần xác định rõ:
+Clearly determine:
 
-- Có cần credential cũ để đổi không?
-- Quyền reset tài khoản khác có phạm vi nào?
-- Có thể giới hạn chỉ các tài khoản được giao không?
-- Khi trạng thái không khớp, ai được phép thực hiện đối soát?
-- Bằng chứng nào ghi nhận việc sử dụng quyền mạnh?
+- Is the old credential needed to change it?
+- What is the scope of the permission to reset other accounts?
+- Can it be restricted only to assigned accounts?
+- When states mismatch, who is permitted to perform reconciliation?
+- What evidence records usage of powerful privileges?
 
-Không mặc định cần một tài khoản quản trị toàn cục dùng chung cho tất cả connector.
+Do not assume a single global administrative account shared across all connectors is required.
 
-### 8.3. Kiểm tra tương thích
+### 8.3. Compatibility Checks
 
-Cần xác nhận connector và đường phiên đáp ứng cơ chế xác thực, kiểu credential, chính sách mật khẩu hoặc chứng thư, mô hình cụm và hành vi đích.
+Confirm the connector and session path support the authentication mechanism, credential type, password or certificate policy, cluster model, and target behavior.
 
-Khả năng mở kết nối thành công chưa chứng minh hỗ trợ đầy đủ rotation, thu hồi hay giám sát phiên.
+Successfully opening a connection does not prove full support for rotation, revocation, or session monitoring.
 
-## 9. Tạo bản ghi và chính sách trong PAM
+## 9. Creating Records and Policies in PAM
 
-Một bản ghi quản lý cần đủ thông tin để vận hành mà không phải đoán lại:
+A management record needs enough information to operate without guessing again:
 
-- Định danh principal và hệ thống đích.
-- Môi trường, phạm vi và mục đích sử dụng.
-- Chủ sở hữu cùng bên phụ thuộc.
-- Cơ chế xác thực và tham chiếu credential.
-- Cách sử dụng được phép: truy xuất, broker hoặc cơ chế khác.
-- Người có thể yêu cầu, duyệt, xem bí mật hoặc sửa policy.
-- Cơ chế rotation, xác minh và xử lý lỗi.
-- Chính sách phiên, bằng chứng và truy cập khẩn cấp.
+- Principal and target system identifiers.
+- Environment, scope, and usage purpose.
+- Owner along with dependencies.
+- Authentication mechanism and credential reference.
+- Permitted usage method: retrieval, broker, or other mechanism.
+- Who can request, approve, view secrets, or modify policies.
+- Rotation, verification, and error-handling mechanisms.
+- Session, evidence, and emergency access policies.
 
-Quyền yêu cầu một phiên không nhất thiết bao gồm quyền xem mật khẩu. Quyền vận hành vault cũng không nên tự động cho phép sử dụng mọi tài khoản database.
+Permission to request a session does not necessarily include permission to view the password. Vault operational rights should also not automatically allow using every database account.
 
-### Hồ sơ minh họa
+### Illustrative Profile
 
-Đây là **mô tả thiết kế, không phải cấu hình chạy trực tiếp của một sản phẩm**. Không điền giá trị bí mật vào hồ sơ.
+This is a **design description, not a runnable configuration for a specific product**. Do not put secret values into the profile.
 
 ~~~yaml
 onboarding:
@@ -339,336 +339,336 @@ evidence:
     - rotation-operation
 ~~~
 
-Ý định trong hồ sơ phải được đối chiếu với quyền hiệu lực. Một policy không cấp đọc bí mật không chứng minh người dùng không được cấp quyền đó từ policy khác.
+The intent in the profile must be cross-checked against effective permissions. A policy that does not grant secret reading does not prove the user is not granted that right from another policy.
 
-## 10. Tiếp nhận credential ban đầu và chạy thử
+## 10. Initial Credential Intake and Pilot Run
 
-Nếu sử dụng credential hiện có, cần đưa vào vault qua kênh được chấp nhận và giảm việc tạo thêm bản sao.
+If using an existing credential, bring it into the vault through an approved channel and minimize creating additional copies.
 
-Sau khi nhập, cần xác minh:
+After importing, verify:
 
-1. Đúng tài khoản, đúng đích và đúng môi trường.
-2. Credential có thể được dùng theo đường dự kiến.
-3. Phạm vi truy xuất trong vault đúng với chính sách.
-4. Log không chứa giá trị bí mật.
-5. Thao tác kiểm tra không tạo tác động ngoài kế hoạch.
+1. Right account, right target, and right environment.
+2. Credential can be used along the intended path.
+3. Retrieval scope in the vault matches policy.
+4. Logs contain no secret values.
+5. Test operations cause no unplanned impact.
 
-Credential đã từng được chia sẻ rộng không trở thành bí mật chỉ có trong vault sau khi nhập. Kế hoạch cutover cần xử lý những bản sao và đường sử dụng cũ.
+A credential previously shared widely does not become vault-only merely after import. The cutover plan must address those old copies and legacy usage paths.
 
-### Pilot theo mục tiêu
+### Targeted Pilot
 
-Nên có một phạm vi thử đủ đại diện cho rủi ro cần xác nhận:
+There should be a test scope representative enough for the risks needing confirmation:
 
-- Đường truy cập tương tác nếu quản lý DBA.
-- Tác vụ ứng dụng nếu quản lý tài khoản runtime.
-- Rotation với cùng kiểu xác thực và phụ thuộc cần thiết.
-- Hành vi khi thiếu quyền, đích không sẵn sàng hoặc kết quả chưa rõ.
+- Interactive access path if managing DBAs.
+- Application tasks if managing runtime accounts.
+- Rotation with the same authentication type and required dependencies.
+- Behavior when privileges are missing, target is unavailable, or outcomes are unknown.
 
-Môi trường thử nghiệm cần phản ánh những đặc điểm quan trọng. Tuy nhiên, việc chạy tốt ở đó không thay thế kiểm tra cấu hình và phụ thuộc riêng của production.
+The test environment must reflect important characteristics. However, running well there does not replace checking production-specific configurations and dependencies.
 
-## 11. Luân chuyển credential và xác minh ở đích
+## 11. Credential Rotation and Target-Side Verification
 
-Rotation là một quá trình phối hợp, thường không có giao dịch nguyên tử giữa vault, database và ứng dụng.
+Rotation is a coordinated process, typically without an atomic transaction across the vault, database, and applications.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
-Xác nhận trạng thái hiện tại và bên phụ thuộc
+Confirm current state and dependencies
                   |
                   v
-Chuẩn bị credential mới qua cơ chế được bảo vệ
+Prepare new credential via protected mechanism
                   |
                   v
-Áp dụng thay đổi đúng nơi có thẩm quyền
+Apply change at the authoritative location
                   |
                   v
-Xác minh trạng thái xác thực ở đích
+Verify authentication state at target
                   |
                   v
-Chuyển hoặc nạp lại ở bên phụ thuộc
+Transition or reload at dependencies
                   |
                   v
-Xác minh tác vụ hợp lệ và xử lý credential cũ
+Verify legitimate tasks and handle old credential
 ~~~
 
-Thứ tự chi tiết phải theo khả năng hệ thống. Có nơi hỗ trợ giai đoạn nhiều credential, có nơi chỉ chấp nhận một mật khẩu. Không sao chép trình tự minh họa thành thao tác mặc định trên mọi database.
+The detailed sequence must follow system capabilities. Some places support multi-credential phases; others accept only one password. Do not copy the illustrative sequence as a default procedure on every database.
 
-### Những điểm phải phân biệt
+### Points That Must Be Distinguished
 
-- Đích đã đổi credential.
-- Vault đã lưu đúng phiên bản.
-- Ứng dụng đã nhận phiên bản mới.
-- Kết nối mới xác thực thành công.
-- Tác vụ được phép vẫn hoạt động.
-- Credential cũ không còn hiệu lực theo mục tiêu.
-- Phiên cũ đã được xử lý theo chính sách.
+- Target has changed the credential.
+- Vault has saved the right version.
+- Application has received the new version.
+- New connection authenticates successfully.
+- Permitted tasks continue working.
+- Old credential is no longer valid per objective.
+- Old sessions have been handled per policy.
 
-Đổi mật khẩu không bảo đảm mọi phiên đang chạy lập tức kết thúc. Cần kiểm tra hành vi của hệ quản trị và kế hoạch quản lý phiên.
+Changing a password does not guarantee every running session immediately terminates. Check database engine behavior and the session management plan.
 
-### Xác minh phải vượt quá “đăng nhập được”
+### Verification Must Go Beyond "Can Log In"
 
-Một tài khoản có thể đăng nhập nhưng thiếu quyền cho job thực tế. Ngược lại, kết nối cũ có thể tiếp tục hoạt động khiến người vận hành tưởng phiên bản mới đã được dùng.
+An account may log in yet lack privileges for the actual job. Conversely, an existing connection may continue working, leading operators to think the new version is being used.
 
-Bộ tiêu chí cần bao phủ xác thực mới và những tác vụ đại diện đã được chấp nhận. Cách thử phải phù hợp mức tác động; không dùng thao tác phá hủy dữ liệu production chỉ để kiểm tra quyền.
+Acceptance criteria must cover fresh authentication and approved representative tasks. Testing methods must match impact levels; do not use destructive production data operations merely to test privileges.
 
-## 12. Xử lý lỗi và trạng thái chưa xác định
+## 12. Handling Errors and Unknown States
 
-| Tình huống | Nguy cơ | Hướng xử lý |
+| Scenario | Risk | Handling Direction |
 | --- | --- | --- |
-| Mất kết nối sau yêu cầu đổi credential | Không biết đích đã đổi hay chưa | Ghi trạng thái chưa xác định, đối soát có kiểm soát |
-| Đích đổi nhưng vault chưa ghi nhận | Bên lấy bí mật có thể nhận giá trị cũ | Bảo vệ trạng thái thao tác và xác minh phiên bản |
-| Vault có giá trị mới nhưng đích chưa chấp nhận | Kết nối mới thất bại | Không báo hoàn tất trước khi xác minh |
-| Một ứng dụng chưa nạp lại | Gián đoạn ở một phần dịch vụ | Dừng theo tiêu chí, xử lý bên phụ thuộc |
-| Retry liên tục với credential sai | Có thể khóa tài khoản hoặc gây tải | Giới hạn retry, phân loại lỗi và cảnh báo |
-| Failover đổi endpoint đang hoạt động | Connector thao tác sai node hoặc mất đích | Kiểm tra mapping cụm và trạng thái thực tế |
-| Hai bộ điều phối cùng quản lý một principal | Credential cuối không khớp dự kiến | Có điều phối độc quyền và kiểm soát thao tác lặp |
+| Connection lost after credential change request | Unknown whether target changed or not | Record unknown state, perform controlled reconciliation |
+| Target changed but vault did not record | Secret consumers may receive old value | Protect operation state and verify version |
+| Vault has new value but target did not accept | New connections fail | Do not report completion before verifying |
+| One application has not reloaded | Outage in part of the service | Stop per criteria, handle dependency |
+| Continuous retries with wrong credential | May lock account or cause load | Limit retries, classify errors, and alert |
+| Failover changes active endpoint | Connector operates on wrong node or loses target | Check cluster mapping and actual state |
+| Two orchestrators manage the same principal | Final credential does not match expectation | Enforce exclusive orchestration and idempotency controls |
 
-Không nên xử lý mọi lỗi bằng cách thử đổi mật khẩu thêm lần nữa. Retry cần biết trạng thái, phạm vi và khả năng lặp an toàn của thao tác.
+Do not handle every error by trying to change the password again. Retries must know state, scope, and safe repeatability of the operation.
 
-### Phương án khôi phục
+### Recovery Plan
 
-Kế hoạch cần nêu rõ khi nào dừng, ai quyết định và cách đưa dịch vụ về trạng thái hoạt động được kiểm soát.
+The plan must clearly state when to stop, who decides, and how to bring the service back to a controlled operational state.
 
-Tùy tình huống, có thể cần:
+Depending on the situation, you may need to:
 
-- Hoàn tất việc chuyển ứng dụng sang credential đã xác minh.
-- Dùng quyền đối soát được bảo vệ để đưa đích và vault về trạng thái phù hợp.
-- Khôi phục cấu hình tích hợp hoặc đường kết nối.
-- Thực hiện một thay đổi credential mới đã được chấp nhận.
+- Complete transitioning the application to the verified credential.
+- Use protected reconciliation permissions to bring target and vault to a consistent state.
+- Restore integration configuration or connection paths.
+- Perform a new approved credential change.
 
-Không mặc định rollback luôn là đưa mật khẩu cũ trở lại. Nếu credential cũ bị nghi lộ, việc khôi phục nó có thể khôi phục cả đường truy cập của người không còn được phép.
+Do not assume rollback always means restoring the old password. If the old credential is suspected of compromise, restoring it may restore an unauthorized access path.
 
-Tài khoản hoặc đường phục hồi phải được chuẩn bị trước; không nên chỉ nằm sau đúng thành phần đang cần phục hồi.
+Recovery accounts or paths must be prepared in advance; they should not sit behind the exact component needing recovery.
 
-## 13. Cutover và xử lý đường truy cập cũ
+## 13. Cutover and Handling Legacy Access Paths
 
-Cutover là chuyển các bên sử dụng sang mô hình được chấp nhận và xử lý phần còn sót.
+Cutover means migrating consumers to the approved model and addressing remaining remnants.
 
-Một kế hoạch có thể đi theo từng nhóm:
+A plan can proceed in batches:
 
-1. Xác nhận tiêu chí sẵn sàng và phạm vi đợt chuyển.
-2. Chuyển người dùng hoặc workload sang đường mới.
-3. Kiểm tra chức năng và bằng chứng.
-4. Đổi hoặc thu hồi credential cũ theo cơ chế đích.
-5. Xử lý cấu hình cũ, bản sao bí mật và quyền không còn cần.
-6. Theo dõi một khoảng phù hợp với chu kỳ công việc.
-7. Ghi ngoại lệ và quyết định nghiệm thu.
+1. Confirm readiness criteria and transition batch scope.
+2. Migrate users or workloads to the new path.
+3. Check functionality and evidence.
+4. Change or revoke old credentials per target mechanism.
+5. Clean up old configurations, secret copies, and unneeded privileges.
+6. Monitor for a period matching business job cycles.
+7. Record exceptions and acceptance decisions.
 
-### Với người vận hành
+### For Operators
 
-Nếu chính sách yêu cầu phiên qua broker, cần xác định cách hạn chế đường trực tiếp ngoài chính sách và bảo vệ đường khẩn cấp đã được chấp nhận.
+If policy requires brokered sessions, determine how to restrict out-of-policy direct paths and protect approved emergency paths.
 
-Không chỉ đổi biểu tượng công cụ DBA rồi coi mọi truy cập đã đi qua PAM. Cần kiểm tra danh tính, tuyến kết nối, credential và quyền ở đích.
+Do not just change the DBA tool icon and consider all access routed through PAM. Check identities, network routes, credentials, and privileges at the target.
 
-### Với ứng dụng
+### For Applications
 
-Ứng dụng có thể tiếp tục kết nối trực tiếp nhưng nhận credential qua cơ chế mới. Cần kiểm tra cấu hình triển khai, quyền lấy bí mật, cache và cách xử lý khi vault tạm thời không sẵn sàng.
+Applications may continue connecting directly while retrieving credentials via the new mechanism. Check deployment configuration, secret retrieval permissions, caching, and behavior when the vault is temporarily unavailable.
 
-Không để một bản sao mật khẩu cũ trong cấu hình vẫn là đường dự phòng vô thời hạn mà không có quyết định rõ ràng.
+Do not leave an old password copy in configuration as an indefinite fallback without an explicit decision.
 
-### Đường quyền phát sinh
+### Emergent Privilege Paths
 
-Một người dùng đặc quyền có thể tạo tài khoản hoặc grant mới trong thời gian được phép. Cần xét audit, kiểm kê thay đổi và thu hồi những khả năng phát sinh ngoài mục tiêu.
+A privileged user may create new accounts or grants during their permitted window. Review auditing, inventory changes, and revoke capabilities created outside objectives.
 
-Chặn yêu cầu PAM mới không tự thu hồi mọi principal, credential hoặc phiên đã tạo trước đó.
+Blocking new PAM requests does not automatically revoke every principal, credential, or session created earlier.
 
-## 14. Giám sát phiên và bằng chứng kiểm toán
+## 14. Session Monitoring and Audit Evidence
 
-Database có đặc điểm riêng: thao tác có thể đi qua công cụ đồ họa, giao thức quản trị, driver hoặc connection pool. Khả năng ghi nhận của PAM phụ thuộc đường truy cập và tích hợp.
+Databases have distinct characteristics: operations may pass through GUI tools, administrative protocols, drivers, or connection pools. PAM observability depends on access paths and integrations.
 
-Cần xác định chính xác đang có:
+Determine accurately what currently exists:
 
-- Bằng chứng yêu cầu và quyết định cấp quyền.
-- Sự kiện truy xuất hoặc sử dụng credential.
-- Metadata phiên broker.
-- Bản ghi phiên nếu giải pháp hỗ trợ.
-- Audit của cơ sở dữ liệu.
-- Sự kiện thay đổi quyền, credential và cấu hình.
+- Request and grant decision evidence.
+- Credential retrieval or usage events.
+- Broker session metadata.
+- Session recordings if supported by the solution.
+- Database-side audit logs.
+- Privilege, credential, and configuration change events.
 
-Không mặc định có broker là đã thấy đầy đủ mọi câu lệnh hoặc tác động dữ liệu.
+Do not assume having a broker gives visibility into every query or data impact.
 
-### Liên kết danh tính
+### Identity Correlation
 
-Bằng chứng cần nối được:
+Evidence must connect:
 
 ~~~text
-Danh tính ban đầu
+Original identity
       |
       v
-Yêu cầu / quyết định trong PAM
+Request / decision in PAM
       |
       v
-Tài khoản đích và credential hoặc cơ chế xác thực
+Target account and credential or auth mechanism
       |
       v
-Phiên kết nối / tác vụ tại database
+Connection session / task at database
       |
       v
-Kết quả và thay đổi liên quan
+Related results and changes
 ~~~
 
-Nếu nhiều người dùng một tài khoản chung, chỉ log tên tài khoản database là chưa đủ phân biệt người thực hiện. Cần cơ chế liên kết phù hợp theo đường phiên.
+If multiple people use a shared account, logging only the database account name is insufficient to distinguish the actor. An appropriate correlation mechanism along the session path is needed.
 
-Với ứng dụng dùng connection pool và tài khoản chung, không nên suy ra người dùng cuối chỉ từ tài khoản kết nối. Muốn truy vết đến người dùng nghiệp vụ cần cơ chế tương ứng ở lớp ứng dụng và bằng chứng liên kết.
+For applications using connection pools and shared accounts, do not infer end users solely from the connection account. Tracing to business users requires corresponding application-layer mechanisms and correlated evidence.
 
-### Bảo vệ bằng chứng
+### Protecting Evidence
 
-Log hoặc bản ghi phiên có thể chứa câu truy vấn, dữ liệu kết quả và thông tin nhạy cảm. Cần giới hạn người xem, việc xuất và vòng đời lưu giữ.
+Logs or session recordings may contain queries, result data, and sensitive information. Restrict viewers, exports, and retention lifecycles.
 
-Không ghi mật khẩu, token hoặc khóa riêng vào bằng chứng. Dùng ID credential, phiên bản, mã thao tác và kết quả xác minh.
+Do not record passwords, tokens, or private keys in evidence. Use credential IDs, versions, operation IDs, and verification results.
 
-## 15. Tiêu chí nghiệm thu theo từng lớp
+## 15. Layered Acceptance Criteria
 
-Một tài khoản chỉ nên được đánh dấu hoàn tất theo tiêu chí đã thỏa thuận, không theo cảm giác rằng “đã cất mật khẩu”.
+An account should only be marked complete per agreed criteria, not on the feeling of "already stored the password."
 
-| Lớp | Tiêu chí ví dụ |
+| Layer | Example Criteria |
 | --- | --- |
-| Định danh và sở hữu | Đúng principal, môi trường, chủ sở hữu và mục đích |
-| Quyền | Phạm vi cần thiết được xác nhận, quyền dư có quyết định xử lý |
-| Truy cập PAM | Danh tính đúng được sử dụng, danh tính ngoài phạm vi bị hạn chế |
-| Chức năng database | Xác thực mới và tác vụ hợp lệ được xác minh |
-| Vòng đời credential | Rotation và xử lý trạng thái lỗi được xác nhận |
-| Phụ thuộc | Các bên thuộc phạm vi đã chuyển và được kiểm tra |
-| Đường cũ | Credential, cấu hình và quyền cũ được xử lý hoặc có ngoại lệ |
-| Bằng chứng | Liên kết được yêu cầu, tài khoản đích, thao tác và kết quả |
-| Phục hồi | Có đường và trách nhiệm khôi phục phù hợp với kịch bản |
-| Bàn giao | Người vận hành biết cách sử dụng và xử lý lỗi |
+| Identity and ownership | Right principal, environment, owner, and purpose |
+| Privileges | Needed scope confirmed; excess privileges have remediation decision |
+| PAM access | Right identity used; out-of-scope identities restricted |
+| Database functionality | Fresh authentication and legitimate tasks verified |
+| Credential lifecycle | Rotation and error-state handling confirmed |
+| Dependencies | In-scope parties migrated and tested |
+| Legacy paths | Old credentials, configs, and privileges handled or have exceptions |
+| Evidence | Connects request, target account, operations, and outcomes |
+| Recovery | Paths and recovery responsibilities match scenarios |
+| Handover | Operators know how to use and handle failures |
 
-### Kiểm tra cho phép và giới hạn
+### Testing Allowances and Boundaries
 
-Cần xác nhận cả khả năng cần giữ lẫn giới hạn mong muốn:
+Confirm both capabilities to retain and desired boundaries:
 
-- Ứng dụng thực hiện được chức năng được giao.
-- Tài khoản runtime không nhận quyền quản trị ngoài mục tiêu.
-- Người được phép mở đúng phiên trong phạm vi.
-- Người ngoài phạm vi không được lấy credential qua các đường đã kiểm tra.
-- Rotation không làm mất chức năng hợp lệ và có bằng chứng phiên bản.
-- Các khoảng trống chưa giải quyết được thể hiện rõ.
+- Application performs its assigned function.
+- Runtime account does not receive administrative privileges beyond its goal.
+- Authorized users open the right sessions within scope.
+- Out-of-scope identities cannot retrieve credentials via tested paths.
+- Rotation does not break legitimate functionality and produces version evidence.
+- Unresolved gaps are clearly represented.
 
-Có thể dùng đánh giá quyền, kiểm tra cấu hình hoặc môi trường phù hợp để xác minh giới hạn. Không cần thực hiện hành động gây hại để chứng minh nó bị cấm.
+Use privilege assessments, configuration checks, or appropriate environments to verify boundaries. There is no need to perform destructive actions to prove they are prohibited.
 
-### Ngoại lệ
+### Exceptions
 
-Nếu một job chưa chuyển được, cần ghi tài khoản, phạm vi, lý do, chủ sở hữu, rủi ro, biện pháp bù đắp và thời hạn xem xét.
+If a job cannot yet be migrated, record the account, scope, reason, owner, risk, compensating controls, and review deadline.
 
-Không tính ngoại lệ là đã hoàn tất kiểm soát chỉ vì đã có người chấp nhận rủi ro. Báo cáo phải cho thấy phần đã xác minh và phần còn tồn tại.
+Do not count an exception as completed control merely because someone accepted the risk. Reports must show verified parts and remaining gaps.
 
-## 16. Ví dụ xuyên suốt: ứng dụng A trên production
+## 16. End-to-End Example: Application A on Production
 
-### Hiện trạng
+### Current State
 
-Ứng dụng A và nhóm DBA đang dùng chung một tài khoản quyền rộng. Credential nằm trong cấu hình ứng dụng và được một số người biết. Một job nền chạy theo lịch cũng dùng tài khoản đó.
+Application A and the DBA team share one broad-privilege account. The credential resides in application configuration and is known by several people. A scheduled background job also uses that account.
 
-Mục tiêu là tách nhu cầu, đưa credential vào quản lý và giữ dịch vụ hoạt động.
+The goal is to separate needs, bring credentials under management, and keep the service operating.
 
-### Thiết kế chuyển đổi
+### Transition Design
 
-1. Xác nhận tài khoản, nguồn xác thực, quyền và các endpoint.
-2. Kiểm kê ứng dụng, worker và job đã biết.
-3. Thiết kế tài khoản runtime có quyền phù hợp.
-4. Thiết kế đường DBA có thể truy vết và giới hạn theo nhiệm vụ.
-5. Tách nhu cầu migration nếu đang dùng chung.
-6. Chuẩn bị bản ghi vault, chính sách và bộ rotation.
-7. Chuyển từng bên phụ thuộc, kiểm tra kết nối mới và tác vụ hợp lệ.
-8. Xử lý tài khoản chung cũ cùng credential và phiên liên quan.
+1. Confirm the account, authentication source, privileges, and endpoints.
+2. Inventory known applications, workers, and jobs.
+3. Design a runtime account with appropriate privileges.
+4. Design a traceable, task-restricted DBA path.
+5. Separate migration needs if currently shared.
+6. Prepare vault records, policies, and the rotation engine.
+7. Migrate each dependency, verify new connections and legitimate tasks.
+8. Handle the old shared account along with related credentials and sessions.
 
-Tài khoản dùng cho công việc bảo trì cần quyền khác runtime; không chỉ sao chép toàn bộ quyền cũ sang tất cả tài khoản mới.
+Accounts used for maintenance work need different privileges from runtime; do not simply copy all old privileges onto every new account.
 
-### Tình huống phát sinh
+### Emerging Incident
 
-Ứng dụng chính hoạt động sau thay đổi nhưng job nền thất bại ở lần chạy kế tiếp.
+The main application works after the change, but the background job fails on its next run.
 
-Phân tích cho thấy job chỉ đọc cấu hình khi khởi động và vẫn dùng giá trị cũ. Đây là thiếu sót trong chuyển đổi phụ thuộc, không phải bằng chứng rằng mọi tài khoản phải được trả lại quyền quản trị hoặc mật khẩu cũ.
+Analysis shows the job only reads configuration at startup and still uses the old value. This is a gap in dependency migration, not proof that all accounts must be given back administrative rights or the old password.
 
-Hướng xử lý là xác nhận credential hiện tại, cập nhật hoặc nạp lại job theo quy trình, kiểm tra tác vụ hợp lệ và bổ sung bằng chứng. Nếu cần biện pháp tạm thời để duy trì dịch vụ, phải ghi phạm vi và thời hạn cụ thể.
+The handling direction is to confirm the current credential, update or reload the job per procedure, test legitimate tasks, and supplement evidence. If temporary measures are needed to sustain service, record specific scope and expiration.
 
-### Kết quả được chấp nhận
+### Accepted Outcome
 
-Có thể nghiệm thu khi:
+Acceptance can occur when:
 
-- Runtime và người vận hành dùng đúng danh tính theo thiết kế.
-- Các bên phụ thuộc trong phạm vi hoạt động với cơ chế mới.
-- Quyền runtime đã được xác nhận phù hợp.
-- Rotation và kết nối mới được xác minh.
-- Tài khoản chung cũ được xử lý hoặc có trạng thái ngoại lệ rõ ràng.
-- Có bằng chứng và người nhận bàn giao vận hành.
+- Runtime and operators use the exact identities per design.
+- In-scope dependencies operate with the new mechanism.
+- Runtime privileges are confirmed appropriate.
+- Rotation and new connections are verified.
+- Old shared account is handled or has a clear exception status.
+- Evidence and operational handover recipients exist.
 
-Nếu một phần chưa thỏa mãn, cần báo trạng thái tương ứng thay vì ghi toàn bộ database đã được kiểm soát đầy đủ.
+If any part is unsatisfied, report the corresponding status rather than marking the entire database fully controlled.
 
-## 17. Vận hành sau onboarding
+## 17. Post-Onboarding Operations
 
-Onboarding là bước chuyển sang quản lý thường xuyên.
+Onboarding is the transition into ongoing management.
 
-Các sự kiện có thể cần xem xét lại:
+Events that may require re-evaluation:
 
-- Thay đổi chủ sở hữu, đội vận hành hoặc ứng dụng.
-- Thêm database, node, endpoint hoặc thay mô hình failover.
-- Thay nguồn danh tính, chứng thư hoặc cách xác thực.
-- Thêm job, pipeline hoặc bên phụ thuộc.
-- Role hoặc quyền được mở rộng.
-- Rotation thất bại hoặc credential bị nghi lộ.
-- Nâng cấp connector, broker hoặc hệ quản trị.
+- Change of owner, operations team, or application.
+- Adding databases, nodes, endpoints, or changing failover models.
+- Changing identity sources, certificates, or authentication methods.
+- Adding jobs, pipelines, or dependencies.
+- Expanding roles or privileges.
+- Rotation failure or suspected credential compromise.
+- Upgrading connectors, brokers, or database engines.
 
-### Theo dõi
+### Monitoring
 
-Những chỉ số hữu ích gồm số tài khoản trong phạm vi đã nghiệm thu, tài khoản còn ngoại lệ, lỗi rotation, tuổi của lần xác minh gần nhất và số đường sử dụng chưa chuyển đổi.
+Useful metrics include number of accounts accepted within scope, accounts with remaining exceptions, rotation failures, age since last verification, and number of unmigrated usage paths.
 
-Mẫu số phải rõ: số tài khoản được giao onboarding khác số database, số role hoặc số phiên. Không trộn các đơn vị để tạo tỷ lệ hoàn thành gây hiểu nhầm.
+The denominator must be clear: number of accounts assigned for onboarding differs from number of databases, roles, or sessions. Do not mix units to create misleading completion percentages.
 
-### Khôi phục từ backup
+### Restoring from Backup
 
-Bản sao vault cũ có thể chứa credential không còn khớp với database. Khôi phục cần đi kèm quản lý khóa, policy, mapping đích và đối soát trạng thái.
+Old vault backups may contain credentials that no longer match the database. Restoration must accompany key management, policies, target mappings, and state reconciliation.
 
-Không coi việc giải mã được backup là bằng chứng mọi tài khoản đã sẵn sàng sử dụng. Cũng cần xem đường khẩn cấp có hoạt động khi một số phụ thuộc PAM hoặc nguồn danh tính mất.
+Do not treat being able to decrypt a backup as proof every account is ready for use. Also check whether emergency paths work when some PAM dependencies or identity sources are down.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Nhập mật khẩu rồi báo hoàn tất | Chưa xác minh quyền, phụ thuộc và vòng đời | Nghiệm thu theo từng lớp kiểm soát |
-| Dùng cùng tài khoản cho DBA và runtime | Khó truy vết, khó rotation và thu hồi | Tách principal theo nhu cầu |
-| Chỉ kiểm tra đăng nhập | Có thể thiếu quyền tác vụ hoặc vẫn dùng kết nối cũ | Kiểm tra xác thực mới và chức năng cần thiết |
-| Đổi credential không biết phụ thuộc | Job hoặc dịch vụ gián đoạn | Kiểm kê, chuyển đổi và xác minh từng bên |
-| Giữ credential cũ làm dự phòng vô hạn | Đường truy cập ngoài PAM còn tồn tại | Quản lý ngoại lệ và xử lý vòng đời |
-| Mọi connector dùng quản trị toàn cục | Phạm vi ảnh hưởng quá lớn | Giới hạn danh tính và quyền quản lý |
-| Bỏ kiểm tra đích để hết lỗi kết nối | Có thể kết nối sai hoặc không đáng tin cậy | Sửa tuyến, endpoint và quan hệ tin cậy |
-| Xem hết hạn PAM là phiên đã hết | Đặc quyền ở đích có thể tiếp tục | Kiểm tra credential, role và vòng đời phiên |
-| Ghi credential trong log cutover | Tạo thêm nơi lộ bí mật | Dùng tham chiếu và kết quả xác minh |
-| Phục hồi vault mà không đối soát đích | Kho và database có thể lệch phiên bản | Có quy trình xác minh sau khôi phục |
+| Importing password then reporting completion | Unverified privileges, dependencies, and lifecycle | Accept per control layer |
+| Using same account for DBA and runtime | Hard to trace, rotate, and revoke | Separate principals by duty |
+| Only testing login | May lack task privileges or still use old connections | Test fresh authentication and needed functions |
+| Changing credentials without knowing dependencies | Disrupts jobs or services | Inventory, migrate, and verify each party |
+| Keeping old credential as indefinite fallback | Access path outside PAM persists | Manage exceptions and handle lifecycle |
+| Every connector using global admin | Excessive blast radius | Restrict management identities and privileges |
+| Disabling target checks to clear connection errors | May connect to wrong or untrusted target | Fix routing, endpoints, and trust relationships |
+| Treating PAM expiration as session termination | Target privileges may continue | Check credential, role, and session lifecycles |
+| Logging credentials in cutover logs | Creates additional secret exposure points | Use references and verification results |
+| Restoring vault without target reconciliation | Vault and database versions may diverge | Maintain post-restore verification workflow |
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercise
 
-Một nhóm đã nhập tài khoản quản trị database vào vault, cấu hình đổi mật khẩu định kỳ và yêu cầu DBA truy cập qua broker. Ứng dụng cùng hai job vẫn dùng tài khoản này. Nhóm kiểm tra bằng một phiên kết nối đã mở trước rotation rồi kết luận onboarding thành công.
+A team imported a database administrative account into the vault, configured periodic password rotation, and required DBAs to access via a broker. The application and two jobs still use this account. The team tested with a connection session opened before rotation and concluded onboarding succeeded.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao kết nối đang tồn tại chưa chứng minh credential mới dùng được?
-2. Những nhu cầu nào nên được tách khỏi tài khoản quản trị chung?
-3. Cần biết gì về ứng dụng và job trước lần rotation tiếp theo?
-4. Broker có tự chứng minh đã giới hạn quyền SQL không?
-5. Nếu credential cũ bị nghi lộ, phương án phục hồi phải xét điều gì?
-6. Những bằng chứng nào còn thiếu để nghiệm thu?
+1. Why does an existing connection not prove the new credential works?
+2. Which needs should be separated from the shared administrative account?
+3. What must be known about the application and jobs before the next rotation?
+4. Does the broker itself prove SQL privileges have been restricted?
+5. If the old credential is suspected of compromise, what must the recovery plan consider?
+6. What evidence is still missing for acceptance?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**Kết nối:** phiên hoặc pool có thể tiếp tục hoạt động theo cơ chế của đích. Cần kiểm tra kết nối mới cùng đúng phiên bản và tác vụ hợp lệ.
+**Connections:** sessions or pools may continue operating per target behavior. Test fresh connections with the exact new version and legitimate tasks.
 
-**Phân tách:** runtime, job, migration và DBA có thể có nhu cầu khác nhau. Không mặc định tất cả cần quyền quản trị rộng.
+**Separation:** runtime, jobs, migrations, and DBAs may have different needs. Do not assume all need broad administrative rights.
 
-**Phụ thuộc:** cần biết cách lấy bí mật, cache, nạp lại, lịch chạy, retry và người chịu trách nhiệm kiểm tra.
+**Dependencies:** need to know secret retrieval methods, caching, reloading, schedules, retries, and accountable testers.
 
-**Broker:** kiểm soát đường phiên không tự thay thế quyền trên database. Khả năng giám sát và giới hạn cần được xác nhận theo giao thức và tích hợp.
+**Broker:** controlling the session path does not replace database-side privileges. Monitoring and restriction capabilities must be confirmed by protocol and integration.
 
-**Phục hồi:** phải tránh khôi phục một credential bị nghi lộ thành đường hoạt động bình thường. Cần xét đích, bên phụ thuộc, phiên và bằng chứng sự cố.
+**Recovery:** avoid restoring a suspected compromised credential as a normal operational path. Consider targets, dependencies, sessions, and incident evidence.
 
-**Nghiệm thu:** còn thiếu xác nhận principal, quyền, chuyển đổi phụ thuộc, kết nối mới, xử lý đường cũ, rotation, audit và khả năng phục hồi.
+**Acceptance:** still missing confirmation of principals, privileges, dependency migration, fresh connections, legacy path handling, rotation, auditing, and recoverability.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- Onboard database là đưa các tài khoản và đường đặc quyền vào vòng quản lý đã xác minh, không chỉ lưu mật khẩu.
-- Mô hình principal, nguồn xác thực, cụm và phạm vi quyền phải được xác định theo hệ thống đích.
-- Tách tài khoản theo nhiệm vụ giúp thực hiện least privilege, truy vết và luân chuyển.
-- Tài khoản dịch vụ cần kế hoạch phụ thuộc, cache, pool và kiểm tra kết nối mới.
-- Rotation phải xử lý trạng thái chưa rõ; thành công ở một thành phần chưa chứng minh toàn bộ chuyển đổi đã hoàn tất.
-- Quyền trong PAM, credential, role và phiên tại database có vòng đời khác nhau.
-- Chỉ nghiệm thu phần đã đáp ứng tiêu chí; ngoại lệ, đường cũ và khoảng trống phải có chủ sở hữu cùng bằng chứng.
+- Database onboarding means bringing accounts and privileged paths into a verified management cycle, not just storing passwords.
+- Principal models, authentication sources, clusters, and privilege scopes must be determined per the target system.
+- Separating accounts by duty enables least privilege, traceability, and rotation.
+- Service accounts require planning for dependencies, caches, pools, and fresh connection testing.
+- Rotation must handle unknown states; success in one component does not prove the entire transition completed.
+- PAM permissions, credentials, roles, and database sessions have different lifecycles.
+- Only accept what meets criteria; exceptions, legacy paths, and gaps must have owners and evidence.

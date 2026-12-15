@@ -1,178 +1,178 @@
 # Entry point inventory
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một ứng dụng có thể được truy cập qua website, API, cổng quản trị, webhook, hàng đợi, dịch vụ cloud, luồng tải tệp hoặc tích hợp với đối tác. Một số điểm vào đã được thiết kế và ghi trong tài liệu; một số khác xuất hiện khi triển khai tính năng mới, bật dịch vụ thử nghiệm hoặc thay đổi cấu hình hạ tầng. Nếu không có danh mục điểm vào đáng tin cậy, đội bảo mật khó xác định phạm vi kiểm thử và dễ bỏ sót đường truy cập ít được chú ý.
+An application can be accessed through websites, APIs, administrative portals, webhooks, queues, cloud services, file upload flows, or partner integrations. Some entry points are designed and documented; others emerge when deploying new features, enabling testing services, or modifying infrastructure configurations. Without a reliable entry point inventory, security teams struggle to scope testing and easily miss less visible access paths.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích điểm vào và phân biệt nó với tài sản hoặc thành phần hệ thống.
-- Thu thập điểm vào từ mã nguồn, cấu hình, cloud, mạng và quan sát runtime.
-- Chuẩn hóa thông tin về giao thức, xác thực, dữ liệu, ranh giới tin cậy và chủ sở hữu.
-- Đối chiếu danh mục dự kiến với điểm vào đang hoạt động, ưu tiên kiểm chứng và duy trì inventory theo vòng đời.
+- Explain entry points and distinguish them from assets or system components.
+- Collect entry points from source code, configurations, cloud, networks, and runtime observation.
+- Standardize information on protocols, authentication, data, trust boundaries, and owners.
+- Compare the expected catalog against active entry points, prioritize verification, and maintain the inventory across its lifecycle.
 
-## 1. Điểm vào là gì?
+## 1. What is an entry point?
 
-**Điểm vào (entry point)** là giao diện hoặc cơ chế qua đó người dùng, hệ thống khác hay dữ liệu bên ngoài có thể gửi yêu cầu, lệnh hoặc dữ liệu vào một thành phần. Điểm vào có thể nằm ở lớp mạng, ứng dụng, danh tính, tích hợp hoặc nền tảng cloud.
+An **entry point** is an interface or mechanism through which users, external systems, or outside data can send requests, commands, or data into a component. Entry points can exist at the network, application, identity, integration, or cloud platform layer.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Website, trang đăng nhập, biểu mẫu và endpoint của ứng dụng web.
-- API REST, GraphQL, gRPC, API nội bộ và API dành cho đối tác.
-- Cổng quản trị, SSH, RDP, VPN, bastion và giao diện điều khiển cloud.
-- Webhook, callback URL, event bus, message queue và tác vụ nhận sự kiện.
-- Luồng tải tệp, import dữ liệu, xử lý email, SFTP và thư mục dùng chung.
-- Public bucket, database endpoint, serverless function URL và cổng của dịch vụ managed.
-- Luồng xác thực liên kết, OAuth redirect URI, SSO assertion endpoint và tích hợp danh tính.
+- Websites, login pages, forms, and web application endpoints.
+- REST, GraphQL, gRPC APIs, internal APIs, and partner APIs.
+- Administrative ports, SSH, RDP, VPN, bastions, and cloud control consoles.
+- Webhooks, callback URLs, event buses, message queues, and event-receiving jobs.
+- File upload flows, data imports, email processing, SFTP, and shared directories.
+- Public buckets, database endpoints, serverless function URLs, and managed service ports.
+- Federated authentication flows, OAuth redirect URIs, SSO assertion endpoints, and identity integrations.
 
-Một tài sản có thể có nhiều điểm vào. Một máy chủ ứng dụng có thể phục vụ HTTPS công khai, API nội bộ, endpoint health check và kênh quản trị. Ngược lại, một điểm vào logic có thể đi qua nhiều thành phần vật lý: API gateway, load balancer, service mesh rồi tới service đích.
+A single asset can have multiple entry points. An application server may serve public HTTPS, internal APIs, health check endpoints, and an administrative channel. Conversely, one logical entry point can traverse multiple physical components: API gateway, load balancer, service mesh, and then the target service.
 
-Điểm vào không đồng nghĩa với lỗ hổng. Nó là nơi cần hiểu và kiểm soát vì dữ liệu hoặc quyền từ một miền tin cậy khác đi vào hệ thống tại đó. Mỗi điểm vào cần có chủ sở hữu, mục đích, phạm vi truy cập và cách xác minh phù hợp.
+An entry point is not synonymous with a vulnerability. It is a location that must be understood and controlled because data or privileges from a different trust domain enter the system there. Every entry point needs an owner, purpose, access scope, and appropriate verification method.
 
-## 2. Phân loại điểm vào theo bề mặt tấn công
+## 2. Classifying entry points across the attack surface
 
-| Nhóm | Ví dụ | Câu hỏi bảo mật chính |
+| Category | Examples | Key security questions |
 |---|---|---|
-| Người dùng và trình duyệt | Website, login, form, upload, mobile backend | Có thể truy cập từ đâu? Xác thực và phân quyền được áp dụng ở đâu? Đầu vào được kiểm tra như thế nào? |
-| API và dịch vụ | REST, GraphQL, gRPC, service endpoint | Route và method nào được mở? Có API cũ hoặc route không được tài liệu hóa? Quyền được kiểm tra theo từng đối tượng không? |
-| Quản trị và vận hành | SSH, RDP, admin console, bastion, monitoring endpoint | Ai được truy cập? Có giới hạn nguồn, MFA, ghi log và quy trình cấp quyền không? |
-| Tích hợp hệ thống | Webhook, callback, OAuth, SSO, API đối tác | Ai có thể gửi sự kiện? Chữ ký, audience, state và quyền token được xác minh ra sao? |
-| Dữ liệu và tệp | Upload, import, email gateway, SFTP, object storage | Loại dữ liệu nào được nhận? Có kiểm tra nội dung, kích thước, quyền truy cập và cách ly không? |
-| Sự kiện và tác vụ nền | Queue, topic, event bus, scheduled job, serverless trigger | Ai có thể phát sự kiện? Payload có được xác thực và kiểm tra? Tác vụ chạy với quyền nào? |
-| Hạ tầng cloud và mạng | Public IP, load balancer, database endpoint, VPN, private link | Có thể truy cập từ Internet hoặc mạng khác không? Luật mạng và route nào cho phép đường đi đó? |
+| Users and browsers | Websites, logins, forms, uploads, mobile backends | Where can it be accessed from? Where are authentication and authorization enforced? How is input validated? |
+| APIs and services | REST, GraphQL, gRPC, service endpoints | Which routes and methods are open? Are there legacy APIs or undocumented routes? Are permissions checked per object? |
+| Administration and operations | SSH, RDP, admin consoles, bastions, monitoring endpoints | Who can access them? Are source restrictions, MFA, logging, and provisioning workflows enforced? |
+| System integrations | Webhooks, callbacks, OAuth, SSO, partner APIs | Who can send events? How are signatures, audiences, state, and token permissions verified? |
+| Data and files | Uploads, imports, email gateways, SFTP, object storage | What data types are accepted? Are content inspection, size limits, access controls, and isolation enforced? |
+| Events and background tasks | Queues, topics, event buses, scheduled jobs, serverless triggers | Who can publish events? Are payloads authenticated and validated? What privileges do tasks run with? |
+| Cloud and network infrastructure | Public IPs, load balancers, database endpoints, VPNs, private links | Is it reachable from the Internet or other networks? Which network rules and routes allow that path? |
 
-Phân loại giúp tổ chức chọn nguồn dữ liệu và cách kiểm thử. Một endpoint HTTPS cần được rà soát route, method, xác thực và kiểm tra đầu vào; một queue cần được rà soát quyền publish/consume, payload, danh tính workload và khả năng phát lại thông điệp.
+Classification helps the organization select data sources and testing approaches. An HTTPS endpoint needs review of routes, methods, authentication, and input validation; a queue needs review of publish/consume permissions, payloads, workload identity, and message replay resistance.
 
-## 3. Nguồn dữ liệu để lập inventory
+## 3. Data sources for building an inventory
 
-Không có một nguồn duy nhất chứa toàn bộ điểm vào. Cần hợp nhất thông tin từ thiết kế, mã nguồn, cấu hình triển khai và trạng thái thực tế.
+No single source contains every entry point. Consolidate information from design, source code, deployment configurations, and actual runtime state.
 
-### 3.1. Tài liệu và thiết kế
+### 3.1. Documentation and design
 
-Thu thập sơ đồ kiến trúc, sơ đồ luồng dữ liệu, tài liệu API, hợp đồng tích hợp, danh mục dịch vụ và yêu cầu thay đổi. OpenAPI, AsyncAPI hoặc tài liệu tương đương có thể cung cấp route, method, schema và cơ chế xác thực dự kiến. Tài liệu giúp xác định điểm vào được phê duyệt, nhưng có thể chậm hơn hệ thống đang chạy.
+Collect architecture diagrams, data flow diagrams, API documentation, integration contracts, service catalogs, and change requests. OpenAPI, AsyncAPI, or equivalent documentation can provide expected routes, methods, schemas, and authentication mechanisms. Documentation identifies approved entry points, though it may lag behind the running system.
 
-### 3.2. Mã nguồn và cấu hình ứng dụng
+### 3.2. Source code and application configuration
 
-Rà soát route registration, controller, middleware, router, cấu hình reverse proxy, API gateway, webhook handler, upload handler và các cấu hình bật/tắt tính năng. Tìm cả route được tạo động, route theo plugin và endpoint chỉ bật trong một môi trường. Đối chiếu với tài liệu để phát hiện route không được công bố hoặc tài liệu đã lỗi thời.
+Review route registrations, controllers, middleware, routers, reverse proxy configs, API gateways, webhook handlers, upload handlers, and feature-flag configurations. Look for dynamically generated routes, plugin routes, and endpoints enabled only in one environment. Cross-check against documentation to uncover unpublished routes or stale docs.
 
-### 3.3. Hạ tầng và control plane
+### 3.3. Infrastructure and control plane
 
-Thu thập DNS record, load balancer listener, ingress, firewall rule, security group, public IP, API gateway, service mesh route, cloud endpoint, function URL, bucket policy và cấu hình truy cập database. Nguồn này cho thấy điểm nào có thể được tiếp cận theo cấu hình hạ tầng.
+Collect DNS records, load balancer listeners, ingresses, firewall rules, security groups, public IPs, API gateways, service mesh routes, cloud endpoints, function URLs, bucket policies, and database access configurations. This source shows which points are reachable according to infrastructure configuration.
 
-### 3.4. Quan sát runtime
+### 3.4. Runtime observation
 
-Sử dụng access log, API gateway log, service mesh telemetry, network flow, WAF, DNS resolver và log xác thực để xác nhận điểm vào đang hoạt động. Quan sát runtime có thể phát hiện endpoint ít được tài liệu hóa, nhưng không chứng minh mọi endpoint đều đã được gọi. Điểm vào không có lưu lượng trong khoảng quan sát vẫn có thể tồn tại và cần được kiểm tra theo cấu hình.
+Use access logs, API gateway logs, service mesh telemetry, network flows, WAFs, DNS resolvers, and authentication logs to confirm active entry points. Runtime observation can uncover poorly documented endpoints, but does not prove every endpoint has been invoked. An entry point with zero traffic during the observation period may still exist and must be verified via configuration.
 
-### 3.5. Kiểm kê và hệ thống thay đổi
+### 3.5. Asset inventories and change systems
 
-Kết nối inventory với CMDB, cloud asset inventory, hệ thống quản lý thay đổi, CI/CD và danh mục dịch vụ. Các sự kiện tạo, sửa, xóa tài nguyên giúp biết điểm vào xuất hiện khi nào và ai chịu trách nhiệm. Nếu có nhiều nguồn, lưu nguồn gốc và thời điểm cập nhật cho từng bản ghi.
+Connect the inventory to the CMDB, cloud asset inventory, change management system, CI/CD, and service catalog. Resource creation, modification, and deletion events show when an entry point appeared and who is accountable. When multiple sources exist, store source provenance and update timestamps for each record.
 
-## 4. Các trường thông tin cần lưu
+## 4. Fields to record
 
-Một bản ghi inventory cần đủ thông tin để xác định điểm vào, hiểu rủi ro và giao việc xác minh. Tùy quy mô hệ thống, có thể bắt đầu với các trường sau:
+An inventory record needs enough information to identify the entry point, understand risk, and assign verification. Depending on system scale, start with these fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Định danh | ID ổn định hoặc khóa duy nhất của điểm vào |
-| Tên và mô tả | Tên dịch vụ, endpoint hoặc giao diện; chức năng nghiệp vụ |
-| Tài sản đích | Ứng dụng, API, workload, account hoặc dịch vụ tiếp nhận yêu cầu |
-| Vị trí và môi trường | Domain, IP, region, account, project, production/staging/development |
-| Giao thức và giao diện | HTTP method/path, gRPC service, port/protocol, queue/topic hoặc loại trigger |
-| Khả năng tiếp cận | Public, private, nội bộ, đối tác, VPN hoặc giới hạn theo nguồn |
-| Xác thực và phân quyền | Anonymous, user session, mTLS, API key, OAuth, workload identity và phạm vi quyền |
-| Dữ liệu đầu vào | Loại dữ liệu, nguồn, định dạng, độ nhạy và giới hạn kích thước |
-| Ranh giới tin cậy | Miền gửi dữ liệu, miền tiếp nhận và nơi xác thực hoặc kiểm tra dữ liệu |
-| Chủ sở hữu | Đội kỹ thuật, người vận hành và đầu mối xử lý sự cố |
-| Trạng thái | Được phê duyệt, đang hoạt động, thử nghiệm, ngừng dùng hoặc chưa xác minh |
-| Bằng chứng | Tài liệu, commit, cấu hình, log và thời điểm xác minh gần nhất |
+| Identifier | Stable ID or unique key for the entry point |
+| Name and description | Service name, endpoint, or interface; business function |
+| Target asset | Application, API, workload, account, or service receiving requests |
+| Location and environment | Domain, IP, region, account, project, production/staging/development |
+| Protocol and interface | HTTP method/path, gRPC service, port/protocol, queue/topic, or trigger type |
+| Reachability | Public, private, internal, partner, VPN, or source-restricted |
+| Authentication and authorization | Anonymous, user session, mTLS, API key, OAuth, workload identity, and permission scope |
+| Input data | Data types, sources, formats, sensitivity, and size limits |
+| Trust boundary | Sending domain, receiving domain, and where data is authenticated or validated |
+| Owner | Technical team, operator, and incident contact |
+| Status | Approved, active, testing, deprecated, or unverified |
+| Evidence | Documentation, commits, configurations, logs, and most recent verification timestamp |
 
-Không nên lưu secret, token, mật khẩu hoặc dữ liệu người dùng thật trong inventory. Chỉ ghi loại cơ chế xác thực, định danh tham chiếu và liên kết tới kho thông tin được bảo vệ khi cần.
+Do not store secrets, tokens, passwords, or real user data in the inventory. Record only the authentication mechanism type, reference identifiers, and links to protected repositories where needed.
 
-## 5. Quy trình xây dựng và xác minh inventory
+## 5. Workflow for building and verifying the inventory
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define scope
 
-Chốt hệ thống, domain, cloud account, môi trường, mạng, dịch vụ và bên thứ ba nằm trong phạm vi. Ghi rõ phạm vi bị loại trừ và người phê duyệt. Nếu kiểm thử hoặc khám phá chủ động được thực hiện, phải tuân thủ phạm vi và phương pháp đã được cho phép.
+Finalize in-scope systems, domains, cloud accounts, environments, networks, services, and third parties. Explicitly record excluded scope and approvers. If active testing or discovery is performed, it must comply with authorized scope and methods.
 
-### Bước 2: Thu thập điểm vào dự kiến
+### Step 2: Collect expected entry points
 
-Lấy danh sách từ sơ đồ kiến trúc, tài liệu API, mã nguồn, cấu hình IaC, gateway, ingress, load balancer và hệ thống thay đổi. Chuẩn hóa các tên khác nhau trỏ tới cùng một điểm vào, đồng thời giữ lại các endpoint riêng biệt nếu khác method, quyền hoặc môi trường.
+Pull lists from architecture diagrams, API docs, source code, IaC configs, gateways, ingresses, load balancers, and change systems. Normalize different names pointing to the same entry point, while keeping entries separate if methods, permissions, or environments differ.
 
-### Bước 3: Thu thập điểm vào quan sát được
+### Step 3: Collect observed entry points
 
-Đối chiếu DNS, cấu hình mạng, cloud asset inventory, log truy cập và telemetry. Ghi nhận điểm vào có thể truy cập theo cấu hình, điểm vào đã có lưu lượng và điểm vào chỉ tồn tại trong mã nguồn. Ba trạng thái này có ý nghĩa khác nhau.
+Cross-reference DNS, network configurations, cloud asset inventories, access logs, and telemetry. Record configurationally reachable entry points, entry points with observed traffic, and entry points existing only in source code. These three states carry different meanings.
 
-### Bước 4: Chuẩn hóa và liên kết
+### Step 4: Normalize and link
 
-Liên kết từng điểm vào với tài sản đích, chủ sở hữu, luồng dữ liệu, danh tính và thay đổi đã tạo ra nó. Chuẩn hóa hostname, route, port, giao thức, môi trường và ID cloud để tránh đếm trùng hoặc bỏ sót.
+Link each entry point to its target asset, owner, data flows, identities, and the change that created it. Normalize hostnames, routes, ports, protocols, environments, and cloud IDs to prevent double-counting or omissions.
 
-### Bước 5: Xác minh thực tế
+### Step 5: Verify reality
 
-So sánh điểm vào được phê duyệt với cấu hình đang chạy. Xác minh route, listener, policy, yêu cầu xác thực, phân quyền và hành vi từ nguồn được phép. Dùng kiểm tra thụ động hoặc ca kiểm thử có phạm vi để xác nhận; không tự động gửi payload gây tác động vào hệ thống ngoài phạm vi.
+Compare approved entry points against running configurations. Verify routes, listeners, policies, authentication requirements, authorization, and behavior from authorized vantage points. Use passive checks or scoped test cases to confirm; do not automatically send impactful payloads to out-of-scope systems.
 
-### Bước 6: Phân loại sai lệch và xử lý
+### Step 6: Classify discrepancies and remediate
 
-Phân loại điểm vào thành:
+Classify entry points into:
 
-- **Đã biết và được phê duyệt:** có chủ sở hữu, mục đích, kiểm soát và bằng chứng phù hợp.
-- **Đã biết nhưng cần cải thiện:** tồn tại hợp lệ nhưng thiếu xác thực, giới hạn truy cập, log hoặc tài liệu.
-- **Không được nhận diện hoặc không được phê duyệt:** endpoint, listener, route hay tích hợp không có chủ sở hữu hoặc không có lý do vận hành rõ ràng.
-- **Không còn hoạt động:** cấu hình hoặc tài liệu cũ cần được xác nhận và loại bỏ an toàn.
+- **Known and approved:** has owner, purpose, controls, and appropriate evidence.
+- **Known but needs improvement:** validly exists yet lacks authentication, access restrictions, logging, or documentation.
+- **Unidentified or unapproved:** endpoint, listener, route, or integration lacking an owner or clear operational reason.
+- **Inactive:** stale configuration or documentation that needs confirmation and safe removal.
 
-Điểm vào không được phê duyệt cần được chuyển cho chủ sở hữu dịch vụ và nhóm bảo mật để đánh giá. Nếu tạo ra rủi ro cao, giới hạn truy cập hoặc tạm dừng theo quy trình thay đổi và ứng phó của tổ chức.
+Unapproved entry points must be escalated to the service owner and security team for evaluation. If they introduce high risk, restrict access or pause them according to organizational change and response procedures.
 
-### Bước 7: Cập nhật và duy trì
+### Step 7: Update and maintain
 
-Gắn inventory với quy trình tạo dịch vụ, thay đổi API, triển khai cloud và phát hành ứng dụng. Khi có thay đổi domain, route, listener, quyền hoặc tích hợp, cập nhật bản ghi và xác minh lại. Đặt chu kỳ rà soát theo mức độ rủi ro và tự động cảnh báo khi điểm vào không có chủ sở hữu hoặc đã quá hạn xác minh.
+Tie the inventory to service creation, API change, cloud deployment, and application release workflows. When domains, routes, listeners, permissions, or integrations change, update records and re-verify. Set review cycles by risk level and automatically alert when an entry point lacks an owner or is overdue for verification.
 
-## 6. Đối chiếu và phát hiện điểm vào bị bỏ sót
+## 6. Reconciling and detecting missed entry points
 
-Đối chiếu nhiều góc nhìn giúp tìm ra sai lệch:
+Comparing multiple perspectives uncovers discrepancies:
 
-| So sánh | Có thể phát hiện |
+| Comparison | Can detect |
 |---|---|
-| Tài liệu API với route trong mã nguồn | Route nội bộ, route cũ hoặc method chưa được tài liệu hóa |
-| Mã nguồn với gateway và ingress | Route đã viết nhưng chưa được triển khai, hoặc listener đang mở nhưng không còn handler tương ứng |
-| IaC với cloud control plane | Thay đổi thủ công, cấu hình drift, public IP hoặc rule ngoài pipeline |
-| DNS với chứng thư và load balancer | Hostname cũ, subdomain không rõ chủ sở hữu hoặc endpoint còn được định tuyến |
-| Danh mục dịch vụ với log runtime | Dịch vụ đang nhận yêu cầu nhưng chưa có owner hoặc chưa có hồ sơ |
-| Danh tính và policy với sơ đồ luồng | Tài khoản hoặc tích hợp có thể gọi tài nguyên ngoài mục đích đã khai báo |
+| API docs vs. routes in source code | Internal routes, legacy routes, or undocumented methods |
+| Source code vs. gateway and ingress | Written routes not yet deployed, or open listeners with no remaining corresponding handler |
+| IaC vs. cloud control plane | Manual changes, configuration drift, public IPs, or out-of-pipeline rules |
+| DNS vs. certificates and load balancers | Legacy hostnames, ownerless subdomains, or endpoints still routed |
+| Service catalog vs. runtime logs | Services receiving requests without an owner or record |
+| Identities and policies vs. flow diagrams | Accounts or integrations able to call resources outside declared purposes |
 
-Các sai lệch phổ biến gồm API thử nghiệm bị quên, endpoint quản trị tạm thời, webhook không còn chủ sở hữu, listener được mở để xử lý sự cố nhưng chưa đóng, bucket có quyền chia sẻ ngoài dự kiến và phiên bản API cũ vẫn được duy trì.
+Common discrepancies include forgotten test APIs, temporary administrative endpoints, ownerless webhooks, listeners opened during incident response and never closed, buckets with unintended sharing permissions, and older API versions still maintained.
 
-Không xóa ngay bản ghi chỉ vì không thấy lưu lượng. Xác nhận endpoint đã bị gỡ khỏi mã nguồn, gateway, DNS, hạ tầng và các cấu hình triển khai. Với điểm vào không còn dùng, phối hợp chủ sở hữu để tắt theo quy trình, kiểm tra phụ thuộc và lưu bằng chứng đóng.
+Do not immediately delete a record solely because no traffic is observed. Confirm the endpoint has been removed from source code, gateways, DNS, infrastructure, and deployment configurations. For unused entry points, coordinate with owners to shut them down per process, check dependencies, and save closure evidence.
 
-## 7. Ưu tiên kiểm chứng theo rủi ro
+## 7. Prioritizing verification by risk
 
-Khi inventory lớn, ưu tiên các điểm vào có một hoặc nhiều đặc điểm sau:
+When the inventory is large, prioritize entry points having one or more of the following traits:
 
-- Có thể truy cập công khai hoặc từ mạng đối tác chưa được tin cậy.
-- Không yêu cầu xác thực, hoặc dùng cơ chế xác thực yếu và quyền quá rộng.
-- Nhận dữ liệu không tin cậy, tệp, câu truy vấn hoặc thông điệp sự kiện.
-- Có quyền truy cập dữ liệu nhạy cảm, secret, chức năng quản trị hoặc hệ thống cốt lõi.
-- Nằm ở ranh giới giữa Internet và mạng nội bộ, giữa các tài khoản hoặc giữa các mức phân loại dữ liệu.
-- Thiếu log, không có owner, chưa được xác minh trong thời gian dài hoặc vừa thay đổi cấu hình.
+- Reachable publicly or from untrusted partner networks.
+- Requiring no authentication, or using weak authentication and overly broad permissions.
+- Accepting untrusted data, files, queries, or event messages.
+- Having access to sensitive data, secrets, administrative functions, or core systems.
+- Sitting on boundaries between the Internet and internal networks, between accounts, or between data classification levels.
+- Lacking logs, lacking an owner, unverified for a long period, or recently modified.
 
-Đánh giá cả khả năng bị lạm dụng và tác động. Một endpoint nội bộ có thể có rủi ro cao nếu được nhiều workload gọi và có quyền đọc dữ liệu quan trọng. Một endpoint public có xác thực mạnh vẫn cần được kiểm tra vì phạm vi người có thể gửi yêu cầu lớn.
+Evaluate both abuse potential and impact. An internal endpoint may carry high risk if called by many workloads with read access to critical data. A public endpoint with strong authentication still requires inspection because the pool of actors able to send requests is large.
 
-## 8. Ví dụ: phát hiện API cũ còn hoạt động
+## 8. Example: detecting a legacy API still active
 
-Một nhóm phát triển công bố API `/v2/orders` trong tài liệu hiện hành. Khi rà soát, đội bảo mật phát hiện gateway còn route `/v1/orders/export`, dù route này không xuất hiện trong tài liệu mới. Log cho thấy route cũ vẫn nhận yêu cầu từ một ứng dụng đối tác. Endpoint sử dụng token có phạm vi đọc rộng và có chức năng xuất dữ liệu đơn hàng.
+A development team publishes the `/v2/orders` API in current documentation. During review, the security team discovers the gateway still routes `/v1/orders/export`, even though this route does not appear in new docs. Logs show the legacy route still receives requests from a partner application. The endpoint uses tokens with broad read scopes and exports order data.
 
-Đội rà soát thực hiện các bước:
+The review team executes these steps:
 
-1. Tra cứu route trong mã nguồn, gateway, lịch sử thay đổi và danh mục tích hợp để xác định chủ sở hữu.
-2. Kiểm tra token, scope, đối tác được cấp quyền, dữ liệu trả về và log sử dụng.
-3. Xác minh liệu đối tác còn phụ thuộc vào route cũ hay không; đối chiếu với hợp đồng và kế hoạch chuyển phiên bản.
-4. Nếu route không còn cần thiết, phối hợp thu hồi quyền, gỡ route và kiểm tra không còn đường truy cập khác.
-5. Nếu cần duy trì trong giai đoạn chuyển tiếp, giới hạn đối tác và scope, thêm thời hạn ngừng hỗ trợ, tăng giám sát và ghi nhận ngoại lệ.
-6. Kiểm tra lại từ gateway và log runtime sau thay đổi; cập nhật inventory với trạng thái và bằng chứng mới.
+1. Look up the route in source code, gateway, change history, and integration catalog to identify the owner.
+2. Inspect tokens, scopes, authorized partners, returned data, and usage logs.
+3. Verify whether the partner still depends on the legacy route; check contracts and version migration plans.
+4. If the route is no longer needed, coordinate revoking permissions, removing the route, and confirming no other access paths remain.
+5. If it must remain during a transition period, restrict partners and scopes, add a sunset deadline, increase monitoring, and log an exception.
+6. Re-check from the gateway and runtime logs after changes; update the inventory with the new status and evidence.
 
-Ví dụ cho thấy tài liệu API chỉ là một nguồn. Trạng thái gateway và log runtime mới xác nhận endpoint còn có thể được truy cập và đang được sử dụng.
+The example shows API documentation is only one source. Gateway state and runtime logs confirm the endpoint remains reachable and in use.
 
-## 9. Mẫu bản ghi inventory
+## 9. Sample inventory record
 
-Mẫu sau minh họa các trường cần thiết cho một API. Điều chỉnh tên trường theo hệ thống quản lý tài sản hoặc công cụ inventory đang dùng.
+The following sample illustrates required fields for an API. Adapt field names to the asset management system or inventory tool in use.
 
 ```yaml
 entry_point_id: EP-ORDERS-API-017
@@ -200,21 +200,21 @@ evidence:
   - "api-access-log-review"
 ```
 
-Không đưa token thật hoặc dữ liệu đơn hàng vào bản ghi. Dùng ID tham chiếu tới cấu hình, log hoặc ticket có quyền truy cập phù hợp.
+Do not include real tokens or order data in the record. Use reference IDs pointing to configurations, logs, or tickets with appropriate access controls.
 
-## 10. Checklist kiểm kê điểm vào
+## 10. Entry point inventory checklist
 
-- [ ] Phạm vi hệ thống, domain, account, môi trường và bên thứ ba đã được xác định.
-- [ ] Đã thu thập điểm vào từ tài liệu, mã nguồn, IaC, gateway, mạng, cloud và runtime.
-- [ ] Mỗi điểm vào có định danh, tài sản đích, giao thức, vị trí và chủ sở hữu.
-- [ ] Khả năng tiếp cận, xác thực, phân quyền và dữ liệu đầu vào đã được ghi nhận.
-- [ ] Ranh giới tin cậy và luồng dữ liệu liên quan đã được liên kết.
-- [ ] Điểm vào dự kiến đã được so sánh với cấu hình thực tế và log quan sát.
-- [ ] Route, listener, webhook, queue và endpoint quản trị không rõ chủ sở hữu đã được điều tra.
-- [ ] Sai lệch có mức ưu tiên, người xử lý, thời hạn và bằng chứng xác minh.
-- [ ] Điểm vào ngừng sử dụng đã được gỡ an toàn khỏi các lớp cấu hình liên quan.
-- [ ] Inventory được cập nhật theo thay đổi và có lịch rà soát định kỳ.
+- [ ] Scope of systems, domains, accounts, environments, and third parties is defined.
+- [ ] Entry points are collected from docs, source code, IaC, gateways, networks, cloud, and runtime.
+- [ ] Each entry point has an identifier, target asset, protocol, location, and owner.
+- [ ] Reachability, authentication, authorization, and input data are documented.
+- [ ] Related trust boundaries and data flows are linked.
+- [ ] Expected entry points are compared against actual configs and observed logs.
+- [ ] Ownerless routes, listeners, webhooks, queues, and admin endpoints are investigated.
+- [ ] Discrepancies have priority, assignee, deadline, and verification evidence.
+- [ ] Retired entry points are safely removed across relevant configuration layers.
+- [ ] Inventory is updated with changes and has a periodic review schedule.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Inventory điểm vào cho biết hệ thống có thể nhận yêu cầu hoặc dữ liệu từ đâu, qua giao diện nào, bằng danh tính nào và tới thành phần nào. Danh mục đáng tin cậy cần kết hợp tài liệu, mã nguồn, cấu hình hạ tầng và trạng thái runtime; mỗi bản ghi phải có chủ sở hữu và bằng chứng xác minh. Đối chiếu thường xuyên giúp phát hiện endpoint bị quên, route không được phê duyệt và thay đổi làm mở rộng bề mặt tấn công.
+An entry point inventory tells where a system can receive requests or data, through which interfaces, under which identities, and to which components. A reliable catalog must combine documentation, source code, infrastructure configurations, and runtime state; every record must have an owner and verification evidence. Regular reconciliation uncovers forgotten endpoints, unapproved routes, and changes that expand the attack surface.

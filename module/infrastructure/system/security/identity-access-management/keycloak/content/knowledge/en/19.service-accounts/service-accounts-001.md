@@ -1,116 +1,116 @@
-# Service account gắn với client và danh tính máy
+# Client-Bound Service Accounts and Machine Identities
 
-Một tác vụ chạy theo lịch, một dịch vụ đồng bộ hoặc một tiến trình xử lý nền thường cần gọi API mà không có người dùng đang đăng nhập. Nếu dùng tài khoản cá nhân cùng mật khẩu để thực hiện công việc đó, hệ thống sẽ khó phân biệt hành động của con người với hành động tự động và khó quản lý khi người sở hữu thay đổi.
+A scheduled job, a synchronization service, or a background worker often needs to call an API without a logged-in user. If personal accounts and passwords are used for that work, the system struggles to distinguish human actions from automated actions and becomes hard to manage when ownership changes.
 
-Trong Keycloak, service account cung cấp một danh tính dành cho client thực hiện các luồng phù hợp, điển hình là OAuth 2.0 Client Credentials. Client chứng minh danh tính của mình với Keycloak, nhận access token mang quyền đã được cấp và dùng token để gọi API.
+In Keycloak, a service account provides an identity for a client executing appropriate flows, typically OAuth 2.0 Client Credentials. The client proves its identity to Keycloak, receives an access token carrying the granted permissions, and uses the token to call the API.
 
-Bài học giải thích mối liên hệ giữa client, service account và danh tính máy; cách xác định quyền thực tế; cùng những yêu cầu khi vận hành. Các nguyên tắc áp dụng cho dịch vụ ở mọi ngôn ngữ và nền tảng.
+This lesson explains the relationship between a client, a service account, and a machine identity; how effective permissions are determined; and operational requirements. The principles apply to services across any language and platform.
 
-## 1. Ba vai trò trong một luồng máy gọi máy
+## 1. Three Roles in a Machine-to-Machine Flow
 
-Ví dụ một tác vụ tổng hợp báo cáo hằng ngày cần đọc hóa đơn:
+Consider an example of a daily reporting job that needs to read invoices:
 
 ```mermaid
 sequenceDiagram
     participant J as daily-report-job
     participant K as Keycloak
     participant A as billing-api
-    J->>K: Xác thực client và xin token client_credentials
-    K-->>J: Access token với quyền đã được giới hạn
-    J->>A: Gọi API kèm Bearer access token
-    A->>A: Xác minh token và kiểm tra quyền
-    A-->>J: Dữ liệu trong phạm vi được phép
+    J->>K: Authenticate client and request client_credentials token
+    K-->>J: Access token with scoped permissions
+    J->>A: Call API with Bearer access token
+    A->>A: Verify token and check permissions
+    A-->>J: Data within permitted scope
 ```
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `daily-report-job` | Workload sử dụng danh tính máy |
-| Client của job trong Keycloak | Cấu hình cho phép Keycloak nhận diện và xác thực workload |
-| Service account gắn với client | Chủ thể máy được cấp các role theo cấu hình |
-| Keycloak | Authorization server phát hành token |
-| `billing-api` | Resource server xác minh token và thực thi quyền |
+| `daily-report-job` | Workload using a machine identity |
+| Job's client in Keycloak | Configuration allowing Keycloak to identify and authenticate the workload |
+| Service account bound to the client | Machine principal granted roles per configuration |
+| Keycloak | Authorization server issuing tokens |
+| `billing-api` | Resource server verifying tokens and enforcing permissions |
 
-Client dùng để xin token và API nhận token là hai vai trò khác nhau. Có thể có những cách tổ chức client khác nhau theo hệ thống, nhưng phải biết rõ client nào là bên gọi và token được cấp cho tài nguyên nào.
+The client used to request the token and the API receiving the token are two different roles. Clients can be organized differently depending on the system, but it must be clear which client is the caller and which resources the token is issued for.
 
-## 2. Client và service account liên hệ như thế nào?
+## 2. How Are Clients and Service Accounts Related?
 
-Client trong Keycloak mô tả một ứng dụng hoặc thành phần tích hợp. Khi bật khả năng service account cho một client phù hợp, Keycloak quản lý một service-account user liên quan đến client đó để biểu diễn chủ thể và gán quyền.
+A client in Keycloak describes an application or integration component. When service account capability is enabled for an eligible client, Keycloak manages a service-account user associated with that client to represent the principal and assign permissions.
 
-Có thể hình dung:
+You can think of it as:
 
 ```text
 Client: daily-report-job
-  ├─ Chính sách xác thực client
-  ├─ Credential hoặc khóa xác thực
-  ├─ Khả năng dùng service account
-  ├─ Role scope và mapper liên quan
+  ├─ Client authentication policy
+  ├─ Credential or authentication key
+  ├─ Service account capability
+  ├─ Related role scopes and mappers
   └─ Service account
-       └─ Các role được cấp cho danh tính máy
+       └─ Roles granted to the machine identity
 ```
 
-Service-account user là một đối tượng được Keycloak quản lý trong mô hình danh tính, không có nghĩa cần tạo một người dùng thông thường rồi đặt mật khẩu cho nó.
+A service-account user is an object managed by Keycloak within the identity model; it does not mean creating a regular user and setting a password for it.
 
-Trong giao diện hoặc dữ liệu quản trị, có thể gặp tên biểu diễn theo dạng `service-account-<client-id>`. Không dùng tên hiển thị đó làm hợp đồng định danh bất biến cho ứng dụng; đổi tên client hoặc thay đổi triển khai có thể ảnh hưởng cách biểu diễn.
+In the UI or administrative data, you may see a display representation like `service-account-<client-id>`. Do not use that display name as an immutable identity contract for the application; renaming the client or changing deployment details may affect its representation.
 
-### 2.1. Client ID không phải bí mật
+### 2.1. Client ID Is Not a Secret
 
-Client ID là định danh mà Keycloak dùng để tra cấu hình. Biết client ID không đồng nghĩa đã được phép xin token.
+A Client ID is an identifier Keycloak uses to look up configuration. Knowing a client ID does not mean being authorized to request a token.
 
-Client cần chứng minh danh tính bằng cơ chế được cấu hình, chẳng hạn secret, chữ ký bằng khóa riêng hoặc cơ chế xác thực client khác mà phiên bản triển khai hỗ trợ.
+The client must prove its identity using the configured mechanism, such as a secret, a private key signature, or another client authentication mechanism supported by the deployed version.
 
-Không nhúng credential của service account vào ứng dụng chạy trong trình duyệt, mã frontend hoặc gói phần mềm phát hành cho bên không tin cậy. Danh tính máy cần một môi trường có thể bảo vệ credential của nó.
+Do not embed service account credentials in browser-based applications, frontend code, or software packages distributed to untrusted parties. A machine identity requires an environment capable of protecting its credentials.
 
-### 2.2. Danh tính máy không đại diện cho một người dùng đang thao tác
+### 2.2. A Machine Identity Does Not Represent an Interactive User
 
-Token của service account biểu diễn workload theo cấu hình, không mặc nhiên mang quyền của nhân viên đã yêu cầu công việc.
+A service account token represents the workload as configured, and does not implicitly carry the permissions of the employee who requested the task.
 
-Ví dụ, một người dùng bấm “tạo báo cáo”, sau đó job chạy bằng `daily-report-job`. API nhận token máy sẽ thấy danh tính của job. Nếu nghiệp vụ cần biết ai yêu cầu hoặc cần giới hạn theo quyền người đó, phải thiết kế thêm cơ chế ủy quyền và ghi nhận ngữ cảnh phù hợp.
+For example, a user clicks "generate report", and then the job runs using `daily-report-job`. The API receiving the machine token sees the job's identity. If the business logic needs to know who requested it or needs to restrict access based on that person's permissions, a dedicated delegation mechanism and context propagation must be designed.
 
-Không tin một header `user-id` tùy ý do bên gọi tự đặt để giả lập sự ủy quyền. Ngữ cảnh tác nhân và quyền thực hiện thay mặt người dùng cần được bảo vệ theo một hợp đồng riêng.
+Do not trust an arbitrary `user-id` header set by the caller to simulate delegation. Actor context and on-behalf-of permissions must be protected under a separate contract.
 
-## 3. Khi nào nên dùng service account?
+## 3. When Should You Use a Service Account?
 
-Những trường hợp phù hợp thường gồm:
+Appropriate use cases typically include:
 
-- Job chạy theo lịch đọc hoặc cập nhật dữ liệu qua API.
-- Dịch vụ đồng bộ dữ liệu giữa các hệ thống.
-- Tiến trình xử lý hàng đợi cần gọi một dịch vụ khác.
-- Tích hợp đối tác được cấp quyền máy rõ ràng.
-- Công cụ vận hành tự động cần một tập quyền quản trị có giới hạn.
+- Scheduled jobs reading or updating data via APIs.
+- Data synchronization services between systems.
+- Queue workers needing to call another service.
+- Partner integrations granted explicit machine permissions.
+- Automated operational tools requiring a bounded set of administrative permissions.
 
-Cần cân nhắc luồng khác khi yêu cầu thực chất là:
+Consider a different flow when the actual requirement is:
 
-| Nhu cầu | Điều cần làm rõ |
+| Requirement | What Needs Clarification |
 |---|---|
-| Người dùng đăng nhập ứng dụng | Sử dụng luồng xác thực người dùng phù hợp |
-| Dịch vụ gọi thay mặt một người | Thiết kế quyền được ủy quyền và ngữ cảnh người dùng |
-| Truy cập hạ tầng ngoài phạm vi API OAuth | Hệ thống đích có cơ chế danh tính và quyền riêng nào? |
-| Truy cập từ thiết bị không bảo vệ được credential | Mô hình phân phối credential và mức tin cậy có phù hợp không? |
+| User logging into an application | Use an appropriate user authentication flow |
+| Service calling on behalf of a person | Design delegated permissions and user context |
+| Infrastructure access outside OAuth API scope | What native identity and permission mechanisms does the target system have? |
+| Access from a device unable to protect credentials | Are the credential distribution model and trust level appropriate? |
 
-Một token Keycloak không tự được mọi cơ sở dữ liệu, máy chủ hay API bên ngoài chấp nhận. Resource server phải hỗ trợ và được cấu hình tin cậy token đó.
+A Keycloak token is not automatically accepted by every database, server, or external API. The resource server must support and be configured to trust that token.
 
-## 4. Client Credentials vận hành ra sao?
+## 4. How Does Client Credentials Work?
 
-Workload gọi token endpoint của realm, xác thực client và yêu cầu grant `client_credentials`.
+The workload calls the realm's token endpoint, authenticates the client, and requests the `client_credentials` grant.
 
-Ví dụ thông điệp HTTP rút gọn khi dùng client secret với HTTP Basic:
+Abbreviated HTTP message example when using a client secret with HTTP Basic:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
 Host: sso.corp.example
 Content-Type: application/x-www-form-urlencoded
-Authorization: Basic <gia-tri-credential-client-da-ma-hoa-bieu-dien-base64>
+Authorization: Basic <base64-encoded-client-credential-representation>
 
 grant_type=client_credentials
 ```
 
-Đây là ví dụ cấu trúc, không chứa credential thật và không phải yêu cầu có thể dùng nguyên trạng.
+This is a structural example; it contains no real credentials and is not a request to be used verbatim.
 
-Base64 trong Basic Authentication chỉ là cách biểu diễn, không phải mã hóa bảo mật. Kết nối HTTPS cùng việc không ghi lộ Authorization header là những điều kiện thiết yếu.
+Base64 in Basic Authentication is merely an encoding representation, not cryptographic encryption. An HTTPS connection and avoiding logging the Authorization header are essential conditions.
 
-Keycloak kiểm tra client và cấu hình grant, sau đó phát hành token nếu yêu cầu hợp lệ. Phản hồi có thể có dạng:
+Keycloak checks the client and grant configuration, then issues a token if the request is valid. The response may look like:
 
 ```json
 {
@@ -120,82 +120,82 @@ Keycloak kiểm tra client và cấu hình grant, sau đó phát hành token n�
 }
 ```
 
-Con số 300 chỉ minh họa. Thời hạn và các trường trả về phụ thuộc cấu hình.
+The number 300 is illustrative only. The lifetime and returned fields depend on configuration.
 
-### 4.1. Không dựa vào phiên SSO trình duyệt
+### 4.1. No Reliance on Browser SSO Sessions
 
-Luồng này không yêu cầu người dùng mở trình duyệt, đăng nhập bằng username hoặc nhập MFA tại thời điểm job xin token. Client thực hiện xác thực bằng credential của chính nó.
+This flow does not require a user to open a browser, sign in with a username, or enter MFA at the time the job requests a token. The client authenticates using its own credentials.
 
-Điều đó không có nghĩa danh tính máy có mức bảo đảm vô hạn. Mức tin cậy phụ thuộc cách cấp, lưu, sử dụng và xoay credential; nơi workload chạy; cùng quyền mà nó được cấp.
+That does not mean a machine identity has unbounded assurance. The trust level depends on how credentials are provisioned, stored, used, and rotated; where the workload runs; and the permissions granted to it.
 
-### 4.2. Cách lấy token mới
+### 4.2. How to Obtain a New Token
 
-Trong cấu hình thông dụng, workload sử dụng access token rồi xin token mới bằng client authentication khi cần. Không thiết kế dựa trên giả định rằng mọi token response của client credentials đều có refresh token.
+In common configurations, the workload uses the access token and then requests a new token via client authentication when needed. Do not design around the assumption that every client credentials token response includes a refresh token.
 
-Một số khả năng liên quan đến refresh token hoặc session có thể phụ thuộc phiên bản và cấu hình Keycloak. Chỉ sử dụng khi đã có hợp đồng và kiểm thử cụ thể.
+Certain capabilities related to refresh tokens or sessions may depend on Keycloak version and configuration. Only use them when there is an explicit contract and specific testing.
 
-Workload nên tái sử dụng access token còn hợp lệ trong phạm vi an toàn thay vì xin token cho mọi API request. Đồng thời cần làm mới trước khi hết hạn với khoảng dự phòng hợp lý và phối hợp giữa các tiến trình để tránh mọi instance cùng xin token vào một thời điểm.
+Workloads should reuse a still-valid access token within a safe margin instead of requesting a token for every API request. At the same time, they must refresh ahead of expiration with a reasonable buffer and coordinate across threads or processes to prevent all instances from requesting tokens simultaneously.
 
-## 5. Xác thực client và phân quyền là hai quyết định riêng
+## 5. Client Authentication and Authorization Are Two Separate Decisions
 
-Một client có credential hợp lệ có thể được xác thực thành công nhưng vẫn không được phép thực hiện thao tác trên API.
+A client with valid credentials may authenticate successfully yet still not be permitted to perform an operation on the API.
 
 ```text
 Client authentication:
-  Đây có đúng là daily-report-job không?
+  Is this really daily-report-job?
 
 Authorization:
-  daily-report-job có được đọc hóa đơn của phạm vi này không?
+  Is daily-report-job allowed to read invoices in this scope?
 ```
 
-Tạo secret hoặc bật service account không tự cấp quyền nghiệp vụ. Cần gán role phù hợp và giới hạn những role có thể xuất hiện trong token.
+Creating a secret or enabling a service account does not automatically grant business permissions. Appropriate roles must be assigned, and the roles allowed to appear in the token must be restricted.
 
-### 5.1. Role của service account và role scope
+### 5.1. Service Account Roles and Role Scope
 
-Trong Keycloak, quyền role có thể được phát hành cho service account chịu sự chi phối của cả role đã gán cho service account và role scope của client, bao gồm các cấu hình liên quan như client scope và composite role.
+In Keycloak, the role permissions that can be issued for a service account are governed by both the roles assigned to the service account and the client's role scope, including related settings such as client scopes and composite roles.
 
-Một mô hình suy nghĩ hữu ích là:
+A useful mental model is:
 
 ```text
-Role có thể xuất hiện
-  = Role mà service account thực sự có
-    ∩ Role mà phạm vi phát hành của client cho phép
+Roles that can appear
+  = Roles the service account actually has
+    ∩ Roles permitted by the client's issuance scope
 ```
 
-Đây là mô hình khái niệm; cần tính đến composite role và cấu hình mapper thực tế. Sau khi cấu hình, token phát hành là bằng chứng cần kiểm tra.
+This is a conceptual model; composite roles and actual mapper configurations must be accounted for. After configuration, the issued token is the evidence that must be inspected.
 
-Tùy chọn như Full Scope Allowed có thể làm phạm vi role được đưa vào token rộng hơn mong đợi. Không coi việc tắt hoặc bật một tùy chọn là thay thế cho kiểm tra tập role hiệu lực.
+An option like Full Scope Allowed can make the set of roles included in the token broader than intended. Do not treat toggling a single option as a substitute for checking the effective role set.
 
-### 5.2. Ví dụ quyền tối thiểu
+### 5.2. Least Privilege Example
 
-Job báo cáo chỉ cần:
+The reporting job only needs:
 
 ```text
 Resource: billing-api
 Role:     invoice-read
 ```
 
-Nó không cần:
+It does not need:
 
 ```text
 invoice-delete
 payment-approve
-Quản trị realm hoặc người dùng
+Realm or user administration
 ```
 
-Không cấp `realm-admin` hoặc một tập quyền quản trị lớn để xử lý lỗi 403 của API nghiệp vụ. Trước hết xác định API thực sự yêu cầu gì, role có trong token không và audience có đúng không.
+Do not grant `realm-admin` or a broad set of administrative permissions to resolve a 403 error from a business API. First determine what the API actually requires, whether the role is present in the token, and whether the audience is correct.
 
-### 5.3. OAuth scope không tự biến thành quyền
+### 5.3. OAuth Scope Does Not Automatically Become a Permission
 
-Một workload gửi `scope=billing.read` không có nghĩa được tự cấp quyền đọc. Scope phải có ý nghĩa trong cấu hình authorization server và chính sách của resource server.
+A workload sending `scope=billing.read` does not mean it is automatically granted read permission. A scope must have meaning in the authorization server configuration and the resource server's policy.
 
-Role, client scope và chuỗi `scope` trong token là các khái niệm liên quan nhưng không đồng nhất. Cần định nghĩa rõ API dùng role, scope hay một kết hợp nào để quyết định truy cập.
+Roles, client scopes, and the `scope` string in a token are related concepts, not identical ones. Clearly define whether the API uses roles, scopes, or a combination to make access decisions.
 
-## 6. Audience: token được cấp để gọi API nào?
+## 6. Audience: Which API Is the Token Issued For?
 
-Token hợp lệ do Keycloak phát hành chưa chắc hợp lệ cho mọi API cùng tin realm đó. Resource server phải xác minh audience phù hợp với chính nó.
+A valid token issued by Keycloak is not necessarily valid for every API that trusts the same realm. A resource server must verify an audience appropriate for itself.
 
-Ví dụ token của `daily-report-job` được thiết kế để gọi `billing-api`:
+Example token for `daily-report-job` designed to call `billing-api`:
 
 ```json
 {
@@ -212,70 +212,70 @@ Ví dụ token của `daily-report-job` được thiết kế để gọi `billi
 }
 ```
 
-Đây là tập claim minh họa đã lược bỏ thời gian hiệu lực và nhiều trường khác. Không giả định mọi token mặc định có cùng cấu trúc hoặc audience; cần cấu hình mapper cùng phạm vi phù hợp.
+This is an illustrative claim set omitting expiration timestamps and many other fields. Do not assume every token has the same structure or audience by default; mappers and appropriate scopes must be configured.
 
-Trong ví dụ:
+In this example:
 
-- `iss` xác định realm phát hành.
-- `sub` nhận diện chủ thể theo hợp đồng danh tính.
-- `aud` chỉ ra tài nguyên dự kiến nhận token.
-- `azp`, khi được phát hành theo cấu hình này, cho biết client liên quan đến token.
-- `preferred_username` là tên biểu diễn, không phải cơ sở duy nhất để quyết định đây là một danh tính máy được phép.
-- `resource_access` chứa role theo cấu trúc Keycloak đã chọn cho tích hợp.
+- `iss` identifies the issuing realm.
+- `sub` identifies the subject per the identity contract.
+- `aud` indicates the intended recipient resource of the token.
+- `azp`, when issued under this configuration, identifies the client associated with the token.
+- `preferred_username` is a display name, not the sole basis for deciding whether this is an authorized machine identity.
+- `resource_access` contains roles in the Keycloak structure chosen for the integration.
 
-Không dùng `azp` thay cho kiểm tra audience. Một API cũng không được tự nhận token chỉ vì chữ ký hợp lệ và tên client quen thuộc.
+Do not use `azp` in place of an audience check. Nor should an API accept a token merely because the signature is valid and the client name looks familiar.
 
-### 6.1. Nếu API chỉ cho phép một số workload
+### 6.1. If the API Allows Only Specific Workloads
 
-API có thể cần kiểm tra thêm bên gọi thuộc danh sách được phép, ngoài role nghiệp vụ. Sử dụng định danh hoặc claim đã được phát hành và xác minh theo hợp đồng, với phạm vi issuer rõ ràng.
+An API may also need to check that the caller belongs to an allowlist, in addition to business roles. Use an identifier or claim issued and verified per contract, with an explicit issuer scope.
 
-Không nhận diện service account chỉ bằng tiền tố chuỗi `service-account-` trong một tên hiển thị. Cũng không cho bên gọi truyền client ID trong header rồi coi đó là bằng chứng đã xác thực.
+Do not identify a service account solely by the `service-account-` string prefix in a display name. Likewise, do not let the caller pass a client ID in a header and treat it as proof of authentication.
 
-## 7. Resource server phải kiểm tra những gì?
+## 7. What Must the Resource Server Check?
 
-Một API nhận access token cần sử dụng cơ chế xác minh phù hợp, thông thường bằng thư viện chuẩn được duy trì hoặc thành phần xác thực đã được cấu hình rõ ràng.
+An API receiving an access token needs to use an appropriate verification mechanism, typically via a maintained standard library or an explicitly configured authentication component.
 
-Các điều kiện cần kiểm tra gồm:
+Conditions to verify include:
 
-1. Token thuộc đúng loại và định dạng mà API chấp nhận.
-2. Chữ ký hoặc kết quả xác minh token đáp ứng cơ chế tin cậy.
-3. Issuer đúng với realm được cho phép.
-4. Thời gian hiệu lực hợp lệ, với sai lệch đồng hồ được kiểm soát.
-5. Audience có API đích.
-6. Role hoặc scope đủ cho thao tác.
-7. Ràng buộc tài nguyên, tenant và dữ liệu nghiệp vụ được áp dụng.
+1. The token is of the expected type and format accepted by the API.
+2. The signature or token verification result satisfies the trust mechanism.
+3. The issuer matches the allowed realm.
+4. The validity period is valid, with controlled clock skew.
+5. The audience includes the target API.
+6. The roles or scopes are sufficient for the operation.
+7. Resource, tenant, and business data constraints are enforced.
 
-Không dùng ID token thay access token cho API chỉ vì cả hai đều có chữ ký. Trong client credentials, mục tiêu là token cấp quyền truy cập tài nguyên, không phải một phiên đăng nhập người dùng trong trình duyệt.
+Do not use an ID token instead of an access token for an API just because both are signed. In client credentials, the goal is a token granting resource access, not a browser user login session.
 
-### 7.1. Role không thay thế kiểm tra tenant
+### 7.1. Roles Do Not Replace Tenant Checks
 
-Một service account có `invoice-read` có thể vẫn chỉ được đọc hóa đơn của một tenant. Nếu API dùng tenant ID trong URL hoặc payload, nó phải kiểm tra rằng danh tính máy được phép truy cập tenant đó.
+A service account with `invoice-read` might still only be allowed to read invoices for one tenant. If the API accepts a tenant ID in the URL or payload, it must verify that the machine identity is authorized to access that tenant.
 
-Việc tạo client riêng cho từng tenant có thể giúp phân tách danh tính và vòng đời credential, nhưng API vẫn phải áp dụng ràng buộc tài nguyên. Client riêng không tự làm bộ lọc dữ liệu trong API trở nên đúng.
+Creating separate clients per tenant can help separate identities and credential lifecycles, but the API must still enforce resource constraints. Separate clients do not automatically make the API's data filters correct.
 
-## 8. Các cách xác thực client
+## 8. Client Authentication Methods
 
-Keycloak có thể hỗ trợ nhiều cơ chế client authentication tùy phiên bản và cấu hình triển khai.
+Keycloak may support multiple client authentication mechanisms depending on deployment version and configuration.
 
-| Cách | Điều workload phải bảo vệ | Điểm cần chú ý |
+| Method | What the Workload Must Protect | Key Considerations |
 |---|---|---|
-| Client secret | Secret dùng chung với authorization server | Dễ triển khai, cần cấp phát, lưu và xoay an toàn |
-| Chữ ký bằng khóa riêng, chẳng hạn private key JWT khi được hỗ trợ | Khóa riêng của client | Cần quản lý khóa công khai, thời hạn assertion, audience và chống replay phù hợp |
-| Cơ chế dựa trên chứng thư hoặc mTLS khi được hỗ trợ | Khóa riêng và chứng thư tương ứng | Cần PKI, đường TLS cùng cấu hình hai bên chính xác |
+| Client secret | Shared secret with the authorization server | Easy to implement; requires secure provisioning, storage, and rotation |
+| Private key signature, such as private key JWT when supported | Client's private key | Requires public key management, assertion lifetime, audience, and proper replay protection |
+| Certificate-based or mTLS mechanisms when supported | Private key and corresponding certificate | Requires PKI, TLS termination path, and accurate configuration on both sides |
 
-Dùng khóa riêng thay secret dùng chung vẫn cần bảo vệ credential. Không gọi một thiết kế là không có bí mật chỉ vì bí mật là private key thay vì một chuỗi password.
+Using a private key instead of a shared secret still requires protecting credentials. Do not call a design secretless merely because the secret is a private key rather than a password string.
 
-### 8.1. Client authentication và ràng buộc token không đồng nhất
+### 8.1. Client Authentication and Token Binding Are Not Identical
 
-Một client dùng mTLS để xin token chưa tự chứng minh access token chỉ có thể được sử dụng bởi đúng client đó ở mọi API. Nếu yêu cầu sender-constrained token, phải cấu hình cùng kiểm tra cơ chế ràng buộc token phù hợp ở cả bên phát hành và resource server.
+A client using mTLS to request a token does not automatically prove that the access token can only be used by that exact client at every API. If sender-constrained tokens are required, an appropriate token-binding mechanism must be configured and verified at both the issuer and the resource server.
 
-Với Bearer token thông thường, bên giữ token có thể sử dụng nó trong phạm vi token còn hợp lệ. Vì vậy, bảo vệ access token quan trọng không kém bảo vệ credential xin token.
+With standard Bearer tokens, any party holding the token can use it while the token remains valid. Therefore, protecting access tokens is just as important as protecting the credentials used to request them.
 
-## 9. Phân chia danh tính máy để dễ kiểm soát
+## 9. Separating Machine Identities for Better Control
 
-Không nên dùng một client chung cho mọi job và mọi môi trường. Khi nhiều workload chia sẻ cùng credential, hệ thống khó xác định bên nào gây lỗi và việc xoay hoặc thu hồi có thể ảnh hưởng đến tất cả.
+Do not share a single client across all jobs and all environments. When multiple workloads share the same credentials, the system cannot easily identify which party caused an error, and rotation or revocation can affect all of them.
 
-Một cách phân chia có thể là:
+A possible separation scheme is:
 
 ```text
 daily-report-job-dev
@@ -285,172 +285,172 @@ daily-report-job-dev
  partner-fulfillment-prod
 ```
 
-Tên chỉ minh họa; khoảng trắng đầu dòng không phải một phần của client ID. Quy tắc đặt tên thực tế cần rõ ràng và nhất quán.
+Names are illustrative; leading spaces are not part of the client ID. Actual naming conventions should be clear and consistent.
 
-Mỗi danh tính nên có:
+Each identity should have:
 
-- Chủ sở hữu nghiệp vụ và kỹ thuật.
-- Mục đích sử dụng.
-- Môi trường và phạm vi dữ liệu.
-- Các API được phép gọi.
-- Role cùng scope được phê duyệt.
-- Nơi workload chạy và cơ chế cấp credential.
-- Lịch rà soát cùng quy trình thu hồi.
+- A business and technical owner.
+- A defined purpose.
+- An environment and data scope.
+- Permitted target APIs.
+- Approved roles and scopes.
+- Workload runtime location and credential provisioning mechanism.
+- A review schedule and revocation procedure.
 
-Không cần tạo một client mới cho mỗi lần job chạy nếu chúng có cùng ranh giới tin cậy và quyền. Chọn đơn vị danh tính theo nhu cầu phân tách quyền, sở hữu và ứng cứu sự cố.
+There is no need to create a new client for every job execution if they share the same trust boundary and permissions. Choose identity granularity based on permission separation, ownership, and incident response needs.
 
-## 10. Quy trình cấu hình một service account
+## 10. Procedure for Configuring a Service Account
 
-### Bước 1: Xác định API và quyền cần thiết
+### Step 1: Define Required APIs and Permissions
 
-Viết yêu cầu cụ thể, ví dụ:
+Write down a concrete requirement, for example:
 
-> Job báo cáo sản xuất chỉ được đọc dữ liệu hóa đơn thuộc phạm vi đã cấp để tạo báo cáo hằng ngày.
+> The production reporting job may only read invoice data within its granted scope to generate daily reports.
 
-Từ yêu cầu này, xác định audience, role, tenant và giới hạn dữ liệu. Đừng bắt đầu bằng việc tạo một client có quyền rộng rồi mới thu hẹp khi có sự cố.
+From this requirement, determine the audience, roles, tenants, and data boundaries. Do not start by creating an overly broad client and only narrowing it when an incident occurs.
 
-### Bước 2: Tạo client có thể xác thực an toàn
+### Step 2: Create a Client That Can Authenticate Securely
 
-Trong realm phù hợp, cấu hình client theo khả năng OAuth/OIDC cần dùng, bật client authentication và khả năng service account theo giao diện phiên bản triển khai.
+In the appropriate realm, configure the client with the required OAuth/OIDC capabilities, enabling client authentication and service account capability according to the deployed version's UI.
 
-Chỉ bật các flow phục vụ nhu cầu thực tế. Một job máy gọi máy thường không cần các flow đăng nhập trình duyệt chỉ để xin token client credentials.
+Only enable flows that serve actual needs. A machine-to-machine job typically does not need browser login flows just to request client credentials tokens.
 
-### Bước 3: Gán quyền cho service account
+### Step 3: Assign Permissions to the Service Account
 
-Gán đúng các role nghiệp vụ. Kiểm tra composite role và role scope để tập quyền hiệu lực không rộng hơn ý định.
+Assign the exact business roles. Inspect composite roles and role scopes so the effective permission set is no broader than intended.
 
-Với công cụ tự động gọi Keycloak Admin REST API, lựa chọn quyền quản trị theo từng thao tác cần thực hiện. Một service account phục vụ quản trị cũng cần nguyên tắc quyền tối thiểu như service account gọi API nghiệp vụ.
+For automation tools calling the Keycloak Admin REST API, select administrative permissions per required operation. An administrative service account needs the principle of least privilege just as much as a business API service account.
 
-### Bước 4: Cấu hình audience và claim cần thiết
+### Step 4: Configure Audience and Required Claims
 
-Bảo đảm token hướng tới API đích và chỉ chứa dữ liệu cần dùng. Nếu có tenant, định danh tích hợp hoặc ràng buộc khác, xác định nguồn cùng quyền sửa của chúng.
+Ensure the token targets the destination API and contains only necessary data. If there are tenants, integration identifiers, or other constraints, establish their source and modification rights.
 
-Không phát hành credential, bí mật nội bộ hoặc dữ liệu cá nhân không cần thiết trong token.
+Do not issue credentials, internal secrets, or unnecessary personal data in tokens.
 
-### Bước 5: Cấp credential qua cơ chế quản lý bí mật
+### Step 5: Provision Credentials via a Secret Management Mechanism
 
-Credential được đưa đến workload qua secret manager, kho khóa hoặc cơ chế nền tảng phù hợp. Hạn chế quyền đọc, tránh để xuất hiện trong mã nguồn, lịch sử shell, log build hoặc ảnh container.
+Credentials are delivered to the workload through a secret manager, key vault, or appropriate platform mechanism. Restrict read permissions and avoid exposing them in source code, shell history, build logs, or container images.
 
-Workload cần có khả năng nhận credential mới theo quy trình vận hành đã định, không phụ thuộc vào việc sửa thủ công nhiều nơi khó kiểm soát.
+The workload should be able to receive new credentials through an established operational process, without depending on error-prone manual edits across many locations.
 
-### Bước 6: Xin token và gọi API thử nghiệm
+### Step 6: Request a Token and Test API Calls
 
-Xác nhận cả hai kết quả:
-
-```text
-Token endpoint chấp nhận đúng client
-API chỉ chấp nhận đúng quyền và phạm vi tài nguyên
-```
-
-Một token response thành công chưa chứng minh API được bảo vệ đúng. Một API trả dữ liệu thành công cũng chưa đủ nếu thử nghiệm chưa có các trường hợp bị từ chối.
-
-## 11. Ma trận kiểm thử tối thiểu
-
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Credential đúng, quyền và audience đúng | Nhận token và thực hiện được thao tác đã cấp |
-| Secret hoặc chữ ký client sai | Không xin được token |
-| Client hoặc service-account capability bị vô hiệu hóa | Không tiếp tục cấp token theo luồng không còn được cho phép |
-| Token thiếu role | API từ chối thao tác cần role đó |
-| Token có audience khác | API từ chối dù issuer và chữ ký hợp lệ |
-| Token hết hạn hoặc issuer sai | API từ chối |
-| Token được phát trước khi gỡ role | Hành vi phù hợp chính sách chấp nhận token cũ đã xác định |
-| Gọi tài nguyên tenant khác | API từ chối nếu không được cấp quyền |
-| Credential mới sau xoay | Workload hoạt động với cấu hình mới |
-| Credential cũ sau khi hết giai đoạn chuyển tiếp | Không xin được token mới |
-| Nhiều instance đồng thời làm mới token | Không gây đợt xin token quá tải hoặc lỗi phối hợp |
-
-Kiểm tra cả log và dấu vết kiểm toán để xác nhận hành động được ghi dưới đúng danh tính máy. Không dùng một tài khoản thử nghiệm có quyền quản trị quá rộng vì nó sẽ che lỗi role scope và kiểm tra quyền.
-
-## 12. Vòng đời credential và thu hồi
-
-Credential của máy cần được quản lý xuyên suốt vòng đời:
+Confirm both outcomes:
 
 ```text
-Yêu cầu danh tính
-→ Phê duyệt quyền
-→ Cấp credential
-→ Triển khai workload
-→ Giám sát
-→ Xoay và rà soát
-→ Thu hồi khi không còn dùng
+Token endpoint accepts the right client
+API accepts only valid permissions and resource scope
 ```
 
-### 12.1. Xoay credential
+A successful token response does not prove the API is properly protected. An API returning data successfully is also insufficient if tests do not include denied cases.
 
-Cơ chế giữ đồng thời credential cũ và mới phụ thuộc phiên bản cùng phương thức xác thực. Không giả định mọi client đều có hai secret hoạt động sẵn hoặc mọi thay đổi khóa công khai được nạp ngay.
+## 11. Minimum Test Matrix
 
-Một kế hoạch xoay cần chỉ rõ thứ tự cập nhật, khả năng quay lui, cách kiểm tra các instance workload và thời điểm credential cũ bị từ chối. Với khóa bất đối xứng, còn cần quản lý công bố khóa mới và các cache khóa liên quan.
-
-### 12.2. Credential bị thu hồi không tự xóa mọi access token đã phát hành
-
-Nếu access token tự chứa vẫn còn hạn và API chỉ xác minh cục bộ, API có thể tiếp tục chấp nhận nó theo các kiểm tra hiện có. Đổi secret hoặc chặn xin token mới không làm nội dung token cũ tự thay đổi.
-
-Vì vậy, thiết kế ứng cứu cần phân biệt:
-
-- Ngăn workload xin token mới.
-- Giới hạn hoặc thu hồi quyền của token đã phát hành theo cơ chế hệ thống hỗ trợ.
-- Vô hiệu hóa đường truy cập workload bị xâm phạm.
-- Kiểm tra hành động đã xảy ra trong cửa sổ ảnh hưởng.
-
-Với thao tác nhạy cảm, thời hạn token và cơ chế đánh giá quyền hoặc trạng thái hiện hành tại API phải đáp ứng mục tiêu thu hồi. Không coi logout trình duyệt là biện pháp chung cho danh tính máy.
-
-## 13. Giám sát và kiểm toán danh tính máy
-
-Nên theo dõi:
-
-- Lần xin token thành công và thất bại theo client, qua những dữ liệu quan sát được hệ thống cung cấp.
-- Tăng đột biến tốc độ xin token hoặc lỗi client authentication.
-- API được gọi, thao tác, tài nguyên và kết quả dưới danh tính máy.
-- Sử dụng từ vị trí hoặc workload ngoài phạm vi dự kiến nếu hạ tầng có đủ bằng chứng.
-- Credential lâu không xoay, client không còn chủ sở hữu hoặc quyền không còn cần thiết.
-
-Không log secret, private key hoặc toàn bộ access token. Khi cần tương quan, dùng mã request, định danh principal đã xác minh và thông tin giới hạn theo chính sách dữ liệu.
-
-### 13.1. Chứng minh hành động thuộc về workload nào
-
-Nếu nhiều dịch vụ dùng chung một client, log chỉ có thể cho thấy danh tính chung đó. Nó không tự chứng minh một instance cụ thể là bên thực hiện.
-
-Khi cần truy vết chi tiết, kết hợp danh tính máy với thông tin workload được nền tảng bảo vệ và mã tương quan của tác vụ. Không dựa vào một chuỗi tên máy tự khai báo để làm bằng chứng duy nhất.
-
-## 14. Những sai lầm thường gặp
-
-| Sai lầm | Hệ quả |
+| Scenario | Expected Outcome |
 |---|---|
-| Dùng tài khoản cá nhân làm tài khoản máy | Quyền và vòng đời gắn sai với nhân sự |
-| Dùng một client cho mọi môi trường | Credential thử nghiệm có thể ảnh hưởng sản xuất |
-| Chỉ gán role nhưng không kiểm tra role scope | Token không có quyền như mong đợi hoặc có tập quyền quá rộng |
-| Tin mọi token đúng chữ ký | Token cấp cho API khác có thể bị chấp nhận nhầm |
-| Nhận diện máy bằng tên hiển thị | Tên có thể thay đổi hoặc không phải thuộc tính bảo mật phù hợp |
-| Cấp quyền quản trị để sửa lỗi truy cập | Workload có thể thực hiện thao tác ngoài mục đích |
-| Xin token cho mỗi API request | Tăng phụ thuộc và tải không cần thiết lên Keycloak |
-| Giữ token quá lâu để giảm tải | Kéo dài cửa sổ sử dụng khi token bị lộ hoặc quyền thay đổi |
-| Đổi secret rồi cho rằng mọi truy cập cũ đã dừng | Access token còn hạn có thể vẫn được API chấp nhận |
-| Đặt secret trong frontend hoặc log | Bên không được phép có thể giả danh client |
+| Valid credentials, permissions, and audience | Receives token and performs granted operation |
+| Wrong client secret or signature | Fails to obtain token |
+| Client or service-account capability disabled | Cannot continue issuing tokens under the disallowed flow |
+| Token missing required role | API rejects operation requiring that role |
+| Token has a different audience | API rejects despite valid issuer and signature |
+| Expired token or wrong issuer | API rejects |
+| Token issued before role removal | Behavior matches defined acceptance policy for existing tokens |
+| Calling another tenant's resource | API rejects if not authorized |
+| New credentials after rotation | Workload operates with new configuration |
+| Old credentials after transition period ends | Cannot obtain new tokens |
+| Multiple instances refreshing tokens concurrently | Does not cause token request storm or coordination failures |
 
-## 15. Tình huống thực tế
+Inspect logs and audit trails as well to confirm actions are recorded under the correct machine identity. Do not use a test account with overly broad administrative permissions, as it will mask role scope and authorization check bugs.
 
-Một job báo cáo ban đầu dùng tài khoản của trưởng nhóm kế toán để gọi API. Khi người này chuyển bộ phận, mật khẩu được đổi và job ngừng chạy. Kiểm toán cũng không phân biệt được yêu cầu do người đó thực hiện với yêu cầu của job.
+## 12. Credential Lifecycle and Revocation
 
-Nhóm hệ thống tạo client `daily-report-job` cùng service account trong realm sản xuất. Service account chỉ có role `invoice-read` cho `billing-api`; token có audience phù hợp. Credential được cấp đến workload qua cơ chế bí mật của nền tảng.
+Machine credentials must be managed throughout their lifecycle:
 
-API xác minh issuer, thời hạn, audience và quyền, đồng thời giới hạn dữ liệu theo phạm vi nghiệp vụ đã cấp. Job tái sử dụng token còn hiệu lực và xin token mới theo lịch phù hợp.
+```text
+Identity request
+→ Permission approval
+→ Credential provisioning
+→ Workload deployment
+→ Monitoring
+→ Rotation and review
+→ Revocation when no longer used
+```
 
-Khi kiểm thử, token thiếu role và token dành cho API khác đều bị từ chối. Nhóm vận hành thử xoay credential, xác nhận credential cũ không xin được token mới sau giai đoạn chuyển tiếp và ghi rõ chính sách đối với access token đã phát hành.
+### 12.1. Credential Rotation
 
-Kết quả là job có danh tính cùng vòng đời riêng, quyền tối thiểu và dấu vết kiểm toán có thể giải thích được mà không phụ thuộc tài khoản cá nhân.
+Support for keeping old and new credentials active simultaneously depends on version and authentication method. Do not assume every client automatically has two active secrets or that public key changes take effect immediately.
 
-## 16. Tiêu chí hoàn thành
+A rotation plan must specify update order, rollback capability, how workload instances are verified, and when old credentials are rejected. With asymmetric keys, publishing new keys and managing related key caches must also be handled.
 
-Một service account được thiết kế đúng cần có:
+### 12.2. Revoking Credentials Does Not Automatically Delete Issued Access Tokens
 
-- Client cùng chủ sở hữu và mục đích sử dụng rõ ràng.
-- Credential được bảo vệ trong môi trường workload phù hợp.
-- Role service account và phạm vi phát hành được giới hạn theo nhu cầu.
-- Audience cùng claim phù hợp API đích.
-- API xác minh token và kiểm tra cả quyền lẫn phạm vi tài nguyên.
-- Kiểm thử trường hợp được phép và phải bị từ chối.
-- Quy trình xoay, giám sát và thu hồi đã được xác minh.
-- Hiểu rõ sự khác nhau giữa chặn cấp token mới và chặn token cũ.
+If a self-contained access token is still valid and the API only verifies it locally, the API may continue accepting it under existing checks. Changing a secret or blocking new token issuance does not alter the contents of existing tokens.
 
-Danh tính máy giúp Keycloak quản lý truy cập tự động theo cùng những nguyên tắc cốt lõi của quản lý danh tính: biết ai đang hành động, vì mục đích gì, có quyền đến đâu và quyền đó được thu hồi như thế nào.
+Therefore, incident response design must distinguish between:
+
+- Preventing the workload from requesting new tokens.
+- Limiting or revoking permissions of already-issued tokens using mechanisms supported by the system.
+- Disabling access paths for the compromised workload.
+- Auditing actions that occurred within the exposure window.
+
+For sensitive operations, token lifetimes and runtime permission or status checks at the API must meet revocation objectives. Do not treat browser logout as a universal remedy for machine identities.
+
+## 13. Monitoring and Auditing Machine Identities
+
+Recommended items to monitor:
+
+- Successful and failed token requests per client, using observability data provided by the system.
+- Sudden spikes in token request rates or client authentication errors.
+- APIs called, operations, resources, and outcomes under machine identities.
+- Usage from unexpected locations or workloads if infrastructure provides sufficient evidence.
+- Stale credentials overdue for rotation, ownerless clients, or unneeded permissions.
+
+Do not log secrets, private keys, or full access tokens. For correlation, use request IDs, verified principal identifiers, and bounded metadata per data policy.
+
+### 13.1. Proving Which Workload Performed an Action
+
+If multiple services share a client, logs can only show that shared identity. They cannot independently prove which specific instance performed the action.
+
+When granular traceability is required, combine the machine identity with platform-protected workload metadata and task correlation IDs. Do not rely on a self-reported hostname string as sole evidence.
+
+## 14. Common Mistakes
+
+| Mistake | Consequence |
+|---|---|
+| Using a personal account as a machine account | Permissions and lifecycle tied improperly to personnel |
+| Using one client for all environments | Test credentials can impact production |
+| Assigning roles without checking role scope | Tokens lack expected permissions or carry overly broad sets |
+| Trusting every token with a valid signature | Tokens issued for another API may be accepted by mistake |
+| Identifying machines by display name | Names can change or are not suitable security attributes |
+| Granting admin roles to fix access errors | Workload can perform unintended actions |
+| Requesting a token for every API request | Adds unnecessary dependency and load on Keycloak |
+| Keeping tokens too long to reduce load | Extends the window of exposure if leaked or permissions change |
+| Rotating a secret and assuming all old access stopped | Unexpired access tokens may still be accepted by APIs |
+| Placing secrets in frontend code or logs | Unauthorized parties can impersonate the client |
+
+## 15. Practical Scenario
+
+A reporting job initially used the accounting team lead's account to call the API. When that person transferred departments, their password was changed and the job broke. Audits also could not distinguish requests made by that person from requests made by the job.
+
+The platform team created a `daily-report-job` client with a service account in the production realm. The service account was given only the `invoice-read` role for `billing-api`; the token carried the appropriate audience. Credentials were delivered to the workload via the platform's secret mechanism.
+
+The API verifies the issuer, expiration, audience, and permissions, while filtering data to the granted business scope. The job reuses valid tokens and requests new ones on an appropriate schedule.
+
+During testing, tokens missing the role and tokens intended for other APIs were rejected. The operations team tested credential rotation, confirmed the old credential could not obtain new tokens after the transition period, and documented the policy for already-issued access tokens.
+
+As a result, the job has its own identity and lifecycle, least privilege, and an explainable audit trail without relying on personal accounts.
+
+## 16. Completion Criteria
+
+A properly designed service account should have:
+
+- A client with a clear owner and purpose.
+- Credentials protected within an appropriate workload environment.
+- Service account roles and issuance scope restricted to actual needs.
+- Audience and claims matching the target API.
+- API token verification checking both permissions and resource scope.
+- Testing of both allowed and denied cases.
+- Verified rotation, monitoring, and revocation procedures.
+- Clear understanding of the difference between blocking new token issuance and blocking existing tokens.
+
+Machine identities allow Keycloak to manage automated access under the same core principles of identity management: knowing who is acting, for what purpose, to what extent, and how that access is revoked.

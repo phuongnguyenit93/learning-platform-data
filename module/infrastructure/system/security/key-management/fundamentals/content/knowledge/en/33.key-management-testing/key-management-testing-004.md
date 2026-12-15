@@ -1,40 +1,40 @@
-# Test encryption và decryption
+# Test encryption and decryption
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế test xác minh encryption/decryption theo đúng thuật toán và key policy.
-- Phân biệt round-trip test, known-answer test, negative test, property test và integration test.
-- Kiểm tra AES-GCM/AEAD, nonce, authentication tag và Additional Authenticated Data (AAD).
-- Phát hiện lỗi dùng sai key, sai version, sai algorithm, sai encoding hoặc sai encryption context.
-- Kiểm thử envelope encryption, KMS/HSM integration, key rotation và khả năng đọc ciphertext lịch sử.
-- Viết test Java JCA và JUnit cho trường hợp thành công, dữ liệu bị sửa và key không hợp lệ.
-- Kiểm tra failure handling, concurrency, audit, backup/restore và các rủi ro vận hành.
-- Xây dựng test suite không làm lộ raw key, plaintext hoặc dữ liệu production.
+- Design tests to verify encryption/decryption according to the proper algorithm and key policy.
+- Distinguish round-trip tests, known-answer tests, negative tests, property tests, and integration tests.
+- Test AES-GCM/AEAD, nonces, authentication tags, and Additional Authenticated Data (AAD).
+- Detect bugs involving wrong key, wrong version, wrong algorithm, wrong encoding, or wrong encryption context.
+- Test envelope encryption, KMS/HSM integration, key rotation, and reading historical ciphertexts.
+- Write Java JCA and JUnit tests for success cases, tampered data, and invalid keys.
+- Test failure handling, concurrency, auditing, backup/restore, and operational risks.
+- Build a test suite without exposing raw keys, plaintext, or production data.
 
-## 1. Vì sao phải test encryption và decryption?
+## 1. Why test encryption and decryption?
 
-Encryption và decryption là các thao tác cốt lõi của hệ thống bảo vệ dữ liệu. Một lỗi nhỏ trong key selection, nonce, AAD, encoding hoặc metadata có thể khiến dữ liệu không giải mã được, làm mất tính toàn vẹn hoặc tạo ra lỗ hổng bảo mật.
+Encryption and decryption are core operations of data protection systems. A small mistake in key selection, nonce, AAD, encoding, or metadata can render data undecryptable, break integrity, or introduce a security vulnerability.
 
-Test cần xác minh nhiều hơn việc mã hóa xong rồi giải mã ra đúng plaintext. Hệ thống còn phải từ chối ciphertext bị sửa, dùng đúng key và algorithm, kiểm tra metadata, xử lý key rotation, không làm lộ bí mật và hoạt động đúng khi KMS/HSM gặp sự cố.
+Tests must verify more than encrypting and decrypting back to the right plaintext. The system must also reject modified ciphertexts, use the right key and algorithm, validate metadata, handle key rotation, avoid leaking secrets, and behave properly when KMS/HSM experiences failures.
 
-Một test suite tốt cung cấp bằng chứng cho cả correctness lẫn security properties. Nó cũng giúp phát hiện regression khi đổi provider, thư viện, cấu hình, format lưu trữ hoặc quy trình quản lý key.
+A good test suite provides evidence for both correctness and security properties. It also helps detect regressions when changing providers, libraries, configurations, storage formats, or key management workflows.
 
-## 2. Những lớp kiểm thử cần có
+## 2. Required testing layers
 
-| Lớp test | Mục đích | Ví dụ |
+| Test layer | Purpose | Example |
 |---|---|---|
-| Unit test | Kiểm tra một hàm hoặc lớp crypto | AES-GCM encrypt/decrypt, input validation |
-| Known-answer test (KAT) | So kết quả với test vector độc lập | NIST AES-GCM vector |
-| Negative/security test | Xác minh dữ liệu sai bị từ chối | Tampered tag, wrong key, wrong AAD |
-| Property test | Kiểm tra tính chất trên nhiều input | Round-trip với nhiều kích thước dữ liệu |
-| Integration test | Kiểm tra ranh giới provider/KMS/HSM | Wrap/unwrap DEK, permission |
-| System test | Kiểm tra luồng end-to-end | API lưu và đọc ciphertext |
-| Operational test | Kiểm tra vận hành và phục hồi | Rotation, backup/restore, outage |
-| Performance/load test | Đo latency, throughput và giới hạn | Concurrent encrypt/decrypt |
+| Unit test | Test a single crypto function or class | AES-GCM encrypt/decrypt, input validation |
+| Known-answer test (KAT) | Compare output against independent test vectors | NIST AES-GCM vectors |
+| Negative/security test | Verify invalid data is rejected | Tampered tag, wrong key, wrong AAD |
+| Property test | Verify properties across diverse inputs | Round-trip with varying data sizes |
+| Integration test | Test provider/KMS/HSM boundaries | Wrap/unwrap DEK, permissions |
+| System test | Test end-to-end flows | API storing and reading ciphertext |
+| Operational test | Test operations and recovery | Rotation, backup/restore, outage |
+| Performance/load test | Measure latency, throughput, and limits | Concurrent encrypt/decrypt |
 
-Không thay thế một lớp bằng lớp khác. Unit test nhanh nhưng không chứng minh KMS policy đúng; integration test thật giúp kiểm tra provider nhưng không nên là cách duy nhất để kiểm tra mọi trường hợp biên.
+Do not substitute one layer for another. Unit tests are fast but do not prove KMS policies are right; real integration tests verify providers but should not be the only way to test every edge case.
 
 ```mermaid
 flowchart TD
@@ -47,81 +47,81 @@ flowchart TD
     GATE -->|Yes| REL[Approve release]
 ```
 
-## 3. Xác định security properties trước khi viết test
+## 3. Defining security properties before writing tests
 
-Trước khi tạo test case, xác định hệ thống phải bảo đảm điều gì:
+Before creating test cases, determine what the system must guarantee:
 
-- **Confidentiality:** người không có key không đọc được plaintext.
-- **Integrity:** ciphertext hoặc metadata bị sửa phải bị phát hiện khi dùng AEAD.
-- **Authenticity:** chỉ principal/key được phép mới thực hiện được operation tương ứng.
-- **Key separation:** key cho purpose hoặc tenant này không được dùng thay key của purpose/tenant khác.
-- **Correctness:** dữ liệu hợp lệ được khôi phục nguyên vẹn.
-- **Availability/recovery:** dữ liệu vẫn đọc được theo chính sách khi rotate hoặc restore key.
-- **Auditability:** thao tác được ghi nhận mà không lộ secret.
+- **Confidentiality:** parties without the key cannot read the plaintext.
+- **Integrity:** modified ciphertext or metadata must be detected when using AEAD.
+- **Authenticity:** only authorized principals/keys can perform the corresponding operations.
+- **Key separation:** a key for one purpose or tenant must not be used in place of a key for another purpose/tenant.
+- **Correctness:** valid data is recovered intact.
+- **Availability/recovery:** data remains readable per policy when rotating or restoring keys.
+- **Auditability:** operations are recorded without leaking secrets.
 
-Mỗi property cần có test dương và test âm. Ví dụ, kiểm tra decrypt thành công với đúng key phải đi cùng test decrypt thất bại với key khác.
+Each property needs both positive and negative tests. For example, verifying successful decryption with the right key must be paired with verifying decryption failure with a different key.
 
-## 4. Round-trip test không đủ
+## 4. Round-trip tests are not enough
 
-Round-trip test mã hóa plaintext rồi giải mã và so sánh kết quả:
+A round-trip test encrypts plaintext, then decrypts it and compares the result:
 
 ```text
 plaintext -> encrypt(key) -> ciphertext -> decrypt(key) -> plaintext'
 assert plaintext' == plaintext
 ```
 
-Test này hữu ích để phát hiện lỗi cơ bản nhưng có thể bỏ sót nhiều lỗi:
+This test is useful for catching basic mistakes, but it can miss many bugs:
 
-- Encrypt và decrypt cùng dùng một implementation sai theo cùng cách.
-- Test không phát hiện ciphertext có thể bị sửa mà vẫn được chấp nhận.
-- Test không xác minh algorithm, key version, nonce hoặc AAD.
-- Test không phát hiện key dùng chung sai tenant/purpose.
-- Test không bao phủ rotation, serialization hoặc KMS permission.
+- Encrypt and decrypt both share the same broken implementation in the exact same way.
+- The test does not detect that modified ciphertext might still be accepted.
+- The test does not verify algorithm, key version, nonce, or AAD.
+- The test does not detect keys shared improperly across tenants/purposes.
+- The test does not cover rotation, serialization, or KMS permissions.
 
-Vì vậy, round-trip chỉ là một phần của test suite. Cần thêm known-answer, tampering, wrong-key, metadata, integration và operational tests.
+Therefore, round-trip testing is only one part of a test suite. Known-answer, tampering, wrong-key, metadata, integration, and operational tests are also needed.
 
-## 5. Test vector và known-answer test
+## 5. Test vectors and known-answer tests
 
-Known-answer test dùng một bộ input/output đã được công bố hoặc xác minh độc lập. Với AES-GCM, vector có thể gồm key, nonce, plaintext, AAD, ciphertext và authentication tag.
+Known-answer tests use a published or independently verified set of inputs/outputs. For AES-GCM, vectors may include key, nonce, plaintext, AAD, ciphertext, and authentication tag.
 
-KAT giúp phát hiện implementation hoặc provider không tuân theo thuật toán mong đợi. Nên dùng test vector từ nguồn chuẩn như NIST và kiểm tra đúng serialization/encoding của thư viện.
+KATs help detect implementations or providers that do not conform to the expected algorithm. Use test vectors from standard sources such as NIST and verify the library's exact serialization/encoding.
 
-Không tự tạo expected ciphertext bằng chính hàm đang được test rồi dùng kết quả đó làm expected value. Cách này chỉ lặp lại cùng lỗi nếu implementation sai. Khi so sánh kết quả, phải phân biệt ciphertext với tag và quy ước thư viện trả tag nối vào ciphertext hay tách riêng.
+Do not generate expected ciphertext using the function under test and then use that output as the expected value. That approach merely repeats the same bug if the implementation is wrong. When comparing results, distinguish ciphertext from tag and know whether the library appends the tag to the ciphertext or returns it separately.
 
-## 6. Kiểm thử AES-GCM/AEAD
+## 6. Testing AES-GCM/AEAD
 
-AES-GCM là authenticated encryption with associated data (AEAD). Nó cung cấp confidentiality và integrity/authenticity cho ciphertext cùng AAD.
+AES-GCM is authenticated encryption with associated data (AEAD). It provides confidentiality and integrity/authenticity for ciphertext along with AAD.
 
-Một lần encrypt thường sử dụng:
+A single encryption typically uses:
 
-- AES key có độ dài được profile cho phép, thường 128 hoặc 256 bit.
-- Nonce/IV 96 bit theo profile GCM thông dụng.
-- Plaintext cần bảo vệ.
-- AAD tùy chọn, được xác thực nhưng không mã hóa.
-- Authentication tag, thường dùng 128 bit.
+- An AES key of a profile-allowed length, typically 128 or 256 bits.
+- A 96-bit nonce/IV per common GCM profiles.
+- Plaintext to protect.
+- Optional AAD, which is authenticated but not encrypted.
+- An authentication tag, typically 128 bits.
 
-Test phải kiểm tra decrypt thành công với đúng key, nonce, AAD; và từ chối khi ciphertext, tag, nonce hoặc AAD không khớp. Với GCM, không được tái sử dụng nonce dưới cùng một key. Nonce reuse có thể làm suy yếu nghiêm trọng cả confidentiality và integrity.
+Tests must verify decryption succeeds with the right key, nonce, and AAD, and is rejected when ciphertext, tag, nonce, or AAD mismatches. With GCM, never reuse a nonce under the same key. Nonce reuse can severely compromise both confidentiality and integrity.
 
-## 7. Nonce và IV test
+## 7. Nonce and IV tests
 
-Nonce không cần bí mật, nhưng phải tuân thủ yêu cầu của mode. Với AES-GCM, mỗi lần encryption dưới cùng một key phải có nonce duy nhất.
+Nonces do not need to be secret, but must satisfy mode requirements. For AES-GCM, every encryption under the same key must have a unique nonce.
 
-Test nên kiểm tra:
+Tests should verify:
 
-- Độ dài nonce đúng theo profile đã chọn.
-- Nonce được lưu cùng ciphertext để decrypt.
-- Không tái sử dụng nonce khi cùng key mã hóa nhiều message.
-- Nonce generator xử lý concurrency và restart theo thiết kế.
-- Khi rotate key, nonce namespace/counter không gây collision với key version khác nếu thiết kế yêu cầu uniqueness toàn cục.
-- Nonce không bị cắt, đổi endian hoặc chuyển encoding sai khi serialize.
+- Nonce length conforms to the selected profile.
+- The nonce is stored with the ciphertext for decryption.
+- Nonces are not reused when encrypting multiple messages with the same key.
+- The nonce generator handles concurrency and restarts as designed.
+- Upon key rotation, the nonce namespace/counter does not collide with another key version if design requires global uniqueness.
+- The nonce is not truncated, endian-swapped, or mis-encoded during serialization.
 
-Sinh nonce ngẫu nhiên 96 bit có xác suất collision khác 0. Với volume cao, phải đặt giới hạn invocation per key và đánh giá collision risk; có thể cần counter/sequence strategy được quản lý bền vững. Một test vài trăm lần không chứng minh uniqueness trong production.
+Random 96-bit nonce generation has a non-zero collision probability. At high volumes, set an invocation limit per key and evaluate collision risk; a durably managed counter/sequence strategy may be required. Testing a few hundred iterations does not prove uniqueness in production.
 
-## 8. AAD test
+## 8. AAD tests
 
-AAD là dữ liệu được xác thực nhưng không được mã hóa. Nó phù hợp để ràng buộc ciphertext với metadata như tenant ID, record ID, schema version hoặc purpose.
+AAD is data that is authenticated but not encrypted. It is well-suited for binding ciphertext to metadata such as tenant ID, record ID, schema version, or purpose.
 
-Ví dụ AAD:
+Example AAD:
 
 ```text
 tenant=tenant-42
@@ -130,165 +130,165 @@ purpose=invoice-data
 format=v2
 ```
 
-Test cần xác minh:
+Tests must verify:
 
-- Decrypt thành công với đúng AAD.
-- Decrypt thất bại khi tenant, record, purpose hoặc version thay đổi.
-- Cách serialize AAD ổn định giữa các phiên bản ứng dụng.
-- Không bỏ qua AAD khi field bị thiếu.
-- Metadata nhạy cảm không bị đưa vào AAD một cách không cần thiết vì AAD không được mã hóa.
+- Decryption succeeds with the right AAD.
+- Decryption fails when tenant, record, purpose, or version changes.
+- AAD serialization remains stable across application versions.
+- AAD is not skipped when a field is missing.
+- Sensitive metadata is not unnecessarily placed into AAD since AAD is unencrypted.
 
-Hai bên phải tạo cùng byte sequence AAD. Nên dùng canonical encoding có version, độ dài hoặc định dạng không nhập nhằng; nối chuỗi tùy tiện có thể tạo nhiều cấu trúc khác nhau nhưng cùng byte representation.
+Both sides must construct the exact same AAD byte sequence. Use canonical encoding with version, length, or unambiguous formatting; arbitrary string concatenation can allow different structures to produce identical byte representations.
 
-## 9. Kiểm thử authentication tag
+## 9. Testing authentication tags
 
-Với AEAD, tag xác nhận ciphertext và AAD chưa bị sửa theo key/nonce tương ứng. Nếu tag không hợp lệ, decrypt phải thất bại và plaintext không được trả về cho caller.
+With AEAD, the tag confirms that ciphertext and AAD have not been modified under the corresponding key/nonce. If the tag is invalid, decryption must fail and plaintext must not be returned to the caller.
 
-Các trường hợp cần test:
+Cases to test:
 
-- Tag bị thay đổi một bit.
-- Tag bị cắt ngắn hoặc thiếu.
-- Ciphertext bị thay đổi.
-- Nonce bị thay đổi.
-- AAD bị thay đổi.
-- Tag thuộc một message khác.
-- Ciphertext/tag bị ghép từ hai record khác nhau.
+- Tag modified by one bit.
+- Tag truncated or missing.
+- Ciphertext modified.
+- Nonce modified.
+- AAD modified.
+- Tag from a different message.
+- Ciphertext/tag spliced from two different records.
 
-Không xử lý lỗi tag bằng cách trả về plaintext một phần hoặc fallback sang decrypt không xác thực. API ở tầng ứng dụng nên chuyển lỗi thành kết quả thất bại an toàn và tránh phân biệt chi tiết giúp attacker xây dựng oracle.
+Do not handle tag errors by returning partial plaintext or falling back to unauthenticated decryption. Application-layer APIs should translate errors into a safe failure outcome and avoid fine-grained error distinctions that help attackers build an oracle.
 
-## 10. Wrong-key và key-selection test
+## 10. Wrong-key and key-selection tests
 
-Decrypt với key khác phải thất bại đối với AEAD. Test nên dùng hai key độc lập, không dùng cùng key bytes với alias khác.
+Decryption with a different key must fail for AEAD. Tests should use two independent keys, not the same key bytes under a different alias.
 
-Kiểm tra cả key selection:
+Also test key selection:
 
-- Ciphertext mang `keyId`/`keyVersion` nào thì resolver phải chọn đúng key.
-- Unknown key ID phải bị từ chối.
-- Key bị disable/revoke không được dùng trái policy.
-- Key của tenant A không được dùng để giải mã record của tenant B.
-- Key dùng để sign không được dùng như encryption key nếu policy tách purpose.
-- Không fallback sang key mặc định khi metadata thiếu hoặc không hợp lệ.
+- The resolver selects the right key matching the ciphertext's `keyId`/`keyVersion`.
+- Unknown key IDs must be rejected.
+- Disabled/revoked keys must not be used contrary to policy.
+- Tenant A's key must not decrypt Tenant B's records.
+- Signing keys must not be used as encryption keys when policy separates purposes.
+- Do not fall back to a default key when metadata is missing or invalid.
 
-Key ID trong ciphertext envelope là metadata không đáng tin cho tới khi được xác thực và đối chiếu với inventory/policy.
+The key ID in a ciphertext envelope is untrusted metadata until authenticated and checked against inventory/policy.
 
-## 11. Input validation và boundary tests
+## 11. Input validation and boundary tests
 
-Crypto API phải xử lý input lỗi rõ ràng:
+Crypto APIs must handle invalid inputs clearly:
 
-- `null` key, nonce, ciphertext hoặc metadata.
-- Key có algorithm hoặc size không hỗ trợ.
-- Nonce sai độ dài.
-- Ciphertext ngắn hơn tag tối thiểu.
-- AAD quá lớn hoặc encoding không hợp lệ.
-- Payload rỗng, một byte, kích thước lớn và sát giới hạn.
-- Ciphertext bị truncate hoặc thêm byte ngoài format.
-- Key ID/version không tồn tại.
-- Metadata version không được hỗ trợ.
+- `null` key, nonce, ciphertext, or metadata.
+- Keys with unsupported algorithms or sizes.
+- Incorrect nonce lengths.
+- Ciphertext shorter than the minimum tag size.
+- Oversized AAD or invalid encoding.
+- Empty payloads, single-byte payloads, large payloads, and payloads near limits.
+- Truncated ciphertext or trailing bytes outside the format.
+- Non-existent key IDs/versions.
+- Unsupported metadata versions.
 
-Xác định giới hạn kích thước trước khi cấp phát buffer hoặc gọi KMS. Input quá lớn có thể gây memory exhaustion, CPU exhaustion hoặc chi phí KMS bất thường.
+Enforce size limits before allocating buffers or calling KMS. Oversized inputs can cause memory exhaustion, CPU exhaustion, or abnormal KMS costs.
 
-## 12. Encoding và serialization tests
+## 12. Encoding and serialization tests
 
-Ciphertext thường được lưu trong binary field hoặc chuyển sang Base64URL/Base64. Serialization sai có thể khiến dữ liệu không giải mã được hoặc thay đổi bytes.
+Ciphertext is often stored in binary fields or encoded as Base64URL/Base64. Serialization bugs can prevent decryption or alter bytes.
 
-Test cần bao gồm:
+Tests must include:
 
-- Binary round-trip qua database/file/message broker.
-- Base64URL padding và alphabet theo format đã chọn.
-- UTF-8 plaintext có tiếng Việt, emoji và ký tự combining.
-- Null byte và dữ liệu binary tùy ý.
-- JSON/CBOR/protobuf field mapping và versioning.
-- Nonce, tag, wrapped DEK và key ID không bị tráo field.
-- Backward compatibility khi đọc format version cũ.
+- Binary round-trip through databases/files/message brokers.
+- Base64URL padding and alphabet per the chosen format.
+- UTF-8 plaintext with Vietnamese characters, emojis, and combining characters.
+- Null bytes and arbitrary binary data.
+- JSON/CBOR/protobuf field mapping and versioning.
+- Ensuring nonce, tag, wrapped DEK, and key ID fields are not swapped.
+- Backward compatibility when reading older format versions.
 
-Không chuyển plaintext binary thành String mặc định. Chỉ decode UTF-8 khi plaintext thực sự là text và encoding đã được xác định.
+Do not convert binary plaintext to a default String. Decode UTF-8 only when plaintext is actually text and the encoding is defined.
 
-## 13. Kiểm thử key length và algorithm policy
+## 13. Testing key length and algorithm policy
 
-Test cần xác minh key được tạo hoặc nạp đúng loại:
+Tests must verify keys are generated or loaded with the right type:
 
-| Algorithm | Kiểm tra điển hình |
+| Algorithm | Typical checks |
 |---|---|
-| AES | Key length 128/192/256 bit theo policy/provider |
-| HMAC-SHA-256 | Secret key có entropy/length theo baseline |
-| RSA | Modulus size và public exponent theo profile |
-| EC | Curve được phép và key pair hợp lệ |
-| EdDSA | Key type/profile và provider support |
+| AES | Key length 128/192/256 bits per policy/provider |
+| HMAC-SHA-256 | Secret key with baseline entropy/length |
+| RSA | Modulus size and public exponent per profile |
+| EC | Allowed curve and valid key pair |
+| EdDSA | Key type/profile and provider support |
 
-Không chỉ kiểm tra `key.getAlgorithm()`. Cần kiểm tra key type, size/curve và provider metadata khi API hỗ trợ. Test phải từ chối algorithm ngoài allowlist, key size yếu hoặc key không phù hợp operation.
+Do not check only `key.getAlgorithm()`. Check key type, size/curve, and provider metadata where supported by the API. Tests must reject algorithms outside the allowlist, weak key sizes, or keys unsuitable for the operation.
 
-## 14. Test key separation và purpose binding
+## 14. Testing key separation and purpose binding
 
-Một key không nên được dùng cho nhiều purpose chỉ vì API cho phép. Test nên xác minh:
+One key should not be used for multiple purposes simply because the API permits it. Tests should verify:
 
-- Encryption key khác signing key.
-- KEK khác DEK.
-- Key giữa production và staging độc lập.
-- Key giữa tenant hoặc data domain được cô lập theo thiết kế.
-- Purpose trong metadata khớp policy và AAD/encryption context.
-- Key alias không trỏ nhầm sang key resource khác.
+- Encryption keys are distinct from signing keys.
+- KEKs are distinct from DEKs.
+- Production and staging keys are independent.
+- Keys across tenants or data domains are isolated as designed.
+- Purpose in metadata matches policy and AAD/encryption context.
+- Key aliases do not accidentally point to a different key resource.
 
-Thử truy cập chéo tenant, chéo environment và chéo purpose. Tất cả phải bị từ chối hoặc bị giới hạn theo policy.
+Test cross-tenant, cross-environment, and cross-purpose access. All must be denied or restricted per policy.
 
-## 15. Envelope encryption test
+## 15. Envelope encryption tests
 
-Envelope encryption thường dùng DEK để mã hóa dữ liệu và KEK để wrap DEK. Test cần kiểm tra toàn bộ chuỗi:
+Envelope encryption typically uses a DEK to encrypt data and a KEK to wrap the DEK. Tests must verify the entire chain:
 
-1. Sinh DEK ngẫu nhiên.
-2. Encrypt plaintext bằng DEK và AEAD.
-3. Wrap DEK bằng KMS/HSM KEK.
-4. Lưu ciphertext, nonce, tag, AAD, wrapped DEK và key reference.
-5. Khi đọc, unwrap DEK bằng đúng KEK và encryption context.
-6. Decrypt payload bằng DEK và xác thực AAD.
-7. Xóa/giải phóng reference plaintext DEK theo khả năng runtime.
+1. Generate a random DEK.
+2. Encrypt plaintext using the DEK and AEAD.
+3. Wrap the DEK with the KMS/HSM KEK.
+4. Store ciphertext, nonce, tag, AAD, wrapped DEK, and key reference.
+5. On read, unwrap the DEK with the right KEK and encryption context.
+6. Decrypt the payload with the DEK and verify AAD.
+7. Clear/release plaintext DEK references as supported by the runtime.
 
-Test phải xác minh ciphertext không giải mã được nếu wrapped DEK, KEK, context hoặc AAD sai. Phân biệt encryption context do KMS xác thực với AAD dùng trong AES-GCM; hai thứ có thể chứa thông tin tương tự nhưng được kiểm tra ở hai ranh giới khác nhau.
+Tests must verify ciphertext cannot be decrypted if the wrapped DEK, KEK, context, or AAD is wrong. Distinguish KMS-authenticated encryption context from AAD used in AES-GCM; both may contain similar information, but they are verified at different boundaries.
 
 ## 16. KMS/HSM integration tests
 
-Integration test cần kiểm tra các hành vi thật của provider:
+Integration tests must verify actual provider behaviors:
 
-- Workload identity được xác thực đúng.
-- Principal có quyền đúng operation trên đúng key.
-- `GenerateDataKey`, `Encrypt`, `Decrypt`, `WrapKey`, `UnwrapKey` hoặc `Sign` được gọi đúng semantics.
-- Key policy và encryption context được enforce.
-- Key disabled, pending deletion hoặc revoked được xử lý theo policy.
-- Timeout, throttling và service unavailable không làm lộ plaintext.
-- Audit event có principal, key ID, operation và request ID.
+- Workload identity is authenticated properly.
+- The principal has permissions for the right operation on the right key.
+- `GenerateDataKey`, `Encrypt`, `Decrypt`, `WrapKey`, `UnwrapKey`, or `Sign` are called with accurate semantics.
+- Key policies and encryption contexts are enforced.
+- Disabled, pending deletion, or revoked keys are handled per policy.
+- Timeouts, throttling, and service unavailability do not leak plaintext.
+- Audit events contain principal, key ID, operation, and request ID.
 
-Dùng sandbox account, test partition hoặc test key. Không chạy test destructive trên key production hoặc dữ liệu production.
+Use sandbox accounts, test partitions, or test keys. Do not run destructive tests on production keys or production data.
 
-## 17. Rotation và backward decryption tests
+## 17. Rotation and backward decryption tests
 
-Khi rotate key, hệ thống thường phải đọc ciphertext được tạo bởi key version cũ trong một khoảng thời gian. Test cần xác minh:
+When rotating keys, systems often must read ciphertext created by old key versions for a period of time. Tests must verify:
 
-- Ciphertext mới dùng key version mới.
-- Ciphertext cũ vẫn decrypt được bằng key version cũ khi còn được phép.
-- Metadata resolver chọn đúng version cho từng record.
-- Không vô tình ghi dữ liệu mới bằng key đã retire.
-- Sau khi policy revoke key cũ, hệ thống từ chối theo đúng kế hoạch.
-- Rewrap DEK không làm thay đổi plaintext hoặc AAD.
-- Backup/restore vẫn có đủ key version để đọc dữ liệu cần giữ.
+- New ciphertext uses the new key version.
+- Old ciphertext remains decryptable with the old key version while permitted.
+- Metadata resolvers select the right version for each record.
+- New data is not accidentally written using a retired key.
+- Once policy revokes the old key, the system denies it as planned.
+- Rewrapping the DEK does not alter plaintext or AAD.
+- Backups/restores retain sufficient key versions to read retained data.
 
-Không xóa key cũ ngay khi key mới được tạo. Retirement cần dựa trên dependency scan, retention và recovery evidence.
+Do not delete an old key immediately when a new key is created. Retirement must be based on dependency scans, retention, and recovery evidence.
 
-## 18. Backup và restore tests
+## 18. Backup and restore tests
 
-Backup của ciphertext mà thiếu key hoặc metadata cần thiết có thể không khôi phục được dữ liệu. Test recovery phải bao phủ:
+Ciphertext backups lacking necessary keys or metadata may make data unrecoverable. Recovery tests must cover:
 
-- Backup ciphertext, nonce, tag, AAD và wrapped DEK.
-- Backup/replication key metadata và version reference.
-- KMS/HSM key backup hoặc recovery theo cơ chế được hỗ trợ.
-- Khôi phục sang environment/region được phép.
-- Kiểm tra authorization và encryption context sau restore.
-- Decrypt sample record và so sánh hash/plaintext test fixture.
-- Xác minh audit trail cho restore và key access.
+- Backing up ciphertext, nonce, tag, AAD, and wrapped DEK.
+- Backing up/replicating key metadata and version references.
+- KMS/HSM key backup or recovery via supported mechanisms.
+- Restoring to permitted environments/regions.
+- Verifying authorization and encryption context after restore.
+- Decrypting sample records and comparing against test fixture hashes/plaintexts.
+- Verifying the audit trail for restore and key access.
 
-Một job backup thành công không chứng minh dữ liệu có thể decrypt. Chỉ restore test định kỳ mới kiểm tra được chuỗi dependency thực tế.
+A successful backup job does not prove data can be decrypted. Only periodic restore tests verify the actual dependency chain.
 
-## 19. Java JCA: AES-GCM implementation cho test
+## 19. Java JCA: AES-GCM implementation for testing
 
-Ví dụ Java 17 dưới đây mô hình hóa AES-GCM. Nonce được cấp qua `NonceSource` để test có thể kiểm soát; production cần triển khai nguồn nonce phù hợp và bảo đảm không tái sử dụng nonce dưới cùng một key.
+The Java 17 example below models AES-GCM. Nonces are supplied via `NonceSource` so tests can control them; production must implement an appropriate nonce source and guarantee nonces are never reused under the same key.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -359,11 +359,11 @@ final class AesGcm {
 }
 ```
 
-`Cipher.doFinal` xác minh tag trước khi trả plaintext thành công. Ứng dụng cần xử lý `AEADBadTagException` như một lỗi xác thực và không fallback sang chế độ không xác thực. Defensive copy trong record tránh caller sửa array đã lưu sau khi tạo object. Đây là ví dụ minh họa; production còn cần quản lý nonce uniqueness, giới hạn input, metadata version và error handling.
+`Cipher.doFinal` verifies the tag before returning plaintext on success. Applications must handle `AEADBadTagException` as an authentication error and not fall back to unauthenticated modes. Defensive copying in the record prevents callers from mutating stored arrays after object creation. This is an illustrative example; production also requires nonce uniqueness management, input limits, metadata versioning, and error handling.
 
-## 20. Java JUnit: round-trip và tampering tests
+## 20. Java JUnit: round-trip and tampering tests
 
-Ví dụ JUnit 5 sau kiểm tra round-trip, wrong key, AAD bị sửa và ciphertext/tag bị thay đổi. Nonce nguồn đếm chỉ dùng trong test để kết quả dễ lặp lại; tuyệt đối không dùng counter reset theo process làm nonce production nếu không có cơ chế uniqueness bền vững.
+The JUnit 5 example below tests round-trip, wrong key, modified AAD, and altered ciphertext/tag. The counter nonce source is used only in tests for repeatability; never use a per-process resetting counter as a production nonce without a durable uniqueness mechanism.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -402,7 +402,7 @@ final class AesGcmTest {
 
     @Test
     void roundTripPreservesPlaintext() throws Exception {
-        byte[] plaintext = "Dữ liệu hóa đơn".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] plaintext = "Invoice data".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] aad = "tenant-42|invoice-9|v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
         Ciphertext encrypted = AesGcm.encrypt(key, plaintext, aad, nonceSource);
@@ -484,295 +484,295 @@ final class AesGcmTest {
 }
 ```
 
-Test dùng `AEADBadTagException` cho sai key/AAD/tag theo provider chuẩn. Một số provider có thể bọc exception khác ở tầng cao hơn; application test nên kiểm tra contract lỗi công khai của adapter thay vì phụ thuộc message của provider.
+The test uses `AEADBadTagException` for wrong key/AAD/tag under standard providers. Some providers may wrap different exceptions at a higher layer; application tests should check the adapter's public error contract rather than relying on provider messages.
 
-## 21. Test nonce uniqueness và concurrency
+## 21. Testing nonce uniqueness and concurrency
 
-Nonce reuse là lỗi nghiêm trọng với GCM. Test cần tập trung vào cơ chế cấp nonce thực tế, không chỉ kiểm tra độ dài.
+Nonce reuse is a critical vulnerability for GCM. Tests should focus on the actual nonce allocation mechanism, not merely its length.
 
-Các hướng kiểm tra:
+Verification approaches:
 
-- Với counter-based nonce, xác minh counter tăng đơn điệu và không reset khi restart/scale-out.
-- Với distributed workers, xác minh mỗi worker có namespace/prefix riêng hoặc dùng allocator chung an toàn.
-- Với random nonce, theo dõi số lần dùng trên mỗi key và tuân thủ giới hạn collision risk của profile.
-- Chạy test concurrent để tìm race condition trong allocator.
-- Kiểm tra overflow và hành vi khi hết nonce space: phải dừng hoặc rotate key, không wrap counter.
-- Kiểm tra backup/restore không khôi phục counter về giá trị cũ trong khi key vẫn tiếp tục được dùng.
+- For counter-based nonces, verify the counter increments monotonically and does not reset on restart/scale-out.
+- For distributed workers, verify each worker has a dedicated namespace/prefix or uses a safe shared allocator.
+- For random nonces, track usage counts per key and adhere to the profile's collision risk limit.
+- Run concurrency tests to detect race conditions in the allocator.
+- Test overflow and behavior when nonce space is exhausted: must stop or rotate the key, never wrap the counter.
+- Verify backup/restore does not roll back the counter to an older value while the key remains in use.
 
-Một test concurrency có thể thu thập nonce từ nhiều thread rồi xác minh không có duplicate trong tập test. Kết quả này là bằng chứng cho implementation trong test window, không phải chứng minh toán học cho mọi lần chạy.
+A concurrency test can collect nonces across multiple threads and verify zero duplicates within the test set. That result provides evidence for the implementation during the test window, not a mathematical proof for every run.
 
-## 22. Test empty, binary và large payload
+## 22. Testing empty, binary, and large payloads
 
-AES-GCM có thể xử lý plaintext rỗng, nhưng vẫn tạo authentication tag. Test nên bao gồm:
+AES-GCM can process empty plaintext and still produces an authentication tag. Tests should include:
 
-- Empty plaintext và empty AAD.
-- Một byte, block boundary và dữ liệu không chia hết cho block.
-- UTF-8 tiếng Việt, emoji và combining character.
-- Binary chứa `0x00`, `0xFF` và mọi byte value.
-- Payload gần giới hạn ứng dụng.
-- Payload lớn theo chunking/streaming API nếu hệ thống hỗ trợ.
+- Empty plaintext and empty AAD.
+- Single byte, block boundaries, and non-block-aligned data sizes.
+- Vietnamese UTF-8 text, emojis, and combining characters.
+- Binary data containing `0x00`, `0xFF`, and all byte values.
+- Payloads near application limits.
+- Large payloads via chunking/streaming APIs if supported.
 
-Nếu dùng streaming encryption, test phải xác minh thứ tự chunk, final tag, abort giữa chừng và không công bố plaintext chưa được xác thực. Với GCM, không được xử lý dữ liệu giải mã trước khi tag cuối cùng được xác minh.
+If using streaming encryption, tests must verify chunk ordering, final tag, mid-stream abort, and ensuring unauthenticated plaintext is never released. With GCM, decrypted data must not be processed until the final tag is verified.
 
-## 23. Test deterministic vectors và randomized properties
+## 23. Testing deterministic vectors and randomized properties
 
-Hai nhóm test có mục đích khác nhau:
+These two test groups serve different purposes:
 
-- **Deterministic vector:** dùng key, nonce, plaintext và AAD cố định để so output với expected value độc lập.
-- **Randomized/property test:** sinh nhiều plaintext, AAD và key để kiểm tra round-trip, không crash và xử lý boundary.
+- **Deterministic vector:** uses fixed key, nonce, plaintext, and AAD to compare output against an independent expected value.
+- **Randomized/property test:** generates diverse plaintexts, AADs, and keys to verify round-trip, crash resistance, and boundary handling.
 
-KAT phải tái lập chính xác. Property test có thể dùng seed được ghi lại để tái tạo failure. Không dùng random test thay cho KAT, và không xem một bộ test random pass là bằng chứng thuật toán an toàn.
+KATs must be strictly reproducible. Property tests can log their seed to reproduce failures. Never substitute random tests for KATs, and never treat a passing random test suite as proof that an algorithm is secure.
 
-Test randomness cần kiểm tra API gọi đúng CSPRNG/provider và không dùng `java.util.Random` để sinh key/nonce. Statistical test trên một lượng nhỏ output không chứng minh entropy hoặc chất lượng CSPRNG.
+Randomness tests should verify that APIs invoke the right CSPRNG/provider and do not use `java.util.Random` to generate keys/nonces. Statistical tests over small output samples do not prove entropy or CSPRNG quality.
 
-## 24. Serialization, schema version và metadata migration
+## 24. Serialization, schema versions, and metadata migration
 
-Ciphertext thường được lưu cùng metadata như:
+Ciphertext is typically stored with metadata such as:
 
 - Format version.
-- Algorithm và tag length.
+- Algorithm and tag length.
 - Key ID/version.
 - Nonce/IV.
-- AAD hoặc metadata cần tái tạo AAD.
-- Ciphertext và authentication tag.
-- Wrapped DEK và KEK reference nếu dùng envelope encryption.
+- AAD or metadata needed to reconstruct AAD.
+- Ciphertext and authentication tag.
+- Wrapped DEK and KEK reference if using envelope encryption.
 
-Test migration cần đọc format cũ, ghi format mới và từ chối version không được hỗ trợ. Không lấy `alg` hoặc `keyId` từ payload không tin cậy rồi thực thi tùy ý; phải kiểm tra allowlist và binding với key inventory.
+Migration tests must read legacy formats, write new formats, and reject unsupported versions. Do not take `alg` or `keyId` from an untrusted payload and execute arbitrarily; check an allowlist and bind against the key inventory.
 
-Nếu AAD được tạo từ metadata, phải xác minh metadata không bị sửa ngoài authenticated boundary. Có thể cần đưa canonical metadata vào AAD và kiểm tra lại sau khi decrypt.
+If AAD is constructed from metadata, verify metadata cannot be modified outside the authenticated boundary. Canonical metadata may need to be included in AAD and re-checked after decryption.
 
-## 25. Test key rotation và key revocation
+## 25. Testing key rotation and key revocation
 
-Test rotation cần xác minh luồng writer/reader qua nhiều version:
+Rotation tests must verify writer/reader flows across multiple versions:
 
-1. Tạo ciphertext bằng key version 1.
-2. Tạo key version 2 và chuyển writer sang version 2.
-3. Decrypt ciphertext version 1 bằng key version 1 khi policy còn cho phép.
-4. Decrypt ciphertext version 2 bằng key version 2.
-5. Rewrap/re-encrypt dữ liệu theo kế hoạch.
-6. Disable/revoke version 1 và xác minh hành vi từ chối đúng policy.
-7. Khôi phục backup và xác minh key version cần thiết vẫn có sẵn.
+1. Create ciphertext with key version 1.
+2. Create key version 2 and switch writers to version 2.
+3. Decrypt version 1 ciphertext with key version 1 while permitted by policy.
+4. Decrypt version 2 ciphertext with key version 2.
+5. Rewrap/re-encrypt data as planned.
+6. Disable/revoke version 1 and verify rejection behavior matches policy.
+7. Restore backups and verify necessary key versions remain available.
 
-Không test revocation bằng cách phá hủy key duy nhất chứa dữ liệu quan trọng. Dùng key test riêng và môi trường có thể phục hồi.
+Do not test revocation by destroying the sole key holding critical data. Use dedicated test keys and a recoverable environment.
 
-## 26. Negative tests cho authorization và tenant isolation
+## 26. Negative tests for authorization and tenant isolation
 
-Encryption có thể đúng về mặt thuật toán nhưng sai về authorization. Test nên xác minh:
+Encryption can be algorithmically sound yet wrong in authorization. Tests should verify:
 
-- Principal không có quyền decrypt bị từ chối.
-- Workload tenant A không decrypt ciphertext của tenant B.
-- Staging identity không truy cập production key.
-- Read-only/auditor identity không gọi decrypt.
-- Key disabled, scheduled for deletion hoặc revoked không được dùng ngoài policy.
-- Encryption context sai bị KMS từ chối.
-- Key reference giả hoặc unknown bị từ chối, không fallback.
-- Permission cache không tiếp tục cấp quyền sau revoke quá thời gian policy cho phép.
+- Principals without decrypt permission are denied.
+- Tenant A workloads cannot decrypt Tenant B ciphertexts.
+- Staging identities cannot access production keys.
+- Read-only/auditor identities cannot invoke decrypt.
+- Disabled, scheduled for deletion, or revoked keys are not used outside policy.
+- Wrong encryption contexts are rejected by KMS.
+- Spoofed or unknown key references are rejected without fallback.
+- Permission caches do not continue granting access after revocation beyond the policy window.
 
-Không chỉ assert HTTP 403/exception; cần kiểm tra không có plaintext được trả về, không có side effect và audit ghi đúng principal/action/decision.
+Do not assert only HTTP 403/exceptions; verify no plaintext is returned, no side effects occur, and audits log the right principal/action/decision.
 
-## 27. Failure injection và resilience tests
+## 27. Failure injection and resilience tests
 
-KMS/HSM hoặc provider có thể timeout, throttling, network partition hoặc trả lỗi tạm thời. Test cần mô phỏng:
+KMS/HSM or providers can time out, throttle, experience network partitions, or return transient errors. Tests must simulate:
 
-- KMS unavailable trước khi encrypt/decrypt.
-- Timeout sau khi server đã thực hiện operation nhưng client chưa nhận response.
-- Retry lặp lại request.
-- HSM session hết hạn hoặc slot/partition không sẵn sàng.
-- Credential hết hạn hoặc workload identity federation lỗi.
-- Audit sink không nhận event.
-- Key bị disable trong lúc workload đang chạy.
-- Provider đổi hoặc thiếu algorithm support sau upgrade.
+- KMS unavailable before encrypt/decrypt.
+- Timeout after the server executed the operation but before the client received the response.
+- Repeated request retries.
+- Expired HSM sessions or unavailable slots/partitions.
+- Expired credentials or broken workload identity federation.
+- Audit sink failing to receive events.
+- Keys disabled while workloads are running.
+- Provider changes or missing algorithm support after upgrades.
 
-Retry phải phân biệt lỗi transient với lỗi authentication/tag/policy. Không retry vô hạn khi sai key hoặc tag; không tự fallback sang key khác. Với encrypt, retry sau timeout phải xử lý nguy cơ nonce reuse và duplicate record theo thiết kế idempotent.
+Retries must distinguish transient errors from authentication/tag/policy errors. Do not retry infinitely on wrong key or tag; never automatically fall back to another key. For encryption, retrying after a timeout must address nonce reuse risk and duplicate records via an idempotent design.
 
-## 28. Concurrency và performance tests
+## 28. Concurrency and performance tests
 
-Test tải cần đo latency, throughput, allocation, queueing và KMS request rate. Với Java, kiểm tra việc tạo `Cipher` instance theo từng operation/thread vì `Cipher` không được thiết kế để dùng chung đồng thời giữa các thread.
+Load tests should measure latency, throughput, allocations, queueing, and KMS request rates. In Java, verify that `Cipher` instances are created per operation/thread since `Cipher` is not designed for concurrent sharing across threads.
 
-Đo riêng:
+Measure separately:
 
 - Local AES-GCM encrypt/decrypt.
-- KMS wrap/unwrap hoặc GenerateDataKey.
-- Network latency và retry.
+- KMS wrap/unwrap or GenerateDataKey.
+- Network latency and retries.
 - Serialization/deserialization.
 - Cold start/provider initialization.
 - Concurrent nonce allocation.
 
-Không đánh đổi nonce uniqueness, tag length hoặc key strength để đạt throughput. Đặt quota/rate limit và backpressure để tránh KMS cost spike hoặc denial of service.
+Do not trade off nonce uniqueness, tag length, or key strength for throughput. Apply quotas/rate limits and backpressure to prevent KMS cost spikes or denial of service.
 
-## 29. Provider, FIPS và compatibility tests
+## 29. Provider, FIPS, and compatibility tests
 
-Java JCA có thể chọn provider khác nhau tùy runtime và cấu hình. Test nên xác minh provider thực tế:
+Java JCA may choose different providers depending on runtime and configuration. Tests should verify the actual provider:
 
-- `Cipher.getInstance` chọn provider mong đợi.
-- AES key size và GCM parameters được hỗ trợ.
-- Provider không âm thầm fallback sang transformation khác.
-- JDK/provider upgrade không làm thay đổi ciphertext format.
-- HSM-backed key handle hoạt động qua đúng provider.
-- FIPS mode sử dụng module/provider đã được validation theo phạm vi yêu cầu.
+- `Cipher.getInstance` selects the expected provider.
+- AES key sizes and GCM parameters are supported.
+- Providers do not silently fall back to a different transformation.
+- JDK/provider upgrades do not alter ciphertext format.
+- HSM-backed key handles work through the right provider.
+- FIPS mode uses a validated module/provider within the required scope.
 
-Tên algorithm có trong JCA không chứng minh provider đã được FIPS validated. Nếu compliance yêu cầu, kiểm tra certificate, module version, operating mode và deployment boundary.
+An algorithm name appearing in JCA does not prove a provider is FIPS validated. If compliance requires it, verify certificates, module versions, operating modes, and deployment boundaries.
 
-## 30. Test logging, error handling và side-channel behavior
+## 30. Testing logging, error handling, and side-channel behavior
 
-Test phải bảo đảm lỗi crypto không làm lộ plaintext hoặc key material:
+Tests must ensure cryptographic errors do not expose plaintext or key material:
 
-- Log không chứa raw key, password, plaintext DEK hoặc bearer token.
-- Exception không trả về ciphertext/tag/AAD nhạy cảm ngoài policy.
-- API không phân biệt quá chi tiết lỗi giúp attacker dò ciphertext hoặc key.
-- Không trả plaintext một phần trước khi AEAD tag được xác minh.
-- Không lưu decrypted data vào temporary file không được bảo vệ.
-- Metrics không dùng raw key ID hoặc tenant secret làm label cardinality cao.
+- Logs contain no raw keys, passwords, plaintext DEKs, or bearer tokens.
+- Exceptions do not return sensitive ciphertext/tag/AAD outside policy.
+- APIs do not leak overly granular errors that help attackers probe ciphertexts or keys.
+- No partial plaintext is returned before AEAD tag verification.
+- Decrypted data is not written to unprotected temporary files.
+- Metrics do not use raw key IDs or tenant secrets as high-cardinality labels.
 
-Timing behavior của cryptographic provider thường khó kiểm chứng bằng unit test thông thường. Dùng primitive và provider được đánh giá, tránh tự viết constant-time crypto, và thực hiện security review cho các API lộ oracle.
+Timing behavior of cryptographic providers is generally hard to verify with ordinary unit tests. Use evaluated primitives and providers, avoid rolling your own constant-time crypto, and conduct security reviews for APIs that could expose oracles.
 
-## 31. Test backup, recovery và disaster recovery drill
+## 31. Testing backups, recovery, and disaster recovery drills
 
-Disaster recovery drill phải chứng minh tổ chức có thể khôi phục cả ciphertext lẫn khả năng truy cập key hợp lệ.
+Disaster recovery drills must prove the organization can recover both ciphertext and valid key access.
 
-Một drill có thể:
+A drill may:
 
-1. Khôi phục database/object store vào test environment.
-2. Khôi phục key reference, wrapped DEK và metadata.
-3. Xác minh KMS/HSM key backup/replica theo quy trình được hỗ trợ.
-4. Cấp workload identity tối thiểu cho recovery service.
-5. Decrypt sample records với đúng context/AAD.
-6. So sánh plaintext với test fixture hoặc digest đã lưu.
-7. Xác minh audit và approval cho thao tác restore.
-8. Thu hồi quyền tạm thời sau drill.
+1. Restore the database/object store to a test environment.
+2. Restore key references, wrapped DEKs, and metadata.
+3. Verify KMS/HSM key backups/replicas per supported procedures.
+4. Grant least-privilege workload identity to the recovery service.
+5. Decrypt sample records with the right context/AAD.
+6. Compare plaintext with test fixtures or stored digests.
+7. Verify audits and approvals for the restore operation.
+8. Revoke temporary permissions after the drill.
 
-Không export private key hoặc KEK ra ngoài boundary chỉ để làm DR test dễ hơn nếu kiến trúc yêu cầu key non-exportable.
+Do not export private keys or KEKs outside their boundaries just to make DR tests easier if architecture requires keys to be non-exportable.
 
-## 32. Test data và quản lý test key
+## 32. Test data and test key management
 
-Test phải dùng key và data fixture riêng. Không sao chép production key hoặc dữ liệu cá nhân vào local test, CI artifact hoặc bug report.
+Tests must use dedicated keys and data fixtures. Do not copy production keys or personal data into local tests, CI artifacts, or bug reports.
 
-Nguyên tắc:
+Principles:
 
-- Sinh test key mới bằng CSPRNG hoặc KMS test account.
-- Dùng synthetic plaintext có cấu trúc gần thực tế.
-- Đặt owner, purpose và expiration cho test key.
-- Tách key theo CI job/environment khi cần.
-- Xóa/disable test key sau test theo lifecycle policy.
-- Không commit key bytes cố định vào repository.
-- Với KAT, dùng vector công khai được kiểm soát và chỉ dùng cho kiểm thử.
-- Giới hạn quyền đọc test artifact và log.
+- Generate fresh test keys via CSPRNG or a KMS test account.
+- Use synthetic plaintext structured similarly to real data.
+- Set owners, purposes, and expirations for test keys.
+- Isolate keys per CI job/environment when needed.
+- Delete/disable test keys after tests per lifecycle policy.
+- Do not commit fixed key bytes into repositories.
+- For KATs, use controlled public vectors strictly for testing.
+- Restrict read access to test artifacts and logs.
 
-Nếu test cần fixed key/nonce để tái lập vector, chỉ dùng trong test fixture cô lập; không tái sử dụng fixture đó để mã hóa dữ liệu thật.
+If a test requires fixed keys/nonces to reproduce vectors, use them only in isolated test fixtures; never reuse those fixtures to encrypt real data.
 
-## 33. Case study: lỗi AAD sau khi đổi schema
+## 33. Case study: AAD failure after schema change
 
-Một dịch vụ lưu hóa đơn bằng AES-GCM. Phiên bản đầu tạo AAD từ `tenantId + "|" + invoiceId`. Phiên bản sau thay đổi serializer và đưa thêm schema version nhưng một node cũ vẫn tạo AAD theo format trước đó. Ciphertext mới được ghi thành công, nhưng một số node không thể decrypt do AAD khác nhau.
+An invoice service stores invoices encrypted with AES-GCM. Version 1 constructed AAD from `tenantId + "|" + invoiceId`. A later version changed the serializer and added a schema version, but an older node still built AAD in the previous format. New ciphertexts were written successfully, but some nodes could not decrypt due to mismatched AADs.
 
-Test hiện tại chỉ có round-trip trong cùng phiên bản nên không phát hiện vấn đề. Nhóm bổ sung test compatibility giữa phiên bản, lưu AAD format version cùng ciphertext, dùng canonical encoding và tạo KAT cho metadata. Test negative xác minh đổi tenant hoặc invoice ID sẽ làm decrypt thất bại. Rollout giữ reader hỗ trợ format cũ trong thời gian migration; writer chỉ chuyển format mới sau khi toàn bộ reader đã sẵn sàng.
+Existing tests only ran round-trips within the same version and missed the issue. The team added cross-version compatibility tests, stored the AAD format version alongside ciphertext, adopted canonical encoding, and created KATs for metadata. Negative tests verified that changing tenant or invoice ID causes decryption to fail. Rollout kept readers supporting the old format during migration; writers switched to the new format only after all readers were ready.
 
-Bài học là AAD là một phần của authenticated contract. Nó cần versioning và backward compatibility giống ciphertext format, không được xem là chuỗi phụ có thể thay đổi tùy ý.
+The lesson is that AAD is part of the authenticated contract. It requires versioning and backward compatibility just like the ciphertext format, and must not be treated as an arbitrary auxiliary string.
 
-## 34. Checklist test encryption và decryption
+## 34. Encryption and decryption testing checklist
 
-- [ ] Có round-trip test với plaintext text và binary.
-- [ ] Có known-answer test từ test vector độc lập.
-- [ ] Có test wrong key, wrong nonce, wrong AAD và modified tag/ciphertext.
-- [ ] Có test nonce length, uniqueness, concurrency và restart behavior.
-- [ ] Có test key size, algorithm allowlist và provider selection.
-- [ ] Có test empty, boundary, large và malformed inputs.
-- [ ] Có test serialization, encoding và metadata version migration.
-- [ ] Có test key separation, tenant isolation và purpose binding.
-- [ ] Có test envelope encryption wrap/unwrap và encryption context.
-- [ ] Có test KMS/HSM permission, timeout, throttling và unavailable.
-- [ ] Có test rotation, old ciphertext decryption, revoke và rewrap.
-- [ ] Có test backup/restore và disaster recovery.
-- [ ] Có test concurrent load, nonce allocator và rate limits.
-- [ ] Có test log/error không lộ key hoặc plaintext.
-- [ ] Có test audit event và correlation ID.
-- [ ] Dùng test key/data riêng, không dùng production secret.
-- [ ] Có CI gate cho KAT, security negative tests và integration tests.
-- [ ] Có test compatibility trước khi đổi provider/JDK/schema.
+- [ ] Round-trip tests with both text and binary plaintexts.
+- [ ] Known-answer tests from independent test vectors.
+- [ ] Tests for wrong key, wrong nonce, wrong AAD, and modified tag/ciphertext.
+- [ ] Tests for nonce length, uniqueness, concurrency, and restart behavior.
+- [ ] Tests for key size, algorithm allowlist, and provider selection.
+- [ ] Tests for empty, boundary, large, and malformed inputs.
+- [ ] Tests for serialization, encoding, and metadata version migration.
+- [ ] Tests for key separation, tenant isolation, and purpose binding.
+- [ ] Tests for envelope encryption wrap/unwrap and encryption context.
+- [ ] Tests for KMS/HSM permissions, timeouts, throttling, and unavailability.
+- [ ] Tests for rotation, old ciphertext decryption, revocation, and rewrap.
+- [ ] Tests for backup/restore and disaster recovery.
+- [ ] Tests for concurrent load, nonce allocator, and rate limits.
+- [ ] Tests ensuring logs/errors do not expose keys or plaintext.
+- [ ] Tests for audit events and correlation IDs.
+- [ ] Dedicated test keys/data used, no production secrets.
+- [ ] CI gates for KATs, negative security tests, and integration tests.
+- [ ] Compatibility tests before changing providers/JDKs/schemas.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-**1. Round-trip test xác minh điều gì?**
+**1. What does a round-trip test verify?**
 
-Nó xác minh dữ liệu mã hóa rồi giải mã bằng đúng cấu hình được khôi phục nguyên vẹn.
+It verifies that data encrypted and then decrypted with the right configuration is recovered intact.
 
-**2. Vì sao round-trip không đủ?**
+**2. Why are round-trip tests not enough?**
 
-Nó có thể bỏ sót lỗi chung của encrypt/decrypt, tampering, key selection, AAD, rotation và provider.
+They can miss shared encrypt/decrypt bugs, tampering, key selection, AAD, rotation, and provider issues.
 
-**3. Known-answer test dùng để làm gì?**
+**3. What are known-answer tests used for?**
 
-So implementation với expected output độc lập từ test vector đáng tin cậy.
+Comparing an implementation against independent expected outputs from trusted test vectors.
 
-**4. AES-GCM cung cấp những thuộc tính nào?**
+**4. What properties does AES-GCM provide?**
 
-Confidentiality và integrity/authenticity cho ciphertext cùng AAD.
+Confidentiality and integrity/authenticity for ciphertext along with AAD.
 
-**5. Nonce GCM có cần bí mật không?**
+**5. Does a GCM nonce need to be secret?**
 
-Không, nhưng phải duy nhất dưới cùng một key theo profile GCM.
+No, but it must be unique under the same key per the GCM profile.
 
-**6. AAD có được mã hóa không?**
+**6. Is AAD encrypted?**
 
-Không. AAD được xác thực nhưng vẫn có thể đọc được.
+No. AAD is authenticated but remains readable.
 
-**7. Nếu tag không hợp lệ thì decrypt phải làm gì?**
+**7. What must decryption do if the tag is invalid?**
 
-Từ chối và không trả plaintext cho caller.
+Reject and return no plaintext to the caller.
 
-**8. Vì sao cần wrong-key test?**
+**8. Why are wrong-key tests needed?**
 
-Để xác minh key selection đúng và ciphertext không được giải mã bằng key không liên quan.
+To verify proper key selection and ensure ciphertext cannot be decrypted using unrelated keys.
 
-**9. Test nonce generator cần bao gồm gì?**
+**9. What should nonce generator tests cover?**
 
-Uniqueness, concurrency, restart, overflow và giới hạn sử dụng theo key.
+Uniqueness, concurrency, restarts, overflow, and per-key usage limits.
 
-**10. KMS encryption context khác GCM AAD thế nào?**
+**10. How does KMS encryption context differ from GCM AAD?**
 
-Chúng được xác thực ở các ranh giới khác nhau; encryption context gắn với KMS operation, còn GCM AAD gắn với payload AEAD.
+They are verified at different boundaries; encryption context binds to the KMS operation, whereas GCM AAD binds to the AEAD payload.
 
-**11. Envelope encryption test cần kiểm tra gì?**
+**11. What should envelope encryption tests verify?**
 
-Sinh DEK, encrypt payload, wrap/unwrap DEK, context, AAD và decrypt đúng.
+DEK generation, payload encryption, DEK wrap/unwrap, context, AAD, and accurate decryption.
 
-**12. Vì sao cần key rotation test?**
+**12. Why are key rotation tests needed?**
 
-Để bảo đảm dữ liệu cũ vẫn đọc được trong thời gian migration và key mới được dùng đúng.
+To ensure old data remains readable during migration and the new key is used properly.
 
-**13. Có nên destroy key cũ ngay sau rotation?**
+**13. Should old keys be destroyed immediately after rotation?**
 
-Không. Cần xử lý dependency, backup, retention và recovery trước.
+No. Dependencies, backups, retention, and recovery must be handled first.
 
-**14. Test serialization nên bao gồm gì?**
+**14. What should serialization tests cover?**
 
-Binary, Base64, UTF-8, nonce/tag mapping và format version compatibility.
+Binary, Base64, UTF-8, nonce/tag mapping, and format version compatibility.
 
-**15. Vì sao không dùng `java.util.Random` tạo nonce/key?**
+**15. Why shouldn't `java.util.Random` be used to generate nonces/keys?**
 
-Nó không phải CSPRNG và không phù hợp để sinh material mật mã.
+It is not a CSPRNG and is unsuitable for generating cryptographic material.
 
-**16. Test random có chứng minh CSPRNG an toàn không?**
+**16. Do random tests prove a CSPRNG is secure?**
 
-Không. Cần xác minh provider/API và đánh giá implementation; statistical test nhỏ không chứng minh entropy.
+No. Providers/APIs must be verified and implementations evaluated; small statistical tests do not prove entropy.
 
-**17. Vì sao không chia sẻ `Cipher` giữa nhiều thread?**
+**17. Why shouldn't a `Cipher` be shared across multiple threads?**
 
-`Cipher` có trạng thái và không được thiết kế để dùng đồng thời giữa các thread.
+`Cipher` is stateful and is not designed for concurrent use across threads.
 
-**18. Test backup thành công có chứng minh restore được không?**
+**18. Does a successful backup test prove restore works?**
 
-Không. Cần restore drill và decrypt dữ liệu mẫu với đầy đủ key dependency.
+No. A restore drill and sample data decryption with full key dependencies are required.
 
-**19. Có nên log plaintext khi decrypt lỗi để debug?**
+**19. Should plaintext be logged on decryption errors for debugging?**
 
-Không. Dùng correlation ID, key reference và error category; giữ plaintext khỏi log.
+No. Use correlation IDs, key references, and error categories; keep plaintext out of logs.
 
-**20. Vì sao cần test AAD compatibility?**
+**20. Why is AAD compatibility testing needed?**
 
-Thay đổi cách tạo AAD làm tag verification thất bại dù ciphertext và key không đổi.
+Changing how AAD is constructed causes tag verification to fail even if ciphertext and keys remain unchanged.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Test encryption và decryption phải chứng minh cả khả năng khôi phục dữ liệu hợp lệ lẫn khả năng từ chối dữ liệu sai hoặc bị sửa. Round-trip test là điểm bắt đầu; known-answer, tampering, wrong-key, nonce/AAD, serialization, key separation, envelope encryption, KMS/HSM, rotation và recovery mới tạo thành bộ kiểm thử đủ chiều sâu.
+Encryption and decryption tests must prove both the ability to recover valid data and the ability to reject invalid or modified data. Round-trip tests are a starting point; known-answer, tampering, wrong-key, nonce/AAD, serialization, key separation, envelope encryption, KMS/HSM, rotation, and recovery tests form a test suite with sufficient depth.
 
-Với Java, dùng JCA/provider đáng tin cậy và test rõ contract của AEAD. Với AES-GCM, bảo đảm nonce không bị tái sử dụng dưới cùng key, xác minh tag trước khi công bố plaintext và ràng buộc metadata qua AAD. Test key, test data, audit và CI pipeline phải được quản lý riêng khỏi production secret. Một hệ thống chỉ nên được đưa vào vận hành khi cả correctness, authorization, lifecycle và khả năng phục hồi đều đã được kiểm chứng.
+In Java, use trusted JCA/providers and explicitly test AEAD contracts. With AES-GCM, ensure nonces are never reused under the same key, verify tags before releasing plaintext, and bind metadata via AAD. Test keys, test data, audits, and CI pipelines must be managed separately from production secrets. A system should only be deployed to production once correctness, authorization, lifecycle, and recoverability have all been verified.

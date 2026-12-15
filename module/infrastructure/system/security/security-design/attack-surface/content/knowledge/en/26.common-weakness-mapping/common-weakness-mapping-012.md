@@ -1,16 +1,16 @@
 # Unsafe deserialization
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể nhận diện các luồng dữ liệu được deserialize từ nguồn không đáng tin cậy; giải thích vì sao việc khôi phục object graph có thể kích hoạt hành vi ngoài dự kiến; phân tích gadget chain, type confusion và rủi ro theo runtime/framework; phân biệt deserialization với parsing dữ liệu thông thường; đồng thời thiết kế format/schema an toàn, allowlist type, giới hạn tài nguyên và kiểm soát trust boundary. Bạn cũng sẽ biết cách kiểm kê entry point, đánh giá impact, kiểm thử trong môi trường được phê duyệt, giám sát dependency và xử lý dữ liệu serialized bị nghi ngờ.
+After this lesson, you can identify data flows deserialized from untrusted sources; explain why reconstructing object graphs can trigger unintended behavior; analyze gadget chains, type confusion, and runtime/framework-specific risks; distinguish deserialization from ordinary data parsing; and design safe formats/schemas, type allowlists, resource limits, and trust boundary controls. You will also learn how to inventory entry points, assess impact, test in approved environments, monitor dependencies, and handle suspected serialized payloads.
 
-## 1. Serialization và deserialization là gì?
+## 1. What are serialization and deserialization?
 
-**Serialization** chuyển một cấu trúc dữ liệu hoặc object trong bộ nhớ thành dạng có thể lưu trữ hoặc truyền đi, chẳng hạn JSON, XML, YAML, binary protocol hoặc định dạng object native của một ngôn ngữ.
+**Serialization** converts an in-memory data structure or object into a form suitable for storage or transmission, such as JSON, XML, YAML, binary protocols, or a language's native object format.
 
-**Deserialization** đọc dữ liệu đã serialized và tái tạo cấu trúc dữ liệu hoặc object trong bộ nhớ. Tùy định dạng và thư viện, quá trình này có thể chỉ tạo map/list/primitive hoặc khởi tạo class, khôi phục reference, gọi constructor, setter, callback hay hook của object.
+**Deserialization** reads serialized data and reconstructs the data structure or object in memory. Depending on the format and library, this process may merely construct maps/lists/primitives or instantiate classes, restore references, and invoke object constructors, setters, callbacks, or hooks.
 
-Ví dụ luồng thông thường:
+Typical flow example:
 
 ```text
 Application object
@@ -21,237 +21,237 @@ Application object
   -> application data/object
 ```
 
-Serialization hữu ích cho API, session, cache, message queue, file import/export, RPC, persistence và inter-service communication. Rủi ro phát sinh khi hệ thống coi dữ liệu serialized là đáng tin chỉ vì nó có định dạng hợp lệ hoặc đến từ một thành phần nội bộ.
+Serialization is useful for APIs, sessions, caches, message queues, file imports/exports, RPC, persistence, and inter-service communication. Risk arises when a system treats serialized data as trustworthy simply because its format is valid or it arrives from an internal component.
 
-Điểm quan trọng là deserialization có thể là một điểm thực thi logic. Với một số định dạng object native, dữ liệu có thể yêu cầu runtime tạo instance của class và phục hồi object graph. Nếu class hoặc dependency có hook nguy hiểm, quá trình này có thể dẫn đến file access, network access, command execution, thay đổi trạng thái hoặc lỗi tài nguyên.
+Crucially, deserialization can be a logic execution point. With certain native object formats, data can instruct the runtime to instantiate classes and restore an object graph. If classes or dependencies contain dangerous hooks, this process can lead to file access, network access, command execution, state modification, or resource exhaustion.
 
-## 2. Unsafe deserialization là gì?
+## 2. What is unsafe deserialization?
 
-**Unsafe deserialization** xảy ra khi ứng dụng tái tạo object hoặc cấu trúc dữ liệu từ input không đáng tin cậy mà không giới hạn type, schema, kích thước, độ sâu, reference hoặc hành vi được phép.
+**Unsafe deserialization** occurs when an application reconstructs objects or data structures from untrusted input without restricting allowed types, schemas, size, depth, references, or behavior.
 
-Các điều kiện rủi ro thường gồm:
+Risk conditions typically include:
 
-- Dữ liệu do client, partner hoặc người dùng kiểm soát được đưa vào native object deserializer.
-- Runtime cho phép khởi tạo class tùy ý hoặc khôi phục object graph phức tạp.
-- Class trên classpath có constructor, callback, setter hoặc magic method tạo side effect.
-- Ứng dụng tin dữ liệu serialized chỉ vì nó đến từ cache, queue hoặc internal network.
-- Không xác minh producer, integrity, version hoặc schema.
-- Parser không giới hạn kích thước, độ sâu, số object, alias hoặc thời gian xử lý.
-- Sau khi deserialize, ứng dụng tự động bind object vào domain model có quyền cao.
+- Client-, partner-, or user-controlled data passed to a native object deserializer.
+- A runtime allowing arbitrary class instantiation or complex object graph restoration.
+- Classes on the classpath having constructors, callbacks, setters, or magic methods with side effects.
+- Trusting serialized data merely because it arrives from a cache, queue, or internal network.
+- Failing to verify producer, integrity, version, or schema.
+- Parsers failing to bound size, depth, object count, aliases, or processing time.
+- Automatically binding deserialized objects into high-privilege domain models.
 
-Hậu quả có thể là remote code execution, file write/read, SSRF, privilege escalation, authentication bypass, data tampering, denial of service hoặc lỗi logic. Không phải mọi unsafe deserialization đều dẫn đến RCE; impact phụ thuộc định dạng, runtime, gadget có sẵn, quyền của process và đường đi đến asset.
+Consequences can include remote code execution, file read/write, SSRF, privilege escalation, authentication bypass, data tampering, denial of service, or logic flaws. Not every unsafe deserialization yields RCE; impact depends on format, runtime, available gadgets, process privileges, and paths to assets.
 
-## 3. Vì sao deserialization là trust boundary?
+## 3. Why is deserialization a trust boundary?
 
-Một byte stream không mang theo bằng chứng rằng object được tạo bởi code đáng tin, vẫn đúng phiên bản hoặc thuộc schema mà receiver mong đợi. Dữ liệu có thể bị sửa, replay, thay nguồn, cắt ghép hoặc tạo mới hoàn toàn.
+A byte stream carries no proof that the object was produced by trusted code, remains at the right version, or matches the receiver's expected schema. Data can be altered, replayed, substituted, spliced, or crafted from scratch.
 
-Các nguồn không nên tự động được tin:
+Sources that must not be automatically trusted:
 
-- HTTP body, cookie, query parameter và file upload.
-- Mobile/browser client và local storage.
-- Webhook hoặc API của partner.
-- Queue/topic, event bus và dead-letter queue.
-- Cache, session store và distributed state.
-- File backup/import/export.
-- Database field hoặc blob được ghi bởi service khác.
-- CI artifact, plugin package và serialized build metadata.
-- Internal RPC hoặc service-to-service message.
+- HTTP bodies, cookies, query parameters, and file uploads.
+- Mobile/browser clients and local storage.
+- Partner webhooks or APIs.
+- Queues/topics, event buses, and dead-letter queues.
+- Caches, session stores, and distributed state.
+- Backup/import/export files.
+- Database fields or blobs written by another service.
+- CI artifacts, plugin packages, and serialized build metadata.
+- Internal RPC or service-to-service messages.
 
-“Internal” mô tả vị trí mạng hoặc quyền sở hữu, không chứng minh dữ liệu không thể bị attacker kiểm soát. Một attacker có thể ghi dữ liệu vào queue qua producer bị xâm nhập, sửa cache qua credential lộ hoặc đưa payload qua API trước khi dữ liệu đến worker nội bộ.
+"Internal" describes network placement or ownership, not proof that data cannot be attacker-controlled. An attacker can write into a queue via a compromised producer, tamper with a cache via leaked credentials, or pass payloads through an API before data reaches internal workers.
 
-## 4. Phân biệt parsing dữ liệu với khôi phục object
+## 4. Distinguishing data parsing from object reconstruction
 
-Không phải mọi thao tác đọc JSON/XML/YAML đều giống nhau về rủi ro. Cần hiểu deserializer đang tạo ra loại dữ liệu nào và có thể kích hoạt hành vi gì.
+Not every JSON/XML/YAML parsing operation carries identical risk. Understand what kind of data the deserializer produces and what behavior it can trigger.
 
-| Cách xử lý | Kết quả thường thấy | Rủi ro cần xem xét |
+| Processing method | Typical result | Risks to evaluate |
 |---|---|---|
-| Parse JSON thành primitive/map/list | Dữ liệu có cấu trúc đơn giản | Schema, type, size, depth, duplicate key |
-| Parse XML/YAML | Tree hoặc mapping | Entity expansion, alias/resource exhaustion, tag/type handling |
-| Deserialize native object format | Object graph/class instance | Type instantiation, gadget chain, callbacks, magic methods |
-| Bind request trực tiếp vào domain object | Object nghiệp vụ có thể có quyền/behavior | Mass assignment, setter side effect, invariant bypass |
-| Decode signed/encrypted blob | Dữ liệu sau xác minh hoặc giải mã | Key trust, replay, version, authorization và parser safety |
+| Parse JSON into primitives/maps/lists | Simple structured data | Schema, types, size, depth, duplicate keys |
+| Parse XML/YAML | Trees or mappings | Entity expansion, alias/resource exhaustion, tag/type handling |
+| Deserialize native object formats | Object graphs/class instances | Type instantiation, gadget chains, callbacks, magic methods |
+| Bind requests directly into domain objects | Business objects possibly carrying privileges/behavior | Mass assignment, setter side effects, invariant bypass |
+| Decode signed/encrypted blobs | Data after verification or decryption | Key trust, replay, versions, authorization, and parser safety |
 
-Chọn parser an toàn không loại bỏ mọi rủi ro. JSON vẫn có thể gây mass assignment, parser DoS hoặc validation bypass nếu schema lỏng. XML vẫn có thể bị XXE nếu entity processing không được tắt. Cần đánh giá cả format, parser, binding và xử lý sau parse.
+Picking a safer parser does not eliminate all risk. JSON can still cause mass assignment, parser DoS, or validation bypasses under loose schemas. XML remains susceptible to XXE if entity processing is not disabled. Evaluate format, parser, binding, and post-parse handling together.
 
-## 5. Object graph và gadget chain
+## 5. Object graphs and gadget chains
 
-Object graph là tập các object và reference được khôi phục từ dữ liệu serialized. Một số runtime hỗ trợ polymorphic type, reference sharing, cyclic reference hoặc class metadata.
+An object graph is the set of objects and references restored from serialized data. Some runtimes support polymorphic types, shared references, cyclic references, or class metadata.
 
-**Gadget** là một class hoặc chuỗi hành vi có sẵn trong ứng dụng/dependency mà khi được kích hoạt theo cách nhất định có thể tạo side effect. **Gadget chain** kết hợp nhiều hành vi thành đường thực thi có tác động.
+A **gadget** is a class or behavior already present in the application or dependencies that, when triggered in a particular way, produces side effects. A **gadget chain** links multiple behaviors into an impactful execution path.
 
-Một chain có thể liên quan đến:
+A chain may involve:
 
-- Constructor, deserialization callback hoặc lifecycle hook.
-- Getter/setter hoặc property access có side effect.
-- Magic method như `__wakeup`, `__destruct`, `__toString` trong một số runtime.
-- Java serialization callbacks như `readObject` hoặc `readResolve`.
-- .NET serialization callbacks hoặc type converters.
-- Framework component thực hiện lookup, file access, expression evaluation hoặc network call.
-- Dependency được load gián tiếp nhưng không được ứng dụng gọi trực tiếp.
+- Constructors, deserialization callbacks, or lifecycle hooks.
+- Getters/setters or property accessors with side effects.
+- Magic methods such as `__wakeup`, `__destruct`, or `__toString` in some runtimes.
+- Java serialization callbacks such as `readObject` or `readResolve`.
+- .NET serialization callbacks or type converters.
+- Framework components performing lookups, file access, expression evaluation, or network calls.
+- Indirectly loaded dependencies not called directly by application code.
 
-Không cần class có tên nguy hiểm. Một class hợp lệ trong thư viện có thể trở thành gadget khi được kết hợp với object khác và dữ liệu đầu vào phù hợp. Vì vậy, inventory dependency và loại bỏ native deserialization từ nguồn không tin cậy quan trọng hơn việc chỉ tìm một class cụ thể.
+A class does not need a dangerous-sounding name. A legitimate library class can become a gadget when combined with other objects and crafted input. Therefore, dependency inventory and eliminating native deserialization of untrusted data matter more than hunting for one specific class.
 
-## 6. Tác động có thể xảy ra
+## 6. Possible impacts
 
-Impact phụ thuộc runtime, quyền process, network access và asset mà ứng dụng có thể chạm tới.
+Impact depends on runtime, process privileges, network access, and assets reachable by the application.
 
-- **Remote code execution:** thực thi logic hoặc command trong process deserialize nếu gadget chain và điều kiện runtime cho phép.
-- **File access:** đọc, ghi hoặc xóa file trong phạm vi quyền của process.
-- **SSRF/network pivot:** tạo request đến internal service, metadata endpoint hoặc third-party endpoint.
-- **Privilege escalation:** lạm dụng service identity hoặc quyền của process để truy cập asset cao hơn.
-- **Authentication/session bypass:** giả mạo hoặc thay đổi object session, principal hay state nếu trust model yếu.
-- **Data integrity:** sửa object, role, owner, payment state hoặc business record.
-- **Denial of service:** payload lớn, nested graph, recursion, alias expansion, memory/CPU exhaustion.
-- **Information disclosure:** lỗi parser, exception hoặc debug output làm lộ path, class, config và secret metadata.
+- **Remote code execution:** executing logic or commands inside the deserializing process if gadget chains and runtime conditions permit.
+- **File access:** reading, writing, or deleting files within the process's permissions.
+- **SSRF/network pivot:** initiating requests to internal services, metadata endpoints, or third-party endpoints.
+- **Privilege escalation:** abusing the process's service identity or privileges to reach higher-value assets.
+- **Authentication/session bypass:** forging or altering session, principal, or state objects when trust models are weak.
+- **Data integrity:** tampering with objects, roles, owners, payment states, or business records.
+- **Denial of service:** oversized payloads, deep nesting, recursion, alias expansion, memory/CPU exhaustion.
+- **Information disclosure:** parser errors, exceptions, or debug output exposing paths, classes, configs, and secret metadata.
 
-Không suy luận RCE chỉ từ việc ứng dụng dùng `deserialize`. Cần xác định format, type behavior, classpath, hook, quyền process và khả năng reachability. Tuy nhiên, việc chưa chứng minh RCE không có nghĩa rủi ro thấp nếu parser vẫn cho phép object type tùy ý hoặc resource exhaustion.
+Do not infer RCE solely from seeing `deserialize` used. Determine format, type behavior, classpath, hooks, process privileges, and reachability. Still, lacking a proven RCE does not make risk low if the parser permits arbitrary object types or resource exhaustion.
 
-## 7. Các nguồn serialized input cần inventory
+## 7. Serialized input sources to inventory
 
-Lập inventory theo entry point và luồng dữ liệu:
+Build an inventory by entry point and data flow:
 
-| Nguồn | Ví dụ | Câu hỏi cần kiểm tra |
+| Source | Examples | Questions to verify |
 |---|---|---|
-| HTTP/API | Request body, cookie, token blob | Client có thể kiểm soát bytes hoặc type nào? |
-| Session | Serialized server-side session | Ai ghi session store, có integrity và version không? |
-| Cache | Object cache, distributed cache | Service nào có quyền ghi key/value? |
-| Queue/event | Binary message, event payload | Producer identity và schema được xác minh thế nào? |
-| File | Import, backup, project file | File có thể đến từ user/partner không? |
-| RPC | Native object hoặc binary protocol | Có auth, type registry và schema version không? |
-| Database | Blob, serialized column | Service nào ghi và migration có kiểm soát không? |
-| Plugin/config | Plugin state, framework config | Có thể load class hoặc module từ input không? |
-| CI/CD | Build metadata, artifact manifest | Artifact provenance và producer trust được xác minh không? |
+| HTTP/API | Request bodies, cookies, token blobs | Which bytes or types can clients control? |
+| Sessions | Serialized server-side sessions | Who writes the session store; are integrity and versions checked? |
+| Cache | Object caches, distributed caches | Which services can write keys/values? |
+| Queue/events | Binary messages, event payloads | How are producer identity and schemas verified? |
+| Files | Imports, backups, project files | Can files originate from users/partners? |
+| RPC | Native objects or binary protocols | Are auth, type registries, and schema versions enforced? |
+| Database | Blobs, serialized columns | Which services write them and are migrations controlled? |
+| Plugins/configs | Plugin states, framework configs | Can classes or modules load from inputs? |
+| CI/CD | Build metadata, artifact manifests | Are artifact provenance and producer trust verified? |
 
-Ghi route, consumer, parser, format, library/version, source identity, trust boundary, output object type, side effect và owner. Tìm cả code path gián tiếp qua framework, middleware, ORM, cache client và message consumer.
+Record routes, consumers, parsers, formats, libraries/versions, source identities, trust boundaries, output object types, side effects, and owners. Also trace indirect paths through frameworks, middleware, ORMs, cache clients, and message consumers.
 
-## 8. Ngôn ngữ và định dạng thường gặp
+## 8. Common languages and formats
 
-Các runtime có cơ chế serialization riêng và mức nguy hiểm khác nhau. Không giả định mọi implementation có cùng hành vi; kiểm tra tài liệu/version thực tế.
+Each runtime has distinct serialization mechanisms and risk levels. Do not assume identical behavior across implementations; inspect actual library documentation and versions.
 
 ### 8.1. Java native serialization
 
-Java native serialization có thể khôi phục object graph và gọi callback như `readObject` hoặc `readResolve`. Nếu dữ liệu đến từ nguồn không tin cậy và classpath có gadget chain phù hợp, deserialization có thể gây side effect nghiêm trọng.
+Java native serialization can restore object graphs and invoke callbacks like `readObject` or `readResolve`. If data comes from untrusted sources and the classpath holds suitable gadget chains, deserialization can cause severe side effects.
 
-Khuyến nghị:
+Recommendations:
 
-- Tránh dùng Java native serialization cho dữ liệu do client/partner kiểm soát.
-- Ưu tiên DTO/schema rõ ràng với JSON hoặc protocol có type registry giới hạn.
-- Nếu phải đọc object stream cũ, dùng `ObjectInputFilter`/filter tương ứng để allowlist class cần thiết và giới hạn depth, reference, array length và stream size.
-- Không dựa vào blocklist vài class; dependency mới có thể thêm gadget khác.
-- Không deserialize trước rồi mới kiểm tra object type.
-- Theo dõi thư viện có callback hoặc behavior nhạy cảm.
+- Avoid Java native serialization for client- or partner-controlled data.
+- Prefer explicit DTOs/schemas with JSON or protocols enforcing constrained type registries.
+- If legacy object streams must be read, use `ObjectInputFilter` or equivalent filters to allowlist required classes and cap depth, references, array lengths, and stream size.
+- Do not rely on blocklisting a few classes; new dependencies can introduce new gadgets.
+- Never deserialize first and check the object type afterward.
+- Monitor libraries containing sensitive callbacks or behaviors.
 
-### 8.2. .NET và BinaryFormatter
+### 8.2. .NET and BinaryFormatter
 
-`BinaryFormatter` là cơ chế legacy có rủi ro cao khi xử lý dữ liệu không đáng tin cậy và đã bị Microsoft đánh dấu không an toàn/obsolete trong các nền tảng hiện đại. Không dùng nó cho dữ liệu bên ngoài. Chuyển sang serializer có schema/DTO rõ ràng như `System.Text.Json` hoặc protocol phù hợp, với type polymorphism được giới hạn.
+`BinaryFormatter` is a high-risk legacy mechanism for untrusted data and has been marked unsafe/obsolete by Microsoft on modern platforms. Never use it for external data. Migrate to serializers with explicit schemas/DTOs like `System.Text.Json` or suitable protocols with restricted type polymorphism.
 
-Nếu còn dữ liệu legacy, lập kế hoạch migration và cô lập decoder cũ. Không bật lại formatter unsafe chỉ để tương thích mà không có đánh giá rủi ro, owner và thời hạn loại bỏ.
+If legacy data remains, plan migrations and isolate legacy decoders. Do not re-enable unsafe formatters merely for compatibility without risk assessment, an owner, and a retirement deadline.
 
 ### 8.3. PHP serialization
 
-PHP `unserialize()` có thể khôi phục object và kích hoạt magic methods như `__wakeup` hoặc `__destruct`. Dữ liệu không tin cậy có thể gây object injection khi class phù hợp có mặt.
+PHP `unserialize()` can restore objects and trigger magic methods like `__wakeup` or `__destruct`. Untrusted data can cause object injection when suitable classes are present.
 
-Ưu tiên JSON hoặc format dữ liệu thuần. Nếu phải xử lý dữ liệu legacy, không cho phép class tùy ý; sử dụng giới hạn class theo khả năng runtime, kiểm tra phiên bản và không coi `allowed_classes` là thay thế cho schema, validation và integrity. Không deserialize input từ cookie/client chỉ vì nó được mã hóa Base64.
+Prefer JSON or plain data formats. If legacy data must be handled, disallow arbitrary classes, apply runtime class restrictions, check versions, and never treat `allowed_classes` as a substitute for schemas, validation, and integrity. Never deserialize client/cookie inputs merely because they are Base64-encoded.
 
 ### 8.4. Python pickle
 
-`pickle` có khả năng tái tạo object và có thể gọi callable trong quá trình unpickle. Không dùng `pickle.loads()` trên dữ liệu đến từ client, file upload, partner hoặc nguồn có thể bị sửa. HMAC/chữ ký có thể bảo vệ integrity nếu key và producer trust được quản lý đúng, nhưng không biến pickle thành format an toàn cho nguồn không đáng tin và không chống replay nếu thiếu nonce/version.
+`pickle` can reconstruct objects and invoke callables during unpickling. Never use `pickle.loads()` on data from clients, file uploads, partners, or tamperable sources. HMAC/signatures can protect integrity if keys and producer trust are managed properly, yet they do not turn `pickle` into a safe format for untrusted sources and do not prevent replay without nonces/versions.
 
-Với dữ liệu trao đổi, ưu tiên JSON/MessagePack/protobuf hoặc schema phù hợp, rồi validate thành DTO/primitive. Không dùng pickle cho cache/queue dùng chung nếu nhiều principal có thể ghi dữ liệu vào đó.
+For data exchange, prefer JSON/MessagePack/protobuf or suitable schemas, then validate into DTOs/primitives. Never use `pickle` for shared caches/queues if multiple principals can write into them.
 
 ### 8.5. Ruby Marshal
 
-Ruby `Marshal.load` có thể khôi phục object và kích hoạt behavior của class. Không load Marshal data từ nguồn không đáng tin. Dùng JSON hoặc schema định nghĩa rõ; nếu cần migration legacy, cô lập decoder và chuyển dữ liệu sang format mới.
+Ruby `Marshal.load` can restore objects and trigger class behaviors. Never load Marshal data from untrusted sources. Use JSON or explicitly defined schemas; for legacy migrations, isolate decoders and convert data to newer formats.
 
 ### 8.6. YAML
 
-Một số YAML loader hỗ trợ custom tag và object construction. Safe loader hạn chế loại object có thể tạo nhưng behavior khác nhau theo thư viện/version. Dùng safe mode, allowlist tag tối thiểu, giới hạn alias/depth/size và validate schema. Không bật arbitrary object construction chỉ để thuận tiện cấu hình.
+Some YAML loaders support custom tags and object construction. Safe loaders restrict instantiable types, though behavior varies by library and version. Use safe mode, minimal tag allowlists, limits on aliases/depth/size, and schema validation. Never enable arbitrary object construction merely for configuration convenience.
 
 ### 8.7. XML
 
-XML parser có rủi ro liên quan entity và external resource. XXE không đồng nghĩa với native object deserialization nhưng thường xuất hiện trong cùng nhóm xử lý dữ liệu phức tạp. Tắt external entity/DTD nếu không cần; giới hạn entity expansion và kích thước; không cho parser truy cập file hoặc network ngoài scope.
+XML parsers carry risks involving entities and external resources. XXE is distinct from native object deserialization, though it often appears in the same complex-data processing group. Disable external entities/DTDs when unneeded; cap entity expansion and size; deny parser access to out-of-scope files or networks.
 
-## 9. Gadget chain và dependency inventory
+## 9. Gadget chains and dependency inventory
 
-Đánh giá gadget chain cần biết classpath hoặc package set ở runtime, không chỉ source code trực tiếp.
+Evaluating gadget chains requires knowing the runtime classpath or package set, not just direct source code.
 
-Kiểm tra:
+Check:
 
-- Framework và thư viện serialization/parser.
-- Dependency transitively loaded.
-- Class có callback, magic method, converter hoặc reflection behavior.
-- Plugin, extension và custom type registration.
-- Phiên bản thư viện có advisory liên quan deserialization.
-- Runtime classpath khác nhau giữa build, test và production.
-- Dependency nào được load theo request hoặc configuration.
+- Frameworks and serialization/parser libraries.
+- Transitively loaded dependencies.
+- Classes with callbacks, magic methods, converters, or reflection behavior.
+- Plugins, extensions, and custom type registrations.
+- Library versions with deserialization advisories.
+- Runtime classpaths differing across build, test, and production.
+- Dependencies loaded dynamically per request or configuration.
 
-SBOM và dependency graph hỗ trợ inventory nhưng không chứng minh gadget có thể khai thác. Cần kết hợp version, reachable code path, parser behavior và runtime permissions. Gỡ dependency không cần thiết và nâng cấp thư viện giúp giảm gadget availability.
+SBOMs and dependency graphs aid inventorying but do not prove gadgets are exploitable. Combine versions, reachable code paths, parser behavior, and runtime permissions. Removing unneeded dependencies and upgrading libraries reduces gadget availability.
 
-## 10. Type confusion và polymorphic deserialization
+## 10. Type confusion and polymorphic deserialization
 
-Polymorphic deserialization cho phép payload chỉ định subtype hoặc class cụ thể. Nếu allowlist quá rộng, attacker có thể chọn type có behavior ngoài dự kiến.
+Polymorphic deserialization lets payloads specify concrete subtypes or classes. If the allowlist is too broad, attackers can pick types with unintended behaviors.
 
-Rủi ro:
+Risks:
 
-- Type discriminator được client kiểm soát.
-- Auto-type/default typing bật cho mọi class.
-- Base type có nhiều subtype không cùng trust level.
-- Domain model được deserialize trực tiếp và chứa method có side effect.
-- Type name được resolve qua reflection hoặc class loader.
-- Version mismatch khiến field mới được diễn giải sai.
+- Client-controlled type discriminators.
+- Auto-type/default typing enabled for all classes.
+- Base types with subtypes spanning different trust levels.
+- Directly deserializing domain models containing side-effect methods.
+- Resolving type names via reflection or class loaders.
+- Version mismatches causing new fields to be misinterpreted.
 
-Biện pháp:
+Measures:
 
-- Dùng DTO/schema cụ thể cho từng endpoint hoặc message type.
-- Tắt auto-type hoặc polymorphic feature nếu không cần.
-- Nếu cần polymorphism, allowlist subtype rõ ràng theo use case.
-- Không resolve class từ tên do input tự do cung cấp.
-- Validate discriminator và version trước khi bind domain object.
-- Tách transport model khỏi domain model.
+- Use concrete DTOs/schemas per endpoint or message type.
+- Disable auto-type or polymorphic features unless required.
+- When polymorphism is needed, maintain strict per-use-case subtype allowlists.
+- Never resolve classes from free-form input names.
+- Validate discriminators and versions prior to binding domain objects.
+- Separate transport models from domain models.
 
-## 11. Validation sau deserialize không đủ
+## 11. Post-deserialization validation is insufficient
 
-Một sai lầm phổ biến là deserialize object tùy ý rồi mới kiểm tra field. Nếu object construction đã kích hoạt callback hoặc side effect, validation xảy ra quá muộn.
+A common mistake is deserializing arbitrary objects and checking fields afterward. If object construction already triggered callbacks or side effects, validation happens too late.
 
-Thứ tự an toàn:
+Safe order:
 
-1. Giới hạn raw input size và encoding.
-2. Xác minh producer/integrity khi protocol yêu cầu.
-3. Parse bằng parser an toàn và type/schema bị giới hạn.
-4. Kiểm tra cấu trúc, field, version, depth và cardinality.
-5. Map sang DTO/command chỉ chứa dữ liệu cần thiết.
-6. Validate business invariant và authorization.
-7. Thực hiện side effect sau khi mọi kiểm tra cần thiết hoàn tất.
+1. Limit raw input size and encoding.
+2. Verify producer/integrity when required by the protocol.
+3. Parse using a safe parser with restricted types/schemas.
+4. Check structure, fields, versions, depth, and cardinality.
+5. Map to DTOs/commands containing only needed data.
+6. Validate business invariants and authorization.
+7. Execute side effects after all required checks pass.
 
-Với native object deserializer không thể bảo đảm bước 3 an toàn cho untrusted data, cần thay format hoặc cô lập decoder. Không coi validation domain sau đó là biện pháp ngăn gadget chain.
+For native object deserializers that cannot guarantee step 3 is safe for untrusted data, switch formats or isolate decoders. Never treat downstream domain validation as a defense against gadget chains.
 
-## 12. Safe format và schema-first design
+## 12. Safe formats and schema-first design
 
-Với dữ liệu trao đổi, ưu tiên format chỉ biểu diễn primitive, collection và field đã định nghĩa, thay vì object graph có thể khôi phục class tùy ý.
+For data interchange, prefer formats representing only primitives, collections, and defined fields rather than object graphs capable of instantiating arbitrary classes.
 
-Ví dụ lựa chọn:
+Example choices:
 
-- JSON với JSON Schema hoặc DTO cụ thể.
-- Protocol Buffers với schema và type registry được quản lý.
-- Avro với schema registry và compatibility policy.
-- MessagePack với mapping sang kiểu dữ liệu giới hạn.
-- CBOR với profile/tag allowlist phù hợp.
+- JSON with JSON Schema or concrete DTOs.
+- Protocol Buffers with managed schemas and type registries.
+- Avro with schema registries and compatibility policies.
+- MessagePack mapping to restricted data types.
+- CBOR with appropriate profiles/tag allowlists.
 
-Format an toàn vẫn cần:
+Safe formats still require:
 
-- Schema validation và versioning.
-- Giới hạn input size, depth, field count và string length.
-- Kiểm soát duplicate key và canonicalization.
-- Unknown field policy rõ ràng.
-- Numeric range và enum validation.
-- Authorization trên object/resource sau khi parse.
-- Kiểm soát replay, authenticity và producer identity.
+- Schema validation and versioning.
+- Limits on input size, depth, field count, and string length.
+- Duplicate-key controls and canonicalization.
+- Explicit unknown-field policies.
+- Numeric range and enum validation.
+- Post-parse object/resource authorization.
+- Replay, authenticity, and producer identity controls.
 
-Không đưa toàn bộ domain object vào wire format. Dùng DTO/command riêng, chỉ chứa field mà caller được phép cung cấp.
+Never put full domain objects on the wire. Use dedicated DTOs/commands containing only fields callers are allowed to provide.
 
-## 13. Ví dụ: dùng JSON DTO thay cho pickle
+## 13. Example: using JSON DTOs instead of pickle
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ```python
 import pickle
@@ -261,7 +261,7 @@ def load_job(raw: bytes):
     return pickle.loads(raw)
 ```
 
-Mẫu an toàn hơn cho dữ liệu thuần:
+Safer pattern for plain data:
 
 ```python
 import json
@@ -292,331 +292,331 @@ def parse_job(raw: bytes):
     )
 ```
 
-Đây là ví dụ minh họa, chưa thay thế authorization, canonicalization, duplicate-key policy, JSON parser limits hoặc validation đầy đủ cho domain. `JobCommand` nên là DTO dữ liệu thuần; server vẫn phải xác minh principal có quyền trên resource trước khi xử lý job.
+This is an illustrative example and does not replace authorization, canonicalization, duplicate-key policies, JSON parser limits, or full domain validation. `JobCommand` should be a plain-data DTO; the server must still verify the principal holds permissions on the resource before processing the job.
 
-## 14. Integrity, signature và authenticity
+## 14. Integrity, signatures, and authenticity
 
-Một số hệ thống ký hoặc MAC dữ liệu serialized để phát hiện sửa đổi. Đây là lớp bảo vệ hữu ích nhưng không làm mọi payload trở nên an toàn.
+Some systems sign or MAC serialized data to detect tampering. This is a useful protective layer, though it does not make every payload safe.
 
-Kiểm tra:
+Check:
 
-- Ai ký và identity đó được tin cậy vì lý do gì?
-- Key có được bảo vệ, rotate và revoke không?
-- Signature/MAC bao phủ toàn bộ bytes hoặc canonical representation nào?
-- Có kiểm tra algorithm và key ID theo allowlist không?
-- Có ràng buộc audience, purpose, tenant và version không?
-- Có nonce, timestamp hoặc sequence để chống replay không?
-- Payload được deserialize bằng parser an toàn sau khi xác minh không?
+- Who signs and why is that identity trusted?
+- Are keys protected, rotated, and revocable?
+- Do signatures/MACs cover all bytes or what canonical representation?
+- Are algorithms and key IDs verified against an allowlist?
+- Are audience, purpose, tenant, and version bound?
+- Are nonces, timestamps, or sequences present to prevent replay?
+- Is the payload deserialized with a safe parser after verification?
 
-Chữ ký hợp lệ chứng minh dữ liệu được tạo bởi holder của key và chưa bị thay đổi theo phạm vi ký. Nó không chứng minh producer không bị compromise, payload không độc hại, quyền vẫn còn hợp lệ hoặc dữ liệu chưa bị replay. Một signed pickle vẫn có thể nguy hiểm nếu signer bị chiếm hoặc ký nhầm input attacker-controlled.
+A valid signature proves the data was generated by the key holder and unmodified within the signed scope. It does not prove the producer is uncompromised, the payload is benign, permissions remain valid, or the data has not been replayed. Signed `pickle` remains dangerous if a signer is compromised or signs attacker-controlled input by mistake.
 
-## 15. Replay và freshness
+## 15. Replay and freshness
 
-Một payload serialized hợp lệ có thể được gửi lại nhiều lần. Điều này đặc biệt nguy hiểm với command, payment, provisioning, permission change và job có side effect.
+A valid serialized payload can be resubmitted multiple times. This is especially dangerous for commands, payments, provisioning, permission changes, and jobs with side effects.
 
-Kiểm soát:
+Controls:
 
-- Nonce hoặc idempotency key duy nhất theo principal/operation.
-- Timestamp và giới hạn clock skew.
-- Sequence/version cho event stream.
-- Expiry ngắn cho command nhạy cảm.
-- Dedupe store có tenant/producer scope.
-- Authorization lại tại thời điểm consumer thực hiện side effect.
-- Không xem signature là cơ chế chống replay.
+- Unique nonces or idempotency keys scoped per principal/operation.
+- Timestamps and clock skew limits.
+- Sequences/versions for event streams.
+- Short expirations for sensitive commands.
+- Deduplication stores scoped by tenant/producer.
+- Re-authorizing at the time the consumer executes side effects.
+- Never treating signatures as replay protection.
 
-Với queue retry, phân biệt retry hợp lệ của cùng message với replay do attacker. Idempotency phải được thiết kế theo business operation và resource, không chỉ theo raw message ID.
+For queue retries, distinguish legitimate retries of the same message from attacker replays. Idempotency must be designed around the business operation and resource, not merely raw message IDs.
 
 ## 16. Parser resource exhaustion
 
-Ngay cả parser không tạo class tùy ý vẫn có thể bị lạm dụng để tiêu thụ CPU, memory hoặc stack.
+Even parsers that never instantiate arbitrary classes can be abused to consume CPU, memory, or stack space.
 
-Payload có thể chứa:
+Payloads can contain:
 
-- Kích thước rất lớn hoặc field lặp nhiều lần.
-- Cấu trúc nested sâu.
-- Object graph có nhiều reference hoặc cycle.
-- YAML alias/anchor expansion.
-- XML entity expansion hoặc external lookup.
-- Collection cardinality cực lớn.
-- String/number vượt giới hạn.
-- Compression ratio bất thường hoặc archive bomb ở lớp file trước parser.
+- Massive sizes or repeated fields.
+- Deeply nested structures.
+- Object graphs with numerous references or cycles.
+- YAML alias/anchor expansions.
+- XML entity expansions or external lookups.
+- Extreme collection cardinalities.
+- Out-of-bounds strings/numbers.
+- Abnormal compression ratios or archive bombs in outer file layers.
 
-Biện pháp:
+Measures:
 
-- Giới hạn raw bytes trước parse.
-- Giới hạn depth, token count, field count và collection size.
-- Đặt timeout, CPU/memory limit và cancellation.
-- Tắt external entity/network/file resolution nếu không cần.
-- Giới hạn decompression ratio và số entry archive.
-- Dùng parser có bảo trì và security advisory rõ.
-- Tách parser xử lý file phức tạp vào sandbox/workload ít quyền.
+- Cap raw bytes before parsing.
+- Limit depth, token counts, field counts, and collection sizes.
+- Enforce timeouts, CPU/memory limits, and cancellation.
+- Disable unneeded external entity/network/file resolution.
+- Cap decompression ratios and archive entry counts.
+- Use maintained parsers with clear security advisories.
+- Isolate complex file parsers inside low-privilege sandboxes/workloads.
 
-## 17. Deserialization trong cache và session
+## 17. Deserialization in caches and sessions
 
-Cache/session store thường được xem là nội bộ, nhưng nhiều thành phần có thể ghi dữ liệu vào đó.
+Caches/session stores are often considered internal, yet multiple components may write into them.
 
-Rủi ro:
+Risks:
 
-- Một endpoint cho phép ghi session blob hoặc cache entry.
-- Cache credential dùng chung giữa nhiều service.
-- Cache namespace không phân tenant hoặc environment.
-- Session store bị truy cập từ workload có quyền rộng.
-- Dữ liệu legacy còn dùng format native sau khi code đã thay đổi.
-- Restore cache snapshot nạp lại object cũ hoặc class không còn được hỗ trợ.
+- Endpoints permitting writes to session blobs or cache entries.
+- Cache credentials shared across services.
+- Cache namespaces lacking tenant or environment isolation.
+- Session stores accessed by overly privileged workloads.
+- Legacy native-format data persisting after code changes.
+- Restoring cache snapshots reloading old objects or unsupported classes.
 
-Biện pháp:
+Measures:
 
-- Không deserialize native object từ cache có writer không hoàn toàn tin cậy.
-- Dùng JSON/schema/primitive và DTO versioned.
-- Bảo vệ cache bằng ACL, TLS, network isolation và credential riêng.
-- Tách namespace theo service/environment/tenant phù hợp.
-- Không cho client điều khiển cache key hoặc raw serialized value.
-- Có migration và expiry cho format legacy.
-- Kiểm tra session integrity, expiry, rotation và revocation độc lập.
+- Never deserialize native objects from caches with partially trusted writers.
+- Use JSON/schemas/primitives and versioned DTOs.
+- Protect caches with ACLs, TLS, network isolation, and dedicated credentials.
+- Isolate namespaces by service/environment/tenant as appropriate.
+- Never allow clients to control cache keys or raw serialized values.
+- Maintain migration and expiration for legacy formats.
+- Independently verify session integrity, expiration, rotation, and revocation.
 
-## 18. Deserialization trong queue và event bus
+## 18. Deserialization in queues and event buses
 
-Message queue tạo khoảng cách thời gian giữa producer và consumer. Producer có thể đã bị xâm nhập hoặc message có thể bị replay, redrive hay ghi vào DLQ.
+Message queues introduce time gaps between producers and consumers. Producers may be compromised, or messages may be replayed, redriven, or pulled from DLQs.
 
-Kiểm tra:
+Check:
 
-- Producer identity và quyền publish topic.
-- Consumer có allowlist schema/type không?
-- Message có tenant, audience, version và correlation ID không?
-- Có thể publish trực tiếp vào topic từ service khác không?
-- DLQ và replay tool có quyền rộng không?
-- Consumer có chạy với service identity mạnh hơn producer không?
-- Retry có lặp side effect hoặc bỏ qua authorization mới không?
+- Producer identities and topic publish permissions.
+- Whether consumers allowlist schemas/types.
+- Whether messages carry tenant, audience, version, and correlation IDs.
+- Whether unrelated services can publish directly to topics.
+- Whether DLQ and replay tools carry overly broad privileges.
+- Whether consumers run under a stronger service identity than producers.
+- Whether retries repeat side effects or skip updated authorization checks.
 
-Consumer phải xác minh schema, producer context và authorization trước side effect. Không tin message chỉ vì broker đã xác thực kết nối producer; quyền publish topic không chứng minh producer được phép yêu cầu mọi business operation.
+Consumers must verify schemas, producer context, and authorization prior to side effects. Do not trust messages merely because the broker authenticated the producer's connection; permission to publish to a topic does not prove a producer is authorized to request every business operation.
 
-## 19. Deserialization trong file import và backup
+## 19. Deserialization in file imports and backups
 
-File serialized có thể tồn tại lâu và được xử lý sau khi dependency hoặc runtime thay đổi.
+Serialized files can persist long-term and be processed after dependencies or runtimes change.
 
-Kiểm soát:
+Controls:
 
-- Xác minh nguồn file và quyền upload.
-- Dùng format export/import có schema ổn định.
-- Không load native object graph từ file người dùng hoặc partner.
-- Scan file và giới hạn kích thước/decompression trước parse.
-- Xử lý parser trong sandbox không có secret hoặc quyền production rộng.
-- Validate schema/version và owner/tenant mapping.
-- Không tự động thực thi plugin, script hoặc callback được nhúng trong file.
-- Ghi audit file hash, source, parser version và kết quả import.
-- Tách backup restore privilege khỏi application runtime identity.
+- Verify file origin and upload permissions.
+- Use export/import formats with stable schemas.
+- Never load native object graphs from user or partner files.
+- Scan files and cap size/decompression before parsing.
+- Run parsers inside sandboxes without secrets or broad production rights.
+- Validate schemas/versions and owner/tenant mappings.
+- Never auto-execute embedded plugins, scripts, or callbacks in files.
+- Audit file hashes, sources, parser versions, and import outcomes.
+- Separate backup restore privileges from application runtime identities.
 
-Backup là dữ liệu nhạy cảm và có thể chứa object cũ. Restore pipeline cần được kiểm tra như một entry point riêng; không mặc định backup do tổ chức lưu trữ thì an toàn để deserialize bằng runtime hiện tại.
+Backups are sensitive data and may hold older objects. Restore pipelines must be audited as distinct entry points; never assume internally stored backups are safe to deserialize on current runtimes.
 
-## 20. Deserialization trong RPC và service-to-service
+## 20. Deserialization in RPC and service-to-service communication
 
-RPC framework có thể dùng protocol binary, generated stub, reflection hoặc polymorphic payload. Generated schema giúp giới hạn kiểu dữ liệu nhưng vẫn cần kiểm soát version, field size và producer trust.
+RPC frameworks may use binary protocols, generated stubs, reflection, or polymorphic payloads. Generated schemas restrict data types yet still require version, field size, and producer trust controls.
 
-Nguyên tắc:
+Principles:
 
-- Dùng schema contract và code generation được quản lý.
-- Hạn chế dynamic type registration và reflection-based class loading.
-- Xác thực workload identity và audience ở service boundary.
-- Giới hạn payload size, depth và timeout.
-- Validate enum, field range và unknown field behavior.
-- Authorization lại theo resource/action ở service nhận.
-- Theo dõi schema compatibility và deprecation.
-- Không forward native serialized object qua nhiều trust boundary nếu không cần.
+- Use managed schema contracts and code generation.
+- Restrict dynamic type registration and reflection-based class loading.
+- Authenticate workload identities and audiences at service boundaries.
+- Cap payload sizes, depths, and timeouts.
+- Validate enums, field ranges, and unknown-field behavior.
+- Re-authorize by resource/action at the receiving service.
+- Track schema compatibility and deprecation.
+- Avoid forwarding native serialized objects across multiple trust boundaries unnecessarily.
 
 ## 21. Defense in depth
 
-Một thiết kế tốt kết hợp nhiều lớp:
+Solid designs combine multiple layers:
 
-1. **Format:** chọn format dữ liệu thuần/schema-first thay native object graph.
-2. **Parser:** dùng thư viện được hỗ trợ, safe mode và giới hạn resource.
-3. **Type control:** allowlist type/subtype, tắt auto-type và reflection lookup từ input.
-4. **Schema validation:** kiểm tra version, field, type, length, range và invariant.
-5. **Authenticity:** xác minh producer/signature/MAC khi protocol yêu cầu.
-6. **Freshness:** chống replay bằng nonce, expiry, sequence hoặc idempotency.
-7. **Authorization:** kiểm tra principal, tenant, resource và action trước side effect.
-8. **Isolation:** chạy parser/file decoder trong sandbox với quyền tối thiểu.
-9. **Resource limits:** size, depth, CPU, memory, timeout và concurrency.
-10. **Monitoring:** log parser failure, type rejection, resource limit và producer identity.
-11. **Lifecycle:** cập nhật dependency, loại bỏ legacy format và migrate dữ liệu cũ.
+1. **Format:** choose plain data/schema-first formats over native object graphs.
+2. **Parser:** use maintained libraries, safe modes, and resource limits.
+3. **Type control:** allowlist types/subtypes; disable auto-type and input-driven reflection lookups.
+4. **Schema validation:** verify versions, fields, types, lengths, ranges, and invariants.
+5. **Authenticity:** verify producers/signatures/MACs where protocols require.
+6. **Freshness:** block replays via nonces, expirations, sequences, or idempotency.
+7. **Authorization:** check principals, tenants, resources, and actions before side effects.
+8. **Isolation:** run parsers/file decoders in least-privilege sandboxes.
+9. **Resource limits:** size, depth, CPU, memory, timeouts, and concurrency.
+10. **Monitoring:** log parser failures, type rejections, resource limits, and producer identities.
+11. **Lifecycle:** update dependencies, retire legacy formats, and migrate old data.
 
-Không có một lớp đơn lẻ thay thế các lớp còn lại. Ví dụ, schema validation không ngăn gadget chain nếu native object đã được khởi tạo; signature không chống replay; sandbox không thay thế authorization.
+No single layer replaces the others. Schema validation does not stop gadget chains once native objects are instantiated; signatures do not prevent replay; sandboxes do not replace authorization.
 
-## 22. Kiểm kê và review code
+## 22. Inventory and code review
 
-Tìm các API và call site liên quan serialization/deserialization trong source, framework config và dependency.
+Locate serialization/deserialization APIs and call sites across source code, framework configs, and dependencies.
 
-Các từ khóa có thể hữu ích tùy ngôn ngữ:
+Useful keywords by language:
 
-- Java: `ObjectInputStream`, `readObject`, `readResolve`, XMLDecoder và thư viện JSON có polymorphic typing.
-- .NET: `BinaryFormatter`, legacy formatter, `TypeNameHandling` và custom converter.
+- Java: `ObjectInputStream`, `readObject`, `readResolve`, `XMLDecoder`, and JSON libraries with polymorphic typing.
+- .NET: `BinaryFormatter`, legacy formatters, `TypeNameHandling`, and custom converters.
 - PHP: `unserialize`, `__wakeup`, `__destruct`.
-- Python: `pickle.loads`, `pickle.load`, `shelve` và serializer dựa trên pickle.
+- Python: `pickle.loads`, `pickle.load`, `shelve`, and pickle-backed serializers.
 - Ruby: `Marshal.load`.
-- YAML: loader hỗ trợ custom object/tag construction.
-- XML: DTD, external entity và parser feature flags.
-- Framework/RPC: polymorphic type metadata, reflection binder và dynamic class registry.
+- YAML: loaders permitting custom object/tag construction.
+- XML: DTDs, external entities, and parser feature flags.
+- Frameworks/RPC: polymorphic type metadata, reflection binders, and dynamic class registries.
 
-Review thêm:
+Also review:
 
-- Entry point gọi parser và caller có thể kiểm soát bytes không?
-- Input có đi qua signature/integrity check không và key do ai quản lý?
-- Parser có tạo arbitrary type hoặc object callback không?
-- Có dependency gadget tiềm năng trong runtime classpath không?
-- Parser chạy với quyền file/network/cloud nào?
-- Có size/depth/time/memory limit không?
-- Sau parse có bind vào domain model hoặc thực hiện side effect không?
-- Có fallback sang legacy parser khi lỗi không?
+- Which entry points invoke the parser and can callers control the bytes?
+- Do inputs pass through signature/integrity checks, and who manages the keys?
+- Does the parser instantiate arbitrary types or invoke object callbacks?
+- Are potential gadget dependencies on the runtime classpath?
+- What file/network/cloud permissions does the parser run with?
+- Are size/depth/time/memory limits enforced?
+- After parsing, is data bound to domain models or triggering side effects?
+- Is there a fallback to a legacy parser on errors?
 
-Static search chỉ là bước khám phá. Cần trace data flow và xác minh call site thực tế; tên hàm không đủ để kết luận có thể khai thác.
+Static searches are only discovery steps. Trace data flows and inspect actual call sites; a function name alone cannot establish exploitability.
 
-## 23. Kiểm thử unsafe deserialization có kiểm soát
+## 23. Controlled testing for unsafe deserialization
 
-Kiểm thử cần xác định service, parser, format, version, source và side effect được phép. Dùng fixture vô hại trong môi trường cô lập; không chạy gadget payload hoặc serialized object độc hại trên production.
+Testing must specify services, parsers, formats, versions, sources, and permitted side effects. Use benign fixtures in isolated environments; never run weaponized gadget payloads or malicious serialized objects in production.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. **Xác nhận scope:** liệt kê endpoint, queue, cache, file importer, RPC và parser.
-2. **Xác định format:** ghi library/version, native object behavior, type metadata và schema.
-3. **Xác định producer:** anonymous client, authenticated user, partner, service hoặc internal job.
-4. **Review call path:** xác minh bytes có đến native deserializer và quyền process.
-5. **Kiểm tra safe mode:** dùng fixture hợp lệ và type ngoài allowlist vô hại để xác minh parser từ chối.
-6. **Kiểm tra schema:** field thừa, type sai, version không hỗ trợ, duplicate key và enum không hợp lệ.
-7. **Kiểm tra resource limit:** payload lớn, nesting sâu và collection count trong giới hạn test được duyệt.
-8. **Kiểm tra integrity:** thay đổi byte, signer không hợp lệ và key ID không được phép phải bị từ chối.
-9. **Kiểm tra replay:** gửi lại message/command test và xác minh idempotency/nonce.
-10. **Kiểm tra authorization:** principal hợp lệ nhưng không có quyền trên resource/tenant vẫn bị từ chối.
-11. **Kiểm tra isolation:** parser không có quyền đọc secret hoặc gọi internal endpoint không cần thiết.
-12. **Kiểm tra error handling:** lỗi parse không trả stack trace, classpath hoặc secret.
-13. **Kiểm tra logging:** ghi parser/version/source/reason code nhưng không log raw secret/payload nhạy cảm.
-14. **Retest:** xác minh parser mới, schema và policy được áp dụng trên mọi consumer.
+1. **Confirm scope:** list endpoints, queues, caches, file importers, RPCs, and parsers.
+2. **Identify format:** record libraries/versions, native object behaviors, type metadata, and schemas.
+3. **Identify producer:** anonymous client, authenticated user, partner, service, or internal job.
+4. **Review call paths:** verify whether bytes reach native deserializers and inspect process privileges.
+5. **Test safe modes:** send valid fixtures and benign out-of-allowlist types to confirm parser rejection.
+6. **Test schemas:** extra fields, wrong types, unsupported versions, duplicate keys, and invalid enums.
+7. **Test resource limits:** large payloads, deep nesting, and high collection counts within approved test limits.
+8. **Test integrity:** altered bytes, invalid signers, and disallowed key IDs must be rejected.
+9. **Test replay:** resend test messages/commands and verify idempotency/nonces.
+10. **Test authorization:** valid principals lacking resource/tenant rights must still be denied.
+11. **Test isolation:** confirm parsers lack access to secrets or unnecessary internal endpoints.
+12. **Test error handling:** parse failures must not leak stack traces, classpaths, or secrets.
+13. **Test logging:** verify parser/version/source/reason codes are logged without raw secrets/sensitive payloads.
+14. **Retest:** verify updated parsers, schemas, and policies across all consumers.
 
-Không dùng payload thực thi lệnh, file access hoặc SSRF trên môi trường thật để chứng minh gadget. Có thể xác minh class/type bị từ chối, quyền sandbox và dependency bằng test harness vô hại hoặc config review.
+Do not use command-executing, file-accessing, or SSRF payloads on live environments to prove gadgets. Class/type rejection, sandbox boundaries, and dependencies can be verified via benign test harnesses or configuration reviews.
 
-## 24. Incident response khi nghi ngờ unsafe deserialization
+## 24. Incident response when unsafe deserialization is suspected
 
-Khi có dấu hiệu parser bị lạm dụng:
+When signs indicate parser abuse:
 
-1. Xác định entry point, format, parser/library version và consumer bị ảnh hưởng.
-2. Bảo toàn request metadata, message ID, file hash, trace và log đã redact.
-3. Xác định producer identity và thời điểm payload được nhận.
-4. Cô lập worker/parser nếu có dấu hiệu thực thi hoặc truy cập bất thường.
-5. Thu hồi credential/service token có thể đã bị lộ.
-6. Kiểm tra file, network egress, process activity và downstream API access.
-7. Xác định data/asset có thể bị đọc, sửa hoặc xóa theo quyền process.
-8. Dừng replay/redrive message nghi ngờ; quarantine file và DLQ liên quan.
-9. Chuyển sang parser/schema an toàn hoặc disable chức năng nếu cần.
-10. Rebuild/redeploy workload từ artifact tin cậy.
-11. Rotate key/secret và xác minh persistence nếu có evidence.
-12. Kiểm tra dữ liệu, audit và business transaction có bị thay đổi không.
-13. Cập nhật inventory, detection và regression test.
+1. Identify affected entry points, formats, parser/library versions, and consumers.
+2. Preserve redacted request metadata, message IDs, file hashes, traces, and logs.
+3. Identify producer identities and payload arrival timestamps.
+4. Isolate workers/parsers if execution or anomalous access is indicated.
+5. Revoke credentials/service tokens that may have been exposed.
+6. Inspect files, network egress, process activity, and downstream API access.
+7. Determine data/assets readable, modifiable, or deletable under process privileges.
+8. Halt replay/redrive of suspected messages; quarantine related files and DLQs.
+9. Switch to safe parsers/schemas or disable the feature if needed.
+10. Rebuild/redeploy workloads from trusted artifacts.
+11. Rotate keys/secrets and check for persistence if evidence exists.
+12. Check data, audits, and business transactions for tampering.
+13. Update inventories, detection, and regression tests.
 
-Không xóa payload hoặc log trước khi bảo toàn evidence theo incident process. Không kết luận RCE chỉ từ một parse exception; xác minh process, file/network behavior và identity activity.
+Never delete payloads or logs before preserving evidence per incident procedures. Do not conclude RCE solely from a parse exception; verify process, file/network behavior, and identity activity.
 
-## 25. Ghi nhận finding và ưu tiên xử lý
+## 25. Documenting findings and prioritizing remediation
 
-Một finding unsafe deserialization nên ghi:
+An unsafe deserialization finding should record:
 
-- Entry point/source và trust boundary.
-- Format, parser/library/version và call site.
-- Input có thể bị attacker kiểm soát đến mức nào.
-- Native object/type behavior và callback liên quan.
-- Dependency/classpath và runtime privilege.
-- Parser resource limit và isolation.
-- Asset, identity và side effect có thể bị ảnh hưởng.
-- Evidence, confidence và điều kiện chưa xác minh.
-- Remediation, owner, due date và retest.
+- Entry point/source and trust boundary.
+- Format, parser/library/version, and call site.
+- Degree of attacker control over input.
+- Native object/type behavior and involved callbacks.
+- Dependencies/classpath and runtime privileges.
+- Parser resource limits and isolation.
+- Potentially affected assets, identities, and side effects.
+- Evidence, confidence, and unverified conditions.
+- Remediation, owner, due date, and retest.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Possible impact | Remediation direction |
 |---|---|---|
-| Native object deserializer nhận client input | Gadget chain hoặc object injection | Thay bằng schema/DTO và parser an toàn |
-| Polymorphic auto-type mở rộng | Khởi tạo subtype ngoài dự kiến | Tắt auto-type, allowlist subtype |
-| YAML loader cho phép arbitrary object tags | Object construction ngoài ý muốn | Safe loader và tag allowlist |
-| Python pickle từ cache/queue shared | Code execution trong consumer context | Chuyển sang JSON/schema và bảo vệ producer |
-| Parser không giới hạn depth/size | CPU/memory exhaustion | Parser limits và isolation |
-| Signed payload không có freshness | Replay command hợp lệ | Nonce, expiry, sequence/idempotency |
-| Parser chạy với quyền cloud rộng | Pivot tới secret/data/control plane | Least privilege và sandbox |
-| Legacy format không có owner | Rủi ro tồn tại lâu và khó vá | Inventory, migration và retirement date |
+| Native object deserializer accepts client input | Gadget chains or object injection | Replace with schemas/DTOs and safe parsers |
+| Broad polymorphic auto-type | Unintended subtype instantiation | Disable auto-type, allowlist subtypes |
+| YAML loader allows arbitrary object tags | Unintended object construction | Safe loader and tag allowlists |
+| Python `pickle` from shared cache/queue | Code execution in consumer context | Migrate to JSON/schemas and protect producers |
+| Parser lacks depth/size limits | CPU/memory exhaustion | Parser limits and isolation |
+| Signed payloads lack freshness | Replay of valid commands | Nonces, expirations, sequences/idempotency |
+| Parser runs with broad cloud permissions | Pivot to secrets/data/control planes | Least privilege and sandboxing |
+| Unowned legacy format | Long-lived, hard-to-patch risk | Inventory, migration, and retirement date |
 
-Ưu tiên theo khả năng attacker kiểm soát input, object-instantiation behavior, quyền process, asset reachability và blast radius. Nếu parser xử lý dữ liệu public nhưng chạy với quyền đọc secret toàn hệ thống, cần ưu tiên giảm privilege ngay cả khi chưa chứng minh gadget chain cụ thể.
+Prioritize by attacker input control, object-instantiation behavior, process privileges, asset reachability, and blast radius. If a parser processes public data yet holds system-wide secret-reading permissions, prioritize reducing privileges even before proving a specific gadget chain.
 
-## 26. Ví dụ: message queue xử lý job serialized
+## 26. Example: message queue processing serialized jobs
 
-Một nền tảng có API nhận yêu cầu tạo report. API ghi message vào queue; worker đọc message, deserialize thành object `ReportJob` và dùng service identity để truy vấn dữ liệu tenant.
+A platform has an API accepting report-generation requests. The API writes messages to a queue; a worker reads messages, deserializes them into `ReportJob` objects, and uses a service identity to query tenant data.
 
-Thiết kế ban đầu có rủi ro nếu queue producer có thể ghi native object blob, worker dùng polymorphic deserialization và service identity đọc nhiều tenant. Một producer bị xâm nhập có thể gửi dữ liệu được chế tạo để kích hoạt behavior ngoài dự kiến hoặc yêu cầu job với tenant/resource không hợp lệ.
+The initial design carries risks if queue producers can write native object blobs, the worker uses polymorphic deserialization, and the service identity reads across multiple tenants. A compromised producer could craft payloads triggering unintended behavior or requesting jobs for unauthorized tenants/resources.
 
-Thiết kế cải thiện:
+Improved design:
 
-- Message dùng JSON/protobuf schema có version và field allowlist.
-- Producer identity được xác minh và chỉ có quyền publish operation được cấp.
-- Tenant context được tạo từ membership đã xác minh, không lấy trực tiếp từ message.
-- Worker parse thành DTO dữ liệu thuần và giới hạn payload size/depth.
-- Worker re-authorize resource/tenant trước khi truy vấn hoặc export.
-- Job ID có idempotency và expiry để chống replay.
-- Worker chạy non-root, không có secret hoặc network permission không cần thiết.
-- DLQ/replay tool có quyền riêng và audit.
-- Parser error, schema mismatch và producer identity được log có kiểm soát.
+- Messages use versioned JSON/protobuf schemas with field allowlists.
+- Producer identities are verified and authorized solely to publish allowed operations.
+- Tenant context is derived from verified membership, not taken blindly from messages.
+- Workers parse into plain-data DTOs and cap payload size/depth.
+- Workers re-authorize resources/tenants before querying or exporting.
+- Job IDs enforce idempotency and expirations to prevent replay.
+- Workers run non-root without unneeded secrets or network permissions.
+- DLQ/replay tools have segregated permissions and auditing.
+- Parser errors, schema mismatches, and producer identities are logged in a controlled manner.
 
-Trong test, nhóm gửi message có field lạ, operation không hỗ trợ, tenant giả và message trùng. Worker từ chối input không hợp lệ trước side effect; message hợp lệ chỉ xử lý resource trong tenant được xác minh.
+In tests, the team sent messages with unknown fields, unsupported operations, forged tenants, and duplicate messages. Workers rejected invalid inputs before side effects; valid messages processed only resources within verified tenants.
 
-## 27. Theo dõi thay đổi và lifecycle
+## 27. Tracking changes and lifecycle
 
-Rủi ro deserialization có thể tăng khi dependency, runtime, schema hoặc producer thay đổi.
+Deserialization risk can grow as dependencies, runtimes, schemas, or producers change.
 
-Theo dõi:
+Monitor:
 
-- Parser/deserializer library và version.
-- Native serialization API mới xuất hiện trong source.
-- Dependency transitive và gadget-relevant class thay đổi.
-- Polymorphic type registry, auto-type và custom tag config.
-- Message schema/version và producer permission.
-- File import/export format và legacy migration.
-- Cache/session store writer và ACL.
-- Parser size/depth/time limit và sandbox permission.
-- Runtime identity, network egress và secret access.
-- Security advisory, deprecation và end-of-support.
-- Exception cho legacy data và ngày loại bỏ.
+- Parser/deserializer libraries and versions.
+- New native serialization APIs appearing in source code.
+- Changes in transitive dependencies and gadget-relevant classes.
+- Polymorphic type registries, auto-type, and custom tag configs.
+- Message schemas/versions and producer permissions.
+- File import/export formats and legacy migrations.
+- Cache/session store writers and ACLs.
+- Parser size/depth/time limits and sandbox permissions.
+- Runtime identities, network egress, and secret access.
+- Security advisories, deprecations, and end-of-support dates.
+- Exceptions for legacy data and retirement dates.
 
-Đưa schema, type allowlist và parser configuration vào version control. Mọi thay đổi làm mở rộng type được phép hoặc thêm producer cần security review. Dùng dependency scanning và static search để phát hiện native deserializer mới.
+Place schemas, type allowlists, and parser configs under version control. Any change widening allowed types or adding producers requires security review. Use dependency scanning and static searches to catch newly introduced native deserializers.
 
-## 28. Những hiểu lầm thường gặp
+## 28. Common misconceptions
 
-- **“Dữ liệu Base64 là an toàn.”** Base64 chỉ là encoding, không xác thực nguồn hoặc nội dung.
-- **“Dữ liệu đến từ queue nội bộ là đáng tin.”** Producer hoặc broker credential có thể bị xâm nhập.
-- **“Chỉ cần validate field sau deserialize.”** Object hook có thể đã chạy trước validation.
-- **“JSON không có rủi ro deserialization.”** JSON vẫn có schema, type confusion, mass assignment và resource exhaustion risk.
-- **“Chữ ký hợp lệ nghĩa payload an toàn.”** Producer có thể bị compromise, payload có thể replay hoặc parser vẫn unsafe.
-- **“Blocklist vài class là đủ.”** Gadget có thể nằm trong dependency mới hoặc chain khác.
-- **“Không tìm thấy gadget nghĩa không có rủi ro.”** Native object loading và resource exhaustion vẫn cần kiểm soát.
-- **“Safe YAML loader giải quyết mọi vấn đề.”** Cần kiểm tra tag, alias, depth, size và version cụ thể.
-- **“Parser lỗi chỉ gây 400.”** Exception có thể làm lộ thông tin hoặc tiêu thụ tài nguyên.
-- **“Sandbox thay thế việc chọn format an toàn.”** Sandbox giảm blast radius nhưng không loại bỏ parser bug hoặc data corruption.
-- **“Internal cache không có attacker writer.”** Nhiều service và endpoint có thể ghi cache gián tiếp.
-- **“Nâng version parser là đủ.”** Cần kiểm tra call site, type policy, schema và quyền runtime.
+- **"Base64 data is safe."** Base64 is merely encoding; it neither authenticates source nor validates content.
+- **"Data from an internal queue is trustworthy."** Producers or broker credentials can be compromised.
+- **"Just validate fields after deserializing."** Object hooks may execute before validation runs.
+- **"JSON has no deserialization risks."** JSON still carries schema, type confusion, mass assignment, and resource exhaustion risks.
+- **"A valid signature means the payload is safe."** Producers can be compromised, payloads replayed, or parsers remain unsafe.
+- **"Blocklisting a few classes is enough."** Gadgets can reside in new dependencies or alternative chains.
+- **"No known gadgets means no risk."** Native object loading and resource exhaustion still require controls.
+- **"Safe YAML loaders solve everything."** Verify tags, aliases, depth, size, and specific library versions.
+- **"Parser failures only cause 400 errors."** Exceptions can leak details or exhaust resources.
+- **"Sandboxes replace choosing safe formats."** Sandboxes limit blast radius but do not eliminate parser bugs or data corruption.
+- **"Internal caches have no untrusted writers."** Multiple services and endpoints may write caches indirectly.
+- **"Upgrading parser versions is enough."** Check call sites, type policies, schemas, and runtime privileges.
 
-## 29. Checklist unsafe deserialization review
+## 29. Unsafe deserialization review checklist
 
-- [ ] Đã inventory mọi source serialized input: API, cookie, file, cache, queue, RPC và database chưa?
-- [ ] Đã xác định format, parser, library/version và consumer chưa?
-- [ ] Có native object deserialization hoặc arbitrary type construction không?
-- [ ] Input có thể bị client/partner/producer không tin cậy kiểm soát không?
-- [ ] Có gadget-relevant dependency, callback, magic method hoặc custom converter không?
-- [ ] Polymorphic auto-type/reflection/class loading có bị tắt hoặc allowlist hẹp không?
-- [ ] Có dùng DTO/schema-first và tách transport model khỏi domain object không?
-- [ ] Validation diễn ra trước mọi side effect và object binding nhạy cảm chưa?
-- [ ] Integrity/signature/MAC có trust root, key rotation và scope rõ không?
-- [ ] Replay có nonce, expiry, sequence hoặc idempotency không?
-- [ ] Parser có giới hạn bytes, depth, field count, CPU, memory và timeout không?
-- [ ] XML external entities/YAML aliases/custom tags được kiểm soát chưa?
-- [ ] Parser/file worker có sandbox, non-root và least privilege không?
-- [ ] Queue consumer xác minh producer, tenant, schema và authorization trước side effect không?
-- [ ] Cache/session store có ACL, namespace và writer identity rõ ràng không?
-- [ ] Error/log có tránh lộ payload, secret, classpath và stack trace không?
-- [ ] Dependency/advisory và legacy format có owner/lifecycle không?
-- [ ] Test bao phủ invalid type, schema mismatch, size/depth limit, replay và authorization chưa?
-- [ ] Incident response có quarantine, revoke, isolate và evidence preservation không?
-- [ ] Exception legacy có owner, compensating control và deadline loại bỏ không?
+- [ ] Are all serialized input sources inventoried across APIs, cookies, files, caches, queues, RPC, and databases?
+- [ ] Are formats, parsers, libraries/versions, and consumers identified?
+- [ ] Is there any native object deserialization or arbitrary type construction?
+- [ ] Can inputs be controlled by untrusted clients/partners/producers?
+- [ ] Are gadget-relevant dependencies, callbacks, magic methods, or custom converters present?
+- [ ] Is polymorphic auto-type/reflection/class loading disabled or narrowly allowlisted?
+- [ ] Are schema-first DTOs used with transport models separated from domain objects?
+- [ ] Does validation run before all side effects and sensitive object bindings?
+- [ ] Do integrity/signatures/MACs have clear trust roots, key rotation, and scope?
+- [ ] Is replay mitigated via nonces, expirations, sequences, or idempotency?
+- [ ] Do parsers enforce limits on bytes, depth, field counts, CPU, memory, and timeouts?
+- [ ] Are XML external entities/YAML aliases/custom tags controlled?
+- [ ] Do parsers/file workers run sandboxed, non-root, and with least privilege?
+- [ ] Do queue consumers verify producers, tenants, schemas, and authorization before side effects?
+- [ ] Do caches/session stores have clear ACLs, namespaces, and writer identities?
+- [ ] Do errors/logs avoid exposing payloads, secrets, classpaths, and stack traces?
+- [ ] Do dependencies/advisories and legacy formats have owners/lifecycles?
+- [ ] Do tests cover invalid types, schema mismatches, size/depth limits, replay, and authorization?
+- [ ] Does incident response cover quarantining, revoking, isolating, and preserving evidence?
+- [ ] Do legacy exceptions have owners, compensating controls, and retirement deadlines?
 
-## Kết luận
+## Conclusion
 
-Unsafe deserialization xuất hiện khi hệ thống tái tạo object hoặc cấu trúc phức tạp từ dữ liệu không đáng tin mà không giới hạn type, schema, resource và behavior. Rủi ro không chỉ nằm ở parser mà còn ở dependency, callback, identity và quyền của process sau khi dữ liệu được khôi phục. Ưu tiên format schema-first và DTO dữ liệu thuần; giới hạn type, size và depth; xác minh producer, freshness và authorization; cô lập parser; đồng thời duy trì inventory và regression test. Cách tiếp cận này giảm nguy cơ object injection, gadget chain, replay, resource exhaustion và pivot tới asset có giá trị.
+Unsafe deserialization arises when systems reconstruct objects or complex structures from untrusted data without bounding types, schemas, resources, and behaviors. Risk lies not only in parsers, but also in dependencies, callbacks, identities, and process privileges after data is restored. Prefer schema-first formats and plain-data DTOs; restrict types, sizes, and depths; verify producers, freshness, and authorization; isolate parsers; and maintain inventories and regression tests. This approach lowers the risk of object injection, gadget chains, replay, resource exhaustion, and pivoting toward valuable assets.

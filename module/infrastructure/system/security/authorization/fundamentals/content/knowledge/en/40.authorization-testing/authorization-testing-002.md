@@ -1,50 +1,50 @@
-# Integration test endpoint: kiểm thử phân quyền tại ranh giới API
+# Endpoint Integration Testing: Testing Authorization at the API Boundary
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Kiểm thử đơn vị có thể chứng minh một hàm policy trả về `ALLOW` hoặc `DENY` đúng kỳ vọng; nhưng người dùng thực sự tương tác với hệ thống qua **endpoint**. Vì vậy, **integration test endpoint** cần chứng minh việc xác thực, xác định tài nguyên, lấy dữ liệu phân quyền, ra quyết định và thực thi quyết định đã được kết nối đúng với nhau.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization is based on **subject, action, resource, and context**. Unit tests can prove that a policy function returns `ALLOW` or `DENY` as expected; however, real users interact with the system through **endpoints**. Therefore, **endpoint integration testing** must verify that authentication, resource resolution, authorization data retrieval, decision evaluation, and enforcement are properly wired together.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Xác định ranh giới một integration test phân quyền: HTTP → authentication → routing → authorization → service → repository/database → response và các tác dụng phụ.
-- Xây dựng bộ dữ liệu kiểm thử cho RBAC, ABAC, quyền trên từng đối tượng và cách ly tenant.
-- Kiểm tra lỗi `401`, `403`, `404` theo hợp đồng API, đồng thời chứng minh yêu cầu bị từ chối **không thực hiện thao tác nghiệp vụ**.
-- Viết bài kiểm thử bằng **Vitest/Jest + Supertest** với một ứng dụng thử nghiệm và cơ sở dữ liệu riêng.
-- Bao phủ các lỗ hổng BOLA/IDOR, BFLA, lọc danh sách, export, đường truy cập thay thế, dữ liệu quyền lỗi thời và xử lý lỗi an toàn.
-- Thiết lập kiểm thử tái lập được trong CI và đọc kết quả thất bại để khoanh vùng lỗi.
+- Define the boundary of an authorization integration test: HTTP → authentication → routing → authorization → service → repository/database → response and side effects.
+- Build test datasets for RBAC, ABAC, object-level permissions, and tenant isolation.
+- Verify `401`, `403`, and `404` responses per API contract while proving that denied requests **do not execute business operations**.
+- Write tests using **Vitest/Jest + Supertest** against a test application and isolated database.
+- Cover BOLA/IDOR, BFLA, list filtering, exports, alternate access paths, stale permission data, and safe error handling.
+- Set up reproducible tests in CI and interpret failures to isolate defects.
 
-> **Phạm vi:** Bài này tập trung vào kiểm thử **đường HTTP và sự phối hợp giữa các thành phần**. Unit test thuần của policy, kiểm thử tải và pentest vẫn cần thiết nhưng giải quyết những câu hỏi khác.
+> **Scope:** This lesson focuses on testing **the HTTP path and collaboration between components**. Pure policy unit tests, load tests, and pentesting remain necessary, but they address different questions.
 
-## 2. Integration test endpoint kiểm tra được điều gì?
+## 2. What Can Endpoint Integration Tests Verify?
 
-Một request hợp lệ về mặt cú pháp vẫn có thể bị chặn nếu subject không có quyền trên resource. Ví dụ, access token của `user_A` có scope `documents:read` không đồng nghĩa `user_A` được đọc mọi `documentId`.
+A syntactically valid request can still be blocked if the subject lacks permission on the resource. For example, an access token for `user_A` with scope `documents:read` does not mean `user_A` can read every `documentId`.
 
 ~~~mermaid
 flowchart LR
     T[Test HTTP client] --> R[Router + auth middleware]
-    R --> A[Principal đã xác minh]
+    R --> A[Verified principal]
     A --> S[Handler / service]
     S --> P[Authorization policy]
     P <--> D[(DB: membership + resource)]
-    P -->|DENY| F[403 / 404 theo hợp đồng]
-    P -->|ALLOW| B[Đọc / ghi dữ liệu]
+    P -->|DENY| F[403 / 404 per contract]
+    P -->|ALLOW| B[Read / write data]
     B --> H[HTTP response]
 ~~~
 
-Trong một bài kiểm thử tích hợp có giá trị, request phải đi qua **điểm thực thi quyền (PEP)** thật của ứng dụng. Thay PEP bằng mock luôn trả `ALLOW` khiến test không còn kiểm tra được bảo mật; ngược lại, mock hệ thống gửi email hay cổng thanh toán bên ngoài thường hợp lý để giữ test độc lập và kiểm tra có/không có yêu cầu gọi ra ngoài.
+In a meaningful integration test, requests must flow through the application's real **Policy Enforcement Point (PEP)**. Replacing the PEP with a mock that always returns `ALLOW` renders the test incapable of verifying security; conversely, mocking outbound email systems or external payment gateways is often sensible to keep tests isolated and verify whether outbound calls were attempted.
 
-| Mức kiểm thử | Chạy qua gì? | Phát hiện tốt | Giới hạn |
+| Test Level | What It Exercises | Good at Detecting | Limitations |
 | --- | --- | --- | --- |
-| **Unit policy** | Hàm `can(subject, action, resource, context)` | Sai điều kiện role, scope, tenant, ownership, thời gian | Không chứng minh endpoint có gọi policy |
-| **Integration endpoint** | HTTP, auth middleware, handler, service, policy adapter, repository và DB thử nghiệm | Thiếu kiểm tra quyền, sai ánh xạ action, truy vấn không lọc tenant, thao tác xảy ra dù `DENY` | Phụ thuộc cấu hình test và dữ liệu mẫu |
-| **End-to-end** | Nhiều dịch vụ và giao diện/luồng thật hơn | Sai luồng xuyên dịch vụ, token exchange, delegated access | Chậm, khó cô lập nguyên nhân |
-| **Security review/pentest** | Luồng thăm dò với giả định đối kháng | Đường vòng chưa được đưa vào các bài test | Không thay thế hồi quy tự động |
+| **Policy unit** | `can(subject, action, resource, context)` function | Wrong role, scope, tenant, ownership, or time conditions | Does not prove the endpoint actually calls the policy |
+| **Endpoint integration** | HTTP, auth middleware, handler, service, policy adapter, repository, and test DB | Missing permission checks, wrong action mapping, missing tenant filters in queries, operations executing despite `DENY` | Depends on test configuration and seed data |
+| **End-to-end** | Multiple services and realistic UI/flows | Broken cross-service flows, token exchange, delegated access | Slow, harder to isolate root causes |
+| **Security review/pentest** | Adversarial probing flows | Bypass paths not yet encoded into tests | Does not replace automated regression suites |
 
-Integration test tốt sẽ đi qua **cùng mã xử lý quyền trong production**. Có thể chạy dịch vụ xác thực hoặc validator thật với khóa thử nghiệm. Nếu fake phần cấp token, fake phải tuân thủ cùng hợp đồng (issuer, audience, signature, expiry, scope); không tự tiêm principal vào request rồi bỏ qua middleware trong mọi test.
+Good integration tests exercise **the same authorization code paths used in production**. You can run the real authentication service or validator with test keys. If token issuance is faked, the fake must adhere to the same contract (issuer, audience, signature, expiry, scope); do not inject a principal directly onto requests and bypass middleware in all tests.
 
-## 3. Định nghĩa hợp đồng API và chính sách minh họa
+## 3. Defining the API Contract and Sample Policy
 
-Xét hệ thống quản lý tài liệu có hai tenant: `tenant_A` và `tenant_B`. Các endpoint:
+Consider a document management system with two tenants: `tenant_A` and `tenant_B`. The endpoints are:
 
 ~~~http
 GET    /v1/tenants/:tenantId/documents/:documentId
@@ -54,98 +54,98 @@ DELETE /v1/tenants/:tenantId/documents/:documentId
 POST   /v1/tenants/:tenantId/documents/export
 ~~~
 
-Quy tắc nghiệp vụ **chỉ dùng trong ví dụ**:
+Business rules **used solely for this example**:
 
-1. Resource phải thuộc tenant trong URL; người dùng phải là thành viên đang hoạt động của tenant chứa resource. Quyền được kiểm tra tại server bằng membership hiện tại.
-2. Access token phải được xác minh đầy đủ và có scope ứng với action. ID token, token sai issuer/audience, hết hạn hay giả mạo không được chấp nhận làm access token.
-3. `viewer` được đọc; `editor` được đọc và sửa **tài liệu của mình**; `tenant_admin` được đọc, sửa, xóa tài liệu trong tenant.
-4. Tài liệu `restricted` đòi hỏi clearance tương ứng, kể cả với `tenant_admin`. Tài liệu `locked` không được sửa hoặc xóa.
-5. Xóa đòi hỏi MFA gần đây. Các quyền khác được xét theo trạng thái membership, trạng thái object và chính sách hiện hành.
-6. Mọi trường hợp thiếu dữ liệu, sai action hoặc không khớp rule cho phép đều bị từ chối.
+1. The resource must belong to the tenant in the URL; the user must be an active member of the tenant owning the resource. Permissions are checked server-side using current membership.
+2. Access tokens must be fully verified and carry the scope matching the action. ID tokens, tokens with wrong issuer/audience, expired tokens, or forged tokens must not be accepted as access tokens.
+3. `viewer` can read; `editor` can read and update **their own documents**; `tenant_admin` can read, update, and delete documents within the tenant.
+4. `restricted` documents require corresponding clearance, even for `tenant_admin`. `locked` documents cannot be updated or deleted.
+5. Deletion requires recent MFA. Other permissions depend on membership status, object state, and current policy.
+6. Any case with missing data, disallowed action, or no matching allow rule must be denied.
 
-**Quy ước HTTP của ví dụ:** thiếu hoặc sai authentication → `401 Unauthorized`; thiếu quyền theo chức năng → `403 Forbidden`; với thao tác đọc object, tài nguyên không tồn tại hoặc không thuộc phạm vi được phép thấy → `404 Not Found` để che sự tồn tại. Đây là quyết định thiết kế cho API minh họa; không có quy tắc chung buộc mọi API trả `404` khi bị từ chối.
+**HTTP conventions in this example:** missing or invalid authentication → `401 Unauthorized`; missing functional permission → `403 Forbidden`; for object reads, resources that do not exist or fall outside permitted visibility → `404 Not Found` to conceal existence. This is a design decision for the illustrative API; there is no universal rule forcing every API to return `404` on denial.
 
-### 3.1. Fixture có chủ đích
+### 3.1. Purposeful Fixtures
 
-| Thực thể | Thuộc tính quan trọng | Vai trò trong test |
+| Entity | Key Attributes | Role in Tests |
 | --- | --- | --- |
-| `alice` | `editor` đang hoạt động ở `tenant_A`, clearance `internal` | Được đọc và sửa tài liệu mình sở hữu |
-| `bob` | `viewer` đang hoạt động ở `tenant_A` | Đọc được; không sửa/xóa |
-| `adminA` | `tenant_admin` của `tenant_A`, clearance `internal` | Quản trị tenant A, vẫn chịu điều kiện clearance/MFA |
-| `mallory` | `editor` ở `tenant_B`, không thuộc `tenant_A` | Tấn công truy cập chéo tenant |
-| `disabled` | Từng có membership trong `tenant_A`, hiện bị vô hiệu hóa | Kiểm tra quyền hiện hành |
-| `doc_A1` | Tenant A, owner `alice`, `internal`, `active`, title `Report Q4` | Tài liệu được phép đọc/sửa, khớp tìm kiếm `report` |
-| `doc_A2` | Tenant A, owner `bob`, `internal`, `active` | Kiểm tra object-level update |
-| `doc_A3` | Tenant A, `restricted` | Kiểm tra ABAC/clearance |
-| `doc_A4` | Tenant A, trạng thái `locked` | Kiểm tra cấm cập nhật/xóa |
-| `doc_B1` | Tenant B, owner `mallory`, title `Report B` | Kiểm tra cô lập tenant kể cả khi từ khóa tìm kiếm khớp |
+| `alice` | Active `editor` in `tenant_A`, clearance `internal` | Allowed to read and edit documents she owns |
+| `bob` | Active `viewer` in `tenant_A` | Can read; cannot update or delete |
+| `adminA` | `tenant_admin` of `tenant_A`, clearance `internal` | Manages tenant A, still subject to clearance/MFA checks |
+| `mallory` | `editor` in `tenant_B`, not a member of `tenant_A` | Cross-tenant access attacker |
+| `disabled` | Former member of `tenant_A`, currently disabled | Verifies current membership enforcement |
+| `doc_A1` | Tenant A, owner `alice`, `internal`, `active`, title `Report Q4` | Permitted for read/update, matches `report` search |
+| `doc_A2` | Tenant A, owner `bob`, `internal`, `active` | Tests object-level update checks |
+| `doc_A3` | Tenant A, `restricted` | Tests ABAC/clearance checks |
+| `doc_A4` | Tenant A, status `locked` | Tests prohibition on update/delete |
+| `doc_B1` | Tenant B, owner `mallory`, title `Report B` | Tests tenant isolation even when search keyword matches |
 
-Tạo test DB riêng và **reset dữ liệu cho từng test**. Mặc định, token của `alice` được cấp scope `documents:read documents:write documents:delete documents:export` trong ví dụ để làm rõ rằng **scope rộng vẫn không vượt qua chính sách role/object/tenant**. `alice` chỉ được quyền theo các quy tắc trên.
+Create a dedicated test DB and **reset data for each test**. By default, `alice`'s token is granted scopes `documents:read documents:write documents:delete documents:export` in this example to highlight that **broad scopes still cannot override role/object/tenant policies**. `alice` only receives permissions granted by the rules above.
 
-> Khi một case cần thay đổi đúng một điều kiện, hãy bắt đầu từ request **vốn được phép**, rồi thay điều kiện đó. Chẳng hạn, test cross-tenant không nên đồng thời dùng token thiếu scope; nếu trả `403` vì scope, test đã không chứng minh được ranh giới tenant.
+> When a test case needs to vary exactly one condition, start from an **inherently permitted** request, then alter that single condition. For example, a cross-tenant test must not simultaneously use a token missing the required scope; if it returns `403` due to scope, the test fails to prove the tenant boundary.
 
-## 4. Thiết kế test harness đáng tin cậy
+## 4. Designing a Reliable Test Harness
 
-Một harness là bộ tiện ích giúp khởi tạo ứng dụng, tài khoản thử nghiệm, token, dữ liệu và phương tiện kiểm chứng:
+A harness is a set of utilities that initializes the application, test accounts, tokens, data, and verification helpers:
 
 ~~~text
-Tạo database schema thử nghiệm
-    → seed tenant, user, membership và document
-    → khởi động app với middleware/policy/repository thật
-    → tạo access token hợp lệ bằng khóa thử nghiệm
-    → gửi request HTTP qua in-process server
+Create test database schema
+    → seed tenants, users, memberships, and documents
+    → boot app with real middleware/policy/repository
+    → issue valid access tokens using test keys
+    → send HTTP requests via in-process server
     → assert status + body + DB + domain events
-    → teardown hoặc rollback fixture
+    → teardown or rollback fixtures
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Cùng đường code với production:** dùng app factory/middleware thật, policy adapter thật, repository thật. Chỉ thay các phụ thuộc không phù hợp cho test, ví dụ email/S3, bằng fake có thể quan sát lời gọi.
-- **Cơ sở dữ liệu cách ly:** ưu tiên DB/test container tương thích production (đặc biệt khi dùng row-level security hoặc SQL filter). SQLite in-memory không thay thế hoàn toàn PostgreSQL nếu ứng dụng dựa trên tính năng/semantics riêng của PostgreSQL.
-- **Token hợp lệ và token lỗi có kiểm soát:** dùng issuer/keys riêng trong môi trường test; validator vẫn kiểm tra signature, `aud`, `iss`, `exp`. Có thể truyền đồng hồ giả vào bộ cấp token/validator khi cần test thời gian; không đặt token bí mật thật vào mã test.
-- **Dữ liệu xác định:** mọi tài liệu có tenant, owner, trạng thái rõ ràng; mỗi test tự tạo hoặc reset fixture, tránh chia sẻ state gây phụ thuộc thứ tự chạy.
-- **Tách domain side effects với audit:** yêu cầu bị từ chối có thể **vẫn phải ghi audit DENY**; chỉ khẳng định không có thao tác nghiệp vụ như ghi document, tạo job export, gửi event cập nhật.
-- **Không bypass auth:** chỉ việc dùng helper như `setUser(req, alice)` có thể hợp lý với unit test handler; nó không đủ cho test endpoint đã hứa kiểm tra đường bảo vệ HTTP.
-- **Không dùng test với quyền admin của database làm bằng chứng cô lập dữ liệu:** nếu DB dùng RLS, kết nối test phải áp cùng chính sách quyền/role thực tế, hoặc có một bộ test riêng kiểm chứng RLS.
+- **Same code paths as production:** use the real app factory/middleware, real policy adapter, and real repository. Only replace dependencies unsuitable for tests, such as email/S3, with observable fakes.
+- **Isolated database:** prefer a production-compatible DB/test container (especially when using row-level security or SQL filters). In-memory SQLite cannot fully substitute for PostgreSQL if the application relies on PostgreSQL-specific features or semantics.
+- **Valid and controlled invalid tokens:** use dedicated issuer/keys in the test environment; validators must still check signature, `aud`, `iss`, and `exp`. Inject a fake clock into token issuers/validators when testing time-based rules; never embed real production secrets in test code.
+- **Deterministic data:** every document has an explicit tenant, owner, and status; each test creates or resets its own fixtures to avoid shared state causing order-dependent runs.
+- **Separate domain side effects from audit:** denied requests may **still write a DENY audit log**; assert only that no unauthorized business side effects occurred (such as writing a document, creating an export job, or emitting an update event).
+- **Do not bypass auth:** merely using a helper like `setUser(req, alice)` may suit handler unit tests; it is insufficient for endpoint tests meant to verify the HTTP protection pipeline.
+- **Do not use DB admin privileges in tests as proof of data isolation:** if the DB uses RLS, test connections must enforce the same actual roles/policies, or a dedicated suite must verify RLS.
 
-### 4.1. Dữ liệu test cần được xác nhận
+### 4.1. Test Data Must Be Verified
 
-Trước khi gọi API, verify fixture chứa đúng quan hệ: `alice` là editor tenant A, `doc_A1` thuộc tenant A và do Alice sở hữu, `doc_B1` thuộc tenant B. Một test không phát hiện được việc seed sai là test có khả năng đưa ra kết luận sai. Cần giữ khóa ngoại, unique constraint và chính sách xóa mềm giống môi trường triển khai.
+Before calling the API, verify that fixtures contain the expected relationships: `alice` is an editor in tenant A, `doc_A1` belongs to tenant A and is owned by Alice, `doc_B1` belongs to tenant B. A test that cannot detect broken seeding is likely to produce false conclusions. Keep foreign keys, unique constraints, and soft-delete policies consistent with deployment.
 
-## 5. Ma trận kiểm thử endpoint
+## 5. Endpoint Testing Matrix
 
-Giả sử hợp đồng `401/403/404` ở mục 3. Các tình huống cần tối thiểu:
+Assume the `401/403/404` contract from Section 3. Minimum required scenarios:
 
-| Request / thay đổi | Kết quả | Điều xác minh |
+| Request / Variation | Expected Result | What It Verifies |
 | --- | --- | --- |
-| `GET doc_A1` với token Alice | `200`; trả đúng `doc_A1` | Luồng cho phép |
-| `GET doc_A1` không có token | `401` | Middleware xác thực |
-| `GET doc_A1` với chữ ký/token sai | `401` | Không tin payload tự sửa |
-| `GET doc_A1` với token hết hạn | `401` | Thời hạn token |
-| `GET doc_A1` với token có `aud` khác API | `401` | Ràng buộc audience |
-| `GET doc_A1` với token của Alice thiếu `documents:read` | `403` | Scope theo action |
-| `GET doc_B1` với token Alice | `404` | BOLA / cô lập tenant |
-| `GET /tenants/tenant_A/documents/doc_B1` với token Alice | `404` | Server đối chiếu tenant thật của object |
-| `GET doc_A1` với token `disabled` còn hạn | `404`/`403` theo hợp đồng | Membership hiện tại |
-| `PATCH doc_A1` với token Alice, body hợp lệ | `200`; DB đổi đúng | Editor sửa object của mình |
-| `PATCH doc_A2` với token Alice | `403`; DB không đổi | Editor không được sửa object người khác |
-| `PATCH doc_A1` với token Bob | `403`; DB không đổi | Role viewer không được cập nhật |
-| `PATCH doc_A4` với adminA | `403`; DB không đổi | ABAC với trạng thái locked |
-| `GET doc_A3` với adminA clearance thấp | `403` hoặc `404` theo hợp đồng | Admin không bypass clearance |
-| `DELETE doc_A1` với adminA chưa có MFA gần đây | `403`; object vẫn tồn tại | Step-up cho hành động nhạy cảm |
-| `DELETE doc_A1` với adminA MFA hợp lệ | Thành công theo hợp đồng (`200`/`204`); object bị xóa | Luồng xóa hợp lệ |
-| `GET /documents` với Alice ở tenant A | `200`; chỉ object được phép, count đúng | Danh sách không rò rỉ dữ liệu B |
-| `POST /documents/export` với Alice | `403` nếu role không cho export | Không tạo job/file xuất |
+| `GET doc_A1` with Alice's token | `200`; returns `doc_A1` | Permitted flow |
+| `GET doc_A1` without a token | `401` | Authentication middleware |
+| `GET doc_A1` with invalid signature/token | `401` | Rejects tampered payloads |
+| `GET doc_A1` with expired token | `401` | Token expiration |
+| `GET doc_A1` with token having different `aud` | `401` | Audience binding |
+| `GET doc_A1` with Alice's token missing `documents:read` | `403` | Action-level scope |
+| `GET doc_B1` with Alice's token | `404` | BOLA / tenant isolation |
+| `GET /tenants/tenant_A/documents/doc_B1` with Alice's token | `404` | Server checks the object's true tenant |
+| `GET doc_A1` with valid token of `disabled` user | `404`/`403` per contract | Current membership check |
+| `PATCH doc_A1` with Alice's token, valid body | `200`; DB updated properly | Editor edits own object |
+| `PATCH doc_A2` with Alice's token | `403`; DB unchanged | Editor cannot edit another user's object |
+| `PATCH doc_A1` with Bob's token | `403`; DB unchanged | Viewer role cannot update |
+| `PATCH doc_A4` with adminA | `403`; DB unchanged | ABAC on locked state |
+| `GET doc_A3` with low-clearance adminA | `403` or `404` per contract | Admin does not bypass clearance |
+| `DELETE doc_A1` with adminA without recent MFA | `403`; object still exists | Step-up auth for sensitive action |
+| `DELETE doc_A1` with adminA with valid MFA | Success per contract (`200`/`204`); object deleted | Valid delete flow |
+| `GET /documents` with Alice in tenant A | `200`; only allowed objects, accurate count | Listing does not leak tenant B data |
+| `POST /documents/export` with Alice | `403` if role lacks export | No export job or file created |
 
-Ngoài status, hãy assert **schema trả về**: ví dụ không trả `ownerEmail`, `internalNotes` hay `permissions` nếu đây là thuộc tính ngoài quyền nhìn thấy. Kiểm tra trường hợp phân quyền mức field (BOPLA) nếu ứng dụng cấp quyền khác nhau với từng thuộc tính.
+Beyond status codes, assert the **response schema**: for example, do not return `ownerEmail`, `internalNotes`, or `permissions` if those fields lie outside permitted visibility. Test field-level authorization (BOPLA) if the application grants per-field access differently.
 
-### 5.1. Đừng chỉ kiểm tra một đường truy cập
+### 5.1. Do Not Test Only One Access Path
 
-Hai URL cùng tác động vào một tài liệu phải dùng cùng chính sách: URL phiên bản v1/v2, route alias, GraphQL resolver, batch endpoint, tìm kiếm, tải file hoặc link download. Một chỗ kiểm tra quyền đúng không chứng minh những đường khác đã được bảo vệ.
+Two URLs operating on the same document must enforce the same policy: v1/v2 API versions, route aliases, GraphQL resolvers, batch endpoints, search, file downloads, or download links. Correct enforcement in one place does not prove other paths are protected.
 
-## 6. Mẫu integration test bằng TypeScript, Vitest và Supertest
+## 6. Integration Test Example with TypeScript, Vitest, and Supertest
 
-Ví dụ sau giả định dự án có `startIntegrationHarness()` trong thư mục hỗ trợ test. Đây là **mã minh họa cách tổ chức test**, cần nối vào app factory, DB và token issuer thật của dự án. Harness chịu trách nhiệm tạo **DB riêng**, seed fixture mục 3, khởi tạo ứng dụng với auth middleware và policy thật, cung cấp `httpServer` cho Supertest và dọn dẹp sau test. Các phương thức `tokenFor()`, `issueInvalidAudienceToken()`, `db.*` và `events.*` là giao diện hỗ trợ test đã được mô tả, chưa phải API của một thư viện có sẵn.
+The example below assumes the project has `startIntegrationHarness()` in a test support directory. This is **illustrative code showing test structure**, meant to be wired into your project's real app factory, DB, and token issuer. The harness is responsible for creating an **isolated DB**, seeding the Section 3 fixtures, booting the app with real auth middleware and policies, exposing `httpServer` to Supertest, and cleaning up afterward. Methods like `tokenFor()`, `issueInvalidAudienceToken()`, `db.*`, and `events.*` represent described test helpers, not an out-of-the-box library API.
 
 ~~~ts
 import request from "supertest";
@@ -159,17 +159,17 @@ describe("Authorization at documents endpoints", () => {
   let h: IntegrationHarness;
 
   beforeEach(async () => {
-    // Mỗi test có fixture mới: tenant_A, tenant_B, user và tài liệu.
+    // Each test gets fresh fixtures: tenant_A, tenant_B, users, and documents.
     h = await startIntegrationHarness({ seed: "documents-authz-v1" });
   });
 
   afterEach(async () => {
-    await h?.close(); // đóng app, connection, xóa dữ liệu test
+    await h?.close(); // close app, connections, clean up test data
   });
 
   const pathA1 = "/v1/tenants/tenant_A/documents/doc_A1";
 
-  it("cho editor đọc tài liệu của tenant và trả đúng dữ liệu", async () => {
+  it("allows editor to read tenant document and returns expected data", async () => {
     const token = await h.tokenFor("alice", {
       scopes: ["documents:read"],
     });
@@ -183,12 +183,12 @@ describe("Authorization at documents endpoints", () => {
     expect(res.body).not.toHaveProperty("internalNotes");
   });
 
-  it("từ chối khi thiếu authentication", async () => {
+  it("denies when authentication is missing", async () => {
     const res = await request(h.httpServer).get(pathA1);
     expect(res.status).toBe(401);
   });
 
-  it("từ chối access token đúng chữ ký nhưng sai audience", async () => {
+  it("denies validly signed access token with wrong audience", async () => {
     const wrongAudience = await h.issueInvalidAudienceToken("alice");
     const res = await request(h.httpServer)
       .get(pathA1)
@@ -197,7 +197,7 @@ describe("Authorization at documents endpoints", () => {
     expect(res.status).toBe(401);
   });
 
-  it("chặn truy cập chéo tenant dù token có scope đọc", async () => {
+  it("blocks cross-tenant access even with read scope", async () => {
     const token = await h.tokenFor("alice", {
       scopes: ["documents:read"],
     });
@@ -205,11 +205,11 @@ describe("Authorization at documents endpoints", () => {
       .get("/v1/tenants/tenant_B/documents/doc_B1")
       .set("Authorization", `Bearer ${token}`);
 
-    expect(res.status).toBe(404); // Hợp đồng che tồn tại của ví dụ
+    expect(res.status).toBe(404); // Example's existence-hiding contract
     expect(res.body).not.toHaveProperty("ownerEmail");
   });
 
-  it("không sửa object của người khác dù editor có write scope", async () => {
+  it("prevents editing another user's object even with editor write scope", async () => {
     const token = await h.tokenFor("alice", {
       scopes: ["documents:write"],
     });
@@ -223,10 +223,10 @@ describe("Authorization at documents endpoints", () => {
     expect(res.status).toBe(403);
     expect(await h.db.documents.get("doc_A2")).toEqual(before);
     expect(await h.events.count("DocumentUpdated")).toBe(eventsBefore);
-    // Audit DENY có thể vẫn được ghi; đó là một hành vi hợp lệ.
+    // Audit DENY may still be recorded; that is valid behavior.
   });
 
-  it("sửa tài liệu mình sở hữu và chỉ ghi đúng bản ghi đó", async () => {
+  it("updates owned document and modifies only that record", async () => {
     const token = await h.tokenFor("alice", {
       scopes: ["documents:write"],
     });
@@ -244,14 +244,14 @@ describe("Authorization at documents endpoints", () => {
 });
 ~~~
 
-Trong chuỗi `Bearer ${token}`, giá trị được nối bằng template literal của TypeScript. Server phải đọc header và xác minh token như khi vận hành thật. Tạo token ở test helper bằng **khóa phát hành thử nghiệm**; tuyệt đối không đặt private key production vào fixture.
+In `Bearer ${token}`, the value is interpolated via a TypeScript template literal. The server must parse the header and verify the token just as in production. Issue tokens in test helpers using **test signing keys**; never place production private keys into fixtures.
 
-### 6.1. Test lọc danh sách và truy vấn
+### 6.1. Testing List Filtering and Queries
 
-Endpoint trả danh sách rất dễ kiểm tra thiếu tenant/ownership filter dù endpoint đọc theo ID đã an toàn. Test cần seed ít nhất hai tenant, gửi một request của Alice và kiểm tra **tập ID được phép**, pagination và total count sau khi lọc quyền.
+List endpoints easily miss tenant/ownership filters even when read-by-ID endpoints are secure. Tests should seed at least two tenants, issue a request as Alice, and check the **set of permitted IDs**, pagination, and total count after authorization filtering.
 
 ~~~ts
-it("chỉ trả tài liệu được phép xem trong list/search", async () => {
+it("returns only permitted documents in list/search", async () => {
   const token = await h.tokenFor("alice", {
     scopes: ["documents:read"],
   });
@@ -262,23 +262,23 @@ it("chỉ trả tài liệu được phép xem trong list/search", async () => {
 
   expect(res.status).toBe(200);
   const ids = res.body.items.map((x: { id: string }) => x.id);
-  expect(ids).toContain("doc_A1"); // Chống test xanh giả khi API trả []
+  expect(ids).toContain("doc_A1"); // Prevents false pass if API returns []
   expect(ids).not.toContain("doc_B1");
   expect(res.body.items.every(
     (x: { tenantId: string }) => x.tenantId === "tenant_A"
   )).toBe(true);
-  expect(res.body.total).toBe(ids.length); // Fixture <= một trang
+  expect(res.body.total).toBe(ids.length); // Fixture <= one page
 });
 ~~~
 
-Lưu ý: kiểm tra **chỉ** `not.toContain("doc_B1")` dễ cho kết quả xanh nếu API trả danh sách rỗng. Assertion `toContain("doc_A1")` kiểm tra phía **cho phép** của policy; fixture được thiết kế để `doc_A1` khớp `search=report`. Nếu hệ thống hỗ trợ nhiều trang, kiểm tra tổng số, cursor, thứ tự và các page đều không để lộ thông tin của tenant khác.
+Note: checking **only** `not.toContain("doc_B1")` can falsely pass if the API returns an empty list. Asserting `toContain("doc_A1")` validates the **allow** side of the policy; the fixture is designed so `doc_A1` matches `search=report`. If the system supports multiple pages, verify that total counts, cursors, ordering, and subsequent pages never expose data from another tenant.
 
-### 6.2. Thử thay đổi quyền trong khi token còn hiệu lực
+### 6.2. Testing Permission Changes While Tokens Are Still Valid
 
-Nếu đặc tả yêu cầu membership bị vô hiệu có hiệu lực ngay khi request mới bắt đầu, integration test cần tác động lên nguồn quyền **sau khi token đã được cấp**:
+If the specification requires deactivated memberships to take effect immediately on new requests, integration tests must mutate the permission source **after the token has been issued**:
 
 ~~~ts
-it("không dùng role cũ trong token để cấp quyền sau khi thu hồi", async () => {
+it("does not use stale roles in token to grant access after revocation", async () => {
   const token = await h.tokenFor("alice", {
     scopes: ["documents:read"],
   });
@@ -287,121 +287,121 @@ it("không dùng role cũ trong token để cấp quyền sau khi thu hồi", as
   const res = await request(h.httpServer)
     .get(pathA1)
     .set("Authorization", `Bearer ${token}`);
-  // Đọc object bị ẩn với người không còn membership.
+  // Object reads are hidden from users without active membership.
   expect(res.status).toBe(404);
 });
 ~~~
 
-Nếu hệ thống có cache membership, test phải xác định **cam kết độ trễ thu hồi**. Với mô hình nhất quán cuối cùng, không thể khẳng định mọi hệ thống thu hồi tức thời. Kiểm tra TTL, cơ chế vô hiệu cache hoặc thông điệp event theo SLA đã định; dùng đồng hồ giả và điểm đồng bộ có kiểm soát thay vì `sleep(10000)` làm test không ổn định.
+If the system caches memberships, tests must reflect the **revocation latency commitment**. With eventual consistency models, immediate revocation across every system cannot be assumed. Verify TTLs, cache invalidation mechanisms, or event propagation against the defined SLA; use fake clocks and controlled synchronization points instead of `sleep(10000)`, which makes tests flaky.
 
-### 6.3. Test export và tác dụng phụ
+### 6.3. Testing Exports and Side Effects
 
-Một export bất đồng bộ có thể trả `202 Accepted` kèm `jobId`. Nếu caller không có quyền export, assert không chỉ `403` mà còn **không có job mới**, không có file được tạo, không phát event gửi link tải; nếu caller được phép, kiểm tra scope dữ liệu trong file output hoặc manifest. Phân biệt **audit event cho request bị chặn** (có thể bắt buộc) với **domain event cho export thành công** (không được có khi request bị chặn).
+An asynchronous export might return `202 Accepted` along with a `jobId`. If the caller lacks export permissions, assert not only `403` but also that **no new job** was created, no file was generated, and no download-link notification event was emitted; if the caller is authorized, verify the data scope inside the output file or manifest. Distinguish **audit events for blocked requests** (which may be mandatory) from **domain events for successful exports** (which must not occur when blocked).
 
-## 7. Các lỗi phổ biến mà test endpoint phải phát hiện
+## 7. Common Vulnerabilities Endpoint Tests Must Catch
 
-### 7.1. BOLA / IDOR: đổi định danh tài nguyên
+### 7.1. BOLA / IDOR: Swapping Resource Identifiers
 
-Kẻ tấn công thay `documentId=doc_A1` thành `documentId=doc_B1` hoặc một tài liệu của người khác trong tenant A. Test cả **cross-tenant** và **same-tenant cross-owner** vì hai ràng buộc khác nhau. Rủi ro thường xuất hiện ở query như `findById(id)` rồi trả luôn đối tượng mà không kiểm tra subject–action–resource; bộ test cần đảm bảo cả response lẫn trường hợp update/delete đều bị chặn.
+An attacker replaces `documentId=doc_A1` with `documentId=doc_B1` or another user's document in tenant A. Test both **cross-tenant** and **same-tenant cross-owner** cases because they enforce different constraints. Risks frequently arise in queries like `findById(id)` that return the object directly without checking subject–action–resource; tests must verify that responses as well as update/delete operations are blocked.
 
-### 7.2. BFLA: gọi chức năng ngoài role
+### 7.2. BFLA: Calling Functions Outside One's Role
 
-Viewer thử `PATCH` hoặc `DELETE`; editor thử thao tác quản trị; token có scope rộng vẫn không được vượt qua role/membership hiện tại. Test phải xác nhận từng HTTP method và route được ánh xạ đúng sang action. Việc UI ẩn nút xóa không bảo vệ endpoint.
+A viewer tries `PATCH` or `DELETE`; an editor tries administrative actions; a token with broad scopes still must not bypass current role/membership checks. Tests must confirm each HTTP method and route maps accurately to its action. Hiding a delete button in the UI does not protect the endpoint.
 
-### 7.3. Tenant do client tự khai
+### 7.3. Client-Supplied Tenant Claims
 
-Nếu request body gửi `{ "tenantId": "tenant_B", "role": "tenant_admin" }`, server không được dùng các trường này làm nguồn quyền. Test đưa giá trị giả vào URL/query/body/header; backend phải đối chiếu tenant của resource và membership **từ nguồn server đáng tin**. Với endpoint tạo mới không có resource tồn tại, tenant đích phải được xác định và kiểm tra membership trước khi insert; assert DB không chứa bản ghi “lạc tenant”.
+If a request body sends `{ "tenantId": "tenant_B", "role": "tenant_admin" }`, the server must not treat these fields as authoritative permission sources. Tests supply spoofed values via URL/query/body/headers; the backend must verify resource tenant and membership **from trusted server sources**. For creation endpoints where no resource exists yet, the target tenant must be resolved and membership verified before inserting; assert the DB contains no "cross-tenant orphan" records.
 
-### 7.4. Lọc sai ở list, search, count và aggregate
+### 7.4. Broken Filtering in List, Search, Count, and Aggregate Endpoints
 
-Một endpoint tìm kiếm có thể lọc object sau khi phân trang, dẫn đến total count hoặc metadata chứa dữ liệu cấm. Test nên có document tên giống nhau ở hai tenant và xác nhận kết quả trên mọi trường: `items`, `total`, `facets`, `suggestions`, preview, export. Nếu DB hỗ trợ row-level security, kết hợp test sử dụng role DB thực tế và test tại API.
+A search endpoint might filter objects after pagination, causing total counts or metadata to include forbidden data. Tests should include identically named documents in both tenants and verify results across all fields: `items`, `total`, `facets`, `suggestions`, previews, and exports. If the DB supports row-level security, combine tests running under real DB roles with API tests.
 
-### 7.5. Dùng dữ liệu quyền cũ
+### 7.5. Using Stale Authorization Data
 
-Test role hoặc membership thay đổi trong DB nhưng token/session chưa hết hạn. Tùy kiến trúc, API có thể tra quyền trực tiếp hoặc dùng cache có TTL; mỗi cách cần ngưỡng thu hồi rõ ràng. Riêng hành động nhạy cảm như xóa, export hoặc thay role, xem xét yêu cầu nguồn quyền mới hơn, step-up authentication hoặc cơ chế thu hồi chủ động.
+Test when roles or memberships change in the DB while tokens/sessions have not expired. Depending on architecture, APIs may query permissions directly or use a TTL cache; each approach requires explicit revocation bounds. For sensitive actions such as delete, export, or role changes, consider requiring fresher permission lookups, step-up authentication, or active revocation mechanisms.
 
-### 7.6. Lỗi trạng thái và xử lý thiếu dữ liệu
+### 7.6. Error States and Missing Data Handling
 
-Khi PDP/PIP, DB hoặc cache lỗi, không được mặc định `ALLOW`. Test ngắt phụ thuộc qua điểm tiêm lỗi **có kiểm soát**, assert API trả lỗi phù hợp (ví dụ `503`) hoặc từ chối theo hợp đồng và **không tạo tác dụng phụ**. Không dùng mock trả `ALLOW` để giả lập thất bại của PDP; như vậy test vô tình xác nhận đường bỏ qua phân quyền.
+When the PDP/PIP, DB, or cache fails, the system must never default to `ALLOW`. Test dependency failures via **controlled fault injection**, asserting that the API returns an appropriate error (e.g., `503`) or denies per contract and **produces no side effects**. Never use a mock returning `ALLOW` to simulate PDP failure; doing so inadvertently validates an authorization bypass path.
 
-## 8. Những khẳng định quan trọng ngoài mã HTTP
+## 8. Key Assertions Beyond HTTP Status Codes
 
-| Mục kiểm tra | Ví dụ assertion | Vì sao cần |
+| Check Target | Example Assertion | Why It Is Needed |
 | --- | --- | --- |
-| **Response body** | Không có dữ liệu tenant khác, secret field, metadata nhạy cảm | Trạng thái thành công vẫn có thể trả thừa dữ liệu |
-| **Database state** | Bản ghi bị cấm không thay đổi; tạo mới đúng tenant | Phát hiện write xảy ra trước check quyền |
-| **Domain events / job queue** | Không có `DocumentUpdated` hay job export khi request DENY | Phát hiện side effect xảy ra dù response là `403` |
-| **Audit** | Có bản ghi DENY/ALLOW với requestId, policy version, tenant phù hợp | Chứng minh giám sát hoạt động, tránh lộ token |
-| **Tenant-scoped queries** | List/count/aggregate không chứa dữ liệu B | Chống rò rỉ qua các truy vấn phụ |
-| **Error semantics** | `401` cho authn, `403` cho thiếu quyền, `404` khi che resource | Client và monitoring xử lý đúng |
-| **Idempotency/concurrency** | Retry không bypass auth; quyền thay đổi trước write được tôn trọng | Bảo vệ thao tác ở điều kiện tranh chấp |
+| **Response body** | No other tenant's data, secret fields, or sensitive metadata | A success status can still over-return data |
+| **Database state** | Forbidden records unchanged; newly created records carry the right tenant | Detects writes occurring before permission checks |
+| **Domain events / job queue** | No `DocumentUpdated` or export job on DENY requests | Detects side effects triggered despite a `403` response |
+| **Audit** | DENY/ALLOW record present with matching requestId, policy version, tenant | Proves monitoring works without leaking tokens |
+| **Tenant-scoped queries** | List/count/aggregate contain no tenant B data | Prevents leaks via secondary queries |
+| **Error semantics** | `401` for authn, `403` for missing permission, `404` when hiding resources | Ensures clients and monitoring handle errors accurately |
+| **Idempotency/concurrency** | Retries do not bypass auth; permission changes before writes are respected | Protects operations under race conditions |
 
-**Audit không đồng nghĩa cấp quyền:** hệ thống có thể ghi sự kiện bị từ chối để phục vụ điều tra. Không test “không có log nào” sau `DENY`; hãy test không có **tác dụng nghiệp vụ không được phép** và log không chứa token thô hoặc dữ liệu bí mật.
+**Auditing does not imply granting access:** a system may log denied events for investigation. Do not test "no logs at all" after `DENY`; test that no **unauthorized business side effects** occurred and that logs do not contain raw tokens or secrets.
 
-Với thao tác ghi có khoảng thời gian giữa “check” và “write”, phải đánh giá TOCTOU: nếu quyền hoặc trạng thái tài liệu đổi giữa hai thời điểm, server có thể cần transaction, optimistic lock hoặc điều kiện cập nhật ở DB. Integration test có thể tạo hai request đồng thời bằng barrier và assert bất biến nghiệp vụ; không nên dựa vào thứ tự chạy ngẫu nhiên.
+For write operations with a window between "check" and "write", evaluate TOCTOU: if permissions or document states change in between, the server may need transactions, optimistic locking, or conditional DB updates. Integration tests can trigger two concurrent requests via a barrier and assert business invariants; do not rely on random execution ordering.
 
-## 9. Phát triển bộ test có hệ thống
+## 9. Developing a Systematic Test Suite
 
-### 9.1. Một phương pháp triển khai
+### 9.1. An Implementation Approach
 
-1. **Chốt policy như đặc tả:** lập bảng subject × action × resource × context, cùng HTTP status dự kiến cho trường hợp cấm; phân biệt authn và authz.
-2. **Tạo fixture tối thiểu nhưng có đối chứng:** ít nhất hai tenant, hai role, tài liệu của hai owner, một trạng thái khóa, một clearance đặc biệt; đảm bảo một request hợp lệ thật sự được phép.
-3. **Chạy luồng dương trước:** xác nhận request hợp lệ trả đúng dữ liệu và side effect. Nếu không, các test DENY có thể xanh vì lỗi cấu hình chung.
-4. **Thay đổi một yếu tố mỗi case:** thiếu token, sai scope, sai role, khác owner, khác tenant, khóa tài liệu, thiếu MFA; assert nguyên nhân và side effect.
-5. **Thử đường vòng:** GET by ID, list, search, export, batch, link tải, API version khác, route nội bộ; bảo đảm không bỏ qua PEP.
-6. **Kiểm tra trạng thái động:** revoke membership, change role, invalidate cache, thay phiên bản policy và sự cố phụ thuộc.
-7. **Đưa vào CI:** chạy với DB cách ly, fixture tái lập, khóa thử nghiệm, môi trường được định nghĩa rõ; theo dõi test thất bại thay vì chỉ dùng coverage.
+1. **Lock down the policy as a specification:** build a subject × action × resource × context table along with expected HTTP statuses for denials; distinguish authn from authz.
+2. **Create minimal yet contrasting fixtures:** at least two tenants, two roles, documents from two owners, one locked state, one special clearance; ensure a valid request genuinely succeeds.
+3. **Run positive paths first:** confirm valid requests return expected data and side effects. Otherwise, DENY tests might pass falsely due to global misconfiguration.
+4. **Vary one factor per case:** missing token, wrong scope, wrong role, different owner, different tenant, locked document, missing MFA; assert both reason and side effects.
+5. **Probe alternate paths:** GET by ID, list, search, export, batch, download links, other API versions, internal routes; ensure none skip the PEP.
+6. **Test dynamic states:** revoke membership, change role, invalidate cache, bump policy version, and inject dependency failures.
+7. **Integrate into CI:** run against isolated DBs, reproducible fixtures, test keys, and clearly defined environments; inspect failing tests rather than relying solely on coverage.
 
-### 9.2. Cách đọc một test thất bại
+### 9.2. Interpreting a Failing Test
 
-| Triệu chứng | Đường chẩn đoán |
+| Symptom | Diagnostic Path |
 | --- | --- |
-| Test dương nhận `401` | Kiểm tra test issuer, token audience, khóa xác minh, đồng hồ, cookie/header |
-| Test dương nhận `403` | Kiểm tra membership/role/scope, ánh xạ action, owner, thuộc tính ABAC |
-| Test cross-tenant nhận `200` | Kiểm tra resource lookup và tenant filter; xác định PEP có chạy không |
-| Test update bị từ chối nhưng DB vẫn đổi | Kiểm tra thứ tự authorization trước write, transaction/outbox, job enqueue |
-| Test list không chứa B nhưng `total` sai | Kiểm tra count/query filter trước paging và aggregation |
-| Test chỉ thất bại khi chạy cả suite | Kiểm tra fixture rò rỉ, cache dùng chung, đồng hồ thật, thứ tự test |
-| Test quyền cũ khác nhau theo thời gian | Kiểm tra TTL, invalidation, event lag, token lifetime, SLA nhất quán |
+| Positive test gets `401` | Check test issuer, token audience, verification keys, clock, cookies/headers |
+| Positive test gets `403` | Check membership/role/scope, action mapping, owner, ABAC attributes |
+| Cross-tenant test gets `200` | Check resource lookup and tenant filter; verify whether PEP executed |
+| Denied update test still mutates DB | Check ordering of authorization before writes, transaction/outbox, job enqueue |
+| List test omits B but `total` is wrong | Check count/query filters prior to paging and aggregation |
+| Test fails only when running the full suite | Check fixture leakage, shared caches, real clock, test execution order |
+| Stale permission test behaves inconsistently over time | Check TTL, invalidation, event lag, token lifetime, consistency SLA |
 
-Để chẩn đoán, có thể ghi **requestId, subject ID đã chuẩn hóa, action, resource ID, policy version, decision và reason code** với mức dữ liệu an toàn; không log nguyên bearer token, refresh token, mật khẩu hay nội dung tài liệu nhạy cảm.
+For diagnostics, you can log **requestId, normalized subject ID, action, resource ID, policy version, decision, and reason code** at a safe data level; never log raw bearer tokens, refresh tokens, passwords, or sensitive document contents.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-**Bối cảnh:** triển khai 5 endpoint ở mục 3. Có các fixture ở mục 3.1 và chính sách role/tenant/clearance/MFA đã mô tả. Giả sử API dùng hợp đồng `401/403/404` của ví dụ.
+**Context:** Implement the 5 endpoints from Section 3. You have the fixtures from Section 3.1 and the described role/tenant/clearance/MFA policies. Assume the API uses the example's `401/403/404` contract.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo harness có DB riêng và token issuer dùng khóa thử nghiệm. Kiểm tra một request được phép có response và DB đúng.
-2. Viết ít nhất **12 integration tests**: 3 test authentication (token thiếu/hết hạn/sai audience), 3 test object/tenant, 2 test role/scope, 2 test ABAC/context và 2 test list/export hoặc side effect.
-3. Test `PATCH doc_A2` bằng Alice, assert `403` và cả DB lẫn event cập nhật không thay đổi. Test `PATCH doc_A1` thành công để đối chứng.
-4. Test Alice truy cập `doc_B1` qua URL tenant B và qua URL khai sai tenant A; cả hai không tiết lộ nội dung tài liệu.
-5. Seed tài liệu chứa chữ “report” ở cả hai tenant; test list/search/count và một trang tiếp theo nếu hỗ trợ paging.
-6. Thu hồi membership của Alice sau khi cấp token. Xác minh API tuân thủ thời gian thu hồi theo thiết kế (ngay lập tức hoặc sau SLA nhất quán đã công bố).
-7. Cố ý bỏ một kiểm tra quyền trên bản sao mã ở môi trường test (ví dụ bỏ tenant filter), chạy lại suite và xác nhận có test thất bại; sau đó khôi phục mã.
+1. Build a harness with an isolated DB and a token issuer using test keys. Verify that an allowed request produces the right response and DB state.
+2. Write at least **12 integration tests**: 3 authentication tests (missing/expired/wrong-audience tokens), 3 object/tenant tests, 2 role/scope tests, 2 ABAC/context tests, and 2 list/export or side-effect tests.
+3. Test `PATCH doc_A2` as Alice, asserting `403` and verifying that neither the DB nor update events changed. Test `PATCH doc_A1` succeeding as a control.
+4. Test Alice accessing `doc_B1` via tenant B's URL and via a spoofed tenant A URL; neither may disclose document contents.
+5. Seed documents containing the word "report" in both tenants; test list/search/count and a subsequent page if pagination is supported.
+6. Revoke Alice's membership after issuing a token. Verify the API honors the designed revocation window (immediate or after the stated consistency SLA).
+7. Intentionally remove an authorization check on a test copy of the code (e.g., drop the tenant filter), re-run the suite, confirm a test fails, and then restore the code.
 
-**Tiêu chí hoàn thành:** kết quả dương có đối chứng rõ; các yêu cầu bị cấm không lộ dữ liệu và không có tác dụng phụ nghiệp vụ; test phát hiện khi vô hiệu kiểm tra tenant hoặc ownership; kết quả chạy lặp lại ổn định; không có token production hay dữ liệu khách hàng thật trong fixture.
+**Completion criteria:** positive controls are clear; denied requests neither leak data nor trigger business side effects; tests catch disabled tenant or ownership checks; runs are repeatable and stable; no production tokens or real customer data exist in fixtures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Một unit test cho policy `DENY` khi user đọc tài liệu tenant khác. Có cần integration test không?** Có. Cần xác minh request thực qua middleware/handler có gọi và thực thi policy, repository có lấy/giới hạn đúng tài nguyên và response không rò rỉ thông tin.
+**1. A unit test proves the policy returns `DENY` when a user reads another tenant's document. Is an integration test still needed?** Yes. You must verify that actual requests through middleware/handlers invoke and enforce the policy, repositories fetch/scope the right resources, and responses do not leak information.
 
-**2. Test `PATCH` nhận `403` đã đủ chưa?** Chưa. Phải kiểm tra database, queue/domain event và các tác dụng phụ; ứng dụng có thể ghi dữ liệu trước khi trả lỗi.
+**2. Is asserting `403` on a `PATCH` test enough?** No. You must inspect the database, queues/domain events, and side effects; an application might write data before returning an error.
 
-**3. Dùng token role editor nhưng scope read rộng có đủ quyền update object của người khác không?** Không. Scope là giới hạn token; còn role, owner, tenant, classification và context phải được xét theo resource thật.
+**3. Is a token with role `editor` and broad read scopes enough to update someone else's object?** No. Scopes bound the token; roles, ownership, tenant, classification, and context must still be evaluated against the real resource.
 
-**4. Vì sao test list vừa phải kiểm tra dữ liệu tenant B không xuất hiện, vừa phải đảm bảo có dữ liệu tenant A được phép?** Nếu kết quả rỗng do lỗi truy vấn chung, test chỉ kiểm tra `not.toContain` vẫn có thể xanh giả. Cần cả đối chứng PERMIT và DENY.
+**4. Why must a list test check both that tenant B data is absent and that permitted tenant A data is present?** If results are empty due to a general query bug, a test checking only `not.toContain` can pass falsely. Both PERMIT and DENY controls are needed.
 
-**5. Khi nhận `404` ở một object cấm, làm sao biết test đã kiểm tra tenant?** Dùng fixture đã chứng minh object thực sự tồn tại, access token đủ scope, subject có quyền với một object khác, rồi chỉ thay tenant/object; kết hợp reason code/audit hoặc assert ở tầng tích hợp theo hợp đồng để xác nhận nguyên nhân.
+**5. When receiving `404` for a forbidden object, how do you know the test actually verified the tenant check?** Use fixtures proving the object genuinely exists, an access token with sufficient scope, and a subject authorized for another object, then vary only the tenant/object; combine with reason codes/audit logs or integration-layer assertions per contract to confirm the cause.
 
-## 11. Tổng kết
+## 11. Summary
 
-**Integration test endpoint** nối các yêu cầu phân quyền vào bằng chứng có thể chạy lại: **ai** gọi, **làm gì**, **trên tài nguyên nào**, **trong ngữ cảnh gì**, qua **đường API nào** và hệ thống thực sự đã làm gì. Bắt đầu từ request có quyền, bổ sung các tổ hợp bị cấm, gửi HTTP qua middleware và policy thật, kiểm tra cả status, nội dung, dữ liệu và tác dụng phụ. Đặc biệt phải bao phủ BOLA/IDOR, BFLA, ranh giới tenant, danh sách/export, quyền thay đổi và tình huống dependency lỗi. Khi các test đó được chạy tự động trong CI, thay đổi mã hoặc chính sách cấp quyền có cơ hội bị phát hiện trước khi gây lộ dữ liệu.
+**Endpoint integration testing** connects authorization requirements to repeatable evidence: **who** is calling, **what** they are doing, **on which resource**, **in what context**, via **which API path**, and what the system actually did. Start from an authorized request, add forbidden combinations, send HTTP traffic through real middleware and policies, and verify status codes, response payloads, persisted state, and side effects. Make sure to cover BOLA/IDOR, BFLA, tenant boundaries, list/export endpoints, permission changes, and dependency failures. When automated in CI, code or policy regressions can be caught before causing data leaks.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — kiểm tra quyền server-side và deny-by-default.
-- [OWASP API1:2023 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — rủi ro truy cập sai đối tượng.
-- [OWASP API5:2023 — Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/) — vượt quyền chức năng.
-- [OWASP Web Security Testing Guide — Authorization Testing](https://owasp.org/www-project-web-security-testing-guide/) — chiến lược kiểm thử phân quyền.
-- [Supertest](https://github.com/forwardemail/supertest) và [Vitest](https://vitest.dev/guide/) — công cụ minh họa test HTTP và chạy test TypeScript.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — server-side authorization checks and deny-by-default.
+- [OWASP API1:2023 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — risks of improper object access.
+- [OWASP API5:2023 — Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/) — functional privilege escalation.
+- [OWASP Web Security Testing Guide — Authorization Testing](https://owasp.org/www-project-web-security-testing-guide/) — authorization testing strategies.
+- [Supertest](https://github.com/forwardemail/supertest) and [Vitest](https://vitest.dev/guide/) — illustrative tools for HTTP testing and running TypeScript tests.

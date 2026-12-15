@@ -1,14 +1,14 @@
 # Audience restriction
 
-Một doanh nghiệp dùng chung Identity Provider (IdP) cho cổng nhân sự và hệ thống kế toán. Người dùng đăng nhập thành công vào cổng nhân sự, nhận một SAML assertion do IdP hợp lệ phát hành. Nếu hệ thống kế toán chỉ kiểm tra chữ ký và tên người dùng, nó có thể chấp nhận nhầm assertion vốn được cấp cho cổng nhân sự.
+An enterprise shares a single Identity Provider (IdP) for its HR portal and accounting system. A user signs in successfully to the HR portal and receives a SAML assertion issued by the legitimate IdP. If the accounting system only checks the signature and username, it might mistakenly accept an assertion originally issued for the HR portal.
 
-Audience restriction giúp Service Provider (SP) trả lời câu hỏi: **“Assertion này có được cấp để chính dịch vụ của tôi sử dụng hay không?”** Đây là một ranh giới quan trọng khi nhiều ứng dụng cùng tin cậy một IdP.
+Audience restriction helps a Service Provider (SP) answer the question: **"Was this assertion issued specifically for my service to use?"** This is an important boundary when multiple applications trust the same IdP.
 
-## 1. Audience là bên dự kiến sử dụng assertion
+## 1. Audience is the intended consumer of the assertion
 
-Trong SAML, `AudienceRestriction` là điều kiện thuộc `Conditions`; các phần tử `Audience` định danh những bên mà assertion hướng tới bằng URI. Một SP phải đáp ứng điều kiện này để sử dụng assertion. Audience không định danh người đăng nhập và cũng không biểu thị vai trò của họ. Xem định nghĩa tại [SAML Core 2.0, mục 2.5.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=23).
+In SAML, `AudienceRestriction` is a condition inside `Conditions`; `Audience` elements identify the intended relying parties by URI. An SP must satisfy this condition to use the assertion. Audience does not identify the signing-in user and does not represent their role. See the definition in [SAML Core 2.0, Section 2.5.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=23).
 
-Ví dụ dưới đây chỉ minh họa phần điều kiện, không phải assertion hoàn chỉnh để gửi vào hệ thống thật:
+The example below only illustrates the condition section, not a complete assertion to send into a real system:
 
 ```xml
 <saml:Conditions xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
@@ -18,25 +18,25 @@ Ví dụ dưới đây chỉ minh họa phần điều kiện, không phải ass
 </saml:Conditions>
 ```
 
-Với cấu hình ví dụ này, `urn:example:sp:hr:prod` là danh tính của SP nhân sự ở môi trường production. Nó không phải tên người dùng, nhóm nhân viên hay địa chỉ trình duyệt đang mở.
+With this example configuration, `urn:example:sp:hr:prod` is the identity of the HR SP in the production environment. It is not a username, employee group, or open browser address.
 
-Các câu hỏi phải được tách riêng khi thiết kế luồng đăng nhập:
+Questions must be separated when designing the sign-in flow:
 
-| Câu hỏi | Dữ liệu hoặc bước xử lý liên quan |
+| Question | Relevant data or processing step |
 |---|---|
-| Ai phát hành thông tin này? | Issuer và quan hệ tin cậy với IdP |
-| Thông tin có được bảo vệ khỏi sửa đổi không? | Xác minh chữ ký và đối tượng được chữ ký bảo vệ |
-| Assertion có dành cho SP này không? | Audience restriction |
-| Assertion nói về người dùng nào? | Subject, NameID và quy tắc ánh xạ tài khoản |
-| Người dùng được làm gì trong ứng dụng? | Chính sách phân quyền của ứng dụng |
+| Who issued this information? | Issuer and trust relationship with the IdP |
+| Is the information protected from tampering? | Signature verification and the exact object protected by the signature |
+| Is the assertion intended for this SP? | Audience restriction |
+| Which user is the assertion about? | Subject, NameID, and account mapping rules |
+| What is the user allowed to do in the application? | Application authorization policy |
 
-Ứng dụng nhân sự nhận đúng audience vẫn cần kiểm tra tài khoản có đang hoạt động và người dùng có quyền xem bảng lương hay không. Không thể suy quyền nghiệp vụ chỉ từ việc audience hợp lệ.
+The HR application receiving the right audience still needs to verify that the account is active and whether the user has permission to view payroll. Business permissions cannot be inferred solely from a valid audience.
 
-## 2. Chọn đúng entityID của SP
+## 2. Choosing the right SP entityID
 
-Metadata SAML dùng `entityID` để định danh một SAML entity. `entityID` và endpoint phục vụ HTTP là hai cấu hình khác nhau; metadata mô tả chúng ở các vị trí khác nhau. Xem [SAML Metadata 2.0, mục 2.3.2 và 2.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf#page=10).
+SAML metadata uses `entityID` to identify a SAML entity. `entityID` and HTTP serving endpoints are two different configurations; metadata describes them in different places. See [SAML Metadata 2.0, Sections 2.3.2 and 2.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf#page=10).
 
-Trong một triển khai minh họa, ta có:
+In an illustrative deployment, we have:
 
 ```text
 IdP entityID:  https://idp.example.org/saml
@@ -45,33 +45,33 @@ SP ACS URL:    https://hr.example.org/saml/acs
 Audience:      urn:example:sp:hr:prod
 ```
 
-Ở đây, Assertion Consumer Service (ACS) là endpoint tiếp nhận phản hồi SAML. Audience đối chiếu với danh tính SP đã thỏa thuận, không mặc nhiên đối chiếu với URL ACS.
+Here, Assertion Consumer Service (ACS) is the endpoint receiving SAML responses. Audience is matched against the agreed SP identity, not automatically matched against the ACS URL.
 
-Một `entityID` cũng có thể được đặt ở dạng URL, chẳng hạn `https://hr.example.org/saml/metadata`. Việc nhìn giống URL không khiến nó trở thành địa chỉ callback và không yêu cầu ứng dụng tải URL ấy để quyết định có chấp nhận audience hay không.
+An `entityID` can also be formatted as a URL, such as `https://hr.example.org/saml/metadata`. Looking like a URL does not make it a callback address and does not require the application to fetch that URL to decide whether to accept the audience.
 
-Với Web Browser SSO dùng bearer subject confirmation, profile yêu cầu assertion chứa audience restriction có định danh duy nhất của SP. Vì vậy, thiếu audience restriction trong trường hợp này phải được xử lý như lỗi kiểm tra profile, thay vì hiểu là assertion dành cho mọi ứng dụng. Xem [SAML Profiles 2.0, mục 4.1.4.2](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=19).
+With Web Browser SSO using bearer subject confirmation, the profile requires the assertion to contain an audience restriction with the SP's unique identifier. Therefore, a missing audience restriction in this case must be treated as a profile validation error, rather than interpreted as the assertion being meant for every application. See [SAML Profiles 2.0, Section 4.1.4.2](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=19).
 
-## 3. Phân biệt Audience, Recipient và Destination
+## 3. Distinguishing Audience, Recipient, and Destination
 
-Giả sử cổng nhân sự có entityID `urn:example:sp:hr:prod` và ACS `https://hr.example.org/saml/acs`. Khi quan sát một phản hồi, người vận hành có thể gặp ba giá trị phục vụ các mục đích khác nhau:
+Suppose the HR portal has entityID `urn:example:sp:hr:prod` and ACS `https://hr.example.org/saml/acs`. When inspecting a response, an operator may encounter three values serving different purposes:
 
-| Trường | Ý nghĩa khi kiểm tra phản hồi |
+| Field | Meaning when verifying a response |
 |---|---|
-| `Conditions/AudienceRestriction/Audience` | Assertion có dành cho danh tính SP đang xử lý hay không |
-| `SubjectConfirmationData/@Recipient` | Subject confirmation có hướng tới endpoint nhận phù hợp hay không |
-| `Response/@Destination` | Thông điệp phản hồi có hướng tới địa chỉ đích phù hợp theo binding và profile hay không |
+| `Conditions/AudienceRestriction/Audience` | Whether the assertion is intended for the SP identity currently processing it |
+| `SubjectConfirmationData/@Recipient` | Whether the subject confirmation is directed to the appropriate receiving endpoint |
+| `Response/@Destination` | Whether the response message is directed to the appropriate destination address per binding and profile |
 
-Ví dụ, phản hồi được chuyển tới đúng ACS của cổng nhân sự nhưng assertion bên trong có audience `urn:example:sp:accounting:prod`. Địa chỉ giao nhận đúng không sửa được việc assertion được cấp cho hệ thống kế toán.
+For example, a response is delivered to the HR portal's exact ACS, but the inner assertion has audience `urn:example:sp:accounting:prod`. A correct delivery address does not fix the fact that the assertion was issued for the accounting system.
 
-Ngược lại, audience đúng cũng không thay cho kiểm tra recipient. Browser SSO yêu cầu SP kiểm tra `Recipient` của bearer subject confirmation với ACS nhận phản hồi; còn có kiểm tra thời hạn và tương quan `InResponseTo` theo luồng. Xem [SAML Profiles 2.0, mục 4.1.4.3](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=19).
+Conversely, a valid audience does not replace checking recipient. Browser SSO requires the SP to check `Recipient` of bearer subject confirmation against the receiving ACS; there are also time checks and `InResponseTo` correlation depending on the flow. See [SAML Profiles 2.0, Section 4.1.4.3](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=19).
 
-Trong thiết kế kiểm tra, nên xem các bước này như những điều kiện đồng thời. Không dùng một trường để suy rằng các trường khác chắc chắn hợp lệ.
+In verification design, treat these steps as simultaneous conditions. Do not use one field to deduce that the other fields are certainly valid.
 
-## 4. Nhiều audience: OR bên trong, AND giữa các restriction
+## 4. Multiple audiences: OR within, AND across restrictions
 
-Một restriction có thể nêu nhiều audience; các audience trong cùng restriction kết hợp theo OR. Nếu assertion có nhiều restriction, từng restriction đều phải đạt, tức kết hợp theo AND. Đây là điểm được làm rõ trong [SAML 2.0 Approved Errata](https://docs.oasis-open.org/security/saml/v2.0/sstc-saml-approved-errata-2.0.pdf).
+A single restriction can list multiple audiences; audiences within the same restriction combine via OR. If an assertion has multiple restrictions, each restriction must pass, meaning they combine via AND. This is clarified in [SAML 2.0 Approved Errata](https://docs.oasis-open.org/security/saml/v2.0/sstc-saml-approved-errata-2.0.pdf).
 
-### 4.1. Hai audience trong cùng restriction
+### 4.1. Two audiences within the same restriction
 
 ```xml
 <saml:Conditions xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
@@ -82,9 +82,9 @@ Một restriction có thể nêu nhiều audience; các audience trong cùng res
 </saml:Conditions>
 ```
 
-Trong ví dụ, SP nhân sự hoặc SP kế toán có thể thỏa riêng điều kiện audience này. Điều đó không có nghĩa hai ứng dụng cùng phải tham gia một lần đăng nhập, và cũng không có nghĩa các kiểm tra khác đã đạt.
+In the example, either the HR SP or the accounting SP can individually satisfy this audience condition. That does not mean both applications must participate in one sign-in, nor does it mean other checks have passed.
 
-### 4.2. Hai restriction độc lập
+### 4.2. Two independent restrictions
 
 ```xml
 <saml:Conditions xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
@@ -99,35 +99,35 @@ Trong ví dụ, SP nhân sự hoặc SP kế toán có thể thỏa riêng đi�
 </saml:Conditions>
 ```
 
-Nếu trong mô hình ví dụ mỗi SP chỉ dùng đúng một entityID, kết quả là:
+If in the example model each SP uses strictly one entityID, the outcomes are:
 
-| SP đang xử lý | Restriction thứ nhất | Restriction thứ hai | Kết quả audience |
+| Processing SP | First restriction | Second restriction | Audience outcome |
 |---|---|---|---|
-| Nhân sự | Đạt | Không đạt | Từ chối |
-| Kế toán | Đạt | Đạt | Đạt |
-| Báo cáo | Không đạt | Đạt | Từ chối |
+| HR | Pass | Fail | Reject |
+| Accounting | Pass | Pass | Pass |
+| Reporting | Fail | Pass | Reject |
 
-Không được gộp toàn bộ audience của assertion thành một danh sách phẳng rồi chỉ tìm một giá trị khớp. Cách đó làm mất quan hệ AND, khiến SP nhân sự và báo cáo được chấp nhận sai trong ví dụ này.
+Do not flatten all audiences in the assertion into a single flat list and just look for one matching value. That approach loses the AND relationship, causing the HR and reporting SPs to be wrongly accepted in this example.
 
-## 5. Đối chiếu audience từ cấu hình tin cậy
+## 5. Matching audience against trusted configuration
 
-Giá trị mong đợi phải đến từ cấu hình SP hoặc registration đã xác định bằng ngữ cảnh tin cậy. Không lấy audience trong assertion rồi tự đặt nó làm expected audience; phép so sánh như vậy luôn đúng và không còn kiểm tra ranh giới dịch vụ.
+The expected value must come from the SP configuration or registration identified by a trusted context. Do not take the audience from the assertion and set it as the expected audience; such a comparison is always true and no longer checks service boundaries.
 
-SAML quy định cách so sánh định danh URI theo dạng chuỗi, không tùy ý chuẩn hóa URL. Khi triển khai, hãy để thư viện SAML xử lý theo chuẩn và giữ giá trị cấu hình thống nhất với metadata. Xem [SAML Core 2.0, mục 1.3.1–1.3.2](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=9).
+SAML defines URI identifier comparison as string matching, without arbitrary URL normalization. When implementing, let the SAML library handle it per standard and keep configured values consistent with metadata. See [SAML Core 2.0, Sections 1.3.1–1.3.2](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=9).
 
-Những cách “so khớp linh hoạt” sau là lựa chọn thiết kế nguy hiểm:
+The following "flexible matching" approaches are dangerous design choices:
 
-- Chỉ so tên miền và bỏ phần đường dẫn hoặc hậu tố môi trường.
-- Dùng `startsWith` để chấp nhận mọi giá trị có cùng tiền tố.
-- Dùng wildcard cho cả một họ ứng dụng.
-- Tự bỏ dấu `/` cuối hoặc đổi chữ hoa thành chữ thường để che lỗi cấu hình.
-- Chấp nhận audience của mọi tenant vì các tenant dùng chung một IdP.
+- Comparing only the domain name while ignoring path or environment suffix.
+- Using `startsWith` to accept any value sharing the same prefix.
+- Using wildcards for an entire family of applications.
+- Automatically stripping trailing `/` or changing uppercase to lowercase to mask config mistakes.
+- Accepting audiences of any tenant because tenants share one IdP.
 
-Ví dụ, nếu cấu hình SP là `urn:example:sp:hr:prod`, các chuỗi `urn:example:sp:hr:prod-admin` và `urn:example:sp:hr:test` không được chấp nhận chỉ vì cùng bắt đầu bằng `urn:example:sp:hr:`.
+For example, if the SP configuration is `urn:example:sp:hr:prod`, the strings `urn:example:sp:hr:prod-admin` and `urn:example:sp:hr:test` must not be accepted just because they start with `urn:example:sp:hr:`.
 
-### Minh họa thuật toán bằng Java
+### Illustrating the algorithm in Java
 
-Đoạn mã sau chỉ minh họa phép kết hợp audience cho mô hình một SP có một entityID. Nó không parse XML, không xác minh chữ ký và không phải bộ xác thực SAML hoàn chỉnh.
+The code snippet below only illustrates audience combination logic for a single-SP, single-entityID model. It does not parse XML, verify signatures, or serve as a complete SAML validator.
 
 ```java
 import java.util.List;
@@ -144,8 +144,8 @@ public final class AudienceRuleExample {
             return false;
         }
 
-        // Chính sách minh họa cho Browser SSO bearer:
-        // không chấp nhận assertion thiếu audience restriction.
+        // Illustrative policy for Browser SSO bearer:
+        // do not accept an assertion missing an audience restriction.
         if (restrictions == null || restrictions.isEmpty()) {
             return false;
         }
@@ -173,33 +173,33 @@ public final class AudienceRuleExample {
 }
 ```
 
-Vòng lặp trong tìm ít nhất một audience phù hợp. Vòng lặp ngoài yêu cầu tất cả restriction đều đạt. Dữ liệu đầu vào ở ví dụ là giá trị sau khi XML đã được parse; trong hệ thống thật, ứng dụng phải sử dụng đúng assertion mà thư viện đã xác minh và đánh giá điều kiện.
+The inner loop finds at least one matching audience. The outer loop requires all restrictions to pass. Input data in the example consists of values after XML has been parsed; in a real system, the application must use the exact assertion verified and condition-evaluated by the library.
 
-Việc một hàm tự viết trả về `true` không đủ để tạo phiên. Thư viện SAML vẫn phải thực hiện toàn bộ quy trình xác thực, với các validator cần thiết được bật và cấu hình đúng.
+A custom helper returning `true` is not enough to create a session. The SAML library must still run the full validation workflow, with all necessary validators enabled and properly configured.
 
-## 6. Đặt kiểm tra audience trước khi tạo phiên
+## 6. Place audience checks before session creation
 
-Một cách tổ chức luồng xử lý ở SP là:
+One way to organize the processing flow at the SP is:
 
 ```text
-Nhận phản hồi tại endpoint đã cấu hình
-    → thư viện parse và xác minh thông điệp theo profile
-    → kiểm tra issuer, chữ ký và các ràng buộc giao thức
-    → kiểm tra Conditions, bao gồm audience và thời gian
-    → kiểm tra tương quan yêu cầu, subject confirmation, chống phát lại
-    → ánh xạ tài khoản và áp dụng chính sách ứng dụng
-    → tạo phiên khi mọi kiểm tra bắt buộc đều đạt
+Receive response at configured endpoint
+    → library parses and verifies message per profile
+    → verify issuer, signature, and protocol constraints
+    → verify Conditions, including audience and timing
+    → verify request correlation, subject confirmation, anti-replay
+    → map account and apply application policy
+    → create session when all mandatory checks pass
 ```
 
-Đây là mô hình tổ chức để hiểu trách nhiệm, không phải yêu cầu tự viết lại thứ tự nội bộ của một thư viện. Điểm cần giữ là mọi kiểm tra bắt buộc phải hoàn tất trước khi ứng dụng coi đăng nhập là thành công.
+This is an organizational model for understanding responsibilities, not a requirement to rewrite a library's internal ordering. The key invariant is that all mandatory checks must complete before the application treats sign-in as successful.
 
-Khi dùng kết quả xác thực, không tìm một assertion bất kỳ trong XML theo tên phần tử rồi đọc lại thuộc tính người dùng. Dữ liệu dùng để tạo phiên phải thuộc chính đối tượng mà bộ xác thực đã chấp nhận. Nếu kiểm tra audience trên assertion A nhưng đọc NameID từ assertion B, ứng dụng đã tự phá mối liên kết giữa kiểm tra và dữ liệu sử dụng.
+When using the authentication result, do not search for an arbitrary assertion in XML by tag name and re-read user attributes. Data used to create a session must belong to the exact object accepted by the validator. Checking audience on assertion A while reading NameID from assertion B breaks the link between verification and consumed data.
 
-Audience restriction cũng không bảo vệ tính bí mật. Assertion vẫn có thể bị đọc nếu bị lộ; yêu cầu mã hóa, bảo vệ kênh truyền và xử lý dữ liệu nhạy cảm cần được giải quyết riêng. Tương tự, audience đúng không ngăn assertion bị gửi lại cho chính SP đó; cơ chế chống phát lại vẫn cần hoạt động.
+Audience restriction also does not protect confidentiality. An assertion can still be read if exposed; encryption, channel protection, and sensitive data handling must be addressed separately. Similarly, a valid audience does not prevent the assertion from being replayed to that same SP; anti-replay mechanisms must still operate.
 
-## 7. Áp dụng cho nhiều môi trường và nhiều tenant
+## 7. Applying across multiple environments and multiple tenants
 
-Trong một thiết kế minh họa, nên cấp danh tính SP phân biệt cho các ranh giới cần cách ly:
+In an illustrative design, distinct SP identities should be assigned for boundaries requiring isolation:
 
 ```text
 urn:example:sp:hr:development
@@ -207,59 +207,59 @@ urn:example:sp:hr:staging
 urn:example:sp:hr:production
 ```
 
-Nếu staging và production dùng chung entityID, audience không còn phân biệt được hai môi trường ấy. Các kiểm tra khác có thể vẫn chặn một phản hồi sai, nhưng thiết kế đã làm yếu khả năng phát hiện chuyển nhầm assertion bằng audience.
+If staging and production share the same entityID, audience can no longer distinguish those two environments. Other checks might still block an erroneous response, but the design has weakened the ability to detect misrouted assertions via audience.
 
-Với ứng dụng nhiều tenant, có thể có một SP dùng chung hoặc nhiều registration SP riêng. Hai mô hình có hệ quả khác nhau:
+With a multi-tenant application, there may be one shared SP or multiple separate SP registrations. The two models have different consequences:
 
-- Nếu mỗi tenant có entityID riêng, chọn đúng registration từ ngữ cảnh yêu cầu đáng tin cậy và kiểm tra audience tương ứng.
-- Nếu mọi tenant thật sự dùng chung entityID, audience chỉ xác nhận SP chung. Việc ràng buộc người dùng với tenant phải dựa vào chính sách và dữ liệu đã xác thực khác.
+- If each tenant has a separate entityID, select the right registration from trusted request context and check the corresponding audience.
+- If all tenants genuinely share an entityID, audience only confirms the shared SP. Binding the user to a tenant must rely on policies and other verified data.
 
-Không chọn tenant chỉ bằng một audience chưa được xác thực, rồi dùng chính tenant vừa chọn để kết luận assertion hợp lệ. Tương tự, không coi email có cùng hậu tố tên miền là bằng chứng đầy đủ cho quyền truy cập tenant.
+Do not pick a tenant solely from an unverified audience and then use that chosen tenant to conclude the assertion is valid. Similarly, do not treat an email sharing a domain suffix as sufficient proof of tenant access rights.
 
-Khi đổi entityID, cách chuyển đổi cần được thiết kế rõ. Một phương án là cấu hình các registration được kiểm soát cho danh tính cũ và mới, quy định thời gian chuyển tiếp và kiểm thử độc lập. Tránh thêm mọi giá trị từng thấy vào một allowlist toàn cục chỉ để loại bỏ lỗi đăng nhập.
+When changing an entityID, the migration approach must be explicitly designed. One option is configuring controlled registrations for old and new identities, defining a transition window, and testing independently. Avoid adding every observed value to a global allowlist just to clear sign-in errors.
 
-## 8. Chẩn đoán lỗi audience mismatch
+## 8. Diagnosing audience mismatch errors
 
-Giả sử người dùng xác thực thành công ở IdP nhưng SP từ chối phản hồi với lỗi audience. Hãy thu hẹp vấn đề ở cấu hình liên kết giữa đúng IdP application và đúng SP registration.
+Suppose a user authenticates successfully at the IdP, but the SP rejects the response with an audience error. Narrow the issue down to the federation configuration between the exact IdP application and the exact SP registration.
 
-Một trình tự kiểm tra hữu ích là:
+A useful verification sequence is:
 
-1. Xác nhận ứng dụng, tenant và môi trường đang xử lý lần đăng nhập.
-2. Đọc expected entityID từ cấu hình hiệu lực của registration đó.
-3. Trong công cụ chẩn đoán được kiểm soát, xem các audience theo từng restriction của assertion liên quan.
-4. Đối chiếu cấu hình audience phía IdP với entityID SP đã thống nhất.
-5. Kiểm tra có nhầm ACS URL, IdP entityID, alias cũ hoặc giá trị từ môi trường khác hay không.
-6. Sửa nguồn cấu hình sai và thử lại cả trường hợp đúng lẫn trường hợp phải bị từ chối.
+1. Confirm which application, tenant, and environment is processing the sign-in attempt.
+2. Read the expected entityID from the active configuration of that registration.
+3. In a controlled diagnostic tool, inspect audiences per restriction of the relevant assertion.
+4. Compare the IdP-side audience configuration against the agreed SP entityID.
+5. Check for mix-ups involving ACS URL, IdP entityID, old aliases, or values from another environment.
+6. Fix the misconfigured source and retest both valid cases and cases that must be rejected.
 
-Ví dụ các lỗi cấu hình có thể gặp:
+Examples of possible configuration mistakes:
 
-| Cấu hình SP mong đợi | Giá trị IdP phát hành | Điều cần kiểm tra |
+| Expected SP config | Value issued by IdP | What to check |
 |---|---|---|
-| `urn:example:sp:hr:prod` | `https://hr.example.org/saml/acs` | Có dùng nhầm ACS làm audience không |
-| `urn:example:sp:hr:prod` | `https://idp.example.org/saml` | Có điền nhầm danh tính IdP không |
-| `urn:example:sp:hr:prod` | `urn:example:sp:hr:staging` | Có chọn nhầm ứng dụng hoặc môi trường không |
-| `urn:example:sp:hr:prod` | `urn:example:sp:hr:prod-old` | Hai phía đã hoàn tất chuyển đổi entityID chưa |
+| `urn:example:sp:hr:prod` | `https://hr.example.org/saml/acs` | Was ACS mistakenly used as audience? |
+| `urn:example:sp:hr:prod` | `https://idp.example.org/saml` | Was IdP identity mistakenly entered? |
+| `urn:example:sp:hr:prod` | `urn:example:sp:hr:staging` | Was the wrong app or environment selected? |
+| `urn:example:sp:hr:prod` | `urn:example:sp:hr:prod-old` | Have both sides completed the entityID migration? |
 
-Các giá trị trong bảng là ví dụ của một cấu hình cụ thể, không phải quy tắc rằng ACS URL tuyệt đối không thể đồng thời được chọn làm entityID. Vấn đề là phải dùng đúng định danh đã thỏa thuận, thay vì suy từ hình thức chuỗi.
+Values in the table are examples of a specific configuration, not a rule that an ACS URL can never simultaneously be chosen as an entityID. The point is to use the exact agreed identifier, rather than guessing from string shape.
 
-Không tắt audience validation để xử lý sự cố. Làm như vậy biến lỗi cấu hình có thể phát hiện thành một lỗ hổng trong việc giới hạn assertion cho đúng ứng dụng.
+Do not disable audience validation to troubleshoot an outage. Doing so turns a detectable configuration error into a vulnerability in restricting assertions to the right application.
 
-Log chẩn đoán nên chứa mã lỗi, registration, correlation ID và thông tin cần thiết theo chính sách của tổ chức. Hạn chế ghi toàn bộ assertion, NameID và thuộc tính cá nhân; nếu cần thu thập dữ liệu mẫu, phải kiểm soát nơi lưu và thời gian lưu. Đừng tạo phiên tạm chỉ vì người dùng đã nhập đúng mật khẩu ở IdP.
+Diagnostic logs should include error code, registration, correlation ID, and information required by organizational policy. Limit logging full assertions, NameIDs, and personal attributes; if sample data must be collected, control storage location and retention period. Do not create a temporary session simply because the user entered the right password at the IdP.
 
-## 9. Tự kiểm tra bằng các tình huống
+## 9. Self-check through scenarios
 
-Với SP có entityID `urn:example:sp:hr:prod`, hãy dự đoán kết quả riêng của audience validation:
+For an SP with entityID `urn:example:sp:hr:prod`, predict the standalone result of audience validation:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Một restriction chứa đúng entityID SP | Đạt điều kiện audience |
-| Một restriction chỉ chứa entityID hệ thống kế toán | Từ chối |
-| Chữ ký hợp lệ nhưng audience dành cho staging | Từ chối |
-| Hai restriction, chỉ restriction đầu chứa entityID SP | Từ chối |
-| Không có restriction trong assertion Browser SSO bearer | Từ chối theo yêu cầu profile |
-| Audience đúng nhưng assertion hết hạn | Audience có thể đạt, nhưng đăng nhập vẫn phải bị từ chối |
-| Audience đúng nhưng người dùng không có quyền xem bảng lương | Không suy ra quyền xem bảng lương |
+| One restriction containing the exact SP entityID | Passes audience condition |
+| One restriction containing only the accounting system entityID | Reject |
+| Valid signature but audience is for staging | Reject |
+| Two restrictions, only the first contains the SP entityID | Reject |
+| No restriction in a Browser SSO bearer assertion | Reject per profile requirement |
+| Audience valid but assertion expired | Audience may pass, but sign-in must still be rejected |
+| Audience valid but user lacks permission to view payroll | Do not infer permission to view payroll |
 
-Một câu hỏi thiết kế cần tự trả lời là: nếu thêm một ứng dụng mới cùng tin cậy IdP hiện tại, assertion cấp cho ứng dụng đó có thể được chấp nhận tại SP của mình không? Câu trả lời phải được chứng minh bằng cấu hình audience, phạm vi registration và kiểm thử từ chối, không chỉ bằng việc hai ứng dụng dùng cùng chứng thư IdP.
+A design question to ask yourself is: if a new application is added that trusts the current IdP, could an assertion issued for that application be accepted at my SP? The answer must be proven by audience configuration, registration scoping, and negative testing, not merely by two applications sharing the same IdP certificate.
 
-Audience restriction chỉ phát huy tác dụng khi SP thực sự kiểm tra nó trên assertion đã được xác thực. Giữ danh tính SP rõ ràng, đánh giá đúng từng restriction và chỉ tạo phiên sau khi toàn bộ ràng buộc đạt sẽ giúp duy trì ranh giới giữa các ứng dụng trong hệ thống IAM.
+Audience restriction is only effective when the SP actually verifies it on a verified assertion. Keeping SP identities distinct, properly evaluating each restriction, and creating sessions only after all constraints pass will help maintain boundaries between applications in an IAM system.

@@ -1,111 +1,111 @@
-# Protection API cùng quyền quản lý tài nguyên
+# Protection API and Resource Management Permissions
 
-Keycloak Authorization Services cần biết tài nguyên nào được bảo vệ, tài nguyên có những scope gì và các yêu cầu quyền liên quan đến đối tượng nào. Khi số lượng tài nguyên thay đổi theo dữ liệu nghiệp vụ, việc đăng ký thủ công từng đối tượng trên Admin Console trở nên khó vận hành.
+Keycloak Authorization Services needs to know which resources are protected, which scopes those resources have, and which objects permission requests refer to. When the number of resources fluctuates with business data, manually registering each object in the Admin Console becomes hard to operate.
 
-**Protection API** cho phép resource server quản lý thông tin bảo vệ tài nguyên từ xa và tham gia luồng UMA. Đây là quyền quản lý một phần mô hình phân quyền, cần được kiểm soát chặt như những thao tác quản trị khác. Nó khác với quyền đọc tài liệu, sửa hóa đơn hoặc sử dụng chức năng nghiệp vụ của người dùng cuối.
+The **Protection API** allows a resource server to manage resource protection metadata remotely and participate in UMA flows. This is administrative authority over part of the authorization model and must be tightly controlled like other administrative operations. It differs from an end user's permission to read a document, edit an invoice, or use business features.
 
-Bài học dùng ví dụ `document-api`, dịch vụ quản lý tài liệu trong realm `platform-prod`. Cách thiết kế áp dụng cho dịch vụ thuộc nhiều ngôn ngữ và nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson uses `document-api`, a document management service in realm `platform-prod`, as an example. The design applies to services across languages and platforms, independent of Java or Spring.
 
-## 1. Protection API đứng ở đâu trong kiến trúc?
+## 1. Where Does the Protection API Sit in the Architecture?
 
-Trong ví dụ, hệ thống có bốn thành phần chính:
+In the example, the system has four main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `document-api` | Lưu và phục vụ tài liệu, kiểm tra người dùng, thực thi quyết định quyền |
-| Keycloak Authorization Services | Quản lý mô hình tài nguyên và đánh giá các yêu cầu quyền |
-| Protection API | Giao diện để resource server quản lý các thông tin bảo vệ và yêu cầu quyền phù hợp |
-| Client của người dùng | Gọi chức năng xem, sửa hoặc chia sẻ tài liệu theo quyền được cấp |
+| `document-api` | Stores and serves documents, verifies users, enforces permission decisions |
+| Keycloak Authorization Services | Manages the resource model and evaluates permission requests |
+| Protection API | Interface for the resource server to manage protection metadata and appropriate permission requests |
+| User client | Calls view, edit, or share document features per granted permissions |
 
-Protection API không lưu nội dung tài liệu thay cho kho dữ liệu nghiệp vụ. Một resource trong Keycloak là mô tả dùng để phân quyền: tên, loại, URI, scope, owner và những thuộc tính cần thiết theo mô hình. Nội dung tệp, phiên bản tài liệu và giao dịch nghiệp vụ vẫn thuộc hệ thống quản lý tài liệu.
+The Protection API does not store document contents in place of the business data store. A resource in Keycloak is a descriptor used for authorization: name, type, URI, scopes, owner, and attributes required by the model. File contents, document versions, and business transactions remain with the document management system.
 
 ```mermaid
 flowchart LR
-    U[Người dùng / client] -->|Yêu cầu nghiệp vụ| A[document-api]
-    A -->|Lưu hoặc đọc nội dung| D[Kho dữ liệu tài liệu]
-    A -->|PAT: quản lý resource / ticket| P[Protection API]
-    P --> K[Mô hình Authorization Services]
-    A -->|Yêu cầu quyết định hoặc kiểm tra quyền| Z[Luồng phân quyền]
+    U[User / client] -->|Business request| A[document-api]
+    A -->|Store or read content| D[Document data store]
+    A -->|PAT: manage resources / tickets| P[Protection API]
+    P --> K[Authorization Services model]
+    A -->|Decision request or permission check| Z[Authorization flow]
     Z --> K
 ```
 
-Ba khả năng cần phân biệt trong nhóm API này là quản lý resource, quản lý permission ticket và các khả năng quản lý permission theo UMA. Tài liệu [Protection API của Keycloak](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_service_protection_api) trình bày phạm vi này.
+Three capabilities to distinguish in this API group are resource management, permission ticket management, and UMA-based permission management capabilities. [Keycloak's Protection API documentation](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_service_protection_api) covers this scope.
 
-## 2. PAT: token dành cho quyền bảo vệ tài nguyên
+## 2. PAT: Token Dedicated to Resource Protection Authority
 
-### 2.1. PAT là gì?
+### 2.1. What Is a PAT?
 
-**Protection API Token — PAT** là access token được resource server sử dụng cho các thao tác Protection API tương ứng. Trong UMA, quyền này được mô tả bằng scope `uma_protection`.
+A **Protection API Token — PAT** is an access token used by a resource server for corresponding Protection API operations. In UMA, this authority is described by the `uma_protection` scope.
 
-Theo tài liệu Keycloak 26.2.5, khi tạo resource server, Keycloak tạo client role `uma_protection` cho client tương ứng và gán nó cho service account của client. Resource server có thể lấy PAT qua token endpoint, chẳng hạn bằng `client_credentials` và phương thức xác thực client được cấu hình. [Tài liệu PAT](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-whatis-obtain-pat.adoc) mô tả cơ chế này.
+According to Keycloak 26.2.5 documentation, when creating a resource server, Keycloak creates the `uma_protection` client role on that client and assigns it to the client's service account. The resource server can obtain a PAT via the token endpoint, for instance using `client_credentials` and its configured client authentication method. The [PAT documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-whatis-obtain-pat.adoc) describes this mechanism.
 
-Trong triển khai thực tế, phải kiểm tra cấu hình hiện hành: client authentication, service account, role mapping và phạm vi role được đưa vào token. Không suy ra rằng một token bất kỳ được phép gọi Protection API chỉ vì có thể đọc thấy chuỗi `uma_protection` ở đâu đó trong payload.
+In live deployments, verify current settings: client authentication, service account, role mappings, and role scopes included in the token. Never infer that an arbitrary token is permitted to call the Protection API simply because the string `uma_protection` appears somewhere in the payload.
 
-Một yêu cầu cấp token có thể được hình dung như sau:
+A token grant request can be visualized as follows:
 
 ```http
 POST /realms/platform-prod/protocol/openid-connect/token HTTP/1.1
 Host: identity.example.org
-Authorization: Basic <thông-tin-xác-thực-client-theo-cấu-hình>
+Authorization: Basic <configured-client-credentials>
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials
 ```
 
-Ví dụ chỉ minh họa giao thức. Kết nối phải dùng HTTPS và client authentication phải phù hợp với cấu hình triển khai. Secret hoặc khóa riêng của resource server được lấy từ hệ thống quản lý bí mật, không đưa vào mã nguồn frontend.
+This example illustrates protocol structure only. Connections must use HTTPS and client authentication must match deployment settings. Resource server secrets or private keys must be retrieved from a secrets management system, never placed in frontend source code.
 
-### 2.2. Phân biệt PAT với token và ticket khác
+### 2.2. Distinguishing a PAT from Other Tokens and Tickets
 
-| Giá trị | Dùng để làm gì? | Không nên hiểu thành |
+| Artifact | What is it for? | What it must not be mistaken for |
 |---|---|---|
-| PAT | Resource server gọi các thao tác bảo vệ tài nguyên được phép | Quyền mặc định cho người dùng xem mọi tài liệu |
-| Access token thông thường của người dùng | Đại diện danh tính và phạm vi được phát hành theo cấu hình | Quyền quản lý resource registration chỉ vì token hợp lệ |
-| RPT — Requesting Party Token | Mang các quyền được cấp trong luồng Authorization Services | Credential quản trị tài nguyên của resource server |
-| Permission ticket | Đại diện yêu cầu quyền để tiếp tục luồng UMA | Kết quả cho phép truy cập hoặc PAT |
-| Token dùng với Admin REST API | Thực hiện các thao tác quản trị theo quyền quản trị được cấp | Token có thể thay thế mọi loại token khác mà không kiểm tra phạm vi |
+| PAT | Resource server calling permitted resource protection operations | Default permission for users to view all documents |
+| Regular user access token | Represents identity and scopes issued per configuration | Permission to manage resource registration just because the token is valid |
+| RPT — Requesting Party Token | Carries granted permissions in an Authorization Services flow | Administrative credential for the resource server's resources |
+| Permission ticket | Represents a permission request to continue the UMA flow | Access grant result or PAT |
+| Token used with Admin REST API | Performs administrative operations per granted admin roles | A token that can substitute for all other token types without scope checks |
 
-Một access token là PAT theo mục đích và quyền mà máy chủ chấp nhận; không nhất thiết là một định dạng token hoàn toàn khác. Tuy vậy, không trộn lẫn các vai trò này trong thiết kế ứng dụng.
+An access token serves as a PAT by virtue of its purpose and server-accepted permissions; it is not necessarily an entirely different token format. Even so, never mix these roles in application design.
 
-PAT của `document-api` thuộc ngữ cảnh resource server này. Không thiết kế hệ thống với giả định token đó có quyền quản lý resource của mọi client khác trong realm. Cũng không cấp thêm quyền quản trị realm chỉ để khắc phục một lỗi tích hợp Protection API chưa được chẩn đoán.
+`document-api`'s PAT belongs to that resource server's context. Do not design the system assuming that token has authority to manage resources of every other client in the realm. Nor should you grant extra realm admin roles just to work around an undiagnosed Protection API integration error.
 
-### 2.3. PAT phải ở phía thành phần đáng tin
+### 2.3. PATs Must Stay on Trusted Components
 
-PAT và credential có thể tạo ra PAT phải được giữ trong backend hoặc workload được phép. Client trình duyệt, ứng dụng di động hoặc người dùng cuối không cần nhận PAT chỉ để xem tài liệu.
+PATs and credentials capable of minting PATs must remain inside authorized backends or workloads. Browser clients, mobile apps, or end users do not need a PAT merely to view documents.
 
-Nếu một frontend giữ PAT có quyền quản lý resource, việc lộ token có thể cho phép sửa metadata bảo vệ, thay đổi scope hoặc xóa đăng ký tài nguyên trong phạm vi token được phép. Ảnh hưởng vượt xa một lần đọc tài liệu.
+If a frontend holds a PAT with resource management permissions, token exposure can allow modifying protection metadata, altering scopes, or deleting resource registrations within the token's scope. The impact reaches far beyond reading a single document.
 
-## 3. Remote Resource Management là một lựa chọn có chủ đích
+## 3. Remote Resource Management Is an Intentional Choice
 
-Cấu hình resource server có tùy chọn **Remote Resource Management** để kiểm soát việc quản lý resource từ xa. Nếu tắt tùy chọn này, việc quản lý resource bị giới hạn theo cấu hình thay vì để ứng dụng tự ghi thông qua Protection API. Xem [cấu hình resource server của Keycloak](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/resource-server-enable-authorization.adoc).
+Resource server settings include a **Remote Resource Management** option to control remote resource management. If this option is disabled, resource management is restricted to configuration rather than allowing applications to write via the Protection API. See [Keycloak's resource server configuration](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/resource-server-enable-authorization.adoc).
 
-Cần chọn một mô hình sở hữu cấu hình rõ ràng:
+Choose an explicit configuration-ownership model:
 
-- **Resource tĩnh:** ít thay đổi, được quản lý qua quy trình cấu hình hoặc quản trị tập trung.
-- **Resource động:** sinh và thay đổi theo đối tượng nghiệp vụ, có tiến trình được phép đồng bộ bằng Protection API.
+- **Static resources:** change infrequently, managed through centralized configuration or admin workflows.
+- **Dynamic resources:** created and modified alongside business objects, with authorized processes synchronizing via the Protection API.
 
-Không để ứng dụng và người quản trị cùng thay đổi một trường mà không có quy tắc nguồn dữ liệu chuẩn. Ví dụ, nếu backend luôn ghi lại danh sách scope theo cấu hình cũ, một lần chỉnh scope có chủ đích trên Admin Console có thể bị backend ghi đè ở lần đồng bộ sau.
+Do not let both the application and administrators edit the same field without an authoritative source rule. For example, if the backend always overwrites the scope list from stale config, an intentional scope edit in the Admin Console could be wiped out on the next sync.
 
-Tắt quản lý từ xa cũng không tự ngăn API nghiệp vụ cho phép truy cập khi thiếu resource. Điểm thực thi tại ứng dụng vẫn phải xử lý rõ các trường hợp resource chưa được đăng ký hoặc không thể tra cứu.
+Disabling remote management also does not automatically block the business API from allowing access when a resource is missing. The application's enforcement point must still explicitly handle unregistered or unresolvable resources.
 
-## 4. Các thao tác quản lý resource
+## 4. Resource Management Operations
 
-Endpoint cơ bản trong ví dụ là:
+The base endpoint in this example is:
 
 ```text
 https://identity.example.org/realms/platform-prod/authz/protection/resource_set
 ```
 
-| Thao tác | HTTP và đường dẫn tương đối |
+| Operation | HTTP and relative path |
 |---|---|
-| Tạo resource | `POST /resource_set` |
-| Đọc một resource | `GET /resource_set/{resource_id}` |
-| Cập nhật mô tả resource | `PUT /resource_set/{resource_id}` |
-| Xóa resource | `DELETE /resource_set/{resource_id}` |
-| Tìm các resource | `GET /resource_set` với bộ lọc phù hợp |
+| Create resource | `POST /resource_set` |
+| Read a resource | `GET /resource_set/{resource_id}` |
+| Update resource descriptor | `PUT /resource_set/{resource_id}` |
+| Delete resource | `DELETE /resource_set/{resource_id}` |
+| Search resources | `GET /resource_set` with appropriate filters |
 
-`resource_id` là định danh resource do Keycloak quản lý, không mặc định là ID của bản ghi tài liệu trong cơ sở dữ liệu. Hợp đồng endpoint được mô tả trong [quản lý resource qua Protection API](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-resources-api-papi.adoc).
+`resource_id` is the Keycloak-managed resource identifier, not by default the database record ID of the document. The endpoint contract is described in [managing resources via the Protection API](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-resources-api-papi.adoc).
 
-Để tránh nhầm, hệ thống nên lưu một bản đồ có ít nhất:
+To avoid mix-ups, the system should store a map containing at least:
 
 ```text
 environment + realm + resource-server-client
@@ -113,13 +113,13 @@ environment + realm + resource-server-client
     -> keycloak-resource-id
 ```
 
-Nếu ứng dụng phục vụ nhiều tenant, thêm tenant vào khóa nghiệp vụ hoặc ràng buộc tương đương. Không giả định cùng ID `271` ở hai tenant là cùng tài liệu.
+If the application serves multiple tenants, include the tenant in the business key or equivalent constraint. Never assume the same ID `271` across two tenants refers to the same document.
 
-## 5. Đăng ký một resource bằng PAT
+## 5. Registering a Resource with a PAT
 
-Giả sử một backend đã xác thực yêu cầu tạo tài liệu và đã kiểm tra người dùng được tạo tài liệu trong tenant tương ứng. Backend cần đăng ký metadata phân quyền cho tài liệu `271`.
+Suppose a backend has authenticated a document creation request and verified the user is permitted to create documents in the corresponding tenant. The backend needs to register authorization metadata for document `271`.
 
-Trong ví dụ Bash dưới đây, `PAT` là token đã lấy bằng quy trình phù hợp. Giá trị này không được in ra log hoặc chia sẻ với caller.
+In the Bash example below, `PAT` is a token obtained through the proper process. This value must never be printed to logs or shared with callers.
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -135,13 +135,13 @@ curl --silent --show-error --fail-with-body \
   }'
 ```
 
-Đây là một resource description minh họa. Ứng dụng ghi nhận ID resource trả về theo hợp đồng API và lưu cùng đối tượng nghiệp vụ. Một phản hồi tạo thành công không có nghĩa nội dung tài liệu đã được lưu thành công hoặc mọi người đã được cấp quyền xem.
+This is an illustrative resource description. The application records the returned resource ID per the API contract and stores it alongside the business object. A successful creation response does not mean document contents were saved successfully or that everyone was granted view permission.
 
-Trong ví dụ, backend quyết định danh sách scope. Không chuyển nguyên `type`, `uris`, `resource_scopes` hoặc `owner` do caller gửi sang Protection API mà không kiểm tra. Những trường này tác động đến mô hình phân quyền, không chỉ là metadata hiển thị.
+In the example, the backend decides the scope list. Do not forward raw `type`, `uris`, `resource_scopes`, or `owner` submitted by the caller to the Protection API without validation. Those fields affect the authorization model, not merely display metadata.
 
-Không coi URI đã đăng ký là một route được Keycloak tự bảo vệ. Ứng dụng hoặc điểm thực thi vẫn phải ánh xạ request thật vào đúng resource và scope, rồi áp dụng quyết định quyền.
+Do not treat registered URIs as routes automatically protected by Keycloak. The application or enforcement point still must map real requests to the exact resource and scope and enforce the permission decision.
 
-### 5.1. Đọc lại và đối chiếu đúng resource
+### 5.1. Reading Back and Matching the Exact Resource
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -149,11 +149,11 @@ curl --silent --show-error --fail-with-body \
   --header "Authorization: Bearer ${PAT}"
 ```
 
-Thay placeholder bằng ID đã nhận và được backend lưu. Trước khi trả metadata cho người dùng, `document-api` vẫn phải kiểm tra người dùng được xem thông tin của đối tượng tương ứng. Quyền đọc metadata bằng PAT của backend không thay thế quyền nghiệp vụ của caller.
+Replace the placeholder with the ID received and stored by the backend. Before returning metadata to a user, `document-api` still has to verify the user is allowed to view that object's information. Reading metadata with the backend's PAT does not replace the caller's business permissions.
 
-### 5.2. Tìm theo tên chính xác
+### 5.2. Searching by Exact Name
 
-Khi cần đối chiếu hoặc phục hồi mapping, có thể tìm theo tên chính xác:
+When reconciling or recovering mappings, you can search by exact name:
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
@@ -165,23 +165,23 @@ curl --silent --show-error --fail-with-body --get \
   --data-urlencode 'max=50'
 ```
 
-Không chọn phần tử đầu tiên của một kết quả tìm gần đúng rồi cập nhật ngay. Quy trình đối chiếu phải xác nhận môi trường, resource server, tên, loại và thông tin mapping cần thiết trước khi quyết định đối tượng nào cần sửa.
+Do not grab the first item from a fuzzy search result and immediately update it. Reconciliation workflows must verify environment, resource server, name, type, and required mapping details before deciding which object to modify.
 
-### 5.3. Cập nhật và xóa là thay đổi cấu hình bảo vệ
+### 5.3. Updates and Deletions Modify Protection Configuration
 
-Khi cập nhật bằng `PUT`, chuẩn bị representation theo hợp đồng phiên bản đang dùng. Không xem nó như một thao tác PATCH mặc định: bỏ qua các trường đang có có thể gây thay đổi ngoài ý định tùy cách endpoint xử lý. Nên đọc trạng thái, tạo representation mong muốn bằng các trường được phép rồi đối chiếu sau khi ghi.
+When updating with `PUT`, prepare the representation per the running version's contract. Do not treat it as an implicit PATCH operation: omitting existing fields can cause unintended changes depending on how the endpoint handles them. Read current state, build the desired representation using allowed fields, and verify after writing.
 
-Xóa một resource khỏi Keycloak chỉ xóa hoặc tác động mô hình authorization tương ứng; nó không thay thao tác xóa tài liệu trong cơ sở dữ liệu nghiệp vụ. Ngược lại, xóa tài liệu nghiệp vụ cũng không bảo đảm đăng ký resource được dọn ngay nếu ứng dụng chưa triển khai đồng bộ.
+Deleting a resource from Keycloak only deletes or affects the corresponding authorization model; it does not replace deleting the document in the business database. Conversely, deleting the business document does not guarantee the resource registration is immediately cleaned up unless the application implements synchronization.
 
-Không mặc định xóa resource sẽ làm mọi RPT hoặc kết quả cache đã cấp lập tức không còn sử dụng được tại resource server. Kiến trúc kiểm tra token, thời hạn token và cache phải được xem xét riêng.
+Do not assume deleting a resource immediately renders all already-issued RPTs or cached results unusable at the resource server. Token verification architecture, token lifetimes, and caches must be examined separately.
 
-## 6. Owner, resource server và quyền quản lý là ba khía cạnh khác nhau
+## 6. Owner, Resource Server, and Management Rights Are Three Different Aspects
 
-### 6.1. Owner của resource
+### 6.1. Resource Owner
 
-Theo hợp đồng Keycloak 26.2.5, resource được tạo mặc định có owner là resource server. Khi cần gắn với một người dùng, có thể chỉ định `owner` bằng username hoặc định danh người dùng. Định danh ổn định của người dùng thường giúp tránh nhầm khi tên thay đổi.
+Per the Keycloak 26.2.5 contract, newly created resources default to having the resource server as owner. When binding to a user, `owner` can be specified by username or user identifier. Stable user identifiers typically help avoid confusion when names change.
 
-Ví dụ phần metadata bổ sung:
+Illustrative additional metadata snippet:
 
 ```json
 {
@@ -191,53 +191,53 @@ Ví dụ phần metadata bổ sung:
 }
 ```
 
-Đây là đoạn minh họa những trường liên quan, không phải payload thay thế đầy đủ cho mọi mô hình tạo tài liệu.
+This snippet illustrates relevant fields, not a full replacement payload for every document creation model.
 
-Việc gán owner không có nghĩa mọi policy đều tự áp dụng quy tắc “chỉ owner được truy cập”. Mô hình permission, policy và UMA thực tế phải thể hiện quyền mong muốn.
+Assigning an owner does not mean every policy automatically applies an "only owner may access" rule. Actual permissions, policies, and UMA settings must express the intended access rights.
 
-### 6.2. User-managed access
+### 6.2. User-Managed Access
 
-Theo tài liệu, resource tạo qua Protection API mặc định không được owner quản lý qua Account Console. `ownerManagedAccess=true` là một cấu hình cần thiết để mở khả năng user-managed resource tương ứng; các điều kiện về UMA và Account Console của realm cũng phải phù hợp. Các trường này được mô tả trong [quản lý resource và owner](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-resources-api-papi.adoc).
+According to documentation, resources created via the Protection API are not managed by owners via the Account Console by default. `ownerManagedAccess=true` is a required setting to enable corresponding user-managed resource capabilities; realm UMA and Account Console conditions must also align. These fields are described in [managing resources and owners](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-resources-api-papi.adoc).
 
-Không bật khả năng tự chia sẻ cho mọi tài liệu chỉ vì chúng có owner. Ví dụ tài liệu của tổ chức có thể cần quy trình phê duyệt chia sẻ, ngay cả khi người dùng là người tạo nội dung.
+Do not enable self-sharing for every document just because it has an owner. Organizational documents, for example, may require a sharing approval workflow even when the user is the content creator.
 
-### 6.3. Kiểm tra trước khi nhận owner từ caller
+### 6.3. Check Before Accepting an Owner from the Caller
 
-Một endpoint như `POST /documents` không nên nhận một `ownerId` bất kỳ và dùng PAT để đăng ký tài nguyên cho người đó. Backend cần xác minh caller có quyền chỉ định owner, owner thuộc phạm vi tenant được phép và thao tác phù hợp quy trình nghiệp vụ.
+An endpoint such as `POST /documents` must not accept an arbitrary `ownerId` and use the PAT to register resources for that person. The backend must verify the caller has permission to assign the owner, that the owner belongs to the permitted tenant scope, and that the operation fits the business workflow.
 
-Nếu chức năng chỉ cho phép tạo tài liệu cho chính người gọi, backend có thể lấy định danh từ ngữ cảnh xác thực đã xác minh. Nếu cho phép quản trị viên tạo thay, quyền thực hiện thay phải là một yêu cầu riêng và được audit.
+If the feature only permits creating documents for the caller themselves, the backend can take the identifier from the verified authentication context. If administrators are allowed to create on someone's behalf, acting on behalf must be a separate requirement and audited.
 
-Quyền mạnh của backend không chứng minh quyền của từng caller. Đây là ranh giới cần giữ khi một dịch vụ hành động thay mặt nhiều người dùng.
+A backend's elevated privileges do not prove each caller's permissions. This boundary must be upheld whenever a service acts on behalf of multiple users.
 
-## 7. Tránh biến backend thành đường chuyển tiếp đặc quyền
+## 7. Avoid Turning the Backend into a Privileged Relay
 
-Một thiết kế nguy hiểm là endpoint công khai dạng:
+A dangerous design is a public endpoint like:
 
 ```text
 POST /proxy/keycloak-resource-update
-body = resource ID + metadata tùy ý
+body = resource ID + arbitrary metadata
 ```
 
-Nếu backend chỉ thêm PAT rồi chuyển tiếp, caller có thể dùng quyền của resource server để tác động tài nguyên khác hoặc sửa trường ảnh hưởng đến quyền.
+If the backend simply attaches its PAT and forwards the request, callers can use the resource server's authority to alter other resources or modify fields affecting permissions.
 
-Thiết kế nên bắt đầu từ chức năng nghiệp vụ, ví dụ “đổi tên tài liệu tôi được quản lý”, rồi thực hiện các bước:
+Design should start from the business function—for example, "rename a document I manage"—and follow these steps:
 
-1. Xác minh caller và quyền quản lý đối tượng.
-2. Tải đối tượng từ dữ liệu nghiệp vụ trong tenant đúng.
-3. Lấy Keycloak resource ID từ mapping do máy chủ quản lý.
-4. Chỉ nhận những trường được chức năng cho phép thay đổi.
-5. Tạo representation bảo vệ theo quy tắc của backend.
-6. Gọi Protection API bằng PAT phù hợp và ghi kết quả.
+1. Verify the caller and their management rights on the object.
+2. Load the object from business data within the right tenant.
+3. Retrieve the Keycloak resource ID from server-managed mapping.
+4. Accept only fields permitted for modification by that feature.
+5. Construct the protection representation per backend rules.
+6. Call the Protection API with an appropriate PAT and record the outcome.
 
-Những trường như type, owner, URI bảo vệ hoặc scope không nên được cập nhật theo một cơ chế metadata chung nếu chưa có quy tắc quyền riêng.
+Fields such as type, owner, protected URIs, or scopes should not be updated through a generic metadata mechanism without dedicated permission rules.
 
-Tương tự, caller không được tự chọn issuer, realm hoặc resource server đích cho lời gọi chứa PAT. Các giá trị này đến từ cấu hình đáng tin và ngữ cảnh tenant được xác thực, tránh gửi token quản lý đến một endpoint do bên ngoài lựa chọn.
+Similarly, callers must never choose the target issuer, realm, or resource server for a call carrying a PAT. Those values come from trusted configuration and verified tenant context, avoiding sending administrative tokens to externally chosen endpoints.
 
-## 8. Permission ticket: đăng ký yêu cầu quyền, chưa cấp quyền
+## 8. Permission Tickets: Registering a Permission Request, Not Granting Permission
 
-Ngoài resource registration, Protection API hỗ trợ resource server tạo permission ticket trong luồng UMA.
+In addition to resource registration, the Protection API supports the resource server creating permission tickets in UMA flows.
 
-Ví dụ resource server cần đăng ký yêu cầu `view` trên một tài liệu:
+For example, the resource server needs to register a `view` request on a document:
 
 ```http
 POST /realms/platform-prod/authz/protection/permission HTTP/1.1
@@ -253,82 +253,82 @@ Content-Type: application/json
 ]
 ```
 
-Ticket là giá trị đại diện cho yêu cầu quyền để client tiếp tục làm việc với authorization server. Có ticket không đồng nghĩa đã được phép xem tài liệu. Client cần hoàn tất luồng xin quyền; resource server cuối cùng vẫn phải thực thi quyền được cấp trong RPT hoặc theo cách tích hợp được thiết kế. [Tài liệu permission ticket](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-permission-api-papi.adoc) mô tả vai trò này.
+A ticket represents the permission request for the client to continue working with the authorization server. Having a ticket does not mean viewing the document is permitted. The client needs to complete the permission-request flow; the resource server must ultimately enforce permissions granted in an RPT or via the designed integration. [Permission ticket documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-permission-api-papi.adoc) describes this role.
 
-Nếu resource server gắn thêm claims vào ticket, các claims đó phải đến từ dữ liệu được kiểm soát. Sao chép nguyên một thuộc tính như `isTenantAdmin=true` do caller khai vào ngữ cảnh đánh giá có thể khiến policy dựa trên dữ liệu không đáng tin.
+If the resource server attaches claims to a ticket, those claims must come from controlled data. Copying a caller-declared attribute like `isTenantAdmin=true` verbatim into the evaluation context can cause policies to rely on untrusted data.
 
-Tên `permission` dễ gây nhầm: tạo permission ticket, tạo permission trong cấu hình resource server và cấp quyền cuối cùng cho một chủ thể là những thao tác khác nhau.
+The word `permission` easily causes confusion: creating a permission ticket, creating a permission in resource server settings, and finally granting permission to a subject are distinct operations.
 
-## 9. Policy API và quyền quản lý thay mặt người dùng
+## 9. Policy API and Managing Rights on Behalf of Users
 
-Keycloak còn có các endpoint UMA để quản lý quyền trên resource thay mặt người dùng, chẳng hạn nhóm đường dẫn `authz/protection/uma-policy`. Luồng này có yêu cầu về token đại diện cho sự cho phép của người dùng để resource server quản lý quyền thay họ. Không mặc định PAT lấy bằng service account có thể thay thế mọi ngữ cảnh owner hoặc consent cho mọi endpoint. [Tài liệu Policy API](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-policy-api.adoc) nêu rõ yêu cầu này.
+Keycloak also provides UMA endpoints to manage resource permissions on behalf of users, such as the `authz/protection/uma-policy` path group. This flow requires a token representing the user's authorization for the resource server to manage permissions on their behalf. Do not assume a PAT obtained via a service account can substitute for owner context or consent across every endpoint. [Policy API documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-protection-policy-api.adoc) states this requirement clearly.
 
-Khi thiết kế tính năng chia sẻ tài liệu, cần xác định:
+When designing document sharing features, determine:
 
-- Ai được yêu cầu chia sẻ hoặc thu hồi chia sẻ.
-- Chủ thể đó có quyền quản lý tài liệu nào.
-- Quyền được chia sẻ gồm những scope nào.
-- Token nào đại diện cho sự ủy quyền đúng trong từng endpoint.
-- Những giới hạn tenant, tổ chức hoặc quy trình phê duyệt nào vẫn bắt buộc.
+- Who is allowed to request sharing or revoke sharing.
+- Which documents that subject has authority to manage.
+- Which scopes are included in shared permissions.
+- Which token represents proper delegation at each endpoint.
+- Which tenant, organizational, or approval workflow constraints remain mandatory.
 
-Không dùng một token quản lý rộng để bỏ qua các điều kiện owner của luồng chia sẻ. Cũng không đưa quyền quản trị realm cho người dùng chỉ để họ tự quản lý một tài liệu.
+Do not use a broad administrative token to bypass owner conditions of a sharing flow. Nor should you grant realm admin rights to users just so they can manage their own documents.
 
-Protection API không phải bản sao đầy đủ của Admin REST API. Hai API có mục đích và ranh giới quyền khác nhau; cần chọn API theo thao tác cần thực hiện và mô hình ủy quyền thực tế.
+The Protection API is not a complete clone of the Admin REST API. The two APIs have different purposes and permission boundaries; select the API based on the needed operation and actual delegation model.
 
-## 10. Đồng bộ vòng đời tài nguyên với dữ liệu nghiệp vụ
+## 10. Synchronizing Resource Lifecycle with Business Data
 
-Cơ sở dữ liệu tài liệu và Keycloak là hai hệ thống khác nhau. Một thao tác tạo tài liệu không tự tạo transaction nguyên tử bao trùm cả việc đăng ký resource từ xa.
+The document database and Keycloak are two separate systems. A document creation operation does not automatically form an atomic transaction encompassing remote resource registration.
 
-Các tình huống phải có cách xử lý:
+Scenarios that require explicit handling:
 
-| Tình huống | Rủi ro | Cách thiết kế cần có |
+| Scenario | Risk | Required design |
 |---|---|---|
-| Tài liệu đã tạo nhưng đăng ký resource thất bại | Đối tượng tồn tại nhưng thiếu mô hình bảo vệ | Trạng thái chờ đăng ký; chưa cho thao tác được bảo vệ đi qua |
-| Resource đã tạo nhưng ghi mapping thất bại | Resource mồ côi hoặc lần retry tạo trùng | Khóa nghiệp vụ ổn định, cơ chế đối chiếu và phục hồi |
-| Cập nhật owner hoặc scope chỉ thành công ở một phía | Quyền sai với trạng thái nghiệp vụ | Nguồn dữ liệu chuẩn, retry có kiểm soát, đối soát |
-| Tài liệu đã xóa nhưng resource còn lại | Metadata và chia sẻ cũ tiếp tục tồn tại | Hàng đợi dọn dẹp, đối soát và xử lý tài nguyên mồ côi |
-| Resource bị xóa trước khi nghiệp vụ hoàn tất | Request không tra được quyền theo dự kiến | Chặn an toàn khi thiếu mapping; phục hồi trạng thái theo quy trình |
+| Document created, but resource registration fails | Object exists without a protection model | Pending-registration state; block protected operations until ready |
+| Resource created, but saving mapping fails | Orphaned resource or duplicate creation on retry | Stable business key, reconciliation, and recovery mechanism |
+| Updating owner or scope succeeds on only one side | Permissions out of sync with business state | Authoritative source, controlled retries, reconciliation |
+| Document deleted, but resource remains | Stale metadata and shares persist | Cleanup queue, reconciliation, and orphaned-resource handling |
+| Resource deleted before business workflow completes | Requests fail to resolve expected permissions | Fail closed when mapping is missing; recover state per workflow |
 
-Có thể dùng outbox hoặc một cơ chế điều phối tương đương để ghi nhận ý định đồng bộ bền vững. Đây là thiết kế của ứng dụng, không phải tính năng tự động có được chỉ bằng cách gọi Protection API.
+An outbox or equivalent coordination mechanism can durably record synchronization intent. This is application design, not a feature gained automatically by calling the Protection API.
 
-Cần phân biệt retry với tính idempotent. Gửi lại `POST` sau timeout có thể tạo tác động khác với cập nhật đúng resource đã tồn tại. Sau một kết quả không rõ ràng, phải đối chiếu trạng thái bằng khóa và mapping đáng tin trước khi lặp lại thao tác tạo.
+Distinguish retries from idempotency. Resending a `POST` after a timeout can create a different side effect than updating an existing resource. After an ambiguous outcome, reconcile state using reliable keys and mappings before repeating a creation operation.
 
-Trong hệ thống nhiều replica, hai tiến trình có thể cùng cố đăng ký một đối tượng. Ràng buộc duy nhất ở dữ liệu nghiệp vụ hoặc cơ chế phối hợp phải ngăn việc tạo và lưu nhiều mapping mâu thuẫn. Không dùng kết quả tìm gần đúng như một cơ chế khóa.
+In multi-replica systems, two processes may attempt to register the same object concurrently. Unique constraints in business data or coordination mechanisms must prevent creating and storing conflicting mappings. Do not use fuzzy search results as a locking mechanism.
 
-## 11. Bảo vệ và vận hành PAT
+## 11. Protecting and Operating PATs
 
-### 11.1. Giảm phạm vi và thời gian phơi lộ
+### 11.1. Minimize Scope and Exposure Time
 
-Chỉ những workload cần đăng ký hoặc quản lý tài nguyên mới có credential thích hợp. Không phân phối credential của resource server cho mọi dịch vụ phụ trợ nếu chúng không cần quyền đó.
+Only workloads that need to register or manage resources should possess appropriate credentials. Do not distribute resource server credentials to every auxiliary service that does not need those rights.
 
-Nếu nhiều tenant chia sẻ một resource server và PAT có khả năng quản lý rộng trong không gian đó, Keycloak không tự tạo ra ranh giới tenant theo cơ sở dữ liệu của ứng dụng. Backend phải thực thi ràng buộc tenant; khi yêu cầu cô lập cao hơn, cần cân nhắc ranh giới client, realm hoặc kiến trúc phù hợp.
+If multiple tenants share one resource server and the PAT has broad management reach within that space, Keycloak does not automatically create tenant boundaries matching the application's database. The backend must enforce tenant constraints; when stronger isolation is required, evaluate client boundaries, realm boundaries, or appropriate architectures.
 
-PAT có thời hạn. Quản lý theo `expires_in` hoặc thời hạn token thực tế, có khoảng đệm hợp lý cho đồng hồ và độ trễ. Không giả định luôn có refresh token trong phản hồi `client_credentials`; lấy token mới theo cơ chế client authentication đã chọn.
+PATs have lifetimes. Manage them by `expires_in` or actual token expiration, with reasonable buffers for clock skew and latency. Do not assume a refresh token is always present in `client_credentials` responses; obtain fresh tokens using the chosen client authentication mechanism.
 
-Rotation credential không tự bảo đảm PAT đã cấp mất hiệu lực ngay ở mọi tình huống sử dụng. Khi nghi ngờ lộ token hoặc khóa, phải đánh giá cả việc ngăn cấp token mới lẫn cửa sổ token cũ còn có thể dùng.
+Credential rotation does not guarantee already-issued PATs lose validity immediately across all usage scenarios. When token or key compromise is suspected, assess both preventing new token issuance and the window during which old tokens remain usable.
 
-### 11.2. Không ghi token vào hệ thống quan sát
+### 11.2. Never Log Tokens into Observability Systems
 
-Loại PAT, client secret, private key, client assertion và header `Authorization` khỏi log. Không dùng chế độ HTTP debug có thể in header nhạy cảm trong quá trình chẩn đoán production.
+Exclude PATs, client secrets, private keys, client assertions, and `Authorization` headers from logs. Do not leave HTTP debug modes enabled that print sensitive headers during production diagnostics.
 
-Nhật ký quản lý tài nguyên nên ghi những thông tin phục vụ điều tra: actor nghiệp vụ nếu có, client quản lý, tenant, ID tài liệu, resource ID, loại thao tác, trường thay đổi phù hợp, kết quả, request ID và thời gian.
+Resource management logs should record details useful for investigation: business actor if applicable, managing client, tenant, document ID, resource ID, operation type, changed fields as appropriate, outcome, request ID, and timestamp.
 
-Không mặc định mọi thao tác Protection API đều xuất hiện với cùng loại và mức chi tiết trong Admin events như thao tác Admin Console. Phải kiểm chứng event thực tế của phiên bản và endpoint đang dùng; bổ sung audit ở dịch vụ quản lý để đáp ứng yêu cầu truy vết.
+Do not assume every Protection API operation appears with the same event type and detail level in Admin events as Admin Console actions. Verify actual events for the deployed version and endpoint; add auditing in the management service to satisfy traceability requirements.
 
-### 11.3. Chẩn đoán lỗi theo lớp
+### 11.3. Layered Error Diagnosis
 
-| Dấu hiệu | Những lớp cần kiểm tra |
+| Symptom | Layers to inspect |
 |---|---|
-| Không lấy được token | Endpoint/realm, client authentication, credential, service account và grant được phép |
-| Token được cấp nhưng Protection API từ chối | Token hết hạn, role/phạm vi đúng resource server, cấu hình quản lý từ xa, loại endpoint và ngữ cảnh cần thiết |
-| Không tìm thấy resource | Sai môi trường hoặc realm, sai resource server, mapping cũ, ID nghiệp vụ bị dùng nhầm thành resource ID |
-| Metadata đúng nhưng truy cập nghiệp vụ sai | Permission, policy, scope được yêu cầu, mapping tại PEP và kết quả cache/token cũ |
-| Lỗi chập chờn khi tạo/cập nhật | Timeout, retry, cạnh tranh giữa replica, đồng bộ hai hệ thống |
+| Cannot obtain token | Endpoint/realm, client authentication, credentials, service account, and allowed grants |
+| Token issued, but Protection API rejects | Token expired, role/scope for exact resource server, remote management setting, endpoint type, and required context |
+| Resource not found | Wrong environment or realm, wrong resource server, stale mapping, business ID mistaken for resource ID |
+| Metadata right, but business access wrong | Permissions, policies, requested scope, PEP mapping, and cached/stale token results |
+| Intermittent failures on create/update | Timeouts, retries, replica contention, two-system sync |
 
-Mã HTTP là một dấu hiệu, không thay thế việc kiểm tra ngữ nghĩa endpoint. `401`, `403` hoặc `404` có thể phản ánh các lớp khác nhau theo tình huống; tránh mở rộng quyền một cách dò thử chỉ để làm lỗi biến mất.
+HTTP status codes are signals, not substitutes for checking endpoint semantics. `401`, `403`, or `404` can reflect different layers depending on the scenario; avoid widening permissions by trial and error just to make errors disappear.
 
-## 12. Kết quả cần đạt khi tích hợp
+## 12. Expected Outcomes When Integrating
 
-Một tích hợp Protection API được thiết kế đầy đủ cần có resource server được xác định rõ, PAT được giữ ở phía backend, mapping tài nguyên ổn định và quyền quản lý nghiệp vụ được kiểm tra trước khi dùng quyền mạnh của dịch vụ.
+A complete Protection API integration has a clearly defined resource server, PATs kept on the backend, stable resource mappings, and business management permissions checked before exercising the service's elevated privileges.
 
-Người vận hành phải phân biệt được ba sự kiện: resource đã được đăng ký, yêu cầu quyền đã được tạo và quyền truy cập cuối cùng đã được cấp rồi thực thi. Khi ba lớp này được tách rõ, hệ thống có thể tự động quản lý vòng đời tài nguyên mà vẫn giữ được ranh giới giữa quản lý mô hình bảo vệ và sử dụng dữ liệu nghiệp vụ.
+Operators must be able to distinguish three events: the resource was registered, a permission request was created, and final access permission was granted and enforced. When these three layers are cleanly separated, the system can automate resource lifecycle management while preserving the boundary between administering the protection model and using business data.

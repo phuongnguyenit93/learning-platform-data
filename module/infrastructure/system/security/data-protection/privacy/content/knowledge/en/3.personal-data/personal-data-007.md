@@ -1,247 +1,247 @@
-# Dữ liệu do người dùng cung cấp và dữ liệu quan sát
+# User-Provided Data and Observed Data
 
-> **Chương:** Dữ liệu cá nhân  
-> **Phạm vi học tập:** SECURITY_DATA_PROTECTION_PRIVACY — phân biệt các nguồn hình thành dữ liệu cá nhân và cách quản trị chúng xuyên suốt vòng đời: xác định mục đích, giảm thu thập, thông báo minh bạch, kiểm soát chia sẻ, lưu giữ, xóa, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Personal Data  
+> **Learning Scope:** SECURITY_DATA_PROTECTION_PRIVACY — distinguishing origins of personal data and governing them across the entire lifecycle: purpose specification, collection minimization, transparent notice, sharing control, retention, deletion, exercising data subject rights, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **dữ liệu do người dùng chủ động cung cấp** với **dữ liệu được hệ thống quan sát** và **dữ liệu suy luận/tạo ra**; nhận biết các trường hợp ranh giới không rõ ràng.
-2. Giải thích vì sao cả dữ liệu được nhập trực tiếp lẫn dữ liệu ghi nhận tự động đều có thể là dữ liệu cá nhân, kể cả khi không có họ tên.
-3. Xác định mục đích, độ cần thiết, mức chi tiết và rủi ro quyền riêng tư đối với từng loại dữ liệu.
-4. Thiết kế thông báo, lựa chọn, phân quyền, chính sách chia sẻ và lưu giữ phù hợp với nguồn dữ liệu và bối cảnh sử dụng.
-5. Lập một bản kiểm kê luồng dữ liệu để áp dụng **Privacy by Design** ngay từ giai đoạn thiết kế.
+1. Distinguish **user-provided data** from **system-observed data** and **inferred/generated data**; recognize borderline cases.
+2. Explain why both directly entered data and automatically recorded data can be personal data, even without full names.
+3. Determine purpose, necessity, granularity, and privacy risks for each data type.
+4. Design notices, choices, access controls, sharing policies, and retention aligned with data origin and usage context.
+5. Build a data flow inventory to apply **Privacy by Design** from the design stage.
 
-## 1. Tình huống mở đầu: Người dùng không nhập thông tin, nhưng hệ thống vẫn biết thêm
+## 1. Opening Scenario: Users Don't Type It, Yet the System Learns More
 
-Một người học đăng ký vào nền tảng đào tạo trực tuyến. Trên biểu mẫu, họ điền email, tên hiển thị và chọn ngôn ngữ tiếng Việt. Sau khi nhấn **Tạo tài khoản**, họ xem ba bài học và làm một bài kiểm tra.
+A learner signs up on an online training platform. On the form, they fill in email, display name, and select Vietnamese language. After clicking **Create Account**, they view three lessons and complete a quiz.
 
-Người học dễ nhận biết ba thông tin mình vừa nhập. Tuy nhiên, phía hệ thống còn có thể ghi nhận:
+The learner easily recognizes the three items they just typed. However, the system backend may also record:
 
-- Thời gian tạo tài khoản và đăng nhập.
-- Địa chỉ IP xuất hiện ở kết nối mạng, loại trình duyệt hoặc hệ điều hành.
-- Bài nào được mở, khi nào mở, những nút nào được nhấn, thời gian giữa hai sự kiện.
-- Kết quả bài kiểm tra và thời điểm nộp.
-- Mã phiên, cookie hoặc mã thiết bị gắn các tương tác với cùng một người.
+- Account creation and login timestamps.
+- IP address appearing on the network connection, browser type, or operating system.
+- Which lessons were opened, when opened, which buttons were clicked, time between events.
+- Quiz scores and submission times.
+- Session IDs, cookies, or device IDs tying interactions to the same person.
 
-Từ những bản ghi đó, hệ thống có thể **suy luận** thêm: người học có xu hướng học vào buổi tối, có thể đang gặp khó ở một chủ đề, hoặc có khả năng ngừng học.
+From those records, the system can further **infer**: the learner tends to study in the evening, may be struggling with a topic, or is likely to drop out.
 
-Như vậy, có ba lớp thông tin liên quan nhưng khác nhau:
+Thus, there are three related yet distinct layers of information:
 
-| Nhóm | Hình thành như thế nào? | Ví dụ | Câu hỏi quyền riêng tư |
+| Group | How Formed? | Examples | Privacy Questions |
 | --- | --- | --- | --- |
-| **Do người dùng cung cấp (provided data)** | Người dùng chủ động nhập, chọn, tải lên hoặc gửi thông tin | Email, tên hiển thị, ảnh hồ sơ, ngôn ngữ chọn, câu trả lời khảo sát | Người dùng hiểu vì sao cần từng trường, gửi cho ai và có thể sửa được không? |
-| **Được quan sát (observed data)** | Hệ thống ghi nhận sự kiện, trạng thái hoặc tín hiệu trong quá trình tương tác/sử dụng | Lượt mở bài, IP kết nối, thời gian truy cập, thao tác nhấn nút, dữ liệu cảm biến | Người dùng có được thông báo về việc ghi nhận, mức độ chi tiết và thời hạn lưu không? |
-| **Được suy luận hoặc tạo ra (inferred/derived data)** | Hệ thống xử lý dữ liệu gốc để hình thành đánh giá, dự đoán hoặc thuộc tính mới | Nhóm người học có thể cần hỗ trợ, dự đoán sở thích, chỉ số tương tác | Kết quả có chính xác, giải thích được, gây bất lợi hoặc dẫn đến quyết định nào không? |
+| **User-provided data** | User proactively enters, selects, uploads, or submits information | Email, display name, profile photo, selected language, survey answers | Does the user understand why each field is needed, who receives it, and whether it can be edited? |
+| **Observed data** | System records events, states, or signals during interaction/use | Lesson opens, connection IP, access times, button clicks, sensor data | Is the user informed about recording, granularity, and retention periods? |
+| **Inferred or derived data** | System processes raw data to form assessments, predictions, or new attributes | Learners likely needing support, interest predictions, engagement index | Are outputs accurate, explainable, potentially harmful, or driving decisions? |
 
-**Thông điệp chính:** cá nhân không nhất thiết phải chủ động nhập một thông tin thì hệ thống mới có dữ liệu về họ. Cách thông tin được hình thành ảnh hưởng đến kỳ vọng và cách cần bảo vệ quyền riêng tư.
+**Key message:** an individual does not have to actively type information for a system to hold data about them. How information is formed shapes user expectations and how privacy must be protected.
 
-## 2. Dữ liệu cá nhân là gì khi nhìn theo nguồn gốc?
+## 2. What Is Personal Data Viewed by Origin?
 
-Về nguyên tắc, dữ liệu cá nhân là thông tin liên quan đến một cá nhân đã được nhận diện hoặc có thể nhận diện, trực tiếp hay gián tiếp. Khả năng nhận diện phụ thuộc vào bối cảnh xử lý, dữ liệu bổ sung có thể dùng để liên kết và tiêu chuẩn pháp luật áp dụng.
+In principle, personal data is information relating to an identified or identifiable individual, directly or indirectly. Identifiability depends on processing context, auxiliary data usable for linkage, and applicable legal standards.
 
-Hai trường hợp giúp tránh hiểu nhầm:
+Two cases help prevent misunderstandings:
 
-1. **Email do người dùng nhập** có thể xác định hoặc liên hệ đến người cụ thể. Đây là ví dụ điển hình của dữ liệu cá nhân được cung cấp chủ động.
-2. **Mã phiên hoặc chuỗi sự kiện** không chứa tên thật nhưng có thể liên kết với một tài khoản hoặc thiết bị cụ thể; khi có thể nhận diện theo bối cảnh, nó cũng có thể là dữ liệu cá nhân.
+1. **Email entered by the user** can identify or contact a specific person. This is a classic example of actively provided personal data.
+2. **A session ID or event sequence** contains no real name yet can link to a specific account or device; when identifiable in context, it can also be personal data.
 
-Nguồn gốc **không tự quyết định** một thông tin có nhạy cảm hay không. Thông tin về tình trạng sức khỏe có thể do người dùng chủ động khai báo, được đo bằng cảm biến hoặc được mô hình suy ra. Mỗi cách hình thành đều cần đánh giá theo nội dung, khả năng liên kết, bối cảnh và quy định hiện hành.
+Origin **does not independently decide** whether information is sensitive. Information about health status can be actively declared by the user, measured by sensors, or inferred by a model. Each formation path must be evaluated by content, linkability, context, and current regulations.
 
-### 2.1. Bốn chiều phân loại cần tách bạch
+### 2.1. Four classification dimensions to keep separate
 
-Khi kiểm kê dữ liệu, nên phân loại theo nhiều chiều đồng thời:
+When inventorying data, classify across multiple dimensions simultaneously:
 
-| Chiều phân loại | Các ví dụ | Tại sao phải phân biệt? |
+| Dimension | Examples | Why Distinguish? |
 | --- | --- | --- |
-| **Nguồn hình thành** | Cung cấp, quan sát, suy luận, nhận từ đối tác | Để hiểu dữ liệu xuất hiện từ đâu và có nằm trong kỳ vọng người dùng hay không. |
-| **Khả năng nhận diện** | Định danh trực tiếp, định danh gián tiếp, tổng hợp, ẩn danh thực sự | Để xác định phạm vi áp dụng biện pháp bảo vệ và rủi ro tái nhận diện. |
-| **Nội dung và mức độ nhạy cảm** | Thông tin liên hệ, hành vi học, tài chính, sức khỏe, dữ liệu sinh trắc học | Để chọn biện pháp tương xứng với hậu quả có thể xảy ra. |
-| **Mục đích và bối cảnh** | Xác thực, cung cấp bài học, hỗ trợ, đo hiệu quả, quảng cáo | Để kiểm soát việc sử dụng lại dữ liệu cho mục đích khác. |
+| **Origin** | Provided, observed, inferred, received from partner | To understand where data enters and whether it aligns with user expectations. |
+| **Identifiability** | Direct identifier, indirect identifier, aggregated, truly anonymous | To determine protection scope and re-identification risk. |
+| **Content & sensitivity** | Contact info, study behavior, financial, health, biometric data | To choose safeguards proportionate to potential consequences. |
+| **Purpose & context** | Authentication, lesson delivery, support, effectiveness measurement, ads | To control reuse of data for other purposes. |
 
-**Lưu ý:** thông tin nhận từ đối tác là cách phân loại theo *nguồn tiếp nhận*. Đối với cá nhân, bản thân thông tin đó vẫn có thể vốn là dữ liệu họ cung cấp, dữ liệu được quan sát hoặc dữ liệu suy luận tại bên đối tác.
+**Note:** information received from a partner is classified by *intake source*. For the individual, that information itself may originally have been provided, observed, or inferred at the partner.
 
-### 2.2. Cung cấp, quan sát và suy luận không phải ba kho dữ liệu tách biệt
+### 2.2. Provided, observed, and inferred are not three isolated silos
 
-Một trường có thể thay đổi vai trò khi đi qua các hệ thống:
+One field can change roles as it moves across systems:
 
-- Người học **chọn** ngôn ngữ tiếng Việt trong hồ sơ: nguồn là **cung cấp**.
-- Trình duyệt **gửi** ngôn ngữ ưu tiên trong header; hệ thống lưu lại: nguồn trong bối cảnh đó là **quan sát từ phiên truy cập**.
-- Hệ thống **đoán** ngôn ngữ ưu tiên từ lịch sử đọc: đó là **suy luận**.
+- Learner **selects** Vietnamese in profile: origin is **provided**.
+- Browser **sends** preferred language in header; system stores it: origin in that context is **observed from access session**.
+- System **guesses** preferred language from reading history: that is **inferred**.
 
-Đích đến có thể cùng là trường “ngôn ngữ”, nhưng cách hình thành, độ tin cậy, tính minh bạch và khả năng sửa sai không giống nhau. Vì thế, nên lưu **nguồn và mục đích** cùng thông tin cần thiết để quản trị, thay vì chỉ ghi giá trị cuối cùng.
+The destination might be the same “language” field, yet origin, reliability, transparency, and correction capabilities differ. Therefore, record **provenance and purpose** alongside essential governance metadata rather than merely saving the final value.
 
-## 3. Dữ liệu do người dùng cung cấp: chủ động nhưng vẫn cần giới hạn
+## 3. User-Provided Data: Proactive Yet Still Requiring Limits
 
-**Dữ liệu do người dùng cung cấp** là thông tin cá nhân được họ chủ động gửi hoặc lựa chọn thông qua giao diện, tài liệu, cuộc trao đổi hoặc một quy trình khác. Các ví dụ phổ biến:
+**User-provided data** is personal information proactively submitted or selected via interfaces, documents, conversations, or another workflow. Common examples:
 
-- Nhập tên, email, số điện thoại, địa chỉ giao hàng hoặc hồ sơ liên hệ.
-- Chọn ngôn ngữ, múi giờ, mục tiêu học tập hoặc kênh nhận thông báo.
-- Gửi yêu cầu hỗ trợ qua biểu mẫu, email, cuộc gọi hoặc công cụ chat.
-- Tải ảnh đại diện, bài tập, hồ sơ, tài liệu chứng minh điều kiện tham gia.
-- Chọn đối tượng được xem hồ sơ hoặc danh sách người nhận một nội dung.
+- Entering name, email, phone number, shipping address, or contact profile.
+- Selecting language, timezone, learning goals, or notification channels.
+- Submitting support requests via forms, email, calls, or chat tools.
+- Uploading avatars, assignments, resumes, or eligibility verification documents.
+- Choosing who can view a profile or selecting recipients of content.
 
-Người dùng thường biết họ đã gửi thông tin nào, nhưng **không nhất thiết biết** thông tin ấy được dùng tiếp ra sao, được sao chép sang hệ thống nào và giữ bao lâu.
+Users usually know what information they submitted, yet **do not necessarily know** how it is used onward, which systems copy it, or how long it is kept.
 
-### 3.1. Chủ động cung cấp không đồng nghĩa đồng ý mọi mục đích
+### 3.1. Proactively providing data does not mean consenting to all purposes
 
-Việc một người nhập email để nhận xác nhận đăng ký **không tự động cho phép** dùng email để lập hồ sơ quảng cáo hoặc bán cho đối tác. Cần phân biệt:
+Entering an email to receive a registration confirmation **does not automatically permit** using that email for ad profiling or selling to partners. Distinguish:
 
-- **Hành động gửi dữ liệu:** người dùng thực hiện thao tác nhập hoặc gửi.
-- **Mục đích xử lý:** tổ chức định sử dụng dữ liệu để làm gì.
-- **Cơ sở xử lý hợp lệ:** điều kiện pháp lý cho phép hoạt động xử lý trong bối cảnh cụ thể; sự đồng ý có thể là một cơ sở khi đáp ứng yêu cầu, nhưng không phải cơ sở duy nhất.
-- **Lựa chọn và quyền:** cá nhân có thể có quyền được biết, truy cập, sửa, yêu cầu xóa, phản đối hoặc rút lại sự đồng ý theo điều kiện và ngoại lệ áp dụng.
+- **Act of submitting data:** user performs the input or submission action.
+- **Processing purpose:** what the organization intends to do with the data.
+- **Valid processing basis:** legal ground permitting processing in the specific context; consent may be one basis when requirements are met, though not the only basis.
+- **Choices and rights:** individuals may hold rights to know, access, rectify, request deletion, object, or withdraw consent subject to applicable conditions and exceptions.
 
-Đồng ý gửi dữ liệu cho chức năng A không mặc nhiên là đồng ý chuyển sang chức năng B. Thông báo, cơ sở xử lý, tính cần thiết và quyền phải được đánh giá theo từng mục đích.
+Consenting to submit data for Feature A is not implicit consent to transfer to Feature B. Notice, processing basis, necessity, and rights must be assessed per purpose.
 
-### 3.2. Một trường nhập liệu có thể chứa dữ liệu của người khác
+### 3.2. One input field can contain another person's data
 
-Người dùng tải lên một bài tập gồm ảnh chụp màn hình nhóm chat, hoặc nhập “người liên hệ khẩn cấp” vào biểu mẫu. Những dữ liệu này có thể liên quan đến người **không trực tiếp sử dụng hệ thống**. Việc tải lên không có nghĩa người gửi có toàn quyền đối với thông tin của người khác.
+A user uploads an assignment containing a group chat screenshot, or enters an “emergency contact” on a form. Such data can relate to people **not directly using the system**. Uploading does not grant the sender unlimited authority over third-party information.
 
-Khi thiết kế chức năng upload hoặc trường văn bản tự do, nên xem xét:
+When designing upload features or free-text fields, consider:
 
-1. Hướng dẫn rõ nội dung nào cần gửi và khuyến cáo tránh gửi dữ liệu không liên quan.
-2. Chỉ định nhóm người, dịch vụ hoặc nhà cung cấp được phép xử lý nội dung.
-3. Đặt giới hạn về thời gian lưu và cách xóa bản gốc, bản xem trước, chỉ mục tìm kiếm và bản sao.
-4. Bảo vệ thông tin nằm trong metadata của tệp, ví dụ dữ liệu vị trí trong một số ảnh.
-5. Có cơ chế xử lý khi một người bị ảnh hưởng yêu cầu điều chỉnh hoặc xóa thông tin theo quyền áp dụng.
+1. Clearly guiding what content to submit and advising against sending unrelated data.
+2. Designating which staff, services, or vendors are authorized to process content.
+3. Setting limits on retention and how originals, previews, search indexes, and copies are deleted.
+4. Protecting information embedded in file metadata, such as location data in certain photos.
+5. Providing mechanisms when an affected person requests correction or deletion under applicable rights.
 
-### 3.3. Độ tin cậy của dữ liệu được khai báo
+### 3.3. Reliability of self-declared data
 
-Không phải mọi trường do người dùng cung cấp đều đã được xác minh. Tên hiển thị có thể là biệt danh, mục tiêu học tập có thể thay đổi và người nhập có thể gõ nhầm email.
+Not every user-provided field is verified. Display names may be aliases, learning goals change, and typists mistype emails.
 
-Thiết kế tốt thường cho phép người dùng xem và cập nhật thông tin, tách **giá trị họ khai báo** khỏi **trạng thái đã xác minh** nếu điều này thực sự cần cho mục đích, và tránh đưa thông tin tự khai vào quyết định quan trọng mà thiếu đánh giá thích hợp.
+Good design typically lets users view and update info, separates **self-declared values** from **verified status** if verification is genuinely needed for the purpose, and avoids feeding unverified self-declared data into consequential decisions without proper assessment.
 
-## 4. Dữ liệu quan sát: được tạo ra trong quá trình sử dụng
+## 4. Observed Data: Generated During Usage
 
-**Dữ liệu quan sát** là thông tin mà hệ thống ghi nhận từ những tương tác, kết nối, thiết bị, cảm biến hoặc hoạt động được thực hiện trong khi dịch vụ vận hành. Người dùng không nhất thiết điền một trường biểu mẫu để tạo ra dữ liệu này.
+**Observed data** is information a system records from interactions, connections, devices, sensors, or activities occurring while the service operates. Users do not necessarily fill out a form field to create this data.
 
-| Nguồn quan sát | Ví dụ | Mục đích có thể hợp lý | Rủi ro cần xem xét |
+| Observation Source | Examples | Potentially Valid Purpose | Risks to Review |
 | --- | --- | --- | --- |
-| **Máy chủ và mạng** | IP, thời điểm yêu cầu, trạng thái đăng nhập, mã phiên | Vận hành kết nối, phát hiện lỗi hoặc truy cập bất thường | Theo dõi dài hạn, ghép lịch sử với tài khoản hoặc tiết lộ vị trí gần đúng. |
-| **Giao diện ứng dụng** | Mở bài học, nhấn nút, cuộn trang, thời lượng giữa sự kiện | Ghi nhận tiến độ hoặc đánh giá chức năng | Ghi quá chi tiết và hiểu sai hành vi thành năng lực hoặc mức tập trung. |
-| **Thiết bị và trình duyệt** | Loại thiết bị, hệ điều hành, ngôn ngữ, thông số kỹ thuật | Tương thích giao diện và khắc phục sự cố | Kết hợp dấu hiệu để nhận diện hoặc theo dõi thiết bị. |
-| **Cookie và bộ nhận dạng** | Session ID, cookie phân tích, mã SDK | Duy trì phiên hoặc đo tương tác được phép | Liên kết hành vi qua thời gian, dịch vụ hay thiết bị ngoài kỳ vọng. |
-| **Cảm biến/vị trí** | GPS, gia tốc, camera, microphone, tín hiệu môi trường | Chức năng phụ thuộc cảm biến khi thật sự cần thiết | Phơi lộ nơi ở, hoạt động, âm thanh hoặc người xung quanh. |
-| **Giao dịch và tương tác** | Thời điểm thanh toán, lần đổi gói, tiến độ xem nội dung | Cung cấp dịch vụ và xử lý yêu cầu | Lộ thói quen, khả năng tài chính hoặc sở thích. |
-| **Công cụ giám sát hệ thống** | Trace, log lỗi, crash report, telemetry của SDK | Đảm bảo tính ổn định và an ninh | Vô tình sao chép đường dẫn, định danh, nội dung biểu mẫu hoặc token. |
+| **Server and network** | IP, request timestamps, login state, session ID | Operate connections, detect errors or anomalous access | Long-term tracking, joining history to accounts, or exposing approximate location. |
+| **Application UI** | Lesson opens, button clicks, page scrolls, inter-event duration | Record progress or evaluate features | Over-granular logging and misinterpreting behavior as ability or focus. |
+| **Device and browser** | Device type, OS, language, technical specs | UI compatibility and troubleshooting | Combining signals to recognize or track devices. |
+| **Cookies and identifiers** | Session ID, analytics cookies, SDK IDs | Maintain sessions or authorized engagement metrics | Linking behavior across time, services, or devices beyond expectations. |
+| **Sensors/location** | GPS, accelerometer, camera, microphone, ambient signals | Sensor-dependent features when genuinely needed | Exposing residence, activities, audio, or nearby people. |
+| **Transactions & interactions** | Payment times, plan changes, content viewing progress | Deliver service and handle requests | Revealing habits, financial capability, or preferences. |
+| **System monitoring tools** | Traces, error logs, crash reports, SDK telemetry | Ensure stability and security | Inadvertently copying URLs, identifiers, form inputs, or tokens. |
 
-### 4.1. Quan sát chủ động và quan sát tự động
+### 4.1. Active observation and automatic observation
 
-Một số dữ liệu quan sát gắn với hành động chủ ý của người dùng, như nhấn **Hoàn thành bài học**. Một số phát sinh tự động, như bản ghi lỗi máy chủ. Một số đến từ SDK hoặc thư viện tích hợp mà nhóm phát triển chưa nhận ra toàn bộ trường dữ liệu được gửi đi.
+Some observed data ties to intentional user actions, like clicking **Complete Lesson**. Some arises automatically, like server error logs. Some comes from SDKs or integrated libraries where engineering teams have not inspected every transmitted field.
 
-**Không nên suy ra rằng** dữ liệu tự động thu thập là “không quan trọng” hoặc mặc nhiên được phép sử dụng. Phương thức thu thập chỉ mô tả dữ liệu đến từ đâu; mục đích, cơ sở xử lý, sự minh bạch và giới hạn vẫn cần được đánh giá.
+**Do not deduce that** automatically collected data is “unimportant” or implicitly permitted for use. Collection method only tells where data came from; purpose, processing basis, transparency, and boundaries still require evaluation.
 
-### 4.2. Metadata cũng có thể là dữ liệu cá nhân
+### 4.2. Metadata can also be personal data
 
-Metadata là thông tin mô tả một sự kiện hoặc tệp: thời gian, địa chỉ gửi, định dạng, kích thước, IP, tọa độ, thiết bị, mã phiên, quan hệ giữa các bản ghi. Khi kết hợp với nhau, metadata có thể bộc lộ:
+Metadata describes an event or file: timestamps, sender address, format, size, IP, coordinates, device, session ID, relationships between records. Combined together, metadata can reveal:
 
-- Khi nào một người thường học hoặc làm việc.
-- Họ thường xuất hiện ở khu vực nào.
-- Những người, nhóm hoặc chủ đề họ thường liên hệ.
-- Thói quen sử dụng dịch vụ theo thời gian.
+- When a person typically studies or works.
+- Which areas they frequently appear in.
+- Which people, groups, or topics they regularly contact.
+- Service usage habits over time.
 
-Vì vậy, không thể kết luận “chỉ lưu metadata nên không có rủi ro quyền riêng tư”. Cần đánh giá cả mức độ chi tiết, khả năng liên kết và thời gian lưu.
+Therefore, one cannot conclude “we only store metadata so there is no privacy risk”. Granularity, linkability, and retention duration must all be evaluated.
 
-### 4.3. Mức độ quan sát làm thay đổi tác động
+### 4.3. Observation depth changes impact
 
-So sánh ba cách đo mức sử dụng bài học:
+Compare three ways to measure lesson usage:
 
-| Thiết kế | Thông tin hệ thống biết | Nhận xét |
+| Design | What the System Knows | Commentary |
 | --- | --- | --- |
-| **Số lượt xem tổng hợp theo ngày** | Bài học A được mở 120 lần trong một ngày | Hữu ích để đo mức quan tâm tổng thể, có thể giảm nhu cầu theo dõi từng người; nhóm nhỏ vẫn cần được đánh giá. |
-| **Sự kiện hoàn thành gắn với tài khoản** | Người học X đã hoàn thành bài A | Có thể cần để ghi tiến độ và hỗ trợ người học; phải giới hạn mục đích và quyền xem. |
-| **Mọi thao tác theo từng giây gắn với tài khoản** | Khi nào người học mở, cuộn, dừng, quay lại, chuyển cửa sổ | Cho phép tái dựng hành vi rất chi tiết; rủi ro quan sát và suy luận cao hơn. |
+| **Daily aggregated views** | Lesson A opened 120 times in a day | Useful for gauging overall interest, reduces need to track individuals; small groups still need review. |
+| **Completion events tied to account** | Learner X completed Lesson A | May be needed to save progress and support learners; restrict purpose and viewing rights. |
+| **Every per-second interaction tied to account** | Exact times learner opened, scrolled, paused, went back, switched windows | Enables reconstructing highly granular behavior; higher surveillance and inference risk. |
 
-“Có thể thu thập” và “cần thu thập” là hai câu hỏi khác nhau. Độ chi tiết cao phải được giải thích bằng nhu cầu cụ thể và có biện pháp tương xứng.
+“Can collect” and “need to collect” are two different questions. High granularity must be justified by concrete necessity and paired with proportionate safeguards.
 
-## 5. Dữ liệu suy luận: sản phẩm mới từ dữ liệu đã có
+## 5. Inferred Data: New Product from Existing Data
 
-Dữ liệu suy luận thường hình thành khi một hệ thống tổng hợp, phân loại hoặc dự đoán dựa trên dữ liệu được cung cấp và dữ liệu quan sát.
+Inferred data usually forms when a system aggregates, classifies, or predicts based on provided and observed data.
 
 ~~~~mermaid
 flowchart LR
-    A[Người dùng nhập mục tiêu học] --> C[Dữ liệu phục vụ tính năng]
-    B[Hệ thống ghi tiến độ và tương tác] --> C
-    C --> D[Quy tắc / mô hình phân tích]
-    D --> E[Nhận định: có thể cần hỗ trợ]
-    E --> F[Đề xuất / quyết định]
+    A[User enters study goal] --> C[Feature data]
+    B[System logs progress and interactions] --> C
+    C --> D[Rules / analytical model]
+    D --> E[Assessment: may need support]
+    E --> F[Recommendation / decision]
 ~~~~
 
-Ví dụ, người học khai báo muốn hoàn thành khóa học trong một tháng; hệ thống quan sát việc học không đều và mô hình dự đoán “khả năng trễ tiến độ”. Dự đoán có thể hữu ích để **gợi ý** lịch học, nhưng cũng có thể sai vì người học đang học ngoại tuyến hoặc dùng chung thiết bị.
+For example, a learner declares wanting to finish a course in a month; the system observes irregular study and a model predicts “likely behind schedule”. The prediction may help **suggest** a study plan, yet can also be wrong because the learner studies offline or shares a device.
 
-Cần phân biệt ba tầng:
+Distinguish three layers:
 
-- **Sự kiện:** hệ thống ghi nhận một lượt hoàn thành bài.
-- **Kết quả tổng hợp:** hệ thống tính 4/10 bài đã hoàn thành.
-- **Đánh giá:** mô hình dự đoán người học sẽ không hoàn thành khóa đúng hạn.
+- **Event:** system records a lesson completion.
+- **Aggregated result:** system calculates 4/10 lessons completed.
+- **Assessment:** model predicts the learner will not finish the course on time.
 
-Kết quả tổng hợp và dự đoán có thể trở thành dữ liệu cá nhân khi gắn với người cụ thể; không nên coi chúng là “vô chủ” vì do thuật toán tạo ra. Đặc biệt, khi đánh giá ảnh hưởng đến học bổng, cơ hội hoặc cách nhân viên hỗ trợ đối xử với người học, cần kiểm soát độ chính xác, quyền truy cập, mục đích và cơ chế xem xét kết luận.
+Aggregated results and predictions can become personal data when tied to a specific person; do not treat them as “ownerless” because an algorithm produced them. Particularly when assessments affect scholarships, opportunities, or how support staff treat learners, verify accuracy, access rights, purpose, and conclusion review mechanisms.
 
-**Điểm cần nhớ:** nguồn gốc và phép biến đổi cần được ghi nhận. Nếu người học sửa dữ liệu đầu vào, hệ thống phải xem xét dữ liệu suy luận phụ thuộc vào thông tin cũ có cần cập nhật hay thu hồi không.
+**Key takeaway:** provenance and transformations must be documented. If a learner corrects input data, the system must check whether inferred data dependent on stale info needs updating or retracting.
 
-## 6. Dùng một tình huống để phân biệt cả ba loại dữ liệu
+## 6. Using One Scenario to Distinguish All Three Data Types
 
-Nền tảng học tập có chức năng nhắc lịch và theo dõi tiến độ.
+A learning platform has schedule reminders and progress tracking.
 
-| Trường hoặc sự kiện | Loại theo nguồn hình thành | Có thể cần cho mục đích nào? | Câu hỏi thiết kế |
+| Field or Event | Type by Origin | Potentially Valid Purpose? | Design Question |
 | --- | --- | --- | --- |
-| Email do người học đăng ký | Cung cấp | Tạo tài khoản hoặc nhận thông báo phù hợp | Có phương thức khác không; ai có thể đọc? |
-| Khung giờ muốn học do người học chọn | Cung cấp | Tạo lịch nhắc | Có cần hỏi địa chỉ nhà hay GPS không? |
-| Lượt nhấn **Hoàn thành** | Quan sát tương tác | Ghi tiến độ | Có cần ghi từng thao tác trước đó không? |
-| Thời điểm gửi và kết quả gửi thông báo | Quan sát vận hành | Vận hành và xử lý lỗi gửi | Lưu bao lâu, có cần gắn ID cá nhân dài hạn không? |
-| IP trong nhật ký truy cập | Quan sát kết nối | Bảo mật và vận hành nếu cần | Hạn chế trong log nào, quyền xem và thời hạn ra sao? |
-| “Người học thường học lúc 20:00” | Suy luận từ lịch sử | Gợi ý khung giờ tùy chọn | Tại sao cần suy luận nếu người học có thể tự chọn? |
-| “Nguy cơ bỏ học cao” | Suy luận / phân loại | Có thể hỗ trợ cố vấn nếu thiết kế phù hợp | Nhãn có tác động bất lợi, sai lệch hay cần cơ chế phản hồi không? |
+| Learner's registration email | Provided | Create account or send relevant notices | Are there alternatives; who can read it? |
+| Preferred study slot chosen by learner | Provided | Create reminder schedule | Is home address or GPS needed? |
+| **Complete** button click | Observed interaction | Record progress | Must every preceding micro-action be logged? |
+| Notification send time and delivery result | Observed operations | Operations and delivery error handling | Keep how long, must a long-term personal ID attach? |
+| IP in access logs | Observed connection | Security and operations when needed | Restrict in which logs, viewer rights, and retention? |
+| “Learner usually studies at 20:00” | Inferred from history | Suggest optional reminder slot | Why infer if the learner can simply choose? |
+| “High dropout risk” | Inferred / classified | Possibly assist advisors if properly designed | Does the label cause adverse effects, bias, or need feedback channels? |
 
-Một tính năng thường dùng nhiều nguồn cùng lúc. Vì vậy cần đánh giá **toàn bộ hành trình dữ liệu**, bao gồm trường gốc, dữ liệu phát sinh và người hoặc hệ thống nhận kết quả.
+One feature often uses multiple origins concurrently. Thus evaluate the **entire data journey**, including raw fields, generated data, and receiving people or systems.
 
-## 7. Thu thập tối thiểu theo mục đích
+## 7. Purpose-Driven Collection Minimization
 
-Nguyên tắc **Data Minimization** yêu cầu giới hạn dữ liệu được xử lý ở mức cần thiết, phù hợp và tương xứng với mục đích đã xác định. Nó áp dụng cho dữ liệu do người dùng cung cấp lẫn dữ liệu quan sát và suy luận.
+The **Data Minimization** principle requires limiting processed data to what is necessary, relevant, and proportionate to the specified purpose. It applies equally to user-provided data, observed data, and inferred data.
 
-### 7.1. Trước khi tạo một trường biểu mẫu
+### 7.1. Before adding a form field
 
-Hãy hỏi:
+Ask:
 
-1. Chức năng nào cần trường này? Nếu không có trường, chức năng có thất bại không?
-2. Có thể lấy **ít thông tin hơn** không? Chẳng hạn, chỉ xác nhận đủ điều kiện độ tuổi thay vì lưu ngày sinh đầy đủ, nếu thích hợp.
-3. Có thể để trường ở dạng **tùy chọn** hoặc cho người dùng chọn cách cung cấp không?
-4. Có cách khác giúp người dùng kiểm soát tốt hơn, ví dụ tự đặt múi giờ thay vì bật GPS?
-5. Cần xác minh giá trị tới mức nào? Việc xác minh có đòi hỏi thêm dữ liệu không cần thiết không?
+1. Which feature needs this field? Without it, does the feature fail?
+2. Can **less information** be collected? For example, confirming age eligibility instead of storing full date of birth, where suitable.
+3. Can the field be **optional** or let users choose how to provide it?
+4. Is there a user-empowering alternative, e.g., manually setting timezone instead of enabling GPS?
+5. How strictly must the value be verified? Does verification demand unnecessary extra data?
 
-### 7.2. Trước khi gắn thêm một sự kiện telemetry
+### 7.2. Before adding a telemetry event
 
-Hãy hỏi:
+Ask:
 
-1. Chỉ số nào sẽ được tính từ sự kiện? Ai thực sự dùng kết quả để ra quyết định?
-2. Có cần ID người dùng hay chỉ cần số liệu tổng hợp theo nhóm?
-3. Cần timestamp chính xác đến giây, phút hay chỉ ngày?
-4. Có cần lưu lịch sử sự kiện thô sau khi đã tạo báo cáo tổng hợp không?
-5. Sự kiện có kèm IP, URL, search term, trường biểu mẫu, định danh SDK hoặc nội dung tự động ngoài dự kiến không?
-6. Dữ liệu có thể bị dùng để theo dõi hay đánh giá cá nhân ngoài mục đích đo lường ban đầu không?
+1. Which metric will be computed from the event? Who actually uses the output to make decisions?
+2. Is a user ID needed or are group-level aggregate figures enough?
+3. Are timestamps needed to the second, minute, or just day?
+4. Is storing raw event history necessary after generating aggregate reports?
+5. Does the event attach IP, URL, search terms, form fields, SDK IDs, or unexpected auto-collected content?
+6. Could the data be used to track or evaluate individuals beyond the initial measurement purpose?
 
-### 7.3. Trước khi tạo một thuộc tính suy luận
+### 7.3. Before creating an inferred attribute
 
-Hãy hỏi:
+Ask:
 
-- Kết luận có đủ cơ sở và giá trị thực tế cho cá nhân không?
-- Có thể cung cấp lựa chọn trực tiếp thay vì suy đoán không?
-- Nếu mô hình sai, hậu quả là gì và cá nhân có cách điều chỉnh hoặc yêu cầu xem xét không?
-- Kết luận có làm bộc lộ thông tin nhạy cảm hoặc gây phân biệt đối xử không?
-- Có cần lưu nhãn ở cấp cá nhân, hay chỉ cần tính tức thời để phục vụ tính năng?
+- Does the conclusion have sufficient basis and real value for the individual?
+- Can a direct user choice be offered instead of guessing?
+- If the model is wrong, what are the consequences and can the individual adjust or request review?
+- Does the conclusion reveal sensitive info or cause discrimination?
+- Does the label need storing at the individual level, or only ephemeral computation to serve the feature?
 
-## 8. Ví dụ thiết kế payload: từ ghi nhận quá mức đến vừa đủ
+## 8. Payload Design Example: From Over-Collection to Just Enough
 
-Giả sử mục đích duy nhất của đội nội dung là biết bài học nào được hoàn thành nhiều để cải thiện tài liệu. Một bản ghi sự kiện quá chi tiết có thể như sau.
+Suppose the content team's sole purpose is knowing which lessons are completed most often to improve materials. An overly detailed event record might look like this.
 
-**Ví dụ chưa tối thiểu hóa:**
+**Unminimized example:**
 
 ~~~~json
 {
   "event": "lesson_completed",
   "user_email": "learner@example.test",
-  "full_name": "Nguoi hoc mau",
+  "full_name": "Sample Learner",
   "device_id": "device-demo-456",
   "ip_address": "192.0.2.10",
   "precise_timestamp": "2026-11-30T08:32:18+07:00",
@@ -251,9 +251,9 @@ Giả sử mục đích duy nhất của đội nội dung là biết bài học
 }
 ~~~~
 
-Mục đích đo số lần hoàn thành nội dung không giải thích được vì sao cần họ tên, email, địa chỉ IP, tìm kiếm hoặc nội dung biểu mẫu trong **báo cáo nội dung**.
+The purpose of counting content completions does not justify why full name, email, IP address, search queries, or form contents belong in **content reporting**.
 
-**Ví dụ payload đã giảm dữ liệu dành cho tổng hợp nội dung:**
+**Minimized payload example for content aggregation:**
 
 ~~~~json
 {
@@ -264,318 +264,318 @@ Mục đích đo số lần hoàn thành nội dung không giải thích đượ
 }
 ~~~~
 
-Đây chỉ là minh họa ở **mức payload**, chưa bảo đảm sự kiện được ẩn danh. Một request mạng vẫn có thể mang IP, cookie hay mã phiên; cơ chế thu thập và kho nhận vẫn có thể gắn sự kiện với tài khoản. Nếu hệ thống giữ dữ liệu thô trước khi tổng hợp, giai đoạn đó vẫn cần được đánh giá.
+This illustrates **payload level** only and does not guarantee the event is anonymous. A network request can still carry IP, cookies, or session IDs; collection mechanisms and receiving warehouses may still tie events to accounts. If the system retains raw data prior to aggregation, that stage still requires evaluation.
 
-**Phân tách nhu cầu:** để lưu tiến độ cho người học, hệ thống có thể cần một bản ghi tài khoản và bài đã hoàn thành. Để phân tích hiệu quả bài học, nhóm nội dung có thể chỉ cần số liệu tổng hợp. Hai mục đích khác nhau nên có dữ liệu, quyền truy cập và thời hạn lưu tương ứng.
+**Separating needs:** to save progress for a learner, the system may need an account record and completed lessons. To analyze lesson effectiveness, the content team may only need aggregate figures. Two different purposes should have matching data, access rights, and retention periods.
 
-### 8.1. Cấu trúc thông tin kiểm kê dữ liệu
+### 8.1. Data inventory structure
 
-Trước khi thêm một trường hoặc sự kiện, có thể tạo bản kiểm kê đơn giản:
+Before adding a field or event, create a simple inventory entry:
 
-| Thuộc tính cần ghi nhận | Ví dụ |
+| Attribute to Record | Example |
 | --- | --- |
-| Tên và nguồn dữ liệu | lesson_completed — quan sát từ thao tác người học |
-| Chủ thể dữ liệu | Người học đã đăng nhập |
-| Mục đích | Ghi tiến độ cá nhân; báo cáo tổng hợp dùng bộ dữ liệu khác |
-| Khả năng nhận diện | Bản ghi tiến độ liên kết tài khoản |
-| Độ cần thiết | ID tài khoản, ID bài học, trạng thái hoàn thành |
-| Bên truy cập | Chính người học; dịch vụ quản lý tiến độ; nhân sự được phân quyền nếu thực sự cần |
-| Cơ sở xử lý và thông báo | Được đánh giá theo quy định và hoạt động cụ thể; thể hiện đúng cách vận hành |
-| Thời hạn / tiêu chí lưu | Theo nhu cầu ghi tiến độ và các nghĩa vụ áp dụng đã xác định |
-| Luồng chia sẻ | Chỉ chuyển dữ liệu cần thiết cho dịch vụ hoặc bên xử lý đã được đánh giá |
-| Quyền và điểm kết thúc | Cách xem/cập nhật hồ sơ tiến độ và yêu cầu xử lý dữ liệu theo quyền áp dụng |
+| Data name and origin | lesson_completed — observed from learner action |
+| Data subject | Logged-in learner |
+| Purpose | Record personal progress; aggregate reports use a separate dataset |
+| Identifiability | Progress record linked to account |
+| Necessity | Account ID, lesson ID, completion status |
+| Accessing parties | The learner; progress service; authorized staff if genuinely needed |
+| Processing basis and notice | Evaluated against regulations and specific activity; reflects actual operation |
+| Retention period / criteria | Per progress-tracking needs and determined applicable obligations |
+| Sharing flows | Transfer only needed data to evaluated services or processors |
+| Rights and lifecycle end | How to view/update progress profile and request data handling per applicable rights |
 
-Mỗi tập dữ liệu cần người chịu trách nhiệm xác định mục đích, quyền truy cập và thời hạn lưu. Bản kiểm kê phải phản ánh **luồng thực tế** trong ứng dụng, log, SDK và hạ tầng, không chỉ tên cột trong cơ sở dữ liệu.
+Each dataset needs an owner accountable for specifying purpose, access permissions, and retention limits. Inventories must reflect **actual flows** across apps, logs, SDKs, and infrastructure, not merely database column names.
 
-## 9. Minh bạch: thông báo phù hợp với cách dữ liệu hình thành
+## 9. Transparency: Notices Matching How Data Forms
 
-Đối với dữ liệu do người dùng cung cấp, giải thích nên xuất hiện tại **điểm nhập liệu**: trường nào bắt buộc, vì sao cần, ai nhận và điều gì xảy ra nếu không cung cấp.
+For user-provided data, explanations should appear at the **point of entry**: which fields are mandatory, why needed, who receives them, and what happens if not provided.
 
-Đối với dữ liệu quan sát, thông báo nên giúp người dùng hiểu **hành vi nào được ghi nhận** và lý do: ví dụ để lưu tiến độ học tập, phát hiện sự cố đăng nhập hoặc đo hiệu quả nội dung. Thu thập tự động không có nghĩa hoạt động đó nên bị ẩn khỏi người dùng.
+For observed data, notices should help users understand **which behaviors are recorded** and why: e.g., to save study progress, detect login incidents, or measure content effectiveness. Automatic collection does not mean that activity should stay hidden from users.
 
-Đối với dữ liệu suy luận, cần xem xét cách thông báo về **việc tạo ra và sử dụng kết luận**, nhất là khi kết luận có thể ảnh hưởng đến cơ hội hoặc cách họ được đối xử.
+For inferred data, consider how to notify users about **generating and using conclusions**, especially when conclusions may affect opportunities or how they are treated.
 
-| Loại dữ liệu | Ví dụ thông điệp dễ hiểu | Điều phải tránh |
+| Data Type | Example Plain-Language Message | What to Avoid |
 | --- | --- | --- |
-| Cung cấp | “Email dùng để tạo tài khoản và gửi thông báo cần thiết về khóa học.” | “Chúng tôi sử dụng thông tin để cải thiện mọi dịch vụ” mà không nêu mục đích cụ thể. |
-| Quan sát | “Chúng tôi ghi nhận bài đã hoàn thành để lưu tiến độ và cho phép bạn tiếp tục học.” | Chỉ nói “thu thập dữ liệu sử dụng” mà không giải thích phạm vi cần thiết. |
-| Suy luận | “Chúng tôi có thể đề xuất bài ôn tập dựa trên tiến độ; bạn có thể chọn nội dung khác.” | Hiển thị đánh giá dự đoán như một sự thật chắc chắn. |
+| Provided | “Email is used to create your account and send essential course notices.” | “We use information to improve all services” without stating specific purposes. |
+| Observed | “We record completed lessons to save progress and let you resume learning.” | Saying only “we collect usage data” without explaining necessary scope. |
+| Inferred | “We may suggest review lessons based on progress; you can choose other content.” | Presenting predictive assessments as indisputable facts. |
 
-Các thông điệp trên **chỉ là ví dụ**. Thông báo chính thức phải mô tả đúng dữ liệu, mục đích, cơ sở xử lý, bên nhận, thời hạn, quyền và các thông tin khác mà quy định áp dụng yêu cầu; phải phản ánh cả SDK và dịch vụ bên thứ ba.
+The messages above are **examples only**. Official notices must accurately describe data, purposes, processing bases, recipients, retention, rights, and other disclosures required by applicable regulations; they must cover SDKs and third-party services too.
 
-### 9.1. Sự đồng ý và quyền lựa chọn cần được đặt đúng chỗ
+### 9.1. Consent and choice placed appropriately
 
-Một hoạt động xử lý phải có cơ sở hợp lệ phù hợp với pháp luật áp dụng. Sự đồng ý có thể cần trong một số trường hợp, nhưng **không phải mọi việc ghi log hoặc lưu tiến độ đều tự động có cùng cơ sở xử lý**. Khi sử dụng sự đồng ý, thiết kế lựa chọn và khả năng rút lại phải đáp ứng điều kiện liên quan. Không được coi thao tác nhập dữ liệu, việc tiếp tục sử dụng ứng dụng hoặc một checkbox chung là sự cho phép không giới hạn cho mọi mục đích.
+A processing activity must have a valid basis under applicable law. Consent may be required in certain cases, yet **not all logging or progress saving automatically shares the same legal basis**. When relying on consent, choice design and withdrawal mechanisms must meet relevant conditions. Never treat entering data, continuing to use an app, or a bundled checkbox as blanket permission for all purposes.
 
-Điều khiển quyền riêng tư nên gắn với **mục đích thực tế**, có tên gọi dễ hiểu và tạo kết quả nhất quán ở các hệ thống liên quan. Không nên hứa tắt theo dõi nếu SDK vẫn âm thầm gửi cùng dữ liệu đến bên thứ ba.
+Privacy controls should map to **real purposes**, carry clear labels, and produce consistent outcomes across linked systems. Never promise tracking is off while an SDK silently sends the same data to third parties.
 
-## 10. Bảo vệ dữ liệu trong toàn bộ vòng đời
+## 10. Protecting Data Across the Entire Lifecycle
 
-Nguồn dữ liệu khác nhau, nhưng cách quản trị phải theo toàn bộ hành trình từ thiết kế đến kết thúc xử lý.
+Origins differ, yet governance must follow the full journey from design through end of processing.
 
 ~~~~mermaid
 flowchart TD
-    P[Xác định mục đích và dữ liệu cần thiết] --> C[Thu thập hoặc quan sát]
-    C --> S[Lưu trữ và sử dụng theo mục đích]
-    S --> A[Phân tích hoặc suy luận nếu cần]
-    S --> H[Chia sẻ có kiểm soát nếu cần]
-    A --> R[Lưu giữ, rà soát và thực hiện quyền]
+    P[Define purpose and needed data] --> C[Collect or observe]
+    C --> S[Store and use per purpose]
+    S --> A[Analyze or infer if needed]
+    S --> H[Controlled sharing if needed]
+    A --> R[Retain, review, and uphold rights]
     H --> R
     S --> R
-    R --> D[Xóa / ẩn danh phù hợp / kết thúc xử lý]
+    R --> D[Delete / properly anonymize / end processing]
 ~~~~
 
-### 10.1. Thu thập và lưu trữ
+### 10.1. Collection and storage
 
-- Phân biệt dữ liệu người học gửi trực tiếp với dữ liệu ứng dụng tự động ghi nhận.
-- Đặt tên sự kiện và trường phản ánh mục đích; tránh chứa dữ liệu nhạy cảm trong URL, tên sự kiện hay thuộc tính tùy ý.
-- Dùng mã hóa, kiểm soát truy cập, quản lý bí mật, kiểm tra nhật ký và biện pháp an toàn tương xứng.
-- Tách quyền của nhóm vận hành, nhóm sản phẩm, nhóm phân tích và đối tác theo nhiệm vụ thực tế.
-- Không mặc định sao chép dữ liệu cá nhân thật sang môi trường phát triển hoặc thử nghiệm.
+- Separate data learners directly submit from data the app automatically records.
+- Name events and fields to reflect purpose; avoid embedding sensitive data in URLs, event names, or arbitrary properties.
+- Apply encryption, access control, secret management, log auditing, and proportionate security safeguards.
+- Separate permissions of operations, product, analytics, and partners strictly by actual duties.
+- Never copy real personal data into development or testing environments by default.
 
-### 10.2. Sử dụng và chia sẻ
+### 10.2. Use and sharing
 
-- Kiểm tra liệu dữ liệu có được sử dụng đúng mục đích đã xác định và có cơ sở xử lý phù hợp không.
-- Khi kết nối SDK, công cụ phân tích, dịch vụ email hoặc bên xử lý khác, kiểm tra cả dữ liệu tự động chuyển đi.
-- Giới hạn dữ liệu được chia sẻ, thời hạn, quyền sử dụng tiếp, nhà thầu phụ và trách nhiệm xử lý yêu cầu/sự cố.
-- Với báo cáo dùng nội bộ, cân nhắc tổng hợp, giảm độ phân giải hoặc loại bỏ định danh khi không cần truy cập cấp cá nhân.
-- Trước khi ghép dữ liệu từ nhiều nguồn, đánh giá lại khả năng nhận diện và các kết luận mới có thể được tạo ra.
+- Verify whether data is used strictly for defined purposes with a valid processing basis.
+- When integrating SDKs, analytics tools, email services, or other processors, check auto-transmitted fields too.
+- Limit shared fields, duration, onward use rights, subcontractors, and request/incident responsibilities.
+- For internal reports, consider aggregation, reduced resolution, or stripping identifiers when individual-level access is unneeded.
+- Before joining data from multiple sources, re-assess identifiability and new conclusions that could emerge.
 
-### 10.3. Lưu giữ, xóa và dữ liệu phát sinh
+### 10.3. Retention, deletion, and generated data
 
-Dữ liệu cung cấp và dữ liệu quan sát có thể xuất hiện ở:
+Provided and observed data can appear in:
 
-- Cơ sở dữ liệu hồ sơ và tiến độ.
-- Event stream, data warehouse và hệ thống phân tích.
-- Log ứng dụng, công cụ giám sát lỗi, trace.
-- Cache, search index, snapshot và bản sao lưu.
-- Báo cáo đã xuất, email hỗ trợ hoặc dữ liệu lưu tại bên thứ ba.
-- Kết quả suy luận, mô hình, điểm số và lịch sử quyết định.
+- Profile and progress databases.
+- Event streams, data warehouses, and analytics systems.
+- App logs, error monitoring tools, traces.
+- Caches, search indexes, snapshots, and backups.
+- Exported reports, support emails, or data stored at third parties.
+- Inferred outputs, models, scores, and decision histories.
 
-Cần xác định **thời hạn hoặc tiêu chí lưu** theo từng mục đích; khi kết thúc xử lý, thiết kế quy trình xóa, giới hạn, ẩn danh phù hợp hoặc giữ lại theo nghĩa vụ có căn cứ. Việc xóa bản ghi gốc không tự động xóa mọi bản sao và kết quả suy luận liên quan.
+Establish **retention periods or criteria** per purpose; when processing ends, design workflows for deletion, restriction, appropriate anonymization, or retention under justified obligations. Deleting a primary record does not automatically erase all related copies and inferred outputs.
 
-Không nên tuyên bố mọi bản sao đều xóa ngay tức khắc nếu hệ thống không thực hiện được. Thay vào đó cần cơ chế kỹ thuật có kiểm chứng, quản trị ngoại lệ lưu giữ, giới hạn truy cập và giải thích rõ trong phạm vi nghĩa vụ áp dụng.
+Do not claim all copies vanish instantaneously if the system cannot achieve that. Instead, maintain verifiable technical mechanisms, govern retention exceptions, restrict access, and explain clearly within applicable obligations.
 
-## 11. Quyền của chủ thể dữ liệu và sự khác biệt theo nguồn
+## 11. Data Subject Rights and Differences by Origin
 
-Chủ thể dữ liệu là người mà thông tin liên quan đến. Quyền được biết, truy cập, sửa đổi, xóa, rút lại sự đồng ý, phản đối hoặc các quyền khác có phạm vi, điều kiện và ngoại lệ phụ thuộc quy định pháp luật áp dụng.
+Data subjects are the individuals to whom information relates. Rights to know, access, rectify, erase, withdraw consent, object, or other rights carry scopes, conditions, and exceptions depending on applicable law.
 
-Nguồn hình thành ảnh hưởng đến **cách triển khai** việc thực hiện quyền:
+Origin affects **how rights fulfillment is implemented**:
 
-| Trường hợp | Vấn đề vận hành | Cách tiếp cận |
+| Case | Operational Issue | Approach |
 | --- | --- | --- |
-| Người dùng muốn sửa email do họ nhập | Có thể cập nhật trực tiếp trong hồ sơ, nhưng phải kiểm tra tính toàn vẹn tài khoản | Giao diện chỉnh sửa kèm xác minh phù hợp; đồng bộ thay đổi tới hệ thống liên quan. |
-| Người dùng hỏi hệ thống ghi nhận lịch sử học nào | Sự kiện phân tán ở kho tiến độ, log và hệ thống phân tích | Xác định phạm vi yêu cầu theo quy định và dữ liệu có thể liên kết; không coi dữ liệu quan sát là ngoài phạm vi chỉ vì người dùng không nhập. |
-| Người dùng phản đối nhãn “thiếu tập trung” | Nhãn có thể được suy luận từ tín hiệu thiếu chính xác | Có kênh xem xét nguồn dữ liệu, sửa sai và đánh giá lại việc tiếp tục dùng nhãn theo quyền áp dụng. |
-| Người dùng yêu cầu xóa tài khoản | Dữ liệu tồn tại ở bản chính, bản sao, nhà cung cấp, kết quả suy luận | Đánh giá căn cứ và ngoại lệ, áp dụng quy trình xử lý có phạm vi và chứng cứ rõ ràng. |
-| Người dùng rút lại sự đồng ý cho một mục đích tùy chọn | SDK hoặc pipeline có thể tiếp tục thu thập sau thay đổi cài đặt | Đồng bộ lựa chọn đến các điểm thu thập và bên nhận liên quan; kiểm tra hiệu lực thực tế. |
+| User wants to edit an email they entered | Can update directly in profile, yet must check account integrity | Edit UI with appropriate verification; sync changes to linked systems. |
+| User asks which learning history the system records | Events are scattered across progress store, logs, and analytics | Scope request per regulations and linkable data; do not treat observed data as out-of-scope just because the user didn't type it. |
+| User objects to an “unfocused” label | Label may be inferred from inaccurate signals | Provide channel to review source data, correct errors, and re-assess continued label use per applicable rights. |
+| User requests account deletion | Data exists in primary store, copies, vendors, inferred outputs | Assess grounds and exceptions, apply scoped workflow with clear evidence. |
+| User withdraws consent for an optional purpose | SDK or pipeline may keep collecting after setting change | Sync choice across collection points and recipients; test real effectiveness. |
 
-Khi thiết kế sản phẩm, cần xác định người chịu trách nhiệm tiếp nhận và thực hiện yêu cầu, cách xác minh người yêu cầu tương xứng, nơi dữ liệu đang tồn tại và đường chuyển yêu cầu đến nhà cung cấp khi cần.
+During product design, assign responsibility for intake and execution, proportionate requester verification, where data resides, and pathways to forward requests to vendors when necessary.
 
-## 12. Privacy by Design: thiết kế cùng lúc cả dữ liệu cung cấp và quan sát
+## 12. Privacy by Design: Designing Provided and Observed Data Together
 
-**Privacy by Design** không chỉ là tạo một trang chính sách. Nó là cách đưa quyền riêng tư vào yêu cầu chức năng, thiết kế trải nghiệm, API, mô hình dữ liệu, tích hợp, vận hành và kết thúc xử lý.
+**Privacy by Design** is not merely creating a policy page. It embeds privacy into functional requirements, UX design, APIs, data models, integrations, operations, and end-of-processing.
 
-| Câu hỏi thiết kế | Dữ liệu được cung cấp | Dữ liệu được quan sát |
+| Design Question | Provided Data | Observed Data |
 | --- | --- | --- |
-| **Có cần không?** | Có phải hỏi số điện thoại khi email đã đủ cho mục đích? | Có cần thu từng thao tác hay chỉ trạng thái hoàn thành? |
-| **Chi tiết đến đâu?** | Cần ngày sinh đầy đủ hay chỉ xác nhận đủ điều kiện? | Cần GPS hay chỉ khu vực, timestamp chính xác hay theo ngày? |
-| **Mặc định là gì?** | Trường tùy chọn có được phân biệt rõ? | Sự kiện tùy chọn có được kích hoạt trong điều kiện phù hợp? |
-| **Giải thích thế nào?** | Người dùng biết lý do nhập và cách sửa? | Người dùng biết hành vi nào được ghi nhận và mục đích? |
-| **Ai có thể xem?** | Nhân viên hỗ trợ cần xem trường nào? | Nhóm phân tích cần dữ liệu ở cấp cá nhân hay tổng hợp? |
-| **Kết thúc thế nào?** | Dữ liệu hồ sơ có thời hạn và quy trình xóa? | Sự kiện, log, mã định danh và dữ liệu phát sinh có vòng đời tương ứng? |
+| **Is it needed?** | Must we ask for phone number when email suffices? | Must we log every click or only completion state? |
+| **How granular?** | Need full birth date or just age-eligibility confirmation? | Need GPS or just region, exact timestamp or just day? |
+| **What is default?** | Are optional fields clearly distinguished? | Are optional events enabled only under valid conditions? |
+| **How explained?** | Do users know why they enter it and how to edit? | Do users know what behaviors are logged and why? |
+| **Who can view?** | Which fields do support staff need to see? | Does analytics need individual or aggregate data? |
+| **How does it end?** | Do profile data have limits and deletion workflows? | Do events, logs, IDs, and generated data have matching lifecycles? |
 
-### 12.1. Kiểm tra từng điểm nhập và điểm quan sát
+### 12.1. Inspecting each entry and observation point
 
-Trong code review hoặc thiết kế API, có thể dùng quy trình sau:
+In code review or API design, use this workflow:
 
-1. **Liệt kê** mọi trường biểu mẫu, file upload, header, cookie, SDK, sự kiện và log.
-2. **Gắn mục đích** rõ ràng cho mỗi nhóm dữ liệu; đánh dấu những trường chưa có lý do cần thiết.
-3. **Đánh giá nhận diện** và khả năng liên kết giữa hệ thống.
-4. **Thiết kế giảm dữ liệu** tại nguồn, trong luồng truyền và ở kho báo cáo.
-5. **Kiểm tra quyền truy cập** và việc dữ liệu chuyển tới bên thứ ba.
-6. **Đặt thời hạn lưu** và quy trình kết thúc xử lý cho cả dữ liệu gốc lẫn dữ liệu phát sinh.
-7. **Xác minh thông báo, lựa chọn và quyền** hoạt động đúng trong triển khai thật.
+1. **List** all form fields, file uploads, headers, cookies, SDKs, events, and logs.
+2. **Attach explicit purpose** to each data group; flag fields lacking necessity justification.
+3. **Assess identifiability** and linkability across systems.
+4. **Design data reduction** at source, in transit, and in reporting stores.
+5. **Audit access permissions** and transfers to third parties.
+6. **Set retention limits** and end-of-processing workflows for both raw and generated data.
+7. **Verify notices, choices, and rights** work accurately in real deployments.
 
-### 12.2. Kiểm tra tính đầy đủ của sơ đồ luồng dữ liệu
+### 12.2. Checking completeness of data flow diagrams
 
-Một bản kiểm kê chỉ liệt kê các trường database rất dễ bỏ sót:
+An inventory listing only database fields easily misses:
 
-- Log HTTP hoặc reverse proxy tự lưu IP và URL.
-- SDK analytics tự gắn mã thiết bị và dữ liệu trình duyệt.
-- Crash report lưu trạng thái màn hình hoặc nội dung lỗi từ người dùng.
-- Hàng đợi và cache giữ lại dữ liệu đã xóa khỏi database chính.
-- Dashboard dùng bộ dữ liệu tổng hợp nhưng cung cấp chức năng lọc khiến một người bị nhận diện.
-- Sự kiện đầu vào được dùng để đào tạo mô hình hoặc suy luận thêm thuộc tính khác.
+- HTTP or reverse-proxy logs auto-saving IPs and URLs.
+- Analytics SDKs auto-attaching device IDs and browser info.
+- Crash reports capturing screen state or user error contents.
+- Queues and caches retaining data deleted from the primary DB.
+- Dashboards using aggregate datasets yet offering filters that identify an individual.
+- Input events used to train models or infer additional attributes.
 
-Muốn thiết kế đáng tin cậy, cần đối chiếu **tài liệu và thực tế chạy hệ thống**: request network, schema sự kiện, quyền truy cập, dữ liệu xuất và đường xóa.
+For reliable design, reconcile **documentation against live runtime**: network requests, event schemas, access rights, exports, and deletion paths.
 
-## 13. Đánh giá tác động quyền riêng tư khi các nguồn dữ liệu được kết hợp
+## 13. Privacy Impact Assessment When Data Sources Are Combined
 
-Một nguồn dữ liệu riêng có thể có mức rủi ro vừa phải; kết hợp nguồn lại có thể làm tăng khả năng nhận diện và suy luận đáng kể.
+One data source alone may pose moderate risk; combining sources can sharply elevate identifiability and inference power.
 
-Giả sử nền tảng học muốn kết hợp:
+Suppose a learning platform wants to combine:
 
-- Khung giờ học do người dùng tự chọn (**cung cấp**).
-- Lịch truy cập, thời lượng mở bài và IP (**quan sát**).
-- Điểm dự đoán mức độ tập trung (**suy luận**).
+- Study hours chosen by the user (**provided**).
+- Access schedule, lesson duration, and IP (**observed**).
+- Predicted focus score (**inferred**).
 
-Nếu chỉ dùng để gợi ý lịch học ngay trên thiết bị người dùng, tác động có thể khác đáng kể so với đưa điểm “tập trung” vào đánh giá học bổng hoặc báo cáo nhà tuyển dụng.
+Using this solely on-device to suggest a study schedule carries very different impact from feeding a “focus” score into scholarship evaluations or employer reports.
 
-Một **Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** khi phù hợp nên kiểm tra:
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** where appropriate should check:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Mục đích | Tính năng phục vụ cá nhân hay được dùng để đánh giá họ? |
-| Dữ liệu và nguồn | Những dữ liệu nào được cung cấp, quan sát, suy luận hoặc nhận từ đối tác? |
-| Người bị ảnh hưởng | Người học trực tiếp, người trong dữ liệu upload, người dùng thiết bị chung? |
-| Quy mô và mức độ nhạy cảm | Bao nhiêu người, lưu chi tiết bao lâu, có thể tạo ra thuộc tính nhạy cảm không? |
-| Rủi ro | Theo dõi ngoài kỳ vọng, suy luận sai, bộc lộ thông tin, kỳ thị hoặc mất cơ hội? |
-| Khả năng và mức tác động | Lỗi có dễ xảy ra không; hậu quả có thể nghiêm trọng hay khó khắc phục không? |
-| Biện pháp giảm thiểu | Thu ít hơn, giảm độ chi tiết, phân quyền, giới hạn mục đích, kiểm thử sai lệch, cho phép xem xét? |
-| Rủi ro còn lại | Sau biện pháp, điều gì vẫn có thể gây hại và ai chấp nhận/giám sát? |
-| Rà soát lại | Có thay đổi mục đích, mô hình, đối tác, nhóm người dùng hay không? |
+| Purpose | Does the feature serve the individual or evaluate them? |
+| Data and origin | Which data is provided, observed, inferred, or received from partners? |
+| Affected people | Direct learners, people in uploaded files, shared-device users? |
+| Scale and sensitivity | How many people, how long kept in detail, could sensitive attributes emerge? |
+| Risks | Unexpected tracking, wrong inference, info exposure, stigma, or lost opportunities? |
+| Likelihood and severity | Are errors likely; could consequences be severe or hard to reverse? |
+| Mitigations | Collect less, lower precision, restrict access, limit purpose, test bias, allow review? |
+| Residual risk | After safeguards, what can still cause harm and who accepts/monitors it? |
+| Re-review | Have purpose, models, partners, or user groups changed? |
 
-Tên gọi, tiêu chí bắt buộc, thủ tục và hồ sơ đánh giá phụ thuộc quy định cụ thể. Ngay cả khi chưa có nghĩa vụ bắt buộc cho một chức năng, tư duy đánh giá tác động vẫn giúp nhóm tránh quyết định chỉ dựa trên tiện ích kỹ thuật.
+Exact naming, mandatory triggers, procedures, and assessment records depend on specific regulations. Even without a legal mandate for a feature, impact-assessment thinking keeps teams from deciding purely on technical convenience.
 
-## 14. Case study: thiết kế một nền tảng học tập có trách nhiệm
+## 14. Case Study: Designing a Responsible Learning Platform
 
-### 14.1. Yêu cầu sản phẩm
+### 14.1. Product requirements
 
-Đội sản phẩm muốn:
+The product team wants:
 
-- Người học tạo hồ sơ và lưu tiến độ.
-- Hệ thống gửi nhắc học vào thời điểm phù hợp.
-- Nhóm nội dung đo tỷ lệ hoàn thành để cải thiện bài giảng.
-- Cố vấn có thể liên hệ hỗ trợ người học đang gặp khó khăn.
+- Learners create profiles and save progress.
+- System sends study reminders at suitable times.
+- Content team measures completion rates to improve lessons.
+- Advisors can reach out to support struggling learners.
 
-Đề xuất đầu tiên là thu họ tên, ngày sinh, địa chỉ nhà, số điện thoại, GPS, mọi thao tác chuột và bàn phím; giữ dữ liệu vô thời hạn. Nhóm phân tích muốn gửi toàn bộ bản ghi cho một nhà cung cấp SDK và tạo nhãn “khả năng bỏ học” để cố vấn xem.
+The first proposal collects full name, date of birth, home address, phone number, GPS, and every mouse and keyboard action; retains data indefinitely. Analytics wants to send full records to an SDK vendor and generate a “dropout likelihood” label for advisors.
 
-### 14.2. Phân rã nhu cầu theo loại dữ liệu
+### 14.2. Decomposing needs by data type
 
-| Nhu cầu | Dữ liệu cung cấp có thể cần | Dữ liệu quan sát có thể cần | Dữ liệu suy luận cần thẩm định |
+| Need | Provided Data Potentially Needed | Observed Data Potentially Needed | Inferred Data Requiring Scrutiny |
 | --- | --- | --- | --- |
-| Đăng ký | Email hoặc phương thức tài khoản phù hợp; tên hiển thị nếu cần | Thời điểm đăng nhập và thông tin bảo mật cần thiết | Phân loại đăng nhập bất thường nếu phục vụ an ninh phù hợp |
-| Ghi tiến độ | Không nhất thiết thêm trường hồ sơ | Trạng thái bài đã hoàn thành gắn với tài khoản | Không bắt buộc |
-| Nhắc học | Giờ học và kênh liên hệ do người học lựa chọn | Trạng thái gửi thông báo để xử lý lỗi, nếu cần | Có thể gợi ý giờ phù hợp, nhưng nên ưu tiên lựa chọn trực tiếp khi đủ |
-| Phân tích nội dung | Không cần họ tên/số liên hệ trong báo cáo | Số lượt xem, hoàn thành đã tổng hợp thích hợp | Không cần điểm số cá nhân chỉ để đo chất lượng bài |
-| Hỗ trợ học viên | Lựa chọn nhận hỗ trợ và kênh liên hệ phù hợp | Tín hiệu tiến độ ở mức cần thiết cho hỗ trợ | Nhãn có thể cần xem xét độ chính xác, tính minh bạch và nguy cơ sử dụng sai |
+| Registration | Email or suitable account method; display name if needed | Login times and necessary security info | Anomalous login classification if serving proper security |
+| Progress tracking | No extra profile fields strictly needed | Lesson completion status tied to account | Not required |
+| Reminders | Preferred study time and contact channel chosen by learner | Notification delivery status for error handling, if needed | Could suggest times, yet prefer direct user choice when sufficient |
+| Content analytics | No name/contact details needed in reports | Appropriately aggregated view and completion counts | No individual scores needed merely to measure lesson quality |
+| Learner support | Support opt-in and appropriate contact channel | Progress signals at level needed for support | Labels require assessing accuracy, transparency, and misuse risk |
 
-**Nhận định:** địa chỉ nhà, GPS chính xác, nhật ký mọi phím bấm hoặc lịch sử vô thời hạn chưa được giải thích bằng các nhu cầu trên. Nên xem xét loại bỏ trước khi xây dựng hệ thống.
+**Assessment:** home address, precise GPS, keystroke logs, or indefinite history are unjustified by the requirements above. Consider removing them before building the system.
 
-### 14.3. Đề xuất thiết kế
+### 14.3. Design proposal
 
-1. **Hồ sơ:** yêu cầu ít trường nhất đủ để vận hành; ghi rõ mục đích của trường tùy chọn và cho phép sửa thông tin theo quy trình phù hợp.
-2. **Tiến độ:** chỉ ghi sự kiện hoặc trạng thái đủ cho người học tiếp tục học; phân quyền giữa người học, cố vấn và nhóm vận hành.
-3. **Nhắc học:** để người học chọn khung giờ; không mặc nhiên dùng vị trí chính xác hay phân tích hành vi chi tiết.
-4. **Báo cáo nội dung:** tạo báo cáo tổng hợp có đánh giá rủi ro nhận diện lại đối với nhóm rất nhỏ; không cấp email hay danh tính cho nhóm phân tích nếu không cần.
-5. **Hỗ trợ:** sử dụng tín hiệu có ý nghĩa, kiểm thử sai lệch, hạn chế đối tượng xem và có kênh phản hồi cho người học; không coi điểm suy luận là sự thật hoặc dùng làm quyết định bất lợi tự động thiếu kiểm soát.
-6. **Đối tác:** xác nhận SDK thực tế thu gì, gửi cho ai, có dùng lại không, lưu bao lâu, quyền và nghĩa vụ hợp đồng thế nào.
-7. **Vòng đời:** xác định thời hạn từng nhóm dữ liệu; triển khai cập nhật/xóa có tính đến event store, cache, log, backup và nhà cung cấp.
+1. **Profile:** require minimal fields to operate; clearly mark optional fields' purposes and let users edit via proper workflows.
+2. **Progress:** record only events or states needed for learners to continue studying; separate permissions across learners, advisors, and ops.
+3. **Reminders:** let learners pick time slots; do not default to precise location or granular behavioral tracking.
+4. **Content reports:** build aggregated reports assessing re-identification risk for tiny groups; withhold emails or identities from analytics unless needed.
+5. **Support:** use meaningful signals, test for bias, restrict viewers, and provide learner feedback channels; do not treat inferred scores as fact or drive unchecked adverse automated decisions.
+6. **Partners:** verify what the SDK actually collects, sends to whom, whether reused, retention limits, rights, and contractual duties.
+7. **Lifecycle:** define limits per data group; implement updates/deletion covering event stores, caches, logs, backups, and vendors.
 
-### 14.4. Kiểm tra trước khi phát hành
+### 14.4. Pre-release checks
 
-- Dùng trình giám sát request để đối chiếu trường dữ liệu gửi đi với bảng kiểm kê.
-- Tạo tài khoản thử, cung cấp ít thông tin nhất và xác nhận vẫn hoàn thành các chức năng thiết yếu.
-- Bật/tắt lựa chọn tùy chọn và quan sát xem SDK thực tế có thay đổi theo thiết lập không.
-- Kiểm tra quyền truy cập API: nhóm nội dung có thể chỉ xem báo cáo cần thiết, cố vấn chỉ thấy dữ liệu thuộc phạm vi hỗ trợ.
-- Thử chỉnh sửa dữ liệu người dùng cung cấp; kiểm tra kết quả ở các hệ thống phụ thuộc.
-- Thử quy trình kết thúc xử lý với dữ liệu cung cấp, dữ liệu quan sát và suy luận; ghi nhận giới hạn kỹ thuật, ngoại lệ có căn cứ.
+- Use a request inspector to reconcile transmitted fields against the inventory table.
+- Create a test account providing minimal info and confirm essential features still complete.
+- Toggle optional choices and observe whether the SDK actually changes behavior accordingly.
+- Test API authorization: content team sees only needed reports, advisors see only support-scoped data.
+- Test editing user-provided data; check results across dependent systems.
+- Test end-of-processing workflows on provided, observed, and inferred data; note technical limits and justified exceptions.
 
-### 14.5. Rà soát sau khi phát hành
+### 14.5. Post-release review
 
-Nếu nhóm sản phẩm muốn thêm quảng cáo cá nhân hóa, mở rộng dữ liệu cho nhà cung cấp, lưu lịch học lâu hơn hoặc sử dụng điểm “nguy cơ bỏ học” để đánh giá học viên, đó là **thay đổi mục đích/phạm vi xử lý** cần được xem xét lại. Việc một trường dữ liệu đã tồn tại không tự động hợp thức hóa việc sử dụng mới.
+If product wants to add personalized ads, expand vendor-shared data, retain study history longer, or use “dropout risk” scores to evaluate learners, that is a **change in processing purpose/scope** requiring re-review. An existing field does not automatically legitimize new uses.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-**“Dữ liệu quan sát không phải dữ liệu cá nhân vì người dùng không điền vào.”**  
-Khả năng nhận diện phụ thuộc mối liên hệ đến cá nhân, không phụ thuộc thông tin do ai nhập. Session ID hoặc lịch sử truy cập có thể nhận diện gián tiếp.
+**“Observed data is not personal data because the user didn't enter it.”**  
+Identifiability depends on relation to an individual, not who typed the info. Session IDs or access histories can identify indirectly.
 
-**“Người dùng đã gửi dữ liệu thì tổ chức có thể sử dụng tùy ý.”**  
-Cần mục đích xác định, cơ sở xử lý phù hợp, giới hạn và nghĩa vụ tương ứng. Hành động nhập một trường không trao quyền sử dụng không giới hạn.
+**“The user submitted the data, so the organization can use it however it wants.”**  
+Specified purpose, valid processing basis, limits, and corresponding obligations are required. Filling a field does not grant unlimited usage rights.
 
-**“Ghi nhận tự động thì người dùng không cần biết.”**  
-Thu thập tự động vẫn cần đánh giá tính minh bạch và các nghĩa vụ tương ứng theo bối cảnh áp dụng.
+**“Automatic recording means users don't need to know.”**  
+Automatic collection still requires assessing transparency and corresponding obligations in the applicable context.
 
-**“Không có tên và email thì dữ liệu hoàn toàn ẩn danh.”**  
-IP, mã thiết bị, cookie, lịch sử và các tổ hợp dữ liệu có thể làm tái nhận diện. Giả danh không tự đồng nghĩa ẩn danh.
+**“No name and email means the data is completely anonymous.”**  
+IPs, device IDs, cookies, histories, and data combinations can enable re-identification. Pseudonymity does not automatically equal anonymity.
 
-**“Dữ liệu quan sát luôn chính xác hơn dữ liệu người dùng cung cấp.”**  
-Sự kiện có thể thiếu hoặc sai do mất mạng, dùng chung thiết bị, chặn tracking, lỗi SDK hoặc người học làm việc ngoại tuyến. Suy luận từ sự kiện cũng có thể sai.
+**“Observed data is always more accurate than user-provided data.”**  
+Events can be missing or skewed due to offline study, shared devices, tracking blockers, SDK bugs, or network drops. Inferences from events can also be wrong.
 
-**“Tổng hợp dữ liệu lúc tạo dashboard là đủ.”**  
-Kho sự kiện thô, SDK, log và các bản xuất có thể vẫn chứa thông tin cấp cá nhân. Cần xem cả trước và sau bước tổng hợp.
+**“Aggregating data when building the dashboard is enough.”**  
+Raw event stores, SDKs, logs, and exports may still hold individual-level data. Inspect both before and after the aggregation step.
 
-**“Chỉ cần xóa hồ sơ là xóa mọi dữ liệu về người dùng.”**  
-Sự kiện, mô hình, báo cáo xuất, bản sao lưu và dữ liệu tại đối tác có thể tồn tại. Cần xem toàn bộ luồng dữ liệu và ngoại lệ lưu giữ có căn cứ.
+**“Deleting the profile deletes all user data.”**  
+Events, models, exported reports, backups, and partner data may persist. Inspect the entire data flow and justified retention exceptions.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một ứng dụng học ngoại ngữ thu thập:
+A language-learning app collects:
 
-1. Tên hiển thị và ngôn ngữ mục tiêu do người học nhập.
-2. Âm thanh người học tải lên để luyện phát âm.
-3. Thời điểm nhấn **Bắt đầu**, **Dừng**, các lần mở lại bài và IP kết nối.
-4. Mã thiết bị do SDK tạo để liên kết các phiên.
-5. Điểm “mức tự tin khi nói” do mô hình dự đoán từ âm thanh và số lần luyện tập.
-6. Số phút học trung bình mỗi ngày tính từ các sự kiện.
-7. Bảng xếp hạng “cải thiện phát âm” hiển thị công khai cho lớp.
+1. Display name and target language entered by the learner.
+2. Audio uploaded by the learner for pronunciation practice.
+3. Timestamps of clicking **Start**, **Pause**, lesson re-opens, and connection IP.
+4. Device ID generated by an SDK to link sessions.
+5. “Speaking confidence” score predicted by a model from audio and practice counts.
+6. Average daily study minutes computed from events.
+7. Public class leaderboard showing “pronunciation improvement”.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Phân loại bảy mục trên theo dữ liệu cung cấp, quan sát, suy luận hoặc dữ liệu tổng hợp/được dẫn xuất. Có mục nào nằm ở nhiều nhóm khi xét ngữ cảnh không?
-2. Xác định thông tin nào có thể là dữ liệu cá nhân và vì sao thiếu họ tên không làm mất khả năng nhận diện.
-3. Nêu ba rủi ro quyền riêng tư liên quan đến âm thanh, mã thiết bị và bảng xếp hạng.
-4. Nếu mục đích duy nhất là để người học theo dõi tiến bộ của **chính mình**, đề xuất biện pháp giảm dữ liệu và giới hạn người xem.
-5. Trình bày các bước kiểm tra quyền, chia sẻ, thời hạn lưu và xóa khi người học yêu cầu kết thúc tài khoản.
+1. Classify the seven items as provided, observed, inferred, or aggregated/derived data. Can any item span multiple groups depending on context?
+2. Identify which items can be personal data and why lacking a full name does not eliminate identifiability.
+3. List three privacy risks tied to audio, device ID, and the leaderboard.
+4. If the sole purpose is letting learners track **their own** progress, propose data-minimization and viewer-restriction measures.
+5. Outline steps to check rights, sharing, retention limits, and deletion when a learner requests account termination.
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answers</summary>
 
-- (1), (2) là dữ liệu **cung cấp**; (3), (4) là dữ liệu **quan sát/định danh được tạo trong vận hành**; (5) là **suy luận**; (6) là **dẫn xuất/tổng hợp từ quan sát**, có thể vẫn là dữ liệu cá nhân nếu gắn với tài khoản; (7) là **dữ liệu đã xử lý và công bố** dựa trên kết quả, không nên coi việc hiển thị là một nguồn gốc độc lập. Một âm thanh được chủ động tải lên vẫn có thể bị hệ thống tự động phân tích để sinh thêm thông tin mới.
-- Âm thanh có thể nhận diện qua giọng nói hoặc chứa nội dung, người khác, thông tin nhạy cảm; cách phân loại và nghĩa vụ pháp lý cụ thể cần đánh giá theo bối cảnh và mục đích. Mã thiết bị liên kết các phiên. Bảng xếp hạng có thể lộ tiến độ, gây áp lực hoặc tạo đánh giá sai lệch.
-- Khi mục đích chỉ là tự theo dõi, nên cân nhắc giữ lịch luyện tập ở phạm vi tài khoản, giảm thời gian lưu âm thanh gốc nếu không cần; hạn chế SDK, dùng phép tổng hợp thích hợp và mặc định không công khai xếp hạng cá nhân.
-- Kiểm tra lưu trữ âm thanh, metadata, điểm dự đoán, event store, cache, backup, hệ thống phân tích, công cụ bên ngoài và các báo cáo xuất; áp dụng quy trình quyền theo điều kiện, giới hạn và ngoại lệ pháp luật áp dụng.
+- (1) and (2) are **provided** data; (3) and (4) are **observed/operationally generated identifiers**; (5) is **inferred**; (6) is **derived/aggregated from observations**, potentially still personal data if tied to an account; (7) is **processed and published output** based on results—displaying it should not be treated as an independent origin. Actively uploaded audio can also be automatically analyzed to generate new information.
+- Audio can identify via voice or contain third parties, background context, or sensitive info; specific legal classification and duties depend on context and purpose. Device ID links sessions. Leaderboards can expose progress, create pressure, or foster skewed evaluations.
+- When the goal is self-tracking only, keep practice history scoped to the account, shorten raw audio retention if unneeded, limit SDKs, use suitable aggregation, and avoid making individual rankings public by default.
+- Inspect audio storage, metadata, prediction scores, event stores, caches, backups, analytics systems, external tools, and exported reports; apply rights workflows under applicable legal conditions, limits, and exceptions.
 
 </details>
 
-## 17. Checklist sử dụng trong thiết kế và review
+## 17. Checklist for Design and Review
 
-Trước khi hoàn thiện một tính năng có dữ liệu cá nhân:
+Before finalizing a feature handling personal data:
 
-- [ ] Đã phân loại dữ liệu **cung cấp, quan sát, suy luận và nhận từ bên thứ ba**.
-- [ ] Đã xem xét dữ liệu cá nhân **định danh trực tiếp và gián tiếp**, kể cả metadata, cookie và mã thiết bị.
-- [ ] Mỗi trường/sự kiện có **mục đích cụ thể** và được giảm đến mức thực sự cần.
-- [ ] Có **cơ sở xử lý phù hợp** và thông báo phản ánh đúng hoạt động thực tế.
-- [ ] Giao diện giải thích rõ các trường người dùng nhập và những hành vi hệ thống quan sát khi cần.
-- [ ] Quyền và lựa chọn của người dùng có **cơ chế thực thi thực tế**, không chỉ có trên chính sách.
-- [ ] Dữ liệu suy luận có đánh giá chất lượng, nguy cơ sai lệch và hậu quả đối với cá nhân.
-- [ ] Có sơ đồ luồng dữ liệu giữa ứng dụng, API, log, SDK, hệ thống phân tích và bên thứ ba.
-- [ ] Có kiểm soát **quyền truy cập, chia sẻ và sử dụng tiếp** theo mục đích.
-- [ ] Đã xác định **thời hạn/tiêu chí lưu giữ** và cách kết thúc xử lý cho cả dữ liệu gốc, bản sao và dữ liệu phát sinh.
-- [ ] Rủi ro quyền riêng tư đã được đánh giá tương xứng, đặc biệt khi kết hợp dữ liệu, suy luận hoặc xử lý thông tin nhạy cảm.
-- [ ] Đã kiểm thử bằng **dữ liệu và luồng chạy thật** trước khi phát hành; có chủ sở hữu để rà soát thay đổi.
+- [ ] Classified data as **provided, observed, inferred, and received from third parties**.
+- [ ] Examined **directly and indirectly identifying** personal data, including metadata, cookies, and device IDs.
+- [ ] Every field/event has a **specific purpose** and is minimized to genuine need.
+- [ ] A **valid processing basis** exists and notices accurately reflect real operations.
+- [ ] UI clearly explains user-entered fields and system-observed behaviors where needed.
+- [ ] User rights and choices have **real technical enforcement**, not merely policy text.
+- [ ] Inferred data has quality, bias-risk, and individual-impact assessments.
+- [ ] Data flow diagrams exist across app, APIs, logs, SDKs, analytics, and third parties.
+- [ ] **Access rights, sharing, and onward use** are controlled by purpose.
+- [ ] **Retention periods/criteria** and end-of-processing steps cover raw data, copies, and generated data.
+- [ ] Privacy risks have been proportionately assessed, especially for data combinations, inferences, or sensitive info.
+- [ ] Tested with **realistic data and live flows** prior to release; an owner is assigned to review changes.
 
-## 18. Tóm lược và thuật ngữ
+## 18. Summary and Glossary
 
-| Thuật ngữ | Ý nghĩa cần nhớ |
+| Term | Key Meaning |
 | --- | --- |
-| **Provided data** | Dữ liệu do một cá nhân chủ động cung cấp, nhập, chọn hoặc tải lên. |
-| **Observed data** | Dữ liệu được ghi nhận từ hành vi, tương tác, thiết bị, cảm biến hoặc quá trình vận hành. |
-| **Inferred/derived data** | Thông tin mới được tổng hợp, tính toán hoặc suy luận từ các nguồn khác. |
-| **Personal data** | Thông tin liên quan đến cá nhân đã được nhận diện hoặc có thể nhận diện, trực tiếp/gián tiếp. |
-| **Metadata** | Thông tin mô tả sự kiện/tệp/kết nối, có thể trở thành dữ liệu cá nhân trong bối cảnh cụ thể. |
-| **Data minimization** | Chỉ xử lý dữ liệu cần thiết, phù hợp và tương xứng với mục đích đã xác định. |
-| **Purpose limitation** | Giới hạn hoạt động xử lý theo mục đích được xác định và được phép. |
-| **Privacy by Design / Default** | Tích hợp quyền riêng tư vào thiết kế từ đầu và cài đặt mặc định ở phạm vi cần thiết/phù hợp. |
-| **PIA / DPIA** | Cách đánh giá tác động, rủi ro và biện pháp bảo vệ quyền riêng tư/bảo vệ dữ liệu. |
+| **Provided data** | Data proactively provided, entered, selected, or uploaded by an individual. |
+| **Observed data** | Data recorded from behavior, interactions, devices, sensors, or operations. |
+| **Inferred/derived data** | New information aggregated, computed, or inferred from other sources. |
+| **Personal data** | Information relating to an identified or identifiable individual, directly or indirectly. |
+| **Metadata** | Information describing an event/file/connection that can become personal data in specific contexts. |
+| **Data minimization** | Processing only data necessary, relevant, and proportionate to the specified purpose. |
+| **Purpose limitation** | Restricting processing activities to specified, permitted purposes. |
+| **Privacy by Design / Default** | Embedding privacy from the start and setting defaults to necessary/appropriate scope. |
+| **PIA / DPIA** | Methods to assess impacts, risks, and safeguards for privacy/data protection. |
 
-Khi một hệ thống “biết” điều gì về người dùng, hãy truy ngược: **người đó đã chủ động cho biết, hệ thống đã quan sát, hay hệ thống đã suy ra?** Sau đó kiểm tra dữ liệu có cần thiết, được giải thích đủ rõ, được sử dụng đúng mục đích, chia sẻ trong phạm vi phù hợp và được xử lý kết thúc đúng thời điểm hay không. Đó là nền tảng để bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân.
+Whenever a system “knows” something about a user, trace it back: **did the person actively tell us, did the system observe it, or did the system infer it?** Then check whether the data is necessary, clearly explained, used strictly for its purpose, shared within proper bounds, and disposed of at the right time. That is the foundation of protecting privacy across the personal data lifecycle.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — phương pháp quản trị rủi ro quyền riêng tư trong các hoạt động và hệ thống.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — các nguyên tắc bảo vệ quyền riêng tư và luồng dữ liệu cá nhân.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — một ví dụ về khung pháp lý bảo vệ dữ liệu cá nhân; chỉ áp dụng trong phạm vi và điều kiện liên quan.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — methodology for managing privacy risk across operations and systems.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — principles for privacy protection and personal data flows.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — an example personal data protection legal framework; applies only within its scope and conditions.
 
-> **Lưu ý áp dụng:** các ví dụ trong bài nhằm giải thích khái niệm và lựa chọn thiết kế, không mặc nhiên xác định cơ sở pháp lý của một hoạt động thực tế. Khi triển khai, cần kiểm tra luật, hợp đồng, chính sách và nghĩa vụ cụ thể áp dụng cho đối tượng dữ liệu, hoạt động xử lý, địa điểm và thời điểm liên quan.
+> **Application note:** examples in this lesson illustrate concepts and design choices and do not automatically establish the legal basis for real-world activities. During implementation, verify specific laws, contracts, policies, and obligations applicable to the data subjects, processing activities, locations, and timeframe involved.

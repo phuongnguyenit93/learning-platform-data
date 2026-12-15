@@ -1,104 +1,104 @@
-# Triển khai firewall theo nguyên tắc default deny
+# Deploying a Firewall Following the Default Deny Principle
 
-## 1. Bối cảnh và mục tiêu của dự án thực hành
+## 1. Context and Objectives of the Lab Project
 
-Một doanh nghiệp có máy người dùng, ứng dụng nội bộ, cơ sở dữ liệu, Wi-Fi khách và hệ thống quản trị. Nếu firewall mặc định **cho phép mọi kết nối** rồi chặn từng cổng nguy hiểm, các dịch vụ mới mở hoặc những đường đi chưa được kiểm kê sẽ dễ trở thành lối truy cập ngoài dự kiến.
+An enterprise has user machines, internal applications, databases, guest Wi-Fi, and management systems. If a firewall defaults to **allowing every connection** and only blocking individual dangerous ports, newly opened services or uninventoried paths can easily become unintended access vectors.
 
-Nguyên tắc **default deny** (mặc định từ chối) đảo lại cách ra quyết định: **chỉ những luồng được xác định là cần thiết và được cho phép rõ ràng mới được đi qua**. Mọi lưu lượng không khớp quy tắc cho phép sẽ bị từ chối theo chính sách. Điều này tạo nền tảng cho phân đoạn mạng, quyền tối thiểu (*least privilege*), kiểm soát lưu lượng east-west và giới hạn phạm vi di chuyển ngang (*lateral movement*).
+The **default deny** principle reverses the decision model: **only flows identified as necessary and explicitly permitted are allowed to pass**. All traffic not matching an allow rule is denied by policy. This establishes the foundation for network segmentation, *least privilege*, east–west traffic control, and limiting the scope of *lateral movement*.
 
-Trong module **SECURITY_NETWORK_SECURITY**, bài thực hành thuộc chương **Dự án thực hành bảo mật mạng** và kết nối với các lớp bảo vệ firewall, VPN, IDS/IPS, DNS, xác thực, mạng không dây và cloud. Kết quả không chỉ là các lệnh cấu hình chạy được, mà còn là một **hồ sơ triển khai có thể kiểm chứng và khôi phục**.
+In the **SECURITY_NETWORK_SECURITY** module, this exercise belongs to the **Network Security Lab Project** chapter and connects with defense layers across firewalls, VPN, IDS/IPS, DNS, authentication, wireless networks, and cloud. The output is not just working configuration commands, but also a **verifiable and recoverable deployment record**.
 
-### Người học sẽ hoàn thành
+### What Learners Will Accomplish
 
-1. Mô tả rõ luồng nào cần được phép và luồng nào phải bị chặn.
-2. Tạo một mô hình mạng cô lập bằng Linux network namespaces và triển khai firewall **nftables**.
-3. Cấu hình chính sách mặc định `drop` ở các chuỗi `input`, `forward` và `output` của firewall trong lab.
-4. Chỉ cho phép **một** luồng ứng dụng được phê duyệt; dùng conntrack cho lưu lượng phản hồi của phiên đã thiết lập.
-5. Kiểm tra từ nguồn hợp lệ, nguồn khách và cổng ngoài phạm vi; dùng counter để đối chiếu kết quả.
-6. Phân tích các giới hạn của việc chỉ dựa vào IP/port, nhận biết tác động tới DNS, VPN, HA, IPv6, cloud và dịch vụ quản trị.
-7. Viết báo cáo về policy, phép thử, bằng chứng, thay đổi và phương án rollback/cleanup.
+1. Clearly describe which flows must be permitted and which must be blocked.
+2. Build an isolated network model using Linux network namespaces and deploy an **nftables** firewall.
+3. Configure a default `drop` policy on the `input`, `forward`, and `output` chains of the lab firewall.
+4. Permit only **one** approved application flow; use conntrack for return traffic of established sessions.
+5. Test from an authorized source, a guest source, and out-of-scope ports; use counters to cross-check results.
+6. Analyze limitations of relying purely on IP/port, and recognize impacts on DNS, VPN, HA, IPv6, cloud, and management services.
+7. Write a report covering policy, tests, evidence, changes, and rollback/cleanup plans.
 
-**Phạm vi an toàn:** đây là bài lab phòng thủ. Chỉ chạy các lệnh trên **máy ảo Linux riêng, được phép quản trị**, không triển khai trực tiếp trên router, firewall hoặc máy chủ sản xuất. Các địa chỉ `192.0.2.0/24`, `198.51.100.0/24` và `203.0.113.0/24` thuộc các dải dành cho tài liệu, được dùng trong mạng ảo cô lập. Không quét hoặc thử kết nối tới hệ thống ngoài phạm vi được cấp phép.
+**Safety scope:** this is a defensive lab. Run commands only on an **isolated Linux VM you are authorized to administer**, never directly on production routers, firewalls, or servers. The addresses `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` belong to documentation ranges used inside an isolated virtual network. Do not scan or attempt connections to systems outside authorized scope.
 
-## 2. Hiểu đúng về default deny
+## 2. Understanding Default Deny Properly
 
-Default deny không có nghĩa là “không ai được sử dụng mạng”. Đó là **điều kiện mặc định** khi một luồng không có căn cứ cho phép cụ thể.
+Default deny does not mean “nobody can use the network”. It is the **default condition** when a flow lacks a specific basis for permission.
 
-Ví dụ:
+For example:
 
-- Cho phép máy ứng dụng kết nối database qua đúng giao thức/port cần thiết.
-- Chặn máy ở mạng khách kết nối database, kể cả khi mạng khách có thể truy cập Internet.
-- Chặn truy cập SSH/RDP quản trị từ VLAN người dùng; quản trị đi qua jump host được phê duyệt.
-- Giới hạn DNS tới resolver tin cậy, thay vì để mọi máy truy vấn bất kỳ resolver.
-- Cho phép phản hồi của kết nối hợp lệ theo cơ chế theo dõi trạng thái, thay vì mở toàn bộ chiều ngược lại.
+- Allow an application server to connect to a database over the exact required protocol/port.
+- Block a guest-network device from connecting to the database, even when the guest network can reach the Internet.
+- Block administrative SSH/RDP access from the user VLAN; administration passes through an approved jump host.
+- Restrict DNS to trusted resolvers instead of letting every host query arbitrary resolvers.
+- Permit responses to legitimate connections via connection state tracking instead of opening the entire reverse direction.
 
-### Phân biệt bốn loại hành động
+### Distinguishing Four Action Types
 
-| Hành động | Ý nghĩa | Cần lưu ý |
+| Action | Meaning | Caveats |
 |---|---|---|
-| **Accept/allow** | Cho lưu lượng khớp điều kiện tiếp tục xử lý qua hook hiện tại | Không chứng minh dịch vụ đích đang hoạt động hay người dùng đã được xác thực |
-| **Drop** | Bỏ gói, thường không trả phản hồi lỗi | Client có thể timeout; không có nghĩa là có lệnh chặn từ đúng firewall nếu thiếu log |
-| **Reject** | Từ chối và có thể trả phản hồi như ICMP/TCP reset tùy cấu hình | Giúp chẩn đoán nhưng có thể tiết lộ trạng thái; không phù hợp mọi tình huống |
-| **Log/counter** | Ghi nhận sự kiện hoặc tăng bộ đếm gói | Không tự chặn gói nếu không kết hợp verdict/policy; log cần kiểm soát dung lượng |
+| **Accept/allow** | Lets matching traffic continue processing through the current hook | Does not prove the target service is running or the user is authenticated |
+| **Drop** | Discards the packet, usually returning no error reply | Client may time out; does not prove the intended firewall blocked it without logs |
+| **Reject** | Refuses and may return a reply such as ICMP or TCP reset depending on config | Aids diagnostics but can leak state; not suitable for every scenario |
+| **Log/counter** | Records an event or increments a packet counter | Does not itself block packets without a verdict/policy; log volume must be controlled |
 
-### Stateful và stateless
+### Stateful vs. Stateless
 
-**Stateful firewall** duy trì trạng thái kết nối. Nếu nguồn hợp lệ mở một phiên TCP đến đích được phép, gói phản hồi có thể được chấp nhận theo `ct state established,related`. Điều này giúp không phải mở ngược mọi port tạm thời (*ephemeral ports*) từ server về client.
+A **stateful firewall** maintains connection state. If an authorized source opens a TCP session to a permitted destination, return packets can be accepted via `ct state established,related`. This avoids opening all temporary *ephemeral ports* back from the server to the client.
 
-**Stateless ACL** đánh giá từng gói theo trường được khai báo mà không tự suy luận trạng thái phiên; nếu dùng ACL stateless, phải thiết kế chiều đi, chiều về và giao thức tương ứng.
+A **stateless ACL** evaluates each packet by declared header fields without inferring session state; when using stateless ACLs, both outbound and return directions and their protocols must be explicitly designed.
 
-Không được hiểu `established,related` là “tin mọi gói nội bộ”: chỉ các kết nối được hệ thống theo dõi đúng trạng thái mới khớp. Quy tắc **cho phép phiên mới** vẫn phải giới hạn chặt nguồn, đích, giao thức và cổng.
+Do not interpret `established,related` as “trust all internal packets”: only connections properly tracked by the state engine match. Rules **permitting new sessions** must still tightly constrain source, destination, protocol, and port.
 
-## 3. Thiết kế topology và ma trận luồng
+## 3. Topology Design and Flow Matrix
 
-Bài lab sử dụng một VM Linux có bốn **network namespace**. Các namespace dùng chung kernel nhưng có giao diện mạng, bảng định tuyến và firewall namespace riêng; veth pair tạo kết nối ảo. Mô hình này giúp thực hành mà **không phải thay đổi firewall của hệ điều hành host**.
+This lab uses one Linux VM with four **network namespaces**. Namespaces share the kernel while keeping separate network interfaces, routing tables, and firewall rulesets; veth pairs form virtual links. This model lets you practice **without altering the host operating system's firewall**.
 
 ~~~mermaid
 flowchart LR
   C["ns-client\n192.0.2.10"] -->|"veth"| FW["ns-fw\n192.0.2.1 / 198.51.100.1 / 203.0.113.1\nnftables default deny"]
   G["ns-guest\n203.0.113.10"] -->|"veth"| FW
   FW -->|"veth"| A["ns-app\n198.51.100.20\nHTTP lab TCP/8080"]
-  C -->|"TCP/8080 được cấp"| A
-  G -.->|"TCP/8080 bị chặn"| A
+  C -->|"TCP/8080 allowed"| A
+  G -.->|"TCP/8080 blocked"| A
 ~~~
 
-Đường mũi tên trực tiếp trong sơ đồ chỉ diễn giải **quan hệ logic cần kiểm thử**; mọi gói chuyển tiếp thực tế đều qua `ns-fw`.
+Direct arrows in the diagram only illustrate **logical relationships to test**; all forwarded packets actually pass through `ns-fw`.
 
-| Thành phần | IP trong lab | Vai trò |
+| Component | Lab IP | Role |
 |---|---|---|
-| `ns-client` | `192.0.2.10/24` | Máy khách được phép dùng dịch vụ |
-| `ns-fw` (phía client) | `192.0.2.1/24` | Gateway của máy khách |
-| `ns-fw` (phía app) | `198.51.100.1/24` | Gateway của máy ứng dụng |
-| `ns-app` | `198.51.100.20/24` | Web server thử nghiệm |
-| `ns-fw` (phía guest) | `203.0.113.1/24` | Gateway của mạng khách |
-| `ns-guest` | `203.0.113.10/24` | Máy không được phép truy cập ứng dụng |
+| `ns-client` | `192.0.2.10/24` | Client permitted to use the service |
+| `ns-fw` (client side) | `192.0.2.1/24` | Client gateway |
+| `ns-fw` (app side) | `198.51.100.1/24` | Application server gateway |
+| `ns-app` | `198.51.100.20/24` | Test web server |
+| `ns-fw` (guest side) | `203.0.113.1/24` | Guest network gateway |
+| `ns-guest` | `203.0.113.10/24` | Machine prohibited from accessing the application |
 
-Trong lab này, HTTP/8080 chỉ phục vụ một nội dung tĩnh giả, trên mạng namespace cô lập. **Môi trường thực tế phải dùng HTTPS/TLS, xác thực và phân quyền phù hợp; mở port không thay thế các cơ chế đó.**
+In this lab, HTTP/8080 serves only dummy static content inside an isolated namespace network. **Real environments must use HTTPS/TLS, authentication, and proper authorization; opening ports does not replace those mechanisms.**
 
-### Ma trận chính sách mục tiêu
+### Target Policy Matrix
 
-| ID | Nguồn | Đích | Protocol/port | Mong đợi | Lý do |
+| ID | Source | Destination | Protocol/Port | Expected | Reason |
 |---|---|---|---|---|---|
-| P1 | `ns-client` | `ns-app` | TCP/8080 | **ALLOW** | Dịch vụ thử nghiệm đã được phê duyệt |
-| P2 | `ns-app` | `ns-client` | Traffic phản hồi cho P1 | **ALLOW khi established/related** | Duy trì phiên hợp lệ |
-| N1 | `ns-guest` | `ns-app` | TCP/8080 | **DENY** | Mạng khách không có nhu cầu |
-| N2 | `ns-client` | `ns-app` | TCP/8081 | **DENY** | Không nằm trong danh sách cổng được phép |
-| N3 | `ns-app` | `ns-client` | Phiên TCP mới tới 8080 | **DENY** | Không cấp quyền khởi tạo chiều ngược lại |
-| N4 | `ns-client` | `ns-fw` | TCP/22 | **DENY** | Không có SSH quản trị firewall trong lab |
-| N5 | `ns-guest` | `ns-client` | Bất kỳ luồng mới | **DENY** | Giới hạn di chuyển ngang |
+| P1 | `ns-client` | `ns-app` | TCP/8080 | **ALLOW** | Approved test service |
+| P2 | `ns-app` | `ns-client` | Return traffic for P1 | **ALLOW when established/related** | Maintain valid session |
+| N1 | `ns-guest` | `ns-app` | TCP/8080 | **DENY** | Guest network has no need |
+| N2 | `ns-client` | `ns-app` | TCP/8081 | **DENY** | Not in permitted port list |
+| N3 | `ns-app` | `ns-client` | New TCP session to 8080 | **DENY** | No permission to initiate in reverse |
+| N4 | `ns-client` | `ns-fw` | TCP/22 | **DENY** | No firewall admin SSH in lab |
+| N5 | `ns-guest` | `ns-client` | Any new flow | **DENY** | Limit lateral movement |
 
-Một thiết kế production sẽ có các luồng bổ sung như DNS, NTP, syslog, health checks, VPN, backup, ứng dụng phụ thuộc và kênh quản trị được bảo vệ. Trong lab, **không mở thêm vì tiện**, mà ghi vào change request và chỉ thêm khi chứng minh được nhu cầu.
+A production design will include additional flows such as DNS, NTP, syslog, health checks, VPN, backup, application dependencies, and protected management channels. In the lab, **do not open extra paths for convenience**; log them as change requests and add them only when necessity is proven.
 
-## 4. Chuẩn bị môi trường
+## 4. Environment Preparation
 
-### 4.1. Yêu cầu
+### 4.1. Requirements
 
-- Một **máy ảo Linux dùng cho lab**, có quyền `root`/sudo và kernel hỗ trợ network namespaces, veth, nftables, conntrack.
-- Các công cụ `ip` (thường từ `iproute2`), `nft`, `python3`, `curl`; trình quản lý gói tùy bản phân phối.
-- Hai cửa sổ terminal trong VM: một chạy web server của lab, một dùng để thử và quản trị cấu hình.
-- Không sử dụng trực tiếp VM đang làm router hoặc firewall của tổ chức.
+- A **Linux VM for lab use**, with `root`/sudo privileges and kernel support for network namespaces, veth, nftables, and conntrack.
+- Tools `ip` (typically from `iproute2`), `nft`, `python3`, `curl`; package manager per distribution.
+- Two terminal windows inside the VM: one to run the lab web server, one to test and manage configuration.
+- Do not directly use a VM serving as the organization's router or firewall.
 
-Kiểm tra trước:
+Pre-checks:
 
 ~~~bash
 command -v ip
@@ -109,26 +109,26 @@ uname -r
 ip netns list
 ~~~
 
-Nếu thiếu công cụ, cài từ kho gói tin cậy của bản phân phối theo quy trình của lab. Không tùy tiện tải và chạy script cấu hình firewall không rõ nguồn. Các câu lệnh dưới đây sử dụng cú pháp **Linux/bash**, không chạy nguyên văn trong PowerShell Windows.
+If tools are missing, install them from trusted distribution repositories per lab procedure. Never blindly download and run firewall configuration scripts from unknown sources. The commands below use **Linux/bash** syntax and do not run verbatim in Windows PowerShell.
 
-### 4.2. Biện pháp bảo vệ trước khi thực hành
+### 4.2. Safeguards Before Practicing
 
-1. Tạo snapshot VM hoặc có cách khôi phục VM độc lập.
-2. Bảo đảm các tên `ns-fw`, `ns-client`, `ns-app`, `ns-guest` **chưa được sử dụng**. Nếu đã tồn tại, dừng và chọn tên mới cho toàn bộ bài; không xóa namespace không phải của mình.
-3. Chạy bài trong VM riêng để không đụng địa chỉ hoặc route host đang sử dụng.
-4. Ghi thời điểm bắt đầu, phiên bản OS/kernel/nftables và người thực hiện.
-5. Xác nhận nguồn kiểm thử chỉ nằm trong các namespace đã tạo; không chạy Nmap vào mạng thật.
-6. Giữ kênh console của VM; trong bài không sửa firewall của host, nhưng lỗi thao tác hoặc tên namespace sai vẫn có thể gây ảnh hưởng.
+1. Take a VM snapshot or ensure independent VM recovery.
+2. Confirm the names `ns-fw`, `ns-client`, `ns-app`, `ns-guest` **are not already in use**. If they exist, stop and choose fresh names for the entire exercise; never delete namespaces belonging to others.
+3. Run the lab in a dedicated VM so you do not collide with addresses or routes the host uses.
+4. Record start time, OS/kernel/nftables versions, and operator.
+5. Confirm test sources reside only in the created namespaces; never run Nmap against real networks.
+6. Keep VM console access open; this exercise does not alter the host firewall, yet typos or wrong namespace names can still cause impact.
 
-Trong các đoạn lệnh cấu hình, dùng một shell có quyền root trong **VM lab** (ví dụ mở bằng `sudo -i`) để tránh lặp `sudo`. Khi kết thúc, thoát shell root. Không chạy trên production.
+In the configuration snippets, use a root shell inside the **lab VM** (for example via `sudo -i`) to avoid repeating `sudo`. Exit the root shell when finished. Never run on production.
 
-## 5. Tạo mô hình mạng cách ly với network namespaces
+## 5. Creating an Isolated Network Model with Network Namespaces
 
-### Bước 1 — Tạo bốn namespace
+### Step 1 — Create Four Namespaces
 
 ~~~bash
-# Chạy trong Linux VM lab với quyền root.
-# Kiểm tra tên trước: không chạy nếu các namespace này đã tồn tại.
+# Run in the lab Linux VM with root privileges.
+# Check names first: do not run if these namespaces already exist.
 ip netns list
 
 for ns in ns-fw ns-client ns-app ns-guest; do
@@ -137,30 +137,30 @@ for ns in ns-fw ns-client ns-app ns-guest; do
 done
 ~~~
 
-Ở đây, các namespace có bảng định tuyến và stack mạng tách nhau. Chúng chưa có đường đi ra Internet và chưa được cấu hình bridge nối với mạng host.
+Here, the namespaces have separate routing tables and network stacks. They have no route to the Internet and no bridge connecting them to the host network.
 
-### Bước 2 — Tạo ba cặp veth
+### Step 2 — Create Three Veth Pairs
 
 ~~~bash
-# Cặp client <-> firewall
+# client <-> firewall pair
 ip link add client0 type veth peer name fwc
 ip link set client0 netns ns-client
 ip link set fwc netns ns-fw
 
-# Cặp application <-> firewall
+# application <-> firewall pair
 ip link add app0 type veth peer name fwa
 ip link set app0 netns ns-app
 ip link set fwa netns ns-fw
 
-# Cặp guest <-> firewall
+# guest <-> firewall pair
 ip link add guest0 type veth peer name fwg
 ip link set guest0 netns ns-guest
 ip link set fwg netns ns-fw
 ~~~
 
-**Điểm kiểm tra:** mỗi veth peer của firewall nằm trong `ns-fw`. Không tạo bridge chung giữa client và guest, vì như vậy một số gói có thể đi vòng firewall. Cặp veth chỉ kết nối hai endpoint đã chỉ định.
+**Checkpoint:** each firewall veth peer resides in `ns-fw`. Do not create a shared bridge between client and guest, because some packets could bypass the firewall. Each veth pair connects only the two designated endpoints.
 
-### Bước 3 — Gán địa chỉ và kích hoạt interface
+### Step 3 — Assign Addresses and Bring Up Interfaces
 
 ~~~bash
 ip -n ns-client addr add 192.0.2.10/24 dev client0
@@ -180,7 +180,7 @@ ip -n ns-fw link set fwa up
 ip -n ns-fw link set fwg up
 ~~~
 
-Dùng các lệnh sau để xác nhận chỉ có các địa chỉ mong đợi:
+Use the following commands to confirm only the expected addresses exist:
 
 ~~~bash
 ip -n ns-fw -br addr
@@ -189,42 +189,42 @@ ip -n ns-app -br addr
 ip -n ns-guest -br addr
 ~~~
 
-### Bước 4 — Cấu hình route và chuyển tiếp
+### Step 4 — Configure Routes and Forwarding
 
 ~~~bash
 ip -n ns-client route add default via 192.0.2.1
 ip -n ns-app route add default via 198.51.100.1
 ip -n ns-guest route add default via 203.0.113.1
 
-# Chỉ bật IP forwarding trong network namespace firewall.
+# Enable IP forwarding ONLY inside the firewall network namespace.
 ip netns exec ns-fw sysctl -w net.ipv4.ip_forward=1
 
-# Kiểm tra đường dự kiến từ client.
+# Verify expected paths from clients.
 ip -n ns-client route get 198.51.100.20
 ip -n ns-guest route get 198.51.100.20
 ~~~
 
-**Tại sao không sửa `net.ipv4.ip_forward` trên host?** Bài lab muốn chuyển tiếp chỉ bên trong `ns-fw`; đổi tham số host có thể biến VM thành bộ định tuyến ngoài dự kiến. `ip netns exec` thực thi thay đổi trong namespace mạng được chọn.
+**Why not modify `net.ipv4.ip_forward` on the host?** The lab intends forwarding only inside `ns-fw`; changing the host sysctl could turn the VM into an unintended router. `ip netns exec` applies the change solely within the selected network namespace.
 
-### Bước 5 — Chạy dịch vụ thử nghiệm
+### Step 5 — Run the Test Service
 
-Trong **Terminal A**, tạo thư mục chỉ có nội dung lab rồi chạy server bên trong `ns-app`. Không phục vụ thư mục cá nhân hoặc thư mục chứa thông tin nhạy cảm.
+In **Terminal A**, create a directory containing only lab content and start the server inside `ns-app`. Never serve a personal directory or one containing sensitive information.
 
 ~~~bash
-# Trên Linux VM lab:
+# On the lab Linux VM:
 sudo mkdir -p /tmp/network-fw-lab-004-web
 printf 'FW-LAB-004 OK\n' | sudo tee /tmp/network-fw-lab-004-web/index.html
 
-# Giữ terminal này để chạy web server; Ctrl+C khi kết thúc.
+# Keep this terminal running the web server; Ctrl+C when finished.
 sudo ip netns exec ns-app python3 -m http.server 8080 \
   --bind 198.51.100.20 \
   --directory /tmp/network-fw-lab-004-web
 ~~~
 
-Trong **Terminal B**, trước khi tạo firewall, xác nhận topology và baseline. Dùng `sudo -i` để có shell root như các bước cấu hình ở trên.
+In **Terminal B**, before creating firewall rules, verify the topology and baseline. Use `sudo -i` for a root shell as in the setup steps above.
 
 ~~~bash
-# Khi chưa áp rule, IP forwarding đã được bật trong ns-fw.
+# Before rules are applied, IP forwarding is enabled in ns-fw.
 ip netns exec ns-client curl -sS --max-time 3 \
   http://198.51.100.20:8080/
 
@@ -232,26 +232,26 @@ ip netns exec ns-guest curl -sS --max-time 3 \
   http://198.51.100.20:8080/
 ~~~
 
-Cả hai dự kiến nhận nội dung `FW-LAB-004 OK` nếu kết nối hoạt động và không có cấu hình lọc khác. **Baseline minh họa lỗ hổng:** máy khách và mạng khách đều có thể truy cập cùng ứng dụng khi chưa có chính sách. Nếu baseline không hoạt động, sửa topology, route hoặc server trước; không lắp rule rồi quy mọi timeout cho firewall.
+Both are expected to return `FW-LAB-004 OK` if connectivity works and no other filtering exists. **The baseline demonstrates the vulnerability:** both client and guest networks can reach the same application when no policy is present. If the baseline fails, fix topology, routes, or the server first; do not apply rules and blame every timeout on the firewall.
 
-## 6. Triển khai nftables với default deny
+## 6. Deploying nftables with Default Deny
 
-### 6.1. Cấu trúc chính sách
+### 6.1. Policy Structure
 
-Nftables phân loại gói theo table, chain và rule. Trong bài:
+nftables classifies packets by tables, chains, and rules. In this lab:
 
-- `table inet lab_filter`: dùng họ `inet`, có thể định nghĩa rule IPv4/IPv6; chính lab chỉ gán IPv4.
-- `chain input`: gói tới chính firewall `ns-fw`; mặc định `drop`.
-- `chain forward`: gói đi ngang qua firewall giữa các namespace; mặc định `drop`.
-- `chain output`: gói mới do chính firewall khởi tạo; mặc định `drop`.
-- `ct state established,related`: cho phép phần traffic thuộc kết nối đã được theo dõi.
-- **Một rule cho phép**: client `192.0.2.10` đến app `198.51.100.20` TCP/8080, đúng interface và đúng trạng thái phiên mới.
+- `table inet lab_filter`: uses the `inet` family, capable of defining IPv4/IPv6 rules; the lab itself assigns only IPv4.
+- `chain input`: packets destined for the firewall `ns-fw` itself; default `drop`.
+- `chain forward`: packets traversing the firewall between namespaces; default `drop`.
+- `chain output`: new packets initiated by the firewall itself; default `drop`.
+- `ct state established,related`: permits traffic belonging to already tracked connections.
+- **One allow rule**: client `192.0.2.10` to app `198.51.100.20` TCP/8080, matching exact interfaces and new session state.
 
-**Không đặt `accept all` ở đầu chain.** Chỉ thêm những ngoại lệ có lý do rõ ràng; rule trong `forward` phải gắn với hướng, mạng nguồn/đích và dịch vụ cụ thể.
+**Do not put `accept all` at the top of a chain.** Only add exceptions with clear justification; rules in `forward` must bind to explicit direction, source/destination networks, and service.
 
-### 6.2. Tạo bộ quy tắc tối thiểu
+### 6.2. Create the Minimal Ruleset
 
-Trong **Terminal B** (root của VM lab), nạp ruleset **vào namespace `ns-fw`**, không chạy `nft flush ruleset` ở host.
+In **Terminal B** (root on the lab VM), load the ruleset **into the `ns-fw` namespace**; do not run `nft flush ruleset` on the host.
 
 ~~~bash
 ip netns exec ns-fw nft -f - <<'EOF'
@@ -264,7 +264,7 @@ table inet lab_filter {
     ct state invalid drop
     ct state established,related counter accept
 
-    # Không có rule cho phép phiên mới đến chính firewall.
+    # No rule permitting new sessions to the firewall itself.
   }
 
   chain forward {
@@ -274,10 +274,10 @@ table inet lab_filter {
     ct state invalid drop
     ct state established,related counter accept
 
-    # Chỉ client đã duyệt được gọi web server thử nghiệm.
+    # Only the approved client may call the test web server.
     iifname "fwc" oifname "fwa" ip saddr 192.0.2.10 ip daddr 198.51.100.20 tcp dport 8080 ct state new counter accept
 
-    # Đếm gói không khớp allow, sau đó áp default drop.
+    # Count packets not matching allow, then apply default drop.
     counter
   }
 
@@ -289,291 +289,291 @@ table inet lab_filter {
     ct state invalid drop
     ct state established,related counter accept
 
-    # Firewall không chủ động mở phiên mới trong lab.
+    # Firewall initiates no new sessions in this lab.
   }
 }
 EOF
 ~~~
 
-**Lưu ý về cú pháp:** mỗi rule nftables được viết trên một dòng trong tệp cấu hình gửi tới `nft -f`. Khác với dòng lệnh shell Bash, không dùng ký tự nối dòng Bash để chia nhỏ một rule trong tệp nftables. Nếu nạp ruleset báo lỗi, kiểm tra thông báo và phiên bản công cụ trước khi sửa; không chuyển thành “allow any” để chữa lỗi.
+**Syntax note:** each nftables rule is written on a single line in the configuration passed to `nft -f`. Unlike Bash command lines, do not use Bash line continuations to split a rule inside an nftables file. If loading the ruleset reports an error, inspect the error message and tool version before fixing; never change it to “allow any” to silence errors.
 
-### 6.3. Tại sao lại dùng conntrack?
+### 6.3. Why Use Conntrack?
 
-Khi client mở TCP đến app, gói SYN đầu đi theo chiều `client → app` khớp rule `ct state new`. Phần còn lại của phiên, bao gồm gói SYN-ACK và dữ liệu phản hồi từ app, được conntrack nhận diện là **established/related**, nên không cần một rule `app → client any port`.
+When the client opens TCP to the app, the first SYN packet traveling `client → app` matches the `ct state new` rule. The remainder of the session, including SYN-ACK and response data from the app, is recognized by conntrack as **established/related**, eliminating the need for a broad `app → client any port` rule.
 
-Gói mới từ app khởi tạo sang client (không thuộc phiên được cấp) **không** khớp rule cho phép; chính sách `forward drop` sẽ từ chối.
+A new packet initiated from the app toward the client (not part of an approved session) **will not** match the allow rule; the `forward drop` policy denies it.
 
-Hệ quả cần lưu ý: connection tracking giúp điều khiển trạng thái ở lớp mạng, **không xác thực người dùng hoặc quyền ứng dụng**. Một request tới cổng 8080 được firewall cho qua vẫn cần được ứng dụng kiểm tra quyền ở môi trường thật.
+Important caveat: connection tracking controls state at the network layer and **does not authenticate users or application privileges**. A request to port 8080 passed by the firewall still requires authorization checks by the application in a real environment.
 
-### 6.4. Kiểm tra ruleset có hiệu lực
+### 6.4. Inspect the Effective Ruleset
 
 ~~~bash
-# Chỉ đọc quy tắc bên trong namespace lab firewall.
+# Read rules ONLY inside the lab firewall namespace.
 ip netns exec ns-fw nft -a list table inet lab_filter
 
-# Xem các cặp veth và route của firewall.
+# Check firewall veth pairs and routes.
 ip -n ns-fw -br addr
 ip -n ns-fw route show
 ~~~
 
-Phải thấy ba chain có `policy drop`, rule `established,related`, một rule `tcp dport 8080` được phép và bộ đếm cuối chain `forward`. Nếu kết quả khác mục tiêu, dừng, xem bản cấu hình đang áp và chỉnh trong phạm vi lab.
+You should see three chains with `policy drop`, `established,related` rules, one allowed `tcp dport 8080` rule, and the trailing counter on `forward`. If the output differs from the objective, stop, inspect the loaded config, and adjust within lab scope.
 
-### 6.5. Giới hạn cấu hình thử nghiệm
+### 6.5. Limitations of the Test Configuration
 
-Không dùng toàn bộ ruleset này trên một firewall thật: các chain `input`/`output` mẫu sẽ khóa cả dịch vụ quản trị, DNS/NTP, log và các kết nối vận hành thiết yếu. Đặc biệt, `input policy drop` không phải cơ chế thay thế xác thực quản trị; trong production cần tạo đường quản trị được bảo vệ và kiểm chứng trước khi chặn mặc định.
+Do not deploy this entire ruleset verbatim on a real firewall: the sample `input`/`output` chains would block management services, DNS/NTP, logging, and essential operational connections. In particular, `input policy drop` is not a substitute for administrative authentication; production requires establishing protected, verified management paths before applying default drop.
 
-## 7. Xác minh với phép thử được phép và bị cấm
+## 7. Verification with Permitted and Forbidden Tests
 
-Mỗi phép thử cần ghi `test ID`, nguồn/đích, thời điểm, kết quả client, log/counter và kết luận. **Không dựa vào mỗi timeout:** timeout còn có thể do ứng dụng tắt hoặc route lỗi.
+Each test must record `test ID`, source/destination, timestamp, client result, logs/counters, and conclusion. **Do not rely solely on timeouts:** a timeout can also happen because the app is stopped or routes are broken.
 
-### 7.1. P1 — Máy khách được phép truy cập web
+### 7.1. P1 — Permitted Client Accesses Web Service
 
 ~~~bash
 ip netns exec ns-client curl -sS --connect-timeout 2 --max-time 5 \
   http://198.51.100.20:8080/
 ~~~
 
-**Mong đợi:** hiển thị `FW-LAB-004 OK`. Kiểm tra Terminal A có HTTP request và trong nftables counter của rule TCP/8080 tăng. Điều này chứng minh đường đi được cho phép trong **phạm vi thử nghiệm**, chưa chứng minh các kiểm soát khác như authentication hay TLS.
+**Expected:** prints `FW-LAB-004 OK`. Check Terminal A for the HTTP request and confirm the TCP/8080 rule counter in nftables increases. This proves the path is permitted within the **test scope**; it does not prove other controls such as authentication or TLS.
 
-### 7.2. N1 — Mạng khách bị chặn
+### 7.2. N1 — Guest Network Is Blocked
 
 ~~~bash
 ip netns exec ns-guest curl -sS --connect-timeout 2 --max-time 3 \
   http://198.51.100.20:8080/
 ~~~
 
-**Mong đợi:** kết nối timeout hoặc không thành công theo hành vi `drop`. Counter ở cuối `forward` có thể tăng. Đối chiếu với server ở Terminal A: không có HTTP request hoàn chỉnh từ guest. Nếu guest truy cập được, **FAIL** và phải kiểm tra xem có một route, bridge, ruleset hoặc allow rule ngoài dự kiến.
+**Expected:** connection times out or fails per `drop` behavior. The trailing counter in `forward` should increment. Cross-check the server in Terminal A: no completed HTTP request from guest. If guest succeeds, mark **FAIL** and check for an unexpected route, bridge, ruleset, or allow rule.
 
-### 7.3. N2 — Client hợp lệ nhưng sai cổng
+### 7.3. N2 — Valid Client, Wrong Port
 
 ~~~bash
 ip netns exec ns-client curl -sS --connect-timeout 2 --max-time 3 \
   http://198.51.100.20:8081/
 ~~~
 
-**Mong đợi:** kết nối không thành công; `8081` không được cấp trong allow rule. Trường hợp này quan trọng vì một thiết bị được phép truy cập một dịch vụ **không** được mặc định có quyền truy cập mọi cổng của đích.
+**Expected:** connection fails; `8081` is not granted in the allow rule. This case matters because a device allowed to reach one service **must not** by default gain access to every port on the destination.
 
-### 7.4. N3 — Server mở phiên mới về client
+### 7.4. N3 — Server Initiates New Session Back to Client
 
-Ví dụ một phép thử TCP từ app tới client trên cùng cổng 8080:
+For example, a TCP probe from app to client on the same port 8080:
 
 ~~~bash
 ip netns exec ns-app curl -sS --connect-timeout 2 --max-time 3 \
   http://192.0.2.10:8080/
 ~~~
 
-Kết nối không được cấp phép ở chiều `app → client`. Tuy nhiên, vì `ns-client` không chạy web server, một phép thử này **không đủ để phân biệt firewall drop với việc không có listener**. Hãy dùng counter và (nếu cần trong phần nâng cao) một listener vô hại trong `ns-client` để xác minh lớp firewall.
+Connections are not permitted in the `app → client` direction. However, because `ns-client` runs no web server, this single probe **cannot distinguish a firewall drop from having no listener**. Use counters and (if needed in the advanced section) a harmless listener inside `ns-client` to verify the firewall layer.
 
-### 7.5. N4 — Truy cập trực tiếp firewall bị chặn
+### 7.5. N4 — Direct Access to Firewall Is Blocked
 
 ~~~bash
 ip netns exec ns-client curl -sS --connect-timeout 2 --max-time 3 \
   http://192.0.2.1:22/
 ~~~
 
-Đây chỉ là phép thử hướng tới TCP/22 của `ns-fw`. Vì không có SSH server trên firewall trong lab, việc timeout hoặc lỗi kết nối **không chứng minh độc lập** chính sách `input drop` hoạt động. Đối chiếu ruleset `input policy drop`, thử với một dịch vụ đã biết đang lắng nghe nếu mở rộng lab và xác định vị trí enforcement.
+This only probes TCP/22 on `ns-fw`. Because no SSH server runs on the lab firewall, a timeout or connection failure **does not independently prove** the `input drop` policy works. Cross-check the `input policy drop` ruleset, test against a known listening service if extending the lab, and identify the enforcement point.
 
-### 7.6. Đọc counter sau thử nghiệm
+### 7.6. Read Counters After Testing
 
 ~~~bash
 ip netns exec ns-fw nft -a list chain inet lab_filter forward
 ip netns exec ns-fw nft -a list chain inet lab_filter input
 ~~~
 
-Ghi lại bộ đếm trước và sau từng phép thử để xác định rule nào nhận gói. Một gói được đếm không đồng nghĩa ứng dụng đã phục vụ thành công, và một bộ đếm `drop` tăng không tự chỉ ra danh tính người dùng. Cần kết hợp với kết quả trên client và server.
+Record counters before and after each test to determine which rule matched packets. A counted packet does not mean the application served a request, and an incremented `drop` counter does not automatically identify a user. Combine with client and server results.
 
-### Bảng báo cáo kỳ vọng
+### Expected Reporting Table
 
-| ID | Kết quả dự kiến | Bằng chứng tối thiểu | Đánh giá |
+| ID | Expected Outcome | Minimum Evidence | Assessment |
 |---|---|---|---|
-| P1 | HTTP/8080 từ client thành công | Response ứng dụng + allow counter | PASS nếu cả hai phù hợp |
-| N1 | Guest không truy cập được app | Guest test + drop counter + không có request tại server | PASS nếu không tồn tại đường bypass |
-| N2 | Client không truy cập TCP/8081 | Test port 8081 + drop counter | PASS nếu không có allow ngoài scope |
-| N3 | Server không được chủ động kết nối về client | Thử TCP có listener phù hợp + log/counter | Có thể INCONCLUSIVE nếu chưa tạo listener |
-| N4 | Không truy cập dịch vụ quản trị của firewall | Ruleset input + test dịch vụ có listener nếu thử mở rộng | Có thể INCONCLUSIVE nếu không có listener |
-| N5 | Guest không đi ngang tới client | Kết nối kiểm thử + drop counter | PASS trong phạm vi test |
+| P1 | HTTP/8080 from client succeeds | App response + allow counter | PASS if both match |
+| N1 | Guest cannot reach app | Guest test + drop counter + no server request | PASS if no bypass path exists |
+| N2 | Client cannot reach TCP/8081 | Port 8081 test + drop counter | PASS if no out-of-scope allow exists |
+| N3 | Server cannot initiate connections to client | TCP test with suitable listener + log/counter | May be INCONCLUSIVE without a listener |
+| N4 | No access to firewall management service | Input ruleset + listener-backed test if extended | May be INCONCLUSIVE without a listener |
+| N5 | Guest cannot move laterally to client | Test connection + drop counter | PASS within test scope |
 
-**Các bài N3/N4 đã được đánh dấu giới hạn** để không tạo một kết luận quá mức từ kết quả timeout.
+**Tests N3/N4 are flagged with their limitations** so overreaching conclusions are not drawn from timeouts.
 
-## 8. Giải thích phương án DROP, REJECT, LOG và cơ chế ghi nhận
+## 8. Explaining DROP, REJECT, LOG, and Recording Mechanisms
 
-### 8.1. Drop hay reject?
+### 8.1. Drop or Reject?
 
-- `drop` phù hợp với chính sách không cung cấp thêm phản hồi cho luồng bị cấm; client thường đợi hết thời gian.
-- `reject` hữu ích trong một số mạng nội bộ cần phản hồi nhanh để khắc phục lỗi. Tuy nhiên phải chọn thông báo từ chối phù hợp giao thức và không tiết lộ thông tin không cần thiết.
-- Với default deny, có thể dùng `policy drop` và các rule `reject` cụ thể cho một số vùng **sau khi đánh giá**; không có quy tắc “luôn dùng drop” hay “luôn dùng reject” cho mọi môi trường.
+- `drop` suits policies that provide no feedback to forbidden flows; clients typically wait until timeout.
+- `reject` is useful in some internal networks needing fast feedback for troubleshooting. However, you must pick protocol-appropriate rejection messages and avoid leaking unnecessary information.
+- With default deny, you can use `policy drop` alongside specific `reject` rules for certain zones **after evaluation**; there is no universal “always drop” or “always reject” rule for every environment.
 
-### 8.2. Logging có giới hạn
+### 8.2. Rate-Limited Logging
 
-Ghi log mọi gói bị chặn trên mạng bận có thể gây quá tải CPU, I/O và SIEM. Trong lab, có thể bật log **có rate limit** để quan sát; chỉ bật ở VM thử nghiệm:
+Logging every blocked packet on a busy network can overload CPU, I/O, and SIEM. In the lab, you can enable **rate-limited logging** for observation; enable only on the test VM:
 
 ~~~bash
-# Nối vào cuối chain forward, trước verdict mặc định drop.
+# Append to the end of the forward chain, before the default drop verdict.
 ip netns exec ns-fw nft add rule inet lab_filter forward \
   limit rate 2/minute log prefix "FWLAB-DENY " level info
 ~~~
 
-Log kernel có thể hiển thị ở nhật ký **VM host** tùy cấu hình syslog/journald, dù gói được xử lý trong namespace. Lệnh này **không thay đổi** verdict `drop` của chain. `limit` chỉ hạn chế tần suất log, không làm giới hạn tốc độ truyền của các luồng đã được allow.
+Kernel logs may appear in the **host VM's** logs depending on syslog/journald configuration, even though packets are processed inside the namespace. This rule **does not change** the chain's `drop` verdict. `limit` only caps log frequency, not the throughput of allowed flows.
 
-Có thể kiểm tra trên VM thử nghiệm:
+Check on the test VM:
 
 ~~~bash
 journalctl -k -n 50 --no-pager
 ip netns exec ns-fw nft -a list chain inet lab_filter forward
 ~~~
 
-**Lưu ý:** nhật ký kernel thường chứa thông tin của hệ thống VM, nên chỉ thu và chia sẻ những dòng cần thiết; không công bố IP, thông tin nhận dạng, dữ liệu nhạy cảm của mạng thật.
+**Note:** kernel logs often contain VM system information, so capture and share only the necessary lines; never publish real network IPs, identifiers, or sensitive data.
 
-### 8.3. Cách đánh giá cảnh báo
+### 8.3. How to Evaluate Alerts
 
-Một kết nối bị chặn có thể là lỗi cấu hình, phần mềm đang chạy sai, thiết bị mới hoặc hoạt động độc hại. Không tự phân loại một drop là xâm nhập. Những dấu hiệu đáng ưu tiên gồm số lượng nguồn/đích bất thường, port quản trị, đường đi vượt phân đoạn, thời điểm phát sinh, identity và các sự kiện trên endpoint.
+A blocked connection may stem from misconfiguration, misbehaving software, a new device, or malicious activity. Do not automatically classify every drop as an intrusion. Higher-priority indicators include unusual source/destination counts, management ports, cross-segment paths, timing, identity, and correlated endpoint events.
 
-## 9. Gỡ lab và rollback an toàn
+## 9. Lab Teardown and Safe Rollback
 
-Điểm mạnh của network namespace lab là **không đòi hỏi chỉnh firewall host**. Sau khi lưu bằng chứng và ngừng server ở Terminal A bằng **Ctrl+C**, trong Terminal B, chỉ xóa những namespace đã tạo cho bài này:
+A major advantage of a network namespace lab is **not needing to touch the host firewall**. After saving evidence and stopping the server in Terminal A with **Ctrl+C**, in Terminal B delete only the namespaces created for this lesson:
 
 ~~~bash
-# Kiểm tra danh sách và bảo đảm đúng các namespace do lab tạo.
+# Inspect the list and ensure these are only the lab-created namespaces.
 ip netns list
 
-# Chỉ thực hiện sau khi chắc chắn đây là namespace của bài học.
+# Run ONLY after confirming these belong to this lesson.
 for ns in ns-client ns-app ns-guest ns-fw; do
   ip netns del "$ns"
 done
 
-# Kiểm tra lại: các tên lab phải biến mất.
+# Re-check: lab names must be gone.
 ip netns list
 ~~~
 
-Khi xóa namespace, những veth interfaces bên trong sẽ được kernel dọn cùng namespace nếu không còn tiến trình giữ namespace. Nếu còn tiến trình, lệnh `ip netns del` có thể không giải phóng ngay mọi tài nguyên; cần dừng process thuộc bài lab rồi xác minh. **Không chạy `nft flush ruleset` trên host** để “dọn sạch”; nó có thể phá firewall host ngoài phạm vi bài học.
+When deleting a namespace, internal veth interfaces are cleaned up by the kernel with the namespace if no processes still hold references to it. If a process remains, `ip netns del` may not immediately release all resources; stop lab processes first and verify. **Never run `nft flush ruleset` on the host** to “clean up”; it can wipe host firewalls outside the scope of this lesson.
 
-Thư mục chứa trang web giả của lab không thuộc namespace, có thể xóa thủ công khi chắc chắn chỉ chứa nội dung do bài học tạo:
+The directory holding the dummy lab web page sits outside the namespaces and can be removed manually once confirmed to contain only lesson artifacts:
 
 ~~~bash
-# Chỉ xóa đúng file và thư mục thử nghiệm khi không còn dùng.
+# Delete ONLY the test file and directory when no longer needed.
 sudo rm -f /tmp/network-fw-lab-004-web/index.html
 sudo rmdir /tmp/network-fw-lab-004-web
 ~~~
 
-Không dùng `rm -rf` trên thư mục khác. Nếu tên namespace hoặc thư mục đã tồn tại trước khi bắt đầu, **không áp dụng các lệnh cleanup mẫu lên tài nguyên đó**.
+Do not run `rm -rf` on other directories. If namespace or directory names already existed before starting, **do not apply sample cleanup commands to those resources**.
 
-### Trong sản xuất, rollback phải khác
+### In Production, Rollback Must Differ
 
-Với một firewall thật, rollback cần khôi phục **đúng rule/commit đã thay đổi** và không ghi đè thay đổi hợp lệ của nhóm khác. Trước khi chuyển policy sang default deny, luôn có:
+On a real firewall, rollback must restore **the exact rule/commit that changed** without overwriting valid changes made by other teams. Before switching a policy to default deny, always ensure:
 
-- Backup cấu hình và revision được xác nhận.
-- Kênh console/OOB hoặc management VLAN không phụ thuộc luồng sắp khóa.
-- Danh sách dependency, cửa sổ thay đổi, phê duyệt và người chịu trách nhiệm.
-- Kế hoạch dừng/khôi phục nếu mất liên lạc, làm hỏng DNS/VPN, thay đổi NAT hoặc phá dịch vụ quan trọng.
-- Positive/negative tests từ nhiều vùng, kể cả failover và IPv6 khi có.
+- Verified configuration backup and revision.
+- Console/OOB access or a management VLAN independent of the paths being locked down.
+- Dependency list, change window, approvals, and accountable owners.
+- Stop/recovery plan if connectivity drops, DNS/VPN breaks, NAT changes, or critical services fail.
+- Positive/negative tests from multiple zones, including failover and IPv6 where present.
 
-## 10. Chuyển từ lab sang thiết kế mạng thực tế
+## 10. Transitioning from Lab to Real Network Design
 
-Trong môi trường thật, default deny phải dựa trên **ma trận luồng nghiệp vụ**, không phải sao chép ruleset của bài học.
+In a real environment, default deny must be driven by a **business flow matrix**, not by copying this lesson's ruleset.
 
-### 10.1. Kiểm kê luồng và chủ sở hữu
+### 10.1. Inventory Flows and Owners
 
-Cần biết:
+You need to know:
 
-- Tài sản/ứng dụng được phép tạo phiên mới đến những đích nào.
-- Giao thức, port, chiều, định danh nguồn, chứng chỉ và loại quyền cần thiết.
-- Các luồng vận hành: DNS, DHCP, NTP, IdP/RADIUS, SSH/HTTPS quản trị, syslog/SIEM, backup, monitoring, PKI, update repositories.
-- Các luồng hiếm: failover, disaster recovery, job định kỳ, thay chứng chỉ, backup/restore, scaling.
-- Đường Internet, VLAN nội bộ, cloud VPC/VNet, private endpoint, VPN, Wi-Fi và tenant khác.
+- Which destinations each asset/application is allowed to open new sessions toward.
+- Protocol, port, direction, source identity, certificates, and required permissions.
+- Operational flows: DNS, DHCP, NTP, IdP/RADIUS, admin SSH/HTTPS, syslog/SIEM, backup, monitoring, PKI, update repositories.
+- Infrequent flows: failover, disaster recovery, scheduled jobs, certificate rotation, backup/restore, scaling.
+- Internet paths, internal VLANs, cloud VPCs/VNets, private endpoints, VPN, Wi-Fi, and other tenants.
 
-Không thấy lưu lượng trong 15 phút **không chứng minh** dịch vụ không cần; việc thu baseline phải đủ chu kỳ hoạt động, kết hợp chủ hệ thống và kế hoạch DR.
+Seeing no traffic for 15 minutes **does not prove** a service is unneeded; baseline collection must span full operating cycles, combined with system owners and DR plans.
 
-### 10.2. Phân biệt ba loại traffic
+### 10.2. Distinguish Three Traffic Types
 
-1. **Input:** vào chính firewall/router/VM; đặc biệt nhạy cảm ở management plane. Cho phép quản trị từ bastion/VLAN quản trị có xác thực, không mở SSH từ mọi nguồn.
-2. **Forward:** đi xuyên qua thiết bị kiểm soát. Thiết kế theo cặp nguồn–đích–dịch vụ, phân đoạn và danh tính nếu có hỗ trợ.
-3. **Output:** do chính firewall/host khởi tạo. Trong production có thể cần NTP, DNS, syslog, giám sát và cập nhật; `output drop` mà không thiết kế rule cần thiết có thể làm hỏng vận hành.
+1. **Input:** destined for the firewall/router/VM itself; especially sensitive on the management plane. Permit management from an authenticated bastion/management VLAN, never open SSH to all sources.
+2. **Forward:** passing through the control device. Design by source–destination–service tuple, segmentation, and identity where supported.
+3. **Output:** initiated by the firewall/host itself. Production may need NTP, DNS, syslog, monitoring, and updates; `output drop` without designing required rules can break operations.
 
-**Bộ rule lab khóa tất cả phiên mới từ chính firewall** vì firewall namespace không cần gọi dịch vụ ngoài. Đây không phải cấu hình production mặc định có thể áp trên mọi router/firewall.
+**The lab ruleset blocks all new sessions from the firewall itself** because the firewall namespace needs no external services. This is not a default production config suitable for every router/firewall.
 
-### 10.3. IPv4 và IPv6
+### 10.3. IPv4 and IPv6
 
-Bài lab dùng địa chỉ IPv4; table `inet` không có nghĩa đã thiết kế đủ chính sách IPv6. Trên mạng thật cần xem:
+The lab uses IPv4 addresses; using `table inet` does not mean IPv6 policy is complete. On real networks, address:
 
-- IPv6 addressing, route, prefix delegation, RA/ND, DNS AAAA và kết nối trực tiếp.
-- Quy tắc tương ứng cho luồng IPv6, không vô tình có một allow rộng hơn IPv4.
-- ICMPv6 cần thiết cho hoạt động mạng; **chặn toàn bộ ICMPv6 có thể làm hỏng Neighbor Discovery và Path MTU Discovery**.
-- Thiết bị có thể hỗ trợ IPv6 ngay cả khi đội vận hành chỉ kiểm thử IPv4.
+- IPv6 addressing, routing, prefix delegation, RA/ND, DNS AAAA, and direct connectivity.
+- Matching rules for IPv6 flows so you do not accidentally leave a broader allow than IPv4.
+- Necessary ICMPv6 for network operation; **blocking all ICMPv6 can break Neighbor Discovery and Path MTU Discovery**.
+- Devices may support IPv6 even if operators only test IPv4.
 
-Không tự sao chép `ip saddr`/IPv4 rules sang IPv6 bằng cách thay chuỗi địa chỉ; kiểm tra semantics và lưu lượng điều khiển của IPv6.
+Do not mechanically copy `ip saddr`/IPv4 rules to IPv6 by swapping address strings; verify IPv6 semantics and control traffic.
 
-### 10.4. DNS, VPN và Wi-Fi
+### 10.4. DNS, VPN, and Wi-Fi
 
-- **DNS:** client chỉ được hỏi resolver được phép; xem TCP/UDP 53, DoT/DoH và lưu lượng trả lời, logging, DNS filtering. Nếu không có DNS, một phép thử bằng IP trực tiếp có thể thành công nhưng ứng dụng vẫn không hoạt động.
-- **VPN:** có MFA không có nghĩa tài khoản được phép truy cập cả LAN. Luồng mới phải giới hạn theo nhóm/người dùng/thiết bị, subnet, ứng dụng và phiên.
-- **Wi-Fi/NAC:** guest và IoT cần vùng riêng; khi RADIUS/802.1X lỗi, không tự cấp full corporate VLAN. Lưu lượng của guest tới management hoặc DB cần âm tính khi kiểm thử.
-- **IDS/IPS:** default deny giảm đường không cần thiết, nhưng traffic được allow vẫn cần giám sát và kiểm tra ở lớp phù hợp. Trong failover, tuyến mới không được bỏ qua chính sách bắt buộc.
+- **DNS:** clients may query only permitted resolvers; account for TCP/UDP 53, DoT/DoH, return traffic, logging, and DNS filtering. Without DNS, direct-IP tests might succeed while applications still fail.
+- **VPN:** passing MFA does not mean an account may access the entire LAN. New flows must be restricted by group/user/device, subnet, application, and session.
+- **Wi-Fi/NAC:** guest and IoT require separate zones; when RADIUS/802.1X fails, never fail open into the full corporate VLAN. Guest traffic to management or DB must test negative.
+- **IDS/IPS:** default deny removes unneeded paths, yet allowed traffic still needs monitoring and inspection at the proper layer. During failover, the backup path must not bypass mandatory policies.
 
-### 10.5. Cloud và Kubernetes
+### 10.5. Cloud and Kubernetes
 
-| Nền tảng | Điểm thực thi | Điểm dễ nhầm |
+| Platform | Enforcement Point | Common Pitfall |
 |---|---|---|
-| Cloud security group | Ingress/egress với các semantics stateful theo nền tảng | Một allow mới không tự thay thế allow rộng cũ; phải xem **effective policy** |
-| Subnet NACL / NSG | Kiểm soát vùng mạng, có thể stateless hoặc stateful tùy dịch vụ | Thứ tự rule, chiều trả lời và ưu tiên khác nhau theo sản phẩm |
-| Network virtual appliance | Firewall trong tuyến nội bộ/cloud | Route failover có thể đi vòng appliance nếu cấu hình sai |
-| Kubernetes NetworkPolicy | Quy tắc ingress/egress trên pod theo selector | Cần CNI hỗ trợ; nhiều allow policies có thể cộng gộp |
-| Service mesh/mTLS | Xác thực, ủy quyền workload/application | Không thay cho route/security group ở mọi lớp |
-| Host firewall | Luồng đến/from chính VM | VM có thể có nhiều NIC, IPv6, container và port published |
+| Cloud security group | Ingress/egress with platform-specific stateful semantics | A new narrow allow does not replace an old broad allow; inspect **effective policy** |
+| Subnet NACL / NSG | Network-zone control, stateless or stateful depending on service | Rule order, return direction, and precedence differ by product |
+| Network virtual appliance | Firewall on internal/cloud paths | Failover routing can bypass the appliance if misconfigured |
+| Kubernetes NetworkPolicy | Pod ingress/egress rules by selector | Requires CNI support; multiple allow policies combine additively |
+| Service mesh/mTLS | Workload/application authentication and authorization | Does not replace routing/security groups at every layer |
+| Host firewall | Flows to/from the VM itself | VMs may have multiple NICs, IPv6, containers, and published ports |
 
-Với Kubernetes, triển khai default-deny ingress/egress cho pod cần **thêm các luồng cho DNS và dependency thực sự**. Không áp policy chặn hết egress trên production mà chưa kiểm thử resolution, API, telemetry và các dịch vụ hỗ trợ.
+In Kubernetes, deploying default-deny ingress/egress for pods requires **adding flows for DNS and real dependencies**. Never apply blanket egress-blocking policies in production without testing resolution, APIs, telemetry, and supporting services.
 
-## 11. Mở rộng lab theo từng cấp độ
+## 11. Progressive Lab Extensions
 
-### Bài nâng cao A — Thay allow rộng bằng danh sách chính xác
+### Extension A — Replace Narrow Allow with Broad Range
 
-Thử thay `ip saddr 192.0.2.10` bằng một subnet lớn để quan sát nguy cơ: guest vẫn bị chặn do interface khác, nhưng một máy khác xuất hiện trong cùng client subnet có thể được cấp quyền quá mức. Sau đó đưa rule về /32.
+Try replacing `ip saddr 192.0.2.10` with a larger subnet to observe the risk: guest remains blocked by interface, yet another host appearing in the client subnet gains excessive privileges. Then revert the rule to `/32`.
 
-**Mục tiêu:** hiểu sự khác biệt giữa một host và cả CIDR, cũng như vai trò của interface/zone. Không nhất thiết phải chạy với toàn bộ mạng ngoài lab.
+**Objective:** understand the difference between a single host and an entire CIDR, plus the role of interfaces/zones. There is no need to run against networks outside the lab.
 
-### Bài nâng cao B — Thêm DNS có chủ đích
+### Extension B — Add Purposeful DNS
 
-Thiết kế thêm resolver namespace riêng (chỉ trong lab), cấp một luồng UDP/TCP 53 cần thiết và kiểm thử rằng DNS tới resolver ngoài phạm vi bị chặn. Phân biệt ứng dụng hoạt động bằng IP và hoạt động bằng tên miền.
+Design an isolated lab resolver namespace, grant one necessary UDP/TCP 53 flow, and verify DNS to out-of-scope resolvers is blocked. Contrast applications working by IP versus by domain name.
 
-**Mục tiêu:** default deny không thể chỉ nhìn port của dịch vụ chính; nó còn phải xét dependency và cách dịch vụ định danh đích.
+**Objective:** default deny cannot look only at the primary service port; it must account for dependencies and how services resolve destinations.
 
-### Bài nâng cao C — Quản trị firewall qua một vùng riêng
+### Extension C — Manage the Firewall via a Separate Zone
 
-Tạo namespace quản trị với một cặp veth mới và SSH daemon thử nghiệm có cấu hình riêng, chỉ cho phép nguồn quản trị định danh rõ ràng. Kiểm chứng từ client và guest không đăng nhập được; tài khoản quản trị có ghi log và quyền hạn phù hợp.
+Create a management namespace with a new veth pair and a separately configured test SSH daemon, allowing only an explicitly identified management source. Verify client and guest cannot log in; the admin account has proper logging and scoped privileges.
 
-**Mục tiêu:** tách management plane khỏi data plane. Đừng vô tình mở SSH của host hoặc sử dụng mật khẩu mặc định.
+**Objective:** separate the management plane from the data plane. Do not accidentally expose the host's SSH or use default passwords.
 
-### Bài nâng cao D — Phát hiện quét cổng nhẹ và quan sát drop
+### Extension D — Light Port-Scan Detection and Drop Observation
 
-Trong phạm vi lab đã được phê duyệt, tạo một số kết nối TCP thử tới các port không được cho phép; kiểm tra counter/log có rate limit, phân biệt kết nối bị chặn với server không có listener.
+Within approved lab scope, initiate a few test TCP connections to disallowed ports; inspect rate-limited counters/logs and distinguish blocked connections from a server with no listener.
 
-**Mục tiêu:** chuyển từ cấu hình chính sách sang kiểm chứng và giám sát. Không tự quét hệ thống ngoài lab.
+**Objective:** move from configuring policy to verification and monitoring. Never scan systems outside the lab.
 
-### Bài nâng cao E — Kiểm chứng failover và policy parity
+### Extension E — Verify Failover and Policy Parity
 
-Dựng thêm một firewall namespace dự phòng với cùng policy trong môi trường mô phỏng đã lên kế hoạch. Chuyển route thử từ firewall A sang firewall B, kiểm tra P1 vẫn hoạt động và N1/N2 vẫn bị chặn. Tính cả mất session, khả năng failback và telemetry.
+Stand up a backup firewall namespace with identical policies in the planned simulation environment. Fail routes over from firewall A to firewall B, verify P1 still works and N1/N2 stay blocked. Account for session loss, failback capability, and telemetry.
 
-**Mục tiêu:** một đường dự phòng không được trở thành đường vòng qua firewall.
+**Objective:** a redundant path must never become a firewall bypass.
 
-## 12. Những lỗi thường gặp khi dùng default deny
+## 12. Common Mistakes When Using Default Deny
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Bật `drop` ngay trên máy production đang SSH mà không có ngoại lệ/OOB | Mất quyền quản trị hoặc gián đoạn dịch vụ | Có console/OOB, backup, rule management trước, commit-confirmed nếu hỗ trợ |
-| Dùng `allow any` để “khắc phục” outage | Phá nguyên tắc tối thiểu và tạo đường lan truyền | Xác định đúng nguồn/đích/port/identity và cấp có thời hạn |
-| Chỉ test kết nối thành công | Không thấy guest/user đi vào vùng nhạy cảm | Chạy **negative tests** cùng với positive tests |
-| Tin timeout là do firewall | Có thể do route, DNS, host/port không chạy | Đối chiếu listener, route, rule counter và log tại enforcement point |
-| Không xét established/related | Phản hồi kết nối hợp lệ bị rớt hoặc mở chiều về quá rộng | Dùng stateful rule có kiểm soát, hiểu giao thức |
-| Chặn toàn bộ ICMP/ICMPv6 | Chẩn đoán khó và IPv6 có thể hỏng ND/PMTUD | Thiết kế thông báo điều khiển cần thiết theo nền tảng |
-| Chỉ bảo vệ north-south | Lưu lượng giữa các vùng hoặc cùng subnet có thể không đi qua firewall | Đặt segmentation/host controls và sensor ở nơi có đường đi |
-| Bỏ qua NAT, IPv6, container, cloud peering | Quy tắc nhìn đúng nhưng không khớp luồng thực tế | Kiểm tra địa chỉ tại điểm thực thi và các đường thay thế |
-| Không có logging/expiry | Không biết rule đã dùng ra sao, ngoại lệ tồn tại quá lâu | Có owner, audit, counter, log rate limit, review định kỳ |
-| Rollback bằng `flush ruleset` trên host | Xóa cả firewall bảo vệ host hoặc rule của ứng dụng khác | Chỉ rollback đúng table/chain/rule đã thay đổi theo change record |
-| Chỉ dựa trên IP | Máy bị chiếm trong dải được cấp vẫn sử dụng kết nối hợp lệ | Thêm xác thực, TLS/mTLS, quyền ứng dụng, device posture và EDR |
-| Copy lệnh lab vào production | Khóa DNS/NTP/VPN, SSH và monitoring | Dựng ma trận dependency, staging, phê duyệt và triển khai từng bước |
+| Enabling `drop` directly on a production host over SSH without exceptions/OOB | Loss of management access or service outage | Have console/OOB, backups, management rule first, commit-confirmed if supported |
+| Using `allow any` to “fix” an outage | Breaks least privilege and opens lateral paths | Identify exact source/destination/port/identity and grant time-bound access |
+| Testing only successful connections | Fails to spot guest/user reaching sensitive zones | Run **negative tests** alongside positive tests |
+| Assuming timeouts mean firewall blocks | Could be routing, DNS, or stopped host/port | Cross-check listener, route, rule counters, and logs at enforcement point |
+| Ignoring established/related | Valid return traffic drops or return path opened too broadly | Use stateful rules carefully and understand protocols |
+| Blocking all ICMP/ICMPv6 | Hard diagnostics and IPv6 ND/PMTUD may break | Allow necessary control messages per platform |
+| Protecting only north–south | Intra-zone or same-subnet traffic bypasses perimeter firewall | Deploy segmentation/host controls and sensors along internal paths |
+| Ignoring NAT, IPv6, containers, cloud peering | Rules look right yet fail to match actual flows | Inspect addresses at enforcement point and alternate paths |
+| No logging/expiry | Unknown rule usage and stale exceptions lingering | Assign owners, audits, counters, rate-limited logs, periodic reviews |
+| Rolling back via `flush ruleset` on host | Wipes host protection or other application rules | Roll back only the exact modified table/chain/rule per change record |
+| Relying purely on IP | Compromised host in allowed range still uses valid connections | Add authentication, TLS/mTLS, app authz, device posture, and EDR |
+| Copying lab commands to production | Breaks DNS/NTP/VPN, SSH, and monitoring | Build dependency matrix, stage, get approval, and roll out incrementally |
 
-## 13. Khung báo cáo kết quả dự án
+## 13. Project Results Report Template
 
-Người học nộp một báo cáo ngắn nhưng có chứng cứ, chẳng hạn:
+Learners submit a concise, evidenced report such as:
 
 ~~~yaml
 lab_id: "FW-DEFAULT-DENY-004"
@@ -612,46 +612,46 @@ remaining_risks:
   - "IPv6 and production service dependencies are outside base lab"
 ~~~
 
-Các giá trị `pending` phải được cập nhật dựa trên **kết quả học viên tự quan sát**; không ghi `PASS` nếu chưa chạy hoặc chưa có chứng cứ. Báo cáo nên bổ sung timestamp, ảnh chụp/log cần thiết, phiên bản công cụ, đường dẫn evidence có quyền truy cập phù hợp và các lỗi gặp phải khi khôi phục.
+`pending` values must be updated from **results observed directly by the learner**; never mark `PASS` before running or without evidence. The report should include timestamps, necessary captures/logs, tool versions, properly access-controlled evidence paths, and any issues encountered during recovery.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-| Hạng mục | Trọng số gợi ý | Điều kiện đạt |
+| Category | Suggested Weight | Passing Condition |
 |---|---:|---|
-| Topology và baseline | 20% | Namespace/route đúng, thấy guest ban đầu có thể truy cập app |
-| Rule default deny | 25% | Ba chain có `policy drop`, allow theo đúng luồng P1 |
-| Phép thử và đối chiếu bằng chứng | 25% | P1 thành công; N1/N2 bị chặn; có rule counters/log phù hợp |
-| Phân tích bảo mật | 15% | Nêu được giới hạn IP/port, stateful tracking, identity/TLS/IPv6 |
-| Cleanup và rollback | 15% | Dọn đúng namespace của bài, không sửa firewall host |
+| Topology and baseline | 20% | Namespaces/routes accurate; guest initially observed reaching app |
+| Default deny rules | 25% | Three chains have `policy drop`; allow matches exact P1 flow |
+| Tests and evidence correlation | 25% | P1 succeeds; N1/N2 blocked with matching rule counters/logs |
+| Security analysis | 15% | Explains IP/port limits, stateful tracking, identity/TLS/IPv6 |
+| Cleanup and rollback | 15% | Removes only lab namespaces without touching host firewall |
 
-Tỷ trọng chỉ phục vụ hướng dẫn học; giảng viên có thể điều chỉnh. Một thử nghiệm không có âm tính hợp lệ **chưa chứng minh được** default deny hoạt động như thiết kế.
+Weights are for learning guidance only; instructors may adjust. A test suite lacking valid negative tests **has not proven** default deny functions as designed.
 
-## 14. Checklist thực hành
+## 14. Practice Checklist
 
-- [ ] Bài thử nằm trên VM Linux cô lập, có quyền quản trị và cách phục hồi.
-- [ ] Đã kiểm tra namespace name chưa được sử dụng trước khi tạo.
-- [ ] Đã dựng đúng ba cặp veth và route qua `ns-fw`, không có bridge nối tắt.
-- [ ] Đã quan sát baseline khi chưa cài nftables policy.
-- [ ] Đã nạp ruleset chỉ trong `ns-fw` và xác minh `input/forward/output policy drop`.
-- [ ] Rule cho phép chỉ khớp nguồn, đích, hướng và TCP/8080 được phê duyệt.
-- [ ] `ct state established,related` cho phép phản hồi của phiên hợp lệ.
-- [ ] P1 thành công, N1/N2 bị chặn với counter và bằng chứng từ server.
-- [ ] N3/N4 có kết luận theo đúng giới hạn của phương pháp thử, không suy đoán từ timeout.
-- [ ] Đã xem rủi ro IP spoofing, quyền ứng dụng, TLS, DNS, VPN, IPv6 và các lớp bổ sung.
-- [ ] Đã ghi log/báo cáo, dừng web server và xóa đúng tài nguyên lab.
-- [ ] Có phương án triển khai production riêng với owner, approval, dependency và rollback.
+- [ ] Exercise runs on an isolated Linux VM with admin rights and recovery method.
+- [ ] Verified namespace names were unused before creating them.
+- [ ] Built three veth pairs and routed through `ns-fw`, with no shortcut bridge.
+- [ ] Observed baseline before installing nftables policy.
+- [ ] Loaded ruleset only inside `ns-fw` and verified `input/forward/output policy drop`.
+- [ ] Allow rule matches only approved source, destination, direction, and TCP/8080.
+- [ ] `ct state established,related` permits responses of legitimate sessions.
+- [ ] P1 succeeds, N1/N2 blocked with counters and server-side evidence.
+- [ ] N3/N4 conclusions stay within method limits without guessing from timeouts.
+- [ ] Evaluated IP spoofing, app authorization, TLS, DNS, VPN, IPv6, and supplementary layers.
+- [ ] Saved logs/report, stopped web server, and deleted exact lab resources.
+- [ ] Separate production rollout plan exists with owner, approval, dependencies, and rollback.
 
-## 15. Câu hỏi tự kiểm tra và bài tập
+## 15. Self-Check Questions and Exercises
 
-1. Vì sao default deny có ý nghĩa hơn việc “chặn một danh sách cổng nguy hiểm”? Nó có hạn chế gì nếu chỉ dùng IP/port?
-2. Phân biệt `input`, `forward`, `output` tại firewall Linux. Nếu chặn `output` của một firewall thật, dịch vụ vận hành nào có thể bị ảnh hưởng?
-3. Giải thích vì sao client được mở phiên mới TCP/8080 nhưng server không được tự khởi tạo mọi phiên về client.
-4. Nếu guest timeout tới app, những bằng chứng nào giúp kết luận firewall đã chặn thay vì ứng dụng bị tắt?
-5. Khi subnet App tăng từ 2 máy lên 200 máy, cấp toàn bộ CIDR làm source của rule có hệ quả gì? Có cách định danh nào tốt hơn?
-6. Nếu ứng dụng cần thêm DNS và NTP, bạn sẽ lập ma trận luồng và kiểm thử các dependency như thế nào trước khi thêm rule?
-7. Vì sao dùng `table inet` không có nghĩa chính sách IPv6 của bài đã hoàn chỉnh?
-8. Một route failover chuyển traffic sang router bỏ qua firewall chính. Cần phép thử âm tính nào để phát hiện?
-9. Với Kubernetes, tại sao chỉ tạo một NetworkPolicy tên “default-deny” chưa chắc đã bảo đảm hiệu lực? Bạn cần xác minh gì về CNI và tập policy khác?
-10. Hãy thiết kế phiên bản production của lab: tách user/guest/app/DB/management, sử dụng HTTPS, xác thực ứng dụng, logging, owner, rollback và kiểm thử trước/sau khi áp chính sách.
+1. Why is default deny more meaningful than “blocking a list of dangerous ports”? What are its limitations if relying only on IP/port?
+2. Distinguish `input`, `forward`, and `output` on a Linux firewall. If you block `output` on a real firewall, which operational services might break?
+3. Explain why the client may open new TCP/8080 sessions while the server is not allowed to initiate arbitrary sessions back to the client.
+4. If guest times out reaching the app, what evidence lets you conclude the firewall blocked it rather than the app being down?
+5. When the App subnet grows from 2 hosts to 200 hosts, what is the consequence of granting the entire CIDR as a rule source? What better identification methods exist?
+6. If the application also needs DNS and NTP, how will you update the flow matrix and test those dependencies before adding rules?
+7. Why does using `table inet` not mean the lesson's IPv6 policy is complete?
+8. A failover route shifts traffic onto a router bypassing the main firewall. Which negative test would detect this?
+9. In Kubernetes, why does merely creating a NetworkPolicy named “default-deny” not guarantee enforcement? What must you verify about the CNI and other policies?
+10. Design a production version of this lab: separate user/guest/app/DB/management, use HTTPS, app authentication, logging, owners, rollback, and pre/post-policy tests.
 
-**Điểm cần nhớ:** default deny là **một nguyên tắc kiểm soát đường đi**, không phải một câu lệnh thần kỳ. Một firewall đáng tin phải có danh sách luồng được phê duyệt, quy tắc cho phép tối thiểu, xử lý trạng thái kết nối đúng, phép thử chứng minh cả **luồng hợp lệ hoạt động** lẫn **luồng ngoài phạm vi bị chặn**, và kế hoạch khôi phục an toàn khi có lỗi.
+**Key takeaway:** default deny is **a path-control principle**, not a magic command. A trustworthy firewall requires an approved flow list, minimal allow rules, proper connection state handling, tests proving both **legitimate flows work** and **out-of-scope flows are blocked**, and a safe recovery plan when errors occur.

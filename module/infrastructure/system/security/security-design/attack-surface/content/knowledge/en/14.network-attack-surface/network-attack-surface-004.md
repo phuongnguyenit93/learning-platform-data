@@ -1,35 +1,35 @@
-# Certificate endpoint
+# Certificate Endpoint
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể nhận diện các endpoint liên quan đến chứng thư số trong bề mặt tấn công mạng, phân biệt endpoint phục vụ TLS với endpoint của CA, RA, ACME, OCSP và CRL, đồng thời đánh giá cách chứng thư được cấp, phân phối, xác minh, gia hạn và thu hồi. Bạn cũng sẽ biết cách kiểm kê trust chain, kiểm soát private key, bảo vệ API cấp phát chứng thư, cấu hình mTLS, theo dõi lỗi vòng đời và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to identify certificate-related endpoints in the network attack surface, distinguish TLS serving endpoints from CA, RA, ACME, OCSP, and CRL endpoints, and evaluate how certificates are issued, distributed, verified, renewed, and revoked. You will also know how to inventory trust chains, protect private keys, secure certificate issuance APIs, configure mTLS, track lifecycle failures, and test within approved scope.
 
-## 1. Certificate endpoint là gì?
+## 1. What is a certificate endpoint?
 
-**Certificate endpoint** là một điểm giao tiếp mạng hoặc dịch vụ mà tại đó chứng thư số được trình bày, yêu cầu, cấp phát, phân phối, kiểm tra trạng thái hoặc quản lý. Endpoint có thể là listener HTTPS của ứng dụng, cổng mTLS giữa các dịch vụ, API của Certificate Authority (CA), dịch vụ đăng ký chứng thư hoặc điểm cung cấp thông tin thu hồi.
+A **certificate endpoint** is a network communication point or service where digital certificates are presented, requested, issued, distributed, checked for status, or managed. Endpoints may include an application's HTTPS listener, a service-to-service mTLS port, a Certificate Authority (CA) API, a certificate enrollment service, or a revocation information distribution point.
 
-Chứng thư số thường được dùng để xác minh danh tính của máy chủ, client, người dùng hoặc workload và thiết lập kết nối được bảo vệ bằng TLS. Tuy nhiên, bảo mật không chỉ phụ thuộc vào file chứng thư. Endpoint và các hệ thống xung quanh quyết định ai có thể yêu cầu chứng thư, CA nào được tin cậy, private key được bảo vệ ra sao, chứng thư được triển khai ở đâu và cách các bên phát hiện chứng thư đã hết hạn hoặc bị thu hồi.
+Digital certificates are commonly used to verify the identity of servers, clients, users, or workloads and to establish TLS-protected connections. However, security does not depend solely on certificate files. Endpoints and surrounding systems determine who can request certificates, which CAs are trusted, how private keys are protected, where certificates are deployed, and how parties detect expired or revoked certificates.
 
-Các endpoint thường gặp:
+Common endpoints:
 
-- **TLS service endpoint:** listener HTTPS hoặc TLS trình bày server certificate trong handshake.
-- **mTLS endpoint:** dịch vụ yêu cầu client certificate để xác minh danh tính kết nối.
-- **CA/RA endpoint:** giao diện hoặc API tiếp nhận CSR, xác minh yêu cầu và cấp chứng thư.
-- **ACME endpoint:** API tự động hóa cấp và gia hạn chứng thư, thường dùng cho web server và workload.
-- **Enrollment endpoint:** giao thức đăng ký như EST hoặc SCEP cho thiết bị và hệ thống doanh nghiệp.
-- **OCSP responder:** endpoint trả trạng thái chứng thư theo Online Certificate Status Protocol.
-- **CRL distribution point:** URL cung cấp Certificate Revocation List.
-- **AIA endpoint:** nơi phân phối thông tin CA issuer hoặc dịch vụ OCSP được tham chiếu trong chứng thư.
-- **Certificate management endpoint:** API hoặc giao diện quản trị vòng đời, policy, trust store và key reference.
-- **Certificate transparency/log integration:** dịch vụ và quy trình theo dõi chứng thư được công khai ghi nhận.
+- **TLS service endpoint:** an HTTPS or TLS listener presenting a server certificate during the handshake.
+- **mTLS endpoint:** a service requiring a client certificate to verify the connecting identity.
+- **CA/RA endpoint:** an interface or API that receives CSRs, verifies requests, and issues certificates.
+- **ACME endpoint:** an API automating certificate issuance and renewal, commonly used for web servers and workloads.
+- **Enrollment endpoint:** registration protocols such as EST or SCEP for devices and enterprise systems.
+- **OCSP responder:** an endpoint returning certificate status via the Online Certificate Status Protocol.
+- **CRL distribution point:** a URL providing a Certificate Revocation List.
+- **AIA endpoint:** a location distributing CA issuer information or OCSP services referenced in a certificate.
+- **Certificate management endpoint:** an API or administrative interface managing lifecycles, policies, trust stores, and key references.
+- **Certificate transparency/log integration:** services and processes tracking publicly logged certificates.
 
-Một hệ thống có thể có nhiều endpoint và nhiều CA cho các môi trường khác nhau. Cần xác định endpoint nào phục vụ Internet, endpoint nào chỉ dùng nội bộ, endpoint nào có quyền cấp chứng thư và endpoint nào chỉ cung cấp dữ liệu công khai.
+A system may have multiple endpoints and multiple CAs across environments. Determine which endpoints face the Internet, which are internal only, which hold certificate-issuance privileges, and which merely serve public data.
 
-## 2. Chứng thư, khóa và trust chain
+## 2. Certificates, keys, and trust chains
 
-Chứng thư X.509 liên kết một public key với danh tính và các thuộc tính được CA xác nhận. Chứng thư thường có subject, Subject Alternative Name (SAN), issuer, thời hạn, key usage, extended key usage (EKU), thuật toán chữ ký và các extension khác.
+An X.509 certificate binds a public key to an identity and attributes attested by a CA. Certificates typically contain a subject, Subject Alternative Name (SAN), issuer, validity period, key usage, extended key usage (EKU), signature algorithm, and other extensions.
 
-Trong TLS, client xác minh chứng thư server theo hostname, thời hạn, chuỗi tin cậy và các chính sách liên quan. Server dùng private key tương ứng để chứng minh quyền kiểm soát khóa trong handshake. Private key không được gửi qua mạng và cần được bảo vệ nghiêm ngặt.
+In TLS, the client verifies the server certificate against hostname, validity, trust chain, and applicable policies. The server uses its corresponding private key to prove key possession during the handshake. The private key is never sent over the network and must be strictly protected.
 
 ```mermaid
 flowchart TD
@@ -41,397 +41,397 @@ flowchart TD
     S --> V
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security question |
 |---|---|---|
-| Root CA | Trust anchor được client tin cậy | Ai quản lý và phân phối trust anchor? |
-| Intermediate CA | CA trung gian ký chứng thư đầu cuối hoặc CA cấp thấp hơn | Quyền cấp phát và private key được giới hạn thế nào? |
-| Leaf/server certificate | Chứng thư của hostname hoặc dịch vụ | SAN, EKU, thời hạn và key usage có đúng không? |
-| Client certificate | Chứng thư xác minh client hoặc workload | Danh tính được ánh xạ sang principal nào? |
-| Private key | Chứng minh quyền kiểm soát public key | Được tạo, lưu, dùng và xoay vòng ở đâu? |
-| Trust store | Danh sách CA được chấp nhận | Có CA thừa, cũ hoặc không còn đáng tin không? |
-| Revocation data | Thông tin chứng thư bị thu hồi | OCSP/CRL được cập nhật và kiểm tra ra sao? |
+| Root CA | Trust anchor trusted by clients | Who manages and distributes the trust anchor? |
+| Intermediate CA | Intermediate CA signing end-entity or subordinate CAs | How are issuance rights and private keys restricted? |
+| Leaf/server certificate | Certificate for a hostname or service | Are SAN, EKU, validity, and key usage correct? |
+| Client certificate | Certificate verifying a client or workload | Which principal does the identity map to? |
+| Private key | Proves control of the public key | Where is it generated, stored, used, and rotated? |
+| Trust store | List of accepted CAs | Are there redundant, outdated, or untrusted CAs? |
+| Revocation data | Information on revoked certificates | How are OCSP/CRL updated and checked? |
 
-Chứng thư hợp lệ về chữ ký không tự chứng minh request được phép. TLS xác minh danh tính ở một lớp; ứng dụng vẫn cần authorization cho API, tài nguyên và hành động cụ thể.
+A certificate with a valid signature does not automatically prove a request is authorized. TLS verifies identity at one layer; applications still require authorization for specific APIs, resources, and actions.
 
-## 3. Phân loại certificate endpoint trong network inventory
+## 3. Classifying certificate endpoints in the network inventory
 
-Không nên chỉ kiểm kê domain và cổng HTTPS. Hãy ghi nhận vai trò PKI, giao thức, hướng kết nối, trust boundary và quyền mà endpoint cung cấp.
+Do not inventory only domains and HTTPS ports. Record PKI roles, protocols, connection directions, trust boundaries, and privileges exposed by each endpoint.
 
-| Nhóm endpoint | Ví dụ | Tác động nếu bị cấu hình sai hoặc xâm nhập |
+| Endpoint category | Examples | Impact if misconfigured or compromised |
 |---|---|---|
-| Public TLS listener | Website, API gateway, load balancer | Giả mạo máy chủ, gián đoạn kết nối hoặc lộ thông tin cấu hình |
-| Internal TLS/mTLS listener | Service mesh, database proxy, internal API | Giả mạo workload hoặc truy cập ngang trong mạng nội bộ |
-| CA/RA service | CA API, registration authority | Cấp chứng thư trái phép hoặc thay đổi trust policy |
-| ACME directory/order/challenge | ACME CA integration | Cấp nhầm chứng thư nếu domain validation hoặc account bị chiếm |
-| EST/SCEP enrollment | Thiết bị mạng, endpoint management | Cấp client certificate cho thiết bị không được phép |
-| OCSP responder | Certificate status service | Sai lệch hoặc gián đoạn kiểm tra trạng thái thu hồi |
-| CRL/AIA distribution | HTTP distribution point | Dùng dữ liệu cũ, không tải được chain hoặc lộ metadata |
-| Management console/API | PKI admin, certificate inventory | Chiếm quyền quản trị CA, key hoặc trust store |
-| Certificate transparency monitor | CT log integration | Bỏ sót chứng thư bất thường nếu giám sát không đầy đủ |
+| Public TLS listener | Websites, API gateways, load balancers | Server impersonation, connection disruption, or configuration disclosure |
+| Internal TLS/mTLS listener | Service meshes, database proxies, internal APIs | Workload impersonation or lateral access in internal networks |
+| CA/RA service | CA APIs, registration authorities | Unauthorized certificate issuance or trust policy modification |
+| ACME directory/order/challenge | ACME CA integrations | Erroneous certificate issuance if domain validation or account is compromised |
+| EST/SCEP enrollment | Network devices, endpoint management | Issuing client certificates to unauthorized devices |
+| OCSP responder | Certificate status services | Inaccurate or disrupted revocation status checks |
+| CRL/AIA distribution | HTTP distribution points | Stale data, inability to build chains, or metadata disclosure |
+| Management console/API | PKI admin, certificate inventories | Takeover of CA administration, keys, or trust stores |
+| Certificate transparency monitor | CT log integrations | Missed anomalous certificates if monitoring is incomplete |
 
-Một endpoint có thể thuộc nhiều nhóm. Ví dụ API gateway vừa là TLS service endpoint, vừa xác minh client certificate từ upstream và lấy thông tin thu hồi từ một dịch vụ PKI.
+An endpoint may belong to multiple categories. For example, an API gateway acts as a TLS service endpoint while verifying upstream client certificates and retrieving revocation status from a PKI service.
 
-## 4. Khám phá endpoint và chứng thư có kiểm soát
+## 4. Controlled discovery of endpoints and certificates
 
-### 4.1. Nguồn khám phá
+### 4.1. Discovery sources
 
-Có thể xây dựng danh sách từ nhiều nguồn:
+An inventory can be built from multiple sources:
 
-- DNS zone, domain inventory và danh sách hostname được phê duyệt.
-- Load balancer, CDN, ingress controller, reverse proxy và API gateway.
-- Kubernetes Ingress/Gateway, service mesh và service discovery.
-- Cấu hình web server, TLS listener, trust store và certificate mount.
-- PKI inventory, CA/RA portal, ACME account và enrollment service.
-- Certificate Transparency (CT) logs đối với domain công khai.
-- Trường AIA, OCSP và CRL distribution point trong chứng thư đã thu thập hợp lệ.
-- CMDB, cloud resource inventory, IaC và deployment manifest.
-- Access log, TLS handshake telemetry và certificate expiry monitoring.
+- DNS zones, domain inventories, and approved hostname lists.
+- Load balancers, CDNs, ingress controllers, reverse proxies, and API gateways.
+- Kubernetes Ingress/Gateway resources, service meshes, and service discovery.
+- Web server, TLS listener, trust store, and certificate mount configurations.
+- PKI inventories, CA/RA portals, ACME accounts, and enrollment services.
+- Certificate Transparency (CT) logs for public domains.
+- AIA, OCSP, and CRL distribution point fields in legitimately collected certificates.
+- CMDBs, cloud resource inventories, IaC, and deployment manifests.
+- Access logs, TLS handshake telemetry, and certificate expiry monitoring.
 
-CT logs có thể giúp phát hiện chứng thư công khai mới được cấp cho domain của tổ chức, kể cả khi hostname chưa xuất hiện trong inventory. Tuy nhiên, CT không phản ánh đầy đủ chứng thư nội bộ hoặc mọi loại PKI; cần kết hợp nguồn nội bộ.
+CT logs can help detect newly issued public certificates for organizational domains even if the hostname does not yet appear in inventories. However, CT does not fully capture internal certificates or all PKI types; combine it with internal sources.
 
-### 4.2. Giới hạn scope
+### 4.2. Scope limits
 
-Xác định domain, IP range, môi trường, CA, tenant và endpoint nằm trong phạm vi. Không chủ động gửi CSR, tạo ACME order, yêu cầu enrollment hoặc thử thay đổi cấu hình trên CA của bên thứ ba nếu chưa có ủy quyền riêng.
+Define in-scope domains, IP ranges, environments, CAs, tenants, and endpoints. Do not proactively submit CSRs, create ACME orders, request enrollments, or attempt configuration changes on third-party CAs without explicit separate authorization.
 
-Với endpoint OCSP/CRL/AIA được tham chiếu trong chứng thư, có thể ghi nhận URI và kiểm tra tính sẵn sàng theo phạm vi đã được duyệt. Việc phát hiện URI công khai không đồng nghĩa được phép thử tải, fuzz hoặc gây gián đoạn dịch vụ.
+For OCSP/CRL/AIA endpoints referenced in certificates, you may record URIs and verify availability within approved scope. Public discovery of a URI does not authorize load testing, fuzzing, or service disruption.
 
-### 4.3. Dữ liệu cần thu thập
+### 4.3. Data to collect
 
-Với mỗi endpoint, ghi hostname, IP/port, protocol, loại endpoint, owner, môi trường, exposure, CA/issuer, chứng thư được trình bày, SAN, validity, EKU, key usage, thuật toán, chain, trust store, revocation source và thời điểm kiểm tra. Không thu thập hoặc lưu private key.
+For each endpoint, record hostname, IP/port, protocol, endpoint type, owner, environment, exposure, CA/issuer, presented certificate, SANs, validity, EKU, key usage, algorithms, chain, trust store, revocation source, and inspection timestamp. Never collect or store private keys.
 
-## 5. Kiểm tra server certificate tại TLS endpoint
+## 5. Verifying server certificates at TLS endpoints
 
-Một TLS endpoint cần trình bày chứng thư phù hợp với hostname và mục đích sử dụng. Các kiểm tra quan trọng gồm:
+A TLS endpoint must present a certificate matching its hostname and intended usage. Key checks include:
 
-- **Hostname/SAN:** SAN phải bao phủ hostname client truy cập; không dựa vào Common Name cũ nếu SAN là cơ chế xác minh hiện hành.
-- **Validity:** chứng thư chưa hết hạn và không nằm ngoài thời gian hiệu lực.
-- **Chain:** server cung cấp intermediate cần thiết; client có trust anchor phù hợp.
-- **Key usage/EKU:** chứng thư có mục đích sử dụng phù hợp, ví dụ `serverAuth` cho TLS server.
-- **Signature algorithm:** thuật toán chữ ký và tham số khóa đáp ứng baseline hiện hành.
-- **Private key match:** private key ở endpoint tương ứng với public key trong chứng thư.
-- **Key protection:** private key được giới hạn quyền, bảo vệ trong secret store/HSM/KMS hoặc cơ chế phù hợp.
-- **Protocol/cipher:** TLS version và cipher suite tuân theo baseline của tổ chức.
-- **Renewal:** chứng thư được gia hạn trước khi hết hạn và triển khai nhất quán trên mọi node.
+- **Hostname/SAN:** SANs must cover the hostname accessed by the client; do not rely on legacy Common Name when SAN is the current verification mechanism.
+- **Validity:** the certificate is neither expired nor outside its validity window.
+- **Chain:** the server provides required intermediate certificates; the client holds the matching trust anchor.
+- **Key usage/EKU:** the certificate specifies appropriate usages, such as `serverAuth` for TLS servers.
+- **Signature algorithm:** signature algorithms and key parameters meet current baselines.
+- **Private key match:** the private key on the endpoint corresponds to the certificate's public key.
+- **Key protection:** the private key is access-restricted and protected in a secret store/HSM/KMS or equivalent mechanism.
+- **Protocol/cipher:** TLS versions and cipher suites comply with organizational baselines.
+- **Renewal:** certificates are renewed ahead of expiry and deployed consistently across all nodes.
 
-Wildcard certificate có thể giảm công sức vận hành nhưng mở rộng phạm vi nếu private key bị lộ. Chỉ dùng wildcard khi có nhu cầu rõ ràng, giới hạn phạm vi domain, tách môi trường và bảo vệ key tương ứng. Không dùng chung một private key cho nhiều hệ thống không cùng mức tin cậy chỉ vì thuận tiện.
+Wildcard certificates reduce operational effort but expand blast radius if the private key is compromised. Use wildcards only with clear justification, limit domain scope, separate environments, and protect keys accordingly. Do not share a single private key across systems of differing trust levels purely for convenience.
 
-### 5.1. Chain incomplete và chain không đúng
+### 5.1. Incomplete and incorrect chains
 
-Một server có thể gửi leaf certificate nhưng thiếu intermediate; một số client vẫn tìm được chain nhờ cache hoặc AIA fetching, trong khi client khác thất bại. Cần kiểm tra chain từ góc nhìn client mục tiêu và bảo đảm cấu hình server cung cấp đúng intermediate.
+A server may send a leaf certificate without its intermediate; some clients still build the chain via caching or AIA fetching, while others fail. Test chains from the perspective of target clients and ensure server configurations supply the proper intermediates.
 
-Không nên gửi root CA trong server chain nếu client đã có trust anchor và policy không yêu cầu. Root certificate không thay thế việc cài trust anchor đúng cách ở client.
+Do not send the root CA in the server chain when clients already possess the trust anchor and policy does not require it. Sending a root certificate does not substitute for properly installing trust anchors on clients.
 
-### 5.2. Thuật toán và kích thước khóa
+### 5.2. Algorithms and key sizes
 
-Baseline cần được cập nhật theo khuyến nghị hiện hành của tổ chức và nền tảng. Tránh thuật toán lỗi thời hoặc cấu hình yếu; xác định rõ chính sách RSA/ECDSA, kích thước khóa, hash và thời hạn. Không tự đặt một giá trị duy nhất cho mọi loại chứng thư: server TLS, client certificate, code signing và CA key có yêu cầu khác nhau.
+Baselines must stay updated with current organizational and platform recommendations. Avoid deprecated algorithms or weak configurations; explicitly define policies for RSA/ECDSA, key sizes, hashes, and lifetimes. Do not set a single uniform value for all certificate types: server TLS, client certificates, code signing, and CA keys have distinct requirements.
 
-## 6. CA, RA và enrollment endpoint
+## 6. CA, RA, and enrollment endpoints
 
-CA ký chứng thư theo policy; RA có thể tiếp nhận và xác minh yêu cầu trước khi CA cấp phát. Endpoint enrollment cho phép thiết bị, user hoặc workload đăng ký chứng thư.
+A CA signs certificates according to policy; an RA can receive and verify requests before CA issuance. Enrollment endpoints allow devices, users, or workloads to register for certificates.
 
-Các điểm cần bảo vệ:
+Points to protect:
 
-- Chỉ principal được phép mới có thể gửi yêu cầu enrollment hoặc CSR.
-- Identity proofing và device/workload registration phải phù hợp với loại chứng thư.
-- CA policy giới hạn SAN, EKU, key usage, validity, subject và loại template được cấp.
-- Người yêu cầu không thể tự chọn CA, template hoặc thuộc tính có quyền cao hơn policy.
-- Private key của CA được bảo vệ và thao tác ký được kiểm soát/audit.
-- Enrollment token, bootstrap secret và credential được giới hạn thời gian và quyền.
-- Admin endpoint được tách mạng, yêu cầu MFA và phân quyền theo nhiệm vụ.
-- Các thao tác cấp, từ chối, gia hạn, thu hồi và thay đổi policy có audit trail.
+- Only authorized principals can submit enrollment requests or CSRs.
+- Identity proofing and device/workload registration must match the certificate type.
+- CA policies must restrict SANs, EKUs, key usages, validity periods, subjects, and permitted templates.
+- Requesters cannot arbitrarily select CAs, templates, or attributes exceeding policy.
+- CA private keys are protected and signing operations are controlled and audited.
+- Enrollment tokens, bootstrap secrets, and credentials are time-bound and least-privilege.
+- Admin endpoints are network-isolated, require MFA, and enforce role-based separation.
+- Issuance, denial, renewal, revocation, and policy changes maintain an audit trail.
 
-Không để endpoint CA/RA có quyền ký chứng thư truy cập công khai chỉ vì dịch vụ cần nhận request từ nhiều thiết bị. Tách giao diện người dùng, API enrollment và control plane quản trị theo ranh giới mạng và danh tính.
+Do not expose certificate-signing CA/RA endpoints publicly simply because a service receives requests from many devices. Separate user interfaces, enrollment APIs, and administrative control planes across network and identity boundaries.
 
-### 6.1. CSR và subject/SAN policy
+### 6.1. CSRs and subject/SAN policies
 
-Certificate Signing Request (CSR) chứa public key và thông tin yêu cầu. CSR không chứng minh người gửi sở hữu domain, thiết bị hoặc danh tính được khai báo. CA/RA phải xác minh quyền yêu cầu các thuộc tính subject/SAN trước khi ký.
+A Certificate Signing Request (CSR) contains a public key and requested attributes. A CSR does not prove the sender owns the declared domain, device, or identity. The CA/RA must verify authorization to claim subject/SAN attributes before signing.
 
-Không tin SAN hoặc subject do client tự gửi. Áp dụng allowlist domain, namespace, device identity hoặc workload identity theo requester và enrollment policy. Chặn yêu cầu cấp chứng thư có EKU hoặc key usage ngoài mục đích được phê duyệt.
+Never blindly trust SANs or subjects submitted by clients. Enforce domain, namespace, device identity, or workload identity allowlists tied to the requester and enrollment policy. Reject requests seeking EKUs or key usages outside approved purposes.
 
-## 7. ACME endpoint và domain validation
+## 7. ACME endpoints and domain validation
 
-ACME tự động hóa quy trình cấp và gia hạn chứng thư. ACME client trao đổi với ACME server qua các endpoint như directory, newNonce, newAccount, newOrder, authorization, challenge và finalize. Tên và hành vi cụ thể phụ thuộc phiên bản và triển khai giao thức.
+ACME automates certificate issuance and renewal. ACME clients communicate with ACME servers via endpoints such as directory, newNonce, newAccount, newOrder, authorization, challenge, and finalize. Exact names and behaviors depend on protocol version and implementation.
 
-Các challenge thường gặp:
+Common challenges:
 
-- **HTTP-01:** client chứng minh quyền kiểm soát domain bằng cách phục vụ token tại đường dẫn được CA yêu cầu qua HTTP.
-- **DNS-01:** client tạo TXT record dưới domain để chứng minh quyền kiểm soát DNS.
-- **TLS-ALPN-01:** client phục vụ một chứng thư/challenge đặc biệt qua TLS ALPN trên cổng được quy định.
+- **HTTP-01:** the client proves domain control by serving a CA-requested token at a specific HTTP path.
+- **DNS-01:** the client creates a TXT record under the domain to prove DNS control.
+- **TLS-ALPN-01:** the client serves a special challenge certificate over TLS ALPN on the designated port.
 
-Rủi ro và kiểm soát:
+Risks and controls:
 
-- ACME account key bị lộ có thể cho phép quản lý order hoặc chứng thư thuộc account.
-- DNS API token có quyền quá rộng có thể cho phép sửa nhiều zone hoặc record.
-- HTTP-01 challenge path có thể bị reverse proxy, cache hoặc routing sai.
-- Automation có thể cấp chứng thư cho hostname ngoài scope nếu account/credential quá rộng.
-- Wildcard issuance thường cần DNS-01; token DNS cần quyền tối thiểu và tách zone.
-- Renewal job lỗi hoặc không chạy có thể dẫn đến chứng thư hết hạn.
-- Challenge response và account key không được ghi vào log hoặc artifact công khai.
+- Compromised ACME account keys can allow managing orders or certificates under that account.
+- Overly broad DNS API tokens can allow modifying unintended zones or records.
+- HTTP-01 challenge paths can be misrouted by reverse proxies or caches.
+- Automation can issue certificates for out-of-scope hostnames if accounts/credentials are overly broad.
+- Wildcard issuance typically requires DNS-01; DNS tokens require least privilege and zone separation.
+- Failed or stalled renewal jobs can lead to certificate expiration.
+- Challenge responses and account keys must never be written to logs or public artifacts.
 
-Giới hạn ACME account theo domain/zone cần thiết, dùng DNS credential riêng và quyền tối thiểu, tách staging khỏi production, theo dõi issuance bất thường và xác minh renewal sau triển khai. Không chia sẻ một ACME account key rộng giữa nhiều nhóm nếu có thể tách quyền theo service/domain.
+Scope ACME accounts to required domains/zones, use dedicated least-privilege DNS credentials, separate staging from production, monitor anomalous issuance, and verify renewal post-deployment. Avoid sharing a single broad ACME account key across teams when permissions can be segmented by service/domain.
 
-## 8. OCSP, CRL và AIA endpoint
+## 8. OCSP, CRL, and AIA endpoints
 
-Chứng thư có thể chứa URI để client tìm thông tin issuer hoặc trạng thái thu hồi.
+Certificates can embed URIs enabling clients to locate issuer details or revocation status.
 
-### 8.1. OCSP responder
+### 8.1. OCSP responders
 
-OCSP cho phép client hỏi trạng thái của một chứng thư, thường là good, revoked hoặc unknown. Responder cần trả kết quả được xác thực theo chuẩn và được client kiểm tra đúng cách.
+OCSP lets clients query certificate status, typically returning `good`, `revoked`, or `unknown`. Responders must return standards-compliant authenticated responses properly validated by clients.
 
-Các rủi ro:
+Risks:
 
-- Responder không khả dụng hoặc phản hồi chậm làm ảnh hưởng TLS handshake.
-- Response cũ hoặc sai chữ ký bị chấp nhận do client kiểm tra không đầy đủ.
-- Client dùng soft-fail trong khi threat model yêu cầu kiểm tra nghiêm ngặt.
-- OCSP endpoint bị lạm dụng làm lộ thông tin truy vấn chứng thư hoặc gây tải.
-- OCSP stapling được cấu hình sai hoặc staple hết hạn.
+- Unavailable or slow responders disrupt TLS handshakes.
+- Stale or improperly signed responses are accepted due to incomplete client validation.
+- Clients use soft-fail when the threat model demands strict checking.
+- OCSP endpoints are abused to leak certificate query metadata or generate load.
+- OCSP stapling is misconfigured or staples expire.
 
-OCSP stapling cho phép server gửi kèm response OCSP đã được ký trong TLS handshake, giúp giảm nhu cầu client tự truy vấn responder. Server cần cập nhật staple trước khi hết hạn và xử lý lỗi refresh theo policy. Client vẫn phải xác minh chữ ký và thời hạn response.
+OCSP stapling allows the server to attach a signed OCSP response during the TLS handshake, reducing the need for clients to query responders directly. Servers must refresh staples before expiry and handle refresh failures per policy. Clients must still verify response signatures and validity windows.
 
-### 8.2. CRL distribution point
+### 8.2. CRL distribution points
 
-CRL là danh sách chứng thư đã bị CA thu hồi, được phân phối qua một hoặc nhiều URI. Client tải CRL, xác minh chữ ký, thời gian hiệu lực và kiểm tra serial number của chứng thư.
+A CRL is a list of certificates revoked by a CA, distributed over one or more URIs. Clients download the CRL, verify its signature and validity period, and check the certificate's serial number.
 
-CRL lớn hoặc cập nhật chậm có thể gây tải và tạo khoảng thời gian mà trạng thái thu hồi chưa được phản ánh. Delta CRL hoặc phân vùng CRL có thể hỗ trợ hệ thống lớn, nhưng cần bảo đảm client và CA cùng hiểu đúng cơ chế.
+Large or slowly updated CRLs can cause bandwidth overhead and create windows where revocations are not yet reflected. Delta CRLs or partitioned CRLs can aid large environments, provided clients and CAs consistently support them.
 
 ### 8.3. AIA
 
-Authority Information Access có thể chứa URI để lấy intermediate issuer hoặc thông tin OCSP. Nếu client cần tải intermediate động, endpoint AIA có thể ảnh hưởng đến khả năng dựng chain. Không dựa vào AIA để bù cho việc server không gửi chain cần thiết.
+Authority Information Access may contain URIs for retrieving intermediate issuers or OCSP services. If clients need to dynamically fetch intermediates, AIA endpoints can affect chain building. Do not rely on AIA to compensate for servers failing to send required chains.
 
-### 8.4. Fail-open và fail-closed
+### 8.4. Fail-open and fail-closed
 
-Khi không thể kiểm tra revocation, một số client có thể tiếp tục kết nối (soft-fail); một số policy có thể từ chối (hard-fail). Không có một lựa chọn phù hợp cho mọi tình huống. Cần phân loại dịch vụ, mức nhạy cảm, khả năng sẵn sàng của responder và nguy cơ chấp nhận chứng thư đã bị thu hồi.
+When revocation cannot be checked, some clients proceed (soft-fail), while some policies reject connections (hard-fail). No single choice fits every scenario. Classify services, sensitivity, responder availability, and the risk of accepting revoked certificates.
 
-Đối với kết nối nội bộ nhạy cảm hoặc xác thực client certificate có quyền cao, cần đánh giá kỹ hành vi khi revocation source không khả dụng. Không nên để lỗi OCSP/CRL âm thầm làm giảm mức bảo vệ mà không có cảnh báo.
+For sensitive internal connections or high-privilege client certificate authentication, carefully evaluate behavior when revocation sources are unavailable. Never let OCSP/CRL failures silently downgrade protection without alerting.
 
-## 9. mTLS endpoint và client certificate
+## 9. mTLS endpoints and client certificates
 
-Mutual TLS yêu cầu cả client và server xác minh chứng thư của phía còn lại. mTLS thường được dùng giữa service, workload, API partner, thiết bị quản trị hoặc hệ thống doanh nghiệp.
+Mutual TLS requires both client and server to verify each other's certificates. mTLS is commonly used among services, workloads, partner APIs, administrative devices, and enterprise systems.
 
-Một endpoint mTLS cần:
+An mTLS endpoint must:
 
-- Yêu cầu client certificate đúng nơi cần thiết.
-- Tin đúng CA hoặc trust bundle, không tin toàn bộ CA không liên quan.
-- Kiểm tra chain, thời hạn, EKU, key usage và trạng thái thu hồi theo policy.
-- Ánh xạ SAN/subject hoặc định danh SPIFFE tương ứng sang principal nội bộ.
-- Áp dụng authorization cho API/resource sau khi xác minh TLS identity.
-- Xoay vòng client certificate và trust bundle mà không tạo khoảng trống bảo vệ.
-- Ghi nhận principal và certificate reference trong audit, không ghi private key.
+- Require client certificates wherever appropriate.
+- Trust only the specific CA or trust bundle needed, not unrelated CAs.
+- Verify chain, validity, EKU, key usage, and revocation status per policy.
+- Map SAN/subject or SPIFFE identifiers to internal principals.
+- Enforce authorization for APIs/resources after verifying TLS identity.
+- Rotate client certificates and trust bundles without introducing protection gaps.
+- Record principals and certificate references in audit logs without logging private keys.
 
-Việc client trình bày một chứng thư được ký bởi CA tin cậy không có nghĩa client được phép gọi mọi API. Server cần ánh xạ danh tính chứng thư sang service identity hoặc user identity cụ thể và kiểm tra quyền ở tầng ứng dụng.
+A client presenting a certificate signed by a trusted CA does not automatically authorize calling every API. The server must map certificate identity to a specific service or user identity and enforce application-layer authorization.
 
-### 9.1. Trust store quá rộng
+### 9.1. Overly broad trust stores
 
-Nếu mTLS endpoint tin một root CA dùng chung cho nhiều mục đích, một chứng thư hợp lệ được cấp cho hệ thống khác có thể bị chấp nhận ngoài dự kiến nếu mapping identity quá lỏng. Tách CA hoặc trust bundle theo môi trường, workload class và use case khi phù hợp. Áp dụng EKU và SAN policy; không chỉ kiểm tra “chain có trusted” rồi cấp quyền rộng.
+If an mTLS endpoint trusts a multi-purpose root CA, a valid certificate issued for an unrelated system may be accepted unexpectedly if identity mapping is loose. Separate CAs or trust bundles by environment, workload class, and use case where suitable. Enforce EKU and SAN policies; never check only "is the chain trusted" and then grant broad access.
 
-### 9.2. Service mesh và certificate rotation
+### 9.2. Service meshes and certificate rotation
 
-Service mesh có thể tự cấp và xoay vòng workload certificate. Cần xác định control plane, identity namespace, trust domain, thời hạn chứng thư, nơi giữ private key và cách proxy nhận trust bundle mới.
+Service meshes can automatically issue and rotate workload certificates. Identify the control plane, identity namespace, trust domain, certificate lifetimes, private key storage, and how proxies receive updated trust bundles.
 
-Kiểm tra hành vi khi control plane không khả dụng, certificate hết hạn, workload được thay thế hoặc trust bundle thay đổi. Rotation cần tránh cả hai tình huống: key cũ được chấp nhận quá lâu và certificate mới chưa được tin cậy ở mọi proxy.
+Test behavior when the control plane is unavailable, certificates expire, workloads are replaced, or trust bundles change. Rotation must avoid both accepting old keys too long and failing to trust new certificates across all proxies.
 
-## 10. Bảo vệ private key và trust material
+## 10. Protecting private keys and trust material
 
-Private key là tài sản nhạy cảm nhất trong quy trình chứng thư. Nếu key bị lộ, attacker có thể giả mạo endpoint hoặc client cho đến khi chứng thư bị thu hồi và các bên áp dụng trạng thái mới.
+The private key is the most sensitive asset in certificate workflows. If exposed, an attacker can impersonate endpoints or clients until the certificate is revoked and consumers enforce the updated state.
 
-Nguyên tắc:
+Principles:
 
-- Tạo private key trong môi trường kiểm soát; ưu tiên HSM, KMS hoặc secure enclave khi phù hợp.
-- Không gửi private key trong CSR hoặc qua kênh enrollment.
-- Không commit key vào repository, container image, artifact, ticket hoặc log.
-- Giới hạn quyền truy cập và thao tác sử dụng key theo service identity.
-- Tách CA signing key khỏi server key và client key.
-- Hạn chế export key; ghi audit cho thao tác ký hoặc giải mã.
-- Có quy trình backup, recovery và key rotation được phê duyệt.
-- Thu hồi chứng thư và xử lý incident khi có nghi ngờ key compromise.
-- Quản lý trust store, root/intermediate bundle và thay đổi CA như một thay đổi bảo mật trọng yếu.
+- Generate private keys in controlled environments; prefer HSMs, KMS, or secure enclaves where appropriate.
+- Never transmit private keys inside CSRs or over enrollment channels.
+- Never commit keys to repositories, container images, artifacts, tickets, or logs.
+- Restrict access and key-usage operations by service identity.
+- Separate CA signing keys from server keys and client keys.
+- Restrict key export; audit signing or decryption operations.
+- Maintain approved backup, recovery, and key rotation procedures.
+- Revoke certificates and invoke incident procedures upon suspected key compromise.
+- Govern trust stores, root/intermediate bundles, and CA changes as critical security changes.
 
-Mã hóa file private key bằng password không tự giải quyết việc bảo vệ nếu password được lưu cạnh file hoặc tiến trình có thể đọc cả hai. Cần bảo vệ toàn bộ đường phân phối và quyền truy cập.
+Encrypting a private key file with a password does not adequately protect it if the password sits next to the file or if the process can read both. Protect the entire distribution path and access controls.
 
 ## 11. Certificate lifecycle management
 
-Vòng đời chứng thư gồm yêu cầu, xác minh, cấp phát, triển khai, giám sát, gia hạn, thu hồi và kết thúc sử dụng.
+The certificate lifecycle covers request, verification, issuance, deployment, monitoring, renewal, revocation, and retirement.
 
 ```mermaid
 flowchart TD
-    A[Inventory và yêu cầu] --> B[CSR / enrollment]
-    B --> C[Identity và domain validation]
+    A[Inventory and request] --> B[CSR / enrollment]
+    B --> C[Identity and domain validation]
     C --> D[CA policy check]
     D --> E[Issue certificate]
-    E --> F[Deploy certificate và key reference]
+    E --> F[Deploy certificate and key reference]
     F --> G[Monitor validity / chain / endpoint]
     G --> H{Renewal window?}
-    H -->|Chưa| G
-    H -->|Rồi| I[Renew và deploy phiên bản mới]
+    H -->|No| G
+    H -->|Yes| I[Renew and deploy new version]
     I --> G
-    G --> J{Compromise hoặc không còn dùng?}
-    J -->|Có| K[Revoke và cập nhật trust/revocation]
-    J -->|Không| G
+    G --> J{Compromised or decommissioned?}
+    J -->|Yes| K[Revoke and update trust/revocation]
+    J -->|No| G
 ```
 
-### 11.1. Gia hạn tự động
+### 11.1. Automated renewal
 
-Gia hạn tự động giảm nguy cơ hết hạn nhưng không bảo đảm triển khai thành công. Cần theo dõi toàn bộ chuỗi: order, challenge, issuance, lưu key/cert, deploy, reload service và xác minh handshake trên mọi node.
+Automated renewal lowers expiration risk but does not guarantee successful deployment. Monitor the full pipeline: order, challenge, issuance, key/cert storage, deployment, service reload, and handshake verification across every node.
 
-Không đánh dấu renewal thành công chỉ vì CA đã cấp chứng thư. Endpoint có thể vẫn trình bày chứng thư cũ do load balancer, CDN, proxy hoặc pod chưa reload. Kiểm tra chứng thư thực tế từ góc nhìn client sau mỗi lần triển khai.
+Do not mark renewal complete solely because the CA issued the certificate. Endpoints may still serve old certificates if load balancers, CDNs, proxies, or pods have not reloaded. Verify the live certificate from a client perspective after every deployment.
 
-### 11.2. Thu hồi
+### 11.2. Revocation
 
-Thu hồi cần được thực hiện khi private key bị lộ, domain/thiết bị không còn thuộc quyền kiểm soát, chứng thư cấp sai hoặc dịch vụ kết thúc. Sau khi gửi yêu cầu revoke, cần xác minh OCSP/CRL và các validator áp dụng trạng thái mới. Chỉ ghi trạng thái trong CMDB mà không cập nhật CA hoặc client validation không đủ.
+Revocation must occur when a private key is exposed, a domain/device leaves organizational control, a certificate is misissued, or a service is retired. After submitting a revocation request, verify that OCSP/CRL and validators enforce the new status. Updating status in a CMDB alone without updating the CA or client validation is insufficient.
 
-### 11.3. Thay đổi CA hoặc trust anchor
+### 11.3. Changing CAs or trust anchors
 
-Thay root/intermediate CA ảnh hưởng đến mọi client và service phụ thuộc. Cần kế hoạch phân phối trust bundle, giai đoạn overlap, kiểm tra chain, thời điểm ngừng CA cũ và phương án rollback. Không xóa trust anchor cũ trước khi xác nhận mọi client hợp lệ đã chuyển đổi; đồng thời không giữ CA cũ vô thời hạn nếu nó không còn được tin cậy.
+Replacing a root/intermediate CA affects all dependent clients and services. Plan trust bundle distribution, overlap windows, chain testing, legacy CA retirement dates, and rollback paths. Do not remove old trust anchors before confirming all legitimate clients have migrated; conversely, do not retain untrusted legacy CAs indefinitely.
 
-## 12. Bảo vệ certificate management endpoint
+## 12. Securing certificate management endpoints
 
-Giao diện quản trị chứng thư có thể cho phép tạo CA, thay đổi template, phê duyệt CSR, tải certificate bundle hoặc thao tác với key. Đây là control plane có tác động lớn.
+Certificate management interfaces may allow creating CAs, altering templates, approving CSRs, downloading certificate bundles, or manipulating keys. This is a high-impact control plane.
 
-Kiểm soát cần có:
+Required controls:
 
-- Đặt management endpoint trong mạng quản trị hoặc private access path phù hợp.
-- Yêu cầu MFA và danh tính mạnh; dùng role tách biệt cho request, approve, issue và revoke.
-- Áp dụng least privilege cho service account và automation.
-- Phân tách nhiệm vụ (separation of duties) cho CA signing và thay đổi trust policy.
-- Audit đầy đủ người yêu cầu, người phê duyệt, template, SAN, EKU, serial và kết quả.
-- Hạn chế export private key và certificate bundle chứa dữ liệu nội bộ.
-- Bảo vệ API bằng TLS/mTLS, rate limit và schema validation.
-- Có break-glass procedure, giám sát và review sau sử dụng.
-- Không dùng chung credential quản trị giữa các môi trường.
+- Place management endpoints in a dedicated management network or appropriate private access path.
+- Require MFA and strong identities; enforce separate roles for request, approve, issue, and revoke.
+- Apply least privilege for service accounts and automation.
+- Enforce separation of duties for CA signing and trust policy changes.
+- Fully audit requester, approver, template, SAN, EKU, serial, and outcome.
+- Restrict export of private keys and certificate bundles containing internal data.
+- Protect APIs with TLS/mTLS, rate limiting, and schema validation.
+- Maintain break-glass procedures with monitoring and post-use review.
+- Never share administrative credentials across environments.
 
-## 13. Các lỗi cấu hình và kịch bản rủi ro thường gặp
+## 13. Common misconfigurations and risk scenarios
 
-| Vấn đề | Hậu quả có thể có | Hướng giảm thiểu |
+| Issue | Potential consequence | Mitigation |
 |---|---|---|
-| Certificate hết hạn | Client từ chối kết nối hoặc gián đoạn dịch vụ | Expiry monitoring, renewal alert và kiểm tra deploy |
-| SAN không khớp hostname | Client không xác minh đúng server | Cấp lại cert đúng SAN và kiểm tra endpoint thực tế |
-| Intermediate thiếu | Một số client không dựng được trust chain | Cấu hình full chain phù hợp và kiểm tra nhiều client |
-| Private key lộ | Giả mạo endpoint/client | Revoke, rotate key và điều tra phạm vi sử dụng |
-| CA/RA API phơi Internet không cần thiết | Cấp chứng thư trái phép hoặc thay policy | Network segmentation, MFA, authorization và audit |
-| ACME DNS token quá rộng | Chiếm quyền DNS hoặc cấp cert ngoài scope | Token riêng theo zone, least privilege và rotation |
-| Trust store quá rộng | Chấp nhận danh tính ngoài dự kiến | Tách trust domain, CA và identity mapping |
-| OCSP/CRL stale hoặc fail-open ngoài policy | Chấp nhận cert đã thu hồi | Giám sát freshness và xác định fail policy |
-| mTLS chỉ kiểm tra CA | Client được tin nhưng không được phân quyền đúng | Ánh xạ principal và authorization theo workload |
-| Renewal chỉ cập nhật một node | Chứng thư không nhất quán, có node hết hạn | Kiểm tra toàn bộ load balancer/pod/region |
-| Root/intermediate cũ còn được tin | Duy trì trust không cần thiết | Trust store review và kế hoạch decommission |
-| Certificate transparency alert bị bỏ sót | Không phát hiện cert công khai bất thường | CT monitoring, owner và quy trình triage |
+| Expired certificate | Clients reject connections or service outage | Expiry monitoring, renewal alerts, and deployment verification |
+| SAN mismatch | Clients fail to verify server identity | Reissue cert with accurate SANs and verify live endpoints |
+| Missing intermediate | Some clients fail to build trust chain | Configure proper full chain and test across diverse clients |
+| Exposed private key | Endpoint/client impersonation | Revoke, rotate keys, and investigate usage scope |
+| CA/RA API exposed to Internet unnecessarily | Unauthorized cert issuance or policy changes | Network segmentation, MFA, authorization, and auditing |
+| Overbroad ACME DNS token | DNS takeover or out-of-scope cert issuance | Zone-scoped tokens, least privilege, and rotation |
+| Overbroad trust store | Unintended identities accepted | Segregate trust domains, CAs, and identity mapping |
+| Stale or non-policy fail-open OCSP/CRL | Revoked certs accepted | Monitor freshness and define explicit fail policies |
+| mTLS checking CA only | Clients trusted without proper authorization | Map principals and enforce workload authorization |
+| Renewal updates only one node | Inconsistent certs, expired nodes remain | Verify across all load balancers/pods/regions |
+| Deprecated root/intermediate still trusted | Retains unnecessary trust | Trust store reviews and decommission plans |
+| Missed Certificate Transparency alerts | Rogue public certs go undetected | CT monitoring, owners, and triage workflows |
 
-## 14. Kiểm thử certificate endpoint có kiểm soát
+## 14. Controlled testing of certificate endpoints
 
-Kiểm thử cần có scope rõ ràng: hostname, IP/port, môi trường, loại chứng thư, CA, endpoint quản trị, client thử nghiệm và giới hạn request. Không gửi CSR hoặc yêu cầu cấp chứng thư trên CA không thuộc quyền kiểm soát; không thử revoke hoặc thay đổi trust policy trên production nếu chưa được phê duyệt.
+Testing requires explicit scope: hostnames, IPs/ports, environments, certificate types, CAs, management endpoints, test clients, and request rate limits. Do not submit CSRs or request certificates from CAs outside your authority; do not test revocations or trust policy changes in production without approval.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê domain, listener, CA/RA, ACME, OCSP/CRL và endpoint enrollment nằm trong phạm vi.
-2. **Thu thập chứng thư:** lấy server certificate và chain qua kết nối TLS được phép; không yêu cầu hoặc truy cập private key.
-3. **Kiểm tra danh tính:** đối chiếu SAN, hostname, issuer, validity, EKU và key usage.
-4. **Kiểm tra chain:** xác minh intermediate, trust anchor và kết quả từ client/runtime mục tiêu.
-5. **Kiểm tra TLS:** xác minh protocol, cipher, SNI và cấu hình endpoint theo baseline.
-6. **Kiểm tra revocation:** xác minh OCSP/CRL URI, chữ ký, freshness, stapling và hành vi khi responder không khả dụng theo test plan.
-7. **Review enrollment:** kiểm tra authorization, CSR policy, SAN/EKU allowlist, token scope và audit bằng tài khoản thử nghiệm.
-8. **Kiểm tra mTLS:** xác minh client không có cert hoặc cert không hợp lệ bị từ chối; cert hợp lệ vẫn phải qua authorization.
-9. **Kiểm tra renewal/revocation:** dùng staging CA hoặc certificate test để xác minh toàn bộ quy trình, gồm triển khai và cập nhật validator.
-10. **Kiểm tra key handling:** review quyền, secret store/HSM/KMS reference và log; không xuất hoặc sao chép private key.
-11. **Ghi nhận và retest:** lưu metadata đã được phép, owner, bằng chứng và trạng thái khắc phục.
+1. **Confirm scope:** list in-scope domains, listeners, CA/RA, ACME, OCSP/CRL, and enrollment endpoints.
+2. **Collect certificates:** retrieve server certificates and chains via authorized TLS connections; never request or access private keys.
+3. **Verify identity:** check SANs, hostnames, issuers, validity, EKU, and key usage.
+4. **Verify chains:** validate intermediates, trust anchors, and behavior on target clients/runtimes.
+5. **Check TLS:** confirm protocols, ciphers, SNI, and endpoint configs against baselines.
+6. **Check revocation:** verify OCSP/CRL URIs, signatures, freshness, stapling, and responder unavailability handling per the test plan.
+7. **Review enrollment:** verify authorization, CSR policies, SAN/EKU allowlists, token scopes, and auditing using test accounts.
+8. **Test mTLS:** verify missing or invalid client certs are rejected; valid certs still undergo authorization.
+9. **Test renewal/revocation:** use a staging CA or test certificates to verify the end-to-end flow, including deployment and validator updates.
+10. **Review key handling:** inspect permissions, secret store/HSM/KMS references, and logs; never export or copy private keys.
+11. **Document and retest:** record authorized metadata, owners, evidence, and remediation status.
 
-Ưu tiên kiểm tra thụ động, cấu hình, certificate metadata và staging PKI. Không fuzz endpoint CA/OCSP công khai, tạo lượng lớn order hoặc cố tình làm hết hạn/revoke chứng thư production để kiểm tra. Với lỗi có thể gây gián đoạn, dùng môi trường thử nghiệm và kế hoạch rollback đã được phê duyệt.
+Prefer passive inspection, configuration reviews, certificate metadata checks, and staging PKI. Do not fuzz public CA/OCSP endpoints, generate large volumes of orders, or intentionally expire/revoke production certificates to test. For potentially disruptive tests, use test environments and approved rollback plans.
 
-## 15. Ghi nhận phát hiện và ưu tiên xử lý
+## 15. Recording findings and prioritizing remediation
 
-Một finding cần ghi endpoint, hostname, port, loại chứng thư, issuer, serial hoặc fingerprint phù hợp, SAN, validity, chain, trust context, môi trường và owner. Không đưa private key, enrollment token hoặc secret vào báo cáo.
+Findings should state endpoint, hostname, port, certificate type, issuer, appropriate serial or fingerprint, SANs, validity, chain, trust context, environment, and owner. Never include private keys, enrollment tokens, or secrets in reports.
 
-Ưu tiên theo khả năng giả mạo danh tính, quyền mà chứng thư mở ra, mức phơi lộ endpoint, khả năng cấp phát trái phép, thời gian thu hồi và phạm vi hệ thống phụ thuộc.
+Prioritize by impersonation feasibility, privileges granted by the certificate, endpoint exposure, unauthorized issuance potential, revocation propagation time, and scope of dependent systems.
 
-Ví dụ:
+Examples:
 
-- CA management API có thể cấp chứng thư với SAN tùy ý và phơi ra Internet: tác động rất cao.
-- Server certificate sắp hết hạn trên một endpoint quan trọng: rủi ro gián đoạn cần xử lý trước hạn.
-- Intermediate thiếu nhưng client mục tiêu vẫn có chain khác đáng tin: cần khắc phục tính tương thích và độ tin cậy.
-- OCSP responder chậm nhưng client soft-fail: đánh giá theo policy và độ nhạy cảm, không mặc định là compromise.
-- mTLS chấp nhận mọi cert từ một root dùng chung: cần kiểm tra identity mapping và quyền thực tế.
+- A CA management API able to issue arbitrary SAN certificates and exposed to the Internet: very high impact.
+- A server certificate nearing expiry on a critical endpoint: outage risk requiring action before expiration.
+- A missing intermediate where target clients currently obtain another trusted chain: requires remediation for compatibility and reliability.
+- A slow OCSP responder with soft-fail clients: evaluate by policy and sensitivity rather than assuming compromise.
+- mTLS accepting any cert from a shared root: verify identity mapping and effective permissions.
 
-## 16. Ví dụ: PKI cho API nội bộ và website công khai
+## 16. Example: PKI for internal APIs and a public website
 
-Một tổ chức vận hành website công khai, API gateway và nhiều service nội bộ. Website dùng chứng thư server từ CA công khai; API gateway dùng mTLS đến một số partner; service mesh cấp workload certificate từ private CA.
+An organization operates a public website, an API gateway, and multiple internal services. The website uses server certificates from a public CA; the API gateway uses mTLS with certain partners; the service mesh issues workload certificates from a private CA.
 
-Nhóm bảo mật lập inventory gồm:
+The security team builds an inventory covering:
 
-- Public HTTPS listener và chứng thư SAN/chain tương ứng.
-- ACME account và DNS token dùng cho renewal.
-- Private CA, enrollment API và trust bundle của service mesh.
-- mTLS listener, client identity mapping và policy authorization.
-- OCSP/CRL distribution endpoint và hành vi revocation của client.
-- Management console/API và nhóm quản trị có quyền issue/revoke.
+- Public HTTPS listeners and corresponding SAN/chain certificates.
+- ACME accounts and DNS tokens used for renewals.
+- Private CAs, enrollment APIs, and service mesh trust bundles.
+- mTLS listeners, client identity mappings, and authorization policies.
+- OCSP/CRL distribution endpoints and client revocation behavior.
+- Management consoles/APIs and administrative teams authorized to issue/revoke.
 
-Review phát hiện một DNS token ACME có quyền sửa toàn bộ zone trong khi chỉ cần xác minh một số hostname. Nhóm đề xuất cấp token riêng theo zone hoặc record scope mà nhà cung cấp hỗ trợ, lưu trong secret manager, theo dõi sử dụng và xoay vòng. Họ cũng phát hiện một internal gateway tin CA bundle rộng hơn nhu cầu; nhóm thu hẹp trust bundle và bổ sung mapping SAN sang service principal.
+The review finds an ACME DNS token capable of editing an entire zone when it only needs to validate specific hostnames. The team recommends issuing zone- or record-scoped tokens supported by the provider, storing them in a secret manager, monitoring usage, and rotating them. They also discover an internal gateway trusting a broader CA bundle than required; the team narrows the trust bundle and adds SAN-to-service-principal mappings.
 
-Sau khi sửa, nhóm dùng staging CA và client thử nghiệm để xác minh issuance, renewal, chain, mTLS authorization và revoke propagation. Họ kiểm tra chứng thư đang được trình bày từ mọi gateway instance và xác nhận log không chứa private key hoặc token.
+After remediation, the team uses a staging CA and test clients to verify issuance, renewal, chains, mTLS authorization, and revocation propagation. They verify the live certificates presented across every gateway instance and confirm logs contain no private keys or tokens.
 
-## 17. Theo dõi và quản lý thay đổi certificate endpoint
+## 17. Tracking and managing certificate endpoint changes
 
-Certificate surface thay đổi khi thêm hostname, tạo service mới, đổi CA, thay trust store, cập nhật load balancer, thay DNS provider hoặc nâng service mesh. Cần đưa thay đổi vào quy trình quản lý tài sản và triển khai.
+The certificate surface shifts when adding hostnames, deploying new services, switching CAs, updating trust stores, changing load balancers, changing DNS providers, or upgrading service meshes. Incorporate changes into asset management and deployment workflows.
 
-Nên theo dõi:
+Monitor for:
 
-- Hostname hoặc TLS listener mới xuất hiện.
-- Certificate mới có SAN, issuer, EKU hoặc validity ngoài baseline.
-- Chứng thư sắp hết hạn hoặc renewal thất bại.
-- Certificate Transparency log ghi nhận cert mới ngoài dự kiến.
-- ACME account, DNS token hoặc enrollment credential được tạo/thay đổi.
-- CA template, signing policy, trust bundle hoặc root/intermediate thay đổi.
-- OCSP/CRL không cập nhật, response stale hoặc responder unavailable.
-- Private key được truy cập hoặc export ngoài quy trình.
-- mTLS handshake thất bại tăng hoặc principal mới xuất hiện.
-- Certificate revoked nhưng endpoint vẫn trình bày cert cũ hoặc validator chưa cập nhật.
+- New hostnames or TLS listeners appearing.
+- New certificates with SANs, issuers, EKUs, or validity outside baseline.
+- Certificates nearing expiry or failing renewal.
+- Certificate Transparency logs recording unexpected new certificates.
+- Creation or modification of ACME accounts, DNS tokens, or enrollment credentials.
+- Changes to CA templates, signing policies, trust bundles, or roots/intermediates.
+- OCSP/CRL failing to update, serving stale responses, or responders becoming unavailable.
+- Out-of-process private key access or export.
+- Increased mTLS handshake failures or appearance of new principals.
+- Revoked certificates still served by endpoints or unreflected by validators.
 
-Chỉ số có thể gồm:
+Metrics may include:
 
-- Số endpoint có certificate inventory đầy đủ và owner.
-- Số chứng thư hết hạn trong các mốc cảnh báo.
-- Tỷ lệ renewal thành công đến bước deploy và xác minh endpoint.
-- Số endpoint có chain, SAN hoặc EKU sai baseline.
-- Số CA/enrollment endpoint chưa được giới hạn mạng hoặc MFA.
-- Độ trễ từ lúc revoke đến khi các validator áp dụng trạng thái.
-- Số ACME issuance bất thường và CT alert chưa xử lý.
-- Số trust bundle cũ hoặc CA không còn owner.
+- Number of endpoints with complete certificate inventories and owners.
+- Number of certificates expiring within alert thresholds.
+- Renewal success rate through deployment and live endpoint verification.
+- Number of endpoints with baseline-noncompliant chains, SANs, or EKUs.
+- Number of CA/enrollment endpoints lacking network restrictions or MFA.
+- Latency from revocation to validator enforcement.
+- Number of anomalous ACME issuances and unresolved CT alerts.
+- Number of stale trust bundles or ownerless CAs.
 
-Log cần ghi certificate reference, issuer, serial/fingerprint, endpoint, principal, thao tác và kết quả. Không log private key, password, token hoặc nội dung bí mật của HSM/KMS. Với OCSP/CRL, theo dõi freshness và lỗi truy vấn; với mTLS, ghi principal đã ánh xạ thay vì chỉ ghi “TLS thành công”.
+Logs should record certificate references, issuers, serials/fingerprints, endpoints, principals, operations, and outcomes. Never log private keys, passwords, tokens, or HSM/KMS secrets. For OCSP/CRL, monitor freshness and query errors; for mTLS, log mapped principals rather than merely recording "TLS succeeded."
 
-## 18. Những hiểu lầm thường gặp
+## 18. Common misconceptions
 
-- **“Có HTTPS nghĩa là certificate surface đã an toàn.”** Cần kiểm tra chain, hostname, key, renewal, revocation và control plane cấp chứng thư.
-- **“Chứng thư hợp lệ đồng nghĩa request được phép.”** TLS xác minh danh tính; authorization vẫn phải được thực hiện riêng.
-- **“CSR chứng minh người gửi sở hữu domain.”** CSR chứng minh khả năng tạo request với public key, không chứng minh quyền đối với SAN.
-- **“ACME tự động nghĩa là không có rủi ro.”** Account key, DNS token, challenge routing và renewal pipeline đều cần bảo vệ.
-- **“mTLS chỉ cần tin CA.”** Cần ánh xạ certificate identity sang principal và kiểm tra quyền cụ thể.
-- **“OCSP không truy cập được thì cứ tiếp tục.”** Fail-open/soft-fail phải là quyết định policy dựa trên rủi ro.
-- **“CA nội bộ không cần phân đoạn mạng.”** CA và management endpoint có quyền cấp trust nên cần bảo vệ chặt.
-- **“Gia hạn thành công nghĩa là endpoint đã dùng cert mới.”** Cần xác minh listener, CDN, proxy và mọi instance thực tế.
-- **“Xóa certificate khỏi inventory là đã thu hồi.”** Phải revoke ở CA và cập nhật validator/trust consumer.
-- **“Wildcard certificate luôn tiện và an toàn.”** Private key wildcard có phạm vi ảnh hưởng rộng nếu bị lộ.
+- **"Having HTTPS means the certificate surface is secure."** Chains, hostnames, keys, renewals, revocation, and certificate-issuing control planes still require inspection.
+- **"A valid certificate means the request is authorized."** TLS verifies identity; authorization must still be enforced separately.
+- **"A CSR proves the sender owns the domain."** A CSR proves key possession for a request, not authorization over claimed SANs.
+- **"Automated ACME means zero risk."** Account keys, DNS tokens, challenge routing, and renewal pipelines all require protection.
+- **"mTLS only needs CA trust."** Certificate identities must be mapped to principals and checked against specific permissions.
+- **"If OCSP is unreachable, just proceed."** Fail-open/soft-fail must be an explicit risk-based policy decision.
+- **"Internal CAs do not need network segmentation."** CAs and management endpoints issue trust and require strict protection.
+- **"Successful renewal means the endpoint serves the new cert."** Listeners, CDNs, proxies, and all live instances must be verified.
+- **"Deleting a certificate from the inventory revokes it."** It must be revoked at the CA and propagated to validators/trust consumers.
+- **"Wildcard certificates are always convenient and safe."** A wildcard private key carries a broad blast radius if compromised.
 
-## 19. Checklist certificate endpoint review
+## 19. Certificate endpoint review checklist
 
-- [ ] Đã kiểm kê TLS, mTLS, CA/RA, ACME, enrollment, OCSP, CRL, AIA và management endpoint chưa?
-- [ ] Mỗi endpoint có owner, môi trường, exposure, protocol và network boundary chưa?
-- [ ] Certificate SAN có khớp hostname và mục đích sử dụng không?
-- [ ] Validity, issuer, chain, EKU, key usage và thuật toán có đáp ứng baseline không?
-- [ ] Private key được bảo vệ, giới hạn quyền và không xuất hiện trong repository/image/log không?
-- [ ] CA/RA management được phân đoạn mạng, MFA, least privilege và audit chưa?
-- [ ] CSR SAN/EKU/subject được xác minh theo requester và policy chưa?
-- [ ] ACME account, challenge, DNS token và renewal job có scope/quyền tối thiểu không?
-- [ ] OCSP/CRL/AIA endpoint có chữ ký, freshness, availability và fail policy rõ ràng không?
-- [ ] mTLS có trust bundle hẹp, identity mapping và authorization theo principal không?
-- [ ] Renewal đã được xác minh trên mọi listener, node, proxy và region chưa?
-- [ ] Revocation có lan đến các validator trong thời gian quy định không?
-- [ ] Root/intermediate trust store có owner và quy trình thay đổi/decommission không?
-- [ ] CT monitoring và cảnh báo issuance bất thường có owner xử lý không?
-- [ ] Log và telemetry có đủ thông tin điều tra mà không lộ private key/token không?
-- [ ] Kiểm thử dùng staging CA, certificate test và endpoint trong phạm vi được phê duyệt chưa?
-- [ ] Inventory và policy được cập nhật sau mỗi thay đổi certificate lifecycle chưa?
+- [ ] Are TLS, mTLS, CA/RA, ACME, enrollment, OCSP, CRL, AIA, and management endpoints inventoried?
+- [ ] Does every endpoint have an owner, environment, exposure, protocol, and network boundary?
+- [ ] Do certificate SANs match hostnames and intended purposes?
+- [ ] Do validity, issuer, chain, EKU, key usage, and algorithms meet baselines?
+- [ ] Are private keys protected, access-restricted, and absent from repositories/images/logs?
+- [ ] Is CA/RA management network-segmented with MFA, least privilege, and auditing?
+- [ ] Are CSR SAN/EKU/subject fields verified against requester and policy?
+- [ ] Do ACME accounts, challenges, DNS tokens, and renewal jobs enforce minimal scope/permissions?
+- [ ] Do OCSP/CRL/AIA endpoints have valid signatures, freshness, availability, and explicit fail policies?
+- [ ] Does mTLS enforce narrow trust bundles, identity mapping, and principal-based authorization?
+- [ ] Are renewals verified across all listeners, nodes, proxies, and regions?
+- [ ] Do revocations propagate to validators within required timeframes?
+- [ ] Do root/intermediate trust stores have owners and change/decommission workflows?
+- [ ] Do CT monitoring and anomalous issuance alerts have accountable owners?
+- [ ] Do logs and telemetry support investigations without exposing private keys/tokens?
+- [ ] Does testing use staging CAs, test certificates, and approved in-scope endpoints?
+- [ ] Are inventories and policies updated after every certificate lifecycle change?
 
-## Kết luận
+## Conclusion
 
-Certificate endpoint bao gồm các điểm phục vụ TLS, mTLS, cấp phát, đăng ký, phân phối và kiểm tra trạng thái chứng thư. Khi kiểm kê đầy đủ endpoint và trust chain, bảo vệ CA/RA cùng private key, giới hạn ACME và enrollment, xác minh OCSP/CRL, ánh xạ client certificate sang principal, quản lý renewal/revocation và theo dõi thay đổi, đội ngũ có thể giảm nguy cơ giả mạo danh tính, cấp chứng thư trái phép và gián đoạn dịch vụ do lỗi PKI.
+Certificate endpoints encompass points serving TLS, mTLS, issuance, enrollment, distribution, and status verification for certificates. By maintaining complete inventories of endpoints and trust chains, securing CAs/RAs and private keys, scoping ACME and enrollment, verifying OCSP/CRL, mapping client certificates to principals, managing renewals/revocations, and monitoring changes, teams reduce the risk of impersonation, unauthorized certificate issuance, and service disruptions caused by PKI failures.

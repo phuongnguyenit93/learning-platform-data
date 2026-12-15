@@ -1,60 +1,60 @@
-# Rule theo identity hoặc tag trong Network Access Control
+# Rules by Identity or Tag in Network Access Control
 
-Hãy hình dung một ứng dụng có ba máy chủ API và hai máy chủ cơ sở dữ liệu. Nếu chính sách firewall chỉ viết theo địa chỉ IP, mỗi lần API tự mở rộng (autoscaling), thay node hoặc chuyển subnet, nhóm vận hành có thể phải cập nhật danh sách địa chỉ. Một cách tiếp cận linh hoạt hơn là định nghĩa **“dịch vụ có danh tính `orders-api` được kết nối tới `orders-db` trên TCP/5432”**, hoặc **“workload mang nhãn `role=api` chỉ được gọi nhóm `role=db` qua cổng đã phê duyệt”**.
+Imagine an application with three API servers and two database servers. If firewall policies are written solely by IP address, every time the API autoscales, replaces nodes, or moves subnets, the operations team may have to update address lists. A more flexible approach is defining **“the service with identity `orders-api` may connect to `orders-db` on TCP/5432”**, or **“workloads labeled `role=api` may only call the `role=db` group over approved ports”**.
 
-Đây là ý tưởng của **rule theo identity hoặc tag** trong chương **Network access control**, thuộc module **SECURITY_NETWORK_SECURITY**. Việc liên kết quyền truy cập với danh tính, vai trò và thuộc tính của thiết bị/workload giúp triển khai phân đoạn mạng, firewall, VPN/ZTNA, bảo vệ mạng không dây, kết nối nội bộ và hạ tầng đám mây một cách nhất quán. Tuy nhiên, **identity và tag không có cùng mức độ đảm bảo**; chính sách chỉ đáng tin khi nguồn cấp danh tính, quyền gán nhãn và điểm thực thi rule được bảo vệ.
+This is the idea behind **identity- or tag-based rules** in the **Network access control** chapter of **SECURITY_NETWORK_SECURITY**. Binding access permissions to identities, roles, and device/workload attributes helps enforce network segmentation, firewalls, VPN/ZTNA, wireless protection, internal connectivity, and cloud infrastructure consistently. However, **identities and tags do not provide the same level of assurance**; policy is only trustworthy when identity issuers, label assignment permissions, and rule enforcement points are protected.
 
-## 1. Từ rule dựa trên IP đến rule dựa trên ngữ cảnh
+## 1. From IP-Based Rules to Context-Based Rules
 
-### 1.1. Rule mạng truyền thống
+### 1.1. Traditional Network Rules
 
-Một rule firewall quen thuộc:
+A familiar firewall rule:
 
 ~~~text
 ALLOW src=10.10.20.0/24  dst=10.10.30.15  protocol=TCP  dport=5432
 DENY  src=ANY          dst=10.10.30.15  protocol=TCP  dport=5432
 ~~~
 
-Ví dụ trên biểu diễn chính sách theo **địa chỉ và cổng**, không phải cú pháp của một sản phẩm cụ thể. Nó dễ triển khai ở lớp mạng, nhưng có một số hạn chế:
+This example expresses policy by **address and port**, not a specific product's syntax. It is straightforward to deploy at the network layer, yet has several limitations:
 
-- IP có thể thay đổi khi scale, thay máy hoặc triển khai container.
-- Nhiều ứng dụng có thể dùng chung subnet, nên cho phép cả subnet dễ mở phạm vi truy cập.
-- Địa chỉ IP không tự chứng minh danh tính người dùng, thiết bị hoặc workload đang gửi dữ liệu.
-- NAT, proxy và service mesh có thể làm IP mà điểm kiểm soát nhìn thấy khác IP của tác nhân gốc.
-- Quyền nghiệp vụ như “nhân viên hỗ trợ chỉ đọc hồ sơ khách hàng được giao” không thể diễn đạt đầy đủ bằng một cặp IP/cổng.
+- IPs can change during scaling, host replacement, or container scheduling.
+- Multiple applications may share a subnet, so allowing an entire subnet easily over-exposes access.
+- An IP address does not inherently prove the identity of the user, device, or workload sending data.
+- NAT, proxies, and service meshes can make the IP seen at the control point differ from the original actor's IP.
+- Business permissions such as “support staff may only read assigned customer records” cannot be adequately expressed with an IP/port pair.
 
-Rule theo identity hoặc tag đưa **ngữ nghĩa về chủ thể và tài nguyên** vào quyết định truy cập. Tuy vậy, mạng vẫn truyền gói dựa vào địa chỉ và giao thức; sản phẩm thực thi có thể **dịch danh tính/nhóm/nhãn thành tập endpoint**, hoặc kiểm tra danh tính ở phiên kết nối. Không phải firewall nào cũng nhận diện người dùng hoặc workload trong mỗi gói tin.
+Identity- or tag-based rules bring **subject and resource semantics** into access decisions. Still, networks forward packets using addresses and protocols; the enforcing product may **translate identities/groups/labels into endpoint sets**, or verify identity at session establishment. Not every firewall inspects user or workload identity on every packet.
 
-### 1.2. Ba cách mô tả cùng một nhu cầu
+### 1.2. Three Ways to Express the Same Requirement
 
-| Kiểu rule | Ví dụ logic | Điểm mạnh | Điểm cần lưu ý |
+| Rule Type | Logical Example | Strengths | Key Caveats |
 |---|---|---|---|
-| **IP/CIDR** | `10.10.20.0/24 -> 10.10.30.15:5432` | Đơn giản, phổ biến, hoạt động ở L3/L4 | Dễ dư quyền khi subnet chứa nhiều hệ thống |
-| **Theo tag/nhóm** | `team=orders, role=api -> role=db:5432` | Theo nhóm tài nguyên khi địa chỉ thay đổi | Ai được gán/sửa tag? Hệ thống nào đồng bộ membership? |
-| **Theo identity** | `service=orders-api -> service=orders-db:5432` | Bám vào chủ thể được xác thực, phù hợp service-to-service | Cần cấp và xác minh danh tính, quản lý chứng chỉ/token và vòng đời |
+| **IP/CIDR** | `10.10.20.0/24 -> 10.10.30.15:5432` | Simple, universal, works at L3/L4 | Easy to over-privilege when a subnet holds multiple systems |
+| **By tag/group** | `team=orders, role=api -> role=db:5432` | Follows resource groups as addresses change | Who can assign/edit tags? Which system syncs membership? |
+| **By identity** | `service=orders-api -> service=orders-db:5432` | Binds to an authenticated principal; fits service-to-service | Requires issuing and verifying identity, managing certs/tokens and lifecycle |
 
-**Không có thứ tự an toàn tuyệt đối** giữa ba kiểu. Một tập IP rất hẹp có thể phù hợp cho thiết bị không hỗ trợ identity; trong khi rule gắn tag thiếu kiểm soát có thể cho phép đối tượng tự ý gia nhập nhóm đáng tin.
+**There is no absolute security ranking** among the three types. A very narrow IP set can fit devices that lack identity support; meanwhile, poorly governed tag-based rules can let an entity self-assign membership in a trusted group.
 
-## 2. Identity và tag khác nhau thế nào?
+## 2. How Do Identity and Tag Differ?
 
-### 2.1. Identity: danh tính của chủ thể
+### 2.1. Identity: Who Is the Principal?
 
-**Identity** trả lời “ai hoặc cái gì đang yêu cầu truy cập?”. Tùy môi trường, chủ thể có thể là:
+**Identity** answers “who or what is requesting access?” Depending on the environment, the principal can be:
 
-| Chủ thể | Ví dụ danh tính | Cách xác minh điển hình |
+| Principal | Example Identity | Typical Verification Method |
 |---|---|---|
-| Người dùng | Tài khoản doanh nghiệp, nhóm nhân viên, vai trò | IdP, SSO, MFA; ngữ cảnh phiên do hệ thống truy cập xác thực |
-| Thiết bị | Thiết bị được quản lý, chứng chỉ máy, thuộc tính tuân thủ | 802.1X/EAP-TLS, MDM/EDR, kiểm tra tình trạng thiết bị |
-| Workload/service | Service account, workload ID, SPIFFE ID | Chứng chỉ workload, mTLS, token ngắn hạn, attestation tùy nền tảng |
-| Tài nguyên cloud | Managed identity, IAM principal, instance/workload role | Cơ chế xác thực danh tính của cloud và chính sách IAM |
+| User | Corporate account, employee group, role | IdP, SSO, MFA; session context authenticated by the access system |
+| Device | Managed device, machine certificate, compliance attributes | 802.1X/EAP-TLS, MDM/EDR, device posture checks |
+| Workload/service | Service account, workload ID, SPIFFE ID | Workload certificate, mTLS, short-lived tokens, platform-specific attestation |
+| Cloud resource | Managed identity, IAM principal, instance/workload role | Cloud identity authentication mechanism and IAM policies |
 
-**Tên khai báo không phải bằng chứng định danh.** Một HTTP header như `X-User: admin`, một chuỗi `service=orders-api` hoặc hostname trong DNS không trở thành identity đáng tin nếu người gửi có thể tự đặt. Bên nhận phải kiểm tra chứng thực và xác định ai có quyền phát hành thông tin đó.
+**A self-declared name is not proof of identity.** An HTTP header like `X-User: admin`, a string `service=orders-api`, or a DNS hostname does not become a trusted identity if the sender can set it freely. The receiver must verify cryptographic proof and determine who is authorized to issue that claim.
 
-Danh tính workload dùng để xác thực **dịch vụ đang gọi**, không tự thay thế danh tính **người dùng cuối**. Một API xác thực mTLS tới dịch vụ dữ liệu vẫn phải kiểm tra quyền đọc/ghi của từng người dùng và đối tượng nghiệp vụ khi cần.
+Workload identity authenticates **the calling service**, not **the end user**. An API authenticating via mTLS to a data service must still check per-user and per-object read/write authorization when required.
 
-### 2.2. Tag/label: thuộc tính được gán cho tài nguyên
+### 2.2. Tag/Label: Metadata Assigned to a Resource
 
-**Tag** hoặc **label** là metadata để phân loại tài nguyên, ví dụ:
+A **tag** or **label** is metadata classifying resources, for example:
 
 ~~~yaml
 environment: production
@@ -64,149 +64,149 @@ role: api
 data-classification: internal
 ~~~
 
-Ở đây nhãn `role=api` **không phải mật mã xác thực** và không chứng minh rằng dịch vụ thật sự là API được phép. Nó có ý nghĩa khi **control plane đáng tin** quản lý quyền gán nhãn và điểm thực thi lấy membership từ nguồn đáng tin.
+Here, the label `role=api` **is not cryptographic authentication** and does not prove the service truly is an authorized API. It carries security value only when a **trusted control plane** restricts who can apply labels and enforcement points pull membership from that trusted source.
 
-Ví dụ của nhiều nền tảng:
+Platform examples:
 
-- Kubernetes dùng **label selector** của Pod/Namespace để chọn đối tượng trong NetworkPolicy.
-- Một số firewall hoặc nền tảng microsegmentation duy trì **nhóm endpoint động** theo tag do control plane quản lý.
-- Một số dịch vụ cloud cung cấp **network tag**, nhóm tài nguyên hoặc thuộc tính gắn với chính sách mạng; cú pháp và độ mạnh bảo vệ khác nhau theo nhà cung cấp.
-- IAM/ABAC có thể kiểm tra tag tài nguyên/người yêu cầu để quyết định quyền đối với API cloud; điều đó **không đồng nghĩa** firewall mạng tự đọc và thi hành rule IAM.
+- Kubernetes uses Pod/Namespace **label selectors** to pick targets in NetworkPolicy.
+- Some firewalls or microsegmentation platforms maintain **dynamic endpoint groups** driven by control-plane tags.
+- Some cloud services provide **network tags**, resource groups, or attributes attached to network policies; syntax and protection strength vary by provider.
+- IAM/ABAC may inspect principal/resource tags to govern cloud API calls; that **does not mean** a network firewall automatically reads and enforces IAM rules.
 
-### 2.3. Chuỗi tin cậy của một tag
+### 2.3. Trust Chain of a Tag
 
-Để rule theo tag an toàn, cần trả lời:
+To make tag-based rules safe, answer:
 
-1. **Ai tạo nhãn?** Pipeline triển khai, controller, đội vận hành, người dùng hay một dịch vụ tự khai báo?
-2. **Ai được sửa?** Có giới hạn RBAC/IAM/admission policy đối với nhãn dùng cho bảo mật không?
-3. **Tag được đối chiếu ở đâu?** Firewall, CNI, agent host, gateway hay bộ điều khiển chính sách?
-4. **Membership cập nhật thế nào?** Có độ trễ, lỗi đồng bộ hoặc giữ lại quyền khi tài nguyên đã đổi vai trò không?
-5. **Khi tag thiếu hoặc không xác minh được thì sao?** Chính sách có từ chối theo mặc định hay chuyển sang một rule quá rộng?
+1. **Who creates the label?** Deployment pipeline, controller, operations team, user, or a self-declaring service?
+2. **Who can modify it?** Are RBAC/IAM/admission policies restricting labels used for security?
+3. **Where are tags resolved?** Firewall, CNI, host agent, gateway, or policy controller?
+4. **How is membership updated?** Are there delays, sync failures, or stale access left behind when a resource changes role?
+5. **What if a tag is missing or unverifiable?** Does policy deny by default or fall back to an overly broad rule?
 
-Một nhãn dùng cho báo cáo chi phí có thể cho phép nhiều nhóm chỉnh sửa. Khi dùng chính nhãn ấy làm căn cứ cấp quyền mạng, **quyền sửa nhãn trở thành quyền tác động tới chính sách bảo mật**.
+A tag created for cost reporting may allow many teams to edit it. When that same tag drives network access decisions, **permission to edit the tag becomes permission to alter security policy**.
 
-## 3. Mô hình quyết định truy cập
+## 3. Access Decision Model
 
-Một quyết định truy cập có thể được mô tả như sau:
+An access decision can be modeled as:
 
 ~~~text
 Decision = Evaluate(
-    subject,        # Người dùng, thiết bị hoặc workload đã được nhận diện
-    resource,       # Dịch vụ, endpoint, dữ liệu hoặc thao tác đích
+    subject,        # Identified user, device, or workload
+    resource,       # Target service, endpoint, data, or operation
     action,         # Connect, read, write, administer...
-    context,        # Môi trường, tình trạng thiết bị, thời điểm, rủi ro...
-    policy          # Rule đã được phê duyệt
+    context,        # Environment, device posture, time, risk...
+    policy          # Approved rule set
 )
 ~~~
 
-Đó là **mô hình logic**, không phải một API chuẩn dùng chung cho mọi sản phẩm. Với điều khiển mạng L3/L4, `action` thường là **được mở kết nối tới giao thức/cổng nào**. Với L7, `action` có thể là HTTP method, đường dẫn, RPC method hoặc thao tác nghiệp vụ.
+This is a **logical model**, not a standard API shared across all products. For L3/L4 network controls, `action` is usually **whether a connection to a protocol/port is permitted**. At L7, `action` may be an HTTP method, path, RPC method, or business operation.
 
-### 3.1. RBAC, ABAC và chính sách theo nhóm
+### 3.1. RBAC, ABAC, and Group-Based Policies
 
-| Mô hình | Đối tượng quyết định | Ví dụ | Rủi ro triển khai |
+| Model | Decision Basis | Example | Deployment Risk |
 |---|---|---|---|
-| **RBAC** (Role-Based Access Control) | Vai trò được gán cho chủ thể | `role=operator` được vào giao diện vận hành | Vai trò quá rộng hoặc không được thu hồi khi đổi công việc |
-| **ABAC** (Attribute-Based Access Control) | Thuộc tính chủ thể, tài nguyên, hành động, ngữ cảnh | `team=payments` được gọi dịch vụ của team khi `env=prod` | Thuộc tính không đáng tin, điều kiện khó kiểm toán |
-| **Nhóm endpoint theo tag** | Membership của đối tượng mạng | Nhóm `role=frontend` được gọi `role=api` | Ai có quyền gán tag thành viên, chính sách đồng bộ ra sao |
-| **Workload identity** | Danh tính được xác thực của workload | SPIFFE ID `orders-api` chỉ được gọi `orders-db` | Cấp phát danh tính sai, mất khóa, thiếu xác minh peer |
+| **RBAC** (Role-Based Access Control) | Role assigned to principal | `role=operator` allowed into operations UI | Overly broad roles or failing to revoke on job change |
+| **ABAC** (Attribute-Based Access Control) | Subject, resource, action, context attributes | `team=payments` calls team services when `env=prod` | Untrusted attributes; conditions hard to audit |
+| **Tag-based endpoint group** | Network object membership | Group `role=frontend` calls `role=api` | Who controls member tag assignment; how membership syncs |
+| **Workload identity** | Authenticated workload identity | SPIFFE ID `orders-api` calls only `orders-db` | Misissued identities, key compromise, missing peer verification |
 
-Thực tế thường **kết hợp các mô hình**: RBAC/IAM quản trị ai được gán nhãn, ABAC chọn phạm vi tài nguyên, mTLS xác thực workload, còn firewall/CNI giới hạn cổng và đường truy cập.
+In practice, deployments **combine models**: RBAC/IAM governs who can assign labels, ABAC scopes resources, mTLS authenticates workloads, and firewalls/CNIs limit ports and paths.
 
-### 3.2. Nguyên tắc chính sách
+### 3.2. Policy Principles
 
-- **Default deny:** chỉ mở những quan hệ truy cập có nhu cầu rõ ràng; nơi nào không có hỗ trợ deny-by-default phải thiết kế cách đạt kết quả tương đương.
-- **Least privilege:** giới hạn chủ thể, tài nguyên, giao thức, cổng, hướng kết nối và thao tác L7.
-- **Không dựa riêng vào vị trí mạng:** ở cùng VLAN, VPC hoặc namespace không đồng nghĩa có cùng quyền.
-- **Xác thực trước khi tin thông tin ngữ cảnh:** không tin header, tag hay group tự khai báo từ nguồn không kiểm soát.
-- **Phân biệt policy data plane và control plane:** quyền sửa policy/tag, cấp chứng chỉ, gán role có thể mạnh hơn nhiều quyền kết nối thông thường.
-- **Có thể kiểm chứng:** rule nào đang có hiệu lực, vì sao một flow được cho phép/từ chối và ai đã thay đổi rule phải truy vết được.
+- **Default deny:** open only access relationships with clear business need; where deny-by-default is unsupported, design for equivalent effect.
+- **Least privilege:** constrain principal, resource, protocol, port, connection direction, and L7 operations.
+- **Do not rely on network location alone:** sharing a VLAN, VPC, or namespace does not imply shared permissions.
+- **Verify before trusting context:** never trust headers, tags, or groups self-asserted from uncontrolled sources.
+- **Separate data-plane and control-plane policies:** rights to edit policies/tags, issue certificates, or assign roles can be far more powerful than ordinary network access.
+- **Verifiability:** which rule is active, why a flow was allowed/denied, and who changed a rule must all be traceable.
 
-## 4. Kiến trúc điển hình với danh tính và nhãn
+## 4. Typical Architecture With Identities and Labels
 
 ~~~mermaid
 flowchart LR
-    subgraph ID["Control plane: danh tính và quản trị nhãn"]
+    subgraph ID["Control plane: identity and label governance"]
         I["IdP / PKI / Workload identity"]
-        T["Registry nhãn / Controller"]
+        T["Label registry / Controller"]
         P["Policy engine"]
         I --> P
         T --> P
     end
-    subgraph TRAFFIC["Data plane: đường truyền"]
+    subgraph TRAFFIC["Data plane: traffic path"]
         S["Source: app=orders, role=api"]
         E["Enforcement point: firewall / CNI / proxy"]
         D["Destination: role=db"]
-        S -->|"Yêu cầu truy cập"| E
-        E -->|"Luồng được cho phép"| D
+        S -->|"Access request"| E
+        E -->|"Permitted flow"| D
     end
-    P -.->|"Phân phối chính sách và membership"| E
-    E -.->|"Sự kiện cho phép / từ chối"| O["Log / Giám sát"]
+    P -.->|"Distribute policy and membership"| E
+    E -.->|"Allow / deny events"| O["Logs / Monitoring"]
 ~~~
 
-**Policy Decision Point (PDP)** đánh giá điều kiện và ra quyết định theo mô hình của giải pháp. **Policy Enforcement Point (PEP)** là nơi áp dụng quyết định: switch, firewall, agent, CNI, gateway hoặc proxy. Một sản phẩm có thể gộp hai vai trò, hoặc PEP nhận chính sách đã biên dịch trước thay vì gọi PDP cho mỗi kết nối.
+The **Policy Decision Point (PDP)** evaluates conditions and makes decisions per the solution's model. The **Policy Enforcement Point (PEP)** is where decisions take effect: switch, firewall, agent, CNI, gateway, or proxy. A product may merge both roles, or the PEP may receive pre-compiled policy instead of querying the PDP per connection.
 
-Nếu điểm thực thi chỉ hiểu địa chỉ IP/cổng, danh tính hoặc tag có thể được **biến đổi thành tập địa chỉ được phép**. Điều này đưa thêm vấn đề đồng bộ membership, cập nhật endpoint, NAT/proxy và thời gian thu hồi quyền vào mô hình đe dọa.
+If the enforcement point only understands IPs/ports, identities or tags may be **compiled into allowed IP sets**. That introduces membership synchronization, endpoint updates, NAT/proxies, and revocation latency into the threat model.
 
-### 4.1. Nơi mỗi lớp thực thi hiệu quả
+### 4.1. Where Each Layer Enforces Effectively
 
-| Lớp | Điều thường thực thi được | Ví dụ |
+| Layer | What It Commonly Enforces | Example |
 |---|---|---|
-| **Switch/Wi-Fi NAC** | Trạng thái xác thực thiết bị/người dùng, VLAN, role, ACL tùy thiết bị | Thiết bị có chứng chỉ hợp lệ mới được vào vùng nhân viên |
-| **Firewall/microsegmentation** | Nhóm nguồn/đích, IP, port, protocol; đôi khi tích hợp user identity | Nhóm workload `role=api` được kết nối TCP/5432 tới nhóm DB |
-| **Kubernetes NetworkPolicy** | Chọn Pod/Namespace theo label, cổng và hướng ingress/egress | `app=orders-api` được kết nối `app=orders-db` |
-| **Service mesh / API gateway** | mTLS, định danh dịch vụ, policy L7 tùy sản phẩm | Workload có identity đã xác minh mới được gọi RPC nhất định |
-| **Application/DB/IAM** | Quyền với object, hàng dữ liệu, API cloud và thao tác nghiệp vụ | Người dùng chỉ đọc đơn hàng thuộc tài khoản của mình |
+| **Switch/Wi-Fi NAC** | Device/user auth status, VLAN, role, ACL depending on device | Only devices with valid certificates enter the employee zone |
+| **Firewall/microsegmentation** | Source/destination groups, IP, port, protocol; sometimes user identity | Workload group `role=api` connects TCP/5432 to DB group |
+| **Kubernetes NetworkPolicy** | Selects Pods/Namespaces by label, port, and ingress/egress | `app=orders-api` connects to `app=orders-db` |
+| **Service mesh / API gateway** | mTLS, service identity, L7 policies depending on product | Only workloads with verified identity call specific RPCs |
+| **Application/DB/IAM** | Object, row-level, cloud API, and business-action permissions | Users read only orders belonging to their own account |
 
-Không nên coi “đã qua network policy” là bằng chứng quyền dữ liệu. **Quyền kết nối tới dịch vụ và quyền thực hiện hành động bên trong dịch vụ là hai phép kiểm tra khác nhau.**
+Never treat “passed network policy” as proof of data authorization. **Permission to connect to a service and permission to perform actions inside that service are two separate checks.**
 
-## 5. Network Access Control cho người dùng và thiết bị: 802.1X
+## 5. Network Access Control for Users and Devices: 802.1X
 
-Trong môi trường switch hoặc Wi-Fi doanh nghiệp, **802.1X** là cơ chế điều khiển truy cập dựa trên cổng, phổ biến với EAP và RADIUS:
+In enterprise switch or Wi-Fi environments, **802.1X** is a port-based access control mechanism commonly paired with EAP and RADIUS:
 
-- **Supplicant:** thiết bị/người dùng yêu cầu vào mạng.
-- **Authenticator:** switch hoặc access point thực thi kiểm soát cổng.
-- **Authentication server:** thường là RADIUS/AAA, kiểm tra phương thức EAP và thông tin định danh.
+- **Supplicant:** device/user requesting network entry.
+- **Authenticator:** switch or access point enforcing port control.
+- **Authentication server:** typically RADIUS/AAA, validating EAP methods and identity attributes.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Thiết bị (supplicant)
+    participant C as Device (supplicant)
     participant S as Switch / Access point
     participant R as RADIUS / AAA
-    participant N as Mạng được cấp quyền
-    C->>S: Yêu cầu kết nối, trao đổi EAP
-    S->>R: Chuyển thông điệp xác thực qua RADIUS
-    R->>R: Kiểm tra danh tính và chính sách
-    R-->>S: Cho phép / từ chối, thuộc tính áp dụng nếu hỗ trợ
-    S-->>C: Cập nhật trạng thái cổng / mạng
-    C->>N: Chỉ trao đổi theo VLAN / ACL / role được cấp
+    participant N as Authorized network
+    C->>S: Connect request, EAP exchange
+    S->>R: Forward auth messages over RADIUS
+    R->>R: Check identity and policy
+    R-->>S: Allow / deny, plus enforcement attributes if supported
+    S-->>C: Update port / network state
+    C->>N: Communicate only per assigned VLAN / ACL / role
 ~~~
 
-Với **EAP-TLS**, thiết bị có thể xác thực bằng chứng chỉ và phía thiết bị phải kiểm tra danh tính máy chủ xác thực theo cấu hình. Tùy năng lực switch, WLAN controller và RADIUS, kết quả có thể ánh xạ người dùng/thiết bị vào **VLAN động**, ACL tải xuống hoặc **security group/role** riêng của nhà sản xuất.
+With **EAP-TLS**, devices authenticate using certificates, and the client must validate the authentication server's identity as configured. Depending on switch, WLAN controller, and RADIUS capabilities, the result can map the user/device to a **dynamic VLAN**, downloadable ACL, or vendor-specific **security group/role**.
 
-Ví dụ chính sách:
+Policy examples:
 
-| Identity/thuộc tính | Rule ở điểm truy cập | Quyền mạng |
+| Identity / Attribute | Access-Point Rule | Network Access |
 |---|---|---|
-| Thiết bị nhân viên được quản lý, xác thực mạnh và đạt điều kiện posture | Gán nhóm nhân viên | Chỉ đến các dịch vụ nội bộ phục vụ công việc |
-| Thiết bị khách đã xác thực theo chính sách khách | Gán mạng khách | Chỉ Internet và dịch vụ cần thiết, không tới mạng dữ liệu nội bộ |
-| Thiết bị IoT đã được xác minh, loại `printer` | Gán nhóm thiết bị in | Chỉ kết nối tới print server và dịch vụ quản trị cụ thể |
-| Không xác thực hoặc kiểm tra không thành công | Từ chối hoặc đưa vào vùng cách ly theo chính sách | Không có quyền truy cập hệ thống nhạy cảm |
+| Managed employee device, strong auth, compliant posture | Assign employee group | Only internal services needed for work |
+| Guest device authenticated per guest policy | Assign guest network | Internet and required portal only; no internal data networks |
+| Verified IoT device, type `printer` | Assign printer group | Connects only to print server and specific management services |
+| Unauthenticated or failed check | Deny or place in quarantine zone per policy | No access to sensitive systems |
 
-**MAC Authentication Bypass (MAB)** đôi khi được sử dụng cho thiết bị không hỗ trợ 802.1X. Vì địa chỉ MAC có thể bị giả mạo, MAB có mức đảm bảo danh tính yếu hơn EAP-TLS; nên kết hợp vùng mạng hạn chế, theo dõi và quyền tối thiểu thay vì coi MAC là danh tính mạnh.
+**MAC Authentication Bypass (MAB)** is sometimes used for devices lacking 802.1X support. Because MAC addresses can be spoofed, MAB provides weaker identity assurance than EAP-TLS; pair it with restricted network segments, monitoring, and least privilege rather than treating MAC as strong identity.
 
-Trong Zero Trust Network Access (ZTNA), cổng truy cập có thể đánh giá thêm danh tính người dùng, tình trạng thiết bị và quyền tới **ứng dụng đích**, khác với việc cấp một kết nối VPN cho phép truy cập rộng tới cả subnet. Tuy nhiên khả năng, phạm vi và điểm thực thi cụ thể phụ thuộc sản phẩm.
+In Zero Trust Network Access (ZTNA), access gateways can additionally evaluate user identity, device posture, and authorization to the **target application**, unlike granting a VPN connection with broad access to an entire subnet. Specific capabilities, scope, and enforcement points depend on the product.
 
-## 6. Rule theo label trong Kubernetes: ví dụ có thể áp dụng
+## 6. Label-Based Rules in Kubernetes: An Applicable Example
 
-Kubernetes NetworkPolicy cho phép viết rule chọn **Pod/Namespace theo label**. Đây là trường hợp điển hình của chính sách truy cập nhóm động: Pod thay IP nhưng vẫn được chọn nếu nhãn đúng.
+Kubernetes NetworkPolicy lets you write rules selecting **Pods/Namespaces by label**. This is a classic dynamic group policy: Pods change IPs yet remain selected if labels match.
 
-Giả sử:
+Suppose:
 
-- Namespace `orders` có Pod `app=orders-api`.
-- Namespace `payments` có Pod `app=payments-db`, lắng nghe TCP/5432.
-- Chỉ nhóm `orders-api` được kết nối tới DB trên cổng đó.
+- Namespace `orders` runs Pod `app=orders-api`.
+- Namespace `payments` runs Pod `app=payments-db`, listening on TCP/5432.
+- Only `orders-api` may connect to the DB on that port.
 
-### 6.1. Chặn ingress tới DB trước, mở đúng luồng sau
+### 6.1. Deny Ingress to the DB First, Then Open the Exact Flow
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -246,18 +246,18 @@ spec:
           port: 5432
 ~~~
 
-Diễn giải chính xác:
+Exact interpretation:
 
-1. Policy thứ nhất **chọn các Pod `payments-db` và không khai báo luồng ingress được phép**. Những Pod đó bị cô lập ingress đối với chính sách Kubernetes, trừ các kết nối được cho phép bởi policy khác áp dụng.
-2. Policy thứ hai cho phép ingress TCP/5432 **từ Pod `app=orders-api` thuộc Namespace `orders`**. `namespaceSelector` và `podSelector` nằm **trong cùng một mục `from`**, nên điều kiện được kết hợp theo **AND**.
-3. Hai NetworkPolicy **cộng gộp các quyền cho phép**. Kubernetes NetworkPolicy chuẩn không có quy tắc `deny` tường minh với độ ưu tiên cao hơn `allow`; một policy ingress rộng khác cùng chọn DB có thể làm phạm vi cho phép lớn hơn dự kiến.
-4. Đây là **kiểm soát kết nối mạng**, không xác thực mật mã danh tính ứng dụng và không quyết định ai được đọc hàng dữ liệu nào bên trong database.
+1. The first policy **selects `payments-db` Pods and declares no permitted ingress flows**. Those Pods are ingress-isolated under Kubernetes policy, except for connections allowed by other applicable policies.
+2. The second policy allows TCP/5432 ingress **from Pods `app=orders-api` in Namespace `orders`**. `namespaceSelector` and `podSelector` sit **inside the same `from` item**, so conditions combine with **AND**.
+3. The two NetworkPolicies **union their allow permissions**. Standard Kubernetes NetworkPolicy has no explicit `deny` rule that overrides `allow`; another broad ingress policy selecting the DB can widen access beyond intent.
+4. This is **network connection control**; it does not cryptographically authenticate app identity and does not decide who can read which database rows.
 
-Label `kubernetes.io/metadata.name` là nhãn namespace do Kubernetes quản lý ở các phiên bản hỗ trợ (thông dụng từ Kubernetes 1.21). Nếu cluster có cơ chế khác, phải kiểm tra nhãn namespace thực tế và quyền thay đổi nhãn trước khi sử dụng.
+The label `kubernetes.io/metadata.name` is managed by Kubernetes on supported versions (standard since Kubernetes 1.21). If a cluster uses another setup, verify actual namespace labels and label-modification permissions before relying on it.
 
-### 6.2. Ba lỗi cú pháp/hiểu nghĩa dễ gây mở rộng quyền
+### 6.2. Three Syntax/Semantic Mistakes That Broaden Access
 
-**Một mục `from` kết hợp hai selector theo AND:**
+**One `from` entry combines two selectors with AND:**
 
 ~~~yaml
 from:
@@ -269,7 +269,7 @@ from:
         app: orders-api
 ~~~
 
-**Hai mục `from` riêng biệt lại được hiểu theo OR:**
+**Two separate `from` entries combine with OR:**
 
 ~~~yaml
 from:
@@ -281,34 +281,34 @@ from:
         app: orders-api
 ~~~
 
-Biểu thức thứ hai có thể cho phép **mọi Pod trong namespace `orders`**, cộng thêm các Pod `app=orders-api` **trong namespace chứa policy** (vì `podSelector` đứng riêng chỉ xét namespace của NetworkPolicy). Đây là phạm vi rất khác với “chỉ orders-api ở orders”.
+The second expression permits **every Pod in namespace `orders`**, plus Pods labeled `app=orders-api` **in the policy's own namespace** (because a standalone `podSelector` matches only inside the NetworkPolicy's namespace). That scope is vastly different from “only `orders-api` in `orders`.”
 
-Ngoài ra, `podSelector: {}` ở **cấp `spec` của NetworkPolicy** chọn toàn bộ Pod trong namespace chứa policy. Một rule quá rộng có thể vô hiệu hóa mục tiêu phân đoạn, kể cả khi bạn đã tạo một policy có tên “default deny”.
+Also, `podSelector: {}` at the **`spec` level of a NetworkPolicy** selects every Pod in the policy's namespace. One overly broad rule can defeat segmentation goals, even if you created a policy named “default deny.”
 
-### 6.3. Điều kiện để NetworkPolicy thực sự bảo vệ được kết nối
+### 6.3. Conditions Required for NetworkPolicy to Actually Protect Connections
 
-- Cluster phải có **CNI/network plugin hỗ trợ thực thi NetworkPolicy**. Chỉ tạo đối tượng YAML mà dataplane không hỗ trợ có thể không chặn lưu lượng.
-- Policy trên giới hạn **ingress ở Pod đích**. Nếu Pod nguồn cũng bị cô lập egress, phải có **egress rule tương ứng** ở phía nguồn thì kết nối mới thành công.
-- Các policy khác có thể cho phép thêm lưu lượng. Phải kiểm tra **toàn bộ policy cùng chọn endpoint**, không chỉ hai policy trong ví dụ.
-- Các luồng DNS, metrics, service discovery, health check, ingress controller và dịch vụ quản trị phải được xác định riêng; không mở rộng toàn bộ mạng chỉ để “sửa lỗi kết nối”.
-- Thực thi NetworkPolicy phụ thuộc implementation, đặc biệt đối với host networking, xử lý traffic trước/sau NAT, đường node-local và các loại traffic đặc biệt. Cần kiểm tra hành vi của CNI thực tế.
-- Label dùng để phân quyền phải được quản trị chặt. Người có quyền đổi nhãn Pod hoặc sửa namespace label có thể tác động tới membership của rule.
+- The cluster must run a **CNI/network plugin that enforces NetworkPolicy**. Creating YAML objects without dataplane support may block nothing.
+- The policy above restricts **ingress on the target Pod**. If the source Pod is also egress-isolated, a **matching egress rule** on the source side is required for connections to succeed.
+- Other policies may allow additional traffic. Inspect **all policies selecting the endpoint**, not just the two in the example.
+- DNS, metrics, service discovery, health checks, ingress controllers, and management flows must be scoped separately; do not open the whole network just to “fix connectivity.”
+- NetworkPolicy enforcement is implementation-dependent, especially around host networking, pre-/post-NAT handling, node-local paths, and special traffic types. Verify your actual CNI's behavior.
+- Labels used for authorization must be tightly governed. Anyone able to relabel Pods or edit namespace labels can alter rule membership.
 
-**NetworkPolicy chuẩn không phải cơ chế kiểm soát FQDN hay danh tính người dùng.** Một số CNI cung cấp chính sách mở rộng như FQDN filtering, identity-aware enforcement hoặc deny policies, nhưng không được suy tính năng đó từ YAML NetworkPolicy chuẩn.
+**Standard NetworkPolicy is not an FQDN or user-identity control.** Some CNIs provide extended policies for FQDN filtering, identity-aware enforcement, or deny rules, but never assume those features from standard NetworkPolicy YAML alone.
 
-## 7. Cloud: phân biệt tag, security group và IAM
+## 7. Cloud: Distinguishing Tags, Security Groups, and IAM
 
-Không có một cú pháp “rule theo tag” chung cho mọi cloud. Cùng cụm từ *tag-based policy* có thể chỉ các cơ chế bảo vệ rất khác nhau:
+There is no universal “tag-based rule” syntax across clouds. The same phrase *tag-based policy* can refer to very different mechanisms:
 
-| Nền tảng / cơ chế | Nhóm được chọn theo gì? | Ý nghĩa bảo mật cần nhớ |
+| Platform / Mechanism | How Groups Are Selected | Security Takeaway to Remember |
 |---|---|---|
-| **AWS Security Group** | Quy tắc tham chiếu **security group ID** nguồn/đích trong phạm vi được hỗ trợ, hoặc IP/CIDR | Membership là việc tài nguyên/network interface được gắn SG. **Tag EC2 không tự động là điều kiện nguồn/đích của SG rule** |
-| **AWS IAM ABAC** | Tag của principal/resource/request theo policy IAM | Điều khiển hành động qua API cloud; **không tự tạo rule packet filtering ở L3/L4** |
-| **Azure Application Security Group + NSG** | ASG nhóm network interface của ứng dụng và dùng trong rule NSG theo điều kiện hỗ trợ | Cho phép diễn đạt nhóm ứng dụng, vẫn cần quản lý quyền thay đổi ASG/NSG |
-| **Google Cloud VPC firewall rule dùng network tag** | Tag mạng gắn với VM (theo cách triển khai hỗ trợ) | Có thể chọn VM/nguồn đích theo tag; cần quản trị quyền thay tag và kiểm tra phiên bản/chính sách |
-| **Nền tảng microsegmentation / cloud-native firewall khác** | Tag, group, namespace, workload metadata, identity tùy sản phẩm | Cần đọc tài liệu provider để biết nghĩa chính xác, cập nhật membership và giới hạn enforcement |
+| **AWS Security Group** | Rules reference source/destination **security group ID** within supported scope, or IP/CIDR | Membership comes from attaching the SG to a resource/NIC. **EC2 tags are not automatically SG rule source/dest conditions** |
+| **AWS IAM ABAC** | Principal/resource/request tags in IAM policies | Governs cloud API actions; **does not create L3/L4 packet-filtering rules** |
+| **Azure Application Security Group + NSG** | ASGs group application network interfaces and are referenced in NSG rules where supported | Lets you express app groups; still requires governing ASG/NSG edit rights |
+| **Google Cloud VPC firewall rules with network tags** | Network tags attached to VMs (per supported implementation) | Can select source/target VMs by tag; govern tag-edit permissions and check policy versions |
+| **Other microsegmentation / cloud-native firewalls** | Tags, groups, namespaces, workload metadata, identities depending on product | Read provider docs for exact semantics, membership updates, and enforcement limits |
 
-Ví dụ **logic** về rule giữa nhóm ứng dụng và database:
+**Logical** example of a rule between an application group and a database group:
 
 ~~~text
 resource-group: app-sg
@@ -324,18 +324,18 @@ allow:
     destination-port: 5432
 ~~~
 
-Đây **không phải cú pháp thực thi AWS/Azure/GCP**. Khi hiện thực, hãy cấu hình đúng đối tượng SG/ASG/rule theo nhà cung cấp, gắn thành viên vào nhóm đúng cách, kiểm tra chiều lưu lượng và loại bỏ quy tắc CIDR rộng còn tồn tại.
+This is **not runnable AWS/Azure/GCP syntax**. When implementing, configure the provider's exact SG/ASG/rule objects, attach members properly, check traffic direction, and remove lingering broad CIDR rules.
 
-Điểm đặc biệt quan trọng: việc tham chiếu security group thể hiện **membership mạng do cloud quản lý**, không xác thực mật mã rằng process bên trong máy ảo thật sự là `orders-api`. Nếu máy được gắn SG đó bị chiếm quyền, kẻ tấn công có thể tận dụng kết nối đang được cho phép. Với hệ thống nhạy cảm, kết hợp mTLS/service identity, quyền ứng dụng và IAM tối thiểu.
+Crucially, referencing a security group reflects **cloud-managed network membership**, not cryptographic proof that a process inside the VM truly is `orders-api`. If a VM attached to that SG is compromised, an attacker can use the already-permitted connection. For sensitive systems, combine mTLS/service identity, application authorization, and least-privilege IAM.
 
-## 8. Kết hợp network policy với workload identity
+## 8. Combining Network Policy With Workload Identity
 
-Một kiến trúc Zero Trust thực tế có thể dùng hai lớp:
+A practical Zero Trust architecture can layer two controls:
 
-1. **Network policy theo nhóm/label:** chỉ Pod trong nhóm nguồn được phép kết nối tới cổng dịch vụ, giảm đường di chuyển ngang (lateral movement).
-2. **Policy theo workload identity ở proxy hoặc ứng dụng:** bên nhận xác minh danh tính nguồn (ví dụ chứng chỉ mTLS) và chỉ cho phép những danh tính được phê duyệt gọi API/RPC cụ thể.
+1. **Group/label-based network policy:** only Pods in the source group can connect to the service port, shrinking lateral movement paths.
+2. **Workload-identity policy at proxy or application:** the receiver verifies the caller's identity (e.g., mTLS certificate) and allows only approved identities to call specific APIs/RPCs.
 
-Ví dụ một rule **giả lập ở mức ý tưởng**, không thuộc cú pháp của service mesh cụ thể:
+Conceptual **simulated rule example**, not syntax for a specific service mesh:
 
 ~~~yaml
 policyId: allow-orders-query
@@ -349,40 +349,40 @@ connection:
 action: allow
 ~~~
 
-SPIFFE ID là định danh workload trong miền tin cậy được tổ chức quản lý; phải xác minh chuỗi chứng thực và danh tính của peer theo cơ chế thực tế, không chỉ so sánh một chuỗi `spiffeId` do client truyền trong header. Nếu dùng service mesh, cũng cần xác định proxy nào xử lý kết nối, ứng dụng nào nhận identity đã xác minh và việc bypass proxy có bị chặn không.
+A SPIFFE ID is a workload identifier within an organization-managed trust domain; the actual verification chain and peer identity must be validated via the real mechanism, not by comparing a `spiffeId` header sent by a client. With a service mesh, also verify which proxy terminates the connection, how the app receives verified identity, and whether proxy bypass is blocked.
 
-**Mô hình đe dọa vẫn cần phân biệt:** source workload bị chiếm nhưng còn chứng chỉ hợp lệ, identity bị cấp sai, tag bị sửa trái phép, proxy không được áp dụng, hoặc API bị khai thác khi kết nối mạng hoàn toàn hợp lệ. Không có một rule nào giải quyết tất cả các trường hợp này.
+**Threat modeling still needs to distinguish:** a compromised source workload holding a valid certificate, a misissued identity, unauthorized tag edits, unapplied proxies, or an exploited API over an entirely legitimate network connection. No single rule solves all of these.
 
-## 9. Quy trình thiết kế rule theo identity/tag
+## 9. Process for Designing Identity/Tag-Based Rules
 
-### Bước 1 — Kiểm kê tài sản và luồng hợp lệ
+### Step 1 — Inventory Assets and Legitimate Flows
 
-Ghi rõ **chủ thể nguồn**, **tài nguyên đích**, giao thức/cổng hoặc hành động L7, độ nhạy cảm, vùng mạng và owner. Phân biệt traffic:
+Record **source principal**, **target resource**, protocol/port or L7 actions, sensitivity, network zone, and owner. Separate traffic:
 
-- **North–south:** người dùng/đối tác/Internet ↔ gateway/dịch vụ.
-- **East–west:** API ↔ database, workload ↔ workload trong hoặc giữa các cụm/VPC.
-- **Management/control plane:** nhân viên vận hành, CI/CD, controller ↔ hệ thống quản trị, IAM hoặc cấu hình mạng.
+- **North–south:** users/partners/Internet ↔ gateways/services.
+- **East–west:** API ↔ database, workload ↔ workload within or across clusters/VPCs.
+- **Management/control plane:** operations staff, CI/CD, controllers ↔ management, IAM, or network configuration systems.
 
-Đừng quên DNS, NTP, cập nhật chứng chỉ, trao đổi với IdP, hệ thống log, backup và health check khi cần. Quy tắc chặt nhưng bỏ qua luồng phụ thuộc hợp lệ có thể gây lỗi gián đoạn sau triển khai.
+Do not omit DNS, NTP, certificate renewals, IdP calls, logging, backups, and health checks where needed. Tight rules that break legitimate dependencies cause post-deployment outages.
 
-### Bước 2 — Xác định ngữ nghĩa danh tính và nhãn
+### Step 2 — Define Identity and Label Semantics
 
-Trả lời các câu hỏi:
+Answer:
 
-- Nhãn nào chỉ để quản lý tài nguyên? Nhãn nào **tham gia quyết định quyền**?
-- Danh tính do IdP/PKI/control plane nào cấp và xác minh?
-- Ai có quyền tạo workload, sửa label, gắn security group, cấp certificate, thay đổi role?
-- Có tách quyền giữa đội phát triển ứng dụng và nhóm quản trị security policy không?
-- Điều gì xảy ra khi chứng chỉ hết hạn, RADIUS không phản hồi, controller không đồng bộ hoặc dịch vụ chuyển nhóm?
+- Which labels are purely for resource management? Which labels **govern access decisions**?
+- Which IdP/PKI/control plane issues and verifies identities?
+- Who has permission to create workloads, edit labels, attach security groups, issue certificates, or change roles?
+- Is there separation of duties between app developers and security policy administrators?
+- What happens when a certificate expires, RADIUS stops responding, a controller lags, or a service changes groups?
 
-Những label nhạy cảm như `security-zone=restricted` hoặc `allow-db=true` không nên cho bên không được phê duyệt tùy ý thêm/xóa. Dùng RBAC/IAM, admission policy hoặc cơ chế quản trị tương ứng để bảo vệ.
+Sensitive labels like `security-zone=restricted` or `allow-db=true` should not be freely added/removed by unapproved actors. Protect them with RBAC/IAM, admission policies, or matching governance controls.
 
-### Bước 3 — Viết chính sách rõ điều kiện
+### Step 3 — Write Clear Policy Specifications
 
-Một bản mô tả cho người review:
+A specification for reviewers:
 
 ~~~yaml
-# Đặc tả yêu cầu, KHÔNG phải schema của một nền tảng cụ thể.
+# Requirement specification, NOT a platform-specific schema.
 policyId: NAC-ORDERS-DB-001
 owner: platform-security
 source:
@@ -396,56 +396,56 @@ network:
   destinationPort: 5432
 decision: allow
 assumptions:
-  - Label do control plane quản lý và quyền đổi nhãn được giới hạn
-  - Không tồn tại rule khác cho phép đích này từ nguồn rộng hơn
-  - Database vẫn tự xác thực và phân quyền truy cập dữ liệu
+  - Labels are control-plane managed and label-change rights are restricted
+  - No other rule allows this target from a broader source
+  - Database still enforces authentication and data-access authorization
 verification:
-  - Pod nguồn hợp lệ kết nối được theo luồng nghiệp vụ
-  - Pod không thuộc nhóm nguồn không kết nối được
-  - Thay IP hoặc tạo Pod hợp lệ mới không làm mất quyền
+  - Valid source Pod connects per business flow
+  - Pod outside source group cannot connect
+  - IP changes or new valid Pods do not lose access
 ~~~
 
-Đặc tả nên chỉ rõ **tiêu chí chấp nhận và tiêu chí từ chối**. Một rule mà chỉ có ca kiểm thử “đúng nhóm kết nối được” có thể đang mở quá rộng.
+Specifications should state both **acceptance criteria and denial criteria**. A rule tested only with “the right group can connect” may be overly permissive.
 
-### Bước 4 — Triển khai theo điểm thực thi
+### Step 4 — Enforce at Appropriate Layers
 
-Ở network layer, giới hạn địa chỉ/nhóm/cổng theo nguyên tắc tối thiểu. Ở service layer, xác thực peer và quyền API/RPC. Ở tầng dữ liệu, tài khoản DB và chính sách truy cập đối tượng vẫn cần độc lập. Bảo vệ control plane để tránh trường hợp người dùng tự gán nhãn được phép.
+At the network layer, restrict addresses/groups/ports by least privilege. At the service layer, authenticate peers and check API/RPC authorization. At the data layer, DB accounts and object-level policies remain independent. Protect the control plane so users cannot assign themselves privileged labels.
 
-Với thay đổi lớn, nên quan sát traffic trước, triển khai theo nhóm nhỏ và chuẩn bị quy trình khôi phục; thay đổi default deny cùng lúc trên toàn hệ thống có thể cắt cả luồng xác thực/giám sát mà chính policy cần dựa vào.
+For major changes, observe traffic first, roll out in small cohorts, and keep recovery ready; enabling default deny everywhere at once can sever the authentication/monitoring flows the policy itself relies on.
 
-### Bước 5 — Xác minh và giám sát
+### Step 5 — Verify and Monitor
 
-Kết hợp ít nhất ba loại bằng chứng:
+Combine at least three types of evidence:
 
-| Bằng chứng | Cần trả lời |
+| Evidence | Questions to Answer |
 |---|---|
-| **Cấu hình** | Rule nào áp dụng? Endpoint nào thuộc nhóm? Có rule khác mở rộng quyền không? |
-| **Lưu lượng/kiểm thử** | Chủ thể hợp lệ có kết nối được; chủ thể không hợp lệ có bị từ chối? |
-| **Log và audit control plane** | Ai đã tạo/sửa label, role, SG, chính sách; có cảnh báo khi quyền thay đổi bất thường? |
+| **Configuration** | Which rules apply? Which endpoints belong to the group? Do other rules broaden access? |
+| **Traffic / testing** | Do valid principals connect? Are unauthorized principals denied? |
+| **Control-plane logs and audits** | Who created/modified labels, roles, SGs, or policies? Do unexpected privilege changes trigger alerts? |
 
-Chính sách có thể cần thời gian để đồng bộ. **Không được mặc định** việc đổi tag hoặc xóa quyền sẽ ngay lập tức cắt mọi kết nối đã thiết lập; điều này phụ thuộc sản phẩm và trạng thái phiên. Với quyền nhạy cảm, cần biết chính xác cơ chế thu hồi, xử lý connection state và độ trễ cấu hình.
+Policies can take time to propagate. **Never assume** changing a tag or revoking access immediately cuts every established connection; behavior depends on product and session state. For sensitive privileges, confirm exact revocation mechanics, connection-state handling, and propagation latency.
 
-## 10. Các rủi ro đặc thù của identity/tag-based rule
+## 10. Specific Risks of Identity/Tag-Based Rules
 
-| Rủi ro | Kịch bản | Biện pháp chính |
+| Risk | Scenario | Primary Mitigation |
 |---|---|---|
-| **Tag tampering** | Người dùng có thể tự đổi `role=api` để được vào nhóm có quyền DB | Giới hạn quyền sửa label/tag, admission control, audit sự kiện |
-| **Overbroad selector** | Dùng namespace selector quá rộng hoặc rule allow toàn bộ subnet | Kiểm tra điều kiện AND/OR, review tất cả rule cộng gộp, thử ca từ chối |
-| **Stale membership** | Workload đổi vai trò nhưng vẫn nằm trong nhóm được phép vì đồng bộ chậm | Đồng bộ/quét drift, TTL hoặc tái đánh giá, quan sát thay đổi membership |
-| **Identity spoofing** | API tin `X-Service-Name` do client đặt thay cho danh tính xác thực | mTLS/chứng thực phù hợp, gateway làm sạch header, xác minh nguồn danh tính |
-| **Compromised workload** | Workload hợp lệ bị chiếm, kẻ tấn công dùng kết nối được phép | Giới hạn hành động L7/DB, phân đoạn tiếp, phát hiện bất thường, secrets rotation |
-| **Control-plane privilege escalation** | Một role có thể vừa tự gán tag vừa sửa policy cấp quyền | Tách nhiệm vụ, least privilege, phê duyệt thay đổi, audit |
-| **Fail-open khi hệ thống danh tính lỗi** | RADIUS/IdP hoặc policy controller không khả dụng khiến fallback cho phép rộng | Thiết kế hành vi lỗi theo mức rủi ro, vùng cách ly, kiểm tra khả dụng phụ thuộc |
-| **Policy bypass** | Workload đi qua kênh không được proxy/CNI kiểm soát hoặc endpoint quản trị mở riêng | Kiểm tra dataplane thực, chặn đường tắt, quản lý tất cả interface |
-| **Quyền dữ liệu bị bỏ sót** | Kết nối tới DB hợp lệ nhưng tài khoản DB có quyền đọc toàn bộ | AuthN/AuthZ tại ứng dụng/DB, phân quyền hàng dữ liệu, giám sát truy vấn |
+| **Tag tampering** | User edits `role=api` to join a DB-authorized group | Restrict label/tag edit rights, admission control, event auditing |
+| **Overbroad selector** | Overly broad namespace selector or full-subnet allow rule | Check AND/OR logic, review all additive rules, test negative cases |
+| **Stale membership** | Workload changes role yet stays in allowed group due to sync lag | Drift sync/scans, TTLs or re-evaluation, watch membership changes |
+| **Identity spoofing** | API trusts client-set `X-Service-Name` instead of verified identity | mTLS/proper auth, gateway header stripping, verify identity source |
+| **Compromised workload** | Authorized workload is hijacked; attacker uses permitted connection | Limit L7/DB actions, further segmentation, anomaly detection, secret rotation |
+| **Control-plane privilege escalation** | One role can both assign tags and edit grant policies | Separation of duties, least privilege, change approval, audit |
+| **Fail-open on identity outage** | RADIUS/IdP or policy controller outage falls back to broad allow | Risk-tiered failure design, quarantine zones, test dependency availability |
+| **Policy bypass** | Workload uses path outside proxy/CNI or an open management endpoint | Inspect real dataplane, block shortcuts, govern all interfaces |
+| **Overlooked data privileges** | DB network connection is valid, yet DB account can read everything | App/DB AuthN/AuthZ, row-level access control, query monitoring |
 
-Đối với từng rủi ro, ghi rõ **tài sản bị ảnh hưởng, điều kiện xảy ra, chủ sở hữu biện pháp, bằng chứng kiểm tra và rủi ro còn lại**. Không cần chọn một con số ưu tiên chỉ từ tên cơ chế; phải cân nhắc mức phơi bày, tác động và kiểm soát hiện hữu.
+For each risk, record **affected assets, trigger conditions, control owner, test evidence, and residual risk**. Do not assign priorities solely from a mechanism's name; weigh exposure, impact, and existing controls.
 
-## 11. Vận hành và kiểm tra cấu hình
+## 11. Operations and Configuration Inspection
 
-### 11.1. Quan sát Kubernetes bằng lệnh chỉ đọc
+### 11.1. Inspecting Kubernetes With Read-Only Commands
 
-Các lệnh dưới đây dành cho cluster được phép quản lý, dùng để **kiểm tra** đối tượng và nhãn; chúng không tự sửa rule:
+These commands are for clusters you are authorized to manage, used to **inspect** objects and labels without modifying rules:
 
 ~~~bash
 kubectl get namespaces --show-labels
@@ -455,64 +455,64 @@ kubectl -n payments get networkpolicies
 kubectl -n payments describe networkpolicy payments-db-from-orders
 ~~~
 
-Cần đối chiếu:
+Cross-check:
 
-- Nhãn của Pod nguồn và đích có đúng không; có workload ngoài dự kiến cùng label không?
-- Namespace có nhãn như policy yêu cầu không; ai có thể sửa nhãn?
-- Có policy khác cũng chọn `payments-db` và cho phép luồng rộng hơn không?
-- CNI của cluster có hỗ trợ NetworkPolicy, có quan sát được từ chối trong dataplane không?
-- Các luồng egress của source, DNS và đường quản trị có bị tác động không?
+- Are source and destination Pod labels accurate; do unexpected workloads share the label?
+- Does the namespace carry the labels required by policy; who can edit labels?
+- Do other policies also select `payments-db` and allow broader flows?
+- Does the cluster CNI support NetworkPolicy, and are denies observable in the dataplane?
+- Are source egress, DNS, and administrative paths affected?
 
-**Đọc YAML và nhìn thấy tên NetworkPolicy chưa đủ chứng minh enforcement.** Cần kiểm thử kết nối từ nguồn hợp lệ và nguồn không hợp lệ trong môi trường được phép, hoặc đối chiếu các tín hiệu từ CNI/firewall. Không dùng các lệnh tạo tải hoặc thay đổi chính sách ngoài phạm vi được cấp quyền.
+**Reading YAML and seeing a NetworkPolicy name does not prove enforcement.** Test connections from both authorized and unauthorized sources in an authorized environment, or correlate CNI/firewall telemetry. Avoid running load tests or policy changes outside authorized scope.
 
-### 11.2. Phân tích sự cố bằng chuỗi quyết định
+### 11.2. Investigating Failures via a Decision Chain
 
-Khi kết nối bị từ chối, điều tra theo thứ tự:
+When a connection is denied, investigate in order:
 
-1. **Danh tính và membership:** principal/certificate/service account/label có đúng và còn hiệu lực?
-2. **Điểm áp rule:** switch, firewall, cloud SG/NSG, CNI, proxy hoặc chính ứng dụng đang từ chối?
-3. **Điều kiện policy:** nguồn, đích, hướng, cổng, môi trường, trạng thái thiết bị và điều kiện AND/OR có khớp?
-4. **Chính sách khác:** có rule allow rộng, deny ưu tiên hoặc điều kiện egress độc lập ảnh hưởng không? Cách giải quyết xung đột tùy sản phẩm.
-5. **Kênh và ứng dụng:** DNS, TLS/mTLS, certificate trust, credential, quyền API/DB có lỗi riêng không?
-6. **Control plane:** tag có đồng bộ, identity có bị thu hồi, policy có được đẩy tới mọi điểm thực thi?
+1. **Identity and membership:** are the principal/certificate/service account/labels valid and active?
+2. **Enforcement point:** is the switch, firewall, cloud SG/NSG, CNI, proxy, or the app itself denying it?
+3. **Policy conditions:** do source, destination, direction, port, environment, device posture, and AND/OR conditions match?
+4. **Other policies:** is a broad allow, higher-priority deny, or independent egress rule affecting it? Conflict resolution varies by product.
+5. **Channel and application:** is there a separate error in DNS, TLS/mTLS, certificate trust, credentials, or API/DB permissions?
+6. **Control plane:** are tags synced, was an identity revoked, and did policies reach all enforcement points?
 
-Ví dụ API kết nối database thất bại sau khi triển khai NetworkPolicy: trước khi mở `0.0.0.0/0`, hãy xác định Pod nguồn có label đúng, namespace đã được chọn đúng, Pod đích có đang cô lập ingress/egress và tài khoản DB còn hợp lệ. Mở toàn bộ kết nối có thể che giấu lỗi mapping mà tạo rủi ro đáng kể.
+For example, an API fails to reach its database after deploying NetworkPolicy: before opening `0.0.0.0/0`, verify source Pod labels, namespace selector, destination Pod ingress/egress isolation, and DB credentials. Opening all connectivity hides mapping bugs while introducing serious risk.
 
-## 12. Bài tập tình huống và lời giải gợi ý
+## 12. Scenario Exercise and Suggested Answers
 
-Một công ty có ba môi trường `development`, `staging`, `production`. API quản lý đơn hàng chạy nhiều Pod theo autoscaling. Database chỉ dành cho production, trong khi nhóm phát triển có quyền tự thay đổi label của Pod ở namespace của họ.
+A company runs three environments: `development`, `staging`, and `production`. The order-management API runs multiple autoscaling Pods. The database is for production only, while developers have permission to edit Pod labels in their own namespaces.
 
-Yêu cầu nghiệp vụ: **chỉ workload `orders-api` trong namespace production được phép kết nối TCP/5432 tới `orders-db`**. Hệ thống còn có gateway, dịch vụ danh tính và đội trực vận hành.
+Business requirement: **only `orders-api` workloads in the production namespace may connect on TCP/5432 to `orders-db`**. The system also has a gateway, identity service, and on-call operations team.
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao cho phép theo toàn bộ CIDR của cluster chưa đủ chính xác?
-2. Chọn selector nguồn/đích thế nào để tránh vô tình mở quyền cho Pod cùng nhãn ở development?
-3. Quyền đổi label trở thành rủi ro gì? Cần kiểm soát từ control plane ra sao?
-4. Nếu Pod nguồn bị chiếm nhưng nhãn vẫn đúng, điều gì vẫn có thể xảy ra?
-5. Cần kiểm thử những ca cho phép và từ chối nào sau khi triển khai?
+1. Why is allowing the entire cluster CIDR insufficiently precise?
+2. How should source/destination selectors avoid accidentally granting access to Pods with the same label in `development`?
+3. What risk does label-edit permission create? How should the control plane mitigate it?
+4. If a source Pod is compromised while its labels remain valid, what can still go wrong?
+5. Which allow and deny test cases must be run after deployment?
 
-**Gợi ý đối chiếu:**
+**Comparison hints:**
 
-- Sử dụng label ứng dụng **kết hợp namespace cụ thể** ở cùng một mục policy peer, chọn chính xác Pod đích và đúng TCP/5432. Đảm bảo các rule khác không cho phép rộng hơn.
-- Kiểm soát RBAC/admission đối với namespace và label dùng cho bảo mật; không để tác nhân thông thường tự tạo membership cấp quyền nhạy cảm.
-- Kết hợp xác thực workload hoặc credential DB, quyền DB tối thiểu và giới hạn thao tác ứng dụng. Nhãn hợp lệ không làm một workload bị chiếm trở nên an toàn.
-- Kiểm thử nguồn production hợp lệ, nguồn staging/development mang cùng `app` label, Pod production không thuộc nhóm, sai cổng, Pod mới được autoscale, Pod bị đổi label, tình huống mất IdP/controller và kết nối đã mở trước khi thu hồi quyền.
-- Quan sát log của CNI/firewall, audit thay đổi policy/tag, sự kiện cấp/thu hồi chứng chỉ và log ứng dụng/DB để xác định nguyên nhân.
+- Use application labels **combined with a specific namespace** in the same policy peer item, selecting exact target Pods and TCP/5432. Ensure no other rules allow broader access.
+- Enforce RBAC/admission controls on security-relevant namespaces and labels; prevent ordinary actors from self-assigning sensitive membership.
+- Layer workload authentication or DB credentials, least-privilege DB roles, and app-operation limits. Valid labels do not make a compromised workload safe.
+- Test valid production sources, staging/development sources carrying the same `app` label, non-group production Pods, wrong ports, newly autoscaled Pods, relabeled Pods, IdP/controller outages, and connections opened before access revocation.
+- Watch CNI/firewall logs, policy/tag audit logs, certificate issuance/revocation events, and app/DB logs to determine root cause.
 
-## 13. Checklist review rule theo identity hoặc tag
+## 13. Identity- or Tag-Based Rule Review Checklist
 
-- [ ] Có tài sản, chủ thể nguồn, dịch vụ đích và mục đích truy cập rõ ràng.
-- [ ] Phân biệt danh tính được chứng thực với nhãn/nhóm do control plane quản lý.
-- [ ] Người có quyền cấp identity, gán tag/label, gắn security group và sửa policy được giới hạn.
-- [ ] Policy áp dụng least privilege theo source, destination, action, protocol, port và môi trường.
-- [ ] Các trường hợp thay IP, autoscaling, thay node và thay role không gây cấp quyền sai.
-- [ ] Kiểm tra điều kiện AND/OR, selector rỗng và hiệu ứng cộng gộp của policy theo đúng nền tảng.
-- [ ] Có cơ chế phân đoạn ingress/egress, quản lý DNS và luồng điều khiển cần thiết.
-- [ ] Xác thực workload/người dùng phù hợp; ứng dụng và database vẫn tự kiểm tra quyền nghiệp vụ.
-- [ ] Đã xác minh CNI/firewall/proxy thực sự áp rule, không chỉ tồn tại bản cấu hình.
-- [ ] Có ca kiểm thử **được phép** lẫn **bị từ chối** và kiểm tra sau khi đổi nhãn/thu hồi danh tính.
-- [ ] Giám sát thay đổi membership, cấp/thu hồi chứng chỉ, drift chính sách và truy cập bất thường.
-- [ ] Có owner, lịch review, quy trình xử lý sự cố và phương án khôi phục khi policy gây gián đoạn.
+- [ ] Clear assets, source principals, target services, and access purposes are defined.
+- [ ] Cryptographically verified identities are distinguished from control-plane labels/groups.
+- [ ] Permissions to issue identities, assign tags/labels, attach security groups, and edit policies are restricted.
+- [ ] Policy enforces least privilege across source, destination, action, protocol, port, and environment.
+- [ ] IP changes, autoscaling, node replacements, and role changes do not grant wrong access.
+- [ ] Checked AND/OR logic, empty selectors, and additive policy effects per platform semantics.
+- [ ] Segmented ingress/egress, managed DNS, and essential control flows are in place.
+- [ ] Appropriate workload/user authentication; apps and databases still enforce business authorization independently.
+- [ ] Verified CNI/firewall/proxy actually enforces rules, beyond config merely existing.
+- [ ] **Allowed** and **denied** test cases executed, including post-relabeling and identity-revocation checks.
+- [ ] Monitored membership changes, cert issuance/revocation, policy drift, and anomalous access.
+- [ ] Assigned owner, review schedule, incident workflow, and rollback plan if policy causes disruption.
 
-**Ghi nhớ:** **Identity-based rule** cố gắng gắn quyền với một chủ thể đã được xác thực; **tag-based rule** gắn quyền với tập tài nguyên có metadata phù hợp. Cả hai giúp chính sách mạng thích ứng với hạ tầng thay đổi, nhưng bảo mật chỉ đạt được khi **bảo vệ nguồn thông tin nhận dạng, quyền quản lý membership và cơ chế thực thi**, đồng thời duy trì kiểm soát truy cập ở tầng ứng dụng và dữ liệu.
+**Key takeaway:** **Identity-based rules** tie permissions to an authenticated principal; **tag-based rules** tie permissions to resource sets sharing metadata. Both let network policies adapt to dynamic infrastructure, yet security is achieved only when **identity sources, membership governance, and enforcement points are protected**, while maintaining application- and data-layer access controls.

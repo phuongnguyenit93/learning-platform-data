@@ -1,128 +1,128 @@
-# Kiểm thử tương thích khi chuyển thuật toán HMAC: an toàn qua nhiều phiên bản
+# Compatibility testing during HMAC algorithm migration: secure across versions
 
-## 1. Bối cảnh và mục tiêu của bài học
+## 1. Context and lesson objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server sử dụng **shared secret** để tính chữ ký HMAC cho HTTP request. Dữ liệu ký được xây dựng thành **canonical request** theo một hợp đồng gồm HTTP method, URI/query, các header được ký và/hoặc body digest. Verifier phải kiểm chữ ký, chống replay bằng timestamp/nonce, quản lý vòng đời key/rotation, xử lý proxy/gateway và cuối cùng tách **authentication** khỏi **authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a **shared secret** to compute HMAC signatures for HTTP requests. Signed data is constructed into a **canonical request** per contract including HTTP method, URI/query, signed headers, and/or body digest. The verifier must validate the signature, prevent replay with timestamp/nonce, manage key lifecycle/rotation, handle proxies/gateways, and finally separate **authentication** from **authorization**.
 
-Ban đầu, một hệ thống có thể chỉ hỗ trợ HMAC-SHA256. Về sau, nhóm phát triển muốn bổ sung HMAC-SHA512, thay đổi provider mật mã hoặc bỏ một thuật toán cũ. Nhu cầu này thuộc **algorithm agility**: khả năng lựa chọn, thay thế và loại bỏ thuật toán theo **chính sách có kiểm soát**, không phải khả năng để bất kỳ request nào tự quyết định thuật toán mà server phải tin.
+Initially, a system may support only HMAC-SHA256. Later, the team wants to add HMAC-SHA512, change cryptographic providers, or retire an older algorithm. This need is **algorithm agility**: the ability to select, replace, and remove algorithms under **controlled policy**, never the ability for arbitrary requests to dictate an algorithm the server blindly trusts.
 
-Thách thức của giai đoạn chuyển đổi:
+Transition challenges:
 
-- Client cũ chỉ ký `HS256`, client mới đã hỗ trợ `HS512`.
-- Một số instance backend nhận biết `HS512`, số khác chưa được cập nhật.
-- Gateway giữ nguyên signature nhưng sửa header thuật toán hoặc canonical target.
-- Key registry có key ACTIVE nhưng policy của key hoặc endpoint chưa cho phép thuật toán mới.
-- Client nhận `401` rồi thử một thuật toán yếu hơn, dẫn tới **downgrade** không mong muốn.
-- Nonce đã dùng với thuật toán cũ lại được chấp nhận khi chuyển sang thuật toán mới.
-- Hai bên cùng dùng thuật toán đúng nhưng khác output encoding, signed headers hoặc canonical bytes.
+- Old clients only sign `HS256`, while new clients already support `HS512`.
+- Some backend instances recognize `HS512`, while others have not yet updated.
+- A gateway preserves the signature yet modifies the algorithm header or canonical target.
+- The key registry has an ACTIVE key, yet the key's or endpoint's policy does not yet permit the new algorithm.
+- Clients receive `401` and retry with a weaker algorithm, causing unwanted **downgrade**.
+- A nonce already spent under the old algorithm gets accepted upon switching to the new algorithm.
+- Both sides use the right algorithm yet differ in output encoding, signed headers, or canonical bytes.
 
-**Kiểm thử tương thích trong Algorithm agility** phải chứng minh hai điều đồng thời: **tổ hợp thuật toán/phiên bản được hỗ trợ hoạt động đúng** và **tổ hợp không được phép luôn bị từ chối an toàn**. Chỉ thấy một request trả 200 không đủ; phải có bằng chứng HMAC, timestamp/nonce, key policy và authorization đều được thực hiện.
+**Compatibility testing in Algorithm agility** must prove two things simultaneously: **supported algorithm/version combinations work cleanly** and **disallowed combinations always fail safely**. Seeing one request return 200 is not enough; evidence must prove HMAC, timestamp/nonce, key policy, and authorization all ran.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt các trục thay đổi: thuật toán HMAC, canonicalization version, key version và policy revision.
-2. Định nghĩa allowlist, mã thuật toán, cách bind thuật toán vào chữ ký và nguyên tắc **không fallback**.
-3. Xây ma trận consumer–provider và **known-answer vectors** độc lập cho HMAC-SHA256/HMAC-SHA512.
-4. Viết Java/JUnit kiểm thuật toán, canonical bytes, độ dài MAC, encoding và sai lệch chỉ một byte.
-5. Kiểm migration, key rotation, replay, multi-instance, proxy/gateway, Spring MVC/WebFlux và 401/403.
-6. Thiết kế CI/CD gates, telemetry và quy trình loại bỏ thuật toán cũ có thời hạn.
+1. Distinguish the axes of change: HMAC algorithm, canonicalization version, key version, and policy revision.
+2. Define allowlists, algorithm codes, binding algorithms into signatures, and the **no-fallback** rule.
+3. Build consumer–provider matrices and independent **known-answer vectors** for HMAC-SHA256/HMAC-SHA512.
+4. Write Java/JUnit tests checking algorithms, canonical bytes, MAC lengths, encodings, and single-byte mutations.
+5. Test migration, key rotation, replay, multi-instance behavior, proxies/gateways, Spring MVC/WebFlux, and 401/403 separation.
+6. Design CI/CD gates, telemetry, and deadline-bound legacy retirement workflows.
 
-> **Phạm vi:** Bài minh họa một hợp đồng HMAC nội bộ với `HS256` và `HS512` làm hai mã thuật toán trong allowlist. Các mã trùng cách viết thường thấy ở JWS, nhưng đây **không phải** lời khẳng định ứng dụng đang triển khai JWS/JWT hay kế thừa toàn bộ quy tắc của JWS. Mọi chi tiết canonical request và định dạng header phải do giao thức HTTP HMAC của dự án quy định.
+> **Scope:** This lesson illustrates an internal HMAC contract using `HS256` and `HS512` as two allowlisted algorithm codes. These codes share spelling often seen in JWS, yet this is **not** a claim that the application implements JWS/JWT or inherits JWS rules. All canonical request details and header formats must be specified by the project's HTTP HMAC protocol.
 
-## 2. Algorithm agility là gì, và không phải là gì?
+## 2. What is algorithm agility, and what is it not?
 
-**Algorithm agility** là năng lực quản lý vòng đời thuật toán mật mã mà không phải viết lại toàn bộ hệ thống, thông qua một lớp chính sách và giao thức rõ ràng:
+**Algorithm agility** is the capacity to manage cryptographic algorithm lifecycles without rewriting the entire system, through an explicit policy and protocol layer:
 
 ```mermaid
 flowchart TD
-    A["HTTP request + khai báo alg/version"] --> B["Parse nghiêm ngặt, kiểm allowlist"]
-    B --> C["Chọn đúng một canonicalizer + thuật toán"]
-    C --> D["Tra key version / metadata tin cậy"]
-    D --> E{"Alg được key/client/route policy cho phép?"}
-    E -- "Không" --> R["Reject, không downgrade/fallback"]
-    E -- "Có" --> F["Dựng canonical bytes có bind alg/version"]
-    F --> G["Tính HMAC bằng key phù hợp"]
-    G --> H{"MAC bytes khớp?"}
-    H -- "Không" --> R
-    H -- "Có" --> I["Kiểm signed timestamp + atomic nonce"]
-    I --> J{"Fresh và nonce chưa dùng?"}
-    J -- "Không" --> R
-    J -- "Có" --> K["Authentication từ registry"]
-    K --> L["Authorization theo role/tenant/resource"]
+    A["HTTP request + declared alg/version"] --> B["Strict parse, check allowlist"]
+    B --> C["Select one canonicalizer + algorithm"]
+    C --> D["Lookup key version / trusted metadata"]
+    D --> E{"Is alg permitted by key/client/route policy?"}
+    E -- "No" --> R["Reject, no downgrade/fallback"]
+    E -- "Yes" --> F["Build canonical bytes binding alg/version"]
+    F --> G["Compute HMAC with matching key"]
+    G --> H{"MAC bytes match?"}
+    H -- "No" --> R
+    H -- "Yes" --> I["Verify signed timestamp + atomic nonce"]
+    I --> J{"Fresh and nonce unused?"}
+    J -- "No" --> R
+    J -- "Yes" --> K["Authentication from registry"]
+    K --> L["Authorization by role/tenant/resource"]
 ```
 
-Một hệ thống **không agile** có thể hardcode `Mac.getInstance("HmacSHA256")` ở nhiều nơi, không có policy version, không có test vectors, và phải sửa toàn bộ client khi thay thuật toán.
+A **non-agile** system hardcodes `Mac.getInstance("HmacSHA256")` everywhere, lacks policy versions and test vectors, and forces modifying every client whenever changing algorithms.
 
-Một hệ thống **agile nhưng không an toàn** có thể tin trực tiếp `X-Hmac-Alg` rồi cho client chọn `none`, algorithm name tùy ý hoặc một thuật toán bị cấm. Đó **không phải** kết quả mong muốn.
+An **agile yet insecure** system trusts `X-Hmac-Alg` directly and lets clients select `none`, arbitrary algorithm names, or banned algorithms. That is **not** the desired outcome.
 
-### 2.1. Bốn trục thay đổi độc lập
+### 2.1. Four independent axes of change
 
-| Trục | Ví dụ | Quyết định gì? |
+| Axis | Example | What does it decide? |
 | --- | --- | --- |
-| **MAC algorithm** | `HS256` → `HS512` | Primitive HMAC và độ dài MAC |
-| **Canonicalization version** | `HMAC-ALG-V1` → `HMAC-ALG-V2` | Bytes nào được ký, thứ tự/encoding các trường |
-| **Key version** | `client-A-key-3` → `client-A-key-4` | Shared secret nào được tra và trạng thái ACTIVE/REVOKED |
-| **Policy/config revision** | `revision 117` → `118` | Client/endpoint nào được phép dùng algorithm/key/version tại thời điểm xác minh |
+| **MAC algorithm** | `HS256` → `HS512` | HMAC primitive and MAC length |
+| **Canonicalization version** | `HMAC-ALG-V1` → `HMAC-ALG-V2` | Which bytes are signed, field order/encoding |
+| **Key version** | `client-A-key-3` → `client-A-key-4` | Which shared secret is fetched and ACTIVE/REVOKED state |
+| **Policy/config revision** | `revision 117` → `118` | Which clients/endpoints may use which algorithm/key/version at verification time |
 
-Đổi thuật toán **không nhất thiết** phải đổi format canonical nếu contract đã có signed algorithm identifier. Đổi key cũng **không tự động** đồng nghĩa đổi thuật toán. Ngược lại, nếu format v1 vốn không bind algorithm và policy không thể cưỡng chế an toàn, một phiên bản giao thức mới **có thể bắt buộc** khi bổ sung agility.
+Changing algorithms **does not necessarily** change canonical format if the contract already contains a signed algorithm identifier. Rotating keys also **does not automatically** mean changing algorithms. Conversely, if the v1 format originally omitted binding the algorithm and policy cannot enforce it safely, a new protocol version **may be mandatory** when introducing agility.
 
-### 2.2. Các bất biến không được mất khi nâng cấp
+### 2.2. Invariants that must survive upgrades
 
-Một request được chấp nhận chỉ khi:
+A request is accepted only when:
 
-1. Parser đã xác định đúng **một** algorithm identifier thuộc allowlist.
-2. Algorithm identifier và protocol version được **ràng buộc trong dữ liệu ký** hoặc có cơ chế binding có hiệu lực tương đương, được kiểm thử.
-3. Key version đang có hiệu lực, đúng client/tenant/scope và **được policy cho phép dùng thuật toán đó**.
-4. Client và server canonicalize đúng cùng bytes; chữ ký có đúng độ dài/encoding theo thuật toán.
-5. So MAC dựa trên **byte arrays** theo phương pháp an toàn, không dùng so chuỗi rút gọn/tự viết với early exit.
-6. Timestamp/nonce được ký và chống replay nguyên tử.
-7. `Authentication` được tạo từ metadata đã được xác minh; `Authorization` vẫn kiểm quyền độc lập.
+1. The parser identifies exactly **one** algorithm identifier in the allowlist.
+2. Both algorithm identifier and protocol version are **bound in the signed data** or via an equivalently effective, tested binding mechanism.
+3. The key version is valid, matches client/tenant/scope, and is **permitted by policy to use that algorithm**.
+4. Client and server canonicalize the exact same bytes; the signature matches the algorithm's exact length/encoding.
+5. MAC comparison operates on **byte arrays** safely, never short-circuiting custom string comparisons.
+6. Timestamp/nonce are signed and anti-replay executes atomically.
+7. `Authentication` derives from verified metadata; `Authorization` checks permissions independently.
 
-Nếu bất kỳ điều kiện nào không rõ do dependency outage hoặc metadata stale vượt policy, không được **fail open** bằng cách cho qua một thuật toán khác.
+If any condition is indeterminate due to dependency outage or metadata stale beyond policy, never **fail open** by letting another algorithm pass.
 
-## 3. Định nghĩa hợp đồng thuật toán HMAC rõ ràng
+## 3. Defining an explicit HMAC algorithm contract
 
-### 3.1. Allowlist cụ thể và mapping tới JCA
+### 3.1. Concrete allowlist and JCA mapping
 
-Một registry thuật toán minh họa:
+An illustrative algorithm registry:
 
-| Mã trên HTTP | JCA algorithm | Digest/MAC đầy đủ | Output hex lowercase | Trạng thái ví dụ |
+| Wire code | JCA algorithm | Full digest/MAC | Lowercase hex output | Example status |
 | --- | --- | --- | --- | --- |
-| `HS256` | `HmacSHA256` | 32 bytes | 64 ký tự | ACTIVE |
-| `HS512` | `HmacSHA512` | 64 bytes | 128 ký tự | ACTIVE hoặc PREPARING |
-| `none`, chuỗi bất kỳ, algorithm không rõ | Không có | Không xác định | Không chấp nhận | **REJECT** |
+| `HS256` | `HmacSHA256` | 32 bytes | 64 chars | ACTIVE |
+| `HS512` | `HmacSHA512` | 64 bytes | 128 chars | ACTIVE or PREPARING |
+| `none`, arbitrary string, unknown algorithm | None | Undefined | Unaccepted | **REJECT** |
 
-`HmacSHA256` và `HmacSHA512` là các tên chuẩn thường được JCA provider trong Java hỗ trợ. Phải kiểm provider thực tế của runtime và policy của deployment; không tạo algorithm name từ raw HTTP header rồi truyền thẳng vào `Mac.getInstance(...)`.
+`HmacSHA256` and `HmacSHA512` are standard names typically supported by Java JCA providers. Verify actual runtime providers and deployment policy; never construct algorithm names from raw HTTP headers passed straight into `Mac.getInstance(...)`.
 
-**HMAC-SHA512 không tự động cải thiện bảo mật của mọi hệ thống** nếu shared secret yếu, canonicalization sai, nonce store không nguyên tử hoặc quyền bị cấp quá rộng. Chọn thuật toán phải dựa trên security policy và hiệu năng đã đo, không dựa vào việc tên “512” trông mạnh hơn.
+**HMAC-SHA512 does not automatically improve every system's security** if shared secrets are weak, canonicalization is flawed, the nonce store is non-atomic, or permissions are overly broad. Select algorithms based on security policy and measured performance, not because "512" looks stronger.
 
-### 3.2. Khóa HMAC là bytes, không phải tên thuật toán
+### 3.2. HMAC keys are bytes, not algorithm names
 
-Các giá trị sau khác nhau:
+These values differ:
 
 ```text
 key bytes (hex) : 0b0b0b0b...
 key text (UTF-8): "0b0b0b0b..."
 ```
 
-Trong test vectors RFC 4231, `0b` là **một byte 0x0b** được lặp lại, không phải hai ký tự `'0'` và `'b'`. Tương tự, Base64 của secret là **cách truyền/biểu diễn**, không phải bytes của secret nếu chưa decode.
+In RFC 4231 test vectors, `0b` is **a repeated byte `0x0b`**, not the two characters `'0'` and `'b'`. Likewise, Base64 of a secret is a **transport/encoding representation**, not the secret bytes until decoded.
 
-Trong production, shared secret nên được tạo bằng CSPRNG với entropy phù hợp, được quản lý trong secret store/vault, cấp đúng client/scope và bảo vệ ở mọi nơi có quyền tính MAC. Không coi secret ngắn do người dùng chọn là an toàn chỉ vì thuật toán dùng SHA-512.
+In production, shared secrets should be generated by a CSPRNG with adequate entropy, managed in a secret store/vault, scoped to the right client, and protected wherever MAC computation occurs. Never treat short human-chosen secrets as safe just because the algorithm uses SHA-512.
 
-### 3.3. Không tự ý rút ngắn MAC
+### 3.3. Never arbitrarily truncate MACs
 
-Một số giao thức HMAC có thể quy định MAC dạng truncated. Tuy nhiên:
+Some HMAC protocols specify truncated MACs. However:
 
-- Chỉ chấp nhận truncation nếu **protocol version, length và security policy** đã định nghĩa rõ.
-- Không tự cắt 32 bytes thành 16 bytes chỉ để hỗ trợ client cũ.
-- Không chấp nhận nhiều length khác nhau bằng cách so prefix.
-- Không cho một signature `HS256` dạng 32 bytes đi qua nhánh `HS512` vốn yêu cầu 64 bytes.
+- Accept truncation only when **protocol version, length, and security policy** explicitly specify it.
+- Never chop 32 bytes down to 16 bytes simply to support an old client.
+- Never accept varying lengths via prefix matching.
+- Never let a 32-byte `HS256` signature enter an `HS512` branch expecting 64 bytes.
 
-Trong bài này, contract chọn **full-length HMAC**, tức `HS256 = 32 bytes` và `HS512 = 64 bytes`. Nếu input truyền bằng hex lowercase, decoder phải yêu cầu đúng **64/128 ký tự** tương ứng.
+In this lesson, the contract specifies **full-length HMAC**, i.e., `HS256 = 32 bytes` and `HS512 = 64 bytes`. When transmitted in lowercase hex, decoders must demand exactly **64 or 128 characters** respectively.
 
-### 3.4. Body digest là thành phần riêng với HMAC algorithm
+### 3.4. Body digest is distinct from HMAC algorithm
 
-Một HMAC request có thể dùng:
+An HMAC request can use:
 
 ```text
 bodyDigest = SHA-256(rawBodyBytes)
@@ -130,13 +130,13 @@ canonical = method + URI + signed headers + bodyDigest
 signature = HMAC-SHA512(sharedSecret, UTF8(canonical))
 ```
 
-Điều này **không mâu thuẫn**: SHA-256 của body là digest thường dùng để đưa raw body vào canonical bytes, còn HMAC-SHA512 là thuật toán MAC cuối cùng. Nếu muốn đổi cả body digest sang SHA-512, đó là **thêm một trục thay đổi hợp đồng**, phải version hóa/test riêng, không tự suy ra từ `HS512`.
+This is **not contradictory**: SHA-256 of the body is a digest folding raw body bytes into canonical data, while HMAC-SHA512 is the outer MAC algorithm. Switching the body digest to SHA-512 as well introduces **another axis of contract change** requiring its own versioning and tests—never infer it from `HS512`.
 
-## 4. Bind thuật toán vào chữ ký: không cho tráo thuật toán
+## 4. Binding algorithm into the signature: preventing swaps
 
-### 4.1. Header thuật toán chỉ là một selector chưa đáng tin
+### 4.1. Algorithm header is only an untrusted selector
 
-Một request trong giao thức minh họa:
+A request in the illustrative protocol:
 
 ```http
 POST /internal/orders?include=items&tenant=t1 HTTP/1.1
@@ -150,11 +150,11 @@ X-Hmac-Signature: <hex-mac>
 {"orderId":"ORD-1","amount":100}
 ```
 
-`X-Hmac-Alg` tới từ client, nên **chưa được tin** trước khi MAC khớp. Nó chỉ được dùng để chọn **một algorithm implementation đã allowlist**. Nếu header có hai occurrences, sai format, `HS1024` hoặc `none`, verifier phải từ chối; không dùng giá trị đầu tiên hay fallback về default.
+`X-Hmac-Alg` comes from the client, so it is **untrusted** prior to MAC verification. It only selects **one allowlisted algorithm implementation**. If the header appears twice, violates format, or says `HS1024` or `none`, the verifier must reject; never take the first value or fall back to a default.
 
-### 4.2. Algorithm identifier phải nằm trong canonical bytes
+### 4.2. Algorithm identifier must be inside canonical bytes
 
-Ví dụ format `HMAC-ALG-V1` có các dòng:
+Example `HMAC-ALG-V1` lines:
 
 ```text
 HMAC-ALG-V1
@@ -168,18 +168,18 @@ x-hmac-timestamp:2026-11-28T00:00:00Z
 <sha256-of-raw-body-hex>
 ```
 
-Trong phiên bản này, thay `x-hmac-alg:HS256` thành `x-hmac-alg:HS512` **làm thay đổi canonical message**. Khi kết hợp với policy key và MAC length, server không thể chấp nhận một HMAC-SHA256 đã ký trước đó bằng cách thay nhãn alg rồi chuyển sang HMAC-SHA512.
+In this version, changing `x-hmac-alg:HS256` to `x-hmac-alg:HS512` **alters the canonical message**. Combined with key policy and MAC length, the server cannot accept a previously signed HMAC-SHA256 by swapping the alg label and switching to HMAC-SHA512.
 
-Ở mức khái niệm, prefix `HMAC-ALG-V1` là **domain separator** cho phiên bản ký. Nó giúp tránh vô tình dùng cùng chuỗi bytes như một message của protocol khác; không thay thế việc kiểm đầy đủ nội dung được ký.
+Conceptually, the `HMAC-ALG-V1` prefix acts as a **domain separator** for the signing version. It avoids accidentally reusing identical byte sequences as another protocol's message, without replacing full checks on signed content.
 
-**Không ký `X-Hmac-Signature` bằng chính chữ ký của nó**, vì nó là kết quả MAC. Server phải biết signed-header set đã định nghĩa; danh sách header không được lấy từ input tùy ý rồi dùng để bỏ qua các trường bảo mật bắt buộc.
+**Never sign `X-Hmac-Signature` inside itself**, as it is the MAC output. The server must enforce a defined signed-header set; header lists must never be dictated by arbitrary client inputs to skip security-critical fields.
 
-### 4.3. Vì sao không “thử mọi algorithm cho đến khi đúng”?
+### 4.3. Why not "try every algorithm until one matches"?
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 for (String candidate : List.of("HmacSHA512", "HmacSHA256")) {
     if (verifyWith(candidate, request)) {
         return authenticatedPrincipal;
@@ -187,52 +187,52 @@ for (String candidate : List.of("HmacSHA512", "HmacSHA256")) {
 }
 ```
 
-Việc thử tuần tự các thuật toán không tôn trọng algorithm policy và có thể tạo đường downgrade, timing leaks hoặc chấp nhận request thiếu algorithm binding. Thứ tự đúng là:
+Trying algorithms sequentially ignores algorithm policy and can create downgrade paths, timing leaks, or acceptance of requests lacking algorithm binding. Correct order:
 
-1. Parse selector **một lần** theo allowlist và version contract.
-2. Chọn **một** implementation có mapping bất biến.
-3. Tra metadata key bằng selector key ID, kiểm algorithm được phép đối với key/client/route.
-4. Xác minh MAC trên canonical bytes **đã bind alg/version**.
-5. Chữ ký sai thì **reject**, không thử thuật toán/secret/version khác.
+1. Parse selector **once** against allowlist and version contract.
+2. Select **one** implementation with an immutable mapping.
+3. Look up key metadata via the key ID selector and check permitted algorithms for key/client/route.
+4. Verify MAC over canonical bytes **with bound alg/version**.
+5. If signature fails, **reject** without trying any other algorithm/secret/version.
 
-Nếu giao thức legacy **không có header thuật toán**, chỉ cho phép một lựa chọn **được định nghĩa trước theo endpoint/client policy** trong cửa sổ migration; không suy đoán thuật toán từ độ dài signature do attacker kiểm soát.
+If a legacy protocol **lacks an algorithm header**, allow only a **single pre-defined choice per endpoint/client policy** during the migration window; never guess algorithms from attacker-controlled signature lengths.
 
-## 5. Compatibility matrix: consumer, provider và security policy
+## 5. Compatibility matrix: consumer, provider, and security policy
 
-### 5.1. Định nghĩa các bên trong một migration
+### 5.1. Defining participants in a migration
 
-Giả sử:
+Suppose:
 
-- **C1**: SDK cũ chỉ ký `HS256` và chưa gửi `X-Hmac-Alg`.
-- **C2**: SDK mới gửi `X-Hmac-Alg`, mặc định `HS512`, có thể ký `HS256` khi policy rõ ràng cho phép.
-- **S1**: verifier cũ chỉ hiểu format legacy đã triển khai.
-- **S2**: verifier mới hiểu format mới, có allowlist và policy theo route/client/key, đồng thời hỗ trợ legacy trong phạm vi được định nghĩa.
-- **G0**: gateway giữ đúng các trường/target/body của hợp đồng ký.
-- **G1**: gateway làm thay đổi signed target/header/body hoặc bỏ header alg.
+- **C1**: old SDK that only signs `HS256` and does not send `X-Hmac-Alg`.
+- **C2**: new SDK that sends `X-Hmac-Alg`, defaults to `HS512`, and can sign `HS256` when policy explicitly allows.
+- **S1**: old verifier understanding only the deployed legacy format.
+- **S2**: new verifier understanding the new format with allowlists and route/client/key policies, plus scoped legacy support.
+- **G0**: gateway preserving all contract fields/target/body verbatim.
+- **G1**: gateway altering signed target/headers/body or stripping the alg header.
 
-Đây là mô hình **tương thích triển khai**, không phải mặc định mọi client cũ có thể gửi request vào endpoint mới.
+This is a **deployment compatibility model**, not an assumption that every old client can hit new endpoints.
 
-### 5.2. Ma trận kỳ vọng
+### 5.2. Expected matrix
 
-| Client | Verifier | Gateway/Policy | Kỳ vọng |
+| Client | Verifier | Gateway/Policy | Expected |
 | --- | --- | --- | --- |
-| C1 legacy HS256 | S1 | G0 và key ACTIVE | PASS nếu mọi điều kiện HMAC/freshness/nonce/authorization hợp lệ |
-| C1 legacy HS256 | S2 | Legacy route còn trong migration window | Có thể PASS theo policy đã phê duyệt |
-| C1 legacy HS256 | S2 | Legacy cutoff đã qua | **REJECT** |
-| C2 HS512 | S2 | Alg/key/route đều cho phép HS512, G0 | PASS khi MAC, freshness, nonce, quyền hợp lệ |
-| C2 HS512 | S1 | Chưa hỗ trợ HS512 | **REJECT**; không ép server cũ đoán alg |
-| C2 explicit HS256 | S2 | Route/client cho phép HS256 | Có thể PASS; **không phải fallback từ 401** |
-| C2 HS512 | S2 | Alg HS512 đang `PREPARING` hoặc bị cấm | **REJECT** dù MAC đúng |
-| C2 HS512 | S2 | G1 xóa `X-Hmac-Alg` | **REJECT**, không default |
-| C2 HS512 | S2 | G1 sửa raw body/path trái contract | **REJECT** signature |
-| C2 HS512 | S2 | Key REVOKED hoặc sai tenant/scope | **REJECT**, không bỏ key policy |
-| Bất kỳ | S2 | Alg `none`/unknown/duplicate | **REJECT** trước khi tạo Authentication |
+| C1 legacy HS256 | S1 | G0 and key ACTIVE | PASS if HMAC/freshness/nonce/authorization all valid |
+| C1 legacy HS256 | S2 | Legacy route within migration window | May PASS per approved policy |
+| C1 legacy HS256 | S2 | Past legacy cutoff | **REJECT** |
+| C2 HS512 | S2 | Alg/key/route all permit HS512, G0 | PASS if MAC, freshness, nonce, permissions valid |
+| C2 HS512 | S1 | Does not support HS512 | **REJECT**; never force old server to guess alg |
+| C2 explicit HS256 | S2 | Route/client permits HS256 | May PASS; **never as a fallback after 401** |
+| C2 HS512 | S2 | Alg HS512 is `PREPARING` or forbidden | **REJECT** even if MAC is valid |
+| C2 HS512 | S2 | G1 strips `X-Hmac-Alg` | **REJECT**, no default |
+| C2 HS512 | S2 | G1 modifies raw body/path violating contract | **REJECT** signature |
+| C2 HS512 | S2 | Key REVOKED or wrong tenant/scope | **REJECT**, never skip key policy |
+| Any | S2 | Alg `none`/unknown/duplicate | **REJECT** before creating `Authentication` |
 
-Ở S2, **legacy HS256** và **new explicit HS256** có thể có canonical representation khác nhau (ví dụ legacy không có `x-hmac-alg`, new format có). Đừng coi hai dạng “đều dùng SHA-256” nên chữ ký sẽ giống nhau. Protocol format và algorithm phải được test như hai trục độc lập.
+On S2, **legacy HS256** and **new explicit HS256** can have different canonical representations (e.g., legacy omits `x-hmac-alg`, new format includes it). Never assume "both use SHA-256" means their signatures match. Protocol format and algorithm must be tested as two independent axes.
 
-### 5.3. Một ma trận nhiều chiều không cần chạy mù mọi tổ hợp
+### 5.3. A multi-dimensional matrix without blindly running every combination
 
-Tập biến có thể gồm:
+Variables can include:
 
 ```text
 client SDK version
@@ -245,20 +245,20 @@ client SDK version
 × route/tenant/authority
 ```
 
-Không nên tạo một bộ test khổng lồ không thể duy trì. Ưu tiên:
+Do not build an unmaintainable test explosion. Prioritize:
 
-1. **Golden vectors** của từng thuật toán/phiên bản được hỗ trợ.
-2. **Positive pairs** và **unsupported pairs** đã công bố trong compatibility contract.
-3. **Security negative tests** (alg mismatch, downgrade, truncation, duplicate header).
-4. **Boundary cases** (thời điểm cutoff, rotation overlap, timestamp window).
-5. **Representative gateway/HTTP profiles** với các phép biến đổi signed bytes.
-6. **Multi-instance tests** cho nonce store và propagation key/algorithm policy.
+1. **Golden vectors** for every supported algorithm/version.
+2. **Positive pairs** and **unsupported pairs** published in the compatibility contract.
+3. **Security negative tests** (alg mismatch, downgrade, truncation, duplicate headers).
+4. **Boundary cases** (cutoff time, rotation overlap, timestamp window edges).
+5. **Representative gateway/HTTP profiles** covering transforms on signed bytes.
+6. **Multi-instance tests** for shared nonce store and key/algorithm policy propagation.
 
-## 6. Known-answer vectors độc lập cho HMAC-SHA256 và HMAC-SHA512
+## 6. Independent known-answer vectors for HMAC-SHA256 and HMAC-SHA512
 
-### 6.1. Kiểm primitive trước khi kiểm HTTP
+### 6.1. Verify primitives before HTTP
 
-Bộ test vector HMAC trong **RFC 4231** có các ví dụ cho HMAC-SHA-256 và HMAC-SHA-512. Test case 1 sử dụng:
+The HMAC test vectors in **RFC 4231** provide examples for HMAC-SHA-256 and HMAC-SHA-512. Test case 1 uses:
 
 ```text
 Key bytes (20 bytes) : 0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
@@ -266,7 +266,7 @@ Message bytes (UTF-8 / ASCII): Hi There
 Message hex         : 4869205468657265
 ```
 
-Expected MAC của case này:
+Expected MACs for this case:
 
 ```text
 HMAC-SHA256:
@@ -276,9 +276,9 @@ HMAC-SHA512:
 87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854
 ```
 
-Đây là **expected literals cố định** từ bộ vector chuẩn; không được tính expected bằng chính hàm signer đang test. Chúng cho biết JCA provider, key bytes và thuật toán đã chạy đúng đối với input cơ sở, nhưng **chưa chứng minh canonicalization HTTP đúng**.
+These are **fixed expected literals** from a standard vector suite; never compute expected values using the signer function under test. They prove the JCA provider, key bytes, and algorithm operate properly on baseline inputs, yet **do not prove HTTP canonicalization is correct**.
 
-### 6.2. Test JUnit 5 cho cả hai thuật toán
+### 6.2. JUnit 5 test for both algorithms
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -323,31 +323,31 @@ class HmacAlgorithmKnownAnswerTest {
 }
 ```
 
-`Mac` là mutable cryptographic object; không chia sẻ một instance không thread-safe qua các HTTP requests. Mỗi phép verify nên tạo/lấy đối tượng một cách an toàn theo hướng dẫn provider. Không dùng `new String(macBytes)` để biểu diễn MAC nhị phân.
+`Mac` is a mutable cryptographic object; never share a non-thread-safe instance across HTTP requests. Acquire/create instances safely per provider guidance for each verification. Never use `new String(macBytes)` to represent binary MACs.
 
-### 6.3. Test các cách encode/chuyển bytes
+### 6.3. Testing byte conversions and encodings
 
-Sau khi case 1 PASS, thêm các trường hợp:
+Once case 1 passes, add cases for:
 
-| Input/biểu diễn | Lỗi cần bắt |
+| Input / representation | Bug to catch |
 | --- | --- |
-| Key ở dạng hex vs UTF-8 text | `"0b"` text khác byte `0x0b` |
-| Base64URL vs Base64 tiêu chuẩn | Khác alphabet/padding |
-| Hex upper/lowercase | Parser behavior phải thuộc contract, không đoán |
-| Ký tự Unicode/UTF-8 | Không dùng default platform charset |
-| LF vs CRLF, trailing LF | Canonical bytes thay đổi |
-| Bytes có `0x00` | Không coi message là C-style string |
-| Byte array 32/64 bytes | Không chấp nhận length khác contract |
+| Hex key vs. UTF-8 text key | `"0b"` text differs from byte `0x0b` |
+| Base64URL vs. standard Base64 | Different alphabet/padding |
+| Upper/lowercase hex | Parser behavior must follow contract, not guess |
+| Unicode / UTF-8 characters | Avoid relying on default platform charset |
+| LF vs. CRLF, trailing LF | Canonical bytes change |
+| Bytes containing `0x00` | Never treat messages as C-style strings |
+| 32/64-byte arrays | Reject non-contract lengths |
 
-HMAC primitive PASS với ASCII là bước đầu, chưa đủ để kết luận client JavaScript/Go/Java cùng tạo bytes từ một HTTP request có Unicode/query phức tạp.
+Passing primitive HMAC with ASCII is just step one; it does not yet confirm JavaScript/Go/Java clients produce identical bytes from HTTP requests containing Unicode or complex queries.
 
-## 7. Một HTTP golden fixture cho hai thuật toán
+## 7. One HTTP golden fixture for both algorithms
 
-Để phân biệt **lỗi thuật toán** và **lỗi canonical HTTP representation**, ta dùng một fixture nội bộ có **cùng body, method, URI và key**, nhưng alg header khác. Hai expected MAC được tính độc lập bằng HMAC-SHA256 và HMAC-SHA512, không lấy output của ứng dụng Java dưới test.
+To separate **algorithm bugs** from **canonical HTTP representation bugs**, use an internal fixture sharing the **exact same body, method, URI, and key** while varying the alg header. Both expected MACs are computed independently with HMAC-SHA256 and HMAC-SHA512, never captured from the Java app under test.
 
-### 7.1. Bộ dữ liệu cố định
+### 7.1. Fixed fixture values
 
-| Thành phần | Giá trị chính xác |
+| Component | Exact value |
 | --- | --- |
 | Contract | `HMAC-ALG-V1` |
 | Key text | `test-only-alg-agility-shared-secret-v1` (UTF-8) |
@@ -358,10 +358,10 @@ HMAC primitive PASS với ASCII là bước đầu, chưa đủ để kết lu�
 | Nonce | `nonce-algo-001` |
 | Timestamp | `2026-11-28T00:00:00Z` |
 | Body UTF-8 | `{"orderId":"ORD-1","amount":100}` |
-| Body length | **32 bytes**, không BOM/trailing newline |
-| Body digest | SHA-256 raw bytes, hex lowercase |
-| Canonical separator | `LF` (byte `0A`), không trailing LF |
-| Signature encoding | Hex lowercase, full MAC |
+| Body length | **32 bytes**, no BOM or trailing newline |
+| Body digest | SHA-256 over raw bytes, lowercase hex |
+| Canonical separator | `LF` (byte `0A`), no trailing LF |
+| Signature encoding | Lowercase hex, full MAC |
 
 Expected SHA-256 body digest:
 
@@ -369,9 +369,9 @@ Expected SHA-256 body digest:
 24b3a5af42846c4025baec29f9ed62eb269ee8ed1ac6be97402162add7712bd5
 ```
 
-### 7.2. Canonical bytes cho HS256
+### 7.2. Canonical bytes for HS256
 
-Chính xác **9 dòng**, nối bằng 8 LF và không có ký tự LF cuối:
+Exactly **9 lines**, joined by 8 LFs with no trailing LF:
 
 ```text
 HMAC-ALG-V1
@@ -385,23 +385,23 @@ x-hmac-timestamp:2026-11-28T00:00:00Z
 24b3a5af42846c4025baec29f9ed62eb269ee8ed1ac6be97402162add7712bd5
 ```
 
-Với UTF-8, canonical message có **262 bytes**, expected full HMAC-SHA256:
+In UTF-8, the canonical message is **262 bytes**, expected full HMAC-SHA256:
 
 ```text
 9156eafe0d25883d5f8ffd70a1da950b034523e5ca13ed9e38d336b3613a8193
 ```
 
-### 7.3. Canonical bytes cho HS512
+### 7.3. Canonical bytes for HS512
 
-Canonical message vẫn có **262 bytes**, nhưng dòng `x-hmac-alg:HS256` được thay **đúng thành** `x-hmac-alg:HS512`; các dòng khác giữ nguyên. Expected full HMAC-SHA512:
+The canonical message remains **262 bytes**, with `x-hmac-alg:HS256` replaced **strictly** by `x-hmac-alg:HS512`; all other lines are unchanged. Expected full HMAC-SHA512:
 
 ```text
 69aca205e03e88941f2aaaddaf353d74b60759d52fbe39ec628d42d4bfe3d891635bb8a22c594b5740c8cdc7b55253f45a00de89e588cfbc57a962335c2c32d4
 ```
 
-**Giới hạn của fixture:** Dùng cùng test secret cho hai thuật toán chỉ để **đối chiếu hành vi trong bài học**. Trong production, khi policy yêu cầu tách key material cho từng thuật toán/key version, mỗi key có secret riêng và golden vector mới. Không nhúng shared secret thật vào test resources.
+**Fixture limitation:** Using the same test secret for both algorithms here is purely to **compare behavior in this lesson**. In production, when policy requires separate key material per algorithm/key version, each key gets its own secret and fresh golden vectors. Never embed real shared secrets in test resources.
 
-### 7.4. Test canonical bytes và HMAC trong Java
+### 7.4. Testing canonical bytes and HMAC in Java
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -483,23 +483,23 @@ class HttpAlgorithmCompatibilityVectorTest {
 }
 ```
 
-Đây là một **fixture để hiểu và đối chiếu contract**. Trong dự án thật, test quan trọng nhất còn phải **gọi canonicalizer của ứng dụng** rồi `assertArrayEquals(expectedCanonicalBytes, actualCanonicalBytes)`. Nếu test chỉ chạy hàm `canonical(...)` viết riêng trong bài, nó chưa chứng minh implementation production đang serialize signed headers/query/body đúng.
+This is a **fixture to understand and cross-check the contract**. In a real project, the most important test also **calls the application's actual canonicalizer** and checks `assertArrayEquals(expectedCanonicalBytes, actualCanonicalBytes)`. A test running only an inline `canonical(...)` helper written inside the test does not prove production code serializes signed headers/queries/bodies properly.
 
-### 7.5. Một thay đổi có thể làm KAT sai
+### 7.5. Single mutations that break the KAT
 
-Kiểm riêng những mutation:
+Test these mutations individually:
 
-- `x-hmac-alg:HS256` thành `x-hmac-alg:HS512` nhưng giữ signature HS256.
-- Thêm khoảng trắng sau `content-type:`.
-- Đổi query order `include=items&tenant=t1` thành `tenant=t1&include=items` khi contract ký raw query.
-- Thêm newline vào raw JSON body hoặc đổi field order.
-- Đổi `nonce-algo-001` hoặc timestamp nhưng giữ MAC cũ.
+- Change `x-hmac-alg:HS256` to `x-hmac-alg:HS512` while keeping the HS256 signature.
+- Add whitespace after `content-type:`.
+- Reorder query `include=items&tenant=t1` to `tenant=t1&include=items` when the contract signs the raw query.
+- Append a newline to the raw JSON body or reorder JSON fields.
+- Change `nonce-algo-001` or timestamp while keeping the old MAC.
 
-Nếu trường bị sửa thuộc signed bytes, verifier phải từ chối. Nếu một header **không được ký** mà vẫn được dùng để quyết định tenant/authority, đó là lỗi thiết kế hợp đồng cần xử lý, không phải lý do “test tương thích nên chấp nhận”.
+If a modified field belongs to signed bytes, the verifier must reject. If an **unsigned** header still influences tenant/authorization decisions, that is a contract design flaw to fix, not an excuse to "accept it for compatibility".
 
-## 8. Java: triển khai algorithm policy bằng allowlist bất biến
+## 8. Java: implementing algorithm policy with an immutable allowlist
 
-### 8.1. Enum quản lý algorithm thay vì chuỗi request
+### 8.1. Enum managing algorithms instead of request strings
 
 ```java
 import java.util.Arrays;
@@ -528,9 +528,9 @@ public enum HmacAlgorithm {
 }
 ```
 
-Trong ví dụ này `HS256` và `HS512` phải đúng **case-sensitive token**. Không chấp nhận `hs256` hoặc `HS256,HS512` trừ khi hợp đồng **có định nghĩa khác**. Trước khi gọi `fromWire`, lớp HTTP parser phải reject duplicate algorithm headers và độ dài/format bất thường.
+In this example, `HS256` and `HS512` must match as **case-sensitive tokens**. Reject `hs256` or `HS256,HS512` unless the contract **explicitly defines otherwise**. Before calling `fromWire`, the HTTP parser must reject duplicate algorithm headers and unexpected lengths/formats.
 
-### 8.2. Verification primitive có kiểm soát độ dài
+### 8.2. Length-enforced verification primitive
 
 ```java
 import java.security.MessageDigest;
@@ -569,15 +569,15 @@ final class HmacMacVerifier {
 }
 ```
 
-Hàm trên chỉ thể hiện **MAC verification** và định dạng; ứng dụng vẫn phải kiểm policy của key/algorithm, method/route, timestamp, nonce, canonicalization và permissions. Đừng biến mọi `Exception` từ JCA/key-store thành `BadCredentialsException` rồi trả 401: provider misconfiguration hoặc registry unavailable là lỗi kỹ thuật phải được phân loại và **fail closed**.
+This function covers only **MAC verification** and format; the application must still check key/algorithm policy, method/route, timestamp, nonce, canonicalization, and permissions. Never collapse every JCA/key-store `Exception` into `BadCredentialsException` returning 401: provider misconfiguration or an unavailable registry is a technical failure that must be classified properly and **fail closed**.
 
-`MessageDigest.isEqual` được dùng để giảm rủi ro so MAC bytes bằng vòng lặp tự viết có early exit. Việc reject sai độ dài trước khi so được phép theo contract; điều đó **không bảo đảm** thời gian xử lý của cả verifier không làm lộ thông tin về key/algorithm.
+`MessageDigest.isEqual` mitigates risks from naive early-exit byte-array comparison loops. Rejecting wrong lengths early is permitted by contract; it **does not guarantee** the overall verifier timing reveals zero information about keys or algorithms.
 
-### 8.3. Selector và policy dựa trên key metadata tin cậy
+### 8.3. Selector and policy backed by trusted key metadata
 
 ```java
-// Pseudocode trong HMAC authentication service; không phải API
-// có sẵn của Spring Security.
+// Pseudocode inside an HMAC authentication service; not a built-in
+// Spring Security API.
 HmacAlgorithm algorithm = HmacAlgorithm
     .fromWire(request.singleAlgorithmHeader())
     .orElseThrow(() -> invalidCredentials());
@@ -585,7 +585,7 @@ HmacAlgorithm algorithm = HmacAlgorithm
 KeyMetadata key = keyRegistry.findByCandidateId(
     request.singleKeyIdHeader()
 );
-// Key ID trên request là selector, chưa là client identity.
+// Request Key ID is a selector, not yet a client identity.
 keyPolicy.requireActive(key);
 keyPolicy.requireAlgorithmAllowed(key, algorithm, routePolicy);
 keyPolicy.requireClientAndTenantScope(key, routePolicy);
@@ -607,178 +607,178 @@ nonceStore.reserveAtomicallyOrReject(
     key.trustedClientRef(), request.nonce()
 );
 Authentication authenticated = principalFactory.fromRegistry(key);
-// AuthorizationFilter/method security sẽ kiểm authorities sau đó.
+// AuthorizationFilter/method security checks authorities afterward.
 ```
 
-Trong production, key version có thể mang **một tập algorithm được phép** hoặc đúng một algorithm. Nếu một key chỉ được phép `HS256`, request khai `HS512` phải bị từ chối **ngay cả khi** client biết secret và tự tạo MAC-SHA512 hợp lệ. Phép kiểm này là **security policy**, không chỉ chuyện cryptographic correctness.
+In production, a key version may carry **a set of allowed algorithms** or strictly one algorithm. If a key is permitted only `HS256`, a request claiming `HS512` must be rejected **even when** the client knows the secret and computes a valid HMAC-SHA512. This check is **security policy**, not just cryptographic correctness.
 
-Nếu backend nhận request legacy không có `X-Hmac-Alg`, phải có nhánh legacy **riêng**, có route/client policy và deadline rõ; không đưa `null` qua `orElse(HS256)` trên mọi endpoint.
+If the backend accepts legacy requests lacking `X-Hmac-Alg`, use a **dedicated** legacy branch with explicit route/client policy and deadline; never pass `null` through `orElse(HS256)` on every endpoint.
 
-## 9. Negative tests: algorithm confusion và downgrade
+## 9. Negative tests: algorithm confusion and downgrade
 
-### 9.1. Ma trận mutation
+### 9.1. Mutation matrix
 
-| ID | Input/cấu hình test | Bất biến và expected |
+| ID | Test input/configuration | Invariant and expected |
 | --- | --- | --- |
-| ALG-01 | `HS256` đúng format/MAC, policy cho phép | PASS đến freshness/nonce |
-| ALG-02 | `HS512` đúng format/MAC, policy cho phép | PASS đến freshness/nonce |
-| ALG-03 | `HS512` được nhận diện nhưng route chỉ cho `HS256` | **REJECT** dù MAC đúng |
-| ALG-04 | `HS256` bị disabled trên route mới | **REJECT** theo policy |
-| ALG-05 | `X-Hmac-Alg: none` | **REJECT**, không có unsigned mode |
-| ALG-06 | `X-Hmac-Alg: HmacSHA1` ngoài allowlist | **REJECT**, không cho caller chọn JCA name |
-| ALG-07 | `X-Hmac-Alg` thiếu trên route chỉ hỗ trợ format mới | **REJECT**, không default |
-| ALG-08 | Header alg xuất hiện hai lần, kể cả cùng giá trị | **REJECT** theo single-value contract |
-| ALG-09 | `HS256` bị đổi thành `HS512` nhưng giữ MAC HS256 | **REJECT** do length/alg binding |
-| ALG-10 | MAC HS512 chỉ lấy 32 bytes đầu | **REJECT** vì length không bằng 64 |
-| ALG-11 | MAC HS256 ở dạng hex 63/65 ký tự | **REJECT** |
-| ALG-12 | MAC đúng nhưng key policy không cho algorithm | **REJECT** |
-| ALG-13 | MAC đúng nhưng key REVOKED | **REJECT** |
-| ALG-14 | Signature sai, server thử thuật toán khác | **Không bao giờ fallback** |
-| ALG-15 | Alg selector có chữ hoa/thường ngoài quy tắc hoặc control chars | **REJECT** hoặc normalize *chỉ* theo contract được xác định |
-| ALG-16 | Đổi signed method/path/header/body, giữ MAC cũ | **REJECT** |
-| ALG-17 | Alg đúng, nonce cũ đã dùng bằng thuật toán khác cùng client | **REJECT** nếu nonce scope theo client |
-| ALG-18 | Alg đúng, HMAC hợp lệ, thiếu authority | **403**, không là alg mismatch |
-| ALG-19 | MAC đúng, provider/key registry lỗi trước kết luận | **FAIL CLOSED**, phân loại 5xx theo policy |
-| ALG-20 | Gateway xóa/ghi đè alg header | **REJECT** hoặc bị chặn tại edge |
+| ALG-01 | Valid `HS256` format/MAC, permitted by policy | PASS to freshness/nonce |
+| ALG-02 | Valid `HS512` format/MAC, permitted by policy | PASS to freshness/nonce |
+| ALG-03 | Recognized `HS512`, yet route allows only `HS256` | **REJECT** even with valid MAC |
+| ALG-04 | `HS256` disabled on new route | **REJECT** per policy |
+| ALG-05 | `X-Hmac-Alg: none` | **REJECT**, no unsigned mode |
+| ALG-06 | Unlisted `X-Hmac-Alg: HmacSHA1` | **REJECT**, caller cannot select raw JCA name |
+| ALG-07 | Missing `X-Hmac-Alg` on new-format-only route | **REJECT**, no default |
+| ALG-08 | Alg header appears twice, even with identical value | **REJECT** per single-value contract |
+| ALG-09 | `HS256` changed to `HS512` while keeping HS256 MAC | **REJECT** via length/alg binding |
+| ALG-10 | Only first 32 bytes of HS512 MAC | **REJECT** because length != 64 |
+| ALG-11 | 63/65-character hex HS256 MAC | **REJECT** |
+| ALG-12 | Valid MAC yet key policy forbids algorithm | **REJECT** |
+| ALG-13 | Valid MAC yet key is REVOKED | **REJECT** |
+| ALG-14 | Wrong signature, server tries another algorithm | **Never fall back** |
+| ALG-15 | Alg selector with off-spec casing or control chars | **REJECT** or normalize *only* per explicit contract |
+| ALG-16 | Mutate signed method/path/header/body keeping old MAC | **REJECT** |
+| ALG-17 | Valid alg, nonce already spent under other alg for same client | **REJECT** if nonce scope is per-client |
+| ALG-18 | Valid alg, valid HMAC, missing authority | **403**, not alg mismatch |
+| ALG-19 | Valid MAC, provider/key registry fails before conclusion | **FAIL CLOSED**, classify 5xx per policy |
+| ALG-20 | Gateway deletes/overwrites alg header | **REJECT** or blocked at edge |
 
-Một negative test cần kiểm **cả HTTP status và nguyên nhân nội bộ**. Một `401` do timestamp hết hạn không chứng minh thuật toán không được phép đã bị từ chối vì policy.
+Every negative test should verify **both HTTP status and internal cause**. A `401` caused by an expired timestamp does not prove a disallowed algorithm was rejected by policy.
 
-### 9.2. Không dựa vào signature length để suy thuật toán
+### 9.2. Never infer algorithm from signature length
 
-Ví dụ sai:
+Wrong example:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 HmacAlgorithm alg = signatureHex.length() == 128
     ? HmacAlgorithm.HS512
     : HmacAlgorithm.HS256;
 ```
 
-Signature string là input chưa đáng tin. Attacker có thể thay độ dài để làm server chọn nhánh khác. Chọn thuật toán từ **selector và policy đã đặc tả**, sau đó **kiểm độ dài signature tương ứng**.
+The signature string is untrusted input. An attacker can change its length to steer the server down a different branch. Select the algorithm from the **specified selector and policy**, then **validate the matching signature length**.
 
-### 9.3. Algorithm substitution dù có shared secret hợp lệ
+### 9.3. Algorithm substitution despite a valid shared secret
 
-Một client có shared secret **không tự có quyền** chọn mọi thuật toán. Ví dụ endpoint mới yêu cầu HS512 và ràng buộc tenant qua version mới; client biết secret có thể tính HMAC-SHA256 đúng với canonical khác nhưng không được dùng nó để bỏ quy tắc đó.
+Possessing a shared secret **does not entitle** a client to pick any algorithm. For instance, a new endpoint requires HS512 and binds the tenant via the new version; a client holding the secret could compute a valid HMAC-SHA256 under another canonical form, yet must not bypass those rules.
 
 Test:
 
-1. Dùng test secret và key registry metadata chỉ cho phép HS512.
-2. Gửi HS512 request hợp lệ: PASS nếu freshness và quyền phù hợp.
-3. Gửi HS256 request được **ký đúng bằng cùng test secret**: REJECT vì algorithm policy, không phải vì MAC sai.
-4. Gửi HS512 signature sai: REJECT và **không** thử HS256.
-5. Gửi signature HS512 nhưng sửa header thành HS256: REJECT vì binding/length.
+1. Use a test secret with key registry metadata permitting only HS512.
+2. Send a valid HS512 request: PASS if freshness and permissions match.
+3. Send an HS256 request **validly signed with the exact same test secret**: REJECT due to algorithm policy, not bad MAC.
+4. Send a bad HS512 signature: REJECT and **never** try HS256.
+5. Send an HS512 signature with header altered to HS256: REJECT via binding/length.
 
-Nếu chỉ test số 4, còn thiếu trường hợp một MAC cryptographically correct nhưng **không được policy cho phép**.
+Testing only case 4 misses the critical case of a **cryptographically correct** MAC that is **forbidden by policy**.
 
-## 10. Key rotation và algorithm migration là hai workflow riêng
+## 10. Key rotation and algorithm migration are two separate workflows
 
-### 10.1. Lập kế hoạch key/algorithm theo trạng thái
+### 10.1. Planning key/algorithm states
 
-Một bảng registry có thể chứa:
+A registry table may contain:
 
-| Key version | Lifecycle | Allowed alg(s) | Client scope | Ví dụ sử dụng |
+| Key version | Lifecycle | Allowed alg(s) | Client scope | Example usage |
 | --- | --- | --- | --- | --- |
-| `key-A1` | RETIRING | `HS256` | Client A | Client legacy trong overlap |
-| `key-A2` | ACTIVE | `HS512` | Client A | SDK mới |
-| `key-A3` | STAGED | `HS512` | Client A | Chưa đến effective time |
-| `key-A0` | REVOKED | `HS256` | Client A | Không được dùng |
+| `key-A1` | RETIRING | `HS256` | Client A | Legacy client during overlap |
+| `key-A2` | ACTIVE | `HS512` | Client A | New SDK |
+| `key-A3` | STAGED | `HS512` | Client A | Before effective time |
+| `key-A0` | REVOKED | `HS256` | Client A | Disallowed |
 
-Đây là một mô hình minh họa. Một hệ thống có thể chọn tách key theo algorithm để giảm nhầm lẫn và dễ thu hồi; một số hệ thống có thể dùng cùng key bytes trong một overlap ngắn theo policy đã review. **Việc có cùng secret không cho phép bỏ kiểm allowed algorithm**, trạng thái key hoặc client scope.
+This is an illustrative model. A system may separate keys per algorithm to reduce confusion and ease revocation, or allow the same key bytes during a short overlap per reviewed policy. **Sharing the same secret never permits skipping allowed-algorithm checks**, key state, or client scope.
 
-### 10.2. Hai đồng hồ cắt hỗ trợ không nhất thiết trùng nhau
+### 10.2. Two deprecation clocks need not coincide
 
 ```text
-T0: Server bắt đầu support HS512
-T1: Client được phát key mới và SDK mới
-T2: Client A chuyển mặc định sang HS512
-T3: Ngừng chấp nhận HS256 trên route mục tiêu
-T4: Thu hồi key A1 theo key lifecycle policy
+T0: Server starts supporting HS512
+T1: Client receives new key and new SDK
+T2: Client A defaults to HS512
+T3: Stop accepting HS256 on target route
+T4: Revoke key A1 per key lifecycle policy
 ```
 
-Các thời điểm trên không nhất thiết cùng ngày; cần nêu rõ:
+These milestones need not share the same date; specify explicitly:
 
-- `algorithm_cutoff`: sau mốc này endpoint/client không còn được dùng thuật toán cũ.
-- `key_accept_until`: sau mốc này key cũ không được chấp nhận, kể cả khi thuật toán của nó còn được hỗ trợ ở route khác.
-- `canonicalization_cutoff`: khi version tạo bytes cũ bị loại bỏ.
-- `policy_revision`: revision của chính sách hiện đã được gateway/verifier node áp dụng.
+- `algorithm_cutoff`: past this point the endpoint/client can no longer use the old algorithm.
+- `key_accept_until`: past this point the old key is rejected, even if its algorithm stays supported on another route.
+- `canonicalization_cutoff`: when the legacy byte-building version is retired.
+- `policy_revision`: revision of policy currently enforced by gateway/verifier nodes.
 
-Không được làm sống lại một key REVOKED chỉ vì rollback thuật toán. Cũng không được tạm mở HS256 vô hạn khi một client chưa migrate mà không có đánh giá rủi ro và phê duyệt cụ thể.
+Never revive a REVOKED key merely due to an algorithm rollback. Nor keep HS256 open indefinitely for one lagging client without risk assessment and explicit approval.
 
-### 10.3. Key cache và provider cache có thể lạc hậu
+### 10.3. Key caches and provider caches can go stale
 
-Trong giai đoạn rollout:
+During rollout:
 
-- Cache key metadata có thể vẫn ghi `allowedAlg=HS256` dù control plane đã chuyển policy.
-- Một số verifier instance có allowlist HS512, node khác chưa cập nhật.
-- Gateway có thể tự verify HMAC nhưng thuật toán ở backend/policy lại khác.
+- Key metadata caches may still list `allowedAlg=HS256` after the control plane updated policy.
+- Some verifier instances have the HS512 allowlist while others have not refreshed yet.
+- A gateway might verify HMAC locally while the backend/policy enforces a different algorithm.
 
-Compatibility test cần chạy **trên từng nhóm instance/gateway profile**, xác nhận chúng áp đúng policy revision và không chấp nhận key/algorithm bị cấm **ngoài freshness guarantee**. TTL cache không phải bảo đảm thu hồi tức thời. Nếu policy yêu cầu độ mới bắt buộc nhưng registry không truy cập được, fail closed.
+Compatibility tests must run **across each instance group/gateway profile**, confirming they enforce the right policy revision and reject banned keys/algorithms **within freshness guarantees**. Cache TTL is not a guarantee of instant revocation. If policy requires strict freshness and the registry is unreachable, fail closed.
 
-## 11. Replay protection phải liên tục qua hai thuật toán
+## 11. Replay protection must remain continuous across both algorithms
 
-### 11.1. MAC khác không đồng nghĩa request mới
+### 11.1. A different MAC does not mean a fresh request
 
-Một client có thể lấy cùng một logical request, giữ nguyên nonce N nhưng ký:
+A client could take the exact same logical request, keep nonce N, and sign:
 
 ```text
 Request A: HS256, nonce=N, MAC256
 Request B: HS512, nonce=N, MAC512
 ```
 
-Hai MAC khác nhau vì thuật toán và dòng `x-hmac-alg` khác nhau. Nếu nonce store được chia riêng theo `(client, algorithm, nonce)`, request B có thể được coi là “mới” dù cùng nonce đã được sử dụng.
+The two MACs differ because both the algorithm and the `x-hmac-alg` line differ. If the nonce store partitions by `(client, algorithm, nonce)`, Request B looks "fresh" even though nonce N was already consumed.
 
-Với policy nonce scope theo **verified client**:
+Under a **verified-client** nonce scope policy:
 
 ```text
 nonce namespace = (trustedClientRef, nonce)
 ```
 
-thì cả hai request phải cùng tranh một reservation; sau khi A được chấp nhận, B phải bị từ chối `NONCE_REPLAY` nếu vẫn trong freshness window. Nếu kiến trúc cố ý scope theo key/algorithm, đó phải là quyết định threat model được tài liệu hóa và test idempotency độc lập; không để hành vi đó xuất hiện vô tình khi rollout.
+both requests contend for the same reservation; once A succeeds, B must be rejected as `NONCE_REPLAY` within the freshness window. If the architecture intentionally scopes nonces per key/algorithm, document it in the threat model and test idempotency separately—never let it happen by accident during rollout.
 
-### 11.2. Không làm yếu thứ tự verification
+### 11.2. Do not weaken verification ordering
 
-Quy trình:
+Flow:
 
-1. Parse và validate thuật toán, key ID, timestamp, nonce.
-2. Key lookup và kiểm policy algorithm/key.
-3. Tính MAC trên canonical bytes có bind alg/version.
-4. So chữ ký và kiểm freshness.
-5. **Atomic reserve nonce** theo trusted scope trong shared consistency domain.
-6. Chỉ sau kết luận thành công mới tạo `Authentication`.
+1. Parse and validate algorithm, key ID, timestamp, and nonce.
+2. Look up key and enforce algorithm/key policy.
+3. Compute MAC over canonical bytes binding alg/version.
+4. Compare signature and check freshness.
+5. **Atomically reserve nonce** under the trusted scope in a shared consistency domain.
+6. Only upon success create `Authentication`.
 
-**Không reserve nonce từ một request MAC sai** nếu điều đó cho phép attacker chiếm nonce của client thật. **Không xóa nonce sau 403 hoặc lỗi nghiệp vụ** để “cho retry dễ hơn”: request đã sử dụng credential vẫn là request cũ. Business idempotency phải giải quyết những lệnh mới hợp lệ có nonce mới nhưng cùng hiệu ứng nghiệp vụ.
+**Never reserve a nonce from a bad-MAC request** if that lets attackers burn valid clients' nonces. **Never delete a nonce after 403 or business errors** to "make retries easier": a request that used credentials has still been seen. Business idempotency handles valid retries carrying fresh nonces for the same business effect.
 
-### 11.3. Replay test trên nhiều instance
+### 11.3. Multi-instance replay tests
 
-| Ca thử | Kỳ vọng |
+| Test case | Expected |
 | --- | --- |
-| HS256, nonce N được chấp nhận lần đầu | PASS nếu policy cho phép |
-| Gửi lại nguyên request HS256 | Reject `NONCE_REPLAY` |
-| HS512 ký mới, cùng client/nonce N | Reject theo client-scoped nonce policy |
-| HS512, nonce N2 và key/alg phù hợp | Có thể PASS |
-| Cùng nonce N3 đồng thời tới hai backend | Tối đa một atomic reservation thành công |
-| Nonce store timeout/failover không bảo đảm consistency | Fail closed hoặc theo guarantee đã công bố; không bypass |
-| Key rotation giữa hai requests | Không reset nonce cache trái policy |
+| HS256, nonce N accepted first time | PASS if permitted by policy |
+| Re-send exact HS256 request | Reject `NONCE_REPLAY` |
+| Newly signed HS512, same client/nonce N | Reject per client-scoped nonce policy |
+| HS512, nonce N2 and matching key/alg | Can PASS |
+| Concurrent nonce N3 to two backends | At most one atomic reservation succeeds |
+| Nonce store timeout/failover lacking consistency | Fail closed or per published guarantee; never bypass |
+| Key rotation between two requests | Does not reset nonce cache against policy |
 
-Kiểm bằng store chia sẻ thực (chẳng hạn Redis `SET ... NX PX` với expiry nguyên tử) hoặc primitive có consistency tương đương; hai object cùng một `ConcurrentHashMap` trong một JVM **không chứng minh** chống replay đa instance.
+Test against a real shared store (e.g., Redis `SET ... NX PX` with atomic expiry) or an equivalent consistency primitive; two objects sharing one in-JVM `ConcurrentHashMap` **do not prove** multi-instance anti-replay.
 
-## 12. Spring Security Servlet và WebFlux: test cả security chain
+## 12. Spring Security Servlet and WebFlux: test the full security chain
 
-### 12.1. Vì sao không thể chỉ kiểm `Mac.doFinal`?
+### 12.1. Why isn't testing `Mac.doFinal` alone enough?
 
-Một primitive unit test vẫn PASS nếu:
+A primitive unit test still passes when:
 
-- `SecurityFilterChain` bỏ qua route cần HMAC.
-- Authentication filter tạo `Authentication` ngay sau key lookup mà chưa kiểm MAC.
-- `AuthorizationFilter` cấp quyền dựa trên `X-Role` do client tự khai.
-- Gateway đã verify một request nhưng backend xử lý body khác.
-- Nonce store không dùng chung giữa nodes.
+- `SecurityFilterChain` skips the HMAC-protected route.
+- The authentication filter issues `Authentication` right after key lookup before checking the MAC.
+- `AuthorizationFilter` grants roles from a client-supplied `X-Role` header.
+- The gateway verifies one request while the backend reads a modified body.
+- The nonce store is not shared across nodes.
 
-Vì vậy integration test phải chạy **filter chain thực**, không chỉ tự dựng user giả trong test.
+Therefore integration tests must exercise the **real filter chain**, not inject mock users with `@WithMockUser`.
 
-### 12.2. Ma trận test Spring MVC với MockMvc
+### 12.2. Spring MVC test matrix with MockMvc
 
-Giả sử project có các helper `fixtures`, `testClock`, `testKeyRegistry`, `mockMvc` và `auditSink`. Đây là **pseudocode contract test**:
+Assuming the project provides `fixtures`, `testClock`, `testKeyRegistry`, `mockMvc`, and `auditSink`. This is **contract test pseudocode**:
 
 ```java
 @Test
@@ -817,37 +817,37 @@ void invalidHs512MustNotFallBackToHs256() throws Exception {
 }
 ```
 
-`SignedRequest` và các helper trong đoạn trên **không phải Spring API có sẵn**; phải triển khai chúng từ golden fixture đã review, dùng test secret/clock/nonce store đúng scope. Test cuối chỉ cho phép một trong hai reason nếu **thứ tự kiểm algorithm policy và MAC** được hợp đồng cho phép; dự án cần cố định reason cụ thể khi đã định nghĩa thứ tự.
+`SignedRequest` and helpers above are **not built-in Spring APIs**; implement them from reviewed golden fixtures with properly scoped test secrets, clocks, and nonce stores. The final test allows either reason only if the **check order between algorithm policy and MAC** is left open by contract; lock down a single exact reason once check ordering is fixed.
 
-Một test chỉ thấy 401 không chứng minh algorithm reject đúng; request có thể bị từ chối vì timestamp quá hạn. Dùng `Clock.fixed` và nonce mới, kiểm reason nội bộ có allowlist.
+Seeing a 401 alone does not prove algorithm rejection worked; the request might have failed for an expired timestamp. Use `Clock.fixed` and fresh nonces, asserting the allowlisted internal reason code.
 
-### 12.3. Tách 401 và 403
+### 12.3. Separating 401 and 403
 
-| Tình huống | Authentication | Authorization | HTTP thường dùng |
+| Scenario | Authentication | Authorization | Typical HTTP |
 | --- | --- | --- | --- |
-| Thuật toán unknown/không được policy cho phép | FAIL | Không xét | 401 theo contract hoặc 400 nếu header malformed |
-| MAC sai hoặc length sai | FAIL | Không xét | 401 |
-| Key REVOKED hoặc timestamp/nonce fail | FAIL | Không xét | 401 |
-| Key registry/nonce store unavailable | Không thể kết luận | Không xét | 503/5xx; **fail closed** |
-| HMAC, algorithm, key và replay đều hợp lệ; thiếu authority | PASS | DENIED | **403** |
-| Xác thực/phân quyền hợp lệ | PASS | GRANTED | Business response |
+| Unknown/policy-disallowed algorithm | FAIL | Not evaluated | 401 per contract or 400 if malformed header |
+| Bad MAC or wrong length | FAIL | Not evaluated | 401 |
+| Key REVOKED or timestamp/nonce fails | FAIL | Not evaluated | 401 |
+| Key registry/nonce store unavailable | Indeterminate | Not evaluated | 503/5xx; **fail closed** |
+| HMAC, algorithm, key, and replay all valid; lacks authority | PASS | DENIED | **403** |
+| Valid authn and authz | PASS | GRANTED | Business response |
 
-Không gắn `ALGORITHM_DOWNGRADE` vào mọi 403; thiếu authority là **authorization failure** độc lập, cần audit/metrics riêng.
+Never label 403s as `ALGORITHM_DOWNGRADE`; missing authority is an independent **authorization failure** requiring separate audits/metrics.
 
-### 12.4. Spring WebFlux: pipeline reactive và body lifecycle
+### 12.4. Spring WebFlux: reactive pipeline and body lifecycle
 
-Với WebFlux:
+With WebFlux:
 
-- `SecurityWebFilterChain` chịu trách nhiệm đường đi bảo vệ, `ReactiveSecurityContextHolder` truyền principal qua Reactor Context.
-- Non-blocking key lookup và nonce reservation cần được compose trong reactive stream; **không `block()` trên Netty event loop**.
-- `Flux<DataBuffer>` ký body phải được xử lý theo contract và cung cấp lại cho handler sau xác thực nếu cần, có giới hạn kích thước và giải phóng buffer.
-- Không `subscribe()` một publisher phụ để “thử HS256 rồi HS512” hoặc reserve nonce độc lập.
-- Test client cancellation/retry, đảm bảo không tạo `Authentication` trước khi verifier/nonce kết luận.
+- `SecurityWebFilterChain` owns protected paths, and `ReactiveSecurityContextHolder` propagates the principal via Reactor Context.
+- Non-blocking key lookups and nonce reservations compose within the reactive stream; **never `block()` on the Netty event loop**.
+- `Flux<DataBuffer>` signing the body must follow contract and replay cleanly to downstream handlers if needed, with size bounds and buffer release.
+- Never `subscribe()` to a secondary publisher to "try HS256 then HS512" or reserve nonces out-of-band.
+- Test client cancellation/retries to verify no `Authentication` is produced before verifier and nonce checks conclude.
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
-// Pseudocode tại ranh giới reactive filter.
+// Pseudocode at the reactive filter boundary.
 return versionedHmacVerifier.verifyExactlyOneAllowedAlgorithm(exchange)
     .flatMap(verified -> reactiveNonceGuard
         .reserveAfterMacAndFreshness(verified)
@@ -862,114 +862,114 @@ return versionedHmacVerifier.verifyExactlyOneAllowedAlgorithm(exchange)
     );
 ```
 
-Chỉ khi `verifyExactlyOneAllowedAlgorithm(...)` đã kiểm cả algorithm policy và HMAC thành công mới cho xuống nonce guard. Các helper là thành phần do dự án định nghĩa; ví dụ không tuyên bố chúng là method có sẵn của Spring Security.
+Only once `verifyExactlyOneAllowedAlgorithm(...)` has verified both algorithm policy and HMAC does execution enter the nonce guard. Helpers are project-defined; this example does not claim they are built-in Spring Security methods.
 
-### 12.5. Test provider/JCA interoperability
+### 12.5. Testing provider/JCA interoperability
 
-Một thuật toán có thể được JCA hỗ trợ trong JDK đang phát triển nhưng **không được kích hoạt** ở một provider hoặc một môi trường deployment khác. Bài test cần chạy:
+An algorithm can be supported by JCA in a developer's JDK yet **disabled** in another provider or deployment environment. Tests must run:
 
-- Trên các **runtime/JDK/providers thực tế** được sử dụng.
-- Với known-answer vectors và HTTP vectors giống nhau giữa Java, Go, JavaScript, v.v.
-- Dưới policy cấu hình thực tế (ví dụ bộ algorithm được cho phép theo yêu cầu compliance).
-- Với concurrency (đảm bảo không chia sẻ `Mac` mutable sai cách).
+- On the **actual runtimes/JDKs/providers** used in deployment.
+- With identical known-answer vectors and HTTP vectors across Java, Go, JavaScript, etc.
+- Under real configuration policies (e.g., compliance-permitted algorithm sets).
+- Under concurrency (confirming mutable `Mac` instances are never improperly shared).
 
-Lỗi `NoSuchAlgorithmException` hoặc provider misconfiguration không phải bằng chứng credentials sai; phải phát hiện trước deploy/canary và trả lỗi kỹ thuật fail-closed nếu xảy ra runtime.
+`NoSuchAlgorithmException` or provider misconfiguration is not evidence of bad client credentials; detect it pre-deploy/canary and fail closed with a technical error if encountered at runtime.
 
-## 13. Gateway và HTTP/1.1–HTTP/2 compatibility
+## 13. Gateway and HTTP/1.1–HTTP/2 compatibility
 
-### 13.1. Những thay đổi qua proxy cần test
+### 13.1. Proxy mutations to test
 
-| Thay đổi | Rủi ro với HMAC algorithm agility | Test |
+| Mutation | Risk to HMAC algorithm agility | Test |
 | --- | --- | --- |
-| Gateway bỏ `X-Hmac-Alg` | Backend có thể fallback thành HS256 | Phải reject ở format mới |
-| Gateway gộp hai `X-Hmac-Alg` | Parser chọn first/last khác nhau | Reject ambiguity |
-| Gateway rewrite URI public→internal | Canonical target không khớp | Ký public hay internal theo contract |
-| Header names lowercase qua HTTP/2 | Parser sai vì case-sensitive | Canonical names lowercase theo spec |
-| Thêm `charset` vào `Content-Type` | Signed header value bị đổi | Preserve hoặc canonicalize đúng version |
-| Body được decompress/JSON reserialize | Raw body digest sai | Verify trước transform hoặc dùng hợp đồng riêng |
-| Gateway verify HS256, backend tin `X-Verified-Client` | Header assertion có thể bị giả mạo | Strip/overwrite, xác thực gateway→backend |
-| Gateway HS512-ready nhưng backend policy stale | Node không đồng nhất | Kiểm policy revision và cutover |
+| Gateway strips `X-Hmac-Alg` | Backend might fall back to HS256 | Must reject in new format |
+| Gateway folds two `X-Hmac-Alg` headers | Parsers pick different first/last values | Reject ambiguity |
+| Gateway rewrites public URI→internal | Canonical target mismatch | Sign public or internal strictly per contract |
+| Header names lowercased over HTTP/2 | Case-sensitive parser breaks | Lowercase canonical names per spec |
+| Proxy appends `charset` to `Content-Type` | Signed header value altered | Preserve or canonicalize per version |
+| Body decompressed or JSON re-serialized | Raw body digest mismatch | Verify pre-transform or use dedicated contract |
+| Gateway verifies HS256, backend trusts `X-Verified-Client` | Assertion header could be spoofed | Strip/overwrite, authenticate gateway→backend |
+| Gateway HS512-ready yet backend policy stale | Cluster inconsistency | Check policy revisions and cutover |
 
-Không yêu cầu HTTP/1.1 và HTTP/2 giữ nguyên **mọi wire bytes**; field names, framing và pseudo-headers khác nhau. Điều cần bất biến là **canonical representation đúng hợp đồng** tại điểm verify.
+HTTP/1.1 and HTTP/2 need not preserve **identical raw wire bytes**; field naming, framing, and pseudo-headers differ. What must remain invariant is the **contract-compliant canonical representation** at the verification point.
 
-### 13.2. Kiểm “alg stripping” và version confusion
+### 13.2. Testing "alg stripping" and version confusion
 
-Trong lab có gateway thật:
+In a lab with a real gateway:
 
-1. Gửi request HS512 hợp lệ, lấy baseline PASS.
-2. Gửi cùng request nhưng thiếu header alg, signature giữ nguyên: phải reject.
-3. Gửi duplicate `X-Hmac-Alg: HS256` và `X-Hmac-Alg: HS512`: phải reject.
-4. Gửi header alg HS256 nhưng giữ MAC HS512: phải reject.
-5. Gửi HS512 với signed body thay đổi sau gateway: phải reject.
+1. Send a valid HS512 request as a passing baseline.
+2. Send the same request missing the alg header while keeping the signature: must reject.
+3. Send duplicate `X-Hmac-Alg: HS256` and `X-Hmac-Alg: HS512`: must reject.
+4. Send alg header HS256 yet keep the HS512 MAC: must reject.
+5. Send HS512 with signed body modified downstream of the gateway: must reject.
 
-Từng ca phải dùng request mới có nonce/timestamp hợp lệ (hoặc reset/isolate nonce store test) để tránh nhầm replay với lỗi algorithm.
+Each case must use a fresh request with valid nonce/timestamp (or reset/isolate the test nonce store) so replay rejection isn't mistaken for an algorithm error.
 
-### 13.3. Hai điểm verify không được cấp hai cơ chế danh tính mâu thuẫn
+### 13.3. Two verification points must not establish conflicting identities
 
-Một ứng dụng có thể verify HMAC ở gateway hoặc backend. Nếu cả hai cùng verify, phải xác định:
+An application may verify HMAC at the gateway, backend, or both. If both verify, clarify:
 
-- Có dùng hai bộ credential/hop-specific signatures không?
-- Cơ chế nonce reservation có bị thực hiện hai lần trên cùng namespace không?
-- Metadata verified identity từ gateway được truyền qua kết nối tin cậy và backend có xác thực gateway không?
-- Khi gateway/edge hỗ trợ HS512 nhưng backend chưa, request được từ chối ở đâu, theo lý do gì?
+- Are two separate sets of credentials/hop-specific signatures used?
+- Is nonce reservation mistakenly executed twice against the same namespace?
+- Is verified identity metadata from the gateway sent over a trusted link, and does the backend authenticate the gateway?
+- When the gateway/edge supports HS512 while the backend does not yet, where is the request rejected and with what reason?
 
-Không tin raw `X-Verified-Client` do internet client tự gửi như một `Authentication` hợp lệ. Một đường bỏ qua gateway trực tiếp vào backend (nếu tồn tại) phải có policy bảo vệ riêng.
+Never trust raw `X-Verified-Client` injected by an Internet client as valid `Authentication`. Any path bypassing the gateway straight to the backend (if one exists) must enforce its own protective policy.
 
-## 14. Migration an toàn: expand → migrate → contract
+## 14. Safe migration: expand → migrate → contract
 
-### 14.1. Giai đoạn Expand
+### 14.1. Expand phase
 
-1. Định nghĩa policy mục tiêu, allowed algorithms và canonicalization binding.
-2. Tạo golden vectors HS256/HS512 và negative downgrade tests.
-3. Deploy verifier S2 hiểu cả hai thuật toán **nhưng giữ policy legacy có phạm vi**.
-4. Kiểm JCA/provider availability tại mọi runtime.
-5. Kiểm gateway/ingress giữ header alg, path/query và body theo contract.
-6. Đảm bảo nonce store và key registry có thể phục vụ cả hai loại requests.
+1. Define target policy, allowed algorithms, and canonicalization binding.
+2. Create HS256/HS512 golden vectors and negative downgrade tests.
+3. Deploy verifier S2 understanding both algorithms **while keeping legacy policy scoped**.
+4. Verify JCA/provider availability across every runtime.
+5. Verify gateway/ingress preserves alg headers, path/query, and body per contract.
+6. Ensure nonce store and key registry can serve both request types.
 
-Server có khả năng **parse HS512** không đồng nghĩa mọi client được phép **sử dụng HS512**: policy có thể chờ approval hoặc key mới ACTIVE trước ngày hiệu lực.
+Server capability to **parse HS512** does not mean every client may **use HS512**: policy may wait for approval or new key activation before effective dates.
 
-### 14.2. Giai đoạn Migrate
+### 14.2. Migrate phase
 
-1. Phát key mới và SDK mới qua kênh an toàn; không đưa secret vào logs/CI artifacts.
-2. Dùng canary client/test tenant trước, theo dõi algorithm acceptance/rejection.
-3. Sau khi policy đã cho phép, client chuyển sang HS512 theo cấu hình/capability đã được kiểm soát.
-4. Giữ HS256 chỉ trong **scope và deadline** cần hỗ trợ legacy.
-5. Khi nhận 401, SDK **không tự động thử lại HS256** vì 401 có thể do MAC, timestamp, nonce, key hoặc authority policy.
-6. Kiểm multi-instance nonce và key-revision propagation trong các vùng.
+1. Provision new keys and new SDKs over secure channels; never expose secrets in logs/CI artifacts.
+2. Start with canary clients/test tenants, watching algorithm acceptance/rejection.
+3. Once permitted by policy, clients switch to HS512 via controlled configuration/capabilities.
+4. Keep HS256 strictly within the **scope and deadline** needed for legacy support.
+5. Upon receiving 401, SDKs **never automatically retry HS256** because 401 can stem from MAC, timestamp, nonce, key, or authority policy.
+6. Verify multi-instance nonce and key-revision propagation across regions.
 
-### 14.3. Giai đoạn Contract
+### 14.3. Contract phase
 
-1. Thông báo cutoff HS256 theo route/client group đã phê duyệt.
-2. Từ chối HS256 sau cutoff, **kể cả MAC hợp lệ**.
-3. Đánh dấu key cũ RETIRING/REVOKED theo key lifecycle; không đồng nhất cutoff algorithm với revoke.
-4. Loại legacy parser nếu không còn consumer hỗ trợ, giữ regression tests về unsupported pairs.
-5. Audit thay đổi algorithm policy và theo dõi sự cố giả/đúng trong giờ canary.
+1. Announce HS256 cutoff per approved route/client cohort.
+2. Reject HS256 past cutoff, **even with a valid MAC**.
+3. Mark old keys RETIRING/REVOKED per key lifecycle; do not conflate algorithm cutoff with key revocation.
+4. Remove legacy parsers once zero consumers remain, retaining regression tests for unsupported pairs.
+5. Audit algorithm policy changes and watch for true/false incidents during canary hours.
 
-### 14.4. Rollback không được tạo downgrade
+### 14.4. Rollback must not create downgrade
 
-Nếu rollout HS512 gặp lỗi, rollback chỉ được thực hiện khi **invariants vẫn được giữ**. Không tự bật lại một thuật toán/key đã bị cấm chỉ để giảm 401. Một lựa chọn an toàn có thể là tạm **không phục vụ endpoint** theo policy, điều tra provider/canonicalization và sửa bản mới thay vì chấp nhận request với integrity yếu hơn.
+If the HS512 rollout hits issues, roll back only if **invariants still hold**. Never re-enable a banned algorithm/key merely to reduce 401s. A safer choice can be temporarily **taking the endpoint offline** per policy, investigating provider/canonicalization issues, and shipping a fix rather than accepting requests with weaker integrity.
 
-Khi key bị nghi lộ, emergency revoke có thể yêu cầu kết thúc overlap ngay; không kéo dài legacy window mà thiếu phê duyệt và ghi audit rõ.
+When a key is suspected compromised, emergency revocation may force ending overlap immediately; never extend a legacy window without formal approval and clear audit trails.
 
-## 15. Observability và performance trong giai đoạn nhiều thuật toán
+## 15. Observability and performance during multi-algorithm operation
 
-### 15.1. Tách metrics theo mục đích
+### 15.1. Separating metrics by purpose
 
-| Metric minh họa | Dùng để trả lời | Labels phù hợp |
+| Illustrative metric | Question answered | Suitable labels |
 | --- | --- | --- |
-| `hmac_verification_total` | Bao nhiêu request được verify/reject? | `algorithm=HS256/HS512`, `outcome`, `reason_code` |
-| `hmac_verification_duration_seconds` | HMAC CPU/verification latency | `algorithm`, `outcome`, route template cố định |
-| `hmac_algorithm_not_allowed_total` | Client dùng thuật toán bị policy từ chối | `algorithm` thuộc allowlist hoặc `unknown` |
+| `hmac_verification_total` | How many requests verified/rejected? | `algorithm=HS256/HS512`, `outcome`, `reason_code` |
+| `hmac_verification_duration_seconds` | HMAC CPU/verification latency | `algorithm`, `outcome`, fixed route template |
+| `hmac_algorithm_not_allowed_total` | Clients sending policy-rejected algorithms | Allowlisted `algorithm` or `unknown` |
 | `hmac_key_lookup_total` | Key registry/cache found/not_found/error | `stage`, `outcome` |
-| `hmac_nonce_replay_total` | Replay trong overlap và các API | `algorithm`, `route_id` hữu hạn |
-| `hmac_key_policy_revision_applied` | Gateway/verifier đang áp revision nào | `region`, `component` |
-| `hmac_authorization_denied_total` | HMAC đã thành công nhưng thiếu quyền | `policy_id`, `route_id` |
+| `hmac_nonce_replay_total` | Replays during overlap and across APIs | `algorithm`, bounded `route_id` |
+| `hmac_key_policy_revision_applied` | Which revision each gateway/verifier enforces | `region`, `component` |
+| `hmac_authorization_denied_total` | HMAC succeeded yet lacked permissions | `policy_id`, `route_id` |
 
-Đây là **metric names được đề xuất**, không phải tên mặc định của Micrometer hoặc Spring Security. Không dùng raw algorithm string từ HTTP như Prometheus label: normalize thành enum hoặc `unknown`, tránh attacker gửi vô hạn tên thuật toán gây bùng cardinality. Không gắn key ID, nonce, signature, raw URI hoặc shared secret vào metrics/logs.
+These are **suggested metric names**, not built-in Micrometer or Spring Security names. Never use raw algorithm strings from HTTP as Prometheus labels: normalize to an enum or `unknown`, preventing attackers from sending unbounded strings to cause cardinality explosions. Never attach key ID, nonce, signature, raw URI, or shared secret to metrics/logs.
 
-### 15.2. So latency bằng dữ liệu đúng
+### 15.2. Comparing latency with proper data
 
-HS256 và HS512 có chi phí CPU/độ dài MAC khác nhau, nhưng thời gian xác thực HTTP còn gồm:
+HS256 and HS512 differ in CPU cost and MAC length, yet total HTTP authentication time includes:
 
 ```text
 T_authn =
@@ -981,55 +981,55 @@ T_authn =
   + T_context_setup
 ```
 
-Nếu key lookup 10 ms và HMAC CPU chỉ chiếm một phần nhỏ, benchmark mỗi `Mac.doFinal` có thể không phản ánh p95 end-to-end. Cần đo trên payload sizes, mức concurrency, JDK/provider và gateway profile giống thực tế, đồng thời **không nới chính sách bảo mật** chỉ để đạt benchmark.
+If key lookup takes 10 ms and HMAC CPU is tiny, microbenchmarking `Mac.doFinal` alone will not reflect end-to-end p95. Measure across realistic payload sizes, concurrency, JDKs/providers, and gateway profiles, and **never relax security policies** solely to hit benchmark targets.
 
-### 15.3. Alert quan trọng
+### 15.3. Key alerts
 
-- HS256 vẫn được authenticate **sau cutoff**.
-- HS512 signature failures tăng sau gateway/SDK deployment.
-- Một region chưa áp policy revision cần thiết.
-- `unknown_algorithm` tăng đột biến, có thể là client lỗi hoặc probing.
-- `KEY_NOT_ACCEPTED` tăng khi key rotation.
-- `NONCE_REPLAY` tăng bất thường khi chuyển thuật toán.
-- HMAC success vẫn cao nhưng `AUTHZ_DENIED` tăng do mapping authorities/tenant lỗi.
+- HS256 still authenticating **past cutoff**.
+- HS512 signature failures spiking after gateway/SDK deployments.
+- A region failing to apply the required policy revision.
+- Sudden surge in `unknown_algorithm`, indicating buggy clients or probing.
+- `KEY_NOT_ACCEPTED` spikes during key rotation.
+- Unusual `NONCE_REPLAY` surges while switching algorithms.
+- High HMAC success paired with rising `AUTHZ_DENIED` from broken authority/tenant mappings.
 
-Alert không được coi mọi 401 là “HMAC-SHA512 không tương thích”. Kiểm reason code nội bộ và so timeline của deploy/gateway/key/algorithm policy.
+Alerts must never treat every 401 as "HMAC-SHA512 incompatible". Inspect internal reason codes and correlate timelines of deployments, gateways, keys, and algorithm policies.
 
-## 16. Bộ kiểm thử compatibility trong CI/CD
+## 16. Compatibility test suite in CI/CD
 
-### 16.1. Các tầng và gates
+### 16.1. Layers and gates
 
 ```mermaid
 flowchart TD
-    A["PR đổi thuật toán / SDK / verifier"] --> B["RFC 4231 primitive KAT HS256 + HS512"]
+    A["PR changing algorithm / SDK / verifier"] --> B["RFC 4231 primitive KAT HS256 + HS512"]
     B --> C["HTTP golden canonical bytes + MAC fixtures"]
-    C --> D{"Cả hai PASS?"}
-    D -- "Không" --> X["Block merge"]
-    D -- "Có" --> E["Supported / unsupported compatibility matrix"]
+    C --> D{"Both PASS?"}
+    D -- "No" --> X["Block merge"]
+    D -- "Yes" --> E["Supported / unsupported compatibility matrix"]
     E --> F["Negative alg confusion + policy tests"]
     F --> G["Spring MVC/WebFlux security chain"]
     G --> H["Gateway / multi-node / replay / rotation tests"]
     H --> I{"Security invariants PASS?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Canary, monitor, policy cutoff"]
+    I -- "No" --> X
+    I -- "Yes" --> J["Canary, monitor, policy cutoff"]
 ```
 
-| Nhóm test | Khi chạy | Bằng chứng bắt buộc |
+| Test group | When to run | Mandatory evidence |
 | --- | --- | --- |
-| RFC HMAC KAT (SHA256/SHA512) | Mọi PR thay crypto/provider | Expected bytes cố định |
-| Canonical HTTP golden fixtures | Mọi PR signer/parser | Raw bytes và expected MAC khớp |
-| Algorithm allowlist/downgrade/length | Mọi PR security | Unsupported alg không được accept |
-| Key metadata allowed algorithm + lifecycle | Mọi PR key registry/policy | Key/alg sai không tạo Authentication |
-| Replay cross-algorithm | Mọi PR verifier/nonce | Cùng verified client+nonce không dùng lại |
-| Spring MVC/WebFlux filters/authorization | Mọi PR security flow | 401/403 đúng, không bypass controller |
-| HTTP/1.1/HTTP/2 + gateway rewrite | Trước release thay gateway/canonical | Signed representation nhất quán |
-| JDK/provider matrix | Khi đổi runtime/provider | KAT PASS, disabled alg fail closed |
-| Multi-instance rotation & cache stale | Trước release đổi key/policy | Policy cutoff áp toàn cụm |
-| Canary telemetry/audit | Khi deploy | Không accept algorithm bị cấm |
+| RFC HMAC KAT (SHA256/SHA512) | Every crypto/provider PR | Fixed expected bytes |
+| Canonical HTTP golden fixtures | Every signer/parser PR | Raw bytes and expected MAC match |
+| Algorithm allowlist/downgrade/length | Every security PR | Unsupported alg never accepted |
+| Key metadata allowed algorithm + lifecycle | Every key registry/policy PR | Bad key/alg issues no `Authentication` |
+| Cross-algorithm replay | Every verifier/nonce PR | Same verified client+nonce cannot repeat |
+| Spring MVC/WebFlux filters/authorization | Every security flow PR | Accurate 401/403, no controller bypass |
+| HTTP/1.1/HTTP/2 + gateway rewrite | Before gateway/canonical releases | Consistent signed representation |
+| JDK/provider matrix | When changing runtime/provider | KAT PASS, disabled algs fail closed |
+| Multi-instance rotation & cache staleness | Before key/policy releases | Policy cutoff holds cluster-wide |
+| Canary telemetry/audit | At deploy time | Zero banned algorithms accepted |
 
-### 16.2. Fixture nên được quản lý ra sao?
+### 16.2. How should fixtures be managed?
 
-Một manifest minh họa:
+An illustrative manifest:
 
 ```yaml
 testCaseId: hmac-alg-agility-v1-hs512-001
@@ -1060,73 +1060,73 @@ policy:
   expectedAuthn: SUCCESS_IF_FRESH_AND_NONCE_UNUSED
 ```
 
-Manifest chỉ là một cách biểu diễn fixture; để kiểm **canonical bytes** thật, test phải so raw canonical byte array với oracle đã review, không chỉ dựa vào byteLength hoặc dựng lại expected bằng chính canonicalizer production. Khi sử dụng YAML/JSON, cần bảo đảm không bị formatter đổi newline, Unicode, body spacing hoặc encoding.
+The manifest is only one way to express fixtures; to verify actual **canonical bytes**, tests must compare raw canonical byte arrays against a reviewed oracle rather than trusting `byteLength` alone or generating expected bytes with the production canonicalizer. When storing in YAML/JSON, ensure formatters never alter newlines, Unicode, body spacing, or encodings.
 
-Không tự động update expected MAC sau mỗi lần sửa code để “làm CI xanh”. Nếu giao thức thật sự đổi, tạo version mới, review vector độc lập, định nghĩa migration window và negative tests cho format cũ.
+Never auto-update expected MACs after code edits just to "turn CI green". If the protocol genuinely changes, create a new version, review independent vectors, define a migration window, and keep negative tests for the old format.
 
-### 16.3. Có cần chạy tất cả test trên mọi pull request?
+### 16.3. Must every test run on every pull request?
 
-Không cần chạy kiểm multi-region chaos/failover nặng trên mọi PR. Nhưng unit KAT, canonical fixtures, allowlist, no-downgrade và SecurityFilterChain tests nên là **gate sớm**. Gateway real-network, distributed nonce/key lifecycle tests có thể nằm ở release pipeline có kiểm soát — đặc biệt khi chính thay đổi liên quan đến HTTP proxy, algorithm policy hoặc replay.
+Heavy multi-region chaos/failover tests need not run on every PR. However, unit KATs, canonical fixtures, allowlists, anti-downgrade, and `SecurityFilterChain` tests should act as **early gates**. Real-network gateway and distributed nonce/key lifecycle tests can run in controlled release pipelines—especially when changes touch HTTP proxies, algorithm policies, or replay logic.
 
-## 17. Những lỗi dễ dẫn tới “tương thích giả”
+## 17. Pitfalls leading to "false compatibility"
 
-### 17.1. “Cả HS256 và HS512 đều tính ra MAC nên migration đã xong”
+### 17.1. "Both HS256 and HS512 compute MACs, so migration is done"
 
-Primitive KAT chỉ kiểm thuật toán. Nó không kiểm signed algorithm header, key owner, timestamp/nonce, endpoint rule hay gateway rewrite. Phải có HTTP/gateway integration và policy negative tests.
+Primitive KATs test only the algorithm. They skip signed algorithm headers, key ownership, timestamps/nonces, endpoint rules, and gateway rewrites. HTTP/gateway integration and negative policy tests are required.
 
-### 17.2. “HS512 dài hơn nên mọi vấn đề bảo mật được giải quyết”
+### 17.2. "HS512 is longer so all security issues are solved"
 
-Sai. Key yếu, duplicate signed headers, canonical request mơ hồ, thiếu nonce hay 403 authorization sai đều có thể tồn tại với HMAC-SHA512.
+False. Weak keys, duplicate signed headers, ambiguous canonical requests, missing nonces, or broken 403 authorization can all persist alongside HMAC-SHA512.
 
-### 17.3. “Khi chữ ký sai, cứ thử HS256 để không làm gãy client cũ”
+### 17.3. "When a signature fails, try HS256 so old clients don't break"
 
-Sai. Đây là fallback/downgrade nguy hiểm. Legacy mode phải được chọn **theo hợp đồng/route policy trước verification**, không sau một MAC mismatch.
+False. That is dangerous fallback/downgrade. Legacy mode must be selected **by contract/route policy before verification**, never after a MAC mismatch.
 
-### 17.4. “Header alg không cần ký vì server dùng nó để chọn thuật toán”
+### 17.4. "No need to sign the alg header because the server uses it to pick the algorithm"
 
-Sai. Server có thể dùng alg header như **untrusted selector trước verify**; nhưng identifier phải được **ràng buộc vào signed bytes/policy** để ngăn tráo thuật toán.
+False. The server may use the alg header as an **untrusted pre-verify selector**, yet the identifier must be **bound into signed bytes/policy** to stop algorithm swapping.
 
-### 17.5. “Cùng key và cùng body thì HS256/HS512 signature chỉ khác độ dài”
+### 17.5. "With the same key and body, HS256 and HS512 signatures differ only in length"
 
-Sai. HMAC-SHA256/HMAC-SHA512 là các hàm khác nhau; output không đơn giản là một prefix. Trong fixture của bài, **chính canonical bytes cũng khác** vì dòng signed algorithm khác nhau.
+False. HMAC-SHA256 and HMAC-SHA512 are distinct functions; outputs are not prefixes of one another. Moreover, in this lesson's fixture, **the canonical bytes themselves differ** because the signed algorithm line changed.
 
-### 17.6. “Signature dài 64 ký tự thì chắc chắn là HS256”
+### 17.6. "A 64-character signature is definitely HS256"
 
-Sai. Length là property để **validate sau khi đã chọn algorithm**, không phải cơ chế negotiation. Không suy luận algorithm bằng length hoặc từ header không được ràng buộc.
+False. Length is a property to **validate after choosing the algorithm**, not a negotiation mechanism. Never infer algorithms from length or from unbound headers.
 
-### 17.7. “Key ACTIVE nghĩa là được dùng mọi algorithm”
+### 17.7. "An ACTIVE key may use any algorithm"
 
-Sai. Key lifecycle state và allowed algorithm là hai điều kiện riêng. Ngay cả MAC đúng vẫn phải bị từ chối khi policy chỉ cho một algorithm khác.
+False. Key lifecycle state and allowed algorithms are two distinct checks. Even a valid MAC must be rejected when policy permits only another algorithm.
 
-### 17.8. “Nonce store theo alg là đương nhiên đúng”
+### 17.8. "Per-algorithm nonce stores are naturally fine"
 
-Không nhất thiết. Nếu policy yêu cầu nonce duy nhất theo verified client, tách namespace HS256/HS512 có thể mở lại nonce trong migration.
+Not necessarily. If policy demands nonces unique per verified client, splitting HS256/HS512 namespaces can allow nonce reuse during migration.
 
-### 17.9. “Một 401 chứng minh algorithm downgrade đã bị chặn”
+### 17.9. "A 401 proves algorithm downgrade is blocked"
 
-Sai. Request có thể bị từ chối vì nonce cũ, timestamp hết hạn, key không tồn tại hoặc proxy đã thay body. Freeze clock, dùng nonce mới và kiểm reason code nội bộ.
+False. Requests can fail for spent nonces, expired timestamps, missing keys, or proxy body mutations. Freeze clocks, use fresh nonces, and assert internal reason codes.
 
-### 17.10. “Gateway trả 200 nghĩa là backend đã verify đủ”
+### 17.10. "Gateway returning 200 means the backend verified everything"
 
-Sai nếu gateway/bypass/forwarded assertion trust không đúng. Phải assert verified principal đến từ đúng trust boundary và authorization kiểm resource/tenant; status 200 không tự chứng minh HMAC đã chạy.
+False if gateway/bypass/forwarded assertion trust is broken. Assert the verified principal comes from the right trust boundary and authorization checks resource/tenant; a 200 status never proves HMAC ran.
 
-## 18. Checklist kiểm thử tương thích Algorithm agility
+## 18. Algorithm agility compatibility testing checklist
 
-1. **Định nghĩa rõ mục tiêu chuyển đổi:** Thuật toán HS256→HS512, canonical version, key lifecycle và policy revision — không gộp làm một flag.
-2. **Khóa algorithm allowlist:** Mapping `HS256→HmacSHA256` và `HS512→HmacSHA512`; không nhận raw JCA names/`none` từ client.
-3. **Bind alg/version vào MAC:** Signed header/domain separation, parser single-value, canonical bytes thống nhất.
-4. **Không có downgrade fallback:** Signature sai là reject, không thử thuật toán khác; legacy mode có scope/deadline riêng.
-5. **Kiểm full MAC lengths:** 32/64 bytes cho contract này; reject length khác và không tự truncate.
-6. **Dùng independent oracles:** RFC 4231 primitive vectors và HTTP golden canonical/MAC fixtures cho hai thuật toán.
-7. **Kiểm signed fields:** Method, raw URI/query, Content-Type, body digest, timestamp, nonce, key ID, algorithm selector.
-8. **Kiểm key/policy:** Algorithm được phép theo key/client/route, lifecycle ACTIVE/RETIRING/REVOKED và effective times.
-9. **Giữ replay xuyên migration:** Nonce scope có thẩm quyền, atomic store, TTL/freshness, không reset khi đổi algorithm/key.
-10. **Chạy MVC/WebFlux security chain thật:** Không dùng `@WithMockUser` như bằng chứng đã verify signature; 401/403 phân biệt.
-11. **Chạy gateway/proxy real-network tests:** HTTP/1.1–HTTP/2, duplicate headers, public path rewrite, body preservation và trusted identity assertion.
-12. **Kiểm JCA/provider/runtime:** KAT, concurrency, unsupported provider behavior, thuật toán disabled theo deployment policy.
-13. **Giữ telemetry kín và ít nhãn:** Alg/outcome enum, không secret, signature, nonce, key ID hay raw URI.
-14. **Migrate có kiểm soát:** Expand → migrate → contract, audit cutoff, canary và khả năng rollback không downgrade.
-15. **Gates có negative assertions:** Unsupported/disabled algorithms phải **không tạo Authentication** và không có business side effects.
-16. **Không nhầm kết quả kỹ thuật với chứng nhận an toàn:** PASS chỉ có nghĩa các phiên bản, boundary và test fixtures được kiểm đã giữ bất biến đã công bố.
+1. **Define migration targets clearly:** HS256→HS512 algorithm, canonical version, key lifecycle, and policy revision—never collapse into one flag.
+2. **Lock down the algorithm allowlist:** map `HS256→HmacSHA256` and `HS512→HmacSHA512`; reject raw JCA names/`none` from clients.
+3. **Bind alg/version into the MAC:** signed header/domain separation, single-value parser, consistent canonical bytes.
+4. **Zero downgrade fallback:** bad signature rejects without trying another algorithm; legacy mode has explicit scope and deadline.
+5. **Enforce full MAC lengths:** 32/64 bytes for this contract; reject other lengths without arbitrary truncation.
+6. **Use independent oracles:** RFC 4231 primitive vectors and HTTP golden canonical/MAC fixtures for both algorithms.
+7. **Check signed fields:** method, raw URI/query, Content-Type, body digest, timestamp, nonce, key ID, algorithm selector.
+8. **Check key/policy:** permitted algorithms per key/client/route, ACTIVE/RETIRING/REVOKED lifecycles, and effective times.
+9. **Keep replay continuous across migration:** authoritative nonce scope, atomic store, TTL/freshness, never reset across algorithm/key swaps.
+10. **Exercise real MVC/WebFlux security chains:** never rely on `@WithMockUser` as signature verification proof; separate 401 from 403.
+11. **Run real-network gateway/proxy tests:** HTTP/1.1–HTTP/2, duplicate headers, public path rewrites, body preservation, and trusted identity assertions.
+12. **Verify JCA/provider/runtime:** KATs, concurrency, unsupported provider handling, deployment-disabled algorithms fail closed.
+13. **Keep telemetry private and low-cardinality:** alg/outcome enums only; zero secrets, signatures, nonces, key IDs, or raw URIs.
+14. **Migrate under control:** expand → migrate → contract, audited cutoff, canaries, and non-downgrading rollback capability.
+15. **Gate on negative assertions:** unsupported/disabled algorithms must **create no `Authentication`** and zero business side effects.
+16. **Do not confuse technical test passes with security certification:** PASS means only that the tested versions, boundaries, and fixtures upheld the declared invariants.
 
-**Điểm cần nhớ:** **Kiểm thử tương thích trong algorithm agility** không chỉ chứng minh HMAC-SHA256 và HMAC-SHA512 đều tính đúng MAC. Nó phải chứng minh **đúng thuật toán được chọn, đúng key/policy, đúng canonical bytes, đúng freshness/nonce và đúng quyền**, trong khi mọi nhánh không hỗ trợ, không được phép hoặc có nguy cơ downgrade **bị từ chối an toàn**. Golden vectors, test ma trận consumer–provider, gateway integration và rollout có deadline là những công cụ giúp nâng cấp thuật toán HMAC mà không để lại lỗ hổng xác thực.
+**Key takeaway:** **Compatibility testing in algorithm agility** does more than prove HMAC-SHA256 and HMAC-SHA512 both compute valid MACs. It must prove **the right algorithm was selected, the right key/policy applied, exact canonical bytes matched, freshness/nonce held, and permissions enforced**, while every unsupported, disallowed, or downgrade-prone path **fails safely**. Golden vectors, consumer–provider matrices, gateway integration tests, and deadline-driven rollouts enable upgrading HMAC algorithms without leaving authentication holes.

@@ -1,359 +1,359 @@
-# Remediation deadline: Thiết lập, thực thi và kiểm chứng thời hạn khắc phục rủi ro bảo mật
+# Remediation Deadline: Establishing, Enforcing, and Verifying Security Risk Remediation Timelines
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **remediation deadline** và phân biệt nó với thời điểm phát hiện, phân loại, ngăn chặn, triển khai bản sửa, kiểm thử lại, đóng finding và chấp nhận rủi ro.
-2. Xác định deadline dựa trên **mức độ rủi ro, khả năng khai thác, tác động kinh doanh, độ phơi nhiễm, nghĩa vụ áp dụng và mức độ sẵn sàng của biện pháp giảm thiểu**, thay vì chỉ lấy CVSS hoặc một nhãn severity.
-3. Định nghĩa **đồng hồ SLA**, mốc bắt đầu, đơn vị thời gian, múi giờ, quy tắc ngày làm việc/ngày lịch, điều kiện tạm dừng và cách tính quá hạn nhất quán.
-4. Thiết kế quy trình **finding → triage → risk treatment → action plan → implementation → verification → closure** với trách nhiệm và evidence rõ ràng.
-5. Quản lý finding có hạn khắc phục sắp đến hoặc đã vượt, ngoại lệ và chấp nhận rủi ro có thời hạn, kiểm soát bù trừ và escalation theo thẩm quyền.
-6. Xây dựng metric và báo cáo về **on-time remediation, overdue backlog, aging, deadline changes, verification delay và recurrence**, không làm sai tỷ lệ bằng cách bỏ các mục đang mở.
-7. Đánh giá tình huống cloud IAM, lộ secret, logging/detection, dependency và disaster recovery để lựa chọn thời hạn và điều kiện đóng finding phù hợp.
-8. Gắn remediation deadline với chương trình **security assurance liên tục**, lưu bằng chứng đủ để auditor độc lập kiểm chứng tính đúng hạn và hiệu lực của khắc phục.
+1. Explain **remediation deadline** and distinguish it from discovery, triage, containment, fix deployment, retesting, finding closure, and risk acceptance timestamps.
+2. Determine deadlines based on **risk level, exploitability, business impact, exposure, applicable obligations, and mitigation readiness**, rather than relying solely on CVSS or a severity label.
+3. Define an **SLA clock**, start milestone, time unit, timezone, business-day vs. calendar-day rules, pause conditions, and consistent overdue calculation.
+4. Design a workflow for **finding → triage → risk treatment → action plan → implementation → verification → closure** with clear accountability and evidence.
+5. Manage findings with approaching or missed remediation deadlines, time-bound exceptions and risk acceptances, compensating controls, and authority-based escalation.
+6. Build metrics and reports on **on-time remediation, overdue backlog, aging, deadline changes, verification delay, and recurrence**, without skewing rates by dropping open items.
+7. Evaluate scenarios involving cloud IAM, secret leaks, logging/detection, dependencies, and disaster recovery to select appropriate deadlines and finding closure conditions.
+8. Connect remediation deadlines to a **continuous security assurance** program, preserving sufficient evidence for an independent auditor to verify timeliness and remediation effectiveness.
 
-## 1. Remediation deadline là gì?
+## 1. What Is a Remediation Deadline?
 
-**Remediation deadline** là mốc thời gian cuối cùng được xác lập để hoàn tất **một kết quả khắc phục đã định nghĩa rõ** đối với finding, điểm không phù hợp, lỗ hổng hoặc rủi ro bảo mật.
+A **remediation deadline** is the final target timestamp established to complete **a clearly defined remediation outcome** for a security finding, nonconformity, vulnerability, or risk.
 
-Nó không chỉ trả lời "phải xong khi nào?", mà còn đòi trả lời:
+It does not only answer "when must it finish?", but also requires answering:
 
-- Phải khắc phục **điều kiện gì**, trên **tập tài sản và môi trường nào**?
-- Mốc thời gian được tính từ **sự kiện nào**, có dựa trên một nguồn nghĩa vụ cụ thể không?
-- Việc áp dụng một biện pháp tạm thời có được tính là hoàn tất hay không?
-- Ai là **risk owner**, ai thực hiện, ai kiểm chứng và ai chấp thuận ngoại lệ?
-- Bằng chứng nào chứng minh đã sửa lỗi và đã giảm rủi ro trong đúng phạm vi?
-- Nếu không thể đạt hạn, ai phải được báo, khi nào và quyết định tiếp theo là gì?
+- **What condition** must be remediated, across **which set of assets and environments**?
+- From **which event** does the timeline start, and does it derive from a specific source of obligation?
+- Does applying a temporary measure count as completion or not?
+- Who is the **risk owner**, who implements, who verifies, and who approves exceptions?
+- What evidence proves the flaw is fixed and risk is reduced across the right scope?
+- If the deadline cannot be met, who must be notified, when, and what is the next decision?
 
-Ví dụ: scanner phát hiện một máy chủ production có dịch vụ quản trị mở ra Internet. Đội vận hành đóng cổng mạng sau 2 giờ, nhưng vẫn còn quyền truy cập quá rộng trong policy của một gateway khác. Nếu yêu cầu là **loại bỏ mọi đường truy cập quản trị không được phép**, việc đóng một firewall rule **chưa đủ chứng minh đã khắc phục**.
+Example: a scanner detects a production server with an administrative service exposed to the Internet. Operations closes the network port after 2 hours, yet overly broad permissions remain in another gateway's policy. If the requirement is **eliminating all unauthorized administrative access paths**, closing one firewall rule **is insufficient to prove remediation**.
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, một deadline có giá trị khi truy vết được từ **threat/risk → security requirement/control → finding → action → test → evidence → verified closure**. Deadline là cơ chế quản trị việc giảm rủi ro trong thời gian, không phải chỉ là ngày hiển thị trên ticket.
+In the **SECURITY_SECURITY_ASSURANCE** module, a deadline is meaningful when traceable from **threat/risk → security requirement/control → finding → action → test → evidence → verified closure**. A deadline is a governance mechanism for risk reduction over time, not merely a date displayed on a ticket.
 
-### 1.1. Phân biệt các loại thời hạn
+### 1.1. Distinguishing Deadline Types
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 |---|---|---|
-| **Detection/notification target** | Mục tiêu phát hiện và thông báo về tình trạng cần xử lý. | SOC chuyển tín hiệu ưu tiên cao tới người trực theo mục tiêu đã duyệt. |
-| **Triage deadline** | Hạn xác nhận tính hợp lệ, ảnh hưởng và owner. | Đánh giá liệu secret lộ có thực sự còn hiệu lực hay không. |
-| **Containment deadline** | Hạn chặn hoặc hạn chế tác động cấp bách. | Tạm chặn route public hoặc vô hiệu một credential. |
-| **Mitigation deadline** | Hạn triển khai biện pháp làm giảm rủi ro, có thể chưa giải quyết nguyên nhân. | Áp network allowlist tạm thời. |
-| **Remediation implementation deadline** | Hạn hoàn thành sửa nguyên nhân/điều kiện không phù hợp trong phạm vi đã chốt. | Thay logic authorization và triển khai tới toàn bộ production. |
-| **Verification/retest deadline** | Hạn xác minh bản sửa đáp ứng acceptance criteria. | Chạy negative access tests và kiểm tra trạng thái thực. |
-| **Verified closure deadline** | Hạn có kết quả kiểm chứng đủ để đóng finding. | Security reviewer chấp thuận test, evidence và phạm vi. |
-| **Risk-acceptance expiry** | Ngày quyết định chấp nhận rủi ro hoặc ngoại lệ hết hiệu lực. | Quyết định tạm dùng compensating control phải được xem lại. |
-| **Compliance/contract deadline** | Hạn do nguồn nghĩa vụ áp dụng tạo ra. | Mốc đáp ứng theo điều khoản được legal xác nhận. |
+| **Detection/notification target** | Target for detecting and notifying on a condition needing action. | SOC routes high-priority signal to on-call per approved target. |
+| **Triage deadline** | Deadline to confirm validity, impact, and owner. | Assess whether a leaked secret is still active. |
+| **Containment deadline** | Deadline to block or limit urgent impact. | Temporarily block a public route or disable a credential. |
+| **Mitigation deadline** | Deadline to deploy a risk-reducing measure that may not resolve root cause. | Apply a temporary network allowlist. |
+| **Remediation implementation deadline** | Deadline to finish fixing the root cause/nonconformity within locked scope. | Replace authorization logic and deploy across all production. |
+| **Verification/retest deadline** | Deadline to verify the fix meets acceptance criteria. | Run negative access tests and check live state. |
+| **Verified closure deadline** | Deadline to obtain sufficient verification results to close the finding. | Security reviewer approves tests, evidence, and scope. |
+| **Risk-acceptance expiry** | Date when a risk acceptance or exception loses validity. | Decision to temporarily rely on compensating controls must be re-reviewed. |
+| **Compliance/contract deadline** | Deadline imposed by an applicable source of obligation. | Target under contractual terms confirmed by Legal. |
 
-Không tự coi các mốc này là giống nhau. Một đội có thể hoàn thành sửa lúc 17:00 nhưng test xác minh fail lúc 18:00; nếu tiêu chí đóng yêu cầu **được xác minh**, thì finding **chưa hoàn thành**, dù việc triển khai đã kết thúc.
+Do not treat these milestones as interchangeable. A team may finish implementing a fix at 17:00, yet verification fails at 18:00; if closure criteria require **verified completion**, the finding is **not finished**, even though deployment ended.
 
-### 1.2. Những phát biểu chưa đủ để chứng minh đạt hạn
+### 1.2. Statements Insufficient to Prove On-Time Completion
 
-- "Developer đã merge pull request" — chưa biết có deploy đúng production không.
-- "Ticket đã chuyển Done" — chưa có evidence rằng control vận hành đúng.
-- "Scanner không báo lại" — có thể asset biến mất khỏi phạm vi quét hoặc scanner lỗi.
-- "Vendor cam kết patch" — đây là kế hoạch, không phải kết quả.
-- "Đã có risk acceptance" — không chứng minh đã sửa, cũng không mặc nhiên hợp pháp hóa việc chưa đáp ứng nghĩa vụ bắt buộc.
-- "Chúng tôi sửa đúng SLA" — chưa biết SLA bắt đầu lúc nào, kết thúc bằng tiêu chí nào và có bỏ mục quá hạn đang mở không.
+- "Developer merged the pull request" — unclear if deployed to production properly.
+- "Ticket moved to Done" — lacks evidence the control operates properly.
+- "Scanner stopped reporting it" — asset may have dropped out of scan scope or scanner failed.
+- "Vendor promised a patch" — that is a plan, not an outcome.
+- "We have a risk acceptance" — does not prove fixed, nor automatically legalize unmet mandatory obligations.
+- "We met our SLA" — unclear when the SLA clock started, what criterion ended it, and whether open overdue items were omitted.
 
-## 2. Mối quan hệ giữa severity, risk và deadline
+## 2. Relationship Between Severity, Risk, and Deadlines
 
-### 2.1. Severity không phải toàn bộ rủi ro
+### 2.1. Severity Is Not the Whole Risk
 
-Một finding có thể có điểm kỹ thuật nghiêm trọng nhưng không thể khai thác trong cấu hình hiện tại. Ngược lại, một lỗi được chấm điểm kỹ thuật trung bình có thể rất cấp bách nếu ảnh hưởng trực tiếp tới giao dịch, tài khoản có đặc quyền hoặc dữ liệu nhạy cảm đang được Internet truy cập.
+A finding may carry a severe technical score yet be unexploitable in the current setup. Conversely, a finding scored technically medium can be highly urgent if it directly affects transactions, privileged accounts, or sensitive data reachable from the Internet.
 
-Khi đặt deadline cần xét:
+When setting a deadline, evaluate:
 
-1. **Exploitability:** có đường khai thác khả thi không, có yêu cầu xác thực hay quyền sẵn có không?
-2. **Exposure:** dịch vụ có public, reachable từ mạng nội bộ, chỉ trong lab hay bị cô lập?
-3. **Threat activity:** có bằng chứng về khai thác thực tế, incident liên quan hoặc attacker đang nhắm đến hệ thống không?
-4. **Privilege và blast radius:** lỗi cho phép tăng quyền, xóa dữ liệu, kiểm soát cloud account hoặc di chuyển ngang tới đâu?
-5. **Data sensitivity:** có PII, bí mật, khóa, dữ liệu tài chính hoặc dữ liệu an toàn quan trọng không?
-6. **Business impact:** nếu bị khai thác, khả năng kinh doanh, an toàn, RTO/RPO và nghĩa vụ có thể bị ảnh hưởng như thế nào?
-7. **Control environment:** đã có các kiểm soát bù trừ nào, chúng có thực sự hiệu lực không?
-8. **Detection/response readiness:** có telemetry đáng tin và khả năng phát hiện/ngăn chặn không?
-9. **Remediation feasibility:** có bản sửa, có thể tạm vô hiệu chức năng, điều kiện change window và dependency gì?
-10. **Obligation:** policy, hợp đồng hoặc nguồn quy định đang áp dụng có yêu cầu thời hạn cụ thể không?
+1. **Exploitability:** is there a feasible exploit path, and does it require authentication or existing privileges?
+2. **Exposure:** is the service public, internally reachable, lab-only, or isolated?
+3. **Threat activity:** is there evidence of real-world exploitation, related incidents, or attackers targeting the system?
+4. **Privilege and blast radius:** how far does the flaw allow privilege escalation, data deletion, cloud account takeover, or lateral movement?
+5. **Data sensitivity:** does it involve PII, secrets, keys, financial data, or safety-critical data?
+6. **Business impact:** if exploited, how could business operations, safety, RTO/RPO, and obligations be affected?
+7. **Control environment:** which compensating controls exist, and are they genuinely effective?
+8. **Detection/response readiness:** do reliable telemetry and detection/prevention capabilities exist?
+9. **Remediation feasibility:** is a fix available, can the feature be temporarily disabled, what are change windows and dependencies?
+10. **Obligations:** do applicable policies, contracts, or regulations impose specific deadlines?
 
-**CVSS**, nếu sử dụng để đánh giá lỗ hổng, là một nguồn thông tin đầu vào về đặc tính kỹ thuật; không phải đồng hồ remediation tự động áp dụng cho mọi hệ thống. Khi có dấu hiệu khai thác đang diễn ra, cần xem **incident response và containment ngay**, không chỉ xếp lại ticket vào một đợt vá định kỳ.
+**CVSS**, when used to assess vulnerabilities, is one technical input; it is not an automatic remediation clock for every system. When signs of active exploitation exist, evaluate **immediate incident response and containment**, rather than merely scheduling a ticket into a routine patch cycle.
 
-### 2.2. Kịch bản rủi ro quan trọng hơn nhãn chung
+### 2.2. Risk Scenarios Matter More Than Generic Labels
 
-| Finding | Yếu tố quyết định tính khẩn cấp | Hành động phù hợp |
+| Finding | Factor Driving Urgency | Appropriate Action |
 |---|---|---|
-| Secret còn hiệu lực xuất hiện ở repository public. | Có thể bị truy cập bởi người ngoài; quyền token và audit của thời gian lộ. | Revoke/rotate và đánh giá lạm dụng ngay, sau đó sửa nguồn rò rỉ. |
-| API cho phép đọc record của tenant khác. | Có thể lộ dữ liệu nhạy cảm giữa khách hàng. | Cô lập đường truy cập hoặc chặn chức năng nguy hiểm, sửa authorization và test. |
-| Workload Kubernetes chạy privileged theo ngoại lệ không còn hiệu lực. | Quyền node/host, network, runtime và khả năng thoát container. | Giảm quyền, enforce admission, xem lại workload và exception. |
-| Critical audit source không gửi event. | Mất khả năng quan sát hành vi, có thể ảnh hưởng điều tra và nghĩa vụ. | Khôi phục logging/health, đánh giá khoảng trống và test rule. |
-| Thư viện phụ thuộc có lỗ hổng nhưng mã dễ tổn thương không reachable trong scope đã kiểm tra. | Mức độ khai thác thực tế, thay đổi trong tương lai, độ tin cậy của kết luận. | Xác minh bằng chứng, đặt hạn theo rủi ro, tiếp tục theo dõi. |
-| Backup quan trọng không thể giải mã trong DR drill. | Khả năng mất dữ liệu và không đạt RTO/RPO khi thảm họa. | Khôi phục đường key/restore, ưu tiên test recovery và phương án dự phòng. |
+| Active secret appears in a public repository. | Accessible by outsiders; token permissions and audit logs of exposure window. | Revoke/rotate and assess abuse immediately, then fix leak source. |
+| API allows reading another tenant's records. | Potential cross-customer sensitive data exposure. | Isolate access path or block risky function, fix authorization, and test. |
+| Kubernetes workload runs privileged under an expired exception. | Node/host privileges, network, runtime, and container escape potential. | Reduce privileges, enforce admission, review workloads and exceptions. |
+| Critical audit source stops sending events. | Loss of activity visibility, impacting investigations and obligations. | Restore logging/health, assess blind spots, and test rules. |
+| Dependency library has a vulnerability, but vulnerable code is unreachable in checked scope. | Real exploitability, future changes, confidence of conclusion. | Verify evidence, set risk-based deadline, keep monitoring. |
+| Critical backup fails decryption during a DR drill. | Risk of data loss and missing RTO/RPO in a disaster. | Restore key/restore paths, prioritize recovery tests and fallback options. |
 
-Không nên lấy mức độ dễ sửa làm thước đo duy nhất. Một lỗi nguy hiểm nhưng khó sửa có thể cần **hạn containment ngắn** và **hạn khắc phục tận gốc dài hơn**, cùng quyết định rủi ro trong khoảng chờ.
+Never use ease of fixing as the sole yardstick. A dangerous yet hard-to-fix flaw may require a **short containment deadline** and a **longer root-cause remediation deadline**, accompanied by a risk decision during the wait.
 
-## 3. Xác định thời hạn: từ nguồn nghĩa vụ đến quyết định theo rủi ro
+## 3. Determining Deadlines: From Obligation Sources to Risk-Based Decisions
 
-Một **deadline policy** tốt phải nhất quán, có thẩm quyền và cho phép điều chỉnh theo bối cảnh được ghi nhận.
+A good **deadline policy** must be consistent, authorized, and allow documented context-based adjustments.
 
-### 3.1. Thứ tự câu hỏi khi chọn hạn
+### 3.1. Question Sequence When Selecting a Deadline
 
-1. Có **nghĩa vụ pháp lý, quy định, hợp đồng hay cam kết nội bộ** nào đặt hạn cụ thể cho finding này không?
-2. Nếu có, **nghĩa vụ áp dụng cho ai, điều kiện nào, bắt đầu lúc nào và hoàn tất nghĩa là gì**?
-3. Nếu không có hạn bắt buộc đã được xác nhận, policy bảo mật và risk appetite quy định **risk tier, SLA hoặc ngưỡng escalation** ra sao?
-4. Nếu đang có khai thác hoặc sự cố nghiêm trọng, có cần chuyển sang **incident response/containment** thay vì chỉ remediation workflow?
-5. Những controls tạm thời có thể giảm nguy cơ ngay trước khi có bản sửa đầy đủ không?
-6. Những ràng buộc kỹ thuật và vận hành có cần lịch khác, người phê duyệt khác hay giai đoạn chuyển tiếp không?
-7. Khi nào kết quả đã được triển khai và **kiểm chứng** đầy đủ?
-8. Nếu không đáp ứng đúng hạn, quy trình escalation, exception hoặc ngừng dịch vụ là gì?
+1. Is there any **legal, regulatory, contractual, or internal commitment** setting a specific deadline for this finding?
+2. If yes, **to whom does the obligation apply, under what conditions, when does it start, and what constitutes completion**?
+3. If no confirmed mandatory deadline exists, what **risk tiers, SLAs, or escalation thresholds** do security policy and risk appetite specify?
+4. If active exploitation or a severe incident is underway, should it route to **incident response/containment** instead of solely remediation workflow?
+5. Can interim controls reduce risk immediately before a full fix arrives?
+6. Do technical and operational constraints require a different schedule, approver, or transition phase?
+7. By when must the outcome be both implemented and **verified**?
+8. If the deadline cannot be met, what is the escalation, exception, or service-shutdown process?
 
-**Không được chọn hạn mới dài hơn chỉ vì team không đủ người rồi trình bày như hạn gốc.** Nếu cần điều chỉnh, phải giữ lịch sử, lý do, thẩm quyền và rủi ro tồn dư.
+**Never pick a longer deadline just because a team lacks staffing and present it as the original deadline.** If adjustment is needed, preserve history, rationale, authority, and residual risk.
 
-### 3.2. Ma trận thời hạn minh họa
+### 3.2. Illustrative Deadline Matrix
 
-Bảng dưới đây là **ví dụ chính sách đào tạo** cho một tổ chức giả định, **không phải SLA chuẩn cho mọi doanh nghiệp, tiêu chuẩn quốc tế hay thời hạn pháp lý**.
+The table below is a **training policy example** for a hypothetical organization, **not a standard SLA for every enterprise, international standard, or statutory deadline**.
 
-| Ưu tiên nội bộ | Ví dụ điều kiện | Mục tiêu containment | Hạn remediation được minh họa | Mức review |
+| Internal Priority | Example Conditions | Containment Target | Illustrative Remediation Deadline | Review Level |
 |---|---|---|---|---|
-| **P0 / Emergency** | Đang khai thác trên production hoặc có nguy cơ truy cập trái phép tức thời, tác động nghiêm trọng. | Bắt đầu hành động khẩn cấp; mốc cụ thể do IR playbook quyết định. | Hạn riêng theo incident, không áp một con số cố định. | Incident commander, security và risk owner. |
-| **P1 / Critical** | Đường khai thác khả thi, phơi nhiễm cao, tài sản Critical hoặc tác động lớn. | Trong **4 giờ** từ mốc trigger theo policy giả định. | **7 ngày lịch** để khắc phục và kiểm chứng. | Security lead + business/risk owner. |
-| **P2 / High** | Rủi ro cao nhưng chưa có dấu hiệu khai thác cấp bách. | Trong **1 ngày lịch** nếu cần biện pháp tạm. | **30 ngày lịch**. | Control owner và risk reviewer. |
-| **P3 / Medium** | Rủi ro vừa, có kế hoạch sửa trong chu kỳ gần. | Theo đánh giá. | **60 ngày lịch**. | Service owner. |
-| **P4 / Low** | Tác động/phơi nhiễm thấp với các giả định đã kiểm chứng. | Thường không cần ngăn chặn khẩn. | **90 ngày lịch**. | Service owner, theo policy. |
+| **P0 / Emergency** | Actively exploited in production or immediate unauthorized access risk with severe impact. | Begin emergency action immediately; exact milestones per IR playbook. | Incident-specific deadline; no fixed single number. | Incident commander, security, and risk owner. |
+| **P1 / Critical** | Feasible exploit path, high exposure, Critical asset, or major impact. | Within **4 hours** from trigger per hypothetical policy. | **7 calendar days** to remediate and verify. | Security lead + business/risk owner. |
+| **P2 / High** | High risk without urgent exploitation signs. | Within **1 calendar day** if interim action needed. | **30 calendar days**. | Control owner and risk reviewer. |
+| **P3 / Medium** | Moderate risk with fix planned in near cycle. | Per assessment. | **60 calendar days**. | Service owner. |
+| **P4 / Low** | Low impact/exposure under verified assumptions. | Usually no urgent containment needed. | **90 calendar days**. | Service owner, per policy. |
 
-Đối với P1–P4, tổ chức có thể thiết lập **hai đồng hồ tách biệt**: implementation phải hoàn thành trước thời điểm đủ để đội assurance kịp retest, và **verified closure** phải đạt deadline cuối nếu policy định nghĩa như vậy.
+For P1–P4, an organization may establish **two separate clocks**: implementation must finish early enough for assurance to retest, and **verified closure** must meet the final deadline if policy defines it so.
 
-### 3.3. Khi một finding phù hợp nhiều policy
+### 3.3. When One Finding Falls Under Multiple Policies
 
-Ví dụ cùng một phát hiện liên quan:
+For example, the same finding touches:
 
-- SLA xử lý vulnerability theo chính sách bảo mật.
-- Thời hạn phải báo và/hoặc sửa theo hợp đồng.
-- Yêu cầu kiểm soát vận hành của ngành hoặc quy định áp dụng.
-- Deadline riêng trong một corrective action plan đã phê duyệt.
+- Vulnerability remediation SLA under security policy.
+- Reporting and/or fixing timeline under a contract.
+- Operational control requirements from industry or applicable regulations.
+- A dedicated deadline in an approved corrective action plan.
 
-Cần **tài liệu hóa từng nghĩa vụ**, nguồn, trigger, phạm vi và owner. Không tự hợp nhất thành một hạn "dài nhất" hoặc một hạn mới thuận lợi hơn mà có thể làm mất nghĩa vụ khác. Đội legal/compliance xác minh cách các nguồn áp dụng; risk owner và control owner sắp xếp thực hiện để đáp ứng chúng.
+**Document every obligation**, its source, trigger, scope, and owner. Never merge them into one "longest" deadline or a new convenient date that violates another obligation. Legal/compliance verifies how sources apply; risk owner and control owner sequence execution to satisfy them.
 
-### 3.4. Containment không đồng nghĩa remediation
+### 3.4. Containment Is Not Remediation
 
-Một finding truy cập public không mong muốn có thể được **chặn ngay bằng firewall**, nhưng căn nguyên là IaC deployment cho phép mặc định public. Nếu chỉ sửa firewall thủ công:
+An unintended public access finding can be **blocked immediately by a firewall**, yet its root cause is an IaC deployment defaulting to public. If you only edit the firewall manually:
 
-- Đợt deploy kế tiếp có thể mở lại.
-- Test automation không phát hiện regression.
-- Một route khác hoặc một account khác có cùng lỗi.
-- Người review không biết ai sở hữu security requirement.
+- The next deploy may reopen it.
+- Test automation will not catch the regression.
+- Another route or account may share the same mistake.
+- Reviewers will not know who owns the security requirement.
 
-Khi đó nên ghi:
+Record separately:
 
-- **Containment:** đóng đường public đang bị lạm dụng.
-- **Root-cause remediation:** sửa IaC/policy/admission, đánh giá toàn population.
-- **Verification:** negative network test, configuration scan, deployment regression test.
-- **Closure:** reviewer xác nhận không còn lỗ hổng trong phạm vi và có giám sát drift.
+- **Containment:** close the actively exposed public path.
+- **Root-cause remediation:** fix IaC/policy/admission, evaluate the entire population.
+- **Verification:** negative network tests, configuration scans, deployment regression tests.
+- **Closure:** reviewer confirms no vulnerability remains in scope and drift monitoring exists.
 
-## 4. Định nghĩa đồng hồ remediation một cách chính xác
+## 4. Defining the Remediation Clock Precisely
 
-Một deadline không kiểm toán được nếu không có **clock contract**.
+A deadline is not auditable without a **clock contract**.
 
-### 4.1. Các mốc thời gian trong vòng đời
+### 4.1. Lifecycle Timestamps
 
-| Trường thời gian | Định nghĩa và mục đích |
+| Timestamp Field | Definition and Purpose |
 |---|---|
-| **observed_at** | Dấu thời gian đầu tiên của sự kiện/điều kiện, nếu có thể xác minh. |
-| **detected_at** | Khi sensor hoặc người đánh giá phát hiện, phân biệt event time và ingest time nếu cần. |
-| **reported_at** | Khi một nguồn tin đáng tin gửi thông báo/ticket; có thể là trigger theo một policy cụ thể. |
-| **validated_at** | Khi triage xác nhận finding hợp lệ và phạm vi. |
-| **clock_start_at** | Mốc chính thức bắt đầu SLA theo policy/contract; phải có nguồn và không được tự thay. |
-| **severity_assessed_at** | Thời điểm severity/risk tier được xác lập hoặc điều chỉnh với lý do. |
-| **assigned_at** | Thời điểm có control owner và action owner. |
-| **containment_at** | Thời điểm biện pháp ngăn chặn được triển khai và bằng chứng xác nhận. |
-| **implementation_at** | Thời điểm giải pháp được triển khai tới phạm vi yêu cầu. |
-| **verification_at** | Thời điểm retest/assurance xác nhận các điều kiện nghiệm thu. |
-| **closed_at** | Thời điểm finding được đóng theo quy trình, có liên kết evidence và reviewer. |
-| **deadline_at** | Hạn gốc hoặc hạn hiện hành đã phê duyệt, phân biệt rõ từng loại. |
-| **exception_expires_at** | Thời điểm quyết định ngoại lệ/chấp nhận rủi ro hết hiệu lực. |
+| **observed_at** | Earliest timestamp of the event/condition, if verifiable. |
+| **detected_at** | When sensor or assessor detected it; distinguish event time vs. ingest time if needed. |
+| **reported_at** | When a credible source sent notice/ticket; may serve as trigger under a specific policy. |
+| **validated_at** | When triage confirmed finding validity and scope. |
+| **clock_start_at** | Official SLA start milestone per policy/contract; must have source and not be arbitrarily altered. |
+| **severity_assessed_at** | When severity/risk tier was established or adjusted with rationale. |
+| **assigned_at** | When control owner and action owner were assigned. |
+| **containment_at** | When containment measure was deployed and evidenced. |
+| **implementation_at** | When solution deployed across required scope. |
+| **verification_at** | When retest/assurance confirmed acceptance criteria. |
+| **closed_at** | When finding closed per workflow, linked to evidence and reviewer. |
+| **deadline_at** | Original or current approved deadline, clearly distinguished by type. |
+| **exception_expires_at** | When exception/risk acceptance decision expires. |
 
-**Không dùng ticket created_at để thay clock_start_at** khi policy thực sự tính từ một sự kiện trước đó. Tương tự, nếu kết thúc SLA bằng verified closure, dùng implementation_at sẽ báo kết quả đẹp nhưng sai.
+**Never substitute ticket `created_at` for `clock_start_at`** when policy actually starts from an earlier event. Likewise, if SLA ends at verified closure, using `implementation_at` yields flattering but inaccurate numbers.
 
-### 4.2. Ngày lịch hay ngày làm việc?
+### 4.2. Calendar Days or Business Days?
 
-Một policy cần quy định ít nhất:
+A policy must specify at least:
 
-- **Duration type:** giờ liên tục, ngày lịch, ngày làm việc, ca trực hoặc thời gian theo lịch hỗ trợ.
-- **Timezone:** thường lưu các mốc dưới dạng UTC/offset; có quy tắc tính ngày địa phương nếu nguồn quy định.
-- **Start/end semantics:** deadline có bao gồm giây/phút cuối? Khoảng thời gian tính kiểu inclusive hay exclusive?
-- **Holidays/weekends:** áp dụng lịch của vùng/đơn vị nào nếu tính ngày làm việc?
-- **Pause/stop condition:** có trường hợp nào được phép dừng đồng hồ, ai phê duyệt, evidence ra sao?
-- **Reclassification:** đổi severity có thay deadline không và có được áp dụng hồi tố không?
-- **Reopen:** finding đóng rồi tái xuất hiện có giữ lịch sử vi phạm hay tạo hồ sơ mới có liên kết?
-- **Required completion:** triển khai, kiểm tra lại hay được quản trị xác nhận đóng?
+- **Duration type:** continuous hours, calendar days, business days, on-call shifts, or support hours.
+- **Timezone:** typically store timestamps in UTC/offset; define local-date rules if required by source.
+- **Start/end semantics:** does the deadline include the final second/minute? Inclusive or exclusive intervals?
+- **Holidays/weekends:** which region/unit holiday calendar applies if using business days?
+- **Pause/stop conditions:** are any clock pauses permitted, who approves, and what evidence is required?
+- **Reclassification:** does changing severity alter the deadline, and does it apply retroactively?
+- **Reopen:** if a closed finding recurs, does it keep breach history or open a linked record?
+- **Required completion:** deployment, retesting, or governance-approved closure?
 
-Khuyến nghị thực tiễn là lưu deadline dưới dạng **mốc thời gian tuyệt đối** đã được tính từ rule được duyệt để tránh những dashboard dùng ngày địa phương khác nhau cho kết quả khác nhau.
+Practical recommendation: store deadlines as **absolute timestamps** computed from approved rules so dashboards across different local timezones do not disagree.
 
-### 4.3. Ví dụ tính ngày lịch
+### 4.3. Calendar-Day Calculation Example
 
-Giả định chính sách nội bộ quy định:
+Assume internal policy specifies:
 
-- P1 phải đạt **verified closure trong 7 × 24 giờ** từ clock_start_at.
-- Clock bắt đầu **2026-11-01 10:00 UTC**.
+- P1 must achieve **verified closure within 7 × 24 hours** from `clock_start_at`.
+- Clock starts **2026-11-01 10:00 UTC**.
 
-Khi đó deadline là **2026-11-08 10:00 UTC**.
+Then the deadline is **2026-11-08 10:00 UTC**.
 
-- Hoàn thành sửa **2026-11-07 16:00 UTC** nhưng test pass **2026-11-08 11:00 UTC** → **quá hạn 1 giờ** theo quy tắc lấy verification_at.
-- Nếu test pass **2026-11-08 09:00 UTC**, reviewer đóng ticket **2026-11-08 12:00 UTC**, kết luận phụ thuộc contract: nếu SLA kết thúc khi test được xác minh, đạt; nếu đòi đóng được phê duyệt trước hạn, chưa đạt. Phải quy định trước.
-- Nếu thực hiện containment từ ngày 1 và deploy bản sửa vào ngày 7, vẫn không tự gọi là đạt SLA verified closure khi retest trễ.
+- Fix completed **2026-11-07 16:00 UTC**, yet test passes **2026-11-08 11:00 UTC** → **1 hour overdue** under the rule using `verification_at`.
+- If test passes **2026-11-08 09:00 UTC** and reviewer closes ticket **2026-11-08 12:00 UTC**, the verdict depends on the contract: if SLA ends at verified test, on time; if it requires approved closure before deadline, overdue. Define upfront.
+- Applying containment on day 1 and deploying fix on day 7 still does not count as meeting verified closure SLA if retesting is late.
 
-Đây là ví dụ **giờ liên tục**, không tự chuyển thành "7 ngày làm việc".
+This example uses **continuous hours**, not silently converted into "7 business days."
 
-### 4.4. Deadline có giá trị ngày, không có giờ
+### 4.4. Date-Only Deadlines Without Time of Day
 
-Nếu một hợp đồng chỉ quy định “trong ngày 08/11” theo múi giờ đã xác nhận, cần diễn giải ngày cuối theo nguồn; không tự đổi thành 08/11 00:00 UTC. Nên lưu thêm **source deadline expression**, **timezone** và **derived deadline_at**, người chấp thuận chuyển đổi và logic xử lý DST nếu có.
+If a contract states only "by end of 08/11" in a confirmed timezone, interpret end-of-day per source; do not arbitrarily convert to 08/11 00:00 UTC. Store **source deadline expression**, **timezone**, and **derived `deadline_at`**, along with who approved conversion and DST handling logic if applicable.
 
-### 4.5. Trạng thái at-risk, due và overdue
+### 4.5. At-Risk, Due, and Overdue States
 
-Với finding còn mở:
+For open findings:
 
-- **Time remaining** = deadline_at − now_at.
-- **Overdue duration** = max(0, now_at − deadline_at).
-- **At risk**: thời gian còn lại ít hơn lead time cần thiết cho triển khai/retest hoặc khả năng hoàn thành thấp theo assessment.
+- **Time remaining** = `deadline_at` − `now_at`.
+- **Overdue duration** = max(0, `now_at` − `deadline_at`).
+- **At risk:** remaining time is less than lead time needed for implementation/retesting, or completion likelihood is low per assessment.
 
-Nếu finding đã verified closed, tính **lateness** so với deadline từ mốc kết thúc được chấp nhận, không phải từ thời gian xem dashboard. Một item đóng muộn vẫn là **historical SLA breach**, không tự biến thành đúng hạn khi closed.
+Once verified closed, compute **lateness** against the deadline using the accepted completion milestone, not dashboard view time. An item closed late remains a **historical SLA breach**; it never becomes on-time upon closing.
 
-## 5. Lifecycle từ phát hiện đến đóng finding
+## 5. Lifecycle from Finding Discovery to Closure
 
-### 5.1. Sơ đồ
+### 5.1. Diagram
 
 ~~~mermaid
 flowchart TD
     D["Detect / Audit finding"] --> T["Validate + scope + severity"]
     T --> O["Owner + deadline contract"]
     O --> C{"Urgent containment?"}
-    C -->|Có| I["Containment + evidence"]
-    C -->|Không| P["Action plan"]
+    C -->|Yes| I["Containment + evidence"]
+    C -->|No| P["Action plan"]
     I --> P
     P --> A["Implement root-cause fix"]
     A --> V["Independent retest / verification"]
     V --> K{"Acceptance met?"}
-    K -->|Có| X["Verified closure + evidence"]
-    K -->|Không| F["Reopen / remediate again"]
+    K -->|Yes| X["Verified closure + evidence"]
+    K -->|No| F["Reopen / remediate again"]
     F --> P
     P --> R["Due-date monitoring + escalation"]
     R --> E{"Delay / exception needed?"}
-    E -->|Có| M["Formal risk decision + compensating control"]
+    E -->|Yes| M["Formal risk decision + compensating control"]
     M --> P
-    E -->|Không| P
+    E -->|No| P
 ~~~
 
-Mũi tên mô tả luồng nghiệp vụ; một finding có thể chuyển thẳng sang incident response nếu có tấn công đang diễn ra. **Risk acceptance** là quyết định xử lý rủi ro và trạng thái riêng, không được ngầm nối với “verified closure” như thể control đã sửa.
+Arrows depict business flow; a finding may route directly to incident response if an active attack is underway. **Risk acceptance** is a risk-treatment decision and separate status, never implicitly connected to "verified closure" as if the control were fixed.
 
-### 5.2. Bước 1 — Validation và scope
+### 5.2. Step 1 — Validation and Scope
 
-Trước khi gắn deadline:
+Before attaching a deadline:
 
-- Xác minh finding có thật, xác định false positive nếu có bằng chứng.
-- Ghi nguồn và độ tin cậy, affected assets, data classes, environments.
-- Đánh giá nguyên nhân hoặc điều kiện đã quan sát, không tự suy đoán attacker.
-- Kết nối finding với control objective, security requirement và risk scenario.
-- Xác định owner có khả năng xử lý, các team phụ thuộc và quyền phê duyệt.
-- Xác định policy/source áp dụng cho deadline, mốc bắt đầu và severity.
+- Verify the finding is real; identify false positives if evidenced.
+- Record source and confidence, affected assets, data classes, environments.
+- Assess observed cause or condition; do not guess attacker behavior.
+- Link finding to control objective, security requirement, and risk scenario.
+- Identify a capable owner, dependent teams, and approval authority.
+- Identify policy/source governing deadline, clock start, and severity.
 
-**Triage chưa xong không có nghĩa là rủi ro không tồn tại.** Với phát hiện cấp bách, thực hiện containment theo IR ngay khi đủ căn cứ và quyền hạn, đồng thời tiếp tục xác minh phạm vi.
+**Incomplete triage does not mean risk is absent.** For urgent discoveries, perform containment per IR as soon as grounds and authority permit, while continuing scope validation.
 
-### 5.3. Bước 2 — Action plan có thể nghiệm thu
+### 5.3. Step 2 — Acceptable Action Plan
 
-Một kế hoạch sửa nên ghi:
+A remediation plan should state:
 
-1. Điều kiện hiện tại và nguyên nhân đã xác minh hoặc đang điều tra.
-2. Hành động containment/mitigation tạm thời, tính hiệu lực và giới hạn.
-3. Phương án sửa tận gốc và lựa chọn nếu bản vá chưa khả dụng.
-4. Tập tài sản và service được sửa.
-5. Thứ tự rollout, change approval, người thực hiện và phương án rollback.
-6. Tiêu chí test pass/fail, evidence dự kiến và người retest.
-7. Mốc nội bộ: thiết kế xong, triển khai lab, canary, rollout, verification.
-8. Deadline theo nghĩa vụ; buffer để xử lý kết quả test fail.
-9. Nguy cơ còn lại trong thời gian chờ, ai giám sát và trigger escalation.
+1. Current condition and verified or investigated cause.
+2. Interim containment/mitigation actions, effectiveness, and limits.
+3. Root-cause fix approach and options if patches are unavailable.
+4. Set of assets and services being fixed.
+5. Rollout order, change approvals, implementers, and rollback plan.
+6. Test pass/fail criteria, expected evidence, and retester.
+7. Internal milestones: design done, lab deploy, canary, rollout, verification.
+8. Obligation-driven deadline; buffer for handling failed tests.
+9. Remaining risk during the wait, who monitors, and escalation triggers.
 
-Một action plan chỉ ghi “patch next sprint” mà không có release, population, acceptance criteria và thời điểm retest thường chưa đủ để quản trị rủi ro.
+An action plan reading only "patch next sprint" without release, population, acceptance criteria, and retest timing is generally insufficient to govern risk.
 
-### 5.4. Bước 3 — Thực thi và bằng chứng
+### 5.4. Step 3 — Execution and Evidence
 
-Khi triển khai:
+During deployment:
 
-- Lưu change records, commit/digest, config và release identifiers.
-- Có audit ai thay đổi, ở đâu, lúc nào và theo thẩm quyền nào.
-- Xác minh deployment tới đủ assets/account/region/cluster.
-- Theo dõi rollback, test fail, side effect và các trường hợp drift.
-- Duy trì controls tạm thời tới khi bản sửa có bằng chứng hiệu lực.
-- Nếu có thay đổi phạm vi, cập nhật finding và risk assessment, không lặng lẽ giảm population.
+- Save change records, commit/digest, configs, and release identifiers.
+- Audit who changed what, where, when, and under which authority.
+- Verify deployment across all required assets/accounts/regions/clusters.
+- Track rollbacks, test failures, side effects, and drift cases.
+- Maintain interim controls until the fix has evidence of effectiveness.
+- If scope changes, update the finding and risk assessment rather than silently shrinking the population.
 
-### 5.5. Bước 4 — Verification và closure
+### 5.5. Step 4 — Verification and Closure
 
-Đóng finding cần ít nhất:
+Closing a finding requires at minimum:
 
-- **Observed condition** ban đầu đã được giải quyết trong đúng phạm vi.
-- Test phù hợp được chạy lại, gồm negative/boundary/integration tests nếu cần.
-- Không còn đường bypass hoặc recurrence đã biết theo criteria.
-- Evidence hiện hành, đủ provenance và liên kết tới source/finding.
-- Reviewer có thẩm quyền xác nhận kết quả.
-- Ngày verified closure được ghi chính xác.
-- Tình trạng deadline và breach history được bảo toàn.
-- Theo dõi rủi ro tồn dư hoặc hành động phòng ngừa tái phát nếu cần.
+- Original **observed condition** resolved across exact scope.
+- Appropriate tests re-run, including negative/boundary/integration tests where needed.
+- No known bypass paths or recurrence remain per criteria.
+- Current evidence with provenance linked to source/finding.
+- Authorized reviewer confirms outcome.
+- Accurate verified closure timestamp recorded.
+- Deadline status and breach history preserved.
+- Residual risk monitoring or recurrence-prevention actions tracked if needed.
 
-**Không nên đóng finding chỉ vì patch đã deploy**, đặc biệt khi security assurance yêu cầu chứng minh control vận hành hiệu lực.
+**Do not close a finding simply because a patch deployed**, especially when security assurance requires proving control operating effectiveness.
 
-## 6. Deadline gốc, hạn sửa đổi và hồ sơ phê duyệt
+## 6. Original Deadline, Revised Deadline, and Approval Records
 
-Thời hạn có thể cần thay đổi do thực tế: không có patch, thiết bị legacy cần thay thế, test phát hiện ảnh hưởng vận hành, vendor phụ thuộc hoặc yêu cầu pháp lý được xác định lại. Tuy nhiên thay deadline phải **có kiểm soát**.
+Deadlines may require adjustment due to reality: no patch available, legacy hardware needing replacement, testing revealing operational impact, vendor dependencies, or clarified legal terms. However, changing a deadline must be **controlled**.
 
-### 6.1. Những trường cần giữ đồng thời
+### 6.1. Fields to Retain Simultaneously
 
-- **Original deadline:** thời hạn được xác định lần đầu theo policy/nguồn đã áp dụng.
-- **Current approved deadline:** hạn hiện hành nếu được phép điều chỉnh.
-- **Deadline revision history:** ai đổi, từ mốc nào sang mốc nào, lý do, ngày duyệt và nguồn thẩm quyền.
-- **SLA breach against original:** đã từng vượt hạn gốc hay chưa.
-- **SLA status under current approval:** tình trạng theo hạn được phê duyệt hiện hành.
-- **Risk acceptance/exception:** quyết định riêng, phạm vi, expiry và controls bù trừ.
-- **Escalation history:** đã thông báo ai, khi nào, phản hồi và quyết định.
+- **Original deadline:** first deadline set per applicable policy/source.
+- **Current approved deadline:** active deadline if adjustment was permitted.
+- **Deadline revision history:** who changed, from what to what, rationale, approval date, and authority source.
+- **SLA breach against original:** whether the original deadline was exceeded.
+- **SLA status under current approval:** status against current approved deadline.
+- **Risk acceptance/exception:** separate decision, scope, expiry, and compensating controls.
+- **Escalation history:** who was notified, when, responses, and decisions.
 
-Nhờ giữ hai đường đánh giá, tổ chức có thể quản lý thực tế mà không làm số liệu lịch sử biến mất.
+By keeping both tracks, the organization manages reality without erasing historical metrics.
 
-### 6.2. Trường hợp điều chỉnh hợp lệ
+### 6.2. Valid Adjustment Cases
 
-Có thể xem xét điều chỉnh theo policy khi:
+Adjustments may be considered per policy when:
 
-- Phạm vi technical finding thay đổi sau khi có bằng chứng mới.
-- Patch chính thức bị rút lại do gây gián đoạn nghiêm trọng; phải có biện pháp giảm rủi ro và deadline thay thế.
-- Hạ tầng legacy không thể vá ngay nhưng có phương án cô lập, thay thế và decommission được duyệt.
-- Có yêu cầu change freeze hoặc quy trình an toàn áp dụng, trong khi nguy cơ được quản trị bằng controls tạm.
-- Một yêu cầu mới có thời hạn chuyển tiếp đã được xác định đúng thẩm quyền.
-- Vendor dependency cần cơ chế thẩm định/phê duyệt và phương án contingency.
+- Technical finding scope shifts after new evidence arrives.
+- An official patch is withdrawn due to severe disruption; risk-reduction measures and an alternate deadline are required.
+- Legacy infrastructure cannot be patched immediately, yet approved isolation, replacement, and decommissioning plans exist.
+- Change freeze or safety protocols apply, while risk is governed via interim controls.
+- A new requirement includes an authorized transition period.
+- Vendor dependencies require vetting/approval and contingency options.
 
-**Điều chỉnh có thẩm quyền không chứng minh rằng yêu cầu pháp luật hoặc hợp đồng được miễn.** Nếu deadline gắn nghĩa vụ bắt buộc, phải xử lý qua legal/compliance và cơ chế áp dụng, không chỉ risk owner nội bộ.
+**Authorized adjustment does not waive legal or contractual obligations.** If a deadline ties to mandatory obligations, process it through legal/compliance and applicable mechanisms, not solely internal risk owners.
 
-### 6.3. Trường hợp không nên dùng làm lý do làm mới đồng hồ
+### 6.3. Reasons That Must Not Reset the Clock
 
-- Đổi người nhận ticket.
-- Chuyển ticket giữa hai hệ thống tracking.
-- Chia một finding quá hạn thành nhiều child tickets mà không giữ parent/history.
-- Đổi severity sau khi đã quá hạn chỉ để tránh báo cáo vi phạm, không có evidence rủi ro mới.
-- Đóng và mở lại ticket vì validation chưa pass.
-- Coi “đã gửi yêu cầu cho vendor” là hoàn tất toàn bộ nghĩa vụ khắc phục.
-- Loại asset khỏi inventory vì thiếu quyền truy cập hoặc không quét được.
+- Reassigning the ticket.
+- Moving the ticket between two tracking systems.
+- Splitting an overdue finding into child tickets without keeping parent/history.
+- Changing severity after overdue solely to hide breach reports without new risk evidence.
+- Closing and reopening a ticket because validation failed.
+- Treating "sent request to vendor" as completing all remediation duties.
+- Removing an asset from inventory due to missing access or inability to scan.
 
-Mọi thay đổi phải giữ **original event, source, owner, severity history và audit trail**.
+Every change must preserve **original event, source, owner, severity history, and audit trail**.
 
-## 7. Ngoại lệ, risk acceptance và compensating controls
+## 7. Exceptions, Risk Acceptance, and Compensating Controls
 
-### 7.1. Trường hợp không thể sửa trước hạn
+### 7.1. When Fixing Before the Deadline Is Impossible
 
-Một nhóm có thể cần tiếp tục vận hành trong khi chưa sửa được finding. Quy trình phù hợp gồm:
+A team may need to keep operating while the finding remains unfixed. Proper workflow includes:
 
-1. Xác nhận deadline gốc, affected assets và rủi ro nếu không sửa.
-2. Phân tích các phương án **avoid, mitigate, replace, disable feature, isolate hoặc accept**.
-3. Chọn compensating controls giúp giảm likelihood/impact phù hợp, xác định thời gian áp dụng.
-4. Test hiệu lực của controls tạm, không chỉ ghi một ý tưởng vào ticket.
-5. Xác định risk owner có thẩm quyền và legal/compliance nếu liên quan nghĩa vụ bên ngoài.
-6. Ghi thời hạn hết hiệu lực, điều kiện revoke, người giám sát và re-review trigger.
-7. Duy trì kế hoạch sửa tận gốc hoặc quyết định loại bỏ dịch vụ có owner và mốc.
-8. Theo dõi trạng thái remediation và assurance riêng, không tự chuyển sang VERIFIED_CLOSED.
+1. Confirm original deadline, affected assets, and risk if unfixed.
+2. Analyze **avoid, mitigate, replace, disable feature, isolate, or accept** options.
+3. Select compensating controls reducing likelihood/impact appropriately, defining duration.
+4. Test effectiveness of interim controls—do not merely write an idea into a ticket.
+5. Identify the authorized risk owner, plus legal/compliance if external obligations apply.
+6. Record expiration date, revocation conditions, monitor owner, and re-review triggers.
+7. Maintain a root-cause fix plan or service retirement decision with owner and milestones.
+8. Track remediation and assurance status separately; never auto-move to VERIFIED_CLOSED.
 
-### 7.2. Mẫu quyết định ngoại lệ
+### 7.2. Sample Exception Decision
 
 ~~~yaml
 exception_id: EXC-2026-014
@@ -382,100 +382,100 @@ exception_status: requested
 finding_status: open
 ~~~
 
-Đây là dữ liệu **giả định để minh họa**; status **requested** có nghĩa là chưa được phê duyệt. Việc ghi requested_deadline_at không làm SLA tự thay đổi. Ngoại lệ cần được xử lý qua workflow thẩm quyền và phải có bằng chứng rằng compensating controls thực sự đã triển khai.
+This data is **hypothetical for illustration**; `exception_status: requested` means not yet approved. Recording `requested_deadline_at` does not automatically alter the SLA. Exceptions must go through authorized workflows and include evidence that compensating controls are genuinely deployed.
 
-### 7.3. Phân biệt các kết luận
+### 7.3. Distinguishing Conclusions
 
-| Tình trạng | Cách ghi trung thực |
+| Situation | Honest Recording |
 |---|---|
-| Finding đã sửa, retest PASS đúng hạn. | Verified closed on time. |
-| Finding đã sửa, retest PASS nhưng sau hạn gốc. | Verified closed late; giữ lịch sử breach, có thể ghi current approval nếu phù hợp. |
-| Có containment hiệu lực nhưng chưa sửa tận gốc. | Mitigated/contained, remediation open. |
-| Được chấp nhận rủi ro có thời hạn nhưng control chưa sửa. | Risk accepted with conditions; finding vẫn chưa verified remediated. |
-| Test fail sau khi đội triển khai báo hoàn tất. | Remediation verification FAIL; sửa lại và đánh giá deadline. |
-| Thiếu telemetry hoặc không thể retest. | Inconclusive / insufficient evidence, không coi là PASS. |
-| Finding xác định là false positive bằng evidence phù hợp. | Closed as invalid/false positive, tách khỏi verified remediation. |
-| Asset đã decommission có bằng chứng kiểm tra không còn trong phạm vi. | Resolved by verified removal, theo policy; không tính như đã patch. |
+| Finding fixed, retest PASSES on time. | Verified closed on time. |
+| Finding fixed, retest PASSES after original deadline. | Verified closed late; preserve breach history, may note current approval if applicable. |
+| Effective containment exists, root cause unfixed. | Mitigated/contained, remediation open. |
+| Time-bound risk accepted, control unfixed. | Risk accepted with conditions; finding not verified remediated. |
+| Test fails after engineering reported completion. | Remediation verification FAIL; fix again and evaluate deadline. |
+| Missing telemetry or unable to retest. | Inconclusive / insufficient evidence; not PASS. |
+| Finding proven false positive with appropriate evidence. | Closed as invalid/false positive, separated from verified remediation. |
+| Asset decommissioned with proof it is out of scope. | Resolved by verified removal per policy; do not count as patched. |
 
-Cần tránh một trạng thái “Closed” duy nhất gộp tất cả các trường hợp trên, vì nó làm mất khả năng đánh giá chất lượng remediation.
+Avoid a single "Closed" status collapsing all cases above, as it destroys the ability to evaluate remediation quality.
 
-## 8. Escalation trước hạn, khi đến hạn và sau hạn
+## 8. Escalation Before, At, and After Deadlines
 
-Remediation deadlines nên có **cơ chế cảnh báo theo thời gian và rủi ro**, không đợi quá hạn mới hành động.
+Remediation deadlines need **time- and risk-based alerting mechanisms**, not waiting until overdue to act.
 
-### 8.1. Ví dụ escalation ladder
+### 8.1. Example Escalation Ladder
 
-| Giai đoạn | Tín hiệu | Hành động | Ai nhận |
+| Stage | Signal | Action | Recipient |
 |---|---|---|---|
-| **Triage overdue** | Chưa có owner/severity đúng thời hạn triage. | Escalate việc phân loại, tạm áp controls khẩn khi phù hợp. | Security triage lead, service owner. |
-| **At risk** | Công việc còn lại lớn hơn thời gian còn lại; patch chưa có hoặc test slot chưa được đặt. | Replan, hỗ trợ nguồn lực, áp mitigation, dự báo breach. | Delivery lead, security và business owner. |
-| **Approaching deadline** | Còn ít thời gian theo ngưỡng trong policy. | Xác minh rollout, đặt retest, nhắc evidence và kiểm tra phụ thuộc. | Action owner, assurance reviewer. |
-| **Deadline reached** | Chưa đạt tiêu chí hoàn thành tại mốc deadline. | Ghi breach; xem rủi ro và kích hoạt escalation phù hợp. | Security lead, risk owner, management theo tier. |
-| **Overdue continuing** | Ngày/giờ quá hạn tăng hoặc biện pháp tạm mất hiệu lực. | Tăng ưu tiên, review tần suất dày, xem xét ngừng dịch vụ nếu rủi ro không chấp nhận. | Risk committee/business leadership nếu policy quy định. |
-| **Verified closure** | Retest PASS và reviewer chấp thuận. | Lưu result, tính on-time/late đúng mốc và cập nhật metrics. | Finding owner, assurance/GRC. |
+| **Triage overdue** | Missing owner/severity past triage deadline. | Escalate classification; apply urgent interim controls if appropriate. | Security triage lead, service owner. |
+| **At risk** | Remaining work exceeds remaining time; no patch yet or no retest slot booked. | Replan, add resources, apply mitigation, forecast breach. | Delivery lead, security, and business owner. |
+| **Approaching deadline** | Little time left per policy threshold. | Verify rollout, book retest, nudge evidence, check dependencies. | Action owner, assurance reviewer. |
+| **Deadline reached** | Completion criteria unmet at deadline timestamp. | Record breach; review risk and trigger appropriate escalation. | Security lead, risk owner, management per tier. |
+| **Overdue continuing** | Overdue hours/days growing or interim measure failing. | Raise priority, increase review cadence, consider service shutdown if risk unacceptable. | Risk committee/business leadership if policy mandates. |
+| **Verified closure** | Retest PASSES and reviewer approves. | Store result, compute on-time/late accurately, update metrics. | Finding owner, assurance/GRC. |
 
-Ngưỡng “còn 7 ngày” hoặc “quá hạn 24 giờ” chỉ là lựa chọn theo policy, không có một thang escalation phổ quát. Với finding P0 có khai thác đang diễn ra, một ngưỡng thông báo theo ngày là không phù hợp.
+Thresholds like "7 days left" or "24 hours overdue" are policy choices—there is no universal escalation ladder. For P0 findings with active exploitation, daily notification thresholds are inappropriate.
 
-### 8.2. Theo dõi deadline dự báo
+### 8.2. Predictive Deadline Tracking
 
-**At-risk finding** có thể chưa quá hạn nhưng:
+An **at-risk finding** may not yet be overdue, yet:
 
-- Không có remediation owner được xác nhận.
-- Một dependency vendor chưa có cam kết chắc chắn.
-- Change window sau deadline.
-- Không có môi trường test hoặc người reviewer.
-- Deploy được lên staging nhưng production cần rollout theo nhóm.
-- Compensating control đang fail hoặc hết hạn.
-- Dữ liệu evidence chưa có, nhất là các log trong kỳ.
+- Lacks a confirmed remediation owner.
+- Has a vendor dependency without firm commitment.
+- Has a change window falling after the deadline.
+- Lacks a test environment or reviewer.
+- Deployed to staging, while production requires phased rollout.
+- Compensating control is failing or expiring.
+- Evidence data is missing, especially period logs.
 
-Do vậy dashboard cần trạng thái **forecast** và **blocker**, không chỉ “due in 3 days”.
+Thus dashboards need **forecast** and **blocker** statuses, not merely "due in 3 days."
 
-### 8.3. Đừng để escalation biến thành việc dời ngày
+### 8.3. Do Not Let Escalation Become Date-Pushing
 
-Mục tiêu escalation là **làm rõ quyết định quản trị rủi ro**: huy động nguồn lực, giảm exposure, ngừng tính năng, chuyển phương án, phê duyệt xử lý phù hợp hoặc chấp nhận rủi ro trong thẩm quyền. Nếu chỉ thay due date hàng tuần, chương trình không còn đo được thời gian tổ chức phơi nhiễm.
+The goal of escalation is **clarifying risk-governance decisions**: mobilize resources, reduce exposure, disable features, pivot approaches, approve proper handling, or accept risk within authority. Weekly due-date bumps destroy the program's ability to measure organizational exposure duration.
 
-## 9. Evidence để chứng minh đúng hạn
+## 9. Evidence to Prove On-Time Completion
 
-### 9.1. Hồ sơ remediation tối thiểu
+### 9.1. Minimum Remediation Record
 
-Một finding có thể kiểm toán cần:
+An auditable finding requires:
 
-- Finding ID, source, control/requirement ID, severity và evidence ban đầu.
-- Affected assets với scope rõ, data class và business service.
+- Finding ID, source, control/requirement ID, severity, and initial evidence.
+- Affected assets with clear scope, data class, and business service.
 - Original detection/notification, triage, clock start, deadline policy.
-- Current approved deadline, mọi quyết định revision và risk acceptance.
-- Root cause hoặc condition cần sửa, action plan và owner.
-- Containment/mitigation action, thời gian và kết quả test.
+- Current approved deadline, all revision decisions, and risk acceptances.
+- Root cause or condition to fix, action plan, and owner.
+- Containment/mitigation actions, timestamps, and test results.
 - Implementation artifacts: commit/release/change ID, config, change approval, rollout history.
 - Retest artifacts: expected/actual, negative tests, raw telemetry, coverage, tool/version.
-- Verified close time và reviewer decision.
+- Verified close time and reviewer decision.
 - SLA breach/late history, exceptions, unresolved residual risk.
-- Links tới incident, vendor request, audit finding hoặc compliance obligation nếu có.
+- Links to incidents, vendor requests, audit findings, or compliance obligations if applicable.
 
-### 9.2. Provenance và độ tin cậy
+### 9.2. Provenance and Reliability
 
-| Evidence | Hỗ trợ claim | Không tự chứng minh |
+| Evidence | Supports Claim | Does Not By Itself Prove |
 |---|---|---|
-| Scanner report lúc phát hiện. | Một điều kiện có thể tồn tại ở asset đã quét. | Tất cả asset bị ảnh hưởng đã được tìm thấy. |
-| Pull request và CI PASS. | Code thay đổi đã được review và test ở pipeline. | Production đã áp dụng và không có bypass. |
-| Change/deployment record. | Artifact/config đã được triển khai tới phạm vi ghi trong record. | Control thực sự ngăn hành vi sau deploy. |
-| Negative authorization/reachability test. | Đường truy cập trái phép được kiểm tra bị từ chối. | Mọi đường bypass đều đã được kiểm tra. |
-| IAM/config snapshot hiện hành. | Trạng thái cấu hình tại thời điểm được chụp. | Trạng thái cả kỳ hoặc mọi effective permission. |
-| Restore/DR exercise. | Khả năng recovery trong kịch bản, data và thời gian đã thử. | Recovery đạt mọi kịch bản hoặc sạch khỏi ransomware. |
-| Formal risk acceptance. | Rủi ro được quyết định theo thẩm quyền và điều kiện nhất định. | Finding đã được sửa hoặc nghĩa vụ pháp lý được miễn. |
-| Reviewer signoff. | Quy trình đã đánh giá evidence theo tiêu chí. | Evidence chính xác nếu reviewer thiếu nguồn hoặc scope. |
+| Scanner report at discovery. | A condition likely existed on scanned assets. | All affected assets were found. |
+| Pull request and CI PASS. | Code change was reviewed and pipeline-tested. | Production applied it and no bypass exists. |
+| Change/deployment record. | Artifact/config deployed to recorded scope. | Control actually prevents behavior post-deploy. |
+| Negative authorization/reachability test. | Tested unauthorized path was denied. | Every bypass path was tested. |
+| Current IAM/config snapshot. | Configuration state at capture time. | Full-period state or all effective permissions. |
+| Restore/DR exercise. | Recovery capability in tested scenario, data, and time. | Recovery meets all scenarios or is clean of ransomware. |
+| Formal risk acceptance. | Risk decided under specific authority and conditions. | Finding was fixed or legal obligation waived. |
+| Reviewer signoff. | Process evaluated evidence against criteria. | Evidence accuracy if reviewer lacked source or scope. |
 
-**Hash đúng** giúp phát hiện thay đổi của một artifact kể từ khi ghi nhận; không chứng minh nguồn scanner đầy đủ, timestamp đúng hoặc nội dung kết luận không sai.
+A **valid hash** detects changes to an artifact since recording; it does not prove scanner coverage was complete, timestamps accurate, or conclusions valid.
 
-### 9.3. Đo clock từ các nguồn nhất quán
+### 9.3. Measuring Clocks from Consistent Sources
 
-Khi tính hạn, nên lưu các timestamp **ISO 8601 có offset hoặc UTC**, giữ raw event time và ingestion time khác nhau khi cần. Nếu một scanner report có timestamp được tạo bởi collector chậm nhiều giờ, phải xác định **đồng hồ policy** đang dựa vào detection hay receipt, tránh sửa âm thầm thời gian.
+When calculating deadlines, store **ISO 8601 timestamps with offset or UTC**, keeping raw event time distinct from ingestion time where needed. If a scanner report carries a timestamp from a collector delayed by hours, verify whether the **policy clock** runs from detection or receipt—never silently alter timestamps.
 
-Ticketing hệ thống khác nhau có thể dùng timezone, precision và trạng thái workflow khác; khi tổng hợp dashboard phải chuẩn hóa có provenance và ghi quy tắc chuyển đổi.
+Different ticketing systems use different timezones, precision, and workflow states; normalize with provenance when aggregating dashboards and document conversion rules.
 
-## 10. Data model cho remediation deadline
+## 10. Data Model for Remediation Deadlines
 
-### 10.1. Một record minh họa
+### 10.1. Illustrative Record
 
 ~~~json
 {
@@ -514,9 +514,9 @@ Ticketing hệ thống khác nhau có thể dùng timezone, precision và trạn
 }
 ~~~
 
-Tất cả dữ liệu trên là **ví dụ giả lập**, không phải schema bắt buộc. Trạng thái verification-pending nói rõ bản sửa đã triển khai nhưng chưa đủ điều kiện để đóng.
+All data above is a **simulated example**, not a mandatory schema. The `verification-pending` status clarifies the fix deployed but does not yet qualify for closure.
 
-### 10.2. Thiết kế quan hệ giữa các thực thể
+### 10.2. Entity Relationship Design
 
 ~~~mermaid
 flowchart LR
@@ -534,95 +534,95 @@ flowchart LR
     VER --> REP
 ~~~
 
-**Một finding có thể có nhiều assets hoặc nhiều actions.** Nếu tính tỷ lệ theo finding ID thay vì từng asset-control pair, có thể có một finding “đóng” khi vẫn còn asset chưa sửa. Đơn vị đo cần được chọn theo mục tiêu báo cáo và acceptance criteria.
+**One finding can span multiple assets or actions.** Measuring rates by finding ID instead of per asset-control pair may show a finding "closed" while unfixed assets remain. Choose the measurement unit based on reporting goals and acceptance criteria.
 
-## 11. Metrics: đo SLA mà không che backlog quá hạn
+## 11. Metrics: Measuring SLAs Without Hiding Overdue Backlog
 
-### 11.1. On-time verified closure rate
+### 11.1. On-Time Verified Closure Rate
 
-Với tập findings **có deadline đến hạn trong kỳ báo cáo**, có thể xác định:
+For the cohort of findings **with deadlines falling due in the reporting period**, define:
 
 \[
 \text{On-time closure rate}
-=\frac{\text{số finding đạt verified closure trước hoặc đúng hạn}}
-{\text{số finding có deadline trong kỳ}}\times100\%
+=\frac{\text{findings achieving verified closure on or before deadline}}
+{\text{findings with deadline in period}}\times100\%
 \]
 
-Phải công bố:
+Disclose explicitly:
 
-- Có bao gồm findings còn mở khi deadline đã qua không? **Có**, nếu metric đo nghĩa vụ đến hạn, vì chúng là overdue.
-- Có loại các mục được xác định false positive hoặc không áp dụng không? Chỉ theo quy tắc đã xác minh, công bố số bị loại.
-- Có xét revised deadlines không? Báo riêng metric theo **original deadline** và **current approved deadline**.
-- Có gồm các findings không đủ evidence để quyết định không? Báo **inconclusive/unknown** riêng, không mặc định đạt.
-- Một finding được phát hiện vào cuối kỳ nhưng deadline trong kỳ sau thì không nằm trong cohort đã đến hạn, song vẫn xuất hiện ở backlog.
+- Are still-open findings whose deadlines passed included? **Yes**, if measuring due obligations, because they are overdue.
+- Are verified false positives or N/A items excluded? Only per verified rules, disclosing excluded counts.
+- Are revised deadlines considered? Report metrics separately against **original deadline** and **current approved deadline**.
+- Are findings lacking sufficient evidence included? Report **inconclusive/unknown** separately, never default PASS.
+- A finding discovered late in the period whose deadline falls in the next period is not in this period's due cohort, though it still appears in backlog.
 
-Một số tổ chức đo **on-time rate trên các findings đã đóng**; chỉ số đó hữu ích cho nhóm đã đóng, nhưng dễ gây thiên lệch vì bỏ các finding mở quá hạn. Không dùng nó thay thế metric dựa trên **cohort đến hạn**.
+Some organizations measure **on-time rate among closed findings**; while informative for closed items, it introduces survivorship bias by omitting overdue open findings. Never substitute it for the **due-cohort** metric.
 
-### 11.2. Các phép đo quan trọng khác
+### 11.2. Other Essential Measurements
 
-| Metric | Định nghĩa | Điểm phải kiểm soát |
+| Metric | Definition | Must Control For |
 |---|---|---|
-| **Open overdue backlog** | Số finding còn mở đã vượt deadline tại snapshot, theo priority và owner. | Không bỏ finding có exception mà không nêu trạng thái. |
-| **Overdue age** | Thời gian từ deadline đến now đối với finding còn mở quá hạn. | Cần timezone, giờ liên tục hay ngày làm việc. |
-| **Finding age** | Thời gian từ clock_start tới now/close, tùy trạng thái. | Không trộn với overdue duration. |
-| **Time to containment** | Containment verified time − trigger time. | Containment không phải verified remediation. |
-| **Time to implementation** | Implementation time − clock start. | Patch deployed chưa chắc pass retest. |
-| **Time to verified remediation** | Verified closure time − clock start. | Đo theo đúng completion criterion. |
-| **Verification lag** | Verification time − implementation time. | Có thể âm sai do timestamp/clock error. |
-| **Deadline revision rate** | Số findings có hạn được sửa / số findings thuộc cohort, theo chính sách. | Cần phân biệt revision do source đúng và dời vì trễ. |
-| **Exception overdue/expiry** | Ngoại lệ quá hạn hoặc hết hiệu lực, theo severity. | Chấp nhận rủi ro không làm hết finding. |
-| **Reopen/recurrence rate** | Findings tái xuất hiện sau closure trong một kỳ theo định nghĩa. | Truy vết root cause, không coi là finding mới hoàn toàn độc lập. |
-| **At-risk due soon** | Findings chưa quá hạn nhưng dự báo không hoàn tất. | Cần milestone, dependency và retest slot. |
-| **Evidence sufficiency rate** | Tỷ lệ closure decisions có evidence đủ theo acceptance criteria. | Ticket Done chưa chắc sufficient. |
+| **Open overdue backlog** | Open findings past deadline at snapshot, by priority and owner. | Do not drop excepted findings without stating status. |
+| **Overdue age** | Time from deadline to now for open overdue findings. | Specify timezone, continuous hours vs. business days. |
+| **Finding age** | Time from clock_start to now/close, depending on status. | Do not mix with overdue duration. |
+| **Time to containment** | Containment verified time − trigger time. | Containment is not verified remediation. |
+| **Time to implementation** | Implementation time − clock start. | Patch deployed may still fail retest. |
+| **Time to verified remediation** | Verified closure time − clock start. | Measure against exact completion criterion. |
+| **Verification lag** | Verification time − implementation time. | Can go falsely negative from timestamp/clock errors. |
+| **Deadline revision rate** | Findings with revised deadlines / cohort findings, per policy. | Distinguish corrections for true source vs. delay extensions. |
+| **Exception overdue/expiry** | Overdue or expired exceptions, by severity. | Risk acceptance does not remove the finding. |
+| **Reopen/recurrence rate** | Findings recurring post-closure in a period per definition. | Trace root cause; do not treat as wholly unrelated new findings. |
+| **At-risk due soon** | Findings not yet overdue but forecast to miss deadline. | Requires milestones, dependencies, and retest slots. |
+| **Evidence sufficiency rate** | Closure decisions with sufficient evidence per acceptance criteria. | Ticket Done does not ensure sufficiency. |
 
-Tên **MTTR** thường bị dùng cho *mean time to respond, repair, resolve* hoặc *recover*. Không đưa một con số MTTR vào báo cáo nếu không viết rõ **điểm bắt đầu và kết thúc**.
+The label **MTTR** is variously used for *mean time to respond, repair, resolve*, or *recover*. Never put an MTTR figure in a report without explicitly stating its **start and end points**.
 
-### 11.3. Ví dụ cohort có 10 findings đến hạn
+### 11.3. Example Cohort of 10 Due Findings
 
-Giả sử trong tháng có **10 findings P1/P2 đến deadline gốc**:
+Suppose in a month **10 P1/P2 findings reach their original deadline**:
 
-- 6 findings verified closed đúng hoặc trước hạn.
-- 2 findings verified closed sau hạn.
-- 1 finding vẫn mở và đã quá hạn.
-- 1 finding được triển khai nhưng test chưa PASS khi hạn đến.
+- 6 verified closed on or before deadline.
+- 2 verified closed after deadline.
+- 1 still open and overdue.
+- 1 implemented but test had not PASSED when deadline arrived.
 
-Khi đó **original-deadline on-time verified closure rate = 6/10 = 60%**.
+Then **original-deadline on-time verified closure rate = 6/10 = 60%**.
 
-Không báo **6/8 = 75%** nếu 8 là số đã đóng vì sẽ ẩn hai findings chưa đạt hạn. Nếu một trong hai mục mở có ngoại lệ được duyệt, cần báo riêng risk status; không xóa nó khỏi historical original-deadline cohort trừ khi chính sách định nghĩa phạm vi metric khác và được công bố.
+Do not report **6/8 = 75%** where 8 is the closed count, as that hides two findings that missed the deadline. If one of the two open items received an approved exception, report its risk status separately; do not delete it from the historical original-deadline cohort unless policy defines a different metric scope and discloses it.
 
-### 11.4. Percentile và phân phối
+### 11.4. Percentiles and Distributions
 
-Đối với các findings đã verified closed, nên xem **median, p90/p95** của thời gian khắc phục theo priority và business service để phát hiện đuôi dài, không chỉ trung bình.
+For verified-closed findings, inspect **median, p90/p95** of remediation time by priority and business service to spot long tails rather than relying only on means.
 
-Nhưng dữ liệu đóng có thiên lệch: **những finding khó nhất có thể vẫn đang mở**. Vì vậy cần xem đồng thời:
+Yet closed data suffers bias: **the hardest findings may still be open**. Always examine together:
 
-- Time-to-close distribution của nhóm đã đóng.
-- Open backlog aging và deadline breaches.
-- Cohort follow-up theo thời gian từ lúc phát hiện/đến hạn.
-- Severity changes và exceptions.
-- Incidents hoặc findings có tác động lớn không thể hiện trong số trung bình.
+- Time-to-close distribution for closed items.
+- Open backlog aging and deadline breaches.
+- Cohort tracking over time from detection/due date.
+- Severity changes and exceptions.
+- High-impact incidents or findings obscured by averages.
 
-### 11.5. Báo cáo trạng thái theo mốc thời gian
+### 11.5. Point-in-Time Status Reporting
 
-Một dashboard nên hiển thị tại **as_of_at** cụ thể:
+A dashboard should display at a specific **as_of_at**:
 
-- Count open/not due, due soon, at risk, overdue, verification pending.
-- Count verified closed on time, verified closed late và false-positive closed (riêng).
-- Original deadline và current approved deadline.
-- Containment/mitigation status và test result.
-- Severity, business criticality, exposure và owner.
-- Top unresolved risks và escalations đã thực hiện.
+- Counts of open/not due, due soon, at risk, overdue, verification pending.
+- Counts of verified closed on time, verified closed late, and false-positive closed (separate).
+- Original deadline and current approved deadline.
+- Containment/mitigation status and test results.
+- Severity, business criticality, exposure, and owner.
+- Top unresolved risks and escalations taken.
 
-Không thay đổi định nghĩa giữa các kỳ mà không version metric và chú thích.
+Do not alter metric definitions between periods without metric versioning and footnotes.
 
-## 12. SQL minh họa để báo cáo deadline
+## 12. Illustrative SQL for Deadline Reporting
 
-Giả sử bảng đã làm sạch:
+Assume a cleaned table:
 
-- **finding_id** là duy nhất, trạng thái cuối cùng và lịch sử revision được truy vết ở bảng khác.
-- **clock_start_at**, **original_deadline_at**, **current_deadline_at**, **verified_at** là timestamps chuẩn UTC.
-- **is_valid_finding** xác định finding thật, thuộc scope và không bị loại bởi false-positive decision có evidence.
-- **verified_at** chỉ được ghi sau khi test đáp ứng các điều kiện closure.
+- **finding_id** is unique; latest state and revision history are traced in separate tables.
+- **clock_start_at**, **original_deadline_at**, **current_deadline_at**, **verified_at** are normalized UTC timestamps.
+- **is_valid_finding** identifies real, in-scope findings not excluded by an evidence-backed false-positive decision.
+- **verified_at** is recorded only after tests meet closure conditions.
 
 ~~~sql
 SELECT
@@ -658,60 +658,60 @@ GROUP BY priority
 ORDER BY priority;
 ~~~
 
-**Giới hạn của ví dụ:** Đây là pseudo-SQL gần với các dialect phổ biến; phải xử lý khác biệt hệ CSDL, timestamps và nguồn trạng thái. Nếu query chạy vào giữa kỳ, mục **not_yet_verified_at_report_time** có thể gồm những deadline chưa thực sự qua; chỉ gọi chúng **overdue** khi đã kiểm tra deadline ≤ as_of_at. Nếu một finding được verified closed rồi reopen do cùng defect, cần một data model với lịch sử sự kiện để tránh sai lệch kết luận và tính lại thời hạn theo policy.
+**Limitations of the example:** This is pseudo-SQL close to common dialects; real implementations must handle database specifics, timestamps, and status sources. If run mid-period, **not_yet_verified_at_report_time** may include deadlines not yet passed; call them **overdue** only after checking `deadline <= as_of_at`. If a finding was verified closed and reopened for the same defect, an event-history data model is needed to prevent skewed results and recalculate deadlines per policy.
 
-### 12.1. Kiểm tra metric pipeline
+### 12.1. Metric Pipeline Checks
 
-- Một item mở quá hạn xuất hiện trong mẫu số cohort deadline và bảng overdue.
-- Một item verified after due không được đổi thành on-time do reviewer sửa ticket ngày hôm sau.
-- Một item có approved extension vẫn giữ original deadline và lịch sử revision.
-- Một false positive chỉ bị loại sau quyết định có evidence.
-- Một item không có owner hoặc thiếu start time được đưa vào data-quality exception, không tự xóa.
-- Chia finding thành child tickets không làm biến mất parent breach.
-- Chuyển severity không có rationale và timestamp bị cảnh báo.
-- Đồng hồ bị timezone shift phải được phát hiện và tính lại theo source rule.
-- Test fail sau deploy vẫn giữ finding open.
-- Completion bằng điều kiện bù trừ chỉ được coi đạt nếu **alternative acceptance path** được phê duyệt và thực sự test.
+- An open overdue item appears in the deadline cohort denominator and overdue table.
+- An item verified after due is not flipped to on-time because a reviewer updated the ticket next day.
+- An item with an approved extension preserves its original deadline and revision history.
+- A false positive is excluded only after an evidence-backed decision.
+- An item lacking an owner or start time goes to a data-quality exception queue, never silently dropped.
+- Splitting a finding into child tickets does not erase the parent breach.
+- Severity changes without rationale and timestamp trigger alerts.
+- Clock timezone shifts are detected and recomputed per source rules.
+- Post-deploy test failures keep the finding open.
+- Completion via compensating conditions counts as met only if the **alternative acceptance path** was approved and actually tested.
 
-## 13. Ví dụ xuyên suốt: lỗ hổng quyền quản trị ở Order Platform
+## 13. End-to-End Example: Admin Privilege Flaw in Order Platform
 
-### 13.1. Bối cảnh và security objective
+### 13.1. Context and Security Objective
 
-Một tổ chức có **Order API**, Kubernetes cluster và hai cloud accounts production. Security objective yêu cầu **mọi đường tăng quyền quản trị phải được kiểm soát và có audit**, vì quyền quá rộng có thể làm lộ dữ liệu hoặc ảnh hưởng tính toàn vẹn đơn hàng.
+An organization runs **Order API**, a Kubernetes cluster, and two production cloud accounts. The security objective requires **all administrative privilege-escalation paths to be controlled and audited**, since excessive privileges could expose data or compromise order integrity.
 
-Trong bài kiểm toán có kiểm soát, nhóm assurance xác định:
+During a controlled audit, assurance identified:
 
-- **2026-11-01 10:00 UTC:** một service principal có thể tự gán quyền admin thông qua một IAM path ngoài workflow phê duyệt.
-- Kịch bản có khả năng khai thác trên production; không có bằng chứng cho thấy đã có hành vi lạm dụng tại thời điểm triage, nhưng đó không chứng minh rủi ro bằng 0.
-- Policy minh họa phân loại **P1**, yêu cầu containment trong **4 giờ**, verified closure trong **7 ngày liên tục** kể từ clock start.
-- Root cause: IaC role binding thiếu điều kiện giới hạn principal và workflow không bao phủ delegated path.
+- **2026-11-01 10:00 UTC:** a service principal could self-assign admin rights via an IAM path outside the approval workflow.
+- The scenario is exploitable in production; no evidence of abuse existed at triage, though that does not prove zero risk.
+- Illustrative policy classifies this as **P1**, requiring containment within **4 hours** and verified closure within **7 continuous days** from clock start.
+- Root cause: IaC role binding lacked principal-restriction conditions, and the workflow did not cover delegated paths.
 
-Deadline cụ thể:
+Concrete deadlines:
 
 - **Containment target:** 2026-11-01 14:00 UTC.
 - **Original verified closure deadline:** 2026-11-08 10:00 UTC.
 
-### 13.2. Remediation plan
+### 13.2. Remediation Plan
 
-| Giai đoạn | Hành động | Ngày/giờ thực tế giả định | Evidence |
+| Phase | Action | Hypothetical Actual Timestamp | Evidence |
 |---|---|---|---|
-| **Validation** | Xác nhận role path, affected accounts, rule và người thực thi. | 01/11 10:30 UTC | IAM inventory, access analysis, approved test. |
-| **Containment** | Giới hạn trust policy và chặn quyền tự gán ở đường có nguy cơ. | 01/11 12:00 UTC | Config snapshot, negative access test. |
-| **Root cause fix** | Sửa IaC, bắt approval với delegated path và code review. | 04/11 15:00 UTC | Commit, review, CI test, design note. |
-| **Deploy** | Canary ở account thử, sau đó cả hai production accounts. | 07/11 16:00 UTC | Change records, deployed policy IDs. |
-| **Retest lần 1** | Kiểm tra cấp quyền qua user, service principal, automation. | 08/11 09:00 UTC | Một đường tự gán vẫn thành công → FAIL. |
-| **Fix bổ sung** | Loại rule ngoại lệ cũ trên account thứ hai. | 08/11 13:00 UTC | IAM policy diff, change log. |
-| **Retest lần 2** | Negative/positive tests đều đạt, audit đủ event. | 08/11 15:00 UTC | Raw IAM logs, test suite, reviewer signoff. |
+| **Validation** | Confirm role path, affected accounts, rules, and executors. | 11/01 10:30 UTC | IAM inventory, access analysis, approved tests. |
+| **Containment** | Restrict trust policy and block self-assignment on risky path. | 11/01 12:00 UTC | Config snapshot, negative access test. |
+| **Root cause fix** | Fix IaC, mandate approval on delegated paths, and code review. | 11/04 15:00 UTC | Commit, review, CI tests, design note. |
+| **Deploy** | Canary in test account, then both production accounts. | 11/07 16:00 UTC | Change records, deployed policy IDs. |
+| **Retest 1** | Test privilege grants across user, service principal, automation. | 11/08 09:00 UTC | One self-assignment path still succeeds → FAIL. |
+| **Additional fix** | Remove legacy exception rule on second account. | 11/08 13:00 UTC | IAM policy diff, change log. |
+| **Retest 2** | Positive/negative tests pass, audit events complete. | 11/08 15:00 UTC | Raw IAM logs, test suite, reviewer signoff. |
 
-### 13.3. Phân tích deadline
+### 13.3. Deadline Analysis
 
-- **Containment:** hoàn thành lúc 12:00, trước hạn 14:00 → đạt mục tiêu containment, với điều kiện test chứng minh đường nguy hiểm đã bị chặn tạm thời.
-- **Implementation ban đầu:** 07/11 16:00, trước deadline 08/11 10:00.
-- **Verified closure:** 08/11 15:00, **quá hạn 5 giờ** theo policy mẫu.
-- **Kết luận:** finding đạt verified remediation **muộn**, không thể đánh dấu “on time” chỉ vì deployment đầu tiên hoàn thành trước hạn.
-- **Risk:** xem xét khoảng thời gian đường bypass còn tồn tại, audit toàn kỳ và các hoạt động liên quan để xác định tác động, không kết luận có hoặc không có compromise chỉ từ test.
+- **Containment:** completed at 12:00, before the 14:00 target → containment target met, provided tests proved the dangerous path was temporarily blocked.
+- **Initial implementation:** 11/07 16:00, before the 11/08 10:00 deadline.
+- **Verified closure:** 11/08 15:00, **5 hours overdue** per sample policy.
+- **Conclusion:** finding achieved **late** verified remediation; it cannot be marked "on time" simply because initial deployment finished early.
+- **Risk:** review the window during which the bypass existed, audit full-period logs and related activity to assess impact—do not conclude compromise or non-compromise from the test alone.
 
-### 13.4. Assurance traceability
+### 13.4. Assurance Traceability
 
 ~~~mermaid
 flowchart LR
@@ -724,124 +724,124 @@ flowchart LR
     E --> V["Verified late; breach retained"]
 ~~~
 
-### 13.5. Bài học từ tình huống
+### 13.5. Lessons from the Scenario
 
-1. Phạm vi phải gồm **tất cả delegated paths**, không chỉ giao diện IAM chính.
-2. Một bản sửa được deploy không có nghĩa remediation đã hoàn tất.
-3. Containment và root-cause remediation là hai kết quả có clock khác nhau.
-4. Kiểm thử fail gần deadline cần buffer cho sửa và retest; phải được xem trong dự báo at-risk.
-5. Retest pass muộn cần được ghi muộn dù cuối cùng finding đã khắc phục.
-6. Nếu cùng lỗi có ở nhiều accounts, không được đóng khi chỉ một account pass.
+1. Scope must include **all delegated paths**, not just the primary IAM console.
+2. A deployed fix does not mean remediation is complete.
+3. Containment and root-cause remediation are distinct outcomes with separate clocks.
+4. Near-deadline test failures require buffer time for rework and retesting; account for this in at-risk forecasting.
+5. Late-passing retests must be recorded as late even when the finding is eventually resolved.
+6. If the same flaw spans multiple accounts, never close when only one account passes.
 
-## 14. Các tình huống deadline khó khác
+## 14. Other Challenging Deadline Scenarios
 
-### 14.1. Secret lộ và có thể đang bị dùng
+### 14.1. Leaked Secret Potentially in Active Use
 
-**Finding:** token có quyền truy cập dữ liệu nhạy cảm bị đưa vào repository public.
+**Finding:** a token with access to sensitive data was pushed to a public repository.
 
-Thứ tự ưu tiên có thể là:
+Likely priority order:
 
-1. Xác minh token còn hiệu lực và quyền thực tế; nếu nghi vấn lộ nghiêm trọng, **contain/revoke nhanh** theo quyền và IR.
-2. Tạo credential thay thế ở nơi an toàn, tránh gây outage không kiểm soát.
-3. Đánh giá access logs và mức độ sử dụng trong thời gian token có thể bị lộ.
-4. Xóa secret khỏi luồng build/config và ngăn tái xuất hiện bằng policy/scanning.
-5. Kiểm tra token cũ không còn dùng được; token mới có least privilege, rotation và audit.
-6. Không coi việc **xóa dòng secret khỏi Git history hiển thị** là đủ nếu credential cũ vẫn có hiệu lực.
-7. Khi có incident, phối hợp forensic/evidence preservation và legal/compliance theo nghĩa vụ.
+1. Confirm whether the token is still active and its real permissions; if serious leak suspected, **contain/revoke rapidly** per authority and IR.
+2. Issue replacement credentials securely without causing uncontrolled outages.
+3. Review access logs and usage during the potential exposure window.
+4. Remove secrets from build/config flows and prevent recurrence via policy/scanning.
+5. Verify the old token can no longer be used; new token has least privilege, rotation, and audit.
+6. Do not treat **deleting the secret line from visible Git history** as sufficient while the old credential remains valid.
+7. When an incident exists, coordinate forensics/evidence preservation and legal/compliance per obligations.
 
-**Deadline:** có thể cần containment ngắn hơn nhiều so với patch release thông thường; cụ thể phải theo policy/IR và threat context. Nếu token đã bị lạm dụng, đây không chỉ là backlog remediation.
+**Deadline:** containment may need to be far shorter than normal patch cycles; exact timing depends on policy/IR and threat context. If the token was abused, this is no longer mere backlog remediation.
 
-### 14.2. Vulnerability phụ thuộc vendor không có patch
+### 14.2. Vendor Dependency Vulnerability Lacking a Patch
 
-**Finding:** một dependency có lỗ hổng trong thành phần legacy, upstream chưa phát hành bản sửa.
+**Finding:** a dependency has a vulnerability in a legacy component, and upstream has released no fix.
 
-Lựa chọn:
+Options:
 
-- Xác minh reachability, version, affected feature và threat intelligence.
-- Disable vulnerable feature hoặc áp segmentation/WAF policy nếu phù hợp và đã test.
-- Có roadmap thay thế/vá/chuyển nền tảng; không ghi “waiting for vendor” vô thời hạn.
-- Tài liệu hóa vendor ticket, status, phương án thay và giám sát.
-- Risk owner xử lý ngoại lệ/extension theo thẩm quyền; legal review nếu có nghĩa vụ.
-- Đặt **milestone tạm thời, review date và expiry** kể cả khi không có patch.
-- Sau khi có patch, kiểm thử regression và xác minh đúng toàn population.
+- Verify reachability, version, affected feature, and threat intelligence.
+- Disable the vulnerable feature or apply tested segmentation/WAF policies where appropriate.
+- Establish a roadmap to replace/patch/migrate platforms; never record "waiting for vendor" indefinitely.
+- Document vendor tickets, status, alternatives, and monitoring.
+- Risk owner handles exceptions/extensions under authority; legal review if obligations apply.
+- Set **interim milestones, review dates, and expiry** even without a patch.
+- Once patched, run regression tests and verify full population.
 
-Một compensating control có thể giảm rủi ro nhưng không tự loại vulnerability khỏi finding nếu root cause vẫn tồn tại.
+A compensating control reduces risk yet does not remove the vulnerability from the finding while the root cause remains.
 
-### 14.3. Logging/detection source lỗi
+### 14.3. Broken Logging/Detection Source
 
-**Finding:** security audit từ cloud account quan trọng không vào SIEM trong 12 giờ.
+**Finding:** security audit logs from a critical cloud account failed to reach the SIEM for 12 hours.
 
-- **Containment/mitigation:** phục hồi source/pipeline, tăng monitoring và kiểm tra các đường audit còn lại.
-- **Impact analysis:** xác định những khoảng thời gian không quan sát được, các hành vi nào có thể bị bỏ qua, liệu raw source còn phục hồi được không.
-- **Root-cause fix:** sửa configuration/IaC, connector permissions, parser và source heartbeat alerting.
-- **Verification:** tạo synthetic event có kiểm soát, xác nhận raw source → ingest → detection → alert/case, test mất nguồn.
-- **Closure:** không tuyên bố 12 giờ quá khứ đã được bảo đảm chỉ vì logging đã hoạt động trở lại.
+- **Containment/mitigation:** restore source/pipeline, heighten monitoring, and check remaining audit paths.
+- **Impact analysis:** identify unobservable intervals, actions potentially missed, and whether raw sources remain recoverable.
+- **Root-cause fix:** fix config/IaC, connector permissions, parsers, and source heartbeat alerting.
+- **Verification:** generate controlled synthetic events, verify raw source → ingest → detection → alert/case, test source loss.
+- **Closure:** never claim the past 12 hours were assured simply because logging resumed.
 
-Deadline nên phản ánh mức phơi nhiễm của blind spot, threat scenario và nghĩa vụ; **việc bật connector** chưa là bằng chứng detection effectiveness.
+Deadlines should reflect blind-spot exposure, threat scenarios, and obligations; **re-enabling the connector** is not yet proof of detection effectiveness.
 
-### 14.4. Disaster recovery test không đạt
+### 14.4. Failed Disaster Recovery Test
 
-**Finding:** restore thử không giải mã được bản backup, có nguy cơ không đạt RTO/RPO đã phê duyệt.
+**Finding:** a test restore failed to decrypt the backup, threatening approved RTO/RPO.
 
-- Risk owner xem mức ảnh hưởng theo BIA, dữ liệu, criticality và phương án recovery khác.
-- Có thể cần mitigation nhanh: kiểm tra key access, bản backup dự phòng, giảm shared failure domain.
-- Root-cause fix: key policy, replication, backup/restore automation, tài liệu runbook.
-- Evidence closure: restore đầy đủ với dữ liệu đại diện, validation nghiệp vụ và thời gian thực.
-- Một ticket "backup job green" không đủ đóng finding không giải mã được.
+- Risk owner assesses impact per BIA, data, criticality, and alternate recovery options.
+- Quick mitigations may be needed: verify key access, standby backups, reduce shared failure domains.
+- Root-cause fix: key policies, replication, backup/restore automation, runbooks.
+- Closure evidence: full restore with representative data, business validation, and actual timings.
+- A "backup job green" ticket cannot close a finding where decryption failed.
 
-Nếu tổ chức có cam kết khôi phục với khách hàng, cần xem cả nghĩa vụ hợp đồng và xử lý escalation phù hợp.
+If the organization holds recovery commitments to customers, check contractual obligations and escalate appropriately.
 
-### 14.5. Phát hiện ở third party
+### 14.5. Third-Party Findings
 
-**Finding:** SaaS hỗ trợ khách hàng có access control gap nhưng đội nội bộ không thể trực tiếp sửa nền tảng vendor.
+**Finding:** a customer-support SaaS has an access control gap that internal teams cannot directly patch on the vendor platform.
 
-- Ghi rõ **vendor action owner** và **customer risk owner**.
-- Yêu cầu vendor plan, mốc containment, khắc phục, test và evidence.
-- Xem xét giảm scope dữ liệu/quyền, tạm ngắt integration, dùng proxy hoặc dịch vụ thay thế.
-- Quản lý deadlines theo hợp đồng và chính sách nội bộ, giữ lịch sử vendor communication.
-- Không đánh dấu resolved chỉ vì vendor gửi email “fixed” nếu assurance yêu cầu evidence có độ tin cậy cao hơn.
-- Nếu vendor không đáp ứng, escalation tới procurement/legal/business owner và đánh giá exit.
+- Clearly designate **vendor action owner** and **customer risk owner**.
+- Require vendor plan, containment milestones, remediation, tests, and evidence.
+- Consider narrowing data/permission scope, pausing integrations, proxying, or switching services.
+- Manage deadlines per contract and internal policy; preserve vendor communication history.
+- Do not mark resolved merely because vendor emails "fixed" if assurance requires higher-confidence evidence.
+- If the vendor fails to respond, escalate to procurement/legal/business owner and evaluate exit.
 
-## 15. Quản trị deadline khi sự cố và compliance chồng lấn
+## 15. Governing Deadlines When Incidents and Compliance Overlap
 
-### 15.1. Phân biệt remediation ticket và incident response
+### 15.1. Distinguishing Remediation Tickets from Incident Response
 
-Một vulnerability có thể nằm trong backlog nhiều tuần, nhưng nếu có hành vi khai thác thực tế, workflow phải phối hợp với incident response:
+A vulnerability may sit in the backlog for weeks, yet if real exploitation occurs, the workflow must coordinate with incident response:
 
-- IR tập trung **detect, contain, eradicate, recover, preserve evidence, communicate**.
-- Remediation tập trung **giải quyết root cause hoặc control gap**, phòng ngừa tái diễn và xác minh hiệu lực.
-- Một incident có thể sinh nhiều findings, mỗi finding có owner và deadlines riêng.
-- IR timeline không tự thay cho remediation SLA; hai loại hồ sơ cần có liên kết.
+- IR focuses on **detect, contain, eradicate, recover, preserve evidence, communicate**.
+- Remediation focuses on **resolving root causes or control gaps**, preventing recurrence, and verifying effectiveness.
+- One incident can spawn multiple findings, each with its own owner and deadlines.
+- An IR timeline does not automatically replace remediation SLAs; both records must link.
 
-Khi incident commander đã cô lập hệ thống, vẫn cần xác nhận **điều kiện nào cần sửa để mở lại dịch vụ an toàn**. Nếu không, tổ chức có thể “recover” vào cùng cấu hình lỗi.
+Once the incident commander isolates a system, confirm **which conditions must be fixed before safely reopening the service**. Otherwise, the organization may "recover" back into the same vulnerable setup.
 
-### 15.2. Nghĩa vụ bên ngoài và risk acceptance
+### 15.2. External Obligations and Risk Acceptance
 
-Một tổ chức có thể chấp nhận **rủi ro kỹ thuật nội bộ** trong thẩm quyền phù hợp, nhưng không thể dùng quyết định đó để tự miễn một yêu cầu pháp lý đang áp dụng.
+An organization can accept **internal technical risk** under proper authority, yet cannot use that decision to waive an applicable legal requirement.
 
-Nếu finding liên quan thông báo sự cố, dữ liệu cá nhân, hồ sơ phải lưu hoặc điều khoản hợp đồng, cần:
+If a finding touches incident notification, personal data, mandatory records, or contract terms:
 
-1. Xác định nguồn nghĩa vụ và điều kiện áp dụng.
-2. Tách deadline **thông báo/khắc phục/chứng minh** nếu chúng khác nhau.
-3. Giao legal/compliance xác nhận cách tính và thẩm quyền.
-4. Lưu tất cả mốc sự kiện, nội dung thông báo và quyết định.
-5. Báo cáo trạng thái remediation và trạng thái compliance **riêng** khi cần.
+1. Identify the obligation source and applicability conditions.
+2. Separate **notification/remediation/attestation** deadlines if they differ.
+3. Have legal/compliance confirm calculation rules and authority.
+4. Record all event timestamps, notification contents, and decisions.
+5. Report remediation status and compliance status **separately** when required.
 
-### 15.3. Việc sửa có thể tạo rủi ro mới
+### 15.3. Fixing Can Introduce New Risk
 
-Một bản patch gấp có thể làm gián đoạn thanh toán, gây mất tính nhất quán dữ liệu hoặc ảnh hưởng business continuity. Cần chọn biện pháp theo rủi ro tổng thể:
+A rushed patch may disrupt payments, corrupt data consistency, or impair business continuity. Select measures based on overall risk:
 
-- Có canary/staging và rollback được kiểm chứng?
-- Có thể giảm exposure ngay bằng segmentation, permission reduction hoặc feature disable?
-- Có change window và thông tin khách hàng liên quan?
-- Có backup/restore, dữ liệu và kiểm thử nghiệp vụ đủ sẵn sàng?
-- Nếu rollout fail, incident/BC/DR plan đã được chuẩn bị?
+- Are canary/staging and verified rollbacks available?
+- Can exposure be reduced right away via segmentation, privilege reduction, or feature disabling?
+- Are change windows and customer communications aligned?
+- Are backup/restore, data, and business tests ready?
+- If rollout fails, is the incident/BC/DR plan prepared?
 
-**Hạn khắc phục không có nghĩa phải thực hiện thay đổi nguy hiểm không kiểm soát**. Nó tạo nhu cầu ra quyết định rõ ràng và đúng thẩm quyền về cách giảm rủi ro.
+**A remediation deadline never mandates reckless, uncontrolled changes.** It creates a need for clear, authorized decisions on how to reduce risk safely.
 
-## 16. Chương trình assurance liên tục cho remediation deadlines
+## 16. Continuous Assurance Program for Remediation Deadlines
 
-### 16.1. Chuỗi truy vết
+### 16.1. Traceability Chain
 
 ~~~mermaid
 flowchart TD
@@ -852,8 +852,8 @@ flowchart TD
     ACT --> TEST["Verification / retest"]
     TEST --> EVID["Evidence + reviewer"]
     EVID --> DEC{"Criterion met?"}
-    DEC -->|Đạt| CLOSE["Verified closure, SLA result"]
-    DEC -->|Chưa đạt| GAP["Finding still open + escalation"]
+    DEC -->|Yes| CLOSE["Verified closure, SLA result"]
+    DEC -->|No| GAP["Finding still open + escalation"]
     GAP --> ACT
     TRI --> MON["Deadline monitoring and exceptions"]
     MON --> GAP
@@ -861,146 +861,146 @@ flowchart TD
     DRIFT --> REQ
 ~~~
 
-### 16.2. Controls cần có cho chính quy trình remediation
+### 16.2. Controls Needed for the Remediation Process Itself
 
-| Control objective | Control/process | Test assurance | Evidence |
+| Control Objective | Control/Process | Assurance Test | Evidence |
 |---|---|---|---|
-| Không bỏ sót finding ưu tiên cao. | Intake từ scanner, audit, incident, vendor, bug bounty và GRC. | Cross-source reconciliation và sampling. | Source inventory, ticket IDs, dedupe logic. |
-| Hạn được gắn theo rủi ro. | Severity/priority rules và deadline contract. | Test nhiều risk scenarios với policy version. | Risk assessment, decisions, time fields. |
-| Không bỏ ticket không owner. | Mandatory owner và escalation. | Tạo finding thiếu owner trong sandbox/test data. | Workflow tests và alert/case. |
-| Hạn không bị dời âm thầm. | Immutable history hoặc audit trail cho changes. | Simulate revision không được duyệt. | Before/after values, approval và rejection. |
-| Items gần quá hạn được xử lý. | Due-soon và at-risk alerts. | Test notification và routing tới người chịu trách nhiệm. | Alert timeline, on-call/owner response. |
-| Ngoại lệ không tồn tại vô hạn. | Exception expiry và re-review. | Test exception expired. | Exception register, alert, decision. |
-| Không đóng khi chưa sửa. | Verification gate và required evidence. | Thử close ticket khi retest fail/thiếu. | Workflow rule test và audit. |
-| Không mất lịch sử breach. | Original due & revision history. | Close-late/reopen cases. | Historical snapshots, query tests. |
-| Báo cáo không thiên lệch. | Cohort due-date và open backlog cùng được tính. | Test denominator với open overdue. | Metric contract, raw cohort, calculation. |
-| Không tái phát. | Regression tests, policy as code và post-close monitoring. | Drift/reopen simulation theo scope. | CI/CD, runtime checks, recurrence records. |
+| Do not drop high-priority findings. | Intake from scanners, audits, incidents, vendors, bug bounty, and GRC. | Cross-source reconciliation and sampling. | Source inventory, ticket IDs, dedup logic. |
+| Deadlines set by risk. | Severity/priority rules and deadline contracts. | Test multiple risk scenarios against policy versions. | Risk assessments, decisions, time fields. |
+| No unowned tickets abandoned. | Mandatory owner and escalation. | Create ownerless finding in sandbox/test data. | Workflow tests and alerts/cases. |
+| Deadlines cannot shift silently. | Immutable history or audit trail for changes. | Simulate unapproved deadline revision. | Before/after values, approvals, and rejections. |
+| Approaching items acted upon. | Due-soon and at-risk alerts. | Test notifications and routing to accountable owners. | Alert timelines, on-call/owner responses. |
+| Exceptions never live forever. | Exception expiry and re-review. | Test expired exception handling. | Exception register, alerts, decisions. |
+| No closure before fixing. | Verification gates and required evidence. | Attempt closing ticket when retest fails/missing. | Workflow rule tests and audits. |
+| No loss of breach history. | Original due & revision history. | Close-late / reopen test cases. | Historical snapshots, query tests. |
+| Unbiased reporting. | Due-date cohorts and open backlog counted together. | Test denominator with open overdue items. | Metric contract, raw cohorts, calculations. |
+| No recurrence. | Regression tests, policy as code, post-close monitoring. | Drift/reopen simulations per scope. | CI/CD, runtime checks, recurrence records. |
 
-### 16.3. Tiêu chí đánh giá chất lượng chương trình
+### 16.3. Program Quality Assessment Criteria
 
-Một chương trình tốt phải chứng minh:
+A good program must prove:
 
-- Findings từ các nguồn trọng yếu được nhận diện và gắn risk/owner.
-- Deadline phù hợp nguồn nghĩa vụ, risk tier và thời điểm áp dụng.
-- Clock được tính chính xác và không thay do thao tác ticket.
-- Những rủi ro sắp/đã quá hạn được escalation tới đúng cấp.
-- Compensating controls có evidence và expiry.
-- Không có **verified closure giả** dựa trên ticket Done hoặc lời xác nhận.
-- Metrics báo cả **open overdue** và các mục hoàn tất trễ.
-- Retest thật sự xác nhận mức kiểm soát yêu cầu.
-- Những failures lặp lại dẫn tới sửa design/process và đánh giá risk mới.
+- Findings from critical sources are identified and assigned risk/owners.
+- Deadlines match obligation sources, risk tiers, and applicable timestamps.
+- Clocks are computed accurately and unaltered by ticket operations.
+- Approaching/overdue risks escalate to appropriate authority.
+- Compensating controls have evidence and expiry.
+- Zero **fake verified closures** based on Done tickets or verbal claims.
+- Metrics report both **open overdue** and late completions.
+- Retests genuinely confirm required control levels.
+- Repeated failures drive design/process fixes and new risk evaluations.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **Đặt deadline từ severity duy nhất.** CVSS/nhãn scanner không thay thế exposure, exploitability, business impact và nghĩa vụ áp dụng.
-2. **Dùng cùng SLA cho mọi finding.** Một secret lộ và một hardening recommendation có tính khẩn cấp khác nhau.
-3. **Làm mới đồng hồ khi chuyển ticket.** Đổi owner/tool không làm biến mất thời gian đã phơi nhiễm.
-4. **Tính hạn từ triage khi policy bắt đầu từ detection.** Làm sai kết quả và có thể bỏ thời gian phản ứng quan trọng.
-5. **Lẫn ngày làm việc và ngày lịch.** "7 ngày" có thể ra kết quả khác nhau nếu không có rule và timezone rõ.
-6. **Đánh dấu Done khi pull request merge.** Chưa deploy, retest hoặc xem population.
-7. **Coi containment là khắc phục tận gốc.** Biện pháp tạm có thể mất hiệu lực hoặc bị deploy ghi đè.
-8. **Cho rằng scanner sạch là bằng chứng đủ.** Scanner có thể mất visibility hoặc chưa kiểm tra các đường tấn công liên quan.
-9. **Che breach bằng extension.** Giữ original deadline và lịch sử phê duyệt.
-10. **Coi giấy ngoại lệ là compliant.** Risk acceptance không chứng minh control đã khắc phục, không tự miễn nghĩa vụ bên ngoài.
-11. **Đợi quá hạn mới escalation.** Dự báo at-risk và đặt lịch retest trước deadline.
-12. **Đếm on-time trên những mục đã đóng.** Bỏ các finding mở quá hạn khiến KPI lệch.
-13. **Xóa false positive không có evidence.** Làm mất tính truy vết của data quality và audit.
-14. **Dùng trung bình che đuôi dài.** Một số rủi ro Critical có thể tồn tại rất lâu dù mean thấp.
-15. **Không test lại khi fix có thể gây regression.** Retest phải gồm đường bypass, boundary và production behavior phù hợp.
-16. **Phân rã ticket để tránh quá hạn.** Parent finding/risk phải giữ lịch sử và coverage.
-17. **Coi vendor ticket là remediation.** Vendor plan chưa chứng minh outcome của khách hàng được bảo vệ.
-18. **Không tính delay do verification.** Nếu verified closure là tiêu chí, retest phải nằm trong kế hoạch thời gian.
-19. **Đổi severity cuối kỳ để làm đẹp báo cáo.** Reclassification cần nguồn và audit trail.
-20. **Không ghi residual risk khi đóng finding.** Một fix có thể đạt criterion nhưng vẫn còn attack paths ngoài scope cần quản trị riêng.
+1. **Setting deadlines from severity alone.** CVSS/scanner labels do not replace exposure, exploitability, business impact, and obligations.
+2. **Using the same SLA for every finding.** A leaked secret and a hardening recommendation carry different urgencies.
+3. **Resetting the clock when transferring tickets.** Changing owners/tools does not erase exposure duration.
+4. **Starting the clock at triage when policy starts at detection.** Skews metrics and sacrifices critical response time.
+5. **Confusing business days and calendar days.** "7 days" yields different results without explicit rules and timezones.
+6. **Marking Done on pull request merge.** Not yet deployed, retested, or checked across population.
+7. **Treating containment as root-cause remediation.** Temporary measures can expire or be overwritten by deployments.
+8. **Assuming a clean scanner is sufficient evidence.** Scanners may lack visibility or miss relevant attack paths.
+9. **Hiding breaches via extensions.** Preserve original deadlines and approval histories.
+10. **Treating exception paperwork as compliant.** Risk acceptance does not prove controls are fixed or waive external duties.
+11. **Waiting until overdue to escalate.** Forecast at-risk items and schedule retests before deadlines.
+12. **Measuring on-time only on closed items.** Dropping open overdue findings skews KPIs.
+13. **Deleting false positives without evidence.** Destroys data-quality and audit traceability.
+14. **Using averages to hide long tails.** A few Critical risks may linger very long despite a low mean.
+15. **Not retesting when fixes can cause regressions.** Retests must cover bypasses, boundaries, and production behavior.
+16. **Splitting tickets to dodge overdue status.** Parent findings/risks must keep history and coverage.
+17. **Treating vendor tickets as remediation.** Vendor plans do not prove customer outcomes are protected.
+18. **Ignoring verification lead time.** If verified closure is the criterion, retesting must fit inside the schedule.
+19. **Changing severity at period end to polish reports.** Reclassification needs sources and audit trails.
+20. **Omitting residual risk when closing findings.** A fix may meet criteria while out-of-scope attack paths require separate governance.
 
-## 18. Bài tập tình huống: quyết định và báo cáo deadline
+## 18. Case Exercise: Deadline Decisions and Reporting
 
-### 18.1. Dữ liệu giả định
+### 18.1. Hypothetical Data
 
-Tổ chức có bốn findings trong tháng 11/2026; policy giả định:
+An organization has four findings in November 2026; hypothetical policy states:
 
-- P1: verified closure trong **7 × 24 giờ**.
-- P2: verified closure trong **30 × 24 giờ**.
-- P3: verified closure trong **60 × 24 giờ**.
-- Containment và IR targets là chỉ tiêu riêng.
-- Thời gian tính từ clock_start_at, được lưu UTC.
+- P1: verified closure within **7 × 24 hours**.
+- P2: verified closure within **30 × 24 hours**.
+- P3: verified closure within **60 × 24 hours**.
+- Containment and IR targets are separate metrics.
+- Time runs from `clock_start_at`, stored in UTC.
 
-| ID | Mức | Clock start | Deadline theo policy | Diễn biến |
+| ID | Tier | Clock start | Policy deadline | Timeline |
 |---|---|---|---|---|
-| **F-101** | P1 | 01/11 10:00 | 08/11 10:00 | Fix deploy 07/11 18:00; test pass 08/11 09:30. |
-| **F-102** | P1 | 01/11 10:00 | 08/11 10:00 | Fix deploy 07/11 17:00; test fail 08/11 09:00; retest pass 08/11 15:00. |
-| **F-103** | P2 | 03/11 08:00 | 03/12 08:00 | Vendor chưa cung cấp patch; có tường lửa bù trừ nhưng chưa test đầy đủ. |
-| **F-104** | P3 | 05/11 12:00 | 04/01/2027 12:00 | Không còn affected asset do dịch vụ đã decommission, cần xác minh thực tế. |
+| **F-101** | P1 | 11/01 10:00 | 11/08 10:00 | Fix deployed 11/07 18:00; test passed 11/08 09:30. |
+| **F-102** | P1 | 11/01 10:00 | 11/08 10:00 | Fix deployed 11/07 17:00; test failed 11/08 09:00; retest passed 11/08 15:00. |
+| **F-103** | P2 | 11/03 08:00 | 12/03 08:00 | Vendor has not provided patch; compensating firewall exists but untested fully. |
+| **F-104** | P3 | 11/05 12:00 | 01/04/2027 12:00 | No affected asset remains as service was decommissioned; needs actual verification. |
 
-### 18.2. Câu hỏi
+### 18.2. Questions
 
-1. Với tiêu chí verified closure, F-101 và F-102 đạt hạn hay không?
-2. F-103 có thể được đóng khi vendor gửi email "patch scheduled" không? Vì sao?
-3. Với F-103, cần những tài liệu nào nếu business owner đề xuất gia hạn?
-4. F-104 cần bằng chứng gì trước khi kết luận resolved by verified removal?
-5. Nếu 10 findings đến hạn tháng 11 có 6 verified on time, 2 verified late, 2 còn mở quá hạn, on-time rate nên tính thế nào?
-6. Hãy xác định ba alert cần có để phát hiện finding **at risk** trước deadline.
-7. Nếu team chuyển F-102 sang ticket mới ngày 07/11, có nên cho clock bắt đầu lại không?
-8. Một threat scenario thay đổi khiến F-103 trở thành P1; cần xử lý deadline và audit trail thế nào?
-9. Viết điều kiện nghiệm thu cho remediation về IAM privilege escalation hoặc log-source outage.
-10. Soạn một executive summary nêu critical overdue, verified late, exception status, risk impact và owner.
+1. Under verified closure criteria, did F-101 and F-102 meet their deadlines?
+2. Can F-103 be closed when the vendor emails "patch scheduled"? Why or why not?
+3. For F-103, what documents are needed if the business owner requests an extension?
+4. What evidence does F-104 need before concluding resolved by verified removal?
+5. If 10 findings due in November had 6 verified on time, 2 verified late, and 2 still open overdue, how should the on-time rate be calculated?
+6. Identify three alerts needed to catch **at-risk** findings before deadline.
+7. If the team moves F-102 to a new ticket on 11/07, should the clock restart?
+8. A threat scenario changes, elevating F-103 to P1; how should deadlines and the audit trail be handled?
+9. Write acceptance criteria for remediating an IAM privilege escalation or log-source outage.
+10. Draft an executive summary listing critical overdue items, verified late items, exception status, risk impact, and owners.
 
-### 18.3. Gợi ý đáp án
+### 18.3. Suggested Answers
 
-- **F-101:** verified 08/11 09:30, trước hạn 10:00 → **on time**, nếu evidence và reviewer phù hợp.
-- **F-102:** verified 08/11 15:00 → **late 5 giờ**; deploy sớm không thay trạng thái.
-- **F-103:** **open**, vì kế hoạch vendor và firewall chưa được kiểm chứng không đủ để đóng; cần kế hoạch khắc phục, compensating control tests, owner, risk decision, expiry và deadlines có căn cứ.
-- **F-104:** chỉ resolved theo decommission khi inventory, DNS/network routes, IAM/keys, data/backup dependencies và sự vắng mặt của asset trong scope đã được xác minh; không suy từ việc CMDB thiếu record.
-- **On-time rate:** 6/10 = **60%** đối với cohort deadline gốc. Hai mục còn mở đã quá hạn phải ở mẫu số, không được bỏ.
-- **Reclassification:** giữ priority và deadline cũ trong lịch sử; tạo quyết định mới với lý do, ngày hiệu lực và deadline/IR actions tương ứng policy; không âm thầm dùng severity mới để xóa breach trước đó.
+- **F-101:** verified 11/08 09:30, before 10:00 deadline → **on time**, if evidence and reviewer are appropriate.
+- **F-102:** verified 11/08 15:00 → **5 hours late**; early deployment does not change verdict.
+- **F-103:** **open**, because vendor plans and unverified firewalls cannot close it; needs remediation plan, compensating control tests, owner, risk decision, expiry, and justified deadlines.
+- **F-104:** resolved by decommission only when inventory, DNS/network routes, IAM/keys, data/backup dependencies, and absence of in-scope assets are verified—not inferred from a missing CMDB record.
+- **On-time rate:** 6/10 = **60%** for the original-deadline cohort. The two still-open overdue items stay in the denominator, never omitted.
+- **Reclassification:** retain old priority and deadline in history; create a new decision with rationale, effective date, and policy-aligned deadline/IR actions; never quietly use new severity to erase prior breaches.
 
-## 19. Checklist quản lý Remediation deadline
+## 19. Remediation Deadline Management Checklist
 
-- [ ] Finding có ID ổn định, nguồn, security requirement/control, affected assets và business owner.
-- [ ] Phạm vi, điều kiện quan sát, khả năng khai thác và tác động được đánh giá, không dựa riêng một điểm scanner.
-- [ ] Policy/hợp đồng/nghĩa vụ tạo deadline được ghi với phiên bản và điều kiện áp dụng.
-- [ ] Clock start, deadline, timezone, duration type và completion criterion được định nghĩa.
-- [ ] Tách mục tiêu triage, containment, mitigation, implementation, retest và verified closure nếu cần.
-- [ ] Original deadline và current approved deadline đều được giữ.
-- [ ] Severity/priority history và deadline revisions có approval, rationale và timestamps.
-- [ ] Action plan có root cause, containment, rollout, owner, dependencies và acceptance tests.
-- [ ] Có buffer thời gian cho retest và khả năng test fail.
-- [ ] Controls tạm thời có evidence, người giám sát, điều kiện hết hiệu lực và kế hoạch thay thế.
-- [ ] Nếu không đáp ứng hạn, escalation được thực hiện trước hoặc ngay khi cần theo rủi ro.
-- [ ] Risk acceptance/exception chỉ được áp dụng trong thẩm quyền, có phạm vi và expiry; không xóa finding chưa sửa.
-- [ ] Các nghĩa vụ bên ngoài được legal/compliance xem xét khi có chồng lấn.
-- [ ] Tiến độ và blockers được cập nhật; có cảnh báo at risk, due soon và overdue.
-- [ ] Verification xác minh đúng toàn population, không chỉ CI PASS hoặc một asset.
-- [ ] Finding chỉ VERIFIED_CLOSED khi đạt criteria, evidence đủ và reviewer xác nhận.
-- [ ] Retest fail hoặc thiếu telemetry không bị coi là completed.
-- [ ] False positive, decommission, accepted risk và verified fix có trạng thái phân biệt.
-- [ ] Báo cáo on-time dùng cohort deadline nhất quán và có open overdue trong mẫu số.
-- [ ] Có dashboard overdue count/age, original breach history, risk tier, owner và business service.
-- [ ] Data pipeline kiểm tra timestamp, timezone, duplicate, missing owner, revision và reopen.
-- [ ] Báo cáo nêu rõ limitations, gaps, residual risk, pending verification và exceptions.
-- [ ] Findings tái phát được liên kết với root cause, regression tests và bài học vận hành.
-- [ ] Reviewer độc lập có thể truy từ claim đúng hạn tới timeline, evidence và quyết định.
-- [ ] Kết quả được tái đánh giá khi control, tài sản, threat hoặc nghĩa vụ thay đổi.
+- [ ] Findings have stable IDs, sources, security requirements/controls, affected assets, and business owners.
+- [ ] Scope, observed conditions, exploitability, and impact are evaluated rather than relying on one scanner score.
+- [ ] Policies/contracts/obligations setting deadlines are recorded with versions and applicability conditions.
+- [ ] Clock start, deadline, timezone, duration type, and completion criteria are defined.
+- [ ] Triage, containment, mitigation, implementation, retest, and verified closure targets are separated where needed.
+- [ ] Both original deadline and current approved deadline are preserved.
+- [ ] Severity/priority history and deadline revisions record approvals, rationale, and timestamps.
+- [ ] Action plans include root cause, containment, rollout, owner, dependencies, and acceptance tests.
+- [ ] Buffer time exists for retesting and potential test failures.
+- [ ] Interim controls have evidence, monitor owner, expiry conditions, and replacement plans.
+- [ ] Escalations happen prior to or immediately upon missed deadlines per risk.
+- [ ] Risk acceptance/exceptions apply only within authority, with scope and expiry; never erase unfixed findings.
+- [ ] Legal/compliance reviews overlapping external obligations.
+- [ ] Progress and blockers stay updated; at-risk, due-soon, and overdue alerts exist.
+- [ ] Verification covers full population, not just CI PASS or one asset.
+- [ ] Findings reach VERIFIED_CLOSED only when criteria pass, evidence suffices, and reviewer confirms.
+- [ ] Failed retests or missing telemetry are never counted as completed.
+- [ ] False positive, decommission, accepted risk, and verified fix keep distinct statuses.
+- [ ] On-time reporting uses consistent deadline cohorts including open overdue items in the denominator.
+- [ ] Dashboards show overdue counts/ages, original breach history, risk tiers, owners, and business services.
+- [ ] Data pipelines check timestamps, timezones, duplicates, missing owners, revisions, and reopens.
+- [ ] Reports clearly disclose limitations, gaps, residual risk, pending verification, and exceptions.
+- [ ] Recurring findings link to root causes, regression tests, and operational lessons.
+- [ ] Independent reviewers can trace from on-time claims to timelines, evidence, and decisions.
+- [ ] Results are re-evaluated when controls, assets, threats, or obligations change.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Remediation deadline khác containment deadline và verification deadline ở điểm nào?
-2. Vì sao một vulnerability có CVSS cao không mặc nhiên có cùng deadline trên mọi hệ thống?
-3. Có thể dùng thời điểm ticket tạo làm clock start nếu policy quy định bắt đầu từ phát hiện không?
-4. Điều gì xảy ra khi bản sửa deploy trước hạn nhưng retest pass sau hạn?
-5. Tại sao phải lưu đồng thời original deadline và approved current deadline?
-6. Risk acceptance có thể tự miễn một deadline pháp lý hoặc biến finding đang mở thành verified closed không?
-7. Khi dùng 7 ngày lịch, timezone và time-of-day ảnh hưởng kết quả ra sao?
-8. Vì sao “waiting for vendor” không phải lý do để dừng quản trị một risk Critical?
-9. Một security logging source được bật trở lại có khôi phục được bằng chứng đã mất trong 12 giờ trước không?
-10. Khi nào một finding được resolved by verified decommission thay vì repaired?
-11. Vì sao tỷ lệ đúng hạn dựa trên findings đã đóng có thể đánh giá sai backlog quá hạn?
-12. Một service owner đóng ticket sau khi sửa nhưng không có negative test; reviewer cần làm gì?
-13. Những control nào giúp phát hiện việc dời deadline không được phê duyệt trong ticketing system?
-14. Hãy mô tả một compensating control có thể kiểm chứng cho hệ thống legacy chưa có patch.
-15. Nếu severity thay đổi từ P2 sang P1, cần giữ những mốc và quyết định nào?
-16. Hãy thiết kế một dashboard có on-time closure, overdue backlog, deadline revision, verification lag và exception expiry.
-17. Với một phát hiện IAM bypass, viết hai acceptance criteria: một cho containment và một cho root-cause remediation.
-18. Hãy dựng một assurance case ngắn giải thích tại sao finding đã khắc phục đúng hạn, gồm claim, timeline, evidence, reviewer và limitations.
+1. How does a remediation deadline differ from a containment deadline and a verification deadline?
+2. Why does a high-CVSS vulnerability not automatically get the same deadline on every system?
+3. Can ticket creation time serve as clock start if policy starts from detection?
+4. What happens when a fix deploys before the deadline but retesting passes after the deadline?
+5. Why must both original deadline and approved current deadline be stored?
+6. Can risk acceptance waive a legal deadline or turn an open finding into verified closed?
+7. When using 7 calendar days, how do timezones and time-of-day affect results?
+8. Why is "waiting for vendor" no reason to stop governing a Critical risk?
+9. Does re-enabling a security logging source recover evidence lost during the prior 12 hours?
+10. When is a finding resolved by verified decommission instead of repaired?
+11. Why do on-time rates based solely on closed findings misrepresent overdue backlogs?
+12. A service owner closes a ticket after fixing without negative tests; what should the reviewer do?
+13. Which controls help detect unapproved deadline extensions in a ticketing system?
+14. Describe a testable compensating control for an unpatched legacy system.
+15. If severity changes from P2 to P1, which timestamps and decisions must be preserved?
+16. Design a dashboard displaying on-time closure, overdue backlog, deadline revisions, verification lag, and exception expiry.
+17. For an IAM bypass finding, write two acceptance criteria: one for containment and one for root-cause remediation.
+18. Construct a short assurance case explaining why a finding was remediated on time, including claim, timeline, evidence, reviewer, and limitations.
 
-**Điểm cốt lõi:** **Remediation deadline là cam kết giảm rủi ro được đo bằng sự kiện, thời gian và kết quả có thể kiểm chứng**. Một ngày đến hạn chỉ có ý nghĩa khi biết bắt đầu từ đâu, áp dụng theo nguồn nào, yêu cầu hoàn thành điều gì và bằng chứng xác nhận ra sao. Trong security assurance, phải **giữ nguyên lịch sử hạn gốc, tách containment khỏi verified remediation, công bố findings quá hạn và ngoại lệ, thử nghiệm lại kết quả** để không biến quản lý rủi ro thành việc dời ngày trên ticket.
+**Key takeaway:** **A remediation deadline is a risk-reduction commitment measured by events, time, and verifiable outcomes.** A due date is meaningful only when you know where it starts, which source mandates it, what constitutes completion, and how evidence confirms it. In security assurance, **preserve original deadline history, separate containment from verified remediation, report overdue findings and exceptions transparently, and retest outcomes** so risk management never degenerates into pushing dates on tickets.

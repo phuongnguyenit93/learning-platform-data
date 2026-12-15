@@ -1,20 +1,20 @@
-# Token claims: từ thông tin trong token đến quyết định phân quyền an toàn
+# Token claims: from token data to safe authorization decisions
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **claim** là gì, claim đến từ đâu và vì sao một claim chỉ đáng tin khi token đã được xác minh đúng cách.
-- Phân biệt claim về danh tính, tính hợp lệ của token, phạm vi được ủy quyền và ngữ cảnh nghiệp vụ; phân biệt **access token**, **ID token** và **refresh token**.
-- Đọc và kiểm tra các claim phổ biến như `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `scope` và các claim riêng như `tenant_id`, `roles`.
-- Chuyển claim thành dữ liệu đầu vào cho quyết định **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền trên từng đối tượng và ranh giới tenant.
-- Thiết kế xử lý khi claim đã cũ, quyền thay đổi, token bị thu hồi hoặc một token hợp lệ được dùng sai mục đích.
+- Explain what a **claim** is, where claims come from, and why a claim is only trustworthy once the token has been properly verified.
+- Distinguish claims related to identity, token validity, delegated scope, and business context; distinguish **access token**, **ID token**, and **refresh token**.
+- Read and validate common claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `scope`, and custom claims such as `tenant_id` and `roles`.
+- Translate claims into inputs for **subject – action – resource – context** decisions, combining RBAC, ABAC, per-object permissions, and tenant boundaries.
+- Design handling for stale claims, permission changes, revoked tokens, or a valid token used for the wrong purpose.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, token claims là điểm nối giữa **xác thực** (ai đang gửi yêu cầu, token có đáng tin không) và **phân quyền** (chủ thể này có được thực hiện hành động cụ thể trên tài nguyên cụ thể, trong ngữ cảnh hiện tại hay không). Hai quyết định cần được thực hiện riêng, đặc biệt ở phía server.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, token claims bridge **authentication** (who is making the request, whether the token is trustworthy) and **authorization** (whether this subject is allowed to perform a specific action on a specific resource in the current context). Both decisions must be executed separately, especially on the server side.
 
-## 2. Claim là gì và nằm ở đâu?
+## 2. What is a claim and where does it live?
 
-**Claim** là một phát biểu có cấu trúc về chủ thể, token hoặc ngữ cảnh, thường có dạng cặp *tên – giá trị*. Ví dụ:
+A **claim** is a structured statement about a subject, token, or context, typically formatted as a *name–value* pair. For example:
 
 ```json
 {
@@ -24,9 +24,9 @@ Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, token claims là điểm n
 }
 ```
 
-Những giá trị này có thể cho biết *ai* đang gọi API, token được cấp cho *API nào* và *phạm vi quyền đã được cấp*. Chúng **không tự mình chứng minh** yêu cầu truy cập đã được cho phép. API vẫn phải xác minh nguồn phát hành token và áp dụng chính sách lên tài nguyên thật.
+These values may indicate *who* is calling the API, *which API* the token was issued for, and *what permission scope was granted*. They **do not by themselves prove** that the access request is allowed. The API must still verify the token issuer and apply policy against the actual resource.
 
-Một định dạng thường gặp của access token là **JWT** (JSON Web Token). JWT dạng được ký, thường là JWS, chứa ba phần được nối bằng dấu chấm:
+A common access token format is **JWT** (JSON Web Token). A signed JWT, usually a JWS, contains three parts joined by dots:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
@@ -34,23 +34,23 @@ BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 
 ```mermaid
 flowchart LR
-    A[JWT nhận từ client] --> B[Kiểm tra chữ ký và ràng buộc token]
-    B --> C[Claims đã xác minh]
-    C --> D[Đọc tài nguyên và ngữ cảnh đáng tin]
-    D --> E{Chính sách cho phép?}
-    E -->|Có| F[Thực hiện hành động]
-    E -->|Không| G[Từ chối]
+    A[JWT received from client] --> B[Verify signature and token constraints]
+    B --> C[Verified claims]
+    C --> D[Read trusted resource and context]
+    D --> E{Policy allows?}
+    E -->|Yes| F[Execute action]
+    E -->|No| G[Deny]
 ```
 
-- **Header** mô tả cách token được bảo vệ, ví dụ `alg` và `kid`; các giá trị này là dữ liệu đầu vào chưa đáng tin cho đến khi được kiểm tra theo cấu hình của server.
-- **Payload** chứa claims. Base64URL chỉ là cách mã hóa biểu diễn; bất kỳ ai cầm JWT thông thường đều có thể đọc payload. **JWT được ký không mặc nhiên được mã hóa bí mật**.
-- **Signature** cho phép bên nhận kiểm tra tính toàn vẹn và nguồn ký theo thuật toán, khóa và quan hệ tin cậy đã cấu hình. Việc tách payload hoặc giải mã Base64URL **không phải** là xác minh token.
+- **Header** describes how the token is protected, such as `alg` and `kid`; these values are untrusted inputs until validated against server configuration.
+- **Payload** holds the claims. Base64URL is merely a representation encoding; anyone holding a standard JWT can read its payload. **A signed JWT is not encrypted for confidentiality by default.**
+- **Signature** allows the recipient to verify integrity and signing source according to configured algorithms, keys, and trust relationships. Splitting the payload or decoding Base64URL **is not** token verification.
 
-Không phải access token nào cũng là JWT. **Opaque token** thường là chuỗi không tự mang claims có thể đọc được; API tra cứu hoặc introspect token tại dịch vụ phát hành để lấy thông tin và trạng thái hợp lệ. Dù dùng định dạng nào, kết quả xác minh phải trở thành dữ liệu đầu vào đã được kiểm soát trước khi phân quyền.
+Not every access token is a JWT. An **opaque token** is typically a string that does not carry readable claims itself; the API looks up or introspects the token at the issuing service to retrieve metadata and validity status. Regardless of format, verification results must become controlled inputs before authorization.
 
-## 3. Ví dụ một access token đã xác minh
+## 3. Example of a verified access token
 
-Payload minh họa bên dưới giả định access token được phát hành cho API quản lý tài liệu. Các mốc thời gian Unix chỉ dùng để minh họa cấu trúc, không dùng làm token thực tế.
+The illustrative payload below assumes an access token issued for a document management API. Unix timestamps are used solely to illustrate structure, not as a real token.
 
 ```json
 {
@@ -68,78 +68,78 @@ Payload minh họa bên dưới giả định access token được phát hành 
 }
 ```
 
-Server chỉ được sử dụng payload này sau khi đã xác minh chữ ký và các điều kiện liên quan. Các claim riêng như `tenant_id` và `roles` có ý nghĩa **theo hợp đồng do hệ thống phát hành token và API thống nhất**; chúng không phải claim phân quyền chuẩn áp dụng cho mọi nhà cung cấp danh tính.
+The server may only use this payload after verifying the signature and associated conditions. Custom claims like `tenant_id` and `roles` derive their meaning **from a contract agreed upon by the token issuer and the API**; they are not universal authorization claims applicable across all identity providers.
 
-### 3.1. Nhóm claim xác định token có hợp lệ cho API không
+### 3.1. Claims determining whether a token is valid for the API
 
-| Claim | Ý nghĩa | Kiểm tra ở API |
+| Claim | Meaning | API check |
 | --- | --- | --- |
-| `iss` (issuer) | Bên phát hành token | So khớp chính xác với issuer tin cậy đã cấu hình. |
-| `aud` (audience) | Bên nhận mà token hướng đến; có thể là chuỗi hoặc mảng | Phải chứa định danh audience của API hiện tại theo quy tắc thư viện và cấu hình; không dùng token dành cho API khác. |
-| `exp` (expiration) | Thời điểm token hết hạn | Từ chối token đã hết hạn; chỉ cho phép độ lệch đồng hồ nhỏ có kiểm soát. |
-| `nbf` (not before) | Thời điểm sớm nhất token được chấp nhận | Từ chối token chưa đến thời điểm hiệu lực. |
-| `iat` (issued at) | Thời điểm phát hành | Kiểm tra tính hợp lý, giới hạn tuổi token nếu chính sách yêu cầu; `iat` không thay cho `exp`. |
-| `jti` (JWT ID) | Định danh của một token | Dùng hỗ trợ theo dõi, phát hiện phát lại hoặc danh sách thu hồi **nếu** server thực sự duy trì trạng thái tương ứng. |
+| `iss` (issuer) | Party that issued the token | Exact match against configured trusted issuer. |
+| `aud` (audience) | Intended recipient(s) of the token; may be a string or an array | Must contain the current API's audience identifier per library rules and configuration; reject tokens meant for other APIs. |
+| `exp` (expiration) | Time when the token expires | Reject expired tokens; allow only small, controlled clock skew. |
+| `nbf` (not before) | Earliest time the token may be accepted | Reject tokens before their effective time. |
+| `iat` (issued at) | Issuance timestamp | Sanity check and enforce max token age if required by policy; `iat` does not replace `exp`. |
+| `jti` (JWT ID) | Unique identifier for a token | Supports tracking, replay detection, or revocation lists **if** the server actually maintains corresponding state. |
 
-`iss`, `aud`, `exp`, `nbf` và `iat` là các tên claim đăng ký trong JWT; không phải claim nào cũng bắt buộc ở mọi JWT theo định dạng gốc. **API phải quy định tập claim bắt buộc cho loại token mình chấp nhận**, thay vì mặc định token thiếu `aud` hoặc `exp` vẫn dùng được. Với OAuth 2.0 JWT access token theo profile tương ứng, các yêu cầu cụ thể còn phụ thuộc profile và nhà phát hành.
+`iss`, `aud`, `exp`, `nbf`, and `iat` are registered claim names in JWT; not every claim is mandatory in all raw JWTs by specification. **The API must define the required set of claims for the token type it accepts**, rather than assuming a token missing `aud` or `exp` is still usable. For OAuth 2.0 JWT access tokens under a given profile, specific requirements also depend on the profile and issuer.
 
-### 3.2. Nhóm claim mô tả chủ thể và phạm vi quyền
+### 3.2. Claims describing subject and permission scope
 
-| Claim | Công dụng thường gặp | Giới hạn cần nhớ |
+| Claim | Common usage | Limitations to remember |
 | --- | --- | --- |
-| `sub` (subject) | Định danh chủ thể mà token nói đến | Có thể là người dùng hoặc service tùy loại token; không suy diễn luôn là người dùng. Giá trị phải được hiểu trong phạm vi issuer. |
-| `client_id`, `azp` | Định danh ứng dụng/client được ủy quyền theo từng profile | Không đồng nghĩa người dùng, không chứng minh client có mọi quyền của `sub`. |
-| `scope` hoặc `scp` | Các phạm vi được cấp, ví dụ `documents:read` | Quy ước cách biểu diễn tùy issuer; scope là giới hạn được cấp cho token, **không phải** bằng chứng có quyền với mọi tài liệu. |
-| `roles`, `permissions` | Vai trò hoặc quyền do hệ thống tự định nghĩa | Phải biết role áp dụng ở tenant/tài nguyên nào, phiên bản chính sách nào; không nhận chuỗi `admin` chung chung cho mọi nơi. |
-| `tenant_id`, `org_id` | Tenant hoặc tổ chức mà token được cấp để hoạt động | Cần kiểm tra với tenant thực của tài nguyên và tư cách thành viên còn hiệu lực. |
-| `auth_time`, `acr`, `amr` | Thời điểm và mức/phương thức xác thực, tùy profile | Hữu ích cho chính sách yêu cầu xác thực gần đây hoặc xác thực mạnh; không thay cho kiểm tra quyền tài nguyên. |
-| `cnf` | Thông tin ràng buộc token với khóa hoặc bên gửi trong một số profile | Chỉ có tác dụng chống lạm dụng token bị sao chép khi API thực thi cơ chế xác minh bên gửi tương ứng. |
+| `sub` (subject) | Identifier of the subject the token refers to | May be a user or a service depending on token type; do not assume it is always a user. Value must be interpreted within the issuer scope. |
+| `client_id`, `azp` | Identifier of the authorized application/client per profile | Not synonymous with user; does not prove the client holds all permissions of `sub`. |
+| `scope` or `scp` | Granted scopes, e.g. `documents:read` | Representation convention depends on issuer; scope is a limit granted to the token, **not** proof of permission on every document. |
+| `roles`, `permissions` | System-defined roles or permissions | Must know which tenant/resource and policy version the role applies to; never accept a generic `admin` string globally. |
+| `tenant_id`, `org_id` | Tenant or organization for which the token was issued | Must be checked against the resource's actual tenant and active membership. |
+| `auth_time`, `acr`, `amr` | Authentication time and level/methods, depending on profile | Useful for policies requiring recent or strong authentication; does not replace resource permission checks. |
+| `cnf` | Information binding the token to a key or sender in certain profiles | Only prevents misuse of copied tokens when the API enforces the corresponding sender-verification mechanism. |
 
-Tên `scope`, `scp`, `roles`, `permissions` và `tenant_id` không có cùng ngữ nghĩa ở mọi hệ thống. Trước khi lập trình, đội phát hành token và đội API cần thống nhất **schema, kiểu dữ liệu, nguồn cấp quyền, phạm vi tenant, thời hạn và quy tắc cập nhật**. Nếu cần tên claim tùy biến có khả năng tránh xung đột, có thể dùng tên theo namespace đã được quy ước.
+Names like `scope`, `scp`, `roles`, `permissions`, and `tenant_id` do not carry identical semantics across all systems. Before coding, the token-issuing team and the API team must agree on **schema, data types, authorization sources, tenant scope, lifetimes, and update rules**. If collision-resistant custom claim names are needed, use a defined namespace convention.
 
-### 3.3. Ba loại token thường dễ bị nhầm
+### 3.3. Three commonly confused token types
 
-| Loại token | Mục đích chính | Bên nên sử dụng | Sai lầm cần tránh |
+| Token type | Primary purpose | Intended consumer | Pitfall to avoid |
 | --- | --- | --- | --- |
-| **Access token** | Gọi tài nguyên/API trong phạm vi được cấp | Resource server/API phù hợp `aud` | Coi scope là quyền truy cập tất cả object. |
-| **ID token** | Truyền thông tin về phiên xác thực cho OAuth/OIDC client | Ứng dụng client được chỉ định trong `aud` | Gửi ID token đến API thay cho access token. |
-| **Refresh token** | Xin access token mới từ authorization server | Client và token endpoint theo luồng được cấp phép | Dùng refresh token để gọi resource API hoặc đưa vào log. |
+| **Access token** | Call resources/APIs within granted scope | Resource server/API matching `aud` | Treating scope as access to all objects. |
+| **ID token** | Convey authentication session info to an OAuth/OIDC client | Client application specified in `aud` | Sending an ID token to an API instead of an access token. |
+| **Refresh token** | Request a new access token from the authorization server | Client and token endpoint in authorized flows | Using a refresh token to call resource APIs or logging it. |
 
-Một API cần phân biệt **token type**, issuer, audience và mục đích sử dụng theo profile/cấu hình. Việc một ID token cũng là JWT có `sub`, chữ ký hợp lệ và `exp` chưa hết hạn không biến nó thành access token hợp lệ đối với API đó.
+An API must distinguish **token type**, issuer, audience, and intended usage according to profile/configuration. The fact that an ID token is also a JWT with `sub`, a valid signature, and an unexpired `exp` does not make it a valid access token for that API.
 
-## 4. Từ claim đến quyết định authorization
+## 4. From claims to authorization decisions
 
-Trong hệ thống phân quyền, một yêu cầu thường có bốn thành phần:
+In an authorization system, a request typically has four components:
 
 ```text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ```
 
-Giả sử `user_42` gọi `GET /documents/doc_91` với access token của `tenant_A`:
+Suppose `user_42` calls `GET /documents/doc_91` with an access token for `tenant_A`:
 
-| Thành phần | Lấy từ đâu? | Ví dụ |
+| Component | Where does it come from? | Example |
 | --- | --- | --- |
-| **Subject** | Principal được tạo từ token **đã xác minh**, kết hợp dữ liệu tài khoản cần thiết | `issuer=https://identity.example.com`, `sub=user_42` |
-| **Action** | Route và thao tác do server định nghĩa | `documents:read` |
-| **Resource** | Bản ghi server tra từ `doc_91` và quan hệ sở hữu | `doc_91`, `tenant_id=tenant_A`, `owner_id=user_88` |
-| **Context** | Thành viên tenant hiện tại, trạng thái tài nguyên, thời gian, chính sách | Thành viên đang hoạt động; tài liệu chưa bị khóa |
+| **Subject** | Principal created from a **verified** token, combined with required account data | `issuer=https://identity.example.com`, `sub=user_42` |
+| **Action** | Route and operation defined by the server | `documents:read` |
+| **Resource** | Record looked up by the server from `doc_91` and ownership relations | `doc_91`, `tenant_id=tenant_A`, `owner_id=user_88` |
+| **Context** | Current tenant membership, resource status, time, policy | Active membership; document not locked |
 
-Quyết định có thể yêu cầu đồng thời:
+The decision may simultaneously require:
 
-1. Token hợp lệ cho API hiện tại và có scope `documents:read`.
-2. Chủ thể có tư cách thành viên còn hiệu lực trong tenant chứa tài liệu.
-3. Tenant trong token phù hợp với tenant của tài nguyên (nếu access token được cấp theo tenant).
-4. Chính sách RBAC/ABAC hiện tại cho phép hành động; có thể có thêm kiểm tra quyền trên từng object hoặc quyền của chủ sở hữu.
+1. Token valid for the current API with the `documents:read` scope.
+2. Subject holds active membership in the tenant containing the document.
+3. Tenant in the token matches the resource's tenant (if access tokens are tenant-scoped).
+4. Current RBAC/ABAC policies allow the action; potentially additional per-object or owner permission checks.
 
-**Có `roles: ["editor"]` chưa đủ để kết luận `ALLOW`.** Một `editor` của `tenant_A` không tự động được đọc tài liệu của `tenant_B`; một editor cũng có thể bị giới hạn chỉ đọc tài liệu thuộc dự án mình tham gia. Cấp quyền toàn cục và quyền theo tenant hoặc object phải được định nghĩa rõ.
+**Having `roles: ["editor"]` is not enough to conclude `ALLOW`.** An `editor` of `tenant_A` is not automatically permitted to read `tenant_B`'s documents; an editor may also be restricted to reading documents belonging to projects they participate in. Global permissions and tenant- or object-scoped permissions must be explicitly defined.
 
-### 4.1. Ví dụ pseudocode ở phía server
+### 4.1. Server-side pseudocode example
 
-Ví dụ sau minh họa cách tổ chức kiểm tra. Hàm `verifyAccessToken` đại diện cho thư viện xác minh có cấu hình cố định; các thao tác cơ sở dữ liệu và phép kiểm tra quyền là pseudocode, không phải mã chạy độc lập.
+The following example illustrates how to structure checks. `verifyAccessToken` represents a verification library with fixed configuration; database operations and permission checks are pseudocode, not standalone runnable code.
 
 ```ts
 async function readDocument(bearerToken: string, documentId: string) {
-  // 1. Authentication: xác minh token, loại token và audience của API.
+  // 1. Authentication: verify token, token type, and API audience.
   const claims = await verifyAccessToken(bearerToken, {
     issuer: "https://identity.example.com",
     audience: "https://documents-api.example.com",
@@ -149,11 +149,11 @@ async function readDocument(bearerToken: string, documentId: string) {
 
   if (!claims.sub || !claims.tenant_id) throw unauthorized();
 
-  // 2. Resource: lấy đối tượng thực từ server, không tin tenant_id từ URL/body.
+  // 2. Resource: fetch real object from server, do not trust tenant_id from URL/body.
   const document = await db.documents.findById(documentId);
   if (!document) throw notFound();
 
-  // 3. Ranh giới tenant và tư cách thành viên còn hiệu lực.
+  // 3. Tenant boundary and active membership.
   if (claims.tenant_id !== document.tenantId) throw forbidden();
   const member = await db.memberships.findActive({
     subjectId: claims.sub,
@@ -162,7 +162,7 @@ async function readDocument(bearerToken: string, documentId: string) {
   });
   if (!member) throw forbidden();
 
-  // 4. Scope của token giới hạn quyền; policy kiểm tra quyền thực tế.
+  // 4. Token scope bounds permissions; policy checks actual authorization.
   if (!hasExactScope(claims.scope, "documents:read")) throw forbidden();
   const allowed = await policy.can({
     subject: member,
@@ -176,94 +176,94 @@ async function readDocument(bearerToken: string, documentId: string) {
 }
 ```
 
-`hasExactScope` phải kiểm tra một **phần tử scope hoàn chỉnh** sau khi parse theo định dạng issuer công bố. Không được dùng phép tìm chuỗi con như `scope.includes("read")`: `documents:read:anything` hoặc `not-documents:read` có thể bị nhận nhầm. Nếu schema sai, claim thiếu hoặc kiểu dữ liệu bất thường, hệ thống phải từ chối.
+`hasExactScope` must check a **complete scope element** after parsing according to the issuer's published format. Never use substring matching like `scope.includes("read")`: `documents:read:anything` or `not-documents:read` could be falsely matched. If the schema is invalid, claims are missing, or data types are unexpected, the system must reject the request.
 
-Luồng này cũng cho thấy **xác minh token ở middleware không thay thế phân quyền ở handler/service**. Khi API liệt kê nhiều bản ghi, cần áp chính sách vào truy vấn hoặc lọc kết quả ở tầng dữ liệu; không tải mọi tài liệu rồi trả về dựa trên một kiểm tra scope tổng quát. Khi cập nhật/xóa, kiểm tra quyền ngay trước hành động và xử lý đồng thời phù hợp để hạn chế TOCTOU.
+This flow also demonstrates that **token verification in middleware does not replace authorization in handlers/services**. When an API lists multiple records, policy must be applied to the query or filtered at the data layer; never load all documents and return them based on a broad scope check. For updates/deletes, check permissions immediately before the action and handle concurrency appropriately to mitigate TOCTOU.
 
-### 4.2. RBAC, ABAC và object-level authorization
+### 4.2. RBAC, ABAC, and object-level authorization
 
-- **RBAC:** `roles` có thể làm đầu vào để tra quyền của `editor`, `viewer` hoặc `tenant_admin`. Server phải biết role gắn với tenant nào và còn hiệu lực hay không.
-- **ABAC:** chính sách còn xét thuộc tính của tài liệu như `classification`, `status`, `owner_id` và thuộc tính môi trường như phiên xác thực mạnh còn mới. Thuộc tính chỉ nên lấy từ nguồn đáng tin phù hợp.
-- **Object-level:** dù token có `documents:write`, thao tác `PATCH /documents/{id}` vẫn cần kiểm tra `id` đó thuộc phạm vi được quản lý. Thiếu kiểm tra này dễ dẫn đến BOLA/IDOR.
-- **Tenant isolation:** cả API đọc một object, truy vấn danh sách, báo cáo, export và tác vụ nền đều phải giới hạn tenant từ phía server. Claim tenant chỉ là một ràng buộc; không làm chứng cứ duy nhất cho quyền truy cập dữ liệu tenant.
+- **RBAC:** `roles` can serve as input to look up permissions for `editor`, `viewer`, or `tenant_admin`. The server must know which tenant the role is attached to and whether it is still active.
+- **ABAC:** policies also evaluate document attributes such as `classification`, `status`, `owner_id`, and environmental attributes such as whether a strong authentication session is recent. Attributes must only come from appropriate trusted sources.
+- **Object-level:** even if a token carries `documents:write`, `PATCH /documents/{id}` still needs to verify that `id` belongs to the managed scope. Missing this check easily leads to BOLA/IDOR.
+- **Tenant isolation:** single-object read APIs, list queries, reports, exports, and background jobs must all enforce tenant limits on the server side. A tenant claim is only one constraint; it must not serve as the sole proof of tenant data access.
 
-## 5. Quy tắc xác minh trước khi tin claims
+## 5. Verification rules before trusting claims
 
-Trình tự xử lý đề xuất cho API nhận access token:
+Recommended processing sequence for an API receiving an access token:
 
-1. **Nhận token qua kênh bảo vệ:** dùng HTTPS; với bearer token, ai sở hữu token có thể sử dụng nó trong thời gian hiệu lực nếu không có ràng buộc bổ sung. Hạn chế lưu token vào URL, log và nơi không kiểm soát.
-2. **Chọn cấu hình tin cậy của API:** biết trước issuer chấp nhận, audience, loại token, thuật toán cho phép và cách lấy khóa tin cậy. Không lấy `iss`/`jku`/địa chỉ JWKS do token tự khai rồi tải tùy ý để tin ngay.
-3. **Xác minh bảo vệ mật mã:** kiểm tra chữ ký với khóa phù hợp, thuật toán theo allowlist và quy tắc chọn khóa được kiểm soát. Không chấp nhận `alg: none`, nhầm lẫn khóa đối xứng/bất đối xứng hoặc thay thuật toán theo giá trị header mà không kiểm tra.
-4. **Kiểm tra registered claims:** `iss`, `aud`, hạn `exp`, điều kiện `nbf` và các field bắt buộc khác; xử lý clock skew nhỏ, có giới hạn. Cần hỗ trợ khóa quay vòng và cache JWKS an toàn.
-5. **Kiểm tra mục đích và schema:** token phải đúng loại (ví dụ access token), claim có kiểu dữ liệu đúng, giới hạn độ dài và giá trị; từ chối token sai cấu trúc hoặc có các giá trị trái hợp đồng.
-6. **Kiểm tra trạng thái bổ sung khi cần:** thu hồi phiên, trạng thái tài khoản, tenant membership và quyền nhạy cảm có thể cần truy vấn nguồn hiện tại hoặc introspection.
-7. **Chạy policy authorization:** dùng claims đã xác minh, thông tin tài nguyên và ngữ cảnh do server kiểm soát; mặc định `DENY` nếu không khẳng định được đủ điều kiện.
+1. **Receive the token over a protected channel:** use HTTPS; with bearer tokens, anyone possessing the token can use it during its validity period unless additional bindings exist. Avoid storing tokens in URLs, logs, and uncontrolled locations.
+2. **Select the API's trust configuration:** know in advance the accepted issuer, audience, token type, allowed algorithms, and how to obtain trusted keys. Never take `iss`/`jku`/JWKS URLs self-declared by the token and fetch them arbitrarily to trust immediately.
+3. **Verify cryptographic protection:** verify the signature with the appropriate key, an allowlisted algorithm, and controlled key selection rules. Never accept `alg: none`, confuse symmetric/asymmetric keys, or switch algorithms based on unvalidated header values.
+4. **Validate registered claims:** `iss`, `aud`, expiration `exp`, `nbf` condition, and other required fields; handle small, bounded clock skew. Support key rotation and safe JWKS caching.
+5. **Verify purpose and schema:** token must be the right type (e.g., access token), claims must have expected data types, length limits, and values; reject malformed tokens or values violating the contract.
+6. **Check additional state when needed:** session revocation, account status, tenant membership, and sensitive permissions may require querying current sources or introspection.
+7. **Run authorization policy:** use verified claims, resource details, and server-controlled context; default to `DENY` if sufficient conditions cannot be confirmed.
 
-Đối với token theo tiêu chuẩn hoặc nhà cung cấp cụ thể, nên dùng thư viện JWT/OAuth/OIDC được duy trì và tuân thủ profile áp dụng. Không tự viết thuật toán kiểm tra chữ ký hay parser mật mã. Nếu dùng opaque token, thay bước xác minh chữ ký cục bộ bằng introspection hoặc cơ chế xác minh đã được thỏa thuận, đồng thời kiểm tra token đang `active` và các ràng buộc audience/scope tương ứng.
+For standard or provider-specific tokens, use a maintained JWT/OAuth/OIDC library and comply with the applicable profile. Never write custom signature verification algorithms or cryptographic parsers. If using opaque tokens, replace local signature verification with introspection or an agreed verification mechanism, while checking that the token is `active` and meets corresponding audience/scope constraints.
 
-**Phân biệt lỗi:** token thiếu, sai chữ ký, sai issuer/audience, chưa có hiệu lực hoặc hết hạn thường dẫn đến `401 Unauthorized` (đúng tên HTTP nhưng biểu đạt vấn đề xác thực); token hợp lệ nhưng bị policy từ chối thường dẫn đến `403 Forbidden`. Có thể dùng `404 Not Found` có chủ đích để tránh tiết lộ sự tồn tại của tài nguyên, nhưng phải giữ kiểm tra quyền nhất quán.
+**Distinguishing errors:** missing tokens, invalid signatures, wrong issuer/audience, not-yet-valid, or expired tokens typically result in `401 Unauthorized` (despite the HTTP name, it expresses an authentication issue); valid tokens rejected by policy typically result in `403 Forbidden`. `404 Not Found` may be intentionally used to avoid disclosing resource existence, provided permission checks remain consistent.
 
-## 6. Khi claims thay đổi hoặc trở nên lỗi thời
+## 6. When claims change or become stale
 
-Claims trong JWT tự chứa là một **ảnh chụp tại thời điểm phát hành**. Ví dụ, lúc 09:00 token có `roles: ["tenant_admin"]`; đến 09:05 người dùng bị thu hồi vai trò nhưng token chỉ hết hạn lúc 09:15. Nếu API chỉ dựa vào role trong JWT, người dùng có thể giữ quyền trong khoảng đó.
+Claims in a self-contained JWT are a **snapshot at issuance time**. For example, at 09:00 a token carries `roles: ["tenant_admin"]`; at 09:05 the user's role is revoked, yet the token does not expire until 09:15. If the API relies solely on the role in the JWT, the user can retain privileges during that window.
 
-Các cách xử lý cần lựa chọn theo mức rủi ro:
+Mitigation approaches must be chosen according to risk:
 
-| Cách làm | Tác dụng | Đánh đổi |
+| Approach | Effect | Trade-off |
 | --- | --- | --- |
-| Access token sống ngắn | Rút ngắn cửa sổ quyền cũ | Không thu hồi tức thì; cần luồng làm mới phù hợp. |
-| Tra thành viên và quyền hiện tại | Phản ánh việc khóa tài khoản, đổi role/tenant nhanh hơn | Tốn truy vấn; cache phải có hạn, phiên bản và cơ chế vô hiệu phù hợp. |
-| Introspection hoặc token trạng thái tại server | Có thể kiểm tra token còn hiệu lực khi xử lý | Phụ thuộc vào dịch vụ phát hành và độ sẵn sàng của nó. |
-| Danh sách thu hồi theo `jti` / phiên | Có thể từ chối token cụ thể trước `exp` | Phải lưu, đồng bộ và tra trạng thái; `jti` một mình không tự thu hồi. |
-| `permissions_version` hoặc mốc đổi quyền tùy biến | Phát hiện token mang phiên bản quyền cũ | API phải đối chiếu với phiên bản hiện tại tại nguồn tin cậy. |
+| Short-lived access tokens | Shortens the stale-privilege window | Does not revoke immediately; requires an appropriate refresh flow. |
+| Look up current membership and permissions | Reflects account lockouts and role/tenant changes faster | Costs queries; caches need appropriate expiration, versioning, and invalidation. |
+| Introspection or server-side stateful tokens | Checks whether the token is still active during processing | Depends on the issuing service and its availability. |
+| Revocation list by `jti` / session | Can reject specific tokens before `exp` | Must store, synchronize, and look up state; `jti` alone does not revoke anything. |
+| `permissions_version` or custom change epoch | Detects tokens carrying an older permission version | API must compare against the current version at a trusted source. |
 
-Việc refresh access token có thể tạo claims mới, nhưng **không đảm bảo** phiên đã được hủy hoặc quyền vừa bị thu hồi được phản ánh tức thì. Refresh token phải được bảo vệ và quản lý vòng đời riêng, gồm thu hồi/rotation nếu thiết kế yêu cầu. Với thao tác nhạy cảm (ví dụ xuất dữ liệu, thay đổi vai trò, xóa hàng loạt), ưu tiên kiểm tra quyền hiện tại ngay tại server; nếu cần xác thực lại, kiểm tra `auth_time`/`acr` theo hợp đồng issuer và chính sách step-up.
+Refreshing an access token can generate new claims, but **does not guarantee** that terminated sessions or recently revoked permissions are reflected immediately. Refresh tokens must be protected and have their own lifecycle management, including revocation/rotation if required by design. For sensitive operations (such as exporting data, changing roles, or bulk deletion), prefer checking current permissions directly on the server; if re-authentication is required, verify `auth_time`/`acr` per the issuer contract and step-up policy.
 
-### Bảo mật dữ liệu trong claims
+### Data security in claims
 
-- Không nhét mật khẩu, bí mật API, khóa, token khác hoặc dữ liệu cá nhân nhạy cảm vào JWT thường; payload có thể bị đọc bởi bên cầm token.
-- Chỉ đưa dữ liệu thật sự cần cho bên nhận, giới hạn kích thước; không dùng JWT làm hồ sơ đầy đủ của người dùng.
-- Không ghi nguyên access token/refresh token vào log. Khi kiểm toán, ưu tiên `sub`, issuer, action, resource/tenant, kết quả policy, mã yêu cầu; `jti` hoặc dấu vết token chỉ khi cần và được xử lý an toàn.
-- Không tự lấy quyền từ nội dung client có thể chỉnh sửa (`user.role` trong request body, thông số tenant trong URL, hoặc payload JWT chưa xác minh).
+- Do not place passwords, API secrets, keys, other tokens, or sensitive personal data inside standard JWTs; payloads can be read by anyone holding the token.
+- Include only data genuinely needed by the recipient, keeping sizes bounded; do not use JWTs as a full user profile.
+- Do not log raw access tokens or refresh tokens. When auditing, prefer `sub`, issuer, action, resource/tenant, policy decision, and request ID; include `jti` or token traces only when needed and handled safely.
+- Never derive permissions from client-editable content (`user.role` in request body, tenant parameters in URL, or unverified JWT payloads).
 
-## 7. Các tình huống sai sót thường gặp
+## 7. Common failure scenarios
 
-**Tình huống A – sửa claim vai trò.** Người dùng thay `roles: ["viewer"]` thành `roles: ["admin"]` trong payload JWT rồi gửi lên API. Chữ ký không còn hợp lệ: API phải từ chối token trước khi đọc role. Nếu hệ thống chỉ Base64URL-decode payload, đây là lỗi nghiêm trọng.
+**Scenario A – tampering with role claims.** A user changes `roles: ["viewer"]` to `roles: ["admin"]` in the JWT payload and sends it to the API. The signature is no longer valid: the API must reject the token before reading roles. If the system only Base64URL-decodes the payload, this is a critical vulnerability.
 
-**Tình huống B – token đúng chữ ký nhưng sai audience.** Token do cùng issuer ký cho API thanh toán được gửi sang API tài liệu. Nếu API tài liệu không kiểm tra `aud`, nó có thể tiếp nhận một token không dành cho mình. Kiểm tra issuer và chữ ký riêng lẻ chưa đủ.
+**Scenario B – valid signature but wrong audience.** A token signed by the same issuer for the billing API is sent to the documents API. If the documents API skips checking `aud`, it may accept a token not meant for it. Checking issuer and signature alone is insufficient.
 
-**Tình huống C – vượt ranh giới tenant.** Token `tenant_A`, role `editor`, scope `documents:read` được dùng để gọi `GET /documents/doc_B` trong `tenant_B`. Tài nguyên phải được nạp/tra cứu theo tenant được phép, hoặc kiểm tra tenant của bản ghi và membership có hiệu lực; yêu cầu phải bị từ chối.
+**Scenario C – crossing tenant boundaries.** A token for `tenant_A`, role `editor`, scope `documents:read` is used to call `GET /documents/doc_B` in `tenant_B`. Resources must be loaded/queried by the authorized tenant, or the record's tenant and active membership must be checked; the request must be denied.
 
-**Tình huống D – quyền đã bị thu hồi.** Token chưa hết hạn vẫn có `roles: ["tenant_admin"]` dù vai trò bị gỡ. Với hành động quản trị, cần xác minh quyền hiện tại hoặc sử dụng cơ chế vô hiệu hóa đã thiết kế; `exp` không giải quyết việc thu hồi ngay lập tức.
+**Scenario D – revoked permissions.** An unexpired token still carries `roles: ["tenant_admin"]` despite the role being removed. For administrative actions, current permissions must be verified or the designed invalidation mechanism applied; `exp` does not solve immediate revocation.
 
-**Tình huống E – nhầm ID token với access token.** Client gửi ID token cho API, và API chỉ xem `sub`, `exp` rồi cho truy cập. API phải kiểm tra mục đích và audience của loại token chấp nhận, không suy luận từ việc có một claim danh tính.
+**Scenario E – confusing an ID token with an access token.** A client sends an ID token to an API, and the API only checks `sub` and `exp` before granting access. APIs must validate token purpose and audience for accepted token types rather than inferring access from an identity claim.
 
-**Tình huống F – scope quá rộng.** Token `documents:read` không có nghĩa chủ thể đọc được toàn bộ cơ sở dữ liệu. Danh sách, truy vấn theo ID, export, file đính kèm và đường dẫn tải xuống đều cần quy tắc quyền trên dữ liệu thực tế.
+**Scenario F – overly broad scope.** A token with `documents:read` does not mean the subject can read the entire database. Lists, ID lookups, exports, attachments, and download paths all require permission rules over real data.
 
-## 8. Bài tập thực hành và kiểm thử
+## 8. Practice exercise and testing
 
-Hệ thống quản lý tài liệu có `tenant_A` và `tenant_B`. `user_42` là editor còn hiệu lực trong `tenant_A`, không phải thành viên `tenant_B`. Access token đã xác minh có `sub=user_42`, `tenant_id=tenant_A`, `scope="documents:read documents:write"` và `exp` chưa qua. `doc_A` thuộc `tenant_A`, `doc_B` thuộc `tenant_B`; policy cho phép editor đọc và sửa tài liệu chưa bị khóa trong tenant mình.
+A document management system has `tenant_A` and `tenant_B`. `user_42` is an active editor in `tenant_A` and not a member of `tenant_B`. A verified access token has `sub=user_42`, `tenant_id=tenant_A`, `scope="documents:read documents:write"`, and an unexpired `exp`. `doc_A` belongs to `tenant_A`, `doc_B` belongs to `tenant_B`; policy allows editors to read and edit unlocked documents within their own tenant.
 
-Hãy dự đoán kết quả và chỉ ra lớp kiểm tra chịu trách nhiệm:
+Predict the outcome and identify the responsible check layer:
 
-| Yêu cầu / điều kiện | Kết quả mong đợi | Nơi kiểm tra |
+| Request / condition | Expected outcome | Check layer |
 | --- | --- | --- |
-| `GET /documents/doc_A`, tài liệu chưa khóa | `ALLOW` nếu mọi ràng buộc đã thỏa | Token validation + scope + tenant + policy |
-| `PATCH /documents/doc_A`, tài liệu đã khóa | `DENY` | Thuộc tính `status` của object trong ABAC/policy |
-| `GET /documents/doc_B` | `DENY` | Ranh giới tenant và membership/object access |
-| `GET /documents/doc_A` nhưng token sai `aud` | `401` | Xác minh access token |
-| `GET /documents/doc_A` nhưng token hết hạn | `401` | Kiểm tra `exp` |
-| `GET /documents/doc_A` nhưng scope chỉ có `documents:write` | `403` | Kiểm tra scope theo hành động |
-| `GET /documents/doc_A` nhưng tài khoản bị gỡ khỏi tenant | `403` (hoặc chính sách che tồn tại trả `404`) | Membership hiện tại |
-| Client sửa `tenant_id` trong JWT ký | `401` | Kiểm tra chữ ký |
+| `GET /documents/doc_A`, unlocked document | `ALLOW` if all constraints pass | Token validation + scope + tenant + policy |
+| `PATCH /documents/doc_A`, locked document | `DENY` | Object `status` attribute in ABAC/policy |
+| `GET /documents/doc_B` | `DENY` | Tenant boundary and membership/object access |
+| `GET /documents/doc_A` with token having wrong `aud` | `401` | Access token verification |
+| `GET /documents/doc_A` with expired token | `401` | `exp` check |
+| `GET /documents/doc_A` with scope containing only `documents:write` | `403` | Action-based scope check |
+| `GET /documents/doc_A` after account removed from tenant | `403` (or `404` per existence-hiding policy) | Current membership |
+| Client modifies `tenant_id` in signed JWT | `401` | Signature verification |
 
-Khi triển khai kiểm thử, bổ sung trường hợp thiếu `iss`/`aud`/`exp`, `roles` có kiểu sai, token của issuer khác, ID token bị dùng nhầm, token thay khóa, `nbf` ở tương lai, scope có tên gần giống và đường dẫn truy cập tài liệu qua list/search/export. Quan sát log xác nhận yêu cầu bị từ chối theo đúng lớp xử lý nhưng **không làm lộ token hoặc dữ liệu tenant khác**.
+When implementing tests, include cases for missing `iss`/`aud`/`exp`, wrong type for `roles`, tokens from a different issuer, misused ID tokens, rotated keys, `nbf` in the future, similarly named scopes, and document access paths via list/search/export. Inspect logs to confirm requests are rejected at the right processing layer without **leaking tokens or data from other tenants**.
 
-## 9. Nguyên tắc cần mang sang các bài tiếp theo
+## 9. Principles to carry into subsequent lessons
 
-Token claims cung cấp **bằng chứng và dữ liệu đầu vào có giới hạn**, không phải quyết định cho phép cuối cùng. Chỉ sử dụng claims sau khi xác minh đúng **nguồn phát hành – bên nhận – loại token – hiệu lực – chữ ký/trạng thái**. Quyền được quyết định bằng cách kết hợp `sub`, scope và các claim phù hợp với **action**, **resource**, **tenant**, quan hệ thành viên và chính sách tại thời điểm xử lý. Hãy đặt kiểm tra ở server, mặc định từ chối, bảo vệ vòng đời token và kiểm toán kết quả của quyết định quyền truy cập.
+Token claims provide **bounded evidence and inputs**, not the final authorization decision. Use claims only after properly verifying **issuer – audience – token type – validity – signature/status**. Permissions are decided by combining `sub`, scopes, and appropriate claims with **action**, **resource**, **tenant**, membership relationships, and policies at processing time. Place checks on the server, deny by default, protect the token lifecycle, and audit access decision outcomes.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 9068 – JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068)

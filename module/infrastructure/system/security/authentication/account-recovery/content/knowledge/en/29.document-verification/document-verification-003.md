@@ -1,85 +1,85 @@
 # Document liveness checks
 
-## 1. Vì sao luồng khôi phục cần kiểm tra giấy tờ đang hiện diện?
+## 1. Why does a recovery flow need to check that a document is present?
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng có thể được chuyển sang một quy trình khôi phục có xác minh giấy tờ. Tuy nhiên, ảnh giấy tờ đọc rõ thông tin chưa đủ để chứng minh người yêu cầu đang cầm giấy tờ đó. Ảnh có thể được lấy từ một vụ rò rỉ, hồ sơ hỗ trợ cũ hoặc bản sao do chính chủ từng gửi cho bên khác.
+When losing a password, MFA, passkey, or authentication device, a user may be routed to a recovery flow involving document verification. However, a clearly readable document image is not enough to prove the requester is holding that document. The image could come from a data breach, an old support case, or a copy the legitimate owner previously sent elsewhere.
 
-**Document liveness checks**, còn gọi là **document presence checks**, là nhóm kiểm tra nhằm tăng độ tin cậy rằng giấy tờ vật lý được xuất trình trong sự kiện thu nhận hiện tại. “Liveness” ở đây nói về sự hiện diện và tính phù hợp của quá trình xuất trình; giấy tờ không phải một đối tượng sinh học.
+**Document liveness checks**, also called **document presence checks**, are a group of checks aimed at increasing confidence that a physical document is being presented during the current capture event. "Liveness" here refers to the presence and integrity of the presentation process; a document is not a biological object.
 
-Ví dụ, một dịch vụ đã có hồ sơ định danh của người dùng cần xử lý yêu cầu thay MFA. Người yêu cầu nhập đúng họ tên và gửi ảnh căn cước khớp hồ sơ. Nếu hệ thống chỉ đọc OCR rồi cho phép đăng ký MFA mới, bất kỳ ai sở hữu bản ảnh đó cũng có cơ hội chiếm tài khoản. Kiểm tra hiện diện bổ sung bằng chứng về việc xuất trình giấy tờ trong phiên này, nhưng vẫn cần những bước xác minh khác trước khi cho phép thay yếu tố xác thực.
+For example, a service with an existing user identity record handles an MFA replacement request. The requester enters the matching full name and submits an ID card photo matching the record. If the system only runs OCR and allows enrolling a new MFA factor, anyone holding that image could take over the account. Presence checks add evidence that the document was presented in this session, yet other verification steps remain necessary before allowing authentication factor changes.
 
-Trong phạm vi xác thực giấy tờ vật lý bằng thu nhận và kiểm tra quang học, NIST SP 800-63A-4 yêu cầu live capture kết hợp kiểm tra hiện diện chủ động hoặc thụ động. Yêu cầu này không có nghĩa một ảnh chụp từ camera tự nó chứng minh giấy tờ thật. [Nguồn: NIST, Requirements for the Validation of Physical Evidence](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-validation-of-physical-evidence).
+Within the scope of validating physical documents via optical capture and inspection, NIST SP 800-63A-4 requires live capture combined with active or passive presence checks. This requirement does not mean a camera photo alone proves a document is genuine. [Source: NIST, Requirements for the Validation of Physical Evidence](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-validation-of-physical-evidence).
 
-Bài học tập trung vào cách sử dụng lớp bằng chứng này trong khôi phục tài khoản. Việc lựa chọn chính sách và các cấu trúc dữ liệu minh họa bên dưới là đề xuất thiết kế, không phải một giao thức hay ngưỡng bắt buộc của NIST.
+This lesson focuses on how to use this evidence layer in account recovery. The policy choices and illustrative data structures below are design recommendations, not a mandatory NIST protocol or threshold.
 
-## 2. Bốn câu hỏi cần có câu trả lời riêng
+## 2. Four questions requiring separate answers
 
-Không gom mọi kết quả vào một cờ chung như `verified = true`. Mỗi lớp bằng chứng trả lời một câu hỏi khác nhau.
+Do not collapse all outcomes into a single flag like `verified = true`. Each evidence layer answers a different question.
 
-| Lớp kiểm tra | Câu hỏi chính | Điều chưa thể kết luận chỉ từ lớp này |
+| Check layer | Primary question | What cannot be concluded from this layer alone |
 | --- | --- | --- |
-| Hiện diện giấy tờ | Có bằng chứng giấy tờ vật lý được xuất trình trong phiên thu nhận này không? | Giấy tờ do cơ quan hợp lệ phát hành hay người cầm là chủ giấy tờ |
-| Tính xác thực và tính hợp lệ | Đặc điểm, dữ liệu và trạng thái giấy tờ có đáp ứng phương thức xác thực được chọn không? | Người yêu cầu là người có danh tính trên giấy tờ |
-| Liên kết người với giấy tờ | Người đang tham gia quy trình có phải chủ danh tính được giấy tờ thể hiện không? | Danh tính đó có quyền khôi phục tài khoản cụ thể |
-| Liên kết danh tính với tài khoản | Bằng chứng hiện tại có nối được với hồ sơ đáng tin đã gắn với tài khoản không? | Mọi điều kiện cho việc thay MFA hoặc passkey đều đã được đáp ứng |
+| Document presence | Is there evidence a physical document was presented in this capture session? | Whether the document was issued by a valid authority or whether the holder owns it |
+| Authenticity and validity | Do the features, data, and status of the document satisfy the chosen validation method? | Whether the requester is the person named on the document |
+| Person-to-document binding | Is the participant the holder of the identity shown on the document? | Whether that identity has recovery rights to the specific account |
+| Identity-to-account binding | Does the current evidence connect to a trusted record already bound to the account? | Whether all conditions for replacing MFA or passkeys are satisfied |
 
-Một giấy tờ thật bị đánh cắp có thể vượt qua kiểm tra hiện diện và tính xác thực. Điều đó không biến kẻ cầm giấy tờ thành chủ tài khoản.
+A genuine stolen document can pass presence and authenticity checks. That does not make the person holding it the account owner.
 
-Tương tự, nếu tài khoản ban đầu chỉ có email và chưa từng thiết lập quan hệ đáng tin với một danh tính pháp lý, việc trình giấy tờ lần đầu không tự tạo ra quyền sở hữu tài khoản. Tên giống nhau, địa chỉ email gần giống hoặc lời khai trong ticket hỗ trợ không giải quyết được khoảng trống liên kết này.
+Similarly, if an account originally had only an email address and never established a trusted link to a legal identity, presenting a document for the first time does not create account ownership. Matching names, similar email addresses, or claims in a support ticket do not bridge this binding gap.
 
-Selfie liveness và document liveness cũng cần được phân biệt. Selfie liveness xem xét bằng chứng về người đang xuất hiện trước cảm biến; document liveness xem xét giấy tờ được xuất trình. Một lớp không mặc nhiên thay thế lớp còn lại.
+Selfie liveness and document liveness must also be distinguished. Selfie liveness evaluates evidence about the person appearing before the sensor; document liveness evaluates the presented document. One layer does not implicitly substitute for the other.
 
-## 3. Các nguy cơ mà kiểm tra hiện diện cần đối mặt
+## 3. Threats that presence checks must counter
 
-Tư duy thiết kế nên bắt đầu từ những gì đối phương có thể đưa vào đường thu nhận.
+Design thinking should start from what an adversary can inject into the capture path.
 
-| Tình huống | Bằng chứng quan sát được có thể gây nhầm lẫn | Hướng giảm rủi ro |
+| Scenario | Observable evidence that can mislead | Risk mitigation direction |
 | --- | --- | --- |
-| Đưa ảnh giấy tờ lên màn hình khác rồi quay lại | Có hình chữ nhật và thông tin OCR hợp lệ | Phân tích dấu hiệu màn hình, chuỗi khung hình và đặc điểm quang học phù hợp |
-| In ảnh giấy tờ ra giấy | Có vật thể thật trước camera | Kiểm tra đặc trưng vật liệu, hiệu ứng bảo an và tính xác thực theo loại giấy tờ |
-| Phát lại video của phiên trước | Có chuyển động nghiêng giấy tờ rất tự nhiên | Thử thách mới, thời hạn ngắn và ràng buộc bằng chứng với phiên hiện tại |
-| Chèn ảnh hoặc video vào luồng thu nhận | Dữ liệu đến đúng endpoint nhưng không đến từ quá trình camera mong đợi | Bảo vệ đường thu nhận, xác thực kết quả phía máy chủ và kiểm soát nguy cơ chèn phương tiện |
-| Cầm giấy tờ thật của người khác | Giấy tờ hiện diện và có thể là giấy tờ thật | Xác minh người với giấy tờ và liên kết với tài khoản |
-| Dùng kết quả đạt của hồ sơ A cho hồ sơ B | Kết quả nhà cung cấp là thật | Kiểm tra ràng buộc case, attempt, giao dịch và mục đích sử dụng |
+| Displaying a document image on another screen and filming it | Valid rectangle and OCR information | Analyze screen artifacts, frame sequences, and appropriate optical characteristics |
+| Printing a document image on paper | Real physical object in front of the camera | Inspect material features, security effects, and document-specific authenticity |
+| Replaying video from a prior session | Natural-looking document tilt motion | Fresh challenges, short timeouts, and binding evidence to the current session |
+| Injecting images or video into the capture stream | Data reaches the right endpoint without coming from the expected camera process | Protect the capture channel, verify server-side results, and control media injection risk |
+| Holding someone else's genuine document | Document is present and may be genuine | Verify person against document and bind to the account |
+| Using a passing result from case A for case B | Provider outcome is genuine | Enforce binding checks across case, attempt, transaction, and purpose |
 
-Các dấu hiệu như phản xạ ánh sáng hoặc chuyển động không phải bằng chứng tuyệt đối. Một bản in cũng di chuyển được; một màn hình cũng đổi phối cảnh khi được nghiêng. Một đoạn video liên tục vẫn có thể được phát lại hoặc tạo ra bằng công cụ tổng hợp.
+Cues such as light reflection or motion are not absolute proof. A printout can move too; a screen also changes perspective when tilted. Continuous video can still be replayed or generated synthetically.
 
-NIST cũng phân biệt kiểm soát chống chèn phương tiện với live capture và phát hiện tấn công trình diện: các cơ chế này hỗ trợ nhau, nhưng không xử lý được mọi trường hợp thay thế phương tiện. [Nguồn: NIST, Injection Protection and Modified Media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#injection-protection-and-modified-media).
+NIST also distinguishes media injection controls from live capture and presentation attack detection: these mechanisms complement each other, yet do not handle every case of media substitution. [Source: NIST, Injection Protection and Modified Media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#injection-protection-and-modified-media).
 
-## 4. Kiểm tra thụ động và kiểm tra chủ động
+## 4. Passive checks and active checks
 
-### 4.1. Kiểm tra thụ động
+### 4.1. Passive checks
 
-Trong kiểm tra thụ động, hệ thống phân tích dữ liệu thu nhận mà không nhất thiết yêu cầu người dùng hoàn thành một chuỗi động tác riêng. Các tín hiệu có thể liên quan đến cấu trúc ảnh, dấu hiệu chụp lại màn hình, bản sao, hình học hoặc đặc tính bảo an quan sát được.
+In passive checks, the system analyzes captured data without necessarily requiring the user to complete a dedicated sequence of movements. Signals may relate to image structure, screen-recapture artifacts, photocopy indicators, geometry, or observable security properties.
 
-Tài liệu của Regula liệt kê những nhóm kiểm tra như thiết bị điện tử, bản sao đen trắng, hologram, mực đổi màu và hình học. Đây là ví dụ về khả năng của một sản phẩm; khả năng thực tế phụ thuộc loại giấy tờ, đầu vào, cấu hình và công nghệ được triển khai. [Nguồn: Regula, Liveness Checks](https://docs.regulaforensics.com/develop/doc-reader-sdk/web-service/development/usage/authenticity/#liveness-checks).
+Regula's documentation lists check categories such as electronic device screens, black-and-white copies, holograms, optically variable ink, and geometry. These are examples of a product's capabilities; actual capability depends on document type, input, configuration, and deployed technology. [Source: Regula, Liveness Checks](https://docs.regulaforensics.com/develop/doc-reader-sdk/web-service/development/usage/authenticity/#liveness-checks).
 
-Ưu điểm của cách tiếp cận thụ động là ít thao tác hơn. Hạn chế là một đầu vào thiếu sáng, quá mờ hoặc không bộc lộ được đặc trưng cần quan sát có thể không cung cấp đủ bằng chứng. “Không phát hiện dấu hiệu giả” không đồng nghĩa “đã thu được bằng chứng hiện diện đạt yêu cầu”.
+The advantage of a passive approach is less user friction. Its limitation is that under-lit, overly blurry input or input failing to reveal observable features may not yield enough evidence. "No forgery signals detected" does not mean "sufficient presence evidence obtained."
 
-### 4.2. Kiểm tra chủ động
+### 4.2. Active checks
 
-Trong kiểm tra chủ động, hệ thống yêu cầu một hành động phù hợp với loại giấy tờ và cách thu nhận, chẳng hạn nghiêng giấy tờ theo hướng được chỉ dẫn để quan sát thay đổi quang học.
+In active checks, the system asks for an action suited to the document type and capture method, such as tilting the document in a prompted direction to observe optical changes.
 
-Một thử thách minh họa có thể yêu cầu:
+An illustrative challenge might ask to:
 
-1. Đưa mặt trước vào khung hướng dẫn.
-2. Giữ đủ rõ để nhận biết loại giấy tờ.
-3. Nghiêng theo chỉ dẫn được tạo cho lượt hiện tại.
-4. Hoàn tất thu nhận trong khoảng thời gian được cấp.
+1. Place the front side inside the guide frame.
+2. Keep it clear enough to recognize the document type.
+3. Tilt according to the prompt generated for the current attempt.
+4. Complete capture within the allotted time window.
 
-Không áp dụng cùng một động tác cho mọi giấy tờ. Một loại không có đặc điểm bảo an quang học tương ứng không thể bị đánh trượt chỉ vì thiếu hiệu ứng của một loại khác. Giấy tờ bị cong, lớp bảo vệ bị xước và camera chất lượng thấp cũng có thể ảnh hưởng quan sát.
+Do not apply the same movement to every document. A document lacking corresponding optical security features cannot be failed simply for missing an effect present on another type. Warped cards, scratched lamination, and low-quality cameras can also impair observation.
 
-Tính ngẫu nhiên và thời hạn của thử thách làm giảm khả năng tái sử dụng một đoạn quay cũ. Tuy nhiên, thử thách chỉ có ý nghĩa khi bên đánh giá xác minh dữ liệu đã đáp ứng thử thách của lượt đó. Gửi một nonce bên cạnh một tệp video không tự chứng minh nội dung video được tạo sau nonce.
+Randomness and expiration of challenges reduce the replayability of old recordings. However, a challenge only has meaning when the evaluator verifies the data actually satisfied that attempt's challenge. Sending a nonce alongside a video file does not prove the video content was recorded after the nonce.
 
-### 4.3. Chọn cách kết hợp
+### 4.3. Choosing a combined approach
 
-Có thể dùng thu nhận ít thao tác cho những trường hợp phù hợp, sau đó chuyển sang yêu cầu bổ sung khi bằng chứng chưa đủ. Việc chuyển bước phải dựa trên chính sách rõ ràng.
+Low-friction capture can be used where appropriate, escalating to additional requirements when evidence is insufficient. Escalation must follow clear policy.
 
-Không cho người yêu cầu thử lại không giới hạn đến khi bộ phát hiện tình cờ trả kết quả đạt. Cũng không giải quyết lỗi camera bằng cách tự động bỏ kiểm tra hiện diện. Cần có đường hỗ trợ hoặc phương thức thay thế với mức bằng chứng tương xứng.
+Do not allow unlimited retries until a detector happens to pass. Nor should camera failures be resolved by automatically dropping presence checks. A support path or alternative method with commensurate evidence strength is needed.
 
-## 5. Ràng buộc bằng chứng với đúng phiên khôi phục
+## 5. Binding evidence to the exact recovery session
 
-Một hệ thống nhận ảnh tốt vẫn có thể thất bại nếu chấp nhận kết quả đúng cho sai phiên. Phía máy chủ nên giữ một quan hệ rõ ràng:
+Even a system with good image capture can fail if it accepts a valid result for the wrong session. The server side should maintain explicit relationships:
 
 ```text
 recovery_case_id
@@ -92,69 +92,69 @@ recovery_case_id
           └── purpose = ACCOUNT_RECOVERY_DOCUMENT_PRESENCE
 ```
 
-Các tên trường trên chỉ là mô hình minh họa. Một nhà cung cấp có thể quản lý thử thách và thu nhận bằng cơ chế riêng. Điều quan trọng là máy chủ có bằng chứng đáng tin về quan hệ giữa các định danh, thay vì nhận lại toàn bộ quan hệ đó từ trình duyệt.
+These field names are merely an illustrative model. A provider may manage challenges and capture via its own mechanisms. What matters is that the server has reliable evidence of the relationships among identifiers, rather than receiving those entire relationships back from the browser.
 
-Các ràng buộc cần được xác định ngay khi tạo lượt thu nhận:
+Bindings must be established when creating the capture attempt:
 
-- **Đúng hồ sơ:** lượt thu nhận thuộc một case và một chủ thể đích đã được máy chủ xác định.
-- **Đúng lượt:** kết quả thuộc lần thử đang còn hiệu lực; một lần thử đã bị thay thế không được hồi sinh.
-- **Đúng sự kiện thu nhận:** kết quả đánh giá trỏ về dữ liệu và thử thách của phiên tương ứng theo cơ chế tích hợp đáng tin.
-- **Đúng thời hạn:** phiên có hạn sử dụng do máy chủ quản lý; dữ liệu quá hạn không được dùng như bằng chứng mới.
-- **Đúng mục đích:** kết quả cho đăng ký hoặc xử lý một ticket khác không tự chuyển thành bằng chứng khôi phục.
-- **Đúng số lần sử dụng:** kết quả có thể được nhận lại do retry kỹ thuật, nhưng việc áp dụng nó để chuyển trạng thái phải idempotent và không cấp quyền lặp.
+- **Right case:** the capture attempt belongs to a server-determined case and target principal.
+- **Right attempt:** the outcome belongs to the currently active attempt; a superseded attempt must not be revived.
+- **Right capture event:** the evaluation outcome points to the corresponding session's data and challenge via a trusted integration mechanism.
+- **Right validity window:** the session has a server-managed expiration; expired data must not be accepted as fresh evidence.
+- **Right purpose:** a result from onboarding or another support ticket does not automatically convert into recovery evidence.
+- **Right usage count:** results may be redelivered due to technical retries, but applying them to transition state must be idempotent and never grant duplicate permissions.
 
-Không dùng địa chỉ IP làm khóa ràng buộc duy nhất. Người dùng có thể đổi mạng giữa chừng; nhiều người cũng có thể dùng chung một IP. IP là một tín hiệu rủi ro phụ, không phải định danh chắc chắn của người hoặc phiên.
+Do not use an IP address as the sole binding key. Users can switch networks mid-flow; multiple people can also share one IP. IP is a secondary risk signal, not a reliable identifier of a person or session.
 
-Nếu cần chuyển từ máy tính sang điện thoại, máy chủ có thể phát một quyền chuyển tiếp ngắn hạn, gắn với đúng case và đúng phạm vi thu nhận. Không để mã QR chứa dữ liệu giấy tờ, thông tin bí mật của tài khoản hoặc quyền đăng nhập đầy đủ. Luồng chuyển tiếp cần chống việc người dùng vô tình hoàn thành một yêu cầu do kẻ khác khởi tạo.
+If desktop-to-mobile handoff is needed, the server can issue a short-lived handoff capability bound to the exact case and capture scope. Do not place document data, account secrets, or full login permissions inside QR codes. The handoff flow must prevent a user from inadvertently completing a request initiated by someone else.
 
-## 6. Luồng xử lý tham khảo
+## 6. Reference processing flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant R as Máy chủ khôi phục
-    participant V as Dịch vụ thu nhận và đánh giá
-    participant P as Bộ quyết định khôi phục
+    participant U as Requester
+    participant R as Recovery Server
+    participant V as Capture & Evaluation Service
+    participant P as Recovery Decision Engine
 
-    U->>R: Yêu cầu xác minh giấy tờ cho case
-    R->>R: Kiểm tra điều kiện, hạn mức và trạng thái case
-    R->>V: Tạo giao dịch gắn với attempt
-    V-->>R: Tham chiếu phiên thu nhận
-    R-->>U: Quyền thu nhận giới hạn và hướng dẫn
-    U->>V: Xuất trình giấy tờ trong phiên
-    V-->>R: Thông báo kết quả
-    R->>R: Xác thực nguồn, đối chiếu binding, chống phát lại
-    R->>V: Lấy kết quả chuẩn nếu giao thức yêu cầu
-    V-->>R: Kết quả đánh giá
-    R->>R: Ghi kết quả cho đúng attempt
-    R->>P: Bằng chứng hiện diện đã được chấp nhận
-    P-->>R: Bước kế tiếp theo toàn bộ chính sách
-    R-->>U: Tiếp tục, thu nhận lại hoặc chuyển hỗ trợ
+    U->>R: Request document verification for case
+    R->>R: Check eligibility, rate limits, and case state
+    R->>V: Create transaction bound to attempt
+    V-->>R: Capture session reference
+    R-->>U: Scoped capture capability and instructions
+    U->>V: Present document in session
+    V-->>R: Result notification
+    R->>R: Authenticate source, verify binding, prevent replay
+    R->>V: Fetch authoritative result if required by protocol
+    V-->>R: Evaluation result
+    R->>R: Record result for exact attempt
+    R->>P: Presence evidence accepted
+    P-->>R: Next step per overall policy
+    R-->>U: Continue, recapture, or route to support
 ```
 
-Trình duyệt chỉ trình bày trải nghiệm thu nhận và trạng thái dành cho người dùng. Một thông điệp như `documentLivenessPassed: true` do JavaScript gửi lên không phải kết quả đáng tin.
+The browser only presents the capture experience and user-facing status. A message such as `documentLivenessPassed: true` sent by JavaScript is not a trusted outcome.
 
-Tùy giao thức của nhà cung cấp, máy chủ có thể xác minh chữ ký của webhook, xác thực thông báo bằng cơ chế được hỗ trợ, hoặc dùng thông báo như tín hiệu để chủ động lấy kết quả qua kênh máy chủ đã xác thực. Không mặc định mọi nhà cung cấp đều cung cấp cùng một dạng chữ ký.
+Depending on the provider's protocol, the server may verify webhook signatures, authenticate notifications via supported mechanisms, or treat notifications as triggers to actively fetch results over an authenticated server-to-server channel. Do not assume every provider uses the same signature format.
 
-Webhook hợp lệ vẫn cần được kiểm tra quan hệ với giao dịch đã tạo. Chữ ký chứng minh nguồn và tính toàn vẹn theo giao thức, không chứng minh kết quả đó thuộc case mà bên gọi đang yêu cầu cập nhật.
+A valid webhook must still be checked against the created transaction. A signature proves origin and integrity under the protocol, not that the outcome belongs to the case the caller is trying to update.
 
-Một thông báo đến trễ sau khi case bị hủy hoặc đã được thay thế không được tiếp tục mở quyền khôi phục. Máy chủ phải đọc trạng thái hiện tại khi áp dụng kết quả, không chỉ tin trạng thái đã có lúc tạo phiên.
+A late notification arriving after a case is cancelled or superseded must not continue unlocking recovery. The server must read current state when applying the result, not merely trust state from session creation time.
 
-## 7. Biểu diễn kết quả mà không đánh mất sự không chắc chắn
+## 7. Representing results without losing uncertainty
 
-Một mô hình dễ vận hành nên giữ riêng kết quả hiện diện, chất lượng đầu vào và trạng thái kỹ thuật.
+An operable model should keep presence outcome, input quality, and technical status separate.
 
-| Trạng thái hiện diện | Ý nghĩa trong mô hình minh họa | Hành động có thể áp dụng |
+| Presence status | Meaning in illustrative model | Applicable action |
 | --- | --- | --- |
-| `PASS` | Đạt tiêu chí hiện diện của phương thức đang dùng | Chuyển bằng chứng sang bộ quyết định; chưa cấp quyền đăng nhập |
-| `FAIL` | Không đạt tiêu chí, có thể kèm dấu hiệu giả mạo | Chặn việc tự động tiếp tục từ lượt này và xử lý theo mức rủi ro |
-| `INCONCLUSIVE` | Dữ liệu đã được xử lý nhưng chưa đủ kết luận | Thu nhận lại có giới hạn hoặc chuyển phương thức khác |
-| `NOT_SUPPORTED` | Phương thức không đánh giá được đầu vào này | Định tuyến sang phương thức đã được phê duyệt |
-| `TECHNICAL_ERROR` | Không có kết quả sử dụng được vì lỗi kỹ thuật | Khôi phục dịch vụ hoặc chuyển hỗ trợ; không tự coi là đạt |
+| `PASS` | Met presence criteria of the active method | Forward evidence to decision engine; do not grant login yet |
+| `FAIL` | Failed criteria, potentially with tampering signals | Block automatic continuation from this attempt and handle per risk level |
+| `INCONCLUSIVE` | Data processed, but insufficient to conclude | Allow bounded recapture or switch to another method |
+| `NOT_SUPPORTED` | Method cannot evaluate this input | Route to an approved alternative method |
+| `TECHNICAL_ERROR` | No usable outcome due to technical failure | Recover service or route to support; never treat as pass |
 
-Đây là trạng thái chuẩn hóa của ứng dụng, không khẳng định API nhà cung cấp dùng các tên tương tự. Cần có quy tắc ánh xạ cho từng phiên bản tích hợp; giá trị lạ phải được xử lý an toàn.
+These are application-normalized statuses, not a claim that provider APIs use the same names. Mapping rules are required per integration version; unknown values must be handled safely.
 
-Có thể ghi một bản ghi kết quả tối thiểu như sau:
+A minimal result record might look like:
 
 ```json
 {
@@ -169,15 +169,15 @@ Có thể ghi một bản ghi kết quả tối thiểu như sau:
 }
 ```
 
-`captureBinding: VERIFIED` có nghĩa quan hệ kỹ thuật của lượt đã được xác minh theo cơ chế tích hợp. Nó không đổi kết quả `INCONCLUSIVE` thành `PASS`.
+`captureBinding: VERIFIED` means the technical binding of the attempt was verified per the integration mechanism. It does not turn an `INCONCLUSIVE` outcome into `PASS`.
 
-Không có ngưỡng điểm “chuẩn cho mọi hệ thống”. Nếu một sản phẩm trả số điểm, cần hiểu chiều của thang điểm, ý nghĩa từng kiểm tra, cách xử lý kiểm tra không chạy và điều kiện áp dụng. Không so sánh trực tiếp điểm của hai sản phẩm như thể cùng một xác suất.
+There is no "universal score threshold for all systems." If a product returns a numeric score, understand the scale direction, individual check meanings, handling of unexecuted checks, and applicability conditions. Do not compare two products' scores directly as if they were identical probabilities.
 
-## 8. Ví dụ quyết định phía máy chủ
+## 8. Server-side decision example
 
-Đoạn Java dưới đây là **mã giả theo cú pháp Java** để minh họa thứ tự kiểm tra. Nó không triển khai bộ phát hiện giấy tờ và không mô tả API thật của một nhà cung cấp.
+The Java snippet below is **pseudocode using Java syntax** to illustrate check ordering. It does not implement a document detector and does not depict a real provider API.
 
-Đầu vào `result` phải được một lớp tích hợp đáng tin tạo ra sau khi xác thực kết quả phía máy chủ. Không giải tuần tự trực tiếp dữ liệu từ trình duyệt thành đối tượng “đã xác minh”.
+The `result` input must be produced by a trusted integration layer after server-side result verification. Never deserialize browser-supplied data directly into a "verified" object.
 
 ```java
 enum Presence {
@@ -249,79 +249,79 @@ NextAction acceptDocumentResult(
 }
 ```
 
-Ba chi tiết của ví dụ cần được giữ khi chuyển sang một triển khai cụ thể:
+Three details from the example must be preserved when translating into a concrete implementation:
 
-1. **Kết quả được xác thực trước khi đi vào hàm quyết định.** Một kiểu dữ liệu đặt tên `TrustedDocumentResult` không tự tạo ra tính đáng tin; lớp tích hợp phải thực hiện điều đó.
-2. **Chuyển trạng thái được bảo vệ khỏi tranh chấp.** Khóa một bản ghi hoặc cập nhật có điều kiện ngăn hai callback đồng thời áp dụng cùng bằng chứng hai lần.
-3. **Kết quả đạt chỉ cho phép đi tiếp bước xác minh.** Hàm không phát access token, không xóa MFA và không đăng ký passkey mới.
+1. **Results are authenticated before entering the decision function.** Naming a type `TrustedDocumentResult` does not create trust on its own; the integration layer must enforce it.
+2. **State transitions are protected against races.** Row locking or conditional updates prevent two concurrent callbacks from applying the same evidence twice.
+3. **A passing result only allows advancing to the next verification step.** The function does not issue access tokens, remove MFA, or enroll new passkeys.
 
-Trong một hệ thống nhiều dịch vụ, bản ghi quyết định và sự kiện chuyển bước cần có cách phát hành đáng tin, chẳng hạn transactional outbox. Bên nhận sự kiện cũng phải kiểm tra trạng thái case và chống xử lý lặp. Việc ghi cơ sở dữ liệu rồi gửi sự kiện một cách rời rạc có thể tạo tình huống đã đổi trạng thái nhưng bước tiếp theo không nhận được thông tin.
+In a multi-service architecture, decision records and stage-transition events require reliable publication, such as a transactional outbox. Event consumers must also check case state and prevent duplicate processing. Writing to a database and publishing events separately can leave a state updated without downstream steps receiving notice.
 
-Nếu cần thu nhận lại, hãy tạo attempt mới và đánh dấu lượt cũ đã kết thúc hoặc bị thay thế. Không sửa âm thầm binding của attempt cũ để chứa một video khác.
+If recapture is required, create a new attempt and mark the old attempt closed or superseded. Do not silently mutate an old attempt's binding to hold a different video.
 
-## 9. Từ hiện diện giấy tờ đến quyền khôi phục
+## 9. From document presence to recovery authorization
 
-Bộ quyết định khôi phục cần kết hợp bằng chứng hiện diện với những điều kiện độc lập. Một cách diễn đạt điều kiện ở mức thiết kế là:
+The recovery decision engine must combine presence evidence with independent conditions. One design-level expression is:
 
 ```text
-Có thể xem xét cho bước khôi phục tiếp theo
-    = bằng chứng hiện diện phù hợp
-    + xác thực giấy tờ theo phương thức được chọn
-    + xác minh người với danh tính
-    + liên kết đáng tin với tài khoản
-    + các điều kiện rủi ro và chính sách đã đáp ứng
+Eligible for next recovery step
+    = appropriate presence evidence
+    + document authentication per selected method
+    + person-to-identity verification
+    + trusted binding to the account
+    + satisfied risk and policy conditions
 ```
 
-Dấu cộng biểu thị các điều kiện cần được xét cùng nhau, không phải cộng điểm để một tín hiệu tốt bù tùy ý cho một điều kiện bắt buộc bị thiếu.
+The plus sign indicates conditions that must be evaluated together, not additive scoring where a strong signal arbitrarily compensates for a missing mandatory condition.
 
-Sau khi đáp ứng toàn bộ điều kiện, hệ thống vẫn nên phân biệt quyền **hoàn tất khôi phục** với quyền **sử dụng tài khoản thông thường**. Một quyền khôi phục có thể chỉ cho phép thao tác cụ thể như thiết lập lại phương thức xác thực trong thời gian ngắn, gắn với case và chỉ được tiêu thụ một lần.
+Once all conditions are met, the system should still distinguish **recovery completion** permissions from **normal account usage** permissions. A recovery grant may only allow a specific operation such as resetting authentication factors within a short window, bound to the case and consumed once.
 
-Các quyết định như thời gian chờ, thông báo qua kênh đã có, xử lý phiên đang hoạt động và hạn chế thao tác nhạy cảm cần thuộc chính sách khôi phục tổng thể. Document liveness không tự quyết định những điều đó. Chẳng hạn, một phiên bị nghi chiếm đoạt không nên tiếp tục có toàn quyền chỉ vì người yêu cầu vừa hoàn thành thu nhận giấy tờ.
+Decisions such as cooling-off periods, notifications via established channels, handling active sessions, and restricting sensitive actions belong to the overall recovery policy. Document liveness does not decide those on its own. For example, a session suspected of takeover should not retain full privileges simply because the requester just completed document capture.
 
-Nếu máy chủ không có cách liên kết danh tính đã xác minh với tài khoản, cần xử lý khoảng trống đó bằng quy trình phù hợp. Yêu cầu thêm nhiều video của cùng giấy tờ không sửa được thiếu sót về liên kết tài khoản.
+If the server has no way to bind the verified identity to the account, that gap must be handled through an appropriate workflow. Requesting more videos of the same document will not fix a missing account binding.
 
-## 10. Hạn mức, hỗ trợ và bảo vệ dữ liệu
+## 10. Rate limits, support, and data protection
 
-### 10.1. Ngăn thử liên tục mà vẫn cho phép người dùng sửa lỗi
+### 10.1. Prevent continuous probing while letting users fix errors
 
-Có thể giới hạn theo case, tài khoản đích, thiết bị và nguồn yêu cầu; mỗi chiều có vai trò riêng. Chỉ giới hạn IP không đủ, trong khi chỉ khóa tài khoản sau nhiều lần thử có thể bị lợi dụng để làm gián đoạn người dùng thật.
+Limits can be applied per case, target account, device, and request source; each dimension plays a distinct role. IP limiting alone is insufficient, whereas locking the account after multiple attempts can be abused to disrupt legitimate users.
 
-Cần phân biệt lần thử thất bại có kết quả với lần gọi kỹ thuật bị lặp do mạng. Một webhook gửi lại không được tính như người dùng xuất trình thêm một giấy tờ. Lỗi dịch vụ không nên mặc nhiên bị ghi nhận thành hành vi giả mạo.
+Distinguish failed attempts with actual results from technical network retries. A retried webhook must not count as the user presenting another document. Service errors should not automatically be recorded as tampering attempts.
 
-Hướng dẫn dành cho người dùng có thể nói “đưa toàn bộ giấy tờ vào khung” hoặc “chuyển tới nơi đủ sáng”. Tránh công bố các ngưỡng nội bộ và chi tiết phát hiện gian lận có thể dùng để tối ưu đầu vào đối kháng.
+User guidance can say "fit the entire document inside the frame" or "move to a well-lit area." Avoid exposing internal thresholds and fraud-detection details that could be used to optimize adversarial inputs.
 
-### 10.2. Cung cấp lối đi cho trường hợp không kết luận được
+### 10.2. Provide paths for inconclusive cases
 
-Một người có thể không giữ giấy tờ được hỗ trợ, không có camera phù hợp hoặc khó thực hiện động tác được yêu cầu. Kết quả `INCONCLUSIVE` phản ánh chất lượng bằng chứng, không phải kết luận người đó gian lận.
+Someone may lack a supported document, lack an adequate camera, or struggle with prompted movements. An `INCONCLUSIVE` outcome reflects evidence quality, not a conclusion of fraud.
 
-Đường hỗ trợ có thể sử dụng một loại bằng chứng khác đã được chấp thuận, phiên có người hỗ trợ hoặc quy trình trực tiếp tùy dịch vụ. Mỗi đường thay thế cần xác định rõ bằng chứng và quyền quyết định. Nhân viên hỗ trợ không nên bỏ toàn bộ yêu cầu xác minh chỉ vì người gọi cung cấp được tên, ngày sinh và ảnh giấy tờ.
+Support paths may use another approved form of evidence, an agent-assisted session, or an in-person process depending on the service. Each alternative path must clearly define required evidence and decision authority. Support agents should not waive all verification requirements simply because a caller supplies a name, date of birth, and document photo.
 
-### 10.3. Thu thập tối thiểu và giới hạn truy cập
+### 10.3. Minimal collection and restricted access
 
-Video giấy tờ có thể chứa nhiều dữ liệu hơn mức cần cho quyết định. Thiết kế nên xác định mục đích sử dụng, thông báo cho người dùng, quyền xem dữ liệu và thời hạn lưu phù hợp với dịch vụ trước khi mở thu nhận.
+Document videos can contain more data than needed for the decision. Design should define processing purposes, user notices, data viewing permissions, and service-appropriate retention periods before enabling capture.
 
-Nên lưu kết quả, phiên bản chính sách và các định danh đối chiếu cần thiết cho điều tra. Chỉ giữ ảnh hoặc video gốc khi có nhu cầu được xác định; đặt thời hạn riêng cho dữ liệu gốc thay vì mặc định giữ cùng thời gian với tài khoản.
+Store outcomes, policy versions, and cross-reference identifiers needed for investigations. Retain raw images or videos only when a defined need exists; assign separate retention limits for raw media rather than keeping them for the lifetime of the account by default.
 
-Các biện pháp triển khai có thể gồm:
+Implementation measures can include:
 
-- Mã hóa dữ liệu lưu trữ và truyền tải theo kiến trúc dịch vụ.
-- Tách quyền truy cập hồ sơ hỗ trợ thông thường khỏi quyền xem chứng cứ nhạy cảm.
-- Ghi nhận việc truy cập bằng chứng và bảo vệ các liên kết tải xuống.
-- Loại dữ liệu OCR đầy đủ, ảnh giấy tờ và token thu nhận khỏi log ứng dụng, URL, analytics và thông báo lỗi.
-- Quản lý vòng đời của bản sao ở nhà cung cấp, kho lưu trữ và hệ thống phục hồi dữ liệu.
+- Encrypting data at rest and in transit per service architecture.
+- Separating routine support case access from sensitive evidence viewing rights.
+- Logging evidence access and protecting download links.
+- Excluding full OCR data, document images, and capture tokens from application logs, URLs, analytics, and error messages.
+- Managing lifecycles of copies held by providers, object stores, and backup/recovery systems.
 
-Nếu sử dụng thêm ảnh khuôn mặt hoặc dữ liệu sinh trắc học, cần quản lý chúng theo chính sách tương ứng. Không coi việc người dùng đồng ý gửi giấy tờ là quyền dùng dữ liệu cho mọi mục đích khác.
+If facial photos or biometric data are also used, govern them under corresponding policies. Do not treat user consent to submit a document as blanket permission to use data for unrelated purposes.
 
-## 11. Đọc các tình huống thực tế
+## 11. Interpreting real-world scenarios
 
-**Ảnh chụp lại từ màn hình có OCR rất tốt:** dữ liệu đọc rõ chỉ cho biết chất lượng đọc. Nếu kiểm tra hiện diện không đạt hoặc chưa kết luận được, lượt đó không đủ điều kiện tiếp tục theo nhánh tự động yêu cầu bằng chứng hiện diện.
+**Screen-captured photo with very high OCR accuracy:** clear text only indicates legibility. If presence checks fail or are inconclusive, that attempt is ineligible to proceed down an automated branch requiring presence evidence.
 
-**Giấy tờ thật nhưng người xuất trình không khớp:** kết quả hiện diện có thể đạt. Quy trình vẫn phải xử lý thất bại ở bước xác minh người với giấy tờ; không được lấy điểm hiện diện cao để bỏ qua sự không khớp.
+**Genuine document, but presenter does not match:** presence checks may pass. The workflow must still handle failure at the person-to-document verification step; never use a high presence score to overlook a mismatch.
 
-**Kết quả đạt đến sau khi tạo lượt mới:** máy chủ xác định đó là kết quả của attempt đã bị thay thế và không áp dụng cho attempt hiện tại. Người dùng không được cấp thêm quyền từ một lượt không còn hiệu lực.
+**Passing result arrives after a new attempt is created:** the server identifies it as belonging to a superseded attempt and does not apply it to the current attempt. The user gains no additional privileges from an invalidated attempt.
 
-**Nhà cung cấp tạm gián đoạn:** case giữ trạng thái chưa hoàn tất bằng chứng hoặc chuyển sang đường hỗ trợ phù hợp. Không phát quyền thay MFA chỉ để làm luồng trông như đã thành công.
+**Temporary provider outage:** the case stays in an incomplete-evidence state or routes to an appropriate support path. Never issue MFA-replacement rights just to make the flow appear successful.
 
-**Giấy tờ hiện diện, người hợp lệ, tài khoản chưa có quan hệ định danh:** hệ thống còn thiếu bằng chứng nối danh tính với tài khoản. Vấn đề nằm ở quyền khôi phục tài khoản, không nằm ở việc quay thêm giấy tờ.
+**Document present, valid person, account lacks identity relationship:** the system lacks evidence connecting the identity to the account. The issue lies in account recovery eligibility, not in filming the document again.
 
-Giá trị của document liveness nằm ở việc bổ sung một bằng chứng có phạm vi rõ ràng, được thu nhận và ràng buộc đúng. Quyền khôi phục tài khoản chỉ hình thành khi toàn bộ chuỗi bằng chứng và chính sách cần thiết đã được đáp ứng.
+The value of document liveness lies in adding a clearly scoped piece of evidence that is properly captured and bound. Account recovery privileges are granted only when the entire chain of required evidence and policies is satisfied.

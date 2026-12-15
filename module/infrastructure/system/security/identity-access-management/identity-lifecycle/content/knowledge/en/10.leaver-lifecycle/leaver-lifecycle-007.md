@@ -1,105 +1,105 @@
-# Thu hồi quyền đặc biệt trong Leaver Lifecycle
+# Privileged Access Revocation in the Leaver Lifecycle
 
-Một kỹ sư nền tảng từng có quyền quản trị môi trường production, khả năng đọc bí mật trong kho lưu trữ và quyền kích hoạt vai trò đặc quyền qua hệ thống Privileged Access Management (PAM). Khi người này nghỉ việc, tổ chức đã khóa tài khoản ở Identity Provider (IdP). Tuy nhiên, một phiên quản trị trên dịch vụ đám mây vẫn còn hiệu lực, một khóa SSH vẫn nằm trong danh sách cho phép và tài khoản quản trị cục bộ vẫn tồn tại ở một ứng dụng cũ.
+A platform engineer previously held production admin permissions, read access to secrets in a vault, and eligibility to activate privileged roles through a Privileged Access Management (PAM) system. When this engineer left the company, the organization locked their account in the Identity Provider (IdP). However, an administrative session on a cloud service remained active, an SSH key stayed in the authorized list, and a local admin account still existed in a legacy application.
 
-Tình huống trên cho thấy **khóa đăng nhập chưa đồng nghĩa với thu hồi hết quyền đặc biệt**. Trong **Identity and Access Management (IAM)**, xử lý **Leaver** cần tìm, ngăn sử dụng và xác minh việc loại bỏ các đặc quyền ở mọi hệ thống liên quan. Quy trình càng quan trọng khi một quyền có thể thay đổi chính sách, cấp thêm quyền cho người khác, đọc bí mật hoặc điều khiển hạ tầng.
+This scenario shows that **locking login does not equate to revoking all privileged access**. In **Identity and Access Management (IAM)**, handling a **Leaver** requires discovering, blocking use of, and verifying removal of privileges across every relevant system. This workflow becomes even more critical when a permission can alter policies, grant permissions to others, read secrets, or control infrastructure.
 
-Bài học trình bày cách nhận diện và **thu hồi quyền đặc biệt (privileged access revocation)** khi danh tính rời tổ chức hoặc không còn nhu cầu đặc quyền, kết nối với mô hình **Joiner–Mover–Leaver (JML)**, **IdP, SSO, SCIM, RBAC/ABAC, PAM/PIM/JIT**, tài khoản dịch vụ, kiểm toán và giảm **quyền truy cập tồn dư (residual access)**.
+This lesson explains how to identify and perform **privileged access revocation** when an identity leaves the organization or no longer has a privileged need, connecting to the **Joiner–Mover–Leaver (JML)** model, **IdP, SSO, SCIM, RBAC/ABAC, PAM/PIM/JIT**, service accounts, auditing, and reducing **residual access**.
 
-## 1. Quyền đặc biệt là gì?
+## 1. What Is Privileged Access?
 
-**Quyền đặc biệt (privileged access)** là quyền có khả năng tạo thay đổi đáng kể đối với hệ thống, danh tính, cấu hình, dữ liệu hoặc cơ chế bảo mật. Khái niệm này phụ thuộc vào **hành động, tài nguyên và phạm vi**, chứ không chỉ phụ thuộc vào tên role có chữ “Administrator”.
+**Privileged access** is access capable of making significant changes to systems, identities, configurations, data, or security controls. This concept depends on **action, resource, and scope**, rather than solely whether a role name contains "Administrator."
 
-Ví dụ quyền đặc biệt có thể bao gồm:
+Examples of privileged access can include:
 
-- Tạo, sửa hoặc vô hiệu hóa danh tính và tài khoản.
-- Gán vai trò quản trị, thay đổi nhóm nhạy cảm hoặc sửa chính sách IAM.
-- Cấu hình môi trường production, mạng, máy chủ, cluster và hệ thống CI/CD.
-- Đọc, phát hành hoặc xoay vòng credential trong secrets manager.
-- Sửa trust policy, tạo service principal hoặc phát hành khóa cho workload.
-- Truy cập dữ liệu rất nhạy cảm, thực hiện xuất dữ liệu hàng loạt hoặc sửa cơ sở dữ liệu production.
-- Thay đổi chính sách ghi log, lưu giữ bằng chứng hoặc cơ chế phát hiện bảo mật.
+- Creating, modifying, or disabling identities and accounts.
+- Assigning admin roles, modifying sensitive groups, or editing IAM policies.
+- Configuring production environments, networks, servers, clusters, and CI/CD pipelines.
+- Reading, issuing, or rotating credentials in a secrets manager.
+- Modifying trust policies, creating service principals, or issuing keys for workloads.
+- Accessing highly sensitive data, performing bulk data exports, or modifying production databases.
+- Altering logging policies, evidence retention, or security detection mechanisms.
 
-Một quyền có thể là đặc quyền **chỉ trong một phạm vi cụ thể**. Quản trị một dự án thử nghiệm và quản trị toàn bộ tenant production có mức ảnh hưởng khác nhau; chính sách thu hồi cần phân loại theo mức rủi ro thực tế.
+A permission may be privileged **only within a specific scope**. Administering a sandbox project vs. administering an entire production tenant carries very different impact; revocation policies should classify privileges by actual risk.
 
-### 1.1. Phân biệt các thành phần cần thu hồi
+### 1.1. Distinguishing Components Requiring Revocation
 
-| Đối tượng | Ý nghĩa | Ví dụ cần xử lý |
-|---|---|---|
-| **Identity** | Danh tính tổ chức của chủ thể. | Nhân viên đã Leaver; trạng thái không còn đủ điều kiện truy cập. |
-| **Account** | Tài khoản tại IdP, cloud, ứng dụng hoặc hệ thống cục bộ. | Tài khoản `admin.worker` và tài khoản đăng nhập thường. |
-| **Role / entitlement** | Quyền gắn trực tiếp hoặc gián tiếp với account/principal. | Quyền `tenant-admin`, `secrets.read`. |
-| **Group membership** | Quan hệ nhóm có thể tạo ra nhiều quyền. | Thành viên nhóm `production-operators`. |
-| **Session** | Phiên đang sử dụng tài nguyên, có thể còn hiệu lực sau lần xác thực. | Phiên console quản trị, SSH, VPN. |
-| **Credential** | Bằng chứng đăng nhập hoặc nhận token. | Mật khẩu, khóa SSH, certificate, client secret, API key. |
-| **Token / grant** | Vật mang quyền hoặc khả năng lấy quyền. | Access token, refresh token, token STS. |
-| **Delegation / eligible role** | Khả năng nâng quyền hoặc tác động thay người khác. | Quyền kích hoạt PAM/JIT, quyền ủy quyền phê duyệt. |
+| Object | Meaning | Example to handle |
+| --- | --- | --- |
+| **Identity** | Organizational identity of the subject. | Departed employee; status no longer eligible for access. |
+| **Account** | Account in IdP, cloud, application, or local system. | `admin.worker` account and regular login account. |
+| **Role / entitlement** | Permissions bound directly or indirectly to an account/principal. | `tenant-admin`, `secrets.read` permissions. |
+| **Group membership** | Group relationship that can confer multiple permissions. | Membership in `production-operators`. |
+| **Session** | Active session using resources, potentially still valid post-auth. | Admin console, SSH, VPN sessions. |
+| **Credential** | Proof for login or obtaining tokens. | Passwords, SSH keys, certificates, client secrets, API keys. |
+| **Token / grant** | Bearer of access or ability to obtain access. | Access tokens, refresh tokens, STS tokens. |
+| **Delegation / eligible role** | Ability to elevate privilege or act on behalf of others. | PAM/JIT activation rights, approval delegation. |
 
-**Thu hồi quyền đặc biệt** không chỉ là xóa tên role khỏi danh sách. Một vai trò đã bị gỡ ở IdP có thể vẫn có hiệu lực qua direct grant, nhóm lồng nhau, tài khoản cục bộ hoặc phiên chưa được làm mới.
+**Revoking privileged access** is not just deleting a role name from a list. A role removed in the IdP may remain effective via direct grants, nested groups, local accounts, or unrefreshed sessions.
 
-### 1.2. Thu hồi quyền, khóa account và xóa dữ liệu là các hành động khác nhau
+### 1.2. Revoking Access, Locking Accounts, and Deleting Data Are Distinct Actions
 
-- **Revoke entitlement:** làm cho một quyền hoặc một đường cấp quyền không còn hợp lệ.
-- **Disable account:** ngăn account tiếp tục được sử dụng theo cơ chế của hệ thống đích.
-- **Invalidate session/token:** làm phiên hoặc token không còn được chấp nhận, trong phạm vi sản phẩm hỗ trợ.
-- **Rotate credential:** thay bí mật có khả năng đã được biết hoặc sao chép; phiên bản cũ cần bị loại bỏ theo quy trình.
-- **Deprovision account:** loại bỏ tài khoản hoặc liên kết truy cập khỏi hệ thống khi phù hợp.
-- **Retain/archive records:** giữ hồ sơ và audit đúng chính sách, nhưng không tiếp tục cho truy cập.
+- **Revoke entitlement:** invalidate a permission or granting path.
+- **Disable account:** prevent continued account usage via the target system's mechanism.
+- **Invalidate session/token:** stop sessions or tokens from being accepted, within product capabilities.
+- **Rotate credential:** replace secrets that may have been known or copied; old versions must be retired per process.
+- **Deprovision account:** remove the account or access links from the system where appropriate.
+- **Retain/archive records:** preserve records and audit logs per policy without continuing login access.
 
-Không nên xóa ngay toàn bộ bản ghi danh tính khi Leaver nếu cần bảo toàn dữ liệu, lịch sử giao dịch, quy trình bàn giao hoặc bằng chứng kiểm toán. **Lưu hồ sơ** và **duy trì quyền đăng nhập** là hai quyết định riêng.
+Do not immediately purge entire identity records at Leaver if data, transaction history, handover workflows, or audit evidence must be preserved. **Record retention** and **maintaining login access** are separate decisions.
 
-## 2. Vì sao phải ưu tiên đặc quyền trong Leaver?
+## 2. Why Must Privileges Be Prioritized During Leaver?
 
-Một quyền thông thường có thể cho phép xem một tập dữ liệu giới hạn. Một quyền quản trị có thể cho phép **cấp thêm quyền, mở rộng phạm vi truy cập hoặc vô hiệu hóa biện pháp bảo vệ**. Vì vậy, thời gian tồn tại của quyền đặc biệt sau khi người dùng hết thẩm quyền có thể làm tăng rủi ro đáng kể.
+Regular access might allow viewing a limited dataset. Administrative privileges can allow **granting additional access, expanding scope, or disabling safeguards**. Thus, any window during which privileged access persists after authority ends substantially amplifies risk.
 
-Các rủi ro cần phân biệt:
+Risks to distinguish:
 
-1. **Standing privilege:** đặc quyền được giữ thường trực dù chỉ thỉnh thoảng cần dùng.
-2. **Privilege creep:** nhân viên đổi vai trò nhưng quyền cũ vẫn tồn tại.
-3. **Indirect privilege escalation:** quyền sửa group, role, policy, trust hoặc secret có thể dẫn tới quyền cao hơn.
-4. **Orphan privileged account:** account quản trị không còn gắn được với owner hợp lệ.
-5. **Active privileged session:** phiên đã đăng nhập tiếp tục được sử dụng sau khi account bị khóa ở nơi khác.
-6. **Residual credentials:** khóa hoặc token được phát hành trước đó vẫn được hệ thống đích chấp nhận.
-7. **Shared secrets exposure:** người rời đi từng biết bí mật mà ứng dụng vẫn dùng.
-8. **Break-glass misuse:** tài khoản khẩn cấp bị dùng làm đường truy cập thường xuyên và không được kiểm toán.
+1. **Standing privilege:** privileges kept permanently even when only needed occasionally.
+2. **Privilege creep:** employee changes roles while old privileges remain.
+3. **Indirect privilege escalation:** permissions to edit groups, roles, policies, trusts, or secrets that lead to higher privileges.
+4. **Orphan privileged account:** admin account no longer tied to a valid owner.
+5. **Active privileged session:** already-authenticated session continuing after account lock elsewhere.
+6. **Residual credentials:** previously issued keys or tokens still accepted by target systems.
+7. **Shared secrets exposure:** departing person knew a secret still used by applications.
+8. **Break-glass misuse:** emergency accounts used as routine access paths without auditing.
 
-**Mục tiêu Leaver** là đưa mọi đường truy cập của chủ thể về trạng thái **không còn cho phép thao tác ngoài chính sách**, đồng thời giữ hệ thống và dịch vụ hợp lệ hoạt động thông qua quá trình bàn giao có kiểm soát.
+**The Leaver objective** is bringing all of a subject's access paths to a state that **no longer allows policy-violating actions**, while keeping legitimate systems and services running through controlled handover.
 
-## 3. Leaver, Mover và hết hạn đặc quyền có gì khác nhau?
+## 3. How Do Leaver, Mover, and Privilege Expiration Differ?
 
-Quyền đặc biệt có thể bị thu hồi do nhiều sự kiện:
+Privileged access can be revoked due to multiple events:
 
-| Sự kiện | Chủ thể còn hoạt động? | Hành động mong muốn |
-|---|---|---|
-| **Leaver nhân sự** | Không còn đủ tư cách truy cập theo nguồn có thẩm quyền. | Chặn đăng nhập; thu hồi mọi quyền cá nhân, đặc biệt quyền quản trị; xử lý credential và phiên. |
-| **Mover khỏi vai trò quản trị** | Có thể vẫn là nhân viên. | Gỡ đặc quyền cũ; giữ hoặc cấp quyền mới hợp lệ theo vai trò hiện hành. |
-| **Quyền JIT hết hạn** | Có. | Gỡ quyền kích hoạt trong phiên, đóng phiên/quyền liên quan theo cơ chế được thiết kế. |
-| **Dự án kết thúc** | Có thể có. | Thu hồi quyền đặc biệt trên tài nguyên dự án; xử lý owner và service account liên quan. |
-| **Tài khoản bị nghi lộ** | Chưa biết hoặc vẫn hoạt động. | Chặn ngay các đường rủi ro theo quy trình ứng phó; xác minh và khôi phục an toàn khi được phê duyệt. |
-| **Nhà thầu hết hợp đồng** | Quan hệ hợp tác kết thúc. | Thu hồi quyền theo thời điểm hợp đồng, account và bí mật có liên quan. |
+| Event | Is subject still active? | Desired action |
+| --- | --- | --- |
+| **HR Leaver** | No longer eligible for access per authoritative source. | Block login; revoke all personal access, especially admin privileges; handle credentials and sessions. |
+| **Mover out of admin role** | May remain an employee. | Remove old privileges; retain or grant valid permissions for current role. |
+| **JIT privilege expiration** | Yes. | Remove active elevation in the session; close related session/rights per design. |
+| **Project end** | Possibly yes. | Revoke privileges on project resources; handle owners and related service accounts. |
+| **Suspected account compromise** | Unknown or still active. | Immediately block risky paths per incident response; verify and safely restore upon approval. |
+| **Contractor expiration** | Collaboration relationship ends. | Revoke permissions at contract cutoff along with related accounts and secrets. |
 
-Một người đang làm việc nhưng không còn giữ nhiệm vụ Administrator **không nhất thiết phải bị khóa toàn bộ tài khoản**. Ngược lại, một người đã nghỉ việc thường cần ngừng **cả truy cập thường lẫn đặc quyền**. Quy trình phải phân biệt trạng thái danh tính và trạng thái từng entitlement.
+Someone still employed who no longer holds Administrator duties **does not necessarily need all accounts locked**. Conversely, someone who left usually needs **both regular and privileged access stopped**. Workflows must separate identity state from individual entitlement state.
 
-## 4. Kiểm kê đặc quyền trước khi có sự kiện Leaver
+## 4. Inventorying Privileges Before a Leaver Event Occurs
 
-Muốn thu hồi đủ, tổ chức cần biết những quyền nào đang tồn tại và ở đâu. **Inventory** nên được duy trì liên tục thay vì chờ đến ngày người dùng nghỉ việc mới bắt đầu tìm kiếm.
+To revoke thoroughly, an organization must know what privileges exist and where. **Inventory** should be maintained continuously rather than starting to search on a person's departure day.
 
-### 4.1. Nguồn tìm kiếm quyền đặc biệt
+### 4.1. Sources for Discovering Privileged Access
 
-| Nguồn | Có thể phát hiện gì? | Ví dụ sai lệch thường gặp |
-|---|---|---|
-| **IdP / Directory** | Role, nhóm, account, trạng thái đăng nhập, ứng dụng liên kết. | Nhóm lồng nhau cấp quyền admin nhưng không nằm trong danh sách role trực tiếp. |
-| **PAM / PIM** | Vai trò đủ điều kiện kích hoạt, yêu cầu nâng quyền, tài khoản đặc quyền và phiên. | Người rời đi không có role active nhưng vẫn có eligible role. |
-| **Cloud IAM** | Policy, role assignment, principal, resource binding, access key. | Direct grant trên project/subscription không đi qua IdP. |
-| **SaaS và ứng dụng nội bộ** | Tài khoản cục bộ, role ứng dụng, API token, ủy quyền. | User bị khóa SSO nhưng tài khoản quản trị nội bộ còn dùng mật khẩu riêng. |
-| **Secrets manager / PKI** | Khóa, chứng chỉ, secret và quyền truy xuất. | Người rời đi từng đọc một secret chung chưa được thay. |
-| **Hệ thống SSH / VPN / bastion** | Public key được cho phép, phiên từ xa, tài khoản máy chủ. | Khóa SSH cá nhân vẫn được cấu hình trên server. |
-| **CI/CD và service catalog** | Bot, pipeline, service principal và người sở hữu. | Tài khoản dịch vụ còn owner là nhân viên đã nghỉ. |
-| **Ứng dụng nghiệp vụ** | Quyền phê duyệt, truy xuất dữ liệu, ủy quyền theo đơn vị. | Có quyền ký duyệt giao dịch không được mô hình hóa như role admin. |
+| Source | What can be discovered? | Common drift example |
+| --- | --- | --- |
+| **IdP / Directory** | Roles, groups, accounts, login status, linked apps. | Nested group grants admin access while missing from direct role lists. |
+| **PAM / PIM** | Eligible roles, elevation requests, privileged accounts, sessions. | Departing user lacks active roles yet retains eligible roles. |
+| **Cloud IAM** | Policies, role assignments, principals, resource bindings, access keys. | Direct grant on a project/subscription bypassing the IdP. |
+| **SaaS and internal apps** | Local accounts, app roles, API tokens, delegations. | User locked in SSO while internal admin account still uses a local password. |
+| **Secrets manager / PKI** | Keys, certificates, secrets, retrieval permissions. | Departing user previously read a shared secret not yet rotated. |
+| **SSH / VPN / bastion systems** | Authorized public keys, remote sessions, host accounts. | Personal SSH key remains configured on servers. |
+| **CI/CD and service catalogs** | Bots, pipelines, service principals, owners. | Service account still lists a departed employee as owner. |
+| **Business applications** | Approval rights, data export rights, unit delegations. | Transaction-signing authority not modeled as an admin role. |
 
-### 4.2. Dữ liệu tối thiểu cho một bản ghi đặc quyền
+### 4.2. Minimum Data for a Privilege Assignment Record
 
-Một hệ thống governance có thể ghi:
+A governance system may record:
 
 ```yaml
 privilegeAssignmentId: grant-1042
@@ -110,47 +110,47 @@ entitlement: deployment-admin
 resourceScope: project-payments-prod
 grantPath: PAM_ELIGIBILITY
 approvedBy: person-019
-reason: "Vận hành hệ thống thanh toán"
+reason: "Operating payment system"
 grantedAt: "2026-10-01T09:00:00+07:00"
 reviewAfter: "2026-12-01"
 lifecycleState: ACTIVE
 ```
 
-Đây là **cấu trúc dữ liệu minh họa**, không phải schema chuẩn chung. Những trường quyết định chất lượng là: **subject → account/principal → quyền → tài nguyên → đường cấp → owner/approver → thời hạn**.
+This is an **illustrative data structure**, not a universal standard schema. Quality-critical fields are: **subject → account/principal → permission → resource → grant path → owner/approver → expiration**.
 
-Một account có thể có nhiều đường cấp cùng một quyền. Hệ thống phải thấy **effective access**, không chỉ một membership mà nó tình cờ biết tới.
+One account can have multiple grant paths to the same permission. Systems must observe **effective access**, not just one membership they happen to know about.
 
-## 5. Quy tắc thu hồi: quyền mục tiêu và quyền thực tế
+## 5. Revocation Rules: Desired Permissions vs. Actual Permissions
 
-Để giảm quyền tồn dư, hệ thống IAM/IGA cần phân biệt hai trạng thái:
+To reduce residual access, IAM/IGA systems must distinguish two states:
 
-- **Desired state:** quyền mà danh tính còn được phép sử dụng theo HRIS, vai trò hiện tại, chính sách, phê duyệt và ngoại lệ.
-- **Actual state:** quyền mà hệ thống đích đang thực sự cho phép qua role, group, policy, credential, account và phiên.
+- **Desired state:** permissions the identity is still allowed to use per HRIS, current role, policies, approvals, and exceptions.
+- **Actual state:** permissions target systems currently allow via roles, groups, policies, credentials, accounts, and sessions.
 
-Có thể biểu diễn:
+This can be expressed as:
 
 ```text
-D = tập quyền mục tiêu hợp lệ
-A = tập quyền hiệu lực thực tế
+D = valid desired permission set
+A = actual effective permission set
 
-Cần cấp       = D - A
-Cần thu hồi   = A - D
-Đã đúng       = D ∩ A
+To grant  = D - A
+To revoke = A - D
+Compliant = D ∩ A
 ```
 
-Đối với **Leaver hoàn toàn**, tập quyền tương tác cá nhân thường phải trở về rỗng theo chính sách, còn hồ sơ kiểm toán có thể được giữ. Đây là phép **so sánh khái niệm**, vì quyền hiệu lực phụ thuộc nhiều điều kiện và đường cấp; việc gỡ một role chưa chắc làm mất quyền nếu có role khác giữ cùng quyền.
+For a **full Leaver**, interactive personal permissions generally drop to empty per policy while audit records may be retained. This is a **conceptual comparison**, because effective permissions depend on multiple conditions and grant paths; removing one role does not remove access if another role keeps the same permission.
 
-### 5.1. RBAC: tìm mọi đường gán vai trò
+### 5.1. RBAC: Finding Every Role Assignment Path
 
-Trong **Role-Based Access Control (RBAC)**, quyền có thể đến từ:
+In **Role-Based Access Control (RBAC)**, permissions can come from:
 
-- Role gán trực tiếp cho principal.
-- Nhóm IdP hoặc directory và các **nhóm lồng nhau**.
-- Nhóm ứng dụng được đồng bộ qua connector.
-- Role trên tài nguyên cụ thể, tenant, project, namespace hoặc database.
-- Quyền đủ điều kiện kích hoạt từ hệ thống quản lý đặc quyền.
+- Roles assigned directly to a principal.
+- IdP or directory groups and **nested groups**.
+- Application groups synchronized via connectors.
+- Roles on specific resources, tenants, projects, namespaces, or databases.
+- Eligible roles activatable through privileged access management systems.
 
-Ví dụ:
+Example:
 
 ```text
 person-071
@@ -161,297 +161,297 @@ person-071
 └── direct grant: database-admin
 ```
 
-Gỡ `platform-operators` **không loại bỏ** `database-admin`. Nếu `emergency-responders` vẫn còn hợp lệ với người đó sau một lần Mover, chính sách cần phê duyệt và kiểm tra rõ; với Leaver, mọi đường cá nhân phải được xử lý.
+Removing `platform-operators` **does not eliminate** `database-admin`. If `emergency-responders` remains valid after a Mover event, policy requires explicit approval and verification; for Leaver, every personal path must be addressed.
 
-### 5.2. ABAC: trạng thái và thuộc tính có thể tiếp tục cho phép truy cập
+### 5.2. ABAC: Status and Attributes That Can Keep Allowing Access
 
-Trong **Attribute-Based Access Control (ABAC)**, quyền phụ thuộc vào thuộc tính của subject, resource, action và context.
+In **Attribute-Based Access Control (ABAC)**, permissions depend on attributes of subject, resource, action, and context.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ```text
-Cho phép cấu hình production nếu:
+Allow production configuration if:
   subject.employmentStatus == ACTIVE
   subject.privilegedDuty == PLATFORM_OPERATOR
   resource.environment == production
   session.assurance >= requiredLevel
-  request có phê duyệt hợp lệ và chưa hết hạn
+  request has valid, unexpired approval
 ```
 
-Khi người dùng Leaver, `employmentStatus` phải được cập nhật từ nguồn có thẩm quyền và chính sách của resource server phải kiểm tra dữ liệu đủ mới. Nhưng nếu hệ thống dựa vào **token đã phát hành chứa claims cũ**, token có thể vẫn được chấp nhận cho tới khi hết hạn hoặc bị chặn bằng cơ chế tương ứng.
+Upon Leaver, `employmentStatus` must be updated from the authoritative source and resource server policies must evaluate sufficiently fresh data. Yet if the system relies on **previously issued tokens carrying stale claims**, tokens may still be accepted until expiration or blocked by an appropriate mechanism.
 
-**Cập nhật thuộc tính** và **ngăn một phiên đang dùng quyền cũ** là hai bước cần kiểm tra riêng.
+**Updating attributes** and **blocking a session using old claims** are two checks that must be verified separately.
 
-## 6. Thứ tự hành động trong Leaver đặc quyền
+## 6. Sequence of Actions in Privileged Leaver
 
-Quy trình cần xác định **mốc hiệu lực**, **mức rủi ro** và **phụ thuộc hệ thống**. Trường hợp Leaver đã được lên lịch khác với yêu cầu chặn truy cập khẩn cấp.
+Workflows must establish **effective timestamps**, **risk tiers**, and **system dependencies**. Scheduled Leavers differ from emergency access-blocking requests.
 
-### 6.1. Chuẩn bị trước thời điểm Leaver
+### 6.1. Preparation Before the Leaver Timestamp
 
-Trước ngày nghỉ dự kiến, có thể thực hiện những công việc không làm phát sinh quyền ngoài thời hạn:
+Before the expected departure date, tasks that do not revoke permissions prematurely can be done:
 
-1. Xác minh danh tính, tài khoản liên kết và nguồn sự kiện.
-2. Kiểm kê role, group, tài khoản quản trị, credential, phiên và quyền PAM/PIM.
-3. Xác định ứng dụng/nguồn quyền chưa tích hợp và người xử lý thủ công.
-4. Lập kế hoạch chuyển giao tài nguyên và ownership của service account.
-5. Xác định bí mật chung cần rotation và thời điểm thay phù hợp.
-6. Lập lịch vô hiệu hóa, thu hồi và xác minh theo thời điểm hiệu lực.
-7. Kiểm tra có quyền đặc biệt đang chạy lâu hơn thời hạn nghỉ hay không.
+1. Verify identity, linked accounts, and event source.
+2. Inventory roles, groups, admin accounts, credentials, sessions, and PAM/PIM rights.
+3. Identify unintegrated apps/sources and manual remediation owners.
+4. Plan resource handover and service account ownership transfers.
+5. Identify shared secrets needing rotation and appropriate cutover timing.
+6. Schedule disabling, revocation, and verification for the effective timestamp.
+7. Check whether any privileges extend past the departure deadline.
 
-**Chuẩn bị thu hồi** không có nghĩa sớm xóa tài khoản hoặc phá vỡ công việc khi quyền vẫn hợp lệ. Phải tách thời điểm lập kế hoạch và thời điểm quyền bị chặn.
+**Preparing revocation** does not mean deleting accounts early or disrupting work while permissions remain valid. Separate planning time from access-blocking time.
 
-### 6.2. Thời điểm hiệu lực: ưu tiên chặn đường truy cập rủi ro cao
+### 6.2. At Effective Time: Prioritize High-Risk Access Paths
 
-Khi Leaver có hiệu lực, quy trình thường ưu tiên:
+Once Leaver takes effect, workflows typically prioritize:
 
-- Chặn khả năng đăng nhập và nhận **credential/token mới** ở các điểm tin cậy phù hợp.
-- Vô hiệu hóa những tài khoản quản trị riêng, quyền PAM/PIM và khả năng nâng quyền JIT.
-- Thu hồi role trực tiếp, nhóm đặc quyền và quyền trên ứng dụng/cloud.
-- Chấm dứt các phiên quản trị đang hoạt động khi hệ thống cho phép.
-- Thu hồi API key, khóa SSH, certificate, refresh token và credential cá nhân có liên quan.
-- Xử lý secret chung có nguy cơ đã được người đó biết hoặc sao chép.
-- Đặt tác vụ xác minh ở hệ thống đích và theo dõi ngoại lệ chưa xử lý.
+- Blocking logins and issuance of **new credentials/tokens** at appropriate trust points.
+- Disabling dedicated admin accounts, PAM/PIM eligibility, and JIT elevation capabilities.
+- Revoking direct roles, privileged groups, and app/cloud permissions.
+- Terminating active administrative sessions where systems allow.
+- Revoking API keys, SSH keys, certificates, refresh tokens, and personal credentials.
+- Addressing shared secrets at risk of having been known or copied.
+- Scheduling verification tasks at target systems and tracking unresolved exceptions.
 
-Không nên mặc định một thứ tự kỹ thuật duy nhất luôn phù hợp: ở hệ thống nhạy cảm, **revoke quyền tại resource** hoặc chặn tại gateway có thể cần diễn ra song song với vô hiệu hóa IdP. Mục tiêu là ngăn đường truy cập còn rủi ro **sớm nhất theo chính sách** và không bỏ sót bước hậu xử lý.
+Never assume one single technical sequence always fits: on sensitive systems, **revoking permissions at the resource** or blocking at a gateway may need to run in parallel with IdP disabling. The goal is blocking risky access paths **as early as policy requires** without missing post-processing steps.
 
-### 6.3. Sau thời điểm hiệu lực: kiểm chứng và bàn giao
+### 6.3. Post-Effective Time: Verification and Handover
 
-Một Leaver chỉ nên được coi là đã hoàn tất theo tiêu chí đã định khi:
+A Leaver should be considered complete under defined criteria only when:
 
-- Các đường truy cập trong phạm vi bắt buộc đã bị chặn và có **bằng chứng đọc lại**.
-- Những hệ thống không thể xác minh đều được ghi nhận là ngoại lệ, có owner và thời hạn khắc phục.
-- Tài nguyên, lịch chạy, kho mã, backup và service identity được bàn giao đúng người có trách nhiệm.
-- Nhật ký quyết định và các tác vụ thu hồi được lưu theo chính sách.
-- Giấy phép và tài khoản thừa được dọn sau khi xét phụ thuộc nghiệp vụ và yêu cầu lưu trữ.
+- Mandatory in-scope access paths are blocked with **readback evidence**.
+- Systems that cannot be verified are recorded as exceptions with owners and remediation deadlines.
+- Resources, schedules, code repos, backups, and service identities are handed over to accountable successors.
+- Decision logs and revocation tasks are retained per policy.
+- Surplus licenses and accounts are cleaned up after evaluating business dependencies and retention rules.
 
-Không biến trạng thái “đã gửi lệnh” thành “đã thu hồi thành công” khi còn một quyền production chưa được xác minh.
+Never turn "command sent" into "successfully revoked" while a production privilege remains unverified.
 
-## 7. PAM, PIM và quyền nâng cấp Just-in-Time
+## 7. PAM, PIM, and Just-in-Time Elevation
 
-### 7.1. PAM/PIM quản lý những gì?
+### 7.1. What Do PAM/PIM Manage?
 
-**Privileged Access Management (PAM)** là các cơ chế quản lý credential, phiên và quyền đặc quyền. **Privileged Identity Management (PIM)** thường mô tả quản lý vai trò đủ điều kiện kích hoạt, phê duyệt và thời hạn nâng quyền trong các nền tảng tương ứng.
+**Privileged Access Management (PAM)** comprises controls for managing privileged credentials, sessions, and permissions. **Privileged Identity Management (PIM)** typically describes managing eligible roles, approvals, and elevation durations in supporting platforms.
 
-Một người có thể có các trạng thái khác nhau:
+A person can hold different states:
 
-- **Eligible:** đủ điều kiện kích hoạt vai trò khi có yêu cầu hợp lệ.
-- **Active:** vai trò đang được kích hoạt với quyền thực tế.
-- **Standing:** role có hiệu lực thường trực.
-- **Expired/Revoked:** quyền hoặc khả năng nâng quyền không còn hợp lệ.
+- **Eligible:** qualifies to activate a role upon valid request.
+- **Active:** role currently activated with effective permissions.
+- **Standing:** permanently active role.
+- **Expired/Revoked:** permission or elevation capability is no longer valid.
 
-Leaver phải kiểm tra **cả eligible role lẫn active role**, vì người đã mất active role nhưng vẫn eligible có thể tự kích hoạt lại nếu quy trình còn cho phép.
+Leaver must inspect **both eligible roles and active roles**, because someone whose active role dropped may still be eligible to re-activate it if workflows still allow.
 
-### 7.2. Thu hồi quyền JIT có các lớp nào?
+### 7.2. Layers of JIT Privilege Revocation
 
-Giả sử một kỹ sư đang có quyền `database-admin` qua PAM cho một phiên nâng quyền 30 phút. Khi nghỉ việc khẩn cấp giữa phiên:
+Suppose an engineer holds `database-admin` via PAM for a 30-minute elevated session. During an emergency termination mid-session:
 
-1. Vô hiệu hóa khả năng tạo **yêu cầu nâng quyền mới**.
-2. Hủy quyền eligible hoặc điều kiện kích hoạt ở hệ thống quản trị.
-3. Thu hồi quyền active đang được gán cho target.
-4. Chấm dứt hoặc vô hiệu hóa session do PAM/bastion quản lý nếu hỗ trợ.
-5. Chặn credential/token được cấp cho phiên theo khả năng của target.
-6. Đọc lại trạng thái ở PAM **và** resource server/database.
+1. Disable the ability to create **new elevation requests**.
+2. Cancel eligible assignments or activation conditions in governance systems.
+3. Revoke the active assignment currently applied to the target.
+4. Terminate or invalidate PAM/bastion-managed sessions if supported.
+5. Block session-issued credentials/tokens per target capabilities.
+6. Read back state in **both** PAM **and** the target resource server/database.
 
-Chỉ xóa quyền eligible sẽ **không chắc tự động kết thúc** phiên đã được kích hoạt. Chỉ đóng một phiên cũng **không chắc xóa** role thường trực hoặc direct grant nằm ngoài PAM.
+Removing only eligible rights will **not necessarily auto-terminate** an already-activated session. Closing one session also **does not remove** standing roles or direct grants outside PAM.
 
-### 7.3. Bàn giao và thu hồi đặc quyền quản trị hạ tầng
+### 7.3. Handing Over and Revoking Infrastructure Admin Privileges
 
-Khi người rời đi có trách nhiệm vận hành dịch vụ đang hoạt động:
+When a departing person had operational responsibility for live services:
 
-- Chuyển ownership của tài nguyên sang đội được ủy quyền.
-- Bảo đảm người được bàn giao đã có quyền hợp lệ trước hoặc theo thời điểm chuyển tiếp được phê duyệt.
-- Thu hồi **quyền cá nhân** của người rời đi.
-- Không tái sử dụng danh tính cá nhân của Leaver làm tài khoản automation.
-- Kiểm tra các tài khoản root, shared admin, break-glass và secret được quản lý riêng.
+- Transfer resource ownership to an authorized team.
+- Ensure successors hold valid permissions before or at the approved transition time.
+- Revoke the departing person's **personal privileges**.
+- Never repurpose a Leaver's personal identity as an automation account.
+- Inspect root, shared admin, break-glass accounts, and separately managed secrets.
 
-Quyền của **dịch vụ hợp lệ** có thể tiếp tục tồn tại sau khi nhân viên nghỉ, nhưng phải có owner và cơ chế chứng thực mới phù hợp; không nên để dịch vụ phụ thuộc vào tài khoản cá nhân đã bị vô hiệu hóa.
+Permissions for **valid services** may continue after an employee departs, but must have a new owner and appropriate authentication mechanism; services must never depend on a disabled personal account.
 
-## 8. Phiên, token và credential: phần dễ bỏ sót nhất
+## 8. Sessions, Tokens, and Credentials: The Most Easily Missed Layer
 
-### 8.1. IdP/SSO không tự kết thúc mọi phiên ứng dụng
+### 8.1. IdP/SSO Does Not Auto-Terminate All App Sessions
 
-**Identity Provider (IdP)** và **Single Sign-On (SSO)** giúp xác thực tập trung, thường qua SAML hoặc OpenID Connect. Khi IdP khóa một người dùng, các **lần đăng nhập mới** thường bị chặn theo cơ chế tích hợp; nhưng ứng dụng có thể đang giữ session cookie hoặc token riêng.
+**Identity Providers (IdP)** and **Single Sign-On (SSO)** centralize authentication, commonly via SAML or OpenID Connect. When the IdP locks a user, **new logins** are usually blocked per integration; however, applications may retain their own session cookies or tokens.
 
-Ví dụ:
+Examples:
 
-- Session SaaS được tạo trước khi IdP vô hiệu hóa account.
-- Access token còn hạn và được API kiểm tra cục bộ bằng chữ ký.
-- Refresh token có thể hoặc không thể bị thu hồi qua cơ chế issuer.
-- Phiên SSH hoặc VPN có thể tồn tại cho tới khi bị ngắt riêng.
-- Ứng dụng legacy vẫn cho phép đăng nhập bằng mật khẩu cục bộ.
+- SaaS sessions created before the IdP disabled the account.
+- Unexpired access tokens validated locally by APIs using signatures.
+- Refresh tokens that may or may not be revocable through issuer mechanisms.
+- SSH or VPN sessions that can persist until explicitly disconnected.
+- Legacy apps still allowing login with local passwords.
 
-Cần xác định **mỗi ứng dụng hỗ trợ revoke/logout/terminate như thế nào**, trong bao lâu thay đổi có hiệu lực và có thể đọc lại điều gì.
+Document **how each application supports revoke/logout/terminate**, how fast changes take effect, and what can be read back.
 
-### 8.2. Access token và refresh token khác nhau
+### 8.2. Access Tokens and Refresh Tokens Differ
 
-**Access token** cho phép truy cập resource theo thời hạn và phạm vi của token. **Refresh token** cho phép yêu cầu access token mới theo điều kiện của issuer.
+An **access token** grants resource access per its lifetime and scope. A **refresh token** allows requesting new access tokens under issuer conditions.
 
-Nếu hệ thống thu hồi refresh token nhưng resource server vẫn chấp nhận một access token chưa hết hạn, quyền có thể còn tồn tại trong khoảng thời gian nhất định. Với token tự chứa (ví dụ JWT được xác minh cục bộ), khả năng chặn ngay có thể cần cơ chế bổ sung như phiên bản session, denylist, introspection hoặc chặn tại resource/gateway, tùy sản phẩm.
+If a system revokes a refresh token while a resource server continues accepting an unexpired access token, privileges can persist for a window of time. For self-contained tokens (e.g., locally verified JWTs), immediate blocking may require additional mechanisms such as session versions, denylists, introspection, or resource/gateway blocking, depending on the product.
 
-Do đó quy trình phải ghi rõ:
+Therefore, workflows must specify:
 
-- Token nào có thể thu hồi trực tiếp?
-- Resource server kiểm tra trạng thái token hiện hành hay chỉ chữ ký và thời hạn?
-- Có thể vô hiệu hóa account/permission ở tài nguyên đích độc lập với token không?
-- Thời gian sống tối đa của token hoặc session hiện hữu là bao lâu?
-- Có phương án chặn khẩn cấp và cách kiểm chứng hay không?
+- Which tokens can be directly revoked?
+- Do resource servers verify live token status or only signature and expiration?
+- Can the account/permissions be disabled at the target resource independently of tokens?
+- What is the maximum lifetime of existing tokens or sessions?
+- Is there an emergency blocking option and verification method?
 
-**Không đưa access token, refresh token hoặc private key thật vào nhật ký thu hồi**; lưu mã tham chiếu/fingerprint phù hợp khi cần điều tra.
+**Never place real access tokens, refresh tokens, or private keys into revocation logs**; store reference IDs/fingerprints where needed for investigation.
 
-### 8.3. SSH, VPN, khóa API và chứng chỉ
+### 8.3. SSH, VPN, API Keys, and Certificates
 
-| Cơ chế | Bước thu hồi có thể cần | Vấn đề còn tồn tại |
-|---|---|---|
-| **SSH authorized key** | Gỡ public key khỏi host/bastion hoặc nguồn cấp, kiểm tra quyền truy cập còn hiệu lực. | Phiên SSH đang mở có thể chưa bị ngắt chỉ vì key bị gỡ. |
-| **SSH certificate** | Chặn phát hành mới, thu hồi/deny theo cơ chế triển khai hoặc đợi hết hạn. | Các máy đích phải nhận trạng thái từ chối hoặc kiểm tra policy. |
-| **VPN** | Vô hiệu hóa account/chứng thực, kết thúc phiên và đọc lại kết nối. | Phiên đang hoạt động có thể cần lệnh terminate riêng. |
-| **API key** | Revoke/xóa key ở dịch vụ đích, thay key của workload hợp lệ nếu cần. | Bản sao key vẫn nguy hiểm nếu key cũ chưa thực sự bị từ chối. |
-| **Client secret** | Thu hồi hoặc rotate tại issuer/ứng dụng, cập nhật workload hợp lệ. | Secret có thể đang nằm ở nhiều bản sao cấu hình. |
-| **X.509 certificate** | Chặn cấp mới, xử lý thu hồi theo PKI và trust policy. | Hệ thống đích có thể không tra cứu trạng thái thu hồi ngay hoặc có cache. |
-| **Local admin password** | Vô hiệu hóa account hoặc thay credential theo chính sách. | Shared password có thể bị biết bởi nhiều người, cần quản lý vòng đời riêng. |
+| Mechanism | Potential revocation steps | Residual issue |
+| --- | --- | --- |
+| **SSH authorized keys** | Remove public keys from hosts/bastions or provisioning sources; check effective access. | Open SSH sessions may not drop just because a key was removed. |
+| **SSH certificates** | Block new issuance; revoke/deny per deployment mechanism or await expiry. | Target hosts must receive deny state or enforce policy checks. |
+| **VPN** | Disable account/auth, terminate sessions, and read back connections. | Active sessions may need explicit terminate commands. |
+| **API keys** | Revoke/delete keys at target service; replace keys for valid workloads if needed. | Key copies remain dangerous until old keys are actually rejected. |
+| **Client secrets** | Revoke or rotate at issuer/app; update valid workloads. | Secrets may be copied across multiple configuration files. |
+| **X.509 certificates** | Block new issuance; revoke per PKI and trust policy. | Targets may not check revocation status immediately or may cache it. |
+| **Local admin passwords** | Disable account or rotate credential per policy. | Shared passwords may be known by multiple people; manage lifecycle separately. |
 
-**Rotation** có mục đích thay thế secret; **revocation** làm credential cũ không còn được chấp nhận. Trong tình huống nhạy cảm, chỉ phát hành secret mới mà vẫn chấp nhận secret cũ **chưa hoàn tất thu hồi**.
+**Rotation** aims to replace a secret; **revocation** stops old credentials from being accepted. In sensitive situations, issuing a new secret while still accepting the old secret **has not completed revocation**.
 
-## 9. IdP, SCIM và các hệ thống đích có vai trò khác nhau
+## 9. IdP, SCIM, and Target Systems Have Different Roles
 
-### 9.1. IdP và directory
+### 9.1. IdP and Directory
 
-IdP có thể quản lý tài khoản, nhóm, ứng dụng liên kết và chính sách đăng nhập. Với một Leaver, cần kiểm tra:
+The IdP can manage accounts, groups, linked apps, and login policies. For a Leaver, inspect:
 
-- Trạng thái account người dùng và tài khoản quản trị riêng.
-- Membership nhóm đặc quyền, nested group, vai trò có khả năng nâng quyền.
-- Quyền tạo token, khóa hoặc phương thức chứng thực mới.
-- Những ứng dụng có đường đăng nhập không phụ thuộc IdP.
+- Status of regular user accounts and separate admin accounts.
+- Privileged group memberships, nested groups, and roles capable of elevation.
+- Ability to mint new tokens, keys, or authentication methods.
+- Applications with login paths independent of the IdP.
 
-Tắt account ở IdP là một **tín hiệu và bước kiểm soát quan trọng**, nhưng không đủ làm bằng chứng mọi quyền đặc biệt đã biến mất khỏi các hệ thống khác.
+Turning off an IdP account is an **important signal and control step**, but insufficient evidence that all privileges have vanished from other systems.
 
-### 9.2. SCIM hỗ trợ provisioning, không phải mọi dạng revoke
+### 9.2. SCIM Supports Provisioning, Not Every Form of Revocation
 
-**System for Cross-domain Identity Management (SCIM)** hỗ trợ quản lý đối tượng như User và Group giữa các hệ thống tích hợp. Tùy khả năng triển khai, IAM có thể dùng SCIM để:
+**System for Cross-domain Identity Management (SCIM)** helps manage objects like Users and Groups across integrated systems. Depending on implementation, IAM may use SCIM to:
 
-- Cập nhật trạng thái người dùng, chẳng hạn `active=false` trong mô hình SCIM hỗ trợ.
-- Gỡ membership trong những group quản lý qua SCIM.
-- Đồng bộ thay đổi thuộc tính phục vụ quyền truy cập.
+- Update user status, such as `active=false` in supporting SCIM models.
+- Remove memberships in SCIM-managed groups.
+- Sync attribute changes used for access control.
 
-Tuy nhiên, SCIM **không mặc nhiên thu hồi**:
+However, SCIM **does not inherently revoke**:
 
-- Phiên hoặc token đã cấp trước đó.
-- API key hoặc SSH key riêng nằm ngoài đối tượng SCIM.
-- Role nội bộ ứng dụng không được ánh xạ qua connector.
-- Tài khoản cục bộ hay đường đăng nhập trực tiếp không do SCIM quản lý.
-- Khả năng khôi phục đặc quyền từ trust policy, service principal hoặc cấu hình cloud.
+- Previously issued sessions or tokens.
+- Separate API keys or SSH keys outside SCIM objects.
+- App-internal roles not mapped through the connector.
+- Local accounts or direct login paths not managed by SCIM.
+- Privilege restoration paths via trust policies, service principals, or cloud configurations.
 
-Cần đối soát với **trạng thái quyền thực tế tại ứng dụng đích**, không chỉ phản hồi thành công của lệnh SCIM.
+Reconcile against **actual access state at target applications**, not just SCIM command success responses.
 
-### 9.3. Các hệ thống đích không hỗ trợ provisioning tự động
+### 9.3. Target Systems Without Automated Provisioning
 
-Một ứng dụng chỉ có giao diện quản trị thủ công vẫn thuộc phạm vi Leaver nếu người rời đi có quyền đặc biệt trong đó. Tác vụ thủ công cần:
+An application with only a manual admin UI remains in Leaver scope if the departing user holds privileges there. Manual tasks require:
 
-1. Định danh account và quyền cụ thể phải xử lý.
-2. Người được phép thực thi lệnh thu hồi.
-3. Thời hạn theo mức rủi ro.
-4. Bằng chứng kiểm tra sau thao tác (ví dụ trạng thái account/role hiện hành).
-5. Kết quả và người xác nhận độc lập khi chính sách yêu cầu.
-6. Cơ chế nâng mức xử lý nếu quá hạn hoặc không thể chặn ngay.
+1. Exact account ID and specific privileges to handle.
+2. Authorized person permitted to execute revocation.
+3. Risk-based deadline.
+4. Post-action verification evidence (e.g., current account/role status).
+5. Result and independent verifier when required by policy.
+6. Escalation mechanism if overdue or impossible to block immediately.
 
-**Đã tạo ticket** khác với **đã chặn quyền**. Nếu hệ thống nhạy cảm không thể thu hồi theo thời gian mục tiêu, cần mở ngoại lệ rủi ro và biện pháp ngăn truy cập ở lớp khác được phê duyệt.
+**"Ticket created"** differs from **"privilege blocked."** If a sensitive system cannot be revoked within target timeframes, open a risk exception and enforce approved blocking at another layer.
 
-## 10. Tài khoản dịch vụ, bí mật dùng chung và vấn đề ownership
+## 10. Service Accounts, Shared Secrets, and Ownership Issues
 
-Một nhân viên có thể là người tạo hoặc quản lý một **service account**, bot, workload identity hoặc pipeline CI/CD. Các đối tượng này có vòng đời riêng và có thể phục vụ hoạt động sản xuất sau khi nhân viên nghỉ.
+An employee may have created or managed a **service account**, bot, workload identity, or CI/CD pipeline. These objects have separate lifecycles and may continue serving production operations after the employee leaves.
 
-### 10.1. Không nhầm quyền cá nhân với quyền workload
+### 10.1. Do Not Confuse Personal Access with Workload Access
 
-Ví dụ:
+Example:
 
-- Quân có quyền đọc secret `payments-sync-key` trong vault.
-- Dịch vụ `payments-sync` dùng secret đó để tích hợp hệ thống thanh toán.
-- Khi Quân Leaver, quyền **cá nhân của Quân** phải bị thu hồi.
-- Dịch vụ vẫn cần hoạt động; việc giữ secret hoặc thay credential của dịch vụ phải do owner mới quyết định và thực hiện có kiểm soát.
+- Quan has permission to read secret `payments-sync-key` in the vault.
+- The `payments-sync` service uses that secret to integrate with the payment system.
+- When Quan becomes a Leaver, **Quan's personal permission** must be revoked.
+- The service still needs to run; whether to keep or rotate the service credential must be decided and executed cleanly by the new owner.
 
-Không nên **tự xóa toàn bộ service account** chỉ vì người đã tạo account nghỉ việc. Cũng không được bỏ qua việc thu hồi quyền truy cập bí mật cá nhân hoặc vấn đề một bí mật có thể đã bị sao chép.
+Do not **delete the entire service account** just because its creator left. Neither should you skip revoking personal secret access or addressing the possibility that a secret was copied.
 
-### 10.2. Quy trình với service account liên quan Leaver
+### 10.2. Workflow for Leaver-Related Service Accounts
 
-1. Kiểm kê service principal, API key, certificate, secret và workload mà người rời đi có thể quản lý.
-2. Xác minh dịch vụ còn hoạt động và có mục đích hợp lệ không.
-3. Chỉ định **owner team** và người chịu trách nhiệm mới qua nguồn quản trị dịch vụ.
-4. Thu hồi quyền cá nhân của Leaver trên secrets manager, cloud IAM và CI/CD.
-5. Đánh giá bí mật đã từng có thể bị đọc, tải xuống hoặc sao chép; thực hiện rotation khi phù hợp mức rủi ro.
-6. Đảm bảo credential thay thế được triển khai an toàn trước khi vô hiệu hóa bí mật cũ, nếu chính sách và tình huống cho phép.
-7. Xác minh dịch vụ còn hoạt động đúng, đồng thời credential cũ không còn được chấp nhận.
-8. Đánh dấu các account không còn workload/owner hợp lệ để thu hồi theo quy trình riêng.
+1. Inventory service principals, API keys, certificates, secrets, and workloads the departing user could manage.
+2. Confirm whether each service is still active and has a valid purpose.
+3. Assign a new **owner team** and accountable individual via the service governance source.
+4. Revoke the Leaver's personal access across secrets managers, cloud IAM, and CI/CD.
+5. Assess secrets that could have been read, downloaded, or copied; rotate when aligned with risk level.
+6. Ensure replacement credentials are deployed safely before disabling old secrets, if policy and circumstances permit.
+7. Verify the service still functions properly while old credentials are no longer accepted.
+8. Flag accounts lacking valid workloads/owners for revocation via a dedicated workflow.
 
-**Owner không nên chỉ là email một nhân viên.** Service account có thể có owner theo nhóm, ứng dụng và danh mục dịch vụ để việc chuyển người không làm đứt trách nhiệm.
+**Ownership should not rely solely on one employee's email.** Service accounts can assign group, application, and service-catalog owners so staff transitions do not break accountability.
 
-### 10.3. Bí mật dùng chung phải được đánh giá riêng
+### 10.3. Shared Secrets Must Be Evaluated Separately
 
-Nếu một mật khẩu hoặc private key từng được nhiều người biết, vô hiệu hóa account cá nhân **không xóa khả năng dùng lại bí mật đó**. Cần xác định:
+If a password or private key was known by multiple people, disabling one personal account **does not remove the ability to reuse that secret**. Determine:
 
-- Ai có thể đã truy cập bí mật?
-- Bí mật được sử dụng ở bao nhiêu hệ thống?
-- Có thể thu hồi hoặc thay mà không gây gián đoạn không?
-- Có thể chuyển sang credential theo từng workload hoặc ngắn hạn không?
-- Có nhật ký truy cập hoặc dấu hiệu bất thường cần điều tra không?
+- Who might have accessed the secret?
+- How many systems use the secret?
+- Can it be revoked or replaced without outage?
+- Can it migrate to per-workload or short-lived credentials?
+- Are there access logs or anomalous signs requiring investigation?
 
-Biện pháp lâu dài thường là giảm chia sẻ secret tĩnh, dùng quyền theo workload và credential ngắn hạn khi hệ thống hỗ trợ.
+Long-term remediation usually involves reducing static secret sharing and adopting workload-scoped, short-lived credentials where systems support them.
 
-## 11. Tài khoản break-glass và quyền khẩn cấp
+## 11. Break-Glass Accounts and Emergency Privileges
 
-**Break-glass account** là một cơ chế khẩn cấp được thiết kế để khôi phục hoạt động khi các luồng truy cập thông thường gặp sự cố. Nó có thể có đặc quyền rất cao nên cần quản lý độc lập, bảo vệ nghiêm ngặt và thử nghiệm định kỳ.
+A **break-glass account** is an emergency mechanism designed to restore operations when normal access paths fail. Because it can carry very high privileges, it requires independent governance, strict protection, and periodic testing.
 
-Khi một người từng được phép dùng break-glass nghỉ việc:
+When someone previously authorized to use break-glass leaves:
 
-- Thu hồi **quyền hoặc khả năng sử dụng** của người đó theo quy trình.
-- Kiểm tra có credential khẩn cấp nào người đó từng biết hoặc có thể sao chép không; rotation khi cần.
-- Chỉ định lại custodian/chủ sở hữu được phê duyệt.
-- Xác minh hệ thống vẫn còn phương án phục hồi hợp lệ, không bị khóa hoàn toàn vì xử lý Leaver.
-- Giám sát sự kiện truy cập khẩn cấp và điều tra mọi lần dùng sau thời điểm quyền cá nhân đã kết thúc.
+- Revoke that person's **access or ability to use it** per workflow.
+- Check whether they knew or could have copied any emergency credentials; rotate as needed.
+- Reassign approved custodians/owners.
+- Verify the system retains a valid recovery path rather than locking everyone out during Leaver processing.
+- Monitor emergency access events and investigate any usage after personal eligibility ended.
 
-Không nên xóa tài khoản break-glass chung của cả tổ chức một cách mù quáng chỉ vì một thành viên đội vận hành nghỉ. Mục tiêu là **ngừng khả năng truy cập trái phép của người đó** mà vẫn giữ năng lực khôi phục được quản trị đúng.
+Do not blindly delete an organization-wide break-glass account just because one ops member left. The goal is **stopping that person's unauthorized access** while keeping properly governed recovery capability intact.
 
-## 12. Phê duyệt và phân tách trách nhiệm khi thu hồi đặc quyền
+## 12. Approvals and Separation of Duties During Privilege Revocation
 
-**Separation of Duties (SoD)** giúp tránh trường hợp một người vừa có thể tạo/giữ quyền trái phép vừa tự xác nhận mình đã thu hồi quyền đó.
+**Separation of Duties (SoD)** prevents one person from both creating/retaining unauthorized access and self-certifying that they revoked it.
 
-Một quy trình Leaver có thể phân nhiệm:
+A Leaver workflow can separate duties as follows:
 
-| Vai trò | Trách nhiệm | Kiểm soát |
-|---|---|---|
-| **Nguồn nhân sự/nhà thầu** | Xác nhận sự kiện và thời điểm kết thúc quan hệ. | Có thẩm quyền, bảo vệ tính toàn vẹn dữ liệu. |
-| **IAM workflow** | Tính quyền mục tiêu, điều phối cấp/thu hồi, theo dõi ngoại lệ. | Không được tự ý bỏ qua chính sách. |
-| **Administrator của hệ thống đích** | Thực hiện gỡ role, account, session, key theo phạm vi được giao. | Nhật ký thao tác, least privilege. |
-| **Resource owner / security** | Xác nhận rủi ro và các ngoại lệ nhạy cảm. | Quyền phê duyệt độc lập với chủ thể Leaver. |
-| **Reviewer / auditor** | Kiểm tra bằng chứng, tình trạng sau thu hồi. | Đọc trạng thái thực tế và lịch sử; không làm mất log. |
+| Role | Responsibility | Control |
+| --- | --- | --- |
+| **HR / contractor source** | Confirms event and relationship end time. | Authoritative; data integrity protected. |
+| **IAM workflow** | Computes desired access, orchestrates grants/revocations, tracks exceptions. | Cannot arbitrarily bypass policy. |
+| **Target system administrator** | Executes removal of roles, accounts, sessions, keys within assigned scope. | Action logs, least privilege. |
+| **Resource owner / security** | Confirms risk and sensitive exceptions. | Approval authority independent of Leaver subject. |
+| **Reviewer / auditor** | Inspects evidence and post-revocation state. | Reads actual state and history; cannot erase logs. |
 
-Thu hồi quyền đã hết hiệu lực theo quy trình Leaver được phê duyệt có thể cần **tự động hóa ngay** để tránh chờ phê duyệt mới. Các tình huống **giữ ngoại lệ truy cập sau mốc Leaver** phải bị giới hạn nghiêm ngặt và chỉ thực hiện nếu có căn cứ hợp lệ cùng cấp thẩm quyền thích hợp.
+Revoking expired access under an approved Leaver workflow may need **immediate automation** to avoid waiting for fresh approvals. Cases **retaining access exceptions past the Leaver cutoff** must be strictly limited and permitted only with valid justification and appropriate authority.
 
-### 12.1. Không để người Leaver tự xác nhận hoàn tất
+### 12.1. Never Let the Leaver Self-Certify Completion
 
-Không nên dựa vào lời xác nhận của chính người rời đi rằng “đã xóa tất cả khóa API”. Họ có thể hỗ trợ bàn giao, nhưng **bằng chứng thu hồi** cần đến từ hệ thống đích, nhật ký và người kiểm tra được phân quyền. Các secret không thể chứng minh đã thu hồi cần được thay hoặc kiểm soát bằng phương án khác phù hợp.
+Do not rely on the departing person's verbal claim that "I deleted all API keys." They may assist with handover, but **revocation evidence** must come from target systems, logs, and authorized verifiers. Secrets that cannot be proven revoked must be rotated or controlled by appropriate alternatives.
 
-## 13. Workflow thu hồi đặc quyền có thể kiểm chứng
+## 13. Verifiable Privileged Revocation Workflow
 
-Một luồng xử lý có thể mô tả:
+A workflow can be described as:
 
 ```mermaid
 flowchart TD
-    E["Nhận sự kiện Leaver hợp lệ"] --> V["Xác minh subject, nguồn, thời điểm hiệu lực"]
-    V --> I["Inventory account, role, group, PAM, key, session"]
-    I --> P["Tính quyền mục tiêu và mức rủi ro"]
-    P --> B["Chặn cấp token / đăng nhập mới"]
-    B --> R["Thu hồi role, eligible/active PAM, direct grant"]
-    R --> T["Thu hồi session, token, SSH, API key khi hỗ trợ"]
-    T --> S["Xử lý shared secrets và service owner"]
-    S --> Q{"Readback mọi hệ thống quan trọng?"}
-    Q -->|"PASS"| A["Ghi audit, hoàn tất và rà soát hậu xử lý"]
-    Q -->|"FAIL / chưa rõ"| F["Retry có kiểm soát, escalation, kiểm soát bù trừ"]
+    E["Receive valid Leaver event"] --> V["Verify subject, source, effective timestamp"]
+    V --> I["Inventory accounts, roles, groups, PAM, keys, sessions"]
+    I --> P["Compute desired permissions and risk tier"]
+    P --> B["Block new token issuance / login"]
+    B --> R["Revoke roles, eligible/active PAM, direct grants"]
+    R --> T["Revoke sessions, tokens, SSH, API keys where supported"]
+    T --> S["Handle shared secrets and service owners"]
+    S --> Q{"Read back all critical systems?"}
+    Q -->|"PASS"| A["Log audit, complete, and run post-processing review"]
+    Q -->|"FAIL / unclear"| F["Controlled retry, escalation, compensating controls"]
     F --> Q
 ```
 
-Đây là sơ đồ **logic công việc**, không phải cam kết về thứ tự bắt buộc cho mọi hệ thống. Một số hành động cần chạy song song để chặn truy cập kịp thời; việc kiểm tra lại kết quả luôn là bước không thể bỏ qua.
+This is a **logical workflow** diagram, not a rigid sequence guarantee for every system. Some actions should run in parallel to block access promptly; reading back results is always mandatory.
 
-### 13.1. Mẫu sự kiện Leaver
+### 13.1. Sample Leaver Event
 
 ```json
 {
@@ -466,11 +466,11 @@ flowchart TD
 }
 ```
 
-Dữ liệu mang tính minh họa. **Effective time** thể hiện mốc nghiệp vụ phải ngừng quyền, khác với lúc IAM nhận hoặc thực thi event. Quy trình cần kiểm tra nguồn và quyền phát hành sự kiện, tránh tạo Leaver giả để khóa tài khoản của người khác.
+This data is illustrative, not a product schema. **Effective time** denotes the business cutoff when access must stop, distinct from when IAM received or executed the event. Workflows must verify event source and publisher authority to avoid forged Leavers locking out someone else's account.
 
-### 13.2. Lập kế hoạch thu hồi cho từng hệ thống
+### 13.2. Planning Revocation per Target System
 
-Một target plan có thể gồm:
+A target plan may look like:
 
 ```yaml
 subjectId: person-071
@@ -493,20 +493,20 @@ targets:
     verify: ADMIN_ACCOUNT_DISABLED
 ```
 
-Đây là **đặc tả nghiệp vụ ví dụ**, không phải YAML dùng trực tiếp cho công cụ quản trị nào. Khi triển khai, mỗi action phải có adapter hỗ trợ, owner, thời hạn, giới hạn retry và nguồn readback.
+This is an **example business specification**, not YAML directly usable in any specific admin tool. In implementation, every action needs a supporting adapter, owner, deadline, retry limit, and readback source.
 
-### 13.3. Idempotency, thứ tự sự kiện và khả năng xử lý lại
+### 13.3. Idempotency, Event Ordering, and Reprocessing
 
-Các sự kiện có thể bị gửi trùng hoặc đến trễ. Xử lý Leaver cần bảo đảm:
+Events may arrive duplicated or late. Leaver handling must guarantee:
 
-- **Idempotency:** chạy lại cùng yêu cầu không tạo quyền mới hoặc phục hồi account.
-- **State/version check:** sự kiện Mover cũ đến sau Leaver không được kích hoạt lại quyền.
-- **Retry có kiểm soát:** chỉ retry tác vụ phù hợp, không lặp vô hạn; phân biệt lỗi kết nối và lỗi chính sách.
-- **Partial failure visibility:** một hệ thống thành công không che khuất hệ thống thất bại.
-- **Không tự rollback mở quyền:** nếu thu hồi ở cloud đã thành công nhưng hệ thống SaaS thất bại, không khôi phục role cloud chỉ để “đồng bộ trạng thái”.
-- **Readback:** xác minh kết quả thực ở target thay vì suy diễn từ HTTP status.
+- **Idempotency:** re-running the same request neither creates new permissions nor restores the account.
+- **State/version checks:** an older Mover event arriving after Leaver must not reactivate permissions.
+- **Controlled retries:** retry only appropriate tasks, avoiding infinite loops; distinguish connectivity errors from policy errors.
+- **Partial failure visibility:** one succeeding system must never obscure a failing system.
+- **No auto-rollback re-granting:** if cloud revocation succeeded while SaaS failed, never restore cloud roles just to "sync state."
+- **Readback:** verify actual outcomes at targets rather than inferring from HTTP status codes.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 handleLeaver(event):
@@ -531,28 +531,28 @@ handleLeaver(event):
   markCompleteOnlyIfRequiredEvidencePasses()
 ```
 
-Pseudocode chỉ minh họa điều kiện an toàn; trong hệ thống thật phải xử lý lịch tác vụ, atomicity tại từng target, đồng thời, chính sách ưu tiên và thời điểm hiệu lực.
+This pseudocode illustrates safety conditions only; production systems must handle job scheduling, per-target atomicity, concurrency, priority policies, and effective timestamps.
 
-## 14. Trạng thái tác vụ và xử lý thất bại
+## 14. Task States and Failure Handling
 
-Không nên dùng duy nhất hai trạng thái `SUCCESS/FAILED` cho một workflow nhiều hệ thống. Có thể dùng mô hình:
+Avoid using only two states `SUCCESS/FAILED` for a multi-system workflow. Consider a model such as:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `SCHEDULED` | Chờ tới thời điểm hiệu lực. |
-| `IN_PROGRESS` | Đang thực thi các tác vụ thu hồi. |
-| `APPLIED` | Lệnh đã được target chấp nhận/thực thi theo phản hồi, chưa đủ bằng chứng. |
-| `VERIFIED` | Readback xác nhận quyền không còn hiệu lực theo tiêu chí. |
-| `FAILED_RETRYABLE` | Lỗi tạm thời có thể xử lý lại an toàn. |
-| `MANUAL_ACTION_REQUIRED` | Phải xử lý bằng người có quyền phù hợp. |
-| `RISK_EXCEPTION_OPEN` | Chưa thể chặn theo mục tiêu; có owner và phương án giảm thiểu. |
-| `CLOSED` | Đạt điều kiện đóng theo chính sách và bằng chứng yêu cầu. |
+| State | Meaning |
+| --- | --- |
+| `SCHEDULED` | Waiting for the effective timestamp. |
+| `IN_PROGRESS` | Executing revocation tasks. |
+| `APPLIED` | Command accepted/executed per target response; insufficient evidence on its own. |
+| `VERIFIED` | Readback confirms privilege is no longer effective per criteria. |
+| `FAILED_RETRYABLE` | Transient failure that can be safely retried. |
+| `MANUAL_ACTION_REQUIRED` | Must be handled by an appropriately authorized person. |
+| `RISK_EXCEPTION_OPEN` | Cannot block per target goal yet; has owner and mitigation plan. |
+| `CLOSED` | Meets closure conditions per policy and required evidence. |
 
-Trạng thái là **ví dụ thiết kế**. Tổ chức có thể có quy định khác, nhưng phải phân biệt **đã phát lệnh** với **quyền thực sự bị chặn**.
+These states are **design examples**. Organizations may use different definitions, provided they distinguish **command issued** from **access actually blocked**.
 
-### 14.1. Đối soát quyền hiệu lực
+### 14.1. Effective Permission Reconciliation
 
-Ví dụ có một role `secrets.read` được gán qua hai đường:
+Suppose a `secrets.read` role is granted via two paths:
 
 ```text
 person-071
@@ -560,77 +560,77 @@ person-071
 └── direct grant: vault-secret-operations → secrets.read
 ```
 
-Nếu chỉ gỡ `platform-admins`, quyền vẫn tồn tại qua direct grant. Readback cần kiểm tra **effective access** bằng dữ liệu quyền của target và các đường cấp có thể kiểm tra; chỉ kiểm tra một group đã rỗng là chưa đủ.
+If only `platform-admins` is removed, the permission persists via the direct grant. Readback must inspect **effective access** via target permission data and inspectable grant paths; verifying that one group is empty is insufficient.
 
-### 14.2. Khi không thể chặn ngay token hay phiên
+### 14.2. When Tokens or Sessions Cannot Be Blocked Immediately
 
-Có thể xảy ra trường hợp API đích không hỗ trợ thu hồi tức thì token tự chứa đã phát hành. Khi đó cần:
+A target API might not support immediate revocation of already-issued self-contained tokens. In that case:
 
-1. Xác định chính xác phạm vi tài nguyên và thời gian token còn có thể dùng.
-2. Áp dụng cơ chế chặn khác được hỗ trợ tại resource/gateway/policy nếu có.
-3. Cảnh báo và giới hạn truy cập theo mức rủi ro trong thời gian còn tồn đọng.
-4. Ghi nhận owner, hạn xử lý và kết quả kiểm chứng tại từng mốc.
-5. Cải thiện thiết kế về sau bằng token ngắn hạn, kiểm tra trạng thái phiên hoặc cơ chế revoke phù hợp.
+1. Determine exact resource scope and remaining time the token can be used.
+2. Apply alternate blocking mechanisms supported at resource/gateway/policy layers if available.
+3. Alert and constrain access based on risk during the remaining window.
+4. Record owner, remediation deadline, and verification results at each milestone.
+5. Improve future architecture with short-lived tokens, session state checks, or proper revocation support.
 
-Không báo “mọi quyền đã thu hồi” chỉ vì đã khóa IdP nếu chưa có bằng chứng rằng token/phiên của hệ thống đích không còn hiệu lực.
+Never report "all privileges revoked" just because the IdP is locked if there is no evidence that target tokens/sessions are invalid.
 
-## 15. Ví dụ đầy đủ: Leaver của Cloud Administrator
+## 15. Complete Example: Leaver of a Cloud Administrator
 
-Giả sử nhân viên Hà nghỉ việc tại thời điểm 17:00 ngày 01/12/2026. Hà từng quản trị cloud production, có tài khoản đăng nhập riêng cho công việc thường, account admin riêng, quyền eligible trong PIM và đã quản lý một pipeline CI/CD.
+Suppose employee Ha leaves at 17:00 on December 1, 2026. Ha administered production cloud, held a regular daily login account, a separate admin account, PIM eligible roles, and managed a CI/CD pipeline.
 
-### 15.1. Kiểm kê trước Leaver
+### 15.1. Pre-Leaver Inventory
 
-| Đường truy cập | Trạng thái ban đầu | Rủi ro cần xử lý |
-|---|---|---|
-| Account nhân viên tại IdP | Active | Có thể đăng nhập mới. |
-| Account quản trị riêng | Active | Có thể thao tác production. |
-| PIM eligible role | Eligible | Có thể kích hoạt đặc quyền dù hiện chưa active. |
-| Direct cloud admin grant | Active | Có thể bypass quy trình nâng quyền. |
-| Phiên console cloud | Đang mở | Có thể tiếp tục thao tác sau khi role thay đổi. |
-| Khóa SSH cá nhân trên bastion | Còn được cho phép | Có thể mở phiên truy cập từ xa. |
-| Token API cá nhân | Chưa xác định | Có thể dùng với automation hoặc API. |
-| Service principal CI/CD | Đang hoạt động | Cần owner mới; tránh xóa phá pipeline hợp lệ. |
-| Secret pipeline trong vault | Hà từng có quyền đọc | Cần đánh giá rotation và thu hồi quyền đọc. |
+| Access path | Initial state | Risk to handle |
+| --- | --- | --- |
+| Employee IdP account | Active | Can perform new logins. |
+| Separate admin account | Active | Can operate on production. |
+| PIM eligible role | Eligible | Can activate privileges even if not currently active. |
+| Direct cloud admin grant | Active | Can bypass elevation workflow. |
+| Cloud console session | Open | Can keep operating after role changes. |
+| Personal SSH key on bastion | Still authorized | Can open remote access sessions. |
+| Personal API token | Unknown | May be used with automation or APIs. |
+| CI/CD service principal | Active | Needs new owner; avoid breaking valid pipeline. |
+| Pipeline secret in vault | Ha had read access | Needs rotation assessment and read-access revocation. |
 
-### 15.2. Kế hoạch thực thi
+### 15.2. Execution Plan
 
-**Trước 17:00:** xác minh dữ liệu HRIS, thống kê quyền và hệ thống đích, chuẩn bị bàn giao owner của pipeline, lên lịch thu hồi theo đúng thời điểm. Nếu có yêu cầu xử lý khẩn cấp trước giờ đó, dùng quy trình có thẩm quyền riêng.
+**Before 17:00:** verify HRIS data, inventory permissions and target systems, prepare pipeline ownership handover, and schedule revocation for the exact cutoff. If an urgent request arises earlier, use a separate authorized process.
 
-**Từ 17:00:** chặn đăng nhập account thường và admin ở IdP; thu hồi role active/eligible trong PIM; gỡ direct cloud grant; đóng các phiên có thể terminate; gỡ SSH key; vô hiệu hóa token/credential cá nhân theo khả năng của từng hệ thống. Các hành động cần được điều phối theo mức ưu tiên để giảm thời gian còn quyền production.
+**At 17:00:** block regular and admin logins in the IdP; revoke active/eligible PIM roles; remove direct cloud grants; close terminable sessions; remove SSH keys; disable personal tokens/credentials per each system's capabilities. Orchestrate actions by priority to minimize production privilege exposure time.
 
-**Sau thu hồi:** readback trạng thái PIM, cloud IAM, bastion, token/session và ứng dụng cục bộ. Chuyển service principal và workflow CI/CD sang owner được chỉ định; xem xét thay secret vì Hà đã từng có quyền truy xuất. Lưu bằng chứng và xử lý những target chưa xác minh.
+**Post-revocation:** read back PIM, cloud IAM, bastion, token/session, and local app state. Transfer the service principal and CI/CD workflow to the designated owner; evaluate rotating secrets Ha could access. Store evidence and handle unverified targets.
 
-### 15.3. Ma trận kết quả mẫu
+### 15.3. Sample Result Matrix
 
-| Target | Yêu cầu kết quả | Kết luận khi đọc lại |
-|---|---|---|
-| IdP | Cả account thường và admin không còn được đăng nhập. | `VERIFIED` nếu đã khóa đúng identity và đường đăng nhập. |
-| PIM | Không còn active hoặc eligible privilege cho Hà. | `VERIFIED` khi không còn assignment hợp lệ. |
-| Cloud IAM | Không còn direct/group grant cho principal của Hà. | `VERIFIED` khi không còn effective privilege. |
-| Bastion | Key bị gỡ; session không còn; đường truy cập đã bị chặn. | `VERIFIED` sau kiểm tra cơ chế tương ứng. |
-| API token | Không còn token cá nhân được chấp nhận; xác định ngoại lệ nếu chưa thể chặn ngay. | Có thể cần `RISK_EXCEPTION_OPEN`. |
-| CI/CD service identity | Có owner hợp lệ và credential đã được đánh giá. | Báo cáo bàn giao riêng; không coi là quyền cá nhân của Hà. |
+| Target | Required outcome | Readback conclusion |
+| --- | --- | --- |
+| IdP | Both regular and admin accounts can no longer log in. | `VERIFIED` once exact identity and login paths are locked. |
+| PIM | No active or eligible privileges remain for Ha. | `VERIFIED` when no valid assignments remain. |
+| Cloud IAM | No direct/group grants remain for Ha's principals. | `VERIFIED` when no effective privileges remain. |
+| Bastion | Key removed; session gone; access path blocked. | `VERIFIED` after checking corresponding mechanisms. |
+| API tokens | No personal tokens accepted; document exception if unrevocable immediately. | May require `RISK_EXCEPTION_OPEN`. |
+| CI/CD service identity | Has valid owner and assessed credentials. | Reported as separate handover; not treated as Ha's personal access. |
 
-Nếu chỉ khóa account IdP mà bỏ qua PIM eligible role, direct grant hoặc SSH key, **Leaver chưa đạt tiêu chí thu hồi đặc quyền**.
+Locking only the IdP account while missing PIM eligible roles, direct grants, or SSH keys means **Leaver has not met privileged revocation criteria**.
 
-### 15.4. Nếu Hà chuyển vị trí thay vì nghỉ việc
+### 15.4. What If Ha Transfers Roles Instead of Leaving?
 
-Khi Hà chuyển sang nhóm phân tích nhưng vẫn ở lại doanh nghiệp, chỉ các quyền đặc quyền không còn phù hợp cần bị thu hồi theo **Mover**. Account thường có thể vẫn hoạt động và được cấp quyền mới theo nhiệm vụ. Điều kiện quyết định là **trạng thái quyền mục tiêu hợp lệ**, không phải từ khóa “admin” trong chức danh cũ.
+If Ha moves to an analytics team while remaining employed, only privileges no longer appropriate should be revoked under **Mover**. The regular account may stay active and receive new role-appropriate permissions. The deciding factor is **valid desired permission state**, not the word "admin" in an old title.
 
-## 16. Kiểm toán và bằng chứng thu hồi
+## 16. Auditing and Revocation Evidence
 
-Một bản ghi audit cho thu hồi quyền đặc biệt nên cho biết:
+An audit record for privileged access revocation should identify:
 
-1. **Subject:** định danh ổn định của người hoặc workload, kể cả account liên kết.
-2. **Nguồn sự kiện:** HRIS, hợp đồng hoặc quyết định có thẩm quyền; ID và thời điểm hiệu lực.
-3. **Quyết định:** quyền phải thu hồi, policy/role/SoD liên quan, người phê duyệt ngoại lệ nếu có.
-4. **Target:** hệ thống, account/principal, quyền, tài nguyên và đường cấp.
-5. **Thực thi:** người hoặc connector đã chạy, thời điểm và kết quả.
-6. **Xác minh:** trạng thái readback từ target, thời điểm kiểm tra và bằng chứng hợp lệ.
-7. **Ngoại lệ:** người chịu trách nhiệm, mức rủi ro, hạn và biện pháp giảm thiểu.
-8. **Hoàn tất:** ai xác nhận đóng và các bước còn phải theo dõi hậu Leaver.
+1. **Subject:** durable identifier of the person or workload, including linked accounts.
+2. **Event source:** HRIS, contract, or authoritative decision; ID and effective timestamp.
+3. **Decision:** privileges to revoke, related policies/roles/SoD, and exception approvers if any.
+4. **Target:** system, account/principal, privilege, resource, and grant path.
+5. **Execution:** actor or connector that ran, timestamp, and outcome.
+6. **Verification:** readback state from target, inspection time, and valid evidence.
+7. **Exceptions:** accountable owner, risk tier, deadline, and mitigating controls.
+8. **Closure:** who confirmed closure and post-Leaver follow-up items.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ```json
 {
@@ -650,110 +650,110 @@ Ví dụ JSON minh họa:
 }
 ```
 
-Dữ liệu chỉ mô tả ý tưởng, không phải schema sản phẩm. Một hệ thống có thể lưu bằng chứng dưới dạng ID truy vấn, bản ghi thay đổi hoặc kết quả API phù hợp. Nhật ký phải **chống bị sửa trái phép** và hạn chế truy cập vì có thể chứa thông tin nhạy cảm về hệ thống, quan hệ nhân sự.
+This illustrates the concept only, not a product schema. Systems may store evidence as query IDs, change records, or appropriate API outputs. Logs must be **tamper-resistant** and access-restricted since they can contain sensitive details about systems and HR relationships.
 
-### 16.1. Chỉ số theo dõi hiệu quả
+### 16.1. Metrics for Tracking Effectiveness
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| **Privileged deprovisioning latency** | Từ thời điểm Leaver có hiệu lực tới khi quyền đặc biệt không còn được target cho phép. |
-| **Verified revocation coverage** | Tỷ lệ đường quyền đặc biệt đã có readback đạt yêu cầu. |
-| **Residual privileged grant count** | Số grant đặc biệt vẫn còn sau thời hạn phải thu hồi. |
-| **PAM eligible residue** | Số trường hợp đã rời vai trò nhưng còn đủ điều kiện nâng quyền. |
-| **Privileged active-session residue** | Số phiên đặc quyền chưa được kết thúc hoặc chưa xác minh. |
-| **Orphan privileged account count** | Số account quản trị không có identity/owner hợp lệ. |
-| **Shared-secret review coverage** | Tỷ lệ secret nhạy cảm liên quan Leaver đã được đánh giá và xử lý. |
-| **Manual-revocation overdue** | Số tác vụ gỡ quyền thủ công quá hạn. |
-| **Exception resolution time** | Thời gian đóng các ngoại lệ còn đường truy cập rủi ro. |
+| Metric | Meaning |
+| --- | --- |
+| **Privileged deprovisioning latency** | From Leaver effective time until target no longer permits privileged access. |
+| **Verified revocation coverage** | Percentage of privileged grant paths with passing readback. |
+| **Residual privileged grant count** | Number of privileged grants remaining past revocation deadline. |
+| **PAM eligible residue** | Cases where departed role holders still retain elevation eligibility. |
+| **Privileged active-session residue** | Privileged sessions not yet terminated or verified. |
+| **Orphan privileged account count** | Admin accounts lacking a valid identity/owner. |
+| **Shared-secret review coverage** | Percentage of Leaver-related sensitive secrets evaluated and handled. |
+| **Manual-revocation overdue** | Overdue manual privilege-removal tasks. |
+| **Exception resolution time** | Time to close exceptions retaining risky access paths. |
 
-Nên tách **thời điểm nghiệp vụ có hiệu lực**, **thời điểm hệ thống nhận sự kiện**, **thời điểm gửi lệnh** và **thời điểm target thực sự từ chối quyền**. Chỉ một chỉ số “ticket đóng nhanh” không cho biết quyền có bị chặn kịp thời không.
+Separate **business effective timestamp**, **system ingestion time**, **command dispatch time**, and **when the target actually denied access**. A single "fast ticket closure" metric does not show whether privileges were blocked on time.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
-|---|---|---|
-| Khóa account IdP và kết luận xong Leaver. | SaaS cục bộ, token, phiên, SSH key vẫn có thể dùng. | Kiểm kê mọi target và xác minh từng đường. |
-| Chỉ gỡ active role trong PIM. | Eligible role vẫn có thể được kích hoạt lại. | Thu hồi cả khả năng kích hoạt và phiên active. |
-| Chỉ xóa membership nhóm chính. | Direct grant hoặc nested group duy trì quyền. | Phân tích effective access và nguồn cấp. |
-| Chỉ rotate secret nhưng giữ bản cũ hoạt động. | Bí mật đã lộ vẫn có thể bị dùng. | Bảo đảm credential cũ bị revoke/vô hiệu hóa. |
-| Xóa luôn service account do Leaver từng tạo. | Workload hợp lệ bị gián đoạn. | Bàn giao owner và đánh giá credential riêng. |
-| Không đánh giá break-glass. | Người rời đi vẫn biết đường quản trị khẩn cấp. | Thu hồi khả năng sử dụng, rotation và audit. |
-| Tin hoàn toàn phản hồi HTTP thành công. | Lệnh chưa có hiệu lực hoặc target cập nhật bất đồng bộ. | Readback và đối soát quyền thực. |
-| Không phân biệt revoke với xóa audit. | Mất bằng chứng phục vụ điều tra, tuân thủ. | Tách quyền truy cập với lưu giữ hồ sơ. |
-| Để người Leaver tự xác nhận đã gỡ hết quyền. | Thiếu kiểm chứng độc lập. | Lấy kết quả trực tiếp từ target/người được ủy quyền. |
-| Rollback khôi phục quyền cũ khi một target lỗi. | Mở lại đường truy cập đã bị cấm. | Xử lý lỗi từng hệ thống, tránh rollback trái chính sách. |
-| Không có owner cho ngoại lệ chưa thu hồi. | Quyền tồn dư không ai xử lý. | Escalation, SLA theo rủi ro và đối soát định kỳ. |
-| Bỏ qua tài khoản quản trị riêng của nhân viên. | Account đặc quyền còn hoạt động dù account thường đã khóa. | Liên kết identity với mọi account và revoke theo danh tính. |
+| Mistake | Consequence | Improvement |
+| --- | --- | --- |
+| Lock IdP account and declare Leaver done. | Local SaaS, tokens, sessions, SSH keys remain usable. | Inventory all targets and verify each path. |
+| Remove only active roles in PIM. | Eligible roles can still be reactivated. | Revoke both activation eligibility and active sessions. |
+| Remove only primary group membership. | Direct grants or nested groups preserve access. | Analyze effective access and grant provenance. |
+| Rotate secret while keeping old version active. | Exposed secret can still be used. | Ensure old credential is revoked/invalidated. |
+| Delete every service account Ha created. | Valid workloads break. | Hand over owner and assess credentials separately. |
+| Skip reviewing break-glass. | Departed user still knows emergency admin path. | Revoke usability, rotate, and audit. |
+| Fully trust HTTP success responses. | Command not yet effective or target updates asynchronously. | Read back and reconcile actual permissions. |
+| Confuse revocation with audit deletion. | Investigation and compliance evidence lost. | Separate access rights from record retention. |
+| Let Leaver self-confirm all rights removed. | Lacks independent verification. | Collect results directly from targets/authorized verifiers. |
+| Roll back and restore permissions when one target fails. | Reopens prohibited access paths. | Handle errors per system; avoid policy-violating rollbacks. |
+| Assign no owner for unrevoked exceptions. | Residual access goes unmanaged. | Escalation, risk-based SLAs, and periodic reconciliation. |
+| Miss the employee's separate admin account. | Privileged account stays active despite regular lock. | Link identity to all accounts and revoke by identity. |
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-### Tình huống A — Token quản trị còn hạn
+### Scenario A — Unexpired Admin Token
 
-Nhân viên nghỉ việc đã bị khóa IdP. API production vẫn chấp nhận access token phát hành trước đó trong 30 phút vì chỉ kiểm chữ ký và hạn token.
+A departed employee's IdP is locked. A production API continues accepting a previously issued access token for 30 minutes because it validates only signature and expiration.
 
-**Câu hỏi:** Vì sao trạng thái account ở IdP không đủ? Có những phương án nào để giới hạn rủi ro?
+**Question:** Why is IdP account status insufficient? What options exist to bound risk?
 
-**Gợi ý:** kiểm tra khả năng token revocation tại issuer/resource, cơ chế kiểm tra trạng thái quyền tại API/gateway, chặn principal hoặc policy khi được hỗ trợ, theo dõi TTL và giám sát cho tới khi không còn đường truy cập.
+**Hint:** check token revocation capability at issuer/resource, API/gateway permission-status validation, principal or policy blocking where supported, TTL tracking, and monitoring until no access path remains.
 
-### Tình huống B — PIM eligible role
+### Scenario B — PIM Eligible Role
 
-Một Administrator đã rời đội vận hành nhưng không còn active role trong PIM. Hệ thống vẫn ghi họ có thể kích hoạt role `production-admin` bất cứ lúc nào.
+An Administrator leaves the operations team and holds no active PIM roles. The system still allows them to activate `production-admin` at any time.
 
-**Câu hỏi:** Quy trình đã hoàn tất thu hồi đặc quyền chưa?
+**Question:** Has privileged revocation completed?
 
-**Gợi ý:** chưa; cần xóa hoặc vô hiệu hóa **eligible assignment** và xác minh mọi quyền trực tiếp/phiên liên quan.
+**Hint:** no; **eligible assignments** must be deleted or disabled and all related direct grants/sessions verified.
 
-### Tình huống C — Bí mật chung và pipeline
+### Scenario C — Shared Secret and Pipeline
 
-Kỹ sư từng biết client secret của pipeline triển khai production. Kỹ sư nghỉ việc, nhóm mới muốn xóa service principal ngay.
+An engineer knew a production deployment pipeline's client secret. The engineer departs, and the new team wants to delete the service principal immediately.
 
-**Câu hỏi:** Làm thế nào vừa giảm rủi ro secret cũ vừa duy trì pipeline hợp lệ?
+**Question:** How can you reduce old-secret risk while keeping the valid pipeline running?
 
-**Gợi ý:** xác định owner mới, kiểm tra workload, cấp credential thay thế qua kênh an toàn, cập nhật pipeline và kiểm thử, revoke secret cũ, gỡ quyền cá nhân và lưu kết quả.
+**Hint:** assign a new owner, inspect the workload, issue replacement credentials via secure channels, update and test the pipeline, revoke the old secret, remove personal access, and record results.
 
-### Tình huống D — Quyền được cấp từ nhiều nguồn
+### Scenario D — Access Granted from Multiple Sources
 
-Một nhân viên đã bị gỡ khỏi nhóm `platform-admins` nhưng vẫn còn direct grant `database-admin` trong một cơ sở dữ liệu legacy.
+An employee is removed from `platform-admins` yet retains a direct `database-admin` grant in a legacy database.
 
-**Câu hỏi:** Vì sao lệnh gỡ nhóm vẫn được báo thành công nhưng Leaver chưa đạt?
+**Question:** Why did group removal report success while Leaver remains incomplete?
 
-**Gợi ý:** IAM chưa đối soát effective access trên toàn bộ nguồn cấp. Cần thu hồi direct grant và xác minh target thực sự từ chối thao tác quản trị.
+**Hint:** IAM had not reconciled effective access across all grant sources. Revoke the direct grant and verify the target actually denies admin actions.
 
-### Tình huống E — Tài khoản khẩn cấp
+### Scenario E — Emergency Account
 
-Một người từng được phép truy xuất break-glass credential nghỉ việc. Do lo ngại, nhân viên IT đề xuất xóa hẳn tài khoản phục hồi duy nhất của hệ thống.
+Someone authorized to access break-glass credentials departs. Out of caution, an IT staffer proposes deleting the system's sole recovery account outright.
 
-**Câu hỏi:** Nguy cơ vận hành là gì? Cần giải quyết thế nào?
+**Question:** What is the operational risk, and how should it be resolved?
 
-**Gợi ý:** thu hồi quyền và khả năng biết credential của người rời đi, thay credential theo quy trình, xác định custodian mới, kiểm tra giám sát và duy trì đường phục hồi hợp lệ.
+**Hint:** revoke the departing user's access and ability to know the credential, rotate the credential per procedure, designate new custodians, review monitoring, and preserve valid recovery capability.
 
-## 19. Checklist thực thi và xác minh thu hồi đặc quyền
+## 19. Execution and Verification Checklist for Privileged Revocation
 
-Trước khi đóng một Leaver có quyền đặc biệt, kiểm tra:
+Before closing a Leaver with privileged access, verify:
 
-1. Có **sự kiện Leaver từ nguồn có thẩm quyền** và thời điểm hiệu lực rõ ràng chưa?
-2. Đã ánh xạ đúng **identity tổ chức → mọi account/principal** chưa?
-3. Đã liệt kê role trực tiếp, group, nested group, role kế thừa và đặc quyền gián tiếp chưa?
-4. Đã xử lý **tài khoản quản trị riêng** ngoài account thông thường chưa?
-5. Đã xóa cả **PAM/PIM eligible và active assignments** chưa?
-6. Đã chặn khả năng **đăng nhập, cấp credential hoặc nhận token mới** chưa?
-7. Đã kiểm tra phiên console, VPN, SSH, bastion, SaaS và token đang hoạt động chưa?
-8. Đã thu hồi API key, SSH key, certificate, client secret hoặc credential cá nhân liên quan chưa?
-9. Đã đánh giá rotation cho **shared secrets** mà người rời đi có thể đã biết chưa?
-10. Đã rà soát các tài khoản cục bộ và ứng dụng không hỗ trợ SCIM chưa?
-11. Đã tính **effective access** ở cloud IAM, database, SaaS và những target nhạy cảm chưa?
-12. Đã kiểm soát khả năng **tự cấp lại quyền** qua policy, nhóm hoặc trust relationship chưa?
-13. Đã bàn giao owner của **service account, bot, pipeline, workload** mà không giữ quyền cá nhân của Leaver chưa?
-14. Đã xử lý người được phép dùng **break-glass** và bảo toàn năng lực phục hồi chưa?
-15. Đã đọc lại kết quả từng target, phân biệt **APPLIED với VERIFIED** chưa?
-16. Những target chưa thu hồi được có **owner, SLA, cảnh báo và phương án giảm rủi ro** chưa?
-17. Có chống sự kiện cũ đến sau và retry làm **kích hoạt lại quyền** không?
-18. Audit có đủ actor, nguồn, quyết định, hành động, readback và ngoại lệ không?
-19. Có bảo vệ nhật ký khỏi tiết lộ secret hoặc sửa/xóa trái phép không?
-20. Chỉ đánh dấu hoàn tất khi đã đạt **tiêu chí đóng Leaver theo chính sách** chưa?
+1. Is there a **Leaver event from an authoritative source** with a clear effective timestamp?
+2. Is **organizational identity → all accounts/principals** mapped accurately?
+3. Are direct roles, groups, nested groups, inherited roles, and indirect privileges listed?
+4. Are **separate administrative accounts** beyond the regular account handled?
+5. Are both **PAM/PIM eligible and active assignments** removed?
+6. Is the ability to **log in, obtain credentials, or mint new tokens** blocked?
+7. Are active console, VPN, SSH, bastion, SaaS sessions, and tokens checked?
+8. Are related API keys, SSH keys, certificates, client secrets, or personal credentials revoked?
+9. Have **shared secrets** the departing person may have known been evaluated for rotation?
+10. Are local accounts and apps without SCIM support reviewed?
+11. Is **effective access** computed across cloud IAM, databases, SaaS, and sensitive targets?
+12. Are paths to **self-re-grant permissions** via policies, groups, or trust relationships controlled?
+13. Is ownership of **service accounts, bots, pipelines, and workloads** handed over without keeping Leaver personal access?
+14. Are **break-glass** eligibilities handled while preserving recovery capability?
+15. Is each target read back, distinguishing **APPLIED from VERIFIED**?
+16. Do unrevoked targets have an **owner, SLA, alert, and risk-reduction plan**?
+17. Are stale late-arriving events and retries prevented from **reactivating permissions**?
+18. Does the audit record include actor, source, decision, actions, readback, and exceptions?
+19. Are logs protected against secret leakage and unauthorized modification/deletion?
+20. Is completion marked only when **policy-defined Leaver closure criteria** are met?
 
-## Kết luận
+## Conclusion
 
-**Thu hồi quyền đặc biệt trong Leaver lifecycle** là quá trình bảo đảm người hoặc danh tính không còn đủ tư cách **không thể tiếp tục sử dụng đặc quyền** qua bất kỳ đường truy cập nào thuộc phạm vi phải quản lý. Khóa tài khoản IdP là một bước, nhưng cần kiểm tra thêm **quyền trực tiếp và quyền kế thừa, vai trò PAM/PIM, phiên, token, khóa SSH, API key, ứng dụng cục bộ và bí mật dùng chung**.
+**Privileged access revocation in the Leaver lifecycle** ensures a person or identity no longer eligible **cannot continue exercising privileges** through any managed access path. Locking the IdP account is one step, but you must also check **direct and inherited permissions, PAM/PIM roles, sessions, tokens, SSH keys, API keys, local apps, and shared secrets**.
 
-Một quy trình IAM đáng tin cậy dùng **nguồn sự kiện có thẩm quyền**, **quyền mục tiêu theo RBAC/ABAC**, cơ chế provisioning như **SCIM/connector**, kiểm soát **PAM/JIT** và **readback hiệu lực** tại các hệ thống đích. Đồng thời, quy trình bàn giao đúng ownership của **service account/workload**, bảo vệ khả năng phục hồi khẩn cấp và lưu bằng chứng kiểm toán. Khi các đường quyền tồn dư được phát hiện, thu hồi hoặc quản lý ngoại lệ cho tới khi có bằng chứng hoàn tất, tổ chức mới giảm được rủi ro đặc quyền tồn dư sau Joiner–Mover–Leaver.
+A trustworthy IAM workflow combines **authoritative event sources**, **desired permissions under RBAC/ABAC**, provisioning via **SCIM/connectors**, **PAM/JIT** controls, and **effective-state readback** at target systems. At the same time, it properly transfers ownership of **service accounts/workloads**, protects emergency recovery capabilities, and preserves audit evidence. Only when residual privileged paths are discovered, revoked, or governed as exceptions until verified complete can an organization minimize post-Joiner–Mover–Leaver privilege risk.

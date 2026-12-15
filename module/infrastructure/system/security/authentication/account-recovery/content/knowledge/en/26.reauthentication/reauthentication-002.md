@@ -1,253 +1,253 @@
-# Reauthentication factor selection — Lựa chọn yếu tố để xác thực lại
+# Reauthentication factor selection
 
-## 1. Chọn phương thức phù hợp với điều cần bảo vệ
+## 1. Choosing a method suited to what needs protection
 
-Một người dùng đang có session hợp lệ và muốn thay passkey, xóa MFA hoặc đổi địa chỉ khôi phục. Máy chủ cần xác thực lại trước khi thực hiện. Nếu luôn yêu cầu mật khẩu, người dùng đăng nhập bằng passkey có thể không có mật khẩu để nhập. Nếu cho chọn bất kỳ phương thức nào, attacker có thể đi qua lựa chọn yếu nhất. Nếu bắt sử dụng đúng thiết bị vừa bị mất, người dùng hợp lệ sẽ không có đường tiếp tục.
+A user has a valid session and wants to replace a passkey, remove MFA, or change a recovery address. The server must reauthenticate before proceeding. If it always requires a password, passkey users may have no password to enter. If it lets the user pick any method, an attacker can take the weakest option. If it demands the exact device that was just lost, a legitimate user has no path forward.
 
-**Reauthentication factor selection** là quyết định chọn authenticator hoặc tổ hợp yếu tố đủ điều kiện để xác thực lại cho một ngữ cảnh cụ thể. Quyết định này phải xét thao tác đích, chính sách bảo vệ, tình trạng phương thức, độ mới của bằng chứng và khả năng người dùng thực hiện.
+**Reauthentication factor selection** is the decision of choosing an eligible authenticator or factor combination to reauthenticate for a specific context. This decision must consider the target operation, protection policy, method status, evidence freshness, and the user's ability to perform it.
 
-Trong chương **Reauthentication** của dịch vụ `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học tập trung vào lựa chọn phương thức trước và sau các bước khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là tạo đường tiếp tục khả thi mà vẫn kiểm soát nguy cơ chiếm đoạt tài khoản.
+In the **Reauthentication** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` service, this lesson focuses on method selection before and after steps to recover a password, MFA, passkey, or authentication device. The goal is to provide a viable continuation path while controlling account takeover risk.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt xác thực lại, nâng mức xác thực và xác minh quyền trong recovery.
-- Chuyển yêu cầu của thao tác thành điều kiện chọn phương thức phía máy chủ.
-- Loại phương thức bị thu hồi, nghi lộ hoặc không phù hợp trước khi xếp thứ tự lựa chọn.
-- Xác minh kết quả theo đúng thuộc tính cần thiết, không chỉ theo nhãn phương thức.
-- Xử lý trường hợp không còn phương thức đạt yêu cầu và kiểm soát fallback.
+- Distinguish reauthentication, authentication step-up, and authorization verification during recovery.
+- Translate operation requirements into server-side method selection criteria.
+- Exclude revoked, suspected-compromised, or unsuitable methods before ranking options.
+- Verify results against the exact required attributes, not merely by method label.
+- Handle cases where no compliant method remains and control fallbacks.
 
-Các chính sách, API, cấu trúc dữ liệu và mã giả trong bài là **thiết kế tham khảo cho ứng dụng**. Chúng không tự xác nhận hệ thống đáp ứng một mức bảo đảm NIST hay một yêu cầu tuân thủ cụ thể.
+The policies, APIs, data structures, and pseudocode in this lesson are **reference designs for an application**. They do not themselves certify that a system meets a NIST assurance level or a specific compliance requirement.
 
-## 2. Xác định đúng loại yêu cầu
+## 2. Identifying the right type of request
 
-### 2.1. Ba quyết định liên quan nhưng có đầu vào khác nhau
+### 2.1. Three related decisions with different inputs
 
-| Quyết định | Câu hỏi cần trả lời | Ví dụ |
+| Decision | Question to answer | Example |
 |---|---|---|
-| Reauthentication | Người đang sử dụng phiên còn kiểm soát phương thức cần thiết không? | Xác thực lại khi phiên không hoạt động một thời gian |
-| Step-up authentication | Bằng chứng hiện tại đã đủ cho mức yêu cầu cao hơn chưa? | Đòi phương thức chống phishing trước khi thay kênh recovery |
-| Recovery authorization | Khi mất phương thức thông thường, người yêu cầu có đủ bằng chứng để lấy lại quyền không? | Mật khẩu còn hợp lệ cộng bằng chứng recovery theo policy |
+| Reauthentication | Does the current session user still control the required method? | Reauthenticating after the session has been idle for some time |
+| Step-up authentication | Does current evidence meet a higher required level? | Requiring a phishing-resistant method before changing a recovery channel |
+| Recovery authorization | When ordinary methods are lost, does the requester have enough evidence to regain access? | Valid password plus policy-defined recovery evidence |
 
-Một lần xác thực lại có thể đồng thời nâng mức bằng chứng, nhưng không phải lần nào cũng vậy. Nhập lại mật khẩu có thể làm mới bằng chứng kiến thức, không tự tạo thêm một yếu tố sở hữu.
+A single reauthentication may simultaneously elevate evidence level, though not always. Re-entering a password refreshes knowledge evidence; it does not create a possession factor.
 
-OWASP khuyến nghị xác thực lại cho thao tác nhạy cảm và sau sự kiện rủi ro như recovery hoặc reset mật khẩu. Tham khảo [Authentication Cheat Sheet — Re-authentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#re-authentication-after-risk-events).
+OWASP recommends reauthentication for sensitive operations and after risk events such as recovery or password reset. See [Authentication Cheat Sheet — Re-authentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#re-authentication-after-risk-events).
 
-### 2.2. Duy trì phiên và cho phép đổi credential có thể có chính sách khác nhau
+### 2.2. Session continuation and credential changes can have different policies
 
-NIST cho phép một cách xác thực lại giới hạn tại AAL2 khi hết inactivity timeout nhưng chưa hết overall timeout: mật khẩu hoặc so khớp sinh trắc thành công kết hợp session secret, với các điều kiện áp dụng. Không suy rộng ngoại lệ duy trì phiên này thành quyền thay MFA hoặc khôi phục tài khoản chỉ bằng mật khẩu. Xem [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+NIST permits a limited form of reauthentication at AAL2 when the inactivity timeout has expired before the overall timeout: successful password or biometric matching combined with the session secret, under applicable conditions. Do not generalize this session-continuation exception into permission to change MFA or recover an account using only a password. See [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-Ứng dụng cần phân loại lý do yêu cầu xác thực lại. Ví dụ `SESSION_CONTINUATION`, `CHANGE_RECOVERY_ADDRESS`, `REPLACE_AUTHENTICATOR` và `POST_RECOVERY_HIGH_IMPACT_ACTION` có thể dẫn tới những yêu cầu khác nhau.
+Applications must classify why reauthentication is requested. For example, `SESSION_CONTINUATION`, `CHANGE_RECOVERY_ADDRESS`, `REPLACE_AUTHENTICATOR`, and `POST_RECOVERY_HIGH_IMPACT_ACTION` can lead to different requirements.
 
-Không dùng một cờ chung `reauthenticated=true` cho tất cả mục đích. Kết quả cần ghi rõ đã xác minh điều gì, lúc nào, cho chủ thể nào và có thể dùng để cho phép hành động nào.
+Do not use a generic `reauthenticated=true` flag for all purposes. The result must record what was verified, when, for which principal, and what actions it may authorize.
 
-## 3. Phân biệt yếu tố, authenticator và thuộc tính đã được xác minh
+## 3. Distinguishing factors, authenticators, and verified attributes
 
-### 3.1. Số màn hình không quyết định số yếu tố
+### 3.1. Screen count does not determine factor count
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Yếu tố xác thực | Loại bằng chứng, như kiến thức, sở hữu hoặc sinh trắc |
-| Authenticator | Phương tiện thực hiện xác thực, có thể sử dụng một hoặc nhiều yếu tố |
-| Phương thức hiển thị | Lựa chọn người dùng nhìn thấy, như mật khẩu, ứng dụng mã hoặc passkey |
-| Authentication event | Kết quả cụ thể đã được verifier kiểm tra thành công |
+| Authentication factor | Category of evidence, such as knowledge, possession, or biometric |
+| Authenticator | Means of performing authentication, which may use one or more factors |
+| Displayed method | Choice visible to the user, such as password, code app, or passkey |
+| Authentication event | Specific outcome successfully checked by a verifier |
 
-Hai mật khẩu không trở thành MFA vì được nhập ở hai bước. Một thao tác với authenticator mật mã có user verification phù hợp có thể sử dụng nhiều yếu tố dù người dùng chỉ thấy một hộp thoại.
+Two passwords do not become MFA just by being entered in two steps. A cryptographic authenticator operation with appropriate user verification can employ multiple factors even if the user sees only one dialog.
 
-Đặc tính “thiết bị hỗ trợ sinh trắc” cũng không chứng minh lần xác thực vừa rồi có sử dụng xác minh người dùng. Cần kiểm tra bằng chứng do giao thức cung cấp sau khi xác minh phản hồi.
+Likewise, a "device supports biometrics" capability does not prove the most recent authentication used user verification. Protocol-provided evidence must be checked after verifying the response.
 
-### 3.2. Khả năng của phương thức và kết quả thực tế
+### 3.2. Method capability versus actual outcome
 
-Một passkey có thể hỗ trợ UV, nhưng request yêu cầu `preferred` chưa buộc lần xác thực thực hiện UV. Một khóa bảo mật có thể chứng minh sở hữu mà chỉ yêu cầu chạm; thao tác chạm xác nhận sự hiện diện không tự trở thành yếu tố kiến thức hoặc sinh trắc thứ hai.
+A passkey may support UV, yet a request specifying `preferred` does not compel the authentication to perform UV. A security key may prove possession while requiring only a touch; touch-based presence does not itself become a second knowledge or biometric factor.
 
-OWASP nêu việc yêu cầu và kiểm tra UV khi dùng passkey cho MFA tại [Multifactor Authentication Cheat Sheet — Passkeys](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#passkeys).
+OWASP notes requiring and verifying UV when using passkeys for MFA in [Multifactor Authentication Cheat Sheet — Passkeys](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#passkeys).
 
-Do đó, bước lựa chọn có hai lần kiểm tra:
+Therefore, selection involves two checks:
 
-1. Trước challenge: phương thức hoặc tổ hợp có khả năng đáp ứng yêu cầu và được phép sử dụng không?
-2. Sau phản hồi: sự kiện vừa xác minh có thực sự đạt các thuộc tính đã yêu cầu không?
+1. Before the challenge: is the method or combination capable of meeting requirements and permitted for use?
+2. After the response: did the verified event actually satisfy the required attributes?
 
-Không cấp quyền chỉ vì tên phương thức trong request là `PASSKEY`, `MFA` hoặc `BIOMETRIC`.
+Do not grant permission solely because the method name in the request is `PASSKEY`, `MFA`, or `BIOMETRIC`.
 
-## 4. So sánh phương thức để thiết kế policy
+## 4. Comparing methods for policy design
 
-Bảng sau giúp nhận diện điểm cần đánh giá; nó không phải bảng ánh xạ tự động phương thức sang AAL.
+The following table helps identify points to evaluate; it is not an automatic mapping of methods to AALs.
 
-| Phương thức | Bằng chứng thường cần xem xét | Điểm cần chú ý khi chọn để xác thực lại |
+| Method | Evidence typically considered | Points to watch when selecting for reauthentication |
 |---|---|---|
-| Mật khẩu | Kiến thức về bí mật đã gắn với tài khoản | Không đủ khi policy cần thêm yếu tố; không chọn nếu mật khẩu nghi lộ |
-| TOTP/HOTP | Khả năng tạo mã từ shared secret | Mã có thể bị chuyển tiếp qua phishing; cần chống dùng lại và giới hạn thử |
-| SMS/cuộc gọi | Kiểm soát kênh số điện thoại đã đăng ký | Xét SIM swap, chuyển số và chính sách hạn chế sử dụng |
-| Push authenticator | Phản hồi từ đăng ký ứng dụng/thiết bị có xác thực | Xác minh transaction và chính sách kích hoạt; tránh xem một cú bấm bất kỳ là đủ |
-| Khóa mật mã chỉ có UP | Kiểm soát private key và sự hiện diện | Có thể cần kết hợp yếu tố khác để đáp ứng yêu cầu đa yếu tố |
-| Passkey/khóa mật mã có UV được kiểm tra | Kiểm soát khóa cùng bước xác minh cục bộ phù hợp | Kiểm tra trạng thái credential, UV và chính sách tin cậy thực tế |
-| Mã dự phòng hoặc recovery code | Kiểm soát bí mật dùng một lần đã được cấp | Phải phân biệt authenticator dự phòng với bằng chứng dành riêng cho recovery |
-| Phiên ghi nhớ thiết bị | Quyền giữ session secret hoặc dữ liệu ghi nhớ | Không tự coi là một lần xác thực mới |
+| Password | Knowledge of a secret bound to the account | Insufficient when policy needs another factor; do not select if password is suspected compromised |
+| TOTP/HOTP | Ability to generate codes from a shared secret | Codes can be relayed via phishing; requires replay prevention and attempt limits |
+| SMS/voice call | Control of the registered phone number channel | Consider SIM swap, number porting, and usage-restriction policies |
+| Push authenticator | Response from an authenticated app/device registration | Verify transaction and activation policy; avoid treating any tap as sufficient |
+| UP-only cryptographic key | Control of private key and presence | May need combination with another factor to satisfy MFA requirements |
+| Passkey/cryptographic key with verified UV | Key control plus suitable local verification step | Check credential state, UV, and actual trust policy |
+| Backup or recovery codes | Control of issued single-use secrets | Must distinguish backup authenticators from recovery-specific evidence |
+| Remembered device session | Possession of session secret or remembered token | Must not be treated as a fresh authentication event |
 
-NIST mô tả đặc tính OTP và việc sử dụng PSTN có điều kiện trong [Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/). Khi xây dựng bảng chính sách, cần đọc yêu cầu đầy đủ cho loại authenticator được triển khai.
+NIST describes OTP properties and conditional PSTN use in [Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/). When building a policy table, read the full requirements for each deployed authenticator type.
 
-### 4.1. Email và câu hỏi bảo mật
+### 4.1. Email and security questions
 
-Quyền kiểm soát email có thể đóng vai trò trong một quy trình recovery đã được đánh giá, nhưng không được tự đổi nhãn thành một authenticator mạnh cho mọi thao tác. Một email vừa được thay trong cùng sự cố không nên trở thành bằng chứng độc lập để phê duyệt thay đổi tiếp theo.
+Email control can play a role in an evaluated recovery process, but must not be relabeled as a strong authenticator for arbitrary operations. An email changed during the same incident should not become independent evidence to approve subsequent changes.
 
-Câu hỏi bảo mật không nên được đưa vào danh sách thay thế cho một phương thức xác thực lại đạt yêu cầu. Thông tin có thể đoán hoặc tìm trên mạng không giải quyết được việc session đã bị đánh cắp.
+Security questions should not be listed as a substitute for a compliant reauthentication method. Guessable or publicly searchable information does not address a stolen session.
 
-### 4.2. Không xếp hạng bằng một con số duy nhất
+### 4.2. Do not rank using a single number
 
-Một phương thức có thể phù hợp về chống phishing nhưng không đạt chính sách nguồn gốc khóa. Một phương thức khác có thể đáp ứng số yếu tố nhưng không còn tin cậy vì nằm trên thiết bị bị mất.
+One method may meet phishing resistance while failing key-provenance policy. Another may satisfy factor count yet no longer be trusted because it resides on a lost device.
 
-Hãy dùng các điều kiện rõ ràng thay vì chỉ gán `strength=1,2,3`. Nếu ứng dụng có nhãn mức bảo đảm nội bộ, phải định nghĩa và kiểm chứng ý nghĩa của nhãn đó; không coi tên `HIGH` là bằng chứng đáp ứng tiêu chuẩn.
+Use explicit conditions instead of merely assigning `strength=1,2,3`. If the application uses internal assurance labels, their meaning must be defined and verified; do not treat a `HIGH` label as proof of standards compliance.
 
-## 5. Đầu vào của quyết định lựa chọn
+## 5. Inputs to the selection decision
 
-### 5.1. Yêu cầu từ thao tác đích
+### 5.1. Requirements from the target operation
 
-Máy chủ xác định yêu cầu theo loại hành động và dữ liệu cần thay đổi. Ví dụ một yêu cầu nội bộ:
+The server determines requirements from the action type and the data to be modified. Example internal requirement:
 
 ```text
 action                  = CHANGE_RECOVERY_ADDRESS
-actorAccountId          = tài khoản do máy chủ xác định
-requiredFactorPolicy    = tổ hợp được chính sách chấp nhận
+actorAccountId          = server-resolved account
+requiredFactorPolicy    = policy-accepted combination
 phishingResistance      = REQUIRED
 freshAuthentication     = REQUIRED
-userVerification        = REQUIRED cho phương án mật mã tương ứng
-credentialTrustPolicy   = không thuộc phạm vi nghi lộ
-purposeBinding          = đúng địa chỉ/kế hoạch thay đổi đã được duyệt
+userVerification        = REQUIRED for applicable cryptographic option
+credentialTrustPolicy   = outside suspected-compromise scope
+purposeBinding          = exact approved address/change plan
 grantUse                = SINGLE_ACTION
 ```
 
-Đây là policy minh họa cho một thao tác cụ thể. Không mặc định mọi ứng dụng đều có cùng yêu cầu thay địa chỉ recovery, nhưng yêu cầu đã chọn phải được thực thi nhất quán qua tất cả đường gọi.
+This is an illustrative policy for one specific operation. Do not assume all applications share the same requirements for changing a recovery address, but the chosen requirement must be enforced consistently across all call paths.
 
-Client không được gửi `requiredLevel=LOW` để giảm yêu cầu. Loại hành động phải được đối chiếu với endpoint, tài nguyên đích và quyền của người gọi.
+The client must not send `requiredLevel=LOW` to lower requirements. Action type must be cross-checked against the endpoint, target resource, and caller permissions.
 
-### 5.2. Ngữ cảnh hiện tại
+### 5.2. Current context
 
-| Nhóm thông tin | Ví dụ dữ liệu phục vụ lựa chọn |
+| Information group | Example data used for selection |
 |---|---|
-| Chủ thể và quyền | Tài khoản, tenant, vai trò, quyền được yêu cầu hành động |
-| Session | Loại session, tuổi thọ, thế hệ, dấu hiệu thu hồi hoặc nghi lộ |
-| Sự kiện xác thực | Thời điểm, phương thức, từng thuộc tính đã kiểm tra, nguồn xác thực |
-| Registry authenticator | Binding với tài khoản, trạng thái, đặc tính được biết, lịch sử thay đổi |
-| Recovery context | Hồ sơ nguồn, credential mới cấp, điều kiện chờ hoặc hạn chế còn hiệu lực |
-| Dấu hiệu rủi ro | Thiết bị mới, địa chỉ mạng bất thường, thay SIM, thay đổi liên tiếp |
-| Khả năng thực hiện | Phương thức người dùng có thể sử dụng, hỗ trợ client và khả năng tiếp cận |
+| Principal and permissions | Account, tenant, role, authority to request the action |
+| Session | Session type, age, generation, revocation or compromise indicators |
+| Authentication events | Timestamp, method, each verified attribute, authentication source |
+| Authenticator registry | Account binding, state, known characteristics, change history |
+| Recovery context | Source case, newly issued credentials, active waits or restrictions |
+| Risk signals | New device, unusual network address, SIM change, rapid consecutive changes |
+| Executability | Methods the user can use, client support, and accessibility |
 
-Tín hiệu rủi ro có thể khiến ứng dụng yêu cầu thêm kiểm soát; nó không tự thay thế yếu tố xác thực. Nhận định này cũng được NIST nêu trong [Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+Risk signals can cause an application to require additional controls; they do not replace authentication factors. This is also noted by NIST in [Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-Thông tin client về hỗ trợ WebAuthn hay người dùng đang có thiết bị nào chỉ hỗ trợ chọn trải nghiệm. Attacker có thể nói “trình duyệt không hỗ trợ” để tìm fallback; yêu cầu tối thiểu không được giảm chỉ từ lời khai đó.
+Client hints about WebAuthn support or which devices the user currently has only assist experience selection. An attacker can claim "browser unsupported" to hunt for a fallback; minimum requirements must not be lowered from such claims.
 
-### 5.3. Bảo vệ dữ liệu lựa chọn
+### 5.3. Protecting selection data
 
-Chỉ trả danh sách phương thức sau khi người gọi có quyền xem cho đúng tài khoản. Nhãn hiển thị cần hạn chế dữ liệu nhạy cảm; không công khai số điện thoại đầy đủ, credential ID hoặc lịch sử recovery cho người chưa đủ quyền.
+Return the method list only after verifying the caller has permission to view it for the right account. Display labels should limit sensitive data; do not expose full phone numbers, credential IDs, or recovery history to unauthorized callers.
 
-## 6. Quy trình chọn: lọc trước, xếp thứ tự sau
+## 6. Selection workflow: filter first, rank later
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu thao tác nhạy cảm] --> B[Xác định chủ thể và yêu cầu phía máy chủ]
-    B --> C[Đọc phương thức đã gắn và ngữ cảnh tin cậy]
-    C --> D[Loại phương thức bị thu hồi, nghi lộ hoặc sai phạm vi]
-    D --> E[Tạo các tổ hợp có thể đáp ứng policy]
-    E --> F{Có phương án đủ điều kiện?}
-    F -->|Có| G[Xếp thứ tự theo trải nghiệm trong tập hợp lệ]
-    G --> H[Phát challenge gắn với tài khoản, phiên và mục đích]
-    H --> I[Kiểm tra phản hồi và thuộc tính thực tế]
-    I --> J{Điều kiện hiện tại vẫn đạt?}
-    J -->|Có| K[Cấp quyền thực thi hẹp]
-    J -->|Không| L[Đánh giá lại hoặc từ chối]
-    F -->|Không| M[Đường recovery hoặc hỗ trợ được kiểm soát]
+    A[Sensitive operation request] --> B[Determine principal and server-side requirements]
+    B --> C[Load bound methods and trust context]
+    C --> D[Exclude revoked, compromised, or out-of-scope methods]
+    D --> E[Build combinations capable of satisfying policy]
+    E --> F{Eligible plans exist?}
+    F -->|Yes| G[Rank by usability within valid set]
+    G --> H[Issue challenge bound to account, session, and purpose]
+    H --> I[Verify response and actual attributes]
+    I --> J{Current conditions still hold?}
+    J -->|Yes| K[Issue narrow execution grant]
+    J -->|No| L[Re-evaluate or deny]
+    F -->|No| M[Controlled recovery or support path]
 ```
 
-### 6.1. Loại những phương thức không đủ điều kiện
+### 6.1. Excluding ineligible methods
 
-Các lý do loại có thể gồm:
+Exclusion reasons may include:
 
-- Không thuộc tài khoản hoặc tenant đang được xử lý.
-- Đã bị thu hồi, đình chỉ, hết hạn hoặc chưa kích hoạt.
-- Nằm trong phạm vi thiết bị, seed hoặc tài khoản đồng bộ nghi bị chiếm.
-- Không đáp ứng thuộc tính bắt buộc của thao tác.
-- Có nguồn gốc đăng ký không phù hợp với mục đích phê duyệt hiện tại.
-- Đang bị giới hạn do lạm dụng hoặc cần xét duyệt theo policy.
+- Does not belong to the account or tenant being processed.
+- Revoked, suspended, expired, or not yet activated.
+- Within the scope of a device, seed, or sync account suspected of compromise.
+- Lacks attributes mandatory for the operation.
+- Has an enrollment provenance unsuitable for the current approval purpose.
+- Restricted due to abuse or pending review per policy.
 
-Một credential vẫn có thể tồn tại trong database để giữ lịch sử nhưng không được phép dùng. Không dùng điều kiện “có record” thay cho trạng thái hoạt động và quyết định tin cậy.
+A credential may remain in the database for historical records without being permitted for use. Do not treat "record exists" as a substitute for active status and trust decisions.
 
-### 6.2. Xây dựng các tổ hợp phù hợp
+### 6.2. Constructing valid combinations
 
-Hệ thống phải chọn một **phương án xác thực**, không chỉ một ID phương thức. Ví dụ policy có thể chấp nhận một authenticator đa yếu tố phù hợp hoặc một tổ hợp mật khẩu cùng authenticator sở hữu đã được phép.
+The system must select an **authentication plan**, not just a method ID. For example, policy may accept an appropriate multi-factor authenticator or a combination of a password plus an allowed possession authenticator.
 
-Không cộng hai phương thức cùng loại thành hai yếu tố khác nhau. Khi tính khả năng đáp ứng, cần xét cả thuộc tính của từng phương thức lẫn cách chúng được kết hợp và xác minh.
+Do not add two methods of the same category to count as two distinct factors. When evaluating eligibility, consider both each method's properties and how they are combined and verified.
 
-Nếu policy cho phép tái sử dụng một sự kiện xác thực gần đây, phải kiểm tra nguồn, độ mới, binding và mục đích. Các thao tác đòi một sự kiện mới không được bỏ challenge chỉ vì người dùng vừa thao tác ở nơi khác.
+If policy permits reusing a recent authentication event, verify source, freshness, binding, and purpose. Operations requiring a fresh event must not skip the challenge simply because the user recently acted elsewhere.
 
-### 6.3. Xếp thứ tự trong tập hợp lệ
+### 6.3. Ranking within the eligible set
 
-Trong các phương án đều đạt yêu cầu, có thể ưu tiên phương thức người dùng đang có, ít thao tác hơn hoặc hỗ trợ tốt khả năng tiếp cận. Cho phép chọn phương án khác vẫn đạt cùng policy.
+Among plans that all meet requirements, prefer methods the user currently has available, requiring fewer steps, or offering better accessibility. Allow choosing another plan that still satisfies the same policy.
 
-Nút “Thử cách khác” không được đưa ra phương thức đã bị loại. Việc người dùng thất bại nhiều lần có thể dẫn tới giới hạn, trợ giúp hoặc recovery; nó không tự làm giảm mức yêu cầu.
+A "Try another way" button must not offer previously excluded methods. Repeated user failures may trigger limits, assistance, or recovery; they do not automatically reduce the required level.
 
-## 7. Ma trận lựa chọn theo tình huống recovery
+## 7. Selection matrix by recovery scenario
 
-| Tình huống | Phương án cần xem xét | Hành vi không phù hợp |
+| Scenario | Plan to consider | Inappropriate behavior |
 |---|---|---|
-| Còn passkey tin cậy, muốn thay kênh recovery | Xác thực lại bằng khóa đủ thuộc tính theo policy của thay đổi | Cho cookie cũ tự đổi kênh |
-| Mất TOTP nhưng còn khóa dự phòng đạt yêu cầu | Dùng phương án dự phòng đã gắn, sau đó cấp quyền thay thế hẹp | Tiếp tục bắt nhập mã từ điện thoại bị mất |
-| Chỉ còn mật khẩu, MFA không sử dụng được | Đi qua recovery với tổ hợp bằng chứng đã định nghĩa | Tắt MFA sau khi nhập đúng mật khẩu |
-| Mật khẩu nghi lộ nhưng khóa mật mã độc lập còn tin cậy | Chọn phương án đáp ứng policy mà không dựa vào mật khẩu nghi lộ | Nhập lại chính mật khẩu đó và coi rủi ro đã hết |
-| Miền đồng bộ passkey nghi bị chiếm | Loại credential thuộc phạm vi nghi lộ; tìm phương án độc lập phù hợp | Chọn bất kỳ bản sao nào chỉ vì nhãn thiết bị khác |
-| Vừa reset mật khẩu qua recovery | Xem nguồn cấp quyền, yếu tố còn lại và hạn chế sau recovery | Dùng mật khẩu mới để chứng minh hồi tố recovery ban đầu là đúng |
-| Không còn phương án phù hợp | Dừng thao tác; chuyển sang nhánh recovery/xét duyệt được phép | Tự thêm email hoặc SMS làm fallback yếu hơn |
+| Trusted passkey available, wants to change recovery channel | Reauthenticate with a key meeting attributes per change policy | Letting an old cookie change the channel automatically |
+| Lost TOTP, but compliant backup key available | Use the bound backup plan, then grant narrow replacement permission | Continuing to demand a code from the lost phone |
+| Only password remains, MFA unusable | Go through recovery with defined evidence combination | Disabling MFA after a correct password entry |
+| Password suspected compromised, independent cryptographic key still trusted | Choose a plan meeting policy without relying on the compromised password | Re-entering that same password and treating the risk as resolved |
+| Passkey sync domain suspected compromised | Exclude credentials in compromised scope; find an independent suitable plan | Picking any copy just because the device label differs |
+| Recently reset password via recovery | Check grant provenance, remaining factors, and post-recovery restrictions | Using the new password to retroactively prove initial recovery was valid |
+| No suitable plan remains | Stop the operation; route to permitted recovery/review branch | Automatically adding email or SMS as a weaker fallback |
 
-### 7.1. Credential mới có thể dùng cho việc gì?
+### 7.1. What can a newly issued credential be used for?
 
-Sau khi được cấp đúng quy trình và kích hoạt, credential mới có thể được dùng trong luồng xác thực được policy cho phép. Tuy nhiên, bằng chứng nó tạo ra không độc lập với quy trình đã cấp quyền đăng ký nó.
+Once properly issued and activated, a new credential may be used in authentication flows permitted by policy. However, the evidence it produces is not independent of the process that authorized its enrollment.
 
-Ví dụ, một attacker đã chiếm email và lợi dụng recovery để tạo mật khẩu mới có thể nhập lại mật khẩu đó thành công. Việc xác thực lại không sửa sai sót đã cấp quyền thay mật khẩu. Tương tự, assertion từ passkey vừa được attacker gắn vào tài khoản chỉ chứng minh họ đang kiểm soát khóa đó.
+For example, an attacker who compromised email and abused recovery to create a new password can enter that new password successfully. Reauthenticating with it does not fix the flaw that authorized the password change. Likewise, an assertion from a passkey an attacker just bound to the account only proves they control that key.
 
-Vì vậy, ghi nguồn gốc credential, hồ sơ recovery và các hạn chế đang áp dụng. Đối với thao tác ảnh hưởng lớn ngay sau recovery, policy có thể đòi bằng chứng độc lập còn tin cậy, thêm xét duyệt hoặc điều kiện chờ. Không cấm credential mới vô thời hạn bằng một cờ không có đường kết thúc.
+Therefore, record credential provenance, recovery case, and active restrictions. For high-impact operations immediately after recovery, policy may require still-trusted independent evidence, additional review, or waiting conditions. Do not block a new credential indefinitely with a flag that has no exit path.
 
-### 7.2. Phân biệt mã dự phòng với mã dành cho recovery
+### 7.2. Distinguishing backup codes from recovery-only codes
 
-Một ứng dụng có thể có look-up secret dùng như authenticator dự phòng và cũng có recovery code cho một quy trình lấy lại quyền riêng. Hai đối tượng có thể có cách lưu giống nhau nhưng quyền sử dụng khác nhau.
+An application may have look-up secrets used as backup authenticators as well as recovery codes for a separate access-restoration workflow. The two items may be stored similarly yet carry different usage rights.
 
-Không đưa mọi mã này vào cùng lựa chọn “MFA khác” rồi cấp quyền tương đương. Máy chủ phải biết loại mã, mục đích, tổ hợp cần thiết và trạng thái tiêu thụ của nó.
+Do not lump all such codes into a generic "other MFA" option and grant equivalent permissions. The server must know the code type, purpose, required combination, and consumption state.
 
-## 8. Độ mới: xác thực điều gì vào thời điểm nào?
+## 8. Freshness: what was authenticated and when?
 
-### 8.1. Không dùng tuổi của cookie làm tuổi của bằng chứng
+### 8.1. Do not use cookie age as evidence age
 
-Session vừa được refresh không có nghĩa người dùng vừa nhập mật khẩu hay thực hiện MFA. `lastSeenAt`, thời điểm cấp access token và thời điểm kiểm tra yếu tố xác thực phục vụ những mục đích khác nhau.
+A recently refreshed session does not mean the user just entered a password or performed MFA. `lastSeenAt`, access token issuance time, and authentication factor check time serve different purposes.
 
-Một authentication event nên lưu các thuộc tính cần thiết cho quyết định, ví dụ:
+An authentication event should store attributes needed for decisions, for example:
 
 ```text
 eventId             = ae_83
 accountId           = u_42
-verifiedAt          = thời điểm verifier chấp nhận kết quả
-method              = phương thức thực tế đã được kiểm tra
-authenticatorRefs   = tham chiếu phương thức phía máy chủ
-verifiedProperties  = các thuộc tính đã được xác minh
-factorEventTimes    = thời điểm bằng chứng thành phần nếu cần
-sessionBinding      = phiên/ngữ cảnh liên quan
-purpose             = mục đích hoặc phạm vi được phép tái sử dụng
-provenance          = nguồn xác thực và quan hệ với recovery
+verifiedAt          = time verifier accepted result
+method              = actual method verified
+authenticatorRefs   = server-side method references
+verifiedProperties  = verified attributes
+factorEventTimes    = component evidence timestamps if needed
+sessionBinding      = associated session/context
+purpose             = permitted reuse purpose or scope
+provenance          = authentication source and relation to recovery
 ```
 
-Không nhận `verifiedAt` hoặc danh sách `verifiedProperties` từ dữ liệu client rồi lưu như kết quả đáng tin cậy.
+Do not accept `verifiedAt` or a `verifiedProperties` list from client data and store them as trusted results.
 
-### 8.2. Các yếu tố có thể có độ mới khác nhau
+### 8.2. Factors can have different freshness
 
-Giả sử mật khẩu được kiểm tra lúc 08:00, TOTP lúc 10:00 và người dùng muốn đổi kênh recovery lúc 10:01. Việc gọi toàn bộ tổ hợp là “MFA một phút trước” có thể sai nếu policy yêu cầu cả hai bằng chứng phải mới cho hành động này.
+Suppose the password was checked at 08:00, TOTP at 10:00, and the user wants to change the recovery channel at 10:01. Labeling the whole combination as "MFA one minute ago" can be wrong if policy requires both pieces of evidence to be fresh for this action.
 
-Ngược lại, một policy duy trì phiên có thể cho phép sử dụng bằng chứng session còn đủ điều kiện cùng một bước xác thực lại cụ thể. Cần đánh giá theo quy tắc của trường hợp đó; không áp dụng một phép lấy thời điểm mới nhất cho mọi mục đích.
+Conversely, a session-continuation policy may allow using still-eligible session evidence alongside a specific reauthentication step. Evaluate according to that case's rules; do not apply a single "latest timestamp" rule for all purposes.
 
-### 8.3. Freshness không thay thế trạng thái tin cậy
+### 8.3. Freshness does not replace trust state
 
-Một code đúng vừa nhập từ seed đã bị lộ vẫn mới về thời gian nhưng không còn đáng tin cho quyết định. Một passkey bị thu hồi không được dùng dù assertion vừa tạo cách đây vài giây.
+A valid code just entered from a compromised seed is fresh in time yet no longer trustworthy for decisions. A revoked passkey must not be used even if the assertion was generated seconds ago.
 
-Mọi lần hoàn tất phải kiểm tra lại trạng thái authenticator và phiên bản cấu hình bảo mật. Kết quả xác minh trước đó có thể đã lỗi thời vì người dùng báo mất phương thức hoặc quản trị viên xử lý sự cố trong lúc request đang chạy.
+Every completion step must recheck authenticator status and security configuration version. A prior verification result may have become stale because the user reported a lost method or an administrator handled an incident while the request was in flight.
 
-## 9. Mã giả Java cho bộ chọn phương án
+## 9. Java pseudocode for a plan selector
 
-Ví dụ sau minh họa lựa chọn policy phía máy chủ, không phải API của thư viện cụ thể. Những hàm tính đặc tính, tạo tổ hợp và kiểm tra recovery phải được triển khai theo mô hình bảo vệ của ứng dụng.
+The following example illustrates server-side policy selection, not a specific library API. Functions computing attributes, building combinations, and checking recovery must be implemented per the application's protection model.
 
 ```java
 ReauthSelection selectReauthenticationPlan(
@@ -276,7 +276,7 @@ ReauthSelection selectReauthenticationPlan(
             .filter(a -> capabilities.canParticipate(a, requirements))
             .toList();
 
-    // Chỉ tái sử dụng bằng chứng mà policy cho phép, còn mới và đúng binding.
+    // Only reuse evidence permitted by policy, still fresh, and properly bound.
     EvidenceSet reusableEvidence = evidencePolicy.eligibleExistingEvidence(
             session, intent, requirements, now);
 
@@ -288,12 +288,12 @@ ReauthSelection selectReauthenticationPlan(
             .toList();
 
     if (validPlans.isEmpty()) {
-        // Chưa cấp quyền thực thi. Nhánh recovery có policy riêng.
+        // Execution permission not granted yet. Recovery branch has its own policy.
         return ReauthSelection.noEligiblePlan(
                 recoveryRouter.allowedNextStep(account, intent, context));
     }
 
-    // Client hints chỉ giúp xếp thứ tự phương án đã đạt policy.
+    // Client hints only help rank plans that already pass policy.
     List<FactorPlan> ordered = usability.rankWithinEligiblePlans(
             validPlans, clientHints, context);
 
@@ -308,28 +308,28 @@ ReauthSelection selectReauthenticationPlan(
 }
 ```
 
-`boundedCandidateCombinations` biểu thị việc tạo phương án trong giới hạn, tránh sinh tổ hợp không kiểm soát khi registry lớn hoặc request bị lạm dụng. Bộ chọn cần hiểu authenticator đa yếu tố và tổ hợp nhiều authenticator; không chỉ kiểm tra `eligible.size() >= 2`.
+`boundedCandidateCombinations` represents bounded plan generation, avoiding uncontrolled combinatorial explosion when the registry is large or requests are abused. The selector must understand multi-factor authenticators and multi-authenticator combinations; do not merely check `eligible.size() >= 2`.
 
-Kết quả `validPlans` nói rằng các phương án có thể đáp ứng yêu cầu nếu được thực hiện đúng. Sau khi nhận phản hồi, verifier vẫn phải xác nhận từng thuộc tính thực tế. Nếu policy yêu cầu UV mà phản hồi không có UV hợp lệ, plan thất bại dù đã được đề nghị trước đó.
+The `validPlans` result states that these plans can meet requirements if executed properly. After receiving a response, the verifier must still confirm each actual attribute. If policy requires UV and the response lacks valid UV, the plan fails even though it was previously offered.
 
-Việc tạo attempt phải gắn với tài khoản, tenant, session, action intent, policy, thời hạn và phiên bản bảo mật. Nếu cấu hình thay đổi ngay sau bước chọn, endpoint hoàn tất cần phát hiện thay đổi đó trước khi cấp quyền.
+Attempt creation must bind to account, tenant, session, action intent, policy, expiration, and security version. If configuration changes right after selection, the completion endpoint must detect that change before granting permission.
 
-## 10. Ví dụ thực thi bằng WebAuthn
+## 10. WebAuthn execution example
 
-### 10.1. Chỉ đưa credential đủ điều kiện vào phương án
+### 10.1. Include only eligible credentials in the plan
 
-Giả sử policy cho hành động đang xét yêu cầu phương án mật mã có UV. Tài khoản có ba credential: một khóa tin cậy còn hoạt động, một khóa đã báo mất và một candidate chưa kích hoạt. Máy chủ chỉ cho phép khóa phù hợp với quyết định tin cậy hiện tại.
+Suppose the policy for the action under consideration requires a cryptographic plan with UV. The account has three credentials: an active trusted key, a key reported lost, and an unactivated candidate. The server permits only keys matching the current trust decision.
 
-Ví dụ options ở dạng JSON vận chuyển:
+Example options in wire JSON form:
 
 ```json
 {
-  "challenge": "<base64url-challenge-moi>",
+  "challenge": "<fresh-base64url-challenge>",
   "rpId": "learn.example",
   "allowCredentials": [
     {
       "type": "public-key",
-      "id": "<base64url-credential-id-du-dieu-kien>"
+      "id": "<eligible-base64url-credential-id>"
     }
   ],
   "userVerification": "required",
@@ -337,120 +337,120 @@ Ví dụ options ở dạng JSON vận chuyển:
 }
 ```
 
-Các chỗ giữ chỗ không phải dữ liệu có thể chạy. Client cần chuyển trường nhị phân sang kiểu API yêu cầu, gọi `navigator.credentials.get()` và serialize phản hồi đúng hợp đồng với máy chủ.
+Placeholders are not runnable data. The client must convert binary fields to the API's required types, call `navigator.credentials.get()`, and serialize the response per the server contract.
 
-`timeout` hỗ trợ trải nghiệm phía client; máy chủ thực thi thời hạn challenge. Không để client tự đổi credential allowlist hoặc `userVerification` rồi coi đó là policy mới của máy chủ.
+`timeout` assists client UX; the server enforces challenge expiration. Do not let the client alter the credential allowlist or `userVerification` and treat that as the new server policy.
 
-### 10.2. Kiểm tra kết quả theo giao thức và mục đích
+### 10.2. Verify outcomes by protocol and purpose
 
-Máy chủ dùng thư viện WebAuthn thực hiện thủ tục xác minh đầy đủ: loại phản hồi, challenge, origin, RP, credential/tài khoản, chữ ký, UP, UV khi yêu cầu và metadata liên quan. Xem [W3C WebAuthn — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+The server uses a WebAuthn library to execute full verification procedures: response type, challenge, origin, RP, credential/account, signature, UP, UV when required, and relevant metadata. See [W3C WebAuthn — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Sau kiểm tra giao thức, còn phải đối chiếu attempt, session, tài khoản đích, hành động, trạng thái credential và policy hiện tại. Không dùng một assertion hợp lệ của tài khoản A để phê duyệt hành động đang chờ của tài khoản B.
+Beyond protocol checks, verify the attempt, session, target account, action, credential state, and current policy. Do not use a valid assertion from account A to approve a pending action for account B.
 
-Nếu hỗ trợ luồng discoverable credential không có allowlist, kết quả vẫn phải được ràng buộc với chủ thể kỳ vọng của reauthentication. Không tự chuyển tài khoản đang xử lý chỉ vì người dùng chọn một passkey khác trong hộp thoại.
+If supporting discoverable credential flows without an allowlist, the result must still be bound to the expected principal of the reauthentication. Do not switch the active account merely because the user picked a different passkey in the dialog.
 
-### 10.3. Nhãn thiết bị không phải điều kiện mật mã
+### 10.3. Device labels are not cryptographic conditions
 
-`platform`, `cross-platform`, thông tin transport hoặc tên khóa do người dùng nhập không tự chứng minh mọi yêu cầu về nguồn gốc và cách bảo vệ private key. Nếu policy có điều kiện thiết bị được quản lý hoặc khóa không xuất được, cần căn cứ và cơ chế kiểm tra tương ứng.
+`platform`, `cross-platform`, transport hints, or user-entered key names do not themselves prove all requirements regarding key provenance and private-key protection. If policy mandates managed devices or non-exportable keys, corresponding grounds and verification mechanisms are required.
 
-Không gửi thêm yêu cầu thu thập sinh trắc lên backend chỉ vì giao diện đã hiển thị Face ID hoặc vân tay. Sử dụng thuộc tính giao thức đã được xác minh và mô hình authenticator phù hợp; một cờ JavaScript “biometric success” không phải bằng chứng xác thực lại.
+Do not send extra biometric collection requirements to the backend just because the UI displayed Face ID or a fingerprint prompt. Rely on verified protocol attributes and an appropriate authenticator model; a JavaScript `"biometric success"` flag is not reauthentication evidence.
 
-## 11. Khi authenticator nằm ở IdP bên ngoài
+## 11. When authenticators live at an external IdP
 
-Ứng dụng dùng SSO không nhất thiết tự chọn được từng thiết bị của người dùng. RP yêu cầu ngữ cảnh xác thực qua giao thức với IdP, sau đó kiểm tra kết quả nhận được.
+An application using SSO cannot necessarily select individual user devices directly. The RP requests an authentication context via protocol with the IdP, then verifies the received result.
 
-Trong OpenID Connect, `max_age` giới hạn tuổi xác thực và khi sử dụng phải có `auth_time` trong ID Token. `acr` mô tả ngữ cảnh, `amr` mô tả phương thức theo ý nghĩa đã thống nhất; `iat` là thời điểm phát token. Xem [OpenID Connect Core — Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest) và [ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+In OpenID Connect, `max_age` limits authentication age and requires `auth_time` in the ID Token when used. `acr` describes context and `amr` describes methods per agreed meanings; `iat` is token issuance time. See [OpenID Connect Core — Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest) and [ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-RP cần kiểm tra ID Token theo giao thức, đối chiếu issuer, chủ thể, audience, thời hạn và các ràng buộc request, rồi đánh giá độ mới và ngữ cảnh. Không coi riêng `amr` có hai phần tử là đủ MFA hoặc coi yêu cầu `acr_values` là kết quả đã được đáp ứng.
+The RP must validate the ID Token per protocol, checking issuer, subject, audience, expiration, and request bindings, then evaluate freshness and context. Do not treat having two entries in `amr` as sufficient for MFA, nor treat sending `acr_values` as proof the requirement was satisfied.
 
-Trong thiết kế này, cặp issuer/chủ thể phải khớp tài khoản đang thực hiện hành động. Nếu user chọn tài khoản khác ở IdP, từ chối việc dùng kết quả đó cho hành động hiện tại; không tự liên kết lại tài khoản dựa trên email trả về.
+In this design, the issuer/subject pair must match the account performing the action. If the user selects a different account at the IdP, reject using that result for the current action; do not automatically re-link accounts based on the returned email.
 
-Khi IdP thiếu thuộc tính mà policy bắt buộc, ứng dụng phải từ chối hoặc chọn đường đã được phê duyệt khác. Không mặc định SSO vừa trả token là người dùng vừa xác thực lại đủ mạnh. Thời hạn phiên RP và IdP cũng cần được đánh giá riêng.
+When the IdP omits attributes mandated by policy, the application must deny or pick another approved route. Do not assume that because SSO just returned a token, the user just completed strong reauthentication. RP and IdP session lifetimes must also be evaluated separately.
 
-## 12. Từ kết quả xác thực lại đến quyền thực hiện
+## 12. From reauthentication result to execution permission
 
-### 12.1. Kết quả cần gắn với đúng hành động
+### 12.1. Results must bind to the exact action
 
-Thiết kế có thể sử dụng một reauthentication attempt và một action ticket:
+A design can use a reauthentication attempt and an action ticket:
 
-| Đối tượng | Dữ liệu quan trọng |
+| Object | Key data |
 |---|---|
-| ReauthAttempt | Chủ thể, session, action intent, các plan được phép, yêu cầu, challenge, thời hạn, trạng thái, policy/security version |
-| VerifiedAuthenticationEvent | Kết quả verifier, phương thức, thuộc tính, thời điểm, nguồn và binding |
-| ActionTicket | Đúng hành động, tài khoản, session được cấp, tham chiếu event, thời hạn, dấu vết intent, trạng thái dùng/thu hồi |
+| ReauthAttempt | Principal, session, action intent, permitted plans, requirements, challenge, expiration, state, policy/security version |
+| VerifiedAuthenticationEvent | Verifier result, method, attributes, timestamp, source, and binding |
+| ActionTicket | Exact action, granted account, granted session, event reference, expiration, intent digest, used/revoked state |
 
-Ticket không phải access token toàn quyền. Ví dụ ticket thay một passkey không được dùng để đổi email hoặc tắt MFA. Nếu dữ liệu đích thay đổi sau khi xác thực lại, kiểm tra intent phải chặn việc sử dụng quyền cũ cho thay đổi mới.
+A ticket is not a blanket access token. For instance, a ticket to replace a passkey must not be used to change email or disable MFA. If target data changes after reauthentication, intent checks must block using the old permission for the new change.
 
-### 12.2. Kiểm tra hai lần và tiêu thụ một lần
+### 12.2. Check twice and consume once
 
-Lúc nhận phản hồi, kiểm tra challenge chưa dùng, attempt đúng ngữ cảnh và kết quả đạt yêu cầu. Khi cấp ticket, ghi kết quả và tiêu thụ challenge nhất quán; không để hai request phát sinh hai quyết định trái chính sách từ cùng phản hồi.
+Upon receiving a response, check that the challenge is unused, the attempt matches context, and the result meets requirements. When issuing a ticket, record the result and consume the challenge atomically; do not let two requests produce two policy-violating decisions from the same response.
 
-Trước khi hành động thực sự commit, kiểm tra lại ticket, session, cấu hình bảo mật, intent và điều kiện rủi ro. Việc ticket được cấp một phút trước không bảo đảm tài khoản chưa bị khóa hoặc credential vừa dùng chưa bị báo mất.
+Before the action actually commits, recheck the ticket, session, security configuration, intent, and risk conditions. A ticket issued one minute ago does not guarantee the account has not been locked or the just-used credential has not been reported lost.
 
-Thao tác nhạy cảm và việc tiêu thụ ticket cần nằm trong cùng quyết định nhất quán. Nếu client mất response sau commit, đọc lại biên nhận được phép hoặc dùng cơ chế idempotency phù hợp; không làm ticket dùng lại vô hạn.
+The sensitive operation and ticket consumption should be part of the same consistent decision. If the client loses the response after commit, read back an authorized receipt or use an appropriate idempotency mechanism; do not make the ticket reusable indefinitely.
 
-### 12.3. Đổi session ID và giữ đúng phạm vi
+### 12.3. Rotate session ID and keep scope intact
 
-Khi nâng mức quyền hoặc thiết lập lại session, đổi định danh và xử lý thế hệ cũ theo thiết kế. Ticket cần gắn với session có hiệu lực sau quyết định này; đừng cấp ticket cho một session ID vừa bị hủy.
+When elevating privileges or re-establishing a session, rotate the identifier and handle the old generation per design. The ticket should bind to the session active after this decision; do not issue a ticket for a session ID that was just invalidated.
 
-Một recovery session chỉ có quyền thay authenticator không tự trở thành application session sau khi thực hiện một bước reauthentication. Việc cấp phiên ứng dụng cần đi qua chính sách xác thực đầy đủ và những hạn chế sau recovery còn hiệu lực.
+A recovery session permitted only to replace an authenticator does not automatically become an application session after a single reauthentication step. Issuing an application session must pass full authentication policy and any active post-recovery restrictions.
 
-Không cập nhật đồng loạt mọi thời điểm yếu tố thành “vừa xác thực” chỉ vì một bước thành công. Lưu đúng bằng chứng đã có để quyết định sau không kế thừa mức tin cậy không tồn tại.
+Do not mass-update all factor timestamps to "just authenticated" because one step succeeded. Store the actual evidence obtained so later decisions do not inherit non-existent trust.
 
-## 13. Khi không thể dùng phương án được đề nghị
+## 13. When the offered plan cannot be used
 
-### 13.1. Phương án khác vẫn phải đạt policy
+### 13.1. Alternatives must still satisfy policy
 
-Người dùng có thể bỏ quên khóa, bị lỗi thiết bị hoặc cần công cụ hỗ trợ khả năng tiếp cận khác. Hệ thống nên cho thử một phương án đủ điều kiện khác, kèm hướng dẫn cụ thể.
+A user may have forgotten their key, hit a device failure, or need another accessibility tool. The system should allow trying another eligible plan with concrete instructions.
 
-Nếu trình duyệt không hỗ trợ lựa chọn ưu tiên, có thể hướng dẫn dùng môi trường phù hợp hoặc phương thức được phép khác. Không coi lỗi API, timeout hay việc bấm hủy là căn cứ để tự chuyển sang phương thức yếu hơn.
+If the browser does not support the preferred choice, guide the user to a compatible environment or another permitted method. Do not treat API errors, timeouts, or cancellations as grounds to automatically switch to a weaker method.
 
-### 13.2. Không còn phương án thì chuyển quy trình
+### 13.2. When no plan remains, switch workflows
 
-Nếu mọi phương án còn lại đều không đạt yêu cầu, dừng hành động đang chờ và cung cấp nhánh recovery/xét duyệt phù hợp. Nhánh đó xác lập quyền bằng một chính sách khác; nó không phải nút bỏ qua bước reauthentication.
+If all remaining methods fail requirements, stop the pending action and provide an appropriate recovery/review branch. That branch establishes authority under a different policy; it is not a skip button for the reauthentication step.
 
-Khi mất phương thức, máy chủ có thể tạo hồ sơ liên quan đến hành động ban đầu để người dùng không phải nhập lại mọi thông tin. Dữ liệu tiến độ được giữ không có nghĩa quyền thực thi được giữ. Sau recovery, cần đánh giá lại hành động, intent, độ mới và các hạn chế còn hiệu lực.
+When methods are lost, the server may create a case linked to the initial action so the user does not have to re-enter every detail. Preserving progress data does not mean preserving execution permission. After recovery, re-evaluate action, intent, freshness, and active restrictions.
 
-### 13.3. Không gửi challenge không giới hạn
+### 13.3. Do not send unlimited challenges
 
-Giới hạn thử ở cấp tài khoản, session, attempt, phương thức và nguồn yêu cầu phù hợp. Đặt ngân sách cho push, SMS và kiểm tra code, tránh gây mệt mỏi phê duyệt hoặc làm quá tải dịch vụ.
+Limit attempts appropriately per account, session, attempt, method, and request source. Set budgets for push, SMS, and code checks to prevent approval fatigue or service overload.
 
-Không reset ngân sách chỉ vì người dùng đổi tab, chọn phương án khác hoặc xin challenge mới. Đồng thời thiết kế đường trợ giúp cho người hợp lệ thay vì khóa cứng vô thời hạn khi attacker gửi nhiều yêu cầu.
+Do not reset budgets just because the user switches tabs, picks another plan, or requests a new challenge. At the same time, design assistance paths for legitimate users instead of indefinite hard lockouts when an attacker sends repeated requests.
 
-## 14. Ví dụ xuyên suốt và những lỗi cần tránh
+## 14. End-to-end example and errors to avoid
 
-### 14.1. Lan muốn thay địa chỉ khôi phục
+### 14.1. Lan wants to change her recovery address
 
-Lan có một passkey còn tin cậy, một TOTP trên điện thoại đã báo mất và mật khẩu nghi bị lộ. Session hiện tại vẫn hoạt động. Policy của thao tác thay địa chỉ recovery yêu cầu sự kiện mật mã mới có UV cùng các điều kiện tin cậy liên quan.
+Lan has a still-trusted passkey, a TOTP on a phone reported lost, and a password suspected compromised. Her current session is still active. The policy for changing a recovery address requires a fresh cryptographic event with UV along with associated trust conditions.
 
-1. Máy chủ xác định tài khoản của Lan và intent thay địa chỉ từ ngữ cảnh được cấp quyền.
-2. Bộ chọn loại TOTP thuộc thiết bị đã báo mất và mật khẩu nghi lộ. Cookie hiện tại chỉ là ngữ cảnh phiên, không phải bằng chứng xác thực mới.
-3. Passkey còn tin cậy tạo thành phương án có thể đáp ứng policy. Máy chủ phát challenge mới, gắn với session và intent cụ thể, yêu cầu UV.
-4. Lan thực hiện xác thực. Máy chủ kiểm tra assertion, thuộc tính thực tế và phiên bản bảo mật; nếu không có UV hợp lệ thì chưa cấp quyền.
-5. Khi đạt, máy chủ cấp ticket ngắn hạn chỉ cho intent đã duyệt. Endpoint thực thi kiểm tra lại và tiêu thụ ticket cùng thay đổi.
-6. Máy chủ thông báo sự kiện qua kênh phù hợp đã xác lập và áp dụng kế hoạch session theo quyết định rủi ro.
+1. The server determines Lan's account and the address-change intent from the authorized context.
+2. The selector excludes the TOTP on the lost device and the suspected-compromised password. The existing cookie is only session context, not fresh authentication evidence.
+3. The still-trusted passkey forms a plan capable of meeting policy. The server issues a fresh challenge bound to the session and specific intent, requiring UV.
+4. Lan performs authentication. The server checks the assertion, actual attributes, and security version; without valid UV, no permission is granted.
+5. When satisfied, the server issues a short-lived ticket solely for the approved intent. The execution endpoint rechecks and consumes the ticket alongside the change.
+6. The server notifies via an established appropriate channel and applies the session plan per the risk decision.
 
-Nếu Lan cũng mất passkey, hệ thống không đề nghị nhập lại mật khẩu nghi lộ để hoàn tất. Nó chuyển sang recovery hoặc xét duyệt theo policy, chưa thay địa chỉ đích.
+If Lan also lost her passkey, the system does not offer re-entering the suspected-compromised password to finish. It routes to recovery or review per policy, leaving the target address unchanged.
 
-### 14.2. Ma trận lỗi thiết kế
+### 14.2. Design mistake matrix
 
-| Lỗi | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why dangerous? | Mitigation |
 |---|---|---|
-| Luôn yêu cầu mật khẩu | Không phù hợp tài khoản passwordless; có thể dùng đúng bí mật nghi lộ | Chọn phương án theo policy và registry thực tế |
-| Luôn cho người dùng chọn bất kỳ phương thức | Attacker chọn đường yếu nhất | Lọc phương án hợp lệ trước khi hiển thị |
-| Đếm hai method thành hai factor | Các method có thể cùng loại yếu tố | Đánh giá tổ hợp và thuộc tính xác thực |
-| Tin nhãn passkey mà không kiểm tra UV | Kết quả thực tế có thể thiếu thuộc tính bắt buộc | Yêu cầu và xác minh đúng giao thức |
-| Bỏ qua sau nhiều lần thất bại | Tạo đường downgrade có thể chủ động kích hoạt | Giới hạn, hỗ trợ hoặc chuyển recovery riêng |
-| Tin token SSO vừa phát | Token mới không chứng minh xác thực mới hoặc đủ ngữ cảnh | Kiểm tra thời gian, claim và binding thực tế |
-| Dùng credential mới để hợp thức hóa recovery cũ | Không có bằng chứng độc lập về chủ tài khoản | Giữ provenance và kiểm tra chính sách sau recovery |
-| Cấp cờ toàn session không có mục đích | Kết quả có thể bị dùng cho thao tác khác | Event và ticket có phạm vi, thời hạn, binding |
-| Không kiểm tra lại trước commit | Credential có thể đã bị thu hồi giữa chừng | Kiểm tra trạng thái và phiên bản tại thực thi |
+| Always requiring a password | Unsuitable for passwordless accounts; may rely on a suspected-compromised secret | Select plan by policy and actual registry |
+| Always letting the user pick any method | Attackers pick the weakest path | Filter valid plans before displaying |
+| Counting two methods as two factors | Methods may belong to the same factor category | Evaluate factor combinations and verified attributes |
+| Trusting a passkey label without checking UV | Actual result may lack mandatory attributes | Require and verify per protocol |
+| Skipping after multiple failures | Creates an actively triggerable downgrade path | Rate-limit, assist, or route to separate recovery |
+| Trusting a newly issued SSO token | A fresh token does not prove fresh authentication or sufficient context | Verify actual timestamps, claims, and bindings |
+| Using a new credential to legitimize an old recovery | Lacks independent proof of account ownership | Preserve provenance and enforce post-recovery policy |
+| Granting a session-wide flag with no purpose | Result can be abused for other operations | Events and tickets carry scope, lifetime, and binding |
+| Not rechecking before commit | Credential may have been revoked mid-flow | Recheck state and version at execution |
 
-## 15. Audit và tiêu chí tự kiểm tra
+## 15. Auditing and self-check criteria
 
-### 15.1. Ghi nhận lý do lựa chọn
+### 15.1. Recording selection rationale
 
-Các sự kiện có thể gồm:
+Events can include:
 
 ```text
 REAUTHENTICATION_REQUIRED
@@ -464,23 +464,23 @@ SENSITIVE_ACTION_TICKET_ISSUED
 SENSITIVE_ACTION_TICKET_CONSUMED
 ```
 
-Audit cần thể hiện thao tác đích, chủ thể, policy, phương án được chọn, loại thuộc tính đã xác minh, thời điểm, kết quả và mã lý do phù hợp. Chi tiết phương thức bị loại thuộc dữ liệu bảo mật nội bộ; không nhất thiết trả đầy đủ cho client.
+Audits must reflect target action, principal, policy, chosen plan, types of verified attributes, timestamp, outcome, and appropriate reason codes. Details of excluded methods are internal security data; they do not need to be returned in full to the client.
 
-Không ghi mật khẩu, OTP, recovery code, raw challenge response, cookie hoặc ticket bí mật. Chỉ lưu tham chiếu và metadata cần thiết, với kiểm soát truy cập và thời hạn lưu tương ứng.
+Do not log passwords, OTPs, recovery codes, raw challenge responses, cookies, or secret tickets. Store only references and necessary metadata with appropriate access control and retention periods.
 
-Các chỉ số hữu ích gồm tỷ lệ không có phương án đủ điều kiện, tỷ lệ bỏ dở theo phương thức, số lần thử fallback, số phản hồi thiếu thuộc tính và số lần từ chối do cấu hình đổi sau challenge. Dùng số liệu để cải thiện lựa chọn và khả năng tiếp cận trong tập phương án hợp lệ.
+Useful metrics include rate of no eligible plan, drop-off rate by method, fallback attempt counts, responses lacking required attributes, and denials caused by configuration changes after challenge issuance. Use metrics to improve selection and accessibility within the set of valid plans.
 
-### 15.2. Câu hỏi kiểm tra khả năng thiết kế
+### 15.2. Design capability check questions
 
-| Câu hỏi | Lập luận cần đạt |
+| Question | Required reasoning |
 |---|---|
-| Vì sao một session MFA cũ có thể cần phương án mạnh hơn? | Thao tác, độ mới và rủi ro hiện tại khác lúc đăng nhập |
-| Vì sao không đếm số màn hình để xác định MFA? | Cần hai loại yếu tố hoặc authenticator đa yếu tố phù hợp |
-| Vì sao chọn plan chưa đủ cấp quyền? | Phải xác minh thuộc tính thực tế của phản hồi |
-| Vì sao không luôn bắt phương thức mạnh nhất đã đăng ký? | Nó có thể bị mất hoặc nghi lộ; cần một phương án hiện còn đủ điều kiện |
-| Vì sao không tự fallback sang email? | Recovery evidence và authenticator cho thao tác có mục đích, yêu cầu khác nhau |
-| Vì sao `iat` mới không chứng minh reauthentication mới? | Đó là thời điểm phát token, không phải thời điểm người dùng được xác thực |
-| Vì sao passkey mới không chứng minh recovery trước đó đúng? | Người được cấp quyền sai cũng có thể tạo và sử dụng khóa của họ |
-| Vì sao cần ticket gắn hành động? | Kết quả xác thực không được dùng tùy ý cho tài nguyên hoặc thay đổi khác |
+| Why might an older MFA session need a stronger plan? | Operation, freshness, and current risk differ from login time |
+| Why not count screens to determine MFA? | Two factor categories or a compliant multi-factor authenticator are required |
+| Why is selecting a plan not enough to grant permission? | Actual response attributes must still be verified |
+| Why not always force the strongest registered method? | It may be lost or compromised; an eligible active plan is needed |
+| Why not auto-fallback to email? | Recovery evidence and operation authenticators have different purposes and requirements |
+| Why does a fresh `iat` not prove fresh reauthentication? | It is token issuance time, not when the user authenticated |
+| Why does a new passkey not prove a prior recovery was right? | Someone wrongly granted access can also create and use their own key |
+| Why is an action-bound ticket needed? | Authentication results must not be arbitrarily applied to other resources or changes |
 
-Lựa chọn yếu tố để xác thực lại là một quyết định cấp quyền có căn cứ. Máy chủ xác định yêu cầu, tìm phương án còn tin cậy, kiểm tra kết quả thực tế và chỉ cho phép đúng hành động khi các điều kiện vẫn đạt. Nếu không còn phương án phù hợp, một đường recovery được kiểm soát giúp người dùng tiếp tục mà không làm giảm yêu cầu bảo vệ một cách âm thầm.
+Factor selection for reauthentication is an evidence-backed authorization decision. The server establishes requirements, finds still-trusted plans, verifies actual outcomes, and permits only the exact action when conditions still hold. If no suitable plan remains, a controlled recovery path helps the user proceed without silently weakening protection requirements.

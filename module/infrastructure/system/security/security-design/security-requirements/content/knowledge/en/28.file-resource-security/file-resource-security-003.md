@@ -1,145 +1,145 @@
 # File size limit
 
-## 1. Mục tiêu của yêu cầu giới hạn kích thước tệp
+## 1. Objective of file size limit requirements
 
-**File size limit** là giới hạn được thực thi đối với số byte của tệp hoặc một biểu diễn cụ thể của tệp tại một điểm trong vòng đời xử lý. Yêu cầu cần xác định rõ đang giới hạn dữ liệu nào, đo ở đâu, vào lúc nào và hệ thống làm gì khi vượt ngưỡng.
+A **file size limit** is a bound enforced on the byte count of a file or a specific representation of a file at a point in the processing lifecycle. Requirements must clearly state which data is bounded, where it is measured, when, and what the system does when the threshold is exceeded.
 
-Trong chương **File và resource security**, giới hạn kích thước giúp bảo vệ bộ nhớ, đĩa tạm, kho lưu trữ, băng thông và khả năng xử lý. Một tệp quá lớn có thể làm cạn tài nguyên trước khi bước quét hoặc xử lý nội dung bắt đầu.
+In the **File and resource security** chapter, size limits help protect memory, temporary disk, storage repositories, bandwidth, and processing capacity. An oversized file can exhaust resources before scanning or content processing even begins.
 
-Tuy nhiên, “tệp không quá 10 MB” chưa phải đặc tả đủ để triển khai. Cần trả lời:
+However, "file must not exceed 10 MB" is not an implementable specification. It must answer:
 
-- MB là 1.000.000 byte hay đơn vị khác?
-- Đang nói từng tệp, tổng các tệp hay toàn HTTP request?
-- Đếm trước hay sau giải mã, giải nén và chuyển đổi?
-- Nếu client không khai báo kích thước thì kiểm tra thế nào?
-- Dữ liệu vượt ngưỡng đã được ghi tạm hoặc chuyển sang dịch vụ khác chưa?
-- Upload trực tiếp vào object storage có chịu cùng chính sách không?
+- Is MB 1,000,000 bytes or another unit?
+- Does it refer to each file, total files, or the entire HTTP request?
+- Is it counted before or after decoding, decompression, and conversion?
+- If the client does not declare a size, how is it checked?
+- Has over-limit data already been written temporarily or forwarded to another service?
+- Does direct upload to object storage enforce the same policy?
 
-Sau bài học, người học có thể chuyển các rủi ro này thành yêu cầu đo được, liên kết với kiến trúc và xây dựng tiêu chí kiểm thử tại biên, trong tải đồng thời và khi có lỗi.
+After this lesson, learners can translate these risks into measurable requirements, link them to architecture, and build test criteria for boundaries, concurrent load, and failure modes.
 
-**Các ngưỡng số trong bài là ví dụ đặc tả, không phải giá trị mặc định cho mọi hệ thống.**
+**Numeric thresholds in this lesson are specification examples, not defaults for every system.**
 
-## 2. Tình huống và mô hình đe dọa
+## 2. Scenario and threat model
 
-Giả sử một nền tảng quản lý hồ sơ đa tenant cho phép người dùng đính kèm nhiều tệp. Tenant là ranh giới tổ chức; người dùng chỉ được tải tệp lên hồ sơ mà mình có quyền chỉnh sửa.
+Consider a multi-tenant case management platform allowing users to attach multiple files. Tenant is the organizational boundary; users may upload files only to cases they are authorized to edit.
 
-Tệp được nhận, lưu tại vùng cách ly, kiểm tra theo chính sách rồi mới được gắn vào hồ sơ và cho phép truy cập.
+Files are received, stored in a quarantine zone, checked against policy, and only then attached to the case and permitted for access.
 
-| Tình huống | Tác động cần ngăn |
+| Scenario | Impact to prevent |
 | --- | --- |
-| Một tệp lớn hơn khả năng xử lý | Cạn bộ nhớ hoặc giữ worker quá lâu |
-| Nhiều tệp vừa đủ ngưỡng riêng | Tổng request hoặc tổng lưu trữ vượt ngân sách |
-| Client khai báo kích thước thấp hơn dữ liệu thực | Vượt kiểm tra dựa trên metadata |
-| Request không có độ dài biết trước | Đọc hoặc ghi không có giới hạn |
-| Tệp nén nhỏ nhưng dữ liệu mở ra rất lớn | Cạn tài nguyên khi giải nén hoặc phân tích |
-| Ảnh có ít byte nhưng rất nhiều pixel | Bộ nhớ giải mã lớn hơn nhiều kích thước tệp |
-| Chia nhỏ tệp thành nhiều lần upload | Mỗi phần hợp lệ nhưng tệp ghép vượt ngưỡng |
-| Upload thẳng vào kho lưu trữ | Bỏ qua kiểm tra tại API |
-| Tệp bị thay sau khi kiểm tra | Công bố một phiên bản chưa được xác minh |
-| Tệp bị từ chối không được dọn | Dung lượng tạm và quota tiếp tục tăng |
+| A single file larger than processing capacity | Memory exhaustion or tying up workers too long |
+| Multiple files each just under the individual cap | Total request or total storage exceeds budget |
+| Client declares a smaller size than actual data | Bypassing metadata-based checks |
+| Request with unknown length | Unbounded reading or writing |
+| Small compressed file expanding to huge data | Resource exhaustion during decompression or analysis |
+| Image with few bytes but huge pixel count | Decoding memory far larger than file size |
+| Splitting a file across multiple uploads | Each part is valid, but assembled file exceeds threshold |
+| Direct upload straight to storage repository | Bypassing API checks |
+| File modified after inspection | Publishing an unverified version |
+| Rejected files not cleaned up | Temporary space and quota keep growing |
 
-OWASP khuyến nghị đặt giới hạn upload và xem xét kích thước sau giải nén nếu hệ thống xử lý tệp nén. Kích thước là một lớp trong bảo vệ upload, cần phối hợp với kiểm tra nội dung, quyền và lưu trữ. [Nguồn: OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+OWASP recommends setting upload limits and considering decompressed size if the system processes compressed files. Size is one layer in upload protection and must work alongside content inspection, authorization, and storage controls. [Source: OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-### Chuỗi truy vết mẫu
+### Sample traceability chain
 
-| Thành phần | Ví dụ |
+| Element | Example |
 | --- | --- |
-| Rủi ro | Một request nhiều tệp làm đầy đĩa tạm trước khi controller chạy |
-| Mục tiêu | Không cho dữ liệu upload vượt ngân sách nhận và lưu tạm |
-| Yêu cầu | Giới hạn từng tệp, tổng tệp, toàn request và số upload đồng thời |
-| Thiết kế | Giới hạn ở gateway và multipart parser; bộ đếm stream; vùng cách ly có quota |
-| Bằng chứng | Thử dữ liệu vượt biên và đo byte thực ghi, bộ nhớ, dung lượng còn tồn |
+| Risk | A multi-file request fills temporary disk before the controller runs |
+| Objective | Prevent upload data from exceeding reception and temporary-storage budgets |
+| Requirement | Limits per file, total files, entire request, and concurrent uploads |
+| Design | Limits at gateway and multipart parser; stream counters; budgeted quarantine |
+| Evidence | Testing over-boundary data and measuring actual bytes written, memory, and lingering storage |
 
-Tên một middleware không thay thế được yêu cầu. Cần biết middleware đo đại lượng nào và có đọc hoặc ghi toàn bộ request trước khi phát hiện vi phạm hay không.
+Naming a middleware does not replace a requirement. It is necessary to know which quantities the middleware measures and whether it reads or writes the full request before detecting a violation.
 
-## 3. Đơn vị và các lớp kích thước
+## 3. Units and size layers
 
-### 3.1. Ghi số byte chính xác
+### 3.1. State exact byte counts
 
-Trong bộ ví dụ này:
+In this example set:
 
 ```text
-1 KiB = 1.024 byte
-1 MiB = 1.048.576 byte
-1 GiB = 1.073.741.824 byte
+1 KiB = 1,024 bytes
+1 MiB = 1,048,576 bytes
+1 GiB = 1,073,741,824 bytes
 
-10 MiB = 10.485.760 byte
-10 MB  = 10.000.000 byte
+10 MiB = 10,485,760 bytes
+10 MB  = 10,000,000 bytes
 ```
 
-Nếu sản phẩm hiển thị “10 MB” nhưng backend dùng 10 MiB, cần làm rõ hợp đồng và thông báo cho người dùng. Không để gateway, ứng dụng và kho lưu trữ tự hiểu cùng một chuỗi cấu hình theo các đơn vị khác nhau.
+If a product displays "10 MB" while the backend uses 10 MiB, clarify the contract and user messaging. Never let the gateway, application, and storage interpret the same configuration string in different units.
 
-Mọi phép tính tổng hoặc chuyển đơn vị phải dùng kiểu số đủ lớn và kiểm tra tràn. Không chuyển kích thước không tin cậy sang kiểu số nhỏ rồi mới so với giới hạn.
+All summations or unit conversions must use sufficiently wide numeric types with overflow checks. Never cast an untrusted size into a smaller numeric type before comparing against the limit.
 
-### 3.2. Phân biệt các đại lượng
+### 3.2. Distinguish the quantities
 
-| Đại lượng | Nội dung được tính |
+| Quantity | Included content |
 | --- | --- |
-| Kích thước toàn request body | Nội dung HTTP sau loại bỏ framing truyền tải, trước phân tích multipart |
-| Kích thước từng file part | Byte nội dung tệp, không gồm boundary và header của part |
-| Tổng nội dung các tệp | Tổng byte của tất cả file part được nhận |
-| Metadata multipart | Tên trường, tên tệp, header và giá trị trường theo phạm vi quy định |
-| Dữ liệu sau giải mã | Ví dụ byte tệp nhị phân sau Base64 |
-| Dữ liệu sau giải nén | Byte thực sinh ra khi mở nội dung nén |
-| Biểu diễn xử lý | Pixel, trang, cấu trúc parse hoặc bộ đệm giải mã |
-| Kết quả và tệp tạm | Preview, bản chuyển đổi, bản sao và dữ liệu trung gian |
-| Dung lượng tích lũy | Tổng tệp đang lưu, cách ly, chờ xóa và phần ngân sách đang giữ |
+| Entire request body size | HTTP content after removing transfer framing, before multipart parsing |
+| Individual file part size | File content bytes, excluding part boundaries and headers |
+| Total file content | Sum of bytes across all received file parts |
+| Multipart metadata | Field names, filenames, headers, and field values within defined scope |
+| Decoded data | E.g., binary file bytes after Base64 decoding |
+| Decompressed data | Actual bytes produced when expanding compressed content |
+| Processing representation | Pixels, pages, parse structures, or decode buffers |
+| Outputs and temp files | Previews, converted artifacts, copies, and intermediate data |
+| Cumulative storage | Total stored, quarantined, pending-deletion files, and reserved budget |
 
-Một giới hạn không tự bao phủ các lớp còn lại.
+One limit does not automatically cover the remaining layers.
 
-Ví dụ, ba tệp 10 MiB đáp ứng tổng nội dung tệp 30 MiB nhưng toàn request multipart lớn hơn 30 MiB do boundary, header và metadata.
+For example, three 10 MiB files satisfy a 30 MiB total file-content cap, yet the full multipart request exceeds 30 MiB due to boundaries, headers, and metadata.
 
-Multipart là cấu trúc nhiều part; một trường có thể chứa nhiều tệp được biểu diễn bằng các part riêng. Vì vậy, phải đếm mọi file part theo hợp đồng, không chỉ tên trường đầu tiên mà controller sử dụng. [Nguồn: RFC 7578, mục 4](https://www.rfc-editor.org/rfc/rfc7578.html#section-4).
+Multipart is a multi-part structure; one field can hold multiple files represented as separate parts. Therefore, count all file parts per contract, not just the first field name used by the controller. [Source: RFC 7578, Section 4](https://www.rfc-editor.org/rfc/rfc7578.html#section-4).
 
-### 3.3. Byte khác ký tự
+### 3.3. Bytes differ from characters
 
-Kích thước một chuỗi theo ký tự không bằng số byte UTF-8. Với trường văn bản hoặc tên tệp có Unicode, phải định nghĩa giới hạn theo đúng đơn vị mà parser và hệ thống lưu trữ cần bảo vệ.
+String length in characters does not equal UTF-8 byte length. For text fields or Unicode filenames, define limits in the exact unit needed to protect the parser and storage system.
 
-Giới hạn byte của metadata không thay thế việc kiểm tra tên tệp an toàn hoặc quyền truy cập. Các yêu cầu đó cần tồn tại riêng.
+Metadata byte limits do not replace safe filename validation or access control. Those requirements must exist separately.
 
-## 4. Bộ chính sách mẫu cho upload đính kèm
+## 4. Sample policy set for attachment upload
 
-Giả sử endpoint nhận multipart không nén ở tầng HTTP:
+Suppose the endpoint accepts multipart without HTTP-layer compression:
 
-| Thành phần | Ngưỡng ví dụ |
+| Component | Example threshold |
 | --- | --- |
-| Số tệp mỗi request | Tối đa năm |
-| Nội dung mỗi tệp | Lớn hơn 0 và không vượt 10 MiB |
-| Tổng nội dung các tệp | Không vượt 30 MiB |
-| Toàn request body | Không vượt 32 MiB, gồm multipart framing và metadata |
-| Trường văn bản | Tối đa tám trường, mỗi trường tối đa 4 KiB |
-| Tổng giá trị trường văn bản | Không vượt 16 KiB |
-| Header của từng multipart part | Không vượt 2 KiB |
-| Tổng header multipart | Không vượt 16 KiB |
-| Thời gian nhận request | Tối đa 120 giây theo hồ sơ mạng nghiệm thu |
-| Upload đang hoạt động | Hai request mỗi người dùng, mười mỗi tenant, 100 toàn cụm |
+| Files per request | Maximum five |
+| Content per file | Greater than 0 and not exceeding 10 MiB |
+| Total file content | Not exceeding 30 MiB |
+| Entire request body | Not exceeding 32 MiB, including multipart framing and metadata |
+| Text fields | Maximum eight fields, max 4 KiB each |
+| Total text-field values | Not exceeding 16 KiB |
+| Header of each multipart part | Not exceeding 2 KiB |
+| Total multipart headers | Not exceeding 16 KiB |
+| Request reception time | Maximum 120 seconds per acceptance network profile |
+| Active uploads | Two requests per user, ten per tenant, 100 cluster-wide |
 
-Giới hạn body trên không tính header HTTP bên ngoài hay overhead của TLS và mạng. Các lớp đó có ngân sách riêng. Endpoint không chấp nhận HTTP Content-Encoding nén; nếu bổ sung hỗ trợ sau này, phải đặc tả thêm giới hạn trước và sau giải nén HTTP.
+The body limits above exclude outer HTTP headers or TLS and network overhead. Those layers have separate budgets. The endpoint does not accept compressed HTTP `Content-Encoding`; if support is added later, pre- and post-HTTP-decompression limits must also be specified.
 
-Các điều kiện áp dụng đồng thời. Năm tệp 8 MiB bị từ chối vì tổng là 40 MiB dù từng tệp còn dưới 10 MiB.
+Conditions apply simultaneously. Five 8 MiB files are rejected because the total is 40 MiB, even though each file is under 10 MiB.
 
-Đúng ngưỡng được phép tiếp tục nếu đáp ứng các điều kiện khác. Một tệp đúng 10 MiB không bị coi là quá lớn; tệp 10 MiB cộng một byte thì bị từ chối.
+Exact boundary values are allowed to proceed if other conditions are met. A file of exactly 10 MiB is not considered oversized; a file of 10 MiB plus one byte is rejected.
 
-Request có tệp rỗng được xử lý theo quy tắc dữ liệu đầu vào của ví dụ, không mặc định là lỗi vượt kích thước. Các lỗi cần có mã phân biệt.
+Requests with an empty file are handled per the example's input-data rules, not defaulted to a size-exceeded error. Errors must carry distinct codes.
 
-## 5. Đo dữ liệu thực khi nhận stream
+## 5. Measuring actual data during stream reception
 
-### 5.1. Metadata chỉ giúp từ chối sớm
+### 5.1. Metadata only helps reject early
 
-Nếu một độ dài khai báo đáng tin cậy ở tầng giao thức đã lớn hơn trần, hệ thống có thể từ chối sớm. Nhưng tên tệp, trường fileSize, kích thước client gửi hoặc riêng Content-Length không thay thế việc thực thi giới hạn tại đường nhận thực tế.
+If a trusted protocol-layer declared length already exceeds the cap, the system may reject early. However, filename, a `fileSize` field, client-sent sizes, or `Content-Length` alone never replace limit enforcement on the actual reception path.
 
-Request hợp lệ có thể không có độ dài biết trước tùy giao thức và cách truyền. Bộ nhận vẫn cần đếm byte từ stream.
+Valid requests may lack a known length depending on protocol and transfer mode. Receivers must still count bytes from the stream.
 
-Nếu thông điệp có framing hoặc khai báo độ dài không hợp lệ, HTTP stack phải xử lý theo quy tắc giao thức. Ứng dụng không tự suy đoán phần dữ liệu thừa rồi tiếp tục trên một kết nối có trạng thái không rõ.
+If a message has invalid framing or length declarations, the HTTP stack must handle it per protocol rules. The application must not guess at leftover data and continue on a connection in an unknown state.
 
-### 5.2. Giới hạn trước khi ghi thêm
+### 5.2. Check limit before writing more
 
-Logic khái niệm cho nội dung một file part:
+Conceptual logic for a single file part's content:
 
 ```text
 file_bytes = 0
 
-while còn dữ liệu:
+while data remains:
     chunk = read_at_most(64 KiB)
     n = chunk.length
 
@@ -156,333 +156,333 @@ while còn dữ liệu:
     total_file_bytes += n
 ```
 
-Phép so với phần còn lại tránh cộng tràn khi dữ liệu đầu vào hoặc bộ đếm có vấn đề. Vẫn cần kiểm tra miền giá trị và giới hạn của kiểu số.
+Comparing against remaining allowance avoids addition overflow when input data or counters have issues. Value ranges and numeric-type bounds must still be checked.
 
-Đây là pseudocode mô tả bất biến, không phải thư viện upload hoàn chỉnh. Bộ đếm toàn request, số part, header và metadata phải nằm tại lớp có thể quan sát đúng dữ liệu tương ứng.
+This pseudocode describes invariants, not a complete upload library. Counters for the whole request, part counts, headers, and metadata must reside at the layer able to observe the corresponding data.
 
-Khi đã đọc đúng ngưỡng, cần xác định EOF hoặc phát hiện dữ liệu tiếp theo. Không được từ chối tệp đúng ngưỡng chỉ vì chưa biết còn byte hay không.
+Once the exact threshold is reached, determine EOF or detect further data. Never reject a boundary-exact file simply because it is not yet known whether more bytes follow.
 
-### 5.3. Dữ liệu vượt ngưỡng có thể đã vào bộ đệm
+### 5.3. Over-limit data may already have entered buffers
 
-Nhận theo stream không có nghĩa hệ thống chưa từng thấy một byte vượt mức. Để phát hiện, có thể đã đọc thêm tối đa một chunk hoặc lượng đệm có giới hạn.
+Streaming reception does not mean the system has never seen a single over-limit byte. To detect it, up to one additional chunk or bounded buffer may have been read.
 
-Trong ví dụ, phần code nhận nội dung chỉ đọc thêm tối đa một chunk 64 KiB tại điểm phát hiện; chunk làm vượt ngưỡng không được ghi vào tệp cách ly. Bộ đệm của proxy, framework, socket và TLS phải được tính riêng theo kiến trúc.
+In the example, the content-receiving code reads at most one additional 64 KiB chunk at the detection point; the chunk causing exceedance must not be written to the quarantine file. Buffers in proxies, frameworks, sockets, and TLS must be accounted for separately by architecture.
 
-Không được tuyên bố “streaming nên không tốn RAM” nếu gateway vẫn buffer toàn request hoặc framework tạo một mảng byte đầy đủ trước khi controller chạy.
+Do not claim "streaming uses no RAM" if the gateway still buffers the full request or the framework materializes a full byte array before the controller runs.
 
-### 5.4. Phát hiện sớm tại nhiều lớp
+### 5.4. Early detection across multiple layers
 
-- Gateway giới hạn body trước khi chuyển quá nhiều dữ liệu vào ứng dụng.
-- HTTP server và multipart parser giới hạn body, số part, header và metadata.
-- Logic upload kiểm tra từng tệp, tổng tệp và quota tenant.
-- Kho lưu trữ hoặc đường ghi giới hạn byte được giữ.
-- Worker giới hạn biểu diễn sau giải mã, dữ liệu tạm và đầu ra.
+- Gateway bounds body size before forwarding excessive data into the application.
+- HTTP server and multipart parser bound body, part count, headers, and metadata.
+- Upload logic checks per-file size, total files, and tenant quota.
+- Storage repository or write path bounds retained bytes.
+- Workers bound decoded representations, temporary data, and outputs.
 
-Nếu một đường gọi nội bộ bỏ qua gateway, các yêu cầu còn lại vẫn phải bảo vệ hệ thống. Không dựa vào một lớp duy nhất để bao phủ mọi entry point.
+If an internal call path bypasses the gateway, the remaining requirements must still protect the system. Never rely on a single layer to cover all entry points.
 
-## 6. Giải mã, giải nén và xử lý nội dung
+## 6. Decoding, decompression, and content processing
 
-### 6.1. Base64 làm tăng kích thước biểu diễn
+### 6.1. Base64 expands representation size
 
-Nếu bổ sung một API JSON chứa Base64, phải giới hạn cả chuỗi đầu vào và byte tệp sau giải mã.
+If a JSON API containing Base64 is added, both the input string and the decoded binary bytes must be bounded.
 
-Với Base64 thông thường có padding:
+With standard padded Base64:
 
 ```text
 encoded_length = 4 × ceil(binary_length / 3)
 ```
 
-Tệp nhị phân 10 MiB cần 13.981.016 ký tự Base64, chưa tính JSON và metadata. Vì vậy, không thể lấy giới hạn request body 10 MiB để hỗ trợ trọn vẹn tệp nhị phân 10 MiB theo cách biểu diễn này.
+A 10 MiB binary file requires 13,981,016 Base64 characters, excluding JSON and metadata. Therefore, a 10 MiB request body limit cannot support a full 10 MiB binary file in this representation.
 
-Bộ giải mã phải có giới hạn đầu vào và đầu ra, từ chối dạng không hợp lệ theo hợp đồng. Không giải mã toàn bộ vào RAM rồi mới kiểm tra số byte thu được.
+The decoder must enforce input and output limits and reject invalid encodings per contract. Do not decode the entire payload into RAM before checking the resulting byte count.
 
-API Base64 mới cũng không được trở thành đường cho phép tệp nhị phân lớn hơn endpoint multipart.
+A new Base64 API must also not become a path allowing larger binary files than the multipart endpoint.
 
-### 6.2. Kích thước nén không phải kích thước giải nén
+### 6.2. Compressed size is not decompressed size
 
-Đường đính kèm trong ví dụ không tự giải nén archive. Nếu sản phẩm có endpoint import ZIP riêng, cần một hồ sơ giới hạn riêng, chẳng hạn:
+The example attachment path does not auto-extract archives. If the product has a dedicated ZIP import endpoint, a separate limit profile is needed, such as:
 
-- Archive đầu vào tối đa 10 MiB.
-- Tổng byte được giải nén tối đa 100 MiB.
-- Từng entry tối đa 10 MiB.
-- Tối đa 1.000 entry theo quy tắc đếm đã công bố.
-- Không giải nén archive lồng trong hồ sơ ví dụ.
-- Có ngân sách CPU, bộ nhớ, thời gian và dung lượng tạm.
+- Input archive max 10 MiB.
+- Total decompressed bytes max 100 MiB.
+- Individual entry max 10 MiB.
+- Max 1,000 entries under published counting rules.
+- No nested archive extraction in the example profile.
+- Dedicated budgets for CPU, memory, time, and temporary space.
 
-Đếm byte thực sinh ra trong lúc giải nén; không chỉ tin kích thước khai báo trong metadata archive.
+Count actual bytes produced during decompression; never trust sizes declared in archive metadata alone.
 
-Tỷ lệ nén có thể là tín hiệu bổ sung nhưng không thay thế trần tuyệt đối. Cần xử lý trường hợp dữ liệu nén rỗng hoặc rất nhỏ mà không gây chia cho không hoặc bỏ kiểm tra.
+Compression ratio can be an additional signal, but does not replace absolute caps. Empty or very small compressed data must be handled without division by zero or skipping checks.
 
-Một archive 10 MiB mở ra 2 GiB không đáp ứng hồ sơ trên. Phải dừng trước khi ghi toàn bộ 2 GiB, không chờ hoàn tất để báo lỗi.
+A 10 MiB archive expanding to 2 GiB violates the profile above. Stop before writing all 2 GiB rather than waiting for completion to report an error.
 
-Giới hạn kích thước cũng không thay thế kiểm tra đường dẫn entry, liên kết hoặc quyền ghi. Chúng là yêu cầu khác cùng bảo vệ bước giải nén.
+Size limits also do not replace entry path checks, link checks, or write-permission controls. Those are separate requirements jointly protecting extraction.
 
-### 6.3. Tệp nhỏ có thể cần bộ nhớ lớn
+### 6.3. Small files can demand large memory
 
-Một ảnh nhiều pixel có thể có ít byte nén. Ví dụ, 20 triệu pixel ở biểu diễn bốn byte mỗi pixel đã cần khoảng 80 triệu byte chỉ cho một vùng pixel, chưa tính bản sao và cấu trúc của thư viện.
+A high-pixel image can have few compressed bytes. For example, 20 million pixels at four bytes per pixel already require roughly 80 million bytes for a single pixel buffer, excluding copies and library structures.
 
-Vì vậy, bước tạo preview cần thêm giới hạn số pixel, kích thước chiều, số frame hoặc trang, bộ nhớ và thời gian. Phép nhân chiều rộng với chiều cao phải kiểm tra tràn trước khi cấp phát.
+Therefore, preview generation needs additional limits on pixel count, dimensions, frame or page count, memory, and duration. Multiplying width by height must check for overflow before allocation.
 
-Tương tự, PDF hoặc định dạng tài liệu có cấu trúc nén bên trong có thể tạo nhiều đối tượng hoặc trang khi parse. Giới hạn byte tệp đầu vào không chứng minh parser có ngân sách an toàn.
+Similarly, PDFs or document formats with internal compressed structures can generate many objects or pages when parsed. An input file byte limit does not prove the parser has a safe budget.
 
-Một hồ sơ xử lý phải công bố các ngưỡng này theo loại nội dung được hỗ trợ và kết quả đo. Không suy ra rằng mọi tệp dưới 10 MiB đều an toàn cho worker.
+A processing profile must publish these thresholds by supported content type and measurement results. Never infer that all files under 10 MiB are safe for workers.
 
-### 6.4. Giới hạn đầu ra và tệp trung gian
+### 6.4. Limits on outputs and intermediate files
 
-Preview, ảnh chuyển đổi, bản xuất và file tạm cũng có thể vượt xa đầu vào. Cần hạn mức cho:
+Previews, converted images, exports, and temporary files can also far exceed inputs. Set quotas for:
 
-- Một tệp đầu ra.
-- Tổng đầu ra của một tác vụ.
-- Tổng dung lượng tạm đang giữ.
-- Số tác vụ xử lý đồng thời.
-- Thời hạn giữ dữ liệu thất bại và dữ liệu chờ dọn.
+- A single output file.
+- Total output of one task.
+- Total retained temporary storage.
+- Concurrent processing tasks.
+- Retention period for failed data and data awaiting cleanup.
 
-Nếu đầu ra vượt trần, dừng và kết thúc tác vụ theo hợp đồng. Không công bố tệp bị cắt chỉ để làm vừa giới hạn.
+If output exceeds the cap, stop and terminate the task per contract. Never truncate a file just to make it fit the limit.
 
-## 7. Upload nhiều phần, tiếp tục và upload trực tiếp
+## 7. Multi-part, resumable, and direct uploads
 
-### 7.1. Chunk nhỏ không chứng minh tệp ghép nhỏ
+### 7.1. Small chunks do not prove a small assembled file
 
-Trong upload có thể tiếp tục, từng chunk có thể hợp lệ nhưng tổng tệp logic vẫn quá lớn. Cần xác định upload session thuộc ai, tệp đích nào, kích thước tối đa và thời điểm hết hạn.
+In resumable uploads, individual chunks can be valid while the logical file total remains too large. Identify who owns the upload session, which target file, max size, and expiration timestamp.
 
-Các yêu cầu cần bao gồm:
+Requirements must cover:
 
-- Trần từng chunk, số chunk và tổng byte của một upload session.
-- Quy tắc thứ tự, offset, phần thiếu và phần chồng lấn.
-- Xử lý retry cùng một chunk mà không tính hai lần vào kích thước logic.
-- Hạch toán bản sao hoặc phiên bản chunk thực sự chiếm lưu trữ.
-- Kiểm tra đối tượng hoàn chỉnh trước công bố.
-- Dọn session không hoàn tất và các phần còn sót.
+- Caps on each chunk, chunk count, and total bytes of an upload session.
+- Rules for ordering, offsets, gaps, and overlaps.
+- Handling retries of the same chunk without double-counting logical size.
+- Accounting for chunk copies or versions that actually occupy storage.
+- Validating the complete object before publication.
+- Cleaning up incomplete sessions and leftover parts.
 
-Nếu tệp hoàn chỉnh có trần 10 MiB, mười một chunk 1 MiB không được tạo thành một tệp hợp lệ 11 MiB.
+If the complete file has a 10 MiB cap, eleven 1 MiB chunks must not form a valid 11 MiB file.
 
-Kích thước tổng do client khai báo có thể hỗ trợ giữ ngân sách, nhưng kích thước thực được lưu và đối tượng hoàn chỉnh vẫn phải được kiểm tra.
+Client-declared total size can assist budget reservation, but actual stored size and the complete object must still be verified.
 
-### 7.2. Upload trực tiếp vào object storage
+### 7.2. Direct upload to object storage
 
-Khi API chỉ cấp URL hoặc quyền upload, dữ liệu có thể không đi qua ứng dụng. Giới hạn của controller không bảo vệ đường đó.
+When an API only issues upload URLs or credentials, data may bypass the application. Controller limits do not protect that path.
 
-Luồng cần có:
+The flow must include:
 
-1. Xác thực người dùng, quyền sửa hồ sơ và tenant.
-2. Tạo upload session gắn với khóa đối tượng do server chọn, giới hạn và thời hạn.
-3. Giữ ngân sách lưu trữ phù hợp.
-4. Upload vào vùng riêng tư hoặc cách ly.
-5. Xác minh kích thước từ nguồn lưu trữ có thẩm quyền, cùng phiên bản và dữ liệu cần thiết.
-6. Chỉ gắn vào hồ sơ hoặc cấp quyền đọc sau khi mọi kiểm tra bắt buộc đạt.
-7. Dọn phần không được chấp nhận và đối soát ngân sách.
+1. Authenticating the user, case-edit permission, and tenant.
+2. Creating an upload session bound to a server-chosen object key, limits, and expiration.
+3. Reserving appropriate storage budget.
+4. Uploading to a private or quarantine zone.
+5. Verifying size from the authoritative storage source, along with version and required data.
+6. Attaching to the case or granting read access only after all mandatory checks pass.
+7. Cleaning up unaccepted parts and reconciling budget.
 
-Nếu cơ chế kho lưu trữ hỗ trợ chặn kích thước tại lúc ghi, cần cấu hình và kiểm thử cơ chế đó. Nếu chỉ phát hiện ở bước hoàn tất, hệ thống có thể ngăn công bố nhưng đã phải trả tài nguyên nhận và lưu đối tượng quá lớn.
+If the storage mechanism supports enforcing size limits at write time, configure and test that mechanism. If detection occurs only at finalization, the system can block publication but has already paid the cost of receiving and storing the oversized object.
 
-Vì vậy, không cam kết rằng vùng cách ly không thể chứa tệp quá ngưỡng nếu đường ghi không thực thi điều đó. Cần giới hạn vùng cách ly, session, phần chưa hoàn tất hoặc dùng đường nhận có thể cưỡng chế trần trước khi ghi thêm.
+Therefore, never promise that quarantine cannot hold oversized files if the write path does not enforce it. Bound the quarantine zone, sessions, incomplete parts, or use an ingestion path able to enforce caps before writing further.
 
-### 7.3. Ràng buộc đúng phiên bản đã kiểm tra
+### 7.3. Binding to the exact inspected version
 
-Kiểm tra một đối tượng rồi cho phép client ghi đè cùng key tạo khoảng trống giữa kiểm tra và sử dụng.
+Inspecting an object and then letting the client overwrite the same key creates a gap between check and use.
 
-Đối tượng công bố phải là đúng phiên bản hoặc nội dung bất biến đã được kiểm tra. Có thể dùng version ID, đường ghi không cho sửa sau hoàn tất hoặc cơ chế tương đương đã xác định.
+Published objects must be the exact immutable version or content inspected. Version IDs, write-once completion paths, or defined equivalent mechanisms may be used.
 
-URL upload có thời hạn không mặc nhiên là quyền dùng một lần. Quy trình cần kiểm soát việc dùng lại và thay đổi đối tượng theo khả năng thực tế của nền tảng lưu trữ.
+Expiring upload URLs are not inherently single-use grants. The workflow must control reuse and object mutation according to actual storage platform capabilities.
 
-## 8. Dung lượng tích lũy và vòng đời tệp
+## 8. Cumulative storage and file lifecycle
 
-### 8.1. Một tệp nhỏ không ngăn hết dung lượng
+### 8.1. Small individual files do not prevent storage exhaustion
 
-Một nghìn tệp dưới 10 MiB vẫn có thể chiếm gần 10 GiB. Cần thêm quota theo người dùng, tenant và kho lưu trữ, cùng giới hạn upload đồng thời hoặc tốc độ nhận.
+A thousand files under 10 MiB can still occupy nearly 10 GiB. Add quotas per user, tenant, and repository, along with concurrent upload or reception-rate limits.
 
-Ví dụ quota tenant:
+Example tenant quota:
 
 ```text
 used_bytes + reserved_bytes <= 10 GiB
 ```
 
-Trong đó phạm vi used phải nói rõ có tính vùng cách ly, phiên bản cũ, tệp chờ xóa và upload chưa hoàn tất hay không.
+Where the scope of `used` must explicitly state whether it includes quarantine, old versions, files pending deletion, and incomplete uploads.
 
-Trong bộ yêu cầu ví dụ, mọi byte đối tượng thuộc tenant đang thực sự được giữ đều phải được hạch toán theo loại kho; bản sao vật lý cần ngân sách hạ tầng riêng nếu quota sản phẩm chỉ tính tệp logic. Không dùng một con số quota để ngầm đại diện cả hai.
+In the example requirement set, all tenant-owned object bytes genuinely retained must be accounted for by storage class; physical replicas need separate infrastructure budgets if product quotas count only logical files. Never use one quota number to silently represent both.
 
-Nếu chưa biết độ dài tệp, có thể giữ ngân sách theo trần được phép hoặc cấp thêm theo từng bước trước khi ghi. Cách cấp thêm phải tránh tranh chấp giữa các upload song song.
+If file length is unknown, budget may be reserved at the allowed ceiling or incremented in steps before writing. Incremental allocation must avoid contention races across parallel uploads.
 
-### 8.2. Dữ liệu chưa dọn vẫn chiếm tài nguyên
+### 8.2. Uncleaned data still consumes resources
 
-Khi tệp bị từ chối, có thể thu hồi quyền truy cập ngay nhưng việc xóa vật lý xảy ra sau. Phần chưa xóa không được coi là đã giải phóng trong ngân sách cần bảo vệ lưu trữ.
+When a file is rejected, read access may be revoked immediately while physical deletion happens later. Undeleted data must not be treated as freed in budgets protecting storage.
 
-Ví dụ mục tiêu dọn là mười phút. Nếu xóa thất bại, ghi nhận vi phạm thời hạn, cảnh báo và tiếp tục tính dung lượng; không chỉ trả quota rồi bỏ quên đối tượng.
+An example cleanup target is ten minutes. If deletion fails, log a deadline breach, alert, and continue counting the storage; never merely refund quota and abandon the object.
 
-Đĩa tạm trên node cũng cần hard limit và phần dự phòng. Không để các tệp dở dang làm đầy phân vùng chứa log, runtime hoặc thành phần khác.
+Temporary disk on nodes also needs hard limits and reserved headroom. Never let incomplete files fill partitions holding logs, runtimes, or other components.
 
-### 8.3. Trạng thái có ý nghĩa bảo mật
+### 8.3. Security-meaningful states
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVING
-    RECEIVING --> QUARANTINED: Nhận xong trong ngân sách
-    RECEIVING --> REJECTED: Vượt hạn hoặc lỗi
-    QUARANTINED --> READY: Kiểm tra bắt buộc đạt
-    QUARANTINED --> REJECTED: Kiểm tra không đạt
-    RECEIVING --> ABORTED: Hủy hoặc hết thời gian
+    RECEIVING --> QUARANTINED: Received within budget
+    RECEIVING --> REJECTED: Limit exceeded or error
+    QUARANTINED --> READY: Mandatory checks pass
+    QUARANTINED --> REJECTED: Checks fail
+    RECEIVING --> ABORTED: Cancelled or timed out
     REJECTED --> CLEANUP_PENDING
     ABORTED --> CLEANUP_PENDING
-    CLEANUP_PENDING --> DELETED: Xóa được xác nhận
-    READY --> CLEANUP_PENDING: Xóa theo vòng đời
+    CLEANUP_PENDING --> DELETED: Deletion verified
+    READY --> CLEANUP_PENDING: Lifecycle deletion
 ```
 
-Tệp chỉ được sử dụng theo trạng thái phù hợp. Nhận xong dữ liệu chưa đồng nghĩa tệp đã an toàn hoặc đã được công bố.
+Files may be used only in appropriate states. Completing data transfer does not mean the file is safe or published.
 
-## 9. Bộ yêu cầu mẫu có thể nghiệm thu
+## 9. Sample verifiable requirements
 
-### FS-001 — Hợp đồng byte và miền dữ liệu
+### FS-001 — Byte contract and data domain
 
-Endpoint áp dụng các ngưỡng tại mục 4. Cấu hình và tài liệu phải biểu diễn bằng số byte chính xác; hiển thị đơn vị cho người dùng nhất quán với backend.
+The endpoint enforces the thresholds in section 4. Configuration and documentation must express values in exact byte counts; user-facing unit displays must align with backend enforcement.
 
-Từng tệp phải lớn hơn 0 và không vượt 10.485.760 byte. Tổng nội dung tệp không vượt 31.457.280 byte. Toàn request body không vượt 33.554.432 byte theo phạm vi đã định nghĩa.
+Each file must be greater than 0 and not exceed 10,485,760 bytes. Total file content must not exceed 31,457,280 bytes. Entire request body must not exceed 33,554,432 bytes per defined scope.
 
-HTTP Content-Encoding nén không thuộc hợp đồng của endpoint này. Dữ liệu hoặc kiểu mã hóa không hỗ trợ bị từ chối trước xử lý nghiệp vụ theo mã lỗi phù hợp.
+Compressed HTTP `Content-Encoding` is outside this endpoint's contract. Unsupported data or encodings are rejected prior to business processing with appropriate error codes.
 
-### FS-002 — Cưỡng chế khi nhận
+### FS-002 — Enforcement during reception
 
-Giới hạn phải có hiệu lực kể cả khi không có độ dài biết trước. Hệ thống đếm byte thực ở lớp nhận và parser, không dựa riêng vào thông tin client khai báo.
+Limits must hold even without a known length. The system counts actual bytes at the reception and parser layers rather than relying solely on client-declared info.
 
-Tại đường ghi file part, chunk làm vượt trần không được ghi vào vùng cách ly. Kích thước chunk đọc của đoạn nhận nội dung tối đa 64 KiB. Mọi bộ đệm ở gateway hoặc framework phải được cấu hình, đo và nằm trong ngân sách đã công bố.
+On the file-part write path, chunks exceeding the cap must not be written to quarantine. Content-reading chunk size is at most 64 KiB. All buffers in gateways or frameworks must be configured, measured, and within published budgets.
 
-Tổng bộ đệm nội dung phục vụ nhận và parse không vượt 1 MiB mỗi request trong hồ sơ ví dụ; phần framework buffer toàn body cũng thuộc phạm vi này. Chi phí runtime, TLS và socket cần được đo trong ngân sách node riêng.
+Total content buffers serving reception and parsing must not exceed 1 MiB per request in the example profile; full-body framework buffering falls within this scope. Runtime, TLS, and socket overhead must be measured in a separate node budget.
 
-### FS-003 — Multipart và nhiều tệp
+### FS-003 — Multipart and multiple files
 
-Áp dụng đồng thời giới hạn số file, số trường, byte từng file, tổng file, metadata và body. Phải đếm cả những file part mà logic nghiệp vụ sẽ không sử dụng; không cho dữ liệu dư trở thành đường lưu tạm vô hạn.
+Enforce limits concurrently on file count, field count, bytes per file, total files, metadata, and body. Count even file parts unused by business logic; do not let leftover data become an unbounded temporary-storage channel.
 
-Trong ví dụ, request đính kèm là toàn bộ cùng thành công hoặc toàn bộ bị từ chối. Nếu tệp thứ năm vượt ngưỡng, các tệp trước đó không được âm thầm gắn vào hồ sơ.
+In the example, attachment requests are all-or-nothing. If the fifth file exceeds the threshold, earlier files must not be silently attached to the case.
 
-Dữ liệu riêng tư đã nhận có thể tạm còn để dọn nhưng không được truy cập như tệp READY. Quá trình rollback và dọn vẫn được hạch toán.
+Received private data may remain temporarily for cleanup, but must not be accessible as a `READY` file. Rollback and cleanup remain accounted for.
 
-### FS-004 — Quyền và ngân sách lưu trữ
+### FS-004 — Permissions and storage budget
 
-Người dùng phải có quyền tạo đính kèm trên hồ sơ và tenant đích. Danh tính tenant dùng tính quota lấy từ ngữ cảnh đã xác thực và kiểm tra quyền.
+The user must be authorized to create attachments on the target case and tenant. Tenant identity for quota accounting comes from the authenticated and authorized context.
 
-Trước khi ghi thêm, hệ thống giữ được ngân sách tương ứng. Quota tenant trong ví dụ là 10 GiB theo các loại dữ liệu đã công bố; upload đồng thời không được vượt trần do cùng đọc một số dư cũ.
+Before writing more, the system reserves corresponding budget. Tenant quota in the example is 10 GiB across published data classes; concurrent uploads must not exceed the cap by reading stale balances together.
 
-Vùng tạm mỗi node có ngân sách cứng 5 GiB dành riêng cho workload này và có phần dự phòng hạ tầng ngoài ngân sách đó. Khi không xác minh được ngân sách, không tiếp tục nhận dữ liệu theo giả định còn chỗ.
+Per-node temporary space has a hard 5 GiB budget dedicated to this workload with infrastructure headroom outside that budget. When budget cannot be verified, do not continue receiving data assuming space exists.
 
-### FS-005 — Các đường upload tương đương
+### FS-005 — Equivalent upload paths
 
-Web, mobile, API nội bộ, import, upload có thể tiếp tục và upload trực tiếp phải có chính sách tương ứng cho cùng loại tệp nghiệp vụ.
+Web, mobile, internal APIs, imports, resumable uploads, and direct uploads must enforce corresponding policies for the same business file type.
 
-Chia nhỏ không làm tăng trần tệp hoàn chỉnh. Metadata hoặc callback hoàn tất không được tự xác nhận kích thước; phải kiểm chứng từ đối tượng thực hoặc nguồn lưu trữ đáng tin cậy.
+Chunking must not raise the complete-file cap. Completion metadata or callbacks must not self-certify size; verify from the actual object or trusted storage source.
 
-Chỉ công bố đúng phiên bản đã kiểm tra, không cho ghi đè làm thay nội dung sau xác minh mà không quay lại quy trình kiểm tra.
+Publish only the exact inspected version; prevent overwrites from altering content post-verification without re-entering the inspection flow.
 
-### FS-006 — Xử lý sau upload
+### FS-006 — Post-upload processing
 
-Mỗi loại xử lý nội dung phải có hồ sơ riêng về dữ liệu sau giải mã hoặc giải nén, số đối tượng, bộ nhớ, thời gian, dung lượng tạm và đầu ra.
+Each content-processing type must have its own profile for decoded or decompressed data, object counts, memory, time, temporary space, and outputs.
 
-Nếu không có hồ sơ xử lý được hỗ trợ, không tự giải nén hoặc chuyển đổi tệp trong luồng chung. Kích thước đầu vào dưới ngưỡng không miễn các kiểm tra sau đó.
+Without a supported processing profile, never auto-decompress or convert files in a generic flow. Input size below thresholds does not exempt downstream checks.
 
-Vượt ngân sách xử lý phải kết thúc có kiểm soát, không công bố đầu ra thiếu và không để tiến trình con chạy tiếp không giới hạn.
+Exceeding processing budgets must terminate cleanly, avoid publishing partial outputs, and prevent child processes from running unbounded.
 
-### FS-007 — Thời gian và thu hồi
+### FS-007 — Timeouts and reclamation
 
-Request nhận dữ liệu tối đa 120 giây trong hồ sơ mạng đã phê duyệt. Có giới hạn thời gian chờ không có dữ liệu theo cấu hình đã kiểm chứng; giới hạn byte không thay thế giới hạn giữ kết nối.
+Request reception is capped at 120 seconds under the approved network profile. Idle-read timeouts follow verified configuration; byte limits do not replace connection-hold limits.
 
-Khi phát hiện vượt ngưỡng hoặc nhận hủy, dừng tạo dữ liệu và chuyển trạng thái trong phạm vi có thể thực thi an toàn; thu hồi bộ đệm ứng dụng và quyền upload hoạt động trong năm giây.
+Upon detecting threshold violation or cancellation, stop creating data and transition state as safely enforceable; reclaim application buffers and active upload credentials within five seconds.
 
-Dữ liệu tạm của upload thất bại phải được dọn trong mười phút. Nếu chưa xóa được, tiếp tục tính byte, ghi lỗi và áp backpressure khi cần. Không đánh dấu đã giải phóng chỉ vì đã gửi yêu cầu xóa.
+Temporary data from failed uploads must be cleaned within ten minutes. If not yet deleted, continue counting bytes, log errors, and apply backpressure when needed. Do not mark freed solely because a delete request was issued.
 
-### FS-008 — Hợp đồng lỗi
+### FS-008 — Error contract
 
-Nếu nội dung HTTP vượt khả năng nhận theo giới hạn kích thước, API sử dụng 413 theo hợp đồng. RFC 9110 mô tả 413 Content Too Large cho trường hợp server từ chối vì nội dung lớn hơn mức sẵn sàng hoặc có thể xử lý. [Nguồn: RFC 9110, mục 15.5.14](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14).
+When HTTP content exceeds reception limits, the API uses 413 per contract. RFC 9110 describes 413 Content Too Large when the server refuses because content exceeds what it is willing or able to process. [Source: RFC 9110, Section 15.5.14](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14).
 
-Mã lỗi ứng dụng phải phân biệt vượt mỗi tệp, tổng tệp, body, metadata, quota lưu trữ và ngân sách xử lý sau upload. Không mặc định mọi lỗi đều là cùng một loại 413.
+Application error codes must distinguish per-file, total-file, body, metadata, storage-quota, and post-upload processing-budget exceedance. Do not default every error to the same 413 variant.
 
-Hệ thống dừng hoặc kết thúc luồng theo quy tắc giao thức. Không cố đọc hết dữ liệu quá lớn chỉ để trả lỗi; cũng không tiếp tục tái sử dụng một kết nối có framing chưa được xử lý an toàn. Khả năng client nhận được phản hồi cụ thể phụ thuộc trạng thái kết nối và phải được ghi trong hợp đồng.
+The system stops or terminates streams per protocol rules. Do not attempt to drain all oversized data just to return an error; likewise, do not reuse a connection whose framing was not safely handled. Whether clients receive a specific response depends on connection state and must be documented in the contract.
 
-Không tự cắt tệp cho vừa ngưỡng. Với trần cố định, client phải giảm dữ liệu hoặc chọn phương án khác; gửi lại cùng nội dung không tự giải quyết được vi phạm.
+Never truncate files to fit thresholds. Under fixed caps, clients must reduce data or pick another approach; retrying the exact same payload will not resolve the violation.
 
-### FS-009 — Quan sát và thay đổi chính sách
+### FS-009 — Observability and policy changes
 
-Ghi mã chính sách, phiên bản, loại giới hạn, ngưỡng byte, byte quan sát tại điểm từ chối, upload ID và request ID theo chính sách dữ liệu.
+Log policy ID, version, limit type, byte threshold, bytes observed at rejection, upload ID, and request ID per data policy.
 
-Không log nội dung tệp, token upload hoặc URL có thông tin xác thực. Tên tệp do người dùng nhập cần được xử lý an toàn và giới hạn độ dài nếu được ghi.
+Never log file contents, upload tokens, or URLs carrying credentials. User-supplied filenames must be safely handled and length-bounded if logged.
 
-Thay đổi ngưỡng phải đánh giá gateway, parser, bộ nhớ, quota, worker và kho lưu trữ. Không tăng giới hạn giao diện rồi để một tầng phía sau áp ngưỡng khác ngoài hợp đồng.
+Threshold changes must assess gateway, parser, memory, quota, workers, and storage. Never raise UI limits while leaving a downstream tier enforcing a conflicting out-of-contract limit.
 
-## 10. Kiến trúc tham chiếu
+## 10. Reference architecture
 
 ```mermaid
 flowchart TD
-    A[Client] --> B[Gateway: body và thời gian]
-    B --> C[Xác thực, phân quyền, session upload]
-    C --> D[Parser có giới hạn: part, header, metadata]
-    D --> E[Đếm byte file và tổng, giữ quota]
-    E --> Q[Vùng cách ly có ngân sách]
-    Q --> W[Worker: giải mã, xử lý, tệp tạm, đầu ra]
-    W -->|Đạt mọi kiểm tra| R[READY với phiên bản bất biến]
-    W -->|Không đạt| X[REJECTED và dọn dữ liệu]
-    E -->|Vượt ngưỡng| X
-    C --> P[Đường upload trực tiếp nếu được hỗ trợ]
+    A[Client] --> B[Gateway: body and timeout]
+    B --> C[AuthN, AuthZ, upload session]
+    C --> D[Bounded parser: parts, headers, metadata]
+    D --> E[Per-file and total byte count, quota reservation]
+    E --> Q[Budgeted quarantine zone]
+    Q --> W[Worker: decode, process, temp files, output]
+    W -->|All checks pass| R[READY with immutable version]
+    W -->|Fail| X[REJECTED and data cleanup]
+    E -->|Threshold exceeded| X
+    C --> P[Direct upload path if supported]
     P --> Q
-    Q --> V[Xác minh đối tượng và phiên bản]
+    Q --> V[Verify object and version]
     V --> W
-    X --> K[Đối soát byte, quota và xóa]
-    B -.-> M[Metric và audit có ngân sách]
+    X --> K[Reconcile bytes, quota, and deletion]
+    B -.-> M[Budgeted metrics and audit]
     E -.-> M
     W -.-> M
 ```
 
-Đường upload trực tiếp cần được cấu hình để không bỏ qua kiểm tra kích thước và vùng cách ly. Các thành phần có thể khác sơ đồ, nhưng điểm quyết định phải nằm trước tác động tài nguyên mà nó có trách nhiệm ngăn.
+Direct upload paths must be configured so they do not bypass size checks and quarantine. Components may differ from the diagram, provided decision points sit ahead of the resource impact they are responsible for preventing.
 
-Metric nên phân biệt byte nhận, byte ghi, byte đang giữ, upload bị từ chối, lỗi dọn, thời gian nhận và thời gian xử lý. Số byte quan sát lúc từ chối không nhất thiết là kích thước toàn tệp vì hệ thống chủ động dừng sớm.
+Metrics should distinguish bytes received, bytes written, bytes retained, rejected uploads, cleanup failures, reception duration, and processing duration. Observed bytes at rejection need not equal total file size because the system actively stops early.
 
-Không dùng tên tệp, upload ID hoặc giá trị đầu vào tùy ý làm nhãn metric có số lượng giá trị không giới hạn. Giữ chi tiết cần điều tra trong log được phân quyền và có thời hạn lưu.
+Do not use filenames, upload IDs, or arbitrary inputs as unbounded-cardinality metric labels. Keep investigative details in access-controlled logs with retention limits.
 
-## 11. Kiểm thử và bằng chứng nghiệm thu
+## 11. Testing and acceptance evidence
 
-Kiểm thử cần dùng file và môi trường được phép, có cấu hình tài nguyên được ghi lại. Chỉ kiểm tra một HTTP status chưa chứng minh dữ liệu không làm đầy bộ nhớ hoặc đĩa.
+Tests must use authorized files and environments with recorded resource configurations. Checking only an HTTP status does not prove data failed to fill memory or disk.
 
-| Mã | Yêu cầu | Kịch bản | Bằng chứng cần có |
+| ID | Requirements | Scenario | Required evidence |
 | --- | --- | --- | --- |
-| T-01 | FS-001, FS-002 | Tệp ngay dưới, đúng và trên 10 MiB một byte | Quyết định đúng biên; byte vượt không được ghi |
-| T-02 | FS-003 | Từng tệp hợp lệ nhưng tổng vượt 30 MiB | Từ chối toàn request theo hợp đồng |
-| T-03 | FS-003 | Nội dung file chưa vượt nhưng multipart làm body vượt 32 MiB | Giới hạn body hoạt động độc lập |
-| T-04 | FS-002 | Luồng không có độ dài biết trước | Bộ đếm thực có hiệu lực; không đọc hoặc ghi vô hạn |
-| T-05 | FS-003 | Nhiều part, header lớn, trường văn bản lớn hoặc trùng tên | Parser từ chối sớm, bộ nhớ và đĩa có giới hạn |
-| T-06 | FS-001, FS-006 | API mã hóa khác được hỗ trợ; dữ liệu giải mã hoặc giải nén vượt trần | Kiểm tra cả đầu vào lẫn biểu diễn sinh ra |
-| T-07 | FS-006 | Tệp nhỏ nhưng nhiều pixel, trang hoặc cấu trúc xử lý | Worker giữ ngân sách, dừng có kiểm soát |
-| T-08 | FS-005 | Mỗi chunk hợp lệ nhưng tệp ghép quá lớn; chunk lặp hoặc chồng | Không công bố tệp vượt; hạch toán logic và byte vật lý đúng |
-| T-09 | FS-005 | Upload trực tiếp quá ngưỡng; callback khai báo thấp hơn thực tế | Đối tượng không được READY; nhận diện chi phí vùng cách ly |
-| T-10 | FS-005 | Đổi nội dung cùng key sau khi đã kiểm tra | Không công bố phiên bản chưa được xác minh |
-| T-11 | FS-004 | Nhiều upload tranh dung lượng quota cuối | Không vượt ngân sách do race; byte và reservation khớp |
-| T-12 | FS-007 | Client ngắt, upload chậm, worker chết hoặc xóa thất bại | Thu hồi đúng hạn; dữ liệu tồn vẫn được tính |
-| T-13 | FS-003, FS-008 | File cuối trong batch vượt giới hạn | Không gắn một phần ngoài hợp đồng, không giữ tệp công khai dở dang |
-| T-14 | FS-009 | Các tầng có cấu hình khác nhau; log từ chối tăng cao | Hợp đồng lỗi rõ; metric và log không làm cạn tài nguyên |
+| T-01 | FS-001, FS-002 | File just below, exact, and one byte over 10 MiB | Accurate boundary verdicts; excess bytes not written |
+| T-02 | FS-003 | Individual files valid, total over 30 MiB | Whole request rejected per contract |
+| T-03 | FS-003 | File content within limit, multipart pushes body over 32 MiB | Body limit operates independently |
+| T-04 | FS-002 | Stream without known length | Real byte counter enforces; no unbounded read or write |
+| T-05 | FS-003 | Many parts, large headers, large text fields, or duplicate names | Parser rejects early, memory and disk bounded |
+| T-06 | FS-001, FS-006 | Supported alternate encoding API; decoded or decompressed data over cap | Both input and generated representations checked |
+| T-07 | FS-006 | Small file with high pixel, page, or parse-structure count | Worker keeps budget, stops in controlled manner |
+| T-08 | FS-005 | Each chunk valid, assembled file too large; duplicate or overlapping chunks | Over-limit file not published; logical and physical bytes accounted properly |
+| T-09 | FS-005 | Direct upload over limit; callback declares less than actual | Object never `READY`; quarantine cost identified |
+| T-10 | FS-005 | Content replaced at same key after inspection | Unverified version not published |
+| T-11 | FS-004 | Multiple uploads competing for last remaining quota | No budget exceedance due to race; bytes and reservations match |
+| T-12 | FS-007 | Client disconnect, slow upload, worker crash, or deletion failure | Timely reclamation; lingering data still counted |
+| T-13 | FS-003, FS-008 | Last file in batch exceeds limit | No out-of-contract partial attachment, no half-published files |
+| T-14 | FS-009 | Tiers with mismatched configs; surge in rejection logs | Clear error contract; metrics and logs do not exhaust resources |
 
-Với trường hợp không có Content-Length, dùng cách truyền hợp lệ của giao thức đang kiểm thử. Trường hợp framing sai là bài kiểm tra HTTP stack riêng; không trộn kết quả để suy ra stream hợp lệ đã được giới hạn.
+For cases without `Content-Length`, use valid transfer framing for the protocol under test. Malformed framing is a separate HTTP-stack test; do not mix results to infer valid streams are bounded.
 
-Hồ sơ nghiệm thu cần giữ cấu hình từng tầng, phiên bản parser, dữ liệu thử, kích thước thực, byte đã nhận và ghi, mức bộ nhớ, đĩa tạm, đối tượng còn tồn và thời gian dọn. Đối chiếu trạng thái upload với kho lưu trữ sau khi phép thử kết thúc.
+Acceptance records must retain per-layer configurations, parser versions, test inputs, actual sizes, bytes received and written, memory, temporary disk, lingering objects, and cleanup times. Reconcile upload state with storage after tests finish.
 
-Nếu upload bị trả lỗi nhưng tệp vẫn truy cập được hoặc không còn bị tính quota, yêu cầu chưa đạt dù phản hồi có đúng mã 413.
+If an upload returns an error yet the file remains accessible or stops counting against quota, the requirement fails even if the response returned 413.
 
-## 12. Sai lầm thường gặp và duy trì yêu cầu
+## 12. Common mistakes and maintaining requirements
 
-| Sai lầm | Hệ quả | Cách làm rõ |
+| Mistake | Consequence | How to clarify |
 | --- | --- | --- |
-| “Tối đa 10 MB” không định nghĩa đơn vị | Các tầng áp giá trị khác nhau | Ghi byte chính xác và phạm vi |
-| Chỉ kiểm fileSize từ client | Kích thước khai báo không chứng minh dữ liệu thực | Đếm stream hoặc xác minh kho có thẩm quyền |
-| Đọc toàn tệp rồi kiểm tra | Bộ nhớ đã bị tiêu thụ trước khi từ chối | Giới hạn parser, buffer và đường ghi |
-| Chỉ giới hạn từng tệp | Nhiều tệp hợp lệ làm tổng quá lớn | Trần số tệp, tổng nội dung và request |
-| Chỉ giới hạn kích thước nén | Dữ liệu mở ra có thể rất lớn | Trần sau giải nén và ngân sách xử lý |
-| Chỉ giới hạn từng chunk | Tệp ghép vượt trần | Upload session và kiểm tra đối tượng hoàn chỉnh |
-| URL upload trực tiếp bỏ qua API | Tầng nhận thực không áp giới hạn | Chính sách tại kho, cách ly và xác minh hoàn tất |
-| Kiểm một phiên bản, dùng phiên bản khác | Nội dung sau kiểm tra chưa được tin cậy | Ràng buộc phiên bản hoặc đối tượng bất biến |
-| Trả quota ngay khi yêu cầu xóa | Byte chưa xóa có thể làm đầy lưu trữ | Giữ hạch toán đến khi xác nhận giải phóng |
-| Cắt tệp thay vì từ chối | Công bố dữ liệu hỏng hoặc thiếu | Lỗi rõ, không tạo tệp READY không đầy đủ |
+| "Max 10 MB" without defining units | Tiers enforce different values | State exact bytes and scope |
+| Checking only client `fileSize` | Declared size does not prove actual data | Count stream or verify from authoritative storage |
+| Reading whole file before checking | Memory already consumed before rejection | Bound parser, buffers, and write path |
+| Limiting only individual files | Multiple valid files make total too large | Cap file count, total content, and request |
+| Limiting only compressed size | Expanded data can be huge | Post-decompression cap and processing budget |
+| Limiting only individual chunks | Assembled file exceeds cap | Upload session and full-object verification |
+| Direct upload URL bypassing API | Actual ingestion tier lacks limits | Storage-level policy, quarantine, and completion verification |
+| Inspecting one version, using another | Post-check content is untrusted | Version binding or immutable objects |
+| Refunding quota on delete request | Undeleted bytes can fill storage | Keep accounting until confirmed release |
+| Truncating files instead of rejecting | Publishes corrupted or incomplete data | Explicit error, never produce incomplete `READY` file |
 
-Ở bước phân tích, xác định nhu cầu tệp hợp lệ và rủi ro tài nguyên trên toàn vòng đời. Chọn phạm vi file, request, biểu diễn xử lý và dung lượng tích lũy theo chức năng nghiệp vụ.
+At analysis, determine valid file needs and lifecycle resource risks. Choose file, request, processing-representation, and cumulative-storage scopes per business function.
 
-Ở bước thiết kế, phân bổ ngưỡng tại gateway, parser, ứng dụng, kho lưu trữ và worker. Ghi rõ điểm đếm byte, khả năng buffer, đường upload trực tiếp, quota và cơ chế dọn.
+At design, allocate thresholds across gateway, parser, application, storage, and workers. Document byte-counting points, buffering capacity, direct upload paths, quotas, and cleanup mechanisms.
 
-Ở bước triển khai, dùng cấu hình có phiên bản và giá trị byte nhất quán. Kiểm tra giới hạn của thư viện trước controller và tránh API làm nạp toàn bộ dữ liệu ngoài ngân sách.
+At implementation, use versioned configuration and consistent byte values. Check library limits ahead of controllers and avoid APIs that load full payloads outside budget.
 
-Ở bước kiểm thử, nối yêu cầu với biên chính xác, nhiều tệp, stream không biết độ dài, xử lý mở rộng và lỗi vòng đời. Khi thay cơ chế upload hoặc thư viện xử lý, đánh giá lại đường đo và bộ đệm.
+At testing, tie requirements to exact boundaries, multiple files, unknown-length streams, expansion processing, and lifecycle failures. Whenever upload mechanisms or processing libraries change, re-evaluate measurement paths and buffers.
 
-Ở bước vận hành, theo dõi upload bị từ chối, dung lượng cách ly, lỗi dọn và nhu cầu hợp lệ bị chặn. Trước khi nâng trần, kiểm chứng năng lực của mọi tầng liên quan thay vì chỉ sửa thông báo trên giao diện.
+At operations, monitor rejected uploads, quarantine capacity, cleanup errors, and legitimate needs blocked. Before raising ceilings, verify capacity across every involved tier rather than merely editing a UI message.
 
-Một yêu cầu file size limit có thể nghiệm thu phải nối được **rủi ro → biểu diễn được đo → đơn vị và ngưỡng → điểm cưỡng chế → hành vi dừng và dọn → đối tượng được công bố → bằng chứng tài nguyên và kiểm thử**. Liên kết này biến một con số kích thước thành kiểm soát bảo mật thực sự trong vòng đời tệp.
+A verifiable file size limit requirement must connect **risk → measured representation → unit and threshold → enforcement point → stop-and-clean behavior → published object → resource and test evidence**. This linkage turns a size number into a true security control across the file lifecycle.

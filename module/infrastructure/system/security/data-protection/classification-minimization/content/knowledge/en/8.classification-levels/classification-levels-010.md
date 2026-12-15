@@ -1,192 +1,192 @@
 # Mission-critical data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **mission-critical data** (dữ liệu trọng yếu đối với nhiệm vụ/hoạt động cốt lõi) và xác định vì sao dữ liệu quan trọng với vận hành chưa chắc là dữ liệu mật.
-- Phân biệt **mức độ trọng yếu nghiệp vụ** với **nhãn nhạy cảm/bảo mật**, đồng thời đánh giá tác động tới tính bí mật, toàn vẹn và sẵn sàng.
-- Thực hiện đánh giá tác động nghiệp vụ ở mức phù hợp, xác định người sở hữu dữ liệu, các dịch vụ phụ thuộc, mức sai lệch có thể chấp nhận và mục tiêu phục hồi.
-- Thiết kế bản ghi inventory và data map để theo dõi dữ liệu gốc, luồng đọc/ghi, bản sao, quyền, mục đích xử lý, retention, backup, khôi phục và xóa.
-- Đề xuất kiểm soát phù hợp: bảo vệ thay đổi, xác minh tính đúng, phân quyền, audit, replication, backup, phục hồi, diễn tập và kiểm tra dữ liệu dẫn xuất.
-- Nhận diện những sai lầm thường gặp khi tối thiểu hóa hoặc xóa dữ liệu có vai trò quyết định đối với tính liên tục của hoạt động.
+- Explain **mission-critical data** and determine why operationally vital data is not necessarily confidential data.
+- Distinguish **business criticality** from **sensitivity/confidentiality labels**, while assessing impact on confidentiality, integrity, and availability.
+- Conduct an appropriately scoped business impact assessment, identifying data owners, dependent services, tolerable variance, and recovery targets.
+- Design inventory records and data maps tracking source data, read/write flows, copies, permissions, processing purposes, retention, backups, recovery, and deletion.
+- Propose appropriate controls: change protection, accuracy verification, authorization, auditing, replication, backups, recovery, drills, and checks on derived data.
+- Spot common mistakes when minimizing or deleting data vital to operational continuity.
 
-Bài thuộc chương **Phân loại mức độ** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trong phạm vi này, việc gắn nhãn nhạy cảm và giảm lượng dữ liệu thu thập phải đi cùng hiểu biết về **giá trị nghiệp vụ, tính đúng đắn, khả năng vận hành và vòng đời** của từng tài sản dữ liệu.
+This lesson belongs to the **Classification Levels** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. Within this scope, sensitivity labeling and reducing collected data must accompany an understanding of **business value, accuracy, operational resilience, and lifecycle** for each data asset.
 
-## 1. Mission-critical data là gì?
+## 1. What is mission-critical data?
 
-**Mission-critical data** là dữ liệu mà khi bị **mất, sai lệch, bị sửa trái phép hoặc không sẵn sàng trong một khoảng thời gian quan trọng**, hoạt động cốt lõi của tổ chức có thể bị gián đoạn nghiêm trọng, phát sinh thiệt hại lớn hoặc không còn đáp ứng cam kết và nghĩa vụ quan trọng.
+**Mission-critical data** is data whose **loss, corruption, unauthorized alteration, or unavailability during a critical window** could severely disrupt core organizational operations, incur major losses, or prevent fulfilling critical commitments and obligations.
 
-Ví dụ:
+Examples:
 
-- **Trạng thái đơn hàng và giao dịch thanh toán** có thể quyết định việc khách đã trả tiền hay chưa, đơn có được giao hay không. Bản ghi thiếu hoặc sai có thể dẫn đến giao trùng, hoàn tiền sai hoặc không thể đối soát.
-- **Sổ cái kế toán và lịch sử nghiệp vụ có giá trị chứng cứ** phải duy trì tính toàn vẹn và khả năng truy vết. Một lần ghi sai có thể gây hệ quả khác với việc giao diện tạm không tải được.
-- **Dữ liệu tồn kho gần thời gian thực** có thể quyết định việc nhận đơn. Tồn kho sai dẫn đến bán quá số lượng hoặc ngừng bán khi vẫn còn hàng.
-- **Quy tắc cấu hình định tuyến hoặc danh sách dịch vụ bắt buộc** có thể là dữ liệu công khai hoặc nội bộ nhưng vẫn rất quan trọng với tính sẵn sàng của hệ thống.
-- **Dữ liệu y tế dùng trong quyết định chăm sóc** hoặc dữ liệu vận hành công nghiệp có thể ảnh hưởng tới an toàn con người; hệ quả cần được đánh giá theo nghiệp vụ và quy định áp dụng.
+- **Order statuses and payment transactions** determine whether a customer has paid and whether an order should ship. Missing or erroneous records can lead to duplicate deliveries, wrong refunds, or broken reconciliation.
+- **Accounting ledgers and evidentiary business histories** must maintain integrity and traceability. A single bad write can have consequences distinct from a UI temporarily failing to load.
+- **Near-real-time inventory data** governs order acceptance. Wrong stock counts lead to overselling or halting sales while stock remains available.
+- **Routing configuration rules or mandatory service registries** may be public or internal data yet remain vital to system availability.
+- **Clinical data used in care decisions** or industrial operations data can affect human safety; consequences must be evaluated per business context and applicable regulations.
 
-Không có một danh sách cố định áp dụng cho mọi tổ chức. Cùng một bảng dữ liệu có thể là mission-critical với hệ thống xử lý giao dịch nhưng ít quan trọng hơn với một môi trường thử nghiệm tách biệt. Vai trò của dữ liệu cũng thay đổi theo thời điểm: trong đợt xử lý đơn hàng, dữ liệu trạng thái thanh toán có thể cần cập nhật ngay; trong quy trình lập báo cáo đã hoàn tất, yêu cầu sẵn sàng tức thời có thể khác.
+No fixed list applies to every organization. The same data table can be mission-critical to a transaction-processing system yet less critical to an isolated test environment. Data criticality also shifts over time: during order checkout, payment status may require immediate updates; in completed reporting workflows, real-time availability needs may differ.
 
-> **Mission-critical mô tả mức độ ảnh hưởng tới nhiệm vụ và hoạt động khi dữ liệu không còn đáng tin cậy hoặc không sử dụng được. Nó không tự động là nhãn bí mật và không đồng nghĩa với yêu cầu giữ dữ liệu vô thời hạn.**
+> **Mission-critical describes impact on missions and operations when data becomes untrustworthy or unusable. It is not automatically a confidentiality label, nor does it mean retaining data indefinitely.**
 
-Tên gọi `mission-critical` thường là một **thuật ngữ quản trị rủi ro/vận hành** được tổ chức định nghĩa trong chính sách. Khi gắn vào hệ thống, cần ghi rõ tiêu chí và người phê duyệt, tránh cho rằng mọi ngành nghề sử dụng cùng một mức hoặc cùng mục tiêu khôi phục.
+The term `mission-critical` is typically an **operational/risk governance term** defined by organizational policy. When applied to systems, record criteria and approvers explicitly, avoiding assumptions that all industries share the same tiers or recovery targets.
 
-## 2. Phân biệt mức độ trọng yếu với mức độ nhạy cảm
+## 2. Distinguishing criticality from sensitivity
 
-Chính sách phân loại thông tin thường xem xét **hậu quả khi tiết lộ**, trong khi phân tích trọng yếu nghiệp vụ còn xem xét **hậu quả khi dữ liệu sai hoặc gián đoạn**. Hai cách đánh giá có liên quan nhưng không thay thế nhau.
+Information classification policies typically evaluate **disclosure consequences**, whereas business criticality analysis also evaluates **consequences of erroneous or disrupted data**. Both assessments relate yet do not replace each other.
 
-| Câu hỏi | Nhãn nhạy cảm/bảo mật | Mức độ trọng yếu nghiệp vụ |
-| --- | --- | --- |
-| Đối tượng cần bảo vệ | Nội dung và khả năng tiết lộ/tiếp cận trái phép | Khả năng hoàn thành chức năng, quyết định và nghĩa vụ cốt lõi |
-| Tác động chính cần đánh giá | Bị lộ, bị dùng sai mục đích, bị chia sẻ sai người | Bị mất, ghi sai, không sẵn sàng, không khôi phục đúng lúc |
-| Ví dụ đầu ra | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` (mẫu nội bộ) | `LOW`, `MODERATE`, `HIGH`, `MISSION_CRITICAL` (mẫu nội bộ) |
-| Cách xác định | Loại dữ liệu, đối tượng, quy định, mục đích, hậu quả tiết lộ | Business impact, phụ thuộc dịch vụ, thời gian chịu đựng gián đoạn, tác động sai dữ liệu |
-| Kiểm soát liên quan | Quyền truy cập, masking, mã hóa, giới hạn chia sẻ | Xác minh dữ liệu, chống sửa sai, dự phòng, phục hồi, đối soát và diễn tập |
-| Điều không thể suy ra | Nhãn mật không tự chứng minh dữ liệu là cốt lõi | Dữ liệu trọng yếu không tự chứng minh dữ liệu phải giữ bí mật cao |
+| Question | Sensitivity / confidentiality label | Business criticality level |
+|---|---|---|
+| What needs protection? | Content and unauthorized disclosure/access | Ability to complete core functions, decisions, and duties |
+| Primary impact evaluated | Leaked, misused out of purpose, shared with wrong parties | Lost, recorded inaccurately, unavailable, not recovered in time |
+| Example outputs | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` (internal sample) | `LOW`, `MODERATE`, `HIGH`, `MISSION_CRITICAL` (internal sample) |
+| How determined | Data type, subjects, regulations, purpose, disclosure harm | Business impact, service dependencies, outage tolerance, bad-data impact |
+| Related controls | Access permissions, masking, encryption, sharing limits | Data validation, tamper resistance, redundancy, recovery, reconciliation, drills |
+| What cannot be inferred | Confidential label does not prove data is operationally core | Critical data does not prove data must remain highly secret |
 
-### Ma trận hai trục minh họa
+### Illustrative two-axis matrix
 
-|  | Mức trọng yếu thấp hơn | Mission-critical |
-| --- | --- | --- |
-| **Nhạy cảm thấp hơn** | Brochure đã phát hành ít ảnh hưởng tới giao dịch | Cấu hình DNS công khai, bảng giá công khai đang được checkout tham chiếu: ít bí mật nhưng lỗi hoặc mất có thể khiến hệ thống ngừng hoạt động |
-| **Nhạy cảm cao hơn** | Bản hồ sơ cá nhân cũ đã hết nhu cầu xử lý vận hành, vẫn cần bảo vệ và xử lý retention đúng chính sách | Sổ cái giao dịch chứa thông tin tài chính/định danh, hoặc hồ sơ phục vụ một quy trình quyết định có tác động cao |
+|  | Lower criticality | Mission-critical |
+|---|---|---|
+| **Lower sensitivity** | Published brochures with minor impact on live transactions | Public DNS records, public price tables referenced by checkout: low secrecy yet errors or outages can halt operations |
+| **Higher sensitivity** | Legacy personal profiles past active operational need, still needing protection and policy-compliant retention | Transaction ledgers holding financial/identifying details, or records driving high-impact decisions |
 
-Ví dụ **bảng giá công khai** có thể quan trọng với tính đúng của đơn hàng. Không nên đánh nhãn `RESTRICTED` cho bảng giá chỉ vì nó là mission-critical; thay vào đó cần bảo vệ quyền thay đổi, nguồn phát hành, kiểm tra tính toàn vẹn và độ sẵn sàng. Ngược lại, một hồ sơ nhạy cảm không còn nằm trong luồng nghiệp vụ thời gian thực vẫn phải được bảo vệ, lưu hoặc xóa theo quy định; việc giảm độ trọng yếu nghiệp vụ không đồng nghĩa được phép công khai.
+For example, a **public price table** may be vital to order accuracy. Do not label the price table `RESTRICTED` merely because it is mission-critical; instead protect edit permissions, publication sources, integrity checks, and availability. Conversely, a sensitive record no longer in real-time operational flows must still be protected, retained, or deleted per regulations; lower operational criticality does not make it public.
 
-### Đánh giá tính bí mật, toàn vẹn và sẵn sàng
+### Evaluating confidentiality, integrity, and availability
 
-Ba thuộc tính thường được dùng để phân tích dữ liệu:
+Three attributes commonly used to analyze data:
 
-- **Confidentiality (C — bí mật):** ai có thể xem hoặc nhận dữ liệu? Hậu quả nếu lộ ra ngoài phạm vi được phép?
-- **Integrity (I — toàn vẹn):** dữ liệu có chính xác, đầy đủ, có nguồn gốc và không bị sửa trái phép không? Hậu quả nếu giá trị hoặc thứ tự sự kiện bị sai?
-- **Availability (A — sẵn sàng):** người/hệ thống cần dữ liệu có thể truy cập đúng thời điểm không? Hậu quả nếu ngừng sử dụng?
+- **Confidentiality (C):** who can view or receive the data? What is the harm if leaked outside permitted scope?
+- **Integrity (I):** is the data accurate, complete, provenance-verified, and protected from unauthorized modification? What if values or event ordering are wrong?
+- **Availability (A):** can authorized people/systems access the data when needed? What if access stops?
 
-Trong mission-critical data, **I và A thường đáng chú ý**, nhưng không phải lúc nào C cũng thấp. Ví dụ dữ liệu thanh toán có thể đồng thời đòi hỏi bí mật cao, toàn vẹn cao và sẵn sàng cao. Đánh giá cần nêu **tác động cho từng thuộc tính**, không ép về một số điểm tổng rồi đánh mất sự khác biệt.
+For mission-critical data, **I and A frequently stand out**, though C is not always low. Payment data, for instance, can simultaneously demand high confidentiality, high integrity, and high availability. Assessments should state **impact per attribute** rather than collapsing them into a single total score that hides critical differences.
 
-## 3. Tiêu chí xác định dữ liệu mission-critical
+## 3. Criteria for identifying mission-critical data
 
-Nên dùng tiêu chí có bằng chứng từ nghiệp vụ và vận hành, thay vì chỉ dựa vào kích thước dữ liệu, lượt truy cập hoặc cấp bậc người yêu cầu.
+Use criteria backed by business and operational evidence rather than relying solely on data size, query counts, or requester seniority.
 
-| Tiêu chí | Câu hỏi đánh giá | Dấu hiệu cần ưu tiên |
-| --- | --- | --- |
-| **Khả năng hoạt động cốt lõi** | Nếu dữ liệu này không dùng được, dịch vụ nào dừng hoặc quyết định nào không thể thực hiện? | Không xử lý được thanh toán, giao hàng, cấp cứu hoặc các giao dịch cốt lõi |
-| **Tác động sai lệch** | Một giá trị sai/thiếu/ghi đúp có gây quyết định hoặc nghĩa vụ sai không? | Sổ cái sai, tồn kho âm, trạng thái giao dịch không nhất quán |
-| **Thời gian chịu đựng gián đoạn** | Nghiệp vụ có thể chờ được bao lâu trước khi tác động vượt mức chấp nhận? | Phụ thuộc nghiệp vụ thời gian thực hoặc cửa sổ xử lý quan trọng |
-| **Mức độ mất dữ liệu chịu được** | Có thể chấp nhận mất bao nhiêu cập nhật mới nhất khi khôi phục? | Không thể khôi phục chỉ từ bản backup cũ |
-| **Khả năng xây dựng lại** | Dữ liệu có tái tạo đầy đủ từ nguồn đáng tin cậy không? | Dữ liệu gốc duy nhất, sự kiện không thể nhập lại, khóa không thể phục hồi |
-| **Phạm vi phụ thuộc** | Có bao nhiêu quy trình/dịch vụ/đối tác sử dụng dữ liệu? | Một tài sản là nguồn quyết định cho nhiều luồng quan trọng |
-| **Ảnh hưởng con người, nghĩa vụ, tài chính** | Sai lệch hoặc gián đoạn gây hậu quả gì? | An toàn, thiệt hại đáng kể, vi phạm nghĩa vụ trọng yếu |
-| **Độ phức tạp khôi phục** | Phục hồi cần những hệ thống và điều kiện thứ tự nào? | Có ràng buộc giao dịch, đối soát liên hệ hệ thống khác |
+| Criterion | Assessment question | Signs requiring prioritization |
+|---|---|---|
+| **Core operational capability** | If this data is unusable, which services halt or which decisions fail? | Unable to process payments, deliveries, emergency care, or core transactions |
+| **Error / corruption impact** | Would a wrong, missing, or duplicate value cause flawed decisions or obligations? | Corrupted ledger, negative inventory, inconsistent transaction states |
+| **Outage tolerance time** | How long can the business wait before impact exceeds acceptable levels? | Real-time operational dependency or critical processing windows |
+| **Tolerable data loss** | How many recent updates can be lost upon recovery? | Cannot recover solely from an old backup |
+| **Rebuildability** | Can data be fully reconstructed from trustworthy sources? | Unique original data, non-re-enterable events, unrecoverable keys |
+| **Dependency footprint** | How many workflows/services/partners rely on the data? | One asset acts as decisive input for multiple critical flows |
+| **Human, compliance, financial impact** | What consequences follow corruption or outage? | Safety risks, major losses, breach of critical obligations |
+| **Recovery complexity** | Which systems and ordering constraints apply to restoration? | Cross-system transaction constraints and reconciliations |
 
-Để gắn nhãn chính xác, cần người hiểu nghiệp vụ xác nhận **kịch bản tác động**. Security và SRE/operations hỗ trợ kiểm chứng khả năng phục hồi, data owner nắm nguồn và chất lượng dữ liệu, còn privacy/legal xác định các ràng buộc bảo vệ và lưu giữ có liên quan.
+Accurate labeling requires business experts to confirm **impact scenarios**. Security and SRE/operations verify recoverability, data owners oversee source and quality, and privacy/legal define relevant protection and retention constraints.
 
-### Phân biệt dữ liệu gốc và dữ liệu có thể tái tạo
+### Distinguishing original data from rebuildable data
 
-Một bản **cache** tạm có thể rất quan trọng với độ trễ nhưng thường có khả năng tái tạo nếu còn nguồn dữ liệu đáng tin cậy. Một **transaction log hoặc event ledger** có thể ít được người dùng truy cập trực tiếp nhưng lại không thể thay thế khi đối soát và phục hồi. Vì thế, không xác định criticality chỉ bằng câu hỏi “được đọc bao nhiêu lần?”.
+A temporary **cache** may be critical for latency yet usually rebuildable if trustworthy source data remains intact. A **transaction log or event ledger** might see fewer direct user reads yet be irreplaceable for reconciliation and recovery. Thus, never measure criticality simply by asking "how often is it read?"
 
-Dữ liệu dẫn xuất như báo cáo, materialized view, chỉ mục tìm kiếm và embedding cần đánh giá trên cả hai khía cạnh: **tác động mất dữ liệu dẫn xuất** và **khả năng tái tạo an toàn từ nguồn**. Nếu có thể rebuild trong thời gian chấp nhận được, mục tiêu backup có thể khác dữ liệu gốc; nhưng việc rebuild không được bỏ qua quyền, nhãn và giới hạn mục đích của nguồn.
+Derived data—such as reports, materialized views, search indexes, and embeddings—must be assessed on two fronts: **impact of losing the derived data** and **ability to rebuild safely from the source**. If rebuildable within acceptable windows, backup goals may differ from source data; yet rebuilding must never bypass source permissions, labels, or purpose limits.
 
-## 4. Business Impact Analysis (BIA) và mục tiêu khôi phục
+## 4. Business Impact Analysis (BIA) and recovery objectives
 
-**Business Impact Analysis (BIA)** phân tích hậu quả khi một hoạt động bị gián đoạn hoặc khi dữ liệu không còn chính xác. Dữ liệu được gắn với quy trình nghiệp vụ, tài nguyên phụ thuộc, mức tác động theo thời gian và ngưỡng chịu đựng được xác nhận.
+**Business Impact Analysis (BIA)** examines consequences when an operation is disrupted or data becomes inaccurate. Data is mapped to business processes, dependent resources, time-evolving impacts, and confirmed tolerance thresholds.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **RTO (Recovery Time Objective):** mục tiêu thời gian để khôi phục một dịch vụ/khả năng hoạt động sau sự cố.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian tối đa mà quy trình khôi phục đặt mục tiêu không vượt quá; ví dụ RPO 5 phút có nghĩa điểm khôi phục dự kiến không cũ hơn 5 phút so với thời điểm sự cố, theo giả định thiết kế.
-- **Thời gian chịu đựng gián đoạn tối đa:** mức thời gian sau đó tác động nghiệp vụ không còn chấp nhận; đây là đầu vào để chọn RTO, không mặc nhiên là RTO.
-- **Rủi ro sai dữ liệu:** có thể xảy ra dù dịch vụ không ngừng; RTO/RPO một mình không chứng minh toàn vẹn giao dịch.
+- **RTO (Recovery Time Objective):** target duration to restore a service/operational capability after an incident.
+- **RPO (Recovery Point Objective):** maximum time-based data loss recovery aims not to exceed; e.g., a 5-minute RPO means expected recovery points are no older than 5 minutes prior to the incident, under design assumptions.
+- **Maximum tolerable outage:** duration after which business impact becomes unacceptable; an input for choosing RTO, not automatically identical to RTO.
+- **Data corruption risk:** can occur even without service downtime; RTO/RPO alone do not prove transactional integrity.
 
-**RTO và RPO là mục tiêu cần được phê duyệt, đo và kiểm thử**, không phải cam kết tự đạt được vì đã bật backup hay replication. RTO thường áp cho dịch vụ/quy trình phụ thuộc dữ liệu, còn RPO đánh giá khả năng phục hồi trạng thái dữ liệu.
+**RTO and RPO are targets requiring approval, measurement, and testing**, not guarantees automatically achieved by enabling backups or replication. RTO typically applies to services/processes depending on data, while RPO evaluates data state recoverability.
 
-### Ví dụ BIA giả lập
+### Mock BIA examples
 
-| Dữ liệu | Quy trình phụ thuộc | Hệ quả khi sai/gián đoạn | Mục tiêu minh họa cần thẩm định |
-| --- | --- | --- | --- |
-| Ledger thanh toán | Ghi nhận, hoàn tiền, đối soát | Lỗi số tiền, ghi đúp, không đối soát được | Toàn vẹn giao dịch đặc biệt cao; RPO rất thấp hoặc kiến trúc hướng tới không mất giao dịch được xác nhận |
-| Trạng thái đơn hàng | Giao hàng và hỗ trợ | Giao sai, trùng hoặc treo đơn | RTO/RPO theo cửa sổ vận hành và khả năng đối soát |
-| Tồn kho | Nhận đơn và xuất kho | Bán vượt số lượng, đình trệ | Cần kiểm tra độ tươi và tính nhất quán của dữ liệu |
-| Tài liệu marketing đã công bố | Hiển thị thông tin | Mất hiển thị tạm thời, tác động tùy chiến dịch | Thường có thể phục hồi từ bản phát hành, đánh giá theo bối cảnh |
-| Bản lưu trữ hồ sơ cần bảo vệ | Tra cứu/đáp ứng nghĩa vụ | Không truy xuất khi cần, mất chứng cứ | Mục tiêu theo yêu cầu thực tế, trọng tâm integrity và khả năng khôi phục |
+| Data | Dependent processes | Consequence of error/outage | Illustrative target needing validation |
+|---|---|---|---|
+| Payment ledger | Recording, refunds, reconciliation | Wrong amounts, duplicates, broken reconciliation | Exceptionally high transaction integrity; very low RPO or confirmed zero-loss transaction architecture |
+| Order status | Shipping and support | Wrong, duplicate, or stuck orders | RTO/RPO aligned with operational windows and reconciliation capability |
+| Inventory | Order acceptance and warehouse dispatch | Overselling, operational halt | Check data freshness and consistency |
+| Published marketing materials | Info display | Temporary display outage; impact depends on campaign | Usually recoverable from release artifacts; assess in context |
+| Protected record archives | Lookup / meeting obligations | Unretrievable when needed, lost evidence | Targets driven by real requirements, emphasizing integrity and recoverability |
 
-Các giá trị trên chỉ diễn giải **logic lựa chọn mục tiêu**; không phải chuẩn số giờ/phút bắt buộc. Không tự đặt RTO, RPO hay thời hạn retention chỉ từ chữ `MISSION_CRITICAL`.
+Values above explain **target selection logic** only; they are not mandatory hour/minute standards. Never invent RTO, RPO, or retention periods solely from the words `MISSION_CRITICAL`.
 
-### Câu hỏi BIA cho người sở hữu nghiệp vụ
+### BIA questions for business owners
 
-1. Nghiệp vụ nào dừng khi dữ liệu này thiếu, sai hoặc không đọc được?
-2. Tác động tăng thế nào sau 5 phút, một giờ, một ngày hoặc qua kỳ đối soát?
-3. Có phương án vận hành thay thế tạm thời không, và rủi ro khi vận hành thủ công là gì?
-4. Cần khôi phục **tới điểm nào**, những cập nhật nào bắt buộc phải được đối soát?
-5. Dữ liệu có thể rebuild từ nguồn đáng tin cậy không? Mất thời gian và có rủi ro sai khác không?
-6. Có yêu cầu bảo mật, quyền riêng tư hoặc lưu trữ ràng buộc cách khôi phục không?
+1. Which business operations stop if this data is missing, wrong, or unreadable?
+2. How does impact escalate after 5 minutes, one hour, one day, or across a reconciliation cycle?
+3. Does a temporary manual workaround exist, and what risks come with manual operation?
+4. **To which exact point** must data recover, and which updates must be reconciled?
+5. Can data be rebuilt from trustworthy sources? How long does it take, and are discrepancy risks acceptable?
+6. Do security, privacy, or retention requirements constrain how recovery may proceed?
 
-Không kết luận dữ liệu là không trọng yếu chỉ vì “có thể nhập lại bằng tay” nếu khối lượng và độ phức tạp khiến việc đó không khả thi trong thời gian nghiệp vụ cho phép.
+Never dismiss data as non-critical because "it can be re-entered manually" if volume and complexity make manual entry infeasible within the business window.
 
-## 5. Biểu diễn mission-critical data trong chính sách phân loại
+## 5. Representing mission-critical data in a classification policy
 
-Một thiết kế hữu ích là lưu **nhiều thuộc tính có ý nghĩa riêng**, tránh dùng một nhãn duy nhất cho mọi tình huống.
+A practical design stores **multiple independently meaningful attributes**, avoiding overloading a single label for every purpose.
 
-| Thuộc tính | Ví dụ giá trị | Vai trò |
-| --- | --- | --- |
-| `confidentiality_label` | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | Điều khiển tiếp cận, chia sẻ, masking |
-| `business_criticality` | `LOW`, `MODERATE`, `HIGH`, `MISSION_CRITICAL` | Ưu tiên bảo vệ vận hành, phục hồi và giám sát |
-| `integrity_impact` | `LOW`, `HIGH`, `CRITICAL` | Yêu cầu xác minh, đối soát, bảo vệ ghi sửa |
-| `availability_impact` | `LOW`, `HIGH`, `CRITICAL` | Yêu cầu dự phòng và khôi phục dịch vụ |
-| `processing_purpose` | `fulfill_order`, `reconcile_payment` | Xác định dữ liệu dùng đúng mục đích nào |
-| `retention_policy_ref` | ID chính sách đã phê duyệt | Quản trị lưu giữ, xóa hoặc lưu theo nghĩa vụ |
-| `data_owner` | Vai trò/nhóm chịu trách nhiệm | Phê duyệt đánh giá và xử lý thay đổi |
+| Attribute | Example values | Role |
+|---|---|---|
+| `confidentiality_label` | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | Drives access, sharing, masking |
+| `business_criticality` | `LOW`, `MODERATE`, `HIGH`, `MISSION_CRITICAL` | Prioritizes operational protection, recovery, monitoring |
+| `integrity_impact` | `LOW`, `HIGH`, `CRITICAL` | Drives validation, reconciliation, write protection |
+| `availability_impact` | `LOW`, `HIGH`, `CRITICAL` | Drives redundancy and service recovery |
+| `processing_purpose` | `fulfill_order`, `reconcile_payment` | Defines exact permitted uses |
+| `retention_policy_ref` | Approved policy ID | Governs retention, deletion, or mandatory holds |
+| `data_owner` | Accountable role/team | Approves assessments and handles changes |
 
-Bốn nhãn bí mật và bốn mức trọng yếu trên là **ví dụ do tổ chức tự định nghĩa**. Một số tổ chức áp chính sách ba mức hoặc nhiều hơn; yêu cầu cốt lõi là **tiêu chí, quyền ra quyết định và kiểm soát phải nhất quán**.
+The four confidentiality labels and four criticality tiers above are **organization-defined examples**. Some organizations apply three levels or more; the core requirement is **consistent criteria, decision authority, and controls**.
 
-Mô hình hai trục cho phép đưa ra quyết định hợp lý hơn: dữ liệu **PUBLIC + MISSION_CRITICAL** cần tính toàn vẹn và sẵn sàng cao nhưng không vì thế phải che khỏi người dùng; dữ liệu **RESTRICTED + MISSION_CRITICAL** cần thêm phân quyền chặt, giảm chia sẻ và bảo vệ quyền riêng tư.
+A two-axis model supports smarter decisions: **PUBLIC + MISSION_CRITICAL** data needs high integrity and availability without hiding it from readers; **RESTRICTED + MISSION_CRITICAL** data additionally requires tight permissions, limited sharing, and privacy safeguards.
 
-### Trạng thái chưa xác định
+### Unassessed status
 
-Nếu chưa có BIA hoặc chưa rõ chủ sở hữu, dùng trạng thái `REVIEW_REQUIRED` hoặc `UNASSESSED` cho **tình trạng đánh giá**. Không tự gắn `LOW` chỉ vì không tìm thấy nhãn. Đối với hành động làm tăng rủi ro như xuất dữ liệu hoặc xóa nguồn duy nhất, cần giới hạn/đưa vào review theo chính sách cho đến khi xác minh đủ thông tin.
+When a BIA is missing or ownership is unclear, assign `REVIEW_REQUIRED` or `UNASSESSED` for **assessment status**. Never default to `LOW` merely because a label is absent. Risk-increasing actions—like exporting data or deleting the sole source—must be restricted or routed to review per policy until sufficient info is verified.
 
-## 6. Kiểm kê tài sản và mối phụ thuộc
+## 6. Asset inventory and dependency mapping
 
-Đánh giá trọng yếu phải có **data inventory** gắn với **data map**: biết dữ liệu nào là nguồn chân lý (source of truth), ai sở hữu, ứng dụng nào phụ thuộc và bản sao nào thực sự có thể phục hồi.
+Criticality assessment requires a **data inventory** paired with a **data map**: knowing which store is the source of truth, who owns it, which apps depend on it, and which copies can genuinely recover.
 
-Một bản ghi nên có:
+A record should cover:
 
-| Nhóm | Trường cần cân nhắc | Lý do |
-| --- | --- | --- |
-| Định danh | `asset_id`, tên, loại tài sản, owner, environment | Truy ra đúng dữ liệu và trách nhiệm |
-| Giá trị nghiệp vụ | `business_processes`, `criticality`, `bia_ref` | Căn cứ gắn mức trọng yếu |
-| Bảo mật | `classification`, `integrity_impact`, `availability_impact` | Không gộp bí mật và khả năng vận hành |
-| Nguồn và quyền | `source_of_truth`, `writers`, `readers`, `tenant_scope` | Biết ai được phép đổi và ai đang phụ thuộc |
-| Luồng | `upstream_dependencies`, `downstream_consumers`, `egress_points` | Biết tác động lan truyền và vị trí xuất dữ liệu |
-| Phục hồi | `recovery_owner`, `rto_ref`, `rpo_ref`, `backup_policy_ref`, `restore_runbook_ref` | Quản trị mục tiêu và phương án khôi phục |
-| Chất lượng | `integrity_checks`, `reconciliation_ref`, `audit_trail_ref` | Phát hiện thiếu, sửa sai, ghi đúp, không nhất quán |
-| Vòng đời | `processing_purpose`, `retention_policy_ref`, `deletion_workflow_ref` | Giới hạn xử lý và xóa dữ liệu đúng phạm vi |
-| Bằng chứng | `last_verified`, `test_evidence_ref`, `policy_version` | Xác nhận kiểm soát có hoạt động |
+| Group | Fields to consider | Rationale |
+|---|---|---|
+| Identification | `asset_id`, name, asset type, owner, environment | Traces exact data and accountability |
+| Business value | `business_processes`, `criticality`, `bia_ref` | Basis for criticality tier |
+| Security | `classification`, `integrity_impact`, `availability_impact` | Keeps secrecy separate from operational resilience |
+| Source and rights | `source_of_truth`, `writers`, `readers`, `tenant_scope` | Tracks who can alter and who depends on it |
+| Flows | `upstream_dependencies`, `downstream_consumers`, `egress_points` | Maps ripple effects and data egress |
+| Recovery | `recovery_owner`, `rto_ref`, `rpo_ref`, `backup_policy_ref`, `restore_runbook_ref` | Governs recovery targets and procedures |
+| Quality | `integrity_checks`, `reconciliation_ref`, `audit_trail_ref` | Catches omissions, corruption, duplicates, inconsistencies |
+| Lifecycle | `processing_purpose`, `retention_policy_ref`, `deletion_workflow_ref` | Scopes processing and deletion accurately |
+| Evidence | `last_verified`, `test_evidence_ref`, `policy_version` | Confirms controls operate as intended |
 
-Cần phân biệt **nguồn chân lý** với replica, cache, data lake, chỉ mục tìm kiếm và báo cáo. Khi khôi phục, các bản dẫn xuất có thể cần rebuild từ nguồn; nhưng chỉ rebuild sau khi nguồn đã được xác minh chính xác và quyền đọc/sao chép còn phù hợp.
+Distinguish the **source of truth** from replicas, caches, data lakes, search indexes, and reports. During recovery, derived copies may need rebuilding from the source—yet rebuild only after verifying source accuracy and confirming read/copy permissions remain valid.
 
-### Bản đồ phụ thuộc minh họa
+### Illustrative dependency map
 
 ```mermaid
 flowchart LR
-  API["Order API"] --> ORDER["Order database: trạng thái đơn"]
-  PAY["Payment service"] --> LEDGER["Payment ledger: giao dịch"]
-  STOCK["Inventory service"] --> INV["Stock ledger: tồn kho"]
+  API["Order API"] --> ORDER["Order database: order status"]
+  PAY["Payment service"] --> LEDGER["Payment ledger: transactions"]
+  STOCK["Inventory service"] --> INV["Stock ledger: inventory"]
   ORDER --> BUS["Event bus / outbox"]
   LEDGER --> BUS
   INV --> BUS
-  BUS --> VIEW["Read model / báo cáo"]
-  BUS --> NOTIFY["Thông báo"]
-  ORDER --> BACK["Backup và restore"]
+  BUS --> VIEW["Read model / reports"]
+  BUS --> NOTIFY["Notifications"]
+  ORDER --> BACK["Backups and restore"]
   LEDGER --> BACK
   INV --> BACK
-  VIEW --> ANALYTICS["BI / dữ liệu tổng hợp"]
+  VIEW --> ANALYTICS["BI / aggregated data"]
 ```
 
-Mọi đường trên đều có thể tạo bản sao hoặc thay đổi độ trễ dữ liệu. Nếu event bus hoặc read model tạm gián đoạn, cần xác định quy trình nào có thể tiếp tục đọc nguồn chân lý, quy trình nào phải dừng an toàn và cách đồng bộ lại. Không xem một bản báo cáo chậm cập nhật là cùng trạng thái dữ liệu với ledger gốc.
+Every path above can spawn copies or introduce data lag. If the event bus or read model experiences a temporary outage, clarify which processes may continue reading the source of truth, which must halt safely, and how to resynchronize. Never equate a delayed report with live ledger state.
 
-## 7. Mẫu metadata cho một tài sản mission-critical
+## 7. Metadata template for a mission-critical asset
 
-Ví dụ YAML sau là **hồ sơ quản trị minh họa**, không phải cấu hình bắt buộc của một sản phẩm hoặc bộ luật. Tên và định danh chỉ là dữ liệu giả.
+The YAML below is an **illustrative governance record**, not a mandatory schema for a product or regulation. Names and IDs are mock values.
 
 ```yaml
 asset_id: ASSET-PAYMENT-LEDGER-01
@@ -257,309 +257,309 @@ review:
     - new_processor_or_destination
 ```
 
-`rto_policy_ref` và `rpo_policy_ref` trỏ tới **mục tiêu đã được quyết định ở nơi khác**. Bài không tự đặt thời gian cụ thể vì mỗi mục tiêu cần dựa trên BIA, tính khả thi và bằng chứng kiểm thử. `append_or_correct_with_audit` diễn đạt yêu cầu lưu dấu vết thay đổi; không khẳng định mọi ledger phải dùng một cơ chế lưu trữ duy nhất.
+`rto_policy_ref` and `rpo_policy_ref` point to **objectives decided elsewhere**. This lesson sets no fixed times because every target depends on BIA, feasibility, and test evidence. `append_or_correct_with_audit` expresses the requirement to record change trails; it does not prescribe a single storage mechanism for every ledger.
 
-Ngoài ra, `assessment_status: APPROVED` là giá trị **minh họa** trong tài liệu đào tạo. Trên hệ thống thật phải có người quyết định, ngày đánh giá, evidence và phiên bản policy kèm theo; không thể coi một dòng YAML tự chứng minh việc phê duyệt đã diễn ra.
+Furthermore, `assessment_status: APPROVED` is an **illustrative value** in training docs. Real systems require decision-makers, review dates, evidence, and policy versions; one YAML line cannot prove approval actually occurred.
 
-## 8. Thiết kế kiểm soát toàn vẹn (integrity)
+## 8. Designing integrity controls
 
-Một hệ thống có dữ liệu mission-critical vẫn có thể chạy rất nhanh nhưng liên tục đưa ra quyết định sai nếu toàn vẹn dữ liệu kém. Đây là khác biệt giữa **dịch vụ sẵn sàng** và **dịch vụ đáng tin cậy**.
+A mission-critical system can run blazingly fast yet continuously make wrong decisions if data integrity is poor. That is the difference between an **available service** and a **trustworthy service**.
 
-Các cơ chế thường dùng tùy bài toán:
+Common mechanisms depending on the problem:
 
-1. **Chỉ định nguồn chân lý** và cách đồng bộ sang replica/read model. Tránh để nhiều hệ thống tự cập nhật giá trị cốt lõi mà không có cơ chế hòa giải.
-2. **Ràng buộc schema và giao dịch:** kiểm tra kiểu, miền giá trị, uniqueness, quan hệ khóa và các bất biến nghiệp vụ; giao dịch nhiều bước cần xử lý nhất quán phù hợp thiết kế.
-3. **Idempotency:** với thao tác có thể retry, dùng khóa idempotency hoặc cơ chế chống ghi đúp để không nhân đôi giao dịch.
-4. **Audit thay đổi:** ghi tác nhân, thời điểm, hành động, phiên bản, lý do và liên hệ giao dịch; bảo vệ log khỏi sửa trái phép và không ghi secret.
-5. **Đối soát (reconciliation):** so sánh ledger với thông tin từ các nguồn có thẩm quyền khác; phát hiện thiếu sự kiện, chênh lệch tổng, trạng thái mâu thuẫn.
-6. **Kiểm tra dữ liệu truyền/khôi phục:** checksum, integrity verification hoặc chữ ký khi phù hợp, xác nhận bản backup không hỏng.
-7. **Giới hạn quyền ghi:** nhiều người có thể cần đọc trạng thái, nhưng chỉ dịch vụ/nhóm được ủy quyền mới có thể ghi, sửa hoặc đảo bút toán.
-8. **Quy trình sửa dữ liệu:** ưu tiên sửa qua nghiệp vụ có audit thay vì cập nhật thủ công không lưu dấu vết; khi phải sửa khẩn cấp cần kiểm soát và đối soát sau đó.
+1. **Designate source of truth** and sync paths to replicas/read models. Avoid letting multiple systems independently update core values without reconciliation.
+2. **Schema and transaction constraints:** enforce types, value domains, uniqueness, key relationships, and business invariants; multi-step transactions require consistent handling per design.
+3. **Idempotency:** for retryable operations, use idempotency keys or deduplication mechanisms to prevent duplicate transaction writes.
+4. **Change auditing:** log actor, timestamp, action, version, rationale, and transaction reference; protect audit logs from tampering and exclude secrets.
+5. **Reconciliation:** compare ledgers against other authoritative sources; catch missing events, total discrepancies, and conflicting statuses.
+6. **Transit/restore checks:** checksums, integrity verification, or signatures where suitable, confirming backups are uncorrupted.
+7. **Write restrictions:** many may need to read status, yet only authorized services/groups may write, alter, or reverse entries.
+8. **Data correction workflows:** favor audited business correction flows over unlogged manual updates; emergency fixes require controls and subsequent reconciliation.
 
-### Ví dụ lỗi ghi đúp
+### Duplicate write error example
 
-Người dùng nhấn thanh toán, kết nối timeout. Client retry cùng yêu cầu. Nếu backend ghi mỗi retry như một khoản thanh toán mới, ledger có thể bị ghi đúp dù cơ sở dữ liệu luôn sẵn sàng.
+A user clicks pay and the connection times out. The client retries the same request. If the backend records each retry as a fresh payment, the ledger incurs duplicate charges even though the database stayed up.
 
-Một cách tiếp cận là liên kết request với `idempotency_key` và duy trì quyết định xử lý theo transaction. Tuy nhiên, khóa phải được **kiểm tra nhất quán với payload**, phạm vi người dùng/đơn hàng và thời hạn phù hợp; không chỉ thêm header là đủ. Các bước liên hệ cổng thanh toán ngoài cũng cần cơ chế đối soát, xử lý trạng thái không chắc chắn và phản hồi trùng.
+One approach ties requests to an `idempotency_key` and persists processing decisions per transaction. Still, keys must be **checked consistently against payload**, user/order scope, and suitable expiration windows—merely adding a header is not enough. Calls to external payment gateways also require reconciliation, handling uncertain states, and duplicate-response checks.
 
-### Không chỉ chống sửa trái phép
+### Not just defending against malicious tampering
 
-Tính toàn vẹn bao gồm cả sai do **bug, race condition, lỗi ETL, đồng bộ chậm, nhầm đơn vị tiền tệ, time-zone và thao tác vận hành**. Review phải kiểm thử các đường lỗi đó. Số lần thay đổi không phải thước đo duy nhất; một bản ghi có thể chưa từng bị sửa nhưng vẫn sai ngay từ lúc đầu.
+Integrity also covers errors from **bugs, race conditions, ETL flaws, replication lag, currency unit mix-ups, time-zone errors, and operational mistakes**. Reviews must test those failure paths. Edit count is not the only metric; a record can be wrong from initial creation without ever being modified later.
 
-## 9. Thiết kế khả năng sẵn sàng và phục hồi
+## 9. Designing availability and recovery
 
-Cần tách ba lớp:
+Separate three layers:
 
-- **High availability:** giảm khả năng một sự cố thành phần làm dừng dịch vụ.
-- **Disaster recovery:** khôi phục khi sự cố vượt khả năng dự phòng thông thường; tuân thủ RTO/RPO đã định.
-- **Data recoverability:** khả năng khôi phục **dữ liệu đúng và nhất quán** về trạng thái thích hợp, kể cả sau xóa nhầm, mã độc hoặc lỗi logic.
+- **High availability:** reduces the chance a single component failure halts service.
+- **Disaster recovery:** recovers when incidents exceed ordinary redundancy; meets defined RTO/RPO.
+- **Data recoverability:** ability to restore **accurate, consistent data** to a suitable state, including after accidental deletion, ransomware, or logic bugs.
 
-Replication giúp tăng sẵn sàng hoặc giảm thời gian chuyển đổi nhưng **không thay thế backup độc lập**: một lệnh xóa sai hoặc dữ liệu bị ghi sai có thể lan sang replica. Backup cũng không tự bảo đảm RTO/RPO nếu chưa kiểm thử tốc độ khôi phục, độ đầy đủ, thứ tự phục hồi và quyền truy cập.
+Replication improves availability or cuts failover time, yet **does not replace independent backups**: accidental deletes or corrupted writes can propagate straight to replicas. Backups also do not guarantee RTO/RPO unless restore speed, completeness, ordering, and access permissions are tested.
 
-### Mẫu luồng khôi phục
+### Recovery flow template
 
 ```mermaid
 flowchart TD
-  A["Phát hiện sự cố dữ liệu / dịch vụ"] --> B["Cô lập nguồn gây lỗi và đánh giá phạm vi"]
-  B --> C["Xác định nguồn chân lý, thời điểm và trạng thái cần khôi phục"]
-  C --> D["Chọn chiến lược: failover / restore / replay / rebuild"]
-  D --> E["Khôi phục trong môi trường được kiểm soát"]
-  E --> F{"Dữ liệu đầy đủ, nhất quán và hợp lệ?"}
-  F -- "Không" --> G["Điều tra, đối soát và điều chỉnh kế hoạch"]
+  A["Detect data / service incident"] --> B["Isolate fault source and assess scope"]
+  B --> C["Identify source of truth, point-in-time, and target state"]
+  C --> D["Select strategy: failover / restore / replay / rebuild"]
+  D --> E["Restore in controlled environment"]
+  E --> F{"Data complete, consistent, and valid?"}
+  F -- "No" --> G["Investigate, reconcile, and adjust plan"]
   G --> D
-  F -- "Có" --> H["Chuyển quyền phục vụ có kiểm soát"]
-  H --> I["Đối soát sau khôi phục và ghi bằng chứng"]
-  I --> J["Cập nhật runbook, BIA và kiểm soát"]
+  F -- "Yes" --> H["Controlled traffic cutover"]
+  H --> I["Post-recovery reconciliation and record evidence"]
+  I --> J["Update runbook, BIA, and controls"]
 ```
 
-Cần có danh sách **phụ thuộc khôi phục**: database, khóa/mã hóa, service discovery, schema version, event queue, cấu hình, tài khoản dịch vụ, các bảng tham chiếu và bên thứ ba. Khôi phục một database thành công không đủ nếu consumer đọc dữ liệu bằng schema khác hoặc dịch vụ thanh toán đã ghi tiếp giao dịch trong lúc khôi phục.
+Maintain a **recovery dependency list**: databases, encryption keys, service discovery, schema versions, event queues, configs, service accounts, reference tables, and third parties. Restoring a database successfully is not enough if consumers expect a different schema or the payment service kept writing transactions mid-restore.
 
-### Kiểm thử phục hồi
+### Recovery testing
 
-Các bài kiểm tra cần thực hiện theo mức rủi ro và môi trường phù hợp:
+Tests must match risk and appropriate environments:
 
-| Ca kiểm thử | Cần xác minh |
-| --- | --- |
-| Mất một node hoặc một vùng phục vụ | Failover đúng, các dịch vụ liên quan hoạt động trong mục tiêu |
-| Xóa nhầm một nhóm bản ghi | Có thể khôi phục tới điểm phù hợp mà không làm mất những cập nhật hợp lệ khác |
-| Backup bị hỏng / khóa khôi phục không sử dụng được | Phát hiện sớm; biết bản thay thế và điều kiện phục hồi |
-| Replica bị lan truyền dữ liệu sai | Có khả năng trở về trạng thái đúng nhờ nguồn/backup độc lập |
-| Replay sự kiện trùng | Không tạo đơn hoặc thanh toán trùng; consumer hỗ trợ idempotency |
-| Tài khoản khôi phục thiếu quyền hoặc quá rộng | Runbook hoạt động với quyền cần thiết, không lộ dữ liệu cho người không có nhiệm vụ |
-| Restore sang môi trường phụ | Nhãn, phân quyền, masking, retention và cách dọn dữ liệu được thực thi |
-| Dữ liệu bị xóa theo policy sau khi backup | Kế hoạch restore không tái đưa dữ liệu bị hạn chế/xóa trái yêu cầu vào phục vụ |
+| Test case | What to verify |
+|---|---|
+| Loss of a node or availability zone | Proper failover; dependent services continue within targets |
+| Accidental deletion of a record batch | Recoverable to a suitable point without losing other valid updates |
+| Corrupted backup / unusable recovery key | Early detection; known fallback copies and recovery prerequisites |
+| Bad data propagated to replica | Ability to revert to clean state using independent source/backup |
+| Duplicate event replay | No duplicate orders or payments; idempotent consumers |
+| Recovery account lacks or exceeds permissions | Runbook runs with needed rights without exposing data to unauthorized staff |
+| Restore to secondary environment | Labels, authorization, masking, retention, and cleanup are enforced |
+| Data deleted per policy post-backup | Restore plan prevents deleted/restricted records from silently returning to service |
 
-**Kết quả test** phải bao gồm thời gian đạt trạng thái dùng được và **độ đúng dữ liệu sau khôi phục**. Không tuyên bố “đạt RTO” chỉ vì máy chủ khởi động trong mục tiêu nhưng bảng nghiệp vụ còn chưa đối soát.
+**Test results** must capture both time to operational readiness and **post-recovery data accuracy**. Never claim "RTO met" merely because servers booted on time while business tables remain unreconciled.
 
-## 10. Kiểm soát truy cập và thay đổi dữ liệu trọng yếu
+## 10. Access and change controls for mission-critical data
 
-Dữ liệu mission-critical cần được bảo vệ khỏi các thao tác **làm sai trạng thái nghiệp vụ**, song vẫn phải sẵn sàng cho những quy trình cần thiết. Quyền nên được phân theo action:
+Mission-critical data must be guarded against actions that **corrupt business state**, while staying available to essential workflows. Separate permissions by action:
 
-| Hành động | Câu hỏi bảo vệ |
-| --- | --- |
-| `read` | Ai cần xem trường nào, trong tenant và mục đích nào? |
-| `create` / `update` | Dịch vụ nào được phép ghi, cần ràng buộc nghiệp vụ gì? |
-| `approve` / `reverse` | Cần phân tách nhiệm vụ, phê duyệt hay quy trình bù trừ không? |
-| `bulk_import` / `migration` | Tính đầy đủ, mapping schema, đối soát và rollback thế nào? |
-| `delete` | Có đáp ứng retention/nghĩa vụ và quyền xóa không? Dữ liệu còn phụ thuộc gì? |
-| `export` / `share` | Ai được đưa dữ liệu ra ngoài, có cần masking và giảm trường không? |
-| `backup` / `restore` | Ai có thể tạo, tải, phục hồi; có log và phê duyệt theo rủi ro không? |
-| `change_policy` | Ai có thẩm quyền đổi mức trọng yếu và yêu cầu kiểm soát? |
+| Action | Protection question |
+|---|---|
+| `read` | Who needs which fields, within which tenant and purpose? |
+| `create` / `update` | Which services may write, and under what business constraints? |
+| `approve` / `reverse` | Is separation of duties, approval, or compensating entry needed? |
+| `bulk_import` / `migration` | How are completeness, schema mapping, reconciliation, and rollback handled? |
+| `delete` | Does it satisfy retention/obligations and deletion rights? What dependencies remain? |
+| `export` / `share` | Who may move data out; are masking and field reduction needed? |
+| `backup` / `restore` | Who may create, download, or restore; are logs and risk-based approvals enforced? |
+| `change_policy` | Who has authority to change criticality levels and control requirements? |
 
-Phải kiểm tra **subject + resource + action + purpose + context + tenant/relationship** theo chính sách; nhãn `MISSION_CRITICAL` tự nó không biến mọi người dùng thành người được cấp quyền hoặc bị từ chối.
+Verify **subject + resource + action + purpose + context + tenant/relationship** per policy; the `MISSION_CRITICAL` label alone neither grants nor denies access for everyone.
 
-Ví dụ: nhân viên hỗ trợ có thể xem trạng thái giao dịch của ticket mình phụ trách, nhưng không được thay đổi ledger hay xuất danh sách tài khoản. Kỹ sư vận hành được quản lý backup nhưng không mặc nhiên cần xem toàn bộ nội dung nhận dạng khách hàng. Các quyền thực hiện sửa dữ liệu khẩn cấp cần bị giới hạn, kiểm toán và có quy trình xác minh sau thao tác.
+For example, support agents can view transaction statuses for assigned tickets, yet cannot modify ledgers or export account lists. Operations engineers manage backups without automatically needing full customer identifying details. Emergency data-fix permissions must be restricted, audited, and followed by post-action verification.
 
-### Nhãn thay đổi và luồng dữ liệu
+### Changing labels and data flows
 
-Khi một bảng được nâng từ `HIGH` lên `MISSION_CRITICAL`, review cần xét **phạm vi hệ thống phụ thuộc**, mục tiêu khôi phục, quy trình thay đổi, backup, diễn tập, job ETL và kênh export. Chỉ đổi metadata trong catalog mà không cập nhật kiểm soát là chưa hoàn thành.
+When a table rises from `HIGH` to `MISSION_CRITICAL`, reviews must examine **dependent systems**, recovery targets, change processes, backups, drills, ETL jobs, and export channels. Updating catalog metadata alone without updating controls is incomplete.
 
-Ngược lại, hạ criticality phải dựa trên BIA mới và bằng chứng rằng các quy trình không còn phụ thuộc như cũ. Việc dữ liệu không còn mission-critical không làm biến mất nhãn bí mật hay nghĩa vụ retention của nó.
+Conversely, lowering criticality must rest on a fresh BIA and proof that workflows no longer depend on it as before. Data ceasing to be mission-critical does not erase its confidentiality label or retention obligations.
 
-## 11. Tối thiểu hóa dữ liệu nhưng không phá vỡ nghiệp vụ
+## 11. Minimizing data without breaking operations
 
-Một nguyên tắc quan trọng của mô-đun này là **không thu thập, chia sẻ và giữ quá mức cần thiết**. Với mission-critical data, cần xác định chính xác **những trường cần để quyết định và khôi phục đúng**.
+A core module principle is **not collecting, sharing, or retaining beyond necessity**. For mission-critical data, identify the exact **fields needed for sound decisions and accurate recovery**.
 
-Ví dụ, dịch vụ vận chuyển chỉ cần mã đơn, địa chỉ nhận và trạng thái giao hàng cần thiết; không nên gửi toàn bộ lịch sử thanh toán hoặc dữ liệu khách hàng dư thừa chỉ vì bảng order liên kết được với ledger. Hệ thống báo cáo doanh thu chỉ cần số liệu tổng hợp cho mục đích đã xác định; không nhất thiết cần xuất tất cả dòng giao dịch có định danh cá nhân sang BI.
+For instance, a shipping service needs order ID, recipient address, and required delivery status; do not send full payment history or excess customer data merely because orders link to the ledger. Revenue reporting needs aggregated figures for a defined purpose; exporting every person-identifiable transaction line to BI is unnecessary.
 
-Tuy nhiên, tối thiểu hóa cần thận trọng với thông tin dùng để bảo đảm **toàn vẹn và đối soát**:
+However, minimization must be careful with fields supporting **integrity and reconciliation**:
 
-- Không bỏ khóa liên kết hoặc mã giao dịch khiến sau này không thể phân biệt các lần ghi.
-- Không xóa timestamp, version hoặc evidence cần thiết cho khôi phục/kiểm toán trong khi vẫn còn mục đích hoặc nghĩa vụ lưu hợp lệ.
-- Không tự động loại bỏ sự kiện chưa đối soát chỉ vì dữ liệu ít được hiển thị.
-- Không giữ nguyên bản scan/PII không cần thiết nếu mục đích có thể hoàn thành bằng trạng thái xác minh hoặc bản đã redaction.
+- Do not drop linkage keys or transaction IDs that prevent distinguishing separate writes later.
+- Do not delete timestamps, versions, or evidence essential for recovery/audit while valid purposes or retention duties remain active.
+- Do not automatically purge unreconciled events simply because data is infrequently displayed.
+- Do not retain raw ID scans/PII unnecessarily if verified statuses or redacted records suffice.
 
-**Minimization là giảm dữ liệu dư thừa theo mục đích**, không phải xóa ngẫu nhiên những trường ít được đọc. Cần business owner và data owner kiểm tra những bất biến nghiệp vụ trước khi thay schema, retention hoặc pipeline.
+**Minimization means cutting excess data per purpose**, not randomly stripping rarely read fields. Business owners and data owners must validate business invariants before modifying schemas, retention, or pipelines.
 
-## 12. Retention và quyền xóa đối với mission-critical data
+## 12. Retention and erasure for mission-critical data
 
-**Mission-critical không có nghĩa lưu vĩnh viễn.** Mức trọng yếu quyết định nhu cầu bảo vệ và khôi phục khi dữ liệu còn phục vụ nghiệp vụ; retention phải dựa trên mục đích, nghĩa vụ, yêu cầu kiểm toán và chính sách được duyệt.
+**Mission-critical does not mean retain forever.** Criticality governs protection and recovery while data serves operations; retention must rely on purpose, obligations, audit needs, and approved policy.
 
-Một quy trình vòng đời nên ghi:
+A lifecycle workflow should record:
 
-1. **Mục đích đang có hiệu lực:** dữ liệu cần cho hoạt động nào và chủ thể nào được phép dùng?
-2. **Mốc kết thúc:** hoàn tất giao dịch, đóng kỳ đối soát, kết thúc hợp đồng hoặc một sự kiện được quy định.
-3. **Nghĩa vụ tiếp tục lưu nếu có:** phạm vi, loại dữ liệu, thời hạn, quyền truy cập bị hạn chế và cách áp dụng.
-4. **Dữ liệu gốc và dữ liệu dẫn xuất:** nguồn, replica, báo cáo, log, archive, cache, index, backup và bản sao của processor.
-5. **Điều kiện xóa/ẩn danh hóa:** phương thức, người phê duyệt, kiểm tra ảnh hưởng tới ràng buộc dữ liệu, bằng chứng hoàn thành.
-6. **Đường khôi phục:** xử lý việc khôi phục dữ liệu cũ để không làm sống lại bản ghi đã bị xóa/hạn chế một cách không phù hợp.
+1. **Active purposes:** which activities need the data and which principals may use it?
+2. **End milestones:** transaction completion, reconciliation period closure, contract end, or designated trigger event.
+3. **Ongoing retention obligations if any:** scope, data types, durations, restricted access, and enforcement mechanism.
+4. **Source and derived data:** primary stores, replicas, reports, logs, archives, caches, indexes, backups, and processor copies.
+5. **Deletion/anonymization conditions:** method, approver, referential constraint checks, completion evidence.
+6. **Recovery paths:** handling old restores so deleted/restricted records are not improperly resurrected.
 
-Ví dụ: khi chính sách cho phép xóa dữ liệu định danh không còn cần cho việc xác minh, hệ thống có thể giữ một **mã trạng thái xác minh** hoặc dữ liệu chứng cứ tối thiểu phù hợp nghĩa vụ còn hiệu lực, thay vì giữ toàn bộ ảnh định danh. Quyết định này phải dựa trên mục đích, chính sách và đánh giá liên quan, không suy từ nhãn mission-critical.
+For example, when policy permits deleting identifying data no longer needed for verification, the system may retain a **verification status code** or minimal evidentiary record matching active obligations, instead of keeping full ID photos. This decision must come from purpose, policy, and related reviews—not inferred from mission-critical labels.
 
-### Xử lý “backup không xóa tức thì”
+### Handling "backups that do not delete immediately"
 
-Trong thực tế, backup có thể tuân theo chu kỳ giữ và xóa riêng. Inventory cần mô tả chính xác **nơi còn dữ liệu, giới hạn kỹ thuật, quyền truy cập và thời điểm xử lý** được cho phép. Quy trình restore phải tái áp dụng các quyết định xóa, hạn chế hoặc cập nhật quyền phù hợp. Không ghi “đã xóa mọi bản sao” khi chỉ mới xóa ở database sản xuất.
+In practice, backups may follow separate retention and deletion cycles. Inventory must accurately document **where data persists, technical limits, access rights, and permitted processing timelines**. Restore workflows must re-apply deletion, restriction, or permission updates appropriately. Never record "all copies deleted" when only the production DB was cleared.
 
-Cũng không nên để một chính sách retention ngắn áp mù cho ledger còn phải phục vụ nghiệp vụ đang mở. Những xung đột giữa mục đích, bảo vệ quyền riêng tư và nghĩa vụ cần chuyển owner/privacy/legal để đánh giá và ghi quyết định có thể kiểm tra.
+Nor should a short retention rule apply blindly to ledgers still needed for open business workflows. Conflicts between operational needs, privacy protection, and obligations must escalate to owners/privacy/legal for verifiable decisions.
 
-## 13. Log, backup, dữ liệu kiểm thử và processor
+## 13. Logs, backups, test data, and processors
 
-Mission-critical data thường đi qua nhiều hệ thống phụ trợ. Những hệ thống này có thể tạo **bản sao nhạy cảm**, dù mục đích ban đầu chỉ là vận hành.
+Mission-critical data frequently traverses supporting systems that can create **sensitive copies**, even when meant solely for operations.
 
-### Log và observability
+### Logs and observability
 
-Log cần hỗ trợ điều tra sự cố, phát hiện bản ghi sai và truy vết luồng xử lý. Nhưng không có nghĩa được ghi nguyên số tài khoản, token, cookie, bản scan hoặc toàn bộ payload giao dịch. Ưu tiên `transaction_id`, mã lỗi, thời điểm, thành phần, policy version và outcome. Khi thật sự cần thêm ngữ cảnh, phải giới hạn và bảo vệ theo chính sách.
+Logs must aid incident investigation, catch bad records, and trace processing flows—yet never record raw account numbers, tokens, cookies, document scans, or full transaction payloads. Prefer `transaction_id`, error codes, timestamps, components, policy versions, and outcomes. When extra context is genuinely needed, restrict and protect it per policy.
 
-**Audit trail** có thể rất quan trọng với tính toàn vẹn nhưng vẫn cần minimization. Một log chứa đầy đủ dữ liệu cá nhân có thể trở thành tài sản nhạy cảm với người đọc và thời hạn lưu khác nguồn; phải được phân loại và kiểm soát tương ứng.
+An **audit trail** can be crucial to integrity while still requiring minimization. A log packed with personal details becomes a sensitive asset with its own viewers and retention limits; classify and control it accordingly.
 
-### Backup, snapshot và môi trường phục hồi
+### Backups, snapshots, and recovery environments
 
-Các bản sao cần kế thừa bảo vệ bí mật, phân quyền truy cập, mã hóa khi phù hợp và retention. Khả năng khôi phục phải được thử với dữ liệu giả hoặc môi trường an toàn được phê duyệt. Những tài khoản vận hành backup/DR cần quyền đủ dùng, phân tách nhiệm vụ và theo dõi việc restore/export.
+Copies must inherit confidentiality protections, access controls, encryption where appropriate, and retention. Recovery capability must be tested with mock data or approved secure environments. Backup/DR operator accounts need right-sized permissions, separation of duties, and auditing over restores/exports.
 
 ### Test/staging
 
-Ưu tiên **synthetic data** và bộ giao dịch giả có bất biến nghiệp vụ thực tế (ví dụ các bút toán cân bằng, trạng thái thanh toán có thể đối soát). Không dùng bản sao production rộng quyền chỉ để tạo kịch bản test. Nếu có nhu cầu hợp lệ đặc biệt với dữ liệu thật, phải đánh giá riêng mục đích, quyền, masking/pseudonymization, thời hạn lưu, log và khả năng tái định danh.
+Prefer **synthetic data** and mock transaction sets preserving realistic business invariants (e.g., balanced ledger entries, reconcilable payment states). Never use broad-access production copies merely to build test scenarios. If an exceptional valid need for real data arises, evaluate purpose, permissions, masking/pseudonymization, retention, logs, and re-identifiability separately.
 
-### Processor, subprocessor và đối tác
+### Processors, subprocessors, and partners
 
-Bên thứ ba nhận mission-critical data có thể tác động tới cả **C, I và A**. Data map cần ghi rõ dữ liệu họ nhận, mục đích, địa điểm xử lý, quyền, subprocessors, cơ chế đối soát, phụ thuộc sự cố, cam kết vận hành, khả năng export/trả/xóa và bằng chứng bảo vệ.
+Third parties receiving mission-critical data affect **C, I, and A**. Data maps must specify received data, purpose, processing locations, permissions, subprocessors, reconciliation mechanisms, incident dependencies, SLA commitments, export/return/deletion capabilities, and protection evidence.
 
-Một vendor có cam kết sẵn sàng cao không có nghĩa luồng dữ liệu của doanh nghiệp sẽ toàn vẹn nếu mapping hoặc retry sai. Kiểm tra cả phần **chuyển đổi dữ liệu và trách nhiệm giữa các hệ thống**, không chỉ hạ tầng của vendor.
+A vendor's high-availability SLA does not guarantee your data flow stays intact if mappings or retries are flawed. Audit **data transformations and cross-system boundaries**, not just vendor infrastructure.
 
-## 14. Dữ liệu mission-critical trong pipeline và hệ thống AI/RAG
+## 14. Mission-critical data in pipelines and AI/RAG systems
 
-Dữ liệu gốc có thể được trích xuất thành stream sự kiện, bảng phân tích, chỉ mục tìm kiếm, chunk, embedding hoặc bản tóm tắt. Những tài sản này phải được đánh giá theo **mục đích và giá trị sử dụng riêng**.
+Source data may be extracted into event streams, analytics tables, search indexes, chunks, embeddings, or summaries. These assets must be evaluated against **their own purposes and usage value**.
 
-| Dữ liệu/luồng | Rủi ro đặc thù | Kiểm soát phù hợp |
-| --- | --- | --- |
-| CDC/event stream của giao dịch | Sự kiện bị bỏ, phát trùng, sai thứ tự | Idempotency, offset/checkpoint, phát hiện thiếu và đối soát |
-| Read model/materialized view | Thông tin chậm so với nguồn | Độ tươi được định nghĩa, cảnh báo staleness, fallback hoặc dừng an toàn |
-| BI/data warehouse | Dùng bản dữ liệu cũ làm quyết định quan trọng | Gắn nguồn và thời điểm, kiểm tra chất lượng, quản trị bản sao |
-| Search index/RAG chunk | Quyền nguồn không được kế thừa, kết quả sai hoặc stale | Filter quyền trước truy xuất, source ID, version, cập nhật/xóa theo nguồn |
-| AI-generated summary | Sai số hoặc suy luận không tất định | Dùng làm trợ giúp; kiểm tra nguồn trước quyết định quan trọng, xác nhận con người phù hợp |
-| AI/OCR provider bên ngoài | Gửi nội dung mật, log/caching và subprocessors | Tối thiểu hóa, xác nhận bên nhận/mục đích/retention, masking/redaction phù hợp |
+| Data / flow | Specific risk | Appropriate control |
+|---|---|---|
+| Transaction CDC / event streams | Dropped, duplicated, or out-of-order events | Idempotency, offsets/checkpoints, gap detection, reconciliation |
+| Read models / materialized views | Lagging behind source | Defined freshness bounds, staleness alerts, fallback or safe halt |
+| BI / data warehouse | Stale data driving major decisions | Source and timestamp lineage, quality checks, copy governance |
+| Search indexes / RAG chunks | Source permissions ignored; wrong or stale results | Pre-retrieval permission filters, source ID, version, sync updates/deletes |
+| AI-generated summaries | Inaccuracies or non-deterministic inference | Use as assistive aid; verify source before major actions; human confirmation |
+| External AI / OCR providers | Sending confidential content, logging/caching, subprocessors | Minimization, verify recipients/purpose/retention, masking/redaction |
 
-**Không coi kết quả do mô hình sinh là nguồn chân lý cho một bút toán, trạng thái thanh toán hoặc quyết định có hậu quả lớn** nếu thiếu xác minh thích hợp. Tóm tắt và câu trả lời RAG có thể hữu ích trong hỗ trợ nghiệp vụ nhưng không thay thế giao dịch đã đối soát.
+**Never treat model-generated outputs as the source of truth for an accounting entry, payment status, or high-consequence decision** without proper verification. RAG answers and summaries assist operations but do not replace reconciled transactions.
 
-Khi tài liệu gốc được nâng nhãn, đổi quyền, sửa hoặc xóa, cần cập nhật **chunk, embedding, chỉ mục và cache** tương ứng. Nếu dữ liệu gốc là mission-critical, hệ thống tạo dẫn xuất phải ghi version, timestamp và nguồn rõ ràng để tránh đưa bản sai hoặc quá hạn vào quyết định.
+When source docs are elevated in label, altered in permissions, updated, or deleted, update corresponding **chunks, embeddings, indexes, and caches**. When source data is mission-critical, derived-generation systems must capture explicit versions, timestamps, and sources to avoid feeding wrong or expired versions into decisions.
 
-### Xử lý dữ liệu không nhất quán
+### Handling inconsistent data
 
-Ví dụ, một chatbot trả lời “đơn hàng đã thanh toán” dựa trên summary cũ nhưng ledger chính ghi “chưa xác nhận”. Với trường hợp này, cần truy vấn lại nguồn đáng tin cậy và hiển thị trạng thái không chắc chắn nếu cần; không để văn bản sinh ra tự ghi đè ledger.
+For instance, a chatbot replies "order paid" based on an old summary while the primary ledger shows "unconfirmed." Re-query trustworthy sources and surface uncertain statuses when needed; never let generated text overwrite the ledger.
 
-Dữ liệu phục vụ **trải nghiệm giao diện** có thể chấp nhận một mức stale nhất định; dữ liệu dùng để **thực hiện hành động không thể đảo ngược** cần các bước xác nhận phù hợp với rủi ro. Mức chấp nhận phải được owner nghiệp vụ định nghĩa và kiểm thử.
+Data serving **UI experience** may tolerate minor staleness; data used to **execute irreversible actions** demands risk-commensurate confirmation steps. Tolerance thresholds must be defined and tested by business owners.
 
-## 15. Quy trình đánh giá và phê duyệt mission-critical data
+## 15. Evaluation and approval workflow for mission-critical data
 
-Một quy trình quản trị thực tế có thể áp dụng:
+A practical governance workflow:
 
 ```mermaid
 flowchart TD
-  A["Nhận diện tài sản dữ liệu và owner"] --> B["Liên kết quy trình nghiệp vụ và các phụ thuộc"]
-  B --> C["BIA: tác động mất/sai/gián đoạn theo thời gian"]
-  C --> D["Đánh giá C/I/A, nhãn bảo mật và mục đích"]
-  D --> E{"Đủ bằng chứng?"}
-  E -- "Không" --> F["REVIEW_REQUIRED: bổ sung đánh giá"]
+  A["Identify data asset and owner"] --> B["Link business processes and dependencies"]
+  B --> C["BIA: impact of loss/corruption/outage over time"]
+  C --> D["Assess C/I/A, security labels, and purpose"]
+  D --> E{"Sufficient evidence?"}
+  E -- "No" --> F["REVIEW_REQUIRED: supplement assessment"]
   F --> C
-  E -- "Có" --> G["Xác định criticality và mục tiêu phục hồi"]
-  G --> H["Thiết kế quyền, integrity checks, backup, retention, deletion"]
-  H --> I["Kiểm thử sự cố, đối soát và khôi phục"]
-  I --> J{"Kiểm soát đáp ứng?"}
-  J -- "Không" --> K["Khắc phục và kiểm thử lại"]
+  E -- "Yes" --> G["Define criticality and recovery objectives"]
+  G --> H["Design permissions, integrity checks, backup, retention, deletion"]
+  H --> I["Test incidents, reconciliation, and recovery"]
+  I --> J{"Controls pass?"}
+  J -- "No" --> K["Remediate and retest"]
   K --> H
-  J -- "Có" --> L["Phê duyệt, version và ghi nhận trong inventory"]
-  L --> M["Giám sát thay đổi, diễn tập, tái phân loại"]
+  J -- "Yes" --> L["Approve, version, and record in inventory"]
+  L --> M["Monitor changes, drills, reclassification"]
 ```
 
-### Phân vai minh họa
+### Illustrative role split
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Business owner** | Xác định tác động nghiệp vụ và khả năng chịu đựng gián đoạn/sai dữ liệu |
-| **Data owner/steward** | Xác nhận nguồn chân lý, loại dữ liệu, nhãn, bất biến và người sử dụng |
-| **Engineering / SRE** | Thiết kế availability, backup/restore, replication, dữ liệu nhất quán và diễn tập |
-| **Security** | Đánh giá quyền thay đổi, giám sát, bảo vệ dữ liệu và backup khỏi truy cập trái phép |
-| **Privacy / Legal khi liên quan** | Đánh giá mục đích, chia sẻ, retention, xóa, dữ liệu cá nhân và nghĩa vụ áp dụng |
-| **Người được ủy quyền phê duyệt** | Xác nhận mức criticality, mục tiêu, rủi ro còn lại và điều kiện theo thẩm quyền |
+| Role | Responsibility |
+|---|---|
+| **Business owner** | Defines business impact and tolerance for outage/bad data |
+| **Data owner / steward** | Confirms source of truth, data types, labels, invariants, and users |
+| **Engineering / SRE** | Designs availability, backup/restore, replication, data consistency, and drills |
+| **Security** | Evaluates change permissions, monitoring, data protection, and backup security |
+| **Privacy / Legal when relevant** | Evaluates purpose, sharing, retention, deletion, personal data, and obligations |
+| **Authorized approver** | Confirms criticality tier, targets, residual risk, and conditions per authority |
 
-Một nhãn được phê duyệt cần có **tên người chịu trách nhiệm, evidence, phiên bản và trigger rà soát**. Những thay đổi như chuyển source of truth, thêm đối tác, thay schema, mở kênh export, tăng tải, đổi backup/region, thay mục đích hoặc xóa dữ liệu nguồn phải kích hoạt xem xét lại phần bị ảnh hưởng.
+An approved label requires **accountable names, evidence, versions, and review triggers**. Changes—such as moving source of truth, adding partners, altering schemas, opening exports, traffic spikes, changing backup/regions, shifting purposes, or deleting source data—must trigger re-evaluation of affected parts.
 
-## 16. Kiểm thử cho dữ liệu mission-critical
+## 16. Testing for mission-critical data
 
-Có thể xây dựng bộ dữ liệu giao dịch giả và môi trường độc lập để kiểm tra các bất biến, kênh chia sẻ và phục hồi mà không cần dùng thông tin cá nhân thật.
+Mock transaction datasets and isolated environments can test invariants, sharing paths, and recovery without using real personal info.
 
-| Kịch bản | Kết quả mong đợi |
-| --- | --- |
-| Hai request cùng idempotency key được gửi do retry | Không tạo hai giao dịch độc lập; phản hồi và trạng thái nhất quán |
-| Ghi ledger sai do lỗi ứng dụng | Ràng buộc/đối soát phát hiện, có đường sửa có audit và quản trị phù hợp |
-| Mất một node database | Chuyển đổi hoặc phục hồi đáp ứng mục tiêu đã được BIA phê duyệt |
-| Xóa nhầm bản ghi hoặc lan truyền lỗi sang replica | Có phương án phục hồi từ nguồn đáng tin cậy/backup thích hợp, kiểm chứng dữ liệu sau restore |
-| Bản backup đọc được nhưng thiếu transaction gần nhất | Đo độ mất dữ liệu thực tế, so sánh với RPO đã duyệt và thực hiện đối soát |
-| Chuyển sang schema version mới | Consumer/read model vẫn đúng hoặc có kế hoạch chuyển đổi an toàn |
-| Tài khoản chỉ có quyền đọc cố ghi/xóa ledger | **DENY** và audit mã lý do |
-| Người hỗ trợ được xem trạng thái nhưng thử export raw PII | **DENY** nếu không có quyền export riêng; masking ở backend |
-| Job BI yêu cầu cả định danh khi chỉ cần tổng hợp | Lọc/giảm trường, không xuất raw dữ liệu ngoài mục đích |
-| RAG trả trạng thái giao dịch từ chunk cũ | Không dùng kết quả stale làm căn cứ duy nhất; đối chiếu nguồn đáng tin cậy |
-| Backup production được restore sang staging | Bảo vệ nhãn, quyền, mục đích và data minimization; không mở dữ liệu thật trái chính sách |
-| Dữ liệu đã xóa theo retention bị phục hồi từ snapshot | Áp lại các điều kiện xóa/hạn chế theo workflow, phát hiện và xử lý sai lệch |
-| Processor mới tiếp nhận dữ liệu mission-critical | Review điểm xuất, mục đích, vùng xử lý, quyền và khả năng phục hồi trước khi dùng |
-| Tăng criticality khi nghiệp vụ mới phụ thuộc vào dữ liệu | BIA, mục tiêu RTO/RPO, quyền và runbook được cập nhật, có bằng chứng kiểm thử |
+| Scenario | Expected outcome |
+|---|---|
+| Two requests with same idempotency key sent on retry | Does not create two independent transactions; consistent response and state |
+| Application bug writes corrupted ledger entry | Constraints/reconciliation detect it; audited, governed correction path exists |
+| Database node failure | Failover or recovery meets BIA-approved objectives |
+| Accidental record deletion or bad write replicated | Recovery path exists from trustworthy source/backup; post-restore verification |
+| Backup readable yet missing newest transactions | Measure actual data loss against approved RPO and run reconciliation |
+| Migration to new schema version | Consumers/read models stay accurate or follow safe transition plan |
+| Read-only account attempts to write/delete ledger | **DENY** and audit reason code |
+| Support agent views status then tries exporting raw PII | **DENY** without dedicated export rights; backend masking enforced |
+| BI job requests identifiers when only totals are needed | Filters/reduces fields; excludes unneeded raw data outside purpose |
+| RAG returns transaction status from stale chunk | Does not rely solely on stale result; checks authoritative source |
+| Production backup restored to staging | Preserves labels, permissions, purpose, and minimization; no unauthorized real data |
+| Retention-deleted data recovered from snapshot | Re-applies deletion/restriction rules per workflow; detects and fixes drift |
+| New processor receives mission-critical data | Egress, purpose, region, permissions, and recoverability reviewed prior to launch |
+| Criticality increases as new business process depends on data | BIA, RTO/RPO targets, permissions, and runbooks updated with test evidence |
 
-Đánh giá phải có cả **test dương** (người và hệ thống hợp lệ tiếp tục vận hành đúng) và **test âm** (đường ghi/chia sẻ sai bị từ chối). Một hệ thống từ chối mọi thao tác có thể tránh một số lỗi nhưng không bảo đảm nhiệm vụ vẫn hoàn thành.
+Testing must cover both **positive tests** (valid users/systems operate cleanly) and **negative tests** (invalid writes/shares denied). A system blocking everything avoids certain bugs yet fails to complete its mission.
 
-### Chỉ số vận hành nên theo dõi
+### Operational metrics to monitor
 
-- **Độ phủ:** tỷ lệ tài sản mission-critical có owner, BIA, nguồn chân lý, nhãn C/I/A, mục đích và retention.
-- **Chất lượng:** tỷ lệ đối soát đạt, số lỗi ghi đúp, sai schema, thiếu sự kiện và trạng thái bất nhất.
-- **Khôi phục:** kết quả diễn tập, RTO/RPO đo được, độ tin cậy của backup và sự cố phục hồi dữ liệu không đầy đủ.
-- **Phân quyền:** số hành động ghi/xóa/export ngoài phạm vi bị chặn hoặc được phát hiện.
-- **Vòng đời:** tỷ lệ tài sản có liên kết bản sao/processor và quy trình xóa, số sai lệch sau restore.
-- **Thay đổi:** thời gian từ thay đổi phụ thuộc/nguồn dữ liệu tới khi BIA, inventory và chính sách được cập nhật.
+- **Coverage:** % of mission-critical assets with owner, BIA, source of truth, C/I/A labels, purpose, and retention.
+- **Quality:** reconciliation pass rate, duplicate-write errors, schema failures, dropped events, inconsistent states.
+- **Recovery:** drill outcomes, measured RTO/RPO, backup reliability, incomplete recovery incidents.
+- **Authorization:** out-of-scope write/delete/export attempts blocked or detected.
+- **Lifecycle:** % of assets linked to copies/processors and deletion workflows; post-restore drift counts.
+- **Change agility:** time from dependency/source changes until BIA, inventory, and policies update.
 
-Đừng chỉ dùng uptime làm thước đo hoàn chỉnh. Một hệ thống đạt uptime cao nhưng thường xuyên sai ledger hoặc phục hồi mất giao dịch chưa đáp ứng yêu cầu về dữ liệu trọng yếu.
+Never treat uptime as a complete metric. A system with high uptime that routinely corrupts ledgers or loses transactions on restore fails mission-critical data standards.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-1. **Đồng nhất mission-critical với secret:** dữ liệu công khai có thể là đầu vào không thể thiếu cho checkout; dữ liệu mật không nhất thiết nằm trong luồng thời gian thực.
-2. **Dùng một nhãn tổng cho mọi tác động:** mất thông tin về khác biệt giữa C, I và A, dẫn đến kiểm soát không phù hợp.
-3. **Gắn nhãn theo cảm giác của kỹ sư:** không có business owner, BIA, thời gian chịu đựng và bằng chứng nghiệp vụ.
-4. **Đánh giá chỉ hệ thống thay vì dữ liệu và phụ thuộc:** database có HA nhưng dữ liệu quan trọng bị thay đổi sai hoặc không thể đối soát.
-5. **Coi replication là backup:** lệnh xóa hoặc lỗi logic cũng có thể được nhân bản.
-6. **Chỉ kiểm tra restore khởi động được:** chưa xác minh trạng thái giao dịch, phiên bản schema và quyền sau khôi phục.
-7. **Cố giữ tất cả dữ liệu mãi mãi vì mission-critical:** gây rủi ro bảo mật và vi phạm giới hạn mục đích/retention.
-8. **Xóa theo dung lượng mà không biết bất biến:** bỏ mất event, khóa và chứng cứ cần cho nghiệp vụ còn hiệu lực.
-9. **Bỏ qua log, report, backup, staging và processor:** bản sao tồn tại ngoài kiểm soát hoặc được dùng sai mục đích.
-10. **Đặt RTO/RPO tùy tiện:** số mục tiêu đẹp nhưng không dựa trên khả năng phục hồi đã kiểm thử.
-11. **Để tài khoản admin/backup đọc và xuất mọi thứ:** quyền vận hành không tự đồng nghĩa quyền tiếp cận nội dung.
-12. **Dùng dữ liệu AI dẫn xuất làm nguồn chân lý:** summary hoặc read model stale có thể dẫn đến quyết định sai.
-13. **Không tái đánh giá khi nghiệp vụ thay đổi:** dữ liệu từng là báo cáo phụ trở thành đầu vào cho tác vụ cốt lõi mà vẫn giữ chế độ bảo vệ cũ.
+1. **Equating mission-critical with secret:** public data can be indispensable to checkout; secret data is not always in real-time flows.
+2. **Using one combined label for all impacts:** loses distinction between C, I, and A, leading to mismatched controls.
+3. **Labeling by engineering intuition:** lacks business owners, BIA, outage tolerance, and business evidence.
+4. **Evaluating only systems instead of data and dependencies:** DB has HA yet critical data gets corrupted or cannot reconcile.
+5. **Treating replication as backup:** deletes or logic bugs replicate too.
+6. **Testing only whether restore boots:** fails to verify transaction state, schema versions, and post-recovery permissions.
+7. **Trying to keep everything forever because it is mission-critical:** creates security risks and violates purpose/retention limits.
+8. **Pruning by storage size without knowing invariants:** drops events, keys, and evidence needed for active operations.
+9. **Ignoring logs, reports, backups, staging, and processors:** copies live uncontrolled or serve wrong purposes.
+10. **Picking arbitrary RTO/RPO numbers:** pretty targets ungrounded in tested recovery capability.
+11. **Letting admin/backup accounts read and export everything:** operational privileges do not equal content-reading rights.
+12. **Treating AI-derived data as source of truth:** stale summaries or read models lead to wrong decisions.
+13. **Failing to re-evaluate when business operations evolve:** former side reports become inputs to core workflows under outdated safeguards.
 
-## 18. Bài thực hành: phân loại dữ liệu cho hệ thống bán hàng
+## 18. Practice exercise: classifying data for an e-commerce system
 
-Một hệ thống thương mại điện tử có những tài sản sau:
+An e-commerce system holds these assets:
 
-- **A — `product_public_price`:** bảng giá công khai đang dùng tại checkout.
-- **B — `payment_ledger`:** sổ cái giao dịch chứa ID đơn và thông tin phục vụ đối soát.
-- **C — `identity_attachment`:** ảnh giấy tờ định danh chỉ dùng khi cần xác minh yêu cầu hỗ trợ đặc biệt.
-- **D — `sales_weekly_chart`:** biểu đồ doanh thu tuần được tạo lại từ dữ liệu nguồn.
-- **E — `inventory_state`:** dữ liệu tồn kho quyết định có chấp nhận đơn mới hay không.
-- **F — `support_logs`:** log vận hành từng chứa cả request body và token, đã được dùng khi khắc phục lỗi.
+- **A — `product_public_price`:** public price list actively used at checkout.
+- **B — `payment_ledger`:** transaction ledger containing order IDs and reconciliation details.
+- **C — `identity_attachment`:** ID document images used only when verifying special support requests.
+- **D — `sales_weekly_chart`:** weekly revenue chart regenerated from source data.
+- **E — `inventory_state`:** stock levels deciding whether new orders are accepted.
+- **F — `support_logs`:** operational logs that once captured request bodies and tokens during bug troubleshooting.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại tương đối **độ nhạy cảm** và **criticality** của A–F theo tiêu chí có giải thích, không chỉ gán tên nhãn.
-2. Chỉ ra dữ liệu nào yêu cầu **tính toàn vẹn** vượt trội, dữ liệu nào có thể tái tạo và dữ liệu nào cần che/giảm thu thập.
-3. Chọn một tài sản mission-critical và mô tả các phụ thuộc, hành động ghi, điểm xuất, mục đích, mục tiêu khôi phục cần BIA và đường retention/xóa.
-4. Đề xuất hai tình huống kiểm thử integrity, hai tình huống kiểm thử phục hồi và hai tình huống kiểm thử quyền/chia sẻ.
-5. Giải thích vì sao không thể suy ra thời hạn lưu hoặc RTO/RPO chỉ từ một nhãn.
+1. Classify relative **sensitivity** and **criticality** of A–F with justified criteria, not just label names.
+2. Identify which data needs exceptional **integrity**, which is rebuildable, and which needs masking/collection reduction.
+3. Pick one mission-critical asset and describe dependencies, write actions, export points, purposes, recovery targets needing BIA, and retention/deletion paths.
+4. Propose two integrity test scenarios, two recovery test scenarios, and two access/sharing test scenarios.
+5. Explain why retention durations or RTO/RPO cannot be deduced from a single label.
 
-### Gợi ý đáp án
+### Suggested answer guide
 
-| Tài sản | Nhận định minh họa | Hướng bảo vệ |
-| --- | --- | --- |
-| **A — Giá công khai** | Nhạy cảm thấp nhưng có thể mission-critical cho checkout | Kiểm soát thay đổi, phê duyệt phát hành, checksum/version và phương án fallback |
-| **B — Payment ledger** | Có thể vừa nhạy cảm cao vừa mission-critical | Giới hạn quyền ghi/sửa, idempotency, audit, đối soát, bảo vệ và kiểm thử phục hồi |
-| **C — Ảnh định danh** | Nhạy cảm cao; mức mission-critical tùy thời điểm và nghiệp vụ xác minh | Masking, giới hạn người xem/xuất, giảm lưu bản gốc, retention theo mục đích/nghĩa vụ |
-| **D — Biểu đồ tuần** | Có thể không mission-critical nếu tái tạo kịp thời; vẫn có thể chứa thông tin cần bảo vệ | Gắn nguồn, version, quyền đọc và khả năng rebuild |
-| **E — Tồn kho** | Có thể mission-critical vì ảnh hưởng nhận đơn | Kiểm tra consistency, điều kiện ghi, độ tươi, rollback/reconciliation |
-| **F — Support logs** | Có nguy cơ chứa secret/PII; một số audit record có thể cần toàn vẹn cao | Sanitization tại nguồn, giới hạn truy cập, bảo vệ audit, retention riêng và xử lý log đã ghi sai |
+| Asset | Illustrative assessment | Protection direction |
+|---|---|---|
+| **A — Public prices** | Low sensitivity yet potentially mission-critical for checkout | Change controls, release approval, checksum/versioning, fallback plans |
+| **B — Payment ledger** | Potentially both high sensitivity and mission-critical | Restrict write/edit rights, idempotency, auditing, reconciliation, recovery protection & tests |
+| **C — Identity images** | High sensitivity; mission-criticality depends on verification timing and workflow | Masking, limit viewers/exports, reduce raw storage, purpose/obligation-based retention |
+| **D — Weekly chart** | Likely non-critical if timely rebuildable; may still hold protected business info | Track source, version, read permissions, rebuild capability |
+| **E — Inventory state** | Potentially mission-critical as it governs order intake | Consistency checks, write conditions, freshness, rollback/reconciliation |
+| **F — Support logs** | Risk of holding secrets/PII; certain audit records may need high integrity | Source sanitization, restricted access, audit protection, separate retention, remediate past bad logs |
 
-**Ví dụ cho B:** xác định business owner là bộ phận phụ trách giao dịch, nguồn chân lý là ledger, phụ thuộc là payment service và reconciliation; event/report là dữ liệu dẫn xuất. Đánh giá BIA để xác định mức mất cập nhật và thời gian gián đoạn chấp nhận được, rồi chọn RPO/RTO và kiểm thử thực tế. Các lệnh ghi/đảo bút toán cần được phân quyền và audit; báo cáo chỉ xuất những trường cần thiết; retention tuân theo mục đích và nghĩa vụ được duyệt.
+**Example for B:** identify business owner as transactions operations, source of truth as the ledger, dependencies as payment service and reconciliation; events/reports are derived data. Run BIA to determine tolerable update loss and outage window, then choose RPO/RTO and test practically. Write/reversal commands need permissions and audits; reports output only needed fields; retention follows approved purpose and obligations.
 
-**Integrity tests:** gửi lại cùng request để kiểm tra chống ghi trùng; chèn sự kiện đến sai thứ tự hoặc bản ghi thiếu để kiểm tra đối soát. **Recovery tests:** khôi phục từ backup độc lập sau xóa sai; diễn tập mất node và xác minh dữ liệu sau failover. **Access tests:** người chỉ có quyền xem bị chặn sửa ledger; job BI chỉ nhận dữ liệu tổng hợp đã được cho phép, không nhận thông tin dư.
+**Integrity tests:** resend identical requests to verify deduplication; inject out-of-order events or missing records to test reconciliation. **Recovery tests:** restore from independent backup after accidental deletion; simulate node loss and verify data post-failover. **Access tests:** read-only user blocked from altering ledger; BI job receives only approved aggregates without extra fields.
 
-**Vì sao cần hai quyết định riêng?** Criticality/BIA xác định dữ liệu quan trọng tới mức nào và cần phục hồi ra sao. Retention xác định dữ liệu được lưu vì mục đích/nghĩa vụ gì và trong điều kiện nào. Nhãn không thể thay thế hai phân tích này.
+**Why two separate decisions?** Criticality/BIA determines how vital data is and how it must recover. Retention determines why and under what conditions data is stored. No single label replaces both analyses.
 
-## Ghi nhớ
+## Key takeaways
 
-**Mission-critical data là dữ liệu có tác động lớn tới hoạt động cốt lõi khi mất, sai hoặc không sẵn sàng.** Cần xác định mức trọng yếu bằng **BIA và phụ thuộc nghiệp vụ**, sau đó kết hợp với **nhãn bí mật, mục đích xử lý, quyền truy cập, toàn vẹn, khả năng phục hồi, retention và xóa dữ liệu**. Kiểm soát tốt không chỉ giữ dịch vụ hoạt động mà còn bảo đảm dữ liệu đúng, có thể đối soát, khôi phục và được sử dụng đúng phạm vi. Phân loại và tối thiểu hóa phải bao phủ cả nguồn, bản dẫn xuất, processor, log, backup và dữ liệu kiểm thử.
+**Mission-critical data carries major impact on core operations if lost, corrupted, or unavailable.** Criticality must be determined via **BIA and business dependencies**, then combined with **confidentiality labels, processing purposes, access controls, integrity, recoverability, retention, and deletion**. Sound controls do not merely keep services running—they ensure data stays accurate, reconcilable, recoverable, and used within scope. Classification and minimization must cover sources, derived outputs, processors, logs, backups, and test data.

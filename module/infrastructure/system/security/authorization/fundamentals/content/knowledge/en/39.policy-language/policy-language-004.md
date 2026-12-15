@@ -1,41 +1,41 @@
-# Resource matcher: so khớp tài nguyên trong ngôn ngữ chính sách phân quyền
+# Resource Matcher: Matching Resources in an Authorization Policy Language
 
-Khi viết một quy tắc “biên tập viên được sửa tài liệu trong dự án của mình”, phần khó không chỉ là kiểm tra vai trò `editor`. Hệ thống phải xác định **“tài liệu nào?”**, tài liệu thuộc **tenant, dự án và phạm vi tài nguyên nào**, rồi so khớp chính xác với selector mà chính sách mô tả. Một bộ so khớp sai có thể làm người dùng đọc tài liệu của tenant khác, sửa đối tượng ngoài phạm vi hoặc kế thừa quyền từ một thư mục không liên quan.
+When writing a rule like "editors may edit documents in their own project," the hard part is not only checking the `editor` role. The system must determine **"which document?"**, which **tenant, project, and resource scope** the document belongs to, and then match it accurately against the selector described by the policy. A flawed matcher can let users read another tenant's documents, edit out-of-scope objects, or inherit permissions from an unrelated folder.
 
-**Resource matcher** là thành phần đánh giá xem **một tài nguyên đã được xác minh** có nằm trong tập tài nguyên mà một quy tắc chính sách nhắm đến hay không. Kết quả matching là điều kiện đầu vào của quyết định authorization, **không phải sự cho phép truy cập tự thân**.
+A **resource matcher** is the component that evaluates whether **a verified resource** belongs to the resource set targeted by a policy rule. A match result is an input condition to the authorization decision, **not an access grant by itself**.
 
-Bài thuộc chương **Policy language** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Người học áp dụng mô hình **subject – action – resource – context**, phân biệt xác thực với phân quyền, kết hợp RBAC/ABAC, quyền cấp đối tượng và tenant, cưỡng chế phía server, kiểm toán và kiểm thử các đường vượt quyền như IDOR/BOLA.
+This lesson belongs to the **Policy language** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Learners apply the **subject – action – resource – context** model, distinguish authentication from authorization, combine RBAC/ABAC, object-level permissions, and tenants, enforce on the server, audit, and test bypass paths such as IDOR/BOLA.
 
-## 1. Bài toán: một quy tắc có thể “khớp” nhầm tài nguyên
+## 1. The Problem: A Rule Can "Match" the Wrong Resource
 
-Một hệ thống quản lý tài liệu có dữ liệu:
+A document management system contains the following data:
 
-| Tài nguyên | Tenant | Dự án | Owner | Trạng thái |
+| Resource | Tenant | Project | Owner | Status |
 |---|---|---|---|---|
-| `doc-101` | `tenant-A` | `project-8` | An | draft |
-| `doc-102` | `tenant-A` | `project-9` | Bình | draft |
-| `doc-103` | `tenant-B` | `project-8` | Cường | draft |
+| `doc-101` | `tenant-A` | `project-8` | Alice | draft |
+| `doc-102` | `tenant-A` | `project-9` | Bob | draft |
+| `doc-103` | `tenant-B` | `project-8` | Charlie | draft |
 
-Chính sách cần cho phép editor của `project-8` trong `tenant-A` sửa bản nháp do họ sở hữu. Nếu matcher chỉ so sánh:
+The policy needs to allow editors of `project-8` in `tenant-A` to edit drafts they own. If the matcher only compares:
 
 ~~~typescript
-// Sai: projectId có thể trùng giữa tenant.
+// Wrong: projectId may collide across tenants.
 return resource.projectId === "project-8";
 ~~~
 
-thì `doc-103` ở tenant B cũng có vẻ khớp. Nếu matcher chỉ dựa vào URL `/tenants/tenant-A/documents/doc-103`, một tài liệu thật thuộc B có thể bị gán sai phạm vi A. Nếu matcher coi mọi chuỗi có tiền tố `/projects/8` là dự án 8, nó có thể khớp nhầm `/projects/80`.
+then `doc-103` in tenant B also appears to match. If the matcher relies solely on the URL `/tenants/tenant-A/documents/doc-103`, a resource actually belonging to B could be misassigned to scope A. If the matcher treats any string prefixed with `/projects/8` as project 8, it can mistakenly match `/projects/80`.
 
-Các sai sót này xảy ra **trước cả khi đánh giá role**. Dù hệ thống có kiểm tra `editor`, sai tập tài nguyên đồng nghĩa sai giới hạn quyền.
+These errors occur **even before evaluating roles**. Even if the system checks `editor`, matching the wrong resource set means enforcing the wrong permission boundary.
 
-Ba câu hỏi cần tách rõ:
+Three questions must be kept separate:
 
-1. **Resource resolution:** request đang chỉ tới tài nguyên nào *trong dữ liệu thật*?
-2. **Resource matching:** tài nguyên đó có nằm trong tập mà rule nhắm tới không?
-3. **Authorization decision:** chủ thể có quyền thực hiện action trên tài nguyên đã khớp theo toàn bộ RBAC/ABAC/context không?
+1. **Resource resolution:** which resource *in actual data* does the request refer to?
+2. **Resource matching:** does that resource belong to the set targeted by the rule?
+3. **Authorization decision:** is the subject authorized to perform the action on the matched resource under full RBAC/ABAC/context?
 
-## 2. Hợp đồng của một resource matcher
+## 2. Contract of a Resource Matcher
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 match(selector, trustedResource, trustedContext) -> true | false
@@ -44,51 +44,51 @@ authorize(subject, action, trustedResource, trustedContext, policies)
     -> ALLOW | DENY
 ~~~
 
-`selector` mô tả tập tài nguyên của một quy tắc (ví dụ “các document trực thuộc project-8 ở tenant-A”). `trustedResource` là descriptor được **server lấy từ nguồn có thẩm quyền**. `trustedContext` chứa tenant và các thuộc tính ngữ cảnh đã được xác minh.
+`selector` describes the target resource set of a rule (e.g., "documents directly under project-8 in tenant-A"). `trustedResource` is a descriptor **fetched by the server from an authoritative source**. `trustedContext` holds the verified tenant and context attributes.
 
-### Các thành phần của descriptor
+### Components of a Descriptor
 
-| Trường | Ví dụ | Nguồn |
+| Field | Example | Source |
 |---|---|---|
-| `type` | `document` | Loại thực thể từ domain/repository |
-| `id` | `doc-101` | ID canonical từ bản ghi |
-| `tenantId` | `tenant-A` | Khóa ngoại/ràng buộc sở hữu trong DB |
-| `projectId` | `project-8` | Quan hệ từ bản ghi, có kiểm tra tenant |
-| `ownerId` | `user-An` | Cột owner hoặc quan hệ ACL |
-| `status` | `draft` | Trạng thái hiện hành |
-| `classification` | `internal` | Thuộc tính ABAC được quản lý |
-| `version` | `9` | Phiên bản dữ liệu để phát hiện thay đổi |
+| `type` | `document` | Entity type from domain/repository |
+| `id` | `doc-101` | Canonical ID from the record |
+| `tenantId` | `tenant-A` | Foreign key / ownership constraint in DB |
+| `projectId` | `project-8` | Relationship from record, tenant-checked |
+| `ownerId` | `user-Alice` | Owner column or ACL relationship |
+| `status` | `draft` | Current status |
+| `classification` | `internal` | Governed ABAC attribute |
+| `version` | `9` | Data version to detect changes |
 
-**ID do client gửi chỉ là đầu vào tra cứu**, không phải descriptor đáng tin. Client không được tự khai `tenantId`, `ownerId`, `projectId`, `classification` rồi khiến matcher tin vào các giá trị đó.
+**Client-supplied IDs are only lookup inputs**, not trusted descriptors. Clients must not self-assert `tenantId`, `ownerId`, `projectId`, or `classification` and make the matcher trust those values.
 
-Một resource matcher tốt cần:
+A solid resource matcher should have:
 
-- **Tính xác định:** cùng selector, descriptor và context đã chuẩn hóa cho cùng kết quả.
-- **Rõ phạm vi:** matching chính xác tenant, loại và quan hệ tài nguyên.
-- **Không mở quyền mặc định:** trường thiếu, giá trị không hợp lệ hoặc selector không được hỗ trợ → không khớp / deny.
-- **Không tác dụng phụ:** matcher không thay đổi role, không đọc tài nguyên ngoài quyền chỉ để đoán kết quả.
-- **Dễ kiểm thử:** mỗi loại selector có tập ca dương/âm, kể cả đối tượng khác tenant.
-- **Khả năng giải thích:** có `matcherId`/phiên bản quy tắc để audit quyết định, không cần đưa thông tin nhạy cảm cho client.
+- **Determinism:** the same normalized selector, descriptor, and context produce the same result.
+- **Explicit scope:** accurately matches tenant, type, and resource relationships.
+- **No default grant:** missing fields, invalid values, or unsupported selectors → no match / deny.
+- **No side effects:** the matcher does not mutate roles or read unauthorized resources just to guess results.
+- **Testability:** each selector kind has positive/negative test cases, including cross-tenant objects.
+- **Explainability:** includes `matcherId`/rule version to audit decisions without leaking sensitive info to clients.
 
-## 3. Các loại selector thường gặp
+## 3. Common Selector Types
 
-| Kiểu matcher | Ý nghĩa | Ví dụ | Điều kiện bắt buộc |
+| Matcher Type | Meaning | Example | Mandatory Conditions |
 |---|---|---|---|
-| **Exact** | Một tài nguyên cụ thể | `document:doc-101` | Type, ID và tenant đều đúng |
-| **Type-wide** | Tất cả tài nguyên một loại trong phạm vi hợp lệ | Tài liệu của tenant A | Tenant và quyền cấp đối tượng vẫn phải xét |
-| **Project scope** | Tài liệu thuộc dự án cụ thể | `tenant-A / project-8 / documents` | Quan hệ project–tenant được xác minh |
-| **Hierarchy/subtree** | Tài nguyên nằm dưới nút cha | File trong folder-7 và con cháu | Quan hệ tổ tiên được xác minh, không dùng tiền tố chuỗi |
-| **Attribute selector** | Tập tài nguyên thỏa thuộc tính ABAC | `classification=internal` | Thuộc tính lấy từ nguồn đáng tin |
-| **Owner selector** | Các tài nguyên do một subject sở hữu | `ownerId=actorId` | Cả actor và owner đều được xác minh |
-| **ACL relation** | Có quan hệ chia sẻ trực tiếp hoặc qua group | User thuộc nhóm được cấp quyền | Quan hệ và trạng thái nhóm phải còn hiệu lực |
+| **Exact** | One specific resource | `document:doc-101` | Type, ID, and tenant must all match |
+| **Type-wide** | All resources of a type in a valid scope | Tenant A's documents | Tenant and object-level permissions still evaluated |
+| **Project scope** | Documents belonging to a specific project | `tenant-A / project-8 / documents` | Project–tenant relationship verified |
+| **Hierarchy/subtree** | Resources under a parent node | Files in folder-7 and descendants | Ancestry relationship verified; never use string prefixes |
+| **Attribute selector** | Resource set satisfying ABAC attribute | `classification=internal` | Attributes fetched from trusted sources |
+| **Owner selector** | Resources owned by a subject | `ownerId=actorId` | Both actor and owner verified |
+| **ACL relation** | Direct sharing or via group | User belongs to granted group | Relationship and group status must still be active |
 
-Một quy tắc chính sách có thể dùng nhiều matcher cùng lúc. Ví dụ, `project-8` chỉ khớp các tài liệu trong tenant A, đồng thời điều kiện action `document.update` yêu cầu tài liệu còn ở trạng thái draft và người dùng là owner.
+A single policy rule can use multiple matchers together. For instance, `project-8` matches only documents in tenant A, while the `document.update` action condition requires the document to still be in draft state and the user to be the owner.
 
-**Resource match không thay thế subject match và action match.** Một rule khớp đúng tài liệu nhưng sai action hoặc user không có role phù hợp vẫn phải trả DENY.
+**Resource match does not replace subject match and action match.** A rule matching the right document but with the wrong action or an unprivileged user must still return DENY.
 
-## 4. Thiết kế một ngôn ngữ selector có semantics rõ ràng
+## 4. Designing a Selector Language with Clear Semantics
 
-Giả sử ta định nghĩa một DSL dạng JSON minh họa. Đây là **cú pháp thiết kế của bài học**, không phải cú pháp có sẵn của Rego, Cedar hoặc một engine cụ thể:
+Suppose we define an illustrative JSON-based DSL. This is **syntax designed for this lesson**, not built-in syntax of Rego, Cedar, or a specific engine:
 
 ~~~json
 {
@@ -111,53 +111,53 @@ Giả sử ta định nghĩa một DSL dạng JSON minh họa. Đây là **cú p
 }
 ~~~
 
-Chuỗi `$verifiedTenantId` là biến **được engine resolve từ trusted context**, không phải nội dung mà HTTP client được quyền đưa vào để đổi tenant. Engine cần validate schema, các kiểu enum, tên biến và nơi resolve trước khi đánh giá.
+The string `$verifiedTenantId` is a variable **resolved by the engine from trusted context**, not content an HTTP client can inject to switch tenants. The engine must validate schemas, enum types, variable names, and resolution sources before evaluation.
 
-Một DSL phải xác định rõ:
+A DSL must clearly specify:
 
-1. **Định dạng ID:** ID canonical hay alias, phân biệt chữ hoa/thường ra sao?
-2. **Ý nghĩa phạm vi:** selector dự án bao gồm chỉ tài liệu trực tiếp hay cả dự án con?
-3. **Độ rộng của wildcard:** `*` khớp một đoạn hay nhiều cấp? Có khớp mọi tenant không?
-4. **Điều kiện kết hợp:** các điều kiện là AND hay OR?
-5. **Xử lý conflict:** DENY có ưu tiên trên ALLOW không? Rule nào được xét?
-6. **Khi thiếu thuộc tính:** không khớp, lỗi đánh giá hay deny? Không được suy đoán thành allow.
-7. **Nguồn dữ liệu:** thuộc tính nào lấy từ database, từ session, từ policy?
-8. **Version:** policy và resource thay đổi ảnh hưởng đến một quyết định đã cache như thế nào?
+1. **ID format:** canonical IDs or aliases, and how case sensitivity is handled?
+2. **Scope meaning:** does a project selector include only direct documents or also sub-projects?
+3. **Wildcard breadth:** does `*` match one segment or multiple levels? Can it ever match all tenants?
+4. **Condition combination:** are conditions ANDed or ORed?
+5. **Conflict handling:** does DENY override ALLOW? Which rules are evaluated?
+6. **Missing attributes:** no match, evaluation error, or deny? Never guess allow.
+7. **Data provenance:** which attributes come from the database, the session, or the policy?
+8. **Versioning:** how do policy and resource changes affect cached decisions?
 
-Các thông số này cần được tài liệu hóa và kiểm thử. “Trông giống glob” không đủ để trở thành định nghĩa bảo mật.
+These parameters must be documented and tested. "Looks like a glob" is not enough to be a security definition.
 
-### Phạm vi cụ thể và wildcard
+### Specific Scope and Wildcards
 
-Các ví dụ dưới đây chỉ minh họa selector:
+The examples below illustrate selectors only:
 
 ~~~text
-tenant-A/document/doc-101           # Một tài liệu cụ thể
-tenant-A/project/project-8/document/* # Tài liệu trực thuộc dự án 8
-tenant-A/folder/folder-7/**          # Tài nguyên mọi cấp bên dưới folder 7
-*/document/*                         # Rất rộng: không nên mặc định cho phép
+tenant-A/document/doc-101             # One specific document
+tenant-A/project/project-8/document/* # Documents directly under project 8
+tenant-A/folder/folder-7/**           # Resources at all levels under folder 7
+*/document/*                          # Very broad: should not be permitted by default
 ~~~
 
-Nếu thiết kế dùng cú pháp này, hãy quy định `*` khớp **một thành phần** và `**` khớp **nhiều thành phần**, đồng thời yêu cầu tenant vẫn được xác minh ở lớp ngoài. Không áp dụng những chuỗi trên trực tiếp lên URL thô bằng một regex tự phát. Một wildcard có thể hợp lệ cho hệ thống nội bộ, nhưng **không được tự tạo quyền cross-tenant**; quyền toàn hệ thống cần policy riêng, được review và audit.
+If a design uses this syntax, specify that `*` matches **one segment** and `**` matches **multiple segments**, while requiring the tenant to still be verified at an outer layer. Never apply such patterns directly to raw URLs using ad-hoc regexes. Wildcards may be valid internally, but **must not implicitly create cross-tenant rights**; system-wide access needs dedicated policies that are reviewed and audited.
 
-## 5. Không dùng URL string làm nguồn sự thật của resource
+## 5. Never Use URL Strings as the Source of Truth for Resources
 
-Một API:
+An API endpoint:
 
 ~~~http
 GET /tenants/tenant-A/projects/project-8/documents/doc-101
 ~~~
 
-có thể được router parse thành `requestedTenantId`, `requestedProjectId` và `requestedDocumentId`. Nhưng **chính database** mới có thể xác nhận:
+might be parsed by the router into `requestedTenantId`, `requestedProjectId`, and `requestedDocumentId`. However, **the database itself** must confirm:
 
-- `doc-101` thực sự thuộc tenant nào?
-- Nó có thuộc `project-8` không?
-- Dự án `project-8` có thuộc tenant A không?
-- Bản ghi có bị di chuyển hoặc xóa sau lần request trước không?
+- Which tenant does `doc-101` actually belong to?
+- Does it belong to `project-8`?
+- Does `project-8` belong to tenant A?
+- Was the record moved or deleted since the previous request?
 
-Cách làm không an toàn:
+Unsafe approach:
 
 ~~~typescript
-// Sai: dùng chính các thuộc tính do request khai làm descriptor.
+// Wrong: uses request-claimed attributes directly as the descriptor.
 const resource = {
   id: request.params.documentId,
   tenantId: request.params.tenantId,
@@ -166,42 +166,42 @@ const resource = {
 if (matchResource(selector, resource)) return readRawDocument();
 ~~~
 
-Cách làm phù hợp:
+Appropriate approach:
 
-1. Lấy ID/path từ request như **query input**, validate định dạng.
-2. Xác thực principal và tenant context.
-3. Resolve tài nguyên bằng repository có **tenant scope**, kiểm tra quan hệ project/parent.
-4. Trả descriptor canonical từ database hoặc `null`.
-5. Matcher đánh giá descriptor đó trong context đã xác minh.
-6. PEP kiểm tra role, action, owner/ACL/ABAC; chỉ sau đó mới trả dữ liệu hoặc thao tác.
-7. Khi ghi dữ liệu, kiểm tra tenant/owner/version trong câu lệnh cập nhật để tránh TOCTOU.
+1. Take ID/path from the request as **query input** and validate its format.
+2. Authenticate the principal and tenant context.
+3. Resolve the resource via a **tenant-scoped** repository, verifying project/parent relationships.
+4. Return the canonical descriptor from the database or `null`.
+5. The matcher evaluates that descriptor within the verified context.
+6. The PEP checks role, action, owner/ACL/ABAC; only then does it return data or execute.
+7. When writing data, verify tenant/owner/version in the update statement to prevent TOCTOU.
 
-Với tài nguyên private, resolver có thể chủ ý không phân biệt “không tồn tại” và “không được thấy”; API trả 404 cho cả hai theo chính sách che giấu. **Đừng chạy thêm truy vấn không giới hạn tenant chỉ để cho một thông báo lỗi chính xác hơn**, vì chính truy vấn hoặc log có thể làm lộ sự tồn tại của đối tượng.
+For private resources, the resolver may intentionally avoid distinguishing "does not exist" from "not visible"; the API returns 404 for both under a concealment policy. **Do not run an extra unscoped query just to return a more specific error message**, as that query or its logs could leak the object's existence.
 
-## 6. Canonicalization: tránh so khớp sai vì biểu diễn khác nhau
+## 6. Canonicalization: Avoiding Mismatches from Different Representations
 
-Tài nguyên có thể được tham chiếu bằng UUID, integer ID, slug, đường dẫn URL hoặc alias. Hai chuỗi nhìn giống nhau chưa chắc là cùng đối tượng; hai chuỗi khác nhau cũng có thể resolve về một tài nguyên.
+Resources may be referenced by UUID, integer ID, slug, URL path, or alias. Two strings that look similar are not necessarily the same object; two different strings may also resolve to the same resource.
 
-Những ca cần xử lý:
+Cases to handle:
 
-| Input / tình huống | Nguy cơ | Biện pháp |
+| Input / Situation | Risk | Mitigation |
 |---|---|---|
-| `/projects/8` và `/projects/80` | Dùng `startsWith` làm khớp nhầm | So sánh theo segment hoặc ID quan hệ |
-| `/folder/a/../b` | Path traversal thay phạm vi | Canonicalize trước, từ chối path bất hợp lệ |
-| `%2F` hoặc double-encoded slash | Router/authorization xử lý khác nhau | Decode một lần theo quy ước, reject biểu diễn mơ hồ |
-| Uppercase/lowercase ở slug | Một lớp so khớp khác lớp truy vấn | Canonical ID, định nghĩa quy tắc case nhất quán |
-| Unicode normalization | Hai biểu diễn tên trông giống nhau | Chuẩn hóa tên nếu dùng; không dùng tên thay ID khi có thể |
-| ID có leading zero | `007` khác `7` ở tầng nào? | Định nghĩa kiểu và dạng canonical |
-| Tenant slug đổi hoặc tái sử dụng | Alias trỏ đối tượng khác theo thời gian | Dùng tenant ID ổn định từ database |
-| Đường dẫn có separator không đồng nhất | Matcher path cho phép nhưng storage hiểu khác | Parser và schema dùng chung, không ghép path tùy ý |
+| `/projects/8` and `/projects/80` | Using `startsWith` causes false matches | Compare by segment or relational ID |
+| `/folder/a/../b` | Path traversal shifts scope | Canonicalize first; reject invalid paths |
+| `%2F` or double-encoded slash | Router and authorization interpret differently | Decode once per convention; reject ambiguous encodings |
+| Uppercase/lowercase in slugs | Matching layer differs from query layer | Canonical IDs; define consistent case rules |
+| Unicode normalization | Two visually identical representations | Normalize names if used; avoid names as IDs when possible |
+| IDs with leading zeros | Does `007` differ from `7` at some layer? | Define canonical type and form |
+| Tenant slug changed or reused | Alias points to different object over time | Use immutable tenant IDs from the database |
+| Paths with inconsistent separators | Path matcher allows what storage interprets differently | Shared parser and schema; no ad-hoc path concatenation |
 
-**Không nên tự xây một bộ “normalize tất cả string” quá mạnh.** Canonicalization phải khớp semantics của router, storage và domain. Ví dụ tên file có thể phân biệt hoa/thường trong hệ thống này nhưng không trong hệ thống khác; tự lowercase có thể tạo va chạm mới.
+**Do not build an overly aggressive "normalize every string" pass.** Canonicalization must match the semantics of the router, storage, and domain. For example, filenames may be case-sensitive in one system and case-insensitive in another; blindly lowercasing can create new collisions.
 
-Tốt nhất: dùng **ID opaque, bất biến, gắn type và tenant**, rồi lấy quan hệ có thẩm quyền từ database. Khi phải hỗ trợ path matcher, parse ra các segment đã chuẩn hóa, kiểm tra tính hợp lệ và so sánh theo segment, không so theo string prefix.
+Best practice: use **opaque, immutable IDs typed and bound to tenants**, retrieving authoritative relationships from the database. When path matchers must be supported, parse into normalized segments, validate syntax, and match segment-by-segment rather than by string prefix.
 
-## 7. Ví dụ TypeScript: matcher tách khỏi authorization decision
+## 7. TypeScript Example: Separating the Matcher from the Authorization Decision
 
-Ví dụ sau mô tả ba kiểu selector: tài liệu cụ thể, tất cả tài liệu của một tenant, và tài liệu **trực tiếp** thuộc một dự án trong tenant. Không có parser glob và không suy đoán phân cấp qua chuỗi tên. Mã minh họa có thể dùng làm hợp đồng domain, các bước resolve database và authentication vẫn phải được triển khai riêng.
+The following example models three selector types: a specific document, all documents in a tenant, and documents **directly** belonging to a project in a tenant. There is no glob parser and no guessing hierarchy via name strings. This illustrative code can serve as a domain contract, while database resolution and authentication steps must still be implemented separately.
 
 ~~~typescript
 type ResourceType = "document" | "project";
@@ -216,7 +216,7 @@ type TrustedResource = {
 };
 
 type VerifiedContext = {
-  tenantId: string; // Server xác minh từ membership/authorization
+  tenantId: string; // Verified by server from membership/authorization
 };
 
 type ResourceSelector =
@@ -241,7 +241,7 @@ function matchResource(
   resource: TrustedResource,
   context: VerifiedContext
 ): boolean {
-  // Bất kỳ sai lệch tenant nào đều không khớp.
+  // Any tenant mismatch results in no match.
   if (selector.tenantId !== context.tenantId) return false;
   if (resource.tenantId !== context.tenantId) return false;
 
@@ -258,7 +258,7 @@ function matchResource(
              resource.projectId === selector.projectId;
 
     default: {
-      // Nếu có selector mới mà chưa triển khai, không ALLOW.
+      // If a new selector is unimplemented, never ALLOW.
       const exhaustive: never = selector;
       return false;
     }
@@ -266,17 +266,17 @@ function matchResource(
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- Mọi nhánh dùng **tenant đã xác minh**. Selector chứa `tenantId` là dữ liệu cấu hình policy đã validate, không được nhận trực tiếp từ client.
-- `exact` yêu cầu cả loại và ID; cùng chuỗi ID nhưng khác loại tài nguyên không được coi là một.
-- `projectDocuments` khớp document có `projectId` được database xác nhận; **không** mặc nhiên bao gồm dự án con.
-- Matcher chỉ trả boolean; không tự cấp quyền cho actor. Nếu `resource` do client giả mạo, hàm vẫn có thể trả true, nên trusted input là yêu cầu của kiến trúc.
-- Trường không rõ/selector không được hỗ trợ phải không khớp hoặc được validator từ chối trước khi lưu policy.
+- Every branch uses the **verified tenant**. A selector containing `tenantId` is validated policy configuration data, never taken directly from clients.
+- `exact` requires both type and ID; the same ID string across different resource types is not treated as the same.
+- `projectDocuments` matches documents whose `projectId` is confirmed by the database; it does **not** implicitly include sub-projects.
+- The matcher returns only a boolean; it does not grant permission to an actor on its own. If `resource` is forged by a client, the function could still return true, so trusted inputs are an architectural requirement.
+- Unknown fields / unsupported selectors must fail to match or be rejected by a validator before saving policies.
 
-### Kết hợp RBAC/ABAC và ưu tiên DENY
+### Combining RBAC/ABAC and DENY Precedence
 
-Giả sử ta có các rule policy đã được kiểm tra cấu trúc:
+Suppose we have structurally validated policy rules:
 
 ~~~typescript
 type Membership = {
@@ -286,7 +286,7 @@ type Membership = {
   role: "reader" | "editor" | "admin";
 };
 
-type Subject = { userId: string }; // Từ session đã xác thực
+type Subject = { userId: string }; // From authenticated session
 
 type Action = "document.read" | "document.update";
 
@@ -337,9 +337,9 @@ function decide(
 }
 ~~~
 
-Đây là một **quy ước kết hợp minh họa: DENY-overrides, default DENY**. Nếu một DENY rule có điều kiện thỏa, nó phủ định các ALLOW rule; thiếu ALLOW hợp lệ cũng trả DENY. Mọi rule còn cần schema/registry được bảo vệ khỏi chỉnh sửa trái phép và review các thay đổi mở rộng quyền.
+This is an **illustrative combining convention: DENY-overrides, default DENY**. If a DENY rule's condition holds, it overrides ALLOW rules; lacking a valid ALLOW also returns DENY. Rules also require a schema/registry protected against unauthorized modification and review of permission-expanding changes.
 
-Ví dụ chính sách:
+Example policy:
 
 ~~~typescript
 const rules: Rule[] = [
@@ -376,13 +376,13 @@ const rules: Rule[] = [
 ];
 ~~~
 
-Nếu editor An truy cập `doc-101` (draft, project-8, owner An, tenant A), rule cho phép update. `doc-102` thuộc project-9 **không khớp**. `doc-103` thuộc tenant B **không khớp**. Một tài liệu đã archived sẽ bị deny khi update, kể cả nếu rule ALLOW rộng hơn vô tình được thêm sau này.
+If editor Alice accesses `doc-101` (draft, project-8, owner Alice, tenant A), the rule allows the update. `doc-102` in project-9 **does not match**. `doc-103` in tenant B **does not match**. An archived document will be denied on update even if a broader ALLOW rule is accidentally added later.
 
-Lưu ý: rule minh họa cho `allow-admin-read` không nói rằng editor được đọc hay document có thể publish. Đừng suy diễn chức năng không có trong policy; sản phẩm thực phải định nghĩa đầy đủ actions và fixtures tương ứng.
+Note: the illustrative rule for `allow-admin-read` does not imply editors can read or documents can be published. Never infer functionality absent from the policy; real products must define complete actions and corresponding fixtures.
 
-## 8. Matcher với tài nguyên phân cấp và quyền kế thừa
+## 8. Matchers with Hierarchical Resources and Inherited Permissions
 
-Tài nguyên thực tế có thể tạo cây:
+Real-world resources can form a tree:
 
 ~~~text
 Tenant A
@@ -395,21 +395,21 @@ Tenant A
         └── Document 110
 ~~~
 
-Nếu policy cấp quyền đọc toàn bộ **subtree của Folder 7**, nó cần khớp `Document 101`, `Folder 9`, `Document 108` nhưng không khớp `Document 110`.
+If a policy grants read access to the entire **subtree of Folder 7**, it must match `Document 101`, `Folder 9`, and `Document 108`, but not `Document 110`.
 
-Các semantics khác nhau:
+Different semantics:
 
-| Selector | Khớp gì? | Không khớp gì? |
+| Selector | What Matches? | What Does Not Match? |
 |---|---|---|
-| `exact(folder-7)` | Chính folder-7 | Không tự khớp document bên trong |
-| `children(folder-7)` | Các node con trực tiếp | Node ở cấp cháu |
-| `descendants(folder-7)` | Mọi hậu duệ hợp lệ | Chính folder-7, trừ khi đặc tả thêm |
-| `subtree(folder-7)` | Folder-7 và hậu duệ | Node ngoài nhánh |
-| `projectDocuments(project-8)` | Tài liệu trực tiếp thuộc project-8 theo định nghĩa ví dụ | Không ngầm khớp folder con nếu chưa quy định |
+| `exact(folder-7)` | Folder-7 itself | Does not automatically match documents inside |
+| `children(folder-7)` | Direct child nodes | Grandchild-level nodes |
+| `descendants(folder-7)` | All valid descendants | Folder-7 itself, unless additionally specified |
+| `subtree(folder-7)` | Folder-7 and descendants | Nodes outside that branch |
+| `projectDocuments(project-8)` | Documents directly under project-8 per example definition | Does not implicitly match sub-folders unless specified |
 
-**Đừng dựa vào prefix `/folder/7`** để suy đoán quan hệ tổ tiên. Hãy dùng adjacency/closure table hoặc truy vấn quan hệ có tenant scope. Nếu có các bảng `folders(id, tenant_id, parent_id)`, `documents(folder_id, tenant_id)`, cần ràng buộc quan hệ parent–child thuộc cùng tenant ngay tại database khi có thể.
+**Do not rely on a `/folder/7` prefix** to guess ancestry relationships. Use an adjacency/closure table or tenant-scoped relational query. If tables `folders(id, tenant_id, parent_id)` and `documents(folder_id, tenant_id)` exist, enforce same-tenant parent–child constraints right in the database whenever possible.
 
-Ví dụ biểu diễn closure table:
+Example using a closure table:
 
 ~~~sql
 SELECT 1
@@ -424,20 +424,20 @@ WHERE c.tenant_id = $1
 LIMIT 1;
 ~~~
 
-Giả định `folder_closure` chỉ lưu những quan hệ ancestor/descendant hợp lệ, có khóa ngoại và ràng buộc tenant. Với đồ thị có nhiều cha hoặc alias, semantics cần được định nghĩa rõ: một node nằm dưới nhiều nhánh có thể nhận quyền từ nhiều nguồn, khiến quy tắc DENY/ALLOW và revocation phức tạp hơn.
+This assumes `folder_closure` stores only valid ancestor/descendant relationships with foreign keys and tenant constraints. For DAGs with multiple parents or aliases, semantics must be explicitly defined: a node under multiple branches could receive permissions from several sources, complicating DENY/ALLOW rules and revocation.
 
-Khi di chuyển tài liệu hoặc folder sang nhánh khác, **quyền kế thừa có thể đổi**. Cần cập nhật quan hệ và invalidation cache; không sử dụng snapshot ancestry cũ để cho phép truy cập sau khi di chuyển.
+When moving a document or folder to another branch, **inherited permissions can change**. Update relationships and invalidate caches; never use a stale ancestry snapshot to grant access after a move.
 
-## 9. Matching theo thuộc tính không được làm mất ranh giới tenant
+## 9. Attribute-Based Matching Must Not Lose Tenant Boundaries
 
-Một policy ABAC có thể nói: “`compliance-reviewer` được đọc tài liệu `classification=internal` thuộc phạm vi được giao”. Một matcher thuộc tính:
+An ABAC policy might say: "`compliance-reviewer` can read `classification=internal` documents within their assigned scope." An attribute matcher:
 
 ~~~text
 resource.type == "document"
 AND resource.classification == "internal"
 ~~~
 
-chỉ mô tả loại/nhãn dữ liệu, **không đảm bảo quyền tenant**. Phải kết hợp với điều kiện:
+describes only the data type/label and **does not guarantee tenant isolation**. It must be combined with:
 
 ~~~text
 resource.tenantId == verifiedTenantId
@@ -446,20 +446,20 @@ AND action == "document.read"
 AND actorHasPermission("document.read", resource, context)
 ~~~
 
-Bên cạnh classification còn có owner, region, trạng thái lưu giữ, nhãn bảo mật, nhóm được phép. Thuộc tính ABAC chỉ có ý nghĩa nếu đến từ nguồn đáng tin và cập nhật đúng lúc.
+Alongside classification, there are owner, region, retention state, security labels, and allowed groups. ABAC attributes are only meaningful if sourced reliably and kept up to date.
 
-**Tránh “đường tắt” ABAC:** nếu policy viết `department == "finance"`, không lấy `department` từ query `?department=finance`. Tương tự, không chấp nhận client tự đặt `resource.ownerId=me`, `isPublic=true` hoặc `tenantId` để làm matcher khớp.
+**Avoid ABAC "shortcuts":** if a policy states `department == "finance"`, never pull `department` from query `?department=finance`. Likewise, never accept client-set `resource.ownerId=me`, `isPublic=true`, or `tenantId` to satisfy a matcher.
 
-## 10. Query pushdown: không lọc sau khi đã xuất dữ liệu
+## 10. Query Pushdown: Never Filter After Exporting Data
 
-Một rule có selector theo project/tenant có thể cần áp dụng trên hàng nghìn bản ghi. Việc tải toàn bộ documents rồi chạy `matchResource` trong vòng lặp ở API có nguy cơ:
+A rule with a project/tenant selector might apply over thousands of records. Loading all documents and running `matchResource` in a loop at the API risks:
 
-- Dữ liệu ngoài quyền vào memory/cache/log trước khi lọc.
-- Phân trang trước khi lọc làm rò số lượng bản ghi hoặc trả kết quả thiếu.
-- Search/count/export dùng logic khác với get-by-id.
-- Hiệu năng tệ, dễ tạo đường bypass khi nhiều service.
+- Loading unauthorized data into memory/caches/logs before filtering.
+- Paginating prior to filtering, leaking record counts or returning incomplete pages.
+- Search/count/export using different logic from get-by-id.
+- Poor performance and bypass paths across multiple services.
 
-Giải pháp là chuyển điều kiện matcher thành **query scope tương đương** ở repository, được ràng buộc bằng tenant/member/action:
+The solution is pushing matcher conditions down into an **equivalent query scope** at the repository, constrained by tenant/member/action:
 
 ~~~sql
 SELECT d.id, d.title, d.status, d.owner_id
@@ -479,52 +479,52 @@ ORDER BY d.id
 LIMIT $4;
 ~~~
 
-Đây là **ví dụ về truy vấn đọc danh sách với policy minh họa riêng**; điều kiện role/status phải được đồng bộ với chính sách đọc thực tế trước khi sử dụng. Nó **không phải** bản dịch tương đương hoàn toàn của rule `document.update` phía trên. Đừng âm thầm dùng query read như một chứng cứ cho phép update.
+This is an **example of a list-read query for a specific illustrative policy**; role/status conditions must stay synchronized with the actual read policy before use. It is **not** an exact translation of the `document.update` rule above. Never silently use a read query as proof of update authorization.
 
-Đối với các policy phức tạp, cần một cơ chế thống nhất giữa PDP và SQL predicate (policy-to-query, row-level security hoặc repository method được kiểm thử tương đương). Nếu không chứng minh được tính tương đương, có thể giảm tính năng query hoặc thiết kế API chỉ truy cập tập tài nguyên đã xác minh, thay vì đưa dữ liệu vượt quyền ra khỏi database.
+For complex policies, maintain consistency between PDP and SQL predicates (policy-to-query, row-level security, or repository methods tested for equivalence). If equivalence cannot be proved, restrict query capabilities or design APIs to access only pre-verified resource sets rather than pulling unauthorized rows out of the database.
 
-**Count và export cũng phải có cùng tenant/resource scope.** Nếu user có thể xem 10 tài liệu nhưng API trả total=500 của tenant, count đã làm lộ thông tin. Với cursor pagination, thứ tự và cursor phải được xử lý trên tập kết quả đã phân quyền.
+**Counts and exports must share the same tenant/resource scope.** If a user can see 10 documents but the API returns the tenant's total=500, the count leaks information. With cursor pagination, ordering and cursors must operate strictly over the authorized result set.
 
-## 11. Cache và thời điểm hiệu lực của resource match
+## 11. Caching and Validity Window of Resource Matches
 
-Một matcher có thể được gọi rất nhiều lần; kết quả `match(project-8, doc-101)=true` dễ được cache. Nhưng sự thật phụ thuộc các quan hệ:
+A matcher can be called very frequently; results like `match(project-8, doc-101)=true` are tempting to cache. However, their truth depends on relationships:
 
-- Tài liệu được chuyển sang project-9.
-- Project bị chuyển tenant hoặc vô hiệu hóa.
-- Folder thay cha; quyền kế thừa đổi.
-- ACL/role của actor hoặc định nghĩa policy đổi.
-- Resource trạng thái archived và không còn đủ điều kiện.
-- Tenant membership của user bị thu hồi.
+- The document is moved to project-9.
+- The project moves tenants or is deactivated.
+- A folder changes parent; inherited permissions change.
+- The actor's ACL/role or policy definition changes.
+- The resource becomes archived and is no longer eligible.
+- The user's tenant membership is revoked.
 
-**Matcher cache** chỉ cache việc “resource thuộc tập tài nguyên này”, trong khi **decision cache** còn phụ thuộc subject/action/context. Hai loại phải được phân biệt và invalidation theo đúng dữ liệu ảnh hưởng.
+A **matcher cache** caches only "resource belongs to this resource set," whereas a **decision cache** also depends on subject/action/context. The two must be kept distinct and invalidated according to the data affecting each.
 
-| Cache entry | Phạm vi cần liên kết | Vấn đề nếu stale |
+| Cache Entry | Scope to Bind | Risk if Stale |
 |---|---|---|
-| `resourceId → tenant/project/parent` | Resource version, tenant/ancestry revision | Khớp sai tenant hoặc project sau khi di chuyển |
-| `selector + resource → bool` | Selector version + resource relationship version | Matching sai khi policy hoặc resource đổi |
-| `subject + action + resource → ALLOW` | Membership/role/policy/resource/context versions | Tiếp tục cấp quyền sau revoke |
-| Search/list theo project | Tenant, principal/permission scope, filter, revision | Lộ bản ghi hoặc count của người khác |
+| `resourceId → tenant/project/parent` | Resource version, tenant/ancestry revision | Matches wrong tenant or project after a move |
+| `selector + resource → bool` | Selector version + resource relationship version | Wrong matching when policy or resource changes |
+| `subject + action + resource → ALLOW` | Membership/role/policy/resource/context versions | Continues granting access after revocation |
+| Project-scoped search/list | Tenant, principal/permission scope, filter, revision | Leaks another user's records or counts |
 
-Không dùng TTL như bảo đảm thu hồi quyền **ngay lập tức**. Nếu high-risk action đòi hỏi quyền hiện hành, hãy đánh giá lại ở server tại thời điểm commit với điều kiện database thích hợp. Nếu không xác minh được tenant/thuộc tính/policy do cache hoặc PIP lỗi, **fail closed**.
+Never rely on TTL as a guarantee of **immediate** revocation. If a high-risk action requires up-to-date authorization, re-evaluate on the server at commit time with proper database constraints. If tenant/attributes/policy cannot be verified due to cache or PIP failure, **fail closed**.
 
-## 12. Reason, audit và mã HTTP khi selector không khớp
+## 12. Reasons, Auditing, and HTTP Codes When Selectors Do Not Match
 
-Không nên cho client biết tài liệu của tenant khác có tồn tại chỉ vì matcher không khớp. Một API có thể dùng:
+Clients should not learn that another tenant's document exists merely because a matcher failed to match. An API may use:
 
-- **401** nếu chưa có credential xác thực hợp lệ, kèm authentication challenge phù hợp.
-- **403** nếu caller đã xác thực nhưng không đủ quyền chức năng/action.
-- **404** nếu tài nguyên không thấy được hoặc không tồn tại và cần che sự tồn tại.
+- **401** when valid authentication credentials are missing, with an appropriate authentication challenge.
+- **403** when the caller is authenticated but lacks functional/action permissions.
+- **404** when the resource is not visible or does not exist and existence should be concealed.
 
-Nhưng đừng đồng nhất `matcher=false` với `TENANT_MISMATCH`: query có scope trả không hàng có thể vì ID không tồn tại, đối tượng không thuộc dự án, thiếu quyền hoặc bị xóa. Ghi mã trung tính như `RESOURCE_NOT_VISIBLE_OR_NOT_FOUND` khi chưa xác định chắc lý do.
+Do not equate `matcher=false` with `TENANT_MISMATCH`: a scoped query returning zero rows might mean the ID does not exist, the object is not in that project, permission is missing, or it was deleted. Record a neutral code like `RESOURCE_NOT_VISIBLE_OR_NOT_FOUND` when the exact cause is undetermined.
 
-Một decision/audit event được kiểm soát quyền đọc có thể gồm:
+An access-controlled decision/audit event may contain:
 
 ~~~json
 {
   "eventType": "authorization.decision",
   "decisionId": "dec_6102",
   "requestId": "req_718",
-  "subjectId": "user-An",
+  "subjectId": "user-Alice",
   "verifiedTenantId": "tenant-A",
   "action": "document.update",
   "resourceType": "document",
@@ -537,74 +537,74 @@ Một decision/audit event được kiểm soát quyền đọc có thể gồm:
 }
 ~~~
 
-Chỉ ghi `RESOURCE_OUT_OF_SCOPE` khi hệ thống có bằng chứng đáng tin cậy cho kết luận đó, đồng thời hạn chế quyền xem audit. `resourceReference` có thể cần che hoặc token hóa; không đưa raw token, password, cookie, OTP, policy secret hay response chứa dữ liệu riêng tư vào log.
+Record `RESOURCE_OUT_OF_SCOPE` only when there is reliable evidence for that conclusion, and restrict audit read access. `resourceReference` may need masking or tokenization; never put raw tokens, passwords, cookies, OTPs, policy secrets, or responses containing private data into logs.
 
-Nếu matcher hoặc PIP lỗi, phải phân biệt **evaluation error** với deny do policy bình thường; cả hai đều cần chặn truy cập nhưng không nên ghi sai nguyên nhân. Audit thuộc tính policy/matcher version để điều tra lỗi sau rollout.
+If the matcher or PIP fails, distinguish **evaluation error** from a normal policy deny; both must block access, but they should not misreport the cause. Audit policy/matcher versions to investigate issues after rollouts.
 
-## 13. Ma trận kiểm thử Resource matcher
+## 13. Resource Matcher Test Matrix
 
-Chuẩn bị ít nhất hai tenant, các dự án có ID giống nhau trong mỗi tenant, tài liệu thuộc nhiều project, owner khác nhau, và hai folder có đường dẫn dễ nhầm. Kiểm thử matcher cùng **PEP và repository**; unit test một hàm boolean không đủ phát hiện rò rỉ qua API.
+Prepare at least two tenants, projects with identical IDs in each tenant, documents across multiple projects, different owners, and two folders with easily confused paths. Test matchers alongside the **PEP and repository**; unit testing a boolean function alone is insufficient to catch API leaks.
 
-| Trường hợp | Resource match | Quyết định / kết quả mong đợi |
+| Case | Resource Match | Expected Decision / Outcome |
 |---|---|---|
-| `doc-101` thuộc tenant A, project-8, selector A/project-8 | **true** | ALLOW chỉ khi RBAC/ABAC/action cũng thỏa |
-| `doc-102` thuộc project-9, selector A/project-8 | **false** | DENY |
-| `doc-103` thuộc tenant B nhưng `projectId=project-8` | **false** | Không trả dữ liệu B |
-| Cùng chuỗi ID nhưng resource type khác | **false** với exact selector | Không nhầm document với project |
-| Actor không có membership active ở tenant A | Matcher có thể khớp resource A | Decision vẫn DENY |
-| Actor là reader, action `document.update` | Có thể khớp selector | Decision DENY vì role/action |
-| Editor A sửa draft do mình sở hữu trong project-8 | **true** | ALLOW theo policy ví dụ |
-| Editor A sửa draft của người khác trong project-8 | **true** | DENY do owner |
-| Admin A cập nhật tài liệu archived dù có ALLOW rule rộng | Có thể khớp selector | DENY theo rule hạn chế nếu áp dụng |
-| Selector exact thiếu tenant hoặc type | Không hợp lệ | Reject policy/schema hoặc fail closed |
-| Path `/projects/8` so với `/projects/80` | **false** | Không dùng string prefix |
-| Path có `..`, encoded slash hoặc duplicate separator | Bị validate/canonicalize theo quy ước | Không mở scope ngoài ý muốn |
-| Alias/slug tenant đổi nhưng canonical ID giữ nguyên | Dựa trên canonical ID | Không trộn dữ liệu tenant |
-| Chuyển tài liệu sang project khác sau lần đọc đầu | Matcher phải cập nhật | Cache cũ không cho phép sai |
-| Folder 7 có cháu Folder 9 chứa doc-108 | True cho subtree, false cho direct-child | Đúng semantics phân cấp |
-| Folder ở tenant khác có cùng tên/path | Không khớp | Không thừa kế quyền chéo tenant |
-| Query count/search trong project-8 | N/A, cần predicate tương đương | Chỉ đếm/trả bản ghi đúng phạm vi |
-| PDP/matcher nhận resource descriptor do client giả | Input bị chặn hoặc không được tin | Không bypass bằng owner/tenant giả |
-| PIP lỗi, thiếu thông tin tenant hoặc parent | Không đánh giá an toàn | Fail closed |
-| Rule DENY và ALLOW cùng áp dụng cho resource | Cả selector có thể khớp | DENY theo policy combine đã định |
-| Rule có action không khớp | Resource match có thể true | Không cấp phép action khác |
-| Warm cache bằng admin rồi reader gọi resource private | Có thể cùng ID | Không bỏ qua authorization do cache hit |
-| API trả 404 cho tài nguyên ngoài scope | Có thể không thấy resource | Không rò sự tồn tại/tenant qua body, count, log công khai |
+| `doc-101` in tenant A, project-8, selector A/project-8 | **true** | ALLOW only if RBAC/ABAC/action also pass |
+| `doc-102` in project-9, selector A/project-8 | **false** | DENY |
+| `doc-103` in tenant B with `projectId=project-8` | **false** | Do not return B's data |
+| Same ID string, different resource type | **false** for exact selector | Do not confuse document with project |
+| Actor lacks active membership in tenant A | Matcher might match resource A | Decision remains DENY |
+| Actor is reader, action `document.update` | Might match selector | Decision DENY due to role/action |
+| Editor A edits own draft in project-8 | **true** | ALLOW per example policy |
+| Editor A edits someone else's draft in project-8 | **true** | DENY due to owner |
+| Admin A updates archived document despite broad ALLOW rule | Might match selector | DENY per restrictive rule if applicable |
+| Exact selector missing tenant or type | Invalid | Reject policy/schema or fail closed |
+| Path `/projects/8` vs `/projects/80` | **false** | Do not use string prefix |
+| Path contains `..`, encoded slash, or duplicate separator | Validated/canonicalized per convention | Does not widen scope unintentionally |
+| Tenant alias/slug changes while canonical ID stays same | Based on canonical ID | No cross-tenant data mixing |
+| Document moved to another project after first read | Matcher must update | Stale cache does not mis-authorize |
+| Folder 7 has grandchild Folder 9 containing doc-108 | True for subtree, false for direct-child | Correct hierarchy semantics |
+| Folder in another tenant with same name/path | No match | No cross-tenant permission inheritance |
+| Count/search query in project-8 | N/A, needs equivalent predicate | Counts/returns only in-scope records |
+| PDP/matcher receives client-forged resource descriptor | Input blocked or untrusted | No bypass via fake owner/tenant |
+| PIP fails, missing tenant or parent info | Cannot evaluate safely | Fail closed |
+| Both DENY and ALLOW rules apply to resource | Both selectors may match | DENY per configured combining policy |
+| Rule with non-matching action | Resource match may be true | Does not grant a different action |
+| Cache warmed by admin, then reader requests private resource | Possibly same ID | Authorization not bypassed on cache hit |
+| API returns 404 for out-of-scope resource | Resource not visible | Does not leak existence/tenant via body, count, or public logs |
 
-### Kiểm thử nâng cao
+### Advanced Testing
 
-1. **Property-based:** bất biến “không bao giờ ALLOW nếu `resource.tenantId != verifiedTenantId`”, kể cả các giá trị ID lạ.
-2. **Mutation tests:** bỏ tạm một điều kiện tenant, type, owner hoặc status; bộ test phải phát hiện rule bị mở quyền.
-3. **Differential tests:** so sánh quyết định khi chạy policy in-memory với query scope SQL trên cùng fixture.
-4. **Fuzz matcher/path:** encoded slash, Unicode, dấu phân cách, chuỗi dài, wildcard phức tạp, thiếu field, ID nhập nhằng.
-5. **Concurrency:** thay project/parent/owner trong lúc request đang thực thi, kiểm tra phiên bản và điều kiện ghi tại DB.
-6. **Cross-entrypoint:** REST, GraphQL, download/export/search, job nền đều dùng ranh giới scope phù hợp.
-7. **Cache/invalidation:** thay ACL, membership, parent folder, policy version; không còn ALLOW stale.
-8. **Log/audit:** sự kiện đủ để điều tra nhưng không tiết lộ thông tin tài nguyên của tenant khác cho người dùng cuối.
+1. **Property-based:** invariant "never ALLOW if `resource.tenantId != verifiedTenantId`," even with strange ID values.
+2. **Mutation tests:** temporarily drop a tenant, type, owner, or status condition; the test suite must catch the widened rule.
+3. **Differential tests:** compare in-memory policy evaluation decisions against SQL query scopes on the same fixtures.
+4. **Fuzz matcher/path:** encoded slashes, Unicode, separators, long strings, complex wildcards, missing fields, ambiguous IDs.
+5. **Concurrency:** change project/parent/owner while a request is in flight; verify versioning and DB write predicates.
+6. **Cross-entrypoint:** REST, GraphQL, download/export/search, and background jobs all apply matching scope boundaries.
+7. **Cache/invalidation:** change ACL, membership, parent folder, policy version; no stale ALLOW remains.
+8. **Logs/audits:** events are sufficient for investigation without revealing other tenants' resource details to end users.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Tách **resource resolution**, **matching**, **authorization decision** và **enforcement** thành trách nhiệm rõ ràng.
-- [ ] Resource descriptor do server lấy từ dữ liệu có thẩm quyền, không từ body/header client tùy ý.
-- [ ] Mọi selector đều có type và tenant scope hoặc được bao bởi chính sách có tenant guard bắt buộc.
-- [ ] Canonical ID, parent/project relation và phép so khớp wildcard được đặc tả rõ và kiểm thử.
-- [ ] Matcher không khớp hoặc thiếu thuộc tính phải deny an toàn; không có wildcard toàn hệ thống ngoài policy đặc biệt.
-- [ ] Policy kết hợp matcher với **subject, action, RBAC, ABAC, owner/ACL và context** trước ALLOW.
-- [ ] Query list/search/count/export và mutation phải giữ ranh giới tài nguyên tương đương.
-- [ ] Dữ liệu phân cấp và kế thừa quyền phải dùng quan hệ thật trong DB; cache được vô hiệu hóa khi di chuyển tài nguyên.
-- [ ] Có policy/matcher version, audit có kiểm soát quyền và mã lỗi không rò sự tồn tại tài nguyên.
-- [ ] Kiểm thử cross-tenant, exact match, prefix collision, wildcard, concurrency, cache và API thực.
+- [ ] Separate **resource resolution**, **matching**, **authorization decision**, and **enforcement** into clear responsibilities.
+- [ ] Resource descriptors are fetched by the server from authoritative data, not arbitrary client body/header values.
+- [ ] Every selector has a type and tenant scope or is wrapped in a policy with mandatory tenant guards.
+- [ ] Canonical IDs, parent/project relations, and wildcard matching are explicitly specified and tested.
+- [ ] Non-matching matchers or missing attributes fail closed; no system-wide wildcards outside dedicated policies.
+- [ ] Policies combine matchers with **subject, action, RBAC, ABAC, owner/ACL, and context** before ALLOW.
+- [ ] List/search/count/export queries and mutations preserve equivalent resource boundaries.
+- [ ] Hierarchical data and inherited permissions rely on true DB relationships; caches are invalidated when moving resources.
+- [ ] Policy/matcher versioning, access-controlled audits, and error codes that do not leak resource existence are in place.
+- [ ] Test cross-tenant, exact match, prefix collision, wildcards, concurrency, caching, and live APIs.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao “resource matcher trả true” chưa đủ để kết luận user có quyền `document.update`?
-2. Selector `project-8` có thể vô tình khớp tài nguyên tenant B như thế nào nếu thiếu tenant guard?
-3. Vì sao so sánh `startsWith("/projects/8")` không an toàn và nên dùng cách nào?
-4. Nếu một folder được chuyển sang cha khác, resource matcher theo subtree cần cập nhật những dữ liệu hoặc cache nào?
-5. Khi policy có một ALLOW và một DENY cùng khớp, hệ thống phải làm gì và điều đó được định nghĩa ở đâu?
-6. Vì sao không nên lấy `ownerId`, `classification` hoặc `tenantId` từ body để truyền vào matcher?
-7. Một query search có tenant scope nhưng không có điều kiện owner/ACL có an toàn đối với tài liệu private không?
-8. Khi query có scope trả 0 hàng, ta có thể kết luận chắc tài nguyên tồn tại nhưng nằm ngoài tenant không?
-9. Cần kiểm thử những trường hợp nào để chứng minh resource matcher và SQL predicate thực thi cùng một policy?
+1. Why is "resource matcher returns true" insufficient to conclude a user has `document.update` permission?
+2. How could selector `project-8` accidentally match tenant B's resources if a tenant guard is missing?
+3. Why is checking `startsWith("/projects/8")` unsafe, and what should be used instead?
+4. If a folder is moved to another parent, what data or caches must a subtree-based resource matcher update?
+5. When a policy has both an ALLOW and a DENY matching, what must the system do and where is that defined?
+6. Why should `ownerId`, `classification`, or `tenantId` never be taken from the request body and passed to the matcher?
+7. Is a tenant-scoped search query without owner/ACL conditions safe for private documents?
+8. When a scoped query returns 0 rows, can we conclude for certain that the resource exists in another tenant?
+9. Which cases should be tested to prove that the resource matcher and SQL predicate enforce the same policy?
 
-**Ghi nhớ:** Resource matcher định nghĩa **tài nguyên nào thuộc phạm vi của một quy tắc**. Một phép so khớp an toàn phải dựa trên **ID, loại, tenant, quan hệ và thuộc tính đã xác minh**, không dựa vào URL hoặc giá trị do client tự khai. Matcher phải được kết hợp với kiểm tra subject–action–context, mặc định từ chối, được cưỡng chế tại server và kiểm thử xuyên suốt từ policy đến database, cache và audit.
+**Key takeaway:** A resource matcher defines **which resources fall within a rule's scope**. Safe matching must rely on **verified IDs, types, tenants, relationships, and attributes**, never URLs or client-claimed values. Matchers must be combined with subject–action–context checks, default deny, server-side enforcement, and end-to-end testing across policy, database, cache, and audit.

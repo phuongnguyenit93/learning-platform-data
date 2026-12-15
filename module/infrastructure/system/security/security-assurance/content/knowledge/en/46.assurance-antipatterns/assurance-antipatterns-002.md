@@ -1,514 +1,514 @@
-# Thu thập evidence hình thức: Anti-pattern trong Security Assurance và cách khắc phục
+# Performative Evidence Collection: An Anti-Pattern in Security Assurance and How to Fix It
 
-**Thu thập evidence hình thức** là anti-pattern trong đó đội dự án hoặc tổ chức chú trọng **có đủ file, ảnh chụp màn hình, dấu tick, biểu mẫu và trạng thái PASS** hơn là chứng minh security control thực sự đáp ứng mục tiêu bảo mật được giao. Một gói tài liệu có thể rất dày, được sắp xếp đẹp và có chữ ký, nhưng vẫn **không trả lời được hệ thống có bảo vệ đúng tài sản, đúng điều kiện và trong đúng khoảng thời gian cần đánh giá hay không**.
+**Performative evidence collection** is an anti-pattern in which a project team or organization prioritizes **having enough files, screenshots, checkmarks, forms, and PASS statuses** over proving that a security control actually satisfies its assigned security objective. A documentation package can be thick, neatly organized, and signed, yet still **fail to answer whether the system protects the right assets, under the right conditions, and across the required assessment period**.
 
-Trong chương **Anti-pattern assurance** của module **SECURITY_SECURITY_ASSURANCE**, bài học xem hiện tượng này như một vấn đề cả về kỹ thuật lẫn quản trị. Module hướng đến **đánh giá có bằng chứng** từ phân tích rủi ro, yêu cầu bảo mật, security controls đến kiểm thử, audit và khắc phục phát hiện, nhằm vận hành security assurance liên tục trong phát triển và vận hành. Nếu chứng cứ chỉ phục vụ “điền đủ ô”, toàn bộ chuỗi lập luận đó có thể đứt, khiến tổ chức có cảm giác an toàn sai lệch.
+Within the **Assurance Anti-Patterns** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this lesson examines the phenomenon as both a technical and governance problem. The module aims for **evidence-based evaluation** spanning risk analysis, security requirements, security controls, testing, auditing, and finding remediation, in order to operate continuous security assurance across development and operations. If evidence merely serves to “fill every box,” that entire chain of reasoning breaks, leaving the organization with a false sense of security.
 
-> **Thông điệp chính:** Thu thập được evidence không đồng nghĩa đã chứng minh control đạt; một hiện vật chỉ có giá trị khi **phù hợp claim, có nguồn đáng tin, đúng phạm vi, đúng thời điểm, đủ để kiểm chứng và được diễn giải trung thực**.
+> **Key Message:** Collecting evidence does not automatically mean proving a control passed; an artifact only has value when it **matches the claim, comes from a trusted source, covers the right scope and time, is sufficient for verification, and is interpreted honestly**.
 
-Ví dụ: Auditor hỏi liệu **toàn bộ tài khoản đặc quyền production** có được rà soát quyền trong quý III hay không. Nhóm vận hành nộp một ảnh dashboard có nút “Access review completed” và một file Excel với chữ “Done”. Hai hiện vật này có thể chứng minh **một hoạt động đã được ghi nhận**. Chúng chưa chứng minh population đầy đủ, người phê duyệt đủ thẩm quyền, quyết định được thực hiện, quyền dư thừa đã được thu hồi, hoặc tài khoản cấp qua kênh khẩn cấp có được đưa vào đánh giá. Nếu đội vẫn ghi “100% compliant”, đó là ví dụ điển hình của **evidence theater**: hình thức của sự bảo đảm che đi phần chưa được chứng minh.
+For example: An auditor asks whether **all production privileged accounts** had their access reviewed in Q3. The operations team submits a dashboard screenshot showing an “Access review completed” button and an Excel file marked “Done.” Those two artifacts can prove that **an activity was recorded**. They do not prove population completeness, reviewer authority, execution of decisions, revocation of excessive permissions, or inclusion of emergency-channel accounts. If the team still records “100% compliant,” that is a classic case of **evidence theater**: the appearance of assurance masking what remains unproven.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện **thu thập evidence hình thức** và phân biệt với thu thập có mục tiêu phục vụ assurance.
-2. Mô tả dấu hiệu của evidence thiếu **relevance, sufficiency, reliability, completeness, accuracy, integrity, timeliness và traceability**.
-3. Giải thích vì sao screenshot, báo cáo scan sạch, ticket Done hoặc audit checklist được ký **không tự chứng minh** hiệu quả bảo mật.
-4. Phân biệt evidence cho **thiết kế control**, **triển khai control** và **hiệu quả vận hành**; tránh đưa ra claim mạnh hơn dữ liệu.
-5. Kiểm tra population, sampling, thời kỳ, tính độc lập của nguồn, phản chứng và chất lượng pipeline thu thập.
-6. Lập **evidence plan** bắt đầu từ security objective, criteria, claim và threat/risk thay vì bắt đầu từ danh sách file.
-7. Thiết kế hồ sơ evidence có metadata, đường truy xuất nguồn, quyền kiểm tra, giới hạn và triggers đánh giá lại.
-8. Đề xuất cách xử lý evidence gap, sai lệch và finding mà không làm đẹp compliance score.
-9. Phân tích các tình huống IAM, cloud configuration, logging và remediation để đưa ra kết luận assurance trung thực.
+1. Identify **performative evidence collection** and distinguish it from targeted collection serving assurance.
+2. Describe signs of evidence lacking **relevance, sufficiency, reliability, completeness, accuracy, integrity, timeliness, and traceability**.
+3. Explain why screenshots, clean scan reports, Done tickets, or signed audit checklists **do not automatically prove** security effectiveness.
+4. Distinguish evidence for **control design**, **control implementation**, and **operating effectiveness**, avoiding claims stronger than the data.
+5. Verify populations, sampling, time periods, source independence, counterevidence, and collection pipeline quality.
+6. Build an **evidence plan** starting from security objectives, criteria, claims, and threats/risks rather than starting from a file list.
+7. Design evidence records with metadata, source lineage, verification rights, limitations, and re-evaluation triggers.
+8. Propose ways to handle evidence gaps, deviations, and findings without inflating compliance scores.
+9. Analyze scenarios in IAM, cloud configuration, logging, and remediation to deliver honest assurance conclusions.
 
 ---
 
-## 2. “Evidence hình thức” là gì?
+## 2. What Is “Performative Evidence”?
 
-Một hiện vật có thể là bằng chứng hữu ích nếu nó được dùng đúng mục đích. Anti-pattern xuất hiện khi **việc sở hữu hiện vật bị đánh đồng với việc chứng minh một tuyên bố**.
+An artifact can be useful evidence if used for the right purpose. The anti-pattern appears when **possessing an artifact is equated with proving a claim**.
 
-Ba ví dụ:
+Three examples:
 
-- **Có chính sách mật khẩu**: chứng minh một văn bản chính sách tồn tại và được ban hành theo hồ sơ. Nó không tự chứng minh mọi tài khoản áp dụng chính sách đó.
-- **Có một báo cáo vulnerability scan**: chứng minh một công cụ đã thực hiện phép kiểm tra theo cấu hình và phạm vi nhất định. Nó không tự chứng minh toàn bộ asset production được scan hoặc không có lỗ hổng mới.
-- **Có screenshot “Encryption enabled”**: gợi ý trạng thái của một resource tại thời điểm chụp. Nó không tự chứng minh backup, replica, object storage và tất cả đường truy cập dữ liệu đã được bảo vệ theo security requirement.
+- **Having a password policy**: proves a policy document exists and was issued per records. It does not automatically prove every account enforces that policy.
+- **Having a vulnerability scan report**: proves a tool executed checks under a specific configuration and scope. It does not automatically prove all production assets were scanned or that no new vulnerabilities exist.
+- **Having an “Encryption enabled” screenshot**: suggests the state of a resource at the moment of capture. It does not automatically prove backups, replicas, object storage, and all data access paths are protected per security requirements.
 
-Vấn đề không nằm ở định dạng PDF, ảnh hay spreadsheet. **Bất cứ định dạng nào cũng có thể chứa evidence tốt hoặc yếu** tùy claim và phương pháp kiểm chứng. Screenshot từ giao diện quản trị có thể giúp auditor xác nhận một cấu hình khi kèm resource ID, nguồn, mốc thời gian và kiểm tra chéo; nhưng một screenshot không đủ để chứng minh hiệu quả vận hành trong sáu tháng nếu không có dữ liệu lịch sử.
+The issue is not PDF, image, or spreadsheet formats. **Any format can hold strong or weak evidence** depending on the claim and verification method. An admin console screenshot can help an auditor confirm a setting when accompanied by resource IDs, source, timestamp, and cross-checks; however, a single screenshot cannot prove six months of operating effectiveness without historical data.
 
-### 2.1. Anti-pattern này thường được gọi bằng những tên nào?
+### 2.1. Common Names for This Anti-Pattern
 
-- **Evidence theater**: diễn ra hoạt động trông như chứng minh, nhưng thiếu thực chất.
-- **Checkbox compliance**: mục tiêu trở thành đánh dấu đủ yêu cầu trên biểu mẫu.
-- **Audit-driven paperwork**: tài liệu được gom sát ngày audit để “đủ hồ sơ”, thay vì thu thập từ vận hành.
-- **Cargo-cult assurance**: sao chép hình thức của một quy trình assurance mà bỏ mất cơ sở lập luận.
-- **Metrics gaming**: tối ưu tỷ lệ xanh, số lượng test, số tài liệu hoặc số ticket đóng thay vì hiệu quả control.
+- **Evidence theater**: conducting activities that look like proof while lacking substance.
+- **Checkbox compliance**: the goal becomes ticking off every requirement on a form.
+- **Audit-driven paperwork**: gathering documents right before audit day to “complete files,” rather than collecting from operations.
+- **Cargo-cult assurance**: copying the outward form of an assurance process while omitting the underlying rationale.
+- **Metrics gaming**: optimizing green ratios, test counts, document counts, or closed tickets instead of control effectiveness.
 
-Các tên gọi giúp nhận diện mô thức, **không phải nhãn để kết tội con người**. Nhiều tình huống xuất phát từ requirements mơ hồ, thiếu công cụ, áp lực deadline, phân công owner không rõ hoặc không có quy tắc xác nhận tính đầy đủ của dữ liệu. Cách sửa tốt nhất là thiết kế lại hệ thống đánh giá.
+These labels help recognize patterns, **not blame individuals**. Many cases stem from vague requirements, missing tooling, deadline pressure, unclear ownership, or absent rules for data completeness checks. The best fix is redesigning the assessment system.
 
-## 3. Vì sao anti-pattern này nguy hiểm?
+## 3. Why Is This Anti-Pattern Dangerous?
 
-Việc thu thập evidence hình thức tạo **rủi ro nhận thức sai**: người ra quyết định tin rằng nguy cơ đã được kiểm soát trong khi thông tin thực tế chưa đủ.
+Performative evidence collection creates **misperception risk**: decision-makers believe threats are controlled while actual evidence is insufficient.
 
-### 3.1. Hậu quả đối với security assurance
+### 3.1. Consequences for Security Assurance
 
-| Hậu quả | Cơ chế xảy ra | Ví dụ |
+| Consequence | Mechanism | Example |
 |---|---|---|
-| **False assurance** | Báo cáo PASS dù control chưa được kiểm chứng | MFA có cấu hình nhưng luồng emergency có thể bypass |
-| **Sai ưu tiên rủi ro** | Dashboard che thiếu sót ở tài sản quan trọng | 99% asset xanh nhưng 1% còn lại là tài khoản quản trị toàn tổ chức |
-| **Không phát hiện drift** | Chỉ lưu snapshot trước audit | Storage được mở public sau thời điểm chụp |
-| **Đóng finding quá sớm** | Ticket/PR Done thay cho retest | Bản vá chưa deploy tới region dự phòng |
-| **Bỏ qua hành vi vận hành** | Chỉ chứng minh policy tồn tại | Access review được ký nhưng quyền dư thừa chưa thu hồi |
-| **Không truy vết được quyết định** | Báo cáo không gắn version, asset, source | Không biết scan từ build nào và có đúng production không |
-| **Mất khả năng phản biện** | Chỉ chọn hiện vật ủng hộ claim | Một pentest finding trái ngược không có trong audit pack |
-| **Tăng nguy cơ lộ dữ liệu** | Sao chép log, quyền và secrets vào gói audit rộng | Dữ liệu nhạy cảm bị lan truyền qua email hoặc thư mục chia sẻ |
-| **Lãng phí nguồn lực** | Thu thập hàng trăm file không trả lời tiêu chí | Nhiều giờ chụp ảnh thủ công, vẫn phải audit lại |
+| **False assurance** | Reporting PASS even though the control is unverified | MFA is configured, yet emergency flows can bypass it |
+| **Misprioritized risk** | Dashboards mask omissions on critical assets | 99% assets are green, while the remaining 1% are org-wide admin accounts |
+| **Undetected drift** | Retaining only pre-audit snapshots | Storage was made public after the screenshot timestamp |
+| **Premature finding closure** | Ticket/PR Done substituting for retesting | Patch was not deployed to the standby region |
+| **Operational behavior ignored** | Proving only that policy exists | Access review was signed, yet excess privileges remain unrevoked |
+| **Untraceable decisions** | Reports lack versions, assets, sources | Unknown which build was scanned or if it matches production |
+| **Loss of defensibility** | Selecting only artifacts supporting the claim | A contradicting pentest finding is omitted from the audit pack |
+| **Increased data exposure risk** | Copying logs, permissions, and secrets into broad audit bundles | Sensitive data spreads via email or shared folders |
+| **Wasted resources** | Gathering hundreds of files that fail to answer criteria | Hours spent taking manual screenshots, yet still requiring re-audit |
 
-Đáng chú ý, việc không đủ evidence **không tự chứng minh control sai**. Nó dẫn đến kết luận thích hợp là **NOT DEMONSTRATED / UNKNOWN** đối với phần chưa kiểm tra. Nếu tồn tại bằng chứng trái claim thì mới có cơ sở cho **CONTRADICTED / FAIL**. Phân biệt hai tình huống giúp cả audit lẫn remediation chính xác.
+Notably, insufficient evidence **does not automatically prove a control failed**. It leads to an appropriate conclusion of **NOT DEMONSTRATED / UNKNOWN** for untested portions. Only when evidence contradicts the claim is there a basis for **CONTRADICTED / FAIL**. Distinguishing both situations keeps both audits and remediation accurate.
 
-### 3.2. Lời cảnh báo về “cảm giác chắc chắn”
+### 3.2. A Warning About “False Certainty”
 
-Một release có 500 test PASS nhưng thiếu kiểm tra role support ở endpoint export không thể tuyên bố “không có truy cập trái quyền”. Một công ty có 100 policy PDF cũng không tự có 100 control hoạt động hiệu quả. **Khối lượng hiện vật không phải mức độ bảo đảm**.
+A release with 500 passing unit tests but missing role checks on an export endpoint cannot claim “no unauthorized access.” A company with 100 policy PDFs does not automatically have 100 effective controls. **Artifact volume does not equal level of assurance.**
 
-## 4. Dấu hiệu nhận biết evidence hình thức
+## 4. Signs of Performative Evidence
 
-Có thể kiểm tra nhanh một gói evidence bằng bảng sau:
+You can quickly inspect an evidence package using the following table:
 
-| Dấu hiệu | Câu hỏi phản biện | Hệ quả cần xem xét |
+| Sign | Critical Question | Consequence to Examine |
 |---|---|---|
-| Tên file chung chung như “security-proof-final.pdf” | Evidence thuộc control, asset, kỳ và release nào? | Không truy vết được |
-| Ảnh dashboard không có mốc thời gian/resource | Chứng minh trạng thái nào, tại thời điểm nào? | Có thể là ảnh cũ hoặc sai môi trường |
-| Ticket ghi “Done” | Có retest, nghiệm thu và đúng deployment chưa? | Khả năng đóng sớm |
-| Checklist có 100% dấu tick | Tiêu chí PASS cụ thể và dữ liệu nguồn là gì? | Checkbox compliance |
-| Scan report không có asset inventory | Có biết các asset bị bỏ sót và credential scan? | Coverage không đáng tin |
-| Không có nguyên liệu kiểm thử | Có input, expected/actual, run ID và công cụ không? | Khó kiểm chứng lại |
-| Policy/approval được coi là control effectiveness | Có bằng chứng triển khai và vận hành? | Đánh đồng thiết kế với hiệu lực |
-| Chỉ nộp các lần test PASS | Những FAIL và finding đã được xử lý ra sao? | Selection bias |
-| Một kết quả được tái dùng nhiều kỳ | Điều gì chứng minh evidence còn hiệu lực? | Stale evidence |
-| Không có owner/reviewer | Ai chịu trách nhiệm chất lượng dữ liệu và kết luận? | Không có accountability |
-| Không ghi exception hay residual risk | Sai lệch được phê duyệt đúng scope/hạn chưa? | Làm đẹp tỷ lệ tuân thủ |
-| Nguồn có thể bị mất mà dashboard vẫn xanh | Collector có health check và đối soát nguồn? | False negative kéo dài |
+| Generic filenames like “security-proof-final.pdf” | Which control, asset, period, and release does this evidence belong to? | Untraceable |
+| Dashboard screenshot without timestamps/resources | Which state, at which time, does it prove? | May be stale or wrong environment |
+| Ticket marked “Done” | Was there retesting, sign-off, and right deployment? | Likely premature closure |
+| Checklist with 100% checkmarks | What are the specific PASS criteria and source data? | Checkbox compliance |
+| Scan report without asset inventory | Are missed assets and credentialed scans known? | Unreliable coverage |
+| Missing test ingredients | Are inputs, expected/actual, run ID, and tool present? | Hard to reproduce/verify |
+| Policy/approval treated as control effectiveness | Is there deployment and operating evidence? | Equating design with effectiveness |
+| Submitting only PASS test runs | How were FAIL runs and findings handled? | Selection bias |
+| One result reused across multiple periods | What proves the evidence remains valid? | Stale evidence |
+| No owner/reviewer | Who is accountable for data quality and conclusions? | Lack of accountability |
+| No exceptions or residual risk recorded | Were deviations approved for the right scope/expiry? | Inflated compliance rate |
+| Sources can fail while dashboard stays green | Does the collector have health checks and source reconciliation? | Prolonged false negatives |
 
-**Một hiện vật yếu không nhất thiết vô giá trị.** Cách đúng là xác định nó **hỗ trợ được đến đâu**, còn thiếu điều kiện gì và cần thêm evidence gì, thay vì vứt bỏ tất cả hoặc chấp nhận vô điều kiện.
+**A weak artifact is not necessarily worthless.** The proper approach is determining **how far it supports a claim**, what conditions are missing, and what extra evidence is needed, rather than discarding everything or accepting unconditionally.
 
-## 5. Các nhóm anti-pattern phổ biến
+## 5. Common Anti-Pattern Categories
 
-### 5.1. “Có tài liệu” được hiểu thành “đã tuân thủ”
+### 5.1. “Document Exists” Interpreted as “Compliant”
 
-Bằng chứng được nộp: policy, SOP, ma trận RACI, bản thiết kế security architecture.
+Submitted evidence: policy, SOP, RACI matrix, security architecture diagram.
 
-Lỗ hổng: chúng chủ yếu chứng minh **thiết kế hoặc quyết định quản trị**, chưa xác nhận control được triển khai trên mọi hệ thống và vận hành theo yêu cầu.
+Gap: these primarily prove **design or governance decisions**, without confirming the control is deployed across all systems and operating as required.
 
-**Cách khắc phục:** bổ sung evidence deployment, test control và dữ liệu vận hành, với mapping rõ từ từng yêu cầu tới thiết kế, thực thi, kết quả kiểm tra và kỳ đánh giá.
+**Fix:** add deployment evidence, control tests, and operational data, with explicit mapping from each requirement to design, implementation, test results, and assessment period.
 
-### 5.2. “Snapshot đẹp” thay cho trạng thái theo thời gian
+### 5.2. “Clean Snapshot” Substituting for State Over Time
 
-Một ảnh cho thấy logging đang bật hoặc bucket hiện private.
+An image showing logging enabled or a bucket currently private.
 
-Lỗ hổng: nếu claim nói “trong toàn bộ quý”, ảnh tại một mốc không chứng minh có hay không một khoảng drift trước đó.
+Gap: if the claim states “throughout the entire quarter,” a point-in-time image does not prove whether drift occurred earlier.
 
-**Cách khắc phục:** bổ sung change history, audit event, state samples có mốc thời gian và kiểm tra nguồn dữ liệu. Khi không có lịch sử, **nêu giới hạn** và không tạo giả bằng chứng cho khoảng trống.
+**Fix:** add change history, audit events, timestamped state samples, and source checks. When history is absent, **state the limitation** and never fabricate evidence for the gap.
 
-### 5.3. “Công cụ không báo” được hiểu thành “không có vấn đề”
+### 5.3. “Tool Reported Nothing” Interpreted as “No Issues”
 
-Scanner không tìm thấy CVE hoặc SIEM không cảnh báo.
+Scanner found no CVEs or SIEM raised no alerts.
 
-Lỗ hổng: scanner có thể thiếu asset/credential/rule; SIEM có thể mất dữ liệu hoặc alert bị tắt.
+Gap: the scanner may lack assets/credentials/rules; SIEM may have dropped data or disabled alerts.
 
-**Cách khắc phục:** xác minh coverage và source health, kiểm thử một vi phạm synthetic được phép, đối chiếu trạng thái bằng nguồn khác.
+**Fix:** verify coverage and source health, test an authorized synthetic violation, and cross-check state via an independent source.
 
-### 5.4. “Ticket được đóng” thay cho “lỗi đã được xác minh khắc phục”
+### 5.4. “Ticket Closed” Substituting for “Verified Fix”
 
-Bản vá có thể đã merge nhưng runtime vẫn chạy image cũ hoặc cùng lớp lỗi còn tồn tại trên đường khác.
+A patch may be merged while runtime still runs an old image or the same flaw persists via another path.
 
-**Cách khắc phục:** yêu cầu deployment proof, retest tiêu chí gốc, negative/positive tests, regression, reviewer và scope coverage trước trạng thái VERIFIED CLOSED.
+**Fix:** require deployment proof, retest of original criteria, positive/negative tests, regression checks, reviewer sign-off, and scope coverage before `VERIFIED CLOSED`.
 
-### 5.5. “100% theo danh sách đã có” thay cho “đã bao phủ toàn hệ thống”
+### 5.5. “100% of Existing List” Substituting for “Full System Coverage”
 
-Đội IAM export 40 tài khoản từ một IdP nhưng quên một cloud account và emergency principal.
+IAM exports 40 accounts from one IdP but misses a cloud account and an emergency principal.
 
-**Cách khắc phục:** định nghĩa population theo nhiều nguồn, kiểm tra quyền kế thừa, inventory drift, sampling unit, số đối tượng chưa thu thập và giới hạn suy luận.
+**Fix:** define populations across multiple sources, check inherited permissions, inventory drift, sampling units, uncollected count, and inference boundaries.
 
-### 5.6. “Copy–paste evidence” cho nhiều control
+### 5.6. “Copy–Paste Evidence” Across Multiple Controls
 
-Một báo cáo penetration test được gắn vào các claim về authorization, mã hóa, DR và access review mà không nêu phép thử nào hỗ trợ từng claim.
+One penetration test report is attached to claims for authorization, encryption, DR, and access reviews without stating which test supports which claim.
 
-**Cách khắc phục:** dùng evidence mapping có lý do; cùng một tài liệu có thể chứa nhiều chứng cứ khác nhau nhưng **mỗi liên kết evidence–claim phải được giải thích và kiểm tra**.
+**Fix:** use reasoned evidence mapping; one document may contain multiple proofs, yet **every evidence–claim link must be explained and verified**.
 
-### 5.7. “Bằng chứng gián tiếp” được nâng thành kết luận trực tiếp
+### 5.7. “Indirect Evidence” Elevated to Direct Conclusion
 
-Có email của vendor xác nhận họ “tuân thủ chuẩn an ninh”, nhưng không có scope, ngoại lệ, thời kỳ hoặc các phần trách nhiệm thuộc khách hàng.
+An email from a vendor confirms they “comply with security standards,” without scope, exceptions, time periods, or customer-owned responsibilities.
 
-**Cách khắc phục:** đánh giá báo cáo độc lập, phạm vi/cửa sổ, controls được bao phủ, shared responsibility và phép thử tích hợp của tổ chức.
+**Fix:** evaluate independent reports, scope/windows, covered controls, shared responsibilities, and the organization's integration tests.
 
-### 5.8. “Không có FAIL” do bỏ các lần thử thất bại
+### 5.8. “No FAILs” by Dropping Failed Attempts
 
-Chỉ export report của pipeline cuối cùng PASS, giấu ba lần security test FAIL trước đó; hoặc ghi “all fixed” dù một finding chưa retest.
+Exporting only the final passing pipeline run while hiding three prior failing security tests; or writing “all fixed” while one finding remains un-retested.
 
-**Cách khắc phục:** giữ lịch sử test run, phân tích nguyên nhân, liên kết fix và retest; người đánh giá biết phạm vi nào từng FAIL và được giải quyết bằng chứng nào.
+**Fix:** retain test run history, root-cause analysis, fix links, and retests; evaluators must see which scope previously FAILED and what evidence resolved it.
 
-### 5.9. “Số lượng kiểm tra” thay cho chất lượng kiểm tra
+### 5.9. “Test Volume” Substituting for Test Quality
 
-KPI đếm số report, số checkbox, số lần scan hoặc số test case mà không đánh giá liên quan/rủi ro.
+KPIs counting reports, checkboxes, scans, or test cases without assessing relevance/risk.
 
-**Cách khắc phục:** đo coverage của claims, asset, threat và kỳ; số phần chưa chứng minh, phản chứng mở và thời gian tới verified remediation.
+**Fix:** measure coverage of claims, assets, threats, and periods; unproven portions, open counterevidence, and time to verified remediation.
 
-### 5.10. “Tool-generated = không cần review”
+### 5.10. “Tool-Generated = No Review Needed”
 
-CI/CD, SIEM, CSPM hay control-as-code có thể tự tạo kết quả, nhưng rule sai, API thay đổi, inventory không đủ hoặc collector thiếu quyền vẫn khiến report không đáng tin.
+CI/CD, SIEM, CSPM, or control-as-code can auto-generate results, yet buggy rules, API changes, incomplete inventories, or missing collector permissions still make reports unreliable.
 
-**Cách khắc phục:** kiểm thử evaluator, data-quality gates, version hóa rule, kiểm tra độc lập và có người chịu trách nhiệm kết luận.
+**Fix:** test evaluators, enforce data-quality gates, version rules, perform independent checks, and maintain human accountability for conclusions.
 
-### 5.11. “Ngoại lệ = PASS”
+### 5.11. “Exception = PASS”
 
-Một host chưa được vá nhưng có risk acceptance, dashboard cộng host đó vào “compliant”.
+An unpatched host has a risk acceptance, and the dashboard counts that host as “compliant.”
 
-**Cách khắc phục:** tách PASS, FAIL, EXCEPTED, UNKNOWN, NOT APPLICABLE. Ngoại lệ là **quyết định có phạm vi, thời hạn và điều kiện**, không phải bằng chứng control đã đạt.
+**Fix:** separate PASS, FAIL, EXCEPTED, UNKNOWN, and NOT APPLICABLE. An exception is a **decision with scope, expiry, and conditions**, not proof that the control passed.
 
-### 5.12. “Chuẩn bị trước audit” thay cho kiểm soát liên tục
+### 5.12. “Pre-Audit Scramble” Substituting for Continuous Control
 
-Một tháng trước audit, đội gấp rút chạy scan, chụp cấu hình và xin chữ ký; hồ sơ chỉ phản ánh vài ngày gần nhất.
+One month before an audit, the team rushes scans, captures configs, and collects signatures; records reflect only the most recent days.
 
-**Cách khắc phục:** thu thập bằng chứng như một phần của SDLC và vận hành; có nguồn, thời kỳ, retention, theo dõi drift, CAP và review liên tục.
+**Fix:** collect evidence as part of SDLC and operations; enforce provenance, time periods, retention, drift tracking, CAP, and ongoing reviews.
 
-## 6. Bài kiểm tra trọng tâm: evidence hỗ trợ claim nào?
+## 6. The Central Test: Which Claim Does the Evidence Support?
 
-Trước khi thu thập, cần **viết claim có thể kiểm tra**.
+Before collecting, **write a testable claim**.
 
-**Claim yếu:** “Hệ thống của chúng tôi bảo mật tốt.”
+**Weak claim:** “Our system has good security.”
 
-**Claim có phạm vi:** “Trong production release R, các API đọc hồ sơ khách hàng thuộc inventory phiên bản I thực thi kiểm tra quyền theo tenant và object đối với những vai trò đã liệt kê, theo requirement AUTHZ-01, tại thời điểm triển khai và trong cửa sổ quan sát được mô tả.”
+**Scoped claim:** “In production release R, APIs reading customer profiles in inventory version I enforce tenant- and object-level authorization checks for the listed roles under requirement AUTHZ-01, at deployment time and during the described observation window.”
 
-Với claim như vậy, đội bảo mật mới xác định được evidence cần:
+With such a claim, the security team can determine the exact evidence needed:
 
-- Danh sách endpoint đầy đủ với nguồn kiểm kê.
-- Policy hoặc ma trận quyền có tiêu chí.
-- Code/config/deployment proof đúng release.
-- Security test cho allowed/denied/cross-tenant, role và đường export.
-- Bằng chứng vận hành hoặc giám sát trong khoảng thời gian cần kết luận.
-- Kết quả finding, exception, retest và giới hạn coverage.
+- Complete endpoint list with inventory source.
+- Policy or permission matrix with criteria.
+- Code/config/deployment proof for the exact release.
+- Security tests for allowed/denied/cross-tenant, roles, and export paths.
+- Operating or monitoring evidence across the conclusion period.
+- Findings, exceptions, retests, and coverage limitations.
 
-Đây là nguyên tắc **claim-driven evidence collection**, trái với **file-driven collection**: thu thập một đống file có sẵn rồi tìm cách gắn nhãn “đã chứng minh”.
+This is **claim-driven evidence collection**, opposite to **file-driven collection**: gathering a pile of existing files and trying to label them “proven.”
 
 ### 6.1. Claim – Argument – Evidence
 
-Một assurance case tốt thường có:
+A strong assurance case typically includes:
 
-- **Claim:** điều cần chứng minh, với criteria, scope, thời kỳ.
-- **Argument:** lý do mà những control và claim con cùng hỗ trợ claim cha.
-- **Evidence:** dữ liệu cụ thể về thiết kế, thực thi và vận hành.
-- **Context, assumptions và limitations:** điều kiện và giới hạn suy luận.
-- **Counterevidence/defeaters:** điều có thể khiến kết luận sai hoặc làm yếu lập luận.
+- **Claim:** what must be proven, with criteria, scope, and period.
+- **Argument:** why lower-level controls and subclaims collectively support the parent claim.
+- **Evidence:** concrete data on design, implementation, and operation.
+- **Context, assumptions, and limitations:** conditions and boundaries of inference.
+- **Counterevidence/defeaters:** factors that could falsify the conclusion or weaken the argument.
 
 ~~~mermaid
 flowchart TD
-    A["Security objective / risk"] --> B["Claim G0 có scope và criteria"]
-    B --> C["Argument: các điều kiện bắt buộc"]
-    C --> D["Claim G1: thiết kế control phù hợp"]
-    C --> E["Claim G2: triển khai trên đúng population"]
-    C --> F["Claim G3: vận hành có hiệu lực trong kỳ"]
+    A["Security objective / risk"] --> B["Claim G0 with scope and criteria"]
+    B --> C["Argument: mandatory conditions"]
+    C --> D["Claim G1: adequate control design"]
+    C --> E["Claim G2: deployed across right population"]
+    C --> F["Claim G3: operating effectively in period"]
     D --> G["Design review + threat mapping"]
     E --> H["Runtime config + negative security tests"]
     F --> I["Logs + sampling + operating review"]
-    G --> J["Đánh giá relevance / sufficiency / freshness"]
+    G --> J["Assess relevance / sufficiency / freshness"]
     H --> J
     I --> J
     J --> K["Findings, defeaters, assumptions"]
-    K --> L["Kết luận assurance có phạm vi và giới hạn"]
+    K --> L["Assurance conclusion with scope and limits"]
 ~~~
 
-Một gói tài liệu có đủ G, H, I vẫn yếu nếu không giải thích được **tại sao** chúng hỗ trợ các claim con, cách xác định population và các phản chứng nào chưa giải quyết.
+A package containing G, H, and I remains weak if it fails to explain **why** they support the subclaims, how populations were determined, and which defeaters remain unresolved.
 
-## 7. Phân biệt design, implementation và operating effectiveness
+## 7. Distinguishing Design, Implementation, and Operating Effectiveness
 
-Một nguyên nhân lớn của evidence hình thức là **dùng bằng chứng của một giai đoạn để khẳng định giai đoạn khác**.
+A major cause of performative evidence is **using evidence from one stage to assert another stage**.
 
-| Lớp đánh giá | Câu hỏi | Bằng chứng hữu ích | Không thể tự suy ra |
+| Evaluation Layer | Question | Useful Evidence | Cannot Be Inferred Automatically |
 |---|---|---|---|
-| **Design adequacy** | Control được thiết kế để xử lý threat/requirement đúng không? | Threat model, design review, policy, data flow | Control đã thực sự chạy |
-| **Implementation effectiveness** | Thiết kế được triển khai đúng scope và release không? | Config export, code review, policy evaluation, runtime test | Control vận hành đúng trong cả thời kỳ |
-| **Operating effectiveness** | Control được vận hành nhất quán qua các tình huống và khoảng thời gian cần xét không? | Event history, samples, logs, workflow approvals và retest | Không có ngoại lệ ngoài dữ liệu đã quan sát |
-| **Assurance conclusion** | Tập lập luận và evidence đủ để hỗ trợ claim nào? | Cross-check, coverage analysis, reviewer và risk disposition | Chứng nhận an toàn tuyệt đối vĩnh viễn |
+| **Design adequacy** | Is the control designed properly to address the threat/requirement? | Threat model, design review, policy, data flow | That the control actually ran |
+| **Implementation effectiveness** | Is the design deployed across the right scope and release? | Config export, code review, policy evaluation, runtime test | That the control operated properly across the full period |
+| **Operating effectiveness** | Was the control operated consistently across scenarios and the time window? | Event history, samples, logs, workflow approvals, and retests | That no exceptions exist outside observed data |
+| **Assurance conclusion** | Which claim does the combined argument and evidence support? | Cross-checks, coverage analysis, reviewer, and risk disposition | Permanent, absolute security certification |
 
-**Ví dụ về access review:**
-- SOP “định kỳ rà soát quyền” chứng minh **thiết kế quy trình**.
-- Workflow đã cấu hình gửi yêu cầu review tới owner chứng minh **triển khai**.
-- Hồ sơ một quý cho thấy owner ra quyết định, các quyền thừa được thu hồi và có bằng chứng hậu kiểm mới hỗ trợ **hiệu quả vận hành trong quý đó**.
+**Access review example:**
+- An SOP for “periodic access reviews” proves **process design**.
+- A configured workflow sending review requests to owners proves **implementation**.
+- A quarter's records showing owners made decisions, excess rights were revoked, and post-check evidence exists support **operating effectiveness for that quarter**.
 
-Tương tự, **backup job success** chưa chứng minh dữ liệu **restore** được hoặc đáp ứng RTO/RPO: phải thử phục hồi, đối chiếu integrity và nghiệp vụ theo kịch bản thích hợp.
+Similarly, **backup job success** does not prove data can be **restored** or meets RTO/RPO: one must test restoration, verify integrity, and validate business operations under appropriate scenarios.
 
-## 8. Tiêu chí chất lượng của evidence
+## 8. Evidence Quality Criteria
 
-Một evidence item đáng tin có thể được đánh giá theo nhiều chiều:
+A trustworthy evidence item can be evaluated across multiple dimensions:
 
-| Tiêu chí | Câu hỏi kiểm tra | Lỗi hình thức thường gặp |
+| Criterion | Verification Question | Common Performative Error |
 |---|---|---|
-| **Relevance – phù hợp** | Hiện vật hỗ trợ trực tiếp control/claim nào? | Scan TLS dùng chứng minh authorization |
-| **Sufficiency – đủ** | Có đủ evidence theo rủi ro, tập đối tượng và kỳ không? | Một screenshot thay toàn bộ quý |
-| **Completeness – đầy đủ nguồn/tập** | Population có bao gồm mọi asset/role/source cần thiết? | Cloud account mới không được scan |
-| **Reliability – tin cậy** | Nguồn, phương pháp và người tạo có đáng tin? | Report tự điền không có dữ liệu gốc |
-| **Accuracy – chính xác** | Query, bộ lọc, timezone, expected/actual và nhãn có đúng? | Export bị lọc mất tài khoản exception |
-| **Integrity – toàn vẹn** | Có thể phát hiện sửa/cắt dữ liệu sau thu thập? | File chỉnh tay không có version và audit trail |
-| **Timeliness – đúng thời điểm** | Evidence đúng release, kỳ và điều kiện đang đánh giá? | Test trước thay đổi IAM được dùng sau release |
-| **Traceability – truy vết** | Có thể lần từ claim tới hiện vật nguồn và người xác minh? | Attachment không có ID hoặc scope |
-| **Independence – độc lập phù hợp** | Có điểm lỗi chung giữa các nguồn hoặc thiên lệch tự đánh giá? | Ba dashboard lấy cùng một log thiếu dữ liệu |
-| **Reproducibility – tái kiểm tra** | Có thể chạy lại/đối chiếu phép thử, với quyền hợp lệ? | Chỉ có nhãn PASS, không biết test case |
+| **Relevance** | Which control/claim does the artifact directly support? | Using TLS scans to prove authorization |
+| **Sufficiency** | Is evidence enough given risk, target set, and period? | One screenshot for an entire quarter |
+| **Completeness** | Does the population include every necessary asset/role/source? | New cloud account left unscanned |
+| **Reliability** | Are the source, method, and producer trustworthy? | Self-filled report lacking raw data |
+| **Accuracy** | Are queries, filters, timezones, expected/actual, and labels right? | Export filters out exception accounts |
+| **Integrity** | Can post-collection edits or truncation be detected? | Manually edited file lacking version and audit trail |
+| **Timeliness** | Does evidence match the release, period, and conditions assessed? | Pre-IAM-change test used after release |
+| **Traceability** | Can one trace from claim to source artifact and verifier? | Attachment lacking ID or scope |
+| **Independence** | Are there common-mode failures across sources or self-review bias? | Three dashboards reading from one incomplete log |
+| **Reproducibility** | Can tests be re-run or cross-checked with valid authority? | Only a PASS label without test case details |
 
-Không phải mỗi evidence đều cần giá trị tối đa trên mọi chiều. Mức bằng chứng yêu cầu phụ thuộc **loại claim và mức rủi ro**, nhưng phải đánh giá các điểm yếu trọng yếu có thể làm thay đổi kết luận.
+Not every piece of evidence requires maximum scores on every dimension. Required rigor depends on **claim type and risk level**, yet material weaknesses capable of altering conclusions must be assessed.
 
-### 8.1. Một nguyên tắc quan trọng
+### 8.1. A Crucial Principle
 
-**Không được nâng claim cao hơn phần evidence thực sự bao phủ.** Một test đúng trên 20 endpoint có thể hỗ trợ kết luận “20 endpoint được kiểm tra có kết quả X”; nó không hỗ trợ câu “mọi endpoint production đạt” nếu còn endpoint chưa được xác minh.
+**Never elevate a claim above what the evidence actually covers.** A valid test on 20 endpoints supports “the 20 tested endpoints yielded result X”; it does not support “all production endpoints comply” if other endpoints remain unverified.
 
-### 8.2. Lỗi “chúng tôi có hash nên bằng chứng đáng tin”
+### 8.2. The “We Have a Hash, So Evidence Is Trustworthy” Fallacy
 
-Hash hoặc chữ ký có thể giúp kiểm tra file không bị đổi sau khi ghi nhận hoặc đúng cơ chế xác thực được thiết kế. Nhưng **hash không chứng minh dữ liệu đầu vào là đầy đủ, chính xác hoặc phản ánh đúng production**.
+Hashes or signatures help check that a file was not modified after recording or validate the designed signing mechanism. However, **a hash does not prove input data is complete, accurate, or reflects actual production**.
 
-Cần kiểm tra cả **nguồn gốc và quá trình tạo evidence**, không chỉ tính toàn vẹn của file cuối.
+Both **provenance and the evidence-generation process** must be checked, not just the integrity of the final file.
 
-## 9. Population completeness: lỗi làm nhiều gói evidence vô giá trị
+## 9. Population Completeness: The Flaw Invalidating Many Evidence Packs
 
-Một báo cáo “100% MFA compliant” chỉ có ý nghĩa nếu **mẫu số** là toàn bộ population thuộc requirement.
+A “100% MFA compliant” report is meaningful only if the **denominator** equals the full population subject to the requirement.
 
-Ví dụ:
+Examples:
 
-- Danh sách từ IdP có 120 user nhưng còn 5 local-admin account.
-- Một cloud account production chưa onboard vào hệ thống kiểm tra.
-- Service account và human interactive identity được trộn chung, áp rule không phù hợp.
-- Tài khoản break-glass tồn tại nhưng không nằm trong nhóm được kiểm tra.
-- Một API gateway route không nằm trong OpenAPI inventory.
-- Một vùng dự phòng chạy image hoặc policy khác production chính.
+- The IdP list has 120 users, yet 5 local-admin accounts exist.
+- A production cloud account has not been onboarded to the inspection tool.
+- Service accounts and human interactive identities are mixed together under unsuitable rules.
+- Break-glass accounts exist outside the evaluated group.
+- An API gateway route is missing from the OpenAPI inventory.
+- A standby region runs a different image or policy than primary production.
 
-### 9.1. Cách xây và xác minh population
+### 9.1. How to Build and Verify a Population
 
-1. Xác định **đơn vị đánh giá**: account, principal, role, VM, bucket, endpoint, ticket hay giao dịch.
-2. Định nghĩa **điều kiện bao gồm/loại trừ**, môi trường, phiên bản và thời gian.
-3. Chọn **nguồn inventory chính** và nguồn đối chiếu độc lập khi phù hợp.
-4. So số lượng dự kiến, thực thu, không thu thập được và trường hợp exception.
-5. Kiểm tra pagination, API permissions, cloud account/region và nguồn dữ liệu mới.
-6. Đối chiếu identity/asset được tạo/xóa trong kỳ, không chỉ snapshot cuối kỳ.
-7. Ghi rõ phần UNKNOWN và không loại khỏi số liệu chỉ để nâng tỷ lệ PASS.
+1. Define the **unit of evaluation**: account, principal, role, VM, bucket, endpoint, ticket, or transaction.
+2. Define **inclusion/exclusion criteria**, environment, version, and time window.
+3. Select the **primary inventory source** and independent reconciliation sources where appropriate.
+4. Compare expected counts, actual collected counts, uncollected items, and exceptions.
+5. Verify pagination, API permissions, cloud accounts/regions, and new data sources.
+6. Reconcile identities/assets created or deleted during the period, not just end-of-period snapshots.
+7. Explicitly record UNKNOWN items rather than dropping them to boost PASS rates.
 
-### 9.2. Ví dụ về số liệu dễ đánh lừa
+### 9.2. Example of Misleading Numbers
 
-Một tổ chức có 150 tài khoản đặc quyền theo inventory đã xác nhận. Công cụ thu được 140 tài khoản, trong đó 138 PASS và 2 FAIL.
+An organization has 150 privileged accounts per confirmed inventory. The tool collects 140 accounts, of which 138 PASS and 2 FAIL.
 
-- **Tỷ lệ PASS trong tập đã thu:** 138/140.
-- **Tập chưa đánh giá:** 10/150.
-- **Không thể kết luận:** “98,6% toàn bộ tài khoản production đáp ứng và không có vấn đề đáng kể.”
-- **Kết luận có trách nhiệm:** 138 tài khoản được quan sát đạt; 2 vi phạm; 10 chưa có kết luận. Control tổng thể chưa được chứng minh đạt cho population nếu criteria yêu cầu bao phủ tất cả.
+- **PASS rate among collected:** 138/140.
+- **Unassessed set:** 10/150.
+- **Invalid conclusion:** “98.6% of all production accounts comply with no significant issues.”
+- **Accountable conclusion:** 138 observed accounts comply; 2 violate; 10 are inconclusive. The overall control is not proven compliant for the population if criteria require full coverage.
 
-Nếu 10 tài khoản chưa thu là quyền đặc biệt mức cao, ảnh hưởng rủi ro có thể không tương ứng với số lượng chỉ 10/150. **Không dùng trung bình số lượng để che sai lệch ở tài sản trọng yếu.**
+If the 10 uncollected accounts hold high-level special privileges, risk impact may be disproportionate to 10/150. **Never use simple averages to mask deviations on critical assets.**
 
-## 10. Thời kỳ đánh giá: snapshot không thay cho history
+## 10. Assessment Period: Snapshots Do Not Replace History
 
-Một evidence item cần nêu nó mô tả **trạng thái tại mốc T** hay **hoạt động trong khoảng T0–T1**.
+An evidence item must state whether it describes **state at point T** or **operation across T0–T1**.
 
-| Claim | Evidence có thể phù hợp | Evidence chưa đủ |
+| Claim | Potentially Suitable Evidence | Insufficient Evidence |
 |---|---|---|
-| Storage private tại T | Config state + resource ID tại T, kiểm tra đường truy cập liên quan | Ảnh không có resource/timestamp |
-| Storage không public trong quý | History của policy/config và source coverage suốt quý, đánh giá drift | Một snapshot cuối quý |
-| MFA được enforce lúc login | Cấu hình IdP và thử đường đăng nhập trong scope | Checkbox “MFA required” không đối chiếu đường đặc biệt |
-| Quyền được review trong quý | Review decisions, ticket, population lịch sử, hành động thu hồi | Email mời họp hoặc biểu mẫu rỗng |
-| Audit log đầy đủ trong tháng | Source inventory, event coverage, pipeline health, history, tests | Dashboard chỉ báo tổng sự kiện cuối tháng |
-| Khôi phục đáp ứng RTO/RPO | Kết quả diễn tập/sự cố đúng kịch bản, đo T0/T1 và kiểm tra dữ liệu | Job backup xanh |
+| Storage private at T | Config state + resource ID at T, checking relevant access paths | Image lacking resource/timestamp |
+| Storage stayed non-public during quarter | Policy/config history and source coverage throughout quarter, drift assessment | One end-of-quarter snapshot |
+| MFA enforced at login | IdP config and testing login paths in scope | Checkbox “MFA required” without checking special paths |
+| Access reviewed during quarter | Review decisions, tickets, historical population, revocation actions | Meeting invite emails or blank forms |
+| Audit logs complete during month | Source inventory, event coverage, pipeline health, history, tests | Dashboard showing only end-of-month total event count |
+| Recovery meets RTO/RPO | Drill/incident results per scenario, T0/T1 timing, and data checks | Green backup job |
 
-### 10.1. Không phục hồi bằng chứng lịch sử bằng lời khẳng định hiện tại
+### 10.1. Do Not Backfill Historical Evidence With Current Assertions
 
-Giả sử logging pipeline ngừng 12 giờ trong tháng 9. Tháng 10, đội vận hành sửa và tạo synthetic event thành công. Bằng chứng tháng 10 hỗ trợ **control hiện hoạt động**, nhưng không chứng minh log tháng 9 đã được thu đầy đủ.
+Suppose a logging pipeline stopped for 12 hours in September. In October, operations fixes it and successfully generates a synthetic event. October evidence supports **the control currently operates**, not that September logs were fully captured.
 
-Nếu nguồn độc lập không khôi phục được khoảng trống, cần giữ **historical evidence gap**, điều tra tác động và cập nhật assurance/audit/risk register. Không được sửa kết quả cũ thành PASS vì “hiện nay đã ổn”.
+If independent sources cannot recover the gap, retain the **historical evidence gap**, investigate impact, and update assurance/audit/risk registers. Never rewrite past results to PASS because “it works now.”
 
-### 10.2. Evidence freshness và invalidation
+### 10.2. Evidence Freshness and Invalidation
 
-Một evidence có thể chính xác khi tạo nhưng không còn đại diện sau:
-- Thay release, API route, role hoặc IdP.
-- Đổi KMS, network, logging schema, cloud account.
-- Phát hiện lỗ hổng mới ảnh hưởng assumption.
-- Vendor thay dịch vụ/trách nhiệm.
-- Đến kỳ đánh giá mới cần operating evidence.
-- Một test rule hoặc collector được phát hiện sai.
+Evidence may be accurate when created yet cease to be representative after:
+- Changing releases, API routes, roles, or IdP.
+- Changing KMS, network, logging schemas, cloud accounts.
+- New vulnerabilities affecting underlying assumptions.
+- Vendor changes to services/responsibilities.
+- Reaching a new period requiring fresh operating evidence.
+- Discovering a faulty test rule or collector.
 
-Evidence plan cần có **review triggers**; chỉ ghi “valid forever” mà không có cơ sở là anti-pattern.
+An evidence plan needs **review triggers**; marking “valid forever” without basis is an anti-pattern.
 
-## 11. Lấy mẫu: đừng biến sample thành toàn bộ population
+## 11. Sampling: Do Not Turn a Sample Into the Whole Population
 
-Khi dữ liệu rất lớn, audit có thể dùng **sampling**. Evidence hình thức thường bỏ qua phương pháp lấy mẫu và chỉ trình bày kết quả tốt.
+When data is massive, audits may use **sampling**. Performative evidence often omits sampling methodology and presents only favorable outcomes.
 
-### 11.1. Những thông tin bắt buộc của mẫu
+### 11.1. Mandatory Sample Information
 
-- **Population:** tập đối tượng nào, trong thời kỳ nào?
-- **Sampling unit:** user, access grant, transaction, change ticket hay log event?
-- **Selection method:** random, stratified, risk-based, judgmental hay toàn bộ?
-- **Sample size:** bao nhiêu, vì sao phù hợp với mục tiêu?
-- **Coverage of high-risk segments:** có admin, break-glass, multi-region, ngoại lệ?
-- **Observed exceptions:** số lượng, mức rủi ro, cách xác minh và mở rộng kiểm tra.
-- **Inference limits:** có được phép suy rộng thống kê hay chỉ dùng để phát hiện?
+- **Population:** which set of targets, during which period?
+- **Sampling unit:** user, access grant, transaction, change ticket, or log event?
+- **Selection method:** random, stratified, risk-based, judgmental, or full census?
+- **Sample size:** how many, and why is it appropriate for the objective?
+- **Coverage of high-risk segments:** are admins, break-glass, multi-region, and exceptions included?
+- **Observed exceptions:** count, risk level, verification method, and test expansion.
+- **Inference limits:** is statistical extrapolation permitted or is it strictly discovery-focused?
 
-### 11.2. Ví dụ audit cấp quyền
+### 11.2. Access Grant Audit Example
 
-Một đội chọn 20 ticket mới nhất trong 1.200 thay đổi quyền và thấy cả 20 đều có approval. Kết quả chỉ chứng minh **20 ticket đó có bằng chứng approval**, không tự chứng minh toàn bộ 1.200 trường hợp đều đúng. Ticket cũ, emergency grants và thay đổi trực tiếp ngoài workflow có thể bị bỏ qua.
+A team selects the 20 latest tickets out of 1,200 privilege changes and sees all 20 have approvals. That proves only that **those 20 tickets have approval evidence**, not that all 1,200 cases were proper. Older tickets, emergency grants, and direct out-of-workflow changes may be missed.
 
-Nếu mục tiêu là ước lượng tỷ lệ sai lệch của population, cần phương pháp lấy mẫu xác suất cùng giả định phù hợp và cách xử lý ngoại lệ. Nếu mục tiêu là phát hiện rủi ro cao, có thể dùng risk-based sampling, nhưng không tự suy tỷ lệ mẫu thành xác suất sai lệch trên toàn tập.
+If the goal is estimating the population deviation rate, probability sampling with appropriate assumptions and exception handling is needed. If the goal is spotting high-risk issues, risk-based sampling works, but sample rates must not be extrapolated as population-wide probabilities.
 
-**Không trộn hai mục đích** để kết luận: một mẫu có chủ đích rất hữu ích cho việc tìm lỗi, nhưng chưa chắc đại diện thống kê.
+**Do not mix the two purposes** in conclusions: a judgmental sample is great for finding flaws, not necessarily for statistical representation.
 
-## 12. Provenance và chain of custody: nguồn bằng chứng phải kiểm tra được
+## 12. Provenance and Chain of Custody: Evidence Sources Must Be Verifiable
 
-**Provenance** cho biết evidence được tạo ở đâu, bằng cách nào, từ dữ liệu/phiên bản nào và ai chịu trách nhiệm. **Chain of custody** mô tả sự bàn giao/bảo quản có kiểm soát, đặc biệt quan trọng với chứng cứ incident, điều tra hoặc nghĩa vụ pháp lý.
+**Provenance** shows where evidence was produced, how, from which data/version, and who is accountable. **Chain of custody** describes controlled handoff/preservation, especially critical for incident evidence, investigations, or legal obligations.
 
-Một evidence record có thể lưu:
+An evidence record may store:
 
-- Source system, API/query, công cụ và rule version.
-- Người hoặc service principal thu thập, quyền/điều kiện thu thập.
+- Source system, API/query, tool, and rule version.
+- Collector human or service principal, collection permissions/conditions.
 - Asset/identity/resource IDs, environment, region, release.
-- Timestamp lấy dữ liệu và **observation window**.
-- Input/expected/actual đối với test; bộ lọc/pagination đối với export.
-- Raw artifact reference và bản tổng hợp đã xử lý.
-- Hash/version/retention/access control khi phù hợp.
-- Những thao tác biến đổi/lọc/redact được thực hiện.
-- Reviewer và kết luận trong phạm vi nào.
+- Retrieval timestamp and **observation window**.
+- Input/expected/actual for tests; filters/pagination for exports.
+- Raw artifact reference and processed summary.
+- Hash/version/retention/access controls where appropriate.
+- Applied transformations, filtering, or redactions.
+- Reviewer and scoped conclusion.
 
-### 12.1. Kiểm soát dữ liệu nhạy cảm
+### 12.1. Controlling Sensitive Data
 
-Bằng chứng bảo mật có thể chứa:
-- Danh sách tài khoản quản trị hoặc principal có quyền cao.
-- Network diagram, internal hostnames và đường truy cập nhạy cảm.
-- Log chứa IP, identity, hành động và dữ liệu cá nhân.
-- Vulnerability details, cấu hình secrets hoặc token.
-- Báo cáo đánh giá nhà cung cấp có hạn chế chia sẻ.
+Security evidence may contain:
+- Lists of admin accounts or highly privileged principals.
+- Network diagrams, internal hostnames, and sensitive access paths.
+- Logs containing IPs, identities, actions, and personal data.
+- Vulnerability details, secret configurations, or tokens.
+- Vendor assessment reports with sharing restrictions.
 
-Không nên “gom càng nhiều càng tốt” vào một thư mục ai cũng xem được. Thu thập **tối thiểu cần thiết cho claim**, gắn ID để truy cập ở kho hạn chế quyền, có retention và audit trail. Nếu cần redaction, phải bảo đảm phần bị ẩn không phá khả năng đánh giá; khi cần, reviewer có quyền phù hợp phải kiểm tra raw evidence riêng.
+Do not “dump everything possible” into a globally readable folder. Collect **the minimum necessary for the claim**, assign IDs stored in restricted repositories with retention and audit trails. If redaction is needed, ensure hidden parts do not destroy evaluability; when required, properly authorized reviewers should inspect raw evidence separately.
 
-### 12.2. Một CSV sạch có thể che lỗi nguồn
+### 12.2. A Clean CSV Can Hide Source Defects
 
-Nếu file được xuất sau khi người thu thập tự lọc bỏ những dòng không khớp hoặc missing values, reviewer chỉ nhìn CSV có thể không nhận ra **selection bias**. Cần lưu query, điều kiện lọc, tổng dòng trước/sau và giải thích các bản ghi loại trừ. Đối với dữ liệu nguồn lỗi, không được điền giá trị PASS mặc định khi không có quan sát.
+If a file is exported after the collector manually filters out mismatched rows or missing values, a reviewer looking solely at the CSV might miss **selection bias**. Store queries, filter conditions, pre/post row counts, and explanations for excluded records. For faulty source data, never fill in default PASS values without observation.
 
-## 13. Nguồn độc lập và phản chứng: đừng chỉ chọn dữ liệu thuận lợi
+## 13. Independent Sources and Counterevidence: Do Not Cherry-Pick Favorable Data
 
-Một assurance argument đáng tin phải kiểm tra **counterevidence** và nguồn sai chung.
+A credible assurance argument must check **counterevidence** and common-mode failures.
 
-### 13.1. Nguồn không độc lập
+### 13.1. Non-Independent Sources
 
-Ví dụ ba dashboard:
+Consider three dashboards:
 1. SIEM overview.
 2. Security posture summary.
 3. Audit management report.
 
-Cả ba đều lấy từ **cùng một log pipeline**. Nếu pipeline mất dữ liệu 12 giờ, ba dashboard đều có thể không phát hiện vi phạm trong khoảng đó. **Ba biểu đồ không tương đương ba nguồn chứng minh độc lập**.
+All three pull from **the same log pipeline**. If the pipeline loses 12 hours of data, all three dashboards may miss violations during that window. **Three charts do not equal three independent corroborating sources.**
 
-Có thể tăng độ tin cậy bằng:
-- Đối chiếu runtime state với audit events.
-- Kiểm tra cloud control plane và application authorization tests.
-- Dùng synthetic event xuyên suốt nguồn–đích.
-- Kiểm tra source-health, queue loss, dropped events.
-- Cho reviewer khác thử tái kiểm tra dữ liệu gốc.
+Reliability can be improved by:
+- Reconciling runtime state with audit events.
+- Checking cloud control plane and application authorization tests.
+- Running end-to-end synthetic events from source to destination.
+- Checking source health, queue loss, and dropped events.
+- Having another reviewer attempt to re-verify raw data.
 
-### 13.2. Những phản chứng cần được giữ lại
+### 13.2. Counterevidence That Must Be Preserved
 
-- Security test FAIL ở một endpoint trong scope.
-- Finding high/critical chưa verified fixed.
-- Incident có dấu hiệu control bị bypass.
-- Log source bị thiếu trong một khoảng thời gian.
-- Policy exception vượt hạn hoặc vượt asset scope.
-- Một DR drill không đạt RTO/RPO trong kịch bản đã duyệt.
-- Scan sau release phát hiện runtime còn dependency yếu.
+- Security test FAIL on an in-scope endpoint.
+- High/critical finding not yet verified fixed.
+- Incident showing signs of control bypass.
+- Log source missing for a time interval.
+- Policy exception beyond expiry or asset scope.
+- DR drill failing RTO/RPO under an approved scenario.
+- Post-release scan detecting a weak runtime dependency.
 
-Phản chứng có thể làm claim **CONTRADICTED** hoặc làm liên kết evidence–claim **không còn đủ tin cậy**. Ticket remediation đã tạo là dấu hiệu đang xử lý, không phải bằng chứng phản chứng biến mất.
+Counterevidence can render a claim **CONTRADICTED** or make an evidence–claim link **no longer reliable**. A created remediation ticket indicates work in progress, not that counterevidence has disappeared.
 
-### 13.3. Câu hỏi phản biện quan trọng
+### 13.3. A Crucial Challenging Question
 
-**“Nếu tất cả evidence đang trình bày đều chính xác, claim có vẫn có thể sai không?”**
+**“If all the evidence presented here is accurate, could the claim still be false?”**
 
-Ví dụ 50 security tests PASS nhưng 1 endpoint export chưa nằm trong inventory. Claim “mọi đường đọc dữ liệu đều enforce authorization” vẫn có thể sai. Câu hỏi trên giúp tìm tiền đề bị bỏ sót thay vì chỉ bổ sung file để trông đủ hồ sơ.
+For example, 50 security tests PASS, yet 1 export endpoint is missing from the inventory. The claim “all data read paths enforce authorization” can still be false. This question uncovers omitted premises rather than merely adding files to pad records.
 
-## 14. Phân biệt PASS, FAIL, UNKNOWN, EXCEPTED và NOT APPLICABLE
+## 14. Distinguishing PASS, FAIL, UNKNOWN, EXCEPTED, and NOT APPLICABLE
 
-Gộp mọi trạng thái không phải FAIL vào PASS là một anti-pattern nghiêm trọng.
+Collapsing every non-FAIL state into PASS is a severe anti-pattern.
 
-| Trạng thái | Khi sử dụng | Có được tính là đáp ứng control kỹ thuật? |
+| Status | When Used | Counted as Meeting Technical Control? |
 |---|---|---|
-| **PASS / SUPPORTED** | Có evidence phù hợp, đủ, còn hiệu lực theo criteria và scope | Có, trong giới hạn được nêu |
-| **FAIL / CONTRADICTED** | Có evidence đáng tin về việc không đáp ứng | Không |
-| **UNKNOWN / NOT DEMONSTRATED** | Thiếu evidence, dữ liệu không đủ, source bị lỗi hoặc scope chưa rõ | Không thể kết luận |
-| **EXCEPTED** | Có sai khác nằm trong ngoại lệ được duyệt đúng phạm vi, thời gian, điều kiện | Không được tự đồng nhất với PASS |
-| **NOT APPLICABLE** | Requirement thực sự không áp dụng theo tiêu chí có căn cứ | Không nằm trong mẫu số yêu cầu áp dụng |
-| **PENDING RETEST** | Action đã thực hiện nhưng chưa xác minh hiệu quả | Chưa được coi verified fixed |
+| **PASS / SUPPORTED** | Relevant, sufficient, current evidence satisfies criteria and scope | Yes, within stated limits |
+| **FAIL / CONTRADICTED** | Reliable evidence of non-compliance | No |
+| **UNKNOWN / NOT DEMONSTRATED** | Missing evidence, insufficient data, broken source, or unclear scope | Cannot conclude |
+| **EXCEPTED** | Deviation falls under an approved exception within scope, time, and conditions | Cannot be equated to PASS |
+| **NOT APPLICABLE** | Requirement genuinely does not apply per justified criteria | Excluded from applicable denominator |
+| **PENDING RETEST** | Action executed, effectiveness not yet verified | Not yet considered verified fixed |
 
-Một exception có thể được phép theo chương trình quản trị rủi ro nhưng không có nghĩa security requirement kỹ thuật ban đầu đã đạt. Nếu chương trình audit có quy tắc phân loại riêng, cần ghi rõ cách trình bày để người dùng không hiểu “approved exception” thành “no risk”.
+An exception may be permitted under a risk management program, yet that does not mean the original technical security requirement is satisfied. If an audit program has specific classification rules, document presentation clearly so audiences do not misread “approved exception” as “no risk.”
 
-## 15. Cách sửa: thiết kế evidence plan trước khi thu thập
+## 15. Fix: Design the Evidence Plan Before Collecting
 
-Thay vì giao nhiệm vụ “nộp 15 file cho control”, hãy bắt đầu với **bảng liên kết quyết định–claim–tiêu chí–phép kiểm tra**.
+Instead of assigning “submit 15 files for the control,” start with a **decision–claim–criteria–test linkage table**.
 
-### 15.1. Quy trình tám bước
+### 15.1. Eight-Step Process
 
-1. **Xác định quyết định:** auditor, risk owner, release manager hay security assurance lead cần kết luận gì?
-2. **Viết claim có phạm vi:** hệ thống, asset, data, environment, release, thời kỳ, security property.
-3. **Chốt criteria:** yêu cầu/policy/control version và thế nào là đạt, không đạt, chưa đủ.
-4. **Phân rã argument:** control design, enforcement, operation, dependency, exception, residual risk.
-5. **Định nghĩa population:** nguồn và cách đối chiếu để biết toàn bộ đối tượng phải chịu đánh giá.
-6. **Lập evidence plan:** mỗi claim con có nguồn, phương pháp, tần suất, chất lượng, owner và phản chứng cần tìm.
-7. **Thu, xác minh, giải thích:** kiểm tra raw data, metadata, coverage, time và mâu thuẫn; lưu limitations.
-8. **Kết luận và duy trì:** reviewer đánh giá, findings/CAP, retest và triggers làm evidence hết hiệu lực.
+1. **Identify the decision:** what conclusion do the auditor, risk owner, release manager, or security assurance lead need?
+2. **Write a scoped claim:** system, asset, data, environment, release, period, security property.
+3. **Lock criteria:** requirement/policy/control version and definitions of pass, fail, insufficient.
+4. **Decompose the argument:** control design, enforcement, operation, dependencies, exceptions, residual risk.
+5. **Define the population:** sources and reconciliation methods to know all targets subject to assessment.
+6. **Build the evidence plan:** each subclaim has source, method, frequency, quality gates, owner, and counterevidence to check.
+7. **Collect, verify, explain:** examine raw data, metadata, coverage, timing, and contradictions; record limitations.
+8. **Conclude and maintain:** reviewer assessment, findings/CAP, retesting, and evidence invalidation triggers.
 
 ~~~mermaid
 flowchart TD
-    A["Quyết định / Security objective"] --> B["Claim + phạm vi + criteria"]
+    A["Decision / Security objective"] --> B["Claim + scope + criteria"]
     B --> C["Argument / subclaims"]
     C --> D["Population + evidence plan"]
     D --> E["Collect raw evidence + provenance"]
-    E --> F{"Quality/coverage/freshness đủ?"}
-    F -- "Không" --> G["UNKNOWN, evidence gap, action"]
-    F -- "Có" --> H{"Có phản chứng hoặc finding?"}
-    H -- "Có" --> I["FAIL/CHALLENGED, CAP & retest"]
-    H -- "Không" --> J["Supported conclusion có giới hạn"]
-    G --> K["Review, kiểm chứng lại"]
+    E --> F{"Quality/coverage/freshness sufficient?"}
+    F -- "No" --> G["UNKNOWN, evidence gap, action"]
+    F -- "Yes" --> H{"Counterevidence or finding?"}
+    H -- "Yes" --> I["FAIL/CHALLENGED, CAP & retest"]
+    H -- "No" --> J["Supported conclusion with limits"]
+    G --> K["Review, re-verify"]
     I --> K
     J --> L["Risk/assurance decision"]
     K --> D
-    L --> M["Change/release triggers và reassessment"]
+    L --> M["Change/release triggers and reassessment"]
     M --> B
 ~~~
 
-Không được bỏ nhánh UNKNOWN. Nếu collector không có quyền đọc một account, việc trả “0 finding” của account đó là **không có quan sát**, không phải PASS.
+Never skip the UNKNOWN branch. If a collector lacks read permission on an account, returning “0 findings” for that account is **no observation**, not PASS.
 
-### 15.2. Evidence plan mẫu
+### 15.2. Sample Evidence Plan
 
-| Claim con | Tiêu chí | Evidence cần | Giới hạn cần kiểm tra |
+| Subclaim | Criteria | Evidence Needed | Limitations to Check |
 |---|---|---|---|
-| G1: policy được định nghĩa | Approved policy/role matrix, đúng version | Policy record, owner approval | Chưa chứng minh thực thi |
-| G2: control triển khai đầy đủ | Mọi asset trong population dùng cấu hình phù hợp | Inventory + runtime config + tests | Asset ngoài inventory, đường deploy khác |
-| G3: control hiệu quả | Các đường vi phạm bị chặn, luồng hợp lệ giữ được | Negative/positive tests, test run | Scope của cases, release/env |
-| G4: control hoạt động trong kỳ | Sự kiện, review và hành động đầy đủ theo criteria | Logs, workflow history, sampled records | Missing events, source gaps, sample |
-| G5: risk/exception được quản lý | Ngoại lệ đúng thẩm quyền/hạn, residual risk có owner | Risk decisions, CAP, monitoring | Không biến risk acceptance thành PASS |
+| G1: policy defined | Approved policy/role matrix, right version | Policy record, owner approval | Does not prove execution |
+| G2: control fully deployed | All assets in population use matching config | Inventory + runtime config + tests | Out-of-inventory assets, alternate deploy paths |
+| G3: control effective | Violation paths blocked, legitimate flows preserved | Negative/positive tests, test runs | Case scope, release/env |
+| G4: control operated in period | Events, reviews, and actions complete per criteria | Logs, workflow history, sampled records | Missing events, source gaps, sampling |
+| G5: risk/exceptions managed | Exceptions have proper authority/expiry, residual risk has owner | Risk decisions, CAP, monitoring | Do not turn risk acceptance into PASS |
 
-Mỗi hàng phải có **người chịu trách nhiệm và reviewer**, không chỉ một đường dẫn trống.
+Every row must have an **accountable person and reviewer**, not an empty path.
 
-## 16. Evidence contract: chuẩn tối thiểu cho mỗi hiện vật
+## 16. Evidence Contract: Minimum Standard for Each Artifact
 
-Một **evidence contract** quy định để một kết quả được sử dụng trong đánh giá, nó phải có những trường và phép kiểm tra nào.
+An **evidence contract** specifies which fields and checks a result must have to be used in an assessment.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Evidence ID | Mã duy nhất, không trùng và không thay phiên bản âm thầm |
-| Claim/control ID | Tuyên bố nào được hỗ trợ và criteria phiên bản nào |
-| Source/artifact reference | Đường tới hiện vật gốc được phân quyền |
-| Collection method | API/query/script/test/manual review và phiên bản phương pháp |
+| Evidence ID | Unique identifier, non-duplicated and never silently re-versioned |
+| Claim/control ID | Which assertion is supported and which criteria version applies |
+| Source/artifact reference | Permissioned path to the original artifact |
+| Collection method | API/query/script/test/manual review and method version |
 | Scope | Asset IDs, account/region, environment, release/build, role |
-| Time | UTC collected time và observation window |
-| Population & coverage | Số đối tượng dự kiến, thu được, thiếu và loại trừ |
+| Time | UTC collection time and observation window |
+| Population & coverage | Expected, collected, missing, and excluded counts |
 | Raw and derived values | Input, expected/actual, transformations, filtering |
-| Result & exceptions | PASS/FAIL/UNKNOWN/EXCEPTED và lý do |
+| Result & exceptions | PASS/FAIL/UNKNOWN/EXCEPTED and rationale |
 | Quality checks | Completeness, freshness, integrity, source health |
-| Contradictions | Finding/test FAIL/incident hoặc nguồn trái chiều |
-| Reviewer | Ai xác minh, lúc nào, kết luận và limitations |
-| Expiry/review triggers | Khi nào không còn đại diện cho claim |
-| Retention/access | Quyền truy cập, lịch sử, chính sách lưu và bảo vệ dữ liệu |
+| Contradictions | Findings/failing tests/incidents or conflicting sources |
+| Reviewer | Who verified, when, conclusion, and limitations |
+| Expiry/review triggers | When it ceases to represent the claim |
+| Retention/access | Access controls, history, retention policy, and data protection |
 
-### 16.1. Ví dụ YAML: kết quả một phép kiểm tra IAM
+### 16.1. YAML Example: Output of an IAM Check
 
-Dữ liệu dưới đây là **giả định học tập**, không phải chứng cứ thực tế:
+Data below are **hypothetical for learning**, not actual evidence:
 
 ~~~yaml
 evidence:
@@ -556,177 +556,177 @@ evidence:
   remediation_ref: "restricted/findings/IAM-GAP-014"
 ~~~
 
-Tập dữ liệu có **138 review records** không đồng nghĩa **138 quyền đã được xác minh phù hợp**, vì còn thiếu kiểm tra các quyết định thu hồi được thực thi. Một evidence item tốt nêu rõ điều này thay vì gán PASS.
+A dataset with **138 review records** does not mean **138 privileges were verified appropriate**, because checking execution of revocation decisions is still missing. A good evidence item states this clearly instead of assigning PASS.
 
-### 16.2. Công cụ xuất evidence không phải nguồn chân lý tuyệt đối
+### 16.2. Evidence-Export Tools Are Not Absolute Sources of Truth
 
-Một bản JSON có metadata đầy đủ chưa đủ nếu query nguồn sai. Người đánh giá cần **mở hiện vật nguồn**, xác minh phép thu thập, sampling/coverage và đối chiếu kết quả với hệ thống thực. Schema là công cụ giúp kiểm tra, không thay bản thân kiểm chứng.
+A JSON file with complete metadata is insufficient if the source query was wrong. Evaluators must **open original artifacts**, verify collection logic, check sampling/coverage, and cross-check results against live systems. Schemas assist verification; they do not replace verification itself.
 
-## 17. Tình huống thực hành 1: Access review đặc quyền
+## 17. Practical Scenario 1: Privileged Access Review
 
-**Bối cảnh giả định:** tổ chức có 4 cloud account production và 150 principal tương tác được xem là có đặc quyền. Control IAM-REVIEW-01 yêu cầu rà soát quyền theo quý và xử lý quyết định thu hồi theo tiêu chí áp dụng.
+**Assumed context:** an organization has 4 production cloud accounts and 150 interactive principals deemed privileged. Control IAM-REVIEW-01 requires quarterly access reviews and execution of revocation decisions per applicable criteria.
 
-### 17.1. Gói evidence ban đầu trông “đẹp”
+### 17.1. An Initially “Clean-Looking” Evidence Pack
 
-Đội vận hành nộp:
+The operations team submits:
 
-- Một file Excel chứa 140 hàng tài khoản với cột Review = Done.
-- Một screenshot dashboard hiện “100% review tasks completed”.
-- Một email từ quản lý ghi “All privileged access reviews finished”.
-- Một report PDF export từ công cụ workflow.
-- Một ticket chính có trạng thái Closed.
+- An Excel file with 140 account rows and column Review = Done.
+- A dashboard screenshot showing “100% review tasks completed.”
+- An email from a manager stating “All privileged access reviews finished.”
+- A PDF report exported from the workflow tool.
+- A master ticket marked Closed.
 
-Auditor đặt câu hỏi: **Tập 140 tài khoản được xác định từ đâu?** Đội trả lời từ ba cloud account; account thứ tư mới tạo chưa được đồng bộ. Trong 140 hàng, hai tài khoản review chưa có bằng chứng người duyệt đủ thẩm quyền. Có năm quyết định “remove access” nhưng chưa có log kiểm tra quyền đã thực sự thu hồi.
+The auditor asks: **Where was the 140-account list derived from?** The team answers: from three cloud accounts; a newly created fourth account was not yet synced. Among the 140 rows, two reviews lack proof of reviewer authority. Five “remove access” decisions lack logs confirming permissions were actually revoked.
 
-### 17.2. Evidence gap theo từng claim
+### 17.2. Evidence Gaps per Claim
 
-| Claim | Những gì có | Còn thiếu |
+| Claim | What Exists | What Is Missing |
 |---|---|---|
-| G1: đúng population | Danh sách 140 principal | Một cloud account, 10 principal, đối chiếu loại account/role |
-| G2: review theo kỳ | Review Done trong workflow | Quyết định/reviewer hợp lệ, sự kiện theo kỳ |
-| G3: hành động sau review | Ticket Closed | Bằng chứng thu hồi năm quyền trên IAM runtime |
-| G4: không có đường bypass | Một screenshot workflow | Emergency principal, direct grants và role inheritance |
-| G5: kết luận toàn production | Dashboard 100% | Không đủ scope, có mâu thuẫn với inventory |
+| G1: right population | List of 140 principals | One cloud account, 10 principals, account/role type reconciliation |
+| G2: periodic review | Review Done in workflow | Valid decisions/reviewers, period-aligned events |
+| G3: post-review action | Ticket Closed | Proof of revoking five privileges in IAM runtime |
+| G4: no bypass paths | One workflow screenshot | Emergency principals, direct grants, and role inheritance |
+| G5: full-production conclusion | 100% dashboard | Insufficient scope, contradicts inventory |
 
-**Kết luận lúc này:** Không thể khẳng định control đã được thực hiện đầy đủ trong quý trên toàn bộ production. Các trường hợp thiếu review có thể dẫn tới finding; các phần chưa thu thập là **NOT DEMONSTRATED**, không tự coi là FAIL hay PASS.
+**Conclusion at this point:** One cannot assert the control was fully executed across production during the quarter. Unreviewed cases may yield findings; uncollected portions are **NOT DEMONSTRATED**, not automatically FAIL or PASS.
 
-### 17.3. Cách sửa quy trình đánh giá
+### 17.3. How to Fix the Assessment Process
 
-1. Đối chiếu cloud account inventory với IdP, IAM và privileged role graph.
-2. Xác nhận population cả kỳ, gồm tài khoản đã tạo/xóa trong kỳ và đường break-glass.
-3. Thu danh sách review decisions với reviewer identity, timestamp, kết quả và phê duyệt.
-4. Kiểm tra năm quyết định thu hồi bằng IAM change records và trạng thái thực.
-5. Rà soát ngoại lệ hợp lệ theo phạm vi/thời hạn, không cộng vào PASS.
-6. Tạo finding/CAP cho các trường hợp thực sự sai; giữ evidence gaps riêng.
-7. Cho reviewer độc lập kiểm tra mẫu hoặc toàn bộ đối tượng trọng yếu theo tiêu chí.
-8. Cập nhật conclusion, ghi lịch sử thay đổi và điều kiện đánh giá kỳ tiếp theo.
+1. Reconcile cloud account inventory with IdP, IAM, and the privileged role graph.
+2. Confirm full-period population, including accounts created/deleted during the period and break-glass paths.
+3. Collect review decisions with reviewer identity, timestamp, outcome, and approval.
+4. Verify the five revocation decisions via IAM change records and effective state.
+5. Review valid exceptions by scope/expiry, without adding them to PASS.
+6. Create findings/CAP for genuine violations; keep evidence gaps separate.
+7. Have an independent reviewer inspect a sample or all critical targets per criteria.
+8. Update conclusions, record change history, and set conditions for next-period evaluation.
 
-### 17.4. Không sửa kết quả bằng cách “bổ sung chữ ký”
+### 17.4. Do Not Fix Results by “Backfilling Signatures”
 
-Nếu có ba tài khoản đã không được rà soát đúng hạn, việc yêu cầu owner ký sau kỳ **không tự chứng minh review đã diễn ra đúng kỳ cũ**. Có thể hoàn thành corrective review ở kỳ sau và xử lý rủi ro, nhưng không được viết lại thời điểm lịch sử. Đây là ranh giới quan trọng giữa **remediation hiện tại** và **bằng chứng hoạt động trong quá khứ**.
+If three accounts missed their timely review, asking an owner to sign after the period **does not prove the review occurred on time in the old period**. One may complete a corrective review in the next period and treat the risk, but historical timestamps must not be rewritten. This is the critical boundary between **current remediation** and **historical operating evidence**.
 
-## 18. Tình huống thực hành 2: Cloud storage “100% private”
+## 18. Practical Scenario 2: Cloud Storage “100% Private”
 
-**Bối cảnh giả định:** chương trình yêu cầu mọi object store chứa dữ liệu nhạy cảm ở production không cho phép public access trái policy.
+**Assumed context:** the program requires all object stores containing sensitive production data to forbid public access outside policy.
 
-Báo cáo hàng tháng có 68/68 buckets PASS và một screenshot console. Tuy nhiên:
+Monthly reporting shows 68/68 buckets PASS and a console screenshot. However:
 
-- Report chỉ bao phủ những bucket có tag do team platform đặt.
-- Một tài khoản cloud mới chưa onboard vào scanner.
-- Công cụ không đọc object-level policy của một loại storage mới.
-- Một bucket từng bị mở public trong khoảng 45 phút, sau đó đã đóng trước ngày chụp ảnh.
-- Không có evidence đối chiếu public-access change events với config snapshots.
+- The report covers only buckets tagged by the platform team.
+- A new cloud account is not onboarded to the scanner.
+- The tool cannot read object-level policies for a new storage type.
+- One bucket was publicly exposed for 45 minutes and closed before the screenshot was taken.
+- No evidence reconciles public-access change events against config snapshots.
 
-### 18.1. Lỗ hổng trong cách thu thập
+### 18.1. Collection Flaws
 
-Đây là tổ hợp:
-- **Incomplete population** do nguồn inventory chỉ lấy resource có tag.
-- **Coverage mismatch** do không kiểm tra object-level policy.
-- **Point-in-time bias** do ảnh được chụp sau khi sửa drift.
-- **Missing event history** nên không biết lúc nào exposure bắt đầu/kết thúc.
-- **False assurance** do gán kết luận toàn production.
+This combines:
+- **Incomplete population** because inventory pulls only tagged resources.
+- **Coverage mismatch** because object-level policies are unchecked.
+- **Point-in-time bias** because screenshots follow drift remediation.
+- **Missing event history**, leaving exposure start/end times unknown.
+- **False assurance** from claiming full production compliance.
 
-### 18.2. Evidence plan phù hợp hơn
+### 18.2. A Better Evidence Plan
 
-| Yêu cầu | Evidence cần | Quality gate |
+| Requirement | Evidence Needed | Quality Gate |
 |---|---|---|
-| Biết toàn bộ storage assets | Account/region inventory, runtime discovery, data classification | Không bỏ account, region, untagged resource |
-| Không public ngoài policy | Cloud config/policy evaluation theo loại resource | Kiểm tra rule inheritance/ACL, scope và phiên bản |
-| Phát hiện drift | Change events + state check theo kỳ phù hợp | Source health, event lag, collector permissions |
-| Có kiểm soát ngăn chặn | Preventive policy/admission nếu hỗ trợ | Negative test cho resource trái chuẩn |
-| Có xử lý sai lệch | Finding, containment, incident assessment, CAP và retest | Closure criteria, reviewer, evidence nguồn |
-| Có kết luận theo thời gian | Lịch sử config và event trong cửa sổ cần đánh giá | Thời điểm, missing periods, limitations |
+| Know all storage assets | Account/region inventory, runtime discovery, data classification | No omitted accounts, regions, or untagged resources |
+| No unapproved public access | Cloud config/policy evaluation by resource type | Check rule inheritance/ACLs, scope, and version |
+| Detect drift | Change events + state checks at appropriate cadence | Source health, event lag, collector permissions |
+| Preventive controls | Preventive policies/admission controls where supported | Negative test for non-compliant resources |
+| Deviation handling | Finding, containment, incident assessment, CAP, and retest | Closure criteria, reviewer, source evidence |
+| Time-based conclusions | Config and event history over evaluation window | Timestamps, missing periods, limitations |
 
-**Không kết luận** rằng dữ liệu không bị truy cập trái phép chỉ vì bucket hiện private. Nếu thiếu access logs trong giai đoạn public, cần ghi bất định lịch sử và quyết định xử lý có thẩm quyền.
+**Do not conclude** no unauthorized access occurred simply because the bucket is private now. If access logs are missing for the public window, record historical uncertainty and an authorized risk treatment decision.
 
-### 18.3. Điều kiện đủ để đưa ra kết luận hiện tại
+### 18.3. Conditions for a Current-State Conclusion
 
-Có thể viết: “Tại thời điểm kiểm tra T, các object store thuộc inventory đã đối chiếu được đánh giá bằng policy rule phiên bản V; không phát hiện public access trái policy trong phạm vi. Các sai lệch lịch sử và các nguồn không được hỗ trợ được nêu riêng.” Đây là **kết luận có giới hạn**, không phải bảo đảm vô điều kiện.
+One may state: “At assessment time T, reconciled object stores in the inventory were evaluated with policy rule version V; no unapproved public access was detected within scope. Historical deviations and unsupported sources are noted separately.” This is a **qualified conclusion**, not an unconditional guarantee.
 
-## 19. Tình huống thực hành 3: Scanner sạch và finding đã đóng
+## 19. Practical Scenario 3: Clean Scanner and Closed Finding
 
-**Bối cảnh giả định:** một security scanner phát hiện CVE trên sáu workload production. Đội kỹ thuật cập nhật dependency ở repo chính và xuất báo cáo scan mới không còn CVE. Ticket remediation chuyển Done.
+**Assumed context:** a security scanner finds a CVE across six production workloads. Engineering updates the dependency in the main repo and exports a new scan report showing no CVE. The remediation ticket moves to Done.
 
-### 19.1. Những câu hỏi phải kiểm tra
+### 19.1. Mandatory Verification Questions
 
-- Report scan mới chạy trên **source/repo** hay trên artifact thực tế đang chạy?
-- Cả sáu workload đã deploy image chứa bản vá chưa?
-- Container/instance autoscale hoặc DR site còn bản cũ không?
-- Scanner có đủ quyền và đã thực sự phân tích tất cả asset liên quan không?
-- Version và component chịu ảnh hưởng được nhận diện đúng trong SBOM/runtime không?
-- Có regression test cho chức năng bảo mật/nghiệp vụ bị tác động không?
-- Nguyên nhân root cause của việc dùng dependency yếu đã được quản lý chưa?
-- Kết quả retest có đúng closure criteria và được reviewer kiểm chứng không?
+- Did the new scan run on **source/repo** or on the actual running artifact?
+- Have all six workloads deployed the patched image?
+- Do autoscaling containers/instances or DR sites still run old images?
+- Did the scanner have sufficient permissions and actually analyze all relevant assets?
+- Are affected versions and components properly identified in the SBOM/runtime?
+- Are there regression tests for impacted security/business functions?
+- Has the root cause of using the weak dependency been addressed?
+- Do retest results satisfy closure criteria and independent reviewer verification?
 
-### 19.2. Kết luận theo tiến độ
+### 19.2. Conclusions by Progress Stage
 
-| Trạng thái quan sát | Kết luận hợp lý |
+| Observed State | Reasonable Conclusion |
 |---|---|
-| PR merge | Fix implemented in source |
-| CI build PASS | Artifact xây dựng/test theo cấu hình CI đã định |
-| Ba trong sáu workload deploy bản mới | Partially implemented/deployed |
-| Scan chỉ ba workload và không thấy CVE | Chỉ có evidence cho ba workload đã scan |
-| Sáu workload xác nhận đúng artifact, retest và regression đạt | Có cơ sở verified fixed trong scope |
-| Có một workload DR chưa thu bằng chứng | Overall finding chưa thể kết luận fully remediated nếu DR thuộc scope |
+| PR merged | Fix implemented in source |
+| CI build PASS | Artifact built/tested per defined CI configuration |
+| Three of six workloads deployed new build | Partially implemented/deployed |
+| Scanned only three workloads and saw no CVE | Evidence exists only for the three scanned workloads |
+| Six workloads confirmed on right artifact, retest and regression passed | Basis for verified fixed within scope |
+| One DR workload lacks collected evidence | Overall finding cannot be concluded fully remediated if DR is in scope |
 
-**Ticket đóng không thay cho technical verification.** Nếu scanner “sạch” vì target không reachable hoặc thiếu quyền, đó là lỗi thu thập evidence, không phải phát hiện đã được khắc phục.
+**Ticket closure does not substitute for technical verification.** If a scanner is “clean” because targets were unreachable or lacked permissions, that is an evidence collection failure, not a remediated finding.
 
-## 20. Tình huống thực hành 4: Logging dashboard xanh nhưng nguồn mất
+## 20. Practical Scenario 4: Green Logging Dashboard With Missing Sources
 
-Một SIEM dashboard báo “100% log pipeline healthy” vì job tổng hợp dashboard vẫn chạy. Sau incident, tổ chức phát hiện audit events từ hai trong số tám ứng dụng quan trọng không được gửi về SIEM trong ba ngày.
+A SIEM dashboard reports “100% log pipeline healthy” because the dashboard aggregation job keeps running. After an incident, the organization discovers audit events from two of eight critical applications were not reaching the SIEM for three days.
 
-### 20.1. Vì sao bằng chứng ban đầu sai?
+### 20.1. Why Initial Evidence Was Wrong
 
-- Chỉ kiểm tra **dashboard query chạy thành công**, không kiểm tra mỗi nguồn có event.
-- Không có expected-source inventory, source heartbeat hoặc synthetic event.
-- Tổng volume từ sáu ứng dụng còn lại đủ lớn nên không có cảnh báo giảm.
-- Không đối chiếu source event count với số nhận tại đích.
-- Không kiểm tra logic rule khi event format đổi sau release.
+- Checked only that the **dashboard query succeeded**, not whether each source produced events.
+- Lacked expected-source inventory, source heartbeats, or synthetic events.
+- Total volume from the remaining six apps was high enough to avoid drop alerts.
+- Did not reconcile source event counts with destination ingestion counts.
+- Did not verify rule logic when event formats changed post-release.
 
-### 20.2. Kế hoạch cải tiến
+### 20.2. Improvement Plan
 
-1. Xác định danh mục 8/8 nguồn cùng loại event bắt buộc và owner.
-2. Kiểm tra collector permissions, queue lag, dropped events, retention.
-3. Tạo synthetic event được phép từ từng nguồn và xác nhận đến đích.
-4. Đối chiếu event counts/schemas theo cửa sổ và phân biệt nguồn ít event với nguồn mất log.
-5. Cảnh báo khi một nguồn không có heartbeat hoặc chậm quá ngưỡng được duyệt.
-6. Sửa root cause và retest end-to-end; lưu evidence.
-7. Ghi rõ **khoảng trống ba ngày**: không thể tự khẳng định có đủ log nếu không khôi phục từ nguồn khác.
-8. Cập nhật audit finding, assurance case, CAP và kiểm tra lại sau thay đổi.
+1. Define the catalog of 8/8 sources with required event classes and owners.
+2. Check collector permissions, queue lag, dropped events, and retention.
+3. Generate authorized synthetic events from each source and verify arrival at destination.
+4. Reconcile event counts/schemas per window and distinguish low-volume sources from lost logs.
+5. Alert when a source misses heartbeats or exceeds approved latency thresholds.
+6. Fix root cause and retest end-to-end; retain evidence.
+7. Explicitly document the **three-day gap**: full log completeness cannot be claimed unless recovered from another source.
+8. Update audit findings, assurance cases, CAP, and re-verify after changes.
 
-Một dashboard mới xanh là evidence cho **hiệu lực hiện tại**; nó không thể lấp sự thiếu hụt chứng cứ lịch sử bằng cách đổi màu nhãn.
+A newly green dashboard is evidence of **current effectiveness**; it cannot fill historical evidence gaps by changing label colors.
 
-## 21. Tự động hóa thu thập evidence: giảm công sức nhưng không tự tăng độ tin cậy
+## 21. Automating Evidence Collection: Less Effort, Not Automatic Trust
 
-Tự động hóa có lợi khi dữ liệu nhiều, thay đổi thường xuyên và cần lịch sử có thể lặp. Nhưng automation cũng có thể **tự động hóa sai sót** nếu không có quality gates.
+Automation helps when data volume is high, changes are frequent, and repeatable history is needed. Yet automation can also **automate errors** without quality gates.
 
-### 21.1. Những thành phần cần kiểm soát
+### 21.1. Components Requiring Control
 
-| Thành phần | Rủi ro | Biện pháp |
+| Component | Risk | Measure |
 |---|---|---|
-| Collector credentials | Thiếu quyền hoặc có quyền quá rộng | Least privilege, kiểm tra quyền và scope |
-| Asset discovery | Bỏ account/region/tag mới | Reconciliation với nguồn inventory khác |
-| API pagination/rate limiting | Chỉ lấy một phần dữ liệu | Count pages, retries, completeness checks |
-| Time/window logic | Sai timezone, snapshot thay kỳ | UTC, kiểm tra boundary và dữ liệu lịch sử |
-| Rule engine | Logic luôn PASS hoặc false positives | Positive/negative fixtures, peer review |
-| Data transformation | Mất dòng NULL/exception/FAIL | Ghi filter, dòng trước/sau, provenance |
-| Evidence storage | File có thể bị sửa/xóa, lộ dữ liệu | Versioning, access control, audit trail |
-| Dashboard aggregation | Gộp UNKNOWN/EXCEPTED vào PASS | Phân tách trạng thái, minh bạch mẫu số |
-| Change/release integration | Kết quả cũ dùng cho artifact mới | Bind release/build/config, invalidate khi đổi |
-| Action/closure pipeline | Ticket tự đóng sau deploy | Retest evidence, reviewer và closure criteria |
+| Collector credentials | Insufficient or overly broad privileges | Least privilege, verify permissions and scope |
+| Asset discovery | Missing new accounts/regions/tags | Reconciliation against independent inventories |
+| API pagination/rate limiting | Capturing partial data | Count pages, retries, completeness checks |
+| Time/window logic | Wrong timezones, snapshots instead of periods | UTC, boundary checks, and historical data |
+| Rule engine | Always-PASS logic or false positives | Positive/negative fixtures, peer review |
+| Data transformation | Dropping NULL/exception/FAIL rows | Record filters, pre/post counts, provenance |
+| Evidence storage | Files altered/deleted, data leaks | Versioning, access control, audit trail |
+| Dashboard aggregation | Folding UNKNOWN/EXCEPTED into PASS | Separate statuses, transparent denominators |
+| Change/release integration | Old results applied to new artifacts | Bind release/build/config, invalidate on change |
+| Action/closure pipeline | Tickets auto-closing after deploy | Retest evidence, reviewer, and closure criteria |
 
-### 21.2. Kiểm thử chính pipeline evidence
+### 21.2. Testing the Evidence Pipeline Itself
 
-Một phép thử tốt có **mẫu vi phạm có kiểm soát**. Ví dụ trên môi trường test được phép:
-- Tạo resource cấu hình trái policy, xác nhận evaluator báo FAIL.
-- Tắt một collector trong cửa sổ thử nghiệm, xác nhận trạng thái UNKNOWN và alert source gap.
-- Thử một exception hết hạn, xác nhận không được chuyển sang PASS.
-- Thử asset mới chưa có tag, xác nhận inventory vẫn nhận diện.
-- Thử release ID khác, xác nhận evidence cũ không tự được tái sử dụng.
+A good test includes **controlled violation samples**. In an authorized test environment:
+- Create a non-compliant resource and verify the evaluator reports FAIL.
+- Disable a collector during a test window and verify UNKNOWN status and source-gap alerting.
+- Test an expired exception and verify it does not become PASS.
+- Test a new untagged asset and verify inventory still detects it.
+- Test a different release ID and verify old evidence is not auto-reused.
 
-Những phép thử này cần giới hạn an toàn, tránh tạo lộ dữ liệu, tài nguyên public thật hoặc làm gián đoạn production. Chúng là phép thử **chất lượng cơ chế đo**, không phải bằng chứng bao quát mọi nguy cơ.
+These checks must be safely bounded to avoid data leaks, real public exposure, or production disruption. They test **measurement mechanism quality**, not full threat coverage.
 
-### 21.3. Trạng thái dữ liệu không được mặc định thành tuân thủ
+### 21.3. Missing Data Must Never Default to Compliant
 
 ~~~text
 For each expected control target:
@@ -750,177 +750,177 @@ Do not calculate overall PASS without validating:
   material contradictions.
 ~~~
 
-Đây là pseudocode về đánh giá bằng chứng, **không phải một engine production hoàn chỉnh**. Quy tắc thực cần được review theo control và rủi ro của tổ chức.
+This is pseudocode for evidence evaluation, **not a complete production engine**. Real rules require review per control and organizational risk.
 
-## 22. Vai trò và trách nhiệm: không ai sở hữu “tập file” vô danh
+## 22. Roles and Responsibilities: Nobody Owns Anonymous “File Bundles”
 
-Chương trình evidence chất lượng cần chủ thể chịu trách nhiệm ở từng bước.
+A high-quality evidence program needs accountable parties at each step.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/system owner** | Xác định tác động nghiệp vụ, chấp nhận rủi ro theo thẩm quyền |
-| **Control owner** | Mô tả mục tiêu, tiêu chí, population, kỳ đánh giá và xử lý ngoại lệ |
-| **Engineering/SRE/IAM/Data team** | Vận hành control và cung cấp evidence thực thi/vận hành |
-| **Security assurance lead** | Xây assurance argument, evidence plan và kết luận có phạm vi |
-| **Detection/telemetry owner** | Xác minh source health, logging, rule và tính đầy đủ nguồn |
-| **GRC/compliance** | Quản lý mapping, lịch audit, policy, retention, exception/CAP |
-| **Independent reviewer/auditor** | Thẩm tra evidence, tìm lỗ hổng và phản chứng, ghi nhận giới hạn |
-| **Risk authority** | Quyết định residual risk theo quyền được giao; không tự sửa kết quả kỹ thuật |
+| **Business/system owner** | Define business impact, accept risk within authority |
+| **Control owner** | Describe objectives, criteria, population, assessment period, and handle exceptions |
+| **Engineering/SRE/IAM/Data team** | Operate controls and provide implementation/operating evidence |
+| **Security assurance lead** | Build assurance arguments, evidence plans, and scoped conclusions |
+| **Detection/telemetry owner** | Verify source health, logging, rules, and source completeness |
+| **GRC/compliance** | Manage mappings, audit calendars, policies, retention, exceptions/CAP |
+| **Independent reviewer/auditor** | Examine evidence, find gaps and counterevidence, record limitations |
+| **Risk authority** | Decide residual risk within granted authority; never alter technical results |
 
-Một người có thể kiêm nhiều vai trò trong đội nhỏ, nhưng vẫn cần **review tương xứng với mức rủi ro** và dấu vết các quyết định. Không nên để người tự tạo rule, tự chọn dữ liệu, tự loại FAIL và tự phê duyệt mọi kết luận quan trọng mà không có giám sát.
+One person may wear multiple hats on small teams, yet **reviews commensurate with risk** and decision trails remain mandatory. The same person should not write rules, select data, drop FAILs, and approve all critical conclusions without oversight.
 
-### 22.1. Cơ chế hỏi ngược thay vì đòi thêm file
+### 22.1. Challenge-Back Questions Instead of Asking for More Files
 
-Khi reviewer thấy một báo cáo PASS, hãy hỏi:
-1. Claim nào đang được hỗ trợ?
-2. Nguồn và population được kiểm chứng thế nào?
-3. Nếu một asset ngoài danh sách xuất hiện, ai phát hiện?
-4. Nếu nguồn mất dữ liệu thì trạng thái chuyển về gì?
-5. Một finding mới hoặc test FAIL ảnh hưởng kết luận thế nào?
-6. Bằng chứng còn đúng cho release/kỳ hiện tại không?
-7. Ai sở hữu residual risk và quyết định đóng vấn đề?
+When a reviewer sees a PASS report, ask:
+1. Which claim is being supported?
+2. How were sources and populations verified?
+3. If an unlisted asset appears, who detects it?
+4. If a source loses data, what does the status change to?
+5. How does a new finding or failing test affect the conclusion?
+6. Does evidence still apply to the current release/period?
+7. Who owns residual risk and closure decisions?
 
-Bảy câu hỏi này thường phát hiện lỗ hổng nhanh hơn việc yêu cầu chụp thêm mười screenshot.
+These seven questions usually uncover gaps faster than requesting ten more screenshots.
 
-## 23. Đánh giá mức trưởng thành của chương trình evidence
+## 23. Assessing Evidence Program Maturity
 
-Có thể hình dung lộ trình bốn giai đoạn:
+A four-stage progression can be envisioned:
 
-### Giai đoạn 1 — Lưu hiện vật rời rạc
+### Stage 1 — Ad Hoc Artifact Storage
 
-- Audit pack tạo sát hạn.
-- Không có evidence schema.
-- Không rõ scope, kỳ, source hay owner.
-- Trạng thái PASS chủ yếu dựa vào self-declaration.
+- Audit packs assembled right before deadlines.
+- No evidence schema.
+- Unclear scope, period, source, or owner.
+- PASS status relies mostly on self-declaration.
 
-**Vấn đề cần giải quyết:** chốt control catalog, claim, criteria và ownership.
+**Problem to solve:** lock control catalog, claims, criteria, and ownership.
 
-### Giai đoạn 2 — Có mapping và metadata
+### Stage 2 — Mapping and Metadata
 
-- Mỗi control có evidence plan.
-- Artifact có ID, source, version, timestamp, phạm vi.
-- Có review, ghi unknown và limitations.
-- Findings/exception được liên kết đúng mục tiêu.
+- Each control has an evidence plan.
+- Artifacts have IDs, sources, versions, timestamps, scopes.
+- Reviews exist; unknowns and limitations are recorded.
+- Findings/exceptions link to proper objectives.
 
-**Vấn đề cần giải quyết:** population completeness và chất lượng nguồn.
+**Problem to solve:** population completeness and source quality.
 
-### Giai đoạn 3 — Tích hợp SDLC/vận hành
+### Stage 3 — SDLC/Operations Integration
 
-- Evidence được thu theo sự kiện/chu kỳ phù hợp với risk.
-- Tự động đối chiếu asset, policy, release và logging source.
-- Có test cho rule và collector, cảnh báo evidence gap.
-- CAP, retest và reviewer nối với finding.
+- Evidence collected on events/cadences matching risk.
+- Automated reconciliation of assets, policies, releases, and logging sources.
+- Tests exist for rules and collectors; evidence gaps trigger alerts.
+- CAP, retests, and reviewers connect to findings.
 
-**Vấn đề cần giải quyết:** không để automation tạo false confidence hoặc tự động đóng vấn đề thiếu xác minh.
+**Problem to solve:** prevent automation from creating false confidence or auto-closing unverified issues.
 
-### Giai đoạn 4 — Assurance hướng quyết định
+### Stage 4 — Decision-Driven Assurance
 
-- Claim–Argument–Evidence và counterevidence có thể truy vết.
-- Evidence bị đánh dấu cần xem lại sau change/release/threat.
-- Review độc lập theo mức rủi ro, residual risk minh bạch.
-- Kết luận nêu **phạm vi, confidence, limitations và điều kiện hiệu lực**.
+- Traceable Claim–Argument–Evidence and counterevidence.
+- Evidence flagged for review after changes/releases/threats.
+- Risk-based independent reviews, transparent residual risk.
+- Conclusions state **scope, confidence, limitations, and validity conditions**.
 
-**Kết quả mong đợi:** người ra quyết định có thể chọn GO/NO-GO, remediation, acceptance hoặc cần thêm evidence dựa trên lập luận thay vì khối lượng tài liệu.
+**Expected outcome:** decision-makers choose GO/NO-GO, remediation, acceptance, or additional evidence based on reasoning rather than document volume.
 
-## 24. Metrics chống “evidence theater”
+## 24. Metrics Against “Evidence Theater”
 
-Nên đo **chất lượng chứng minh**, không chỉ sản lượng hồ sơ.
+Measure **proof quality**, not merely file output.
 
-| Chỉ số | Có ích khi | Cần tránh |
+| Indicator | Useful When | Avoid |
 |---|---|---|
-| **Claim-to-evidence traceability** | Biết claim quan trọng nào có mapping và review | Chỉ đo có đường link, không xem đúng nội dung |
-| **Verified population coverage** | Đo số asset/identity trong toàn population đã đánh giá | Bỏ UNKNOWN khỏi mẫu số |
-| **Evidence freshness** | Biết evidence có đúng release/period | Data mới nhưng query sai vẫn yếu |
-| **Source-health coverage** | Phát hiện collector và nguồn logging mất dữ liệu | Chỉ đo dashboard đang chạy |
-| **Open evidence gaps by risk** | Ưu tiên những thiếu sót làm sai quyết định trọng yếu | Che nhóm high-risk trong tỷ lệ chung |
-| **Contradiction resolution time** | Theo dõi việc xử lý finding/test FAIL | Đóng do tạo ticket thay vì retest |
-| **Verified remediation rate** | Biết finding đã được xác minh sửa theo criteria | Đếm PR merged là closure |
-| **Exception age/expiry** | Theo dõi sai khác kéo dài | Gộp exception vào compliant |
-| **Independent review coverage** | Kiểm tra những claim rủi ro cao được phản biện | Review chỉ ký tên, không truy xuất nguồn |
-| **Evidence reuse validity** | Biết việc tái dùng evidence sau release có hợp lệ | Tự tái dùng mọi snapshot vĩnh viễn |
+| **Claim-to-evidence traceability** | Knowing which critical claims have mappings and reviews | Measuring links without checking contents |
+| **Verified population coverage** | Measuring assessed assets/identities across full population | Dropping UNKNOWN from denominators |
+| **Evidence freshness** | Knowing evidence matches current release/period | Fresh data with faulty queries remains weak |
+| **Source-health coverage** | Detecting collectors and log sources losing data | Measuring only whether dashboard runs |
+| **Open evidence gaps by risk** | Prioritizing omissions that distort critical decisions | Hiding high-risk groups inside overall averages |
+| **Contradiction resolution time** | Tracking handling of findings/failing tests | Closing on ticket creation instead of retesting |
+| **Verified remediation rate** | Knowing findings are verified fixed per criteria | Counting PR merged as closure |
+| **Exception age/expiry** | Tracking prolonged deviations | Folding exceptions into compliant |
+| **Independent review coverage** | Checking high-risk claims are challenged | Reviews that merely sign without source tracing |
+| **Evidence reuse validity** | Knowing post-release reuse is valid | Perpetually reusing all snapshots |
 
-**Một chương trình có ít file nhưng mỗi file đủ chất lượng** có thể đáng tin hơn một chương trình có hàng nghìn file không thể đối chiếu. Các metric nên dùng để cải tiến quy trình, không tạo incentive giấu FAIL hay bớt asset khỏi inventory.
+**A program with fewer files of high quality** can be more trustworthy than one with thousands of unreconcilable files. Metrics should drive process improvement, not incentivize hiding FAILs or trimming inventories.
 
-## 25. Checklist chống thu thập evidence hình thức
+## 25. Anti-Performative Evidence Checklist
 
-Trước khi chấp nhận một evidence item hoặc gói assurance, kiểm tra:
+Before accepting an evidence item or assurance pack, check:
 
-- [ ] Có security objective/claim cụ thể, không chỉ tên control?
-- [ ] Criteria, requirement version và định nghĩa PASS/FAIL rõ ràng?
-- [ ] Asset, role, environment, release/build và observation window xác định?
-- [ ] Population đã được đối chiếu đầy đủ, có xử lý tài sản mới và thiếu nguồn?
-- [ ] Evidence liên quan trực tiếp tới claim, không lấy report bất kỳ gắn vào?
-- [ ] Phân biệt bằng chứng thiết kế, triển khai và hiệu quả vận hành?
-- [ ] Có raw source/query/test method, run ID, timestamp và người thu thập?
-- [ ] Các dữ liệu bị lọc, NULL, lỗi API hoặc thiếu trang được giải thích?
-- [ ] Evidence mới đủ và phản ánh đúng kỳ, không phải ảnh snapshot sai thời gian?
-- [ ] Nguồn có health check, đối chiếu coverage và thử phát hiện vi phạm?
-- [ ] Có cách kiểm tra integrity, truy vết lịch sử và kiểm soát quyền xem?
-- [ ] Đã kiểm tra giả định về tính độc lập và nguồn lỗi chung?
-- [ ] FAIL, contradiction và historical gaps được giữ lại, không xóa để dashboard xanh?
-- [ ] UNKNOWN, EXCEPTED, NOT APPLICABLE và PASS được phân biệt?
-- [ ] Finding đóng có retest, deployment proof và reviewer theo tiêu chí?
-- [ ] Residual risk và ngoại lệ có owner, scope, thời hạn, quyền phê duyệt?
-- [ ] Có điều kiện invalidate evidence sau thay đổi hoặc incident?
-- [ ] Người độc lập phù hợp có thể đi từ claim đến hiện vật gốc?
-- [ ] Kết luận chỉ nói đúng điều evidence hỗ trợ, không khẳng định tuyệt đối?
-- [ ] Evidence được lưu tối thiểu, bảo mật và retention đúng yêu cầu?
+- [ ] Is there a specific security objective/claim, not just a control name?
+- [ ] Are criteria, requirement version, and PASS/FAIL definitions explicit?
+- [ ] Are asset, role, environment, release/build, and observation window specified?
+- [ ] Is the population reconciled, covering new assets and missing sources?
+- [ ] Does the evidence directly relate to the claim rather than attaching an arbitrary report?
+- [ ] Are design, implementation, and operating effectiveness evidence distinguished?
+- [ ] Are raw source/query/test method, run ID, timestamp, and collector present?
+- [ ] Are filtered data, NULLs, API errors, or missing pages explained?
+- [ ] Is evidence fresh enough and reflective of the right period rather than an out-of-time snapshot?
+- [ ] Do sources have health checks, coverage reconciliation, and violation detection tests?
+- [ ] Are integrity checks, history lineage, and access controls in place?
+- [ ] Were independence assumptions and common-mode failures checked?
+- [ ] Are FAILs, contradictions, and historical gaps retained rather than deleted for green dashboards?
+- [ ] Are UNKNOWN, EXCEPTED, NOT APPLICABLE, and PASS separated?
+- [ ] Do closed findings have retests, deployment proof, and reviewer checks per criteria?
+- [ ] Do residual risks and exceptions have owners, scope, expiry, and approval authority?
+- [ ] Are there conditions invalidating evidence after changes or incidents?
+- [ ] Can an appropriately independent party trace from claim to original artifact?
+- [ ] Do conclusions state strictly what evidence supports, without absolute guarantees?
+- [ ] Is evidence stored minimally, securely, and retained per requirements?
 
-Checklist này giúp **đặt câu hỏi đúng**, nhưng **không thay evidence thật hoặc một cuộc review có năng lực**.
+This checklist helps **ask the right questions**, yet **does not replace real evidence or a competent review**.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài tập A — Audit pack IAM có nhiều file nhưng thiếu proof
+### Exercise A — IAM Audit Pack With Many Files but Missing Proof
 
-Một doanh nghiệp nộp 32 file, 14 screenshot và dashboard 100% review completed cho control rà soát quyền admin. Khi kiểm tra, 1/5 cloud account chưa được thu, 4 account có owner phê duyệt sau hạn và 7 quyết định thu hồi không có bằng chứng đã thực thi.
+An enterprise submits 32 files, 14 screenshots, and a dashboard showing 100% admin access review completion. Upon inspection, 1 of 5 cloud accounts was uncollected, 4 accounts had owner approvals past deadline, and 7 revocation decisions lack proof of execution.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu ít nhất năm dấu hiệu evidence hình thức.
-2. Phân rã claim “admin rights được rà soát và xử lý đúng kỳ” thành subclaims.
-3. Lập bảng evidence plan có population, source, period, expected/actual, reviewer.
-4. Phân loại PASS, FAIL và UNKNOWN cho những đối tượng được nêu; không tự suy kết quả của các account chưa thu.
-5. Viết kết luận assurance ngắn cho auditor, kèm limitation và CAP.
+1. Name at least five signs of performative evidence.
+2. Break the claim “admin rights were reviewed and processed on time” into subclaims.
+3. Create an evidence plan table with population, source, period, expected/actual, and reviewer.
+4. Classify PASS, FAIL, and UNKNOWN for the mentioned items; do not extrapolate outcomes for uncollected accounts.
+5. Write a short assurance conclusion for the auditor, with limitations and CAP.
 
-### Bài tập B — Báo cáo scan sạch
+### Exercise B — Clean Scan Report
 
-Đội sản phẩm nói “không còn vulnerability” vì scan pipeline không tìm CVE mới. Tuy nhiên report được tạo từ source code ở release R+1 trong khi production chạy R, một vùng DR không được scan và tài khoản collector vừa mất quyền.
+The product team states “no vulnerabilities left” because the scan pipeline found no new CVEs. However, the report came from release R+1 source code while production runs R, a DR region was unscanned, and the collector account recently lost permissions.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra lỗi version, scope, data-quality và suy luận.
-2. Phân biệt “không phát hiện trong lần scan” với “không tồn tại lỗ hổng”.
-3. Đề xuất kiểm tra artifact/version thực, phạm vi DR và quyền scanner.
-4. Đặt tiêu chí cho trạng thái NOT DEMONSTRATED so với VERIFIED FIXED.
-5. Nêu trigger phải đánh giá lại security assurance sau deploy.
+1. Identify version, scope, data-quality, and reasoning flaws.
+2. Distinguish “not detected during scan” from “no vulnerabilities exist.”
+3. Propose checks for actual artifact/version, DR scope, and scanner permissions.
+4. Set criteria for NOT DEMONSTRATED vs. VERIFIED FIXED.
+5. List triggers requiring post-deploy security assurance re-evaluation.
 
-### Bài tập C — Logging sau một sự cố
+### Exercise C — Logging After an Incident
 
-Một hệ thống mất audit events trong 18 giờ, đội vận hành sửa pipeline và có screenshot hiện “Healthy”. Auditing team dự định đánh dấu PASS cho cả tháng.
+A system lost audit events for 18 hours; operations fixed the pipeline and took a screenshot showing “Healthy.” The auditing team intends to mark PASS for the entire month.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Evidence nào hỗ trợ trạng thái hiện tại?
-2. Vì sao screenshot không lấp được 18 giờ lịch sử?
-3. Thiết kế source-health checks và event-reconciliation cần bổ sung.
-4. Viết kết luận cho kỳ audit với historical gap rõ ràng.
-5. Đề xuất finding/CAP và retest để phòng tái diễn.
+1. What evidence supports the current state?
+2. Why does the screenshot not cover the 18-hour history?
+3. Design additional source-health checks and event reconciliation.
+4. Draft a period audit conclusion with a clear historical gap.
+5. Propose findings/CAP and retesting to prevent recurrence.
 
-### Bài tập D — Ba dashboard cùng nguồn
+### Exercise D — Three Dashboards Sharing One Source
 
-Security review dùng ba dashboard độc lập về mặt giao diện: Cloud security overview, Compliance score và Risk heatmap. Cả ba lấy từ một scanner chỉ thấy tài sản có tag.
+Security review uses three visually distinct dashboards: Cloud security overview, Compliance score, and Risk heatmap. All three pull from a scanner that sees only tagged assets.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân tích sự phụ thuộc nguồn chung và nguy cơ false negative.
-2. Đề xuất inventory independent cross-check.
-3. Thiết kế test cho tài sản không có tag và tài sản thuộc region mới.
-4. Giải thích cách công bố confidence và giới hạn evidence.
-5. Viết cách đo coverage không loại UNKNOWN khỏi mẫu số.
+1. Analyze common-source dependency and false-negative risk.
+2. Propose an independent inventory cross-check.
+3. Design tests for untagged assets and assets in new regions.
+4. Explain how to disclose confidence and evidence limitations.
+5. Write coverage formulas without dropping UNKNOWN from the denominator.
 
-### Bài tập E — Gói báo cáo “tuân thủ 100%”
+### Exercise E — “100% Compliant” Reporting Package
 
-Một chương trình báo cáo:
+A program reports:
 
 ~~~text
 Evidence files attached:     200/200
@@ -928,30 +928,30 @@ Automated checks executed:   100%
 Findings closed:             100%
 Compliance dashboard:        GREEN
 
-Nhưng:
-- 12 trong 40 checks không có acceptance criteria rõ.
-- 5 controls chỉ được chứng minh bằng policy PDF.
-- 3 high-risk findings đóng ngay sau PR merge, chưa retest.
-- 1 cloud account production không nằm trong scanner inventory.
-- Nhiều evidence lấy từ release cũ.
+However:
+- 12 of 40 checks lack clear acceptance criteria.
+- 5 controls are proven solely by policy PDFs.
+- 3 high-risk findings closed right after PR merge, without retest.
+- 1 production cloud account is missing from scanner inventory.
+- Much evidence comes from an old release.
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao số lượng và màu xanh không chứng minh mục tiêu bảo mật.
-2. Đề xuất tình trạng claim cho từng nhóm vấn đề: supported, contradicted, not demonstrated hoặc pending retest.
-3. Xây danh sách công việc theo ưu tiên rủi ro, không chỉ theo số file.
-4. Viết một mẫu thông báo cho người quyết định release hoặc auditor, tránh diễn đạt quá mức.
-5. Chọn ba metrics thay thế có thể giúp cải thiện chất lượng assurance.
+1. Explain why file counts and green status do not prove security objectives.
+2. Propose claim statuses for each issue group: supported, contradicted, not demonstrated, or pending retest.
+3. Build a risk-prioritized task list, not one ordered by file count.
+4. Write a sample notice for release decision-makers or auditors avoiding overstatement.
+5. Select three replacement metrics to improve assurance quality.
 
-**Gợi ý:** Người học không cần cố gán FAIL cho tất cả trường hợp. Hãy làm rõ **evidence không đủ** khác **evidence chứng minh control sai**, và chỉ dùng kết luận theo đúng phạm vi đã xác minh.
+**Hint:** Learners need not force FAIL onto every item. Clarify how **insufficient evidence** differs from **evidence proving a control failed**, and bound conclusions strictly to verified scope.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Thu thập evidence hình thức** xảy ra khi tổ chức đánh đồng **đã nộp hiện vật** với **đã chứng minh security control hoạt động hiệu quả**. Phản ứng đúng không phải tăng số screenshot, PDF hay biểu mẫu, mà là chuyển sang **evidence được thiết kế từ claim, criteria, threat và quyết định cần hỗ trợ**.
+**Performative evidence collection** occurs when organizations equate **submitting artifacts** with **proving a security control operates effectively**. The right response is not adding more screenshots, PDFs, or forms, but shifting to **evidence designed from claims, criteria, threats, and decisions requiring support**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, chuỗi giá trị cần giữ là:
+Within the **SECURITY_SECURITY_ASSURANCE** module, the value chain to preserve is:
 
-**Security objective / Risk → Claim có phạm vi → Argument và control criteria → Population và evidence plan → Thu thập có provenance → Kiểm tra coverage, freshness, integrity và phản chứng → Kết luận PASS/FAIL/UNKNOWN có lý do → Finding/CAP/exception → Retest, review và cập nhật liên tục.**
+**Security objective / Risk → Scoped claim → Argument and control criteria → Population and evidence plan → Collection with provenance → Checks for coverage, freshness, integrity, and counterevidence → Reasoned PASS/FAIL/UNKNOWN conclusions → Findings/CAP/exceptions → Continuous retesting, review, and updates.**
 
-Một chương trình assurance trưởng thành phải trả lời được **đang chứng minh điều gì, bằng nguồn nào, trên tập tài sản và khoảng thời gian nào, những gì chưa được kiểm tra, điều gì trái với kết luận, ai xác minh và điều gì khiến bằng chứng mất hiệu lực**. Giá trị của evidence không nằm ở độ dày của tập tài liệu, mà ở khả năng giúp tổ chức **đánh giá rủi ro trung thực, phát hiện lỗ hổng và ra quyết định bảo mật có căn cứ**.
+A mature assurance program must answer **what is being proven, via which source, across which asset set and period, what remains untested, what contradicts the conclusion, who verified it, and what invalidates the evidence**. Evidence value lies not in documentation bulk, but in enabling the organization to **honestly assess risk, uncover gaps, and make grounded security decisions**.

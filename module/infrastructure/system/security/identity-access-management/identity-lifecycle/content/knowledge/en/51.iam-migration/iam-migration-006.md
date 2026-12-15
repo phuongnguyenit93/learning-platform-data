@@ -1,154 +1,154 @@
-# Mapping nhóm và role khi di trú IAM
+# Group and Role Mapping in IAM Migration
 
-> **Chương:** IAM migration  
-> **Chủ đề:** Mapping nhóm và role  
-> **Phạm vi:** Quản lý vòng đời danh tính trong Identity and Access Management (IAM) theo Joiner–Mover–Leaver (JML), từ xác minh, tạo account và cấp quyền đến rà soát và thu hồi khi thay đổi vai trò. Nội dung liên kết directory, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.
+> **Chapter:** IAM migration  
+> **Topic:** Group and role mapping  
+> **Scope:** Identity lifecycle management in Identity and Access Management (IAM) under Joiner–Mover–Leaver (JML), from verification, account creation, and provisioning to reviews and revocation upon role changes. Content connects directories, IdPs, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **group**, **role**, **permission**, **entitlement**, **claim**, **membership** và **quyền hiệu lực** khi chuyển đổi hệ thống IAM.
-2. Lập inventory nhóm/role trong directory, IdP, IAM/IGA, ứng dụng và hệ thống đặc quyền; xác định owner cùng nguồn có thẩm quyền của từng quyền.
-3. Xây dựng **bảng ánh xạ nhóm và role** theo ý nghĩa nghiệp vụ và phạm vi quyền, không dựa đơn thuần vào tên hiển thị.
-4. Chuyển membership trực tiếp, nhóm lồng nhau, nhóm động và role theo thuộc tính mà không cấp thừa hoặc bỏ sót quyền.
-5. Duy trì các hành vi Joiner–Mover–Leaver qua SSO, SCIM/API, RBAC/ABAC, quyền cấp trực tiếp và những hệ không dùng SSO.
-6. Thiết kế pilot, kiểm thử quyền cho phép và bị từ chối, reconciliation, cutover, rollback và bộ chỉ số giám sát.
-7. Ngăn role explosion, đặc quyền tồn dư, xung đột SoD, tài khoản dịch vụ vô chủ và thay đổi hàng loạt do nguồn dữ liệu lỗi.
+1. Distinguish **group**, **role**, **permission**, **entitlement**, **claim**, **membership**, and **effective access** when migrating IAM systems.
+2. Inventory groups/roles across directories, IdPs, IAM/IGA, applications, and privileged systems; identify owners and authoritative sources for each permission.
+3. Build a **group and role mapping table** based on business semantics and permission scope rather than merely display names.
+4. Migrate direct memberships, nested groups, dynamic groups, and attribute-based roles without over-provisioning or dropping required access.
+5. Maintain Joiner–Mover–Leaver behaviors across SSO, SCIM/APIs, RBAC/ABAC, direct grants, and non-SSO systems.
+6. Design pilots, allowed/denied authorization tests, reconciliation, cutover, rollback, and monitoring metrics.
+7. Prevent role explosion, residual privileges, SoD conflicts, ownerless service accounts, and bulk changes triggered by faulty data sources.
 
-**Bài toán xuyên suốt:** Doanh nghiệp chuyển từ Active Directory (AD) và một ứng dụng CRM cũ sang directory/IdP cùng CRM mới. Nhóm **GG_Sales_HCM** ở hệ cũ chứa cả nhân viên bán hàng và quản lý, còn role **SalesManager** trong CRM mới mặc định xem tất cả khách hàng trên toàn tenant. Làm sao tạo bản đồ nhóm và role bảo toàn chức năng cần thiết nhưng không biến người chỉ được xem một nhóm khách hàng thành người xem dữ liệu toàn công ty?
+**Central problem:** An enterprise migrates from Active Directory (AD) and a legacy CRM app to a new directory/IdP and new CRM. Group **GG_Sales_HCM** in the old system holds both sales reps and managers, whereas role **SalesManager** in the new CRM defaults to viewing all customers tenant-wide. How do you build a group-and-role map that preserves required functionality without turning someone limited to one customer team into a company-wide viewer?
 
-## 2. Hiểu đúng các lớp group, role và permission
+## 2. Understanding the group, role, and permission layers
 
-Những thuật ngữ này thường được dùng thay nhau trong giao tiếp, nhưng khác biệt quyết định kết quả di trú.
+These terms are often used interchangeably in conversation, yet their differences determine migration outcomes.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Identity / principal** | Chủ thể được nhận diện và xác thực | Nhân viên, nhà thầu, service account |
-| **Group** | Tập hợp principal hoặc group khác, có owner và quy tắc thành viên | Nhóm Sales-HCM trong directory |
-| **Role** | Vai trò có tập quyền/chức năng định nghĩa rõ | CRM team reader, invoice approver |
-| **Permission** | Một hành động được phép trên loại tài nguyên hoặc phạm vi | customer.read, invoice.approve |
-| **Entitlement** | Quyền được gán thực tế cho principal hoặc account trong hệ thống | User A có role TeamReader ở tenant X |
-| **Claim** | Dữ liệu trong assertion/token từ IdP cho ứng dụng | Department, group identifier, role name |
-| **Membership** | Quan hệ thành viên của principal với group/role theo chính sách | Person-007 vào Sales-HCM |
-| **Effective access** | Quyền thực tế sau khi áp tất cả policy, scope, điều kiện và deny | User đọc được record của team HCM, không đọc team Hà Nội |
+| **Identity / principal** | Recognized and authenticated subject | Employee, contractor, service account |
+| **Group** | Collection of principals or other groups with an owner and membership rules | Sales-HCM group in the directory |
+| **Role** | Role with a clearly defined set of permissions/functions | CRM team reader, invoice approver |
+| **Permission** | An allowed action on a resource type or scope | `customer.read`, `invoice.approve` |
+| **Entitlement** | Actual permission assigned to a principal or account in a system | User A holds role TeamReader in tenant X |
+| **Claim** | Data in an assertion/token sent from IdP to application | Department, group identifier, role name |
+| **Membership** | Membership relationship of a principal to a group/role per policy | Person-007 in Sales-HCM |
+| **Effective access** | Real access after applying all policies, scopes, conditions, and denies | User reads HCM team records, cannot read Hanoi team records |
 
-Group có thể chỉ dùng để nhận thông báo, phân phối email hoặc phục vụ hiển thị; **không phải group nào cũng cấp quyền bảo mật**. Một nhóm bảo mật ở directory có thể được map sang role trong ứng dụng nhưng các ứng dụng khác vẫn có role cục bộ riêng.
+A group may exist solely for notifications, email distribution, or display; **not every group grants security permissions**. A directory security group may map to an application role, while other apps maintain separate local roles.
 
-**Role** là một khái niệm nghiệp vụ hoặc kỹ thuật có quyền cụ thể. Cùng tên “Manager” ở hai hệ thống chưa chắc có cùng quyền, cùng phạm vi tài nguyên hay cùng điều kiện quản lý.
+A **role** is a business or technical concept carrying specific permissions. Sharing the name "Manager" across two systems does not guarantee identical permissions, resource scope, or management conditions.
 
-### 2.1. Sơ đồ đường đi từ chủ thể đến quyền
+### 2.1. Path from subject to effective access diagram
 
 ~~~mermaid
 flowchart LR
-    SRC["HRIS / nguồn hợp đồng"] --> IAM["IAM/IGA: JML, role catalog"]
+    SRC["HRIS / contract source"] --> IAM["IAM/IGA: JML, role catalog"]
     IAM --> ID["Canonical identity"]
     ID --> G["Directory/IdP group"]
-    G --> R["Ứng dụng: role binding"]
+    G --> R["Application: role binding"]
     IAM --> SCIM["SCIM/API provisioning"]
     SCIM --> R
     R --> E["Permission / entitlement"]
-    E --> P["Policy theo tenant, team, record"]
+    E --> P["Policies by tenant, team, record"]
     P --> ACT["Effective access"]
-    IAM --> AUDIT["Reconciliation và audit"]
+    IAM --> AUDIT["Reconciliation and audit"]
     ACT --> AUDIT
 ~~~
 
-Luồng xác thực (SSO) và luồng cấp quyền (SCIM/API, group/role binding) có thể chạy độc lập. Người dùng đăng nhập được qua IdP mới **không chứng minh** rằng role cũ đã bị thu hồi tại ứng dụng.
+The authentication flow (SSO) and provisioning flow (SCIM/APIs, group/role binding) can run independently. A user being able to sign in via the new IdP **does not prove** old roles were revoked inside the application.
 
-## 3. Các bất biến bảo mật cần giữ trong quá trình mapping
+## 3. Security invariants to preserve during mapping
 
-Trước khi thay group hoặc role, thống nhất những điều kiện không được vi phạm:
+Before changing groups or roles, agree on these non-negotiable conditions:
 
-| Bất biến | Cách chứng minh |
+| Invariant | How to prove |
 |---|---|
-| **Cùng chủ thể phải giữ liên kết ổn định** | Old/new account cùng canonical identity đã xác minh |
-| **Quyền không được rộng hơn chính sách** | So sánh effective permissions, không so tên role |
-| **Mọi grant có lý do và owner hợp lệ** | Entitlement catalog, approval, expiry và audit |
-| **Mover không giữ role đã hết hiệu lực** | Test grant mới **và** revoke role cũ, gồm direct grant |
-| **Leaver mất quyền ở mọi hệ đích đúng SLA** | Test IdP, SCIM, app-local account, token và phiên |
-| **SoD không bị phá vỡ sau khi hợp nhất role** | Kiểm tra tổ hợp quyền xung đột theo ngữ nghĩa |
-| **Nhóm đặc quyền phải được giám sát riêng** | Owner, approval, MFA/PAM và access review |
-| **Không mất khả năng truy vết** | Mapping version, chính sách, event, actor, approver, before/after |
-| **Nguồn lỗi không gây bulk grant/revoke sai** | Guardrail, dry-run, quarantine và pause writer |
+| **Same subject keeps stable linkage** | Old/new accounts share the same verified canonical identity |
+| **Permissions never exceed policy** | Compare effective permissions, not role names |
+| **Every grant has a valid justification and owner** | Entitlement catalog, approval, expiry, and audit |
+| **Movers do not retain expired roles** | Test new grants **and** old role revocations, including direct grants |
+| **Leavers lose access across all targets within SLA** | Test IdP, SCIM, app-local accounts, tokens, and sessions |
+| **SoD is not broken after role consolidation** | Check conflicting permission combinations semantically |
+| **Privileged groups are monitored separately** | Owner, approval, MFA/PAM, and access reviews |
+| **No loss of traceability** | Mapping version, policies, events, actor, approver, before/after |
+| **Faulty sources do not cause wrong bulk grants/revocations** | Guardrails, dry-run, quarantine, and writer pause |
 
-Một số quyền có thể được thiết kế thay đổi sau di trú do yêu cầu nghiệp vụ, nhưng **mọi thay đổi phạm vi phải được phê duyệt** và kiểm thử với tài nguyên thật. Không gọi chênh lệch đó là “tương đương” nếu role mới cho phép nhiều hơn.
+Some permissions may intentionally change post-migration for business needs, but **every scope change must be approved** and tested on real resources. Never label such a gap "equivalent" if the new role grants more.
 
-## 4. Khảo sát hiện trạng: từ membership đến quyền hiệu lực
+## 4. Current-state assessment: from membership to effective access
 
-### 4.1. Lập inventory cho từng group và role
+### 4.1. Inventorying every group and role
 
-Mỗi nhóm/role cần hồ sơ tối thiểu:
+Each group/role needs a minimal profile:
 
-- ID bất biến hoặc ID trong phạm vi hệ thống; tên, namespace, tenant, directory/ứng dụng sở hữu.
-- Loại: security group, distribution group, dynamic group, nested group, application-local group, privileged group.
-- Owner nghiệp vụ, owner kỹ thuật, approver và nguồn có thẩm quyền về membership.
-- Mục đích, tập đối tượng hợp lệ, điều kiện gia nhập/rời nhóm và thời hạn.
-- Quan hệ nhóm con/nhóm cha, người dùng trực tiếp, thành viên được suy ra và các ngoại lệ.
-- Role/permission đích mà group đang cấp; tài nguyên, action và scope thực tế.
-- Đường cập nhật: HRIS→IAM, IAM→directory, IdP claims, SCIM Group, API app hoặc admin thủ công.
-- Số thành viên, mức nhạy cảm, quyền đặc quyền và lịch sử rà soát.
-- Đường thu hồi: remove group, revoke role trực tiếp, deactivate account, token/session, PAM.
+- Immutable or system-scoped ID; name, namespace, tenant, owning directory/application.
+- Type: security group, distribution group, dynamic group, nested group, application-local group, privileged group.
+- Business owner, technical owner, approver, and authoritative source for membership.
+- Purpose, eligible population, join/leave conditions, and expiration.
+- Parent/child group relationships, direct members, derived members, and exceptions.
+- Target roles/permissions granted by the group; actual resources, actions, and scope.
+- Update paths: HRIS→IAM, IAM→directory, IdP claims, SCIM Groups, app APIs, or manual admin.
+- Member count, sensitivity tier, privileged rights, and review history.
+- Revocation paths: group removal, direct role revocation, account deactivation, tokens/sessions, PAM.
 
-Ví dụ inventory:
+Inventory example:
 
-| Đối tượng nguồn | Loại | Ý nghĩa thực tế | Rủi ro |
+| Source object | Type | Actual meaning | Risk |
 |---|---|---|---|
-| GG_Sales_HCM | Security group AD | Nhân viên team HCM đọc dữ liệu khách hàng thuộc team | App mới map sang role xem toàn tenant |
-| GG_CRM_Export | Security group | Xuất báo cáo tổng hợp | Role đích có khả năng xuất toàn bộ PII |
-| GG_Finance_Approver | Group nghiệp vụ | Duyệt thanh toán trong ngưỡng | Xung đột SoD với người tạo thanh toán |
-| DL_AllStaff | Distribution list | Nhận email thông báo | Nhầm thành nhóm cấp quyền |
-| CRM_Local_Admin | Role cục bộ | Quản trị tenant CRM cũ | Không tồn tại trong export IdP |
-| PAM_DB_Admin | Nhóm đặc quyền | Quản trị CSDL theo phiên phê duyệt | Di trú thiếu cơ chế PAM/MFA |
-| BOT_Integration | Service principal | Gọi API đồng bộ khách hàng | Không có owner hoặc secret quản lý |
+| GG_Sales_HCM | AD security group | HCM team staff read team customer data | New app maps to tenant-wide viewer role |
+| GG_CRM_Export | Security group | Export summary reports | Target role can export all PII |
+| GG_Fin_Approver | Business group | Approve payments within threshold | SoD conflict with payment creator |
+| DL_AllStaff | Distribution list | Receive email announcements | Mistaken for an access-granting group |
+| CRM_Local_Admin | Local role | Administer legacy CRM tenant | Absent from IdP exports |
+| PAM_DB_Admin | Privileged group | Administer DB via approved sessions | Migration lacks PAM/MFA enforcement |
+| BOT_Integration | Service principal | Call customer sync APIs | Lacks owner or managed secret |
 
-### 4.2. Kiểm kê cả nguồn quyền trực tiếp
+### 4.2. Inventorying direct permission sources too
 
-Một thành viên có thể nhận quyền không qua directory group:
+A member can receive permissions outside directory groups:
 
-- Role cấp trực tiếp ở ứng dụng;
-- Quyền chia sẻ theo record/project;
-- Quyền admin được gán thủ công hoặc qua PAM;
-- ACL filesystem, database grant và cloud resource policy;
-- OAuth delegated consent, personal access token hoặc API key;
-- Quyền khách/partner theo hợp đồng;
-- Quyền tạm thời có ticket hoặc ngoại lệ chưa hết hạn.
+- Roles granted directly inside applications;
+- Permissions shared per record/project;
+- Admin rights assigned manually or via PAM;
+- Filesystem ACLs, database grants, and cloud resource policies;
+- OAuth delegated consents, personal access tokens, or API keys;
+- Guest/partner permissions per contract;
+- Temporary ticketed permissions or unexpired exceptions.
 
-Nếu chỉ export group từ AD, dự án có thể bỏ sót toàn bộ các quyền này. Cần **đối soát actual access tại đích** và xác định phương án xử lý quyền nằm ngoài phạm vi tự động hóa.
+Exporting groups only from AD can miss all of these. You must **reconcile actual access at targets** and plan how to handle out-of-band permissions.
 
-### 4.3. Lấy baseline và xác định độ tin cậy
+### 4.3. Capturing baselines and assessing reliability
 
-Lưu snapshot có kiểm soát của group catalog, membership trực tiếp/gián tiếp, role binding, app entitlement, SoD violation, account active/inactive và audit. Thống kê số nhóm không owner, nhóm không còn dùng, quyền cục bộ và những thuộc tính bị thiếu.
+Save a controlled snapshot of the group catalog, direct/indirect memberships, role bindings, app entitlements, SoD violations, active/inactive accounts, and audits. Tally ownerless groups, unused groups, local permissions, and missing attributes.
 
-**Baseline** phân biệt drift đã có trước migration với lỗi mới xuất hiện. Snapshot nên gắn source timestamp/version và có bảo vệ dữ liệu; không cần thu thập password, secret hoặc raw access token.
+A **baseline** separates pre-existing drift from newly introduced migration errors. Snapshots should record source timestamps/versions with data protection; do not collect passwords, secrets, or raw access tokens.
 
-## 5. Identity continuity: khóa nhóm và chủ thể có phạm vi riêng
+## 5. Identity continuity: group and subject keys have distinct scopes
 
-### 5.1. Không coi group name là định danh bền vững
+### 5.1. Do not treat group names as durable identifiers
 
-Nhóm có thể bị đổi tên, chuyển OU, chuyển tenant, thay object ID hoặc được tạo lại. Hai nhóm cùng tên ở hai tổ chức có thể có quyền khác nhau.
+Groups can be renamed, moved across OUs, moved across tenants, receive new object IDs, or be recreated. Two identically named groups in two organizations can carry different permissions.
 
-| ID / thuộc tính | Phạm vi và cách dùng | Lưu ý |
+| ID / attribute | Scope and usage | Notes |
 |---|---|---|
-| **Canonical person ID** | Chủ thể thực trong identity registry | Bền vững, không phụ thuộc email |
-| **Directory object ID/GUID** | User/group trong directory cụ thể | Đổi khi tạo object trong tenant khác |
-| **AD SID** | Định danh bảo mật trong Windows | ACL có thể tham chiếu SID cũ; không bằng group name |
-| **Group DN** | Đường dẫn LDAP của group | Có thể đổi khi chuyển OU |
-| **IdP group ID** | Group trong tenant IdP | Claim có thể mang ID hoặc tên tùy cấu hình |
-| **SCIM Group id** | Resource group tại ứng dụng đích | Phải dùng ID từ chính service provider đó |
-| **App role ID** | Vai trò tại ứng dụng/tenant | Có thể đổi khi chuyển sản phẩm hoặc tenant |
-| **Display name** | Nhãn hiển thị cho người vận hành | Dễ trùng/đổi, không làm khóa tự động duy nhất |
-| **OIDC issuer + sub** | Định danh user trong liên hợp OIDC | Không dùng email thay thế subject khi link |
+| **Canonical person ID** | Real subject in identity registry | Durable, email-independent |
+| **Directory object ID/GUID** | User/group in a specific directory | Changes when recreated in another tenant |
+| **AD SID** | Security identifier in Windows | ACLs may reference old SIDs; not equal to group name |
+| **Group DN** | LDAP path of the group | Changes when moving OUs |
+| **IdP group ID** | Group inside the IdP tenant | Claims may carry ID or name depending on config |
+| **SCIM Group id** | Group resource in target app | Must use the ID from that exact service provider |
+| **App role ID** | Role in application/tenant | Changes when switching products or tenants |
+| **Display name** | Label for operators | Easily duplicated/renamed; never the sole automatic key |
+| **OIDC issuer + sub** | Federated user ID in OIDC | Never substitute email for subject when linking |
 
-Duy trì **crosswalk** nhóm và tài khoản theo cấu trúc: source system + tenant + source group ID → target system + tenant + target group/role ID, cùng canonical person ID cho các thành viên đã xác minh.
+Maintain a group and account **crosswalk**: `source system + tenant + source group ID → target system + tenant + target group/role ID`, alongside canonical person IDs for verified members.
 
-### 5.2. Mapping cần phạm vi tenant và loại account
+### 5.2. Mappings must include tenant and account type scope
 
-Một người có thể có account thông thường, account admin riêng, guest trong tenant đối tác và service identity phụ trách job. Không tự hợp nhất mọi account về một account đích chỉ vì cùng email.
+One person may hold a regular account, a separate admin account, a guest account in a partner tenant, and responsibility for a service identity running jobs. Never merge all accounts into one target account simply due to shared email.
 
-Một group ở tenant A có thể cùng tên với group ở tenant B nhưng khác owner và quyền. **Namespace của hệ nguồn** là một phần bắt buộc của khóa mapping; **type** và **scope** ngăn nhầm group thông báo thành group bảo mật.
+A group in tenant A may share a name with a group in tenant B while having different owners and permissions. **Source namespace** is a mandatory part of the mapping key; **type** and **scope** prevent mistaking notification groups for security groups.
 
-### 5.3. Ví dụ crosswalk minh họa
+### 5.3. Illustrative crosswalk example
 
 ~~~yaml
 mappingVersion: 4
@@ -173,93 +173,93 @@ mappingStatus: verified
 evidenceRef: entitlement-review-2026-q4
 ~~~
 
-Đây là **hợp đồng minh họa** cho bài học, không phải cú pháp tiêu chuẩn của SCIM hay một IdP. Điểm cốt lõi là phải ánh xạ **cả role lẫn scope**, có thể tra cứu nguồn gốc, owner, phê duyệt và phiên bản.
+This is an **illustrative contract** for the lesson, not standard SCIM or IdP syntax. The core point is mapping **both role and scope**, with traceability to provenance, owner, approval, and version.
 
-## 6. Xác định nguồn có thẩm quyền của membership và role
+## 6. Determining authoritative sources for memberships and roles
 
-Không có một hệ duy nhất luôn sở hữu toàn bộ quyền.
+No single system always owns all permissions.
 
-| Thuộc tính/quyết định | Nguồn có thẩm quyền điển hình | Ai ghi tới đích? |
+| Attribute / decision | Typical authoritative source | Who writes to target? |
 |---|---|---|
-| Người đang làm việc, phòng ban, quản lý | HRIS/nguồn nhân sự | IAM/IGA điều phối |
-| Nhà thầu còn hợp đồng, sponsor | Vendor/contractor management | IAM/IGA hoặc connector được chỉ định |
-| Canonical identity và liên kết account | Identity registry | Bộ máy account linking được phê duyệt |
-| Business role theo vị trí | IAM/IGA + owner nghiệp vụ | Entitlement/provisioning engine |
-| Role theo ticket phê duyệt | Workflow IGA hoặc owner ứng dụng | Connector hoặc admin được ủy quyền |
-| Dynamic group dựa trên thuộc tính | Policy engine hoặc IdP theo thiết kế | Group engine có thẩm quyền |
-| Role cục bộ đặc thù | Chủ ứng dụng theo hợp đồng | Ứng dụng hoặc IAM, một writer rõ |
-| Privileged role | PAM/IAM + security approver | PAM/workflow được quản trị |
-| Quyền service identity | Service owner/workload registry | Workload platform/connector |
+| Active worker, department, manager | HRIS / HR source | Orchestrated by IAM/IGA |
+| Active contractor, sponsor | Vendor/contractor management | IAM/IGA or designated connector |
+| Canonical identity and account links | Identity registry | Approved account-linking engine |
+| Position-based business roles | IAM/IGA + business owner | Entitlement/provisioning engine |
+| Ticket-approved roles | IGA workflow or app owner | Connector or delegated admin |
+| Attribute-driven dynamic groups | Policy engine or IdP per design | Authoritative group engine |
+| Specialized local roles | Application owner per contract | App or IAM, one clear writer |
+| Privileged roles | PAM/IAM + security approver | Governed PAM/workflow |
+| Service identity permissions | Service owner / workload registry | Workload platform/connector |
 
-**Single writer** phải được xác định theo từng entitlement và giai đoạn. Nếu IdP group và app-local role đều có thể cấp quyền tương tự, cần quyết định ai có thẩm quyền cuối cùng và có đồng bộ thu hồi hay không.
+Designate a **single writer** per entitlement and phase. If both IdP groups and app-local roles can grant similar access, decide who holds final authority and whether revocations sync.
 
-### 6.1. Tách membership có thẩm quyền với membership quan sát được
+### 6.1. Separating authoritative membership from observed membership
 
-Một nhân viên thuộc team Sales vì HR xác nhận và IAM policy tính ra điều đó. Việc directory đang có một membership cũ không tự chứng minh người đó tiếp tục đủ điều kiện. Trong migration:
+An employee belongs to the Sales team because HR confirms it and IAM policy computes it. An old directory membership sitting in place does not prove ongoing eligibility. During migration:
 
-1. Đọc **desired membership** từ nguồn/chính sách có thẩm quyền.
-2. So với **actual membership** trong directory/IdP/app.
-3. Giải thích ngoại lệ đã phê duyệt.
-4. Cập nhật theo thời gian hiệu lực và rule version.
-5. Thu hồi membership không còn lý do, kể cả entitlement app-local liên quan.
+1. Read **desired membership** from authoritative sources/policies.
+2. Compare against **actual membership** in directory/IdP/apps.
+3. Account for approved exceptions.
+4. Update according to effective time and rule version.
+5. Revoke unjustified memberships, including associated app-local entitlements.
 
-## 7. Ánh xạ group → role theo ngữ nghĩa
+## 7. Mapping group → role by semantics
 
-### 7.1. Năm kiểu ánh xạ phổ biến
+### 7.1. Five common mapping patterns
 
-| Kiểu mapping | Tình huống | Cách quản trị |
+| Mapping pattern | Scenario | Governance |
 |---|---|---|
-| **1 group → 1 role** | Nhóm FinanceReader cũ và role đích cùng quyền, scope | Xác minh hành vi, owner và negative test |
-| **1 group → nhiều role** | Group cũ gộp read, edit, export; đích chia nhỏ | Chỉ cấp các role có lý do, không copy cả bộ mặc định |
-| **Nhiều group → 1 role** | Hai nhóm cũ đại diện một chức năng nghiệp vụ | Kiểm tra việc hợp nhất có vô tình tăng scope hay không |
-| **Group → role + thuộc tính scope** | Sales_HCM → TeamReader chỉ team HCM | Bắt buộc kiểm thử record-level/tenant-level |
-| **Không mapping** | Nhóm email, nhóm không owner, role lỗi thời | Chỉ bỏ sau đánh giá phụ thuộc, theo dõi ngoại lệ |
+| **1 group → 1 role** | Old FinanceReader group and target role share permissions and scope | Verify behavior, owner, and negative tests |
+| **1 group → many roles** | Old group bundled read, edit, export; target splits them | Grant only justified roles; do not copy a default bundle |
+| **Many groups → 1 role** | Two old groups represented one business function | Verify consolidation does not accidentally widen scope |
+| **Group → role + scope attribute** | Sales_HCM → TeamReader scoped only to HCM team | Mandatory record-level/tenant-level testing |
+| **Unmapped** | Email lists, ownerless groups, obsolete roles | Drop only after dependency assessment; track exceptions |
 
-Mapping còn có thể là **đổi từ role sang ABAC**, hoặc **role cũ được thay bằng quyền khác** có phê duyệt. Không coi mọi ánh xạ là một phép đổi tên.
+Mappings may also **switch from roles to ABAC**, or **replace an old role with a different approved permission**. Never treat every mapping as a rename.
 
-### 7.2. Ma trận ví dụ
+### 7.2. Example matrix
 
-Giả sử CRM cũ có ba nhóm:
+Suppose the legacy CRM has three groups (and related entries):
 
-| Group nguồn | Quyền thực tế cũ | Đích đề xuất | Bài kiểm tra bắt buộc |
+| Source group | Old actual permissions | Proposed target | Mandatory test |
 |---|---|---|---|
-| GG_Sales_HCM | Đọc/sửa khách hàng thuộc team HCM | TeamReader + TeamEditor, scope=HCM | Không đọc/sửa khách hàng của team khác |
-| GG_Sales_Export | Xuất báo cáo của team được giao | ExportTeamData, scope=team | Không export dữ liệu toàn tenant |
-| GG_Fin_Approver | Duyệt thanh toán tối đa theo ngưỡng | FinanceApprover với limit từ policy | Không tự duyệt chứng từ do mình tạo |
-| GG_CRM_Admin | Quản lý cấu hình CRM cũ | Các admin role tối thiểu, phê duyệt lại | Không mặc định cấp global admin |
-| DL_Company_News | Danh sách nhận thông báo | Không map thành entitlement | Không phát sinh quyền app |
+| GG_Sales_HCM | Read/edit HCM team customers | TeamReader + TeamEditor, scope=HCM | Cannot read/edit other teams' customers |
+| GG_Sales_Export | Export reports for assigned team | ExportTeamData, scope=team | Cannot export tenant-wide data |
+| GG_Fin_Approver | Approve payments up to threshold | FinanceApprover with policy limit | Cannot self-approve own created vouchers |
+| GG_CRM_Admin | Manage old CRM settings | Least-privilege admin roles, re-approved | Do not grant global admin by default |
+| DL_Company_News | Announcement mailing list | Do not map to entitlement | Produces zero app permissions |
 
-Mỗi dòng cần có owner, approver, reference tài liệu quyền cũ, mapping version, phương án rollback và tình trạng xác minh. Các quyền không có tương đương phải đưa vào review.
+Each row needs an owner, approver, reference to old permission docs, mapping version, rollback plan, and verification status. Permissions lacking equivalents must go to review.
 
-### 7.3. Cách đánh giá tính tương đương
+### 7.3. Evaluating equivalence
 
-Không so “role name cũ = role name mới”. Hãy so theo bộ ba:
+Do not check `"old role name == new role name"`. Compare the triple:
 
-**(action, resource, scope)** và các điều kiện như MFA, thời gian hiệu lực, SoD, tenant, ownership hoặc classification.
+**(action, resource, scope)** plus conditions such as MFA, validity period, SoD, tenant, ownership, or classification.
 
-Ví dụ:
+Example:
 
-- Cũ: **customer.read** trên các record của team HCM.
-- Mới: **customer.read** trên toàn tenant.
-- Kết luận: **không tương đương**, dù tên role đều là SalesReader.
+- Old: **`customer.read`** on HCM team records.
+- New: **`customer.read`** across the entire tenant.
+- Conclusion: **not equivalent**, even if both roles are named `SalesReader`.
 
-Có thể lập **permission diff**:
+Build a **permission diff**:
 
-| Hành vi | Cũ cho phép | Mới dự kiến | Quyết định |
+| Behavior | Allowed in old | Projected in new | Decision |
 |---|---|---|---|
-| Đọc khách HCM | Có | Có | Giữ |
-| Sửa khách HCM | Có | Có | Giữ khi đúng role |
-| Đọc khách Hà Nội | Không | Có | Sai: phải giới hạn scope |
-| Export dữ liệu toàn tenant | Không | Có | Sai: không cấp |
-| Quản trị cấu hình | Không | Không | Giữ từ chối |
+| Read HCM customers | Yes | Yes | Keep |
+| Edit HCM customers | Yes | Yes | Keep when role matches |
+| Read Hanoi customers | No | Yes | Wrong: must restrict scope |
+| Export tenant-wide data | No | Yes | Wrong: do not grant |
+| Configure admin settings | No | No | Keep denied |
 
-**Negative authorization** quan trọng ngang với kiểm thử thành công. Nếu chỉ đăng nhập và mở được vài record hợp lệ, có thể bỏ sót privilege escalation.
+**Negative authorization** is as important as positive testing. Merely signing in and opening a few valid records can miss privilege escalation.
 
-## 8. Nhóm lồng nhau, nhóm động và group ownership
+## 8. Nested groups, dynamic groups, and group ownership
 
-### 8.1. Membership trực tiếp và gián tiếp
+### 8.1. Direct and indirect membership
 
-Ví dụ:
+Example:
 
 ~~~text
 user: person-0142
@@ -270,106 +270,106 @@ GG_CRM_Readers
   grants: crm.team.read
 ~~~
 
-Người dùng có thể không xuất hiện trực tiếp trong **GG_CRM_Readers** nhưng vẫn có quyền do nhóm lồng. Một số ứng dụng, IdP hoặc SCIM connector **không hỗ trợ nested membership theo cách giống AD**.
+A user may not appear directly inside **GG_CRM_Readers** yet still inherit access via nesting. Some applications, IdPs, or SCIM connectors **do not support nested memberships the same way AD does**.
 
-Khi chuyển:
+When migrating:
 
-1. Thu thập cạnh thành viên **user → group** và **group → parent group**.
-2. Phân loại cạnh có thẩm quyền và ngoại lệ.
-3. Phát hiện group cycle, depth quá lớn, group rỗng hoặc group ngoài tenant.
-4. Tính **effective membership** theo chính sách đích; không giả định target tự mở rộng nhóm lồng.
-5. Nếu cần flatten, chỉ tạo membership trực tiếp từ nguồn đáng tin, ghi lý do và phiên bản.
-6. Khi membership nguồn bị gỡ, tính lại effective membership để thu hồi đúng quyền, tránh bỏ sót quyền từ đường đi khác.
+1. Collect **`user → group`** and **`group → parent group`** membership edges.
+2. Classify authoritative edges vs. exceptions.
+3. Detect group cycles, excessive nesting depth, empty groups, and cross-tenant groups.
+4. Compute **effective membership** per target policy; never assume targets automatically expand nested groups.
+5. If flattening is needed, generate direct memberships only from trusted sources, recording justification and version.
+6. When a source membership is removed, recompute effective membership to revoke properly without missing grants via alternate paths.
 
-**Chu trình nhóm:** A chứa B và B chứa A không được làm thuật toán duyệt vô hạn; cần kiểm tra visited set và xử lý theo chính sách.
+**Group cycles:** A containing B and B containing A must not cause infinite traversal; track a visited set and handle per policy.
 
-### 8.2. Nhóm động
+### 8.2. Dynamic groups
 
-Dynamic group có thể dựa trên biểu thức như **department=finance** và **employmentType=employee**. Di trú phải chuyển cả:
+Dynamic groups may rely on expressions such as **`department=finance`** and **`employmentType=employee`**. Migration must port:
 
-- Quy tắc đánh giá và bảng mã thuộc tính;
-- Nguồn có thẩm quyền, thời điểm hiệu lực và độ trễ tính membership;
-- Tập các exclusion được duyệt;
-- Quy tắc xử lý null, unknown hoặc thuộc tính chưa đồng bộ;
-- Khả năng sản phẩm đích có cùng toán tử/semantics hay không.
+- Evaluation rules and attribute code tables;
+- Authoritative sources, effective times, and membership computation latency;
+- Approved exclusion lists;
+- Handling for `null`, `unknown`, or unsynced attributes;
+- Whether the target product supports identical operators/semantics.
 
-Nếu IdP mới tính group theo rule khác, cùng một nhân viên có thể được thêm/gỡ quyền sai. So kết quả từ tập người dùng đại diện và dữ liệu test lỗi trước khi dùng chính thức.
+If the new IdP evaluates rules differently, the same employee may be added or removed erroneously. Compare results on a representative user set and faulty test inputs before production rollout.
 
-### 8.3. Không trộn group dành cho thông báo với group bảo mật
+### 8.3. Never mix notification groups with security groups
 
-Distribution list và nhóm cộng tác có thể phục vụ email hoặc trò chuyện, không có ý nghĩa quyền truy cập. Việc “nhập tất cả group” rồi gán application role theo pattern tên sẽ có nguy cơ cấp quyền ngoài chính sách. Cần danh mục loại group, owner và mapping trạng thái **không cấp quyền** cho những group không liên quan.
+Distribution lists and collaboration groups serve email or chat, carrying no access meaning. "Importing all groups" and assigning application roles by name pattern risks policy-violating grants. Maintain a catalog of group types, owners, and explicit **no-access** mappings for unrelated groups.
 
-## 9. Xung đột SoD và các role đặc quyền
+## 9. SoD conflicts and privileged roles
 
-### 9.1. Kiểm tra SoD theo quyền thực tế
+### 9.1. Checking SoD by effective permissions
 
-**Separation of Duties (SoD)** ngăn một chủ thể đồng thời sở hữu những quyền có thể tạo xung đột nghiệp vụ, ví dụ:
+**Separation of Duties (SoD)** prevents one principal from holding conflicting business privileges simultaneously, such as:
 
-- Tạo nhà cung cấp và duyệt thanh toán cho cùng nhà cung cấp;
-- Tạo yêu cầu chi và phê duyệt cuối cùng;
-- Quản trị tài khoản và tự phê duyệt quyền quản trị của chính mình.
+- Creating a vendor and approving payment to that same vendor;
+- Creating an expense request and giving final approval;
+- Administering accounts and self-approving one's own admin privileges.
 
-Nếu hệ cũ có role **Requester** và **Approver** tách riêng, nhưng role đích **FinanceManager** gộp cả hai, mapping 2→1 có thể phá SoD dù nhìn chung số role ít đi.
+If the old system separated **Requester** and **Approver** roles, yet the target **FinanceManager** role merges both, a 2→1 mapping breaks SoD even though the total role count drops.
 
-Đánh giá **effective action set** sau khi mở rộng role, group lồng và quyền direct grant; thử role combination trước khi áp dụng.
+Evaluate the **effective action set** after expanding roles, nested groups, and direct grants; test role combinations before applying.
 
 ### 9.2. Privileged Access Management (PAM)
 
-Nhóm như Domain Admins, Cloud Owner, Security Admin, Database Admin, CI/CD Admin cần quy trình riêng:
+Groups like Domain Admins, Cloud Owners, Security Admins, Database Admins, and CI/CD Admins require dedicated workflows:
 
-- Inventory tài khoản privileged, service principal, break-glass và owner;
-- Tái phê duyệt quyền nhạy cảm, ưu tiên **just-in-time/just-enough privilege** khi hệ thống hỗ trợ;
-- MFA phù hợp, phê duyệt độc lập, giám sát phiên và secret rotation;
-- Không tự map role “Admin” cũ sang admin toàn tổ chức;
-- Có kế hoạch disable trust/credential cũ sau cutover;
-- Kiểm thử cả phiên, token hoặc key cấp trước thời điểm thu hồi.
+- Inventory privileged accounts, service principals, break-glass accounts, and owners;
+- Re-approve sensitive permissions, preferring **just-in-time / just-enough privilege** where supported;
+- Enforce appropriate MFA, independent approval, session monitoring, and secret rotation;
+- Never automatically map legacy "Admin" roles to org-wide admin;
+- Plan to disable legacy trusts/credentials post-cutover;
+- Test sessions, tokens, or keys issued prior to revocation.
 
-Đặc quyền tạm thời được cấp để migration cần **expiry, owner, ticket và access review sau go-live**.
+Temporary privileges granted for migration need an **expiry, owner, ticket, and post-go-live access review**.
 
-## 10. SSO, OIDC/SAML và role/group claim
+## 10. SSO, OIDC/SAML, and role/group claims
 
-### 10.1. Xác thực không tự bảo đảm phân quyền
+### 10.1. Authentication does not automatically guarantee authorization
 
-IdP có thể xác thực principal và đưa claim về nhóm/role. Ứng dụng quyết định cách nhận diện user và cấp quyền thực tế. Tùy sản phẩm, claim có thể gồm:
+An IdP authenticates principals and includes group/role claims. Applications decide how to identify users and grant actual access. Depending on the product, claims may carry:
 
-- Group display name;
-- Group object ID;
-- Role name/ID;
-- Department, tenant, team hoặc các thuộc tính dùng cho ABAC.
+- Group display names;
+- Group object IDs;
+- Role names/IDs;
+- Department, tenant, team, or ABAC attributes.
 
-**OIDC không chuẩn hóa một group claim dùng chung cho mọi IdP.** Các nhà cung cấp có cơ chế claim, giới hạn số lượng group và xử lý group overage khác nhau. SAML Attribute Statement cũng phụ thuộc metadata/contract của mỗi SP.
+**OIDC does not standardize a universal group claim across all IdPs.** Vendors vary in claim formats, group count limits, and overage handling. SAML Attribute Statements likewise depend on each SP's metadata/contract.
 
-### 10.2. Điểm cần kiểm tra khi đổi IdP
+### 10.2. What to verify when changing IdPs
 
-| Thành phần | Câu hỏi kiểm thử |
+| Component | Test question |
 |---|---|
-| **OIDC issuer + sub** | Ứng dụng có link đúng user hay tạo account khác vì issuer/sub thay? |
-| **SAML issuer/NameID** | SP nhận đúng principal sau khi đổi trust/NameID format? |
-| **Group claim ID/name** | Ứng dụng match theo ID hay chuỗi, có case sensitivity không? |
-| **Nested membership** | IdP/app có expand hay chỉ xét direct group? |
-| **Group overage** | Khi quá nhiều nhóm, app có xử lý cơ chế fallback được hỗ trợ? |
-| **Token lifetime/cache** | Gỡ group có làm mất quyền đúng thời hạn hay token cũ còn hợp lệ? |
-| **Role/tenant scope** | Claim có mang đủ ngữ cảnh để quyết định quyền? |
-| **MFA/conditional access** | Quyền nhạy cảm còn có bước xác thực cần thiết? |
+| **OIDC issuer + sub** | Does the app link the right user or create another account when issuer/sub changes? |
+| **SAML issuer/NameID** | Does the SP identify the right principal after changing trust/NameID format? |
+| **Group claim ID/name** | Does the app match by ID or string, and is it case-sensitive? |
+| **Nested membership** | Does the IdP/app expand nested groups or check only direct groups? |
+| **Group overage** | When group count exceeds limits, does the app use the supported fallback mechanism? |
+| **Token lifetime/cache** | Does removing a group revoke access on time, or do old tokens stay valid? |
+| **Role/tenant scope** | Do claims carry enough context for authorization decisions? |
+| **MFA/conditional access** | Do sensitive permissions still enforce required authentication steps? |
 
-**Không** biến ID token hoặc access token của một hệ thành bằng chứng cho quyền ở hệ khác nếu chưa xác minh issuer, audience, chữ ký, hạn dùng và policy. Token có thể đã được phát trước khi role bị thu hồi; revoke session/refresh token hoặc thời hạn hiệu lực phải được xử lý theo khả năng nền tảng.
+**Never** accept an ID token or access token from one system as proof of permissions in another without validating issuer, audience, signature, expiration, and policy. Tokens may have been issued before a role was revoked; session/refresh token revocation or lifetime limits must match platform capabilities.
 
-## 11. Mapping group và role qua SCIM/API provisioning
+## 11. Mapping groups and roles via SCIM/API provisioning
 
-### 11.1. SCIM quản lý resource gì?
+### 11.1. What resources does SCIM manage?
 
-SCIM 2.0 chuẩn hóa User, Group và các thao tác quản lý resource giữa client và service provider, nhưng mỗi provider có khả năng thực thi riêng.
+SCIM 2.0 standardizes Users, Groups, and resource operations between clients and service providers, though each provider has specific implementation behaviors.
 
-- **User.id** và **Group.id**: ID do service provider đích cấp;
-- **externalId**: giá trị phía client quản lý để liên kết resource, không mặc định là ID toàn cục;
-- **Group.members**: danh sách resource thành viên, trong đó value tham chiếu resource ID ở **SP đích**;
-- **Group.displayName**: nhãn có thể đổi hoặc trùng theo ngữ cảnh, không nên dùng làm khóa ghép duy nhất;
-- **User.groups**: tùy schema/capability, thường phản ánh membership và có tính read-only; không giả định có thể sửa user.groups để thay membership;
-- **active**: trạng thái user tại SP; disable user không tự bảo đảm toàn bộ token hoặc direct role đã bị thu hồi.
+- **`User.id`** and **`Group.id`**: IDs assigned by the target service provider;
+- **`externalId`**: client-managed value to link resources, not a global ID by default;
+- **`Group.members`**: list of member resources whose `value` references resource IDs at the **target SP**;
+- **`Group.displayName`**: label that can change or collide by context; should not be the sole matching key;
+- **`User.groups`**: depending on schema/capability, typically reflects memberships read-only; do not assume writing `user.groups` alters memberships;
+- **`active`**: user status at the SP; disabling a user does not guarantee all tokens or direct roles are revoked.
 
-Không coi Group.id của AD/IdP cũ bằng Group.id của SCIM provider mới.
+Never treat an old AD/IdP `Group.id` as equal to the new SCIM provider's `Group.id`.
 
-### 11.2. Ví dụ Group resource minh họa
+### 11.2. Illustrative Group resource example
 
 ~~~json
 {
@@ -389,11 +389,11 @@ Không coi Group.id của AD/IdP cũ bằng Group.id của SCIM provider mới.
 }
 ~~~
 
-Ví dụ sử dụng ID giả. **members.value** phải là target resource ID thực tế được SP công nhận. Không copy old AD SID, user email hoặc canonical person ID vào đó nếu SP mong đợi SCIM User.id.
+This example uses fake IDs. **`members.value`** must be the actual target resource ID recognized by the SP. Never copy an old AD SID, user email, or canonical person ID there if the SP expects a SCIM `User.id`.
 
-### 11.3. PATCH membership có kiểm soát
+### 11.3. Controlled membership PATCH
 
-Ví dụ thao tác thêm một user vào group đích qua SCIM PATCH:
+Example adding one user to a target group via SCIM PATCH:
 
 ~~~json
 {
@@ -413,35 +413,35 @@ Ví dụ thao tác thêm một user vào group đích qua SCIM PATCH:
 }
 ~~~
 
-Đây là payload minh họa; cần xác minh Group.id target, URI, authorization và cách provider xử lý lỗi/trùng. Với **remove**, cần chỉ rõ phần tử cần gỡ theo cú pháp PATCH được provider hỗ trợ; tránh **replace toàn bộ members** khi chỉ muốn gỡ một người.
+This payload is illustrative; verify the target `Group.id`, URI, authorization, and how the provider handles errors/duplicates. For **remove**, target only the specific member using provider-supported PATCH syntax; avoid **replacing the entire `members` list** when removing a single person.
 
-### 11.4. Các giới hạn phải thử
+### 11.4. Limits to test
 
-- Support Group CRUD, PATCH và lọc thành viên có đúng như tài liệu provider?
-- Có hỗ trợ group lồng nhau hoặc dynamic group không?
-- Khi User bị disable, membership và direct role có tự mất hiệu lực không?
-- Ứng dụng map Group thành role bằng ID hay tên? Có quy tắc tenant không?
-- API rate limit, retry/backoff, ETag/version và eventual consistency xử lý ra sao?
-- Khi SCIM client thay đổi, có thể **link resource đã tồn tại** thay vì tạo duplicate không?
-- Một lệnh thành công có thật sự thay đổi quyền trong app hay cần chờ/đối soát thêm?
+- Do Group CRUD, PATCH, and member filtering behave as documented by the provider?
+- Are nested groups or dynamic groups supported?
+- When a User is disabled, do memberships and direct roles automatically become inactive?
+- Does the app map Groups to roles by ID or name? Are tenant rules enforced?
+- How are API rate limits, retry/backoff, ETag/versioning, and eventual consistency handled?
+- When switching SCIM clients, can you **link existing resources** instead of creating duplicates?
+- Does an API success response actually change permissions inside the app, or is extra delay/reconciliation needed?
 
-SCIM Group membership là một phần của provisioning. **App-local role, direct grant, delegated permission và credential** thường cần API hoặc quy trình riêng.
+SCIM Group membership is only part of provisioning. **App-local roles, direct grants, delegated permissions, and credentials** often require separate APIs or workflows.
 
-## 12. RBAC, ABAC và tính quyền theo ngữ cảnh
+## 12. RBAC, ABAC, and contextual authorization
 
-### 12.1. RBAC không thay thế tất cả ràng buộc dữ liệu
+### 12.1. RBAC does not replace all data constraints
 
-RBAC cho biết role nào chứa các permission. Tuy nhiên, nhiều quyền phụ thuộc scope:
+RBAC tells which roles hold permissions. However, many permissions depend on scope:
 
-- Team HCM chỉ đọc record HCM;
-- Manager đọc dữ liệu của direct reports;
-- Nhà thầu chỉ truy cập project còn hợp đồng;
-- Nhân viên chỉ xuất dữ liệu đã được phân loại phù hợp;
-- Quyền nhạy cảm chỉ dùng trong thời gian đã được phê duyệt.
+- Team HCM reads only HCM records;
+- Managers read only direct reports' data;
+- Contractors access only projects under active contracts;
+- Staff export only data matching approved classification;
+- Sensitive rights apply only during an approved window.
 
-**ABAC** dùng thuộc tính chủ thể, tài nguyên và ngữ cảnh để quyết định quyền. Khi chuyển role catalog, cần chuyển cả rule sử dụng các thuộc tính như department, cost center, employmentType, location, manager hoặc ownership.
+**ABAC** uses subject, resource, and context attributes to authorize access. When migrating a role catalog, also migrate rules referencing attributes like department, cost center, `employmentType`, location, manager, or ownership.
 
-### 12.2. Policy minh họa
+### 12.2. Illustrative policy
 
 ~~~text
 allow customer.read when:
@@ -457,106 +457,106 @@ allow customer.export when:
     AND resource.classification <= approval.allowedClassification
 ~~~
 
-Đây là mã giả, không phải cú pháp của một authorization engine. Phải kiểm tra hành vi thực tế của app/gateway và dùng dữ liệu test phù hợp.
+This is pseudocode, not syntax for any specific authorization engine. Test actual app/gateway behavior using appropriate test data.
 
-### 12.3. Mapping giá trị thuộc tính trước khi dùng policy
+### 12.3. Mapping attribute values before evaluating policies
 
-Nếu HRIS cũ dùng **FIN-01** còn nguồn mới dùng **Finance**, việc map group theo giá trị chuỗi thô có thể làm mất hoặc cấp sai quyền. Mapping thuộc tính cần chuẩn hóa **có thẩm quyền**, rồi IAM mới tính policy.
+If the old HRIS uses **FIN-01** while the new source uses **Finance**, mapping groups by raw strings can drop or mis-grant permissions. Attribute mapping must perform **authoritative normalization** before IAM evaluates policies.
 
-Các giá trị **unknown, null, missing, inactive** không được gom thành một default role mạnh. Với thuộc tính chưa đáng tin, đưa quyết định cấp quyền phụ thuộc thuộc tính đó vào hàng đợi xử lý có kiểm soát. Với sự kiện leaver hợp lệ, vẫn phải ưu tiên thu hồi theo policy.
+Values like **`unknown`, `null`, `missing`, `inactive`** must never default into a powerful role. When attributes are untrusted, route dependent grant decisions to a controlled review queue. For valid verified leaver events, continue prioritizing revocation per policy.
 
-## 13. Joiner–Mover–Leaver trong mapping group/role
+## 13. Joiner–Mover–Leaver in group/role mapping
 
 ### 13.1. Joiner
 
-Khi một nhân viên mới gia nhập:
+When a new employee joins:
 
-1. Identity source xác nhận trạng thái và effective date.
-2. IAM xác minh canonical identity và account đã tồn tại để tránh duplicate.
-3. Chính sách xác định business role ban đầu từ department, job function, manager, contract.
-4. Mapping role tạo group membership hoặc entitlement trong ứng dụng đích.
-5. IdP/SSO, MFA, SCIM/API được cấu hình theo quyền tối thiểu.
-6. Account/quyền nhạy cảm chỉ có hiệu lực theo thời điểm và approval.
-7. Reconciliation chứng minh đúng account, đúng role và không có quyền vượt phạm vi.
+1. Identity source confirms status and effective date.
+2. IAM verifies canonical identity and existing accounts to avoid duplicates.
+3. Policy determines initial business roles from department, job function, manager, contract.
+4. Role mapping creates group memberships or entitlements in target apps.
+5. IdP/SSO, MFA, and SCIM/APIs are configured with least privilege.
+6. Sensitive accounts/permissions take effect only at the effective time and with approval.
+7. Reconciliation proves the right accounts, right roles, and no out-of-scope access.
 
-Chuẩn bị account trước ngày bắt đầu không đồng nghĩa được phép kích hoạt toàn bộ quyền ngay.
+Staging an account before the start date does not authorize activating all permissions immediately.
 
 ### 13.2. Mover
 
-Khi chuyển vai trò, **thao tác thu hồi ít nhất quan trọng ngang thao tác cấp mới**.
+When changing roles, **revocation is at least as important as new grants**.
 
-Ví dụ nhân viên Minh đổi từ Sales-HCM sang Procurement:
+For example, employee Minh transfers from Sales-HCM to Procurement:
 
-- Gỡ khỏi Sales group theo chính sách;
-- Thu hồi TeamEditor, SalesExport và direct grant đã hết lý do;
-- Cấp role Procurement mới sau kiểm tra SoD và approval;
-- Áp chính sách bàn giao có thời hạn nếu thực sự cần overlap;
-- Xác minh token/session/cache và mọi ứng dụng có quyền cục bộ;
-- Ghi audit effective time, role before/after và owner duyệt.
+- Remove from Sales groups per policy;
+- Revoke `TeamEditor`, `SalesExport`, and unjustified direct grants;
+- Grant new Procurement roles after SoD checks and approvals;
+- Apply time-bound handover policy if overlap is genuinely required;
+- Verify tokens/sessions/caches and every app with local permissions;
+- Log effective time, before/after roles, and approving owner.
 
-**Sai lầm:** Chỉ thêm nhóm Procurement vào IdP mà bỏ qua nhóm Sales cũ và quyền CRM app-local. Sau vài lần đổi bộ phận, user tích lũy quyền ngày càng rộng (**access creep**).
+**Mistake:** Adding the Procurement group in the IdP while leaving old Sales groups and CRM app-local roles intact. After a few transfers, the user accumulates ever-broader access (**access creep**).
 
 ### 13.3. Leaver
 
-Khi nguồn có thẩm quyền xác nhận người nghỉ việc:
+When an authoritative source confirms a departure:
 
-- Vô hiệu hóa các đường đăng nhập tương ứng;
-- Gỡ/thu hồi group, app role, delegated permission và privileged access;
-- Thu hồi API token, refresh token, SSH key hoặc session theo khả năng hệ thống;
-- Xử lý owner của tài nguyên và service account do người đó quản lý;
-- Đối soát actual state ở directory, IdP, SCIM, PAM và ứng dụng không dùng SSO;
-- Đo latency thu hồi theo SLA.
+- Disable corresponding sign-in paths;
+- Remove/revoke groups, app roles, delegated permissions, and privileged access;
+- Revoke API tokens, refresh tokens, SSH keys, or sessions per system capability;
+- Reassign ownership of managed resources and service accounts;
+- Reconcile actual state across directory, IdP, SCIM, PAM, and non-SSO apps;
+- Measure revocation latency against SLA.
 
-**Không** xem một user biến mất khỏi batch export là bằng chứng leaver. Nếu export rỗng do lỗi kết nối, tự xóa group hàng loạt có thể gây sự cố quy mô lớn.
+**Never** treat a user disappearing from a batch export as proof of a leaver. If an export is empty due to a network error, mass-removing groups can trigger a major outage.
 
-### 13.4. Rejoiner, nhà thầu, nghỉ tạm thời
+### 13.4. Rejoiners, contractors, and temporary leave
 
-| Trạng thái | Nguyên tắc |
+| Status | Principle |
 |---|---|
-| **Rejoiner** | Xác minh lại chủ thể; tính quyền từ trạng thái hiện hành, không tự phục hồi role cũ |
-| **Contractor expiry** | Nguồn hợp đồng/đối tác có thẩm quyền quyết định thời hạn quyền |
-| **Leave of absence** | Áp policy tạm khóa/hạn chế phù hợp, không đánh đồng với leaver vĩnh viễn |
-| **Guest/partner** | Role gắn sponsor, tenant và expiry; cần rà soát định kỳ |
-| **Owner service account rời tổ chức** | Bàn giao owner, đánh giá scope/secret trước khi tiếp tục workload |
+| **Rejoiner** | Re-verify subject; compute permissions from current state, do not auto-restore old roles |
+| **Contractor expiry** | Authoritative contract/partner source dictates access expiration |
+| **Leave of absence** | Apply temporary suspension/restriction policy; do not equate with permanent leaver |
+| **Guest/partner** | Tie roles to sponsor, tenant, and expiry; review periodically |
+| **Service account owner leaves org** | Transfer owner and review scope/secrets before continuing workload |
 
-## 14. Tài khoản phi con người và quyền machine-to-machine
+## 14. Non-human accounts and machine-to-machine permissions
 
-Các workload như bot, CI/CD agent, job đồng bộ, service account và ứng dụng OAuth client credentials thường không có record HRIS trực tiếp.
+Workloads such as bots, CI/CD agents, sync jobs, service accounts, and OAuth client-credential apps typically lack direct HRIS records.
 
-Cần một **registry non-human identity** ghi:
+Maintain a **non-human identity registry** tracking:
 
-- Workload/principal ID, hệ thống/tenant, mục đích sử dụng;
-- Owner chịu trách nhiệm, backup owner và bộ phận;
-- Nhóm/role/API scope/permission được cấp;
-- Credential, certificate hoặc federated workload trust được quản lý ở đâu;
-- Thời hạn, lịch access review, rotate/revoke, last-used và audit;
-- Phụ thuộc sản xuất và kế hoạch bàn giao khi owner rời tổ chức.
+- Workload/principal ID, system/tenant, business purpose;
+- Accountable owner, backup owner, and department;
+- Granted groups/roles/API scopes/permissions;
+- Where credentials, certificates, or federated workload trusts are managed;
+- Expiration, access review schedule, rotation/revocation, last-used, and audit;
+- Production dependencies and handover plan when an owner departs.
 
-Mapping nhóm máy sang role mới phải theo **quyền tối thiểu thực sự cần cho job**. Không tự đưa mọi service account vào Global Admin chỉ để phục hồi nhanh các tích hợp. Khi user owner nghỉ việc, quản lý **ownership lifecycle** độc lập với trạng thái account của workload; tránh xóa nhầm job quan trọng nhưng cũng không chấp nhận bot vô chủ.
+Mapping machine groups to new roles must enforce the **least privilege actually needed by the job**. Never dump every service account into Global Admin merely to restore integrations quickly. When a human owner departs, manage **ownership lifecycle** independently of the workload's account state; avoid breaking critical jobs while rejecting ownerless bots.
 
-## 15. Thiết kế mapping contract có version
+## 15. Designing a versioned mapping contract
 
-Bảng mapping nên được quản lý như một **hợp đồng dữ liệu và authorization**, có thể đọc, review, test và audit.
+The mapping table should be governed as a **data and authorization contract** that can be read, reviewed, tested, and audited.
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| mappingId/version | Định danh phiên bản mapping |
-| sourceSystem/sourceTenant/sourceGroupId | Group nguồn trong namespace chính xác |
+| mappingId/version | Identifies mapping version |
+| sourceSystem/sourceTenant/sourceGroupId | Source group in its exact namespace |
 | sourceGroupType | Security, distribution, dynamic, privileged, application-local |
-| sourceEffectivePermission | Hành động/phạm vi đã được xác minh |
-| targetSystem/targetTenant | Ứng dụng hoặc directory đích |
-| targetGroupIds/targetRoleIds | ID resource/role cần gán |
-| targetScope | Team, project, tenant, resource hoặc thuộc tính ABAC |
-| matchingRequirements | Quy tắc identity/link và loại account |
-| membershipRule | Direct, nested expansion, dynamic evaluation, exception |
-| SoD/riskTier | Xung đột và mức nhạy cảm |
-| authority/writer | Nguồn có thẩm quyền và connector thực hiện |
-| effectiveDate/expiry | Thời gian quyền có hiệu lực và hết hiệu lực |
-| owner/approver/evidence | Trách nhiệm và bằng chứng tương đương |
-| validation/failureAction | Kiểm thử, hold, quarantine, reject |
-| audit/reconciliation | Cách xác minh sau provisioning |
+| sourceEffectivePermission | Verified actions/scope |
+| targetSystem/targetTenant | Target application or directory |
+| targetGroupIds/targetRoleIds | Resource/role IDs to assign |
+| targetScope | Team, project, tenant, resource, or ABAC attributes |
+| matchingRequirements | Identity/linking rules and account types |
+| membershipRule | Direct, nested expansion, dynamic evaluation, exceptions |
+| SoD/riskTier | Conflicts and sensitivity tier |
+| authority/writer | Authoritative source and executing connector |
+| effectiveDate/expiry | Permission activation and expiration times |
+| owner/approver/evidence | Accountability and equivalence evidence |
+| validation/failureAction | Testing, hold, quarantine, reject |
+| audit/reconciliation | Post-provisioning verification method |
 
-### 15.1. Ví dụ hợp đồng YAML
+### 15.1. YAML contract example
 
 ~~~yaml
 mappingId: sales-hcm-to-crm-v2
@@ -593,70 +593,70 @@ governance:
   evidenceRef: role-review-2026-11
 ~~~
 
-Mẫu là **DSL minh họa**, không phải định nghĩa YAML chuẩn của AD/IdP/SCIM. Khi triển khai, cần quy định schema thật, logic xử lý lỗi và phương pháp kiểm thử.
+This sample is an **illustrative DSL**, not a standard YAML definition for AD/IdP/SCIM. In implementation, define real schemas, error-handling logic, and test methods.
 
-### 15.2. Phân biệt các phiên bản
+### 15.2. Distinguishing versions
 
-- **Identity crosswalk version:** người/account cũ và mới được liên kết ra sao.
-- **Group catalog version:** group ID, type, owner và ngữ nghĩa.
-- **Role mapping version:** group nguồn nào → role đích nào, scope nào.
-- **Attribute rule version:** cách tính dynamic membership.
-- **Policy version:** điều kiện RBAC/ABAC/SoD có hiệu lực.
-- **Source event version:** trạng thái JML nào là mới nhất.
+- **Identity crosswalk version:** how old and new people/accounts link.
+- **Group catalog version:** group IDs, types, owners, and semantics.
+- **Role mapping version:** which source group → which target role and scope.
+- **Attribute rule version:** how dynamic memberships are computed.
+- **Policy version:** active RBAC/ABAC/SoD conditions.
+- **Source event version:** which JML state is latest.
 
-Audit phải chỉ ra một grant phát sinh từ mapping và policy version nào; tránh không truy lại được nguyên nhân quyền sau khi rule thay đổi.
+Audits must show which mapping and policy versions produced a grant, avoiding untraceable permissions after rules evolve.
 
-## 16. Kiến trúc coexistence và cơ chế đồng bộ
+## 16. Coexistence architecture and synchronization mechanisms
 
-Trong thời gian chuyển đổi, directory/IdP và ứng dụng cũ/mới có thể cùng tồn tại. Cần xác định rõ hệ nào được **đọc**, hệ nào được **ghi**, hệ nào có **thẩm quyền quyết định quyền**.
+During transition, old and new directories/IdPs and apps may coexist. Clearly define which system is **read**, which **writes**, and which has **authority to decide permissions**.
 
-| Giai đoạn | Nguồn quyết định role | Đường ghi | Điều cần kiểm soát |
+| Phase | Role decision authority | Write path | What to control |
 |---|---|---|---|
-| Trước cutover | IAM/IGA/owner hiện tại | Connector cũ | Snapshot và drift baseline |
-| Shadow/dry-run | IAM/IGA hiện tại; mapping mới chỉ tính thử | Production writer cũ | Không tạo quyền mới từ thử nghiệm |
-| Pilot/cohort | IAM/IGA theo policy được duyệt | Writer được chỉ định từng đích/cohort | Không đồng bộ vòng lặp, không bỏ quên leaver |
-| Cutover | IAM/IGA với mapping/role version chốt | Writer mới theo cohort | Delta event, idempotency, guardrail |
-| Ổn định | IAM/IGA và application owner | Writer đích | Reconciliation và review |
-| Retire | Hệ đích đã nghiệm thu | Đóng writer/trust/credential cũ | Không còn đường cấp quyền tồn dư |
+| Pre-cutover | Current IAM/IGA/owner | Old connector | Snapshots and drift baseline |
+| Shadow/dry-run | Current IAM/IGA; new mapping only simulates | Old production writer | Do not create live permissions from simulations |
+| Pilot/cohort | IAM/IGA per approved policy | Designated writer per target/cohort | No sync loops, no missed leavers |
+| Cutover | IAM/IGA with locked mapping/role version | New writer by cohort | Delta events, idempotency, guardrails |
+| Stabilization | IAM/IGA and app owner | Target writer | Reconciliation and reviews |
+| Retirement | Target system accepted | Close old writers/trusts/credentials | Zero residual grant paths |
 
-### 16.1. Ngăn vòng lặp group synchronization
+### 16.1. Preventing group synchronization loops
 
-Ví dụ:
+Example:
 
-- Connector A ghi nhóm Sales mới từ IAM vào IdP-B.
-- Connector B đọc lại nhóm Sales cũ từ IdP-A và ghi đè membership trên IdP-B.
-- A nhìn thấy drift và ghi lại.
-- B tiếp tục đồng bộ cũ, tạo dao động và dễ cấp lại quyền đã thu hồi.
+- Connector A writes the new Sales group from IAM into IdP-B.
+- Connector B reads the old Sales group back from IdP-A and overwrites membership on IdP-B.
+- A sees drift and writes again.
+- B keeps syncing the old state, causing oscillation and re-granting revoked access.
 
-Giải pháp: chỉ định source of authority và writer, tách chiều đồng bộ, gắn event/version và **không dùng last-write-wins theo thời gian đến** một cách mù quáng.
+Fix: designate the source of authority and writer, separate sync directions, attach events/versions, and **never blindly use arrival-time last-write-wins**.
 
-### 16.2. Event cũ không được mở lại role đã thu hồi
+### 16.2. Old events must not reopen revoked roles
 
 ~~~text
-09:00  Minh có role Sales
-09:10  Sự kiện Mover sang Procurement có hiệu lực
-09:12  IAM thu hồi Sales, cấp Procurement
-09:15  Sự kiện retry cũ "add Sales" đến muộn
-09:16  Nếu chỉ chạy thao tác đến sau cùng: Sales được cấp lại (SAI)
+09:00  Minh has Sales role
+09:10  Mover event to Procurement takes effect
+09:12  IAM revokes Sales, grants Procurement
+09:15  Old retry event "add Sales" arrives late
+09:16  If applying solely by last arrival: Sales is re-granted (WRONG)
 ~~~
 
-Cần dùng version/sequence, effective time, idempotency và kiểm tra desired state **hiện hành**, đặc biệt khi có leaver. Đồng thời phải xử lý event bị sửa hồi tố theo quy tắc nguồn có thẩm quyền.
+Use version/sequence numbers, effective time, idempotency, and checks against **current** desired state, especially for leavers. Retroactively corrected events must also follow authoritative source rules.
 
-## 17. Bộ máy tính effective membership và entitlement
+## 17. Effective membership and entitlement calculation engine
 
-### 17.1. Nguyên tắc xử lý an toàn
+### 17.1. Safe processing principles
 
-1. Nhận source event từ nguồn được xác thực.
-2. Resolve canonical identity và account ID đích có bằng chứng.
-3. Kiểm tra trạng thái JML, phiên bản event, hợp đồng nguồn có thẩm quyền.
-4. Tính membership dựa trên group trực tiếp, lồng nhau và động; giới hạn/cô lập dữ liệu lỗi.
-5. Map group → role/entitlement theo mapping version và ngữ nghĩa quyền.
-6. Áp ABAC, scope, policy exception và SoD.
-7. Tính **desired entitlements**; so với actual state.
-8. Phát lệnh create/update/grant/revoke qua writer được phép, có idempotency.
-9. Đọc lại quyền thực tế; log kết quả, cảnh báo drift và xử lý thất bại từng phần.
+1. Receive source events from authenticated sources.
+2. Resolve canonical identity and target account IDs with evidence.
+3. Check JML status, event version, and authoritative source contract.
+4. Compute membership across direct, nested, and dynamic groups; bound/quarantine bad inputs.
+5. Map groups → roles/entitlements per mapping version and permission semantics.
+6. Apply ABAC, scope, policy exceptions, and SoD.
+7. Compute **desired entitlements**; compare against actual state.
+8. Issue idempotent create/update/grant/revoke commands via authorized writers.
+9. Read back actual permissions; log outcomes, alert on drift, and handle partial failures.
 
-### 17.2. Mã giả minh họa
+### 17.2. Illustrative pseudocode
 
 ~~~text
 onIdentityOrMembershipEvent(event):
@@ -695,323 +695,322 @@ onIdentityOrMembershipEvent(event):
     audit(event, person, roleMappingVersion, desired)
 ~~~
 
-Mã trên chỉ là **pseudocode**. Hệ production phải có kiểm tra source signature, kiểm soát cạnh tranh, hàng đợi, retry/backoff, bù trừ partial failure, giới hạn quyền connector và cơ chế dừng an toàn.
+The code above is **pseudocode**. Production systems require source signature verification, concurrency control, queues, retry/backoff, partial-failure compensation, connector least privilege, and safe stop switches.
 
-### 17.3. Lưu ý khi membership graph lớn
+### 17.3. Considerations for large membership graphs
 
-- Không duyệt đệ quy vô hạn khi có group cycle;
-- Không chỉ dựa vào số group trực tiếp để ước tính quyền;
-- Chú ý membership qua tenant/domain/trust;
-- Định nghĩa xử lý group không tồn tại, bị xóa hoặc owner không xác định;
-- Với dynamic rule, chấp nhận độ trễ có giới hạn và đo reconciliation lag;
-- Phân biệt **tập quan hệ thành viên** với **tập role hiệu lực** để xử lý nhiều đường cấp cùng một quyền;
-- Khi xóa một cạnh membership, quyền chỉ thực sự mất nếu không còn đường hợp lệ khác hoặc quyền trực tiếp.
+- Avoid infinite recursion on group cycles;
+- Do not estimate permissions merely from direct group counts;
+- Watch memberships crossing tenants/domains/trusts;
+- Define handling for missing, deleted, or ownerless groups;
+- For dynamic rules, accept bounded latency and measure reconciliation lag;
+- Distinguish **membership edge sets** from **effective role sets** to handle multiple paths granting the same permission;
+- When removing one membership edge, a permission disappears only if no other valid path or direct grant remains.
 
-## 18. Kiểm thử di trú theo tính chất quyền
+## 18. Testing migration by permission properties
 
-Không chỉ kiểm tra group count hoặc role count. Một nhóm 100 thành viên bị giảm còn 99 có thể là thu hồi hợp lệ; đồng thời 100 thành viên đủ nhưng toàn bộ sai scope vẫn có thể vi phạm bảo mật.
+Do not check only group counts or role counts. A 100-member group dropping to 99 may be a valid revocation; meanwhile, having all 100 members with the wrong scope still violates security.
 
-### 18.1. Positive và negative authorization
+### 18.1. Positive and negative authorization
 
-Với mỗi mapping nhạy cảm, tạo cặp kiểm thử:
+For every sensitive mapping, build test pairs:
 
-- User thuộc Sales-HCM **được** đọc record thuộc team HCM;
-- Cùng user **không được** đọc record team Hà Nội;
-- Người có role FinanceApprover **được** duyệt đúng ngưỡng;
-- Người đó **không được** duyệt giao dịch mình tạo nếu SoD cấm;
-- Nhà thầu chỉ được truy cập project còn hạn;
-- Leaver không được login bằng SSO, local auth, session cũ hoặc API token còn trong phạm vi.
+- User in Sales-HCM **can** read HCM team records;
+- Same user **cannot** read Hanoi team records;
+- User with FinanceApprover **can** approve within threshold;
+- That user **cannot** approve a transaction they created if SoD forbids it;
+- Contractors can access only unexpired projects;
+- Leavers cannot sign in via SSO, local auth, old sessions, or in-scope API tokens.
 
-### 18.2. Các nhóm tình huống cần bao phủ
+### 18.2. Scenario groups to cover
 
-| Nhóm kiểm thử | Ví dụ |
+| Test group | Examples |
 |---|---|
-| Identity matching | User đổi email, duplicate, guest nhiều tenant |
-| Group topology | Nested group, cycle, nhóm rỗng, nhóm động |
-| Role equivalence | Role 1→nhiều, nhiều→1, role bị loại bỏ |
+| Identity matching | Email change, duplicates, multi-tenant guests |
+| Group topology | Nested groups, cycles, empty groups, dynamic groups |
+| Role equivalence | 1→many, many→1, deprecated roles |
 | Scope | Tenant, team, record, field, export |
-| SoD/PAM | Tổ hợp role xung đột, admin với quyền tạm |
-| Protocol | SSO claim, SCIM Group, direct app grant |
-| JML | Joiner tương lai, mover, leaver, rejoiner, contractor |
-| Failure | Source batch thiếu, API timeout, event sai thứ tự |
-| Recovery | Rollback khi đã có JML mới, token cũ, tài khoản dịch vụ |
+| SoD/PAM | Conflicting role combinations, admins with temporary privileges |
+| Protocols | SSO claims, SCIM Groups, direct app grants |
+| JML | Future joiners, movers, leavers, rejoiners, contractors |
+| Failures | Incomplete source batches, API timeouts, out-of-order events |
+| Recovery | Rollback with intervening JML, old tokens, service accounts |
 
-## 19. Cutover: kiểm soát thay đổi role thật
+## 19. Cutover: controlling real role changes
 
-### 19.1. Các bước trước cutover
+### 19.1. Pre-cutover steps
 
-1. Khóa phiên bản group catalog, role mapping, identity crosswalk, policy và danh sách exception.
-2. Chụp baseline actual memberships/entitlements có quyền truy cập phù hợp.
-3. Kiểm tra owner và approver cho từng nhóm đặc quyền hoặc role nhạy cảm.
-4. Xác minh pilot chứng minh cả quyền **được** và **không được** dùng.
-5. Xác định single writer theo từng hệ, cohort và nhóm/role.
-6. Chuẩn bị event backlog, mốc delta, rate limit, retry, rollback và người trực.
-7. Đặt guardrail cho bulk grant/revoke, lỗi mapping và source quality.
-8. Chỉ chuyển khi có quyết định go/no-go từ người có trách nhiệm.
+1. Freeze versions of the group catalog, role mappings, identity crosswalk, policies, and exception list.
+2. Capture a baseline of actual memberships/entitlements with appropriate access controls.
+3. Verify owners and approvers for every privileged group or sensitive role.
+4. Confirm the pilot proved both **allowed** and **denied** permissions.
+5. Designate single writers per system, cohort, and group/role.
+6. Prepare event backlogs, delta checkpoints, rate limits, retries, rollback, and on-call staff.
+7. Enable guardrails for bulk grants/revokes, mapping errors, and source quality.
+8. Proceed only upon go/no-go approval from accountable decision-makers.
 
-### 19.2. Cutover theo cohort
+### 19.2. Cohort cutover
 
-Ví dụ chuyển nhóm Sales-HCM:
+Example migrating the `Sales-HCM` group:
 
-- Đọc danh sách người còn active theo JML hiện hành;
-- Resolve account đích bằng canonical identity;
-- Tính role/ABAC scope từ hợp đồng mapping đã duyệt;
-- Provision group/role vào ứng dụng mới, dùng ID của provider đích;
-- Gỡ quyền cũ không còn hợp lệ, kiểm tra ngoại lệ còn hạn;
-- Thử SSO và quyền thật trên dữ liệu HCM và ngoài HCM;
-- Tiếp tục xử lý các event JML phát sinh trong cửa sổ chuyển đổi;
-- Theo dõi lag, drift và sự cố trước khi mở rộng cohort.
+- Read active personnel per current JML;
+- Resolve target accounts via canonical identity;
+- Compute roles/ABAC scopes from approved mapping contracts;
+- Provision groups/roles into the new application using target provider IDs;
+- Remove obsolete old permissions while checking unexpired exceptions;
+- Test SSO and real permissions on HCM and non-HCM data;
+- Continue processing JML events occurring during the cutover window;
+- Monitor lag, drift, and incidents before expanding cohorts.
 
-Không coi user “có mặt trong group ở IdP-B” là đủ nếu app vẫn gán role cục bộ không tương đương.
+Do not treat "user is present in IdP-B group" as sufficient if the app still assigns non-equivalent local roles.
 
-### 19.3. Ngưỡng dừng
+### 19.3. Stop thresholds
 
-Dừng writer hoặc cohort có vấn đề khi gặp: mapping sai chủ thể, role đặc quyền cấp ngoài phê duyệt, quyền mở rộng scope, leaver vẫn truy cập, nguồn thiếu dữ liệu, nhiều membership bị thu hồi bất thường hoặc SCIM/API trả lỗi kéo dài. Ngưỡng cụ thể phải dựa baseline/risk của tổ chức và được chấp thuận trước, không dùng ngưỡng ví dụ như mặc định.
+Pause the faulty writer or cohort when encountering: wrong-subject mappings, unapproved privileged role grants, scope-widening permissions, leavers retaining access, incomplete source data, abnormal bulk membership removals, or sustained SCIM/API failures. Specific thresholds must follow your baseline/risk posture and be pre-approved—never default to illustrative examples.
 
-## 20. Reconciliation và giám sát drift
+## 20. Reconciliation and drift monitoring
 
-**Desired state**: vai trò và quyền hợp lệ theo nguồn danh tính, policy IAM/IGA, mapping đã duyệt và ngoại lệ còn hiệu lực.
+**Desired state**: valid roles and permissions per identity source, IAM/IGA policies, approved mappings, and unexpired exceptions.
 
-**Actual state**: nhóm và role đang tồn tại ở directory/IdP/ứng dụng, quyền được thực thi thực tế, direct grant, PAM, session và token.
+**Actual state**: groups and roles existing in directory/IdP/apps, actually enforced permissions, direct grants, PAM, sessions, and tokens.
 
-| Sai lệch | Nguyên nhân thường gặp | Hướng xử lý |
+| Discrepancy | Common cause | Resolution |
 |---|---|---|
-| User active thiếu group đích | SCIM lỗi, ID không map được | Retry có kiểm soát/ticket, tránh duplicate |
-| User leaver vẫn có role | Deprovision thất bại hoặc app-local role | Thu hồi đúng đường, kiểm chứng actual access |
-| Role đích quá rộng | Mapping theo tên, mất team scope | Chỉnh policy/role và cách ly quyền nhạy cảm |
-| Group IdP đúng nhưng app role sai | App mapping theo tên/claim khác | Sửa liên kết, đối soát app-local entitlement |
-| Group lồng bị bỏ sót | Target không expand nested group | Tính effective membership có kiểm soát |
-| Quyền còn sau remove group | Nhiều đường cấp hoặc direct grant | Xác định nguyên nhân và thu hồi quyền không hợp lệ |
-| Hai group/role writer tranh nhau | Đồng bộ hai chiều không có authority | Pause writer, sửa ownership/version |
-| Group mất phần lớn member | Source batch lỗi, replace toàn bộ danh sách | Guardrail hold và xác minh nguồn |
-| SoD vi phạm sau hợp nhất role | Mapping n→1 gộp quyền xung đột | Tách role/giới hạn hành động, phê duyệt |
-| Admin role không owner | Quên PAM hoặc orphan service account | Điều tra, gán owner/review hoặc revoke |
+| Active user lacks target group | SCIM error, unmapped ID | Controlled retry/ticket; avoid duplicates |
+| Leaver still holds role | Deprovisioning failed or app-local role | Revoke via proper path; verify actual access |
+| Target role too broad | Mapped by name, dropped team scope | Fix policy/role and isolate sensitive access |
+| IdP group right yet app role wrong | App maps by different name/claim | Fix binding; reconcile app-local entitlements |
+| Nested groups missed | Target does not expand nested groups | Compute effective membership under control |
+| Permissions remain after group removal | Multiple grant paths or direct grants | Identify root cause and revoke invalid access |
+| Two group/role writers conflict | Bidirectional sync without authority | Pause writer, fix ownership/versioning |
+| Group loses most members | Faulty source batch, full list replace | Guardrail hold and verify with source |
+| SoD violated after role merge | n→1 mapping merged conflicting rights | Split roles / restrict actions, approve |
+| Ownerless admin role | Forgot PAM or orphan service account | Investigate, assign owner/review, or revoke |
 
-### 20.1. KPI
+### 20.1. KPIs
 
-- **Verified mapping coverage:** số nhóm/role trong phạm vi có mapping được owner xác minh / tổng số cần chuyển.
-- **Membership reconciliation accuracy:** tỷ lệ thành viên kỳ vọng khớp trạng thái thực tế, phân biệt direct và indirect.
-- **Role/entitlement drift:** tỷ lệ quyền hoặc role thực tế khác desired state.
-- **Privileged access drift:** số đặc quyền không có approval hoặc vượt scope; ưu tiên hơn chỉ số chung.
-- **SoD violation count:** số tổ hợp quyền xung đột còn hiệu lực.
-- **Duplicate/orphan group rate:** nhóm trùng ngoài thiết kế hoặc thiếu owner.
-- **Provisioning success/latency:** tỷ lệ và độ trễ thay đổi group/role đến đích.
-- **Leaver revocation latency:** từ effective time đến khi các đường truy cập trong phạm vi bị thu hồi.
-- **Unresolved exception aging:** thời gian ca mapping/SoD/direct grant chưa được owner xử lý.
-- **Source/reconciliation lag:** thời gian trễ cập nhật, thời gian phát hiện sai lệch.
-- **Token/session revocation coverage:** các đích kiểm tra thu hồi hoặc thời hạn của quyền cũ.
+- **Verified mapping coverage:** in-scope groups/roles with owner-verified mappings / total needing migration.
+- **Membership reconciliation accuracy:** percentage of expected memberships matching actual state, separating direct and indirect.
+- **Role/entitlement drift:** percentage of actual permissions or roles differing from desired state.
+- **Privileged access drift:** unapproved or over-scoped privileges; prioritized above aggregate metrics.
+- **SoD violation count:** active conflicting permission combinations.
+- **Duplicate/orphan group rate:** unintended duplicate groups or ownerless groups.
+- **Provisioning success/latency:** rate and latency of group/role changes reaching targets.
+- **Leaver revocation latency:** from effective time until in-scope access paths are revoked.
+- **Unresolved exception aging:** how long mapping/SoD/direct-grant cases await owner action.
+- **Source/reconciliation lag:** update delay and discrepancy detection delay.
+- **Token/session revocation coverage:** targets verified for revocation or expiration of old permissions.
 
-**KPI không thay thế kiểm thử hành vi.** Một role có đúng tên và đúng số thành viên vẫn có thể cho phép xem dữ liệu ngoài phạm vi.
+**KPIs do not replace behavioral testing.** A role with the right name and member count can still expose out-of-scope data.
 
-## 21. Rollback phải bảo toàn JML hiện hành
+## 21. Rollback must preserve current JML
 
-Rollback mapping role không chỉ là thay tên group trở về bản cũ. Sau cutover có thể đã xảy ra mover, leaver, role approval, account disable và entitlement revoke hợp lệ.
+Rolling back role mappings is not just reverting group names. After cutover, valid movers, leavers, role approvals, account disables, and entitlement revocations may have occurred.
 
-### 21.1. Runbook phục hồi
+### 21.1. Recovery runbook
 
-1. **Pause writer** gây lỗi, ghi incident, giữ snapshot, mapping/policy version và event backlog.
-2. Xác định những thay đổi JML, phê duyệt, exception và thu hồi có hiệu lực sau mốc cutover.
-3. Chọn source/writer có thẩm quyền theo phương án rollback đã duyệt.
-4. Rebuild **desired entitlements từ trạng thái hiện hành**, không khôi phục mù membership cũ.
-5. Replay lệnh idempotent, chặn duplicate/late event và giữ audit.
-6. Kiểm tra SSO, SCIM, application-local role, PAM, session/token và scope dữ liệu.
-7. Đối soát người đã nghỉ, quyền đặc quyền và role xung đột trước khi mở traffic.
-8. Ghi nguyên nhân, biện pháp phòng ngừa và quyết định có thử cutover lại.
+1. **Pause faulty writer**, log incident, preserve snapshots, mapping/policy versions, and event backlogs.
+2. Identify JML changes, approvals, exceptions, and revocations effective after cutover.
+3. Select the authoritative source/writer per the approved rollback plan.
+4. Rebuild **desired entitlements from current state**, never blindly restoring old memberships.
+5. Replay idempotent commands, block duplicates/late events, and retain audits.
+6. Verify SSO, SCIM, application-local roles, PAM, sessions/tokens, and data scope.
+7. Reconcile departed personnel, privileged access, and conflicting roles before reopening traffic.
+8. Document root cause, preventive measures, and decision on retrying cutover.
 
-Không phải mọi hành động đều đảo ngược hoàn toàn: token/secret đã thu hồi, role đã xóa, account đã hợp nhất, dữ liệu đã chia sẻ hoặc group thay đổi SID có thể cần phục hồi riêng. Phải thử các giới hạn từ pilot.
+Not every action reverses cleanly: revoked tokens/secrets, deleted roles, merged accounts, shared data, or changed group SIDs may need dedicated recovery. Test limits in the pilot.
 
-### 21.2. Ví dụ nguy cơ hồi sinh quyền
+### 21.2. Example of permission resurrection risk
 
-10:00 snapshot cho thấy Lan thuộc group Finance; 10:30 Lan chuyển Procurement và quyền Finance bị gỡ; 11:00 rollback bằng snapshot 10:00 sẽ cấp lại Finance trái policy.
+10:00 snapshot shows Lan in the Finance group; 10:30 Lan transfers to Procurement and Finance access is removed; 11:00 rolling back to the 10:00 snapshot would violate policy by re-granting Finance.
 
-Giải pháp là áp lại **sự kiện mover 10:30 và quyền được phê duyệt hiện hành** khi phục hồi. Cùng nguyên tắc đối với leaver và contractor hết hạn.
+The solution is reapplying the **10:30 mover event and currently approved entitlements** during recovery. The same applies to leavers and expired contractors.
 
-## 22. Case study: hợp nhất AD group vào role CRM SaaS
+## 22. Case study: consolidating AD groups into CRM SaaS roles
 
-Giả sử một tổ chức có **1.200 nhân viên**, **100 nhà thầu**, hai domain AD và CRM-Legacy. Dự án chuyển sang directory/IdP mới và CRM SaaS. Số liệu trong case study chỉ nhằm minh họa, không phải benchmark.
+Suppose an organization has **1,200 employees**, **100 contractors**, two AD domains, and CRM-Legacy. The project migrates to a new directory/IdP and CRM SaaS. Numbers in this case study are illustrative, not benchmarks.
 
-### 22.1. Inventory và phát hiện
+### 22.1. Inventory and findings
 
-- 280 security group, trong đó 35 nhóm lồng nhau;
-- 20 group không rõ owner, phải rà soát;
-- 18 nhóm có quyền CRM, một số role app được cấp trực tiếp;
-- Một role **SalesManager** mới cho phép xem record toàn tenant, trong khi group Sales-HCM cũ chỉ đọc record HCM;
-- Một số nhà thầu tham gia nhóm dự án qua guest account, expiry được quản lý ở nguồn hợp đồng;
-- 6 bot kết nối CRM bằng API credential riêng.
+- 280 security groups, including 35 nested groups;
+- 20 groups lacking clear owners, requiring review;
+- 18 groups carrying CRM access, plus several directly granted app roles;
+- A new **SalesManager** role allowing tenant-wide record viewing, whereas the old Sales-HCM group only read HCM records;
+- Several contractors in project groups via guest accounts, with expiries managed in the contract source;
+- 6 bots connecting to CRM via dedicated API credentials.
 
-### 22.2. Quyết định mapping
+### 22.2. Mapping decisions
 
-Chủ ứng dụng và IAM xác nhận:
+The app owner and IAM confirm:
 
-1. GG_Sales_HCM → TeamReader/TeamEditor với teamId=HCM, không dùng SalesManager toàn tenant.
-2. GG_CRM_Export → role ExportTeamData riêng; các direct export grant cũ cần approval lại.
-3. GG_Fin_Approver → FinanceApprover có hạn mức và SoD, không gộp với Requester.
-4. Distribution list không map sang security role.
-5. Nhóm không owner được quarantine; các nhóm không còn dùng được retire theo phụ thuộc thực tế.
-6. Bot có owner và API scope được cấp theo job, không thêm vào group quản trị toàn cầu.
+1. `GG_Sales_HCM` → `TeamReader`/`TeamEditor` with `teamId=HCM`, avoiding tenant-wide `SalesManager`.
+2. `GG_CRM_Export` → separate `ExportTeamData` role; old direct export grants require fresh approval.
+3. `GG_Fin_Approver` → `FinanceApprover` with threshold and SoD, not merged with Requester.
+4. Distribution lists are not mapped to security roles.
+5. Ownerless groups are quarantined; unused groups are retired per actual dependencies.
+6. Bots get owners and job-scoped APIs, never added to global admin groups.
 
-### 22.3. Pilot và hai lỗi phát hiện
+### 22.3. Pilot and two discovered defects
 
-**Lỗi 1 — Nested group:** Một nhóm được lồng trong CRM_Readers ở AD nhưng IdP mới chỉ gửi membership trực tiếp. User hợp lệ không có quyền trong CRM. Nhóm triển khai tính effective membership ở IAM và provision target membership theo contract đã duyệt, sau đó kiểm tra remove membership.
+**Defect 1 — Nested group:** A group was nested inside `CRM_Readers` in AD, yet the new IdP sent only direct memberships. Valid users lacked CRM access. The team implemented controlled effective-membership calculation in IAM and provisioned target memberships per the approved contract, then tested membership removal.
 
-**Lỗi 2 — Mover giữa cutover:** Nhân viên Minh chuyển team HCM sang Hà Nội sau snapshot. Một job nhập group cũ vẫn gán TeamEditor HCM. Hệ thống sửa bằng cách đối soát desired membership từ event JML mới nhất trước khi cấp quyền, gỡ HCM và cấp scope Hà Nội nếu hợp lệ.
+**Defect 2 — Mid-cutover mover:** Employee Minh transferred from team HCM to Hanoi after the snapshot. An old group import job still assigned `TeamEditor` HCM. The system was fixed to reconcile desired membership from the latest JML events prior to granting access, removing HCM and granting Hanoi scope if valid.
 
-### 22.4. Kiểm thử quyền và nghiệm thu
+### 22.4. Permission testing and acceptance
 
-Các reviewer kiểm tra:
+Reviewers verify:
 
-- Người Sales-HCM đọc được khách hàng HCM, bị từ chối record Hà Nội;
-- Người FinanceApprover không được tự duyệt giao dịch mình tạo;
-- Leaver bị chặn ở IdP, CRM và API cũ trong SLA;
-- Nhà thầu hết hạn mất group dự án;
-- Bot tiếp tục chạy với scope được duyệt nhưng token cũ bị thu hồi;
-- Nhóm đặc quyền không có owner không được tự cấp role đích;
-- Bảng mapping, quyết định và audit cho từng cohort có thể truy vết.
+- Sales-HCM staff read HCM customers and are denied Hanoi records;
+- FinanceApprovers cannot self-approve transactions they created;
+- Leavers are blocked at IdP, CRM, and legacy APIs within SLA;
+- Expired contractors lose project groups;
+- Bots continue running with approved scopes while old tokens are revoked;
+- Ownerless privileged groups do not auto-provision target roles;
+- Mapping tables, decisions, and audits per cohort are traceable.
 
-Sau khi reconciliation và access review đạt, tổ chức mới dừng connector cũ và retire group/trust không còn được sử dụng.
+Only after reconciliation and access reviews pass does the organization stop old connectors and retire unused groups/trusts.
 
-**Bài học:** Thành công của mapping group/role nằm ở **tập quyền thực tế trên đúng tài nguyên và đúng thời điểm**, chứ không nằm ở việc tên nhóm và số thành viên trông giống nhau.
+**Takeaway:** Group/role mapping succeeds when **the right subject holds the right permissions on the right resources at the right time**, obsolete permissions are revoked even inside applications, privileged conflicts are controlled, and the entire process has evidence for reconciliation, auditing, and recovery.
 
-## 23. Bộ kiểm thử nghiệm thu
+## 23. Acceptance test suite
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Group nguồn và đích cùng tên nhưng scope khác | Không mặc định mapping; owner duyệt theo quyền |
-| T02 | Đổi tên group, giữ ID nguồn | Không tạo group mới hoặc gán sai |
-| T03 | Hai tenant có group cùng tên | Mapping tách namespace/tenant |
-| T04 | User đổi email | Link đúng canonical identity, không mất membership |
-| T05 | Một user có account thường và admin riêng | Không tự gộp role đặc quyền vào account thường |
-| T06 | Nhóm lồng hai cấp | Effective membership chính xác |
-| T07 | Group có cycle | Không vòng lặp vô hạn, có xử lý theo policy |
-| T08 | Target không hỗ trợ nested group | Flatten có kiểm soát, revoke đúng khi membership nguồn mất |
-| T09 | Dynamic group với thuộc tính thiếu | Không tự cấp role rộng; có cảnh báo |
-| T10 | Distribution list tên giống security group | Không cấp role ứng dụng |
-| T11 | Mapping 1 group → nhiều role | Chỉ cấp các role cần thiết theo scope |
-| T12 | Nhiều group → một role | Không phá SoD hoặc mở rộng quyền |
-| T13 | Role mới giống tên nhưng rộng hơn | Không cấp khi chưa giới hạn/phê duyệt |
-| T14 | Role FinanceRequester và Approver xung đột | SoD bị chặn hoặc xử lý theo policy |
-| T15 | Group admin/PAM | Có approval, MFA, owner và audit |
-| T16 | SCIM Group.members dùng ID user đích | Update đúng member, không nhầm old ID |
-| T17 | SCIM PATCH remove một member | Không thay toàn bộ membership |
-| T18 | Event lặp hoặc retry | Idempotent, không tạo group/grant trùng |
-| T19 | Event mover đến sau leaver | Không hồi sinh account/quyền |
-| T20 | Joiner chưa đến effective date | Không kích hoạt role quá sớm |
-| T21 | Mover đổi phòng ban | Cấp mới, thu hồi cũ và direct grant |
-| T22 | Leaver trong coexistence | Mất quyền tại app cũ/mới và đường token theo SLA |
-| T23 | Contractor hết hạn | Gỡ quyền theo nguồn hợp đồng có thẩm quyền |
-| T24 | Rejoiner | Không tự phục hồi role cũ không còn lý do |
-| T25 | Source batch rỗng do lỗi | Không mass revoke; giữ để xác minh |
-| T26 | Bulk group add bất thường | Guardrail hold, security review |
-| T27 | Group claim quá nhiều hoặc bị thiếu | Ứng dụng dùng cơ chế hỗ trợ, không bỏ qua xác minh |
-| T28 | Token cũ còn claim role | Thu hồi/giảm hiệu lực theo thiết kế và SLA |
-| T29 | App có direct grant ngoài SCIM | Reconciliation phát hiện và xử lý |
-| T30 | Service account owner nghỉ việc | Bàn giao owner và review scope/credential |
-| T31 | Account có group đúng nhưng API mở record ngoài team | Negative authorization phát hiện và chặn |
-| T32 | Rollback sau sự kiện mover/leaver | Không khôi phục quyền đã thu hồi hợp lệ |
-| T33 | Đối soát quyền từ nhiều đường cấp | Chỉ thu hồi quyền khi không còn lý do hợp lệ |
-| T34 | Source và target có role mapping version khác | Audit chỉ rõ quyết định và chênh lệch |
-| T35 | SCIM provider trả thành công nhưng app chưa áp quyền | Reconciliation phát hiện độ trễ/lỗi và ticket |
+| T01 | Source and target groups share name yet differ in scope | No default mapping; owner approves by permissions |
+| T02 | Group renamed while keeping source ID | Does not create new group or misassign |
+| T03 | Two tenants have identically named groups | Mapping separates namespace/tenant |
+| T04 | User changes email | Links to right canonical identity; no lost membership |
+| T05 | User has separate regular and admin accounts | Never merges privileged roles into regular account |
+| T06 | Two-level nested group | Accurate effective membership |
+| T07 | Group has cycle | No infinite loop; handled per policy |
+| T08 | Target lacks nested group support | Controlled flattening; revokes properly when source membership drops |
+| T09 | Dynamic group with missing attribute | Does not grant broad role; raises alert |
+| T10 | Distribution list named like security group | Grants zero application roles |
+| T11 | 1 group → many roles mapping | Grants only needed roles with proper scope |
+| T12 | Many groups → 1 role | Does not break SoD or widen permissions |
+| T13 | New role shares name yet is broader | Blocked until restricted/approved |
+| T14 | FinanceRequester and Approver conflict | SoD blocked or handled per policy |
+| T15 | Admin/PAM group | Has approval, MFA, owner, and audit |
+| T16 | SCIM `Group.members` uses target user IDs | Updates right members, not old IDs |
+| T17 | SCIM PATCH removes one member | Does not replace full membership list |
+| T18 | Duplicate event or retry | Idempotent; no duplicate groups/grants |
+| T19 | Mover event arrives after leaver | Does not resurrect account/permissions |
+| T20 | Joiner prior to effective date | Does not activate roles prematurely |
+| T21 | Mover changes department | Grants new, revokes old and direct grants |
+| T22 | Leaver during coexistence | Loses access in old/new apps and tokens within SLA |
+| T23 | Contractor expires | Membership removed per authoritative contract source |
+| T24 | Rejoiner | Does not auto-restore unjustified old roles |
+| T25 | Empty source batch due to error | No mass revoke; held for verification |
+| T26 | Abnormal bulk group additions | Guardrail hold, security review |
+| T27 | Excessive or missing group claims | App uses supported mechanism; does not skip validation |
+| T28 | Old token retains role claims | Revoked/expired per design and SLA |
+| T29 | App has direct grants outside SCIM | Reconciliation detects and resolves |
+| T30 | Service account owner leaves | Owner handed over; scope/credentials reviewed |
+| T31 | Account has right group yet API opens out-of-team records | Negative authorization detects and blocks |
+| T32 | Rollback after mover/leaver events | Does not restore validly revoked permissions |
+| T33 | Reconciling access from multiple grant paths | Revokes access only when no valid justification remains |
+| T34 | Source and target have different role mapping versions | Audit clearly shows decisions and diffs |
+| T35 | SCIM provider returns success yet app hasn't applied role | Reconciliation detects lag/error and tickets |
 
-Ghi bằng chứng cho mỗi case: **expected/actual result, cohort, tenant, test identity, app resource, mapping/policy version, timestamp, event/correlation ID, owner, exception và phương án xử lý**. Không coi một test “login OK” là nghiệm thu quyền.
+Record evidence per case: **expected/actual result, cohort, tenant, test identity, app resource, mapping/policy version, timestamp, event/correlation ID, owner, exceptions, and remediation**. Never treat a "login OK" test as permission acceptance.
 
-## 24. Checklist trước và sau go-live
+## 24. Pre- and post-go-live checklist
 
-### Trước cutover
+### Pre-cutover
 
-- [ ] Có inventory group, role, permission, owner, tenant và loại group.
-- [ ] Có account/identity crosswalk được xác minh, không match bằng tên/email duy nhất.
-- [ ] Có mapping contract theo action, resource, scope và rule version.
-- [ ] Có danh sách nested/dynamic group, nhóm không owner và special group.
-- [ ] Có owner phê duyệt mapping đặc quyền/SoD và quyền theo record.
-- [ ] Có single writer, dependency graph, guardrail, dry-run và audit.
-- [ ] Đã thử JML, SCIM, SSO/claims, app-local role, PAM và service identity.
-- [ ] Có kiểm thử positive/negative authorization cho ứng dụng trọng yếu.
-- [ ] Có snapshot, delta replay, cutover/rollback runbook và người trực sự cố.
-- [ ] Có ngưỡng go/no-go dựa trên baseline và mức độ rủi ro.
+- [ ] Inventoried groups, roles, permissions, owners, tenants, and group types.
+- [ ] Verified account/identity crosswalk; no matching solely by name/email.
+- [ ] Mapping contracts defined by action, resource, scope, and rule version.
+- [ ] Listed nested/dynamic groups, ownerless groups, and special groups.
+- [ ] Owners approved privileged/SoD mappings and record-level permissions.
+- [ ] Single writers, dependency graph, guardrails, dry-run, and audits ready.
+- [ ] Tested JML, SCIM, SSO/claims, app-local roles, PAM, and service identities.
+- [ ] Positive/negative authorization tests run for critical applications.
+- [ ] Snapshots, delta replay, cutover/rollback runbooks, and incident on-call ready.
+- [ ] Go/no-go thresholds grounded in baseline and risk tier.
 
-### Sau cutover
+### Post-cutover
 
-- [ ] Membership/entitlement ở đích đã đối soát với desired state.
-- [ ] Role đặc quyền và SoD không phát sinh ngoài phê duyệt.
-- [ ] Leaver, mover, nhà thầu, rejoiner chạy đúng SLA và policy.
-- [ ] App-local direct grant, token/session và access ngoài SSO đã được rà soát.
-- [ ] Service account, bot, guest có owner và expiry/review hợp lệ.
-- [ ] Có ticket/owner/hạn xử lý cho mọi exception còn mở.
-- [ ] Trust, credential, connector và group cũ không còn dùng đã được retire theo kế hoạch.
-- [ ] Mapping, phê duyệt, audit và bằng chứng kiểm thử được lưu theo retention.
+- [ ] Target memberships/entitlements reconciled against desired state.
+- [ ] No unapproved privileged roles or SoD violations introduced.
+- [ ] Leavers, movers, contractors, and rejoiners meeting SLAs and policies.
+- [ ] App-local direct grants, tokens/sessions, and non-SSO access reviewed.
+- [ ] Service accounts, bots, and guests have valid owners and expiry/reviews.
+- [ ] Tickets/owners/deadlines assigned for all open exceptions.
+- [ ] Unused old trusts, credentials, connectors, and groups retired on schedule.
+- [ ] Mappings, approvals, audits, and test evidence retained per policy.
 
-## 25. Những sai lầm cần tránh
+## 25. Mistakes to avoid
 
-**Đổi tên group rồi cho là tương đương:** Role đích có thể cấp nhiều quyền hơn. So action/resource/scope và thử quyền bị từ chối.
+**Renaming a group and assuming equivalence:** target roles may grant broader access. Compare `(action, resource, scope)` and test denied permissions.
 
-**Chỉ copy direct membership:** Bỏ sót nested/dynamic membership hoặc làm mất quyền cần thiết. Tính effective graph có kiểm soát.
+**Copying only direct memberships:** misses nested/dynamic memberships or breaks needed access. Compute the effective graph under control.
 
-**Copy toàn bộ group bao gồm distribution list:** Tăng nguy cơ cấp quyền ngoài chính sách. Phân loại group theo mục đích và owner.
+**Copying all groups including distribution lists:** increases risk of out-of-policy grants. Classify groups by purpose and owner.
 
-**Gộp nhiều role thành một role mạnh:** Có thể phá SoD hoặc mở rộng quyền dữ liệu. Rà soát theo từng permission.
+**Merging multiple roles into one powerful role:** can break SoD or widen data access. Review permission by permission.
 
-**Dùng group name hoặc email làm khóa:** Dễ trùng/đổi giữa domain/tenant. Dùng ID trong đúng namespace và canonical identity.
+**Using group names or emails as keys:** easily collide/change across domains/tenants. Use IDs in exact namespaces and canonical identities.
 
-**Tin rằng group ở IdP đồng nghĩa quyền đã đổi tại app:** Direct grant, token và app-local role có vòng đời riêng. Cần đối soát actual state.
+**Assuming IdP group membership means app permissions updated:** direct grants, tokens, and app-local roles have separate lifecycles. Reconcile actual state.
 
-**Chỉ thêm role mới cho mover:** Người đổi vai trò tích lũy quyền cũ. Tính lại desired state và kiểm thử revoke.
+**Only adding new roles for movers:** transferees accumulate old access. Recompute desired state and test revocation.
 
-**Xem batch thiếu là lệnh gỡ toàn bộ membership:** Có thể mass deprovision do nguồn lỗi. Phân biệt snapshot đủ với partial update và đặt guardrail.
+**Treating incomplete batches as commands to wipe all memberships:** faulty sources can trigger mass deprovisioning. Distinguish full snapshots from partial updates and set guardrails.
 
-**Không quản lý nhóm đặc quyền và service account:** Role admin dư hoặc bot vô chủ tồn tại dài hạn. Dùng PAM/IGA, owner, approval và expiry.
+**Neglecting privileged groups and service accounts:** excess admin roles or ownerless bots linger long-term. Use PAM/IGA, owners, approvals, and expiries.
 
-**Rollback snapshot nguyên xi:** Có thể kích hoạt lại leaver hoặc cấp role cũ. Replay sự kiện JML mới nhất và audit.
+**Rolling back a verbatim snapshot:** can reactivate leavers or grant old roles. Replay latest JML events and audit.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-1. Group, role, permission và entitlement khác nhau như thế nào?
-2. Vì sao group cùng tên ở hai tenant không đủ bằng chứng để mapping tự động?
-3. Một role SalesManager ở app mới rộng hơn ở app cũ; bạn cần so gì để phát hiện?
-4. Khi chuyển nhóm lồng sang IdP không hỗ trợ nested membership, phải làm gì?
-5. Vì sao nhóm distribution list không nên tự động được chuyển thành security role?
-6. SoD có thể bị phá vỡ khi mapping nhiều role vào một role mới như thế nào?
-7. Vì sao SCIM Group.members.value không thể lấy trực tiếp old AD SID?
-8. Nhân viên chuyển Sales sang Finance: những đường quyền nào cần thu hồi?
-9. Khi user đã nghỉ còn refresh token hoặc direct app role, tại sao disable ở IdP chưa đủ?
-10. Một source batch rỗng ảnh hưởng như thế nào đến membership và cách bảo vệ ra sao?
-11. Làm sao chứng minh một user bị từ chối đọc record ngoài team sau migration?
-12. Role của bot có cần được quản trị giống role người dùng hay không?
-13. Tại sao cần cùng lúc mapping version, policy version và event version?
-14. Rollback sau mover/leaver phải dựa vào trạng thái nào?
-15. Khi một permission được cấp qua hai group, việc xóa một membership có tự động xóa permission đó không?
+1. How do group, role, permission, and entitlement differ?
+2. Why are identically named groups across two tenants insufficient evidence for automatic mapping?
+3. A `SalesManager` role in the new app is broader than in the old app; what must you compare to catch it?
+4. When migrating nested groups to an IdP lacking nested membership support, what must you do?
+5. Why should distribution lists not be automatically converted into security roles?
+6. How can SoD be broken when mapping multiple roles into one new role?
+7. Why can SCIM `Group.members.value` not take old AD SIDs directly?
+8. An employee transfers from Sales to Finance: which permission paths must be revoked?
+9. When a departed user retains refresh tokens or direct app roles, why is disabling in the IdP insufficient?
+10. How does an empty source batch affect memberships, and how do you protect against it?
+11. How do you prove a user is denied reading out-of-team records post-migration?
+12. Should bot roles be governed the same way as human user roles?
+13. Why do you need mapping version, policy version, and event version simultaneously?
+14. Which state must a rollback after a mover/leaver rely on?
+15. When one permission is granted via two groups, does removing one membership automatically remove that permission?
 
-**Gợi ý:** Tập trung vào identity continuity, nguồn có thẩm quyền, group topology, quyền theo hành vi và scope, desired/actual reconciliation, JML effective time, token/session và audit.
+**Hints:** Focus on identity continuity, authoritative sources, group topology, permissions by behavior and scope, desired/actual reconciliation, JML effective time, tokens/sessions, and auditing.
 
-## 27. Thuật ngữ và tài liệu nền tảng
+## 27. Glossary and foundational references
 
-| Thuật ngữ | Diễn giải |
+| Term | Explanation |
 |---|---|
-| **Group / membership** | Nhóm chủ thể / quan hệ thành viên |
-| **Nested/dynamic group** | Nhóm lồng nhau / nhóm tính thành viên từ quy tắc |
-| **Role / permission** | Vai trò / hành động được phép |
-| **Entitlement** | Quyền đã gán cho principal trong hệ đích |
-| **RBAC / ABAC** | Kiểm soát truy cập theo vai trò / thuộc tính |
-| **SoD** | Separation of Duties: ngăn tổ hợp quyền xung đột |
-| **IAM / IGA / PAM** | Quản lý quyền truy cập / quản trị danh tính / quản trị đặc quyền |
-| **IdP / SSO / MFA** | Nhà cung cấp danh tính / đăng nhập một lần / xác thực đa yếu tố |
-| **SCIM** | Giao thức provisioning tài nguyên User/Group |
-| **JML** | Joiner–Mover–Leaver: vào, chuyển và rời tổ chức |
-| **Canonical identity** | Khóa định danh chủ thể ổn định |
-| **Effective access** | Quyền thực sự sau khi áp các điều kiện liên quan |
-| **Source of authority** | Nguồn có quyền xác nhận trạng thái/quyết định |
-| **Single writer** | Một bên có thẩm quyền ghi một lớp dữ liệu/quyền |
-| **Reconciliation / drift** | Đối soát trạng thái kỳ vọng với sai lệch thực tế |
-| **Coexistence / cutover / rollback** | Cùng tồn tại / chuyển chính thức / phục hồi có kiểm soát |
-| **Idempotency** | Chạy lại thao tác không tạo tác động lặp ngoài ý muốn |
+| **Group / membership** | Subject collection / member relationship |
+| **Nested/dynamic group** | Group inside another group / group whose membership derives from rules |
+| **Role / permission** | Role / allowed action |
+| **Entitlement** | Permission assigned to a principal in a target system |
+| **RBAC / ABAC** | Role-Based / Attribute-Based Access Control |
+| **SoD** | Separation of Duties: preventing conflicting permission combinations |
+| **IAM / IGA / PAM** | Identity & Access Management / Identity Governance / Privileged Access Management |
+| **IdP / SSO / MFA** | Identity Provider / Single Sign-On / Multi-Factor Authentication |
+| **SCIM** | Protocol for provisioning User/Group resources |
+| **JML** | Joiner–Mover–Leaver: joining, transferring, and leaving an organization |
+| **Canonical identity** | Stable subject identifier key |
+| **Effective access** | Actual permissions after applying relevant conditions |
+| **Source of authority** | Source authorized to confirm state/decisions |
+| **Single writer** | Single party authorized to write a class of data/permissions |
+| **Reconciliation / drift** | Comparing expected state against actual divergence |
+| **Coexistence / cutover / rollback** | Parallel existence / official switchover / controlled recovery |
+| **Idempotency** | Re-running an operation creates no unintended repeated side effects |
 
-Tài liệu để tham khảo khi thiết kế thực tế:
+References for practical design:
 
-- **RFC 7643 — SCIM Core Schema:** User/Group, members, externalId, các thuộc tính và tính chất schema.
-- **RFC 7644 — SCIM Protocol:** create, PATCH, search, delete và tương tác với service provider.
-- **OpenID Connect Core 1.0:** issuer/subject, ID token và định danh tài khoản trong liên hợp.
-- **SAML 2.0 Core và Bindings (OASIS):** NameID, assertion và attribute statements.
-- **NIST SP 800-53:** các nguyên tắc least privilege, access control, kiểm toán và quản lý quyền.
-- **Tài liệu chính thức của directory, IdP, IGA, PAM và ứng dụng đích:** group ID, nested/dynamic membership, role claim, SCIM support, direct grant, API, session/token revocation và giới hạn cụ thể của từng sản phẩm.
+- **RFC 7643 — SCIM Core Schema:** User/Group, members, `externalId`, attributes, and schema properties.
+- **RFC 7644 — SCIM Protocol:** create, PATCH, search, delete, and service provider interactions.
+- **OpenID Connect Core 1.0:** issuer/subject, ID tokens, and account identification in federation.
+- **SAML 2.0 Core and Bindings (OASIS):** NameID, assertions, and attribute statements.
+- **NIST SP 800-53:** least privilege, access control, auditing, and entitlement management principles.
+- **Official documentation of directories, IdPs, IGA, PAM, and target apps:** group IDs, nested/dynamic memberships, role claims, SCIM support, direct grants, APIs, session/token revocation, and product-specific limits.
 
-**Tiêu chí quyết định:** Mapping nhóm và role chỉ thành công khi **đúng chủ thể có đúng quyền trên đúng tài nguyên, đúng thời điểm**, các quyền đã hết lý do được thu hồi cả tại ứng dụng, các xung đột đặc quyền được kiểm soát và toàn bộ quá trình có bằng chứng để đối soát, kiểm toán và phục hồi.
-
+**Decisive criterion:** Group and role mapping succeeds only when **the right subject holds the right permissions on the right resources at the right time**, obsolete permissions are revoked even inside applications, privileged conflicts are controlled, and the entire process has evidence for reconciliation, auditing, and recovery.

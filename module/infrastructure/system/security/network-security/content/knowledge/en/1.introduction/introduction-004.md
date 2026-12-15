@@ -1,114 +1,114 @@
-# Attack surface của một hệ thống kết nối mạng
+# Attack Surface of a Network-Connected System
 
-Một hệ thống có kết nối mạng luôn có những điểm mà người dùng, thiết bị, dịch vụ hoặc hệ thống bên ngoài có thể tương tác với nó. **Attack surface (bề mặt tấn công)** là tập hợp các điểm tiếp xúc, giao diện và đường đi mà tác nhân đe dọa có thể tận dụng để tiếp cận tài sản, đưa dữ liệu vào, nhận dữ liệu ra hoặc tác động đến hoạt động của hệ thống. Trong an ninh mạng, hiểu bề mặt tấn công là tiền đề để thiết kế phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và hạ tầng đám mây.
+A network-connected system always has points where users, devices, services, or external systems can interact with it. The **attack surface** is the set of touchpoints, interfaces, and paths that a threat actor could leverage to reach assets, inject data, extract data, or influence system behavior. In network security, understanding the attack surface is the prerequisite for designing network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud infrastructure.
 
-Một cổng TCP mở không tự động đồng nghĩa với một lỗ hổng. Ngược lại, một cổng đóng với Internet cũng chưa bảo đảm an toàn nếu tài khoản quản trị, kênh VPN, tên miền, dịch vụ nội bộ hoặc quan hệ tin cậy giữa các mạng bị cấu hình sai. Cần xét **ai có thể đi tới đâu, qua giao thức nào, với quyền gì, qua lớp bảo vệ nào và sau đó có thể làm gì**.
+An open TCP port does not automatically equate to a vulnerability. Conversely, a port closed to the Internet does not guarantee safety if administrative accounts, VPN channels, domain names, internal services, or inter-network trust relationships are misconfigured. You must examine **who can reach where, via which protocol, with what permissions, through which defense layers, and what they can do afterward**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt attack surface với tài sản, điểm vào (entry point), attack vector, lỗ hổng và rủi ro.
-2. Phân loại bề mặt tấn công theo mạng, ứng dụng, định danh, DNS, không dây, cloud, đối tác và luồng đi ra.
-3. Vẽ sơ đồ luồng dữ liệu, vùng tin cậy và các đường có thể tiếp cận tài sản quan trọng.
-4. Lập bảng kiểm kê điểm phơi lộ, đánh giá mức độ ưu tiên và đề xuất kiểm soát phù hợp.
-5. Xây dựng quy trình theo dõi sự thay đổi bề mặt tấn công khi hệ thống phát triển.
+1. Distinguish the attack surface from assets, entry points, attack vectors, vulnerabilities, and risks.
+2. Categorize the attack surface across network, application, identity, DNS, wireless, cloud, partners, and egress flows.
+3. Draw diagrams of data flows, trust zones, and reachable paths to critical assets.
+4. Build an exposure inventory table, assess priorities, and propose appropriate controls.
+5. Establish a process to track changes in the attack surface as the system evolves.
 
-## 1. Attack surface thực chất bao gồm những gì?
+## 1. What Does an Attack Surface Actually Include?
 
-Giả sử một ứng dụng chỉ cho khách hàng truy cập qua `https://shop.example.com`. Đường truy cập công khai đó là một phần bề mặt tấn công, nhưng toàn bộ hệ thống còn có thể có API cho đối tác, cổng VPN cho nhân viên, dashboard giám sát, SSH trên máy chủ, bảng điều khiển cloud, API Kubernetes, DNS, máy trạm quản trị và kết nối từ ứng dụng tới cơ sở dữ liệu. Một thay đổi nhỏ như thêm quy tắc firewall, cấp tài khoản dịch vụ hoặc xuất bản hostname mới cũng có thể tạo thêm đường tiếp cận tài sản.
+Suppose an application only serves customers via `https://shop.example.com`. That public access path is part of the attack surface, yet the full system may also include partner APIs, an employee VPN gateway, monitoring dashboards, SSH on servers, cloud consoles, Kubernetes APIs, DNS, admin workstations, and connections from the application to the database. Even a minor change—adding a firewall rule, provisioning a service account, or publishing a new hostname—can open another path to assets.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
-| --- | --- | --- |
-| **Tài sản (asset)** | Cái gì cần bảo vệ? | Dữ liệu khách hàng, máy chủ, khóa API, cấu hình router, tính sẵn sàng của dịch vụ. |
-| **Điểm vào (entry point)** | Tương tác bắt đầu ở đâu? | HTTPS endpoint, VPN gateway, Wi-Fi access point, cổng SSH. |
-| **Attack surface** | Có những điểm và đường tương tác nào có thể bị tác động? | Tập hợp điểm vào, API, định danh, dịch vụ quản trị, quan hệ tin cậy và luồng dữ liệu. |
-| **Attack vector** | Tác nhân có thể dùng phương thức gì? | Đánh cắp thông tin xác thực, gửi yêu cầu độc hại, lạm dụng API, chiếm phiên truy cập. |
-| **Vulnerability** | Điểm yếu cụ thể nằm ở đâu? | Firmware chưa vá, kiểm soát truy cập sai, dịch vụ không yêu cầu MFA. |
-| **Risk** | Khả năng xảy ra và hậu quả là gì? | Dữ liệu nhạy cảm bị truy cập trái phép hoặc hệ thống ngừng hoạt động. |
+| Concept | Question to Answer | Example |
+|---|---|---|
+| **Asset** | What needs protection? | Customer data, servers, API keys, router configs, service availability. |
+| **Entry point** | Where does interaction begin? | HTTPS endpoint, VPN gateway, Wi-Fi access point, SSH port. |
+| **Attack surface** | What interaction points and paths can be acted upon? | Collection of entry points, APIs, identities, admin services, trust relationships, and data flows. |
+| **Attack vector** | What method can an actor use? | Credential theft, malicious requests, API abuse, session hijacking. |
+| **Vulnerability** | Where is the specific weakness? | Unpatched firmware, broken access control, service lacking MFA. |
+| **Risk** | What is the likelihood and impact? | Sensitive data accessed without authorization or system outage. |
 
-**Attack surface tồn tại ngay cả khi chưa tìm thấy lỗ hổng.** Việc kiểm kê chỉ trả lời hệ thống đang mở những tương tác nào; đánh giá lỗ hổng kiểm tra chất lượng phòng vệ tại các điểm đó; mô hình hóa mối đe dọa phân tích cách chúng có thể kết hợp thành một chuỗi tấn công.
+**An attack surface exists even when no vulnerabilities have been found.** Inventorying only answers what interactions the system exposes; vulnerability assessment evaluates the quality of defenses at those points; threat modeling analyzes how they might combine into an attack chain.
 
-Có thể xem bề mặt tấn công qua ba góc nhìn bổ sung cho nhau:
+The attack surface can be viewed from three complementary perspectives:
 
-- **Bên ngoài (external):** tài sản và giao diện có thể tiếp cận từ Internet, mạng khách, nhà cung cấp hoặc đối tác ngoài tổ chức.
-- **Bên trong (internal):** dịch vụ, máy trạm, giao thức chia sẻ tài nguyên và kết nối ngang giữa các phân đoạn mà một người dùng nội bộ hay thiết bị đã bị xâm nhập có thể tiếp cận.
-- **Mặt phẳng điều khiển (control/management plane):** tài khoản và API có thể thay đổi cấu hình, định tuyến, quyền truy cập, image triển khai, firewall hoặc bí mật hệ thống. Một giao diện không công khai vẫn có rủi ro lớn nếu tài khoản điều khiển của nó bị chiếm.
+- **External:** assets and interfaces reachable from the Internet, guest networks, vendors, or external partners.
+- **Internal:** services, workstations, resource-sharing protocols, and lateral connections across segments reachable by an insider or compromised device.
+- **Control/management plane:** accounts and APIs capable of altering configurations, routing, access rights, deployment images, firewalls, or system secrets. Even a non-public interface carries major risk if its control accounts are compromised.
 
-Các góc nhìn này chồng lấn: API quản trị cloud nằm trên Internet nhưng thuộc control plane; dashboard chỉ truy cập qua VPN vẫn là bề mặt tấn công nội bộ và định danh.
+These perspectives overlap: cloud management APIs sit on the Internet yet belong to the control plane; a dashboard accessible only via VPN still forms part of the internal and identity attack surfaces.
 
-## 2. Những lớp tạo thành bề mặt tấn công mạng
+## 2. Layers That Form the Network Attack Surface
 
-### 2.1. Địa chỉ, cổng, giao thức và đường định tuyến
+### 2.1. Addresses, Ports, Protocols, and Routing Paths
 
-Tầng mạng quyết định thiết bị nào có thể gửi lưu lượng đến thiết bị nào. Khi kiểm kê phải tính cả IPv4, IPv6, địa chỉ công khai, địa chỉ riêng, NAT, định tuyến, firewall trên host, firewall ở ranh giới mạng, security group của cloud và chính sách lọc giữa các subnet.
+The network layer governs which devices can send traffic to which other devices. Inventorying must account for IPv4, IPv6, public addresses, private addresses, NAT, routing, host firewalls, perimeter firewalls, cloud security groups, and inter-subnet filtering policies.
 
-Một dịch vụ lắng nghe trên `0.0.0.0:8080` chấp nhận kết nối trên các giao diện IPv4 của host, nhưng **không thể kết luận ngay** dịch vụ đã công khai Internet: còn phụ thuộc địa chỉ host, định tuyến và các lớp lọc. Tương tự, bind vào `127.0.0.1` làm giảm khả năng truy cập trực tiếp từ xa, nhưng reverse proxy, tunnel hoặc dịch vụ khác trên host vẫn có thể tạo đường tiếp cận gián tiếp.
+A service listening on `0.0.0.0:8080` accepts connections across the host's IPv4 interfaces, yet you **cannot immediately conclude** it is exposed to the Internet: that depends on host addressing, routing, and upstream filtering layers. Similarly, binding to `127.0.0.1` reduces direct remote reachability, yet a reverse proxy, tunnel, or co-located service on the host can still create an indirect access path.
 
-| Điểm cần xem xét | Dấu hiệu làm tăng phơi lộ | Câu hỏi xác minh |
-| --- | --- | --- |
-| IP và giao diện mạng | Địa chỉ public hoặc IPv6 global ngoài dự kiến | Host nào thực sự được định tuyến và nhận kết nối từ Internet? |
-| Cổng, giao thức | SSH/RDP, database, dashboard mở rộng phạm vi | Ai kết nối được? Có thực sự cần giao thức này không? |
-| Firewall, ACL, security group | Quy tắc `0.0.0.0/0`, `::/0` hoặc cho phép quá nhiều subnet | Quy tắc nào thực sự có hiệu lực trên từng chặng? |
-| NAT, load balancer, proxy | Cổng được chuyển tiếp hoặc có đường vào bỏ qua proxy | Có thể tới origin trực tiếp mà không qua WAF không? |
-| Định tuyến giữa vùng | Các subnet nhạy cảm có thể truy cập ngang | Máy trạm thường có kết nối trực tiếp tới database không? |
+| Aspect to Examine | Signs of Increased Exposure | Verification Question |
+|---|---|---|
+| IPs and network interfaces | Unexpected public addresses or global IPv6 addresses | Which hosts are actually routed and receiving connections from the Internet? |
+| Ports and protocols | Broadly exposed SSH/RDP, databases, or dashboards | Who can connect? Is this protocol genuinely necessary? |
+| Firewalls, ACLs, security groups | Rules allowing `0.0.0.0/0`, `::/0`, or too many subnets | Which rules are actually enforced at each hop? |
+| NAT, load balancers, proxies | Forwarded ports or entry paths bypassing the proxy | Can the origin be reached directly without going through the WAF? |
+| Inter-zone routing | Sensitive subnets reachable laterally | Do regular workstations have direct network connectivity to databases? |
 
-**Quy tắc thực hành:** đánh giá *khả năng kết nối thực tế từ một nguồn cụ thể tới một đích cụ thể*, không suy diễn chỉ từ một cấu hình đơn lẻ.
+**Practical rule:** evaluate *actual reachability from a specific source to a specific destination*, rather than inferring from a single configuration snippet.
 
-### 2.2. Dịch vụ ứng dụng và API
+### 2.2. Application Services and APIs
 
-Bề mặt ứng dụng gồm website, API công khai và nội bộ, webhook, upload endpoint, hệ thống message broker, cổng quản trị, endpoint sức khỏe (`/health`) và metrics. Mỗi endpoint có yêu cầu về xác thực, ủy quyền, giới hạn tốc độ, kiểm tra dữ liệu đầu vào và phân quyền khác nhau.
+The application surface includes websites, public and internal APIs, webhooks, upload endpoints, message brokers, admin portals, health endpoints (`/health`), and metrics. Each endpoint has distinct requirements for authentication, authorization, rate limiting, input validation, and access control.
 
-Ví dụ API đối tác `/partner/orders` có thể dùng TLS đúng cách nhưng vẫn nguy hiểm nếu khóa API dùng chung cho nhiều đối tác hoặc nếu mỗi đối tác đọc được đơn hàng của đối tác khác. Khi rà soát, phải ghi nhận **danh tính nào được gọi, dữ liệu nào được đọc/ghi, và quyền được kiểm tra ở đâu**. TLS bảo vệ truyền dữ liệu; TLS không tự thay thế xác thực và ủy quyền cấp ứng dụng.
+For example, a partner API `/partner/orders` may use TLS properly yet remain dangerous if an API key is shared across multiple partners or if one partner can read another partner's orders. During review, document **which identity may call, which data is read/written, and where permissions are checked**. TLS protects transport; TLS does not replace application-level authentication and authorization.
 
-### 2.3. Định danh và truy cập quản trị
+### 2.3. Identities and Administrative Access
 
-Tài khoản người dùng, tài khoản dịch vụ, khóa SSH, token CI/CD, tài khoản đặc quyền, phiên đăng nhập, VPN và cổng truy cập từ xa đều là thành phần của bề mặt tấn công. Cần xét cả đường cấp quyền: một token không truy cập được database trực tiếp nhưng có quyền sửa pipeline triển khai thì vẫn có thể tác động đến database thông qua ứng dụng.
+User accounts, service accounts, SSH keys, CI/CD tokens, privileged accounts, login sessions, VPNs, and remote access gateways are all components of the attack surface. Privilege paths must also be examined: a token that cannot access the database directly but can modify the deployment pipeline can still affect the database through the application.
 
-Một số câu hỏi quan trọng: tài khoản nào có đặc quyền cao? MFA có áp dụng cho quản trị và VPN không? Token có thời hạn và phạm vi tối thiểu không? Quyền được thu hồi khi nhân viên hoặc nhà cung cấp ngừng hợp tác chưa? Có giám sát đăng nhập bất thường và thay đổi đặc quyền không?
+Key questions include: which accounts hold high privileges? Is MFA enforced for administration and VPN? Are tokens time-bounded and least-scoped? Are permissions revoked when staff or vendors leave? Are anomalous logins and privilege changes monitored?
 
-### 2.4. DNS, chứng chỉ và hạ tầng định danh dịch vụ
+### 2.4. DNS, Certificates, and Service Naming Infrastructure
 
-DNS quyết định người dùng và hệ thống tìm tới đâu. Các bản ghi `A`, `AAAA`, `CNAME`, `MX`, `NS`, các vùng DNS nội bộ, dịch vụ DNS resolver và tài khoản quản lý tên miền cần được kiểm kê. Một CNAME trỏ đến dịch vụ cloud đã bị xóa có thể tạo nguy cơ **subdomain takeover** nếu nhà cung cấp cho phép bên khác nhận lại tên tài nguyên. Cấu hình DNS sai cũng có thể chuyển lưu lượng tới đích ngoài mong muốn hoặc làm gián đoạn dịch vụ.
+DNS determines where users and systems go. `A`, `AAAA`, `CNAME`, `MX`, `NS` records, internal DNS zones, DNS resolvers, and domain registrar accounts must be inventoried. A `CNAME` pointing to a deleted cloud service can create a **subdomain takeover** risk if the provider allows another party to claim that resource name. DNS misconfigurations can also steer traffic to unintended destinations or cause outages.
 
-TLS và quản lý chứng chỉ liên quan mật thiết tới lớp này: tên miền, chứng chỉ, khóa riêng và chính sách TLS phải được quản lý đồng bộ. DNSSEC có thể cung cấp xác thực nguồn gốc và tính toàn vẹn cho câu trả lời DNS khi chuỗi tin cậy được xác minh; nó **không mã hóa** truy vấn DNS và không thay thế TLS.
+TLS and certificate management are closely tied to this layer: domain names, certificates, private keys, and TLS policies must be managed cohesively. DNSSEC can provide origin authentication and integrity for DNS responses when the trust chain is verified; it **does not encrypt** DNS queries and does not replace TLS.
 
-### 2.5. Mạng không dây, thiết bị đầu cuối và hệ thống vật lý
+### 2.5. Wireless Networks, Endpoints, and Physical Systems
 
-Wi-Fi doanh nghiệp, Wi-Fi khách, access point, mạng IoT, máy in, camera, thiết bị mạng và thiết bị làm việc từ xa cũng có thể mở đường vào hệ thống. Các rủi ro thường gặp gồm mật khẩu Wi-Fi dùng chung quá lâu, thiết bị không quản lý, AP giả mạo, cấu hình WPA yếu, thiếu cách ly giữa mạng khách với mạng doanh nghiệp và firmware chậm cập nhật.
+Enterprise Wi-Fi, guest Wi-Fi, access points, IoT networks, printers, cameras, network appliances, and remote work devices can also open paths into the system. Common risks include long-lived shared Wi-Fi passwords, unmanaged devices, rogue APs, weak WPA settings, lack of isolation between guest and corporate networks, and delayed firmware updates.
 
-Giải pháp thường gồm WPA2/WPA3-Enterprise với 802.1X khi phù hợp, quản lý vòng đời thiết bị, tách VLAN hoặc vùng bảo mật, giới hạn giao tiếp ngang và giám sát sự kiện kết nối. VLAN là một công cụ phân đoạn, nhưng vẫn cần ACL/firewall giữa các vùng và kiểm thử khả năng truy cập thực tế.
+Solutions typically include WPA2/WPA3-Enterprise with 802.1X where appropriate, device lifecycle management, VLAN or security zone separation, lateral communication restrictions, and connection event monitoring. VLANs are a segmentation tool, yet inter-zone ACLs/firewalls and real-world reachability testing remain necessary.
 
-### 2.6. Cloud, container và tích hợp bên thứ ba
+### 2.6. Cloud, Containers, and Third-Party Integrations
 
-Trong cloud, tài sản có thể xuất hiện nhanh và tồn tại ngắn: public load balancer, security group, storage endpoint, serverless function URL, public IP gắn tạm, Kubernetes Ingress/Service, API điều khiển và dịch vụ managed. Cấu hình `Service` kiểu `LoadBalancer` không có nghĩa chắc chắn sẽ public trong mọi môi trường, nhưng phải kiểm tra IP, loại load balancer và chính sách mạng thực tế.
+In the cloud, assets can appear rapidly and be short-lived: public load balancers, security groups, storage endpoints, serverless function URLs, ephemeral public IPs, Kubernetes Ingress/Services, control APIs, and managed services. A Kubernetes `Service` of type `LoadBalancer` does not automatically become public in every environment, so actual IPs, load balancer types, and network policies must be verified.
 
-Đối tác, SaaS, hệ thống thanh toán, webhook và đường VPN site-to-site mở rộng ranh giới tin cậy ra ngoài tổ chức. Không nên mặc định rằng mạng đối tác đáng tin cậy ngang mạng nội bộ; cấp quyền theo từng dịch vụ, từng tài khoản và từng đường kết nối cần thiết.
+Partners, SaaS platforms, payment processors, webhooks, and site-to-site VPNs extend the trust boundary outside the organization. Partner networks should not be assumed as trusted as internal networks; grant permissions per service, per account, and per required connection path.
 
-### 2.7. Lưu lượng đi ra (egress) và kết nối chủ động
+### 2.7. Outbound Traffic (Egress) and Initiated Connections
 
-Attack surface không chỉ là các cổng nhận kết nối. Máy chủ nội bộ có thể chủ động gọi DNS, HTTP(S), registry, hệ thống cập nhật hoặc webhook bên ngoài. Nếu dịch vụ bị xâm nhập, đường egress quá rộng có thể giúp nó liên lạc tới hạ tầng điều khiển hoặc chuyển dữ liệu nhạy cảm ra ngoài.
+The attack surface is not solely about listening ports. Internal servers can initiate outbound connections to DNS, HTTP(S), registries, update servers, or external webhooks. If a service is compromised, overly permissive egress allows it to contact command-and-control infrastructure or exfiltrate sensitive data.
 
-Vì vậy cần quan sát **cả ingress và egress**: ứng dụng được gọi những domain/IP nào, dùng giao thức gì, có cần Internet trực tiếp không, có proxy/DNS policy không, lưu lượng bất thường có được ghi nhận không. Danh sách cho phép theo đích và dịch vụ cần được duy trì theo thay đổi hợp lệ của hệ thống.
+Therefore, **both ingress and egress** must be observed: which domains/IPs may the application call, using which protocols, does it need direct Internet access, are proxy/DNS policies in place, and is anomalous traffic logged? Destination and service allowlists should be maintained alongside legitimate system changes.
 
-## 3. Đặt attack surface vào kiến trúc: vùng tin cậy và đường đi
+## 3. Placing the Attack Surface in Architecture: Trust Zones and Paths
 
-Xét hệ thống thương mại điện tử giả định dưới đây. Sơ đồ chỉ mô tả các thành phần chính để thực hành phân tích, không ngụ ý các vùng đã được cách ly nếu chưa xác minh chính sách mạng.
+Consider the following hypothetical e-commerce system. The diagram depicts main components for analysis practice and does not imply zones are isolated unless network policies are verified.
 
 ```mermaid
 flowchart TB
-    U[Khách hàng trên Internet] --> DNS[DNS / CDN / WAF]
+    U[Customers on the Internet] --> DNS[DNS / CDN / WAF]
     DNS --> LB[Public load balancer: HTTPS 443]
-    LB --> APP[Ứng dụng trong private subnet]
-    APP --> DB[(Cơ sở dữ liệu: TCP 5432)]
-    APP --> OUT[Đích ngoài được phép qua egress]
+    LB --> APP[Application in private subnet]
+    APP --> DB[(Database: TCP 5432)]
+    APP --> OUT[Authorized external destinations via egress]
 
-    EMP[Nhân viên quản trị] --> IDP[IdP + MFA]
+    EMP[Admin staff] --> IDP[IdP + MFA]
     IDP --> ACCESS[VPN / ZTNA]
-    ACCESS --> JUMP[Bastion / cổng quản trị]
+    ACCESS --> JUMP[Bastion / admin gateway]
     JUMP --> APP
 
-    PARTNER[Hệ thống đối tác] --> PGW[Gateway có xác thực đối tác]
+    PARTNER[Partner systems] --> PGW[Partner-authenticated gateway]
     PGW --> APP
 
     style DNS fill:#e4f2ff,stroke:#4487b7,color:#172b44
@@ -116,197 +116,197 @@ flowchart TB
     style JUMP fill:#fff0d8,stroke:#b88332,color:#3b2911
 ```
 
-Trong sơ đồ, hãy đánh dấu ít nhất bốn **ranh giới tin cậy**:
+On the diagram, mark at least four **trust boundaries**:
 
-1. Internet sang hạ tầng công khai: mọi yêu cầu đều phải được coi là không tin cậy, kể cả khi đi qua CDN/WAF.
-2. Load balancer sang vùng ứng dụng: kiểm tra nguồn đến, giao thức, chính sách TLS và khả năng truy cập origin trực tiếp.
-3. Ứng dụng sang vùng dữ liệu: chỉ các workload có nhu cầu mới được kết nối database với đúng quyền cần thiết.
-4. Nhân viên/đối tác sang hệ thống nội bộ: danh tính, thiết bị, phiên truy cập, quyền theo vai trò và thời hạn truy cập phải được kiểm chứng.
+1. Internet to public infrastructure: every request must be treated as untrusted, even when passing through a CDN/WAF.
+2. Load balancer to application zone: verify origin source, protocol, TLS policy, and whether the origin can be reached directly.
+3. Application to data zone: only workloads with a business need may connect to the database with minimal required permissions.
+4. Staff/partners to internal systems: identity, device posture, session, role permissions, and access duration must be verified.
 
-Đường **Internet → WAF → ứng dụng** có thể được kiểm soát tốt, nhưng nếu origin vẫn có IP public và nhận request trực tiếp, các chính sách tại WAF có thể bị bỏ qua. Ngược lại, nếu VPN có quyền tới toàn bộ subnet database, một tài khoản VPN bị chiếm có thể tạo đường tấn công mà sơ đồ truy cập website không thể hiện. Đây là lý do cần phân tích *đường đi đầy đủ* thay vì chỉ liệt kê thiết bị bảo mật.
+The **Internet → WAF → application** path may be well controlled, yet if the origin still has a public IP accepting direct requests, WAF policies can be bypassed. Conversely, if the VPN routes to the entire database subnet, a compromised VPN account creates an attack path not visible in a website-only diagram. This is why analyzing *complete paths* matters more than listing security appliances.
 
-Khi vẽ kiến trúc thực tế, nên phân biệt ba loại luồng:
+When drawing real architectures, distinguish three types of flows:
 
-- **Data plane:** lưu lượng phục vụ nghiệp vụ, như HTTP từ người dùng, truy vấn ứng dụng đến database.
-- **Control plane:** lệnh thay đổi cấu hình hoặc triển khai, như cloud API, CI/CD, Kubernetes API, quản trị firewall.
-- **Observability plane:** luồng log, metrics, tracing, DNS query và network flow tới hệ thống giám sát; bản thân nơi thu thập và tài khoản truy cập log cũng cần bảo vệ.
+- **Data plane:** business traffic such as user HTTP requests and application database queries.
+- **Control plane:** configuration or deployment commands such as cloud APIs, CI/CD, Kubernetes APIs, and firewall management.
+- **Observability plane:** logs, metrics, tracing, DNS queries, and network flows sent to monitoring systems; log collectors and log access accounts themselves also require protection.
 
-## 4. Kết nối attack surface với mô hình hóa mối đe dọa
+## 4. Connecting Attack Surface to Threat Modeling
 
-Để đánh giá một bề mặt, trước hết xác định **tác nhân**, **điểm bắt đầu**, **mục tiêu**, **đường đi** và **kiểm soát hiện hữu**. Không cần giả định kẻ tấn công đã có mọi quyền: mỗi tình huống phải nêu rõ khả năng ban đầu của họ.
+To evaluate a surface, first identify the **actor**, **starting point**, **target**, **path**, and **existing controls**. Do not assume an attacker already holds all privileges: each scenario should state their initial capability.
 
-| Tình huống | Điểm bắt đầu và mục tiêu | Đường tấn công cần kiểm tra | Kiểm soát giảm thiểu |
-| --- | --- | --- | --- |
-| Người lạ trên Internet tìm thấy cổng quản trị | Public IP → dashboard | Dashboard có bị lộ, có yêu cầu MFA và giới hạn nguồn không? | Chuyển quản trị vào kênh truy cập riêng, MFA, least privilege, log. |
-| Tài khoản đối tác bị lộ | API/gateway đối tác → dữ liệu nghiệp vụ | Quyền của đối tác có bị cấp quá rộng hoặc thiếu cô lập tenant không? | Xác thực mạnh, phân quyền theo tài nguyên, quota, phát hiện truy cập bất thường. |
-| Máy trạm nội bộ bị xâm nhập | LAN nhân viên → server/database | Có thể kết nối ngang tới vùng dữ liệu hoặc cổng quản trị không? | Phân đoạn, firewall giữa vùng, bảo vệ endpoint, giám sát east-west traffic. |
-| Quyền CI/CD bị lạm dụng | Pipeline → workload production | Token triển khai có quyền thay đổi image, cấu hình mạng hoặc bí mật quá rộng không? | Tách quyền, secret ngắn hạn, phê duyệt thay đổi nhạy cảm, audit log. |
-| Dịch vụ ứng dụng bị chiếm | App → Internet và database | App có egress không hạn chế và truy cập dữ liệu quá mức cần thiết không? | Egress policy, tài khoản DB tối thiểu, cảnh báo truy vấn và lưu lượng lạ. |
+| Scenario | Starting Point and Target | Attack Path to Inspect | Mitigating Controls |
+|---|---|---|---|
+| Stranger on Internet finds admin portal | Public IP → dashboard | Is the dashboard exposed, requiring MFA and source restrictions? | Move admin into dedicated access channel, MFA, least privilege, logging. |
+| Partner account compromised | Partner API/gateway → business data | Are partner permissions overly broad or lacking tenant isolation? | Strong auth, resource-level authorization, quotas, anomalous access detection. |
+| Internal workstation compromised | Employee LAN → servers/database | Can it connect laterally to the data zone or admin ports? | Segmentation, inter-zone firewalls, endpoint protection, east–west traffic monitoring. |
+| CI/CD privileges abused | Pipeline → production workloads | Does the deployment token have excessive rights to alter images, network configs, or secrets? | Separation of duties, short-lived secrets, sensitive change approvals, audit logs. |
+| Application service compromised | App → Internet and database | Does the app have unrestricted egress and excessive data access? | Egress policy, least-privilege DB accounts, alerts for unusual queries and traffic. |
 
-Có thể dùng STRIDE để đặt câu hỏi có hệ thống tại mỗi ranh giới:
+STRIDE can be used to ask systematic questions at each boundary:
 
-| Nhóm STRIDE | Câu hỏi gợi ý về kết nối mạng |
-| --- | --- |
-| **Spoofing** (giả mạo) | Ai xác minh danh tính client, service, thiết bị, DNS và phiên VPN? |
-| **Tampering** (sửa đổi) | Lưu lượng hoặc cấu hình firewall/route có thể bị thay đổi trái phép không? |
-| **Repudiation** (chối bỏ) | Có log đủ để biết ai đăng nhập, đổi rule, tạo endpoint hay truy cập API không? |
-| **Information disclosure** (lộ dữ liệu) | Có đường đọc dữ liệu hoặc egress nào không cần thiết? TLS có được dùng đúng nơi không? |
-| **Denial of service** (từ chối dịch vụ) | Các endpoint công khai, VPN và DNS có giới hạn, dự phòng và giám sát phù hợp không? |
-| **Elevation of privilege** (leo thang đặc quyền) | Tài khoản, token hoặc quan hệ tin cậy nào có thể đưa một tác nhân lên quyền quản trị? |
+| STRIDE Category | Guiding Questions About Network Connections |
+|---|---|
+| **Spoofing** | Who verifies the identity of clients, services, devices, DNS, and VPN sessions? |
+| **Tampering** | Can traffic or firewall/routing configurations be modified without authorization? |
+| **Repudiation** | Are logs sufficient to show who signed in, altered rules, created endpoints, or called APIs? |
+| **Information disclosure** | Are there unnecessary data read paths or egress paths? Is TLS used in the right places? |
+| **Denial of service** | Do public endpoints, VPNs, and DNS have appropriate limits, redundancy, and monitoring? |
+| **Elevation of privilege** | Which accounts, tokens, or trust relationships could escalate an actor to administrative privileges? |
 
-Một chuỗi tấn công có thể nối nhiều bề mặt: **khóa API đối tác bị lộ → truy cập API vượt phạm vi → đọc dữ liệu ngoài quyền được cấp**. Một chuỗi khác bắt đầu từ **máy trạm có quyền VPN → kết nối tới dịch vụ quản trị nội bộ → lợi dụng quyền quản trị quá rộng → thay đổi cấu hình hệ thống**. Các ví dụ này là kịch bản phân tích rủi ro, không khẳng định hệ thống nào cũng có những điểm yếu đó.
+An attack chain can link multiple surfaces: **leaked partner API key → out-of-scope API access → reading unauthorized data**. Another chain starts from **a workstation with VPN access → connecting to an internal admin service → abusing excessive admin privileges → modifying system configuration**. These examples are risk analysis scenarios, not claims that every system has those weaknesses.
 
-## 5. Đánh giá mức độ phơi lộ và ưu tiên xử lý
+## 5. Assessing Exposure and Prioritizing Remediation
 
-Không nên đánh đồng số lượng cổng mở với mức độ rủi ro. Một cổng HTTPS public có nhiều request có thể là chức năng bắt buộc, trong khi một cổng quản trị ít người dùng nhưng có quyền cao có thể đòi hỏi xử lý trước. Đánh giá nên kết hợp:
+Never equate the count of open ports with risk level. A public HTTPS port handling heavy traffic may be an essential business function, whereas a little-used administrative port with high privileges may demand immediate action. Assessment should combine:
 
-- **Khả năng tiếp cận (reachability):** Internet, đối tác, nhân viên, máy chủ cùng subnet hay chỉ host cục bộ? Có đường khác dẫn tới đích không?
-- **Yêu cầu quyền ban đầu:** không cần xác thực, cần tài khoản thường, cần VPN, hay cần tài khoản đặc quyền?
-- **Độ nhạy và quyền của tài sản:** thành phần đó có truy cập dữ liệu nhạy cảm, secret, hệ thống sản xuất hay quyền thay đổi cấu hình không?
-- **Tình trạng kiểm soát:** mức độ cập nhật bản vá, xác thực, phân quyền, giới hạn tốc độ, phân đoạn và phát hiện bất thường.
-- **Khả năng ảnh hưởng và khôi phục:** bị lạm dụng có dẫn tới mất dữ liệu, gián đoạn kinh doanh, lan truyền sang vùng khác hoặc mất kiểm soát hạ tầng không?
+- **Reachability:** Internet, partner, employee, same subnet, or localhost only? Are there alternate routes to the target?
+- **Initial privilege requirement:** unauthenticated, standard account, VPN required, or privileged account?
+- **Asset sensitivity and privileges:** does the component access sensitive data, secrets, production systems, or configuration controls?
+- **Control posture:** patch status, authentication, authorization, rate limiting, segmentation, and anomaly detection.
+- **Impact and recovery:** could abuse lead to data loss, business disruption, lateral spread to other zones, or loss of infrastructure control?
 
-Ví dụ bảng ưu tiên **minh họa**, không phải thang đo chuẩn ngành:
+Example **illustrative** prioritization table, not an industry standard scale:
 
-| Bề mặt | Phơi lộ | Hậu quả giả định | Ưu tiên điều tra | Hành động đầu tiên |
-| --- | --- | --- | --- | --- |
-| SSH quản trị public, chưa giới hạn nguồn | Từ Internet | Có thể truy cập quyền cao nếu xác thực bị vượt qua | Cao | Xác minh nhu cầu, hạn chế đường vào, tăng xác thực và giám sát. |
-| Database chỉ nhận kết nối từ ứng dụng | Private subnet | Rò rỉ dữ liệu nếu ứng dụng hoặc tài khoản DB bị chiếm | Cao nếu dữ liệu nhạy cảm | Kiểm tra rule thực tế, quyền DB, backup và logging. |
-| HTTPS phục vụ khách hàng qua WAF | Từ Internet | Lạm dụng chức năng và gây gián đoạn | Phụ thuộc lỗ hổng và kiểm soát | Kiểm thử xác thực, phân quyền, rate limit, đường bypass. |
-| Dashboard thử nghiệm còn DNS public | Từ Internet nếu DNS/route dẫn tới đích | Có thể lộ thông tin hoặc quản trị | Cần xác minh sớm | Kiểm tra endpoint còn hoạt động và chủ sở hữu. |
+| Surface | Exposure | Hypothetical Consequence | Investigation Priority | First Action |
+|---|---|---|---|---|
+| Public admin SSH, unrestricted source | From Internet | High-privilege access if authentication is bypassed | High | Verify need, restrict source access, strengthen auth and monitoring. |
+| Database accepting connections only from app | Private subnet | Data breach if app or DB account is compromised | High if data is sensitive | Verify effective rules, DB permissions, backups, and logging. |
+| Customer HTTPS behind WAF | From Internet | Feature abuse and disruption | Depends on vulnerabilities and controls | Test auth, authorization, rate limits, and bypass paths. |
+| Test dashboard still in public DNS | From Internet if DNS/route reaches target | Potential information or admin exposure | Needs early verification | Check whether endpoint is active and identify owner. |
 
-Nếu cần điểm số để sắp hàng công việc, tổ chức có thể tự xây tiêu chí định tính **thấp / trung bình / cao** cho từng yếu tố và ghi rõ bằng chứng. Điểm số không thay thế kiểm chứng kỹ thuật. Một dịch vụ không thấy trong kết quả quét vẫn có thể truy cập bằng IPv6, đường VPN, proxy, hostname khác hoặc chỉ tồn tại trong thời gian triển khai.
+If scoring is needed to prioritize work, an organization can define qualitative **low / medium / high** criteria per factor and record supporting evidence. Scores do not replace technical verification. A service absent from a scan may still be reachable via IPv6, VPN, proxy, another hostname, or only exist during deployments.
 
-## 6. Quy trình nhận diện và giảm attack surface
+## 6. Process for Identifying and Reducing the Attack Surface
 
-### Bước 1 — Xác định phạm vi và tài sản có giá trị
+### Step 1 — Define Scope and High-Value Assets
 
-Ghi rõ mạng, môi trường dev/staging/prod, cloud account, DNS zone, thiết bị, đối tác và hệ thống không dây nằm trong phạm vi. Xác định dữ liệu quan trọng, chức năng sống còn, người chịu trách nhiệm và thời gian phục vụ. Phạm vi phải bao gồm cả tài sản ít được chú ý như môi trường thử nghiệm, IP tạm thời và hạ tầng quản lý.
+Document networks, dev/staging/prod environments, cloud accounts, DNS zones, devices, partners, and wireless systems in scope. Identify critical data, essential functions, owners, and service hours. Scope must include overlooked assets such as test environments, temporary IPs, and management infrastructure.
 
-### Bước 2 — Lập kiểm kê từ nhiều nguồn
+### Step 2 — Build an Inventory from Multiple Sources
 
-Đối chiếu CMDB/asset inventory, DNS, IPAM, cấu hình firewall, security group, load balancer, Kubernetes, danh sách tài khoản đặc quyền, VPN và dữ liệu lưu lượng thực tế. Một nguồn duy nhất thường bỏ sót tài sản không còn được quản lý hoặc thành phần mới được tạo tự động.
+Cross-reference CMDB/asset inventories, DNS, IPAM, firewall configs, security groups, load balancers, Kubernetes, privileged account lists, VPNs, and live traffic data. Relying on a single source often misses unmanaged assets or auto-provisioned components.
 
-Một bản ghi kiểm kê tối thiểu nên có:
+A minimal inventory record should include:
 
-| Trường | Ví dụ | Vì sao cần? |
-| --- | --- | --- |
-| Asset / owner / môi trường | `orders-api`, nhóm nền tảng, `prod` | Biết ai xác nhận nhu cầu và chịu trách nhiệm. |
-| Điểm tiếp xúc | `api.example.com:443/TCP` | Xác định hostname, IP, port, giao thức. |
-| Nguồn có thể tới | Internet qua WAF, subnet của đối tác A | Mô tả phạm vi kết nối thực tế. |
-| Định danh và quyền | OAuth client riêng cho đối tác A, chỉ đọc đơn hàng thuộc A | Phân biệt truy cập mạng với truy cập dữ liệu. |
-| Ranh giới / phụ thuộc | Internet → gateway → API → database | Thấy đường truyền và quan hệ tin cậy. |
-| Kiểm soát và bằng chứng | WAF rule, firewall rule ID, audit log, ngày kiểm tra | Có thể xác minh, theo dõi thay đổi. |
-| Mức ưu tiên / trạng thái | Cao, cần giới hạn rule, hạn ngày xử lý | Biến phát hiện thành hành động cụ thể. |
+| Field | Example | Why It Is Needed |
+|---|---|---|
+| Asset / owner / environment | `orders-api`, platform team, `prod` | Know who validates business need and owns remediation. |
+| Touchpoint | `api.example.com:443/TCP` | Identify hostname, IP, port, protocol. |
+| Reachable sources | Internet via WAF, Partner A's subnet | Describe actual connection scope. |
+| Identity and permissions | Dedicated OAuth client for Partner A, reads only A's orders | Separate network reachability from data access. |
+| Boundaries / dependencies | Internet → gateway → API → database | Clarify transmission paths and trust relationships. |
+| Controls and evidence | WAF rules, firewall rule ID, audit logs, inspection date | Enable verification and change tracking. |
+| Priority / status | High, needs rule tightening, due date | Turn findings into concrete action. |
 
-### Bước 3 — Kiểm chứng khả năng tiếp cận từ các vùng
+### Step 3 — Verify Reachability Across Zones
 
-Chọn góc quan sát hợp lệ cho Internet, mạng nhân viên, mạng đối tác, subnet ứng dụng và subnet quản trị. Kết hợp cấu hình với kiểm tra kết nối có phạm vi được cấp phép. Nếu một firewall cho phép IP nhưng host không có route hoặc dịch vụ không listen, tình trạng thực tế khác với việc chỉ nhìn vào rule.
+Select legitimate vantage points representing the Internet, employee network, partner network, application subnet, and management subnet. Combine configuration review with authorized connectivity checks. If a firewall allows an IP but the host lacks a route or no service is listening, actual behavior differs from reading the rule alone.
 
-Ví dụ các lệnh **đọc trạng thái** trên Linux (chạy trên máy được quyền quản trị):
+Example **read-only state** commands on Linux (run on hosts you are authorized to administer):
 
 ```bash
-# Địa chỉ trên các giao diện và đường định tuyến hiện có
+# Addresses on interfaces and current routing paths
 ip -brief address
 ip route
 
-# Các socket TCP/UDP đang lắng nghe trên máy
+# Listening TCP/UDP sockets on the machine
 ss -lntu
 
-# Quy tắc firewall local (nếu hệ thống dùng nftables)
+# Local firewall rules (if the system uses nftables)
 sudo nft list ruleset
 ```
 
-Khi có quyền kiểm tra từ một máy trong vùng nguồn tương ứng, có thể xác minh một tập cổng được phê duyệt trên IP tài liệu minh họa:
+When authorized to test from a host in a corresponding source zone, you can verify an approved set of ports against a documentation example IP:
 
 ```bash
-# Chỉ thực hiện trong phạm vi được chủ hệ thống cho phép
+# Perform only within the scope authorized by the system owner
 nmap -sT -p 22,80,443,5432 192.0.2.10
 ```
 
-`192.0.2.0/24` là dải địa chỉ dành cho tài liệu; thay bằng tài sản thật trong phạm vi được ủy quyền. Kết quả kết nối phải được đối chiếu với source IP, thời điểm, firewall, route, IPv6 và chính sách dịch vụ. Một kết quả `filtered` không chứng minh mọi đường khác đều đã bị chặn.
+`192.0.2.0/24` is a documentation-reserved address range; substitute actual assets within authorized scope. Connectivity results must be correlated with source IP, timing, firewalls, routes, IPv6, and service policies. A `filtered` result does not prove all other paths are blocked.
 
-Đối với Kubernetes, những lệnh đọc như `kubectl get svc,ingress -A -o wide` và `kubectl get networkpolicy -A` giúp phát hiện service/ingress và chính sách mạng được khai báo. Cần kiểm tra cả việc CNI có thực thi NetworkPolicy, cấu hình cloud load balancer và kết quả kết nối thực tế; **không suy ra mạng được cách ly chỉ vì tồn tại tài nguyên NetworkPolicy**.
+For Kubernetes, read-only commands such as `kubectl get svc,ingress -A -o wide` and `kubectl get networkpolicy -A` help discover declared services/ingresses and network policies. You must also check whether the CNI enforces NetworkPolicy, cloud load balancer configurations, and actual connectivity results; **do not infer network isolation merely because a NetworkPolicy resource exists**.
 
-### Bước 4 — Kiểm tra ranh giới và quyền thực tế
+### Step 4 — Verify Effective Boundaries and Permissions
 
-Theo từng luồng, xác minh firewall, ACL, security group, host firewall và chính sách định danh; chú ý cả kết nối trở về, kết nối ngang và egress. Với các tài khoản quản trị, rà soát MFA, thời hạn phiên, nhóm đặc quyền, nguồn truy cập và audit. Với đối tác, kiểm tra từng tenant, từng endpoint và quyền tài khoản dịch vụ.
+Flow by flow, verify firewalls, ACLs, security groups, host firewalls, and identity policies; check return traffic, lateral connections, and egress. For admin accounts, review MFA, session lifetimes, privileged groups, allowed sources, and auditing. For partners, check per-tenant, per-endpoint, and service-account permissions.
 
-### Bước 5 — Mô hình hóa đường tấn công
+### Step 5 — Model Attack Paths
 
-Chọn vài mục tiêu có tác động cao như database khách hàng, secret store, cloud control plane, domain registrar và hệ thống triển khai. Bắt đầu từ các điểm mà một tác nhân có khả năng thực tế tiếp cận, lần theo những bước tiếp theo được phép bởi route, token và quyền. Ghi lại điểm kiểm soát ngăn đường đi và chỗ còn thiếu bằng chứng.
+Pick a few high-impact targets such as the customer database, secret store, cloud control plane, domain registrar, and deployment system. Starting from points an actor can realistically reach, trace subsequent steps permitted by routes, tokens, and permissions. Note which controls block the path and where evidence is missing.
 
-### Bước 6 — Thu hẹp bề mặt và tăng khả năng phát hiện
+### Step 6 — Shrink the Surface and Increase Detection
 
-Ưu tiên loại bỏ endpoint không dùng, đóng listener thừa, giới hạn nguồn đích, tách vùng dữ liệu và quản trị, bỏ đường đi trực tiếp đến origin, thu hẹp quyền dịch vụ, chuẩn hóa xác thực và vá thành phần còn cần hoạt động. Với kết nối vẫn phải công khai, tăng phân quyền, bảo vệ ứng dụng, giới hạn lưu lượng, giám sát và phương án ứng phó.
+Prioritize removing unused endpoints, closing unneeded listeners, restricting sources and destinations, separating data and management zones, eliminating direct paths to origins, narrowing service permissions, standardizing authentication, and patching active components. For connections that must remain public, strengthen authorization, application defenses, rate limiting, monitoring, and response plans.
 
-### Bước 7 — Theo dõi liên tục và kiểm tra lại sau thay đổi
+### Step 7 — Monitor Continuously and Re-Verify After Changes
 
-Attack surface thay đổi khi thêm domain, triển khai service, đổi firewall, tạo VM, gắn public IP, kết nối nhà cung cấp hoặc cấp token. Đưa kiểm tra vào quy trình thay đổi và CI/CD/IaC, so sánh inventory trước/sau, cảnh báo phát sinh endpoint công khai bất thường và xác minh lại sau mỗi biện pháp khắc phục.
+The attack surface shifts whenever domains are added, services deployed, firewalls edited, VMs created, public IPs attached, vendors connected, or tokens issued. Embed checks into change management and CI/CD/IaC, compare before/after inventories, alert on unexpected new public endpoints, and re-verify after each remediation.
 
-## 7. Chọn biện pháp phòng vệ đúng với từng lớp
+## 7. Matching Defenses to Each Layer
 
-| Lớp | Phòng ngừa / giảm phơi lộ | Quan sát / phát hiện |
-| --- | --- | --- |
-| Ranh giới Internet | Đóng dịch vụ thừa, WAF khi phù hợp, lọc nguồn, bảo vệ DDoS, TLS | Flow log, request log, cảnh báo tăng lưu lượng hoặc lỗi bất thường. |
-| Giữa các phân đoạn | ACL/firewall least privilege, microsegmentation nếu phù hợp | NetFlow/VPC Flow Logs, IDS/NDR, kiểm tra kết nối không mong đợi. |
-| Kênh quản trị | VPN/ZTNA, MFA, bastion, quyền tối thiểu, session timeout | Audit login, thay đổi role, truy cập ngoài khung giờ hoặc từ nguồn mới. |
-| Dịch vụ ứng dụng/API | Xác thực và ủy quyền từng yêu cầu, quota, validation, secret rotation | API logs, lỗi auth, truy cập chéo tenant, tần suất request bất thường. |
-| DNS/tên miền | Quản lý zone và registrar, loại bỏ CNAME mồ côi, hạn chế quyền thay đổi | DNS query log, giám sát thay đổi bản ghi và chứng chỉ. |
-| Wi-Fi/thiết bị | WPA2/WPA3-Enterprise khi thích hợp, NAC, mạng khách riêng, vá firmware | Sự kiện AP, xác thực 802.1X, thiết bị và SSID lạ. |
-| Cloud/Kubernetes | Private endpoint khi có thể, policy as code, giới hạn IAM, network policy | Cloud audit log, cấu hình public mới, sự kiện thay đổi IAM/security group. |
-| Egress | Proxy/egress firewall, giới hạn domain/IP và dịch vụ cần thiết | DNS/HTTP proxy logs, kết nối đích mới, lưu lượng outbound bất thường. |
+| Layer | Prevention / Exposure Reduction | Observation / Detection |
+|---|---|---|
+| Internet edge | Close unused services, WAF where appropriate, source filtering, DDoS protection, TLS | Flow logs, request logs, alerts for traffic spikes or anomalous errors. |
+| Between segments | Least-privilege ACLs/firewalls, microsegmentation if appropriate | NetFlow/VPC Flow Logs, IDS/NDR, checks for unexpected connections. |
+| Management channels | VPN/ZTNA, MFA, bastion, least privilege, session timeouts | Login audits, role changes, off-hours or new-source access. |
+| Application / API services | Per-request authentication and authorization, quotas, validation, secret rotation | API logs, auth errors, cross-tenant attempts, abnormal request rates. |
+| DNS / domains | Zone and registrar management, remove dangling CNAMEs, restrict edit permissions | DNS query logs, record and certificate change monitoring. |
+| Wi-Fi / devices | WPA2/WPA3-Enterprise where appropriate, NAC, isolated guest network, firmware patching | AP events, 802.1X auth logs, unfamiliar devices and SSIDs. |
+| Cloud / Kubernetes | Private endpoints where possible, policy as code, IAM restrictions, network policies | Cloud audit logs, new public exposures, IAM/security group change events. |
+| Egress | Proxy/egress firewalls, restrict needed domains/IPs and services | DNS/HTTP proxy logs, new destination connections, anomalous outbound volume. |
 
-**Firewall, VPN và IDS/IPS giải quyết những câu hỏi khác nhau.** Firewall chủ yếu kiểm soát lưu lượng nào được phép qua ranh giới; VPN tạo kênh kết nối được bảo vệ nhưng cần xác thực và phân quyền phù hợp; IDS phát hiện dấu hiệu đáng ngờ, còn IPS có thể chặn theo chính sách và vị trí triển khai. Không giải pháp nào đơn lẻ thay thế kiểm kê tài sản, xác thực ứng dụng, cập nhật bản vá hoặc kiểm tra quyền truy cập.
+**Firewalls, VPNs, and IDS/IPS answer different questions.** Firewalls mainly control which traffic crosses a boundary; VPNs provide a protected tunnel yet still need authentication and authorization; IDS detects suspicious indicators, while IPS can block depending on policy and placement. No single tool replaces asset inventory, application authentication, patching, or access control testing.
 
-Áp dụng **defense in depth**: ngay cả khi một lớp bảo vệ bị vượt qua, tác nhân vẫn gặp giới hạn mới ở phân đoạn mạng, định danh dịch vụ, ủy quyền dữ liệu và egress. Tuy nhiên, nhiều lớp cấu hình sai theo cùng một cách không tạo ra phòng vệ hiệu quả; phải kiểm chứng từng ranh giới bằng dữ liệu thực tế.
+Apply **defense in depth**: even if one defense layer is bypassed, an actor encounters new limits in network segmentation, service identity, data authorization, and egress. However, multiple layers misconfigured in the same way do not create effective defense; verify each boundary with actual evidence.
 
-## 8. Những điểm dễ bị bỏ sót
+## 8. Commonly Overlooked Spots
 
-1. **IPv6 ngoài tầm kiểm kê:** IPv4 bị chặn nhưng host nhận địa chỉ IPv6 global hoặc firewall IPv6 chưa có chính sách tương đương.
-2. **Đường đi vòng qua WAF:** DNS trỏ về CDN nhưng origin public vẫn chấp nhận request từ bất kỳ nguồn nào.
-3. **Hệ thống thử nghiệm còn truy cập được:** staging, dashboard tạm, endpoint debug hoặc tài khoản test tồn tại sau khi dự án kết thúc.
-4. **Quyền VPN quá rộng:** xác thực vào VPN thành công đồng nghĩa kết nối được đến nhiều subnet hoặc cổng quản trị không liên quan đến công việc.
-5. **DNS mồ côi và tài nguyên cloud động:** hostname trỏ đến dịch vụ đã xóa; public IP hoặc load balancer mới xuất hiện mà inventory chưa cập nhật.
-6. **Tin cậy quá mức vào mạng nội bộ:** một máy trạm hoặc workload bị chiếm có thể truy cập ngang đến nơi không cần thiết.
-7. **Chỉ xem chiều ingress:** ứng dụng được phép kết nối ra Internet vô hạn, trong khi đường egress không được giám sát.
-8. **Thiếu góc nhìn control plane:** API quản trị cloud, tài khoản DNS hoặc token CI/CD có thể thay đổi chính những lớp firewall và ứng dụng đang bảo vệ hệ thống.
-9. **Hiểu nhầm trạng thái cấu hình:** có NetworkPolicy, security group, WAF rule hoặc IDS không có nghĩa chính sách đang áp dụng đúng vào lưu lượng dự kiến.
-10. **Bỏ sót thiết bị không dây và nhà cung cấp:** Wi-Fi khách, thiết bị IoT hoặc tunnel đối tác có thể là một phần của đường đến vùng nhạy cảm.
+1. **IPv6 omitted from inventory:** IPv4 is blocked while the host holds a global IPv6 address or the IPv6 firewall lacks equivalent policy.
+2. **WAF bypass paths:** DNS points to a CDN, yet the public origin still accepts requests from any source.
+3. **Test systems left reachable:** staging, temporary dashboards, debug endpoints, or test accounts persisting after a project ends.
+4. **Overly broad VPN access:** authenticating to the VPN grants connectivity to numerous unrelated subnets or admin ports.
+5. **Dangling DNS and dynamic cloud resources:** hostnames pointing to deleted services; new public IPs or load balancers appearing outside the inventory.
+6. **Excessive trust in internal networks:** a compromised workstation or workload can connect laterally to unnecessary destinations.
+7. **Inspecting only ingress:** applications are allowed unrestricted outbound Internet access while egress goes unmonitored.
+8. **Missing the control plane:** cloud management APIs, DNS accounts, or CI/CD tokens can alter the very firewalls and apps protecting the system.
+9. **Misinterpreting configuration state:** having a NetworkPolicy, security group, WAF rule, or IDS does not prove the policy is effectively applied to intended traffic.
+10. **Overlooking wireless and vendors:** guest Wi-Fi, IoT devices, or partner tunnels may sit on paths leading to sensitive zones.
 
-## 9. Đo lường việc quản lý attack surface
+## 9. Measuring Attack Surface Management
 
-Một số chỉ số hữu ích cho đội vận hành và an ninh:
+Useful metrics for operations and security teams:
 
-- **Độ phủ kiểm kê:** tỷ lệ tài sản được phát hiện có owner, mục đích và môi trường xác định; kết hợp kiểm kê với nguồn quan sát độc lập để giảm bỏ sót.
-- **Endpoint public mới:** số endpoint hoặc public IP xuất hiện trong kỳ và thời gian từ lúc xuất hiện đến khi được rà soát.
-- **Kết nối quản trị không đúng chính sách:** số đường quản trị mở từ nguồn không được phê duyệt và thời gian khắc phục.
-- **Quy tắc quá rộng:** số rule cho phép tất cả nguồn/đích trên dịch vụ nhạy cảm, kèm lý do ngoại lệ nếu có.
-- **Thời gian giảm thiểu rủi ro:** khoảng thời gian từ khi xác nhận bề mặt không cần thiết hoặc sai cấu hình đến lúc kiểm chứng đã xử lý.
-- **Độ phủ log và cảnh báo:** tỷ lệ điểm truy cập quan trọng có log hữu dụng, đồng bộ thời gian, lưu trữ và người nhận cảnh báo.
+- **Inventory coverage:** percentage of discovered assets with a defined owner, purpose, and environment; combine inventory with independent observation sources to reduce blind spots.
+- **New public endpoints:** count of new endpoints or public IPs appearing during a period and time from appearance to review.
+- **Non-compliant management access:** count of admin paths open from unapproved sources and time to remediate.
+- **Overly broad rules:** count of rules allowing all sources/destinations on sensitive services, with documented exception justifications if any.
+- **Risk mitigation time:** time from confirming an unnecessary or misconfigured surface to verifying remediation.
+- **Log and alert coverage:** percentage of critical access points with useful logs, synchronized time, retention, and assigned alert responders.
 
-Cần đọc các chỉ số cùng bối cảnh. Số cổng public giảm là tín hiệu tốt nếu dịch vụ không cần thiết đã đóng, nhưng có thể là tín hiệu sai nếu chuyển chức năng sang một API public mới có đặc quyền lớn hơn.
+Metrics must be read in context. Fewer public ports is positive when unnecessary services are shut down, yet misleading if functionality was consolidated into a new public API carrying greater privilege.
 
-## 10. Bài tập tình huống
+## 10. Case Study Exercise
 
-Một công ty có ứng dụng web qua HTTPS, database trong private subnet, hệ thống giám sát chỉ dành cho đội vận hành và một VPN đối tác. Trong một lần rà soát, phát hiện:
+A company runs a web app over HTTPS, a database in a private subnet, a monitoring system restricted to operations staff, and a partner VPN. During a review, the following are found:
 
-- Một security group cho phép `TCP/22` từ `0.0.0.0/0` vào máy ứng dụng.
-- VPN đối tác được route tới toàn bộ subnet ứng dụng và database dù chỉ cần API trao đổi đơn hàng.
-- Một bản ghi `CNAME` của môi trường staging trỏ đến dịch vụ cloud đã ngừng sử dụng.
-- Máy ứng dụng được phép gửi kết nối outbound đến mọi IP và port.
+- A security group allows `TCP/22` from `0.0.0.0/0` to application hosts.
+- The partner VPN is routed to the entire application and database subnets, even though it only needs an order-exchange API.
+- A staging `CNAME` record points to a decommissioned cloud service.
+- Application hosts are permitted outbound connections to any IP and port.
 
-Hãy lập bảng cho từng phát hiện gồm **tài sản**, **nguồn có thể tiếp cận**, **ranh giới tin cậy**, **hậu quả giả định**, **bằng chứng cần kiểm tra**, **cách giảm bề mặt** và **cách phát hiện tái diễn**.
+Create a table for each finding listing **asset**, **reachable sources**, **trust boundary**, **hypothetical impact**, **evidence to check**, **how to reduce the surface**, and **how to detect recurrence**.
 
-Gợi ý phân tích:
+Analysis hints:
 
-| Phát hiện | Điều cần xác minh | Hướng xử lý chính |
-| --- | --- | --- |
-| SSH nhận từ mọi IPv4 | Host có IP public và đường route tới port 22 không? Có đường quản trị thay thế an toàn không? | Giới hạn nguồn, sử dụng kênh quản trị riêng, MFA/khóa phù hợp và audit. |
-| VPN đối tác tới subnet rộng | Chính sách firewall và ACL thực tế cho phép tới IP/port nào? Tài khoản đối tác có quyền gì? | Chỉ cho phép API và luồng nghiệp vụ cần thiết, chặn database và quản trị. |
-| CNAME staging mồ côi | Tài nguyên đích còn tồn tại? Nhà cung cấp có cơ chế nhận lại tên tài nguyên không? | Xóa bản ghi không dùng hoặc khôi phục tài nguyên dưới quyền sở hữu hợp lệ. |
-| Egress toàn bộ | Ứng dụng thực sự cần truy cập những đích nào? Có log DNS/flow không? | Xây allowlist phù hợp, định tuyến qua egress kiểm soát, giám sát thay đổi. |
+| Finding | What to Verify | Primary Remediation Direction |
+|---|---|---|
+| SSH open to all IPv4 | Does the host have a public IP and route to port 22? Is there a safe alternative admin path? | Restrict sources, use dedicated management channel, appropriate MFA/keys, and auditing. |
+| Partner VPN reaching broad subnets | Which IPs/ports do effective firewall and ACL rules allow? What permissions do partner accounts hold? | Allow only required API and business flows; block database and admin access. |
+| Dangling staging CNAME | Does the target resource still exist? Does the provider allow claiming that resource name? | Remove unused record or reclaim resource under legitimate ownership. |
+| Unrestricted egress | Which destinations does the app genuinely need? Are DNS/flow logs available? | Build an appropriate allowlist, route through controlled egress, monitor changes. |
 
-**Câu hỏi tự kiểm tra:** (1) Vì sao một database trong private subnet vẫn thuộc attack surface? (2) Một cổng mở khác gì một lỗ hổng? (3) WAF có loại bỏ rủi ro từ đường truy cập origin trực tiếp không? (4) Tại sao kiểm kê IP/port phải đi cùng kiểm kê danh tính và quyền? (5) Điều gì khiến bề mặt tấn công thay đổi dù không sửa code ứng dụng?
+**Self-check questions:** (1) Why does a database in a private subnet still belong to the attack surface? (2) How does an open port differ from a vulnerability? (3) Does a WAF eliminate the risk of direct origin access? (4) Why must IP/port inventory be paired with identity and permission inventory? (5) What causes the attack surface to change even without modifying application code?
 
-**Kết luận:** Quản lý attack surface là hoạt động liên tục để hiểu và giới hạn các đường tương tác với tài sản. Bắt đầu từ kiểm kê, xác minh khả năng tiếp cận, vẽ ranh giới tin cậy và quyền, sau đó giảm những đường không cần thiết, tăng phát hiện và kiểm chứng lại sau thay đổi. Đây là nền tảng để xây dựng kiến trúc mạng an toàn và phân tích lưu lượng, xâm nhập một cách có hệ thống.
+**Conclusion:** Attack surface management is an ongoing practice to understand and constrain interaction paths to assets. Start with inventorying, verify reachability, map trust boundaries and permissions, then remove unnecessary paths, strengthen detection, and re-verify after changes. This forms the basis for building secure network architectures and systematically analyzing traffic and intrusions.

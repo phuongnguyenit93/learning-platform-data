@@ -1,200 +1,200 @@
-# Core dump: bảo vệ mật khẩu và secret khi tiến trình gặp sự cố
+# Core Dumps: Protecting Passwords and Secrets When a Process Crashes
 
-Một dịch vụ xác thực có thể làm đúng mọi bước lưu mật khẩu: sinh **salt ngẫu nhiên riêng**, dùng **Argon2id** hoặc thuật toán password hashing phù hợp, lưu chuỗi verifier thay vì mật khẩu bản rõ và áp dụng chi phí tính toán chống dò đoán ngoại tuyến. Tuy nhiên, trong một thời điểm ngắn khi người dùng đăng nhập, máy chủ vẫn phải **nhận và xử lý mật khẩu ứng viên ở bộ nhớ** để kiểm tra nó có khớp với verifier đã lưu không.
+An authentication service can get every password-storage step right: generate a **unique random salt**, use **Argon2id** or an appropriate password hashing algorithm, store a verifier string instead of a plaintext password, and apply computational cost to resist offline guessing. However, for a brief moment when a user logs in, the server still has to **receive and process the candidate password in memory** to check whether it matches the stored verifier.
 
-Nếu tiến trình đột ngột dừng và hạ tầng tạo **core dump**, một phần đáng kể trạng thái bộ nhớ của tiến trình có thể được ghi xuống tệp. Tùy cấu hình và thời điểm xảy ra lỗi, bản ghi đó **có thể chứa mật khẩu vừa nhập, pepper, khóa API, reset token, session token hoặc dữ liệu xác thực khác**. Nó không còn chỉ là tệp chẩn đoán lỗi: đó có thể là **một bản sao dữ liệu bí mật** nằm ngoài cơ sở dữ liệu và cơ chế phân quyền dự kiến.
+If the process abruptly terminates and the infrastructure generates a **core dump**, a substantial portion of the process's memory state can be written to a file. Depending on configuration and the timing of the failure, that record **may contain the newly entered password, pepper, API keys, reset tokens, session tokens, or other authentication data**. It is no longer just a fault-diagnosis file: it can become **a copy of secret data** outside the database and intended access-control mechanisms.
 
-**Core dump** trong bài này là ảnh chụp trạng thái tiến trình, thường được hệ điều hành hoặc trình xử lý sự cố tạo khi tiến trình gặp lỗi nghiêm trọng. Không nhầm nó với bản sao password hash trong CSDL, file log thông thường, hoặc việc đối thủ thử đoán mật khẩu ngoại tuyến. Chủ đề nằm trong chương **Secret và bộ nhớ** của module password hashing: làm thế nào để mật khẩu và các bí mật khác không bị phát tán qua công cụ chẩn đoán và vòng đời bộ nhớ.
+**Core dump** in this lesson refers to a snapshot of process state, typically produced by the operating system or crash handler when a process suffers a critical error. Do not confuse it with a copy of password hashes in a database, regular log files, or an adversary trying offline password guessing. This topic sits in the **Secrets and Memory** chapter of the password hashing module: how to keep passwords and other secrets from leaking through diagnostic tooling and memory lifecycles.
 
-Mục tiêu là hiểu rủi ro, thiết kế lớp phòng vệ trên **ứng dụng, tiến trình, hệ điều hành, container và nền tảng quan sát**, kiểm tra cấu hình có hiệu lực và có quy trình xử lý khi dump bị tạo hoặc bị gửi ra ngoài. Không có một lệnh duy nhất bảo đảm rằng mọi bí mật sẽ không bao giờ rời bộ nhớ.
+The goal is to understand the risk, design defensive layers across **application, process, operating system, containers, and observability platforms**, verify active configuration, and maintain procedures for when a dump is generated or exfiltrated. No single command guarantees that secrets will never leave memory.
 
-## 1. Core dump là gì?
+## 1. What is a core dump?
 
-Một **core dump** (trên Unix/Linux) thường là bản ghi dữ liệu giúp gỡ lỗi tiến trình tại thời điểm crash: vùng bộ nhớ được chọn, thông tin thread, thanh ghi CPU và metadata khác. Trình debug có thể sử dụng nó để điều tra lỗi truy cập bộ nhớ, deadlock hoặc lỗi thư viện native.
+A **core dump** (on Unix/Linux) is typically a data recording used to debug a process at crash time: selected memory regions, thread info, CPU registers, and other metadata. Debuggers can use it to investigate memory-access faults, deadlocks, or native library bugs.
 
-Một số đặc điểm quan trọng:
+Several key characteristics:
 
-| Đặc điểm | Ý nghĩa bảo mật |
+| Characteristic | Security implication |
 | --- | --- |
-| Được tạo khi tiến trình gặp một số loại lỗi hoặc bởi công cụ chẩn đoán | Không nhất thiết người dùng chủ động lưu bí mật, nhưng dữ liệu vẫn có thể bị ghi ra disk |
-| Có thể chứa dữ liệu của **heap, stack và các mapping** theo chính sách dump | Không giới hạn ở dòng code gây lỗi; mật khẩu từng được xử lý có thể còn trong vùng nhớ |
-| Có thể chứa **các byte không còn được ứng dụng xem là đang sử dụng** | Giải phóng object không đồng nghĩa toàn bộ byte đã bị xóa |
-| Dung lượng có thể lớn | Tăng rủi ro sao chép qua backup, artifact CI, hệ thống log hoặc volume lưu trữ |
-| Định dạng và mức độ chi tiết phụ thuộc OS, handler và cấu hình | Tên “crash dump” không bảo đảm tệp chứa mọi bộ nhớ, cũng không bảo đảm nó vô hại |
-| Có thể được thu thập tự động | Không thể chỉ kiểm tra thư mục ứng dụng rồi kết luận không có dump |
+| Generated when a process hits certain faults or by diagnostic tools | Neither user nor app necessarily saved secrets intentionally, yet data can still hit disk |
+| Can contain **heap, stack, and memory mappings** per dump policy | Not limited to the crashing line of code; previously handled passwords may linger in memory |
+| Can contain **bytes the application no longer considers in use** | Freeing an object does not mean all bytes were erased |
+| File size can be large | Increases copying risk via backups, CI artifacts, log systems, or storage volumes |
+| Format and granularity depend on OS, handler, and configuration | The name “crash dump” neither guarantees the file holds all memory nor guarantees it is harmless |
+| Can be collected automatically | Checking only the application directory is insufficient to conclude no dump exists |
 
-**Không phải mọi lần crash đều tạo core dump.** Hệ điều hành có thể không cho tạo, giới hạn kích thước, thay đổi định dạng, chuyển dữ liệu tới một handler hoặc thu thập một phần khác nhau. Ngược lại, một môi trường có thể tự tạo dump theo chính sách chẩn đoán ngay cả khi ứng dụng không chủ động mở tệp.
+**Not every crash generates a core dump.** The OS might disallow creation, cap size, alter the format, route data to a handler, or capture different subsets. Conversely, an environment may automatically generate a dump under diagnostic policies even if the application never explicitly opens a file.
 
-### Tại sao tệp phục vụ debug có thể trở thành dữ liệu nhạy cảm?
+### Why can a debugging file become sensitive data?
 
-Tại một thời điểm xử lý đăng nhập, tiến trình có thể đồng thời nắm:
+At a given instant during login handling, a process may simultaneously hold:
 
-- Mật khẩu ứng viên vừa nhận qua TLS đã được giải mã trong ứng dụng.
-- Bản sao chuỗi sau decode JSON, chuẩn hóa Unicode hoặc chuyển sang UTF-8.
-- Password verifier trong CSDL, gồm thuật toán, salt và tham số chi phí.
-- **Pepper** hoặc khóa HMAC nếu dịch vụ có cơ chế bảo vệ bổ sung và đang sử dụng nó.
-- Reset token, MFA challenge/secret, session token hoặc refresh token đang được tạo hoặc xác minh.
-- Credentials kết nối CSDL, secret manager và dịch vụ nội bộ.
-- Dữ liệu request, email, account ID, quyền truy cập, thông tin cấu hình và kết quả tra cứu.
+- The candidate password just received over TLS and decrypted inside the application.
+- String copies after JSON decoding, Unicode normalization, or UTF-8 conversion.
+- The password verifier from the DB, including algorithm, salt, and cost parameters.
+- **Pepper** or HMAC key if the service has an extra protection mechanism and is actively using it.
+- Reset tokens, MFA challenges/secrets, session tokens, or refresh tokens being minted or verified.
+- Connection credentials for databases, secret managers, and internal services.
+- Request data, emails, account IDs, access permissions, configuration info, and lookup results.
 
-Mức độ xuất hiện của từng dữ liệu phụ thuộc kiến trúc. **Không thể khẳng định một dump cụ thể chắc chắn chứa mật khẩu bản rõ** khi chưa điều tra; nhưng về threat model phải coi dump từ tiến trình xử lý xác thực là **có khả năng chứa secret**.
+How much of each appears depends on architecture. **You cannot assert a specific dump definitely contains plaintext passwords** without investigating; however, in your threat model, you must treat a dump from an authentication process as **potentially containing secrets**.
 
-## 2. Core dump khác log, stack trace và heap dump thế nào?
+## 2. How does a core dump differ from logs, stack traces, and heap dumps?
 
-Cần phân biệt các loại artifact để chọn chính sách bảo vệ đúng:
+Distinguish artifact types so you select the right protection policy:
 
-| Artifact | Thường chứa gì? | Nguy cơ |
+| Artifact | Usually contains? | Risk |
 | --- | --- | --- |
-| **Core dump** | Trạng thái bộ nhớ/CPU của tiến trình theo chính sách OS | Có thể chứa byte của mật khẩu, pepper, token trong heap/stack |
-| **Minidump / crash dump** | Tập con hoặc toàn bộ dữ liệu tiến trình tùy công cụ | Tùy loại dump có thể chứa vùng nhớ, biến hoặc chuỗi nhạy cảm |
-| **Heap dump** | Đối tượng và nội dung heap ở một runtime quản lý bộ nhớ | Chuỗi mật khẩu/token có thể còn trong các object hoặc buffer |
-| **Stack trace** | Đường gọi hàm, file/line và đôi khi giá trị tham số | Tài liệu chẩn đoán có thể lộ request body hoặc local variables nếu cấu hình thu thập |
-| **Application log** | Dữ liệu do code hoặc middleware ghi | Log request body/exception nhạy cảm có thể gây lộ secret dù không có dump |
-| **Memory snapshot / debugger capture** | Bộ nhớ được chụp bằng công cụ giám sát hoặc debug | Có thể tương đương hoặc rộng hơn core dump về dữ liệu bị lấy |
-| **Swap / hibernation image** | Trang bộ nhớ được hệ điều hành ghi vào vùng lưu trữ | Kênh lưu tạm bí mật khác với core dump, cần biện pháp bổ sung |
+| **Core dump** | Process memory/CPU state per OS policy | May contain bytes of passwords, peppers, tokens in heap/stack |
+| **Minidump / crash dump** | Subset or full process data depending on tool | Depending on dump type, may contain sensitive memory regions, variables, or strings |
+| **Heap dump** | Objects and heap contents in a managed-memory runtime | Password/token strings may remain in objects or buffers |
+| **Stack trace** | Call chain, file/line, and sometimes parameter values | Diagnostic records may leak request bodies or local variables if configured to capture them |
+| **Application log** | Data written by code or middleware | Logging sensitive request bodies/exceptions can leak secrets even without a dump |
+| **Memory snapshot / debugger capture** | Memory captured by monitoring or debugging tools | Can match or exceed a core dump in captured data |
+| **Swap / hibernation image** | Memory pages written by the OS to storage | Temporary secret storage channel distinct from core dumps; needs complementary controls |
 
-**Tắt core dump không tự tắt heap dump, APM chụp biến cục bộ, crash reporting của runtime, debugger do quản trị viên chạy hoặc swap.** Phải kiểm kê từng đường tạo artifact trong kiến trúc thực tế.
+**Disabling core dumps does not automatically disable heap dumps, APM local-variable capture, runtime crash reporting, admin-run debuggers, or swap.** You must inventory every artifact-generation path in your real architecture.
 
-Một stack trace không bao gồm toàn bộ RAM vẫn có thể nguy hiểm nếu logger tự chèn `password`, `Authorization` hoặc nội dung request. Ngược lại, một core dump có thể chứa nhiều dữ liệu hơn phần log thể hiện. Không nên xử lý các loại artifact này như tệp công khai chỉ vì chúng dùng để debug.
+A stack trace without full RAM can still be dangerous if the logger injects `password`, `Authorization`, or request contents. Conversely, a core dump can contain far more data than logs reveal. None of these artifacts should be treated as public files merely because they exist for debugging.
 
-## 3. Mô hình đe dọa: ai có thể đọc dump?
+## 3. Threat model: who can read dumps?
 
-Không phải chỉ kẻ tấn công bên ngoài mới là mối quan tâm. Một người hoặc dịch vụ được cấp quyền đọc artifact debug có thể vô tình có **quyền xem dữ liệu vượt quá mục đích công việc**.
+External attackers are not the only concern. A person or service granted access to debug artifacts may inadvertently gain **visibility beyond their job scope**.
 
-| Đối tượng/kênh | Kịch bản rủi ro | Lớp bảo vệ phù hợp |
+| Actor/channel | Risk scenario | Appropriate defensive layer |
 | --- | --- | --- |
-| Người truy cập host/volume không đúng quyền | Đọc tệp core ở thư mục chia sẻ hoặc volume lưu lâu | Quyền filesystem, phân tách tài khoản, bảo vệ host |
-| Hệ thống crash reporting SaaS | Tự upload dump có mật khẩu hoặc khóa | Cấu hình thu thập, lọc dữ liệu, thỏa thuận xử lý dữ liệu và giới hạn retention |
-| CI/CD và artifact pipeline | Tải dump lên artifact lưu lâu hoặc đính kèm ticket | Loại khỏi artifact mặc định, kiểm soát upload và truy cập |
-| Backup và snapshot disk | Sao chép tệp dump chưa được xử lý | Chính sách backup/retention và mã hóa phù hợp |
-| Nhân viên hỗ trợ hoặc nhà thầu | Nhận tệp dump để điều tra bug | Tối thiểu quyền, phê duyệt, kiểm kê và kênh chia sẻ an toàn |
-| Container/orchestrator | Dump nằm trên host hoặc trong volume ngoài dự kiến | Hiểu cấu hình host, pod, runtime và đường ghi |
-| Đối thủ có quyền truy cập host cao | Thu thập dump hoặc chụp RAM trực tiếp | Harden host, phân quyền, giám sát; chấp nhận giới hạn khi OS đã bị chiếm |
+| Unauthorized host/volume user | Reading core files in shared directories or long-lived volumes | Filesystem permissions, account separation, host hardening |
+| SaaS crash reporting system | Auto-uploading dumps containing passwords or keys | Collection configuration, filtering, data processing agreements, and retention limits |
+| CI/CD and artifact pipelines | Uploading dumps as long-lived artifacts or attaching to tickets | Exclude from default artifacts; control uploads and access |
+| Backups and disk snapshots | Copying unhandled dump files | Appropriate backup/retention policies and encryption |
+| Support staff or contractors | Receiving dump files to investigate bugs | Least privilege, approvals, inventory, and secure sharing channels |
+| Container/orchestrator | Dumps landing on the host or unexpected volumes | Understand host, pod, runtime, and write-path configuration |
+| Adversary with high host privileges | Collecting dumps or directly capturing RAM | Harden host, restrict privileges, monitor; accept limits once OS is compromised |
 
-Nếu **host hoặc kernel có đặc quyền cao đã bị chiếm**, cấu hình tắt core dump không thể bảo đảm đối thủ không đọc được RAM bằng những con đường khác. Core dump hardening là **defense in depth**, không thay thế bảo mật host, quản lý đặc quyền hoặc tách secret ở nơi được thiết kế.
+If the **host or high-privilege kernel is already compromised**, disabling core dumps cannot guarantee an adversary cannot read RAM via other paths. Core dump hardening is **defense in depth**, not a substitute for host security, privilege management, or isolating secrets by design.
 
-## 4. Vì sao password hashing không giải quyết nguy cơ này?
+## 4. Why does password hashing not solve this risk?
 
-Password hashing là biện pháp bảo vệ **bản ghi lưu lâu dài**. Khi người dùng đăng nhập, ứng dụng vẫn cần xử lý mật khẩu ứng viên:
+Password hashing protects **long-term stored records**. When a user logs in, the application still must process the candidate password:
 
 ```mermaid
 flowchart TD
-    A[Người dùng gửi mật khẩu qua TLS] --> B[Request parser giữ password trong RAM]
-    B --> C[Chính sách encoding và giới hạn đầu vào]
-    C --> D[Thư viện Argon2id / bcrypt / scrypt / PBKDF2]
-    E[(DB lưu verifier: salt + cost + hash)] --> D
-    F[Secret manager nếu có pepper] --> D
-    D --> G[Khớp hoặc không khớp]
-    H[Tiến trình crash hoặc bị chụp bộ nhớ] -. Có thể xảy ra .-> B
-    H -. Có thể xảy ra .-> D
-    H --> I[(Core/crash dump ngoài kho dữ liệu tài khoản)]
-    I --> J[Phải bảo vệ quyền, lưu giữ và phân phối]
+    A[User sends password over TLS] --> B[Request parser holds password in RAM]
+    B --> C[Encoding policy and input limits]
+    C --> D[Argon2id / bcrypt / scrypt / PBKDF2 library]
+    E[(DB stores verifier: salt + cost + hash)] --> D
+    F[Secret manager if pepper used] --> D
+    D --> G[Match or mismatch]
+    H[Process crashes or memory captured] -. Can occur .-> B
+    H -. Can occur .-> D
+    H --> I[(Core/crash dump outside credential store)]
+    I --> J[Must protect permissions, retention, and distribution]
 ```
 
-**Lưu ý:** Argon2id có tham số memory cost, ví dụ `m=65536` KiB ≈ **64 MiB** vùng làm việc theo cấu hình, nhưng không có nghĩa 64 MiB đó là mật khẩu bản rõ. Rủi ro thực tế đến từ **mọi vùng nhớ mà ứng dụng hoặc thư viện đang/đã sử dụng**. Không suy ra rằng tăng memory cost khiến password luôn xuất hiện rõ hơn trong core dump; cũng không dựa vào password hashing để xóa mọi bản sao mật khẩu ứng viên khỏi RAM.
+**Note:** Argon2id has a memory cost parameter, e.g. `m=65536` KiB ≈ **64 MiB** of configured workspace, which does not mean those 64 MiB are plaintext password. The real risk comes from **all memory regions the application or library uses or used**. Do not infer that raising memory cost always makes the password appear more clearly in core dumps; nor rely on password hashing to scrub all candidate password copies from RAM.
 
-### Phân biệt từng bí mật
+### Distinguishing each secret
 
-| Dữ liệu trong RAM | Có cần giữ bí mật không? | Nếu dump bị lộ thì sao? |
+| Data in RAM | Must be kept secret? | What if the dump leaks? |
 | --- | --- | --- |
-| Mật khẩu người dùng vừa nhập | **Có** | Có thể dùng để truy cập tài khoản, đặc biệt nếu đang được tái sử dụng |
-| Salt của password hash | **Không cần bí mật** | Salt lộ không phá vỡ giả định bảo mật của password hashing |
-| Password verifier Argon2id/bcrypt/scrypt/PBKDF2 | Nhạy cảm, dù không phải plaintext | Có thể bị đối thủ thử đoán ngoại tuyến nếu lấy được |
-| Pepper/khóa HMAC bí mật | **Rất nhạy cảm**, thường dùng chung nhiều tài khoản | Có thể làm mất lớp bảo vệ bổ sung, khó luân chuyển nếu thiết kế chưa có kế hoạch |
-| Reset token còn hạn | **Có**, thường dùng một lần | Có thể giúp chiếm tài khoản nếu token chưa bị tiêu thụ/thu hồi |
-| Session/refresh token | **Có** | Có thể cho phép tiếp tục truy cập mà không biết mật khẩu |
-| Mã OTP/MFA seed | **Có** hoặc nhạy cảm theo vòng đời | Có thể ảnh hưởng yếu tố xác thực bổ sung |
-| Tham số `m/t/p`, cost, phiên bản thuật toán | Thường không phải secret | Cần lưu để verify; không xem việc giấu thông số là lớp bảo vệ |
+| User-entered password | **Yes** | Can be used to access the account, especially if reused elsewhere |
+| Password hash salt | **Does not need secrecy** | Exposed salt does not break password-hashing security assumptions |
+| Argon2id/bcrypt/scrypt/PBKDF2 password verifier | Sensitive, even though not plaintext | Can be subjected to offline guessing by an adversary |
+| Secret pepper/HMAC key | **Highly sensitive**, often shared across many accounts | Can negate the extra protection layer; hard to rotate if unplanned |
+| Valid reset token | **Yes**, typically single-use | Can enable account takeover if unconsumed/unrevoked |
+| Session/refresh token | **Yes** | Can allow continued access without knowing the password |
+| OTP code/MFA seed | **Yes** or lifecycle-sensitive | Can undermine the second authentication factor |
+| `m/t/p` parameters, cost, algorithm version | Usually not secret | Required for verification; do not treat hiding parameters as a security layer |
 
-Từ góc độ ứng phó sự cố, **dump chứa chỉ verifier** và **dump có khả năng chứa plaintext password hoặc pepper** có mức độ rủi ro và hành động khắc phục khác nhau. Đừng tự kết luận “đã dùng Argon2id nên dump là an toàn”.
+From an incident-response perspective, **a dump containing only verifiers** and **a dump potentially containing plaintext passwords or peppers** carry different severity and remediation actions. Never conclude “we used Argon2id so the dump is safe.”
 
-## 5. Khi nào core dump được tạo và đi về đâu?
+## 5. When is a core dump created and where does it go?
 
-Trên Linux, các cơ chế tạo dump có thể liên quan đến:
+On Linux, dump generation mechanisms can involve:
 
-- Giới hạn tài nguyên của tiến trình, như `RLIMIT_CORE`.
-- Cấu hình kernel/handler được chọn cho core dump, ví dụ `kernel.core_pattern`.
-- Dịch vụ xử lý dump của hệ điều hành, chẳng hạn **systemd-coredump** trên những hệ thống sử dụng systemd và bật tính năng đó.
-- Thuộc tính *dumpable* và chính sách bảo mật liên quan tới tiến trình.
-- Quyền truy cập filesystem, nơi lưu trữ, dung lượng và cơ chế dọn dẹp.
-- Những công cụ tự phát hành dump khác với đường crash thông thường.
+- Process resource limits, such as `RLIMIT_CORE`.
+- Kernel/handler settings chosen for core dumps, e.g., `kernel.core_pattern`.
+- OS dump-handling services, such as **systemd-coredump** on systems running systemd with that feature enabled.
+- The process *dumpable* attribute and related security policies.
+- Filesystem permissions, storage location, disk capacity, and cleanup mechanisms.
+- Tools that emit dumps outside the normal crash path.
 
-**Một lệnh trong shell không định nghĩa toàn bộ chính sách host.** Tệp dump có thể được ghi trong thư mục chạy ứng dụng, nơi lưu của hệ điều hành hoặc dịch vụ tiếp nhận tùy cấu hình. Với container, kernel và handler của **host** có thể quyết định cách xử lý, thay vì chỉ thư mục bên trong container.
+**A single shell command does not define the entire host policy.** Dump files may be written to the application working directory, an OS storage location, or an ingestion service depending on configuration. With containers, the **host's** kernel and handler can govern handling rather than just directories inside the container.
 
-### Các câu hỏi vận hành cần trả lời
+### Operational questions to answer
 
-1. Khi tiến trình xác thực crash theo cách kích hoạt core, hệ điều hành có tạo artifact không?
-2. Nếu có, **file/stream đi đâu**, ai đọc được và có tự động upload không?
-3. Artifact có được mã hóa khi lưu/truyền, giới hạn quyền và đặt thời hạn giữ không?
-4. Tệp có vào snapshot backup, ticket hỗ trợ, pipeline CI hay hệ thống dữ liệu phân tích không?
-5. Với các host/pod khác nhau, có chính sách giống nhau không?
-6. Khi cần điều tra sự cố nghiêm trọng, ai phê duyệt việc tạo dump đầy đủ và cách hủy artifact?
+1. When the authentication process crashes in a core-triggering way, does the OS create an artifact?
+2. If so, **where does the file/stream go**, who can read it, and is it auto-uploaded?
+3. Is the artifact encrypted at rest/in transit, access-restricted, and given a retention limit?
+4. Does the file enter backup snapshots, support tickets, CI pipelines, or analytics systems?
+5. Across different hosts/pods, is the policy identical?
+6. When investigating a critical incident, who approves full dump creation and how is the artifact destroyed?
 
-Chỉ trả lời “chúng tôi không thấy tệp `core` trong thư mục dự án” **không đủ** để chứng minh dump đã bị tắt.
+Merely answering “we didn't see a `core` file in the project folder” **is not enough** to prove dumps are disabled.
 
-## 6. Linux: nhiều lớp kiểm soát core dump
+## 6. Linux: multi-layer core dump controls
 
-Ở dịch vụ xác thực production, một chính sách thường hợp lý là **không tạo hoặc không lưu core dump chứa toàn bộ bộ nhớ theo mặc định**, trừ khi có nhu cầu chẩn đoán đặc biệt đã được kiểm soát. Cần xác minh với hệ điều hành và phiên bản thật.
+In a production authentication service, a sensible default policy is **not creating or storing core dumps containing full memory**, unless an explicit, controlled diagnostic need arises. Always verify against your actual OS and version.
 
-### Lớp 1 — Giới hạn `RLIMIT_CORE` của tiến trình
+### Layer 1 — Process `RLIMIT_CORE` limit
 
-Một shell có thể đặt giới hạn core cho tiến trình con:
+A shell can set a core limit for child processes:
 
 ```bash
-# Ví dụ shell Unix: áp dụng cho shell hiện tại và tiến trình con.
+# Unix shell example: applies to current shell and child processes.
 ulimit -c 0
 exec ./authentication-service
 ```
 
-Với service do **systemd** quản lý, có thể cấu hình resource limit ở unit:
+For services managed by **systemd**, you can configure the resource limit in the unit file:
 
 ```ini
 [Service]
 LimitCORE=0
 ```
 
-**Lưu ý quan trọng:** `RLIMIT_CORE=0` và `ulimit -c 0` **không phải cam kết tuyệt đối**. Trên Linux, khi `core_pattern` chuyển dump qua một **pipe tới chương trình xử lý**, giới hạn `RLIMIT_CORE` có thể không giới hạn đường xử lý dump đó. Vì thế, phải kiểm tra cả chính sách handler và đường lưu trữ ở cấp host.
+**Important note:** `RLIMIT_CORE=0` and `ulimit -c 0` **are not absolute guarantees**. On Linux, when `core_pattern` routes dumps via a **pipe to a handler program**, `RLIMIT_CORE` may not prevent that dump handler path from running. Therefore, verify both handler policies and host-level storage paths.
 
-Ngoài ra, một cấu hình `ulimit` trong terminal của kỹ sư **không nhất thiết áp dụng cho service đã chạy**, các worker do một supervisor khác tạo hoặc pod được khởi động bởi orchestrator.
+Additionally, an engineer's interactive `ulimit` setting in a terminal **does not necessarily apply to running services**, workers spawned by another supervisor, or pods launched by an orchestrator.
 
-### Lớp 2 — Cấu hình handler và chính sách lưu trữ
+### Layer 2 — Handler configuration and storage policy
 
-Trên một số máy Linux dùng `systemd-coredump`, admin có thể cấu hình chính sách trong `coredump.conf`:
+On some Linux machines using `systemd-coredump`, admins can configure policy in `coredump.conf`:
 
 ```ini
-# Ví dụ cấu hình cấp hệ thống, cần kiểm tra theo OS/systemd đang dùng.
+# System-wide config example; verify for your actual OS/systemd version.
 [Coredump]
 Storage=none
 ProcessSizeMax=0
 ```
 
-Trong các phiên bản systemd hỗ trợ các tùy chọn này, việc chỉ chọn `Storage=none` **không nhất thiết ngăn hoàn toàn quá trình xử lý tạm thời**. Kết hợp `ProcessSizeMax=0` thường được dùng để vô hiệu hóa xử lý payload của coredump, nhưng vẫn có thể còn metadata/log sự kiện. Cần xác minh cấu hình thực có hiệu lực, phiên bản phần mềm, quy trình reload/restart và sự khác biệt giữa các host.
+In systemd versions supporting these options, setting only `Storage=none` **does not necessarily prevent all temporary processing**. Combining it with `ProcessSizeMax=0` is commonly used to disable coredump payload handling, though metadata/event logs may still appear. Verify active effective config, software versions, reload/restart procedures, and host differences.
 
-**Đây là ví dụ chính sách, không phải lệnh yêu cầu áp dụng ngay trên máy thật.** Tắt xử lý dump toàn host có thể ảnh hưởng các dịch vụ khác và khả năng gỡ lỗi sự cố. Thay đổi phải do đội quản trị phê duyệt, kiểm thử rồi triển khai theo phạm vi phù hợp.
+**This is a policy example, not a command to apply blindly to live machines.** Disabling dump handling host-wide can affect other services and outage debugging. Changes must be approved by operations, tested, and rolled out within an appropriate scope.
 
-### Lớp 3 — Thuộc tính dumpable của tiến trình
+### Layer 3 — Process dumpable attribute
 
-Trên Linux, ứng dụng native có thể sử dụng `prctl(PR_SET_DUMPABLE, 0)` để đặt tiến trình không dumpable theo chính sách kernel. Đây có thể là một lớp kiểm soát bổ sung, đồng thời tác động đến một số đường truy cập kiểu debug/`ptrace`.
+On Linux, native applications can call `prctl(PR_SET_DUMPABLE, 0)` to mark the process non-dumpable under kernel policy. This acts as an additional control layer while also affecting certain debug/`ptrace` access paths.
 
-Không áp dụng nó tùy tiện như một “công tắc vạn năng”: nó có **giới hạn phụ thuộc kernel/privilege**, có thể ảnh hưởng profiler/debugger và không ngăn được mọi cách một thành phần có đặc quyền cao thu thập bộ nhớ. Cần kiểm thử trên đúng kernel, runtime và chính sách vận hành.
+Do not apply it indiscriminately as a “silver bullet”: it has **kernel/privilege-dependent limits**, can affect profilers/debuggers, and cannot stop every mechanism by which a highly privileged component collects memory. Test on the exact kernel, runtime, and operational policy.
 
-### Lớp 4 — Quyền truy cập và thời hạn lưu
+### Layer 4 — Access control and retention limits
 
-Ngay cả khi dump được cho phép trong một môi trường hạn chế:
+Even when dumps are permitted in a restricted environment:
 
-- Chỉ danh tính điều tra được phê duyệt có quyền đọc.
-- Không dùng thư mục public, volume nhiều tenant hoặc artifact CI mặc định.
-- Mã hóa khi lưu/truyền theo chính sách, bảo vệ khóa truy cập và ghi audit.
-- Có cơ chế đánh dấu **artifact nhạy cảm**, hết hạn, dọn dẹp và kiểm tra bản backup.
-- Không đồng bộ tự động dump chứa secret tới dịch vụ của bên thứ ba chỉ vì “để tiện debug”.
+- Only approved investigative identities may read them.
+- Never use public folders, multi-tenant volumes, or default CI artifacts.
+- Encrypt at rest/in transit per policy, protect access keys, and log audits.
+- Label **sensitive artifacts**, enforce expiration, cleanup, and check backups.
+- Never auto-sync dumps containing secrets to third-party services just “for easy debugging.”
 
-## 7. Python: đặt giới hạn ở đầu vòng đời tiến trình
+## 7. Python: setting limits early in the process lifecycle
 
-Trong Python trên các hệ Unix hỗ trợ module `resource`, có thể đặt `RLIMIT_CORE` ngay khi service khởi tạo, **trước khi nhận request hoặc nạp bí mật**:
+In Python on Unix systems supporting the `resource` module, `RLIMIT_CORE` can be set at service startup, **before accepting requests or loading secrets**:
 
 ```python
 def restrict_core_dumps_for_process() -> None:
-    """Lớp kiểm soát bổ sung trên các hệ Unix có resource."""
+    """Additional control layer on Unix systems with resource module."""
     try:
         import resource
     except ImportError as exc:
@@ -203,8 +203,8 @@ def restrict_core_dumps_for_process() -> None:
     if not hasattr(resource, "RLIMIT_CORE"):
         raise RuntimeError("RLIMIT_CORE is unavailable")
 
-    # Giảm cả soft và hard limit cho tiến trình hiện tại.
-    # Không thay thế chính sách handler/host, đặc biệt với pipe.
+    # Lower both soft and hard limits for the current process.
+    # Does not replace handler/host policy, especially with pipes.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
@@ -213,139 +213,139 @@ def restrict_core_dumps_for_process() -> None:
 
 
 if __name__ == "__main__":
-    # Gọi trong phần khởi tạo, trước khi service nhận mật khẩu,
-    # nạp pepper hoặc khởi động workers nếu phù hợp kiến trúc.
+    # Call during startup, before the service receives passwords,
+    # loads pepper, or spawns workers if architecture fits.
     restrict_core_dumps_for_process()
-    # start_authentication_service()  # Tích hợp bởi sản phẩm thực
+    # start_authentication_service()  # Integrated by actual product
 ```
 
-Đây là **mã minh họa riêng cho Unix**, không chạy như thế trên Windows. Nó cũng không đồng nghĩa toàn bộ nền tảng đã tắt dump: handler qua pipe, agent giám sát, công cụ debug, heap dump runtime và crash reporting riêng có thể có đường thu thập khác.
+This is **Unix-specific illustrative code** and will not run as-is on Windows. Nor does it mean the entire platform disabled dumps: piped handlers, monitoring agents, debug tools, runtime heap dumps, and custom crash reporting may have separate collection paths.
 
-Trong production, lựa chọn cần là **cấu hình phù hợp ở launcher/service manager và kiểm tra có hiệu lực**, không chỉ thêm một hàm vào mã. Nếu nhiều worker được khởi tạo theo các đường khác nhau, hãy kiểm tra giới hạn và chính sách trong từng loại tiến trình.
+In production, the right approach is **proper configuration in the launcher/service manager and verifying it takes effect**, rather than relying solely on a function in code. If multiple workers spawn along different paths, check limits and policies in every process type.
 
-**Không thử crash một tiến trình production để xem dump có xuất hiện không.** Việc mô phỏng lỗi có thể làm mất phiên, ngắt dịch vụ và tạo chính artifact nhạy cảm đang muốn tránh. Chỉ kiểm thử crash trên staging hoặc tiến trình giả không nạp secret với sự cho phép phù hợp.
+**Never try crashing a production process to see if a dump appears.** Fault injection can drop sessions, disrupt availability, and create the very sensitive artifact you want to avoid. Test crash behavior only on staging or dummy processes loading no real secrets, with proper authorization.
 
-## 8. Windows, macOS và môi trường không dùng Linux
+## 8. Windows, macOS, and non-Linux environments
 
-Không nên lấy lệnh `ulimit` làm chính sách chung cho mọi nền tảng.
+Do not treat `ulimit` as a universal policy across platforms.
 
-| Nền tảng | Cơ chế cần kiểm kê | Hành động quản lý |
+| Platform | Mechanisms to inventory | Management actions |
 | --- | --- | --- |
-| **Windows** | Windows Error Reporting (WER), LocalDumps, debugger và loại minidump/full dump | Kiểm tra chính sách WER/crash collection, đường lưu, ACL, retention và cấu hình công cụ hỗ trợ |
-| **macOS** | Báo cáo crash/diagnostic, công cụ debug và core dump nếu được bật theo cấu hình | Phân biệt crash report chứa metadata/stack với full memory dump; kiểm tra quyền và đường thu thập |
-| **Linux truyền thống** | `RLIMIT_CORE`, `core_pattern`, thuộc tính dumpable, dump filter và filesystem | Kiểm tra cả tiến trình và host |
-| **Linux có systemd-coredump** | Handler, `Storage`, `ProcessSizeMax`, journal/metadata và retention | Đánh giá payload và metadata, không chỉ tệp tại thư mục ứng dụng |
-| **Runtime quản lý bộ nhớ** | Heap dump, profiler, diagnostic endpoint, APM snapshot | Hạn chế capture và xuất dữ liệu nhạy cảm ở tầng runtime |
+| **Windows** | Windows Error Reporting (WER), LocalDumps, debuggers, and minidump/full dump types | Audit WER/crash collection policies, storage paths, ACLs, retention, and support tool settings |
+| **macOS** | Crash/diagnostic reports, debug tools, and core dumps if enabled by configuration | Distinguish crash reports holding metadata/stacks from full memory dumps; verify permissions and collection paths |
+| **Traditional Linux** | `RLIMIT_CORE`, `core_pattern`, dumpable attribute, dump filters, and filesystem | Inspect both process and host |
+| **Linux with systemd-coredump** | Handler, `Storage`, `ProcessSizeMax`, journal/metadata, and retention | Evaluate payloads and metadata, not just files in the app directory |
+| **Managed-memory runtimes** | Heap dumps, profilers, diagnostic endpoints, APM snapshots | Restrict capture and export of sensitive data at runtime layer |
 
-Một **Windows minidump** có thể được cấu hình để giữ ít dữ liệu hơn full dump, nhưng tên “mini” **không chứng minh nó không chứa secret**. Trên macOS, nhiều báo cáo crash tiêu chuẩn tập trung vào stack/metadata hơn là ảnh chụp toàn RAM; không nên gọi mọi file `.crash`/`.ips` là full core dump. Cần xem cơ chế tạo artifact thực tế.
+A **Windows minidump** can be configured to hold less data than a full dump, yet the label “mini” **does not prove it contains no secrets**. On macOS, many standard crash reports focus on stacks/metadata rather than full RAM snapshots; do not label every `.crash`/`.ips` file a full core dump. Inspect the actual artifact-generation mechanism.
 
-Trong mọi trường hợp, mặc định nên **thu thập chẩn đoán tối thiểu đủ sửa lỗi**. Khi cần bản dump đầy đủ, hãy sử dụng quy trình ngoại lệ có phê duyệt, phạm vi thu thập hẹp và hết hạn sớm.
+In all cases, the default should be **collecting minimal diagnostics sufficient to fix bugs**. When a full dump is necessary, use an approved exception workflow with narrow scope and early expiration.
 
-## 9. Container, Kubernetes và serverless: host vẫn quan trọng
+## 9. Containers, Kubernetes, and serverless: the host still matters
 
-Một ứng dụng có thể chạy trong container, nhưng hành vi dump thường chịu ảnh hưởng của **kernel/handler trên host** và cấu hình runtime.
+An application may run in a container, yet dump behavior is often governed by the **host kernel/handler** and runtime configuration.
 
-### Những giả định dễ sai
+### Easy-to-make false assumptions
 
-- “Container không có quyền ghi vào thư mục hiện tại nên không thể có core dump.” Dump vẫn có thể được xử lý ở **host** hoặc bởi agent có quyền phù hợp.
-- “Mỗi pod có `ulimit -c 0` nên mọi crash collector đã tắt.” Cần kiểm tra handler qua pipe và công cụ chẩn đoán khác.
-- “Chỉ xóa file trong container là đã xóa bản dump.” Có thể còn bản sao trong volume, node, backup hoặc hệ thống giám sát.
-- “Kubernetes có một trường `securityContext` chuẩn để bật/tắt `ulimit` cho mọi runtime.” Không nên giả định có một field phổ quát như vậy; cần hiểu runtime/container launcher, OS và cách pod được tạo.
-- “Serverless tự bảo vệ mọi secret trong RAM.” Nhà cung cấp quản lý nhiều lớp hạ tầng, nhưng ứng dụng vẫn chịu trách nhiệm về request logging, lỗi SDK và secret lifecycle.
+- “The container lacks write permission to its working directory, so no core dump can exist.” Dumps can still be handled on the **host** or by a suitably privileged agent.
+- “Each pod has `ulimit -c 0`, so all crash collectors are off.” You must verify piped handlers and other diagnostic tools.
+- “Deleting the file inside the container removes the dump.” Copies may remain on volumes, nodes, backups, or monitoring systems.
+- “Kubernetes has one standard `securityContext` field to toggle `ulimit` for every runtime.” Do not assume such a universal field exists; understand your runtime/container launcher, OS, and how pods are created.
+- “Serverless automatically protects all secrets in RAM.” Providers manage many infrastructure layers, yet applications remain responsible for request logging, SDK behavior, and secret lifecycles.
 
-### Checklist khi triển khai nhiều node
+### Multi-node deployment checklist
 
-1. Xác định loại service: container đơn, Docker/Kubernetes, VM, serverless hay một kết hợp.
-2. Kiểm tra process limit, quyền chạy, kernel policy và **core handler của host**.
-3. Kiểm kê quyền ghi/đọc của container, host path, volume và scratch storage.
-4. Kiểm tra agent thu thập crash/APM, quyền upload và nơi lưu artifact.
-5. Kiểm tra trường hợp pod restart, node reboot, autoscale và rollout mới.
-6. Đánh giá chính sách các node pool khác nhau; không suy một pod cho toàn cụm.
-7. Giữ log và metric không chứa password/pepper/token, kể cả khi không có dump.
+1. Identify deployment type: standalone container, Docker/Kubernetes, VM, serverless, or hybrid.
+2. Check process limits, execution privileges, kernel policy, and the **host core handler**.
+3. Inventory read/write permissions of containers, host paths, volumes, and scratch storage.
+4. Inspect crash/APM collection agents, upload permissions, and artifact destinations.
+5. Check behavior across pod restarts, node reboots, autoscaling, and rollouts.
+6. Audit policies across distinct node pools; never extrapolate one pod to the whole cluster.
+7. Keep logs and metrics free of passwords/peppers/tokens, even without dumps.
 
-Nếu cần debug một lỗi native chỉ xuất hiện trên production, cân nhắc **môi trường tái hiện dùng dữ liệu giả**, sampling chẩn đoán tối thiểu và debug được phê duyệt thay vì bật full dump rộng rãi cho mọi request.
+When debugging a native bug reproducible only in production, consider a **reproduction environment with synthetic data**, minimal diagnostic sampling, and approved debugging rather than enabling broad full dumps across all requests.
 
-## 10. Vòng đời mật khẩu trong RAM: các bản sao xuất hiện ở đâu?
+## 10. Password lifecycle in RAM: where do copies arise?
 
-Một password có thể đi qua nhiều lớp trước khi Argon2id bắt đầu tính toán:
+A password may pass through several layers before Argon2id starts computing:
 
 ```mermaid
 flowchart TD
     A[HTTP/TLS stack] --> B[Request body / buffer]
-    B --> C[Parser JSON/form]
-    C --> D[Chuỗi mật khẩu trong runtime]
-    D --> E[Unicode/UTF-8 conversion nếu có]
+    B --> C[JSON/form parser]
+    C --> D[Password string in runtime]
+    D --> E[Unicode/UTF-8 conversion if any]
     E --> F[FFI/native KDF library]
-    F --> G[Verify và trả kết quả]
-    B -. Có thể còn byte cũ .-> H[Crash/heap dump]
-    C -. Có thể còn bản sao .-> H
-    D -. Có thể còn bản sao .-> H
-    E -. Có thể còn buffer .-> H
-    F -. Có thể còn vùng nhớ .-> H
-    G --> I[Không log password hay buffer]
+    F --> G[Verify and return result]
+    B -. Old bytes may remain .-> H[Crash/heap dump]
+    C -. Copies may remain .-> H
+    D -. Copies may remain .-> H
+    E -. Buffers may remain .-> H
+    F -. Memory regions may remain .-> H
+    G --> I[Do not log password or buffers]
 ```
 
-Không phải tất cả các bản sao đều chắc chắn tồn tại trong mọi framework. Mục đích của sơ đồ là chỉ ra **đường có thể tạo hoặc giữ bản sao không chủ ý**, ngay cả khi code nghiệp vụ chỉ dùng một biến tên `password`.
+Not every copy is guaranteed to exist in every framework. The diagram shows **paths that can unintentionally create or retain copies**, even if business code only declares one variable named `password`.
 
-### Những nguồn nhân bản thường bị bỏ sót
+### Commonly missed duplication sources
 
-| Hành vi | Vấn đề |
+| Behavior | Issue |
 | --- | --- |
-| Parse JSON body thành object mới | Dữ liệu ban đầu và chuỗi đã parse có thể cùng tồn tại |
-| Normalize Unicode hoặc encode UTF-8 | Có thể tạo một chuỗi/byte buffer mới |
-| Chuyển dữ liệu từ ngôn ngữ quản lý bộ nhớ sang thư viện native | FFI có thể sao chép hoặc pin buffer tùy binding |
-| Log request body khi HTTP 401/500 | Secret đi từ RAM sang log thường còn lâu hơn |
-| Gắn request context vào exception | Error reporter có thể thu thập local variables và headers |
-| Đưa job verify vào queue có lưu bền | Mật khẩu có thể thành dữ liệu ở broker/disk |
-| Cache toàn response hoặc trace span | Thông tin nhạy cảm có thể bị sao chép sang hệ thống khác |
+| Parsing JSON body into a new object | Raw data and parsed string can coexist |
+| Unicode normalization or UTF-8 encoding | May allocate a new string/byte buffer |
+| Crossing from managed language to native library | FFI may copy or pin buffers depending on bindings |
+| Logging request body on HTTP 401/500 | Secret moves from RAM to logs, which persist far longer |
+| Attaching request context to exceptions | Error reporters may collect local variables and headers |
+| Putting verify jobs onto durable queues | Password can end up persisted in broker/disk |
+| Caching whole responses or trace spans | Sensitive info can be replicated to external systems |
 
-**Đổi biến `password = None` không đủ để khẳng định mọi byte đã bị xóa**. Với ngôn ngữ sử dụng chuỗi immutable và garbage collector như Python/Java/JavaScript, có thể còn bản sao trong object, buffer, stack native hoặc vùng nhớ chưa được tái sử dụng.
+**Setting `password = None` is not enough to claim all bytes were erased.** In languages with immutable strings and garbage collectors like Python/Java/JavaScript, copies can persist in objects, buffers, native stacks, or unreclaimed memory.
 
-## 11. Giảm thời gian tồn tại của secret trong ứng dụng
+## 11. Reducing secret lifetime in the application
 
-Biện pháp ứng dụng thường có hiệu quả nhất khi **ngăn tạo thêm bản sao** và **rút ngắn phạm vi giữ bí mật**.
+Application-level measures are usually most effective when **preventing extra copies** and **shortening secret-holding scope**.
 
-1. Chỉ đọc mật khẩu ở endpoint và bước xử lý thực sự cần. Không đưa vào context dùng chung của cả request nếu không cần.
-2. Kiểm tra kích thước byte/encoding trước khi chạy KDF; không lưu bản sao mật khẩu đã chuẩn hóa để tái sử dụng về sau.
-3. Gọi hàm `verify` của thư viện password hashing uy tín, không tự triển khai Argon2id/bcrypt/scrypt/PBKDF2.
-4. Không truyền raw password qua queue, event bus hoặc worker job được lưu bền. Nếu phải chạy KDF ở executor, dùng cơ chế thực thi trong cùng ranh giới tin cậy với thời gian sống tối thiểu.
-5. Không giữ mật khẩu để “rehash bất đồng bộ” sau khi request đã kết thúc. Chỉ rehash khi có mật khẩu ứng viên trong một lần xác minh hợp lệ hoặc yêu cầu đặt lại mật khẩu.
-6. Pepper nên được quản lý bởi secret manager/HSM và có **quy trình phân quyền/luân chuyển**; không tự ghi vào log hoặc biến môi trường nếu có giải pháp quản lý phù hợp hơn.
-7. Với token reset, tạo entropy cao, chỉ lưu digest theo thiết kế, giới hạn TTL và một lần sử dụng; không in token đầy đủ vào trace.
-8. Khi xảy ra exception, trả lỗi dịch vụ phù hợp mà không đính kèm secret hoặc nội dung request.
+1. Read the password only at the endpoint and step that strictly need it. Avoid placing it in request-wide shared contexts unnecessarily.
+2. Validate byte size/encoding before running the KDF; never store a normalized copy of the password for later reuse.
+3. Call `verify` from a reputable password hashing library; never implement Argon2id/bcrypt/scrypt/PBKDF2 yourself.
+4. Never pass raw passwords through durable queues, event buses, or persisted worker jobs. If offloading KDF to an executor, run inside the same trust boundary with minimal lifetime.
+5. Never retain passwords for “asynchronous rehashing” after the request completes. Rehash only when a candidate password is present during a valid verification or password-reset request.
+6. Peppers should be managed by a secret manager/HSM with **access-control and rotation workflows**; avoid logging or environment variables where better secret management exists.
+7. For reset tokens, use high entropy, store only digests per design, enforce TTL and single-use; never print full tokens into traces.
+8. When exceptions occur, return appropriate service errors without attaching secrets or request payloads.
 
-**Không thể xóa hoàn toàn mọi dữ liệu nhạy cảm chỉ bằng quy tắc coding style.** Dịch vụ thực còn cần cấu hình OS, crash reporter, quyền truy cập và retention.
+**Coding style rules alone cannot completely scrub all sensitive data.** Real services still require OS configuration, crash reporter settings, access controls, and retention policies.
 
-### Mật khẩu ứng viên và pepper có mức độ khác nhau
+### Candidate passwords and peppers have different lifespans
 
-Password user nhập thường cần tồn tại rất ngắn; pepper có thể được giữ trong bộ nhớ lâu hơn để tránh gọi secret manager cho mỗi lượt xác minh. Nhưng cache pepper kéo dài làm tăng phạm vi ảnh hưởng của dump. Cần chọn **thời hạn cache, phạm vi tiến trình, quyền truy cập và kế hoạch xoay khóa** theo mô hình đe dọa, SLO và khả năng phục hồi.
+User-entered passwords generally need to exist very briefly; peppers may remain in memory longer to avoid calling the secret manager on every verification. However, extended pepper caching expands the blast radius of a dump. Choose **cache duration, process scope, permissions, and key-rotation plans** according to your threat model, SLOs, and recovery capability.
 
-**Không tự bỏ pepper khi secret manager không sẵn sàng** để giữ đăng nhập hoạt động. Một lỗi secret manager là tình huống xác minh không thể hoàn tất, không phải bằng chứng mật khẩu sai.
+**Never drop the pepper when the secret manager is unavailable** just to keep logins working. A secret manager failure means verification cannot complete, not proof of a wrong password.
 
-## 12. Xóa bộ nhớ và vùng không đưa vào dump: có lợi nhưng có giới hạn
+## 12. Memory clearing and excluding regions from dumps: helpful, yet limited
 
-Ở mã native, một ứng dụng có thể kiểm soát vùng nhớ của mình tốt hơn các chuỗi immutable trong runtime quản lý bộ nhớ. Các cơ chế thường được nhắc đến:
+In native code, an application has finer control over its memory than with immutable strings in managed runtimes. Commonly cited mechanisms include:
 
-| Cơ chế | Có ích cho | Không bảo đảm |
+| Mechanism | Useful for | Does not guarantee |
 | --- | --- | --- |
-| **Ghi đè an toàn**, ví dụ `explicit_bzero` khi có hỗ trợ | Giảm tồn lưu secret trong buffer do ứng dụng thực sự sở hữu | Xóa các bản sao ở nơi khác hoặc vùng nhớ đã bị sao chép |
-| **`mlock` / khóa trang bộ nhớ** | Giảm khả năng trang bị swap ra disk theo chính sách OS | **Không ngăn core dump** hoặc debugger có đặc quyền đọc RAM |
-| **`madvise(MADV_DONTDUMP)` trên Linux** | Đề nghị kernel không đưa mapping được đánh dấu vào core dump thông thường | Không ngăn memory inspection khác hoặc các bản sao ngoài mapping |
-| **`prctl(PR_SET_DUMPABLE, 0)` trên Linux** | Giảm một số đường tạo dump/ptrace theo chính sách kernel | Không thay cho bảo vệ host hoặc đặc quyền cao |
-| **Cấu hình core handler/retention** | Ngăn hoặc hạn chế lưu artifact dump tự động | Không giải quyết log, heap dump riêng hoặc copy RAM qua công cụ khác |
-| **HSM/secret manager tách biệt** | Giảm số nơi secret dài hạn xuất hiện, kiểm soát quyền khóa | Không bảo đảm mọi dữ liệu trung gian đều ở ngoài tiến trình nếu ứng dụng tự lấy secret về |
+| **Secure overwrite**, e.g., `explicit_bzero` where supported | Reducing secret residue in buffers truly owned by the app | Erasing copies elsewhere or already-copied memory |
+| **`mlock` / memory page locking** | Reducing chance pages swap to disk per OS policy | **Does not prevent core dumps** or privileged debuggers reading RAM |
+| **`madvise(MADV_DONTDUMP)` on Linux** | Advises kernel to omit marked mapping from normal core dumps | Does not stop other memory inspection or copies outside the mapping |
+| **`prctl(PR_SET_DUMPABLE, 0)` on Linux** | Reduces certain dump/`ptrace` paths per kernel policy | Does not replace host hardening or high-privilege protections |
+| **Core handler/retention config** | Preventing or restricting automatic dump artifact storage | Does not resolve logs, separate heap dumps, or RAM extraction via other tools |
+| **Isolated HSM/secret manager** | Reducing where long-term secrets appear; enforcing key permissions | Does not guarantee all intermediates stay out of process if the app fetches raw secrets |
 
-### Vì sao không nên viết một “hàm xóa mọi chuỗi Python”?
+### Why not write a “function to erase every Python string”?
 
-Python `str` là immutable, runtime có thể tạo nhiều bản sao và có garbage collector. Đổi biến, gọi `del` hoặc tự chuyển chuỗi sang `bytearray` sau khi secret đã đi qua nhiều object **không chứng minh** các bản sao trước đó đã biến mất.
+Python `str` is immutable, the runtime can create multiple copies, and a garbage collector manages reclamation. Reassigning variables, calling `del`, or converting a string to `bytearray` after the secret has already passed through multiple objects **does not prove** earlier copies disappeared.
 
-Với buffer mutable **do ứng dụng thật sự sở hữu từ đầu đến cuối**, việc ghi đè có thể giảm tồn lưu trong buffer đó. Nhưng cần phân biệt “đã ghi đè một buffer” với “đã bảo vệ toàn bộ đường đi của secret”. Tránh đưa ví dụ xóa bytearray như một bảo đảm an ninh tuyệt đối cho toàn runtime.
+For mutable buffers **truly owned end-to-end by the application**, overwriting can reduce residue in that buffer. Yet distinguish “overwrote one buffer” from “protected the secret's entire path.” Avoid presenting `bytearray` wiping examples as an absolute runtime-wide security guarantee.
 
-**`mlock` chủ yếu liên quan tới swap, không phải cơ chế tắt core dump.** Kết hợp `mlock` với `MADV_DONTDUMP` có thể hữu ích trong một số ứng dụng native đã đánh giá kỹ, nhưng không nên áp dụng bừa bãi lên toàn heap hoặc giả định tất cả thư viện dùng đúng mapping mình tạo.
+**`mlock` is mainly about swap, not disabling core dumps.** Combining `mlock` with `MADV_DONTDUMP` can help in carefully evaluated native applications, but never apply it blindly to the whole heap or assume every library uses the mappings you allocate.
 
-## 13. Python: xác minh mật khẩu mà không ghi bí mật vào log
+## 13. Python: verifying passwords without writing secrets to logs
 
-Ví dụ dưới đây minh họa **đường xác minh và phân loại lỗi**, sử dụng `argon2-cffi` và ID yêu cầu nội bộ. Cấu hình **không bật thu thập local variables hoặc request body** qua crash reporter/APM là trách nhiệm riêng của hạ tầng.
+The example below illustrates **a verification path and error classification** using `argon2-cffi` and internal request IDs. Ensuring **local-variable or request-body capture is disabled** in crash reporters/APMs remains an infrastructure responsibility.
 
 ```python
 import logging
@@ -362,7 +362,7 @@ from argon2.exceptions import (
 logger = logging.getLogger("auth")
 hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: ví dụ 64 MiB, cần benchmark
+    memory_cost=65536,  # KiB: 64 MiB example; must benchmark
     time_cost=3,
     parallelism=1,
 )
@@ -380,8 +380,8 @@ MAX_PASSWORD_BYTES = 1024
 def verify_password_step(
     candidate: str, stored_hash: str, request_id: str
 ) -> PasswordStep:
-    # request_id do hệ thống tạo, không nhúng password/email/token.
-    # Không print/repr candidate hoặc toàn bộ stored_hash.
+    # System-generated request_id; never embed password/email/token.
+    # Never print/repr candidate or full stored_hash.
     if not isinstance(candidate, str):
         return PasswordStep.MISMATCH
     if len(candidate.encode("utf-8")) > MAX_PASSWORD_BYTES:
@@ -393,8 +393,8 @@ def verify_password_step(
     except VerifyMismatchError:
         return PasswordStep.MISMATCH
     except (InvalidHashError, VerificationError):
-        # Không gửi nội dung exception có khả năng chứa metadata
-        # hoặc local variables vào log/trace chưa kiểm soát.
+        # Never forward exception text potentially holding metadata
+        # or local variables to uncontrolled logs/traces.
         logger.error(
             "password_verify_unavailable request_id=%s", request_id
         )
@@ -403,214 +403,214 @@ def verify_password_step(
     return PasswordStep.UNAVAILABLE
 
 
-# Tài khoản thử nghiệm dùng dữ liệu tổng hợp.
-test_hash = hasher.hash("Passphrase thử nghiệm có dấu")
+# Test account uses synthetic data.
+test_hash = hasher.hash("Synthetic test passphrase with accents")
 assert verify_password_step(
-    "Passphrase thử nghiệm có dấu", test_hash, "req_demo_1"
+    "Synthetic test passphrase with accents", test_hash, "req_demo_1"
 ) is PasswordStep.MATCH
 assert verify_password_step(
-    "Sai mật khẩu", test_hash, "req_demo_2"
+    "Wrong password", test_hash, "req_demo_2"
 ) is PasswordStep.MISMATCH
 ```
 
-### Giới hạn bảo mật của ví dụ
+### Security limitations of the example
 
-- Python vẫn giữ `candidate` trong bộ nhớ; code này **không chống được memory dump** nếu OS/collector cho phép tạo dump.
-- `PasswordHasher` thực hiện xác minh và đọc salt/tham số từ verifier. Giá trị 64 MiB/3 lượt ở đây **không phải tham số tối ưu phổ quát**.
-- `MISMATCH` chỉ là kết quả bước password. API thực cần phân biệt **input không hợp lệ** với sai mật khẩu theo hợp đồng công khai và tránh account enumeration.
-- `MATCH` chưa được phép cấp phiên đầy đủ nếu còn MFA, trạng thái tài khoản hoặc bước rủi ro chưa hoàn tất.
-- Tránh logging tự động chứa `candidate`/`stored_hash`, kể cả khi response là 401 hoặc 500. Một APM có thể tự thu thập local variables nếu bật tính năng tương ứng.
-- Nếu thư viện KDF lỗi hoặc không lấy được pepper, **không bỏ verify, không fail-open** và không xem đó là password mismatch hợp lệ.
+- Python still holds `candidate` in memory; this code **does not defeat memory dumps** if the OS/collector allows dump creation.
+- `PasswordHasher` verifies and parses salt/parameters from the verifier. The 64 MiB / 3 iterations values here **are not universal optimal parameters**.
+- `MISMATCH` is only the password-step outcome. Real APIs must distinguish **invalid input** from wrong passwords per public contract while preventing account enumeration.
+- `MATCH` must not issue a full session if MFA, account status, or risk checks remain incomplete.
+- Avoid automatic logging containing `candidate`/`stored_hash`, even on 401 or 500 responses. An APM may automatically capture local variables if that feature is enabled.
+- If the KDF library fails or the pepper cannot be fetched, **never skip verify, never fail open**, and do not treat it as a valid password mismatch.
 
-## 14. Crash reporting, APM và điều tra lỗi: chọn dữ liệu tối thiểu
+## 14. Crash reporting, APM, and fault investigation: choose minimal data
 
-Crash reporting có ích cho chất lượng phần mềm, nhưng dịch vụ xác thực cần giới hạn những gì được thu thập.
+Crash reporting helps software quality, yet authentication services must limit what gets collected.
 
-### Checklist cấu hình thu thập
+### Collection configuration checklist
 
-- **Không gửi full memory dump mặc định** từ tiến trình xử lý mật khẩu production.
-- Loại request body, `Authorization` header, cookie, token, chuỗi hash đầy đủ, pepper và biến môi trường bí mật khỏi event.
-- Không bật chức năng “capture all locals”, “attach heap snapshot” hoặc “send request data” nếu chưa được đánh giá và kiểm soát.
-- Kiểm tra SDK/agent có tạo artifact tạm ở disk trước khi upload không.
-- Chặn việc dump được đính kèm ticket, chat nội bộ hoặc artifact build không có quy trình phê duyệt.
-- Giới hạn người xem, thời hạn giữ, audit và khả năng xóa của nhà cung cấp nếu dữ liệu cần được xử lý.
-- Test trên staging bằng **giá trị giả dễ nhận biết**, kiểm tra đường thu thập có vô tình ghi giá trị giả hay không.
+- **Do not send full memory dumps by default** from production password-handling processes.
+- Strip request bodies, `Authorization` headers, cookies, tokens, full hash strings, peppers, and secret environment variables from events.
+- Never enable “capture all locals,” “attach heap snapshot,” or “send request data” without evaluation and controls.
+- Check whether SDKs/agents write temporary artifacts to disk before uploading.
+- Block dumps from being attached to tickets, internal chats, or build artifacts without an approval process.
+- Limit viewers, retention periods, audits, and vendor deletion capabilities if data must be processed.
+- Test on staging with **recognizable fake values** to check whether collection pipelines accidentally capture those fake values.
 
-**Đừng chỉ dựa vào cơ chế redact bằng regex sau khi secret đã được gửi.** Một phần dữ liệu có thể đã được sao chép lên disk hoặc truyền qua nhiều hệ thống trước khi bộ lọc chạy. Ưu tiên **không thu thập từ đầu** và áp dụng kiểm soát nhiều lớp.
+**Do not rely solely on regex redaction after secrets have already been shipped.** Data may already have been written to disk or traversed multiple systems before filters run. Prioritize **never collecting at the source** with layered controls.
 
-### Debug sự cố mà không cần full dump
+### Debugging issues without full dumps
 
-Nhiều vấn đề có thể điều tra bằng:
+Many issues can be investigated using:
 
-- Mã lỗi đã phân loại (`KDF_ERROR`, `DB_TIMEOUT`, `SECRET_MANAGER_UNAVAILABLE`) không chứa bí mật.
-- Phiên bản build, phiên bản thư viện, hệ điều hành và cấu hình tính toán không nhạy cảm.
-- Trace tổng hợp về latency, queue wait, memory pressure, CPU throttling và số tác vụ KDF.
-- Stack trace chỉ có file/line, không có local variables, request body hay secret.
-- Tái hiện lỗi trong staging với tài khoản và mật khẩu **tổng hợp**, không dùng dữ liệu của người dùng thật.
+- Categorized error codes (`KDF_ERROR`, `DB_TIMEOUT`, `SECRET_MANAGER_UNAVAILABLE`) containing no secrets.
+- Build versions, library versions, OS, and non-sensitive compute settings.
+- Aggregate traces of latency, queue wait, memory pressure, CPU throttling, and KDF concurrency.
+- Stack traces with file/line only, free of local variables, request bodies, or secrets.
+- Reproducing bugs in staging with **synthetic** accounts and passwords, never real user data.
 
-Nếu buộc phải bật dump để khắc phục lỗi phức tạp, nên dùng cơ chế **break-glass**: phê duyệt rõ mục tiêu, thời gian ngắn, phạm vi tiến trình/hạ tầng hạn chế, quyền xem tạm thời, kênh chuyển an toàn và kiểm kê/xóa artifact sau điều tra.
+If enabling dumps becomes unavoidable for a complex issue, use a **break-glass** workflow: explicit goal approval, short duration, narrow process/infra scope, temporary viewing rights, secure transfer channel, and artifact inventory/deletion post-investigation.
 
-## 15. Khi core dump đã bị tạo: xử lý như sự kiện dữ liệu nhạy cảm
+## 15. When a core dump has been created: treat it as a sensitive data event
 
-Một dump từ dịch vụ xác thực phải được **đánh giá với giả định có thể chứa secret**. Không tự giảm mức độ chỉ vì người tạo dump là nhân viên kỹ thuật hoặc tệp đang nằm trên disk nội bộ.
+A dump from an authentication service must be **evaluated assuming it may contain secrets**. Do not downgrade severity merely because an engineer triggered it or the file sits on internal disk.
 
-### Quy trình xử lý ban đầu
+### Initial response workflow
 
-1. **Hạn chế lan truyền:** ngăn upload/sao chép tự động, hạn chế quyền đọc và giữ nguyên bằng chứng cần điều tra theo chính sách.
-2. **Xác định phạm vi:** tiến trình nào, thời điểm nào, OS/handler nào, dump loại gì, có thể chứa dữ liệu nào và bao nhiêu bản sao.
-3. **Kiểm kê nơi đã đến:** host filesystem, volume, log/journal metadata, hệ thống crash reporting, backup, ticket, CI artifact và các bản xuất thủ công.
-4. **Phân loại mức độ phơi lộ:** có bằng chứng dump bị đọc hoặc chuyển ngoài ranh giới tin cậy không? Secret nào có thể còn hiệu lực?
-5. **Hành động với credentials liên quan:** thu hồi token phiên/reset còn hiệu lực, xoay khóa API hoặc pepper khi có căn cứ và kế hoạch an toàn; đánh giá nhu cầu đặt lại mật khẩu các tài khoản bị ảnh hưởng.
-6. **Phục hồi dịch vụ:** sửa nguyên nhân tạo dump, cập nhật chính sách core/crash reporting và kiểm tra cấu hình ở mọi replica.
-7. **Xử lý retention và thông báo:** làm theo yêu cầu an ninh, pháp lý và quy trình sự cố của tổ chức; có bằng chứng về phạm vi và hành động.
+1. **Contain spread:** block automatic uploads/copying, restrict read permissions, and preserve needed forensic evidence per policy.
+2. **Determine scope:** which process, when, which OS/handler, what dump type, what data it may contain, and how many copies exist.
+3. **Inventory destinations:** host filesystems, volumes, log/journal metadata, crash reporting systems, backups, tickets, CI artifacts, and manual exports.
+4. **Classify exposure:** is there evidence the dump was read or transferred outside the trust boundary? Which secrets might still be valid?
+5. **Act on affected credentials:** revoke active session/reset tokens, rotate API keys or peppers when warranted with a safe plan; evaluate forcing password resets for affected accounts.
+6. **Remediate service:** fix the crash root cause, update core/crash reporting policy, and verify configuration across every replica.
+7. **Handle retention and notification:** follow organizational security, legal, and incident procedures, maintaining evidence of scope and actions.
 
-### Không kiểm tra dump tùy tiện trên máy cá nhân
+### Do not inspect dumps casually on personal machines
 
-Đừng gửi core dump qua chat, email, ticket hoặc công cụ AI bên ngoài chỉ để hỏi “có mật khẩu trong đó không?”. Việc phân tích nên thực hiện trong **môi trường điều tra cô lập, có quyền tối thiểu và audit**, tránh tạo thêm bản sao hoặc chụp màn hình chứa secret.
+Never send core dumps over chat, email, tickets, or external AI tools just to ask “are there passwords in here?”. Analysis must happen in an **isolated investigative environment with least privilege and auditing**, avoiding creating extra copies or screenshots containing secrets.
 
-**Không chạy tìm kiếm plaintext hàng loạt bằng các công cụ ngẫu nhiên trên artifact production** nếu chưa có quy trình điều tra và kiểm soát đầu ra. Ngay cả danh sách những chuỗi “được tìm thấy” cũng có thể trở thành một bản sao secret mới.
+**Never run bulk plaintext searches with ad-hoc tools on production artifacts** without an investigation process and output controls. Even a list of “matched” strings becomes a new copy of secrets.
 
-### Phân biệt hành động với từng loại secret
+### Differentiate actions by secret type
 
-| Secret có thể bị phơi lộ | Hành động cần cân nhắc |
+| Potentially exposed secret | Actions to consider |
 | --- | --- |
-| Session/refresh token còn hiệu lực | Thu hồi, tăng session version hoặc chặn token theo kiến trúc |
-| Reset token còn hạn | Thu hồi/đánh dấu không hợp lệ, giám sát hoạt động bất thường |
-| Khóa API hoặc credentials hạ tầng | Xoay khóa, cập nhật quyền truy cập, điều tra phạm vi sử dụng |
-| Pepper | Đánh giá ảnh hưởng tới nhiều verifier, kế hoạch version/rotation và reset khi cần |
-| Mật khẩu bản rõ của người dùng | Xác định tập account có khả năng ảnh hưởng, thay mật khẩu theo quy trình sự cố và kiểm soát reuse |
-| Chỉ verifier/salt | Đánh giá rủi ro đoán offline, work factor, độ mạnh mật khẩu và phản ứng theo chính sách |
+| Valid session/refresh tokens | Revoke, bump session version, or blocklist tokens per architecture |
+| Unexpired reset tokens | Revoke/invalidate, monitor suspicious activity |
+| API keys or infrastructure credentials | Rotate keys, update permissions, investigate usage scope |
+| Pepper | Assess impact across verifiers, plan versioning/rotation and resets as needed |
+| User plaintext passwords | Identify potentially affected account set, rotate passwords per incident workflow, monitor reuse |
+| Verifiers/salts only | Assess offline guessing risk, work factor, password strength, and respond per policy |
 
-**Xoay pepper có tính đặc thù:** nếu pepper cũ tham gia tạo/xác minh các verifier hiện hành, không thể đơn giản bỏ pepper cũ mà vẫn xác minh toàn bộ hash. Cần chiến lược chuyển phiên bản, rehash sau xác minh hợp lệ hoặc yêu cầu đặt lại mật khẩu theo thiết kế; không tự “mã hóa lại” chuỗi hash cũ như một thay thế chắc chắn.
+**Rotating a pepper has special considerations:** if the old pepper was part of generating/verifying active verifiers, you cannot simply drop the old pepper and still verify existing hashes. You need a version-transition strategy, rehashing upon valid verification, or policy-driven password resets; never simply “re-encrypt” old hash strings as an assumed safe substitute.
 
-Xóa một file dump **không bảo đảm đã xóa mọi bản sao** trên SSD, snapshot, object storage hoặc backup. Cần xử lý theo lifecycle/retention của nền tảng, giới hạn truy cập và luân chuyển secret; khi cần áp dụng giải pháp xóa theo cơ chế phù hợp đã được phê duyệt.
+Deleting one dump file **does not guarantee all copies vanished** from SSDs, snapshots, object storage, or backups. Follow platform lifecycle/retention controls, restrict access, and rotate secrets; apply approved sanitization mechanisms when required.
 
-## 16. Kế hoạch kiểm thử mà không làm lộ secret thật
+## 16. Testing plan without exposing real secrets
 
-Các bài kiểm thử nên dùng **dữ liệu tổng hợp** và một ứng dụng nhỏ không nạp credentials production.
+Tests should use **synthetic data** and a minimal application loading no production credentials.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Desired outcome |
 | --- | --- |
-| Process thử nghiệm gặp lỗi trên staging | Biết chính xác có/không có dump, đường lưu và quyền đọc |
-| `RLIMIT_CORE=0` được đặt trước khi chạy service | Giới hạn đúng cho process tree theo cách khởi tạo |
-| Host dùng `core_pattern` dạng pipe | Không nhầm `ulimit -c 0` là đủ để tắt mọi xử lý |
-| Có systemd-coredump | Chính sách `Storage`/`ProcessSizeMax` được xác minh theo phiên bản |
-| Container/pod restart | Không có dump tự upload/ghi vào volume ngoài chính sách |
-| Debug agent/APM bật | Không tự chụp local variables, request body hoặc secret |
-| Crash reporter có khả năng attach file | Không gửi full memory artifact ngoài ranh giới được duyệt |
-| Token/candidate giả xuất hiện trong RAM ở staging | Kiểm tra cơ chế thu thập không phát tán chúng ngoài ý muốn |
-| Xác minh mật khẩu Argon2id thành công và thất bại | Trả đúng kết quả, không log candidate/verifier đầy đủ |
-| Pepper/secret manager lỗi | Không bỏ pepper, không trả thành công, ghi lỗi kỹ thuật an toàn |
-| Đăng ký/đặt lại mật khẩu | Không lưu plaintext hoặc token lâu dài trong queue/log |
-| Hệ thống có nhiều worker/replica | Chính sách tương đương trên tất cả process/node |
-| Thay đổi cấu hình debug trong canary | Có thể rollback, audit và giới hạn thời gian bật |
-| Dump thử nghiệm được tạo trong quy trình cho phép | Quyền truy cập, retention, dọn dẹp và backup được kiểm chứng |
+| Test process crashes on staging | Know precisely whether dumps occur, storage paths, and read permissions |
+| `RLIMIT_CORE=0` set before running service | Limit verified across the process tree under real startup method |
+| Host uses piped `core_pattern` | Do not assume `ulimit -c 0` stops all handling |
+| `systemd-coredump` present | `Storage`/`ProcessSizeMax` policy verified per version |
+| Container/pod restart | No dumps auto-uploaded or written to volumes outside policy |
+| Debug agent/APM enabled | Does not auto-capture local variables, request bodies, or secrets |
+| Crash reporter supports file attachments | Does not ship full memory artifacts outside approved boundaries |
+| Fake token/candidate in staging RAM | Verify collection mechanisms do not exfiltrate them unintentionally |
+| Argon2id verify match and mismatch | Returns right outcome, never logs full candidate/verifier |
+| Pepper/secret manager failure | Does not skip pepper, never returns success, logs safe technical error |
+| Registration/password reset | Never persists plaintext or tokens long-term in queues/logs |
+| Multi-worker/replica system | Equivalent policy across every process/node |
+| Debug config toggled in canary | Rollbackable, audited, and time-bounded |
+| Test dump created under authorized workflow | Access control, retention, cleanup, and backups verified |
 
-**Không dùng mật khẩu thật, token thật hoặc pepper production để “thử xem nó có nằm trong dump không”.** Việc thử bằng bí mật thật có thể chính là nguyên nhân tạo sự cố mới.
+**Never use real passwords, real tokens, or production peppers to “test whether they show up in a dump.”** Testing with real secrets can itself cause a new incident.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Sai lầm | Tại sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why is it dangerous? | How to fix |
 | --- | --- | --- |
-| “Chúng tôi dùng Argon2id nên core dump không có secret.” | Hash bảo vệ CSDL; plaintext ứng viên và pepper vẫn có thể ở RAM | Xử lý dump như artifact nhạy cảm và bảo vệ toàn đường nhớ |
-| Chỉ đặt `ulimit -c 0` trong terminal cá nhân | Có thể không áp dụng cho service, pipe handler hoặc worker khác | Kiểm tra chính sách ở host, launcher, process và collector |
-| Chỉ xóa file `core` trong thư mục dự án | Dump có thể ở host, volume, handler hoặc backup | Kiểm kê đường lưu/thu thập thực tế |
-| Bật full dump toàn bộ production để bắt bug hiếm | Thu thập nhiều secret của người dùng | Tái hiện staging, sampling tối thiểu, break-glass có kiểm soát |
-| Đính kèm dump vào ticket hỗ trợ công khai | Tăng số người và nơi có quyền truy cập dữ liệu nhạy cảm | Dùng môi trường điều tra hạn chế và cơ chế chia sẻ bảo mật |
-| Coi minidump chắc chắn không chứa secret | Tùy cấu hình, vẫn có vùng nhớ và local data | Kiểm tra loại dump và nội dung được thu thập |
-| Log nguyên request đăng nhập khi lỗi 500 | Đưa password/token vào log ngay cả khi core đã tắt | Redact từ nguồn, không ghi request body |
-| Tự `del password` rồi khẳng định đã xóa RAM | Chuỗi có thể immutable, có nhiều bản sao | Giảm bản sao, sống ngắn, kiểm soát OS và runtime |
-| Dùng `mlock` rồi tuyên bố đã chặn core dump | `mlock` xử lý swap, không phải coredump | Phân biệt cơ chế; cân nhắc `MADV_DONTDUMP` và policy OS khi phù hợp |
-| Không bảo vệ pepper cache | Một dump có thể lộ khóa dùng chung nhiều account | Thu hẹp vòng đời và quyền, có kế hoạch rotation |
-| Hash lại mật khẩu bị lộ rồi coi là đã an toàn | Bí mật gốc vẫn có thể đã bị đối thủ biết | Yêu cầu mật khẩu mới và ứng phó phiên/tài khoản phù hợp |
-| Chỉ khóa quyền truy cập dump nhưng giữ vô hạn | Bản sao lâu dài tăng xác suất phơi lộ | Retention, kiểm kê backup, audit và dọn dẹp |
-| Container không có dump trong filesystem nên coi đã tắt | Host handler vẫn có thể xử lý dump | Kiểm tra host runtime, volume và agent |
-| Giảm memory cost Argon2id chỉ để dump nhỏ hơn | Suy yếu chống thử đoán ngoại tuyến mà không ngăn rò rỉ | Kiểm soát dump riêng, benchmark KDF theo threat model |
-| Lỗi secret manager thì bỏ pepper hoặc cho login | Biến lỗi hạ tầng thành lỗ hổng xác thực | Fail-closed, ghi nhận lỗi và phục hồi an toàn |
+| “We use Argon2id so core dumps have no secrets.” | Hashing protects the DB; candidate plaintext and pepper can still be in RAM | Treat dumps as sensitive artifacts and defend the whole memory lifecycle |
+| Setting `ulimit -c 0` only in a personal terminal | May not apply to services, piped handlers, or other workers | Verify policy across host, launcher, processes, and collectors |
+| Deleting only `core` files in the project folder | Dumps may be on the host, volumes, handlers, or backups | Inventory actual storage/collection paths |
+| Enabling full dumps across all of prod to catch rare bugs | Collects secrets from many users | Staging reproduction, minimal sampling, controlled break-glass |
+| Attaching dumps to public support tickets | Expands who and where sensitive data can be accessed | Use restricted investigative environments and secure sharing |
+| Assuming minidumps definitely hold no secrets | Depending on config, still capture memory regions and locals | Inspect dump type and collected contents |
+| Logging full login request on HTTP 500 | Puts passwords/tokens in logs even with core dumps off | Redact at source; never log request bodies |
+| Running `del password` and claiming RAM is cleared | Strings may be immutable with multiple copies | Reduce copies, keep short-lived, enforce OS and runtime controls |
+| Using `mlock` and claiming core dumps are blocked | `mlock` addresses swap, not coredumps | Distinguish mechanisms; evaluate `MADV_DONTDUMP` and OS policy where appropriate |
+| Failing to protect pepper caches | One dump can expose a key shared across many accounts | Narrow lifetime and permissions; keep a rotation plan |
+| Rehashing exposed passwords and assuming safety | Adversary may already know the original secret | Require new passwords and handle sessions/accounts properly |
+| Locking dump permissions yet retaining indefinitely | Long-lived copies raise exposure probability | Retention, backup inventory, audits, and cleanup |
+| Assuming no dump inside container filesystem means disabled | Host handler may still process dumps | Check host runtime, volumes, and agents |
+| Lowering Argon2id memory cost just to shrink dumps | Weakens offline guessing resistance without preventing leaks | Control dumps separately; benchmark KDF per threat model |
+| Dropping pepper or allowing login when secret manager fails | Turns an infra outage into an auth bypass | Fail closed, log error, and recover safely |
 
-## 18. Bài tập tình huống
+## 18. Case study exercises
 
-### Tình huống A — Core dump chứa mật khẩu sau một lỗi native
+### Scenario A — Core dump contains passwords after a native crash
 
-Một service đăng nhập dùng Argon2id nhưng crash ngay sau khi người dùng gửi request. Đội vận hành phát hiện một tệp core được tự động đồng bộ tới hệ thống lưu trữ debug.
+A login service uses Argon2id, yet crashes right after a user submits a request. Operations discovers a core file was auto-synced to a debugging storage system.
 
-**Câu hỏi:** Có thể kết luận chỉ có hash đã lưu trong dump không?
+**Question:** Can we conclude only stored hashes appear in the dump?
 
-**Gợi ý trả lời:** Không. Tại thời điểm xử lý, ứng dụng có thể giữ plaintext ứng viên, buffer JSON/UTF-8, pepper hoặc token. Cần hạn chế quyền, xác định đường sao chép và xử lý như sự kiện dữ liệu nhạy cảm cho đến khi điều tra phù hợp.
+**Suggested answer:** No. While processing, the app may hold candidate plaintext, JSON/UTF-8 buffers, peppers, or tokens. Restrict permissions, trace copy destinations, and handle as a sensitive-data event until properly investigated.
 
-### Tình huống B — Đã đặt `ulimit -c 0` mà vẫn có artifact
+### Scenario B — `ulimit -c 0` was set, yet artifacts still appear
 
-Kỹ sư cấu hình `ulimit -c 0` trong shell nhưng vẫn thấy hệ thống báo coredump được thu thập sau crash.
+An engineer sets `ulimit -c 0` in the shell, yet the system still reports coredumps collected after crashes.
 
-**Câu hỏi:** Cần kiểm tra gì?
+**Question:** What needs checking?
 
-**Gợi ý trả lời:** Giới hạn có áp dụng đúng tiến trình hay không, service có được chạy bởi manager khác không, `core_pattern` có pipe tới handler hay không và systemd-coredump/crash agent đang làm gì. Không coi `ulimit` đơn lẻ là bảo đảm tuyệt đối.
+**Suggested answer:** Whether the limit applied to the actual process, whether the service is launched by a different manager, whether `core_pattern` pipes to a handler, and what `systemd-coredump`/crash agents are doing. Never treat `ulimit` alone as an absolute guarantee.
 
-### Tình huống C — Heap dump từ runtime không phải core dump
+### Scenario C — Runtime heap dumps are not core dumps
 
-Một nhóm đã tắt core dump của OS nhưng APM vẫn định kỳ chụp heap của dịch vụ xác thực và gửi sang SaaS ngoài.
+A team disabled OS core dumps, yet APM periodically snapshots the authentication service's heap and ships it to an external SaaS.
 
-**Câu hỏi:** Chính sách đã bảo vệ secret đầy đủ chưa?
+**Question:** Does policy fully protect secrets?
 
-**Gợi ý trả lời:** Chưa. Heap dump/APM là đường thu thập độc lập, có thể chứa chuỗi mật khẩu/token. Cần kiểm kê, giới hạn capture, lọc dữ liệu và kiểm soát bên nhận/retention.
+**Suggested answer:** Not yet. Heap dumps/APM are an independent collection channel that can retain password/token strings. Inventory them, restrict capture, filter data, and control recipients/retention.
 
-### Tình huống D — Xóa biến password trong Python
+### Scenario D — Clearing a password variable in Python
 
-Sau verify, code chạy `password = None` rồi nhóm phát triển tuyên bố mọi byte mật khẩu đã được xóa khỏi RAM.
+After verification, code runs `password = None`, and developers claim every password byte was erased from RAM.
 
-**Câu hỏi:** Vì sao chưa đủ?
+**Question:** Why is that insufficient?
 
-**Gợi ý trả lời:** Python `str` immutable, parser, conversion và native library có thể giữ bản sao. Việc đổi biến chỉ làm thay đổi một tham chiếu; cần giảm bản sao, không log và bảo vệ hạ tầng dump.
+**Suggested answer:** Python `str` is immutable; parsers, conversions, and native libraries can retain copies. Reassigning a variable only alters one reference; reduce copies, avoid logging, and harden dump infrastructure.
 
-### Tình huống E — Dùng `mlock` thay cho chặn core
+### Scenario E — Using `mlock` instead of blocking core dumps
 
-Ứng dụng native khóa trang bộ nhớ bằng `mlock` rồi cho phép full core dump ở production.
+A native application locks memory pages with `mlock` and then permits full core dumps in production.
 
-**Câu hỏi:** `mlock` đã giải quyết đúng vấn đề chưa?
+**Question:** Did `mlock` solve the right problem?
 
-**Gợi ý trả lời:** Chưa. `mlock` chủ yếu hạn chế việc swap các trang; không ngăn core dump bình thường. Có thể cần vùng `MADV_DONTDUMP` khi phù hợp, kiểm soát dumpability và chính sách handler/retention.
+**Suggested answer:** No. `mlock` mainly restricts paging to swap; it does not prevent normal core dumps. `MADV_DONTDUMP` regions where suitable, dumpability controls, and handler/retention policies may be needed.
 
-### Tình huống F — Pepper trong dump
+### Scenario F — Pepper in a dump
 
-Một dump có khả năng chứa pepper dùng chung nhiều tài khoản. Nhóm muốn xóa pepper ngay khỏi secret manager mà không chuẩn bị migration.
+A dump likely contains a pepper shared across many accounts. The team wants to delete the pepper immediately from the secret manager without preparing migration.
 
-**Câu hỏi:** Có an toàn về vận hành không?
+**Question:** Is that operationally safe?
 
-**Gợi ý trả lời:** Cần ứng phó khẩn cấp nhưng phải tính tác động lên verifier đang phụ thuộc pepper cũ. Thiết kế key version, dual verification trong giai đoạn kiểm soát hoặc reset khi cần; không xóa mù quáng khiến mọi người dùng mất khả năng đăng nhập.
+**Suggested answer:** Emergency response is required, but you must account for active verifiers depending on the old pepper. Design key versioning, controlled dual verification, or resets as needed; never delete blindly and lock out all users.
 
-### Tình huống G — Full dump được chia sẻ để hỗ trợ
+### Scenario G — Full dump shared for support
 
-Đội phát triển gửi core dump production qua email tới nhiều nhóm để hỏi cách đọc một stack trace.
+Developers email a production core dump to multiple teams asking how to read a stack trace.
 
-**Câu hỏi:** Vấn đề chính và hành động thay thế?
+**Question:** Key issues and alternative action?
 
-**Gợi ý trả lời:** Dump có thể chứa password, pepper, token và dữ liệu cá nhân, nên đang bị phát tán ngoài ranh giới. Chỉ chia sẻ stack/metadata đã được lọc hoặc dùng môi trường điều tra cô lập có phê duyệt và audit.
+**Suggested answer:** The dump can contain passwords, peppers, tokens, and personal data, so it is spreading outside trust boundaries. Share only filtered stack/metadata or use an approved, audited isolated investigation environment.
 
-### Tình huống H — Chỉ còn password hash trong dump
+### Scenario H — Only password hashes in a dump
 
-Sau điều tra phù hợp, phạm vi dữ liệu bị lộ được xác định là verifier Argon2id với salt và cost, không có bằng chứng plaintext.
+After proper investigation, exposed data is confirmed to be Argon2id verifiers with salts and costs, with no evidence of plaintext.
 
-**Câu hỏi:** Có thể bỏ qua hoàn toàn sự cố?
+**Question:** Can the incident be ignored completely?
 
-**Gợi ý trả lời:** Không. Password verifier là dữ liệu xác thực nhạy cảm; nếu bị lấy, đối thủ có thể thử đoán offline. Đánh giá work factor, độ khó đoán mật khẩu, quy trình ứng phó, MFA và phạm vi dữ liệu; không tự khẳng định mọi tài khoản đã bị chiếm.
+**Suggested answer:** No. Password verifiers are sensitive authentication data; if stolen, adversaries can attempt offline guessing. Assess work factors, password strength, response procedures, MFA, and data scope; avoid automatically asserting all accounts are compromised.
 
-## 19. Checklist cho code review, hạ tầng và vận hành
+## 19. Checklist for code review, infrastructure, and operations
 
-1. **Xác định loại artifact:** core dump, minidump, heap dump, stack trace, APM snapshot hay log; không coi chúng tương đương.
-2. **Đặt mô hình đe dọa:** giả định process xử lý plaintext password, pepper/token và credentials trong RAM ở những thời điểm thích hợp.
-3. **Kiểm tra chính sách OS:** `RLIMIT_CORE`, handler, dumpable, quyền filesystem và đường lưu có hiệu lực.
-4. **Đánh giá systemd/Windows/macOS:** không dùng một công tắc Unix làm bảo đảm đa nền tảng.
-5. **Hiểu container và host:** kernel handler, runtime, volume, node pool và collector đều được kiểm kê.
-6. **Giảm full dump production:** ưu tiên chẩn đoán tối thiểu, dùng break-glass khi cần bản dump chứa RAM.
-7. **Không thu thập secret qua APM/log:** lọc body, headers, locals, token, verifier, pepper và biến môi trường nhạy cảm.
-8. **Rút ngắn vòng đời mật khẩu:** không queue lưu bền, không giữ để rehash sau request, không tự tạo nhiều bản sao.
-9. **Chọn thư viện bảo mật đúng:** Argon2id/scrypt/bcrypt/PBKDF2 với salt và cost được benchmark; không hạ bảo mật để che dấu lỗi dump.
-10. **Hiểu giới hạn xóa RAM:** immutable strings/GC có thể giữ bản sao; `mlock` không phải tắt core.
-11. **Quản lý pepper riêng:** secret manager/HSM, quyền truy cập, cache có kiểm soát, phiên bản hóa và rotation.
-12. **Bảo vệ reset/session tokens:** TTL, quyền hạn hẹp, một lần dùng khi thích hợp, khả năng thu hồi.
-13. **Kiểm soát artifact debug:** mã hóa phù hợp, ACL, audit, retention, cleanup và backup.
-14. **Thử trên staging:** chỉ dùng dữ liệu giả, xác minh đường tạo/lưu/upload dump và từng loại worker.
-15. **Phân loại sự cố:** dump có thể chứa plaintext, pepper và token; quyết định thu hồi/rotation/reset theo phạm vi điều tra.
-16. **Rà soát sau thay đổi:** nâng phiên bản OS/runtime, bật APM mới, đổi orchestrator hoặc tăng memory cost đều cần kiểm tra lại.
+1. **Identify artifact types:** core dump, minidump, heap dump, stack trace, APM snapshot, or log; do not treat them as equivalent.
+2. **Define the threat model:** assume processes handle plaintext passwords, peppers/tokens, and credentials in RAM at relevant moments.
+3. **Verify OS policy:** active `RLIMIT_CORE`, handlers, dumpable flags, filesystem permissions, and storage paths.
+4. **Evaluate systemd/Windows/macOS:** never use one Unix switch as cross-platform assurance.
+5. **Understand containers and hosts:** inventory kernel handlers, runtimes, volumes, node pools, and collectors.
+6. **Minimize production full dumps:** prefer minimal diagnostics, using break-glass when RAM-bearing dumps are needed.
+7. **Keep secrets out of APM/logs:** filter bodies, headers, locals, tokens, verifiers, peppers, and sensitive env vars.
+8. **Shorten password lifecycles:** no durable queues, no retaining for post-request rehashing, no redundant copies.
+9. **Choose secure libraries properly:** Argon2id/scrypt/bcrypt/PBKDF2 with benchmarked salts and costs; never lower security to mask dump issues.
+10. **Understand RAM-clearing limits:** immutable strings/GC can keep copies; `mlock` is not disabling core dumps.
+11. **Manage peppers separately:** secret manager/HSM, access permissions, controlled caching, versioning, and rotation.
+12. **Protect reset/session tokens:** TTL, narrow scope, single-use where appropriate, revocation capability.
+13. **Control debug artifacts:** proper encryption, ACLs, auditing, retention, cleanup, and backups.
+14. **Test on staging:** use synthetic data only; verify dump creation/storage/upload paths and every worker type.
+15. **Classify incidents:** dumps may hold plaintext, peppers, and tokens; decide revocation/rotation/resets by investigation scope.
+16. **Re-audit after changes:** OS/runtime upgrades, new APM, orchestrator changes, or memory-cost increases all require re-verification.
 
-**Core dump là một đường rò rỉ tiềm năng của bí mật trong RAM, ngay cả khi cơ sở dữ liệu chỉ lưu password hash an toàn.** Muốn bảo vệ hệ thống xác thực, cần kết hợp hạn chế tạo dump mặc định, kiểm soát crash collector và quyền truy cập, giảm bản sao và thời gian sống của mật khẩu/pepper/token, đồng thời chuẩn bị quy trình điều tra khi artifact bị phát tán. **Argon2id và các password KDF chuyên dụng vẫn cần thiết để chống dò đoán ngoại tuyến**, nhưng chúng không thay thế được kiểm soát dữ liệu bộ nhớ và chẩn đoán của dịch vụ.
+**Core dumps are a potential leak path for secrets in RAM, even when the database stores only secure password hashes.** Protecting an authentication system requires combining default dump restrictions, crash-collector and access controls, minimizing copies and lifetimes of passwords/peppers/tokens, and maintaining an investigation plan if artifacts leak. **Argon2id and dedicated password KDFs remain essential against offline guessing**, yet they do not replace memory and diagnostic controls for the service.

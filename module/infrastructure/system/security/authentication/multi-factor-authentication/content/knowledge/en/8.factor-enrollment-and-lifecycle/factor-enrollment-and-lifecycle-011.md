@@ -1,130 +1,130 @@
-# Danh mục phương tiện, nhãn nhận diện và lịch sử thay đổi
+# Authenticator Inventory, Identification Labels, and Change History
 
-Một tài khoản có thể sử dụng nhiều phương tiện xác thực: passkey trên thiết bị cá nhân, khóa bảo mật vật lý, ứng dụng tạo mã TOTP và một cách khôi phục dự phòng. Sau vài tháng, người dùng thường không nhớ phương tiện nào đã đăng ký, phương tiện nào đang hoạt động hoặc lần gần nhất chúng được sử dụng. Đội bảo mật cũng cần biết **ai thêm, đổi tên, tạm khóa hoặc thu hồi một phương tiện**, nhất là khi tài khoản có dấu hiệu bị chiếm.
+An account can use multiple authentication methods: a passkey on a personal device, a physical security key, a TOTP app, and a backup recovery option. After a few months, users often forget which methods are enrolled, which are active, or when they were last used. Security teams also need to know **who added, renamed, suspended, or revoked a method**, especially when an account shows signs of compromise.
 
-Vì vậy, hệ thống xác thực đa yếu tố (MFA) cần hai năng lực liên quan nhưng khác nhau:
+Therefore, a multi-factor authentication (MFA) system needs two related yet distinct capabilities:
 
-- **Danh mục phương tiện (authenticator inventory):** phản ánh những phương tiện/credential hiện đang liên kết với tài khoản, trạng thái và thông tin đủ để nhận biết, quản lý.
-- **Lịch sử thay đổi (change history/audit trail):** ghi nhận các sự kiện dẫn đến trạng thái hiện tại để hỗ trợ phát hiện bất thường, giải thích và điều tra.
+- **Authenticator inventory:** reflects which methods/credentials are currently linked to the account, their status, and enough details to recognize and manage them.
+- **Change history / audit trail:** records the events leading to the current state to support anomaly detection, explanation, and investigation.
 
-Giữa hai năng lực đó là **nhãn nhận diện (display label)**: tên dễ hiểu như “Khóa USB dự phòng” hay “Điện thoại công việc”. Nhãn rất hữu ích cho người dùng nhưng **không phải bằng chứng mật mã và không phải định danh kỹ thuật đáng tin cậy**.
+Bridging those two capabilities is the **display label**: a human-friendly name like "Backup USB Key" or "Work Phone." Labels help users, yet **are not cryptographic evidence and not trustworthy technical identifiers**.
 
-Bài học thuộc chương **Đăng ký và vòng đời yếu tố** của học phần bảo mật tổng quát về MFA. Nội dung không gắn với ngôn ngữ lập trình, hệ điều hành hay một nhà cung cấp cụ thể.
+This lesson belongs to the **Factor Enrollment and Lifecycle** chapter of the general MFA security module. Its content is independent of specific programming languages, operating systems, or vendors.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt phương tiện vật lý, credential, kênh liên hệ và phương thức khôi phục.
-2. Thiết kế danh mục có trạng thái, định danh ổn định và thông tin hiển thị đúng mức.
-3. Đặt và quản lý nhãn nhận diện mà không biến nhãn thành căn cứ cấp quyền.
-4. Xây dựng lịch sử sự kiện đủ để kiểm toán việc thêm, sửa, thay và thu hồi yếu tố.
-5. Hiểu giới hạn của dữ liệu “thiết bị”, “lần dùng cuối” và passkey đồng bộ.
-6. Kiểm thử bảo vệ quyền riêng tư, tính nhất quán, khả năng thu hồi và chống che giấu dấu vết.
+1. Distinguish physical devices, credentials, contact channels, and recovery methods.
+2. Design an inventory with clear states, stable identifiers, and appropriate display fields.
+3. Assign and manage display labels without turning labels into authorization grounds.
+4. Build an event history sufficient to audit factor addition, editing, replacement, and revocation.
+5. Understand the limitations of "device," "last used," and synced passkey data.
+6. Test privacy protection, consistency, revocability, and tamper resistance.
 
-## 1. Tại sao cần danh mục phương tiện?
+## 1. Why Is an Authenticator Inventory Needed?
 
-Giả sử một nhân viên đã có ba cách xác thực:
+Suppose an employee has three ways to authenticate:
 
-- Một khóa bảo mật dùng hằng ngày.
-- Một passkey trên điện thoại.
-- Một ứng dụng TOTP đăng ký từ trước.
+- A daily security key.
+- A passkey on a phone.
+- A previously enrolled TOTP app.
 
-Nếu điện thoại bị mất, người dùng cần nhận diện **đúng credential liên quan** để thu hồi mà không vô tình xóa khóa bảo mật đang giữ. Nếu có thông báo “phương tiện mới vừa được thêm”, họ cần nhìn danh mục để xác định có mục lạ hay không.
+If the phone is lost, the user needs to identify **the exact associated credential** to revoke it without accidentally deleting the security key they still hold. If a "new method added" alert arrives, they need to inspect the inventory to tell whether an unfamiliar entry exists.
 
-Danh mục tốt trả lời được những câu hỏi:
+A sound inventory answers these questions:
 
-| Người cần thông tin | Câu hỏi |
+| Stakeholder | Question |
 | --- | --- |
-| **Chủ tài khoản** | Tôi đang có những phương tiện nào? Cái nào là dự phòng? Cái nào cần thu hồi khi mất? |
-| **Bộ phận hỗ trợ được ủy quyền** | Phương tiện có còn hoạt động không? Có thể hỗ trợ mà không xem secret không? |
-| **Đội bảo mật** | Credential nào được thêm gần đây? Có thay đổi bất thường hoặc nhiều lần khôi phục không? |
-| **Bên kiểm toán** | Chính sách yêu cầu MFA có được áp dụng và các thay đổi có thể truy vết không? |
+| **Account holder** | What methods do I have? Which is my backup? Which must I revoke if lost? |
+| **Authorized support** | Is the method still active? Can I assist without seeing secrets? |
+| **Security team** | Which credentials were added recently? Are there unusual changes or repeated recoveries? |
+| **Auditors** | Were MFA policies enforced and are changes traceable? |
 
-**Danh mục không phải chứng cứ duy nhất rằng một người cụ thể đang giữ thiết bị.** Danh mục chỉ phản ánh liên kết mà hệ thống quản lý và những thuộc tính đã được xác minh hoặc thu thập. Để biết một credential có còn được phép xác thực không, phải xem trạng thái thực tế ở **hệ thống xác minh (verifier)**.
+**The inventory is not sole proof that a specific person currently holds a device.** It only reflects system-managed links and verified or collected attributes. To know whether a credential is still allowed to authenticate, inspect its actual state at **the verification system (verifier)**.
 
-## 2. Phân biệt phương tiện, credential và yếu tố
+## 2. Distinguishing Authenticators, Credentials, and Factors
 
-Đây là bước quan trọng để tránh danh mục gây hiểu nhầm.
+This step is essential to keep the inventory from causing confusion.
 
-| Khái niệm | Ví dụ | Có thể suy ra điều gì? |
+| Concept | Example | What Can Be Inferred? |
 | --- | --- | --- |
-| **Authenticator/phương tiện xác thực** | Khóa USB/NFC, phần mềm TOTP, thành phần passkey trên thiết bị | Cơ chế tạo bằng chứng xác thực |
-| **Credential** | Cặp khóa công khai–riêng của WebAuthn, secret TOTP, bản ghi liên kết thiết bị push | Liên kết kỹ thuật mà verifier dùng để kiểm tra bằng chứng |
-| **Thiết bị vật lý** | Điện thoại, laptop, khóa phần cứng | Vật mang một hoặc nhiều authenticator/credential |
-| **Yếu tố xác thực** | Kiến thức, sở hữu/kiểm soát, đặc tính sinh học | Loại bằng chứng, không phải số lượng thiết bị |
-| **Kênh liên lạc** | Email, số điện thoại, ứng dụng nhận thông báo | Đường gửi thông điệp; không tự chứng minh một yếu tố mạnh |
-| **Phương thức khôi phục** | Mã recovery, khóa dự phòng, thủ tục trợ giúp | Đường lấy lại quyền truy cập khi yếu tố chính không dùng được |
+| **Authenticator** | USB/NFC key, TOTP software, passkey component on device | Mechanism generating authentication proof |
+| **Credential** | WebAuthn public–private key pair, TOTP secret, push device link record | Technical link used by verifier to validate proof |
+| **Physical device** | Phone, laptop, hardware key | Carrier of one or more authenticators/credentials |
+| **Authentication factor** | Knowledge, possession/control, biometric characteristic | Evidence category, not device count |
+| **Communication channel** | Email, phone number, notification app | Message delivery path; does not prove a strong factor alone |
+| **Recovery method** | Recovery codes, backup key, assisted procedure | Path to regain access when primary factors fail |
 
-Một thiết bị có thể giữ **nhiều credential** cho nhiều dịch vụ. Một tài khoản có thể gắn nhiều credential của cùng một loại. Ngược lại, **một passkey đồng bộ có thể khả dụng trên nhiều thiết bị** mà dịch vụ không có danh sách chính xác những thiết bị vật lý đang giữ bản sao khóa.
+One device can hold **multiple credentials** for multiple services. One account can bind multiple credentials of the same type. Conversely, **one synced passkey can be available on multiple devices** without the service holding an exact list of physical devices storing copies of the key.
 
-Vì vậy:
+Therefore:
 
-- Không mặc định **một dòng trong danh mục = một thiết bị vật lý**.
-- Không mặc định **hai mục = hai nhóm yếu tố độc lập**.
-- Không gọi mã recovery hay email liên hệ là “khóa bảo mật” nếu chúng không có tính chất đó.
-- Không suy từ nhãn “Điện thoại A” rằng chỉ điện thoại A có thể dùng credential.
+- Never assume **one inventory row = one physical device**.
+- Never assume **two entries = two independent factor categories**.
+- Never call recovery codes or contact emails "security keys" if they lack those properties.
+- Never infer from the label "Phone A" that only Phone A can use that credential.
 
-### Đăng nhập không mật khẩu vẫn có danh mục MFA
+### Passwordless Sign-In Still Has an MFA Inventory
 
-Với passkey/WebAuthn có xác minh người dùng (*user verification*, UV), một thao tác đăng nhập có thể kết hợp kiểm soát authenticator với PIN hoặc sinh trắc học cục bộ. Danh mục vẫn cần ghi nhận credential và chính sách liên quan, nhưng **không nhất thiết biết người dùng vừa dùng vân tay hay PIN**. Cờ UV không phải một tên thiết bị hay định danh sinh trắc học.
+With passkeys/WebAuthn using *user verification* (UV), one sign-in action can combine authenticator control with a local PIN or biometric. The inventory still tracks the credential and relevant policy, yet **need not know whether the user just used a fingerprint or a PIN**. The UV flag is not a device name or biometric identifier.
 
-## 3. Mô hình thông tin: tài khoản, credential và sự kiện
+## 3. Information Model: Account, Credentials, and Events
 
-Có thể hình dung ba lớp dữ liệu:
+Visualize three data layers:
 
 ```mermaid
 flowchart TD
-    A["Tài khoản đã xác định"] --> B["Danh mục credential hiện tại"]
+    A["Verified account"] --> B["Current credential inventory"]
     B --> C["Credential 1: WebAuthn / ACTIVE"]
     B --> D["Credential 2: TOTP / ACTIVE"]
-    B --> E["Credential 3: Khóa dự phòng / REVOKED"]
-    F["Các sự kiện có dấu thời gian"] --> G["Enrollment / Verification"]
+    B --> E["Credential 3: Backup key / REVOKED"]
+    F["Timestamped events"] --> G["Enrollment / Verification"]
     F --> H["Rename / Suspend / Revoke"]
     F --> I["Recovery / Admin action"]
     G --> B
     H --> B
     I --> B
-    B --> J["Giao diện cho chủ tài khoản"]
-    F --> K["Điều tra và audit theo quyền"]
+    B --> J["UI for account holder"]
+    F --> K["Authorized investigation and auditing"]
 ```
 
-- **Tài khoản** phải có định danh kỹ thuật ổn định trong đúng tenant hoặc không gian danh tính.
-- **Danh mục hiện tại** là trạng thái được dùng cho hiển thị và quyết định quản lý.
-- **Lịch sử sự kiện** phản ánh các lần thay đổi; nó không chỉ là nội dung nhãn hiện nay.
-- **Verifier** cần dựa vào bản ghi credential/trạng thái tin cậy khi xác thực; lịch sử audit không thay thế việc thực thi trạng thái.
+- **Account** must have a stable technical identifier within the right tenant or identity namespace.
+- **Current inventory** represents active state used for display and management decisions.
+- **Event history** reflects changes over time; it is not merely the current label text.
+- **Verifier** must rely on trusted credential/state records at authentication; audit history does not replace state enforcement.
 
-Hai lớp dữ liệu có thể được lưu riêng nhưng phải **nhất quán theo thiết kế**. Nếu danh mục hiển thị “đã thu hồi” trong khi verifier vẫn chấp nhận credential, giao diện đã tạo cảm giác an toàn sai.
+The two data layers may be stored separately yet must stay **consistent by design**. If the inventory shows "revoked" while the verifier still accepts the credential, the UI creates a false sense of security.
 
-## 4. Trường dữ liệu nên có trong danh mục
+## 4. Data Fields Worth Including in the Inventory
 
-Một bản ghi credential tối thiểu nên đủ để phân biệt các phương tiện và quản lý đúng vòng đời.
+A minimal credential record should distinguish methods and manage lifecycles properly.
 
-| Trường | Mục đích | Lưu ý về độ tin cậy hoặc riêng tư |
+| Field | Purpose | Trust or Privacy Notes |
 | --- | --- | --- |
-| `credential_ref` | ID nội bộ ổn định của credential | Không dùng nhãn hiển thị làm khóa chính |
-| `account_ref` và phạm vi tenant | Chỉ rõ tài khoản sở hữu liên kết | Không tin account ID do client tùy ý gửi |
-| `type` | WebAuthn, TOTP, push, SMS, v.v. | Phân loại đúng cơ chế, không thổi phồng mức bảo đảm |
-| `status` | PENDING, ACTIVE, SUSPENDED, REVOKED... | Phải đồng bộ với hệ thống xác minh |
-| `display_label` | Tên dễ hiểu cho chủ tài khoản | Dữ liệu có thể do người dùng tự đặt |
-| `label_source` | Người dùng, quản trị viên, hệ thống | Giúp phân biệt tên tự khai với thông tin đã kiểm chứng |
-| `registered_at` | Thời điểm ghi nhận đăng ký | Dùng mốc thời gian phía dịch vụ |
-| `verified_at` | Lúc chứng minh quyền kiểm soát nếu quy trình có bước này | Không đồng nhất với thời điểm mới bắt đầu đăng ký |
-| `last_used_at` | Lần gần nhất **verifier quan sát được** một lần dùng hợp lệ | Có thể không có hoặc chỉ là ước lượng tùy phương thức |
-| `revoked_at` hoặc `status_changed_at` | Thời điểm thay trạng thái | Phục vụ hỗ trợ và điều tra |
-| `assurance_metadata` nếu cần | Thuộc tính phương thức/UV đáp ứng chính sách | Không tự suy từ nhãn hoặc biểu tượng |
-| `recovery_eligible` nếu được quản lý | Có được sử dụng theo chính sách dự phòng không? | Không tự cấp quyền bằng client flag |
+| `credential_ref` | Stable internal ID of the credential | Never use display label as primary key |
+| `account_ref` and tenant scope | Identifies owning account | Never trust arbitrary client-sent account IDs |
+| `type` | WebAuthn, TOTP, push, SMS, etc. | Classify mechanism accurately; never inflate assurance |
+| `status` | PENDING, ACTIVE, SUSPENDED, REVOKED... | Must stay synchronized with verification system |
+| `display_label` | Human-friendly name for account owner | Data may be user-supplied |
+| `label_source` | User, administrator, system | Helps separate self-declared names from verified info |
+| `registered_at` | Enrollment timestamp | Use service-side timestamps |
+| `verified_at` | When control was proven if flow includes this step | Distinct from initial request start time |
+| `last_used_at` | Last time **the verifier observed** a valid use | May be missing or approximate depending on method |
+| `revoked_at` or `status_changed_at` | State-change timestamp | Aids support and investigations |
+| `assurance_metadata` if needed | Method/UV properties meeting policy | Never infer from label or icon |
+| `recovery_eligible` if managed | Permitted under backup policy? | Never grant via client flag |
 
-**Không cần hiển thị cho người dùng mọi trường nội bộ.** Giao diện có thể dùng tên, loại, ngày đăng ký, trạng thái và thông tin sử dụng gần đây. Các chi tiết điều tra phải chịu quyền riêng.
+**No need to display every internal field to users.** The UI may show name, type, enrollment date, status, and recent usage info. Investigation details must obey separate permissions.
 
-### Ví dụ bản ghi danh mục
+### Example Inventory Record
 
 ```yaml
-# Bản ghi minh họa, không phải chuẩn dữ liệu của một sản phẩm.
+# Illustrative record, NOT a product data standard.
 account_ref: "acct-example-042"
 tenant_ref: "tenant-demo"
 credentials:
   - credential_ref: "cred-a1"
     type: "webauthn"
-    display_label: "Khóa NFC dự phòng"
+    display_label: "Backup NFC Key"
     label_source: "user"
     status: "ACTIVE"
     registered_at: "2026-01-02T08:00:00Z"
@@ -132,7 +132,7 @@ credentials:
     last_used_at: null
   - credential_ref: "cred-b2"
     type: "totp"
-    display_label: "Ứng dụng mã trên điện thoại cá nhân"
+    display_label: "Code app on personal phone"
     label_source: "user"
     status: "ACTIVE"
     registered_at: "2026-01-03T09:00:00Z"
@@ -140,237 +140,237 @@ credentials:
     last_used_at: "2026-01-06T13:20:00Z"
 ```
 
-Đây là dữ liệu học tập giả định, không phải tài khoản thực. Bản ghi **không** chứa khóa riêng, seed TOTP, QR cấp phát hoặc mã OTP hiện hành.
+This is fictional educational data, not a real account. The record **does not** contain private keys, TOTP seeds, provisioning QRs, or live OTPs.
 
-Nếu danh mục có trường “lần dùng cuối”, hãy ghi rõ nguồn của nó, ví dụ **“Lần xác thực thành công được ghi nhận”**, thay vì tuyên bố “thiết bị này đã được người dùng cầm lúc 13:20”.
+If the inventory includes a "last used" field, clarify its source—e.g., **"Last recorded successful authentication"**—instead of claiming "this device was physically held by the user at 13:20."
 
-## 5. Trạng thái credential trong suốt vòng đời
+## 5. Credential States Across the Lifecycle
 
-Các trạng thái được thiết kế rõ giúp tránh việc một yêu cầu chưa hoàn tất lại được chấp nhận làm phương tiện đăng nhập.
+Well-defined states prevent incomplete requests from being accepted as sign-in methods.
 
-| Trạng thái | Ý nghĩa | Có được verifier chấp nhận? |
+| State | Meaning | Accepted by Verifier? |
 | --- | --- | --- |
-| **PENDING** | Chờ chứng minh quyền kiểm soát hoặc kiểm tra chính sách | Không |
-| **ACTIVE** | Đã đăng ký và được phép dùng theo chính sách hiện hành | Có, nếu mọi điều kiện xác thực khác đạt |
-| **SUSPENDED** | Tạm dừng khi có nghi vấn, chờ xác minh hoặc theo chính sách | Không trong thời gian tạm dừng |
-| **REVOKED** | Bị thu hồi, không còn là phương tiện hợp lệ | Không |
-| **REPLACED** | Đã thay bằng credential khác theo quy trình | Credential cũ không được tiếp tục chấp nhận |
+| **PENDING** | Awaiting proof of control or policy check | No |
+| **ACTIVE** | Enrolled and permitted under current policy | Yes, if all other auth conditions pass |
+| **SUSPENDED** | Paused under suspicion, pending check, or policy | No while suspended |
+| **REVOKED** | Revoked; no longer a valid method | No |
+| **REPLACED** | Replaced by another credential via workflow | Old credential no longer accepted |
 
-Các nhãn trạng thái là **mô hình minh họa**; sản phẩm có thể dùng tên khác hoặc không có `REPLACED` riêng.
+Status labels are an **illustrative model**; products may use other names or omit a separate `REPLACED` state.
 
-Một luồng bình thường:
+A typical flow:
 
 ```mermaid
 flowchart LR
-    A["PENDING"] -->|"Xác minh + phê duyệt"| B["ACTIVE"]
-    A -->|"Hủy / hết hạn"| E["Không kích hoạt"]
-    B -->|"Tạm khóa"| C["SUSPENDED"]
-    C -->|"Khôi phục có kiểm tra"| B
-    B -->|"Thu hồi"| D["REVOKED"]
-    C -->|"Thu hồi"| D
-    B -->|"Thay thế"| F["REPLACED"]
+    A["PENDING"] -->|"Verify + approve"| B["ACTIVE"]
+    A -->|"Cancel / expire"| E["Not activated"]
+    B -->|"Suspend"| C["SUSPENDED"]
+    C -->|"Controlled restore"| B
+    B -->|"Revoke"| D["REVOKED"]
+    C -->|"Revoke"| D
+    B -->|"Replace"| F["REPLACED"]
 ```
 
-**Thu hồi khác với xóa nhãn.** Đổi tên một credential không đổi quyền tạo bằng chứng. Để thu hồi, hệ thống phải làm cho verifier **ngừng chấp nhận** credential đó, kể cả khi kẻ tấn công giữ bản sao khóa hoặc secret.
+**Revocation differs from deleting a label.** Renaming a credential does not alter its ability to generate proof. To revoke, the system must make the verifier **stop accepting** that credential, even if an attacker holds a copy of the key or secret.
 
-Một credential đã bị thu hồi không nên được “hồi sinh” bằng cách sửa nhãn hoặc gửi lại yêu cầu đăng ký cũ. Nếu cần dùng lại phương tiện vật lý, có thể phải đăng ký một credential mới hoặc đi theo quy trình phục hồi được kiểm soát.
+A revoked credential must never be "resurrected" by editing a label or replaying an old enrollment request. If physical hardware needs to be reused, a new credential enrollment or controlled recovery workflow may be required.
 
-## 6. Nhãn nhận diện: hữu ích nhưng không đáng tin như ID kỹ thuật
+## 6. Identification Labels: Useful Yet Not as Trustworthy as Technical IDs
 
-Nhãn được tạo để người dùng nhận ra phương tiện:
+Labels exist so users recognize their methods:
 
-- “Khóa USB bàn làm việc”.
-- “Điện thoại công việc”.
-- “Passkey máy cá nhân”.
-- “Khóa dự phòng cất ở nhà”.
+- "Desk USB key."
+- "Work phone."
+- "Personal laptop passkey."
+- "Home safe backup key."
 
-Một nhãn tốt nên **ngắn, phân biệt được các mục và không chứa dữ liệu bí mật**. Đổi nhãn giúp sử dụng danh mục, nhưng không được ảnh hưởng đến khóa, tài khoản được gắn hoặc mức bảo đảm.
+A good label should be **short, distinguishable across items, and free of secret data**. Renaming helps usability, yet must never alter keys, bound accounts, or assurance levels.
 
-### Những điều không thể kết luận từ nhãn
+### What Cannot Be Concluded from Labels
 
-| Nhãn đang thấy | Điều không được mặc định |
+| Visible Label | Must Never Assume |
 | --- | --- |
-| “Khóa FIDO2 của giám đốc” | Thiết bị đã được cấp cho giám đốc hoặc người dùng là giám đốc |
-| “iPhone của tôi” | Credential chỉ tồn tại trên một iPhone cụ thể |
-| “Khóa bảo mật mạnh nhất” | Credential đã qua chứng nhận hoặc đạt cấp bảo đảm cao nhất |
-| “Thiết bị tin cậy” | Có bằng chứng kiểm tra trạng thái thiết bị theo chính sách |
-| “TOTP dự phòng” | Seed chưa từng bị sao chép sang thiết bị khác |
-| “Đã thu hồi” (nếu chỉ là tên) | Verifier đã thực sự vô hiệu hóa credential |
+| "Director's FIDO2 key" | Device was issued to the director or the user is a director |
+| "My iPhone" | Credential exists solely on one specific iPhone |
+| "Strongest security key" | Credential passed certification or meets highest assurance |
+| "Trusted device" | Policy-compliant device health proof exists |
+| "Backup TOTP" | Seed was never copied to another device |
+| "Revoked" (if merely a name) | Verifier actually disabled the credential |
 
-**Không dùng `display_label` để quyết định chính sách.** Ví dụ, một API không được cho phép xóa mọi thứ có nhãn “khóa dự phòng”; nó phải nhận dạng bằng `credential_ref`, xác minh quyền với đúng tài khoản rồi thực hiện thao tác theo chính sách.
+**Never use `display_label` to make policy decisions.** For instance, an API must never permit deleting anything labeled "backup key"; it must identify via `credential_ref`, verify authority for the exact account, and act per policy.
 
-### Hai nguồn thông tin phải tách bạch
+### Two Sources of Information to Keep Separate
 
-- **Nhãn tự đặt:** do chủ tài khoản thay đổi; phục vụ trải nghiệm.
-- **Thuộc tính được hệ thống xác minh:** loại credential, trạng thái, thời điểm ghi nhận, thông tin giao thức được kiểm tra.
+- **Self-assigned labels:** changeable by the account owner; solely for UX.
+- **System-verified attributes:** credential type, status, recorded timestamps, verified protocol data.
 
-Nếu có tên thiết bị do hệ điều hành/trình duyệt khai báo, nên ghi rõ đó là **thông tin khai báo hoặc suy đoán**, không phải chứng nhận chủ sở hữu thiết bị. Các chuỗi `User-Agent`, tên Bluetooth hay tên máy không tự trở thành bằng chứng đáng tin.
+If OS/browser-declared device names exist, explicitly mark them as **declared or inferred info**, not ownership certification. `User-Agent` strings, Bluetooth names, or hostnames do not become trustworthy evidence on their own.
 
-## 7. Quy tắc đặt và sửa nhãn an toàn
+## 7. Rules for Safe Label Assignment and Editing
 
-Một chính sách đặt tên nên cân bằng trải nghiệm và khả năng chống giả mạo giao diện.
+A naming policy should balance usability and UI-spoofing defense.
 
-**Quy tắc khuyến nghị:**
+**Recommended rules:**
 
-1. Giới hạn độ dài hợp lý và loại bỏ ký tự điều khiển, chuỗi không cần thiết.
-2. Hiển thị nhãn như **dữ liệu văn bản**, không diễn giải thành HTML, script hoặc cú pháp điều khiển giao diện.
-3. Kiểm soát ký tự Unicode gây nhầm lẫn, ký tự điều khiển hướng chữ và các biến thể khó nhận biết.
-4. Có tên mặc định dễ hiểu, ví dụ “Passkey · đăng ký 02/01/2026”.
-5. Cho người dùng sửa tên mà **không thay credential ID hoặc quyền**.
-6. Khi hai nhãn trùng nhau, dùng loại phương tiện/ngày đăng ký/định danh rút gọn để phân biệt; không ép người dùng dùng tên chứa thông tin nhạy cảm.
-7. Ghi lịch sử đổi nhãn khi việc đó có ích cho điều tra và hỗ trợ.
-8. Không cho phép nhãn đánh lừa người dùng rằng một phương tiện tự đặt đã được “quản trị viên xác minh”.
+1. Enforce reasonable length limits and strip control characters or extraneous sequences.
+2. Render labels strictly as **plain text**, never interpreting as HTML, script, or UI control syntax.
+3. Control confusable Unicode characters, bidirectional control characters, and deceptive lookalikes.
+4. Provide understandable defaults, e.g., "Passkey · enrolled 2026-01-02."
+5. Let users edit names **without changing credential ID or privileges**.
+6. When two labels collide, distinguish via method type / enrollment date / shortened identifier; never force users into names holding sensitive details.
+7. Log label-change history when useful for investigation and support.
+8. Prevent labels from misleading users into believing a self-added method was "verified by admin."
 
-Ví dụ hai khóa vật lý cùng có nhãn “Khóa dự phòng” có thể xuất hiện dưới dạng:
+For example, two physical keys both named "Backup Key" might display as:
 
 ```text
-Khóa dự phòng · FIDO2 · Đăng ký 02/01/2026 · mã …a1
-Khóa dự phòng · FIDO2 · Đăng ký 08/02/2026 · mã …c7
+Backup Key · FIDO2 · Enrolled 2026-01-02 · id …a1
+Backup Key · FIDO2 · Enrolled 2026-02-08 · id …c7
 ```
 
-“Mã …a1” trong ví dụ chỉ là một tham chiếu hiển thị rút gọn **không nhạy cảm** nếu hệ thống đã đánh giá phù hợp; không thay thế credential ID đầy đủ khi thực hiện lệnh quản lý.
+"id …a1" in this example is merely a **non-sensitive** shortened display reference if deemed safe by the system; never substitute it for the full credential ID in management commands.
 
-### Đổi nhãn có cần xác thực lại không?
+### Does Renaming Require Reauthentication?
 
-Đổi nhãn thông thường có rủi ro thấp hơn thêm hoặc xóa authenticator. Một phiên hợp lệ có thể đủ, tùy chính sách. Tuy nhiên, cần bảo vệ chống **CSRF, thao tác ngoài ý muốn, lạm dụng phiên và giả mạo giao diện**, vì kẻ tấn công có thể đổi tên để che giấu phương tiện lạ.
+Routine renaming carries lower risk than adding or deleting authenticators. A valid session may suffice depending on policy. However, defend against **CSRF, unintended edits, session abuse, and UI spoofing**, because attackers could rename entries to disguise an unfamiliar method.
 
-Đổi nhãn không được cho phép **thay loại, đổi credential ID, xóa dấu vết đăng ký hoặc sửa thuộc tính đã xác minh**. Các trường đó không phải phần mô tả tùy ý của người dùng.
+Renaming must never permit **changing type, altering credential ID, erasing enrollment trails, or editing verified attributes**. Those fields are not arbitrary user descriptions.
 
-## 8. Giới hạn của “thiết bị đã đăng ký” và “lần sử dụng cuối”
+## 8. Limitations of "Enrolled Device" and "Last Used"
 
-Những thông tin này rất hữu ích nhưng dễ bị diễn giải quá mức.
+These details are helpful yet easily over-interpreted.
 
-### 8.1. Passkey đồng bộ
+### 8.1. Synced Passkeys
 
-Một credential passkey có thể được đồng bộ trong hệ sinh thái của người dùng. Bên xác minh thường thấy **credential và assertion hợp lệ**, không đương nhiên có danh sách chính xác mọi thiết bị đang giữ bản sao.
+A passkey credential can sync across a user's ecosystem. The verifier usually sees **valid credentials and assertions**, not automatically an exact inventory of every physical device holding a copy.
 
-WebAuthn có các tín hiệu liên quan khả năng sao lưu/trạng thái sao lưu của credential trong những trường hợp được hỗ trợ, nhưng **chúng không tương đương mã định danh vật lý hoặc số lượng thiết bị đồng bộ**.
+WebAuthn includes signals regarding credential backup eligibility/backup state where supported, yet **these do not equal physical identifiers or counts of synced devices**.
 
-Giao diện nên tránh câu “Passkey này chỉ nằm trên điện thoại X” nếu hệ thống không có bằng chứng thích hợp. Có thể dùng “Passkey đã đăng ký”, kèm nhãn người dùng tự đặt và thông tin mà dịch vụ thật sự xác minh.
+UI copy should avoid claiming "This passkey resides only on Phone X" without appropriate proof. Use "Enrolled passkey" alongside the user's label and facts the service actually verified.
 
-### 8.2. Ứng dụng TOTP
+### 8.2. TOTP Apps
 
-TOTP sử dụng một secret chia sẻ. Nếu secret đó đã được sao chép sang thiết bị khác, verifier có thể xác minh **mã TOTP đúng** nhưng không tự biết thiết bị vật lý nào đã tạo mã.
+TOTP uses a shared secret. If that secret was copied onto another device, the verifier can confirm **valid TOTP codes** without inherently knowing which physical device generated them.
 
-Vì vậy `last_used_at` của TOTP thường mang nghĩa **“lần sử dụng thành công của credential TOTP này”**, không phải “lần mở ứng dụng trên điện thoại đã đặt tên”.
+Hence `last_used_at` for TOTP normally means **"last successful use of this TOTP credential,"** not "last time the app was opened on the named phone."
 
-### 8.3. SMS hoặc thoại
+### 8.3. SMS or Voice
 
-Hệ thống có thể ghi nhận rằng mã gửi tới một số đã được dùng thành công. Điều đó không chứng minh **chính chủ tài khoản** đang giữ SIM hay nhận cuộc gọi: số có thể bị chiếm qua SIM swap, chuyển tiếp hoặc tái cấp.
+A system can log that a code sent to a number succeeded. That does not prove **the account owner** holds the SIM or answered the call: numbers can be hijacked via SIM swap, forwarding, or recycling.
 
-### 8.4. Khóa vật lý WebAuthn
+### 8.4. Physical WebAuthn Keys
 
-Một credential gắn với khóa bảo mật có thể được dịch vụ nhận diện khi thực hiện assertion. Nhưng tên mẫu sản phẩm hoặc loại giao tiếp, nếu có, phải được diễn giải dựa trên nguồn metadata và bằng chứng hỗ trợ; không tự suy chính xác vị trí địa lý hoặc chủ sở hữu thiết bị.
+A credential bound to a security key may be recognized during assertions. Yet model names or transport types, when available, must be interpreted based on metadata sources and supporting evidence—never inferring exact geolocation or device ownership.
 
-**Quy tắc chung:** phân biệt *điều đã được verifier kiểm chứng* với *điều do người dùng khai* và *điều do hệ thống ước lượng*.
+**General rule:** separate *what the verifier verified* from *what the user declared* and *what the system estimated*.
 
-## 9. Giao diện danh mục dành cho chủ tài khoản
+## 9. Inventory UI for Account Holders
 
-Một màn hình quản lý MFA nên trả lời nhanh ba câu hỏi: **Tôi có gì? Cái nào đang hoạt động? Tôi làm gì khi mất nó?**
+An MFA management screen should quickly answer three questions: **What do I have? Which are active? What do I do if I lose one?**
 
-Ví dụ nội dung minh họa:
+Illustrative content example:
 
-| Tên hiển thị | Loại | Trạng thái | Đăng ký | Sử dụng gần nhất được ghi nhận |
+| Display Name | Type | Status | Enrolled | Last Recorded Use |
 | --- | --- | --- | --- | --- |
-| Khóa USB chính | FIDO2/WebAuthn | Hoạt động | 02/01/2026 | 18/01/2026 |
-| Passkey điện thoại | WebAuthn | Hoạt động | 05/01/2026 | Chưa có dữ liệu |
-| Ứng dụng mã dự phòng | TOTP | Hoạt động | 06/01/2026 | 12/01/2026 |
-| Khóa đã mất | FIDO2/WebAuthn | Đã thu hồi | 20/12/2025 | Không còn được chấp nhận |
+| Primary USB Key | FIDO2/WebAuthn | Active | 2026-01-02 | 2026-01-18 |
+| Phone Passkey | WebAuthn | Active | 2026-01-05 | No data yet |
+| Backup Code App | TOTP | Active | 2026-01-06 | 2026-01-12 |
+| Lost Key | FIDO2/WebAuthn | Revoked | 2025-12-20 | No longer accepted |
 
-Các ngày và phương tiện đều giả định. **“Chưa có dữ liệu” không đồng nghĩa “chưa từng được sử dụng”**, nếu hệ thống không thu thập đầy đủ dữ liệu sử dụng hoặc có thời gian ghi nhận gián đoạn.
+Dates and methods are hypothetical. **"No data yet" does not equal "never used"** if the system does not log usage completely or experienced logging gaps.
 
-Giao diện nên có:
+The UI should provide:
 
-- Nhãn loại phương tiện dễ phân biệt bằng **chữ**, không chỉ màu hay biểu tượng.
-- Trạng thái rõ ràng; không dùng từ “đã xóa” khi verifier chưa thu hồi.
-- Thông tin đăng ký/lần dùng cuối nếu dữ liệu đáng tin và có ý nghĩa.
-- Chức năng **đổi tên**, **thêm**, **thu hồi** theo quyền và chính sách.
-- Cảnh báo về tác động của thao tác xóa phương tiện cuối cùng.
-- Lối tới lịch sử bảo mật hoặc báo cáo phương tiện lạ.
-- Hỗ trợ bàn phím, công nghệ đọc màn hình và cách gọi dễ hiểu.
-- Không hiển thị QR TOTP cũ, seed, khóa riêng, recovery code hoặc dữ liệu nhạy cảm không cần thiết.
+- Method type labels clearly distinguishable via **text**, not color or icons alone.
+- Explicit statuses; never say "deleted" if the verifier has not revoked it.
+- Enrollment/last-used details when reliable and meaningful.
+- **Rename**, **add**, and **revoke** actions per permissions and policy.
+- Warnings about the impact of removing the final method.
+- Links to security history or reporting unfamiliar methods.
+- Keyboard navigation, screen-reader support, and plain phrasing.
+- Never display old TOTP QRs, seeds, private keys, recovery codes, or unnecessary sensitive data.
 
-**Thao tác nhạy cảm như thêm, xóa hoặc thay phương tiện** có thể yêu cầu xác thực lại gần thời điểm thao tác. Việc một tài khoản đã đăng nhập không tự cấp quyền quản lý credential cho người đang cầm phiên.
+**Sensitive operations like adding, deleting, or replacing methods** may require recent reauthentication. Being signed in does not automatically grant credential-management rights to whoever holds the session.
 
-## 10. Quyền truy cập và phạm vi dữ liệu của danh mục
+## 10. Inventory Access Permissions and Data Scope
 
-Danh mục phương tiện là dữ liệu liên quan an ninh tài khoản, không nên công khai.
+The authenticator inventory is account-security data and must not be public.
 
-Các yêu cầu trọng tâm:
+Core requirements:
 
-1. **Chủ tài khoản** chỉ thấy danh mục của tài khoản mình được phép quản lý.
-2. **Quản trị viên được ủy quyền** chỉ thấy thông tin cần cho công việc, không có quyền mặc định xem mọi secret.
-3. **Người hỗ trợ** có thể cần biết trạng thái và lịch sử thao tác ở mức giới hạn, không cần khóa riêng hay seed OTP.
-4. **API** phải kiểm tra quyền phía dịch vụ cho cả đọc, đổi nhãn và thu hồi; không chỉ ẩn nút ở frontend.
-5. **Phạm vi tenant** phải là một phần của kiểm tra truy cập khi cùng hệ thống phục vụ nhiều tổ chức.
-6. **Thông tin bị che/mặt nạ** phải được áp dụng nhất quán trong giao diện, bản xuất và log.
+1. **Account owners** see only inventories of accounts they are authorized to manage.
+2. **Authorized administrators** see only info needed for their duties, without default rights to view every secret.
+3. **Support agents** may need limited status and action history, never private keys or OTP seeds.
+4. **APIs** must enforce server-side authorization for reads, renames, and revocations—never just hiding frontend buttons.
+5. **Tenant scope** must be part of access checks when one system serves multiple organizations.
+6. **Masking/redaction** must apply consistently across UI, exports, and logs.
 
-Ví dụ lỗi phổ biến: API nhận `account_ref` từ URL rồi trả danh mục cho bất kỳ người dùng đã đăng nhập nào. Đó là lỗi phân quyền đối tượng; MFA mạnh ở bước login **không chữa được** lỗi này.
+Common flaw example: an API accepts `account_ref` from the URL and returns the inventory to any signed-in user. That is an object-level authorization flaw; strong login MFA **cannot fix** it.
 
-Trong tổ chức có IdP tập trung, cần xác định **đơn vị nào là nguồn sự thật** của credential. Ứng dụng relying party không nên tự cho phép “thu hồi” một phương tiện do IdP quản lý nếu thao tác đó chỉ xóa dòng hiển thị tại ứng dụng.
+In organizations with a centralized IdP, clarify **which system is the source of truth** for credentials. Relying party apps must not let users "revoke" an IdP-managed method if that only hides a row inside the app.
 
-## 11. Lịch sử thay đổi khác danh mục hiện tại ở đâu?
+## 11. How Does Change History Differ from Current Inventory?
 
-Danh mục là một **ảnh chụp trạng thái hiện tại**. Lịch sử là chuỗi **sự kiện đã xảy ra**.
+The inventory is a **snapshot of current state**. History is the sequence of **events that occurred**.
 
-Ví dụ:
+Example:
 
 ```text
-09:00  Bắt đầu đăng ký khóa bảo mật mới
-09:02  Đã kiểm chứng khóa và kích hoạt
-10:15  Người dùng đổi nhãn thành "Khóa dự phòng"
-11:30  Người dùng báo mất khóa
-11:35  Credential bị thu hồi tại verifier
+09:00  Started enrolling new security key
+09:02  Verified key and activated
+10:15  User changed label to "Backup Key"
+11:30  User reported key lost
+11:35  Credential revoked at verifier
 ```
 
-Danh mục hiện tại chỉ có thể hiển thị “Khóa dự phòng — REVOKED”. Nhưng để điều tra, cần biết **credential đã được thêm khi nào, đổi tên ra sao, do phiên/người nào thực hiện, có trải qua phê duyệt không và khi nào thu hồi thực sự có hiệu lực**.
+Current inventory only shows "Backup Key — REVOKED." Yet investigations need to know **when the credential was added, how it was renamed, which session/actor did it, whether approval occurred, and when revocation took effect**.
 
-Hai nguyên tắc:
+Two principles:
 
-- **Không thay lịch sử bằng cách ghi đè bản ghi hiện tại.** Nếu chỉ giữ nhãn cuối cùng, dấu vết nhãn cũ và yêu cầu đổi tên có thể mất.
-- **Không dùng log làm điều kiện duy nhất cho trạng thái hiện hành.** Verifier vẫn phải kiểm tra bản ghi credential và chính sách có hiệu lực.
+- **Never overwrite history by mutating current records.** Keeping only the latest label erases old names and rename requests.
+- **Never treat logs as the sole enforcement source for current state.** The verifier must still check authoritative credential records and active policy.
 
-## 12. Các sự kiện cần ghi nhận
+## 12. Events Worth Recording
 
-Một danh mục sự kiện thường có:
+A typical event catalog includes:
 
-| Sự kiện | Khi nào xảy ra? | Giá trị điều tra |
+| Event | When Does It Occur? | Investigative Value |
 | --- | --- | --- |
-| `factor_enrollment_started` | Tạo yêu cầu đăng ký | Phát hiện nhiều yêu cầu lặp hoặc bất thường |
-| `factor_enrollment_verified` | Phương tiện mới chứng minh kiểm soát | Phân biệt bắt đầu với hoàn tất |
-| `factor_activated` | Credential được kích hoạt | Xác định thời điểm bắt đầu được đăng nhập |
-| `factor_label_changed` | Đổi tên hiển thị | Theo dấu hành vi che giấu hoặc nhầm lẫn |
-| `factor_suspended` | Tạm khóa | Giải thích vì sao bị từ chối |
-| `factor_reactivated` | Khôi phục từ trạng thái tạm dừng theo chính sách | Đánh giá quyền cho phép kích hoạt lại |
-| `factor_revoked` | Credential bị thu hồi | Đối chiếu thời điểm verifier ngừng chấp nhận |
-| `factor_replaced` | Credential mới thay thế credential cũ | Liên kết hai sự kiện vòng đời |
-| `recovery_initiated` | Bắt đầu khôi phục quyền truy cập | Phát hiện reset bất thường |
-| `recovery_approved` | Khôi phục được chấp thuận | Truy vết bằng chứng/quy trình phê duyệt |
-| `security_notification_queued` | Đã yêu cầu gửi thông báo | Không được nhầm “xếp hàng” với “đã nhận” |
+| `factor_enrollment_started` | Enrollment request created | Spots repeated or unusual requests |
+| `factor_enrollment_verified` | New method proved control | Separates initiation from completion |
+| `factor_activated` | Credential activated | Pinpoints when sign-in capability began |
+| `factor_label_changed` | Display name changed | Traces concealment or confusion |
+| `factor_suspended` | Temporarily locked | Explains why authentication was denied |
+| `factor_reactivated` | Restored from suspension per policy | Evaluates authority to re-enable |
+| `factor_revoked` | Credential revoked | Matches when verifier stopped accepting it |
+| `factor_replaced` | New credential replaced old credential | Links two lifecycle events |
+| `recovery_initiated` | Access recovery started | Detects anomalous resets |
+| `recovery_approved` | Recovery approved | Traces approval proof/workflow |
+| `security_notification_queued` | Alert requested | Never confuse "queued" with "received" |
 
-Một **lần xác thực thành công** cũng có thể cập nhật `last_used_at` hoặc tạo event bảo mật riêng, nhưng không nên coi nó là một **thay đổi đăng ký**. Tùy quy mô, lịch sử sử dụng và lịch sử quản lý credential có thể được lưu/tổng hợp khác nhau.
+A **successful authentication** may also update `last_used_at` or emit a separate security event, yet should not be treated as an **enrollment change**. Depending on scale, usage logs and credential-management history may be stored/aggregated separately.
 
-### Những trường nên có trong sự kiện
+### Fields Worth Including in Events
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `event_ref` | ID sự kiện không nhập nhằng |
-| `timestamp` | Mốc thời gian phía dịch vụ, có timezone rõ ràng |
-| `account_ref` và `tenant_ref` | Chủ thể/tổ chức bị tác động |
-| `credential_ref` | Phương tiện liên quan |
-| `event_type` | Hành động đã diễn ra |
-| `actor_ref` và `actor_type` | Người dùng tự thực hiện, nhân viên được ủy quyền hoặc tiến trình hệ thống |
-| `session_ref`/`request_ref` | Tương quan với luồng yêu cầu khi cần |
-| `result` | Thành công, từ chối hoặc thất bại |
-| `reason_code` | Lý do chính sách ở mức không lộ bí mật |
-| `previous_state`/`new_state` | Chuyển trạng thái nếu có |
-| `approval_ref` nếu cần | Bằng chứng tham chiếu cho phê duyệt hoặc recovery |
+| `event_ref` | Unambiguous event ID |
+| `timestamp` | Service-side timestamp with explicit time zone |
+| `account_ref` and `tenant_ref` | Affected subject/organization |
+| `credential_ref` | Associated authenticator |
+| `event_type` | Action that occurred |
+| `actor_ref` and `actor_type` | Self-service user, authorized staff, or system process |
+| `session_ref`/`request_ref` | Correlates with request flow when needed |
+| `result` | Success, denied, or failed |
+| `reason_code` | Non-secret policy reason |
+| `previous_state`/`new_state` | State transition if applicable |
+| `approval_ref` if needed | Reference proof for approval or recovery |
 
-Không phải mọi event đều cần mọi trường. Ví dụ một sự kiện **cố đổi nhãn bị từ chối** có thể không có `new_state`; vẫn có ích khi phát hiện lạm dụng.
+Not every event needs every field. For example, a **rejected label-edit attempt** may have no `new_state`, yet remains valuable for detecting abuse.
 
-## 13. Ví dụ lịch sử sự kiện và trạng thái sau cùng
+## 13. Example Event History and Final State
 
-Bản ghi sự kiện minh họa:
+Illustrative event record:
 
 ```yaml
 event_ref: "evt-1002"
@@ -383,13 +383,13 @@ actor_type: "account_owner"
 actor_ref: "acct-example-042"
 session_ref: "session-ref-example"
 result: "success"
-previous_label: "Khóa NFC"
-new_label: "Khóa NFC dự phòng"
+previous_label: "NFC Key"
+new_label: "Backup NFC Key"
 ```
 
-Khi nhãn được sửa, danh mục hiện tại hiển thị **nhãn mới**. Lịch sử vẫn giữ thông tin thay đổi theo chính sách lưu trữ.
+Once renamed, the current inventory shows **the new label**. History retains the change details per retention policy.
 
-Đối với thao tác thu hồi:
+For a revocation action:
 
 ```yaml
 event_ref: "evt-1003"
@@ -406,205 +406,205 @@ new_state: "REVOKED"
 reason_code: "reported_lost"
 ```
 
-Hai event trên **không chứa credential secret**. Khi hiện lịch sử cho người dùng, hệ thống có thể rút gọn một số metadata liên quan phiên/thiết bị để bảo vệ riêng tư.
+Neither event above **contains credential secrets**. When displaying history to users, the system may redact certain session/device metadata to protect privacy.
 
-### Trạng thái và sự kiện phải nhất quán
+### State and Events Must Stay Consistent
 
-Ví dụ thao tác thu hồi:
+Example revocation sequence:
 
-1. Kiểm tra phiên, quyền và mức xác thực cần thiết.
-2. Xác định credential bằng ID tin cậy.
-3. Thực hiện thay đổi trạng thái để verifier ngừng chấp nhận credential.
-4. Ghi lại một sự kiện bền vững hoặc bảo đảm sự kiện được ghi qua cơ chế truyền sự kiện đáng tin cậy.
-5. Phản hồi cho người dùng đúng trạng thái thực, gửi thông báo theo chính sách.
+1. Verify session, permissions, and required authentication level.
+2. Identify credential via trusted ID.
+3. Apply state change so verifier stops accepting the credential.
+4. Record a durable event or ensure reliable event emission.
+5. Return accurate actual state to user; send alerts per policy.
 
-Nếu lưu trạng thái và log ở hai hệ thống, cần thiết kế **transactional outbox** hoặc cơ chế tương đương để tránh “thu hồi thành công nhưng mất dấu audit”. Không nên báo `REVOKED` khi hành động thực tế chưa được áp dụng.
+If state and logs live in two systems, design a **transactional outbox** or equivalent pattern to avoid "revocation succeeded but audit trail lost." Never report `REVOKED` before the actual action takes effect.
 
-Với thao tác bảo mật cao, cần xác định rõ cách xử lý khi thành phần audit không sẵn sàng: không âm thầm bỏ hết dấu vết chỉ để tăng tốc, nhưng cũng cần cân nhắc quy trình khẩn cấp để chặn credential đã bị chiếm. Chính sách ứng phó phải mô tả tình huống này từ trước.
+For high-security operations, explicitly decide how to handle audit-component unavailability: never silently drop trails just for speed, yet consider emergency procedures to block compromised credentials. Response policies must define this scenario upfront.
 
-## 14. Chống sửa dấu vết và giới hạn quyền xem lịch sử
+## 14. Tamper Resistance and History Viewing Limits
 
-Lịch sử hữu ích khi có đủ **tính toàn vẹn, khả năng truy vết và thời hạn lưu phù hợp**.
+History is useful when it preserves **integrity, traceability, and appropriate retention**.
 
-Các biện pháp có thể dùng:
+Measures to consider:
 
-- Chỉ cho phép thêm sự kiện qua dịch vụ kiểm soát; không cho người dùng sửa lịch sử đã ghi.
-- Tách quyền xem log khỏi quyền thay đổi credential; giới hạn quyền nhân viên hỗ trợ.
-- Ghi thời gian bằng nguồn dịch vụ đáng tin cậy, dùng định dạng thống nhất như UTC.
-- Bảo vệ tính toàn vẹn bằng lưu trữ có kiểm soát, hạn chế xóa/sửa, phiên bản hoặc cơ chế phát hiện chỉnh sửa tùy rủi ro.
-- Kiểm soát việc truy cập và xuất lịch sử; tạo audit cho cả thao tác quản trị nhạy cảm.
-- Đảm bảo log không chứa password, TOTP seed, mã OTP, khóa riêng, recovery code hay cookie nguyên văn.
-- Đặt thời hạn giữ và quy trình xóa/phân tách dữ liệu theo yêu cầu riêng tư, pháp luật và nghiệp vụ.
-- Giải thích rõ event được **ghi nhận** khác với notification đã được người dùng **nhận**.
+- Allow appending events only through controlled services; never let users edit recorded history.
+- Separate log-viewing permissions from credential-modification permissions; restrict support staff access.
+- Stamp timestamps from trusted service clocks using a uniform format like UTC.
+- Protect integrity via controlled storage, delete/edit restrictions, versioning, or tamper-detection mechanisms proportional to risk.
+- Control history access and exports; audit sensitive admin actions too.
+- Ensure logs contain no passwords, TOTP seeds, OTPs, private keys, recovery codes, or raw cookies.
+- Set retention periods and deletion/segregation workflows per privacy, legal, and business mandates.
+- Clarify that an event being **logged** differs from a notification being **received** by the user.
 
-Một chuỗi hash, chữ ký hoặc kho lưu append-only có thể giúp phát hiện thay đổi, nhưng **không tự bảo đảm hệ thống an toàn** nếu khóa ký, quyền quản trị hoặc nguồn phát event đều bị chiếm. Cần đánh giá cả hệ thống thu thập log.
+Hash chains, signatures, or append-only stores help detect tampering, yet **do not secure the system by themselves** if signing keys, admin rights, or event producers are compromised. Assess the entire logging pipeline.
 
-### Không giữ dữ liệu mãi mãi “để an toàn”
+### Do Not Retain Data Forever "To Be Safe"
 
-Lịch sử quản lý MFA liên quan đến thói quen sử dụng và tình trạng bảo mật của một cá nhân. Lưu quá lâu hoặc chia sẻ quá rộng có thể gây rủi ro riêng tư.
+MFA management history touches an individual's usage habits and security posture. Over-retaining or over-sharing creates privacy risks.
 
-Đặc biệt, chi tiết như IP, thiết bị, thông tin vùng địa lý, tên tự đặt hoặc phương thức khôi phục cần được hạn chế theo **mục đích xử lý, quyền truy cập và thời hạn giữ**. “Bảo mật” không phải lý do tự động để giữ vĩnh viễn mọi metadata.
+In particular, details such as IPs, devices, geolocation info, self-chosen names, or recovery methods should be bounded by **processing purpose, access rights, and retention limits**. "Security" is not an automatic excuse to retain all metadata indefinitely.
 
-## 15. Tình huống: đối thủ đổi tên để che giấu phương tiện lạ
+## 15. Scenario: Adversary Renames an Entry to Hide an Unfamiliar Method
 
-Giả sử đối thủ đã chiếm một phiên tài khoản và đăng ký thêm một passkey. Sau đó họ đổi nhãn của passkey lạ thành “Khóa dự phòng của tôi”.
+Suppose an adversary hijacks an account session and enrolls an extra passkey. They then rename the unfamiliar passkey to "My backup key."
 
-Nếu giao diện chỉ hiển thị nhãn, người dùng có thể nghĩ đó là phương tiện quen thuộc. Cơ chế phòng vệ không nên chỉ dựa vào việc kiểm tra nhãn.
+If the UI shows only labels, the user may mistake it for a familiar method. Defenses must not rely solely on label inspection.
 
-**Danh mục cần hiển thị thêm:** loại credential, ngày đăng ký, trạng thái và tham chiếu phân biệt phù hợp. **Lịch sử cần ghi:** khi nào passkey được thêm, ai/phiên nào thực hiện, khi nào nhãn bị sửa và có bước xác thực lại nào trước lúc thêm.
+**Inventory must also show:** credential type, enrollment date, status, and safe distinguishing references. **History must record:** when the passkey was added, which actor/session did it, when the label was edited, and whether reauthentication occurred beforehand.
 
-**Phản ứng khi nghi chiếm:**
+**Response upon suspected compromise:**
 
-1. Xác minh thông báo qua kênh chính thức, không bấm link đáng ngờ.
-2. Xem danh mục và lịch sử, không tin mỗi tên hiển thị.
-3. Thu hồi credential lạ ở verifier.
-4. Đánh giá session/token và kênh recovery có thể đã bị chiếm.
-5. Kiểm tra các hành động nghiệp vụ trong khoảng thời gian bị ảnh hưởng.
-6. Khôi phục tài khoản và cải thiện kiểm soát đăng ký, thông báo, audit.
+1. Verify alerts via official channels without clicking suspicious links.
+2. Inspect inventory and history rather than trusting display names alone.
+3. Revoke the unfamiliar credential at the verifier.
+4. Evaluate sessions/tokens and recovery channels that may be compromised.
+5. Audit business actions during the affected window.
+6. Recover the account and strengthen enrollment, alert, and audit controls.
 
-Đổi mật khẩu **có thể không đủ** nếu passkey lạ vẫn hoạt động. Lịch sử cũng không tự loại bỏ rủi ro; nó giúp điều tra và chứng minh đường tấn công.
+Changing passwords **may be insufficient** if the unfamiliar passkey stays active. History does not remove risk on its own either; it supports investigation and proves the attack path.
 
-## 16. Tình huống: mất thiết bị nhưng không biết credential nào
+## 16. Scenario: Device Lost Without Knowing Which Credentials Reside on It
 
-Người dùng nói: “Tôi mất điện thoại công việc, hãy xóa toàn bộ phương tiện trên điện thoại đó”.
+A user says: "I lost my work phone—please delete every method on that phone."
 
-Danh mục có ba mục: “Passkey điện thoại”, “TOTP dự phòng” và “Khóa bảo mật USB”. Vấn đề là dữ liệu nhãn **không chứng minh chính xác credential đang nằm trên thiết bị nào**.
+The inventory lists three entries: "Phone Passkey," "Backup TOTP," and "USB Security Key." The catch is that label data **does not prove accurately which credentials sit on which device**.
 
-Quy trình xử lý nên:
+The handling workflow should:
 
-1. Xác thực người yêu cầu theo chính sách xử lý mất thiết bị.
-2. Kiểm tra từng credential và nguồn metadata, không chỉ nhãn.
-3. Với passkey đồng bộ, đánh giá **mức độ lộ của tài khoản đồng bộ và thiết bị bị mất**, không giả định xóa một mục khỏi danh sách sẽ xóa mọi bản sao trên thiết bị.
-4. Với TOTP, nếu secret có khả năng đã bị sao chép hoặc lộ, thu hồi credential và cấp secret mới qua quy trình đăng ký được bảo vệ.
-5. Với khóa phần cứng thực sự đã mất, thu hồi credential liên quan và kiểm tra phương tiện dự phòng.
-6. Kiểm tra phiên đang hoạt động và kênh khôi phục theo mức độ rủi ro.
-7. Ghi lịch sử thu hồi, lý do, chủ thể thực hiện và thời điểm có hiệu lực.
+1. Authenticate the requester per lost-device policy.
+2. Inspect each credential and metadata source, not just labels.
+3. For synced passkeys, assess **exposure of the sync account and lost device**, rather than assuming deleting one list item wipes every device copy.
+4. For TOTP, if the secret could have been copied or exposed, revoke the credential and issue a new secret via a protected enrollment flow.
+5. For truly lost hardware keys, revoke the corresponding credential and check backup methods.
+6. Check active sessions and recovery channels commensurate with risk.
+7. Record revocation history, reason, actor, and effective timestamp.
 
-Mục tiêu không phải xóa càng nhiều càng tốt. Mục tiêu là **thu hồi đúng khả năng xác thực bị rủi ro** trong khi vẫn giữ đường truy cập hợp lệ cho chủ tài khoản khi có thể.
+The goal is not deleting as much as possible. The goal is **revoking the at-risk authentication capability** while preserving legitimate access for the account owner whenever safe.
 
-## 17. Đồng bộ giữa các hệ thống và IdP
+## 17. Synchronization Across Systems and IdP
 
-Trong tổ chức, danh mục MFA có thể nằm ở **Identity Provider (IdP)**, còn các ứng dụng khác chỉ nhận kết quả xác thực.
+In enterprises, the MFA inventory may reside at the **Identity Provider (IdP)** while applications receive only authentication outcomes.
 
-Cần xác định:
+Clarify:
 
-- **Nguồn sự thật** của mỗi credential là hệ thống nào?
-- Giao diện ở ứng dụng đang hiển thị dữ liệu hiện hành hay một bản sao/cached view?
-- Khi thu hồi ở IdP, ứng dụng có còn dựa vào phiên đã tạo trước đó không?
-- Một credential có thể được dùng tại nhiều dịch vụ thông qua federation hay chỉ trong phạm vi một RP?
-- Lịch sử ở IdP và lịch sử ở ứng dụng cần được liên kết bằng định danh/tương quan nào?
-- Các tenant có cùng email hiển thị nhưng khác định danh chủ thể được tách ra sao?
+- Which system is the **source of truth** for each credential?
+- Does the app UI show live data or a stale/cached view?
+- Upon IdP revocation, do apps still trust previously issued sessions?
+- Can one credential serve multiple federated services or only one RP?
+- Which correlation identifiers link IdP history and application history?
+- How are tenants sharing the same display email kept isolated?
 
-Nếu giao diện chỉ xóa một hàng danh mục cục bộ mà **IdP vẫn tin credential**, đó chưa phải thu hồi an toàn.
+If an app UI deletes only a local inventory row while **the IdP still trusts the credential**, that is not safe revocation.
 
-Ngược lại, khi một ứng dụng chỉ dựa vào IdP, ứng dụng **không nhất thiết** có quyền hoặc khả năng hiển thị mọi chi tiết credential. Có thể cần dẫn người dùng tới trang quản lý IdP chính thức hoặc đồng bộ những thuộc tính đã được phép chia sẻ.
+Conversely, when an app relies purely on an IdP, the app **need not** hold rights or capability to display every credential detail. It may need to direct users to the official IdP management page or sync only authorized attributes.
 
-### Lưu ý về định danh
+### Identifier Note
 
-Không nên dùng mỗi email làm khóa liên kết credential trong môi trường đa tenant hoặc nhiều IdP. Định danh ổn định phải được xác minh trong đúng **issuer/tenant/account namespace**. Tên hiển thị, email và nhãn phương tiện có thể đổi; không nên dùng chúng để quyết định tài khoản đích.
+Never use email alone as the linking key for credentials in multi-tenant or multi-IdP environments. Stable identifiers must be verified within the exact **issuer/tenant/account namespace**. Display names, emails, and method labels can change; never use them to resolve target accounts.
 
-## 18. Bộ ca kiểm thử danh mục, nhãn và lịch sử
+## 18. Inventory, Label, and History Test Suite
 
-Các ca chỉ thực hiện với **tài khoản kiểm thử và môi trường được phép**; không thu bí mật của người dùng thật.
+Execute tests using **authorized test accounts and environments**; never collect secrets from real users.
 
-| Ca | Thao tác/điều kiện | Kết quả mong đợi |
+| Case | Action / Condition | Expected Result |
 | --- | --- | --- |
-| T01 | Chủ tài khoản mở danh mục | Chỉ thấy phương tiện mà họ có quyền xem |
-| T02 | Người dùng A thay account ID thành B khi gọi API | Không đọc/sửa danh mục của B |
-| T03 | Hai tenant dùng cùng email hiển thị | Credential không bị trộn sang tenant khác |
-| T04 | Bắt đầu đăng ký nhưng chưa kiểm chứng | Mục mới `PENDING`, không được dùng để đăng nhập |
-| T05 | Đăng ký hoàn tất hợp lệ | Credential thành `ACTIVE`, có event tương ứng |
-| T06 | Đổi nhãn | Credential ID, loại, khóa và quyền không đổi; ghi lịch sử theo chính sách |
-| T07 | Hai phương tiện cùng nhãn | Giao diện vẫn có cách phân biệt an toàn |
-| T08 | Nhãn chứa ký tự đặc biệt hoặc nội dung HTML/script | Hiển thị như văn bản, không thực thi mã |
-| T09 | Nhãn giả “đã xác minh bởi quản trị viên” | Không được coi là metadata chứng nhận |
-| T10 | Đổi nhãn nhiều lần liên tiếp | Lịch sử có thứ tự sự kiện và trạng thái cuối đúng |
-| T11 | Người dùng thu hồi credential | Verifier từ chối credential cũ, không chỉ ẩn hàng |
-| T12 | Thu hồi đồng thời với xác thực hoặc sửa nhãn | Quyết định trạng thái nhất quán, không hồi sinh credential |
-| T13 | Gửi lại lệnh thu hồi do mạng timeout | Không tạo trạng thái sai hoặc kích hoạt lại |
-| T14 | Tài khoản dùng passkey đồng bộ | Không tự hiển thị danh sách thiết bị vật lý không có bằng chứng |
-| T15 | TOTP được nhập thành công từ secret đã sao chép | Không khẳng định biết điện thoại vật lý tạo mã |
-| T16 | Credential chưa từng có log sử dụng | Hiển thị “chưa có dữ liệu” phù hợp, không suy diễn |
-| T17 | Nhân viên hỗ trợ xem danh mục | Chỉ thấy trường được cấp quyền, không thấy secret |
-| T18 | Giao diện xem lịch sử | Không lộ session token, OTP, seed, mã recovery |
-| T19 | Xóa/tạm khóa tài khoản | Danh mục và verifier tuân thủ chính sách khóa |
-| T20 | Kết nối audit gián đoạn khi thu hồi | Áp dụng cơ chế bền vững/ứng phó đã thiết kế, không mất dấu âm thầm |
-| T21 | Đổi tên phương tiện sau khi đã REVOKED | Không làm credential được chấp nhận lại |
-| T22 | Admin thực hiện thao tác thay người dùng | Lưu đúng actor, tài khoản đích và quyền/phê duyệt |
-| T23 | Người dùng báo phương tiện lạ | Có thể xác định mốc thêm, đổi nhãn và thu hồi |
-| T24 | Notification được xếp hàng nhưng giao thất bại | Không ghi “đã nhận thông báo” nếu chưa có bằng chứng |
+| T01 | Account owner opens inventory | Sees only methods they are authorized to view |
+| T02 | User A swaps account ID to B in API call | Cannot read/edit B's inventory |
+| T03 | Two tenants share same display email | Credentials never mix into the other tenant |
+| T04 | Enrollment started but unverified | New entry stays `PENDING`, unusable for sign-in |
+| T05 | Enrollment completes validly | Credential becomes `ACTIVE` with matching event |
+| T06 | Label edited | Credential ID, type, keys, and rights unchanged; history logged per policy |
+| T07 | Two methods share identical label | UI still safely distinguishes them |
+| T08 | Label holds special chars or HTML/script | Rendered strictly as text; no code execution |
+| T09 | Fake label "verified by administrator" | Never treated as certification metadata |
+| T10 | Multiple rapid label edits | History preserves event order and accurate final state |
+| T11 | User revokes credential | Verifier rejects old credential, not just UI hide |
+| T12 | Revocation concurrent with auth or rename | Consistent state decision; never revives credential |
+| T13 | Revocation command retried due to network timeout | No corrupted state or reactivation |
+| T14 | Account uses synced passkey | Does not fabricate physical device list without proof |
+| T15 | TOTP succeeds from copied secret | Never claims to know which physical phone generated code |
+| T16 | Credential has no usage logs yet | Shows "no data yet" accurately without guessing |
+| T17 | Support agent views inventory | Sees only authorized fields, zero secrets |
+| T18 | History viewing UI | Exposes no session tokens, OTPs, seeds, recovery codes |
+| T19 | Account deleted/suspended | Inventory and verifier obey lock policy |
+| T20 | Audit connection interrupted during revocation | Applies designed durability/fallback; never drops trail silently |
+| T21 | Method renamed after already REVOKED | Does not make credential accepted again |
+| T22 | Admin acts on user's behalf | Accurately logs actor, target account, and authority/approval |
+| T23 | User reports unfamiliar method | Can trace addition, renames, and revocation timestamps |
+| T24 | Notification queued yet delivery failed | Never logs "notification received" without proof |
 
-**Bằng chứng kiểm thử** nên gồm trạng thái credential tại verifier, phản hồi API đã giảm dữ liệu, sự kiện audit và ảnh giao diện không chứa secret. Chỉ thấy nút “Đã xóa” trên frontend chưa chứng minh thao tác thu hồi thành công.
+**Test evidence** should include verifier credential state, redacted API responses, audit events, and secret-free UI screenshots. Seeing "Deleted" in the frontend alone does not prove revocation succeeded.
 
-## 19. Checklist thiết kế trước khi triển khai
+## 19. Pre-Implementation Design Checklist
 
-- [ ] Danh mục phân biệt rõ **credential, thiết bị, kênh liên lạc và phương thức recovery**.
-- [ ] Mỗi credential có ID nội bộ ổn định, gắn với đúng account và tenant.
-- [ ] Có trạng thái vòng đời rõ; `PENDING` không được dùng xác thực và `REVOKED` không được verifier chấp nhận.
-- [ ] Nhãn là **dữ liệu hiển thị**, không dùng để ra quyết định an ninh hay định danh duy nhất.
-- [ ] Nhãn được xử lý như đầu vào không tin cậy, ngăn thực thi HTML/script và giả mạo giao diện.
-- [ ] Giao diện giúp phân biệt các mục trùng nhãn bằng loại, trạng thái và metadata đáng tin.
-- [ ] Nguồn metadata được phân loại: **đã xác minh**, **người dùng tự khai**, hoặc **ước lượng**.
-- [ ] Không tự suy danh sách thiết bị vật lý từ passkey đồng bộ hay thiết bị phát TOTP.
-- [ ] `last_used_at` có định nghĩa rõ, có thể trống và chỉ được cập nhật từ bằng chứng phù hợp.
-- [ ] Đọc/sửa danh mục có kiểm tra quyền phía server, kể cả môi trường multi-tenant.
-- [ ] Thêm, thay, thu hồi phương tiện có reauthentication/step-up phù hợp rủi ro.
-- [ ] Thu hồi có hiệu lực thực tại verifier; xử lý race, retry và cập nhật trạng thái bền vững.
-- [ ] Lịch sử ghi được **ai, làm gì, với credential nào, khi nào, kết quả ra sao**.
-- [ ] Đổi nhãn, đăng ký, phục hồi và thu hồi có sự kiện tương quan hợp lý.
-- [ ] Audit được bảo vệ quyền đọc/sửa/xóa và có chính sách lưu giữ phù hợp.
-- [ ] Không lưu khóa riêng, OTP còn hiệu lực, TOTP seed, QR secret hoặc recovery code vào danh mục/log.
-- [ ] Thông báo về thay đổi nhạy cảm được gửi tới kênh tin cậy từ trước theo chính sách.
-- [ ] Có đường phát hiện, báo cáo và thu hồi nhanh khi người dùng thấy phương tiện lạ.
-- [ ] Đã kiểm thử lỗi phân quyền đối tượng, đổi nhãn độc hại, replay, concurrency và thiếu nhất quán audit.
+- [ ] Inventory clearly separates **credentials, devices, contact channels, and recovery methods**.
+- [ ] Each credential has a stable internal ID bound to the exact account and tenant.
+- [ ] Clear lifecycle states exist; `PENDING` cannot authenticate and `REVOKED` is rejected by verifier.
+- [ ] Labels are **display data**, never used for security decisions or primary identification.
+- [ ] Labels treated as untrusted input, blocking HTML/script execution and UI spoofing.
+- [ ] UI distinguishes duplicate-labeled entries using type, status, and trustworthy metadata.
+- [ ] Metadata sources classified: **verified**, **user-declared**, or **estimated**.
+- [ ] Never fabricate physical device lists from synced passkeys or TOTP generators.
+- [ ] `last_used_at` clearly defined, nullable, and updated only from valid evidence.
+- [ ] Reading/editing inventory enforces server-side authorization, including multi-tenant isolation.
+- [ ] Adding, replacing, and revoking methods enforce risk-appropriate reauthentication/step-up.
+- [ ] Revocation takes real effect at verifier; handles races, retries, and durable state updates.
+- [ ] History captures **who, did what, to which credential, when, and with what outcome**.
+- [ ] Renames, enrollments, recoveries, and revocations carry proper correlated events.
+- [ ] Audit trails have read/edit/delete protections and appropriate retention policies.
+- [ ] Never store private keys, live OTPs, TOTP seeds, secret QRs, or recovery codes in inventory/logs.
+- [ ] Alerts on sensitive changes go to pre-trusted channels per policy.
+- [ ] Fast paths exist to detect, report, and revoke unfamiliar methods.
+- [ ] Tested authorization flaws, malicious labels, replay, concurrency, and audit inconsistency.
 
-## 20. Bài tập áp dụng
+## 20. Applied Exercises
 
-**Bài 1 — Thiết kế danh mục.** Một tài khoản có hai khóa FIDO2, một passkey đồng bộ và một TOTP. Vẽ bảng danh mục có ID nội bộ, tên hiển thị, loại, trạng thái, thời điểm đăng ký và mức độ tin cậy của thông tin thiết bị. Giải thích vì sao số hàng không cho biết số thiết bị vật lý.
+**Exercise 1 — Designing an Inventory.** An account has two FIDO2 keys, one synced passkey, and one TOTP. Draft an inventory table with internal ID, display name, type, status, enrollment time, and confidence level of device info. Explain why row count does not equal physical device count.
 
-**Bài 2 — Phân biệt tên và định danh.** Hai phương tiện cùng nhãn “Khóa dự phòng”. Đề xuất cách giao diện phân biệt mà không lộ secret. Nêu trường nào được phép dùng làm khóa để thu hồi.
+**Exercise 2 — Distinguishing Names and Identifiers.** Two methods share the label "Backup key." Propose how the UI distinguishes them without leaking secrets. Specify which field may serve as the key for revocation.
 
-**Bài 3 — Bảo vệ nhãn.** Một người thử đặt nhãn chứa cú pháp HTML hoặc tên “Thiết bị đã được xác minh”. Đề xuất quy tắc nhận đầu vào, hiển thị và cách phân biệt nguồn metadata.
+**Exercise 3 — Protecting Labels.** Someone tries setting a label containing HTML syntax or the name "Verified device." Propose input validation, rendering rules, and how to distinguish metadata sources.
 
-**Bài 4 — Last used.** Một passkey đồng bộ và một TOTP đều có `last_used_at`. Hãy mô tả chính xác thông tin dịch vụ thật sự biết, những kết luận không được suy và cách đặt nhãn trên giao diện.
+**Exercise 4 — Last Used.** Both a synced passkey and a TOTP have `last_used_at`. Describe accurately what the service truly knows, conclusions that must not be drawn, and UI phrasing.
 
-**Bài 5 — Lịch sử sự kiện.** Tạo chuỗi event cho việc thêm khóa, đổi nhãn hai lần, tạm khóa rồi thu hồi. Chỉ rõ event nào làm thay đổi quyền xác thực, event nào chỉ thay hiển thị.
+**Exercise 5 — Event History.** Create an event sequence for adding a key, renaming it twice, suspending, and revoking it. Indicate which events alter authentication rights and which alter only display.
 
-**Bài 6 — Chống sửa dấu vết.** Một nhân viên hỗ trợ có quyền xem danh mục. Hãy thiết kế quyền truy cập để họ không tự sửa lịch sử hoặc xem TOTP seed, đồng thời có thể hỗ trợ người dùng bị mất khóa.
+**Exercise 6 — Tamper Resistance.** A support agent can view inventories. Design access controls so they cannot alter history or read TOTP seeds, yet can still assist users who lost a key.
 
-**Bài 7 — Đồng thời.** Khi người dùng gửi lệnh thu hồi hai lần và một yêu cầu đăng nhập bằng credential đó đến gần như đồng thời, giải thích nguyên tắc xử lý trạng thái để không “hồi sinh” credential.
+**Exercise 7 — Concurrency.** When a user submits a revocation twice while a login request using that credential arrives near-simultaneously, explain state-handling principles preventing credential "resurrection."
 
-**Bài 8 — Multi-tenant.** Hai tổ chức có người dùng dùng cùng email hiển thị. Thiết kế các khóa account/tenant/credential để tránh lộ danh mục hoặc gắn nhầm sự kiện.
+**Exercise 8 — Multi-Tenant.** Two organizations have users sharing the same display email. Design account/tenant/credential keys to avoid exposing inventories or misbinding events.
 
-**Bài 9 — Tình huống mất điện thoại.** Người dùng mất thiết bị có passkey đồng bộ và TOTP. Đề xuất các bước xác định ảnh hưởng, thu hồi, đăng ký mới và lưu lịch sử mà không mặc định chỉ một điện thoại giữ credential.
+**Exercise 9 — Lost Phone Scenario.** A user loses a device holding a synced passkey and TOTP. Propose steps to assess impact, revoke, re-enroll, and log history without assuming only one phone holds the credentials.
 
-**Bài 10 — Kiểm thử.** Chọn tám ca trong mục 18, ghi trạng thái ban đầu, hành động, kết quả verifier, nội dung danh mục và event mong đợi. Chỉ dùng tài khoản/thông tin thử nghiệm.
+**Exercise 10 — Testing.** Pick eight cases from Section 18; document preconditions, actions, verifier outcomes, inventory contents, and expected events. Use test accounts/data only.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Danh mục phương tiện khác lịch sử thay đổi ở mục đích nào?
-2. Một credential có luôn tương ứng với một thiết bị vật lý không?
-3. Tại sao `display_label` không thể dùng làm khóa chính hoặc căn cứ cấp quyền?
-4. Tên “Khóa đã xác minh” do người dùng tự đặt có chứng minh sự tin cậy không?
-5. Vì sao `PENDING` không được dùng để đăng nhập?
-6. Sau khi giao diện báo “đã xóa”, cần xác minh điều gì tại verifier?
-7. Vì sao passkey đồng bộ khiến nhãn thiết bị vật lý dễ gây hiểu nhầm?
-8. TOTP thành công có cho dịch vụ biết điện thoại nào đã tạo mã không?
-9. `last_used_at` nên được diễn giải thế nào khi nguồn log không đầy đủ?
-10. Lịch sử đổi nhãn có giá trị gì khi điều tra credential bị gắn trái phép?
-11. Sự kiện audit cần những trường gì để biết ai đã thu hồi một yếu tố?
-12. Vì sao không nên lưu seed, khóa riêng hoặc mã recovery trong log?
-13. Giao diện multi-tenant cần kiểm tra quyền theo những định danh nào?
-14. Nếu một phiên bị chiếm rồi kẻ tấn công đổi nhãn, biện pháp phát hiện nào hữu ích?
-15. Thông báo “đã xếp hàng” có chứng minh người dùng đã nhận cảnh báo không?
-16. Khi đồng thời thu hồi và xác thực, trạng thái cần bảo đảm nguyên tắc gì?
+1. How does an authenticator inventory differ in purpose from change history?
+2. Does one credential always map to one physical device?
+3. Why can `display_label` never serve as primary key or authorization basis?
+4. Does a user-set label "Verified key" prove trustworthiness?
+5. Why must `PENDING` never be usable for sign-in?
+6. After the UI says "deleted," what must be verified at the verifier?
+7. Why do synced passkeys make physical device labels misleading?
+8. Does a successful TOTP tell the service which phone generated the code?
+9. How should `last_used_at` be interpreted when log sources are incomplete?
+10. What value does rename history provide when investigating an unauthorized credential?
+11. Which audit fields identify who revoked a factor?
+12. Why should seeds, private keys, or recovery codes never enter logs?
+13. Which identifiers must multi-tenant inventory UIs check for authorization?
+14. If a session is hijacked and the attacker renames an entry, what detection helps?
+15. Does a "queued" notification prove the user received the alert?
+16. During concurrent revocation and authentication, what state principle must hold?
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-- **Danh mục** cho biết những credential nào đang liên kết với tài khoản; **lịch sử** giải thích những sự kiện đã dẫn đến trạng thái đó.
-- **Nhãn nhận diện là tiện ích cho con người**, không phải bằng chứng về loại thiết bị, chủ sở hữu hay mức đảm bảo; định danh kỹ thuật phải ổn định và được bảo vệ.
-- **Một credential không luôn là một thiết bị.** Đặc biệt với passkey đồng bộ và TOTP, hệ thống có thể không biết chính xác thiết bị vật lý đang giữ khả năng xác thực.
-- **Trạng thái phải có hiệu lực tại verifier**: thu hồi thật khác với đổi tên hoặc ẩn một dòng trên giao diện.
-- **Mọi thay đổi nhạy cảm cần được kiểm soát quyền, xác thực lại khi phù hợp và ghi audit**, kể cả thao tác được thực hiện qua helpdesk.
-- **Lịch sử có ích khi chính xác, nhất quán, được bảo vệ và không thu thập quá mức**; không lưu bí mật xác thực trong danh mục hoặc log.
-- **Thiết kế tốt giúp người dùng phát hiện phương tiện lạ, thu hồi đúng phương tiện mất và duy trì đường khôi phục an toàn** mà không dựa vào tên gọi dễ nhầm lẫn.
+- **Inventory** tells which credentials are linked to the account; **history** explains the events that produced that state.
+- **Identification labels are conveniences for humans**, not proof of device type, owner, or assurance level; technical IDs must be stable and protected.
+- **One credential is not always one device.** Especially for synced passkeys and TOTP, the system may not know exactly which physical device holds authentication capability.
+- **States must take effect at the verifier:** real revocation differs from renaming or hiding a UI row.
+- **Every sensitive change needs authorization checks, reauthentication when appropriate, and auditing**, including helpdesk actions.
+- **History is valuable when accurate, consistent, protected, and not over-collected**; never store authentication secrets in inventories or logs.
+- **Good design helps users spot unfamiliar methods, revoke the exact lost method, and maintain safe recovery** without relying on misleading names.

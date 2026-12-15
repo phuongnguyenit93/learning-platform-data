@@ -1,58 +1,58 @@
-# Không lưu password plaintext
+# Do Not Store Plaintext Passwords
 
-## 1. Nguyên tắc và phạm vi trong hệ thống IAM
+## 1. Principle and Scope in IAM Systems
 
-Password plaintext là mật khẩu ở dạng có thể đọc hoặc sử dụng trực tiếp, chưa được bảo vệ bằng một cơ chế lưu mật khẩu thích hợp. Ví dụ, cột `password` chứa đúng chuỗi người dùng nhập là nơi lưu plaintext. Một file CSV xuất từ cột đó, một dòng log chụp request đăng nhập và một sự kiện chứa trường `rawPassword` cũng tạo ra các bản sao plaintext.
+A plaintext password is a password in a form that can be read or used directly, unprotected by an appropriate password storage mechanism. For example, a `password` column holding the exact string a user typed is plaintext storage. A CSV file exported from that column, a log line capturing a login request, and an event containing a `rawPassword` field also create plaintext copies.
 
-Trong hệ thống xác thực bằng mật khẩu, máy chủ cần trả lời câu hỏi: “Mật khẩu vừa được cung cấp có khớp với thông tin xác thực của tài khoản không?”. Máy chủ không cần chức năng đọc lại mật khẩu hiện tại của người dùng. Thiết kế lưu trữ vì thế phải phục vụ việc **xác minh**, thay vì phục vụ việc **khôi phục bí mật gốc**.
+In a password-based authentication system, the server needs to answer the question: "Does the supplied password match the account's credential?" The server does not need a feature to read back the user's current password. Storage design must therefore serve **verification**, rather than serving **recovering the original secret**.
 
-OWASP khuyến nghị bảo vệ mật khẩu bằng hàm băm chuyên dụng có salt, thay cho lưu bản rõ hoặc dùng mã hóa có thể đảo ngược cho mục đích xác minh đăng nhập thông thường. [Nguồn: OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#hashing-vs-encryption).
+OWASP recommends protecting passwords with a dedicated salted hash function instead of storing plaintext or using reversible encryption for ordinary sign-in verification. [Source: OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#hashing-vs-encryption).
 
-“Không lưu plaintext” không có nghĩa là mật khẩu không bao giờ xuất hiện trong bộ nhớ. Trong luồng xác thực bằng mật khẩu thông thường, người dùng nhập bí mật trên thiết bị và thành phần xác minh phải xử lý đầu vào đó. Mục tiêu là giảm nơi tiếp nhận, thời gian tồn tại và số bản sao, đồng thời ngăn bí mật bị ghi thành dữ liệu bền vững ngoài mục đích cần thiết.
+"Do not store plaintext" does not mean the password never appears in memory. In a standard password authentication flow, the user enters the secret on a device and the verification component must process that input. The goal is reducing intake points, lifetime, and copy counts while preventing secrets from being persisted beyond necessary purpose.
 
-Sau bài học, người học cần nhận diện được nơi mật khẩu bị sao chép, thiết kế ranh giới lưu trữ credential và giải thích cách chuyển đổi một hệ thống đang vi phạm nguyên tắc này.
+After this lesson, learners should identify where passwords get copied, design credential storage boundaries, and explain how to migrate a system violating this principle.
 
-## 2. Vì sao một cột plaintext gây hậu quả vượt khỏi database?
+## 2. Why Does a Plaintext Column Cause Consequences Beyond the Database?
 
-Xét một cổng nhân sự giả định. Ban đầu nhóm phát triển chỉ có một bảng tài khoản, nhưng sau một thời gian hệ thống có thêm backup, đồng bộ dữ liệu, công cụ hỗ trợ và nền tảng phân tích lỗi.
+Consider a hypothetical HR portal. Initially the development team had only an accounts table, yet over time the system gained backups, data sync, support tools, and error analytics platforms.
 
 ```text
-Request đăng ký chứa mật khẩu
-    ├── Bảng tài khoản
+Registration request containing password
+    ├── Accounts table
     │     ├── Replica
     │     ├── Backup
-    │     └── Export hỗ trợ vận hành
-    ├── Log request của ứng dụng
-    └── Công cụ ghi nhận lỗi và trace
+    │     └── Operational support export
+    ├── Application request logs
+    └── Error-tracking and trace tools
 ```
 
-Nếu đầu vào được lưu nguyên dạng, mỗi nhánh trở thành một nơi phải bảo vệ như kho bí mật. Một tài khoản chỉ có quyền đọc log có thể vô tình có khả năng lấy mật khẩu, dù không được phép đọc bảng credential.
+If input is stored as-is, every branch becomes a place that must be protected like a secret vault. An account with only log-read permissions could inadvertently gain the ability to retrieve passwords, even without permission to read the credential table.
 
-Hậu quả còn có thể lan sang dịch vụ khác nếu người dùng tái sử dụng mật khẩu. Một sự cố ở cổng nhân sự khi đó có thể cung cấp dữ liệu để thử đăng nhập vào email hoặc hệ thống bên ngoài. Hệ thống không có cách xác định chắc chắn người dùng đã dùng lại bí mật ở đâu.
+Consequences can also spread to other services if users reuse passwords. An incident at the HR portal could then supply data to attempt sign-ins on email or external systems. The system has no reliable way to know where else users reused the secret.
 
-Việc giới hạn quyền đọc database vẫn cần thiết, nhưng không giải quyết toàn bộ vấn đề. Lỗ hổng ứng dụng, backup bị chia sẻ sai, quyền hỗ trợ quá rộng hoặc tài khoản vận hành bị chiếm đều có thể đưa dữ liệu ra ngoài ranh giới dự kiến.
+Restricting database read permissions remains necessary, yet does not solve the whole problem. Application vulnerabilities, mis-shared backups, overly broad support permissions, or compromised operator accounts can all move data outside intended boundaries.
 
-## 3. Những biện pháp dễ bị nhầm là đã thay thế plaintext
+## 3. Measures Easily Mistaken for Replacing Plaintext
 
-| Cách lưu hoặc bảo vệ | Điều nó thực sự làm | Đánh giá với mật khẩu đăng nhập |
+| Storage or Protection Method | What It Actually Does | Assessment for Sign-In Passwords |
 | --- | --- | --- |
-| Lưu nguyên chuỗi nhập | Giữ lại bí mật gốc | Không chấp nhận |
-| Base64, hex hoặc đảo ngược chuỗi | Đổi cách biểu diễn | Có thể khôi phục dễ dàng; không tạo bảo vệ mật khẩu |
-| Chia mật khẩu vào hai cột | Đổi cách bố trí dữ liệu | Người đọc được cả hai vẫn ghép lại được |
-| Mã hóa có khóa giải mã | Cho phép khôi phục bằng khóa | Tạo thêm khả năng đọc lại mà luồng xác minh thông thường không cần |
-| Mã hóa ổ đĩa hoặc database | Bảo vệ một số trường hợp truy cập lớp lưu trữ | Không ngăn ứng dụng được cấp quyền đọc ra plaintext |
-| HTTPS/TLS | Bảo vệ dữ liệu trên kênh truyền khi cấu hình đúng | Không quyết định ứng dụng sẽ ghi gì vào database hoặc log |
-| Hàm băm mật khẩu có salt và chi phí thích hợp | Tạo dữ liệu để xác minh, tăng chi phí đoán ngoại tuyến | Là cơ chế lưu verifier cần thiết cho luồng mật khẩu cục bộ |
+| Storing raw input string | Keeps original secret | Unacceptable |
+| Base64, hex, or string reversal | Changes representation | Easily recoverable; provides no password protection |
+| Splitting password across two columns | Changes data layout | Anyone reading both can reassemble it |
+| Encryption with decryption key | Allows key-based recovery | Creates read-back capability ordinary verification does not need |
+| Disk or database encryption | Protects certain storage-layer access cases | Does not stop applications granted read access from reading plaintext |
+| HTTPS/TLS | Protects data in transit when configured properly | Does not determine what the application writes to database or logs |
+| Salted password hash with suitable cost | Creates verification data, raises offline guessing cost | The necessary verifier storage mechanism for local password flows |
 
-Một lần SHA-256 của mật khẩu cũng chưa phải thiết kế lưu trữ phù hợp. Không nên thay chuỗi plaintext bằng một hash tính rất nhanh rồi tuyên bố đã giải quyết đầy đủ vấn đề. Password hashing cần thuật toán chuyên dụng và cấu hình được lựa chọn cho môi trường vận hành. [Nguồn: OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+A single pass of SHA-256 over a password is also not an appropriate storage design. Do not replace a plaintext column with a very fast hash and claim the issue is fully solved. Password hashing requires a dedicated algorithm and configuration chosen for the operational environment. [Source: OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-NIST yêu cầu verifier lưu mật khẩu theo cách chống tấn công ngoại tuyến, sử dụng salt và cơ chế băm mật khẩu thích hợp; bản ghi cần đủ thông tin để xác minh và hỗ trợ thay đổi thuật toán hoặc chi phí. [Nguồn: NIST SP 800-63B-4, mục Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+NIST requires storing password verifiers in a way that resists offline attacks, using a salt and an appropriate password-hashing mechanism; records must contain enough info to verify and support changing algorithms or costs. [Source: NIST SP 800-63B-4, Password Verifiers section](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
-Không có cơ chế nào trong bảng làm mất trách nhiệm bảo vệ ứng dụng đang chạy. Nếu đối thủ kiểm soát thành phần xác minh, họ có thể quan sát đầu vào ở thời điểm người dùng cung cấp mật khẩu. Băm dữ liệu lưu trữ chủ yếu hạn chế hậu quả của việc lộ verifier, không phải bảo đảm máy chủ đã bị chiếm vẫn an toàn.
+None of the mechanisms in the table eliminates the responsibility to protect the running application. If an adversary controls the verification component, they can observe inputs when users supply passwords. Hashing stored data primarily limits the impact of verifier exposure, not guaranteeing a compromised server remains safe.
 
-## 4. Chỉ lưu dữ liệu đủ để xác minh
+## 4. Store Only Data Sufficient to Verify
 
-Mô hình dữ liệu khái niệm có thể tách thông tin tài khoản khỏi credential:
+A conceptual data model can separate account info from credentials:
 
 ```text
 account
@@ -67,45 +67,45 @@ local_password_credential
   changed_at
 ```
 
-`encoded_verifier` là bản ghi được thư viện tạo ra, chứa hoặc tham chiếu thông tin thuật toán, salt, tham số chi phí và kết quả băm. “Encoded” ở đây mô tả cách đóng gói verifier; nó không có nghĩa là Base64 của mật khẩu.
+`encoded_verifier` is a record generated by the library containing or referencing algorithm details, salt, cost parameters, and the hash result. "Encoded" here describes how the verifier is packaged; it does not mean Base64 of the password.
 
-Không thêm các trường `original_password`, `password_backup`, `last_plain_password` hay `password_hint` chứa bí mật để phục vụ hỗ trợ. Nếu cần ngăn tái sử dụng mật khẩu trong một phạm vi chính sách cụ thể, thiết kế dữ liệu lịch sử credential theo mục đích đó; không lưu danh sách mật khẩu cũ ở bản rõ.
+Never add fields like `original_password`, `password_backup`, `last_plain_password`, or secret-containing `password_hint` to aid support. If password reuse must be prevented within a specific policy scope, design credential-history data for that purpose; never store lists of old passwords in plaintext.
 
-Salt không phải mật khẩu và thường được lưu cùng verifier. Nếu kiến trúc dùng thêm pepper hoặc khóa bí mật cho phép biến đổi credential, phải quản lý bí mật đó ở ranh giới riêng. Không coi việc giấu salt là điều kiện thay thế cho một thuật toán băm thích hợp.
+Salt is not a password and is usually stored with the verifier. If the architecture adds a pepper or secret key transforming credentials, manage that secret in a separate boundary. Never treat hiding the salt as a substitute for a proper hashing algorithm.
 
-Verifier cũng là dữ liệu nhạy cảm: người có bản sao có thể thử đoán ngoại tuyến. Không đưa verifier vào API trả hồ sơ, dashboard hỗ trợ, log hoặc tập dữ liệu phân tích chỉ vì nó không phải plaintext.
+Verifiers are also sensitive data: someone with a copy can attempt offline guessing. Never include verifiers in profile API responses, support dashboards, logs, or analytics datasets merely because they are not plaintext.
 
-## 5. Luồng đăng ký và đăng nhập không cần đọc lại mật khẩu
+## 5. Registration and Sign-In Flows Without Reading Passwords Back
 
-### 5.1. Khi tạo hoặc đổi mật khẩu
+### 5.1. When Creating or Changing a Password
 
 ```text
-Nhận mật khẩu qua kênh được bảo vệ
+Receive password over protected channel
     ↓
-Xác minh quyền thực hiện thao tác và kiểm tra chính sách
+Verify operation permission and check policy
     ↓
-Tạo verifier bằng thư viện password hashing
+Create verifier with password-hashing library
     ↓
-Lưu verifier vào kho credential
+Save verifier to credential store
     ↓
-Kết thúc xử lý đầu vào; không đưa mật khẩu sang sự kiện nghiệp vụ
+Finish input handling; do not carry password to business events
 ```
 
-Khi đổi mật khẩu, người thực hiện phải có quyền thay credential của đúng tài khoản. Việc một mật khẩu mới đáp ứng chính sách không chứng minh request đổi mật khẩu là hợp lệ.
+When changing a password, the actor must have permission to change that exact account's credential. A new password satisfying policy does not prove the password-change request is authorized.
 
-### 5.2. Khi đăng nhập
+### 5.2. When Signing In
 
-Thành phần xác thực đọc verifier của tài khoản và dùng hàm xác minh của thư viện để đối chiếu mật khẩu ứng viên. Nó không giải mã verifier thành mật khẩu gốc. Cũng không tạo hash với salt ngẫu nhiên mới rồi so hai chuỗi kết quả, vì hai lần tạo verifier có thể dùng salt khác nhau.
+The authentication component reads the account's verifier and uses the library's verification function to match the candidate password. It does not decrypt the verifier into the original password. Nor does it create a hash with a new random salt and compare two resulting strings, because two verifier creations can use different salts.
 
-Kết quả đối chiếu chỉ xác nhận một bằng chứng xác thực. Tài khoản còn phải đáp ứng các điều kiện như trạng thái hoạt động, yêu cầu MFA và chính sách rủi ro trước khi được cấp phiên. Quyền truy cập tài nguyên vẫn do cơ chế phân quyền quyết định.
+The match result confirms only one piece of authentication proof. The account must still meet conditions such as active status, MFA requirements, and risk policies before a session is issued. Resource access permissions remain governed by authorization mechanisms.
 
-Không giữ mật khẩu trong session để “đăng nhập lại tự động” ở mỗi request. Sau đăng nhập, ứng dụng sử dụng cơ chế phiên hoặc token theo thiết kế; các token đó cũng phải được bảo vệ như credential của chính chúng.
+Never keep passwords in sessions to "auto re-authenticate" on every request. After sign-in, the application uses session or token mechanisms per design; those tokens must also be protected as credentials in their own right.
 
-## 6. Ví dụ Java: giữ ranh giới giữa đầu vào và verifier
+## 6. Java Example: Maintaining the Boundary Between Input and Verifier
 
-Spring Security cung cấp `PasswordEncoder` cho phép tạo giá trị lưu bằng `encode(...)` và đối chiếu bằng `matches(...)`. Encoder phải được cấu hình cho thuật toán lưu mật khẩu thực sự; tên interface không bảo đảm một cấu hình cụ thể là an toàn. [Nguồn: Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html).
+Spring Security provides `PasswordEncoder` to create stored values via `encode(...)` and match via `matches(...)`. The encoder must be configured for an actual password-storage algorithm; the interface name does not guarantee a specific configuration is safe. [Source: Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html).
 
-Ví dụ sau chỉ minh họa thao tác với verifier, không phải một endpoint đăng ký hoặc đăng nhập hoàn chỉnh:
+The example below illustrates only verifier operations, not a complete registration or sign-in endpoint:
 
 ```java
 import java.util.Objects;
@@ -131,54 +131,54 @@ public final class PasswordVerifierOperations {
 }
 ```
 
-Ở lớp gọi, chỉ giá trị trả về của `createVerifier(...)` được ghi vào kho credential. Đầu vào được kiểm tra chính sách và xử lý biểu diễn nhất quán trước khi dùng các thao tác này. Không cấu hình encoder không biến đổi mật khẩu, không chấp nhận định dạng lưu plaintext trong production và không bật cơ chế dự phòng coi dữ liệu không nhận diện được là mật khẩu thô.
+At the calling layer, only the return value of `createVerifier(...)` is written to the credential store. Inputs are policy-checked and representation-normalized consistently prior to calling these operations. Never configure a no-op encoder, never accept plaintext storage format in production, and never enable fallback mechanisms treating unrecognized data as raw passwords.
 
-Hàm `verify(...)` không xử lý tìm tài khoản, chống dò tài khoản, giới hạn tốc độ hay MFA. Các trách nhiệm đó phải có ở luồng xác thực đầy đủ; không dùng ví dụ để bỏ qua chúng.
+The `verify(...)` method does not handle account lookup, anti-enumeration, rate limiting, or MFA. Those responsibilities must exist in the full authentication flow; never use the example to omit them.
 
-Trong Java, `String` là bất biến và không cung cấp thao tác xóa nội dung tại chỗ. Dùng `char[]` có thể cho phép xóa mảng do ứng dụng sở hữu, nhưng không chứng minh framework, bộ giải mã request hay thư viện chưa tạo bản sao. Biện pháp thực tế là hạn chế phạm vi biến, tránh chuyển đổi và sao chép không cần thiết, không giữ bí mật trong cache, đồng thời quản lý quyền truy cập heap dump và công cụ chẩn đoán.
+In Java, `String` is immutable and provides no in-place content wiping. Using `char[]` allows clearing an array owned by the application, yet does not prove the framework, request decoder, or library made no copies. Practical measures are limiting variable scope, avoiding unnecessary conversions and copies, never caching secrets, and controlling access to heap dumps and diagnostic tools.
 
-## 7. Ranh giới API: mật khẩu được nhận vào không được phản chiếu ra
+## 7. API Boundaries: Accepted Passwords Must Not Be Reflected Back
 
-Một lỗi thiết kế thường gặp là dùng chung đối tượng cho request đăng ký, entity database và response. Khi đó trường `password` có thể đi theo đối tượng sang cơ chế serialize, `toString()` hoặc mapper mà tác giả ban đầu không dự kiến.
+A common design mistake is sharing one object across registration requests, database entities, and responses. Then a `password` field can ride along into serialization, `toString()`, or mappers in ways the original author did not intend.
 
-Thiết kế hợp đồng riêng cho từng chiều dữ liệu:
+Design separate contracts for each data direction:
 
-| Đối tượng hoặc luồng | Dữ liệu cần thiết | Dữ liệu không được đưa theo |
+| Object or Flow | Required Data | Data That Must Not Be Carried |
 | --- | --- | --- |
-| Request tạo credential | Định danh thích hợp và mật khẩu mới | Dữ liệu ngoài mục đích của thao tác |
-| Bản ghi credential | Account ID, verifier và metadata cần thiết | Mật khẩu gốc |
-| Response hồ sơ tài khoản | Account ID, tên hiển thị và trường được phép công khai | Mật khẩu, verifier và khóa bí mật |
-| Sự kiện `PasswordChanged` | Account ID, thời điểm, phiên bản credential | Mật khẩu mới hoặc cũ |
-| Audit event | Chủ thể, thao tác, kết quả, correlation ID thích hợp | Request body chứa credential |
+| Credential creation request | Suitable identifier and new password | Data outside operation's purpose |
+| Credential record | Account ID, verifier, and needed metadata | Original password |
+| Account profile response | Account ID, display name, and publicly allowed fields | Password, verifier, and secret keys |
+| `PasswordChanged` event | Account ID, timestamp, credential version | New or old password |
+| Audit event | Subject, action, outcome, suitable correlation ID | Request body containing credentials |
 
-Response đăng ký không cần trả lại mật khẩu để chứng minh server đã nhận đúng. Tương tự, không đưa mật khẩu vào URL hoặc query string của thao tác đăng nhập, vì URL có thể xuất hiện ở nhiều lớp ghi nhận khác nhau.
+Registration responses do not need to echo the password back to prove the server received it correctly. Likewise, never put passwords into URLs or query strings of login actions, as URLs can appear across many logging layers.
 
-Phía trình duyệt cần phân biệt việc người dùng chủ động lưu credential trong trình quản lý mật khẩu với việc ứng dụng tự chép mật khẩu vào `localStorage`, công cụ phân tích hành vi hoặc dữ liệu đồng bộ. Trong thiết kế của bài học, ứng dụng không tự giữ các bản sao này.
+On the browser side, distinguish users explicitly saving credentials in a password manager from the application itself copying passwords into `localStorage`, behavioral analytics tools, or sync data. In this lesson's design, the application does not keep such copies itself.
 
-Nếu frontend gửi một hash cố định và backend chấp nhận hash đó như credential đăng nhập, hash có thể trở thành bí mật tương đương mật khẩu có thể phát lại. Việc biến đổi ở client không tự thay thế kênh truyền được bảo vệ hoặc cơ chế lưu verifier ở server.
+If the frontend sends a fixed hash and the backend accepts that hash as the login credential, the hash can become a replayable password-equivalent secret. Client-side transformation does not by itself replace a protected transport channel or server-side verifier storage.
 
-## 8. Log và telemetry là nơi phải kiểm soát từ lúc thu thập
+## 8. Logs and Telemetry Must Be Controlled at Collection Time
 
-Việc không gọi trực tiếp `log.info(password)` chưa chứng minh mật khẩu không vào log. Nó có thể lọt qua request logger, bộ thu thập exception, proxy, WAF, APM hoặc cơ chế tự động chụp biến cục bộ.
+Merely avoiding direct `log.info(password)` calls does not prove passwords never enter logs. They can leak through request loggers, exception collectors, proxies, WAFs, APM, or automatic local-variable capture mechanisms.
 
-OWASP liệt kê mật khẩu xác thực trong nhóm dữ liệu không nên ghi trực tiếp vào log. [Nguồn: OWASP Logging Cheat Sheet, Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP lists authentication passwords among data that should never be logged directly. [Source: OWASP Logging Cheat Sheet, Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Với cổng nhân sự giả định, nhóm vận hành có thể đặt hợp đồng thu thập như sau:
+For the hypothetical HR portal, operations can establish a collection contract as follows:
 
-| Nơi thu thập | Quyết định thiết kế |
+| Collection Point | Design Decision |
 | --- | --- |
-| Endpoint đăng nhập, đăng ký, đổi mật khẩu | Không chụp request body |
-| Trace của luồng xác thực | Chỉ ghi thuộc tính đã cho phép, như loại thao tác và kết quả |
-| Exception khi kiểm tra đầu vào | Dùng mã lỗi không nhúng giá trị mật khẩu |
-| Log SQL hoặc công cụ quan sát truy vấn | Không ghi tham số có thể chứa bí mật và hạn chế thu thập verifier |
-| Dashboard hỗ trợ | Không có nút xem mật khẩu hiện tại hoặc tải verifier |
-| Công cụ quay lại phiên trình duyệt | Không thu nội dung trường credential, kể cả khi người dùng bật hiển thị mật khẩu |
+| Sign-in, registration, password-change endpoints | Do not capture request bodies |
+| Authentication flow traces | Record only permitted attributes, such as operation type and outcome |
+| Input validation exceptions | Use error codes that do not embed password values |
+| SQL logs or query observability tools | Do not log parameters that may contain secrets and restrict verifier collection |
+| Support dashboard | No button to view current password or download verifier |
+| Browser session-replay tools | Do not capture credential field contents, even when user toggles password visibility |
 
-Che mật khẩu ở màn hình dashboard sau khi dữ liệu đã được chuyển đến nhà cung cấp telemetry vẫn để lại bản sao ở nơi thu thập. Cần loại bỏ hoặc lọc trước khi phát sự kiện, đồng thời kiểm tra cấu hình của từng lớp có khả năng ghi dữ liệu.
+Masking passwords on a dashboard UI after data has already been shipped to a telemetry vendor still leaves copies at the collector. Filter or strip before emitting events, and verify configurations of every layer capable of recording data.
 
-Không ghi vài ký tự đầu, vài ký tự cuối hoặc độ dài chính xác của mật khẩu để debug. Cũng không thay plaintext bằng hash nhanh của mật khẩu trong log: cách này tạo thêm tập dữ liệu để thử đoán hoặc đối chiếu không cần thiết. Để liên kết request, dùng mã tương quan độc lập với credential.
+Do not log the first few characters, last few characters, or exact length of a password for debugging. Also do not replace plaintext with a fast hash of the password in logs: that creates an extra dataset for guessing or unnecessary correlation. To correlate requests, use an ID independent of credentials.
 
-Một sự kiện minh họa đủ cho mục đích kiểm toán có thể là:
+An illustrative event sufficient for auditing purposes can be:
 
 ```json
 {
@@ -191,90 +191,90 @@ Một sự kiện minh họa đủ cho mục đích kiểm toán có thể là:
 }
 ```
 
-Các giá trị trên là dữ liệu giả cho ví dụ. Quyền đọc log, thời gian lưu và các định danh được phép ghi vẫn cần phù hợp với mục đích vận hành.
+The values above are mock data for the example. Log read permissions, retention periods, and permitted identifiers must still match operational needs.
 
-## 9. Khôi phục tài khoản phải đặt bí mật mới
+## 9. Account Recovery Must Set a New Secret
 
-Một hệ thống lưu verifier đúng cách không có chức năng “gửi lại mật khẩu hiện tại”. Nếu bộ phận hỗ trợ có thể mở hồ sơ và đọc mật khẩu của người dùng, kiến trúc đã giữ lại khả năng khôi phục bí mật gốc ở đâu đó.
+A system storing verifiers properly has no "resend current password" feature. If support staff can open a profile and read a user's password, the architecture has retained a way to recover the original secret somewhere.
 
-Quy trình quên mật khẩu cần xác minh bằng chứng khôi phục, cho phép người dùng đặt mật khẩu mới và lưu verifier mới. Token khôi phục phải có vòng đời thích hợp, được bảo vệ và mất hiệu lực sau sử dụng; email thông báo thay đổi không chứa mật khẩu mới. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+The forgot-password process must verify recovery proof, let the user set a new password, and store a new verifier. Recovery tokens must have an appropriate lifecycle, be protected, and become invalid after use; change-notification emails must not contain the new password. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Với luồng cấp phát tài khoản của cổng nhân sự, quản trị viên có thể gửi lời mời thiết lập credential thay vì chọn một mật khẩu lâu dài mà mình biết. Link lời mời là một bí mật trao quyền thiết lập; vì vậy không ghi nguyên link hoặc token vào log, ticket hỗ trợ hay hệ thống phân tích không cần nhận nó.
+For the HR portal's account-provisioning flow, admins can send a credential-setup invitation instead of choosing a long-lived password they know. The invitation link is a secret granting setup authority; therefore never log the full link or token into logs, support tickets, or analytics systems that do not need it.
 
-Sau một sự cố chiếm tài khoản, thay mật khẩu không tự thu hồi mọi phiên hoặc khôi phục cấu hình MFA đã bị thay đổi. Luồng phục hồi phải xem xét những khả năng truy cập còn lại của đối thủ và áp dụng chính sách phiên tương ứng.
+After an account-takeover incident, changing the password does not automatically revoke all sessions or restore altered MFA settings. Recovery flows must inspect remaining adversary access paths and apply matching session policies.
 
-## 10. Chuyển đổi hệ thống đang lưu plaintext
+## 10. Migrating a System Currently Storing Plaintext
 
-Phát hiện plaintext trong hệ thống cũ cần dẫn đến một kế hoạch xử lý có kiểm soát. Chỉ thêm cột hash cho tài khoản mới sẽ để lại nguyên rủi ro ở phần dữ liệu cũ.
+Discovering plaintext in a legacy system must lead to a controlled remediation plan. Adding a hash column only for new accounts leaves the full risk intact on legacy data.
 
-### 10.1. Ngăn phát sinh bản sao mới
+### 10.1. Preventing New Copies
 
-Trước hết cần xác định tất cả đường ghi credential: đăng ký, đổi mật khẩu, import nhân sự, công cụ quản trị và job nền. Đưa chúng về cùng cơ chế tạo verifier. Không dual-write cả plaintext và hash để “dễ rollback”; cách đó tiếp tục tạo dữ liệu mà đợt chuyển đổi muốn loại bỏ.
+First identify all credential-writing paths: registration, password change, HR imports, admin tools, and background jobs. Bring them onto the same verifier-creation mechanism. Never dual-write both plaintext and hash for "easy rollback"; doing so continues generating the exact data the migration aims to eliminate.
 
-Song song, xử lý các nơi đang thu đầu vào như log request hoặc sự kiện chứa mật khẩu. Nếu chỉ chuyển đổi database nhưng request body vẫn bị ghi, hệ thống tiếp tục phát sinh bản sao mới ngay sau migration.
+In parallel, fix places capturing input such as request logs or events containing passwords. If only the database is migrated while request bodies keep getting logged, the system keeps producing new copies right after migration.
 
-### 10.2. Xử lý credential đã tồn tại
+### 10.2. Handling Existing Credentials
 
-Tùy phạm vi sự cố và độ tin cậy của dữ liệu, tổ chức có thể chọn bắt buộc đặt lại mật khẩu, hoặc chuyển đổi có kiểm soát từng bản ghi plaintext hiện có thành verifier. Trường hợp chuyển đổi cần môi trường cô lập phù hợp, quyền tối thiểu, theo dõi tiến độ bằng ID và không tạo file trung gian chứa mật khẩu.
+Depending on incident scope and data trustworthiness, organizations can choose forced password resets or controlled conversion of existing plaintext records into verifiers. Conversion requires an appropriately isolated environment, least privilege, progress tracking by ID, and no intermediate files containing passwords.
 
-Nếu người dùng đổi mật khẩu đồng thời với migration, không được để job ghi một verifier tạo từ mật khẩu cũ đè lên credential mới. Cần cơ chế cập nhật có điều kiện theo phiên bản hoặc một phương án phối hợp ghi đã được thiết kế trước.
+If a user changes their password concurrently with migration, the job must never overwrite the new credential with a verifier built from the old password. Version-conditional updates or a pre-designed write-coordination scheme are required.
 
-Chuyển plaintext thành hash không làm một mật khẩu từng bị lộ trở lại bí mật. Nếu có dấu hiệu dữ liệu đã ra ngoài, quyết định đặt lại mật khẩu và xử lý phiên cần dựa trên sự cố đó, không chỉ dựa trên việc migration chạy thành công.
+Converting plaintext into hashes does not make an exposed password secret again. If there are signs data left the boundary, decisions on password resets and session handling must rest on that incident rather than merely on migration success.
 
-### 10.3. Xử lý backup, replica và đường khôi phục
+### 10.3. Handling Backups, Replicas, and Restore Paths
 
-Sau chuyển đổi, một snapshot cũ vẫn có thể chứa plaintext. Cần kiểm kê replica, bản dump, file export, dữ liệu CDC, môi trường thử nghiệm và tài liệu hỗ trợ đã từng nhận dữ liệu này.
+After migration, old snapshots can still contain plaintext. Inventory replicas, dumps, export files, CDC streams, test environments, and support documents that ever received this data.
 
-Với bản sao lưu bất biến hoặc dữ liệu phải giữ để điều tra, không giả định có thể xóa chọn lọc ngay. Cần giới hạn truy cập, quản lý khóa, thời hạn lưu và quy trình xử lý theo chính sách áp dụng. Trước khi mở lại dịch vụ từ một backup cũ, phải bảo đảm dữ liệu và phần mềm được đưa về trạng thái đã chuyển đổi; nếu không, thao tác restore có thể tái đưa plaintext vào production.
+For immutable backups or data retained for forensics, do not assume immediate selective deletion is possible. Restrict access, manage keys, set retention limits, and follow handling procedures per applicable policy. Before bringing a service back from an old backup, ensure data and software are brought to the migrated state; otherwise, restoring can reintroduce plaintext into production.
 
-Kế hoạch rollback cũng không nên phục hồi một phiên bản ứng dụng tiếp tục ghi mật khẩu thô. Khả năng quay lại an toàn phải được thiết kế trong giai đoạn chuyển đổi, thay vì dựa vào việc giữ bí mật gốc trong một cột dự phòng.
+Rollback plans should also not restore an application version that keeps writing raw passwords. Safe rollback must be designed during the migration phase rather than relying on keeping the original secret in a fallback column.
 
-## 11. Ứng phó khi mật khẩu đã vào log hoặc bị xuất ra ngoài
+## 11. Responding When Passwords Enter Logs or Leak Externally
 
-Đây là sự cố lộ credential, không chỉ là lỗi định dạng dữ liệu. Người xử lý cần xác định dữ liệu nào đã được thu thập, khoảng thời gian, tài khoản bị ảnh hưởng, nơi nhận dữ liệu và ai có khả năng truy cập.
+This is a credential-exposure incident, not merely a data-formatting bug. Responders must identify what data was collected, the timeframe, affected accounts, data destinations, and who had access.
 
-Các hành động cần phối hợp gồm chặn luồng tiếp tục ghi, hạn chế truy cập bản sao bị ảnh hưởng, bảo toàn chứng cứ theo quy trình, thay credential khi cần và đánh giá phiên đang hoạt động. Không sao chép mật khẩu vào ticket để chứng minh lỗi. Có thể ghi loại trường, phạm vi bản ghi và một dấu hiệu kiểm chứng không tiết lộ bí mật thật.
+Coordinated actions include stopping continued logging, restricting access to affected copies, preserving evidence per procedure, rotating credentials as needed, and evaluating active sessions. Never copy passwords into tickets to prove the bug. Field types, record ranges, and a verification marker not disclosing real secrets can be recorded.
 
-Nếu log có cả credential của dịch vụ hoặc tài khoản đặc quyền, phải xử lý riêng theo vòng đời của chúng. Mật khẩu người dùng, token phiên, khóa API và bí mật workload không nhất thiết có cùng cơ chế thu hồi.
+If logs also contain service or privileged-account credentials, handle them separately according to their own lifecycles. User passwords, session tokens, API keys, and workload secrets do not necessarily share the same revocation mechanisms.
 
-Sau khi thay đổi cấu hình, cần xác nhận lỗi không còn ở cả đường thành công lẫn đường thất bại. Một request bị từ chối do validation vẫn có thể bị exception handler ghi toàn bộ payload.
+After changing configurations, verify the bug is gone on both success and failure paths. A request rejected by validation might still have its full payload logged by an exception handler.
 
-## 12. Những tình huống dùng để kiểm chứng thiết kế
+## 12. Scenarios to Verify Design
 
-Các kiểm tra dưới đây sử dụng tài khoản thử và bí mật giả được tạo riêng cho đợt kiểm tra. Không dùng mật khẩu thật của người dùng làm dữ liệu dò tìm.
+The checks below use test accounts and mock secrets created specifically for the test run. Never use real user passwords as search test data.
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected Evidence |
 | --- | --- |
-| Đăng ký tài khoản thử thành công | Kho credential chỉ có verifier; response và sự kiện không chứa đầu vào mật khẩu |
-| Đăng ký thất bại do validation hoặc lỗi lưu dữ liệu | Log và bản ghi lỗi không chứa mật khẩu của request |
-| Đăng nhập đúng hoặc sai | Kết quả được ghi bằng metadata cần thiết, không kèm credential |
-| Đổi và đặt lại mật khẩu | Verifier được thay; mật khẩu cũ và mới không xuất hiện trong log hoặc email |
-| Serialize đối tượng tài khoản | Chỉ các trường response được cho phép xuất hiện |
-| Gửi sự kiện nghiệp vụ | Payload không chứa plaintext hoặc verifier ngoài mục đích cần thiết |
-| Khôi phục backup cũ ở môi trường cô lập | Có bước chuyển đổi và xác minh trước khi phục vụ truy cập |
-| Bật mức log chẩn đoán | Cấu hình vẫn ngăn thu thập credential |
+| Test account registration succeeds | Credential store has only verifier; response and events contain no password input |
+| Registration fails due to validation or storage error | Logs and error records contain no request password |
+| Valid or invalid sign-in | Outcome recorded with needed metadata, without credentials |
+| Password change and reset | Verifier replaced; old and new passwords do not appear in logs or emails |
+| Serializing account object | Only permitted response fields appear |
+| Emitting business events | Payloads contain no plaintext or unnecessary verifiers |
+| Restoring old backup in isolated environment | Migration and verification steps run before serving traffic |
+| Diagnostic log level enabled | Configuration still prevents credential collection |
 
-Một kết quả tìm kiếm không thấy chuỗi giả trong một file log chưa chứng minh toàn bộ hệ thống không lưu plaintext. Bằng chứng cần bao phủ các nơi dữ liệu thực sự đi qua: collector, hàng đợi, kho log tập trung, bản ghi exception và công cụ của bên thứ ba trong phạm vi thiết kế.
+Not finding a mock string in one log file does not prove the entire system stores no plaintext. Evidence must cover every place data actually traverses: collectors, queues, centralized log stores, exception records, and third-party tools within design scope.
 
-## 13. Gắn với danh tính, đặc quyền và ít quyền nhất
+## 13. Connecting to Identity, Privileges, and Least Privilege
 
-Trong mô hình SSO qua OIDC, ứng dụng dựa vào IdP thường không cần nhận hoặc lưu mật khẩu của người dùng. Nếu ứng dụng vẫn yêu cầu một bản sao mật khẩu để đồng bộ nội bộ, cần xem lại trách nhiệm của từng thành phần. Các tài khoản cục bộ dự phòng phải được quản lý như một đường xác thực riêng.
+In an OIDC SSO model, applications relying on an IdP generally do not need to receive or store user passwords. If an application still asks for a password copy for internal sync, review each component's responsibilities. Local fallback accounts must be managed as a separate authentication path.
 
-Đối với RBAC hoặc ABAC, phân quyền đọc hồ sơ không nên kéo theo quyền đọc verifier. Tách quyền quản trị danh tính, quyền thay credential và quyền truy cập dữ liệu xác thực giúp giảm phạm vi ảnh hưởng của từng vai trò. Nhân viên hỗ trợ có thể hỗ trợ quy trình đặt lại mật khẩu mà không cần biết mật khẩu hiện tại.
+For RBAC or ABAC, permission to read profiles should not imply permission to read verifiers. Separating identity administration rights, credential-change rights, and authentication-data access rights limits the blast radius of each role. Support staff can assist password-reset flows without needing to know current passwords.
 
-Một ứng dụng bắt buộc giữ bí mật để đăng nhập vào hệ thống cũ là bài toán quản lý secret riêng, cần khả năng khôi phục có kiểm soát và nên được xem xét thay bằng cơ chế ủy quyền hoặc liên kết danh tính khi khả thi. Không dùng trường hợp đó để hợp thức hóa việc lưu mật khẩu người dùng trong bảng hồ sơ hoặc file cấu hình.
+An application required to hold a secret to sign into a legacy system is a separate secret-management problem requiring controlled retrieval and evaluation of replacing it with delegation or identity federation when feasible. Never use that case to justify storing user passwords in profile tables or config files.
 
-Đối với workload, ưu tiên thiết kế credential và vòng đời phù hợp với danh tính máy, chẳng hạn credential ngắn hạn khi kiến trúc hỗ trợ. Nguyên tắc ít quyền nhất áp dụng cho cả quyền dùng bí mật, quyền đọc kho lưu và quyền truy cập công cụ chẩn đoán có thể quan sát bí mật trong bộ nhớ.
+For workloads, prefer credential designs and lifecycles suited to machine identities, such as short-lived credentials when supported by architecture. Least privilege applies to secret-usage permissions, store-read permissions, and access to diagnostic tools able to observe secrets in memory.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercise
 
-Một cổng nhân sự đã băm mật khẩu trong database, nhưng APM đang ghi request đăng ký và công cụ hỗ trợ có nút tải toàn bộ entity tài khoản. Backup từ sáu tháng trước còn chứa cột plaintext.
+An HR portal already hashes passwords in the database, yet APM is logging registration requests and a support tool has a button to download the entire account entity. A backup from six months ago still contains a plaintext column.
 
-Hãy đề xuất phương án trả lời bốn câu hỏi:
+Propose a plan answering four questions:
 
-1. Những nơi nào đang giữ hoặc có thể xuất credential, và quyền nào cho phép truy cập chúng?
-2. Cần thay đổi hợp đồng request, response, sự kiện và telemetry ra sao để ngăn phát sinh bản sao mới?
-3. Phải xử lý credential bị ảnh hưởng và đường khôi phục backup như thế nào để không tái đưa plaintext vào vận hành?
-4. Cần bằng chứng nào để xác nhận đường đăng ký, đăng nhập và đặt lại mật khẩu đều tuân thủ thiết kế?
+1. Which places currently hold or can export credentials, and which permissions grant access to them?
+2. How must request, response, event, and telemetry contracts change to prevent generating new copies?
+3. How must affected credentials and backup-restore paths be handled so plaintext is never reintroduced into operations?
+4. What evidence is needed to confirm registration, sign-in, and password-reset paths all comply with the design?
 
-Phương án cần chỉ rõ đường đi của bí mật và trách nhiệm của từng thành phần. Việc không còn cột `password_plaintext` là một điều kiện cần, nhưng hệ thống chỉ thực hiện được nguyên tắc khi những đường sao chép và sử dụng credential cũng được kiểm soát.
+The plan must specify secret data paths and each component's responsibility. Eliminating a `password_plaintext` column is a necessary condition, yet a system only upholds the principle when copying and credential-usage paths are also controlled.

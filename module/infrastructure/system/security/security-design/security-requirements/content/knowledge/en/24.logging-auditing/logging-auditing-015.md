@@ -1,137 +1,137 @@
-# Không log secret và PII dư thừa
+# Avoid logging secrets and excessive PII
 
-## 1. Log phải giúp điều tra mà không trở thành kho dữ liệu nhạy cảm
+## 1. Logs must aid investigation without becoming a sensitive data store
 
-Một API ghi toàn bộ request để dễ tìm lỗi. Password nằm trong body, token nằm trong header, số điện thoại nằm trong URL và địa chỉ giao hàng nằm trong object nghiệp vụ. Các dữ liệu đó tiếp tục đi vào console, agent thu log, index tìm kiếm và file xuất cho đội hỗ trợ.
+An API logs entire requests to make debugging easier. Passwords sit in bodies, tokens sit in headers, phone numbers sit in URLs, and shipping addresses sit in business objects. That data flows onward into consoles, log-collection agents, search indexes, and export files for support teams.
 
-Database chính có thể đã được phân quyền chặt, nhưng bản sao trong hệ thống quan sát lại được nhiều người tìm kiếm và giữ lâu hơn nhu cầu ban đầu. Logging đã tạo ra một đường phát hành dữ liệu ngoài ý định.
+The primary database may have strict authorization, yet copies inside observability systems become searchable by many people and retained longer than initially intended. Logging has created an unintended data disclosure path.
 
-Yêu cầu **không log secret và PII dư thừa** có hai phần liên quan nhưng khác nhau:
+The requirement **avoid logging secrets and excessive PII** has two related yet distinct parts:
 
-- Không đưa dữ liệu có khả năng xác thực, cấp quyền hoặc bảo vệ mật mã vào log thông thường.
-- Chỉ thu dữ liệu liên quan tới cá nhân khi có mục đích cụ thể, mức chi tiết cần thiết và kiểm soát vòng đời phù hợp.
+- Keep data capable of authenticating, authorizing, or protecting cryptographically out of routine logs.
+- Collect personal data only when there is a concrete purpose, necessary granularity, and appropriate lifecycle controls.
 
-Trong chương Logging và audit, mục tiêu không dừng ở việc bật một bộ lọc. Cần đặc tả dữ liệu được phép đi vào từng loại sự kiện, nguồn tạo giá trị, các nơi nhận, quyền truy cập, thời hạn lưu và bằng chứng kiểm thử.
+In the Logging and Auditing chapter, the goal goes beyond toggling a filter. Specify which data may enter each event type, value provenance, destinations, access permissions, retention periods, and test evidence.
 
-Sau bài này, người học có thể chuyển rủi ro phát hành dữ liệu qua log thành yêu cầu đo được, gắn yêu cầu với thiết kế sự kiện và xác minh trên toàn bộ đường đi của dữ liệu.
+After this lesson, learners can translate log-based data disclosure risks into measurable requirements, bind requirements to event design, and verify across the entire data path.
 
-## 2. Phân loại dữ liệu trước khi quyết định ghi
+## 2. Classifying data before deciding to log
 
-### 2.1. Secret được xác định theo khả năng sử dụng
+### 2.1. Secrets are defined by usability
 
-Secret là dữ liệu mà việc biết hoặc sở hữu có thể cho phép xác thực, ký, giải mã, khôi phục quyền hoặc sử dụng một khả năng được bảo vệ.
+Secrets are data whose knowledge or possession enables authenticating, signing, decrypting, recovering privileges, or exercising a protected capability.
 
-| Nhóm | Ví dụ | Quy tắc cho log thông thường |
+| Group | Example | Rule for routine logs |
 |---|---|---|
-| Credential | Password, API key, thông tin xác thực database | Không ghi giá trị |
-| Dữ liệu phiên | Session cookie, access token, refresh token | Không dùng làm nội dung hoặc mã đối chiếu |
-| Bí mật ngắn hạn | OTP, token đặt lại mật khẩu, mã xác nhận | Không ghi vì thời hạn ngắn không loại bỏ nguy cơ sử dụng |
-| Khóa mật mã | Private key, khóa đối xứng, secret ký webhook | Không đưa key material vào log |
-| Dữ liệu cấp quyền bằng việc sở hữu | URL có chữ ký, đường dẫn tải có token | Không ghi nguyên chuỗi cấp quyền |
-| Cấu trúc tổng hợp | Connection string, header, object cấu hình | Không serialize nguyên cấu trúc có thể chứa secret |
+| Credentials | Passwords, API keys, database auth info | Never log values |
+| Session data | Session cookies, access tokens, refresh tokens | Never use as content or correlation keys |
+| Short-lived secrets | OTPs, password-reset tokens, confirmation codes | Never log because short lifetimes do not eliminate abuse risk |
+| Cryptographic keys | Private keys, symmetric keys, webhook signing secrets | Never put key material into logs |
+| Bearer-granting data | Signed URLs, tokenized download paths | Never log raw authorizing strings |
+| Composite structures | Connection strings, headers, config objects | Never serialize whole structures that may contain secrets |
 
-Tên field không quyết định bản chất. Một trường `reference` vẫn có thể là secret nếu giá trị của nó đủ để tải tài liệu hoặc đổi mật khẩu. Một chuỗi dài cũng không tự là secret nếu đó là định danh công khai không cấp quyền.
+Field names do not determine nature. A `reference` field can still be a secret if its value suffices to download documents or change passwords. A long string is also not automatically a secret if it is a non-authorizing public identifier.
 
-Không ghi password hash hoặc fingerprint tự tạo từ secret để “dễ đối chiếu” mà chưa có thiết kế riêng. Những giá trị này có thể tạo nguy cơ dò đoán, liên kết hoặc phát hành dữ liệu không cần thiết.
+Never log password hashes or self-computed fingerprints of secrets for "easy correlation" without dedicated design. Those values can still introduce guessing, linkability, or unnecessary disclosure risks.
 
-### 2.2. PII phụ thuộc vào khả năng nhận diện và liên kết
+### 2.2. PII depends on identifiability and linkability
 
-Trong bài này, PII được dùng như khái niệm phân loại kỹ thuật cho thông tin có thể nhận diện, liên hệ hoặc liên kết tới một cá nhân trong bối cảnh của hệ thống. Đây không phải danh mục nghĩa vụ pháp lý cho mọi khu vực.
+In this lesson, PII serves as a technical classification concept for information capable of identifying, contacting, or linking to an individual within system context. This is not a catalog of legal obligations for every jurisdiction.
 
-Ví dụ cần xem xét:
+Examples to evaluate:
 
-- Họ tên, email, số điện thoại, địa chỉ và mã định danh cá nhân.
-- Tài khoản nội bộ, subject ID, mã nhân viên hoặc mã khách hàng có thể tra ngược.
-- Địa chỉ IP, định danh thiết bị, cookie và dữ liệu vị trí.
-- Lịch sử hoạt động, thời điểm đăng nhập, nội dung tìm kiếm hoặc hỗ trợ.
-- Tổ hợp dữ liệu tưởng như ít nhạy cảm nhưng có thể liên kết về một người.
+- Full names, emails, phone numbers, addresses, and personal ID numbers.
+- Internal accounts, subject IDs, employee IDs, or reversible customer IDs.
+- IP addresses, device identifiers, cookies, and location data.
+- Activity histories, login times, search contents, or support texts.
+- Data combinations seemingly low-sensitivity yet linkable to one person.
 
-UUID không chứa họ tên vẫn có thể là dữ liệu liên quan đến cá nhân nếu hệ thống có thể tra về tài khoản. Thay email bằng một ID giúp giảm phát hành trực tiếp, nhưng không tự biến lịch sử thành dữ liệu vô danh.
+A UUID without names can still constitute personal data if the system can resolve it back to an account. Replacing emails with IDs reduces direct disclosure, yet does not automatically make history anonymous.
 
-### 2.3. Không phải secret không có nghĩa là công khai được
+### 2.3. Non-secret does not mean public
 
-Tên tenant, quan hệ khách hàng, hostname nội bộ và mã giao dịch có thể là metadata hạn chế. Phân loại thêm các nhóm đó theo mục đích và mô hình rủi ro.
+Tenant names, customer relationships, internal hostnames, and transaction IDs can be restricted metadata. Classify those groups further by purpose and risk model.
 
-Một field có thể thuộc nhiều nhóm: URL tải tài liệu vừa chứa token cấp quyền, vừa tiết lộ tên hoặc quan hệ của chủ tài liệu. Chỉ che một phần không chứng minh toàn bộ field đã phù hợp để ghi.
+One field can belong to multiple groups: a document download URL both contains an authorizing token and reveals owner names or relationships. Partial masking does not prove the whole field is fit to log.
 
-## 3. “Dư thừa” phải được đánh giá theo mục đích
+## 3. "Excessive" must be evaluated by purpose
 
-### 3.1. Mỗi sự kiện phải trả lời một câu hỏi cụ thể
+### 3.1. Every event must answer a concrete question
 
-Ví dụ câu hỏi vận hành:
+Example operational question:
 
-> Vì sao thao tác xuất báo cáo thất bại trên một revision triển khai?
+> Why did report export fail on a deployment revision?
 
-Thông tin cần thiết có thể gồm route ID, mã lỗi hữu hạn, request ID, thời điểm và revision. Toàn bộ danh sách khách hàng trong báo cáo thường không giúp trả lời câu hỏi đó.
+Needed info may include route ID, finite error code, request ID, timestamp, and revision. The entire customer list inside the report usually adds nothing to answering that question.
 
-Ví dụ câu hỏi audit:
+Example audit question:
 
-> Chủ thể nào đã yêu cầu xuất dữ liệu của tenant nào, kết quả và căn cứ quyền ra sao?
+> Which subject requested exporting which tenant's data, with what outcome and permission basis?
 
-Luồng này có thể cần subject reference và tenant reference trong kho audit có quyền phù hợp. Điều đó không có nghĩa mọi log kỹ thuật đều cần sao chép hai field đó.
+This flow may require subject references and tenant references inside an appropriately permissioned audit store. That does not mean every technical log needs copies of those two fields.
 
-### 3.2. Bảng quyết định field
+### 3.2. Field decision table
 
-| Field dự kiến | Câu hỏi phải trả lời trước khi cho phép |
+| Proposed field | Question to answer before allowing |
 |---|---|
-| Subject reference | Có cần đối chiếu người cụ thể không? Ai được tra ngược? |
-| Email hoặc số điện thoại | Vì sao định danh nội bộ không đủ cho mục đích này? |
-| Địa chỉ IP | Cần độ chi tiết nào, nguồn tin cậy nào và giữ bao lâu? |
-| User agent | Có cần chuỗi đầy đủ hay chỉ nhóm client đã chuẩn hóa? |
-| URL | Có thể dùng tên route và mã lỗi thay cho URL thô không? |
-| Payload | Có thể dùng loại dữ liệu, số lượng hoặc trạng thái thay cho nội dung không? |
-| Free text | Có cách biểu diễn bằng mã hữu hạn mà không sao chép nội dung người dùng không? |
-| Thời điểm chính xác | Mức phân giải nào thực sự cần cho điều tra hoặc audit? |
+| Subject reference | Is identifying a specific person necessary? Who may resolve it back? |
+| Email or phone number | Why is an internal identifier insufficient for this purpose? |
+| IP address | What granularity, trusted source, and retention are needed? |
+| User agent | Is the full string needed or only a normalized client category? |
+| URL | Can route name and error code replace raw URLs? |
+| Payload | Can data type, counts, or status replace content? |
+| Free text | Can finite codes represent it without copying user text? |
+| Exact timestamp | What resolution is truly needed for investigation or auditing? |
 
-Nếu không nêu được mục đích và người dùng hợp lệ của field, mặc định không thêm field chỉ vì “sau này có thể cần”.
+If a valid purpose and authorized consumer for a field cannot be stated, exclude the field by default rather than adding it "just in case."
 
-### 3.3. Ba loại kênh có hợp đồng khác nhau
+### 3.3. Three channel types carry different contracts
 
-| Kênh | Nội dung thường phù hợp | Kiểm soát cần có |
+| Channel | Typically appropriate content | Needed controls |
 |---|---|---|
-| Log vận hành | Mã thao tác, kết quả, loại lỗi, revision, correlation ID không cấp quyền | Giảm dữ liệu và thời hạn theo mục đích vận hành |
-| Audit bảo mật | Chủ thể tham chiếu, hành động, phạm vi, kết quả, căn cứ theo policy | Quyền đọc, toàn vẹn, đối soát và lưu giữ được chốt |
-| Chẩn đoán chuyên sâu | Dữ liệu đã giảm theo một nhu cầu điều tra cụ thể | Phạm vi, bên nhận, thời hạn và cơ chế thu riêng |
+| Operational logs | Operation codes, outcomes, error categories, revisions, non-authorizing correlation IDs | Data minimization and retention per operational purpose |
+| Security audits | Subject reference, action, scope, outcome, basis per policy | Locked-down read rights, integrity, reconciliation, and retention |
+| Deep diagnostics | Data minimized for a concrete investigative need | Separate scope, recipients, duration, and collection mechanism |
 
-Không dùng kênh chẩn đoán như ngoại lệ mặc định để dump mọi credential hoặc hồ sơ cá nhân. Nếu một loại artifact có thể chứa dữ liệu trong bộ nhớ, chẳng hạn heap dump, cần policy riêng; cơ chế che log không chứng minh artifact đó an toàn.
+Never treat diagnostic channels as default exceptions to dump all credentials or personal records. If an artifact type captures memory contents—such as heap dumps—it needs dedicated policy; log masking does not prove those artifacts are safe.
 
-## 4. Lập sơ đồ tất cả nơi dữ liệu có thể đi qua
+## 4. Mapping every path data can traverse
 
 ```text
-Request / cấu hình server / dữ liệu nghiệp vụ / lỗi upstream
-  -> thư viện hoặc object context
-  -> logger ứng dụng, exception renderer, trace agent
-  -> console, file cục bộ hoặc buffer
+Request / server config / business data / upstream error
+  -> library or context objects
+  -> app logger, exception renderer, trace agent
+  -> console, local file, or buffer
   -> collector, queue, retry spool
-  -> index tìm kiếm, kho phân tích, kho audit
-  -> dashboard, export, ticket hỗ trợ
-  -> lưu trữ dài hạn, backup và môi trường restore
+  -> search index, analytics store, audit store
+  -> dashboard, export, support ticket
+  -> long-term archive, backup, and restore environment
 ```
 
-Thêm các thành phần tự thu dữ liệu vào sơ đồ: access log của gateway, HTTP client logging, agent báo lỗi, browser telemetry và crash reporter. Không bỏ qua chỉ vì ứng dụng không gọi logger trực tiếp.
+Include auto-capturing components on the diagram: gateway access logs, HTTP client logging, error-reporting agents, browser telemetry, and crash reporters. Do not overlook them merely because the app does not invoke loggers directly.
 
-Với mỗi cạnh, xác định dữ liệu nào được chuyển, ai nhận, nơi nào lưu và kiểm soát nào chạy trước khi phát hành.
+For each edge, define what data moves, who receives it, where it is stored, and which controls run prior to emission.
 
-### 4.1. Những đường lộ dễ bị bỏ sót
+### 4.1. Leakage paths easily overlooked
 
-| Nguồn | Cách dữ liệu lọt ra |
+| Source | How data leaks |
 |---|---|
-| URL | Token, email hoặc số điện thoại đi vào access log và trace |
-| Exception | Message, cause và suppressed exception chứa credential hoặc input |
-| Context dùng chung | MDC, tracing context hoặc baggage giữ dữ liệu người dùng qua nhiều lớp |
-| Object serialization | Field mới của DTO hoặc domain object tự xuất hiện trong log |
-| Retry và dead-letter queue | Payload gốc được lưu cùng mô tả lỗi |
-| Debug mode | Framework tự bật body capture hoặc request dump |
-| Frontend | Response lỗi hoặc nội dung form được gửi sang dịch vụ theo dõi |
-| Công cụ hỗ trợ | File xuất giữ dữ liệu lâu và có đối tượng nhận khác kho gốc |
+| URLs | Tokens, emails, or phone numbers enter access logs and traces |
+| Exceptions | Messages, causes, and suppressed exceptions contain credentials or inputs |
+| Shared context | MDC, tracing context, or baggage carries user data across layers |
+| Object serialization | New DTO or domain fields auto-appear in logs |
+| Retries and dead-letter queues | Original payloads persisted alongside error descriptions |
+| Debug mode | Frameworks auto-enable body capture or request dumps |
+| Frontend | Error responses or form contents shipped to monitoring services |
+| Support tools | Export files hold data long-term with audiences differing from origin stores |
 
-Một redactor ở collector không bảo vệ file cục bộ đã ghi trước đó. Một màn hình chỉ hiển thị phần che không bảo vệ dữ liệu gốc mà API tìm kiếm hoặc export vẫn trả về.
+A redactor at the collector cannot protect local files already written beforehand. A UI showing masked values does not protect raw data still returned by search or export APIs.
 
-## 5. Thiết kế schema theo allowlist
+## 5. Allowlist-driven schema design
 
-### 5.1. Bắt đầu từ sự kiện nhỏ
+### 5.1. Starting from small events
 
-Một log vận hành tối thiểu có thể là:
+A minimal operational log may look like:
 
 ```json
 {
@@ -146,29 +146,29 @@ Một log vận hành tối thiểu có thể là:
 }
 ```
 
-Không cần email, body báo cáo hoặc raw exception để biết loại thao tác và lớp nguyên nhân. Khi cần đối chiếu sâu hơn, request ID liên kết tới các bằng chứng mà người điều tra có quyền xem theo mục đích phù hợp.
+No emails, report bodies, or raw exceptions are needed to know the operation type and cause category. When deeper correlation is required, `requestId` links to evidence authorized investigators may view for matching purposes.
 
-Request ID cũng có thể liên kết hoạt động, nên vẫn cần policy truy cập và lưu giữ. Nó không phải bằng chứng ủy quyền và không được dùng thay cho token xác thực.
+`requestId` can also correlate activity, so it still requires access and retention policies. It is not authorization proof and must never replace auth tokens.
 
-### 5.2. Audit chỉ thêm những field được chứng minh cần thiết
+### 5.2. Audits add only fields proven necessary
 
-Một audit cho xuất dữ liệu có thể cần `subjectAuditRef`, `tenantRef`, `action`, `decisionRef` và `outcome`. Những field đó phải lấy từ context tin cậy, có schema và quyền đọc riêng.
+A data-export audit may require `subjectAuditRef`, `tenantRef`, `action`, `decisionRef`, and `outcome`. Those fields must come from trusted contexts with dedicated schemas and read permissions.
 
-Không thêm toàn bộ profile vì đã cần một subject reference. Không thêm số tài khoản, địa chỉ hoặc nội dung hồ sơ vì đã cần một resource reference.
+Do not add full profiles simply because a subject reference is needed. Do not add account numbers, addresses, or record contents simply because a resource reference is needed.
 
-Nếu dùng định danh giả danh, xác định phạm vi liên kết: dùng chung toàn hệ thống hay theo mục đích. Một reference toàn cục có thể giúp điều tra nhưng cũng làm nhiều kho dữ liệu dễ liên kết với nhau hơn. Quyết định đó cần được ghi nhận, không phải hệ quả vô tình của một helper dùng chung.
+When using pseudonymous identifiers, define linkability scope: system-wide vs. purpose-scoped. A global reference eases investigations yet makes multiple data stores easier to link together. That decision must be deliberate, not an accidental side effect of a shared helper.
 
-### 5.3. Loại bỏ field mới theo mặc định
+### 5.3. Exclude new fields by default
 
-Tránh mẫu lấy toàn bộ object rồi bỏ một số tên nhạy cảm. Blacklist khó bao phủ field mới, object lồng nhau, phần tử mảng, tên động và nội dung tự do.
+Avoid patterns taking whole objects and stripping selected sensitive names. Blocklists struggle to cover newly added fields, nested objects, array items, dynamic keys, and free-form content.
 
-Schema allowlist chỉ chọn các trường đã được xác nhận. Khi domain object có thêm `recoveryToken` hoặc `deliveryAddress`, log không tự thay đổi vì không serialize domain object đó.
+Allowlist schemas select only confirmed fields. When a domain object gains `recoveryToken` or `deliveryAddress`, logs do not automatically change because domain objects are never serialized directly.
 
-Các field tự do như `message`, `details` hoặc `Map<String, Object>` cũng có thể phá vỡ allowlist nếu chúng nhận dữ liệu tùy ý. Cần xác định nguồn và schema của nội dung bên trong, không chỉ tên trường ngoài cùng.
+Free-form fields like `message`, `details`, or `Map<String, Object>` can also break allowlists if they accept arbitrary data. Define provenance and schemas for inner contents, not merely outer field names.
 
-## 6. Ví dụ Java: log vận hành không nhận request hoặc principal
+## 6. Java example: operational log accepting no request or principal
 
-Ví dụ dùng Java 17 trở lên. Nó minh họa DTO chỉ chứa metadata cần cho một loại lỗi vận hành, chưa triển khai toàn bộ pipeline logging.
+This example uses Java 17+ syntax. It illustrates a DTO holding only metadata needed for one operational failure category, without implementing the full logging pipeline.
 
 ```java
 import java.time.Instant;
@@ -233,187 +233,187 @@ public final class MinimalOperationalLog {
 }
 ```
 
-Điểm có ý nghĩa bảo mật nằm ở giao diện dữ liệu:
+Security-meaningful choices reside in the data interface:
 
-- Không có tham số password, token, email, principal, request hoặc Throwable.
-- Operation và nguyên nhân là enum, không phải chuỗi được ghép từ input.
-- Request ID là định danh do tầng tin cậy cung cấp, không phải session credential.
-- Subject reference không xuất hiện trong loại sự kiện vận hành này vì mục đích chưa cần nó.
-- Serializer chỉ nhận DTO đã chọn trường, không tự duyệt object nghiệp vụ.
+- No password, token, email, principal, request, or Throwable parameters.
+- Operation and cause are enums, not strings concatenated from input.
+- Request ID is a trusted-layer identifier, not a session credential.
+- Subject references do not appear in this operational event type because purpose does not yet require them.
+- Serializers accept only field-selected DTOs rather than traversing business objects.
 
-Kiểu dữ liệu không tự chứng minh toàn bộ hệ thống đã giảm dữ liệu. Factory phải được dùng đúng, nguồn ID phải phù hợp và adapter phải dùng serializer theo định dạng đầu ra.
+Data types alone do not prove whole-system minimization. Factories must be used accurately, ID provenance must match, and adapters must use format-appropriate serializers.
 
-Một dòng như sau có thể mở lại đường lộ dù DTO an toàn:
+A line like the following can reopen leakage paths despite a safe DTO:
 
 ```java
-// Raw exception vẫn có thể chứa token hoặc dữ liệu cá nhân.
+// Raw exceptions may still contain tokens or personal data.
 logger.error("operation_failed", exception);
 ```
 
-Tương tự, không đưa lại request body vào một trường phụ hoặc context dùng chung sau khi tạo DTO. Cần xem xét mọi tham số, formatter và agent tự thu quanh lời gọi logging.
+Similarly, never put request bodies back into secondary fields or shared contexts after creating the DTO. Inspect all parameters, formatters, and auto-capturing agents around logging calls.
 
-## 7. Omission, masking, pseudonymization và encryption khác nhau thế nào?
+## 7. How omission, masking, pseudonymization, and encryption differ
 
-| Biện pháp | Tác dụng | Giới hạn cần nhớ |
+| Measure | Effect | Limit to remember |
 |---|---|---|
-| Không thu hoặc không ghi | Dữ liệu không đi vào kênh log đã thiết kế | Phải kiểm tra cả nguồn tự thu khác |
-| Giảm độ chi tiết | Chỉ giữ nhóm, loại hoặc độ phân giải cần thiết | Tổ hợp và nhóm nhỏ vẫn có thể liên kết tới cá nhân |
-| Masking | Che một phần để phục vụ hiển thị hoặc mục đích đã chốt | Phần còn lại vẫn có thể nhận diện hoặc hỗ trợ đoán |
-| Tokenization hoặc reference | Thay dữ liệu trực tiếp bằng tham chiếu được quản lý | Bảng ánh xạ và quyền tra ngược cần được bảo vệ |
-| Hashing | Tạo giá trị biến đổi có thể dùng đối chiếu trong một thiết kế cụ thể | Giá trị ít khả năng có thể bị dò; liên kết ổn định vẫn tồn tại |
-| Mã hóa | Hạn chế việc đọc nếu không có quyền và khóa phù hợp | Người được giải mã vẫn nhận dữ liệu; bản sao vẫn được thu thập |
+| Omit or do not collect | Data never enters designed log channels | Must check other auto-capturing sources too |
+| Reduce granularity | Retain only needed groups, types, or resolution | Combinations and small cohorts can still link to individuals |
+| Masking | Hide portions for display or agreed purposes | Remaining portions may still identify or aid guessing |
+| Tokenization or references | Replace direct data with managed references | Mapping tables and reversal rights require protection |
+| Hashing | Produce transformed values usable for correlation in concrete designs | Low-entropy values are guessable; stable linkability remains |
+| Encryption | Restrict reading without proper permissions and keys | Decryption-authorized readers still receive data; copies still accumulate |
 
-Ưu tiên không ghi dữ liệu không cần thiết trước khi chọn cách che. Mã hóa toàn bộ kho log không làm một field dư thừa trở thành cần thiết.
+Prioritize omitting unnecessary data before choosing masking techniques. Encrypting an entire log store does not make an unnecessary field necessary.
 
-Không mặc định email đã băm là dữ liệu vô danh. Nếu hệ thống có thể đối chiếu, hoặc không gian giá trị dễ đoán, rủi ro nhận diện vẫn tồn tại. Một reference có khóa quản lý riêng có thể hỗ trợ mục đích cụ thể, nhưng vẫn cần quyền truy cập, thời hạn và đánh giá khả năng liên kết.
+Never assume hashed emails are anonymous data. When systems can reconcile values, or value spaces are guessable, identification risks persist. Key-managed references can serve concrete purposes, yet still require access permissions, retention limits, and linkability assessments.
 
-Không dùng quy tắc giữ vài ký tự cuối cho mọi secret. Với credential, mục tiêu thông thường là không ghi giá trị. Nếu cần đối chiếu credential, ưu tiên ID không bí mật từ hệ thống quản lý credential thay vì trích một phần secret.
+Avoid applying "keep last few characters" to every secret. For credentials, the standard goal is logging zero values. When correlating credentials, prefer non-secret IDs from credential-management systems over extracting secret fragments.
 
-## 8. Redaction phải chạy trước nơi dữ liệu không được phép đến
+## 8. Redaction must run before disallowed destinations
 
-### 8.1. Thứ tự xử lý
+### 8.1. Processing sequence
 
 ```text
-Dữ liệu nguồn
-  -> phân loại theo schema và mục đích
-  -> chọn field được phép
-  -> xử lý dữ liệu nhạy cảm được nhận diện trong phạm vi cho phép
-  -> serialize và escape đúng định dạng
-  -> giới hạn kích thước bản ghi
-  -> gửi tới sink đã được cấp quyền
+Source data
+  -> classify per schema and purpose
+  -> select permitted fields
+  -> handle identified sensitive data within permitted scope
+  -> serialize and escape per output format
+  -> enforce record size limits
+  -> send to authorized sinks
 ```
 
-Nếu phải giảm payload có cấu trúc, cần quy tắc cho object lồng nhau, mảng, null, field mới và tên động. Không chỉ áp dụng trên JSON cấp ngoài.
+When minimizing structured payloads, define rules for nested objects, arrays, nulls, new fields, and dynamic keys—not solely top-level JSON.
 
-Tránh gọi `toString()` trên object tùy ý trước rồi mới che. Khi đã trở thành chuỗi tự do, hệ thống mất nhiều thông tin về ngữ nghĩa field và khó biết đâu là secret.
+Avoid calling `toString()` on arbitrary objects first and masking afterward. Once flattened into free-form strings, systems lose field semantics and struggle to identify secrets.
 
-### 8.2. Truncation và encoding không thay thế redaction
+### 8.2. Truncation and encoding do not replace redaction
 
-Cắt message còn một phần có thể vẫn giữ nguyên token ở đầu. Nó cũng có thể làm mất tên field khiến bộ lọc phía sau không nhận diện được dữ liệu.
+Truncating messages can still preserve tokens at the start. It can also cut field names so downstream filters fail to recognize sensitive data.
 
-Base64, URL encoding, JSON escaping hoặc nén vẫn có thể bảo toàn giá trị đối với người giải mã được. Tìm chuỗi secret dạng gốc không phát hiện mọi dạng biểu diễn.
+Base64, URL encoding, JSON escaping, or compression still preserve values for anyone able to decode them. Searching for raw secret strings misses encoded forms.
 
-Không phân phối danh sách secret thật tới mọi logger để dùng làm từ điển che. Cách đó tự mở rộng số nơi nắm giữ secret. Ưu tiên giới hạn nguồn dữ liệu và schema; scanner hoặc regex là lớp hỗ trợ cho những dạng đã biết.
+Never distribute real secret lists to every logger as redaction dictionaries. That expands how many places hold secrets. Prioritize restricting data sources and schemas; scanners or regexes serve as supplemental checks for known patterns.
 
-### 8.3. Khi redaction hoặc serialization lỗi
+### 8.3. When redaction or serialization fails
 
-Nếu không thể tạo bản ghi an toàn, bỏ phần không an toàn hoặc bản ghi đó theo policy và tạo tín hiệu tối giản không chứa payload gốc. Không fallback về raw object, console dump hoặc exception thô.
+If a safe record cannot be built, drop unsafe portions or the record per policy and emit minimal signals containing no original payloads. Never fall back to raw objects, console dumps, or raw exceptions.
 
-Cần giới hạn độ sâu, kích thước và chi phí xử lý để dữ liệu bất thường không làm logger chiếm tài nguyên không kiểm soát. Dữ liệu vòng tham chiếu hoặc quá lớn không được khiến cơ chế dự phòng xuất toàn bộ context.
+Bound nesting depth, size, and processing cost so anomalous data cannot cause unbounded logger resource usage. Circular references or oversized inputs must never trigger fallbacks dumping full contexts.
 
-Việc có tiếp tục nghiệp vụ hay không là câu hỏi riêng. Nếu log chỉ phục vụ chẩn đoán best effort, lỗi log không tự tạo yêu cầu dừng mọi chức năng. Nếu một audit bền vững là điều kiện bắt buộc trước hành động nhạy cảm, không được bỏ qua điều kiện đó. Cả hai trường hợp đều không cho phép phát hành secret để cứu logging.
+Whether business work continues is a separate question. For best-effort diagnostic logs, log failures do not require halting all functions. Where durable audits are mandatory preconditions before sensitive actions, never bypass that condition. Neither case permits leaking secrets to rescue logging.
 
-## 9. Kiểm soát framework, context và chế độ debug
+## 9. Controlling frameworks, contexts, and debug modes
 
-### 9.1. Tránh tự thu rộng hơn schema ứng dụng
+### 9.1. Preventing capture broader than application schemas
 
-Cần kiểm tra cấu hình hiệu lực của những thành phần thực sự được dùng:
+Inspect effective configurations of components actually deployed:
 
-- Access log của gateway và web server.
-- HTTP client, middleware xác thực và bộ xử lý validation.
-- Exception renderer, formatter và appender của logger.
-- Trace agent, hệ thống báo lỗi, span attributes và context propagation.
-- Console, sidecar, collector, buffer và đường export.
-- Frontend telemetry hoặc crash reporter của ứng dụng client.
+- Gateway and web server access logs.
+- HTTP clients, auth middleware, and validation handlers.
+- Exception renderers, logger formatters, and appenders.
+- Trace agents, error reporters, span attributes, and context propagation.
+- Consoles, sidecars, collectors, buffers, and export paths.
+- Frontend telemetry or client crash reporters.
 
-Một cấu hình che ở ứng dụng không chứng minh agent đã không thu request trước bước đó. Tên property và hành vi phụ thuộc stack cụ thể; phải xác minh trên build và cấu hình triển khai của dự án.
+App-level masking configs do not prove an agent did not capture requests beforehand. Property names and behaviors vary by stack; verify against your project's actual build and deployment configuration.
 
-### 9.2. Context dùng chung cũng cần schema
+### 9.2. Shared contexts also need schemas
 
-MDC hoặc context tracing dễ làm field được tự động gắn vào hàng nghìn bản ghi. Không đưa token, email hoặc nội dung form vào context để tiện tra cứu.
+MDC or tracing contexts easily auto-attach fields to thousands of records. Never put tokens, emails, or form contents into context for lookup convenience.
 
-Cần xác định field nào được truyền qua ranh giới service, field nào chỉ tồn tại cục bộ và cách kết thúc context theo request hoặc job. Context của request trước không được gắn nhầm vào request sau.
+Define which fields cross service boundaries, which stay local, and how context clears per request or job. Context from a prior request must never leak onto subsequent requests.
 
-Không tin correlation ID hoặc tenant ID do client gửi như dữ liệu đã xác thực. Giá trị đầu vào cần giới hạn và lưu theo ngữ nghĩa riêng; nguồn tin cậy phải xác lập identity và phạm vi audit.
+Never trust client-sent correlation IDs or tenant IDs as verified data. Input values need bounds and separate semantics; trusted sources establish identity and audit scope.
 
-### 9.3. Debug không phải ngoại lệ cho dữ liệu nhạy cảm
+### 9.3. Debug is no exception for sensitive data
 
-Level DEBUG vẫn có thể đi vào cùng collector, index và backup như INFO. Đổi level không bảo vệ password hoặc dữ liệu cá nhân.
+DEBUG-level logs may still route into the same collectors, indexes, and backups as INFO. Switching log levels does not protect passwords or personal data.
 
-Nếu cần chẩn đoán có thời hạn, hãy chốt loại field, phạm vi luồng, nơi nhận và thời điểm hết hiệu lực. Không dùng một query parameter hoặc header công khai để bật dump dữ liệu thật.
+When time-bounded diagnostics are needed, lock down field types, flow scope, destinations, and expiration. Never let a public query parameter or header toggle real-data dumps.
 
-Môi trường staging có dữ liệu thật hoặc nhiều người truy cập cũng cần policy phù hợp. Tên môi trường không làm giảm độ nhạy của nội dung.
+Staging environments holding real data or broad access also require fitting policies. Environment names do not lower content sensitivity.
 
-## 10. Giới hạn quyền truy cập và thời gian lưu
+## 10. Limiting access permissions and retention
 
-### 10.1. Quyền đọc log không nên rộng hơn nhu cầu
+### 10.1. Log read rights should not exceed need
 
-Xác định ai được tìm kiếm, xem chi tiết, tra ngược reference và export. Một lập trình viên cần mã lỗi vận hành chưa chắc cần lịch sử cá nhân đầy đủ. Quản trị một tenant không tự có quyền đọc sự kiện tenant khác.
+Define who may search, inspect details, reverse references, and export. A developer needing operational error codes rarely needs full personal histories. Administering one tenant does not grant reading another tenant's events.
 
-Mã hóa transport và storage, xác thực collector và bảo vệ toàn vẹn là các biện pháp bổ sung. Chúng không thay thế việc giảm field tại nguồn.
+Transport and storage encryption, collector authentication, and integrity protections are supplemental controls. They do not replace source-level field minimization.
 
-Khi bổ sung dashboard hoặc kho phân tích mới, coi đó là một bên nhận mới cần đánh giá quyền và dữ liệu. Không mặc định dữ liệu đã được ghi ở nơi cũ thì có thể sao chép sang mọi nơi.
+When adding dashboards or analytics stores, treat them as new recipients requiring permission and data assessments. Never assume data already logged elsewhere may be copied everywhere.
 
-### 10.2. Retention theo mục đích và mốc rõ ràng
+### 10.2. Retention by purpose and clear anchors
 
-Đặc tả thời hạn bằng policy của từng nhóm, chẳng hạn `T_operational` và `T_security_audit`, cùng người sở hữu và lý do. Không tự chọn một thời hạn chung chỉ vì dung lượng lưu trữ rẻ.
+Specify retention via per-group policies, such as `T_operational` and `T_security_audit`, with owners and rationales. Never choose one blanket duration simply because storage is cheap.
 
-Phải chốt thời điểm bắt đầu tính thời hạn, cách xử lý sự kiện đến muộn, retry và replay. Không để mỗi lần gửi lại tự kéo dài thời gian giữ dữ liệu mà không có chủ đích.
+Lock down retention start anchors, late-arriving event handling, retries, and replays. Never let each retransmission unintentionally extend data retention.
 
-Khi dùng fixture thời gian để kiểm thử, giá trị trong fixture chỉ chứng minh phép tính và quá trình dọn hoạt động, không quyết định thời hạn của dữ liệu thật.
+When using time fixtures for testing, fixture values verify calculations and cleanup execution rather than dictating real-data retention.
 
-### 10.3. Index không phải bản sao duy nhất
+### 10.3. Indexes are not the sole copy
 
-Xem xét queue, retry spool, file đệm, dead-letter queue, index phụ, kho lạnh, file export và backup. Xóa một document trên giao diện tìm kiếm không tự xóa các bản khác.
+Account for queues, retry spools, buffer files, dead-letter queues, secondary indexes, cold stores, export files, and backups. Deleting a document in a search UI does not delete other copies.
 
-Với nơi không hỗ trợ xóa chọn lọc, cần ghi rõ giới hạn, chu kỳ lưu, quyền truy cập và hành vi khi phục hồi. Trước khi mở lại index hoặc luồng phục vụ sau restore, áp dụng những điều kiện hết hạn hoặc hạn chế liên quan theo policy.
+Where selective deletion is unsupported, document limits, retention cycles, access rights, and recovery behavior. Prior to reopening indexes or serving paths after restores, reapply expirations or restrictions per policy.
 
-Không cam kết đã xóa mọi nơi nếu chưa có danh mục bản sao và bằng chứng tương ứng. Tương tự, rotation credential bị lộ không xóa dữ liệu cá nhân đã nằm trong file xuất.
+Never claim deleted everywhere without a copy inventory and matching evidence. Similarly, rotating leaked credentials does not delete personal data already sitting inside export files.
 
-## 11. Bộ yêu cầu bảo mật có thể kiểm chứng
+## 11. Verifiable security requirements set
 
-Các mã sau là mẫu đặc tả cho dự án, chưa phải kết quả nghiệm thu một sản phẩm cụ thể.
+The codes below are specification templates for projects, not acceptance results of a specific product.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| LOG-MIN-01 | Mỗi loại sự kiện có mục đích, chủ sở hữu, schema và danh sách field được phép | Registry sự kiện cùng giải thích field |
-| LOG-MIN-02 | Log thông thường không nhận credential, token, key material hoặc dữ liệu cấp quyền | Canary tại nguồn và kiểm tra từng sink |
-| LOG-MIN-03 | Field PII chỉ xuất hiện khi có mục đích, mức chi tiết, quyền và retention đã chốt | Ma trận field theo mục đích |
-| LOG-MIN-04 | Không serialize request, principal, domain object hoặc raw exception tùy ý | DTO allowlist và cấu hình formatter |
-| LOG-MIN-05 | Field mới hoặc không được nhận diện không tự được thêm vào sự kiện | Ca thay đổi schema và object lồng nhau |
-| LOG-MIN-06 | Kiểm soát dữ liệu hoàn tất trước từng ranh giới không được nhận bản gốc | Sơ đồ pipeline và quan sát buffer, agent, exporter |
-| LOG-MIN-07 | Lỗi redaction hoặc serialization không fallback về dữ liệu thô | Fault injection và tín hiệu tối giản |
-| LOG-MIN-08 | Context truyền qua request, job và service chỉ có field theo schema phù hợp | Thử rò context, nguồn giả và truyền liên dịch vụ |
-| LOG-MIN-09 | Debug hoặc capture tự động không bỏ qua policy trên môi trường thuộc phạm vi | Cấu hình hiệu lực và thử các đường bật debug |
-| LOG-MIN-10 | Tìm kiếm, tra ngược reference và export bị giới hạn theo vai trò, tenant và mục đích | Ma trận quyền cùng ca truy cập chéo |
-| LOG-MIN-11 | Hết hạn, retry, replay, bản sao và restore tuân theo policy lưu giữ được xác định | Fixture thời gian và diễn tập phục hồi |
-| LOG-MIN-12 | Phát hiện vi phạm tạo cảnh báo đã giảm dữ liệu, không sao chép secret vào hệ thống báo lỗi mới | Canary phát hiện và kiểm tra nội dung cảnh báo |
-| LOG-MIN-13 | Việc giảm dữ liệu vẫn giữ đủ thông tin cho các tác vụ vận hành hoặc audit đã chốt | Ca đối chiếu sự kiện và điều tra tổng hợp |
-| LOG-MIN-14 | Thay schema, agent, sink hoặc mục đích sử dụng kích hoạt xem xét yêu cầu liên quan | Lịch sử thay đổi và bằng chứng nghiệm thu |
+| LOG-MIN-01 | Each event type has a purpose, owner, schema, and permitted field list | Event registry with field justifications |
+| LOG-MIN-02 | Routine logs accept no credentials, tokens, key material, or authorizing data | Source canaries and per-sink inspection |
+| LOG-MIN-03 | PII fields appear only with finalized purpose, granularity, permissions, and retention | Purpose-based field matrix |
+| LOG-MIN-04 | Never serialize requests, principals, domain objects, or raw exceptions arbitrarily | Allowlisted DTOs and formatter configs |
+| LOG-MIN-05 | New or unrecognized fields are never auto-added to events | Schema-change and nested-object cases |
+| LOG-MIN-06 | Data controls complete before any boundary unpermitted to receive raw originals | Pipeline diagrams and buffer, agent, exporter inspection |
+| LOG-MIN-07 | Redaction or serialization failures never fall back to raw data | Fault injection and minimal signals |
+| LOG-MIN-08 | Contexts propagated across requests, jobs, and services contain only schema-valid fields | Context-leakage, spoofed-source, and cross-service propagation tests |
+| LOG-MIN-09 | Debug or auto-capture never bypasses policy in in-scope environments | Effective configs and debug-activation tests |
+| LOG-MIN-10 | Search, reference reversal, and exports scoped by role, tenant, and purpose | Permission matrix with cross-scope access cases |
+| LOG-MIN-11 | Expiration, retries, replays, copies, and restores obey defined retention policies | Time fixtures and recovery drills |
+| LOG-MIN-12 | Violation detection generates data-minimized alerts without copying secrets into new ticketing/alert systems | Detection canaries and alert-content inspection |
+| LOG-MIN-13 | Data minimization preserves sufficient info for agreed operational or audit tasks | Event reconciliation and synthetic investigation cases |
+| LOG-MIN-14 | Changing schemas, agents, sinks, or usage purposes triggers review of related requirements | Change history and acceptance evidence |
 
-### 11.1. Đặc tả chi tiết cho lỗi xuất báo cáo
+### 11.1. Detailed specification for report export failures
 
 ```text
-Mục đích:
-  Phân loại nguyên nhân lỗi và đối chiếu một request trong phạm vi vận hành.
+Purpose:
+  Classify error causes and correlate a request within operational scope.
 
-Field cho phép:
-  Event ID, thời điểm, operation ID hữu hạn, failure code hữu hạn,
-  request ID không cấp quyền và deployment revision từ nguồn tin cậy.
+Allowed fields:
+  Event ID, timestamp, finite operation ID, finite failure code,
+  non-authorizing request ID, and deployment revision from trusted source.
 
-Field không ghi vào loại sự kiện này:
-  Nội dung báo cáo, email, địa chỉ, credential, token,
-  request/response thô và Throwable chưa được kiểm soát.
+Fields excluded from this event type:
+  Report contents, emails, addresses, credentials, tokens,
+  raw requests/responses, and uncontrolled Throwables.
 
-Kênh cần kiểm tra:
-  Logger, console, file đệm, agent, collector, index và export liên quan.
+Channels to verify:
+  Logger, console, buffer files, agents, collectors, indexes, and related exports.
 
-Khi không tạo được bản ghi an toàn:
-  Không phát hành payload gốc; dùng tín hiệu tối giản theo policy.
+When safe record creation fails:
+  Never emit original payloads; emit minimal signals per policy.
 
-Nghiệm thu:
-  Sự kiện an toàn vẫn cho phép phân loại và đối chiếu request thử.
-  Canary secret và PII bị cấm không xuất hiện ở những kênh đã liệt kê.
-  Quyền đọc và thời hạn giữ đúng policy của sự kiện.
+Acceptance:
+  Safe events still enable classifying and correlating test requests.
+  Prohibited canary secrets and PII never appear in listed channels.
+  Read rights and retention align with event policy.
 ```
 
-Nếu cần audit ai đã yêu cầu xuất, dùng loại audit có schema và quyền riêng phù hợp. Không mở rộng log vận hành bằng cách đính kèm toàn bộ tài khoản.
+If auditing who requested exports is needed, use a dedicated audit event type with appropriate schema and permissions. Never bloat operational logs by attaching entire accounts.
 
-## 12. Kiểm thử bằng dữ liệu tổng hợp và quan sát đường đi
+## 12. Testing with synthetic data and path observation
 
-### 12.1. Chọn fixture có thể truy vết
+### 12.1. Choosing traceable fixtures
 
-Đặt marker khác nhau theo nguồn và nhóm dữ liệu:
+Place distinct markers per source and data group:
 
 ```text
 SYNTHETIC_ONLY_PASSWORD_6A21
@@ -422,128 +422,128 @@ PII_FIXTURE_CONTACT_2F18
 PII_FIXTURE_ADDRESS_7C52
 ```
 
-Các marker không có quyền truy cập thật và không thuộc một người thật. Dùng riêng marker cho request, credential server, upstream error, cause và suppressed exception để xác định đường nào lọt qua.
+Markers carry zero real access rights and belong to no real person. Use separate markers for requests, server credentials, upstream errors, causes, and suppressed exceptions to pinpoint which path leaked.
 
-Với kiểm thử scanner theo định dạng, dùng fixture tổng hợp của bộ thử và xác nhận không phải dữ liệu đang hoạt động. Không dùng secret hoặc hồ sơ thật để kiểm tra xem pipeline có ghi chúng không.
+For format-based scanner tests, use suite synthetic fixtures confirmed not to be live data. Never use real secrets or records to test whether pipelines log them.
 
-### 12.2. Ma trận kiểm thử minh họa
+### 12.2. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-MIN-01 | Một lỗi vận hành bình thường | Chỉ có field được phép, vẫn đủ mã và request ID để đối chiếu |
-| TC-MIN-02 | Canary trong password, token, cookie và header | Không có giá trị ở sink bị cấm, kể cả capture tự động |
-| TC-MIN-03 | Secret server bị upstream đưa vào exception và cause | Không lọt qua formatter hoặc exporter ngoài policy |
-| TC-MIN-04 | Thêm field PII trong object lồng nhau và mảng | Schema không tự thu field mới hoặc serialize toàn object |
-| TC-MIN-05 | URL chứa token, email hoặc tham số riêng tư | Log dùng route ID phù hợp, không giữ URL nguyên bản |
-| TC-MIN-06 | Dữ liệu encode, xuống dòng, quá dài hoặc có cấu trúc bất thường | Không tạo sự kiện giả, không fallback ra raw data |
-| TC-MIN-07 | Redactor hoặc serializer ném lỗi | Payload không an toàn bị bỏ, cảnh báo tối giản không lặp dữ liệu |
-| TC-MIN-08 | Agent thu exception trước logger hoặc có sink phụ | Từng đường nhận giữ đúng policy, không chỉ index cuối |
-| TC-MIN-09 | Bật debug bằng cấu hình hoặc request trong phạm vi thử | Không vượt giới hạn field và quyền đã chốt |
-| TC-MIN-10 | Context được tái sử dụng qua request hoặc job | Không gắn PII, tenant hoặc subject của luồng trước sang luồng sau |
-| TC-MIN-11 | Log vận hành và audit cùng một hành động | Subject reference chỉ ở nơi có mục đích và quyền tương ứng |
-| TC-MIN-12 | Vai trò sai hoặc tenant khác tìm kiếm, tra ngược, export | Không nhận dữ liệu ngoài phạm vi |
-| TC-MIN-13 | Sự kiện tới biên retention, đến muộn hoặc replay | Hành vi hết hạn đúng policy, không tự kéo dài vô ý |
-| TC-MIN-14 | Restore backup hoặc index cũ | Áp dụng lại điều kiện dữ liệu trước khi mở đường truy cập |
-| TC-MIN-15 | Scanner phát hiện canary trong kênh thử được kiểm soát | Cảnh báo không sao chép giá trị bị phát hiện sang ticket hoặc metric |
-| TC-MIN-16 | Điều tra một lỗi tổng hợp sau khi đã giảm dữ liệu | Người có quyền vẫn hoàn thành tác vụ đã chốt, không cần dump payload |
+| TC-MIN-01 | Normal operational error | Only permitted fields present; still carries code and request ID for correlation |
+| TC-MIN-02 | Canaries in passwords, tokens, cookies, and headers | Zero values in prohibited sinks, including auto-capture |
+| TC-MIN-03 | Server secret injected by upstream into exceptions and causes | Never leaks through formatters or exporters outside policy |
+| TC-MIN-04 | Add PII fields in nested objects and arrays | Schema never auto-captures new fields or serializes whole objects |
+| TC-MIN-05 | URL with tokens, emails, or private query params | Logs use appropriate route IDs without keeping raw URLs |
+| TC-MIN-06 | Encoded data, newlines, oversized values, or malformed structures | Forges no events; zero fallbacks to raw data |
+| TC-MIN-07 | Redactor or serializer throws error | Unsafe payload dropped; minimal alert never repeats sensitive data |
+| TC-MIN-08 | Agent captures exceptions before logger or secondary sinks exist | Every receiving path honors policy, not solely final index |
+| TC-MIN-09 | Debug enabled via config or request in test scope | Never exceeds finalized field and permission bounds |
+| TC-MIN-10 | Context reused across requests or jobs | Prior flow's PII, tenant, or subject never leaks onto next flow |
+| TC-MIN-11 | Operational log and audit for same action | Subject reference appears only where purpose and permissions align |
+| TC-MIN-12 | Wrong role or other tenant searches, reverses refs, or exports | Receives zero out-of-scope data |
+| TC-MIN-13 | Events reach retention boundary, arrive late, or replay | Expiration obeys policy without unintentional extensions |
+| TC-MIN-14 | Restore old backup or index | Reapplies data conditions before opening access paths |
+| TC-MIN-15 | Scanner detects canary in controlled test channel | Alert never copies detected value into tickets or metrics |
+| TC-MIN-16 | Investigate synthetic error after minimization | Authorized user finishes agreed task without needing payload dumps |
 
-### 12.3. Điều kiện quan sát để tránh PASS giả
+### 12.3. Observation conditions to avoid false PASSES
 
-Một ca chỉ có giá trị khi nhánh mục tiêu thực sự chạy. Nếu request bị chặn trước HTTP client, chưa kiểm thử được việc client có đưa credential vào exception hay không.
+A test case is valid only when the target branch actually executes. If blocked before the HTTP client, you have not tested whether the client embeds credentials into exceptions.
 
-Cần xác nhận sự kiện đã đi qua logger, agent và exporter tương ứng. Buffer, sampling, thời gian giao nhận và quyền truy cập kho dữ liệu có thể làm kết quả “không tìm thấy” trở nên thiếu căn cứ.
+Confirm events actually traversed corresponding loggers, agents, and exporters. Buffers, sampling, delivery lag, and store access rights can render "not found" results unsubstantiated.
 
-Kiểm tra những dạng biểu diễn thuộc fixture sau khi giải mã theo định dạng. Không chỉ tìm chuỗi gốc trên byte nén hoặc một trường message trong khi exception renderer có output riêng.
+Inspect fixture representations after format-appropriate decoding. Do not search only raw strings over compressed bytes or one `message` field while exception renderers produce separate outputs.
 
-Đồng thời xác minh dữ liệu được phép còn tồn tại. Một pipeline bỏ tất cả sự kiện có thể không phát hành secret nhưng chưa đáp ứng yêu cầu vận hành hoặc audit.
+Also verify permitted data survived. A pipeline dropping all events emits zero secrets yet fails operational or audit requirements.
 
-### 12.4. Giới hạn của scanner
+### 12.4. Limits of scanners
 
-Scanner có thể có false positive và false negative. Không coi kết quả không phát hiện là chứng minh mọi nội dung đều an toàn, đặc biệt với free text và secret không theo mẫu quen thuộc.
+Scanners have false positives and false negatives. Never treat zero detections as proof all contents are safe—especially with free text and non-standard secret shapes.
 
-Kết hợp schema, kiểm tra nguồn field, cấu hình hiệu lực và quan sát runtime. Nếu dùng sampling để phát hiện rủi ro, nêu rõ giới hạn của nó; sampling không chứng minh tính tuân thủ của những bản ghi chưa quan sát.
+Combine schemas, field-provenance checks, effective configs, and runtime observations. If using sampling for risk detection, disclose its limits; sampling does not prove compliance of unobserved records.
 
-Kết quả phát hiện cũng phải được giảm dữ liệu. Dùng loại vi phạm, event reference và vị trí đã kiểm soát thay vì đưa nguyên secret vào tên alert, screenshot hoặc ticket rộng quyền.
+Detection findings must also be minimized. Use violation categories, event references, and controlled locations instead of putting raw secrets into alert titles, screenshots, or broad-access tickets.
 
-## 13. Khi phát hiện dữ liệu đã bị ghi sai
+## 13. When improperly logged data is discovered
 
-Hai mục tiêu cần xử lý song song: ngăn phát hành thêm và xử lý ảnh hưởng của những bản đã tồn tại.
+Handle two goals in parallel: halt further disclosure and address impacts on existing records.
 
-Một trình tự có thể gồm:
+A sequence may include:
 
-1. Xác định nguồn tạo dữ liệu, cấu hình capture và những sink đã nhận.
-2. Chặn đường ghi không phù hợp bằng schema, cấu hình hoặc sửa điểm phát hành.
-3. Nếu có credential bị lộ, áp dụng revoke hoặc rotate theo loại credential và xác minh hiệu lực xử lý.
-4. Hạn chế quyền tìm kiếm và export dữ liệu liên quan trong phạm vi cần thiết.
-5. Xử lý bản sao ở index, buffer, queue, file xuất và nơi lưu khác theo khả năng cùng policy.
-6. Ghi rõ giới hạn với backup hoặc lưu trữ không hỗ trợ xóa chọn lọc và điều kiện phục hồi.
-7. Đối chiếu việc truy cập hoặc sử dụng liên quan theo bằng chứng có được.
-8. Bổ sung ca hồi quy bằng canary tổng hợp, không tái sử dụng dữ liệu bị lộ.
+1. Identify emitting sources, capture configs, and receiving sinks.
+2. Block improper write paths via schemas, configs, or fixing emission points.
+3. If credentials leaked, revoke or rotate per credential type and verify remediation effectiveness.
+4. Restrict search and export permissions on affected data as needed.
+5. Handle copies across indexes, buffers, queues, export files, and other stores per capability and policy.
+6. Document limits for backups or stores lacking selective deletion and define recovery conditions.
+7. Reconcile related access or usage based on available evidence.
+8. Add regression tests using synthetic canaries, never reusing leaked data.
 
-Đổi secret không xóa bản sao lịch sử. Xóa bản ghi không làm mất quyền của credential còn hiệu lực. Với PII, cũng không thể coi việc thu hồi token là đã xử lý toàn bộ ảnh hưởng của việc phát hành dữ liệu cá nhân.
+Rotating secrets does not erase historical copies. Deleting log records does not revoke active credentials. For PII, revoking tokens also does not address all consequences of disclosing personal data.
 
-Không sao chép dữ liệu nhạy cảm vào chính hồ sơ xử lý để giải thích sự cố. Tham chiếu bằng chứng trong nơi có quyền phù hợp và dùng bản tóm tắt đã giảm dữ liệu cho trao đổi rộng hơn.
+Never copy sensitive data into incident-handling records themselves to explain the event. Reference evidence in appropriately permissioned locations and use minimized summaries for broader communication.
 
-## 14. Vận hành và quản lý thay đổi
+## 14. Operations and change management
 
-### 14.1. Theo dõi tín hiệu không mang dữ liệu gốc
+### 14.1. Monitoring signals without carrying raw data
 
-Có thể đo số bản ghi bị từ chối schema, số trường bị loại theo nhóm, số lần redaction lỗi, tuổi backlog và kết quả kiểm tra retention.
+Measure schema-rejected records, dropped fields by category, redaction failures, backlog ages, and retention check outcomes.
 
-Metric cần dùng nhãn hữu hạn như loại sự kiện hoặc loại vi phạm. Không dùng email, subject ID, request ID hoặc giá trị secret làm label. Những định danh cần thiết cho điều tra chỉ xuất hiện ở kênh được kiểm soát theo mục đích.
+Metrics need finite labels like event type or violation category. Never use emails, subject IDs, request IDs, or secret values as labels. Identifiers required for investigations belong strictly in purpose-controlled channels.
 
-Một bộ đếm bằng không có thể do không có vi phạm, nhưng cũng có thể do detector không chạy. Cần có bằng chứng kiểm tra cơ chế phát hiện bằng fixture hoặc canary phù hợp trong môi trường kiểm soát.
+A zero counter may reflect zero violations, or a stopped detector. Maintain verification evidence for detection mechanisms using appropriate fixtures or canaries in controlled environments.
 
-### 14.2. Những thay đổi phải xem xét lại hợp đồng dữ liệu
+### 14.2. Changes requiring data-contract re-evaluation
 
-- Thêm field nghiệp vụ, phương thức xác thực hoặc loại token.
-- Thay logger, formatter, HTTP client, agent hoặc cấu hình capture.
-- Thêm sink, dashboard, kho phân tích, bên nhận hoặc đường export.
-- Mở rộng quyền tra cứu, tra ngược reference hoặc phạm vi tenant.
-- Thay mục đích sử dụng, retention, backup và quy trình restore.
-- Bật chẩn đoán tạm thời hoặc chuyển dữ liệu giữa môi trường.
+- Adding business fields, authentication methods, or token types.
+- Changing loggers, formatters, HTTP clients, agents, or capture configs.
+- Adding sinks, dashboards, analytics stores, recipients, or export paths.
+- Expanding lookup rights, reference reversal, or tenant scope.
+- Changing usage purposes, retention, backups, and restore workflows.
+- Enabling temporary diagnostics or moving data across environments.
 
-Khi thay đổi, cập nhật schema và ca thử liên quan. Không dùng kết quả nghiệm thu cũ để kết luận một agent mới không thu thêm body hoặc header.
+When changing, update schemas and related tests. Never rely on old acceptance results to conclude a new agent captures no extra bodies or headers.
 
-Registry sự kiện có thể giữ mục đích, field, nguồn, phân loại, người sở hữu và policy lưu giữ. Đưa các thông tin này vào hợp đồng kỹ thuật giúp việc kiểm tra thay đổi cụ thể hơn một ghi chú chung “tuân thủ privacy”.
+Event registries can track purpose, fields, provenance, classification, owners, and retention policies. Embedding these into technical contracts makes change reviews far more concrete than a generic note saying "privacy compliant."
 
-## 15. Truy vết rủi ro tới tiêu chí nghiệm thu
+## 15. Traceability from risks to acceptance criteria
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-Rủi ro:
-  Raw exception chứa token và email bị thu tự động trước redaction.
+Risk:
+  Raw exceptions holding tokens and emails auto-captured before redaction.
     -> LOG-MIN-02, LOG-MIN-04, LOG-MIN-06, LOG-MIN-09
-    -> DTO allowlist và cấu hình capture theo từng ranh giới
+    -> allowlisted DTOs and per-boundary capture configs
     -> TC-MIN-02, TC-MIN-03, TC-MIN-07, TC-MIN-08
-    -> nội dung thực nhận ở logger, buffer, agent và collector
-    -> kết luận theo build, cấu hình và sink đã quan sát
+    -> actual content received at logger, buffer, agent, and collector
+    -> conclusion scoped to observed build, config, and sinks
 ```
 
-Hồ sơ nghiệm thu nên ghi build, revision schema, policy field, cấu hình hiệu lực, danh mục sink, fixture, kết quả từng ca và phần chưa quan sát được.
+Acceptance records should capture build, schema revision, field policy, effective config, sink list, fixtures, per-case outcomes, and unobserved portions.
 
-Một tiêu chí đo được có thể là:
+A measurable criterion might be:
 
-> Trong các luồng và sink đã liệt kê, mọi ca bắt buộc được kích hoạt đúng nhánh; sự kiện chỉ có field được phép theo mục đích; không có canary secret hoặc PII bị cấm trong cửa sổ quan sát đã chốt; quyền đọc, export và retention đạt policy; tác vụ vận hành hoặc audit được yêu cầu vẫn thực hiện được. Phần chưa có bằng chứng được ghi riêng, không tính là PASS.
+> Across listed flows and sinks, all mandatory cases execute target branches; events carry only purpose-permitted fields; zero prohibited canary secrets or PII appear within the finalized observation window; read, export, and retention controls satisfy policy; required operational or audit tasks remain achievable. Unverified portions are logged separately and never counted as PASS.
 
-Tiêu chí này không khẳng định mọi chuỗi tự do trong mọi cấu hình tương lai đều đã được chứng minh an toàn. Độ tin cậy đến từ việc giới hạn luồng dữ liệu, kiểm chứng các ranh giới và cập nhật bằng chứng khi phạm vi thay đổi.
+This criterion does not assert every arbitrary string in every future config is proven safe. Trust comes from bounding data flows, verifying boundaries, and updating evidence whenever scope shifts.
 
-## 16. Thực hành đặc tả cho hệ thống hỗ trợ khách hàng
+## 16. Specification exercise for a customer support system
 
-Một API tiếp nhận yêu cầu hỗ trợ có email, số điện thoại, nội dung mô tả và file đính kèm. Người dùng đôi khi dán token hoặc thông tin riêng tư vào free text. Backend ghi toàn bộ body ở DEBUG, HTTP client ghi lỗi upstream và frontend gửi response lỗi tới dịch vụ theo dõi. Đội hỗ trợ có thể export kết quả tìm kiếm log; backup được lưu riêng.
+A support-request intake API receives email, phone number, description text, and file attachments. Users sometimes paste tokens or private info into free text. The backend logs full bodies at DEBUG, the HTTP client logs upstream errors, and the frontend ships error responses to a monitoring service. Support staff can export log search results; backups are stored separately.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification covering:
 
-1. Phân loại secret, PII, metadata nội bộ và dữ liệu công khai theo khả năng sử dụng.
-2. Hai mục đích riêng cho log vận hành và audit; giải thích field thực sự cần cho mỗi mục đích.
-3. Schema allowlist không nhận raw body, credential hoặc toàn bộ principal.
-4. Cách xử lý URL, header, free text, exception, object lồng nhau và file metadata.
-5. Ranh giới phải loại dữ liệu trước logger, agent, exporter và frontend telemetry.
-6. Hành vi khi redaction hoặc serialization thất bại, không dùng raw payload làm fallback.
-7. Chính sách reference, quyền tra ngược, tenant và export.
-8. Retention, bản sao, queue, backup và điều kiện restore.
-9. Bộ fixture tổng hợp cùng oracle xác nhận đã đi qua từng nhánh mục tiêu.
-10. Cách phát hiện vi phạm và tạo hồ sơ xử lý không sao chép dữ liệu nhạy cảm.
+1. Classify secrets, PII, internal metadata, and public data by usability.
+2. Define two separate purposes for operational logs and audits; justify fields genuinely needed for each.
+3. Design an allowlisted schema rejecting raw bodies, credentials, or full principals.
+4. Handle URLs, headers, free text, exceptions, nested objects, and file metadata.
+5. Define boundaries where data must be stripped prior to loggers, agents, exporters, and frontend telemetry.
+6. Specify behavior when redaction or serialization fails without falling back to raw payloads.
+7. Establish reference, reversal-permission, tenant, and export policies.
+8. Cover retention, copies, queues, backups, and restore preconditions.
+9. Build synthetic fixtures plus oracles confirming traversal of each target branch.
+10. Describe violation detection and incident records that avoid copying sensitive data.
 
-Kết quả cần cho người khác thấy được mỗi field được ghi vì mục đích gì, nơi nào được nhận nó, ai có quyền sử dụng, bao lâu phải hết hiệu lực và bằng chứng nào xác nhận dữ liệu không cần thiết đã được giữ ngoài luồng logging.
+Results should let others see why each field is logged, which destinations may receive it, who is permitted to use it, how long it remains active, and what evidence confirms unnecessary data stays out of logging streams.

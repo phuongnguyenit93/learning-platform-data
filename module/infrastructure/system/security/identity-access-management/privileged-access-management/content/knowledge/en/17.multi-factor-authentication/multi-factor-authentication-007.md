@@ -1,347 +1,347 @@
-# MFA cho break-glass
+# MFA for Break-Glass
 
-## 1. Break-glass cần giải quyết hai yêu cầu cùng lúc
+## 1. Break-Glass Must Solve Two Requirements Simultaneously
 
-**Break-glass** là cơ chế truy cập khẩn cấp được chuẩn bị trước để người có thẩm quyền xử lý tình huống mà đường truy cập thông thường không đáp ứng được yêu cầu vận hành. Ví dụ: IdP không hoạt động, PAM control plane gặp sự cố hoặc hệ thống phê duyệt không khả dụng trong lúc cần khôi phục một dịch vụ quan trọng.
+**Break-glass** is a pre-established emergency access mechanism enabling authorized personnel to handle situations where normal access paths cannot meet operational needs. Examples include an IdP outage, a PAM control plane failure, or an approval system being unavailable when a critical service must be restored.
 
-Trong quản lý truy cập đặc quyền (PAM), break-glass không nên được hiểu là một công tắc tắt mọi kiểm soát. Nó là một tuyến truy cập riêng, có điều kiện kích hoạt, danh tính, phạm vi, thời hạn và bằng chứng sử dụng.
+In privileged access management (PAM), break-glass should not be understood as a switch that turns off all controls. It is a dedicated access route with activation conditions, identity, scope, time limits, and usage evidence.
 
-Bài toán MFA cho break-glass có hai mặt:
+The MFA problem for break-glass has two sides:
 
-- Giảm nguy cơ một người có được mật khẩu khẩn cấp là lập tức có toàn quyền.
-- Giữ khả năng xác thực và khôi phục khi một số thành phần của đường truy cập thông thường đã hỏng.
+- Reduce the risk that obtaining an emergency password immediately grants unrestricted full privileges.
+- Preserve authentication and recovery capability when parts of the normal access path have failed.
 
-Nếu tài khoản khẩn cấp phụ thuộc hoàn toàn vào chính IdP đang cần sửa, nó có thể không giúp được trong sự cố IdP. Nếu tài khoản đó chỉ dùng mật khẩu quản trị tồn tại nhiều năm và không có giám sát, nó có thể trở thành đường truy cập yếu nhất.
+If an emergency account depends entirely on the very IdP that needs fixing, it may fail to help during an IdP outage. If that account relies solely on an administrative password standing for years without monitoring, it can become the weakest access path.
 
-Mục tiêu là thiết kế mức xác thực phù hợp với rủi ro **và** với các kịch bản sự cố cụ thể. Không thể đánh giá một thiết kế chỉ bằng câu hỏi “tài khoản break-glass đã bật MFA chưa?”.
+The goal is designing an authentication level appropriate to risk **and** to specific outage scenarios. A design cannot be evaluated merely by asking "is MFA enabled on the break-glass account?".
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt truy cập khẩn cấp với khôi phục authenticator.
-- Xác định sự phụ thuộc làm MFA không sử dụng được trong sự cố.
-- Thiết kế tuyến MFA độc lập đủ dùng cho từng kịch bản.
-- Giới hạn quyền, thời gian và tác động của tài khoản khẩn cấp.
-- Kiểm chứng việc sử dụng, thu hồi và khôi phục trạng thái an toàn.
+- Distinguish emergency access from authenticator recovery.
+- Identify dependencies that render MFA unusable during an outage.
+- Design independent MFA routes sufficient for each scenario.
+- Bound permissions, duration, and impact of emergency accounts.
+- Verify usage, revocation, and restoration of a secure state.
 
-## 2. Phân biệt các tình huống thường bị gộp chung
+## 2. Distinguishing Scenarios Frequently Lumped Together
 
-### 2.1. Cần vượt tuyến phê duyệt, không phải vượt MFA
+### 2.1. Need to Bypass Approval Path, Not MFA
 
-Một sự cố cần xử lý ngay nhưng chủ hệ thống chưa phản hồi không có nghĩa dịch vụ MFA đã hỏng. Nếu IdP và authenticator vẫn hoạt động, tuyến khẩn cấp có thể giữ nguyên yêu cầu MFA và thay đổi cách chấp thuận theo chính sách đã được tổ chức ban hành.
+An incident requiring immediate response while a system owner is unresponsive does not mean the MFA service is broken. If the IdP and authenticators still work, the emergency route can preserve the MFA requirement while changing how authorization is approved per organization-issued policy.
 
-Ví dụ: cho phép một người trực sự cố đủ điều kiện kích hoạt quyền ngắn hạn theo quy trình khẩn cấp, đồng thời thông báo cho chủ hệ thống và hậu kiểm. Đây là thay đổi tuyến cấp quyền, không phải lý do bỏ yếu tố xác thực.
+For example, permitting an eligible on-call responder to activate short-term privileges under an emergency procedure while notifying the system owner and conducting post-audit. That is a change in the provisioning route, not a reason to drop authentication factors.
 
-### 2.2. Hệ thống xác thực thông thường không khả dụng
+### 2.2. Normal Authentication System Unavailable
 
-Khi IdP hoặc dịch vụ MFA không hoạt động, cần một tuyến xác thực không phụ thuộc vào thành phần đã hỏng. Tuyến này phải được chuẩn bị và thử nghiệm trước.
+When the IdP or MFA service is down, an authentication route that does not depend on the failed component is needed. This route must be prepared and tested beforehand.
 
-Không nên xử lý sự cố bằng cách tạo vội một tài khoản quản trị không giới hạn rồi quên thu hồi. Cũng không nên cho phép mọi tài khoản thường tự động chuyển sang mật khẩu đơn khi dịch vụ MFA trả lỗi.
+Do not handle an outage by hastily creating an unrestricted admin account and forgetting to revoke it. Nor should all regular accounts automatically fall back to single passwords when the MFA service returns errors.
 
-### 2.3. Người dùng mất authenticator
+### 2.3. User Lost Authenticator
 
-Mất điện thoại hoặc security key là vấn đề vòng đời authenticator. Trước hết cần dùng quy trình khôi phục danh tính đã được kiểm soát.
+Losing a phone or security key is an authenticator lifecycle issue. First, follow a controlled identity recovery workflow.
 
-Nếu đồng thời có sự cố khẩn cấp, tổ chức có thể cho phép một tuyến khác, nhưng vẫn phải xác minh người thao tác và giới hạn quyền theo chính sách. Không thể coi câu nói “tôi đang xử lý sự cố” là bằng chứng đủ để đăng ký yếu tố mới cho một tài khoản đặc quyền.
+If an emergency incident occurs simultaneously, the organization may permit an alternate route, yet must still verify the operator and bound permissions per policy. Saying "I am handling an incident" cannot serve as sufficient evidence to enroll a new factor on a privileged account.
 
-### 2.4. Hệ thống đích không hỗ trợ MFA theo kiến trúc hiện có
+### 2.4. Target System Does Not Support MFA in Current Architecture
 
-Một số hệ thống cũ có thể chỉ hỗ trợ mật khẩu hoặc một cơ chế không đáp ứng MFA. Khi đó phải ghi rõ giới hạn và thiết kế lớp kiểm soát phía trước nếu có thể, chẳng hạn một cổng quản trị độc lập thực sự áp dụng MFA.
+Some legacy systems may only support passwords or a mechanism that does not satisfy MFA. In such cases, document the limitation clearly and place a front-end control layer if possible, such as an independent administrative gateway that genuinely enforces MFA.
 
-Nếu cần truy cập trực tiếp bỏ qua cổng, mức bảo đảm có thể thấp hơn. Các kiểm soát bù phải được đánh giá và chấp nhận theo thẩm quyền, không được mô tả như thể hệ thống đích đã có MFA.
+If direct access bypassing the gateway is required, the assurance level may be lower. Compensating controls must be evaluated and accepted by authorized owners, never described as though the target system has MFA.
 
-| Tình huống | Hướng thiết kế chính |
+| Scenario | Primary Design Direction |
 |---|---|
-| Cần xử lý nhanh, IdP và MFA vẫn hoạt động | Giữ MFA, dùng tuyến cấp quyền khẩn cấp được định nghĩa trước |
-| IdP hoặc dịch vụ MFA trung tâm lỗi | Dùng tuyến xác thực khẩn cấp phù hợp, không phụ thuộc vào thành phần lỗi |
-| Mất authenticator cá nhân | Khôi phục có xác minh; không tự chuyển thành miễn MFA |
-| PAM không khả dụng nhưng hệ thống đích còn hoạt động | Dùng đường quản trị dự phòng đã được kiểm soát và thử nghiệm |
-| Hệ thống đích không hỗ trợ MFA | Dùng lớp thực thi phù hợp hoặc ngoại lệ có kiểm soát, ghi rõ giới hạn |
+| Rapid response needed, IdP and MFA still working | Keep MFA; use a pre-defined emergency provisioning route |
+| Central IdP or MFA service failure | Use an appropriate emergency authentication route independent of the failed component |
+| Personal authenticator lost | Verified recovery; do not automatically convert to MFA-exempt |
+| PAM unavailable while target systems remain operational | Use a controlled and tested fallback administrative path |
+| Target system does not support MFA | Use an appropriate enforcement layer or controlled exception, explicitly documenting limits |
 
-## 3. MFA khác với kiểm soát hai người
+## 3. MFA Differs from Two-Person Control
 
-### 3.1. Nhiều bí mật cùng loại không tạo thành MFA
+### 3.1. Multiple Secrets of the Same Type Do Not Create MFA
 
-Các nhóm yếu tố thường gồm điều người dùng biết, vật người dùng sở hữu và đặc điểm của người dùng.
+Factor categories typically include something the user knows, something the user has, and something the user is.
 
-Ví dụ một security key dùng khóa mật mã cùng bước xác minh người dùng bằng PIN có thể cung cấp nhiều yếu tố khi giải pháp thực sự hỗ trợ và kiểm tra cơ chế đó. Một mật khẩu cộng một mật khẩu khác vẫn chủ yếu dựa vào kiến thức.
+For instance, a security key using cryptographic keys paired with a PIN user verification step can provide multiple factors when the solution genuinely supports and verifies that mechanism. One password plus another password still relies primarily on knowledge.
 
-Tương tự, tách mật khẩu thành hai phần do hai người giữ không tự biến mật khẩu đó thành MFA. Việc tách giữ có thể tạo kiểm soát hai người trong quy trình lấy bí mật, nhưng hệ thống đích có thể vẫn chỉ xác thực bằng một mật khẩu sau khi ghép lại.
+Similarly, splitting a password into two halves held by two people does not turn that password into MFA. Split custody can create two-person control during secret retrieval, yet the target system may still authenticate using only a single password once reassembled.
 
-### 3.2. Hai người tham gia trả lời một câu hỏi khác
+### 3.2. Two Participants Answer a Different Question
 
-**Dual control** hoặc kiểm soát hai người giúp hạn chế việc một cá nhân tự ý lấy và sử dụng quyền khẩn cấp. **MFA** giúp hệ thống xác minh danh tính dựa trên nhiều yếu tố.
+**Dual control** (two-person control) helps limit any single individual from unilaterally retrieving and using emergency privileges. **MFA** helps the system verify identity based on multiple factors.
 
-Hai cơ chế bổ sung cho nhau:
+The two mechanisms complement each other:
 
 ~~~text
-Kiểm soát hai người:
-    Có đủ người có thẩm quyền tham gia quyết định hoặc lấy quyền không?
+Two-person control:
+    Are enough authorized people participating in the decision or retrieval?
 
 MFA:
-    Người đang xác thực có cung cấp được các yếu tố bắt buộc không?
+    Did the person authenticating provide the required factors?
 
-Cấp quyền:
-    Danh tính đã xác thực được phép làm gì, ở đâu và đến khi nào?
+Authorization:
+    What is the authenticated identity allowed to do, where, and until when?
 ~~~
 
-Một người có thể MFA thành công nhưng không có thẩm quyền kích hoạt break-glass. Hai người có thể đồng ý cấp quyền nhưng người kết nối vẫn phải xác thực theo tuyến đã định nghĩa.
+One person may complete MFA successfully yet lack authority to activate break-glass. Two people may agree to grant access, yet the connecting operator must still authenticate along the defined route.
 
-### 3.3. User presence không tự bằng user verification
+### 3.3. User Presence Does Not Automatically Equal User Verification
 
-Một thao tác chạm security key có thể chứng minh sự hiện diện của người dùng, nhưng không nhất thiết cho biết authenticator đã xác minh bằng PIN hoặc sinh trắc.
+Touching a security key can prove user presence, but does not necessarily indicate the authenticator verified a PIN or biometric.
 
-Nếu chính sách dựa vào user verification để đáp ứng mức bảo đảm, bộ xác minh phải yêu cầu và kiểm tra kết quả tương ứng. Không chỉ nhìn nhãn “hardware key” rồi kết luận mọi trường hợp đều đạt MFA.
+If policy relies on user verification to meet an assurance level, the verifier must request and verify the corresponding result. Do not merely look at a "hardware key" label and conclude every case satisfies MFA.
 
-Đối với passkey, cần đánh giá cách lưu khóa, phương thức xác minh, cách đồng bộ nếu có và đường khôi phục. Không suy ra tính độc lập với IdP hoặc dịch vụ đám mây chỉ từ tên phương thức.
+For passkeys, evaluate key storage, verification methods, sync behavior if any, and recovery paths. Do not infer independence from the IdP or cloud services solely from the method name.
 
-## 4. Phân tích sự phụ thuộc trước khi chọn phương thức
+## 4. Analyzing Dependencies Before Choosing Methods
 
-### 4.1. Vẽ đường xác thực bình thường
+### 4.1. Mapping the Normal Authentication Path
 
-Một đường truy cập thường có thể gồm:
+A normal access path might look like:
 
 ~~~text
-Máy trạm quản trị
-  → mạng và DNS
-  → IdP
-  → dịch vụ MFA
-  → PAM portal
-  → vault hoặc dịch vụ cấp quyền
-  → gateway
-  → hệ thống đích
+Admin workstation
+  -> network and DNS
+  -> IdP
+  -> MFA service
+  -> PAM portal
+  -> vault or provisioning service
+  -> gateway
+  -> target system
 ~~~
 
-Mỗi thành phần có thể là một điểm khiến truy cập không thực hiện được. Một phương thức MFA mạnh trên giấy vẫn không giúp khôi phục nếu người vận hành không thể tới được bộ xác minh hoặc không thể lấy công cụ cần thiết.
+Every component can be a point that prevents access. A strong MFA method on paper still cannot help recovery if operators cannot reach the verifier or retrieve necessary tools.
 
-### 4.2. Lập ma trận phụ thuộc theo kịch bản
+### 4.2. Building a Scenario-Based Dependency Matrix
 
-| Thành phần | Câu hỏi cần kiểm tra | Hệ quả thiết kế |
+| Component | Question to Check | Design Consequence |
 |---|---|---|
-| IdP | Tài khoản khẩn cấp có cần IdP lỗi để đăng nhập không? | Có thể cần tuyến xác minh cục bộ hoặc độc lập |
-| Vault | Mật khẩu dự phòng có chỉ nằm trong vault đang hỏng không? | Cần cơ chế lấy bí mật dự phòng được quản trị |
-| Mạng quản trị | Có đường tới gateway hoặc console khi mạng thường lỗi không? | Cần tuyến quản trị ngoài băng nếu kịch bản yêu cầu |
-| DNS và chứng thư | Việc truy cập có phụ thuộc vào dịch vụ đang lỗi không? | Chuẩn bị cách khôi phục hoặc truy cập được xác minh trước |
-| Đồng hồ | Phương thức và thời hạn có dựa vào thời gian chính xác không? | Giám sát thời gian và thử kịch bản lệch đồng hồ |
-| Thiết bị xác thực | Có khóa, PIN và thiết bị sử dụng được tại thời điểm cần không? | Chuẩn bị dự phòng và quy trình giữ, lấy thiết bị |
-| Nguồn điện hoặc vị trí vật lý | Thiết bị dự phòng có cùng hỏng với hạ tầng chính không? | Phân bố phương tiện theo yêu cầu khả dụng |
-| Kênh thông báo | Cảnh báo có phụ thuộc cùng một dịch vụ danh tính không? | Chuẩn bị kênh khác cho kịch bản cần thiết |
-| Log và SIEM | Có thể ghi bằng chứng khi hệ thống log trung tâm lỗi không? | Có lưu tạm được bảo vệ và chuyển tiếp sau khôi phục |
-| Đội trực | Người có quyền và người giữ phương tiện có sẵn không? | Thiết kế phân công và người dự phòng thực tế |
+| IdP | Does the emergency account need the failed IdP to sign in? | A local or independent verification route may be needed |
+| Vault | Does the backup password reside solely inside the broken vault? | A governed backup secret retrieval mechanism is needed |
+| Management network | Is there a path to the gateway or console when normal networks fail? | Out-of-band management path needed if required by scenarios |
+| DNS and certificates | Does access depend on the failing service? | Prepare pre-verified recovery or access methods |
+| Clocks | Do methods and expirations rely on accurate time? | Monitor time and test clock-skew scenarios |
+| Authentication devices | Are keys, PINs, and devices usable when needed? | Prepare spares and procedures for custody and retrieval |
+| Power or physical location | Could backup media fail alongside primary infrastructure? | Distribute media per availability requirements |
+| Notification channels | Do alerts depend on the same identity service? | Prepare an alternate channel for necessary scenarios |
+| Logs and SIEM | Can evidence be captured when central logging fails? | Protected local buffering and forwarding after recovery |
+| On-call team | Are authorized personnel and custodians available? | Practical assignment and backup custodian design |
 
-Không cần loại bỏ mọi phụ thuộc. Cần biết thiết kế bao phủ những sự cố nào và chưa bao phủ những sự cố nào.
+Not every dependency must be eliminated. It is necessary to know which outages the design covers and which it does not.
 
-### 4.3. Độc lập phải được kiểm chứng ở mức triển khai
+### 4.3. Independence Must Be Verified at the Implementation Level
 
-Một security key đăng ký với IdP bình thường không tự đăng nhập được vào một hệ thống đích khác khi IdP ngừng hoạt động. Hệ thống dự phòng phải có khả năng xác minh credential được đăng ký cho nó theo kiến trúc phù hợp.
+A security key registered to the normal IdP will not automatically log into a different target system when the IdP is down. The fallback system must be able to verify credentials registered for it under an appropriate architecture.
 
-Tương tự:
+Likewise:
 
-- Hai tài khoản cùng phụ thuộc một IdP chưa tạo ra tuyến độc lập với IdP.
-- Hai ứng dụng MFA trên cùng một điện thoại có thể cùng mất khi điện thoại hỏng.
-- Hai khóa được giữ cùng một vị trí có thể cùng không lấy được trong một sự cố vật lý.
-- Một bản sao mật khẩu nằm trong chính vault cần cứu không giải quyết được lỗi vault.
-- Một tuyến khôi phục vẫn cần email trên hệ thống đang lỗi có thể không dùng được.
+- Two accounts both depending on one IdP do not create an IdP-independent route.
+- Two MFA apps on the same phone can both be lost when the phone breaks.
+- Two keys stored in the same location can both become inaccessible in one physical incident.
+- A copy of a password sitting inside the very vault needing rescue does not solve a vault outage.
+- A recovery path requiring email on a failing system may be unusable.
 
-Độc lập là quan hệ giữa các thành phần trong một kịch bản cụ thể, không phải một thuộc tính tuyệt đối của tên sản phẩm.
+Independence is a relationship between components in a specific scenario, not an absolute property of a product name.
 
-## 5. Các mô hình kiến trúc tham chiếu
+## 5. Reference Architecture Models
 
-### 5.1. Tuyến khẩn cấp qua PAM còn hoạt động
+### 5.1. Emergency Route Through Still-Operational PAM
 
-Nếu PAM và IdP vẫn dùng được, nên tận dụng các kiểm soát hiện hữu:
+If PAM and the IdP remain usable, leverage existing controls:
 
-- Danh tính cá nhân đã được chuẩn bị.
-- MFA theo mức bảo đảm của quyền khẩn cấp.
-- Vai trò hoặc tác vụ khẩn cấp có phạm vi.
-- Quyền JIT với thời hạn ngắn.
-- Ghi nhận phiên và cảnh báo kích hoạt.
-- Tuyến quyết định khẩn cấp theo chính sách.
+- Pre-staged individual identities.
+- MFA matching the assurance level of the emergency privilege.
+- Scoped emergency roles or tasks.
+- Short-lived JIT privileges.
+- Session recording and activation alerts.
+- Policy-based emergency decision path.
 
-Đường này phù hợp khi nút thắt là phê duyệt thông thường hoặc một hệ thống nghiệp vụ cần phục hồi. Không cần bỏ MFA chỉ để rút ngắn workflow.
+This route fits when the bottleneck is routine approval or a business system needing recovery. There is no need to drop MFA merely to shorten the workflow.
 
-### 5.2. Tuyến xác thực dự phòng độc lập
+### 5.2. Independent Fallback Authentication Route
 
-Nếu cần xử lý sự cố IdP hoặc MFA trung tâm, có thể chuẩn bị tài khoản hoặc bộ xác minh độc lập trên một đường quản trị dự phòng.
+If a central IdP or MFA outage must be handled, an independent account or verifier can be prepared on a fallback administrative path.
 
-Thiết kế cần trả lời:
+The design must answer:
 
-- Danh tính khẩn cấp được lưu và xác minh ở đâu?
-- Hệ thống đó có còn dùng được khi IdP chính lỗi không?
-- MFA được thực thi tại bộ phận nào?
-- Credential và authenticator đã đăng ký đúng với tuyến dự phòng chưa?
-- Ai được sử dụng, ai giữ phương tiện và ai giám sát?
-- Quyền trên đích được giới hạn và kết thúc như thế nào?
+- Where is the emergency identity stored and verified?
+- Does that system remain usable when the primary IdP fails?
+- Which component enforces MFA?
+- Are credentials and authenticators properly enrolled on the fallback route?
+- Who may use it, who holds the media, and who monitors it?
+- How are target privileges bounded and terminated?
 
-Có thể dùng authenticator mật mã và xác minh người dùng cục bộ nếu các thành phần thực sự hỗ trợ. Việc dùng khóa phần cứng không loại bỏ nhu cầu có một bộ xác minh hoạt động và cấu hình đúng.
+Cryptographic authenticators with local user verification can be used if the components genuinely support them. Using a hardware key does not remove the need for a working, properly configured verifier.
 
-Nếu dùng OTP với bộ xác minh dự phòng, cần quản lý secret xác thực, chống dùng lại theo thiết kế, giới hạn thử sai và xử lý phụ thuộc thời gian hoặc bộ đếm tương ứng. Không lưu mật khẩu và secret tạo OTP trong cùng một script cho người dùng chạy.
+If OTP is used with a fallback verifier, manage verification secrets, enforce replay prevention per design, rate-limit failed attempts, and handle corresponding time or counter dependencies. Do not store passwords and OTP-generating secrets together in a script for users to run.
 
-### 5.3. Truy cập trực tiếp tới hệ thống đích
+### 5.3. Direct Access to Target Systems
 
-Khi PAM không khả dụng, một số kịch bản yêu cầu đường trực tiếp tới console hoặc hệ thống đích. Đường này có thể làm mất khả năng ghi phiên, cấp lease hoặc chấm dứt quyền từ PAM.
+When PAM is unavailable, some scenarios require direct access to a console or target system. This route can sacrifice session recording, lease issuance, or termination from PAM.
 
-Do đó cần kiểm soát tại nơi còn hoạt động:
+Therefore, enforce controls where they still operate:
 
-- Danh tính hoặc tài khoản khẩn cấp đã chuẩn bị.
-- MFA trên đích hoặc trên đường quản trị dự phòng, nếu kiến trúc hỗ trợ.
-- Giới hạn nguồn kết nối, mạng quản trị và thiết bị vận hành.
-- Cơ chế theo dõi hành động tại đích.
-- Quy trình hạn chế thời gian và kết thúc quyền.
-- Bằng chứng về người thực sự sử dụng nếu phải dùng tài khoản kỹ thuật chung.
+- Pre-staged emergency identities or accounts.
+- MFA on the target or fallback management path, if architecturally supported.
+- Restrictions on connection sources, management networks, and operator devices.
+- Target-side activity tracking mechanisms.
+- Procedures to limit duration and terminate access.
+- Evidence of who actually used it if a shared technical account is unavoidable.
 
-Một lớp MFA trên gateway không bảo vệ đường trực tiếp nếu người dùng có thể đi vòng gateway. Phải kiểm tra mọi đường được phép trong kịch bản khẩn cấp.
+An MFA layer on a gateway does not protect direct paths if users can bypass the gateway. All routes permitted in emergency scenarios must be checked.
 
-### 5.4. Ngoại lệ khi MFA không thể thực thi
+### 5.4. Exceptions When MFA Cannot Be Enforced
 
-Nếu hệ thống đích và đường dự phòng không thể đáp ứng MFA, cần ghi nhận đúng sự thật đó.
+If neither the target system nor the fallback path can satisfy MFA, record that fact accurately.
 
-Các biện pháp bù có thể gồm lấy bí mật dưới kiểm soát hai người, truy cập tại console được bảo vệ, hạn chế mạng, chỉ cho thiết bị quản trị được chỉ định, giám sát độc lập và thu hồi hoặc đổi bí mật ngay sau sử dụng.
+Compensating controls may include retrieving secrets under two-person control, access from a protected console, network restrictions, allowing only designated admin devices, independent monitoring, and revoking or rotating secrets immediately after use.
 
-Các biện pháp này giảm rủi ro theo cách khác; không nên gọi chúng là MFA nếu không có xác thực nhiều yếu tố thực sự. Ngoại lệ cần có phạm vi, thời hạn, người có thẩm quyền và kế hoạch xử lý lâu dài nếu rủi ro đòi hỏi.
+These measures reduce risk differently; do not call them MFA if genuine multi-factor authentication is absent. Exceptions require scope, expiration, authorized owners, and a long-term remediation plan if risk demands it.
 
-## 6. Chuẩn bị tài khoản và phương tiện trước sự cố
+## 6. Preparing Accounts and Media Before an Incident
 
-### 6.1. Danh tính và phạm vi quyền
+### 6.1. Identity and Privilege Scope
 
-Ưu tiên khả năng gắn hành động với từng cá nhân. Khi phải dùng tài khoản kỹ thuật chung do giới hạn hệ thống, cần liên kết được lần sử dụng với người lấy quyền, người thao tác, thời gian và hồ sơ sự cố.
+Prioritize attributing actions to individuals. When a shared technical account is unavoidable due to system limits, link each use to the person retrieving access, the operator, timestamps, and the incident record.
 
-Không tạo một tài khoản “emergency-admin” dùng chung cho mọi công việc hằng ngày. Việc sử dụng thường xuyên làm mất tín hiệu bất thường và tăng khả năng credential bị sao chép.
+Do not create an `emergency-admin` account shared for daily routine tasks. Frequent use dulls anomaly signals and increases the chance of credential copying.
 
-Quyền khẩn cấp cần đủ để xử lý kịch bản đã xác định, nhưng không mặc nhiên bao phủ mọi tài nguyên. Có thể tách tuyến khôi phục danh tính, hạ tầng, vault và ứng dụng thay vì dùng một tài khoản toàn quyền trên toàn tổ chức.
+Emergency privileges must suffice for defined scenarios without implicitly covering all resources. Separate identity, infrastructure, vault, and application recovery routes instead of using one organization-wide superuser account.
 
-Nếu một nền tảng buộc phải duy trì sẵn quyền quản trị cho tài khoản dự phòng, cần ghi rõ quyền đó tồn tại thường trực và quản lý cách kích hoạt, sử dụng, giám sát. Không mô tả như JIT nếu không thực sự có cấp và thu hồi quyền theo thời điểm.
+If a platform forces permanent admin rights to remain on a fallback account, explicitly document that standing privilege and govern its activation, usage, and monitoring. Do not describe it as JIT if permissions are not actually provisioned and revoked on demand.
 
-### 6.2. Bảo quản yếu tố
+### 6.2. Custody of Factors
 
-Tùy phương thức, cần quản lý:
+Depending on the method, manage:
 
-- Ai sở hữu hoặc giữ authenticator.
-- Nơi giữ khóa dự phòng và điều kiện lấy.
-- Cách bảo vệ PIN hoặc bí mật liên quan.
-- Cách kiểm tra tình trạng phương tiện.
-- Quy trình khi mất, hỏng hoặc nghi bị sao chép.
-- Cách thay đổi người được phân công.
+- Who owns or holds the authenticator.
+- Where backup keys are stored and retrieval conditions.
+- How PINs or related secrets are protected.
+- How media health is checked.
+- Procedures when lost, damaged, or suspected of copying.
+- How assigned custodians are rotated.
 
-Không nên đặt khóa và bản ghi PIN ngay cùng nhau để bất kỳ ai lấy được một túi vật lý là có đủ mọi yếu tố. Dù cơ chế xác thực có thể dùng nhiều yếu tố về mặt kỹ thuật, việc bảo quản yếu làm tăng khả năng chúng bị chiếm cùng lúc.
+Do not place a key and a written PIN right next to each other so anyone taking one physical pouch gets all factors. Even if the authentication mechanism technically uses multiple factors, weak custody increases the chance of simultaneous compromise.
 
-Nếu khóa dành cho từng cá nhân, không chia sẻ tùy tiện. Nếu một authenticator phục vụ tài khoản khẩn cấp dùng chung theo chính sách, cần ghi rõ giới hạn về quy trách nhiệm và áp dụng kiểm soát lấy, trả phù hợp.
+If keys are individual, do not share them casually. If an authenticator serves a shared emergency account per policy, clearly document accountability limits and apply appropriate check-out/check-in controls.
 
-### 6.3. Thử khả năng dùng được, không chỉ kiểm kê số lượng
+### 6.3. Test Usability, Not Just Inventory Counts
 
-Có hai khóa trong danh sách không chứng minh có thể đăng nhập. Cần xác minh:
+Having two keys on a spreadsheet does not prove sign-in works. Verify:
 
-- Khóa đúng với tài khoản và bộ xác minh dự phòng.
-- Người trực biết cách sử dụng và có phương tiện kết nối.
-- PIN hoặc cơ chế xác minh còn dùng được.
-- Tài khoản chưa bị vô hiệu hóa hoặc thay đổi ngoài dự kiến.
-- Đường mạng, console và máy trạm quản trị hoạt động trong kịch bản cần thiết.
-- Việc sử dụng phát ra sự kiện mà đội giám sát nhận được.
+- Keys match the fallback account and verifier.
+- On-call staff know how to use them and have compatible connection interfaces.
+- PINs or verification mechanisms still work.
+- Accounts have not been disabled or unexpectedly altered.
+- Network paths, consoles, and admin workstations function in the required scenario.
+- Usage emits events received by the monitoring team.
 
-Nếu cơ chế hết hạn hoặc chính sách khóa thay đổi, phương tiện dự phòng phải được cập nhật theo quy trình. Một bài thử thành công từ nhiều năm trước không phản ánh trạng thái hiện tại.
+If mechanisms expire or key policies change, fallback media must be updated per procedure. A successful test from years ago does not reflect current state.
 
-## 7. Quy trình kích hoạt có kiểm soát
+## 7. Controlled Activation Procedure
 
-### 7.1. Ghi nhận lý do và tuyến được sử dụng
+### 7.1. Recording Reason and Route Used
 
-Trước hoặc tại lúc kích hoạt theo chính sách khẩn cấp, cần ghi nhận:
+Before or at emergency activation per policy, record:
 
-- Mã sự cố hoặc định danh hồ sơ tạm thời.
-- Sự cố và thành phần không khả dụng.
-- Lý do đường truy cập thông thường không đáp ứng.
-- Người chịu trách nhiệm điều phối và người thao tác.
-- Hệ thống, quyền và thời hạn cần dùng.
-- Tuyến break-glass được chọn.
-- Người có thẩm quyền chấp thuận nếu tuyến yêu cầu.
+- Incident ID or temporary case identifier.
+- Incident description and unavailable components.
+- Why normal access paths cannot meet the need.
+- Coordinating owner and executing operator.
+- Systems, privileges, and duration needed.
+- Selected break-glass route.
+- Authorizing party if required by the route.
 
-Nếu công cụ ticket không hoạt động, có thể dùng cơ chế ghi tạm đã định nghĩa và đối chiếu sau. Không vì công cụ bị lỗi mà tạo lịch sử giả hoặc ghi lùi thời gian phê duyệt.
+If ticketing tools are down, use a pre-defined temporary logging mechanism and reconcile afterward. Do not fabricate history or backdate approvals simply because tooling failed.
 
-Thẩm quyền hành động có thể đến từ một chính sách khẩn cấp đã được ban hành trước. Hậu kiểm không biến một lần sử dụng ngoài thẩm quyền thành một quyết định đã có từ trước.
+Authority to act can derive from a pre-issued emergency policy. Post-audit does not turn an unauthorized use into a pre-existing decision.
 
-### 7.2. Xác thực trên tuyến phù hợp
+### 7.2. Authenticating on the Appropriate Route
 
-Người thao tác thực hiện MFA bằng phương thức được chuẩn bị cho tuyến đó. Nếu yếu tố không dùng được, không tự bỏ qua bước xác thực; phải chuyển sang tuyến dự phòng hoặc ngoại lệ có thẩm quyền tương ứng.
+The operator completes MFA using the method prepared for that route. If the factor cannot be used, do not skip authentication on their own; transition to an appropriately authorized backup route or exception.
 
-Tránh đăng ký một yếu tố mới cho người chưa được xác minh chỉ vì họ có thể cung cấp một số thông tin về sự cố. Khẩn cấp không làm giảm nhu cầu biết ai đang nhận quyền.
+Avoid enrolling a new factor for an unverified person merely because they can share some incident details. An emergency does not eliminate the need to know who is receiving privileges.
 
-### 7.3. Cấp quyền và thao tác
+### 7.3. Granting Access and Operating
 
-Sau khi xác thực:
+After authentication:
 
-1. Kiểm tra điều kiện kích hoạt và phạm vi.
-2. Cấp quyền hoặc mở khả năng sử dụng theo cơ chế của tuyến đó.
-3. Ghi thời điểm bắt đầu và hạn cuối.
-4. Thông báo sử dụng qua kênh phù hợp.
-5. Thực hiện công việc đã xác định.
-6. Theo dõi hoạt động và giới hạn thay đổi ngoài phạm vi.
+1. Check activation conditions and scope.
+2. Provision privileges or enable usage per that route's mechanism.
+3. Record start time and deadline.
+4. Notify usage via an appropriate channel.
+5. Perform defined tasks.
+6. Monitor activity and restrict out-of-scope changes.
 
-Nếu trong lúc khôi phục phát sinh nhu cầu quyền rộng hơn, phải đánh giá và ghi quyết định tương ứng. Một lần MFA thành công không phải giấy phép mở rộng quyền tùy ý.
+If broader privileges become needed during recovery, evaluate and record the corresponding decision. A successful MFA check is not a license to expand permissions arbitrarily.
 
 ~~~mermaid
 flowchart TD
-    A[Xác định sự cố và đường thường không dùng được] --> B[Chọn tuyến khẩn cấp đã được chuẩn bị]
-    B --> C[Kiểm tra người thao tác, thẩm quyền và phạm vi]
-    C --> D{Đủ điều kiện kích hoạt?}
-    D -- Không --> E[Chuyển tuyến có thẩm quyền hoặc từ chối]
-    D -- Có --> F[Thực hiện xác thực của tuyến đã chọn]
-    F --> G{Đạt mức xác thực yêu cầu?}
-    G -- Không --> E
-    G -- Có --> H[Mở quyền có giới hạn và phát cảnh báo]
-    H --> I[Thao tác, giám sát và ghi bằng chứng]
-    I --> J[Kết thúc, thu hồi và xác minh]
-    J --> K[Khôi phục phương tiện dự phòng và hậu kiểm]
+    A[Identify incident and normal path unavailable] --> B[Select prepared emergency route]
+    B --> C[Verify operator, authority, and scope]
+    C --> D{Eligible for activation?}
+    D -- No --> E[Escalate to authorized owner or deny]
+    D -- Yes --> F[Perform authentication for selected route]
+    F --> G{Meets required authentication level?}
+    G -- No --> E
+    G -- Yes --> H[Enable bounded access and emit alert]
+    H --> I[Operate, monitor, and record evidence]
+    I --> J[Terminate, revoke, and verify]
+    J --> K[Restore fallback media and post-audit]
 ~~~
 
-## 8. Giới hạn thời gian và kết thúc quyền
+## 8. Time Limits and Privilege Termination
 
-### 8.1. Một trường hết hạn không tự thực thi việc hết hạn
+### 8.1. An Expiration Field Does Not Enforce Expiration by Itself
 
-Trong đường PAM bình thường, hệ thống có thể cấp entitlement hoặc lease ngắn hạn. Trên đường dự phòng, tài khoản cục bộ có thể không có cùng khả năng đó.
+In normal PAM flows, the system can issue short-lived entitlements or leases. On a fallback path, local accounts may lack that same capability.
 
-Thiết kế phải nêu rõ:
+The design must specify:
 
-- Thành phần nào thực thi hạn cuối.
-- Có thể ngăn phiên mới và đóng phiên hiện hữu hay không.
-- Token hoặc quyền đã cấp trên đích được xử lý như thế nào.
-- Khi control plane lỗi, cơ chế cục bộ nào còn hoạt động.
-- Ai kiểm tra kết quả nếu việc thu hồi tự động thất bại.
+- Which component enforces the deadline.
+- Whether new sessions can be blocked and existing sessions closed.
+- How tokens or target-side grants are handled.
+- When the control plane fails, which local mechanisms still operate.
+- Who checks outcomes if automatic revocation fails.
 
-Không ghi “quyền 30 phút” trong hồ sơ rồi để tài khoản quản trị vẫn dùng được vô thời hạn. Nếu phụ thuộc thao tác thủ công, cần thừa nhận giới hạn này và có cơ chế theo dõi đến khi hoàn tất.
+Do not write "30-minute access" in documentation while leaving the admin account usable indefinitely. If relying on manual actions, acknowledge that limit and establish tracking until completion.
 
-### 8.2. Đăng xuất, đổi mật khẩu và thu hồi quyền là các việc khác nhau
+### 8.2. Sign-Out, Password Change, and Privilege Revocation Are Distinct
 
-Đăng xuất khỏi portal không nhất thiết đóng phiên trên đích. Đổi mật khẩu không nhất thiết vô hiệu hóa phiên hoặc token đã được cấp. Xóa membership có thể không làm mọi token cũ mất hiệu lực ngay.
+Signing out of a portal does not necessarily close sessions on targets. Changing a password does not necessarily invalidate already-issued sessions or tokens. Removing group membership may not immediately expire all older tokens.
 
-Khi kết thúc, cần xử lý các đối tượng liên quan theo kiến trúc:
+At closure, handle related objects per architecture:
 
-| Đối tượng | Việc cần xem xét |
+| Object | Action to Consider |
 |---|---|
-| Phiên khẩn cấp | Đóng hoặc hạn chế theo chính sách; xác minh không tiếp tục thao tác |
-| Entitlement tạm thời | Thu hồi và kiểm tra trên đích |
-| Mật khẩu hoặc bí mật đã tiết lộ | Đổi hoặc thu hồi khi cần, cập nhật bản dự phòng qua quy trình |
-| Token hoặc certificate ngắn hạn | Hết hạn, thu hồi hoặc chặn theo khả năng thực thi |
-| Authenticator bị mất hoặc nghi lộ | Vô hiệu hóa đăng ký liên quan và thay thế |
-| Tài khoản khẩn cấp | Trả về trạng thái sẵn sàng nhưng bị kiểm soát theo thiết kế |
-| Tác vụ và thay đổi tồn tại trên đích | Kiểm tra quyền, tài khoản, lịch chạy hoặc cấu hình đã tạo |
+| Emergency session | Close or restrict per policy; verify operations do not continue |
+| Temporary entitlement | Revoke and verify on target |
+| Disclosed password or secret | Rotate or revoke as needed; update backups via procedure |
+| Short-lived token or certificate | Expire, revoke, or block per enforcement capability |
+| Lost or suspected compromised authenticator | Disable related bindings and replace |
+| Emergency account | Return to ready yet controlled state per design |
+| Target-side tasks and changes | Inspect created permissions, accounts, scheduled tasks, or configurations |
 
-Không cần thay authenticator sau mọi lần sử dụng hợp lệ nếu thiết kế không yêu cầu và không có dấu hiệu lộ. Cần phân biệt giữa credential đã tiết lộ, khóa được bảo vệ và một yếu tố bị nghi chiếm đoạt.
+It is unnecessary to replace an authenticator after every legitimate use if the design does not require it and there is no sign of exposure. Distinguish disclosed credentials, protected keys, and factors suspected of compromise.
 
-### 8.3. Tác vụ nền cần chính sách riêng
+### 8.3. Background Tasks Require Separate Policy
 
-Đóng phiên không chứng minh mọi tác vụ nền đã dừng. Trong khôi phục, có thể có công việc dài hạn cần tiếp tục sau khi người vận hành hết quyền.
+Closing a session does not prove all background tasks stopped. During recovery, long-running jobs may need to continue after the operator's access ends.
 
-Nếu được phép, tác vụ đó cần có danh tính thực thi, phạm vi, trách nhiệm giám sát và điều kiện kết thúc riêng. Không giữ phiên quản trị tương tác mở vô hạn chỉ vì một công việc đang chạy.
+If permitted, that task needs its own execution identity, scope, monitoring owner, and termination conditions. Do not keep an interactive admin session open indefinitely simply because a job is running.
 
-### 8.4. Mất kết nối và thời gian không đáng tin cậy
+### 8.4. Disconnection and Untrusted Time
 
-Tuyến khẩn cấp có thể hoạt động khi kết nối tới nguồn trạng thái trung tâm bị mất. Khi đó cần xác định hạn cục bộ, tuổi thông tin chấp nhận được và khả năng thu hồi thực tế.
+An emergency route may operate when connectivity to central state sources is lost. Define local limits, acceptable information age, and realistic revocation capability.
 
-Không thể vừa cho phép một tuyến hoạt động ngoại tuyến lâu dài vừa khẳng định mọi lệnh thu hồi trung tâm có hiệu lực tức thì. Cam kết phải phù hợp với kiến trúc và được kiểm thử.
+One cannot both allow a route to operate offline long-term and assert that all central revocation commands take immediate effect. Commitments must match architecture and be tested.
 
-Nếu đồng hồ không đáng tin cậy, không âm thầm mở rộng cửa sổ. Cần có quy tắc xử lý hoặc tuyến thay thế đã được xác định, đồng thời ghi nhận giới hạn của bằng chứng thời gian.
+If clocks are untrustworthy, do not silently extend windows. Define handling rules or alternate routes while recording limits of timestamp evidence.
 
-## 9. Chính sách minh họa
+## 9. Illustrative Policy
 
-Mô hình dưới đây dùng để trao đổi thiết kế, không phải cấu hình của một sản phẩm cụ thể. Thời lượng là ví dụ, không phải giá trị chuẩn:
+The model below is for design discussion, not product-specific configuration. Durations are examples, not standard values:
 
 ~~~yaml
 emergency_access:
@@ -378,9 +378,9 @@ emergency_access:
     post_incident_review_required: true
 ~~~
 
-Một hồ sơ không chỉ cần có các trường trên mà còn phải được ánh xạ sang điểm thực thi thực tế. Ví dụ, maximum_minutes phải được thực hiện bởi cơ chế có hiệu lực trên đường khẩn cấp; một con số trong tài liệu không tạo ra hạn sử dụng.
+A profile needs not only the fields above, but also mapping to actual enforcement points. For example, `maximum_minutes` must be enforced by an active mechanism on the emergency path; a number in a document does not create an expiration.
 
-Logic khái niệm:
+Conceptual logic:
 
 ~~~text
 activate_emergency_access(operator, incident, profile):
@@ -407,132 +407,132 @@ activate_emergency_access(operator, incident, profile):
     track_until_revocation_and_verification_are_complete()
 ~~~
 
-Trong triển khai, cần xử lý lỗi ở từng bước. Nếu quyền đã được cấp nhưng thông báo bị lỗi, không được báo toàn bộ quy trình chưa từng xảy ra; cần ghi đúng trạng thái, phát cảnh báo bằng đường còn hoạt động và xử lý theo chính sách. Nếu không thể bảo đảm một điều kiện bắt buộc, phải chuyển tuyến có thẩm quyền thay vì tự bỏ điều kiện.
+In implementation, handle errors at every step. If access was granted yet notification failed, do not report that the entire process never happened; record actual state, alert via an operational path, and handle per policy. If a mandatory condition cannot be guaranteed, escalate to an authorized party rather than silently dropping the condition.
 
-## 10. Bằng chứng và cảnh báo khi hạ tầng giám sát gặp lỗi
+## 10. Evidence and Alerting When Monitoring Infrastructure Fails
 
-### 10.1. Những gì cần chứng minh
+### 10.1. What Needs to Be Proven
 
-Một lần break-glass nên liên kết được:
+A break-glass event should correlate:
 
-- Lý do khẩn cấp và đường truy cập thường không dùng được.
-- Chính sách hoặc quyết định làm cơ sở cho quyền.
-- Danh tính người thao tác và tài khoản kỹ thuật đã dùng.
-- Người giữ hoặc bàn giao phương tiện nếu có.
-- Tuyến xác thực, kết quả và thời điểm.
-- Tài nguyên, quyền và thời hạn.
-- Hoạt động quan trọng và thay đổi đã thực hiện.
-- Thời điểm kết thúc, kết quả thu hồi và việc khôi phục phương tiện dự phòng.
+- Emergency reason and why normal access paths were unusable.
+- Policy or decision serving as the basis for access.
+- Operator identity and technical account used.
+- Media custodian or handover details if any.
+- Authentication route, outcome, and timestamp.
+- Resources, permissions, and duration.
+- Key activities and modifications performed.
+- End time, revocation outcomes, and restoration of backup media.
 
-Nếu chỉ có log “emergency-admin login”, khả năng quy trách nhiệm cho một cá nhân còn hạn chế. Hồ sơ lấy quyền và bằng chứng phiên giúp bổ sung, nhưng không nên mô tả như danh tính cá nhân được xác thực trực tiếp nếu thực tế không phải vậy.
+If logs show only `emergency-admin login`, individual attribution is limited. Custody records and session evidence supplement it, yet should not be described as directly authenticated personal identity if that was not actually the case.
 
-### 10.2. Không ghi yếu tố xác thực vào log
+### 10.2. Do Not Log Authentication Factors
 
-Không lưu:
+Do not store:
 
-- Mật khẩu khẩn cấp.
-- PIN.
-- OTP hoặc secret tạo OTP.
-- Recovery code có thể sử dụng.
-- Private key.
-- Token hoặc cookie có thể dùng lại.
+- Emergency passwords.
+- PINs.
+- OTPs or OTP-generating secrets.
+- Usable recovery codes.
+- Private keys.
+- Reusable tokens or cookies.
 
-Có thể lưu định danh phương tiện, loại phương thức và kết quả xác thực ở mức cần thiết. Dữ liệu phải đủ để kiểm chứng mà không tạo ra một kho bí mật thứ hai.
+Media identifiers, method types, and authentication outcomes can be stored as needed. Data must suffice for verification without creating a secondary secret store.
 
-### 10.3. Ghi tạm và chuyển tiếp sau sự cố
+### 10.3. Local Buffering and Post-Incident Forwarding
 
-Nếu SIEM hoặc log collector không khả dụng, cần cơ chế thu thập cục bộ được bảo vệ, hạn chế người có thể sửa hoặc xóa và chuyển tiếp khi phục hồi.
+If SIEM or log collectors are unavailable, use a protected local collection mechanism restricting who can modify or delete logs, and forward upon recovery.
 
-Một bản băm tự tạo không tự chứng minh log chưa từng bị thay đổi nếu cùng người có thể sửa log và thay luôn bản băm. Tính toàn vẹn cần dựa trên ranh giới tin cậy và cơ chế bảo vệ phù hợp, chẳng hạn nơi lưu độc lập hoặc cơ chế phát hiện sửa đổi được quản trị.
+A self-generated hash does not prove logs were never altered if the same person can edit logs and update the hash. Integrity relies on trust boundaries and proper protections, such as independent storage or governed tamper-detection mechanisms.
 
-Nếu cảnh báo trung tâm không gửi được, tuyến dự phòng có thể dùng kênh liên lạc khác đã chuẩn bị. Cần ghi nhận việc thiếu xác nhận hoặc thiếu log là một giới hạn phải xử lý, không mặc nhiên xem “không thấy cảnh báo” là “không có sử dụng”.
+If central alerts cannot be sent, a fallback route may use another prepared communication channel. Missing confirmations or missing logs must be recorded as a limitation to address, never assumed to mean "no alerts seen" equals "no usage occurred".
 
-## 11. Tình huống: IdP lỗi trong lúc khôi phục hạ tầng danh tính
+## 11. Scenario: IdP Outage During Identity Infrastructure Recovery
 
-Một tổ chức dùng IdP để đăng nhập PAM. Sự cố cấu hình khiến IdP không thể xác thực người dùng, trong khi một số thành phần cần sửa nằm sau quyền quản trị do PAM cấp.
+An organization uses an IdP to sign in to PAM. A configuration outage prevents the IdP from authenticating users, while components needing repair sit behind PAM-granted admin rights.
 
-### 11.1. Thiết kế không dùng được
+### 11.1. Unusable Design
 
-Tài khoản break-glass đã được tạo nhưng:
+A break-glass account was created, yet:
 
-- Vẫn đăng nhập qua IdP đang lỗi.
-- MFA chỉ gửi push qua cùng dịch vụ bị ảnh hưởng.
-- Mật khẩu dự phòng chỉ nằm trong vault không thể truy cập.
-- Không ai thử tài khoản sau lần thay đổi cấu hình gần nhất.
+- It still signs in via the broken IdP.
+- MFA sends push notifications only through the same affected service.
+- The backup password sits solely inside an unreachable vault.
+- Nobody tested the account after the latest configuration change.
 
-Dù tài liệu ghi “có tài khoản khẩn cấp và MFA”, đường này không giải quyết được kịch bản cần khôi phục.
+Although documents state "emergency account with MFA exists", this path cannot resolve the required recovery scenario.
 
-### 11.2. Thiết kế được chuẩn bị theo kịch bản
+### 11.2. Scenario-Prepared Design
 
-Tổ chức chuẩn bị một tuyến quản trị dự phòng có bộ xác minh phù hợp, không cần IdP chính cho bước đăng nhập đã xác định. Người trực đủ điều kiện có authenticator đã đăng ký cho tuyến đó; phương tiện dự phòng được quản lý và đã thử.
+The organization prepares a fallback management route with a suitable verifier that does not require the primary IdP for the defined sign-in step. Eligible on-call responders hold authenticators enrolled for that route; backup media is managed and tested.
 
-Khi sự cố xảy ra:
+When the outage happens:
 
-1. Điều phối viên xác định sự cố thuộc phạm vi chính sách khẩn cấp.
-2. Người thao tác và người tham gia kiểm soát theo yêu cầu được ghi nhận.
-3. Người thao tác dùng tuyến MFA dự phòng trên máy trạm quản trị được chỉ định.
-4. Phạm vi chỉ bao gồm các thành phần cần khôi phục danh tính.
-5. Hệ thống hoặc quy trình thực thi giới hạn thời gian theo khả năng đã kiểm chứng.
-6. Hoạt động được ghi tại điểm còn hoạt động và thông báo qua kênh còn sử dụng được.
-7. Sau khi IdP phục hồi, đội vận hành đóng phiên, thu hồi quyền liên quan và kiểm tra truy cập thực tế.
-8. Những bí mật đã tiết lộ được xử lý, log được đối chiếu và trạng thái sẵn sàng dự phòng được xác minh lại.
+1. The coordinator confirms the outage falls within emergency policy scope.
+2. The operator and required control participants are recorded.
+3. The operator uses the fallback MFA route from a designated admin workstation.
+4. Scope covers only components needed to restore identity services.
+5. Systems or procedures enforce time limits per verified capability.
+6. Activity is logged at operational points and notified over still-working channels.
+7. Once the IdP recovers, operations closes sessions, revokes related privileges, and checks actual access.
+8. Disclosed secrets are handled, logs are reconciled, and fallback readiness is re-verified.
 
-Nếu đường dự phòng không ghi phiên đầy đủ như PAM thường ngày, hồ sơ phải nêu rõ khoảng trống đó và bằng chứng thay thế đã có. Không suy diễn rằng mọi kiểm soát của PAM chính vẫn hiện diện.
+If the fallback path lacks full session recording like normal PAM, records must clearly note that gap and what alternative evidence exists. Do not assume all primary PAM controls remain present.
 
-### 11.3. Hậu kiểm cần trả lời điều gì?
+### 11.3. What Must Post-Audit Answer?
 
-- Có đúng là đường thường không dùng được?
-- Người kích hoạt có nằm trong nhóm đủ điều kiện không?
-- MFA đã được thực thi ở đâu và bằng phương thức nào?
-- Có truy cập ngoài phạm vi hoặc vượt thời gian không?
-- Có quyền hoặc credential còn tồn tại ngoài dự kiến không?
-- Phương tiện dự phòng còn dùng được cho sự cố tiếp theo không?
-- Có cần cải thiện phụ thuộc hoặc tốc độ phát hiện không?
+- Was the normal path genuinely unusable?
+- Was the activating operator in the eligible group?
+- Where was MFA enforced and by what method?
+- Was there out-of-scope or overtime access?
+- Do unexpected privileges or credentials remain?
+- Are backup media still usable for the next incident?
+- Do dependencies or detection speeds need improvement?
 
-Hậu kiểm phải ghi đúng thời điểm quyết định và sử dụng. Không tạo một bản phê duyệt lùi ngày để làm hồ sơ trông như quy trình thường.
+Post-audit must record true decision and usage timestamps. Do not create a backdated approval to make the record look like routine workflow.
 
-## 12. Diễn tập và tiêu chí nghiệm thu
+## 12. Drills and Acceptance Criteria
 
-Một tuyến khẩn cấp ít dùng có thể bị hỏng âm thầm do thay đổi mạng, chứng thư, tài khoản, thiết bị hoặc người trực. Vì vậy cần thử định kỳ và sau các thay đổi liên quan.
+A rarely used emergency route can silently break due to network, certificate, account, device, or on-call roster changes. Therefore, test periodically and after relevant changes.
 
-Diễn tập nên có phạm vi, người chịu trách nhiệm và kế hoạch khôi phục rõ ràng. Có thể dùng môi trường thử nghiệm hoặc bài tập được phép, tránh gây gián đoạn production chỉ để kiểm tra một giả định.
+Drills should have clear scope, accountable owners, and rollback plans. Use test environments or authorized exercises, avoiding production disruption just to test an assumption.
 
-| Bài thử | Điều cần chứng minh |
+| Drill Test | What to Prove |
 |---|---|
-| IdP chính không khả dụng trong kịch bản thử | Tuyến dự phòng được thiết kế cho sự cố này vẫn xác thực được |
-| PAM portal không khả dụng | Đường dự phòng có kiểm soát thực sự tới được tài nguyên cần khôi phục |
-| Người không thuộc nhóm đủ điều kiện có được mật khẩu | Không thể vượt cơ chế còn lại để nhận quyền trái phép |
-| Thiếu PIN hoặc user verification bắt buộc | Không bị coi là đủ điều kiện chỉ vì có khóa |
-| Khóa chính mất hoặc hỏng | Có đường dự phòng phù hợp, không cần bỏ kiểm soát tùy tiện |
-| Phương tiện hoặc ủy quyền đã bị thu hồi | Không sử dụng được theo trạng thái và khả năng thực thi của tuyến |
-| Cảnh báo trung tâm bị lỗi | Có phát hiện giới hạn và dùng kênh dự phòng theo chính sách |
-| Hết thời hạn khi phiên còn hoạt động | Quyền và phiên được xử lý đúng cơ chế đã công bố |
-| Thu hồi quyền thất bại | Có trạng thái chưa hoàn tất, cảnh báo và người xử lý |
-| Log trung tâm không sẵn sàng | Có bằng chứng cục bộ được bảo vệ và đối chiếu sau phục hồi |
-| Thay đổi người trực hoặc người giữ khóa | Người cũ mất thẩm quyền, người mới có phương tiện hợp lệ |
-| Phục hồi hệ thống từ bản sao lưu | Không âm thầm khôi phục lại credential hoặc quyền đã bị thu hồi |
-| Kết thúc diễn tập | Phương tiện được trả, quyền được thu hồi và tuyến dự phòng sẵn sàng trở lại |
+| Primary IdP unavailable in test scenario | The fallback route designed for this outage still authenticates |
+| PAM portal unavailable | Controlled fallback path actually reaches resources needing recovery |
+| Unauthorized person obtains password | Cannot bypass remaining mechanisms to gain unauthorized access |
+| Missing mandatory PIN or user verification | Not treated as eligible solely for having a key |
+| Primary key lost or damaged | Appropriate fallback path exists without arbitrarily dropping controls |
+| Revoked media or authorization | Unusable per state and enforcement capability of the route |
+| Central alerting fails | Limitation detected and fallback channel used per policy |
+| Expiration reached while session active | Privileges and sessions handled per published mechanism |
+| Privilege revocation fails | Incomplete state, alert, and assigned owner exist |
+| Central logging unavailable | Protected local evidence captured and reconciled after recovery |
+| On-call or key custodian changes | Departed person loses authority; new person has valid media |
+| System restored from backup | Does not silently restore previously revoked credentials or privileges |
+| Drill closure | Media returned, privileges revoked, and fallback route ready again |
 
-Một lần đăng nhập thành công chưa đủ để nghiệm thu. Cần kiểm tra cả khả năng thao tác đúng phạm vi, quan sát được việc sử dụng và kết thúc quyền.
+One successful login does not suffice for acceptance. Verify ability to operate within scope, observe usage, and terminate privileges.
 
-## 13. Sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-**Miễn MFA cho mọi tài khoản khẩn cấp:** tạo ra một nhóm quyền cao nhưng yếu hơn mà không xem xét từng kịch bản. Cần tuyến xác thực phù hợp và ngoại lệ có thẩm quyền khi thực sự cần.
+**Exempting all emergency accounts from MFA:** creates a high-privilege yet weaker group without evaluating each scenario. Appropriate authentication routes and authorized exceptions when genuinely needed are required.
 
-**Dùng hai người như tên gọi khác của MFA:** nhầm kiểm soát quy trình với cơ chế xác thực. Cần ghi riêng bằng chứng của từng loại kiểm soát.
+**Using two people as another name for MFA:** confuses procedural controls with authentication mechanisms. Record evidence for each control type separately.
 
-**Để mọi phương tiện cùng phụ thuộc một nơi:** dễ mất đồng thời khi chính địa điểm, thiết bị hoặc dịch vụ đó gặp lỗi. Phân bố phải theo kịch bản sự cố.
+**Placing all media under a single dependency:** risks simultaneous loss when that exact location, device, or service fails. Distribution must match outage scenarios.
 
-**Tự động fallback sang mật khẩu khi MFA lỗi:** biến lỗi dịch vụ thành cách bỏ qua bảo vệ. Cần tuyến khẩn cấp riêng với danh tính, phạm vi và bằng chứng.
+**Automatically falling back to passwords when MFA fails:** turns service errors into a protection bypass. Dedicated emergency routes with clear identity, scope, and evidence are needed.
 
-**Cho tài khoản khẩn cấp dùng hằng ngày:** làm tăng phơi nhiễm credential và che lấp tín hiệu bất thường. Công việc thông thường nên đi qua luồng PAM tương ứng.
+**Using emergency accounts daily:** increases credential exposure and masks anomaly signals. Routine work should go through regular PAM flows.
 
-**Quên thu hồi sau khi đã sửa xong:** để lại phiên, membership, token hoặc credential có thể sử dụng. Kết thúc phải được xác minh ở các điểm thực thi.
+**Forgetting revocation after fixes finish:** leaves usable sessions, memberships, tokens, or credentials behind. Termination must be verified at enforcement points.
 
-**Chỉ đổi mật khẩu rồi coi như hoàn tất:** không xử lý mọi phiên hoặc quyền đã phát sinh. Cần xem toàn bộ vòng đời truy cập.
+**Changing only the password and calling it done:** fails to address all spawned sessions or permissions. Examine the full access lifecycle.
 
-**Ghi phê duyệt lùi thời gian:** làm sai bằng chứng. Cần phân biệt thẩm quyền khẩn cấp có trước với hậu kiểm sau sử dụng.
+**Backdating approvals:** falsifies evidence. Distinguish pre-existing emergency authority from post-use review.
 
-**Không kiểm tra lại sau thay đổi hạ tầng:** để tuyến dự phòng hỏng mà không ai biết. Diễn tập cần gắn với thay đổi quan trọng, không chỉ lịch định kỳ.
+**Skipping re-testing after infrastructure changes:** leaves fallback routes broken unnoticed. Tie drills to major changes, not only calendar schedules.
 
-MFA cho break-glass cần bảo vệ danh tính mà vẫn hoạt động trong các sự cố đã được thiết kế bao phủ. Một tuyến đáng tin cậy phải chứng minh được người dùng có đủ điều kiện, quyền được giới hạn, việc sử dụng quan sát được và các quyền phát sinh đã thực sự kết thúc.
+MFA for break-glass must protect identity while still functioning in the outages it is designed to cover. A trustworthy route must prove the user is eligible, permissions are bounded, usage is observable, and resulting access has genuinely ended.

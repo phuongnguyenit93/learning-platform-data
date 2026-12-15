@@ -1,125 +1,125 @@
-# Logout giữa các tab trình duyệt và quản lý phiên nhiều tab
+# Cross-Tab Logout and Multi-Tab Session Management
 
-Trong một ứng dụng web, người dùng có thể mở cùng một tài khoản ở nhiều tab: tab A xem hồ sơ, tab B thực hiện thanh toán, tab C mở trang quản trị. Khi người dùng chọn **Đăng xuất** ở tab A, yêu cầu bảo mật không chỉ là đổi giao diện tab A sang màn hình đăng nhập. Phiên đăng nhập phải được kết thúc ở nơi có quyền quyết định xác thực, đồng thời các tab còn lại phải ngừng sử dụng trạng thái và dữ liệu của phiên cũ.
+In a web application, a user may open the same account across multiple tabs: Tab A viewing a profile, Tab B completing a checkout, and Tab C opening an admin screen. When the user clicks **Logout** in Tab A, the security requirement goes beyond switching Tab A's UI to a login screen. The login session must be terminated at the authentication authority, and all remaining tabs must stop using state and data from the old session.
 
-Bài này thuộc **Browser security** trong phạm vi **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: mô hình tin cậy, vòng đời token, JWT/opaque token, access token/refresh token, claims, scope, audience, thu hồi token và phòng chống việc sử dụng token sau khi phiên kết thúc. Trọng tâm là cách logout hoạt động khi nhiều tab cùng dùng một phiên, đặc biệt trong ứng dụng dùng cookie phiên hoặc OAuth 2.0/OpenID Connect (OIDC).
+This lesson belongs to **Browser security** within **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: trust models, token lifecycles, JWT/opaque tokens, access/refresh tokens, claims, scope, audience, token revocation, and preventing token use after session termination. The focus is on how logout behaves when multiple tabs share one session, particularly in apps using session cookies or OAuth 2.0/OpenID Connect (OIDC).
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **xóa trạng thái ở tab**, **hủy phiên tại backend**, **thu hồi token** và **đăng xuất tại nhà cung cấp danh tính (IdP/OP)**.
-- Giải thích vì sao logout ở một tab không tự động xóa bộ nhớ JavaScript của những tab khác.
-- Chọn cơ chế thông báo giữa các tab và hiểu giới hạn của nó.
-- Thiết kế luồng logout an toàn trước request đang chạy, refresh token, tab ngủ và lỗi mạng.
-- Kiểm chứng rằng backend từ chối yêu cầu sử dụng phiên đã đăng xuất, ngay cả khi giao diện chưa kịp cập nhật.
+- Distinguish **clearing in-tab state**, **terminating a backend session**, **revoking tokens**, and **logging out at the Identity Provider (IdP/OP)**.
+- Explain why logging out in one tab does not automatically clear JavaScript memory in other tabs.
+- Choose a cross-tab notification mechanism and understand its limitations.
+- Design a logout flow resilient against in-flight requests, refresh tokens, sleeping tabs, and network failures.
+- Verify that the backend rejects requests using a logged-out session even when another tab's UI has not updated yet.
 
-## 2. Vì sao nhiều tab tạo ra bài toán riêng?
+## 2. Why Do Multiple Tabs Create a Distinct Problem?
 
-Mỗi tab là một ngữ cảnh thực thi JavaScript riêng. Biến trong bộ nhớ, state của ứng dụng và cache dữ liệu của tab A không tự động đổi khi tab B thay đổi. Trong khi đó, các tab cùng origin thường dùng chung kho cookie và localStorage phù hợp với chính sách phân vùng lưu trữ của trình duyệt.
+Each tab is an independent JavaScript execution context. In-memory variables, application state, and cached data in Tab A do not automatically change when Tab B changes. Meanwhile, same-origin tabs typically share the cookie jar and `localStorage` subject to browser storage partitioning policies.
 
-Ví dụ ban đầu:
+Initial example:
 
-1. Tab A và B đều gửi cookie phiên đến backend và được trả về dữ liệu của tài khoản An.
-2. Tab A gọi API logout; backend hủy phiên và gửi lệnh xóa cookie.
-3. Cookie có thể đã biến mất khỏi kho dùng chung, nhưng tab B vẫn có tên An, danh sách giao dịch hoặc cờ isAuthenticated trong bộ nhớ.
-4. Nếu tab B tiếp tục gửi API, backend phải từ chối phiên cũ. Tab B cũng cần dọn giao diện và cache để không hiển thị dữ liệu nhạy cảm.
+1. Both Tab A and Tab B send the session cookie to the backend and receive data for Alice's account.
+2. Tab A calls the logout API; the backend invalidates the session and returns a cookie-deletion header.
+3. Even if the cookie disappears from the shared jar, Tab B still holds Alice's name, transaction list, or `isAuthenticated` flag in memory.
+4. If Tab B continues issuing API requests, the backend must reject the old session. Tab B must also wipe its UI and caches so sensitive data is no longer displayed.
 
-**Nguyên tắc cốt lõi:** tín hiệu liên tab giúp đồng bộ **trải nghiệm người dùng**; việc hủy phiên và kiểm tra token tại backend mới là **ranh giới bảo mật**.
+**Core principle:** cross-tab signaling synchronizes **user experience**; terminating the session and validating tokens on the backend forms the **security boundary**.
 
-### Những thành phần được chia sẻ đến đâu?
+### How Far Are Components Shared?
 
-| Thành phần | Phạm vi thông thường | Ý nghĩa khi logout |
+| Component | Typical Scope | Implication at Logout |
 |---|---|---|
-| Biến JavaScript, state của React/Vue, cache trong bộ nhớ | Riêng từng tab hoặc từng document | Tab khác phải tự dọn state khi nhận tín hiệu hoặc phát hiện phiên mất hiệu lực. |
-| sessionStorage | Theo tab và origin; có một số hành vi sao chép ban đầu khi mở tab mới | Không thể dùng để đồng bộ logout tin cậy giữa các tab. |
-| localStorage | Các document đủ điều kiện trong cùng origin và cùng phân vùng lưu trữ | Có sự kiện storage ở những document khác; không nên chứa access/refresh token nhạy cảm. |
-| BroadcastChannel | Các ngữ cảnh cùng origin và cùng phân vùng lưu trữ được phép giao tiếp | Gửi thông điệp logout nhanh, nhưng không bảo đảm tab ngủ hoặc bị đóng đã nhận. |
-| Cookie | Kho cookie dùng chung theo domain/path và chính sách của trình duyệt | Backend có thể hết phiên dù state của tab khác vẫn còn; cookie HttpOnly không đọc được bằng JavaScript. |
-| Backend session hoặc trạng thái thu hồi | Phía server | Nguồn quyết định request mới còn được xác thực hay không. |
+| JS variables, React/Vue state, in-memory cache | Per tab or per document | Other tabs must clear their own state upon receiving a signal or detecting invalidation. |
+| `sessionStorage` | Per tab and origin; has some initial cloning behavior on certain new-tab opens | Cannot be used for reliable cross-tab logout synchronization. |
+| `localStorage` | Eligible documents within the same origin and storage partition | Fires `storage` events in other documents; should not hold sensitive access/refresh tokens. |
+| `BroadcastChannel` | Permitted contexts within the same origin and storage partition | Delivers logout messages quickly, but sleeping or closed tabs are not guaranteed to receive them. |
+| Cookies | Shared cookie jar scoped by domain/path and browser policy | Backend can invalidate the session even while another tab's UI state lingers; `HttpOnly` cookies cannot be read by JavaScript. |
+| Backend session or revocation state | Server-side | Authoritative source deciding whether new requests remain authenticated. |
 
-Các tab ở **origin khác nhau**, profile trình duyệt khác nhau hoặc phân vùng lưu trữ khác nhau không nhất thiết thấy cùng thông điệp. Vì vậy không thiết kế bảo mật dựa vào giả định rằng mọi tab đều được thông báo tức thì.
+Tabs in **different origins**, different browser profiles, or separate storage partitions do not necessarily observe the same events. Never build security on the assumption that every tab is notified instantaneously.
 
-## 3. Hiểu chính xác bốn mức độ “đăng xuất”
+## 3. Understanding the Four Levels of "Logout"
 
-### 3.1. Logout cục bộ trong một tab
+### 3.1. Local Logout Within a Single Tab
 
-Ứng dụng xóa auth state, dữ liệu cá nhân đã cache, thông tin hiển thị và chuyển sang trang đăng nhập. Nếu chỉ làm bước này, cookie hoặc refresh token còn hiệu lực vẫn có thể dùng để khôi phục đăng nhập. **Xóa UI không đồng nghĩa kết thúc phiên.**
+The app clears auth state, cached personal data, and displayed info, then navigates to the login screen. Doing only this leaves valid cookies or refresh tokens intact to restore authentication. **Clearing UI does not equal ending a session.**
 
-### 3.2. Logout tại ứng dụng/backend
+### 3.2. Application / Backend Logout
 
-Backend đánh dấu phiên hiện tại hết hiệu lực (ví dụ xóa session trong kho phiên, đặt revokedAt hoặc tăng session version), thu hồi refresh token liên quan khi phù hợp và yêu cầu browser xóa cookie phiên. Mỗi request sau đó phải được kiểm tra với trạng thái mới; nếu không hợp lệ thì trả HTTP 401.
+The backend marks the current session invalid (e.g., deleting the session from the session store, setting `revokedAt`, or incrementing a session version), revokes associated refresh tokens when appropriate, and instructs the browser to delete the session cookie. Every subsequent request must be checked against the updated state; if invalid, return HTTP 401.
 
-Trong kiến trúc dùng **BFF (Backend for Frontend)**, browser giữ cookie phiên với HttpOnly, Secure, SameSite và backend giữ token OAuth. Đây là một cách thuận lợi để tránh phải lưu refresh token trong JavaScript.
+In a **BFF (Backend for Frontend)** architecture, the browser holds an `HttpOnly`, `Secure`, `SameSite` session cookie while the backend retains OAuth tokens. This avoids storing refresh tokens in JavaScript.
 
-### 3.3. Thu hồi access token và refresh token
+### 3.3. Revoking Access Tokens and Refresh Tokens
 
-Hai loại token có đặc tính khác nhau:
+Token types behave differently:
 
-- **Opaque access token**: resource server thường dựa vào introspection hoặc trạng thái do authorization server cung cấp. Token bị thu hồi có thể bị từ chối sớm, tùy cơ chế cache kết quả introspection.
-- **JWT access token tự chứa**: chữ ký, iss, aud, exp và scope/role hợp lệ chưa có nghĩa token chưa bị thu hồi. Nếu resource server chỉ kiểm tra chữ ký và exp, JWT cũ có thể tiếp tục dùng đến khi hết hạn. Muốn vô hiệu hóa sớm cần cơ chế kiểm tra phiên, denylist theo jti, version hoặc cách khác do hệ thống thiết kế.
-- **Refresh token**: có thể được thu hồi ở authorization server; với refresh token rotation, cần vô hiệu hóa token hiện tại và xử lý cả token family theo chính sách khi logout. Tránh để tab khác refresh rồi tái tạo phiên.
+- **Opaque access tokens**: resource servers typically rely on introspection or authorization-server state. Revoked tokens can be rejected quickly, subject to introspection cache settings.
+- **Self-contained JWT access tokens**: a valid signature, `iss`, `aud`, `exp`, and scope/roles do not guarantee the token has not been revoked. If resource servers check only signatures and `exp`, old JWTs remain usable until expiry. Early invalidation requires session checks, a `jti` denylist, versioning, or another explicit design mechanism.
+- **Refresh tokens**: can be revoked at the authorization server; with refresh token rotation, invalidate the current token and handle the entire token family per policy on logout. Prevent another tab from refreshing and recreating the session.
 
-Logout an toàn phải xác định rõ **mức bảo đảm thu hồi**: ngay lập tức ở backend, hoặc chấp nhận access token có vòng đời ngắn tiếp tục hợp lệ trong một khoảng giới hạn. Không hứa “logout vô hiệu mọi JWT tức thì” nếu hệ thống chưa triển khai kiểm tra thu hồi.
+A secure logout design explicitly states its **revocation guarantee**: immediate backend invalidation, or accepting short-lived access tokens remaining valid for a bounded window. Never promise "logout invalidates every JWT instantly" unless revocation checks are actually implemented.
 
-### 3.4. Logout tại Identity Provider (OIDC)
+### 3.4. Identity Provider Logout (OIDC)
 
-Một ứng dụng (Relying Party, RP) có thể hủy phiên riêng nhưng phiên Single Sign-On tại OpenID Provider (OP/IdP) vẫn còn. Khi người dùng truy cập lại, OP có thể đăng nhập họ trở lại mà không yêu cầu mật khẩu. Nếu yêu cầu là đăng xuất khỏi phiên SSO, RP cần sử dụng cơ chế logout của OP được hỗ trợ, ví dụ **RP-Initiated Logout**, ngoài việc hủy phiên ứng dụng.
+An application (Relying Party, RP) may end its own session while the Single Sign-On session at the OpenID Provider (OP/IdP) stays active. When the user returns, the OP can log them back in without prompting for a password. If requirements call for ending the SSO session as well, the RP must invoke a supported OP logout flow such as **RP-Initiated Logout**, in addition to clearing the local session.
 
-OIDC còn có **Front-Channel Logout** và **Back-Channel Logout** để OP thông báo cho các RP liên quan. Front-channel phụ thuộc browser nên có thể bị giới hạn bởi cookie bên thứ ba hoặc tab/iframe; back-channel là thông báo server-to-server và RP phải kiểm tra tính hợp lệ của logout token. Không nên coi BroadcastChannel nội bộ là cơ chế đăng xuất mọi ứng dụng SSO.
+OIDC also defines **Front-Channel Logout** and **Back-Channel Logout** for the OP to notify connected RPs. Front-channel depends on the browser and can be constrained by third-party cookies or tabs/iframes; back-channel uses server-to-server notifications where the RP must validate the logout token thoroughly. Never treat an internal `BroadcastChannel` as a global SSO logout mechanism across origins.
 
-## 4. Luồng logout nhiều tab nên diễn ra thế nào?
+## 4. How Should Multi-Tab Logout Proceed?
 
-Giả sử hệ thống dùng cookie phiên **__Host-session** (Secure, HttpOnly, Path=/, không có Domain) và một API logout dùng phương thức POST.
+Assume a system uses a **__Host-session** cookie (`Secure`, `HttpOnly`, `Path=/`, no `Domain`) and a POST logout API.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant A as Tab A
     participant S as Backend
     participant B as Tab B
-    U->>A: Chọn Đăng xuất
+    U->>A: Clicks Logout
     A->>S: POST /api/session/logout (cookie + CSRF)
-    S->>S: Hủy session, thu hồi refresh token phù hợp
-    S-->>A: 204 + Set-Cookie hết hạn
-    A->>A: Xóa auth state, cache, hủy request
+    S->>S: Invalidate session, revoke relevant refresh tokens
+    S-->>A: 204 + expired Set-Cookie
+    A->>A: Clear auth state, caches, abort in-flight requests
     A-->>B: BroadcastChannel / storage: LOGOUT
-    B->>B: Xóa state, cache, hủy request
-    B->>B: Chuyển sang màn hình đăng nhập
-    B->>S: Request cũ hoặc request sau logout
-    S-->>B: 401 vì session đã vô hiệu
+    B->>B: Clear state, caches, abort requests
+    B->>B: Navigate to login screen
+    B->>S: Late or post-logout request
+    S-->>B: 401 because session is invalid
 ~~~
 
-Ở mức thiết kế, thứ tự trách nhiệm như sau:
+At the design level, the order of responsibilities is:
 
-1. **Backend là nơi chốt logout.** Endpoint nhận POST, xác thực quyền thao tác phiên và bảo vệ CSRF đối với xác thực bằng cookie; thao tác vô hiệu phiên nên idempotent để request lặp vẫn có kết quả nhất quán.
-2. **Tab khởi tạo nhận xác nhận từ backend.** Nếu backend báo thành công, tab xóa state/cache, ngừng hành động dùng phiên cũ và phát sự kiện logout. Nếu mạng lỗi hoặc backend không xác nhận, UI phải thể hiện trạng thái chưa xác định và hỗ trợ thử lại, không giả vờ đã hủy phiên ở server.
-3. **Các tab khác dọn trạng thái ngay khi nhận thông báo.** Tab đang ngủ hoặc bị bỏ lỡ sự kiện phải kiểm tra lại phiên khi được kích hoạt, khi có 401 hoặc trước thao tác nhạy cảm.
-4. **Backend từ chối request đến muộn.** Sự kiện trong browser không thể thu hồi request đã gửi; quy tắc phân quyền và thời điểm hủy phiên trên server mới quyết định request nào được xử lý.
+1. **The backend finalizes logout.** The endpoint accepts POST, validates permission over the session, and enforces CSRF defense for cookie auth; session invalidation should be idempotent so retries behave consistently.
+2. **The initiating tab awaits backend confirmation.** Once the backend confirms success, the tab clears state/caches, halts old-session operations, and broadcasts the logout event. On network failures or unconfirmed responses, the UI indicates an uncertain state and offers retry rather than pretending the server session ended.
+3. **Other tabs clean up immediately upon notification.** Sleeping tabs or tabs that missed the event must revalidate the session on wake/focus, upon receiving 401, or before sensitive operations.
+4. **The backend rejects late requests.** Browser events cannot recall packets already on the wire; server authorization rules and revocation timestamps decide which requests succeed.
 
-### Vì sao không chỉ gọi localStorage.clear()?
+### Why Not Simply Call `localStorage.clear()`?
 
-Lệnh này chỉ xử lý dữ liệu của origin trong localStorage và không hủy cookie HttpOnly, phiên backend hay token đã bị sao chép. Nó còn có thể xóa nhầm tùy chọn không liên quan. Thay vào đó, xóa **các khóa auth đã xác định** cùng cache dữ liệu nhạy cảm và thực hiện logout server.
+It affects only `localStorage` for that origin without invalidating `HttpOnly` cookies, backend sessions, or copied tokens, and can wipe unrelated preferences. Instead, delete **explicit auth keys** and sensitive data caches while performing server-side logout.
 
-### Vì sao phải chống CSRF?
+### Why Is CSRF Protection Required?
 
-Cookie được browser tự gửi kèm request hợp lệ, nên một endpoint thay đổi trạng thái như logout cần biện pháp chống CSRF phù hợp: ví dụ CSRF token gắn với phiên, kiểm tra Origin/Referer hợp lệ và cấu hình SameSite. SameSite hỗ trợ nhưng không nên được xem là biện pháp duy nhất trong mọi kiến trúc. Không thiết kế logout bằng GET có side effect.
+Because browsers auto-send cookies on matching requests, a state-changing endpoint like logout needs proper CSRF protection: session-bound CSRF tokens, valid `Origin`/`Referer` checks, and appropriate `SameSite` settings. `SameSite` helps, yet should not be the sole control in every architecture. Never implement logout as a side-effecting GET endpoint.
 
-## 5. Đồng bộ logout trong browser: BroadcastChannel, storage và revalidation
+## 5. Synchronizing Logout in the Browser: BroadcastChannel, Storage, and Revalidation
 
-Một kiến trúc thực tế có thể sử dụng ba lớp bổ trợ nhau:
+A practical architecture combines three complementary layers:
 
-| Cơ chế | Dùng khi nào | Giới hạn |
+| Mechanism | When Used | Limitations |
 |---|---|---|
-| **BroadcastChannel** | Thông báo LOGOUT gần như ngay lập tức giữa các tab đủ điều kiện. | Không lưu lịch sử; tab mở sau, tab đóng hoặc bị cô lập lưu trữ có thể bỏ lỡ. |
-| **storage event** | Phương án dự phòng: ghi một marker không nhạy cảm vào localStorage; tab khác nhận sự kiện. | Sự kiện không phát trên chính tab ghi; phụ thuộc quyền truy cập lưu trữ và cùng phân vùng. |
-| **Kiểm tra lại phiên** | Khi load trang, tab focus, trở lại từ background, nhận 401 hoặc trước giao dịch quan trọng. | Có độ trễ và chi phí mạng; cần xử lý race condition và phản hồi backend. |
+| **BroadcastChannel** | Near-instant `LOGOUT` notification across eligible tabs. | Retains no history; tabs opened later, closed, or storage-partitioned may miss it. |
+| **storage event** | Fallback: write a non-sensitive marker to `localStorage`; other tabs receive the event. | Does not fire on the writing tab itself; subject to storage access and shared partitioning. |
+| **Session revalidation** | On page load, tab focus, return from background, 401 receipt, or before high-risk actions. | Adds latency and network cost; requires handling race conditions and server responses. |
 
-Không phát access token, refresh token, ID token hoặc dữ liệu tài khoản qua kênh liên tab. Một thông điệp dạng **{ type: "LOGOUT", version: 1 }** là đủ để yêu cầu các tab dọn state. Marker localStorage không phải bằng chứng xác thực và không được dùng thay thế backend session.
+Never broadcast access tokens, refresh tokens, ID tokens, or account data over cross-tab channels. A minimal message like **{ type: "LOGOUT", version: 1 }** suffices to instruct tabs to clear state. A `localStorage` marker is never authentication proof and must never substitute for backend sessions.
 
-### Ví dụ TypeScript phía frontend
+### Frontend TypeScript Example
 
-Ví dụ này minh họa cách phối hợp cho **ứng dụng dùng cookie phiên/BFF**. Các hàm dọn state/cache và cập nhật route là adapter cần nối với framework của ứng dụng. Chỉ gọi onLogoutConfirmed sau khi API server báo logout thành công.
+This example illustrates coordination for a **cookie-session / BFF application**. State/cache cleanup and routing functions are adapters wired to your app framework. Call `onLogoutConfirmed` only after the server API confirms logout succeeded.
 
 ~~~ts
 type SessionEvent = {
@@ -139,7 +139,7 @@ const channel =
 let signedOut = false;
 const inFlightControllers = new Set<AbortController>();
 
-// Adapter ứng dụng: xóa auth state, dữ liệu cá nhân và cache của phiên cũ.
+// App adapters: clear auth state, personal data, and old-session caches.
 declare function clearAuthStateAndPrivateCaches(): void;
 declare function showLoginScreen(): void;
 declare function getCsrfToken(): string;
@@ -167,16 +167,16 @@ function onLogoutConfirmed(): void {
     id: crypto.randomUUID(),
   };
 
-  // Hai kênh là best-effort; backend đã hủy phiên trước bước này.
+  // Both channels are best-effort; backend already invalidated the session.
   try {
     channel?.postMessage(event);
   } catch {
-    // Tab khác vẫn phải kiểm tra lại phiên khi được kích hoạt.
+    // Other tabs must still revalidate session when reactivated.
   }
   try {
     localStorage.setItem(LOGOUT_MARKER, event.id);
   } catch {
-    // Có thể bị chặn bởi thiết lập quyền riêng tư/lưu trữ.
+    // May be blocked by privacy/storage settings.
   }
   applySignedOutState();
 }
@@ -201,29 +201,29 @@ async function logout(): Promise<void> {
       headers: { "X-CSRF-Token": getCsrfToken() },
       cache: "no-store",
     });
-    if (!response.ok) throw new Error("Server chưa xác nhận logout");
+    if (!response.ok) throw new Error("Server has not confirmed logout");
     onLogoutConfirmed();
   } catch {
-    showLogoutError("Không thể xác nhận đăng xuất. Hãy thử lại.");
+    showLogoutError("Unable to confirm logout. Please try again.");
   }
 }
 ~~~
 
-**Phạm vi của ví dụ:** Hàm registerProtectedRequest chỉ hữu ích khi mọi request nhạy cảm thực sự đăng ký AbortController của mình và hủy đăng ký sau khi hoàn thành. Việc abort ở browser không bảo đảm server chưa nhận hoặc chưa xử lý request. Trong hệ thống thực, cần thêm trạng thái đang logout để khóa thao tác mới, bảo vệ callback trả về muộn, tránh ghi cache của phiên cũ và đóng BroadcastChannel khi ứng dụng hủy context.
+**Scope of this example:** `registerProtectedRequest` is effective only when every sensitive request registers its `AbortController` and unregisters on completion. Browser aborting does not guarantee the server has not already received or processed the request. Real systems also need a logging-out state locking new mutations, guards against late callbacks, preventing stale-session cache writes, and closing `BroadcastChannel` on context teardown.
 
-Hàm getCsrfToken ở trên đại diện cho cơ chế CSRF hiện có của ứng dụng; không nên tự đưa session secret vào localStorage. API dùng CSRF token theo hợp đồng backend, hoặc một cơ chế chống CSRF tương đương.
+`getCsrfToken` represents the app's existing CSRF integration; never place session secrets into `localStorage`. The API uses CSRF tokens per backend contract or an equivalent anti-CSRF mechanism.
 
-### Khôi phục tính nhất quán khi tab không nhận được sự kiện
+### Restoring Consistency When Tabs Miss Events
 
-Mỗi lần khởi tạo ứng dụng, cần gọi endpoint kiểm tra phiên (ví dụ GET /api/session/me) trước khi coi người dùng đã đăng nhập. Khi tab lấy lại focus hoặc trở về từ background, cũng nên revalidate, có debounce để tránh gọi quá nhiều. Nếu server trả 401, tab dọn state như khi nhận LOGOUT; nếu trả session khác, phải thay cache và trạng thái theo danh tính mới.
+On every app initialization, query a session-check endpoint (e.g., `GET /api/session/me`) before treating the user as authenticated. When a tab regains focus or returns from background, revalidate with debouncing to avoid excess traffic. If the server returns 401, clear state as on `LOGOUT`; if a different identity is returned, replace caches and state for the new principal.
 
-Lưu ý **401 không phải lúc nào cũng có nghĩa logout toàn bộ**: có thể access token hết hạn và phiên còn được refresh hợp lệ. Chỉ phát sự kiện hết phiên sau khi cơ chế refresh/kiểm tra phiên xác nhận không thể tiếp tục. HTTP 403 thường có nghĩa thiếu quyền đối với tài nguyên, không mặc nhiên là phiên đã hết.
+Note that **401 does not always mean global logout**: an access token may simply have expired while the session can still validly refresh. Emit session-ended events only once refresh/session verification confirms continuation is impossible. HTTP 403 usually indicates missing resource permissions rather than an expired session.
 
-Một marker localStorage chỉ là tín hiệu, không phải nguồn duy nhất để khôi phục trạng thái. Nếu tab mở mới sau khi đã logout, nó phải dựa vào kết quả xác thực của server.
+A `localStorage` marker is merely a hint, never the sole source of truth for restoring state. A newly opened tab post-logout must rely on server authentication checks.
 
-## 6. Hợp đồng backend và các điểm dễ bị bỏ sót
+## 6. Backend Contract and Commonly Missed Details
 
-Endpoint logout của ứng dụng dùng cookie có thể có hợp đồng:
+A cookie-based logout endpoint contract might look like:
 
 ~~~http
 POST /api/session/logout HTTP/1.1
@@ -235,102 +235,102 @@ Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-Trên server, quy trình điển hình:
+On the server, the typical sequence is:
 
-1. Xác định phiên từ cookie và xác minh yêu cầu logout theo chính sách CSRF.
-2. Vô hiệu hóa session trong kho trạng thái dùng chung; bảo đảm các node API khác đều nhìn thấy trạng thái thu hồi theo mức nhất quán đã cam kết.
-3. Thu hồi refresh token hoặc phiên OAuth liên quan nếu đó là quyền và trách nhiệm của ứng dụng; xử lý an toàn các lần refresh đồng thời.
-4. Gửi Set-Cookie hết hạn **khớp tên, Path và Domain** đã dùng khi tạo cookie. Với cookie __Host- không có Domain và Path=/.
-5. Trả kết quả idempotent; ngăn response chứa dữ liệu phiên được cache ngoài ý muốn.
+1. Identify the session from the cookie and verify the logout request against CSRF policy.
+2. Invalidate the session in shared state; ensure other API nodes observe revocation within the committed consistency model.
+3. Revoke associated refresh tokens or OAuth grants when it is the application's responsibility; handle concurrent refreshes safely.
+4. Send an expired `Set-Cookie` **matching the exact name, Path, and Domain** used at creation. For `__Host-` cookies, omit Domain and set `Path=/`.
+5. Return an idempotent response; prevent unintended caching of session-sensitive responses.
 
-**Xóa cookie không hủy server session.** Nếu ID phiên còn hợp lệ trong backend, một bản sao cookie bị đánh cắp vẫn có thể truy cập. Ngược lại, nếu backend đã thu hồi phiên nhưng cookie còn ở browser do lỗi xóa cookie, server vẫn phải từ chối cookie đó.
+**Deleting the cookie does not destroy the server session.** If the session ID remains valid on the backend, a stolen cookie copy still grants access. Conversely, if the backend revoked the session while a browser retained the cookie due to a failed delete, the server must still reject that cookie.
 
-**Race condition cần xử lý ở server:** Tab A đang logout trong khi tab B xin refresh token hoặc gửi request ghi dữ liệu. Cần xác định điểm tuyến tính hóa việc thu hồi phiên/token, bảo đảm refresh sau thời điểm đó bị từ chối; với thao tác quan trọng, kiểm tra phiên và quyền ở thời điểm xử lý/commit phù hợp. Khóa UI và AbortController ở frontend chỉ giảm khả năng phát thêm request, không thay thế kiểm tra này.
+**Server-side race conditions to handle:** Tab A logs out while Tab B refreshes a token or submits a write. Establish a linearization point for session/token revocation so refreshes after that point fail; for critical writes, validate session and authorization at processing/commit time. Frontend UI locks and `AbortController` only curb extra client requests—they do not replace server checks.
 
-**Cache sau logout:** Cache dữ liệu cá nhân trong SPA, IndexedDB, service worker hoặc offline store phải được dọn theo phạm vi phiên. Các HTTP response nhạy cảm nên có Cache-Control phù hợp (thường no-store); không kỳ vọng việc đổi route tự xóa dữ liệu đã cache. Nếu dùng Clear-Site-Data, cần kiểm tra hỗ trợ trình duyệt và phạm vi xóa vì chỉ thị có thể xóa nhiều loại dữ liệu hơn dự kiến.
+**Post-logout caches:** Clear personal data cached in SPA state, IndexedDB, service workers, or offline stores per session scope. Sensitive HTTP responses should carry appropriate `Cache-Control` (typically `no-store`); never assume route changes clear cached payloads. If using `Clear-Site-Data`, test browser support and deletion scope since directives can wipe broader state than intended.
 
-## 7. Khi ứng dụng dùng OAuth 2.0 / OIDC
+## 7. When the Application Uses OAuth 2.0 / OIDC
 
-### Access token ở browser
+### Access Tokens in the Browser
 
-Nếu frontend trực tiếp giữ access token, nhiều tab có thể có **bản sao khác nhau**. Logout ở một tab cần yêu cầu server/authorization server xử lý thu hồi token theo mô hình đã chọn và thông báo các tab bỏ token cục bộ. Token không nên được gửi từ tab này sang tab khác qua BroadcastChannel để “đồng bộ” đăng nhập. Với JWT, những resource server chỉ kiểm tra JWT offline có thể tiếp tục nhận token còn hạn; giảm cửa sổ rủi ro bằng TTL ngắn và cơ chế thu hồi phù hợp yêu cầu hệ thống.
+If the frontend holds access tokens directly, multiple tabs can hold **different copies**. Logging out in one tab must request server/authorization-server revocation per the chosen model and notify other tabs to drop local tokens. Never send tokens across tabs via `BroadcastChannel` to "sync" logins. With JWTs, resource servers verifying offline may continue accepting unexpired tokens; mitigate the window via short TTLs and revocation checks matching system requirements.
 
-### Refresh token rotation giữa các tab
+### Refresh Token Rotation Across Tabs
 
-Nếu nhiều tab dùng chung một refresh token rồi đồng thời refresh, request đến sau có thể dùng lại token vừa bị rotation, dẫn đến lỗi hoặc bị phát hiện là replay. Cần có một cơ chế **single-flight hoặc điều phối refresh** và chính sách rotation rõ ràng. Điều phối trong browser chỉ là tối ưu: authorization server vẫn phải tự phát hiện và xử lý reuse/replay. Với ứng dụng BFF, đưa refresh token về server thường đơn giản hóa vấn đề đồng thời và hạn chế lộ token khỏi JavaScript.
+If multiple tabs share one refresh token and refresh concurrently, the second request can reuse an already-rotated token, causing errors or triggering replay detection. Implement **single-flight or coordinated refresh** alongside explicit rotation rules. In-browser coordination is only an optimization: the authorization server must still detect and handle reuse/replay itself. In BFF architectures, keeping refresh tokens server-side simplifies concurrency and keeps tokens out of JavaScript.
 
-Khi logout, các tác vụ refresh đang chờ phải bị hủy hoặc không được phép ghi trạng thái đăng nhập mới sau khi phiên bị kết thúc. Sự kiện LOGOUT nên có ưu tiên cao hơn phản hồi refresh đến muộn.
+On logout, pending refresh tasks must be canceled or prevented from writing fresh login state after termination. A `LOGOUT` event must take precedence over a late refresh response.
 
-### OIDC logout khác đồng bộ tab
+### OIDC Logout Differs from Tab Synchronization
 
-Với **RP-Initiated Logout**, RP chuyển người dùng đến end_session_endpoint được OP công bố nếu nhà cung cấp hỗ trợ; request có thể dùng id_token_hint, post_logout_redirect_uri và state theo quy định của OP. Khi browser trở lại ứng dụng, ứng dụng vẫn cần chắc chắn session cục bộ đã bị hủy.
+With **RP-Initiated Logout**, the RP redirects the user to the OP's published `end_session_endpoint` when supported, passing `id_token_hint`, `post_logout_redirect_uri`, and `state` per OP rules. When the browser returns to the app, ensure the local session is terminated.
 
-Với **Back-Channel Logout**, RP tiếp nhận thông điệp logout server-to-server và xác minh đầy đủ chữ ký, issuer, audience, sự kiện logout, thời gian và định danh phiên/người dùng (sid hoặc sub theo quy định). Sau đó RP thu hồi các phiên liên quan. Với nhiều ứng dụng khác origin, mỗi ứng dụng có cơ chế quản lý phiên riêng; BroadcastChannel của một origin không có hiệu lực chung.
+With **Back-Channel Logout**, the RP receives server-to-server logout messages and thoroughly validates signature, issuer, audience, logout event, timestamps, and session/subject identifiers (`sid` or `sub` as specified), then revokes matching sessions. Across distinct origins, each application manages its own sessions; one origin's `BroadcastChannel` does not span them.
 
-Đăng xuất “chỉ thiết bị này”, “mọi tab của trình duyệt này”, “mọi thiết bị” và “toàn bộ SSO” là **các phạm vi khác nhau**. UI và API phải diễn đạt rõ phạm vi, đồng thời server triển khai thu hồi phù hợp (theo session ID, token family, tài khoản hoặc phiên OP). Không suy ra phạm vi từ việc có bao nhiêu tab đang mở.
+Logging out "this device only," "all tabs in this browser," "all devices," and "entire SSO" are **different scopes**. UI and APIs must communicate scope clearly while the server revokes accordingly (by session ID, token family, account, or OP session). Never infer scope from how many tabs happen to be open.
 
-## 8. Các tình huống cạnh tranh và cách xử lý
+## 8. Race Scenarios and How to Handle Them
 
-| Tình huống | Hành vi mong muốn | Điểm kiểm chứng |
+| Scenario | Desired Behavior | Verification Point |
 |---|---|---|
-| Tab A logout, tab B vẫn mở | B dọn cache, đổi UI; API cũ trả 401 sau khi phiên vô hiệu. | BroadcastChannel/storage và kiểm tra backend. |
-| Tab B đang ngủ khi A logout | Khi B hoạt động lại, trạng thái cũ bị loại bỏ. | Revalidate lúc focus/visibility hoặc khi có 401. |
-| Tab B đang gửi request khi A logout | Không có thao tác trái phép nào được chấp nhận sau khi hiệu lực thu hồi được xác lập. | Kiểm tra session/authorization phía server; xem xét thời điểm commit. |
-| Tab A mất mạng lúc bấm logout | Không khẳng định server đã hủy phiên nếu chưa có xác nhận. | Hiển thị lỗi, retry và bảo vệ UI khi chưa rõ kết quả. |
-| Tab B nhận phản hồi refresh muộn | Không khôi phục phiên mà A vừa logout. | Kiểm tra generation/epoch của phiên trước khi ghi auth state. |
-| Người dùng đăng nhập tài khoản B sau khi đã logout A | Cache và response của A không được xuất hiện trong phiên B. | Gắn cache/request với session hoặc user, loại response cũ. |
-| Hai tab logout gần như đồng thời | Endpoint phản hồi nhất quán; state cuối cùng là đã logout. | Idempotency và cơ chế đồng bộ sự kiện. |
-| Người dùng logout tại ứng dụng nhưng phiên IdP còn | Việc đăng nhập lại có thể diễn ra bằng SSO. | Phân biệt local logout và OP logout trong yêu cầu sản phẩm. |
-| Người dùng giữ JWT đã sao chép trước logout | JWT không được chấp nhận quá thời gian/cơ chế thu hồi đã cam kết. | Thử lại token ở resource server, không chỉ kiểm tra UI. |
+| Tab A logs out, Tab B stays open | B clears caches, resets UI; old API calls return 401 once session invalidates. | `BroadcastChannel`/`storage` and backend check. |
+| Tab B is sleeping during A's logout | When B wakes, stale state is discarded. | Revalidate on focus/visibility or upon 401. |
+| Tab B has an in-flight request during A's logout | No unauthorized mutation succeeds once revocation takes effect. | Server-side session/authorization check; inspect commit boundary. |
+| Tab A loses network during logout click | Do not claim server session ended without confirmation. | Show error, allow retry, protect UI while outcome unknown. |
+| Tab B receives a late refresh response | Must not resurrect the session A just logged out. | Check session generation/epoch before saving auth state. |
+| User logs into Account B after logging out Account A | A's caches and responses never appear in B's session. | Scope caches/requests by session or user; discard stale responses. |
+| Two tabs click logout nearly simultaneously | Endpoint responds consistently; final state is logged out. | Idempotency and event-synchronization logic. |
+| User logs out of app while IdP session persists | Re-login may occur via SSO. | Distinguish local logout vs. OP logout in product requirements. |
+| User holds a JWT copied prior to logout | JWT is not accepted beyond committed revocation window/mechanism. | Replay token against resource server, not just UI check. |
 
-### Ví dụ race của refresh token
+### Refresh Token Race Example
 
 ~~~text
-T0: Tab A và B đều đang có phiên S1.
-T1: Tab B bắt đầu refresh; request đang trên đường tới server.
-T2: Tab A logout, server đặt S1 = REVOKED.
-T3: Response refresh của B đến muộn.
-T4: B không được ghi access token mới hoặc đổi UI thành "đã đăng nhập".
-T5: Request dùng S1 vẫn phải bị từ chối tại server theo chính sách thu hồi.
+T0: Tabs A and B both hold session S1.
+T1: Tab B starts a refresh; request is in flight to server.
+T2: Tab A logs out; server marks S1 = REVOKED.
+T3: Tab B's refresh response arrives late.
+T4: B must NOT store the new access token or switch UI to "signed in".
+T5: Requests using S1 must still be rejected by the server per revocation policy.
 ~~~
 
-Một cách triển khai ở frontend là dùng **session generation** hoặc cờ terminal cho phiên hiện tại. Mỗi request bất đồng bộ giữ generation lúc bắt đầu; khi logout tăng generation và đánh dấu phiên đã kết thúc. Callback chỉ ghi state nếu generation còn khớp và session chưa bị kết thúc. Cơ chế này chặn response muộn làm sống lại UI cũ; hiệu lực thật của token vẫn do server kiểm tra.
+One frontend pattern uses a **session generation** counter or terminal flag for the active session. Every async request captures the generation when started; logout increments the generation and marks the session ended. Callbacks commit auth state only if the generation still matches and the session has not ended. This blocks late responses from reviving stale UI; true token validity remains enforced by the server.
 
-## 9. Những ngộ nhận dễ gây lỗ hổng
+## 9. Misconceptions That Introduce Vulnerabilities
 
-**“Đã xóa token khỏi localStorage nên token không còn dùng được.”** Sai: token bị sao chép trước đó vẫn tồn tại. Xóa phía client không thể thu hồi bản sao; token có thể cần revocation/introspection hoặc phải chờ exp.
+**"We deleted the token from `localStorage`, so it can no longer be used."** False: previously copied tokens remain intact. Client-side deletion cannot revoke copies; revocation/introspection or waiting for `exp` is required.
 
-**“Đã broadcast LOGOUT thì mọi tab đã đăng xuất.”** Không chắc: tab có thể ngủ, ngoại tuyến, thuộc origin hoặc phân vùng khác, hoặc mở sau sự kiện. Backend phải luôn kiểm tra phiên và browser cần revalidate.
+**"We broadcast `LOGOUT`, so every tab is logged out."** Uncertain: tabs may sleep, be offline, belong to another origin or partition, or open afterward. The backend must always verify sessions and browsers must revalidate.
 
-**“Cookie HttpOnly giúp logout tự đồng bộ giao diện.”** HttpOnly ngăn JavaScript đọc cookie, nhưng không tự đặt lại auth state và cache trong các tab. Đồng bộ UX vẫn cần thiết.
+**"`HttpOnly` cookies automatically sync logout across the UI."** `HttpOnly` prevents JS from reading cookies, not needing to reset auth state and caches in open tabs. UI sync remains necessary.
 
-**“Access token hết hạn thì logout đã hoàn tất.”** Một refresh token còn hiệu lực có thể cấp access token mới. Cần xét đầy đủ vòng đời token và phiên.
+**"Once the access token expires, logout is complete."** A valid refresh token can mint new access tokens. Consider the entire token and session lifecycle.
 
-**“Nhận 403 thì phát LOGOUT cho toàn bộ tab.”** 403 có thể chỉ là thiếu scope hoặc quyền với tài nguyên. Không tự động biến một lỗi phân quyền thành logout.
+**"On receiving 403, broadcast `LOGOUT` to all tabs."** 403 can simply mean insufficient scope or resource permissions. Do not automatically turn authorization denials into logout.
 
-**“Cứ kiểm tra JWT exp và chữ ký là biết phiên chưa bị logout.”** Sai nếu hệ thống cho phép thu hồi sớm. Cần thêm trạng thái thu hồi hoặc mô hình chấp nhận JWT đến hết TTL.
+**"Checking JWT `exp` and signature proves the session wasn't logged out."** False if the system supports early revocation. Add revocation state checks or an explicit model accepting JWTs until TTL.
 
-**“BroadcastChannel là kênh tin cậy để truyền token.”** Các script cùng origin có thể tham gia kênh; nếu origin bị XSS, thông điệp không còn bí mật. Chỉ truyền sự kiện tối thiểu và xử lý XSS bằng CSP, encoding, kiểm soát dependency và các biện pháp bảo vệ khác.
+**"`BroadcastChannel` is a trusted channel for passing tokens."** Any same-origin script can join the channel; under XSS, messages lose confidentiality. Send minimal signals only and mitigate XSS via CSP, encoding, dependency hygiene, and related controls.
 
-## 10. Checklist thiết kế và kiểm thử
+## 10. Design and Testing Checklist
 
-Một giải pháp logout nhiều tab đạt yêu cầu nên trả lời được các câu hỏi:
+A sound multi-tab logout design should answer these questions:
 
-- **Phạm vi:** logout một tab, một phiên trình duyệt, mọi thiết bị hay cả SSO? Có mô tả đúng cho người dùng không?
-- **Server:** session và refresh token nào bị vô hiệu; access token còn sống được bao lâu; request đồng thời được xử lý theo nguyên tắc nào?
-- **Browser:** có xóa state, cache, request đang chạy; thông báo liên tab; revalidate khi mở lại/focus/nhận 401 không?
-- **Lưu trữ:** token có bị lộ qua localStorage, URL, log, BroadcastChannel hay cache không? Cookie có HttpOnly, Secure, SameSite, Path/Domain đúng không?
-- **Phòng vệ:** logout POST có CSRF protection; dữ liệu riêng tư được trả với cache policy phù hợp; token được kiểm tra issuer, audience, expiry, scope và trạng thái thu hồi theo hợp đồng không?
-- **Khả năng phục hồi:** khi mất mạng, thông báo thất bại, tab bị ngủ, refresh muộn hoặc logout đồng thời, hệ thống vẫn không tạo lại phiên đã hủy chứ?
+- **Scope:** logging out one tab, one browser session, all devices, or full SSO? Is this communicated accurately to users?
+- **Server:** which sessions and refresh tokens are invalidated; how long can access tokens remain valid; how are concurrent requests handled?
+- **Browser:** are state, caches, and in-flight requests cleared; are tabs notified; does revalidation trigger on reopen/focus/401?
+- **Storage:** could tokens leak via `localStorage`, URLs, logs, `BroadcastChannel`, or caches? Are cookies configured with correct `HttpOnly`, `Secure`, `SameSite`, and `Path`/`Domain`?
+- **Defenses:** does logout POST enforce CSRF protection; are private responses served with proper cache policies; are tokens checked for issuer, audience, expiry, scope, and revocation per contract?
+- **Resilience:** under network drops, missed notifications, sleeping tabs, late refreshes, or concurrent logouts, does the system guarantee terminated sessions are never resurrected?
 
-Nên chạy một bài kiểm thử tích hợp thực sự bằng hai tab: mở một trang chứa dữ liệu riêng tư ở cả A và B; logout ở A; xác minh B dọn UI, request có cookie/token cũ bị backend từ chối, refresh không thể tái cấp quyền và một tab mở mới không phục hồi session cũ. Lặp lại với B ở background, mạng chậm, nhiều request đồng thời và trường hợp người dùng đăng nhập tài khoản khác.
+Run a real two-tab integration test: open a private data page in both A and B; log out in A; verify B clears its UI, requests carrying old cookies/tokens are rejected by the backend, refresh cannot re-establish access, and a newly opened tab does not restore the old session. Repeat with B backgrounded, slow networks, concurrent requests, and switching to a different account.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Check
 
-1. Tab A nhận HTTP 204 sau logout, nhưng tab B vẫn còn tên người dùng trên thanh điều hướng. Đây là lỗi UX hay lỗi bảo mật? Điều kiện nào biến nó thành rủi ro thực sự?
-2. Vì sao sự kiện storage và BroadcastChannel không đủ để bảo đảm người dùng đã đăng xuất khỏi mọi tab và mọi thiết bị?
-3. Nếu access token là JWT tự chứa còn 10 phút hạn, hệ thống cần cơ chế nào để chặn token bị đánh cắp ngay sau logout?
-4. Refresh token rotation có thể gặp vấn đề gì khi hai tab refresh đồng thời, và khi logout xen vào?
-5. Một ứng dụng dùng OIDC đã hủy session cục bộ nhưng người dùng nhấn Đăng nhập và được SSO tự động. Cần phân biệt hoặc bổ sung luồng logout nào?
+1. Tab A receives HTTP 204 after logout, yet Tab B still shows the user's name in the navbar. Is this a UX bug or a security bug? What conditions turn it into a real risk?
+2. Why are `storage` events and `BroadcastChannel` insufficient to guarantee logout across all tabs and all devices?
+3. If an access token is a self-contained JWT with 10 minutes remaining, what mechanisms allow rejecting stolen tokens immediately on logout?
+4. What issues can refresh token rotation encounter when two tabs refresh concurrently, or when logout interleaves?
+5. An OIDC application terminates its local session, yet clicking Login automatically signs the user back in via SSO. Which logout flow must be distinguished or added?
 
-**Ghi nhớ:** đồng bộ tab giải quyết sự nhất quán của giao diện, còn hủy phiên/token tại server giải quyết việc một credential cũ có tiếp tục được chấp nhận hay không. Thiết kế logout hoàn chỉnh cần cả hai, cộng với kiểm tra lại trạng thái khi tab bỏ lỡ thông báo.
+**Key takeaway:** tab synchronization ensures UI consistency, whereas server-side session/token invalidation determines whether old credentials remain accepted. Complete logout requires both, alongside state revalidation when tabs miss notifications.

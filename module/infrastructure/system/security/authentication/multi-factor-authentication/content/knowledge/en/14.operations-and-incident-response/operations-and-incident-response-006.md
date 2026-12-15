@@ -1,100 +1,100 @@
-# Đánh giá nhà cung cấp, sao lưu và bảo vệ dữ liệu vòng đời MFA
+# Vendor Evaluation, Backups, and MFA Lifecycle Data Protection
 
-## 1. Phạm vi của rủi ro nhà cung cấp
+## 1. Scope of Vendor Risk
 
-Một hệ thống MFA có thể tự phát triển bộ xác minh nhưng dùng IdP, SMS gateway, push provider, nhà quản lý khóa, cloud database, hệ thống giám sát và dịch vụ hỗ trợ bên ngoài. Việc thuê dịch vụ không chuyển trách nhiệm bảo vệ danh tính và dữ liệu sang nhà cung cấp hoàn toàn. Bài này hướng dẫn đánh giá năng lực bảo mật, thiết kế hợp đồng và kiểm thử sao lưu/phục hồi đối với dữ liệu vòng đời MFA.
+An MFA system may develop its own verifier while relying on external IdPs, SMS gateways, push providers, key managers, cloud databases, monitoring systems, and support services. Outsourcing services does not completely transfer the responsibility of protecting identities and data to the vendor. This article guides security capability evaluation, contract design, and backup/restore testing for MFA lifecycle data.
 
-Dữ liệu có thể gồm: public key/credential ID WebAuthn, secret HOTP/TOTP được bảo vệ, thiết bị đã đăng ký, số liên lạc, trạng thái revoke, challenge/OTP transient, lịch sử xác thực, recovery metadata, session và audit. Những loại dữ liệu này có độ nhạy khác nhau; cần biết ai xử lý, lưu ở đâu, mục đích gì, retention bao lâu và khi xóa account thì điều gì xảy ra.
+Data may include: WebAuthn public keys/credential IDs, protected HOTP/TOTP secrets, registered devices, contact numbers, revocation state, transient challenges/OTPs, authentication history, recovery metadata, sessions, and audit logs. These data types differ in sensitivity; you must know who processes them, where they are stored, for what purpose, how long they are retained, and what happens when an account is deleted.
 
-## 2. Xây inventory và phân loại dữ liệu
+## 2. Building an Inventory and Data Classification
 
-Vẽ data-flow từ enrollment đến authentication, factor change, recovery và deprovisioning. Với mỗi nguồn/sink, ghi chủ sở hữu, actor có quyền, hình thức mã hóa, khóa mã hóa, quy định lưu giữ và điểm kết thúc vòng đời.
+Map data flows from enrollment through authentication, factor changes, recovery, and deprovisioning. For each source and sink, record the owner, authorized actors, encryption method, encryption keys, retention rules, and end-of-lifecycle handling.
 
-Ví dụ:
+Example:
 
-| Dữ liệu | Vai trò | Rủi ro trọng yếu | Hướng bảo vệ |
+| Data | Role | Key Risk | Protection Approach |
 | --- | --- | --- | --- |
-| TOTP/HOTP shared secret | Xác minh mã | Lộ secret có thể giả mạo OTP | Encrypt phù hợp, giới hạn decrypt, rotate/revoke |
-| WebAuthn public key/credential ID | Xác minh chữ ký | Lộ metadata, gán sai user | Integrity, tenant binding, least privilege |
-| Recovery code verifier | Khôi phục | Lộ code hoặc verifier yếu | Băm/đối chiếu an toàn theo thiết kế, one-time, rate limit |
-| Số điện thoại/email | Vận chuyển và liên hệ | PII, SIM swap, spam | Giảm thiểu, mask, quyền hạn chế |
-| Challenge state | Chống replay/binding | Double use hoặc stale state | Atomic updates, TTL, replication rõ |
-| Audit event | Điều tra | Lộ PII, xóa/sửa log | Structured logging, access, retention, integrity |
+| TOTP/HOTP shared secret | Code verification | Exposed secret enables OTP forgery | Appropriate encryption, restricted decrypt, rotate/revoke |
+| WebAuthn public key/credential ID | Signature verification | Metadata exposure, binding to wrong user | Integrity, tenant binding, least privilege |
+| Recovery code verifier | Recovery | Exposed code or weak verifier | Secure hashing/verification per design, one-time, rate limit |
+| Phone number/email | Transport and contact | PII, SIM swap, spam | Minimization, masking, restricted access |
+| Challenge state | Anti-replay/binding | Double use or stale state | Atomic updates, TTL, clear replication |
+| Audit event | Investigation | PII exposure, log deletion/tampering | Structured logging, access control, retention, integrity |
 
-Không giả định mọi dữ liệu đều phải được sao lưu nguyên dạng: OTP đã hết hạn và challenge transient có thể không cần khôi phục; ngược lại trạng thái revoke và consumed rất quan trọng để tránh “hồi sinh” quyền.
+Do not assume all data must be backed up verbatim: expired OTPs and transient challenges may not need restoration; conversely, revocation and consumed states are critical to prevent "resurrecting" access.
 
-## 3. Khung đánh giá nhà cung cấp
+## 3. Vendor Evaluation Framework
 
-Trước tích hợp, đặt câu hỏi có chứng cứ:
+Before integration, ask evidence-backed questions:
 
-1. **Kiến trúc:** nhà cung cấp xử lý yếu tố nào? Bộ xác minh hay chỉ kênh chuyển tin? Có thể cấp quyền truy cập trực tiếp hay chỉ gửi callback?
-2. **Kiểm soát truy cập:** RBAC, MFA cho nhân viên nhà cung cấp, privileged access, audit thao tác hỗ trợ, phân tách tenant và quản trị khóa.
-3. **Bảo vệ dữ liệu:** encryption in transit/at rest, KMS/HSM, key rotation, secret exposure prevention, nơi lưu/log, quyền subprocessors và data residency.
-4. **An toàn API:** authentication, ký webhook, replay protection, idempotence, rate limiting, isolation lỗi, cấu hình timeout và fail-closed.
-5. **Vòng đời:** enrollment, rotate, revoke, backup, restore, export, deletion, offboarding và khả năng kiểm toán.
-6. **Availability:** SLA/SLO, độ trễ theo vùng, DR, RTO/RPO, thông báo sự cố, quy trình escalation và khả năng đổi provider.
-7. **Tuân thủ và minh bạch:** chứng nhận/báo cáo đánh giá có phạm vi và thời hạn rõ, quyền kiểm tra, trách nhiệm thông báo, chính sách lưu giữ/xóa, bảo vệ dữ liệu cá nhân.
-8. **Exit strategy:** cách chuyển dữ liệu và khôi phục quyền truy cập nếu không còn dùng dịch vụ, tránh phụ thuộc một nền tảng duy nhất.
+1. **Architecture:** which factors does the vendor handle? Verifier or only message transport? Can it grant access directly or only send callbacks?
+2. **Access controls:** RBAC, MFA for vendor staff, privileged access, support action auditing, tenant isolation, and key governance.
+3. **Data protection:** encryption in transit/at rest, KMS/HSM, key rotation, secret exposure prevention, storage/log locations, subprocessor rights, and data residency.
+4. **API security:** authentication, webhook signing, replay protection, idempotency, rate limiting, fault isolation, timeout configuration, and fail-closed behavior.
+5. **Lifecycle:** enrollment, rotation, revocation, backup, restore, export, deletion, offboarding, and auditability.
+6. **Availability:** SLA/SLO, regional latency, DR, RTO/RPO, incident notification, escalation process, and ability to switch providers.
+7. **Compliance and transparency:** certifications/assessment reports with clear scope and validity dates, audit rights, breach notification responsibilities, retention/deletion policies, and personal data protection.
+8. **Exit strategy:** how to migrate data and restore access if discontinuing the service, avoiding single-platform lock-in.
 
-Báo cáo chứng nhận không tự chứng minh đúng cấu hình của tenant bạn; cần test thực tế theo use case và chính sách của tổ chức.
+Certification reports do not automatically prove your tenant is configured correctly; run real tests aligned with organizational use cases and policies.
 
-## 4. Kiến trúc sao lưu an toàn
+## 4. Secure Backup Architecture
 
-Backup phải được mã hóa, kiểm soát quyền, theo dõi ai đọc, có phiên bản và khả năng phục hồi được kiểm thử. Tách khóa giải mã khỏi dữ liệu backup, giới hạn số người có quyền, bảo vệ bản sao ở vùng khác và kiểm soát lịch xóa. Một bản backup chứa TOTP seed có thể là nguồn tấn công giá trị cao.
+Backups must be encrypted, access-controlled, read-monitored, versioned, and tested for recoverability. Separate decryption keys from backup data, limit who holds access, protect copies in a separate region, and control deletion schedules. A backup containing TOTP seeds is a high-value attack target.
 
-Xác định **tập cần phục hồi**: user-factor binding, trạng thái factor ACTIVE/REVOKED, credential public key, policy version, recovery verifier, audit và các mốc anti-replay cần thiết. Không tự phục hồi challenge PENDING đã hết hạn. Kiểm tra đồng hồ, TTL và token/session đã phát khi restore.
+Define the **restoration set**: user-factor bindings, factor `ACTIVE`/`REVOKED` states, credential public keys, policy versions, recovery verifiers, audit logs, and necessary anti-replay markers. Do not restore expired `PENDING` challenges. Check clocks, TTLs, and issued tokens/sessions during restoration.
 
-RPO không thể chỉ xét “mất bao nhiêu phút dữ liệu”: mất bản ghi revoke sau 5 phút có thể cho kẻ xấu dùng factor bị thu hồi. Cần thiết kế journal hoặc cơ chế nguồn sự thật để không rollback quyết định an ninh trong failover/restore.
+RPO cannot be evaluated solely as "how many minutes of data are lost": losing revocation records from the last 5 minutes could allow an attacker to use a revoked factor. Design journals or source-of-truth mechanisms so security decisions are not rolled back during failover or restore.
 
-## 5. Kiểm thử khôi phục dữ liệu
+## 5. Data Recovery Testing
 
-Tạo tenant giả với ba nhóm: factor active, factor revoked, factor đang enrollment và nhiều session. Backup tại T0, thực hiện revoke/rotate tại T1, rồi phục hồi snapshot trong lab ở T2. Kiểm tra quyết định xác thực cuối cùng phải phản ánh policy an toàn, không tự kích hoạt credential cũ.
+Create a dummy tenant with three groups: active factors, revoked factors, in-progress enrollment factors, and multiple sessions. Back up at T0, perform revoke/rotate at T1, then restore the snapshot in the lab at T2. Verify that final authentication decisions reflect safe policy and do not reactivate old credentials.
 
-| ID | Trường hợp | Expected |
+| ID | Case | Expected |
 | --- | --- | --- |
-| B01 | Restore public key store hợp lệ | Binding user/tenant đúng, không mất integrity |
-| B02 | Restore snapshot trước khi revoke | Factor revoked không được kích hoạt lại |
-| B03 | Restore khi challenge expired | Không chấp nhận challenge cũ |
-| B04 | DB restore sang vùng khác | Chữ ký/khóa và policy đúng, không lộ secret |
-| B05 | Backup key bị revoke | Restore có quy trình phê duyệt, không tự dùng key cũ |
-| B06 | Xóa user theo policy | Bản sao/retention được xử lý theo lifecycle |
-| B07 | Export data cho đổi vendor | Không mất audit liên quan, không xuất secret không cần thiết |
-| B08 | Vendor gửi webhook trễ sau failover | Không double-grant và không gán nhầm user |
+| B01 | Restore valid public key store | User/tenant binding accurate, integrity intact |
+| B02 | Restore snapshot taken before revocation | Revoked factor is not reactivated |
+| B03 | Restore when challenge has expired | Old challenge is not accepted |
+| B04 | Restore DB to another region | Signatures/keys and policy accurate, no secret leakage |
+| B05 | Backup key revoked | Restore follows approval process, does not silently use old key |
+| B06 | Delete user per policy | Copies/retention handled according to lifecycle |
+| B07 | Export data for vendor migration | Relevant audit preserved, unnecessary secrets not exported |
+| B08 | Vendor sends late webhook after failover | No double-grant and no wrong-user binding |
 
-Bằng chứng phải gồm danh sách dữ liệu phục hồi, trạng thái sau, sự kiện audit, quyền truy cập backup và kết quả kiểm tra bảo đảm, không lưu plaintext secret trong biên bản.
+Evidence must include the restored data inventory, resulting states, audit events, backup access permissions, and assurance verification results, without storing plaintext secrets in reports.
 
-## 6. Giới hạn dữ liệu chia sẻ với SMS/push provider
+## 6. Limiting Data Shared with SMS/Push Providers
 
-Provider gửi thông báo có thể chỉ cần định danh kênh và nội dung tối thiểu. Không chuyển mật khẩu, recovery code hoặc secret TOTP cho provider. Với OTP qua SMS, bản thân mã có thể đi trong thông điệp gửi; do đó cần áp dụng TTL/rate limit, bảo vệ đường gửi, tránh lưu nội dung trong log, giảm thông tin cá nhân và không dùng SMS cho mức chống phishing.
+Notification providers may only need a channel identifier and minimal content. Do not pass passwords, recovery codes, or TOTP secrets to providers. For SMS OTP, the code itself travels inside the sent message; therefore apply TTL/rate limits, protect transport paths, avoid logging content, minimize personal data, and do not use SMS for phishing-resistant assurance.
 
-Push provider cần nhận push token hoặc định danh thiết bị cần thiết, không được tự xác định kết quả MFA nếu kiến trúc không trao quyền này. Callback phải được xác thực, bind với challenge, có TTL và idempotence.
+Push providers need the required push token or device identifier and must not independently determine MFA outcomes unless the architecture grants them that authority. Callbacks must be authenticated, bound to the challenge, have a TTL, and be idempotent.
 
-Đánh giá subcontractors và sự thay đổi tuyến nhà mạng; vendor báo “delivered” không đồng nghĩa chủ tài khoản đã nhận hoặc xác minh thành công.
+Assess subcontractors and carrier route changes; a vendor reporting "delivered" does not mean the account owner received or verified it.
 
-## 7. Quản lý quyền và khóa mã hóa
+## 7. Permission and Encryption Key Management
 
-Người quản trị hạ tầng không nhất thiết cần quyền xem secret. Tách quyền config policy, vận hành provider, xem audit, rotate key và cấp ngoại lệ. Áp dụng least privilege, quản trị truy cập đặc quyền, kiểm toán read/decrypt, thời hạn quyền và hai người phê duyệt các hành động có ảnh hưởng diện rộng.
+Infrastructure administrators do not necessarily need permission to view secrets. Separate policy configuration, provider operations, audit viewing, key rotation, and exception granting. Apply least privilege, privileged access management, read/decrypt auditing, access expiration, and dual approval for broad-impact actions.
 
-Key rotation cần thử trước: thứ tự đổi key, giai đoạn key cũ/các phiên đang hoạt động, mất một vùng, rollback an toàn và cách biết bản sao được mã hóa bằng key nào. Không làm lộ plaintext bằng cách “dump DB để backup dễ hơn”.
+Test key rotation in advance: rotation sequence, old-key grace periods/active sessions, single-region loss, safe rollback, and identifying which key encrypted each copy. Do not expose plaintext by "dumping the DB to make backups easier."
 
-## 8. Sự cố nhà cung cấp và kế hoạch rời bỏ
+## 8. Vendor Incidents and Exit Planning
 
-Lập phương án khi vendor hết hạn hợp đồng, thay API, tăng latency, mất region, bị compromise hoặc ngừng hoạt động. Trước khi chuyển provider, phải kiểm tra:
-- Danh sách phương tiện có thể migrate mà không xuất secret.
-- Yêu cầu re-enrollment nếu không thể chuyển secret an toàn.
-- Độ tương thích với WebAuthn RP ID, issuer, subject mapping và client trust.
-- Khả năng giữ trạng thái revoke, session validity, audit và recovery.
-- Không tồn tại đường bypass cũ sau chuyển đổi.
-- Quy trình xóa dữ liệu ở nhà cung cấp cũ có bằng chứng.
+Prepare plans for contract expiration, API changes, latency spikes, regional outages, vendor compromise, or service discontinuation. Before switching providers, verify:
+- Which authenticators can be migrated without exporting secrets.
+- Re-enrollment requirements if secrets cannot be transferred safely.
+- Compatibility with WebAuthn RP IDs, issuers, subject mappings, and client trust.
+- Ability to preserve revocation state, session validity, audit logs, and recovery state.
+- Absence of legacy bypass paths after cutover.
+- Data deletion procedures at the old provider with verifiable evidence.
 
-Tránh phụ thuộc đặc điểm không tiêu chuẩn không có phương án thay thế hoặc tài liệu rõ.
+Avoid relying on non-standard features lacking alternatives or clear documentation.
 
-## 9. Bài thực hành đánh giá
+## 9. Evaluation Exercises
 
-1. Lập bảng đánh giá hai vendor MFA giả: một có SMS/push mạnh về availability, một có WebAuthn/SSO và hỗ trợ export tốt. So sánh assurance, bảo vệ dữ liệu, RTO/RPO, chi phí chuyển đổi và khả năng tiếp cận.
-2. Thiết kế snapshot/restore drill trong đó một factor bị revoke sau backup; chứng minh không được hồi sinh factor.
-3. Viết nguyên tắc giảm dữ liệu gửi sang provider và danh sách sink log cần kiểm tra.
-4. Mô phỏng vendor outage hai giờ: quyết định phương thức dự phòng, escalation và điều kiện không được tắt MFA.
-5. Đề xuất bộ bằng chứng khi xóa tenant hoặc thay vendor để chứng minh deletion theo chính sách.
+1. Build an evaluation table comparing two hypothetical MFA vendors: one strong in SMS/push availability, one strong in WebAuthn/SSO with good export support. Compare assurance, data protection, RTO/RPO, switching costs, and accessibility.
+2. Design a snapshot/restore drill where a factor is revoked after backup; prove the factor is not resurrected.
+3. Write data-minimization rules for data sent to providers and list log sinks to audit.
+4. Simulate a two-hour vendor outage: decide fallback methods, escalation, and conditions under which MFA must not be disabled.
+5. Propose an evidence package for tenant deletion or vendor replacement to prove policy-compliant deletion.
 
-**Gate PASS:** inventory dữ liệu đầy đủ, rủi ro nhà cung cấp được đánh giá có chứng cứ, backup/restore không làm giảm bảo đảm, secret có quyền/khóa bảo vệ phù hợp, và việc thay hoặc mất nhà cung cấp có phương án duy trì kiểm soát xác thực.
+**PASS Gate:** complete data inventory, evidence-backed vendor risk evaluation, backup/restore does not weaken assurance, secrets have appropriate permission/key protection, and vendor replacement or loss has a plan to maintain authentication controls.

@@ -1,113 +1,113 @@
-# Session recording – ghi nhận phiên truy cập đặc quyền trong IAM lifecycle
+# Session Recording – Recording Privileged Access Sessions in the IAM Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **session recording** trong **Privileged Access Management (PAM)**: mục tiêu, dữ liệu được ghi, giới hạn của bằng chứng và khác biệt với **session monitoring, audit logging, command logging, screen capture**.
-- Mô tả kiến trúc dùng **PAM gateway/proxy, bastion hoặc jump host**, xác thực IdP/SSO, chính sách **JIT/JEA**, credential vault, kết nối tới hệ thống đích và kho bản ghi được bảo vệ.
-- Lựa chọn phương án ghi nhận phù hợp với **SSH, RDP, web admin, database, container/Kubernetes và cloud control plane**, không giả định mọi giao thức đều tạo ra video có thể phát lại giống nhau.
-- Thiết kế gắn **danh tính người thực, phiên đặc quyền, yêu cầu phê duyệt, hệ thống đích, quyền, thời điểm và sự kiện bảo mật** bằng mã tương quan có thể kiểm toán.
-- Phân tích yêu cầu **bảo mật, tính toàn vẹn, khả dụng, retention, quyền riêng tư, phân quyền xem bản ghi, chống sửa/xóa** và các giới hạn chứng cứ của dữ liệu ghi hình.
-- Thiết kế chính sách xử lý khi **recording thất bại, proxy bị bypass, phiên ngắt kết nối, break-glass, quyền bị thu hồi giữa phiên** hoặc bản ghi chứa thông tin bí mật.
-- Liên hệ ghi phiên với **Joiner–Mover–Leaver (JML)**, **IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, reconciliation, incident response** và giảm **quyền truy cập tồn dư**.
-- Xây dựng quy trình vận hành, chỉ số, checklist và bộ kiểm thử end-to-end cho hệ thống session recording.
+- Explain **session recording** in **Privileged Access Management (PAM)**: goals, captured data, evidence limitations, and differences from **session monitoring, audit logging, command logging, and screen capture**.
+- Describe architectures using **PAM gateways/proxies, bastions, or jump hosts**, IdP/SSO authentication, **JIT/JEA** policies, credential vaults, connections to target systems, and protected recording stores.
+- Select appropriate recording approaches for **SSH, RDP, web admin, databases, containers/Kubernetes, and cloud control planes**, without assuming every protocol produces identically replayable video.
+- Design bindings between **real human identity, privileged session, approval request, target system, privileges, timestamps, and security events** using auditable correlation IDs.
+- Analyze requirements for **security, integrity, availability, retention, privacy, recording view permissions, anti-tampering/deletion**, and evidentiary limits of recorded data.
+- Design handling policies when **recording fails, proxies are bypassed, sessions disconnect, break-glass triggers, permissions are revoked mid-session**, or recordings capture confidential info.
+- Connect session recording with **Joiner–Mover–Leaver (JML)**, **IdP/SSO, SCIM, RBAC/ABAC, service accounts, reconciliation, incident response**, and reducing **residual access**.
+- Build operational procedures, metrics, checklists, and end-to-end test suites for session recording systems.
 
-## 1. Session recording là gì?
+## 1. What Is Session Recording?
 
-**Session recording** là việc hệ thống **thu thập và lưu trữ có kiểm soát hoạt động diễn ra trong một phiên truy cập**, đặc biệt là phiên có **quyền đặc biệt** như quản trị máy chủ, sửa cơ sở dữ liệu production, thay đổi cấu hình mạng, triển khai hệ thống hoặc cấp quyền IAM.
+**Session recording** is the controlled **capture and storage of activities occurring during an access session**, especially sessions holding **special privileges** such as server administration, production database edits, network configuration changes, system deployments, or IAM permission grants.
 
-Một **privileged session** thường chứa các sự kiện nhạy cảm hơn phiên người dùng thông thường:
+A **privileged session** usually involves more sensitive events than ordinary user sessions:
 
-- Quản trị viên dùng SSH vào máy chủ production.
-- DBA mở kết nối tới database và chạy câu lệnh thay đổi dữ liệu.
-- Nhân viên vận hành đăng nhập qua RDP để sửa dịch vụ Windows.
-- Kỹ sư dùng giao diện web để thay cấu hình cloud, IdP hoặc PAM.
-- SRE dùng `kubectl exec` để kiểm tra ứng dụng trong container.
-- Nhà thầu truy cập hệ thống của doanh nghiệp trong một khung thời gian được duyệt.
+- An administrator SSHing into a production server.
+- A DBA opening a database connection and executing data-modifying statements.
+- An operator logging in via RDP to fix a Windows service.
+- An engineer using a web interface to modify cloud, IdP, or PAM settings.
+- An SRE running `kubectl exec` to inspect an application inside a container.
+- A contractor accessing enterprise systems within an approved time window.
 
-Session recording có thể lưu **dòng nhập/xuất terminal, hình ảnh màn hình, sự kiện tương tác, câu lệnh đã thực thi, metadata kết nối, event theo giao thức hoặc tập hợp nhiều loại dữ liệu**. Hình thức cụ thể phụ thuộc công cụ, giao thức, vị trí quan sát và chính sách.
+Session recording can store **terminal input/output streams, screen images, interaction events, executed commands, connection metadata, protocol-level events, or a combination of data types**. The exact format depends on the tool, protocol, observation point, and policy.
 
-**Ghi phiên không tự đồng nghĩa có video đầy đủ, cũng không tự bảo đảm mọi hành động được phát lại chính xác.** Một gateway SSH có thể lưu transcript theo byte; công cụ RDP có thể lưu khung hình; cloud audit có thể lưu API call mà không có video. Mỗi dạng có độ đầy đủ và khả năng điều tra khác nhau.
+**Recording a session does not imply full video exists, nor guarantee every action replays accurately.** An SSH gateway might store a byte transcript; an RDP tool might capture frames; cloud auditing might log API calls without video. Each format has different completeness and investigative utility.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, session recording là một kiểm soát bổ sung ở phần **Privileged access**: biết **ai** được cấp quyền sau Joiner, **quyền nào** đổi ở Mover, **đường truy cập nào** phải thu hồi ở Leaver, và **hành động nào thực sự diễn ra** trong thời gian quyền còn hiệu lực. Session recording **không thay thế** việc kiểm soát quyền hoặc thu hồi account.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, session recording is a complementary control under **Privileged access**: knowing **who** received rights after Joiner, **which rights** changed at Mover, **which access paths** must be revoked at Leaver, and **which actions actually occurred** while privileges remained valid. Session recording **does not replace** permission enforcement or account revocation.
 
-### 1.1. Mục tiêu chính
+### 1.1. Primary Goals
 
-| Mục tiêu | Câu hỏi mà bản ghi có thể hỗ trợ | Giới hạn |
+| Goal | Question Recordings Can Assist With | Limits |
 | --- | --- | --- |
-| **Accountability** | Ai đã dùng phiên đặc quyền, vào đích nào? | Phải liên kết được danh tính con người với phiên, không chỉ shared account |
-| **Incident investigation** | Trước sự cố, người dùng thao tác gì? | Một số hành động ngoài kênh ghi nhận có thể không xuất hiện |
-| **Compliance evidence** | Quy trình truy cập có để lại chứng cứ phù hợp không? | Retention, tính toàn vẹn và phạm vi phải đúng |
-| **Deterrence** | Người được cấp quyền biết hoạt động đặc quyền có thể được xem lại? | Không dựa vào ghi hình thay cho hạn chế quyền |
-| **Operational review** | Một thay đổi production xảy ra theo quy trình nào? | Cần ghép ticket, change, log đích và thời điểm |
-| **Training / postmortem** | Có thể phân tích chuỗi thao tác gây lỗi không? | Bản ghi có thể chứa bí mật, không tự do chia sẻ |
-| **Threat detection** | Có dấu hiệu lệnh nguy hiểm, bất thường hoặc exfiltration không? | Phân tích realtime phụ thuộc khả năng sản phẩm |
+| **Accountability** | Who used the privileged session and on which target? | Must bind human identity to session, not just shared accounts |
+| **Incident investigation** | Before the incident, what did the user do? | Actions outside captured channels may not appear |
+| **Compliance evidence** | Did the access workflow leave appropriate evidence? | Retention, integrity, and scope must be sound |
+| **Deterrence** | Do privileged users know activities may be reviewed? | Never rely on recording instead of permission restrictions |
+| **Operational review** | Which steps occurred during a production change? | Needs correlation with tickets, changes, target logs, and timestamps |
+| **Training / postmortem** | Can an error-causing action sequence be analyzed? | Recordings may contain secrets; never share freely |
+| **Threat detection** | Are there signs of dangerous commands, anomalies, or exfiltration? | Real-time analysis depends on product capabilities |
 
-## 2. Phân biệt recording, monitoring, logging và enforcement
+## 2. Distinguishing Recording, Monitoring, Logging, and Enforcement
 
-| Khái niệm | Câu hỏi chính | Ví dụ | Không đảm nhiệm |
+| Concept | Core Question | Example | Does Not Handle |
 | --- | --- | --- | --- |
-| **Session recording** | Phiên đã có những tương tác gì? | Transcript SSH, screen recording RDP | Tự ngăn mọi thao tác bị cấm |
-| **Session monitoring** | Phiên hiện đang làm gì, có bất thường không? | Live viewer, command alert | Không nhất thiết lưu video |
-| **Session control** | Cho phép, chặn, ngắt, hạn chế phiên như thế nào? | Idle timeout, terminate, block clipboard | Không tự giải thích toàn bộ ngữ cảnh |
-| **Authentication** | Ai vừa chứng minh danh tính? | IdP + MFA/passkey | Không tự cấp quyền admin |
-| **Authorization/PEP** | Actor có được thao tác với tài nguyên không? | JIT, RBAC/ABAC, command policy | Không tự tạo bằng chứng thao tác |
-| **Audit/event log** | Sự kiện cấu trúc nào đã xảy ra? | API call, process execution, IAM policy change | Có thể không ghi hình/đầu ra |
-| **Endpoint detection / system logs** | Tiến trình, kết nối và sự kiện OS nào xảy ra? | Process tree, Windows Security Event, Linux audit | Không nhất thiết xác định phiên PAM gây ra |
-| **Credential vault** | Bí mật/credential được cấp và quay vòng ra sao? | Check-out/check-in, rotation | Không tự theo dõi nội dung phiên |
-| **Reconciliation** | Trạng thái quyền và kiểm soát thực tế có đúng mong muốn? | Quyền Leaver còn tồn dư, phiên không được ghi | Không phải video hay transcript |
+| **Session recording** | What interactions occurred in the session? | SSH transcript, RDP screen recording | Automatically blocking forbidden operations |
+| **Session monitoring** | What is the session doing now, is it anomalous? | Live viewer, command alerts | Necessarily saving video |
+| **Session control** | How are sessions allowed, blocked, severed, restricted? | Idle timeout, terminate, block clipboard | Automatically explaining full context |
+| **Authentication** | Who just proved their identity? | IdP + MFA/passkey | Granting admin privileges by itself |
+| **Authorization/PEP** | May the actor operate on this resource? | JIT, RBAC/ABAC, command policies | Automatically generating action playback |
+| **Audit/event log** | Which structured events occurred? | API calls, process execution, IAM policy changes | May omit screen/output capture |
+| **Endpoint detection / system logs** | Which processes, connections, and OS events occurred? | Process tree, Windows Security Events, Linux audit | Necessarily identifying which PAM session caused it |
+| **Credential vault** | How are secrets/credentials issued and rotated? | Check-out/check-in, rotation | Tracking session contents directly |
+| **Reconciliation** | Do actual rights and controls match desired state? | Residual Leaver rights, unrecorded sessions | Being video or transcripts |
 
-**Session recording là kiểm soát quan sát và bằng chứng.** Nếu chính sách cấm xóa dữ liệu nhưng gateway chỉ ghi lại thao tác xóa rồi vẫn cho chạy, việc ghi được video **không biến hành động đó thành hợp lệ**.
+**Session recording is an observational and evidentiary control.** If policy forbids deleting data yet the gateway merely records the deletion while letting it run, capturing video **does not make that action valid**.
 
-### 2.1. Ghi càng nhiều không đồng nghĩa càng an toàn
+### 2.1. Recording More Does Not Mean Safer
 
-Bản ghi có thể thu cả **mật khẩu, token, khóa, thông tin khách hàng, dữ liệu y tế, số tài khoản hoặc nội dung có tính riêng tư**. Ghi không giới hạn làm tăng khả năng điều tra nhưng đồng thời tạo **kho dữ liệu nhạy cảm mới**. Cần chọn phạm vi, loại dữ liệu và retention theo rủi ro, mục đích sử dụng và chính sách pháp lý hiện hành.
+Recordings can capture **passwords, tokens, keys, customer data, medical records, account numbers, or private content**. Unrestricted recording increases investigative material while simultaneously creating a **new high-value store of sensitive data**. Choose scope, data types, and retention based on risk, intended use, and applicable legal policies.
 
-## 3. Các loại phiên đặc quyền cần xem xét
+## 3. Types of Privileged Sessions to Consider
 
-Không chỉ phiên SSH của root mới là privileged session.
+Not only `root` SSH sessions are privileged sessions.
 
-| Loại phiên | Ví dụ hành động | Cách ghi thường gặp |
+| Session Type | Example Actions | Common Recording Method |
 | --- | --- | --- |
-| **SSH/terminal** | Sửa config, chạy shell, deploy, quản lý user | Terminal stream, command/output events, TTY recording |
-| **RDP/remote desktop** | Quản trị Windows, đổi policy, chạy tool GUI | Screen frames + input/session metadata |
-| **Web privileged console** | IAM admin, cloud console, SaaS admin | Web proxy/screen replay hoặc audit API/browser events |
-| **Database** | `ALTER`, `DELETE`, quản lý grants | Proxy query log, DB native audit, recording công cụ client |
-| **Kubernetes/containers** | `kubectl exec`, `port-forward`, đổi workloads | Kubernetes audit + terminal recording + cluster controls |
-| **Network devices** | SSH/CLI vào router, firewall | Command transcript + change log |
-| **Privileged file transfer** | Upload script, lấy bản sao dữ liệu | File transfer metadata, DLP/hash và kiểm soát luồng |
-| **Cloud CLI/API** | Gán role, tạo access key, đổi policy | Cloud control-plane audit, proxy/session metadata |
-| **Automation/service principal** | Pipeline thay hạ tầng | Job/run logs, API events, workload identity, artifact provenance |
+| **SSH/terminal** | Edit configs, run shells, deploy, manage users | Terminal stream, command/output events, TTY recording |
+| **RDP/remote desktop** | Windows admin, edit policies, run GUI tools | Screen frames + input/session metadata |
+| **Web privileged console** | IAM admin, cloud console, SaaS admin | Web proxy/screen replay or API/browser audit events |
+| **Database** | `ALTER`, `DELETE`, manage grants | Proxy query logs, DB native audits, client tool recording |
+| **Kubernetes/containers** | `kubectl exec`, `port-forward`, alter workloads | Kubernetes audit + terminal recording + cluster controls |
+| **Network devices** | SSH/CLI to routers, firewalls | Command transcript + change logs |
+| **Privileged file transfer** | Upload scripts, pull data copies | File transfer metadata, DLP/hashes, and flow control |
+| **Cloud CLI/API** | Assign roles, create access keys, alter policies | Cloud control-plane audit, proxy/session metadata |
+| **Automation/service principal** | Pipelines modifying infrastructure | Job/run logs, API events, workload identity, artifact provenance |
 
-**Video phát lại có ích nhất với giao diện tương tác.** Đối với hoạt động API không có UI, log cấu trúc và provenance thường quan trọng hơn “quay màn hình” một tác vụ tự động.
+**Video playback is most useful for interactive interfaces.** For non-UI API activity, structured logs and provenance usually matter far more than “screen-recording” an automated job.
 
-### 3.1. Đối tượng và mức bảo vệ theo rủi ro
+### 3.1. Targets and Protection Levels by Risk
 
-Những tài nguyên thường được ưu tiên ghi phiên:
+Resources commonly prioritized for session recording:
 
-- Domain controller, IdP, PAM, credential vault và hệ IAM.
-- Production database và hệ chứa dữ liệu nhạy cảm.
-- Cloud organization/account, network core, firewall và secrets management.
-- Hệ thống thanh toán, tài chính và dữ liệu chịu yêu cầu kiểm soát chặt.
-- Môi trường nhà thầu hoặc nhà cung cấp có quyền quản trị.
-- Những thao tác đặc quyền có nguy cơ làm gián đoạn hoặc xóa lượng lớn dữ liệu.
+- Domain controllers, IdP, PAM, credential vaults, and IAM systems.
+- Production databases and systems storing sensitive data.
+- Cloud organizations/accounts, core networks, firewalls, and secrets management.
+- Payment, financial, and strictly regulated data systems.
+- Contractor or vendor environments holding administrative rights.
+- Privileged operations risking disruption or mass deletion of data.
 
-Không mặc định rằng chỉ có **nhóm Domain Admin** cần ghi. Một quyền `role.grant` trên IdP hoặc `secret.read` tại cloud cũng có thể có tác động rất lớn.
+Never assume only the **Domain Admin group** needs recording. A `role.grant` permission on the IdP or `secret.read` in the cloud can also have huge impact.
 
-## 4. Kiến trúc PAM session recording điển hình
+## 4. Typical PAM Session Recording Architecture
 
-Một triển khai có thể đưa đường truy cập đặc quyền qua **PAM gateway/proxy** hoặc **bastion** để kiểm chứng danh tính, scope và thu dữ liệu phiên.
+Deployments often route privileged access through a **PAM gateway/proxy** or **bastion** to verify identity, scope, and capture session data.
 
 ~~~mermaid
 flowchart LR
-    U["Admin / nhà thầu"] --> IDP["IdP / SSO / MFA"]
+    U["Admin / contractor"] --> IDP["IdP / SSO / MFA"]
     U --> PORTAL["PAM portal / access request"]
     IDP --> PORTAL
     IGA["HRIS / IGA / JML"] -->|"Account, owner, eligibility"| PORTAL
     PORTAL --> AUTHZ["PDP / JIT approval"]
     AUTHZ --> GATE["PAM gateway / Session PEP"]
-    VAULT["Credential vault / broker"] -->|"Credential ngắn hạn hoặc injection"| GATE
+    VAULT["Credential vault / broker"] -->|"Short-lived credential or injection"| GATE
     GATE -->|"SSH / RDP / DB / web"| TARGET["Target system"]
     GATE --> REC["Recording collector"]
     REC --> STORE["Protected evidence storage"]
@@ -117,22 +117,22 @@ flowchart LR
     AUTHZ --> SIEM
 ~~~
 
-Đây là **kiến trúc logic**, không phải mô tả bắt buộc của một sản phẩm. Một số hệ ghi ở **endpoint agent**, **host service**, **terminal server** hoặc cloud provider thay vì proxy. Một số kết hợp nhiều nguồn.
+This is a **logical architecture**, not a mandatory blueprint of a single product. Some systems record via **endpoint agents**, **host services**, **terminal servers**, or cloud providers rather than proxies. Some combine multiple sources.
 
-### 4.1. Các ranh giới tin cậy
+### 4.1. Trust Boundaries
 
-1. **Người dùng → PAM:** xác thực danh tính, chống chiếm phiên, đánh giá JML, MFA/step-up và phê duyệt.
-2. **PAM → hệ đích:** cấp credential/quyền phù hợp, hạn chế đường vào trực tiếp.
-3. **Hệ đích → recorder:** thu hoạt động mà gateway/agent thật sự quan sát được.
-4. **Recorder → storage:** vận chuyển an toàn, kiểm tính toàn vẹn, mã hóa.
-5. **Investigator → replay:** quyền xem, phê duyệt, tra cứu và audit người xem.
-6. **PAM/IdP/IGA → SIEM:** ghép danh tính, ticket, phiên, policy, trạng thái và sự kiện.
+1. **User → PAM:** identity authentication, anti-session hijacking, JML evaluation, MFA/step-up, and approvals.
+2. **PAM → Target:** issue appropriate credentials/rights, restrict direct entry.
+3. **Target → Recorder:** capture activities the gateway/agent genuinely observes.
+4. **Recorder → Storage:** secure transport, integrity verification, encryption.
+5. **Investigator → Replay:** view permissions, approvals, lookup, and viewer auditing.
+6. **PAM/IdP/IGA → SIEM:** correlate identities, tickets, sessions, policies, states, and events.
 
-**Nếu admin vẫn có SSH trực tiếp tới target ngoài gateway, bản ghi ở gateway không thể phủ toàn bộ đường truy cập.** Kiểm soát mạng và credential phải khiến đường đi được quản trị là đường đi thực tế.
+**If admins can still SSH directly to targets outside the gateway, gateway recordings cannot cover all access paths.** Network and credential controls must make the governed path the actual path.
 
-## 5. Luồng phiên đặc quyền từ yêu cầu tới đóng phiên
+## 5. Privileged Session Flow From Request to Closure
 
-### 5.1. Trình tự chuẩn
+### 5.1. Standard Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -145,193 +145,193 @@ sequenceDiagram
     participant STORE as Recorder / Evidence Store
 
     A->>PAM: Request privileged access
-    PAM->>IDP: Xác thực + kiểm assurance
+    PAM->>IDP: Authenticate + check assurance
     IDP-->>PAM: Trusted identity/session
     PAM->>APPROVAL: Eligibility, JML, ticket, scope, expiry
     APPROVAL-->>PAM: Approved / denied
-    PAM->>PAM: Tạo sessionId, policy, metadata
-    PAM->>STORE: Khởi tạo recording & health check
-    alt Recording và authorization đáp ứng policy
-        PAM->>TARGET: Kết nối qua broker/credential
-        A->>PAM: Thao tác đặc quyền
-        PAM->>STORE: Truyền stream/events theo policy
-        PAM->>TARGET: Chuyển thao tác được phép
+    PAM->>PAM: Create sessionId, policy, metadata
+    PAM->>STORE: Initialize recording & health check
+    alt Recording and authorization satisfy policy
+        PAM->>TARGET: Connect via broker/credential
+        A->>PAM: Privileged operations
+        PAM->>STORE: Stream/send events per policy
+        PAM->>TARGET: Forward permitted operations
         TARGET-->>PAM: Output/results
         PAM-->>A: Output
-        PAM->>STORE: Finalize, hash/manifest và timestamps
-        PAM->>APPROVAL: Đóng grant / cập nhật trạng thái
-    else Không đủ điều kiện
-        PAM-->>A: Từ chối hoặc break-glass đã được duyệt
+        PAM->>STORE: Finalize, hash/manifest, and timestamps
+        PAM->>APPROVAL: Close grant / update status
+    else Ineligible
+        PAM-->>A: Deny or approved break-glass
     end
 ~~~
 
-Sơ đồ đơn giản hóa một số công việc xảy ra song song. Hệ thống thật cần xử lý mất mạng, disconnect/reconnect, crash, idle timeout và sự kiện quyền đổi trong khi phiên đang chạy.
+The diagram simplifies some parallel tasks. Real systems must handle network drops, disconnect/reconnect, crashes, idle timeouts, and permission changes occurring mid-session.
 
-### 5.2. Những mốc không nên trộn lẫn
+### 5.2. Milestones Not to Conflate
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| **requestedAt** | Người dùng xin quyền truy cập |
-| **approvedAt** | Chủ sở hữu/phê duyệt xác nhận phạm vi |
-| **grantEffectiveAt** | Quyền JIT bắt đầu có giá trị |
-| **recordingStartedAt** | Recorder thực sự sẵn sàng nhận dữ liệu |
-| **targetConnectedAt** | Kết nối tới hệ đích được lập |
-| **lastActivityAt** | Hoạt động được quan sát gần nhất |
-| **disconnectedAt** | Mạng hoặc client bị ngắt |
-| **targetSessionEndedAt** | Phiên trên target không còn dùng được |
-| **recordingFinalizedAt** | Bản ghi được đóng, lưu và kiểm tra toàn vẹn |
-| **verifiedAt** | Hệ thống đối soát xác nhận có bản ghi và đúng scope |
+| **requestedAt** | User requested access |
+| **approvedAt** | Owner/approver confirmed scope |
+| **grantEffectiveAt** | JIT privilege begins taking effect |
+| **recordingStartedAt** | Recorder actually ready to receive data |
+| **targetConnectedAt** | Connection to target system established |
+| **lastActivityAt** | Most recent observed activity |
+| **disconnectedAt** | Network or client disconnected |
+| **targetSessionEndedAt** | Session on target is no longer usable |
+| **recordingFinalizedAt** | Recording closed, stored, and integrity-checked |
+| **verifiedAt** | Reconciliation confirmed recording exists and scope matched |
 
-Đóng cửa sổ trình duyệt PAM **không chắc** đã kết thúc một tiến trình nền, tunnel hay session trên target. Cần định nghĩa quy tắc đóng và xác minh độc lập.
+Closing the PAM browser window **does not necessarily** end background processes, tunnels, or target sessions. Define closure rules and independent verification.
 
-## 6. Kiểu dữ liệu trong bản ghi phiên
+## 6. Data Types in Session Recordings
 
-Không có một định dạng duy nhất cho mọi hệ thống. Dữ liệu có thể được chia:
+No single format fits every system. Data can be divided into:
 
-| Dạng dữ liệu | Nội dung | Công dụng | Rủi ro |
+| Data Type | Contents | Usefulness | Risks |
 | --- | --- | --- | --- |
-| **Session metadata** | Actor, target, protocol, policy, sessionId, thời gian | Truy vết và liên kết | Sai attribution nếu dùng account chia sẻ |
-| **Terminal transcript** | Dòng nhập/xuất của SSH/TTY | Tìm lệnh và xem kết quả | Secret có thể xuất hiện ở terminal |
-| **Screen recording** | Khung hình hoặc video GUI | Phát lại luồng tương tác | Có thể ghi PII/credential trên màn hình |
-| **Input/command events** | Keystroke, command boundary, event | Tìm kiếm và alert | Phụ thuộc mức quan sát, có thể hiểu sai |
-| **Database query audit** | Query và context DB | Điều tra thay đổi dữ liệu | Query có thể chứa dữ liệu nhạy cảm |
-| **File transfer metadata** | Tên file, hướng, size, hash | Phát hiện exfiltration | Không phải nội dung file hoặc toàn bộ quyền |
-| **Target-native audit** | OS process, DB DDL/DML, cloud API | Xác định hiệu ứng hệ thống | Có thể thiếu thao tác theo GUI |
-| **Integrity manifest** | Chunk IDs, hash, timestamps, state | Phát hiện sửa/xóa bản ghi | Chỉ hữu ích khi metadata được bảo vệ |
+| **Session metadata** | Actor, target, protocol, policy, sessionId, times | Tracing and correlation | Wrong attribution if shared accounts used |
+| **Terminal transcript** | SSH/TTY input/output streams | Search commands and view output | Secrets may appear in terminal |
+| **Screen recording** | GUI frames or video | Replay interaction flows | May capture PII/credentials on screen |
+| **Input/command events** | Keystrokes, command boundaries, events | Searching and alerting | Depends on visibility; can be misinterpreted |
+| **Database query audit** | Queries and DB context | Investigate data changes | Queries may contain sensitive data |
+| **File transfer metadata** | Filenames, direction, sizes, hashes | Detect exfiltration | Not file contents or full permissions |
+| **Target-native audit** | OS processes, DB DDL/DML, cloud APIs | Determine system effects | May miss GUI-driven cues |
+| **Integrity manifest** | Chunk IDs, hashes, timestamps, states | Detect recording edits/deletions | Useful only when metadata is protected |
 
-### 6.1. Screen replay khác command replay
+### 6.1. Screen Replay vs. Command Replay
 
-**Screen replay** cho thấy khung hình người xem đã/được proxy hiển thị tại thời điểm đó. Nó không chứng minh toàn bộ thay đổi ở backend nếu thao tác có hiệu ứng không hiện trên màn hình.
+**Screen replay** shows frames displayed to/by the proxy at that moment. It does not prove all backend changes if actions caused effects unseen on screen.
 
-**Command replay/transcript** có thể thể hiện chuỗi ký tự và phản hồi terminal, nhưng không nhất thiết ghi chính xác tất cả tiến trình sinh ra do shell script, subprocess hoặc API khác.
+**Command replay/transcripts** show character sequences and terminal responses, yet do not necessarily record every process spawned by shell scripts, subprocesses, or other APIs.
 
-**Audit API/OS** có thể chứng minh một lời gọi hoặc thay đổi trạng thái mà recording giao diện không nhìn thấy. Với hệ trọng yếu, nên **tương quan các nguồn**, thay vì chọn một nguồn làm “chân lý tuyệt đối”.
+**API/OS audits** can prove a call or state change invisible to UI recording. For critical systems, **correlate multiple sources** instead of treating one source as “absolute truth.”
 
-## 7. Ghi phiên SSH và terminal
+## 7. SSH and Terminal Session Recording
 
-Một session qua SSH proxy có thể lưu dòng TTY, lời gọi shell hoặc command input/output theo capability. Mỗi phương án có khoảng trống:
+Sessions through an SSH proxy can store TTY streams, shell calls, or command input/output per capability. Each has gaps:
 
-- **Interactive shell:** lệnh, output, terminal control sequences có thể được thu qua PTY.
-- **Non-interactive SSH command:** nếu proxy chỉ hỗ trợ interactive PTY, một lệnh chạy trực tiếp có thể không có transcript như mong đợi.
-- **SCP/SFTP:** thường cần chính sách file-transfer riêng, không trông chờ video terminal.
-- **SSH port forwarding/tunnels:** có thể tạo kênh dữ liệu mà recorder terminal không quan sát nội dung.
-- **Multiplexed sessions:** nhiều channel trong một kết nối SSH; cần nhận diện và ghi đúng từng channel.
-- **Full-screen terminal apps:** ví dụ editor dùng terminal control codes, chỉ đọc dòng text có thể gây sai ý nghĩa; playback TTY cần xử lý terminal state.
-- **SSH agent forwarding:** có thể đưa khả năng sử dụng credential ra target; phải giới hạn hoặc cấm theo rủi ro.
+- **Interactive shell:** commands, outputs, terminal control sequences can be captured via PTY.
+- **Non-interactive SSH command:** if the proxy only handles interactive PTYs, direct commands may lack expected transcripts.
+- **SCP/SFTP:** usually requires separate file-transfer policies rather than expecting terminal video.
+- **SSH port forwarding/tunnels:** can create data channels whose content terminal recorders cannot observe.
+- **Multiplexed sessions:** multiple channels inside one SSH connection; must identify and record each channel properly.
+- **Full-screen terminal apps:** e.g., editors using terminal control codes; reading raw text lines misleads; TTY playback must process terminal state.
+- **SSH agent forwarding:** can expose credential usage to targets; restrict or ban based on risk.
 
-### 7.1. Command logging có ghi đủ không?
+### 7.1. Does Command Logging Capture Enough?
 
-Giả sử:
+Suppose:
 
 ~~~text
 operator> ./deploy.sh
-deploy.sh gọi:
-  thay cấu hình dịch vụ
-  chạy migration dữ liệu
-  gửi API thay role
-  restart nhiều ứng dụng
+deploy.sh invokes:
+  modify service configuration
+  run data migration
+  call API to change roles
+  restart multiple applications
 ~~~
 
-Recording thấy `./deploy.sh`, nhưng không nhất thiết thấy **từng lời gọi API hoặc side effect** của script. Nên ghép **process audit, CI/CD logs, DB audit và cloud control-plane events**.
+Recording sees `./deploy.sh`, yet does not necessarily see **every API call or side effect** inside the script. Combine **process audits, CI/CD logs, DB audits, and cloud control-plane events**.
 
-### 7.2. Bảo vệ thông tin bí mật khi ghi terminal
+### 7.2. Protecting Secrets When Recording Terminals
 
-Khi một người gõ mật khẩu vào lệnh hoặc shell in access token ra stdout, transcript có thể chứa nguyên secret. Một số công cụ có **masking/secret redaction** hoặc không lưu một số input fields, nhưng khả năng này **không được giả định luôn chính xác**.
+When someone types a password into a command or a shell prints an access token to stdout, transcripts can store raw secrets. Some tools provide **masking/secret redaction** or skip certain input fields, yet these capabilities **must not be assumed always accurate**.
 
-Cần:
+You must:
 
-- Hạn chế hiển thị secret ngay từ workflow, dùng credential injection nếu phù hợp.
-- Giảm việc người dùng nhìn/copy secret, ưu tiên credential ngắn hạn.
-- Giới hạn quyền đọc transcript thô.
-- Định nghĩa quy trình phát hiện và xử lý bản ghi đã lộ secret.
-- Tránh cắt/chỉnh bản ghi âm thầm khiến mất chuỗi bằng chứng; nếu redaction, lưu provenance và quyền tách biệt.
+- Minimize displaying secrets in workflows by using credential injection where suitable.
+- Reduce users viewing/copying secrets, favoring short-lived credentials.
+- Restrict read permissions on raw transcripts.
+- Define procedures to detect and remediate recordings that leaked secrets.
+- Avoid silently trimming recordings and breaking chains of evidence; if redacting, record provenance and separate privileges.
 
-## 8. Ghi phiên RDP và giao diện đồ họa
+## 8. RDP and Graphical Interface Recording
 
-Với **RDP**, recorder có thể thu hình ảnh màn hình theo khung hình, sự kiện bàn phím/chuột, clipboard hoặc file transfer metadata tùy sản phẩm và chính sách.
+For **RDP**, recorders can capture screen frames, keyboard/mouse events, clipboard, or file transfer metadata depending on product and policy.
 
-### 8.1. Những gì video có thể cho thấy
+### 8.1. What Video Can Show
 
-- Admin mở bảng quản lý và thay cấu hình.
-- Người dùng truy cập thư mục, xem file, khởi chạy công cụ.
-- Popup, hộp thoại phê duyệt hoặc thông báo lỗi.
-- Thứ tự tương tác GUI trước sự cố.
+- Admin opening management consoles and changing settings.
+- User browsing folders, viewing files, launching tools.
+- Popups, approval dialogs, or error messages.
+- Sequence of GUI interactions prior to an incident.
 
-### 8.2. Những gì video có thể bỏ sót
+### 8.2. What Video Can Miss
 
-- Lệnh nền/tiến trình không hiển thị.
-- Trạng thái backend thay đổi ngoài màn hình.
-- Nội dung clipboard hoặc file transfer nếu gateway không thu metadata tương ứng.
-- Một số màn hình bảo mật, UAC/secure desktop, session switch hoặc tính năng đồ họa bị sản phẩm giới hạn.
-- Hành động ở một RDP connection khác hoặc đường truy cập trực tiếp.
-- Dữ liệu phát sinh khi recorder mất kết nối, rơi frame hoặc bị pause.
+- Background commands/unseen processes.
+- Backend state changing off-screen.
+- Clipboard or file transfer contents if the gateway does not capture corresponding metadata.
+- Certain security screens, UAC/secure desktops, session switches, or graphics features restricted by the product.
+- Actions in another RDP connection or direct access path.
+- Data generated when the recorder disconnects, drops frames, or pauses.
 
-**Không khẳng định “RDP recording đầy đủ 100%” nếu chưa kiểm thử các tình huống thực tế** gồm multiple monitors, reconnect, clipboard, file redirection và đặc tính ứng dụng.
+**Never claim “100% complete RDP recording” without testing real-world cases** including multiple monitors, reconnects, clipboards, file redirection, and application quirks.
 
-### 8.3. Độ phân giải và khả năng đọc lại
+### 8.3. Resolution and Readability
 
-Một video rất nén có thể đủ quan sát thao tác nhưng không đọc được chi tiết tên file hoặc câu lệnh. Ngược lại, độ phân giải cao làm tăng dung lượng và dữ liệu nhạy cảm được lưu. Chọn cấu hình theo **mục đích điều tra, hiệu năng, bảo mật, dung lượng và retention**, rồi kiểm thử replay.
+Heavily compressed video may show general movement while making filenames or commands unreadable. Conversely, high resolution increases storage and captured sensitive data. Select settings per **investigative purpose, performance, security, storage, and retention**, and test replay.
 
-## 9. Ghi phiên web, database, cloud và container
+## 9. Web, Database, Cloud, and Container Recording
 
-### 9.1. Web admin console
+### 9.1. Web Admin Consoles
 
-Cloud/SaaS admin thường hoạt động qua HTTPS. Một công cụ có thể thu **browser activity** qua proxy, extension/agent hoặc ghi screen theo mô hình được chấp thuận. Tuy vậy:
+Cloud/SaaS admins usually operate over HTTPS. Tools may capture **browser activity** via proxies, extensions/agents, or screen recording under approved models. However:
 
-- Nếu traffic được mã hóa đầu-cuối mà gateway không có khả năng quan sát hợp lệ, nó không thể tự đọc nội dung.
-- Dynamic web app và session token có thể không dễ tái hiện thành video chuẩn.
-- Console có thể gọi API nền không hiển thị với recorder.
-- Hành vi dùng một browser/tab khác có thể nằm ngoài phạm vi ghi.
+- If traffic is end-to-end encrypted without valid gateway inspection capability, it cannot read contents on its own.
+- Dynamic web apps and session tokens may not replay cleanly as standard video.
+- Consoles may invoke background APIs invisible to recorders.
+- Actions in another browser/tab may fall outside recording scope.
 
-**Cloud audit logs và application audit** là nguồn bắt buộc cân nhắc để đối chiếu tác động của phiên web.
+**Cloud audit logs and application audits** are essential sources to reconcile web session effects.
 
-### 9.2. Database privileged session
+### 9.2. Database Privileged Sessions
 
-DB proxy có thể ghi metadata và SQL statements; DB native audit có thể ghi DDL, DML, role/grant hoặc transaction outcome theo cấu hình.
+DB proxies can log metadata and SQL statements; native DB audits can record DDL, DML, roles/grants, or transaction outcomes per configuration.
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Ví dụ lệnh cần kiểm soát và kiểm toán, không phải thao tác thực thi.
+-- Example statements requiring control and auditing, not execution commands.
 ALTER ROLE finance_reader NOLOGIN;
 
 REVOKE SELECT ON payroll FROM finance_reader;
 ~~~
 
-Ghi được câu lệnh **không đủ chứng minh transaction đã COMMIT thành công**; cần đối chiếu DB native logs và trạng thái thực.
+Capturing a statement **does not prove the transaction COMMITted successfully**; reconcile with DB native logs and actual state.
 
-Query có thể chứa thông tin khách hàng hoặc bí mật trong literal; log cần masking và quyền truy cập nghiêm ngặt. DDL, stored procedures và gọi qua ứng dụng có thể có side effect khác câu lệnh hiển thị.
+Queries can contain customer details or secrets in literals; logs need masking and strict access controls. DDL, stored procedures, and app-mediated calls can produce side effects beyond visible query text.
 
-### 9.3. Kubernetes và container
+### 9.3. Kubernetes and Containers
 
-Một người có quyền `kubectl exec` có thể mở shell vào container. Session recording cần xác định:
+Someone with `kubectl exec` can open a shell inside a container. Session recording must determine:
 
-- Ai được phép exec vào pod/namespace nào?
-- Đường truy cập có qua gateway/agent/terminal được quản trị không?
-- Kubernetes audit có ghi API request và identity không?
-- Terminal output có được lưu, hoặc chỉ có event `pods/exec`?
-- `kubectl cp`, `port-forward`, ephemeral containers hoặc API trực tiếp có nằm trong scope không?
-- ServiceAccount token trong workload có thể bị lấy và dùng ngoài phiên không?
+- Who is allowed to exec into which pods/namespaces?
+- Does the path route through a governed gateway/agent/terminal?
+- Does Kubernetes auditing log API requests and identities?
+- Is terminal output saved, or only `pods/exec` events?
+- Are `kubectl cp`, `port-forward`, ephemeral containers, or direct APIs in scope?
+- Can ServiceAccount tokens inside workloads be extracted and reused outside the session?
 
-**Một Kubernetes API audit event thường không thay thế toàn bộ transcript nội dung shell.** Ngược lại, transcript không thay chứng cứ cluster audit về đối tượng đã đổi.
+**A Kubernetes API audit event normally does not replace full shell transcripts.** Conversely, transcripts do not replace cluster audit evidence of changed objects.
 
-### 9.4. Cloud CLI và API-only automation
+### 9.4. Cloud CLI and API-Only Automation
 
-Một pipeline có thể dùng cloud API không hề có màn hình. Trong trường hợp này, thu:
+A pipeline may call cloud APIs with no screen at all. In that case, capture:
 
-- Workload principal, issuer/audience/token scope hoặc identity liên quan.
-- Pipeline/job/run ID, artifact digest và approval.
-- Cloud API audit log, resource ID, request/result, thời gian.
-- Trạng thái quyền được cấp hoặc thu hồi.
-- Hash của artifact/script đã thực thi nếu được phép và có ích.
+- Workload principal, issuer/audience/token scope, or linked identity.
+- Pipeline/job/run IDs, artifact digests, and approvals.
+- Cloud API audit logs, resource IDs, requests/results, timestamps.
+- States of granted or revoked privileges.
+- Hashes of executed artifacts/scripts where permitted and useful.
 
-Không cố “ghi video phiên API” bằng cách quay màn hình của một trình chạy tự động; cách đó có thể bỏ sót điều quan trọng và làm tăng dữ liệu nhạy cảm.
+Do not try to “record video of an API session” by capturing the screen of an automated runner; that misses vital signals and increases sensitive data sprawl.
 
-## 10. Liên kết danh tính thật với phiên dùng account đặc quyền
+## 10. Binding Real Identities to Privileged Account Sessions
 
-Một nguyên nhân quan trọng của session recording là **truy vết ai thực hiện thao tác**, đặc biệt khi hệ thống đích dùng account chia sẻ như `root`, `Administrator` hoặc `db_admin`.
+A major reason for session recording is **tracing who performed operations**, especially when targets use shared accounts like `root`, `Administrator`, or `db_admin`.
 
-### 10.1. Chuỗi attribution cần có
+### 10.1. Required Attribution Chain
 
 ~~~text
 Human identity (identityId)
@@ -344,41 +344,41 @@ Human identity (identityId)
   -> Recording / target audit events
 ~~~
 
-Nếu bản ghi chỉ thể hiện `root` đăng nhập, không có liên kết được bảo vệ tới **người nào đã sử dụng root**, accountability vẫn yếu.
+If logs show only `root` logged in without a protected link to **which person used root**, accountability remains weak.
 
-### 10.2. Thông tin nhận diện nên dùng
+### 10.2. Identification Data to Use
 
-| Thành phần | Ví dụ | Lưu ý |
+| Component | Example | Notes |
 | --- | --- | --- |
-| **Internal identityId** | `person-1042` | Bền vững và do identity registry quản lý |
-| **IdP issuer + subject** | `(issuer, sub)` | Không dùng email làm khóa duy nhất |
-| **PAM actor ID** | `pam-user-718` | Phải liên kết đúng identity |
-| **PAM session ID** | `ps-20261123-8492` | Duy nhất trong scope, có thể gắn segment |
-| **Access request ID** | `req-2146` | Bằng chứng yêu cầu và phê duyệt |
-| **Approval ID** | `approval-1120` | Gắn đúng action, target, TTL |
-| **Target account** | `root`, `svc-deploy` | Không đồng nghĩa người dùng thực |
-| **Target resource ID** | `server-prod-07` | Tránh phụ thuộc hostname tái sử dụng |
-| **Recording ID** | `rec-4842` | Tham chiếu bằng chứng được bảo vệ |
+| **Internal identityId** | `person-1042` | Persistent and managed by identity registry |
+| **IdP issuer + subject** | `(issuer, sub)` | Never use email as sole key |
+| **PAM actor ID** | `pam-user-718` | Must map to exact identity |
+| **PAM session ID** | `ps-20261123-8492` | Unique in scope, can bind segments |
+| **Access request ID** | `req-2146` | Evidence of request and approval |
+| **Approval ID** | `approval-1120` | Bound to exact action, target, TTL |
+| **Target account** | `root`, `svc-deploy` | Does not equal the real human |
+| **Target resource ID** | `server-prod-07` | Avoid relying on recycled hostnames |
+| **Recording ID** | `rec-4842` | Reference to protected evidence |
 
-Một số nền tảng dùng cơ chế định danh khác; trọng tâm là **correlation có thể chứng minh, không tự nối bằng tên hiển thị hoặc email trùng**.
+Platforms vary in identifiers; the focus is **provable correlation, never joining blindly by display name or matching email**.
 
-### 10.3. Shared account và credential checkout
+### 10.3. Shared Accounts and Credential Checkout
 
-Nếu PAM cho nhiều người **checkout cùng một mật khẩu trong thời gian chồng lấn**, chỉ có thời điểm checkout chưa đủ xác định ai thực hiện lệnh. Cần:
+If PAM lets multiple people **check out the same password during overlapping windows**, checkout timestamps alone cannot determine who ran a command. Enforce:
 
-- Session độc lập gắn mỗi actor.
-- Hạn chế hoặc ngăn đường đăng nhập ngoài PAM.
-- Credential broker/injection hoặc rotation theo thiết kế.
-- Ràng buộc phiên với hệ đích, IP/channel, session ID và event.
-- Quy trình điều tra khi attribution không chắc chắn.
+- Independent sessions tied to each actor.
+- Restricting or blocking logins outside PAM.
+- Credential brokering/injection or rotation per design.
+- Binding sessions to target systems, IPs/channels, session IDs, and events.
+- Investigation workflows when attribution is uncertain.
 
-**Ghi phiên không tự sửa vấn đề shared credential.** Thiết kế nên ưu tiên privileged identity cá nhân hoặc broker có thể gắn attribution.
+**Session recording does not fix shared credentials on its own.** Designs should prioritize named personal privileged identities or attribution-capable brokers.
 
-## 11. JIT, JEA và điều kiện cấp phiên ghi hình
+## 11. JIT, JEA, and Conditions for Granting Recorded Sessions
 
-**Just-in-Time (JIT) privileged access** giới hạn thời gian cấp quyền. **Just Enough Administration (JEA)** hoặc mô hình quyền tối thiểu theo lệnh/tác vụ giới hạn những gì người dùng được thao tác.
+**Just-in-Time (JIT) privileged access** bounds how long privilege is granted. **Just Enough Administration (JEA)** or command/task least privilege restricts what users may operate on.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ~~~text
 PERMIT privileged_session.start WHEN
@@ -395,65 +395,65 @@ PERMIT privileged_session.start WHEN
 ELSE DENY
 ~~~
 
-Đây là **mã giả**, không phải cú pháp một sản phẩm PAM hay PBAC. Những điều kiện phải đến từ nguồn đáng tin, không phải các trường do client tự điền.
+This is **pseudocode**, not syntax of a specific PAM or PBAC product. Conditions must come from trusted sources, never client-supplied fields.
 
-### 11.1. JIT hết hạn khi phiên còn mở
+### 11.1. JIT Expires While Session Remains Open
 
-Một lỗi phổ biến là cấp quyền 30 phút, nhưng session SSH/RDP vẫn tồn tại nhiều giờ sau khi grant hết hạn.
+A common flaw is granting 30 minutes of access while SSH/RDP sessions survive hours past grant expiry.
 
-Cần xác định một trong các hành vi theo mức rủi ro:
+Define one of these behaviors based on risk:
 
-- Chấm dứt phiên khi hết TTL.
-- Chặn thao tác mới, yêu cầu gia hạn và phê duyệt lại.
-- Thu hồi target credential hoặc session capability theo hỗ trợ sản phẩm.
-- Cho hoàn tất một thao tác đang chạy trong phạm vi hẹp nếu chính sách cho phép, có audit và thời hạn tối đa.
+- Terminate session upon TTL expiry.
+- Block new actions, require renewal and re-approval.
+- Revoke target credentials or session capabilities per product support.
+- Allow a running in-scope operation to finish narrowly if policy permits, with auditing and a hard cap.
 
-**Hết TTL của grant không tự kill tiến trình trên target.** Session recording nên kết hợp session management và target telemetry để phát hiện đường truy cập còn sống.
+**Grant TTL expiry does not kill processes on targets.** Combine session recording with session management and target telemetry to catch lingering paths.
 
-### 11.2. Một phiên mới cần quyết định mới
+### 11.2. A New Session Needs a New Decision
 
-Không tự áp approval của `prod-server-07` sang `prod-db-02` hoặc mở nhiều phiên cùng lúc ngoài hạn mức nếu policy không cho phép. Mọi phiên phải gắn với action/resource/scope/TTL cụ thể.
+Do not reuse an approval for `prod-server-07` on `prod-db-02` or open concurrent sessions beyond limits if policy forbids. Every session must bind to specific action/resource/scope/TTL.
 
-## 12. Step-up, phê duyệt và Segregation of Duties
+## 12. Step-Up, Approvals, and Segregation of Duties
 
-Các phiên đặc quyền có thể yêu cầu:
+Privileged sessions may require:
 
-- Xác thực mới hoặc MFA đủ assurance theo IdP/PAM contract.
-- Một **business justification** hoặc change/incident ticket còn hiệu lực.
-- Phê duyệt bởi đúng owner hoặc người được ủy quyền.
-- **Segregation of Duties (SoD)**: người yêu cầu không tự phê duyệt quyền của mình khi policy cấm.
-- Điều kiện thiết bị, mạng, risk score và time window.
-- Có health check của recorder và lưu bằng chứng.
-- Ghi rõ nhu cầu thao tác, scope và quy trình hoàn tất.
+- Fresh authentication or MFA meeting assurance per IdP/PAM contract.
+- A valid **business justification** or change/incident ticket.
+- Approval by the proper owner or delegate.
+- **Segregation of Duties (SoD)**: requester cannot self-approve their own access where policy prohibits.
+- Device, network, risk score, and time-window conditions.
+- Recorder health checks and evidence storage.
+- Clear task scope and completion procedure.
 
-### 12.1. Approval không thay thế target authorization
+### 12.1. Approval Does Not Replace Target Authorization
 
-Một ticket được phê duyệt để sửa service A không cho quyền xóa database B. PAM/PEP phải giới hạn đúng target/permission; nếu target account vẫn có quyền quá rộng, cần giảm quyền tại hệ đích hoặc có kiểm soát bổ sung.
+An approved ticket to fix service A does not grant permission to delete database B. PAM/PEP must restrict exact target/permissions; if the target account still holds overbroad rights, reduce rights on the target or apply compensating controls.
 
-### 12.2. Step-up không giải quyết sai quyền
+### 12.2. Step-Up Does Not Fix Invalid Privileges
 
-Một người dùng đã Mover từ Operations sang Finance có thể xác thực bằng passkey rất mạnh, nhưng **không còn đủ eligibility** để vào production host Operations. Step-up thành công **không hợp thức hóa role đã bị thu hồi**.
+A user who transferred from Operations to Finance may authenticate with a strong passkey, yet **lacks eligibility** for Operations production hosts. Successful step-up **does not validate a revoked role**.
 
-## 13. Bảo vệ tính toàn vẹn và chuỗi bằng chứng
+## 13. Protecting Integrity and Chain of Evidence
 
-Một bản ghi có giá trị điều tra khi có thể chứng minh **đã thu gì, khi nào, bản ghi còn nguyên vẹn ra sao và ai đã truy cập nó**.
+A recording holds investigative value when it proves **what was captured, when, how integrity was preserved, and who accessed it**.
 
-### 13.1. Nguyên tắc bảo vệ
+### 13.1. Protection Principles
 
-1. **Thu thập từ nguồn có thẩm quyền:** PAM gateway, agent hoặc native audit, theo mô hình quản trị.
-2. **Mã phiên duy nhất:** có thể liên kết actor, target, approval, timestamp và event.
-3. **Ghi theo chunk hoặc stream:** giảm mất dữ liệu khi phiên dài/crash; lưu trạng thái từng phần.
-4. **Hash/checksum:** phát hiện byte của file/chunk thay đổi sau khi tính hash.
-5. **Manifest có xác minh:** gắn chunk order, hash, size, timestamps, completion state và nguồn capture.
-6. **Bảo vệ quyền ghi/sửa/xóa:** tách recorder writer và investigator reader.
-7. **Immutable/WORM retention nếu phù hợp:** chống sửa/xóa ngoài quy trình.
-8. **Mã hóa dữ liệu at rest/in transit:** bảo vệ bản ghi nhạy cảm.
-9. **Đồng bộ thời gian và ký hiệu timezone:** đối chiếu giữa PAM, IdP, OS, DB, SIEM.
-10. **Chain of custody:** ghi nhận ai export, xem, chia sẻ hoặc chuyển giao bằng chứng.
+1. **Collect from authoritative sources:** PAM gateway, agent, or native audit per governance model.
+2. **Unique session IDs:** correlating actor, target, approval, timestamps, and events.
+3. **Chunked or streamed writing:** limits data loss on long sessions/crashes; logs partial status.
+4. **Hashes/checksums:** detects byte changes to files/chunks post-hashing.
+5. **Verified manifests:** binds chunk order, hashes, sizes, timestamps, completion state, and capture source.
+6. **Protect write/edit/delete permissions:** separate recorder writers from investigator readers.
+7. **Immutable/WORM retention where appropriate:** blocks out-of-process edits/deletions.
+8. **Encrypt at rest/in transit:** protects sensitive recordings.
+9. **Time sync and timezone notation:** correlates PAM, IdP, OS, DB, and SIEM.
+10. **Chain of custody:** logs who exported, viewed, shared, or transferred evidence.
 
-### 13.2. Hash không tự chứng minh actor đúng
+### 13.2. Hashes Alone Do Not Prove the Right Actor
 
-Ví dụ:
+Example:
 
 ~~~text
 Recording chunk 1 -> sha256: <digest-1>
@@ -469,299 +469,299 @@ Recording manifest:
   integrity/signature reference
 ~~~
 
-Hash chứng minh **dữ liệu so với giá trị hash** không bị sửa nếu hash và nguồn lưu tin cậy. Nó không tự chứng minh **người xuất hiện trên màn hình là người được phê duyệt**, hoặc recorder đã thu đủ mọi hoạt động.
+A hash proves **data matches the stored hash** if hashes and storage are trusted. It does not prove **the person on screen was the approved user**, nor that the recorder captured every activity.
 
-Tương tự, một chữ ký hợp lệ của manifest không biến dữ liệu bị bỏ sót thành dữ liệu đã được ghi. **Completeness** cần kiểm tra riêng.
+Similarly, a valid manifest signature does not turn omitted data into recorded data. **Completeness** must be verified separately.
 
-### 13.3. UTC, đồng hồ và thứ tự sự kiện
+### 13.3. UTC, Clocks, and Event Ordering
 
-Dùng timestamp rõ timezone, thường lưu UTC và chuyển sang giờ địa phương khi hiển thị. Đồng bộ NTP hoặc dịch vụ thời gian đáng tin theo kiến trúc.
+Use explicit timezone timestamps, normally storing UTC and converting to local time on display. Sync via NTP or trusted time services per architecture.
 
-Nếu PAM và target lệch đồng hồ, một event có thể trông như xảy ra trước khi user đăng nhập. Khi điều tra cần lưu **clock source, observed skew và correlation ID**, không chỉ dựa vào timestamp thô.
+If PAM and target clocks drift, events may appear out of order relative to login. Investigations should record **clock source, observed skew, and correlation ID**, rather than trusting raw timestamps blindly.
 
-## 14. Kho lưu trữ, phân quyền xem và thời hạn giữ
+## 14. Storage, Viewing Permissions, and Retention
 
-Session recording có thể chứa **toàn bộ màn hình production, dữ liệu khách hàng, nội dung bí mật, chi tiết cấu hình và credential**. Kho lưu cần mức bảo vệ tương xứng hoặc cao hơn nhiều log thông thường.
+Session recordings can contain **entire production screens, customer data, confidential info, configuration details, and credentials**. Stores require protection equal to or higher than standard logs.
 
-### 14.1. Phân quyền ở evidence store
+### 14.1. Authorization in the Evidence Store
 
-| Vai trò | Quyền gợi ý | Không nên mặc định |
+| Role | Suggested Permissions | Should Not Implicitly Allow |
 | --- | --- | --- |
-| **Recorder service** | Tạo/append bản ghi được cấp | Đọc mọi phiên hoặc xóa lịch sử |
-| **PAM operator** | Xem metadata, kiểm health | Tự xem mọi video nhạy cảm |
-| **Security investigator** | Xem/replay phiên theo case có thẩm quyền | Xuất hàng loạt không audit |
-| **Compliance reviewer** | Truy cập bằng chứng thuộc scope đã duyệt | Sửa hoặc xóa nội dung |
-| **Retention admin** | Thực thi lifecycle theo chính sách | Xóa legal-hold bằng thao tác tùy ý |
-| **Key administrator** | Quản lý khóa mã hóa theo SoD | Đồng thời tự xem dữ liệu chưa được duyệt |
-| **System owner** | Yêu cầu xem bản ghi liên quan tài nguyên | Xem mọi credential trong bản ghi |
+| **Recorder service** | Create/append assigned recordings | Read all sessions or delete history |
+| **PAM operator** | View metadata, check health | Freely watch sensitive videos |
+| **Security investigator** | View/replay case-authorized sessions | Unaudited bulk export |
+| **Compliance reviewer** | Access evidence within approved scope | Edit or delete contents |
+| **Retention admin** | Enforce lifecycle per policy | Arbitrarily delete legal-hold items |
+| **Key administrator** | Manage encryption keys per SoD | Simultaneously view unapproved data |
+| **System owner** | Request viewing recordings of owned resources | View all credentials inside recordings |
 
-**Người có đặc quyền vận hành PAM không nên mặc nhiên tự xóa bằng chứng phiên của chính mình**. Có thể áp SoD, approval kép hoặc independent audit cho thao tác phá hủy/khôi phục bằng chứng.
+**PAM operational admins must not implicitly delete recordings of their own sessions.** Enforce SoD, dual approval, or independent auditing for destructive/recovery actions on evidence.
 
-### 14.2. Data minimization và retention
+### 14.2. Data Minimization and Retention
 
-Một chính sách retention cần xem xét:
+A retention policy must weigh:
 
-- Mục đích ghi và phạm vi phiên phải ghi.
-- Dạng dữ liệu: transcript, video, metadata, command logs, API events.
-- Thời gian giữ theo mức rủi ro, nghĩa vụ pháp lý và hợp đồng.
-- Chính sách thông báo cho nhân sự/đối tác khi phù hợp.
-- Quyền truy cập, dữ liệu cá nhân, jurisdiction và cross-border transfer nếu có.
-- Legal hold, incident preservation, truy vết xóa và quy trình xóa theo hạn.
-- Khả năng mã hóa, rotate key, khôi phục và xóa an toàn.
+- Purpose and scope of sessions to record.
+- Data forms: transcripts, video, metadata, command logs, API events.
+- Retention duration per risk, legal, and contractual obligations.
+- Staff/partner notification policies where applicable.
+- Access rights, personal data, jurisdiction, and cross-border transfers if any.
+- Legal holds, incident preservation, deletion audit trails, and scheduled purging.
+- Encryption, key rotation, recovery, and secure erasure.
 
-**Không có một thời hạn lưu cố định áp dụng cho mọi doanh nghiệp hoặc mọi quốc gia.** Đội pháp chế, bảo mật và chủ sở hữu dữ liệu cần xác định yêu cầu thực tế. Không viện dẫn compliance như lý do mặc định lưu vô hạn.
+**No single fixed retention period fits every enterprise or jurisdiction.** Legal, security, and data owners must set actual requirements. Do not cite compliance as an excuse to retain forever by default.
 
-### 14.3. Recording vs quyền riêng tư
+### 14.3. Recording vs. Privacy
 
-Giám sát phiên quản trị phải cân bằng **an ninh và quyền riêng tư**. Nên giới hạn capture ở phiên quản trị đúng mục đích, tránh quay màn hình cá nhân ngoài scope, giải thích chính sách cho đối tượng bị ghi và kiểm soát nghiêm ngặt ai xem bản ghi.
+Admin session monitoring must balance **security and privacy**. Limit capture to purposeful administrative sessions, avoid recording personal screens outside scope, disclose policies to recorded subjects, and tightly control who views recordings.
 
-## 15. Bảo vệ bí mật và xử lý nội dung nhạy cảm trong recording
+## 15. Protecting Secrets and Handling Sensitive Content in Recordings
 
-Một rủi ro của session recording là **vô tình thu thập nhiều bí mật hơn dự kiến**. Quản trị viên có thể xem secret trong vault, copy access token, chạy lệnh chứa mật khẩu hoặc mở bảng dữ liệu cá nhân. Nếu mọi nội dung được lưu nguyên dạng, bản ghi trở thành một **nguồn lộ credential** có giá trị cao.
+A key risk of session recording is **unintentionally capturing more secrets than expected**. Admins may view vault secrets, copy access tokens, run commands containing passwords, or open PII tables. Storing everything verbatim turns recordings into a high-value **credential leak source**.
 
-### 15.1. Phòng ngừa theo nhiều lớp
+### 15.1. Multi-Layer Prevention
 
-- **Trước phiên:** cấp credential qua broker/injection hoặc token ngắn hạn, giảm việc nhập/copy mật khẩu.
-- **Trong phiên:** giới hạn quyền đọc secret, kiểm soát clipboard/file transfer, masking những trường được hỗ trợ, dùng command controls theo policy.
-- **Khi thu thập:** tránh lưu password field, khóa riêng, token thô nếu công cụ cho phép; kiểm thử thực tế khả năng masking.
-- **Tại kho lưu:** mã hóa, tách quyền, hạn chế replay/download, áp approval và audit.
-- **Khi điều tra:** ưu tiên bản xem đã redacted nếu phù hợp; bản gốc được giữ có kiểm soát phục vụ chain of custody.
-- **Khi phát hiện lộ bí mật:** mở incident, hạn chế quyền xem, đánh giá rotation/revocation và truy vết người đã truy cập bản ghi.
+- **Before session:** issue credentials via broker/injection or short-lived tokens, reducing typing/copying passwords.
+- **During session:** restrict secret reads, control clipboard/file transfer, mask supported fields, enforce command controls per policy.
+- **During capture:** avoid saving password fields, private keys, or raw tokens if tools allow; test real masking effectiveness.
+- **At storage:** encrypt, segregate rights, restrict replay/download, enforce approvals and audits.
+- **During investigation:** prefer redacted copies where suitable; protect originals for chain of custody.
+- **On secret exposure:** open incident, restrict viewers, evaluate rotation/revocation, and trace who accessed the recording.
 
-### 15.2. Masking không phải đảm bảo tuyệt đối
+### 15.2. Masking Is Not an Absolute Guarantee
 
-Một công cụ có thể che ký tự nhập ở form password nhưng không biết **terminal đã in secret ra stdout**, hoặc người dùng dán token vào text editor. Tương tự, tự động nhận dạng thông tin cá nhân trên video có thể bỏ sót hoặc che nhầm.
+A tool might mask characters typed in a password prompt while missing **terminals printing secrets to stdout**, or users pasting tokens into text editors. Likewise, automated PII detection in video may miss items or over-redact.
 
-Vì vậy, trong tài liệu vận hành nên ghi:
+Therefore, operational docs should state:
 
-> **Redaction làm giảm nguy cơ phơi lộ, không chứng minh bản ghi không chứa bất kỳ bí mật nào.**
+> **Redaction reduces exposure risk; it does not prove a recording contains zero secrets.**
 
-Không hứa rằng mọi bản ghi có thể được chia sẻ rộng chỉ vì đã bật một tùy chọn masking.
+Never promise recordings can be freely shared merely because a masking toggle was enabled.
 
-### 15.3. Bản gốc và bản chia sẻ
+### 15.3. Originals vs. Shared Copies
 
-Nếu chính sách cần bảo tồn chứng cứ, có thể quản lý:
+If policies require preserving evidence, manage:
 
-1. **Original protected recording** – chỉ nhóm rất hạn chế truy cập.
-2. **Derived/redacted copy** – dùng cho review theo phạm vi.
-3. **Provenance metadata** – xác định copy bắt nguồn từ recording ID nào, được xử lý lúc nào, bởi ai, công cụ/phiên bản nào.
-4. **Audit trail** – ghi hoạt động xuất/xem/chia sẻ/xóa và thời hạn sử dụng.
+1. **Original protected recording** – strictly limited access group.
+2. **Derived/redacted copy** – used for scoped reviews.
+3. **Provenance metadata** – identifies source recording ID, processing timestamp, actor, and tool/version.
+4. **Audit trail** – logs export/view/share/deletion actions and usage deadlines.
 
-Không sửa trực tiếp bản gốc rồi vẫn tuyên bố chưa chỉnh sửa. Tùy quy định, một số dữ liệu cần được loại bỏ hoặc xử lý theo nghĩa vụ bảo vệ dữ liệu; quy trình phải do tổ chức phê duyệt.
+Never alter originals directly and still claim they are unedited. Depending on regulations, some data may require removal or processing per data protection obligations under organization-approved procedures.
 
-## 16. Khi recorder không sẵn sàng: fail-safe và break-glass
+## 16. When the Recorder Is Unavailable: Fail-Safe and Break-Glass
 
-Hệ thống cần có chính sách **trước khi sự cố xảy ra**: liệu một phiên đặc quyền có được bắt đầu nếu recorder đang lỗi hay không? Điều gì xảy ra khi recorder hỏng giữa phiên?
+Systems need policies **before incidents occur**: can a privileged session start if the recorder is down? What happens if the recorder fails mid-session?
 
-### 16.1. Mô hình quyết định
+### 16.1. Decision Model
 
 ~~~mermaid
 flowchart TD
-    S["Yêu cầu phiên đặc quyền"] --> A{"Authorization/JIT hợp lệ?"}
-    A -->|"Không"| DENY["DENY + audit"]
-    A -->|"Có"| H{"Recorder và storage có khỏe?"}
-    H -->|"Có"| START["Bắt đầu phiên, ghi sessionId"]
-    H -->|"Không"| R{"Có break-glass được duyệt cho target này?"}
-    R -->|"Không"| DENY
-    R -->|"Có"| BG["Giới hạn quyền, TTL, MFA, alert, target audit"]
-    START --> L{"Recording còn hoạt động?"}
-    L -->|"Có"| CONT["Tiếp tục, kiểm TTL/lifecycle"]
-    L -->|"Không"| G{"Policy xử lý mất recording?"}
-    G -->|"Terminate"| STOP["Chặn thao tác, kết thúc phiên"]
+    S["Privileged session request"] --> A{"Authorization/JIT valid?"}
+    A -->|"No"| DENY["DENY + audit"]
+    A -->|"Yes"| H{"Recorder and storage healthy?"}
+    H -->|"Yes"| START["Start session, log sessionId"]
+    H -->|"No"| R{"Approved break-glass for this target?"}
+    R -->|"No"| DENY
+    R -->|"Yes"| BG["Limit rights, TTL, MFA, alert, target audit"]
+    START --> L{"Recording still active?"}
+    L -->|"Yes"| CONT["Continue, check TTL/lifecycle"]
+    L -->|"No"| G{"Policy on lost recording?"}
+    G -->|"Terminate"| STOP["Block operations, end session"]
     G -->|"Controlled fallback"| BG
-    CONT --> CLOSE["Đóng phiên, finalize, verify"]
-    BG --> POST["Review ngoại lệ và bằng chứng bổ sung"]
+    CONT --> CLOSE["Close session, finalize, verify"]
+    BG --> POST["Review exception and extra evidence"]
 ~~~
 
-Đây là mô hình logic, không phải yêu cầu rằng mọi tổ chức phải **terminate mọi phiên** khi mất recording. Rủi ro và độ an toàn vận hành phải được đánh giá; một thao tác trên hệ thống trọng yếu có thể cần quy trình khẩn cấp có bảo vệ, thay vì cắt ngắt gây sự cố.
+This is a logical model, not a requirement that every organization **terminate every session** on recording loss. Weigh risk and operational safety; critical-system operations may require protected emergency procedures instead of abrupt disconnects causing outages.
 
-### 16.2. Recording health gồm những gì?
+### 16.2. What Constitutes Recording Health?
 
-Không đủ chỉ kiểm process recorder còn chạy. Nên quan sát:
+Checking that the recorder process is alive is insufficient. Observe:
 
-- **Recorder ready:** có thể tạo bản ghi cho giao thức/target này.
-- **Capture started:** dữ liệu thật đã được nhận, không phải chỉ tạo ID.
-- **Buffer/backlog:** có nguy cơ tràn bộ đệm hay mất frame/chunk không.
-- **Storage reachable:** có thể truyền và ghi dữ liệu theo yêu cầu.
-- **Integrity checks:** chunk/manifest được xác minh.
-- **Finalize status:** bản ghi được đóng, kết thúc nhất quán.
-- **Replay validation:** một mẫu bản ghi có thể thực sự đọc/phát lại.
-- **Time sync:** timestamp đủ chính xác để correlation.
-- **Alert delivery:** sự cố capture có được gửi tới owner/SIEM không.
+- **Recorder ready:** able to create recordings for this protocol/target.
+- **Capture started:** real data received, not merely an ID created.
+- **Buffer/backlog:** risk of buffer overflow or dropped frames/chunks?
+- **Storage reachable:** able to stream and write data as required.
+- **Integrity checks:** chunks/manifests verified.
+- **Finalize status:** recording closed consistently.
+- **Replay validation:** sample recordings can genuinely be read/replayed.
+- **Time sync:** timestamps accurate enough for correlation.
+- **Alert delivery:** capture failures reach owners/SIEM?
 
-### 16.3. Break-glass có kiểm soát
+### 16.3. Controlled Break-Glass
 
-Khi không thể ghi hình và phải xử lý sự cố khẩn cấp, một chế độ break-glass có thể áp:
+When recording is impossible during an urgent incident, break-glass mode may enforce:
 
-- Actor định danh riêng, MFA/step-up phù hợp.
-- Incident ID và lý do bắt buộc.
-- Phê duyệt hoặc kiểm soát bù theo mức rủi ro.
-- Target/action hạn chế, thời hạn ngắn.
-- Native audit ở target, SIEM, notification và hậu kiểm.
-- Tự động thu hồi grant sau khi hết thời gian.
-- Ghi một **exception** rõ ràng thay vì giả vờ bản ghi đã tồn tại.
+- Named individual actor, appropriate MFA/step-up.
+- Mandatory Incident ID and reason.
+- Approval or compensating controls matching risk tier.
+- Restricted targets/actions, short duration.
+- Target-native auditing, SIEM alerts, notifications, and post-use review.
+- Automatic grant revocation on expiry.
+- Logging an explicit **exception** rather than pretending a recording exists.
 
-**Không gắn nhãn `recorded=true` cho phiên chỉ có PAM start/end event.** Sự thật về completeness là thông tin kiểm toán quan trọng.
+**Never tag `recorded=true` on a session that only logged PAM start/end events.** Honesty about completeness is vital audit information.
 
-## 17. Ngăn đường bypass session recording
+## 17. Preventing Paths That Bypass Session Recording
 
-Session recording không hữu ích nếu người dùng có thể vào target qua một đường khác mà chính sách không quản lý.
+Session recording fails if users reach targets via another unmanaged path.
 
-### 17.1. Các đường bypass phổ biến
+### 17.1. Common Bypass Paths
 
-| Đường bypass | Ví dụ | Kiểm soát |
+| Bypass Path | Example | Control |
 | --- | --- | --- |
-| **Direct SSH/RDP** | Admin dùng VPN vào IP target thay gateway | Firewall/host policy chỉ cho đường được quản trị |
-| **Local admin account** | Login console vật lý/VM console ngoài PAM | Inventory, local account controls, audit và break-glass policy |
-| **Cloud console/API** | Người dùng dùng role cloud trực tiếp không qua broker | IAM roles, federation, audit/control plane |
-| **Credential leak** | Mật khẩu shared account được dùng ngoài vault | Rotation, broker, không tiết lộ bí mật |
-| **SSH tunnel/port forwarding** | Mở kênh tới DB sau proxy chỉ ghi terminal | Hạn chế forwarding hoặc giám sát kênh phù hợp |
-| **SFTP/SCP** | Truyền dữ liệu ngoài transcript shell | File transfer controls/DLP/metadata |
-| **Alternate protocol** | Dùng WinRM, PowerShell Remoting hoặc DB client khác | Quy định target protocol allowlist và coverage |
-| **Container exec** | Truy cập cluster API trực tiếp | Kubernetes audit/RBAC và proxy/terminal controls |
-| **Service account key** | Credential máy bị dùng từ nơi khác | Secrets management, rotation, audience/scope |
-| **Agent tampering** | Tắt recording service trên endpoint | Hardening, independent alerts, integrity monitoring |
+| **Direct SSH/RDP** | Admin VPNs straight to target IP skipping gateway | Firewall/host policy allows governed path only |
+| **Local admin account** | Physical/VM console login outside PAM | Inventory, local account controls, audit, and break-glass policy |
+| **Cloud console/API** | Direct cloud role use without broker | IAM roles, federation, audit/control plane |
+| **Credential leak** | Shared account password used outside vault | Rotation, broker, avoid secret disclosure |
+| **SSH tunnel/port forwarding** | Open DB tunnel behind terminal-only proxy | Restrict forwarding or monitor channels properly |
+| **SFTP/SCP** | Data transfer outside shell transcript | File transfer controls/DLP/metadata |
+| **Alternate protocol** | WinRM, PowerShell Remoting, or other DB client | Enforce target protocol allowlist and coverage |
+| **Container exec** | Direct cluster API access | Kubernetes audit/RBAC and proxy/terminal controls |
+| **Service account key** | Machine credential used from elsewhere | Secrets management, rotation, audience/scope |
+| **Agent tampering** | Disabling endpoint recording service | Hardening, independent alerts, integrity monitoring |
 
-**Không giả định mạng phân đoạn hoặc PAM proxy tự bao phủ mọi giao thức.** Cần lập danh mục các đường truy cập có thể tạo quyền và xác minh chúng có bị giới hạn hay có nguồn evidence tương đương.
+**Never assume network segmentation or PAM proxies cover all protocols automatically.** Catalog access paths capable of exercising privilege and verify they are restricted or carry equivalent evidence sources.
 
-### 17.2. Giảm khả năng bypass
+### 17.2. Reducing Bypass Possibilities
 
-- Tách management plane khỏi mạng ứng dụng thông thường.
-- Chỉ cho giao thức quản trị từ gateway/approved jump hosts khi phù hợp.
-- Hạn chế quyền tạo local admin, SSH key, service token ngoài quản lý.
-- Bảo vệ hệ thống PAM và các quyền quản trị PAM bằng MFA, SoD và audit.
-- Theo dõi direct login ở target dù đã triển khai proxy.
-- Đối soát những privileged accounts và session không có PAM correlation ID.
-- Kiểm tra sự tồn tại của đường emergency access, không xóa chúng một cách thiếu kế hoạch.
+- Separate management plane from ordinary application networks.
+- Allow admin protocols only from gateways/approved jump hosts where appropriate.
+- Restrict creating local admins, SSH keys, or service tokens out of band.
+- Protect PAM systems and PAM admin rights with MFA, SoD, and auditing.
+- Monitor direct target logins even when proxies are deployed.
+- Reconcile privileged accounts and sessions lacking PAM correlation IDs.
+- Audit emergency access paths rather than deleting them blindly.
 
-## 18. Session recording trong Joiner lifecycle
+## 18. Session Recording in the Joiner Lifecycle
 
-**Joiner** là quá trình một người mới được xác minh, tạo identity/account và cấp quyền theo vai trò. Với người chuẩn bị làm quản trị viên, việc cấp quyền cần đồng thời bảo đảm **phiên đặc quyền bắt buộc đi qua kênh được quản trị**.
+**Joiner** verifies new hires, creates identities/accounts, and grants role-based rights. For incoming administrators, provisioning must ensure **privileged sessions route through governed channels**.
 
-### 18.1. Quy trình minh họa
+### 18.1. Illustrative Flow
 
-1. HRIS/hợp đồng xác nhận người mới, workerType, effectiveAt, manager/sponsor.
-2. Identity proofing thiết lập tin cậy và gắn `identityId` ổn định.
-3. IdP cấp account và đăng ký phương thức xác thực phù hợp (MFA/passkey).
-4. IGA xác định **privileged eligibility** theo role và approval; không tự cấp admin chỉ vì account đã tạo.
-5. PAM tạo actor mapping, nhóm được phép và enrollment theo sản phẩm.
-6. Target account/credential được provision/broker theo thiết kế, có owner.
-7. Policy buộc phiên SSH/RDP/DB đi qua gateway và có recording/health check.
-8. Reconciliation xác minh account, role và recording coverage cho các hệ đích quan trọng.
+1. HRIS/contract confirms new hire, workerType, effectiveAt, manager/sponsor.
+2. Identity proofing establishes trust and assigns stable `identityId`.
+3. IdP issues account and enrolls appropriate authenticators (MFA/passkeys).
+4. IGA defines **privileged eligibility** per role and approval; never auto-grant admin on account creation.
+5. PAM creates actor mapping, permitted groups, and product enrollment.
+6. Target accounts/credentials are provisioned/brokered per design with owners.
+7. Policies force SSH/RDP/DB sessions through gateways with recording/health checks.
+8. Reconciliation verifies accounts, roles, and recording coverage for critical targets.
 
-**Một người Joiner đăng nhập SSO thành công nhưng chưa có quyền production admin thì vẫn bị từ chối vào target.** Recording không phải lý do cấp tạm role quá rộng.
+**A Joiner who logs into SSO successfully without production admin permissions must still be denied target access.** Recording is never an excuse for temporarily granting overbroad roles.
 
-### 18.2. Preboarding và ngày hiệu lực
+### 18.2. Preboarding and Effective Dates
 
-Có thể pre-provision PAM account trước ngày bắt đầu, nhưng không bật production access trước `effectiveAt` nếu không có policy riêng. Ghi sẵn cấu hình recorder không làm quyền truy cập hợp lệ.
+PAM accounts may be pre-provisioned before start dates, yet do not enable production access prior to `effectiveAt` without dedicated policy. Pre-configuring recorders does not make access valid.
 
-### 18.3. Người mới chưa có mapping đúng
+### 18.3. New Hires Lacking Proper Mapping
 
-Nếu IAM chưa liên kết người dùng với PAM actor, **không tự dùng account admin chia sẻ và giả định attribution đúng**. Nên từ chối hoặc đưa vào exception/approval flow cho tới khi mapping đủ tin cậy.
+If IAM has not linked the user to a PAM actor, **never fall back to shared admin accounts assuming attribution works**. Deny or route to exception/approval flows until mapping is trustworthy.
 
-## 19. Session recording trong Mover lifecycle
+## 19. Session Recording in the Mover Lifecycle
 
-**Mover** thay đổi bộ phận, nhiệm vụ, dự án hoặc nhóm quản trị. Người dùng vẫn có thể ACTIVE nhưng không còn cần quyền trên các target trước đây.
+**Mover** changes departments, duties, projects, or admin groups. Users may remain ACTIVE while no longer needing previous target rights.
 
-### 19.1. Ví dụ thay đổi nhiệm vụ
+### 19.1. Duty Change Example
 
 ~~~text
-Trước Mover:
+Before Mover:
   role: DatabaseOperator
   allowedTargets: [prod-db-01, prod-db-02]
   PAM eligibility: DBA-PROD
   active privileged session: ps-109
 
-Sau Mover:
+After Mover:
   role: ApplicationDeveloper
   desiredTargets: [dev-app-01]
   DBA-PROD: REVOKE
-  active privileged session ps-109: cần đánh giá/terminate
+  active privileged session ps-109: evaluate/terminate
 ~~~
 
-Những bước bắt buộc:
+Mandatory steps:
 
-- IGA tính lại **desired privileged access**, thu hồi DBA-PROD và target permissions cũ.
-- PAM cập nhật eligibility, group, JIT grants và các approval đang chờ.
-- Đánh giá **phiên đang mở**: có tiếp tục được phép, cần terminate hay phải tái xác thực/phê duyệt?
-- Rotation/revocation credential có thể tái sử dụng ngoài PAM.
-- Kiểm tra target account local và cloud role cũ.
-- Reconciliation xác minh quyền cũ đã bị gỡ và phiên không còn đường truy cập.
-- Recording của phiên trước đó vẫn được giữ theo retention và quyền truy cập phù hợp.
+- IGA recomputes **desired privileged access**, revoking DBA-PROD and old target permissions.
+- PAM updates eligibility, groups, JIT grants, and pending approvals.
+- Evaluate **open sessions**: still allowed, terminate, or force re-auth/approval?
+- Rotate/revoke credentials reusable outside PAM.
+- Check local target accounts and old cloud roles.
+- Reconciliation verifies old permissions are removed and sessions retain no paths.
+- Prior session recordings remain under retention and proper access rules.
 
-### 19.2. Recording không thu hồi quyền
+### 19.2. Recording Does Not Revoke Rights
 
-Một bản ghi cho thấy người dùng thao tác sau Mover là **bằng chứng rủi ro**, không phải biện pháp chặn. Nếu policy đã gỡ quyền, **PAM/PEP phải từ chối hoặc ngắt phiên theo khả năng và chính sách**; recorder chỉ bổ sung điều tra.
+A recording showing a user operating post-Mover is **risk evidence**, not a block. Once policies remove rights, **PAM/PEP must deny or sever sessions per capability and policy**; the recorder merely assists investigation.
 
-### 19.3. Token/phiên còn mang role cũ
+### 19.3. Tokens/Sessions Still Carrying Old Roles
 
-Claim SSO hoặc phiên PAM có thể cache role cũ. Khi quyền DBA bị thu hồi, cần kiểm **lifecycle/current entitlement** và invalidation hoặc TTL phù hợp; không trông chờ người dùng đăng xuất để policy mới có tác dụng.
+SSO claims or PAM sessions may cache old roles. Once DBA rights are revoked, check **lifecycle/current entitlement** and enforce invalidation or short TTLs rather than waiting for the user to log out.
 
-## 20. Session recording trong Leaver lifecycle
+## 20. Session Recording in the Leaver Lifecycle
 
-**Leaver** yêu cầu chặn đường truy cập khi người dùng nghỉ hoặc hợp đồng kết thúc. Đặc biệt với quyền production, không được kết luận offboarding chỉ dựa vào account IdP bị disabled.
+**Leaver** requires blocking access paths upon separation or contract end. Especially for production rights, never conclude offboarding based solely on a disabled IdP account.
 
-### 20.1. Các lớp cần xử lý
+### 20.1. Layers to Handle
 
 ~~~mermaid
 flowchart TD
     HR["HRIS: Leaver effectiveAt"] --> IGA["IGA: Revoke privileged access"]
-    IGA --> IdP["IdP: chặn login và phiên theo policy"]
+    IGA --> IdP["IdP: block logins and sessions per policy"]
     IGA --> PAM["PAM: revoke eligibility/JIT, terminate session"]
-    IGA --> TARGET["Target: gỡ role/key/account/credential"]
+    IGA --> TARGET["Target: remove roles/keys/accounts/credentials"]
     IGA --> SCIM["SCIM/API: deprovision SaaS/cloud"]
     PAM --> REC["Finalize recording + integrity"]
     IdP --> VERIFY["Reconciliation"]
     TARGET --> VERIFY
     SCIM --> VERIFY
     REC --> VERIFY
-    VERIFY --> Q{"Các đường truy cập trong scope đã chặn?"}
-    Q -->|"Chưa"| EX["Exception + owner + escalation"]
-    Q -->|"Đã xác minh"| CLOSE["Audit và close"]
+    VERIFY --> Q{"In-scope access paths blocked?"}
+    Q -->|"Not yet"| EX["Exception + owner + escalation"]
+    Q -->|"Verified"| CLOSE["Audit and close"]
     EX --> VERIFY
 ~~~
 
-### 20.2. Phiên đang hoạt động sau effectiveAt
+### 20.2. Active Sessions After effectiveAt
 
-Giả sử nhà thầu được phép truy cập hệ thống đến 18:00 nhưng phiên SSH bắt đầu lúc 17:55. Nếu PAM chỉ kiểm authorization khi mở kết nối, lúc 18:01 họ có thể vẫn chạy lệnh.
+Suppose a contractor is permitted access until 18:00 yet opens SSH at 17:55. If PAM checks authorization only at connection open, commands may still run at 18:01.
 
-Thiết kế phải xác định:
+Design must address:
 
-- **Grant expiry** có chấm dứt phiên hiện hữu không?
-- PAM có nhận event Leaver kịp thời không?
-- PEP hoặc target có **current-state check** cho hành động nhạy cảm không?
-- SSH tunnel/background process có tồn tại sau khi gateway đóng không?
-- Credential hoặc token đã phát có được thu hồi/rotate đúng phạm vi không?
-- Bản ghi có được finalize và lưu bằng chứng đủ integrity không?
+- Does **grant expiry** terminate existing sessions?
+- Does PAM receive Leaver events promptly?
+- Do PEPs or targets run **current-state checks** on sensitive actions?
+- Do SSH tunnels/background processes survive after gateway closure?
+- Are issued credentials or tokens revoked/rotated within scope?
+- Are recordings finalized with integrity evidence?
 
-**IdP disabled không tự kết thúc mọi PAM session, target session hoặc API token**. Các kênh độc lập cần hành động riêng.
+**IdP disabled does not automatically end all PAM sessions, target sessions, or API tokens.** Independent channels require explicit actions.
 
-### 20.3. Giữ bản ghi của người đã nghỉ
+### 20.3. Retaining Recordings of Departed Staff
 
-Đóng identity hoặc xóa user ở PAM không nên tự xóa recording còn trong thời hạn retention hoặc legal hold. Bản ghi cần được lưu bằng **immutable IDs** và mapping lịch sử để phục vụ điều tra, đồng thời tuân thủ chính sách quyền riêng tư.
+Closing an identity or deleting a PAM user must not auto-delete recordings under active retention or legal hold. Store recordings using **immutable IDs** and historical mappings for investigations while complying with privacy policies.
 
-### 20.4. Nhiều quan hệ việc làm
+### 20.4. Multiple Employment/Contract Relationships
 
-Một người có thể kết thúc hợp đồng A nhưng vẫn còn quan hệ hợp lệ B. Cần thu hồi **target/approval/privileged eligibility gắn với quan hệ A**, không tự giữ hoặc hủy toàn bộ theo email chung. Identity registry và policy phải nêu rõ phạm vi.
+Someone may end contract A while holding valid contract B. Revoke **targets/approvals/privileged eligibility tied to A**, rather than indiscriminately keeping or wiping everything by shared email. Identity registries and policies must enforce scope.
 
-## 21. Tài khoản dịch vụ, automation và ghi nhận hoạt động đặc quyền
+## 21. Service Accounts, Automation, and Recording Privileged Activity
 
-Không phải mọi phiên đặc quyền đều do một người ngồi trước màn hình.
+Not all privileged sessions involve a human sitting in front of a screen.
 
-### 21.1. Non-human identities
+### 21.1. Non-Human Identities
 
-- **CI/CD pipeline:** triển khai software và thay cloud resources.
-- **Service account:** chạy job, ứng dụng hoặc connector.
-- **Managed identity:** nhận quyền gọi cloud APIs.
-- **Database maintenance bot:** chạy scheduled SQL migrations.
-- **Break-glass automation:** thực hiện playbook khôi phục hệ thống.
+- **CI/CD pipelines:** deploy software and alter cloud resources.
+- **Service accounts:** run jobs, applications, or connectors.
+- **Managed identities:** receive rights to call cloud APIs.
+- **Database maintenance bots:** run scheduled SQL migrations.
+- **Break-glass automation:** execute system recovery playbooks.
 
-Với automation, cần ưu tiên **job logs, structured API audit, artifact provenance, identity of workload, owner và quyền cụ thể**, thay vì khẳng định có screen recording.
+For automation, prioritize **job logs, structured API audits, artifact provenance, workload identity, owner, and specific rights**, rather than claiming screen recordings exist.
 
-### 21.2. Chuỗi attribution cho automation
+### 21.2. Attribution Chain for Automation
 
 ~~~text
-Human change requester / approver (nếu có)
+Human change requester / approver (if any)
     -> source commit / change ID
     -> CI/CD pipeline run
     -> workload identity / credential
@@ -770,85 +770,85 @@ Human change requester / approver (nếu có)
     -> evidence record and checksum
 ~~~
 
-Phải phân biệt **người đã approve workflow** và **principal thực thi API**. Người approve không nhất thiết là người trực tiếp phát mọi API call.
+Distinguish **who approved the workflow** from **the principal executing APIs**. The approver did not necessarily fire every individual API call.
 
-### 21.3. Owner Mover hoặc Leaver
+### 21.3. Owner Mover or Leaver
 
-Khi người phụ trách service account nghỉ hoặc đổi vai trò:
+When a service account custodian leaves or changes roles:
 
-1. Gỡ quyền cá nhân trên repo, PAM, vault và cloud.
-2. Bàn giao owner của service account và recording policy.
-3. Rotate/revoke secret hoặc token liên quan người cũ.
-4. Kiểm quyền workload còn phù hợp business purpose.
-5. Không tắt nhầm workload cần thiết cho production.
-6. Đối soát job/API audit và lưu bằng chứng chuyển giao.
+1. Remove personal rights on repos, PAM, vaults, and cloud.
+2. Hand over service account ownership and recording policies.
+3. Rotate/revoke secrets or tokens accessible to the departed custodian.
+4. Check workload rights still align with business purpose.
+5. Avoid accidentally shutting down critical production workloads.
+6. Reconcile job/API audits and store handover evidence.
 
-**Recording của con người không thay thế governance cho service identity.**
+**Human session recording does not replace service identity governance.**
 
-## 22. Live session monitoring và can thiệp
+## 22. Live Session Monitoring and Intervention
 
-Ngoài bản ghi xem lại sau, một số PAM triển khai **live monitoring** để người được ủy quyền quan sát và can thiệp khi phiên đang chạy.
+Beyond post-event playback, some PAM tools deploy **live monitoring** enabling authorized observers to watch and intervene mid-session.
 
-### 22.1. Các loại hành động
+### 22.1. Action Types
 
-| Hành động | Ví dụ | Điều cần bảo vệ |
+| Action | Example | Protections Needed |
 | --- | --- | --- |
-| **Live view** | Security nhìn phiên quản trị viên | Approval, scope và audit người xem |
-| **Keyword/command alert** | Cảnh báo lệnh nguy hiểm | Độ chính xác, xử lý false positives |
-| **Suspend/pause** | Dừng tương tác khi rủi ro | Tránh gây lỗi ứng dụng hoặc dữ liệu |
-| **Terminate** | Ngắt session tại gateway | Xác minh target process/tunnel còn hay không |
-| **Force reauthentication** | Yêu cầu step-up khi hành động nhạy cảm | Không coi MFA là permission |
-| **Escalate incident** | Gửi sự kiện tới SOC/on-call | Đúng owner, dữ liệu tối thiểu |
-| **Require dual control** | Hai người giám sát thao tác nhạy cảm | SoD và audit |
+| **Live view** | Security watches admin session | Approval, scope, and viewer auditing |
+| **Keyword/command alert** | Alerts on dangerous commands | Accuracy, handling false positives |
+| **Suspend/pause** | Freezes interaction on risk | Avoid breaking apps or corrupting data |
+| **Terminate** | Cuts session at gateway | Check if target processes/tunnels survive |
+| **Force reauthentication** | Requires step-up for sensitive actions | Never treat MFA as permission |
+| **Escalate incident** | Sends events to SOC/on-call | Right owner, minimal data |
+| **Require dual control** | Two people supervise sensitive actions | SoD and audit |
 
-### 22.2. Monitoring không phải không thể sai
+### 22.2. Monitoring Is Not Infallible
 
-Một số phát hiện dựa vào pattern lệnh có thể bị bỏ qua bằng script, alias, encoding hoặc API. Chúng cũng có thể báo sai khi người dùng nhập lệnh trong tài liệu thay vì thực thi.
+Pattern-based command detections can be bypassed via scripts, aliases, encoding, or APIs. They can also false-positive when users type commands inside documentation rather than executing them.
 
-**Đừng xây hệ thống bằng một danh sách chuỗi cấm đơn giản rồi xem đó là chặn đặc quyền toàn diện.** Cần kiểm soát quyền ở target, command/role scope và OS/API audit.
+**Never build a system around a simple banned-string list and call it total privilege blocking.** Enforce target rights, command/role scopes, and OS/API audits.
 
-### 22.3. Khi nào can thiệp?
+### 22.3. When to Intervene?
 
-Quy trình nên định nghĩa:
+Procedures should define:
 
-- Mức nguy cơ nào cần alert, suspend hoặc terminate.
-- Ai có quyền ngắt phiên.
-- Cách thông báo và ghi lý do.
-- Cách bảo toàn recording khi ngắt bất thường.
-- Cách xử lý khi thao tác đang ảnh hưởng hệ thống an toàn/tính sẵn sàng.
-- Cách review quyết định can thiệp và cải thiện detection.
+- Risk thresholds triggering alert, suspend, or terminate.
+- Who holds authority to kill sessions.
+- Notification and reason-logging procedures.
+- Preserving recordings during abrupt disconnects.
+- Handling operations impacting system safety/availability.
+- Reviewing interventions to refine detections.
 
-## 23. Điều tra sự cố với session recording
+## 23. Incident Investigation With Session Recordings
 
-Khi một thay đổi production gây mất dịch vụ hoặc nghi ngờ lạm dụng quyền, recording là một phần của **incident evidence**, không phải nguồn duy nhất.
+When a production change causes an outage or privilege abuse is suspected, recordings form part of **incident evidence**, never the sole source.
 
-### 23.1. Quy trình phân tích
+### 23.1. Analysis Workflow
 
-1. **Khoanh vùng incident:** target, thời gian, loại thay đổi và dữ liệu bị ảnh hưởng.
-2. **Tìm actor/phiên:** tra IdP auth, PAM access request, sessionId, target account và target logs.
-3. **Bảo vệ bằng chứng:** đặt retention hold theo thẩm quyền, tránh thay đổi bản gốc, kiểm hash/manifest.
-4. **Kiểm completeness:** bản ghi có đủ đầu-cuối, có missing chunks hoặc recorder outage không?
-5. **Xem replay/transcript:** dùng quyền được duyệt, theo dõi hành động và dấu hiệu bất thường.
-6. **Tương quan target evidence:** OS audit, DB transactions, cloud API, Kubernetes audit, file transfers.
-7. **Xác định tác động:** thay đổi thực tế, quyền đã dùng, dữ liệu đã truy cập/chuyển.
-8. **Đối chiếu policy:** role, JIT approval, target, effectiveAt và SoD lúc thực hiện.
-9. **Ghi kết luận kèm mức chắc chắn:** phân biệt quan sát trực tiếp với suy luận.
-10. **Remediation và follow-up:** revoke credential, sửa bypass, bổ sung detection và kiểm lại.
+1. **Scope the incident:** targets, time window, change type, affected data.
+2. **Find actor/session:** check IdP auth, PAM access requests, sessionId, target accounts, target logs.
+3. **Preserve evidence:** place authorized retention holds, avoid altering originals, check hashes/manifests.
+4. **Check completeness:** is recording end-to-end, or are chunks missing / did recorder crash?
+5. **Review replay/transcript:** with authorized access, trace actions and anomalies.
+6. **Correlate target evidence:** OS audits, DB transactions, cloud APIs, Kubernetes audits, file transfers.
+7. **Determine impact:** actual changes, exercised rights, accessed/transferred data.
+8. **Compare against policy:** roles, JIT approvals, targets, effectiveAt, and SoD at execution time.
+9. **Record conclusions with confidence levels:** distinguish direct observation from inference.
+10. **Remediation and follow-up:** revoke credentials, close bypasses, add detections, re-verify.
 
-### 23.2. Những điều không nên kết luận từ recording đơn độc
+### 23.2. Conclusions Not to Draw From Recording Alone
 
-- “Không thấy trên video” **không chứng minh** một API action không xảy ra.
-- “Video thấy dòng lệnh” **không chứng minh** lệnh đã hoàn tất và commit thành công.
-- “Đăng nhập root” **không xác định chắc chắn người thực** nếu shared credential chưa được liên kết.
-- “Bản ghi có hash hợp lệ” **không chứng minh recorder bao phủ toàn bộ đường truy cập**.
-- “Phiên kết thúc ở gateway” **không chứng minh** background job hoặc token đã được thu hồi.
-- “Có recording” **không đồng nghĩa thao tác được phê duyệt**.
+- “Not seen on video” **does not prove** an API action did not happen.
+- “Command visible on video” **does not prove** it completed and committed successfully.
+- “Logged in as root” **does not identify the real human** without linked shared-credential attribution.
+- “Recording has a valid hash” **does not prove the recorder covered every path**.
+- “Session closed at gateway” **does not prove** background jobs or tokens were revoked.
+- “Recording exists” **does not mean the operation was approved**.
 
-Một kết luận điều tra tốt ghi rõ **bằng chứng nào hỗ trợ điều gì**, giới hạn từng nguồn và các khoảng trống chưa được giải thích.
+Strong investigation reports state **which evidence supports which claim**, limits per source, and unexplained gaps.
 
-## 24. Schema metadata và correlation cho audit
+## 24. Metadata Schema and Audit Correlation
 
-Dữ liệu metadata nên liên kết được với bản ghi và sự kiện quyền mà không cần lưu token/password.
+Metadata must link recordings and permission events without storing tokens/passwords.
 
 ~~~json
 {
@@ -874,9 +874,9 @@ Dữ liệu metadata nên liên kết được với bản ghi và sự kiện q
 }
 ~~~
 
-Đây là **mẫu JSON minh họa**. Không có format bắt buộc chung cho mọi PAM. `integrityVerified=true` chỉ đáng tin khi có quá trình kiểm tra đã được thực hiện thật, không phải boolean người dùng tự đặt.
+This is an **illustrative JSON sample**. No single mandatory format exists across all PAMs. `integrityVerified=true` is trustworthy only after real verification runs, never a user-supplied boolean.
 
-### 24.1. Tách nhiều trạng thái
+### 24.1. Separating Multiple States
 
 ~~~text
 ACCESS_REQUEST: APPROVED
@@ -887,206 +887,206 @@ RECORDING_INTEGRITY: VERIFIED_FOR_AVAILABLE_CHUNKS
 RECONCILIATION: EXCEPTION_OPEN
 ~~~
 
-Dữ liệu trên mô tả một tình huống có thể có: phiên đã đóng nhưng bản ghi thiếu một phần, những phần còn lại vẫn nguyên vẹn. Không nên gộp thành một dòng **SUCCESS** gây hiểu nhầm.
+The data above illustrates a realistic outcome: session closed yet capture missed a portion, while remaining chunks stay intact. Never collapse these into a misleading **SUCCESS** line.
 
-### 24.2. Tiêu chí completeness
+### 24.2. Completeness Criteria
 
-Một chính sách có thể yêu cầu kiểm:
+Policies may require verifying:
 
-- Bản ghi bắt đầu **trước khi** quyền tương tác target được mở.
-- Không có khoảng trống không được giải thích giữa start/end.
-- Mọi segment/chunk được ghi với thứ tự và trạng thái.
-- Dấu hiệu reconnect hoặc child sessions được liên kết.
-- Target connection được kết thúc hoặc có event rõ về tồn dư.
-- Manifest, chữ ký hoặc checksum được xác minh.
-- Bản ghi có thể xem lại theo mức độ được hỗ trợ.
-- Những ngoại lệ được gán owner và remediation deadline.
+- Capture starts **before** interactive target access opens.
+- No unexplained gaps between start and end.
+- All segments/chunks logged with order and status.
+- Reconnects or child sessions linked properly.
+- Target connection terminated or residual status logged.
+- Manifests, signatures, or checksums verified.
+- Recordings replayable to supported fidelity.
+- Exceptions assigned owners and remediation deadlines.
 
-## 25. Phát lại, tìm kiếm và xuất bản ghi an toàn
+## 25. Secure Replay, Search, and Export
 
-Bản ghi có thể được tra theo sessionId, actor, target, thời gian, ticket, lệnh hoặc cảnh báo. Tính năng tìm kiếm giúp điều tra nhưng cũng tăng nguy cơ **truy cập dữ liệu nhạy cảm hàng loạt**.
+Recordings can be searched by sessionId, actor, target, time, ticket, command, or alert. Search accelerates investigations yet raises **mass sensitive-data access** risk.
 
-### 25.1. Quy trình replay
+### 25.1. Replay Flow
 
-1. Investigator có case/ticket và quyền phù hợp.
-2. Hệ thống kiểm RBAC/ABAC theo **target, dữ liệu, tenant, mục đích và thời gian**.
-3. Mở bản ghi đã được bảo vệ, xác minh integrity/completeness.
-4. Ghi audit: người xem, recordingId, mục đích, thời gian, phần đã xem.
-5. Dùng bản redacted nếu phù hợp, chỉ truy cập raw content khi có thẩm quyền.
-6. Nếu export, tạo gói có manifest, watermark hoặc quyền truy cập phù hợp.
-7. Có hạn chia sẻ và retention riêng cho bản copy.
+1. Investigator holds an authorized case/ticket and proper permissions.
+2. System checks RBAC/ABAC by **target, data, tenant, purpose, and time**.
+3. Open protected recording, verifying integrity/completeness.
+4. Audit log: viewer, recordingId, purpose, timestamp, segments viewed.
+5. Use redacted versions where suitable, accessing raw content only with authority.
+6. When exporting, generate packages with manifests, watermarks, or access controls.
+7. Apply sharing expirations and dedicated retention on copies.
 
-### 25.2. Tìm kiếm nội dung nhạy cảm
+### 25.2. Searching Sensitive Content
 
-Một công cụ có thể index transcript SSH để tìm lệnh `useradd` hoặc SQL `GRANT`. Nếu index chứa **full secrets** và cho phép mọi operator tìm kiếm, bản thân search index là một nguồn rò rỉ.
+Tools may index SSH transcripts to search `useradd` or SQL `GRANT`. If indexes store **full secrets** and let any operator search, the search index itself leaks secrets.
 
-Cần giới hạn phạm vi index, tokenization/redaction theo khả năng, phân quyền query và retention. Không bảo đảm search sẽ tìm thấy mọi hành động vì transcript có thể chứa mã hóa hoặc thao tác qua GUI/script.
+Limit index scope, tokenize/redact where feasible, restrict query rights, and manage retention. Do not promise search finds every action because transcripts may hide obfuscation or GUI/script work.
 
-### 25.3. Xuất bằng chứng
+### 25.3. Exporting Evidence
 
-Một export phục vụ điều tra nên có:
+An investigative export should include:
 
-- Recording ID, session ID, target, thời gian.
-- Nội dung/chunk có scope phù hợp.
-- Checksum/digest và manifest.
-- Nguồn xuất, người xuất, thời điểm, case ID.
-- Ghi nhận redaction/processing nếu có.
-- Hướng dẫn lưu trữ/chuyển giao an toàn và thời hạn.
+- Recording ID, session ID, target, timestamps.
+- Properly scoped content/chunks.
+- Checksums/digests and manifest.
+- Export source, exporter, timestamp, case ID.
+- Record of any redaction/processing applied.
+- Secure storage/transfer instructions and expiration.
 
-**Không gửi trực tiếp file video nhạy cảm qua chat/email chung** nếu không có cơ chế bảo vệ được tổ chức chấp thuận.
+**Never send sensitive video files directly over general chat/email** without organization-approved protections.
 
-## 26. Chỉ số vận hành và cảnh báo
+## 26. Operational Metrics and Alerts
 
-| Chỉ số | Ý nghĩa | Điểm cần chú ý |
+| Metric | Meaning | Points to Watch |
 | --- | --- | --- |
-| **Required-session recording coverage** | Tỷ lệ phiên cần ghi có bản ghi hợp lệ | Phải có mẫu số từ session inventory, không chỉ recorder logs |
-| **Complete recording rate** | Tỷ lệ bản ghi có đủ segment theo policy | Khác với số lần tạo recording ID |
-| **Recording start gap** | Khoảng giữa target connect và capture start | Khoảng trống đầu phiên đặc quyền |
-| **Unrecorded privileged access count** | Số phiên/đường vào không có evidence | Phát hiện bypass hoặc thiếu instrumentation |
-| **Recorder health / availability** | Gateway, collector, storage và kiểm replay | Không chỉ kiểm process alive |
-| **Storage backlog / dropped chunks** | Mức dữ liệu đang chờ hoặc bị mất | Khả năng thiếu bản ghi |
-| **Integrity verification failures** | Hash/manifest sai, file hỏng | Ưu tiên điều tra |
-| **Session termination latency** | Từ revoke/JML event tới target session bị chặn | Đo rủi ro Mover/Leaver |
-| **JIT overrun count** | Phiên tiếp tục sau grant expiry | Có thể có target process tồn dư |
-| **Recording review access anomalies** | Download, replay, export bất thường | Dấu hiệu lạm dụng kho evidence |
-| **Retention compliance** | Xóa/giữ đúng thời hạn và legal hold | Tránh lưu vô hạn hoặc xóa sớm |
-| **Critical alert response latency** | Thời gian từ detection tới xử lý | Monitoring không có người phản ứng sẽ yếu |
-| **Attribution completeness** | Tỷ lệ phiên liên kết đúng human/workload owner | Shared account là rủi ro |
-| **Bypass channel findings** | Kênh SSH/RDP/API ngoài PAM được phát hiện | Cần chặn hoặc chứng cứ tương đương |
+| **Required-session recording coverage** | Share of record-required sessions holding valid capture | Denominator must come from session inventory, not just recorder logs |
+| **Complete recording rate** | Share of recordings with full segments per policy | Differs from count of created recording IDs |
+| **Recording start gap** | Delay between target connect and capture start | Blind spot at start of privileged sessions |
+| **Unrecorded privileged access count** | Sessions/paths lacking evidence | Detects bypasses or missing instrumentation |
+| **Recorder health / availability** | Gateway, collector, storage, and replay checks | Not just checking process alive |
+| **Storage backlog / dropped chunks** | Queued or lost data levels | Potential missing captures |
+| **Integrity verification failures** | Mismatched hashes/manifests, corrupt files | High-priority investigation |
+| **Session termination latency** | From revoke/JML event until target session blocked | Measures Mover/Leaver risk |
+| **JIT overrun count** | Sessions continuing past grant expiry | Indicates surviving target processes |
+| **Recording review access anomalies** | Unusual downloads, replays, exports | Signs of evidence-store abuse |
+| **Retention compliance** | Purging/holding on schedule and legal holds | Avoid infinite storage or early deletion |
+| **Critical alert response latency** | Time from detection to response | Monitoring without responders is weak |
+| **Attribution completeness** | Share of sessions linked to real human/workload owners | Shared accounts pose risk |
+| **Bypass channel findings** | Non-PAM SSH/RDP/API channels discovered | Must block or provide equivalent evidence |
 
-### 26.1. Không dùng số giờ video làm KPI duy nhất
+### 26.1. Never Use Video Hours as the Sole KPI
 
-Một tổ chức có thể ghi hàng trăm nghìn giờ video nhưng vẫn còn:
+An enterprise might record hundreds of thousands of video hours while still suffering:
 
-- API cloud không được audit.
-- Direct SSH ngoài gateway.
-- Phiên root dùng shared credential không truy ra actor.
-- Recorder mất 10 phút đầu phiên.
-- Video không được bảo vệ hoặc khó phát lại.
-- Người Leaver giữ token cũ.
+- Unaudited cloud APIs.
+- Direct SSH bypassing gateways.
+- Root sessions using shared credentials without actor attribution.
+- Recorders dropping the first 10 minutes of sessions.
+- Unprotected or unplayable videos.
+- Leavers holding old tokens.
 
-Chất lượng nên đo bằng **coverage, attribution, completeness, integrity, detection, session control và effective access**.
+Measure quality by **coverage, attribution, completeness, integrity, detection, session control, and effective access**.
 
-## 27. Vận hành, troubleshooting và xử lý lỗi
+## 27. Operations, Troubleshooting, and Error Handling
 
-### 27.1. Các dạng sự cố thường gặp
+### 27.1. Common Incident Patterns
 
-| Hiện tượng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible Cause | What to Inspect |
 | --- | --- | --- |
-| PAM có session nhưng không có recording | Chưa start collector, policy route sai, storage lỗi | Session path, health, policy, collector events |
-| Recording chỉ có vài giây | Client disconnect, recorder crash hoặc chunk upload lỗi | Segment timeline, backlog, target logs |
-| SSH transcript thiếu lệnh | Non-PTY, tunnel, alternate shell/channel | SSH mode, channel instrumentation, OS audit |
-| RDP replay đen/trống | Tính năng đồ họa, secure desktop, capture limitation | Product capability, thử nghiệm GUI |
-| Video khó đọc | Resolution/compression quá thấp | Replay fidelity, storage/cost policy |
-| Không liên kết được actor | Shared account, SSO mapping sai | IdentityId, sessionId, approval và target audit |
-| Bản ghi thiếu chữ ký hoặc hash | Finalize lỗi, manifest chưa tạo | Integrity job và storage state |
-| Admin vào được ngoài PAM | Direct network path, credential còn dùng | Firewall, local accounts, key management |
-| Session vẫn còn sau revoke | PAM chỉ gỡ eligibility, target session độc lập | Session terminate, target processes, token TTL |
-| Playback không mở được dù file có | Codec/format/key/role lỗi | Tool compatibility, key management, audit |
-| Legal hold bị xóa nhầm | Retention policy/ACL hoặc workflow sai | Hold registry, deletion logs, permissions |
+| PAM has session without recording | Collector failed to start, misrouted policy, storage error | Session path, health, policy, collector events |
+| Recording lasts only seconds | Client disconnect, recorder crash, chunk upload error | Segment timeline, backlog, target logs |
+| SSH transcript missing commands | Non-PTY, tunnel, alternate shell/channel | SSH mode, channel instrumentation, OS audit |
+| RDP replay black/blank | Graphics features, secure desktop, capture limitation | Product capability, GUI testing |
+| Unreadable video | Resolution/compression too low | Replay fidelity, storage/cost policy |
+| Unable to attribute actor | Shared account, wrong SSO mapping | IdentityId, sessionId, approval, and target audit |
+| Missing signatures or hashes | Finalize failed, manifest ungenerated | Integrity jobs and storage state |
+| Admin enters outside PAM | Direct network path, credentials still valid | Firewalls, local accounts, key management |
+| Session survives after revoke | PAM only removed eligibility, target session independent | Session terminate, target processes, token TTL |
+| Playback fails despite file presence | Codec/format/key/role error | Tool compatibility, key management, audit |
+| Legal hold deleted accidentally | Wrong retention policy/ACL or workflow | Hold registry, deletion logs, permissions |
 
-### 27.2. Các bước xử lý an toàn
+### 27.2. Safe Troubleshooting Steps
 
-1. **Xác định scope:** actor, target, giao thức, thời điểm, sessionId và recordingId.
-2. **Phân loại rủi ro:** có production admin, credential, Leaver hoặc dữ liệu nhạy cảm không?
-3. **Kiểm đường truy cập thật:** gateway/agent/target, có bypass hay không?
-4. **Kiểm collector và storage:** health, bắt đầu, backlog, chunk, finalize.
-5. **Tương quan target logs:** phiên/command/API nào được ghi tại nguồn?
-6. **Kiểm quyền và thời hạn:** approval, JIT, session TTL, JML, credential.
-7. **Bảo toàn bằng chứng:** tránh xóa/cắt bản ghi gốc, mở incident khi cần.
-8. **Khắc phục theo runbook:** cấu hình, quyền, storage hoặc network; không tự mở direct admin access vô thời hạn.
-9. **Test lại:** một phiên mẫu qua đúng protocol và target, replay/verify.
-10. **Đóng exception:** ghi owner, nguyên nhân, phạm vi ảnh hưởng, thời điểm xử lý và xác minh.
+1. **Determine scope:** actor, target, protocol, timestamps, sessionId, and recordingId.
+2. **Classify risk:** production admin, credentials, Leaver, or sensitive data involved?
+3. **Check actual access path:** gateway/agent/target, any bypasses?
+4. **Check collector and storage:** health, startup, backlog, chunks, finalization.
+5. **Correlate target logs:** which sessions/commands/APIs appear at the source?
+6. **Verify permissions and durations:** approvals, JIT, session TTLs, JML, credentials.
+7. **Preserve evidence:** avoid deleting/trimming originals, open incident if needed.
+8. **Remediate per runbook:** config, permissions, storage, or network; never open indefinite direct admin access.
+9. **Re-test:** run a sample session over the exact protocol and target, replay/verify.
+10. **Close exception:** record owner, root cause, impact scope, fix timestamp, and verification.
 
-Không dùng thao tác “restart collector” như câu trả lời đầy đủ nếu vẫn còn **đường SSH trực tiếp không được ghi**.
+Do not treat “restarted collector” as a complete fix if **unrecorded direct SSH paths** still exist.
 
-## 28. Tình huống tổng hợp: quản trị production qua JML
+## 28. Integrated Walkthrough: Production Administration Across JML
 
-Giả sử doanh nghiệp có hệ thống quản trị **production database** qua PAM gateway, nhân viên đăng nhập bằng IdP/SSO và chỉ được cấp JIT sau phê duyệt.
+Assume an enterprise governs **production databases** through a PAM gateway; employees log in via IdP/SSO and receive JIT only after approval.
 
-### 28.1. Joiner: DBA mới
+### 28.1. Joiner: New DBA
 
-**Lan** bắt đầu ngày 01/12/2026:
+**Lan** starts on 2026-12-01:
 
-- HRIS xác nhận quan hệ làm việc và ngày hiệu lực; identity proofing hoàn tất.
-- IdP tạo account, MFA/passkey theo policy.
-- IGA phê duyệt eligibility `DBA_PROD_ELIGIBLE`, không cấp quyền truy cập database liên tục.
-- PAM liên kết Lan với identityId, yêu cầu ticket và approval cho mỗi phiên production.
-- Gateway broker credential, tạo sessionId, kiểm recorder ready rồi mới kết nối DB.
-- Recording lưu transcript, metadata và hash manifest; DB audit ghi lệnh thực thi thực tế.
+- HRIS confirms employment and effective date; identity proofing completes.
+- IdP creates account and MFA/passkey per policy.
+- IGA approves `DBA_PROD_ELIGIBLE`, never granting continuous database access.
+- PAM maps Lan to identityId, requiring tickets and approvals per production session.
+- Gateway brokers credentials, issues sessionId, checks recorder health, then connects to DB.
+- Recording saves transcript, metadata, and hash manifest; DB audit logs actual executed statements.
 
-**Điểm quan trọng:** một recording hợp lệ không thay thế việc chỉ cấp những quyền DBA được duyệt, trong thời hạn hợp lệ.
+**Key point:** a valid recording does not replace granting only approved DBA rights within valid durations.
 
-### 28.2. Mover: sang nhóm phát triển ứng dụng
+### 28.2. Mover: Transfers to Application Development
 
-Ba tháng sau, Lan chuyển sang Application Developer:
+Three months later, Lan becomes an Application Developer:
 
-- HRIS/IGA cập nhật desired role, gỡ `DBA_PROD_ELIGIBLE`.
-- PAM ngăn mở phiên DB mới và đánh giá session DBA đang hoạt động.
-- Nếu còn phiên, PAM terminate hoặc áp policy thu hồi theo rủi ro.
-- Credential/role ở DB và local admin được gỡ/rotate khi cần.
-- Recording đã có được giữ theo retention.
-- Reconciliation xác minh không còn quyền DB và không có active privileged session.
+- HRIS/IGA updates desired roles, removing `DBA_PROD_ELIGIBLE`.
+- PAM blocks new DB sessions and evaluates active DBA sessions.
+- If open sessions exist, PAM terminates or enforces revocation per risk.
+- DB credentials/roles and local admins are removed/rotated as needed.
+- Existing recordings are kept per retention.
+- Reconciliation verifies no DB rights and no active privileged sessions remain.
 
-**Điểm quan trọng:** ghi video Lan thao tác sau Mover là dấu vết, nhưng mục tiêu là **chặn được thao tác đó**.
+**Key point:** video showing Lan acting post-Mover is an audit trace, whereas the goal is **blocking the action**.
 
-### 28.3. Leaver: nhà thầu hết hợp đồng
+### 28.3. Leaver: Contractor Ends Engagement
 
-Nhà thầu **An** được phép làm việc đến 18:00. An mở SSH lúc 17:45 và chạy deployment. 18:00, sự kiện Leaver có hiệu lực:
+Contractor **An** is authorized until 18:00. An opens SSH at 17:45 and runs a deployment. At 18:00, Leaver takes effect:
 
-- IdP chặn xác thực mới.
-- IGA thu hồi JIT và PAM eligibility.
-- PAM chấm dứt phiên SSH theo policy, ghi end reason `LIFECYCLE_REVOKE`.
-- Target audit xác minh kết nối và tiến trình liên quan đã xử lý; secret/key được revoke khi cần.
-- Recorder finalize, lưu bằng chứng; SIEM correlation đến HRIS và ticket.
-- Reconciliation đóng Leaver khi các đường truy cập bắt buộc đã được chặn.
+- IdP blocks new authentication.
+- IGA revokes JIT and PAM eligibility.
+- PAM terminates the SSH session per policy, logging end reason `LIFECYCLE_REVOKE`.
+- Target audit checks connections and related processes; secrets/keys revoked as needed.
+- Recorder finalizes, stores evidence; SIEM correlates to HRIS and tickets.
+- Reconciliation closes Leaver once required access paths are blocked.
 
-Nếu PAM ngắt nhưng một `nohup` job tiếp tục chạy, **target/session/automation checks** cần xử lý riêng. Recording không tự kết thúc tiến trình đã tách khỏi phiên.
+If PAM disconnects while a `nohup` job keeps running, **target/session/automation checks** must handle it separately. Recording does not stop detached processes.
 
-### 28.4. Sự cố recorder giữa phiên
+### 28.4. Recorder Crash Mid-Session
 
-Trong một phiên khôi phục dịch vụ khẩn cấp, collector mất kết nối:
+During an urgent recovery session, the collector loses connection:
 
-- PAM nhận cảnh báo recording health.
-- Chính sách target nhạy cảm yêu cầu dừng thao tác mới hoặc chuyển break-glass đã được chấp thuận.
-- Kho bằng chứng đánh dấu `PARTIAL`, không giả `COMPLETE`.
-- Target native audit/SIEM hỗ trợ điều tra phần thiếu, nhưng không tự được gọi là full recording.
-- Sau sự cố, nhóm vận hành xác minh collector và chạy negative tests.
+- PAM receives a recording health alert.
+- Policy for sensitive targets requires halting new actions or switching to approved break-glass.
+- Evidence store marks `PARTIAL`, never faking `COMPLETE`.
+- Target native audits/SIEM assist investigation for the gap, yet are never labeled a full recording.
+- Post-incident, ops verifies the collector and runs negative tests.
 
-**Điểm quan trọng:** trung thực về evidence gap là điều kiện của kiểm toán đáng tin.
+**Key point:** honesty about evidence gaps is essential for trustworthy audits.
 
-## 29. Ma trận kiểm thử session recording
+## 29. Session Recording Test Matrix
 
-| Ca kiểm thử | Trạng thái giả lập | Kỳ vọng |
+| Test Case | Simulated State | Expected |
 | --- | --- | --- |
-| Joiner chưa tới effectiveAt | Có PAM account, chưa đủ điều kiện | DENY production session |
-| Admin được duyệt đúng target | JIT còn hạn, recorder khỏe | Start, record, finalize, integrity PASS |
-| Sai target | Approval cho server A, vào server B | DENY |
-| Thiếu step-up | Actor có eligibility nhưng assurance thấp | Chặn, yêu cầu xác thực phù hợp |
-| Mover mất role DB | Token cũ còn DBA group | Không mở phiên mới; xử lý phiên hiện tại |
-| Leaver đang SSH | HRIS hết hợp đồng trong phiên | Terminate/revoke theo policy, audit |
-| Recorder lỗi trước khi connect | Không có capture ready | Không mở phiên thường; exception nếu đã duyệt |
-| Recorder chết giữa phiên | Mất chunk hoặc storage unreachable | Thực hiện fail-safe, ghi PARTIAL |
-| Shared account không mapping actor | Có root login nhưng thiếu human ID | Từ chối hoặc exception, không tuyên bố attribution PASS |
-| RDP reconnect | Session ngắt rồi nối lại | Segment mapping đầy đủ, không bỏ mất khoảng trống |
-| SSH port forwarding | Tunnel ngoài TTY | Chặn hoặc kiểm soát/audit riêng |
-| File transfer qua SFTP | Không có shell command | Có file-transfer controls/metadata theo scope |
-| Replay của người không được phép | Reviewer không có quyền tenant/target | DENY replay |
-| Export recording chứa secret | Investigator xin bản thô | Approval/SoD, bảo vệ và audit |
-| Bản ghi bị thay một chunk | Digest không khớp | Integrity FAILURE và alert |
-| Bản ghi hết hạn nhưng legal hold | Deletion job chạy | Không xóa khi hold hợp lệ |
-| Service pipeline dùng API | Không có interactive session | Có workload/API evidence thay vì video giả |
-| Break-glass không có lý do | Actor yêu cầu bypass recorder | DENY hoặc kiểm soát theo policy |
-| PAM proxy bị bypass | SSH trực tiếp target | Chặn mạng hoặc phát hiện/alert |
-| Session kết thúc nhưng target job sống | Background process tồn tại | Detect và remediation theo policy |
+| Joiner before `effectiveAt` | Has PAM account, ineligible | DENY production session |
+| Approved admin, right target | Valid JIT, healthy recorder | Start, record, finalize, integrity PASS |
+| Wrong target | Approved for server A, enters server B | DENY |
+| Missing step-up | Eligible actor, low assurance | Block, require appropriate auth |
+| Mover loses DB role | Old token retains DBA group | Cannot open new session; handle active session |
+| Leaver mid-SSH | HRIS contract expires during session | Terminate/revoke per policy, audit |
+| Recorder broken pre-connect | Capture not ready | Refuse normal session; exception if approved |
+| Recorder dies mid-session | Dropped chunks or unreachable storage | Execute fail-safe, mark PARTIAL |
+| Shared account unmapped | Root login lacks human ID | Deny or exception, never claim attribution PASS |
+| RDP reconnect | Session drops and reconnects | Segments mapped cleanly, no unlogged gaps |
+| SSH port forwarding | Tunnel outside TTY | Block or govern/audit separately |
+| File transfer via SFTP | No shell commands | File-transfer controls/metadata within scope |
+| Unauthorized replay | Reviewer lacks tenant/target rights | DENY replay |
+| Export recording with secrets | Investigator requests raw file | Approval/SoD, protection, and audit |
+| Chunk altered post-capture | Digest mismatch | Integrity FAILURE and alert |
+| Expired recording on legal hold | Deletion job runs | Do not delete under valid hold |
+| Service pipeline calls API | No interactive session | Workload/API evidence instead of fake video |
+| Unjustified break-glass | Actor requests bypassing recorder | DENY or enforce per policy |
+| PAM proxy bypassed | Direct SSH to target | Network block or detection/alert |
+| Session ends while job lives | Background process persists | Detect and remediate per policy |
 
-### 29.1. Kiểm thử âm tính rất quan trọng
+### 29.1. Negative Testing Is Crucial
 
-Một demo chỉ cho thấy **recording có thể phát lại** chưa chứng minh hệ thống kiểm soát privileged access. Nên thử **đường không được phép**, actor sai, target sai, thời hạn hết, token cũ, recorder outage, mất mạng, secret leakage, replay unauthorized và phiên kéo dài sau revoke.
+A demo merely proving **recordings replay** does not prove privileged access control. Test **unauthorized paths**, wrong actors, wrong targets, expired grants, old tokens, recorder outages, network drops, secret leakage, unauthorized replays, and sessions lingering post-revocation.
 
-### 29.2. Test end-to-end
+### 29.2. End-to-End Tests
 
-Kiểm thử hoàn chỉnh nên chứng minh được:
+Complete tests should prove:
 
 ~~~text
 HRIS/IGA state
@@ -1100,92 +1100,92 @@ HRIS/IGA state
    -> Reconciliation + audit
 ~~~
 
-Dữ liệu đầu vào và kết quả cuối phải dùng cùng correlation IDs hoặc mapping tin cậy.
+Inputs and final results must share correlation IDs or reliable mappings.
 
-## 30. Checklist thiết kế và triển khai
+## 30. Design and Deployment Checklist
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| Verification Question | Expected Evidence |
 | --- | --- |
-| Đã phân loại những privileged action/target cần ghi? | Target inventory, risk tier, owner |
-| Có định nghĩa session recording khác audit logging? | Coverage matrix theo protocol |
-| Có kiểm soát đường vào chỉ qua PAM khi cần? | Network/target policies, bypass tests |
-| Có phân biệt human identity và target shared account? | identityId, approval, sessionId mapping |
-| Có kiểm JML status trước và trong phiên? | Policy, revocation signal, tests |
-| Có JIT/JEA, MFA/step-up và approval phù hợp? | Access request, SoD, TTL |
-| Recording khởi tạo trước target connection? | Capture start evidence |
-| Có ghi đúng SSH interactive/non-interactive? | Protocol test cases |
-| Có kiểm SFTP/SCP/tunnel và file transfer? | Specific controls, audit events |
-| RDP GUI có replay đúng/đủ theo scope? | Fidelity/secure desktop tests |
-| Web/cloud/DB/Kubernetes có native audit bổ sung? | Correlated evidence |
-| Có đo trạng thái COMPLETE/PARTIAL/FAILED? | Metadata và integrity jobs |
-| Có hash/manifest và bảo vệ provenance? | Verification and key control |
-| Có quản lý buffer, storage, dropped chunk? | Health telemetry và alert |
-| Có encrypt và tách quyền xem/xóa không? | ACL/RBAC/ABAC, key management |
-| Investigator phải có ticket và audit replay? | Case-scoped access record |
-| Có quản lý secret/PII trong recording không? | Redaction process và quyền raw |
-| Có retention và legal hold theo policy không? | Schedule, deletion/hold audit |
-| Có hành vi khi recording lỗi? | Fail-safe/break-glass runbook |
-| Có điều kiện ngắt phiên khi JIT hết hạn? | Session terminate/capability revoke test |
-| Có kiểm background jobs/tunnels sau disconnect? | Target audit và active session checks |
-| Có xử lý phiên Mover/Leaver còn sống? | Revoke latency và reconciliation |
-| Có owner cho service/workload identity? | Inventory và credential lifecycle |
-| Có tương quan IDP/PAM/target/SCIM logs? | Correlation IDs và SIEM |
-| Có giám sát direct privileged access ngoài PAM? | Endpoint/network alerts |
-| Có quy trình incident evidence preservation? | Chain of custody, review scope |
-| Có KPI coverage, completeness, integrity, bypass? | Dashboard, owner, escalation |
+| Are privileged actions/targets requiring recording classified? | Target inventory, risk tiers, owners |
+| Is session recording distinguished from audit logging? | Protocol coverage matrix |
+| Are access paths restricted to PAM where required? | Network/target policies, bypass tests |
+| Are human identities separated from shared target accounts? | identityId, approval, sessionId mappings |
+| Is JML status checked before and during sessions? | Policies, revocation signals, tests |
+| Are JIT/JEA, MFA/step-up, and approvals enforced? | Access requests, SoD, TTLs |
+| Does recording initialize before target connection? | Capture start evidence |
+| Are interactive/non-interactive SSH modes handled? | Protocol test cases |
+| Are SFTP/SCP/tunnels and file transfers governed? | Specific controls, audit events |
+| Does RDP GUI replay meet scope fidelity? | Fidelity/secure desktop tests |
+| Do web/cloud/DB/Kubernetes have complementary native audits? | Correlated evidence |
+| Are COMPLETE/PARTIAL/FAILED states tracked? | Metadata and integrity jobs |
+| Are hashes/manifests and provenance protected? | Verification and key controls |
+| Are buffers, storage, and dropped chunks monitored? | Health telemetry and alerts |
+| Are recordings encrypted with separated view/delete rights? | ACL/RBAC/ABAC, key management |
+| Do investigators need tickets and replay audits? | Case-scoped access records |
+| Are secrets/PII inside recordings governed? | Redaction process and raw access rights |
+| Are retention and legal holds policy-enforced? | Schedules, deletion/hold audits |
+| Is failure behavior defined when recording fails? | Fail-safe/break-glass runbooks |
+| Are termination rules set when JIT expires? | Session terminate/capability revoke tests |
+| Are background jobs/tunnels checked post-disconnect? | Target audits and active session checks |
+| Are surviving Mover/Leaver sessions handled? | Revoke latency and reconciliation |
+| Do service/workload identities have owners? | Inventory and credential lifecycles |
+| Are IdP/PAM/target/SCIM logs correlated? | Correlation IDs and SIEM |
+| Is direct privileged access outside PAM monitored? | Endpoint/network alerts |
+| Are incident evidence preservation procedures defined? | Chain of custody, review scope |
+| Are coverage, completeness, integrity, and bypass KPIs tracked? | Dashboards, owners, escalations |
 
-## 31. Những nhầm lẫn thường gặp
+## 31. Common Misconceptions
 
-1. **“Có PAM recorder thì mọi hành động đều được ghi.”** Phải kiểm giao thức, đường truy cập, agent/gateway và coverage thực tế.
-2. **“Recording là video của mọi phiên.”** SSH, DB, API và automation có dạng evidence khác nhau.
-3. **“Ghi video đồng nghĩa chặn thao tác trái phép.”** Authorization/PEP phải kiểm và từ chối.
-4. **“Session root xác định chắc người thực.”** Shared account cần liên kết identity và PAM session.
-5. **“Recorder có process running tức ghi đủ.”** Phải kiểm capture start, chunk, finalize và replay.
-6. **“Hash hợp lệ chứng minh đã ghi toàn bộ hoạt động.”** Hash chỉ hỗ trợ phát hiện sửa dữ liệu đã có.
-7. **“RDP video cho thấy lệnh đã commit thành công.”** Cần target/database audit và observed state.
-8. **“Chỉ cần log lệnh SSH là thấy mọi việc script làm.”** Script/API/subprocess có thể có tác dụng ngoài transcript.
-9. **“Tắt IdP là mọi SSH session lập tức chấm dứt.”** PAM/target session và token có vòng đời riêng.
-10. **“JIT hết hạn nghĩa background process tự dừng.”** Cần điều khiển hoặc kiểm tra target.
-11. **“Mọi recording nên lưu vĩnh viễn.”** Phải theo retention, privacy, legal hold và data minimization.
-12. **“Mask password field nghĩa recording không có secret.”** Secret có thể xuất hiện ở stdout, clipboard hoặc màn hình khác.
-13. **“PAM operator luôn có thể xem mọi video.”** Replay là quyền nhạy cảm cần SoD và audit.
-14. **“Đã ghi phiên thì không cần native audit.”** Các nguồn evidence bổ trợ lẫn nhau.
-15. **“Break-glass là truy cập tự do không cần evidence.”** Phải giới hạn, ghi exception và hậu kiểm.
-16. **“Service account không cần audit vì không có người sử dụng.”** Workload cần owner, job provenance và API events.
-17. **“Đóng cửa sổ PAM là mọi kết nối/tunnel đã chết.”** Cần target-level verification.
-18. **“Recording COMPLETE thì việc Leaver đã hoàn tất.”** Phải thu hồi quyền và xác minh không còn đường truy cập.
-19. **“Có video là đủ kết luận ý định người thao tác.”** Bản ghi là dữ liệu quan sát, không tự chứng minh động cơ.
-20. **“Chỉ số giờ video tăng là hệ thống tốt hơn.”** Chất lượng là coverage, attribution, integrity và enforcement.
+1. **“Having a PAM recorder means every action is recorded.”** Verify protocols, paths, agents/gateways, and actual coverage.
+2. **“Recording means video for every session.”** SSH, DB, APIs, and automation yield different evidence formats.
+3. **“Video recording equals blocking unauthorized actions.”** Authorization/PEP must check and deny.
+4. **“A root session proves the human actor.”** Shared accounts need identity and PAM session correlation.
+5. **“Recorder process running means full capture.”** Verify capture start, chunks, finalization, and replay.
+6. **“Valid hashes prove all activity was captured.”** Hashes only help detect tampering of stored data.
+7. **“RDP video proves a command committed.”** Verify target/database audits and observed state.
+8. **“Logging SSH commands shows everything a script did.”** Scripts/APIs/subprocesses cause effects unseen in transcripts.
+9. **“Disabling IdP ends all SSH sessions instantly.”** PAM/target sessions and tokens have separate lifecycles.
+10. **“JIT expiry auto-stops background processes.”** Control or verify at targets.
+11. **“Every recording should be kept forever.”** Follow retention, privacy, legal holds, and data minimization.
+12. **“Masking password fields means zero secrets in recordings.”** Secrets appear in stdout, clipboards, or other screens.
+13. **“PAM operators can always watch all videos.”** Replay is sensitive, needing SoD and auditing.
+14. **“With session recording, native audits aren't needed.”** Evidence sources complement one another.
+15. **“Break-glass means unrestricted access without evidence.”** Bound it, log exceptions, and conduct post-use reviews.
+16. **“Service accounts don't need auditing without humans.”** Workloads need owners, job provenance, and API events.
+17. **“Closing PAM browser kills all connections/tunnels.”** Perform target-level verification.
+18. **“COMPLETE recording means Leaver is finished.”** Revoke rights and verify zero remaining access paths.
+19. **“Video suffices to conclude user intent.”** Recordings are observational data, never proof of motive.
+20. **“More video hours means a better system.”** Quality is coverage, attribution, integrity, and enforcement.
 
-## 32. Câu hỏi tự đánh giá
+## 32. Self-Assessment Questions
 
-1. Session recording khác audit log và session monitoring như thế nào?
-2. Tại sao cần gắn privileged target account với identityId của con người?
-3. Một PAM gateway SSH ghi transcript có nhìn được mọi hoạt động SCP, SFTP và port forwarding không?
-4. RDP screen recording có những giới hạn gì khi phân tích sự cố backend?
-5. Vì sao một cloud API call nên được điều tra cùng native audit, không chỉ video browser?
-6. PEP phải kiểm điều kiện nào trước khi cho mở một phiên đặc quyền JIT?
-7. Nếu grant JIT hết hạn nhưng phiên SSH vẫn đang mở, hệ thống cần làm gì?
-8. Vì sao step-up MFA không thể khôi phục quyền đã bị thu hồi sau Mover?
-9. Hash/manifest giúp chứng minh điều gì và không chứng minh điều gì?
-10. Làm thế nào để kiểm một recording COMPLETE khác với PARTIAL?
-11. Khi recorder lỗi trước khi kết nối target, có nên cho phép không? Những điều kiện nào ảnh hưởng quyết định?
-12. Một quản trị viên có thể bypass PAM bằng những đường nào? Chọn hai biện pháp ngăn chặn.
-13. Vì sao kho recording cần quyền xem/export riêng và audit người xem?
-14. Nếu recording chứa access token, cần làm gì để giảm rủi ro trong lưu trữ và điều tra?
-15. Khi nhân viên Joiner nhận account IdP sớm, vì sao chưa được mở quyền admin?
-16. Một nhân viên Mover đã mất role DBA nhưng đang có phiên RDP: PAM/IGA phải xử lý ra sao?
-17. Vì sao disable IdP trong Leaver không bảo đảm mọi API token và background job đã ngừng?
-18. Làm sao bảo toàn bằng chứng khi cần redaction để chia sẻ ngoài nhóm điều tra?
-19. Thế nào là attribution trong phiên dùng shared account root?
-20. Ghi những trường correlation nào để nối HRIS event, PAM session, target audit và recording?
-21. Khi pipeline CI/CD chạy cloud API, loại evidence nào phù hợp thay vì video tương tác?
-22. Nêu năm KPI quan trọng để đo chất lượng privileged session recording.
-23. Vì sao recorder available không đủ khi không có direct-access bypass detection?
-24. Một log cho thấy `DROP TABLE` được gõ trong terminal: cần chứng cứ nào để xác nhận transaction thực sự xảy ra?
+1. How does session recording differ from audit logs and session monitoring?
+2. Why must privileged target accounts bind to human `identityId`s?
+3. Does an SSH transcript PAM gateway capture all SCP, SFTP, and port forwarding activity?
+4. What limits does RDP screen recording have when analyzing backend incidents?
+5. Why should cloud API calls be investigated with native audits rather than browser video alone?
+6. Which conditions must a PEP check before opening a JIT privileged session?
+7. If a JIT grant expires while an SSH session remains open, what should the system do?
+8. Why cannot step-up MFA restore privileges revoked after Mover?
+9. What do hashes/manifests prove and fail to prove?
+10. How do you verify a `COMPLETE` recording versus a `PARTIAL` one?
+11. If the recorder fails before connecting to a target, should access be allowed? What factors shape that decision?
+12. Through which paths can an admin bypass PAM? Choose two preventive controls.
+13. Why do recording stores need dedicated view/export permissions and viewer audits?
+14. If a recording captures an access token, what mitigates storage and investigative risk?
+15. When a Joiner receives an IdP account early, why must admin rights stay locked?
+16. A Mover lost a DBA role while holding an open RDP session: how should PAM/IGA respond?
+17. Why does disabling IdP on Leaver not guarantee all API tokens and background jobs stopped?
+18. How do you preserve evidence while redacting copies to share outside the investigation team?
+19. What is attribution in a session using a shared `root` account?
+20. Which correlation fields link HRIS events, PAM sessions, target audits, and recordings?
+21. When a CI/CD pipeline calls cloud APIs, what evidence fits instead of interactive video?
+22. Name five key KPIs measuring privileged session recording quality.
+23. Why is recorder availability insufficient without direct-access bypass detection?
+24. Logs show `DROP TABLE` typed in a terminal: what evidence confirms the transaction actually ran?
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Session recording** là kiểm soát **thu thập, bảo vệ và có thể xem lại hoạt động trong các phiên truy cập đặc quyền**. Dữ liệu có thể là **terminal transcript, RDP screen capture, command metadata, database audit hoặc API events**, tùy giao thức và vị trí quan sát. Một bản ghi đáng tin cần **attribution đúng người/workload, sessionId, target, approval, thời gian, completeness, integrity, retention, quyền xem và chain of custody**.
+**Session recording** is the control that **captures, protects, and enables reviewing activities inside privileged access sessions**. Data may include **terminal transcripts, RDP screen captures, command metadata, database audits, or API events**, depending on protocol and observation point. Trustworthy recordings require **accurate human/workload attribution, sessionId, target, approval, timestamps, completeness, integrity, retention, viewing authorization, and chain of custody**.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **HRIS/identity proofing/IGA** xác định người và quyền được duyệt, **IdP/SSO** xác thực, **PAM/JIT/RBAC/ABAC** giới hạn phiên và thao tác, **SCIM/API** cấp hoặc thu hồi tài khoản ở hệ đích, còn **audit/reconciliation** xác minh quyền thực sự còn hay không. **Recording không thay thế authorization, không tự ngắt một phiên còn sống, không tự revoke credential/token và không chứng minh mọi hành động đã được ghi đầy đủ**. Để giảm quyền truy cập tồn dư, hệ thống phải **ngăn bypass, xử lý recorder failure, thu hồi phiên khi Mover/Leaver, bảo vệ bản ghi nhạy cảm và đối chiếu với target logs**. Mục tiêu cuối là **truy cập đặc quyền đúng người, đúng phạm vi, đúng thời điểm – với bằng chứng đủ tin cậy để kiểm tra và điều tra**.
+Across **Joiner–Mover–Leaver**, **HRIS/identity proofing/IGA** determines principals and approved rights, **IdP/SSO** authenticates, **PAM/JIT/RBAC/ABAC** restricts sessions and actions, **SCIM/APIs** provision or revoke target accounts, and **auditing/reconciliation** verifies whether privileges genuinely remain. **Recording does not replace authorization, auto-terminate live sessions, revoke credentials/tokens, or prove all actions were captured.** To curb residual access, systems must **block bypasses, handle recorder failures, terminate sessions on Mover/Leaver, protect sensitive recordings, and reconcile with target logs**. The ultimate goal is **privileged access for the right person, within the right scope, at the right time – backed by trustworthy evidence for verification and investigation**.

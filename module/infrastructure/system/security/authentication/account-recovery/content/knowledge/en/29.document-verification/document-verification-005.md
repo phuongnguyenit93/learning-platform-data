@@ -1,229 +1,229 @@
 # Document mismatch handling
 
-## 1. Không khớp giấy tờ là một vấn đề cần phân loại
+## 1. Document mismatch is a classification problem
 
-Trong luồng khôi phục tài khoản, **document mismatch** là sự không nhất quán giữa thông tin từ giấy tờ được cung cấp và nguồn đang được dùng để đối chiếu. Nguồn đó có thể là hồ sơ định danh đã xác minh trước đây, dữ liệu từ đơn vị phát hành hoặc kết quả của một bước kiểm tra độc lập. Hai chuỗi ký tự khác nhau chưa đủ để kết luận người gửi đang gian lận.
+In account recovery flows, **document mismatch** is an inconsistency between information from a submitted document and the source used for comparison. That source may be a previously verified identity profile, issuer data, or the output of an independent check. Two differing character strings are not enough to conclude the submitter is committing fraud.
 
-Ví dụ, người dùng mất điện thoại chứa MFA và gửi giấy tờ để khôi phục quyền truy cập. Hồ sơ cũ ghi `Nguyễn Thị An`, còn OCR đọc `NGUYEN THI AN`. Đây có thể là khác biệt cách biểu diễn. Nếu ngày sinh trên giấy tờ cũng khác hồ sơ đã xác minh, hệ thống phải xử lý thêm một mâu thuẫn có ý nghĩa định danh; không thể dùng sự giống nhau của tên để bỏ qua.
+For example, a user loses the phone containing their MFA app and submits a document to recover access. The old record says `Nguyễn Thị An`, while OCR reads `NGUYEN THI AN`. That may be a representational difference. If the date of birth on the document also differs from the verified record, the system must handle an identity-meaningful conflict; it cannot use name similarity to overlook it.
 
-Bài học này tập trung vào cách tiếp nhận, phân loại và xử lý các mâu thuẫn đó khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là đưa hồ sơ đến quyết định có căn cứ, đồng thời giữ chặt ranh giới giữa việc kiểm tra giấy tờ và việc cho phép khôi phục tài khoản.
+This lesson focuses on how to ingest, classify, and handle such discrepancies when users lose passwords, MFA, passkeys, or authentication devices. The goal is to bring cases to justified decisions while strictly maintaining the boundary between checking documents and authorizing account recovery.
 
-NIST phân biệt việc xác lập một danh tính duy nhất, kiểm tra bằng chứng và xác minh người trình bằng chứng. Các bước này trả lời những câu hỏi khác nhau. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
+NIST distinguishes establishing a unique identity, validating evidence, and verifying the presenter of evidence. These steps answer different questions. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
 
-Từ đó, khi thiết kế recovery, cần trả lời riêng bốn câu hỏi:
+Accordingly, when designing recovery, four questions must be answered separately:
 
-1. Giấy tờ có được kiểm tra tính xác thực và khả năng sử dụng theo chính sách không?
-2. Các thuộc tính trên giấy tờ có nhất quán với nguồn đối chiếu đáng tin cậy không?
-3. Người đang yêu cầu có thực sự là người gắn với bằng chứng đó không?
-4. Danh tính đã xác minh có liên kết đáng tin cậy với **đúng tài khoản** đang yêu cầu khôi phục không?
+1. Has the document been checked for authenticity and usability per policy?
+2. Are the attributes on the document consistent with a trusted reference source?
+3. Is the requester genuinely the person associated with that evidence?
+4. Does the verified identity have a trusted binding to the **exact target account** requesting recovery?
 
-Một giấy tờ thật của người khác vẫn có thể bị dùng để chiếm tài khoản. Một giấy tờ thật của chính người gửi cũng không chứng minh họ sở hữu một tài khoản bất kỳ có cùng tên.
+Someone else's genuine document can still be used to take over an account. Even a genuine document belonging to the submitter does not prove they own an arbitrary account sharing the same name.
 
-## 2. Chọn đúng nguồn đối chiếu trước khi so khớp
+## 2. Select the right reference source before matching
 
-### 2.1. Hồ sơ tự khai và hồ sơ đã xác minh có giá trị khác nhau
+### 2.1. Self-asserted profiles and verified profiles hold different value
 
-Giả sử tài khoản chỉ yêu cầu email và tên hiển thị khi đăng ký. Người dùng từng đặt tên `An Nguyen` nhưng chưa trải qua bước gắn danh tính ngoài đời với tài khoản.
+Suppose an account only required an email and display name at signup. The user once entered `An Nguyen`, but never underwent a step binding a real-world identity to the account.
 
-Sau này, giấy tờ mang tên `Nguyễn An` không tự tạo ra mối liên kết còn thiếu. Hệ thống không nên coi phép so khớp này là căn cứ duy nhất để thay email, bỏ MFA hoặc đăng ký passkey mới. Cần dùng cơ chế khôi phục đã thiết lập, hoặc một quy trình có khả năng chứng minh mối liên kết với tài khoản. Nếu không có bằng chứng đủ mạnh, yêu cầu có thể chưa được phép tiếp tục.
+Later, a document bearing `Nguyễn An` does not automatically create that missing link. The system should not treat this match as the sole basis to change email, remove MFA, or register a new passkey. An established recovery mechanism or a workflow capable of proving account ownership is needed. Without sufficiently strong evidence, the request may not be eligible to proceed.
 
-Ngược lại, một hồ sơ định danh đã được xác minh và gắn với tài khoản từ trước có thể là nguồn đối chiếu phù hợp. Tuy nhiên, cần biết hồ sơ được xác minh bằng cách nào, khi nào và có thay đổi gần thời điểm sự cố không.
+Conversely, a previously verified identity profile bound to the account can serve as an appropriate reference source. However, the system must know how it was verified, when, and whether it changed near the time of the incident.
 
-| Nguồn dữ liệu | Có thể hỗ trợ điều gì? | Giới hạn cần giữ |
+| Data source | What it can support | Limitations to enforce |
 | --- | --- | --- |
-| Tên hiển thị do người dùng tự nhập | Giải thích cách người dùng gọi mình | Không phải bằng chứng quyền sở hữu tài khoản |
-| Thuộc tính đã được xác minh trước sự cố | Đối chiếu với danh tính từng gắn với tài khoản | Cần xem nguồn gốc, thời điểm và lịch sử thay đổi |
-| Dữ liệu từ đơn vị phát hành hoặc nguồn có thẩm quyền | Hỗ trợ xác thực giấy tờ, kiểm tra thuộc tính | Không tự chứng minh người gửi là chủ tài khoản |
-| Dữ liệu OCR | Trích xuất thuộc tính để xử lý | Có thể đọc sai; không phải kết luận giấy tờ thật |
-| Email, số điện thoại vừa nhập trong yêu cầu | Nhận trao đổi trong phạm vi được cho phép | Chưa phải kênh đã gắn với tài khoản từ trước |
+| User-entered display name | Explains what the user called themselves | Not evidence of account ownership |
+| Pre-incident verified attributes | Compare against identity previously bound to account | Must inspect provenance, timestamp, and change history |
+| Data from issuer or authoritative source | Supports document validation and attribute checks | Does not prove submitter is the account owner |
+| OCR data | Extracts attributes for processing | May misread; not a genuine-document conclusion |
+| Email or phone newly entered in request | Receive communications within permitted scope | Not an established channel previously bound to the account |
 
-### 2.2. Không sửa dữ liệu chuẩn để làm cho hồ sơ “khớp”
+### 2.2. Never alter baseline data to make a profile "match"
 
-Một vòng lặp nguy hiểm:
+A dangerous loop:
 
 ```text
-Người gửi khai ngày sinh mới
-→ hệ thống cập nhật hồ sơ tài khoản
-→ giấy tờ được so với hồ sơ vừa cập nhật
-→ kết luận khớp
+Submitter declares a new date of birth
+→ system updates account profile
+→ document is compared against the just-updated profile
+→ concludes a match
 ```
 
-Ở đây, nguồn đối chiếu đã bị thay bằng chính lời khai cần kiểm tra. Kết quả không còn ý nghĩa xác minh.
+Here, the reference source was replaced by the very claim needing verification. The outcome loses all verification value.
 
-Thiết kế phù hợp hơn là chụp lại phiên bản hồ sơ dùng để đối chiếu khi mở yêu cầu. Giá trị mới được lưu riêng dưới dạng thuộc tính đang được đề nghị xác nhận. Quyết định đối chiếu phải chỉ rõ đã dựa vào phiên bản hồ sơ nào.
+A sounder design snapshots the profile version used for comparison when opening the request. New values are stored separately as attributes pending verification. Matching decisions must specify which profile version they relied upon.
 
-Nếu thông tin tài khoản thay đổi trong lúc xử lý, hệ thống đánh giá tác động và yêu cầu quyết định mới khi cần. Không tự chuyển một kết luận cũ sang dữ liệu mới.
+If account information changes during processing, the system assesses impact and requires a fresh decision when needed. Never silently carry an old conclusion over to new data.
 
-## 3. Phân loại mismatch theo nguyên nhân và mức độ
+## 3. Classify mismatches by cause and severity
 
-Một mã `DOCUMENT_MISMATCH` duy nhất thường không đủ để điều phối. Nó trộn lẫn lỗi ảnh, lỗi trích xuất, thay đổi hợp lệ và mâu thuẫn thực sự.
+A single `DOCUMENT_MISMATCH` code is usually insufficient for orchestration. It mixes image errors, extraction errors, legitimate changes, and genuine conflicts.
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Handling direction |
 | --- | --- | --- |
-| Lỗi thu nhận | Ảnh lóa, cắt mất ngày sinh, thiếu mặt sau | Yêu cầu chụp lại đúng phần cần thiết |
-| Lỗi trích xuất | OCR nhầm `O` với `0`, bỏ dấu tiếng Việt | Đọc lại từ bằng chứng gốc hoặc trích xuất lại |
-| Khác cách biểu diễn | Chữ hoa, khoảng trắng, Unicode tương đương | Chuẩn hóa theo từng trường rồi đánh giá lại |
-| Thay đổi có thể hợp lệ | Đổi họ tên, đổi nơi ở, giấy tờ được cấp lại | Yêu cầu bằng chứng phù hợp cho thay đổi cụ thể |
-| Mâu thuẫn định danh | Ngày sinh khác sau khi đã loại trừ lỗi đọc | Chuyển đánh giá có kiểm soát hoặc dừng theo chính sách |
-| Tính xác thực chưa đạt | Có dấu hiệu chỉnh sửa, kết quả kiểm tra không đáng tin cậy | Dừng nhánh tự động và chuyển xử lý phù hợp |
-| Lỗi kỹ thuật | Nhà cung cấp timeout, callback không hợp lệ, thiếu dữ liệu | Chờ hoặc thử lại có kiểm soát; chưa kết luận người dùng sai |
+| Capture error | Glare on image, cropped date of birth, missing back side | Request retaking the exact needed part |
+| Extraction error | OCR confuses `O` with `0`, drops Vietnamese diacritics | Re-read from original evidence or re-extract |
+| Representational difference | Case, whitespace, Unicode equivalence | Normalize per field and re-evaluate |
+| Potentially valid change | Name change, address change, reissued document | Request appropriate supporting evidence for the specific change |
+| Identity conflict | Different date of birth after ruling out read errors | Route to controlled review or halt per policy |
+| Failed authenticity | Signs of editing, untrusted inspection outcome | Stop automated path and route appropriately |
+| Technical error | Provider timeout, invalid callback, missing payload | Hold or retry under control; do not conclude user fault |
 
-Điểm quan trọng là phân biệt ba trạng thái: **khớp**, **không khớp** và **chưa đủ dữ liệu để biết**. Trường bị thiếu không được biến thành khớp; dịch vụ không trả lời không được biến thành “không phát hiện gian lận”.
+The key is distinguishing three states: **match**, **mismatch**, and **insufficient data to know**. Missing fields must never become matches; non-responsive services must never become "no fraud detected."
 
-Độ tin cậy của OCR cũng khác với độ tin cậy của quyết định. OCR tự tin rằng nó đọc đúng một ngày sinh chỉ có nghĩa hẹp về việc trích xuất. Nó không chứng minh ngày sinh đó thuộc về chủ tài khoản.
+OCR confidence also differs from decision confidence. OCR being confident it read a date of birth only carries narrow extraction meaning. It does not prove that date of birth belongs to the account owner.
 
-### Những trường cần được hiểu trong ngữ cảnh
+### Fields requiring contextual interpretation
 
-- **Họ tên:** thứ tự họ tên, tên pháp lý và tên sử dụng có thể khác nhau. So khớp gần đúng chỉ nên tạo một ứng viên cần xem xét.
-- **Ngày sinh:** chuỗi `03/04/1994` có thể gây nhầm định dạng. Cần biết quy ước của nguồn; không tự đảo ngày và tháng cho đến khi khớp.
-- **Số giấy tờ:** phải so trong cùng loại giấy tờ và phạm vi đơn vị phát hành. Hai số giống nhau ở hai hệ thống cấp số khác nhau chưa chắc chỉ cùng một người.
-- **Ngày hết hạn:** là điều kiện chấp nhận bằng chứng theo chính sách, không phải bằng chứng trực tiếp rằng danh tính khác.
-- **Địa chỉ:** có thể thay đổi theo thời gian. Địa chỉ khác thường cần cách giải thích khác với một mâu thuẫn ngày sinh.
-- **Ảnh chân dung hoặc kết quả đối chiếu khuôn mặt:** lỗi chất lượng và kết quả không xác định cần được phân biệt với bằng chứng rõ về việc không cùng người.
+- **Full name:** name order, legal name, and preferred name may differ. Fuzzy matching should only yield a candidate for review.
+- **Date of birth:** strings like `03/04/1994` can cause format ambiguity. Know the source's convention; do not flip day and month until they happen to match.
+- **Document number:** must be compared within the same document type and issuer scope. Identical numbers across different issuing systems do not necessarily denote the same person.
+- **Expiration date:** a policy condition for accepting evidence, not direct proof that the identity differs.
+- **Address:** can change over time. A differing address usually calls for different interpretation than a date-of-birth conflict.
+- **Portrait photo or face-match outcome:** quality errors and indeterminate results must be separated from clear evidence of different individuals.
 
-## 4. Chuẩn hóa để giảm lỗi, giữ lại thông tin để giải thích
+## 4. Normalize to reduce noise, retain data for explainability
 
-Quy trình chuẩn hóa nên có ba lớp dữ liệu:
-
-```text
-Giá trị gốc từ từng nguồn
-        ↓
-Giá trị đã chuẩn hóa + phiên bản quy tắc
-        ↓
-Kết quả đối chiếu + lý do + phần chưa giải quyết
-```
-
-Không ghi đè giá trị gốc bằng giá trị đã chuẩn hóa. Người xử lý cần có khả năng biết một kết quả khớp đến từ việc bỏ khoảng trắng hay từ một quy tắc làm thay đổi ý nghĩa.
-
-Một số nguyên tắc thiết kế:
-
-1. Chuẩn hóa Unicode về dạng đã chọn và xử lý khoảng trắng theo đặc tính của trường.
-2. Chỉ áp dụng quy tắc hoa/thường hoặc dấu phân cách khi quy tắc đó phù hợp với nguồn dữ liệu.
-3. Với tên người, dạng không dấu có thể dùng để tìm ứng viên; không coi mọi tên trở nên giống nhau sau khi bỏ dấu là cùng danh tính.
-4. Không tự thay `O ↔ 0` hoặc `I ↔ 1` trong số định danh rồi chấp nhận. Khi nghi lỗi OCR, cần kiểm tra lại bằng chứng gốc.
-5. Không bỏ số `0` đầu, cắt bớt tiền tố hay so một phần số giấy tờ nếu chưa có quy tắc rõ ràng cho loại giấy tờ đó.
-6. Không lấy tổng điểm giống nhau để che một mâu thuẫn bắt buộc phải giải quyết.
-
-Ví dụ minh họa:
+Normalization should maintain three data layers:
 
 ```text
-Tên đã xác minh:      Nguyễn Thị An
-Tên OCR:              NGUYEN THI AN
-Ngày sinh đã xác minh: 1994-04-03
-Ngày sinh từ giấy tờ:  1994-04-08
-
-Kết quả:
-- Tên: ứng viên tương đồng, cần đánh giá theo quy tắc.
-- Ngày sinh: mâu thuẫn chưa được giải thích.
-- Hồ sơ: chưa đủ điều kiện chuyển sang quyết định recovery.
+Raw values from each source
+        ↓
+Normalized values + rule version
+        ↓
+Comparison outcome + rationale + unresolved parts
 ```
 
-Nếu hệ thống cộng điểm tên, ảnh và địa chỉ rồi tự duyệt vì vượt ngưỡng, nó có thể vô tình bỏ qua ngày sinh mâu thuẫn. Các điều kiện chặn cần được đánh giá riêng với tín hiệu hỗ trợ.
+Never overwrite raw values with normalized ones. Reviewers must be able to see whether a match resulted from stripping whitespace or from a rule that alters meaning.
 
-## 5. Điều phối hồ sơ bằng trạng thái rõ nghĩa
+Several design principles:
 
-Các trạng thái dưới đây là ví dụ cho hệ thống recovery, không phải trường trạng thái của tài liệu bài học.
+1. Normalize Unicode to a chosen form and handle whitespace per field characteristics.
+2. Apply case or delimiter rules only when appropriate for the data source.
+3. For personal names, diacritic-stripped forms can find candidates; never treat all names that collide after stripping diacritics as the same identity.
+4. Never automatically substitute `O ↔ 0` or `I ↔ 1` in ID numbers and accept the result. When OCR error is suspected, re-verify against original evidence.
+5. Never strip leading `0`s, truncate prefixes, or match partial document numbers without explicit rules for that document type.
+6. Never use an aggregate similarity score to hide a mandatory conflict that must be resolved.
+
+Illustrative example:
+
+```text
+Verified name:          Nguyễn Thị An
+OCR name:               NGUYEN THI AN
+Verified date of birth: 1994-04-03
+Document date of birth: 1994-04-08
+
+Outcome:
+- Name: similarity candidate, evaluate per rules.
+- Date of birth: unresolved conflict.
+- Case: ineligible to proceed to recovery decision.
+```
+
+If a system sums scores for name, photo, and address and auto-approves upon clearing a threshold, it may inadvertently bypass a conflicting date of birth. Blocking conditions must be evaluated separately from supporting signals.
+
+## 5. Orchestrate cases with unambiguous states
+
+The states below are examples for a recovery system, not state fields of the lesson material itself.
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận bằng chứng cho một lần nộp] --> B{Dữ liệu và kết quả kiểm tra dùng được?}
-    B -->|Chưa đủ do ảnh hoặc trích xuất| C[Yêu cầu nộp lại phần cần thiết]
-    B -->|Lỗi kỹ thuật| D[Chờ xử lý kỹ thuật]
-    B -->|Có| E{Có mâu thuẫn cần giải quyết?}
-    E -->|Có thể giải thích bằng bằng chứng bổ sung| F[Chờ bổ sung hoặc kiểm tra thủ công]
-    E -->|Chưa thể giải quyết theo chính sách| G[Đóng hoặc từ chối yêu cầu]
-    E -->|Không còn| H[Đối chiếu bằng chứng đã hoàn tất]
-    F -->|Bổ sung đủ| E
-    H --> I[Đánh giá quyền khôi phục đúng tài khoản]
+    A[Ingest evidence for a submission] --> B{Usable data and inspection results?}
+    B -->|Insufficient due to image or extraction| C[Request resubmission of needed part]
+    B -->|Technical error| D[Hold for technical processing]
+    B -->|Yes| E{Any conflict to resolve?}
+    E -->|Explainable with supplementary evidence| F[Await supplement or manual review]
+    E -->|Unresolvable under policy| G[Close or reject request]
+    E -->|None remaining| H[Evidence reconciliation complete]
+    F -->|Sufficient supplement| E
+    H --> I[Evaluate recovery rights for exact account]
 ```
 
-Có thể dùng các trạng thái nội bộ:
+Internal states might include:
 
-| Trạng thái | Ý nghĩa | Chưa được phép làm |
+| Status | Meaning | Prohibited actions |
 | --- | --- | --- |
-| `NEEDS_RESUBMISSION` | Lần nộp chưa đáp ứng yêu cầu thu nhận | Phát quyền reset |
-| `TECHNICAL_HOLD` | Chưa có kết quả kỹ thuật đáng tin cậy | Coi lỗi kiểm tra là đạt |
-| `NEEDS_RECONCILIATION` | Còn thuộc tính hoặc quan hệ cần giải thích | Sửa hồ sơ gốc để hợp thức hóa |
-| `MANUAL_REVIEW` | Người có thẩm quyền cần xem xét theo quy trình | Bỏ qua bằng chứng chỉ bằng ghi chú hỗ trợ |
-| `EVIDENCE_RECONCILED` | Các mâu thuẫn trong phạm vi kiểm tra đã được giải quyết | Tự động cấp session đăng nhập |
-| `REJECTED` | Yêu cầu không đáp ứng chính sách tại thời điểm quyết định | Tự kết luận người gửi đã gian lận |
+| `NEEDS_RESUBMISSION` | Submission fails capture requirements | Issuing reset permissions |
+| `TECHNICAL_HOLD` | Reliable technical result unavailable | Treating check errors as passes |
+| `NEEDS_RECONCILIATION` | Attributes or relationships still need explanation | Altering baseline profile to force validity |
+| `MANUAL_REVIEW` | Authorized person must review per workflow | Bypassing evidence via support notes alone |
+| `EVIDENCE_RECONCILED` | Conflicts within check scope resolved | Automatically granting login sessions |
+| `REJECTED` | Request fails policy at decision time | Automatically concluding submitter committed fraud |
 
-Tên trạng thái cần phản ánh chính xác kết luận. `EVIDENCE_RECONCILED` không đồng nghĩa đã xác minh người trình giấy tờ, đã chứng minh quyền sở hữu tài khoản hoặc đã cho phép thay MFA.
+State names must accurately reflect conclusions. `EVIDENCE_RECONCILED` does not mean the presenter is verified, account ownership is proven, or MFA changes are authorized.
 
-Nếu có bằng chứng tấn công, quy trình chống gian lận có thể được kích hoạt riêng. Không dùng một lần mismatch đơn lẻ để gắn nhãn vĩnh viễn hoặc khóa tài khoản đang hoạt động của người khác.
+If evidence of an attack exists, anti-fraud workflows can be triggered separately. Do not use a single mismatch to permanently flag or lock someone else's active account.
 
-## 6. Xử lý bổ sung và kiểm tra thủ công có giới hạn
+## 6. Bounded supplementation and manual review
 
-### 6.1. Hỏi đúng thứ đang thiếu
+### 6.1. Ask for exactly what is missing
 
-Thông báo yêu cầu bổ sung phải gắn với một vấn đề cụ thể:
+Prompts requesting supplementary evidence must tie to a specific issue:
 
-> Ảnh hiện tại bị lóa tại vùng thông tin cần kiểm tra. Vui lòng chụp lại mặt trước với đủ bốn góc và ánh sáng đều.
+> The current image has glare over the information area to be checked. Please retake the front side with all four corners visible and even lighting.
 
-Hoặc:
+Or:
 
-> Chúng tôi chưa thể xác nhận thay đổi thông tin trong hồ sơ này. Bạn có thể cung cấp một loại bằng chứng thay đổi được chấp nhận qua kênh tải lên bảo mật.
+> We could not yet confirm the information change in this case. You may provide an accepted form of change evidence through the secure upload channel.
 
-Không yêu cầu hàng loạt giấy tờ “để chắc hơn” khi chưa biết cần chứng minh điều gì. Hai ảnh chụp cùng một giấy tờ cũng không mặc nhiên là hai nguồn độc lập.
+Do not demand batches of documents "just to be safer" before knowing what needs proving. Two photos of the same document also do not constitute two independent sources.
 
-Quy trình cần công bố các loại bằng chứng được chấp nhận, cách xử lý người không có loại giấy tờ thông thường và đường yêu cầu xem xét lại. NIST đề cập việc xác định quy trình xử lý ngoại lệ và sai sót trong hoạt động xác minh danh tính. [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/)
+Workflows must publish accepted evidence types, how users lacking standard documents are handled, and an appeal/review path. NIST addresses defining exception and error-handling procedures in identity proofing activities. [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/)
 
-### 6.2. Người kiểm tra cần xem được nguồn gốc, không chỉ điểm số
+### 6.2. Reviewers must see provenance, not just scores
 
-Màn hình xử lý nên cung cấp đúng dữ liệu cần thiết:
+The review screen should surface the exact needed context:
 
-- Thuộc tính đang mâu thuẫn và nguồn của từng giá trị.
-- Thời điểm xác minh hồ sơ đối chiếu, thời điểm cấp hoặc thay đổi thông tin nếu biết.
-- Kết quả kiểm tra tính xác thực, chất lượng ảnh và lỗi trích xuất.
-- Quan hệ giữa bằng chứng mới, bằng chứng bổ sung và tài khoản.
-- Lịch sử các lần nộp trong cùng yêu cầu cùng lý do quyết định trước đó.
-- Phiên bản chính sách và các điều kiện chưa đạt.
+- Conflicting attributes and provenance of each value.
+- When the reference profile was verified, and issue or change timestamps if known.
+- Authenticity check outcomes, image quality, and extraction errors.
+- Relationship between new evidence, supplementary evidence, and the account.
+- Submission history within the same request and prior decision rationales.
+- Policy version and unmet conditions.
 
-Người kiểm tra phải ghi lý do có cấu trúc và tham chiếu bằng chứng, chẳng hạn `NAME_CHANGE_SUPPORTED` hoặc `DATE_OF_BIRTH_CONFLICT_UNRESOLVED`. Một ghi chú “khách hàng giải thích hợp lý” không thay thế được căn cứ.
+Reviewers must record structured reason codes and evidence references, such as `NAME_CHANGE_SUPPORTED` or `DATE_OF_BIRTH_CONFLICT_UNRESOLVED`. A note saying "customer gave a reasonable explanation" is no substitute for grounded evidence.
 
-Quyền kiểm tra cũng cần giới hạn theo vai trò. Nếu chính sách yêu cầu hai người đối với trường hợp rủi ro cao, một người không được tự đóng cả hai vai trò. Bộ phận hỗ trợ không nên có nút biến hồ sơ thiếu bằng chứng thành session đăng nhập.
+Review permissions also need role scoping. If policy requires two-person control for high-risk cases, one person must not fill both roles. Support staff should not have a button that turns evidence-deficient cases into login sessions.
 
-### 6.3. Có đường xem xét lại nhưng không cho thử vô hạn
+### 6.3. Provide a review path without unlimited retries
 
-Người dùng thật có thể cần nộp lại vì ảnh kém hoặc hồ sơ cũ sai. Cho phép sửa lỗi cần đi kèm ngân sách thử lại, thời hạn hồ sơ và cơ chế xem xét.
+Legitimate users may need to resubmit due to poor photos or outdated profiles. Allowing error correction must accompany retry budgets, case deadlines, and review mechanisms.
 
-Ngân sách nên tính được các lần nộp liên quan trong cùng tài khoản hoặc yêu cầu, thay vì bị đặt lại chỉ bằng việc mở ticket mới. Tuy nhiên, việc hạn chế recovery không nên tự động vô hiệu hóa đăng nhập hợp lệ của chủ tài khoản; kẻ tấn công có thể cố ý tạo nhiều yêu cầu để gây từ chối dịch vụ.
+Budgets should track related submissions across the same account or request rather than resetting simply by opening a new ticket. However, throttling recovery must not automatically disable legitimate logins for the account owner; attackers could intentionally create multiple requests to cause denial of service.
 
-Không hạ tiêu chuẩn bằng chứng chỉ vì người gửi thử nhiều lần, tạo áp lực khẩn cấp hoặc liên hệ nhiều nhân viên hỗ trợ.
+Never lower evidence standards simply because a submitter retries repeatedly, applies urgency pressure, or contacts multiple support agents.
 
-## 7. Gắn kết quả với đúng hồ sơ và đúng lần nộp
+## 7. Bind results to the exact case and submission
 
-Trong hệ thống dùng dịch vụ kiểm tra giấy tờ bên ngoài, mismatch có thể xuất hiện do ghép nhầm dữ liệu, không chỉ do người dùng gửi thông tin khác nhau.
+In systems using external document verification services, mismatches can arise from misbinding data, not just users submitting differing information.
 
-Một kết quả kiểm tra cần được ràng buộc với:
+An inspection result must bind to:
 
 ```text
 recoveryCaseId
-accountRef nội bộ
+internal accountRef
 attemptId
 evidenceVersion
 baselineVersion
 providerRequestId
 policyVersion
-thời điểm xử lý và thời điểm hết hiệu lực
+processing timestamp and expiration timestamp
 ```
 
-Các định danh này là ví dụ thiết kế. Trường nào do nhà cung cấp trả về, trường nào do hệ thống tự ánh xạ phải được xác định rõ. Không nhận `accountRef` tùy ý từ phía trình duyệt rồi tin rằng kết quả thuộc về tài khoản đó.
+These identifiers are design examples. Which fields the provider returns and which the system maps itself must be explicitly defined. Never accept an arbitrary `accountRef` from the browser and trust the result belongs to that account.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- **Callback giả:** xác thực nguồn và tính toàn vẹn theo giao thức tích hợp; không tin kết quả chỉ vì JSON có `passed: true`.
-- **Callback trùng:** xử lý lặp lại có cùng hiệu quả, không phát thêm quyền khôi phục.
-- **Kết quả đến muộn:** không áp vào một lần nộp mới hơn hoặc hồ sơ đã đóng.
-- **Hai lần nộp song song:** mỗi lần có định danh riêng; kết quả của lần trước không được ghi đè lần đang được chọn.
-- **Thay hồ sơ đối chiếu:** kết luận dựa trên phiên bản cũ phải được đánh giá lại trước bước cấp quyền.
-- **Đổi mục tiêu recovery:** kết quả cho một tài khoản hoặc mục đích không được tái sử dụng cho tài khoản khác.
+- **Spoofed callbacks:** authenticate source and integrity per integration protocol; do not trust results merely because JSON contains `passed: true`.
+- **Duplicate callbacks:** handle retries idempotently without issuing duplicate recovery privileges.
+- **Late results:** never apply to a newer submission or a closed case.
+- **Parallel submissions:** each has its own identifier; an earlier submission's result must never overwrite the currently selected one.
+- **Changed baseline profile:** conclusions based on an old version must be re-evaluated before granting privileges.
+- **Changed recovery target:** results for one account or purpose must not be reused for another account.
 
-Đặc biệt, timeout phải dẫn đến trạng thái chưa xác định hoặc chờ kỹ thuật. Cơ chế dự phòng có thể là kênh xử lý khác đã được thiết kế, không phải tự coi kiểm tra đã đạt.
+In particular, timeouts must lead to an indeterminate or technical-hold state. Fallbacks can be another pre-designed workflow channel, never assuming checks passed.
 
-## 8. Mã giả cho quyết định đối chiếu
+## 8. Pseudocode for reconciliation decisions
 
-Ví dụ sau minh họa thứ tự các điều kiện. Đây là mã giả cho lớp quyết định bằng chứng; nó không thực hiện kiểm tra ảnh, xác thực callback hoặc cấp token.
+The following example illustrates condition ordering. This is pseudocode for the evidence decision layer; it does not perform image checks, authenticate callbacks, or issue tokens.
 
 ```text
 function evaluateEvidence(case, attempt, result, baseline, policy):
@@ -272,89 +272,89 @@ function evaluateEvidence(case, attempt, result, baseline, policy):
     return EVIDENCE_RECONCILED
 ```
 
-Việc ghi kết quả cần kiểm tra lại trạng thái và phiên bản hồ sơ trong thao tác cập nhật có kiểm soát đồng thời, chẳng hạn cập nhật có điều kiện theo phiên bản. Nếu hồ sơ thay đổi sau lúc tính toán, kết quả cũ không được ghi như một quyết định hiện hành.
+Writing results must re-check case state and version inside a concurrency-controlled update, such as a version-conditional update. If the case changed after evaluation, stale outcomes must not be written as current decisions.
 
-Lớp cho phép recovery chạy sau đó và có hợp đồng riêng:
-
-```text
-Đối chiếu bằng chứng hoàn tất
-+ xác minh người trình bằng chứng đạt yêu cầu
-+ liên kết với đúng tài khoản đủ tin cậy
-+ mục đích khôi phục được chính sách cho phép
-+ kiểm tra rủi ro và điều kiện hiện hành đạt yêu cầu
-→ mới có thể cấp quyền khôi phục giới hạn
-```
-
-Không cho tầng giao diện gọi trực tiếp một hàm “approve” bằng cách gửi kết quả so khớp tự khai.
-
-## 9. Sau khi giải quyết mismatch, vẫn phải bảo vệ recovery
-
-### 9.1. Quyền được cấp phải đúng mục đích
-
-Quyền đặt lại mật khẩu không tự bao gồm quyền gỡ MFA hoặc đăng ký passkey. Với người mất thiết bị xác thực, việc thiết lập yếu tố mới cần quyết định tương ứng với mức rủi ro của hành động đó.
-
-Nếu dùng token tiếp tục recovery, hệ thống nên ràng buộc token với một hồ sơ, một tài khoản và một mục đích. Token hết hạn hoặc đã dùng không được dùng lại. Việc tiêu thụ token và chuyển trạng thái cần chống tình huống hai yêu cầu cùng thành công.
-
-OWASP khuyến nghị token reset có tính ngẫu nhiên an toàn, thời hạn phù hợp và chỉ dùng một lần; hoàn tất reset không nên tự động đăng nhập người dùng. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
-
-Trong thiết kế minh họa, token có thể chỉ mở một phiên recovery giới hạn. Phiên này chưa cho phép đọc dữ liệu tài khoản, đổi kênh liên hệ tùy ý hoặc thực hiện giao dịch nhạy cảm.
-
-### 9.2. Kênh liên hệ và session cần chính sách riêng
-
-Không chuyển liên kết khôi phục sang email vừa được cung cấp chỉ vì giấy tờ đã khớp. Việc thay kênh liên hệ cũng là một hành động cần chứng minh và kiểm soát.
-
-Khi có thể, gửi thông báo thay đổi bảo mật qua kênh đã được thiết lập từ trước, với nội dung không lộ giấy tờ hoặc thuộc tính đang mâu thuẫn. Thông báo là tín hiệu cảnh báo cho chủ tài khoản; nó không thay thế bằng chứng quyền sở hữu.
-
-Sau khi thực sự hoàn tất recovery, áp dụng chính sách cho session, refresh token, yếu tố xác thực bị mất và phương thức khôi phục cũ. Nếu nghi tài khoản đã bị chiếm, chỉ đổi mật khẩu có thể chưa đủ để loại bỏ quyền truy cập còn tồn tại.
-
-Ngược lại, không thu hồi tất cả session chỉ vì một người bất kỳ mở yêu cầu hoặc gửi giấy tờ không khớp. Cần tránh tạo cách phá phiên đăng nhập của nạn nhân từ bên ngoài.
-
-### 9.3. Giảm khả năng đoán dữ liệu tài khoản
-
-Thông báo cho người chưa được xác minh không nên trả lại giá trị chuẩn:
+The recovery-authorization layer runs afterward with its own contract:
 
 ```text
-Không phù hợp:
-“Ngày sinh đúng trên tài khoản là 03/04/1994.”
-
-Phù hợp hơn:
-“Chúng tôi chưa thể xác nhận một số thông tin của yêu cầu này.
-Bạn có thể tiếp tục qua phương án kiểm tra được cung cấp.”
+Evidence reconciliation complete
++ presenter verification satisfied
++ sufficiently trusted binding to exact account
++ recovery purpose permitted by policy
++ risk checks and current conditions satisfied
+→ only then may scoped recovery privileges be issued
 ```
 
-Với lỗi chất lượng, có thể hướng dẫn cụ thể cách chụp lại. Với dữ liệu bí mật của tài khoản, không biến phản hồi thành công cụ thử từng giá trị để suy ra thông tin gốc.
+Never let the UI layer call an "approve" endpoint directly by sending self-declared matching outcomes.
 
-## 10. Ba tình huống xuyên suốt
+## 9. After resolving a mismatch, recovery still needs protection
 
-### Tình huống A — OCR đọc nhầm số
+### 9.1. Granted permissions must match the exact purpose
 
-Người dùng mất điện thoại chứa ứng dụng MFA. Ảnh giấy tờ có số bị lóa; OCR đọc một ký tự thành `O` thay vì `0`.
+Permission to reset a password does not imply permission to remove MFA or register passkeys. For users who lost an authentication device, setting up a new factor requires a decision commensurate with that action's risk.
 
-**Xử lý:** đánh dấu phần trích xuất chưa đáng tin cậy, yêu cầu ảnh rõ hơn hoặc kiểm tra lại theo phương án được phép. Giữ cả kết quả cũ và kết quả mới theo từng lần nộp. Không sửa số tự động cho khớp.
+If a continuation token is used for recovery, bind it to one case, one account, and one purpose. Expired or spent tokens must not be reused. Token consumption and state transitions must prevent race conditions where two requests succeed simultaneously.
 
-**Điểm kết thúc:** nếu dữ liệu được trích xuất lại đúng và các điều kiện khác đạt, hoàn tất đối chiếu bằng chứng. Quyết định thay MFA tiếp tục được đánh giá riêng.
+OWASP recommends reset tokens with secure randomness, appropriate expiration, and single use; completing a reset should not automatically log the user in. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-### Tình huống B — Tên pháp lý thay đổi
+In the illustrative design, the token may open only a restricted recovery session. This session does not yet allow reading account data, arbitrarily changing contact channels, or executing sensitive transactions.
 
-Hồ sơ đã xác minh trước đây mang tên cũ. Giấy tờ mới mang tên mới, còn một số thuộc tính khác nhất quán.
+### 9.2. Contact channels and sessions require dedicated policies
 
-**Xử lý:** xác định chính xác thay đổi cần chứng minh; tiếp nhận loại bằng chứng thay đổi được chính sách chấp nhận qua kênh bảo mật. Người kiểm tra xem nguồn gốc, tính xác thực và quan hệ giữa hai tên, thay vì coi lời giải thích trong ticket là đủ.
+Do not switch recovery binding to a newly supplied email simply because a document matched. Changing contact channels is also an action requiring proof and control.
 
-**Điểm kết thúc:** ghi nhận lý do giải quyết mâu thuẫn và các phiên bản bằng chứng. Việc sửa tên trong hồ sơ chính thức tuân theo quy trình cập nhật riêng; không âm thầm sửa để phép đối chiếu thành công.
+When possible, send security-change notifications through pre-established channels without leaking documents or conflicting attributes. Notifications serve as alerts to the account owner; they do not replace proof of ownership.
 
-### Tình huống C — Giấy tờ thật, liên kết tài khoản không đạt
+Once recovery actually completes, enforce policies for existing sessions, refresh tokens, lost authentication factors, and old recovery methods. If account takeover is suspected, changing the password alone may not remove lingering access.
 
-Người gửi có giấy tờ thật mang tên giống tên hiển thị của tài khoản. Tài khoản chưa từng gắn danh tính pháp lý; người gửi cũng không có phương thức khôi phục đã thiết lập.
+Conversely, do not revoke all sessions simply because someone opened a request or submitted a mismatched document. Avoid creating an external vector to disrupt a victim's active login sessions.
 
-**Xử lý:** ghi nhận giới hạn của bằng chứng. Không lấy việc tên giống nhau để kết luận họ sở hữu tài khoản. Chuyển sang phương án có thể chứng minh quyền khôi phục nếu dịch vụ đã thiết kế phương án đó.
+### 9.3. Reduce account-data guessing
 
-**Điểm kết thúc:** nếu chưa có căn cứ đủ mạnh, giữ hoặc từ chối yêu cầu theo chính sách và cung cấp đường xem xét phù hợp. Hệ thống không phát quyền reset chỉ để làm cho ticket được đóng thành công.
+Responses to unverified requesters should not echo baseline values:
 
-## 11. Dữ liệu nhạy cảm và dấu vết quyết định
+```text
+Inappropriate:
+"The correct date of birth on this account is 03/04/1994."
 
-Bằng chứng định danh có thể gây hại lớn nếu bị lộ. Quy trình mismatch cần thu thập vừa đủ để giải quyết vấn đề và giới hạn việc sử dụng đúng mục đích.
+Better:
+"We could not confirm some details for this request.
+You can continue through the provided verification option."
+```
 
-Một bản ghi quyết định có thể gồm:
+For quality errors, give specific guidance on how to retake photos. For secret account data, never turn responses into an oracle to probe values and infer original records.
+
+## 10. Three end-to-end scenarios
+
+### Scenario A — OCR misreads a digit
+
+A user loses the phone containing their MFA app. The document image has glare over the number; OCR reads a character as `O` instead of `0`.
+
+**Handling:** mark the extraction unreliable, request a clearer image, or re-inspect via an authorized method. Retain both old and new results per submission. Do not auto-correct numbers to force a match.
+
+**Outcome:** if data re-extracts accurately and other conditions pass, complete evidence reconciliation. The MFA replacement decision continues to be evaluated separately.
+
+### Scenario B — Legal name change
+
+A previously verified profile bears an old name. The new document bears a new name, while other attributes remain consistent.
+
+**Handling:** identify the exact change needing proof; accept policy-permitted change evidence through a secure channel. Reviewers inspect provenance, authenticity, and the link between both names rather than treating a ticket explanation as sufficient.
+
+**Outcome:** record conflict-resolution rationale and evidence versions. Updating the name on the official profile follows a separate update workflow; never silently mutate it so matching succeeds.
+
+### Scenario C — Genuine document, failed account binding
+
+The submitter presents a genuine document matching the account's display name. The account never bound a legal identity; the submitter also has no established recovery method.
+
+**Handling:** record the limitation of the evidence. Do not use a matching name to conclude account ownership. Transition to a method capable of proving recovery rights if the service has designed one.
+
+**Outcome:** without sufficiently strong grounds, hold or reject the request per policy and offer an appropriate review path. The system does not issue reset rights just to close a ticket successfully.
+
+## 11. Sensitive data and decision trails
+
+Identity evidence can cause severe harm if exposed. Mismatch workflows must collect just enough to resolve the issue and restrict usage to the intended purpose.
+
+A decision record might contain:
 
 ```text
 caseRef
@@ -364,27 +364,27 @@ baselineVersion
 decision
 reasonCodes
 policyVersion
-reviewerRef nếu có
+reviewerRef if applicable
 decidedAt
 ```
 
-Tham chiếu nội bộ vẫn cần kiểm soát truy cập. Không đặt nguyên số giấy tờ, ngày sinh, ảnh chân dung hoặc token recovery vào log ứng dụng, email thông thường hay nội dung ticket có phạm vi người xem quá rộng.
+Internal references still require access controls. Do not put raw document numbers, dates of birth, portrait photos, or recovery tokens into application logs, regular emails, or tickets with overly broad visibility.
 
-Ảnh và tài liệu bổ sung nên được lưu trong kho riêng có kiểm soát quyền truy cập và thời hạn lưu giữ theo chính sách áp dụng. Liên kết truy cập cần giới hạn thời gian và người được dùng. Không sao chép bằng chứng sang nhiều hệ thống chỉ để thuận tiện xử lý.
+Images and supplementary documents should live in separate storage with access controls and retention limits per applicable policy. Access links must be time- and actor-restricted. Do not replicate evidence across multiple systems merely for processing convenience.
 
-Dấu vết quyết định phải đủ để giải thích: ai đã quyết định, trên bằng chứng nào, theo quy tắc nào và đã giải quyết mâu thuẫn gì. Giữ dấu vết không có nghĩa phải giữ vĩnh viễn mọi bản sao giấy tờ.
+The decision trail must suffice to explain: who decided, based on what evidence, under which rules, and what conflict was resolved. Retaining an audit trail does not mean keeping every document copy forever.
 
-## 12. Những câu hỏi thiết kế cần trả lời được
+## 12. Design questions to answer
 
-Trước khi dùng kết quả đối chiếu trong recovery, nhóm phát triển cần giải thích rõ:
+Before using comparison results in recovery, the engineering team needs clear answers to:
 
-- Nguồn nào là hồ sơ đối chiếu đáng tin cậy, và nguồn nào chỉ là lời khai?
-- Thuộc tính nào được chuẩn hóa, theo quy tắc và phiên bản nào?
-- Trường hợp thiếu dữ liệu, lỗi kỹ thuật và mâu thuẫn thật được phân biệt ra sao?
-- Khi nào cần nộp lại, khi nào cần bằng chứng bổ sung, khi nào phải dừng?
-- Người xử lý thủ công có quyền gì và phải ghi căn cứ nào?
-- Kết quả có bị dùng nhầm cho tài khoản, lần nộp hoặc phiên bản hồ sơ khác không?
-- Điều kiện nào còn phải đạt sau `EVIDENCE_RECONCILED` trước khi cấp quyền khôi phục?
-- Người dùng thật có đường sửa lỗi hoặc yêu cầu xem xét mà không làm hạ tiêu chuẩn bảo vệ tài khoản không?
+- Which source is a trusted reference profile, and which is merely an assertion?
+- Which attributes are normalized, under which rules and versions?
+- How are missing data, technical errors, and real conflicts distinguished?
+- When is resubmission needed, when is supplementary evidence needed, and when must the flow stop?
+- What authority do manual reviewers hold, and what grounds must they record?
+- Can results be misapplied to another account, submission, or profile version?
+- Which conditions still must pass after `EVIDENCE_RECONCILED` before granting recovery privileges?
+- Do legitimate users have a path to fix errors or request review without lowering account-protection standards?
 
-Một quy trình xử lý mismatch hiệu quả cần giải thích được sự khác biệt, bảo toàn căn cứ đối chiếu và chỉ chuyển sang khôi phục khi mối liên kết giữa người yêu cầu, danh tính và tài khoản đã đạt điều kiện của dịch vụ.
+An effective mismatch-handling workflow explains discrepancies, preserves matching grounds, and only proceeds to recovery once the link among requester, identity, and account satisfies the service's conditions.

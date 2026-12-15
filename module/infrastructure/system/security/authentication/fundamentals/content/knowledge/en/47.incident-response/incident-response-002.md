@@ -1,112 +1,112 @@
-# Sự cố chiếm tài khoản — Ứng phó khi attacker kiểm soát danh tính người dùng
+# Account takeover incident — Responding when an attacker controls a user identity
 
-Một nhân viên nhận email giả mạo trang đăng nhập và nhập password vào website do attacker kiểm soát. Vài phút sau, identity provider ghi nhận đăng nhập thành công từ thiết bị chưa từng thấy. Attacker đăng ký thêm một phương thức MFA, tạo refresh token mới, thay recovery email và bắt đầu tải dữ liệu từ ứng dụng nội bộ. Bộ phận hỗ trợ nhận được thông báo rằng người dùng không thể đăng nhập, nhưng session của attacker vẫn hoạt động. Nếu đội ứng phó chỉ reset password, attacker có thể tiếp tục truy cập bằng refresh token, passkey hoặc API key vừa tạo.
+An employee receives an email spoofing the login page and enters their password into an attacker-controlled website. Minutes later, the identity provider records a successful login from a previously unseen device. The attacker registers an additional MFA method, creates a new refresh token, changes the recovery email, and begins downloading data from an internal application. Support receives a report that the user cannot sign in, yet the attacker's session remains active. If responders only reset the password, the attacker can continue accessing the account using the newly created refresh token, passkey, or API key.
 
-**Sự cố chiếm tài khoản (account takeover — ATO)** xảy ra khi một đối tượng không được phép giành hoặc duy trì quyền kiểm soát một account hợp lệ. Attacker có thể sử dụng password bị đánh cắp, phishing, MFA fatigue, session cookie, refresh token, passkey enrollment bị lạm dụng, recovery flow hoặc quyền của một workload. Hậu quả có thể bao gồm đọc/sửa dữ liệu, gian lận, tạo persistence, chiếm các account liên kết hoặc dùng danh tính bị chiếm để tấn công hệ thống khác.
+An **account takeover (ATO) incident** occurs when an unauthorized party gains or maintains control over a legitimate account. An attacker may use a stolen password, phishing, MFA fatigue, a session cookie, a refresh token, abused passkey enrollment, a recovery flow, or a workload's permissions. Consequences can include reading or modifying data, fraud, establishing persistence, compromising linked accounts, or using the hijacked identity to attack other systems.
 
-Ứng phó ATO là quá trình có phối hợp giữa security operations, identity team, application owner, IT/help desk, legal/privacy và người phụ trách nghiệp vụ. Cần xác nhận sự cố, bảo toàn bằng chứng, giới hạn quyền attacker, thu hồi mọi credential/session liên quan, khôi phục quyền kiểm soát cho đúng chủ thể và xác minh không còn persistence. Reset password là một biện pháp trong chuỗi xử lý, không phải toàn bộ quy trình.
+ATO response is a coordinated process across security operations, the identity team, application owners, IT/help desk, legal/privacy, and business owners. It requires confirming the incident, preserving evidence, restricting attacker access, revoking all related credentials and sessions, restoring control to the rightful owner, and verifying no persistence remains. Resetting the password is one step in the response chain, not the entire procedure.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này kết nối credential, password, MFA, passkey, certificate, token, session, federation và account recovery với incident response. Người học sẽ biết cách phân loại mức độ, dựng timeline, xác định actor/subject, containment theo rủi ro, revoke token/session/factor, kiểm tra API key và workload credential, khôi phục account an toàn, đánh giá phạm vi dữ liệu bị truy cập và cải thiện kiểm soát sau sự cố.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, federation, and account recovery with incident response. Learners will know how to classify severity, build a timeline, distinguish actors and subjects, contain based on risk, revoke tokens/sessions/factors, inspect API keys and workload credentials, securely recover accounts, assess accessed data scope, and improve post-incident controls.
 
-## 1. Nhận diện sự cố chiếm tài khoản
+## 1. Identifying an Account Takeover Incident
 
-Không phải mọi đăng nhập bất thường đều là ATO. Một user có thể đổi thiết bị, đi công tác, dùng VPN hoặc nhập sai password. Sự cố được nghi ngờ khi có bằng chứng cho thấy credential hoặc session bị sử dụng ngoài ý muốn của chủ account, hoặc các thay đổi bảo mật được thực hiện bởi actor không được ủy quyền.
+Not every unusual login is an ATO. A user may switch devices, travel for work, use a VPN, or mistype a password. An incident is suspected when there is evidence that credentials or sessions are being used outside the account owner's intent, or when security changes are made by an unauthorized actor.
 
-### 1.1. Dấu hiệu thường gặp
+### 1.1. Common Indicators
 
-- Login thành công sau một đợt password spraying hoặc credential stuffing.
-- MFA push bị từ chối nhiều lần rồi bất ngờ được approve.
-- Người dùng báo không đăng nhập được hoặc nhận thông báo login/reset không yêu cầu.
-- Session hoặc refresh token xuất hiện từ thiết bị/network không phù hợp.
-- Recovery email/phone, MFA factor hoặc passkey bị thêm/xóa ngoài quy trình.
-- Password, API key, OAuth consent hoặc application password bị thay đổi bất thường.
-- Một account tạo API key, token, app password hoặc credential mới có quyền rộng.
-- Một phiên đã logout hoặc bị revoke vẫn tiếp tục gọi API.
-- Email forwarding rule, mailbox delegate, OAuth app consent hoặc recovery setting bị thay đổi.
-- Tài khoản đặc quyền thực hiện hành động nhạy cảm ngoài change window.
-- Một account dormant đột nhiên truy cập dữ liệu lớn hoặc endpoint quản trị.
+- Login success following a password spraying or credential stuffing campaign.
+- MFA push prompts rejected multiple times and then unexpectedly approved.
+- User reports being unable to sign in or receiving unsolicited login/reset notifications.
+- Session or refresh token appears from an incongruous device or network.
+- Recovery email/phone, MFA factor, or passkey added or removed outside normal workflows.
+- Password, API key, OAuth consent, or application password modified anomalously.
+- An account creates a new API key, token, app password, or credential with broad privileges.
+- A logged-out or revoked session continues calling APIs.
+- Email forwarding rules, mailbox delegates, OAuth app consents, or recovery settings modified.
+- Privileged account performs sensitive actions outside a change window.
+- A dormant account suddenly accesses large data volumes or administrative endpoints.
 
-### 1.2. Nguồn phát hiện
+### 1.2. Detection Sources
 
-| Nguồn | Tín hiệu |
+| Source | Signal |
 | --- | --- |
 | Identity provider | Login risk, password failure burst, MFA challenge, factor enrollment |
-| Session/token service | Concurrent session, refresh token reuse, session rotation, revocation |
-| Endpoint/MDM | Malware, device compliance giảm, browser extension hoặc process bất thường |
-| Email/collaboration | Phishing report, inbox rule, OAuth consent, forwarding/delegation change |
-| API gateway/application | Principal, audience, scope, route, export và privilege change |
-| Help desk/recovery | Password reset, recovery contact change, support-assisted unlock |
-| Fraud/business system | Payment change, beneficiary change, order/export bất thường |
-| User report | Login notification, MFA prompt không yêu cầu, dữ liệu bị thay đổi |
+| Session/token service | Concurrent sessions, refresh token reuse, session rotation, revocation |
+| Endpoint/MDM | Malware, degraded device compliance, unusual browser extension or process |
+| Email/collaboration | Phishing report, inbox rules, OAuth consent, forwarding/delegation changes |
+| API gateway/application | Principal, audience, scope, route, exports, and privilege changes |
+| Help desk/recovery | Password resets, recovery contact changes, support-assisted unlocks |
+| Fraud/business system | Payment changes, beneficiary changes, anomalous orders/exports |
+| User report | Login notification, unsolicited MFA prompt, modified data |
 
-Một tín hiệu đơn lẻ có thể chưa đủ. Correlate login, MFA, session, recovery, privilege và hành động dữ liệu theo principal, device, request và thời gian.
+A single signal may not be sufficient. Correlate login, MFA, session, recovery, privilege, and data actions by principal, device, request, and time.
 
-### 1.3. Phân biệt exposure, suspicious authentication và confirmed ATO
+### 1.3. Distinguishing Exposure, Suspicious Authentication, and Confirmed ATO
 
-- **Credential exposure:** password, token hoặc private key có khả năng bị lộ nhưng chưa có bằng chứng đã bị sử dụng.
-- **Suspicious authentication:** có login hoặc challenge bất thường cần xác minh.
-- **Suspected ATO:** có dấu hiệu account bị điều khiển bởi actor khác.
-- **Confirmed ATO:** bằng chứng đủ cho thấy actor không được phép đã kiểm soát account hoặc thực hiện hành động trái phép.
+- **Credential exposure:** password, token, or private key is likely exposed, with no evidence of use yet.
+- **Suspicious authentication:** anomalous login or challenge requiring verification.
+- **Suspected ATO:** indicators suggest the account is controlled by another actor.
+- **Confirmed ATO:** sufficient evidence shows an unauthorized actor controlled the account or performed unauthorized actions.
 
-Phân loại có thể thay đổi khi có thêm bằng chứng. Không trì hoãn containment cần thiết chỉ vì chưa xác định được danh tính attacker; đồng thời không kết luận user có hành vi sai trái chỉ dựa trên log thể hiện account của họ.
+Classification may change as new evidence emerges. Do not delay necessary containment merely because the attacker's identity has not been determined; at the same time, do not conclude user misconduct solely because logs show their account.
 
-## 2. Mục tiêu và nguyên tắc ứng phó
+## 2. Response Objectives and Principles
 
-Ứng phó ATO cần đạt các mục tiêu theo thứ tự ưu tiên:
+ATO response must achieve objectives in priority order:
 
-1. Bảo vệ người dùng và ngăn thiệt hại đang diễn ra.
-2. Ngăn attacker tiếp tục sử dụng account, session, token, factor và credential đã tạo.
-3. Bảo toàn bằng chứng có thể phục vụ điều tra.
-4. Xác định phạm vi account, thiết bị, ứng dụng, tenant và dữ liệu bị ảnh hưởng.
-5. Khôi phục danh tính và quyền truy cập cho đúng chủ thể.
-6. Loại bỏ persistence và nguyên nhân gốc.
-7. Xác minh hệ thống an toàn trước khi đóng sự cố.
-8. Cải thiện detection, recovery và control để giảm khả năng tái diễn.
+1. Protect users and stop ongoing harm.
+2. Prevent the attacker from continuing to use created accounts, sessions, tokens, factors, and credentials.
+3. Preserve evidence that can support investigation.
+4. Determine the scope of affected accounts, devices, applications, tenants, and data.
+5. Restore identity and access to the rightful owner.
+6. Remove persistence and root causes.
+7. Verify the system is safe before closing the incident.
+8. Improve detection, recovery, and controls to reduce recurrence likelihood.
 
-### 2.1. Nguyên tắc thực thi
+### 2.1. Execution Principles
 
-- **Contain first when harm is ongoing:** nếu attacker đang export dữ liệu hoặc thực hiện giao dịch, giới hạn hành động ngay trong khi điều tra tiếp tục.
-- **Preserve evidence:** ghi lại timeline, event reference và quyết định trước khi thay đổi state nếu điều đó không làm tăng thiệt hại.
-- **Revoke comprehensively:** xử lý mọi credential/session liên quan, không chỉ password.
-- **Verify the rightful owner:** dùng quy trình identity proofing/recovery tin cậy trước khi cấp lại quyền.
-- **Least privilege:** chỉ khôi phục quyền cần thiết, không tự động cấp lại mọi role cũ nếu cần review.
-- **Communicate safely:** liên hệ người dùng qua kênh đã biết, không dùng email/phone vừa bị thay đổi trong sự cố làm kênh xác minh duy nhất.
-- **Record decisions:** mỗi containment, exception, restore và override phải có actor, reason, time và approval.
+- **Contain first when harm is ongoing:** if an attacker is exporting data or executing transactions, restrict actions immediately while investigation continues.
+- **Preserve evidence:** record the timeline, event references, and decisions before changing state if doing so does not increase harm.
+- **Revoke comprehensively:** address all related credentials/sessions, not just the password.
+- **Verify the rightful owner:** use trusted identity proofing/recovery workflows before restoring access.
+- **Least privilege:** restore only necessary permissions; do not automatically reinstate all prior roles if review is needed.
+- **Communicate safely:** contact the user over a known channel; do not use an email/phone modified during the incident as the sole verification channel.
+- **Record decisions:** every containment, exception, restore, and override must record actor, reason, time, and approval.
 
-Nếu chỉ tập trung giữ dịch vụ luôn hoạt động, attacker có thể tiếp tục dùng session và credential. Nếu khóa đồng loạt mọi account hoặc revoke toàn bộ credential của tổ chức theo một tín hiệu yếu, tổ chức có thể tự gây outage lớn. Hành động phải dựa trên bằng chứng, blast radius, mức độ nhạy cảm và khả năng rollback.
+If the focus is solely on keeping the service up, the attacker may continue using sessions and credentials. If all accounts or all organizational credentials are locked simultaneously on a weak signal, the organization can trigger a major self-inflicted outage. Actions must be grounded in evidence, blast radius, sensitivity, and rollback capability.
 
-## 3. Vai trò và chỉ huy sự cố
+## 3. Roles and Incident Command
 
-ATO thường vượt phạm vi một nhóm. Cần xác định Incident Commander (IC) và người chịu trách nhiệm từng luồng.
+ATO often spans more than one team. Identify an Incident Commander (IC) and owners for each workstream.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident Commander | Điều phối, severity, ưu tiên, quyết định và cập nhật trạng thái |
-| Identity/IdP owner | Login, MFA, passkey, federation, recovery, session và token revocation |
-| Security analyst/IR | Triage, evidence, timeline, scope và threat hunting |
-| Endpoint/IT | Cô lập thiết bị, kiểm tra malware, reimage và device trust |
-| Application/data owner | Chặn API/action, đánh giá dữ liệu và khôi phục nghiệp vụ |
-| Help desk/account recovery | Xác minh chủ thể qua quy trình an toàn, hỗ trợ reset |
-| Legal/privacy | Đánh giá nghĩa vụ thông báo, bảo toàn evidence và xử lý dữ liệu cá nhân |
-| Communications | Thông báo người dùng, khách hàng, đối tác và lãnh đạo |
-| Fraud/finance | Chặn giao dịch, payment destination và tổn thất tài chính |
+| Incident Commander | Coordination, severity, priorities, decisions, and status updates |
+| Identity/IdP owner | Login, MFA, passkeys, federation, recovery, session and token revocation |
+| Security analyst/IR | Triage, evidence, timeline, scope, and threat hunting |
+| Endpoint/IT | Device isolation, malware inspection, reimaging, and device trust |
+| Application/data owner | Blocking APIs/actions, data assessment, and business recovery |
+| Help desk/account recovery | Owner verification through secure procedures, reset assistance |
+| Legal/privacy | Notification obligations, evidence preservation, and personal data handling |
+| Communications | Notifying users, customers, partners, and leadership |
+| Fraud/finance | Blocking transactions, payment destinations, and financial loss |
 
-Một người có thể đảm nhiệm nhiều vai trò ở tổ chức nhỏ, nhưng quyền phê duyệt và quyền thực thi thao tác đặc quyền nên được tách khi có thể. Người bị nghi liên quan tới sự cố không nên tự phê duyệt việc khôi phục quyền của chính mình.
+One person may cover multiple roles in small organizations, but approval authority and privileged execution should be separated where possible. Someone suspected of involvement in the incident must not self-approve restoration of their own access.
 
 ### 3.1. Severity
 
-Đánh giá severity theo loại account, quyền, bằng chứng, phạm vi, tác động, trạng thái attacker và khả năng lan rộng.
+Assess severity by account type, privileges, evidence, scope, impact, attacker status, and lateral spread potential.
 
-| Mức | Ví dụ | Nhịp phản ứng |
+| Level | Example | Response Cadence |
 | --- | --- | --- |
-| Critical | Privileged account bị chiếm, attacker đang truy cập dữ liệu/điều khiển hệ thống | Kích hoạt IR ngay, containment khẩn cấp và chỉ huy tập trung |
-| High | ATO được xác nhận, session/token còn hoạt động hoặc có dữ liệu nhạy cảm | Revoke/contain ngay, điều tra và khôi phục ưu tiên |
-| Medium | Có dấu hiệu takeover nhưng chưa thấy hành động trái phép | Step-up/temporary restriction, xác minh nhanh và theo dõi |
-| Low | Credential exposure hoặc anomaly chưa có bằng chứng sử dụng | Bảo vệ credential, kiểm tra log và theo dõi theo policy |
+| Critical | Privileged account compromised, attacker actively accessing data or controlling systems | Activate IR immediately, emergency containment, and centralized command |
+| High | Confirmed ATO, active session/token, or sensitive data involved | Revoke/contain immediately, priority investigation and recovery |
+| Medium | Indicators of takeover with no unauthorized actions seen yet | Step-up/temporary restrictions, rapid verification, and monitoring |
+| Low | Credential exposure or anomaly without evidence of use | Protect credentials, check logs, and monitor per policy |
 
-Severity là quyết định vận hành, không phải nhãn cố định. Nâng mức khi có bằng chứng mới hoặc giảm mức sau khi containment và scope đã được xác minh.
+Severity is an operational decision, not a static label. Escalate when new evidence emerges, or downgrade after containment and scope are verified.
 
-## 4. Quy trình ứng phó end-to-end
+## 4. End-to-End Response Process
 
 ~~~mermaid
 flowchart TD
@@ -122,417 +122,417 @@ flowchart TD
     J --> K[Close, notify and lessons learned]
 ~~~
 
-Các bước có thể chạy song song khi cần. Ví dụ, containment session có thể diễn ra ngay trong khi analyst bảo toàn audit event; không chờ hoàn tất toàn bộ timeline nếu attacker đang gây thiệt hại.
+Steps may run in parallel when needed. For instance, session containment can happen immediately while an analyst preserves audit events; do not wait for a complete timeline if the attacker is causing active damage.
 
-## 5. Triage và xác nhận ban đầu
+## 5. Triage and Initial Validation
 
-Mục tiêu triage là hiểu alert có đáng tin, account nào bị ảnh hưởng và liệu hành động trái phép còn diễn ra.
+The goal of triage is to understand whether the alert is credible, which accounts are affected, and whether unauthorized activity is still ongoing.
 
-### 5.1. Thông tin cần thu thập
+### 5.1. Information to Collect
 
-- Principal/account reference và tenant.
-- Thời điểm phát hiện, event time và ingest time.
+- Principal/account reference and tenant.
+- Detection time, event time, and ingest time.
 - Authentication method: password, passkey, MFA, certificate, federation.
-- Device, browser, app, OS và posture.
-- Source network, ASN, proxy/VPN context và độ tin cậy.
-- Session ID/reference, token family, client ID, audience và scope.
-- Các lần login failure/success, challenge/approval và recovery event.
-- Thay đổi password, factor, recovery contact, linked identity và role.
-- Hành động sau login: API call, export, mailbox rule, payment change.
-- Người dùng có xác nhận hành động hay không qua kênh đáng tin cậy.
+- Device, browser, app, OS, and posture.
+- Source network, ASN, proxy/VPN context, and trust level.
+- Session ID/reference, token family, client ID, audience, and scope.
+- Login failures/successes, challenges/approvals, and recovery events.
+- Changes to password, factors, recovery contacts, linked identities, and roles.
+- Post-login actions: API calls, exports, mailbox rules, payment changes.
+- Whether the user confirmed the activity through a trusted channel.
 
-Không thu thập raw password, OTP, recovery code, access token, refresh token, session cookie hoặc private key để điều tra. Dùng event ID, credential reference, token family reference và audit query.
+Do not collect raw passwords, OTPs, recovery codes, access tokens, refresh tokens, session cookies, or private keys for investigation. Use event IDs, credential references, token family references, and audit queries.
 
-### 5.2. Kiểm tra khả năng hợp lệ
+### 5.2. Checking Legitimacy
 
-Trước khi kết luận, xem xét:
+Before concluding, consider:
 
-- User vừa đổi thiết bị, browser, mạng hoặc đi công tác?
-- Có VPN/corporate egress/NAT làm thay đổi địa chỉ nguồn?
-- Có deployment, migration, test hoặc support action đã được phê duyệt?
-- Client có retry refresh token do network timeout hoặc race condition?
-- IdP hoặc log pipeline có sự cố làm timestamp/outcome sai?
-- Có shared workstation hoặc kiosk được phép sử dụng?
+- Did the user just change devices, browsers, networks, or travel?
+- Is there a VPN, corporate egress, or NAT changing the source address?
+- Was there an approved deployment, migration, test, or support action?
+- Did the client retry a refresh token due to a network timeout or race condition?
+- Did the IdP or log pipeline have an issue skewing timestamps or outcomes?
+- Is there an authorized shared workstation or kiosk in use?
 
-Những yếu tố này giúp tránh false positive nhưng không được dùng để bỏ qua dấu hiệu rõ như MFA prompt không yêu cầu, recovery contact bị thay hoặc export dữ liệu trái phép.
+These checks help avoid false positives, but must not be used to dismiss clear indicators like unsolicited MFA prompts, altered recovery contacts, or unauthorized data exports.
 
-### 5.3. Xác minh với chủ account
+### 5.3. Verifying with the Account Owner
 
-Liên hệ qua kênh đã đăng ký và được biết là đáng tin trước sự cố, ví dụ số help desk nội bộ hoặc quy trình xác minh đã thiết lập. Không yêu cầu user gửi password, OTP, recovery code hoặc token cho analyst. Hỏi về:
+Contact the user through a pre-registered channel known to be trustworthy before the incident, such as an internal help desk number or an established verification workflow. Never ask the user to send passwords, OTPs, recovery codes, or tokens to an analyst. Ask about:
 
-- Login/device/notification mà họ không nhận ra.
-- MFA prompt họ không khởi tạo.
-- Email, phone, factor hoặc passkey vừa bị thay đổi.
-- File, message, payment hoặc setting bất thường.
-- Link/email/QR hoặc cuộc gọi họ đã tương tác.
+- Logins, devices, or notifications they do not recognize.
+- MFA prompts they did not initiate.
+- Email, phone, factors, or passkeys recently changed.
+- Unusual files, messages, payments, or settings.
+- Links, emails, QR codes, or phone calls they interacted with.
 
-User không nhận ra một sự kiện là tín hiệu quan trọng, nhưng không tự nó chứng minh attacker đã truy cập dữ liệu. Cần kết hợp log phía server.
+A user not recognizing an event is a strong signal, but does not by itself prove data was accessed. Combine with server-side logs.
 
-## 6. Bảo toàn bằng chứng trước và trong containment
+## 6. Preserving Evidence Before and During Containment
 
-Khi có thể thực hiện an toàn, ghi lại evidence trước khi thay đổi account state. Không trì hoãn containment khẩn cấp để chụp mọi log.
+When safe to do so, capture evidence before changing account state. Do not delay urgent containment just to capture every log.
 
-### 6.1. Evidence checklist
+### 6.1. Evidence Checklist
 
 - Identity provider sign-in/audit events.
-- MFA, passkey và recovery events.
-- Session/token issuance, refresh, reuse và revocation records.
-- API gateway, application và database audit.
-- Email/collaboration sign-in, forwarding, OAuth consent và delegate changes.
-- Endpoint/EDR/MDM telemetry và device inventory.
-- Secret manager, KMS, PKI và workload identity audit.
-- Change ticket, deployment record và support case.
-- User report, phishing email/header, URL/domain và thời điểm tương tác.
-- Alert ID, rule version, query, time range và analyst notes.
+- MFA, passkey, and recovery events.
+- Session/token issuance, refresh, reuse, and revocation records.
+- API gateway, application, and database audits.
+- Email/collaboration sign-ins, forwarding, OAuth consents, and delegate changes.
+- Endpoint/EDR/MDM telemetry and device inventory.
+- Secret manager, KMS, PKI, and workload identity audits.
+- Change tickets, deployment records, and support cases.
+- User reports, phishing emails/headers, URLs/domains, and interaction timestamps.
+- Alert ID, rule version, queries, time ranges, and analyst notes.
 
-### 6.2. Chain of custody
+### 6.2. Chain of Custody
 
-1. Lưu bản export read-only hoặc snapshot theo quy trình.
-2. Ghi nguồn, người thu thập, thời điểm, query và phạm vi.
-3. Tạo hash của artifact export khi phù hợp.
-4. Giữ audit trail của người truy cập, sao chép và chuyển giao.
-5. Lưu trong storage được kiểm soát, phân quyền và retention.
-6. Phân biệt dữ kiện, suy luận và giả thuyết.
+1. Save read-only exports or snapshots per procedure.
+2. Record the source, collector, timestamp, query, and scope.
+3. Generate hashes of exported artifacts where appropriate.
+4. Maintain an audit trail of who accesses, copies, and transfers evidence.
+5. Store in controlled storage with permissions and retention.
+6. Distinguish facts, inferences, and hypotheses.
 
-Không chỉnh sửa bản gốc để làm sạch dữ liệu. Có thể tạo bản đã redact cho chia sẻ, giữ bản gốc theo quy trình evidence.
+Do not alter original records to scrub data. Create redacted copies for sharing while retaining originals per evidence procedures.
 
-## 7. Containment: ngăn attacker tiếp tục truy cập
+## 7. Containment: Preventing Continued Attacker Access
 
-Containment phải bao phủ account, session, token, factor, recovery, device, application và credential downstream. Chọn hành động theo rủi ro và khả năng gây gián đoạn.
+Containment must cover accounts, sessions, tokens, factors, recovery, devices, applications, and downstream credentials. Select actions based on risk and disruption potential.
 
-### 7.1. Account và session
+### 7.1. Accounts and Sessions
 
-- Đánh dấu account compromised hoặc tạm disable theo policy.
-- Revoke toàn bộ session liên quan, gồm browser, mobile, remembered device và federated session nếu hỗ trợ.
-- Invalidate session cookie phía server; không chỉ xóa cookie trên một browser.
-- Revoke refresh token family và token exchange grant liên quan.
-- Buộc reauthentication cho các session khác nếu không thể xác định session an toàn.
-- Chặn các action nhạy cảm hoặc giảm scope tạm thời trong lúc điều tra.
-- Kiểm tra session vẫn hoạt động ở downstream app sau revocation.
+- Mark the account compromised or temporarily disable it per policy.
+- Revoke all related sessions, including browser, mobile, remembered devices, and federated sessions if supported.
+- Invalidate session cookies server-side; do not merely clear cookies in one browser.
+- Revoke related refresh token families and token exchange grants.
+- Force reauthentication for remaining sessions if safe sessions cannot be isolated.
+- Block sensitive actions or temporarily reduce scope during investigation.
+- Verify whether sessions remain active in downstream apps after revocation.
 
-Một access token JWT đã phát hành có thể tiếp tục hợp lệ đến thời điểm exp nếu resource server xác minh offline và không có denylist/introspection. Cần hiểu revocation propagation của từng hệ thống; nếu cần containment tức thời, có thể disable principal, revoke refresh token, invalidate session, chặn ở gateway hoặc áp policy deny theo subject/token family.
+An already-issued JWT access token may remain valid until `exp` if resource servers validate offline without a denylist or introspection. Understand each system's revocation propagation; if immediate containment is needed, disable the principal, revoke refresh tokens, invalidate sessions, block at the gateway, or apply a deny policy by subject/token family.
 
-### 7.2. Password và credential tĩnh
+### 7.2. Passwords and Static Credentials
 
-- Reset password qua quy trình recovery đã xác minh chủ thể.
-- Revoke application password, legacy password, API key hoặc client secret nếu có khả năng bị lộ.
-- Kiểm tra password reset email, recovery contact và email account liên kết.
-- Không yêu cầu user đổi password qua link không xác minh hoặc gửi password cho support.
-- Nếu password reuse có khả năng, khuyến nghị thay đổi ở các dịch vụ khác qua kênh riêng và không thu thập password dùng lại.
+- Reset the password through an owner-verified recovery flow.
+- Revoke application passwords, legacy passwords, API keys, or client secrets if potentially exposed.
+- Inspect password reset emails, recovery contacts, and linked email accounts.
+- Do not ask users to change passwords via unverified links or send passwords to support.
+- If password reuse is possible, advise changing passwords on other services via a separate channel and do not collect reused passwords.
 
-Reset password không tự thu hồi mọi session, OAuth grant, API key hoặc app password. Mỗi loại credential cần xử lý theo lifecycle riêng.
+Resetting a password does not automatically revoke all sessions, OAuth grants, API keys, or app passwords. Each credential type must be handled according to its own lifecycle.
 
-### 7.3. MFA và passkey
+### 7.3. MFA and Passkeys
 
-- Kiểm tra factor nào được thêm/xóa/reset trong khoảng thời gian sự cố.
-- Thu hồi factor do attacker thêm.
-- Revoke recovery code đã phát hành trước hoặc trong sự cố.
-- Yêu cầu re-enroll MFA/passkey qua quy trình identity proofing tin cậy.
-- Kiểm tra thiết bị authenticator, sync account và cloud account liên quan nếu threat model bao gồm.
-- Ưu tiên phương thức chống phishing như passkey/WebAuthn hoặc security key phù hợp.
-- Kiểm tra MFA fatigue, push approval và support-assisted reset.
+- Check which factors were added, removed, or reset during the incident window.
+- Revoke attacker-added factors.
+- Revoke recovery codes issued before or during the incident.
+- Require MFA/passkey re-enrollment through a trusted identity-proofing workflow.
+- Check authenticator devices, sync accounts, and related cloud accounts if in scope of the threat model.
+- Prefer phishing-resistant methods such as passkeys/WebAuthn or appropriate security keys.
+- Investigate MFA fatigue, push approvals, and support-assisted resets.
 
-Không xóa mọi factor hợp lệ trước khi xác minh user có phương thức phục hồi an toàn; có thể làm chủ account bị khóa hoàn toàn. Với privileged account, dùng quy trình break-glass/recovery có dual control.
+Do not delete all legitimate factors before verifying the user has a safe recovery method; doing so can lock out the rightful owner completely. For privileged accounts, use break-glass/recovery procedures with dual control.
 
-### 7.4. Recovery contact và linked identity
+### 7.4. Recovery Contacts and Linked Identities
 
-- Kiểm tra email/phone recovery có bị thay đổi.
-- Khôi phục contact về giá trị đã xác minh trước sự cố nếu đúng chủ thể.
-- Thu hồi recovery token, reset link và pending recovery transaction.
-- Kiểm tra federated identity link, external IdP, social login và account merge.
-- Revoke OAuth app consent hoặc delegated grant không được phép.
-- Kiểm tra mailbox forwarding, inbox rule, delegate và recovery email access.
+- Check whether recovery emails or phones were changed.
+- Restore contacts to pre-incident verified values once rightful ownership is established.
+- Revoke recovery tokens, reset links, and pending recovery transactions.
+- Check federated identity links, external IdPs, social logins, and account merges.
+- Revoke unauthorized OAuth app consents or delegated grants.
+- Check mailbox forwarding, inbox rules, delegates, and recovery email access.
 
-Nếu mailbox chính bị chiếm, dùng chính mailbox đó để gửi recovery link sẽ trao quyền lại cho attacker. Chọn kênh xác minh độc lập theo policy.
+If the primary mailbox is compromised, sending a recovery link to that same mailbox hands control back to the attacker. Choose an independent verification channel per policy.
 
-### 7.5. Device và workload
+### 7.5. Devices and Workloads
 
-- Cô lập endpoint có dấu hiệu malware/session theft.
-- Revoke device trust/certificate hoặc remove managed device enrollment khi có bằng chứng.
-- Chặn token/credential từ workload bị compromise.
-- Rotate secret/API key/certificate mà workload có thể đã đọc.
-- Isolate pod/VM hoặc pipeline runner; giữ image/log/evidence cần thiết.
-- Kiểm tra workload identity, service account, secret manager access và KMS usage.
+- Isolate endpoints showing signs of malware or session theft.
+- Revoke device trust/certificates or remove managed device enrollment when evidenced.
+- Block tokens/credentials originating from a compromised workload.
+- Rotate secrets/API keys/certificates that the workload may have read.
+- Isolate pods/VMs or pipeline runners; retain required images/logs/evidence.
+- Inspect workload identities, service accounts, secret manager access, and KMS usage.
 
-### 7.6. Containment matrix
+### 7.6. Containment Matrix
 
-| Dấu hiệu | Hành động ưu tiên | Kiểm tra sau containment |
+| Indicator | Priority Action | Post-Containment Check |
 | --- | --- | --- |
-| Password bị lộ, chưa thấy session lạ | Reset qua recovery tin cậy, kiểm tra login/session | Password cũ không dùng được; session cũ theo policy đã revoke |
-| Refresh token reuse được xác nhận | Revoke token family và session liên quan | Refresh cũ bị từ chối ở authorization server |
-| MFA factor lạ được thêm | Disable/revoke factor lạ, step-up/recovery | Chỉ factor đã xác minh còn active |
-| Passkey không nhận ra | Revoke credential reference, kiểm tra device/account sync | Credential lạ không xác thực được |
-| API key bị lạm dụng | Disable/rotate key, giới hạn client/scope | Key cũ bị upstream từ chối |
-| Certificate private key có thể bị lộ | Revoke certificate, rotate key và trust mapping | Certificate cũ không còn được chấp nhận |
-| Admin account bị chiếm | Disable hoặc restrict, revoke sessions/tokens, dual-control recovery | Không còn privileged session hoặc grant lạ |
-| Email account bị chiếm | Contain mailbox, rule/delegate/OAuth grants và recovery path | Không còn forwarding/delegation trái phép |
+| Exposed password, no anomalous session seen | Reset via trusted recovery, check logins/sessions | Old password fails; old sessions revoked per policy |
+| Confirmed refresh token reuse | Revoke token family and related sessions | Old refresh token rejected at authorization server |
+| Unfamiliar MFA factor added | Disable/revoke unfamiliar factor, step-up/recovery | Only verified factors remain active |
+| Unrecognized passkey | Revoke credential reference, inspect device/sync account | Unfamiliar credential cannot authenticate |
+| Abused API key | Disable/rotate key, restrict client/scope | Old key rejected upstream |
+| Potentially exposed certificate private key | Revoke certificate, rotate key and trust mapping | Old certificate no longer accepted |
+| Compromised admin account | Disable or restrict, revoke sessions/tokens, dual-control recovery | No remaining privileged sessions or unfamiliar grants |
+| Compromised email account | Contain mailbox, rules/delegates/OAuth grants, and recovery path | No remaining unauthorized forwarding/delegation |
 
-## 8. Thu hồi token, session và federation grant
+## 8. Revoking Tokens, Sessions, and Federation Grants
 
-Token là một trong những nơi dễ bị bỏ sót sau password reset.
+Tokens are one of the most commonly overlooked persistence paths after a password reset.
 
-### 8.1. Access token và refresh token
+### 8.1. Access Tokens and Refresh Tokens
 
-- Xác định issuer, client, subject, audience, scope và token family.
-- Revoke refresh token/grant ở authorization server.
-- Invalidate server-side session và refresh state.
-- Kiểm tra opaque token introspection và cache.
-- Với JWT offline validation, dùng denylist/subject disable hoặc gateway policy nếu cần chặn trước expiry.
-- Kiểm tra token exchange đã tạo token downstream hay chưa.
-- Xác nhận resource server/gateway nhận revocation trong SLA.
+- Identify issuer, client, subject, audience, scope, and token family.
+- Revoke refresh tokens/grants at the authorization server.
+- Invalidate server-side sessions and refresh state.
+- Check opaque token introspection and caches.
+- For offline-validated JWTs, use a denylist/subject disablement or gateway policy if blocking before expiry is required.
+- Check whether token exchange created downstream tokens.
+- Confirm resource servers/gateways receive revocation within SLA.
 
-Không ghi raw token vào ticket hoặc chat. Dùng token family reference, jti đã xử lý an toàn hoặc issuance event ID.
+Do not record raw tokens in tickets or chat. Use token family references, safely processed `jti` values, or issuance event IDs.
 
-### 8.2. OAuth consent và federated session
+### 8.2. OAuth Consent and Federated Sessions
 
-Attacker có thể duy trì quyền qua OAuth application grant, refresh token hoặc federated session:
+Attackers may maintain access via OAuth application grants, refresh tokens, or federated sessions:
 
-- Liệt kê grant/consent được tạo hoặc thay đổi trong cửa sổ sự cố.
-- Kiểm tra client ID, publisher/owner, scope và thời điểm cấp.
-- Revoke grant không được phép.
-- Kiểm tra IdP session và upstream/downstream session.
-- Xác minh account linking không gắn nhầm subject.
-- Kiểm tra SAML/OIDC federation mapping và trust policy nếu account liên quan.
+- List grants/consents created or modified during the incident window.
+- Inspect client ID, publisher/owner, scope, and grant timestamp.
+- Revoke unauthorized grants.
+- Inspect the IdP session and upstream/downstream sessions.
+- Verify account linking has not bound the wrong subject.
+- Inspect SAML/OIDC federation mappings and trust policies if the account is federated.
 
-Logout khỏi một ứng dụng không nhất thiết logout khỏi IdP hoặc mọi ứng dụng federated. Cần xác minh từng session boundary.
+Logging out of one application does not necessarily log out of the IdP or every federated application. Every session boundary must be verified.
 
-### 8.3. Token propagation và service-to-service
+### 8.3. Token Propagation and Service-to-Service
 
-Nếu user token được exchange thành token nội bộ, truy vết token descendant theo subject/actor/audience. Revoke nguồn có thể không tự thu hồi token đã phát hành ở downstream. Kiểm tra STS, gateway, service mesh và cache introspection.
+If a user token was exchanged for an internal token, trace descendant tokens by subject/actor/audience. Revoking the source token may not automatically revoke tokens issued downstream. Check STS, gateways, service meshes, and introspection caches.
 
-## 9. Tìm persistence và đường truy cập phụ
+## 9. Hunting for Persistence and Secondary Access Paths
 
-Sau khi chặn session chính, attacker có thể còn đường truy cập khác. Kiểm tra:
+After blocking the primary session, the attacker may still hold other access paths. Check:
 
-- API key, app password, client secret hoặc personal access token mới.
-- OAuth consent, delegated permission và service principal mới.
-- MFA factor, passkey, recovery code hoặc recovery contact lạ.
-- Trusted device, browser session, app password và remembered device.
-- Email forwarding, inbox rules, delegate, mailbox app và transport rule.
-- SSH key, cloud access key, certificate, VPN profile hoặc remote access agent.
-- Local admin, scheduled task, startup item, browser extension hoặc malware.
-- Workload identity, CI/CD token, service account và secret manager lease.
-- Role/group membership, admin consent, conditional access exception.
-- Linked account, external identity hoặc account merge.
+- New API keys, app passwords, client secrets, or personal access tokens.
+- New OAuth consents, delegated permissions, and service principals.
+- Unfamiliar MFA factors, passkeys, recovery codes, or recovery contacts.
+- Trusted devices, browser sessions, app passwords, and remembered devices.
+- Email forwarding, inbox rules, delegates, mailbox apps, and transport rules.
+- SSH keys, cloud access keys, certificates, VPN profiles, or remote access agents.
+- Local admins, scheduled tasks, startup items, browser extensions, or malware.
+- Workload identities, CI/CD tokens, service accounts, and secret manager leases.
+- Role/group memberships, admin consents, conditional access exceptions.
+- Linked accounts, external identities, or account merges.
 
-### 9.1. Persistence checklist
+### 9.1. Persistence Checklist
 
-| Nơi kiểm tra | Ví dụ persistence |
+| Area to Inspect | Persistence Examples |
 | --- | --- |
-| Identity provider | Factor lạ, recovery contact, trusted device, federated link |
-| OAuth ecosystem | Consent, refresh grant, app registration, service principal |
-| Email/collaboration | Forwarding rule, delegate, inbox rule, app integration |
-| Cloud/control plane | Access key, role assignment, workload identity federation |
-| Developer tooling | PAT, SSH key, deploy key, CI secret, runner token |
-| Endpoint | Malware, browser extension, credential stealer, remote access |
-| Application | API key, webhook, secondary admin, recovery path |
-| PKI | Certificate, private key, trust mapping hoặc CA enrollment |
+| Identity provider | Unfamiliar factors, recovery contacts, trusted devices, federated links |
+| OAuth ecosystem | Consents, refresh grants, app registrations, service principals |
+| Email/collaboration | Forwarding rules, delegates, inbox rules, app integrations |
+| Cloud/control plane | Access keys, role assignments, workload identity federation |
+| Developer tooling | PATs, SSH keys, deploy keys, CI secrets, runner tokens |
+| Endpoint | Malware, browser extensions, credential stealers, remote access |
+| Application | API keys, webhooks, secondary admins, recovery paths |
+| PKI | Certificates, private keys, trust mappings, or CA enrollments |
 
-Không xóa artifact trước khi bảo toàn evidence nếu nó có thể giúp xác định vector hoặc attacker infrastructure. Khi cần chặn ngay, ghi nhận state và action theo incident procedure trước khi thay đổi.
+Do not delete artifacts before preserving evidence if they can help identify the attack vector or attacker infrastructure. When immediate blocking is required, record state and actions per incident procedure before making changes.
 
-## 10. Xác định phạm vi ảnh hưởng
+## 10. Determining the Scope of Impact
 
-Scope assessment trả lời account nào, resource nào, dữ liệu nào và khoảng thời gian nào có thể bị ảnh hưởng.
+Scope assessment answers which accounts, resources, data, and time windows may be affected.
 
-### 10.1. Account và identity graph
+### 10.1. Accounts and Identity Graph
 
-- Account chính và account liên kết.
-- Admin/delegate/service account có thể bị truy cập qua account này.
-- Tenant, organization, role và group.
-- Application/client đã cấp token hoặc consent.
-- Device và session.
-- Workload/API key/certificate mà account có thể quản lý.
+- Primary account and linked accounts.
+- Admin/delegate/service accounts accessible via this account.
+- Tenants, organizations, roles, and groups.
+- Applications/clients that issued tokens or received consent.
+- Devices and sessions.
+- Workloads/API keys/certificates manageable by the account.
 
-### 10.2. Dữ liệu và hành động
+### 10.2. Data and Actions
 
-- Dữ liệu đã đọc, export, download hoặc truy vấn.
-- Dữ liệu đã sửa/xóa.
-- Payment/beneficiary/billing/contact change.
-- Email/message/file đã gửi hoặc chia sẻ.
-- User/role/permission đã tạo hoặc nâng quyền.
-- API key/token/certificate đã phát hành.
-- Secret/key đã đọc hoặc sử dụng.
-- Thao tác quản trị hoặc thay đổi cấu hình.
+- Data read, exported, downloaded, or queried.
+- Data modified or deleted.
+- Payment/beneficiary/billing/contact changes.
+- Emails/messages/files sent or shared.
+- Users/roles/permissions created or escalated.
+- API keys/tokens/certificates issued.
+- Secrets/keys read or used.
+- Administrative operations or configuration changes.
 
-### 10.3. Time window
+### 10.3. Time Window
 
-Xác định:
+Determine:
 
-- Thời điểm credential có khả năng bị lộ.
-- Login/session đầu tiên không được công nhận.
-- Thời điểm attacker tạo factor/token/recovery path.
-- Thời điểm containment có hiệu lực ở từng hệ thống.
-- Thời điểm credential downstream cuối cùng bị revoke.
+- When the credential was likely exposed.
+- The first unrecognized login/session.
+- When the attacker created factors/tokens/recovery paths.
+- When containment took effect on each system.
+- When the last downstream credential was revoked.
 
-Không lấy thời điểm alert làm thời điểm bắt đầu compromise nếu có thể có hoạt động trước đó. Mở rộng time window khi có token/session lifetime dài, log retention thiếu hoặc credential reuse.
+Do not treat the alert time as the compromise start time if earlier activity is possible. Expand the time window when token/session lifetimes are long, log retention is incomplete, or credential reuse is involved.
 
-### 10.4. Phân loại tác động
+### 10.4. Impact Classification
 
-| Tác động | Câu hỏi |
+| Impact | Question |
 | --- | --- |
-| Confidentiality | Attacker có đọc hoặc export dữ liệu không? |
-| Integrity | Có thay đổi account, policy, file, payment hoặc record không? |
-| Availability | User hoặc service có bị khóa/gián đoạn không? |
-| Financial | Có giao dịch, chuyển tiền, fraud hoặc chargeback không? |
-| Privacy | Có dữ liệu cá nhân hoặc dữ liệu nhạy cảm bị truy cập không? |
-| Lateral movement | Account có tạo credential hoặc truy cập hệ thống khác không? |
+| Confidentiality | Did the attacker read or export data? |
+| Integrity | Were accounts, policies, files, payments, or records modified? |
+| Availability | Were users or services locked out or disrupted? |
+| Financial | Were there transactions, transfers, fraud, or chargebacks? |
+| Privacy | Was personal or sensitive data accessed? |
+| Lateral movement | Did the account create credentials or access other systems? |
 
-Ghi rõ điều gì đã xác nhận, điều gì có khả năng xảy ra và điều gì chưa thể xác định do thiếu log. Không khẳng định không có dữ liệu bị truy cập chỉ vì không tìm thấy event nếu audit coverage không đầy đủ.
+Clearly distinguish what is confirmed, what is likely, and what cannot be determined due to missing logs. Never claim no data was accessed solely because no events were found if audit coverage is incomplete.
 
-## 11. Eradication: loại bỏ nguyên nhân và persistence
+## 11. Eradication: Removing Root Causes and Persistence
 
-Eradication diễn ra sau khi attacker đã bị containment đủ để thay đổi hệ thống an toàn.
+Eradication takes place once the attacker is sufficiently contained to safely modify systems.
 
-- Loại bỏ malware, phishing persistence hoặc browser extension độc hại.
-- Reimage/re-enroll thiết bị nếu integrity không thể tin cậy.
-- Rotate password, token, API key, client secret, certificate và private key liên quan.
-- Xóa OAuth grant, factor, passkey, trusted device và recovery path không được phép.
-- Sửa conditional access, session policy, redirect URI, trust relationship hoặc role assignment bị thay đổi.
-- Vá lỗ hổng, sửa cấu hình và loại bỏ đường bypass.
-- Thu hồi credential ở upstream/downstream và xác minh revocation propagation.
-- Kiểm tra account khác có credential reuse hoặc bị ảnh hưởng cùng vector.
+- Remove malware, phishing persistence, or malicious browser extensions.
+- Reimage/re-enroll devices if integrity cannot be trusted.
+- Rotate affected passwords, tokens, API keys, client secrets, certificates, and private keys.
+- Remove unauthorized OAuth grants, factors, passkeys, trusted devices, and recovery paths.
+- Fix modified conditional access, session policies, redirect URIs, trust relationships, or role assignments.
+- Patch vulnerabilities, fix misconfigurations, and eliminate bypass paths.
+- Revoke upstream/downstream credentials and verify revocation propagation.
+- Check other accounts for credential reuse or impact from the same vector.
 
-Nếu attacker lấy được password qua phishing, chỉ xóa email phishing khỏi inbox không giải quyết việc credential đã bị lộ. Nếu attacker chiếm mailbox, reset password IdP nhưng giữ mailbox session có thể cho phép attacker lấy lại recovery link.
+If the attacker obtained a password via phishing, merely deleting the phishing email from the inbox does not resolve the exposed credential. If the attacker compromised a mailbox, resetting the IdP password while leaving the mailbox session alive may allow the attacker to intercept new recovery links.
 
-## 12. Khôi phục account cho đúng chủ thể
+## 12. Recovering the Account to the Rightful Owner
 
-Khôi phục là một hoạt động authentication nhạy cảm. Nếu attacker vẫn kiểm soát email, phone, device hoặc factor cũ, recovery flow có thể trao lại account cho attacker.
+Recovery is a sensitive authentication operation. If the attacker still controls the email, phone, device, or an old factor, the recovery flow can hand the account right back to the attacker.
 
-### 12.1. Xác minh danh tính
+### 12.1. Identity Verification
 
-Chọn quy trình dựa trên assurance và rủi ro:
+Select the workflow based on assurance and risk:
 
-- Dùng kênh liên hệ đã xác minh trước sự cố và không bị nghi compromise.
-- Yêu cầu identity proofing hoặc support verification theo policy.
-- Dùng yếu tố độc lập còn tin cậy; không dựa duy nhất vào email vừa bị thay.
-- Với account đặc quyền, yêu cầu dual approval hoặc xác minh trực tiếp theo quy trình.
-- Kiểm tra account ownership, tenant và employee/customer record.
-- Ghi người xác minh, evidence reference, approval và thời điểm.
+- Use a pre-incident verified contact channel not suspected of compromise.
+- Require identity proofing or support verification per policy.
+- Use independent factors that remain trustworthy; do not rely solely on a recently changed email.
+- For privileged accounts, require dual approval or in-person/direct verification per procedure.
+- Verify account ownership, tenant, and employee/customer records.
+- Record the verifier, evidence reference, approval, and timestamp.
 
-Không yêu cầu người dùng gửi password, OTP, private key hoặc recovery code cho nhân viên hỗ trợ. Không dùng câu hỏi bảo mật yếu hoặc dữ liệu công khai để thay thế identity proofing.
+Never ask users to send passwords, OTPs, private keys, or recovery codes to support staff. Do not use weak security questions or public data as a substitute for identity proofing.
 
-### 12.2. Khôi phục credential
+### 12.2. Credential Recovery
 
-Sau khi xác minh:
+After verification:
 
-1. Cấp password mới hoặc passwordless enrollment theo policy.
-2. Revoke mọi session/token/factor/recovery code cũ có khả năng bị kiểm soát.
-3. Đăng ký lại MFA/passkey trên thiết bị tin cậy.
-4. Xác minh recovery email/phone và linked identity.
-5. Revoke OAuth grant, API key và app password không cần thiết.
-6. Khôi phục role/group sau khi review privilege changes.
-7. Yêu cầu reauthentication cho ứng dụng nhạy cảm.
-8. Gửi thông báo qua kênh đáng tin cậy về thay đổi bảo mật.
+1. Issue a new password or passwordless enrollment per policy.
+2. Revoke all old sessions, tokens, factors, and recovery codes that could be controlled by the attacker.
+3. Re-register MFA/passkeys on a trusted device.
+4. Verify recovery email/phone and linked identities.
+5. Revoke unnecessary OAuth grants, API keys, and app passwords.
+6. Restore roles/groups after reviewing privilege changes.
+7. Require reauthentication for sensitive applications.
+8. Send notifications of security changes through a trusted channel.
 
-Không khôi phục tất cả factor hoặc thiết bị trước sự cố một cách tự động. Chỉ thêm lại yếu tố đã xác minh còn an toàn.
+Do not automatically restore all pre-incident factors or devices. Only re-add factors verified to be safe.
 
-### 12.3. Khôi phục privileged account
+### 12.3. Recovering Privileged Accounts
 
-Với admin hoặc account có quyền cao:
+For admin or high-privilege accounts:
 
-- Dùng quy trình break-glass đã được kiểm soát.
-- Dual control cho reset factor, cấp lại role hoặc tạo credential.
-- Tạm cấp quyền tối thiểu và có expiry.
-- Bắt buộc phishing-resistant MFA/passkey/security key phù hợp.
-- Kiểm tra privileged session và admin action sau recovery.
-- Review toàn bộ service principal, access key và delegated grant do account quản lý.
+- Use a controlled break-glass procedure.
+- Dual control for resetting factors, restoring roles, or creating credentials.
+- Grant temporary least-privilege access with an expiry.
+- Enforce phishing-resistant MFA/passkeys/appropriate security keys.
+- Audit privileged sessions and admin actions post-recovery.
+- Review all service principals, access keys, and delegated grants managed by the account.
 
-Không dùng một account admin khác chưa được xác minh để reset account bị chiếm mà không có audit/approval.
+Never use another unverified admin account to reset a compromised account without auditing and approval.
 
-## 13. Xác minh sạch trước khi đóng containment
+## 13. Clean-State Validation Before Closing Containment
 
-Sau khi khôi phục, xác minh attacker không còn đường truy cập.
+After recovery, verify that the attacker has no remaining access paths.
 
-### 13.1. Validation checklist
+### 13.1. Validation Checklist
 
-- Password/credential cũ không còn dùng được.
-- Session và refresh token cũ bị revoke theo policy.
-- Access token hoặc downstream session không còn được chấp nhận ngoài thời hạn/deny policy.
-- MFA factor, passkey, recovery code và contact lạ đã bị thu hồi.
-- OAuth consent, API key, app password và client credential lạ đã bị revoke.
-- Certificate/private key và workload identity bị ảnh hưởng đã rotate/revoke.
-- Email forwarding/delegate/rule lạ đã bị loại bỏ.
-- Device được kiểm tra, làm sạch hoặc reimage.
-- Role/group/policy đã được khôi phục hoặc phê duyệt.
-- Audit trail không còn activity bất thường sau containment.
-- User xác nhận có thể đăng nhập bằng phương thức mới và không nhận prompt lạ.
-- Alert/detection được bật và theo dõi tăng cường trong thời gian hậu sự cố.
+- Old passwords/credentials no longer work.
+- Old sessions and refresh tokens are revoked per policy.
+- Access tokens or downstream sessions are no longer accepted beyond expiry/deny policies.
+- Unfamiliar MFA factors, passkeys, recovery codes, and contacts have been revoked.
+- Unfamiliar OAuth consents, API keys, app passwords, and client credentials have been revoked.
+- Affected certificates/private keys and workload identities have been rotated/revoked.
+- Unfamiliar email forwarding rules/delegates/inbox rules have been removed.
+- Devices have been inspected, cleaned, or reimaged.
+- Roles/groups/policies have been restored or approved.
+- Audit trails show no anomalous activity post-containment.
+- User confirms they can sign in with new methods and receive no unexpected prompts.
+- Alerts/detections are enabled with heightened post-incident monitoring.
 
 ### 13.2. Hypercare
 
-Trong khoảng thời gian theo dõi tăng cường:
+During the heightened monitoring period:
 
-- Theo dõi login, MFA, session, token refresh và recovery changes.
-- Theo dõi export, payment, privilege và API key creation.
-- Alert khi credential cũ hoặc device bị revoke tiếp tục xuất hiện.
-- Liên hệ user qua kênh tin cậy nếu có dấu hiệu tái xâm nhập.
-- Giữ owner và escalation path cho tới khi risk giảm theo tiêu chí.
+- Monitor logins, MFA, sessions, token refreshes, and recovery changes.
+- Monitor exports, payments, privilege changes, and API key creation.
+- Alert if revoked credentials or devices continue appearing.
+- Contact the user via a trusted channel if signs of re-compromise occur.
+- Maintain owners and escalation paths until risk drops to closure criteria.
 
-Thời lượng hypercare tùy severity, token lifetime, data sensitivity và độ đầy đủ của telemetry; không dùng một con số chung cho mọi sự cố.
+Hypercare duration depends on severity, token lifetimes, data sensitivity, and telemetry completeness; do not apply a single fixed duration to every incident.
 
-## 14. Thông báo và phối hợp
+## 14. Notification and Coordination
 
-Thông báo phải chính xác, kịp thời và không tiết lộ thêm thông tin cho attacker.
+Communications must be accurate, timely, and avoid disclosing additional information to the attacker.
 
-### 14.1. Với người dùng bị ảnh hưởng
+### 14.1. To Affected Users
 
-Thông báo:
+Communicate:
 
-- Điều gì đã được xác nhận và điều gì đang được điều tra.
-- Những hành động bảo vệ đã thực hiện.
-- Cách đăng nhập/recovery an toàn qua kênh chính thức.
-- Dấu hiệu cần báo lại như MFA prompt hoặc session lạ.
-- Kênh hỗ trợ đã xác minh.
-- Những việc người dùng không nên làm: chia sẻ OTP, password, recovery code hoặc cài công cụ hỗ trợ từ nguồn lạ.
+- What has been confirmed and what is under investigation.
+- Protective actions taken.
+- How to sign in/recover safely through official channels.
+- Signs to report, such as unexpected MFA prompts or unfamiliar sessions.
+- Verified support channels.
+- What users must not do: share OTPs, passwords, recovery codes, or install support tools from untrusted sources.
 
-Không gửi raw evidence, IP attacker chưa xác minh hoặc chi tiết control có thể giúp attacker né detection.
+Do not send raw evidence, unverified attacker IPs, or control details that could help the attacker evade detection.
 
-### 14.2. Với khách hàng/đối tác và cơ quan liên quan
+### 14.2. To Customers/Partners and Relevant Authorities
 
-Legal/privacy và incident leadership đánh giá nghĩa vụ thông báo theo pháp luật, hợp đồng, ngành và khu vực dữ liệu. Cần xác định loại dữ liệu, số lượng chủ thể, khả năng truy cập/exfiltration, thời điểm phát hiện và thời hạn thông báo. Không tự suy diễn nghĩa vụ pháp lý từ một template kỹ thuật.
+Legal/privacy and incident leadership assess notification obligations under applicable law, contracts, industry regulations, and data jurisdictions. Determine data categories, number of data subjects, likelihood of access/exfiltration, time of discovery, and notification deadlines. Do not infer legal obligations from a technical template alone.
 
-### 14.3. Với help desk
+### 14.3. To the Help Desk
 
-- Cung cấp quy trình xác minh identity và escalation.
-- Cảnh báo social engineering giả danh người dùng/nhân viên IR.
-- Tạm dừng reset factor qua quy trình yếu nếu có nguy cơ bị lạm dụng.
-- Ghi lại mọi support action với actor, approval và ticket.
-- Không gửi password/OTP hoặc recovery secret qua chat/email.
+- Provide identity verification and escalation procedures.
+- Warn against social engineering impersonating users or IR staff.
+- Pause factor resets via weak workflows if abuse is likely.
+- Log every support action with actor, approval, and ticket.
+- Never send passwords/OTPs or recovery secrets over chat/email.
 
-## 15. Ví dụ: điều tra chuỗi ATO
+## 15. Example: Investigating an ATO Sequence
 
-Giả sử một user báo có MFA prompt lạ. Timeline:
+Suppose a user reports an unfamiliar MFA prompt. Timeline:
 
-| Thời điểm | Event | Nhận định |
+| Time | Event | Assessment |
 | --- | --- | --- |
-| 08:41 | User nhấp link phishing | Credential có thể bị thu thập |
-| 08:43 | Login password success từ device mới | Session mới đáng ngờ |
-| 08:44 | 9 MFA push bị deny, 1 prompt được approve | Có dấu hiệu MFA fatigue |
-| 08:45 | Refresh token family mới | Có session/token persistence |
-| 08:47 | Recovery email changed | Attacker có thể kiểm soát recovery |
-| 08:51 | OAuth consent cấp scope mail/files | Có thể duy trì truy cập downstream |
-| 08:56 | API export dữ liệu | Có thể có exfiltration |
-| 09:02 | User báo help desk | Detection từ user report |
+| 08:41 | User clicks phishing link | Credential potentially harvested |
+| 08:43 | Password login success from new device | Suspicious new session |
+| 08:44 | 9 MFA push denials, 1 prompt approved | Indicator of MFA fatigue |
+| 08:45 | New refresh token family | Session/token persistence established |
+| 08:47 | Recovery email changed | Attacker may control recovery |
+| 08:51 | OAuth consent granted for mail/files scope | Downstream access may persist |
+| 08:56 | API data export | Possible exfiltration |
+| 09:02 | User reports to help desk | Detection from user report |
 
-### 15.1. Hành động ưu tiên
+### 15.1. Priority Actions
 
-1. Mở incident High/Critical tùy quyền và dữ liệu.
-2. Bảo toàn IdP, MFA, token, OAuth consent, mailbox và API audit.
-3. Revoke session/token family và OAuth grant; chặn export nếu vẫn diễn ra.
-4. Khôi phục recovery email sau khi xác minh kênh độc lập.
-5. Revoke factor/passkey lạ, đăng ký lại phishing-resistant factor.
-6. Kiểm tra mailbox rule, forwarding, delegate và app consent.
-7. Xác định dữ liệu export, người nhận, thời gian và downstream copy.
-8. Kiểm tra endpoint/browser, xử lý phishing và reimage nếu cần.
-9. Rotate credential liên quan và theo dõi hypercare.
+1. Open a High/Critical incident depending on privileges and data.
+2. Preserve IdP, MFA, token, OAuth consent, mailbox, and API audit logs.
+3. Revoke sessions/token families and OAuth grants; block ongoing exports.
+4. Restore the recovery email after verifying through an independent channel.
+5. Revoke unfamiliar factors/passkeys and re-enroll a phishing-resistant factor.
+6. Inspect mailbox rules, forwarding, delegates, and app consents.
+7. Identify exported data, recipients, timing, and downstream copies.
+8. Inspect the endpoint/browser, remediate phishing, and reimage if needed.
+9. Rotate related credentials and monitor during hypercare.
 
-### 15.2. Vì sao reset password là chưa đủ?
+### 15.2. Why Password Reset Is Insufficient
 
-Attacker có thể vẫn giữ refresh token, browser session, OAuth grant, recovery email, MFA factor hoặc API key. Nếu chỉ reset password, các credential đã phát hành có thể tiếp tục hoạt động theo semantics của từng hệ thống. Phải xác minh và revoke từng đường persistence.
+The attacker may still retain refresh tokens, browser sessions, OAuth grants, recovery email access, MFA factors, or API keys. If only the password is reset, issued credentials can continue working under each system's semantics. Every persistence path must be verified and revoked.
 
-## 16. Java: mô hình trạng thái incident và containment
+## 16. Java: Incident State Model and Containment
 
-Ví dụ dưới đây minh họa cách biểu diễn incident state và yêu cầu containment có audit. Đây là pseudocode, không phải implementation hoàn chỉnh.
+The example below illustrates how to model incident state and audited containment requests. This is pseudocode, not a complete implementation.
 
 ~~~java
 public enum AtoIncidentState {
@@ -572,7 +572,7 @@ public interface IdentityContainment {
 }
 ~~~
 
-### 16.1. Thực thi có kiểm soát
+### 16.1. Controlled Execution
 
 ~~~java
 @Transactional
@@ -609,15 +609,15 @@ public void contain(ContainmentRequest request, Principal responder) {
 }
 ~~~
 
-Production không nên giả định nhiều hệ thống identity/session/token cùng nằm trong một database transaction. Cần orchestration idempotent, retry có trạng thái, timeout, partial failure handling và reconciliation. Nếu một revoke thất bại, incident phải thể hiện containment một phần và tiếp tục retry/escalate; không đánh dấu contained chỉ vì một API call thành công.
+Production systems should not assume multiple identity/session/token stores share a single database transaction. Idempotent orchestration, stateful retries, timeouts, partial failure handling, and reconciliation are needed. If one revocation fails, the incident must reflect partial containment and continue retrying/escalating; never mark contained solely because one API call succeeded.
 
-### 16.2. Không tự động disable theo một tín hiệu yếu
+### 16.2. Do Not Auto-Disable on a Weak Signal
 
-Automation có thể hỗ trợ revoke session/token khi risk cao, nhưng cần confidence threshold, evidence reference, scope cụ thể, approval cho hành động diện rộng, idempotency, audit và rollback/recovery path. Không tự động khóa account quản trị khẩn cấp chỉ từ một tín hiệu yếu.
+Automation can assist with session/token revocation on high risk, but requires confidence thresholds, evidence references, specific scope, approvals for broad actions, idempotency, auditing, and rollback/recovery paths. Never automatically lock an emergency admin account based solely on a single weak signal.
 
-## 17. Query điều tra minh họa
+## 17. Illustrative Investigation Queries
 
-Ví dụ SQL để tìm credential lifecycle change và session mới quanh thời điểm ATO:
+SQL example to find credential lifecycle changes and new sessions around the time of an ATO:
 
 ~~~sql
 SELECT
@@ -646,7 +646,7 @@ WHERE subject_ref = :principal_ref
 ORDER BY event_time;
 ~~~
 
-Ví dụ KQL-style để tìm session activity sau khi account bị đánh dấu compromised:
+KQL-style example to find session activity after an account is marked compromised:
 
 ~~~text
 let Principal = "principal-ref";
@@ -660,135 +660,135 @@ IdentityAudit
 | order by TimeGenerated asc
 ~~~
 
-Query chỉ là mẫu; tên bảng/field và thời gian phải khớp SIEM thực tế. Với delegated action, lọc cả actor và subject; mở rộng sang linked identity, token family, device và downstream service. Không export raw token vào kết quả.
+These queries are templates; table/field names and timestamps must match the actual SIEM. For delegated actions, filter both actor and subject; expand to linked identities, token families, devices, and downstream services. Do not export raw tokens into query results.
 
-## 18. Những lỗi ứng phó thường gặp
+## 18. Common Response Mistakes
 
-| Lỗi | Hậu quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ reset password | Refresh token, session, factor hoặc OAuth grant vẫn hoạt động | Revoke toàn bộ credential/session liên quan |
-| Chỉ logout trên một browser | Session server-side và thiết bị khác vẫn tồn tại | Server-side session/token revocation |
-| Tin recovery email vừa bị đổi | Attacker nhận recovery link | Dùng kênh độc lập đã xác minh trước sự cố |
-| Gửi OTP/recovery code cho support | Tạo thêm đường lộ credential | Identity proofing và workflow không yêu cầu secret |
-| Xóa factor cũ trước khi xác minh user | Chủ account bị khóa, recovery dễ bị lạm dụng | Plan factor transition và dual control |
-| Không kiểm tra OAuth consent | Attacker duy trì truy cập mailbox/files | Review và revoke grant/refresh token |
-| Bỏ qua API key/app password | Persistence tiếp tục qua credential phụ | Inventory và revoke theo từng loại |
-| Không cô lập endpoint bị nhiễm | Attacker lấy lại credential sau recovery | EDR containment, clean/reimage |
-| Disable account mà không bảo toàn evidence | Mất context hoặc khó điều tra | Snapshot/audit export khi an toàn |
-| Khóa mọi account theo IP mới | DoS user hợp lệ | Risk-based, principal/device correlation |
-| Đánh dấu contained quá sớm | Downstream token/session vẫn còn hiệu lực | Reconciliation và propagation check |
-| Không đánh giá dữ liệu đã export | Bỏ sót privacy/fraud impact | Scope theo resource, data owner và time window |
-| Thông báo qua mailbox bị chiếm | Attacker biết kế hoạch hoặc chặn recovery | Kênh liên hệ độc lập |
-| Không theo dõi sau recovery | Attacker quay lại qua persistence | Hypercare và detection tăng cường |
-| Không audit thao tác IR | Không biết ai revoke/reset/override | Incident action audit và approval |
-| Xóa phishing evidence quá sớm | Mất IOC và vector ban đầu | Bảo toàn email/header/URL theo quy trình |
+| Only resetting the password | Refresh tokens, sessions, factors, or OAuth grants remain active | Revoke all related credentials and sessions |
+| Only logging out in one browser | Server-side sessions and other devices persist | Server-side session/token revocation |
+| Trusting a recently changed recovery email | Attacker receives the recovery link | Use an independent pre-incident verified channel |
+| Sending OTP/recovery codes to support | Creates another credential exposure path | Identity proofing and workflows that never request secrets |
+| Deleting old factors before verifying the user | Legitimate owner locked out, recovery easily abused | Plan factor transitions and dual control |
+| Failing to check OAuth consents | Attacker retains mailbox/file access | Review and revoke grants/refresh tokens |
+| Ignoring API keys/app passwords | Persistence continues via secondary credentials | Inventory and revoke by credential type |
+| Failing to isolate infected endpoints | Attacker re-steals credentials post-recovery | EDR containment, clean/reimage |
+| Disabling accounts without preserving evidence | Loss of context or hindered investigation | Snapshot/audit export when safe |
+| Locking all accounts on a new IP | DoS for legitimate users | Risk-based, principal/device correlation |
+| Marking contained prematurely | Downstream tokens/sessions remain valid | Reconciliation and propagation checks |
+| Failing to assess exported data | Missed privacy/fraud impact | Scope by resource, data owner, and time window |
+| Notifying via compromised mailbox | Attacker learns response plans or intercepts recovery | Independent contact channel |
+| Failing to monitor post-recovery | Attacker returns via persistence | Hypercare and heightened detection |
+| Not auditing IR actions | No record of who revoked/reset/overrode | Incident action auditing and approvals |
+| Deleting phishing evidence too early | Loss of IOCs and initial vector | Preserve emails/headers/URLs per procedure |
 
-## 19. Ma trận kiểm thử quy trình ATO
+## 19. ATO Process Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Password bị lộ nhưng chưa có login | Credential được bảo vệ/rotate theo policy; kiểm tra session hiện hữu |
-| Login thành công sau password spraying | Risk tăng và correlation tạo case |
-| MFA push fatigue dẫn tới approve | Session/token được điều tra; containment theo risk |
-| Attacker thêm MFA factor | Factor lạ bị revoke, owner recovery được xác minh |
-| Attacker thêm passkey | Credential reference bị thu hồi; đăng ký lại bằng quy trình tin cậy |
-| Recovery email bị thay | Recovery qua email mới bị tạm dừng cho tới khi xác minh |
-| Refresh token reuse | Token family bị revoke theo semantics của issuer |
-| JWT offline còn hạn sau password reset | Gateway/resource policy chặn theo containment plan |
-| OAuth grant lạ | Grant và refresh token bị revoke; downstream session được kiểm tra |
-| API key mới được tạo | Key ID/owner/scope được truy vết và key lạ bị disable |
-| Certificate private key nghi lộ | Certificate/key bị revoke/rotate và trust propagation được xác minh |
-| Email forwarding rule lạ | Rule/delegate bị xóa sau khi bảo toàn evidence |
-| Admin account bị chiếm | Dual-control recovery, privileged session revoke và audit |
-| Endpoint có malware | Cô lập, giữ evidence, clean/reimage trước khi tin lại |
-| Workload identity bị lạm dụng | Disable/restrict principal, revoke lease/token và rotate downstream secret |
-| Session revoke ở IdP nhưng API vẫn chấp nhận token | Detection xác định propagation gap; gateway/resource containment |
-| Nhiều account cùng source IP | Không khóa toàn bộ chỉ từ IP; correlate cohort và device |
-| Người dùng đổi thiết bị hợp lệ | Xác minh qua step-up, tránh false positive và không hạ policy |
-| Support reset MFA | Actor, subject, approval và evidence được audit đầy đủ |
-| Incident containment một phần | State không được đánh dấu contained; retry/escalate phần thất bại |
-| IR automation chạy lại | Action idempotent, không tạo side effect lặp |
-| Recovery hoàn tất | Factor/session cũ lạ bị revoke; user xác nhận login an toàn |
-| Sau recovery có login lạ | Hypercare alert và escalation hoạt động |
-| Audit store bị thiếu event | Scope ghi rõ uncertainty; không tuyên bố không có truy cập |
-| Legal/privacy review cần evidence | Export read-only có hash, access log và chain of custody |
+| Password exposed, no login yet | Credential protected/rotated per policy; existing sessions checked |
+| Successful login after password spraying | Risk rises and correlation creates a case |
+| MFA push fatigue leads to approval | Sessions/tokens investigated; risk-based containment |
+| Attacker adds MFA factor | Unfamiliar factor revoked, owner recovery verified |
+| Attacker adds passkey | Credential reference revoked; re-enrolled via trusted workflow |
+| Recovery email changed | Recovery via new email paused until verified |
+| Refresh token reuse | Token family revoked per issuer semantics |
+| Offline JWT still valid after password reset | Gateway/resource policy blocks per containment plan |
+| Unfamiliar OAuth grant | Grant and refresh tokens revoked; downstream sessions checked |
+| New API key created | Key ID/owner/scope traced and unfamiliar key disabled |
+| Certificate private key suspected exposed | Certificate/key revoked/rotated and trust propagation verified |
+| Unfamiliar email forwarding rule | Rule/delegate removed after preserving evidence |
+| Admin account compromised | Dual-control recovery, privileged session revocation, and audit |
+| Endpoint has malware | Isolated, evidence preserved, cleaned/reimaged before re-trusting |
+| Workload identity abused | Principal disabled/restricted, leases/tokens revoked, downstream secrets rotated |
+| Session revoked at IdP but API still accepts token | Detection identifies propagation gap; gateway/resource containment |
+| Multiple accounts share source IP | Do not lock all solely by IP; correlate cohorts and devices |
+| User legitimately changes device | Verified via step-up, avoiding false positives without weakening policy |
+| Support resets MFA | Actor, subject, approval, and evidence fully audited |
+| Partial incident containment | State not marked contained; failed parts retried/escalated |
+| IR automation re-runs | Actions are idempotent without duplicate side effects |
+| Recovery complete | Unfamiliar old factors/sessions revoked; user confirms clean login |
+| Unfamiliar login post-recovery | Hypercare alert and escalation function |
+| Audit store missing events | Scope notes uncertainty; does not claim no access occurred |
+| Legal/privacy review needs evidence | Read-only export with hash, access log, and chain of custody |
 
-### Tình huống thực hành
+### Practice Scenario
 
-Một tài khoản quản lý tài chính bị phishing. Attacker đăng nhập bằng password, vượt MFA push sau nhiều prompt, thêm passkey trên thiết bị riêng, đổi recovery phone, tạo OAuth grant đọc email và files, rồi tạo API key để gọi endpoint export. User báo sự cố từ số help desk nội bộ. IdP đã revoke session chính nhưng một API gateway vẫn chấp nhận access JWT còn hạn; mailbox có forwarding rule tới địa chỉ ngoài.
+A finance manager's account is phished. The attacker logs in with the password, bypasses push MFA after multiple prompts, adds a passkey on their own device, changes the recovery phone, creates an OAuth grant to read email and files, and creates an API key to call an export endpoint. The user reports the incident via the internal help desk number. The IdP has revoked the primary session, but an API gateway still accepts the unexpired access JWT; the mailbox has a forwarding rule to an external address.
 
-**Yêu cầu:** lập kế hoạch xử lý trong giờ đầu, sau đó khôi phục và đóng sự cố.
+**Task:** Create a response plan for the first hour, then recover and close the incident.
 
-**Hướng phân tích:**
+**Analysis Guidance:**
 
-1. Chỉ định IC, severity High/Critical, mở case và xác định owner cho IdP, endpoint, mailbox, API và data.
-2. Bảo toàn IdP/MFA/passkey/recovery/token/OAuth/API gateway/mailbox audit; ghi event IDs, time range và chain of custody.
-3. Tạm disable/restrict account, revoke mọi session/refresh token family, chặn subject/token ở gateway và resource server cho tới khi JWT cũ hết hiệu lực hoặc bị deny.
-4. Revoke passkey lạ, recovery phone, OAuth grant, API key và mailbox forwarding rule; kiểm tra app password/delegate khác.
-5. Cô lập thiết bị của user và điều tra phishing/browser; không dùng mailbox hoặc phone vừa bị đổi để recovery.
-6. Xác minh user qua kênh độc lập; cấp lại factor chống phishing, password mới và recovery contact đã xác minh.
-7. Xác định dữ liệu export, email/file truy cập, người nhận, downstream copy và nghĩa vụ thông báo với legal/privacy.
-8. Kiểm tra mọi credential cũ bị từ chối, downstream session đã revoke, API gateway propagation đã hoàn tất và user đăng nhập sạch.
-9. Theo dõi hypercare, rà soát MFA fatigue, OAuth consent, token revocation và recovery workflow.
-10. Thực hiện post-incident review, cải thiện gateway revocation, factor enrollment alert, help desk identity proofing và phishing resistance.
+1. Assign an IC, set severity to High/Critical, open a case, and identify owners for IdP, endpoint, mailbox, API, and data.
+2. Preserve IdP/MFA/passkey/recovery/token/OAuth/API gateway/mailbox audits; record event IDs, time ranges, and chain of custody.
+3. Temporarily disable/restrict the account, revoke all sessions/refresh token families, and block the subject/token at the gateway and resource servers until the old JWT expires or is denied.
+4. Revoke the unfamiliar passkey, recovery phone, OAuth grant, API key, and mailbox forwarding rule; check for other app passwords/delegates.
+5. Isolate the user's device and investigate phishing/browser state; do not use the compromised mailbox or modified phone for recovery.
+6. Verify the user via an independent channel; issue phishing-resistant factors, a new password, and verified recovery contacts.
+7. Identify exported data, accessed emails/files, recipients, downstream copies, and notification obligations with legal/privacy.
+8. Verify all old credentials are rejected, downstream sessions are revoked, API gateway propagation is complete, and the user signs in cleanly.
+9. Monitor during hypercare, and review MFA fatigue, OAuth consent, token revocation, and recovery workflows.
+10. Conduct a post-incident review to improve gateway revocation, factor enrollment alerts, help desk identity proofing, and phishing resistance.
 
-## 20. Post-incident review và cải thiện
+## 20. Post-Incident Review and Improvement
 
-Sau containment/recovery, tổ chức cần tìm nguyên nhân gốc và điểm kiểm soát đã thất bại. Không chỉ hỏi “ai bấm link?”; cần xem tại sao credential bị chấp nhận, vì sao attacker có thể thêm factor, vì sao token còn hoạt động và vì sao hành động nhạy cảm không bị phát hiện.
+After containment/recovery, the organization must identify root causes and failed controls. Do not ask only “who clicked the link?”; examine why the credential was accepted, why the attacker could add a factor, why tokens remained active, and why sensitive actions went undetected.
 
-### 20.1. Câu hỏi review
+### 20.1. Review Questions
 
-- Vector ban đầu là phishing, password reuse, malware, recovery abuse hay token theft?
-- Có thể phát hiện sớm hơn từ telemetry nào?
-- MFA/passkey có chống phishing không và enrollment có được bảo vệ?
-- Session/token revocation có lan tới gateway và downstream đúng SLA?
-- Recovery channel có độc lập và được identity proofing không?
-- Có credential phụ hoặc OAuth grant nào bị bỏ sót?
-- Help desk có thể bị social engineering qua quy trình nào?
-- API có authorization theo resource/tenant và rate limit phù hợp không?
-- Audit trail có đủ event, integrity và retention không?
-- User có nhận được cảnh báo và hỗ trợ an toàn không?
+- Was the initial vector phishing, password reuse, malware, recovery abuse, or token theft?
+- Which telemetry could have detected it earlier?
+- Were MFA/passkeys phishing-resistant, and was enrollment protected?
+- Did session/token revocation propagate to gateways and downstream services within SLA?
+- Were recovery channels independent and identity-proofed?
+- Were any secondary credentials or OAuth grants missed?
+- Via which workflows could the help desk be socially engineered?
+- Do APIs enforce resource/tenant-level authorization and appropriate rate limits?
+- Does the audit trail have sufficient events, integrity, and retention?
+- Did the user receive safe alerts and support?
 
-### 20.2. Hành động cải thiện
+### 20.2. Improvement Actions
 
-- Bắt buộc phishing-resistant MFA/passkey cho account nhạy cảm.
-- Thêm step-up/approval cho factor enrollment, recovery change và OAuth consent.
-- Giảm access/refresh token lifetime hoặc dùng sender-constrained token theo risk.
-- Cải thiện revoke propagation và gateway deny capability.
-- Thêm audit cho token, session, factor, API key, recovery và linked identity.
-- Hạn chế legacy auth, application password và shared credential.
-- Bảo vệ email/recovery channel và help desk workflow.
-- Cải thiện device posture, endpoint detection và browser security.
-- Tăng detection correlation sau login: recovery change → token issue → export.
-- Thực hành tabletop và test ATO định kỳ.
+- Enforce phishing-resistant MFA/passkeys for sensitive accounts.
+- Add step-up/approval for factor enrollment, recovery changes, and OAuth consent.
+- Reduce access/refresh token lifetimes or use sender-constrained tokens based on risk.
+- Improve revocation propagation and gateway deny capabilities.
+- Add auditing for tokens, sessions, factors, API keys, recovery, and linked identities.
+- Restrict legacy auth, application passwords, and shared credentials.
+- Harden email/recovery channels and help desk workflows.
+- Improve device posture, endpoint detection, and browser security.
+- Enhance post-login correlation detection: recovery change → token issuance → export.
+- Practice tabletop and ATO tests regularly.
 
 ### 20.3. Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Time to detect | Từ hoạt động đầu tiên đến phát hiện |
-| Time to contain | Từ xác nhận đến chặn session/credential |
-| Revocation propagation | Thời gian revoke có hiệu lực ở từng downstream |
-| Scope determination time | Thời gian xác định account/resource/dữ liệu ảnh hưởng |
-| Recovery time | Thời gian trả quyền cho đúng chủ thể |
-| Persistence findings | Số factor/token/grant/key lạ được tìm thấy |
-| Re-entry rate | Tỷ lệ attacker quay lại sau containment |
-| User impact | Số user bị khóa nhầm, downtime hoặc hỗ trợ |
-| Evidence completeness | Mức độ đầy đủ của audit/log/device evidence |
+| Time to detect | From first activity to detection |
+| Time to contain | From confirmation to blocking sessions/credentials |
+| Revocation propagation | Time until revocation takes effect at each downstream service |
+| Scope determination time | Time to identify affected accounts/resources/data |
+| Recovery time | Time to restore access to the rightful owner |
+| Persistence findings | Number of unfamiliar factors/tokens/grants/keys found |
+| Re-entry rate | Rate at which attackers return post-containment |
+| User impact | Number of users wrongly locked out, downtime, or support load |
+| Evidence completeness | Completeness of audit/log/device evidence |
 
-Đặt mục tiêu dựa trên risk và kiến trúc thực tế; không tối ưu time-to-contain bằng cách revoke bừa bãi gây outage.
+Set targets based on risk and actual architecture; do not optimize time-to-contain via indiscriminate revocations that cause outages.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Account takeover là gì?** Attacker giành hoặc duy trì quyền kiểm soát account hợp lệ ngoài ý muốn của chủ thể.
-2. **Vì sao reset password chưa đủ?** Session, refresh token, MFA factor, passkey, OAuth grant, API key và recovery path có thể vẫn hoạt động.
-3. **Khi nào cần containment trước khi điều tra xong?** Khi attacker còn hoạt động hoặc thiệt hại đang diễn ra; bảo toàn bằng chứng trong phạm vi an toàn.
-4. **Vì sao cần phân biệt actor và subject?** Log có thể cho biết account thực hiện hành động, nhưng chưa chứng minh người thật điều khiển account.
-5. **Có nên dùng recovery email vừa bị thay để khôi phục account?** Không nếu nó có khả năng bị attacker kiểm soát; cần kênh độc lập đã xác minh.
-6. **JWT offline validation gây khó khăn gì cho revocation?** Token còn hạn có thể được chấp nhận nếu resource server không có denylist/introspection hoặc policy chặn.
-7. **Cần kiểm tra persistence ở đâu?** Factor/passkey, recovery, OAuth grant, API key, app password, email rule, device, certificate và workload identity.
-8. **Vì sao phải cô lập endpoint?** Malware hoặc session stealer có thể lấy credential mới ngay sau khi recovery.
-9. **Khi nào có thể đóng sự cố?** Khi containment, revocation, scope, eradication, recovery, validation và monitoring đáp ứng tiêu chí; uncertainty phải được ghi rõ.
-10. **Post-incident review nên tập trung vào điều gì?** Nguyên nhân gốc và control gap, không chỉ hành vi của người dùng.
+1. **What is account takeover?** An attacker gains or maintains control of a valid account against the rightful owner's intent.
+2. **Why is resetting the password insufficient?** Sessions, refresh tokens, MFA factors, passkeys, OAuth grants, API keys, and recovery paths may remain active.
+3. **When is containment needed before investigation finishes?** When the attacker is still active or harm is ongoing; preserve evidence as safely as possible.
+4. **Why distinguish actor and subject?** Logs may show an account performing an action, without proving the real human controls the account.
+5. **Should a recently changed recovery email be used to recover an account?** Not if it may be attacker-controlled; an independent verified channel is needed.
+6. **What revocation challenge does offline JWT validation create?** Unexpired tokens may remain accepted if resource servers lack a denylist, introspection, or blocking policy.
+7. **Where must you check for persistence?** Factors/passkeys, recovery, OAuth grants, API keys, app passwords, email rules, devices, certificates, and workload identities.
+8. **Why must endpoints be isolated?** Malware or session stealers can re-capture new credentials immediately after recovery.
+9. **When can an incident be closed?** When containment, revocation, scope, eradication, recovery, validation, and monitoring meet criteria; uncertainty must be explicitly documented.
+10. **What should a post-incident review focus on?** Root causes and control gaps, not merely user behavior.
 
-**Ghi nhớ:** Ứng phó sự cố chiếm tài khoản phải xử lý toàn bộ chuỗi danh tính. Xác nhận và phân loại sự cố, bảo toàn bằng chứng, containment account/session, revoke token/factor/recovery/OAuth/API key, tìm persistence, xác định dữ liệu ảnh hưởng và khôi phục cho đúng chủ thể qua kênh tin cậy. Chỉ đóng sự cố sau khi downstream revocation được xác minh, thiết bị và recovery path sạch, audit đủ để tái dựng và có kế hoạch theo dõi sau recovery.
+**Key Takeaway:** Account takeover response must address the entire identity chain. Confirm and classify the incident, preserve evidence, contain the account/sessions, revoke tokens/factors/recovery/OAuth/API keys, hunt for persistence, determine affected data, and recover the rightful owner via a trusted channel. Close the incident only after downstream revocation is verified, devices and recovery paths are clean, audits suffice for reconstruction, and a post-recovery monitoring plan is in place.

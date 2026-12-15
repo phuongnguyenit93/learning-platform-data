@@ -1,193 +1,193 @@
-# Lỗi validation và business error
+# Validation errors and business errors
 
-## 1. Xử lý lỗi là một phần của yêu cầu bảo mật
+## 1. Error handling is part of security requirements
 
-Một request có thể không thực hiện được vì nhiều lý do: dữ liệu thiếu trường, giá trị sai miền, người gọi không có quyền, trạng thái tài nguyên không cho phép hoặc hệ thống không xác định được kết quả. Những trường hợp này cần được phân loại để phản hồi đúng, duy trì trạng thái dữ liệu và hướng dẫn bước tiếp theo phù hợp.
+A request can fail for many reasons: missing fields, out-of-domain values, missing permissions, disallowed resource state, or the system being unable to establish an outcome. These cases must be classified to respond accurately, preserve data state, and guide appropriate next steps.
 
-Ví dụ, số chỗ đặt bằng -1 là vấn đề của dữ liệu yêu cầu. Một yêu cầu đặt một chỗ đúng định dạng nhưng phiên học đã đầy là một kết quả nghiệp vụ theo trạng thái hiện tại. Dịch vụ kiểm tra quyền bị timeout lại không chứng minh người gọi có quyền hoặc phiên học đã hết chỗ.
+For example, requesting `-1` seats is an issue with request data. A well-formed request for `1` seat when the session is full is a business outcome given current state. An authorization service timing out, by contrast, proves neither that the caller lacks rights nor that the session is full.
 
-Trong module yêu cầu bảo mật, contract cần làm rõ:
+In a security requirements module, contracts must clarify:
 
-- Điều kiện nào bị từ chối và thành phần nào thực hiện kiểm tra.
-- Người gọi được biết thông tin gì về lỗi.
-- Trạng thái nghiệp vụ có thay đổi hay không.
-- Khi nào có thể sửa dữ liệu, tải lại trạng thái hoặc thử lại.
-- Cách duy trì quy tắc khi có request đồng thời, retry hoặc lỗi hạ tầng.
-- Bằng chứng nào đủ để nghiệm thu hành vi đó.
+- Which conditions are rejected and which components perform checks.
+- What error information callers are allowed to learn.
+- Whether business state changed.
+- When callers can fix data, refresh state, or retry.
+- How rules hold under concurrent requests, retries, or infrastructure failures.
+- What evidence suffices to accept that behavior.
 
-Tên “validation” và “business error” có thể được các nhóm dùng khác nhau. Bài này dùng một quy ước để thiết kế yêu cầu, không áp đặt mọi thư viện phải có cùng hệ thống exception.
+Terms like "validation" and "business error" vary across teams. This lesson uses one convention to design requirements without forcing every library into the same exception hierarchy.
 
-Mục tiêu quan trọng là ranh giới tin cậy, ngữ nghĩa lỗi và trạng thái sau xử lý phải rõ. Không nên để tên một exception quyết định toàn bộ phản hồi công khai.
+The critical objective is clarity on trust boundaries, error semantics, and post-processing state. Never let an exception name alone dictate the entire public response.
 
-## 2. Quy ước phân loại lỗi
+## 2. Error classification conventions
 
-### 2.1. Validation gồm cấu trúc và ý nghĩa đầu vào
+### 2.1. Validation covers input structure and semantics
 
-Validation kiểm tra dữ liệu theo contract đầu vào, ví dụ:
+Validation checks data against the input contract, such as:
 
-- Request có parse được theo định dạng đã chấp nhận không.
-- Trường bắt buộc có mặt, đúng kiểu và đúng miền giá trị không.
-- Chuỗi, số phần tử, độ sâu và kích thước có nằm trong giới hạn không.
-- Các trường có quan hệ hợp lệ như ngày kết thúc không trước ngày bắt đầu không.
-- Giá trị có thuộc enum hoặc tập định dạng được phép không.
+- Can the request be parsed in an accepted format?
+- Are required fields present, properly typed, and within domain bounds?
+- Are string lengths, element counts, nesting depth, and sizes within limits?
+- Do inter-field relationships hold, such as end date not preceding start date?
+- Do values belong to permitted enums or formats?
 
-Không giới hạn validation ở một regex hoặc annotation. Một quy tắc liên trường có thể cần logic riêng; parser cũng cần giới hạn trước khi một validator có cơ hội chạy.
+Do not confine validation to regexes or annotations. Cross-field rules may need custom logic; parsers also need bounds before validators ever run.
 
-### 2.2. Business error gắn với quy tắc và trạng thái nghiệp vụ
+### 2.2. Business errors tie to business rules and state
 
-Trong bài, business error là kết quả được dự kiến khi một yêu cầu đã đủ để đánh giá nhưng không thể được chấp nhận theo quy tắc nghiệp vụ.
+In this lesson, a business error is an expected outcome when a request is valid enough to evaluate yet cannot be accepted under business rules.
 
-Ví dụ: phiên học đã đóng đăng ký, không đủ chỗ, bản ghi đã ở trạng thái không được hủy hoặc người đặt đã có một lượt đặt đang hoạt động theo policy.
+Examples: enrollment closed for the session, insufficient seats, record already in a non-cancelable state, or the user already holds an active reservation per policy.
 
-Business error có thể xuất hiện sau validation ban đầu vì trạng thái thay đổi hoặc một thao tác đồng thời thắng trước. Nó không nhất thiết là lỗi lập trình.
+Business errors can appear after initial validation because state changed or a concurrent operation won first. They are not necessarily programming bugs.
 
-### 2.3. Những nhóm không được đánh đồng
+### 2.3. Categories that must never be conflated
 
-| Nhóm | Ví dụ | Hướng xử lý cần đặc tả |
+| Category | Example | Handling to specify |
 |---|---|---|
-| Lỗi định dạng hoặc framing | JSON không hợp lệ | Từ chối theo contract, không làm lộ parser internals |
-| Validation giá trị | Số chỗ ngoài khoảng cho phép | Chỉ ra trường công khai và quy tắc có thể sửa |
-| Authentication hoặc authorization | Thiếu credential, truy cập tenant khác | Áp dụng policy bảo mật, hạn chế tiết lộ tài nguyên |
-| Business error | Không đủ chỗ tại thời điểm đặt | Phản hồi theo mã nghiệp vụ và trạng thái đã xác minh |
-| Lỗi kỹ thuật | Database hoặc dependency không khả dụng | Không giả thành lỗi dữ liệu của client |
-| Kết quả chưa xác định | Đã gửi thao tác nhưng mất phản hồi | Đối soát trước khi kết luận thất bại hoặc retry |
+| Format or framing errors | Invalid JSON | Reject per contract without exposing parser internals |
+| Value validation | Seat count out of allowed range | Point out public field and fixable rule |
+| Authentication or authorization | Missing credentials, cross-tenant access | Apply security policy; limit resource disclosure |
+| Business error | Insufficient seats at booking time | Respond with business code and verified state |
+| Technical error | Database or dependency unavailable | Never disguise as client input error |
+| Indeterminate outcome | Operation sent but response lost | Reconcile before concluding failure or retrying |
 
-Một kiểm tra “ID đúng định dạng” không chứng minh người gọi được thao tác trên đối tượng đó. Input validation cũng không thay thế query có tham số, output encoding hoặc các kiểm soát chuyên biệt theo nơi dữ liệu được sử dụng.
+Checking "ID is properly formatted" does not prove the caller may act on that object. Input validation also never replaces parameterized queries, output encoding, or sink-specific controls where data is used.
 
-## 3. Đặc tả validation ở ranh giới tin cậy
+## 3. Specifying validation at the trust boundary
 
-### 3.1. Giới hạn trước và trong quá trình parse
+### 3.1. Limits before and during parsing
 
-Một request quá lớn hoặc lồng quá sâu có thể tiêu tốn tài nguyên trước khi kiểm tra schema hoàn tất. Cần giới hạn kích thước, độ sâu, số phần tử và cách parse phù hợp với loại endpoint.
+Oversized or deeply nested requests can exhaust resources before schema checks finish. Bound size, depth, item counts, and parsing rules per endpoint type.
 
-OWASP nhấn mạnh việc áp dụng giới hạn request và parser trước các kiểm tra sau parse. Xem [OWASP Input Validation Cheat Sheet — Parse Safely, Then Validate](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate).
+OWASP emphasizes enforcing request and parser limits ahead of post-parse validation. See [OWASP Input Validation Cheat Sheet — Parse Safely, Then Validate](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate).
 
-Cần xác định giới hạn áp dụng cho dạng dữ liệu nào: byte nhận trên mạng, nội dung sau giải nén hoặc giá trị đã parse. Không chỉ kiểm tra header kích thước do client khai rồi bỏ qua lượng dữ liệu thực tế.
+Specify which representation limits apply to: raw network bytes, decompressed content, or parsed values. Never check only client-declared size headers while ignoring actual payloads.
 
-### 3.2. Schema và miền giá trị phải rõ
+### 3.2. Schemas and value domains must be explicit
 
-| Thuộc tính | Quyết định cần đặc tả |
+| Property | Decisions to specify |
 |---|---|
-| Bắt buộc | Khác nhau thế nào giữa thiếu trường, null và chuỗi rỗng? |
-| Kiểu dữ liệu | Có chấp nhận chuỗi “3” thay cho số 3 không? |
-| Số | Kiểu nguyên hay thập phân, miền giá trị, scale và xử lý tràn? |
-| Chuỗi | Độ dài tính theo byte hay ký tự, có chuẩn hóa không? |
-| Danh sách | Số phần tử tối đa, phần tử trùng và phần tử null xử lý ra sao? |
-| Enum | Giá trị lạ bị từ chối hay ánh xạ theo quy tắc nào? |
-| Trường không biết | Từ chối hay bỏ qua theo schema và phiên bản API? |
-| Quan hệ liên trường | Điều kiện giữa các trường và lỗi trả về thuộc phạm vi nào? |
+| Requiredness | How do missing fields, `null`, and empty strings differ? |
+| Data types | Is string `"3"` accepted for integer `3`? |
+| Numbers | Integer or decimal, range, scale, and overflow handling? |
+| Strings | Length in bytes or characters, and whether normalized? |
+| Lists | Maximum items, duplicates, and null elements? |
+| Enums | Unknown values rejected or mapped by what rule? |
+| Unknown fields | Rejected or ignored per schema and API version? |
+| Cross-field rules | Inter-field conditions and scope of returned errors? |
 
-Nếu cần chuẩn hóa, hãy xác định phép biến đổi và thực hiện nhất quán trước khi đánh giá giá trị sẽ được sử dụng. Không tự trim hoặc đổi hoa thường mọi loại dữ liệu, đặc biệt với secret hoặc định danh có ngữ nghĩa phân biệt.
+If normalizing inputs, define the transformation and apply it consistently before evaluating the value that will actually be used. Never blindly trim or case-fold everything, especially secrets or case-sensitive identifiers.
 
-Không chuyển kiểu theo cách làm mất thông tin rồi mới kiểm tra. Ví dụ, một số rất lớn không được tràn thành giá trị nhỏ hợp lệ sau khi ép kiểu.
+Never cast types in ways that lose information prior to validation. For instance, a huge integer must never overflow into a small valid number after casting.
 
-### 3.3. Máy chủ phải thực hiện kiểm tra cần thiết
+### 3.3. The server must enforce necessary checks
 
-Validation ở giao diện giúp người dùng sửa dữ liệu sớm. Các đường API, import, tác vụ nền hoặc message từ hệ thống khác vẫn cần kiểm tra theo ranh giới tin cậy và contract tương ứng.
+UI validation helps users correct data early. APIs, imports, background tasks, and cross-system messages still need validation per their trust boundaries and contracts.
 
-Không dựa vào thuộc tính form hoặc kiểu DTO để kết luận mọi đầu vào đã an toàn. Cần kiểm tra cấu hình thực tế của parser, binder và validator.
+Never rely on form attributes or DTO types alone to assume all inputs are safe. Inspect actual parser, binder, and validator configurations.
 
-Với trường do máy chủ quản lý như tenant, chủ sở hữu, giá hoặc trạng thái phê duyệt, phải xác định cách xử lý nếu client gửi thêm. Trong ví dụ của bài, schema chặt chẽ từ chối các trường ngoài danh sách cho phép; dữ liệu cấp quyền được lấy từ nguồn đáng tin.
+For server-managed fields like tenant, owner, price, or approval status, specify how extra client-supplied fields are handled. In this lesson's example, strict schemas reject unlisted fields; privilege-bearing data comes from trusted sources.
 
-## 4. Business error và quyền truy cập thông tin
+## 4. Business errors and information access rights
 
-### 4.1. Trình tự kiểm tra có ảnh hưởng bảo mật
+### 4.1. Checking order impacts security
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-Giới hạn request và nhận diện giao thức
-    → xác thực theo endpoint
-    → parse và kiểm tra schema
-    → xác định đối tượng trong phạm vi được phép
-    → kiểm tra quy tắc nghiệp vụ với trạng thái phù hợp
-    → thực hiện thay đổi với cơ chế nhất quán
-    → phản hồi theo kết quả đã xác minh
+Request bounds and protocol recognition
+    → endpoint authentication
+    → parsing and schema validation
+    → resolve object within permitted scope
+    → evaluate business rules against consistent state
+    → apply mutation with consistency controls
+    → respond per verified outcome
 ```
 
-Thứ tự cụ thể phụ thuộc kiến trúc; các giới hạn bảo vệ parser cần được áp dụng đủ sớm. Điều phải giữ là kiểm tra dữ liệu không được thay thế authorization, còn chi tiết nghiệp vụ không được trả cho người chưa có quyền biết.
+Exact ordering depends on architecture; parser-protection bounds must run early enough. What must hold is that data validation never replaces authorization, and business details are never returned to callers lacking rights to know them.
 
-Ví dụ, người ngoài tenant không nên biết một phiên học riêng còn bao nhiêu chỗ thông qua sự khác nhau giữa “đã đầy”, “đã đóng” và “không tìm thấy”.
+For example, external tenants must not deduce remaining seats in a private session via differences between "full," "closed," and "not found."
 
-### 4.2. Lỗi có thể trở thành kênh dò thông tin
+### 4.2. Errors can become information-probing channels
 
-Một thông báo “email đã có tài khoản” có thể tiết lộ danh tính trong luồng không được phép. Một lỗi trùng mã nội bộ cũng có thể làm lộ cấu trúc hoặc dữ liệu của tổ chức khác.
+A message saying "email already has an account" can leak identity in disallowed flows. An internal duplicate-code error can likewise expose another organization's structure or records.
 
-Dự án cần chọn mức chi tiết theo trường hợp. Với người đã có quyền quản lý một tài nguyên, thông tin xung đột cụ thể có thể hữu ích. Với endpoint công khai nhạy cảm, phản hồi cần được thiết kế để hạn chế khả năng phân biệt ngoài quyền.
+Projects must pick detail levels per case. For users authorized to manage a resource, specific conflict info helps. On sensitive public endpoints, design responses to curb unauthorized distinction.
 
-Cần xem cả status, mã lỗi, nội dung, header, kích thước và hành vi thời gian. Cùng một câu thông báo không tự bảo đảm không còn kênh phân biệt.
+Check statuses, error codes, content, headers, sizes, and timing behavior. Identical prose alone does not guarantee zero distinguishing channels.
 
-### 4.3. Không dùng dependency lỗi để suy ra quyết định nghiệp vụ
+### 4.3. Never infer business decisions from failing dependencies
 
-Nếu hệ thống không đọc được trạng thái lớp học, không được tự trả “lớp đã đầy” để đơn giản hóa client. Nếu không kiểm tra được quyền, không chuyển sang nhánh cho phép vì dữ liệu đầu vào đúng schema.
+If the system cannot read class status, never default to returning "class full" to simplify clients. If permissions cannot be verified, never fall through to allow just because input matched the schema.
 
-Thông điệp cần phân biệt điều kiện nghiệp vụ không đạt với việc chưa đủ bằng chứng để đánh giá. Nhóm vận hành cũng cần biết loại lỗi thật để không sửa nhầm dữ liệu người dùng.
+Messages must separate unmet business rules from missing evaluation evidence. Operations teams also need accurate failure classes so they do not mismodify user data.
 
-## 5. Contract phản hồi API và thông điệp cho người dùng
+## 5. API response contracts and user messages
 
-### 5.1. Ánh xạ HTTP cần dựa trên ngữ nghĩa
+### 5.1. HTTP mappings must follow semantics
 
-Một mapping minh họa:
+An illustrative mapping:
 
-| Tình huống | Mã HTTP có thể chọn trong contract |
+| Scenario | HTTP status choices in contract |
 |---|---|
-| JSON hoặc request không hợp lệ về cú pháp | 400 |
-| Nội dung vượt giới hạn được chấp nhận | 413 |
-| Định dạng nội dung không được hỗ trợ | 415 |
-| Nội dung đúng cú pháp nhưng chỉ dẫn không xử lý được theo quy tắc đã định | 422 |
-| Request xung đột với trạng thái tài nguyên hiện tại | 409 |
-| Điều kiện trong request header như If-Match không đạt | 412 |
-| Lỗi nội bộ không dự kiến hoặc dịch vụ không thể phục vụ | 500 hoặc mã 5xx phù hợp |
+| Syntactically invalid JSON or request | 400 |
+| Payload exceeds accepted limits | 413 |
+| Unsupported content format | 415 |
+| Syntactically valid content violating domain rules | 422 |
+| Request conflicts with current resource state | 409 |
+| Request header precondition like `If-Match` failed | 412 |
+| Unexpected internal error or service unavailable | 500 or appropriate 5xx |
 
-RFC 9110 định nghĩa ngữ nghĩa 400, 409, 412, 413, 415 và 422; đặc biệt 412 gắn với precondition trong header và 409 gắn với xung đột trạng thái. Xem [RFC 9110, mục 15.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5).
+RFC 9110 defines 400, 409, 412, 413, 415, and 422; notably, 412 ties to header preconditions and 409 ties to state conflicts. See [RFC 9110, Section 15.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5).
 
-Không có quy tắc chung rằng mọi validation phải là 400 hoặc mọi business error phải là 409. Dự án cần chọn và tài liệu hóa theo tình huống, đồng thời giữ nhất quán giữa HTTP status thực tế và trường status nếu có trong body.
+There is no universal rule that all validation is 400 or all business errors are 409. Choose and document per scenario while keeping actual HTTP status consistent with any body `status` field.
 
-Authentication và authorization có contract riêng. Không đổi chúng thành lỗi field “ID không hợp lệ” nếu việc đó làm sai ngữ nghĩa hoặc làm mất kiểm soát bảo mật.
+Authentication and authorization have separate contracts. Never turn them into "invalid ID" field errors if that breaks semantics or weakens security controls.
 
-### 5.2. Dùng mã ổn định và chi tiết có thể sửa
+### 5.2. Use stable codes and fixable details
 
-Response nên giúp client nhận diện nhóm lỗi bằng mã hoặc loại lỗi ổn định. Thông điệp phục vụ con người có thể dịch, nhưng automation không nên phụ thuộc vào việc parse một câu tiếng Việt.
+Responses should let clients recognize failure classes via stable codes or types. Human prose may be localized, yet automation must never depend on parsing localized sentences.
 
-Với field công khai, có thể chỉ ra đường dẫn và quy tắc bị vi phạm. Không trả tên bảng, cột nội bộ, regex quá phức tạp, SQL hoặc stack trace.
+For public fields, indicate the path and violated rule. Never return table names, internal columns, complex regexes, SQL, or stack traces.
 
-Giá trị đầu vào bị từ chối không nhất thiết cần xuất hiện lại. Với mật khẩu, token hoặc dữ liệu nhạy cảm, việc phản chiếu giá trị có thể tạo thêm rò rỉ ở UI, log hoặc công cụ hỗ trợ.
+Rejected input values rarely need to be echoed back. For passwords, tokens, or sensitive data, reflecting values creates extra leaks in UIs, logs, and support tools.
 
-### 5.3. Giới hạn danh sách lỗi
+### 5.3. Bounding error lists
 
-Tổng hợp nhiều lỗi field có thể giúp người dùng sửa một lần, nhưng cần giới hạn số lỗi và kích thước response. Không kiểm tra mọi điều kiện đắt tiền chỉ để tạo một danh sách đầy đủ ngoài nhu cầu.
+Aggregating multiple field errors helps users fix issues in one pass, yet requires bounds on error counts and response size. Never run expensive checks purely to assemble an exhaustive list unnecessarily.
 
-Cần xác định lỗi liên trường hoặc nghiệp vụ được trả ở đâu. Không ép mọi business error vào một field tùy tiện khiến client hiểu rằng chỉ sửa field đó là sẽ thành công.
+Specify where cross-field or business errors appear. Never force every business error onto an arbitrary field, misleading clients into thinking editing that field will make it succeed.
 
-Nếu đã trả ít hơn tổng số lỗi vì giới hạn, có thể cung cấp dấu hiệu phù hợp theo schema. Không để danh sách lỗi trở thành cách liệt kê tài nguyên hoặc quy tắc ngoài quyền.
+If fewer errors than total are returned due to limits, signal truncation properly in the schema. Never let error lists become a way to enumerate out-of-scope resources or rules.
 
-## 6. Ví dụ phản hồi validation và business error
+## 6. Validation and business-error response examples
 
-### 6.1. Bối cảnh giả lập
+### 6.1. Hypothetical context
 
-Dịch vụ cho phép người dùng đặt chỗ trong một phiên học thuộc tenant mà họ được phép truy cập:
+A service lets users book seats in a learning session belonging to a tenant they may access:
 
 ```json
 {
   "sessionId": "session-example-12",
   "seatCount": 2,
-  "note": "Nhóm học cuối tuần"
+  "note": "Weekend study group"
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- seatCount phải là số nguyên từ 1 đến 4.
-- note là trường tùy chọn, có giới hạn độ dài đã định.
-- Mỗi người đặt chỉ có tối đa một reservation đang hoạt động trên cùng phiên trong tenant.
-- Tenant và người đặt lấy từ ngữ cảnh máy chủ.
-- Phiên phải mở đăng ký và còn đủ chỗ tại thời điểm thay đổi được chấp nhận.
+- `seatCount` must be an integer from 1 to 4.
+- `note` is optional with a defined length cap.
+- Each booker may hold at most one active reservation per session within the tenant.
+- Tenant and booker come from server context.
+- The session must be open for registration with sufficient seats when the mutation is accepted.
 
-Đây là quy tắc của ứng dụng minh họa, không phải tiêu chuẩn áp dụng cho mọi hệ thống.
+These are rules of the illustrative app, not universal standards.
 
-### 6.2. Phản hồi cho seatCount ngoài miền
+### 6.2. Response for out-of-range seatCount
 
-Giả sử JSON đúng cú pháp nhưng seatCount bằng 0. API trong ví dụ chọn 422:
+Suppose JSON syntax is valid, yet `seatCount` is 0. The example API chooses 422:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -198,272 +198,272 @@ Cache-Control: no-store
 ```json
 {
   "type": "https://api.example.test/problems/validation-failed",
-  "title": "Dữ liệu yêu cầu chưa hợp lệ",
+  "title": "Invalid request data",
   "status": 422,
-  "detail": "Kiểm tra các trường được chỉ ra.",
+  "detail": "Check the indicated fields.",
   "instance": "urn:example:problem:request-83",
   "code": "VALIDATION_FAILED",
   "errors": [
     {
       "pointer": "/seatCount",
       "code": "OUT_OF_RANGE",
-      "message": "Số chỗ phải từ 1 đến 4."
+      "message": "Seat count must be between 1 and 4."
     }
   ]
 }
 ```
 
-RFC 9457 cho phép các trường mở rộng trong Problem Details. `code`, `errors` và các trường bên trong mảng là contract do ví dụ định nghĩa, không phải bộ trường bắt buộc cho mọi API. Xem [RFC 9457, mục 3](https://www.rfc-editor.org/rfc/rfc9457.html#section-3).
+RFC 9457 permits extension fields in Problem Details. `code`, `errors`, and array fields are contract choices of this example, not mandatory fields for every API. See [RFC 9457, Section 3](https://www.rfc-editor.org/rfc/rfc9457.html#section-3).
 
-Các URL và ID là giá trị giả lập. Instance hoặc request reference không tự cấp quyền xem bằng chứng nội bộ.
+URLs and IDs are synthetic values. Instance or request references grant no permission to view internal evidence.
 
-### 6.3. Phản hồi cho trạng thái hết chỗ
+### 6.3. Response for full session state
 
-Nếu yêu cầu hợp lệ nhưng không đủ chỗ, sau khi đã kiểm tra quyền truy cập, API có thể chọn 409:
+If the request is valid yet lacks seats after authorization passes, the API may choose 409:
 
 ```json
 {
   "type": "https://api.example.test/problems/session-capacity-conflict",
-  "title": "Không thể đặt chỗ với trạng thái hiện tại",
+  "title": "Cannot book in current state",
   "status": 409,
-  "detail": "Phiên học không còn đủ chỗ cho yêu cầu này.",
+  "detail": "The session no longer has enough seats for this request.",
   "instance": "urn:example:problem:request-84",
   "code": "SESSION_CAPACITY_CONFLICT"
 }
 ```
 
-HTTP status thực tế của phản hồi này cũng là 409. Không trả chi tiết về người đã đặt hoặc tenant khác. Client có thể đề nghị tải lại trạng thái được phép hoặc chọn phiên khác, thay vì tự retry cùng request vô hạn.
+Actual HTTP status is also 409. Return no details about existing bookers or other tenants. Clients can offer reloading permitted state or picking another session instead of infinitely retrying the same request.
 
-## 7. Quy tắc nghiệp vụ phải được bảo vệ tại thời điểm thay đổi
+## 7. Business rules must be protected at mutation time
 
-### 7.1. Kiểm tra trước chưa đủ khi trạng thái có thể đổi
+### 7.1. Pre-checks fail when state can change
 
-Giả sử phiên chỉ còn một chỗ. Hai request đều đọc thấy còn một chỗ rồi cùng tạo reservation. Mỗi request riêng lẻ đã “validate thành công”, nhưng kết quả tổng thể có thể vượt sức chứa.
+Suppose only one seat remains. Two requests both read one seat left and create reservations. Each individually "validated successfully," yet total reservations can exceed capacity.
 
-Một yêu cầu kiểm chứng được cần mô tả invariant:
+A verifiable requirement must state the invariant:
 
-> Tổng số chỗ đã được giữ theo trạng thái có hiệu lực không vượt sức chứa; một yêu cầu bị từ chối không để lại thay đổi nghiệp vụ một phần ngoài contract.
+> Total reserved seats across active states never exceed capacity; a rejected request leaves no out-of-contract partial business mutations.
 
-Cơ chế thực thi có thể là khóa, cập nhật có điều kiện, kiểm soát phiên bản, isolation phù hợp hoặc thiết kế khác. Phải chọn theo nơi trạng thái được quản lý và kiểm thử tương tranh thực tế.
+Enforcement mechanisms include locks, conditional updates, optimistic versioning, appropriate isolation, or other designs. Choose based on where state lives and test under real concurrency.
 
-### 7.2. Transaction và ràng buộc tại kho dữ liệu
+### 7.2. Transactions and data-store constraints
 
-Một luồng minh họa cho trường hợp cùng database:
+An illustrative flow for a single database:
 
 ```text
 begin transaction
 
-    đọc và khóa phiên trong tenant được phép theo thiết kế
-    xác minh trạng thái mở đăng ký
-    xác minh còn đủ chỗ
-    xác minh điều kiện reservation đang hoạt động
+    read and lock session within permitted tenant per design
+    verify registration is open
+    verify sufficient seats remain
+    verify active-reservation uniqueness condition
 
-    cập nhật số chỗ
-    tạo reservation
-    ghi outbox cho thông báo sau commit nếu có
+    update seat count
+    create reservation
+    write outbox for post-commit notifications if applicable
 
 commit
 
-chỉ trả thành công khi biết giao dịch đã commit theo contract
+return success only once transaction commit confirms per contract
 ```
 
-Đây là mã giả để giải thích trách nhiệm. Nó không tự giải quyết mọi race của authorization hoặc các dependency ngoài transaction; yêu cầu thực tế cần nêu điểm kiểm tra và độ mới trạng thái cho từng phần.
+This pseudocode explains responsibilities. It does not solve authorization races or out-of-transaction dependencies; real requirements must define check points and freshness per piece.
 
-Ràng buộc unique, not-null, check hoặc quan hệ tham chiếu có thể bảo vệ các quy tắc mà database hỗ trợ. PostgreSQL mô tả cách constraint giới hạn giá trị và tính duy nhất tại kho dữ liệu. Xem [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+Unique, not-null, check, or foreign-key constraints enforce database-supported rules. PostgreSQL documents how constraints bound values and uniqueness in storage. See [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Một kiểm tra “chưa tồn tại” ở ứng dụng không tự thay thế ràng buộc chống trùng phù hợp. Với quy tắc “một reservation đang hoạt động”, thiết kế phải biểu diễn đúng trạng thái và phạm vi tenant; không áp một unique không phù hợp rồi vô tình cấm cả lịch sử hoặc thao tác hợp lệ khác.
+Application-level "does not exist yet" checks never replace proper uniqueness constraints. For "one active reservation," designs must model state and tenant scope accurately rather than slapping on an ill-fitting unique index that breaks history or valid actions.
 
-### 7.3. Ánh xạ lỗi constraint phải có kiểm soát
+### 7.3. Constraint-error mapping must be controlled
 
-Một constraint đã biết có thể tương ứng với một xung đột nghiệp vụ đã định. Mapping cần dựa vào thông tin ổn định và được kiểm soát của hệ thống, không parse nguyên câu lỗi từ database để trả ra client.
+A known constraint may map to a defined business conflict. Mappings must rely on stable, system-controlled info rather than parsing raw database messages out to clients.
 
-Cần hoàn tất rollback theo cơ chế giao dịch trước khi trả một kết quả từ chối nếu transaction không còn hợp lệ. Không catch lỗi rồi tiếp tục ghi trong một transaction đã bị đánh dấu thất bại.
+Finish rolling back failed transactions before returning rejections. Never catch an error and keep writing inside a transaction already marked aborted.
 
-Không ánh xạ mọi exception database thành “đã tồn tại” hoặc “không đủ chỗ”. Mất kết nối, lỗi schema và lỗi quyền truy cập kho cần được phân loại kỹ thuật. Những lỗi chưa biết phải đi qua nhánh an toàn thay vì bị che thành một business error quen thuộc.
+Never map every database exception to "already exists" or "full." Lost connections, schema bugs, and permission errors need technical classification. Unknown errors must route through safe paths instead of masquerading as familiar business errors.
 
-### 7.4. Tác động ngoài transaction
+### 7.4. Out-of-transaction side effects
 
-Email, webhook, request tới đối tác hoặc sự kiện đã phân phối có thể không rollback cùng database. Nếu lỗi validation hoặc business error xảy ra sau khi đã gửi, hệ thống có thể đã tạo tác động ngoài ý định.
+Emails, webhooks, partner requests, or distributed events may not roll back with the database. If validation or business errors happen after sending them, unintended side effects already occurred.
 
-Cần quyết định ranh giới commit, thứ tự thực hiện, outbox hoặc cơ chế điều phối thích hợp. Nếu sản phẩm chấp nhận trạng thái một phần, phải có trạng thái và quy trình xử lý riêng; không thông báo “không có thay đổi nào” khi điều đó không đúng.
+Define commit boundaries, execution order, outboxes, or orchestration mechanisms. If partial states are accepted by the product, define dedicated states and handling flows; never claim "no changes occurred" when untrue.
 
-## 8. Retry, idempotency và kết quả chưa xác định
+## 8. Retries, idempotency, and indeterminate outcomes
 
-### 8.1. Hướng dẫn theo loại lỗi
+### 8.1. Guidance by error class
 
-| Kết quả | Hành động phù hợp trong ví dụ | Điều không nên tự suy ra |
+| Outcome | Appropriate action in example | What never to infer |
 |---|---|---|
-| Input ngoài miền | Sửa dữ liệu rồi gửi lại | Gửi lại cùng giá trị sẽ tự thành công |
-| Xung đột trạng thái | Đọc lại trạng thái trong quyền hoặc chọn phương án khác | Lặp nhanh vô hạn là cách giải quyết |
-| Precondition header không đạt | Lấy phiên bản mới và xử lý xung đột theo contract | Bỏ precondition để ghi đè mọi thay đổi |
-| Không có quyền | Thực hiện quy trình cấp quyền hoặc xác thực hợp lệ nếu có | Thay ID hoặc tenant để tìm nhánh được cho phép |
-| Dependency lỗi trước tác động đã xác minh | Theo policy retry có giới hạn | Mọi lỗi 5xx đều an toàn để phát lại |
-| Đã gửi thao tác nhưng mất kết quả | Đối soát hoặc dùng idempotency theo contract | Tạo một thao tác mới để thay thế ngay |
+| Out-of-domain input | Fix data and resend | Resending identical values will succeed |
+| State conflict | Re-read permitted state or pick alternative | Rapid infinite retries will solve it |
+| Precondition header unmet | Fetch fresh version and resolve conflict per contract | Drop preconditions to overwrite everything |
+| Missing permissions | Follow access-granting or valid auth flows if available | Swap IDs or tenants hunting allowed paths |
+| Dependency failed before verified effects | Follow bounded retry policy | Every 5xx is safe to replay |
+| Operation sent but response lost | Reconcile or use idempotency per contract | Immediately issue a fresh operation to replace it |
 
-Thời điểm nhận lỗi và trạng thái thực thi là hai thông tin khác nhau. Timeout sau commit không được diễn giải thành request chắc chắn chưa có tác động.
+Time of error reception and execution state are distinct facts. Post-commit timeouts must never be interpreted as guaranteed non-execution.
 
-### 8.2. Contract idempotency cần rõ phạm vi
+### 8.2. Idempotency contracts need clear scope
 
-Với thao tác tạo reservation, dự án có thể dùng cơ chế idempotency. Cần xác định phạm vi theo người gọi, tenant và loại thao tác; cách ràng buộc key với ý định yêu cầu; thời hạn giữ; và kết quả nào được ghi nhận.
+For creating reservations, projects can use idempotency. Specify scope by caller, tenant, and operation type; how keys bind to request intent; retention duration; and which outcomes are recorded.
 
-Nếu cùng key được gửi lại với nội dung khác, hệ thống phải xử lý theo một quy tắc rõ ràng, thay vì âm thầm thực hiện một lệnh mới. Thông báo xung đột không được phản chiếu toàn bộ nội dung cũ nếu ngoài nhu cầu hoặc quyền.
+If the same key arrives with different payloads, enforce an explicit conflict rule rather than silently running a new command. Conflict notices must not echo full prior payloads outside need or permissions.
 
-Cần kiểm tra request đồng thời dùng cùng key. “Có key trong header” chưa chứng minh không tạo tác động lặp nếu bước giữ key và thực hiện nghiệp vụ không được phối hợp đúng.
+Test concurrent requests sharing a key. Merely "having a key header" does not prevent duplicates if key reservation and business execution are uncoordinated.
 
-Đối với lỗi validation hoặc từ chối nghiệp vụ, contract phải nói việc sửa dữ liệu ảnh hưởng thế nào tới key cũ. Client cần biết khi nào đang sửa một ý định mới và khi nào đang đối soát kết quả của thao tác cũ chưa biết.
+For validation or business rejections, contracts must state how editing payloads affects old keys. Clients need to know when they are submitting a new intent versus reconciling an unknown prior operation.
 
-### 8.3. Không thay đổi quyết định bảo mật khi xử lý retry
+### 8.3. Never alter security decisions during retries
 
-Retry vẫn phải tuân thủ kiểm tra quyền, giới hạn tài nguyên và quy tắc hiện hành theo contract. Một lỗi trước đó không tạo ra quyền bỏ qua authorization hoặc constraint ở lần sau.
+Retries must still obey permission checks, resource limits, and current contract rules. A prior failure never grants permission to skip authorization or constraints next time.
 
-Nếu một quy trình dùng lại kết quả đã ghi nhận cho cùng thao tác, việc đọc kết quả đó cũng cần authorization. Không cho người có key hoặc request ID đọc reservation của chủ thể khác.
+If reusing recorded results for the same operation, reading that result also requires authorization. Never let holders of a key or request ID read another principal's reservation.
 
-## 9. Tổ chức error model và logging
+## 9. Structuring error models and logging
 
-### 9.1. Chuẩn hóa ở ranh giới phù hợp
+### 9.1. Normalizing at the right boundary
 
-Một thiết kế có thể tách:
+A design may separate:
 
-- Lỗi parse hoặc validation theo contract input.
-- Kết quả nghiệp vụ được định danh rõ.
-- Từ chối authentication và authorization.
-- Lỗi kỹ thuật hoặc kết quả chưa xác định.
-- Bộ ánh xạ sang response công khai, event operator và audit theo audience.
+- Parse or validation errors per input contract.
+- Explicitly identified business outcomes.
+- Authentication and authorization denials.
+- Technical errors or indeterminate outcomes.
+- Mappers to public responses, operator events, and audits per audience.
 
-Không nhất thiết phải biểu diễn mọi business error bằng exception. Có thể dùng một kiểu kết quả có cấu trúc; điều quan trọng là caller không bỏ qua kết quả và trạng thái dữ liệu được bảo vệ.
+Not every business error needs to be modeled as an exception. Structured result types work too; what matters is that callers cannot ignore outcomes and data state stays protected.
 
-Catch-all ở ranh giới là lớp bảo vệ cuối cho lỗi bất ngờ. Nó không thay thế việc phân loại các trường hợp đã biết hoặc được phép trả chi tiết.
+Boundary catch-alls are the last line of defense for unexpected errors. They do not replace classifying known or detail-disclosable cases.
 
-### 9.2. Không để mapping làm sai thực tế
+### 9.2. Never let mapping misrepresent reality
 
-Một lỗi serialization khi tạo response có thể xảy ra sau commit. Nếu handler chỉ trả “validation failed” hoặc “không tạo reservation”, client sẽ hiểu sai kết quả.
+Serialization errors while building responses can occur post-commit. If handlers emit "validation failed" or "reservation not created," clients get misled about state.
 
-Cần xác định handler biết gì về trạng thái giao dịch. Lỗi ở bước trả kết quả có thể cần reference để đối soát; không tự rollback một điều đã commit bằng cách đổi nội dung thông báo.
+Define what handlers know about transaction state. Response-emission errors may need reconciliation references; never pretend to roll back committed work by changing message prose.
 
-Tương tự, một response HTTP thành công với body chứa `error` có thể gây hiểu nhầm trong API đã chọn dùng HTTP status để phân biệt lỗi. Contract phải nhất quán với mô hình giao tiếp của dịch vụ.
+Likewise, an HTTP success status carrying an `error` body misleads clients in APIs using HTTP statuses to signal failure. Contracts must stay consistent with the service's communication model.
 
-### 9.3. Ghi đủ bằng chứng và hạn chế dữ liệu
+### 9.3. Recording sufficient evidence while minimizing data
 
-Event vận hành có thể gồm mã lỗi, loại hành động, tenant reference được phép, request reference, nhóm kiểm tra và trạng thái tác vụ. Không cần ghi raw body hoặc mọi giá trị field bị từ chối.
+Operational events can hold error code, action type, permitted tenant reference, request reference, check group, and job state. Avoid logging raw bodies or every rejected field value.
 
-Thông báo validator hoặc exception có thể chứa input, tên constraint, SQL hoặc chi tiết nội bộ. Phải áp dụng quy tắc trích xuất và biểu diễn theo audience trước khi gửi tới log, trace hoặc công cụ hỗ trợ.
+Validator or exception messages can hold inputs, constraint names, SQL, or internals. Apply per-audience extraction and formatting rules before sending to logs, traces, or support tools.
 
-Một lỗi nhập sai thông thường không tự là sự cố bảo mật cần gọi người trực. Các mẫu dò tài nguyên, thao tác vượt quyền hoặc lượng lỗi bất thường cần policy phát hiện riêng. Giữ được phân loại giúp tránh vừa che sự cố thật vừa tạo nhiễu vận hành.
+Routine typos are not security incidents requiring pages. Resource-probing patterns, unauthorized attempts, or abnormal error spikes need separate detection policies. Preserving classification avoids hiding real incidents while curbing operational noise.
 
-## 10. Giới hạn tài nguyên và các luồng phức tạp
+## 10. Resource bounds and complex flows
 
-### 10.1. Kiểm tra đắt tiền cần có giới hạn
+### 10.1. Expensive checks need bounds
 
-Regex có thể tốn thời gian với một số đầu vào. Kiểm tra tồn tại qua dependency, đọc nhiều đối tượng hoặc xác minh tệp cũng có thể tạo tải lớn.
+Regexes can take excessive time on certain inputs. Existence checks across dependencies, reading many objects, or file checks can create heavy load.
 
-Cần giới hạn kích thước trước kiểm tra đắt, số phần tử, số lời gọi ngoài, thời gian thực thi và tổng lỗi trả về. Việc một request cuối cùng bị trả 4xx không có nghĩa nó không thể làm cạn tài nguyên.
+Cap size before expensive checks, item counts, external calls, execution time, and total returned errors. A request eventually returning 4xx can still exhaust resources first.
 
-Kiểm tra tồn tại tài nguyên trong validation cũng phải tuân thủ phạm vi quyền. Không dùng một API validation công khai như công cụ truy vấn mọi ID trong hệ thống.
+Existence checks during validation must also obey permission scope. Never let a public validation API become an oracle to query every ID in the system.
 
-### 10.2. Bulk request và lỗi từng phần
+### 10.2. Bulk requests and partial errors
 
-Nếu API hỗ trợ nhiều phần tử, phải chọn contract: tất cả cùng thành công hoặc thất bại; hay trả kết quả từng mục với thay đổi một phần được quản lý.
+If APIs accept multiple items, pick a contract: all-or-nothing atomic, or per-item results with managed partial mutations.
 
-Cần nêu authorization của từng mục, quan hệ giữa các mục, thứ tự, rollback, retry và hạn mức. Một mục sai quyền không được làm lộ chi tiết về tài nguyên ngoài phạm vi qua danh sách lỗi.
+Specify per-item authorization, cross-item dependencies, ordering, rollbacks, retries, and quotas. One unauthorized item must not leak details about out-of-scope resources inside the error list.
 
-Nếu đã xử lý một số mục, response không được khiến client tưởng toàn lô chưa có tác động. Idempotency và đối soát cần đủ chi tiết để tránh tạo lại các mục đã thành công.
+If some items succeeded, responses must not imply the whole batch had zero effect. Idempotency and reconciliation need enough granularity to avoid recreating succeeded items.
 
-### 10.3. Nhiều kênh phải giữ cùng invariant
+### 10.3. Multiple channels must uphold the same invariants
 
-Giao diện web, API di động, import và worker có thể khác biểu diễn lỗi nhưng phải bảo vệ cùng quy tắc nghiệp vụ cốt lõi. Không chỉ sửa validator ở controller rồi để import ghi thẳng dữ liệu sai.
+Web UIs, mobile APIs, imports, and workers may format errors differently yet must protect the same core business rules. Never fix only a controller validator while letting imports write bad data straight through.
 
-Khi một kênh được phép có ngoại lệ nghiệp vụ, ngoại lệ cần quyền và policy rõ. Không để tên “internal job” trở thành lý do mặc định bỏ qua kiểm tra.
+When one channel gets an explicit business exception, that exception needs clear authority and policy. Never let the label "internal job" become an excuse to skip checks by default.
 
-## 11. Ví dụ yêu cầu đo được và ma trận kiểm chứng
+## 11. Sample measurable requirements and verification matrix
 
-### 11.1. Giả định của dịch vụ đặt chỗ
+### 11.1. Assumptions for the reservation service
 
-Dự án giả lập chọn:
+The hypothetical project chooses:
 
-- Chỉ chấp nhận JSON theo schema đã công bố; trường ngoài danh sách được từ chối.
-- Body tối đa 64 KiB sau giải mã nội dung theo cấu hình endpoint; parser có giới hạn độ sâu 8 và số phần tử theo schema.
-- seatCount là số nguyên 1–4; note tối đa 300 ký tự Unicode theo quy tắc đếm đã thống nhất.
-- Tối đa 20 lỗi field được trả về; response lỗi không quá 8 KiB UTF-8.
-- Kiểm tra đầu vào không hợp lệ không tạo reservation, giữ chỗ hoặc thông báo nghiệp vụ ngoài contract.
-- Hai request đồng thời cho chỗ cuối không thể cùng tạo reservation vượt sức chứa.
-- Mỗi loại lỗi công khai có mã ổn định, HTTP mapping, schema và chính sách tiết lộ được ghi trong danh mục.
+- Accept only JSON matching published schema; unlisted fields rejected.
+- Body at most 64 KiB after content decoding per endpoint config; parser caps depth at 8 and item counts per schema.
+- `seatCount` is integer 1–4; `note` at most 300 Unicode characters under an agreed counting rule.
+- At most 20 field errors returned; error responses at most 8 KiB UTF-8.
+- Invalid-input failures create no reservations, holds, or out-of-contract business notices.
+- Two concurrent requests for the final seat cannot both commit reservations exceeding capacity.
+- Every public error class defines stable code, HTTP mapping, schema, and disclosure policy in the catalog.
 
-**Các con số là giả định minh họa, không phải giới hạn bắt buộc từ OWASP hoặc HTTP.** Với nội dung nén, proxy và parser phải có giới hạn phù hợp để tránh tiêu tốn tài nguyên trước khi áp dụng giới hạn sau giải mã.
+**Numbers are illustrative assumptions, not mandatory limits from OWASP or HTTP.** For compressed content, proxies and parsers need limits to prevent resource exhaustion before post-decode bounds run.
 
-### 11.2. Ma trận yêu cầu và bằng chứng
+### 11.2. Matrix of requirements and evidence
 
-| Mã | Rủi ro | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| ID | Risk | Concrete requirement | Acceptance evidence |
 |---|---|---|---|
-| VB-01 | Vượt kiểm tra bằng cách gọi API trực tiếp | Máy chủ áp dụng schema và miền giá trị trên mọi kênh thuộc phạm vi | Bỏ validation giao diện rồi gửi thiếu trường, sai kiểu và giá trị biên; không tạo thay đổi ngoài contract |
-| VB-02 | Làm cạn tài nguyên trước validator | Giới hạn body, parser, số phần tử và kiểm tra đắt | Request quá 64 KiB, lồng quá sâu và danh sách quá lớn bị xử lý theo giới hạn tại đúng lớp |
-| VB-03 | Cấp quyền qua dữ liệu client | Tenant, actor và trường quản trị không lấy làm căn cứ từ payload tự khai | Chèn owner, tenant hoặc trạng thái phê duyệt không mở rộng quyền; schema xử lý đúng policy |
-| VB-04 | Dò tài nguyên qua business error | Kiểm tra phạm vi trước khi trả chi tiết nghiệp vụ | Người ngoài tenant không suy ra sức chứa, trạng thái hoặc người đặt qua response thuộc các ca đã đặc tả |
-| VB-05 | Vượt sức chứa khi đồng thời | Kiểm tra và thay đổi phối hợp để giữ invariant | Hai người hợp lệ cùng đặt chỗ cuối: không quá một reservation thành công; số chỗ và trạng thái khớp |
-| VB-06 | Tạo reservation trùng | Có cơ chế bảo vệ tính duy nhất phù hợp trạng thái và phạm vi | Nhiều request đồng thời cùng chủ thể và phiên không tạo quá số reservation hoạt động cho phép |
-| VB-07 | Tác động một phần khi bị từ chối | Rollback hoặc trạng thái một phần đúng contract; tác động ngoài transaction được điều phối | Lỗi sau bước giữ chỗ không để lại dữ liệu sai; email hoặc event không khẳng định thành công chưa commit |
-| VB-08 | Lỗi kỹ thuật bị che thành lỗi input | Chỉ map các trường hợp đã biết; lỗi khác đi qua nhánh kỹ thuật an toàn | Mất database, lỗi schema và timeout không bị trả thành “seatCount sai” hoặc “đã tồn tại” |
-| VB-09 | Rò rỉ input và chi tiết nội bộ | Response và telemetry chỉ chứa trường được phép | Dữ liệu thử có secret, chuỗi HTML và SQL-like không được phản chiếu raw ở các kênh ngoài quyền |
-| VB-10 | Client diễn giải sai lỗi | Mã lỗi, HTTP status và schema nhất quán; thông điệp dịch không đổi nghĩa máy | Kiểm tra các mapping, ngôn ngữ, lỗi fallback và code chưa biết mà không parse chuỗi mô tả |
-| VB-11 | Retry gây tác động lặp | Idempotency và xử lý UNKNOWN có contract, authorization và đối soát | Mất phản hồi sau commit, gửi lại cùng key và gửi nội dung khác cùng key không tạo tác động ngoài quy tắc |
-| VB-12 | Bulk hoặc import bỏ invariant | Các kênh giữ cùng quy tắc; lỗi từng phần thể hiện đúng tác động | Thử lỗi ở một mục trong bulk và đầu vào import; trạng thái, quyền và kết quả từng phần đúng contract |
+| VB-01 | Bypass checks by calling API directly | Server enforces schema and domains on all in-scope channels | Skip UI validation and send missing fields, bad types, boundary values; zero out-of-contract mutations |
+| VB-02 | Exhaust resources before validators run | Bound body size, parser, item counts, and expensive checks | Requests over 64 KiB, excessive nesting, and huge lists handled at right layer limits |
+| VB-03 | Grant rights via client data | Tenant, actor, and admin fields never sourced from self-asserted payloads | Injecting owner, tenant, or approval status grants no rights; schema enforces policy |
+| VB-04 | Probe resources via business errors | Check scope before returning business details | External tenants cannot infer capacity, status, or bookers via specified test responses |
+| VB-05 | Exceed capacity concurrently | Coordinate checks and writes to preserve invariant | Two valid users concurrently book final seat: at most one reservation succeeds; seat count and state match |
+| VB-06 | Duplicate reservations | Enforce uniqueness suited to state and scope | Concurrent requests for same principal and session never exceed allowed active reservations |
+| VB-07 | Partial effects on denial | Roll back or manage partial state per contract; coordinate out-of-transaction effects | Failure after seat hold leaves no bad data; emails/events never confirm uncommitted success |
+| VB-08 | Technical errors disguised as input errors | Map only known cases; others route through safe technical branch | Database loss, schema bugs, and timeouts never return "invalid seatCount" or "already exists" |
+| VB-09 | Input and internal detail leaks | Responses and telemetry carry only approved fields | Test data with secrets, HTML strings, and SQL-like text never reflected raw outside permitted scopes |
+| VB-10 | Clients misinterpret errors | Consistent codes, HTTP statuses, and schemas; translations preserve machine meaning | Test mappings, locales, fallbacks, and unknown codes without parsing prose |
+| VB-11 | Retries duplicate effects | Idempotency and `UNKNOWN` handling define contract, authz, and reconciliation | Lost post-commit response, same-key resend, and altered-body same-key create no out-of-rule effects |
+| VB-12 | Bulk or imports bypass invariants | Channels keep shared rules; partial errors reflect exact effects | Induce fault on one bulk item and import rows; per-item state, rights, and outcomes match contract |
 
-Mỗi yêu cầu cần chỉ ra nơi thực thi trong kiến trúc, người sở hữu và bằng chứng phải lưu. Các phép kiểm tra phải quan sát cả response lẫn trạng thái nghiệp vụ.
+Each requirement must identify architectural enforcement points, owners, and retained evidence. Verifications must inspect both responses and business state.
 
-### 11.3. Tiêu chí chấp nhận cho validation
-
-```gherkin
-Given nguoi dung duoc phep truy cap phien hoc
-When request JSON dung cu phap co seatCount bang 0
-Then API tra HTTP 422 theo contract cua vi du
-And code la VALIDATION_FAILED
-And loi field tro toi /seatCount voi code OUT_OF_RANGE
-And khong tao reservation, giu cho hoac thong bao thanh cong
-And response khong phan chieu raw payload
-```
-
-### 11.4. Tiêu chí chấp nhận cho đồng thời
+### 11.3. Acceptance criteria for validation
 
 ```gherkin
-Given phien hoc dang mo va chi con 1 cho
-And hai nguoi dat khac nhau deu du quyen
-When hai request hop le cung yeu cau 1 cho dong thoi
-Then co toi da 1 reservation moi duoc commit
-And request khong duoc chap nhan nhan ket qua xung dot theo contract
-And suc chua khong bi am hoac vuot gioi han
-And khong co tac dong thanh cong cho request da bi tu choi
+Given a user permitted to access the session
+When a syntactically valid JSON request has seatCount equal to 0
+Then the API returns HTTP 422 per the example contract
+And code is VALIDATION_FAILED
+And the field error points to /seatCount with code OUT_OF_RANGE
+And no reservation, hold, or success notice is created
+And the response does not reflect raw payloads
 ```
 
-Đây là tiêu chí để xây dựng kiểm thử cho dự án, không phải tuyên bố một hệ thống thực tế đã vượt qua các kiểm tra.
+### 11.4. Acceptance criteria for concurrency
 
-## 12. Quản lý thay đổi và các lỗi đặc tả phổ biến
+```gherkin
+Given the session is open with only 1 seat remaining
+And two different bookers are both authorized
+When two valid requests concurrently request 1 seat
+Then at most 1 new reservation commits
+And the unaccepted request receives a conflict result per contract
+And remaining capacity never goes negative or exceeds limits
+And zero success effects occur for the rejected request
+```
 
-### 12.1. Kiểm tra các đường biên có ý nghĩa
+These are criteria for building project tests, not claims that any real system passes them.
 
-Dữ liệu thử nên bao phủ thiếu trường, null, rỗng, giá trị biên, tràn số, Unicode, phần tử trùng, trường lạ, quan hệ liên trường và kích thước vượt giới hạn.
+## 12. Change management and common specification mistakes
 
-Cần thêm các ca trạng thái đổi giữa đọc và ghi, request lặp, rollback, lỗi sau commit, dependency không khả dụng và người dùng ngoài quyền. Chỉ kiểm tra một request sai và một request đúng chưa xác minh được phần bảo mật quan trọng.
+### 12.1. Testing meaningful boundary cases
 
-Khi quan sát log hoặc báo cáo kiểm thử, tránh lưu dữ liệu nhạy cảm thật. Có thể dùng giá trị giả lập có dấu hiệu nhận biết để kiểm tra rò rỉ theo phạm vi.
+Test data should cover missing fields, `null`, empty strings, boundary values, integer overflows, Unicode, duplicates, extra fields, cross-field rules, and oversized payloads.
 
-### 12.2. Validation và error contract phải đi theo phiên bản
+Include state changes between read and write, duplicate requests, rollbacks, post-commit errors, dependency outages, and unauthorized users. Testing one bad request and one good request misses critical security properties.
 
-Đổi miền giá trị, quy tắc chuẩn hóa, trường bắt buộc hoặc trạng thái nghiệp vụ có thể làm client hợp lệ trước đó bị từ chối. Cần đánh giá tương thích, cập nhật schema, tài liệu, thông điệp và phép kiểm tra.
+Avoid storing real sensitive data in test logs or reports. Use synthetic marked values to verify leakage within scope.
 
-Nếu thay transaction boundary, một lỗi từng có nghĩa “chưa có tác động” có thể xảy ra sau commit. Mapping lỗi và hướng dẫn retry phải được đánh giá lại theo thực tế mới.
+### 12.2. Validation and error contracts must evolve by version
 
-Không giữ một mã cũ rồi đổi nghĩa âm thầm. Client cần có cách xử lý mã chưa biết an toàn mà không suy ra thành công hoặc tự phát lại một thao tác có tác động.
+Changing domains, normalization rules, required fields, or business states can break previously valid clients. Assess compatibility and update schemas, docs, messages, and tests.
 
-### 12.3. Những câu đặc tả cần viết rõ hơn
+Shifting transaction boundaries can move an error previously meaning "no effect" to post-commit. Re-evaluate error mappings and retry guidance under the new reality.
 
-| Câu còn mơ hồ | Điều cần bổ sung |
+Never silently change the meaning of an existing code. Clients need safe handling for unknown codes without inferring success or re-running side effects.
+
+### 12.3. Specification phrases needing clarification
+
+| Vague phrase | What to add |
 |---|---|
-| “Validate tất cả input” | Schema, miền giá trị, chuẩn hóa, giới hạn parser và ranh giới tin cậy |
-| “Business error trả 400” | Ngữ nghĩa từng trường hợp, mã ổn định, status và hướng sửa hoặc đối soát |
-| “ID hợp lệ thì xử lý” | Quyền trên đối tượng, tenant và điều kiện nghiệp vụ |
-| “Kiểm tra còn chỗ trước khi ghi” | Cơ chế nhất quán và invariant dưới request đồng thời |
-| “Catch lỗi database thành đã tồn tại” | Constraint đã biết, rollback và nhánh lỗi kỹ thuật chưa phân loại |
-| “Không thành công thì thử lại” | Trạng thái tác động, idempotency và kết quả chưa xác định |
-| “Trả đầy đủ lỗi field” | Giới hạn số lỗi, quyền biết thông tin và dữ liệu bị cấm phản chiếu |
-| “Dữ liệu sai không ảnh hưởng hệ thống” | Tác động nghiệp vụ, tài nguyên parser, dependency, log và các bản sao |
+| "Validate all inputs" | Schemas, domains, normalization, parser bounds, and trust boundaries |
+| "Business errors return 400" | Per-case semantics, stable codes, statuses, and fix/reconciliation guidance |
+| "Process if ID is valid" | Object permissions, tenant scope, and business preconditions |
+| "Check remaining seats before writing" | Consistency mechanism and invariants under concurrent requests |
+| "Catch DB error as already exists" | Known constraints, rollbacks, and unclassified technical error branch |
+| "Retry if unsuccessful" | Effect state, idempotency, and indeterminate outcomes |
+| "Return all field errors" | Error count limits, knowledge permissions, and reflection prohibitions |
+| "Invalid data cannot hurt the system" | Business effects, parser resources, dependencies, logs, and copies |
 
-Một đặc tả cho lỗi validation và business error cần nối được **contract đầu vào → quyền truy cập → quy tắc và trạng thái nghiệp vụ → bảo vệ tính nhất quán → phản hồi theo audience → retry và đối soát → bằng chứng kiểm thử**. Chuỗi này giúp hệ thống từ chối đúng điều kiện mà vẫn giữ dữ liệu và ranh giới bảo mật đúng như đã yêu cầu.
+A specification for validation and business errors must connect **input contract → access permissions → business rules and state → consistency protection → per-audience response → retries and reconciliation → test evidence**. This chain enables rejecting invalid conditions while preserving data integrity and security boundaries as required.

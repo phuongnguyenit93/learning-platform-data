@@ -1,184 +1,184 @@
-# Permit và deny trong Authorization của IAM Identity Lifecycle
+# Permit and Deny in IAM Identity Lifecycle Authorization
 
-> **Chương: Authorization.** Khi một chủ thể yêu cầu đọc, tạo, sửa hoặc xóa tài nguyên, hệ thống phải quyết định **Permit (cho phép)** hay **Deny (từ chối)** dựa trên chính sách có hiệu lực. Trong quản lý vòng đời danh tính (**Identity and Access Management — IAM**), quyết định này thay đổi khi một người gia nhập (**Joiner**), chuyển vai trò (**Mover**) hoặc rời tổ chức (**Leaver**). Cần kết hợp dữ liệu từ HR, IdP/SSO, SCIM, RBAC/ABAC và trạng thái tại ứng dụng để hạn chế quyền truy cập dư thừa; **đăng nhập thành công không tự đồng nghĩa với được phép thực hiện mọi hành động**.
+> **Chapter: Authorization.** When a subject requests to read, create, edit, or delete a resource, the system must decide **Permit** or **Deny** based on active policies. In **Identity and Access Management (IAM)**, this decision shifts as a person joins (**Joiner**), changes roles (**Mover**), or leaves the organization (**Leaver**). Data from HR, IdP/SSO, SCIM, RBAC/ABAC, and application state must be combined to limit excess privileges; **a successful login does not automatically grant permission to perform every action**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa và phạm vi của **Permit**, **Deny**, **NotApplicable** và **Indeterminate**; phân biệt từ chối tường minh với thiếu chính sách cho phép.
-2. Áp dụng nguyên tắc **default deny / deny by default**, **least privilege** và kiểm tra quyền tại từng tài nguyên, không chỉ tại giao diện.
-3. Mô tả vai trò **PEP, PDP, PAP, PIP** và cách yêu cầu, thuộc tính, policy, kết quả quyết định đi qua hệ thống authorization.
-4. Thiết kế và đánh giá quy tắc Permit/Deny theo **RBAC, ABAC**, tenant, hành động, tài nguyên, bối cảnh, thời hạn và chính sách đặc quyền.
-5. Hiểu các chiến lược xử lý chính sách xung đột như **deny-overrides**, **permit-overrides**, **first-applicable** và vì sao phải chọn thuật toán có chủ đích.
-6. Liên hệ quyết định quyền với **Joiner–Mover–Leaver**, IdP/SSO, SCIM, session/token, tài khoản dịch vụ và thu hồi quyền tồn dư.
-7. Xây dựng kiểm thử dương/âm, kiểm toán, đối soát và cơ chế ứng phó khi thiếu thuộc tính hoặc dịch vụ phân quyền gặp sự cố.
+1. Explain the meaning and scope of **Permit**, **Deny**, **NotApplicable**, and **Indeterminate**; distinguish explicit denial from lacking an allowing policy.
+2. Apply **default deny / deny by default**, **least privilege**, and per-resource permission checks rather than UI-only checks.
+3. Describe the roles of **PEP, PDP, PAP, and PIP** and how requests, attributes, policies, and decisions flow through an authorization system.
+4. Design and evaluate Permit/Deny rules using **RBAC, ABAC**, tenant, action, resource, context, expiration, and privileged policies.
+5. Understand conflict-resolution strategies such as **deny-overrides**, **permit-overrides**, and **first-applicable**, and why algorithms must be chosen intentionally.
+6. Connect access decisions to **Joiner–Mover–Leaver**, IdP/SSO, SCIM, sessions/tokens, service accounts, and revoking residual access.
+7. Build positive/negative tests, audits, reconciliation, and handling when attributes are missing or authorization services fail.
 
-## 1. Permit và deny trả lời câu hỏi gì?
+## 1. What Questions Do Permit and Deny Answer?
 
-**Authentication** kiểm tra rằng chủ thể đang tương tác đã cung cấp bằng chứng xác thực phù hợp. **Authorization** kiểm tra chủ thể ấy **có được thực hiện hành động cụ thể trên tài nguyên cụ thể trong bối cảnh hiện tại hay không**.
+**Authentication** checks that the interacting subject provided valid proof of identity. **Authorization** checks whether that subject **is permitted to perform a specific action on a specific resource in the current context**.
 
-Ví dụ: Lan đã đăng nhập SSO bằng MFA. Lan muốn xem báo cáo doanh thu của tenant B. Kết quả xác thực cho biết đó là tài khoản của Lan; nhưng quyền đọc báo cáo còn phụ thuộc vào vai trò, tenant, trạng thái làm việc, phạm vi được duyệt và mức bảo đảm phiên.
+Example: Lan logged in via SSO with MFA. Lan wants to view tenant B's revenue report. Authentication indicates it is Lan's account; however, permission to read the report still depends on role, tenant, employment status, approved scope, and session assurance level.
 
-Một yêu cầu authorization thường có bốn nhóm dữ liệu:
+An authorization request typically carries four data groups:
 
-| Thành phần | Ví dụ | Câu hỏi cần xác minh |
+| Component | Example | Questions to Verify |
 | --- | --- | --- |
-| **Subject** | Identity ID-LAN-104, tài khoản user-782. | Ai đang yêu cầu? Định danh có đáng tin, còn hiệu lực không? |
-| **Action** | report.read, invoice.approve, user.disable. | Hành động chính xác nào? |
-| **Resource** | report-27 thuộc tenant-b, invoice-91. | Đối tượng nào, thuộc phạm vi/chủ sở hữu nào? |
-| **Context** | Thời điểm, MFA assurance, thiết bị, request tenant, hợp đồng. | Những điều kiện nào đang có hiệu lực? |
+| **Subject** | Identity ID-LAN-104, account user-782. | Who is requesting? Is the identity trusted and active? |
+| **Action** | report.read, invoice.approve, user.disable. | Which exact operation? |
+| **Resource** | report-27 in tenant-b, invoice-91. | Which object, in which scope/ownership? |
+| **Context** | Timestamp, MFA assurance, device posture, request tenant, contract. | Which conditions are currently active? |
 
-**Permit** có nghĩa policy engine cho phép hành động được xét, theo điều kiện và nghĩa vụ đi kèm nếu có. **Deny** có nghĩa hành động không được phép trong bối cảnh đánh giá. Chúng là **kết quả quyết định**; việc request có thực sự bị chặn hay không còn phụ thuộc vào thành phần **enforcement**.
+**Permit** means the policy engine allows the evaluated action, subject to accompanying conditions and obligations if any. **Deny** means the action is not allowed in the evaluated context. These are **decision outcomes**; whether the request is actually blocked still depends on the **enforcement** component.
 
-### Ví dụ trực quan
+### Intuitive Examples
 
-| Yêu cầu | Quy tắc liên quan | Kết quả |
+| Request | Related Rule | Outcome |
 | --- | --- | --- |
-| Lan đọc báo cáo thuộc tenant-b, có FinanceReader và trạng thái ACTIVE. | Có role, cùng tenant, đủ MFA. | **Permit**. |
-| Lan đọc báo cáo tenant-a trong khi thuộc tenant-b. | Cách ly tenant bắt buộc. | **Deny**. |
-| Minh muốn phê duyệt hóa đơn do chính mình tạo. | Segregation of Duties (SoD) cấm tự duyệt. | **Deny**. |
-| User đã TERMINATED muốn gọi API bằng access token cũ. | Trạng thái Leaver không còn quyền nghiệp vụ. | **Deny** nếu enforcement kiểm tra trạng thái hiện hành. |
-| Một request đòi xóa dữ liệu nhưng không có policy nào cho phép. | Mặc định không cấp quyền ngoài chính sách. | **Deny** ở bước thực thi. |
+| Lan reads a tenant-b report, has FinanceReader and ACTIVE status. | Has role, matching tenant, sufficient MFA. | **Permit**. |
+| Lan reads a tenant-a report while belonging to tenant-b. | Mandatory tenant isolation. | **Deny**. |
+| Minh tries to approve an invoice created by Minh. | Separation of Duties (SoD) prohibits self-approval. | **Deny**. |
+| A TERMINATED user calls an API using an old access token. | Leaver status retains no business permissions. | **Deny** if enforcement checks current state. |
+| A request asks to delete data when no policy permits it. | No access granted outside policy by default. | **Deny** at enforcement step. |
 
-**Chú ý:** Trong nhiều ngôn ngữ policy, “không có quy tắc áp dụng” và “có một quy tắc Deny áp dụng” là hai trạng thái **khác nhau về mặt đánh giá**, dù cuối cùng ứng dụng đều cần từ chối theo chính sách mặc định.
+**Note:** In many policy languages, "no rule applies" and "a Deny rule applies" are **distinct evaluation states**, even though the application should deny both under a default-deny policy.
 
-## 2. Từ chối tường minh, từ chối mặc định và trạng thái chưa xác định
+## 2. Explicit Deny, Default Deny, and Indeterminate States
 
-Một hệ thống quyền an toàn cần phân biệt **quyết định của policy** và **kết quả ở cổng thực thi**.
+A secure authorization system separates **policy decisions** from **enforcement-gate outcomes**.
 
-### Các kết quả policy thường gặp
+### Common Policy Outcomes
 
-| Kết quả đánh giá | Ý nghĩa | Hành vi an toàn tại điểm thực thi |
+| Evaluation Outcome | Meaning | Safe Behavior at Enforcement Point |
 | --- | --- | --- |
-| **Permit** | Có chính sách áp dụng và các điều kiện cho phép đã được thỏa mãn. | Chỉ cho phép nếu điều kiện thực thi, obligation và dữ liệu còn hợp lệ. |
-| **Deny** | Có chính sách áp dụng yêu cầu từ chối. | Chặn hành động; ghi nhận lý do phù hợp. |
-| **NotApplicable** | Không quy tắc nào trong phạm vi đánh giá áp dụng. | Thường chuyển thành **không cho phép** bởi quy tắc default deny. |
-| **Indeterminate** | Không thể xác định đúng kết quả do lỗi, dữ liệu thiếu/không tin cậy hoặc xử lý policy thất bại. | **Không tự coi là Permit**; trả lỗi hoặc từ chối theo chính sách rủi ro và giám sát. |
+| **Permit** | Applicable policy exists and allow conditions are met. | Permit only if execution conditions, obligations, and data remain valid. |
+| **Deny** | Applicable policy requires denial. | Block action; record appropriate reason. |
+| **NotApplicable** | No rule within the evaluated scope applies. | Usually converted to **disallow** by default deny. |
+| **Indeterminate** | Cannot determine a valid result due to error, missing/untrusted data, or policy evaluation failure. | **Never treat as Permit**; return error or deny per risk policy and monitor. |
 
-Các thuật ngữ **NotApplicable/Indeterminate** quen thuộc trong các mô hình policy như XACML; không phải mọi thư viện authorization đều phơi bày bốn trạng thái này. Một hệ thống đơn giản có thể trả boolean, nhưng **bên trong vẫn nên phân biệt** thiếu quyền, từ chối rõ ràng và lỗi hệ thống để kiểm toán, sửa lỗi và vận hành.
+The terms **NotApplicable/Indeterminate** are familiar in policy models like XACML; not every authorization library exposes all four states. A simple system may return a boolean, yet **internally it should still distinguish** missing permission, explicit denial, and system errors for auditing, debugging, and operations.
 
-### Explicit deny và implicit/default deny
+### Explicit Deny vs. Implicit/Default Deny
 
-- **Explicit deny:** policy khẳng định một tình huống bị cấm. Ví dụ: mọi User có trạng thái TERMINATED đều bị từ chối thao tác nghiệp vụ.
-- **Implicit/default deny:** nếu không tìm được điều kiện **Permit** hợp lệ, hệ thống không cấp quyền. Ví dụ: role MarketingReader không được khai báo quyền payroll.export nên thao tác bị từ chối.
-- **Indeterminate:** policy cần thuộc tính tenantId nhưng PIP không trả được giá trị tin cậy. Đây là **không đủ thông tin**, không phải bằng chứng policy cho phép.
+- **Explicit deny:** a policy asserts a scenario is forbidden. Example: every User with `TERMINATED` status is denied business operations.
+- **Implicit/default deny:** if no valid **Permit** condition matches, the system grants no access. Example: role `MarketingReader` has no declared `payroll.export` right, so the operation is denied.
+- **Indeterminate:** policy needs `tenantId` yet the PIP cannot return a trusted value. That is **insufficient information**, not proof policy permits access.
 
-Ví dụ:
+Example:
 
 ~~~text
-Policy A: PERMIT invoice.read nếu subject.role = FINANCE_VIEWER
-Policy B: DENY invoice.read nếu subject.lifecycleState = TERMINATED
+Policy A: PERMIT invoice.read if subject.role = FINANCE_VIEWER
+Policy B: DENY invoice.read if subject.lifecycleState = TERMINATED
 
 User: role = FINANCE_VIEWER, lifecycleState = TERMINATED
 
-Nếu hệ thống dùng kết hợp "deny-overrides":
-    quyết định cuối = DENY
+If the system uses "deny-overrides" combining:
+    final decision = DENY
 ~~~
 
-**Không khẳng định “explicit deny luôn thắng” ở mọi sản phẩm.** Thứ tự ưu tiên và thuật toán gộp policy là thiết kế của hệ thống; ví dụ trên chỉ đúng nếu policy combining được cấu hình phù hợp. Một số nền tảng quyền có semantics riêng (chẳng hạn explicit deny ưu tiên), nhưng không nên sao chép giả định đó sang ứng dụng khác.
+**Do not assert "explicit deny always wins" in every product.** Precedence and combining algorithms depend on system design; the example above holds only when policy combining is configured accordingly. Some authorization platforms define specific semantics (such as explicit deny priority), yet never copy that assumption blindly to another app.
 
-## 3. Nguyên tắc default deny và least privilege
+## 3. Default Deny and Least Privilege Principles
 
-**Default deny (deny by default)** nghĩa là **không cấp quyền khi chưa có một cơ sở cho phép hợp lệ**. Điều này ngăn một endpoint mới, API mới hoặc một role chưa được cấu hình vô tình mở quyền cho tất cả người dùng.
+**Default deny (deny by default)** means **granting no permission without a valid basis for allowance**. This prevents a new endpoint, new API, or unconfigured role from accidentally opening access to all users.
 
-Ví dụ một API:
+Example API:
 
 ~~~text
-GET    /invoices/{invoiceId}       -> invoice.read
-POST   /invoices                   -> invoice.create
-POST   /invoices/{invoiceId}/approve -> invoice.approve
-DELETE /invoices/{invoiceId}       -> invoice.delete
+GET    /invoices/{invoiceId}           -> invoice.read
+POST   /invoices                       -> invoice.create
+POST   /invoices/{invoiceId}/approve   -> invoice.approve
+DELETE /invoices/{invoiceId}           -> invoice.delete
 ~~~
 
-Việc Lan được Permit đối với **invoice.read** không tự Permit **invoice.approve**, ngay cả khi cả hai thuộc cùng tài nguyên hoặc chung trang giao diện.
+Lan receiving Permit for **invoice.read** does not automatically Permit **invoice.approve**, even though both operate on the same resource or share a UI page.
 
-### Least privilege trong điều kiện Permit
+### Least Privilege in Permit Conditions
 
-Một quyết định cho phép cần giới hạn ít nhất:
+A Permit decision should narrow access at minimum to:
 
-1. **Đúng chủ thể:** identity hợp lệ và mapping account chắc chắn.
-2. **Đúng hành động:** chỉ operation cần cho công việc.
-3. **Đúng tài nguyên và tenant:** không cho đọc/sửa tài nguyên ngoài phạm vi.
-4. **Đúng điều kiện:** trạng thái ACTIVE, thời điểm, authentication assurance, yêu cầu thiết bị hoặc độ rủi ro.
-5. **Đúng thời hạn:** hết quyền dự án, hợp đồng hoặc JIT privilege thì điều kiện Permit không còn.
-6. **Đúng nguồn phê duyệt:** role hoặc ngoại lệ phải được chủ sở hữu thích hợp duyệt.
+1. **Exact subject:** valid identity and confident account mapping.
+2. **Exact action:** only the operation needed for the job.
+3. **Exact resource and tenant:** no reading/editing out-of-scope resources.
+4. **Exact conditions:** ACTIVE status, timing, authentication assurance, device requirements, or risk level.
+5. **Exact validity period:** once project rights, contracts, or JIT privileges expire, Permit conditions no longer hold.
+6. **Valid approval source:** roles or exceptions must be approved by an appropriate owner.
 
-Đừng thiết kế kiểu “đã đăng nhập thì mặc định cho phép, trừ vài API được chặn”. Nó khiến endpoint mới và các đường gọi API không qua UI dễ bị bỏ sót.
+Avoid designing "if logged in, allow by default except a few blocked APIs." That easily leaves new endpoints and non-UI API paths unprotected.
 
-### Fail closed nhưng không đánh đồng mọi lỗi
+### Fail Closed Without Conflating All Errors
 
-Nếu PDP không thể đánh giá một hành động nhạy cảm, **không được chuyển lỗi thành Permit**. Cách ứng dụng phản hồi có thể là **403 Forbidden**, **503 Service Unavailable** hoặc lỗi tương ứng tùy ngữ cảnh: trả về 403 vì chắc chắn không có quyền khác với 503 vì dịch vụ kiểm tra quyền tạm thời không hoạt động.
+If the PDP cannot evaluate a sensitive action, **never convert the error into Permit**. The application response might be **403 Forbidden**, **503 Service Unavailable**, or an appropriate contextual error: returning 403 for definite lack of permission differs from returning 503 when the permission-checking service is temporarily down.
 
-Về **hành vi thực thi**, cả hai đều không được cho phép thao tác nhạy cảm. Về **vận hành**, phải giữ nguyên thông tin lỗi để tránh tưởng nhầm hệ thống không cấp quyền hợp lệ hoặc âm thầm cho vượt kiểm soát.
+In terms of **execution behavior**, neither allows the sensitive operation. In terms of **operations**, preserve error distinction so operators do not mistake an outage for a lack of legitimate user rights or silently bypass controls.
 
-## 4. Kiến trúc PEP, PDP, PAP và PIP
+## 4. The PEP, PDP, PAP, and PIP Architecture
 
-Trong mô hình kiến trúc phân quyền thường gặp:
+In a common authorization architecture:
 
-| Thành phần | Tên đầy đủ | Trách nhiệm |
+| Component | Full Name | Responsibility |
 | --- | --- | --- |
-| **PEP** | Policy Enforcement Point | Chặn hoặc cho thực hiện request theo quyết định; đặt tại API gateway, service hoặc resource boundary. |
-| **PDP** | Policy Decision Point | Đánh giá chính sách dựa trên subject, action, resource và context; trả quyết định. |
-| **PAP** | Policy Administration Point | Quản lý policy, phiên bản, phê duyệt và triển khai thay đổi. |
-| **PIP** | Policy Information Point | Cung cấp thuộc tính/ngữ cảnh cho PDP, ví dụ trạng thái JML, nhóm, owner tài nguyên, tenant. |
+| **PEP** | Policy Enforcement Point | Blocks or allows requests per decision; placed at API gateway, service, or resource boundary. |
+| **PDP** | Policy Decision Point | Evaluates policies against subject, action, resource, and context; returns decisions. |
+| **PAP** | Policy Administration Point | Manages policies, versions, approvals, and change deployment. |
+| **PIP** | Policy Information Point | Supplies attributes/context to the PDP, such as JML status, groups, resource owner, tenant. |
 
 ~~~mermaid
 sequenceDiagram
     actor User as User / API Client
-    participant PEP as PEP tại API
+    participant PEP as API PEP
     participant PDP as Policy Decision Point
     participant PIP as Policy Information Point
     participant PAP as Policy Administration Point
     participant DB as Resource Store
-    PAP-->>PDP: Policy đã được phê duyệt/phiên bản
-    User->>PEP: Thực hiện action trên resource
+    PAP-->>PDP: Approved/versioned policies
+    User->>PEP: Execute action on resource
     PEP->>PDP: subject, action, resource, context
-    PDP->>PIP: Yêu cầu thuộc tính cần kiểm tra
+    PDP->>PIP: Request attributes to check
     PIP-->>PDP: JML, role, tenant, ownership, assurance
     PDP-->>PEP: Permit / Deny / NotApplicable / Indeterminate
-    alt Permit và yêu cầu bổ sung đạt
-        PEP->>DB: Thực hiện thao tác đúng phạm vi
-        DB-->>PEP: Kết quả
-        PEP-->>User: Response thành công
-    else Deny, không áp dụng hoặc không thể đánh giá
-        PEP-->>User: Không thực hiện thao tác
+    alt Permit and extra conditions satisfied
+        PEP->>DB: Execute scoped operation
+        DB-->>PEP: Result
+        PEP-->>User: Success response
+    else Deny, not applicable, or unable to evaluate
+        PEP-->>User: Do not execute operation
     end
 ~~~
 
-Sơ đồ là **kiến trúc khái niệm**, không bắt buộc có bốn microservice độc lập. PDP có thể nằm trong ứng dụng; PIP có thể là cache/nguồn IAM được tin cậy. Điểm quan trọng là **quyền được kiểm tra và cưỡng chế tại chỗ thực hiện hành động**, không phụ thuộc vào việc menu có hiển thị hay không.
+This diagram is a **conceptual architecture** and does not mandate four separate microservices. The PDP may live inside the application; the PIP may be a trusted IAM cache/source. What matters is that **permissions are checked and enforced right where actions happen**, regardless of whether menu items are shown.
 
-### Ví dụ về lỗi không thực thi quyết định
+### Example of Failing to Enforce Decisions
 
-Frontend ẩn nút “Delete invoice” khi User không có quyền. Nhưng API DELETE vẫn nhận request trực tiếp và thực thi vì backend không hỏi PDP hoặc không kiểm tra quyền tại resource.
+The frontend hides the "Delete invoice" button when the User lacks permission. Yet the DELETE API accepts direct requests and runs them because the backend never queries the PDP or checks permissions on the resource.
 
-Đây là lỗi **thiếu PEP hoặc PEP không bao phủ tất cả đường truy cập**. Ẩn nút trên UI có ích cho trải nghiệm, **không thay thế authorization server-side**.
+This is a **missing PEP or incomplete PEP coverage** flaw. Hiding UI buttons helps UX, **not server-side authorization**.
 
-## 5. RBAC, ABAC và các điều kiện tạo Permit
+## 5. RBAC, ABAC, and Conditions Producing Permit
 
-### RBAC: quyền theo vai trò
+### RBAC: Role-Based Permissions
 
-**Role-Based Access Control (RBAC)** liên kết vai trò với tập quyền. Người dùng có thể được gán role do công việc, nhóm hoặc phê duyệt.
+**Role-Based Access Control (RBAC)** associates roles with permission sets. Users receive roles based on job duties, groups, or approvals.
 
-Ví dụ:
+Example:
 
-| Vai trò | report.read | invoice.create | invoice.approve | identity.disable |
+| Role | report.read | invoice.create | invoice.approve | identity.disable |
 | --- | :---: | :---: | :---: | :---: |
-| **FinanceViewer** | Permit | Deny mặc định | Deny mặc định | Deny mặc định |
-| **FinanceCreator** | Permit | Permit | Deny mặc định | Deny mặc định |
-| **FinanceApprover** | Permit | Deny mặc định | Permit khi đủ điều kiện | Deny mặc định |
-| **IdentityOperator** | Theo nghiệp vụ riêng | Theo nghiệp vụ riêng | Theo nghiệp vụ riêng | Permit theo phạm vi được duyệt |
+| **FinanceViewer** | Permit | Default deny | Default deny | Default deny |
+| **FinanceCreator** | Permit | Permit | Default deny | Default deny |
+| **FinanceApprover** | Permit | Default deny | Permit when eligible | Default deny |
+| **IdentityOperator** | Per specific process | Per specific process | Per specific process | Permit within approved scope |
 
-Bảng là ví dụ thiết kế, không phải bảng quyền của một sản phẩm cụ thể. Trong thực tế một User có thể có nhiều role, role kế thừa hoặc được cấp trực tiếp từ ứng dụng; cần xét **effective roles**, không chỉ một trường role chính trong HR.
+This table is a design illustration, not any product's built-in table. In practice, one User can hold multiple roles, inherited roles, or directly assigned app roles; evaluate **effective roles**, not merely one primary HR role field.
 
-### ABAC: quyền theo thuộc tính và ngữ cảnh
+### ABAC: Attribute- and Context-Based Permissions
 
-**Attribute-Based Access Control (ABAC)** đánh giá các thuộc tính của subject, resource, action và môi trường.
+**Attribute-Based Access Control (ABAC)** evaluates attributes of subject, resource, action, and environment.
 
-Ví dụ chính sách đọc báo cáo:
+Example report-reading policy:
 
 ~~~text
-PERMIT report.read KHI
+PERMIT report.read WHEN
     subject.lifecycleState == ACTIVE
     AND subject.department == FINANCE
     AND "FinanceViewer" in subject.effectiveRoles
@@ -189,75 +189,75 @@ PERMIT report.read KHI
 ELSE NO_PERMIT
 ~~~
 
-Điều kiện **NO_PERMIT** ở đây được **PEP chuyển thành từ chối theo default deny**. Nếu hệ thống còn các quy tắc Deny cụ thể, thuật toán kết hợp phải xem xét chúng.
+Here **NO_PERMIT** is **converted by the PEP into denial under default deny**. If the system has explicit Deny rules as well, the combining algorithm must evaluate them.
 
-### Quyền phụ thuộc quan hệ và ownership
+### Relationship- and Ownership-Dependent Permissions
 
-Một số ứng dụng cần kiểm tra quan hệ giữa chủ thể và tài nguyên, ví dụ nhân viên chỉ sửa ticket được phân công hoặc người quản lý chỉ phê duyệt của cấp dưới trực tiếp. Có thể mô hình hóa bằng ABAC, quan hệ có chủ đích (ReBAC) hoặc rule của ứng dụng.
+Some applications check relationships between subject and resource—for example, staff editing only assigned tickets or managers approving only direct reports. This can be modeled using ABAC, explicit relationships (ReBAC), or app rules.
 
-Ví dụ:
+Example:
 
 ~~~text
-PERMIT ticket.update KHI
+PERMIT ticket.update WHEN
     subject.lifecycleState == ACTIVE
     AND ticket.tenantId == subject.tenantId
     AND ticket.assigneeIdentityId == subject.identityId
     AND subject.hasPermission("ticket.update")
 ~~~
 
-Nếu ticket.assigneeIdentityId thay đổi trong lúc request đang chạy, hệ thống phải cân nhắc **kiểm tra lại ở thời điểm thực thi hoặc giao dịch**, tránh việc quyền lúc kiểm tra khác quyền lúc ghi dữ liệu (**TOCTOU — time-of-check to time-of-use**).
+If `ticket.assigneeIdentityId` changes while the request runs, the system should consider **rechecking at execution or transaction time** to avoid checking permissions against one state and writing against another (**TOCTOU — time-of-check to time-of-use**).
 
-## 6. Deny tường minh để bảo vệ những ranh giới bắt buộc
+## 6. Explicit Deny to Guard Mandatory Boundaries
 
-Một tổ chức có thể đặt các quy tắc Deny độc lập với role. Những quy tắc này bảo vệ các giới hạn mà các policy Permit không được tự bỏ qua.
+An organization can define Deny rules independent of roles. These rules guard limits that Permit policies must never bypass.
 
-| Quy tắc Deny | Tình huống | Lý do |
+| Deny Rule | Scenario | Reason |
 | --- | --- | --- |
-| **Lifecycle deny** | User TERMINATED hoặc SUSPENDED không được thực hiện thao tác thuộc phạm vi đình chỉ. | Tránh dùng quyền tồn dư sau Leaver/suspension. |
-| **Tenant isolation** | Subject tenant-a truy cập resource tenant-b không có quan hệ hợp lệ. | Ngăn truy cập chéo tenant. |
-| **SoD** | Người tạo hóa đơn tự phê duyệt hóa đơn ấy. | Giảm gian lận và xung đột nhiệm vụ. |
-| **Expired grant** | Membership hoặc quyền dự án đã hết hạn. | Ngăn quyền tạm trở thành quyền vĩnh viễn. |
-| **Assurance requirement** | Session không đạt MFA/phishing-resistant assurance cho thao tác đặc quyền. | Tránh thực hiện hành động nhạy cảm bằng phiên yếu. |
-| **Policy restriction** | Hành động xóa trên dữ liệu thuộc diện retention. | Bảo vệ dữ liệu và yêu cầu tuân thủ. |
-| **Resource-state restriction** | Hóa đơn đã đóng hoặc tài nguyên đã bị khóa giao dịch. | Ngăn thao tác ngoài trạng thái nghiệp vụ cho phép. |
+| **Lifecycle deny** | TERMINATED or SUSPENDED user cannot run operations in suspended scope. | Prevent residual access after Leaver/suspension. |
+| **Tenant isolation** | Tenant-a subject accesses tenant-b resource without valid relationship. | Prevent cross-tenant access. |
+| **SoD** | Invoice creator tries to self-approve that invoice. | Reduce fraud and conflicting duties. |
+| **Expired grant** | Membership or project privilege expired. | Prevent temporary access from becoming permanent. |
+| **Assurance requirement** | Session lacks MFA/phishing-resistant assurance for privileged action. | Avoid running sensitive actions in weak sessions. |
+| **Policy restriction** | Delete action on data under retention hold. | Protect data and compliance mandates. |
+| **Resource-state restriction** | Invoice already closed or resource transaction-locked. | Prevent operations outside valid business states. |
 
-Các quy tắc này cần được định nghĩa theo **phạm vi nguồn và mức ưu tiên rõ ràng**. Không nên thêm một chính sách Deny quá rộng rồi hy vọng quy tắc Permit cụ thể tự “mở lại” được nếu bộ gộp đang dùng deny-overrides.
+Define these rules with **clear source scope and precedence**. Do not add an overly broad Deny policy hoping a specific Permit rule will automatically "reopen" it if the combiner uses deny-overrides.
 
-### Ví dụ SoD: phê duyệt hóa đơn
+### SoD Example: Invoice Approval
 
 ~~~text
-PERMIT invoice.approve KHI
+PERMIT invoice.approve WHEN
     subject.role == FinanceApprover
     AND subject.tenantId == invoice.tenantId
     AND invoice.amount <= subject.approvalLimit
     AND session.assurance >= REQUIRED_LEVEL
 
-DENY invoice.approve KHI
+DENY invoice.approve WHEN
     invoice.createdByIdentityId == subject.identityId
 
-DENY invoice.approve KHI
+DENY invoice.approve WHEN
     invoice.status != PENDING_APPROVAL
 ~~~
 
-Nếu dùng **deny-overrides** cho tập quy tắc này, người có role FinanceApprover vẫn không được duyệt chính hóa đơn mình đã tạo. Nếu hệ thống dùng chiến lược khác, phải chứng minh cách kết hợp vẫn bảo vệ điều kiện SoD.
+Using **deny-overrides** on this rule set ensures someone with `FinanceApprover` still cannot approve an invoice they created. If a system uses a different strategy, prove the combining logic still enforces SoD.
 
-## 7. Gộp nhiều policy: deny-overrides và các chiến lược khác
+## 7. Combining Multiple Policies: Deny-Overrides and Other Strategies
 
-Trong hệ thống lớn, một request có thể đồng thời khớp nhiều policy: role của đội Finance, policy tenant, policy dự án, policy đặc quyền và policy Leaver. Nếu một rule trả Permit còn rule khác trả Deny, hệ thống cần một **thuật toán kết hợp**.
+In large systems, one request can match multiple policies simultaneously: Finance team role, tenant policy, project policy, privilege policy, and Leaver policy. If one rule yields Permit while another yields Deny, the system needs a **combining algorithm**.
 
-### Những chiến lược thường gặp
+### Common Strategies
 
-| Chiến lược | Ý nghĩa cơ bản | Rủi ro cần kiểm soát |
+| Strategy | Core Meaning | Risks to Control |
 | --- | --- | --- |
-| **Deny-overrides** | Khi một quy tắc Deny áp dụng, nó được ưu tiên trước Permit theo semantics của policy engine. | Một Deny quá rộng có thể chặn User hợp lệ; lỗi/Indeterminate cần xử lý chính xác. |
-| **Permit-overrides** | Một Permit có thể được ưu tiên trước Deny trong phạm vi thuật toán. | Có thể bỏ qua quy tắc hạn chế nếu dùng nhầm cho policy an ninh bắt buộc. |
-| **First-applicable** | Quy tắc áp dụng đầu tiên theo thứ tự đã định quyết định kết quả. | Chỉ cần đổi thứ tự rule có thể thay đổi quyền. |
-| **Only-one-applicable** | Chỉ chấp nhận khi đúng một quy tắc áp dụng theo mô hình tương ứng. | Nhiều rule cùng áp dụng có thể tạo xung đột cần xử lý. |
-| **Policy ưu tiên theo tầng** | Tách hard guard bắt buộc với policy cấp quyền ở tầng sau. | Cần quản trị thứ tự, phạm vi và test không bypass guard. |
+| **Deny-overrides** | When a Deny rule applies, it takes precedence over Permit per engine semantics. | Overly broad Denies can block valid Users; errors/Indeterminate need exact handling. |
+| **Permit-overrides** | A Permit can take precedence over Deny within algorithm bounds. | Can bypass restrictive rules if misused on mandatory security policies. |
+| **First-applicable** | The first matching rule in defined order decides the result. | Reordering rules changes permissions unexpectedly. |
+| **Only-one-applicable** | Accepts only when exactly one rule applies per model rules. | Multiple matching rules create conflicts needing resolution. |
+| **Layered precedence** | Separate mandatory hard guards from downstream granting policies. | Requires governing order, scope, and non-bypass tests. |
 
-**Lưu ý về chuẩn:** XACML có những semantics chi tiết cho **Indeterminate** và policy combining, không phải chỉ là một lệnh `if deny then false` ở mọi trường hợp. Bảng trên mô tả trực giác của các chiến lược, không phải thuật toán đầy đủ để triển khai chuẩn XACML.
+**Standards note:** XACML defines detailed semantics for **Indeterminate** and policy combining, not merely `if deny then false` in every case. The table above conveys intuition, not the full XACML evaluation specification.
 
-### Ví dụ xung đột
+### Conflict Example
 
 ~~~text
 Subject: Lan
@@ -266,58 +266,58 @@ Context:
   role = FinanceApprover
   tenant = tenant-b
 
-Policy 1 (RBAC): Permit invoice.approve khi có role FinanceApprover
-Policy 2 (JML): Deny mọi thao tác tài chính sau Leaver
+Policy 1 (RBAC): Permit invoice.approve when holding FinanceApprover
+Policy 2 (JML): Deny all finance operations after Leaver
 
-Kỳ vọng theo chính sách tổ chức:
-  Deny phải thắng
+Expected per organizational policy:
+  Deny must win
 
-Yêu cầu thiết kế:
-  Áp hard lifecycle guard hoặc combining algorithm phù hợp
+Design requirement:
+  Apply hard lifecycle guard or matching combining algorithm
 ~~~
 
-Nếu không có cơ chế ưu tiên rõ ràng, một app có thể tình cờ Permit do kiểm tra RBAC trước mà bỏ qua Leaver. **Trạng thái vòng đời là điều kiện truy cập thực chất**, không nên chỉ được hiển thị ở giao diện quản trị IAM.
+Without explicit precedence, an app might accidentally Permit by checking RBAC first and skipping Leaver. **Lifecycle state is a substantive access condition**, not merely a label shown in the IAM admin UI.
 
-### Không dùng Permit từ cache cũ để ghi đè Deny mới
+### Never Let Stale Cached Permits Override Fresh Denies
 
-Một PDP đã Permit lúc 08:00 không chứng minh hành động lúc 10:00 cũng phải Permit. Nếu HR phát Leaver hoặc Mover lúc 09:00, policy và thuộc tính tại 10:00 có thể đã thay đổi. Cần đặt **thời hạn hiệu lực của decision cache**, invalidation theo sự kiện và cơ chế kiểm tra đủ mới cho tài nguyên nhạy cảm.
+A PDP Permit at 08:00 does not prove the action at 10:00 should Permit. If HR fires Leaver or Mover at 09:00, policies and attributes at 10:00 may have changed. Set **decision cache validity bounds**, event-driven invalidation, and fresh checks for sensitive resources.
 
-## 8. Thiết kế một quyết định authorization từ đầu đến cuối
+## 8. Designing an Authorization Decision End-to-End
 
-Để quyết định chính xác, hệ thống cần chuẩn hóa dữ liệu và biết rõ nguồn quyền.
+To decide accurately, systems must normalize inputs and know authoritative sources.
 
-### Quy trình bảy bước
+### Seven-Step Flow
 
-1. **Xác định subject:** kiểm tra authentication context, issuer/sub/tenant hoặc danh tính workload; liên kết tới identity IAM đáng tin.
-2. **Chuẩn hóa hành động:** chuyển endpoint/HTTP method thành action nghiệp vụ như `invoice.approve`; không gộp mọi POST thành một quyền.
-3. **Xác định resource thực:** lấy đối tượng từ nguồn server-side và xác minh owner/tenant/classification; không tin tenant do client tự khai nếu không được xác thực.
-4. **Lấy thuộc tính hiện hành:** lifecycle state từ nguồn IAM/HR được ủy quyền, role/approval, ABAC, time-bound grant, authentication assurance.
-5. **Đánh giá policy và kết hợp:** xét rule phù hợp, xử lý Permit/Deny/NotApplicable/Indeterminate theo thuật toán đã phê duyệt.
-6. **Enforce tại PEP:** chỉ thao tác nếu Permit đủ điều kiện; xử lý obligation và giới hạn kết quả/dữ liệu; giữ nhất quán qua transaction.
-7. **Audit và đối soát:** lưu decision, policy version, lý do, các nguồn dữ liệu, trạng thái thực thi và tín hiệu drift cần xử lý.
+1. **Resolve subject:** verify authentication context, issuer/sub/tenant, or workload identity; link to trusted IAM identity.
+2. **Normalize action:** translate endpoint/HTTP method into a business action like `invoice.approve`; avoid collapsing all POSTs into one permission.
+3. **Resolve real resource:** fetch the object from a server-side source and verify owner/tenant/classification; never trust unverified client-claimed tenant.
+4. **Fetch current attributes:** lifecycle state from authorized IAM/HR sources, roles/approvals, ABAC, time-bound grants, authentication assurance.
+5. **Evaluate and combine policies:** assess matching rules, handle Permit/Deny/NotApplicable/Indeterminate per approved algorithm.
+6. **Enforce at PEP:** act only if Permit passes conditions; fulfill obligations, limit output/data, and maintain transactional consistency.
+7. **Audit and reconcile:** log decision, policy version, reasons, data sources, execution status, and drift signals needing action.
 
 ~~~mermaid
 flowchart TD
     A["Request: subject, action, resource"] --> B["Authenticate / resolve trusted subject"]
-    B --> C{"Danh tính, tenant<br/>đáng tin?"}
-    C -->|Không| D["DENY / REVIEW"]
-    C -->|Có| E["Load resource và thuộc tính<br/>lifecycle, roles, policy"]
-    E --> F{"Thuộc tính đầy đủ<br/>và đủ mới?"}
-    F -->|Không| G["INDETERMINATE<br/>không cấp quyền"]
-    F -->|Có| H["PDP: evaluate + combine policy"]
-    H --> I{"Kết quả?"}
-    I -->|Permit| J["PEP: verify obligations<br/>và transaction scope"]
+    B --> C{"Identity and tenant<br/>trusted?"}
+    C -->|No| D["DENY / REVIEW"]
+    C -->|Yes| E["Load resource and attributes:<br/>lifecycle, roles, policy"]
+    E --> F{"Attributes complete<br/>and fresh?"}
+    F -->|No| G["INDETERMINATE<br/>no access granted"]
+    F -->|Yes| H["PDP: evaluate + combine policies"]
+    H --> I{"Outcome?"}
+    I -->|Permit| J["PEP: verify obligations<br/>and transaction scope"]
     I -->|Deny| K["DENY"]
     I -->|NotApplicable| L["DEFAULT DENY"]
     I -->|Indeterminate| G
-    J --> M{"Yêu cầu thực thi đạt?"}
-    M -->|Có| N["Thực hiện đúng action/resource<br/>và audit"]
-    M -->|Không| K
+    J --> M{"Execution requirements met?"}
+    M -->|Yes| N["Execute exact action/resource<br/>and audit"]
+    M -->|No| K
 ~~~
 
-### JSON của một request nội bộ
+### Internal Request JSON
 
-Ví dụ minh họa, **không phải schema chuẩn OAuth/OIDC, XACML hoặc Open Policy Agent**:
+Illustrative example (**not a standard schema for OAuth/OIDC, XACML, or Open Policy Agent**):
 
 ~~~json
 {
@@ -343,7 +343,7 @@ Ví dụ minh họa, **không phải schema chuẩn OAuth/OIDC, XACML hoặc Ope
 }
 ~~~
 
-Ví dụ response quyết định:
+Example decision response:
 
 ~~~json
 {
@@ -357,11 +357,11 @@ Ví dụ response quyết định:
 }
 ~~~
 
-**Obligation** là điều kiện/hành động bổ sung mà thành phần thực thi phải tuân thủ theo thiết kế policy, chẳng hạn ghi audit bắt buộc hoặc giới hạn trường dữ liệu trả về. Nếu không thể đáp ứng obligation bắt buộc, **không được tự bỏ qua và tiếp tục Permit**.
+An **obligation** is an additional condition/action the enforcement component must fulfill per policy design, such as mandatory audit logging or restricting returned fields. If a mandatory obligation cannot be fulfilled, **never ignore it and proceed with Permit**.
 
-## 9. Pseudocode với Permit/Deny và default deny
+## 9. Pseudocode for Permit/Deny and Default Deny
 
-Một ví dụ logic ở API, tách quyết định đánh giá và bước thực thi:
+An API logic example separating evaluation decision from execution:
 
 ~~~text
 handleRequest(request):
@@ -411,98 +411,98 @@ handleRequest(request):
     )
 ~~~
 
-Đây là **pseudocode giáo dục**, chưa gồm đầy đủ semantics của XACML, chứng thực policy source, quản lý cache phân tán, retry, xử lý tài nguyên đồng thời và hợp đồng API. Giá trị quan trọng nằm ở **deny mặc định**, kiểm tra trạng thái vòng đời, không tin dữ liệu client và cưỡng chế quyền sát tài nguyên.
+This is **educational pseudocode**, omitting full XACML semantics, policy source verification, distributed cache management, retries, concurrent resource handling, and API contracts. Its core value lies in **default deny**, lifecycle checks, distrusting client data, and enforcing permissions close to resources.
 
-### Những điểm không được nhầm
+### Things Not to Confuse
 
-- Nếu trả **401**, hệ thống đang yêu cầu xác thực hợp lệ; nếu **403**, chủ thể đã được nhận diện nhưng không được phép. Không phải mọi trường hợp nên lộ đầy đủ lý do quyền.
-- Một HTTP response **200** từ API token/introspection hoặc một API SCIM **PATCH 200/204** không tự chứng minh request nghiệp vụ phải Permit.
-- Client có thể đã có role trong token nhưng thuộc tính role đó **lỗi thời** sau Mover.
-- Không nên dùng dữ liệu `subject.role` gửi tự do trong JSON client làm nguồn quyết định quyền.
-- Cần phân biệt **read-only**, **write**, **approve**, **delete**, **export** và **administrative operations** ngay cả khi chúng nằm cùng ứng dụng.
+- Returning **401** asks for valid authentication; **403** means the subject was identified yet disallowed. Not every case should expose full permission rationale.
+- An HTTP **200** from a token/introspection endpoint or a SCIM **PATCH 200/204** does not prove a business request should Permit.
+- A client may carry a role in a token whose role attribute is **stale** after Mover.
+- Never use freely submitted `subject.role` in client JSON as an authorization input.
+- Distinguish **read-only**, **write**, **approve**, **delete**, **export**, and **administrative operations** even inside the same app.
 
-## 10. Permit và deny trong Joiner–Mover–Leaver
+## 10. Permit and Deny Across Joiner–Mover–Leaver
 
-Vòng đời danh tính quyết định việc **khi nào một chủ thể còn đủ điều kiện dùng quyền**. Mỗi sự kiện JML phải cập nhật trạng thái mong muốn và ảnh hưởng tới các quyết định authorization.
+The identity lifecycle determines **when a subject remains eligible to exercise permissions**. Every JML event must update desired state and influence authorization decisions.
 
-### Joiner: chưa đủ điều kiện thì không Permit nghiệp vụ
+### Joiner: Ineligible Means No Business Permit
 
-Trước ngày bắt đầu, IAM có thể tạo IdP User và ứng dụng qua SCIM (**pre-provisioning**). Tuy nhiên account tồn tại không có nghĩa đã được phép đọc dữ liệu doanh nghiệp.
+Before the start date, IAM may create the IdP User and app accounts via SCIM (**pre-provisioning**). However, account existence does not mean enterprise data may be read.
 
-Ví dụ:
+Example:
 
 ~~~text
-DENY business-api.* KHI
+DENY business-api.* WHEN
     subject.lifecycleState == PENDING_ACTIVATION
 
-PERMIT onboarding.enrollAuthenticator KHI
+PERMIT onboarding.enrollAuthenticator WHEN
     subject.lifecycleState == PENDING_ACTIVATION
     AND onboardingIdentityBindingVerified
     AND currentTime within approvedOnboardingWindow
 ~~~
 
-Nếu dùng những policy này, cần xác định **cách kết hợp** để Permit onboarding không bị một Deny quá rộng chặn mất, đồng thời không cho mở quyền nghiệp vụ ngoài phạm vi onboarding. Có thể tách **policy domain/endpoint** của onboarding với ứng dụng nghiệp vụ, hoặc dùng các hard guard có ngoại lệ được mô tả chặt chẽ.
+When using such policies, define **combining behavior** so onboarding Permits are not blocked by an overly broad Deny while business permissions stay closed outside onboarding scope. You can separate the onboarding **policy domain/endpoint** from business apps, or use hard guards with tightly scoped exceptions.
 
-Sau khi Joiner đạt ngày hiệu lực, proofing, MFA và quyền nền được xác định, API vẫn phải xét đúng role, tenant và resource thay vì cho phép toàn bộ người ACTIVE.
+Once Joiner reaches effective date, proofing, MFA, and baseline rights are established, APIs must still check exact role, tenant, and resource rather than permitting all ACTIVE users.
 
-### Mover: quyền cũ phải được từ chối, quyền mới cần phê duyệt
+### Mover: Old Permissions Must Be Denied, New Ones Approved
 
-**Tình huống:** Lan chuyển từ Support sang Finance lúc 09:00.
+**Scenario:** Lan transfers from Support to Finance at 09:00.
 
-| Thời điểm | Role hợp lệ theo IAM | Request | Kỳ vọng |
+| Time | Valid Role per IAM | Request | Expected |
 | --- | --- | --- | --- |
-| 08:50 trước Mover | SupportAgent | ticket.update thuộc phạm vi hỗ trợ | Permit nếu đủ điều kiện. |
-| 09:10 sau Mover | FinanceViewer | ticket.update do role SupportAgent cũ | **Deny**, dù session còn claim cũ. |
-| 09:10 sau Mover | FinanceViewer | report.read tenant-b | Permit nếu role và chính sách có hiệu lực. |
-| 09:10 sau Mover | Chưa có phê duyệt FinanceApprover | invoice.approve | **Deny**. |
+| 08:50 before Mover | SupportAgent | ticket.update within support scope | Permit if eligible. |
+| 09:10 after Mover | FinanceViewer | ticket.update via old SupportAgent role | **Deny**, even if session keeps old claims. |
+| 09:10 after Mover | FinanceViewer | report.read tenant-b | Permit if role and policy active. |
+| 09:10 after Mover | Not yet approved FinanceApprover | invoice.approve | **Deny**. |
 
-Rủi ro thường gặp là **quyền tích lũy (privilege accumulation)**: provisioning chỉ thêm role mới mà không gỡ role cũ; hoặc SCIM đã gỡ nhóm nhưng token/cache ở ứng dụng vẫn dùng quyền trước Mover.
+A frequent risk is **privilege accumulation**: provisioning adds new roles without removing old ones, or SCIM removes groups while app tokens/caches keep pre-Mover rights.
 
-Cần cập nhật nguồn quyền, invalidate cache/phiên hoặc kiểm tra quyền tại request theo rủi ro. Nếu có yêu cầu step-up cho hành động mới, session cũ không tự đáp ứng chỉ vì role vừa được cấp.
+Update permission sources, invalidate caches/sessions, or recheck rights per request based on risk. If the new action requires step-up, an old session does not automatically satisfy it merely because the role was granted.
 
-### Leaver: từ chối ngay cả khi credential vẫn còn
+### Leaver: Deny Even When Credentials Persist
 
-Một Leaver có thể đã bị disable ở IdP, nhưng người dùng vẫn giữ app session, JWT access token, refresh token, PAT hoặc API key còn hạn ở ứng dụng khác.
+A Leaver may be disabled in the IdP, yet still hold app sessions, unexpired JWT access tokens, refresh tokens, PATs, or API keys in other apps.
 
-**Mục tiêu authorization:** mọi đường truy cập thuộc phạm vi Leaver phải từ chối tại nơi thực thi theo chính sách và thời hạn thu hồi.
+**Authorization goal:** every Leaver-scoped access path must return Deny at enforcement points per policy and revocation window.
 
-1. HR/nguồn hợp đồng phát Leaver có **effectiveAt** và sourceVersion đáng tin.
-2. IAM/IdP chặn sign-in mới và thu hồi session/refresh token theo khả năng.
-3. SCIM/connector disable account, gỡ Group và role được quản lý.
-4. PEP/PDP hoặc Resource Server phải xem xét **lifecycle state đủ mới** tại điểm sử dụng; tránh tin hoàn toàn JWT chứa role cũ.
-5. Từng ứng dụng cần xử lý local account, PAT, token và cache độc lập nếu có.
-6. IAM đối soát truy cập thực tế, ghi phần chưa xác minh hoặc không thể thu hồi ngay.
-7. Job Joiner/Mover cũ được retry không được cấp lại quyền sau Leaver.
+1. HR/contract source emits Leaver with authoritative `effectiveAt` and `sourceVersion`.
+2. IAM/IdP blocks new sign-ins and revokes sessions/refresh tokens where capable.
+3. SCIM/connectors disable accounts and strip managed Groups and roles.
+4. PEP/PDP or Resource Server must check **sufficiently fresh lifecycle state** at use time; avoid blindly trusting JWTs carrying stale roles.
+5. Each app must handle local accounts, PATs, tokens, and independent caches if present.
+6. IAM reconciles actual access, recording anything unverified or not immediately revocable.
+7. Retried old Joiner/Mover jobs must never re-grant rights after Leaver.
 
-**Deny tại PDP chỉ có giá trị nếu PEP thật sự hỏi và thực thi quyết định**. Nếu một Resource Server chỉ kiểm tra JWT offline và không nhận thông tin Leaver, token còn hạn có thể tiếp tục được chấp nhận. Đây là vấn đề kiến trúc cần giải quyết, không thể sửa chỉ bằng việc thêm một rule Deny vào IAM trung tâm.
+**A PDP Deny matters only if the PEP actually queries and enforces it.** If a Resource Server verifies JWTs strictly offline without receiving Leaver state, unexpired tokens can continue working. This is an architectural problem that cannot be solved merely by adding a Deny rule in central IAM.
 
-### Rehire và contractor expiry
+### Rehire and Contractor Expiry
 
-- **Rehire:** không tự chuyển các role/grant bị thu hồi thành Permit chỉ vì account cũ được mở lại; cần identity resolution, proofing phù hợp và quyền theo công việc hiện tại.
-- **Hết hợp đồng nhà thầu:** policy phải có giới hạn thời hạn, sponsor và nguồn gia hạn đáng tin; thiếu sự kiện gia hạn không phải lý do duy trì quyền vô thời hạn.
-- **Tạm đình chỉ:** phạm vi Deny có thể khác Leaver vĩnh viễn; cần mô tả chính sách cụ thể, tránh tự xóa dữ liệu hoặc mở lại quyền không được phê duyệt.
+- **Rehire:** never turn revoked roles/grants back into Permit just because an old account reopens; perform identity resolution, appropriate proofing, and grant rights for the current job.
+- **Contractor expiry:** policies need expiration bounds, sponsors, and trusted renewal sources; lacking a renewal event is no reason to keep access indefinitely.
+- **Temporary suspension:** Deny scope may differ from permanent Leaver; define explicit policies rather than auto-deleting data or restoring unapproved rights.
 
-## 11. IdP/SSO, SCIM và authorization không thay thế nhau
+## 11. IdP/SSO, SCIM, and Authorization Do Not Replace Each Other
 
-### IdP và SSO trả lời “đã xác thực” chứ không phải “được làm mọi việc”
+### IdP and SSO Answer "Authenticated," Not "Permitted Everything"
 
-**OIDC ID token** có thể cho RP bằng chứng về kết quả xác thực; **SAML Assertion** có thể hỗ trợ SP thiết lập phiên. **OAuth access token** có thể mang scope hoặc thông tin ủy quyền cho Resource Server.
+An **OIDC ID token** gives the RP evidence of authentication; a **SAML Assertion** helps an SP establish a session. An **OAuth access token** conveys scope or delegated rights to a Resource Server.
 
-Ứng dụng vẫn phải kiểm tra:
+Applications must still verify:
 
-- Đúng **issuer, subject, audience, tenant** và tính hợp lệ của token/assertion theo giao thức.
-- Token có đúng **loại**, scope và resource server nhận hay không.
-- Trạng thái account, vòng đời, role và quyền được đánh giá từ nguồn đủ mới.
-- Tài nguyên được truy cập thuộc tenant/phạm vi đã duyệt không.
-- Session có đáp ứng authentication assurance/reauthentication cho thao tác nhạy cảm không.
+- Proper **issuer, subject, audience, tenant**, and protocol validity of the token/assertion.
+- Correct token **type**, scope, and receiving resource server.
+- Account, lifecycle, role, and permission states evaluated from sufficiently fresh sources.
+- Whether the accessed resource belongs to an approved tenant/scope.
+- Whether the session satisfies authentication assurance/re-authentication for sensitive actions.
 
-Một JWT có chữ ký hợp lệ **không tự chứng minh role/department trong token vẫn hiện hành** sau Mover. Chữ ký bảo vệ nguồn gốc và tính toàn vẹn token tại lúc phát, không biến mọi thuộc tính thành dữ liệu thời gian thực.
+A validly signed JWT **does not prove roles/departments inside the token remain current** after Mover. Signatures protect provenance and integrity at issuance time, not real-time mutability of attributes.
 
-### SCIM provision account và Group, không tự quyết định resource policy
+### SCIM Provisions Accounts and Groups; It Does Not Decide Resource Policies
 
-SCIM có thể truyền User/Group; ví dụ khi Mover, connector gỡ User khỏi Group SupportAdmin. Nhưng ứng dụng có thể còn role trực tiếp hoặc app-local session chứa quyền cũ.
+SCIM relays Users/Groups; for instance on Mover, a connector removes User from `SupportAdmin`. Yet the app might still hold direct roles or an app-local session with old rights.
 
-Vì vậy cần thiết kế:
+Therefore design:
 
 ~~~mermaid
 flowchart LR
@@ -518,22 +518,22 @@ flowchart LR
     APP --> AUD["Observed effective access<br/>audit + reconciliation"]
 ~~~
 
-Mối quan hệ là khái niệm. Hệ thống thực có thể dùng policy local, PDP trung tâm, cache hoặc gateway. Điều không đổi là **quyết định Permit/Deny phải áp dụng đúng tại chỗ dùng quyền**.
+These relationships are conceptual. Real systems may use local policies, a central PDP, caches, or gateways. What never changes is that **Permit/Deny decisions must apply directly where permissions are used**.
 
-## 12. Quyết định quyền theo tenant và tài nguyên
+## 12. Tenant- and Resource-Scoped Access Decisions
 
-Một lỗi phổ biến là **IDOR/BOLA** (truy cập đối tượng bằng ID trực tiếp mà không kiểm tra quyền trên chính đối tượng). User có quyền gọi endpoint `GET /reports/{id}` nhưng thay id để đọc báo cáo của người khác.
+A common flaw is **IDOR/BOLA** (accessing an object by direct ID without checking permissions on that object). A user allowed to call `GET /reports/{id}` swaps the ID to read someone else's report.
 
-### Kiểm tra ở cấp object
+### Object-Level Checking
 
-Sai:
+Wrong:
 
 ~~~text
 if authenticated:
     return reportRepository.findById(request.id)
 ~~~
 
-Đúng về mặt ý tưởng:
+Conceptually right:
 
 ~~~text
 subject = validateAndResolveAuthenticatedIdentity(request)
@@ -552,56 +552,56 @@ if decision != PERMIT:
 return filterResultToPermittedFields(report, subject)
 ~~~
 
-Phải lấy tenant/resource ownership từ dữ liệu được tin cậy ở server, không tự tin một query parameter `tenantId` do client gửi. Với danh sách nhiều resource, kiểm tra bộ lọc truy vấn và authorization **theo từng dòng/nhóm dữ liệu** nếu chính sách yêu cầu.
+Derive tenant/resource ownership from server-trusted data rather than trusting a client-sent `tenantId` query parameter. For multi-resource lists, enforce query filters and **row/data-group** authorization where policy requires.
 
-### Field-level authorization
+### Field-Level Authorization
 
-Permit `customer.read` không nhất thiết cho phép xem số định danh, lương, email riêng tư hoặc credential metadata. Ứng dụng có thể áp quyền theo **field**, sử dụng giới hạn dữ liệu trả về, projection hoặc masking có kiểm soát. Một quyết định Permit ở mức object **không tự mở mọi trường dữ liệu**.
+Permitting `customer.read` does not necessarily allow viewing national IDs, salaries, private emails, or credential metadata. Applications can enforce **field-level** access using output projections or controlled masking. An object-level Permit **does not automatically unlock every data field**.
 
-### Batch API và background job
+### Batch APIs and Background Jobs
 
-Các endpoint xuất dữ liệu, batch update, scheduled job hoặc message consumer cũng cần PEP:
+Data export endpoints, batch updates, scheduled jobs, or message consumers also require PEPs:
 
-- Một request cập nhật 100 tài nguyên phải bảo đảm **tất cả tài nguyên được phép** hoặc có chính sách partial success rõ ràng.
-- Background job không nên được hưởng quyền vô hạn chỉ vì chạy trong nội bộ.
-- Service-to-service API phải phân biệt identity máy với identity người dùng được ủy quyền, và giới hạn quyền.
-- Bypass ở message queue hoặc internal service có thể khiến policy trên UI/API gateway mất tác dụng.
+- A request updating 100 resources must ensure **all resources are permitted** or follow an explicit partial-success policy.
+- Background jobs must not enjoy unlimited privileges merely because they run internally.
+- Service-to-service APIs must distinguish machine identity from delegated human identity and bound permissions.
+- Bypasses in message queues or internal services can render UI/API gateway policies ineffective.
 
-## 13. Deny khi thiếu dữ liệu và PDP không khả dụng
+## 13. Denying When Data Is Missing or the PDP Is Unavailable
 
-Đánh giá policy cần dữ liệu về subject, resource, session và thời điểm. Các nguồn PIP có thể lỗi mạng, stale cache, thiếu entitlement hoặc đồng bộ chưa xong.
+Policy evaluation needs data on subject, resource, session, and time. PIP sources may suffer network failures, stale caches, missing entitlements, or incomplete syncs.
 
-### Ba trường hợp phải phân biệt
+### Three Cases to Distinguish
 
-| Trường hợp | Ví dụ | Hành vi khuyến nghị |
+| Case | Example | Recommended Behavior |
 | --- | --- | --- |
-| **Thiếu Permit hợp lệ** | User không có role invoice.approve. | Deny theo default deny. |
-| **Explicit Deny áp dụng** | User đã Leaver, request vi phạm SoD. | Deny và audit lý do phù hợp. |
-| **Không đánh giá được** | Không đọc được trạng thái vòng đời/tenant, PDP timeout. | Không tự Permit; trả lỗi/từ chối theo mức rủi ro, cảnh báo và phục hồi quan sát. |
+| **No valid Permit** | User lacks invoice.approve role. | Deny per default deny. |
+| **Explicit Deny applies** | Leaver user, SoD-violating request. | Deny and audit appropriate reason. |
+| **Cannot evaluate** | Unable to read lifecycle/tenant state, PDP timeout. | Never auto-Permit; return error/deny by risk level, alert, and recover observability. |
 
-### Cache decision và attribute
+### Caching Decisions and Attributes
 
-Caching có thể giúp giảm độ trễ, nhưng một Permit cũ rất nguy hiểm khi role, owner, tenant hoặc lifecycle state thay đổi.
+Caching lowers latency, yet a stale Permit is dangerous when roles, owners, tenants, or lifecycle states change.
 
-Nếu cache, cần:
+If caching:
 
-1. Khóa cache gồm **subject, action, resource, tenant và các yếu tố context liên quan**.
-2. Đặt TTL dựa trên rủi ro, không áp một thời gian chung.
-3. Có cơ chế invalidation khi Mover, Leaver, revoke grant hoặc thay đổi resource.
-4. Đảm bảo cache policy version và sourceVersion phù hợp để tránh dùng kết quả cũ.
-5. Không dùng cache Permit quá hạn làm fallback vô thời hạn khi PDP mất kết nối.
-6. Với tài nguyên đặc quyền/nhạy cảm, cân nhắc kiểm tra trạng thái mới hơn hoặc cơ chế revocation tại điểm sử dụng.
+1. Include **subject, action, resource, tenant, and relevant context factors** in the cache key.
+2. Set risk-based TTLs rather than one universal duration.
+3. Implement invalidation on Mover, Leaver, grant revocation, or resource changes.
+4. Keep cache policy versions and `sourceVersion` aligned to prevent stale reuse.
+5. Never fall back indefinitely to expired Permit caches when the PDP loses connectivity.
+6. For privileged/sensitive resources, consider fresher status checks or point-of-use revocation.
 
-**Fail closed** không có nghĩa phá hỏng mọi quy trình cứu hộ khẩn cấp. Một cơ chế break-glass được phê duyệt có thể tồn tại, nhưng phải là **policy riêng**, giới hạn chủ thể và thời hạn, kiểm toán mạnh và không cho phép mọi client biến lỗi PDP thành Permit.
+**Fail closed** does not mean breaking emergency recovery workflows. An approved break-glass path can exist, provided it is a **dedicated policy**, tightly scoped by subject and time, heavily audited, and never lets arbitrary clients turn PDP errors into Permits.
 
-## 14. Tài khoản đặc quyền và danh tính máy
+## 14. Privileged Accounts and Machine Identities
 
-### Quyền đặc quyền: Permit phải gắn thời hạn và điều kiện
+### Privileged Access: Permits Must Bind Time and Conditions
 
-Ví dụ một nhân viên vận hành có nhu cầu chạy lệnh bảo trì:
+Example of an operations engineer needing to run a maintenance command:
 
 ~~~text
-PERMIT production.restart KHI
+PERMIT production.restart WHEN
     subject.lifecycleState == ACTIVE
     AND privilegedGrant.isApproved
     AND privilegedGrant.isWithinJitWindow
@@ -609,85 +609,85 @@ PERMIT production.restart KHI
     AND resource.environment == PRODUCTION
     AND subject.tenantId == resource.tenantId
 
-DENY production.restart KHI
+DENY production.restart WHEN
     privilegedGrant.expired
     OR subject.lifecycleState in [SUSPENDED, TERMINATED]
 ~~~
 
-Đây là policy minh họa; khi kết hợp nhiều rule, phải đảm bảo điều kiện Deny bắt buộc không bị bỏ qua. **PAM/JIT** có thể cấp quyền tạm thời, quản lý session và lưu audit. Nhưng một role vừa được cấp trong directory không đủ cho Permit nếu cần phê duyệt, step-up hoặc phiên PAM.
+This is an illustrative policy; when combining multiple rules, ensure mandatory Deny conditions cannot be bypassed. **PAM/JIT** can grant temporary rights, manage sessions, and capture audits. Yet a directory role alone is insufficient for Permit if approvals, step-up, or PAM sessions are required.
 
-### Service account, workload identity và Permit/Deny
+### Service Accounts, Workload Identities, and Permit/Deny
 
-Máy không phải nhân viên HR theo nghĩa thông thường. Một workload có thể xác thực bằng mTLS, workload federation hoặc OAuth client credentials. Authorization cần xét:
+Machines are not HR employees in the usual sense. A workload may authenticate via mTLS, workload federation, or OAuth client credentials. Authorization must examine:
 
-| Thuộc tính | Ví dụ | Kiểm soát |
+| Attribute | Example | Control |
 | --- | --- | --- |
-| **Workload subject** | service/payment-worker | Đúng issuer, identity, trust relationship. |
-| **Service owner** | Payment Platform team | Có owner và nguồn quản trị được ủy quyền. |
-| **Environment** | staging / production | Không dùng token staging truy cập production. |
-| **Audience/scope** | billing-api, invoice.create | Hạn chế API và hành động. |
-| **Resource** | queue-payment, tenant-b | Đúng tài nguyên và tenant. |
-| **Workload lifecycle** | ACTIVE / DECOMMISSIONED | Deny khi dịch vụ không còn hợp lệ. |
-| **Credential lifetime** | Chứng chỉ hoặc token ngắn hạn | Thu hồi/rotate phù hợp, không phụ thuộc cookie người dùng. |
+| **Workload subject** | service/payment-worker | Right issuer, identity, trust relationship. |
+| **Service owner** | Payment Platform team | Accountable owner and authorized governance source. |
+| **Environment** | staging / production | Never allow staging tokens against production. |
+| **Audience/scope** | billing-api, invoice.create | Limit APIs and actions. |
+| **Resource** | queue-payment, tenant-b | Exact resource and tenant. |
+| **Workload lifecycle** | ACTIVE / DECOMMISSIONED | Deny once service is no longer valid. |
+| **Credential lifetime** | Short-lived certs or tokens | Revoke/rotate properly, independent of human cookies. |
 
-Khi nhân viên sở hữu workload nghỉ việc, **không xóa mù service account đang phục vụ hệ thống hợp lệ**; phải chuyển owner, giảm quyền, thu hồi/rotate credential do người rời đi biết. Khi workload bị decommission, source authority của danh tính máy phải khiến các request tiếp theo bị Deny.
+When an employee owning a workload leaves, **never blindly delete a service account serving valid systems**; transfer ownership, reduce privileges, and revoke/rotate credentials known by the departing person. When a workload is decommissioned, the machine-identity authority must cause subsequent requests to return Deny.
 
-## 15. Policy governance, ngoại lệ và thay đổi quyền
+## 15. Policy Governance, Exceptions, and Permission Changes
 
-Quản trị Permit/Deny không chỉ là lập trình một `if`. Một policy sai có thể gây mất truy cập trên diện rộng hoặc mở đặc quyền vượt phạm vi.
+Governing Permit/Deny is more than coding an `if` statement. A faulty policy can cause widespread access loss or grant excessive privileges.
 
-### Quy trình quản trị policy
+### Policy Governance Process
 
-1. **Định nghĩa tài sản và hành động:** mô tả rõ resource type, action và dữ liệu nhạy cảm.
-2. **Chỉ định policy owner:** team IAM, Security và resource owner theo trách nhiệm.
-3. **Xác định nguồn sự thật:** HR lifecycle, role/approval, tenant, assurance, ownership.
-4. **Mô tả điều kiện Permit/Deny và combining semantics**, gồm hard guard bắt buộc.
-5. **Thử nghiệm thay đổi:** unit test, contract test, regression, giả lập JML và dry-run/shadow khi phù hợp.
-6. **Phê duyệt và triển khai có phiên bản:** rollback phải có kiểm soát, không tự khôi phục policy cho phép quá rộng.
-7. **Theo dõi tác động:** số lượng Permit/Deny, bất thường, lỗi PDP, drift, ticket người dùng và sự kiện audit.
+1. **Define assets and actions:** clearly describe resource types, actions, and sensitive data.
+2. **Assign policy owners:** IAM, Security, and resource owners by responsibility.
+3. **Establish sources of truth:** HR lifecycle, roles/approvals, tenant, assurance, ownership.
+4. **Specify Permit/Deny conditions and combining semantics**, including mandatory hard guards.
+5. **Test changes:** unit tests, contract tests, regression, JML simulations, and dry-run/shadow mode where suitable.
+6. **Approve and deploy with versioning:** rollbacks must be controlled rather than restoring overly permissive policies.
+7. **Monitor impact:** Permit/Deny counts, anomalies, PDP errors, drift, user tickets, and audit events.
 
-### Ngoại lệ cần được kiểm soát
+### Exceptions Must Be Controlled
 
-Ví dụ nhân viên cần truy cập báo cáo đặc biệt trong hai ngày. Không nên sửa policy tổng thành “mọi FinanceViewer đều Permit export”. Nên có entitlement/exception:
+Suppose an employee needs special report access for two days. Never edit the global policy to "Permit export for all FinanceViewers." Create a scoped entitlement/exception:
 
-- Nêu **subject, action, resource/tenant, căn cứ và phạm vi cụ thể**.
-- Có owner/approval và điều kiện SoD.
-- Có **startAt/endAt** rõ ràng; tự hết hiệu lực.
-- Giữ nguyên Deny về Leaver, tenant isolation và các hard guard khác nếu không có cơ sở ngoại lệ riêng được phê duyệt.
-- Có audit và định kỳ đối soát ngoại lệ chưa thu hồi.
+- Specify **exact subject, action, resource/tenant, basis, and scope**.
+- Require owner/approval and SoD checks.
+- Set explicit **`startAt`/`endAt`**; auto-expire.
+- Preserve Deny rules for Leavers, tenant isolation, and other hard guards unless separately approved.
+- Audit and periodically reconcile unrevoked exceptions.
 
-Ngoại lệ mở quyền phải nhỏ hơn hoặc bằng phạm vi được phê duyệt. Không dùng một cờ `isException=true` để bỏ qua mọi ràng buộc.
+Permission-granting exceptions must stay smaller than or equal to approved scope. Never use a blanket `isException=true` flag to bypass all constraints.
 
-## 16. Kiểm thử Permit và deny
+## 16. Testing Permit and Deny
 
-Test authorization cần bao phủ **được phép**, **bị cấm**, **không có rule**, **lỗi/thiếu thuộc tính**, **đổi trạng thái giữa request** và **đường truy cập không qua UI**.
+Authorization testing must cover **permitted**, **forbidden**, **no matching rule**, **error/missing attribute**, **mid-request state change**, and **non-UI access paths**.
 
-### Ma trận test cốt lõi
+### Core Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| AUTHZ-01 | User ACTIVE có role đúng, cùng tenant, MFA đủ mức. | **Permit** với action/resource cụ thể. |
-| AUTHZ-02 | User ACTIVE nhưng thiếu role được duyệt. | **Deny mặc định**. |
-| AUTHZ-03 | User có role nhưng request tenant khác không hợp lệ. | **Deny** do tenant isolation. |
-| AUTHZ-04 | User có FinanceApprover nhưng tự duyệt hóa đơn mình tạo. | **Deny** do SoD. |
-| AUTHZ-05 | Không rule nào áp dụng. | **NotApplicable → không cho phép** tại PEP. |
-| AUTHZ-06 | PIP không thể lấy trạng thái Leaver. | **Indeterminate/no access** theo chính sách; không tự Permit. |
-| AUTHZ-07 | PDP timeout trong lúc thao tác xóa dữ liệu. | Không thực hiện thao tác; báo lỗi và audit phù hợp. |
-| AUTHZ-08 | Joiner chưa đến ngày nhưng đã có IdP/SCIM User. | Không Permit API nghiệp vụ. |
-| AUTHZ-09 | Mover gỡ SupportAdmin nhưng token/session còn role cũ. | Không được thực hiện hành động SupportAdmin sau khi policy có hiệu lực. |
-| AUTHZ-10 | Leaver có JWT access token còn hạn. | Ngăn truy cập trong giới hạn revocation policy; đo residual access. |
-| AUTHZ-11 | Rehire mở lại account cũ. | Không tự Permit các entitlement/grant cũ. |
-| AUTHZ-12 | User sửa resource ID để đọc tài nguyên của người khác. | Deny nếu không có quyền object-level. |
-| AUTHZ-13 | User được đọc object nhưng không được xem trường nhạy cảm. | Chỉ trả field được cho phép. |
-| AUTHZ-14 | User có role mới nhưng thiếu approval đặc quyền. | Deny thao tác privileged. |
-| AUTHZ-15 | Có Permit và Deny cùng áp dụng. | Kết quả theo combining semantics đã được phê duyệt. |
-| AUTHZ-16 | Nhóm trong IdP được gỡ, app-local role còn hoạt động. | Phát hiện quyền tồn dư; test effective permission tại app. |
-| AUTHZ-17 | Job Joiner version cũ retry sau Leaver. | Không cấp lại Permit/entitlement trái trạng thái mới nhất. |
-| AUTHZ-18 | Access token dành cho resource A dùng gọi resource B. | Không chấp nhận token sai audience/scope. |
-| AUTHZ-19 | Service principal staging gọi production API. | Deny theo environment, issuer/trust và scope. |
-| AUTHZ-20 | Break-glass có phê duyệt và hết hạn. | Chỉ Permit đúng scope/time; Deny sau hạn, audit đầy đủ. |
+| AUTHZ-01 | ACTIVE user with valid role, matching tenant, sufficient MFA. | **Permit** for specific action/resource. |
+| AUTHZ-02 | ACTIVE user lacking approved role. | **Default deny**. |
+| AUTHZ-03 | User holds role yet requests another tenant invalidly. | **Deny** via tenant isolation. |
+| AUTHZ-04 | User has FinanceApprover yet approves own invoice. | **Deny** via SoD. |
+| AUTHZ-05 | No rule applies. | **NotApplicable → disallow** at PEP. |
+| AUTHZ-06 | PIP cannot fetch Leaver status. | **Indeterminate/no access** per policy; never auto-Permit. |
+| AUTHZ-07 | PDP times out during data deletion. | Do not execute; report error and audit properly. |
+| AUTHZ-08 | Joiner prior to start date already has IdP/SCIM User. | Do not Permit business APIs. |
+| AUTHZ-09 | Mover stripped SupportAdmin while token/session keeps old role. | Must not execute SupportAdmin actions after policy takes effect. |
+| AUTHZ-10 | Leaver holds unexpired JWT access token. | Block within revocation policy limits; measure residual access. |
+| AUTHZ-11 | Rehire reopens old account. | Do not auto-Permit old entitlements/grants. |
+| AUTHZ-12 | User modifies resource ID to read another person's resource. | Deny without object-level permission. |
+| AUTHZ-13 | User allowed to read object yet forbidden from sensitive fields. | Return permitted fields only. |
+| AUTHZ-14 | User has new role yet lacks privileged approval. | Deny privileged operation. |
+| AUTHZ-15 | Both Permit and Deny apply. | Outcome per approved combining semantics. |
+| AUTHZ-16 | IdP group removed while app-local role stays active. | Detect residual access; test effective permission at app. |
+| AUTHZ-17 | Old-version Joiner job retries after Leaver. | Never re-grant Permit/entitlements against latest state. |
+| AUTHZ-18 | Access token for resource A used against resource B. | Reject wrong-audience/scope token. |
+| AUTHZ-19 | Staging service principal calls production API. | Deny by environment, issuer/trust, and scope. |
+| AUTHZ-20 | Approved break-glass expires. | Permit only within scope/time; Deny after expiry with full audit. |
 
-### Given–When–Then minh họa
+### Illustrative Given–When–Then
 
 ~~~gherkin
 Feature: Authorization decisions follow IAM lifecycle
@@ -720,36 +720,36 @@ Feature: Authorization decisions follow IAM lifecycle
     And the failure is audited as indeterminate
 ~~~
 
-### Kiểm thử negative phải kiểm tra hiệu ứng thực
+### Negative Tests Must Verify Real Side Effects
 
-Một response 403 chưa chứng minh hệ thống an toàn nếu dữ liệu đã bị sửa trước khi trả response. Với thao tác ghi, test cần:
+A 403 response does not prove safety if data was mutated before returning the response. For writes, tests must:
 
-- Đọc lại tài nguyên để chứng minh **không có side effect trái phép**.
-- Kiểm tra audit ghi hành động bị từ chối, không ghi bí mật.
-- Kiểm tra cả direct API, batch job, async consumer và admin endpoint.
-- Thử thay subject, action, resource ID, tenant, phiên bản policy và thời điểm hiệu lực.
-- Thử các lỗi thiếu thuộc tính, cache stale, sự kiện JML sai thứ tự và race giữa permission check với write.
+- Read back the resource to prove **no unauthorized side effects occurred**.
+- Verify audits record the denied attempt without logging secrets.
+- Cover direct APIs, batch jobs, async consumers, and admin endpoints.
+- Vary subject, action, resource ID, tenant, policy version, and effective timestamps.
+- Inject missing attributes, stale caches, out-of-order JML events, and check-to-write races.
 
-## 17. Kiểm toán, quan sát và đối soát quyết định
+## 17. Auditing, Observability, and Reconciling Decisions
 
-Một hệ thống IAM cần chứng minh được **vì sao một hành động bị Permit hoặc Deny**, và quan trọng hơn, **quyết định có được thực thi đúng hay không**.
+An IAM system must prove **why an operation received Permit or Deny**, and even more importantly, **whether the decision was enforced accurately**.
 
-### Hồ sơ quyết định tối thiểu
+### Minimum Decision Record
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| decisionId/correlationId | Liên kết request, PDP, PEP và thao tác thực tế. |
-| identityId, issuer/sub, tenant | Xác định đúng chủ thể và ranh giới tin cậy. |
-| action, resource type/ID | Biết quyền nào được xét trên tài nguyên nào. |
-| decision và reason code | Phân biệt Permit, Deny, NotApplicable, Indeterminate. |
-| policy ID/version, combining algorithm | Chứng minh tập quy tắc và cách ưu tiên đã áp dụng. |
-| attribute source/version/observedAt | Đánh giá dữ liệu có đủ mới và tin cậy không. |
-| JML event, sourceVersion/effectiveAt | Giải thích quyền tại thời điểm Joiner/Mover/Leaver. |
-| authentication context/assurance | Chứng minh điều kiện MFA/step-up theo chính sách. |
-| enforcement result/verifiedAt | Kiểm tra thao tác bị chặn hay đã thực thi đúng. |
-| exception/approval reference | Truy vết các quyền tạm hoặc quyền đặc biệt. |
+| decisionId/correlationId | Links request, PDP, PEP, and actual operation. |
+| identityId, issuer/sub, tenant | Establishes exact subject and trust boundaries. |
+| action, resource type/ID | Identifies which right was evaluated on which resource. |
+| decision and reason code | Distinguishes Permit, Deny, NotApplicable, Indeterminate. |
+| policy ID/version, combining algorithm | Proves which rule set and precedence applied. |
+| attribute source/version/observedAt | Assesses data freshness and trustworthiness. |
+| JML event, sourceVersion/effectiveAt | Explains permissions at Joiner/Mover/Leaver points. |
+| authentication context/assurance | Proves MFA/step-up conditions per policy. |
+| enforcement result/verifiedAt | Verifies the action was blocked or executed cleanly. |
+| exception/approval reference | Traces temporary or special privileges. |
 
-Ví dụ event nội bộ, **không phải schema chuẩn XACML/OIDC/SCIM**:
+Internal event example (**not a standard XACML/OIDC/SCIM schema**):
 
 ~~~json
 {
@@ -770,143 +770,143 @@ Ví dụ event nội bộ, **không phải schema chuẩn XACML/OIDC/SCIM**:
 }
 ~~~
 
-Không log mật khẩu, access/refresh token nguyên vẹn, cookie, private key, thông tin tài chính hoặc dữ liệu cá nhân không cần thiết. Log cần giới hạn quyền đọc, tính toàn vẹn, thời hạn lưu giữ và có thể cần pseudonymization khi phù hợp.
+Never log passwords, intact access/refresh tokens, cookies, private keys, financial details, or unnecessary personal data. Logs require restricted read access, integrity protection, retention policies, and pseudonymization where appropriate.
 
-### Những chỉ số cần theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Câu hỏi nó trả lời |
+| Metric | Question It Answers |
 | --- | --- |
-| **Permit/Deny rate theo action/resource** | Có thay đổi bất thường hoặc policy mở rộng ngoài dự kiến không? |
-| **Indeterminate / PIP failure rate** | Bao nhiêu request không đánh giá được vì thiếu dữ liệu? |
-| **Default deny hits** | Endpoint/role mới có bị thiếu policy hay đang bị truy cập trái phép? |
-| **Explicit deny conflicts** | Bao nhiêu Permit bị hard guard/SoD chặn, cần chỉnh rule hay hành vi? |
-| **Policy decision latency** | PDP có đáp ứng độ trễ ứng dụng không? |
-| **Stale decision/cache incidents** | Có quyết định Permit từ dữ liệu cũ sau Mover/Leaver không? |
-| **Residual access after Leaver** | Có hành động nào vẫn thành công sau mốc thu hồi không? |
-| **Cross-tenant denial violations** | Có request chéo tenant bị thực thi trái policy không? |
-| **Unapproved privilege grants** | Có Permit nào thiếu approval hoặc step-up bắt buộc không? |
-| **Policy coverage** | Bao nhiêu endpoint, queue consumer và API đã có PEP? |
+| **Permit/Deny rate by action/resource** | Are there unusual shifts or unintended policy expansion? |
+| **Indeterminate / PIP failure rate** | How many requests cannot be evaluated due to missing data? |
+| **Default deny hits** | Are new endpoints/roles missing policies or being probed? |
+| **Explicit deny conflicts** | How many Permits are blocked by hard guards/SoD, needing rule or behavior tuning? |
+| **Policy decision latency** | Does PDP latency meet application needs? |
+| **Stale decision/cache incidents** | Are stale-data Permits occurring after Mover/Leaver? |
+| **Residual access after Leaver** | Do any actions still succeed past revocation cutoff? |
+| **Cross-tenant denial violations** | Are cross-tenant requests executing contrary to policy? |
+| **Unapproved privilege grants** | Are any Permits missing mandatory approvals or step-up? |
+| **Policy coverage** | How many endpoints, queue consumers, and APIs enforce PEPs? |
 
-**Tỷ lệ Deny cao không tự chứng minh hệ thống tốt hoặc xấu**: có thể là dấu hiệu chặn tấn công, nhưng cũng có thể do rule sai chặn người dùng hợp lệ. Phải kết hợp bằng chứng, tác động nghiệp vụ và threat model.
+**A high Deny rate is neither inherently good nor bad**: it may show blocked attacks, or broken rules blocking legitimate users. Pair metrics with evidence, business impact, and threat models.
 
-### Reconciliation và đánh giá quyền thực tế
+### Reconciliation and Assessing Effective Permissions
 
-Một policy có thể Deny chính xác nhưng ứng dụng vẫn Permit vì:
+A policy can return Deny accurately while the app still returns Permit because:
 
-1. Một endpoint không tích hợp PEP.
-2. App dùng local role không đồng bộ từ IAM.
-3. Cache giữ quyết định cũ sau Mover.
-4. JWT access token cũ vẫn được API chấp nhận offline.
-5. Job nền dùng service credential quá rộng và không kiểm tra authorization.
+1. An endpoint lacks PEP integration.
+2. The app uses local roles not synced from IAM.
+3. Caches retain stale post-Mover decisions.
+4. Old JWT access tokens continue being accepted offline by APIs.
+5. Background jobs use overly broad service credentials without checking authorization.
 
-Vì thế, reconciliation phải so sánh **desired access** với **observed effective access**, không chỉ xác nhận User/Group ở IdP hoặc SCIM. Cần test thực sự tại tài nguyên trong môi trường được phép, kết hợp log và inventory để xác minh chặn truy cập đúng phạm vi.
+Therefore, reconciliation must compare **desired access** with **observed effective access**, not merely confirm Users/Groups in the IdP or SCIM. Run authorized environment tests directly on resources alongside logs and inventories to verify scoped blocking.
 
-## 18. Tình huống thực hành
+## 18. Practice Scenarios
 
-### Tình huống A — User đăng nhập thành công nhưng thiếu quyền
+### Scenario A — User Logs In Successfully Yet Lacks Permission
 
-**Bối cảnh:** Minh đăng nhập CRM bằng MFA. Minh có role CRMReader nhưng gọi API xóa khách hàng.
+**Context:** Minh logs into the CRM using MFA. Minh has `CRMReader` yet calls the delete-customer API.
 
-**Câu hỏi:** Kết quả và lớp kiểm soát nào quyết định?
+**Question:** What is the outcome and which control decides?
 
-**Gợi ý:** Authentication có thể thành công, nhưng authorization phải Deny `customer.delete` theo default deny/role policy. PEP tại API ngăn mọi side effect; ẩn nút Delete ở UI là chưa đủ.
+**Hint:** Authentication may succeed, yet authorization must Deny `customer.delete` per default deny/role policy. The API PEP prevents all side effects; hiding the Delete button in the UI is insufficient.
 
-### Tình huống B — Mover giữ role trong token
+### Scenario B — Mover Retains Role in Token
 
-**Bối cảnh:** Lan chuyển từ Support sang Finance; IAM/SCIM đã gỡ SupportAdmin. Access token JWT cũ vẫn chứa role đó và API kiểm chữ ký offline.
+**Context:** Lan transfers from Support to Finance; IAM/SCIM removed `SupportAdmin`. An old JWT access token still carries that role, and the API verifies signatures offline.
 
-**Câu hỏi:** Vì sao policy trung tâm Deny nhưng API vẫn có thể cho thao tác?
+**Question:** Why does central policy say Deny while the API might still allow the operation?
 
-**Gợi ý:** API không quan sát trạng thái JML/quyền hiện hành và tiếp tục tin claim lỗi thời. Cần đánh giá token TTL, policy lookup, cache invalidation/revoke và kiểm tra effective authorization tại resource.
+**Hint:** The API does not observe current JML/permission state and keeps trusting stale claims. Address token TTL, policy lookups, cache invalidation/revocation, and effective resource authorization.
 
-### Tình huống C — Mâu thuẫn Permit và Deny
+### Scenario C — Permit vs. Deny Conflict
 
-**Bối cảnh:** Lan có FinanceApprover nên policy RBAC Permit invoice.approve, nhưng hóa đơn do chính Lan tạo nên SoD Deny.
+**Context:** Lan holds `FinanceApprover` so the RBAC policy Permits `invoice.approve`, yet Lan created the invoice, so SoD returns Deny.
 
-**Câu hỏi:** Kết quả đúng là gì?
+**Question:** What is the right outcome?
 
-**Gợi ý:** Nếu chính sách yêu cầu không tự duyệt, kết quả phải Deny. Thiết kế combining rule/hard guard phải bảo đảm Deny bắt buộc thắng trong phạm vi này; test conflict trực tiếp.
+**Hint:** If policy forbids self-approval, the outcome must be Deny. Combining rules / hard guards must ensure mandatory Deny wins within this scope; test conflicts directly.
 
-### Tình huống D — Thiếu tenant thuộc resource
+### Scenario D — Missing Resource Tenant
 
-**Bối cảnh:** PDP nhận request đọc báo cáo nhưng PIP không lấy được tenantId của báo cáo vì database timeout.
+**Context:** The PDP receives a report-read request, yet the PIP cannot fetch the report's `tenantId` due to a database timeout.
 
-**Câu hỏi:** Có nên Permit vì User có role FinanceViewer không?
+**Question:** Should it Permit because the User holds `FinanceViewer`?
 
-**Gợi ý:** Không. Tenant isolation chưa được chứng minh; phân loại Indeterminate, không thực hiện đọc dữ liệu, retry/cảnh báo và trả lỗi phù hợp.
+**Hint:** No. Tenant isolation is unproven; classify as Indeterminate, skip returning data, retry/alert, and return an appropriate error.
 
-### Tình huống E — Leaver và endpoint thiếu PEP
+### Scenario E — Leaver and an Endpoint Missing a PEP
 
-**Bối cảnh:** HR phát Leaver, IdP khóa login và PDP trung tâm có rule Deny. Tuy nhiên endpoint export dữ liệu cũ không gọi PDP mà chỉ kiểm tra API key.
+**Context:** HR emits Leaver, IdP locks logins, and central PDP has a Deny rule. However, a legacy data-export endpoint skips calling the PDP and checks only an API key.
 
-**Câu hỏi:** Đã thu hồi quyền chưa?
+**Question:** Has access been revoked?
 
-**Gợi ý:** Chưa đầy đủ. Quy tắc chỉ có hiệu lực tại PEP thực thi; phải bảo vệ endpoint export, thu hồi API key, kiểm tra session/token và audit truy cập sau Leaver.
+**Hint:** Not completely. Rules only take effect at enforcing PEPs; protect the export endpoint, revoke the API key, check sessions/tokens, and audit post-Leaver access.
 
-### Tình huống F — Công việc khẩn cấp và break-glass
+### Scenario F — Emergency Work and Break-Glass
 
-**Bối cảnh:** PDP mất kết nối khi đội vận hành cần xử lý sự cố production. Kỹ sư đề nghị “cho Permit mọi request admin khi PDP timeout”.
+**Context:** The PDP loses connectivity while operations must resolve a production outage. An engineer suggests "Permit all admin requests during PDP timeouts."
 
-**Câu hỏi:** Có chấp nhận được không?
+**Question:** Is that acceptable?
 
-**Gợi ý:** Không. Cần quy trình break-glass được phê duyệt trước, phạm vi và thời hạn nhỏ, xác thực mạnh, audit độc lập và cơ chế cưỡng chế riêng, không tự biến mọi lỗi PDP thành quyền admin.
+**Hint:** No. Establish a pre-approved break-glass workflow with narrow scope and duration, strong auth, independent auditing, and dedicated enforcement rather than turning every PDP error into admin rights.
 
-### Tình huống G — Đối tượng đổi owner trong lúc ghi
+### Scenario G — Object Changes Owner Mid-Write
 
-**Bối cảnh:** Người dùng được Permit cập nhật một ticket vì đang được phân công, nhưng trước khi transaction ghi, ticket được chuyển cho người khác.
+**Context:** A user receives Permit to update an assigned ticket, yet before the transaction writes, the ticket is reassigned to someone else.
 
-**Câu hỏi:** Rủi ro nằm ở đâu?
+**Question:** Where is the risk?
 
-**Gợi ý:** TOCTOU giữa kiểm tra quyền và thực thi. Cần transaction/conditional update hoặc kiểm tra lại ownership ở thời điểm ghi theo mô hình dữ liệu và mức rủi ro.
+**Hint:** TOCTOU between permission check and execution. Use transactions/conditional updates or recheck ownership at write time according to the data model and risk level.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Permit có chứng minh User đã xác thực đúng và còn trạng thái ACTIVE không?**
+**1. Does Permit prove the User was properly authenticated and remains ACTIVE?**
 
-Không tự động. Permit chỉ đáng tin khi policy input đã được xác thực, còn hiệu lực và đầy đủ; authentication và lifecycle là các điều kiện hoặc nguồn dữ liệu phải được kiểm tra rõ.
+Not automatically. Permit is trustworthy only when policy inputs are verified, valid, and complete; authentication and lifecycle are conditions or data sources that must be explicitly checked.
 
-**2. NotApplicable khác gì Deny?**
+**2. How does NotApplicable differ from Deny?**
 
-NotApplicable nghĩa không có policy áp dụng; Deny là kết quả của rule từ chối. Ở điểm thực thi dùng default deny, cả hai đều không được cấp quyền, nhưng log và nguyên nhân khác nhau.
+NotApplicable means no policy applies; Deny is the result of a prohibiting rule. At a default-deny enforcement point, both withhold access, yet logs and root causes differ.
 
-**3. Khi PDP không lấy được tenantId, có được Permit vì role phù hợp không?**
+**3. When the PDP cannot fetch `tenantId`, can it Permit because the role matches?**
 
-Không. Khi thuộc tính cần thiết không xác minh được, phải từ chối/thông báo lỗi theo chính sách, không tự cấp quyền.
+No. When a required attribute cannot be verified, deny/report error per policy rather than granting access.
 
-**4. Một role có quyền invoice.read có mặc nhiên được invoice.approve không?**
+**4. Does a role with `invoice.read` automatically get `invoice.approve`?**
 
-Không. Hành động khác nhau cần quyền và điều kiện riêng, kể cả SoD hoặc step-up.
+No. Different actions require dedicated permissions and conditions, including SoD or step-up.
 
-**5. Explicit deny có luôn thắng Permit trong mọi hệ thống policy không?**
+**5. Does explicit deny always beat Permit in every policy system?**
 
-Không. Nó phụ thuộc policy combining và semantics của nền tảng; muốn Deny ưu tiên phải thiết kế/kiểm thử rõ.
+No. It depends on policy combining and platform semantics; if Deny must win, explicitly design and test it.
 
-**6. Vì sao ẩn nút Delete ở frontend không bảo vệ đủ?**
+**6. Why is hiding a Delete button in the frontend insufficient protection?**
 
-Vì client có thể gọi API trực tiếp; PEP ở server/resource boundary phải kiểm tra và cưỡng chế quyền.
+Because clients can call APIs directly; a PEP at the server/resource boundary must check and enforce permissions.
 
-**7. SCIM gỡ Group của User sau Mover thì token cũ có tự mất role không?**
+**7. When SCIM removes a User's Group after Mover, do old tokens automatically lose that role?**
 
-Không mặc định. Token/phiên có thể chứa claim lỗi thời; cần kiểm soát authorization đủ mới tại ứng dụng.
+Not by default. Tokens/sessions can hold stale claims; sufficiently fresh authorization checks are needed inside the application.
 
-**8. Sau Leaver, rule Deny trung tâm đã có, nhưng API dùng JWT offline và không hỏi trạng thái. Có an toàn chưa?**
+**8. After Leaver, a central Deny rule exists, yet an API validates JWTs offline without checking state. Is it safe?**
 
-Chưa. Phải xử lý đường thực thi, token/session, revocation boundary và xác minh quyền truy cập thực tế.
+No. Address execution paths, tokens/sessions, revocation boundaries, and verify actual access.
 
-**9. Vì sao service account cần policy Permit/Deny riêng?**
+**9. Why do service accounts need separate Permit/Deny policies?**
 
-Vì workload có chủ thể, owner, trust, scope, environment và vòng đời riêng; không dùng máy móc HR role hoặc browser session của con người.
+Because workloads have distinct subjects, owners, trust, scopes, environments, and lifecycles; never mechanically apply human HR roles or browser sessions.
 
-**10. Một quyết định Permit có obligation ghi audit bắt buộc nhưng hệ thống log không hoạt động. Có được tiếp tục không?**
+**10. A Permit decision carries a mandatory audit-logging obligation, yet the logging system is down. Can the operation proceed?**
 
-Không được tự bỏ obligation bắt buộc. Hệ thống phải làm theo chính sách thực thi, có thể chặn hành động hoặc áp cơ chế dự phòng được thiết kế và phê duyệt trước.
+Never drop mandatory obligations silently. The system must obey enforcement policy—either blocking the action or using a pre-designed, pre-approved fallback.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Permit** cho phép một **subject** thực hiện **action** trên **resource** theo **context** và chính sách; **Deny** chặn yêu cầu. Authentication thành công không tự đồng nghĩa Permit.
-- **Deny tường minh**, **default deny**, **NotApplicable** và **Indeterminate** khác nhau về ý nghĩa; khi không đủ cơ sở cho phép, **PEP không được tự mở quyền**.
-- **PDP** quyết định, **PEP** thực thi, **PAP** quản trị policy và **PIP** cung cấp thuộc tính đáng tin. Quyết định trung tâm không hữu ích nếu API không cưỡng chế nó.
-- **RBAC/ABAC, tenant isolation, SoD, thời hạn và authentication assurance** phải được đánh giá trên đúng tài nguyên; combining semantics phải được lựa chọn và kiểm thử có chủ đích.
-- **Joiner** chỉ nhận quyền đúng ngày và đúng phạm vi; **Mover** mất quyền cũ và cần phê duyệt quyền mới; **Leaver** phải bị từ chối kể cả qua token, phiên hoặc account cục bộ còn tồn.
-- **IdP/SSO, SCIM, session, token và policy cache** thuộc các lớp khác nhau; không thể suy ra quyền thực tế chỉ từ login thành công hoặc một API provisioning trả thành công.
-- **Least privilege, default deny, fail-closed có kiểm soát, readback, kiểm thử âm, kiểm toán và reconciliation** là nền tảng để authorization thay đổi chính xác cùng vòng đời danh tính và giảm quyền truy cập tồn dư.
+- **Permit** allows a **subject** to perform an **action** on a **resource** given **context** and policy; **Deny** blocks the request. Successful authentication does not automatically mean Permit.
+- **Explicit deny**, **default deny**, **NotApplicable**, and **Indeterminate** differ in meaning; lacking a valid basis to allow, **the PEP must not open access**.
+- **PDP** decides, **PEP** enforces, **PAP** governs policies, and **PIP** supplies trusted attributes. Centralized decisions mean little if APIs do not enforce them.
+- **RBAC/ABAC, tenant isolation, SoD, expiration, and authentication assurance** must be evaluated on the exact resource; combining semantics must be chosen and tested deliberately.
+- **Joiners** receive access only on the right date and scope; **Movers** lose old permissions and need approval for new ones; **Leavers** must be denied even via lingering tokens, sessions, or local accounts.
+- **IdP/SSO, SCIM, sessions, tokens, and policy caches** belong to separate layers; actual permissions cannot be inferred solely from login success or a provisioning API returning success.
+- **Least privilege, default deny, controlled fail-closed behavior, readbacks, negative testing, auditing, and reconciliation** ensure authorization adapts accurately across the identity lifecycle and reduces residual access.

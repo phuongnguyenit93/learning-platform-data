@@ -1,201 +1,201 @@
-# Sinh key đối xứng — Tạo khóa mật mã an toàn cho hệ thống
+# Symmetric Key Generation — Creating Secure Cryptographic Keys for Systems
 
-> **Chương:** Key generation  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key generation  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understand the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key-protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **sinh khóa đối xứng** là gì và vì sao độ an toàn của AES/HMAC còn phụ thuộc vào **nguồn tạo key material**.
-2. Phân biệt **độ dài khóa**, **entropy**, **CSPRNG/DRBG**, **seed**, **nonce/IV**, **salt** và **key derivation**.
-3. Chọn độ dài khóa theo thuật toán và policy, chẳng hạn **AES-128, AES-192, AES-256**; tránh đồng nhất “256 bit đầu ra” với “256 bit bí mật thực sự”.
-4. Sử dụng **Java `SecureRandom` và `KeyGenerator`** để sinh khóa AES, đồng thời biết khi nào nên để **KMS/HSM** tạo khóa.
-5. Mô tả cách dùng **DEK/KEK và envelope encryption**, bao gồm lúc nào một data key plaintext đi vào bộ nhớ ứng dụng.
-6. Phân biệt **khóa sinh ngẫu nhiên** và **khóa dẫn xuất bằng KDF**, đặc biệt với mật khẩu, master secret và domain separation.
-7. Thiết kế vòng đời khóa từ **owner, scope, key inventory, storage, distribution, rotation, revocation, backup/DR đến destruction**.
-8. Nhận diện các lỗi: dùng `Random`/`Math.random`, seed cố định, hash mật khẩu trực tiếp, reuse key/nonce, hardcode secret, log key và tự tạo key bằng phép ghép chuỗi.
-9. Xây dựng kiểm thử, checklist và quy trình ứng phó khi phát hiện lỗi sinh khóa.
+1. Explain what **symmetric key generation** is and why AES/HMAC security also depends on the **key-material generation source**.
+2. Distinguish **key length**, **entropy**, **CSPRNG/DRBG**, **seed**, **nonce/IV**, **salt**, and **key derivation**.
+3. Select key lengths by algorithm and policy, such as **AES-128, AES-192, AES-256**; avoid equating "256 bits of output" with "256 bits of true secrecy."
+4. Use **Java `SecureRandom` and `KeyGenerator`** to generate AES keys, and know when to let **KMS/HSM** create keys.
+5. Describe how to use **DEK/KEK and envelope encryption**, including when a plaintext data key enters application memory.
+6. Distinguish **randomly generated keys** from **KDF-derived keys**, especially with passwords, master secrets, and domain separation.
+7. Design the key lifecycle from **owner, scope, key inventory, storage, distribution, rotation, revocation, backup/DR to destruction**.
+8. Recognize defects: using `Random`/`Math.random`, fixed seeds, hashing passwords directly, reusing keys/nonces, hardcoding secrets, logging keys, and building keys via string concatenation.
+9. Build tests, checklists, and response procedures when key generation flaws are discovered.
 
-## 2. Sinh key đối xứng là gì?
+## 2. What Is Symmetric Key Generation?
 
-**Khóa đối xứng (symmetric key)** là vật liệu bí mật được các bên hoặc thành phần được cấp quyền sử dụng để thực hiện một phép toán mật mã đối xứng: mã hóa/giải mã, xác thực thông điệp bằng MAC hoặc một nhiệm vụ cụ thể khác.
+A **symmetric key** is secret material shared by authorized parties or components to perform a symmetric cryptographic operation: encryption/decryption, message authentication via MAC, or another specific task.
 
-Ví dụ:
+Examples:
 
-- **AES-256-GCM:** dùng một khóa AES 256 bit để bảo vệ tính bí mật và toàn vẹn dữ liệu theo đúng quy tắc AEAD.
-- **HMAC-SHA-256:** dùng một khóa HMAC bí mật để tạo/kiểm tra mã xác thực thông điệp.
-- **AES Key Wrap (AES-KW/KWP):** sử dụng **KEK** đối xứng để bọc/giải bọc khóa khác, thường là **DEK**.
-- **PSK cho một giao thức:** vật liệu bí mật được cấp phát trước, dùng theo key schedule/kiểu xác thực mà giao thức quy định.
+- **AES-256-GCM:** uses a 256-bit AES key to protect data confidentiality and integrity according to AEAD rules.
+- **HMAC-SHA-256:** uses a secret HMAC key to generate/verify message authentication codes.
+- **AES Key Wrap (AES-KW/KWP):** uses a symmetric **KEK** to wrap/unwrap another key, typically a **DEK**.
+- **PSK for a protocol:** pre-provisioned secret material used according to the key schedule/authentication model defined by the protocol.
 
-**Sinh khóa đối xứng** là quá trình tạo hoặc dẫn xuất vật liệu khóa có độ dài, entropy, mục đích và trạng thái phù hợp với thuật toán cùng threat model. Quá trình không kết thúc ở lệnh “tạo 32 byte”: phải xác định **ai được biết khóa, khóa bảo vệ dữ liệu nào, lưu ở đâu, dùng bao lâu và khi nào phải thay/hủy**.
+**Symmetric key generation** is the process of generating or deriving key material with the right length, entropy, purpose, and state for the algorithm and threat model. The process does not end at "generate 32 bytes": you must define **who knows the key, which data it protects, where it is stored, how long it is used, and when it must be replaced/destroyed**.
 
-### 2.1. “Key” không đồng nghĩa “một chuỗi đủ dài”
+### 2.1. "Key" Does Not Mean "A Long Enough String"
 
-Một chuỗi:
+A string:
 
 ```text
 my-company-super-secret-key-2026!!
 ```
 
-có thể dài hơn 32 ký tự nhưng **không có bảo đảm entropy tương đương khóa AES-256**. Nó chứa cấu trúc dễ dự đoán, có thể lộ qua code/config và không được sinh bởi nguồn ngẫu nhiên mật mã.
+may be longer than 32 characters, yet **carries no entropy guarantee equivalent to an AES-256 key**. It has predictable structure, may leak through code/config, and was not generated by a cryptographic random source.
 
-Ngược lại, **32 byte được tạo độc lập, đồng đều** bởi CSPRNG phù hợp có không gian khả năng lý tưởng là \(2^{256}\) giá trị. Hai giá trị đều dài “32”, nhưng **độ khó đoán hoàn toàn khác**.
+Conversely, **32 bytes generated independently and uniformly** by a proper CSPRNG have an ideal possibility space of \(2^{256}\) values. Both values have a length of "32," yet their **unpredictability is completely different**.
 
-### 2.2. Sinh khóa là một bước trong key management
+### 2.2. Key Generation Is One Step in Key Management
 
 ```mermaid
 flowchart LR
-    A["Định nghĩa purpose, risk, owner"] --> B["CSPRNG / KMS / HSM hoặc KDF chuẩn"]
-    B --> C["Tạo key material đúng thuật toán"]
-    C --> D["Đăng ký key ID, scope, policy"]
-    D --> E["Bảo vệ, cấp quyền và phân phối"]
-    E --> F["Sử dụng đúng key usage"]
+    A["Define purpose, risk, owner"] --> B["CSPRNG / KMS / HSM or standard KDF"]
+    B --> C["Create algorithm-appropriate key material"]
+    C --> D["Register key ID, scope, policy"]
+    D --> E["Protect, authorize, and distribute"]
+    E --> F["Use within allowed key usage"]
     F --> G["Monitor, rotate, rewrap, revoke"]
-    G --> H["Retire, kiểm tra backup, destroy"]
+    G --> H["Retire, check backups, destroy"]
 ```
 
-Một thuật toán AES mạnh không bù được một khóa đã được đặt trong repository công khai hoặc sinh từ seed dễ đoán.
+A strong AES algorithm cannot compensate for a key committed to a public repository or generated from a predictable seed.
 
-## 3. Thuộc tính an toàn cần có của khóa đối xứng
+## 3. Required Security Properties of a Symmetric Key
 
-### 3.1. Không thể dự đoán
+### 3.1. Unpredictability
 
-Đối thủ không được suy ra key material chỉ từ:
+An adversary must not be able to deduce key material solely from:
 
-- Thời gian server khởi động.
-- PID, hostname, địa chỉ IP hoặc MAC address.
-- Số ngẫu nhiên của phiên trước.
-- Trật tự key creation, request ID, tenant ID hoặc customer ID.
-- Log/tracing/metadata không bí mật.
+- Server boot time.
+- PID, hostname, IP address, or MAC address.
+- Random numbers from a previous session.
+- Key creation order, request ID, tenant ID, or customer ID.
+- Non-secret logs/tracing/metadata.
 
-Một số giá trị trên có thể dùng làm **ngữ cảnh/domain separator** ở một giao thức phù hợp, nhưng **không phải nguồn entropy bí mật**.
+Some of these values can serve as **context/domain separators** in a suitable protocol, but **they are not secret entropy sources**.
 
-### 3.2. Đủ entropy và đúng độ dài
+### 3.2. Sufficient Entropy and Exact Length
 
-Khóa AES-256 lý tưởng có 256 bit ngẫu nhiên phù hợp; nếu tất cả khóa được sinh từ một seed chỉ có 40 bit entropy, kẻ tấn công có thể chỉ cần tìm trong khoảng \(2^{40}\) seed có thể — dù mỗi khóa dài **256 bit**.
+An ideal AES-256 key has 256 bits of proper randomness; if every key is generated from a seed with only 40 bits of entropy, an attacker may only need to search around \(2^{40}\) possible seeds — even though every key is **256 bits** long.
 
-Ký hiệu đơn giản:
+In simple notation:
 
 \[
 \text{Key length} \neq \text{Security entropy}.
 \]
 
-Độ dài khóa là đặc điểm **định dạng và thuật toán**. Entropy là mức độ khó đoán của đầu vào theo mô hình nguồn ngẫu nhiên.
+Key length is a **format and algorithmic** property. Entropy is the unpredictability of the input under the random-source model.
 
-### 3.3. Độc lập đúng phạm vi
+### 3.3. Properly Scoped Independence
 
-Các key phải được tách theo **mục đích và phạm vi bảo vệ**:
+Keys must be separated by **purpose and protection scope**:
 
-- Không sử dụng **cùng byte DEK** cho nhiều tenant chỉ vì tất cả đều dùng AES.
-- Không lấy cùng một secret trực tiếp làm **AES key, HMAC key, password pepper và signing credential**.
-- Khi có master secret, dùng KDF chuẩn với **labels/context** để dẫn xuất khóa con tách mục đích.
-- Không tái sử dụng cùng cặp **AES-GCM key + nonce** cho hai bản tin.
-- Không nhân bản trạng thái ngẫu nhiên khiến nhiều worker tạo lại cùng chuỗi khóa.
+- Do not use the **same DEK bytes** across multiple tenants just because they all use AES.
+- Do not directly use the same secret as **AES key, HMAC key, password pepper, and signing credential**.
+- When starting from a master secret, use a standard KDF with **labels/context** to derive purpose-separated subkeys.
+- Never reuse the same **AES-GCM key + nonce** pair across two messages.
+- Never clone random state such that multiple workers regenerate the same key sequence.
 
-### 3.4. Bảo vệ được khi tồn tại
+### 3.4. Protected Throughout Its Lifetime
 
-Một khóa dù sinh đúng vẫn có thể lộ qua:
+Even a properly generated key can still leak via:
 
-- `println`, logs, stack traces, exception message, debug dump.
-- Environment variables, process inspection, crash dump.
-- Source code, version control, build artifact.
-- File cấu hình hoặc database cùng quyền truy cập với ciphertext.
-- Backup không được kiểm soát, CI secret không tách môi trường.
-- API `Decrypt`/`Sign`/`Export` được cấp quyền quá rộng.
+- `println`, logs, stack traces, exception messages, debug dumps.
+- Environment variables, process inspection, crash dumps.
+- Source code, version control, build artifacts.
+- Configuration files or databases sharing access permissions with ciphertexts.
+- Uncontrolled backups, CI secrets not isolated by environment.
+- Overly broad `Decrypt`/`Sign`/`Export` API permissions.
 
-**Generation quality và key custody là hai lớp cần đồng thời tốt.**
+**Generation quality and key custody are two layers that must both be sound.**
 
-## 4. Phân biệt key, entropy, seed, nonce, IV và salt
+## 4. Distinguishing Key, Entropy, Seed, Nonce, IV, and Salt
 
-| Khái niệm | Mục đích | Bí mật? | Có thể tái sử dụng? |
+| Concept | Purpose | Secret? | Reusable? |
 | --- | --- | --- | --- |
-| **Symmetric key** | Mã hóa, MAC, wrap... | **Có** | Chỉ trong phạm vi, cryptoperiod và usage limit đã định |
-| **Entropy source** | Cung cấp bất định cho cơ chế tạo số ngẫu nhiên | Đầu ra nhạy cảm tùy thiết kế | Phải đáp ứng yêu cầu entropy/health testing |
-| **DRBG seed** | Khởi tạo trạng thái DRBG từ entropy/input phù hợp | **Có thể là bí mật tối quan trọng** | Không dùng seed cố định/đoán được để tạo khóa production |
-| **Nonce** | Đảm bảo uniqueness/freshness theo primitive | Thường **không** | Không reuse theo yêu cầu thuật toán; GCM cấm lặp key+IV |
-| **IV** | Tham số khởi tạo của mode mã hóa | Thường **không**, tùy mode | Quy tắc phụ thuộc mode; không áp dụng một luật cho mọi IV |
-| **Salt** | Phân biệt các lần KDF/hash, chống dùng chung kết quả | Thường **không** | Theo yêu cầu KDF; nên có salt mới khi cần tính độc lập |
-| **Key ID/version** | Tham chiếu đến key material hoặc resource | Thường không | Có thể xuất hiện trong metadata/audit, không thay key |
-| **AAD (AEAD)** | Ràng buộc dữ liệu ngữ cảnh khi kiểm tra tag | Không bắt buộc bí mật | Có thể lặp nếu ngữ cảnh hợp lệ, không thay nonce |
+| **Symmetric key** | Encryption, MAC, wrapping... | **Yes** | Only within defined scope, cryptoperiod, and usage limits |
+| **Entropy source** | Supplies unpredictability to random-generation mechanism | Outputs sensitive per design | Must satisfy entropy/health testing requirements |
+| **DRBG seed** | Initializes DRBG state from suitable entropy/input | **Can be a critical secret** | Never reuse fixed/predictable seeds for production keys |
+| **Nonce** | Ensures uniqueness/freshness per primitive | Usually **no** | Never reuse where forbidden; GCM forbids repeating key+IV |
+| **IV** | Initialization parameter for encryption mode | Usually **no**, mode-dependent | Rules depend on mode; do not apply one rule to all IVs |
+| **Salt** | Differentiates KDF/hash runs, prevents shared results | Usually **no** | Per KDF requirement; use fresh salt when independence is needed |
+| **Key ID/version** | Reference to key material or resource | Usually no | May appear in metadata/audit; does not replace the key |
+| **AAD (AEAD)** | Binds contextual data during tag verification | Need not be secret | Repeatable if context is valid; does not replace nonce |
 
-### 4.1. Ví dụ ba giá trị ngẫu nhiên khác nhau
+### 4.1. Example of Three Distinct Random Values
 
-Khi mã hóa một file hóa đơn:
+When encrypting an invoice file:
 
 ```text
-DEK     = 32 byte ngẫu nhiên mật mã, bí mật.
-GCM IV  = 12 byte theo chiến lược đảm bảo uniqueness dưới DEK.
-Salt    = không bắt buộc khi DEK đã được sinh ngẫu nhiên; chỉ cần
-          nếu đang thực hiện một cơ chế KDF có salt.
+DEK     = 32 cryptographic random bytes, secret.
+GCM IV  = 12 bytes under a strategy ensuring uniqueness under the DEK.
+Salt    = unnecessary when the DEK is randomly generated; only needed
+          when executing a salted KDF mechanism.
 ```
 
-**Không dùng 12-byte GCM nonce làm khóa AES. Không dùng 32-byte AES key làm nonce.** Dù các byte đều có thể trông ngẫu nhiên, vai trò và quy tắc bảo mật không giống nhau.
+**Never use a 12-byte GCM nonce as an AES key. Never use a 32-byte AES key as a nonce.** Even though the bytes may all look random, their roles and security rules are different.
 
-### 4.2. Salt không làm mật khẩu yếu thành mật khẩu mạnh
+### 4.2. Salt Does Not Turn a Weak Password into a Strong Password
 
-`salt` giúp chống cùng input cho cùng output và hạn chế bảng tính trước theo kiểu tấn công nhất định. Nó **không tự thêm đủ entropy vào mật khẩu người dùng**. Cần **password-based KDF** được phê duyệt, chi phí tính toán phù hợp, và chính sách xác thực.
+A per-password-verifier `salt` prevents identical inputs from yielding identical outputs and mitigates certain precomputed-table attacks. It **does not inject sufficient entropy into a user password**. You need an approved **password-based KDF**, appropriate computational cost, and authentication policy.
 
-## 5. Chọn độ dài khóa đối xứng theo thuật toán
+## 5. Choosing Symmetric Key Lengths by Algorithm
 
-### 5.1. AES-128, AES-192 và AES-256
+### 5.1. AES-128, AES-192, and AES-256
 
-**AES** theo FIPS 197 hỗ trợ khóa:
+**AES** per FIPS 197 supports keys of:
 
-| Loại khóa | Độ dài | Số byte | Số vòng AES |
+| Key Type | Length | Byte Count | AES Rounds |
 | --- | ---: | ---: | ---: |
-| AES-128 | 128 bit | 16 byte | 10 |
-| AES-192 | 192 bit | 24 byte | 12 |
-| AES-256 | 256 bit | 32 byte | 14 |
+| AES-128 | 128 bits | 16 bytes | 10 |
+| AES-192 | 192 bits | 24 bytes | 12 |
+| AES-256 | 256 bits | 32 bytes | 14 |
 
-Không có **AES-512** trong AES chuẩn. Nếu đưa 64 byte vào một API yêu cầu AES, provider có thể từ chối hoặc người viết chương trình tự cắt một phần — cả hai đều không phải cách tăng bảo mật có căn cứ.
+There is no **AES-512** in standard AES. Passing 64 bytes to an API expecting AES either causes provider rejection or forces the programmer to truncate part of it — neither is a sound way to increase security.
 
-### 5.2. Chọn 128 hay 256 bit?
+### 5.2. Choosing 128 or 256 Bits?
 
-- **AES-128** có biên an toàn rất lớn đối với tấn công brute-force cổ điển và có thể phù hợp nhiều hệ thống theo policy.
-- **AES-256** thường được lựa chọn khi chính sách yêu cầu biên an toàn lớn hơn, thời hạn bảo vệ dài hoặc khi thiết kế cần mức security strength cụ thể.
-- **AES-192** hợp lệ nhưng có thể ít phổ biến hơn trong ecosystem API/provider; chỉ chọn nếu có yêu cầu và hỗ trợ đầy đủ.
+- **AES-128** provides a huge margin against classical brute-force attacks and fits many systems per policy.
+- **AES-256** is often chosen when policy requires a larger margin, long protection lifetimes, or specific security-strength targets.
+- **AES-192** is valid yet less common in API/provider ecosystems; choose it only when required and fully supported.
 
-Sự lựa chọn phụ thuộc **data classification, thời gian bảo vệ, quy định, khả năng provider, giới hạn hiệu năng và threat model**. Không mặc định “mọi khóa dưới AES-256 đều sai”, cũng không tuyên bố AES-256 bảo vệ được dữ liệu nếu key hoặc nonce bị quản lý sai.
+The choice depends on **data classification, protection duration, regulations, provider capabilities, performance bounds, and threat model**. Never assume "any key below AES-256 is wrong," nor claim AES-256 protects data if keys or nonces are mismanaged.
 
-### 5.3. HMAC key và ChaCha20 không sao chép quy tắc AES
+### 5.3. HMAC Keys and ChaCha20 Do Not Copy AES Rules
 
-- HMAC dùng secret key có thể có kích thước linh hoạt, nhưng **security strength không đơn giản bằng toàn bộ số bit khóa**; phụ thuộc hàm băm, cấu trúc HMAC và policy.
-- ChaCha20 thường dùng **khóa 256 bit** theo profile chuẩn; nonce/counter có quy tắc riêng.
-- AES-KW/KEK chọn key size theo AES và profile wrapping được hỗ trợ.
-- PSK cho một giao thức có thể cần cấu trúc/entropy và key schedule của **giao thức**, không phải chỉ “có 32 byte”.
+- HMAC accepts flexible secret key sizes, yet **security strength does not automatically equal total key bits**; it depends on the hash function, HMAC structure, and policy.
+- ChaCha20 typically uses a **256-bit key** per standard profiles; nonces/counters follow their own rules.
+- AES-KW/KEK selects key sizes per AES and the supported wrapping profile.
+- A protocol PSK may require protocol-specific structure/entropy and key schedules, not simply "having 32 bytes."
 
-**Thuật toán định nghĩa key format và usage.** Không tái sử dụng một `SecretKey` tuỳ ý chỉ vì key bytes có cùng độ dài.
+**The algorithm defines key format and usage.** Never reuse a `SecretKey` arbitrarily merely because the key bytes share the same length.
 
-## 6. Nguồn sinh ngẫu nhiên mật mã: CSPRNG và DRBG
+## 6. Cryptographic Randomness Sources: CSPRNG and DRBG
 
-### 6.1. CSPRNG là gì?
+### 6.1. What Is a CSPRNG?
 
-**CSPRNG (Cryptographically Secure Pseudo-Random Number Generator)** tạo byte khó đoán đối với attacker trong điều kiện được khởi tạo và vận hành đúng. Hệ điều hành/crypto provider có thể dùng entropy từ các nguồn phù hợp để tạo seed và duy trì **DRBG**.
+A **CSPRNG (Cryptographically Secure Pseudo-Random Number Generator)** produces bytes unpredictable to an attacker when properly initialized and operated. An OS/crypto provider can draw entropy from suitable sources to seed and maintain a **DRBG**.
 
-Một DRBG là một cấu trúc sinh đầu ra giả ngẫu nhiên từ trạng thái nội bộ; tiêu chuẩn như **NIST SP 800-90A** mô tả các cấu trúc DRBG. Bảo đảm tổng thể còn phụ thuộc **entropy source** và cơ chế instantiation/reseed, được bàn trong những tiêu chuẩn liên quan.
+A DRBG is a structure generating pseudorandom outputs from internal state; standards such as **NIST SP 800-90A** specify DRBG constructions. Overall assurance also depends on the **entropy source** and instantiation/reseeding mechanisms covered in related standards.
 
-### 6.2. Vì sao không dùng `java.util.Random` hoặc `Math.random()`?
+### 6.2. Why Not Use `java.util.Random` or `Math.random()`?
 
-`Random` và `Math.random()` phục vụ mô phỏng, UI, thử nghiệm hoặc chọn ngẫu nhiên thông thường. Chúng **không được thiết kế để bảo đảm không thể dự đoán key material**.
+`Random` and `Math.random()` serve simulations, UI, testing, or casual random selection. They **are not designed to guarantee key-material unpredictability**.
 
-Ví dụ không an toàn:
+Insecure example:
 
 ```java
-// SAI: java.util.Random không phải CSPRNG.
+// WRONG: java.util.Random is not a CSPRNG.
 byte[] keyBytes = new byte[32];
 new java.util.Random(System.currentTimeMillis()).nextBytes(keyBytes);
 
-// SAI: cắt một mã cố định thành khóa AES.
+// WRONG: slicing a fixed string into an AES key.
 byte[] key = "mysecretpassword-may-be-32bytes!"
     .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Một key có thể mã hóa/giải mã đúng trong test, nhưng attacker có thể **đoán hoặc tái tạo** nó dễ hơn brute-force khóa AES đúng chuẩn.
+Such a key may encrypt/decrypt fine in tests, yet an attacker can **guess or reconstruct** it far faster than brute-forcing a proper AES key.
 
 ### 6.3. Java `SecureRandom`
 
-`java.security.SecureRandom` là API của JCA cho nguồn số ngẫu nhiên có mục tiêu bảo mật. Với ứng dụng Java phổ biến, dùng provider/JDK được cập nhật và cấu hình đúng:
+`java.security.SecureRandom` is the JCA API for security-oriented random sources. In typical Java applications, use an updated and properly configured provider/JDK:
 
 ```java
 import java.security.SecureRandom;
@@ -206,46 +206,46 @@ byte[] secretBytes = new byte[32];
 secureRandom.nextBytes(secretBytes);
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- Không bắt buộc phải chỉ định một thuật toán `SecureRandom` cố định cho mọi môi trường; provider/JDK có cơ chế và cấu hình khác nhau.
-- `SecureRandom.getInstanceStrong()` chọn thuật toán theo cấu hình `securerandom.strongAlgorithms` và có thể có đặc điểm blocking/latency khác; **không mặc định nó luôn an toàn hơn hoặc tốt hơn** `new SecureRandom()` trong mọi ứng dụng.
-- `setSeed(...)` không phải cách tạo một CSPRNG an toàn từ một chuỗi dễ đoán; trên một số provider nó bổ sung đầu vào, cách xử lý khác nhau.
-- Đừng dùng seed cố định cho production chỉ để tạo output deterministic/reproducible.
-- Kiểm tra chính sách FIPS/hardware assurance với provider/DRBG được chọn khi tổ chức có yêu cầu.
+- You do not have to hardcode a single `SecureRandom` algorithm across every environment; providers/JDKs have varying mechanisms and defaults.
+- `SecureRandom.getInstanceStrong()` chooses an algorithm from `securerandom.strongAlgorithms` and may exhibit different blocking/latency behavior; **do not assume it is always safer or better** than `new SecureRandom()` for every application.
+- `setSeed(...)` is not a way to make a secure CSPRNG from a predictable string; on some providers it mixes input, with varying behavior.
+- Never use a fixed seed in production just to obtain deterministic/reproducible outputs.
+- Verify FIPS/hardware assurance policies against the chosen provider/DRBG when required by your organization.
 
-### 6.4. Entropy ban đầu, reseed và trạng thái bị nhân bản
+### 6.4. Initial Entropy, Reseeding, and Cloned State
 
-Hệ thống có thể gặp rủi ro khi:
+Systems face risks when:
 
-- VM/container được clone hoặc restore snapshot với trạng thái RNG đã có.
-- Process fork và các child kế thừa trạng thái DRBG theo cách không an toàn.
-- Thiết bị nhúng khởi động khi chưa có đủ entropy.
-- Entropy source hoặc provider bị lỗi nhưng ứng dụng bỏ qua lỗi.
-- Một thư viện tự quản lý DRBG không thực hiện reseed theo giới hạn của nó.
+- VMs/containers are cloned or restored from snapshots carrying pre-existing RNG state.
+- Processes fork and children inherit DRBG state unsafely.
+- Embedded devices boot before sufficient entropy is available.
+- An entropy source or provider fails yet the application ignores the error.
+- A library managing its own DRBG fails to reseed within its limits.
 
-**Giải pháp không phải tự lấy timestamp/PID rồi băm thành seed.** Cần dùng nền tảng crypto/OS/JDK có bảo trì, kiểm tra hướng dẫn provider, đặc biệt cho embedded/virtualized environments, và đánh giá health testing/reseed theo threat model.
+**The fix is not hashing timestamp/PID into a seed yourself.** Use maintained crypto/OS/JDK platforms, check provider guidance—especially for embedded/virtualized environments—and evaluate health testing/reseeding per your threat model.
 
-### 6.5. Khả năng phục hồi sau compromise
+### 6.5. Compromise Recovery
 
-Nhiều thiết kế DRBG hướng đến thuộc tính như **backtracking resistance** và có thể hỗ trợ **prediction resistance** theo cấu hình/reseed. Không nên tự tuyên bố một Java `SecureRandom` bất kỳ có đủ mọi thuộc tính mà chưa kiểm tra provider, algorithm, mode và yêu cầu tiêu chuẩn.
+Many DRBG designs target properties like **backtracking resistance** and may support **prediction resistance** depending on configuration/reseeding. Never claim an arbitrary Java `SecureRandom` guarantees all these properties without checking the provider, algorithm, mode, and standard requirements.
 
-Khi phát hiện trạng thái RNG đã bị lộ, việc chỉ tạo một file key mới trên **cùng cơ chế bị compromise** có thể chưa đủ. Cần khắc phục nguồn entropy/DRBG trước khi sinh lại key.
+When RNG state compromise is discovered, generating a new key file using the **same compromised mechanism** may not suffice. Remediate the entropy/DRBG source before regenerating keys.
 
-## 7. Quy trình sinh khóa đối xứng an toàn
+## 7. Secure Symmetric Key Generation Workflow
 
-Một quy trình phù hợp cho production:
+A suitable production workflow:
 
-1. **Xác định purpose:** mã hóa dữ liệu, MAC, KEK, session key, PSK hay một key usage khác.
-2. **Xác định scope:** service, environment, tenant, data asset, region, cryptoperiod.
-3. **Xác định owner và policy:** thuật toán, key size, key use allowlist, exportability, HSM requirement, access controls.
-4. **Chọn nơi sinh:** KMS/HSM/protected provider hoặc JCA `KeyGenerator` kết hợp `SecureRandom` đáng tin.
-5. **Tạo khóa:** gọi API phù hợp và kiểm tra kết quả; không tự ghép secret bằng password/ID/time.
-6. **Bảo vệ ngay:** giữ trong key handle non-exportable nếu có thể, hoặc bọc bằng KEK/public key đúng trust boundary.
-7. **Đăng ký metadata:** key ID/version, algorithm, createdAt, owner, policy, purpose và dependency graph.
-8. **Cấp quyền:** người/service nào dùng `Encrypt/Decrypt/Sign/Wrap/Unwrap`; tách duty theo rủi ro.
-9. **Kiểm thử:** interoperability, key length, mode/nonce, error paths, restore.
-10. **Vận hành:** monitoring, rotation, incident response, backup/DR và hủy khi hết phụ thuộc.
+1. **Define purpose:** data encryption, MAC, KEK, session key, PSK, or another key usage.
+2. **Define scope:** service, environment, tenant, data asset, region, cryptoperiod.
+3. **Define owner and policy:** algorithm, key size, key-use allowlist, exportability, HSM requirement, access controls.
+4. **Choose generation location:** KMS/HSM/protected provider or JCA `KeyGenerator` paired with trusted `SecureRandom`.
+5. **Generate the key:** call the appropriate API and verify the result; never assemble secrets from passwords/IDs/time.
+6. **Protect immediately:** keep inside a non-exportable key handle if possible, or wrap under a KEK/public key matching the trust boundary.
+7. **Register metadata:** key ID/version, algorithm, createdAt, owner, policy, purpose, and dependency graph.
+8. **Authorize:** which users/services may call `Encrypt/Decrypt/Sign/Wrap/Unwrap`; segregate duties by risk.
+9. **Test:** interoperability, key length, mode/nonce, error paths, restore.
+10. **Operate:** monitoring, rotation, incident response, backup/DR, and destruction once dependencies end.
 
 ```mermaid
 sequenceDiagram
@@ -254,20 +254,20 @@ sequenceDiagram
     participant S as Workload
     participant K as KMS / Approved Key Generator
     participant I as Key Inventory
-    O->>S: Purpose, algorithm, scope và quyền sử dụng
-    S->>K: Yêu cầu tạo khóa theo policy
-    K-->>S: Key handle hoặc protected data key
-    S->>I: Đăng ký metadata, key ID, owner, scope, version
-    I-->>S: Xác nhận đăng ký hợp lệ
-    S->>S: Chỉ sử dụng theo quyền và mode được duyệt
-    Note over S,K: Không log raw key material
+    O->>S: Purpose, algorithm, scope, and usage rights
+    S->>K: Request key creation per policy
+    K-->>S: Key handle or protected data key
+    S->>I: Register metadata, key ID, owner, scope, version
+    I-->>S: Confirm valid registration
+    S->>S: Use only per approved permissions and modes
+    Note over S,K: Never log raw key material
 ```
 
-Trong quy trình KMS `GenerateDataKey`, provider có thể trả **plaintext DEK lẫn wrapped DEK**, khác với một API chỉ trả key handle. Sơ đồ là khái quát; thiết kế thực phải xử lý chính xác ranh giới plaintext của API đã chọn.
+In a KMS `GenerateDataKey` workflow, the provider may return **both plaintext DEK and wrapped DEK**, unlike an API returning only a key handle. The diagram is general; actual designs must handle the exact plaintext boundary of the chosen API.
 
-## 8. Java JCA: sinh khóa AES bằng `KeyGenerator`
+## 8. Java JCA: Generating AES Keys with `KeyGenerator`
 
-Ví dụ dưới đây tương thích Java 17 với một provider JCA hỗ trợ AES-256:
+The following example is compatible with Java 17 and a JCA provider supporting AES-256:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -301,57 +301,57 @@ public final class AesKeyFactory {
 
         SecretKey key = newAes256Key();
 
-        // Không log key.getEncoded(), không in Base64 của key,
-        // không ghi khóa bí mật vào config hoặc source code.
+        // Never log key.getEncoded(), never print Base64 of the key,
+        // never write secret keys into config or source code.
         System.out.println("Key algorithm: " + key.getAlgorithm());
         System.out.println("Key format: " + key.getFormat());
-        // Ở production: đăng ký key ID, owner, policy và bảo vệ khóa
-        // bằng KMS/HSM hoặc cơ chế wrapping phù hợp trước khi lưu.
+        // In production: register key ID, owner, policy, and protect the key
+        // with KMS/HSM or an appropriate wrapping mechanism before storing.
     }
 }
 ```
 
-### 8.1. Vì sao dùng `KeyGenerator` thay vì tự tạo 32 byte?
+### 8.1. Why Use `KeyGenerator` Instead of Generating 32 Bytes Manually?
 
-Cả hai có thể tạo key material phù hợp khi sử dụng đúng CSPRNG. Nhưng `KeyGenerator` có lợi ích:
+Both can create suitable key material when using a proper CSPRNG. However, `KeyGenerator` offers advantages:
 
-- Gắn rõ thuật toán `AES` và key length mong muốn.
-- Trả `SecretKey` phù hợp JCA, giảm bước tự lắp `SecretKeySpec`.
-- Cho phép provider áp dụng kiểm soát hoặc cách sinh khóa cụ thể.
-- Dễ tích hợp với provider hardware khi được hỗ trợ.
+- Explicitly binds the `AES` algorithm and desired key length.
+- Returns a JCA-compatible `SecretKey`, reducing manual `SecretKeySpec` assembly.
+- Lets the provider apply specific checks or generation methods.
+- Integrates cleanly with hardware providers when supported.
 
-Điều này **không bảo đảm `SecretKey` luôn non-exportable**. Với provider phần mềm thông thường, `getEncoded()` có thể trả raw bytes. Với key handle nằm trong HSM/KMS provider, `getEncoded()` có thể trả `null` hoặc API từ chối export, tùy thiết kế. Không được dựa vào một giả định chung.
+This **does not guarantee `SecretKey` is always non-exportable**. With standard software providers, `getEncoded()` may return raw bytes. With a key handle backed by an HSM/KMS provider, `getEncoded()` may return `null` or the API may reject export, depending on design. Never rely on a single blanket assumption.
 
-### 8.2. Không log `getEncoded()`
+### 8.2. Never Log `getEncoded()`
 
-Không làm:
+Do not do this:
 
 ```java
-// NGUY HIỂM: lộ trực tiếp byte của AES key.
+// DANGEROUS: directly exposes AES key bytes.
 System.out.println(java.util.Base64.getEncoder()
     .encodeToString(key.getEncoded()));
 ```
 
-Base64 chỉ **mã hóa biểu diễn**, không mã hóa bảo mật. Ai đọc Base64 của key có thể giải mã về raw key material.
+Base64 only **encodes representation**; it provides no security encryption. Anyone reading the Base64 string can decode it back to raw key material.
 
-### 8.3. Đừng tự đặt seed cố định
+### 8.3. Never Hardcode a Fixed Seed
 
 ```java
-// KHÔNG DÙNG cho production key generation.
+// DO NOT USE for production key generation.
 SecureRandom random = SecureRandom.getInstance("SHA1PRNG");
 random.setSeed(new byte[] {1, 2, 3, 4});
 
-// Không tự giả định mọi provider cho kết quả deterministic
-// hoặc có cùng semantics nếu setSeed(seed) cố định.
+// Never assume every provider produces deterministic output
+// or shares semantics when calling setSeed(fixedSeed).
 ```
 
-Đoạn trên minh họa một **anti-pattern về seed đoán được**. `setSeed` có semantics phụ thuộc provider; không dùng nó để thay thế nguồn entropy của nền tảng. Nếu test yêu cầu kết quả cố định, hãy **inject dữ liệu test không nhạy cảm** tại lớp kiểm thử và tuyệt đối không mang test secrets sang production.
+This illustrates a **predictable-seed anti-pattern**. `setSeed` semantics vary by provider; never use it to replace platform entropy. If tests require deterministic results, **inject non-sensitive test data** at the test layer and never carry test secrets into production.
 
-## 9. Java AES-GCM: sinh DEK, nonce và bảo vệ dữ liệu
+## 9. Java AES-GCM: Generating a DEK, Nonce, and Protecting Data
 
-Sinh đúng key chỉ là bước đầu. Một ứng dụng còn cần **thuật toán mã hóa có xác thực**, ví dụ AES-GCM, cùng cơ chế nonce an toàn.
+Generating the right key is only the first step. An application also needs **authenticated encryption**, such as AES-GCM, paired with a safe nonce mechanism.
 
-Ví dụ đầy đủ dưới đây tạo **DEK AES-256**, tạo nonce 96 bit và mã hóa/giải mã một thông điệp nhỏ. Chỉ phù hợp để **minh họa luồng đơn phiên với lượng bản tin thấp**; production cần chính sách nonce/usage limits trên mỗi key, lưu trữ/wrapping và key lifecycle.
+The complete example below creates an **AES-256 DEK**, creates a 96-bit nonce, and encrypts/decrypts a small message. It is suited only to **illustrate a single-session, low-message-volume flow**; production requires per-key nonce/usage-limit policies, storage/wrapping, and a key lifecycle.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -365,7 +365,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public final class AesGcmDemo {
-    private static final int NONCE_BYTES = 12; // 96 bit
+    private static final int NONCE_BYTES = 12; // 96 bits
     private static final int TAG_BITS = 128;
     private static final SecureRandom CSPRNG = new SecureRandom();
 
@@ -442,7 +442,7 @@ public final class AesGcmDemo {
             throw new GeneralSecurityException("Round-trip mismatch");
         }
 
-        // Không in plaintext, DEK hoặc ciphertext nhạy cảm ra log.
+        // Never print plaintext, DEK, or sensitive ciphertext to logs.
         System.out.println("AES-GCM round-trip verified");
 
         Arrays.fill(plaintext, (byte) 0);
@@ -451,47 +451,47 @@ public final class AesGcmDemo {
 }
 ```
 
-### 9.1. Vì sao nonce 12 byte?
+### 9.1. Why a 12-Byte Nonce?
 
-**96-bit IV** là độ dài phổ biến và được GCM tối ưu theo chuẩn. Nhưng **không phải chỉ cần nó dài 12 byte là an toàn**. Với cùng DEK, mọi invocation phải tuân giới hạn và quy tắc đảm bảo **không reuse IV**.
+A **96-bit IV** is the standard length optimized by GCM. However, **being 12 bytes long does not alone make it safe**. Under the same DEK, every invocation must obey limits and rules guaranteeing **no IV reuse**.
 
-Ví dụ dùng random nonce phù hợp **với lượng bản tin nhỏ và giới hạn số lần mã hóa trên mỗi key**. Với hệ thống số lượng bản tin lớn, nhiều worker hoặc cần đảm bảo uniqueness mạnh, phải thiết kế **nonce allocation** (counter/partition/sequence) đúng chuẩn và chống reuse sau restart, fork, rollback, DR.
+Random nonces are suitable for **low message volumes and bounded encryptions per key**. For high-volume systems, multiple workers, or strong uniqueness guarantees, design proper **nonce allocation** (counters/partitions/sequences) and prevent reuse after restarts, forks, rollbacks, or DR.
 
-NIST SP 800-38D quy định những yêu cầu về IV construction và giới hạn. **Không áp một số lượng invocation duy nhất cho mọi mode/kích thước IV/provider**; policy production phải căn cứ thiết kế IV và chuẩn áp dụng.
+NIST SP 800-38D specifies IV construction requirements and limits. **Never apply a single invocation cap across every mode/IV size/provider**; production policy must reflect the actual IV design and applicable standard.
 
-### 9.2. `AAD` ràng buộc ngữ cảnh nhưng không thay xác thực người gọi
+### 9.2. `AAD` Binds Context, Yet Does Not Replace Caller Authentication
 
-AAD có thể bao gồm tenant ID, object ID, format version và algorithm profile theo quy tắc canonical hóa. AAD được xác thực cùng ciphertext, nhưng:
+AAD can include tenant ID, object ID, format version, and algorithm profile under canonicalized encoding rules. AAD is authenticated alongside ciphertext, yet:
 
-- Phải tái tạo **đúng byte** khi giải mã.
-- Không dùng tenant ID do attacker tự nhập làm **nguồn quyền**.
-- AAD không được mã hóa bí mật bởi GCM; đừng đưa dữ liệu nhạy cảm vào đó nếu lộ metadata là vấn đề.
-- Trong hệ thống đa service, cần xác định **nguồn tin cậy** của metadata AAD.
+- Exact identical bytes must be reconstructed on decryption.
+- Never treat a caller-supplied tenant ID as an **authorization source**.
+- AAD is not encrypted by GCM; avoid placing sensitive data inside it if metadata leakage is a concern.
+- In multi-service architectures, establish a **trusted source** for AAD metadata.
 
-### 9.3. Vì sao không bắt lỗi tag rồi trả plaintext?
+### 9.3. Why Never Catch a Tag Error and Return Plaintext?
 
-Nếu tag không đúng, `doFinal` khi decrypt thường throw lỗi xác thực (như `AEADBadTagException`). Ứng dụng phải **từ chối toàn bộ plaintext**, không trả dữ liệu một phần hoặc fallback sang decrypt không xác thực.
+If the tag is invalid, `doFinal` during decryption normally throws an authentication exception (such as `AEADBadTagException`). Applications must **reject all plaintext**, never returning partial data or falling back to unauthenticated decryption.
 
-### 9.4. Giới hạn bộ nhớ trong JVM
+### 9.4. Memory Limits in the JVM
 
-- `SecretKey` có thể được provider giữ trong heap hoặc native memory.
-- Xóa một mảng byte do ứng dụng sở hữu **không đảm bảo** mọi bản sao plaintext/key bị xóa trong JVM, JIT, thư viện hoặc dump.
-- `String` và constant demo ở đây phục vụ minh họa; tránh dùng immutable `String` để giữ bí mật có vòng đời cần xóa trong production.
-- Nếu cần assurance cao, ưu tiên **key handle non-exportable và API của KMS/HSM** để giới hạn nơi key material tồn tại.
+- `SecretKey` may be kept by the provider in heap or native memory.
+- Clearing an application-owned byte array **does not guarantee** every copy of plaintext/key is wiped from JVM, JIT, libraries, or dumps.
+- `String` and constants in this demo are illustrative; avoid using immutable `String` objects to hold secrets requiring lifecycle erasure in production.
+- Where high assurance is needed, prefer **non-exportable key handles and KMS/HSM APIs** to restrict where key material exists.
 
-## 10. DEK và KEK: sinh khóa trong envelope encryption
+## 10. DEK and KEK: Key Generation in Envelope Encryption
 
-**Envelope encryption** tách:
+**Envelope encryption** separates:
 
-- **Data Encryption Key (DEK):** khóa đối xứng sinh riêng cho file/object/batch để mã hóa dữ liệu.
-- **Key Encryption Key (KEK):** khóa bảo vệ DEK bằng một cơ chế wrap/encrypt key.
-- **Wrapped DEK:** ciphertext của DEK được lưu cạnh ciphertext dữ liệu.
-- **Key metadata:** key ID/version, algorithm, nonce/tag, AAD schema và định dạng.
+- **Data Encryption Key (DEK):** symmetric key generated per file/object/batch to encrypt data.
+- **Key Encryption Key (KEK):** key protecting DEKs via a key wrapping/encryption mechanism.
+- **Wrapped DEK:** ciphertext of the DEK stored alongside the data ciphertext.
+- **Key metadata:** key ID/version, algorithm, nonce/tag, AAD schema, and format.
 
 ```mermaid
 flowchart TD
-    A["CSPRNG / KMS tạo DEK 256-bit"] --> B["AES-256-GCM mã hóa dữ liệu"]
-    A --> C["KEK trong KMS/HSM bọc DEK"]
+    A["CSPRNG / KMS creates 256-bit DEK"] --> B["AES-256-GCM encrypts data"]
+    A --> C["KEK in KMS/HSM wraps DEK"]
     B --> D["Ciphertext + GCM nonce + tag"]
     C --> E["Wrapped DEK + KEK key ID/version"]
     D --> F[("Object storage / Database")]
@@ -500,110 +500,110 @@ flowchart TD
     H["Data classification + object/tenant ID"] --> B
 ```
 
-### 10.1. Vì sao không dùng một master key trực tiếp mã hóa toàn bộ dữ liệu?
+### 10.1. Why Not Use One Master Key to Directly Encrypt All Data?
 
-Sử dụng **một key** cho nhiều lượng dữ liệu, tenant hoặc hệ thống có thể:
+Using **one key** across large data volumes, tenants, or systems can:
 
-- Tăng **blast radius** nếu key bị lộ.
-- Tăng số invocation/nonce cần quản lý trên một key.
-- Khó thực hiện rotation, re-encrypt hoặc hủy riêng theo object.
-- Buộc nhiều workload chia sẻ quyền decrypt rộng.
+- Expand the **blast radius** if the key is compromised.
+- Increase invocation/nonce tracking load on a single key.
+- Complicate per-object rotation, re-encryption, or destruction.
+- Force many workloads to share broad decryption rights.
 
-DEK per object/batch và KEK theo security boundary giúp quản lý rủi ro linh hoạt, nhưng cũng tăng **metadata và lifecycle responsibilities**.
+Per-object/batch DEKs plus boundary-scoped KEKs offer flexible risk management, while introducing **metadata and lifecycle responsibilities**.
 
-### 10.2. Bao nhiêu DEK cho một hệ thống?
+### 10.2. How Many DEKs for a System?
 
-Không có công thức chung:
+There is no universal formula:
 
-- **Per object:** dễ khoanh vùng, cấp quyền và cryptographic erasure ở mức nhất định; tăng số wrapped DEKs.
-- **Per tenant:** giảm số key nhưng cần tenant isolation/nonce management chặt.
-- **Per batch/time window:** cân bằng throughput và quản trị, nhưng rủi ro lộ DEK ảnh hưởng nhiều object.
-- **Per session:** phù hợp giao thức có key schedule/rekey, không đồng nghĩa DEK file-at-rest.
+- **Per object:** easy isolation, access control, and some degree of cryptographic erasure; increases wrapped DEK count.
+- **Per tenant:** fewer keys, yet demands strict tenant isolation/nonce management.
+- **Per batch/time window:** balances throughput and governance, yet DEK exposure affects multiple objects.
+- **Per session:** fits protocols with key schedules/rekeying; not equivalent to file-at-rest DEKs.
 
-Chọn theo **data classification, blast radius, workload, cost, retention, provider quotas và khả năng audit**.
+Choose based on **data classification, blast radius, workload, cost, retention, provider quotas, and auditability**.
 
-### 10.3. Sinh DEK không giống tạo master KEK
+### 10.3. Generating a DEK Differs from Creating a Master KEK
 
-- **DEK** có thể được sinh thường xuyên, plaintext xuất hiện trong app memory khi sử dụng với AEAD.
-- **KEK/master key** nên được bảo vệ chặt hơn, thường trong **KMS/HSM** và có key usage giới hạn `Wrap/Unwrap`, `Encrypt/Decrypt` tương ứng.
-- Không copy raw KEK vào environment variables của mọi service.
-- Không dùng DEK làm key signing hoặc KMS admin credential.
+- **DEKs** may be generated frequently, with plaintext appearing in app memory during AEAD operations.
+- **KEKs/master keys** should be protected more strictly, typically inside **KMS/HSM**, with key usage restricted to `Wrap/Unwrap` or `Encrypt/Decrypt` respectively.
+- Never copy raw KEKs into environment variables across all services.
+- Never use a DEK as a signing key or KMS admin credential.
 
-### 10.4. Nhiều người nhận
+### 10.4. Multiple Recipients
 
-Một file có thể mã hóa **một lần** dưới DEK rồi tạo **nhiều wrapped DEK** cho các recipients có quyền. Nhưng nếu một recipient đã nhận plaintext DEK, **xóa wrapper của họ không làm họ quên DEK**. Thu hồi quyền có thể cần sinh DEK mới, re-encrypt và xử lý backup/bản sao.
+A file can be encrypted **once** under a DEK and paired with **multiple wrapped DEKs** for authorized recipients. However, once a recipient has received the plaintext DEK, **deleting their wrapper does not make them forget the DEK**. Revoking access may require generating a new DEK, re-encrypting, and handling backups/copies.
 
-## 11. KMS/HSM tạo key: nơi sinh và khả năng xuất khóa
+## 11. KMS/HSM Key Creation: Generation Location and Exportability
 
-### 11.1. KMS key và data key là hai loại tài sản khác nhau
+### 11.1. KMS Keys and Data Keys Are Different Assets
 
-Trong một số KMS, API `GenerateDataKey` có thể trả về:
+In some KMS offerings, a `GenerateDataKey` API returns:
 
-- **Plaintext data key:** để ứng dụng mã hóa bằng AES hoặc primitive tương ứng.
-- **Encrypted/wrapped data key:** để lưu cạnh ciphertext.
-- **Key reference và metadata:** giúp biết KEK được dùng.
+- **Plaintext data key:** for the application to encrypt with AES or a corresponding primitive.
+- **Encrypted/wrapped data key:** to store alongside the ciphertext.
+- **Key reference and metadata:** identifying which KEK was used.
 
-Không phải mọi nhà cung cấp/API đều có cùng output shape hoặc thuật toán. **Đọc đúng tài liệu dịch vụ** trước khi thiết kế; một API `CreateKey` cho KEK không tự động trả plaintext key.
+Not every provider/API shares the same output shape or algorithms. **Read the exact service documentation** before designing; a `CreateKey` API for a KEK does not automatically return a plaintext key.
 
-### 11.2. Lưu ý quan trọng về key plaintext
+### 11.2. Critical Notes on Plaintext Keys
 
-Khi API trả plaintext DEK:
+When an API returns a plaintext DEK:
 
-1. Chỉ cấp `GenerateDataKey` cho workload cần thực hiện mã hóa.
-2. Giữ DEK trong bộ nhớ **ngắn nhất có thể**, không đưa vào log/trace/error.
-3. Dùng DEK mã hóa dữ liệu bằng AEAD đúng quy tắc nonce.
-4. Lưu **wrapped DEK** và ciphertext, không lưu plaintext key ở database.
-5. Kiểm tra authorization cho tenant/object trước khi unwrap khi đọc.
-6. Giảm bản sao memory/dump và xử lý cleanup best-effort.
+1. Grant `GenerateDataKey` only to workloads that must perform encryption.
+2. Keep the DEK in memory for the **shortest possible time**; keep it out of logs/traces/errors.
+3. Encrypt data with the DEK using AEAD and proper nonce rules.
+4. Store the **wrapped DEK** and ciphertext; never store plaintext keys in databases.
+5. Check tenant/object authorization before unwrapping on reads.
+6. Minimize memory/dump copies and perform best-effort cleanup.
 
-**“DEK do KMS sinh” không đồng nghĩa “DEK chưa từng rời ranh giới bảo vệ KMS”.** Nếu plaintext DEK được trả về app, chính app phải quản lý exposure window.
+**"KMS-generated DEK" does not mean "the DEK never left the KMS protection boundary."** If a plaintext DEK is returned to the app, the app itself must manage the exposure window.
 
-### 11.3. HSM và non-exportable keys
+### 11.3. HSMs and Non-Exportable Keys
 
-Một HSM có thể sinh/giữ key material non-exportable, cho phép thao tác thông qua **key handle**, tùy API. Nhưng:
+An HSM can generate/hold non-exportable key material, permitting operations via **key handles** depending on the API. Still:
 
-- `Non-exportable` không ngăn workload có quyền `Decrypt/Unwrap/Sign` lạm dụng khóa.
-- Key nằm trong HSM **không tự xác thực user hoặc data object**.
-- Backup/DR của non-exportable key cần quy trình riêng; không giả định có thể chuyển key material giữa HSM providers.
-- API JCA có thể tương tác HSM qua provider, nhưng `SecretKey.getEncoded()` không phải đường export hợp lệ.
+- `Non-exportable` does not stop a workload with `Decrypt/Unwrap/Sign` rights from abusing the key.
+- Keeping a key inside an HSM **does not automatically authenticate users or data objects**.
+- Backup/DR for non-exportable keys requires dedicated procedures; never assume key material can be moved across HSM vendors.
+- JCA APIs can interact with an HSM via a provider, yet `SecretKey.getEncoded()` is not a valid export path.
 
-### 11.4. Phân quyền và kiểm toán
+### 11.4. Access Control and Auditing
 
-| Principal | Quyền nên xem xét | Không nên mặc định có |
+| Principal | Permissions to Consider | Should Not Have by Default |
 | --- | --- | --- |
-| **Key owner** | Phê duyệt lifecycle/policy | Raw key, decrypt mọi dữ liệu |
-| **KMS/HSM custodian** | Vận hành phần cứng, key resource theo quy trình | Quyền đọc DEK tất cả tenant |
-| **Write workload** | Sinh DEK và mã hóa đúng scope | Unwrap mọi key lịch sử |
-| **Read workload** | Unwrap DEK theo object/tenant đã ủy quyền | Export KEK, thay IAM policy |
-| **Auditor/SOC** | Đọc metadata/audit và alert | Bản sao raw key material |
-| **Incident responder** | Containment/revoke trong workflow khẩn cấp | Quyền vĩnh viễn không giám sát |
+| **Key owner** | Approve lifecycle/policy | Raw keys, decrypting all data |
+| **KMS/HSM custodian** | Operate hardware, manage key resources per workflow | Rights to read DEKs across all tenants |
+| **Write workload** | Generate DEKs and encrypt within scope | Unwrapping all historical keys |
+| **Read workload** | Unwrap DEKs for authorized objects/tenants | Exporting KEKs, modifying IAM policies |
+| **Auditor/SOC** | Read metadata/audits and alerts | Copies of raw key material |
+| **Incident responder** | Containment/revocation in emergency workflows | Unmonitored permanent standing privileges |
 
-### 11.5. Chọn ranh giới tin cậy
+### 11.5. Choosing Trust Boundaries
 
-Một số hệ thống muốn:
+Some systems want:
 
-- **Encryption at rest** với DEK plaintext ngắn hạn trong app.
-- **Private signing operations** hoàn toàn trong HSM.
-- **KEK** không export để giảm tác động khi app server bị compromise.
-- **BYOK/HYOK** khiến khách hàng kiểm soát một phần key availability.
+- **Encryption at rest** with short-lived plaintext DEKs in the app.
+- **Private signing operations** entirely inside an HSM.
+- Non-exportable **KEKs** to limit damage if an app server is compromised.
+- **BYOK/HYOK** giving customers partial control over key availability.
 
-Không có một kiểu API phù hợp mọi use case. Ranh giới cần được thiết kế dựa trên **threat model và mô hình trách nhiệm chia sẻ**.
+No single API pattern fits every use case. Boundaries must be designed around the **threat model and shared-responsibility model**.
 
-## 12. Key derivation: sinh mới hay dẫn xuất từ bí mật gốc?
+## 12. Key Derivation: Generate Fresh or Derive from a Root Secret?
 
-### 12.1. Key generation trực tiếp
+### 12.1. Direct Key Generation
 
-Khi cần một DEK độc lập:
+When an independent DEK is needed:
 
 ```text
 K = CSPRNG(32 bytes)
 ```
 
-Trong điều kiện đúng, mỗi key mới có bất định phù hợp và không phụ thuộc có cấu trúc vào key khác.
+Under proper conditions, each new key has appropriate unpredictability and no structural dependency on other keys.
 
-### 12.2. Key derivation từ secret đủ mạnh
+### 12.2. Key Derivation from a Sufficiently Strong Secret
 
-Khi đã có một master secret **được bảo vệ, có entropy đủ**, có thể dùng **HKDF** theo RFC 5869 để dẫn xuất nhiều khóa theo context:
+Given a **protected, high-entropy** master secret, **HKDF** per RFC 5869 can derive multiple context-bound keys:
 
 \[
 \mathrm{PRK} = \mathrm{HKDF\text{-}Extract}(\mathrm{salt},\ \mathrm{IKM})
@@ -614,167 +614,167 @@ K_{\mathrm{purpose}} =
 \mathrm{HKDF\text{-}Expand}(\mathrm{PRK},\ \mathrm{info},\ L)
 \]
 
-Trong đó:
+Where:
 
-- **IKM:** input keying material có đủ entropy/đặc tính phù hợp.
-- **Salt:** đầu vào extract theo profile.
-- **info:** ràng buộc purpose, protocol, tenant, version và các domain separators.
-- **L:** độ dài output theo thuật toán.
+- **IKM:** input keying material with sufficient entropy/suitable properties.
+- **Salt:** extract input per profile.
+- **info:** binds purpose, protocol, tenant, version, and domain separators.
+- **L:** output length per target algorithm.
 
-**HKDF không tạo entropy từ hư không.** Nếu IKM là một mật khẩu dễ đoán, đầu ra 32 byte vẫn có thể bị brute-force dựa trên password.
+**HKDF does not create entropy out of nothing.** If the IKM is a guessable password, a 32-byte output can still be brute-forced via password guessing.
 
-### 12.3. Tách khóa con
+### 12.3. Separating Subkeys
 
-Ví dụ **ý tưởng**:
+**Conceptual** example:
 
 ```text
-masterSecret (do KMS/HSM hoặc giao thức tạo)
+masterSecret (created by KMS/HSM or protocol)
   -> HKDF(info="billing|prod|tenant42|aes-gcm|v1") -> dataKey
   -> HKDF(info="billing|prod|tenant42|hmac|v1")    -> macKey
   -> HKDF(info="billing|prod|tenant42|wrap|v1")    -> wrapKey
 ```
 
-Không ghép string tùy tiện rồi tự coi format có chống ambiguity. Trong production cần **encoding canonical, nhãn được version hóa, định nghĩa domain separation đầy đủ** và mô hình khóa có tham số được phê duyệt. Với KMS/HSM non-exportable master secret, phải dùng API derivation được hỗ trợ; không export master secret để chạy HKDF trong app nếu policy cấm.
+Do not concatenate strings casually and assume the format resists ambiguity. Production requires **canonical encoding, versioned labels, complete domain-separation definitions**, and approved key parameters. With a non-exportable KMS/HSM master secret, use supported derivation APIs; never export the master secret to run HKDF in the app if policy forbids it.
 
-### 12.4. Từ mật khẩu người dùng: dùng password KDF
+### 12.4. From User Passwords: Use a Password KDF
 
-Nếu đầu vào là password/passphrase (entropy thấp hoặc không chắc chắn):
+If the input is a password/passphrase (low or uncertain entropy):
 
-- Không dùng `SHA-256(password)` rồi coi là AES-256 key an toàn.
-- Chọn password KDF phù hợp như **Argon2id, scrypt hoặc PBKDF2** theo tiêu chuẩn/khả năng tuân thủ và cấu hình được thẩm định.
-- Có **salt** ngẫu nhiên theo profile; lưu salt và tham số KDF cùng metadata cần thiết.
-- Tùy kiến trúc, có thể dùng **pepper** được bảo vệ riêng trong KMS/HSM.
-- Kiểm soát online guessing, rate limit, MFA và độ mạnh password.
-- Nếu nguồn gốc password không đủ mạnh, một password KDF tốn tài nguyên **làm chậm đoán** nhưng không biến mật khẩu yếu thành 256 bit entropy.
+- Never take `SHA-256(password)` and treat it as a strong AES-256 key.
+- Choose a suitable password KDF such as **Argon2id, scrypt, or PBKDF2** per standards/compliance and vetted parameters.
+- Use a random **salt** per profile; store the salt and KDF parameters alongside required metadata.
+- Depending on architecture, consider a **pepper** separately protected in KMS/HSM.
+- Control online guessing with rate limits, MFA, and password strength policies.
+- If the underlying password is weak, an expensive password KDF **slows guessing**, yet cannot turn a weak password into 256 bits of entropy.
 
-**Tốt nhất, DEK production thường nên được sinh trực tiếp từ CSPRNG/KMS**, không phụ thuộc mật khẩu con người nếu kiến trúc cho phép.
+**Ideally, production DEKs should be generated directly from a CSPRNG/KMS** rather than human passwords whenever architecture permits.
 
-### 12.5. Không tái sử dụng master secret vượt miền
+### 12.5. Never Reuse a Master Secret Across Domains
 
-Ngay cả khi dùng HKDF, phải tránh:
+Even when using HKDF, avoid:
 
-- Một master secret dùng cho nhiều tổ chức/tenant không có chính sách tách.
-- Dùng cùng `info` cho những thuật toán khác.
-- Mất khả năng rotate master vì không có key version và dependency metadata.
-- Dẫn xuất cùng key cho mọi object do truyền cố định cùng context mà tưởng là per-object.
-- Bỏ qua key use limits và nonce requirements khi nhiều nơi dùng cùng derived key.
+- One master secret shared across multiple organizations/tenants without isolation policies.
+- Using the same `info` across different algorithms.
+- Losing master rotation capability due to missing key versions and dependency metadata.
+- Deriving the same key for every object by passing identical context while assuming it is per-object.
+- Ignoring key-use limits and nonce requirements when multiple places share a derived key.
 
 
-## 13. Phạm vi sử dụng: một khóa cho ai, dữ liệu nào, trong bao lâu?
+## 13. Scope of Use: One Key for Whom, Which Data, and How Long?
 
-Một trong những quyết định quan trọng nhất **trước khi gọi KeyGenerator** là phạm vi mà khóa mới có quyền bảo vệ.
+One of the most important decisions **before calling KeyGenerator** is the scope a new key is permitted to protect.
 
-### 13.1. Key scope quyết định blast radius
+### 13.1. Key Scope Determines Blast Radius
 
-| Chiến lược | Ví dụ | Lợi ích | Rủi ro/chi phí |
+| Strategy | Example | Benefits | Risks / Costs |
 | --- | --- | --- | --- |
-| **Per object DEK** | Mỗi hóa đơn có DEK riêng | Lộ key ảnh hưởng phạm vi hẹp, rotation linh hoạt | Nhiều wrapped DEK và metadata |
-| **Per tenant DEK** | Một khóa mã hóa tập dữ liệu của tenant | Đơn giản hơn cho tenant separation | Nonce/usage limit và key exposure lớn hơn |
-| **Per data class** | Khóa riêng dữ liệu restricted | Tách quyền và policy | Cần mapping dữ liệu chính xác |
-| **Per batch/time window** | Một key cho batch ETL | Phù hợp throughput theo đợt | Dữ liệu trong batch chung fate |
-| **Per session** | Key do TLS 1.3 key schedule tạo | Giảm thời gian key sống, có rekey | Phụ thuộc giao thức, không phải key at-rest |
-| **Global master key** | Một KEK bọc nhiều DEK | Quản lý bọc khóa tập trung | Blast radius, quota và yêu cầu governance cao |
+| **Per-object DEK** | Each invoice gets its own DEK | Key leak impacts narrow scope, flexible rotation | More wrapped DEKs and metadata |
+| **Per-tenant DEK** | One key encrypts a tenant's dataset | Simpler tenant separation | Larger nonce/usage limits and key exposure |
+| **Per-data-class** | Separate key for restricted data | Separates permissions and policies | Requires accurate data mapping |
+| **Per-batch/time window** | One key per ETL batch | Fits batch throughput | Data in the batch shares fate |
+| **Per-session** | Keys created by TLS 1.3 key schedule | Short key lifetime, supports rekeying | Protocol-dependent, not for data-at-rest |
+| **Global master key** | One KEK wraps many DEKs | Centralized key-wrapping management | High blast radius, quotas, and governance needs |
 
-Không nên lấy **một DEK toàn công ty** chỉ để “giảm chi phí key management”. Một sự cố có thể ảnh hưởng dữ liệu của tất cả tenant, hoặc buộc re-encrypt một khối lượng rất lớn.
+Never choose **one company-wide DEK** just to "reduce key management overhead." One incident could impact every tenant's data or force re-encrypting huge volumes.
 
-### 13.2. Domain separation và phân quyền
+### 13.2. Domain Separation and Access Control
 
-Trong hệ thống multi-tenant:
+In multi-tenant systems:
 
-- `tenantId` phải được xác định từ **identity/authorization đáng tin**, không từ chuỗi do request tự khai báo.
-- DEK/KEK phải được ràng buộc với đúng tenant và purpose qua policy/metadata.
-- Nếu tái sử dụng một khóa giữa tenant, phải đánh giá liệu một workload có thể decrypt dữ liệu ngoài quyền không.
-- Tránh dùng chung key across `dev`, `staging` và `production`; tách trust boundary và incident scope.
-- KMS grants, encryption context (nếu API hỗ trợ) và application authorization cần **phối hợp**, không dùng một lớp thay tất cả.
+- `tenantId` must come from **trusted identity/authorization**, never from a self-declared request string.
+- DEKs/KEKs must be bound to the right tenant and purpose via policies/metadata.
+- If a key is shared across tenants, verify whether a workload could decrypt unauthorized data.
+- Never share keys across `dev`, `staging`, and `production`; isolate trust boundaries and incident scopes.
+- KMS grants, encryption context (if API-supported), and application authorization must **work together** rather than relying on one layer for everything.
 
-### 13.3. Cần giới hạn tổng lượng dữ liệu trên key
+### 13.3. Bound Total Data Processed per Key
 
-Với AEAD hoặc MAC, giới hạn an toàn thường phụ thuộc:
+For AEAD or MAC, safe limits usually depend on:
 
-- Số lần dùng key.
-- Tổng số block/byte được mã hóa.
-- Cách cấp phát nonce.
-- Xác suất va chạm/giới hạn tag.
-- Quy tắc thuật toán/provider và cryptoperiod.
+- Number of key invocations.
+- Total blocks/bytes encrypted.
+- Nonce allocation method.
+- Collision probabilities / tag limits.
+- Algorithm/provider rules and cryptoperiod.
 
-Không chỉ kiểm tra “key còn dưới 90 ngày tuổi” rồi cho phép encrypt vô hạn. **Usage limits và nonce policy** có thể là nguyên nhân cần rotate key trước ngày đã định.
+Do not merely check "is the key under 90 days old" and allow unlimited encryptions. **Usage limits and nonce policies** may require rotating keys ahead of schedule.
 
-## 14. Lưu trữ và phân phối khóa sinh ra
+## 14. Storing and Distributing Generated Keys
 
-### 14.1. Bảo vệ khóa ngay từ thời điểm tạo
+### 14.1. Protect Keys from the Moment of Creation
 
-Nếu khóa sinh trong ứng dụng:
+If a key is generated in the application:
 
-1. Hạn chế thời gian tồn tại plaintext trong RAM.
-2. Tránh chuyển qua `String`, JSON debug, logging hoặc exception.
-3. Không lưu raw key trong source/config/DB cạnh ciphertext.
-4. Bọc bằng KEK hoặc gửi tới trusted key store theo API được phê duyệt.
-5. Chỉ những workload được phép mới có thể phục hồi key.
-6. Gắn key ID/owner/scope/key version để sử dụng và thu hồi sau này.
-7. Nếu key không thể được bảo vệ/lưu atomically, **fail closed** và xử lý thất bại theo runbook.
+1. Minimize plaintext lifetime in RAM.
+2. Avoid passing it through `String`, debug JSON, logging, or exceptions.
+3. Never store raw keys in source/config/DB alongside ciphertexts.
+4. Wrap under a KEK or send to a trusted key store via approved APIs.
+5. Allow only authorized workloads to recover the key.
+6. Attach key ID/owner/scope/key version for later usage and revocation.
+7. If a key cannot be protected/persisted atomically, **fail closed** and handle failure per runbook.
 
-Một khóa sinh an toàn nhưng lưu cạnh ciphertext plaintext làm suy yếu mục tiêu mã hóa dữ liệu at rest.
+A securely generated key stored in plaintext next to its ciphertext defeats encryption at rest.
 
-### 14.2. Các nơi nên cân nhắc lưu khóa
+### 14.2. Key Storage Options to Consider
 
-| Nơi giữ key | Trường hợp phù hợp | Lưu ý |
+| Storage Location | Suitable Cases | Notes |
 | --- | --- | --- |
-| **Managed KMS/HSM** | KEK/master/signing key, key use controls | Provider semantics, IAM, region, non-exportability, DR |
-| **JCA keystore/OS keystore** | Khóa cho ứng dụng/thiết bị theo policy | Protection, ACL, backup, host compromise |
-| **TPM/secure element** | Device-bound credentials | Attestation, recovery, lifecycle thiết bị |
-| **Secret manager** | Một số bí mật mà ứng dụng cần lấy | Phân quyền, rotation và export exposure |
-| **Wrapped DEK trong DB/object metadata** | Envelope encryption | Chỉ ciphertext của DEK; cần key reference và version |
-| **Plaintext environment variable** | Có thể xuất hiện trong legacy tooling | Không nên là mặc định cho master key/KEK; dễ lộ qua process/config/dump |
-| **Hardcode trong source** | **Không phù hợp production secret** | Bị sao chép rộng, khó thu hồi và kiểm toán |
+| **Managed KMS/HSM** | KEKs/master/signing keys, key-use controls | Provider semantics, IAM, regions, non-exportability, DR |
+| **JCA keystore/OS keystore** | Application/device keys per policy | Protection, ACLs, backups, host compromise risk |
+| **TPM/secure element** | Device-bound credentials | Attestation, recovery, device lifecycle |
+| **Secret manager** | Certain secrets applications must retrieve | Access control, rotation, and export exposure |
+| **Wrapped DEK in DB/object metadata** | Envelope encryption | Holds DEK ciphertext only; needs key reference and version |
+| **Plaintext environment variable** | May appear in legacy tooling | Should not be the default for master keys/KEKs; exposed in dumps/config/process |
+| **Hardcoded in source** | **Unfit for production secrets** | Widely copied, hard to revoke and audit |
 
-### 14.3. Key transport hoặc agreement trước khi chia sẻ khóa
+### 14.3. Key Transport or Agreement Before Sharing Keys
 
-Nếu hai service cần cùng một key, không gửi raw key qua:
+If two services need the same key, never send raw keys via:
 
-- Email/chat hoặc file đính kèm.
-- JSON/plaintext không có bảo vệ thích hợp.
-- Log hoặc URL query.
-- Một bảng database có quyền đọc quá rộng.
+- Email/chat or attachments.
+- Unprotected JSON/plaintext.
+- Logs or URL query parameters.
+- Database tables with overly broad read access.
 
-Các cơ chế có thể phù hợp:
+Suitable mechanisms may include:
 
-- **KMS wrap/unwrap** bằng KEK chung được quản lý.
-- **RSA-OAEP** để bảo vệ DEK cho recipient public key đã được xác thực.
-- **HPKE** theo mode/giao thức và key schedule phù hợp.
-- **Authenticated key agreement** để dẫn xuất session keys.
-- **Kênh TLS/mTLS** với authorization đầy đủ kết hợp key wrapping theo mô hình lưu trữ.
+- **KMS wrap/unwrap** using a managed shared KEK.
+- **RSA-OAEP** to protect a DEK for an authenticated recipient public key.
+- **HPKE** under appropriate mode/protocol and key schedule.
+- **Authenticated key agreement** to derive session keys.
+- **TLS/mTLS channels** with full authorization paired with storage-model key wrapping.
 
-**Mã hóa cho public key không mặc nhiên xác thực Sender.** Việc có shared key không tự chứng minh peer identity hoặc quyền nghiệp vụ.
+**Encrypting to a public key does not automatically authenticate the sender.** Possessing a shared key does not by itself prove peer identity or business authorization.
 
-### 14.4. Không nhầm version alias với key material
+### 14.4. Do Not Confuse Version Aliases with Key Material
 
-Một alias như `billing-kek-prod` có thể chuyển đích sau rotation. Metadata của wrapped DEK cần đủ để tìm **key resource/key material version** chính xác theo semantics provider. Đừng suy luận từ alias hiện tại rằng tất cả ciphertext lịch sử có thể được giải bọc bằng phiên bản mới.
+An alias like `billing-kek-prod` can switch targets after rotation. Wrapped DEK metadata must be sufficient to locate the exact **key resource/key material version** per provider semantics. Never assume from a current alias that all historical ciphertexts can be unwrapped with the new version.
 
-## 15. Metadata và kiểm kê sau khi sinh khóa
+## 15. Post-Generation Metadata and Inventory
 
-**Key generation không hoàn tất về quản trị** nếu key được tạo nhưng không ai biết mục đích và cách thu hồi.
+**Key generation is incomplete from a governance standpoint** if a key is created yet nobody knows its purpose or how to revoke it.
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `keyId` | `billing-dek-family` hoặc KMS resource ID | Định danh logical key/resource |
-| `keyVersion` | `v3` nếu có | Mở bọc/verify dữ liệu lịch sử |
-| `algorithm` | `AES` | Chọn primitive đúng |
-| `keySizeBits` | `256` | Kiểm tra key format |
-| `purpose` | `encrypt-invoice` | Giới hạn cách dùng |
-| `usageAllowlist` | `Encrypt/Decrypt` | Không trộn MAC/wrap/sign |
+| `keyId` | `billing-dek-family` or KMS resource ID | Logical key/resource identifier |
+| `keyVersion` | `v3` if applicable | Unwrap/verify historical data |
+| `algorithm` | `AES` | Select correct primitive |
+| `keySizeBits` | `256` | Validate key format |
+| `purpose` | `encrypt-invoice` | Restrict usage |
+| `usageAllowlist` | `Encrypt/Decrypt` | Avoid mixing MAC/wrap/sign |
 | `ownerTeamId` | `billing-platform` | Accountability |
-| `custodianTeamId` | `kms-platform` | Vận hành |
-| `environment` | `production` | Không trộn dev/prod |
-| `tenantScope` | `billing-tenants` | Đánh giá blast radius |
-| `createdAt` | Timestamp có timezone | Theo dõi lifecycle |
-| `rotationPolicyRef` | Policy ID/version | Nguyên tắc cryptoperiod |
-| `protectionBoundary` | `managed-kms` | Biết nơi giữ key material |
-| `dataAssetRefs` | `invoice-archive` | Truy vết dependencies |
-| `state` | `enabled`, `decrypt-only`... | Kiểm soát new/old usage |
-| `backupRunbookRef` | Runbook ID | Khôi phục và retention |
-| `auditRef` | Event/change ticket | Chứng minh cấp phát/phê duyệt |
+| `custodianTeamId` | `kms-platform` | Operations |
+| `environment` | `production` | Separate dev/prod |
+| `tenantScope` | `billing-tenants` | Assess blast radius |
+| `createdAt` | Timestamp with timezone | Track lifecycle |
+| `rotationPolicyRef` | Policy ID/version | Cryptoperiod rules |
+| `protectionBoundary` | `managed-kms` | Know where key material resides |
+| `dataAssetRefs` | `invoice-archive` | Trace dependencies |
+| `state` | `enabled`, `decrypt-only`... | Control new/old usage |
+| `backupRunbookRef` | Runbook ID | Recovery and retention |
+| `auditRef` | Event/change ticket | Prove provisioning/approval |
 
-### 15.1. Record minh họa (không chứa raw key)
+### 15.1. Illustrative Record (Containing No Raw Keys)
 
 ```json
 {
@@ -797,317 +797,317 @@ Một alias như `billing-kek-prod` có thể chuyển đích sau rotation. Meta
 }
 ```
 
-Đây là **schema giả định**. Một key family record không nhất thiết đại diện từng DEK per object; object metadata phải giữ wrapped DEK, key reference và thông số AEAD thích hợp.
+This is a **hypothetical schema**. A key-family record does not necessarily represent individual per-object DEKs; object metadata must retain wrapped DEKs, key references, and appropriate AEAD parameters.
 
-### 15.2. Vì sao không lưu entropy seed để “khôi phục khóa”?
+### 15.2. Why Not Store Entropy Seeds to "Recover Keys"?
 
-**Một seed có thể tạo lại key** chỉ nếu cơ chế cố định/định nghĩa rõ, nhưng việc lưu seed là lưu **bí mật gốc nhạy cảm**, dễ làm lộ hàng loạt key cùng xuất phát từ seed đó. Không dùng seed cố định hoặc bản sao DRBG state làm “backup khóa” tùy tiện.
+**A seed can regenerate keys** only in deterministic/well-defined mechanisms, yet storing a seed means storing a **sensitive root secret**, risking mass exposure of keys derived from it. Never store fixed seeds or DRBG state copies as an ad hoc "key backup."
 
-Muốn khôi phục dữ liệu:
+To recover data:
 
-- Sao lưu/nhân bản **KEK/key material** qua các cơ chế quản lý hợp lệ hoặc backup domain được kiểm soát.
-- Giữ **wrapped DEK, ciphertext, nonce/tag, algorithm/format/key version metadata**.
-- Kiểm thử restore thực tế và quyền dùng key ở DR.
-- Không export raw master key ra file chỉ để “đảm bảo backup”.
+- Back up/replicate **KEKs/key material** through valid managed mechanisms or controlled backup domains.
+- Retain **wrapped DEKs, ciphertexts, nonces/tags, and algorithm/format/key-version metadata**.
+- Test actual restores and key-usage permissions in DR.
+- Never export a raw master key to a file just to "ensure a backup."
 
-## 16. Quản trị vòng đời của khóa vừa sinh
+## 16. Lifecycle Governance of Newly Generated Keys
 
-### 16.1. Các trạng thái không đồng nghĩa nhau
+### 16.1. States Are Not Synonymous
 
-Một key có thể trải qua:
+A key may progress through:
 
 ```text
 PENDING_APPROVAL
  -> ENABLED_FOR_NEW_USE
- -> DECRYPT_ONLY / VERIFY_ONLY (nếu loại khóa phù hợp)
+ -> DECRYPT_ONLY / VERIFY_ONLY (if applicable to key type)
  -> DISABLED
  -> PENDING_DESTRUCTION
  -> DESTROYED
 ```
 
-Những tên này là trạng thái quản trị minh họa. Provider có thể có **key state và operation semantics khác**, phải đối chiếu thực tế.
+These names are illustrative governance states. Providers may use **different key states and operation semantics** that must be verified in practice.
 
-Đối với symmetric DEK/KEK:
+For symmetric DEKs/KEKs:
 
-- **Encrypt/Wrap mới** cần khóa còn được phép theo cryptoperiod.
-- **Decrypt/Unwrap cũ** có thể vẫn cần sau khi ngừng new use.
-- **Disable** chặn một số API access nhưng không xóa plaintext key đã bị sao chép.
-- **Destroy** có thể làm ciphertext không thể phục hồi nếu không có bản sao hợp lệ.
+- **New Encrypt/Wrap** requires the key to remain permitted under its cryptoperiod.
+- **Legacy Decrypt/Unwrap** may remain needed after halting new uses.
+- **Disable** blocks certain API access yet does not erase plaintext keys already copied.
+- **Destroy** can render ciphertexts unrecoverable if no valid copy remains.
 
-### 16.2. Rotation, rewrap và re-encrypt
+### 16.2. Rotation, Rewrapping, and Re-Encryption
 
-| Thao tác | Thay đổi | Điều chưa tự thay đổi |
+| Operation | What Changes | What Does Not Automatically Change |
 | --- | --- | --- |
-| **Rotate KEK** | Dùng khóa bọc mới cho DEK mới | Dữ liệu cũ có thể vẫn phụ thuộc KEK cũ |
-| **Rewrap DEK** | Bọc **cùng DEK** dưới KEK mới | **DEK và ciphertext dữ liệu không đổi** |
-| **Rotate DEK + re-encrypt** | Sinh DEK mới, mã hóa lại plaintext data | Bản sao plaintext/ciphertext cũ attacker giữ có thể còn tồn tại |
-| **Rekey session** | Dẫn xuất session traffic keys mới | Không tự thay KEK at rest |
-| **Revoke KMS grant** | Ngăn principal tiếp tục gọi API trong phạm vi | Không thu hồi raw DEK đã xuất/được cache |
-| **Cryptographic erasure** | Hủy khả năng giải mã bằng cách hủy key phù hợp | Không chắc xóa toàn bộ plaintext/key copies khác |
+| **Rotate KEK** | Uses new wrapping key for new DEKs | Old data may still depend on old KEK |
+| **Rewrap DEK** | Wraps **same DEK** under new KEK | **DEK and data ciphertext stay unchanged** |
+| **Rotate DEK + re-encrypt** | Generates new DEK, re-encrypts plaintext data | Old plaintext/ciphertext copies held by attackers may persist |
+| **Rekey session** | Derives fresh session traffic keys | Does not alter KEKs at rest |
+| **Revoke KMS grant** | Stops principal from further API calls in scope | Does not revoke raw DEKs already exported/cached |
+| **Cryptographic erasure** | Destroys decryption capability by destroying the right key | Cannot guarantee deletion of other plaintext/key copies |
 
-### 16.3. Khi nào cần sinh DEK mới?
+### 16.3. When Must a New DEK Be Generated?
 
-Một số tình huống:
+Common situations:
 
-- DEK có nguy cơ bị lộ hoặc đã dùng ngoài mục đích.
-- Cần tách key scope sau thay đổi tenant/data classification.
-- Đã tới **cryptoperiod/usage limit** hoặc giới hạn số invocation của AEAD.
-- Phát hiện **nonce reuse** hoặc RNG/DRBG sai khi sinh key.
-- Cần đáp ứng policy mới hoặc chuyển đổi thuật toán/format dữ liệu.
+- The DEK is suspected of compromise or used outside its purpose.
+- Key scope must be split after tenant/data-classification changes.
+- **Cryptoperiod/usage limits** or AEAD invocation caps are reached.
+- **Nonce reuse** or faulty RNG/DRBG during generation is detected.
+- New policy requires an algorithm/data-format upgrade.
 
-Nếu chỉ **KEK** cần thay và DEK vẫn an toàn, một quy trình rewrap có thể phù hợp. Nếu **DEK plaintext đã lộ**, rewrap một mình **không đủ**.
+If only the **KEK** needs replacement while the DEK remains secure, rewrapping may suffice. If the **plaintext DEK was compromised**, rewrapping alone **is not enough**.
 
-### 16.4. Bằng chứng rotation
+### 16.4. Rotation Evidence
 
-Owner nên yêu cầu:
+Owners should require:
 
-1. Danh sách key versions và data dependencies trước/sau thay.
-2. Dữ liệu mới dùng key mới.
-3. Dữ liệu cũ vẫn decrypt được theo retention.
-4. Wrapped DEK metadata đã chuyển đúng phiên bản.
-5. Backup/snapshot đã được xem xét.
-6. IAM grants cũ được thu hồi/giới hạn khi có thể.
-7. Monitoring xác nhận không có new use trái phép dưới key cũ.
-8. Audit/approval và rollback plan đầy đủ.
+1. List of key versions and data dependencies before/after change.
+2. New data uses the new key.
+3. Old data remains decryptable per retention.
+4. Wrapped DEK metadata updated to the right versions.
+5. Backups/snapshots accounted for.
+6. Old IAM grants revoked/narrowed where possible.
+7. Monitoring confirms no unauthorized new uses under the old key.
+8. Complete audit/approvals and rollback plan.
 
-## 17. Sao lưu, DR và hủy khóa
+## 17. Backups, DR, and Key Destruction
 
-### 17.1. Backup ciphertext thôi chưa đủ
+### 17.1. Backing Up Ciphertext Alone Is Insufficient
 
-Một bản backup chỉ chứa file AES-GCM ciphertext mà mất **DEK hoặc khả năng unwrap DEK** có thể không đọc được. Muốn restore cần:
+A backup containing only AES-GCM ciphertext files without **DEKs or the ability to unwrap DEKs** may be unreadable. Restoring requires:
 
-- Ciphertext và authentication tag.
-- Nonce/IV đã dùng và AAD schema/metadata.
-- Wrapped DEK tương ứng.
-- KEK/key version hoặc key handle hợp lệ để giải bọc.
-- Thuật toán/protocol version và cách canonical hóa metadata.
-- Identity/authorization cần thiết ở môi trường DR.
-- Kế hoạch khôi phục key material theo provider/HSM policy.
+- Ciphertext and authentication tag.
+- Used nonce/IV and AAD schema/metadata.
+- Corresponding wrapped DEK.
+- Valid KEK/key version or key handle to unwrap.
+- Algorithm/protocol version and metadata canonicalization rules.
+- Necessary identity/authorization in the DR environment.
+- Key-material recovery plan per provider/HSM policy.
 
-### 17.2. Tại sao non-exportable vẫn cần DR plan?
+### 17.2. Why Non-Exportable Keys Still Need a DR Plan
 
-Một key không thể export qua API phần mềm có thể giúp giảm exposure, nhưng khi KMS/HSM/region không khả dụng, ứng dụng vẫn cần **phương án tiếp tục truy cập hợp lệ**. Một số provider hỗ trợ replica/backup/quorum theo sản phẩm; một số trường hợp cần thiết kế riêng.
+A key that cannot be exported via software APIs reduces exposure, yet when a KMS/HSM/region goes down, applications still need a **valid continuity path**. Some providers offer product-level replication/backup/quorums; other cases need custom design.
 
-**Không giả định alias cùng tên ở hai region là cùng key material**, hoặc key được “auto-rotate” có thể phục hồi mọi ciphertext khi mất quyền truy cập key cũ.
+**Never assume identical alias names across two regions hold identical key material**, or that an "auto-rotated" key can recover every ciphertext if access to old key material is lost.
 
-### 17.3. Cryptographic erasure
+### 17.3. Cryptographic Erasure
 
-Hủy key có thể khiến dữ liệu mã hóa không còn đọc được **nếu tất cả các đường phục hồi key đã được loại bỏ**. Cần kiểm tra:
+Destroying a key can render encrypted data unreadable **provided every key-recovery path has been eliminated**. Check:
 
-- Có bao nhiêu wrapped DEK copies dưới các KEK/recipient khác?
-- Có bản sao DEK plaintext trong memory dump, debug artifact, backup hoặc các hệ thống phụ?
-- Dữ liệu có bản plaintext/cached/export đã được phân phối?
-- Key replica/backup/snapshot còn tồn tại không?
-- Có legal hold hoặc retention cấm hủy?
-- Hành động `ScheduleDeletion` đã thực sự hoàn tất hay vẫn trong thời gian chờ?
+- How many wrapped DEK copies exist under other KEKs/recipients?
+- Are plaintext DEK copies sitting in memory dumps, debug artifacts, backups, or downstream systems?
+- Have plaintext/cached/exported copies of the data been distributed?
+- Do key replicas/backups/snapshots still exist?
+- Is there a legal hold or retention rule forbidding destruction?
+- Has `ScheduleDeletion` completed, or is it still in a waiting period?
 
-**Hủy một alias hoặc disable KMS key không chứng minh dữ liệu đã bị xóa mật mã hoàn toàn.**
+**Deleting an alias or disabling a KMS key does not prove data has been cryptographically erased.**
 
-## 18. Môi trường khó: container, serverless, VM snapshot và thiết bị nhúng
+## 18. Challenging Environments: Containers, Serverless, VM Snapshots, and Embedded Devices
 
-### 18.1. Bootstrapping entropy
+### 18.1. Bootstrapping Entropy
 
-Trên máy chủ và JDK hiện đại, các provider thường phối hợp với hệ điều hành để lấy entropy hoặc DRBG thích hợp. Nhưng hệ thống nhúng, thiết bị được nhân bản hoặc môi trường khởi động sớm có thể có rủi ro riêng.
+On modern servers and JDKs, providers generally coordinate with the OS to obtain entropy or suitable DRBGs. However, embedded systems, cloned devices, or early-boot environments carry distinct risks.
 
-Cần đánh giá:
+Assess:
 
-- Platform cung cấp entropy source và health testing nào?
-- Có sử dụng DRBG đã được phê duyệt theo chính sách không?
-- Có cơ chế reseed khi fork/restart/restore snapshot không?
-- Có khả năng process cloning lặp trạng thái nội bộ không?
-- Khi entropy unavailable, ứng dụng **từ chối sinh key** hay tạo đầu ra yếu?
-- Thiết bị có secure element/TRNG/HSM được hỗ trợ không?
+- What entropy sources and health tests does the platform provide?
+- Is a policy-approved DRBG in use?
+- Is reseeding performed on fork/restart/snapshot restore?
+- Could process cloning duplicate internal state?
+- When entropy is unavailable, does the app **refuse key generation** or emit weak output?
+- Does the device have a supported secure element/TRNG/HSM?
 
-### 18.2. Container không làm `SecureRandom` tự yếu
+### 18.2. Containers Do Not Automatically Make `SecureRandom` Weak
 
-Việc chạy container **không tự khiến** `SecureRandom` không an toàn. Rủi ro nằm ở **nền tảng, entropy, provider, snapshot/fork semantics và cấu hình**. Không dùng ví dụ cũ về thiếu entropy để kết luận tất cả container phải có một workaround tự chế.
+Running inside a container **does not inherently make** `SecureRandom` insecure. Risk stems from the **platform, entropy, provider, snapshot/fork semantics, and configuration**. Do not cite outdated entropy-starvation anecdotes to conclude every container needs a homemade workaround.
 
-Cần kiểm tra OS/JDK/provider được deploy thật, không giả định từ tên runtime.
+Inspect the actual deployed OS/JDK/provider rather than guessing from runtime labels.
 
-### 18.3. Tạo key khi build image là sai mô hình
+### 18.3. Generating Keys at Image Build Time Is the Wrong Model
 
-Nếu pipeline tạo AES key rồi đóng vào image, mọi replica có thể **chia sẻ cùng key**:
+If a pipeline creates an AES key and bakes it into an image, every replica may **share the exact same key**:
 
 ```text
-docker build -> tạo key -> embed key trong image
-replica A và B -> cùng raw key
-dev/staging/prod nếu reuse image -> cùng secret
+docker build -> generate key -> embed key in image
+replicas A and B -> same raw key
+dev/staging/prod if reusing image -> same secret
 ```
 
-Đây là anti-pattern nếu secret thuộc phạm vi runtime/tenant. Hãy dùng **provisioning có quản lý** hoặc KMS tại đúng environment, key scope và identity.
+This is an anti-pattern for runtime/tenant-scoped secrets. Use **managed provisioning** or KMS scoped to the exact environment, key scope, and identity.
 
-### 18.4. Cold start và `getInstanceStrong()`
+### 18.4. Cold Starts and `getInstanceStrong()`
 
-Không thay mặc định mọi `new SecureRandom()` bằng `SecureRandom.getInstanceStrong()` mà chưa kiểm thử latency/availability. Sự khác biệt về blocking và provider có thể ảnh hưởng serverless/latency-critical systems. Điều kiện quan trọng là **đúng nguồn ngẫu nhiên mật mã và security policy**, không phải tên API nghe “mạnh”.
+Do not replace every `new SecureRandom()` with `SecureRandom.getInstanceStrong()` without testing latency/availability. Blocking and provider differences can impact serverless/latency-critical systems. What matters is an **appropriate cryptographic random source and security policy**, not a "strong"-sounding API name.
 
-### 18.5. Nếu thiết bị không thể sinh đủ entropy
+### 18.5. When a Device Cannot Generate Enough Entropy
 
-Không dùng `System.nanoTime()`, địa chỉ MAC hoặc chuỗi tăng dần làm “entropy thay thế”. Những lựa chọn cần xem xét:
+Never substitute `System.nanoTime()`, MAC addresses, or incrementing counters as "replacement entropy." Options to consider:
 
-- Secure element/TRNG đáp ứng yêu cầu.
-- Provisioning key material từ hệ thống tin cậy bằng giao thức bảo vệ phù hợp.
-- Cơ chế nhận entropy từ bên ngoài với xác thực/bảo vệ theo thiết kế.
-- Ngăn phát hành key mới khi không đủ bảo đảm.
-- Quản lý identity của từng thiết bị để tránh clone cùng key.
+- Compliant secure elements/TRNGs.
+- Provisioning key material from a trusted system over an appropriately protected protocol.
+- Mechanisms receiving external entropy with authentication/protection by design.
+- Blocking new key issuance when assurance is insufficient.
+- Per-device identity management to avoid cloned keys.
 
-## 19. Test key generation mà không làm lộ key
+## 19. Testing Key Generation Without Exposing Keys
 
-### 19.1. Kiểm thử API và cấu hình
+### 19.1. API and Configuration Tests
 
-Nên kiểm tra:
+Verify:
 
-1. `KeyGenerator.getInstance("AES")` dùng đúng provider/algorithm profile.
-2. Khóa sinh ra tương thích với AES mode được chọn.
-3. Độ dài key được cấu hình đúng 128/192/256 bit.
-4. Trong môi trường yêu cầu HSM/FIPS, key generation thực sự đi qua **provider được phép**.
-5. KMS API trả ciphertext/wrapped DEK đúng scheme và key reference.
-6. Không có raw key trong log, debug, exception, CI artifact hoặc telemetry.
-7. Quyền tạo/gọi sử dụng key bị từ chối cho workload không được phép.
-8. Key inventory được cập nhật cùng owner, version và scope.
-9. Key không thể bị dùng cho purpose ngoài allowlist.
+1. `KeyGenerator.getInstance("AES")` uses the right provider/algorithm profile.
+2. Generated keys work with the chosen AES mode.
+3. Key lengths match 128/192/256 bits per policy.
+4. Where HSM/FIPS is required, key generation actually runs through the **authorized provider**.
+5. KMS APIs return ciphertexts/wrapped DEKs with the right scheme and key reference.
+6. No raw keys appear in logs, debug outputs, exceptions, CI artifacts, or telemetry.
+7. Key creation/usage calls from unauthorized workloads are denied.
+8. Key inventory updates with owner, version, and scope.
+9. Keys cannot be used for purposes outside their allowlist.
 
-### 19.2. Negative tests rất quan trọng
+### 19.2. Negative Tests Are Crucial
 
-| Test | Cách kiểm tra | Kết quả mong đợi |
+| Test | How to Check | Expected Result |
 | --- | --- | --- |
-| `java.util.Random` trong key generation | Static analysis/code review | Bị chặn hoặc tạo finding |
-| Seed hardcoded | Scan code/config không trích secret | Không triển khai production |
-| KMS `Decrypt` thiếu quyền | Caller không có grant | Từ chối và ghi audit |
-| Wrong tenant | Caller tenant A yêu cầu unwrap key B | Từ chối ở app/IAM |
-| Invalid key length | Cấu hình 20 byte cho AES | Không tạo key AES hợp lệ |
-| Wrong GCM nonce/tag/AAD | Sửa một byte metadata | Decrypt thất bại, không trả plaintext |
-| Reused nonce dưới cùng DEK | Kiểm tra nonce allocator/duplicate detection | Bị ngăn và xử lý theo incident policy |
-| KMS outage | Dừng API key generation/unwrap | Không fallback sang weak random/hardcoded key |
-| Restart/snapshot | Mô phỏng restore và nhiều workers | Không lặp key/nonce do trạng thái bị clone |
-| Rotation migration | Mở dữ liệu trước/sau rotation | Dữ liệu hợp lệ còn đọc được |
-| Backup restore | Khôi phục nhiều mốc dữ liệu | Key material/metadata/permissions đủ |
-| Secret logging | Quan sát log/trace/dump theo quyền | Không xuất raw key |
-| Key usage mismatch | Dùng KEK như DEK/HMAC key | Policy/provider từ chối |
-| Provider mismatch | HSM provider không hỗ trợ scheme | Fail closed, không đổi algorithm âm thầm |
+| `java.util.Random` in key generation | Static analysis/code review | Blocked or flagged as a finding |
+| Hardcoded seed | Scan code/config without extracting secrets | Blocked from production deployment |
+| KMS `Decrypt` missing permission | Caller lacks grant | Denied and audited |
+| Wrong tenant | Tenant A caller requests unwrap of key B | Denied at app/IAM |
+| Invalid key length | Configure 20 bytes for AES | Fails to create valid AES key |
+| Wrong GCM nonce/tag/AAD | Flip one metadata byte | Decrypt fails, no plaintext returned |
+| Reused nonce under same DEK | Inspect nonce allocator/duplicate detection | Prevented and handled per incident policy |
+| KMS outage | Stop key-generation/unwrap API | No fallback to weak random/hardcoded key |
+| Restart/snapshot | Simulate restore and multiple workers | No key/nonce repetition from cloned state |
+| Rotation migration | Read pre-/post-rotation data | Valid data remains readable |
+| Backup restore | Restore across multiple data epochs | Key material/metadata/permissions intact |
+| Secret logging | Inspect permitted logs/traces/dumps | Zero raw keys output |
+| Key usage mismatch | Use KEK as DEK/HMAC key | Rejected by policy/provider |
+| Provider mismatch | HSM provider lacks scheme support | Fail closed, no silent algorithm downgrade |
 
-### 19.3. Thống kê ngẫu nhiên không chứng minh an toàn mật mã
+### 19.3. Randomness Statistics Do Not Prove Cryptographic Security
 
-Một test tạo 100.000 keys rồi thấy “không trùng” **không chứng minh** CSPRNG an toàn. Các phép kiểm tra thống kê có thể giúp phát hiện lỗi hiển nhiên, nhưng **không đủ để chứng minh entropy, unpredictability, prediction resistance** hoặc không có backdoor.
+A test generating 100,000 keys and checking "all unique" **does not prove** a CSPRNG is secure. Statistical tests can catch glaring bugs, yet **cannot prove entropy, unpredictability, prediction resistance**, or absence of backdoors.
 
-Kiểm soát cần dựa vào:
+Assurance must rely on:
 
-- Provider/algorithm được tin cậy và bảo trì.
-- Thiết kế entropy source/DRBG phù hợp tiêu chuẩn và threat model.
-- Tài liệu/đánh giá đảm bảo (khi có yêu cầu).
-- Code review và kiểm tra cấu hình thực tế.
-- Integration tests trên môi trường thật.
-- Health monitoring/incident handling.
+- Trusted, maintained providers/algorithms.
+- Entropy source/DRBG designs aligned with standards and threat models.
+- Assurance documentation/evaluations (where required).
+- Code review and actual configuration checks.
+- Integration tests in real environments.
+- Health monitoring and incident handling.
 
-### 19.4. Không kiểm thử bằng cách ghi raw key
+### 19.4. Never Test by Logging Raw Keys
 
-Không xuất một triệu key ra CSV để “phân tích entropy”. Cần sử dụng test harness **cô lập, không dùng production key, không lưu bí mật vào artifact**; khi đánh giá cấp cao có thể cần công cụ/provider test chuyên dụng được thẩm định.
+Do not export a million keys to a CSV to "analyze entropy." Use **isolated test harnesses using non-production keys without writing secrets to artifacts**; high-level evaluations require dedicated vetted tools/provider tests.
 
-## 20. Những lỗi phổ biến và cách tránh
+## 20. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Tác động | Thay bằng |
+| Mistake | Impact | Replace With |
 | --- | --- | --- |
-| Dùng `Random`/`Math.random()` | Key dễ dự đoán | `SecureRandom`/KMS/HSM phù hợp |
-| Seed bằng timestamp/PID | Entropy thấp, có thể brute-force | Entropy của provider/OS |
-| Seed cố định để test rồi deploy | Keys bị trùng/dự đoán | Tách test fixture khỏi production |
-| Dùng `SHA256(password)` làm AES key | Dễ brute-force password yếu | CSPRNG trực tiếp; nếu phải dùng password, KDF phù hợp |
-| Cắt chuỗi secret thành 32 byte | Đủ byte nhưng không đủ entropy | `KeyGenerator` và `SecureRandom` |
-| Giả định 256 bit output = 256 bit entropy | Đánh giá sai security strength | Phân tích nguồn entropy |
-| Sinh một key dùng cho mọi tenant | Blast radius lớn | Scope/key hierarchy phù hợp |
-| Dùng chung key AES và HMAC | Trộn key usage/cross-protocol | Key riêng hoặc HKDF domain separation |
-| Reuse AES-GCM key+nonce | Phá bảo đảm bảo mật GCM | Nonce allocation unique và usage limits |
-| Nghĩ nonce là key bí mật | Quản lý sai biến và metadata | Tách key/nonce/salt theo thuật toán |
-| Dùng KMS GenerateDataKey rồi log plaintext | Lộ DEK | Chỉ lưu wrapped DEK, hạn chế memory |
-| Lưu KEK plaintext cạnh ciphertext | Mất lợi ích mã hóa at rest | KMS/HSM/wrapping và IAM |
-| Gửi raw DEK qua ticket/chat/email | Secret bị sao chép rộng | Key transport/wrapping chuẩn |
-| Sinh key trong container image | Replicas dùng chung key | Provision theo runtime/tenant |
-| Giả định HSM = không thể lạm dụng | `Decrypt/Sign` vẫn có thể bị gọi | Least privilege và audit |
-| Không giữ key ID/version | Không decrypt dữ liệu cũ | Versioned metadata |
-| Rewrap sau khi DEK lộ | Attacker vẫn biết DEK cũ | Tạo DEK mới và re-encrypt |
-| Xóa KEK ngay sau rotation | Backup/old ciphertext có thể hỏng | Reconcile dependency và restore test |
-| Chỉ kiểm tra key không trùng | Không chứng minh an toàn RNG | Provider assurance và threat model |
-| Không có owner | Không ai chịu trách nhiệm lifecycle | Inventory và RACI |
-| Dùng alias như identity duy nhất | Sai phiên bản sau rotation | Canonical key resource/version |
-| Tự tạo IV bằng bộ đếm không bền vững | Lặp nonce sau restart/fork | Allocation có trạng thái và khả năng phục hồi |
-| Khi KMS lỗi thì fallback key hardcode | Rủi ro nghiêm trọng, khó điều tra | Fail closed / DR đã thiết kế |
+| Using `Random`/`Math.random()` | Predictable keys | Appropriate `SecureRandom`/KMS/HSM |
+| Seeding with timestamp/PID | Low entropy, brute-forceable | Provider/OS entropy |
+| Using fixed test seeds then deploying | Duplicate/predictable keys | Isolate test fixtures from production |
+| Using `SHA256(password)` as AES key | Easy brute force of weak passwords | Direct CSPRNG; if password required, proper KDF |
+| Slicing a secret string to 32 bytes | Right byte count, insufficient entropy | `KeyGenerator` and `SecureRandom` |
+| Assuming 256-bit output = 256-bit entropy | Misjudged security strength | Analyze entropy source |
+| Generating one key for all tenants | Large blast radius | Scoped key hierarchy |
+| Sharing a key between AES and HMAC | Mixed key usage / cross-protocol risk | Separate keys or standard HKDF domain separation |
+| Reusing AES-GCM key+nonce | Breaks GCM security guarantees | Unique nonce allocation and usage limits |
+| Thinking nonces are secret keys | Mismanaged variables and metadata | Separate key/nonce/salt per algorithm |
+| Calling KMS GenerateDataKey then logging plaintext | Exposes DEK | Store wrapped DEK only, limit memory exposure |
+| Storing plaintext KEK beside ciphertext | Defeats encryption at rest | KMS/HSM/wrapping and IAM |
+| Sending raw DEK over ticket/chat/email | Secret widely duplicated | Standard key transport/wrapping |
+| Generating keys inside container images | Replicas share keys | Provision per runtime/tenant |
+| Assuming HSM = impossible to abuse | `Decrypt/Sign` can still be invoked | Least privilege and auditing |
+| Omitting key ID/version | Unable to decrypt historical data | Versioned metadata |
+| Rewrapping after DEK compromise | Attacker still knows old DEK | Generate new DEK and re-encrypt |
+| Deleting KEK right after rotation | Backups/old ciphertexts may break | Reconcile dependencies and test restores |
+| Checking only key uniqueness | Does not prove RNG security | Provider assurance and threat model |
+| Missing key owner | Nobody accountable for lifecycle | Inventory and RACI |
+| Treating alias as unique identity | Wrong version after rotation | Canonical key resource/version |
+| Building IVs with non-persistent counters | Nonce reuse after restart/fork | Stateful, recoverable allocation |
+| Falling back to hardcoded key on KMS failure | Severe risk, hard to investigate | Fail closed / designed DR |
 
-## 21. Ứng phó khi phát hiện key generation yếu hoặc khóa bị lộ
+## 21. Responding When Weak Key Generation or Key Compromise Is Found
 
-### 21.1. Các dấu hiệu cần điều tra
+### 21.1. Warning Signs Requiring Investigation
 
-- Hai thiết bị hoặc container tạo cùng key đáng ngờ do clone/seed cố định.
-- Key được sinh bằng `Random`/`Math.random` hoặc password dễ đoán.
-- Có raw DEK/KEK trong repository, logs, crash dump hoặc ticket.
-- Có bằng chứng AES-GCM nonce reuse dưới cùng key.
-- RNG/DRBG provider có lỗi hoặc seed/state bị compromise.
-- Một service không được phép đang có `Decrypt/Unwrap` calls bất thường.
-- Mã hóa mới vẫn sử dụng key đã quá cryptoperiod hoặc bị thu hồi.
+- Two devices or containers generate suspiciously identical keys due to cloning/fixed seeds.
+- Keys were generated using `Random`/`Math.random` or guessable passwords.
+- Raw DEKs/KEKs appear in repositories, logs, crash dumps, or tickets.
+- Evidence of AES-GCM nonce reuse under the same key.
+- RNG/DRBG provider bugs or seed/state compromise.
+- An unauthorized service making unusual `Decrypt/Unwrap` calls.
+- New encryptions still using keys past cryptoperiod or revoked.
 
-### 21.2. Hành động theo thứ tự hợp lý
+### 21.2. Sensible Sequence of Actions
 
 ```mermaid
 flowchart TD
-    A["Phát hiện key yếu/lộ hoặc RNG bị lỗi"] --> B["Giữ evidence và xác định phạm vi"]
-    B --> C["Containment: dừng new key/use rủi ro, giảm grants"]
-    C --> D["Sửa nguồn RNG/KMS/provider và IAM"]
-    D --> E["Tạo key mới bằng phương án đã xác minh"]
-    E --> F["Đánh giá dữ liệu, DEK/KEK, ciphertext và backup bị ảnh hưởng"]
-    F --> G["Re-encrypt / rewrap / revoke theo loại sự cố"]
-    G --> H["Test restore, monitoring, audit và thông báo theo policy"]
+    A["Detect weak/leaked key or faulty RNG"] --> B["Preserve evidence and scope impact"]
+    B --> C["Containment: halt risky new keys/use, trim grants"]
+    C --> D["Fix RNG/KMS/provider source and IAM"]
+    D --> E["Create new keys via verified path"]
+    E --> F["Assess affected data, DEKs/KEKs, ciphertexts, and backups"]
+    F --> G["Re-encrypt / rewrap / revoke per incident type"]
+    G --> H["Test restore, monitoring, audit, and notify per policy"]
 ```
 
-**Không sinh lại key trên một RNG đang bị compromise** rồi tuyên bố sự cố đã giải quyết. Phải khắc phục/cô lập nguồn lỗi trước.
+**Never regenerate keys on a compromised RNG** and declare the incident closed. Isolate/remediate the faulty source first.
 
-### 21.3. Sự cố khác nhau cần xử lý khác nhau
+### 21.3. Different Incidents Require Different Responses
 
-| Sự cố | Cách xử lý trọng tâm |
+| Incident | Primary Response |
 | --- | --- |
-| **DEK bị đoán/lộ** | Tạo DEK mới, đánh giá re-encrypt dữ liệu, xử lý bản sao và quyền |
-| **KEK bị lộ** | Thay KEK, đánh giá toàn bộ wrapped DEK có thể đã bị unwrap |
-| **RNG bị lỗi** | Ngừng tạo khóa mới, sửa source, rà key được tạo trong khoảng ảnh hưởng |
-| **AES-GCM nonce reuse** | Ngừng dùng key/nonce strategy, đánh giá confidentiality/integrity, thay key |
-| **KMS grants quá rộng** | Revoke/giảm quyền, điều tra key-use logs và data access |
-| **Private signing key lộ** | Revoke/rotate, rà chữ ký, certificate/trust distribution |
-| **Key bị xóa nhầm** | Khôi phục theo DR nếu có; đánh giá ciphertext không thể giải mã |
-| **Seed/DRBG state bị lộ** | Đánh giá key stream liên quan theo mô hình DRBG/provider, reseed/reinitialize đúng quy trình |
+| **Guessed/leaked DEK** | Create new DEK, evaluate data re-encryption, handle copies and permissions |
+| **Compromised KEK** | Replace KEK, evaluate all wrapped DEKs that could have been unwrapped |
+| **Faulty RNG** | Stop new key creation, fix source, audit keys created during affected window |
+| **AES-GCM nonce reuse** | Stop using key/nonce strategy, evaluate confidentiality/integrity, replace key |
+| **Overly broad KMS grants** | Revoke/reduce rights, inspect key-use logs and data access |
+| **Leaked private signing key** | Revoke/rotate, audit signatures, certificates/trust distribution |
+| **Accidentally deleted key** | Recover via DR if available; assess unrecoverable ciphertexts |
+| **Exposed seed/DRBG state** | Assess affected key stream per DRBG/provider model, reseed/reinitialize properly |
 
-### 21.4. Không tuyên bố dữ liệu cũ trở lại bí mật
+### 21.4. Do Not Claim Old Data Becomes Secret Again
 
-Nếu attacker đã có DEK và bản sao ciphertext, việc thay key hôm nay **không thể khiến attacker quên dữ liệu hoặc key cũ**. Rotation/re-encrypt giúp giảm ảnh hưởng về tương lai và hệ thống còn kiểm soát được; cần đánh giá notification, retention và privacy impact theo quy định.
+If an attacker already obtained a DEK and copies of ciphertexts, rotating keys today **cannot make the attacker forget old data or keys**. Rotation/re-encryption protects future data and systems still under your control; evaluate notification, retention, and privacy obligations per regulations.
 
-## 22. Case study: sinh DEK cho dịch vụ hóa đơn
+## 22. Case Study: DEK Generation for an Invoice Service
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một nền tảng SaaS có:
+A SaaS platform operates:
 
-- **InvoiceService** tạo hóa đơn PDF cho nhiều tenant.
-- **ArchiveService** lưu trữ và hỗ trợ đọc lại.
-- **KMS** giữ KEK production.
-- **Object storage** lưu ciphertext.
-- **AuditService** cần theo dõi ai được phép truy cập khóa/dữ liệu.
+- **InvoiceService** generating PDF invoices for multiple tenants.
+- **ArchiveService** storing and serving historical reads.
+- **KMS** holding the production KEK.
+- **Object storage** storing ciphertexts.
+- **AuditService** tracking who is authorized to access keys/data.
 
-Yêu cầu:
+Requirements:
 
-1. Mỗi hóa đơn có DEK bí mật đủ mạnh.
-2. Lộ một DEK không làm lộ toàn bộ khách hàng.
-3. Không lưu plaintext DEK trong DB hoặc log.
-4. ArchiveService chỉ đọc hóa đơn của tenant được cấp quyền.
-5. Có thể thay KEK mà không bắt buộc re-encrypt mọi file trong mọi trường hợp.
-6. Backup cũ vẫn đọc được theo retention.
-7. Có owner, inventory, audit và incident plan.
+1. Each invoice has a strong secret DEK.
+2. Compromising one DEK does not expose all customers.
+3. Never store plaintext DEKs in DB or logs.
+4. ArchiveService reads invoices only for authorized tenants.
+5. KEK replacement is possible without always re-encrypting every file.
+6. Old backups remain readable per retention.
+7. Clear owner, inventory, audit, and incident plan.
 
-### 22.2. Thiết kế đề xuất
+### 22.2. Proposed Design
 
-- Mỗi file có **DEK AES-256** được sinh bằng KMS `GenerateDataKey` (nếu provider đáp ứng policy).
-- Plaintext DEK chỉ dùng trong memory của `InvoiceService` để mã hóa AES-GCM.
-- Nonce 96 bit theo **chiến lược đã được kiểm chứng** cho mỗi DEK; một DEK per file làm giảm số invocation nhưng vẫn phải đảm bảo không reuse.
-- AAD gắn tenant ID, invoice ID và version từ nguồn dữ liệu đáng tin.
-- Lưu ciphertext và wrapped DEK cùng key reference/algorithm/nonce/tag.
-- KEK không xuất khỏi KMS, có grants `GenerateDataKey`/`Decrypt` theo workload.
-- Reader kiểm tra authorization trên **tenant+invoice** trước khi KMS unwrap.
-- Audit log key ID, actor, time và operation **không có raw DEK**.
+- Each file gets an **AES-256 DEK** generated via KMS `GenerateDataKey` (when provider meets policy).
+- Plaintext DEK is used solely in `InvoiceService` memory for AES-GCM encryption.
+- 96-bit nonce per **verified strategy** for each DEK; one DEK per file lowers invocation counts yet still requires non-reuse guarantees.
+- AAD binds tenant ID, invoice ID, and version from trusted data sources.
+- Store ciphertext and wrapped DEK alongside key reference/algorithm/nonce/tag.
+- KEK never leaves KMS, with `GenerateDataKey`/`Decrypt` grants scoped by workload.
+- Reader checks authorization on **tenant+invoice** before calling KMS unwrap.
+- Audit logs record key ID, actor, time, and operation **without raw DEKs**.
 
-### 22.3. Luồng mã hóa và đọc lại
+### 22.3. Encryption and Read Flow
 
 ```mermaid
 sequenceDiagram
@@ -1130,9 +1130,9 @@ sequenceDiagram
     Note over R: Return data only after successful verification
 ```
 
-**Sơ đồ là khái niệm**: provider KMS có thể dùng API/metadata khác; không được coi `context` do client tự nhập là bằng chứng phân quyền.
+**Diagram is conceptual**: KMS providers may use different APIs/metadata; never treat a caller-supplied `context` as proof of authorization.
 
-### 22.4. Pseudocode an toàn ở mức thiết kế
+### 22.4. Design-Level Safe Pseudocode
 
 ```text
 function writeInvoice(identity, tenantId, invoiceId, pdfBytes):
@@ -1186,174 +1186,174 @@ function readInvoice(identity, tenantId, invoiceId):
         clearOwnedDekBytesIfPossible(dekPlain)
 ```
 
-Đây **không phải source chạy nguyên trạng**: các hàm `nonceAllocator`, `saveAtomically`, `kms`, `authorizeRead` cần implementation được review, timeout/quota/rate-limit và telemetry không làm lộ secret.
+This is **not runnable verbatim source**: `nonceAllocator`, `saveAtomically`, `kms`, and `authorizeRead` require reviewed implementations, timeouts/quotas/rate-limits, and non-leaking telemetry.
 
-### 22.5. Tình huống lỗi và cách xử lý
+### 22.5. Failure Scenarios and Handling
 
-**Tình huống A — developer dùng `new Random()` để tạo DEK.** Thay bằng KMS/CSPRNG đúng; rà phạm vi các DEK đã sinh, khả năng đoán được và dữ liệu bị ảnh hưởng, re-encrypt khi cần.
+**Scenario A — developer used `new Random()` to create DEKs.** Replace with proper KMS/CSPRNG; scope affected DEKs, guessability, and impacted data, re-encrypting where necessary.
 
-**Tình huống B — API trả plaintext DEK và team log nó để debug.** Thu hồi đường log, khoanh vùng truy cập, điều tra backup log và tạo key mới cho dữ liệu bị ảnh hưởng.
+**Scenario B — API returned plaintext DEK and team logged it for debugging.** Shut down log path, contain log access, inspect log backups, and issue new keys for impacted data.
 
-**Tình huống C — KEK v1 sắp bị hủy nhưng wrapped DEK trong backup vẫn dùng v1.** Trì hoãn hủy theo quy trình quản trị, rewrap/restore test và xác minh dependency.
+**Scenario C — KEK v1 is scheduled for deletion yet wrapped DEKs in backups still use v1.** Delay deletion via governance, run rewrap/restore tests, and verify dependencies.
 
-**Tình huống D — một workload tenant A có quyền KMS Decrypt toàn bộ hóa đơn tenant B.** Sửa IAM/authorization, xem KMS audit và truy vết dữ liệu đã bị truy cập. AES-256 vẫn mạnh nhưng quyền unwrap đã sai.
+**Scenario D — a tenant-A workload has KMS Decrypt rights over all tenant-B invoices.** Fix IAM/authorization, inspect KMS audits, and trace accessed data. AES-256 stayed strong, yet unwrap permissions were wrong.
 
-### 22.6. Kết luận của case
+### 22.6. Case Conclusion
 
-**Sinh đúng DEK là điều kiện cần, không đủ.** Một hệ thống cần kết hợp key generation, nonce safety, KMS/KEK, object authorization, metadata, rotation và kiểm toán để có khả năng bảo vệ dữ liệu thực tế.
+**Proper DEK generation is necessary, not sufficient.** A system needs key generation, nonce safety, KMS/KEK, object authorization, metadata, rotation, and auditing together to genuinely protect data.
 
-## 23. Checklist trước khi đưa key generation vào production
+## 23. Checklist Before Taking Key Generation to Production
 
-| Hạng mục | Câu hỏi | Bằng chứng |
+| Item | Question | Evidence |
 | --- | --- | --- |
-| **Key purpose** | AES-GCM, HMAC, wrapping hay giao thức nào? | Key policy và algorithm profile |
-| **Key length** | Độ dài đúng chuẩn và security level? | KeyGen config, API tests |
-| **Random source** | CSPRNG/DRBG có phù hợp và được cập nhật? | Provider config, assurance review |
-| **No weak seeds** | Có hardcode/time/PID seed hoặc duplicate state không? | Code review, static analysis |
+| **Key purpose** | AES-GCM, HMAC, wrapping, or which protocol? | Key policy and algorithm profile |
+| **Key length** | Standard length and security level? | KeyGen config, API tests |
+| **Random source** | Suitable and updated CSPRNG/DRBG? | Provider config, assurance review |
+| **No weak seeds** | Any hardcoded/time/PID seeds or duplicate state? | Code review, static analysis |
 | **Scope** | Key per object/tenant/session? | Data classification, architecture |
-| **Key ownership** | Có owner, custodian, backup và approvals? | Inventory, RACI |
-| **Protection boundary** | Raw key có xuất khỏi KMS/HSM không? | API contract, IAM tests |
-| **No secret logging** | Key material có lọt vào log/dump/config không? | Logging/security test |
-| **Key generation rights** | Workload nào có quyền tạo key? | IAM/grants |
-| **Cryptographic usage** | Có tách AEAD, MAC, wrapping key không? | Key usage policy/KDF labels |
-| **Nonce/IV rules** | Không reuse cùng key+nonce; có usage limits? | Nonce allocator design, tests |
-| **AAD/context** | Metadata có canonical, từ nguồn tin cậy? | Object/tenant auth tests |
-| **Key metadata** | Có key ID/version, algo, tag/nonce/schema? | Storage schema, readback |
-| **KMS integration** | Đúng API GenerateDataKey/CreateKey/WrapKey? | Provider integration test |
-| **Encryption at rest** | Chỉ wrapped DEK cạnh ciphertext? | Schema/backup review |
-| **Access control** | Có deny decrypt ngoài tenant/object? | Negative tests |
-| **Rotation** | Có plan rewrap/re-encrypt và cutoff? | Runbook/migration test |
-| **Backup/DR** | Restore còn dùng đúng key versions/rights? | Restore evidence |
-| **Failure behavior** | RNG/KMS lỗi có fail closed? | Chaos/negative tests |
-| **Monitoring** | Grant changes, key creation, unusual decrypt? | Alerts/audit |
-| **Incident response** | Khi key/RNG lộ có scope và kế hoạch thay? | Exercised playbook |
-| **Deletion** | Hủy key chỉ sau khi hết dependencies? | Approval, retention, evidence |
+| **Key ownership** | Defined owner, custodian, backup, and approvals? | Inventory, RACI |
+| **Protection boundary** | Does raw key leave KMS/HSM? | API contract, IAM tests |
+| **No secret logging** | Can key material enter logs/dumps/config? | Logging/security tests |
+| **Key generation rights** | Which workloads may create keys? | IAM/grants |
+| **Cryptographic usage** | Are AEAD, MAC, and wrapping keys separated? | Key usage policy/KDF labels |
+| **Nonce/IV rules** | No key+nonce reuse; usage limits defined? | Nonce allocator design, tests |
+| **AAD/context** | Canonical metadata from trusted sources? | Object/tenant auth tests |
+| **Key metadata** | Key ID/version, algo, tag/nonce/schema recorded? | Storage schema, readback |
+| **KMS integration** | Proper GenerateDataKey/CreateKey/WrapKey APIs? | Provider integration tests |
+| **Encryption at rest** | Only wrapped DEK beside ciphertext? | Schema/backup review |
+| **Access control** | Decrypt denied outside tenant/object? | Negative tests |
+| **Rotation** | Rewrap/re-encrypt and cutoff plan? | Runbook/migration tests |
+| **Backup/DR** | Restore retains right key versions/rights? | Restore evidence |
+| **Failure behavior** | Fail closed on RNG/KMS outage? | Chaos/negative tests |
+| **Monitoring** | Grant changes, key creation, unusual decrypts? | Alerts/audit |
+| **Incident response** | Scoped replacement plan if key/RNG compromised? | Exercised playbook |
+| **Deletion** | Destroy key only after dependencies clear? | Approvals, retention, evidence |
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-**Câu 1.** Một developer dùng `Math.random()` tạo 32 byte rồi gọi đó là AES-256 key. Đã an toàn chưa?
+**Question 1.** A developer uses `Math.random()` to generate 32 bytes and calls it an AES-256 key. Is it secure?
 
-**Gợi ý:** Chưa. Độ dài 32 byte không chứng minh 256 bit entropy; `Math.random()` không phải CSPRNG. Dùng `SecureRandom`, `KeyGenerator` hoặc KMS/HSM phù hợp.
+**Hint:** No. 32 bytes do not prove 256 bits of entropy; `Math.random()` is not a CSPRNG. Use `SecureRandom`, `KeyGenerator`, or a suitable KMS/HSM.
 
-**Câu 2.** Chuỗi secret dài 40 ký tự được tạo từ tên công ty và năm hiện tại. Có thể coi là mạnh hơn AES-256 key 32 byte do CSPRNG sinh không?
+**Question 2.** A 40-character secret string is built from the company name and current year. Can it be considered stronger than a 32-byte CSPRNG AES-256 key?
 
-**Gợi ý:** Không. Entropy của secret phụ thuộc khả năng đoán, không phải số ký tự; cấu trúc dễ đoán thường yếu hơn nhiều.
+**Hint:** No. Secret entropy depends on unpredictability, not character count; predictable structures are far weaker.
 
-**Câu 3.** AES hỗ trợ key sizes nào?
+**Question 3.** Which key sizes does AES support?
 
-**Gợi ý:** 128, 192 và 256 bit (16, 24, 32 byte). Không có AES-512 chuẩn.
+**Hint:** 128, 192, and 256 bits (16, 24, 32 bytes). There is no standard AES-512.
 
-**Câu 4.** Vì sao không nên dùng cùng một raw key làm AES-GCM key, HMAC key và AES-KW KEK?
+**Question 4.** Why should you avoid using the same raw key as an AES-GCM key, HMAC key, and AES-KW KEK?
 
-**Gợi ý:** Trộn mục đích tăng nguy cơ cross-protocol misuse và blast radius; dùng các khóa riêng hoặc KDF với domain separation đã được thẩm định.
+**Hint:** Mixing purposes increases cross-protocol misuse risk and blast radius; use separate keys or a vetted KDF with domain separation.
 
-**Câu 5.** `SecureRandom.getInstanceStrong()` có luôn tốt hơn `new SecureRandom()` cho mọi service latency-sensitive không?
+**Question 5.** Is `SecureRandom.getInstanceStrong()` always better than `new SecureRandom()` for every latency-sensitive service?
 
-**Gợi ý:** Không. Provider/cấu hình có thể khác về blocking/latency; chọn nguồn CSPRNG phù hợp policy và kiểm thử môi trường thực.
+**Hint:** No. Providers/configs differ in blocking/latency; choose an appropriate CSPRNG per policy and test in the real environment.
 
-**Câu 6.** Nếu key AES 256 bit được tạo từ seed 40 bit entropy, nó có 256 bit security strength không?
+**Question 6.** If a 256-bit AES key is created from a 40-bit-entropy seed, does it have 256 bits of security strength?
 
-**Gợi ý:** Không. Không gian seed có thể hạn chế khả năng đoán; key length không tự tạo entropy.
+**Hint:** No. The seed space limits guessing resistance; key length does not create entropy.
 
-**Câu 7.** Tại sao nonce 96 bit của AES-GCM không phải là AES key?
+**Question 7.** Why is a 96-bit AES-GCM nonce not an AES key?
 
-**Gợi ý:** Nonce là tham số đảm bảo uniqueness theo key, thường không bí mật. Key phải bí mật và có độ dài phù hợp thuật toán.
+**Hint:** A nonce is a parameter ensuring per-key uniqueness, usually non-secret. Keys must be secret and match algorithmic key lengths.
 
-**Câu 8.** Nếu mỗi tenant được cấp một DEK nhưng mọi request có thể ghi `tenantId` tùy ý trong AAD, tính cách ly đã đủ chưa?
+**Question 8.** If each tenant gets a DEK yet any request can supply an arbitrary `tenantId` in AAD, is isolation sufficient?
 
-**Gợi ý:** Chưa. AAD không thay authentication/authorization; tenant phải đến từ nguồn đáng tin và KMS grants/object access phải được giới hạn.
+**Hint:** No. AAD does not replace authentication/authorization; tenant must come from a trusted source and KMS grants/object access must be constrained.
 
-**Câu 9.** Dùng `SHA256(password)` tạo ra 32 byte rồi lưu dưới dạng `SecretKeySpec` có phải AES-256 key đủ mạnh không?
+**Question 9.** Is computing `SHA256(password)` for 32 bytes and wrapping it in `SecretKeySpec` a sufficiently strong AES-256 key?
 
-**Gợi ý:** Đúng độ dài nhưng có thể rất dễ brute-force password. Dùng password KDF phù hợp nếu buộc phải bắt nguồn từ password; tốt hơn sinh DEK ngẫu nhiên khi có thể.
+**Hint:** Right length, yet potentially easy to brute-force via password guessing. Use a proper password KDF if password derivation is mandatory; prefer random DEKs whenever possible.
 
-**Câu 10.** HKDF có thể biến một mật khẩu yếu thành 256 bit entropy không?
+**Question 10.** Can HKDF turn a weak password into 256 bits of entropy?
 
-**Gợi ý:** Không. HKDF không tạo entropy; đầu vào vẫn có thể bị đoán theo không gian password.
+**Hint:** No. HKDF creates no entropy; input remains guessable across the password space.
 
-**Câu 11.** API KMS `GenerateDataKey` trả plaintext DEK và wrapped DEK. Có thể khẳng định DEK không rời KMS không?
+**Question 11.** A KMS `GenerateDataKey` API returns a plaintext DEK and a wrapped DEK. Can you claim the DEK never left KMS?
 
-**Gợi ý:** Không. Plaintext DEK có thể ở app memory; ứng dụng phải bảo vệ và chỉ lưu wrapped DEK.
+**Hint:** No. The plaintext DEK enters app memory; the application must protect it and store only the wrapped DEK.
 
-**Câu 12.** Một AES-GCM key được dùng để mã hóa hai thông điệp với cùng nonce. Có nguy hiểm không dù key được sinh bằng HSM?
+**Question 12.** An AES-GCM key encrypts two messages using the same nonce. Is that dangerous even if the key was generated in an HSM?
 
-**Gợi ý:** Rất nguy hiểm. Chất lượng key không sửa được nonce reuse dưới cùng key; cần dừng sử dụng, đánh giá dữ liệu và thay key.
+**Hint:** Very dangerous. Key quality cannot fix nonce reuse under the same key; stop usage, assess data, and replace the key.
 
-**Câu 13.** Sau rotation KEK v1→v2, có thể hủy v1 nếu một số backup vẫn có wrapped DEK dưới v1?
+**Question 13.** After rotating KEK v1→v2, can v1 be destroyed if some backups still hold DEKs wrapped under v1?
 
-**Gợi ý:** Chưa. Phải kiểm tra backup/DR/retention, rewrap khi phù hợp và restore test trước khi hủy.
+**Hint:** Not yet. Review backups/DR/retention, rewrap where appropriate, and run restore tests before destroying.
 
-**Câu 14.** Vì sao rewrap DEK không sửa được việc plaintext DEK đã bị lộ?
+**Question 14.** Why does rewrapping a DEK not fix a compromised plaintext DEK?
 
-**Gợi ý:** Rewrap giữ nguyên DEK. Người có DEK cũ vẫn có thể giải mã ciphertext liên quan; cân nhắc DEK mới và re-encrypt.
+**Hint:** Rewrapping preserves the same DEK. Anyone holding the old DEK can still decrypt related ciphertexts; consider a new DEK and re-encryption.
 
-**Câu 15.** Một key nằm trong HSM, non-exportable, nhưng mọi workload có `Decrypt`. Bảo mật đã đủ chưa?
+**Question 15.** A key resides in an HSM, non-exportable, yet every workload holds `Decrypt`. Is security sufficient?
 
-**Gợi ý:** Không. Có thể lạm dụng API decrypt/unwrap. Cần least privilege, IAM, object/tenant authorization và audit.
+**Hint:** No. The decrypt/unwrap API can be abused. You need least privilege, IAM, object/tenant authorization, and auditing.
 
-**Câu 16.** Bạn có nên lưu raw KEK vào key inventory để nhóm audit có thể xem độ dài 32 byte không?
+**Question 16.** Should you store raw KEKs in the key inventory so auditors can verify the 32-byte length?
 
-**Gợi ý:** Không. Inventory giữ metadata/key handle/algorithm/size/provenance, không cần export secret để kiểm tra.
+**Hint:** No. Inventory tracks metadata/key handles/algorithms/sizes/provenance; no need to export secrets to verify them.
 
-**Câu 17.** Container images được build một lần với AES key cố định rồi deploy tới 50 tenants. Rủi ro là gì?
+**Question 17.** Container images are built once with a fixed AES key and deployed to 50 tenants. What is the risk?
 
-**Gợi ý:** Các replica/tenant có thể dùng chung secret, dễ lộ qua image và khó thu hồi. Provision key theo environment/scope qua KMS.
+**Hint:** Replicas/tenants share the same secret, easily leaked via the image and hard to revoke. Provision keys per environment/scope via KMS.
 
-**Câu 18.** Một team tạo 10.000 keys không trùng nhau và kết luận CSPRNG đã được chứng minh an toàn. Đúng không?
+**Question 18.** A team generates 10,000 non-duplicate keys and concludes the CSPRNG is proven secure. True or false?
 
-**Gợi ý:** Không. Collision testing không chứng minh entropy/unpredictability; cần provider assurance, cấu hình, threat model và kiểm soát nguồn RNG.
+**Hint:** False. Collision testing does not prove entropy/unpredictability; you need provider assurance, proper configuration, threat modeling, and RNG controls.
 
-**Câu 19.** Bản backup có ciphertext + nonce + tag nhưng mất KEK/private key dùng unwrap DEK. Có thể restore không?
+**Question 19.** A backup contains ciphertext + nonce + tag, yet the KEK/private key to unwrap the DEK is lost. Can it be restored?
 
-**Gợi ý:** Có thể không. Cần đường khôi phục key material, key references/versions và DR runbook phù hợp.
+**Hint:** Potentially not. You need key-material recovery paths, key references/versions, and proper DR runbooks.
 
-**Câu 20.** Khi `KMS GenerateDataKey` bị timeout, app có nên fallback sang key = SHA256(timestamp) để tiếp tục ghi dữ liệu không?
+**Question 20.** When `KMS GenerateDataKey` times out, should the app fall back to key = SHA256(timestamp) to keep writing data?
 
-**Gợi ý:** Không. Fail closed hoặc dùng DR/failover được thiết kế; fallback yếu làm mất bảo mật.
+**Hint:** No. Fail closed or use designed DR/failover; weak fallback destroys confidentiality.
 
-**Câu 21.** Nếu kẻ tấn công lấy DEK và ciphertext năm trước, re-encrypt dữ liệu hiện tại dưới key mới có làm bản sao năm trước trở nên bí mật không?
+**Question 21.** If an attacker stole a DEK and ciphertexts last year, does re-encrypting current data under a new key make last year's copy secret again?
 
-**Gợi ý:** Không. Rotation bảo vệ tương lai và hệ thống còn kiểm soát; phải đánh giá bản sao đã lộ và nghĩa vụ thông báo.
+**Hint:** No. Rotation protects future data and controlled systems; assess leaked copies and notification duties.
 
-**Câu 22.** Khi một KMS alias đã chuyển sang version v3, inventory vẫn cần ghi gì về v1/v2?
+**Question 22.** When a KMS alias has switched to version v3, what must inventory still retain about v1/v2?
 
-**Gợi ý:** Key material/resource version, ciphertext/wrapped DEK dependencies, retention/backup và decrypt-only rights theo provider.
+**Hint:** Key material/resource versions, ciphertext/wrapped DEK dependencies, retention/backups, and decrypt-only rights per provider.
 
-**Câu 23.** Có nên dùng salt ngẫu nhiên làm “đủ entropy” cho password-based AES key không?
+**Question 23.** Should a random salt be treated as providing "enough entropy" for a password-based AES key?
 
-**Gợi ý:** Salt không nâng entropy mật khẩu. Dùng KDF chuyên dụng và kiểm soát độ mạnh password; khi có thể dùng DEK sinh CSPRNG.
+**Hint:** Salts do not raise password entropy. Use dedicated KDFs and password-strength controls; prefer CSPRNG-generated DEKs when possible.
 
-**Câu 24.** Vì sao key generation phải có owner và usage policy trước khi đưa vào production?
+**Question 24.** Why must key generation define an owner and usage policy before entering production?
 
-**Gợi ý:** Không chỉ cần khóa mạnh; phải quản lý ai dùng, dùng để làm gì, bao lâu, backup/rotation/revocation thế nào và ai chịu trách nhiệm.
+**Hint:** Strong keys alone are not enough; you must govern who uses them, for what, for how long, backup/rotation/revocation, and accountability.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-1. **Sinh key đối xứng an toàn bắt đầu từ nguồn ngẫu nhiên mật mã** (`SecureRandom`/KMS/HSM/DRBG được phê duyệt), không phải từ việc tạo một chuỗi dài hay hash timestamp/password.
-2. **Độ dài và entropy khác nhau.** AES-128/192/256 có kích thước 16/24/32 byte; key dài 32 byte từ seed dễ đoán không có bảo đảm 256-bit entropy.
-3. **Key, nonce và salt có chức năng khác nhau.** Key phải bí mật; nonce GCM phải không trùng dưới cùng key; salt hỗ trợ KDF nhưng không tự làm secret yếu trở nên mạnh.
-4. **Java JCA `KeyGenerator` kết hợp `SecureRandom`** là cách sinh AES key chuẩn ở tầng ứng dụng; yêu cầu assurance cao nên xem xét HSM/KMS và provider behavior.
-5. **KMS tạo data key không đồng nghĩa plaintext key không rời KMS.** Nếu API trả DEK plaintext, app vẫn phải bảo vệ memory, logs và quyền dùng khóa.
-6. **Envelope encryption tách DEK và KEK**, giúp quản lý key scope, quyền và rotation; lưu wrapped DEK + ciphertext + metadata, không lưu raw DEK.
-7. **HKDF dùng để dẫn xuất khóa từ secret đủ mạnh**, có domain separation; password cần password KDF chuyên biệt, không dùng SHA-256 trực tiếp.
-8. **Key generation phải nối với toàn bộ vòng đời khóa**: owner, inventory, policy, storage, distribution, use limits, rotation, rewrap/re-encrypt, revocation, audit, backup/DR và hủy.
-9. **Nonce reuse, lộ key hoặc RNG lỗi không được giải quyết bằng logging.** Cần containment, sửa nguyên nhân, tạo key mới và đánh giá dữ liệu bị ảnh hưởng.
-10. **Một hệ thống an toàn không chỉ sinh được khóa mạnh mà còn kiểm soát được ai, khi nào, ở đâu và vì sao khóa được sử dụng**.
+1. **Secure symmetric key generation starts with a cryptographic random source** (`SecureRandom`/approved KMS/HSM/DRBG), not creating long strings or hashing timestamps/passwords.
+2. **Length and entropy are distinct.** AES-128/192/256 keys are 16/24/32 bytes; 32 bytes from a predictable seed lack a 256-bit entropy guarantee.
+3. **Keys, nonces, and salts serve different roles.** Keys must stay secret; GCM nonces must never repeat under the same key; salts support KDFs without strengthening weak secrets.
+4. **Java JCA `KeyGenerator` paired with `SecureRandom`** is the standard application-layer way to generate AES keys; high-assurance needs should consider HSMs/KMSs and provider behavior.
+5. **KMS generating data keys does not mean plaintext keys never leave KMS.** If the API returns a plaintext DEK, the app must protect memory, logs, and key-usage permissions.
+6. **Envelope encryption separates DEKs and KEKs**, aiding key scope, permissions, and rotation; store wrapped DEK + ciphertext + metadata, never raw DEKs.
+7. **HKDF derives keys from sufficiently strong secrets** with domain separation; passwords require dedicated password KDFs, never direct SHA-256.
+8. **Key generation must connect to the full key lifecycle**: owner, inventory, policy, storage, distribution, usage limits, rotation, rewrap/re-encrypt, revocation, audit, backup/DR, and destruction.
+9. **Nonce reuse, key leaks, or RNG failures are not solved by logging.** Execute containment, fix the root cause, generate new keys, and assess affected data.
+10. **A secure system not only generates strong keys, but controls who, when, where, and why keys are used**.
 
-### Tài liệu tham khảo
+### References
 
-- **FIPS 197 — Advanced Encryption Standard (AES):** AES-128/192/256 và cấu trúc thuật toán.
-- **NIST SP 800-90A — Recommendation for Random Number Generation Using Deterministic Random Bit Generators:** DRBG và các thiết kế sinh số giả ngẫu nhiên mật mã.
-- **NIST SP 800-90B — Entropy Sources Used for Random Bit Generation:** yêu cầu và đánh giá nguồn entropy.
-- **NIST SP 800-133 — Recommendation for Cryptographic Key Generation:** nguyên tắc sinh key material mật mã.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key usage, cryptoperiod, lifecycle và quản trị khóa.
-- **NIST SP 800-38D — Galois/Counter Mode (GCM):** yêu cầu IV/nonce, tag và các giới hạn an toàn khi sử dụng GCM.
-- **RFC 5869 — HKDF:** key extraction/expansion và domain separation.
-- **RFC 3394 / RFC 5649 — AES Key Wrap và AES Key Wrap with Padding:** bảo vệ DEK bằng KEK theo profile.
-- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** KEM/KDF/AEAD và chuyển keying material theo cơ chế được chuẩn hóa.
-- **OWASP Key Management Cheat Sheet:** sinh, lưu trữ, sử dụng, phân phối, rotation, backup và destroy key.
-- **OWASP Cryptographic Storage Cheat Sheet:** chọn phương thức mã hóa, DEK/KEK và bảo vệ dữ liệu.
-- **Java Platform SE JCA/JCE Reference Guides:** `SecureRandom`, `KeyGenerator`, `SecretKey`, `Cipher` và `GCMParameterSpec`.
-- **Tài liệu chính thức của KMS/HSM provider được sử dụng:** API tạo/bọc khóa, key version semantics, non-exportability, grants, rotation, audit và DR.
+- **FIPS 197 — Advanced Encryption Standard (AES):** AES-128/192/256 and algorithm structure.
+- **NIST SP 800-90A — Recommendation for Random Number Generation Using Deterministic Random Bit Generators:** DRBGs and cryptographic pseudorandom generation designs.
+- **NIST SP 800-90B — Entropy Sources Used for Random Bit Generation:** entropy source requirements and evaluation.
+- **NIST SP 800-133 — Recommendation for Cryptographic Key Generation:** principles for cryptographic key-material generation.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key usage, cryptoperiod, lifecycle, and key governance.
+- **NIST SP 800-38D — Galois/Counter Mode (GCM):** IV/nonce, tag requirements, and safe usage limits for GCM.
+- **RFC 5869 — HKDF:** key extraction/expansion and domain separation.
+- **RFC 3394 / RFC 5649 — AES Key Wrap and AES Key Wrap with Padding:** protecting DEKs with KEKs per profile.
+- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** KEM/KDF/AEAD and standardized keying material transfer.
+- **OWASP Key Management Cheat Sheet:** generation, storage, usage, distribution, rotation, backup, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet:** cipher selection, DEK/KEK, and data protection.
+- **Java Platform SE JCA/JCE Reference Guides:** `SecureRandom`, `KeyGenerator`, `SecretKey`, `Cipher`, and `GCMParameterSpec`.
+- **Official documentation of the KMS/HSM provider in use:** key creation/wrapping APIs, key version semantics, non-exportability, grants, rotation, auditing, and DR.
 
-**Lưu ý:** các key ID, tên dịch vụ, dữ liệu, ngày tháng, code Java và pseudocode là ví dụ học tập. Khi triển khai thật phải điều chỉnh theo **data classification, compliance requirements, provider/JDK, threat model và chính sách key management**. Phần QA chuyên môn, kiểm thử sản phẩm cụ thể và rà soát trùng lặp được thực hiện ở giai đoạn tiếp theo.
+**Note:** Key IDs, service names, data values, dates, Java code, and pseudocode are educational examples. Real deployments must adapt to **data classification, compliance requirements, provider/JDK, threat model, and key management policy**. Specialized QA, product-specific testing, and deduplication reviews occur in subsequent stages.

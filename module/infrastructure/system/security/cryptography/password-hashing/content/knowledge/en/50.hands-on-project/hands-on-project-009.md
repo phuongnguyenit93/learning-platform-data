@@ -1,60 +1,60 @@
-# Dự án thực hành: Benchmark và kiểm thử password KDF
+# Hands-On Project: Benchmarking and Testing Password KDFs
 
-## 1. Mục tiêu dự án
+## 1. Project Objective
 
-Trong dự án này, bạn xây dựng một phòng lab cho dịch vụ xác thực. Lab phải lưu password verifier an toàn, xác minh password, nhận biết verifier cần nâng cấp, đo hiệu năng của các password KDF và kiểm thử những lỗi có thể làm lộ credential hoặc khiến login mất khả năng phục vụ.
+In this project, you will build a lab for an authentication service. The lab must store password verifiers safely, verify passwords, detect verifiers needing upgrades, measure the performance of password KDFs, and test defects that could leak credentials or render login unavailable.
 
-Bạn sẽ dùng **Argon2id** làm đường lưu password chính trong ứng dụng mẫu. Bạn cũng tạo benchmark adapter cho **bcrypt, scrypt và PBKDF2** để hiểu sự khác nhau về chi phí CPU/RAM. Các phép đo chỉ có ý nghĩa với đúng máy, runtime, thư viện và profile đã chọn; không dùng kết quả của lab để suy ra một cost chung cho production.
+You will use **Argon2id** as the primary password storage path in the sample application. You will also build benchmark adapters for **bcrypt, scrypt, and PBKDF2** to understand differences in CPU/RAM costs. Measurements are meaningful only for the exact machine, runtime, libraries, and chosen profile; never extrapolate lab results into a universal production cost.
 
-Bài **“Benchmark và kiểm thử”** thuộc chương **Thực hành tổng hợp** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module hướng dẫn cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, sử dụng salt, điều chỉnh work factor, nâng cấp verifier và bảo vệ luồng login.
+The **"Benchmarking and Testing"** project belongs to the **Integrated Hands-On** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module teaches how to store and verify passwords safely against offline guessing threats, distinguish password hashing from general-purpose encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2, use salts, tune work factors, upgrade verifiers, and protect the login flow.
 
-### Kết quả cần nộp
+### Deliverables Required
 
-Hoàn thành dự án khi bạn có:
+The project is complete when you have:
 
-1. Một service nhỏ tạo và xác minh password verifier bằng Argon2id;
-2. Test chứng minh password đúng/sai, salt độc lập và verifier malformed được xử lý an toàn;
-3. Luồng rehash sau khi xác minh thành công, có bảo vệ cập nhật đồng thời;
-4. Benchmark harness đo hash và verify riêng cho bốn KDF;
-5. Báo cáo p50/p95/p99, throughput, CPU/RAM và cấu hình môi trường;
-6. Test cho parser bounds, rate limit, concurrency, queue và log redaction;
-7. Kết luận có căn cứ về profile được duyệt, giới hạn vận hành và phần còn thiếu.
+1. A small service creating and verifying Argon2id password verifiers;
+2. Tests proving correct/wrong passwords, independent salts, and safe handling of malformed verifiers;
+3. A rehash flow after successful verification with concurrency update protection;
+4. A benchmark harness measuring hash generation and verification separately for all four KDFs;
+5. A report covering p50/p95/p99, throughput, CPU/RAM, and environment configuration;
+6. Tests for parser bounds, rate limiting, concurrency, queues, and log redaction;
+7. Justified conclusions regarding the approved profile, operational limits, and remaining gaps.
 
-## 2. Bài toán và threat model
+## 2. Problem Statement and Threat Model
 
-Ứng dụng có endpoint login công khai. Khi người dùng đăng ký hoặc đổi password, server tạo verifier và lưu vào credential database. Khi login, server đọc verifier và chạy KDF để kiểm tra password candidate.
+The application exposes a public login endpoint. When users register or change passwords, the server creates a verifier and stores it in the credential database. On login, the server reads the verifier and executes the KDF to check the candidate password.
 
-Các rủi ro cần xử lý:
+Risks to mitigate:
 
-- Database dump làm attacker có thể dò đoán password ngoại tuyến;
-- Hash nhanh hoặc cost quá thấp khiến mỗi candidate rẻ;
-- Salt dùng chung làm lộ cấu trúc và cho phép precomputation;
-- Pepper bị lưu cùng database hoặc bị ghi vào log;
-- Verifier bị sửa parameters để ép server cấp phát CPU/RAM quá lớn;
-- Login không có rate limit/concurrency cap làm KDF worker bị bão hòa;
-- Rehash race ghi đè password vừa được reset;
-- Password, verifier hoặc token lọt vào logs, traces hay test artifacts.
+- Database dumps enable offline password guessing by attackers;
+- Fast hashes or overly low costs make each candidate guess cheap;
+- Shared salts expose patterns and permit precomputation;
+- Peppers stored alongside the database or written to logs;
+- Tampered verifier parameters forcing the server to allocate excessive CPU/RAM;
+- Logins lacking rate limits/concurrency caps saturating KDF workers;
+- Rehash races overwriting newly reset passwords;
+- Passwords, verifiers, or tokens leaking into logs, traces, or test artifacts.
 
-Phạm vi lab dùng account/password tổng hợp. Không import database, verifier, token hoặc credential production. Không chạy load test gây quá tải trên production hay hệ thống bên ngoài phạm vi được phép.
+Lab scope uses synthetic accounts and passwords. Do not import production databases, verifiers, tokens, or credentials. Do not run load tests that overload production or unauthorized external systems.
 
-## 3. Phân biệt password hashing và encryption
+## 3. Distinguishing Password Hashing and Encryption
 
-Password verifier là kết quả một chiều từ password KDF. Server xác minh bằng cách chạy thuật toán với password candidate và metadata của verifier. Ứng dụng không cần khôi phục password gốc.
+A password verifier is the one-way output of a password KDF. The server verifies by running the algorithm on the candidate password and verifier metadata. The application never needs to recover the original password.
 
-Encryption có thể đảo ngược khi có key. Nó phù hợp với secret mà ứng dụng cần đọc lại, ví dụ một số loại MFA seed hoặc service credential. Encryption at rest bảo vệ storage media và backup, nhưng không thay thế password KDF.
+Encryption is reversible with a key. It fits secrets the application must read back, such as certain MFA seeds or service credentials. Encryption at rest protects storage media and backups, yet does not replace a password KDF.
 
-| Dữ liệu | Cách xử lý trong lab |
+| Data | Handling in the lab |
 | --- | --- |
-| Password người dùng | Chỉ tồn tại trong bộ nhớ trong thời gian cần thiết; không lưu/log |
-| Password verifier | Lưu encoded string do thư viện KDF tạo |
-| Salt | Sinh ngẫu nhiên riêng cho từng verifier; lưu trong encoded verifier |
-| Pepper | Tùy chọn; nếu dùng phải lấy từ secret manager/KMS, không đặt trong database |
-| Benchmark fixture | Dùng password giả và verifier tổng hợp |
-| KMS key material | Không đưa vào source, report, test output hoặc log |
+| User password | Exists in memory only as long as necessary; never stored/logged |
+| Password verifier | Stored as an encoded string generated by the KDF library |
+| Salt | Generated randomly and uniquely per verifier; stored in encoded verifier |
+| Pepper | Optional; if used, fetched from secret manager/KMS, never placed in DB |
+| Benchmark fixtures | Use dummy passwords and synthetic verifiers |
+| KMS key material | Never placed in source code, reports, test output, or logs |
 
-## 4. Sơ đồ project và công cụ
+## 4. Project Layout and Tooling
 
-Tổ chức lab thành các phần độc lập để benchmark không vô tình trở thành đường code production.
+Organize the lab into independent parts so benchmarks never accidentally become production code paths.
 
 ```text
 password-kdf-lab/
@@ -79,29 +79,29 @@ password-kdf-lab/
     environment.txt
 ```
 
-Vai trò:
+Roles:
 
-- `profiles.py` định nghĩa profile đã được duyệt và bounds;
-- `passwords.py` chứa service Argon2id;
-- `adapters.py` chứa các adapter benchmark cho bốn KDF;
-- `benchmark.py` đo latency/throughput;
-- `admission.py` minh họa concurrency/queue limits;
-- `tests/` kiểm thử correctness và security behavior;
-- `reports/` lưu report đã loại bỏ secret.
+- `profiles.py` defines approved profiles and bounds;
+- `passwords.py` contains the Argon2id service;
+- `adapters.py` holds benchmark adapters for the four KDFs;
+- `benchmark.py` measures latency/throughput;
+- `admission.py` illustrates concurrency/queue limits;
+- `tests/` verifies correctness and security behavior;
+- `reports/` stores sanitized reports stripped of secrets.
 
-### 4.1. Môi trường
+### 4.1. Environment
 
-Chuẩn bị:
+Prepare:
 
-- Python 3.11 trở lên;
-- Virtual environment riêng;
+- Python 3.11 or newer;
+- Dedicated virtual environment;
 - `argon2-cffi`;
 - `bcrypt`;
 - `pytest`;
-- Một máy hoặc container staging có resource limit rõ ràng;
-- Công cụ quan sát CPU/RSS/container memory phù hợp với hệ điều hành.
+- A staging machine or container with explicit resource limits;
+- OS-appropriate tools for observing CPU/RSS/container memory.
 
-Ví dụ dependency list:
+Example dependency list:
 
 ```text
 argon2-cffi
@@ -109,9 +109,9 @@ bcrypt
 pytest
 ```
 
-Pin phiên bản package bằng lockfile trong project thực tế. Ghi Python version, OS, CPU model, RAM, container limit, library versions và commit ID trong benchmark report.
+Pin package versions with a lockfile in real projects. Document Python version, OS, CPU model, RAM, container limits, library versions, and commit ID in the benchmark report.
 
-Các lệnh khởi tạo môi trường tham khảo:
+Reference environment setup commands:
 
 ```powershell
 python -m venv .venv
@@ -120,32 +120,32 @@ python -m pip install argon2-cffi bcrypt pytest
 python -m pytest -q
 ```
 
-Trên macOS/Linux, kích hoạt bằng `source .venv/bin/activate`. Trong CI, cài dependency từ lockfile đã review thay vì resolve package mới mỗi lần chạy.
+On macOS/Linux, activate via `source .venv/bin/activate`. In CI, install dependencies from a reviewed lockfile rather than resolving fresh packages on every run.
 
-## 5. Chọn profile và tách policy khỏi code
+## 5. Selecting Profiles and Separating Policy from Code
 
-Không nhúng tham số KDF tùy tiện trong nhiều module. Ứng dụng phải nhận profile từ cấu hình đã được duyệt, còn test fixture có profile riêng, chi phí thấp chỉ để test nhanh.
+Do not hard-code arbitrary KDF parameters across multiple modules. Applications must load profiles from approved configuration, while test fixtures keep a separate low-cost profile solely for fast tests.
 
-### 5.1. Profile Argon2id
+### 5.1. Argon2id Profile
 
-Profile cần ghi tối thiểu:
+Minimum fields to record for a profile:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| profile_id/version | Nhận diện chính xác cấu hình |
-| algorithm | Argon2id |
-| library/version | Thư viện và phiên bản đã kiểm tra |
-| time_cost | Số pass/iteration |
-| memory_cost | Bộ nhớ, đơn vị theo API thư viện |
-| parallelism | Số lane/parallelism |
-| salt_len | Độ dài salt |
-| hash_len | Độ dài kết quả |
-| approved_at/owner | Người duyệt và thời điểm |
-| bounds | Min/max parser được phép nhận |
+| `profile_id/version` | Uniquely identifies the configuration |
+| `algorithm` | Argon2id |
+| `library/version` | Verified library and version |
+| `time_cost` | Number of passes/iterations |
+| `memory_cost` | Memory, in units expected by the library API |
+| `parallelism` | Lane/parallelism count |
+| `salt_len` | Salt length |
+| `hash_len` | Output length |
+| `approved_at/owner` | Approver and timestamp |
+| `bounds` | Min/max accepted by parser |
 
-Giá trị production phải lấy từ password storage standard và benchmark trên hạ tầng thật. Không copy một con số trong bài lab làm production recommendation.
+Production values must come from password storage standards and real infrastructure benchmarks. Never copy a number from a lab guide as a production recommendation.
 
-### 5.2. Khai báo profile bằng dataclass
+### 5.2. Declaring Profiles with Dataclass
 
 ```python
 from dataclasses import dataclass
@@ -176,11 +176,11 @@ def validate_profile(profile: Argon2Profile, policy) -> None:
         raise ValueError("hash length out of bounds")
 ```
 
-`policy` ở đây là policy object được nạp từ nguồn cấu hình tin cậy. Trong production, validate cả kiểu dữ liệu, overflow, profile version, output length và combination của parameters. Test fixture có thể dùng giá trị nhỏ, nhưng phải đánh dấu rõ là test-only.
+`policy` here is a policy object loaded from a trusted config source. In production, also validate data types, overflows, profile versions, output lengths, and parameter combinations. Test fixtures can use small values, provided they are clearly marked test-only.
 
-## 6. Xây dựng PasswordService với Argon2id
+## 6. Building PasswordService with Argon2id
 
-Dùng API cấp cao của `argon2-cffi` để thư viện tự sinh salt, tạo encoded verifier và xác minh password. Không tự ghép salt/hash thành format riêng cho password storage.
+Use `argon2-cffi`'s high-level API so the library generates salts, builds encoded verifiers, and verifies passwords. Do not manually concatenate salts/hashes into a custom format for password storage.
 
 ```python
 from argon2 import PasswordHasher
@@ -227,19 +227,19 @@ class PasswordService:
         return self._hasher.check_needs_rehash(encoded_verifier)
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `PasswordHasher.hash` sinh salt ngẫu nhiên và trả encoded verifier;
-- `verify` nhận encoded verifier trước, password candidate sau;
-- `check_needs_rehash` kiểm tra verifier có khác profile hiện tại không;
-- `Type.ID` chọn Argon2id;
-- Library xử lý format và phép xác minh; không tự viết phép so sánh digest.
+- `PasswordHasher.hash` generates a random salt and returns an encoded verifier;
+- `verify` takes the encoded verifier first, candidate password second;
+- `check_needs_rehash` checks whether the verifier differs from the current profile;
+- `Type.ID` selects Argon2id;
+- The library handles formatting and verification; never write manual digest comparisons.
 
-Production cần bổ sung input length/encoding policy, account policy, rate limit, admission control, exception classification, pepper integration nếu dùng, audit event và session handling.
+Production systems must add input length/encoding policies, account policies, rate limiting, admission control, exception classification, pepper integration if used, audit events, and session handling.
 
-## 7. Test fixture chi phí thấp
+## 7. Low-Cost Test Fixtures
 
-Unit test cần chạy nhanh và ổn định. Tạo một hasher riêng với parameters thấp chỉ dùng trong test. Không import test profile vào production config và không dùng nó để tạo verifier cho người dùng thật.
+Unit tests must run fast and deterministically. Create a separate hasher with low parameters strictly for tests. Never import the test profile into production config or use it to generate verifiers for real users.
 
 ```python
 import pytest
@@ -259,11 +259,11 @@ def test_hasher():
     )
 ```
 
-Giá trị trên chỉ để test behavior, không phải cấu hình bảo mật. Benchmark phải dùng profile đã được duyệt riêng; test fixture không được dùng để kết luận hiệu năng production.
+The values above are strictly for behavioral testing, not a secure configuration. Benchmarks must use a separately approved profile; test fixtures must never be used to draw production performance conclusions.
 
-## 8. Kiểm thử correctness và salt
+## 8. Testing Correctness and Salting
 
-### 8.1. Password đúng và sai
+### 8.1. Correct and Wrong Passwords
 
 ```python
 def test_password_verification(test_hasher):
@@ -274,11 +274,11 @@ def test_password_verification(test_hasher):
     assert not service.verify(encoded, "Wrong-Lab-Password")
 ```
 
-### 8.2. Plaintext không được lưu
+### 8.2. Plaintext Must Never Be Stored
 
-Test phải xác nhận store chỉ nhận encoded verifier. Không serialize password object hoặc request body vào database fixture.
+Tests must confirm the store receives only encoded verifiers. Never serialize password objects or request bodies into database fixtures.
 
-### 8.3. Salt độc lập
+### 8.3. Independent Salts
 
 ```python
 def test_same_password_gets_distinct_salts(test_hasher):
@@ -295,9 +295,9 @@ def test_same_password_gets_distinct_salts(test_hasher):
     assert test_hasher.verify(second, password)
 ```
 
-So sánh phần salt trong PHC string giúp test đúng thuộc tính cần kiểm tra. So sánh toàn bộ verifier cũng có thể cho thấy hai kết quả khác nhau, nhưng không nói rõ trường salt nào đã thay đổi.
+Comparing the salt segment inside the PHC string tests the exact property required. Comparing entire verifiers also reveals two different outputs, though it does not prove specifically which field changed.
 
-### 8.4. Malformed verifier
+### 8.4. Malformed Verifiers
 
 ```python
 def test_malformed_verifier_is_rejected(test_hasher):
@@ -305,13 +305,13 @@ def test_malformed_verifier_is_rejected(test_hasher):
     assert not service.verify("not-a-phc-verifier", "Synthetic-Password")
 ```
 
-Trong production, parser còn cần giới hạn độ dài verifier và parameters trước khi chạy KDF. Test này chỉ kiểm tra behavior cơ bản của API.
+In production, the parser must also bound verifier length and parameters before running the KDF. This test checks only basic API behavior.
 
-## 9. Kiểm thử rehash và migration
+## 9. Testing Rehashing and Migration
 
-Khi profile hiện tại thay đổi, ứng dụng có thể nâng verifier sau khi password cũ đã MATCH. Không cần giải mã verifier hoặc biết plaintext trước khi người dùng đăng nhập.
+When the current profile changes, the application can upgrade a verifier once the old password MATCHes. There is no need to decrypt the verifier or know plaintext before the user logs in.
 
-### 9.1. Rehash test
+### 9.1. Rehash Test
 
 ```python
 def test_old_profile_needs_rehash():
@@ -328,21 +328,21 @@ def test_old_profile_needs_rehash():
     assert current_hasher.check_needs_rehash(encoded_old)
 ```
 
-Các parameters ở đây chỉ tạo khác biệt giữa hai test profile. Không dùng chúng để đề xuất cost production.
+Parameters here merely create a difference between two test profiles. Never use them to propose production costs.
 
-### 9.2. Luồng rehash an toàn
+### 9.2. Safe Rehash Flow
 
-1. Đọc credential record và version hiện tại;
-2. Parse/validate verifier;
-3. Verify password candidate;
-4. Nếu mismatch, từ chối và không rehash;
-5. Nếu match và cần upgrade, hash password bằng current profile;
-6. Cập nhật bằng compare-and-swap theo credential version;
-7. Nếu có conflict, reload record và xác minh candidate với verifier mới nhất;
-8. Không ghi đè password reset/change vừa xảy ra;
-9. Ghi event rehash_committed, rehash_conflict hoặc rehash_deferred, không ghi secret.
+1. Read the credential record and current version;
+2. Parse/validate the verifier;
+3. Verify the candidate password;
+4. On mismatch, reject without rehashing;
+5. On match when upgrade is needed, hash the password with the current profile;
+6. Update via compare-and-swap on credential version;
+7. On conflict, reload the record and verify the candidate against the newest verifier;
+8. Never overwrite a just-completed password reset/change;
+9. Log `rehash_committed`, `rehash_conflict`, or `rehash_deferred` events without secrets.
 
-### 9.3. Pseudocode CAS
+### 9.3. CAS Pseudocode
 
 ```python
 record = store.load(user_id)
@@ -364,26 +364,26 @@ if password_service.needs_rehash(record.verifier):
 return issue_session_with_credential_version(store.current_version(user_id))
 ```
 
-Đây là pseudocode, không phải implementation store hoàn chỉnh. Session nên gắn với credential version/session epoch hoặc cơ chế tương đương để password reset có thể revoke session cũ.
+This is pseudocode, not a complete store implementation. Sessions should bind to `credential_version`/`session_epoch` or an equivalent mechanism so password resets can revoke old sessions.
 
-## 10. Xây dựng benchmark adapter cho bốn KDF
+## 10. Building Benchmark Adapters for All Four KDFs
 
-Mục tiêu là đo riêng thao tác tạo verifier và verify. Dùng cùng password tổng hợp, nhưng mỗi lần tạo verifier phải dùng salt ngẫu nhiên mới.
+The goal is measuring verifier creation and verification independently. Use the same synthetic password, while generating a fresh random salt on every verifier creation.
 
-### 10.1. Quy tắc benchmark
+### 10.1. Benchmark Rules
 
-- Chỉ benchmark profile được security owner phê duyệt;
-- Không giảm cost để thắng benchmark;
-- Không so sánh trực tiếp số cost giữa các thuật toán;
-- Đo hash và verify riêng;
-- Đo cả một login path trong benchmark service-level;
-- Dùng cùng phần cứng/runtime và ghi rõ môi trường;
-- Warm-up trước khi lấy mẫu;
-- Lặp lại nhiều batch và báo p50/p95/p99;
-- Đo concurrency, throughput, queue và peak memory riêng;
-- Không benchmark trên production.
+- Benchmark only profiles approved by the security owner;
+- Never lower costs to win a benchmark;
+- Never compare raw cost numbers directly across different algorithms;
+- Measure hash generation and verification separately;
+- Also measure a full login path in service-level benchmarks;
+- Use identical hardware/runtime and record the environment explicitly;
+- Warm up before sampling;
+- Repeat across multiple batches and report p50/p95/p99;
+- Measure concurrency, throughput, queuing, and peak memory separately;
+- Never benchmark on production.
 
-### 10.2. Adapter Argon2id
+### 10.2. Argon2id Adapter
 
 ```python
 from argon2 import PasswordHasher
@@ -405,7 +405,7 @@ def argon2_adapter(profile):
     }
 ```
 
-### 10.3. Adapter bcrypt
+### 10.3. bcrypt Adapter
 
 ```python
 import bcrypt
@@ -428,9 +428,9 @@ def bcrypt_adapter(cost):
     return {"hash": make_hash, "verify": verify}
 ```
 
-bcrypt có giới hạn input truyền thống 72 byte. Hành vi với input dài có thể khác theo phiên bản thư viện (reject hoặc legacy truncation). Adapter lab chủ động reject để tránh benchmark vô tình đo hai password khác nhau theo semantics. Không tự thêm pre-hash để vượt giới hạn nếu chưa có thiết kế migration tương thích.
+bcrypt has a traditional 72-byte input limit. Long-input behavior varies across library versions (rejection vs. legacy truncation). The lab adapter actively rejects oversized inputs so benchmarks do not accidentally measure two passwords with different truncation semantics. Do not add ad-hoc pre-hashing to bypass the limit without a compatible migration design.
 
-### 10.4. Adapter scrypt
+### 10.4. scrypt Adapter
 
 ```python
 import hashlib
@@ -471,9 +471,9 @@ def scrypt_adapter(n, r, p, maxmem_bytes):
     return {"hash": make_hash, "verify": verify}
 ```
 
-Ước lượng bộ nhớ cơ bản của scrypt thường tỷ lệ với `128 × N × r` byte, chưa tính overhead và implementation. Chọn `maxmem` đủ theo profile được duyệt; không nhận N/r/p từ request client.
+scrypt's base memory estimate is typically proportional to `128 × N × r` bytes, excluding overhead and implementation details. Pick `maxmem` sufficient for the approved profile; never accept `N/r/p` from client requests.
 
-### 10.5. Adapter PBKDF2
+### 10.5. PBKDF2 Adapter
 
 ```python
 import hashlib
@@ -510,13 +510,13 @@ def pbkdf2_adapter(iterations, digest_name="sha256"):
     return {"hash": make_hash, "verify": verify}
 ```
 
-Trong ứng dụng thật, dùng format self-describing/chuẩn được thư viện hỗ trợ và lưu PRF, iterations, salt, output length. Adapter này là fixture benchmark, không phải format lưu credential production.
+In a real application, use a library-supported self-describing/standard format and store PRF, iterations, salt, and output length. This adapter is a benchmark fixture, not a production credential storage format.
 
-## 11. Benchmark harness và thống kê
+## 11. Benchmark Harness and Statistics
 
-Dùng monotonic clock để đo thời gian. Không in password, salt hoặc verifier vào console.
+Use a monotonic clock to measure elapsed time. Never print passwords, salts, or verifiers to the console.
 
-### 11.1. Đo một thao tác
+### 11.1. Measuring a Single Operation
 
 ```python
 import math
@@ -554,9 +554,9 @@ def measure(operation, warmup, iterations):
     }
 ```
 
-Đây là cách tính quantile nearest-rank đơn giản. Report phải ghi phương pháp percentile. p99 từ sample nhỏ rất nhiễu; cần đủ nhiều mẫu, nhiều batch và confidence interval hoặc phương pháp thống kê phù hợp trước khi dùng làm quyết định capacity.
+This is a simple nearest-rank quantile calculation. The report must state the percentile method. p99 from small sample sizes is noisy; gather enough samples, run multiple batches, and use confidence intervals or appropriate statistical methods before making capacity decisions.
 
-### 11.2. Benchmark hash và verify riêng
+### 11.2. Benchmarking Hash Generation and Verification Separately
 
 ```python
 from argon2.exceptions import VerifyMismatchError
@@ -603,49 +603,49 @@ def benchmark_adapter(adapter, synthetic_password, warmup, iterations):
     }
 ```
 
-Để đo mismatch, tạo một operation riêng xác minh password sai và xác nhận kết quả là mismatch. Không gộp match/mismatch vào một mẫu nếu không báo tỷ lệ của từng loại. Với Argon2id, API high-level ném exception khi mismatch; adapter benchmark cần bắt đúng exception và trả kết quả boolean để phép đo không bị dừng.
+To measure mismatches, create a separate operation verifying a wrong password and confirm it returns mismatch. Never mix match and mismatch into one sample without reporting each ratio. With Argon2id, the high-level API raises an exception on mismatch; the benchmark adapter must catch the exact exception and return a boolean so measurements do not abort.
 
-### 11.3. Quy trình benchmark công bằng
+### 11.3. Fair Benchmarking Protocol
 
-1. Xác nhận profile nằm trong allowlist;
-2. Ghi CPU, RAM, OS, Python, package versions và container limits;
-3. Đóng các workload không liên quan hoặc ghi rõ tải nền;
-4. Warm-up;
-5. Chạy từng adapter theo thứ tự được xáo trộn giữa các batch;
-6. Lặp lại nhiều batch;
-7. Đo hash, verify match và verify mismatch riêng;
-8. Đo concurrency và sustained load trong bài riêng;
-9. Thu CPU, RSS/peak memory, queue, errors và throughput;
-10. Lưu raw samples hoặc aggregate phù hợp mà không chứa secret.
+1. Confirm profiles are in the allowlist;
+2. Record CPU, RAM, OS, Python, package versions, and container limits;
+3. Shut down unrelated workloads or document background load;
+4. Warm up;
+5. Run each adapter in randomized order across batches;
+6. Repeat over multiple batches;
+7. Measure hash, verify match, and verify mismatch separately;
+8. Measure concurrency and sustained load in separate runs;
+9. Collect CPU, RSS/peak memory, queuing, errors, and throughput;
+10. Store raw samples or appropriate aggregates without secrets.
 
-Không chạy lần lượt toàn bộ Argon2id rồi toàn bộ bcrypt nếu nhiệt độ CPU, turbo hoặc cloud CPU credit có thể thay đổi theo thời gian. Interleave batch giúp giảm bias thứ tự.
+Do not run all Argon2id tests sequentially followed by all bcrypt tests if CPU thermals, turbo boost, or cloud CPU credits drift over time. Interleaving batches reduces order bias.
 
-## 12. So sánh kết quả đúng cách
+## 12. Comparing Results Properly
 
-Không kết luận Argon2id nhanh/chậm hơn bcrypt chỉ từ một phép đo trên máy cá nhân. Mỗi thuật toán có tham số và mục tiêu tài nguyên khác nhau.
+Do not conclude Argon2id is faster/slower than bcrypt from a single run on a personal laptop. Each algorithm has distinct parameters and resource targets.
 
-| KDF | Tham số phải ghi | Tài nguyên thường cần quan sát |
+| KDF | Parameters to record | Resources typically monitored |
 | --- | --- | --- |
 | Argon2id | version, memory, time, parallelism, output length | RAM, memory bandwidth, CPU, p95/p99 |
 | bcrypt | prefix/version, cost, input byte semantics | CPU, throughput, p95/p99 |
 | scrypt | N, r, p, maxmem, output length | RAM, CPU, worker concurrency |
 | PBKDF2 | PRF, iterations, output length | CPU time, throughput, p95/p99 |
 
-So sánh profile đã được duyệt theo yêu cầu security và SLO. Nếu profile A có latency thấp hơn nhưng nằm dưới security floor thì không phải lựa chọn hợp lệ.
+Compare approved profiles against security requirements and SLOs. If Profile A has lower latency yet falls below the security floor, it is not a valid choice.
 
-## 13. Đo concurrency và capacity
+## 13. Measuring Concurrency and Capacity
 
-Benchmark tuần tự chỉ cho biết chi phí của một phép tính trong điều kiện hiện tại. Production thường có nhiều login đồng thời.
+Sequential benchmarks reveal only the cost of a single computation under idle conditions. Production typically sees many concurrent logins.
 
-### 13.1. Các mức tải
+### 13.1. Load Levels
 
-- **Single operation:** một verify tại một thời điểm;
-- **Concurrent burst:** nhiều verify cùng bắt đầu;
-- **Sustained load:** tải duy trì đủ lâu để thấy thermal/throttling và memory pressure;
-- **Mixed workload:** login mới, legacy verify, mismatch, dummy verify và rehash;
-- **Overload boundary:** xác định điểm queue bắt đầu tăng và SLO bắt đầu vi phạm.
+- **Single operation:** one verification at a time;
+- **Concurrent burst:** many verifications starting simultaneously;
+- **Sustained load:** load held long enough to expose thermal throttling and memory pressure;
+- **Mixed workload:** new logins, legacy verifications, mismatches, dummy verifications, and rehashes;
+- **Overload boundary:** find where queues start growing and SLOs begin violating.
 
-### 13.2. Memory concurrency estimate
+### 13.2. Memory Concurrency Estimate
 
 \[
 \text{max concurrent} \leq
@@ -655,9 +655,9 @@ Benchmark tuần tự chỉ cho biết chi phí của một phép tính trong đ
 \right\rfloor
 \]
 
-Đây chỉ là upper bound theo RAM. Giới hạn thực tế còn phải thỏa CPU, latency, KMS, database pool và fairness. Dùng peak memory đo từ process/container, không coi `tracemalloc` là số đo đầy đủ cho native allocation.
+This is purely a RAM upper bound. Practical limits must also respect CPU, latency, KMS, database pools, and fairness. Use peak memory measured at the process/container level; do not treat `tracemalloc` as a complete measurement of native allocations.
 
-Ví dụ giới hạn số phép verify đồng thời trong một process:
+Example capping concurrent verifications within one process:
 
 ```python
 from threading import BoundedSemaphore
@@ -678,131 +678,131 @@ class KdfAdmission:
             self._slots.release()
 ```
 
-Đây là lớp giới hạn concurrency đơn giản, không thay thế queue/rate limiter phân tán. Nếu cần queue, dùng queue có max size, deadline và worker pool riêng; khi đầy phải reject sớm. Trong hệ thống đa instance, local semaphore cần đi cùng global/tenant admission budget.
+This is a simple concurrency limiter, not a replacement for distributed queues/rate limiters. If queuing is required, use a queue with a max size, deadline, and dedicated worker pool; reject early when full. In multi-instance systems, local semaphores must pair with global/tenant admission budgets.
 
-### 13.3. Queue và admission
+### 13.3. Queuing and Admission
 
-KDF phải chạy trong worker pool có concurrency cap và queue bounded. Khi queue đầy, từ chối/challenge theo policy trước khi cấp thêm slot. Không cho phép client điều khiển algorithm hoặc cost. Đo queue wait tách biệt với verify duration.
+KDFs must run in a worker pool with a concurrency cap and bounded queue. When the queue is full, reject/challenge per policy prior to granting additional slots. Never allow clients to control the algorithm or cost. Measure queue wait separately from verification duration.
 
-### 13.4. Load test có kiểm soát
+### 13.4. Controlled Load Testing
 
-Chỉ chạy trên staging được phê duyệt với:
+Run only on authorized staging with:
 
 - Synthetic accounts/passwords;
-- Request count, concurrency và duration có giới hạn;
-- Stop conditions rõ;
-- Theo dõi CPU/RAM/queue/OOM;
-- Không có traffic tới production;
-- Người chịu trách nhiệm theo dõi và dừng test.
+- Bounded request counts, concurrency, and duration;
+- Explicit stop conditions;
+- Monitoring of CPU/RAM/queues/OOMs;
+- Zero traffic hitting production;
+- An accountable operator monitoring and ready to halt the test.
 
-Một bài test DoS qua verify chỉ mô phỏng burst có giới hạn trên staging. Mục tiêu là chứng minh KDF in-flight không vượt cap, queue không vượt max size và overload request bị từ chối trước khi chiếm thêm KDF slot.
+A verification DoS test only simulates bounded bursts on staging. The objective is proving KDF in-flight never exceeds the cap, queues stay within max size, and overload requests are rejected before claiming additional KDF slots.
 
-## 14. Kiểm thử parser và parameter bounds
+## 14. Testing Parser and Parameter Bounds
 
-Verifier là input của KDF. Nếu verifier bị hỏng hoặc chứa parameters vượt giới hạn, ứng dụng có thể bị ép cấp phát quá nhiều tài nguyên.
+Verifiers are inputs to the KDF. If a verifier is corrupted or holds out-of-bounds parameters, the application can be forced to allocate excessive resources.
 
-Test cần bao gồm:
+Tests must cover:
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expectation |
 | --- | --- | --- |
-| P-01 | PHC hợp lệ thuộc allowlist | Parse thành công |
-| P-02 | Algorithm không hỗ trợ | Reject trước KDF |
-| P-03 | Version không hỗ trợ | Reject/fail closed |
-| P-04 | Verifier quá dài | Reject trước parse tốn tài nguyên |
-| P-05 | Memory/time cost vượt bounds | Reject trước allocation |
-| P-06 | scrypt N/r/p không hợp lệ | Reject trước KDF |
-| P-07 | bcrypt cost ngoài allowlist | Reject |
-| P-08 | PBKDF2 PRF/iterations ngoài policy | Reject |
-| P-09 | Salt/output length sai | Reject |
-| P-10 | Integer overflow hoặc combination bất thường | Reject an toàn |
+| P-01 | Valid PHC on allowlist | Parses successfully |
+| P-02 | Unsupported algorithm | Rejected before KDF |
+| P-03 | Unsupported version | Rejected/fail closed |
+| P-04 | Oversized verifier | Rejected before expensive parsing |
+| P-05 | Memory/time cost out of bounds | Rejected before allocation |
+| P-06 | Invalid scrypt N/r/p | Rejected before KDF |
+| P-07 | bcrypt cost outside allowlist | Rejected |
+| P-08 | PBKDF2 PRF/iterations outside policy | Rejected |
+| P-09 | Wrong salt/output length | Rejected |
+| P-10 | Integer overflow or abnormal parameter combination | Safely rejected |
 
-Không tự viết parser format cryptographic nếu thư viện cung cấp parser. Kiểm tra bounds sau parse nhưng trước khi gọi KDF; đồng thời giới hạn độ dài chuỗi trước parse.
+Do not write custom cryptographic format parsers when the library provides one. Check bounds after parsing yet before calling the KDF; also bound string length before parsing.
 
-## 15. Kiểm thử rate limit và concurrency
+## 15. Testing Rate Limiting and Concurrency
 
-Mục tiêu là xác minh một request chưa xác thực không thể tạo số phép verify vượt capacity.
+The goal is verifying that an unauthenticated request cannot trigger verifications beyond capacity.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| A-01 | Login trong quota | Được admission |
-| A-02 | Vượt source quota | Throttle/challenge trước KDF |
-| A-03 | Vượt principal quota | Progressive delay/challenge, không lockout vĩnh viễn |
-| A-04 | Traffic phân tán | Global KDF cap vẫn giữ service ổn định |
-| A-05 | Worker pool đầy | Không nhận thêm KDF ngoài cap |
-| A-06 | Queue đầy | Reject sớm, không tăng queue vô hạn |
-| A-07 | Worker ném exception | Permit được giải phóng trong finally |
-| A-08 | Request bị cancel | Queue/permit được thu hồi an toàn |
-| A-09 | Rate-limit backend lỗi | Emergency policy có bounds |
-| A-10 | Dummy verify | Cũng đi qua admission/rate limit |
-| A-11 | Burst mô phỏng DoS qua verify | Global KDF cap và bounded queue giữ invariants |
+| A-01 | Login within quota | Admitted |
+| A-02 | Exceed source quota | Throttled/challenged before KDF |
+| A-03 | Exceed principal quota | Progressive delay/challenge, no permanent lockout |
+| A-04 | Distributed traffic | Global KDF cap keeps service stable |
+| A-05 | Worker pool full | No extra KDFs admitted beyond cap |
+| A-06 | Queue full | Early rejection, no unbounded queue growth |
+| A-07 | Worker raises exception | Permit released in `finally` |
+| A-08 | Request cancelled | Queue/permit safely reclaimed |
+| A-09 | Rate-limit backend failure | Bounded emergency policy |
+| A-10 | Dummy verification | Also passes through admission/rate limit |
+| A-11 | Simulated verification DoS burst | Global KDF cap and bounded queue hold invariants |
 
-### 15.1. Test concurrency invariant
+### 15.1. Concurrency Invariant Testing
 
-Trong test, ghi lại số KDF operation đồng thời cực đại. Assertion cần bảo đảm:
+During tests, record peak concurrent KDF operations. Assertions must guarantee:
 
 ```text
 observed_max_in_flight <= configured_max_in_flight
 observed_queue_depth <= configured_max_queue
 ```
 
-Đồng thời kiểm tra mọi code path release permit khi success, mismatch, exception, timeout và cancellation. Không chỉ test happy path.
+Also verify every code path releases permits on success, mismatch, exception, timeout, and cancellation. Do not test only the happy path.
 
-## 16. Kiểm thử login behavior và thông tin lỗi
+## 16. Testing Login Behavior and Error Information
 
-Public API nên tránh tiết lộ account existence. Internal event cần phân biệt mismatch với dependency/parser failure.
+Public APIs should avoid leaking account existence. Internal events must distinguish mismatches from dependency/parser failures.
 
-| Trường hợp | Public behavior | Internal outcome |
+| Case | Public behavior | Internal outcome |
 | --- | --- | --- |
-| Account tồn tại, password sai | Generic authentication failure | mismatch |
-| Account không tồn tại | Generic authentication failure | unknown_principal |
-| Verifier malformed | Generic safe failure | invalid_verifier |
-| Parameters vượt bounds | Generic safe failure | parameter_out_of_bounds |
-| KMS unavailable | Safe service error theo API policy | pepper_unavailable |
-| KDF runtime failure | Safe service error | kdf_runtime_error |
-| Rate limit | Throttled response/Retry-After | throttled |
-| Capacity exhausted | 429/503 theo API contract | capacity_rejected |
+| Account exists, wrong password | Generic authentication failure | `mismatch` |
+| Account does not exist | Generic authentication failure | `unknown_principal` |
+| Malformed verifier | Generic safe failure | `invalid_verifier` |
+| Parameters out of bounds | Generic safe failure | `parameter_out_of_bounds` |
+| KMS unavailable | Safe service error per API policy | `pepper_unavailable` |
+| KDF runtime failure | Safe service error | `kdf_runtime_error` |
+| Rate limit | Throttled response/Retry-After | `throttled` |
+| Capacity exhausted | 429/503 per API contract | `capacity_rejected` |
 
-Không trả MATCH khi dependency lỗi. Không ghi password, verifier, pepper, reset token hoặc authorization header vào log.
+Never return `MATCH` on dependency errors. Never write passwords, verifiers, peppers, reset tokens, or authorization headers into logs.
 
-## 17. Kiểm thử rehash và password reset race
+## 17. Testing Rehash and Password Reset Races
 
-### 17.1. Các ca bắt buộc
+### 17.1. Mandatory Cases
 
-- Password đúng với legacy verifier tạo verifier mới theo current profile;
-- Password sai không tạo verifier mới;
-- Current verifier không bị rehash lặp lại;
-- Rehash failure không ghi record một phần;
-- CAS conflict không ghi đè password reset;
-- Khi conflict, xác minh candidate với verifier mới nhất trước khi cấp session;
-- Session gắn với credential version/session epoch;
-- KMS outage không kích hoạt fallback bỏ pepper.
+- Correct password against legacy verifier creates a new verifier under current profile;
+- Wrong password does not create a new verifier;
+- Current verifier is not repeatedly rehashed;
+- Rehash failure does not write partial records;
+- CAS conflict does not overwrite a password reset;
+- On conflict, verify candidate against latest verifier before issuing a session;
+- Sessions bind to `credential_version`/`session_epoch`;
+- KMS outage does not trigger a fallback omitting pepper.
 
-### 17.2. Kiểm tra log
+### 17.2. Log Inspection
 
-Dùng caplog hoặc test logger để xác nhận log chỉ ghi event code, profile ID allowlisted và correlation ID phù hợp. Không đưa candidate password hoặc encoded verifier vào log để debug test.
+Use `caplog` or a test logger to confirm logs emit only event codes, allowlisted profile IDs, and appropriate correlation IDs. Never dump candidate passwords or encoded verifiers to logs for test debugging.
 
-## 18. Kiểm thử timing và constant-time comparison
+## 18. Testing Timing and Constant-Time Comparison
 
-Với Argon2id và bcrypt, ưu tiên API verify của thư viện. Với adapter scrypt/PBKDF2, so sánh derived bytes bằng `hmac.compare_digest`.
+For Argon2id and bcrypt, prefer the library's verify API. For scrypt/PBKDF2 adapters, compare derived bytes using `hmac.compare_digest`.
 
-Không viết vòng lặp tự dừng ở byte đầu tiên khác nhau. Không tự so sánh chuỗi digest bằng toán tử bằng trong code xác minh custom nếu thư viện cung cấp API an toàn.
+Never write loops that exit early on the first differing byte. Never compare digest strings with `==` in custom verification code when libraries provide safe APIs.
 
-Timing test không chứng minh tuyệt đối không có side channel. Nó chỉ có thể phát hiện regression thô trong một môi trường cụ thể. Đánh giá timing cần:
+Timing tests do not prove the absolute absence of side channels. They only detect coarse regressions in a specific environment. Timing evaluations must:
 
-- Tách account tồn tại/không tồn tại;
-- Tách match/mismatch;
-- Warm-up và đủ mẫu;
-- Kiểm soát noise, CPU frequency và network;
-- Báo median/quantile và độ bất định;
-- Không đưa kết luận bảo mật mạnh từ một histogram nhỏ.
+- Separate existing vs. non-existing accounts;
+- Separate match vs. mismatch;
+- Warm up and collect adequate samples;
+- Control noise, CPU frequency, and networking;
+- Report medians/quantiles and uncertainty;
+- Never make strong security claims from a tiny histogram.
 
-## 19. Báo cáo benchmark
+## 19. Benchmark Report
 
-Tạo một report cho mỗi profile/environment.
+Produce one report per profile/environment.
 
 ### 19.1. Template
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | Run ID | |
 | Commit/build | |
@@ -826,7 +826,7 @@ Tạo một report cho mỗi profile/environment.
 | Test status | |
 | Reviewer/owner | |
 
-### 19.2. Bảng so sánh
+### 19.2. Comparison Table
 
 | KDF/profile | Hash p50 | Verify p50 | Verify p95 | Verify p99 | Peak memory | Throughput | SLO |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -835,135 +835,135 @@ Tạo một report cho mỗi profile/environment.
 | scrypt approved | | | | | | | |
 | PBKDF2 approved | | | | | | | |
 
-Không điền số đo giả làm kết quả thực. Nếu dùng dữ liệu minh họa, ghi rõ synthetic/example và không dùng để phê duyệt production.
+Never enter fabricated numbers as actual measurements. If using illustrative data, mark it explicitly as synthetic/example and never use it for production approval.
 
-### 19.3. Kết luận phải trả lời
+### 19.3. Conclusions to Answer
 
-- Profile nào đạt security floor?
-- Profile nào đạt login SLO ở tải mục tiêu?
-- RAM/CPU nào là bottleneck?
-- Có queue growth hoặc OOM không?
-- Kết quả có lặp lại giữa các batch không?
-- Sample size có đủ để diễn giải p99 không?
-- Có regression giữa các library version không?
-- Cần điều chỉnh worker cap/queue hay profile?
-- Ai phê duyệt và khi nào cần benchmark lại?
+- Which profile meets the security floor?
+- Which profile meets login SLO at target load?
+- Is RAM or CPU the bottleneck?
+- Is there queue growth or OOM?
+- Are results reproducible across batches?
+- Is sample size large enough to interpret p99?
+- Are there regressions across library versions?
+- Do worker caps/queues or profiles need tuning?
+- Who approves, and when is re-benchmarking required?
 
-## 20. Tình huống tích hợp: login service
+## 20. Integration Scenario: Login Service
 
-Ghép các thành phần thành luồng:
+Assemble components into a flow:
 
-1. Client gửi login qua TLS;
-2. Gateway giới hạn request size và áp rate limit;
-3. Auth service kiểm tra input;
-4. Admission control cấp slot hoặc từ chối sớm;
-5. Credential store trả verifier và credential version;
-6. Parser kiểm tra format/algorithm/parameters;
-7. PasswordService xác minh Argon2id;
-8. Nếu MATCH và cần nâng cấp, rehash theo current profile với CAS;
-9. Kiểm tra account/MFA policy;
-10. Cấp session gắn credential version;
-11. Ghi outcome/latency metrics không có secret.
+1. Client sends login over TLS;
+2. Gateway limits request size and applies rate limits;
+3. Auth service validates inputs;
+4. Admission control grants a slot or rejects early;
+5. Credential store returns verifier and credential version;
+6. Parser checks format/algorithm/parameters;
+7. `PasswordService` verifies Argon2id;
+8. If `MATCH` and upgrade needed, rehash to current profile via CAS;
+9. Check account/MFA policies;
+10. Issue session bound to credential version;
+11. Emit outcome/latency metrics without secrets.
 
-Đo riêng lookup, admission wait, KDF verify, rehash, store write, MFA và session issue. Nếu chỉ đo end-to-end, khó xác định bottleneck.
+Measure lookup, admission wait, KDF verification, rehash, store write, MFA, and session issuance separately. Measuring only end-to-end makes bottleneck isolation difficult.
 
-## 21. Kế hoạch thực hiện theo milestone
+## 21. Milestone Implementation Plan
 
-| Milestone | Công việc | Bằng chứng hoàn thành |
+| Milestone | Tasks | Completion evidence |
 | --- | --- | --- |
-| M1 — Setup | Tạo project, virtualenv, pin dependencies | README và environment record |
+| M1 — Setup | Create project, virtualenv, pin dependencies | README and environment record |
 | M2 — Password service | Argon2id hash/verify | Positive/negative tests |
-| M3 — Salt/format | Xác minh salt độc lập và PHC format | Salt test, malformed verifier test |
-| M4 — Migration | check_needs_rehash, CAS flow | Rehash và race tests |
-| M5 — Benchmark | Adapters bốn KDF, hash/verify metrics | Raw/aggregate report |
-| M6 — Capacity | Concurrency, queue và resource observation | Capacity report |
-| M7 — Security tests | Bounds, rate limit, logs, timing behavior | Test report |
-| M8 — Final review | Tổng hợp finding và profile decision | README/report/checklist |
+| M3 — Salt/format | Verify independent salts and PHC format | Salt test, malformed verifier test |
+| M4 — Migration | `check_needs_rehash`, CAS flow | Rehash and race tests |
+| M5 — Benchmark | Four KDF adapters, hash/verify metrics | Raw/aggregate report |
+| M6 — Capacity | Concurrency, queues, and resource observation | Capacity report |
+| M7 — Security tests | Bounds, rate limits, logs, timing behavior | Test report |
+| M8 — Final review | Summarize findings and profile decision | README/report/checklist |
 
-## 22. Rubric đánh giá
+## 22. Evaluation Rubric
 
-| Hạng mục | Tỷ trọng | Tiêu chí |
+| Category | Weight | Criteria |
 | --- | ---: | --- |
-| Password storage | 20% | Argon2id, salt tự sinh, không plaintext |
+| Password storage | 20% | Argon2id, auto-generated salt, no plaintext |
 | Correctness tests | 15% | Match/mismatch, malformed, salt uniqueness |
-| Migration | 15% | Rehash sau MATCH, CAS, reset race |
-| Benchmark quality | 20% | Hash/verify tách biệt, quantile, reproducibility |
+| Migration | 15% | Rehash after MATCH, CAS, reset race |
+| Benchmark quality | 20% | Separate hash/verify, quantiles, reproducibility |
 | Capacity/abuse controls | 15% | Concurrency, queue, parser bounds, rate limit |
-| Evidence/report | 10% | Environment, profile, result, limitations |
-| Secret hygiene | 5% | Không log/export password, verifier, pepper |
+| Evidence/report | 10% | Environment, profile, results, limitations |
+| Secret hygiene | 5% | No logging/exporting passwords, verifiers, peppers |
 
-Điểm số không thay thế review security. Một lab nhanh nhưng dùng profile yếu hoặc log verifier không được xem là đạt.
+Numerical scores do not substitute for security review. A fast lab using a weak profile or logging verifiers fails.
 
-## 23. Lỗi thường gặp và cách sửa
+## 23. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng SHA-256 đơn lẻ để lưu password | Offline guessing rẻ | Dùng password KDF |
-| Tự sinh một salt cố định | Verifier có cùng salt | Dùng CSPRNG riêng mỗi lần |
-| So sánh digest bằng vòng lặp tự viết | Timing leakage | Dùng verify API hoặc compare_digest |
-| Benchmark hash nhưng gọi đó là verify latency | Sai workload | Đo hai thao tác riêng |
-| Chỉ báo mean | Che tail latency | Báo p50/p95/p99 và sample size |
-| So trực tiếp cost giữa KDF | Kết luận sai | So profile đã duyệt và tài nguyên đo được |
-| Dùng test profile cho production | Bảo vệ yếu | Tách test config và production policy |
-| Chạy benchmark trên production | Gây outage | Dùng staging có giới hạn |
-| Tin parameters trong verifier | KDF resource exhaustion | Parser bounds trước KDF |
-| Queue vô hạn | Memory/latency tăng | Queue bounded và admission |
-| Rehash trước khi MATCH | Ghi verifier từ candidate sai | Rehash sau verify thành công |
-| Update verifier không CAS | Ghi đè password reset | Credential version/CAS |
-| Log encoded verifier | Hỗ trợ offline guessing | Redaction và synthetic fixtures |
-| Không ghi library version | Không tái lập được | Lockfile và environment metadata |
+| Using standalone SHA-256 for passwords | Cheap offline guessing | Use a password KDF |
+| Generating one static salt | Verifiers share identical salt | Use per-hash CSPRNG salt |
+| Comparing digests with custom loop | Timing leakage | Use verify API or `compare_digest` |
+| Benchmarking hash and calling it verify latency | Wrong workload | Measure both operations separately |
+| Reporting only mean | Hides tail latency | Report p50/p95/p99 and sample size |
+| Comparing raw costs directly across KDFs | False conclusions | Compare approved profiles and measured resources |
+| Using test profile in production | Weak protection | Separate test config and production policy |
+| Running benchmarks on production | Causes outages | Use bounded staging |
+| Trusting parameters inside verifiers | KDF resource exhaustion | Parser bounds before KDF |
+| Unbounded queues | Memory/latency spikes | Bounded queues and admission |
+| Rehashing before MATCH | Writes verifier from wrong candidate | Rehash after successful verify |
+| Updating verifier without CAS | Overwrites password resets | Credential version/CAS |
+| Logging encoded verifiers | Aids offline guessing | Redaction and synthetic fixtures |
+| Omitting library versions | Unreproducible results | Lockfiles and environment metadata |
 
-## 24. Bàn giao dự án
+## 24. Project Handover
 
-README cần nêu:
+The README must document:
 
-- Cách cài dependencies và chạy tests;
-- Cách nạp approved benchmark profiles;
-- Cách chạy hash/verify benchmark trong staging;
+- How to install dependencies and run tests;
+- How to load approved benchmark profiles;
+- How to run hash/verify benchmarks in staging;
 - Hardware/runtime metadata;
-- Kết quả và phương pháp thống kê;
+- Results and statistical methodology;
 - Security test results;
 - Known limitations;
-- Findings, owner và remediation;
-- Người review và ngày review.
+- Findings, owners, and remediation;
+- Reviewer and review date.
 
-Không commit .env chứa secret, database dump, password thật, verifier production, KMS key hoặc benchmark output có dữ liệu nhạy cảm.
+Never commit `.env` files with secrets, database dumps, real passwords, production verifiers, KMS keys, or benchmark outputs containing sensitive data.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Vì sao password verifier cần password KDF thay vì SHA-256 đơn lẻ?
-2. Salt giải quyết vấn đề gì và vì sao không cần giữ bí mật?
-3. Vì sao Argon2id và bcrypt không thể so trực tiếp số cost?
-4. Hash latency và verify latency khác nhau thế nào?
-5. Vì sao p99 cần sample size đủ lớn?
-6. Tại sao phải warm-up và interleave benchmark batches?
-7. Vì sao tracemalloc không phản ánh đầy đủ native memory của KDF?
-8. Khi nào check_needs_rehash trả về true?
-9. Vì sao rehash chỉ thực hiện sau password MATCH?
-10. CAS ngăn tình huống nào khi password reset đồng thời?
-11. Vì sao verifier parameters phải được validate trước khi chạy KDF?
-12. Queue bounded bảo vệ service ra sao?
-13. Dummy verification giảm account enumeration nhưng tạo thêm rủi ro nào?
-14. Vì sao bcrypt cần xử lý rõ giới hạn 72 byte?
-15. Khi KMS lỗi, vì sao không được fallback bỏ pepper?
-16. Vì sao không đưa username hoặc raw IP vào metric labels?
-17. Một benchmark đạt SLO nhưng profile dưới security floor có được chọn không?
-18. Bằng chứng nào cần có trước khi đưa profile mới vào production?
+1. Why do password verifiers require a password KDF rather than standalone SHA-256?
+2. What problem does salt solve, and why does it not need to be secret?
+3. Why can Argon2id and bcrypt cost numbers not be compared directly?
+4. How do hash latency and verify latency differ?
+5. Why does p99 require a sufficiently large sample size?
+6. Why warm up and interleave benchmark batches?
+7. Why does `tracemalloc` not fully reflect native memory of KDFs?
+8. When does `check_needs_rehash` return true?
+9. Why is rehashing performed only after password MATCH?
+10. Which scenario does CAS prevent during concurrent password resets?
+11. Why must verifier parameters be validated before executing the KDF?
+12. How do bounded queues protect the service?
+13. Dummy verification reduces account enumeration, yet what new risk does it introduce?
+14. Why must bcrypt's 72-byte limit be handled explicitly?
+15. When KMS fails, why must the system never fall back to omitting pepper?
+16. Why avoid putting usernames or raw IPs into metric labels?
+17. May a benchmark meeting SLO yet falling below the security floor be selected?
+18. What evidence is required before promoting a new profile to production?
 
-## 26. Tiêu chí hoàn thành
+## 26. Completion Criteria
 
-Bạn hoàn thành dự án khi có thể tạo và xác minh password verifier Argon2id bằng API thư viện, chứng minh salt độc lập, xử lý password sai/malformed an toàn, nâng cấp verifier sau MATCH mà không ghi đè password reset đồng thời, benchmark được bốn KDF trên các profile đã duyệt, giải thích p50/p95/p99 và resource capacity, đồng thời có test cho parser bounds, rate limit, concurrency, queue và secret hygiene.
+You complete the project when you can create and verify Argon2id password verifiers via library APIs, prove salt independence, handle wrong/malformed passwords safely, upgrade verifiers after MATCH without overwriting concurrent password resets, benchmark all four KDFs on approved profiles, explain p50/p95/p99 and resource capacity, and provide passing tests for parser bounds, rate limiting, concurrency, queues, and secret hygiene.
 
-Kết quả benchmark phải gắn với hardware, runtime, library version, parameters, sample size và phương pháp đo. Kết luận phải phân biệt rõ số đo thực tế với ví dụ minh họa, nêu giới hạn và có reviewer. Chưa có các bằng chứng đó thì chưa thể dùng kết quả lab để phê duyệt cấu hình production.
+Benchmark results must tie to hardware, runtime, library versions, parameters, sample sizes, and measurement methods. Conclusions must clearly separate actual measurements from illustrative examples, state limitations, and list reviewers. Without that evidence, lab results cannot be used to approve a production configuration.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper và work factor.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/): API hash, verify và rehash.
-- [bcrypt Python package](https://pypi.org/project/bcrypt/): API bcrypt và input semantics.
-- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html): scrypt và PBKDF2-HMAC.
-- [Python hmac documentation](https://docs.python.org/3/library/hmac.html): compare_digest.
-- [pytest documentation](https://docs.pytest.org/): fixture và test runner.
-- [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106): đặc tả Argon2.
-- [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914): đặc tả scrypt.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salt, pepper, and work factors.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/): hash, verify, and rehash APIs.
+- [bcrypt Python package](https://pypi.org/project/bcrypt/): bcrypt API and input semantics.
+- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html): scrypt and PBKDF2-HMAC.
+- [Python hmac documentation](https://docs.python.org/3/library/hmac.html): `compare_digest`.
+- [pytest documentation](https://docs.pytest.org/): fixtures and test runner.
+- [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106): Argon2 specification.
+- [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914): scrypt specification.
 - [RFC 8018 — PKCS #5](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2.

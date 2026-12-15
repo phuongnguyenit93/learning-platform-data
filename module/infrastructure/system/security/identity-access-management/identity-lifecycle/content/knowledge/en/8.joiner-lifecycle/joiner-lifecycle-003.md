@@ -1,115 +1,115 @@
-# Tạo identity mới trong Joiner lifecycle
+# Creating a New Identity in the Joiner Lifecycle
 
-> **Chương: Joiner lifecycle.** Tạo identity mới là bước thiết lập một bản ghi danh tính đáng tin cậy, có mã định danh ổn định và liên kết với nguồn dữ liệu có thẩm quyền, để từ đó quản lý xác thực, tài khoản và quyền truy cập trong suốt vòng đời. Trong IAM, việc tạo identity là **một quy trình có kiểm soát**, không chỉ là thao tác thêm một dòng User vào cơ sở dữ liệu.
+> **Chapter: Joiner lifecycle.** Creating a new identity is the step of establishing a trustworthy identity record with a stable identifier linked to an authoritative data source, enabling lifecycle management of authentication, accounts, and access. In IAM, identity creation is **a controlled workflow**, not merely inserting a User row into a database.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **identity**, hồ sơ nhân sự, User tại IdP, account ở ứng dụng đích, credential và entitlement.
-2. Xác định các điều kiện để tạo danh tính mới: sự kiện Joiner hợp lệ, xác minh nguồn, identity proofing, đối sánh chống trùng và phê duyệt theo chính sách.
-3. Thiết kế khóa định danh bền vững, ánh xạ đa hệ thống và trạng thái vòng đời của identity.
-4. Mô tả luồng tạo identity tại kho IAM, cấp phát tài khoản qua IdP/SCIM, thiết lập SSO và gán quyền ban đầu theo RBAC/ABAC.
-5. Xử lý sự kiện trùng, đến sai thứ tự, provisioning lỗi một phần, tài khoản tồn tại từ trước và quyền truy cập dư thừa.
-6. Xây dựng tiêu chí hoàn thành, kiểm tra readback, kiểm toán và khả năng chuyển tiếp sang Mover–Leaver.
+1. Distinguish **identity**, HR record, IdP User, target application account, credential, and entitlement.
+2. Identify the conditions for creating a new identity: valid Joiner event, source verification, identity proofing, deduplication matching, and policy approvals.
+3. Design durable identifiers, cross-system mappings, and identity lifecycle states.
+4. Describe the flow of creating an identity in the IAM store, provisioning accounts via IdP/SCIM, setting up SSO, and assigning initial permissions under RBAC/ABAC.
+5. Handle duplicate events, out-of-order events, partial provisioning failures, pre-existing accounts, and excess access.
+6. Establish completion criteria, readback checks, audits, and clean handoff to Mover–Leaver.
 
-## 1. Vì sao phải tạo identity trước khi cấp quyền?
+## 1. Why Must an Identity Be Created Before Granting Access?
 
-Giả sử doanh nghiệp tuyển **Minh** vào nhóm phát triển phần mềm. Minh cần email, công cụ mã nguồn, kho tài liệu và một số môi trường thử nghiệm. Cách làm thiếu kiểm soát là mỗi hệ thống tự tạo tài khoản từ một email được gửi qua chat. Hậu quả có thể gồm tài khoản trùng, người khác được cấp nhầm quyền, không có owner để thu hồi khi Minh nghỉ việc, hoặc một tài khoản cũ được mở lại với đặc quyền cao.
+Suppose an enterprise hires **Minh** into the software engineering team. Minh needs email, source code tools, a document repository, and several test environments. An uncontrolled approach has each system create accounts independently from an email sent over chat. Consequences can include duplicate accounts, permissions granted to the wrong person, no owner to revoke access when Minh leaves, or an old account being reopened with high privileges.
 
-Trong mô hình **Identity and Access Management (IAM)**, cần thiết lập một danh tính chính thức để trả lời:
+In an **Identity and Access Management (IAM)** model, an official identity must be established to answer:
 
-- **Đây là ai?** Có sự kiện từ hệ thống nhân sự hoặc nguồn được ủy quyền xác nhận mối quan hệ hợp lệ hay không?
-- **Danh tính này đã tồn tại chưa?** Một nhân viên từng là nhà thầu hoặc từng nghỉ việc có thể đã có hồ sơ liên kết trước đó.
-- **Bằng chứng xác minh đủ chưa?** Identity proofing có đáp ứng mức bảo đảm theo rủi ro và chính sách không?
-- **Danh tính được nhận diện bền vững bằng mã nào?** Có thể truy vết dù người đó đổi tên, email, phòng ban hoặc tài khoản ứng dụng?
-- **Phải tạo tài khoản nào và cấp quyền gì?** Quyền có đúng chức năng, phạm vi, thời hạn và phê duyệt?
-- **Ai chịu trách nhiệm và làm sao biết việc tạo đã thành công?** Có owner, nguồn dữ liệu, trạng thái thực tế và nhật ký kiểm toán?
+- **Who is this?** Is there an event from HR or an authorized source confirming a valid relationship?
+- **Does this identity already exist?** An employee who was once a contractor or previously left may already have a linked record.
+- **Is verification evidence sufficient?** Does identity proofing meet the assurance level required by risk and policy?
+- **Which identifier durably recognizes the identity?** Can it be traced even if the person changes name, email, department, or application accounts?
+- **Which accounts must be created and which permissions granted?** Are permissions right for the function, scope, duration, and approvals?
+- **Who is accountable and how do we know creation succeeded?** Is there an owner, data source, actual state, and audit log?
 
-Đầu ra mong muốn không đơn thuần là “tạo user thành công”, mà là **identity được xác lập đúng người, được quản trị bằng chính sách và có đường đi rõ ràng tới các tài khoản cũng như quyền truy cập**.
+The desired outcome is not simply "user created successfully," but **an identity established for the right person, governed by policy, with clear paths to accounts and access permissions**.
 
-### Sáu đối tượng liên quan
+### Six Related Objects
 
-| Đối tượng | Vai trò | Ví dụ trong quá trình Joiner |
-| --- | --- | --- |
-| **Person / workforce record** | Hồ sơ con người và quan hệ lao động tại nguồn HR. | EMP-2041, ngày bắt đầu, loại hợp đồng, đơn vị. |
-| **Identity** | Biểu diễn danh tính trong IAM, có khóa nội bộ và liên kết nguồn. | ID-8F31 đại diện cho Minh. |
-| **IdP User** | Bản ghi phục vụ xác thực, nhóm và chính sách đăng nhập. | User của Minh tại hệ thống nhận dạng doanh nghiệp. |
-| **Application account** | Tài khoản trong một ứng dụng cụ thể. | Tài khoản Git, CRM hoặc SaaS. |
-| **Credential / authenticator** | Yếu tố cho phép chứng minh quyền kiểm soát tài khoản. | Passkey, mật khẩu ban đầu, khóa phần cứng. |
-| **Entitlement** | Vai trò, nhóm, quyền hoặc đặc quyền được gán. | DeveloperReader tại dự án A. |
+| Object | Role | Example in Joiner |
+|---|---|---|
+| **Person / workforce record** | Human and employment relationship record at the HR source. | EMP-2041, start date, contract type, unit. |
+| **Identity** | Identity representation in IAM, with internal key and source link. | ID-8F31 representing Minh. |
+| **IdP User** | Record supporting authentication, groups, and login policies. | Minh's user in the enterprise identity system. |
+| **Application account** | Account inside a specific application. | Git, CRM, or SaaS account. |
+| **Credential / authenticator** | Factor proving control over an account. | Passkey, initial password, hardware key. |
+| **Entitlement** | Assigned role, group, permission, or privilege. | DeveloperReader on project A. |
 
-**Một identity có thể liên kết nhiều account.** Việc tạo identity không tự tạo tài khoản ở mọi ứng dụng. Ngược lại, một account cục bộ tồn tại không chứng minh rằng nó đã được gắn đúng với người trong HR.
+**One identity can link to multiple accounts.** Creating an identity does not automatically create accounts across all applications. Conversely, an existing local account does not prove it is properly bound to the right person in HR.
 
-## 2. Điều kiện đầu vào của Joiner
+## 2. Joiner Input Conditions
 
-Tạo identity nên bắt đầu từ **sự kiện hợp lệ của nguồn có thẩm quyền**: HRIS/HCM đối với nhân viên, hệ thống hợp đồng đối với nhà thầu, quy trình đăng ký được phê duyệt đối với đối tác, hoặc hệ thống đăng ký workload đối với danh tính máy.
+Identity creation should begin from a **valid event from an authoritative source**: HRIS/HCM for employees, contract system for contractors, approved registration workflow for partners, or workload registry for machine identities.
 
-| Dữ liệu đầu vào | Mục đích | Kiểm tra tối thiểu |
-| --- | --- | --- |
-| **Source system + source ID** | Xác định chủ thể trong đúng hệ thống nguồn. | Nguồn được tin cậy, ID hiện hữu, có namespace. |
-| **Loại quan hệ** | Phân biệt nhân viên, nhà thầu, đối tác hoặc workload. | Đúng quy trình proofing, owner và thời hạn. |
-| **Trạng thái và ngày hiệu lực** | Ngăn cấp quyền quá sớm hoặc sau khi hết nhu cầu. | Joiner được duyệt; thời gian hợp lệ và nhất quán. |
-| **Thuộc tính tổ chức** | Làm đầu vào cho vai trò, phạm vi và người phê duyệt. | Phòng ban, chức danh, manager/sponsor được xác minh. |
-| **Kết quả proofing** | Bảo đảm danh tính khai báo được liên kết đúng chủ thể. | Phương thức, kết quả, thời điểm, mức bảo đảm theo chính sách. |
-| **Đối tượng ứng dụng cần dùng** | Xác định tài khoản và quyền cần cấp. | Có yêu cầu công việc và owner tài nguyên. |
-| **Sự kiện/correlation ID** | Chống xử lý trùng và truy vết toàn luồng. | ID sự kiện, phiên bản nguồn hoặc mốc hiệu lực. |
+| Input Data | Purpose | Minimum Checks |
+|---|---|---|
+| **Source system + source ID** | Identifies subject within the right source system. | Trusted source, existing ID, namespaced. |
+| **Relationship type** | Distinguishes employee, contractor, partner, or workload. | Right proofing workflow, owner, and duration. |
+| **Status and effective date** | Prevents granting access too early or after need ends. | Approved Joiner; valid and consistent timestamps. |
+| **Organizational attributes** | Input for roles, scope, and approvers. | Verified department, job title, manager/sponsor. |
+| **Proofing result** | Ensures declared identity binds to the right subject. | Method, result, timestamp, policy-required assurance level. |
+| **Required target applications** | Determines accounts and permissions to provision. | Business need and resource owner present. |
+| **Event/correlation ID** | Prevents duplicate processing and traces the full flow. | Event ID, source version, or effective milestone. |
 
-Không nên lấy một email không xác minh hoặc một form tự điền làm căn cứ duy nhất để cấp quyền nhân viên. **Nguồn có thẩm quyền về trạng thái làm việc** và **bằng chứng identity proofing** có thể do hai hệ thống khác nhau cung cấp; cả hai phải được kiểm tra theo chính sách.
+Do not rely on an unverified email or a self-filled form as the sole basis for granting employee access. The **authoritative source for employment status** and **identity proofing evidence** may come from two different systems; both must be checked against policy.
 
-### Joiner diễn ra trước ngày đi làm
+### Joiner Occurring Before the Start Date
 
-Doanh nghiệp thường cần chuẩn bị trước: tạo identity ở trạng thái chờ, đặt lịch provisioning hoặc gửi thông tin thiết lập xác thực. Cần phân biệt:
+Enterprises often need to prepare ahead: creating an identity in a pending state, scheduling provisioning, or sending authentication setup details. Distinguish:
 
-- **Được phép chuẩn bị:** tạo bản ghi identity, kiểm tra dữ liệu, đăng ký yêu cầu và lên lịch cấp phát.
-- **Được phép kích hoạt:** bật đăng nhập và quyền truy cập chỉ từ thời điểm được chính sách cho phép, có thể phụ thuộc ngày bắt đầu hợp đồng và hoàn tất proofing.
-- **Được phép truy cập tài nguyên nhạy cảm:** còn phụ thuộc MFA, phê duyệt, vai trò, điều kiện truy cập và chính sách ứng dụng.
+- **Allowed to prepare:** create identity record, validate data, register requests, and schedule provisioning.
+- **Allowed to activate:** enable login and access only from the policy-permitted time, potentially dependent on contract start date and proofing completion.
+- **Allowed to access sensitive resources:** also depends on MFA, approvals, roles, access conditions, and application policies.
 
-Tránh dùng một cờ “account created” để suy ra cả ba điều trên đã thành công.
+Avoid using a single "account created" flag to infer all three have succeeded.
 
-## 3. Xác minh danh tính và phát hiện hồ sơ đã tồn tại
+## 3. Verifying Identity and Detecting Existing Records
 
-Trước khi tạo identity, phải kiểm tra nguy cơ **identity duplicate** và **account misbinding**.
+Before creating an identity, check the risks of **identity duplicate** and **account misbinding**.
 
-Một nhân sự có thể quay lại làm việc, chuyển từ nhà thầu sang chính thức hoặc đồng thời có nhiều quan hệ hợp đồng. Nếu mỗi sự kiện đều tạo identity mới, hệ thống sẽ phân tán quyền, khó đối soát và dễ bỏ sót khi Leaver.
+A worker may return to work, convert from contractor to full-time, or hold multiple contract relationships concurrently. If every event creates a new identity, permissions become fragmented, hard to reconcile, and easy to miss during Leaver.
 
-### Chiến lược đối sánh có kiểm soát
+### Controlled Matching Strategy
 
-1. Xác định **khóa nguồn có phạm vi rõ ràng**, ví dụ cặp (HRIS-A, EMP-2041), không lấy EMP-2041 đơn lẻ nếu nhiều nguồn có thể dùng cùng giá trị.
-2. Tra cứu bảng liên kết nguồn → identityId để nhận biết quan hệ đã đăng ký.
-3. Kiểm tra trạng thái: identity đang hoạt động, đã vô hiệu hóa, đang chờ hay đã hợp nhất theo quyết định trước đó.
-4. Khi có dấu hiệu cùng người nhưng khóa nguồn mới, dùng quy trình **identity resolution** có bằng chứng, tránh gộp tự động chỉ vì trùng họ tên, số điện thoại hoặc email.
-5. Xác minh identity proofing và mức độ tin cậy cần thiết trước khi liên kết tài khoản có quyền.
-6. Ghi nhận quyết định: **CREATE_NEW**, **LINK_EXISTING** hoặc **REVIEW_REQUIRED** kèm cơ sở và người chịu trách nhiệm.
+1. Identify a **clearly scoped source key**, e.g., the pair (HRIS-A, EMP-2041), rather than taking EMP-2041 alone if multiple sources can share values.
+2. Look up the source → identityId mapping table to detect already registered relationships.
+3. Check status: whether the identity is active, disabled, pending, or previously merged by an earlier decision.
+4. When signs point to the same person with a new source key, use an evidenced **identity resolution** workflow; avoid auto-merging merely on matching full name, phone number, or email.
+5. Verify identity proofing and required trust level before linking privileged accounts.
+6. Record the decision: **CREATE_NEW**, **LINK_EXISTING**, or **REVIEW_REQUIRED** along with basis and accountable owner.
 
-**Không nên tái sử dụng định danh bị giải phóng cho người khác.** Email hoặc username có thể đổi hoặc được cấp lại; identityId và khóa liên kết có thể được thiết kế bất biến để giữ khả năng truy vết.
+**Do not reuse released identifiers for another person.** Email or username may change or be reissued; `identityId` and linking keys can be designed as immutable to preserve traceability.
 
-### Ví dụ: nhân viên được tuyển lại
+### Example: Rehired Employee
 
-Minh từng có tài khoản với email minh@example.org, nghỉ việc và quay lại sau hai năm. Quy trình nhận sự kiện HR mới nhưng phát hiện một identity cũ có cùng tên và email.
+Minh previously held an account with email minh@example.org, resigned, and returned two years later. The workflow receives a new HR event but detects an old identity with the same name and email.
 
-- Nếu nguồn có cơ sở xác nhận đó là **cùng người**, cần xử lý quan hệ tái tuyển dụng theo chính sách và đánh giá lại proofing.
-- Nếu không đủ chắc chắn, phải chuyển review; **không tự kích hoạt lại** tài khoản cũ hoặc chuyển quyền từ hồ sơ cũ.
-- Dù cùng người, quyền cũ vẫn phải được tính lại từ công việc hiện tại. Không tự khôi phục nhóm quản trị hay các quyền đặc quyền trước đây.
+- If the source has grounds confirming it is the **same person**, process the rehire relationship per policy and re-evaluate proofing.
+- If uncertain, route to review; **do not auto-reactivate** the old account or carry over permissions from the old profile.
+- Even for the same person, permissions must be recalculated from the current job. Never auto-restore previous admin groups or privileged permissions.
 
-## 4. Thiết kế mã định danh và mô hình dữ liệu identity
+## 4. Designing Identifiers and the Identity Data Model
 
-Để một identity sống được qua Joiner–Mover–Leaver, nên tách **mã danh tính nội bộ ổn định** khỏi những thuộc tính có thể đổi.
+For an identity to survive through Joiner–Mover–Leaver, separate the **stable internal identity ID** from mutable attributes.
 
-| Trường dữ liệu khái niệm | Ví dụ | Ghi chú thiết kế |
-| --- | --- | --- |
-| identityId | ID-8F31 | Khóa IAM nội bộ; tránh gắn ý nghĩa thay đổi theo thời gian. |
-| sourceAuthority | HRIS-A | Tên/namespace nguồn cấp quan hệ. |
-| sourcePersonId | EMP-2041 | Khóa từ nguồn; cần đi kèm sourceAuthority. |
-| identityType | EMPLOYEE | Chọn quy trình phù hợp loại danh tính. |
-| lifecycleState | PENDING_ACTIVATION | Trạng thái được quản lý bằng chuyển trạng thái có kiểm soát. |
-| startAt, endAt | Theo sự kiện nguồn | Thời điểm hiệu lực cho kích hoạt và thu hồi. |
-| department, managerRef | Engineering, ID-MGR21 | Thuộc tính tổ chức có nguồn, phiên bản và thời điểm cập nhật. |
-| proofingStatus, proofingRef | VERIFIED, CASE-102 | Tham chiếu kết quả, không tự sao chép toàn bộ bằng chứng nhạy cảm. |
-| linkedAccounts | IdP, Git, CRM | Lưu ánh xạ identity ↔ local account ID tại từng đích. |
-| desiredEntitlements | DeveloperReader | Quyền mong muốn theo chính sách; phân biệt quyền thực tế. |
+| Conceptual Data Field | Example | Design Notes |
+|---|---|---|
+| identityId | ID-8F31 | Internal IAM key; avoid embedding time-changing semantics. |
+| sourceAuthority | HRIS-A | Name/namespace of relationship source. |
+| sourcePersonId | EMP-2041 | Key from source; must accompany sourceAuthority. |
+| identityType | EMPLOYEE | Selects workflow fitting the identity type. |
+| lifecycleState | PENDING_ACTIVATION | State managed via controlled state transitions. |
+| startAt, endAt | Per source event | Effective timestamps for activation and revocation. |
+| department, managerRef | Engineering, ID-MGR21 | Org attributes with source, version, and update timestamp. |
+| proofingStatus, proofingRef | VERIFIED, CASE-102 | Result reference; do not copy all sensitive evidence automatically. |
+| linkedAccounts | IdP, Git, CRM | Stores identity ↔ local account ID mapping per target. |
+| desiredEntitlements | DeveloperReader | Policy-desired permissions; distinct from actual permissions. |
 
-Mô hình JSON minh họa của lớp IAM:
+Illustrative IAM-layer JSON model:
 
 ~~~json
 {
@@ -144,127 +144,127 @@ Mô hình JSON minh họa của lớp IAM:
 }
 ~~~
 
-**Đây là schema minh họa, không phải định dạng chuẩn của SCIM hoặc giao thức OIDC.** Trong triển khai thật cần phân quyền đọc/ghi thuộc tính, xử lý dữ liệu cá nhân, định danh tenant và mô hình hóa lịch sử thay đổi.
+**This is an illustrative schema, not a standard SCIM or OIDC protocol format.** Production implementations need attribute read/write authorization, personal data protection, tenant identification, and change history modeling.
 
-### Vì sao email không nên là khóa chính?
+### Why Should Email Not Be the Primary Key?
 
-Email có thể đổi theo tên, tên miền, yêu cầu bảo mật hoặc cơ cấu tổ chức; cũng có thể được tái sử dụng. Một bản ghi liên kết chỉ bằng email có thể gây **account takeover** hoặc cấp quyền sai chủ thể khi email được tái cấp.
+Email can change due to name changes, domains, security requirements, or org structure; it can also be reused. Records linked solely by email can cause **account takeover** or grant access to the wrong subject when an email is reissued.
 
-Nên duy trì bảng ánh xạ có namespace:
+Maintain a namespaced mapping table:
 
-| Identity IAM | Hệ thống đích | Local account ID | Trạng thái |
-| --- | --- | --- | --- |
+| IAM Identity | Target System | Local Account ID | Status |
+|---|---|---|---|
 | ID-8F31 | Corporate IdP | idp-u728 | ENABLED |
 | ID-8F31 | Code repository | git-u310 | ACTIVE |
 | ID-8F31 | Issue tracker | issue-u095 | PENDING |
 
-Khi identity chuyển bộ phận hoặc Leaver, hệ thống biết phải điều chỉnh tài khoản nào mà không cần đoán qua tên hoặc email.
+When the identity transfers departments or becomes a Leaver, the system knows exactly which accounts to adjust without guessing by name or email.
 
-## 5. Quy trình tạo identity mới theo từng giai đoạn
+## 5. Phased Workflow for Creating a New Identity
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn có thẩm quyền phát Joiner<br/>ID, loại quan hệ, ngày hiệu lực"] --> B["Validate nguồn, schema,<br/>chữ ký/quyền truy cập và trạng thái"]
-    B --> C["Tìm identity hiện có<br/>và kiểm tra trùng/liên kết"]
-    C --> D{"Quyết định identity"}
-    D -->|Đã tồn tại hợp lệ| E["Liên kết/tiếp tục quy trình<br/>theo chính sách"]
-    D -->|Có mâu thuẫn| X["REVIEW_REQUIRED<br/>không tự cấp quyền"]
-    D -->|Tạo mới| F["Kiểm tra kết quả proofing<br/>và yêu cầu bảo đảm"]
-    F --> G["Tạo identityId ổn định<br/>ghi trạng thái, nguồn, owner"]
-    E --> H["Tính quyền mong muốn<br/>RBAC/ABAC, phê duyệt, hiệu lực"]
+    A["Authoritative source emits Joiner<br/>ID, relationship type, effective date"] --> B["Validate source, schema,<br/>signature/permissions, and status"]
+    B --> C["Find existing identity<br/>and check duplicates/links"]
+    C --> D{"Identity decision"}
+    D -->|Valid existing| E["Link/continue workflow<br/>per policy"]
+    D -->|Conflict| X["REVIEW_REQUIRED<br/>do not auto-grant access"]
+    D -->|Create new| F["Check proofing result<br/>and assurance requirements"]
+    F --> G["Create stable identityId<br/>record state, source, owner"]
+    E --> H["Compute desired access<br/>RBAC/ABAC, approvals, effective time"]
     G --> H
-    H --> I["Provision IdP User và<br/>ứng dụng đích qua SCIM/API"]
-    I --> J["Thiết lập xác thực, MFA,<br/>SSO và chính sách đăng nhập"]
-    J --> K["Readback từng đích:<br/>account, role, trạng thái"]
-    K --> L{"Đúng quyền và<br/>đúng thời điểm?"}
-    L -->|Có| M["READY/ACTIVE theo chính sách<br/>lưu audit và correlation ID"]
-    L -->|Chưa| N["PARTIAL/FAILED<br/>retry, cảnh báo, đối soát"]
+    H --> I["Provision IdP User and<br/>target apps via SCIM/API"]
+    I --> J["Set up auth, MFA,<br/>SSO, and login policy"]
+    J --> K["Readback each target:<br/>account, role, status"]
+    K --> L{"Right access and<br/>right time?"}
+    L -->|Yes| M["READY/ACTIVE per policy<br/>log audit and correlation ID"]
+    L -->|No| N["PARTIAL/FAILED<br/>retry, alert, reconcile"]
     N --> K
 ~~~
 
-Quy trình trên chỉ là kiến trúc tham khảo. Trên thực tế, việc thiết lập authenticator có thể diễn ra trước hoặc sau khi tạo account ở từng ứng dụng; một số ứng dụng cấp account theo lần đăng nhập đầu tiên, số khác dùng SCIM hoặc connector. **Tiêu chí hoàn thành dựa trên trạng thái thực tế**, không dựa trên thứ tự gọi API cố định.
+The workflow above is only a reference architecture. In practice, authenticator setup may occur before or after account creation at each application; some applications provision accounts on first login, while others use SCIM or connectors. **Completion criteria are based on actual state**, not a fixed API call sequence.
 
-### Bước 1 — Tiếp nhận và xác thực sự kiện Joiner
+### Step 1 — Receive and Validate the Joiner Event
 
-Chỉ chấp nhận sự kiện từ nguồn đã được ủy quyền. Kiểm tra ID của sự kiện, phiên bản/timestamp nghiệp vụ, chủ thể, loại quan hệ, ngày hiệu lực và trạng thái. Sự kiện chưa đủ thông tin cần đi vào luồng xử lý có trạng thái thay vì tạo một identity “tạm đoán”.
+Accept events only from authorized sources. Check event ID, business version/timestamp, subject, relationship type, effective date, and status. Incomplete events should enter a stateful handling queue rather than creating a "best-guess" identity.
 
-### Bước 2 — Đối sánh danh tính và kiểm tra proofing
+### Step 2 — Match Identity and Verify Proofing
 
-Tìm identity liên quan từ khóa nguồn đã được chuẩn hóa; đánh giá nguy cơ trùng, rehire, thay đổi loại hợp đồng hoặc dữ liệu mâu thuẫn. Kết quả identity proofing phải gắn với đúng người và đáp ứng yêu cầu tin cậy của quy trình. **MFA không thay thế proofing**, vì MFA xác thực quyền kiểm soát authenticator còn proofing xác minh liên kết danh tính ban đầu.
+Look up related identities using normalized source keys; evaluate duplicate risk, rehires, contract-type changes, or conflicting data. Identity proofing results must bind to the right person and satisfy workflow trust requirements. **MFA does not replace proofing**, because MFA verifies control of an authenticator whereas proofing verifies initial identity binding.
 
-### Bước 3 — Tạo identity chính thức
+### Step 3 — Create the Official Identity
 
-Khi đủ điều kiện, phát sinh identityId ổn định, ghi liên kết nguồn, loại identity, trạng thái, mốc hiệu lực, thông tin tổ chức và tham chiếu bằng chứng. Ghi nhận quyền ghi từng trường: HR sở hữu dữ liệu công việc, IAM quản lý trạng thái identity, hệ thống proofing sở hữu kết quả xác minh.
+Once eligible, generate a stable `identityId`, record source linkage, identity type, state, effective timestamps, organizational info, and evidence references. Enforce per-field write authority: HR owns employment data, IAM manages identity state, and the proofing system owns verification outcomes.
 
-Một giao dịch tạo identity cần có cơ chế chống trùng theo khóa nguồn. Ví dụ, cùng sự kiện Joiner được gửi hai lần không được tạo hai identityId khác nhau.
+An identity creation transaction needs deduplication by source key. For instance, sending the same Joiner event twice must not generate two distinct `identityId` values.
 
-### Bước 4 — Xác định quyền nền theo công việc
+### Step 4 — Determine Baseline Job Access
 
-Áp dụng **least privilege** cho nhóm quyền có thể cấp mặc định (birthright access). Nên phân biệt:
+Apply **least privilege** to default/birthright access groups. Distinguish:
 
-- **Quyền nền:** quyền thực sự cần cho một vai trò hoặc loại nhân sự, với phạm vi mặc định hợp lý.
-- **Quyền có điều kiện:** chỉ cấp khi có thuộc tính đáp ứng chính sách, ví dụ department, tenant hoặc dự án cụ thể.
-- **Quyền cần phê duyệt:** quyền nhạy cảm cần manager, resource owner hoặc cơ chế kiểm soát độc lập.
-- **Đặc quyền cao:** có thể yêu cầu PAM, MFA nâng cao, JIT, giới hạn phiên và kiểm tra SoD.
+- **Baseline access:** permissions genuinely needed for a role or worker type, with a reasonable default scope.
+- **Conditional access:** granted only when attributes satisfy policy, e.g., specific department, tenant, or project.
+- **Approval-required access:** sensitive permissions requiring manager, resource owner, or independent controls.
+- **High privileges:** may require PAM, elevated MFA, JIT, session limits, and SoD checks.
 
-Quyền cần được mô tả theo **chủ thể + hành động + tài nguyên + phạm vi + điều kiện + thời hạn**. Ví dụ, DeveloperReader tại project-a không có nghĩa được quyền ghi vào mọi kho mã nguồn của tổ chức.
+Permissions should be described as **subject + action + resource + scope + conditions + duration**. For example, DeveloperReader on project-a does not mean write access to all code repositories in the organization.
 
-### Bước 5 — Provisioning tại IdP và ứng dụng
+### Step 5 — Provisioning at IdP and Applications
 
-IdP thường quản lý User phục vụ xác thực; **SSO** giúp đăng nhập vào nhiều ứng dụng liên kết, còn **SCIM** hoặc API provisioning giúp tạo/cập nhật User và nhóm ở hệ thống đích. Ba việc này bổ sung cho nhau nhưng có vai trò khác nhau:
+The IdP usually manages Users for authentication; **SSO** enables login to multiple federated apps, while **SCIM** or provisioning APIs create/update Users and groups in target systems. These three complement each other but play different roles:
 
-| Công nghệ | Công việc liên quan đến identity mới | Điều không được suy ra |
-| --- | --- | --- |
-| **IdP** | Tạo User, thiết lập chính sách xác thực, MFA, nhóm và thuộc tính. | Mọi app đã có account hoặc mọi quyền nghiệp vụ đã đúng. |
-| **SSO / OIDC / SAML** | Liên kết đăng nhập giữa IdP và ứng dụng tin cậy. | Tự tạo toàn bộ User đích hoặc thu hồi tất cả quyền cục bộ. |
-| **SCIM** | Trao đổi dữ liệu User/Group, tạo, cập nhật, vô hiệu hóa tùy khả năng hệ thống. | Tự xác minh danh tính người hoặc quản lý mọi session/token. |
-| **RBAC/ABAC** | Quyết định quyền theo vai trò, thuộc tính và điều kiện. | Role tồn tại nghĩa là được phép truy cập mọi tenant/tài nguyên. |
-| **IGA / workflow** | Yêu cầu, duyệt, rà soát và đối soát quyền. | Phê duyệt trong workflow đồng nghĩa app đích đã áp dụng quyền. |
+| Technology | Role Regarding New Identity | What Not to Infer |
+|---|---|---|
+| **IdP** | Creates User, sets auth policy, MFA, groups, and attributes. | All apps have accounts or all business permissions are right. |
+| **SSO / OIDC / SAML** | Federates login between IdP and trusting applications. | Auto-creates all target Users or revokes all local permissions. |
+| **SCIM** | Exchanges User/Group data—create, update, disable per system capability. | Verifies human identity or manages all sessions/tokens. |
+| **RBAC/ABAC** | Determines access by role, attributes, and conditions. | Role existence means access to all tenants/resources. |
+| **IGA / workflow** | Requests, approves, reviews, and reconciles permissions. | Workflow approval equals target app already applied permissions. |
 
-Tài khoản có thể được tạo trước nhưng chưa được phép đăng nhập. Cần ghi **kết quả từng đích** cùng mã local account ID và trạng thái thực tế.
+Accounts may be created in advance without being permitted to log in yet. Record **per-target outcomes** along with local account IDs and actual status.
 
-### Bước 6 — Kích hoạt an toàn
+### Step 6 — Safe Activation
 
-Tại thời điểm được phép:
+At the permitted time:
 
-1. Xác minh trạng thái quan hệ công việc, kết quả proofing và điều kiện cấp truy cập.
-2. Cho người dùng đăng ký authenticator an toàn, thiết lập MFA/SSO theo chính sách và bảo vệ luồng khôi phục.
-3. Kích hoạt User hoặc access policy phù hợp, không gửi credential bí mật qua kênh thiếu kiểm soát.
-4. Kiểm tra đăng nhập bằng cơ chế hợp lệ nếu cần, đồng thời kiểm tra quyền tại API/tài nguyên thực tế.
-5. Ghi kết quả provisioning và readback; thông báo vấn đề cho owner khi hệ thống đích chưa sẵn sàng.
+1. Verify employment relationship status, proofing result, and access grant conditions.
+2. Let the user enroll a secure authenticator, set up MFA/SSO per policy, and protect recovery flows.
+3. Activate the User or appropriate access policy, without sending secret credentials over uncontrolled channels.
+4. Verify login via legitimate mechanisms if needed, and verify permissions on actual APIs/resources.
+5. Record provisioning and readback results; notify the owner when target systems are not ready.
 
-### Bước 7 — Xác minh, kiểm toán và bàn giao vòng đời
+### Step 7 — Verification, Auditing, and Lifecycle Handoff
 
-Một identity chỉ nên được coi là **READY** khi các điều kiện bắt buộc của Joiner đã đạt. Quyền và tài khoản không bắt buộc có thể tiếp tục xử lý trong trạng thái theo dõi; không đánh dấu “hoàn tất mọi ứng dụng” khi chỉ có IdP thành công.
+An identity should only be considered **READY** when mandatory Joiner conditions are met. Non-mandatory accounts and permissions can continue processing in a tracked state; do not mark "all apps complete" when only the IdP succeeded.
 
-Ghi lại identityId, source person ID, sự kiện Joiner, bằng chứng proofing theo tham chiếu, các quyết định cấp quyền, local account IDs, người phê duyệt, thời điểm hiệu lực và kết quả đối soát. Sau đó lifecycle engine phải tiếp tục nhận Mover/Leaver theo cùng liên kết nguồn.
+Log `identityId`, source person ID, Joiner event, proofing evidence by reference, access decisions, local account IDs, approvers, effective timestamps, and reconciliation results. Thereafter, the lifecycle engine must continue processing Mover/Leaver events along the same source link.
 
-## 6. State machine: identity được tạo khác identity đã sẵn sàng truy cập
+## 6. State Machine: Identity Created Differs from Access Ready
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
-| Trạng thái | Ý nghĩa | Quyền/hoạt động phù hợp |
-| --- | --- | --- |
-| **RECEIVED** | Đã nhận sự kiện Joiner. | Chưa cấp truy cập; đang kiểm tra đầu vào. |
-| **IDENTITY_REVIEW_REQUIRED** | Dữ liệu trùng, sai hoặc proofing chưa đủ. | Chờ xác minh; chặn cấp quyền nhạy cảm tự động. |
-| **IDENTITY_CREATED** | Đã tạo identityId, mapping nguồn và metadata nền. | Chưa suy ra IdP/app đã có tài khoản. |
-| **PROVISIONING** | Đang tạo hoặc cập nhật tài khoản và quyền. | Theo dõi trạng thái riêng của từng đích. |
-| **PENDING_ACTIVATION** | Tài khoản đã chuẩn bị nhưng chưa đến hiệu lực hoặc còn bước xác thực. | Giữ giới hạn truy cập trước ngày hiệu lực. |
-| **READY / ACTIVE** | Các điều kiện bắt buộc được xác minh và trạng thái truy cập hợp lệ. | Được đăng nhập và dùng quyền trong phạm vi chính sách. |
-| **PARTIAL_FAILURE** | Có đích lỗi hoặc trạng thái không khớp. | Retry, cảnh báo, đối soát; không tuyên bố hoàn tất. |
-| **SUSPENDED** | Có yêu cầu hạn chế truy cập theo chính sách. | Xử lý sự cố hoặc điều kiện chưa đáp ứng. |
+| State | Meaning | Appropriate Permissions / Actions |
+|---|---|---|
+| **RECEIVED** | Joiner event received. | No access granted yet; validating inputs. |
+| **IDENTITY_REVIEW_REQUIRED** | Duplicate, invalid data, or insufficient proofing. | Await verification; block automatic sensitive grants. |
+| **IDENTITY_CREATED** | `identityId`, source mapping, and base metadata created. | Do not infer IdP/apps already have accounts. |
+| **PROVISIONING** | Creating or updating accounts and permissions. | Track individual target states. |
+| **PENDING_ACTIVATION** | Accounts prepared but effective time not reached or auth step remaining. | Maintain access restriction before effective date. |
+| **READY / ACTIVE** | Mandatory conditions verified and access state valid. | Permitted to log in and use policy-scoped permissions. |
+| **PARTIAL_FAILURE** | Target failed or state mismatched. | Retry, alert, reconcile; do not declare completion. |
+| **SUSPENDED** | Policy requires restricting access. | Handle incident or unmet conditions. |
 
-Đây là **tên trạng thái mang tính thiết kế**, không phải schema bắt buộc của IdP/SCIM. Trong thực tế cần quy định chuyển trạng thái hợp lệ, khả năng retry, owner xử lý lỗi, thứ tự sự kiện và **ngày hiệu lực**. Một identity có thể đã được tạo mà account chưa sẵn sàng; một account đã provision cũng có thể chưa được phép kích hoạt.
+These are **design-level state names**, not a mandatory IdP/SCIM schema. In practice, define valid state transitions, retryability, error-handling owners, event ordering, and **effective dates**. An identity may already exist while accounts are unready; a provisioned account may also not yet be allowed to activate.
 
-## 7. Chống trùng, xử lý retry và lỗi một phần
+## 7. Deduplication, Retry Handling, and Partial Failures
 
-### Sự kiện Joiner được gửi lặp lại
+### Duplicate Joiner Events Delivered
 
-Webhook từ HR hoặc hàng đợi sự kiện thường có thể gửi lại khi timeout. Nếu mỗi lần đều tạo account mới, hệ thống sẽ sinh danh tính và quyền trùng.
+HR webhooks or event queues frequently resend on timeout. If every delivery creates a new account, the system generates duplicate identities and permissions.
 
-Nên dùng **idempotency** theo tổ hợp nguồn + subject ID + event ID hoặc phiên bản sự kiện, kết hợp ràng buộc duy nhất cho mapping nguồn. Không được coi một yêu cầu có response timeout là thất bại chắc chắn: phải **kiểm tra trạng thái thực tế** trước khi thử tạo lại.
+Apply **idempotency** keyed on source + subject ID + event ID or event version, combined with unique constraints on source mappings. Never treat a timed-out response as certain failure: **check actual state** before retrying creation.
 
-Pseudocode khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 processJoiner(event):
@@ -292,158 +292,158 @@ processJoiner(event):
     return PARTIAL_FAILURE_OR_PENDING
 ~~~
 
-Đoạn mã minh họa tư duy, chưa bao gồm chi tiết transaction, khóa đồng thời, security controls và cú pháp của nền tảng cụ thể.
+The snippet illustrates design logic, omitting transaction details, concurrency locks, security controls, and platform-specific syntax.
 
-### IdP thành công nhưng ứng dụng đích thất bại
+### IdP Succeeds but Target App Fails
 
-Ví dụ IAM tạo IdP User thành công và gửi SCIM tạo account trong Git, nhưng Git trả lỗi tạm thời. Khi đó:
+For example, IAM creates the IdP User successfully and sends a SCIM request to create a Git account, but Git returns a transient error. In that case:
 
-- Giữ lại identity và mapping tới IdP User đã được tạo, tránh tạo ID mới.
-- Đánh dấu Git ở trạng thái thất bại hoặc đang chờ, lưu correlation ID và nguyên nhân kỹ thuật phù hợp.
-- Retry theo chính sách có backoff và chống trùng, kiểm tra khả năng account đã tồn tại trước khi POST lần nữa.
-- Đối chiếu desired state với observed state; không gắn READY cho khả năng sử dụng Git nếu chưa được xác minh.
-- Báo cho owner nếu quá hạn phục hồi; áp dụng cơ chế rollback/compensation khi chính sách yêu cầu và khi có thể làm an toàn.
+- Retain the identity and mapping to the created IdP User; avoid creating a new ID.
+- Mark Git as failed or pending, recording the correlation ID and appropriate technical cause.
+- Retry under a backoff and deduplication policy, checking whether the account already exists before sending another POST.
+- Reconcile desired state against observed state; do not mark Git usage as READY until verified.
+- Notify the owner if recovery exceeds deadlines; apply rollback/compensation when policy requires and when safe to do so.
 
-**Không nên xóa toàn bộ identity chỉ vì một ứng dụng đích tạm thời lỗi.** Nếu phải hoàn tác, cần định nghĩa rõ tài nguyên nào mới tạo, quyền nào đã có từ trước và cách thu hồi an toàn để không ảnh hưởng tài khoản hợp lệ.
+**Do not delete the entire identity just because one target app had a transient error.** If rollback is required, clearly define which resources were newly created, which permissions pre-existed, and how to revoke safely without harming valid accounts.
 
-### Account đã tồn tại tại ứng dụng đích
+### Account Already Exists in Target Application
 
-Khi provisioning phát hiện một username/email đã tồn tại, không nên tự gắn account đó vào identity mới. Trước hết phải xác minh:
+When provisioning discovers an existing username/email, do not automatically attach it to the new identity. First verify:
 
-- Account hiện có thuộc cùng người và cùng tổ chức/tenant hay không.
-- Có mapping nguồn hoặc lịch sử liên kết đáng tin cậy không.
-- Quyền hiện tại, credential và trạng thái account có được phép kế thừa không.
-- Tài khoản có phải một identity cũ, account cục bộ ngoại lệ hay của người khác không.
+- Whether the existing account belongs to the same person and organization/tenant.
+- Whether there is a trustworthy source mapping or link history.
+- Whether current permissions, credentials, and account status may be inherited.
+- Whether the account belongs to an old identity, an exception local account, or someone else.
 
-Nếu mâu thuẫn, đưa vào **manual review**, tránh nhầm quyền hoặc takeover.
+If conflicting, route to **manual review** to avoid misassigning access or account takeover.
 
-### Sự kiện đến không đúng thứ tự
+### Out-of-Order Events
 
-Một Mover hoặc Leaver có hiệu lực có thể đến trước khi retry của Joiner hoàn thành. Workflow phải so sánh phiên bản và thời điểm hiệu lực của nguồn để không kích hoạt lại quyền cũ sau khi nhân viên đã chuyển vai trò hoặc rời tổ chức.
+An effective Mover or Leaver may arrive before a Joiner retry finishes. Workflows must compare source versions and effective timestamps so old permissions are never reactivated after an employee has changed roles or left the organization.
 
-Ví dụ, nếu Leaver đã có hiệu lực thì job retry Joiner không được tự bật lại User chỉ vì nhìn thấy một provisioning task tồn đọng. Nên sử dụng **trạng thái vòng đời mới nhất** trong mọi lần đánh giá quyền và thực hiện đối soát định kỳ.
+For instance, if Leaver has taken effect, a Joiner retry job must never re-enable the User merely because it sees a backlogged provisioning task. Always use the **latest lifecycle state** in every access evaluation and run periodic reconciliation.
 
-## 8. Tài khoản dịch vụ, nhà thầu và trường hợp đặc biệt
+## 8. Service Accounts, Contractors, and Special Cases
 
-### Nhà thầu, người ngoài tổ chức
+### Contractors and External Personnel
 
-Nhà thầu có thể không có hồ sơ nhân viên chính thức trong HR, nhưng vẫn cần một **source of authority**, sponsor/owner, loại quan hệ, ngày hết hạn và mức proofing phù hợp. Quyền nền thường cần hạn chế hơn và gắn với phạm vi dự án, thời gian hợp đồng.
+Contractors may lack an official employee record in HR, yet still need a **source of authority**, sponsor/owner, relationship type, expiration date, and appropriate proofing level. Baseline permissions generally need tighter restrictions tied to project scope and contract duration.
 
-Không nên tự động đặt thời hạn vô hạn chỉ vì nguồn nhà thầu không cung cấp endAt. Khi thiếu thông tin quan trọng, cần workflow xác minh hoặc dùng chính sách giới hạn thời gian và gia hạn có phê duyệt.
+Do not default to an infinite duration simply because the contractor source omits `endAt`. When critical data is missing, use a verification workflow or apply time-bounded policies with approved renewals.
 
-### Service account và workload identity
+### Service Accounts and Workload Identities
 
-Đối với danh tính máy, quá trình tạo identity khác với proofing con người:
+For machine identities, identity creation differs from human proofing:
 
-| Thành phần | Identity của con người | Identity của workload |
-| --- | --- | --- |
-| Nguồn tạo | HR, đối tác, quy trình đăng ký người dùng. | Hệ thống đăng ký dịch vụ/workload, CI/CD hoặc hạ tầng có thẩm quyền. |
-| Bước xác minh | Identity proofing theo rủi ro. | Xác nhận dịch vụ tồn tại, owner, nguồn triển khai và trust relationship. |
-| Phương thức xác thực | Passkey, MFA, SSO theo chính sách. | Workload federation, chứng chỉ/token ngắn hạn khi hỗ trợ. |
-| Quyền mặc định | Theo nhiệm vụ, vai trò, phạm vi dữ liệu. | Theo service, môi trường, API và tài nguyên cụ thể. |
-| Sự kiện hết vòng đời | Mover/Leaver, hợp đồng kết thúc. | Service decommission, đổi owner, khóa trust, hết dự án. |
+| Component | Human Identity | Workload Identity |
+|---|---|---|
+| Creation source | HR, partner, user registration workflow. | Authoritative service/workload registry, CI/CD, or infrastructure. |
+| Verification step | Risk-based identity proofing. | Confirm service exists, owner, deployment source, and trust relationship. |
+| Authentication method | Passkey, MFA, SSO per policy. | Workload federation, short-lived certificates/tokens when supported. |
+| Default access | By job, role, data scope. | By specific service, environment, API, and resources. |
+| End-of-lifecycle event | Mover/Leaver, contract end. | Service decommission, owner change, trust revocation, project end. |
 
-**Không nên tạo service account chung cho nhiều job** nếu có thể tách thành danh tính máy riêng. Mỗi identity workload phải có owner, purpose, phạm vi quyền, thời hạn hoặc điều kiện tồn tại, cách xoay vòng/thu hồi credential và khả năng kiểm toán.
+**Avoid creating a shared service account across many jobs** when separate machine identities can be used. Every workload identity must have an owner, purpose, permission scope, lifespan or existence condition, credential rotation/revocation process, and auditability.
 
-### Tài khoản quản trị và break-glass
+### Admin and Break-Glass Accounts
 
-Một người có thể có identity chính và account quản trị riêng được liên kết cùng người chịu trách nhiệm. Tuy nhiên, **tạo identity nhân viên không mặc nhiên cấp quyền admin**. Quyền quản trị cần phê duyệt, kiểm soát SoD, PAM/JIT, MFA phù hợp và giới hạn thời hạn hoặc phiên khi khả thi.
+A person may have a primary identity and a separate admin account linked to the same accountable individual. However, **creating an employee identity does not implicitly grant admin privileges**. Admin access requires approvals, SoD checks, PAM/JIT, strong MFA, and time or session limits where feasible.
 
-Tài khoản khẩn cấp (break-glass) là ngoại lệ có chính sách và owner rõ ràng; cần giám sát đặc biệt, thử nghiệm được kiểm soát và rà soát sau sử dụng.
+Emergency (break-glass) accounts are exceptions with explicit policy and ownership; they require special monitoring, controlled testing, and post-use review.
 
-## 9. Kiểm soát bảo mật và kiểm toán quá trình tạo identity
+## 9. Security Controls and Auditing for Identity Creation
 
-### Những rủi ro cần theo dõi
+### Risks to Monitor
 
-| Rủi ro | Dấu hiệu điển hình | Biện pháp kiểm soát |
-| --- | --- | --- |
-| **Tạo nhầm người** | Hai người trùng tên/email, account cũ bị gán nhầm. | Khóa nguồn ổn định, proofing, identity resolution có kiểm soát. |
-| **Danh tính trùng** | Nhiều identityId cho cùng mã nguồn. | Ràng buộc duy nhất, idempotency và đối soát. |
-| **Tạo sớm và cấp quyền sớm** | Account có hiệu lực trước ngày bắt đầu. | Trạng thái pending và kiểm soát activation theo thời gian. |
-| **Quyền ban đầu quá rộng** | Nhân viên mới mặc định có quyền admin hoặc wildcard. | RBAC/ABAC, least privilege, phê duyệt đặc quyền. |
-| **Provisioning thất bại một phần** | IdP thành công nhưng ứng dụng chưa có User hoặc quyền sai. | Trạng thái từng đích, retry, readback và cảnh báo. |
-| **Dữ liệu nguồn lỗi thời** | Joiner được kích hoạt sau Mover/Leaver. | Version, effective date, kiểm tra trạng thái mới nhất. |
-| **Credential được giao không an toàn** | Mật khẩu ban đầu xuất hiện trong email/log/ticket. | Enrollment an toàn, quản lý bí mật và giảm dữ liệu log. |
-| **Không rõ owner** | Account tồn tại nhưng không ai chịu trách nhiệm. | Bắt buộc manager/sponsor/service owner phù hợp. |
+| Risk | Typical Symptoms | Controls |
+|---|---|---|
+| **Created for wrong person** | Two people share name/email; old account mislinked. | Stable source keys, proofing, controlled identity resolution. |
+| **Duplicate identities** | Multiple `identityId`s for the same source key. | Unique constraints, idempotency, and reconciliation. |
+| **Early creation and activation** | Account active before start date. | Pending states and time-based activation controls. |
+| **Overly broad initial access** | Newcomers get admin or wildcard roles by default. | RBAC/ABAC, least privilege, privilege approvals. |
+| **Partial provisioning failure** | IdP succeeds but app lacks User or has wrong access. | Per-target status, retry, readback, and alerts. |
+| **Stale source data** | Joiner activated after Mover/Leaver. | Versioning, effective dates, check latest state. |
+| **Insecure credential delivery** | Initial passwords appear in emails/logs/tickets. | Safe enrollment, secret management, and log minimization. |
+| **Unclear owner** | Account exists with no accountable person. | Enforce appropriate manager/sponsor/service owner. |
 
-### Bằng chứng kiểm toán tối thiểu
+### Minimum Audit Evidence
 
-Một log hoặc hồ sơ case nên lưu:
+A log or case record should store:
 
-1. **Identity và nguồn:** identityId, source authority, source subject ID, loại danh tính.
-2. **Nguồn sự kiện:** event ID, version/correlation ID, thời điểm nhận và thời điểm hiệu lực.
-3. **Kết quả kiểm tra:** proofing status/reference, đối sánh trùng, quyết định create/link/review.
-4. **Quyền và phê duyệt:** role, scope, thời hạn, policy version, người yêu cầu/người duyệt.
-5. **Kết quả provisioning:** tên hệ thống, local account ID, operation, trạng thái, lỗi và readback.
-6. **Vòng đời sau tạo:** owner, thời hạn hợp đồng, lịch rà soát và dữ liệu cần dùng cho Mover/Leaver.
+1. **Identity and source:** `identityId`, source authority, source subject ID, identity type.
+2. **Event source:** event ID, version/correlation ID, received timestamp, and effective timestamp.
+3. **Check results:** proofing status/reference, duplicate matching, create/link/review decision.
+4. **Access and approvals:** roles, scopes, duration, policy version, requester/approver.
+5. **Provisioning results:** system name, local account ID, operation, status, errors, and readback.
+6. **Post-creation lifecycle:** owner, contract duration, review schedule, and data needed for Mover/Leaver.
 
-Không đưa mật khẩu, secret, private key, token đầy đủ hoặc bản sao giấy tờ không cần thiết vào log. Cần phân quyền đọc nhật ký, bảo vệ tính toàn vẹn, đặt thời hạn lưu giữ và tuân theo chính sách bảo vệ dữ liệu cá nhân.
+Do not place passwords, secrets, private keys, full tokens, or unnecessary ID document copies in logs. Restrict log read access, protect integrity, set retention periods, and comply with personal data protection policies.
 
-### Chỉ số vận hành hữu ích
+### Useful Operational Metrics
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| Thời gian từ Joiner hợp lệ đến identity được tạo | Đánh giá tốc độ thiết lập danh tính nền. |
-| Thời gian đến khi các ứng dụng bắt buộc READY | Đánh giá khả năng onboarding thực tế. |
-| Số hồ sơ CREATE/REVIEW vì trùng hoặc mapping sai | Phát hiện chất lượng dữ liệu nguồn và khả năng identity resolution. |
-| Tỷ lệ provisioning lỗi theo từng đích | Phát hiện connector/SCIM/API không ổn định. |
-| Số tài khoản được kích hoạt trước hiệu lực | Đánh giá kiểm soát ngày bắt đầu. |
-| Số quyền ban đầu không có căn cứ hoặc phê duyệt | Phát hiện overprovisioning. |
-| Tỷ lệ account không có mapping tới identity | Phát hiện tài khoản mồ côi hoặc tạo ngoài luồng. |
+| Metric | Meaning |
+|---|---|
+| Time from valid Joiner to identity created | Evaluates foundational identity setup speed. |
+| Time until mandatory applications are READY | Evaluates practical onboarding readiness. |
+| Count of CREATE/REVIEW cases from duplicates or bad mappings | Detects source data quality and identity resolution capability. |
+| Provisioning failure rate per target | Identifies unstable connectors/SCIM/APIs. |
+| Accounts activated before effective date | Evaluates start-date controls. |
+| Initial permissions lacking basis or approval | Detects overprovisioning. |
+| Rate of accounts lacking identity mapping | Detects orphan or out-of-band accounts. |
 
-## 10. Ví dụ xuyên suốt: tạo identity cho nhân viên mới
+## 10. End-to-End Example: Creating an Identity for a New Employee
 
-**Bối cảnh:** Minh bắt đầu công việc ở nhóm Engineering ngày 01/12. Nguồn HR cấp employeeId EMP-2041, manager đã được xác minh. Minh cần email, Git và issue tracker, nhưng chỉ được quyền đọc repository project-a lúc đầu.
+**Context:** Minh starts work in Engineering on 01/12. HR provides employeeId EMP-2041 with a verified manager. Minh needs email, Git, and the issue tracker, but initially only read access to the project-a repository.
 
-**Trình tự xử lý:**
+**Processing sequence:**
 
-1. HR phát Joiner với source key HRIS-A:EMP-2041, ngày hiệu lực và phiên bản sự kiện.
-2. IAM kiểm tra proofing, tra mapping nguồn, xác nhận không có identity hiện hữu hoặc case trùng chưa giải quyết.
-3. IAM tạo ID-8F31 ở trạng thái PENDING_ACTIVATION, gắn source key và owner.
-4. Policy engine tính role DeveloperReader trong phạm vi project-a, không tự cấp quyền viết production.
-5. IdP tạo User, thiết lập chính sách đăng nhập/MFA, lưu local IdP User ID.
-6. SCIM/connector tạo hoặc liên kết Git User và issue tracker account khi được phép, kiểm tra đúng local ID.
-7. Vào thời điểm hợp lệ, Minh đăng ký authenticator và đăng nhập qua SSO; ứng dụng kiểm tra role và project scope.
-8. IAM đọc lại trạng thái từng hệ thống; Git hoàn tất còn issue tracker báo lỗi tạm thời. Quy trình giữ trạng thái chưa hoàn chỉnh đối với issue tracker, mở retry và báo owner.
-9. Khi issue tracker đã đối soát thành công, IAM ghi dấu READY cho các ứng dụng bắt buộc, lưu bằng chứng.
+1. HR emits Joiner with source key HRIS-A:EMP-2041, effective date, and event version.
+2. IAM checks proofing, queries source mapping, confirms no existing identity or unresolved duplicate case.
+3. IAM creates ID-8F31 in state PENDING_ACTIVATION, attaching source key and owner.
+4. Policy engine computes role DeveloperReader scoped to project-a, without auto-granting production write access.
+5. IdP creates User, configures login/MFA policy, stores local IdP User ID.
+6. SCIM/connector creates or links Git User and issue tracker account when permitted, verifying exact local IDs.
+7. At the valid time, Minh enrolls an authenticator and logs in via SSO; apps check role and project scope.
+8. IAM reads back status from each system; Git succeeds while issue tracker reports a transient error. Workflow retains incomplete status for issue tracker, schedules retry, and notifies owner.
+9. Once issue tracker reconciles successfully, IAM marks READY for mandatory apps and stores evidence.
 
-**Sự kiện tương lai:** Sau sáu tháng Minh chuyển sang nhóm tài chính. IAM sử dụng **cùng identityId** để tính lại quyền, gỡ quyền Engineering không còn cần thiết và cấp quyền mới theo phê duyệt. Khi Minh nghỉ việc, hệ thống có thể lần theo mapping để thu hồi toàn bộ account, quyền, token và credential còn hiệu lực theo khả năng của từng đích.
+**Future events:** Six months later, Minh transfers to Finance. IAM uses the **same identityId** to recalculate permissions, remove unneeded Engineering access, and grant new approved permissions. When Minh leaves, the system follows the mapping to revoke all active accounts, permissions, tokens, and credentials per each target's capability.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Có một email mới trong danh sách onboarding. Có đủ căn cứ tạo identity nhân viên chính thức và cấp quyền mặc định chưa?
+**Q1.** A new email appears on the onboarding list. Is that enough basis to create an official employee identity and grant default permissions?
 
-*Gợi ý:* Chưa. Cần kiểm tra nguồn có thẩm quyền, mã nguồn/quan hệ công việc, kết quả proofing, đối sánh chống trùng và chính sách ngày hiệu lực.
+*Hint:* No. Must verify authoritative source, source ID/employment relationship, proofing result, deduplication matching, and effective-date policy.
 
-**Câu 2.** Vì sao phải tách identityId khỏi email và applicationUserId?
+**Q2.** Why separate `identityId` from email and `applicationUserId`?
 
-*Gợi ý:* Email có thể đổi/tái sử dụng, mã User của mỗi ứng dụng có namespace riêng. IdentityId ổn định giúp liên kết tài khoản, truy vết và xử lý Mover/Leaver.
+*Hint:* Email can change or be reused, and each app's User ID has its own namespace. A stable `identityId` enables linking accounts, traceability, and Mover/Leaver processing.
 
-**Câu 3.** HR gửi sự kiện Joiner hai lần vì timeout. IAM nên xử lý thế nào?
+**Q3.** HR sends the Joiner event twice due to a timeout. How should IAM handle it?
 
-*Gợi ý:* Idempotency theo nguồn + subject + event, khóa duy nhất cho mapping, kiểm tra trạng thái thực tế và trả kết quả trước đó khi phù hợp, tránh tạo hai danh tính.
+*Hint:* Idempotency by source + subject + event, unique constraint on mapping, inspect actual state, and return prior outcome when appropriate to avoid creating two identities.
 
-**Câu 4.** IdP đã tạo User nhưng SCIM provisioning vào Git thất bại. Có nên báo toàn bộ onboarding hoàn thành không?
+**Q4.** IdP created the User, but SCIM provisioning to Git failed. Should overall onboarding be reported as complete?
 
-*Gợi ý:* Không. Theo dõi kết quả riêng từng ứng dụng, retry có kiểm soát, readback và cảnh báo. Giữ identity và tài khoản đã tạo hợp lệ, tránh tạo trùng.
+*Hint:* No. Track per-application results, run controlled retries, readback, and alerts. Keep the identity and valid created accounts without creating duplicates.
 
-**Câu 5.** Một nhân viên tái tuyển dụng có cùng email với tài khoản cũ. Có nên bật lại toàn bộ quyền trước đây?
+**Q5.** A rehired employee shares the same email as an old account. Should all previous permissions be turned back on?
 
-*Gợi ý:* Không. Xác minh liên kết danh tính, proofing khi cần; tính quyền theo vai trò mới, thu hồi/không khôi phục quyền dư thừa.
+*Hint:* No. Verify identity linkage and proofing as needed; compute permissions for the new role, revoking/not restoring excess old access.
 
-**Câu 6.** Nếu Joiner vẫn còn job retry khi Leaver đã có hiệu lực, hệ thống phải làm gì?
+**Q6.** If Joiner still has a retry job pending when Leaver takes effect, what must the system do?
 
-*Gợi ý:* Tôn trọng trạng thái vòng đời mới nhất và ngày hiệu lực, không để retry cũ tái kích hoạt quyền; đối soát tất cả đích.
+*Hint:* Respect the latest lifecycle state and effective date, never letting stale retries reactivate access; reconcile all targets.
 
-**Câu 7.** Tạo identity cho service account có cần bước chụp giấy tờ của “người dùng” không?
+**Q7.** Does creating a service account identity require capturing a "user's" ID documents?
 
-*Gợi ý:* Không áp dụng proofing con người máy móc. Cần xác minh workload, hệ thống nguồn, owner, phạm vi quyền, credential và vòng đời dịch vụ.
+*Hint:* Do not blindly apply human proofing. Verify workload, source system, owner, permission scope, credentials, and service lifecycle.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tạo identity mới** thiết lập bản ghi danh tính có nguồn, bằng chứng, mã định danh ổn định, owner và trạng thái vòng đời; khác với việc đơn thuần thêm tài khoản ở ứng dụng.
-- Trước khi tạo phải kiểm tra **nguồn Joiner hợp lệ, identity proofing và chống trùng**. Người tái tuyển dụng hoặc thay đổi loại hợp đồng không tự được cấp lại các quyền cũ.
-- **IdP/SSO** phục vụ xác thực và đăng nhập liên thông; **SCIM/connector** hỗ trợ cấp phát tài khoản/nhóm; **RBAC/ABAC** và quy trình phê duyệt quyết định quyền phù hợp.
-- **Quyền nền cần tối thiểu và có thời hạn/phạm vi hợp lý**. Account đã tạo chưa đồng nghĩa đã được phép kích hoạt hoặc đã provision thành công mọi đích.
-- Thiết kế **idempotency, kiểm tra thứ tự sự kiện, retry có kiểm soát, readback và đối soát trạng thái** để tránh tài khoản trùng, lỗi một phần và cấp quyền sai.
-- Identity được tạo trong Joiner phải tiếp tục được quản lý theo **Mover–Leaver** để đổi quyền đúng vai trò và thu hồi truy cập tồn dư khi hết nhu cầu.
+- **Creating a new identity** establishes an identity record with source, evidence, stable identifier, owner, and lifecycle state—distinct from merely adding an application account.
+- Before creation, verify **valid Joiner source, identity proofing, and deduplication**. Rehires or contract-type changes do not automatically inherit old permissions.
+- **IdP/SSO** handles authentication and federated login; **SCIM/connectors** assist account/group provisioning; **RBAC/ABAC** and approval workflows govern appropriate permissions.
+- **Baseline permissions must be minimal and appropriately time-bound/scoped.** Creating an account does not mean it is permitted to activate or has succeeded across all targets.
+- Design **idempotency, event order checks, controlled retries, readback, and state reconciliation** to avoid duplicate accounts, partial failures, and misgranted permissions.
+- Identities created in Joiner must continue under **Mover–Leaver** management to adjust permissions to role changes and revoke residual access when need ends.

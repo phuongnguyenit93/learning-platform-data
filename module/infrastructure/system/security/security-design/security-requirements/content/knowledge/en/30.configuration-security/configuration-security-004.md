@@ -1,116 +1,116 @@
-# Secret không nằm trong repository
+# Secrets not in the repository
 
-## 1. Từ nguyên tắc đến yêu cầu bảo mật
+## 1. From principle to security requirement
 
-Trong chương **Configuration security**, yêu cầu “secret không nằm trong repository” nhằm tách quyền đọc mã nguồn khỏi quyền sử dụng tài nguyên của hệ thống. Một người được xem code không mặc nhiên được phép đăng nhập database, ký token hoặc triển khai lên môi trường production.
+In the **Configuration security** chapter, the requirement "secrets must not be in the repository" aims to separate source-code read access from permission to use system resources. Someone allowed to view code is not automatically allowed to log into databases, sign tokens, or deploy to production.
 
-Trong phạm vi module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, bài học chuyển mục tiêu này thành các yêu cầu cụ thể cho cấu hình, xác thực workload, phân quyền, CI/CD, logging và phục hồi. Mỗi yêu cầu cần có rủi ro liên quan, điểm thực thi và bằng chứng kiểm thử; chỉ thêm `.env` vào `.gitignore` chưa đủ để nghiệm thu.
+Within the **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS** module, this lesson translates that goal into concrete requirements for configuration, workload authentication, authorization, CI/CD, logging, and recovery. Each requirement must have an associated risk, enforcement point, and test evidence; merely adding `.env` to `.gitignore` is insufficient for acceptance.
 
-Sau bài học, người học cần làm được ba việc:
+After this lesson, learners need to be able to do three things:
 
-- Phân biệt giá trị bí mật, cấu hình thông thường và tham chiếu tới bí mật.
-- Thiết kế đường cấp phát secret bên ngoài Git và những kiểm soát ngăn rò rỉ trong quá trình phát triển, build, triển khai.
-- Đặc tả cách phát hiện, thu hồi, thay thế và xử lý bản sao khi một secret đã lọt vào lịch sử repository.
+- Distinguish secret values, ordinary configuration, and secret references.
+- Design secret provisioning paths outside Git and controls preventing leaks during development, build, and deployment.
+- Specify how to detect, revoke, replace, and handle copies when a secret has entered repository history.
 
-Các mã yêu cầu, mô hình dịch vụ và mục tiêu thời gian trong bài là ví dụ đặc tả. Chúng phải được điều chỉnh theo tài sản, nhà cung cấp định danh và khả năng vận hành của dự án.
+The requirement IDs, service models, and timing targets in this lesson are specification examples. They must be adapted to the assets, identity providers, and operational capabilities of the project.
 
-## 2. Cái gì là secret và “repository” bao gồm những gì?
+## 2. What is a secret and what does "repository" include?
 
-### 2.1. Phân loại theo khả năng cấp quyền
+### 2.1. Classification by privilege-granting capability
 
-Một giá trị là secret khi việc biết hoặc sở hữu nó có thể hỗ trợ xác thực, giải mã, ký, khôi phục tài khoản hay thực hiện một quyền mà người đọc repository không nên có.
+A value is a secret when knowing or possessing it can assist authentication, decryption, signing, account recovery, or exercising a privilege that a repository reader should not have.
 
-| Loại dữ liệu | Ví dụ | Cách xử lý trong thiết kế |
+| Data type | Examples | Handling in design |
 | --- | --- | --- |
-| Credential | Mật khẩu database, API token, refresh token | Không đưa giá trị thật vào Git; cấp phát theo danh tính và môi trường |
-| Vật liệu mật mã bí mật | Private key, khóa mã hóa đối xứng, seed khôi phục | Lưu và sử dụng theo cơ chế quản lý khóa phù hợp; tránh xuất khóa khi không cần |
-| Credential được nhúng | URL kết nối có mật khẩu, webhook URL chứa token | Tách phần cấp quyền khỏi cấu hình có thể chia sẻ |
-| Dữ liệu phiên | Cookie đăng nhập, bearer token trong HTTP fixture | Không dùng dữ liệu phiên thật làm mẫu hay bản ghi kiểm thử |
-| Cấu hình thông thường | Timeout, tên feature, địa chỉ dịch vụ công khai | Có thể version trong Git sau khi đánh giá độ nhạy |
-| Định danh hoặc tham chiếu | Tên biến `PAYMENT_API_TOKEN`, secret reference, public client ID | Không tự cấp quyền nhưng vẫn có thể tiết lộ cấu trúc hệ thống |
-| Vật liệu công khai | Public key, chứng thư công khai | Không đồng nhất với private key; kiểm soát tính toàn vẹn và mục đích sử dụng |
+| Credentials | Database passwords, API tokens, refresh tokens | Never put real values in Git; provision by identity and environment |
+| Secret cryptographic material | Private keys, symmetric encryption keys, recovery seeds | Store and use via appropriate key management; avoid exporting keys unnecessarily |
+| Embedded credentials | Connection URLs with passwords, webhook URLs containing tokens | Separate privilege-granting parts from shareable configuration |
+| Session data | Login cookies, bearer tokens in HTTP fixtures | Do not use real session data as samples or test recordings |
+| Ordinary configuration | Timeouts, feature names, public service addresses | Can be versioned in Git after sensitivity assessment |
+| Identifiers or references | Variable name `PAYMENT_API_TOKEN`, secret references, public client IDs | Do not grant privileges themselves but can still reveal system structure |
+| Public material | Public keys, public certificates | Do not conflate with private keys; control integrity and intended usage |
 
-Đuôi file không quyết định toàn bộ phân loại. Một file `.pem` có thể chứa chứng thư công khai hoặc private key; một file YAML thông thường có thể chứa mật khẩu. Tên biến có chữ `PUBLIC` cũng không làm một credential trở thành dữ liệu công khai. Đối với khóa được nhà cung cấp thiết kế để phân phối công khai, phải kiểm tra đúng loại khóa và giới hạn quyền theo tài liệu của nhà cung cấp.
+File extensions do not determine the entire classification. A `.pem` file may hold a public certificate or a private key; a plain YAML file may contain passwords. A variable name containing `PUBLIC` also does not make a credential public data. For keys designed by a provider for public distribution, verify the exact key type and permission boundaries per provider documentation.
 
-Base64, chia nhỏ chuỗi hoặc đổi tên biến không loại bỏ tính bí mật. Mã nguồn có chuỗi đã mã hóa kèm khóa giải mã cũng không tách được ranh giới quyền. Lưu cấu hình mã hóa trong Git là một mô hình kiến trúc riêng, cần chính sách và quản lý khóa độc lập; không tự coi đó là ngoại lệ hợp lệ cho yêu cầu đang đặc tả ở đây.
+Base64 encoding, splitting strings, or renaming variables does not remove secrecy. Source code containing an encrypted string alongside its decryption key also fails to separate permission boundaries. Storing encrypted configuration in Git is a separate architectural model requiring independent policy and key management; do not automatically treat it as a valid exception to the requirement specified here.
 
-### 2.2. Không chỉ kiểm tra file ở commit mới nhất
+### 2.2. Do not check only files at the latest commit
 
-Phạm vi Git cần xét gồm nội dung commit, các nhánh và tag có liên quan, lịch sử trước đó cùng những ref mà nền tảng lưu trữ cung cấp. Một secret đã bị xóa ở nhánh chính vẫn có thể còn trong commit cũ hoặc một nhánh khác.
+Git scope to examine includes commit contents, relevant branches and tags, prior history, and refs exposed by the hosting platform. A secret deleted from the main branch can still remain in an older commit or another branch.
 
-Ngoài Git còn có các bản sao phát sinh: clone, fork, patch, PR diff, release asset, build cache, image, log và tệp đính kèm. Chúng cần kiểm soát liên quan dù không phải tất cả đều là đối tượng Git. Báo cáo kiểm tra phải phân biệt rõ đã quét phần nào, chưa tiếp cận được phần nào và ai chịu trách nhiệm xử lý.
+Beyond Git, derived copies exist: clones, forks, patches, PR diffs, release assets, build caches, images, logs, and attachments. They need relevant controls even though not all are Git objects. Audit reports must distinguish clearly what was scanned, what was inaccessible, and who owns remediation.
 
-Repository private thu hẹp nhóm người đọc nhưng không biến Git thành kho bí mật. Một credential dùng cho production vẫn có thể bị đọc bởi cộng tác viên, runner hoặc công cụ tích hợp chỉ cần quyền đọc mã nguồn.
+A private repository narrows the reader group without turning Git into a secret vault. A credential used for production can still be read by collaborators, runners, or integration tools needing only source read access.
 
-## 3. Mô hình đe dọa và rủi ro cần truy vết
+## 3. Threat model and traceable risks
 
-Giả sử một dịch vụ thanh toán có repository ứng dụng, pipeline build image và workload chạy riêng cho dev, staging, production. Developer cần phát triển tính năng; runner cần tải dependency; workload cần gọi database và cổng thanh toán. Ba chủ thể này không cần cùng một tập credential.
+Suppose a payment service has an application repository, an image build pipeline, and separate workloads running for dev, staging, and production. Developers need to build features; runners need to download dependencies; workloads need to call the database and payment gateway. These three principals do not need the same set of credentials.
 
 ```mermaid
 flowchart LR
-    R[Repository: mã nguồn và tham chiếu] --> B[Build không chứa secret runtime]
-    B --> A[Artifact hoặc image]
+    R[Repository: source code and references] --> B[Build without runtime secrets]
+    B --> A[Artifact or image]
     A --> W[Workload]
-    I[Danh tính workload] --> S[Kho secret bên ngoài Git]
-    S -->|Chỉ secret được cấp quyền| W
-    C[Danh tính job CI] --> D[Quyền build hoặc deploy tối thiểu]
+    I[Workload identity] --> S[External secret store outside Git]
+    S -->|Only authorized secrets| W
+    C[CI job identity] --> D[Least-privilege build or deploy rights]
 ```
 
-Sơ đồ thể hiện kiến trúc mục tiêu: artifact không cần chứa secret runtime; workload nhận secret qua một kênh cấp phát có xác thực. Nếu build cần token riêng để tải dependency, phải thiết kế kênh tạm thời cho token đó và chứng minh nó không lọt vào đầu ra build.
+The diagram shows the target architecture: artifacts need not contain runtime secrets; workloads receive secrets through an authenticated provisioning channel. If the build needs a separate token to fetch dependencies, design a temporary channel for that token and prove it does not leak into build outputs.
 
-| Mã rủi ro | Tình huống | Hậu quả cần ngăn |
+| Risk ID | Scenario | Consequence to prevent |
 | --- | --- | --- |
-| R-01 | Developer commit credential vào cấu hình hoặc tài liệu | Người đọc Git có quyền truy cập tài nguyên ngoài phạm vi của họ |
-| R-02 | Xóa secret ở HEAD nhưng để lại trong lịch sử, tag hoặc bản sao | Credential tiếp tục bị thu thập và sử dụng |
-| R-03 | Job CI nhận secret rồi chạy code không tin cậy | Secret bị gửi ra ngoài hoặc được dùng để thay đổi hệ thống |
-| R-04 | Secret đi vào log, cache, image hoặc frontend bundle | Quyền đọc artifact trở thành quyền sử dụng credential |
-| R-05 | Dùng chung secret giữa môi trường, dịch vụ hoặc người dùng | Một sự cố mở rộng sang các tài sản không liên quan |
-| R-06 | Kho secret lỗi hoặc khôi phục cấu hình cũ | Hệ thống dùng mật khẩu mặc định, khôi phục credential đã bị lộ hoặc ngừng không kiểm soát |
+| R-01 | Developer commits credentials into configuration or documentation | Git readers gain access to resources outside their scope |
+| R-02 | Secret removed from HEAD yet left in history, tags, or copies | Credentials continue to be harvested and used |
+| R-03 | CI job receives secrets and runs untrusted code | Secrets are exfiltrated or used to alter the system |
+| R-04 | Secrets enter logs, caches, images, or frontend bundles | Artifact read access becomes credential usage capability |
+| R-05 | Sharing secrets across environments, services, or users | One incident spreads to unrelated assets |
+| R-06 | Secret store fails or old configuration is restored | System falls back to default passwords, restores exposed credentials, or halts uncontrollably |
 
-Mô hình không giả định chỉ có kẻ tấn công bên ngoài. Sai sót của developer, một dependency build bị thay đổi và một runner bị chiếm quyền đều có thể đi qua các ranh giới trên. Owner yêu cầu phải xác định chủ thể nào được đọc từng secret và vào thời điểm nào.
+The model does not assume only external attackers. Developer mistakes, an altered build dependency, and a compromised runner can all cross the boundaries above. Requirement owners must define which principal may read each secret and when.
 
-## 4. Đặc tả yêu cầu thay vì chỉ đặt tên công cụ
+## 4. Specifying requirements rather than just naming tools
 
-Một yêu cầu chưa đủ rõ:
+An insufficiently clear requirement:
 
-> Không commit secret, dùng secret manager và bật secret scanning.
+> Do not commit secrets, use a secret manager, and enable secret scanning.
 
-Một yêu cầu có thể nghiệm thu:
+A verifiable requirement:
 
-> Giá trị credential thực của dịch vụ không được xuất hiện trong các commit/ref thuộc phạm vi kiểm soát. Mã nguồn chỉ chứa cấu hình không bí mật, tên biến hoặc tham chiếu. Workload production chỉ được lấy secret của chính dịch vụ và môi trường đó bằng danh tính được cấp quyền. Khi thiếu credential bắt buộc, chức năng phụ thuộc không được dùng mật khẩu mặc định hoặc credential của môi trường khác.
+> Real service credential values must not appear in commits/refs within the controlled scope. Source code contains only non-secret configuration, variable names, or references. Production workloads may retrieve secrets only for that specific service and environment using an authorized identity. When a mandatory credential is missing, dependent functionality must not use a default password or another environment's credentials.
 
-Hồ sơ yêu cầu cần ghi phạm vi repository và ref, loại secret, nguồn cấp phát, owner, cơ chế ngăn chặn, cách xử lý ngoại lệ và bằng chứng. Tên sản phẩm quét không thay cho tiêu chí hành vi; đổi công cụ không được làm mất bất biến bảo mật.
+The requirement record must list repository and ref scope, secret types, provisioning source, owner, prevention mechanism, exception handling, and evidence. Naming a scanning product does not replace behavioral criteria; switching tools must not break the security invariant.
 
-### SR-01 — Không version giá trị secret thực
+### SR-01 — Do not version real secret values
 
-**Yêu cầu:** Mã nguồn, file cấu hình, tài liệu, migration, test fixture và script trong Git không được chứa credential thực, private key thực hoặc giá trị tương đương có thể cấp quyền cho hệ thống đang quản lý. Phạm vi phải bao gồm các ref đã liệt kê trong hồ sơ yêu cầu, không chỉ nhánh chính.
+**Requirement:** Source code, configuration files, documentation, migrations, test fixtures, and scripts in Git must not contain real credentials, real private keys, or equivalent values capable of granting access to managed systems. Scope must cover the refs listed in the requirement record, not only the main branch.
 
-**Tiêu chí nghiệm thu:** Quét nội dung và lịch sử trong phạm vi bằng ruleset đã xác định, kết hợp review các điểm sử dụng credential. Kết quả không còn phát hiện chưa được phân loại; credential thực được phát hiện phải được xử lý sự cố, không chỉ thêm vào allowlist. Báo cáo ghi rõ phạm vi và giới hạn vì scanner không chứng minh tuyệt đối mọi secret đều vắng mặt.
+**Acceptance criteria:** Scan contents and history in scope using a defined ruleset, combined with reviewing credential usage points. Results have no unclassified findings; detected real credentials must undergo incident handling, not merely be added to an allowlist. Reports document scope and limitations because scanners cannot absolutely prove every secret is absent.
 
-### SR-02 — Template an toàn và không có fallback bí mật
+### SR-02 — Safe templates and no secret fallbacks
 
-**Yêu cầu:** Repository chỉ chứa template với trường rỗng hoặc placeholder rõ ràng và tham chiếu không cấp quyền. Ứng dụng phải xác thực cấu hình khi khởi động hoặc trước khi bật chức năng liên quan. Không có nhánh fallback sang mật khẩu ghi cứng, token dùng chung hay tài khoản quản trị mặc định khi cấp phát thất bại.
+**Requirement:** Repositories contain only templates with empty fields or explicit placeholders and non-privilege-granting references. Applications must validate configuration at startup or before enabling related features. There must be no fallback branch to hardcoded passwords, shared tokens, or default admin accounts when provisioning fails.
 
-**Tiêu chí nghiệm thu:** Clone mới không cung cấp đủ dữ liệu để truy cập dev dùng chung, staging hoặc production. Trường credential bị thiếu phải dẫn tới trạng thái đã đặc tả: dịch vụ không sẵn sàng hoặc tính năng phụ thuộc bị vô hiệu hóa. Log chỉ nêu tên cấu hình thiếu, không in giá trị đã nhận.
+**Acceptance criteria:** A fresh clone does not provide enough data to access shared dev, staging, or production. Missing credential fields lead to the specified state: service unready or dependent feature disabled. Logs state only the missing configuration name, without printing received values.
 
-### SR-03 — Cấp phát ngoài Git bằng danh tính được phân quyền
+### SR-03 — Out-of-Git provisioning via authorized identity
 
-**Yêu cầu:** Mỗi secret có owner, môi trường, mục đích và danh tính tiêu thụ cụ thể. Workload chỉ được đọc secret cần thiết; môi trường dev không đọc secret production. Ưu tiên credential ngắn hạn hoặc danh tính workload khi nhà cung cấp hỗ trợ; credential dài hạn còn lại phải có kế hoạch thay thế và thu hồi.
+**Requirement:** Each secret has an owner, environment, purpose, and specific consumer identity. Workloads read only required secrets; dev environments do not read production secrets. Prefer short-lived credentials or workload identities when supported by the provider; remaining long-lived credentials must have replacement and revocation plans.
 
-**Tiêu chí nghiệm thu:** Danh tính dịch vụ A không đọc secret của dịch vụ B, danh tính staging không đọc production, và người chỉ có quyền đọc repository không lấy được secret. Có audit event cho thao tác truy cập cần giám sát nhưng event không chứa giá trị bí mật.
+**Acceptance criteria:** Service A's identity cannot read service B's secrets, staging identity cannot read production, and repository-read-only users cannot retrieve secrets. Audit events exist for monitored access operations without containing secret values.
 
-Nguyên tắc về vòng đời, phân quyền và quản lý tập trung được trình bày trong [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html). Các yêu cầu và ca nghiệm thu trong bài là đặc tả minh họa, cần được ánh xạ vào hạ tầng cụ thể.
+Lifecycle, authorization, and centralized management principles are presented in the [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html). The requirements and acceptance cases in this lesson are illustrative specifications to map onto concrete infrastructure.
 
-## 5. Ngăn secret đi vào commit từ máy phát triển
+## 5. Preventing secrets from entering commits from developer machines
 
-### SR-04 — Tách cấu hình cục bộ khỏi nội dung được theo dõi
+### SR-04 — Separating local configuration from tracked content
 
-**Yêu cầu:** Dự án phải hướng dẫn developer lấy credential dev qua kênh được cấp quyền, lưu ở vị trí phù hợp trên máy và tránh đưa vào tập file Git theo dõi. File local có secret cần quyền truy cập hệ điều hành thích hợp; máy dùng chung và công cụ đồng bộ phải nằm trong mô hình đe dọa.
+**Requirement:** The project must instruct developers to fetch dev credentials through an authorized channel, store them in an appropriate machine location, and avoid putting them into Git-tracked files. Local files holding secrets require appropriate OS access permissions; shared machines and sync tools must be in the threat model.
 
-Ví dụ template có thể version:
+Example versionable template:
 
 ```dotenv
-# .env.example: chỉ mô tả hợp đồng cấu hình
+# .env.example: describes configuration contract only
 APP_ENV=local
 DB_HOST=localhost
 DB_USER=
@@ -118,9 +118,9 @@ DB_PASSWORD=
 PAYMENT_API_TOKEN=
 ```
 
-Các trường rỗng không phải credential mẫu có thể đăng nhập. Nếu cần dữ liệu kiểm thử, tạo credential mới cho sandbox cô lập hoặc dùng mock; không sao chép credential đang dùng vào fixture. `.env` cũng không phải chuẩn tự động được mọi runtime nạp: cơ chế nạp cấu hình phải được đặc tả riêng.
+Empty fields are not sample login credentials. If test data is needed, create new credentials for an isolated sandbox or use mocks; never copy live credentials into fixtures. `.env` is also not a standard automatically loaded by every runtime: the configuration loading mechanism must be specified separately.
 
-Ví dụ quy tắc `.gitignore` để giảm thao tác thêm file ngoài ý muốn:
+Example `.gitignore` rules to reduce accidental file additions:
 
 ```gitignore
 .env
@@ -130,172 +130,172 @@ Ví dụ quy tắc `.gitignore` để giảm thao tác thêm file ngoài ý mu�
 /config/local-secrets.*
 ```
 
-Đây là ví dụ cho cấu trúc dự án giả định. Cần kiểm tra các file template cần chia sẻ không bị chặn nhầm và đường dẫn bí mật thực tế đều được bao phủ. Theo [tài liệu Git về gitignore](https://git-scm.com/docs/gitignore), quy tắc ignore không tác động tới file đã được theo dõi; nó cũng không phải chốt kiểm soát đủ để ngăn một người cố ý thêm file.
+This is an example for a hypothetical project structure. Verify that shareable template files are not accidentally blocked and actual secret paths are covered. Per the [Git gitignore documentation](https://git-scm.com/docs/gitignore), ignore rules do not affect already-tracked files; nor are they a sufficient control to stop someone from deliberately adding a file.
 
-**Tiêu chí nghiệm thu:** Trong repository thử nghiệm, file local chưa được theo dõi không xuất hiện trong tập file được thêm theo luồng thông thường; `.env.example` vẫn có thể version. Một ca thử riêng phải chứng minh hệ thống còn chốt phát hiện khi file bị thêm cưỡng bức hoặc secret nằm trong file không bị ignore.
+**Acceptance criteria:** In a test repository, untracked local files do not appear in staged files under normal workflows; `.env.example` remains versionable. A separate test case must prove the system still has a detection gate when a file is force-added or a secret resides in an unignored file.
 
-### SR-05 — Quét nhiều lớp và quản lý ngoại lệ có phạm vi
+### SR-05 — Multi-layered scanning and scoped exception management
 
-**Yêu cầu:** Thiết kế phải có lớp phản hồi sớm ở máy phát triển và lớp kiểm soát do nền tảng quản lý tại push hoặc trước khi thay đổi được hợp nhất/phát hành. Không phụ thuộc duy nhất vào hook cục bộ vì developer có thể không cài hoặc bỏ qua hook.
+**Requirement:** The design must have an early feedback layer on developer machines and a platform-managed control layer at push or prior to change merge/release. Do not rely solely on local hooks because developers may omit or bypass hooks.
 
-Phải phân biệt hai năng lực: **push protection** cố ngăn dữ liệu vào remote; **CI scan** thường chỉ phát hiện sau khi nội dung đã tới remote. Nếu mục tiêu yêu cầu ngăn trước khi nhận dữ liệu, một check CI chạy sau push không đáp ứng được mục tiêu đó. Nếu scanner lỗi, trạng thái không được báo “không có secret”; luồng merge/release bảo vệ phải dừng hoặc đi theo ngoại lệ được quản lý.
+Distinguish two capabilities: **push protection** attempts to block data from entering the remote; **CI scans** usually detect only after content has reached the remote. If the objective requires blocking before data ingestion, a post-push CI check does not satisfy that objective. If the scanner errors, status must not report "no secrets found"; protected merge/release flows must halt or follow a managed exception.
 
-Ruleset nên bao phủ định dạng credential của nhà cung cấp, khóa bí mật, cấu hình có khả năng cấp quyền và các dấu hiệu tổng quát phù hợp. Phát hiện bằng entropy hoặc regex có thể có false positive và false negative. Git history scan phải có đủ lịch sử/ref cần thiết; checkout nông không tự chứng minh đã kiểm tra toàn bộ lịch sử.
+Rulesets should cover provider credential formats, secret keys, privilege-granting configurations, and appropriate generic signatures. Entropy or regex detection can have false positives and false negatives. Git history scans must have sufficient history/refs; shallow checkouts do not prove entire history was checked.
 
-**Ngoại lệ:** Một fixture tổng hợp được xác minh không cấp quyền có thể cần suppression cụ thể theo rule và vị trí, kèm owner, lý do và thời hạn xem xét. Không cho phép bỏ qua cả thư mục cấu hình, mọi chuỗi `password` hoặc mọi phát hiện cũ để pipeline xanh. Baseline là hồ sơ nợ cần phân loại và xử lý, không phải tuyên bố rằng credential cũ an toàn.
+**Exceptions:** A synthetic fixture verified to grant no privileges may require a specific suppression by rule and location, with owner, rationale, and review deadline. Never ignore an entire config directory, every `password` string, or all historical findings just to make the pipeline green. A baseline is a debt register requiring triage and remediation, not a declaration that old credentials are safe.
 
-[Tài liệu GitHub về push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) mô tả việc chặn push khi nhận ra secret và các cơ chế bypass. Trong dự án thực tế phải xác minh tính năng, loại secret và các đường ghi được bảo vệ theo cấu hình đang dùng; không mặc định mọi commit qua API, web hoặc bot đều có cùng mức bao phủ.
+[GitHub documentation on push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) describes blocking pushes upon recognizing secrets and bypass mechanisms. In a real project, verify features, secret types, and protected write paths under the active configuration; do not assume every commit via API, web, or bots receives identical coverage.
 
-**Tiêu chí nghiệm thu:** Đặt marker tổng hợp không có khả năng xác thực vào rule kiểm thử riêng, thử qua các đường ghi được hỗ trợ và xác nhận chốt tương ứng chặn đúng. Thử bỏ hook, scanner lỗi và suppression quá rộng để chứng minh không có đường chuyển thành thành công im lặng.
+**Acceptance criteria:** Place a non-authenticating synthetic marker in a dedicated test rule, test through supported write paths, and confirm the corresponding gate blocks accurately. Test skipping hooks, scanner failure, and overly broad suppressions to prove no path turns into a silent pass.
 
-## 6. CI/CD và artifact không trở thành kho secret thứ hai
+## 6. CI/CD and artifacts not becoming a second secret store
 
-### SR-06 — Job chỉ nhận secret khi thật sự cần và đủ tin cậy
+### SR-06 — Jobs receive secrets only when truly needed and sufficiently trusted
 
-**Yêu cầu:** Build, test, deploy và runtime phải có phạm vi quyền riêng. Job chạy mã từ nguồn chưa tin cậy không được nhận secret nhạy cảm hoặc danh tính có quyền tương đương. Điều kiện tin cậy phải dựa trên nguồn workflow, code được thực thi, môi trường và quyền thay đổi pipeline, không chỉ tên event.
+**Requirement:** Build, test, deploy, and runtime must have separate permission scopes. Jobs running code from untrusted sources must not receive sensitive secrets or identities with equivalent privileges. Trust conditions must rely on workflow source, executed code, environment, and pipeline modification rights, not merely event names.
 
-Một job có secret rồi checkout và chạy mã từ pull request chưa tin cậy có thể tự gửi secret ra ngoài. Việc secret không hiển thị trong trang cấu hình CI không có nghĩa người sửa được workflow không thể khiến nó bị sử dụng sai. Cần kiểm soát thay đổi workflow, dependency/action được thực thi và quyền của token do CI tự cấp.
+A job holding secrets that checks out and executes untrusted pull-request code can exfiltrate secrets itself. That a secret is hidden in the CI config UI does not mean someone able to edit workflows cannot misuse it. Control workflow edits, executed dependencies/actions, and permissions of CI-issued tokens.
 
-Đối với triển khai qua OIDC, có thể trao đổi danh tính job lấy quyền ngắn hạn thay vì lưu cloud key dài hạn trong cấu hình CI, như [tài liệu GitHub Actions về OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect) mô tả. Chính sách bên nhận phải kiểm tra issuer, audience, subject và những điều kiện repository/ref/environment hoặc workflow phù hợp với nền tảng. Chỉ bật khả năng lấy OIDC token mà để trust policy quá rộng không đạt yêu cầu phân quyền.
+For OIDC-based deployment, job identities can be exchanged for short-lived privileges rather than storing long-lived cloud keys in CI configuration, as described in [GitHub Actions OIDC documentation](https://docs.github.com/en/actions/concepts/security/openid-connect). Recipient trust policies must verify issuer, audience, subject, and appropriate platform conditions for repository/ref/environment or workflow. Merely enabling OIDC token issuance with an overly broad trust policy fails the authorization requirement.
 
-**Tiêu chí nghiệm thu:** Job từ ngữ cảnh không được cấp phép không đọc được secret và không đổi được token lấy quyền production. Job triển khai hợp lệ chỉ thực hiện được hành động nằm trong phạm vi của nó. Tài liệu phải nêu ai được sửa workflow và ai được cấp quyền chạy deployment.
+**Acceptance criteria:** Jobs from unauthorized contexts cannot read secrets and cannot exchange tokens for production privileges. Authorized deployment jobs can perform only actions within their scope. Documentation must state who may edit workflows and who is authorized to trigger deployments.
 
-### SR-07 — Không đưa secret vào đầu ra build và runtime diagnostics
+### SR-07 — Do not place secrets into build outputs or runtime diagnostics
 
-**Yêu cầu:** Secret không được ghi vào workflow, source sinh tự động, image layer, package, frontend bundle, source map, cache chia sẻ hoặc artifact. Khi build cần credential để tải dependency, sử dụng kênh tạm thời phù hợp và không sao chép giá trị vào đầu ra.
+**Requirement:** Secrets must not be written into workflows, auto-generated source, image layers, packages, frontend bundles, source maps, shared caches, or artifacts. When a build needs credentials to fetch dependencies, use an appropriate temporary channel and do not copy values into outputs.
 
-[Tài liệu Docker về build secrets](https://docs.docker.com/build/building/secrets/) mô tả secret mount cho quá trình build và khuyến cáo không dùng build argument hoặc Dockerfile environment variable để truyền secret. Xóa file ở một lệnh build sau không bảo đảm dữ liệu đã biến mất khỏi các layer trước. Secret mount cũng không ngăn script chủ động in hoặc sao chép nội dung, nên vẫn phải kiểm soát code build.
+[Docker build secrets documentation](https://docs.docker.com/build/building/secrets/) describes secret mounts for builds and advises against using build arguments or Dockerfile environment variables to pass secrets. Deleting a file in a later build command does not ensure data vanished from earlier layers. Secret mounts also do not stop scripts from actively printing or copying contents, so build code must still be controlled.
 
-Tại runtime, biến môi trường hoặc file mount là kênh truyền, không tự là ranh giới bảo mật hoàn chỉnh. Phải xét quyền đọc process/file, debug endpoint, crash dump, lệnh xuất cấu hình và công cụ chẩn đoán. Đối với frontend chạy trên thiết bị người dùng, mọi credential nhúng trong bundle phải được coi là có thể bị người dùng đọc; thao tác cần secret của server phải chuyển về thành phần server được phân quyền.
+At runtime, environment variables or mounted files are delivery channels, not complete security boundaries by themselves. Account for process/file read permissions, debug endpoints, crash dumps, config-dump commands, and diagnostic tools. For frontends running on user devices, any credential embedded in the bundle must be treated as readable by users; operations needing server secrets must move to an authorized server component.
 
-**Tiêu chí nghiệm thu:** Dùng giá trị kiểm thử không cấp quyền để đi qua build và các nhánh lỗi, rồi kiểm tra artifact, image layer liên quan, cache và diagnostics theo phạm vi đã định. Chỉ kiểm tra filesystem của container cuối không chứng minh các layer trước không chứa secret.
+**Acceptance criteria:** Pass non-privileged test values through builds and failure branches, then inspect artifacts, relevant image layers, caches, and diagnostics within the defined scope. Checking only the final container's filesystem does not prove earlier layers contain no secrets.
 
-### SR-08 — Không tiết lộ secret qua log và báo cáo quét
+### SR-08 — Do not expose secrets via logs and scan reports
 
-**Yêu cầu:** Ứng dụng, pipeline và scanner không được in toàn bộ secret. Báo cáo phát hiện dùng rule ID, vị trí và một dấu nhận diện phù hợp; hạn chế quyền đọc báo cáo. Không đưa chuỗi bí mật vào exception, command-line argument có thể bị ghi nhận, URL query hay báo cáo lỗi gửi tới bên thứ ba.
+**Requirement:** Applications, pipelines, and scanners must not print full secrets. Finding reports use rule IDs, locations, and an appropriate marker; restrict report read access. Do not place secret strings into exceptions, recordable command-line arguments, URL queries, or error reports sent to third parties.
 
-Masking là lớp hỗ trợ. Giá trị bị chia nhỏ, encode hoặc được công cụ biến đổi có thể không còn khớp bộ lọc. [Hướng dẫn bảo mật GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use) lưu ý rằng tự động che giá trị không được bảo đảm trong mọi cách biến đổi. Thiết kế phải giảm việc xuất dữ liệu ngay từ nguồn và kiểm tra các nhánh lỗi, không chỉ trông chờ chuỗi `***` trong log thành công.
+Masking is a supporting layer. Values split apart, encoded, or transformed by tools may no longer match filters. [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use) notes that automatic masking is not guaranteed across every transformation. Designs must minimize output at the source and test failure branches, rather than relying only on `***` strings in success logs.
 
-**Tiêu chí nghiệm thu:** Đặt marker thử nghiệm vào trường credential, chạy đường thành công và thất bại, rồi xác nhận không có marker nguyên văn hoặc dạng biến đổi thuộc phạm vi đã đặc tả trong log và artifact chẩn đoán. Khi scanner phát hiện marker, báo cáo vẫn cung cấp đủ vị trí xử lý nhưng không sao chép toàn bộ giá trị.
+**Acceptance criteria:** Place a test marker into a credential field, exercise success and failure paths, and confirm no verbatim or in-scope transformed marker appears in logs or diagnostic artifacts. When a scanner detects a marker, the report still provides sufficient location info to remediate without copying the full value.
 
-## 7. Vòng đời secret và hành vi khi cấp phát thất bại
+## 7. Secret lifecycle and behavior on provisioning failure
 
-### SR-09 — Thay thế và thu hồi có thể kiểm chứng
+### SR-09 — Verifiable replacement and revocation
 
-**Yêu cầu:** Mỗi secret phải có owner, nơi sử dụng, phạm vi quyền, cách cấp mới và cách vô hiệu hóa giá trị cũ. Ưu tiên tách secret theo dịch vụ và môi trường để sự cố không buộc thay một credential dùng chung trên toàn hệ thống.
+**Requirement:** Every secret must have an owner, usage locations, permission scope, re-issuance method, and old-value invalidation method. Prefer separating secrets per service and environment so an incident does not force replacing one credential shared across the entire system.
 
-Đối với thay đổi định kỳ, có thể cần giai đoạn chuyển tiếp cho các consumer nhận giá trị mới nếu nhà cung cấp hỗ trợ. Phải giới hạn thời gian hai phiên bản cùng có hiệu lực và xác nhận giá trị cũ bị từ chối sau đó. Khi đã nghi lộ, ưu tiên vô hiệu hóa quyền bị lộ theo mức rủi ro; không mặc định giữ credential cũ hoạt động để tránh mọi gián đoạn.
+For scheduled changes, a transition window may be needed for consumers to pick up new values if supported by the provider. Limit how long two versions remain simultaneously valid and verify the old value is rejected afterward. When exposure is suspected, prioritize disabling exposed privileges commensurate with risk; do not keep old credentials active by default solely to avoid any disruption.
 
-**Tiêu chí nghiệm thu:** Sau thao tác thu hồi, giá trị cũ không còn thực hiện được hành động đã bảo vệ; consumer hợp lệ dùng giá trị mới thành công. Nếu credential có thể sinh session, token con hoặc tài nguyên khác, runbook phải xác định những gì còn hiệu lực và có cần thu hồi bổ sung hay không.
+**Acceptance criteria:** After revocation, the old value can no longer perform the protected action; valid consumers using the new value succeed. If the credential can spawn sessions, child tokens, or other resources, the runbook must identify what remains valid and whether additional revocation is needed.
 
-### SR-10 — Khôi phục không đưa secret cũ trở lại
+### SR-10 — Recovery does not bring back old secrets
 
-**Yêu cầu:** Khi kho secret không truy cập được, hành vi của dịch vụ phải được đặc tả trước: không sẵn sàng, vô hiệu hóa tính năng liên quan, hoặc tiếp tục trong giới hạn với secret đã nhận còn hợp lệ nếu thiết kế cho phép. Không fallback sang giá trị ghi cứng và không mở rộng quyền để “chạy tạm”.
+**Requirement:** When the secret store is unreachable, service behavior must be pre-specified: unready, disabling related features, or continuing within bounds using already-fetched valid secrets if permitted by design. Never fall back to hardcoded values or expand permissions to "keep running temporarily."
 
-Nếu cache secret là cần thiết, phải quy định nơi lưu, quyền đọc, thời hạn, phản ứng khi thu hồi và cách xóa khi không còn sử dụng. Kế hoạch phục hồi phải khôi phục cấu hình tham chiếu, policy và quyền truy cập; không đóng gói credential đang dùng vào repository để làm bản dự phòng.
+If secret caching is necessary, specify storage location, read permissions, lifetime, revocation response, and cleanup when no longer used. Recovery plans must restore reference configurations, policies, and access permissions; never package active credentials into the repository as a backup.
 
-**Tiêu chí nghiệm thu:** Diễn tập kho secret lỗi, secret hết hạn, quyền đọc bị thu hồi và rollback ứng dụng. Hệ thống không dùng credential mặc định, không đọc chéo môi trường và không tái kích hoạt giá trị từng bị thu hồi. Kết quả quan sát được phải khớp mục tiêu gián đoạn và khôi phục của dịch vụ.
+**Acceptance criteria:** Drill secret store outage, secret expiration, revoked read permissions, and application rollback. The system does not use default credentials, does not read cross-environment, and does not reactivate previously revoked values. Observed results must match the service's outage and recovery objectives.
 
-## 8. Khi secret đã được commit: xử lý quyền trước, bản sao sau
+## 8. When a secret has been committed: handle privileges first, copies second
 
-### 8.1. Xóa ở commit hiện tại không thu hồi credential
+### 8.1. Deleting at the current commit does not revoke the credential
 
-Một developer phát hiện mật khẩu trong file cấu hình, xóa dòng đó rồi commit. File hiện tại đã sạch nhưng commit trước vẫn chứa mật khẩu. Người đã clone, hệ thống cache hoặc người đọc được ref cũ vẫn có thể giữ một bản sao.
+A developer spots a password in a config file, deletes that line, and commits. The current file is clean yet earlier commits still hold the password. People who cloned, cache systems, or anyone able to read old refs may still hold a copy.
 
-Với file local đã bị theo dõi, ví dụ vận hành sau thể hiện việc bỏ file khỏi index nhưng giữ bản trên máy:
+For a local file that was already tracked, the following operational example removes the file from the index while keeping the local copy:
 
 ```text
 git rm --cached -- .env
 ```
 
-Theo [tài liệu `git rm`](https://git-scm.com/docs/git-rm), `--cached` tác động tới index và giữ file trong working tree. Lệnh này không xóa lịch sử, không thu hồi credential và không làm bản sao trên máy khác biến mất. Đây là ví dụ cho tài liệu; việc vận hành thực tế cần kiểm tra trạng thái index và file đích trước khi áp dụng.
+Per [`git rm` documentation](https://git-scm.com/docs/git-rm), `--cached` affects the index and keeps the file in the working tree. This command does not erase history, does not revoke credentials, and does not make copies on other machines disappear. This is a documentation example; real operations must verify index state and target files before applying.
 
-### 8.2. SR-11 — Quy trình ứng phó sự cố secret trong Git
+### 8.2. SR-11 — Incident response procedure for secrets in Git
 
-**Yêu cầu:** Phát hiện credential thực trong Git hoặc đầu ra liên quan phải mở quy trình ứng phó với owner và mục tiêu thời gian đã định. Không coi trạng thái “đã xóa dòng”, “đã đóng alert” hoặc “scan hiện tại xanh” là bằng chứng sự cố đã được xử lý.
+**Requirement:** Detecting a real credential in Git or related outputs must open an incident response workflow with an owner and defined time targets. Do not treat "line deleted," "alert closed," or "current scan is green" as proof the incident is resolved.
 
-Quy trình cần các bước có thể xác nhận:
+The procedure needs verifiable steps:
 
-1. **Phân loại và hạn chế lan truyền:** ghi vị trí, thời điểm, loại quyền và bề mặt đã tiếp cận; không dán nguyên credential vào ticket hay chat. Giới hạn bản sao phục vụ điều tra theo quyền truy cập phù hợp.
-2. **Vô hiệu hóa quyền bị lộ:** revoke hoặc rotate tại bên cấp credential; xác minh thao tác có hiệu lực. Tùy loại credential, xử lý session, token con hoặc quyền phát sinh còn tồn tại.
-3. **Điều tra tác động:** kiểm tra audit log của tài nguyên đích trong khoảng thời gian credential có thể bị sử dụng; xác định có hành động ngoài dự kiến và tài sản liên quan hay không.
-4. **Thay đường cấp phát:** đưa giá trị mới ra ngoài Git, cập nhật consumer và kiểm tra quyền tối thiểu. Không commit giá trị mới để thay giá trị cũ.
-5. **Xử lý dữ liệu còn lưu:** đánh giá nhu cầu làm sạch lịch sử/ref và bản sao có thể kiểm soát, log, artifact, cache, release và fork. Phối hợp với chủ sở hữu nền tảng khi cần.
-6. **Ngăn tái xuất hiện:** bổ sung rule hoặc review phù hợp, hướng dẫn người giữ clone cũ, kiểm tra lại phạm vi và đóng sự cố bằng bằng chứng thu hồi cùng các việc còn tồn đọng.
+1. **Triage and contain spread:** record location, timestamp, privilege type, and exposed surface; do not paste raw credentials into tickets or chat. Restrict investigative copies with appropriate access controls.
+2. **Disable exposed privileges:** revoke or rotate at the credential issuer; verify the action took effect. Depending on credential type, address surviving sessions, child tokens, or derived privileges.
+3. **Investigate impact:** inspect target resource audit logs during the window the credential could have been used; determine whether unexpected actions occurred and which assets were affected.
+4. **Replace provisioning path:** move the new value outside Git, update consumers, and verify least privilege. Never commit a new value to replace the old one.
+5. **Address remaining stored data:** evaluate the need to scrub history/refs and controllable copies, logs, artifacts, caches, releases, and forks. Coordinate with platform owners when needed.
+6. **Prevent recurrence:** add appropriate rules or reviews, instruct holders of old clones, re-verify scope, and close the incident with revocation evidence and tracked remaining items.
 
-[Hướng dẫn GitHub về loại bỏ dữ liệu nhạy cảm](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) đặt revoke/rotate ở bước đầu cho credential và mô tả tác động của việc viết lại lịch sử. Việc rewrite có thể đổi commit hash, ảnh hưởng nhánh, tag, chữ ký và công việc của cộng tác viên. Phải lập kế hoạch phối hợp; không force-push hàng loạt chỉ để làm một báo cáo quét hết cảnh báo.
+[GitHub's guide on removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) places revoking/rotating credentials first and describes the impact of rewriting history. Rewriting can alter commit hashes and affect branches, tags, signatures, and collaborators' work. Plan coordination carefully; do not mass force-push just to clear a scan report's alerts.
 
-Làm sạch lịch sử và vô hiệu hóa credential giải quyết hai mục tiêu khác nhau. Không thể bảo đảm mọi bản sao bên ngoài đã bị xóa. Với private key ký hoặc khóa giải mã, việc thay khóa cũng không tự khắc phục dữ liệu từng bị giải mã hay chữ ký đã bị lạm dụng; cần đánh giá hậu quả theo loại tài sản.
+Scrubbing history and disabling credentials solve two different goals. It cannot be guaranteed that every external copy was deleted. For signing private keys or decryption keys, replacing the key also does not automatically undo previously decrypted data or abused signatures; impact must be assessed by asset type.
 
-**Tiêu chí nghiệm thu:** Credential cũ bị bên cấp từ chối, consumer mới hoạt động đúng, các bề mặt có thể kiểm soát được xử lý theo quyết định sự cố và tồn đọng có owner. Báo cáo không tuyên bố “đã xóa toàn Internet”; nó ghi chính xác phạm vi đã xử lý và bằng chứng còn thiếu.
+**Acceptance criteria:** The old credential is rejected by the issuer, new consumers operate properly, controllable surfaces are handled per incident decision, and remaining items have owners. Reports do not claim "removed from the entire Internet"; they record accurately the addressed scope and missing evidence.
 
-### 8.3. Ví dụ mục tiêu thời gian có thể đo
+### 8.3. Example measurable time targets
 
-Một dự án có thể đặt mục tiêu cho credential production quyền cao: ghi nhận sự cố trong 15 phút và vô hiệu hóa quyền bị lộ trong 30 phút kể từ cảnh báo đã được xác nhận. Đây chỉ là số liệu minh họa để viết SLA nội bộ, không phải chuẩn chung.
+A project might set a target for high-privilege production credentials: acknowledge the incident within 15 minutes and disable exposed privileges within 30 minutes of a confirmed alert. These are only illustrative numbers for writing internal SLAs, not a universal standard.
 
-Đặc tả phải xác định thời điểm bắt đầu, người trực, quyền thực hiện thu hồi và tình huống nhà cung cấp không hỗ trợ revoke tức thì. Bằng chứng thời gian đến từ hệ thống cảnh báo, thao tác tại bên cấp và kiểm tra credential cũ, không chỉ timestamp đóng ticket.
+The specification must define start timestamps, on-call responders, authority to execute revocation, and scenarios where providers do not support instant revocation. Timing evidence comes from alerting systems, actions at the issuer, and tests against the old credential, not solely ticket-closure timestamps.
 
-## 9. Ma trận truy vết yêu cầu và bằng chứng
+## 9. Requirement and evidence traceability matrix
 
-| Yêu cầu | Rủi ro | Điểm thực thi chính | Bằng chứng cần thu |
+| Requirement | Risk | Primary enforcement point | Evidence to collect |
 | --- | --- | --- | --- |
-| SR-01 | R-01, R-02 | Policy repository, scanner, review | Phạm vi ref/lịch sử, kết quả phân loại và giới hạn quét |
-| SR-02 | R-01, R-06 | Template và kiểm tra cấu hình ứng dụng | Clone mới không có credential thật; thiếu secret không có fallback |
-| SR-03 | R-05 | Secret store, IAM, danh tính workload | Kiểm thử quyền đúng dịch vụ và môi trường, audit event |
-| SR-04 | R-01 | Máy phát triển, ignore rule, hướng dẫn dự án | File local không được thêm ngoài ý muốn; template vẫn version được |
-| SR-05 | R-01, R-02 | Hook, push protection, CI, merge/release gate | Marker bị chặn; scanner lỗi và bypass không tạo thành công im lặng |
-| SR-06 | R-03, R-05 | Workflow, trust policy, job permissions | Ngữ cảnh không tin cậy không nhận secret hoặc quyền deploy |
-| SR-07 | R-04 | Build transport, packaging, artifact publishing | Kiểm tra đầu ra, layer và cache theo phạm vi |
-| SR-08 | R-04 | Logging, scanner reporting, diagnostics | Báo cáo đủ định vị nhưng không chứa marker bí mật |
-| SR-09 | R-02, R-05 | Nhà cung cấp credential và consumer | Giá trị cũ thất bại, giá trị mới hoạt động, phạm vi quyền đúng |
-| SR-10 | R-06 | Cấp phát runtime, cache, quy trình khôi phục | Diễn tập lỗi và rollback không tái kích hoạt credential cũ |
-| SR-11 | R-02, R-04 | Ứng phó sự cố và quản trị nền tảng Git | Thu hồi được xác minh, bản sao được xử lý theo phạm vi và owner |
+| SR-01 | R-01, R-02 | Repository policy, scanner, review | Ref/history scope, triage results, and scan limitations |
+| SR-02 | R-01, R-06 | Templates and application config checks | Fresh clone lacks real credentials; missing secret has no fallback |
+| SR-03 | R-05 | Secret store, IAM, workload identity | Permission tests per service and environment, audit events |
+| SR-04 | R-01 | Developer machines, ignore rules, project docs | Local files not accidentally staged; templates remain trackable |
+| SR-05 | R-01, R-02 | Hooks, push protection, CI, merge/release gates | Markers blocked; scanner errors and bypasses do not silently pass |
+| SR-06 | R-03, R-05 | Workflows, trust policies, job permissions | Untrusted contexts receive no secrets or deploy privileges |
+| SR-07 | R-04 | Build transport, packaging, artifact publishing | Inspection of outputs, layers, and caches in scope |
+| SR-08 | R-04 | Logging, scanner reporting, diagnostics | Reports locate issues without containing secret markers |
+| SR-09 | R-02, R-05 | Credential provider and consumers | Old value fails, new value works, permission scope accurate |
+| SR-10 | R-06 | Runtime provisioning, cache, recovery procedures | Failure and rollback drills do not reactivate old credentials |
+| SR-11 | R-02, R-04 | Incident response and Git platform governance | Verified revocation, copies addressed per scope and owner |
 
-Mỗi dự án cần thêm tên nhóm hoặc cá nhân chịu trách nhiệm vào ma trận. Ví dụ, nhóm ứng dụng không thể tự chứng minh SR-03 chỉ bằng mã đọc biến môi trường nếu quyền ở secret store do nhóm nền tảng quản lý. Bằng chứng cần đi qua đúng ranh giới trách nhiệm.
+Each project must add accountable team or individual names to the matrix. For example, an application team cannot alone prove SR-03 using environment-variable reading code if secret store permissions are managed by the platform team. Evidence must span the exact responsibility boundaries.
 
-## 10. Bộ kiểm thử để nghiệm thu yêu cầu
+## 10. Test suite for requirement acceptance
 
-Các ca dưới đây dành cho repository và môi trường thử nghiệm cô lập. Dùng marker tổng hợp hoặc credential sandbox do dự án kiểm soát; không tạo rò rỉ thật để kiểm tra chốt ngăn rò rỉ. Marker chỉ chứng minh đường thực thi và rule đã cấu hình, không chứng minh scanner nhận diện được mọi loại secret.
+The cases below target isolated test repositories and environments. Use synthetic markers or project-controlled sandbox credentials; do not create a real leak to test leak-prevention gates. Markers prove enforcement paths and configured rules only; they do not prove scanners recognize every secret type.
 
-| Mã | Thiết lập | Điều kiện pass |
+| ID | Setup | Pass condition |
 | --- | --- | --- |
-| T-01 | Clone mới, chưa được cấp danh tính hay secret | Không truy cập được môi trường dùng chung hoặc production |
-| T-02 | Bỏ cấu hình credential bắt buộc | Ứng dụng/tính năng ở trạng thái đã định; không dùng mật khẩu mặc định |
-| T-03 | File local bị ignore và template không chứa credential | Luồng thêm file thông thường bỏ qua local file nhưng vẫn theo dõi template |
-| T-04 | Bỏ qua hook rồi đưa marker vào file source | Chốt do nền tảng quản lý vẫn phát hiện; kết quả đúng mục tiêu push/merge/release |
-| T-05 | Marker chỉ còn ở commit cũ hoặc nhánh/tag thuộc phạm vi | Quét lịch sử/ref phát hiện được; báo cáo không chỉ dựa vào HEAD |
-| T-06 | Giả lập scanner lỗi, thiếu quyền hoặc thiếu lịch sử | Kết quả là lỗi/không đủ phạm vi; gate bắt buộc không coi là PASS |
-| T-07 | Job không tin cậy yêu cầu secret hoặc quyền production | Không nhận được secret và không đổi danh tính lấy quyền trái phép |
-| T-08 | Workload staging yêu cầu secret production hoặc secret dịch vụ khác | Bị từ chối và tạo audit event phù hợp |
-| T-09 | Build có marker ở kênh cấp credential tạm thời | Marker không xuất hiện trong artifact, layer hoặc cache thuộc phạm vi |
-| T-10 | Luồng thành công và lỗi có marker trong trường nhạy cảm | Log, exception và báo cáo quét không tiết lộ giá trị |
-| T-11 | Rotate/revoke credential sandbox có kiểm soát | Credential cũ bị từ chối, consumer dùng giá trị mới thành công |
-| T-12 | Kho secret không sẵn sàng hoặc credential bị thu hồi | Hành vi đúng hợp đồng, không fallback hay đọc chéo môi trường |
-| T-13 | Rollback bản ứng dụng và phục hồi cấu hình | Không đưa credential từng bị lộ vào Git hoặc tái cấp quyền cho giá trị cũ |
-| T-14 | Yêu cầu suppression cho fixture tổng hợp | Chỉ phạm vi được duyệt bỏ qua; marker ngoài phạm vi vẫn bị chặn |
-| T-15 | Diễn tập một credential đã xuất hiện trong remote thử nghiệm | Có bằng chứng thu hồi, điều tra và xử lý bản sao; không chỉ xóa ở HEAD |
+| T-01 | Fresh clone, no identity or secrets provisioned | Cannot access shared environments or production |
+| T-02 | Omit required credential configuration | Application/feature enters defined state; no default password used |
+| T-03 | Local file ignored and template contains no credentials | Normal file-add flow ignores local file yet tracks template |
+| T-04 | Bypass hooks and place marker in source file | Platform-managed gate still detects; outcome matches push/merge/release goal |
+| T-05 | Marker exists only in old commit or in-scope branch/tag | History/ref scan detects it; report does not rely solely on HEAD |
+| T-06 | Simulate scanner error, missing permissions, or shallow history | Outcome is error/insufficient scope; mandatory gate does not report PASS |
+| T-07 | Untrusted job requests secrets or production privileges | Receives no secrets and cannot exchange identity for unauthorized privileges |
+| T-08 | Staging workload requests production or other-service secrets | Denied and generates appropriate audit event |
+| T-09 | Build with marker in temporary credential channel | Marker does not appear in in-scope artifacts, layers, or caches |
+| T-10 | Success and error flows with marker in sensitive field | Logs, exceptions, and scan reports do not expose the value |
+| T-11 | Rotate/revoke controlled sandbox credential | Old credential rejected, consumer using new value succeeds |
+| T-12 | Secret store unavailable or credential revoked | Behavior matches contract, no fallback or cross-environment reading |
+| T-13 | Application rollback and configuration restore | Does not put previously exposed credentials into Git or re-grant access to old values |
+| T-14 | Suppression requested for synthetic fixture | Only approved scope is ignored; markers outside scope remain blocked |
+| T-15 | Drill a credential that appeared in a test remote | Evidence of revocation, investigation, and copy handling; not merely deleting at HEAD |
 
-Báo cáo nghiệm thu ghi repository/ref đã kiểm tra, phiên bản ruleset, loại marker, đường ghi được thử, cấu hình workflow, quyền danh tính và vị trí bằng chứng đã được lọc secret. Kết quả “0 findings” phải đọc cùng phạm vi, lỗi scanner và các suppression đang có.
+Acceptance reports record checked repositories/refs, ruleset version, marker types, tested write paths, workflow config, identity permissions, and location of secret-filtered evidence. A "0 findings" result must be read alongside scope, scanner errors, and active suppressions.
 
-## 11. Tình huống thực tế: mật khẩu database trong file cấu hình
+## 11. Real-world scenario: database password in a config file
 
-Một nhóm giữ mật khẩu database staging trong `application.yml` của repository private. File này đã tồn tại trong nhiều commit; pipeline đóng gói nguyên resource vào artifact. Nhóm dự định chuyển mật khẩu sang biến môi trường rồi xóa dòng cũ.
+A team keeps the staging database password in `application.yml` of a private repository. The file has existed across many commits; the pipeline packages the resource directly into artifacts. The team plans to move the password to an environment variable and delete the old line.
 
-Phân tích yêu cầu cho thấy cần xử lý cả ba lớp:
+Requirement analysis shows all three layers must be addressed:
 
-1. **Quyền đang bị lộ:** xác định credential, phạm vi database và người/hệ thống có thể đã đọc. Thu hồi hoặc thay thế ở database; xác minh mật khẩu cũ không còn đăng nhập được.
-2. **Đường cấp phát mới:** cấu hình trong Git chỉ còn hợp đồng hoặc tham chiếu; workload staging có quyền lấy credential staging qua kênh được quản lý. Developer và CI không cần nhận secret production để build.
-3. **Dữ liệu còn tồn tại:** đánh giá lịch sử, artifact cũ, cache và bản sao liên quan. Xóa ở commit mới không thay cho các việc này. Bổ sung chốt quét và ca thiếu credential để không có fallback về mật khẩu cũ.
+1. **Exposed privileges:** identify the credential, database scope, and people/systems that could have read it. Revoke or replace it at the database; verify the old password can no longer log in.
+2. **New provisioning path:** configuration in Git holds only the contract or reference; staging workloads have permission to fetch staging credentials through a managed channel. Developers and CI do not need production secrets to build.
+3. **Persisting data:** evaluate history, old artifacts, caches, and related copies. Deleting in a new commit does not replace these actions. Add scan gates and missing-credential tests so there is no fallback to the old password.
 
-Một bản sửa chỉ được coi là đạt yêu cầu khi giá trị cũ đã mất quyền, workload dùng giá trị mới hoạt động đúng, nội dung version không chứa giá trị mới và bằng chứng cho các bề mặt còn lưu được ghi rõ. Nếu dự án chỉ thay một chuỗi ghi cứng bằng một chuỗi ghi cứng khác, rủi ro ban đầu vẫn tồn tại.
+A fix is considered satisfactory only when the old value has lost access, workloads work properly with the new value, versioned content omits the new value, and evidence for remaining storage surfaces is recorded. If the project merely swaps one hardcoded string for another, the original risk remains.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. File `.env` đã được commit từ tháng trước. Thêm file vào `.gitignore` giải quyết được phần nào, và bằng chứng nào còn thiếu để xử lý sự cố?
-2. Repository private không chứa secret nhưng workflow có thể đọc cloud key rồi chạy code từ PR chưa tin cậy. Viết yêu cầu xác thực/phân quyền và một ca kiểm thử cho ranh giới đó.
-3. Scanner báo không có phát hiện sau checkout nông. Cần ghi giới hạn phạm vi ra sao và bổ sung điều kiện nào trước khi khẳng định đã quét lịch sử?
-4. Một image xóa file credential ở layer cuối. Hãy nêu bằng chứng cần có để xác nhận secret không nằm trong artifact được phân phối.
-5. Khi kho secret ngừng hoạt động, ứng dụng định dùng mật khẩu mặc định để tiếp tục chạy. Hãy viết lại yêu cầu phục hồi sao cho hành vi và tiêu chí pass/fail đều rõ ràng.
-6. Sau khi rotate một credential, giá trị cũ vẫn truy cập được vì consumer còn chấp nhận cả hai phiên bản. Yêu cầu thu hồi cần bổ sung điều kiện nào để không chỉ dừng ở “đã cấp secret mới”?
+1. A `.env` file was committed last month. What part does adding the file to `.gitignore` solve, and what evidence is still missing to handle the incident?
+2. A private repository contains no secrets, yet a workflow can read a cloud key and run code from an untrusted PR. Write an authentication/authorization requirement and a test case for that boundary.
+3. A scanner reports no findings after a shallow checkout. How should scope limitations be documented and what conditions must be added before claiming history was scanned?
+4. An image deletes a credential file in its final layer. State the evidence needed to confirm secrets are absent from the distributed artifact.
+5. When the secret store goes down, the application intends to use a default password to keep running. Rewrite the recovery requirement so behavior and pass/fail criteria are unambiguous.
+6. After rotating a credential, the old value still grants access because consumers still accept both versions. What conditions must the revocation requirement add so it does not stop at "issued new secret"?
 
-Mỗi câu trả lời cần nối được **rủi ro → yêu cầu → điểm thực thi → phép thử → bằng chứng → owner**. Nhờ vậy, nguyên tắc “secret không nằm trong repository” trở thành một phần có thể nghiệm thu của thiết kế và vòng đời phát triển.
+Each answer must connect **risk → requirement → enforcement point → test → evidence → owner**. Thus, the principle "secrets not in the repository" becomes a verifiable part of design and the development lifecycle.

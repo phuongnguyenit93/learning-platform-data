@@ -1,133 +1,133 @@
-# Split-horizon DNS: phân giải tên theo góc nhìn mạng và ranh giới tin cậy
+# Split-Horizon DNS: Network-Perspective Name Resolution and Trust Boundaries
 
-Giả sử một doanh nghiệp cung cấp cổng thông tin tại tên miền `portal.example.test`. Nhân viên trong mạng công ty cần được chuyển đến địa chỉ riêng của ứng dụng; khách hàng trên Internet phải sử dụng điểm truy cập công khai qua WAF/CDN. Nếu cả hai nhóm đều nhận một địa chỉ DNS giống nhau, doanh nghiệp có thể phải đưa lưu lượng nội bộ vòng ra Internet, hoặc tệ hơn là vô tình công khai địa chỉ/đường vào của dịch vụ chỉ dành cho nhân viên.
+Suppose an enterprise hosts a portal at `portal.example.test`. Employees on the corporate network must reach the application's private address, while Internet customers must use the public entry point behind a WAF/CDN. If both groups received the exact same DNS address, the enterprise might have to hairpin internal traffic out to the Internet—or worse, inadvertently expose the internal-only address or path.
 
-**Split-horizon DNS** (còn gọi là *split-view* hoặc *split-brain DNS* trong một số ngữ cảnh) cho phép **cùng một tên miền nhận những câu trả lời DNS khác nhau tùy góc nhìn/nguồn truy vấn và chính sách phân giải**. Kiến trúc này liên quan trực tiếp tới chương **DNS security** của module **SECURITY_NETWORK_SECURITY**: kết hợp kiểm soát ranh giới mạng, firewall, VPN/ZTNA, bảo vệ DNS, IDS/IPS, workload cloud và giám sát để cung cấp khả năng kết nối đúng, hạn chế phơi bày dịch vụ, đồng thời xử lý sự cố một cách có thể kiểm chứng.
+**Split-horizon DNS** (also called *split-view* or *split-brain DNS* in some contexts) lets **the same domain name return different DNS answers depending on the query's perspective/source and resolution policy**. This architecture ties directly into the **DNS security** chapter of **SECURITY_NETWORK_SECURITY**: combining network boundary controls, firewalls, VPN/ZTNA, DNS protection, IDS/IPS, cloud workloads, and monitoring to deliver accurate connectivity, limit service exposure, and troubleshoot verifiably.
 
-Mấu chốt: **DNS giúp client tìm đích nhưng không tự cấp quyền tới đích**. Một đáp án DNS nội bộ bị lộ, bị đoán hoặc được truy vấn bằng cách khác không được phép trở thành con đường truy cập trái quyền vào ứng dụng.
+Crucially: **DNS helps a client find a target, not grant permission to access it.** A leaked, guessed, or otherwise obtained internal DNS answer must never become an unauthorized access path to an application.
 
-## 1. Hiểu split-horizon qua một ví dụ
+## 1. Understanding Split-Horizon Through an Example
 
-### 1.1. Cùng một tên, hai câu trả lời hợp lệ
+### 1.1. One Name, Two Valid Answers
 
-Giả sử doanh nghiệp dùng tên `portal.example.test`:
+Suppose the enterprise uses `portal.example.test`:
 
-| Góc nhìn (view) | Client và resolver | Trả lời A cho `portal.example.test` | Ý định |
+| View | Client and Resolver | A Answer for `portal.example.test` | Intent |
 |---|---|---|---|
-| **Internal** | Máy nhân viên trong mạng được quản lý, dùng DNS nội bộ | `10.20.30.15` | Đến private ingress của cổng nội bộ |
-| **External** | Client Internet, hỏi DNS công khai | `203.0.113.80` | Đến edge/WAF công khai |
-| **Remote qua VPN** | Máy có VPN và chính sách split DNS đúng | `10.20.30.15` | Truy cập đường riêng khi đã được phép |
-| **Guest Wi-Fi** | Khách dùng resolver công khai/guest | `203.0.113.80` | Không nhìn thấy đường phân giải private |
+| **Internal** | Managed employee workstation using internal DNS | `10.20.30.15` | Route to internal portal's private ingress |
+| **External** | Internet client querying public DNS | `203.0.113.80` | Route to public edge/WAF |
+| **Remote via VPN** | Host on VPN with proper split-DNS policy | `10.20.30.15` | Access private path when authorized |
+| **Guest Wi-Fi** | Guest using public/guest resolver | `203.0.113.80` | Prevent seeing private resolution path |
 
-Các tên miền `example.test` và địa chỉ `203.0.113.0/24` ở đây dành cho **tài liệu/lab minh họa**, không phải endpoint thực. Các IP `10.0.0.0/8` là địa chỉ riêng; muốn dùng trong lab phải chọn mạng thực sự do bạn quản lý và tránh trùng các dải hiện hữu.
+The domain `example.test` and range `203.0.113.0/24` here are for **illustrative documentation/labs**, not live endpoints. `10.0.0.0/8` IPs are private addresses; for lab builds, select networks you genuinely manage and avoid overlapping existing ranges.
 
-Nhìn từ phía người dùng:
+From the user perspective:
 
 ~~~text
-Máy nội bộ:
+Internal machine:
     portal.example.test  -> 10.20.30.15
 
-Máy bên ngoài:
+External machine:
     portal.example.test  -> 203.0.113.80
 ~~~
 
-Hai câu trả lời **không bắt buộc** cùng khác nhau về A record. Một kiến trúc có thể khác về AAAA (IPv6), CNAME, SRV, TXT hoặc bản ghi của subdomain khác. Ngược lại, một số tên cần giữ câu trả lời nhất quán giữa các view, ví dụ tên dịch vụ bên ngoài mà nhân viên phải truy cập đúng cùng endpoint.
+The two answers **do not have to** differ only in A records. An architecture can differ in AAAA (IPv6), CNAME, SRV, TXT, or records on subdomains. Conversely, some names must return identical answers across views, such as external service names that employees should access via the exact same endpoint.
 
-### 1.2. Split-horizon khác “split tunnel” của VPN
+### 1.2. Split-Horizon Differs from VPN "Split Tunneling"
 
-Hai khái niệm thường bị nhầm:
+Two commonly confused concepts:
 
-- **Split-horizon DNS:** quyết định **resolver nào trả lời thông tin gì** theo view/namespace/chính sách.
-- **Split tunneling:** quyết định **lưu lượng IP nào đi qua VPN và lưu lượng nào đi trực tiếp qua Internet**.
-- **Split DNS trong VPN:** client có thể được cấu hình gửi truy vấn tên miền nội bộ tới resolver qua VPN, còn tên miền khác tới resolver bình thường. Đây là một cách triển khai split-horizon, nhưng không đồng nghĩa mọi traffic IP phải đi VPN.
+- **Split-horizon DNS:** decides **which resolver returns which DNS data** based on view/namespace/policy.
+- **Split tunneling:** decides **which IP traffic traverses the VPN tunnel vs. going directly to the Internet**.
+- **Split DNS on VPN:** clients can be configured to send queries for internal domains to a VPN resolver while other domains go to normal resolvers. This is one way to implement split-horizon, yet does not mean all IP traffic traverses the VPN.
 
-Một máy có VPN split tunnel đúng nhưng gửi DNS về resolver công khai có thể nhận **địa chỉ công khai**; ngược lại, máy nhận địa chỉ private nhưng không có tuyến/VPN/firewall allow tới mạng private sẽ vẫn không kết nối được.
+A host with working VPN split tunneling that sends DNS to a public resolver may receive the **public address**; conversely, a host receiving the private address without a valid route/VPN/firewall rule to the private network still cannot connect.
 
-## 2. Cơ chế DNS phía sau các view
+## 2. DNS Mechanics Behind Views
 
-### 2.1. Các vai trò khác nhau của DNS
+### 2.1. Distinct DNS Roles
 
-| Thành phần | Nhiệm vụ | Liên hệ tới split-horizon |
+| Component | Responsibility | Relation to Split-Horizon |
 |---|---|---|
-| **Stub resolver trên client** | Gửi truy vấn DNS từ hệ điều hành/ứng dụng | Chọn DNS server hoặc routing theo suffix, interface, VPN |
-| **Recursive resolver** | Phân giải tên qua cache, forwarder hoặc quá trình truy vấn hệ thống DNS | Có thể chọn zone private, forwarding rule hoặc view nội bộ |
-| **Authoritative DNS** | Cung cấp câu trả lời có thẩm quyền cho một zone | Có thể có bản dữ liệu public/private riêng hoặc views |
-| **Forwarder** | Chuyển một số truy vấn tới upstream DNS khác | Cần cấu hình đúng suffix, đường truyền, recursion và trust boundary |
-| **DNS cache** | Giữ kết quả theo TTL và chính sách | Phải tránh trộn đáp án internal/external giữa các nhóm client |
+| **Client stub resolver** | Sends DNS queries from OS/apps | Chooses DNS servers or routes by suffix, interface, VPN |
+| **Recursive resolver** | Resolves names via cache, forwarders, or DNS recursion | Selects private zones, forwarding rules, or internal views |
+| **Authoritative DNS** | Supplies authoritative answers for a zone | May maintain separate public/private zone datasets or views |
+| **Forwarder** | Relays certain queries to another upstream DNS | Must align suffixes, transport, recursion, and trust boundaries |
+| **DNS cache** | Holds results per TTL and policy | Must avoid mixing internal/external answers across client groups |
 
-Một triển khai có thể tạo hai bộ **authoritative zone data** riêng, hoặc dùng **DNS view** trên một server; client thường hỏi **recursive resolver**, không trực tiếp hỏi server authoritative. Đường đi sẽ quyết định **nguồn IP nào** mà authoritative DNS nhìn thấy để lựa chọn view.
+Deployments may run two separate **authoritative zone datasets**, or configure **DNS views** on one server; clients normally query a **recursive resolver** rather than contacting authoritative servers directly. The query path determines **which source IP** authoritative DNS sees when selecting a view.
 
-### 2.2. Luồng nội bộ và bên ngoài
+### 2.2. Internal vs. External Flows
 
 ~~~mermaid
 flowchart TB
-    IN["Máy nội bộ"] --> RI["Recursive resolver nội bộ"]
-    EXT["Máy Internet"] --> RE["Recursive resolver công khai"]
+    IN["Internal machine"] --> RI["Internal recursive resolver"]
+    EXT["Internet machine"] --> RE["Public recursive resolver"]
     RI --> ZI["Private DNS zone/view"]
     RE --> ZE["Public authoritative DNS"]
     ZI -->|"portal = 10.20.30.15"| PI["Private ingress"]
     ZE -->|"portal = 203.0.113.80"| PE["Public WAF / CDN"]
-    PI --> APP["Ứng dụng với AuthN/AuthZ"]
+    PI --> APP["Application with AuthN/AuthZ"]
     PE --> APP
 ~~~
 
-Trong sơ đồ, resolver nội bộ trả đáp án từ vùng riêng và resolver công khai nhận dữ liệu public. Đây là **mô hình tham chiếu**, không phải yêu cầu mọi hệ thống đều phải triển khai hai cụm DNS. Các router, firewall, kết nối VPN, cache và đường hồi đáp được lược bớt.
+In the diagram, internal resolvers answer from private zones while public resolvers receive public data. This is a **reference model**, not a requirement that every system deploy two DNS clusters. Routers, firewalls, VPN connections, caches, and return paths are omitted for clarity.
 
-**Điểm cần suy luận đúng:** nếu DNS authoritative chọn view theo **IP của bên gửi truy vấn trực tiếp**, nó có thể thấy IP của một recursive resolver, forwarder hoặc NAT gateway, **không phải IP người dùng cuối**. Không nên dùng view selection theo source IP như bằng chứng xác thực danh tính người dùng.
+**Key reasoning point:** if authoritative DNS chooses a view based on the **IP of the direct caller**, it sees the IP of a recursive resolver, forwarder, or NAT gateway—**not the end user's IP**. Never treat source-IP view selection as proof of end-user authentication.
 
-### 2.3. Tách namespace so với tách câu trả lời của cùng tên
+### 2.3. Separating Namespaces vs. Separating Answers for the Same Name
 
-Có hai mẫu phổ biến:
+Two common patterns:
 
-1. **Cùng một tên, khác đáp án:** `portal.example.test` trỏ tới private ingress trong mạng doanh nghiệp và edge công khai trên Internet.
-2. **Zone riêng chỉ phục vụ nội bộ:** `db.corp.example.test` hoặc một subdomain private chỉ có trong hệ thống DNS nội bộ; DNS công khai không cung cấp bản ghi tương ứng.
+1. **Same name, different answers:** `portal.example.test` points to private ingress inside the corporate network and public edge on the Internet.
+2. **Dedicated internal-only zone:** `db.corp.example.test` or a private subdomain exists solely in internal DNS; public DNS publishes no records for it.
 
-Mẫu thứ hai có thể giúp giảm sự lẫn lộn khi cần phân biệt rõ public/private. Mẫu thứ nhất có thể giúp một URL giữ nguyên cho nhân viên đang ở văn phòng hoặc bên ngoài, nhưng đặt ra nhiều yêu cầu hơn về cache, DNSSEC, chứng chỉ, VPN, routing và kiểm thử.
+The second pattern reduces confusion when public and private services must stay clearly distinct. The first pattern keeps a single URL consistent for employees inside or outside the office, yet imposes stricter requirements on caching, DNSSEC, certificates, VPNs, routing, and testing.
 
-## 3. Kiến trúc triển khai split-horizon DNS
+## 3. Architectures for Deploying Split-Horizon DNS
 
-### 3.1. Hai hệ thống DNS tách biệt
+### 3.1. Two Separate DNS Systems
 
-Một phương án thông dụng là:
+A common design:
 
-- **Public authoritative DNS** đặt ở nhà cung cấp DNS công khai, chỉ xuất dữ liệu được duyệt cho Internet.
-- **Internal recursive resolver** được máy doanh nghiệp/VPN sử dụng, sở hữu hoặc chuyển tiếp những zone private cần thiết; các tên khác được phân giải theo quy tắc bình thường.
-- **Network firewall và access control** giới hạn ai được hỏi internal DNS, ai được vào private endpoint, và nguồn nào được quản trị các zone.
+- **Public authoritative DNS** hosted on public DNS infrastructure, publishing only Internet-approved data.
+- **Internal recursive resolver** used by corporate/VPN devices, hosting or forwarding required private zones while resolving other names normally.
+- **Network firewalls and access controls** restricting who queries internal DNS, who reaches private endpoints, and who administers zones.
 
-Ưu điểm: giảm nguy cơ cấu hình nhầm authoritative public và private trên cùng instance. Đánh đổi: cần đồng bộ những bản ghi **được phép giống nhau** giữa hai nguồn và quản trị thay đổi có kiểm chứng.
+Benefit: lowers the risk of misconfiguring public and private authoritatives on the same instance. Trade-off: requires syncing records **intended to match** across both sources with verifiable change management.
 
-### 3.2. DNS view trên cùng một phần mềm authoritative
+### 3.2. DNS Views Within One Authoritative Engine
 
-Một số sản phẩm (ví dụ BIND) cho phép tạo nhiều *view*, mỗi view có zone data và chính sách riêng. Server xác định view theo điều kiện hỗ trợ, thường gồm nhóm IP nguồn, interface hoặc tùy chọn khác.
+Some products (such as BIND) support multiple *views*, each with separate zone data and policies. The server picks a view using supported conditions, commonly source IP groups, interfaces, or other criteria.
 
-Ưu điểm: một service có thể trả lời khác nhau tùy caller. Rủi ro: **thứ tự lựa chọn view**, cơ chế caching, forwarder chung và ACL sai có thể làm lộ câu trả lời nội bộ hoặc trả kết quả sai.
+Benefit: one service answers differently per caller. Risk: **view evaluation order**, shared caches, shared forwarders, and flawed ACLs can leak internal answers or serve wrong data.
 
-### 3.3. Cloud private DNS và hybrid forwarding
+### 3.3. Cloud Private DNS and Hybrid Forwarding
 
-Các nền tảng cloud thường cung cấp private DNS zone, VPC/VNet-scoped name resolution hoặc resolver endpoint. Hybrid thường dùng conditional forwarder:
+Cloud platforms provide private DNS zones, VPC/VNet-scoped resolution, or resolver endpoints. Hybrid environments commonly use conditional forwarders:
 
 ~~~mermaid
 flowchart LR
     ON["On-prem client"] --> RN["On-prem resolver"]
-    RN -->|"corp.example.test"| EP["DNS inbound endpoint trong cloud"]
+    RN -->|"corp.example.test"| EP["Cloud inbound DNS endpoint"]
     EP --> PZ["Private zone / cloud resolver"]
-    RN -->|"Tên công khai khác"| PUB["Public DNS resolution"]
+    RN -->|"Other public names"| PUB["Public DNS resolution"]
     VM["Cloud workload"] --> CR["Cloud resolver"]
     CR --> PZ
     CR --> PUB
     PZ --> IP["Private service endpoint"]
 ~~~
 
-Mô hình trên yêu cầu **đường mạng giữa on-prem resolver và cloud inbound endpoint**, firewall cho phép DNS, quy tắc chiều đi/về phù hợp và quyền quản trị các zone/endpoint. Nếu mạng hybrid mất kết nối, cần xác định tên nào sẽ không phân giải được và chính sách failover phù hợp.
+This model requires **network connectivity between the on-prem resolver and the cloud inbound endpoint**, firewall permits for DNS, proper bidirectional rules, and IAM controls over zones/endpoints. If the hybrid link drops, document which names stop resolving and define appropriate failover policies.
 
-## 4. Ví dụ BIND 9 với hai view
+## 4. BIND 9 Example with Two Views
 
-Ví dụ sau minh họa **cấu trúc**, không phải cấu hình production hoàn chỉnh. Bạn phải điều chỉnh đường dẫn, quyền truy cập, phiên bản BIND, cách server lắng nghe, authoritative records và hạ tầng riêng.
+The following example illustrates **structure**, not a complete production configuration. You must adjust paths, permissions, BIND version, listening interfaces, authoritative records, and infrastructure specifics.
 
-### 4.1. Chọn view dựa trên client được nhìn thấy
+### 4.1. Selecting Views Based on Observed Client
 
 ~~~conf
-// named.conf - phần minh họa cho máy authoritative thử nghiệm.
+// named.conf - illustrative snippet for a lab authoritative server.
 acl "trusted_dns_clients" {
     10.20.0.0/16;
     192.168.50.0/24;
@@ -155,19 +155,19 @@ view "external" {
 };
 ~~~
 
-Giải thích:
+Explanation:
 
-- `trusted_dns_clients` chỉ là **ACL theo địa chỉ nguồn mà server nhìn thấy**. Một DNS forwarder dùng chung hoặc NAT có thể khiến nhiều máy được phân loại cùng một view.
-- `internal` phải được chọn trước `external` với điều kiện match phù hợp. View `external` dùng `any` ở cuối để bắt những nguồn còn lại.
-- `recursion no` minh họa server authoritative không phục vụ recursion cho Internet; **không biến DNS public thành open resolver**. Trong hệ thống thực, tách resolver đệ quy và authoritative thường giúp giảm rủi ro.
-- Hai view có thể khai báo **cùng tên zone** nhưng trỏ đến nội dung riêng. Cần kiểm soát quyền đọc file và quyền chỉnh dữ liệu zone.
-- `localhost`, `192.168.50.0/24` và `10.20.0.0/16` chỉ là ví dụ. Không đưa mạng khách hoặc dải VPN không tin cậy vào ACL nếu chúng không được phép xem private zone.
+- `trusted_dns_clients` is solely an **ACL matching the source address seen by the server**. A shared DNS forwarder or NAT can cause many clients to match the same view.
+- `internal` must precede `external` with an appropriate match clause. The `external` view uses `any` at the end to catch remaining sources.
+- `recursion no` illustrates an authoritative server declining recursion for the Internet; **never turn public DNS into an open resolver**. In real deployments, separating recursive resolvers from authoritatives further reduces risk.
+- Both views can declare the **same zone name** pointing to separate zone files. Protect file read permissions and zone edit access.
+- `localhost`, `192.168.50.0/24`, and `10.20.0.0/16` are examples only. Never add guest networks or untrusted VPN pools to the ACL if they must not see private zones.
 
-Đoạn cấu hình trên **chưa xác định toàn bộ options, listener, log, DNSSEC, zone transfer hay chính sách bảo mật**. BIND có quy tắc riêng về cấu hình views: khi sử dụng views, các zone cần được tổ chức phù hợp trong view và không tùy tiện khai báo zone cùng tên ở phạm vi ngoài view.
+This snippet **omits full options, listeners, logging, DNSSEC, zone transfers, and security hardening**. BIND enforces specific view syntax rules: when using views, all zones must sit inside views rather than being arbitrarily declared globally outside views.
 
-### 4.2. Dữ liệu zone ở hai view
+### 4.2. Zone Data Across Two Views
 
-Ví dụ file zone internal:
+Example internal zone file:
 
 ~~~dns
 $TTL 300
@@ -179,7 +179,7 @@ portal  IN A 10.20.30.15
 api     IN A 10.20.30.16
 ~~~
 
-File zone external:
+External zone file:
 
 ~~~dns
 $TTL 300
@@ -191,354 +191,354 @@ portal  IN A 203.0.113.80
 api     IN A 203.0.113.81
 ~~~
 
-Các số serial chỉ để mô phỏng. Khi cập nhật zone, quản lý serial theo quy trình được chọn để secondary nhận biết thay đổi; cấu hình primary/secondary, NOTIFY, transfer ACL/TSIG khi cần và DNSSEC signing thuộc phần triển khai đầy đủ. Các IP public minh họa thuộc dải dành riêng tài liệu, **không sử dụng như địa chỉ hạ tầng thực**.
+Serial numbers are illustrative. When updating zones, manage serials consistently so secondaries detect edits; full deployment includes primary/secondary config, NOTIFY, transfer ACLs/TSIG where needed, and DNSSEC signing. Illustrative public IPs are documentation ranges—**never use them as live infrastructure addresses**.
 
-### 4.3. Vì sao cấu hình đúng cú pháp vẫn có thể sai bảo mật?
+### 4.3. Why Syntactically Valid Configs Can Still Be Insecure
 
-| Sai sót | Hậu quả | Kiểm tra |
+| Mistake | Consequence | Check |
 |---|---|---|
-| ACL internal quá rộng | Client ngoài chính sách nhận địa chỉ private | Test truy vấn từ guest/VPN/forwarder và từ bên ngoài |
-| Default view ưu tiên sai | Internal client nhận public answer hoặc ngược lại | Xác nhận thứ tự match và source IP server thấy |
-| Forwarder chung cho mọi nhóm | Câu trả lời dựa trên IP của forwarder, không theo user | Kiểm tra đường truy vấn thực và chính sách phân biệt resolver |
-| Open recursion public | Bị sử dụng trái phép, có nguy cơ lạm dụng DNS | Không phục vụ recursion công khai nếu không có chủ đích và cơ chế bảo vệ |
-| Zone transfer không giới hạn | Lộ danh mục hostname hoặc zone data | Hạn chế AXFR/IXFR cho secondary được phép |
-| DNSSEC/TTL không đồng nhất | Validation lỗi, kết quả cũ, phân giải không ổn định | Test validating resolver, TTL và cache theo mỗi view |
-| Public record tham chiếu private | Client public nhận CNAME tới tên nội bộ không phân giải được | Kiểm tra chuỗi CNAME/AAAA và phụ thuộc DNS |
+| Overly broad internal ACL | Out-of-policy clients receive private IPs | Test queries from guest/VPN/forwarders and externally |
+| Wrong default view order | Internal clients get public answers or vice versa | Verify match order and source IP seen by server |
+| Shared forwarder across groups | Answers depend on forwarder IP, not caller group | Trace actual query path and resolver separation |
+| Public open recursion | Unauthorized usage and DNS amplification risk | Never serve public recursion without intent and safeguards |
+| Unrestricted zone transfers | Exposes hostname inventory or full zone data | Restrict AXFR/IXFR to authorized secondaries |
+| Inconsistent DNSSEC/TTL | Validation errors, stale data, flaky lookups | Test validating resolvers, TTLs, and caches per view |
+| Public record referencing private name | Public clients receive CNAME to unresolvable internal name | Inspect CNAME/AAAA chains and DNS dependencies |
 
-Ví dụ minh họa không phải chỉ dẫn mở dịch vụ DNS authoritative công khai mà chưa kiểm tra an toàn. Trong production, ưu tiên tính năng quản trị DNS của nền tảng đã có, review cấu hình và change window có rollback.
+These examples are not instructions to expose public authoritative DNS without security review. In production, prefer existing managed DNS platforms, config reviews, and change windows with rollback.
 
-## 5. Phân giải cho nhân viên từ xa và VPN/ZTNA
+## 5. Resolution for Remote Employees and VPN/ZTNA
 
-### 5.1. Luồng DNS khi bật VPN
+### 5.1. DNS Flow When VPN Connects
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Laptop nhân viên
-    participant V as VPN / DNS policy của OS
+    participant U as Employee laptop
+    participant V as VPN / OS DNS policy
     participant R as Internal resolver
     participant A as Private application
-    U->>V: Truy vấn portal.example.test
-    V->>R: Gửi DNS theo suffix và policy được cấp
+    U->>V: Query portal.example.test
+    V->>R: Send DNS per pushed suffix and policy
     R-->>V: A = 10.20.30.15
-    V-->>U: Trả private address
-    U->>A: Kết nối qua route được phép
-    A-->>U: Ứng dụng tự xác thực/ủy quyền
+    V-->>U: Return private address
+    U->>A: Connect over authorized route
+    A-->>U: App enforces authn/authz
 ~~~
 
-Để dùng được đường riêng, cần **đồng thời**:
+To use the private path successfully, all of these must hold **simultaneously**:
 
-1. Máy có **resolver được phép** dùng private view.
-2. DNS policy quyết định đúng truy vấn nào đi resolver nội bộ.
-3. Routing/VPN hoặc kênh ZTNA tạo được đường tới private endpoint.
-4. Firewall/ACL tại đích cho phép luồng theo danh tính/thiết bị/quy tắc thích hợp.
-5. Ứng dụng kiểm tra authentication/authorization và TLS certificate phù hợp hostname.
+1. The device has an **authorized resolver** serving the private view.
+2. DNS policy accurately routes queries for internal names to the internal resolver.
+3. Routing/VPN or ZTNA provides reachability to the private endpoint.
+4. Destination firewalls/ACLs permit the flow by identity/device/policy.
+5. The application verifies authentication/authorization and matching TLS certificates.
 
-Máy chỉ “biết IP nội bộ” chưa đáp ứng các điều kiện trên. Split-horizon **không phải một cơ chế cấp quyền VPN**.
+Simply "knowing the private IP" satisfies none of those network or auth gates. Split-horizon **is not a VPN authorization control**.
 
-### 5.2. Những lỗi thường gặp trên thiết bị người dùng
+### 5.2. Common Endpoint Issues
 
-- VPN cấp đúng DNS server nhưng hệ điều hành ưu tiên resolver của interface khác hoặc dùng suffix search không như mong đợi.
-- Browser/app sử dụng DNS over HTTPS (DoH), DNS over TLS (DoT) hoặc resolver riêng, không đi theo split DNS của OS.
-- Máy truy vấn được private IP nhưng thiếu route, firewall rule hoặc ACL ở kênh truy cập.
-- Kết quả public/private vẫn nằm trong cache khi người dùng bật/tắt VPN.
-- Client sử dụng IPv6 public AAAA trong khi A private trỏ đúng; ứng dụng ưu tiên IPv6 theo hành vi kết nối.
-- Policy chỉ xử lý FQDN một cách chính xác, nhưng app gọi tên khác, tên ngắn hoặc CNAME chain ngoài phạm vi suffix.
+- VPN pushes the right DNS server, yet the OS prioritizes another interface's resolver or applies unexpected search suffixes.
+- Browsers/apps use DNS over HTTPS (DoH), DNS over TLS (DoT), or custom resolvers bypassing OS split DNS.
+- Host resolves the private IP yet lacks routing, firewall rules, or ACLs on the access path.
+- Stale public/private answers linger in local caches when users connect/disconnect VPN.
+- Client uses a public IPv6 AAAA record while private A points internally; the app prefers IPv6.
+- Policy handles full FQDNs properly, yet the app calls another name, short name, or CNAME chain outside the suffix rule.
 
-Đừng giải quyết bằng cách buộc toàn bộ thiết bị tắt bảo vệ DNS mã hóa mà không có thiết kế được phê duyệt. Trong môi trường doanh nghiệp, nên quản lý resolver/DoH/DoT theo khả năng hệ điều hành, chính sách endpoint và mô hình quyền riêng tư.
+Do not "fix" this by blindly forcing all devices to disable encrypted DNS without an approved architecture. In enterprises, govern resolvers/DoH/DoT through OS capabilities, endpoint policies, and privacy models.
 
-### 5.3. VPN có thể là một phần của ranh giới, không phải tất cả
+### 5.3. VPN Is Only Part of the Boundary, Not All of It
 
-Mạng VPN có thể gồm nhân viên, nhà thầu và thiết bị quản lý với mức tin cậy khác nhau. Gộp mọi địa chỉ VPN vào một DNS view nội bộ rất rộng có thể phơi bày những tên host không phù hợp. Có thể cần **nhiều view**, DNS policy theo nhóm hoặc zone tách biệt, kết hợp quyền tại ứng dụng và phân đoạn mạng.
+VPN users may span employees, contractors, and managed devices with varying trust levels. Dumping all VPN pools into one broad internal DNS view can expose inappropriate hostnames. You may need **multiple views**, group-scoped DNS policies, or separate zones combined with application authorization and network segmentation.
 
-## 6. DNSSEC và split-horizon
+## 6. DNSSEC and Split-Horizon
 
-**DNSSEC** dùng chữ ký và chuỗi tin cậy để giúp resolver xác minh tính xác thực/toàn vẹn dữ liệu DNS trong phạm vi được ký. Nó **không mã hóa truy vấn** và không cung cấp cơ chế phân quyền người dùng.
+**DNSSEC** uses signatures and trust chains so resolvers can verify DNS data authenticity/integrity across signed scopes. It **does not encrypt queries** and provides no user authorization.
 
-Trong split-horizon, nếu cùng tên miền có **bản public được ký DNSSEC**, còn bản private là dữ liệu nội bộ khác, cần thiết kế cách resolver xác minh dữ liệu riêng một cách nhất quán.
+In split-horizon, if the **public zone is DNSSEC-signed** while the private version carries different internal data, design how internal resolvers verify private data consistently.
 
-### 6.1. Tại sao có thể xuất hiện SERVFAIL?
+### 6.1. Why Can SERVFAIL Appear?
 
-Giả sử zone public `example.test` có DNSSEC chain được resolver công khai tin cậy. Resolver nội bộ lại được hướng tới một bản private `example.test` chưa ký hoặc ký bằng bộ khóa không tương thích với kỳ vọng validation. Tùy mô hình phân giải và cấu hình trust, validating resolver có thể coi kết quả là **bogus** và trả `SERVFAIL` thay vì dữ liệu private.
+Suppose public `example.test` has a DNSSEC chain trusted by public resolvers. Meanwhile, the internal resolver points to an unsigned private `example.test`—or one signed with keys mismatching public validation expectations. Depending on resolution flow and trust config, a validating resolver may mark the private answer **bogus** and return `SERVFAIL` instead of serving the private record.
 
-Điểm cần nhớ:
+Key reminders:
 
-- Việc server nội bộ trả `NOERROR` khi hỏi trực tiếp **không chứng minh** validating recursive resolver sẽ chấp nhận câu trả lời.
-- Mỗi view có thể cần chính sách ký và chuỗi tin cậy phù hợp, hoặc sử dụng cơ chế private trust/validation có chủ đích theo sản phẩm.
-- Không tắt DNSSEC validation toàn hệ thống chỉ để chữa một private zone cấu hình sai; điều này ảnh hưởng bảo vệ của những tên công khai khác.
-- Phản hồi phủ định (`NXDOMAIN`, `NODATA`) cũng có thể liên quan DNSSEC proof, cache và câu trả lời khác nhau giữa view.
+- An internal server returning `NOERROR` when queried directly **does not prove** a validating recursive resolver will accept the answer.
+- Each view may require aligned signing/trust chains, or intentional product-specific private trust/validation overrides.
+- Never disable DNSSEC validation system-wide merely to work around a misconfigured private zone; doing so strips protection from public domains.
+- Negative responses (`NXDOMAIN`, `NODATA`) also involve DNSSEC proofs, caching, and view differences.
 
-Nếu chọn subdomain riêng cho private DNS, vẫn phải đánh giá vấn đề **delegation và DNSSEC của parent zone**. Một namespace nội bộ chưa công bố trên Internet có thể có chính sách tin cậy khác với zone public đã ký.
+If dedicating a separate subdomain to private DNS, still evaluate **parent delegation and DNSSEC**. An internal namespace unpublished on the Internet can follow a different trust model than a signed public zone.
 
-### 6.2. Kiểm tra DNSSEC đúng điểm
+### 6.2. Checking DNSSEC at the Right Point
 
-Có thể dùng `dig +dnssec` để yêu cầu hiển thị dữ liệu DNSSEC liên quan khi có; nhưng chỉ nhìn thấy `RRSIG` hay cờ `AD` **chưa đủ chẩn đoán mọi vấn đề**. Phải biết resolver có validation thực, nhận trust anchor nào và nhận answer qua forwarding/override nào. Công cụ validating như `delv` (nếu môi trường có) hoặc log của recursive resolver có thể hỗ trợ.
+`dig +dnssec` requests related DNSSEC data where present, yet **seeing `RRSIG` or `AD` alone is not enough to diagnose every issue**. Know whether the resolver actually validates, which trust anchors it holds, and whether forwarding/overrides alter answers. Validating tools like `delv` (where installed) or recursive resolver logs assist verification.
 
-Tránh dùng kết quả `dig +trace` như bằng chứng duy nhất cho split DNS: chế độ trace hỏi theo đường DNS delegation công khai có thể **bỏ qua routing view của recursive resolver nội bộ** mà người dùng thật sử dụng.
+Avoid using `dig +trace` as sole evidence for split DNS: tracing follows public DNS delegations and can **bypass the internal recursive resolver's view routing** used by real clients.
 
-## 7. Cache, TTL và phản hồi phủ định
+## 7. Caching, TTL, and Negative Responses
 
-Một record có TTL 300 giây không có nghĩa mọi client đều thấy thay đổi ngay sau đúng 300 giây. Còn có OS/browser cache, recursive resolver cache, forwarder, các giới hạn TTL của sản phẩm và **negative caching** cho câu trả lời không tồn tại.
+A 300-second TTL does not mean every client sees updates after exactly 300 seconds. OS/browser caches, recursive resolver caches, forwarders, vendor TTL caps, and **negative caching** for non-existent answers all play a role.
 
-### 7.1. Lỗi do cache trộn view
+### 7.1. Cache Cross-Contamination Across Views
 
-Trong thiết kế kém, một recursive resolver có thể hỏi public zone và cache public IP; sau đó client nội bộ dùng cùng cache bị trả lại public IP dù mong muốn private IP. Ngược lại, public client không được nhận private IP từ cache chứa dữ liệu nội bộ.
+In flawed designs, a shared recursive resolver queries the public zone and caches the public IP; internal clients sharing that cache then receive the public IP instead of the private IP. Conversely, public clients must never receive private IPs from a cache holding internal data.
 
-Giải pháp là đảm bảo **cơ chế phân chia cache/chính sách resolver theo view** hoặc định tuyến truy vấn tới đúng nguồn dữ liệu. Không trông chờ DNS TTL tự tạo ranh giới tin cậy. Nếu thực hiện migration, cần kiểm tra cả cache path trước và sau thay đổi.
+The fix is ensuring **per-view cache separation/resolver policies** or routing queries to dedicated data sources. Never rely on DNS TTL to enforce trust boundaries. During migrations, audit cache paths before and after changes.
 
-### 7.2. TTL phải cân bằng gì?
+### 7.2. What Must TTLs Balance?
 
-| TTL/ngữ cảnh | Lợi ích tiềm năng | Đánh đổi |
+| TTL / Context | Potential Benefit | Trade-off |
 |---|---|---|
-| TTL ngắn | Đáp án có thể thay đổi nhanh hơn khi cutover | Tăng truy vấn, phụ thuộc resolver/authoritative nhiều hơn |
-| TTL dài | Giảm tải DNS, ổn định cache | Thay đổi view/IP chậm được nhận biết |
-| TTL phủ định | Giảm truy vấn lặp đến tên không tồn tại | Khi mới tạo record, client có thể vẫn thấy NXDOMAIN/NODATA |
-| Tạm giảm TTL trước migration | Có thể giảm thời gian tồn tại của answer cũ | Cần thực hiện đủ sớm để TTL cũ hết và vẫn không đảm bảo mọi client |
+| Short TTL | Answers update faster during cutovers | Increases query load and dependency on resolvers/authoritatives |
+| Long TTL | Reduces DNS load and stabilizes caches | Slower propagation of view/IP edits |
+| Negative TTL | Reduces repeat queries for missing names | Newly created records may still yield NXDOMAIN/NODATA briefly |
+| Pre-migration TTL lowering | Shrinks lifespan of old answers | Must occur early enough for prior TTLs to expire; still not instant for all clients |
 
-Khi kiểm thử, phải phân biệt **truy vấn trực tiếp authoritative** với **truy vấn qua recursive resolver thực tế của client**. Chúng có thể cho kết quả khác nhau nếu cache còn dữ liệu cũ.
+When testing, distinguish **direct authoritative queries** from **queries through the client's real recursive resolver**. They diverge whenever caches hold older entries.
 
-## 8. Cloud, Kubernetes và thiết bị hybrid
+## 8. Cloud, Kubernetes, and Hybrid Environments
 
-### 8.1. Các mô hình cloud phổ biến
+### 8.1. Common Cloud Models
 
-| Nền tảng | Cơ chế có thể dùng | Điểm cần kiểm tra |
+| Platform | Available Mechanisms | Items to Verify |
 |---|---|---|
-| **AWS** | Route 53 public/private hosted zones, VPC resolver, Resolver inbound/outbound endpoints và forwarding rules | Zone gắn VPC nào, tên trùng public/private, quyền IAM, hybrid forwarding, resolver precedence |
-| **Azure** | Public DNS, Azure Private DNS zones, VNet links, Azure DNS Private Resolver hoặc DNS forwarder phù hợp | VNet nào được liên kết, tên private endpoint, hybrid conditional forwarding, quyền RBAC |
-| **Google Cloud** | Cloud DNS public/private zones, DNS policies, forwarding/peering và VPC-scoped name resolution | Zone visibility theo VPC, rule precedence, điều kiện cloud/on-prem, quyền IAM |
-| **On-prem** | BIND views, Windows DNS policies/zones, forwarder và resolver riêng | ACL, thứ tự policy, replication, transfer, cache và routing tới DNS |
+| **AWS** | Route 53 public/private hosted zones, VPC resolver, Resolver inbound/outbound endpoints and forwarding rules | Associated VPCs, public/private name overlaps, IAM rights, hybrid forwarding, resolver precedence |
+| **Azure** | Public DNS, Azure Private DNS zones, VNet links, Azure DNS Private Resolver or custom forwarders | Linked VNets, private endpoint names, hybrid conditional forwarding, RBAC permissions |
+| **Google Cloud** | Cloud DNS public/private zones, DNS policies, forwarding/peering, VPC-scoped resolution | Per-VPC zone visibility, rule precedence, cloud/on-prem conditions, IAM permissions |
+| **On-prem** | BIND views, Windows DNS policies/zones, custom forwarders and resolvers | ACLs, policy ordering, replication, zone transfers, caching, DNS routing |
 
-Đây là **bản đồ khái niệm**, không phải khẳng định mọi dịch vụ đều có cùng cách ưu tiên zone, resolver hoặc DNSSEC. Cần xem tài liệu và phiên bản thực tế của nền tảng khi triển khai; nhất là với **private endpoint**, DNS record có thể được nền tảng tạo/cập nhật tự động.
+This is a **conceptual map**, not a claim that all providers implement identical zone precedence, resolver semantics, or DNSSEC. Check vendor docs and versions during deployment—especially with **private endpoints**, where DNS records may be created or updated automatically by platform controls.
 
-**Lỗi đáng chú ý:** liên kết private zone vào một VPC/VNet không mong muốn có thể khiến workload mới nhận private IP hoặc làm hỏng phân giải public. Ngược lại, quên liên kết zone/forwarder khiến workload đúng quyền nhận `NXDOMAIN` hoặc public IP.
+**Notable pitfall:** linking a private zone to an unintended VPC/VNet can give workloads private IPs prematurely or break public resolution. Forgetting a zone link/forwarder causes authorized workloads to get `NXDOMAIN` or public IPs.
 
-### 8.2. Kubernetes: service discovery không tự bằng split public/private
+### 8.2. Kubernetes: Service Discovery Does Not Equal Public/Private Split
 
-Trong Kubernetes, CoreDNS thường phục vụ tên của Service trong cluster theo namespace/cluster domain. Đây là **service discovery nội bộ**, không tự động là split-horizon cho cùng domain public.
+In Kubernetes, CoreDNS typically serves in-cluster Service names by namespace/cluster domain. That is **internal service discovery**, not automatic split-horizon for a public domain.
 
-Một kiến trúc có thể:
+An architecture may:
 
-- Dùng tên `service.namespace.svc.cluster.local` (với cluster domain phù hợp) cho service nội bộ.
-- Forward những zone private cần thiết từ CoreDNS tới resolver tổ chức/cloud, nếu được thiết kế.
-- Dùng public DNS cho các dịch vụ Internet bên ngoài.
-- Giới hạn egress DNS, RBAC, quyền sửa ConfigMap/CoreDNS và private zone; kiểm thử ảnh hưởng khi scale.
+- Use `service.namespace.svc.cluster.local` (with the appropriate cluster domain) for internal services.
+- Forward needed private zones from CoreDNS to corporate/cloud resolvers where designed.
+- Use public DNS for external Internet dependencies.
+- Restrict DNS egress, RBAC, ConfigMap/CoreDNS edit permissions, and private zones; test behavior under autoscaling.
 
-Kubernetes NetworkPolicy chỉ có tác dụng khi CNI hỗ trợ enforcement, và không phải công cụ mặc định để cấp quyền đọc dữ liệu DNS. Không để mọi Pod tùy ý thay đổi CoreDNS configuration, private zone hoặc kết nối trực tiếp tới các resolver không được phê duyệt nếu chính sách yêu cầu kiểm soát DNS.
+Kubernetes NetworkPolicy works only where enforced by the CNI and is not a granular permission engine for DNS record contents. Do not allow arbitrary Pods to edit CoreDNS configs, modify private zones, or bypass into unapproved resolvers when DNS governance is required.
 
-### 8.3. IPv6 và multi-homed clients
+### 8.3. IPv6 and Multi-Homed Clients
 
-Nhiều hệ thống chỉ chia A record nhưng quên AAAA. Kết quả: client ở trong mạng vẫn có thể kết nối qua địa chỉ IPv6 public (hoặc không có route IPv6 phù hợp), dù A record trả private IPv4.
+Many teams split A records while forgetting AAAA. As a result, internal clients can still connect over public IPv6 addresses (or fail lacking IPv6 routes) even when A returns a private IPv4 address.
 
-Checklist riêng cho IPv6:
+IPv6 checklist:
 
-1. Câu trả lời `AAAA` có giống ý định security zone hay không?
-2. Có IPv6 firewall/route/VPN đúng với cách ứng dụng kết nối không?
-3. Các tên `CNAME` có dẫn đến đích khác view không?
-4. Client có dùng nhiều interface, DNS server hoặc resolver kết hợp không?
-5. Khi IPv6 lỗi, client chuyển sang IPv4 theo cách nào; độ trễ tăng bao nhiêu?
+1. Do `AAAA` answers align with the intended security zone?
+2. Do IPv6 firewalls, routes, and VPNs match how apps connect?
+3. Could `CNAME` chains cross into a different view?
+4. Do clients juggle multiple interfaces, DNS servers, or combined resolvers?
+5. When IPv6 fails, how do clients fall back to IPv4 and at what latency cost?
 
-## 9. Phân tích threat model cho split-horizon DNS
+## 9. Threat Modeling Split-Horizon DNS
 
-### 9.1. Tài sản và ranh giới
+### 9.1. Assets and Boundaries
 
-Các tài sản cần bảo vệ gồm: danh mục hostname private, địa chỉ backend, đường quản trị DNS, tài khoản/khóa cập nhật zone, cấu hình resolver, cache, lưu lượng DNS và khả năng truy cập ứng dụng.
+Assets to protect include: private hostname inventories, backend addresses, DNS admin paths, zone update accounts/keys, resolver configurations, caches, DNS traffic, and application availability.
 
-Các ranh giới:
+Trust boundaries:
 
-- **Public Internet ↔ authoritative public DNS:** phải chỉ trả dữ liệu được phép công khai và không phục vụ open recursion.
-- **Mạng nội bộ/VPN ↔ private resolver:** cần kiểm soát nguồn truy cập, quyền quản lý và xử lý forwarder.
-- **Private resolver ↔ cloud/private zone:** cần đường truyền, quyền cập nhật zone, trust/validation và quan sát lỗi.
-- **DNS answer ↔ application connection:** đích IP phải tiếp tục được bảo vệ bằng mạng, TLS, identity và authorization.
-- **Control plane ↔ DNS records:** chỉ những vai trò được duyệt mới có quyền thay record/zone/routing policy.
+- **Public Internet ↔ public authoritative DNS:** must serve only publicly approved data and disable open recursion.
+- **Internal network/VPN ↔ private resolver:** govern query sources, management access, and forwarders.
+- **Private resolver ↔ cloud/private zones:** protect transit paths, zone edit rights, trust/validation, and error visibility.
+- **DNS answer ↔ application connection:** target IPs remain protected by network controls, TLS, identity, and authorization.
+- **Control plane ↔ DNS records:** only approved roles may edit records, zones, or routing policies.
 
-### 9.2. Bảng rủi ro
+### 9.2. Risk Matrix
 
-| ID | Rủi ro | Kịch bản | Biện pháp kiểm soát |
+| ID | Risk | Scenario | Controls |
 |---|---|---|---|
-| D01 | **Private record disclosure** | Guest hoặc Internet nhận private A/AAAA từ view sai | ACL, resolver tách biệt, test negative từ bên ngoài |
-| D02 | **Wrong view via forwarder** | Authoritative chỉ thấy IP forwarder dùng chung | Chọn kiến trúc resolver phù hợp, phân biệt nguồn/chính sách từ đầu |
-| D03 | **Cache contamination** | Private/public answer bị trộn trong cache dùng chung | Tách cache/view đúng cơ chế của resolver, test cutover |
-| D04 | **DNS bypass** | Client dùng DoH/DoT riêng và bỏ split DNS | Quản trị resolver/client policy, bảo vệ dịch vụ đích độc lập |
-| D05 | **Open recursion** | DNS công khai trở thành resolver không giới hạn | Tắt recursion ở authoritative public hoặc giới hạn ACL chặt |
-| D06 | **Zone transfer leakage** | Bên không được phép lấy được danh mục zone | Restrict AXFR/IXFR, bảo vệ TSIG/secondary |
-| D07 | **DNSSEC validation failure** | Private answer mâu thuẫn chuỗi tin cậy public | Kiểm tra trust/validation theo view, không tắt DNSSEC toàn cục |
-| D08 | **Stale/negative cache** | VPN vừa bật nhưng client vẫn thấy public IP/NXDOMAIN | TTL/negative caching, test OS/browser/recursive caches |
-| D09 | **IPv6 mismatch** | AAAA công khai trong khi A riêng | Kiểm tra A/AAAA, firewall IPv6 và client address selection |
-| D10 | **Unauthorized DNS change** | Nhân viên sửa private zone hoặc trỏ login sang endpoint khác | IAM/RBAC, MFA, audit, phê duyệt, record diff |
-| D11 | **Direct access despite DNS hiding** | Người ngoài biết IP private qua đường VPN hoặc public bypass | Network segmentation, ZTNA, firewall, mTLS/AuthZ |
-| D12 | **Dependency outage** | Hybrid DNS endpoint hoặc resolver bị lỗi | HA, giám sát, runbook và đánh giá failover |
-| D13 | **Sensitive query logging** | Log chứa host nội bộ, người dùng hoặc token nằm trong query | Redaction, least privilege, retention hợp lý |
-| D14 | **Misrouting for tenant** | Private zone liên kết nhầm VPC/VNet/tenant | Scope zone/links theo tenant, xét quyền cloud, test chéo tenant |
+| D01 | **Private record disclosure** | Guest or Internet receives private A/AAAA from wrong view | ACLs, separate resolvers, negative tests from outside |
+| D02 | **Wrong view via forwarder** | Authoritative only sees shared forwarder IP | Design topology-aware resolvers, separate sources/policies upstream |
+| D03 | **Cache contamination** | Private/public answers mix inside a shared cache | Separate caches/views per resolver engine, test cutovers |
+| D04 | **DNS bypass** | Client uses custom DoH/DoT and skips split DNS | Manage resolver/client policies, secure target services independently |
+| D05 | **Open recursion** | Public DNS acts as unrestricted recursive resolver | Disable recursion on public authoritatives or enforce tight ACLs |
+| D06 | **Zone transfer leakage** | Unauthorized party pulls full zone inventory | Restrict AXFR/IXFR, protect TSIG/secondaries |
+| D07 | **DNSSEC validation failure** | Private answer conflicts with public trust chain | Design per-view trust/validation; never disable DNSSEC globally |
+| D08 | **Stale/negative cache** | VPN connects yet client still sees public IP/NXDOMAIN | TTL/negative caching, test OS/browser/recursive caches |
+| D09 | **IPv6 mismatch** | Public AAAA alongside private A | Audit A/AAAA, IPv6 firewalls, and client address selection |
+| D10 | **Unauthorized DNS change** | Insider edits private zone or redirects login endpoint | IAM/RBAC, MFA, auditing, approvals, record diffs |
+| D11 | **Direct access despite DNS hiding** | External actor learns private IP via VPN or public bypass | Network segmentation, ZTNA, firewalls, mTLS/AuthZ |
+| D12 | **Dependency outage** | Hybrid DNS endpoint or resolver goes down | HA, monitoring, runbooks, failover validation |
+| D13 | **Sensitive query logging** | Logs retain internal hosts, users, or tokens in queries | Redaction, least privilege, sensible retention |
+| D14 | **Tenant misrouting** | Private zone accidentally linked to wrong VPC/VNet/tenant | Scope zones/links per tenant, check cloud IAM, cross-tenant tests |
 
-**Đặc biệt:** split-horizon không phải phương pháp *security through obscurity* đủ để bảo vệ secret. Hostname private và địa chỉ máy có thể bị suy ra từ log, email, certificate transparency khi cấp chứng chỉ công khai, mã nguồn, dữ liệu browser hoặc các nguồn khác. Bảo vệ hệ thống bằng phân đoạn và quyền thực thi độc lập với câu trả lời DNS.
+**Crucially:** split-horizon is not *security through obscurity* sufficient to hide secrets. Private hostnames and IPs can surface via logs, emails, Certificate Transparency on public certs, source code, browser telemetry, or other leaks. Protect systems through segmentation and access enforcement independent of DNS answers.
 
-## 10. Kiểm tra bằng các lệnh chỉ đọc
+## 10. Read-Only Verification Commands
 
-Chỉ chạy các lệnh dưới đây trên **resolver/hạ tầng được phép kiểm tra**. Trong ví dụ, `10.20.0.53` là internal DNS giả định; `203.0.113.53` là địa chỉ tài liệu, **không phải DNS server thực tế đang hoạt động**.
+Run these commands only against **authorized resolvers/infrastructure**. Here `10.20.0.53` is a hypothetical internal DNS; `203.0.113.53` is a documentation IP, **not a live operating DNS server**.
 
-### 10.1. Dùng `dig` trên Linux/macOS
+### 10.1. Using `dig` on Linux/macOS
 
 ~~~bash
-# Kiểm tra đáp án từ internal resolver trong lab hoặc mạng được ủy quyền.
+# Check answer from internal resolver in an authorized lab or network.
 dig @10.20.0.53 portal.example.test A +noall +answer
 dig @10.20.0.53 portal.example.test AAAA +noall +answer
 dig @10.20.0.53 portal.example.test CNAME +noall +answer
 
-# Truy vấn tên trong ví dụ có yêu cầu dữ liệu DNSSEC nếu server hỗ trợ.
+# Query example name requesting DNSSEC data if supported by server.
 dig @10.20.0.53 portal.example.test A +dnssec
 ~~~
 
-Lệnh không tự tạo record hoặc thay cấu hình DNS. Trường hợp chỉ được phép dùng một server khác, thay IP bằng resolver **thực tế được cấp quyền**; đừng giả định `10.20.0.53` tồn tại trong môi trường của bạn.
+These commands do not create records or alter DNS configs. Replace the IP with your **actually authorized resolver**; do not assume `10.20.0.53` exists in your environment.
 
-**Không kết luận view đúng chỉ vì dùng `@` trỏ tới DNS server mong muốn.** DNS server có thể nhận diện view dựa vào IP nguồn thực tế của máy hỏi/forwarder. Kiểm tra phải được thực hiện từ **những mạng nguồn khác nhau** và qua resolver mà client nghiệp vụ thực sự dùng.
+**Do not conclude the view is right solely because `@` targeted the desired DNS server.** The DNS server may select views using the actual source IP of the caller or forwarder. Test from **each actual source network** through the resolver real business clients use.
 
-### 10.2. Dùng PowerShell trên Windows
+### 10.2. Using PowerShell on Windows
 
 ~~~powershell
-# Chỉ đọc cấu hình DNS resolver đã gắn với các interface.
+# Read-only check of DNS resolvers bound to interfaces.
 Get-DnsClientServerAddress
 
-# Chỉ đọc chính sách DNS cho tên cụ thể (nếu server được phép truy vấn).
+# Read-only DNS lookup for specific name (if querying server is authorized).
 Resolve-DnsName -Name "portal.example.test" -Type A -Server "10.20.0.53"
 Resolve-DnsName -Name "portal.example.test" -Type AAAA -Server "10.20.0.53"
 ~~~
 
-Nếu `Resolve-DnsName` báo lỗi, cần phân biệt tên không tồn tại, resolver không thể truy cập, DNSSEC validation, timeout, policy hoặc firewall. Không thay đổi DNS server của toàn máy để thử trên môi trường doanh nghiệp nếu chưa được phê duyệt.
+If `Resolve-DnsName` fails, distinguish non-existent name, unreachable resolver, DNSSEC validation, timeout, policy, or firewall. Never change system-wide DNS servers on managed enterprise hosts without approval.
 
-### 10.3. Ma trận kiểm thử bắt buộc
+### 10.3. Mandatory Test Matrix
 
-| Điểm thử | Query | Kết quả kỳ vọng theo ví dụ | Điều kiện cần xác minh thêm |
+| Test Point | Query | Example Expected Result | Additional Verification |
 |---|---|---|---|
-| Laptop trong mạng nhân viên | `portal.example.test A` | `10.20.30.15` | Route và TLS/AuthZ tới private ingress |
-| Laptop ở Internet, không VPN | Cùng tên, resolver public | `203.0.113.80` | Không nhận private record, edge hoạt động |
-| Laptop từ xa **có VPN** | Cùng tên qua DNS policy VPN | `10.20.30.15` | Split DNS suffix/route/firewall chính xác |
-| Guest Wi-Fi | Cùng tên qua resolver guest | `203.0.113.80` | Guest không lấy private answer |
-| VM cloud liên kết private zone | Cùng tên qua cloud resolver | `10.20.30.15` hoặc IP private được thiết kế | Zone link, quyền cloud, private connectivity |
-| Cloud VM **không** liên kết zone | Cùng tên qua resolver của VM | Public answer theo kiến trúc | Không rò record private do link sai |
-| Client IPv6 | `AAAA` + kiểm tra kết nối | Theo chính sách IPv6 đã thiết kế | Không bypass qua AAAA không kiểm soát |
-| Client bật DoH riêng | Cùng tên với resolver khác | Có thể nhận view khác | Chính sách DNS endpoint và authz vẫn an toàn |
-| Sau đổi record | A/AAAA, cả positive/negative query | Kết quả mới sau thời gian cache hợp lý | Không có stale cache và không gặp SERVFAIL |
-| Validating resolver | `A +dnssec` và log validation | Kết quả không bị coi bogus | Trust chain/override đúng mô hình |
+| Laptop on corporate LAN | `portal.example.test A` | `10.20.30.15` | Routing and TLS/AuthZ to private ingress |
+| Laptop on Internet, no VPN | Same name, public resolver | `203.0.113.80` | No private records exposed; public edge works |
+| Remote laptop **with VPN** | Same name via VPN DNS policy | `10.20.30.15` | Split DNS suffixes/routes/firewalls accurate |
+| Guest Wi-Fi | Same name via guest resolver | `203.0.113.80` | Guests cannot obtain private answer |
+| Cloud VM linked to private zone | Same name via cloud resolver | `10.20.30.15` or designed private IP | Zone link, cloud IAM, private connectivity |
+| Cloud VM **unlinked** from zone | Same name via VM resolver | Public answer per design | No private record leak via stray link |
+| IPv6 client | `AAAA` + connection test | Matches designed IPv6 policy | No unmanaged bypass over AAAA |
+| Client with custom DoH | Same name via alternate resolver | May see different view | DNS endpoint policies and app AuthZ remain intact |
+| After record edit | A/AAAA, positive & negative queries | Fresh answer after expected cache window | No stale cache or SERVFAIL |
+| Validating resolver | `A +dnssec` + validation logs | Not rejected as bogus | Trust chain/overrides match model |
 
-**Không dùng ping thành công** để suy kết luận rằng split DNS và chính sách truy cập đã đúng: một host có thể không trả ICMP nhưng HTTPS vẫn hoạt động, hoặc ngược lại. Cần kiểm thử **DNS answer, route, TCP/TLS và quyền ứng dụng** theo từng bước.
+**Never use successful ping** to claim split DNS and access policies are correct: a host may drop ICMP while HTTPS works, or vice versa. Test **DNS answers, routing, TCP/TLS, and app permissions** step by step.
 
-### 10.4. Cách phân biệt lỗi theo triệu chứng
+### 10.4. Troubleshooting by Symptom
 
-| Triệu chứng | Giả thuyết cần thử | Nguồn kiểm chứng |
+| Symptom | Hypothesis to Test | Verification Source |
 |---|---|---|
-| Mạng nội bộ nhận public IP | Resolver sai, view sai, forwarder chung, cache cũ | Client DNS settings, DNS query log, view match, TTL |
-| Internet nhận private IP | ACL public/private nhầm, cache/shared forwarder lộ | Truy vấn từ mạng ngoài, authoritative/recursive logs |
-| `NXDOMAIN` cho tên mới | Chưa có record trong view, negative cache, sai suffix | SOA/authority, zone data, cached negative response |
-| `SERVFAIL` chỉ với resolver xác thực | DNSSEC hoặc forwarding/delegation lỗi | Validation log, chain/trust, reachability |
-| Có private IP nhưng app timeout | VPN route/firewall/ACL/TLS hoặc origin không hoạt động | Route table, firewall logs, TCP/TLS/application logs |
-| Bật VPN xong vẫn thấy public | OS/browser DoH, cache, per-interface priority, NRPT/split DNS policy | Resolver selection và query path trên client |
-| A đúng nhưng app đi public | AAAA được ưu tiên hoặc ứng dụng có cache riêng | A/AAAA, IPv6 routing, client connection logs |
-| Chỉ cloud workload lỗi | Private zone link, resolver rule hoặc hybrid endpoint | Cloud DNS zone associations, forwarding và firewall |
+| Internal network receives public IP | Wrong resolver, wrong view, shared forwarder, stale cache | Client DNS settings, DNS query logs, view match, TTL |
+| Internet receives private IP | Swapped public/private ACLs, cache/shared forwarder leak | External network queries, authoritative/recursive logs |
+| `NXDOMAIN` for new name | Missing record in active view, negative cache, wrong suffix | SOA/authority, zone data, cached negative response |
+| `SERVFAIL` only on validating resolvers | Broken DNSSEC or forwarding/delegation | Validation logs, chain/trust, reachability |
+| Private IP returned yet app times out | VPN route/firewall/ACL/TLS or origin down | Route tables, firewall logs, TCP/TLS/app logs |
+| Connected to VPN yet still sees public IP | OS/browser DoH, cache, per-interface priority, NRPT/split DNS | Client resolver selection and query path |
+| A is right yet app goes public | AAAA preferred or app holds custom cache | A/AAAA, IPv6 routing, client connection logs |
+| Only cloud workloads fail | Private zone link, resolver rule, or hybrid endpoint | Cloud DNS zone associations, forwarding, and firewalls |
 
-## 11. Giám sát và vận hành
+## 11. Monitoring and Operations
 
-### 11.1. Telemetry tối thiểu
+### 11.1. Minimum Telemetry
 
-Các thông tin hữu ích cho DNS resolution (nếu giải pháp hỗ trợ) gồm:
+Useful resolution telemetry (where supported by your platform) includes:
 
-- Timestamp có timezone, DNS server/resolver instance và view/policy được chọn.
-- Tên zone hoặc **QNAME theo mức độ chi tiết phù hợp với quyền riêng tư**, QTYPE (A, AAAA, CNAME...), RCODE.
-- Source network/forwarder đã được xác minh; lưu ý resolver có thể không biết user cuối.
-- Thời gian phản hồi, timeout, SERVFAIL, NXDOMAIN/NODATA, cache hit/miss nếu có.
-- Zone version/serial, thay đổi record, người phê duyệt, private zone association và audit cấu hình.
-- Các sự kiện DNSSEC validation, forwarding error, health của VPN/private resolver/endpoint.
+- Timestamp with timezone, DNS server/resolver instance, and matched view/policy.
+- Zone name or **QNAME at privacy-appropriate granularity**, QTYPE (A, AAAA, CNAME...), RCODE.
+- Verified source network/forwarder; remember resolvers may not know the individual end user.
+- Response latency, timeouts, SERVFAIL, NXDOMAIN/NODATA, cache hit/miss where available.
+- Zone version/serial, record edits, approvers, private zone associations, and config audits.
+- DNSSEC validation events, forwarding errors, and health of VPN/private resolvers/endpoints.
 
-DNS query logs có thể chứa hostname nội bộ, thông tin nhân sự, nội dung dịch vụ và thậm chí dữ liệu nhạy cảm bị đưa nhầm vào subdomain. Áp **least privilege, giới hạn retention, lọc/redact và quy trình truy cập audit**.
+DNS query logs can expose internal hostnames, personnel details, service internals, and even sensitive data accidentally placed in subdomains. Enforce **least privilege, retention caps, filtering/redaction, and audited log access**.
 
-### 11.2. Cảnh báo và baseline
+### 11.2. Alerts and Baselines
 
-| Chỉ số | Dấu hiệu đáng điều tra |
+| Metric | Signals Worth Investigating |
 |---|---|
-| **Sai view** | External client nhận private answer hoặc internal nhận public ngoài chủ đích |
-| **Availability** | SERVFAIL, timeout và latency tăng tại private resolver |
-| **Validation** | DNSSEC bogus tăng đột ngột sau thay zone/forwarding |
-| **Routing** | On-prem ↔ cloud DNS endpoint bị ngắt hoặc VPN DNS rule không còn hiệu lực |
-| **Change drift** | Zone bị cập nhật ngoài pipeline, bản ghi internal/public không đúng thiết kế |
-| **Cache** | Số lượng client gặp đáp án cũ tăng sau migration |
-| **Security** | Query bất thường tới tên nội bộ, AXFR trái phép, open recursion exposure |
+| **Wrong view** | External clients getting private answers or internal clients getting unintended public ones |
+| **Availability** | Rising SERVFAIL, timeouts, and latency at private resolvers |
+| **Validation** | Sudden DNSSEC bogus spike after zone/forwarding changes |
+| **Routing** | On-prem ↔ cloud DNS endpoints dropping or VPN DNS rules failing |
+| **Change drift** | Zones modified outside pipelines; internal/public records out of spec |
+| **Caching** | Surge of clients still receiving stale answers post-migration |
+| **Security** | Unusual queries for internal names, unauthorized AXFR, open recursion exposure |
 
-Không đánh đồng **lượng query lớn** với tấn công DNS. Một đợt deploy, thay TTL, cache miss, ứng dụng lỗi retry hoặc user tăng theo giờ cao điểm đều có thể làm tăng QPS. Phân tích cùng logs của resolver, firewall, IDS/IPS và ứng dụng.
+Do not equate **high query volume** with a DNS attack. Deployments, TTL changes, cache misses, buggy app retries, or peak traffic can all spike QPS. Analyze alongside resolver, firewall, IDS/IPS, and application logs.
 
-## 12. Quy trình thiết kế và triển khai
+## 12. Design and Deployment Workflow
 
-### Bước 1 — Kiểm kê tên miền và owner
+### Step 1 — Inventory Domains and Owners
 
-Xác định domain/zone, record A/AAAA/CNAME/SRV/TXT cần giữ public hay private, hostname chỉ phục vụ quản trị, phụ thuộc certificate/TLS, nguồn cập nhật và người chịu trách nhiệm. Lập danh sách những tên **phải có cùng nội dung ở mọi view** để tránh drift.
+Map domains/zones, A/AAAA/CNAME/SRV/TXT records needing public vs. private views, admin-only hostnames, certificate/TLS dependencies, update sources, and responsible owners. List names that **must stay identical across all views** to prevent drift.
 
-### Bước 2 — Xác định ranh giới client và resolver
+### Step 2 — Define Client and Resolver Boundaries
 
-Phân loại nhân viên, VPN, nhà thầu, guest, cloud workload, container và đối tác; với mỗi nhóm, ghi rõ DNS server nào nhận query, server nhìn thấy địa chỉ nguồn nào, firewall/route nào bảo vệ kết nối và có proxy/forwarder trung gian không.
+Classify employees, VPN users, contractors, guests, cloud workloads, containers, and partners; for each group, document which DNS server receives queries, which source IP it sees, which firewalls/routes guard connectivity, and whether intermediate proxies/forwarders sit in path.
 
-### Bước 3 — Chọn mô hình zone/view
+### Step 3 — Choose Zone/View Model
 
-Quyết định authoritative DNS tách biệt hay nhiều views, private zone trong cloud, conditional forwarding hybrid và cơ chế cache. Chọn cách quản trị rõ quyền và dễ kiểm chứng; không coi “dùng một DNS server cho mọi người” là kiến trúc đơn giản hơn nếu tạo rủi ro trộn view.
+Decide between separate authoritative DNS vs. multiple views, cloud private zones, hybrid conditional forwarding, and caching strategies. Favor designs with clear ownership and clean verifiability; never treat "one DNS server for everyone" as simpler if it creates view-mixing risks.
 
-### Bước 4 — Bảo vệ control plane
+### Step 4 — Protect the Control Plane
 
-Giới hạn quyền cập nhật DNS, zone transfers, tài khoản cloud/IAM, secret/TSIG và cấu hình resolver. Tách quyền của đội ứng dụng khỏi quyền sửa zone public/private nhạy cảm khi cần. Sử dụng thay đổi có review, versioning, kiểm tra record diff và kế hoạch rollback.
+Restrict DNS update permissions, zone transfers, cloud/IAM accounts, secrets/TSIGs, and resolver configs. Separate app team permissions from sensitive public/private zone edit rights where needed. Enforce reviewed changes, versioning, record diffs, and rollback plans.
 
-### Bước 5 — Kiểm thử theo ma trận nhiều điểm nhìn
+### Step 5 — Test Across Multi-Vantage Matrix
 
-Thử từ internal, public, guest, VPN, cloud và client có IPv6/DoH trong phạm vi được phép. Kiểm tra cả DNSSEC validation, positive/negative caching, CNAME chain, TLS hostname, routing và app authorization. Nhìn một câu trả lời `dig` trên máy quản trị là chưa đủ.
+Test from internal, public, guest, VPN, cloud, and IPv6/DoH clients within authorized bounds. Verify DNSSEC validation, positive/negative caching, CNAME chains, TLS hostnames, routing, and app authorization. Checking one `dig` output on an admin laptop is never enough.
 
-### Bước 6 — Triển khai từng phần và theo dõi
+### Step 6 — Phased Rollout and Monitoring
 
-Giảm TTL trước migration nếu cần và đủ sớm; triển khai private resolver/zone association và mạng trước, sau đó chuyển client theo nhóm. Theo dõi NXDOMAIN/SERVFAIL, tỷ lệ chọn view đúng, lỗi ứng dụng, timeout, DNS query load và TLS. Không xóa bản ghi dự phòng trước khi biết vòng đời cache của các client.
+Lower TTLs ahead of migrations if needed and early enough; deploy private resolvers/zone associations and networking first, then migrate client groups incrementally. Monitor NXDOMAIN/SERVFAIL, view selection accuracy, app errors, timeouts, DNS load, and TLS. Never delete fallback records until client cache lifecycles have cleared.
 
-### Bước 7 — Duy trì và diễn tập sự cố
+### Step 7 — Maintain and Drill Incidents
 
-Kiểm tra định kỳ quyền DNS, public record diff, health resolver, mất kết nối hybrid, thay VPN, đổi certificate, bổ sung cloud VPC/VNet/tenant và phân phối IPv6. Chuẩn bị quy trình phục hồi zone data/forwarder và kế hoạch chuyển lại đường cũ có đánh giá an toàn.
+Periodically audit DNS permissions, public record diffs, resolver health, hybrid outages, VPN changes, certificate rotations, new cloud VPCs/VNets/tenants, and IPv6 distribution. Maintain zone-data/forwarder recovery runbooks and security-reviewed reversion plans.
 
-## 13. Bài tập tình huống: cổng ứng dụng của công ty
+## 13. Case Study Exercise: Corporate Application Portal
 
-**Bối cảnh:** Doanh nghiệp dùng `portal.example.test` để phục vụ khách hàng Internet và nhân viên nội bộ. Public DNS trả `203.0.113.80` tới WAF, private DNS trả `10.20.30.15` tới ingress trong VPC. Văn phòng dùng DNS on-prem, nhân viên từ xa dùng VPN, VM trong VPC sử dụng cloud private zone. Một nhóm khách dùng guest Wi-Fi; một số nhân viên bật DoH riêng trong browser.
+**Context:** An enterprise serves `portal.example.test` to Internet customers and internal staff. Public DNS returns `203.0.113.80` to a WAF; private DNS returns `10.20.30.15` to a VPC ingress. Offices use on-prem DNS, remote staff use VPN, and VPC VMs use cloud private zones. Guests use guest Wi-Fi; some employees enabled independent DoH in their browsers.
 
-Sau đợt triển khai, đội vận hành nhận báo cáo:
+After rollout, operations receives five reports:
 
-1. Nhân viên trong văn phòng nhận public IP dù DNS trên client nhìn có vẻ đúng.
-2. Nhân viên bật VPN nhưng browser vẫn truy cập đường WAF công khai.
-3. VM ở VPC mới nhận `NXDOMAIN`.
-4. Thi thoảng dịch vụ báo `SERVFAIL` chỉ ở validating resolver.
-5. Nhóm khách guest nhận được private IP sau khi DNS server thay đổi.
+1. Office employees receive the public IP even though client DNS settings look right.
+2. Employees connect to VPN, yet browsers still hit the public WAF path.
+3. VMs in a newly created VPC get `NXDOMAIN`.
+4. Services occasionally report `SERVFAIL` only on validating resolvers.
+5. Guest Wi-Fi devices received the private IP after a DNS server change.
 
-Hãy phân tích:
+Analyze:
 
-- Những thành phần nào có thể chọn sai view hoặc cache sai record?
-- Tại sao có private IP không đồng nghĩa guest có quyền truy cập ứng dụng?
-- Làm thế nào kiểm tra VPC association, conditional forwarding, DNSSEC và A/AAAA mà không sửa production?
-- Những kiểm thử âm/dương nào cần thiết trước khi đổi cấu hình?
-- Nếu phải rollback, cần chú ý cache và độ trễ lan truyền thay đổi như thế nào?
+- Which components could be picking the wrong view or caching bad records?
+- Why does possessing the private IP not give guests permission to access the application?
+- How do you verify VPC associations, conditional forwarding, DNSSEC, and A/AAAA without editing production?
+- Which positive and negative tests should run before config changes?
+- If rolling back, how must caches and propagation delays be handled?
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- **Văn phòng:** xem resolver/forwarder upstream, IP nguồn mà authoritative thấy, thứ tự match view, cache và TTL. Một forwarder chung có thể làm cả nhóm được xếp cùng view.
-- **VPN + DoH:** browser có thể dùng resolver riêng; so sánh DNS path của OS và browser, kiểm tra route/firewall/tính hợp lệ của split DNS policy. Không khuyến nghị chỉ tắt bảo vệ DNS mà bỏ qua thiết kế endpoint.
-- **VPC mới:** kiểm tra zone association, resolver precedence, private endpoint/forwarding và IAM; record tồn tại ở VPC cũ không có nghĩa tự visible tại VPC mới.
-- **SERVFAIL:** xác minh chuỗi DNSSEC, trust/validation ở resolver, nội dung private view và chính sách forwarder; không vội vô hiệu hóa toàn bộ DNSSEC.
-- **Guest nhận private IP:** kiểm tra sai ACL, recursion/forwarding hoặc cache contamination; chặn rò đáp án. Độc lập với đó, private ingress vẫn cần firewall/identity/AuthZ chặn truy cập trái phép.
-- **Rollback:** lưu zone/config diff, cấu hình resolver và TTL trước-sau, theo dõi negative caching, chuẩn bị trả về đường cũ nhưng không mở allow-all hoặc cho client guest dùng nội bộ.
+- **Office:** inspect upstream resolvers/forwarders, the source IP seen by authoritative DNS, view match ordering, caches, and TTLs. A shared forwarder can map the entire office to one view.
+- **VPN + DoH:** browsers may use separate resolvers; compare OS vs. browser DNS paths and inspect routes/firewalls/split-DNS validity. Do not recommend simply disabling DNS security at the expense of endpoint architecture.
+- **New VPC:** inspect zone association, resolver precedence, private endpoints/forwarding, and IAM; a record visible in an old VPC is not automatically visible in a new VPC.
+- **SERVFAIL:** inspect DNSSEC chains, resolver trust/validation, private view contents, and forwarder policies; never blindly disable DNSSEC globally.
+- **Guests getting private IP:** check flawed ACLs, recursion/forwarding, or cache contamination; stop the leak. Independently, private ingress still needs firewalls/identity/AuthZ blocking unauthorized access.
+- **Rollback:** preserve zone/config diffs, before/after resolver configs and TTLs, account for negative caching, and revert cleanly without opening allow-all rules or letting guests into internal zones.
 
-## 14. Checklist review split-horizon DNS
+## 14. Split-Horizon DNS Review Checklist
 
-- [ ] Đã phân biệt DNS view, VPN split tunnel, public/private zones và các quyền truy cập mạng.
-- [ ] Có danh sách record phải khác/giống giữa internal và external, với owner rõ ràng.
-- [ ] Biết DNS server nào nhận query và địa chỉ nguồn nào được dùng để chọn view.
-- [ ] Internal DNS không cho phép nguồn ngoài chính sách lấy record private; public authoritative không trở thành open resolver.
-- [ ] Quyền zone transfer, update, IAM/RBAC, secret và DNS policy đã được giới hạn.
-- [ ] Conditional forwarding, VPC/VNet links và đường hybrid/VPN đã được kiểm tra theo từng nhóm client.
-- [ ] Đảm bảo cache hoặc resolver policy không trộn đáp án private/public giữa các góc nhìn.
-- [ ] Đã kiểm thử DNSSEC validation theo cả private/public view; không tắt validation toàn hệ thống làm biện pháp mặc định.
-- [ ] Xét TTL, negative caching, client/browser caches và kế hoạch cutover/rollback.
-- [ ] Đã kiểm tra A, AAAA, CNAME chain và đường IPv6/VPN tương ứng.
-- [ ] Có chính sách cho client sử dụng DoH/DoT, DNS của browser/app hoặc nhiều interface.
-- [ ] Kiểm thử từ mạng nội bộ, Internet, guest, VPN, cloud, container và tenant khác nếu liên quan.
-- [ ] Có network firewall/segmentation, TLS và application authorization độc lập với DNS answer.
-- [ ] Log/audit có timezone, resolver/view/RCODE và thay đổi cấu hình; bảo vệ quyền riêng tư dữ liệu truy vấn.
-- [ ] Có giám sát SERVFAIL/NXDOMAIN, resolver health, DNSSEC, zone drift và sự cố hybrid.
-- [ ] Thay đổi có owner, phê duyệt, kiểm thử, rollback và lịch rà soát khi topology thay đổi.
+- [ ] Distinguished DNS views, VPN split tunneling, public/private zones, and network access permissions.
+- [ ] Documented which records must differ vs. match between internal and external views with clear owners.
+- [ ] Mapped which DNS servers receive queries and which source IP determines view selection.
+- [ ] Internal DNS denies private records to out-of-policy sources; public authoritatives never serve open recursion.
+- [ ] Restricted zone transfers, updates, IAM/RBAC, secrets, and DNS policies.
+- [ ] Verified conditional forwarding, VPC/VNet links, and hybrid/VPN paths for every client group.
+- [ ] Confirmed caches and resolver policies cannot mix private and public answers across views.
+- [ ] Tested DNSSEC validation across both private and public views; never disable validation system-wide by default.
+- [ ] Accounted for TTLs, negative caching, client/browser caches, and cutover/rollback plans.
+- [ ] Audited A, AAAA, CNAME chains, and matching IPv6/VPN paths.
+- [ ] Established policies for DoH/DoT clients, browser/app resolvers, and multi-homed hosts.
+- [ ] Tested from internal LAN, Internet, guest, VPN, cloud, containers, and other tenants where relevant.
+- [ ] Enforced network firewalls/segmentation, TLS, and application authorization independent of DNS answers.
+- [ ] Configured logs/audits with timezones, resolver/view/RCODE, and config changes while protecting query privacy.
+- [ ] Monitored SERVFAIL/NXDOMAIN, resolver health, DNSSEC, zone drift, and hybrid outages.
+- [ ] Ensured changes have owners, approvals, tests, rollbacks, and periodic reviews on topology shifts.
 
-**Ghi nhớ:** **Split-horizon DNS là khả năng cung cấp câu trả lời DNS theo góc nhìn được thiết kế, không phải cơ chế xác thực hay ẩn dịch vụ đủ để thay thế kiểm soát truy cập**. Triển khai đúng đòi hỏi hiểu *ai đang hỏi, resolver nào thật sự nhận query, view nào được chọn, cache và DNSSEC hoạt động ra sao*, sau đó bảo vệ đường mạng và ứng dụng bằng các lớp phòng vệ độc lập.
+**Key takeaway:** **Split-horizon DNS provides context-aware DNS answers; it is neither an authentication mechanism nor service hiding strong enough to replace access control.** Proper deployment demands understanding *who queries, which resolver actually receives the query, which view matches, and how caches and DNSSEC behave*, followed by protecting network paths and applications with independent defensive layers.

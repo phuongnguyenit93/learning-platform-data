@@ -1,59 +1,59 @@
-# Thuật toán ngoài danh sách, loại khóa sai và chữ ký sai
+# Disallowed Algorithms, Wrong Key Types, and Invalid Signatures
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing Objective
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, việc xác minh chữ ký chỉ an toàn khi verifier kiểm soát được cả thuật toán lẫn khóa được dùng. Một JWT có thể được tạo đúng định dạng nhưng vẫn phải bị từ chối nếu:
+In the **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)** module, signature verification is only secure when the verifier controls both the algorithm and the key used. A JWT may be syntactically well-formed yet must still be rejected if:
 
-- Header yêu cầu thuật toán không nằm trong allowlist.
-- Thuật toán không tương thích với loại khóa hoặc tham số khóa.
-- Khóa không thuộc issuer hoặc trust domain đã cấu hình.
-- Chữ ký/MAC không hợp lệ, bị thay đổi hoặc không được tạo bởi khóa tương ứng.
-- Token dùng cấu trúc hoặc chế độ JOSE mà profile không hỗ trợ.
+- The header requests an algorithm outside the allowlist.
+- The algorithm is incompatible with the key type or key parameters.
+- The key does not belong to the configured issuer or trust domain.
+- The signature/MAC is invalid, modified, or not created by the corresponding key.
+- The token uses a JOSE structure or mode not supported by the profile.
 
-Bài này tập trung vào cách thiết kế kiểm thử bảo mật cho ba nhóm điều kiện: **thuật toán ngoài danh sách, loại khóa sai và chữ ký sai**. Mục tiêu là chứng minh verifier từ chối an toàn, không tự hạ cấp thuật toán, không chọn nhầm khóa và không chấp nhận token chỉ vì cấu trúc của nó hợp lệ.
+This lesson focuses on designing security tests for three condition groups: **disallowed algorithms, wrong key types, and invalid signatures**. The goal is to prove that the verifier fails closed safely, does not silently downgrade algorithms, does not pick the wrong key, and does not accept a token merely because its structure is valid.
 
-Các ví dụ chủ yếu dùng JWS ký JWT. Với JWT dạng JWE hoặc Nested JWT, cần kiểm thử thêm thuật toán quản lý khóa, thuật toán mã hóa nội dung, authentication tag và chữ ký bên trong theo profile tương ứng.
+Examples primarily use JWS-signed JWTs. For JWE or Nested JWT formats, also test key management algorithms, content encryption algorithms, authentication tags, and inner signatures according to the respective profile.
 
-## 2. Những điều kiện phải đúng trước khi chấp nhận JWT
+## 2. Conditions That Must Hold Before Accepting a JWT
 
-Một verifier nên dựa trên policy được cấu hình độc lập với token. Tối thiểu cần ràng buộc:
+A verifier should rely on a policy configured independently of the token. At minimum, it must bind:
 
-1. Issuer được phép.
-2. Token type và định dạng được hỗ trợ.
-3. Thuật toán được phép cho issuer, token type và mục đích sử dụng.
-4. Nguồn khóa được tin cậy và gắn với issuer.
-5. Loại khóa và tham số khóa tương thích với thuật toán.
-6. Khóa có mục đích xác minh phù hợp.
-7. Chữ ký/MAC được xác minh thành công trên đúng JWS Signing Input.
-8. Claims như `iss`, `aud`, `exp`, `nbf` và các claim bắt buộc đáp ứng profile.
+1. Permitted issuer.
+2. Supported token type and format.
+3. Algorithm permitted for the issuer, token type, and intended usage.
+4. Trusted key source bound to the issuer.
+5. Key type and key parameters compatible with the algorithm.
+6. Key having an appropriate verification purpose.
+7. Signature/MAC verified successfully over the exact JWS Signing Input.
+8. Claims such as `iss`, `aud`, `exp`, `nbf`, and required claims satisfying the profile.
 
-Header của JWT là dữ liệu do người gửi cung cấp. Trường `alg` có thể được đọc để biết token đang khai báo thuật toán nào, nhưng không được để nó tự quyết định verifier sẽ dùng thuật toán gì. Verifier phải đối chiếu nó với allowlist đã cấu hình.
+The JWT header is sender-supplied data. The `alg` field may be read to see which algorithm the token declares, but it must never independently dictate which algorithm the verifier uses. The verifier must check it against a configured allowlist.
 
 ```mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Parse có giới hạn"]
-    B --> C["Lấy policy từ trust configuration"]
-    C --> D{"alg nằm trong allowlist?"}
-    D -->|Không| X["Từ chối"]
-    D -->|Có| E["Chọn khóa từ nguồn tin cậy"]
-    E --> F{"kty và tham số khóa phù hợp?"}
-    F -->|Không| X
-    F -->|Có| G["Xác minh chữ ký/MAC"]
-    G --> H{"Chữ ký hợp lệ?"}
-    H -->|Không| X
-    H -->|Có| I["Kiểm tra issuer, audience, thời hạn và claims"]
-    I --> J{"Profile hợp lệ?"}
-    J -->|Không| X
-    J -->|Có| K["Chấp nhận theo authorization policy"]
+    A["Receive JWT"] --> B["Bounded parse"]
+    B --> C["Load policy from trust configuration"]
+    C --> D{"Is alg in allowlist?"}
+    D -->|No| X["Reject"]
+    D -->|Yes| E["Select key from trusted source"]
+    E --> F{"kty and key params compatible?"}
+    F -->|No| X
+    F -->|Yes| G["Verify signature/MAC"]
+    G --> H{"Signature valid?"}
+    H -->|No| X
+    H -->|Yes| I["Validate issuer, audience, lifetime, and claims"]
+    I --> J{"Profile valid?"}
+    J -->|No| X
+    J -->|Yes| K["Accept per authorization policy"]
 ```
 
-Không được dùng việc chữ ký hợp lệ để bỏ qua kiểm tra issuer, audience hoặc thời hạn. Chữ ký chỉ là một điều kiện trong toàn bộ quy trình xác minh.
+Never let a valid signature bypass issuer, audience, or expiration checks. The signature is only one condition in the overall verification pipeline.
 
-## 3. Algorithm allowlist
+## 3. Algorithm Allowlist
 
-**Algorithm allowlist** là danh sách thuật toán verifier chấp nhận trong một ngữ cảnh cụ thể. Allowlist cần được cấu hình theo issuer, loại token và mục đích sử dụng; không nên có một danh sách rộng dùng chung cho mọi nguồn.
+An **algorithm allowlist** is the list of algorithms a verifier accepts in a specific context. The allowlist should be configured per issuer, token type, and usage; avoid a single broad list shared across all sources.
 
-Ví dụ policy logic:
+Example policy logic:
 
 ```yaml
 issuerPolicies:
@@ -66,18 +66,18 @@ issuerPolicies:
     minimumRsaModulusBits: 2048
 ```
 
-Đây là cấu hình minh họa. Thuật toán thực tế phải phù hợp với khả năng của issuer, verifier, chuẩn giao thức và chính sách mật mã của tổ chức.
+This is an illustrative configuration. Actual algorithms must align with issuer capabilities, verifier support, protocol standards, and organizational cryptographic policies.
 
-### 3.1. Allowlist phải độc lập với JWT Header
+### 3.1. The Allowlist Must Be Independent of the JWT Header
 
-Một thiết kế không an toàn là:
+An unsafe design is:
 
 ```text
 algorithm = token.header.alg
 verify(token, key, algorithm)
 ```
 
-Đoạn mã giả trên cho phép token chọn thuật toán. Một verifier an toàn cần:
+This pseudocode lets the token choose the algorithm. A safe verifier needs:
 
 ```text
 policy = trustedIssuerPolicy(expectedIssuer)
@@ -86,230 +86,230 @@ require selectedKey is eligible under policy and algorithm
 verify(token, selectedKey, policy-approved algorithm)
 ```
 
-Thư viện JOSE nên được cấu hình bằng allowlist rõ ràng hoặc API xác minh có tham số thuật toán được ứng dụng kiểm soát. Không dựa vào mặc định thư viện nếu chưa xác nhận mặc định đó phù hợp với profile.
+JOSE libraries should be configured with an explicit allowlist or a verification API whose algorithm parameter is controlled by the application. Never rely on library defaults without confirming they match the profile.
 
-### 3.2. Không tự động fallback
+### 3.2. No Automatic Fallback
 
-Nếu chữ ký không xác minh được bằng thuật toán được cấu hình, verifier không được thử lần lượt mọi thuật toán hoặc loại khóa khác cho tới khi có một cách xác minh thành công.
+If a signature fails verification with the configured algorithm, the verifier must never cycle through other algorithms or key types until one succeeds.
 
-Ví dụ, không được:
+For example, never:
 
-- Thử RS256 thất bại rồi tự chuyển sang HS256.
-- Thử khóa RSA rồi thử cùng bytes dưới dạng HMAC secret.
-- Khi `alg` không được phép, chọn thuật toán khác dựa trên loại khóa đang có.
-- Khi khóa không tương thích, bỏ qua kiểm tra `kty` để tiếp tục.
+- Try RS256, fail, and automatically switch to HS256.
+- Try an RSA key and then try the same bytes as an HMAC secret.
+- When `alg` is disallowed, pick another algorithm based on the available key type.
+- When a key is incompatible, skip the `kty` check to proceed.
 
-Fallback làm mờ ranh giới policy và có thể mở lại các lớp tấn công algorithm confusion.
+Fallbacks blur policy boundaries and can reopen classes of algorithm confusion attacks.
 
-## 4. Các nhóm thuật toán và loại khóa tương ứng
+## 4. Algorithm Families and Corresponding Key Types
 
-Bảng sau mô tả các nhóm thường gặp trong JWS. Đây là hướng dẫn tương thích tổng quát; profile cần quy định chính xác thuật toán, tham số và độ dài khóa được chấp nhận.
+The following table describes common JWS groups. This is general compatibility guidance; the profile must specify exact accepted algorithms, parameters, and key lengths.
 
-| Nhóm thuật toán | Ví dụ `alg` | Loại khóa phù hợp | Kiểm tra quan trọng |
+| Algorithm Group | Example `alg` | Compatible Key Type | Critical Checks |
 | --- | --- | --- | --- |
-| RSA signature | RS256, RS384, RS512 | JWK `kty: RSA` | Modulus đủ mạnh, public exponent hợp lệ, chỉ dùng public key để verify |
-| RSA-PSS signature | PS256, PS384, PS512 | JWK `kty: RSA` | Kiểm tra đúng hash, MGF1 và salt length theo JOSE |
-| ECDSA signature | ES256, ES384, ES512 | JWK `kty: EC` | Curve phải đúng với thuật toán, điểm EC hợp lệ |
-| EdDSA | EdDSA | JWK `kty: OKP` với curve được profile hỗ trợ | Đúng curve/algorithm và public key format |
-| HMAC signature | HS256, HS384, HS512 | JWK `kty: oct` hoặc secret đối xứng được quản lý an toàn | Secret đủ entropy/độ dài, không dùng public key bytes làm secret |
+| RSA signature | RS256, RS384, RS512 | JWK `kty: RSA` | Sufficient modulus, valid public exponent, verify with public key only |
+| RSA-PSS signature | PS256, PS384, PS512 | JWK `kty: RSA` | Exact hash, MGF1, and salt length per JOSE |
+| ECDSA signature | ES256, ES384, ES512 | JWK `kty: EC` | Curve must match algorithm, valid EC point |
+| EdDSA | EdDSA | JWK `kty: OKP` with profile-supported curve | Exact curve/algorithm and public key format |
+| HMAC signature | HS256, HS384, HS512 | JWK `kty: oct` or securely managed symmetric secret | Sufficient secret entropy/length, never use public key bytes as secret |
 
-Một số ràng buộc thường dùng:
+Common constraints:
 
-- RS256 và PS256 sử dụng RSA với kích thước modulus tối thiểu theo profile; RFC 7518 yêu cầu tối thiểu 2048 bit cho các thuật toán RSA tương ứng.
-- ES256 yêu cầu curve P-256; ES384 yêu cầu P-384; ES512 yêu cầu P-521.
-- EdDSA cần đúng loại khóa và curve được thư viện/profile hỗ trợ, ví dụ Ed25519 hoặc Ed448 theo cấu hình.
-- HS256 cần secret có ít nhất 256 bit entropy/độ dài khóa theo yêu cầu thuật toán; các biến thể HS384/HS512 cần mức tương ứng.
-- Không coi `kty` là đủ: phải kiểm tra thêm curve, modulus, exponent, key operations và policy.
+- RS256 and PS256 use RSA with minimum modulus size per profile; RFC 7518 requires at least 2048 bits for the corresponding RSA algorithms.
+- ES256 requires curve P-256; ES384 requires P-384; ES512 requires P-521.
+- EdDSA requires the exact key type and curve supported by the library/profile, such as Ed25519 or Ed448 as configured.
+- HS256 requires a secret with at least 256 bits of entropy/key length per algorithm requirements; HS384/HS512 require corresponding sizes.
+- Do not treat `kty` as sufficient: also validate curve, modulus, exponent, key operations, and policy.
 
-Không nên chấp nhận khóa chỉ vì thư viện có thể parse được nó. Khả năng parse không chứng minh khóa phù hợp hoặc được phép sử dụng.
+Do not accept a key merely because the library can parse it. Parseability does not prove the key is suitable or permitted for use.
 
-## 5. JWK metadata và điều kiện chọn khóa
+## 5. JWK Metadata and Key Selection Conditions
 
-Khi khóa đến từ JWKS, verifier cần kiểm tra các thuộc tính liên quan:
+When keys come from a JWKS, the verifier must check relevant attributes:
 
-| JWK parameter | Ý nghĩa kiểm thử |
+| JWK Parameter | Testing Significance |
 | --- | --- |
-| `kty` | Loại khóa phải tương thích với thuật toán |
-| `kid` | Định danh khóa; nếu profile yêu cầu thì phải khớp chính xác |
-| `alg` | Nếu có, phải tương thích với thuật toán được policy cho phép |
-| `use` | Nếu có, phải cho phép mục đích chữ ký, thường là `sig` |
-| `key_ops` | Nếu có, phải cho phép thao tác `verify` |
-| `crv` | Với EC/OKP, curve phải nằm trong danh sách cho phép |
-| `n`, `e` | Với RSA, modulus và exponent phải hợp lệ và đạt yêu cầu |
-| `x`, `y` | Với EC, tọa độ phải tạo thành điểm hợp lệ trên curve được chỉ định |
-| `d` | Private key material; không được xuất hiện trong JWKS công khai dùng xác minh |
+| `kty` | Key type must be compatible with the algorithm |
+| `kid` | Key identifier; if required by profile, must match exactly |
+| `alg` | If present, must be compatible with policy-permitted algorithms |
+| `use` | If present, must allow signature usage, typically `sig` |
+| `key_ops` | If present, must allow the `verify` operation |
+| `crv` | For EC/OKP, curve must be in the allowed list |
+| `n`, `e` | For RSA, modulus and exponent must be valid and meet requirements |
+| `x`, `y` | For EC, coordinates must form a valid point on the specified curve |
+| `d` | Private key material; must never appear in public JWKS used for verification |
 
-`alg`, `use` và `key_ops` là các thuộc tính có thể tùy chọn theo JWK. Nếu hiện diện, chúng phải tương thích với policy. Nếu vắng mặt, verifier vẫn phải áp dụng policy độc lập; không được mặc nhiên coi khóa phù hợp với mọi thuật toán.
+`alg`, `use`, and `key_ops` are optional attributes in a JWK. If present, they must align with policy. If absent, the verifier must still enforce policy independently; never assume a key is valid for every algorithm.
 
-### 5.1. Chọn đúng một khóa
+### 5.1. Selecting Exactly One Key
 
-Nếu profile dùng `kid`, verifier tìm khóa trong JWKS thuộc issuer đã tin cậy. Kết quả cần được kiểm tra:
+If the profile uses `kid`, the verifier looks up the key in the JWKS belonging to the trusted issuer. Results must be checked:
 
-- Không tìm thấy khóa: từ chối hoặc refresh JWKS từ nguồn đã cấu hình theo chính sách.
-- Tìm thấy đúng một khóa đủ điều kiện: có thể tiếp tục xác minh.
-- Nhiều khóa cùng khớp và không thể phân biệt theo profile: từ chối trường hợp mơ hồ.
-- Khóa có `kid` đúng nhưng `kty`, `alg`, `use`, `key_ops` hoặc curve sai: từ chối khóa đó.
+- Key not found: reject or refresh JWKS from the configured source per policy.
+- Exactly one eligible key found: may proceed to verification.
+- Multiple keys match and cannot be distinguished per profile: reject the ambiguous case.
+- Key has matching `kid` but wrong `kty`, `alg`, `use`, `key_ops`, or curve: reject that key.
 
-Không được chọn khóa chỉ vì `kid` khớp. `kid` là định danh, không phải bằng chứng về loại khóa, mục đích hoặc quyền ký.
+Never select a key solely because `kid` matches. `kid` is an identifier, not proof of key type, purpose, or signing authority.
 
-### 5.2. Không trộn khóa giữa các issuer
+### 5.2. Never Mix Keys Across Issuers
 
-Cache và key selection phải được namespace theo issuer/trust domain. Hai issuer có thể dùng cùng chuỗi `kid`; không để khóa của issuer A được dùng để xác minh token của issuer B.
+Caches and key selection must be namespaced by issuer/trust domain. Two issuers might reuse the same `kid` string; never allow issuer A's key to verify issuer B's token.
 
-Nếu chữ ký xác minh thành công bằng khóa của issuer khác nhưng `iss` trong token khai báo issuer hiện tại, token vẫn phải bị từ chối vì quan hệ issuer-key không hợp lệ.
+If a signature verifies successfully under another issuer's key while `iss` in the token declares the current issuer, the token must still be rejected because the issuer-key relationship is invalid.
 
-## 6. Algorithm confusion cần được kiểm thử
+## 6. Algorithm Confusion Cases to Test
 
-Algorithm confusion xảy ra khi verifier diễn giải thuật toán do token khai báo theo cách khác với policy hoặc dùng cùng material khóa trong một vai trò không phù hợp.
+Algorithm confusion occurs when a verifier interprets the algorithm declared by a token differently from policy, or uses the same key material in an improper role.
 
-### 6.1. `none` hoặc unsecured JWT
+### 6.1. `none` or Unsecured JWT
 
-Với JWS, `alg: none` biểu thị unsecured JWS không có chữ ký. Profile xác thực access token thông thường phải từ chối token này.
+In JWS, `alg: none` indicates an unsecured JWS without a signature. Standard access-token authentication profiles must reject this token.
 
-Test cần xác nhận:
+Tests must confirm:
 
-- `alg: none` bị từ chối.
-- Token không có signature segment không được chấp nhận như token đã ký.
-- Verifier không chuyển sang chế độ unsecured vì thiếu khóa hoặc lỗi tải JWKS.
-- Chỉ một profile riêng, được thiết kế rõ cho dữ liệu không cần xác thực mật mã, mới có thể xem xét unsecured JWT; không tái sử dụng cho access token.
+- `alg: none` is rejected.
+- Tokens without a signature segment are not accepted as signed tokens.
+- The verifier does not drop into unsecured mode on missing keys or JWKS fetch errors.
+- Only a dedicated profile explicitly designed for data not needing cryptographic authentication can consider unsecured JWTs; never reuse it for access tokens.
 
-### 6.2. Nhầm lẫn RSA và HMAC
+### 6.2. RSA and HMAC Confusion
 
-Một lỗi cổ điển là verifier vốn dự kiến dùng RSA public key để xác minh RS256 nhưng lại cho phép token yêu cầu HS256 và sử dụng bytes của public key như HMAC secret.
+A classic vulnerability occurs when a verifier expecting an RSA public key to verify RS256 allows a token to request HS256 and uses the public key bytes as an HMAC secret.
 
-Kẻ tấn công có thể biết public key nên có thể tạo HMAC hợp lệ nếu verifier mắc lỗi này.
+Since attackers can know the public key, they can forge valid HMACs if the verifier has this flaw.
 
-Kiểm thử cần chứng minh:
+Tests must prove:
 
-- Policy issuer chỉ cho phép RS256 thì token HS256 bị từ chối trước khi xác minh.
-- RSA public key không bao giờ được chuyển thành HMAC secret.
-- Key type RSA không được chấp nhận cho HS256.
-- HMAC secret không được dùng như RSA/EC/OKP public key.
-- Không có fallback giữa thuật toán đối xứng và bất đối xứng.
+- When issuer policy allows only RS256, HS256 tokens are rejected before verification.
+- An RSA public key is never converted into an HMAC secret.
+- RSA key types are never accepted for HS256.
+- HMAC secrets are never used as RSA/EC/OKP public keys.
+- No fallback exists between symmetric and asymmetric algorithms.
 
-### 6.3. Thuật toán cùng họ nhưng không được phép
+### 6.3. Disallowed Algorithms in the Same Family
 
-Nếu policy chỉ cho phép RS256, token dùng RS384 hoặc PS256 vẫn phải bị từ chối dù thư viện và khóa có thể hỗ trợ chúng. Tương tự, cho phép ES256 không có nghĩa tự động cho phép ES384 hoặc EdDSA.
+If policy permits only RS256, tokens using RS384 or PS256 must still be rejected even if the library and key support them. Likewise, permitting ES256 does not automatically permit ES384 or EdDSA.
 
-Allowlist là danh sách chính xác, không phải chỉ kiểm tra một prefix hoặc nhóm thuật toán rộng.
+An allowlist is an exact list, not a prefix match or broad algorithm family check.
 
-### 6.4. Header parameter gây thay đổi cách xác minh
+### 6.4. Header Parameters That Alter Verification
 
-Kiểm thử thêm các header:
+Also test headers:
 
-- `crit` chứa extension mà verifier không hỗ trợ: từ chối.
-- `b64` hoặc detached payload mode không được profile hỗ trợ: từ chối.
-- Header trùng tên hoặc cấu trúc JSON mơ hồ: xử lý theo parser/profile nghiêm ngặt; không để hai thành phần hiểu khác nhau.
-- `jwk`, `jku`, `x5u` hoặc `x5c` không được profile tin cậy: không dùng làm nguồn khóa thay thế.
+- `crit` containing extensions unsupported by the verifier: reject.
+- `b64` or detached payload modes unsupported by the profile: reject.
+- Duplicate header names or ambiguous JSON structures: handle per strict parser/profile; prevent components from differing.
+- Untrusted `jwk`, `jku`, `x5u`, or `x5c` per profile: never use as alternate key sources.
 
-Verifier phải từ chối critical parameter không hiểu thay vì âm thầm bỏ qua.
+The verifier must reject unknown critical parameters rather than silently ignoring them.
 
-## 7. Kiểm thử loại khóa sai
+## 7. Testing Wrong Key Types
 
-Mục tiêu là chứng minh verifier chỉ chọn khóa đúng loại, đúng tham số và đúng mục đích.
+The objective is to prove the verifier only selects keys of the right type, right parameters, and right purpose.
 
-### 7.1. Sai `kty`
+### 7.1. Wrong `kty`
 
-Với policy RS256/RSA, thử đưa vào:
+With an RS256/RSA policy, test supplying:
 
 - JWK `kty: EC`.
 - JWK `kty: OKP`.
 - JWK `kty: oct`.
-- JWK không có `kty`.
-- JWK có `kty` không được hỗ trợ.
+- JWK missing `kty`.
+- JWK with an unsupported `kty`.
 
-Kết quả mong đợi: không khóa nào được chọn và token bị từ chối. Không cố ép chuyển đổi khóa giữa các loại.
+Expected result: no key is selected and the token is rejected. Never attempt to coerce keys across types.
 
-### 7.2. Sai curve
+### 7.2. Wrong Curve
 
-Với ES256, thử các trường hợp:
+With ES256, test these cases:
 
-- EC key dùng P-384 hoặc P-521.
-- EC key dùng curve không nằm trong profile.
-- `crv` không khớp với kích thước/định dạng tọa độ.
-- Tọa độ điểm EC không hợp lệ hoặc không nằm trên curve.
+- EC key using P-384 or P-521.
+- EC key using a curve outside the profile.
+- `crv` mismatching coordinate size/format.
+- Invalid EC point coordinates or points not on the curve.
 
-Kết quả mong đợi: từ chối khóa trước khi xác minh chữ ký. Không suy ra curve chỉ từ kích thước bytes hoặc `kid`.
+Expected result: reject the key before signature verification. Never infer the curve solely from byte lengths or `kid`.
 
-### 7.3. RSA key không đạt yêu cầu
+### 7.3. Non-Compliant RSA Keys
 
-Thử:
+Test:
 
-- Modulus nhỏ hơn minimum key size.
-- Modulus hoặc exponent malformed.
-- Public key thiếu thành phần bắt buộc.
-- Private key material `d` xuất hiện trong JWKS công khai.
-- RSA key được đánh dấu `use: enc` hoặc `key_ops` không cho phép `verify`.
+- Modulus smaller than minimum key size.
+- Malformed modulus or exponent.
+- Public key missing required components.
+- Private key material `d` appearing in public JWKS.
+- RSA key marked `use: enc` or `key_ops` disallowing `verify`.
 
-Kết quả mong đợi: từ chối khóa. Không hạ minimum key size khi gặp token không xác minh được.
+Expected result: reject the key. Never lower the minimum key size when encountering an unverifiable token.
 
-### 7.4. Sai key operation hoặc purpose
+### 7.4. Wrong Key Operation or Purpose
 
-Nếu JWK có `use` hoặc `key_ops`:
+If the JWK contains `use` or `key_ops`:
 
-- `use: enc` không được dùng để xác minh chữ ký.
-- `key_ops: ["encrypt"]` không được dùng để verify.
-- `key_ops` không bao gồm `verify` thì từ chối.
-- Nếu `use` và `key_ops` mâu thuẫn, từ chối khóa.
+- `use: enc` must not be used for signature verification.
+- `key_ops: ["encrypt"]` must not be used for verify.
+- `key_ops` not containing `verify` must be rejected.
+- If `use` and `key_ops` conflict, reject the key.
 
-Nếu các trường tùy chọn này vắng mặt, policy verifier vẫn phải xác định khóa có được phép cho verify hay không.
+If these optional fields are absent, verifier policy must still determine whether the key is permitted for verify.
 
-### 7.5. Sai loại secret đối với HMAC
+### 7.5. Wrong Secret Type for HMAC
 
-Với HS256/HS384/HS512, thử:
+With HS256/HS384/HS512, test:
 
-- Secret quá ngắn hoặc entropy thấp.
-- Secret rỗng.
-- Public key PEM/DER được dùng làm secret.
-- JWK `kty` không phải `oct`.
-- Secret bị lộ trong log hoặc fixture kiểm thử dùng lại trong production.
+- Secret too short or low entropy.
+- Empty secret.
+- Public key PEM/DER used as secret.
+- JWK `kty` not equal to `oct`.
+- Secret exposed in logs or test fixtures reused in production.
 
-Kết quả mong đợi: từ chối cấu hình khóa không đạt yêu cầu; không chấp nhận token bằng một secret yếu chỉ vì MAC khớp.
+Expected result: reject non-compliant key configurations; never accept a token with a weak secret merely because the MAC matches.
 
-## 8. Kiểm thử chữ ký sai
+## 8. Testing Invalid Signatures
 
-Chữ ký sai phải dẫn đến từ chối nhất quán. Bộ test nên tạo token hợp lệ trước, sau đó thay đổi đúng một thành phần để xác nhận kiểm tra mật mã phát hiện được thay đổi.
+Invalid signatures must result in consistent rejection. The test suite should first build a valid token, then alter exactly one component to confirm cryptographic checks detect tampering.
 
-### 8.1. Thay đổi payload
+### 8.1. Modifying the Payload
 
-1. Tạo JWS hợp lệ bằng test key.
-2. Giữ nguyên protected header và signature.
-3. Thay đổi một byte trong payload hoặc một claim.
-4. Gửi token đã thay đổi tới verifier.
+1. Create a valid JWS with a test key.
+2. Keep the protected header and signature unchanged.
+3. Modify one byte in the payload or a claim.
+4. Send the modified token to the verifier.
 
-Kết quả mong đợi: chữ ký không hợp lệ và token bị từ chối.
+Expected result: signature invalid and token rejected.
 
-### 8.2. Thay đổi protected header
+### 8.2. Modifying the Protected Header
 
-Thay đổi `alg`, `kid` hoặc một protected header parameter sau khi ký nhưng giữ signature cũ. Vì protected header tham gia vào JWS Signing Input, chữ ký phải thất bại hoặc token phải bị từ chối sớm do header không phù hợp policy.
+Change `alg`, `kid`, or a protected header parameter after signing while keeping the old signature. Because the protected header is part of the JWS Signing Input, the signature must fail or the token must be rejected early due to header policy violation.
 
-Không được chỉ kiểm tra payload mà bỏ qua protected header.
+Never check only the payload while ignoring the protected header.
 
-### 8.3. Thay đổi signature
+### 8.3. Modifying the Signature
 
-Thử:
+Test:
 
-- Lật một bit trong signature.
-- Xóa một phần signature.
-- Signature rỗng.
-- Base64url encoding không hợp lệ.
-- Signature có độ dài sai so với thuật toán.
-- Signature được tạo bằng private key khác.
+- Flipping one bit in the signature.
+- Removing part of the signature.
+- Empty signature.
+- Invalid Base64url encoding.
+- Signature length wrong for the algorithm.
+- Signature created with a different private key.
 
-Kết quả mong đợi: từ chối; không có fallback sang thuật toán khác hoặc khóa khác ngoài quy tắc chọn khóa đã cấu hình.
+Expected result: reject; no fallback to other algorithms or keys outside configured key selection rules.
 
-### 8.4. Dùng khóa khác nhưng cùng thuật toán
+### 8.4. Using a Different Key with the Same Algorithm
 
-Tạo hai cặp khóa cùng loại và thuật toán:
+Create two key pairs of the same type and algorithm:
 
-- Token được ký bằng private key A.
-- Verifier chỉ có public key B.
+- Token is signed with private key A.
+- Verifier has only public key B.
 
-Kết quả mong đợi: chữ ký thất bại. Test này chứng minh verifier không chỉ kiểm tra `alg` và `kty`, mà còn xác minh đúng key material.
+Expected result: signature fails. This proves the verifier checks not just `alg` and `kty`, but also verifies the exact key material.
 
-### 8.5. Kiểm tra đúng JWS Signing Input
+### 8.5. Verifying the Exact JWS Signing Input
 
-Với Compact JWS, signing input là:
+For Compact JWS, the signing input is:
 
 ```text
 BASE64URL(UTF8(protected header))
@@ -317,151 +317,151 @@ BASE64URL(UTF8(protected header))
     + BASE64URL(payload)
 ```
 
-Verifier phải xác minh đúng bytes theo serialization đã nhận. Không decode JSON rồi serialize lại theo thứ tự field khác, không tự chuẩn hóa whitespace hoặc thay đổi encoding trước khi xác minh.
+The verifier must verify the exact bytes from the received serialization. Never decode JSON and re-serialize with different field order, normalize whitespace, or alter encoding prior to verification.
 
-Sử dụng thư viện JOSE đã được kiểm chứng để xử lý serialization, base64url và thuật toán chữ ký. Không tự viết thuật toán mật mã hoặc tự tạo parser Compact JWS cho production.
+Use vetted JOSE libraries to handle serialization, base64url, and signature algorithms. Never roll your own cryptographic algorithms or Compact JWS parser for production.
 
-## 9. Kiểm thử HMAC và so sánh MAC
+## 9. Testing HMAC and MAC Comparison
 
-Với HMAC, verifier phải dùng secret đúng, đúng thuật toán và phép so sánh MAC an toàn.
+For HMAC, the verifier must use the right secret, right algorithm, and safe MAC comparison.
 
-Các test cần có:
+Required tests:
 
-- MAC đúng với secret đúng được chấp nhận nếu mọi policy khác đạt.
-- MAC sai một bit bị từ chối.
-- MAC được tạo bằng secret khác bị từ chối.
-- Secret không đạt độ dài/entropy bị từ chối ở bước cấu hình hoặc key loading.
-- Token khai báo HS256 nhưng policy chỉ cho phép HS384 bị từ chối.
-- Không dùng chuỗi bytes của asymmetric public key làm HMAC secret.
+- Valid MAC with right secret is accepted if all other policies pass.
+- MAC off by one bit is rejected.
+- MAC generated with a different secret is rejected.
+- Secret failing length/entropy requirements is rejected during configuration or key loading.
+- Token declaring HS256 when policy allows only HS384 is rejected.
+- Bytes of an asymmetric public key are never used as an HMAC secret.
 
-Phép so sánh MAC nên dùng cơ chế constant-time do thư viện mật mã cung cấp. Không viết vòng lặp so sánh chuỗi thông thường có thể dừng ngay tại byte đầu tiên khác nhau.
+MAC comparison should use a constant-time primitive provided by the crypto library. Never write standard string comparison loops that short-circuit at the first differing byte.
 
-## 10. Kiểm thử chữ ký và issuer binding
+## 10. Testing Signatures and Issuer Binding
 
-Chữ ký hợp lệ với một public key không đủ để kết luận token thuộc issuer đang được xử lý.
+A valid signature under a public key is insufficient to conclude the token belongs to the issuer being processed.
 
-Tạo các test:
+Create tests:
 
-1. Issuer A có key set A; token A ký bằng private key A và `iss=A`: hợp lệ nếu claims khác đạt.
-2. Token khai báo `iss=A` nhưng ký bằng private key B của issuer B: từ chối.
-3. Token có `kid` trùng giữa issuer A và B: chỉ dùng key set thuộc issuer đã chọn.
-4. Token được ký đúng bằng key A nhưng `aud` không chứa verifier hiện tại: từ chối ở bước claims.
-5. Token được ký đúng nhưng `typ` hoặc token profile không đúng: từ chối theo profile.
-6. JWKS chứa một khóa cùng `kid` nhưng sai loại hoặc sai mục đích: không chọn khóa đó.
+1. Issuer A has key set A; token A signed with private key A and `iss=A`: valid if other claims pass.
+2. Token declaring `iss=A` yet signed with issuer B's private key B: reject.
+3. Token with colliding `kid` between issuers A and B: use only the key set belonging to the selected issuer.
+4. Token validly signed by key A but `aud` does not include the current verifier: reject at claims validation.
+5. Token validly signed but `typ` or token profile is wrong: reject per profile.
+6. JWKS contains a key with matching `kid` but wrong type or purpose: do not select that key.
 
-Các test này tách biệt lỗi chữ ký với lỗi trust/claims để báo cáo nguyên nhân chính xác.
+These tests separate signature errors from trust/claim errors for accurate failure reporting.
 
-## 11. Kiểm thử JWE và Nested JWT
+## 11. Testing JWE and Nested JWT
 
-Nếu module/profile hỗ trợ JWE, không gộp kiểm tra thuật toán mã hóa với thuật toán chữ ký JWS.
+If the module/profile supports JWE, do not conflate encryption algorithms with JWS signature algorithms.
 
-Trong JWE:
+In JWE:
 
-- `alg` chỉ thuật toán quản lý hoặc thiết lập CEK.
-- `enc` chỉ thuật toán mã hóa nội dung.
-- Verifier/decrypter phải allowlist riêng cho `alg` và `enc`.
-- Key type và tham số phải tương thích với từng thuật toán.
-- Authentication Tag phải hợp lệ; thay đổi ciphertext, protected header hoặc tag phải bị từ chối.
+- `alg` specifies the algorithm for managing or establishing the CEK.
+- `enc` specifies the content encryption algorithm.
+- Verifiers/decrypters must maintain separate allowlists for `alg` and `enc`.
+- Key types and parameters must be compatible with each algorithm.
+- The Authentication Tag must be valid; modifying ciphertext, protected header, or tag must be rejected.
 
-Với Nested JWT có JWE bên ngoài và JWS bên trong, phải kiểm tra cả hai lớp theo thứ tự profile yêu cầu. Giải mã JWE thành công không tự chứng minh issuer đã ký claims; chữ ký JWS bên trong vẫn cần được xác minh nếu profile yêu cầu nguồn gốc bằng chữ ký.
+For Nested JWTs with outer JWE and inner JWS, both layers must be checked in the order required by the profile. Successful JWE decryption does not itself prove the issuer signed the claims; the inner JWS signature still requires verification if the profile demands signed origin proof.
 
-Kiểm thử tối thiểu:
+Minimum tests:
 
-- `alg` JWE ngoài allowlist: từ chối.
-- `enc` JWE ngoài allowlist: từ chối.
-- Key type sai cho key management: từ chối.
-- Ciphertext hoặc authentication tag bị thay đổi: từ chối.
-- Nested JWS dùng thuật toán ngoài allowlist: từ chối dù JWE ngoài giải mã được.
-- Nested JWS chữ ký sai: từ chối sau giải mã.
+- JWE `alg` outside allowlist: reject.
+- JWE `enc` outside allowlist: reject.
+- Wrong key type for key management: reject.
+- Modified ciphertext or authentication tag: reject.
+- Nested JWS using disallowed algorithm: reject even if outer JWE decrypts.
+- Nested JWS invalid signature: reject after decryption.
 
-## 12. Negative test matrix
+## 12. Negative Test Matrix
 
-Bảng này có thể dùng làm bộ kiểm thử bắt buộc cho verifier:
+This table can serve as the mandatory verifier test suite:
 
-| ID | Đầu vào/thay đổi | Kết quả mong đợi | Lớp kiểm tra |
+| ID | Input/Modification | Expected Result | Check Layer |
 | --- | --- | --- | --- |
-| ALG-01 | `alg` không nằm trong allowlist | Từ chối | Algorithm policy |
-| ALG-02 | `alg: none` | Từ chối | Unsecured token policy |
-| ALG-03 | RS256 policy nhưng token khai báo HS256 | Từ chối | Algorithm confusion |
-| ALG-04 | RS256 policy nhưng token khai báo PS256 | Từ chối nếu PS256 không được allowlist | Exact allowlist |
-| ALG-05 | `alg` thiếu hoặc sai kiểu | Từ chối | Header validation |
-| ALG-06 | Unsupported `crit` parameter | Từ chối | JOSE critical headers |
-| KEY-01 | RSA algorithm với `kty: EC` | Từ chối | Key type |
-| KEY-02 | RSA algorithm với `kty: oct` | Từ chối | Key type |
-| KEY-03 | ES256 với curve không phải P-256 | Từ chối | Curve compatibility |
-| KEY-04 | RSA modulus dưới policy minimum | Từ chối | Key strength |
-| KEY-05 | JWK chứa private key material không được phép | Từ chối snapshot/khóa | Key material exposure |
-| KEY-06 | `use: enc` cho verify | Từ chối | Key purpose |
-| KEY-07 | `key_ops` không có `verify` | Từ chối | Key operation |
-| KEY-08 | JWK `alg` mâu thuẫn với token/policy | Từ chối khóa | JWK metadata |
-| KEY-09 | Không có khóa hoặc nhiều khóa mơ hồ | Từ chối | Key selection |
-| KEY-10 | `kid` thuộc issuer khác | Từ chối | Issuer namespace |
-| SIG-01 | Payload thay đổi sau khi ký | Từ chối | Signature integrity |
-| SIG-02 | Protected header thay đổi sau khi ký | Từ chối | Signature integrity |
-| SIG-03 | Signature bị lật bit | Từ chối | Signature verification |
-| SIG-04 | Signature bị cắt ngắn/rỗng | Từ chối | Serialization/signature |
-| SIG-05 | Token ký bằng private key khác | Từ chối | Key correspondence |
-| SIG-06 | HMAC secret sai | Từ chối | MAC verification |
-| SIG-07 | Issuer A nhưng ký bằng key B | Từ chối | Issuer-key binding |
-| SIG-08 | MAC/signature có độ dài hoặc encoding sai | Từ chối | Signature format |
-| JWE-01 | JWE `alg` ngoài allowlist | Từ chối | Key management policy |
-| JWE-02 | JWE `enc` ngoài allowlist | Từ chối | Content encryption policy |
-| JWE-03 | Authentication Tag bị thay đổi | Từ chối | AEAD integrity |
-| FLOW-01 | JWKS fetch lỗi, không có cache tin cậy | Từ chối | Fail-closed verification |
-| FLOW-02 | Chữ ký sai kích hoạt fallback thuật toán | Không được fallback | No downgrade |
+| ALG-01 | `alg` not in allowlist | Reject | Algorithm policy |
+| ALG-02 | `alg: none` | Reject | Unsecured token policy |
+| ALG-03 | RS256 policy but token declares HS256 | Reject | Algorithm confusion |
+| ALG-04 | RS256 policy but token declares PS256 | Reject if PS256 is not allowlisted | Exact allowlist |
+| ALG-05 | `alg` missing or wrong type | Reject | Header validation |
+| ALG-06 | Unsupported `crit` parameter | Reject | JOSE critical headers |
+| KEY-01 | RSA algorithm with `kty: EC` | Reject | Key type |
+| KEY-02 | RSA algorithm with `kty: oct` | Reject | Key type |
+| KEY-03 | ES256 with curve other than P-256 | Reject | Curve compatibility |
+| KEY-04 | RSA modulus below policy minimum | Reject | Key strength |
+| KEY-05 | JWK contains disallowed private key material | Reject snapshot/key | Key material exposure |
+| KEY-06 | `use: enc` for verify | Reject | Key purpose |
+| KEY-07 | `key_ops` missing `verify` | Reject | Key operation |
+| KEY-08 | JWK `alg` conflicts with token/policy | Reject key | JWK metadata |
+| KEY-09 | Missing key or multiple ambiguous keys | Reject | Key selection |
+| KEY-10 | `kid` belongs to another issuer | Reject | Issuer namespace |
+| SIG-01 | Payload modified after signing | Reject | Signature integrity |
+| SIG-02 | Protected header modified after signing | Reject | Signature integrity |
+| SIG-03 | Bit flipped in signature | Reject | Signature verification |
+| SIG-04 | Truncated/empty signature | Reject | Serialization/signature |
+| SIG-05 | Token signed with different private key | Reject | Key correspondence |
+| SIG-06 | Wrong HMAC secret | Reject | MAC verification |
+| SIG-07 | Issuer A yet signed with key B | Reject | Issuer-key binding |
+| SIG-08 | MAC/signature wrong length or encoding | Reject | Signature format |
+| JWE-01 | JWE `alg` outside allowlist | Reject | Key management policy |
+| JWE-02 | JWE `enc` outside allowlist | Reject | Content encryption policy |
+| JWE-03 | Authentication Tag modified | Reject | AEAD integrity |
+| FLOW-01 | JWKS fetch fails, no trusted cache | Reject | Fail-closed verification |
+| FLOW-02 | Invalid signature triggers algorithm fallback | Must not fall back | No downgrade |
 
-## 13. Positive test matrix
+## 13. Positive Test Matrix
 
-Negative test chỉ có ý nghĩa khi verifier vẫn chấp nhận token hợp lệ. Cần có positive test tương ứng:
+Negative tests are only meaningful when the verifier still accepts valid tokens. Corresponding positive tests are required:
 
-| ID | Đầu vào | Kết quả mong đợi |
+| ID | Input | Expected Result |
 | --- | --- | --- |
-| POS-01 | RS256 với RSA public key hợp lệ và đúng issuer | Chấp nhận nếu claims đạt |
-| POS-02 | PS256 được cấu hình rõ với RSA key phù hợp | Chấp nhận nếu profile cho phép |
-| POS-03 | ES256 với EC P-256 key hợp lệ | Chấp nhận nếu policy cho phép |
-| POS-04 | EdDSA với curve/key được profile hỗ trợ | Chấp nhận nếu policy cho phép |
-| POS-05 | HS256 với secret đủ mạnh và được quản lý đúng | Chấp nhận nếu profile cho phép |
-| POS-06 | JWK có `use: sig`, `key_ops: verify` và metadata tương thích | Chấp nhận |
-| POS-07 | JWK thiếu `alg` nhưng policy bên ngoài xác định rõ thuật toán và key type | Có thể chấp nhận theo profile |
-| POS-08 | Nhiều khóa trong JWKS nhưng chỉ một khóa đủ điều kiện | Chọn đúng khóa |
-| POS-09 | Key rotation: token mới dùng key mới đã được công bố tin cậy | Chấp nhận sau khi cache cập nhật |
-| POS-10 | Token đúng chữ ký, issuer, audience và thời hạn | Chấp nhận |
+| POS-01 | RS256 with valid RSA public key and right issuer | Accept if claims pass |
+| POS-02 | Explicitly configured PS256 with matching RSA key | Accept if profile permits |
+| POS-03 | ES256 with valid EC P-256 key | Accept if policy permits |
+| POS-04 | EdDSA with profile-supported curve/key | Accept if policy permits |
+| POS-05 | HS256 with strong, properly managed secret | Accept if profile permits |
+| POS-06 | JWK with `use: sig`, `key_ops: verify`, and compatible metadata | Accept |
+| POS-07 | JWK omitting `alg` while external policy explicitly defines algorithm and key type | May accept per profile |
+| POS-08 | Multiple keys in JWKS with only one eligible key | Select exact key |
+| POS-09 | Key rotation: new token uses newly published trusted key | Accept after cache updates |
+| POS-10 | Valid signature, issuer, audience, and lifetime | Accept |
 
-Positive test phải xác nhận cả policy và kết quả xác minh; không chỉ kiểm tra thư viện trả về `true` cho chữ ký.
+Positive tests must verify both policy and verification outcome; do not check only that the library returns `true` for the signature.
 
-## 14. Thiết kế test fixture và key material
+## 14. Designing Test Fixtures and Key Material
 
-Mỗi test nên dùng khóa thử nghiệm được tạo riêng cho test suite hoặc fixture công khai dành cho kiểm thử. Không dùng private key production, access token thật hoặc dữ liệu người dùng thật.
+Each test should use dedicated test keys generated for the test suite or public test fixtures. Never use production private keys, real access tokens, or real user data.
 
-Một bộ fixture có thể gồm:
+A fixture set may include:
 
-- RSA key pair hợp lệ đạt kích thước tối thiểu của policy.
-- RSA key pair yếu để xác nhận key-size rejection.
-- Hai RSA key pair khác nhau cùng thuật toán để kiểm thử wrong-key.
-- EC P-256, P-384 và curve không được phép.
-- OKP key theo curve được profile hỗ trợ.
-- HMAC secret đủ mạnh và secret yếu để test cấu hình.
-- JWKS có `kid` hợp lệ, sai `kty`, sai `use`, sai `key_ops`, trùng `kid` và private key material.
-- Token hợp lệ, token bị thay payload/header/signature và token khai báo `alg` ngoài allowlist.
+- Valid RSA key pair meeting the policy minimum size.
+- Weak RSA key pair to confirm key-size rejection.
+- Two distinct RSA key pairs for the same algorithm to test wrong-key behavior.
+- EC P-256, P-384, and disallowed curves.
+- OKP keys for profile-supported curves.
+- Strong HMAC secret and weak secret for configuration testing.
+- JWKS with valid `kid`, wrong `kty`, wrong `use`, wrong `key_ops`, duplicate `kid`, and private key material.
+- Valid tokens, payload/header/signature-mutated tokens, and tokens declaring out-of-allowlist `alg`.
 
-Test fixture nên có tên và metadata mô tả rõ mục đích. Không tái sử dụng một key fixture cho nhiều test không liên quan nếu việc đó làm che khuất lỗi ràng buộc issuer hoặc key purpose.
+Test fixtures should have clear names and metadata describing their purpose. Never reuse a key fixture across unrelated tests if doing so masks issuer-binding or key-purpose errors.
 
-### 14.1. Tạo token sai bằng mutation có kiểm soát
+### 14.1. Generating Invalid Tokens via Controlled Mutation
 
-Một phương pháp hiệu quả:
+An effective method:
 
-1. Tạo token hợp lệ từ test issuer.
-2. Lưu lại header, payload, signing input và signature trong bộ nhớ test.
-3. Thay đúng một thành phần cho mỗi test case.
-4. Không ký lại token sau khi mutation, trừ test kiểm tra thuật toán hoặc key-source.
-5. Gửi token tới verifier và kiểm tra kết quả từ chối.
-6. Xác nhận không có side effect nghiệp vụ.
+1. Generate a valid token from the test issuer.
+2. Save the header, payload, signing input, and signature in test memory.
+3. Modify exactly one component per test case.
+4. Do not re-sign the token after mutation, except in tests verifying algorithm or key-source policy.
+5. Send the token to the verifier and assert rejection.
+6. Confirm zero business side effects.
 
-Mutation từng thành phần giúp xác định chính xác lớp kiểm tra nào đã phát hiện lỗi.
+Single-component mutation pinpoints exactly which verification layer caught the error.
 
-## 15. Mã giả cho test harness
+## 15. Pseudocode for the Test Harness
 
-Mã giả sau mô tả cách tổ chức test độc lập với ngôn ngữ và thư viện:
+The following pseudocode shows how to organize tests independently of language and library:
 
 ```text
 function assertRejected(testName, token, verifierPolicy):
@@ -499,162 +499,162 @@ function runAll():
     runSignatureTests(fixtures, configuredPolicy)
 ```
 
-Tên thuộc tính trong mã giả chỉ là ví dụ. Test harness thực tế nên phân biệt lỗi parse, policy, key selection, signature và claims; đồng thời xác nhận request không đi tới business handler khi xác minh thất bại.
+Property names in this pseudocode are examples only. Actual test harnesses should distinguish parse, policy, key selection, signature, and claim failures, while confirming requests never reach business handlers when verification fails.
 
-## 16. Kiểm tra hành vi lỗi và không downgrade
+## 16. Testing Failure Behavior and No-Downgrade Guarantees
 
-Khi token không đạt điều kiện, verifier phải từ chối. Các kiểm thử nên xác nhận:
+When a token fails conditions, the verifier must reject. Tests should verify:
 
-- Không gọi business handler.
-- Không tạo session hoặc principal đã xác thực.
-- Không phát hành token mới dựa trên token sai.
-- Không thử thuật toán yếu hơn hoặc thuật toán ngoài allowlist.
-- Không lấy khóa từ URL/header thay thế khi key lookup thất bại.
-- Không dùng khóa của issuer khác.
-- Không ghi raw token, signature hoặc secret vào log.
-- Không trả chi tiết nội bộ như public key bytes, secret identifier hoặc stack trace cho client.
+- Business handlers are not called.
+- No session or authenticated principal is created.
+- No new tokens are issued based on invalid tokens.
+- Weaker or out-of-allowlist algorithms are not tried.
+- Keys are not fetched from alternate URLs/headers when key lookup fails.
+- Keys from other issuers are not used.
+- Raw tokens, signatures, or secrets are not logged.
+- Internal details such as public key bytes, secret identifiers, or stack traces are not returned to clients.
 
-Có thể trả một lỗi tổng quát như `invalid_token` cho client. Log nội bộ nên dùng reason category đã chuẩn hóa, ví dụ:
+A generic error like `invalid_token` may be returned to the client. Internal logs should use standardized reason categories, for example:
 
-| Reason category | Ý nghĩa |
+| Reason Category | Meaning |
 | --- | --- |
-| `ALG_NOT_ALLOWED` | Thuật toán không nằm trong allowlist |
-| `KEY_TYPE_MISMATCH` | Loại khóa không tương thích |
-| `KEY_PARAMETERS_INVALID` | Curve, modulus hoặc tham số khóa không hợp lệ |
-| `KEY_NOT_TRUSTED` | Khóa không thuộc nguồn tin cậy |
-| `KEY_SELECTION_AMBIGUOUS` | Có nhiều khóa không thể phân biệt an toàn |
-| `SIGNATURE_INVALID` | Chữ ký/MAC không hợp lệ |
-| `TOKEN_FORMAT_INVALID` | Serialization hoặc encoding không hợp lệ |
-| `CLAIMS_INVALID` | Issuer, audience, thời hạn hoặc claim không đạt |
+| `ALG_NOT_ALLOWED` | Algorithm not in allowlist |
+| `KEY_TYPE_MISMATCH` | Incompatible key type |
+| `KEY_PARAMETERS_INVALID` | Invalid curve, modulus, or key parameters |
+| `KEY_NOT_TRUSTED` | Key does not belong to trusted source |
+| `KEY_SELECTION_AMBIGUOUS` | Multiple keys cannot be safely distinguished |
+| `SIGNATURE_INVALID` | Invalid signature/MAC |
+| `TOKEN_FORMAT_INVALID` | Invalid serialization or encoding |
+| `CLAIMS_INVALID` | Issuer, audience, lifetime, or claim check failed |
 
-Không nên phân biệt quá chi tiết lỗi cho người gửi không tin cậy nếu thông tin đó có thể hỗ trợ dò cấu hình hoặc khóa.
+Avoid returning overly granular error distinctions to untrusted senders if that information aids probing configurations or keys.
 
-## 17. Kiểm thử fuzzing và robustness
+## 17. Fuzzing and Robustness Testing
 
-Sau các test có cấu trúc, có thể fuzz parser và verifier bằng dữ liệu tổng hợp để tìm lỗi xử lý đầu vào.
+After structured tests, fuzz the parser and verifier with synthetic data to uncover input-handling defects.
 
-Các vùng nên fuzz:
+Areas to fuzz:
 
-- JSON header và Claims Set.
+- JSON headers and Claims Sets.
 - Base64url segments.
-- Signature length và encoding.
-- `alg`, `kid`, `crit`, `b64` và các header parameter.
-- JWK fields như `kty`, `crv`, `n`, `e`, `x`, `y`, `use`, `key_ops`.
-- JWK Set có số lượng khóa lớn hoặc trường lặp.
-- Giá trị chuỗi rất dài, kiểu dữ liệu sai và JSON lồng sâu.
+- Signature length and encoding.
+- `alg`, `kid`, `crit`, `b64`, and header parameters.
+- JWK fields such as `kty`, `crv`, `n`, `e`, `x`, `y`, `use`, `key_ops`.
+- JWK Sets with large key counts or repeated fields.
+- Very long strings, wrong data types, and deeply nested JSON.
 
-Tiêu chí:
+Criteria:
 
-- Không crash hoặc tiêu thụ tài nguyên không giới hạn.
-- Không panic/exception làm lộ dữ liệu nhạy cảm.
-- Không chấp nhận token khi parser và verifier diễn giải khác nhau.
-- Không có fallback ngoài policy.
-- Mọi đầu vào không hợp lệ đều dẫn tới kết quả từ chối có kiểm soát.
+- No crashes or unbounded resource consumption.
+- No panics/exceptions exposing sensitive data.
+- Never accept a token when parser and verifier interpret it differently.
+- No out-of-policy fallback.
+- Every invalid input results in a controlled rejection.
 
-Fuzzing phải chạy với giới hạn CPU, memory và thời gian; không dùng private key hoặc token production làm corpus.
+Fuzzing must run under CPU, memory, and time limits; never use production private keys or tokens in the corpus.
 
-## 18. Các lỗi kiểm thử thường gặp
+## 18. Common Testing Mistakes
 
-### 18.1. Chỉ test token hợp lệ
+### 18.1. Testing Only Valid Tokens
 
-Test thành công không chứng minh verifier từ chối thuật toán hoặc khóa sai.
+Passing positive tests does not prove the verifier rejects disallowed algorithms or wrong keys.
 
-**Cách xử lý:** xây dựng negative test matrix cho từng lớp policy.
+**Fix:** build a negative test matrix for every policy layer.
 
-### 18.2. Chỉ test chữ ký sai nhưng không test key selection
+### 18.2. Testing Invalid Signatures Without Testing Key Selection
 
-Verifier có thể từ chối signature sai nhưng vẫn chọn nhầm khóa hoặc chấp nhận key source không tin cậy trong trường hợp khác.
+A verifier might reject invalid signatures yet still pick the wrong key or accept untrusted key sources in other scenarios.
 
-**Cách xử lý:** kiểm thử riêng `alg`, `kty`, curve, key purpose, issuer namespace và `kid`.
+**Fix:** separately test `alg`, `kty`, curve, key purpose, issuer namespace, and `kid`.
 
-### 18.3. Chỉ test `alg` ngoài allowlist bằng chuỗi ngẫu nhiên
+### 18.3. Testing Out-of-Allowlist `alg` Only with Random Strings
 
-Điều đó chưa kiểm tra algorithm confusion giữa các thuật toán hợp lệ về cú pháp như RS256 và HS256.
+That fails to test algorithm confusion between syntactically valid algorithms like RS256 and HS256.
 
-**Cách xử lý:** thêm test đối kháng giữa thuật toán đối xứng và bất đối xứng, cùng các thuật toán khác họ.
+**Fix:** add adversarial tests between symmetric and asymmetric algorithms, as well as cross-family algorithms.
 
-### 18.4. Test sai khóa bằng key type sai
+### 18.4. Testing Wrong Keys Only with Wrong Key Types
 
-Nếu dùng EC key cho RS256, verifier có thể từ chối ngay ở bước `kty`; test này chưa chứng minh chữ ký thất bại khi key type đúng nhưng key material sai.
+If an EC key is supplied for RS256, the verifier may reject immediately at the `kty` check; that test does not prove signature failure when the key type matches but the key material differs.
 
-**Cách xử lý:** có test riêng dùng hai RSA key pair khác nhau cho cùng thuật toán.
+**Fix:** include dedicated tests using two distinct RSA key pairs for the same algorithm.
 
-### 18.5. Dùng fixture production
+### 18.5. Using Production Fixtures
 
-Private key hoặc token thật có thể bị sao chép vào log, CI artifact hoặc repository.
+Private keys or real tokens can end up copied into logs, CI artifacts, or repositories.
 
-**Cách xử lý:** chỉ dùng test key được tạo riêng, giả lập claims và kiểm soát artifact.
+**Fix:** use dedicated test keys, synthetic claims, and controlled artifacts only.
 
-### 18.6. Không xác nhận side effect
+### 18.6. Failing to Assert Side Effects
 
-Verifier có thể trả lỗi nhưng request vẫn đi tiếp qua một nhánh nghiệp vụ khác.
+The verifier may return an error while the request still proceeds through another business branch.
 
-**Cách xử lý:** assert rằng business handler, session creation và downstream call không được thực thi khi token bị từ chối.
+**Fix:** assert that business handlers, session creation, and downstream calls never execute when a token is rejected.
 
-## 19. Checklist kiểm thử
+## 19. Testing Checklist
 
-- [ ] Allowlist thuật toán được cấu hình độc lập với JOSE Header.
-- [ ] Có test `alg` ngoài allowlist và `alg: none`.
-- [ ] Có test algorithm confusion RS/HS và không có fallback.
-- [ ] Có test thuật toán cùng họ nhưng không được phép.
-- [ ] Có test `crit` và header parameter không hỗ trợ.
-- [ ] Có test sai `kty`, curve, RSA modulus/exponent và key parameters.
-- [ ] Có test JWK `use`, `key_ops` và `alg` mâu thuẫn.
-- [ ] Có test HMAC secret yếu, rỗng hoặc lấy nhầm từ public key.
-- [ ] Có test `kid` không tồn tại, trùng lặp và thuộc issuer khác.
-- [ ] Có test chữ ký sai do payload/header/signature bị thay đổi.
-- [ ] Có test wrong key cùng loại và cùng thuật toán.
-- [ ] Có test issuer-key binding và audience/token type.
-- [ ] Có test JWE `alg`, `enc`, authentication tag nếu profile hỗ trợ JWE.
-- [ ] Có positive test cho từng thuật toán được cho phép.
-- [ ] Test harness xác nhận không có business side effect khi token sai.
-- [ ] Lỗi được phân loại nội bộ nhưng không làm lộ thông tin nhạy cảm ra client.
-- [ ] Fuzzing có giới hạn tài nguyên và chỉ dùng test fixture.
-- [ ] Không dùng private key, token hoặc dữ liệu production trong test.
+- [ ] Algorithm allowlist is configured independently of the JOSE Header.
+- [ ] Out-of-allowlist `alg` and `alg: none` are tested.
+- [ ] RS/HS algorithm confusion is tested with no fallback.
+- [ ] Disallowed same-family algorithms are tested.
+- [ ] `crit` and unsupported header parameters are tested.
+- [ ] Wrong `kty`, curve, RSA modulus/exponent, and key parameters are tested.
+- [ ] Conflicting JWK `use`, `key_ops`, and `alg` are tested.
+- [ ] Weak, empty, or public-key-derived HMAC secrets are tested.
+- [ ] Non-existent, duplicate, and cross-issuer `kid` values are tested.
+- [ ] Invalid signatures from modified payload/header/signature are tested.
+- [ ] Wrong key of the same type and same algorithm is tested.
+- [ ] Issuer-key binding and audience/token type are tested.
+- [ ] JWE `alg`, `enc`, and authentication tag are tested if the profile supports JWE.
+- [ ] Positive tests exist for each permitted algorithm.
+- [ ] Test harness confirms zero business side effects when tokens are invalid.
+- [ ] Errors are classified internally without leaking sensitive info to clients.
+- [ ] Fuzzing is resource-bounded and uses only test fixtures.
+- [ ] No production private keys, tokens, or user data are used in tests.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Vì sao không được để `alg` trong JWT tự quyết định thuật toán xác minh?
+**Question 1.** Why must `alg` inside a JWT never be allowed to determine the verification algorithm on its own?
 
-**Đáp án:** Vì header chưa được xác minh là dữ liệu không tin cậy; thuật toán phải được giới hạn bởi policy đã cấu hình cho issuer và token type.
+**Answer:** Because the unverified header is untrusted data; the algorithm must be constrained by policy configured for the issuer and token type.
 
-**Câu 2.** Algorithm confusion giữa RS256 và HS256 có thể xảy ra như thế nào?
+**Question 2.** How can algorithm confusion between RS256 and HS256 happen?
 
-**Đáp án:** Verifier dự kiến dùng RSA public key nhưng lại xử lý bytes của public key như HMAC secret khi token yêu cầu HS256. Kẻ tấn công biết public key có thể tạo MAC nếu verifier mắc lỗi.
+**Answer:** A verifier expecting to use an RSA public key mistakenly treats the public key bytes as an HMAC secret when the token requests HS256. An attacker who knows the public key can forge a MAC if the verifier has this bug.
 
-**Câu 3.** Vì sao `kty` đúng vẫn chưa đủ để chấp nhận JWK?
+**Question 3.** Why is a matching `kty` still insufficient to accept a JWK?
 
-**Đáp án:** Còn phải kiểm tra curve, kích thước/tham số, `alg`, `use`, `key_ops`, issuer và mục đích sử dụng.
+**Answer:** You must also verify curve, size/parameters, `alg`, `use`, `key_ops`, issuer, and intended usage.
 
-**Câu 4.** JWK thiếu `alg` có luôn phải bị từ chối không?
+**Question 4.** Must a JWK missing `alg` always be rejected?
 
-**Đáp án:** Không nhất thiết. Trường này tùy chọn; verifier có thể chấp nhận nếu policy bên ngoài xác định rõ thuật toán và khóa tương thích. Nếu `alg` hiện diện thì phải phù hợp policy.
+**Answer:** Not necessarily. This field is optional; a verifier may accept it if external policy clearly specifies the algorithm and compatible key. If `alg` is present, it must align with policy.
 
-**Câu 5.** Chữ ký được tạo bằng một RSA key khác nhưng cùng RS256 phải cho kết quả gì?
+**Question 5.** What must happen for a signature generated with another RSA key under the same RS256 algorithm?
 
-**Đáp án:** Từ chối vì public key được cấu hình không tương ứng với private key đã ký.
+**Answer:** Rejection, because the configured public key does not correspond to the signing private key.
 
-**Câu 6.** Thay đổi payload sau khi ký có làm chữ ký còn hợp lệ không?
+**Question 6.** Does modifying the payload after signing leave the signature valid?
 
-**Đáp án:** Không. Payload là một phần của JWS Signing Input nên thay đổi payload làm xác minh chữ ký thất bại.
+**Answer:** No. The payload is part of the JWS Signing Input, so modifying the payload causes signature verification to fail.
 
-**Câu 7.** Nếu JWE giải mã thành công, có thể kết luận issuer đã ký JWT không?
+**Question 7.** If JWE decryption succeeds, can you conclude the issuer signed the JWT?
 
-**Đáp án:** Không. JWE cung cấp bảo vệ mã hóa; nếu profile yêu cầu bằng chứng chữ ký của issuer, cần xác minh JWS bên trong hoặc cơ chế xác thực nguồn gốc tương đương.
+**Answer:** No. JWE provides encryption protection; if the profile requires proof of issuer signature, the inner JWS or an equivalent source authentication mechanism must be verified.
 
-**Câu 8.** Vì sao test wrong-key cần cả khóa sai loại và khóa sai cùng loại?
+**Question 8.** Why do wrong-key tests require both wrong key types and wrong keys of the same type?
 
-**Đáp án:** Khóa sai loại kiểm tra key compatibility; khóa sai cùng loại/thuật toán kiểm tra verifier có xác minh đúng key material hay không.
+**Answer:** Wrong key types test key compatibility; wrong keys of the same type/algorithm test whether the verifier actually checks the exact key material.
 
-## 21. Tài liệu chuẩn tham khảo
+## 21. Standard Reference Documents
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Signing Input, chữ ký và JOSE Header.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): loại khóa, tham số khóa và JWK Set.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán chữ ký/MAC, yêu cầu khóa và thuật toán mã hóa JOSE.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm soát thuật toán, issuer, key confusion và xác minh JWT an toàn.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): thuật toán và key type OKP/EdDSA trong JOSE.
-- [NIST FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final): yêu cầu và thuật toán chữ ký số.
-- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/): yêu cầu kiểm chứng bảo mật ứng dụng, bao gồm xác minh và sử dụng mật mã an toàn.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Signing Input, signatures, and JOSE Header.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key types, key parameters, and JWK Sets.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signature/MAC algorithms, key requirements, and JOSE encryption algorithms.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm control, issuer validation, key confusion, and secure JWT verification.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): OKP/EdDSA algorithms and key types in JOSE.
+- [NIST FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final): digital signature requirements and algorithms.
+- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/): application security verification requirements, including safe cryptographic verification and usage.
 
-**Ghi nhớ:** Verifier chỉ được dùng thuật toán đã được allowlist, khóa phải đúng loại/tham số/mục đích và thuộc nguồn tin cậy của issuer, còn chữ ký/MAC phải xác minh trên đúng dữ liệu đã nhận. Test cả positive lẫn negative cases; đặc biệt phải có algorithm confusion, `none`, wrong key cùng loại, sai `kty`/curve, mutation chữ ký và xác nhận request bị từ chối không tạo side effect.
+**Remember:** the verifier must use only allowlisted algorithms, keys must match the right type/parameters/purpose and come from the issuer's trusted source, and the signature/MAC must verify over the exact received data. Test both positive and negative cases; specifically cover algorithm confusion, `none`, wrong keys of the same type, wrong `kty`/curve, signature mutations, and verify that rejected requests produce zero side effects.

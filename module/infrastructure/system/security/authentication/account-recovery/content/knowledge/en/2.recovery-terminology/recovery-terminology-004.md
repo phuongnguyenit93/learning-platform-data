@@ -1,255 +1,255 @@
-# Ý nghĩa của bằng chứng trong xác minh danh tính
+# Meaning of Proofing Evidence in Identity Verification
 
-Trong chương **Recovery Terminology** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, thuật ngữ **proofing evidence** giúp làm rõ căn cứ mà dịch vụ dùng để đánh giá một yêu cầu về danh tính. Đây là nền tảng để thiết kế khôi phục khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực mà không trao quyền cho người chỉ biết thông tin về tài khoản.
+In the **Recovery Terminology** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, the term **proofing evidence** clarifies the basis a service uses to evaluate an identity claim. This is foundational for designing recovery when users lose a password, MFA, passkey, or authentication device without handing control to someone who merely knows information about the account.
 
-Một tệp giấy tờ, một mã khôi phục và một tín hiệu thiết bị quen thuộc đều có thể xuất hiện trong hồ sơ khôi phục. Tuy nhiên, chúng không chứng minh cùng một điều, không có cùng nguồn tin cậy và không được dùng thay thế cho nhau một cách mặc định. Bài học này tập trung vào ý nghĩa, phạm vi và cách diễn đạt bằng chứng để tránh suy luận vượt quá những gì đã kiểm tra.
+An ID document file, a recovery code, and a familiar-device signal can all appear in a recovery case. However, they do not prove the same thing, do not share the same trust origin, and must not be substituted for one another by default. This lesson focuses on the meaning, scope, and expression of evidence to avoid inferring beyond what was actually verified.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích proofing evidence là gì và vì sao một dữ liệu được cung cấp chưa tự động trở thành căn cứ đáng tin.
-- Phân biệt lời khai, bằng chứng danh tính, bằng chứng kiểm soát yếu tố xác thực, tín hiệu rủi ro và quyết định cho phép khôi phục.
-- Đặt câu hỏi về nguồn gốc, tính xác thực, quan hệ với người yêu cầu, quan hệ với tài khoản và thời điểm của bằng chứng.
-- Nhận ra bằng chứng trùng nguồn, bằng chứng không phù hợp với loại tài khoản và các kết luận vượt quá phạm vi.
-- Mô tả kết quả xác minh đủ rõ để hệ thống, người hỗ trợ và người điều tra hiểu cùng một ý nghĩa.
+- Explain what proofing evidence is and why provided data does not automatically become a trustworthy basis.
+- Distinguish claims, identity evidence, proof of authenticator control, risk signals, and recovery authorization decisions.
+- Ask questions about the origin, authenticity, relationship to the claimant, relationship to the account, and timing of evidence.
+- Recognize shared-source evidence, evidence mismatched with the account type, and out-of-scope conclusions.
+- Describe verification results clearly enough that systems, support agents, and investigators share the exact same understanding.
 
-## 2. Proofing evidence nghĩa là gì?
+## 2. What Does Proofing Evidence Mean?
 
-### 2.1. Bằng chứng là căn cứ cho một khẳng định cụ thể
+### 2.1. Evidence Is the Basis for a Specific Assertion
 
-**Proofing evidence** có thể hiểu là thông tin, tài liệu hoặc kết quả kiểm tra được dùng làm căn cứ trong quá trình xác minh danh tính được khai báo. Từ “evidence” nhấn mạnh rằng phải có một khẳng định cần được đánh giá và một cách kiểm tra phù hợp.
+**Proofing evidence** can be understood as information, documents, or check results used as a basis during the verification of a claimed identity. The word "evidence" emphasizes that there must be an assertion to evaluate and an appropriate checking method.
 
-Ví dụ, khẳng định “tôi là người có danh tính ghi trong giấy tờ này” khác với “tôi đang kiểm soát hộp thư đã đăng ký cho tài khoản này”. Một loại bằng chứng có thể liên quan đến khẳng định thứ nhất, loại khác chỉ liên quan đến khẳng định thứ hai.
+For example, the assertion "I am the person whose identity is recorded on this document" differs from "I currently control the mailbox registered to this account." One type of evidence may relate to the first assertion, while another relates only to the second.
 
-Một cách đọc hữu ích là:
+A useful way to read it is:
 
-> Bằng chứng này, sau những kiểm tra đã thực hiện, hỗ trợ khẳng định nào và còn để ngỏ điều gì?
+> After the checks performed, which assertion does this evidence support and what does it leave open?
 
-Không nên diễn đạt chung chung rằng “người dùng đã được xác minh” nếu thực tế hệ thống mới chỉ xác nhận họ mở được liên kết email.
+Do not phrase broadly that "the user has been verified" if the system in fact only confirmed they opened an email link.
 
-### 2.2. Phân biệt nghĩa hẹp và cách gọi rộng trong khôi phục
+### 2.2. Narrow Meaning vs. Broad Usage in Recovery
 
-**Identity proofing** thường chỉ quy trình thiết lập độ tin cậy về danh tính được khai báo của một người thông qua thu thập và kiểm tra bằng chứng. Bằng chứng có thể gồm tài liệu danh tính hoặc thông tin được đối chiếu với nguồn phù hợp, tùy yêu cầu của dịch vụ.
+**Identity proofing** typically refers to the process of establishing confidence in a person's claimed identity by collecting and verifying evidence. Evidence may include identity documents or data matched against an appropriate source, depending on service requirements.
 
-Trong khôi phục tài khoản, đội sản phẩm đôi khi gọi mọi căn cứ là “proofing evidence”: mã dự phòng, email, phiên cũ, giấy tờ, dấu hiệu thiết bị. Cách gọi rộng này dễ khiến các loại căn cứ bị đánh đồng.
+In account recovery, product teams sometimes refer to every basis as "proofing evidence": backup codes, email, old sessions, ID documents, device signals. This broad usage easily blurs distinct types of grounds together.
 
-Trong bài học này, khi cần gọi chung, ta dùng **bằng chứng phục vụ khôi phục**. Khi nói riêng về căn cứ xác minh danh tính được khai báo, ta dùng **bằng chứng danh tính**. Bằng chứng kiểm soát tài khoản hoặc authenticator được gọi theo đúng điều mà nó chứng minh.
+In this lesson, when referring generally, we use **recovery-supporting evidence**. When speaking specifically about grounds verifying a claimed identity, we use **identity evidence**. Evidence of controlling an account or authenticator is named precisely according to what it proves.
 
-Việc phân biệt không chỉ để đặt tên đẹp. Nó ngăn lỗi cấp quyền thay MFA chỉ vì một kiểm tra truy cập email đã được gắn nhãn “identity verified”.
+This distinction is not just about neat naming. It prevents the bug of granting MFA replacement rights simply because an email access check was labeled "identity verified."
 
-### 2.3. Không phải tài khoản nào cũng cần danh tính pháp lý
+### 2.3. Not Every Account Requires a Legal Identity
 
-Một dịch vụ có thể quản lý tài khoản gắn với tên thật đã được xác minh; dịch vụ khác chỉ có biệt danh và thông tin liên lạc. Mục tiêu khôi phục của hai hệ thống khác nhau.
+One service may manage accounts tied to verified real names; another may only have nicknames and contact info. The recovery goals of these two systems differ.
 
-Nếu tài khoản ban đầu chưa bao giờ được ràng buộc đáng tin với một danh tính pháp lý, việc nhận được giấy tờ hợp lệ từ một người không tự chứng minh người đó sở hữu tài khoản. Hệ thống còn thiếu mối liên hệ giữa danh tính trên giấy tờ và tài khoản cần khôi phục.
+If an account was never reliably bound to a legal identity in the first place, receiving a valid ID document from someone does not prove that person owns the account. The system still lacks the link between the identity on the document and the account needing recovery.
 
-Không nên biến mọi tình huống quên mật khẩu thành yêu cầu nộp giấy tờ. Loại bằng chứng cần thu thập phải xuất phát từ mô hình tài khoản, ràng buộc đã thiết lập và hành động khôi phục cần cho phép.
+Do not turn every forgotten-password situation into a document upload request. The types of evidence collected must stem from the account model, established bindings, and the recovery action to be permitted.
 
-## 3. Những thuật ngữ dễ bị lẫn
+## 3. Easily Confused Terms
 
-| Thuật ngữ | Ý nghĩa trong bài học | Ví dụ | Không nên suy ra |
+| Term | Meaning in this lesson | Example | What must not be inferred |
 | --- | --- | --- | --- |
-| Lời khai, claim | Khẳng định người yêu cầu đưa ra | “Tôi là chủ tài khoản A” | Lời khai đúng vì người đó nói chắc chắn |
-| Thuộc tính, attribute | Dữ liệu mô tả đối tượng | Họ tên, ngày sinh, địa chỉ liên lạc | Biết thuộc tính đồng nghĩa là đối tượng đó |
-| Bằng chứng danh tính, identity evidence | Căn cứ liên quan đến danh tính được khai báo | Tài liệu hoặc dữ liệu từ nguồn phù hợp đã được kiểm tra | Tự động có quan hệ với mọi tài khoản cùng tên |
-| Bằng chứng kiểm soát, proof of control | Kết quả cho thấy đang kiểm soát một kênh, bí mật hoặc khóa | Trả lời đúng thử thách bằng khóa đã đăng ký | Đã chứng minh danh tính pháp lý hoặc loại trừ mọi khả năng xâm nhập |
-| Tín hiệu rủi ro, risk signal | Dữ liệu bối cảnh hỗ trợ đánh giá bất thường | Mạng, thiết bị, nhịp độ yêu cầu | Tự tạo quyền khôi phục khi thiếu bằng chứng bắt buộc |
-| Ràng buộc, binding | Mối liên hệ được thiết lập và kiểm chứng giữa các đối tượng | Khóa công khai đã gắn với tài khoản khi đăng ký | Hai đối tượng thuộc về nhau chỉ vì cùng xuất hiện trong yêu cầu |
-| Quyết định cho phép, authorization decision | Kết luận hành động nào được thực hiện theo chính sách | Cho phép đặt lại mật khẩu trong một giao dịch cụ thể | Mọi hành động trên tài khoản đều được phép |
+| Claim | Assertion made by the claimant | "I am the owner of account A" | The claim is true because the person states it confidently |
+| Attribute | Data describing a subject | Full name, date of birth, contact address | Knowing an attribute equals being that subject |
+| Identity evidence | Basis related to a claimed identity | Document or data from an appropriate source that has been checked | Automatically linked to every account with the same name |
+| Proof of control | Result showing current control over a channel, secret, or key | Correctly answering a challenge with a registered key | Legal identity proven or all compromise possibilities ruled out |
+| Risk signal | Contextual data supporting anomaly evaluation | Network, device, request cadence | Automatically creates recovery rights when required evidence is missing |
+| Binding | Established and verified relationship between entities | Public key attached to the account at registration | Two entities belong together just for appearing in the same request |
+| Authorization decision | Conclusion of which action is allowed under policy | Allow resetting password in a specific transaction | Every action on the account is permitted |
 
-Một thông tin có thể giữ vai trò khác nhau tùy cách thu thập và kiểm tra. Email do người yêu cầu tự nhập là một lời khai hoặc thuộc tính. Việc hoàn thành thử thách gửi đến địa chỉ đã đăng ký tạo ra bằng chứng về quyền kiểm soát kênh đó tại thời điểm kiểm tra. Tên miền email quen thuộc có thể chỉ là một tín hiệu bối cảnh.
+A single piece of information can play different roles depending on how it is collected and verified. An email entered by the claimant is a claim or attribute. Completing a challenge sent to the registered address creates evidence of control over that channel at check time. A familiar email domain might only be a contextual signal.
 
-Đặc biệt, **định danh dùng để tìm tài khoản không nhất thiết là bằng chứng để khôi phục tài khoản**. Biết tên đăng nhập, mã khách hàng hoặc địa chỉ email thường chỉ giúp máy chủ xác định đối tượng cần xem xét.
+In particular, **an identifier used to locate an account is not necessarily evidence to recover the account**. Knowing a username, customer ID, or email address usually only helps the server identify the object to examine.
 
-## 4. Bốn câu hỏi khác nhau đằng sau từ “xác minh”
+## 4. Four Distinct Questions Behind the Word "Verification"
 
-Từ “verification” thường được dùng cho nhiều hoạt động. Khi thiết kế hoặc viết nhật ký, cần ghi rõ đang kiểm tra điều gì.
+The word "verification" is used for many activities. When designing or writing logs, specify exactly what is being checked.
 
-### 4.1. Vật chứng hoặc dữ liệu có đáng tin không?
+### 4.1. Is the Artifact or Data Trustworthy?
 
-Đây là câu hỏi về nguồn gốc, tính toàn vẹn, tính xác thực và hiệu lực của tài liệu hay dữ liệu. Một bản ảnh rõ nét chưa chứng minh tài liệu thật. Đọc được trường dữ liệu cũng chưa chứng minh bên phát hành xác nhận dữ liệu đó.
+This is a question of origin, integrity, authenticity, and validity of the document or data. A clear photo does not prove a document is genuine. Being able to read data fields does not prove the issuer vouches for that data.
 
-Nếu hệ thống kiểm tra chữ ký số từ bên phát hành, kết quả phụ thuộc vào việc xác định đúng bên ký, chuỗi tin cậy, phạm vi chữ ký và trạng thái liên quan. Chỉ thấy có một trường `signature` trong dữ liệu không đủ để gọi nó là đã xác thực.
+If the system checks a digital signature from an issuer, the result depends on identifying the right signer, trust chain, signature scope, and relevant status. Merely seeing a `signature` field in data is not enough to call it authenticated.
 
-### 4.2. Bằng chứng có liên quan đến người đang yêu cầu không?
+### 4.2. Does the Evidence Relate to the Person Making the Request?
 
-Một tài liệu thật vẫn có thể bị lấy cắp và gửi lên bởi người khác. Vì vậy, kiểm tra tài liệu và đánh giá mối liên hệ giữa người trình bằng chứng với đối tượng được mô tả là hai vấn đề khác nhau.
+A genuine document can still be stolen and uploaded by someone else. Therefore, checking the document and evaluating the link between the presenter and the subject described are two separate issues.
 
-Trong một số quy trình, đối chiếu người trình với tài liệu có thể là một phần của đánh giá. Kết quả đó vẫn có giới hạn, phụ thuộc vào phương thức và điều kiện thu thập; không nên mô tả một thao tác đơn lẻ như bảo đảm tuyệt đối về danh tính.
+In some workflows, matching the presenter to the document can be part of the evaluation. That result still has limits depending on collection methods and conditions; a single operation should not be described as an absolute guarantee of identity.
 
-### 4.3. Danh tính hoặc yếu tố đó có liên quan đến tài khoản đích không?
+### 4.3. Does That Identity or Factor Relate to the Target Account?
 
-Đây là câu hỏi về ràng buộc. Dịch vụ đã thiết lập quan hệ này như thế nào và từ khi nào? Quan hệ đó có tồn tại trước yêu cầu khôi phục không? Có thể đã bị thay đổi trong một sự cố chiếm đoạt trước đó không?
+This is a question of binding. How and since when did the service establish this relationship? Did the relationship exist before the recovery request? Could it have been altered in an earlier takeover incident?
 
-Một tài liệu hợp lệ có tên trùng với tên hiển thị chưa đủ tạo ràng buộc đáng tin. Tên hiển thị có thể tự sửa, không duy nhất và không được kiểm chứng khi đăng ký.
+A valid document with a name matching the display name is not enough to form a reliable binding. A display name can be self-edited, is not unique, and was not verified at registration.
 
-Tương tự, email mới do người yêu cầu cung cấp chỉ chứng minh họ kiểm soát địa chỉ mới sau thử thách; nó không tự chứng minh quyền đối với tài khoản cũ.
+Similarly, a new email provided by the claimant only proves they control the new address after a challenge; it does not by itself prove rights over the old account.
 
-### 4.4. Bằng chứng có đủ cho hành động đang xin phép không?
+### 4.4. Is the Evidence Sufficient for the Action Being Requested?
 
-Bằng chứng có thể đúng nhưng vẫn không đủ cho một hành động nhất định. Một dịch vụ có thể chấp nhận căn cứ nào đó để bắt đầu liên hệ hỗ trợ, nhưng yêu cầu căn cứ khác để gỡ MFA cho tài khoản đặc quyền.
+Evidence can be valid yet still insufficient for a certain action. A service might accept a certain basis to initiate support contact, but require a different basis to remove MFA on a privileged account.
 
-Do đó, cần tách kết quả “bằng chứng đã qua kiểm tra X” khỏi kết quả “cho phép thực hiện hành động Y”. Kết luận thứ hai còn phụ thuộc vào chính sách, mức tác động và trạng thái bảo mật hiện tại.
+Hence, separate the result "evidence passed check X" from the result "permitted to execute action Y." The second conclusion also depends on policy, impact level, and current security state.
 
-## 5. Đọc bằng chứng theo chuỗi ràng buộc
+## 5. Reading Evidence Along a Binding Chain
 
-Có thể mô tả chuỗi suy luận như sau:
+The reasoning chain can be described as follows:
 
 ```text
-Người yêu cầu
-    -> trình bằng chứng hoặc hoàn thành thử thách
-    -> kiểm tra thuộc tính cụ thể của bằng chứng
-    -> xác định mối liên hệ với người yêu cầu
-    -> xác định mối liên hệ với tài khoản đích
-    -> đánh giá có đủ cho hành động được yêu cầu không
+Claimant
+    -> submits evidence or completes challenge
+    -> checks specific properties of the evidence
+    -> establishes link to the claimant
+    -> establishes link to the target account
+    -> evaluates whether sufficient for the requested action
 ```
 
-Không phải loại bằng chứng nào cũng đi qua cùng một kỹ thuật. Với tài liệu danh tính, cần xem nguồn và quan hệ giữa tài liệu với người trình. Với khóa xác thực đã đăng ký, thử thách mật mã hợp lệ có thể trực tiếp hỗ trợ việc người yêu cầu kiểm soát khóa gắn với tài khoản, trong phạm vi giao thức được kiểm tra.
+Not every type of evidence goes through the same technique. With identity documents, inspect the origin and relationship between the document and the presenter. With a registered authentication key, a valid cryptographic challenge can directly support that the claimant controls the key bound to the account, within the verified protocol scope.
 
-### Ví dụ với passkey còn sử dụng được
+### Example with a Still-Usable Passkey
 
-Nếu người dùng mất một thiết bị nhưng vẫn còn passkey hợp lệ khác, hệ thống có thể kiểm tra một phản hồi xác thực mới, đúng thử thách và ngữ cảnh dịch vụ. Kết quả hỗ trợ khẳng định về việc sử dụng credential đã gắn với tài khoản. Cần xử lý các điều kiện của giao thức và chính sách, bao gồm yêu cầu xác minh người dùng nếu hành động đòi hỏi.
+If a user loses one device yet still has another valid passkey, the system can check a fresh authentication response matching the challenge and service context. The result supports the assertion about using a credential bound to the account. Protocol and policy conditions must be enforced, including user verification requirements if the action demands it.
 
-Kết quả này không tự cung cấp họ tên pháp lý. Nó cũng không có nghĩa mọi phương thức khôi phục khác đều có độ tin cậy tương đương passkey đó.
+This result does not automatically provide a legal full name. Nor does it mean every other recovery method has trustworthiness equivalent to that passkey.
 
-### Ví dụ với giấy tờ danh tính
+### Example with Identity Documents
 
-Giả sử một dịch vụ đã kiểm chứng danh tính khi mở tài khoản và lưu được tham chiếu ràng buộc phù hợp. Một quy trình khôi phục có thể đánh giá tài liệu mới, quan hệ với người yêu cầu và sự tương ứng với danh tính đã ràng buộc.
+Suppose a service verified identity at account opening and stored an appropriate binding reference. A recovery process can evaluate a new document, its relationship to the claimant, and its correspondence with the bound identity.
 
-Nếu bỏ điều kiện tài khoản từng được ràng buộc đáng tin, suy luận sẽ đứt đoạn: hệ thống có thể biết người trình là ai nhưng chưa biết người đó có quyền với tài khoản nào. Bước còn thiếu không được thay bằng việc tìm tài khoản có tên gần giống.
+If you omit the condition that the account was reliably bound beforehand, the reasoning breaks: the system might know who the presenter is, yet not know which account they have rights to. The missing step must not be replaced by searching for accounts with similar names.
 
-## 6. Các loại căn cứ thường gặp trong khôi phục
+## 6. Common Types of Basis in Recovery
 
-Bảng sau phân biệt điều có thể kết luận và giới hạn cần giữ. Việc một loại căn cứ xuất hiện trong bảng không có nghĩa nó đủ cho mọi tài khoản hoặc mọi hành động.
+The table below distinguishes what can be concluded and the limits that must be preserved. A basis appearing in the table does not mean it is sufficient for every account or every action.
 
-| Loại căn cứ | Khẳng định có thể hỗ trợ sau kiểm tra phù hợp | Giới hạn quan trọng |
+| Type of basis | Assertion supported after appropriate checks | Important limitations |
 | --- | --- | --- |
-| Tài liệu danh tính từ nguồn phù hợp | Một số thuộc tính danh tính hoặc quan hệ với bên phát hành | Cần kiểm tra tính xác thực, người trình và quan hệ với tài khoản |
-| Kết quả đối chiếu từ nguồn dữ liệu đáng tin | Thuộc tính được nguồn đó xác nhận trong phạm vi của nguồn | Phải biết nguồn có thẩm quyền về thuộc tính nào; dữ liệu khớp chưa chứng minh người yêu cầu là đối tượng đó |
-| Phản hồi từ authenticator còn hoạt động | Quyền sử dụng credential đã đăng ký trong lần kiểm tra | Cần kiểm tra đúng giao thức, tài khoản, thử thách và điều kiện sử dụng |
-| Mã khôi phục đã cấp trước | Khả năng xuất trình bí mật đã gắn với tài khoản | Mã có thể bị sao chép; cần kiểm tra hạn dùng, thu hồi và sử dụng một lần theo thiết kế |
-| Thử thách gửi đến kênh đã đăng ký | Quyền kiểm soát kênh liên lạc tại thời điểm thử thách | Kênh có thể đã bị chiếm; không mặc định đủ để thay mọi yếu tố |
-| Phiên đăng nhập đang tồn tại | Máy khách đang có credential phiên được hệ thống chấp nhận | Phiên có thể bị lấy cắp, đã cũ hoặc có mức bảo đảm không đủ cho thay đổi nhạy cảm |
-| Thiết bị hoặc mạng quen thuộc | Sự tương đồng với bối cảnh từng quan sát | Có thể bị giả mạo, chia sẻ hoặc thay đổi hợp lệ; thường là tín hiệu hỗ trợ |
-| Lịch sử giao dịch hoặc thông tin hồ sơ | Sự hiểu biết về dữ liệu liên quan tài khoản | Dữ liệu có thể công khai, rò rỉ hoặc nằm trong email mà đối thủ đã đọc |
+| Identity document from an appropriate source | Certain identity attributes or relationship to issuer | Must verify authenticity, presenter, and link to the account |
+| Match result from a trusted data source | Attribute confirmed by that source within the source's scope | Must know which attributes the source is authoritative for; matching data does not prove claimant is that subject |
+| Response from an active authenticator | Ability to use a registered credential during the check | Must verify exact protocol, account, challenge, and usage conditions |
+| Pre-issued recovery code | Ability to present a secret bound to the account | Code can be copied; must check expiration, revocation, and single-use design |
+| Challenge sent to registered channel | Control over communication channel at challenge time | Channel might be compromised; not implicitly sufficient to replace all factors |
+| Existing login session | Client holds a session credential accepted by the system | Session might be stolen, stale, or lack sufficient assurance for sensitive changes |
+| Familiar device or network | Similarity to previously observed context | Can be spoofed, shared, or legitimately changed; usually a supporting signal |
+| Transaction history or profile info | Knowledge of account-related data | Data might be public, leaked, or sitting in an email the adversary already read |
 
-### Biết một bí mật khác với biết một thông tin riêng tư
+### Knowing a Secret Differs from Knowing Private Information
 
-Một mã khôi phục được sinh ngẫu nhiên, cấp trước và ràng buộc đúng tài khoản có mục đích xác thực rõ ràng. Ngày sinh hoặc tên người thân có thể là dữ liệu riêng tư, nhưng tính riêng tư không tự biến chúng thành bí mật xác thực có chất lượng tương đương.
+A randomly generated, pre-issued recovery code properly bound to an account has an explicit authentication purpose. A date of birth or relative's name may be private data, yet privacy alone does not turn it into an authentication secret of comparable quality.
 
-Tương tự, trả lời đúng câu hỏi về giao dịch cũ có thể chỉ cho thấy người yêu cầu đã đọc được email thông báo. Cần xem khả năng thu thập câu trả lời của đối thủ trước khi coi đó là bằng chứng độc lập.
+Similarly, correctly answering questions about old transactions might only show the claimant read notification emails. Evaluate the adversary's ability to obtain the answers before treating them as independent evidence.
 
-### Phiên cũ không phải lúc nào cũng là bằng chứng mạnh nhất
+### An Old Session Is Not Always the Strongest Evidence
 
-Một phiên có thể được tạo ra từ cơ chế khôi phục yếu hoặc tồn tại trên thiết bị bị mất. Khi dùng phiên làm căn cứ, cần biết cách phiên được tạo, thời điểm xác thực, mức quyền và tình trạng thu hồi. Nhãn “đã đăng nhập” thiếu những thông tin này dễ gây suy luận vòng tròn.
+A session might have been created via a weak recovery mechanism or exist on a lost device. When using a session as a basis, you need to know how it was created, authentication timestamp, privilege level, and revocation state. A "logged in" label lacking this information easily leads to circular reasoning.
 
-## 7. Đánh giá chất lượng bằng chứng theo nhiều chiều
+## 7. Evaluating Evidence Quality Across Multiple Dimensions
 
-Không nên hỏi riêng “đây có phải bằng chứng mạnh không?”. Hãy hỏi bằng chứng mạnh ở chiều nào, cho khẳng định nào và dưới giả định nào.
+Do not ask in isolation "is this strong evidence?" Ask in which dimension it is strong, for which assertion, and under which assumptions.
 
-### 7.1. Nguồn gốc và độ tin cậy của nguồn
+### 7.1. Origin and Source Trustworthiness
 
-Ai tạo hoặc phát hành thông tin? Máy chủ quan sát kết quả trực tiếp hay nhận một ảnh chụp do người yêu cầu gửi? Nguồn có được xác định đúng không? Nó có khả năng xác nhận thuộc tính đang được sử dụng không?
+Who created or issued the information? Did the server observe the result directly or receive a screenshot sent by the claimant? Is the source properly identified? Is it capable of confirming the attribute being used?
 
-Ảnh chụp màn hình có dòng “đã xác minh” từ một ứng dụng không tương đương kết quả mà hệ thống nhận qua kênh tích hợp được xác thực. Tên thương hiệu hiển thị trên tài liệu cũng chưa chứng minh nguồn phát hành thực sự.
+A screenshot showing "verified" from an app is not equivalent to a result received via an authenticated integration channel. Brand names displayed on a document also do not prove the actual issuer.
 
-### 7.2. Tính xác thực và toàn vẹn
+### 7.2. Authenticity and Integrity
 
-Bằng chứng có dấu hiệu bị tạo giả, sửa đổi hoặc ghép từ nhiều nguồn không? Nếu có chữ ký hoặc cơ chế bảo vệ toàn vẹn, hệ thống có thực sự kiểm tra chúng đúng cách không?
+Does the evidence show signs of forgery, alteration, or splicing from multiple sources? If there is a signature or integrity protection mechanism, did the system actually verify it properly?
 
-Tính toàn vẹn chỉ có ý nghĩa trong phạm vi được bảo vệ. Một chữ ký bảo vệ nội dung tài liệu không tự bảo vệ lời khai trong biểu mẫu bên ngoài tài liệu đó.
+Integrity only holds meaning within the protected scope. A signature protecting document contents does not automatically protect claims entered in a form outside that document.
 
-### 7.3. Mối liên hệ với người yêu cầu
+### 7.3. Link to the Claimant
 
-Bằng chứng có thuộc về, được sử dụng bởi hoặc phản ánh đúng người đang yêu cầu không? Phương thức kiểm tra có phân biệt được người sở hữu hợp lệ với người đã lấy được bản sao hay bí mật không?
+Does the evidence belong to, get used by, or accurately reflect the person making the request? Does the checking method distinguish a rightful owner from someone who obtained a copy or secret?
 
-Một kiểm tra quyền kiểm soát có thể không phân biệt hoàn toàn hai trường hợp này. Vì vậy, kết luận nên đúng giới hạn: “đã hoàn thành thử thách bằng credential X”, thay vì “chắc chắn là chủ hợp pháp trong mọi hoàn cảnh”.
+A proof-of-control check may not fully distinguish those two cases. Therefore, the conclusion should stay within bounds: "completed challenge with credential X," rather than "definitely the legitimate owner under all circumstances."
 
-### 7.4. Ràng buộc với tài khoản
+### 7.4. Binding to the Account
 
-Liên hệ giữa bằng chứng và tài khoản được thiết lập trước sự cố hay do người yêu cầu vừa cung cấp? Ai có quyền sửa liên hệ đó? Nếu email đã bị thay trong một lần chiếm đoạt trước, sử dụng email hiện tại mà không xem xét bối cảnh có thể tiếp tục củng cố quyền của đối thủ.
+Was the link between the evidence and the account established before the incident, or just provided by the claimant? Who has permission to modify that link? If the email was changed during an earlier takeover, using the current email without examining context can further entrench the adversary's control.
 
-Không thể giải quyết vấn đề này chỉ bằng so khớp chuỗi. Hai trường cùng chứa một tên hoặc địa chỉ không chứng minh quan hệ tin cậy đã được thiết lập.
+This cannot be solved by string matching alone. Two fields containing the same name or address do not prove a trusted relationship was established.
 
-### 7.5. Tính thời điểm, hiệu lực và khả năng dùng lại
+### 7.5. Timing, Validity, and Reusability
 
-Cần phân biệt:
+You must distinguish:
 
-- Thời điểm bằng chứng được phát hành hoặc ràng buộc.
-- Thời điểm hệ thống thu thập bằng chứng.
-- Thời điểm hoàn thành kiểm tra.
-- Thời điểm đánh giá để cho phép hành động.
+- When the evidence was issued or bound.
+- When the system collected the evidence.
+- When the check was completed.
+- When evaluation occurs to permit an action.
 
-Một tài liệu còn hiệu lực không có nghĩa quyết định khôi phục dựa vào nó có thể dùng vô hạn. Một kiểm tra email thành công hôm qua cũng không chứng minh trạng thái kênh hoặc tài khoản chưa thay đổi hôm nay.
+An unexpired document does not mean a recovery decision based on it can be used indefinitely. A successful email check yesterday also does not prove the channel or account state has not changed today.
 
-Với thử thách mật mã hoặc token, tính mới và khả năng chống phát lại đặc biệt quan trọng. Một phản hồi đúng với thử thách cũ không được tự động coi là bằng chứng cho yêu cầu mới.
+For cryptographic challenges or tokens, freshness and replay resistance are critical. A correct response to an old challenge must not automatically count as evidence for a new request.
 
-### 7.6. Phạm vi và tính phù hợp với hành động
+### 7.6. Scope and Fitness for the Action
 
-Bằng chứng phải liên quan đến quyền đang xin. Căn cứ đủ để gửi hướng dẫn đến một kênh có thể chưa đủ để thay toàn bộ MFA. Dịch vụ cần có quy tắc giải thích sự tương ứng giữa căn cứ và hành động, thay vì chỉ gán một nhãn “verified”.
+Evidence must relate to the permission being requested. A basis sufficient to send instructions to a channel may be insufficient to replace all MFA. The service needs rules explaining the correspondence between basis and action, rather than merely assigning a "verified" label.
 
-### 7.7. Độc lập với các bằng chứng khác
+### 7.7. Independence from Other Evidence
 
-Hai căn cứ trông khác nhau có thể cùng bị kiểm soát nếu một thành phần bị xâm nhập. Không nên cộng số lượng căn cứ mà bỏ qua phụ thuộc này.
+Two apparently different bases may be compromised together if one component is breached. Do not add up counts of evidence while ignoring this dependency.
 
-Các chiều trên không nhất thiết được quy thành một điểm số duy nhất. Một bằng chứng có tính xác thực tốt nhưng không liên hệ được với tài khoản vẫn thiếu một điều kiện thiết yếu; điểm cao ở chiều khác không tự bù được chỗ thiếu đó.
+These dimensions do not necessarily collapse into a single score. Evidence with high authenticity that cannot be linked to the account still lacks an essential condition; a high score in another dimension does not compensate for that missing link.
 
-## 8. Độc lập bằng chứng: đếm nguồn phụ thuộc, không chỉ đếm bước
+## 8. Evidence Independence: Count Dependent Sources, Not Just Steps
 
-Giả sử người yêu cầu hoàn thành liên kết email, cung cấp hóa đơn và trả lời câu hỏi về ngày mua hàng. Nếu hóa đơn và ngày mua đều nằm trong chính hộp thư đó, ba bước có thể cùng bị vượt qua bởi một đối thủ chỉ kiểm soát email.
+Suppose a claimant completes an email link, provides an invoice, and answers a question about the purchase date. If the invoice and purchase date both reside inside that exact mailbox, all three steps can be bypassed by an adversary who only controls the email.
 
 ```mermaid
 flowchart TD
-    M[Hộp thư đã bị kiểm soát] --> E[Nhận liên kết khôi phục]
-    M --> I[Đọc hóa đơn đính kèm]
-    M --> H[Biết thời điểm mua hàng]
-    E --> A[Ba kết quả cùng phụ thuộc một nguồn]
+    M[Compromised mailbox] --> E[Receive recovery link]
+    M --> I[Read attached invoice]
+    M --> H[Learn purchase timestamp]
+    E --> A[Three results depend on a single source]
     I --> A
     H --> A
 ```
 
-Sơ đồ này không kết luận hóa đơn luôn vô ích. Nó cho thấy trong mô hình đe dọa cụ thể, hóa đơn không bổ sung tính độc lập so với email.
+This diagram does not conclude that invoices are always useless. It shows that under this specific threat model, the invoice adds no independence compared to email.
 
-Những câu hỏi cần đặt ra gồm:
+Questions to ask include:
 
-- Nếu đối thủ lấy được căn cứ thứ nhất, họ có dễ lấy luôn căn cứ thứ hai không?
-- Hai yếu tố có nằm trên cùng thiết bị bị mất hoặc cùng một kho đồng bộ không?
-- Một phiên được dùng làm bằng chứng có phải vừa được tạo từ chính luồng đang cần xác minh không?
-- Dữ liệu hỗ trợ đối chiếu có được lấy từ nguồn độc lập với lời khai hay chỉ là bản sao của lời khai?
+- If an adversary obtains the first basis, can they easily obtain the second as well?
+- Do two factors reside on the same lost device or in the same synced vault?
+- Was a session used as evidence just created by the very flow needing verification?
+- Is supporting comparison data retrieved from a source independent of the claim, or is it just a copy of the claim?
 
-Không thể suy ra tính độc lập chỉ từ việc dùng hai giao diện khác nhau, hai thông báo khác nhau hoặc hai nhân viên xem cùng một bộ dữ liệu. Việc hai người xét duyệt có thể giảm rủi ro thao tác nội bộ, nhưng không biến một nguồn dữ liệu sai thành hai nguồn đúng.
+Independence cannot be inferred simply from using two different UIs, two different messages, or two agents looking at the same dataset. Having two reviewers can reduce insider error, yet does not turn one wrong data source into two right sources.
 
-## 9. Từ bằng chứng thô đến kết luận sử dụng được
+## 9. From Raw Evidence to a Usable Conclusion
 
-Để tránh đánh đồng đầu vào và kết luận, nên mô tả quá trình theo các giai đoạn riêng:
+To avoid conflating inputs with conclusions, describe the process in distinct stages:
 
-| Giai đoạn | Kết quả cần mô tả | Điều chưa được phép mặc định |
+| Stage | Outcome to describe | What must not be assumed |
 | --- | --- | --- |
-| Tiếp nhận | Đã nhận loại tài liệu, dữ liệu hoặc phản hồi nào | Dữ liệu đúng hoặc người gửi có quyền |
-| Kiểm tra vật chứng | Những thuộc tính nào đã được kiểm tra và kết quả ra sao | Tài liệu thật đồng nghĩa người trình là chủ tài khoản |
-| Kiểm tra mối liên hệ | Bằng chứng liên quan đến người yêu cầu và tài khoản bằng cách nào | Quan hệ chỉ dựa vào dữ liệu mới tự khai là đáng tin |
-| Ghi nhận kết luận | Khẳng định nào được hỗ trợ, giới hạn và thời hạn nào áp dụng | Kết luận có thể tái sử dụng cho mọi mục đích |
-| Đánh giá chính sách | Có đủ điều kiện cho hành động khôi phục cụ thể không | Một kiểm tra thành công tạo phiên đầy đủ quyền |
+| Intake | What document, data, or response type was received | Data is accurate or sender has rights |
+| Artifact check | Which properties were verified and what the results are | Genuine document means presenter is the account owner |
+| Relationship check | How the evidence links to the claimant and the account | Relationships based only on newly self-declared data are trustworthy |
+| Record conclusion | Which assertion is supported, and what limits and expiration apply | Conclusion can be reused for every purpose |
+| Policy evaluation | Whether conditions suffice for the specific recovery action | One successful check creates a full-privilege session |
 
-Các nhãn như “hợp lệ”, “đạt”, “thất bại” phải đi kèm đối tượng kiểm tra. “Tài liệu qua kiểm tra tính xác thực” khác “bằng chứng đủ để thay MFA”.
+Labels like "valid," "passed," and "failed" must be accompanied by the target of the check. "Document passed authenticity check" differs from "evidence sufficient to replace MFA."
 
-Một kết quả chưa đủ có thể xuất phát từ nhiều nguyên nhân:
+An insufficient result can stem from several causes:
 
-- Không đọc được dữ liệu hoặc nguồn kiểm tra tạm thời không khả dụng.
-- Không xác định được tính xác thực của bằng chứng.
-- Bằng chứng có dấu hiệu mâu thuẫn với nguồn đối chiếu.
-- Bằng chứng thật nhưng không liên hệ được với tài khoản.
-- Kiểm tra đã quá hạn hoặc tài khoản đã có thay đổi bảo mật liên quan.
-- Bằng chứng hỗ trợ một khẳng định, nhưng hành động yêu cầu cần căn cứ bổ sung.
+- Data unreadable or verification source temporarily unavailable.
+- Authenticity of evidence could not be determined.
+- Evidence shows contradictions against reference sources.
+- Evidence is genuine but cannot be linked to the account.
+- Check expired or the account had relevant security changes.
+- Evidence supports one assertion, yet the requested action requires additional grounds.
 
-Những trường hợp này cần cách xử lý khác nhau. Nguồn kiểm tra bị lỗi không đồng nghĩa người dùng gian lận; cũng không phải lý do để hệ thống tự bỏ qua điều kiện bắt buộc. Có thể cho thử lại, yêu cầu loại căn cứ khác hoặc chuyển xét duyệt theo chính sách đã định.
+These cases require different handling. A failing verification source does not mean the user is fraudulent; nor is it a reason for the system to automatically waive mandatory requirements. Retries can be offered, another type of basis requested, or the case escalated to review under established policy.
 
-## 10. Mô tả hồ sơ bằng chứng mà không biến nó thành quyền truy cập
+## 10. Describing Evidence Records Without Turning Them into Access Permissions
 
-Một mô hình dữ liệu hữu ích cần ghi được bằng chứng đã kiểm tra, khẳng định được hỗ trợ và giới hạn sử dụng. Không nên chỉ lưu một cờ `identity_verified = true` rồi dùng cờ đó cho mọi thao tác sau này.
+A useful data model must record the checked evidence, supported assertions, and usage limits. Do not just store a flag `identity_verified = true` and use that flag for all subsequent operations.
 
-Ví dụ dưới đây hoàn toàn minh họa; tên trường và giá trị không đại diện cho một tiêu chuẩn hoặc cấu hình bắt buộc:
+The example below is purely illustrative; field names and values do not represent a mandatory standard or configuration:
 
 ```json
 {
@@ -273,115 +273,115 @@ Ví dụ dưới đây hoàn toàn minh họa; tên trường và giá trị kh�
 }
 ```
 
-Các giá trị thời gian trong ví dụ là chỗ giữ chỗ; dữ liệu thực cần thời điểm cụ thể do máy chủ quản lý. `binding_ref` trỏ đến quan hệ kênh liên lạc đã được hệ thống thiết lập, không phải quan hệ do client tùy ý khai báo.
+Timestamps in the example are placeholders; real data requires concrete timestamps managed by the server. `binding_ref` points to a system-established contact channel relationship, not a relationship arbitrarily claimed by the client.
 
-Hồ sơ này cho biết thử thách với hộp thư đã hoàn tất trong một giao dịch và một bối cảnh tài khoản. Nó không chứa mật khẩu, OTP hoặc token thô. `evidence_ref` là tham chiếu nội bộ đến hồ sơ, không phải credential mà người có nó được dùng để khôi phục.
+This record indicates that a mailbox challenge completed within a transaction and account context. It contains no passwords, OTPs, or raw tokens. `evidence_ref` is an internal reference to the record, not a credential whose holder can use it to recover.
 
-Quyết định cho phép cần nằm ở lớp chính sách có phạm vi riêng, chẳng hạn:
+The authorization decision should live in a separately scoped policy layer, for instance:
 
 ```text
-Hành động yêu cầu: REPLACE_ALL_AUTHENTICATORS
-Căn cứ hiện có: quyền kiểm soát hộp thư đã ràng buộc
-Kết quả: chưa đủ điều kiện theo chính sách của tài khoản này
-Bước tiếp theo: cung cấp căn cứ bổ sung hoặc đi qua đường xét duyệt phù hợp
+Requested action: REPLACE_ALL_AUTHENTICATORS
+Available basis: control of bound mailbox
+Result: ineligible under this account's policy
+Next step: provide supplementary basis or proceed through appropriate review path
 ```
 
-Cùng một hồ sơ có thể hỗ trợ một hành động khác nếu chính sách cho phép, nhưng hệ thống phải đánh giá rõ hành động đó. Không được thay nhãn `supported_claims` thành một quyền rộng hơn ở phía trình duyệt.
+The same record might support a different action if policy allows, yet the system must explicitly evaluate that action. Never let the `supported_claims` label be rewritten into a broader permission on the browser side.
 
-Khi tài khoản đã thay yếu tố, đổi kênh hoặc phát sinh sự cố liên quan, phiên bản bối cảnh và thời hạn giúp phát hiện kết luận cũ cần được xét lại. Không nhất thiết một thay đổi bất kỳ làm mọi bằng chứng mất giá trị; cần xác định thay đổi nào ảnh hưởng đến ràng buộc và quyết định đang dùng.
+When an account changes factors, updates channels, or experiences a related incident, context versions and expiration help detect that old conclusions must be re-evaluated. Not every arbitrary change invalidates all evidence; determine which changes affect the active binding and decision.
 
-## 11. Bốn tình huống để nhận ra giới hạn bằng chứng
+## 11. Four Scenarios to Recognize Evidence Limits
 
-### 11.1. Người yêu cầu kiểm soát một email mới
+### 11.1. Claimant Controls a New Email
 
-Nam khai rằng email cũ không còn dùng được và đưa một địa chỉ mới. Hệ thống gửi mã đến email mới; Nam nhập đúng mã.
+Nam claims the old email is no longer usable and provides a new address. The system sends a code to the new email; Nam enters the correct code.
 
-**Kết luận được hỗ trợ:** Nam hoặc bên đang thực hiện yêu cầu kiểm soát email mới trong lần kiểm tra đó.
+**Supported conclusion:** Nam or the party executing the request controls the new email during that check.
 
-**Khoảng trống:** chưa có căn cứ nối người yêu cầu với tài khoản đang khôi phục. Nếu dùng kết quả này để thay email cũ ngay, hệ thống đã tự tạo ràng buộc rồi dùng ràng buộc vừa tạo để chứng minh quyền thay đổi chính nó.
+**Gap:** there is not yet a basis connecting the claimant to the account being recovered. Using this result to immediately replace the old email means the system created a binding and used that newly created binding to prove the right to change itself.
 
-Đường xử lý cần dựa vào bằng chứng đã ràng buộc trước hoặc một quy trình xác minh thay thế được dịch vụ chấp thuận. Việc xác nhận email mới vẫn hữu ích cho liên lạc sau khi quyền thay đổi đã được thiết lập đúng cách.
+The handling path must rely on previously bound evidence or an alternative verification procedure approved by the service. Confirming a new email remains useful for communication after the right to change has been properly established.
 
-### 11.2. Giấy tờ thật nhưng tài khoản dùng biệt danh
+### 11.2. Genuine ID Document but Pseudonymous Account
 
-Một diễn đàn cho đăng ký bằng biệt danh. Người yêu cầu gửi tài liệu danh tính thật và nói mình sở hữu tài khoản `nguoi_dung_08`. Hồ sơ diễn đàn chưa từng được liên kết đáng tin với danh tính trên tài liệu.
+A forum allows registration by nickname. A claimant submits real identity documents and says they own account `nguoi_dung_08`. The forum profile was never reliably linked to the identity on the document.
 
-**Kết luận có thể được hỗ trợ sau kiểm tra thích hợp:** một số khẳng định về danh tính của người trình.
+**Conclusion supportable after appropriate checks:** certain assertions about the presenter's identity.
 
-**Khoảng trống:** quan hệ với tài khoản biệt danh. Tài liệu hợp lệ không làm xuất hiện lịch sử ràng buộc vốn chưa có. Hệ thống cần căn cứ phù hợp với mô hình tài khoản, thay vì coi mọi người có giấy tờ là đủ điều kiện lấy một tài khoản tự chọn.
+**Gap:** relationship to the pseudonymous account. Valid documents do not conjure up a binding history that never existed. The system needs grounds suitable for the account model, rather than treating anyone with an ID as eligible to claim an account of their choosing.
 
-### 11.3. Ba câu trả lời đúng nhưng cùng lấy từ hộp thư
+### 11.3. Three Correct Answers All Taken from the Mailbox
 
-Người yêu cầu mở được liên kết email, đưa đúng mã hóa đơn và biết ngày đăng ký. Nhân viên hỗ trợ ghi “ba bằng chứng độc lập”. Tuy nhiên, cả hóa đơn và thư chào mừng đều nằm trong hộp thư đó.
+The claimant opens an email link, provides the exact invoice number, and knows the registration date. Support marks "three independent pieces of evidence." However, both the invoice and the welcome email sit inside that mailbox.
 
-**Kết luận được hỗ trợ:** có nhiều kết quả khớp với dữ liệu liên quan, nhưng chúng có thể cùng xuất phát từ một quyền truy cập email.
+**Supported conclusion:** multiple results match related data, yet they may all stem from a single email access path.
 
-**Khoảng trống:** tính độc lập trước giả định hộp thư đã bị chiếm. Ghi đúng quan hệ phụ thuộc giúp tránh nâng độ tin cậy bằng cách đếm bước.
+**Gap:** independence under the assumption that the mailbox is compromised. Accurately recording dependency relationships prevents inflating confidence by counting steps.
 
-### 11.4. Mã khôi phục hợp lệ nhưng phiên vẫn bị xâm nhập
+### 11.4. Valid Recovery Code Yet Session Remains Compromised
 
-Người dùng xuất trình một mã đã cấp trước, còn hiệu lực và được kiểm tra dùng một lần. Hệ thống cho phép thay yếu tố theo đúng chính sách. Tuy nhiên, một phiên của thiết bị bị mất vẫn đang hoạt động.
+A user presents a pre-issued code that is valid and verified as single-use. The system allows replacing the factor in compliance with policy. However, a session on the lost device remains active.
 
-**Kết luận được hỗ trợ:** yêu cầu đã cung cấp bí mật khôi phục phù hợp với tài khoản trong lần sử dụng đó.
+**Supported conclusion:** the request provided a recovery secret matching the account for that single use.
 
-**Khoảng trống:** an toàn của trạng thái truy cập sau thay đổi. Bằng chứng đủ để xét duyệt không tự thu hồi phiên hoặc refresh token. Luồng khôi phục vẫn phải áp dụng chính sách phiên, thông báo và chống phát lại tương ứng.
+**Gap:** security of the post-change access state. Evidence sufficient for approval does not automatically revoke sessions or refresh tokens. The recovery flow must still apply corresponding session, notification, and replay-resistance policies.
 
-## 12. Thu thập vừa đủ và bảo vệ bằng chứng
+## 12. Collecting Just Enough and Protecting Evidence
 
-Bằng chứng danh tính có thể chứa dữ liệu nhạy cảm hơn nhiều so với dữ liệu mà ứng dụng thường cần. Thu thập thêm không tự làm quyết định tốt hơn nếu dữ liệu mới không giải quyết được khoảng trống về nguồn gốc hoặc ràng buộc.
+Identity evidence can contain far more sensitive data than an application normally needs. Collecting more does not automatically yield a better decision if the new data does not resolve gaps in origin or binding.
 
-Trước khi yêu cầu người dùng cung cấp một mục, cần trả lời:
+Before asking the user to provide an item, answer:
 
-- Nó hỗ trợ khẳng định cụ thể nào?
-- Hệ thống có phương thức kiểm tra phù hợp không?
-- Nó có giúp phân biệt chủ tài khoản với đối thủ trong mô hình đe dọa đang xét không?
-- Có loại bằng chứng ít nhạy cảm hơn mà vẫn đáp ứng mục tiêu không?
-- Ai cần được xem, lưu bao lâu và xóa theo quy trình nào?
+- Which specific assertion does it support?
+- Does the system have an appropriate checking method?
+- Does it help distinguish the account owner from an adversary under the threat model?
+- Is there less sensitive evidence that still meets the objective?
+- Who needs access to view it, how long is it retained, and under what process is it deleted?
 
-Đối với hồ sơ cần lưu, nên tách dữ liệu gốc, kết quả kiểm tra và nhật ký quyết định. Bảo vệ dữ liệu theo mức nhạy cảm, giới hạn quyền truy cập và ghi nhận việc truy cập của nhân viên. Tham chiếu hồ sơ không nên trở thành đường tải tài liệu chỉ cần biết mã định danh.
+For records that must be stored, separate raw data, check results, and decision logs. Protect data according to sensitivity, restrict access, and audit staff accesses. A record reference should not become a download path requiring only knowledge of an identifier.
 
-Nhật ký thường chỉ cần mã tham chiếu, loại kiểm tra, kết quả, thời điểm, người hoặc dịch vụ thực hiện và lý do quyết định. Không đưa ảnh giấy tờ, mã khôi phục, OTP, cookie phiên hoặc đường dẫn chứa bí mật vào log vận hành hay cuộc trò chuyện hỗ trợ.
+Logs typically need only a reference ID, check type, outcome, timestamp, acting person or service, and decision rationale. Do not put document photos, recovery codes, OTPs, session cookies, or secret-bearing URLs into operational logs or support chats.
 
-Một giá trị băm của tệp có thể giúp phát hiện tệp đã thay đổi so với bản được ghi nhận; nó không chứng minh tài liệu thật hoặc người tải lên là chủ tài khoản. Với dữ liệu có không gian giá trị nhỏ, băm cũng không tự bảo đảm bí mật trước việc dò đoán. Vì vậy, cần đánh giá đúng mục đích của từng cơ chế bảo vệ dữ liệu.
+A file hash can help detect whether a file changed compared to the recorded version; it does not prove a document is genuine or that the uploader is the account owner. For data with a small value space, hashing also does not guarantee confidentiality against guessing. Thus, evaluate the exact purpose of each data-protection mechanism.
 
-## 13. Dùng thuật ngữ rõ trong yêu cầu sản phẩm và nhật ký
+## 13. Using Clear Terminology in Product Requirements and Logs
 
-Cách viết mơ hồ thường che khuất một điều kiện quan trọng. Hãy ghi điều đã được kiểm tra cùng phạm vi của kết luận.
+Vague phrasing often obscures an important condition. Record what was checked alongside the scope of the conclusion.
 
-| Cách viết mơ hồ | Cách diễn đạt rõ hơn |
+| Vague phrasing | Clearer phrasing |
 | --- | --- |
-| “Email verified, cho khôi phục” | “Đã hoàn thành thử thách với email ràng buộc trước yêu cầu; chính sách cần đánh giá riêng quyền đặt lại mật khẩu và quyền thay MFA” |
-| “Đã xác minh giấy tờ” | “Tài liệu đã qua các kiểm tra được ghi nhận; mối liên hệ với người trình và tài khoản được đánh giá ở các bước tương ứng” |
-| “Thiết bị đáng tin nên bỏ qua bước kiểm tra” | “Thiết bị có tín hiệu quen thuộc; các điều kiện bằng chứng bắt buộc cho hành động vẫn cần được đáp ứng” |
-| “Hỗ trợ xác nhận đây là chủ tài khoản” | “Hồ sơ chứa các căn cứ, giới hạn, người xét duyệt và hành động được phép trong thời hạn cụ thể” |
-| “Recovery verified” | “Giao dịch đã có các bằng chứng được chấp nhận cho hành động X theo chính sách Y; quyền hoàn tất có phạm vi và hạn dùng riêng” |
+| "Email verified, allow recovery" | "Completed challenge against pre-request bound email; policy must separately evaluate password reset and MFA change permissions" |
+| "ID document verified" | "Document passed recorded checks; link to presenter and account evaluated in corresponding steps" |
+| "Trusted device so skip check" | "Device exhibits familiar signals; mandatory evidence conditions for the action must still be satisfied" |
+| "Support confirmed this is the account owner" | "Case contains grounds, limits, reviewer, and permitted action within a specific time window" |
+| "Recovery verified" | "Transaction has accepted evidence for action X under policy Y; completion permission has separate scope and expiration" |
 
-Nếu giao diện cần một nhãn ngắn như “đã xác minh”, hệ thống phía sau vẫn phải lưu rõ đối tượng, phương thức, thời điểm và giới hạn. Nhãn giao diện không thay thế điều kiện cho phép ở API.
+If a UI needs a short label like "verified," the backend system must still store the exact subject, method, timestamp, and limits. UI labels do not replace authorization conditions at the API.
 
-Tương tự, phân loại lỗi nên đủ cụ thể cho vận hành nhưng không làm lộ thông tin tài khoản cho người chưa có quyền. Một lý do chi tiết trong hồ sơ nội bộ không nhất thiết phải được trả nguyên văn cho mọi người gọi endpoint công khai.
+Similarly, error categorization should be specific enough for operations without leaking account info to unauthorized callers. A detailed rationale in an internal record does not necessarily need to be returned verbatim to everyone calling a public endpoint.
 
-## 14. Áp dụng vào một yêu cầu thực tế
+## 14. Applying This to a Real Request
 
-Giả sử Linh mất thiết bị TOTP, còn mật khẩu và truy cập email. Linh yêu cầu thay TOTP. Đội phát triển cần mô tả yêu cầu bằng chuỗi câu hỏi sau:
+Suppose Linh loses a TOTP device, still has a password and email access, and requests to replace TOTP. The engineering team needs to describe the request through the following sequence of questions:
 
-1. **Khẳng định cần đánh giá là gì?** Người đang yêu cầu có đủ căn cứ để thay yếu tố TOTP của tài khoản này không?
-2. **Căn cứ hiện có là gì?** Mật khẩu đúng và thử thách email thành công, nếu đã được hệ thống kiểm tra; thông tin người dùng tự nói là còn truy cập chưa được tính là kết quả kiểm tra.
-3. **Các căn cứ đó có ràng buộc trước với tài khoản không?** Cần lấy quan hệ từ dữ liệu máy chủ và xem các thay đổi bảo mật liên quan, không chỉ dựa vào trường client gửi.
-4. **Chúng độc lập đến đâu?** Nếu mật khẩu và hộp thư có thể cùng bị lộ, chính sách phải đánh giá kịch bản đó; hai kết quả thành công không tự loại trừ chiếm đoạt.
-5. **Còn phương thức nào được đăng ký để xử lý mất yếu tố?** Có thể có mã khôi phục hoặc authenticator khác; việc có hay không phải được kiểm tra trong ngữ cảnh được phép.
-6. **Hành động nào được phép với căn cứ hiện có?** Quyền đặt lại mật khẩu, quyền thay TOTP và quyền đăng nhập đầy đủ cần được phân biệt. Nếu chưa đủ căn cứ, dùng đường bổ sung hoặc xét duyệt đã định nghĩa.
-7. **Sau quyết định cần làm gì?** Giới hạn quyền khôi phục, kiểm tra lại hiệu lực ở bước hoàn tất, xử lý phiên liên quan và gửi thông báo theo chính sách.
+1. **What assertion needs evaluation?** Does the claimant have sufficient grounds to replace the TOTP factor of this account?
+2. **What grounds are currently available?** Correct password and successful email challenge, if checked by the system; the user stating they still have access does not count as a check result.
+3. **Were those grounds bound to the account beforehand?** Pull relationships from server data and review relevant security changes, rather than relying only on client-sent fields.
+4. **How independent are they?** If the password and mailbox could be compromised together, policy must evaluate that scenario; two successful results do not automatically rule out takeover.
+5. **What other methods are registered to handle a lost factor?** There may be recovery codes or another authenticator; their existence must be checked in an authorized context.
+6. **Which actions are permitted with current grounds?** Password reset permission, TOTP replacement permission, and full login permission must be separated. If grounds are insufficient, use an additional path or defined review.
+7. **What must happen after the decision?** Scope the recovery permission, re-verify validity at completion, handle related sessions, and send notifications per policy.
 
-Cách mô tả này giữ đúng vai trò của proofing evidence: nó cung cấp căn cứ cho suy luận, không tự thay thế quyết định chính sách hoặc những kiểm soát thực thi sau đó.
+This framing preserves the proper role of proofing evidence: it supplies the basis for reasoning without substituting for policy decisions or subsequent execution controls.
 
-## 15. Những nguyên tắc cần nhớ
+## 15. Key Principles to Remember
 
-- Luôn gắn bằng chứng với một khẳng định cụ thể; tránh kết luận “đã xác minh mọi thứ”.
-- Kiểm tra vật chứng, liên hệ với người yêu cầu và liên hệ với tài khoản là các câu hỏi khác nhau.
-- Quyền kiểm soát một kênh hoặc credential có phạm vi riêng; không mặc định đồng nghĩa với danh tính pháp lý.
-- Dữ liệu tự khai, dữ liệu công khai và tín hiệu rủi ro không tự trở thành bằng chứng sở hữu tài khoản.
-- Số bước xác minh không phản ánh đúng độ tin cậy nếu chúng cùng phụ thuộc vào một nguồn có thể bị xâm nhập.
-- Bằng chứng đúng vẫn có thể chưa đủ cho hành động đang xin phép hoặc đã hết giá trị trong bối cảnh mới.
-- Hồ sơ bằng chứng cần giới hạn sử dụng, bảo vệ dữ liệu và khả năng giải thích quyết định.
+- Always tie evidence to a specific assertion; avoid concluding "everything verified."
+- Checking the artifact, checking the link to the claimant, and checking the link to the account are distinct questions.
+- Control over a channel or credential has its own scope; do not default to equating it with legal identity.
+- Self-declared data, public data, and risk signals do not by themselves become proof of account ownership.
+- The number of verification steps does not accurately reflect trustworthiness if they depend on a single compromisable source.
+- Valid evidence can still be insufficient for the requested action or lose validity in a new context.
+- Evidence records require usage limits, data protection, and decision explainability.
 
-Khi nói “bằng chứng đã được xác minh”, hãy nói rõ **đã kiểm tra điều gì, khẳng định nào được hỗ trợ, tài khoản nào được liên hệ và giới hạn nào còn áp dụng**. Đó là cách biến thuật ngữ proofing evidence thành căn cứ thiết kế có thể kiểm tra được trong một luồng khôi phục an toàn.
+When saying "evidence has been verified," state clearly **what was checked, which assertion is supported, which account is linked, and what limits still apply**. That is how to turn the term proofing evidence into verifiable design grounds within a secure recovery flow.

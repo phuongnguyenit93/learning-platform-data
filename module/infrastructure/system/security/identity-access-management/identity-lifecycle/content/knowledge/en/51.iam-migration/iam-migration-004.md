@@ -1,134 +1,134 @@
-# Di trú application trong quản lý vòng đời danh tính (IAM)
+# Application Migration in Identity Lifecycle Management (IAM)
 
-> **Chương:** IAM migration  
-> **Chủ đề:** Di trú application  
-> **Phạm vi:** Quản lý vòng đời danh tính theo Joiner–Mover–Leaver (JML), liên kết identity source, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.
+> **Chapter:** IAM migration  
+> **Topic:** Application migration  
+> **Scope:** Identity lifecycle management under Joiner–Mover–Leaver (JML), connecting identity sources, IdPs, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **di trú application** với thay identity source, directory hoặc identity provider (IdP).
-2. Lập inventory account, entitlement, group, local role, dữ liệu gắn chủ sở hữu và mọi đường truy cập mà ứng dụng cũ đang sử dụng.
-3. Thiết kế ánh xạ account cũ–mới an toàn dựa trên **canonical identity** thay vì chỉ dựa vào email hoặc username.
-4. Chuyển quyền theo ngữ nghĩa nghiệp vụ, bảo toàn RBAC/ABAC, separation of duties (SoD) và quyền theo bản ghi.
-5. Giữ đúng luồng **Joiner–Mover–Leaver**, SCIM/API provisioning và thu hồi session/token trong suốt quá trình chuyển đổi.
-6. Thiết kế pilot, coexistence, cutover, rollback, reconciliation và nghiệm thu có bằng chứng.
-7. Xử lý tài khoản service, workload identity, guest, quyền cục bộ và các quyền truy cập tồn dư.
+1. Distinguish **application migration** from changing an identity source, directory, or identity provider (IdP).
+2. Inventory accounts, entitlements, groups, local roles, owner-bound data, and all access paths used by the old application.
+3. Design safe old–new account mappings based on **canonical identity** rather than relying solely on email or username.
+4. Translate permissions by business semantics, preserving RBAC/ABAC, separation of duties (SoD), and record-level permissions.
+5. Maintain proper **Joiner–Mover–Leaver** flows, SCIM/API provisioning, and session/token revocation throughout the transition.
+6. Design evidence-backed pilots, coexistence, cutover, rollback, reconciliation, and acceptance.
+7. Handle service accounts, workload identities, guests, local permissions, and residual access.
 
-**Tình huống xuyên suốt:** Doanh nghiệp thay CRM-Legacy bằng CRM-Cloud. Cả hai dùng cùng IdP để đăng nhập SSO, nhưng cách đánh số user, mô hình vai trò và phân quyền truy cập dữ liệu khác nhau. Một số nhân viên có direct grant không qua nhóm IdP, các bot dùng API key, còn record của nhân viên cũ vẫn cần giữ lịch sử. Làm thế nào để chuyển ứng dụng mà không cấp nhầm quyền, mất ownership hoặc để lại đường truy cập cho leaver?
+**Central scenario:** An enterprise replaces CRM-Legacy with CRM-Cloud. Both use the same IdP for SSO sign-in, yet user numbering, role models, and data access permissions differ. Some employees hold direct grants bypassing IdP groups, bots use API keys, and departed employees' records still require historical retention. How do you migrate the application without mis-provisioning permissions, losing ownership, or leaving access open for leavers?
 
-## 2. Application migration trong IAM là gì?
+## 2. What is application migration in IAM?
 
-**Application migration** là chuyển một ứng dụng, tenant, phiên bản hoặc workload sang môi trường/giải pháp đích. Trong IAM, phạm vi không chỉ là copy user record hoặc đổi URL. Cần bảo đảm người dùng được nhận diện là đúng chủ thể, có đúng tài khoản và quyền hợp lệ trong toàn bộ vòng đời.
+**Application migration** means moving an application, tenant, version, or workload to a target environment or solution. In IAM, the scope goes beyond copying user records or changing URLs. You must ensure users are recognized as the exact right subjects, holding the right accounts and valid permissions throughout the entire lifecycle.
 
-| Thành phần | Trách nhiệm | Vấn đề khi đổi ứng dụng |
+| Component | Responsibility | Issue when changing applications |
 |---|---|---|
-| **Identity source** | HRIS/nguồn nhà thầu xác nhận trạng thái, vai trò, ngày hiệu lực | Không được mất sự kiện joiner, mover, leaver |
-| **Directory** | Lưu tài khoản, nhóm và thuộc tính phục vụ IAM | Group/attribute có tiếp tục được hiểu đúng? |
-| **IdP** | Xác thực, SSO, MFA, phát token/assertion | Ứng dụng mới liên kết user theo khóa nào? |
-| **IAM/IGA** | Điều phối lifecycle, RBAC/ABAC, phê duyệt và rà soát quyền | Desired entitlement ở app mới là gì? |
-| **Ứng dụng cũ** | Account, role, direct grant, dữ liệu, phiên và API credential | Những quyền/tài nguyên nào còn phụ thuộc? |
-| **Ứng dụng mới** | Account ID, entitlement schema, dữ liệu, API và chính sách mới | Quyền thực tế sau chuyển có đúng chính sách không? |
-| **Provisioning connector** | Đồng bộ account/group qua SCIM hoặc API | Khóa liên kết, single writer, retry, deactivate |
+| **Identity source** | HRIS/contractor source confirming status, roles, effective dates | Must not drop joiner, mover, or leaver events |
+| **Directory** | Stores accounts, groups, and attributes for IAM | Will groups/attributes continue to be interpreted properly? |
+| **IdP** | Authentication, SSO, MFA, issuing tokens/assertions | Which key does the new app use to link users? |
+| **IAM/IGA** | Orchestrates lifecycle, RBAC/ABAC, approvals, and access reviews | What are the desired entitlements in the new app? |
+| **Old application** | Accounts, roles, direct grants, data, sessions, API credentials | Which permissions/resources still have dependencies? |
+| **New application** | New account IDs, entitlement schemas, data, APIs, and policies | Do actual permissions post-migration match policy? |
+| **Provisioning connector** | Syncs accounts/groups via SCIM or APIs | Linkage keys, single writer, retries, deactivation |
 
-Có nhiều dạng di trú: ứng dụng tự xây dựng sang SaaS, chuyển ERP/CRM sang sản phẩm khác, nâng cấp ứng dụng nhưng thay mô hình quyền, hợp nhất tenant sau sáp nhập, chuyển các module từ hệ thống cũ sang mới theo giai đoạn.
+There are many migration forms: custom-built app to SaaS, switching ERP/CRM vendors, upgrading an app with a new permission model, consolidating tenants after a merger, or migrating modules incrementally from legacy to new systems.
 
-### 2.1. Sơ đồ quan hệ
+### 2.1. Relationship diagram
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn nhà thầu"] --> IAM["IAM / IGA: JML và policy"]
+    HR["HRIS / contractor source"] --> IAM["IAM / IGA: JML and policy"]
     IAM --> IDP["Directory / IdP: SSO, MFA"]
-    IDP --> OLD["Ứng dụng cũ"]
-    IDP --> NEW["Ứng dụng mới"]
+    IDP --> OLD["Old application"]
+    IDP --> NEW["New application"]
     IAM --> SCIM["SCIM / API provisioning"]
     SCIM --> OLD
     SCIM --> NEW
-    OLD -. "Mapping account, role, dữ liệu" .-> MAP["Identity & entitlement crosswalk"]
-    MAP -. "Đối soát" .-> NEW
+    OLD -. "Account, role, data mapping" .-> MAP["Identity & entitlement crosswalk"]
+    MAP -. "Reconcile" .-> NEW
     OLD --> AUDIT["Audit & reconciliation"]
     NEW --> AUDIT
     AUDIT --> IAM
 ~~~
 
-**Authentication** trả lời “ai đang đăng nhập?”. **Authorization** trả lời “người đó được thao tác trên tài nguyên nào?”. **Provisioning** tạo/sửa/vô hiệu hóa account và entitlement; **data ownership** xác định người/nhóm sở hữu bản ghi. Cả bốn mảng cần được kiểm chứng độc lập.
+**Authentication** answers "who is signing in?" **Authorization** answers "what operations may that person perform on which resources?" **Provisioning** creates/updates/disables accounts and entitlements; **data ownership** determines which person/group owns records. All four areas must be verified independently.
 
-Di trú application **không đồng nghĩa** di trú IdP. Giữ nguyên IdP vẫn có thể phát sinh app user ID mới, record ownership mới hoặc quyền đích có nghĩa khác.
+Application migration **is not** IdP migration. Keeping the same IdP can still introduce new app user IDs, new record ownership, or target permissions with different semantics.
 
-## 3. Bất biến cần giữ xuyên suốt
+## 3. Invariants to preserve throughout
 
-Nhóm triển khai nên chốt các điều kiện không được vi phạm:
+The implementation team should lock in non-negotiable conditions:
 
-| Bất biến | Bằng chứng kiểm chứng |
+| Invariant | Verification evidence |
 |---|---|
-| Cùng chủ thể phải liên kết đúng account cũ/mới | Canonical person ID và mapping có phê duyệt |
-| Không tự động gộp nhầm hai người | Không merge chỉ vì email/tên giống; ca mơ hồ được cách ly |
-| Đúng người sở hữu và đọc/sửa đúng dữ liệu | Kiểm thử record owner, team scope, API và UI |
-| Mọi quyền phải còn lý do nghiệp vụ | Desired vs actual entitlement, exception có owner/expiry |
-| Mover phải mất quyền cũ khi hết hiệu lực | Kiểm tra group, direct grant, delegated role và SoD |
-| Leaver không truy cập app cũ hay mới trái SLA | Kiểm thử SSO, local auth, token, session và API |
-| Service account không trở thành orphan | Có owner, purpose, secret lifecycle và access review |
-| Không mất dấu vết | Event ID, mapping version, actor, approver, before/after |
-| Lỗi đồng bộ không gây mass disable/grant | Guardrail, chế độ hold, dry-run, rollback đã diễn tập |
+| Same subject must link to the right old/new accounts | Canonical person ID and approved mapping |
+| Do not auto-merge two distinct people by mistake | No merging solely on matching email/name; ambiguous cases quarantined |
+| Right person owns and reads/edits the right data | Test record owner, team scope, API, and UI |
+| Every permission has a continuing business justification | Desired vs. actual entitlements; exceptions have owner/expiry |
+| Movers lose old permissions when no longer valid | Check groups, direct grants, delegated roles, and SoD |
+| Leavers cannot access old or new apps past SLA | Test SSO, local auth, tokens, sessions, and APIs |
+| Service accounts do not become orphaned | Have owner, purpose, secret lifecycle, and access reviews |
+| No loss of audit trail | Event ID, mapping version, actor, approver, before/after |
+| Sync errors do not cause mass disable/grant | Guardrails, hold mode, dry-run, rehearsed rollback |
 
-Việc “đã sao chép đủ 100% user” chỉ nói lên số lượng bản ghi, chưa chứng minh những bất biến trên.
+"Copied 100% of users" only speaks to record count—it proves none of the invariants above.
 
-## 4. Khảo sát trước khi chuyển ứng dụng
+## 4. Assessing before migrating the application
 
-### 4.1. Inventory user và quyền
+### 4.1. User and permission inventory
 
-Với từng ứng dụng/tenant, ghi nhận:
+For each application/tenant, record:
 
-- Owner nghiệp vụ, owner kỹ thuật, hệ thống tích hợp và SLA.
-- Giao thức đăng nhập: OIDC, SAML, LDAP, local password, OAuth, API key, mTLS, VPN.
-- Khóa user/account: app user ID, IdP subject/NameID, SCIM id, externalId, username, email.
-- Cách cấp quyền: IdP group claim, SCIM group, app role, direct grant, workflow thủ công, JIT.
-- Role/permission, group lồng nhau, administrator, delegated access và exception.
-- Quyền theo tài nguyên: dự án, ticket, tài khoản khách hàng, document, row-level và field-level ACL.
-- Active/inactive/blocked user, guest, contractor, rejoiner và account có nhiều persona.
-- Service account, bot, workflow, OAuth consent, job scheduler, webhook, API token, personal access token.
-- Cơ chế deactivation, session invalidation, audit export, API pagination, rate limit, backup/restore.
+- Business owner, technical owner, integrated systems, and SLA.
+- Sign-in protocols: OIDC, SAML, LDAP, local password, OAuth, API keys, mTLS, VPN.
+- User/account keys: app user ID, IdP subject/NameID, SCIM id, externalId, username, email.
+- Grant mechanisms: IdP group claims, SCIM groups, app roles, direct grants, manual workflows, JIT.
+- Roles/permissions, nested groups, administrators, delegated access, and exceptions.
+- Resource-level access: projects, tickets, customer accounts, documents, row-level and field-level ACLs.
+- Active/inactive/blocked users, guests, contractors, rejoiners, and multi-persona accounts.
+- Service accounts, bots, workflows, OAuth consents, job schedulers, webhooks, API tokens, personal access tokens.
+- Deactivation, session invalidation, audit export, API pagination, rate limits, and backup/restore mechanisms.
 
-Ví dụ:
+Example:
 
-| Đối tượng | Truy cập | Tài nguyên / quyền | Điều cần kiểm tra |
+| Subject | Access | Resources / permissions | What to verify |
 |---|---|---|---|
-| Nhân viên Sales | SSO, nhóm | Khách hàng thuộc team | Team scope mới có tương đương không? |
-| Sales manager | SSO + MFA | Duyệt giảm giá, xem dữ liệu nhóm | SoD, cấp duyệt và phạm vi bản ghi |
-| Nhà thầu | Guest SSO | Project có ngày hết hạn | Contractor expiry không lệ thuộc HRIS nhân viên |
-| Admin | SSO + MFA nâng cao | Cấu hình tenant, export | Không tự copy đặc quyền rộng |
-| Bot tích hợp | OAuth client/token | Đọc và cập nhật record | Quyền tối thiểu, rotate secret, owner |
-| Tài khoản local | Mật khẩu độc lập | Chức năng ứng dụng | Không được bỏ sót khi xử lý leaver |
+| Sales rep | SSO, groups | Customers in team | Is the new team scope equivalent? |
+| Sales manager | SSO + MFA | Approve discounts, view team data | SoD, approval tier, and record scope |
+| Contractor | Guest SSO | Time-bound projects | Contractor expiry does not rely on employee HRIS |
+| Admin | SSO + step-up MFA | Tenant config, exports | Do not blindly copy broad privileges |
+| Integration bot | OAuth client/token | Read and update records | Least privilege, secret rotation, owner |
+| Local account | Standalone password | App functions | Must not be missed when processing leavers |
 
-### 4.2. Đo baseline trước cutover
+### 4.2. Measuring pre-cutover baseline
 
-Chụp trạng thái account, entitlement, record ownership, dữ liệu nhạy cảm, session/token đang hoạt động, orphan/duplicate và JML latency. Phân biệt quyền **đã sai từ trước** với drift mới do migration. Với ứng dụng lớn, lấy baseline theo cohort, department, tenant và mức độ nhạy cảm.
+Capture the state of accounts, entitlements, record ownership, sensitive data, active sessions/tokens, orphans/duplicates, and JML latency. Distinguish **pre-existing wrong permissions** from new migration drift. For large applications, capture baselines by cohort, department, tenant, and sensitivity tier.
 
-Đặc biệt tìm **đường hard-code** trong tích hợp: URL API, tenant ID, app user ID, group ID, role name, callback URL, signing certificate, client ID, scope, webhook secret và scheduled job. Chuyển dữ liệu mà bỏ qua chúng có thể làm lỗi nghiệp vụ hoặc để lại credential cũ.
+Specifically hunt for **hard-coded paths** in integrations: API URLs, tenant IDs, app user IDs, group IDs, role names, callback URLs, signing certificates, client IDs, scopes, webhook secrets, and scheduled jobs. Migrating data while missing these can break business processes or leave old credentials active.
 
-### 4.3. Đừng giả định một người chỉ có một account
+### 4.3. Do not assume one person has only one account
 
-Một chủ thể có thể cố ý có account người dùng thường, privileged account riêng hoặc nhiều affiliation/tenant. Ngược lại, service account là một identity phi con người và có owner chịu trách nhiệm. Khi đối soát duplicate, phải phân biệt **nhiều account hợp lệ theo mục đích** với **duplicate ngoài dự kiến**.
+A subject may intentionally hold a standard user account, a separate privileged account, or multiple affiliations/tenants. Conversely, a service account is a non-human identity with an accountable owner. When reconciling duplicates, distinguish **multiple intentional purpose-built accounts** from **unintended duplicates**.
 
-## 5. Ánh xạ danh tính và tài khoản ứng dụng
+## 5. Mapping identities and application accounts
 
-### 5.1. Những khóa khác nhau
+### 5.1. Distinct keys
 
-| Định danh | Phạm vi | Lưu ý |
+| Identifier | Scope | Notes |
 |---|---|---|
-| **Canonical person ID** | Identity registry/IAM | Ổn định, không dựa trên email, không tái sử dụng |
-| **App user ID cũ** | Ứng dụng nguồn | Có thể là khóa owner của dữ liệu và lịch sử |
-| **App user ID mới** | Ứng dụng đích | Có thể được sinh mới, phải liên kết với canonical ID |
-| **SCIM `id`** | Resource tại service provider | Không mặc định bằng canonical ID |
-| **SCIM `externalId`** | Khóa do provisioning client cung cấp | Phải có quy ước và hành vi vendor rõ |
-| **OIDC issuer + sub** | Principal trong phạm vi issuer | Có thể thay khi đổi IdP/client |
-| **SAML NameID** | Subject trong federation context | Phải xác minh format, issuer và tính ổn định |
-| **Email / UPN** | Liên hệ hoặc tên đăng nhập | Có thể thay đổi hoặc được tái sử dụng |
+| **Canonical person ID** | Identity registry/IAM | Stable, email-independent, never reused |
+| **Old app user ID** | Source application | May be the owner key for data and history |
+| **New app user ID** | Target application | May be newly generated; must link to canonical ID |
+| **SCIM `id`** | Resource at the service provider | Not equal to canonical ID by default |
+| **SCIM `externalId`** | Key supplied by provisioning client | Requires clear convention and vendor behavior |
+| **OIDC issuer + sub** | Principal within issuer scope | May change if IdP/client changes |
+| **SAML NameID** | Subject in federation context | Must verify format, issuer, and stability |
+| **Email / UPN** | Contact or sign-in name | Can change or be reused |
 
-Không được tự gộp account chỉ dựa trên email. Nếu CRM cũ và CRM mới dùng cùng email, vẫn phải xác minh người sở hữu, account type, tenant context và dữ liệu liên quan.
+Never auto-merge accounts based solely on email. Even if old CRM and new CRM share an email, you must verify the owner, account type, tenant context, and related data.
 
-### 5.2. Ví dụ bảng crosswalk
+### 5.2. Crosswalk table example
 
 ~~~yaml
 canonicalPersonId: person-00518
@@ -150,161 +150,161 @@ dataOwnership:
   newOwnerId: new-user-271
 ~~~
 
-Dữ liệu này **chỉ minh họa mô hình**, không phải schema tiêu chuẩn hay ID có thật. Bảng mapping nên lưu actor, approver, nguồn bằng chứng, timestamp, phạm vi tenant, mapping version và lý do sửa. Ràng buộc duy nhất cho cặp **(application, tenant, appUserId)** giúp tránh một account đồng thời trỏ vào hai người.
+This data **only illustrates the model**; it is not a standard schema or real IDs. The mapping table should record actor, approver, evidence source, timestamp, tenant scope, mapping version, and edit reason. A uniqueness constraint on `(application, tenant, appUserId)` prevents one account from pointing to two people simultaneously.
 
-Quy trình matching an toàn:
+Safe matching workflow:
 
-1. Xác định chủ thể từ nguồn có thẩm quyền và canonical ID.
-2. So khớp account nguồn và đích bằng bảng mapping tin cậy.
-3. Đối chiếu ngữ cảnh tenant, loại account, owner dữ liệu, lịch sử quyền và các bằng chứng độc lập.
-4. Với trường hợp một–nhiều, nhiều–một hoặc thiếu chứng cứ: **quarantine**, không auto-merge.
-5. Chỉ link/merge theo khả năng sản phẩm và phê duyệt; giữ audit trước/sau.
-6. Giữ mapping đủ lâu cho reconciliation, điều tra và rollback theo retention policy.
+1. Identify the subject from an authoritative source and canonical ID.
+2. Match source and target accounts via a trusted mapping table.
+3. Cross-check tenant context, account type, data owners, entitlement history, and independent evidence.
+4. For one-to-many, many-to-one, or unverified cases: **quarantine**, do not auto-merge.
+5. Link/merge only within product capabilities and with approval; keep before/after audits.
+6. Retain mappings long enough for reconciliation, investigation, and rollback per retention policy.
 
-**Link** bổ sung quan hệ giữa các account đã xác minh của cùng một chủ thể. **Merge** hợp nhất hai hồ sơ từng được coi là độc lập; merge có thể trộn dữ liệu và quyền, cần đánh giá rủi ro riêng.
+**Link** adds relationships among verified accounts of the same subject. **Merge** combines two profiles previously treated as independent; merging can mix data and permissions and requires dedicated risk review.
 
-### 5.3. Các trường hợp đặc biệt
+### 5.3. Special cases
 
-- Người đổi email hoặc họ tên: vẫn giữ canonical identity.
-- Nhà thầu chuyển thành nhân viên: xác minh lại tư cách và tính lại quyền, không tự giữ quyền contractor.
-- Người nghỉ việc nhưng dữ liệu còn cần bảo tồn: chuyển ownership theo policy, không mở lại account chỉ để đọc history.
-- Một người ở hai tenant: mapping phải có tenant context.
-- Shared queue/nhóm được cấp ownership: xác định owner group và người chịu trách nhiệm.
-- Privileged account riêng: không gộp account admin vào account thường để “giản lược” migration.
+- Email or name changes: keep the canonical identity.
+- Contractor converts to employee: re-verify status and recalculate permissions; do not carry over contractor access automatically.
+- Departed person whose records must be preserved: transfer ownership per policy; do not re-enable the account just to read history.
+- One person across two tenants: mappings must include tenant context.
+- Shared queue/group granted ownership: identify group owner and accountable person.
+- Separate privileged account: never merge an admin account into a regular account to "simplify" migration.
 
-## 6. Chuyển entitlement theo ngữ nghĩa, không theo tên
+## 6. Translating entitlements by semantics, not by name
 
-Đây là chỗ thường gây **mất quyền cần thiết hoặc cấp vượt quyền**. Role có cùng tên trong hai ứng dụng có thể cho phép các hành động rất khác nhau.
+This is a frequent cause of **losing needed access or over-provisioning**. Roles with identical names in two apps can permit vastly different actions.
 
 ### 6.1. Entitlement catalog
 
-Với mỗi quyền ở app nguồn, ghi rõ:
+For every permission in the source app, document:
 
-- Mã quyền và mục đích nghiệp vụ.
+- Permission code and business purpose.
 - Resource type, action, scope: tenant, team, project, record, field.
-- Nguồn cấp: role, group, direct grant, delegated admin, policy.
-- Điều kiện được cấp: department, employmentType, jobFunction, manager, loại hợp đồng.
-- Owner, approver, risk tier, hạn hiệu lực và access review.
-- Ràng buộc SoD hoặc yêu cầu step-up/MFA cho hành động nhạy cảm.
-- Mapping sang role/permission ở ứng dụng mới.
-- Bài kiểm tra hành vi **được phép** và **bị từ chối**.
+- Granting source: role, group, direct grant, delegated admin, policy.
+- Grant conditions: department, employmentType, jobFunction, manager, contract type.
+- Owner, approver, risk tier, expiration, and access review.
+- SoD constraints or step-up/MFA requirements for sensitive actions.
+- Mapping to role/permission in the new app.
+- Test cases for both **allowed** and **denied** behavior.
 
-### 6.2. Ma trận ví dụ
+### 6.2. Example matrix
 
-| Quyền ở CRM-Legacy | Ý nghĩa cũ đã xác minh | Thiết kế tại CRM-Cloud | Rủi ro |
+| Permission in CRM-Legacy | Verified old meaning | Design in CRM-Cloud | Risk |
 |---|---|---|---|
-| `SALES_READ` | Đọc khách hàng thuộc team | Reader + team scope | Role reader toàn tenant quá rộng |
-| `SALES_EDIT` | Sửa record mình được giao | Editor + owner/team policy | Ghi record của nhóm khác |
-| `EXPORT_ALL` | Xuất dữ liệu nhạy cảm toàn tổ chức | Quyền riêng, cần approval mới | Tự gộp vào admin |
-| `APPROVE_DISCOUNT` | Duyệt theo ngưỡng | Policy role + hạn mức | SoD với người tạo đề xuất |
-| `APP_ADMIN` | Quản trị nhiều chức năng | Tách admin role tối thiểu | Tăng quyền do role mới gộp |
+| `SALES_READ` | Read team's customers | Reader + team scope | Tenant-wide reader role is too broad |
+| `SALES_EDIT` | Edit assigned records | Editor + owner/team policy | Editing other teams' records |
+| `EXPORT_ALL` | Export sensitive org-wide data | Separate permission requiring fresh approval | Automatically bundling into admin |
+| `APPROVE_DISCOUNT` | Approve within threshold | Policy role + threshold limit | SoD conflict with proposal creator |
+| `APP_ADMIN` | Administer multiple functions | Split into least-privilege admin roles | Privilege creep from consolidated new role |
 
-Một mapping có thể 1→nhiều, nhiều→1 hoặc không có tương đương. Chủ ứng dụng và security phải phê duyệt **quyền theo hành vi**, không phê duyệt qua tên role giống nhau.
+Mappings may be 1→many, many→1, or have no equivalent. Application owners and security must approve **permissions by behavior**, not by matching role names.
 
-### 6.3. RBAC, ABAC và SoD
+### 6.3. RBAC, ABAC, and SoD
 
-**RBAC** gắn quyền với vai trò. **ABAC** quyết định theo thuộc tính chủ thể, tài nguyên và ngữ cảnh. Ví dụ mã đơn vị `FIN` trong app cũ đổi thành `FINANCE` ở app mới; policy thiếu bước chuẩn hóa có thể cấp sai quyền.
+**RBAC** binds permissions to roles. **ABAC** evaluates subject, resource, and context attributes. For instance, org code `FIN` in the old app becomes `FINANCE` in the new app; a policy lacking normalization can grant wrong permissions.
 
-Kiểm thử các tình huống:
+Test these scenarios:
 
-- Người dùng role Sales chỉ xem đúng team của mình.
-- Nhân viên chuyển Sales → Finance mất quyền Sales cũ.
-- Một user không thể vừa tạo vừa tự duyệt một giao dịch nếu SoD cấm.
-- User có group claim đúng nhưng còn direct grant trái chính sách ở app mới.
-- Role admin tạm cho migration có hạn và được tự thu hồi.
-- Quyền truy cập qua API/export phù hợp với quyền ở giao diện.
+- A Sales user views only their own team.
+- An employee transferring Sales → Finance loses old Sales permissions.
+- A user cannot both create and self-approve a transaction if SoD forbids it.
+- A user has the right group claim yet holds a policy-violating direct grant in the new app.
+- Temporary admin roles for migration expire and are auto-revoked.
+- API/export permissions match UI permissions.
 
-**Desired entitlements** đến từ policy hiện hành và ngoại lệ được phê duyệt. **Actual entitlements** là quyền app mới đang thực thi: nhóm, direct role, local ACL, delegated access và token. Phải đối soát hai phía; chỉ đọc danh sách group chưa đủ.
+**Desired entitlements** come from current policies and approved exceptions. **Actual entitlements** are what the new app enforces: groups, direct roles, local ACLs, delegated access, and tokens. Reconcile both sides; reading group lists alone is insufficient.
 
-## 7. Di trú data ownership và quyền theo bản ghi
+## 7. Migrating data ownership and record-level permissions
 
-Nếu copy dữ liệu đúng nhưng không chuyển **authorization context**, record có thể bị người không hợp lệ xem hoặc owner hợp lệ không còn thấy.
+Copying data accurately without migrating **authorization context** can expose records to unauthorized users or lock out rightful owners.
 
-### 7.1. Các lớp dữ liệu liên quan IAM
+### 7.1. IAM-related data layers
 
 - Record owner, creator, assignee, team, organization/tenant.
-- Nhóm người xem/sửa, record-level ACL, field-level access.
-- Delegated owner, shared queue, approval chain.
-- Dữ liệu của người đã nghỉ hoặc tài khoản đã bị khóa.
-- Lịch sử audit có subject ID của hệ nguồn.
-- Chia sẻ cho guest, partner và các liên kết công khai có điều kiện.
+- Viewer/editor groups, record-level ACLs, field-level access.
+- Delegated owners, shared queues, approval chains.
+- Data belonging to departed personnel or locked accounts.
+- Audit history referencing source-system subject IDs.
+- Guest/partner shares and conditional public links.
 
-### 7.2. Cách chuyển ownership
+### 7.2. How to migrate ownership
 
-1. Lập mapping record ID và owner ID cũ ↔ ID mới.
-2. Xác minh owner là user, group hay service identity; không mặc định owner luôn là người.
-3. Tính lại phạm vi quyền theo policy hiện hành thay vì copy ACL cũ nguyên xi.
-4. Với owner không còn active, áp quy trình bàn giao và retention đã phê duyệt.
-5. Kiểm thử cả positive và negative authorization trên dữ liệu mẫu an toàn.
-6. Kiểm tra API, báo cáo và chức năng xuất dữ liệu; chúng có thể bỏ qua filter UI.
-7. Giữ lịch sử truy vết actor cũ, không gán sai hành động quá khứ cho user mới.
+1. Map old record IDs and owner IDs ↔ new IDs.
+2. Verify whether the owner is a user, group, or service identity; never assume owners are always humans.
+3. Recompute access scopes from current policy rather than copying old ACLs verbatim.
+4. For inactive owners, apply approved handover and retention workflows.
+5. Test both positive and negative authorization on safe sample data.
+6. Check APIs, reports, and data exports; they may bypass UI filters.
+7. Preserve historical actor trails; never misattribute past actions to a new user.
 
-**Ví dụ:** Role “Manager” ở app cũ chỉ xem record thuộc nhóm mình quản lý. Role “Manager” ở app mới mặc định xem toàn tenant. Copy theo tên tạo privilege escalation. Phải cấu hình scope hoặc custom policy tương đương, rồi thử với record của nhóm khác.
+**Example:** The "Manager" role in the old app only viewed records in their managed team. The "Manager" role in the new app views the entire tenant by default. Copying by name causes privilege escalation. Configure equivalent scopes or custom policies, then test against another team's records.
 
-## 8. Xác thực, SSO và account linking
+## 8. Authentication, SSO, and account linking
 
-Ứng dụng đích có thể dùng cùng IdP nhưng khóa nhận diện nội bộ vẫn khác. Cần xác định ứng dụng liên kết user bằng **OIDC issuer + sub**, SAML **issuer/NameID**, SCIM externalId hoặc một ID riêng.
+The target app may share the same IdP yet still use a different internal identifier. Determine whether the app links users by **OIDC issuer + sub**, SAML **issuer/NameID**, SCIM `externalId`, or a proprietary ID.
 
-### 8.1. Tránh JIT tạo account trùng
+### 8.1. Preventing JIT from creating duplicate accounts
 
-Một số ứng dụng có **just-in-time (JIT) provisioning** khi người dùng đăng nhập lần đầu. Nếu connector SCIM đã tạo account mới nhưng JIT không nhận ra liên kết, hệ thống có thể sinh account thứ hai, mỗi account có dữ liệu/quyền khác nhau.
+Some apps perform **just-in-time (JIT) provisioning** on first sign-in. If a SCIM connector already created the new account but JIT fails to recognize the link, the system may spawn a second account with diverging data/permissions.
 
-Trước khi mở đăng nhập diện rộng:
+Before broad login rollout:
 
-- Xác nhận cách vendor hỗ trợ pre-link, external ID và cập nhật user hiện có.
-- Kiểm thử trên người đổi email, người có nhiều role và trường hợp trùng email.
-- Không auto-create khi mapping chưa đủ bằng chứng.
-- Quy định ai là writer và quy tắc giải quyết xung đột SCIM/JIT.
-- Xác minh không tồn tại app user ẩn hoặc role cũ sau liên kết.
+- Confirm vendor support for pre-linking, external IDs, and updating existing users.
+- Test users with changed emails, multiple roles, and email collisions.
+- Disable auto-creation when mapping evidence is insufficient.
+- Define the authoritative writer and SCIM/JIT conflict rules.
+- Verify no hidden app users or old roles remain after linking.
 
-### 8.2. Không bỏ sót đường truy cập ngoài SSO
+### 8.2. Do not miss non-SSO access paths
 
-SSO thành công không chứng minh tất cả credential cũ đã hết hiệu lực. Kiểm tra:
+Successful SSO does not prove all old credentials are invalidated. Inspect:
 
-- Local username/password hoặc quyền đăng nhập khẩn cấp.
-- Mobile/desktop session và refresh token.
-- Personal access token, API key, SSH key.
-- OAuth delegated consent cho ứng dụng bên thứ ba.
-- Bot, service principal và certificate.
-- Guest account, account liên tenant và tích hợp webhook.
+- Local usernames/passwords or emergency sign-in privileges.
+- Mobile/desktop sessions and refresh tokens.
+- Personal access tokens, API keys, SSH keys.
+- OAuth delegated consents to third-party apps.
+- Bots, service principals, and certificates.
+- Guest accounts, cross-tenant accounts, and webhook integrations.
 
-Một token tự chứa có thể tiếp tục hợp lệ đến hạn hết hiệu lực nếu resource server không hỗ trợ thu hồi tức thì. Cần thiết kế SLA, session lifetime và biện pháp giảm rủi ro theo khả năng sản phẩm.
+Self-contained tokens may stay valid until expiration if the resource server lacks immediate revocation. Design SLAs, session lifetimes, and mitigations around product capabilities.
 
-## 9. Provisioning qua SCIM/API
+## 9. Provisioning via SCIM/API
 
-### 9.1. Phân biệt các loại ID
+### 9.1. Distinguishing ID types
 
-- **SCIM id:** do service provider phát hành, dùng để thao tác trên resource trong SP.
-- **SCIM externalId:** giá trị phía client định nghĩa để liên kết với hệ quản lý danh tính.
-- **Application user ID:** khóa nội bộ của app; có thể giống SCIM id ở vài sản phẩm nhưng không được mặc định.
-- **Canonical person ID:** khóa danh tính chuẩn; chỉ dùng làm externalId nếu vendor và thiết kế hỗ trợ.
+- **SCIM id:** issued by the service provider to manipulate SP resources.
+- **SCIM externalId:** client-supplied value for linking with the identity management system.
+- **Application user ID:** internal app key; may match SCIM id in some products, never assume it.
+- **Canonical person ID:** stable person key; use as `externalId` only if supported by vendor and design.
 
-Trước khi thay connector, phải kiểm kê tài khoản app mới đang có và xác nhận phương pháp **link/update** thay vì tạo mới theo email.
+Before switching connectors, inventory existing accounts in the new app and confirm a **link/update** method rather than recreating by email.
 
-### 9.2. Ma trận hành vi cần thử
+### 9.2. Behavior matrix to test
 
-| Tác vụ | Kết quả mong đợi |
+| Operation | Expected outcome |
 |---|---|
-| Create | Tạo đúng account cho chủ thể được xác minh, role ban đầu tối thiểu |
-| Update attribute | Đổi email, manager, department mà không mất liên kết |
-| Add/remove group | Quyền tăng/giảm theo policy, không để direct grant tồn dư |
-| Deactivate | Chặn truy cập theo effective time, kiểm tra ứng dụng và phiên |
-| Rejoiner | Xác minh lại trước khi khôi phục account, tính lại quyền |
-| Retry/duplicate event | Idempotent, không tạo user/role lặp |
-| Out-of-order event | Event cũ không hồi sinh account đã nghỉ |
-| API failure/timeout | Retry/backoff có kiểm soát, lưu lỗi và đối soát |
-| Bulk change | Có guardrail, không tự xóa hàng loạt do source thiếu |
-| Reconciliation | Đọc actual state từ ứng dụng đích, không chỉ HTTP response |
+| Create | Creates right account for verified subject with least-privilege initial roles |
+| Update attribute | Updates email, manager, department without breaking linkage |
+| Add/remove group | Access increases/decreases per policy; no residual direct grants |
+| Deactivate | Blocks access at effective time; checks app and sessions |
+| Rejoiner | Re-verifies before restoring account; recalculates permissions |
+| Retry/duplicate event | Idempotent; no duplicate users or grants |
+| Out-of-order event | Old event does not resurrect departed account |
+| API failure/timeout | Controlled retry/backoff, errors logged and reconciled |
+| Bulk change | Guardrails active; no mass deletion on incomplete source |
+| Reconciliation | Reads actual state from target app, not just HTTP responses |
 
-SCIM hoặc API vendor có thể khác nhau về soft-delete, deactivate, PATCH, group semantics và rate limit. Phải kiểm thử trên sản phẩm và phiên bản thực tế.
+SCIM or vendor APIs may vary on soft-delete, deactivation, PATCH, group semantics, and rate limits. Test on the actual product and version.
 
-### 9.3. Single writer trong giai đoạn song song
+### 9.3. Single writer during parallel operation
 
-Đề ra ma trận **source of truth** cho từng thuộc tính/role/cohort. Có thể cùng cập nhật app cũ và mới từ IAM/IGA, nhưng không để hai connector tự đọc/ghi lẫn nhau tạo vòng lặp.
+Establish a **source of truth** matrix per attribute/role/cohort. IAM/IGA may update both old and new apps, but never allow two connectors to read/write each other in a loop.
 
-Ví dụ lỗi: IAM cập nhật nhóm Finance ở app mới, một sync ngược lấy nhóm cũ từ app cũ rồi ghi đè; quyền dao động giữa hai trạng thái. Giải pháp là writer duy nhất có thẩm quyền, xác định phiên bản sự kiện và đối soát định kỳ.
+Failure example: IAM updates the Finance group in the new app, and a reverse sync pulls the old group from the old app and overwrites it; permissions oscillate between two states. The fix is a single authoritative writer, event versioning, and periodic reconciliation.
 
-### 9.4. Pseudocode xử lý lifecycle
+### 9.4. Lifecycle processing pseudocode
 
 ~~~text
 onLifecycleEvent(event):
@@ -336,316 +336,315 @@ onLifecycleEvent(event):
     audit(event.id, person.id, oldAccount, newAccount, desired)
 ~~~
 
-Đây là **mã giả**, không phải mã triển khai production. Hệ thực cần xử lý concurrency, transaction/queue, retry, race condition, version và kiểm tra kết quả ở từng target.
+This is **pseudocode**, not production code. Real systems must handle concurrency, transactions/queues, retries, race conditions, versioning, and per-target verification.
 
-## 10. Bảo toàn Joiner–Mover–Leaver
+## 10. Preserving Joiner–Mover–Leaver
 
-Việc nhập snapshot user không mang theo toàn bộ logic vòng đời. Trong thời gian migration, HRIS/nguồn hợp đồng vẫn phát sự kiện mới; IAM/IGA phải tính **trạng thái quyền ở thời điểm hiện hành**.
+Importing a user snapshot does not carry lifecycle logic with it. During migration, the HRIS/contract source continues emitting new events; IAM/IGA must compute **access state at the current point in time**.
 
-| Giai đoạn | Luồng cần giữ | Nguy cơ đặc thù |
+| Phase | Flow to preserve | Specific risks |
 |---|---|---|
-| **Joiner** | Xác minh, link/tạo account, cấp quyền theo ngày hiệu lực | JIT/SCIM sinh duplicate; cấp quyền quá sớm |
-| **Mover** | Cấp role mới, thu hồi role cũ, kiểm tra SoD | Chỉ thêm quyền mới, direct role cũ còn tồn dư |
-| **Leaver** | Ngừng SSO/local auth, thu hồi app role, token, session | App cũ còn hoạt động, token/API key không bị revoke |
-| **Rejoiner** | Xác minh lại và tính lại quyền | Khôi phục quyền cũ không có lý do |
-| **Contractor expiry** | Theo nguồn hợp đồng có thẩm quyền | HRIS nhân viên không chứa nhà thầu |
-| **Leave of absence** | Xử lý trạng thái tạm thời theo policy | Bị hiểu nhầm thành nghỉ việc vĩnh viễn |
+| **Joiner** | Verify, link/create account, grant access on effective date | JIT/SCIM duplicates; premature provisioning |
+| **Mover** | Grant new role, revoke old role, check SoD | Only adding new permissions; old direct roles linger |
+| **Leaver** | Stop SSO/local auth, revoke app roles, tokens, sessions | Old app stays active; tokens/API keys unrevoked |
+| **Rejoiner** | Re-verify and recalculate permissions | Unjustified restoration of old permissions |
+| **Contractor expiry** | Follow authoritative contract source | Employee HRIS lacks contractors |
+| **Leave of absence** | Handle temporary status per policy | Mistaken for permanent termination |
 
 ### 10.1. Joiner
 
-Có thể chuẩn bị account trước ngày bắt đầu làm việc nhưng kích hoạt quyền phải theo chính sách. Nếu người mới đã có account từ giai đoạn thử nghiệm, cần **link** thay vì tạo lại.
+Accounts may be staged ahead of the start date, but permission activation must follow policy. If a new hire already has an account from a test phase, **link** it rather than recreating it.
 
 ### 10.2. Mover
 
-Nhân viên chuyển từ Sales sang Finance trong ngày cutover. Snapshot cũ còn quyền CRM Sales nhưng policy hiện hành chỉ cho Finance. IAM cần replay event hoặc tính lại desired entitlement trước khi kích hoạt app mới, xử lý direct grant và quyền bàn giao có expiry.
+An employee transfers from Sales to Finance on cutover day. The old snapshot still holds CRM Sales access, whereas current policy grants only Finance. IAM must replay events or recompute desired entitlements before enabling the new app, handling direct grants and time-bound handover access.
 
 ### 10.3. Leaver
 
-Khi người dùng nghỉ việc, phải chặn cả hai ứng dụng đang phục vụ, kể cả local login, API key, OAuth grant và phiên. Không coi “không còn trong batch HRIS” là bằng chứng leaver duy nhất: batch lỗi có thể thiếu dữ liệu và gây mass deprovision.
+When a user leaves, block both active applications, including local logins, API keys, OAuth grants, and sessions. Never treat "absent from HRIS batch" as sole proof of a leaver: faulty batches can omit records and trigger mass deprovisioning.
 
-### 10.4. Service account và workload identity
+### 10.4. Service accounts and workload identities
 
-Service account, bot và workload OAuth thường không có record trong HRIS. Dùng registry riêng có owner, lý do tồn tại, quyền tối thiểu, target API, secret/credential, expiry và review cycle.
+Service accounts, bots, and OAuth workloads typically lack HRIS records. Use a dedicated registry tracking owner, purpose, least privilege, target APIs, secrets/credentials, expiry, and review cycles.
 
-Khi owner cá nhân nghỉ việc, cần bàn giao service account và rotate credential theo runbook, không tự động xóa job đang phục vụ sản xuất mà không đánh giá phụ thuộc. Cũng không để service account trở thành account vô chủ.
+When an individual owner leaves, transfer service account ownership and rotate credentials per runbook; never auto-delete production jobs without assessing dependencies. Nor let service accounts become ownerless.
 
-## 11. Các chiến lược migration
+## 11. Migration strategies
 
-| Chiến lược | Cơ chế | Phù hợp | Rủi ro |
+| Strategy | Mechanism | Best fit | Risks |
 |---|---|---|---|
-| **Big-bang** | Đổi toàn bộ tại một cửa sổ | Ít user và phụ thuộc, rollback đã thử | Tác động rộng khi mapping/role sai |
-| **Phased by cohort** | Chuyển từng nhóm người dùng | Tổ chức lớn, nhiều đơn vị | Record/role chia sẻ giữa cohort |
-| **Phased by capability** | Chuyển từng module/tính năng | Hệ có thể chia ranh giới nghiệp vụ | Hai app giữ dữ liệu/quyền khác nhau |
-| **Parallel run** | Chạy cũ và mới cùng lúc | Muốn so sánh và thử nghiệm trên thực tế | Dual write, drift, leaver phải bị chặn ở cả hai |
-| **Read-only legacy** | App cũ giữ quyền đọc có kiểm soát | Cần tra cứu lịch sử | “Chỉ đọc” vẫn có thể lộ dữ liệu |
-| **Incremental replacement** | Thay dần API/workflow cũ | Nhiều tích hợp phức tạp | Source of truth không rõ, lộ đường truy cập cũ |
+| **Big-bang** | Switch everything in one window | Few users and dependencies, tested rollback | Broad impact if mappings/roles are wrong |
+| **Phased by cohort** | Migrate user groups incrementally | Large orgs, multiple business units | Records/roles shared across cohorts |
+| **Phased by capability** | Migrate one module/feature at a time | Systems with clean business boundaries | Two apps hold diverging data/permissions |
+| **Parallel run** | Run old and new simultaneously | Want real-world comparison and testing | Dual writes, drift, leavers must be blocked on both |
+| **Read-only legacy** | Old app kept read-only under control | Historical lookup needed | "Read-only" can still leak data |
+| **Incremental replacement** | Gradually replace legacy APIs/workflows | Complex multi-integration systems | Unclear source of truth, exposed legacy paths |
 
-Chọn theo khả năng hỗ trợ account linking, scope dữ liệu, SLA, độ phức tạp tích hợp, rủi ro vận hành và khả năng rollback. **Shadow/dry-run** giúp so mapping và entitlement dự kiến trước khi cho writer tác động production.
+Choose based on account linking support, data scope, SLAs, integration complexity, operational risk, and rollback capability. **Shadow/dry-run** helps compare expected mappings and entitlements before writers touch production.
 
-## 12. Từng bước triển khai
+## 12. Step-by-step implementation
 
-### Giai đoạn A — Discover & design
+### Phase A — Discover & design
 
-1. Lập inventory account, role, group, data owner, local access, token, integration và owner.
-2. Chụp baseline user/account/entitlement và JML latency; phân loại drift đã có.
-3. Xác định canonical ID, mapping old/new account/record owner và nguồn có thẩm quyền.
-4. Thiết kế entitlement catalog, RBAC/ABAC, SoD và kiểm thử quyền trên record/API.
-5. Chốt single writer, chiến lược rollout, no-go criteria, SLA và runbook rollback.
+1. Inventory accounts, roles, groups, data owners, local access, tokens, integrations, and owners.
+2. Capture baselines for users/accounts/entitlements and JML latency; classify existing drift.
+3. Define canonical IDs, old/new account/record owner mappings, and authoritative sources.
+4. Design the entitlement catalog, RBAC/ABAC, SoD, and record/API permission tests.
+5. Lock single writers, rollout strategy, no-go criteria, SLAs, and rollback runbook.
 
-### Giai đoạn B — Build & mapping
+### Phase B — Build & mapping
 
-1. Cấu hình app mới, SSO/MFA, API, SCIM và quyền connector tối thiểu.
-2. Tạo/link account đã xác minh; quarantine ca mơ hồ.
-3. Ánh xạ role/permission dựa trên hành vi và scope, có phê duyệt.
-4. Chuyển dữ liệu mẫu cùng owner/ACL; kiểm tra cả quyền bị từ chối.
-5. Thiết lập queue, event deduplication, idempotency, monitoring và reconciliation.
-6. Chuẩn bị service identity, secret, API scope và phương án thu hồi credential cũ.
+1. Configure new app, SSO/MFA, APIs, SCIM, and least-privilege connector rights.
+2. Create/link verified accounts; quarantine ambiguous cases.
+3. Map roles/permissions by behavior and scope with approvals.
+4. Migrate sample data with owners/ACLs; test denied permissions too.
+5. Set up queues, event deduplication, idempotency, monitoring, and reconciliation.
+6. Prepare service identities, secrets, API scopes, and old credential revocation plans.
 
-### Giai đoạn C — Pilot
+### Phase C — Pilot
 
-Chọn cohort gồm user thường, user nhiều role, manager, admin, joiner có ngày hiệu lực tương lai, mover, leaver, nhà thầu, guest, service account, user có direct grant và owner record đặc biệt. Thử đăng nhập, thao tác nghiệp vụ, account linking, API, export và quyền dữ liệu.
+Select a cohort covering regular users, multi-role users, managers, admins, future-dated joiners, movers, leavers, contractors, guests, service accounts, users with direct grants, and special record owners. Test logins, business operations, account linking, APIs, exports, and data permissions.
 
-Bổ sung failure case: source batch rỗng, SCIM trả lỗi, API rate limit, event trùng/sai thứ tự, quyền mới rộng hơn, mapping mơ hồ, session/token tồn dư, rollback khi có event mới.
+Add failure cases: empty source batches, SCIM errors, API rate limits, duplicate/out-of-order events, broader new permissions, ambiguous mappings, residual sessions/tokens, and rollback with intervening events.
 
-### Giai đoạn D — Cutover
+### Phase D — Cutover
 
-1. Xác nhận go/no-go, backup/snapshot, mapping version, phân công trực và kênh báo sự cố.
-2. Tạm dừng/chuyển writer theo cohort, ghi mốc event backlog và dữ liệu delta.
-3. Chuyển account, record ownership, role và routing theo trình tự có kiểm soát.
-4. Replay JML delta theo version/effective time; không hồi sinh account của leaver.
-5. Kiểm tra SSO/MFA, actual entitlement, quyền record, API và service job.
-6. Theo dõi drift, lỗi, queue lag và kết quả người dùng; pause khi vượt guardrail.
+1. Confirm go/no-go, backups/snapshots, mapping version, on-call assignments, and incident channels.
+2. Pause/switch writers by cohort; record event backlog checkpoints and delta data.
+3. Migrate accounts, record ownership, roles, and routing in controlled order.
+4. Replay JML deltas by version/effective time; never resurrect leaver accounts.
+5. Verify SSO/MFA, actual entitlements, record permissions, APIs, and service jobs.
+6. Monitor drift, errors, queue lag, and user outcomes; pause if guardrails trip.
 
-### Giai đoạn E — Stabilize & retire
+### Phase E — Stabilize & retire
 
-Đối soát toàn bộ desired vs actual state, review quyền đặc quyền/direct grant, xác nhận không còn đường truy cập app cũ ngoài phạm vi được duyệt. Thu hồi credential, connector, OAuth client, certificate, local account và quyền quản trị cũ theo kế hoạch. Giữ hồ sơ audit/crosswalk theo retention và chủ ứng dụng ký nghiệm thu.
+Reconcile all desired vs. actual state, review privileged roles/direct grants, and confirm no unapproved legacy app access paths remain. Revoke old credentials, connectors, OAuth clients, certificates, local accounts, and admin rights per plan. Retain audit/crosswalk records per retention policy and obtain app owner sign-off.
 
-## 13. Đối soát, guardrail và failure mode
+## 13. Reconciliation, guardrails, and failure modes
 
-| Chênh lệch | Nguyên nhân | Hành động |
+| Discrepancy | Cause | Action |
 |---|---|---|
-| Có người nhưng app đích thiếu account | Provisioning lỗi hoặc chưa đến ngày hiệu lực | Retry/ticket theo SLA, không tự tạo trùng |
-| Hai app account trỏ một người ngoài thiết kế | JIT và SCIM cùng tạo | Pause, xác minh link/merge |
-| Một app account trỏ hai người | Mapping sai nghiêm trọng | Cách ly account và điều tra |
-| User có role quá rộng | Role mapping 1:1 theo tên | Sửa scope, thu hồi quyền và review |
-| Owner dữ liệu lệch | Mapping record owner sai | Đối soát crosswalk, test ACL |
-| User đã nghỉ vẫn đăng nhập được | Local auth/token/session hoặc app cũ | Thu hồi từng đường, xác minh thực tế |
-| Group thay đổi liên tục | Hai writer tranh chấp | Pause một writer, sửa authority |
-| Batch nguồn giảm bất thường | Export lỗi, sự kiện thiếu | Hold, xác minh trước bulk disable |
-| Service bot thất bại | Token/endpoint/scope đổi | Sửa theo owner, kiểm tra least privilege |
+| Person exists, target app lacks account | Provisioning failed or not yet effective | Retry/ticket per SLA; do not blindly create duplicates |
+| Two app accounts point to one person unexpectedly | Both JIT and SCIM created accounts | Pause, verify link/merge |
+| One app account points to two people | Critical mapping error | Quarantine account and investigate |
+| User has overly broad role | 1:1 role mapping by name | Fix scope, revoke excess access, and review |
+| Data owner mismatch | Wrong record owner mapping | Reconcile crosswalk, test ACLs |
+| Departed user can still sign in | Local auth/token/session or old app | Revoke each path, verify actual access |
+| Groups flap continuously | Two competing writers | Pause one writer, fix authority |
+| Source batch drops abnormally | Export error, missing events | Hold, verify before bulk disable |
+| Service bot fails | Token/endpoint/scope changed | Fix with owner, verify least privilege |
 
-**Guardrail bulk change:** Nếu một batch đề xuất vô hiệu hóa một tỷ lệ lớn user active hoặc cấp nhiều quyền nhạy cảm, hệ thống phải nhận diện bất thường, dừng các thay đổi ảnh hưởng rộng và xác minh nguồn có thẩm quyền. Ngưỡng thực tế dựa trên baseline tổ chức; không sử dụng một ngưỡng minh họa như tiêu chuẩn phổ quát.
+**Bulk-change guardrail:** If a batch proposes disabling a large percentage of active users or granting many sensitive permissions, the system must flag the anomaly, halt wide-impact mutations, and verify with the authoritative source. Actual thresholds depend on organizational baselines; do not treat illustrative thresholds as universal standards.
 
-## 14. Bảo mật, quyền riêng tư và audit
+## 14. Security, privacy, and auditing
 
-Connector nên dùng service identity riêng với quyền tối thiểu; phân biệt credential **read-only dry-run** với writer production. Lưu secret trong vault, rotate khi chuyển sang app mới; giới hạn quyền xem export dữ liệu, bảng mapping và nhật ký.
+Connectors should use dedicated service identities with least privilege; separate **read-only dry-run** credentials from production writers. Store secrets in a vault and rotate upon moving to the new app; restrict access to data exports, mapping tables, and logs.
 
-Mỗi quyết định tạo/link/disable account, chuyển record ownership, grant/revoke role cần lưu:
+Every decision to create/link/disable accounts, transfer record ownership, or grant/revoke roles must log:
 
-| Trường audit | Ý nghĩa |
+| Audit field | Meaning |
 |---|---|
-| `eventId` / `correlationId` | Liên kết HR source, IAM, app cũ và mới |
-| Canonical person ID | Chủ thể thực của thay đổi |
-| Old/new app user ID và tenant | Bằng chứng liên kết account |
-| Old/new entitlement, record scope | Quyền và tài nguyên bị tác động |
-| Policy/mapping version | Quy tắc đã tạo ra quyết định |
-| Actor, approver, exception, ticket | Người/hệ thống chịu trách nhiệm |
-| Timestamp, target, outcome/retry | Điều tra thời điểm, lỗi và trạng thái |
+| `eventId` / `correlationId` | Links HR source, IAM, old app, and new app |
+| Canonical person ID | Actual subject of the change |
+| Old/new app user ID and tenant | Account linkage evidence |
+| Old/new entitlements, record scope | Affected permissions and resources |
+| Policy/mapping version | Rules that produced the decision |
+| Actor, approver, exception, ticket | Accountable person/system |
+| Timestamp, target, outcome/retry | Investigating timing, errors, and status |
 
-Không ghi password, private key, raw token hoặc dữ liệu HR nhạy cảm không cần thiết vào log. Áp mã hóa, phân quyền truy cập và retention phù hợp chính sách/pháp luật áp dụng.
+Never log passwords, private keys, raw tokens, or unnecessary sensitive HR data. Apply encryption, access controls, and retention aligned with applicable policies/laws.
 
-Sau chuyển đổi, **access review** cần rà soát role đặc quyền, direct grant, guest, service account, account shared và exception migration. Một quyền không còn owner hoặc lý do nghiệp vụ phải có kế hoạch thu hồi.
+Post-transition, **access reviews** must inspect privileged roles, direct grants, guests, service accounts, shared accounts, and migration exceptions. Any permission lacking an owner or business justification needs a revocation plan.
 
-## 15. Rollback không chỉ là chuyển URL về ứng dụng cũ
+## 15. Rollback is not just switching the URL back to the old app
 
-Một số thay đổi khó đảo ngược như merge account, xóa dữ liệu, rotate credential, chuyển record ownership hoặc cập nhật dữ liệu ở cả hai ứng dụng. Vì vậy cần diễn tập rollback trước cutover.
+Some changes are hard to reverse, such as merging accounts, deleting data, rotating credentials, transferring record ownership, or updating data in both apps. Rehearse rollback before cutover.
 
-### 15.1. Khi nào cần pause/rollback?
+### 15.1. When to pause/roll back?
 
-Các tình huống như mapping sai người, user nhìn thấy dữ liệu ngoài scope, mất đăng nhập rộng, leaver vẫn truy cập, cấp nhầm đặc quyền hoặc sync gây mass disable cần ngưỡng và owner quyết định.
+Scenarios such as wrong-person mapping, users viewing out-of-scope data, widespread login outage, leavers retaining access, erroneous privilege grants, or sync triggering mass deactivation require defined thresholds and decision owners.
 
-### 15.2. Runbook rollback
+### 15.2. Rollback runbook
 
-1. **Pause writer** gây lỗi; lưu snapshot, mapping version, event backlog, log và audit.
-2. Xác định mọi joiner/mover/leaver, role change và data update phát sinh sau cutover.
-3. Chốt hệ thống nào giữ dữ liệu có thẩm quyền và IAM nào tính quyền hiện hành.
-4. Khôi phục routing/trust chỉ cho account hợp lệ; không mở lại leaver từ snapshot cũ.
-5. Replay delta idempotent, xử lý version và kiểm chứng quyền thực tế ở cả hai hệ.
-6. Xác minh SSO/MFA, local auth, API token, record ownership và service job.
-7. Ghi incident, nguyên nhân, hành động khắc phục và quyết định có tiếp tục rollout.
+1. **Pause faulty writer**; preserve snapshots, mapping versions, event backlogs, logs, and audit trails.
+2. Identify every joiner/mover/leaver, role change, and data update occurring after cutover.
+3. Lock which system holds authoritative data and which IAM computes current permissions.
+4. Restore routing/trust only for valid accounts; never reopen leavers from old snapshots.
+5. Replay deltas idempotently, honoring versions, and verify actual permissions on both systems.
+6. Verify SSO/MFA, local auth, API tokens, record ownership, and service jobs.
+7. Document incident, root cause, remediation, and decision on continuing rollout.
 
-**Lưu ý:** một bản backup cũ có thể chứa trạng thái active của người đã nghỉ việc. Restore từ backup phải đi kèm tính lại desired state theo **JML hiện tại**, không copy quyền cũ một cách mù quáng.
+**Note:** an old backup may show departed personnel as active. Restoring from backup must be paired with recalculating desired state from **current JML**, never blindly copying old permissions.
 
-## 16. Case study: chuyển CRM-Legacy sang CRM-Cloud
+## 16. Case study: migrating CRM-Legacy to CRM-Cloud
 
-Giả sử công ty có **900 nhân viên, 60 nhà thầu, 4 nhóm kinh doanh và 18 hệ tích hợp**. CRM-Legacy dùng SSO và API tự phát, còn CRM-Cloud dùng cùng IdP nhưng có app user ID mới, RBAC khác và SCIM provisioning.
+Suppose a company has **900 employees, 60 contractors, 4 business teams, and 18 integrations**. CRM-Legacy uses SSO and custom APIs, while CRM-Cloud uses the same IdP but has new app user IDs, different RBAC, and SCIM provisioning.
 
-### Bước 1 — Đánh giá hiện trạng
+### Step 1 — Current-state assessment
 
-Nhóm phát hiện 23 người có quyền `EXPORT_ALL` cấp trực tiếp, 7 bot dùng personal API token, một số record thuộc account của người đã nghỉ việc và role “Manager” ở cloud cho phép xem phạm vi rộng hơn ở legacy.
+The team discovers 23 people with directly granted `EXPORT_ALL` permissions, 7 bots using personal API tokens, several records owned by departed employees, and a cloud "Manager" role granting broader visibility than legacy.
 
-### Bước 2 — Mapping danh tính và quyền
+### Step 2 — Identity and permission mapping
 
-Identity registry giữ canonical person ID. Bảng old/new app user ID được xác minh bởi nguồn danh tính và chủ ứng dụng. Các hồ sơ trùng email hoặc ownership không rõ được cách ly. Entitlement owner quyết định `EXPORT_ALL` phải được phê duyệt lại; role Manager được giới hạn theo team. Record của leaver được bàn giao theo policy, không kích hoạt lại user.
+The identity registry preserves canonical person IDs. The old/new app user ID table is verified by the identity source and application owner. Profiles with duplicate emails or unclear ownership are quarantined. The entitlement owner decides `EXPORT_ALL` must be re-approved; the Manager role is scoped to teams. Leaver records are handed over per policy without reactivating the user.
 
-### Bước 3 — Pilot
+### Step 3 — Pilot
 
-Pilot phát hiện hai lỗi:
+The pilot uncovers two bugs:
 
-- Một nhân viên chuyển Sales → Finance sau thời điểm snapshot nhưng trước lúc app mới được kích hoạt. Đồng bộ snapshot khiến user còn quyền Sales.
-- Một user đăng nhập SSO lần đầu làm JIT tạo account mới trong khi SCIM đã có account cùng người.
+- An employee transferred Sales → Finance after the snapshot but before the new app was enabled. Syncing the snapshot left the user with Sales permissions.
+- A user signing in via SSO for the first time triggered JIT to create a new account while SCIM already held an account for that person.
 
-Nhóm sửa bằng cách tính lại desired state từ JML hiện hành, replay delta theo version, pre-link account và giới hạn auto-create. Sau đó thử lại cả cấp/thu hồi quyền và quyền bị từ chối trên record khác team.
+The team fixes these by recalculating desired state from current JML, replaying deltas by version, pre-linking accounts, and restricting auto-creation. They then re-test both grants/revocations and denials on another team's records.
 
-### Bước 4 — Cutover
+### Step 4 — Cutover
 
-Chuyển từng cohort; app cũ chỉ đọc có kiểm soát trong thời gian được phê duyệt. Tất cả đường local/API access ở app cũ tiếp tục được giám sát và thu hồi theo leaver. Bot được cấp scope tối thiểu và rotate credential; quyền cũ chỉ bị loại bỏ sau khi có bằng chứng tác vụ mới hoạt động.
+Migrate cohort by cohort; the old app remains read-only under control for an approved window. All local/API access paths in the old app continue to be monitored and revoked on leavers. Bots receive least-privilege scopes and rotated credentials; old permissions are removed only after evidence confirms new jobs work.
 
-### Bước 5 — Nghiệm thu
+### Step 5 — Acceptance
 
-Chủ ứng dụng ký xác nhận khi mapping account đúng, owner dữ liệu đúng, quyền thực tế phù hợp policy, JML hoạt động, direct grant/token tồn dư có owner và audit đủ truy vết.
+The application owner signs off once account mappings are accurate, data owners are right, actual permissions match policy, JML works, residual direct grants/tokens have owners, and audits provide full traceability.
 
-**Bài học:** Di trú application thành công giữ **identity continuity**, **data access correctness** và **lifecycle correctness**; thay giao diện/URL chưa đủ.
+**Takeaway:** A successful application migration preserves **identity continuity**, **data access correctness**, and **lifecycle correctness**; swapping UIs/URLs is not enough.
 
-## 17. Bộ kiểm thử nghiệm thu
+## 17. Acceptance test suite
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | User đổi email nhưng không đổi chủ thể | Account cũ/mới link đúng canonical ID |
-| T02 | Hai người trùng tên/email | Không tự merge; quarantine |
-| T03 | App mới dùng user ID khác | Dữ liệu và quyền link đúng user |
-| T04 | JIT và SCIM cùng tạo user | Không duplicate; single writer rõ |
-| T05 | Joiner có effective date tương lai | Account/quyền hoạt động đúng thời điểm |
-| T06 | Mover đổi đơn vị | Thu hồi role/direct grant cũ, cấp quyền mới và kiểm tra SoD |
-| T07 | Leaver giữa cutover | Chặn app cũ/mới, local login, session/token trong SLA |
-| T08 | Rejoiner | Không tự khôi phục quyền cũ |
-| T09 | Contractor expiry | Quyền hết hạn theo nguồn nhà thầu |
-| T10 | Role mới cùng tên nhưng scope rộng hơn | Không cấp quá quyền |
-| T11 | Record-level và field-level security | User đúng được xem/sửa, user sai bị chặn qua UI/API |
-| T12 | Record của owner đã nghỉ | Ownership được bàn giao, không mở account cũ |
-| T13 | SCIM retry lặp | Không tạo user/role trùng |
-| T14 | JML event đến sai thứ tự | Không hồi sinh leaver hoặc role đã thu hồi |
-| T15 | API timeout/rate limit | Retry/backoff và reconciliation có audit |
-| T16 | Batch HRIS thiếu dữ liệu | Guardrail không mass disable |
-| T17 | Direct grant/PAM privilege | Phát hiện và xử lý quyền tồn dư |
-| T18 | API token/personal token cũ | Revoked/rotated theo lộ trình |
-| T19 | Service account có owner nghỉ việc | Có owner thay thế, không orphan |
-| T20 | Parallel run | Không có xung đột dữ liệu hoặc quyền do dual writer |
-| T21 | Rollback sau mover/leaver mới | Không cấp lại quyền đã thu hồi hợp lệ |
-| T22 | Guest và người dùng nhiều tenant | Đúng identity context, đúng scope |
+| T01 | User changes email without changing subject | Old/new accounts link to right canonical ID |
+| T02 | Two people share a name/email | Does not auto-merge; quarantined |
+| T03 | New app uses different user IDs | Data and permissions link to right user |
+| T04 | JIT and SCIM both create users | No duplicates; clear single writer |
+| T05 | Joiner has future effective date | Account/permissions activate at exact time |
+| T06 | Mover changes org unit | Old role/direct grants revoked, new access granted, SoD checked |
+| T07 | Leaver mid-cutover | Blocked in old/new apps, local logins, sessions/tokens within SLA |
+| T08 | Rejoiner | Does not auto-restore old permissions |
+| T09 | Contractor expiry | Access expires per contractor source |
+| T10 | New role shares name but has broader scope | Does not over-provision |
+| T11 | Record-level and field-level security | Right user views/edits; wrong user blocked via UI/API |
+| T12 | Records of a departed owner | Ownership handed over without reopening old account |
+| T13 | Repeated SCIM retries | No duplicate users/roles created |
+| T14 | Out-of-order JML events | Does not resurrect leavers or revoked roles |
+| T15 | API timeout/rate limit | Retry/backoff and audited reconciliation |
+| T16 | Incomplete HRIS batch | Guardrail prevents mass disable |
+| T17 | Direct grants/PAM privileges | Residual permissions detected and resolved |
+| T18 | Old API tokens/personal tokens | Revoked/rotated per roadmap |
+| T19 | Service account whose owner departs | Replacement owner assigned, no orphan |
+| T20 | Parallel run | No data or permission conflicts from dual writers |
+| T21 | Rollback after new mover/leaver | Does not re-grant validly revoked access |
+| T22 | Guests and multi-tenant users | Correct identity context, correct scope |
 
-Với mỗi ca, lưu expected/actual result, cohort/tenant, user thử, log ID, thời điểm, người kiểm tra, owner và ngoại lệ. Tối thiểu phải có kiểm thử **quyền bị từ chối**, vì một test “login OK” không phát hiện lộ dữ liệu.
+For each case, log expected/actual results, cohort/tenant, test user, log ID, timestamp, tester, owner, and exceptions. At minimum, include **denied permission tests**, because a "login OK" test cannot catch data exposure.
 
-## 18. KPI và tiêu chí go/no-go
+## 18. KPIs and go/no-go criteria
 
-Các số đo nên theo dõi theo cohort, ứng dụng và nhóm quyền:
+Track metrics by cohort, application, and entitlement group:
 
-- **Verified mapping coverage:** tỷ lệ account đã có mapping có bằng chứng.
-- **Duplicate/orphan rate:** tỷ lệ account ngoài thiết kế hoặc thiếu chủ thể/owner.
-- **Entitlement drift:** chênh lệch quyền thực tế và quyền được phê duyệt.
-- **Record ownership accuracy:** tỷ lệ record có owner/ACL đúng ở đích.
-- **Provisioning success & latency:** tỷ lệ và độ trễ create/update/disable.
-- **Leaver revocation latency:** thời gian từ effective leaver đến khi mọi đường truy cập thuộc phạm vi bị thu hồi.
-- **SSO/API failure rate:** lỗi đăng nhập/tích hợp theo nhóm người dùng.
-- **Token/credential retirement coverage:** tỷ lệ đường truy cập hệ cũ đã xử lý xong.
-- **Outstanding migration exceptions:** các ca mơ hồ, lỗi quyền và owner chưa giải quyết.
+- **Verified mapping coverage:** percentage of accounts with evidence-backed mappings.
+- **Duplicate/orphan rate:** percentage of unintended extra accounts or accounts lacking subject/owner.
+- **Entitlement drift:** divergence between actual and approved permissions.
+- **Record ownership accuracy:** percentage of records with correct owner/ACL at target.
+- **Provisioning success & latency:** rate and latency of create/update/disable.
+- **Leaver revocation latency:** time from effective leaver until all in-scope access paths are revoked.
+- **SSO/API failure rate:** sign-in/integration failures by user group.
+- **Token/credential retirement coverage:** percentage of legacy access paths resolved.
+- **Outstanding migration exceptions:** unresolved ambiguous cases, permission errors, and missing owners.
 
-**Go/no-go** phải dựa trên ngưỡng đã được owner nghiệp vụ và security thống nhất từ baseline, không chỉ dựa số lượng dữ liệu copy.
+**Go/no-go** must rely on baseline-informed thresholds agreed by business and security owners, not merely copied record counts.
 
-### 18.1. RACI ngắn gọn
+### 18.1. Brief RACI
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| HR/nguồn nhà thầu | Trạng thái lao động và effective time |
-| IAM/IGA và identity steward | Canonical ID, linking, JML, entitlement desired state |
-| Chủ ứng dụng/nghiệp vụ | Role mapping, data ownership, nghiệm thu chức năng |
-| Security/PAM | Quyền đặc quyền, SoD, secret/token và risk acceptance |
-| Migration lead/vận hành | Cutover, rollback, incident và KPI |
-| Chủ dữ liệu/privacy | Truy cập dữ liệu, retention, chia sẻ và quy định áp dụng |
+| HR / contractor source | Employment status and effective time |
+| IAM/IGA and identity steward | Canonical IDs, linking, JML, entitlement desired state |
+| Application/business owner | Role mapping, data ownership, functional acceptance |
+| Security/PAM | Privileged access, SoD, secrets/tokens, risk acceptance |
+| Migration lead / operations | Cutover, rollback, incidents, KPIs |
+| Data/privacy owner | Data access, retention, sharing, applicable regulations |
 
-## 19. Checklist trước và sau go-live
+## 19. Pre- and post-go-live checklist
 
-### Trước cutover
+### Pre-cutover
 
-- [ ] Đã inventory account, role, group, token, API, session, service account và owner.
-- [ ] Có mapping canonical ID ↔ old/new app user ID đã xác minh.
-- [ ] Role/ABAC/SoD/record scope có owner phê duyệt và bộ kiểm thử.
-- [ ] Đã thử JML, SSO/MFA, SCIM/API, JIT, local auth, guest và service account.
-- [ ] Có quy tắc source of truth, single writer, retry và bulk-change guardrail.
-- [ ] Có snapshot, audit, backup/restore, delta replay và rehearsal rollback.
-- [ ] Có kênh hỗ trợ, ngưỡng go/no-go, người duyệt và nhân sự trực sự cố.
+- [ ] Inventoried accounts, roles, groups, tokens, APIs, sessions, service accounts, and owners.
+- [ ] Verified `canonical ID ↔ old/new app user ID` mappings.
+- [ ] Role/ABAC/SoD/record scopes have owner approval and test suite.
+- [ ] Tested JML, SSO/MFA, SCIM/API, JIT, local auth, guests, and service accounts.
+- [ ] Rules for source of truth, single writer, retries, and bulk-change guardrails in place.
+- [ ] Snapshots, audits, backup/restore, delta replay, and rollback rehearsals ready.
+- [ ] Support channels, go/no-go thresholds, approvers, and incident on-call ready.
 
-### Sau cutover
+### Post-cutover
 
-- [ ] Desired và actual entitlements đã được đối soát.
-- [ ] Dữ liệu/record ownership và quyền bị từ chối đã kiểm chứng.
-- [ ] Leaver, mover, contractor và rejoiner vẫn chạy đúng SLA.
-- [ ] Duplicate, orphan, direct grant, admin role và exception có owner/hạn xử lý.
-- [ ] API token, local credential, OAuth client và connector cũ đã được đóng theo kế hoạch.
-- [ ] Lưu mapping/audit theo retention, owner ký nghiệm thu.
+- [ ] Desired and actual entitlements reconciled.
+- [ ] Data/record ownership and denied permissions verified.
+- [ ] Leavers, movers, contractors, and rejoiners meeting SLAs.
+- [ ] Duplicates, orphans, direct grants, admin roles, and exceptions have owners/deadlines.
+- [ ] Old API tokens, local credentials, OAuth clients, and connectors closed per plan.
+- [ ] Mappings/audits retained per policy; owner signed off acceptance.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Dùng email làm khóa ghép:** có thể tạo duplicate hoặc ghép nhầm chủ thể. Dùng canonical person ID và account crosswalk được xác minh.
+**Using email as the linking key:** can create duplicates or mis-link subjects. Use canonical person IDs and verified account crosswalks.
 
-**Copy role theo tên:** cùng tên không đồng nghĩa cùng phạm vi. Ánh xạ theo quyền thực thi trên tài nguyên, có approval.
+**Copying roles by name:** identical names do not mean identical scope. Map by executed permissions on resources with approval.
 
-**Chỉ thử đăng nhập:** bỏ sót direct grant, record-level policy, API token và local login. Thử cả quyền **được phép** và **bị từ chối**.
+**Testing only sign-in:** misses direct grants, record-level policies, API tokens, and local logins. Test both **allowed** and **denied** permissions.
 
-**Cấp role mới mà không thu hồi role cũ:** mover tích lũy quyền, vi phạm least privilege/SoD. Tính desired state hiện hành, đối soát quyền cũ.
+**Granting new roles without revoking old ones:** movers accumulate access, violating least privilege/SoD. Recompute current desired state and reconcile old permissions.
 
-**Để hai writer tự ghi vòng lặp:** quyền và thuộc tính thay đổi liên tục. Chỉ định owner và chiều đồng bộ rõ.
+**Letting two writers loop:** permissions and attributes oscillate endlessly. Designate clear owners and sync direction.
 
-**Xem user vắng trong batch là leaver:** batch lỗi có thể gây mass deprovision. Phải xác minh nguồn có thẩm quyền và guardrail.
+**Treating missing batch users as leavers:** faulty batches can trigger mass deprovisioning. Verify authoritative sources and guardrails.
 
-**Quên account dịch vụ:** job bị gián đoạn hoặc credential cũ tồn tại. Dùng registry, owner, secret lifecycle riêng.
+**Forgetting service accounts:** jobs break or old credentials persist. Use dedicated registries, owners, and secret lifecycles.
 
-**Rollback bằng snapshot quyền cũ:** có thể hồi sinh leaver và quyền đã thu hồi. Replay JML mới nhất theo version.
+**Rolling back via old permission snapshots:** can resurrect leavers and revoked permissions. Replay latest JML by version.
 
-**Ngừng app cũ quá sớm:** bỏ sót lịch sử, dữ liệu, audit và phụ thuộc. Retire theo exit criteria và retention được duyệt.
+**Retiring the old app too early:** loses history, data, audits, and dependencies. Retire per approved exit criteria and retention.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. Vì sao đổi ứng dụng nhưng giữ nguyên IdP vẫn cần account linking?
-2. SCIM `id`, `externalId`, canonical person ID và app user ID khác nhau thế nào?
-3. Nếu role Manager ở app mới cho phép xem toàn tenant, cần làm gì khi role cũ chỉ xem một team?
-4. Một nhân viên chuyển bộ phận trong cửa sổ cutover thì quyền nào có thẩm quyền?
-5. Nếu JIT và SCIM cùng tạo account, lỗi gì xảy ra và xử lý ra sao?
-6. Tại sao leaver đã disable trong IdP vẫn có thể dùng API key cũ?
-7. Record owner của nhân viên đã nghỉ nên được xử lý thế nào?
-8. Service account cần quản lý độc lập với HRIS người dùng ở điểm nào?
-9. Vì sao kiểm thử negative authorization quan trọng như login thành công?
-10. Khi rollback, làm sao tránh khôi phục quyền đã bị thu hồi sau snapshot?
-11. Một batch dữ liệu nguồn bị rỗng bất thường cần trigger điều gì?
-12. Tại sao không nên đánh giá migration chỉ bằng số lượng record đã import?
+1. Why does replacing an application while keeping the same IdP still require account linking?
+2. How do SCIM `id`, `externalId`, canonical person ID, and app user ID differ?
+3. If the Manager role in the new app grants tenant-wide visibility, what must be done when the old role viewed only one team?
+4. When an employee changes departments during the cutover window, which permissions are authoritative?
+5. If JIT and SCIM both create accounts, what error occurs and how do you fix it?
+6. Why can a leaver disabled in the IdP still use an old API key?
+7. How should record owners of departed employees be handled?
+8. In what ways must service accounts be managed independently from the user HRIS?
+9. Why is negative authorization testing just as important as login success testing?
+10. During rollback, how do you avoid restoring permissions revoked after the snapshot?
+11. What should an abnormally empty source batch trigger?
+12. Why should migration not be evaluated solely by the number of imported records?
 
-**Gợi ý:** Xem lại canonical identity, single writer, desired/actual entitlements, quyền theo dữ liệu, event version, reconciliation, token/session và bằng chứng kiểm toán.
+**Hints:** Review canonical identity, single writer, desired/actual entitlements, data-level permissions, event versions, reconciliation, tokens/sessions, and audit evidence.
 
-## 22. Thuật ngữ và tài liệu nền tảng
+## 22. Glossary and foundational references
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 |---|---|
-| **Application account linking** | Liên kết account ứng dụng với đúng chủ thể chuẩn |
-| **Canonical person ID** | Khóa danh tính ổn định không phụ thuộc ứng dụng |
-| **Entitlement / direct grant** | Quyền cụ thể / quyền cấp trực tiếp |
-| **RBAC / ABAC / SoD** | Kiểm soát theo role / thuộc tính / phân tách nhiệm vụ |
-| **IdP / SSO / MFA** | Nhà cung cấp danh tính / đăng nhập một lần / xác thực đa yếu tố |
-| **SCIM / JIT** | Provisioning user/group chuẩn hóa / tạo user khi đăng nhập lần đầu |
+| **Application account linking** | Linking an application account to the right canonical subject |
+| **Canonical person ID** | Stable identity key independent of applications |
+| **Entitlement / direct grant** | Specific permission / directly assigned permission |
+| **RBAC / ABAC / SoD** | Role-based / attribute-based access control / separation of duties |
+| **IdP / SSO / MFA** | Identity provider / single sign-on / multi-factor authentication |
+| **SCIM / JIT** | Standardized user/group provisioning / creating users on first sign-in |
 | **JML** | Joiner–Mover–Leaver |
-| **Desired / actual state** | Trạng thái quyền kỳ vọng / thực tế |
-| **Reconciliation** | Đối soát quyền và trạng thái account |
-| **Coexistence / cutover / rollback** | Đồng tồn tại / chuyển đổi chính thức / khôi phục |
-| **Orphan account / stale access** | Tài khoản vô chủ / quyền không còn lý do |
-| **Idempotency** | Lặp lại thao tác không phát sinh tác động lặp ngoài ý muốn |
+| **Desired / actual state** | Expected permission state / actual state |
+| **Reconciliation** | Comparing permissions and account status |
+| **Coexistence / cutover / rollback** | Parallel operation / official switchover / recovery |
+| **Orphan account / stale access** | Ownerless account / unjustified lingering permissions |
+| **Idempotency** | Repeating an operation causes no unintended duplicate side effects |
 
-Tài liệu tra cứu khi triển khai:
+References for implementation:
 
 - **RFC 7643** — SCIM Core Schema.
 - **RFC 7644** — SCIM Protocol.
-- **OpenID Connect Core 1.0** — nhận diện người dùng dựa trên issuer/subject.
-- **OASIS SAML 2.0 Core và Bindings** — trust, assertion và liên kết subject.
-- **NIST SP 800-53 (Access Control)** — nguyên tắc kiểm soát quyền, least privilege và audit.
-- **Tài liệu chính thức của ứng dụng nguồn/đích** về account linking, JIT/SCIM, API, role/data ownership, session/token revocation, backup và rollback; hành vi cụ thể phụ thuộc sản phẩm.
+- **OpenID Connect Core 1.0** — user identification based on issuer/subject.
+- **OASIS SAML 2.0 Core and Bindings** — trusts, assertions, and subject binding.
+- **NIST SP 800-53 (Access Control)** — access control principles, least privilege, and auditing.
+- **Official source/target application documentation** regarding account linking, JIT/SCIM, APIs, role/data ownership, session/token revocation, backup, and rollback; exact behavior varies by product.
 
-**Tiêu chí cuối cùng:** Sau khi di trú application, cùng một chủ thể phải được nhận diện chính xác, giữ đúng ownership dữ liệu, chỉ có quyền hợp lệ theo trạng thái JML hiện tại và được thu hồi đầy đủ khi thay đổi vai trò hoặc rời tổ chức. Tất cả quyết định cần có bằng chứng đủ để đối soát, kiểm toán và phục hồi.
-
+**Final criterion:** After application migration, the exact same subject must be accurately recognized, retain proper data ownership, hold only permissions valid under current JML state, and be fully revoked upon role changes or departure. All decisions must have sufficient evidence for reconciliation, auditing, and recovery.

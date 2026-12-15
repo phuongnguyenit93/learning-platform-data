@@ -1,364 +1,364 @@
-# Keycloak làm Identity Provider hoặc làm broker SAML
+# Keycloak as an Identity Provider or as a SAML Broker
 
-Keycloak có thể trực tiếp cung cấp đăng nhập SAML cho ứng dụng, hoặc nhận kết quả đăng nhập từ một Identity Provider SAML bên ngoài rồi cung cấp danh tính cho các ứng dụng trong realm. Hai cách này khác nhau về vai trò giao thức, metadata cần trao đổi, bên phát hành thông tin xác thực và nơi quyết định chính sách đăng nhập.
+Keycloak can directly provide SAML login for applications, or receive login results from an external SAML Identity Provider and then supply identities to applications in the realm. These two approaches differ in protocol roles, the metadata that needs to be exchanged, the party issuing authentication information, and where login policies are decided.
 
-Nắm rõ sự khác biệt giúp tránh một lỗi cấu hình phổ biến: tạo SAML client khi thực ra cần kết nối một Identity Provider, hoặc nhập metadata của ứng dụng vào vị trí dành cho nhà cung cấp danh tính.
+Understanding the difference helps avoid a common configuration mistake: creating a SAML client when you actually need to connect an Identity Provider, or importing an application's metadata into the slot intended for an identity provider.
 
-Bài học này trình bày hai mô hình, cách chọn, luồng hoạt động và những điểm phải kiểm chứng khi đưa SAML vào nền tảng quản lý danh tính tập trung. Nội dung áp dụng độc lập với ngôn ngữ hoặc framework của ứng dụng.
+This lesson covers both models, how to choose between them, their operational flows, and what must be verified when introducing SAML into a centralized identity management platform. The content applies independently of the application's language or framework.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three concepts to distinguish
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Identity Provider, viết tắt IdP | Xác thực người dùng và phát hành SAML response/assertion cho bên sử dụng |
-| Service Provider, viết tắt SP | Ứng dụng hoặc dịch vụ yêu cầu đăng nhập, kiểm tra kết quả SAML và tạo phiên sử dụng |
-| Identity broker | Trung gian sử dụng danh tính từ IdP bên ngoài, áp dụng quy tắc nội bộ và phục vụ các ứng dụng phía sau |
+| Identity Provider, abbreviated IdP | Authenticates users and issues SAML responses/assertions to relying parties |
+| Service Provider, abbreviated SP | Application or service that requests login, validates the SAML result, and creates a usage session |
+| Identity broker | Intermediary that consumes identity from an external IdP, applies internal rules, and serves downstream applications |
 
-Broker không phải một loại thông điệp SAML riêng. Khi Keycloak kết nối tới một IdP SAML bên ngoài, Keycloak đóng vai SP trên kết nối đó. Khi Keycloak phục vụ một ứng dụng SAML phía sau, nó đóng vai IdP trên kết nối với ứng dụng ấy.
+A broker is not a separate type of SAML message. When Keycloak connects to an external SAML IdP, Keycloak acts as an SP on that connection. When Keycloak serves a downstream SAML application, it acts as an IdP on the connection with that application.
 
-Vì vậy, cùng một Keycloak realm có thể vừa là SP với IdP doanh nghiệp, vừa là IdP với một ứng dụng SAML. Nếu ứng dụng phía sau dùng OIDC, Keycloak phục vụ nó theo vai trò OpenID Provider; không cần buộc ứng dụng chuyển sang SAML chỉ vì nguồn đăng nhập là SAML.
+Therefore, the same Keycloak realm can simultaneously be an SP to an enterprise IdP and an IdP to a SAML application. If a downstream application uses OIDC, Keycloak serves it in the role of an OpenID Provider; there is no need to force the application to switch to SAML just because the login source is SAML.
 
-## 2. Mô hình A: Keycloak làm SAML Identity Provider
+## 2. Model A: Keycloak as a SAML Identity Provider
 
-Trong mô hình này, ứng dụng là SP và tin cậy Keycloak. Keycloak xác thực người dùng bằng các cơ chế được cấu hình trong realm, chẳng hạn mật khẩu cục bộ, người dùng federation, MFA hoặc một nguồn danh tính khác trong một thiết kế rộng hơn.
+In this model, the application is the SP and trusts Keycloak. Keycloak authenticates users using mechanisms configured in the realm, such as local passwords, user federation, MFA, or another identity source in a broader design.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng SAML SP
+    participant B as Browser
+    participant A as SAML SP Application
     participant K as Keycloak IdP
-    B->>A: Truy cập tài nguyên cần đăng nhập
-    A-->>B: Chuyển hướng kèm AuthnRequest
-    B->>K: Gửi AuthnRequest
-    K->>B: Xác thực hoặc dùng phiên SSO hợp lệ
-    K-->>B: SAML Response dành cho ứng dụng
-    B->>A: Gửi Response đến ACS
-    A->>A: Kiểm tra SAML và tạo phiên ứng dụng
-    A-->>B: Cho phép truy cập theo quyền
+    B->>A: Access resource requiring login
+    A-->>B: Redirect with AuthnRequest
+    B->>K: Send AuthnRequest
+    K->>B: Authenticate or use valid SSO session
+    K-->>B: SAML Response for the application
+    B->>A: Send Response to ACS
+    A->>A: Validate SAML and create application session
+    A-->>B: Grant access based on permissions
 ```
 
-Đây là luồng SP-initiated thường gặp. Binding thực tế được lựa chọn theo khả năng và cấu hình của hai bên; ví dụ request qua HTTP-Redirect, response qua HTTP-POST.
+This is the common SP-initiated flow. The actual binding is chosen according to the capabilities and configuration of both parties; for example, the request over HTTP-Redirect and the response over HTTP-POST.
 
-Trong Keycloak, cấu hình ứng dụng này được biểu diễn bằng **client có giao thức SAML**. Ứng dụng sử dụng metadata IdP của Keycloak; Keycloak cần thông tin SP của ứng dụng.
+In Keycloak, this application configuration is represented by a **client with the SAML protocol**. The application uses Keycloak's IdP metadata; Keycloak needs the application's SP information.
 
-### Ví dụ thực tế
+### Practical example
 
-Một hệ thống quản lý nhân sự cũ chỉ hỗ trợ SAML. Doanh nghiệp muốn đưa nó vào hệ thống SSO cùng các ứng dụng khác:
+A legacy HR management system only supports SAML. The enterprise wants to bring it into the SSO system alongside other applications:
 
 ```text
-Ứng dụng nhân sự: SAML SP
+HR application: SAML SP
 Keycloak: SAML IdP
-Nguồn người dùng: theo cấu hình realm
-Quyền ứng dụng: role/group và mapper đã được thiết kế
+User source: per realm configuration
+Application permissions: designed roles/groups and mappers
 ```
 
-Ứng dụng phải kiểm tra assertion do Keycloak phát hành và tạo phiên của riêng mình. Nó không cần biết người dùng tại Keycloak được lưu cục bộ hay được xác thực qua LDAP.
+The application must validate the assertion issued by Keycloak and create its own session. It does not need to know whether users in Keycloak are stored locally or authenticated via LDAP.
 
-## 3. Mô hình B: Keycloak làm broker tới IdP SAML bên ngoài
+## 3. Model B: Keycloak as a broker to an external SAML IdP
 
-Trong mô hình này, nguồn đăng nhập có thể là IdP doanh nghiệp, IdP của đối tác hoặc một hệ thống danh tính đã tồn tại. Keycloak chuyển người dùng đến nguồn đó, nhận và kiểm tra kết quả SAML, sau đó liên kết hoặc tạo người dùng trong realm theo chính sách.
+In this model, the login source can be an enterprise IdP, a partner IdP, or an existing identity system. Keycloak directs the user to that source, receives and validates the SAML result, and then links or creates the user in the realm according to policy.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng
+    participant B as Browser
+    participant A as Application
     participant K as Keycloak broker
-    participant I as IdP SAML bên ngoài
-    B->>A: Truy cập ứng dụng
-    A-->>B: Bắt đầu đăng nhập với Keycloak
-    B->>K: Yêu cầu đăng nhập
-    K-->>B: Chuyển hướng kèm AuthnRequest đến IdP
-    B->>I: Gửi AuthnRequest
-    I->>B: Xác thực hoặc dùng phiên IdP hợp lệ
-    I-->>B: SAML Response dành cho Keycloak
-    B->>K: Gửi Response đến endpoint broker
-    K->>K: Kiểm tra SAML, liên kết tài khoản, áp dụng chính sách
-    K-->>B: Kết quả đăng nhập mới dành cho ứng dụng
-    B->>A: Hoàn tất giao thức với ứng dụng
-    A->>A: Kiểm tra kết quả và tạo phiên
+    participant I as External SAML IdP
+    B->>A: Access application
+    A-->>B: Start login with Keycloak
+    B->>K: Login request
+    K-->>B: Redirect with AuthnRequest to IdP
+    B->>I: Send AuthnRequest
+    I->>B: Authenticate or use valid IdP session
+    I-->>B: SAML Response for Keycloak
+    B->>K: Send Response to broker endpoint
+    K->>K: Validate SAML, link account, apply policies
+    K-->>B: New login result for the application
+    B->>A: Complete protocol with application
+    A->>A: Validate result and create session
 ```
 
-Kết nối ứng dụng → Keycloak có thể là OIDC hoặc SAML. Sơ đồ không đồng nghĩa cùng một assertion được chuyển nguyên vẹn qua hai kết nối.
+The application → Keycloak connection can be OIDC or SAML. The diagram does not imply that the same assertion is forwarded intact across both connections.
 
-Trong Keycloak, nguồn này được cấu hình ở **Identity Providers**, bằng một provider loại SAML và một alias cụ thể. Trên kết nối đó:
+In Keycloak, this source is configured under **Identity Providers**, using a SAML-type provider and a specific alias. On that connection:
 
-- IdP bên ngoài phát hành assertion có audience là Keycloak SP theo thỏa thuận metadata.
-- Keycloak kiểm tra response/assertion và nhận danh tính nguồn ngoài.
-- Keycloak áp dụng luồng đăng nhập lần đầu, liên kết tài khoản và mapper.
-- Keycloak tạo kết quả đăng nhập riêng cho client phía sau.
+- The external IdP issues an assertion with Keycloak's SP as the audience according to the metadata agreement.
+- Keycloak validates the response/assertion and receives the external identity.
+- Keycloak applies the first login flow, account linking, and mappers.
+- Keycloak generates its own login result for the downstream client.
 
-### Ví dụ thực tế
+### Practical example
 
-Một doanh nghiệp đã có IdP SAML phục vụ nhân viên nhưng muốn các ứng dụng mới dùng OIDC:
+An enterprise already has a SAML IdP serving employees but wants new applications to use OIDC:
 
 ```text
-IdP doanh nghiệp -- SAML --> Keycloak -- OIDC --> Các ứng dụng mới
+Enterprise IdP -- SAML --> Keycloak -- OIDC --> New applications
 ```
 
-Ứng dụng tin cậy issuer và khóa của Keycloak. Nó không kiểm tra assertion SAML của IdP doanh nghiệp. Ngược lại, IdP doanh nghiệp tin cậy cấu hình SP của Keycloak, không cần đăng ký từng ứng dụng OIDC phía sau như một SP SAML riêng.
+The applications trust Keycloak's issuer and keys. They do not validate the enterprise IdP's SAML assertion. Conversely, the enterprise IdP trusts Keycloak's SP configuration and does not need to register each downstream OIDC application as a separate SAML SP.
 
-## 4. So sánh để chọn đúng cấu hình
+## 4. Comparison to choose the right configuration
 
-| Câu hỏi | Keycloak làm IdP cho ứng dụng SAML | Keycloak làm broker tới IdP SAML |
+| Question | Keycloak as IdP for a SAML application | Keycloak as broker to a SAML IdP |
 |---|---|---|
-| Bên bắt đầu yêu cầu với Keycloak | Ứng dụng SP hoặc luồng đăng nhập được hỗ trợ | Ứng dụng phía sau, rồi Keycloak chọn nguồn đăng nhập |
-| Vai trò SAML của Keycloak trên kết nối đang xét | IdP | SP |
-| Cấu hình chính trong realm | SAML client | SAML Identity Provider |
-| Metadata đưa vào Keycloak | Metadata SP của ứng dụng | Metadata IdP bên ngoài |
-| Metadata đưa cho bên kia | Metadata IdP của Keycloak | Metadata SP/broker của Keycloak |
-| Bên phát hành assertion gửi đến Keycloak | Không áp dụng cho riêng kết nối IdP → ứng dụng | IdP SAML bên ngoài |
-| Bên phát hành kết quả cho ứng dụng phía sau | Keycloak | Keycloak |
-| Nơi xử lý liên kết tài khoản nguồn ngoài | Chỉ cần nếu thiết kế còn có broker | Luồng broker của Keycloak |
-| Giao thức ứng dụng phía sau | SAML trong mô hình đang xét | OIDC hoặc SAML |
+| Party initiating the request with Keycloak | The SP application or a supported login flow | Downstream application, then Keycloak selects the login source |
+| Keycloak's SAML role on the connection under consideration | IdP | SP |
+| Main configuration in the realm | SAML client | SAML Identity Provider |
+| Metadata imported into Keycloak | Application's SP metadata | External IdP metadata |
+| Metadata given to the other party | Keycloak's IdP metadata | Keycloak's SP/broker metadata |
+| Party issuing the assertion sent to Keycloak | Not applicable to the IdP → application connection alone | External SAML IdP |
+| Party issuing the result to the downstream application | Keycloak | Keycloak |
+| Where external account linking is handled | Only needed if the design also includes a broker | Keycloak's broker flow |
+| Downstream application protocol | SAML in the model under consideration | OIDC or SAML |
 
-Nếu ứng dụng nói “chúng tôi cần metadata IdP để tích hợp SAML”, thường đang cần mô hình A. Nếu bộ phận danh tính nói “hãy cho chúng tôi metadata SP của Keycloak để kết nối IdP doanh nghiệp”, thường đang cần mô hình B.
+If an application team says "we need the IdP metadata to integrate SAML", they usually need Model A. If the identity team says "give us Keycloak's SP metadata to connect the enterprise IdP", they usually need Model B.
 
-## 5. Metadata: trao đổi đúng vai trò và đúng môi trường
+## 5. Metadata: exchanging the right roles and environments
 
-Metadata là mô tả giao thức có cấu trúc, thường bao gồm:
+Metadata is a structured protocol description, typically including:
 
-- Entity ID của IdP hoặc SP.
-- Các endpoint và binding được hỗ trợ.
-- Chứng thư công khai phục vụ xác minh chữ ký hoặc mã hóa.
-- Thông tin về định dạng NameID và khả năng logout, tùy metadata.
+- The Entity ID of the IdP or SP.
+- Supported endpoints and bindings.
+- Public certificates for signature verification or encryption.
+- Information about NameID formats and logout capabilities, depending on the metadata.
 
-Metadata giúp giảm nhập tay nhưng không tự chứng minh bên cung cấp đáng tin. Cần lấy nó từ nguồn được xác nhận, kiểm tra đúng môi trường và xác minh thông tin khóa theo quy trình quản lý tin cậy của tổ chức.
+Metadata reduces manual entry but does not by itself prove that the provider is trustworthy. It must be obtained from a verified source, checked for the right environment, and have its key information verified according to the organization's trust management process.
 
-### 5.1. Khi Keycloak là IdP
+### 5.1. When Keycloak is the IdP
 
-Các thông tin điển hình cần thống nhất:
+Typical details that must be agreed upon:
 
-| Thông tin | Vai trò |
+| Information | Role |
 |---|---|
-| SP Entity ID | Định danh của ứng dụng SP; thường liên hệ với Client ID trong cấu hình SAML client |
-| ACS URL | Endpoint của ứng dụng nhận SAML response |
-| Binding của ACS | Cách response được chuyển đến ứng dụng |
-| IdP Entity ID và SSO endpoint | Thông tin Keycloak mà ứng dụng phải tin cậy |
-| Chứng thư ký của IdP | Khóa công khai để ứng dụng kiểm tra thông điệp do Keycloak ký |
-| Endpoint và binding logout | Dùng khi hai bên triển khai logout tương thích |
+| SP Entity ID | Identifier of the SP application; typically corresponds to Client ID in the SAML client configuration |
+| ACS URL | Application endpoint receiving the SAML response |
+| ACS binding | How the response is delivered to the application |
+| IdP Entity ID and SSO endpoint | Keycloak details that the application must trust |
+| IdP signing certificate | Public key for the application to verify messages signed by Keycloak |
+| Logout endpoint and binding | Used when both parties implement compatible logout |
 
-Một địa chỉ metadata IdP thường gặp của realm:
+A common realm IdP metadata address:
 
 ```text
 https://sso.example.org/realms/workforce/protocol/saml/descriptor
 ```
 
-Địa chỉ phải phản ánh URL công khai thực tế của triển khai. Nếu hệ thống được cấu hình một đường dẫn gốc khác, phải sử dụng địa chỉ tương ứng, không sao chép ví dụ như một hằng số.
+The address must reflect the actual public URL of the deployment. If the system is configured with a different root path, the corresponding address must be used rather than copying the example as a constant.
 
-### 5.2. Khi Keycloak là broker
+### 5.2. When Keycloak is the broker
 
-Keycloak cần metadata của IdP bên ngoài để biết issuer, endpoint và khóa xác minh. IdP bên ngoài cần metadata SP của kết nối broker để biết audience, ACS và khóa của Keycloak khi cần.
+Keycloak needs the external IdP's metadata to know its issuer, endpoints, and verification keys. The external IdP needs the broker connection's SP metadata to know Keycloak's audience, ACS, and keys when required.
 
-Endpoint nhận kết quả broker thường có dạng:
+The broker result-receiving endpoint typically has the form:
 
 ```text
 https://sso.example.org/realms/workforce/broker/corporate-saml/endpoint
 ```
 
-Trong đó `corporate-saml` là alias của Identity Provider. Sử dụng thông tin SP descriptor/metadata mà Keycloak cung cấp cho provider đó để cấu hình bên ngoài, thay vì tự đoán Entity ID hoặc endpoint từ ví dụ.
+Where `corporate-saml` is the Identity Provider alias. Use the SP descriptor/metadata information that Keycloak provides for that provider to configure the external party, rather than guessing the Entity ID or endpoint from examples.
 
-Một realm có nhiều provider SAML có thể có nhiều alias và đường nhận kết quả tương ứng. Alias, realm và hostname phải khớp với môi trường đăng ký ở IdP bên ngoài.
+A realm with multiple SAML providers can have multiple aliases and corresponding receiving paths. The alias, realm, and hostname must match the environment registered at the external IdP.
 
-### 5.3. URL công khai phải nhất quán
+### 5.3. Public URLs must be consistent
 
-Reverse proxy, hostname và TLS termination có thể làm hệ thống sinh URL nội bộ hoặc URL sai giao thức nếu cấu hình không đúng. Hậu quả thường xuất hiện dưới dạng sai Destination, ACS, Recipient hoặc redirect đến hostname không truy cập được.
+Reverse proxies, hostnames, and TLS termination can cause the system to generate internal URLs or URLs with the wrong scheme if misconfigured. The consequences typically appear as mismatched Destination, ACS, Recipient, or redirects to an unreachable hostname.
 
-Cần kiểm tra metadata được tải từ phía người dùng thực tế, không chỉ từ mạng nội bộ. Môi trường thử nghiệm và sản xuất nên có metadata, khóa và cấu hình tin cậy riêng theo thiết kế.
+Metadata must be checked as loaded from the real user's side, not only from the internal network. Testing and production environments should have separate metadata, keys, and trust configurations by design.
 
-## 6. SAML không chỉ là “XML có chữ ký”
+## 6. SAML is not just "signed XML"
 
-Một response hợp lệ cần được kiểm tra theo cả ngữ cảnh giao thức. Bên nhận phải sử dụng triển khai SAML đáng tin cậy và cấu hình đúng, thay vì tự đọc vài trường XML rồi tạo phiên.
+A valid response must be validated in full protocol context. The receiving party must use a trusted, properly configured SAML implementation instead of manually reading a few XML fields and creating a session.
 
-Các kiểm tra quan trọng gồm:
+Key checks include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Issuer | Xác nhận thông điệp đến từ IdP đã được cấu hình tin cậy |
-| Chữ ký và khóa tin cậy | Xác minh tính toàn vẹn và nguồn phát hành của phần dữ liệu được sử dụng |
-| Audience | Assertion dành cho đúng SP |
-| Destination và Recipient | Thông điệp được gửi đến đúng endpoint dự kiến |
-| InResponseTo | Liên hệ với yêu cầu đăng nhập đang chờ trong luồng có request |
-| Điều kiện thời gian | Chặn assertion chưa có hiệu lực hoặc đã hết hạn, với clock skew có kiểm soát |
-| Subject confirmation | Xác nhận điều kiện sử dụng assertion theo profile áp dụng |
-| Chống replay | Ngăn sử dụng lại một kết quả ngoài ngữ cảnh được phép |
-| Status | Không tạo phiên thành công từ response báo lỗi |
+| Issuer | Confirms the message came from an IdP configured as trusted |
+| Signature and trusted key | Verifies the integrity and origin of the data actually being used |
+| Audience | The assertion is intended for the right SP |
+| Destination and Recipient | The message was sent to the intended endpoint |
+| InResponseTo | Correlates with a pending login request in request-initiated flows |
+| Time conditions | Blocks assertions that are not yet valid or have expired, with controlled clock skew |
+| Subject confirmation | Confirms the assertion usage conditions per the applicable profile |
+| Replay protection | Prevents reusing a result outside the permitted context |
+| Status | Does not create a successful session from an error response |
 
-Chỉ nhìn thấy một thẻ `Signature` là chưa đủ. Cần bảo đảm dữ liệu dùng để tạo danh tính chính là dữ liệu được xác minh và được ràng buộc với ngữ cảnh đúng. Việc này đặc biệt quan trọng với XML signature wrapping và các kiểu xử lý XML không an toàn.
+Merely seeing a `Signature` element is not enough. You must ensure that the data used to establish identity is the exact data that was verified and bound to the right context. This is especially critical for XML signature wrapping and unsafe XML processing patterns.
 
-Khi Keycloak làm IdP, ứng dụng SP chịu trách nhiệm kiểm tra các điều kiện phía nhận. Khi Keycloak làm broker, Keycloak chịu trách nhiệm kiểm tra response từ IdP bên ngoài; ứng dụng phía sau vẫn phải kiểm tra kết quả do Keycloak phát hành trên kết nối riêng của nó.
+When Keycloak acts as IdP, the SP application is responsible for performing the receiving-side checks. When Keycloak acts as broker, Keycloak is responsible for validating responses from the external IdP; downstream applications must still validate the results issued by Keycloak on their own connections.
 
-### Chữ ký, mã hóa và TLS có mục đích khác nhau
+### Signatures, encryption, and TLS serve different purposes
 
-- Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành.
-- Mã hóa assertion bảo vệ nội dung trước các bên không được giữ khóa giải mã.
-- TLS bảo vệ đường truyền giữa các điểm kết nối.
+- Signatures protect integrity and origin.
+- Assertion encryption protects contents from parties that do not hold the decryption key.
+- TLS protects the transport channel between connection endpoints.
 
-Không dùng mã hóa để thay thế kiểm tra chữ ký, cũng không dùng HTTPS để bỏ qua xác minh SAML. Chứng thư dùng ký SAML và chứng thư HTTPS không nhất thiết là cùng chứng thư hoặc có cùng vòng đời.
+Do not use encryption as a substitute for signature verification, nor use HTTPS to skip SAML validation. The SAML signing certificate and the HTTPS certificate do not have to be the same certificate or share the same lifecycle.
 
-Chọn thuật toán theo khả năng tương thích và chính sách bảo mật hiện hành của hai bên; tránh duy trì thuật toán yếu chỉ vì một cấu hình cũ từng hoạt động.
+Choose algorithms based on compatibility and the current security policies of both parties; avoid keeping weak algorithms simply because a legacy configuration once worked.
 
-## 7. NameID và thuộc tính: định danh trước, phân quyền sau
+## 7. NameID and attributes: identity first, authorization second
 
-SAML NameID biểu diễn chủ thể theo một định dạng được hai bên thỏa thuận. Các định dạng như persistent, transient hoặc email có ý nghĩa khác nhau.
+SAML NameID represents the subject in a format agreed upon by both parties. Formats such as persistent, transient, or email have different semantics.
 
-| Lựa chọn | Điều cần cân nhắc |
+| Choice | Considerations |
 |---|---|
-| Persistent | Phù hợp khi cần liên kết ổn định theo ngữ nghĩa và phạm vi mà IdP/SP thống nhất |
-| Transient | Không nên dùng làm khóa hồ sơ lâu dài nếu giá trị thay đổi theo phiên |
-| Email | Dễ hiểu nhưng email có thể đổi, tái sử dụng hoặc không duy nhất theo chính sách |
+| Persistent | Suitable when a stable link is needed per the semantics and scope agreed by IdP/SP |
+| Transient | Should not be used as a long-term profile key if the value changes per session |
+| Email | Easy to understand, but emails can change, be reused, or lack uniqueness depending on policy |
 
-Không chọn NameID chỉ vì ứng dụng có sẵn một trường tên `username`. Cần xác định tính ổn định, phạm vi duy nhất và hành vi khi người dùng đổi email hoặc tài khoản được tạo lại.
+Do not choose a NameID simply because the application happens to have a field named `username`. You must determine stability, uniqueness scope, and behavior when users change emails or accounts are recreated.
 
-### Khi Keycloak làm IdP
+### When Keycloak is the IdP
 
-Mapper SAML của client quyết định thuộc tính được đưa vào assertion, chẳng hạn email, họ tên, group hoặc role. Cần thống nhất tên thuộc tính, định dạng tên và cách biểu diễn nhiều giá trị với SP.
+Client SAML mappers determine which attributes are placed into the assertion, such as email, full name, groups, or roles. Attribute names, name formats, and multi-valued representations must be agreed upon with the SP.
 
-Việc có role tại Keycloak không bảo đảm SP tự hiểu role đó. Hai bên phải thống nhất dữ liệu nào được gửi và ý nghĩa cấp quyền của từng giá trị.
+Having a role in Keycloak does not guarantee the SP automatically understands that role. Both sides must agree on which data is sent and the authorization meaning of each value.
 
-### Khi Keycloak làm broker
+### When Keycloak is the broker
 
-Mapper của Identity Provider ánh xạ thông tin nguồn ngoài vào người dùng hoặc quyền trong realm. Sau đó, mapper phía client tiếp tục quyết định dữ liệu nào được phát hành cho từng ứng dụng.
+Identity Provider mappers map external source information into users or permissions in the realm. Afterwards, client-side mappers decide which data is issued to each application.
 
 ```text
-Thuộc tính IdP bên ngoài
-    ↓ mapper của Identity Provider
-Dữ liệu người dùng/quyền trong realm
-    ↓ mapper và chính sách của client
-Claim OIDC hoặc thuộc tính SAML cho ứng dụng
+External IdP attributes
+    ↓ Identity Provider mapper
+User/permission data in the realm
+    ↓ client mappers and policies
+OIDC claims or SAML attributes for the application
 ```
 
-Đây là hai bước độc lập. Không cần chuyển toàn bộ thuộc tính nguồn ngoài cho mọi client, đặc biệt với dữ liệu cá nhân hoặc các nhóm không liên quan.
+These are two independent steps. There is no need to forward all external attributes to every client, especially personal data or unrelated groups.
 
-Không ánh xạ tùy ý một chuỗi nhóm do nguồn ngoài cung cấp thành quyền quản trị realm. Mỗi nguồn phải có phạm vi dữ liệu và quyền được phép ảnh hưởng rõ ràng.
+Do not arbitrarily map a group string supplied by an external source to realm administration privileges. Each source must have a clearly defined scope of data and permissions it is allowed to influence.
 
-## 8. Liên kết tài khoản là ranh giới bảo mật của broker
+## 8. Account linking is the security boundary of the broker
 
-Ở lần đăng nhập đầu tiên qua IdP bên ngoài, Keycloak cần xác định người này:
+On a user's first login through an external IdP, Keycloak needs to determine whether this person:
 
-- Là một người dùng mới cần được tạo trong realm.
-- Đã có tài khoản và cần liên kết nguồn đăng nhập mới.
-- Hay đang cung cấp dữ liệu trùng với người khác nhưng chưa đủ bằng chứng để liên kết.
+- Is a new user to be created in the realm.
+- Already has an account and needs the new login source linked.
+- Or is providing data that collides with someone else without sufficient proof for linking.
 
-Một assertion hợp lệ chứng minh IdP tin cậy đã đưa ra khẳng định về chủ thể. Nó không tự chứng minh rằng chủ thể ấy có quyền sở hữu một tài khoản cục bộ bất kỳ chỉ vì cùng email.
+A valid assertion proves that the trusted IdP made a claim about the subject. It does not by itself prove that the subject owns an arbitrary local account merely because the email matches.
 
-Ví dụ:
+Example:
 
 ```text
-Tài khoản cục bộ có email: admin@example.org
-IdP đối tác gửi email: admin@example.org
+Local account has email: admin@example.org
+Partner IdP sends email: admin@example.org
 
-Không được tự suy ra đây là cùng chủ sở hữu nếu chính sách tin cậy,
-kiểm soát email và quy trình liên kết chưa bảo đảm điều đó.
+Do not automatically infer this is the same owner unless trust policies,
+email controls, and the linking workflow guarantee it.
 ```
 
-Cần thiết kế First Broker Login flow và cơ chế xác minh/liên kết phù hợp. Tránh tắt các bước chứng minh quyền sở hữu chỉ để luồng lần đầu ít màn hình hơn.
+You must design an appropriate First Broker Login flow and verification/linking mechanism. Avoid disabling ownership-proof steps just to have fewer screens in the first-login flow.
 
-Ngoài ra, cần thống nhất:
+Additionally, you must agree on:
 
-- Thuộc tính chỉ import lần đầu hay được cập nhật ở các lần đăng nhập sau.
-- Nguồn nào thắng khi dữ liệu cục bộ khác dữ liệu IdP.
-- Định danh nguồn được dùng để giữ liên kết khi email đổi.
-- Chính sách khi tài khoản bị khóa hoặc xóa tại IdP.
-- Quyền nào được cấp từ nguồn ngoài và quyền nào do realm quản lý.
+- Whether attributes are imported only on first login or updated on subsequent logins.
+- Which source wins when local data differs from IdP data.
+- Which source identifier is used to maintain the link when an email changes.
+- The policy when an account is disabled or deleted at the IdP.
+- Which permissions are granted from the external source and which are managed by the realm.
 
-Broker không đồng nghĩa Keycloak được phép đọc hoặc đổi mật khẩu ở IdP bên ngoài. Mật khẩu thường vẫn thuộc nguồn xác thực đó.
+Brokering does not mean Keycloak is allowed to read or change passwords at the external IdP. Passwords usually remain owned by that authentication source.
 
-## 9. Chính sách MFA và mức xác thực cần được chứng minh
+## 9. MFA policies and authentication levels must be proven
 
-Nếu người dùng đăng nhập ở IdP bên ngoài, không nên mặc nhiên đánh dấu rằng họ đã thực hiện MFA theo yêu cầu của mọi ứng dụng phía sau.
+If users log in at an external IdP, you should not assume by default that they have performed MFA as required by every downstream application.
 
-Cần xác định:
+You must determine:
 
-1. IdP ngoài thực hiện yếu tố nào và theo chính sách nào.
-2. Có thông tin AuthnContext hoặc tín hiệu mức xác thực mà hai bên cùng hiểu hay không.
-3. Keycloak có yêu cầu hoặc kiểm tra được ngữ cảnh cần thiết trong tích hợp cụ thể không.
-4. Ứng dụng cần đăng nhập mới hay chấp nhận phiên SSO đã tồn tại.
-5. Có cần bước xác thực bổ sung tại Keycloak theo thiết kế không.
+1. Which factors the external IdP enforces and under what policy.
+2. Whether there is `AuthnContext` information or an authentication level signal that both sides mutually understand.
+3. Whether Keycloak can request or verify the required context in that specific integration.
+4. Whether the application requires fresh authentication or accepts an existing SSO session.
+5. Whether an additional authentication step at Keycloak is required by design.
 
-Yêu cầu xác thực mới hoặc MFA chỉ có giá trị khi được thực thi và kiểm chứng trên toàn bộ luồng. Một tên role như `mfa-user` hoặc một thuộc tính tự khai báo không thay thế bằng chứng về lần xác thực thực tế.
+Fresh authentication or MFA requirements are only meaningful when enforced and verified end-to-end across the entire flow. A role name like `mfa-user` or a self-declared attribute does not substitute for proof of the actual authentication event.
 
-## 10. Phiên SSO và logout có nhiều lớp
+## 10. SSO sessions and logout have multiple layers
 
-Trong mô hình broker có thể cùng tồn tại:
+In a broker model, multiple layers can coexist:
 
 ```text
-Phiên tại IdP bên ngoài
-Phiên SSO tại Keycloak
-Phiên tại ứng dụng
-Token hoặc assertion đã được phát hành
+Session at the external IdP
+SSO session at Keycloak
+Session at the application
+Issued tokens or assertions
 ```
 
-Logout khỏi ứng dụng không mặc nhiên kết thúc cả phiên Keycloak và phiên IdP bên ngoài. Logout khỏi Keycloak cũng không bảo đảm mọi ứng dụng đã xóa phiên nếu chúng không hỗ trợ hoặc chưa cấu hình cơ chế logout tương ứng.
+Logging out of an application does not automatically terminate both the Keycloak session and the external IdP session. Logging out of Keycloak also does not guarantee that every application has cleared its session if they do not support or have not configured the corresponding logout mechanism.
 
-SAML Single Logout cần sự tương thích về endpoint, binding, chữ ký, định danh phiên và hành vi của hai bên. Trong chuỗi broker, cần kiểm tra cả hai kết nối thay vì chỉ thấy một yêu cầu LogoutRequest được gửi là coi toàn bộ quy trình hoàn tất.
+SAML Single Logout requires compatibility in endpoints, bindings, signatures, session identifiers, and the behavior of both parties. In a broker chain, both connections must be tested rather than treating a single sent `LogoutRequest` as proof that the entire process is complete.
 
-Nếu phiên IdP ngoài còn tồn tại, người dùng có thể quay lại Keycloak và được đăng nhập lại mà không nhập mật khẩu. Đây có thể là hành vi SSO đúng, nhưng không phù hợp với một yêu cầu “đăng xuất hoàn toàn” nếu tổ chức chưa xử lý lớp nguồn ngoài.
+If the external IdP session still exists, the user can return to Keycloak and be logged back in without entering a password. This may be correct SSO behavior, but it does not satisfy a "complete logout" requirement if the organization has not addressed the external source layer.
 
-## 11. SP-initiated và IdP-initiated cần được đánh giá riêng
+## 11. SP-initiated and IdP-initiated flows must be evaluated separately
 
-SP-initiated bắt đầu từ ứng dụng, tạo yêu cầu đăng nhập rồi nhận phản hồi trong một giao dịch có thể tương quan bằng request ID.
+SP-initiated login starts from the application, creates a login request, and receives a response in a transaction that can be correlated by request ID.
 
-IdP-initiated bắt đầu từ phía IdP hoặc một cổng ứng dụng và có thể gửi response mà không có AuthnRequest tương ứng đang chờ ở SP. Luồng này cần cấu hình hỗ trợ rõ ràng và được đánh giá riêng về correlation, chống replay, điều hướng và ràng buộc đích.
+IdP-initiated login starts from the IdP or an application portal and can send a response without a corresponding pending `AuthnRequest` at the SP. This flow requires explicit configuration support and separate evaluation for correlation, replay protection, routing, and destination binding.
 
-Không nới lỏng kiểm tra response trên toàn hệ thống chỉ để làm một liên kết IdP-initiated hoạt động. Nếu phải hỗ trợ, giới hạn theo client/provider cụ thể và kiểm chứng cùng bên tích hợp.
+Do not relax response validation system-wide just to make one IdP-initiated link work. If it must be supported, restrict it to the specific client/provider and verify it with the integrating party.
 
-RelayState có thể giúp duy trì trạng thái hoặc đích sau đăng nhập, nhưng không phải bằng chứng xác thực. Đích điều hướng cần được ràng buộc và kiểm tra để tránh biến luồng đăng nhập thành đường chuyển hướng tùy ý.
+`RelayState` can help maintain state or a post-login destination, but it is not proof of authentication. Navigation targets must be constrained and validated to prevent turning the login flow into an arbitrary open redirect.
 
-## 12. Quy trình cấu hình mô hình IdP
+## 12. IdP model configuration workflow
 
-1. **Thu thập hợp đồng SP.** Entity ID, ACS URL, binding, yêu cầu ký/mã hóa, NameID, thuộc tính và logout.
-2. **Tạo hoặc nhập SAML client.** Kiểm tra lại giá trị sau khi nhập metadata, đặc biệt endpoint và phạm vi URL.
-3. **Thiết lập tin cậy khóa.** Thống nhất khóa xác minh request nếu yêu cầu và khóa để SP xác minh response/assertion; cấu hình mã hóa khi có yêu cầu phù hợp.
-4. **Thiết kế mapper.** Gửi đúng thuộc tính và role cần thiết cho ứng dụng.
-5. **Cung cấp metadata IdP của realm cho SP.** Kiểm tra hostname, chứng thư và môi trường.
-6. **Kiểm thử bằng tài khoản quyền thấp.** Xác minh đăng nhập, quyền, lỗi, thời gian và logout.
+1. **Gather the SP contract.** Entity ID, ACS URL, binding, signing/encryption requirements, NameID, attributes, and logout.
+2. **Create or import the SAML client.** Double-check values after importing metadata, especially endpoints and URL scopes.
+3. **Establish key trust.** Agree on the request verification key if required and the key for the SP to verify responses/assertions; configure encryption where appropriate.
+4. **Design mappers.** Send the exact attributes and roles needed by the application.
+5. **Provide the realm's IdP metadata to the SP.** Verify hostnames, certificates, and environment.
+6. **Test with a low-privilege account.** Verify login, permissions, error handling, timing, and logout.
 
-Không mở rộng ACS hoặc các URL hợp lệ bằng wildcard rộng chỉ để vượt qua lỗi cấu hình. Endpoint được phép nhận kết quả đăng nhập là một phần của ranh giới tin cậy.
+Do not broaden ACS or valid URLs with wide wildcards just to get past a configuration error. Endpoints allowed to receive login results are part of the trust boundary.
 
-## 13. Quy trình cấu hình mô hình broker
+## 13. Broker model configuration workflow
 
-1. **Thu thập metadata và chính sách của IdP bên ngoài.** Kiểm tra issuer, endpoint, khóa, NameID, thuộc tính và mức xác thực.
-2. **Tạo SAML Identity Provider trong realm.** Chọn alias ổn định và nhập thông tin nguồn đã được xác nhận.
-3. **Đăng ký Keycloak như SP ở phía nguồn.** Dùng metadata SP của đúng provider/realm, bao gồm ACS và thông tin khóa cần thiết.
-4. **Thiết kế First Broker Login flow.** Quyết định tạo người dùng, xác minh và liên kết tài khoản.
-5. **Thiết kế mapper và cập nhật dữ liệu.** Giới hạn thuộc tính/quyền nguồn ngoài được ảnh hưởng.
-6. **Chọn cách điều hướng đến nguồn.** Hiển thị lựa chọn đăng nhập hoặc dùng quy tắc điều hướng phù hợp; cách điều hướng không thay thế xác minh nguồn.
-7. **Cấu hình ứng dụng phía sau độc lập.** Client OIDC hoặc SAML vẫn cần contract và kiểm chứng riêng.
-8. **Kiểm thử cả chuỗi.** Quan sát kết quả từ nguồn ngoài đến phiên Keycloak và quyền thực tế tại ứng dụng.
+1. **Gather the external IdP's metadata and policies.** Check issuer, endpoints, keys, NameID, attributes, and authentication level.
+2. **Create the SAML Identity Provider in the realm.** Choose a stable alias and enter verified source information.
+3. **Register Keycloak as an SP on the source side.** Use the SP metadata of the exact provider/realm, including ACS and required key information.
+4. **Design the First Broker Login flow.** Decide on user creation, verification, and account linking.
+5. **Design mappers and data updates.** Limit the attributes/permissions the external source is allowed to affect.
+6. **Choose how to route to the source.** Display the login option or use appropriate routing rules; routing does not replace source verification.
+7. **Configure downstream applications independently.** OIDC or SAML clients still require separate contracts and verification.
+8. **Test the entire chain.** Observe results from the external source through the Keycloak session to actual permissions at the application.
 
-## 14. Checklist kiểm chứng trước vận hành
+## 14. Pre-production verification checklist
 
-Bảng dưới là kế hoạch kiểm thử, không phải kết quả đã chạy:
+The table below is a test plan, not executed test results:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected outcome to verify |
 |---|---|
-| Đăng nhập bình thường | Đúng chủ thể, đúng ứng dụng và đúng quyền |
-| Response từ issuer khác | Không được tạo phiên hợp lệ |
-| Chữ ký không hợp lệ hoặc khóa không tin cậy | Bị từ chối |
-| Audience hoặc Recipient sai | Bị từ chối |
-| Response hết hạn hoặc lệch thời gian quá mức cho phép | Bị từ chối |
-| Dùng lại kết quả ngoài ngữ cảnh | Không cấp phiên ngoài chính sách |
-| Tài khoản cục bộ trùng email với nguồn ngoài | Không liên kết khi thiếu bằng chứng theo thiết kế |
-| Đổi email tại IdP ngoài | Giữ hoặc cập nhật đúng liên kết định danh, không tạo nhầm người dùng |
-| Thuộc tính group/role không thuộc phạm vi | Không phát sinh quyền ngoài dự kiến |
-| Phiên IdP ngoài còn tồn tại sau logout ứng dụng | Hành vi đăng nhập lại đúng yêu cầu đã công bố |
-| Thay chứng thư ký | Hai bên tiếp tục xác minh theo kế hoạch xoay khóa |
-| IdP ngoài không truy cập được | Lỗi rõ ràng và không tự mở đường đăng nhập yếu hơn |
+| Normal login | Correct subject, correct application, and correct permissions |
+| Response from a different issuer | No valid session created |
+| Invalid signature or untrusted key | Rejected |
+| Wrong Audience or Recipient | Rejected |
+| Expired response or excessive clock skew | Rejected |
+| Reusing a result out of context | No session granted outside policy |
+| Local account with same email as external source | Not linked without proof per design |
+| Email change at external IdP | Identity link maintained or updated properly without creating a duplicate user |
+| Out-of-scope group/role attributes | No unintended permissions granted |
+| External IdP session still exists after app logout | Re-login behavior matches stated requirements |
+| Signing certificate rotation | Both sides continue verifying per the key rotation plan |
+| External IdP unreachable | Clear error and no fallback to a weaker login path |
 
-Khi ghi bằng chứng, hạn chế lưu assertion chứa dữ liệu cá nhân hoặc dữ liệu còn có thể sử dụng lại. Dùng tài khoản và dữ liệu thử nghiệm, kiểm soát quyền truy cập nhật ký chẩn đoán.
+When recording evidence, avoid storing assertions containing personal data or data that can still be reused. Use test accounts and test data, and control access to diagnostic logs.
 
-## 15. Vận hành tin cậy và xoay khóa
+## 15. Trust operations and key rotation
 
-Chứng thư ký SAML có thể thay đổi độc lập với chứng thư HTTPS. Cần biết bên nào cung cấp khóa mới, cách bên kia cập nhật và có giai đoạn chấp nhận đồng thời các khóa cần thiết hay không.
+SAML signing certificates can change independently of HTTPS certificates. You need to know which party provides new keys, how the other party updates them, and whether a grace period accepting both keys simultaneously is needed.
 
-Không giả định rằng nhập metadata từ một URL đồng nghĩa mọi thay đổi sau đó được tự cập nhật đúng hạn. Cơ chế cập nhật, cache và hành vi của từng bên phải được xác minh.
+Do not assume that importing metadata from a URL means all subsequent changes will update automatically on time. The update mechanism, caching, and behavior of each party must be verified.
 
-Kế hoạch vận hành nên bao gồm:
+An operational plan should include:
 
-- Kiểm kê các bên tin cậy, entity ID, endpoint và người chịu trách nhiệm.
-- Đồng bộ thời gian cho các thành phần tham gia.
-- Theo dõi lỗi chữ ký, issuer, audience, thời gian và liên kết tài khoản.
-- Kiểm thử xoay khóa và khôi phục cấu hình trong môi trường phù hợp.
-- Đánh giá riêng từng realm, provider và client khi phục vụ nhiều tenant hoặc đối tác.
+- An inventory of trusted parties, entity IDs, endpoints, and responsible owners.
+- Time synchronization across participating components.
+- Monitoring for signature, issuer, audience, timing, and account-linking errors.
+- Testing key rotation and configuration rollback in an appropriate environment.
+- Evaluating each realm, provider, and client separately when serving multiple tenants or partners.
 
-Sự khác nhau cốt lõi nằm ở hướng tin cậy: khi làm IdP, Keycloak phát hành danh tính SAML cho ứng dụng; khi làm broker SAML, Keycloak nhận danh tính từ một IdP bên ngoài rồi tạo quan hệ tin cậy riêng với các ứng dụng phía sau. Thiết kế đúng phải chỉ rõ vai trò của từng kết nối, nguồn định danh và quyền, cùng hành vi phiên trong toàn bộ chuỗi.
+The core difference lies in the direction of trust: when acting as an IdP, Keycloak issues SAML identities to applications; when acting as a SAML broker, Keycloak receives identities from an external IdP and establishes separate trust relationships with downstream applications. A sound design must specify the role of each connection, the source of identifiers and permissions, and session behavior across the entire chain.

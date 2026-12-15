@@ -1,61 +1,61 @@
-# Key agreement: thỏa thuận khóa trong mật mã bất đối xứng
+# Key Agreement in Asymmetric Cryptography
 
-## 1. Tại sao hai bên cần thỏa thuận khóa?
+## 1. Why Do Two Parties Need Key Agreement?
 
-Một ứng dụng Java kết nối tới dịch vụ thanh toán qua mạng công cộng. Cả hai muốn mã hóa dữ liệu bằng **AES-GCM**, nhưng trước khi mã hóa phải có **khóa đối xứng chung**. Nếu gửi trực tiếp khóa AES ở dạng rõ qua mạng, người nghe lén có thể lấy khóa rồi giải mã toàn bộ dữ liệu.
+A Java application connects to a payment service over a public network. Both want to encrypt data using **AES-GCM**, but before encrypting they must have a **shared symmetric key**. If the AES key is sent directly in plaintext over the network, an eavesdropper can capture the key and decrypt all the data.
 
-**Key agreement (thỏa thuận khóa)** cho phép hai hoặc nhiều bên cùng thiết lập **vật liệu bí mật chung** thông qua một giao thức mật mã, ngay cả khi những thông điệp công khai của giao thức bị quan sát. Trong các giao thức dùng **Diffie–Hellman (DH)** hoặc **Elliptic-Curve Diffie–Hellman (ECDH)**, mỗi bên dùng private key của mình cùng public key của bên kia để tính ra một bí mật chung; từ đó dùng **KDF (Key Derivation Function)** để dẫn xuất khóa sử dụng thực tế.
+**Key agreement** allows two or more parties to jointly establish **shared secret material** through a cryptographic protocol, even when the protocol's public messages are observed. In protocols using **Diffie–Hellman (DH)** or **Elliptic-Curve Diffie–Hellman (ECDH)**, each side uses its own private key together with the other side's public key to compute a shared secret; from there, a **KDF (Key Derivation Function)** derives the actual working keys.
 
 ~~~text
 Client: private A + public B  ──► shared secret ──► KDF ──► session keys
 Server: private B + public A  ──► shared secret ──► KDF ──► session keys
                   ▲                                      ▲
-          Public keys trao đổi                    Khóa đối xứng
-          trên kênh công khai                  dùng cho AEAD / MAC
+          Public keys exchanged                   Symmetric keys
+          over public channel                    used for AEAD / MAC
 ~~~
 
-**Điểm then chốt:** key agreement tạo ra bí mật chung, nhưng **không tự xác thực danh tính đối tác**. Nếu thiếu bước xác thực public key và bản ghi bắt tay, kẻ đứng giữa có thể thiết lập hai phiên riêng rồi đọc hoặc sửa thông điệp. Một giao thức bảo mật hoàn chỉnh cần phối hợp **thỏa thuận khóa + xác thực đối tác + KDF + mã hóa có xác thực + quản lý vòng đời khóa**.
+**Crucial point:** key agreement produces a shared secret, but **does not authenticate the peer's identity by itself**. Without authenticating public keys and the handshake transcript, a man-in-the-middle can establish two separate sessions and read or alter messages. A complete security protocol must coordinate **key agreement + peer authentication + KDF + authenticated encryption + key lifecycle management**.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt key agreement, key exchange, key transport, KEM, mã hóa bất đối xứng và chữ ký số.
-2. Giải thích DH/ECDH, vai trò public/private key và cách hai bên tạo cùng shared secret.
-3. Hiểu vì sao shared secret cần qua KDF như HKDF trước khi dùng làm session key.
-4. Nhận diện các rủi ro MITM, tráo public key, lỗi xác thực, replay, downgrade và key compromise.
-5. Phân tích **forward secrecy**, rotation, thu hồi và hủy khóa phiên/khóa dài hạn.
-6. Đọc ví dụ Java 17 dùng X25519 và HKDF-SHA256, đồng thời hiểu giới hạn của ví dụ.
-7. Kết nối key agreement với chữ ký số, chứng chỉ, TLS, KMS/HSM, envelope encryption, IAM và audit.
+1. Distinguish key agreement, key exchange, key transport, KEM, asymmetric encryption, and digital signatures.
+2. Explain DH/ECDH, the roles of public/private keys, and how two parties derive the same shared secret.
+3. Understand why the shared secret must go through a KDF like HKDF before being used as a session key.
+4. Identify risks of MITM, public key substitution, authentication bugs, replay, downgrade, and key compromise.
+5. Analyze **forward secrecy**, rotation, revocation, and destruction of session keys and long-term keys.
+6. Read a Java 17 example using X25519 and HKDF-SHA256, and understand the example's limitations.
+7. Connect key agreement with digital signatures, certificates, TLS, KMS/HSM, envelope encryption, IAM, and auditing.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Commonly Confused Concepts
 
-Trong nhiều tài liệu, **key exchange** được dùng như thuật ngữ bao quát để chỉ các cách thiết lập khóa; **key agreement** có ý nghĩa cụ thể hơn là các bên đóng góp vào quá trình tạo bí mật chung. Không nên đồng nhất mọi giao thức trao đổi khóa với một phép ECDH đơn lẻ.
+In much literature, **key exchange** is used as an umbrella term covering methods of establishing keys; **key agreement** more specifically means both parties contribute to computing the shared secret. Do not equate every key-exchange protocol with a single standalone ECDH call.
 
-| Khái niệm | Cách hoạt động khái quát | Ví dụ và lưu ý |
+| Concept | High-Level Operation | Examples and Notes |
 | --- | --- | --- |
-| **Key agreement** | Hai bên dùng vật liệu bí mật riêng cùng thông tin công khai của đối tác để tính vật liệu bí mật chung | ECDH, X25519; thường phải kết hợp KDF và xác thực |
-| **Key transport** | Một bên tạo/chọn khóa rồi bảo vệ khóa đó khi chuyển cho bên nhận | Ví dụ dùng public-key encryption thích hợp để vận chuyển một khóa nhỏ |
-| **KEM (Key Encapsulation Mechanism)** | Một bên encapsulate tạo ciphertext và shared secret, bên nhận decapsulate để thu cùng shared secret | Khác giao diện DH; không nên tự chuyển một phép DH thành KEM tùy ý |
-| **Symmetric encryption** | Dùng khóa bí mật đã có để mã hóa/giải mã dữ liệu | AES-GCM bảo vệ dữ liệu, nhưng không tự giúp hai máy chưa chia sẻ bí mật tạo khóa chung |
-| **Asymmetric encryption** | Mã hóa theo public key và giải mã theo private key | RSA-OAEP với giới hạn kích thước plaintext; có thể dùng trong giao thức vận chuyển khóa |
-| **Digital signature** | Private key ký, public key xác minh chữ ký | RSA-PSS, ECDSA, Ed25519; thường giúp xác thực một handshake, không trực tiếp tạo khóa phiên |
-| **KDF** | Dẫn xuất các khóa có mục đích rõ từ key material | HKDF-SHA256 nhận shared secret và context để tạo traffic keys |
+| **Key agreement** | Two parties use their own secret material plus the peer's public info to compute shared secret material | ECDH, X25519; usually must be paired with a KDF and authentication |
+| **Key transport** | One party generates/chooses a key and protects it while sending to the recipient | E.g., using appropriate public-key encryption to transport a small key |
+| **KEM (Key Encapsulation Mechanism)** | One side encapsulates to get a ciphertext and shared secret; the recipient decapsulates to obtain the same shared secret | Different interface from DH; do not arbitrarily convert a DH operation into a KEM |
+| **Symmetric encryption** | Uses an existing secret key to encrypt/decrypt data | AES-GCM protects data, but cannot help two hosts with no pre-shared secret establish a shared key |
+| **Asymmetric encryption** | Encrypts with public key and decrypts with private key | RSA-OAEP with plaintext size limits; can be used in key-transport protocols |
+| **Digital signature** | Private key signs, public key verifies signature | RSA-PSS, ECDSA, Ed25519; typically authenticates a handshake rather than directly generating session keys |
+| **KDF** | Derives purpose-scoped keys from key material | HKDF-SHA256 takes shared secret and context to produce traffic keys |
 
-Ví dụ: **Ed25519** là thuật toán **chữ ký số**, **X25519** là cơ chế **thỏa thuận khóa** dựa trên đường cong Montgomery. Dù tên gần giống nhau, không dùng key Ed25519 như một key X25519 bằng cách đổi tên thuật toán hoặc đổi byte tùy tiện.
+For example: **Ed25519** is a **digital signature** algorithm, while **X25519** is a **key agreement** mechanism based on a Montgomery curve. Despite similar names, never use an Ed25519 key as an X25519 key by changing algorithm names or arbitrarily transforming bytes.
 
-**Key agreement không đồng nghĩa key management.** Key agreement là một thao tác/protocol trong vòng đời khóa; key management còn gồm sinh khóa, lưu trữ, phân quyền, sử dụng, xoay vòng, thu hồi, kiểm toán, backup và hủy.
+**Key agreement does not equal key management.** Key agreement is one operation/protocol in the key lifecycle; key management also includes key generation, storage, access control, usage, rotation, revocation, auditing, backup, and destruction.
 
-## 3. Trực giác toán học của Diffie–Hellman
+## 3. Mathematical Intuition Behind Diffie–Hellman
 
-Để hiểu tại sao hai bên có thể tính cùng một bí mật mà không gửi bí mật đó qua mạng, xem một ví dụ số nhỏ **chỉ phục vụ học tập**.
+To understand why two parties can compute the same secret without sending that secret over the network, consider a tiny numerical example **for learning purposes only**.
 
-Giả sử hai bên công khai số nguyên tố **p = 23** và một phần tử cơ sở **g = 5** trong nhóm thích hợp. Alice chọn số bí mật **a = 6**, Bob chọn **b = 15**.
+Suppose two parties publicly share prime **p = 23** and base element **g = 5** in an appropriate group. Alice picks secret **a = 6**, and Bob picks **b = 15**.
 
-- Alice tính giá trị công khai **A = g^a mod p = 8** rồi gửi A cho Bob.
-- Bob tính giá trị công khai **B = g^b mod p = 19** rồi gửi B cho Alice.
-- Alice tính **s = B^a mod p = 2**.
-- Bob tính **s = A^b mod p = 2**.
+- Alice computes public value **A = g^a mod p = 8** and sends A to Bob.
+- Bob computes public value **B = g^b mod p = 19** and sends B to Alice.
+- Alice computes **s = B^a mod p = 2**.
+- Bob computes **s = A^b mod p = 2**.
 
-Hai bên có cùng s do:
+Both get the same s because:
 
 \[
 (B)^a \bmod p = (g^b)^a \bmod p = g^{ab} \bmod p
@@ -65,94 +65,94 @@ Hai bên có cùng s do:
 (A)^b \bmod p = (g^a)^b \bmod p = g^{ab} \bmod p
 \]
 
-Kẻ nghe lén thấy p, g, A và B nhưng không thấy a hoặc b. Trong nhóm tham số đủ mạnh và được sử dụng đúng, việc tính bí mật chung chỉ từ các giá trị công khai được cho là khó về mặt tính toán theo giả định của DH.
+An eavesdropper sees p, g, A, and B, but not a or b. In a group with sufficiently strong parameters used correctly, computing the shared secret from public values alone is assumed computationally hard under DH assumptions.
 
-**Không dùng các con số trong ví dụ để mã hóa thật.** Chúng quá nhỏ, có thể thử hết ngay lập tức. Mật mã DH thực tế phải sử dụng nhóm đã chuẩn hóa, tham số đủ mạnh, giá trị công khai hợp lệ và thư viện được kiểm chứng; không tự chọn p, g hoặc cài đặt phép toán nhóm để xây một giao thức production.
+**Never use the numbers in this example for real encryption.** They are far too small and can be brute-forced instantly. Real DH cryptography must use standardized groups, sufficiently strong parameters, valid public values, and vetted libraries; never pick p, g, or implement group arithmetic yourself to build a production protocol.
 
-### 3.1. Vì sao hai bên không gửi private key?
+### 3.1. Why Don't the Two Parties Send Private Keys?
 
-Giá trị private key là dữ liệu bí mật của từng bên; nếu bị lộ, người khác có thể giả mạo việc tham gia thỏa thuận hoặc khôi phục shared secret của những phiên bị ảnh hưởng, tùy thiết kế. Giá trị public key có thể truyền đi, nhưng **tính xác thực của public key** phải được bảo đảm nếu cần xác thực đối tác.
+Each side's private key is secret data; if exposed, an attacker may impersonate participation in key agreement or recover shared secrets of affected sessions, depending on design. Public keys can be transmitted, yet **the authenticity of public keys** must be ensured if peer authentication is required.
 
-Ngay cả khi công thức toán học tạo cùng s, **s chưa phải khóa AES-GCM dùng trực tiếp**. Giao thức cần dẫn xuất khóa qua KDF, ràng buộc vào context và phân tách theo từng mục đích/chiều truyền.
+Even when the math yields the same s, **s is not a ready-to-use AES-GCM key**. The protocol must derive keys via a KDF, bind context, and separate keys per purpose and direction.
 
-## 4. ECDH và X25519 trong hệ thống hiện đại
+## 4. ECDH and X25519 in Modern Systems
 
-**Elliptic-Curve Diffie–Hellman (ECDH)** áp dụng nguyên lý thỏa thuận khóa trên nhóm điểm của đường cong elliptic. Cùng cấp độ an toàn cổ điển thông dụng, các giao thức dựa trên đường cong thường sử dụng public key nhỏ hơn DH nhóm hữu hạn truyền thống.
+**Elliptic-Curve Diffie–Hellman (ECDH)** applies the key-agreement principle over elliptic-curve point groups. At typical classical security levels, curve-based protocols generally use smaller public keys than traditional finite-field DH.
 
-### 4.1. Vai trò của private và public key
+### 4.1. Roles of Private and Public Keys
 
-Trong một phiên ECDH:
+In an ECDH session:
 
-1. Alice tạo một cặp **private/public key** hợp lệ theo thuật toán.
-2. Bob cũng tạo một cặp như vậy.
-3. Hai bên trao đổi public key theo giao thức.
-4. Alice tính shared secret bằng private key của mình và public key của Bob.
-5. Bob tính shared secret bằng private key của mình và public key của Alice.
-6. Giao thức xử lý shared secret bằng KDF và sử dụng khóa dẫn xuất theo chính sách.
+1. Alice creates a valid **private/public key** pair per the algorithm.
+2. Bob likewise creates such a pair.
+3. Both sides exchange public keys per the protocol.
+4. Alice computes the shared secret using her private key and Bob's public key.
+5. Bob computes the shared secret using his private key and Alice's public key.
+6. The protocol processes the shared secret with a KDF and uses derived keys per policy.
 
-Các thao tác trên **không phải chữ ký số** và **không tự kiểm tra đối tác có đúng là Bob/Alice hay không**.
+These operations **are not digital signatures** and **do not automatically check whether the peer is actually Bob/Alice**.
 
-### 4.2. X25519, ECDH trên P-256 và tính tương thích
+### 4.2. X25519, ECDH on P-256, and Compatibility
 
-| Lựa chọn | Đặc điểm | Lưu ý triển khai |
+| Choice | Characteristic | Implementation Notes |
 | --- | --- | --- |
-| **X25519** | Chức năng thỏa thuận khóa dựa trên Curve25519 | Hỗ trợ rộng trong các stack hiện đại; dùng implementation chuẩn, kiểm tra lỗi và quy tắc đầu ra theo giao thức |
-| **ECDH với P-256** | ECDH trên đường cong NIST P-256 | Thường có hỗ trợ trong JCA/JCE, TLS và HSM; phải dùng điểm, nhóm và thuật toán theo đúng chuẩn |
-| **Finite-field DH / FFDHE** | DH trên nhóm hữu hạn với tham số đã được chuẩn hóa | Cần nhóm đủ mạnh, kiểm tra public value và tránh nhóm/tham số yếu |
-| **KEM chuẩn hóa** | Giao diện encapsulate/decapsulate thay cho kiểu ECDH truyền thống | Lựa chọn theo giao thức, khả năng tương thích và mô hình đe dọa; có thể kết hợp với ECDH trong thiết kế hybrid |
+| **X25519** | Key agreement function based on Curve25519 | Broad support in modern stacks; use standard implementations, error checking, and protocol output rules |
+| **ECDH with P-256** | ECDH over NIST P-256 curve | Commonly supported in JCA/JCE, TLS, and HSMs; must use standardized points, group, and algorithm |
+| **Finite-field DH / FFDHE** | DH over finite fields with standardized parameters | Requires sufficiently strong groups, public-value checks, and avoiding weak groups/parameters |
+| **Standardized KEM** | Encapsulate/decapsulate interface instead of traditional ECDH style | Choose per protocol, compatibility, and threat model; can be paired with ECDH in hybrid designs |
 
-Với **X25519**, cả hai bên phải tuân thủ yêu cầu xử lý public key và kiểm tra kết quả theo giao thức; một đầu ra **shared secret toàn byte 0** là trường hợp phải bị từ chối trong các giao thức yêu cầu kiểm tra đó. Dùng thư viện nền tảng và phương thức xác thực được thiết kế phù hợp; không thay phép kiểm tra giá trị đầu ra bằng tự sáng tạo phép kiểm tra điểm trên đường cong.
+With **X25519**, both sides must follow protocol rules for handling public keys and validating outputs; an **all-zero-byte shared secret** output must be rejected in protocols requiring that check. Use platform libraries and validation designed for the purpose; never replace output validation with homebrew curve-point checks.
 
-Với các họ ECDH khác, kiểm tra membership, điểm không hợp lệ, cofactor hoặc public key bất thường **phụ thuộc thuật toán và chuẩn**. Đừng áp dụng máy móc kiểm tra của X25519 cho mọi đường cong.
+For other ECDH families, membership checks, invalid points, cofactors, or abnormal public keys **depend on the algorithm and standard**. Do not mechanically apply X25519 checks to every curve.
 
-### 4.3. Public key công khai nhưng không thể tin mọi public key
+### 4.3. Public Keys Are Public, but Not Every Public Key Can Be Trusted
 
-Kẻ tấn công có thể tự tạo một cặp khóa hợp lệ và gửi public key của mình. Điều này không phá ECDH; nhưng nếu ứng dụng tin rằng đó là khóa của máy chủ thanh toán, ứng dụng có thể tạo shared secret với **kẻ tấn công**.
+An attacker can generate a valid key pair of their own and send their public key. This does not break ECDH; however, if an application trusts that it belongs to the payment server, the application will establish a shared secret with **the attacker**.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-- **Mathematically valid public key:** được thuật toán chấp nhận và có dạng hợp lệ.
-- **Authenticated public key:** có bằng chứng gắn public key với đúng danh tính và quyền sử dụng theo giao thức.
-- **Authorized peer:** danh tính đã xác thực **được phép** thực hiện hành động nghiệp vụ hiện tại.
+- **Mathematically valid public key:** accepted by the algorithm and properly formatted.
+- **Authenticated public key:** has proof binding the public key to the exact identity and authorized usage under the protocol.
+- **Authorized peer:** the authenticated identity **is permitted** to perform the current business action.
 
-Một public key có thể hợp lệ về toán học mà không thuộc về đối tác mong muốn; một đối tác được xác thực vẫn có thể không có quyền đọc dữ liệu cụ thể.
+A public key may be mathematically valid without belonging to the intended partner; an authenticated partner may still lack permission to read specific data.
 
-## 5. Luồng thỏa thuận khóa: từ bắt tay đến khóa phiên
+## 5. Key Agreement Flow: From Handshake to Session Keys
 
-Một giao thức client–server sử dụng ECDH tạm thời thường có các bước tổng quát sau:
+A client–server protocol using ephemeral ECDH generally follows these high-level steps:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>C: Sinh ephemeral key pair (cPriv, cPub)
-    C->>S: cPub + đề xuất phiên bản/thuật toán
-    S->>S: Sinh ephemeral key pair (sPriv, sPub)
-    S-->>C: sPub + bằng chứng xác thực server
-    C->>C: Kiểm tra danh tính, chứng chỉ/chữ ký và transcript
-    Note over C,S: Hai bên tính shared secret với ECDH
+    C->>C: Generate ephemeral key pair (cPriv, cPub)
+    C->>S: cPub + proposed version/algorithms
+    S->>S: Generate ephemeral key pair (sPriv, sPub)
+    S-->>C: sPub + server authentication proof
+    C->>C: Verify identity, certificate/signature, and transcript
+    Note over C,S: Both parties compute shared secret via ECDH
     C->>C: ECDH(cPriv, sPub)
     S->>S: ECDH(sPriv, cPub)
-    Note over C,S: KDF gắn vào transcript/role/context
-    C->>C: Dẫn xuất traffic keys
-    S->>S: Dẫn xuất traffic keys
-    C->>S: Thông điệp xác thực/khẳng định khóa theo giao thức
-    S-->>C: Thông điệp xác thực/khẳng định khóa theo giao thức
-    Note over C,S: Chỉ truyền dữ liệu dưới AEAD theo chính sách
+    Note over C,S: KDF bound to transcript/role/context
+    C->>C: Derive traffic keys
+    S->>S: Derive traffic keys
+    C->>S: Protocol authentication/key confirmation message
+    S-->>C: Protocol authentication/key confirmation message
+    Note over C,S: Transmit data only under AEAD per policy
 ~~~
 
-Sơ đồ là **mô hình học thuật**, không phải đặc tả hoàn chỉnh của TLS hoặc một giao thức sản xuất. Thứ tự và bằng chứng xác thực thực tế phụ thuộc giao thức. Ví dụ, TLS 1.3 dùng key schedule và xác thực bản ghi handshake theo quy tắc riêng, không nhất thiết trao đổi đúng những thông điệp được đặt tên trong sơ đồ.
+This diagram is an **educational model**, not a complete specification of TLS or a production protocol. Actual ordering and authentication proofs depend on the protocol. For example, TLS 1.3 uses its own key schedule and handshake transcript verification rules, not necessarily exchanging messages with the exact labels drawn here.
 
-### 5.1. Shared secret chưa phải khóa dùng trực tiếp
+### 5.1. Shared Secret Is Not a Directly Usable Key
 
-Một thiết kế chuẩn không nên lấy thẳng số/byte trả về từ ECDH và truyền vào AES hoặc HMAC. Đầu ra từ phép thỏa thuận khóa được đưa qua **KDF** để:
+A proper design should never take the raw number/bytes returned by ECDH and pass them directly into AES or HMAC. Output from key agreement is fed through a **KDF** to:
 
-- Trích xuất vật liệu khóa có tính chất phù hợp theo giả định về secret đầu vào.
-- Ràng buộc khóa với **phiên bản giao thức**, danh tính/role và transcript.
-- Tách khóa cho các **mục đích** và **chiều truyền** khác nhau.
-- Tránh dùng một khóa cho nhiều thuật toán trong khi thiết kế không có chứng minh bảo mật cho cách tái sử dụng đó.
+- Extract key material with properties matching input secret assumptions.
+- Bind keys to the **protocol version**, identity/role, and transcript.
+- Separate keys for different **purposes** and **transmission directions**.
+- Avoid reusing one key across multiple algorithms without security proofs supporting such reuse.
 
-**HKDF (RFC 5869)** là một KDF thông dụng cho key material có entropy mật mã đủ tốt; với HKDF-SHA256, ta có thể hình dung:
+**HKDF (RFC 5869)** is a common KDF for key material with sufficient cryptographic entropy; with HKDF-SHA256, it can be envisioned as:
 
 ~~~text
 PRK = HKDF-Extract(salt, ECDH_shared_secret)
@@ -164,121 +164,121 @@ serverWriteKey = HKDF-Expand(
     PRK, info="app/v1|server-to-client|aead|" + transcriptHash, 32)
 ~~~
 
-Trong ví dụ này **32 byte** phù hợp cho khóa AES-256. Công thức chỉ mô tả cách phân tách ngữ cảnh; một giao thức sản xuất cần định nghĩa chính xác việc mã hóa info, thứ tự vai trò, độ dài, salt, transcript và key confirmation. **Không tự thế công thức này vào TLS 1.3**: TLS 1.3 có key schedule và nhãn HKDF riêng.
+In this example, **32 bytes** fits an AES-256 key. The formula only illustrates context separation; a production protocol must precisely define `info` encoding, role ordering, lengths, salt, transcript, and key confirmation. **Never substitute this formula into TLS 1.3**: TLS 1.3 has its own key schedule and HKDF labels.
 
-### 5.2. Salt, info, transcript và nonce không phải cùng một thứ
+### 5.2. Salt, Info, Transcript, and Nonce Are Not the Same Thing
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| **ECDH shared secret** | Vật liệu bí mật do phép key agreement tạo ra |
-| **HKDF salt** | Đầu vào Extract; thường công khai và có thể giúp tách phiên/nguồn secret tùy giao thức |
-| **HKDF info/label** | Gắn khóa dẫn xuất với mục đích, phiên bản, vai trò và hướng truyền |
-| **Transcript hash** | Giá trị băm của các thông điệp bắt tay theo quy ước, giúp khóa/xác thực gắn với diễn tiến phiên |
-| **AEAD nonce/IV** | Giá trị cho từng lần mã hóa bằng cùng session key, tuân thủ giới hạn thuật toán |
-| **Authentication tag** | Bằng chứng xác thực mật mã ciphertext và associated data theo key/nonce |
+| **ECDH shared secret** | Secret material produced by key agreement |
+| **HKDF salt** | Extract input; usually public and can separate sessions/secret sources per protocol |
+| **HKDF info/label** | Binds derived key to purpose, version, role, and direction |
+| **Transcript hash** | Hash of handshake messages by convention, binding keys/authentication to session flow |
+| **AEAD nonce/IV** | Per-encryption value under the same session key, respecting algorithm limits |
+| **Authentication tag** | Cryptographic proof authenticating ciphertext and associated data under key/nonce |
 
-**Không dùng lại salt của KDF như thể nó là nonce của AES-GCM.** Chúng có mục đích và yêu cầu quản lý khác nhau. Cũng không gửi shared secret ở dạng rõ qua mạng; hai bên đã có khả năng tính nó cục bộ.
+**Never reuse a KDF salt as if it were an AES-GCM nonce.** They have different purposes and management rules. Likewise, never send the shared secret in plaintext over the network; both sides can compute it locally.
 
-### 5.3. Tách khóa theo hướng truyền
+### 5.3. Separating Keys by Transmission Direction
 
-Nếu client và server dùng **cùng session key và cùng cơ chế tăng nonce** cho cả hai chiều, rất dễ tạo ra **nonce trùng dưới một khóa**, đặc biệt khi hai phía cùng bắt đầu từ số đếm 0. Một thiết kế rõ ràng dẫn xuất **client_write_key** và **server_write_key** khác nhau, quản lý nonce độc lập và ràng buộc chính xác role.
+If client and server use the **same session key and same nonce-increment scheme** in both directions, **nonce collision under one key** easily occurs, especially when both sides start counting at 0. A clear design derives distinct **client_write_key** and **server_write_key**, manages nonces independently, and binds roles accurately.
 
-Việc tách miền (*domain separation*) cũng hữu ích khi dẫn xuất khóa để mã hóa dữ liệu, khóa MAC, khóa xuất giao thức hoặc khóa wrap. Không nên dùng cùng một derived key cho nhiều mục đích chỉ vì có cùng độ dài.
+**Domain separation** is also useful when deriving keys for data encryption, MAC keys, protocol exporters, or wrapping keys. Never reuse one derived key for multiple purposes just because it happens to be the right length.
 
-## 6. Vấn đề xác thực: ECDH tự nó không chống man-in-the-middle
+## 6. The Authentication Problem: ECDH Alone Does Not Stop Man-in-the-Middle
 
-Hãy xem một phiên ECDH không xác thực giữa Alice và Bob, có kẻ tấn công Mallory ở giữa.
+Consider an unauthenticated ECDH session between Alice and Bob with attacker Mallory in the middle.
 
-1. Alice gửi public key cho Bob; Mallory chặn và thay bằng public key của Mallory.
-2. Bob trả public key cho Alice; Mallory chặn và lại thay bằng public key của mình.
-3. Alice tính **shared secret với Mallory**, trong khi tưởng là với Bob.
-4. Bob cũng tính **một shared secret khác với Mallory**, trong khi tưởng là với Alice.
-5. Mallory giải mã dữ liệu từ Alice rồi mã hóa lại gửi Bob, và làm điều ngược lại.
+1. Alice sends her public key to Bob; Mallory intercepts and replaces it with Mallory's public key.
+2. Bob returns his public key to Alice; Mallory intercepts and again replaces it with Mallory's own public key.
+3. Alice computes a **shared secret with Mallory**, believing it is with Bob.
+4. Bob computes a **different shared secret with Mallory**, believing it is with Alice.
+5. Mallory decrypts data from Alice, re-encrypts it for Bob, and does the reverse.
 
 ~~~mermaid
 flowchart LR
-    A["Alice"] <-->|"ECDH phiên 1"| M["Mallory"]
-    M <-->|"ECDH phiên 2"| B["Bob"]
-    N["Alice tin đây là Bob"] -.-> A
-    O["Bob tin đây là Alice"] -.-> B
+    A["Alice"] <-->|"ECDH session 1"| M["Mallory"]
+    M <-->|"ECDH session 2"| B["Bob"]
+    N["Alice believes this is Bob"] -.-> A
+    O["Bob believes this is Alice"] -.-> B
 ~~~
 
-Ở đây các phép ECDH vẫn hoạt động đúng. Vấn đề nằm ở việc **không xác thực public key và danh tính peer**.
+Here, every ECDH math operation works properly. The flaw lies in **not authenticating public keys and peer identities**.
 
-### 6.1. Những cách xác thực key agreement
+### 6.1. Ways to Authenticate Key Agreement
 
-| Cơ chế | Vai trò | Điều phải kiểm tra |
+| Mechanism | Role | What Must Be Checked |
 | --- | --- | --- |
-| **Certificate + chữ ký số** | Bên có private signing key được xác thực ký lên phần handshake/transcript theo giao thức | Chuỗi tin cậy, hostname/identity, key usage, thời hạn, chính sách thu hồi và chữ ký |
-| **Pre-shared key (PSK)** | Hai bên có trước bí mật chung để xác thực hoặc tham gia key schedule | Cấp phát và bảo vệ PSK, gắn vào đúng danh tính, chống replay theo giao thức |
-| **Authenticated static public key** | Khóa public dài hạn được cấu hình an toàn, dùng theo giao thức phù hợp | Chống bị thay khóa, có quy trình rotation/revocation |
-| **Authenticated key exchange chuẩn hóa** | Giao thức kết hợp key agreement, xác thực transcript và khẳng định khóa | Dùng implementation đúng chuẩn thay vì ghép tùy ý primitive |
+| **Certificate + digital signature** | Party holding an authenticated private signing key signs the handshake/transcript per protocol | Trust chain, hostname/identity, key usage, validity period, revocation policy, and signature |
+| **Pre-shared key (PSK)** | Both parties hold a prior shared secret to authenticate or feed the key schedule | Provisioning and protection of PSK, binding to right identity, anti-replay per protocol |
+| **Authenticated static public key** | Long-term public key securely configured and used per appropriate protocol | Prevent key substitution; maintain rotation/revocation processes |
+| **Standardized authenticated key exchange** | Protocol combining key agreement, transcript authentication, and key confirmation | Use compliant implementations rather than assembling primitives ad hoc |
 
-**Chữ ký số thường xác thực handshake, không trực tiếp cung cấp tính bí mật của session key.** Việc dùng private key ký chỉ chứng minh quyền sử dụng signing key ở bước được thiết kế; ECDH và KDF vẫn đảm nhiệm phần tạo khóa phiên.
+**Digital signatures typically authenticate the handshake; they do not directly provide session-key confidentiality.** Signing with a private key only proves authority to use that signing key at the designed step; ECDH and the KDF still establish the session keys.
 
-### 6.2. Transcript binding và key confirmation
+### 6.2. Transcript Binding and Key Confirmation
 
-**Transcript** là tập thông điệp bắt tay theo một quy ước có thứ tự, gồm lựa chọn thuật toán, public keys và các giá trị liên quan. Nếu giao thức không ràng buộc xác thực hoặc KDF với transcript, kẻ tấn công có thể có cơ hội **thay đổi thuật toán, thay vai trò hoặc ghép thông điệp từ phiên khác**.
+The **transcript** is the ordered sequence of handshake messages by convention, including algorithm choices, public keys, and related values. If a protocol does not bind authentication or the KDF to the transcript, an attacker may have opportunities to **downgrade algorithms, swap roles, or splice messages from another session**.
 
-**Key confirmation** là cơ chế giúp một bên có bằng chứng rằng bên kia thực sự có khóa phiên đúng, ví dụ thông qua bản tin xác thực bằng khóa vừa dẫn xuất. Nó **không thay thế xác thực danh tính**: hai bên đều có thể xác nhận đã chia sẻ khóa với Mallory nếu bước xác thực ban đầu thất bại.
+**Key confirmation** provides evidence to one party that the other truly holds the right session key, for example via an authentication message using the newly derived key. It **does not replace identity authentication**: both parties could confirm sharing a key with Mallory if initial authentication failed.
 
-**Unknown key-share (UKS)** là ví dụ lỗi giao thức khi hai phía có cùng khóa nhưng một phía hiểu sai danh tính người đồng sở hữu khóa. Việc đưa role, danh tính đã xác thực và transcript vào các phép kiểm tra phù hợp giúp ngăn những nhầm lẫn như vậy.
+**Unknown key-share (UKS)** is an example of a protocol flaw where two sides share the same key, yet one side is mistaken about who co-owns that key. Including roles, authenticated identities, and the transcript in appropriate checks prevents such confusion.
 
-### 6.3. Tại sao TLS 1.3 đáng dùng hơn việc tự viết handshake?
+### 6.3. Why Is TLS 1.3 Better Than Writing Your Own Handshake?
 
-Một ứng dụng Java thông thường nên sử dụng **TLS 1.3** qua các API TLS/HTTPS đã được kiểm chứng, thay vì tự xây giao thức từ X25519 + HKDF + AES-GCM.
+A typical Java application should use **TLS 1.3** via vetted TLS/HTTPS APIs rather than building its own protocol out of X25519 + HKDF + AES-GCM.
 
-TLS 1.3 phối hợp:
+TLS 1.3 coordinates:
 
-- Thỏa thuận khóa (thường là ECDHE hoặc lựa chọn nhóm do hai bên hỗ trợ).
-- Xác thực máy chủ qua chứng chỉ và chữ ký handshake, hoặc phương thức xác thực được giao thức cho phép.
-- Key schedule có ràng buộc bản ghi handshake.
-- Khóa traffic khác nhau theo hướng và giai đoạn của phiên.
-- Mã hóa có xác thực và quản lý nonce theo quy tắc.
-- Cơ chế phát hiện lỗi, xác thực kết thúc handshake và thay khóa traffic.
+- Key agreement (typically ECDHE or group negotiation supported by both sides).
+- Server authentication via certificates and handshake signatures, or protocol-permitted authentication methods.
+- A key schedule bound to the handshake transcript.
+- Distinct traffic keys per direction and session phase.
+- Authenticated encryption and rule-based nonce management.
+- Error detection, handshake finished verification, and traffic key updates.
 
-**TLS 1.3 không dùng public RSA key của chứng chỉ để mã hóa toàn bộ dữ liệu phiên.** Chứng chỉ có thể được dùng để xác thực; session key thường được thiết lập từ thỏa thuận khóa và key schedule.
+**TLS 1.3 does not use a certificate's public RSA key to encrypt all session data.** The certificate may be used for authentication; session keys are typically established via key agreement and the key schedule.
 
-## 7. Static, ephemeral key agreement và forward secrecy
+## 7. Static, Ephemeral Key Agreement and Forward Secrecy
 
-### 7.1. Khóa dài hạn và khóa tạm thời
+### 7.1. Long-Term Keys vs. Ephemeral Keys
 
-- **Static (long-term) key pair:** cặp khóa có thể được giữ qua nhiều kết nối hoặc một giai đoạn vận hành. Nếu private key bị lộ, các phiên phụ thuộc có thể chịu rủi ro trong phạm vi thiết kế.
-- **Ephemeral key pair:** cặp khóa được tạo cho một phiên hoặc phạm vi rất ngắn rồi hủy khi không còn cần. Các phiên khác sử dụng vật liệu khóa mới.
-- **Static-ephemeral / ephemeral-static:** một bên dùng khóa dài hạn, bên kia dùng khóa tạm thời. Bảo đảm an toàn và forward secrecy **phụ thuộc giao thức**, không suy luận chỉ từ tên của hai loại khóa.
-- **Ephemeral-ephemeral:** hai bên đều dùng khóa tạm thời; khi được xác thực đúng, thường là thành phần quan trọng của các giao thức muốn có forward secrecy.
+- **Static (long-term) key pair:** a key pair kept across multiple connections or an operational period. If its private key leaks, dependent sessions may be at risk within the design's scope.
+- **Ephemeral key pair:** a key pair created for one session or very short scope and destroyed once no longer needed. Other sessions use fresh key material.
+- **Static-ephemeral / ephemeral-static:** one side uses a long-term key, the other uses an ephemeral key. Security guarantees and forward secrecy **depend on the protocol**, never inferred solely from the names of the two key types.
+- **Ephemeral-ephemeral:** both sides use ephemeral keys; when properly authenticated, this is usually a core ingredient of protocols aiming for forward secrecy.
 
-### 7.2. Forward secrecy là gì?
+### 7.2. What Is Forward Secrecy?
 
-**Forward secrecy (FS)** là thuộc tính mà việc lộ một số bí mật dài hạn ở thời điểm sau **không làm lộ các session keys của những phiên trước**, theo mô hình bảo mật của giao thức. Ví dụ, với phiên ECDHE có khóa tạm thời được hủy an toàn, việc lộ private signing key của máy chủ sau này **không tự cho phép giải mã những kết nối ECDHE đã ghi lại**, nếu bí mật tạm thời và session keys cũ không bị lộ.
+**Forward secrecy (FS)** is the property where future compromise of certain long-term secrets **does not reveal session keys of past sessions**, under the protocol's security model. For example, in an ECDHE session whose ephemeral keys are safely erased, later compromise of the server's private signing key **does not automatically allow decrypting recorded ECDHE connections**, provided old ephemeral secrets and session keys were not leaked.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- FS **không** có nghĩa người đang chiếm máy chủ ở thời điểm hiện tại không đọc được plaintext đang được xử lý.
-- FS **không** bảo vệ phiên cũ nếu session keys hoặc ephemeral private keys cũ đã bị lưu và lộ.
-- FS **không** bảo đảm tính bí mật của bản dữ liệu dài hạn đã được giải mã và lưu lại nơi khác.
-- FS **không** xuất hiện chỉ vì dùng HKDF hoặc đổi khóa chứng chỉ.
-- FS **không** tự khắc phục lỗi xác thực đối tác, replay hoặc downgrade.
+- FS **does not** mean an attacker currently controlling the server cannot read plaintext being processed right now.
+- FS **does not** protect past sessions if old session keys or old ephemeral private keys were saved and leaked.
+- FS **does not** ensure confidentiality of long-term data already decrypted and stored elsewhere.
+- FS **does not** magically appear just by using HKDF or rotating certificate keys.
+- FS **does not** automatically fix peer authentication bugs, replay, or downgrade attacks.
 
-Nếu hệ thống lưu toàn bộ ephemeral private keys để “debug”, thuộc tính forward secrecy kỳ vọng có thể không còn đúng với các phiên đó.
+If a system logs all ephemeral private keys "for debugging," expected forward secrecy may no longer hold for those sessions.
 
-### 7.3. Rotation và rekey không giống nhau
+### 7.3. Rotation and Rekey Are Not the Same
 
-| Hoạt động | Mục đích | Tác động |
+| Activity | Purpose | Impact |
 | --- | --- | --- |
-| **Ephemeral key generation** | Có vật liệu khóa mới cho phiên/bắt tay | Giảm sự phụ thuộc vào một khóa dài hạn khi giao thức hỗ trợ |
-| **Traffic key update / rekey** | Dẫn xuất hoặc thiết lập khóa mới cho lưu lượng đang chạy | Giới hạn thời gian và dung lượng bảo vệ dưới một khóa |
-| **Rotation signing certificate/key** | Thay khóa xác thực danh tính server/client | Cần cập nhật chứng chỉ, trust chain và chính sách tin cậy |
-| **Rotation KEK trong KMS** | Thay khóa bọc DEK tại tầng dữ liệu | Không tự thay session keys của ECDH/TLS |
-| **Re-encrypt dữ liệu lưu trữ** | Đổi DEK hoặc bản mã dữ liệu dài hạn | Không thể thay bằng một bước key agreement của kết nối mạng |
+| **Ephemeral key generation** | Provide fresh key material for a session/handshake | Reduces dependence on a single long-term key when supported by protocol |
+| **Traffic key update / rekey** | Derive or establish new keys for active traffic | Limits time and data volume protected under one key |
+| **Signing certificate/key rotation** | Replace server/client identity authentication key | Requires updating certificates, trust chains, and trust policies |
+| **KMS KEK rotation** | Replace the key wrapping DEKs at the data layer | Does not automatically change ECDH/TLS session keys |
+| **Re-encrypting stored data** | Rotate DEKs or long-term data ciphertexts | Cannot be replaced by a network connection's key agreement step |
 
-Trong nhiều hệ thống, khóa chứng chỉ, khóa thỏa thuận, traffic keys và DEK của database có **vòng đời khác nhau**. Gộp tất cả dưới một lịch rotation hoặc quyền quản trị chung có thể gây mất an toàn hoặc gián đoạn.
+In many systems, certificate keys, key-agreement keys, traffic keys, and database DEKs have **different lifecycles**. Bundling all of them under a single rotation schedule or admin permission can cause insecurity or outages.
 
-## 8. Ví dụ Java 17: X25519 và HKDF-SHA256
+## 8. Java 17 Example: X25519 and HKDF-SHA256
 
-Ví dụ sau tạo cặp khóa X25519 tạm thời cho Alice và Bob, tính shared secret ở hai phía và dẫn xuất khóa AES-256 với **HKDF-SHA256**. Chương trình chỉ in **độ dài** và **kết quả so sánh**, không in private key, shared secret hoặc derived key.
+The following example generates ephemeral X25519 key pairs for Alice and Bob, computes the shared secret on both sides, and derives AES-256 keys using **HKDF-SHA256**. The program prints only **lengths** and **comparison outcomes**, never printing private keys, shared secrets, or derived keys.
 
-Đây là **demo về nguyên lý thỏa thuận khóa**. Alice và Bob chạy trong cùng một tiến trình; mã **chưa xác thực peer qua chứng chỉ, chữ ký hoặc PSK**, chưa triển khai giao thức hoàn chỉnh, không nên dùng làm kênh bảo mật production. Với giao tiếp ứng dụng thật, dùng API **TLS 1.3** phù hợp.
+This is a **key-agreement principle demo**. Alice and Bob run in the same process; the code **does not authenticate peers via certificates, signatures, or PSKs**, does not implement a full protocol, and must not be used as a production secure channel. For real application communication, use appropriate **TLS 1.3** APIs.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -303,15 +303,15 @@ public final class KeyAgreementDemo {
         KeyPair alice = generator.generateKeyPair();
         KeyPair bob = generator.generateKeyPair();
 
-        // Demo: trao đổi public keys. Production phải xác thực peer
-        // và transcript trước khi tin session keys.
+        // Demo: exchange public keys. Production must authenticate peers
+        // and transcript before trusting session keys.
         byte[] aliceSecret = agree(alice.getPrivate(), bob.getPublic());
         byte[] bobSecret = agree(bob.getPrivate(), alice.getPublic());
 
         byte[] salt = new byte[32];
-        RNG.nextBytes(salt); // Giá trị công khai, hai bên dùng giống nhau.
+        RNG.nextBytes(salt); // Public value, same on both sides.
 
-        // Transcript theo cùng thứ tự client trước server.
+        // Transcript in consistent order: client before server.
         byte[] transcript = transcriptHash(
             alice.getPublic().getEncoded(),
             bob.getPublic().getEncoded());
@@ -362,7 +362,7 @@ public final class KeyAgreementDemo {
         agreement.doPhase(peer, true);
         byte[] secret = agreement.generateSecret();
 
-        // Phòng vệ đối với kết quả X25519 toàn zero.
+        // Guard against an all-zero X25519 output.
         if (MessageDigest.isEqual(secret, new byte[secret.length])) {
             Arrays.fill(secret, (byte) 0);
             throw new SecurityException("Invalid shared secret");
@@ -375,7 +375,7 @@ public final class KeyAgreementDemo {
         byte[] context = "key-agreement-demo/v1"
             .getBytes(StandardCharsets.UTF_8);
 
-        // Length-prefix để hai phía tạo cùng các byte transcript.
+        // Length-prefix so both sides produce identical transcript bytes.
         ByteBuffer data = ByteBuffer.allocate(
             12 + context.length + clientPublic.length + serverPublic.length);
         data.putInt(context.length).put(context);
@@ -391,21 +391,21 @@ public final class KeyAgreementDemo {
             byte[] transcript,
             String direction) throws Exception {
 
-        // HKDF-Extract, dùng HMAC-SHA256.
+        // HKDF-Extract using HMAC-SHA256.
         Mac mac = Mac.getInstance(HMAC);
         mac.init(new SecretKeySpec(salt, HMAC));
         byte[] prk = mac.doFinal(sharedSecret);
 
         try {
-            // HKDF-Expand một block T(1) cho L = 32 byte.
-            // Nhãn chỉ là ví dụ, không phải nhãn của TLS 1.3.
+            // HKDF-Expand single block T(1) for L = 32 bytes.
+            // Labels are illustrative only, not TLS 1.3 labels.
             byte[] label = ("demo/v1|X25519|AES-256-GCM|" + direction)
                 .getBytes(StandardCharsets.UTF_8);
             mac.init(new SecretKeySpec(prk, HMAC));
             mac.update(label);
             mac.update(transcript);
             mac.update((byte) 1);
-            return mac.doFinal(); // 32 byte.
+            return mac.doFinal(); // 32 bytes.
         } finally {
             Arrays.fill(prk, (byte) 0);
         }
@@ -413,7 +413,7 @@ public final class KeyAgreementDemo {
 }
 ~~~
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ~~~text
 Shared secrets match: true
@@ -423,202 +423,202 @@ Directions have distinct keys: true
 Derived AES key length: 32
 ~~~
 
-### 8.1. Điều gì đáng chú ý trong ví dụ?
+### 8.1. What Is Notable in the Example?
 
-1. **X25519** giúp hai bên tính cùng shared secret mà không cần gửi private key hoặc shared secret qua mạng.
-2. Java **KeyAgreement** nhận private key của bên mình và public key của đối tác; không dùng private key để ký, không dùng public key để giải mã.
-3. Kết quả shared secret được đưa qua **HKDF-Extract/Expand**, rồi tách thành hai khóa cho hai hướng dữ liệu.
-4. **Transcript hash** gắn kết các public key và phiên bản trong ví dụ, nhưng **chưa tạo ra xác thực danh tính**; kẻ đứng giữa vẫn có thể tạo hai transcript/phiên khác nhau.
-5. Salt của HKDF được tạo ngẫu nhiên và là **giá trị công khai** cần đồng bộ giữa hai phía.
-6. Hai derived keys có **32 byte**, nhưng việc dùng chúng với AES-GCM vẫn yêu cầu nonce không trùng dưới từng khóa, AAD, tag và giới hạn dung lượng/thời gian sử dụng.
-7. Các mảng secret được xóa khi có thể. Java và provider mật mã có thể tạo bản sao nội bộ; xóa mảng **không bảo đảm** xóa sạch bí mật khỏi bộ nhớ managed runtime.
+1. **X25519** lets two parties compute the same shared secret without sending private keys or the shared secret over the network.
+2. Java's **KeyAgreement** accepts one's own private key and the peer's public key; do not use the private key to sign or the public key to decrypt.
+3. The shared secret passes through **HKDF-Extract/Expand**, splitting into separate keys for each traffic direction.
+4. **Transcript hash** binds public keys and version in the demo, yet **does not create identity authentication**; a man-in-the-middle could still establish two different transcripts/sessions.
+5. HKDF's salt is randomly generated and is a **public value** synchronized between both sides.
+6. Both derived keys are **32 bytes**, yet using them with AES-GCM still requires unique nonces per key, AAD, tags, and data-volume/lifetime limits.
+7. Secret arrays are zeroed when possible. Java and cryptographic providers may retain internal copies; zeroing arrays **does not guarantee** scrubbing all secrets from managed-runtime memory.
 
-### 8.2. Ranh giới giữa minh họa và production
+### 8.2. Boundary Between Illustration and Production
 
-Ví dụ đã bỏ qua những thành phần bắt buộc đối với một giao thức hoàn chỉnh: định danh peer, xác thực chữ ký/chứng chỉ hoặc PSK, thỏa thuận phiên bản và thuật toán an toàn, chống downgrade, chống replay, key confirmation, quản lý nonce, traffic key update, quản lý lỗi và kiểm soát quyền ứng dụng.
+The example omits mandatory components of a complete protocol: peer identification, signature/certificate or PSK authentication, safe version and algorithm negotiation, anti-downgrade, anti-replay, key confirmation, nonce management, traffic key updates, error handling, and application access control.
 
-Nó cũng cố ý không mã hóa bản tin thực tế; mục đích là kiểm chứng **key agreement và dẫn xuất khóa**. Nếu cần truyền dữ liệu an toàn, **không đưa bộ khung này trực tiếp vào server**: dùng thư viện TLS 1.3 hoặc một giao thức được chuẩn hóa, có phân tích bảo mật và implementation phù hợp.
+It also intentionally does not encrypt actual messages; the goal is to verify **key agreement and key derivation**. To transmit data securely, **never drop this skeleton straight into a server**: use TLS 1.3 libraries or a standardized protocol with security analysis and vetted implementations.
 
-## 9. Key agreement liên hệ với KMS/HSM, DEK/KEK và envelope encryption
+## 9. How Key Agreement Connects to KMS/HSM, DEK/KEK, and Envelope Encryption
 
-### 9.1. Key agreement tạo nguồn cho session key; envelope encryption bảo vệ data key
+### 9.1. Key Agreement Produces Session Keys; Envelope Encryption Protects Data Keys
 
-Trong một hệ thống có cả giao tiếp mạng và lưu trữ dữ liệu, hai luồng khóa thường tồn tại song song:
+In a system involving both network communication and data storage, two key flows commonly run in parallel:
 
 ~~~mermaid
 flowchart TD
-    subgraph S["Giao tiếp mạng"]
-        PA["Private key tạm thời A"] --> KA["ECDH + KDF"]
-        PB["Public key đối tác đã xác thực"] --> KA
+    subgraph S["Network communication"]
+        PA["Ephemeral private key A"] --> KA["ECDH + KDF"]
+        PB["Authenticated peer public key"] --> KA
         KA --> SK["Session / traffic keys"]
-        SK --> NET["AEAD bảo vệ lưu lượng"]
+        SK --> NET["AEAD protecting traffic"]
     end
-    subgraph D["Lưu trữ"]
-        KEK["KEK được bảo vệ trong KMS/HSM"] --> WRAP["Wrap/Unwrap"]
-        DEK["DEK mã hóa dữ liệu"] --> WRAP
-        DEK --> DATA["AES-GCM mã hóa bản ghi"]
-        WRAP --> WDEK["Wrapped DEK lưu với ciphertext"]
+    subgraph D["Storage"]
+        KEK["KEK protected in KMS/HSM"] --> WRAP["Wrap/Unwrap"]
+        DEK["Data encryption DEK"] --> WRAP
+        DEK --> DATA["AES-GCM encrypting records"]
+        WRAP --> WDEK["Wrapped DEK stored with ciphertext"]
     end
 ~~~
 
-- **Session key** thường có vòng đời ngắn, phục vụ truyền tin và được tái tạo theo giao thức.
-- **DEK** bảo vệ bản ghi/tệp lưu lâu dài, có thể cần truy cập sau nhiều năm.
-- **KEK** bảo vệ DEK ở tầng quản lý khóa và có chính sách rotation/retention riêng.
+- **Session keys** are typically short-lived, serve transit encryption, and are regenerated per protocol.
+- **DEKs** protect long-lived records/files that may need to be read years later.
+- **KEKs** protect DEKs at the key-management layer with dedicated rotation/retention policies.
 
-Khi một session key hết hạn, không có nghĩa phải mã hóa lại toàn bộ database. Ngược lại, rotation KEK của database không tự thay các session keys của TLS.
+When a session key expires, it does not mean the entire database must be re-encrypted. Conversely, rotating a database KEK does not automatically replace TLS session keys.
 
-### 9.2. Key agreement có thể tham gia thiết kế trao đổi DEK cho đối tác
+### 9.2. Key Agreement Can Participate in Partner DEK Exchange Designs
 
-Ví dụ ứng dụng cần gửi một tài liệu cho đối tác. Ứng dụng có thể tạo **DEK ngẫu nhiên** để mã hóa tài liệu, rồi dùng một **giao thức được chuẩn hóa** kết hợp key agreement/KEM, KDF và cơ chế bọc khóa để bảo vệ DEK cho public key đã xác thực của đối tác.
+For example, an application needs to send a document to a partner. It can generate a **random DEK** to encrypt the document, and then use a **standardized protocol** combining key agreement/KEM, a KDF, and key wrapping to protect the DEK for the partner's authenticated public key.
 
-Các điểm cần kiểm soát:
+Control points:
 
-1. Public key của người nhận phải đúng danh tính, đúng thuật toán và đúng mục đích.
-2. Giao thức phải xác định vai trò sender/receiver, cách sinh ephemeral key, context và key confirmation theo mô hình an ninh.
-3. Khóa dùng để **bọc DEK** cần được dẫn xuất/thiết lập theo chuẩn; không lấy thẳng shared secret làm KEK AES.
-4. Wrapped DEK, ciphertext, nonce và metadata định dạng phải được lưu đủ để giải mã hợp lệ.
-5. Private key của người nhận phải được bảo vệ, có thể trong **HSM/KMS** nếu hỗ trợ loại khóa và thao tác cần dùng.
-6. Rotation, thu hồi hoặc mất private key người nhận có thể ảnh hưởng khả năng mở DEK được gửi từ trước.
-7. Hệ thống cần phân quyền và kiểm toán thao tác unwrap/decrypt, đặc biệt với dữ liệu nhiều tenant.
+1. Recipient's public key must have the right identity, algorithm, and purpose.
+2. The protocol must define sender/receiver roles, ephemeral key generation, context, and key confirmation per its security model.
+3. The key used to **wrap the DEK** must be derived/established per standard; never take the raw shared secret directly as an AES KEK.
+4. Wrapped DEK, ciphertext, nonce, and format metadata must all be stored for valid decryption.
+5. The recipient's private key must be protected, potentially inside an **HSM/KMS** if the key type and required operations are supported.
+6. Rotation, revocation, or loss of the recipient's private key can affect opening previously sent DEKs.
+7. The system needs access control and auditing on unwrap/decrypt operations, especially for multi-tenant data.
 
-**Không phải KMS/HSM nào cũng hỗ trợ X25519.** Một số chỉ hỗ trợ ECDH trên các đường cong và giao diện nhất định; cần kiểm tra tính năng và cách cấu hình của nền tảng thay vì suy đoán tất cả đều có API giống Java JCA.
+**Not every KMS/HSM supports X25519.** Some only support ECDH on specific curves and interfaces; verify platform capabilities and configuration rather than assuming all have APIs like Java JCA.
 
-### 9.3. Key agreement không thay thế quyền truy cập
+### 9.3. Key Agreement Does Not Replace Access Control
 
-Một client có thể thỏa thuận khóa an toàn với server nhưng vẫn không được phép xem hóa đơn của tenant khác. **TLS xác thực kết nối**, còn **IAM và kiểm tra nghiệp vụ** quyết định chủ thể được đọc tài nguyên nào. Tương tự, quyền gọi thao tác DeriveKey của HSM hoặc Decrypt của KMS cần được giới hạn theo principal, key ID, mục đích và chính sách.
+A client may securely agree on a session key with a server and still not be allowed to view another tenant's invoices. **TLS secures and authenticates the connection**, while **IAM and business authorization** determine which principal may read which resource. Likewise, permissions to invoke HSM `DeriveKey` or KMS `Decrypt` must be scoped by principal, key ID, purpose, and policy.
 
-## 10. Vòng đời khóa khi sử dụng key agreement
+## 10. Key Lifecycle When Using Key Agreement
 
-| Giai đoạn | Việc cần làm | Rủi ro thường gặp |
+| Stage | What to Do | Common Risks |
 | --- | --- | --- |
-| **Sinh khóa** | Dùng CSPRNG/thư viện tin cậy sinh private key tạm thời hoặc khóa dài hạn phù hợp thuật toán | Private key yếu, tái sử dụng ngoài ý định, tự chọn tham số không an toàn |
-| **Cấp phát/phân phối** | Trao đổi public key; xác thực danh tính và ràng buộc transcript | MITM hoặc tráo public key |
-| **Lưu trữ** | Bảo vệ private key dài hạn bằng KMS/HSM khi phù hợp; giữ ephemeral secret trong phạm vi ngắn | Private key/secret xuất hiện trong code, log, core dump, bản sao lưu |
-| **Sử dụng** | Kiểm tra public value, xử lý shared secret đúng chuẩn, KDF có domain separation | Invalid public key, all-zero secret, dùng raw secret làm AES key, nonce trùng |
-| **Rekey/rotation** | Định nghĩa cryptoperiod, session expiry, traffic key update, vòng đời chứng chỉ | Session tồn tại quá lâu, tiếp tục dùng khóa yếu hoặc khóa đã bị thu hồi |
-| **Thu hồi** | Thu hồi cert/khóa xác thực hoặc quyền sử dụng, chặn phiên/credential liên quan | Kẻ tấn công tiếp tục xác thực và thương lượng phiên mới |
-| **Hủy** | Xóa ephemeral/session secret khi không còn cần; giữ lịch sử audit không nhạy cảm | Mất forward secrecy kỳ vọng nếu lưu private key phiên; hủy khóa lưu trữ quá sớm |
-| **Kiểm toán** | Ghi key ID/fingerprint, sự kiện handshake, policy change và lỗi, không ghi secret | Không truy vết được abuse hoặc tự làm lộ secret qua log |
+| **Key generation** | Use CSPRNG/trusted library to generate ephemeral or long-term private keys matching algorithm | Weak private keys, unintended reuse, choosing unsafe parameters |
+| **Provisioning/distribution** | Exchange public keys; authenticate identity and bind transcript | MITM or public key substitution |
+| **Storage** | Protect long-term private keys via KMS/HSM when appropriate; keep ephemeral secrets short-lived | Private keys/secrets appearing in code, logs, core dumps, backups |
+| **Usage** | Validate public values, handle shared secrets per spec, use KDF with domain separation | Invalid public keys, all-zero secrets, raw secret used as AES key, nonce reuse |
+| **Rekey/rotation** | Define cryptoperiod, session expiry, traffic key updates, certificate lifecycles | Sessions living too long; continuing to use weak or revoked keys |
+| **Revocation** | Revoke authentication certs/keys or usage permissions; terminate affected sessions/credentials | Attackers keep authenticating and negotiating new sessions |
+| **Destruction** | Erase ephemeral/session secrets when no longer needed; retain non-sensitive audit history | Losing expected forward secrecy if session private keys are retained; destroying storage keys prematurely |
+| **Auditing** | Log key IDs/fingerprints, handshake events, policy changes, and errors without logging secrets | Unable to trace abuse or leaking secrets via logs |
 
-### 10.1. Không ghi shared secret và session key vào log
+### 10.1. Never Log Shared Secrets or Session Keys
 
-Những thông tin thích hợp để audit gồm: thời gian, workload, identity đã xác thực, certificate fingerprint hoặc key ID, phiên bản giao thức, nhóm key agreement đã thương lượng, kết quả handshake, request ID và lỗi đã được chuẩn hóa. **Không ghi private key, ECDH shared secret, PRK, traffic key, DEK rõ hoặc payload nhạy cảm**.
+Appropriate details to audit include: timestamp, workload, authenticated identity, certificate fingerprint or key ID, protocol version, negotiated key-agreement group, handshake result, request ID, and sanitized errors. **Never log private keys, ECDH shared secrets, PRKs, traffic keys, plaintext DEKs, or sensitive payloads**.
 
-Khi điều tra sự cố mạng, log đầy đủ nội dung bí mật để “dễ debug” có thể khiến toàn bộ lợi ích mã hóa biến mất. Sử dụng môi trường thử nghiệm, khóa thử và transcript không nhạy cảm để tái hiện lỗi.
+When troubleshooting network incidents, logging full secret material "to make debugging easier" can undo the entire benefit of encryption. Use test environments, test keys, and non-sensitive transcripts to reproduce errors.
 
-### 10.2. Sự cố lộ khóa dài hạn
+### 10.2. Long-Term Key Compromise Incidents
 
-Nếu **private signing key** của server bị lộ, kẻ tấn công có thể giả mạo server trong các lần bắt tay mới cho đến khi quyền tin cậy bị chặn, mặc dù bản ghi các phiên ECDHE cũ có thể vẫn được bảo vệ bởi forward secrecy nếu điều kiện của giao thức được đáp ứng.
+If a server's **private signing key** is compromised, an attacker can impersonate the server in new handshakes until trust is blocked, though past ECDHE session recordings may remain protected by forward secrecy if protocol conditions were met.
 
-Nếu **static DH private key** bị lộ, phạm vi các phiên bị ảnh hưởng phụ thuộc cách dùng static/ephemeral keys. Không được tự kết luận “ECDH lúc nào cũng có forward secrecy”.
+If a **static DH private key** is compromised, the scope of affected sessions depends on how static/ephemeral keys were used. Never conclude "ECDH always provides forward secrecy."
 
-Nếu **ephemeral private key hoặc traffic key** của một phiên bị lộ, nội dung phiên đó có thể bị ảnh hưởng. Việc đổi chứng chỉ dài hạn không thể tự thu hồi những bản sao session key đã bị đánh cắp.
+If an **ephemeral private key or traffic key** of a specific session leaks, that session's contents can be compromised. Rotating long-term certificates cannot revoke copies of session keys that have already been stolen.
 
-Quy trình ứng phó nên xác định **loại khóa bị lộ, khoảng thời gian và phiên liên quan**, vô hiệu hóa credential/khóa phù hợp, thay khóa/cert, kết thúc phiên nguy cơ, đánh giá dữ liệu đã mất bí mật và điều tra nguyên nhân.
+Incident response should identify the **compromised key type, timeframe, and affected sessions**, revoke affected credentials/keys, replace keys/certs, terminate risky sessions, assess data confidentiality loss, and investigate root cause.
 
-## 11. Các lỗi thiết kế key agreement thường gặp
+## 11. Common Key Agreement Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| **Không xác thực public key của peer** | MITM lập hai kênh hợp lệ về toán học | Certificate/signature/PSK theo giao thức được kiểm chứng |
-| **Không ràng buộc transcript và danh tính** | Có thể dẫn tới downgrade, nhầm vai trò, UKS hoặc ghép phiên | Dùng authenticated key exchange chuẩn hóa, context/role/identity rõ ràng |
-| **Nhận public key hoặc kết quả ECDH bất thường** | Rủi ro small-subgroup/invalid-point/all-zero tùy thuật toán | Validation và xử lý lỗi đúng chuẩn loại khóa |
-| **Dùng shared secret làm AES key trực tiếp** | Thiếu key schedule, tách miền và xử lý entropy | KDF như HKDF theo giao thức |
-| **Dùng cùng key/nonce cho hai hướng** | Nonce reuse có thể phá bảo mật AEAD | Khóa riêng theo hướng và quản lý nonce theo đặc tả |
-| **Tái sử dụng khóa phiên quá lâu** | Phơi nhiễm nhiều dữ liệu khi khóa bị lộ, vượt giới hạn AEAD | Cryptoperiod, hạn mức dữ liệu và traffic key update |
-| **Lưu private key tạm thời để debug** | Lộ khóa về sau có thể phá forward secrecy | Hủy secret sớm nhất có thể, tránh log/core dump chứa key |
-| **Tin rằng KDF tự xác thực người đối diện** | Thiếu xác thực; kẻ trung gian vẫn có khóa riêng với từng phía | Xác thực identity và transcript trước khi tin khóa |
-| **Tự ghép DH + RSA signature + AES-GCM thành giao thức** | Dễ bỏ sót xác thực, replay, downgrade, nonce, lỗi trạng thái | Ưu tiên TLS 1.3 hoặc giao thức chuyên dụng được phân tích |
-| **Cho workload gọi KeyAgreement/DeriveKey không giới hạn** | Lạm dụng private key trong HSM hoặc tạo bí mật cho mục đích trái phép | IAM least privilege, policy theo key usage/identity, audit |
-| **Cho phép client chọn thuật toán/key ID tùy ý** | Đàm phán xuống thuật toán yếu hoặc nhầm khóa | Danh sách thuật toán cố định, chính sách tin cậy và chống downgrade |
-| **Chỉ kiểm tra thành công handshake rồi coi có quyền truy cập** | Truy cập tài nguyên của tenant khác | Kiểm soát quyền nghiệp vụ độc lập với bảo mật đường truyền |
+| **Not authenticating the peer's public key** | MITM establishes two mathematically valid channels | Certificate/signature/PSK per a vetted protocol |
+| **Not binding transcript and identity** | Can lead to downgrade, role confusion, UKS, or session splicing | Use standardized authenticated key exchange with clear context/role/identity |
+| **Accepting abnormal public keys or ECDH outputs** | Small-subgroup/invalid-point/all-zero risks depending on algorithm | Validation and error handling compliant with key type |
+| **Using shared secret directly as an AES key** | Lacks key schedule, domain separation, and entropy extraction | Use a KDF like HKDF per protocol |
+| **Using the same key/nonce for both directions** | Nonce reuse can break AEAD security | Separate directional keys and manage nonces per spec |
+| **Reusing session keys for too long** | Exposes more data on compromise; exceeds AEAD limits | Cryptoperiods, data-volume limits, and traffic key updates |
+| **Saving ephemeral private keys for debugging** | Future compromise can break forward secrecy | Destroy secrets as early as possible; avoid keys in logs/core dumps |
+| **Believing a KDF authenticates the peer** | Lacks authentication; MITM still shares separate keys with each side | Authenticate identity and transcript before trusting keys |
+| **Manually stitching DH + RSA signature + AES-GCM into a custom protocol** | Easily misses authentication, replay, downgrade, nonce, or state flaws | Prefer TLS 1.3 or an analyzed dedicated protocol |
+| **Letting workloads call KeyAgreement/DeriveKey unrestricted** | Abusing HSM private keys or deriving unauthorized secrets | Least-privilege IAM, policy by key usage/identity, audit |
+| **Letting clients pick arbitrary algorithms/key IDs** | Negotiating down to weak algorithms or wrong keys | Fixed algorithm allowlists, trust policies, and anti-downgrade |
+| **Checking handshake success and assuming data access permission** | Accessing another tenant's resources | Enforce business authorization independently of transport security |
 
-### 11.1. Replay và downgrade là hai vấn đề khác nhau
+### 11.1. Replay and Downgrade Are Two Distinct Problems
 
-**Replay:** kẻ tấn công phát lại thông điệp handshake hoặc dữ liệu cũ. Một giao thức đúng cần xác định rõ giá trị tươi mới (freshness), session ID, nonce, số thứ tự, kiểm tra trạng thái hoặc cơ chế chống replay tương ứng; dùng ECDH đơn lẻ không ngăn phát lại mọi loại thông điệp.
+**Replay:** an attacker resends old handshake messages or old data. A proper protocol must define freshness values, session IDs, nonces, sequence numbers, state checks, or matching anti-replay mechanisms; standalone ECDH does not block replaying every message type.
 
-**Downgrade:** kẻ tấn công tìm cách khiến hai bên sử dụng phiên bản hoặc bộ thuật toán yếu hơn khả năng thực sự. Giao thức phải bảo vệ việc đàm phán bằng transcript authentication hoặc cơ chế đặc tả; “ưu tiên thuật toán mạnh” ở phía client thôi chưa đủ.
+**Downgrade:** an attacker attempts to force both sides to use a weaker version or algorithm suite than actually supported. The protocol must protect negotiation via transcript authentication or dedicated mechanisms; merely "preferring strong algorithms" on the client is insufficient.
 
-### 11.2. Khi lỗi do cấu hình hay do tấn công?
+### 11.2. Is a Failure Due to Misconfiguration or an Attack?
 
-Một thất bại key agreement có thể đến từ: public key sai định dạng, hai bên chọn nhóm khác nhau, chứng chỉ hết hạn, hostname không khớp, cipher suite bị cấm, key usage không phù hợp, KDF info không giống nhau hoặc thông điệp handshake bị sửa. Cần có audit để phân biệt nguyên nhân nhưng không tiết lộ secret hoặc chi tiết nhạy cảm qua thông báo lỗi API.
+A key-agreement failure can stem from: malformed public keys, mismatched group selection, expired certificates, hostname mismatches, disallowed cipher suites, incompatible key usage, mismatched KDF `info`, or tampered handshake messages. Auditing is needed to distinguish root causes without leaking secrets or sensitive details in API error responses.
 
-## 12. Tình huống thực tế: bảo vệ API Java truy cập dữ liệu tài chính
+## 12. Real-World Scenario: Protecting a Java API Accessing Financial Data
 
-Giả sử một ứng dụng **PaymentClient** gọi **PaymentAPI** qua Internet và mỗi giao dịch có dữ liệu bí mật. Hệ thống còn dùng KMS để bảo vệ DEK mã hóa dữ liệu lưu trữ.
+Suppose a **PaymentClient** application calls **PaymentAPI** over the Internet and every transaction holds confidential data. The system also uses KMS to protect DEKs encrypting stored data.
 
-**Thiết kế khuyến nghị theo vai trò:**
+**Recommended design by role:**
 
-1. **Kênh truyền:** dùng HTTPS/TLS 1.3 thông qua stack TLS chuẩn của Java. Client xác thực chứng chỉ và danh tính máy chủ đúng hostname/trust policy; với mTLS nếu yêu cầu, máy chủ cũng xác thực chứng chỉ client.
-2. **Key agreement trong TLS:** để thư viện TLS thực hiện ECDHE/KDF/handshake authentication và quản lý traffic keys. Ứng dụng không truy cập hoặc ghi log shared secret.
-3. **Phân quyền nghiệp vụ:** sau xác thực, server xác minh principal có quyền thực hiện giao dịch hoặc đọc dữ liệu của tenant cụ thể.
-4. **Lưu trữ:** khi ghi hóa đơn, server dùng DEK AES-GCM, AAD ràng buộc tenant/document và wrapped DEK dưới KEK trong KMS. Đây là vòng đời khóa riêng với TLS.
-5. **Giám sát:** audit thất bại xác thực TLS, thay chứng chỉ, chính sách KMS, yêu cầu unwrap và truy cập tài nguyên bất thường; không ghi khóa hay plaintext nhạy cảm.
-6. **Rotation:** luân chuyển chứng chỉ và khóa xác thực server theo chính sách, bảo đảm tiếp tục truy cập dữ liệu đã lưu nhờ đường đọc DEK/KEK cũ trong giới hạn lưu giữ.
+1. **Transport channel:** use HTTPS/TLS 1.3 via Java's standard TLS stack. The client validates the server's certificate and identity matching hostname/trust policy; with mTLS if required, the server also authenticates client certificates.
+2. **Key agreement inside TLS:** let the TLS library handle ECDHE/KDF/handshake authentication and traffic key management. Application code does not access or log the shared secret.
+3. **Business authorization:** after authentication, the server verifies whether the principal is authorized to execute the transaction or read data for the specific tenant.
+4. **Storage:** when writing invoices, the server uses an AES-GCM DEK, AAD binding tenant/document, and a wrapped DEK under a KMS KEK. This is a separate key lifecycle from TLS.
+5. **Monitoring:** audit TLS validation failures, certificate updates, KMS policies, unwrap requests, and anomalous resource access; never log keys or sensitive plaintext.
+6. **Rotation:** rotate server certificates and authentication keys per policy while ensuring continued access to stored data via legacy DEK/KEK read paths within retention limits.
 
 ~~~mermaid
 flowchart LR
     C["PaymentClient"] -->|"TLS 1.3: authenticated key agreement, AEAD"| P["PaymentAPI"]
-    P --> IAM["Xác thực và phân quyền tenant"]
-    IAM --> APP["Xử lý nghiệp vụ"]
-    APP --> K["KMS/HSM quản lý KEK"]
+    P --> IAM["Tenant authentication and authorization"]
+    IAM --> APP["Business processing"]
+    APP --> K["KMS/HSM managing KEK"]
     APP --> DB["Database: ciphertext + wrapped DEK"]
-    K -->|"Cấp quyền unwrap/generate data key"| APP
+    K -->|"Grant unwrap/generate data key"| APP
 ~~~
 
-Đặc điểm quan trọng: **bảo mật kết nối không tự bảo vệ database sau khi dữ liệu được ghi**, và **envelope encryption của database không tự xác thực người dùng trên đường truyền**. Hai lớp có nhiệm vụ và vòng đời khóa riêng.
+Important takeaway: **transport security does not automatically protect the database after data is written**, and **database envelope encryption does not automatically authenticate users on the wire**. The two layers have distinct responsibilities and separate key lifecycles.
 
-## 13. Checklist khi thiết kế key agreement
+## 13. Key Agreement Design Checklist
 
-Trước khi dùng một cơ chế thỏa thuận khóa trong sản phẩm, hãy trả lời:
+Before deploying a key-agreement mechanism in production, answer:
 
-1. **Giao thức:** có thể dùng TLS 1.3 hoặc giao thức chuẩn hiện có không? Ai chịu trách nhiệm cập nhật thư viện và cấu hình?
-2. **Thuật toán:** nhóm DH/ECDH/KEM nào được phép, tham số có chuẩn và đủ mạnh theo chính sách hiện tại không?
-3. **Xác thực:** public key của peer được ràng buộc với danh tính đúng bằng chứng chỉ, chữ ký hoặc PSK thế nào?
-4. **Public-key validation:** xử lý public value không hợp lệ và shared secret bất thường theo đúng thuật toán chưa?
-5. **Transcript:** thuật toán, public keys, vai trò và danh tính có được ràng buộc đúng trong handshake và key schedule không?
-6. **KDF:** shared secret có qua KDF phù hợp, nhãn/role/context xác định và output length đúng thuật toán không?
-7. **Key separation:** hai hướng truyền và mục đích khác nhau có dùng khóa khác nhau? Nonce/IV có được quản lý đúng không?
-8. **Forward secrecy:** có dùng ephemeral keys và hủy đúng bí mật tạm thời khi giao thức yêu cầu không?
-9. **Key lifecycle:** cryptoperiod, session expiry, rekey, cert/key rotation, thu hồi và xử lý phiên đang chạy được thiết kế chưa?
-10. **KMS/HSM:** nếu private key được dùng trong KMS/HSM, API có hỗ trợ thuật toán không, ai có quyền gọi, có bảo vệ và audit đúng không?
-11. **Business authorization:** việc một peer đã xác thực có được ánh xạ tới quyền truy cập tài nguyên/tenant cụ thể không?
-12. **Incident response:** nếu private key, signing key, ECDH secret hoặc session key bị lộ, có xác định được phạm vi sự cố và các hành động cần thiết không?
-13. **Logging:** có tránh log secret/traffic keys, đồng thời thu thập đủ thông tin không nhạy cảm để điều tra không?
-14. **Recovery:** việc mất hay thu hồi khóa xác thực kết nối có ảnh hưởng đến khả năng giải mã các bản ghi lưu lâu dài không? Nếu có, có kế hoạch chuyển đổi phù hợp chưa?
+1. **Protocol:** can you use TLS 1.3 or an existing standardized protocol? Who is responsible for updating libraries and configs?
+2. **Algorithms:** which DH/ECDH/KEM groups are allowed, and are parameters standard and strong enough under current policy?
+3. **Authentication:** how is the peer's public key bound to the right identity via certificates, signatures, or PSKs?
+4. **Public-key validation:** are invalid public values and abnormal shared secrets handled per the exact algorithm?
+5. **Transcript:** are algorithms, public keys, roles, and identities properly bound in the handshake and key schedule?
+6. **KDF:** does the shared secret pass through an appropriate KDF with deterministic labels/roles/context and algorithm-matching output length?
+7. **Key separation:** do different directions and purposes use separate keys? Are nonces/IVs managed properly?
+8. **Forward secrecy:** are ephemeral keys used and ephemeral secrets properly erased when required by the protocol?
+9. **Key lifecycle:** are cryptoperiods, session expirations, rekeys, cert/key rotations, revocations, and in-flight sessions designed?
+10. **KMS/HSM:** if private keys are inside a KMS/HSM, does the API support the algorithm, who can call it, and is it properly protected and audited?
+11. **Business authorization:** is an authenticated peer mapped to specific resource/tenant access permissions?
+12. **Incident response:** if a private key, signing key, ECDH secret, or session key leaks, are impact scoping and required actions defined?
+13. **Logging:** are secrets/traffic keys kept out of logs while collecting sufficient non-sensitive info for investigation?
+14. **Recovery:** does losing or revoking a transport authentication key affect decrypting long-lived stored records? If so, is a migration plan in place?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Alice và Bob thực hiện ECDH và cùng thu được một shared secret. Điều đó đã chứng minh Alice thật sự kết nối tới Bob chưa?
+**Q1.** Alice and Bob perform ECDH and obtain the same shared secret. Does that prove Alice actually connected to Bob?
 
-**Đáp án:** Chưa. ECDH không tự xác thực danh tính; nếu bị MITM, Alice có thể chia sẻ bí mật với kẻ tấn công. Cần xác thực public key/handshake theo giao thức.
+**Answer:** No. ECDH does not authenticate identity by itself; under a MITM attack, Alice may share a secret with the attacker. Public keys/handshakes must be authenticated per protocol.
 
-**Câu 2.** Có nên dùng trực tiếp 32 byte đầu của kết quả X25519 làm AES-256 key cho cả hai hướng truyền?
+**Q2.** Should the first 32 bytes of an X25519 output be used directly as an AES-256 key for both traffic directions?
 
-**Đáp án:** Không. Shared secret cần qua KDF/key schedule có context và domain separation phù hợp; thiết kế nên tách traffic keys theo hướng và quản lý nonce theo giao thức.
+**Answer:** No. The shared secret should go through a KDF/key schedule with appropriate context and domain separation; the design should separate traffic keys by direction and manage nonces per protocol.
 
-**Câu 3.** Vì sao public key X25519 có thể gửi công khai mà vẫn phải xác thực?
+**Q3.** Why can an X25519 public key be sent openly yet still require authentication?
 
-**Đáp án:** Tính công khai chỉ nói khóa không cần giữ bí mật. Xác thực giúp bảo đảm khóa thuộc đúng đối tác, tránh việc attacker thay public key để tạo shared secret với mình.
+**Answer:** Being public only means the key need not be kept confidential. Authentication ensures the key belongs to the right partner, preventing an attacker from substituting their public key to share a secret with you.
 
-**Câu 4.** Private signing key của máy chủ TLS bị lộ sau một năm. Có chắc kẻ tấn công giải mã được toàn bộ phiên TLS 1.3 từng ghi lại không?
+**Q4.** A TLS server's private signing key leaks after one year. Can the attacker definitely decrypt all previously recorded TLS 1.3 sessions?
 
-**Đáp án:** Không. Các phiên ECDHE trước đó có thể được bảo vệ bởi forward secrecy nếu ephemeral/session secrets không bị lộ và giao thức được triển khai đúng. Tuy nhiên, kẻ tấn công có thể giả mạo trong các phiên mới cho đến khi khóa/chứng chỉ bị thu hồi hoặc thay thế theo chính sách.
+**Answer:** No. Prior ECDHE sessions can remain protected by forward secrecy if ephemeral/session secrets were not exposed and the protocol was implemented properly. However, the attacker can impersonate the server in new sessions until the key/certificate is revoked or replaced per policy.
 
-**Câu 5.** Có được dùng public key Ed25519 để gọi X25519 KeyAgreement trực tiếp không?
+**Q5.** Can an Ed25519 public key be used directly to invoke X25519 `KeyAgreement`?
 
-**Đáp án:** Không. Ed25519 là thuật toán chữ ký, X25519 phục vụ key agreement; phải dùng đúng loại khóa/thuật toán và cơ chế chuyển đổi được đặc tả nếu một giao thức thực sự yêu cầu, không đổi định danh tùy tiện.
+**Answer:** No. Ed25519 is a signature algorithm and X25519 is for key agreement; use the proper key types/algorithms and specified conversion mechanisms only if a protocol genuinely requires it—never swap identifiers arbitrarily.
 
-**Câu 6.** Nếu session key của kết nối mạng bị rotation, DEK mã hóa hóa đơn lưu trong database có tự thay đổi không?
+**Q6.** If a network connection's session key rotates, does the DEK encrypting invoices stored in the database automatically change?
 
-**Đáp án:** Không. Session key bảo vệ lưu lượng; DEK và KEK bảo vệ dữ liệu lưu trữ có vòng đời riêng. Muốn thay DEK của hóa đơn cần quy trình mã hóa lại hoặc di chuyển dữ liệu theo thiết kế.
+**Answer:** No. Session keys protect traffic; DEKs and KEKs protecting stored data have separate lifecycles. Changing invoice DEKs requires re-encryption or data migration per design.
 
-**Câu 7.** Một HSM giữ private key không xuất được. Vì sao vẫn phải giới hạn quyền gọi KeyAgreement/DeriveKey?
+**Q7.** An HSM keeps a private key non-exportable. Why must `KeyAgreement`/`DeriveKey` call permissions still be restricted?
 
-**Đáp án:** Tài khoản bị chiếm có thể lạm dụng **quyền sử dụng private key** để tham gia các phiên hoặc dẫn xuất vật liệu khóa trái phép mà không cần xuất private key. Cần IAM, giới hạn mục đích, xác thực workload và audit.
+**Answer:** A compromised account can abuse **permission to use the private key** to participate in unauthorized sessions or derive unauthorized key material without exporting the private key. IAM, purpose scoping, workload authentication, and auditing are required.
 
-## Kết luận
+## Conclusion
 
-**Key agreement là cách các bên thiết lập bí mật chung mà không cần gửi bí mật đó trực tiếp qua mạng.** DH/ECDH/X25519 giải quyết phần toán học; **KDF** biến shared secret thành khóa có mục đích và ngữ cảnh rõ; **xác thực** ngăn tin nhầm public key của kẻ tấn công; **AEAD** dùng các khóa đã dẫn xuất để bảo vệ lưu lượng.
+**Key agreement is how parties establish a shared secret without sending that secret directly over the network.** DH/ECDH/X25519 handle the math; a **KDF** turns the shared secret into keys with clear purposes and contexts; **authentication** prevents trusting an attacker's public key; and **AEAD** uses derived keys to protect traffic.
 
-Một thiết kế an toàn còn phải quản lý **sinh khóa, lưu trữ private key, phân quyền KMS/HSM, vòng đời ephemeral/session keys, rotation, thu hồi, hủy và kiểm toán**. Thông thường, ứng dụng Java nên dùng TLS 1.3 và thư viện đã được kiểm chứng cho truyền thông, còn DEK/KEK của dữ liệu lưu trữ được quản trị bằng envelope encryption và KMS/HSM theo mục đích riêng. **Thỏa thuận được cùng một khóa chưa đủ; hai bên còn phải biết họ đang thỏa thuận với ai và được phép dùng khóa đó vào việc gì.**
+A secure design must also manage **key generation, private key storage, KMS/HSM permissions, ephemeral/session key lifecycles, rotation, revocation, destruction, and auditing**. Ordinarily, Java applications should use TLS 1.3 and vetted libraries for transport, while stored data DEKs/KEKs are governed via envelope encryption and KMS/HSM for their own distinct purpose. **Agreeing on the same key is not enough; both sides must also know whom they are agreeing with and what that key is authorized to do.**

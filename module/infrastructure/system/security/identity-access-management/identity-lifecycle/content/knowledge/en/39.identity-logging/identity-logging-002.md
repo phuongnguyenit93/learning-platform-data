@@ -1,90 +1,90 @@
-# Authentication log: ghi nhận, tương quan và điều tra sự kiện xác thực trong IAM
+# Authentication log: recording, correlating, and investigating authentication events in IAM
 
-Lúc 08:12, một nhân viên đăng nhập thành công vào hệ thống SSO. Ba phút sau, hệ thống tài chính nhận một request qua API mang access token còn hợp lệ. Đến 08:20, HRIS công bố nhân viên đó đã kết thúc quan hệ lao động có hiệu lực từ 08:00. Trong lúc điều tra, đội bảo mật nhìn thấy dòng log “Login successful” nhưng không biết **tài khoản nào, phương thức xác thực nào, thiết bị nào, IdP nào, phiên nào, ứng dụng nào và liệu yêu cầu API có thực sự thuộc về phiên vừa đăng nhập hay không**.
+At 08:12, an employee signs into the SSO system successfully. Three minutes later, the finance system receives an API request carrying a still-valid access token. At 08:20, HRIS publishes that the employee's employment relationship ended effective at 08:00. During investigation, the security team sees a log line reading "Login successful" but does not know **which account, which authentication method, which device, which IdP, which session, which application, or whether the API request actually belonged to that sign-in session**.
 
-Đây là vấn đề của **authentication logging**: ghi lại sự kiện xác thực để có thể **truy vết danh tính và bối cảnh**, phát hiện hành vi đáng ngờ, hỗ trợ ứng cứu và đối soát vòng đời quyền. Một log xác thực hữu ích không chỉ là câu “đăng nhập thành công/thất bại”; nó cần **đủ ngữ nghĩa, đúng chủ thể, nguồn đáng tin, thời điểm chính xác, định danh có thể tương quan và bảo vệ dữ liệu nhạy cảm**.
+This is the problem of **authentication logging**: recording authentication events so that systems can **trace identities and context**, detect suspicious behavior, support incident response, and reconcile access lifecycles. A useful authentication log is more than "login succeeded/failed"; it needs **clear semantics, accurate subjects, trusted sources, precise timestamps, correlatable identifiers, and sensitive-data protection**.
 
-Bài thuộc chương **Identity logging**, chủ đề trực tiếp **Authentication log**, trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi mô-đun là quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi thay đổi vai trò; liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư.
+This lesson belongs to the **Identity logging** chapter, specifically covering **Authentication logs**, within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module scope covers **Joiner–Mover–Leaver (JML)** identity lifecycle management, from verification, account creation, and provisioning to review and revocation upon role changes; integrating **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định **sự kiện nào là authentication event**, phân biệt với authorization, provisioning, session và risk event.
-- Thiết kế **schema authentication log** cho IdP, SAML/OIDC SSO, MFA, passkey/WebAuthn, certificate/mTLS, PAM và workload identities.
-- Tương quan đúng **Person/Engagement, account, issuer, tenant, device, session, request và ứng dụng** mà không chỉ dựa email/IP.
-- Ghi log đủ để phân tích **Joiner–Mover–Leaver, password spraying, credential stuffing, MFA fatigue, bất thường thiết bị và token/session reuse**.
-- Bảo vệ **password, OTP, token, cookie, private key, danh tính và dữ liệu cá nhân**, đồng thời bảo đảm integrity, access control và retention.
-- Xây dựng pipeline **thu thập → chuẩn hóa → tương quan → phát hiện → điều tra → đối soát** và kiểm soát chất lượng bằng KPI, test và checklist.
+- Identify **which events are authentication events**, distinguishing them from authorization, provisioning, session, and risk events.
+- Design **authentication log schemas** for IdP, SAML/OIDC SSO, MFA, passkeys/WebAuthn, certificates/mTLS, PAM, and workload identities.
+- Accurately correlate **Person/Engagement, account, issuer, tenant, device, session, request, and application** without relying solely on email/IP.
+- Log sufficiently to analyze **Joiner–Mover–Leaver, password spraying, credential stuffing, MFA fatigue, device anomalies, and token/session reuse**.
+- Protect **passwords, OTPs, tokens, cookies, private keys, identities, and personal data**, while ensuring integrity, access control, and retention.
+- Build a pipeline of **collection → normalization → correlation → detection → investigation → reconciliation** and enforce quality via KPIs, tests, and checklists.
 
-## 1. Authentication log là gì?
+## 1. What is an authentication log?
 
-**Authentication log** là bản ghi có cấu trúc về **một hoạt động xác thực hoặc bước trong luồng xác thực**, do một thành phần có thẩm quyền quan sát và tạo ra. Nó có thể ghi:
+An **authentication log** is a structured record of **an authentication activity or a step in an authentication flow**, observed and emitted by an authoritative component. It can record:
 
-- Một principal **bắt đầu** yêu cầu xác thực.
-- Hệ thống **kiểm chứng** mật khẩu, chứng chỉ, authenticator hoặc assertion.
-- Hệ thống **yêu cầu hoặc hoàn tất MFA/step-up**.
-- IdP **phát hành kết quả xác thực** cho ứng dụng trong luồng SSO.
-- Yêu cầu bị **từ chối, khóa, bị gián đoạn hoặc hết thời gian**.
-- Một session/token được **tạo, gia hạn, thu hồi hoặc dùng lại** (những sự kiện này thường thuộc *session/token logs* liên quan, không đồng nhất với login).
+- A principal **initiating** an authentication request.
+- The system **verifying** a password, certificate, authenticator, or assertion.
+- The system **requiring or completing MFA/step-up**.
+- The IdP **issuing an authentication outcome** to an application in an SSO flow.
+- A request being **denied, locked, aborted, or timed out**.
+- A session/token being **created, renewed, revoked, or reused** (these events often belong to related *session/token logs*, not identical to login).
 
-Một event trả lời câu hỏi:
+An event answers:
 
-> **Chủ thể nào đã thực hiện bước xác thực nào, với thành phần nào, tại thời điểm nào, dùng phương thức và ngữ cảnh nào, kết quả gì, và có bằng chứng nào liên kết tới các bước tiếp theo?**
+> **Which subject performed which authentication step, with which component, at what time, using which method and context, with what outcome, and what evidence links it to subsequent steps?**
 
-### 1.1. Vì sao cần log có cấu trúc?
+### 1.1. Why are structured logs necessary?
 
 ~~~text
-LOG KÉM:
+POOR LOG:
     "User login failed"
 
-LOG CÓ THỂ ĐIỀU TRA:
+INVESTIGABLE LOG:
     eventType       = AUTHENTICATION_FAILED
     eventTime       = 2026-12-01T08:12:03+07:00
     issuerId        = idp-corporate
     tenantId        = tenant-a
     accountRef      = acct-01042
-    subjectRef      = person-1042 (nếu mapping đủ tin cậy)
+    subjectRef      = person-1042 (when mapping is sufficiently trusted)
     flowId          = flow-771
     authMethod      = PASSWORD
     reasonCategory  = INVALID_CREDENTIAL
-    sourceNetwork   = nguồn đã được phân loại/giới hạn
+    sourceNetwork   = classified/bounded network source
     requestId       = req-8801
     outcome         = DENIED
 ~~~
 
-Không nhất thiết hệ thống nào cũng biết mọi trường ngay tại thời điểm phát log. **Điều không quan sát được phải ghi UNKNOWN hoặc để trống theo schema**, không tự dựng `personId` hoặc thiết bị từ một IP.
+Not every system knows every field at the moment of emission. **What cannot be observed must be recorded as `UNKNOWN` or omitted per schema**, never inventing a `personId` or device from an IP.
 
-### 1.2. Authentication log phục vụ những mục đích nào?
+### 1.2. What purposes do authentication logs serve?
 
-| Mục đích | Câu hỏi chính | Ví dụ bằng chứng |
+| Purpose | Key question | Example evidence |
 | --- | --- | --- |
-| **Security monitoring** | Có đăng nhập bất thường hoặc tấn công đang xảy ra không? | Fail bursts, suspicious source, MFA deny. |
-| **Incident response** | Ai/đường nào có thể đã bị chiếm? | Auth flow, account, session, device, risk events. |
-| **IAM lifecycle** | Người Joiner/Mover/Leaver còn đăng nhập được không? | Auth events trước/sau effectiveAt. |
-| **Access governance** | Có tài khoản, IdP hoặc ứng dụng ngoài kiểm soát không? | Local login bypass SSO, unknown principal. |
-| **Operational troubleshooting** | Vì sao login thất bại? | Protocol result, provider error, policy deny. |
-| **Audit/attestation** | Có bằng chứng kiểm soát đã vận hành không? | Immutable-ish event chain, policy version, timestamps. |
-| **Threat hunting** | Các sự kiện tưởng rời rạc có cùng tác nhân/chiến dịch không? | Correlation theo source, time, account cohort. |
+| **Security monitoring** | Are anomalous logins or attacks occurring? | Fail bursts, suspicious sources, MFA denies. |
+| **Incident response** | Who/which path may have been compromised? | Auth flows, accounts, sessions, devices, risk events. |
+| **IAM lifecycle** | Can Joiners/Movers/Leavers still sign in? | Auth events before/after `effectiveAt`. |
+| **Access governance** | Are there unmanaged accounts, IdPs, or apps? | Local logins bypassing SSO, unknown principals. |
+| **Operational troubleshooting** | Why did a login fail? | Protocol results, provider errors, policy denies. |
+| **Audit/attestation** | Is there evidence controls operated? | Immutable-like event chains, policy versions, timestamps. |
+| **Threat hunting** | Do seemingly isolated events share an actor or campaign? | Correlation across source, time, account cohorts. |
 
-## 2. Phân biệt authentication, authorization, session và provisioning
+## 2. Distinguishing authentication, authorization, session, and provisioning
 
-Đây là bốn nhóm sự kiện dễ bị gộp nhầm:
+These four event categories are easily conflated:
 
-| Nhóm | Câu hỏi | Ví dụ | Kết luận không nên suy |
+| Category | Question | Example | Conclusion not to infer |
 | --- | --- | --- | --- |
-| **Authentication** | Principal có chứng minh được danh tính không? | Password/MFA/passkey/certificate verified. | Đã được phép đọc tài nguyên cụ thể. |
-| **Authorization** | Chủ thể có quyền làm hành động này trên tài nguyên này không? | API trả DENY vì thiếu role Finance. | Người dùng chưa xác thực thành công. |
-| **Session/token** | Có credential phiên hoặc access token đang được chấp nhận không? | SESSION_CREATED, TOKEN_REFRESHED. | Đã có sự kiện người dùng nhập mật khẩu mới. |
-| **Provisioning/JML** | Tài khoản/quyền đã được tạo, thay đổi hoặc thu hồi chưa? | SCIM PATCH `active=false`, group removed. | Tất cả phiên ứng dụng đã mất hiệu lực. |
+| **Authentication** | Did the principal prove its identity? | Password/MFA/passkey/certificate verified. | Permitted to read a specific resource. |
+| **Authorization** | Does the subject have permission to do this action on this resource? | API returns `DENY` for lacking Finance role. | User failed authentication. |
+| **Session/token** | Is a session credential or access token being accepted? | `SESSION_CREATED`, `TOKEN_REFRESHED`. | User just entered a new password. |
+| **Provisioning/JML** | Was an account/permission created, changed, or revoked? | SCIM PATCH `active=false`, group removed. | All application sessions have lost validity. |
 
-### 2.1. Một phiên đăng nhập có thể chứa nhiều log
+### 2.1. One sign-in flow can generate multiple logs
 
 ~~~mermaid
 flowchart TD
-    A["User truy cập ứng dụng"] --> B["App yêu cầu sign-in"]
+    A["User accesses application"] --> B["App requests sign-in"]
     B --> C["IdP: AUTH_FLOW_STARTED"]
     C --> D["Primary authenticator verified"]
     D --> E["MFA challenge / WebAuthn"]
-    E --> F["MFA verified hoặc denied"]
+    E --> F["MFA verified or denied"]
     F --> G["AUTHENTICATION_SUCCEEDED"]
     G --> H["OIDC/SAML assertion/token issued"]
     H --> I["App validates response"]
@@ -93,93 +93,93 @@ flowchart TD
     K --> L["Resource action + audit"]
 ~~~
 
-**AUTHENTICATION_SUCCEEDED** của IdP **khác** `APPLICATION_SESSION_CREATED` và **khác** `RESOURCE_ACCESS_ALLOWED`. Cần dùng correlation IDs hoặc liên kết phù hợp để nối chuỗi, không đổi nhãn tất cả thành “login”.
+IdP's `AUTHENTICATION_SUCCEEDED` **differs from** `APPLICATION_SESSION_CREATED` and **differs from** `RESOURCE_ACCESS_ALLOWED`. Use correlation IDs or appropriate links to connect the chain rather than relabeling everything as "login."
 
-### 2.2. Login thành công không có nghĩa truy cập thành công
+### 2.2. Login success does not mean access success
 
-Một người có thể xác thực thành công nhưng bị RBAC từ chối vì thiếu role. Ngược lại, API có thể nhận token đã phát từ trước và không có một lần login mới ở thời điểm request. Điều tra “ai truy cập tài nguyên?” cần nối **authentication evidence + session/token lineage + authorization/resource logs**.
+Someone can authenticate successfully yet be denied by RBAC for lacking a role. Conversely, an API can accept a previously issued token with no new login occurring at request time. Investigating "who accessed the resource?" requires linking **authentication evidence + session/token lineage + authorization/resource logs**.
 
-### 2.3. Authentication failure không đồng nghĩa tấn công
+### 2.3. Authentication failure does not equal an attack
 
-Sai mật khẩu có thể do người dùng gõ nhầm, credential cũ trong ứng dụng, đồng hồ thiết bị lệch, IdP outage, MFA không khả dụng, Conditional Access, khóa account hoặc tấn công. Phải phân loại **reason** và kết hợp ngữ cảnh, không gắn mọi `FAILED` thành `ATTACK`.
+A wrong password can result from a user typo, stale cached credentials in an app, device clock drift, IdP outages, MFA unavailability, Conditional Access, account lockout, or an attack. Classify **reason** and incorporate context rather than labeling every `FAILED` as `ATTACK`.
 
-## 3. Những nguồn authentication log phổ biến
+## 3. Common authentication log sources
 
-| Nguồn | Sự kiện điển hình | Điểm giới hạn |
+| Source | Typical events | Limitations |
 | --- | --- | --- |
-| **IdP/Directory** | Password verification, MFA, policy challenge/deny, account lock, sign-in. | Có thể không thấy app-local sessions. |
-| **OIDC/OAuth authorization server** | Authorization request, authentication, token issuance, refresh, revoke. | Token event không đồng nghĩa có tương tác người dùng mới. |
-| **SAML IdP** | Authn request, assertion issued, federation errors. | Assertion issued không chứng minh SP đã chấp nhận. |
-| **Relying Party/Service Provider** | Federation response verified/failed, local login, app session creation. | Không thấy toàn bộ quá trình xác thực trong IdP. |
-| **MFA/Authenticator provider** | Challenge sent, approved/denied, factor enrollment/use. | “Push delivered” không phải “factor verified”. |
-| **PAM/PIM** | Privileged authentication, vault checkout, elevation, session start. | Có thể có đường quản trị trực tiếp ngoài PAM. |
-| **VPN/ZTNA/Reverse proxy** | Device/user auth, certificate verification, denied connections. | Không tự chứng minh authorization tại API cuối. |
-| **OS/Directory services** | Kerberos, LDAP bind, local login, SSH, RDP. | Thuật ngữ và event IDs tùy nền tảng. |
-| **API gateway/resource server** | Token validated/invalid, client certificate auth, denied token. | Một request có token hợp lệ không phải user vừa login. |
-| **Cloud workload identity/STS** | Role assumption, service principal auth, token exchange. | Chủ thể máy khác Person, không có MFA như người dùng. |
-| **Application-local authentication** | Local password/session, fallback admin sign-in. | Có thể bypass IdP/SSO nếu không giám sát riêng. |
+| **IdP/Directory** | Password verification, MFA, policy challenge/deny, account lock, sign-in. | May not see app-local sessions. |
+| **OIDC/OAuth authorization server** | Authorization request, authentication, token issuance, refresh, revoke. | Token events do not mean new user interaction occurred. |
+| **SAML IdP** | Authn request, assertion issued, federation errors. | Assertion issued does not prove the SP accepted it. |
+| **Relying Party/Service Provider** | Federation response verified/failed, local login, app session creation. | Does not see the full authentication flow inside the IdP. |
+| **MFA/Authenticator provider** | Challenge sent, approved/denied, factor enrollment/use. | "Push delivered" is not "factor verified." |
+| **PAM/PIM** | Privileged authentication, vault checkout, elevation, session start. | Direct admin paths outside PAM may exist. |
+| **VPN/ZTNA/Reverse proxy** | Device/user auth, certificate verification, denied connections. | Does not prove authorization at the backend API. |
+| **OS/Directory services** | Kerberos, LDAP bind, local login, SSH, RDP. | Terminology and event IDs are platform-specific. |
+| **API gateway/resource server** | Token validated/invalid, client certificate auth, denied token. | A request with a valid token is not a user just logging in. |
+| **Cloud workload identity/STS** | Role assumption, service principal auth, token exchange. | Machine subjects differ from Persons; no human MFA. |
+| **Application-local authentication** | Local password/session, fallback admin sign-in. | Can bypass IdP/SSO if not monitored separately. |
 
-### 3.1. Không để nguồn duy nhất tạo điểm mù
+### 3.1. Do not let a single source create blind spots
 
-Trong môi trường SSO, một ứng dụng có thể hỗ trợ **local admin fallback**. IdP sign-in logs không có event nào, nhưng local admin vẫn vào được ứng dụng. Vì vậy, phải duy trì inventory **authentication paths**: đường bình thường, break-glass, LDAP/legacy, API/service principal và các đường dự phòng.
+In an SSO environment, an application might still support **local admin fallback**. IdP sign-in logs will show nothing, yet a local admin can still enter the app. Maintain an inventory of **authentication paths**: normal paths, break-glass, LDAP/legacy, API/service principals, and fallback routes.
 
-### 3.2. Phân quyền theo nguồn
+### 3.2. Weight authority by source
 
-Một authentication event có thể đến từ hệ thống bên thứ ba; mọi assertion như `username`, `sourceIp`, `deviceName` phải được đánh giá **độ tin cậy và khả năng giả mạo** theo nguồn. Log của reverse proxy tin cậy khác hẳn chuỗi `X-Forwarded-For` do client gửi từ Internet nếu proxy chưa làm sạch headers.
+An authentication event may arrive from a third-party system; assertions like `username`, `sourceIp`, and `deviceName` must be evaluated for **trustworthiness and spoofability** by source. A trusted reverse proxy log differs completely from an `X-Forwarded-For` header sent from the Internet if the proxy has not sanitized headers.
 
-## 4. Phân loại loại sự kiện xác thực
+## 4. Classifying authentication event types
 
-Không nên dồn mọi hoạt động vào `LOGIN_SUCCESS` hoặc `LOGIN_FAILURE`.
+Do not collapse every activity into `LOGIN_SUCCESS` or `LOGIN_FAILURE`.
 
-| Event category | Event type minh họa | Ý nghĩa |
+| Event category | Illustrative event types | Meaning |
 | --- | --- | --- |
-| **Flow lifecycle** | AUTH_FLOW_STARTED, AUTH_FLOW_ABORTED, AUTH_FLOW_TIMED_OUT. | Dòng xác thực bắt đầu, dừng hoặc hết hạn. |
-| **Primary credential** | PRIMARY_AUTH_VERIFIED, PRIMARY_AUTH_FAILED. | Bằng chứng yếu tố đầu được kiểm. |
-| **MFA** | MFA_CHALLENGE_ISSUED, MFA_VERIFIED, MFA_DENIED, MFA_EXPIRED. | Phân biệt gửi yêu cầu với xác nhận. |
-| **Passwordless** | PASSKEY_ASSERTION_VERIFIED, AUTHENTICATOR_ERROR. | Verify một authenticator response. |
-| **Certificate** | CLIENT_CERT_VERIFIED, CLIENT_CERT_REJECTED. | Xác thực dựa certificate/PKI. |
-| **Federation** | ASSERTION_ACCEPTED, ASSERTION_REJECTED, FEDERATION_ERROR. | IdP/SP hoặc OP/RP nhận/xử lý kết quả. |
-| **Final authentication** | AUTHENTICATION_SUCCEEDED, AUTHENTICATION_FAILED. | Kết quả cuối theo policy của issuer/ứng dụng. |
-| **Policy enforcement** | CONDITIONAL_ACCESS_DENIED, STEP_UP_REQUIRED. | Từ chối do posture/risk/assurance. |
-| **Account defense** | ACCOUNT_LOCKED, RISK_CHALLENGE_TRIGGERED. | Kiểm soát chống thử credential/rủi ro. |
-| **Session** | SESSION_CREATED, SESSION_REVOKED, SESSION_EXPIRED. | Liên kết, nhưng không phải mọi event là login. |
-| **Token** | TOKEN_ISSUED, REFRESH_REUSED, TOKEN_REVOKED. | Sự kiện cấp, dùng lại hoặc thu hồi token. |
-| **Recovery** | PASSWORD_RESET_COMPLETED, FACTOR_RESET_COMPLETED. | Thay đổi yếu tố xác thực; cần giám sát đặc biệt. |
-| **Emergency** | BREAK_GLASS_AUTHENTICATED, EMERGENCY_SESSION_STARTED. | Đường khẩn với yêu cầu hậu kiểm riêng. |
+| **Flow lifecycle** | `AUTH_FLOW_STARTED`, `AUTH_FLOW_ABORTED`, `AUTH_FLOW_TIMED_OUT`. | Authentication flow starts, stops, or times out. |
+| **Primary credential** | `PRIMARY_AUTH_VERIFIED`, `PRIMARY_AUTH_FAILED`. | First factor proof checked. |
+| **MFA** | `MFA_CHALLENGE_ISSUED`, `MFA_VERIFIED`, `MFA_DENIED`, `MFA_EXPIRED`. | Distinguishes sending challenge from confirmation. |
+| **Passwordless** | `PASSKEY_ASSERTION_VERIFIED`, `AUTHENTICATOR_ERROR`. | Verifies an authenticator response. |
+| **Certificate** | `CLIENT_CERT_VERIFIED`, `CLIENT_CERT_REJECTED`. | Certificate/PKI-based authentication. |
+| **Federation** | `ASSERTION_ACCEPTED`, `ASSERTION_REJECTED`, `FEDERATION_ERROR`. | IdP/SP or OP/RP accepts/processes result. |
+| **Final authentication** | `AUTHENTICATION_SUCCEEDED`, `AUTHENTICATION_FAILED`. | Final result per issuer/app policy. |
+| **Policy enforcement** | `CONDITIONAL_ACCESS_DENIED`, `STEP_UP_REQUIRED`. | Denied due to posture/risk/assurance. |
+| **Account defense** | `ACCOUNT_LOCKED`, `RISK_CHALLENGE_TRIGGERED`. | Controls against credential stuffing/risk. |
+| **Session** | `SESSION_CREATED`, `SESSION_REVOKED`, `SESSION_EXPIRED`. | Linked, yet not every event is a login. |
+| **Token** | `TOKEN_ISSUED`, `REFRESH_REUSED`, `TOKEN_REVOKED`. | Token issuance, reuse, or revocation events. |
+| **Recovery** | `PASSWORD_RESET_COMPLETED`, `FACTOR_RESET_COMPLETED`. | Authentication factor changes; require heightened monitoring. |
+| **Emergency** | `BREAK_GLASS_AUTHENTICATED`, `EMERGENCY_SESSION_STARTED`. | Emergency path with dedicated post-use audit requirements. |
 
-**Tên event trên là taxonomy minh họa**, không phải enum chuẩn bắt buộc của OAuth, SAML, WebAuthn hay mọi SIEM. Một hệ thống thực cần tài liệu hóa mapping từ event gốc sang schema chuẩn hóa mà không xóa raw event có ích.
+**These event names are an illustrative taxonomy**, not a mandatory standard across OAuth, SAML, WebAuthn, or SIEMs. Real systems must document mappings from native events to a normalized schema without discarding useful raw event references.
 
-### 4.1. Quy trình có nhiều bước không được tính nhiều lần như nhiều login
+### 4.1. Multi-step flows must not be counted multiple times as logins
 
-Một authentication flow có thể tạo các event `PRIMARY_AUTH_VERIFIED`, `MFA_VERIFIED` và `AUTHENTICATION_SUCCEEDED`. Báo cáo số lần login thành công nên đếm **final successful flow** theo khóa duy nhất, không cộng cả ba event.
+An authentication flow may generate `PRIMARY_AUTH_VERIFIED`, `MFA_VERIFIED`, and `AUTHENTICATION_SUCCEEDED`. Reporting successful login counts should count **final successful flows** by a unique key, never summing all three events.
 
-### 4.2. Không có final event không mặc nhiên là thất bại
+### 4.2. Absence of a final event does not default to failure
 
-Một luồng có `AUTH_FLOW_STARTED` nhưng không có terminal event có thể là user đóng tab, mất mạng, provider lỗi, telemetry thiếu hoặc hoạt động đáng ngờ. Sau cửa sổ chờ hợp lý, đặt trạng thái **UNKNOWN/ABANDONED/INCOMPLETE** theo policy, không tự ghi `INVALID_PASSWORD`.
+A flow with `AUTH_FLOW_STARTED` and no terminal event may mean the user closed the tab, lost connectivity, hit a provider error, lost telemetry, or exhibited suspicious activity. After a reasonable wait window, assign `UNKNOWN`/`ABANDONED`/`INCOMPLETE` per policy rather than assuming `INVALID_PASSWORD`.
 
-## 5. Schema tối thiểu của một Authentication event
+## 5. Minimum schema for an authentication event
 
-Một log xác thực tốt cần **nhận diện sự kiện, định vị thời gian, nguồn, chủ thể, phương thức, kết quả, bối cảnh, trace**.
+A good authentication log requires **event identification, timestamps, source, subject, method, outcome, context, and trace**.
 
-| Nhóm trường | Trường ví dụ | Vì sao quan trọng |
+| Field group | Example fields | Why it matters |
 | --- | --- | --- |
-| **Event identity** | `eventId`, `eventType`, `schemaVersion`. | Chống đếm trùng và kiểm version. |
-| **Time** | `eventTime`, `observedAt`, `ingestedAt`. | Phân biệt sự kiện diễn ra và lúc nhận. |
-| **Source** | `sourceSystem`, `issuerId`, `tenantId`. | Namespace, trust và ownership. |
-| **Principal** | `subjectId`, `accountId`, `principalType`. | Xác định ai/đối tượng máy nào. |
-| **Identity mapping** | `personId`, `engagementId` hoặc `workloadId`. | Tương quan JML và owner, khi nguồn đủ tin. |
-| **Authentication** | `authMethod`, `factors`, `authStrength`. | Phương thức/bảo đảm thực sự đạt. |
-| **Outcome** | `outcome`, `reasonCategory`, `providerCode`. | Phân biệt thành công/từ chối/lỗi. |
-| **Flow/session** | `authFlowId`, `requestId`, `sessionRef`. | Ghép bước và truy vết phiên. |
-| **Application** | `clientId`, `relyingPartyId`, `resourceId`. | Xác định hệ thống nhận kết quả. |
-| **Network** | `sourceIp` hoặc network reference, `userAgentCategory`. | Phân tích rủi ro, có giới hạn tin cậy. |
-| **Device** | `deviceId`, `deviceEvidenceRef`, `postureState`. | Gắn ngữ cảnh endpoint đúng nguồn. |
-| **Risk/policy** | `riskLevel`, `policyId`, `policyVersion`. | Vì sao challenge/deny. |
-| **Assurance** | `correlationConfidence`, `sourceIntegrityRef`. | Đánh giá độ tin cậy kết luận. |
+| **Event identity** | `eventId`, `eventType`, `schemaVersion`. | Prevents double-counting and manages versioning. |
+| **Time** | `eventTime`, `observedAt`, `ingestedAt`. | Distinguishes when it occurred vs. when received. |
+| **Source** | `sourceSystem`, `issuerId`, `tenantId`. | Namespace, trust, and ownership. |
+| **Principal** | `subjectId`, `accountId`, `principalType`. | Identifies which human or machine actor. |
+| **Identity mapping** | `personId`, `engagementId` or `workloadId`. | Correlates JML and owners when sources are trusted. |
+| **Authentication** | `authMethod`, `factors`, `authStrength`. | Method and assurance actually achieved. |
+| **Outcome** | `outcome`, `reasonCategory`, `providerCode`. | Distinguishes success/denial/error. |
+| **Flow/session** | `authFlowId`, `requestId`, `sessionRef`. | Joins steps and traces sessions. |
+| **Application** | `clientId`, `relyingPartyId`, `resourceId`. | Identifies the system receiving the outcome. |
+| **Network** | `sourceIp` or network reference, `userAgentCategory`. | Risk analysis, subject to trust limits. |
+| **Device** | `deviceId`, `deviceEvidenceRef`, `postureState`. | Binds endpoint context from trusted sources. |
+| **Risk/policy** | `riskLevel`, `policyId`, `policyVersion`. | Explains why a challenge/deny happened. |
+| **Assurance** | `correlationConfidence`, `sourceIntegrityRef`. | Evaluates confidence in conclusions. |
 
-Không phải mọi event đều cần lưu **địa chỉ IP đầy đủ, user-agent nguyên văn hoặc tọa độ chính xác**; chọn thuộc tính tối thiểu phù hợp mục đích, bảo mật và quy định. Khi phục vụ điều tra, có thể lưu các trường nhạy cảm ở **kho phân quyền sâu** và chỉ dùng bản đã giảm chi tiết ở dashboard.
+Not every event needs to store **full IP addresses, verbatim user-agents, or exact coordinates**; choose minimal attributes matching purpose, security, and regulations. For investigations, sensitive fields can reside in a **deeply access-controlled store** while dashboards use reduced-detail views.
 
-### 5.1. Ví dụ JSON minh họa: login hoàn tất
+### 5.1. Illustrative JSON example: completed login
 
 ~~~json
 {
@@ -214,9 +214,9 @@ Không phải mọi event đều cần lưu **địa chỉ IP đầy đủ, user
 }
 ~~~
 
-**Ví dụ hoàn toàn giả định**; tên trường không phải chuẩn thống nhất của mọi IdP. Domain `example.invalid` chỉ là địa chỉ minh họa, không phải dịch vụ thật. Những ID chỉ là reference, không phải token hoặc tài khoản của người thực.
+**This example is entirely synthetic**; field names are not a universal standard across all IdPs. The `example.invalid` domain is strictly illustrative, not a live service. IDs are references only, not real tokens or personal accounts.
 
-### 5.2. Ví dụ JSON: thất bại không chứa bí mật
+### 5.2. JSON example: failure without secrets
 
 ~~~json
 {
@@ -238,11 +238,11 @@ Không phải mọi event đều cần lưu **địa chỉ IP đầy đủ, user
 }
 ~~~
 
-Trong nhiều trường hợp **không nên xác nhận cho client biết tài khoản có tồn tại hay không**, tránh user enumeration. Log nội bộ có thể có phân loại chi tiết hơn khi cần và được bảo vệ, nhưng **không chứa password được gửi**, kể cả password sai.
+In many scenarios **do not confirm to the client whether an account exists**, preventing user enumeration. Internal logs can retain finer classification when needed and protected, yet **must never contain submitted passwords**, even wrong ones.
 
-## 6. Identity correlation: Subject, Account, Person và Engagement
+## 6. Identity correlation: Subject, Account, Person, and Engagement
 
-Để trả lời câu hỏi IAM, phải tách:
+To answer IAM questions, separate:
 
 ~~~text
 Person
@@ -251,31 +251,31 @@ Person
         ├── Application local account B
         └── Privileged account C
 
-Person có thể có Engagement E2 mới khi rehire.
-Device D có identity riêng; session S gắn vào account/issuer.
-Workload W có principal khác với human accounts.
+Person may have a new Engagement E2 upon rehire.
+Device D has its own identity; session S binds to account/issuer.
+Workload W has a principal distinct from human accounts.
 ~~~
 
-### 6.1. Khóa nối an toàn
+### 6.1. Safe join keys
 
-| Khóa | Dùng để | Lưu ý |
+| Key | Purpose | Note |
 | --- | --- | --- |
-| **Person ID** | Xác định con người qua nhiều account nếu mapping đã được xác minh. | Không tự suy từ display name/email. |
-| **Engagement ID** | Xác định quan hệ lao động/hợp đồng theo JML. | Rehire có thể tạo Engagement mới. |
-| **Issuer + Subject** | OIDC principal trong namespace cụ thể. | `sub` không có ý nghĩa toàn cục nếu thiếu `iss`. |
-| **Directory object ID/SID** | Identity trong directory scope. | Namespace và lifecycle riêng từng directory. |
-| **Account ID** | Tài khoản local/PAM/SaaS. | Một Person có nhiều account. |
-| **Session reference** | Một phiên hoặc session family cụ thể. | Không lưu raw cookie/session secret. |
-| **Device ID + issuer/tenant** | Thiết bị/attestation context. | Có thể re-enroll hoặc reassign. |
-| **Workload/Service principal ID** | Chủ thể máy, owner/team. | Không tự gắn vào Person chỉ vì creator. |
+| **Person ID** | Identifies the human across multiple accounts when mapping is verified. | Never infer from display name/email. |
+| **Engagement ID** | Identifies employment/contract relationship per JML. | Rehire may create a new Engagement. |
+| **Issuer + Subject** | OIDC principal within a specific namespace. | `sub` lacks global meaning without `iss`. |
+| **Directory object ID/SID** | Identity within directory scope. | Separate namespace and lifecycle per directory. |
+| **Account ID** | Local/PAM/SaaS account. | One Person can have many accounts. |
+| **Session reference** | Specific session or session family. | Never store raw cookie/session secrets. |
+| **Device ID + issuer/tenant** | Device/attestation context. | Can be re-enrolled or reassigned. |
+| **Workload/Service principal ID** | Machine subject, owner/team. | Never bind to a Person merely because they created it. |
 
-### 6.2. Vì sao email, IP và hostname không đủ?
+### 6.2. Why email, IP, and hostname are insufficient
 
-Email có thể đổi hoặc tái cấp; IP có NAT/VPN/shared proxy; hostname có thể trùng và spoof; account admin phụ có thể thuộc cùng Person. Tương quan dựa vào **nguồn có thẩm quyền, immutable/stable ID, tenant và thời điểm hiệu lực**, có ghi mức tin cậy.
+Emails can change or be recycled; IPs share NAT/VPN/proxies; hostnames can collide or be spoofed; secondary admin accounts may belong to the same Person. Correlate using **authoritative sources, immutable/stable IDs, tenants, and effective times**, recording confidence levels.
 
-### 6.3. Tương quan không chắc chắn
+### 6.3. Uncertain correlation
 
-Khi một local account không map chắc về Person, đặt:
+When a local account cannot be confidently mapped to a Person, set:
 
 ~~~text
 identityCorrelation = UNRESOLVED
@@ -284,214 +284,214 @@ ownerStatus         = UNKNOWN
 triageOwner         = application-security
 ~~~
 
-Không tự gán log đó cho người đang giữ email trông giống tên account. **UNKNOWN là tín hiệu quản trị**, không phải dữ liệu được phép bị bỏ qua.
+Never assign that log to whoever currently holds an email resembling the account name. **`UNKNOWN` is a governance signal**, not data allowed to be ignored.
 
-## 7. Thời gian trong log: eventTime, observedAt, ingestedAt
+## 7. Time in logs: `eventTime`, `observedAt`, `ingestedAt`
 
-Một log có ít nhất ba mốc thời gian có thể khác nhau:
+A log has at least three timestamps that may differ:
 
-| Trường | Ý nghĩa | Rủi ro khi trộn |
+| Field | Meaning | Risk when conflated |
 | --- | --- | --- |
-| **eventTime** | Lúc sự kiện thực sự diễn ra theo đồng hồ nguồn. | Clock skew của nguồn. |
-| **observedAt** | Lúc sensor/gateway quan sát sự kiện. | Buffer hoặc delay tại nguồn. |
-| **ingestedAt** | Lúc collector/SIEM nhận bản ghi. | Pipeline/network delay. |
+| **eventTime** | When the event actually occurred per source clock. | Source clock skew. |
+| **observedAt** | When a sensor/gateway observed the event. | Buffering or delay at source. |
+| **ingestedAt** | When the collector/SIEM received the record. | Pipeline/network delay. |
 
-### 7.1. Ví dụ log đến muộn
+### 7.1. Late-arriving log example
 
 ~~~text
 08:00  HRIS: Leaver effectiveAt.
 08:05  IdP: Authentication attempt after Leaver.
-08:10  SIEM nhận log IdP 08:05.
-08:15  SIEM mới nhận event HRIS 08:00.
+08:10  SIEM receives 08:05 IdP log.
+08:15  SIEM receives 08:00 HRIS event.
 ~~~
 
-Nếu dashboard sắp theo `ingestedAt`, nó có thể hiển thị login trước Leaver, dù **effectiveAt của Leaver sớm hơn**. Khi điều tra JML, dùng **event time/effective time từ nguồn có thẩm quyền**, cộng ghi chú độ trễ ingest, không chỉ dựa vào thứ tự xuất hiện trên SIEM.
+If dashboards sort by `ingestedAt`, they may display the login before the Leaver, even though **Leaver `effectiveAt` was earlier**. When investigating JML, use **event time/effective time from authoritative sources**, plus ingest-lag notes, never relying solely on SIEM arrival order.
 
-### 7.2. Timezone và UTC
+### 7.2. Timezones and UTC
 
-Nên dùng timestamp có timezone/offset rõ, ví dụ `2026-12-01T08:12:00+07:00` hoặc UTC tương đương, đồng bộ đồng hồ nguồn và cảnh báo clock drift. Không áp đặt mọi sản phẩm phải hiển thị giờ địa phương; **quy tắc chuẩn hóa phải nhất quán và tái dựng được**.
+Use timestamps with explicit timezone/offset, e.g., `2026-12-01T08:12:00+07:00` or its UTC equivalent, synchronize source clocks, and alert on clock drift. Do not force every product to display local time; **normalization rules must be consistent and reproducible**.
 
-### 7.3. Thứ tự sự kiện phân tán
+### 7.3. Distributed event ordering
 
-Một flow OIDC/SAML có nhiều server, queue và retry. Không thể suy thứ tự chính xác chỉ từ timestamp lệch vài mili giây. Khi cần, dùng `flowId`, `requestId`, `sequence`, `sourceVersion`, causal references và điều kiện nghiệp vụ để tái dựng. Đối với event đến muộn, có thể cập nhật **finding** có version mà không xóa sự kiện gốc.
+An OIDC/SAML flow crosses multiple servers, queues, and retries. Exact ordering cannot be inferred from timestamps differing by a few milliseconds. Where needed, reconstruct using `flowId`, `requestId`, `sequence`, `sourceVersion`, causal references, and business preconditions. For late events, update versioned **findings** without deleting original events.
 
-## 8. Kết quả và lý do thất bại cần nhất quán
+## 8. Outcomes and failure reasons must be consistent
 
-### 8.1. Mô hình outcome
+### 8.1. Outcome model
 
 ~~~text
-SUCCESS       = bước hoặc flow được xác nhận thành công.
-DENIED        = yêu cầu bị từ chối theo credential/policy.
-CHALLENGED    = cần thêm bước, chưa có kết quả cuối.
-CANCELLED     = actor/app chủ động hủy khi quan sát được.
-TIMED_OUT     = flow/challenge hết thời gian.
-ERROR         = lỗi kỹ thuật/hạ tầng/giao thức.
-INDETERMINATE = chưa đủ dữ liệu kết luận.
+SUCCESS       = step or flow confirmed successful.
+DENIED        = request denied per credential/policy.
+CHALLENGED    = additional step needed, no final outcome yet.
+CANCELLED     = actor/app actively canceled when observable.
+TIMED_OUT     = flow/challenge expired.
+ERROR         = technical/infrastructure/protocol error.
+INDETERMINATE = insufficient data to conclude.
 ~~~
 
-**Chọn outcome theo đúng event granularity.** `MFA_CHALLENGE_ISSUED` có thể mang `CHALLENGED`, còn cùng auth flow về sau có `AUTHENTICATION_SUCCEEDED`. Không tính đó là mâu thuẫn.
+**Choose outcomes matching event granularity.** `MFA_CHALLENGE_ISSUED` may carry `CHALLENGED`, while the same auth flow later emits `AUTHENTICATION_SUCCEEDED`. That is not a contradiction.
 
 ### 8.2. Reason taxonomy
 
-| Reason category | Ví dụ cụ thể | Nên làm gì? |
+| Reason category | Concrete examples | Recommended action |
 | --- | --- | --- |
-| **INVALID_CREDENTIAL** | Password, passkey assertion hoặc certificate không hợp lệ. | Phân tích nguồn, số lần, account cohort. |
-| **ACCOUNT_DISABLED/EXPIRED** | Leaver, contractor end date, disabled account. | Kiểm JML effectiveAt và đường local bypass. |
-| **ACCOUNT_LOCKED** | Lock theo policy sau nhiều lần thử. | Kiểm brute force và ảnh hưởng người dùng. |
-| **MFA_NOT_COMPLETED** | Push bị từ chối/hết hạn hoặc user không xác nhận. | Không đồng nhất với mật khẩu sai. |
-| **DEVICE_NONCOMPLIANT** | MDM/EDR posture không đạt. | Xem freshness và policy, remediation. |
-| **CONDITIONAL_ACCESS_DENIED** | Context/risk/tenant không đủ. | Kiểm policy version, exception. |
-| **FEDERATION_VALIDATION_FAILED** | OIDC/SAML issuer/audience/signature mismatch. | Điều tra cấu hình/trust hoặc sự kiện đáng ngờ. |
-| **TOKEN_EXPIRED/REVOKED** | API không chấp nhận bearer/session. | Đối chiếu token/session, không gọi là login sai password. |
-| **PROVIDER_UNAVAILABLE** | IdP, MFA, directory bị outage. | Alert SRE/Identity Ops, tránh false positive tấn công. |
-| **CLIENT_ABORTED** | App ngừng flow hoặc không nhận callback. | Chẩn đoán UX và event flow, không suy intent. |
-| **UNKNOWN** | Không rõ nguyên nhân vì thiếu evidence. | Ghi data-quality gap và triage. |
+| **INVALID_CREDENTIAL** | Invalid password, passkey assertion, or certificate. | Analyze source, counts, account cohort. |
+| **ACCOUNT_DISABLED/EXPIRED** | Leaver, contractor end date, disabled account. | Check JML `effectiveAt` and local bypass paths. |
+| **ACCOUNT_LOCKED** | Policy lockout after repeated attempts. | Check brute force and user impact. |
+| **MFA_NOT_COMPLETED** | Push denied/expired or user did not confirm. | Do not conflate with wrong password. |
+| **DEVICE_NONCOMPLIANT** | MDM/EDR posture failed. | Check freshness, policy, remediation. |
+| **CONDITIONAL_ACCESS_DENIED** | Context/risk/tenant insufficient. | Check policy version, exceptions. |
+| **FEDERATION_VALIDATION_FAILED** | OIDC/SAML issuer/audience/signature mismatch. | Investigate config/trust or suspicious events. |
+| **TOKEN_EXPIRED/REVOKED** | API rejects bearer/session. | Check token/session, do not call it a bad-password login. |
+| **PROVIDER_UNAVAILABLE** | IdP, MFA, directory outage. | Alert SRE/Identity Ops, avoid false attack positives. |
+| **CLIENT_ABORTED** | App halted flow or missed callback. | Diagnose UX and event flow, do not infer intent. |
+| **UNKNOWN** | Cause unclear due to missing evidence. | Record data-quality gap and triage. |
 
-### 8.3. Giữ provider code nhưng chuẩn hóa an toàn
+### 8.3. Retain provider codes while normalizing safely
 
-Nên giữ `rawProviderCode` hoặc reference có kiểm soát để support debug, đồng thời ánh xạ `reasonCategory` dùng chung. Không để thông điệp thô chứa password, HTTP Authorization header, token hoặc dữ liệu riêng tư được chuyển thẳng tới SIEM.
+Keep `rawProviderCode` or controlled references for support debugging alongside a shared `reasonCategory`. Never pass raw error messages containing passwords, HTTP Authorization headers, tokens, or private data straight to SIEM.
 
-## 9. MFA logging: challenge, factor và assurance
+## 9. MFA logging: challenges, factors, and assurance
 
-Một luồng MFA có thể có:
+An MFA flow may include:
 
 ~~~text
 AUTH_FLOW_STARTED
   -> PRIMARY_AUTH_VERIFIED
   -> MFA_CHALLENGE_ISSUED
-  -> MFA_CHALLENGE_DELIVERED (nếu provider có bằng chứng)
-  -> MFA_RESPONSE_VERIFIED hoặc MFA_DENIED/EXPIRED
-  -> AUTHENTICATION_SUCCEEDED hoặc FAILED
+  -> MFA_CHALLENGE_DELIVERED (if provider has evidence)
+  -> MFA_RESPONSE_VERIFIED or MFA_DENIED/EXPIRED
+  -> AUTHENTICATION_SUCCEEDED or FAILED
 ~~~
 
 **MFA challenge sent != MFA verified != login succeeded.**
 
-### 9.1. Những trường nên ghi
+### 9.1. Fields to record
 
-| Trường | Ý nghĩa | Không lưu |
+| Field | Meaning | Do not store |
 | --- | --- | --- |
-| **factorType** | WebAuthn, TOTP, push, SMS, hardware token... | Mã TOTP/SMS/OTP. |
-| **factorRef** | ID tham chiếu đã giả danh/ẩn thông tin. | Seed/secret hoặc public PII không cần thiết. |
-| **challengeId/flowId** | Tương quan challenge với response. | Secret của challenge/session. |
-| **challengeIssuedAt/respondedAt** | Độ trễ, timeout, spam pattern. | Raw payload nhạy cảm. |
-| **outcome** | APPROVED, DENIED, EXPIRED, CANCELLED. | Giả “thành công” chỉ vì push gửi được. |
-| **authStrength/assurance** | Mức yêu cầu đã đạt theo policy. | Khẳng định phishing-resistant nếu factor không đáp ứng. |
-| **risk/context** | Thiết bị lạ, impossible travel signal, policy challenge. | Geolocation chính xác không cần thiết. |
+| **factorType** | WebAuthn, TOTP, push, SMS, hardware token... | TOTP/SMS/OTP codes. |
+| **factorRef** | Pseudonymized/masked reference ID. | Seeds/secrets or unnecessary public PII. |
+| **challengeId/flowId** | Correlates challenge to response. | Challenge/session secrets. |
+| **challengeIssuedAt/respondedAt** | Latency, timeouts, spam patterns. | Raw sensitive payloads. |
+| **outcome** | `APPROVED`, `DENIED`, `EXPIRED`, `CANCELLED`. | Claiming "success" just because push delivered. |
+| **authStrength/assurance** | Policy level satisfied. | Claiming phishing-resistant if factor does not qualify. |
+| **risk/context** | Unknown device, impossible travel signal, policy challenge. | Unnecessary precise geolocation. |
 
 ### 9.2. MFA fatigue / push bombing
 
-Một người dùng nhận nhiều push liên tiếp có thể bấm Approve nhầm hoặc do bị gây áp lực. Dấu hiệu điều tra gồm:
+A user receiving repeated pushes may tap Approve by mistake or under pressure. Investigative indicators include:
 
-- Số challenge/push tăng bất thường tới cùng account/factor.
-- Chuỗi nhiều **DENIED/EXPIRED** rồi một **APPROVED**.
-- Nguồn network/device thay đổi, time window ngắn.
-- Sau lần Approved có hành động nhạy cảm, enrollment factor mới hoặc đổi session.
+- Unusual spike in challenges/pushes to the same account/factor.
+- Sequence of multiple `DENIED`/`EXPIRED` followed by one `APPROVED`.
+- Changed network/device source within a short time window.
+- Sensitive actions, new factor enrollment, or session changes right after Approval.
 
-**Một lần approve không tự chứng minh user thật đã chủ động phê duyệt.** Cần tương quan device/risk, token issuance, resource actions và phản hồi người dùng qua quy trình ứng cứu phù hợp.
+**A single approval does not prove the real user intentionally approved it.** Correlate device/risk, token issuance, resource actions, and user feedback via proper response procedures.
 
-## 10. Passkeys/WebAuthn và phishing-resistant authentication logs
+## 10. Passkeys/WebAuthn and phishing-resistant authentication logs
 
-Với WebAuthn, server gửi challenge và xác minh assertion từ authenticator. Authentication log nên ghi **kết quả xác minh giao thức** và bối cảnh chính sách, không ghi raw authenticator data nhạy cảm khi không cần.
+With WebAuthn, the server sends a challenge and verifies the assertion from the authenticator. Authentication logs should record **protocol verification outcomes** and policy context without logging sensitive raw authenticator data unnecessarily.
 
-### 10.1. Trường hữu ích
+### 10.1. Useful fields
 
-- `authenticatorCredentialRef` hoặc credential ID được quản lý/giảm chi tiết.
-- `rpId`/relying party namespace được xác minh.
-- `challengeFlowRef` và freshness.
-- `userVerificationResult` khi được kiểm theo policy.
-- `signatureVerificationResult`, credential status.
-- `authenticatorClass` hoặc assurance level nếu được chính sách hỗ trợ.
-- `failureReason` như invalid signature, challenge mismatch hoặc credential revoked.
+- `authenticatorCredentialRef` or a managed/minimized credential ID.
+- Verified `rpId`/relying party namespace.
+- `challengeFlowRef` and freshness.
+- `userVerificationResult` when checked per policy.
+- `signatureVerificationResult` and credential status.
+- `authenticatorClass` or assurance level if supported by policy.
+- `failureReason` such as invalid signature, challenge mismatch, or credential revoked.
 
-**Không coi mọi “passwordless” là cùng mức đảm bảo.** Ví dụ, cách dùng passkey, user verification và tính chống phishing phụ thuộc quy trình và policy được kiểm cụ thể.
+**Do not treat every "passwordless" method as having equal assurance.** For example, passkey usage, user verification, and phishing resistance depend on the specific flow and policy enforced.
 
-### 10.2. Attestation không đồng nghĩa toàn bộ device posture
+### 10.2. Attestation does not equal overall device posture
 
-WebAuthn authenticator attestation, nếu được dùng, nói về thuộc tính hoặc nguồn authenticator trong phạm vi chứng thực; **không tự xác nhận OS của laptop đang compliant**. Nếu policy cần device trust, phải tương quan với UEM/MDM/EDR hoặc bằng chứng nền tảng tương ứng.
+WebAuthn authenticator attestation, when used, speaks to authenticator properties or origin within attestation scope; **it does not verify the laptop OS is compliant**. If policy requires device trust, correlate with UEM/MDM/EDR or corresponding platform evidence.
 
-## 11. Certificate, Kerberos, LDAP, SSH và xác thực không qua trình duyệt
+## 11. Certificates, Kerberos, LDAP, SSH, and non-browser authentication
 
-Không phải mọi authentication event đều bắt nguồn từ HTML login form.
+Not every authentication event originates from an HTML login form.
 
-| Phương thức/nguồn | Log đáng lưu | Sai lầm thường gặp |
+| Method/source | Worth logging | Common mistake |
 | --- | --- | --- |
-| **mTLS/X.509** | Client identity, issuer, cert ref, validation/revocation result, target. | Log raw private key hoặc coi certificate valid là authorization. |
-| **Kerberos** | Ticket request/validation result, principal, service, domain/realm, reason. | Coi ticket issuance là mọi resource access đã được duyệt. |
-| **LDAP bind** | Bind identity, auth method, source/target, result, error code. | Log bind password hoặc DN đầy đủ vượt nhu cầu. |
-| **SSH** | Principal/key ref, source, host, authentication result, session ref. | Chỉ log username, bỏ key/host/owner mapping. |
-| **RDP/OS local login** | Logon type, account, host, result, session/logoff. | Không phân biệt interactive và service logons. |
-| **Cloud STS/assume-role** | Service/workload principal, trust, role, session duration, outcome. | Coi role assumption là human MFA login. |
+| **mTLS/X.509** | Client identity, issuer, cert ref, validation/revocation result, target. | Logging raw private keys or treating valid cert as authorization. |
+| **Kerberos** | Ticket request/validation result, principal, service, domain/realm, reason. | Treating ticket issuance as approval for all resource access. |
+| **LDAP bind** | Bind identity, auth method, source/target, result, error code. | Logging bind passwords or overly broad full DNs. |
+| **SSH** | Principal/key ref, source, host, auth result, session ref. | Logging only username without key/host/owner mapping. |
+| **RDP/OS local login** | Logon type, account, host, result, session/logoff. | Failing to distinguish interactive vs. service logons. |
+| **Cloud STS/assume-role** | Service/workload principal, trust, role, session duration, outcome. | Treating role assumption as a human MFA login. |
 
-### 11.1. Machine authentication có thể diễn ra liên tục
+### 11.1. Machine authentication can occur continuously
 
-Một dịch vụ có thể dùng mTLS để xác thực hàng nghìn kết nối mỗi phút. Không nên đếm mọi handshake như một người đăng nhập. Phân tích theo **principal type, credential type, workload owner, service identity, baseline** và phân biệt event kết nối với event token/session issuance.
+A service may use mTLS to authenticate thousands of connections per minute. Do not count every handshake as a human sign-in. Analyze by **principal type, credential type, workload owner, service identity, and baseline**, separating connection events from token/session issuance events.
 
-### 11.2. Certificate còn hạn không chứng minh hợp lệ
+### 11.2. A non-expired certificate does not prove validity
 
-Trong log certificate validation, nên phân biệt **chain trusted, EKU phù hợp, NotBefore/NotAfter, revocation status, hostname/SAN hoặc principal binding** theo cơ chế được dùng. Một handshake TLS thành công không chứng minh chủ thể có quyền thao tác nghiệp vụ.
+In certificate validation logs, distinguish **trusted chain, proper EKU, NotBefore/NotAfter, revocation status, and hostname/SAN or principal binding** per mechanism used. A successful TLS handshake does not prove the subject is authorized for business operations.
 
-## 12. SSO federation: liên kết log IdP và ứng dụng
+## 12. SSO federation: linking IdP and application logs
 
-Một flow SSO đi qua nhiều hệ thống; điều tra cần theo dõi **issuer → RP/SP → app session → API**.
+An SSO flow traverses multiple systems; investigations must follow **issuer → RP/SP → app session → API**.
 
 ### 12.1. OIDC
 
-Những mốc điển hình:
+Typical milestones:
 
 ~~~text
 RP sends authorization request
 IdP begins auth flow
 User authenticates / MFA checks
 OP issues authorization response/code
-RP exchanges code (nếu flow có token exchange)
+RP exchanges code (if flow uses token exchange)
 RP validates ID token + issuer/audience/nonce...
 RP creates local session
 Resource server validates access token for API
 ~~~
 
-**Không log raw authorization code, access token, refresh token hoặc ID token** vào dashboard, trace hay ticket. Thay vào đó ghi **flow ID, token issuance reference/jti nếu an toàn, issuer/audience, clientId, timestamp, validation outcome**.
+**Never log raw authorization codes, access tokens, refresh tokens, or ID tokens** into dashboards, traces, or tickets. Instead record **flow ID, safe token issuance reference/`jti`, issuer/audience, `clientId`, timestamp, and validation outcome**.
 
 ### 12.2. SAML
 
-Theo dõi:
+Track:
 
-- AuthnRequest reference và SP/IdP metadata phiên bản nếu cần.
+- AuthnRequest reference and SP/IdP metadata version if needed.
 - Assertion issuance/validation outcome.
-- Issuer, Audience, Recipient/Destination và điều kiện thời gian dưới dạng metadata.
-- Chữ ký/certificate verification result.
-- NameID/subject mapping reference (không public raw PII không cần).
-- SP session creation và SSO logout/SLO khi dùng.
+- Issuer, Audience, Recipient/Destination, and time conditions as metadata.
+- Signature/certificate verification result.
+- NameID/subject mapping reference (without exposing unnecessary raw PII).
+- SP session creation and SSO logout/SLO when used.
 
-**IdP assertion issued ≠ SP session created**. Nếu SP từ chối assertion do audience mismatch, phải có event ở SP; chỉ nhìn log IdP success sẽ bỏ sót lỗi login.
+**IdP assertion issued ≠ SP session created.** If the SP rejects an assertion due to audience mismatch, an event must exist at the SP; looking only at IdP success logs misses login failures.
 
-### 12.3. Tương quan không cần lưu secret
+### 12.3. Correlating without storing secrets
 
-Có thể dùng `authFlowId`, `requestId`, `traceId`, `stateRef`, `assertionRef` hoặc `providerEventId` với chính sách ẩn dữ liệu. **Không ghi raw OAuth `state`/`nonce` nếu chúng được dùng trong cơ chế bảo vệ luồng và mang tính bí mật/binding**; sử dụng ID tham chiếu không tiết lộ giá trị.
+Use `authFlowId`, `requestId`, `traceId`, `stateRef`, `assertionRef`, or `providerEventId` with data-masking policies. **Do not log raw OAuth `state`/`nonce` if used in flow protection carrying secret/binding value**; use non-disclosing reference IDs.
 
-### 12.4. Session sau SSO là một lớp riêng
+### 12.4. Post-SSO sessions are a separate layer
 
-Một user được IdP xác thực thành công lúc 09:00; ứng dụng tạo cookie session tới 17:00. Lúc 13:00, IdP account bị disabled. Nếu SP không có session revocation, cookie ở ứng dụng có thể còn hoạt động. Vì vậy, authentication log cần liên kết với **IdP disable event, SP session lifecycle, API authorization và revocation verification**.
+A user authenticates at the IdP at 09:00; the app creates a cookie session valid until 17:00. At 13:00, the IdP account is disabled. If the SP lacks session revocation, the app cookie may remain active. Thus, authentication logs must link with **IdP disable events, SP session lifecycles, API authorization, and revocation verification**.
 
-## 13. Tương quan Authentication log với Session management
+## 13. Correlating authentication logs with session management
 
-Log xác thực thường mở đầu một chuỗi truy cập, nhưng **phiên sống lâu hơn một lần xác thực**. Một user có thể giữ session qua nhiều request, token refresh hoặc ứng dụng.
+Authentication logs typically open an access chain, yet **sessions outlive a single authentication**. A user can hold a session across many requests, token refreshes, or applications.
 
-### 13.1. Các sự kiện của phiên nên liên kết
+### 13.1. Session events to link
 
-| Event | Mốc cần lưu | Ý nghĩa |
+| Event | Milestones to store | Meaning |
 | --- | --- | --- |
-| **AUTHENTICATION_SUCCEEDED** | `authenticatedAt`, auth flow, method/assurance. | Người dùng đã qua xác thực theo policy. |
-| **SESSION_CREATED** | `sessionRef`, `createdAt`, `absoluteExpiresAt`. | Ứng dụng thiết lập phiên. |
-| **SESSION_USED** | Thời gian, app/resource, source context. | Có yêu cầu sử dụng session. |
-| **SESSION_STEP_UP** | Factor, assurance, outcome, thời gian. | Bổ sung mức bảo đảm cho thao tác. |
-| **TOKEN_REFRESHED** | FamilyRef, tokenRef, time, policy result. | Cấp token mới, **không phải login mới**. |
-| **SESSION_REVOKED** | Reason, requestedAt, effectiveAt, actor/system. | Có yêu cầu hoặc hành vi thu hồi. |
-| **SESSION_EXPIRED** | IDLE/ABSOLUTE/token reason, time. | Deadline đã tới hoặc phiên bị đánh dấu hết. |
-| **RESOURCE_ACCESS_DENIED** | PEP, app/action, session/token reference. | Bằng chứng quyền không được thực thi ở đích. |
+| **AUTHENTICATION_SUCCEEDED** | `authenticatedAt`, auth flow, method/assurance. | User passed authentication per policy. |
+| **SESSION_CREATED** | `sessionRef`, `createdAt`, `absoluteExpiresAt`. | Application established a session. |
+| **SESSION_USED** | Time, app/resource, source context. | Request used the session. |
+| **SESSION_STEP_UP** | Factor, assurance, outcome, time. | Added assurance for an operation. |
+| **TOKEN_REFRESHED** | `familyRef`, `tokenRef`, time, policy result. | Issued a new token, **not a new login**. |
+| **SESSION_REVOKED** | Reason, `requestedAt`, `effectiveAt`, actor/system. | Revocation request or action occurred. |
+| **SESSION_EXPIRED** | `IDLE`/`ABSOLUTE`/token reason, time. | Deadline reached or session marked expired. |
+| **RESOURCE_ACCESS_DENIED** | PEP, app/action, session/token reference. | Evidence access was not enforced at target. |
 
-### 13.2. Absolute timeout và ý nghĩa log
+### 13.2. Absolute timeouts and log semantics
 
-Giả sử session có absolute deadline 17:00:
+Suppose a session has an absolute deadline at 17:00:
 
 ~~~text
 09:00  AUTHENTICATION_SUCCEEDED
@@ -501,41 +501,41 @@ Giả sử session có absolute deadline 17:00:
 17:01  RESOURCE_ACCESS_DENIED (session-ref matching)
 ~~~
 
-Một sự kiện `SESSION_EXPIRED_ABSOLUTE` trong store **chưa chứng minh** mọi API đã từ chối token liên quan. Cần **PEP denial** hoặc bằng chứng giới hạn vòng đời token theo phạm vi bảo đảm của hệ thống.
+A `SESSION_EXPIRED_ABSOLUTE` event in a store **does not prove** every API has already rejected associated tokens. **PEP denial** or evidence bounding token lifetimes within system assurance scope is required.
 
-### 13.3. Một người có nhiều phiên
+### 13.3. One person may hold multiple sessions
 
-Logout một browser có thể chỉ thu hồi một session, trong khi IdP SSO cookie, mobile refresh family và app session khác vẫn sống. Khi người dùng yêu cầu **logout all**, Security incident hoặc Leaver:
+Logging out of one browser may revoke only one session, while IdP SSO cookies, mobile refresh families, and other app sessions stay alive. Upon user **logout all**, security incidents, or Leaver:
 
-- Tương quan tất cả `sessionRef/tokenFamilyRef` thuộc đúng principal/tenant.
-- Theo dõi lệnh và kết quả thu hồi riêng từng provider.
-- Phát hiện phiên còn thực thi được sau deadline/sự kiện.
-- Không log raw token trong quá trình truy vết.
+- Correlate all `sessionRef`/`tokenFamilyRef` belonging to the right principal/tenant.
+- Track revocation commands and outcomes separately per provider.
+- Detect sessions remaining usable past deadlines/events.
+- Never log raw tokens while tracing.
 
-### 13.4. Phân biệt đăng nhập mới và silent SSO
+### 13.4. Distinguishing fresh logins from silent SSO
 
-Một RP redirect sang IdP rồi nhận callback thành công không nhất thiết có một lần người dùng vừa nhập mật khẩu. Cần các trường `authenticationTime`, `sessionCreationTime` và phương thức xác thực thực tế, nếu nguồn cung cấp. Đừng tính mọi SSO redirect/callback thành “MFA vừa được người dùng thực hiện”.
+An RP redirecting to the IdP and receiving a successful callback does not necessarily mean the user just entered a password. Capture `authenticationTime`, `sessionCreationTime`, and actual auth method when provided by the source. Never count every SSO redirect/callback as "user just performed MFA."
 
-## 14. Authentication log trong Joiner–Mover–Leaver
+## 14. Authentication logs in Joiner–Mover–Leaver
 
-Khi kết hợp **HRIS, IAM/IGA, IdP, SSO, SCIM và ứng dụng**, authentication logs trở thành công cụ xác minh **quyền truy cập thực tế theo vòng đời**, không chỉ chỉ số đăng nhập.
+Combined with **HRIS, IAM/IGA, IdP, SSO, SCIM, and applications**, authentication logs become tools to verify **effective lifecycle access**, not merely login counts.
 
-### 14.1. Joiner: bắt đầu quá sớm hoặc chưa được cấp đúng quyền
+### 14.1. Joiner: starting too early or missing expected access
 
-Ví dụ nhân viên có `startDate` ngày 01/12 nhưng pre-provision account ngày 28/11:
+For example, an employee has `startDate` Dec 01, yet an account is pre-provisioned Nov 28:
 
-| Tình huống | Cần quan sát | Kết luận |
+| Situation | What to observe | Conclusion |
 | --- | --- | --- |
-| Login preboarding vào portal giới hạn. | Auth event, app, purpose, policy, effectiveAt. | Có thể hợp lệ nếu policy cho. |
-| Login thành công vào ứng dụng production trước Start date. | Auth, app session, resource action, role và identity mapping. | Cần kiểm eligibility; không tự coi hợp lệ. |
-| Login bị từ chối do chưa ACTIVE. | ACCOUNT_NOT_YET_ACTIVE, clientId, policy version. | Có thể là kiểm soát đúng, không hẳn sự cố. |
-| Login thất bại hàng loạt sau ngày bắt đầu. | Account status, IdP/SCIM sync, errors. | Có thể là lỗi provisioning/HRIS. |
+| Preboarding login to restricted portal. | Auth event, app, purpose, policy, `effectiveAt`. | May be valid if policy allows. |
+| Successful login to production app before start date. | Auth, app session, resource action, role, and identity mapping. | Check eligibility; do not assume valid. |
+| Login denied as not yet ACTIVE. | `ACCOUNT_NOT_YET_ACTIVE`, `clientId`, policy version. | Likely proper control, not necessarily an incident. |
+| Widespread login failures after start date. | Account status, IdP/SCIM sync, errors. | Possibly provisioning/HRIS failure. |
 
-**Pre-provisioned ≠ Active/Authorized**. Authentication success nếu có cũng không thay policy về thời điểm bắt đầu quan hệ.
+**Pre-provisioned ≠ Active/Authorized.** Even a successful authentication does not override policies governing relationship start time.
 
-### 14.2. Mover: đăng nhập với quyền và thuộc tính cũ
+### 14.2. Mover: logging in with old roles and attributes
 
-Một nhân viên chuyển SRE sang Finance lúc 13:00:
+An employee transfers from SRE to Finance at 13:00:
 
 ~~~text
 13:00 HRIS Mover effectiveAt
@@ -545,11 +545,11 @@ Một nhân viên chuyển SRE sang Finance lúc 13:00:
 13:04 App allows production-admin action (unexpected)
 ~~~
 
-**Authentication success không phải vấn đề tự thân**, vì nhân viên vẫn được làm việc. Rủi ro là **authorization/privileged action sau khi role cũ đáng ra phải mất**. Nối log auth với token issuance, claim version, IdP group change, app-local role và PEP decision.
+**Authentication success is not the problem itself**, because the employee still works at the company. The risk is **authorization/privileged action after the old role should have ceased**. Link auth logs with token issuance, claim versions, IdP group changes, app-local roles, and PEP decisions.
 
-### 14.3. Leaver: login attempt sau termination
+### 14.3. Leaver: login attempts after termination
 
-Một trong những rule giá trị cao:
+One high-value rule:
 
 ~~~text
 IF subject.engagementState == TERMINATED at eventTime
@@ -559,52 +559,52 @@ THEN correlate identity + application + access path
      prioritize by risk and observed effective access
 ~~~
 
-**Không phải mọi attempt là vi phạm đã thành công**. Một lần đăng nhập bị từ chối sau Leaver có thể chứng minh kiểm soát đã chặn đúng. Ngược lại, **LOGIN_SUCCESS sau Leaver** hoặc app session/API action được cho phép cần điều tra khẩn theo severity, dữ liệu nguồn và policy.
+**Not every attempt is a successful breach.** A denied login after Leaver can prove controls blocked properly. Conversely, **`LOGIN_SUCCESS` after Leaver** or allowed app session/API actions require urgent investigation based on severity, source data, and policy.
 
-### 14.4. Các lớp xác minh Leaver
+### 14.4. Leaver verification layers
 
-| Nguồn | Cần kiểm | Kết luận không thể rút ra từ log đơn lẻ |
+| Source | What to check | Conclusion not drawable from single log |
 | --- | --- | --- |
-| **HRIS** | EffectiveAt, employee/contractor, Person–Engagement. | Session đã bị thu hồi. |
-| **IdP** | Sign-in disabled, auth attempt/success sau end. | App-local login luôn bị chặn. |
-| **SCIM** | User `active=false`, group membership updates. | Cookie/API key đã chết. |
-| **Application SP** | Local login/session, token-based auth. | Chỉ vì IdP khóa nên app đã từ chối. |
-| **PAM** | Privileged account/session/use. | Quyền admin không còn qua direct path khác. |
-| **API gateway** | Credential usage, access attempts, allow/deny. | Mọi nguồn dữ liệu khác cũng đã đồng bộ. |
+| **HRIS** | `EffectiveAt`, employee/contractor, Person–Engagement. | Sessions were revoked. |
+| **IdP** | Sign-in disabled, auth attempts/successes after end. | App-local logins are always blocked. |
+| **SCIM** | User `active=false`, group membership updates. | Cookies/API keys are dead. |
+| **Application SP** | Local login/session, token-based auth. | App denies access solely because IdP locked. |
+| **PAM** | Privileged accounts/sessions/usage. | Admin rights are gone on direct paths. |
+| **API gateway** | Credential usage, access attempts, allow/deny. | All other data sources are also synchronized. |
 
-### 14.5. Rehire và Engagement mới
+### 14.5. Rehire and new Engagement
 
-Một Person tái tuyển có thể dùng cùng email/UPN, nhưng **Engagement mới** không tự gia hạn phiên cũ hay phê duyệt quyền cũ. Tương quan `personId` giúp nối lịch sử khi có thẩm quyền; `engagementId` giúp phân biệt **lần làm việc E1 và E2**. Đừng quy một auth event của E1 cho E2 chỉ vì email giống nhau.
+A rehired Person may reuse the same email/UPN, yet a **new Engagement** does not automatically renew old sessions or old role approvals. Correlating `personId` links history when authorized; `engagementId` separates **employment stints E1 and E2**. Never attribute an E1 auth event to E2 merely because of matching emails.
 
-### 14.6. Contractor, partner và guest identities
+### 14.6. Contractor, partner, and guest identities
 
-Khách/đối tác có thể đăng nhập qua federation, external IdP hoặc local guest. Những dữ liệu cần đánh giá gồm **sponsor, tenant, issuer, contract expiry, invitedAt, consent/trust, last successful auth**, trong phạm vi hệ thống có. Log nên báo **ownerless/expired guest activity**, đồng thời tránh tự suy Person nội bộ từ account ngoài.
+Guests/partners may log in via federation, external IdPs, or local guest accounts. Data to evaluate includes **sponsor, tenant, issuer, contract expiry, `invitedAt`, consent/trust, and last successful auth**, within system visibility. Logs should flag **ownerless/expired guest activity** while avoiding guessing internal Persons from external accounts.
 
-## 15. Privileged authentication và emergency/break-glass
+## 15. Privileged authentication and emergency/break-glass
 
-Đăng nhập vào PAM, tài khoản admin hoặc emergency access có mức rủi ro khác với portal nhân viên bình thường.
+Logins to PAM, admin accounts, or emergency access carry different risk levels than ordinary employee portals.
 
-### 15.1. Những sự kiện cần ưu tiên
+### 15.1. Events to prioritize
 
 - Admin/privileged account login success/failure.
-- Step-up và **phishing-resistant MFA** theo policy.
+- Step-up and **phishing-resistant MFA** per policy.
 - Privileged role activation/eligibility.
 - Vault checkout/credential access.
-- Break-glass account authentication khi IdP/PAM bình thường không khả dụng.
-- Privileged session start/end và những action có tác động lớn.
-- Local admin login không qua SSO.
-- Password reset/MFA factor reset cho tài khoản đặc quyền.
-- Sign-in của privileged account **sau Mover/Leaver**.
+- Break-glass account authentication when normal IdP/PAM is unavailable.
+- Privileged session start/end and high-impact actions.
+- Local admin logins bypassing SSO.
+- Password resets/MFA factor resets for privileged accounts.
+- Privileged account sign-ins **after Mover/Leaver**.
 
-### 15.2. Break-glass không nên mù log
+### 15.2. Break-glass must not be log-blind
 
-Nếu cơ chế khẩn được thiết kế để hoạt động khi IdP chính lỗi, cần một đường ghi dấu độc lập đủ tin cậy: **incidentId, named actor/checkout, activationAt, scope, session reference, alert, action trail, review owner và hậu kiểm**. Một số thành phần có thể offline; phải lưu/đẩy log khi phục hồi và ghi rõ khoảng trống evidence.
+If an emergency mechanism is built to work when the primary IdP fails, maintain a sufficiently reliable independent trail: **incidentId, named actor/checkout, `activationAt`, scope, session reference, alert, action trail, review owner, and post-incident review**. Some components may be offline; buffer/push logs upon recovery and explicitly document evidence gaps.
 
-**Không dùng tài khoản khẩn để bỏ việc giám sát xác thực.** Nếu không thể gắn shared emergency account với cá nhân do thiết kế, đây là **attribution gap** cần kiểm soát bù và đánh giá rủi ro.
+**Never use emergency accounts to skip authentication monitoring.** If a shared emergency account cannot be bound to an individual by design, treat it as an **attribution gap** requiring compensating controls and risk assessment.
 
-### 15.3. SoD và log phê duyệt
+### 15.3. SoD and approval logs
 
-Log đăng nhập approver không chứng minh một request đã được phê duyệt hợp lệ. Cần nối:
+An approver's login log does not prove a request was validly approved. Link:
 
 ~~~text
 approver authenticated
@@ -615,142 +615,142 @@ approver authenticated
   -> privileged actions audited
 ~~~
 
-Một người có user account và admin account vẫn là **cùng Person** khi kiểm self-approval theo policy. Tương quan bằng canonical identity chứ không lấy hai account IDs khác nhau làm bằng chứng độc lập.
+A person holding a regular user account and an admin account is still **the same Person** when checking self-approval per policy. Correlate via canonical identity rather than treating two different account IDs as independent proof.
 
-## 16. Workload identities, service principals và machine authentication
+## 16. Workload identities, service principals, and machine authentication
 
-Không phải mọi xác thực có con người ở đầu bên kia. Một pipeline CI/CD, microservice, scheduler hoặc cloud agent có thể dùng:
+Not all authentication has a human on the other end. A CI/CD pipeline, microservice, scheduler, or cloud agent may use:
 
 - OAuth 2.0 `client_credentials`.
 - Workload federation/token exchange.
 - mTLS/X.509 client certificates.
-- Managed identity/cloud role assumption.
+- Managed identities/cloud role assumption.
 - SSH keys, database service authentication.
 - Kubernetes service accounts/platform-issued tokens.
 
-### 16.1. Trường cần thay đổi theo principal type
+### 16.1. Fields changing by principal type
 
 | Human | Workload |
 | --- | --- |
 | `personId`, `engagementId`, `accountId`. | `workloadId`, `servicePrincipalId`, `ownerTeam`. |
-| MFA/passkey/password method. | Certificate, token exchange, client credential, federated assertion. |
-| Device/user sign-in context. | Host/node/namespace/runner context khi có. |
-| Joiner/Mover/Leaver status. | Deploy/rotate/decommission state, owner transfer. |
-| Human session and user authorization. | Service token lifetime, scope, API authorization. |
+| MFA/passkey/password methods. | Certificates, token exchanges, client credentials, federated assertions. |
+| Device/user sign-in context. | Host/node/namespace/runner context where available. |
+| Joiner/Mover/Leaver status. | Deploy/rotate/decommission states, owner transfers. |
+| Human sessions and user authorization. | Service token lifetimes, scopes, API authorization. |
 
-### 16.2. Không gọi machine token issuance là “nhân viên login”
+### 16.2. Do not label machine token issuance as "employee login"
 
-Một workload có thể tạo hàng nghìn token trong ca. Đếm chúng vào KPI login người dùng gây nhiễu. Cần phân tích **principalType=WORKLOAD**, workload owner, expected cadence, issuer, audience, scope và trust domain riêng.
+A workload can mint thousands of tokens per shift. Counting them in human login KPIs creates noise. Analyze `principalType=WORKLOAD`, workload owners, expected cadence, issuers, audiences, scopes, and trust domains separately.
 
-### 16.3. Credential và vòng đời owner
+### 16.3. Credentials and owner lifecycles
 
-Khi một kỹ sư Leaver, job có thể vẫn cần hoạt động hợp lệ. **Không giữ account người nghỉ để job chạy tiếp**; chuyển sang workload identity có ownerTeam, secret rotation và least privilege. Authentication logs giúp phát hiện **PAT/service token còn dùng từ tài khoản cá nhân đã Leaver**.
+When an engineer departs (Leaver), a job may still need to run legitimately. **Do not keep the departing person's account alive so the job continues**; migrate to a workload identity with an `ownerTeam`, secret rotation, and least privilege. Authentication logs help detect **PAT/service tokens still used from departed personal accounts**.
 
-### 16.4. Phát hiện bất thường workload
+### 16.4. Detecting workload anomalies
 
-Những tín hiệu gợi ý:
+Indicative signals:
 
-- Service principal lần đầu truy cập tenant/resource nhạy cảm ngoài baseline.
-- Client certificate cũ vẫn được chấp nhận sau revoke.
-- Token audience/scope mới không thuộc deployment được duyệt.
-- Workload chạy từ môi trường/runner lạ hoặc host bị đánh giá high-risk.
-- Một service account có owner đã rời tổ chức mà không chuyển trách nhiệm.
+- Service principal accesses a sensitive tenant/resource outside baseline for the first time.
+- Old client certificate is still accepted after revocation.
+- New token audience/scope outside approved deployments.
+- Workload runs from an unfamiliar environment/runner or high-risk host.
+- A service account whose owner left the organization without transferring custody.
 
-**Không tự coi một thay đổi workload là tấn công** nếu đó là rollout/scale hợp lệ. Tương quan change/deployment context và owner trước khi kết luận.
+**Do not automatically treat a workload change as an attack** if it reflects a valid rollout/scale event. Correlate change/deployment context and owners before concluding.
 
-## 17. Device trust và network context trong log
+## 17. Device trust and network context in logs
 
-Authentication log có thể mang **deviceId, MDM compliance, EDR risk, certificateRef, IP, user-agent, VPN/ZTNA context**. Những trường này hữu ích nhưng không tương đương.
+Authentication logs may carry `deviceId`, MDM compliance, EDR risk, `certificateRef`, IP, user-agent, and VPN/ZTNA context. These signals are helpful yet non-equivalent.
 
-| Tín hiệu | Có thể giúp | Không nên suy |
+| Signal | Can help with | Do not infer |
 | --- | --- | --- |
-| **Source IP/ASN** | Phân tích nguồn mạng, thay đổi vị trí tương đối. | IP là ID thiết bị hoặc vị trí chính xác của con người. |
-| **User-Agent** | Nhận biết client loại nào, thay đổi bất thường. | User-agent không thể giả. |
-| **Device ID** | Liên kết bản ghi thiết bị nếu nguồn đáng tin. | Client tự khai ID đã xác thực. |
-| **MDM compliance** | Posture theo một policy và snapshot. | Không thể có malware hoặc chưa bị mất. |
-| **EDR risk** | Tín hiệu bất thường runtime. | Không có alert = chắc chắn an toàn. |
-| **mTLS certificate** | Bằng chứng kiểm soát private key được tin. | Người dùng hiện tại được phép hành động. |
-| **Geo-IP** | Ước lượng khu vực nguồn mạng. | Vị trí thực tế, đặc biệt khi dùng VPN/proxy. |
+| **Source IP/ASN** | Analyzing network origins, relative location changes. | IP is a device ID or exact physical human location. |
+| **User-Agent** | Identifying client types, abnormal shifts. | User-agent cannot be spoofed. |
+| **Device ID** | Linking device records if source is trusted. | Client-asserted ID is authenticated. |
+| **MDM compliance** | Posture per one policy and snapshot. | Zero malware or uncompromised state. |
+| **EDR risk** | Runtime anomaly signals. | No alert = guaranteed safe. |
+| **mTLS certificate** | Proof of control over trusted private key. | Current user is authorized for action. |
+| **Geo-IP** | Approximating network source region. | Physical location, especially over VPN/proxies. |
 
-### 17.1. Phân biệt nguồn IP gốc và proxy
+### 17.1. Distinguishing original IP from proxies
 
-Nếu hệ thống sau proxy nhận `X-Forwarded-For`, cần xác định proxy nào được tin và có làm sạch header từ client không. Một attacker có thể gửi header giả nếu ứng dụng tin nó trực tiếp; log/source analytics khi đó không còn đáng tin.
+If systems behind a proxy receive `X-Forwarded-For`, define which proxies are trusted and whether client-supplied headers are stripped. An attacker can send spoofed headers if the app trusts them directly; analytics and logs then become untrustworthy.
 
-### 17.2. Risk thay đổi giữa session
+### 17.2. Risk changing mid-session
 
-Thiết bị compliant lúc login nhưng EDR báo HIGH_RISK sau 30 phút. Authentication log lúc đầu **không đổi thành false**; nó vẫn phản ánh xác thực đã xảy ra. Cần thêm **device-risk event, session risk change, authorization/resource deny/revoke**, nối bằng session/device reference.
+A device was compliant at login, yet EDR flags `HIGH_RISK` 30 minutes later. The initial authentication log **does not turn false**; it still reflects the authentication that happened. Emit additional **device-risk events, session risk changes, and authorization/resource denials/revocations**, linked via session/device references.
 
-## 18. Detection use cases: từ tín hiệu tới điều tra
+## 18. Detection use cases: from signal to investigation
 
-Authentication logs là dữ liệu nền tảng cho phát hiện rủi ro, nhưng một **detection rule** cần định nghĩa rõ:
+Authentication logs are foundational for risk detection, yet a **detection rule** must clearly define:
 
-- Tập nguồn và loại principal trong scope.
-- Điều kiện, cửa sổ thời gian và threshold có căn cứ.
-- Mẫu số/baseline hợp lệ cho nhóm người dùng hoặc workload.
-- Những tình huống gây false positives.
-- Cách tăng độ tin cậy bằng MFA, session, endpoint, JML và resource evidence.
-- Severity, owner, hành động ứng cứu và tiêu chí đóng.
+- In-scope sources and principal types.
+- Conditions, time windows, and justified thresholds.
+- Valid denominators/baselines for user or workload cohorts.
+- Scenarios causing false positives.
+- Ways to raise confidence via MFA, session, endpoint, JML, and resource evidence.
+- Severity, owner, response actions, and closure criteria.
 
 ### 18.1. Password spraying
 
-**Password spraying** thường thử một hoặc vài mật khẩu phổ biến trên nhiều account nhằm tránh ngưỡng khóa trên từng account. Dấu hiệu gợi ý:
+**Password spraying** typically tries one or a few common passwords across many accounts to evade per-account lockout thresholds. Indicative signals:
 
 ~~~text
-time window = W (ví dụ do đội Detection Engineering cấu hình)
-source cluster có nhiều INVALID_CREDENTIAL events
-distinct target accounts cao
-attempts per target thấp hoặc tăng phân tán
-optional: một số account được AUTHENTICATION_SUCCEEDED sau các lần thử
+time window = W (e.g., configured by Detection Engineering)
+source cluster has many INVALID_CREDENTIAL events
+distinct target accounts high
+attempts per target low or distributed
+optional: some accounts reach AUTHENTICATION_SUCCEEDED after attempts
 ~~~
 
-Không gắn cứng một ngưỡng chung như “10 lỗi = tấn công”. Nhiều người sau password rotation hoặc một proxy egress dùng chung có thể tạo mẫu tương tự. Tương quan **source, target diversity, device, auth methods, risk và user reports**.
+Never hardcode a universal threshold like "10 errors = attack." Many users after a password rotation or behind a shared egress proxy can generate similar patterns. Correlate **sources, target diversity, devices, auth methods, risk, and user reports**.
 
 ### 18.2. Credential stuffing
 
-Credential stuffing là việc thử **các cặp username/password** bị lộ hoặc thu thập ở nơi khác trên dịch vụ đăng nhập. Tín hiệu có thể gồm:
+Credential stuffing tests **leaked or harvested username/password pairs** against login services. Signals may include:
 
-- Nhiều request lỗi trên nhiều account, với phân bố nguồn đa dạng.
-- Tỷ lệ success nhỏ nhưng đáng chú ý trong tập attempts lớn.
-- User-agent/device fingerprint bất thường (không xem là bằng chứng đơn lẻ).
-- Tài khoản bị tấn công có hành động thay mật khẩu/factor hoặc truy cập dữ liệu lạ ngay sau đó.
+- High failure volume across many accounts from diverse source distributions.
+- Small yet notable success ratio within large attempt sets.
+- Unusual user-agent/device fingerprints (never sole proof).
+- Targeted accounts subsequently changing passwords/factors or accessing unusual data.
 
-Tách với password spraying theo **mô hình phân bố attempts, identities, nguồn và kết quả**, không chỉ dựa một trường reason.
+Distinguish from password spraying by **attempt distribution patterns across identities, sources, and outcomes**, rather than relying on one reason field.
 
-### 18.3. Brute-force một tài khoản
+### 18.3. Single-account brute force
 
-Nhiều `INVALID_CREDENTIAL` liên tiếp cho cùng account, có thể qua một hoặc nhiều IP. Cần đánh giá **account lockout, rate limit, MFA challenge, compromised password signals** và khả năng người dùng bị ảnh hưởng. Tránh phản xạ khóa rộng khiến attacker gây **denial of service** cho người dùng hợp lệ.
+Repeated `INVALID_CREDENTIAL` events for the same account from one or more IPs. Evaluate **account lockouts, rate limits, MFA challenges, compromised password signals**, and user impact. Avoid broad lockouts that allow attackers to inflict **denial of service** on legitimate users.
 
-### 18.4. MFA fatigue / unexpected approval
+### 18.4. MFA fatigue / unexpected approvals
 
-Chuỗi MFA push DENIED/EXPIRED lặp lại rồi một APPROVED, tiếp theo là login từ thiết bị lạ, có thể cần điều tra. Các yếu tố **number matching, device binding, contextual approval** khi có có thể tăng bảo đảm nhưng không thay bằng chứng người dùng xác nhận.
+Repeated `DENIED`/`EXPIRED` MFA pushes followed by an `APPROVED`, then login from an unfamiliar device, warrants investigation. **Number matching, device binding, and contextual approval**, when available, increase assurance yet do not replace user confirmation evidence.
 
-### 18.5. Impossible travel và anomalous location
+### 18.5. Impossible travel and anomalous locations
 
-Hai login cách xa về Geo-IP trong thời gian ngắn có thể tạo impossible-travel alert. Tuy nhiên, VPN, corporate proxies, mobile roaming, NAT hoặc Geo-IP sai có thể khiến cảnh báo giả. **Không sử dụng geolocation từ IP như bằng chứng chính xác về vị trí vật lý**; kết hợp device/session/network context và user verification.
+Two logins geographically distant via Geo-IP within a short span can trigger an impossible-travel alert. However, VPNs, corporate proxies, mobile roaming, NAT, or inaccurate Geo-IP can cause false alarms. **Do not use IP geolocation as exact proof of physical location**; combine device/session/network context and user verification.
 
-### 18.6. New device/new authenticator
+### 18.6. New device / new authenticator
 
-Một login từ thiết bị chưa thấy hoặc factor mới được đăng ký ngay trước hành động đặc quyền có thể là dấu hiệu rủi ro. Nhưng Joiner, đổi điện thoại hay thay laptop cũng là lý do hợp lệ. Nối với **device enrollment, factor reset approval, asset assignment và JML**.
+A login from an unseen device or newly enrolled factor just before privileged actions can signal risk. Yet Joiners, phone upgrades, or laptop replacements are valid reasons. Link with **device enrollment, factor reset approvals, asset assignments, and JML**.
 
 ### 18.7. Token/session misuse
 
-Các tín hiệu:
+Signals:
 
-- Refresh token replay/reuse bị phát hiện bởi issuer.
-- Token invalid issuer/audience hoặc session đã revoked vẫn được API chấp nhận.
-- Cùng session reference xuất hiện ở hai môi trường client bất tương thích với mô hình session binding.
-- Access token được dùng sau Leaver hoặc device LOST.
-- Privileged session ngoài JIT/absolute deadline.
+- Refresh token replay/reuse detected by issuer.
+- Invalid issuer/audience tokens or revoked sessions still accepted by APIs.
+- Same session reference appearing across two client environments incompatible with the session binding model.
+- Access tokens used after Leaver or `LOST` device.
+- Privileged sessions outside JIT/absolute deadlines.
 
-Một số tín hiệu này thuộc **token/session logs**, không thể rút ra từ login logs một mình.
+Several of these belong to **token/session logs** and cannot be derived from login logs alone.
 
 ### 18.8. Federation trust failures
 
-Nhiều sự kiện `INVALID_SIGNATURE`, `AUDIENCE_MISMATCH` hoặc `UNKNOWN_ISSUER` có thể do cấu hình rotation certificate lỗi hoặc hoạt động đáng ngờ. Cần xem **change window, metadata version, affected SP count và source distribution**; không mặc định mọi SAML/OIDC error là tấn công.
+Spikes in `INVALID_SIGNATURE`, `AUDIENCE_MISMATCH`, or `UNKNOWN_ISSUER` may stem from botched certificate rotation or suspicious activity. Inspect **change windows, metadata versions, affected SP counts, and source distributions**; never assume every SAML/OIDC error is an attack.
 
-## 19. Ví dụ correlation rule phòng thủ
+## 19. Defensive correlation rule examples
 
-### 19.1. Quy tắc minh họa Leaver authentication success
+### 19.1. Illustrative rule: Leaver authentication success
 
 ~~~text
 for each auth event e where:
@@ -775,9 +775,9 @@ for each auth event e where:
         openAlertWithEvidenceAndOwner(e, identity, risk)
 ~~~
 
-**Đây là giả mã cho SIEM/correlation pipeline**, không phải chương trình chạy trực tiếp. Trong môi trường thật, cần xử lý **event đến muộn, uncertainty trong identity correlation, timestamp skew, app-local users và ngoại lệ được phê duyệt**. Không tự gắn nhãn “lạm dụng đã thành công” khi mới có auth event mà chưa có resource evidence.
+**This is pseudocode for a SIEM/correlation pipeline**, not runnable production code. Real environments must handle **late events, identity correlation uncertainty, timestamp skew, app-local users, and approved exceptions**. Never label an event "confirmed abuse" from an auth event alone without resource evidence.
 
-### 19.2. Pseudocode phát hiện bất thường MFA
+### 19.2. Pseudocode for detecting MFA anomalies
 
 ~~~text
 for each human account over configured time window:
@@ -795,11 +795,11 @@ for each human account over configured time window:
         createAlertWithoutStoringRawOtpOrToken()
 ~~~
 
-### 19.3. Không để detection phụ thuộc một trường tự khai
+### 19.3. Never let detection rely on a self-declared field
 
-Nếu một rule dựa toàn bộ vào IP do client gửi trong header không xác thực, attacker có thể làm sai correlation. Dùng **trusted edge/network metadata** hoặc đánh dấu provenance của dữ liệu. Dù source logs đa dạng, luôn biết trường nào là **provider-observed** và trường nào **user-supplied**.
+If a rule depends entirely on a client-supplied IP in an unauthenticated header, an attacker can skew correlation. Use **trusted edge/network metadata** or mark data provenance. Regardless of source log diversity, always know which fields are **provider-observed** vs. **user-supplied**.
 
-## 20. Thu thập logs: kiến trúc pipeline
+## 20. Log collection: pipeline architecture
 
 ~~~mermaid
 flowchart TD
@@ -818,33 +818,33 @@ flowchart TD
     FIX --> SIEM
 ~~~
 
-### 20.1. Các bước
+### 20.1. Steps
 
-1. **Source onboarding:** lập danh mục IdP, MFA, SP, local auth, PAM và cloud principal được giám sát.
-2. **Authenticated transport:** dùng kênh phù hợp, phân quyền producer, chống spoof dữ liệu giữa tenants.
-3. **Validation:** schema, event ID, timestamp, source ID, outcome; không bỏ qua error events.
-4. **Redaction:** loại secrets/raw headers/PII thừa trước khi nhân bản log.
-5. **Normalization:** ánh xạ taxonomy chung mà vẫn giữ reference đến source event.
-6. **Enrichment:** nối JML/owner/device/role/app, có timestamp và sourceVersion.
-7. **Detection/correlation:** tạo findings với rule version, evidence và uncertainty.
-8. **Retention/audit:** bảo vệ integrity, access policy, thời hạn, deletion và truy cập phục vụ kiểm toán.
-9. **Incident/feedback loop:** kết quả điều tra dùng để cải tiến rule, mapping và chất lượng nguồn.
+1. **Source onboarding:** catalog monitored IdPs, MFA, SPs, local auth, PAM, and cloud principals.
+2. **Authenticated transport:** use secure channels, authorize producers, prevent cross-tenant spoofing.
+3. **Validation:** schema, event ID, timestamp, source ID, outcome; never drop error events.
+4. **Redaction:** strip secrets/raw headers/excess PII prior to replicating logs.
+5. **Normalization:** map to a shared taxonomy while preserving references to source events.
+6. **Enrichment:** join JML/owner/device/role/app data with timestamps and `sourceVersion`.
+7. **Detection/correlation:** produce findings with rule version, evidence, and uncertainty.
+8. **Retention/audit:** protect integrity, access policies, durations, deletion, and audit access.
+9. **Incident/feedback loop:** use investigation findings to refine rules, mappings, and source quality.
 
-### 20.2. Raw và normalized data không được làm mất ngữ nghĩa
+### 20.2. Raw and normalized data must preserve semantics
 
-Hai provider có thể dùng `success` với ý nghĩa khác nhau: một hệ thống báo **password verified**, hệ khác báo **full flow completed**. Normalize cả hai thành `AUTHENTICATION_SUCCEEDED` sẽ tạo false assurance. Cần lưu `eventStage`, `sourceOutcome` hoặc taxonomy đủ chi tiết, và bản gốc đã bảo vệ khi cần điều tra.
+Two providers may use `success` differently: one reports **password verified**, another **full flow completed**. Normalizing both to `AUTHENTICATION_SUCCEEDED` creates false assurance. Retain `eventStage`, `sourceOutcome`, or sufficiently granular taxonomies, plus protected originals when needed for investigation.
 
-### 20.3. Chống giả sự kiện từ producer
+### 20.3. Preventing producer event spoofing
 
-Khi ingestion API chấp nhận log từ nhiều ứng dụng, cần xác thực **log producer identity**, ràng buộc tenant/source và tránh để một service ghi event `IdP_AUTH_SUCCESS` thay cho IdP thật. Log record có chữ ký hoặc transport integrity, source-to-schema permissions và provenance giúp tăng khả năng tin cậy.
+When an ingestion API accepts logs from many apps, authenticate **log producer identity**, enforce tenant/source bindings, and prevent an app from emitting fake `IdP_AUTH_SUCCESS` events on behalf of the real IdP. Signed log records or transport integrity, source-to-schema permissions, and provenance boost trustworthiness.
 
-## 21. At-least-once delivery, deduplication và event ordering
+## 21. At-least-once delivery, deduplication, and event ordering
 
-Pipeline log thường ưu tiên **không mất sự kiện**; vì vậy một event có thể được gửi lại.
+Log pipelines typically prioritize **not dropping events**; hence events can be redelivered.
 
-### 21.1. Không đếm retry như login mới
+### 21.1. Never count retries as new logins
 
-Giả sử IdP phát `eventId=E-100`, collector nhận hai lần do retry. Nếu không deduplicate, dashboard có thể đếm **hai lần AUTH_SUCCESS**.
+Suppose the IdP emits `eventId=E-100`, and the collector receives it twice due to retries. Without deduplication, dashboards could count **two `AUTH_SUCCESS` events**.
 
 ~~~text
 deduplication key = sourceSystem + tenantId + providerEventId
@@ -852,121 +852,121 @@ if providerEventId absent:
     use a documented fallback with collision/false-dedup risk noted
 ~~~
 
-Không giả định tất cả vendor luôn có eventId duy nhất; fallback nên rõ phạm vi thời gian và không vô tình gộp hai lần đăng nhập thực.
+Never assume every vendor provides globally unique `eventId`s; fallbacks must have bounded time scopes and avoid accidentally merging two real logins.
 
-### 21.2. Event đến muộn
+### 21.2. Late-arriving events
 
-Một MFA_APPROVED có thể đến trước MFA_CHALLENGE_ISSUED do queue và độ trễ. Correlation cần có **windowing, event-time semantics, watermark/late-event policy hoặc cơ chế cập nhật finding**. Không tự đảo nghĩa outcome chỉ vì ingest order lạ.
+An `MFA_APPROVED` event may arrive before `MFA_CHALLENGE_ISSUED` due to queueing and lag. Correlation needs **windowing, event-time semantics, watermarks/late-event policies, or finding-update mechanisms**. Never invert outcome meanings because of odd ingest ordering.
 
-### 21.3. Khi nguồn tắt hoặc mất log
+### 21.3. When sources go down or lose logs
 
-Nếu IdP outage, SIEM không có login failures không có nghĩa “không ai cố đăng nhập”. Cần phát hiện:
+During an IdP outage, zero login failures in SIEM does not mean "nobody tried logging in." Detect:
 
-- Producer heartbeat/health và last event time.
-- Expected event volume so với traffic/auth activity.
-- Connector lag, API polling errors hoặc rate limits.
-- Mất trang khi phân trang, thay schema/version.
-- Gaps trong một tenant hoặc một nhóm ứng dụng.
+- Producer heartbeats/health and `lastEventTime`.
+- Expected event volume relative to traffic/auth activity.
+- Connector lag, API polling errors, or rate limits.
+- Dropped pagination pages, schema/version changes.
+- Gaps in a single tenant or application group.
 
-**Silence from source không phải bằng chứng absence of attacks**. Ghi tình trạng telemetry degraded/unknown và thông báo tới owner.
+**Silence from a source is not proof of absence of attacks.** Record telemetry as `degraded`/`unknown` and notify owners.
 
-## 22. Không ghi thông tin xác thực bí mật vào log
+## 22. Do not log secret authentication material
 
-Authentication logging phải bảo đảm **sự kiện có thể điều tra** nhưng không biến log thành nơi tập trung credentials để kẻ tấn công khai thác.
+Authentication logging must keep **events investigable** without turning logs into credential caches for attackers to harvest.
 
-### 22.1. Những dữ liệu tuyệt đối không nên đưa nguyên văn vào log thông thường
+### 22.1. Data that must never appear verbatim in regular logs
 
-- Password đúng hoặc sai, mật khẩu mới/cũ và câu trả lời bảo mật.
-- TOTP seed, OTP/SMS code, recovery code hoặc push approval secret.
-- Access token, refresh token, ID token, raw session cookie, bearer header.
-- OAuth authorization code, `client_secret`, API key/PAT, private key.
-- Full SAML assertion, OIDC token response hoặc WebAuthn private credential.
-- Raw HTTP `Authorization` hoặc headers chứa credential, kể cả khi login thất bại.
-- Recovery links, reset tokens, magic links hoặc email verification tokens.
+- Correct or incorrect passwords, old/new passwords, and security answers.
+- TOTP seeds, OTP/SMS codes, recovery codes, or push approval secrets.
+- Access tokens, refresh tokens, ID tokens, raw session cookies, bearer headers.
+- OAuth authorization codes, `client_secret`, API keys/PATs, private keys.
+- Full SAML assertions, OIDC token responses, or WebAuthn private credentials.
+- Raw HTTP `Authorization` or credential headers, even on login failures.
+- Recovery links, reset tokens, magic links, or email verification tokens.
 
-### 22.2. Log thay thế bằng dữ liệu gì?
+### 22.2. What to log instead
 
-| Không ghi | Nên ghi |
+| Do not log | Log instead |
 | --- | --- |
-| Raw access token | Token issuance/reference ID, hash có thiết kế bảo mật phù hợp hoặc `jti` an toàn, issuer/audience/expiry. |
-| Raw cookie | Session reference, lifecycle state, createdAt, revocation reason. |
+| Raw access token | Token issuance/reference ID, safely designed security hash or safe `jti`, issuer/audience/expiry. |
+| Raw cookie | Session reference, lifecycle state, `createdAt`, revocation reason. |
 | Password value | Credential verification outcome, reason category. |
-| OTP/magic-link content | Challenge/flow reference, factor type và outcome. |
-| Private key | Certificate/key metadata reference, fingerprint theo chính sách bảo mật. |
-| Full user profile | Stable subject/account reference và attributes tối thiểu được phép. |
-| Full sensitive HTTP request | Endpoint/action/response outcome và request trace ID sau redaction. |
+| OTP/magic-link content | Challenge/flow reference, factor type, and outcome. |
+| Private key | Certificate/key metadata reference, fingerprint per security policy. |
+| Full user profile | Stable subject/account reference and minimal allowed attributes. |
+| Full sensitive HTTP request | Endpoint/action/response outcome and redacted request trace ID. |
 
-**Hash không tự làm một chuỗi trở nên vô hại.** Nếu hash trực tiếp một token có entropy thấp, một địa chỉ email hoặc một secret mà nơi khác có thể quan sát, có thể gây nguy cơ tương quan/ngược tìm kiếm. Việc dùng hashing/HMAC/tokenization phải có threat model, quản lý khóa và chính sách truy cập riêng.
+**Hashing alone does not make a string harmless.** Directly hashing a low-entropy token, an email address, or an observable secret can enable correlation or reverse-lookup risks. Using hashing/HMAC/tokenization requires a threat model, key management, and separate access policies.
 
-### 22.3. Cẩn thận khi log lỗi
+### 22.3. Be careful when logging errors
 
-Một exception trong authentication middleware có thể vô tình log toàn bộ request body, headers, query string hoặc callback URL. Trước khi đưa error stack/context vào SIEM, phải:
+An exception in authentication middleware can inadvertently dump the entire request body, headers, query string, or callback URL. Before sending error stacks/contexts to SIEM:
 
-1. Chỉ định trường cần được log theo **allowlist**.
-2. Redact hoặc loại bỏ các trường có khả năng là secret.
-3. Xử lý trường lồng nhau, query parameters, exception cause và serialized objects.
-4. Kiểm mã nguồn/framework tự động log request/response khi DEBUG.
-5. Thử các trường hợp thất bại chứa secret để xác minh log không lộ.
+1. Specify loggable fields via an **allowlist**.
+2. Redact or strip potentially secret fields.
+3. Scrub nested fields, query parameters, exception causes, and serialized objects.
+4. Audit framework/code settings that auto-log requests/responses in `DEBUG`.
+5. Test failure cases containing secrets to confirm logs do not leak them.
 
-**Chỉ ẩn thông điệp hiển thị cho user là chưa đủ**; secret có thể lọt qua metrics, traces, reverse proxy hoặc audit sink.
+**Hiding messages shown to users is not enough**; secrets can still leak through metrics, traces, reverse proxies, or audit sinks.
 
-## 23. Bảo vệ thông tin cá nhân, retention và quyền xem
+## 23. Protecting personal data, retention, and viewing permissions
 
-Authentication logs có thể tiết lộ **thói quen làm việc, thiết bị, nguồn kết nối, tình trạng account, yếu tố MFA và hoạt động truy cập tài nguyên**. Đây là dữ liệu có rủi ro quyền riêng tư, ngay cả khi không chứa password.
+Authentication logs reveal **work habits, devices, network origins, account status, MFA factors, and resource access activity**. This constitutes privacy-risk data even without passwords.
 
-### 23.1. Nguyên tắc quản trị
+### 23.1. Governance principles
 
-| Nguyên tắc | Áp dụng vào Authentication logging |
+| Principle | Application to authentication logging |
 | --- | --- |
-| **Purpose limitation** | Dùng cho bảo mật, IAM audit và vận hành đã xác định; không tùy tiện dùng mục đích khác. |
-| **Data minimization** | Chỉ giữ trường cần cho phát hiện và truy vết. |
-| **Role-based access** | SOC, Identity Ops, Application Owner, Audit có phạm vi xem khác nhau. |
-| **Tenant/subject isolation** | Người dùng một tenant không xem log của tenant khác. |
-| **Encryption** | Bảo vệ transport và storage, quản lý key access. |
-| **Retention/deletion** | Thời hạn theo mục đích, risk tier, policy và nghĩa vụ áp dụng. |
-| **Access auditing** | Ghi lại việc truy vấn/export nhạy cảm và thay đổi cấu hình logging. |
-| **Integrity preservation** | Phát hiện hành vi sửa/xóa hoặc khoảng trống log. |
-| **Controlled sharing** | Dùng pseudonymization/redaction và approval khi export. |
+| **Purpose limitation** | Use strictly for defined security, IAM audit, and ops; never repurpose arbitrarily. |
+| **Data minimization** | Keep only fields needed for detection and tracing. |
+| **Role-based access** | SOC, Identity Ops, Application Owners, and Audit have distinct viewing scopes. |
+| **Tenant/subject isolation** | Users of one tenant cannot view logs of another tenant. |
+| **Encryption** | Protect transport and storage, manage key access. |
+| **Retention/deletion** | Periods per purpose, risk tier, policy, and applicable obligations. |
+| **Access auditing** | Log sensitive queries/exports and logging config changes. |
+| **Integrity preservation** | Detect tampering/deletion or log gaps. |
+| **Controlled sharing** | Use pseudonymization/redaction and approvals when exporting. |
 
-### 23.2. Không có một thời gian lưu giữ universal
+### 23.2. No single universal retention period
 
-Tùy pháp luật, tiêu chuẩn, loại hệ thống và mục đích, tổ chức có thể cần retention khác nhau. Không nên viết “mọi authentication logs phải giữ 90 ngày/1 năm/7 năm” như một quy tắc chung. Hãy xác định:
+Depending on laws, standards, system types, and purposes, organizations need differing retention periods. Never state "all authentication logs must be kept 90 days/1 year/7 years" as a universal rule. Define:
 
-- **Thời gian truy vấn nhanh (hot)** cho detection/incident.
-- **Thời gian lưu dài (cold)** nếu cần điều tra hoặc audit.
-- **Legal hold/incident preservation** theo quy trình được phép.
-- **Xóa/ẩn danh sau hết mục đích**, kể cả backups và data lake khi thuộc phạm vi.
-- **Access logs của chính hệ thống SIEM** để hạn chế lạm dụng dữ liệu.
+- **Fast query tier (hot)** for detection/incidents.
+- **Longer storage tier (cold)** if needed for investigations or audits.
+- **Legal hold/incident preservation** per authorized process.
+- **Deletion/anonymization after purpose expires**, including backups and data lakes where in scope.
+- **Access logs of the SIEM itself** to curb data misuse.
 
-### 23.3. Geolocation và device fingerprint
+### 23.3. Geolocation and device fingerprints
 
-Không cần lưu vị trí GPS chính xác của mọi nhân viên chỉ để phát hiện anomalous login. Geo-IP có thể đủ với độ chính xác hạn chế và cần ghi uncertainty. Device fingerprinting có thể mang rủi ro privacy; chỉ dùng tín hiệu có mục đích, hợp pháp và được bảo vệ theo policy.
+Precise GPS locations of all employees are unnecessary just to detect anomalous logins. Coarse Geo-IP may suffice with recorded uncertainty. Device fingerprinting carries privacy risks; use only purposeful, lawful signals governed by policy.
 
-### 23.4. Phân tầng truy cập báo cáo
+### 23.4. Tiered report access
 
-- **Executive dashboard:** tỷ lệ, xu hướng, rủi ro tổng hợp, không hiển thị PII chi tiết.
-- **Application owner:** sự kiện liên quan app và chủ thể do họ quản lý.
-- **Identity/SOC:** có thể drill down theo nhiệm vụ điều tra và quyền được cấp.
-- **Internal audit:** đọc bằng chứng cần thiết, không có quyền tự sửa raw logs.
-- **Data subject/service owner requests:** xử lý qua quy trình riêng, không cung cấp log ngoài quyền được phép.
+- **Executive dashboards:** rates, trends, aggregate risks, no detailed PII.
+- **Application owners:** events for apps and subjects they manage.
+- **Identity/SOC:** drill-down per investigative duties and granted permissions.
+- **Internal audit:** read necessary evidence without rights to alter raw logs.
+- **Data subject/service owner requests:** handled through dedicated workflows without exposing out-of-scope logs.
 
-## 24. Integrity, tamper detection và chain of custody
+## 24. Integrity, tamper detection, and chain of custody
 
-Authentication log có giá trị kiểm toán nếu tổ chức có thể chứng minh **event đến từ đâu, không bị sửa trái phép và việc trích xuất/di chuyển có kiểm soát**.
+Authentication logs hold audit value when an organization can prove **where events came from, that they were not altered unauthorizedly, and that extraction/movement was controlled**.
 
-### 24.1. Các biện pháp thường dùng
+### 24.1. Commonly used measures
 
-- **Write-once/append-only controls** hoặc storage có khóa sửa/xóa phù hợp khi cần.
-- **Producer authentication** và transport integrity.
-- **Separation of duties:** admin ứng dụng không được tự xóa log điều tra của mình.
-- **Restricted administrative actions** với audit độc lập cho SIEM/storage.
-- **Cryptographic integrity**: hashing/chain/signature khi threat model yêu cầu.
-- **Time synchronization** và source/ingest timestamps.
-- **Access history** cho search, export, retention override và deletion.
-- **Backups/replication** được bảo vệ và kiểm thử khôi phục.
-- **Gap detection** khi collector hoặc nguồn ngừng phát log.
+- **Write-once/append-only controls** or modification/deletion locks where needed.
+- **Producer authentication** and transport integrity.
+- **Separation of duties:** application admins cannot delete logs investigating themselves.
+- **Restricted administrative actions** with independent SIEM/storage auditing.
+- **Cryptographic integrity**: hashing/chaining/signing when required by the threat model.
+- **Time synchronization** and source/ingest timestamps.
+- **Access history** for search, export, retention overrides, and deletion.
+- **Backups/replication** protected and restore-tested.
+- **Gap detection** when collectors or sources stop emitting logs.
 
-### 24.2. Hash chain minh họa
+### 24.2. Illustrative hash chain
 
 ~~~text
 eventHash[i] = HASH(
@@ -976,46 +976,46 @@ eventHash[i] = HASH(
 )
 ~~~
 
-Một hash chain có thể giúp **phát hiện sửa, xóa hoặc thay thứ tự bản ghi trong chuỗi đã neo tin cậy**, nhưng không tự chứng minh:
+A hash chain helps **detect modifications, deletions, or reordering within a trusted-anchored chain**, yet does not by itself prove:
 
-- Event gốc do hệ thống nói thật.
-- Không có event nào bị bỏ qua trước khi đưa vào chain.
-- Timestamp của nguồn chính xác.
-- Kẻ kiểm soát cả storage lẫn trust anchor không thể tạo chain mới.
+- The source system told the truth in the original event.
+- No events were dropped prior to entering the chain.
+- Source timestamps are accurate.
+- An adversary controlling both storage and trust anchors could not rebuild a new chain.
 
-Để bảo đảm mạnh hơn, cần **trusted anchoring, chữ ký/key management, independent copies, kiểm chứng completeness và governance**, tùy yêu cầu.
+Stronger assurance requires **trusted anchoring, signatures/key management, independent copies, completeness verification, and governance**, as warranted.
 
-### 24.3. Chain of custody trong điều tra
+### 24.3. Chain of custody during investigation
 
-Khi log trở thành bằng chứng sự cố, ghi:
+When logs become incident evidence, record:
 
-1. Nguồn, người/tác vụ thu thập, thời gian và truy vấn.
-2. Phạm vi dữ liệu, filter và time window.
-3. Kiểm tra integrity/digest tại thời điểm xuất nếu áp dụng.
-4. Kho lưu trữ, quyền truy cập và những lần chuyển giao.
-5. Sự kiện bổ sung/chỉnh sửa cách diễn giải (không xóa bản gốc).
+1. Source, collecting person/process, time, and query.
+2. Data scope, filters, and time window.
+3. Integrity/digest checks at export time if applicable.
+4. Storage location, access rights, and all handoffs.
+5. Supplemental notes/updated interpretations (never deleting originals).
 
-**Hồ sơ điều tra có thể thay đổi kết luận khi có bằng chứng mới**, nhưng không nên âm thầm thay đổi authentication event gốc để khớp giả thuyết.
+**Investigation files may revise conclusions when new evidence arrives**, but original authentication events should never be silently altered to fit a hypothesis.
 
-## 25. Tính đầy đủ của dữ liệu: inventory nguồn và coverage
+## 25. Data completeness: source inventory and coverage
 
-Không thể tuyên bố “không có đăng nhập trái phép” nếu nhiều ứng dụng không gửi logs hoặc chỉ gửi event thành công.
+One cannot claim "no unauthorized logins occurred" if many apps do not emit logs or emit only successes.
 
-### 25.1. Kiểm coverage đa chiều
+### 25.1. Multi-dimensional coverage checks
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| **Applications** | Mọi ứng dụng thuộc scope có đăng nhập local/SSO được giám sát không? |
-| **Identity providers** | Có nhiều IdP, external federation hoặc tenant chưa tích hợp không? |
-| **Principal types** | Human, privileged, guest và workload có được tách không? |
-| **Event outcomes** | Success, failure, challenge, timeout, provider error và token events có đủ không? |
-| **Device/network** | Có những nguồn không cung cấp device context hoặc IP đáng tin không? |
-| **Time coverage** | Event collector có hoạt động 24/7 và phát hiện log gaps không? |
-| **Authentication paths** | Break-glass, local admin, SSH/RDP/VPN/legacy có bị bỏ sót không? |
-| **Lifecycle identity mapping** | Bao nhiêu event ghép được Person/Engagement hoặc owner workload? |
-| **Retention** | Dữ liệu còn truy vấn được trong khoảng điều tra cần thiết không? |
+| **Applications** | Are all in-scope apps monitored for both local and SSO logins? |
+| **Identity providers** | Are multiple IdPs, external federations, or tenants unintegrated? |
+| **Principal types** | Are human, privileged, guest, and workload events separated? |
+| **Event outcomes** | Are successes, failures, challenges, timeouts, provider errors, and tokens complete? |
+| **Device/network** | Which sources lack device context or trusted IPs? |
+| **Time coverage** | Do collectors run 24/7 and detect log gaps? |
+| **Authentication paths** | Are break-glass, local admin, SSH/RDP/VPN/legacy missed? |
+| **Lifecycle identity mapping** | How many events join cleanly to Person/Engagement or workload owner? |
+| **Retention** | Is data queryable across the required investigation window? |
 
-### 25.2. “Không có event” có nhiều nghĩa
+### 25.2. "No events" has multiple meanings
 
 ~~~text
 NO_EVENTS_DUE_TO_NO_AUTH_ACTIVITY
@@ -1026,12 +1026,12 @@ NO_EVENTS_DUE_TO_RETENTION_EXPIRED
 UNKNOWN
 ~~~
 
-Chỉ trường hợp đầu tiên có thể liên quan **không phát sinh hoạt động**; những trường hợp khác là **data quality/telemetry risk**, không phải bằng chứng an toàn.
+Only the first indicates **zero activity**; all others represent **data quality/telemetry risks**, never proof of security.
 
-### 25.3. Source inventory gợi ý
+### 25.3. Suggested source inventory
 
 ~~~yaml
-# Metadata minh họa, không phải cấu hình SIEM sản phẩm cụ thể.
+# Illustrative metadata, not a specific SIEM product config.
 sourceId: corporate-idp-tenant-a
 systemOwner: identity-operations
 principalTypes: [HUMAN, SERVICE]
@@ -1048,75 +1048,75 @@ lastDataQualityReview: "2026-12-01"
 evidenceHandlingPolicy: identity-audit-v3
 ~~~
 
-Nếu một nguồn **không hỗ trợ MFA logs**, không tự thêm `MFA_VERIFIED` vào danh sách chỉ để dashboard đầy đủ. Ghi capability gap và biện pháp thay thế đã được đánh giá.
+If a source **does not support MFA logs**, do not add `MFA_VERIFIED` to its list just to make a dashboard look complete. Document the capability gap and evaluated compensating measures.
 
-## 26. Error handling và observability của chính pipeline logs
+## 26. Error handling and observability of the log pipeline itself
 
-### 26.1. Các lỗi cần cảnh báo
+### 26.1. Errors to alert on
 
-| Tình huống | Tác động | Phản ứng |
+| Situation | Impact | Response |
 | --- | --- | --- |
-| **IdP API rate limit** | Log đến muộn hoặc bị bỏ trang. | Backoff, cursor/checkpoint, gap detection. |
-| **Collector mất credential** | Không còn lấy dữ liệu. | Owner alert, service credential rotation, health check. |
-| **Schema thay đổi** | Event parser drop trường outcome. | Schema version monitoring và quarantine invalid records. |
-| **Clock lệch** | Sai thứ tự JML/attack timeline. | Time skew alert, nguồn giờ tin cậy. |
-| **Duplicate delivery** | Đếm phình login failures/successes. | Deduplication key có provenance. |
-| **Partial outage** | Một tenant không còn logs. | Tenant-level heartbeat/volume detection. |
-| **Sensitive field leakage** | Token/PII nằm trong log. | Containment, access limitation, deletion/rotation theo incident process. |
-| **Search index lỗi** | SIEM truy vấn thiếu nhưng raw store còn. | Phân biệt ingest success và query availability. |
-| **Retention job sai** | Log bị xóa trước policy. | Audit retention controls, restore khi được phép. |
-| **Alert engine lỗi** | Có log nhưng không tạo cảnh báo. | Synthetic detections, test rule execution. |
+| **IdP API rate limit** | Delayed logs or dropped pages. | Backoff, cursor/checkpoint, gap detection. |
+| **Collector credential expired** | Data collection stops. | Owner alert, service credential rotation, health check. |
+| **Schema change** | Parser drops outcome fields. | Schema version monitoring and quarantine invalid records. |
+| **Clock skew** | Corrupted JML/attack timelines. | Time skew alert, trusted time sources. |
+| **Duplicate delivery** | Inflated login failure/success counts. | Provenance-aware deduplication keys. |
+| **Partial outage** | One tenant loses logs. | Tenant-level heartbeat/volume detection. |
+| **Sensitive field leakage** | Tokens/PII appear in logs. | Containment, access restriction, deletion/rotation per incident process. |
+| **Search index failure** | SIEM queries miss records while raw store holds them. | Separate ingest success from query availability. |
+| **Faulty retention job** | Logs deleted prematurely. | Audit retention controls, restore if authorized. |
+| **Alert engine failure** | Logs arrive without firing alerts. | Synthetic detections, rule execution tests. |
 
-### 26.2. Không để logging làm sập authentication flow
+### 26.2. Do not let logging crash authentication flows
 
-Việc ghi log đồng bộ có thể tăng latency hoặc ảnh hưởng availability. Tuy nhiên, với tác vụ đặc biệt nhạy cảm, **không có khả năng audit bắt buộc** có thể là lý do policy chọn deny hoặc queue an toàn. Cần kiến trúc theo **risk tier**, không một lựa chọn fail-open/fail-closed áp cứng toàn bộ.
+Synchronous logging can raise latency or hurt availability. However, for ultra-sensitive operations, **inability to record mandatory audits** may be a policy reason to deny or safely queue. Architect by **risk tier**, avoiding a blanket fail-open or fail-closed choice everywhere.
 
-Điều quan trọng là **không tự động bỏ qua yêu cầu audit của hành động đặc quyền vì hệ thống log đang lỗi**, và không tuyên bố event đã được lưu chỉ vì code gọi hàm gửi log.
+Crucially, **never automatically waive audit requirements for privileged actions because the logging system is down**, and never declare an event saved merely because code invoked a log-send call.
 
-### 26.3. Pipeline monitoring riêng
+### 26.3. Dedicated pipeline monitoring
 
-Nên đo:
+Measure:
 
 - Producer/source availability.
-- Transport/ingest delay theo percentile.
-- Parse/normalization failure rate.
-- Event loss/gap rate dựa nguồn có thể đối soát.
-- Duplication rate và false deduplication risk.
+- Transport/ingest latency percentiles.
+- Parse/normalization failure rates.
+- Event loss/gap rates against reconcilable sources.
+- Duplication rates and false deduplication risks.
 - Schema contract test status.
 - Sensitive field detection incidents.
 - Query/index freshness.
-- Retention compliance và access audit.
+- Retention compliance and access audits.
 
-## 27. Threat model: kẻ tấn công khai thác hoặc né Authentication logging
+## 27. Threat model: attackers exploiting or evading authentication logging
 
-| Mối đe dọa | Cách thể hiện | Kiểm soát nên xem xét |
+| Threat | Manifestation | Controls to consider |
 | --- | --- | --- |
-| **Log tampering/deletion** | Kẻ có admin quyền xóa dấu đăng nhập. | Restricted writes, integrity, independent storage, SoD. |
-| **Producer spoofing** | App tự gửi AUTH_SUCCESS giả của IdP. | Authenticated log source, source ID binding. |
-| **Missing local path** | Tấn công qua local admin không hiện trong IdP. | Auth-path inventory, app-local logs. |
-| **Credential leakage through logs** | Raw token/password bị in trong error trace. | Allowlist logging, redaction, sensitive-field tests. |
-| **PII exfiltration from SIEM** | Lạm dụng quyền search/export theo nhân viên. | Least privilege, audit access, masking, retention. |
-| **Event flooding** | Gửi lượng lớn log rác làm che alert. | Rate control, prioritization, protected pipeline, sampling policy. |
-| **Clock/event ordering manipulation** | Kết luận sai thứ tự hoạt động. | Trusted time, provenance, correlation theo causal IDs. |
-| **Tenant crossover** | Log bị gắn sai tenant/người. | Namespace validation và identity source version. |
-| **False device context** | Client giả user-agent/IP/header. | Trusted edge data, device proof. |
-| **Attacker controls account+MFA** | Login success nhìn “bình thường”. | Risk/behavior/resource telemetry và incident response. |
-| **Retention abuse** | Xóa evidence trước khi audit. | Policy-governed deletion và legal-hold workflow. |
-| **Telemetry blind spot** | Outage tạo khoảng trống event. | Source heartbeat, backups và exception. |
+| **Log tampering/deletion** | Compromised admin deletes login traces. | Restricted writes, integrity, independent storage, SoD. |
+| **Producer spoofing** | App emits fake IdP `AUTH_SUCCESS`. | Authenticated log sources, source ID binding. |
+| **Missing local path** | Attack uses local admin unseen by IdP. | Auth-path inventory, app-local logs. |
+| **Credential leakage via logs** | Raw tokens/passwords printed in error traces. | Allowlist logging, redaction, sensitive-field tests. |
+| **PII exfiltration from SIEM** | Abuse of search/export privileges on staff. | Least privilege, access audits, masking, retention. |
+| **Event flooding** | Massive junk logs drown real alerts. | Rate controls, prioritization, protected pipelines, sampling policies. |
+| **Clock/ordering manipulation** | Misleading activity sequence. | Trusted time, provenance, causal ID correlation. |
+| **Tenant crossover** | Logs tagged to wrong tenant/person. | Namespace validation and identity source versioning. |
+| **False device context** | Client spoofs user-agent/IP/headers. | Trusted edge data, device proofs. |
+| **Attacker controls account+MFA** | Login success looks "normal." | Risk/behavior/resource telemetry and incident response. |
+| **Retention abuse** | Deleting evidence before audits. | Policy-governed deletion and legal-hold workflows. |
+| **Telemetry blind spots** | Outage creates event gaps. | Source heartbeats, backups, and exceptions. |
 
-**Mục tiêu không phải log càng nhiều càng tốt**, mà log **đúng, đủ, đáng tin, truy vết được và giới hạn rủi ro dữ liệu**.
+**The goal is not logging as much as possible**, but logging **accurately, sufficiently, reliably, traceably, and with bounded data risk**.
 
-## 28. Runbook điều tra authentication bất thường
+## 28. Runbook for investigating anomalous authentication
 
-### Bước 1 – Xác định finding và phạm vi
+### Step 1 – Identify finding and scope
 
-Lấy **detectionId/ruleVersion, event IDs, tenant/issuer, time window, affected accounts, principalType và severity**. Kiểm liệu source vẫn hoạt động và dữ liệu có hoàn chỉnh không.
+Collect `detectionId`/`ruleVersion`, event IDs, tenant/issuer, time window, affected accounts, `principalType`, and severity. Verify whether the source is healthy and data is complete.
 
-### Bước 2 – Xác minh identity mapping
+### Step 2 – Verify identity mapping
 
-Đối chiếu **accountId → issuer/subject → Person/Engagement hoặc workload/ownerTeam** từ nguồn có thẩm quyền. Nếu mapping mơ hồ, ghi **UNRESOLVED**; không tự kết luận một cá nhân cụ thể đã thực hiện hành động.
+Map `accountId → issuer/subject → Person/Engagement` or `workload/ownerTeam` from authoritative sources. If ambiguous, mark `UNRESOLVED`; never attribute actions to a specific individual without proof.
 
-### Bước 3 – Dựng timeline
+### Step 3 – Build the timeline
 
 ~~~text
 HRIS/IGA lifecycle event
@@ -1127,151 +1127,151 @@ HRIS/IGA lifecycle event
   -> response/revocation and verification
 ~~~
 
-Dùng **eventTime, effectiveAt, observedAt, ingestedAt**, timezone và correlation references để phân biệt chuyện xảy ra với chuyện được phát hiện.
+Use `eventTime`, `effectiveAt`, `observedAt`, `ingestedAt`, timezones, and correlation references to distinguish when events happened vs. when they were detected.
 
-### Bước 4 – Phân loại nguyên nhân
+### Step 4 – Classify root cause
 
-Xem khả năng:
+Consider possibilities:
 
-- Người dùng nhầm mật khẩu hoặc mất MFA device.
-- Conditional Access/MDM/EDR policy thay đổi.
+- User mistyped password or lost MFA device.
+- Conditional Access/MDM/EDR policy change.
 - IdP/provider/network outage.
-- Legacy client dùng credential cũ.
+- Legacy client using cached old credentials.
 - Password spraying/credential stuffing.
-- Session/token reuse hoặc account takeover.
-- Leaver/expired contractor còn đường local.
-- Workload credential hoặc automation sai chủ thể.
+- Session/token reuse or account takeover.
+- Leaver/expired contractor still holding local path.
+- Workload credential or misattributed automation.
 
-### Bước 5 – Ưu tiên theo quyền thực tế
+### Step 5 – Prioritize by actual permissions
 
-Một auth success vào app có dữ liệu nhạy cảm cần ưu tiên cao hơn nhiều login failures bị chặn, nếu ngữ cảnh rủi ro tương đương. Kiểm **PAM activation, role/permission, export/download, factor reset, device risk, token/session ongoing**.
+An auth success into an app holding sensitive data takes higher priority than many blocked login failures, given comparable risk context. Inspect **PAM activations, roles/permissions, exports/downloads, factor resets, device risk, and ongoing tokens/sessions**.
 
-### Bước 6 – Giảm thiểu có thẩm quyền
+### Step 6 – Authorized mitigation
 
-Theo quy trình Security/IAM có thể:
+Per Security/IAM procedures:
 
-- Thu hồi session/token family và khóa credential nghi bị lộ.
-- Yêu cầu factor reset/re-enrollment có xác minh.
-- Hạn chế Conditional Access hoặc device risk.
-- Tạm chặn app-local/privileged access và kiểm direct grants.
-- Chuyển incident response khi có dấu hiệu xâm nhập.
+- Revoke session/token families and lock suspected compromised credentials.
+- Require verified factor reset/re-enrollment.
+- Tighten Conditional Access or device risk controls.
+- Temporarily block app-local/privileged access and inspect direct grants.
+- Escalate to incident response upon signs of compromise.
 
-Không tự thay đổi role, tắt MFA hoặc khóa hàng loạt người dùng chỉ dựa một alert chưa được xác minh.
+Never unilaterally alter roles, disable MFA, or bulk-lock users from a single unverified alert.
 
-### Bước 7 – Kiểm chứng khắc phục
+### Step 7 – Verify remediation
 
-Đối soát **IdP, SP, PAM, API gateway/resource**, bảo đảm đường trái policy bị từ chối. `ACCOUNT_DISABLED` hoặc `SCIM_PATCH_204` không tự chứng minh session cũ đã hết quyền.
+Reconcile **IdP, SP, PAM, and API gateway/resources**, ensuring policy-violating paths are denied. `ACCOUNT_DISABLED` or `SCIM_PATCH_204` does not prove old sessions lost access.
 
-### Bước 8 – Đóng và học từ sự cố
+### Step 8 – Close and learn from the incident
 
-Ghi root cause, affected scope, evidence gaps, điều chỉnh detection rule, owner và deadline khắc phục. Nếu kết luận false positive, lưu bối cảnh chính đáng để cải tiến rule mà không bỏ luôn kiểm soát.
+Document root cause, affected scope, evidence gaps, detection rule tuning, owners, and remediation deadlines. If false positive, preserve legitimate context to refine rules without removing controls.
 
-## 29. Thiết kế báo cáo Authentication logging
+## 29. Designing authentication logging reports
 
-Nên có hai lớp báo cáo:
+Two reporting tiers are recommended:
 
 ### 29.1. Executive summary
 
-Tập trung:
+Focus on:
 
-- Scope các IdP/apps/tenants và principal types được quan sát.
-- Xu hướng success/denied/error theo thời gian có denominator.
+- Scope of observed IdPs/apps/tenants and principal types.
+- Success/denied/error trends over time with denominators.
 - Critical findings: privileged, Leaver, emergency, token replay.
-- Telemetry gaps, ownerless accounts, local auth paths không kiểm soát.
-- Trạng thái incident/remediation và rủi ro chưa được xác minh.
+- Telemetry gaps, ownerless accounts, unmanaged local auth paths.
+- Incident/remediation status and unverified risks.
 
 ### 29.2. Operational detail
 
-Lọc/tương quan theo:
+Filter/correlate by:
 
-| Bộ lọc | Mục đích |
+| Filter | Purpose |
 | --- | --- |
-| **Time range/asOf** | Dựng timeline nhất quán. |
-| **Tenant/issuer/source** | Tránh nhầm namespace. |
-| **Principal type** | Tách human/workload/guest/privileged. |
-| **Event type/outcome/reason** | Chẩn đoán đúng giai đoạn thất bại. |
-| **Client/application** | Xác định nơi đăng nhập và SP. |
-| **Auth method/factor** | Đánh giá assurance/MFA và policy. |
-| **Account/Person/Engagement** | Liên kết JML. |
-| **Device/session/token reference** | Truy vết session và risk. |
-| **Risk/detection IDs** | Điều tra findings và kết quả ứng cứu. |
-| **Source freshness/coverage** | Không hiểu log thiếu là không có hoạt động. |
+| **Time range/asOf** | Build consistent timelines. |
+| **Tenant/issuer/source** | Avoid namespace mix-ups. |
+| **Principal type** | Separate human/workload/guest/privileged. |
+| **Event type/outcome/reason** | Diagnose exact failure stage. |
+| **Client/application** | Identify sign-in target and SP. |
+| **Auth method/factor** | Assess assurance/MFA and policy. |
+| **Account/Person/Engagement** | Link JML. |
+| **Device/session/token reference** | Trace sessions and risk. |
+| **Risk/detection IDs** | Investigate findings and response outcomes. |
+| **Source freshness/coverage** | Avoid mistaking missing logs for zero activity. |
 
-### 29.3. Một báo cáo không được làm lộ bí mật
+### 29.3. Reports must not leak secrets
 
-Bảng xuất CSV/XLSX cần bảo vệ dữ liệu nhạy cảm và **formula injection** từ các trường có thể do client kiểm soát, ví dụ user-agent, username hoặc error text chứa chuỗi bắt đầu bằng `=`, `+`, `-`, `@`. Dùng export có kiểm kiểu dữ liệu/escaping phù hợp, thay vì để spreadsheet tự thực thi công thức từ log.
+CSV/XLSX exports must protect sensitive data and prevent **formula injection** from client-controlled fields like user-agents, usernames, or error text starting with `=`, `+`, `-`, or `@`. Use type-safe exports and proper escaping instead of letting spreadsheets execute log strings as formulas.
 
-Không đính kèm raw JWT, session cookie, MFA OTP hoặc full SAML assertions để người đọc “đối chiếu nhanh”.
+Never attach raw JWTs, session cookies, MFA OTPs, or full SAML assertions for readers to "cross-check quickly."
 
-## 30. Case study 1 – Password spraying bị che bởi IP dùng chung
+## 30. Case study 1 – Password spraying masked by a shared IP
 
-**Bối cảnh giả định:** một tổ chức phát hiện hàng trăm lần xác thực mật khẩu thất bại trong 15 phút. Tất cả request có vẻ xuất phát từ cùng một IP egress của VPN công ty, trong khi người dùng vừa phải thay mật khẩu sau một đợt rotation.
+**Hypothetical context:** an organization sees hundreds of failed password authentications within 15 minutes. All requests appear to come from the same corporate VPN egress IP right after users had to change passwords during a rotation wave.
 
-### 30.1. Bằng chứng ban đầu
+### 30.1. Initial evidence
 
-| Quan sát | Có thể cho thấy | Chưa chứng minh |
+| Observation | May indicate | Does not yet prove |
 | --- | --- | --- |
-| Nhiều `INVALID_CREDENTIAL`. | Hệ thống đang nhận nhiều thử mật khẩu không đúng. | Tất cả do attacker thực hiện. |
-| Nhiều account đích. | Dạng phân tán có thể phù hợp spraying. | Chắc chắn cùng một tác nhân. |
-| Một IP egress. | Nhiều request đi qua một điểm mạng. | Một thiết bị duy nhất. |
-| Vừa có password rotation. | Có thể gây credential cũ trong ứng dụng/automation. | Mọi failure đều là lỗi vận hành. |
-| Một account cuối cùng thành công. | Có một authentication success cần phân tích. | Thành công đó thuộc cùng nguồn thử hoặc user bị chiếm. |
+| Many `INVALID_CREDENTIAL`. | System receiving many wrong password attempts. | All came from an attacker. |
+| Many target accounts. | Distributed pattern consistent with spraying. | Definitely one actor. |
+| Single egress IP. | Multiple requests traversed one network chokepoint. | A single device. |
+| Recent password rotation. | May cause stale credentials in apps/automation. | All failures are operational errors. |
+| One account eventually succeeds. | An authentication success requiring analysis. | That success came from the spraying source or is compromised. |
 
-### 30.2. Quy trình điều tra
+### 30.2. Investigation workflow
 
-1. Tách events theo **principalType, clientId, authMethod, outcome, account cohort**.
-2. Kiểm nguồn IP từ gateway **trusted proxy metadata**, không tin user-supplied headers.
-3. Đối chiếu thiết bị/agent, application và request rates; xem có legacy clients dùng credential cũ.
-4. Nối final `AUTHENTICATION_SUCCEEDED` với flow, MFA, device/session và resource actions.
-5. Kiểm account lockout, user reports và telemetry nguồn khác.
-6. Nếu còn nghi vấn, giảm thiểu theo incident process; tránh khóa toàn doanh nghiệp bằng một rule thiếu ngữ cảnh.
+1. Segment events by **principalType, clientId, authMethod, outcome, and account cohort**.
+2. Inspect source IPs via **trusted proxy metadata**, ignoring user-supplied headers.
+3. Cross-check devices/agents, applications, and request rates for legacy clients holding stale passwords.
+4. Join final `AUTHENTICATION_SUCCEEDED` to flow, MFA, device/session, and resource actions.
+5. Check account lockouts, user reports, and telemetry from other sources.
+6. If suspicion persists, mitigate per incident process; avoid enterprise-wide lockouts based on contextless rules.
 
-### 30.3. Kết luận minh họa
+### 30.3. Illustrative conclusion
 
-Giả sử phần lớn failures đến từ các desktop clients chưa cập nhật mật khẩu, nhưng vẫn có một nhóm attempts từ nguồn Internet chưa xác định đi vào cùng cổng reverse proxy. **Không gộp hai nhóm thành một nguyên nhân duy nhất**. Báo cáo nên phân loại **operational login failures** và **suspected spraying** với từng tập bằng chứng, confidence và owner riêng.
+Suppose most failures came from desktop clients not yet updated with the new password, while a distinct cluster of attempts came from an unknown Internet origin entering the same reverse proxy. **Do not merge both groups into one root cause.** Reports should classify **operational login failures** and **suspected spraying** with separate evidence, confidence, and owners.
 
-### 30.4. Bài học
+### 30.4. Lesson
 
-Detection dựa vào `failedCount` và một IP đơn lẻ dễ tạo false positives/false negatives. **Độ đa dạng account, nguồn đáng tin, flow outcomes và bối cảnh thay đổi hệ thống** giúp giải thích đúng.
+Detection relying on `failedCount` and a single IP creates false positives and false negatives. **Account diversity, trusted origins, flow outcomes, and system change context** provide accurate explanations.
 
-## 31. Case study 2 – IdP success nhưng người Leaver còn phiên SaaS
+## 31. Case study 2 – IdP success while Leaver retains a SaaS session
 
-**Bối cảnh giả định:** nhân viên Mai kết thúc hợp đồng lúc 11:00. IdP đã chặn sign-in mới, SCIM User `active=false` ở SaaS nhưng phiên ứng dụng tạo từ 09:00 vẫn dùng được tới 12:00.
+**Hypothetical context:** employee Mai ends her contract at 11:00. IdP blocks new sign-ins and SCIM sets User `active=false` in SaaS, yet an app session created at 09:00 remains usable until 12:00.
 
-### 31.1. Dòng thời gian
+### 31.1. Timeline
 
-| Mốc giả định | Sự kiện | Cần hiểu gì? |
+| Hypothetical time | Event | What to understand |
 | --- | --- | --- |
-| **09:00** | IdP `AUTHENTICATION_SUCCEEDED`. | Mai đăng nhập khi engagement còn ACTIVE. |
-| **09:01** | SaaS `SESSION_CREATED`. | Có local session ở SaaS. |
-| **11:00** | HRIS Leaver effectiveAt. | Tư cách truy cập đã thay đổi. |
-| **11:02** | IdP `ACCOUNT_DISABLED`. | Chặn đăng nhập mới qua IdP. |
-| **11:03** | SCIM PATCH success. | Provider nhận cập nhật; không tự chứng minh session bị hủy. |
-| **11:10** | SaaS API `RESOURCE_ACCESS_ALLOWED` bằng session cũ. | **Confirmed residual access** nếu không hợp lệ theo policy. |
-| **11:14** | App owner revoke local session. | Lệnh thu hồi, chưa nhất thiết verified. |
-| **11:16** | SaaS API kiểm tra lại và trả DENY. | Bằng chứng giới hạn thực tế đã được xử lý. |
+| **09:00** | IdP `AUTHENTICATION_SUCCEEDED`. | Mai logged in while engagement was `ACTIVE`. |
+| **09:01** | SaaS `SESSION_CREATED`. | Local session exists in SaaS. |
+| **11:00** | HRIS Leaver `effectiveAt`. | Access eligibility changed. |
+| **11:02** | IdP `ACCOUNT_DISABLED`. | Blocks new logins through IdP. |
+| **11:03** | SCIM PATCH success. | Provider accepted update; does not prove session destroyed. |
+| **11:10** | SaaS API `RESOURCE_ACCESS_ALLOWED` using old session. | **Confirmed residual access** if disallowed by policy. |
+| **11:14** | App owner revokes local session. | Revocation command, not yet verified. |
+| **11:16** | SaaS API retested and returns `DENY`. | Evidence the actual exposure was closed. |
 
-### 31.2. Sự thật quan trọng
+### 31.2. Crucial truth
 
-Nếu chỉ nhìn IdP authentication logs sau 11:00, hệ thống có thể thấy **không có login success mới** và kết luận sai “Leaver không còn truy cập”. Nhưng quyền API đã hoạt động qua **local session**, không cần login mới.
+Looking only at IdP authentication logs after 11:00 shows **zero new login successes** and misleads systems into concluding "Leaver has no remaining access." Yet API permissions still worked via the **local session** without needing a fresh login.
 
-### 31.3. Quyết định đúng
+### 31.3. Right decisions
 
-- Ghi cửa sổ truy cập tồn dư 11:00–11:16 theo evidence được quan sát.
-- Kiểm các action/dữ liệu được truy cập từ 11:00 tới lúc chặn.
-- Đánh giá các SaaS app-local sessions/token khác trong scope.
-- Cải thiện event-driven session revocation, không dựa chỉ vào SCIM User state.
-- Lưu remediation/verifiedAt và findings để đo SLA, không xóa lịch sử.
+- Record the 11:00–11:16 residual access window per observed evidence.
+- Audit actions and data accessed between 11:00 and the block.
+- Check other SaaS app-local sessions/tokens in scope.
+- Improve event-driven session revocation rather than relying only on SCIM User state.
+- Retain remediation/`verifiedAt` and findings to measure SLA without erasing history.
 
-### 31.4. Bài học
+### 31.4. Lesson
 
-**Authentication logs là điểm khởi đầu cho điều tra, không phải bằng chứng đủ để khẳng định mọi quyền thực tế đã mất.** Cần kết hợp lifecycle, session, provisioning và resource access.
+**Authentication logs are the starting point for investigation, not sufficient proof that all effective access is gone.** Combine lifecycle, session, provisioning, and resource access logs.
 
-## 32. Case study 3 – MFA fatigue dẫn tới privileged session
+## 32. Case study 3 – MFA fatigue leading to a privileged session
 
-**Bối cảnh giả định:** một nhân viên nhận nhiều push MFA mà họ không chủ động yêu cầu. Trong 20 phút, log có 12 challenges bị từ chối/hết hạn, sau đó một challenge APPROVED và một session thành công truy cập PAM.
+**Hypothetical context:** an employee receives multiple MFA pushes they did not initiate. Over 20 minutes, logs record 12 denied/expired challenges, followed by one `APPROVED` and a successful PAM session.
 
-### 32.1. Chuỗi sự kiện giả định
+### 32.1. Hypothetical event chain
 
 ~~~text
 14:00-14:18  12 x MFA_DENIED/MFA_EXPIRED
@@ -1282,33 +1282,33 @@ Nếu chỉ nhìn IdP authentication logs sau 11:00, hệ thống có thể th�
 14:24        Production IAM policy change requested
 ~~~
 
-### 32.2. Điều tra phải phân biệt
+### 32.2. Investigation must distinguish
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| User đã tự đăng nhập hay bị spam push? | User verification qua quy trình được phép, auth flow, source/device. |
-| Factor approve có thật không? | MFA provider verified event, assurance và account binding. |
-| Login dùng client/device lạ? | Trusted device/MDM/EDR/risk evidence. |
-| Quyền admin có được phê duyệt hợp lệ? | PAM approval, JIT policy, SoD và current authority. |
-| Đã có hành động gây hại? | Resource/API audit, config changes, session trace. |
-| Có yếu tố bị chiếm hoặc thêm factor trái phép? | Factor enrollment/reset history. |
+| Did the user log in or get push-bombed? | User verification via authorized process, auth flow, source/device. |
+| Was factor approval genuine? | MFA provider verified event, assurance, and account binding. |
+| Did login use an unfamiliar client/device? | Trusted device/MDM/EDR/risk evidence. |
+| Were admin privileges properly approved? | PAM approval, JIT policy, SoD, and current authority. |
+| Did harmful actions occur? | Resource/API audits, config changes, session traces. |
+| Was a factor compromised or added unauthorizedly? | Factor enrollment/reset history. |
 
-### 32.3. Phản ứng gợi ý
+### 32.3. Suggested response
 
-Nếu có dấu hiệu session compromise, phối hợp IAM/Security để **revoke sessions/token families, bảo vệ tài khoản, xác minh factor và kiểm tác động các thay đổi đặc quyền**, theo incident policy. Không đơn thuần gán kết quả “MFA PASS” rồi bỏ qua chuỗi challenge bất thường.
+If signs of session compromise appear, coordinate IAM/Security to **revoke sessions/token families, secure the account, verify factors, and assess impact of privileged changes** per incident policy. Never dismiss anomalous challenge sequences simply because the event says "MFA PASS."
 
-### 32.4. Bài học
+### 32.4. Lesson
 
-Một `AUTHENTICATION_SUCCEEDED` phản ánh **provider đã chấp nhận luồng**; khi có bất thường trước/sau đó, cần đánh giá tính chính đáng của hoạt động chứ không coi success là kết luận cuối.
+`AUTHENTICATION_SUCCEEDED` reflects **the provider accepted the flow**; when anomalies precede or follow it, evaluate legitimacy rather than treating success as the final conclusion.
 
-## 33. Case study 4 – Workload credential của người đã nghỉ vẫn được dùng
+## 33. Case study 4 – Workload credential of a departed staffer still in use
 
-**Bối cảnh giả định:** một batch job sử dụng PAT tạo bởi kỹ sư Bình. Bình Leaver ngày 01/12 nhưng script vẫn chạy, gọi API mỗi đêm. IdP không thấy login người dùng mới, nên dashboard chỉ dựa login human không cảnh báo.
+**Hypothetical context:** a batch job uses a PAT created by engineer Binh. Binh becomes a Leaver on Dec 01, yet the script keeps running and calling the API nightly. The IdP sees no new user login, so human-login-only dashboards raise no alerts.
 
-### 33.1. Dấu vết đúng cần nối
+### 33.1. Correct trail to link
 
 ~~~text
-HRIS Leaver: Person Bình, effectiveAt
+HRIS Leaver: Person Binh, effectiveAt
     -> IAM account + PAT inventory
     -> tokenRef / principal owner metadata
     -> nightly API authentication/authorization events
@@ -1317,75 +1317,75 @@ HRIS Leaver: Person Bình, effectiveAt
     -> actual denial of old token
 ~~~
 
-### 33.2. Sai lầm cần tránh
+### 33.2. Mistakes to avoid
 
-- Chỉ đếm đăng nhập interactive và bỏ API key/PAT.
-- Gắn service job là “Bình đăng nhập mỗi đêm” dù **không có user interaction**.
-- Giữ account Bình ACTIVE để tránh batch job ngừng.
-- Thu hồi PAT mà không thiết kế workload identity thay thế, khiến job quan trọng bị gián đoạn không có kế hoạch.
-- Ghi raw PAT vào log/ticket để chứng minh “đã dùng token nào”.
+- Counting only interactive logins while ignoring API keys/PATs.
+- Labeling the service job as "Binh logs in every night" despite **zero user interaction**.
+- Keeping Binh's personal account `ACTIVE` just so the batch job keeps running.
+- Revoking the PAT without provisioning a replacement workload identity, causing unplanned critical outages.
+- Writing the raw PAT into logs/tickets to prove "which token was used."
 
-### 33.3. Xử lý và cải tiến
+### 33.3. Remediation and improvement
 
-Chuyển job sang **service/workload principal có ownerTeam**, cấp scope tối thiểu, rotate/revoke PAT cũ, kiểm API từ chối credential đã thu hồi và bổ sung detection cho **credential use after owner termination**. Tách **workload login/event** khỏi human interactive log nhưng giữ liên kết owner.
+Migrate the job to a **service/workload principal with an `ownerTeam`**, grant least-privilege scopes, rotate/revoke the old PAT, confirm the API rejects the revoked credential, and add detection for **credential use after owner termination**. Separate **workload login/events** from human interactive logs while keeping owner linkage.
 
-### 33.4. Bài học
+### 33.4. Lesson
 
-**Không có login mới không đồng nghĩa không có truy cập**. Authentication logging trong IAM phải bao phủ cả service identities và API credentials, với mô hình trách nhiệm và vòng đời khác con người.
+**No new logins does not mean no ongoing access.** Authentication logging in IAM must cover service identities and API credentials with accountability and lifecycles distinct from humans.
 
-## 34. Case study 5 – Authentication log bị thiếu do provider outage
+## 34. Case study 5 – Authentication logs missing due to provider outage
 
-**Bối cảnh giả định:** SIEM dashboard không ghi nhận lần đăng nhập thất bại nào trong hai giờ, trùng lúc IdP API collector bị lỗi 429 và một số events bị chậm.
+**Hypothetical context:** the SIEM dashboard shows zero failed logins for two hours, coinciding with the IdP API collector hitting 429 errors and delayed events.
 
-### 34.1. Kết luận sai
+### 34.1. False conclusion
 
-> “Không còn password spraying vì số login thất bại về 0.”
+> "Password spraying stopped because failed logins dropped to 0."
 
-### 34.2. Kết luận có căn cứ
+### 34.2. Evidence-based conclusion
 
-“Từ 02:00–04:00, nguồn IdP authentication telemetry **degraded** do collector rate limit. Không thể kết luận không có attempts. Cần khôi phục checkpoint/cursor, đối soát event counts với nguồn, đánh giá data loss và dùng các nguồn VPN/proxy/app logs thay thế trong phạm vi đáng tin.”
+"From 02:00–04:00, IdP authentication telemetry was **degraded** due to collector rate limiting. Zero attempts cannot be concluded. Recover checkpoints/cursors, reconcile event counts with the source, assess data loss, and consult VPN/proxy/app logs within trusted scope."
 
-### 34.3. Bài học
+### 34.3. Lesson
 
-**Data availability và event absence phải được phân biệt.** Nếu pipeline không phát hiện source outage, một dashboard ít cảnh báo có thể mang lại cảm giác an toàn sai.
+**Data availability and event absence must be distinguished.** If pipelines fail to detect source outages, a quiet dashboard creates a false sense of security.
 
-## 35. KPI cho Authentication logging
+## 35. KPIs for authentication logging
 
-| KPI | Cách tính/định nghĩa gợi ý | Lưu ý diễn giải |
+| KPI | Suggested calculation/definition | Interpretation notes |
 | --- | --- | --- |
-| **Authentication source coverage** | Nguồn login trong scope đã gửi logs ÷ toàn bộ nguồn bắt buộc. | Phải có inventory độc lập. |
-| **Event coverage by principal type** | Human/guest/admin/workload được giám sát ÷ tổng population trong scope. | Không gộp máy với người. |
-| **Final flow completion** | Auth flows có terminal outcome ÷ flows bắt đầu có đủ thời gian kết thúc. | Tránh coi in-progress/late event là failure. |
-| **Authentication success rate** | Final successful flows ÷ final completed flows trong scope. | Không cộng MFA steps như login mới. |
-| **Failure/deny rate** | Final denies ÷ final completed flows trong scope. | Cao có thể do outage, policy đúng hoặc tấn công. |
-| **MFA evidence coverage** | High-risk logins có factor verification evidence ÷ login cần MFA. | Challenge sent không tính verified. |
-| **Privileged auth monitoring coverage** | Đường privileged auth đã onboard ÷ tổng đường theo inventory. | Bỏ local admin tạo điểm mù. |
-| **Leaver authentication anomalies** | Login/auth success sau termination effectiveAt được xác minh. | Cần Person–Engagement mapping và timestamp. |
-| **Post-Leaver effective access** | Resource access được phép sau termination trái policy. | Không suy từ auth log đơn lẻ. |
-| **Identity correlation coverage** | Events map được principal đáng tin ÷ events cần mapping. | UNKNOWN phải báo riêng. |
-| **Log ingestion latency p50/p95** | `ingestedAt - eventTime` khi clock đáng tin. | Nêu clock skew và sample population. |
-| **Source outage/gap duration** | Tổng thời gian nguồn không có dữ liệu tin cậy. | Không nhầm với không có hoạt động. |
-| **Duplicate event rate** | Bản ghi duplicate có thể nhận diện ÷ raw records. | Cần cân bằng dedup và giữ audit. |
-| **Detection time to triage** | Alert created → owner acknowledged. | Đánh giá năng lực phản ứng. |
-| **False-positive rate** | Findings được điều tra là không đúng ÷ findings đủ kết luận. | Không tính UNKNOWN thành false positive. |
-| **Log secret leakage incidents** | Các trường hợp lộ credential qua pipeline. | Mức rủi ro nghiêm trọng dù số nhỏ. |
-| **Retention/access compliance** | Dataset và truy cập đáp ứng policy ÷ dataset kiểm được. | Cần scope và evidence. |
-| **Effective revocation verification** | Đường quyền cần revoke có evidence bị từ chối ÷ đường bắt buộc. | Provider ACK không thay readback. |
+| **Authentication source coverage** | In-scope login sources sending logs ÷ total mandatory sources. | Requires an independent inventory. |
+| **Event coverage by principal type** | Monitored human/guest/admin/workload ÷ total in-scope population. | Never mix machines with humans. |
+| **Final flow completion** | Auth flows with terminal outcome ÷ flows started with enough time to finish. | Avoid treating in-progress/late events as failures. |
+| **Authentication success rate** | Final successful flows ÷ final completed flows in scope. | Never count MFA steps as new logins. |
+| **Failure/deny rate** | Final denies ÷ final completed flows in scope. | High rate may reflect outage, working policy, or attack. |
+| **MFA evidence coverage** | High-risk logins with factor verification evidence ÷ logins requiring MFA. | Challenge sent does not count as verified. |
+| **Privileged auth monitoring coverage** | Onboarded privileged auth paths ÷ total paths per inventory. | Missing local admin creates blind spots. |
+| **Leaver authentication anomalies** | Verified auth attempts/successes after termination `effectiveAt`. | Needs Person–Engagement mapping and timestamps. |
+| **Post-Leaver effective access** | Resource access permitted past termination against policy. | Cannot be inferred from auth logs alone. |
+| **Identity correlation coverage** | Events mapped to trusted principals ÷ events needing mapping. | Report `UNKNOWN` separately. |
+| **Log ingestion latency p50/p95** | `ingestedAt - eventTime` when clocks are reliable. | Note clock skew and sample population. |
+| **Source outage/gap duration** | Total time sources lacked reliable data. | Never mistake for zero activity. |
+| **Duplicate event rate** | Identifiable duplicate records ÷ raw records. | Balance dedup against audit preservation. |
+| **Detection time to triage** | Alert created → owner acknowledged. | Measures response readiness. |
+| **False-positive rate** | Investigated findings proven incorrect ÷ conclusive findings. | Do not count `UNKNOWN` as false positive. |
+| **Log secret leakage incidents** | Cases of credentials exposed via pipeline. | High severity even at low count. |
+| **Retention/access compliance** | Datasets and access meeting policy ÷ auditable datasets. | Requires scope and evidence. |
+| **Effective revocation verification** | Revocable paths with denial evidence ÷ mandatory paths. | Provider ACK does not replace readback. |
 
-### 35.1. KPI không được gộp các mẫu số khác nhau
+### 35.1. KPIs must not mix incompatible denominators
 
-Một người login 1 lần nhưng dùng 10 access tokens, 15 API requests và 2 MFA challenges. Nếu cộng lại thành 28 “authentication attempts”, tỷ lệ sẽ vô nghĩa. Nên dùng đơn vị rõ:
+A person logs in once, yet uses 10 access tokens, 15 API requests, and 2 MFA challenges. Summing them into 28 "authentication attempts" yields meaningless ratios. Define distinct units:
 
 ~~~text
-Auth flow      = một quá trình xác thực có ID riêng.
-Auth step      = một bước password/MFA/WebAuthn trong flow.
-Session        = một trạng thái phiên ứng dụng/IdP.
-Token event    = một lần token issued/refresh/revoked.
-Resource call  = một request API có authorization decision.
-Person/account = chủ thể/định danh liên kết trong namespace.
+Auth flow      = a single authentication process with its own ID.
+Auth step      = a password/MFA/WebAuthn step inside a flow.
+Session        = an application/IdP session state.
+Token event    = a token issued/refresh/revoked event.
+Resource call  = an API request with an authorization decision.
+Person/account = subject/identifier linked within a namespace.
 ~~~
 
-### 35.2. Dashboard giả định
+### 35.2. Hypothetical dashboard
 
 ~~~text
 IDENTITY AUTHENTICATION LOGGING – EXAMPLE
@@ -1415,57 +1415,57 @@ Priority actions:
   - Validate privileged/MFA and session enforcement coverage.
 ~~~
 
-**Số liệu hoàn toàn giả định**. `12,000` là số final flows **đã quan sát được trong phạm vi nguồn tích hợp**, không phải mọi login của doanh nghiệp. Source coverage 92% không chứng minh 92% từng kiểu event hay request được thu thập.
+**All figures are entirely synthetic.** `12,000` represents final flows **observed within integrated sources**, not every login across the enterprise. 92% source coverage does not prove 92% of every event type or request was collected.
 
-## 36. Kiểm thử Authentication logging end-to-end
+## 36. End-to-end authentication logging tests
 
-### 36.1. Mục tiêu
+### 36.1. Objectives
 
-Kiểm không chỉ “log file có dòng” mà là:
+Verify not merely "the log file has lines," but that:
 
-1. **Nguồn xác thực thực sự tạo event đúng giai đoạn và outcome.**
-2. **Collector nhận đủ, không lọt secrets.**
-3. **Normalization giữ đúng ngữ nghĩa và không đếm trùng.**
-4. **Correlation nối đúng subject/tenant/session.**
-5. **Detection chạy và cảnh báo đến owner.**
-6. **Audit/retrieval và retention hoạt động theo policy.**
+1. **Authentication sources actually emit events with accurate stages and outcomes.**
+2. **Collectors receive them completely without leaking secrets.**
+3. **Normalization preserves semantics and prevents double-counting.**
+4. **Correlation links the right subject/tenant/session.**
+5. **Detections fire and route alerts to owners.**
+6. **Auditing/retrieval and retention operate per policy.**
 
-### 36.2. Ma trận test gợi ý
+### 36.2. Suggested test matrix
 
-| ID | Kịch bản trong môi trường được phép | Expected |
+| ID | Scenario in authorized environment | Expected |
 | --- | --- | --- |
-| **LOG-01** | User hợp lệ đăng nhập thành công. | Một final success event, có issuer, subject, flow. |
-| **LOG-02** | Password sai. | Auth failure reason đúng, **không log password**. |
-| **LOG-03** | MFA challenge gửi nhưng user không approve. | Challenge issued + timeout/deny, không có final success giả. |
-| **LOG-04** | MFA verified rồi final auth success. | Các bước gắn cùng flow, không đếm thành nhiều login. |
-| **LOG-05** | WebAuthn/passkey assertion thất bại. | Method/reason log đúng, không lưu secret. |
-| **LOG-06** | Device noncompliant bị Conditional Access deny. | Deny reason/policy/deviceRef, không ghi sai invalid password. |
-| **LOG-07** | OIDC RP từ chối ID token do audience mismatch. | IdP/RP outcomes riêng, lỗi federation trace được. |
-| **LOG-08** | SAML SP từ chối assertion vì signature. | Source/issuer/SP log và reason đúng, không log raw assertion. |
-| **LOG-09** | Local app admin sign-in ngoài SSO. | Có nguồn log riêng, không mất vì IdP không thấy. |
-| **LOG-10** | Break-glass dùng trong diễn tập được duyệt. | Actor/incident/session/alert/review references đầy đủ. |
-| **LOG-11** | Workload dùng client credentials. | PrincipalType=WORKLOAD, ownerTeam, không tính human login. |
-| **LOG-12** | Mover còn token role cũ. | Auth success và authorization denial/use tách đúng, link JML. |
-| **LOG-13** | Leaver attempt bị từ chối. | Chặn đúng, có source effectiveAt/correlation. |
-| **LOG-14** | Leaver local session được API cho phép. | Detection nối JML+session+PEP, không chỉ IdP. |
-| **LOG-15** | Một provider event gửi trùng vì retry. | Dedup để báo cáo, giữ source audit reference. |
-| **LOG-16** | Event đến muộn hoặc lệch ingest order. | Timeline dùng event/effective time, có late-event handling. |
-| **LOG-17** | MDM/source log thiếu một tenant. | Coverage gap/heartbeat cảnh báo, không ghi 0 attacks. |
-| **LOG-18** | Collector bị 429 hoặc credential expired. | Error/lag monitor và retry/checkpoint an toàn. |
-| **LOG-19** | Client gửi `X-Forwarded-For` giả. | Không coi raw header là verified source IP. |
-| **LOG-20** | HTTP request chứa raw Authorization header khi auth fail. | Token/header không xuất hiện trong log, trace hoặc export. |
-| **LOG-21** | Source cố giả tenant/source ID khác. | Ingestion từ chối hoặc cách ly bởi source binding. |
-| **LOG-22** | Người dùng được xem dashboard executive. | Chỉ thấy summary/đúng tenant; không lộ PII chi tiết. |
-| **LOG-23** | SOC export log sau khi được cấp quyền. | Có audit export, redaction và retention đúng. |
-| **LOG-24** | Collector/SIEM admin thử xóa event mà thiếu quyền. | Access deny và audit tamper attempt. |
-| **LOG-25** | Một authentication source outage. | Alert source gap đúng; detection report có giới hạn. |
-| **LOG-26** | Login success, resource API denied do thiếu role. | Không ghi nhầm thành authentication failure. |
-| **LOG-27** | Refresh token sau login. | Token event, không thêm final human login. |
-| **LOG-28** | Session hết absolute timeout nhưng API vẫn nhận token. | Authentication/session/resource logs giúp phát hiện violation. |
-| **LOG-29** | Rehire cùng email nhưng Engagement mới. | Không gắn session cũ sang E2. |
-| **LOG-30** | User-agent/error text bắt đầu bằng công thức khi export CSV. | Không thực thi formula injection trong bảng tính. |
+| **LOG-01** | Valid user logs in successfully. | One final success event with issuer, subject, flow. |
+| **LOG-02** | Wrong password. | Accurate auth failure reason, **password not logged**. |
+| **LOG-03** | MFA challenge sent but user does not approve. | Challenge issued + timeout/deny, no false final success. |
+| **LOG-04** | MFA verified then final auth success. | Steps tied to same flow, not counted as multiple logins. |
+| **LOG-05** | WebAuthn/passkey assertion failed. | Method/reason logged accurately, no secrets stored. |
+| **LOG-06** | Noncompliant device denied by Conditional Access. | Deny reason/policy/deviceRef, not mislabeled invalid password. |
+| **LOG-07** | OIDC RP rejects ID token due to audience mismatch. | Separate IdP/RP outcomes, federation error traceable. |
+| **LOG-08** | SAML SP rejects assertion on signature. | Accurate source/issuer/SP logs and reason, no raw assertion logged. |
+| **LOG-09** | Local app admin signs in outside SSO. | Dedicated log source exists, not lost to IdP blindness. |
+| **LOG-10** | Break-glass used in approved drill. | Complete actor/incident/session/alert/review references. |
+| **LOG-11** | Workload uses client credentials. | `PrincipalType=WORKLOAD`, `ownerTeam`, excluded from human logins. |
+| **LOG-12** | Mover uses token with old role. | Auth success and authorization denial/use separated accurately, JML-linked. |
+| **LOG-13** | Leaver attempt denied. | Properly blocked, with source `effectiveAt`/correlation. |
+| **LOG-14** | Leaver local session permitted by API. | Detection joins JML+session+PEP, not IdP alone. |
+| **LOG-15** | Provider event duplicated by retry. | Deduplicated for reporting, preserving source audit reference. |
+| **LOG-16** | Event arrives late or out of ingest order. | Timeline uses event/effective time with late-event handling. |
+| **LOG-17** | MDM/source logs missing for one tenant. | Coverage gap/heartbeat alert, never reports 0 attacks. |
+| **LOG-18** | Collector hits 429 or expired credential. | Error/lag monitor and safe retry/checkpointing. |
+| **LOG-19** | Client sends fake `X-Forwarded-For`. | Raw header not trusted as verified source IP. |
+| **LOG-20** | Failed HTTP request carries raw Authorization header. | Token/header absent from logs, traces, and exports. |
+| **LOG-21** | Source attempts spoofing another tenant/source ID. | Ingestion rejects or isolates via source binding. |
+| **LOG-22** | User views executive dashboard. | Sees summaries/own tenant only; no detailed PII leaked. |
+| **LOG-23** | Authorized SOC user exports logs. | Export audited, properly redacted and retained. |
+| **LOG-24** | Collector/SIEM admin tries unauthorized deletion. | Access denied and tamper attempt audited. |
+| **LOG-25** | An authentication source experiences outage. | Accurate source-gap alert; detection report notes limits. |
+| **LOG-26** | Login success, resource API denied for missing role. | Not mislogged as authentication failure. |
+| **LOG-27** | Token refresh after login. | Token event, does not add a final human login. |
+| **LOG-28** | Session passes absolute timeout yet API accepts token. | Auth/session/resource logs detect the violation. |
+| **LOG-29** | Rehire with same email yet new Engagement. | Old sessions not bound to E2. |
+| **LOG-30** | User-agent/error text starts with formula characters in CSV export. | No formula injection executes in spreadsheets. |
 
-### 36.3. Kiểm quality bằng bất biến
+### 36.3. Testing quality via invariants
 
 ~~~text
 finalAuthFlows = finalSuccess + finalDenied + finalError + otherTerminal
@@ -1479,141 +1479,141 @@ sourceHealthGap cannot be treated as zero authentication activity
 Leaver review uses termination effectiveAt, not only ingestion order
 ~~~
 
-Đây là **data invariants minh họa**. Một hệ thống có thể thiếu `FLOW_STARTED` do sampling/retention; khi đó phải ghi exception thay vì bỏ qua bất biến hoặc tự tạo final events.
+These are **illustrative data invariants**. A system might lack `FLOW_STARTED` due to sampling/retention; document the exception rather than ignoring invariants or fabricating final events.
 
-### 36.4. Test fixtures và cleanup
+### 36.4. Test fixtures and cleanup
 
-Dùng account/test tenant, device, workload, certificate và user giả có owner. Không thử mật khẩu thật của người khác, không tổ chức password spraying trên production để kiểm SIEM. Có thể **inject synthetic events có đánh dấu rõ** hoặc chạy negative login tests có ủy quyền trong staging. Test cleanup credentials/sessions và xóa dữ liệu giả theo policy.
+Use owned test accounts/tenants, devices, workloads, certificates, and synthetic users. Never test real staff passwords or run password spraying in production to test SIEM. **Inject clearly tagged synthetic events** or run authorized negative login tests in staging. Clean up test credentials/sessions and purge synthetic data per policy.
 
-## 37. Operating model: ai sở hữu Authentication logs?
+## 37. Operating model: who owns authentication logs?
 
-Một nguồn auth log có thể do Identity Ops quản lý, nhưng nhiều nhóm phải cùng bảo đảm ý nghĩa và sử dụng đúng.
+Identity Ops may manage an auth log source, yet multiple teams share responsibility for meaning and proper use.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **IAM/IdP owner** | Định nghĩa event semantics từ IdP, account/JML mapping và log nguồn. |
-| **Application/SP owner** | Cung cấp local/federation login, session và authorization references. |
-| **MFA/Endpoint owner** | Factor, device posture, telemetry availability và trust provenance. |
-| **PAM/Privileged access owner** | Privileged logins, elevation, break-glass và session evidence. |
-| **Workload/cloud owner** | Service principal, issuer, credential lifecycle và ownerTeam. |
+| **IAM/IdP owner** | Defines IdP event semantics, account/JML mappings, and source logs. |
+| **Application/SP owner** | Supplies local/federated login, session, and authorization references. |
+| **MFA/Endpoint owner** | Factors, device posture, telemetry availability, and trust provenance. |
+| **PAM/Privileged access owner** | Privileged logins, elevations, break-glass, and session evidence. |
+| **Workload/cloud owner** | Service principals, issuers, credential lifecycles, and `ownerTeam`. |
 | **SOC/Detection Engineering** | Use cases, correlation rules, triage, incident evidence. |
-| **SIEM/Data Engineering** | Ingestion, normalization, schema, dedup, retention, completeness. |
-| **HR/JML owner** | Person/Engagement effectiveAt và trạng thái có thẩm quyền. |
-| **Risk/Compliance/Privacy** | Retention, lawful purpose, hạn chế quyền xem, dữ liệu nhạy cảm. |
-| **Internal Audit** | Kiểm tính đầy đủ, integrity và evidence control không sửa thay dữ liệu gốc. |
+| **SIEM/Data Engineering** | Ingestion, normalization, schemas, dedup, retention, completeness. |
+| **HR/JML owner** | Authoritative Person/Engagement `effectiveAt` and statuses. |
+| **Risk/Compliance/Privacy** | Retention, lawful purpose, viewing limits, sensitive data. |
+| **Internal Audit** | Checks completeness, integrity, and evidence controls without altering raw data. |
 
-### 37.1. Thiết lập hợp đồng nguồn (logging contract)
+### 37.1. Establishing a logging contract per source
 
-Mỗi nguồn nên có:
+Each source should define:
 
-- `sourceId`, namespace/tenant và owner.
-- Những **event types** cung cấp, ý nghĩa thành công/thất bại.
-- **Schema version**, mapping/transform rules và raw provenance.
-- Trường bắt buộc, chính sách secrets/PII và cách redaction.
-- Timestamp semantics, timezone và độ trễ chấp nhận.
-- Delivery semantics, checkpoint/dedup key và replay behavior.
-- Retention/availability và quy trình change notification.
-- Cách thử nguồn: synthetic auth events, health checks, alert tests.
+- `sourceId`, namespace/tenant, and owner.
+- Provided **event types** and success/failure semantics.
+- **Schema version**, mapping/transform rules, and raw provenance.
+- Required fields, secrets/PII policies, and redaction methods.
+- Timestamp semantics, timezone, and acceptable lag.
+- Delivery semantics, checkpoint/dedup keys, and replay behavior.
+- Retention/availability and change notification processes.
+- Testing methods: synthetic auth events, health checks, alert tests.
 
-### 37.2. Thay đổi IdP hoặc ứng dụng là thay đổi logging
+### 37.2. IdP or app changes are logging changes
 
-Khi nâng phiên bản IdP, đổi MFA provider, kết nối SSO, migrate LDAP, sửa chính sách login hoặc thay role catalog, phải đánh giá **event types/fields có đổi không**. Một trường `loginOutcome` đổi từ `SUCCESS` thành `COMPLETED` mà parser chưa cập nhật có thể tạo khoảng trống giám sát.
+When upgrading an IdP, swapping MFA providers, adding SSO, migrating LDAP, changing login policies, or editing role catalogs, assess whether **event types/fields changed**. A `loginOutcome` changing from `SUCCESS` to `COMPLETED` without updating the parser creates blind spots.
 
-### 37.3. Điều tra không được sửa log nguồn
+### 37.3. Investigations must not alter source logs
 
-SOC/IAM có thể thêm **case notes, normalized correction, identity mapping updates hoặc updated findings**, nhưng phải giữ **source event và lineage**. Chỉnh kết luận sau khi có bằng chứng mới là hợp lệ; ghi đè log cũ hoặc xóa dấu vết sai lệch là không phù hợp.
+SOC/IAM may append **case notes, normalized corrections, identity mapping updates, or updated findings**, while preserving **source events and lineage**. Revising conclusions with new evidence is valid; overwriting old logs or erasing error trails is inappropriate.
 
-## 38. Những sai lầm thường gặp
+## 38. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| **“Login success” = user có quyền truy cập mọi dữ liệu** | Bỏ authorization/SoD. | Nối auth với PEP/resource logs. |
-| **“Không có login” = không có truy cập** | Bỏ session/token/API key cũ. | Ghép session/token/resource evidence. |
-| **Mọi MFA step đều được tính một login** | Tỷ lệ success/failure sai. | Đếm final auth flow có key duy nhất. |
-| **Push sent = MFA verified** | Assurance bị khai cao hơn thực tế. | Tách challenge issued/delivered/verified. |
-| **Mọi failure đều là brute force** | Nhiều false positives và khóa nhầm user. | Reason taxonomy và bối cảnh vận hành. |
-| **Chỉ thu IdP logs** | Bỏ app-local admin, break-glass, workload. | Inventory mọi auth paths. |
-| **Dùng email/IP làm identity key** | Nhầm Person, device, tenant hoặc rehire. | Issuer+subject, stable IDs và mapping đáng tin. |
-| **Quên sourceVersion/effectiveAt của HRIS** | Sai kết luận trước/sau Leaver. | Event time và authoritative history. |
-| **Đếm retry là login mới** | Metrics/detection phình. | Dedup theo source namespace + providerEventId. |
-| **Gộp password verified với final auth success** | MFA-bypass giả hoặc đo lường sai. | Event granularity rõ. |
-| **Tin X-Forwarded-For từ client** | Sai nguồn IP, risk analysis bị điều khiển. | Trusted edge metadata. |
-| **Log raw request khi lỗi** | Lộ password/token/OTP trong SIEM. | Allowlist fields và redaction tests. |
-| **Giữ tất cả dữ liệu vô thời hạn** | Rủi ro privacy/chi phí/vi phạm policy. | Retention theo mục đích, deletion controls. |
-| **Admin ứng dụng có thể xóa audit** | Dấu vết có thể bị che. | SoD, append-only/immutable controls, audit integrity. |
-| **Source outage làm dashboard giảm alert** | False assurance khi không có telemetry. | Source heartbeat, lag/gap detection. |
-| **SCIM 204 = không còn session** | Quyền tồn dư sau Leaver. | Resource/session verification. |
-| **IdP login success = SAML/OIDC SP đã login** | Bỏ federation validation errors. | Correlate IdP and SP acceptance. |
-| **Thấy event MFA approved là không thể bị chiếm** | Bỏ MFA fatigue/social engineering. | Kết hợp context và incident evidence. |
-| **Gộp workload login với human login** | Dashboard nhiễu, phát hiện sai. | PrincipalType và workload baseline. |
-| **Báo 100% coverage từ những nguồn đã onboard** | Bỏ nguồn chưa tích hợp khỏi mẫu số. | Inventory độc lập và unknown paths. |
-| **Export raw log sang CSV không kiểm giá trị** | PII exposure hoặc formula injection. | Safe export, type control, masking. |
-| **Xóa raw event khi đổi normalization** | Mất khả năng tái điều tra. | Event lineage và versioned corrections. |
+| **"Login success" = user can access all data** | Ignores authorization/SoD. | Join auth with PEP/resource logs. |
+| **"No logins" = zero access** | Misses existing sessions/tokens/API keys. | Combine session/token/resource evidence. |
+| **Counting every MFA step as a login** | Distorts success/failure rates. | Count final auth flows by unique key. |
+| **Push sent = MFA verified** | Inflates reported assurance. | Separate challenge issued/delivered/verified. |
+| **Every failure is brute force** | High false positives, wrongful lockouts. | Reason taxonomy and operational context. |
+| **Collecting only IdP logs** | Misses app-local admin, break-glass, workloads. | Inventory all auth paths. |
+| **Using email/IP as identity key** | Mixes Persons, devices, tenants, or rehires. | Issuer+subject, stable IDs, and trusted mappings. |
+| **Ignoring HRIS `sourceVersion`/`effectiveAt`** | Wrong pre/post-Leaver conclusions. | Event time and authoritative history. |
+| **Counting retries as new logins** | Inflated metrics/detections. | Dedup by source namespace + `providerEventId`. |
+| **Equating password verified with final auth success** | False MFA-bypass alarms or bad metrics. | Clear event granularity. |
+| **Trusting client `X-Forwarded-For`** | Spoofed source IPs corrupt risk analysis. | Trusted edge metadata. |
+| **Logging raw requests on error** | Leaks passwords/tokens/OTPs into SIEM. | Allowlist fields and redaction tests. |
+| **Keeping all data indefinitely** | Privacy/cost/policy violations. | Purpose-bound retention, deletion controls. |
+| **App admins can delete audits** | Enables covering tracks. | SoD, append-only/immutable controls, audit integrity. |
+| **Source outage lowers dashboard alerts** | False assurance during telemetry loss. | Source heartbeats, lag/gap detection. |
+| **SCIM 204 = zero sessions left** | Residual access after Leaver. | Resource/session verification. |
+| **IdP login success = SAML/OIDC SP logged in** | Misses federation validation errors. | Correlate IdP and SP acceptance. |
+| **MFA approved event means uncompromisable** | Misses MFA fatigue/social engineering. | Combine context and incident evidence. |
+| **Mixing workload logins with human logins** | Noisy dashboards, flawed detections. | `PrincipalType` and workload baselines. |
+| **Claiming 100% coverage from onboarded sources** | Excludes unintegrated sources from denominator. | Independent inventory and unknown paths. |
+| **Exporting raw logs to CSV unchecked** | PII exposure or formula injection. | Safe exports, type controls, masking. |
+| **Deleting raw events when changing normalization** | Breaks re-investigation. | Event lineage and versioned corrections. |
 
-## 39. Checklist triển khai Authentication logging
+## 39. Authentication logging implementation checklist
 
-### 39.1. Phạm vi và ngữ nghĩa
+### 39.1. Scope and semantics
 
-1. Đã có **inventory đầy đủ các đường xác thực**: IdP, SP/RP, local apps, PAM, VPN, OS, workload và emergency chưa?
-2. Mỗi nguồn có **owner, issuer/tenant namespace, event types và hợp đồng schema** không?
-3. Có phân biệt **authentication, authorization, session/token, provisioning và resource access** không?
-4. Có tách **flow started, primary verified, MFA challenge/verified, final success/failure** không?
-5. Có tách **human, guest, privileged, service/workload** trong principalType không?
-6. Các mã `reasonCategory` có phân biệt **invalid credential, account disabled, MFA, conditional access, federation error, provider outage** không?
-7. Có ghi **policy version, provider outcome, source event ID và audit references** khi cần không?
-8. Các event không có kết quả cuối có được xử lý **UNKNOWN/ABANDONED/TIMED_OUT** đúng semantics không?
+1. Is there a **complete inventory of authentication paths**: IdP, SP/RP, local apps, PAM, VPN, OS, workloads, and emergency?
+2. Does every source have an **owner, issuer/tenant namespace, event types, and schema contract**?
+3. Are **authentication, authorization, session/token, provisioning, and resource access** distinguished?
+4. Are **flow started, primary verified, MFA challenge/verified, and final success/failure** separated?
+5. Are **human, guest, privileged, and service/workload** separated in `principalType`?
+6. Do `reasonCategory` codes separate **invalid credential, account disabled, MFA, conditional access, federation error, and provider outage**?
+7. Are **policy versions, provider outcomes, source event IDs, and audit references** recorded when needed?
+8. Are flows without terminal outcomes handled as `UNKNOWN`/`ABANDONED`/`TIMED_OUT` per proper semantics?
 
-### 39.2. Danh tính và tương quan
+### 39.2. Identity and correlation
 
-9. Có liên kết **issuer+subject/accountId** với Person/Engagement từ nguồn đáng tin thay vì chỉ email không?
-10. Mover/Rehire có giữ **lịch sử Engagement**, tránh dùng role/sessions cũ sai ngữ cảnh không?
-11. Device ID, IP, user agent và Geo-IP có được ghi **provenance/uncertainty**, không giả thành ID chắc chắn không?
-12. Auth flow có `authFlowId/requestId/traceId` để nối IdP, MFA, RP/SP và session không?
-13. OIDC/SAML có log **assertion/token validation outcome** mà không lộ raw assertion/token không?
-14. Có nối được **session/token family ↔ API/PEP authorization** để đánh giá quyền thực tế không?
-15. Workload identity có **service principal/ownerTeam, issuer, scope và credential reference** riêng không?
-16. Các local/unknown accounts không mapping được có được ghi **UNRESOLVED và owner xử lý** không?
+9. Are **issuer+subject/`accountId`** linked to Person/Engagement via trusted sources rather than email alone?
+10. Do Mover/Rehire flows preserve **Engagement history**, preventing out-of-context reuse of old roles/sessions?
+11. Are device ID, IP, user-agent, and Geo-IP logged with **provenance/uncertainty** rather than treated as definitive IDs?
+12. Do auth flows carry `authFlowId`/`requestId`/`traceId` linking IdP, MFA, RP/SP, and sessions?
+13. Do OIDC/SAML log **assertion/token validation outcomes** without leaking raw assertions/tokens?
+14. Can **session/token families ↔ API/PEP authorizations** be joined to evaluate actual access?
+15. Do workload identities have distinct **service principal/`ownerTeam`, issuer, scope, and credential references**?
+16. Are unmappable local/unknown accounts flagged `UNRESOLVED` with an assigned owner?
 
-### 39.3. Joiner–Mover–Leaver, đặc quyền và phát hiện
+### 39.3. Joiner–Mover–Leaver, privilege, and detection
 
-17. Có phát hiện **login success trước Start date hoặc sau End date** theo policy và authoritative effectiveAt không?
-18. Có kiểm **Mover role/token claims cũ** với authorization thực tế, không chỉ auth success không?
-19. Có đối chiếu Leaver với **IdP disable, SCIM, app-local session, PAM và API keys** không?
-20. Các hoạt động **break-glass/privileged sign-in** có alert, named actor hoặc attribution gap và hậu kiểm không?
-21. Có các use cases như **password spraying, credential stuffing, MFA fatigue, impossible travel, token replay, unknown issuer** không?
-22. Rules có **false-positive conditions, owner, severity, version, triage actions và kiểm thử** không?
-23. Có phân biệt **failed attempts đã bị chặn** với **confirmed effective unauthorized access** không?
-24. Có kiểm credential của **workload còn dùng sau khi owner Leaver**, theo owner/policy không?
+17. Are **login successes before Start Date or after End Date** detected against policy and authoritative `effectiveAt`?
+18. Are **Mover stale role/token claims** checked against actual authorization, not just auth success?
+19. Are Leavers reconciled across **IdP disable, SCIM, app-local sessions, PAM, and API keys**?
+20. Do **break-glass/privileged sign-ins** have alerts, named actors or documented attribution gaps, and post-use reviews?
+21. Are use cases covered for **password spraying, credential stuffing, MFA fatigue, impossible travel, token replay, and unknown issuers**?
+22. Do rules have **false-positive conditions, owners, severities, versions, triage actions, and tests**?
+23. Are **blocked failed attempts** distinguished from **confirmed effective unauthorized access**?
+24. Are **workload credentials still used after owner Leaver** checked per owner/policy?
 
-### 39.4. Dữ liệu nhạy cảm và kiểm toán
+### 39.4. Sensitive data and auditing
 
-25. Có chặn log **password, OTP, raw JWT, refresh token, cookie, authorization code, private key, PAT, secret** không?
-26. Exceptions/errors/traces có dùng **allowlist redaction** và test khi thất bại không?
-27. Có bảo vệ **transport, ingestion producer identity, storage, search/export và tenant isolation** không?
-28. Retention/backup/deletion/legal hold có tuân theo mục đích và nghĩa vụ áp dụng không?
-29. Log có **integrity controls, audit access và SoD** giữa người dùng đặc quyền với người quản lý evidence không?
-30. Export CSV/XLSX có bảo vệ **formula injection/PII**, không cho user strings chạy như công thức không?
-31. Khi có incident, có **evidence lineage và chain of custody** phù hợp không?
+25. Are **passwords, OTPs, raw JWTs, refresh tokens, cookies, authorization codes, private keys, PATs, and secrets** blocked from logs?
+26. Do exceptions/errors/traces use **allowlist redaction** tested under failure paths?
+27. Are **transport, ingestion producer identity, storage, search/export, and tenant isolation** protected?
+28. Do retention/backup/deletion/legal holds follow defined purposes and obligations?
+29. Do logs have **integrity controls, access auditing, and SoD** between privileged users and evidence custodians?
+30. Do CSV/XLSX exports guard against **formula injection/PII**, preventing user strings from executing as formulas?
+31. During incidents, are **evidence lineage and chain of custody** maintained appropriately?
 
-### 39.5. Pipeline và đo lường
+### 39.5. Pipeline and measurement
 
-32. Có tách `eventTime, observedAt, ingestedAt` và kiểm clock skew/timezone không?
-33. Có xử lý **duplicates, retries, out-of-order và late events** mà không gộp sai nhiều auth flows không?
-34. Có monitor **producer heartbeat, rate limits, cursor/checkpoint, parse errors và nguồn thiếu dữ liệu** không?
-35. Có các metrics **source coverage từ inventory độc lập, final-flow counts, MFA evidence, identity mapping, ingestion delay, privileged coverage** không?
-36. Có **test IdP/RP/SP/SCIM/PAM/Workload/Local** để bảo đảm đủ log theo scope không?
-37. Có đo **auth success vs API resource allow** tách biệt để không suy sai về quyền không?
-38. Có thực hiện **controlled synthetic tests** cho alert rules và xác minh incident route không?
-39. Có khai báo những **unverifiable authentication paths hoặc source outages** trong dashboard không?
-40. Trước phát hành, owner có xác nhận **policy, schema, mẫu số, phạm vi, dữ liệu và giới hạn kết luận** chưa?
+32. Are `eventTime`, `observedAt`, and `ingestedAt` separated with clock skew/timezone checks?
+33. Are **duplicates, retries, out-of-order, and late events** handled without mismerging distinct auth flows?
+34. Are **producer heartbeats, rate limits, cursors/checkpoints, parse errors, and missing data sources** monitored?
+35. Are metrics tracked for **source coverage from independent inventory, final-flow counts, MFA evidence, identity mapping, ingestion delay, and privileged coverage**?
+36. Are **IdP/RP/SP/SCIM/PAM/Workload/Local** tested to verify in-scope log completeness?
+37. Are **auth success vs. API resource allow** measured separately to avoid inferring permissions incorrectly?
+38. Are **controlled synthetic tests** run on alert rules to verify incident routing?
+39. Are **unverifiable authentication paths or source outages** declared in dashboards?
+40. Prior to release, have owners confirmed **policy, schema, denominators, scope, data, and conclusion limits**?
 
-## 40. Kết luận: Authentication log là bằng chứng xác thực, không phải toàn bộ câu chuyện quyền truy cập
+## 40. Conclusion: Authentication logs are authentication evidence, not the whole access story
 
-Một hệ thống Identity logging hữu ích phải giữ được chuỗi:
+A useful identity logging system must maintain this chain:
 
 ~~~text
 AUTHORITATIVE IDENTITY CONTEXT
-    Person/Engagement hoặc Workload + Owner + Tenant
+    Person/Engagement or Workload + Owner + Tenant
                          ↓
 AUTHENTICATION EVIDENCE
     Source + Flow + Method/MFA + Outcome + Time
@@ -1631,4 +1631,4 @@ INTEGRITY, RETENTION, PRIVACY AND RESPONSE
     Protected evidence + Owner + Alert + Verification
 ~~~
 
-**Ghi nhớ:** **Authentication log ghi bằng chứng về hoạt động xác thực và các bước của nó, không tự chứng minh chủ thể đã được phép thực hiện mọi hành động hoặc mọi phiên đã bị thu hồi**. Hãy phân biệt **authentication success/failure, MFA challenge, federation acceptance, session/token lifecycle, provisioning và resource authorization**; liên kết chúng bằng **issuer/tenant, stable subject IDs, Person/Engagement hoặc workload owner, flow/session references và thời gian có nguồn gốc rõ**. Để bảo vệ mô hình **Joiner–Mover–Leaver**, log phải giúp phát hiện **đăng nhập ngoài hiệu lực quan hệ, quyền cũ còn dùng, hoạt động tài khoản đặc quyền, token/service credential tồn dư**. Hệ thống ghi log đáng tin cần **coverage đầy đủ, schema đúng, chống đếm trùng, phát hiện nguồn gián đoạn, không lộ bí mật, có integrity/retention và kiểm chứng tác động ở ứng dụng/API đích**. Khi đó logging không chỉ phục vụ báo cáo mà còn giúp **phát hiện, điều tra và đóng vòng khắc phục quyền truy cập thực tế**.
+**Remember:** **Authentication logs record evidence of authentication activities and their steps; they do not prove the subject is permitted to perform every action or that all sessions have been revoked.** Separate **authentication success/failure, MFA challenges, federation acceptance, session/token lifecycles, provisioning, and resource authorization**; connect them using **issuer/tenant, stable subject IDs, Person/Engagement or workload owners, flow/session references, and well-sourced timestamps**. To protect **Joiner–Mover–Leaver**, logs must detect **logins outside relationship validity, continued use of old roles, privileged account activity, and residual tokens/service credentials**. Reliable logging requires **complete coverage, proper schemas, deduplication, source-outage detection, zero leaked secrets, integrity/retention, and effect verification at target applications/APIs**. Logging then serves not merely reporting, but **detecting, investigating, and closing the remediation loop on actual access**.

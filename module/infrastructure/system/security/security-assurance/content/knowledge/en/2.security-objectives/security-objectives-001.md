@@ -1,142 +1,142 @@
-# Tính bí mật (Confidentiality) trong Security Assurance
+# Confidentiality in Security Assurance
 
-## 1. Tính bí mật là mục tiêu gì?
+## 1. What Objective Is Confidentiality?
 
-**Tính bí mật (confidentiality)** là thuộc tính bảo đảm thông tin chỉ được tiết lộ cho những chủ thể có quyền biết, trong đúng phạm vi và ngữ cảnh được cho phép. Chủ thể có thể là người dùng, dịch vụ, tiến trình, thiết bị hoặc đối tác. “Đọc được dữ liệu” không đồng nghĩa với “được phép đọc dữ liệu”: một nhân viên đã đăng nhập vẫn không mặc nhiên được xem hồ sơ của mọi nhân viên khác.
+**Confidentiality** is the property that ensures information is disclosed only to authorized principals, within the permitted scope and context. A principal may be a user, service, process, device, or partner. "Being able to read data" is not the same as "being authorized to read data": an authenticated employee is still not automatically permitted to view every other employee's record.
 
-Trong bộ ba mục tiêu bảo mật **CIA**:
+Within the **CIA** security triad:
 
-| Mục tiêu | Câu hỏi trọng tâm | Ví dụ sự cố |
+| Objective | Core Question | Example Incident |
 | --- | --- | --- |
-| **Confidentiality – Bí mật** | Ai có thể biết nội dung hoặc suy ra thông tin nhạy cảm? | Nhân viên chi nhánh A xem được lương của chi nhánh B. |
-| **Integrity – Toàn vẹn** | Dữ liệu có bị thay đổi sai phép hoặc sai lệch không? | Người không có quyền sửa số tài khoản nhận lương. |
-| **Availability – Sẵn sàng** | Người được phép có thể sử dụng hệ thống khi cần không? | Hệ thống hồ sơ bị gián đoạn khiến bộ phận nhân sự không truy cập được. |
+| **Confidentiality** | Who can learn the content or infer sensitive information? | An employee in branch A views salary records of branch B. |
+| **Integrity** | Can data be altered without authorization or corrupted? | An unauthorized user modifies a payroll bank account number. |
+| **Availability** | Can authorized users use the system when needed? | The records system goes down, preventing HR from accessing files. |
 
-Ba mục tiêu bổ sung cho nhau. Mã hóa có thể giúp giữ bí mật nội dung nhưng không tự động bảo đảm tính toàn vẹn của quy trình phân quyền hay tính sẵn sàng của dịch vụ.
+The three objectives complement one another. Encryption can help keep content confidential, but it does not automatically ensure the integrity of authorization workflows or the availability of a service.
 
-Đối với module **SECURITY_SECURITY_ASSURANCE**, việc học tính bí mật có một yêu cầu sâu hơn: **phải chứng minh được bằng bằng chứng kiểm tra rằng các biện pháp bảo vệ thực sự đáp ứng mục tiêu**, từ nhận diện rủi ro, đặc tả yêu cầu, lựa chọn kiểm soát, kiểm thử, đánh giá đến xử lý phát hiện. Câu khẳng định “hệ thống có mã hóa” chỉ mô tả một biện pháp; chưa đủ để kết luận dữ liệu được giữ bí mật.
+For the **SECURITY_SECURITY_ASSURANCE** module, studying confidentiality comes with a deeper requirement: **you must prove with verification evidence that protective measures actually satisfy the objective**, spanning risk identification, requirement specification, control selection, testing, assessment, and finding remediation. Claiming "the system uses encryption" merely describes a mechanism; it is not enough to conclude that data is kept confidential.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định thông tin, chủ thể, đường truyền và ranh giới tin cậy cần bảo vệ.
-2. Chuyển rủi ro lộ lọt dữ liệu thành yêu cầu bảo mật có thể kiểm chứng.
-3. Kết hợp kiểm soát truy cập, mã hóa, quản lý dữ liệu và vận hành thành cơ chế phòng vệ nhiều lớp.
-4. Thiết kế ca kiểm thử tiêu cực và thu thập bằng chứng cho hoạt động security assurance liên tục.
-5. Đánh giá phần rủi ro còn lại và ưu tiên khắc phục khi kiểm soát thất bại.
+1. Identify information, principals, transmission paths, and trust boundaries that require protection.
+2. Translate data leakage risks into verifiable security requirements.
+3. Combine access control, cryptography, data management, and operations into defense-in-depth mechanisms.
+4. Design negative test cases and collect evidence for continuous security assurance activities.
+5. Assess residual risk and prioritize remediation when controls fail.
 
-## 2. Hiểu đúng phạm vi của tính bí mật
+## 2. Understanding the Proper Scope of Confidentiality
 
-### 2.1. Dữ liệu nào cần được giữ bí mật?
+### 2.1. What Data Needs to Be Kept Confidential?
 
-Không chỉ tên, mật khẩu hay số thẻ thanh toán mới nhạy cảm. Phạm vi cần xét gồm:
+Names, passwords, and payment card numbers are not the only sensitive items. The scope to consider includes:
 
-- **Dữ liệu nhận dạng và cá nhân:** số định danh, thông tin liên hệ, hồ sơ nhân sự, hồ sơ khách hàng.
-- **Dữ liệu kinh doanh:** báo giá riêng, kế hoạch sản phẩm, hợp đồng chưa công bố, dữ liệu giao dịch.
-- **Bí mật kỹ thuật:** khóa API, token, mật khẩu, khóa ký, khóa mã hóa, cấu hình hạ tầng nhạy cảm.
-- **Thông tin suy diễn và siêu dữ liệu:** sự tồn tại của một hồ sơ, lịch sử truy cập, danh sách khách hàng, kích thước hay thời điểm phát sinh giao dịch. Dù nội dung chính được ẩn, siêu dữ liệu vẫn có thể làm lộ điều cần bảo vệ.
+- **Identifying and personal data:** national IDs, contact details, employee records, customer profiles.
+- **Business data:** private quotes, product roadmaps, unreleased contracts, transaction data.
+- **Technical secrets:** API keys, tokens, passwords, signing keys, encryption keys, sensitive infrastructure configurations.
+- **Inferred information and metadata:** the existence of a record, access history, customer lists, or transaction size and timing. Even when primary content is hidden, metadata can still expose what needs to be protected.
 
-**Tính bí mật và quyền riêng tư (privacy) có liên quan nhưng không đồng nhất.** Tính bí mật đặt trọng tâm vào ngăn tiết lộ trái phép. Quyền riêng tư còn liên quan đến mục đích, tính hợp pháp, giới hạn thu thập và sử dụng dữ liệu cá nhân. Dữ liệu có thể được bảo vệ rất tốt khỏi người lạ nhưng vẫn bị sử dụng sai mục đích bởi một bộ phận có quyền truy cập.
+**Confidentiality and privacy are related but not identical.** Confidentiality focuses on preventing unauthorized disclosure. Privacy also concerns purpose, lawfulness, and limits on collecting and using personal data. Data may be well protected from outsiders yet still be misused by an internal group that holds access.
 
-### 2.2. Bảo vệ trong toàn bộ vòng đời dữ liệu
+### 2.2. Protection Across the Entire Data Lifecycle
 
-| Trạng thái hoặc điểm chạm | Rủi ro chính | Câu hỏi cần trả lời |
+| State or Touchpoint | Primary Risk | Key Question to Answer |
 | --- | --- | --- |
-| **Khi truyền (in transit)** | Nghe lén, chặn dữ liệu giữa các dịch vụ | Các kết nối, kể cả kết nối nội bộ, có xác thực và mã hóa phù hợp không? |
-| **Khi lưu (at rest)** | Lộ ổ đĩa, bản sao lưu, tệp xuất hoặc đối tượng lưu trữ | Dữ liệu và bản sao có được mã hóa, giới hạn quyền và quản lý khóa không? |
-| **Khi xử lý (in use)** | Người dùng/tiến trình có quyền quá rộng, lộ bộ nhớ hoặc dữ liệu tạm | Dịch vụ có chỉ đọc và trả về các trường cần thiết không? |
-| **Khi quan sát và vận hành** | Log, trace, lỗi ứng dụng, bản dump hoặc công cụ hỗ trợ làm lộ dữ liệu | Đường giám sát và hỗ trợ có kiểm soát dữ liệu nhạy cảm không? |
-| **Khi chia sẻ, lưu trữ lâu dài, hủy bỏ** | Liên kết chia sẻ tồn tại quá lâu; dữ liệu vẫn còn ở bản sao | Có giới hạn người nhận, thời hạn, lưu giữ và xóa theo chính sách không? |
+| **In transit** | Eavesdropping, data interception between services | Are connections—including internal connections—properly authenticated and encrypted? |
+| **At rest** | Exposure of disks, backups, exported files, or object storage | Are data and copies encrypted, access-restricted, and covered by key management? |
+| **In use** | Over-privileged users/processes, memory exposure, or temporary data leaks | Does the service read and return only the fields actually needed? |
+| **Observation and operations** | Logs, traces, application errors, dumps, or support tools exposing data | Do monitoring and support channels control sensitive data? |
+| **Sharing, long-term retention, disposal** | Share links persisting too long; data remaining in copies | Are recipients, expiration, retention, and deletion enforced by policy? |
 
-Mọi đường dữ liệu di chuyển đều có thể tạo ra một đường rò rỉ mới: tài liệu tải lên kho đối tượng, dữ liệu chép sang môi trường thử nghiệm, tệp CSV xuất cho đối tác, bản backup hoặc thông điệp trong hàng đợi.
+Every path data travels can create a new leakage channel: documents uploaded to object storage, data copied to test environments, CSV files exported for partners, backups, or messages in queues.
 
-### 2.3. Phân loại dữ liệu để chọn mức bảo vệ
+### 2.3. Classifying Data to Choose Protection Levels
 
-Một tổ chức có thể định nghĩa các lớp như **Công khai → Nội bộ → Mật → Hạn chế nghiêm ngặt**. Tên lớp có thể khác nhau; điều quan trọng là có **quy tắc và chủ sở hữu dữ liệu** rõ ràng. Ví dụ:
+An organization might define tiers such as **Public → Internal → Confidential → Strictly Restricted**. Tier names may vary; what matters is having clear **rules and data owners**. For example:
 
-| Lớp minh họa | Ví dụ | Quy tắc bảo vệ tối thiểu |
+| Illustrative Tier | Example | Minimum Protection Rules |
 | --- | --- | --- |
-| Công khai | Tài liệu sản phẩm đã công bố | Bảo đảm không vô tình kèm dữ liệu chưa công khai. |
-| Nội bộ | Hướng dẫn vận hành nội bộ | Chỉ thành viên tổ chức được xem; kiểm soát chia sẻ ra ngoài. |
-| Mật | Hợp đồng khách hàng, bảng lương | Giới hạn theo vai trò và đối tượng dữ liệu; mã hóa, nhật ký truy cập. |
-| Hạn chế nghiêm ngặt | Khóa ký sản xuất, dữ liệu định danh đặc biệt nhạy cảm | Quyền tối thiểu, cách ly, truy cập có phê duyệt khi cần, giám sát và kiểm soát vòng đời khóa. |
+| Public | Published product documentation | Ensure unpublished data is not accidentally included. |
+| Internal | Internal operating guides | Viewable only by organization members; external sharing controlled. |
+| Confidential | Customer contracts, payroll | Restricted by role and data object; encryption, access logging. |
+| Strictly Restricted | Production signing keys, highly sensitive identity data | Least privilege, isolation, approved access when needed, monitoring, and key lifecycle control. |
 
-Phân loại phải gắn với **mục đích sử dụng** và **mức thiệt hại nếu lộ lọt**. Không nên chỉ gắn nhãn rồi coi đó là bằng chứng bảo vệ đã hiệu quả.
+Classification must be tied to **intended use** and **impact of disclosure**. Simply applying labels should not be treated as evidence that protection is effective.
 
-## 3. Từ rủi ro tiết lộ đến yêu cầu kiểm chứng được
+## 3. From Disclosure Risks to Verifiable Requirements
 
-Xét một **nền tảng SaaS quản lý hồ sơ nhân sự** phục vụ nhiều công ty thuê dịch vụ (tenant). Bộ phận nhân sự của công ty A được xem các hồ sơ thuộc A theo quyền được phân; công ty B không được thấy hồ sơ của A. Một số trường như tài khoản ngân hàng chỉ dành cho vai trò được ủy quyền.
+Consider a **multi-tenant HR records SaaS platform** serving multiple customer companies (tenants). Company A's HR department may view records belonging to A according to assigned permissions; company B must not see A's records. Certain fields, such as bank account numbers, are restricted to authorized roles.
 
-### 3.1. Xác định tài sản, chủ thể và ranh giới tin cậy
+### 3.1. Identifying Assets, Principals, and Trust Boundaries
 
-- **Tài sản:** hồ sơ nhân viên, dữ liệu lương, tệp đính kèm, khóa mã hóa, bản sao lưu, lịch sử truy cập.
-- **Chủ thể:** nhân viên, nhân sự, quản lý, quản trị viên, dịch vụ API, tác vụ nền, bên hỗ trợ.
-- **Điểm vào:** API, giao diện web, endpoint tải tệp, truy vấn báo cáo, sự kiện, công cụ quản trị.
-- **Ranh giới tin cậy:** trình duyệt ↔ API; API ↔ cơ sở dữ liệu; tenant A ↔ tenant B; hệ thống chính ↔ nhà cung cấp lưu trữ/giám sát.
-- **Giả định cần kiểm tra:** danh tính lấy từ token đã xác minh; tenant gắn với danh tính; môi trường thử nghiệm không dùng dữ liệu sản xuất chưa được bảo vệ.
+- **Assets:** employee records, salary data, attachments, encryption keys, backups, access history.
+- **Principals:** employees, HR staff, managers, administrators, API services, background jobs, support personnel.
+- **Entry points:** APIs, web UI, file download endpoints, report queries, events, admin tools.
+- **Trust boundaries:** browser ↔ API; API ↔ database; tenant A ↔ tenant B; primary system ↔ storage/monitoring providers.
+- **Assumptions to verify:** identity comes from a verified token; tenant is bound to identity; test environments do not use unprotected production data.
 
 ```mermaid
 flowchart LR
-    U["Người dùng / trình duyệt"] -->|"TLS, phiên đăng nhập"| API["API / phân quyền"]
-    IDP["Nhà cung cấp danh tính"] -->|"Xác minh danh tính"| API
-    API -->|"Truy vấn theo tenant + quyền"| DB[("Cơ sở dữ liệu")]
-    API -->|"Đọc tệp có kiểm soát"| OBJ[("Kho tệp")]
-    API -->|"Log đã loại bỏ dữ liệu nhạy cảm"| LOG["Giám sát / audit"]
-    DB -->|"Bản sao được bảo vệ"| BAK[("Backup")]
+    U["User / Browser"] -->|"TLS, login session"| API["API / Authorization"]
+    IDP["Identity Provider"] -->|"Identity verification"| API
+    API -->|"Query by tenant + permissions"| DB[("Database")]
+    API -->|"Controlled file read"| OBJ[("File Storage")]
+    API -->|"Logs with sensitive data scrubbed"| LOG["Monitoring / Audit"]
+    DB -->|"Protected copies"| BAK[("Backup")]
 ```
 
-Sơ đồ là bản đồ các đường dữ liệu chính, chưa phải bằng chứng các đường đó an toàn. Mỗi mũi tên cần liên kết với yêu cầu, kiểm soát, phương pháp xác minh và người chịu trách nhiệm.
+The diagram maps the main data flows; it is not yet evidence that those paths are secure. Each arrow must be linked to requirements, controls, verification methods, and accountable owners.
 
-### 3.2. Nhận diện tình huống đe dọa
+### 3.2. Identifying Threat Scenarios
 
-| Mã rủi ro | Kịch bản | Hậu quả có thể xảy ra |
+| Risk ID | Scenario | Potential Consequence |
 | --- | --- | --- |
-| R-01 | Người thuộc tenant A thay ID trên URL để lấy hồ sơ tenant B (*broken object-level authorization* – BOLA). | Lộ hồ sơ giữa các khách hàng. |
-| R-02 | API trả cả trường tài khoản ngân hàng dù giao diện không hiển thị. | Dữ liệu nhạy cảm xuất hiện trong response và công cụ phát triển trình duyệt. |
-| R-03 | Một bucket backup hoặc liên kết tải tệp mở rộng quyền chia sẻ. | Người ngoài truy cập được bản sao dữ liệu. |
-| R-04 | Token, mật khẩu hoặc nội dung hồ sơ bị ghi thẳng vào log/traces. | Người có quyền đọc log nhưng không có quyền đọc hồ sơ vẫn thấy dữ liệu. |
-| R-05 | Tài khoản dịch vụ có quyền đọc mọi tenant, bị xâm nhập hoặc sử dụng sai. | Lộ dữ liệu trên diện rộng, khó khoanh vùng. |
-| R-06 | Mã hóa được bật nhưng khóa và dữ liệu nằm trong cùng phạm vi quyền truy cập quá rộng. | Kẻ tấn công lấy được cả dữ liệu lẫn khả năng giải mã. |
+| R-01 | A user in tenant A changes the ID in a URL to fetch a tenant B record (*broken object-level authorization* – BOLA). | Cross-customer record exposure. |
+| R-02 | The API returns the bank account field even though the UI does not display it. | Sensitive data appears in responses and browser developer tools. |
+| R-03 | A backup bucket or file download link widens sharing permissions. | Outsiders gain access to data copies. |
+| R-04 | Tokens, passwords, or record contents are written directly to logs/traces. | Users who can read logs but lack record permissions can still view the data. |
+| R-05 | A service account with read access across all tenants is compromised or misused. | Widespread data exposure that is hard to contain. |
+| R-06 | Encryption is enabled, but keys and data sit within the same overly broad access scope. | An attacker obtains both the data and the ability to decrypt it. |
 
-Khi ưu tiên, xem xét **khả năng xảy ra, tác động, số đối tượng bị ảnh hưởng, khả năng phát hiện và kiểm soát hiện có**. Ưu tiên có thể thay đổi khi kiến trúc hoặc lượng dữ liệu thay đổi.
+When prioritizing, evaluate **likelihood, impact, number of affected objects, detectability, and existing controls**. Priorities may shift as architecture or data volume changes.
 
-### 3.3. Viết yêu cầu bảo mật dưới dạng có thể kiểm thử
+### 3.3. Writing Security Requirements in Testable Form
 
-Yêu cầu mơ hồ: “Thông tin nhân viên phải an toàn”.
+Vague requirement: "Employee information must be secure."
 
-Yêu cầu đo được: “API đọc hồ sơ phải xác thực người gọi, giới hạn truy vấn trong tenant lấy từ ngữ cảnh danh tính đã được xác minh và kiểm tra quyền trên từng hồ sơ. Khi không được phép, API không trả về nội dung hồ sơ, kể cả qua lỗi, log hoặc đường tải tệp”.
+Measurable requirement: "The profile read API must authenticate the caller, scope queries to the tenant derived from the verified identity context, and check permissions on each individual record. When unauthorized, the API must not return record contents, including via error messages, logs, or file download paths."
 
-Một tập yêu cầu mẫu:
+Sample set of requirements:
 
-| ID | Yêu cầu tính bí mật | Cách xác minh tối thiểu |
+| ID | Confidentiality Requirement | Minimum Verification Method |
 | --- | --- | --- |
-| C-01 | Mặc định từ chối truy cập; mọi endpoint đọc dữ liệu nhạy cảm phải xác thực và phân quyền trên đối tượng. | Kiểm thử truy cập không token, sai vai trò, khác tenant, thay ID. |
-| C-02 | Mỗi trường dữ liệu được phát hành theo nguyên tắc **need-to-know**, không lấy dư trường rồi chỉ ẩn ở giao diện. | So sánh payload API, DTO, file xuất với ma trận quyền. |
-| C-03 | Luồng truyền dữ liệu nhạy cảm sử dụng giao thức mã hóa và cấu hình được tổ chức phê duyệt. | Kiểm tra cấu hình đầu cuối và kết nối thực tế, kể cả hop nội bộ. |
-| C-04 | Dữ liệu lưu và bản sao lưu được bảo vệ bằng mã hóa, quyền truy cập tối thiểu và quy trình quản lý khóa. | Bằng chứng cấu hình, chính sách khóa, thử truy cập từ danh tính không được cấp quyền. |
-| C-05 | Log, lỗi, trace và số liệu giám sát không tiết lộ bí mật hoặc dữ liệu nhạy cảm không cần thiết. | Tạo giao dịch thử có dữ liệu dấu mốc rồi tìm trên các hệ thống quan sát. |
-| C-06 | Tài khoản dịch vụ, người vận hành và bên thứ ba chỉ có quyền cần thiết, có thu hồi và rà soát định kỳ. | Rà soát quyền thực cấp, log dùng quyền, chứng cứ thu hồi. |
-| C-07 | Tệp xuất, đường chia sẻ, dữ liệu môi trường thử nghiệm và backup tuân thủ giới hạn truy cập, thời gian lưu, quy trình hủy. | Thử truy cập trái phép, kiểm tra hết hạn và đối chiếu thực tế lưu trữ. |
+| C-01 | Deny access by default; every endpoint reading sensitive data must authenticate and enforce object-level authorization. | Test access without a token, with wrong roles, across tenants, and with tampered IDs. |
+| C-02 | Each data field is released on a **need-to-know** basis, without over-fetching fields and hiding them only in the UI. | Compare API payloads, DTOs, and exported files against the permission matrix. |
+| C-03 | Sensitive data transmission flows use encryption protocols and configurations approved by the organization. | Inspect end-to-end configuration and live connections, including internal hops. |
+| C-04 | Stored data and backups are protected with encryption, least-privilege access, and key management procedures. | Configuration evidence, key policies, and access attempts from unauthorized identities. |
+| C-05 | Logs, errors, traces, and monitoring metrics do not disclose secrets or unnecessary sensitive data. | Run test transactions with canary marker data and search across observability systems. |
+| C-06 | Service accounts, operators, and third parties hold only necessary permissions, with revocation and periodic reviews. | Review effective permissions, privilege usage logs, and revocation evidence. |
+| C-07 | Exports, share links, test environment data, and backups follow access limits, retention windows, and disposal procedures. | Attempt unauthorized access, check expiration, and reconcile against actual storage. |
 
-Giá trị ngưỡng như thời hạn URL, chu kỳ rà soát hay thời gian lưu log phải được xác định từ rủi ro và chính sách của hệ thống cụ thể; không có một con số phù hợp cho mọi loại dữ liệu.
+Threshold values such as URL expiration, review cadence, or log retention periods must be derived from the specific system's risks and policies; no single number fits every data type.
 
-## 4. Các lớp kiểm soát để giữ bí mật
+## 4. Control Layers for Preserving Confidentiality
 
-### 4.1. Xác thực không thay thế phân quyền
+### 4.1. Authentication Does Not Replace Authorization
 
-**Authentication** xác định chủ thể là ai. **Authorization** xác định chủ thể đó được làm gì với tài nguyên cụ thể. Một JWT hợp lệ chứng minh người gọi đã qua cơ chế xác thực phù hợp; nó không tự động cấp quyền xem mọi bản ghi mà API có thể truy vấn.
+**Authentication** determines who a principal is. **Authorization** determines what that principal may do with a specific resource. A valid JWT proves the caller passed an appropriate authentication mechanism; it does not automatically grant permission to view every record the API can query.
 
-Kiểm soát phân quyền nên kết hợp:
+Authorization controls should combine:
 
-1. **Deny by default:** chưa có quyền rõ ràng thì từ chối.
-2. **Least privilege:** quyền vừa đủ, tách tài khoản đọc dữ liệu, quản trị hệ thống và quản lý khóa.
-3. **Object- và tenant-level authorization:** kiểm tra trên từng đối tượng và tổ chức sở hữu, không chỉ trên tên endpoint.
-4. **Field-level authorization:** giới hạn từng trường nhạy cảm; xuất báo cáo và truy vấn tìm kiếm cũng tuân thủ.
-5. **Separation of duties:** cá nhân có quyền vận hành hạ tầng không mặc nhiên có quyền đọc nội dung hồ sơ.
-6. **Lifecycle of access:** cấp, thay đổi, rà soát, thu hồi quyền khi đổi vai trò hoặc rời tổ chức.
+1. **Deny by default:** deny unless explicit permission exists.
+2. **Least privilege:** grant only sufficient permissions, separating data-reading accounts, system administration, and key management.
+3. **Object- and tenant-level authorization:** check permissions on each object and owning organization, not merely on endpoint names.
+4. **Field-level authorization:** restrict sensitive fields individually; report exports and search queries must enforce this too.
+5. **Separation of duties:** personnel with infrastructure operations privileges do not automatically hold permission to read record contents.
+6. **Lifecycle of access:** provision, modify, review, and revoke access when roles change or personnel leave the organization.
 
-RBAC (quyền theo vai trò) giúp mô hình dễ quản trị; ABAC (quyền theo thuộc tính) có thể bổ sung các điều kiện như tenant, đơn vị, quan hệ quản lý, mức nhạy cảm hoặc trạng thái hồ sơ. Không nên tin vào thuộc tính do người gọi tự điền như `tenantId` ở query string nếu chưa đối chiếu với danh tính đáng tin cậy.
+RBAC (role-based access control) makes models easier to govern; ABAC (attribute-based access control) can add conditions such as tenant, department, reporting relationship, sensitivity level, or record status. Do not trust caller-supplied attributes like `tenantId` in a query string without verifying them against a trusted identity.
 
-**Ví dụ Java/Spring minh họa nguyên tắc** (các kiểu `Actor`, `AccessPolicy`, `ProfileMapper`, repository và ngoại lệ cần được triển khai theo ứng dụng):
+**Java/Spring example illustrating the principle** (`Actor`, `AccessPolicy`, `ProfileMapper`, repository, and exception types must be implemented per application):
 
 ```java
 @Service
@@ -146,114 +146,114 @@ public class EmployeeProfileService {
     private final ProfileMapper mapper;
 
     public EmployeeProfileDto readProfile(UUID profileId, Actor actor) {
-        // actor được tạo từ ngữ cảnh xác thực ĐÃ được máy chủ xác minh.
+        // actor is built from an authentication context ALREADY verified by the server.
         EmployeeProfile profile = repository
                 .findByIdAndTenantId(profileId, actor.tenantId())
                 .orElseThrow(ProfileNotFoundException::new);
 
-        // Đã giới hạn tenant vẫn cần kiểm tra quyền trên hồ sơ cụ thể.
+        // Even after scoping to tenant, still check permission on the specific profile.
         if (!accessPolicy.canRead(actor, profile)) {
             throw new AccessDeniedException("Access denied");
         }
 
-        // Trả đúng các trường actor được phép thấy.
+        // Return only the fields the actor is authorized to view.
         return mapper.toAuthorizedView(profile, actor);
     }
 }
 ```
 
-Đối với ứng dụng thật, cần bảo đảm **mọi đường đọc** (chi tiết, tìm kiếm, xuất CSV, tải tệp, tác vụ nền) cùng sử dụng chính sách phân quyền; đồng thời xem xét kiểm soát bổ sung tại tầng cơ sở dữ liệu. Việc thay đổi hoặc che nút trong frontend không đủ vì client có thể gọi API trực tiếp.
+For a real application, ensure **every read path** (detail view, search, CSV export, file download, background jobs) applies the same authorization policy, and consider additional controls at the database layer. Modifying or hiding buttons in the frontend is insufficient because clients can call the API directly.
 
-**Lỗi thường gặp:**
+**Common mistake:**
 
 ```java
-// Không an toàn: tìm bản ghi theo ID toàn cục trước khi quyết định trả dữ liệu.
+// Unsafe: look up the record by global ID before deciding whether to return data.
 return repository.findById(requestedId).map(mapper::toDto);
 ```
 
-Nếu endpoint không kiểm tra tenant và quyền đối tượng, người dùng có thể thử ID của người khác. Ngay cả khi ID khó đoán, điều đó không thay thế phân quyền.
+If the endpoint does not check tenant and object permissions, a user can probe other people's IDs. Even when IDs are hard to guess, that does not replace authorization.
 
-### 4.2. Mã hóa dữ liệu và quản lý khóa
+### 4.2. Data Encryption and Key Management
 
-Mã hóa là một thành phần thiết yếu nhưng chỉ bảo vệ trong **mô hình đe dọa** phù hợp:
+Encryption is an essential component, but it only protects within an appropriate **threat model**:
 
-- **Khi truyền:** sử dụng TLS phù hợp chính sách, kiểm tra chứng thư và cấu hình ở nơi kết nối thực sự được thiết lập. Sau khi TLS kết thúc ở gateway, các hop tiếp theo vẫn cần được đánh giá.
-- **Khi lưu:** mã hóa ổ đĩa, cơ sở dữ liệu, đối tượng lưu trữ và backup tùy nhu cầu; giới hạn quyền đối với cả dữ liệu và khóa.
-- **Ở cấp ứng dụng/trường dữ liệu:** cân nhắc khi cần thu hẹp những chủ thể có thể xem nội dung; làm rõ ai được quyền giải mã và tác động tới tìm kiếm, vận hành, phục hồi.
-- **Đối với mật khẩu:** lưu bằng hàm băm mật khẩu có salt và chi phí thích hợp, thay vì mã hóa có thể đảo ngược để so sánh mật khẩu.
+- **In transit:** use policy-compliant TLS, and verify certificates and configurations where connections are actually established. After TLS terminates at a gateway, subsequent hops must still be evaluated.
+- **At rest:** encrypt disks, databases, object storage, and backups as needed; restrict access to both data and keys.
+- **At the application/field level:** consider this when narrowing which principals may view content; clarify who holds decryption rights and the impact on search, operations, and recovery.
+- **For passwords:** store using a salted password-hashing function with an appropriate cost factor, rather than reversible encryption, for password verification.
 
-Vòng đời khóa cần xét nơi sinh, lưu giữ, phân quyền, sử dụng, luân chuyển, thu hồi, khôi phục và hủy khóa. Các hệ thống quản lý khóa chuyên dụng (KMS/HSM tùy rủi ro) có thể hỗ trợ nhưng không bù được cho chính sách truy cập cấu hình sai. Nếu dịch vụ ứng dụng có quyền giải mã mọi bản ghi, việc tài khoản dịch vụ bị chiếm quyền vẫn là một đường lộ dữ liệu.
+The key lifecycle must address generation, storage, access permissions, usage, rotation, revocation, recovery, and destruction. Dedicated key management systems (KMS/HSM depending on risk) help, but cannot compensate for misconfigured access policies. If an application service has permission to decrypt every record, compromise of that service account still creates a data exposure path.
 
-**Mã hóa không chữa được phân quyền sai:** dữ liệu giải mã hợp lệ trong API rồi trả cho người gọi không được phép vẫn là vi phạm tính bí mật.
+**Encryption cannot fix broken authorization:** data validly decrypted inside an API and then returned to an unauthorized caller is still a confidentiality breach.
 
-### 4.3. Giảm lượng thông tin có thể bị lộ
+### 4.3. Minimizing Data Exposure
 
-- **Thu thập tối thiểu:** không thu trường dữ liệu không cần cho mục đích nghiệp vụ.
-- **Trả về tối thiểu:** dùng DTO/response schema chọn trường theo quyền; không gửi trường nhạy cảm rồi kỳ vọng frontend ẩn đi.
-- **Masking và redaction:** ẩn dữ liệu trên UI, log, lỗi và công cụ hỗ trợ. Dùng dữ liệu thử có dấu mốc để xác minh đã che thật.
-- **Pseudonymization / tokenization:** thay định danh bằng mã tham chiếu khi quy trình cho phép; bảng ánh xạ và khóa đảo ngược vẫn là tài sản nhạy cảm.
-- **Anonymization:** chỉ coi là ẩn danh khi nguy cơ tái định danh đã được đánh giá thích hợp; xóa tên đơn thuần không bảo đảm ẩn danh.
-- **Retention và deletion:** giới hạn thời gian lưu, kiểm soát bản sao, bản dump và dữ liệu trong môi trường phi sản xuất.
+- **Minimal collection:** do not collect fields unnecessary for the business purpose.
+- **Minimal return:** use DTOs/response schemas that select fields by permission; do not send sensitive fields expecting the frontend to hide them.
+- **Masking and redaction:** obscure data in UIs, logs, errors, and support tools. Use canary test data to verify masking actually works.
+- **Pseudonymization / tokenization:** replace identifiers with reference tokens where workflows allow; mapping tables and reversal keys remain sensitive assets.
+- **Anonymization:** treat data as anonymous only after re-identification risk has been properly assessed; merely removing names does not guarantee anonymity.
+- **Retention and deletion:** limit retention periods and control copies, dumps, and data in non-production environments.
 
-Không log token truy cập, mật khẩu, khóa, thông tin hồ sơ đầy đủ; khi cần audit, ưu tiên các trường đủ phục vụ truy vết như `actorId`, `resourceType`, `action`, `decision`, `timestamp`, `correlationId` và định danh tài nguyên đã được xử lý phù hợp mức nhạy cảm.
+Do not log access tokens, passwords, keys, or full profile records; when auditing is required, prefer fields sufficient for traceability such as `actorId`, `resourceType`, `action`, `decision`, `timestamp`, `correlationId`, and resource identifiers sanitized according to sensitivity.
 
-### 4.4. Kiểm soát đường chia sẻ và vận hành
+### 4.4. Controlling Sharing Paths and Operations
 
-Các tệp xuất, URL tải xuống có ký, snapshot, công cụ BI, hệ thống tìm kiếm và cache phải tuân thủ **cùng mục tiêu bảo mật với dữ liệu nguồn**. URL có chữ ký vẫn là một quyền truy cập nếu bị chuyển tiếp; cần giới hạn đối tượng, phạm vi, thời hạn và cân nhắc khả năng thu hồi. Cache dùng chung phải có khóa phân vùng tenant/user và chính sách tránh lưu dữ liệu nhạy cảm ngoài ý muốn.
+Exports, signed download URLs, snapshots, BI tools, search engines, and caches must satisfy **the same security objectives as the source data**. A signed URL still acts as an access credential if forwarded; restrict its audience, scope, and expiration, and consider revocation capabilities. Shared caches must partition keys by tenant/user and enforce policies to avoid inadvertently caching sensitive data.
 
-Trong vận hành, cần quản lý danh tính quản trị, quyền khẩn cấp, hoạt động hỗ trợ khách hàng, công cụ truy xuất production và cấp quyền cho nhà cung cấp. Quyền được cấp rộng “để tiện xử lý sự cố” phải được coi là rủi ro có chủ sở hữu, giới hạn và chứng cứ rà soát.
+In operations, manage administrative identities, emergency access, customer support workflows, production debugging tools, and vendor access. Broad permissions granted "for incident convenience" must be treated as a risk with an owner, limits, and review evidence.
 
-## 5. Security assurance: chứng minh kiểm soát có hiệu lực
+## 5. Security Assurance: Proving Controls Are Effective
 
-Security assurance không dừng ở thiết kế hoặc một lần kiểm tra. Với mục tiêu tính bí mật, chuỗi lập luận cần nối được:
+Security assurance does not stop at design or a one-time check. For confidentiality, the chain of reasoning must connect:
 
-**Tài sản và rủi ro → Yêu cầu → Security control → Bài kiểm tra → Bằng chứng → Kết quả đánh giá → Khắc phục và kiểm tra lại.**
+**Assets and risks → Requirements → Security controls → Tests → Evidence → Assessment results → Remediation and re-testing.**
 
-Ví dụ ma trận truy vết:
+Example traceability matrix:
 
-| Rủi ro | Yêu cầu | Kiểm soát | Kiểm thử và bằng chứng kỳ vọng |
+| Risk | Requirement | Control | Expected Test and Evidence |
 | --- | --- | --- | --- |
-| R-01 lộ chéo tenant | C-01 | Kiểm tra tenant từ danh tính đã xác minh; chính sách quyền trên hồ sơ | Test gọi ID tenant B bằng token tenant A trả từ chối, response không chứa nội dung; log test và báo cáo CI. |
-| R-02 trả thừa trường | C-02 | DTO theo quyền, allowlist các trường | So sánh JSON response theo vai trò với danh sách trường cho phép; kết quả test. |
-| R-03 lộ backup | C-04, C-07 | Kho lưu riêng tư, mã hóa, IAM tối thiểu | Ảnh chụp cấu hình/cấu hình xuất tự động; thử truy cập với danh tính không có quyền. |
-| R-04 lộ log | C-05 | Lọc dữ liệu nhạy cảm ở tầng ghi log và trace | Giao dịch có dữ liệu thử đánh dấu; kết quả tìm kiếm dấu mốc trong log, trace và thông báo lỗi. |
-| R-05 quyền dịch vụ rộng | C-06 | Tài khoản dịch vụ tách vai trò, quyền theo chức năng | Danh sách quyền thực tế, kết quả thử thao tác vượt quyền, lịch sử rà soát. |
-| R-06 lộ khóa | C-04 | Chính sách KMS, tách quyền dữ liệu và khóa | Policy versioned, nhật ký gọi giải mã và thử từ chối ở vai trò không được cấp. |
+| R-01 cross-tenant exposure | C-01 | Derive tenant from verified identity; object-level policy on profiles | Test calling tenant B ID with tenant A token returns denial with empty content; test logs and CI report. |
+| R-02 over-returned fields | C-02 | Role-based DTOs, field allowlists | Compare JSON responses per role against allowed field lists; test results. |
+| R-03 backup exposure | C-04, C-07 | Private storage, encryption, least-privilege IAM | Configuration snapshots/automated config exports; access attempts using unauthorized identities. |
+| R-04 log exposure | C-05 | Sensitive-data filtering at logging and tracing layers | Transaction with canary test data; search results for the canary in logs, traces, and error messages. |
+| R-05 broad service permissions | C-06 | Role-separated service accounts, function-scoped permissions | Effective permission lists, over-privilege test results, review history. |
+| R-06 key exposure | C-04 | KMS policies, separation of data and key permissions | Versioned policies, decryption audit logs, and denial tests on unauthorized roles. |
 
-### 5.1. Những loại bằng chứng có giá trị
+### 5.1. Types of Valuable Evidence
 
-| Loại bằng chứng | Chứng minh điều gì? | Giới hạn cần nhận biết |
+| Evidence Type | What Does It Prove? | Limitations to Recognize |
 | --- | --- | --- |
-| Thiết kế luồng dữ liệu, threat model, bảng phân loại | Phạm vi, giả định và rủi ro đã được nhận diện | Chưa chứng minh triển khai hoạt động đúng. |
-| Cấu hình chính sách, IAM, KMS, TLS, IaC | Kiểm soát dự kiến đã được cấu hình tại môi trường xác định | Có thể khác thực tế chạy, có cấu hình ghi đè hoặc ngoại lệ. |
-| Test tự động, test xuyên tenant, test phân quyền API | Hành vi quan sát được đối với các trường hợp đã kiểm tra | Chỉ bao phủ kịch bản, phiên bản, môi trường của test. |
-| Kết quả thử nghiệm xâm nhập và rà soát thiết kế | Phát hiện lỗi không dễ thấy trong test chức năng | Chỉ phản ánh phạm vi và thời điểm đánh giá. |
-| Log audit và lịch sử rà soát quyền | Ai truy cập, dùng quyền nào, phát hiện và xử lý ra sao | Log phải đủ toàn vẹn và không tự tạo kênh lộ dữ liệu. |
-| Ticket khắc phục, commit và kết quả retest | Phát hiện đã được xử lý và hành vi mới được xác minh | Đóng ticket đơn thuần không chứng minh lỗi đã hết. |
+| Data flow designs, threat models, classification tables | Scope, assumptions, and risks have been identified | Does not prove the implementation behaves correctly. |
+| Policy, IAM, KMS, TLS, and IaC configurations | Intended controls are configured in a defined environment | May differ from live runtime state due to overrides or exceptions. |
+| Automated tests, cross-tenant tests, API authorization tests | Observed behavior for the tested cases | Covers only the scenarios, version, and environment of the tests. |
+| Penetration testing and design review results | Identifies flaws not easily caught by functional tests | Reflects only the scope and point in time of the assessment. |
+| Audit logs and access review histories | Who accessed what, which privileges were used, how issues were handled | Logs must retain integrity and must not become a leakage channel themselves. |
+| Remediation tickets, commits, and retest results | Findings were addressed and new behavior was verified | Closing a ticket alone does not prove the bug is gone. |
 
-Bằng chứng tốt phải **truy vết được** về yêu cầu/rủi ro, gắn với **phiên bản và môi trường**, có **thời điểm**, **người hoặc hệ thống thực hiện**, **kết quả**, và đủ dữ liệu để người đánh giá độc lập xác nhận. Báo cáo dùng minh họa cần ẩn các thông tin nhạy cảm thực.
+Good evidence must be **traceable** back to requirements/risks, tied to **version and environment**, include **timestamp**, **executing actor or system**, **outcome**, and enough detail for an independent assessor to verify. Reports used for illustration must redact real sensitive information.
 
-### 5.2. Thiết kế kiểm thử theo hành vi trái phép
+### 5.2. Designing Tests Around Unauthorized Behavior
 
-Các ca kiểm thử cần đi xa hơn “người đúng quyền xem được hồ sơ”. Nên có ít nhất:
+Test cases must go beyond "authorized user can view record." Include at least:
 
-| Ca kiểm thử | Kết quả bảo mật kỳ vọng |
+| Test Case | Expected Security Outcome |
 | --- | --- |
-| Không có token / token không hợp lệ / token hết hạn | Không trả dữ liệu nhạy cảm. |
-| Người dùng tenant A yêu cầu ID hồ sơ tenant B | Bị từ chối; không lộ nội dung, trường hay tệp đính kèm. |
-| Người cùng tenant nhưng không có quyền xem lương | Không thấy trường lương ở JSON, báo cáo, endpoint tải tệp. |
-| Tài khoản dịch vụ chỉ được đọc dữ liệu nhóm A yêu cầu nhóm B | Quyền bị giới hạn thực tế, không chỉ dựa vào ý định cấu hình. |
-| Một URL chia sẻ đã hết hạn hoặc đã thu hồi | Không còn lấy được tệp. |
-| Hệ thống sinh lỗi với đầu vào chứa dữ liệu nhạy cảm thử nghiệm | Thông báo và log không lộ toàn bộ dữ liệu hoặc bí mật. |
-| Tài khoản không có quyền truy cập backup hay giải mã | Truy cập và thao tác giải mã bị từ chối, có log kiểm toán phù hợp. |
+| Missing token / invalid token / expired token | No sensitive data returned. |
+| Tenant A user requests tenant B profile ID | Rejected; no content, fields, or attachments disclosed. |
+| Same-tenant user lacking salary-view permission | Salary field absent from JSON, reports, and file download endpoints. |
+| Service account restricted to group A requests group B data | Permissions are enforced in practice, not merely intended in config. |
+| Expired or revoked share URL | File can no longer be retrieved. |
+| System triggers an error on input containing canary sensitive data | Messages and logs do not leak full data or secrets. |
+| Account lacking backup or decryption permissions | Access and decryption attempts are denied and properly audit-logged. |
 
-**Ví dụ kiểm thử API dùng MockMvc (mã minh họa với fixture đã chuẩn bị):**
+**API test example using MockMvc (illustrative code with prepared fixtures):**
 
 ```java
 @Test
 void userFromAnotherTenantCannotReadProfile() throws Exception {
-    // tokenTenantA: token hợp lệ của người dùng tenant A
-    // profileIdTenantB: hồ sơ thuộc tenant B
+    // tokenTenantA: valid token for a user in tenant A
+    // profileIdTenantB: profile belonging to tenant B
     mockMvc.perform(get("/api/profiles/{id}", profileIdTenantB)
             .header("Authorization", "Bearer " + tokenTenantA))
         .andExpect(status().isNotFound())
@@ -261,75 +261,75 @@ void userFromAnotherTenantCannotReadProfile() throws Exception {
 }
 ```
 
-Ví dụ chọn **404 và body rỗng** nhằm tránh xác nhận sự tồn tại của hồ sơ khác tenant; một hệ thống có thể chọn hợp đồng lỗi khác, nhưng phải nhất quán và không tiết lộ nội dung. Cần có test tương ứng cho **API danh sách, tìm kiếm, báo cáo, xuất dữ liệu, endpoint tệp và quyền theo trường**. Với chức năng phân trang, kiểm thử cả số lượng và metadata có thể suy ra dữ liệu ngoài quyền.
+The example chooses **404 with an empty body** to avoid confirming the existence of another tenant's record; a system may choose a different error contract, provided it is consistent and reveals no content. Corresponding tests are needed for **list APIs, search, reports, data exports, file endpoints, and field-level permissions**. For pagination, also test counts and metadata that could allow inferring out-of-scope data.
 
-Trong kiểm thử, sử dụng dữ liệu giả định; tránh đưa dữ liệu khách hàng thật hoặc bí mật production vào báo cáo, log pipeline và công cụ bên thứ ba.
+In testing, use synthetic data; avoid putting real customer data or production secrets into reports, pipeline logs, and third-party tools.
 
-### 5.3. Chỉ số hỗ trợ đánh giá liên tục
+### 5.3. Metrics Supporting Continuous Assessment
 
-Có thể theo dõi những chỉ số gắn trực tiếp với mục tiêu:
+Track metrics directly tied to the objective:
 
-- **Tỷ lệ API nhạy cảm có kiểm thử truy cập trái phép** theo danh mục API được cập nhật.
-- **Số phát hiện lộ dữ liệu còn mở**, phân theo mức độ nghiêm trọng, chủ sở hữu và tuổi phát hiện.
-- **Tỷ lệ kho dữ liệu và backup nằm trong danh mục kiểm kê có bằng chứng cấu hình bảo vệ còn hiệu lực.**
-- **Tỷ lệ tài khoản đặc quyền đã được rà soát** trong chu kỳ quy định; số quyền không còn cần thiết.
-- **Thời gian từ phát hiện đến khắc phục và kiểm tra lại** đối với lỗi ảnh hưởng đến tính bí mật.
-- **Số ngoại lệ được phê duyệt chưa hết hạn** và phần rủi ro còn lại của từng ngoại lệ.
+- **Percentage of sensitive APIs covered by unauthorized-access tests** against an up-to-date API inventory.
+- **Number of open data-exposure findings**, broken down by severity, owner, and age.
+- **Percentage of inventoried data stores and backups with valid protective configuration evidence.**
+- **Percentage of privileged accounts reviewed** within the defined cycle; count of privileges no longer needed.
+- **Time from detection to remediation and re-verification** for confidentiality-impacting defects.
+- **Number of active approved exceptions** and the residual risk of each exception.
 
-Không lấy một chỉ số đơn lẻ làm kết luận “an toàn”. Ví dụ, tỷ lệ bao phủ test cao vẫn vô nghĩa nếu bỏ sót endpoint mới hoặc các trường hợp vượt tenant.
+Never use a single metric to conclude "secure." For example, high test coverage means little if new endpoints or cross-tenant cases are missed.
 
-## 6. Vận hành assurance liên tục trong vòng đời phát triển
+## 6. Operating Continuous Assurance Across the Development Lifecycle
 
-| Giai đoạn | Hoạt động bắt buộc nên cân nhắc | Đầu ra cần lưu |
+| Phase | Required Activities to Consider | Artifacts to Retain |
 | --- | --- | --- |
-| **Thiết kế** | Phân loại dữ liệu, vẽ luồng dữ liệu, nhận diện threat, định nghĩa ma trận quyền | Data inventory, threat model, yêu cầu C-xx, quyết định thiết kế. |
-| **Triển khai** | Kiểm soát quyền ở backend, DTO tối thiểu, quản lý bí mật, cấu hình kho và khóa | Code review, chính sách và cấu hình được quản lý phiên bản. |
-| **CI và kiểm thử** | Test âm về quyền, quét bí mật, kiểm tra cấu hình, test các tình huống rò rỉ | Kết quả theo commit/build, báo cáo lỗi và bằng chứng tái hiện. |
-| **Trước phát hành** | Đối chiếu kiểm soát thực tế với yêu cầu, phê duyệt ngoại lệ có thời hạn | Biên bản đánh giá, danh sách rủi ro còn lại, quyết định phát hành. |
-| **Vận hành** | Theo dõi truy cập bất thường, kiểm kê tài sản, rà soát quyền, kiểm tra chia sẻ và backup | Audit log, báo cáo định kỳ, bằng chứng tái kiểm. |
-| **Khi có phát hiện/sự cố** | Cô lập đường lộ lọt, thu hồi quyền hoặc khóa liên quan, đánh giá phạm vi ảnh hưởng, sửa nguyên nhân gốc | Ticket, kế hoạch xử lý, kết quả retest, bài học cải tiến. |
+| **Design** | Data classification, data flow diagramming, threat identification, permission matrix definition | Data inventory, threat model, C-xx requirements, design decisions. |
+| **Implementation** | Backend authorization controls, minimal DTOs, secret management, storage and key configuration | Code reviews, versioned policies and configurations. |
+| **CI and Testing** | Negative authorization tests, secret scanning, config checks, leak scenario tests | Results per commit/build, defect reports, reproduction evidence. |
+| **Pre-release** | Reconcile live controls with requirements, time-bound exception approvals | Assessment records, residual risk list, release decision. |
+| **Operations** | Monitor anomalous access, asset inventory, access reviews, verify shares and backups | Audit logs, periodic reports, re-verification evidence. |
+| **On findings/incidents** | Isolate leak path, revoke relevant privileges or keys, assess impact scope, fix root cause | Tickets, remediation plan, retest results, lessons learned. |
 
-Khi kiến trúc thay đổi (thêm API, một đối tác mới, kho lưu trữ khác, thay cách xác thực), cập nhật threat model và ca kiểm thử trước khi coi bằng chứng cũ còn hiệu lực. Security assurance là **quá trình cập nhật liên tục**, không phải một dấu kiểm tồn tại vĩnh viễn.
+When architecture changes (adding an API, onboarding a new partner, changing storage, or modifying authentication), update the threat model and test cases before treating prior evidence as still valid. Security assurance is a **continuous update process**, not a permanent checkmark.
 
-### 6.1. Quy trình xử lý một phát hiện
+### 6.1. Process for Handling a Finding
 
-Giả sử thử nghiệm phát hiện endpoint xuất CSV không giới hạn `tenantId`:
+Suppose testing discovers that a CSV export endpoint fails to scope by `tenantId`:
 
-1. **Ghi nhận:** ticket chứa endpoint, điều kiện tái hiện an toàn, dữ liệu thử, ảnh hưởng, độ nghiêm trọng, môi trường và người phụ trách.
-2. **Khoanh vùng:** tìm các đường xuất dữ liệu khác dùng chung query, xác định dữ liệu và tenant có khả năng chịu ảnh hưởng.
-3. **Giảm rủi ro trước mắt:** hạn chế hoặc vô hiệu hóa tính năng nếu mức độ rủi ro yêu cầu; bảo đảm không gây lộ thêm khi điều tra.
-4. **Sửa nguyên nhân gốc:** áp chính sách tenant và quyền đối tượng tại backend; thống nhất logic với các đường đọc khác.
-5. **Kiểm tra lại:** test ca tái hiện, các vai trò hợp lệ, đường API tương tự và log; ghi kết quả theo bản build triển khai.
-6. **Cập nhật assurance:** ma trận C-01/C-02, test regression, đánh giá rủi ro còn lại và bằng chứng đóng phát hiện.
+1. **Record:** create a ticket with the endpoint, safe reproduction steps, test data, impact, severity, environment, and assignee.
+2. **Contain:** search for other export paths sharing the same query and identify potentially affected data and tenants.
+3. **Mitigate immediate risk:** restrict or disable the feature if risk requires; ensure investigation causes no further exposure.
+4. **Fix root cause:** enforce tenant and object authorization policies in the backend; unify logic with other read paths.
+5. **Retest:** run the reproduction case, valid role checks, similar API paths, and log checks; record results against the deployed build.
+6. **Update assurance:** update the C-01/C-02 matrix, regression tests, residual risk assessment, and finding closure evidence.
 
-Nếu đã có dấu hiệu truy cập dữ liệu trái phép, quy trình còn phải kích hoạt ứng phó sự cố và nghĩa vụ thông báo theo chính sách, hợp đồng và pháp luật áp dụng; việc sửa bug không tự giải quyết hậu quả tiết lộ đã xảy ra.
+If there are signs of unauthorized data access, the workflow must also trigger incident response and notification obligations under applicable policies, contracts, and laws; fixing the bug alone does not resolve a disclosure that already occurred.
 
-## 7. Sai lầm thường gặp và cách nhận biết
+## 7. Common Pitfalls and How to Spot Them
 
-| Nhận định hoặc cách làm sai | Vấn đề | Cách kiểm chứng/cải thiện |
+| Misconception or Bad Practice | Problem | How to Verify/Improve |
 | --- | --- | --- |
-| “Dùng HTTPS nên dữ liệu đã bí mật.” | HTTPS không kiểm soát ai được đọc dữ liệu sau khi đến server. | Kết hợp test phân quyền, kiểm tra các hop truyền và đầu ra API. |
-| “Người dùng đăng nhập rồi thì API trả dữ liệu được.” | Xác thực không đồng nghĩa được quyền với mọi đối tượng. | Test sai vai trò, khác tenant, BOLA trên từng endpoint. |
-| “Frontend ẩn trường lương là đủ.” | Người dùng vẫn có thể đọc payload mạng. | Kiểm tra payload backend theo quyền, DTO và file xuất. |
-| “Database bật mã hóa nên không thể lộ.” | Dịch vụ có thể giải mã và trả dữ liệu cho người trái quyền; khóa có thể bị lạm dụng. | Rà soát chính sách quyền dữ liệu/khóa và test hành vi. |
-| “Chỉ log để debug nên không đáng lo.” | Log được sao chép, tìm kiếm và có tập người xem khác với dữ liệu gốc. | Test dữ liệu dấu mốc trong log/trace, giới hạn quyền truy cập. |
-| “Pentest năm ngoái đạt nên hiện tại vẫn đạt.” | API, quyền, hạ tầng và đối tác thay đổi theo thời gian. | Gắn bằng chứng với phiên bản và tái kiểm khi có thay đổi đáng kể. |
-| “Đã đóng ticket nghĩa là rủi ro hết.” | Thay đổi có thể không xử lý đường đi khác hoặc chưa triển khai đúng môi trường. | Retest sau triển khai và đánh giá rủi ro còn lại. |
+| "We use HTTPS, so data is confidential." | HTTPS does not control who can read data after it reaches the server. | Combine authorization tests, inspect transmission hops, and verify API outputs. |
+| "Once a user logs in, the API can return the data." | Authentication does not equal authorization for every object. | Test wrong roles, cross-tenant access, and BOLA on every endpoint. |
+| "Hiding the salary field in the frontend is enough." | Users can still inspect the raw network payload. | Verify backend payloads by role, DTOs, and exported files. |
+| "Database encryption is on, so data cannot leak." | Services can still decrypt and return data to unauthorized callers; keys can be abused. | Review data/key permission policies and test runtime behavior. |
+| "We only log for debugging, so it is harmless." | Logs are copied, searched, and viewed by a different audience than source data. | Test with canary data in logs/traces and restrict log access. |
+| "Last year's pentest passed, so we are still compliant." | APIs, permissions, infrastructure, and partners change over time. | Bind evidence to versions and retest on significant changes. |
+| "Closing the ticket means the risk is gone." | Changes may miss other paths or fail to deploy to the right environment. | Retest after deployment and reassess residual risk. |
 
-## 8. Bài tập áp dụng
+## 8. Applied Exercise
 
-Một công ty cho phép trưởng nhóm xem hồ sơ của thành viên trong nhóm, nhân sự xem hồ sơ theo trách nhiệm và nhân viên chỉ xem một phần hồ sơ của chính mình. Hệ thống có endpoint chi tiết, tìm kiếm, tải PDF và xuất báo cáo; log hiện ghi toàn bộ request body.
+A company allows team leads to view profiles of members in their team, HR to view profiles within their assigned scope, and employees to view only part of their own profile. The system exposes detail, search, PDF download, and report export endpoints; logs currently record the entire request body.
 
-Hãy xây dựng một hồ sơ assurance nhỏ gồm:
+Build a compact assurance dossier containing:
 
-1. Danh sách dữ liệu nhạy cảm, các chủ thể, ranh giới tin cậy và ít nhất ba kịch bản tiết lộ trái phép.
-2. Ma trận quyền theo **vai trò × loại tài nguyên × trường dữ liệu × ngữ cảnh**, kèm nguyên tắc mặc định từ chối.
-3. Ít nhất bốn yêu cầu C-xx có điều kiện chấp nhận cụ thể, trong đó có một yêu cầu cho xuất PDF và một yêu cầu cho log.
-4. Một ca kiểm thử âm cho mỗi đường truy cập; nêu bằng chứng cần lưu và cách bảo đảm bằng chứng không chứa dữ liệu nhạy cảm thật.
-5. Cách xử lý nếu bài kiểm thử phát hiện trưởng nhóm A tải được báo cáo của nhóm B, gồm khoanh vùng, sửa lỗi, retest và cập nhật rủi ro.
+1. A list of sensitive data, principals, trust boundaries, and at least three unauthorized disclosure scenarios.
+2. An authorization matrix by **role × resource type × data field × context**, including deny-by-default rules.
+3. At least four C-xx requirements with concrete acceptance criteria, including one for PDF export and one for logging.
+4. One negative test case per access path; state what evidence to retain and how to ensure evidence contains no real sensitive data.
+5. How to respond if testing reveals team lead A can download team B's report, covering scoping, remediation, retesting, and risk updates.
 
-**Tiêu chí tự đánh giá:** người khác có thể đọc yêu cầu, chạy lại kiểm thử trên dữ liệu giả định, thấy rõ kết quả đạt/không đạt và truy ngược đến rủi ro ban đầu mà không cần dựa vào lời khẳng định “đã cấu hình an toàn”.
+**Self-assessment criterion:** someone else should be able to read the requirements, rerun tests on synthetic data, clearly observe pass/fail outcomes, and trace them back to the original risk without relying on an assertion that "it was configured securely."
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Tính bí mật là mục tiêu **ngăn tiết lộ thông tin ngoài phạm vi được phép** trên toàn bộ đường đi và vòng đời dữ liệu. Phân quyền chi tiết, giới hạn dữ liệu, mã hóa, quản lý khóa và vận hành an toàn cần phối hợp, vì mỗi cơ chế chỉ giải quyết một phần rủi ro. Trong security assurance, mục tiêu này phải được diễn đạt thành yêu cầu đo được, liên kết với kiểm soát và **bằng chứng hành vi thực tế**, rồi kiểm tra lại khi hệ thống hoặc rủi ro thay đổi.
+Confidentiality is the objective of **preventing information disclosure outside authorized boundaries** across every path and lifecycle stage. Granular authorization, data minimization, encryption, key management, and secure operations must work together, because each mechanism addresses only part of the risk. In security assurance, this objective must be expressed as measurable requirements, linked to controls and **evidence of actual behavior**, and re-verified whenever the system or risks change.

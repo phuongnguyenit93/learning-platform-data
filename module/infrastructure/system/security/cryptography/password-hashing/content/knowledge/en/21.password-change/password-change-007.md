@@ -1,233 +1,233 @@
-# Chống đổi liên tục
+# Preventing Rapid-Fire Password Changes
 
-Một người dùng vừa đổi mật khẩu vì nghi ngờ tài khoản bị lộ. Vài giây sau, hàng loạt yêu cầu đổi mật khẩu khác xuất hiện từ những phiên đăng nhập không quen thuộc. Hệ thống nên làm gì? **Chặn mọi lần đổi trong 24 giờ** nghe có vẻ an toàn, nhưng lại có thể ngăn chính chủ sở hữu khôi phục tài khoản. Ngược lại, nếu không giới hạn gì, kẻ tấn công có phiên bị chiếm đoạt có thể liên tục thay credential, gây gián đoạn hoặc tiêu tốn tài nguyên password hashing của máy chủ.
+A user just changed their password after suspecting account compromise. Seconds later, a burst of additional password-change requests arrives from unfamiliar login sessions. What should the system do? **Blocking all changes for 24 hours** sounds safe, yet it can lock the rightful owner out of recovering their account. Conversely, with no limits at all, an attacker holding a hijacked session can repeatedly swap credentials, causing disruption or exhausting the server's password-hashing resources.
 
-**Chống đổi liên tục** là thiết kế giới hạn, xác minh và điều phối những thao tác thay đổi mật khẩu trong thời gian ngắn. Mục tiêu không phải ngăn người dùng chủ động đổi mật khẩu, mà là **ngăn lạm dụng, đảm bảo chỉ người được xác thực đủ mức có quyền thay credential, chống ghi đè khi có request cạnh tranh và vẫn duy trì đường khôi phục khẩn cấp**.
+**Preventing rapid-fire password changes** means designing limits, verification, and coordination for repeated password-change operations within a short period. The goal is not to stop users from proactively changing their passwords, but to **prevent abuse, ensure only sufficiently authenticated actors can alter credentials, prevent overwrites across competing requests, and preserve an emergency recovery path**.
 
-Bài học thuộc chương **Đổi mật khẩu**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module hướng tới lưu và xác minh mật khẩu chống dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2 và thực hành salt, điều chỉnh work factor, nâng cấp hash, bảo vệ luồng đăng nhập. Bài này tập trung vào **tính an toàn của luồng đổi mật khẩu**, từ rate limiting, reauthentication, bảo vệ thao tác ghi DB đến xử lý session và giám sát.
+This lesson belongs to the **Password Change** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module covers storing and verifying passwords against offline guessing, distinguishing password hashing from general-purpose encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, and practicing salts, work factor tuning, hash upgrades, and login-flow defense. This lesson focuses on **securing the password-change flow**, from rate limiting and reauthentication to safe DB writes, session handling, and monitoring.
 
-## 1. “Đổi liên tục” có thể là hợp lệ hoặc là tấn công
+## 1. "Rapid-Fire Changes" Can Be Legitimate or an Attack
 
-Không thể phân loại thao tác chỉ bằng số lần thay đổi trong một khoảng ngắn:
+Operations cannot be classified solely by how many changes occurred in a short window:
 
-| Tình huống | Nguyên nhân có thể | Rủi ro cần quan tâm |
+| Situation | Possible Cause | Risk to Consider |
 | --- | --- | --- |
-| Người dùng đổi mật khẩu rồi phát hiện đã nhập nhầm | Thao tác hợp lệ | Cooldown quá cứng gây khóa tài khoản không cần thiết |
-| Người dùng vừa bị lộ mật khẩu, cần đổi lại ngay | Ứng phó sự cố hợp lệ | Chặn đổi khẩn cấp khiến người dùng bị mắc kẹt |
-| Kẻ tấn công đánh cắp một session | Thao tác trái phép từ phiên còn hoạt động | Đổi credential để giành quyền hoặc cản trở chủ tài khoản |
-| Hai thiết bị cùng gửi yêu cầu đổi | Race condition, retry hoặc ứng dụng gửi lặp | Kết quả cuối không xác định, ghi đè password mới |
-| Bot liên tục gọi endpoint đổi mật khẩu | Lạm dụng tài nguyên | CPU/RAM cạn vì Argon2id, bcrypt, scrypt, PBKDF2 |
-| Quy trình reset gửi nhiều email/token liên tiếp | Lạm dụng phương thức phục hồi | Spam, chiếm quyền qua kênh khôi phục, token state sai |
-| Người dùng dùng trình quản lý mật khẩu đồng bộ chậm | Thao tác hợp lệ nhưng có retry | Trả lỗi không rõ có thể gây thêm request lặp |
+| User changes password and notices a typo | Legitimate action | Overly rigid cooldown causes unnecessary lockout |
+| User's password just leaked, needs immediate second change | Legitimate incident response | Blocking emergency change traps the user |
+| Attacker stole a session | Unauthorized operation from active session | Changing credential to seize control or obstruct owner |
+| Two devices submit change requests concurrently | Race condition, retries, or duplicate submissions | Nondeterministic final outcome, newer password overwritten |
+| Bot hammers the password-change endpoint | Resource abuse | CPU/RAM exhaustion from Argon2id, bcrypt, scrypt, PBKDF2 |
+| Reset flow sends repeated emails/tokens | Recovery path abuse | Spam, recovery-channel takeover, inconsistent token state |
+| User's password manager syncs slowly | Legitimate action with retries | Unclear errors can provoke further duplicate requests |
 
-Vì vậy, hệ thống cần phân biệt **lượt yêu cầu** (*attempt*), **lượt thay đổi thực sự đã commit**, **phiên/người thực hiện**, và **mức độ xác thực**. Chỉ dùng một trường `last_password_changed_at` rồi từ chối mọi request mới là không đủ.
+Therefore, the system must distinguish **request attempts** (*attempt*), **committed actual changes**, the **acting session/subject**, and the **authentication level**. Simply storing a `last_password_changed_at` timestamp and rejecting every new request is insufficient.
 
-## 2. Đổi mật khẩu và đặt lại mật khẩu là hai luồng khác nhau
+## 2. Password Change and Password Reset Are Two Separate Flows
 
-**Change password** thường được bắt đầu bởi người dùng đã đăng nhập, nhiều hệ thống yêu cầu nhập mật khẩu hiện tại và xác thực lại hoặc MFA. **Reset password** sử dụng một quy trình khôi phục độc lập khi người dùng quên mật khẩu hoặc mất khả năng đăng nhập; nó cần chứng cứ khôi phục đủ mạnh, thường là token có thời hạn và chỉ dùng một lần.
+**Change password** is normally initiated by a signed-in user; many systems require the current password and reauthentication or MFA. **Reset password** uses an independent recovery workflow when the user forgot their password or cannot sign in; it requires strong recovery proof, typically an expiring single-use token.
 
-| Tiêu chí | Đổi mật khẩu khi đang đăng nhập | Đặt lại mật khẩu qua khôi phục |
+| Criterion | Password Change While Signed In | Password Reset via Recovery |
 | --- | --- | --- |
-| Điểm xuất phát | Phiên được xác thực | Chứng cứ phục hồi danh tính/tài khoản |
-| Xác thực quyền thay đổi | Mật khẩu cũ/re-authentication/MFA hoặc cơ chế tương đương theo policy | Token khôi phục hợp lệ và các biện pháp xác thực bổ sung theo rủi ro |
-| Rủi ro chính | Session bị đánh cắp, CSRF, thay đổi đồng thời | Đánh cắp email, dò/chiếm token, lạm dụng gửi thông báo |
-| Giới hạn tần suất | Theo người dùng, phiên/nguồn và toàn hệ thống | Theo yêu cầu phát token, xác nhận token, account/nguồn/toàn hệ thống |
-| Khi cần đổi khẩn cấp | Có thể cần step-up, không khóa cứng vô hạn | Có đường phục hồi an toàn không phụ thuộc mật khẩu cũ |
+| Starting point | Authenticated session | Account/identity recovery proof |
+| Authority check | Old password/re-authentication/MFA or policy equivalent | Valid recovery token and risk-based extra verification |
+| Primary risks | Stolen session, CSRF, concurrent changes | Email compromise, token guessing/theft, notification abuse |
+| Frequency limits | Per user, session/source, and system-wide | Per token-issuance request, token redemption, account/source/global |
+| Emergency changes | May require step-up, avoid permanent hard locks | Maintain a safe recovery path independent of old password |
 
-**Không dùng cooldown của luồng change để vô hiệu hóa hoàn toàn luồng reset hợp lệ.** Nếu đã xác định nguy cơ bị chiếm quyền, người dùng cần một con đường khôi phục được bảo vệ riêng. Ngược lại, reset cũng không được trở thành cách vượt qua mọi giới hạn và xác thực lại.
+**Never use a change-flow cooldown to completely disable legitimate reset flows.** Once compromise risk is identified, users need a separately protected recovery path. Conversely, reset must not become a bypass around limits and reauthentication.
 
-## 3. Các lớp phòng vệ chống đổi liên tục
+## 3. Defense Layers Against Rapid-Fire Changes
 
-Không một cơ chế đơn lẻ nào giải quyết đủ mọi loại tấn công:
+No single control handles every attack vector:
 
-| Lớp bảo vệ | Câu hỏi nó giải quyết |
+| Defense Layer | Question It Answers |
 | --- | --- |
-| **Reauthentication / step-up** | Chủ thể đang giữ phiên có đủ quyền đổi mật khẩu không? |
-| **MFA theo chính sách và tín hiệu rủi ro** | Có cần thêm bằng chứng khi thiết bị/IP mới hoặc hành vi bất thường không? |
-| **Rate limiting trước KDF** | Có ngăn bot yêu cầu máy chủ xác minh/hash vô hạn không? |
-| **Giới hạn theo account và nguồn** | Có phát hiện nhiều lần đổi tập trung hoặc từ nguồn phân tán không? |
-| **Cooldown mềm và cảnh báo** | Có giảm tần suất thao tác không bình thường mà không khóa nạn nhân không? |
-| **Giao dịch/CAS theo credential version** | Hai request có thể ghi đè nhau không? |
-| **Vô hiệu hóa session và token cần thiết** | Sau khi đổi, phiên cũ còn lợi dụng được không? |
-| **Audit và cảnh báo người dùng** | Chủ tài khoản có biết về lần đổi không mong muốn không? |
-| **Luồng reset/khôi phục độc lập** | Người dùng thật có lấy lại quyền kiểm soát khi credential bị chiếm không? |
+| **Reauthentication / step-up** | Does the session holder have sufficient authority to change the password? |
+| **Policy & risk-based MFA** | Is extra proof needed for a new device/IP or anomalous behavior? |
+| **Rate limiting before KDF** | Does it stop bots from forcing unbounded server verify/hash work? |
+| **Per-account and per-source limits** | Does it catch concentrated or distributed rapid changes? |
+| **Soft cooldowns and alerts** | Does it slow abnormal frequency without locking out the victim? |
+| **Transactions / CAS on credential version** | Can two requests overwrite each other? |
+| **Revoking required sessions and tokens** | After a change, can old sessions still be abused? |
+| **Auditing and user notifications** | Will the account owner learn about unintended changes? |
+| **Independent reset/recovery flow** | Can the real user regain control if credentials are compromised? |
 
-Điểm quan trọng: **rate limiting kiểm soát số thao tác; reauthentication kiểm soát quyền; kiểm soát phiên giới hạn hậu quả; CAS bảo vệ tính nhất quán**. Không nên dùng một ngưỡng đếm để thay thế tất cả.
+Key point: **rate limiting controls operation count; reauthentication controls authority; session controls bound impact; CAS protects consistency**. Never rely on one counter to replace all of them.
 
-## 4. Quy trình đổi mật khẩu an toàn
+## 4. Safe Password-Change Workflow
 
-Một luồng trực quan có thể diễn ra theo thứ tự:
+A clear workflow can proceed in this order:
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu đổi mật khẩu] --> B[HTTPS, CSRF nếu cần, xác thực phiên]
-    B --> C[Rate limit nguồn/account/session và ngân sách KDF]
-    C --> D{Được tiếp nhận?}
-    D -->|Không| E[Throttling/step-up hoặc phục hồi có kiểm soát]
-    D -->|Có| F[Reauthentication theo policy]
-    F --> G{Đủ bằng chứng hiện tại?}
-    G -->|Không| H[Từ chối, ghi nhận rủi ro]
-    G -->|Có| I[Kiểm tra mật khẩu mới và chính sách]
-    I --> J[Hash mới trên server với salt mới]
-    J --> K[Transaction/CAS theo credential version]
-    K --> L{Commit thành công?}
-    L -->|Không| M[Không ghi đè; yêu cầu tải lại/xác thực lại]
-    L -->|Có| N[Thu hồi phiên/token cần thiết, thông báo]
-    N --> O[Giám sát sự kiện đổi thành công]
+    A[User requests password change] --> B[HTTPS, CSRF if needed, validate session]
+    B --> C[Rate limit source/account/session and KDF budget]
+    C --> D{Admitted?}
+    D -->|No| E[Throttling/step-up or controlled recovery]
+    D -->|Yes| F[Policy reauthentication]
+    F --> G{Sufficient current proof?}
+    G -->|No| H[Reject, record risk signal]
+    G -->|Yes| I[Validate new password and policy]
+    I --> J[Hash anew server-side with fresh salt]
+    J --> K[Transaction/CAS on credential version]
+    K --> L{Commit succeeded?}
+    L -->|No| M[Do not overwrite; require reload/reauth]
+    L -->|Yes| N[Revoke sessions/tokens as needed, notify]
+    N --> O[Monitor successful change events]
 ```
 
-Để bảo đảm an toàn:
+To ensure safety:
 
-1. **Xác định người dùng từ session/tài khoản đã xác thực phía server**, không lấy `account_id` tùy ý từ body request làm người được đổi mật khẩu.
-2. **Kiểm soát nguồn và rate limit trước tác vụ KDF** để tránh vừa bị spam vừa tốn CPU/RAM.
-3. **Yêu cầu xác thực lại phù hợp cho hành động nhạy cảm**, đặc biệt với phiên lâu chưa xác thực hoặc tín hiệu bị chiếm quyền. Biện pháp có thể là nhập lại mật khẩu hiện tại, MFA, passkey challenge hoặc step-up khác theo thiết kế.
-4. **Xác minh mật khẩu hiện tại bằng verifier đã lưu** nếu chính sách yêu cầu. Không so sánh plaintext với hash và không tạo hash mới với salt mới rồi so chuỗi.
-5. **Kiểm tra mật khẩu mới** về độ dài, danh sách mật khẩu bị lộ/phổ biến và quy tắc byte/Unicode nhất quán. Không tự cắt, hạ chữ thường hay làm biến đổi âm thầm.
-6. **Sinh verifier mới ở phía server** bằng Argon2id hoặc password hasher được phê duyệt, với salt mới và cost hiện hành.
-7. **Cập nhật nguyên tử có điều kiện** trên phiên bản credential để tránh request cũ ghi đè request mới.
-8. **Xử lý session, refresh token, thông báo, audit và xác nhận thành công** theo chính sách rủi ro.
+1. **Identify the user from the server-verified session/account**, never taking an arbitrary `account_id` from the request body as the target account.
+2. **Enforce source controls and rate limits before KDF work** to prevent both spam and CPU/RAM exhaustion.
+3. **Require appropriate reauthentication for sensitive actions**, especially on stale sessions or takeover signals. Measures include re-entering the current password, MFA, passkey challenges, or another designed step-up.
+4. **Verify the current password against the stored verifier** if policy requires it. Never compare plaintext directly to a hash or generate a new hash with a new salt to compare strings.
+5. **Validate the new password** for length, breached/common lists, and consistent byte/Unicode rules. Never silently truncate, lowercase, or alter it.
+6. **Generate the new verifier server-side** using Argon2id or an approved password hasher, with a fresh salt and current cost.
+7. **Apply an atomic conditional update** on credential version so stale requests never overwrite newer ones.
+8. **Handle sessions, refresh tokens, notifications, auditing, and success responses** per risk policy.
 
-Các bước có thể được tổ chức khác trong hệ thống cụ thể; bất biến là **không tạo quyền đổi credential chỉ từ việc có một session yếu**, không ghi mật khẩu rõ và không tạo kết quả thành công nếu DB chưa commit.
+Steps may be arranged differently in specific systems; the invariants are **never grant credential-change authority from a weak session alone**, never log plaintext passwords, and never report success unless the DB committed.
 
-## 5. Reauthentication quan trọng hơn khóa đổi theo thời gian
+## 5. Reauthentication Matters More Than Time-Based Locks
 
-Một session được tạo từ nhiều ngày trước có thể còn hiệu lực; nó **không nhất thiết** là bằng chứng đủ mới cho việc đổi mật khẩu. Nếu chỉ cần cookie còn sống là thay credential được, người đánh cắp cookie có thể khóa chủ tài khoản ra ngoài.
+A session created days ago may still be valid, yet it **is not necessarily** fresh enough proof for a password change. If holding a live cookie alone lets someone replace credentials, a cookie thief can lock the rightful owner out.
 
-Một policy thực dụng có thể đánh giá:
+A pragmatic policy evaluates:
 
-- **Độ mới của lần xác thực**: hành động nhạy cảm có yêu cầu xác minh lại nếu phiên đã quá cũ không?
-- **Yếu tố xác thực**: có cần MFA/passkey challenge khi đổi mật khẩu hoặc khi mức rủi ro tăng không?
-- **Thay đổi ngữ cảnh**: thiết bị mới, địa chỉ mạng bất thường, thay đổi phương thức khôi phục hoặc nhiều lần đổi gần nhau.
-- **Độ tin cậy của phiên**: phiên vừa được tạo có yếu tố xác thực nào, đang dùng quyền gì và đã qua bước step-up cần thiết chưa?
+- **Authentication recency:** does a sensitive action require re-verification if the session is too old?
+- **Authentication factors:** is an MFA/passkey challenge needed on password change or elevated risk?
+- **Context shifts:** new device, unusual network address, recovery method edits, or rapid repeated changes.
+- **Session assurance:** which factors created the session, what privileges it carries, and whether required step-up passed?
 
-Mật khẩu hiện tại có thể được xác minh bằng `verify(stored_verifier, current_password)`. Nếu dùng MFA hoặc phương thức passwordless, cần có cách step-up tương đương theo policy thay vì mặc định mọi người đều phải biết mật khẩu cũ. **Những bằng chứng dùng để step-up không được lấy từ chính request chưa được tin cậy.**
+The current password can be checked via `verify(stored_verifier, current_password)`. With MFA or passwordless methods, provide an equivalent policy step-up rather than assuming everyone has an old password. **Evidence used for step-up must never come solely from the untrusted request itself.**
 
-Ví dụ về quyết định:
+Decision examples:
 
-| Tình huống | Phản ứng hợp lý |
+| Situation | Reasonable Response |
 | --- | --- |
-| Phiên vừa qua MFA, thao tác đổi mật khẩu lần đầu | Kiểm tra điều kiện, thực hiện thay đổi theo policy |
-| Phiên lâu không xác thực, yêu cầu đổi liên tục | Yêu cầu reauthentication hoặc step-up |
-| Nhiều yêu cầu từ phiên/nguồn mới đáng ngờ | Giới hạn, cảnh báo, kiểm tra thêm |
-| Người dùng báo bị lộ mật khẩu | Cho phép **đường khẩn cấp xác thực đủ mạnh**, không bắt chờ một cooldown cứng kéo dài |
-| Thiết bị bị mất, người dùng không còn phiên tin cậy | Dẫn tới quy trình khôi phục được bảo vệ riêng |
+| Session recently completed MFA, first password change | Check conditions, perform change per policy |
+| Stale session, rapid repeated change requests | Require reauthentication or step-up |
+| Multiple requests from suspicious new session/source | Throttle, alert, require stronger verification |
+| User reports password compromise | Permit an **emergency path with strong verification**, without forcing a long hard cooldown |
+| Device lost, user has no trusted session | Route to a separately protected recovery workflow |
 
-**Không áp đặt chính sách đổi mật khẩu định kỳ tùy tiện** để “tăng an toàn”. Các hướng dẫn xác thực hiện đại không khuyến khích bắt đổi theo lịch khi không có bằng chứng mật khẩu bị lộ. Giới hạn chống lạm dụng phải khác với việc cưỡng bức đổi theo chu kỳ.
+**Do not impose arbitrary periodic password-rotation policies** to "increase security." Modern authentication guidelines discourage scheduled rotation without compromise evidence. Anti-abuse throttling must remain distinct from forced periodic changes.
 
-## 6. Thiết kế rate limiting nhiều lớp cho endpoint đổi mật khẩu
+## 6. Designing Multi-Layer Rate Limiting for the Password-Change Endpoint
 
-Để chống bot, người dùng vô ý thao tác lặp và kẻ tấn công phân tán, rate limiter có thể dùng:
+To stop bots, accidental user repeats, and distributed attackers, rate limiters can key on:
 
-| Khóa giới hạn | Mục đích | Điều phải tránh |
+| Limit Key | Purpose | Pitfall to Avoid |
 | --- | --- | --- |
-| **Nguồn IP/prefix đáng tin** | Giảm spam từ một mạng | Nhầm người dùng chung NAT với cùng một attacker |
-| **Authenticated account ID** | Chặn đổi tập trung từ nhiều IP | Để attacker khóa cứng tài khoản nạn nhân bằng vài request |
-| **Session/device được xác minh** | Giảm request lặp từ một phiên | Tin cookie dễ giả hoặc fingerprint làm căn cứ duy nhất |
-| **Tenant/toàn cụm** | Giữ ngân sách dịch vụ khi có đợt abuse | Ngưỡng quá chặt gây ảnh hưởng cả tổ chức |
-| **Số attempt reauthentication thất bại** | Hạn chế thử mật khẩu cũ hoặc MFA | Trộn với bộ đếm đổi mật khẩu thành công |
-| **Số lần đổi đã commit** | Quan sát biến động credential thực tế | Tăng bộ đếm thành công trước khi DB thực sự commit |
-| **Yêu cầu reset/token/email** | Chống spam luồng khôi phục | Coi reset là endpoint không bị giới hạn |
+| **Trusted source IP/prefix** | Curb spam from one network | Treating NAT-sharing users as one attacker |
+| **Authenticated account ID** | Block concentrated changes across many IPs | Letting an attacker hard-lock a victim's account with a few requests |
+| **Verified session/device** | Curb repeated requests from one session | Relying solely on spoofable cookies or fingerprints |
+| **Tenant / cluster-wide** | Protect service budget during abuse spikes | Overly tight limits disrupting an entire organization |
+| **Failed reauth attempts** | Throttle guessing old passwords or MFA | Mixing with counters for successful password changes |
+| **Committed password changes** | Observe actual credential churn | Incrementing success counter before DB commit |
+| **Reset / token / email requests** | Prevent recovery-flow spam | Leaving reset endpoints unthrottled |
 
-Ngưỡng ví dụ như “3 yêu cầu thay đổi/phút/phiên” hay “5 lần đổi thành công/ngày/tài khoản” **chỉ là ví dụ thiết kế để thảo luận**, không phải mức chuẩn. Tùy sản phẩm, người dùng hợp lệ có thể cần nhiều lần đổi gần nhau, nhất là sau sự cố tài khoản.
+Example thresholds like "3 change requests/minute/session" or "5 successful changes/day/account" **are design discussion examples only**, not universal standards. Depending on the product, legitimate users may need several changes close together, especially during account recovery.
 
-### Đếm attempt và đếm change thành công riêng
+### Count Attempts and Successful Changes Separately
 
 ```text
 Attempt limiter:
-    Được dùng TRƯỚC khi verify mật khẩu cũ hoặc hash mật khẩu mới.
-    Mục đích: giới hạn CPU/RAM và số lần thử.
+    Applied BEFORE verifying the old password or hashing the new password.
+    Purpose: bound CPU/RAM usage and trial count.
 
 Successful-change signal:
-    Chỉ tăng SAU khi transaction đổi verifier commit thành công.
-    Mục đích: phát hiện đổi bất thường, audit và kích hoạt step-up.
+    Incremented ONLY AFTER the verifier-update transaction commits.
+    Purpose: spot anomalous churn, audit, and trigger step-up.
 
 Failure/risk signal:
-    Theo dõi reauthentication sai, token reset lỗi, nhiều thiết bị.
-    Mục đích: đánh giá abuse, không cấp quyền đổi credential.
+    Tracks failed reauth, invalid reset tokens, multiple devices.
+    Purpose: assess abuse without granting credential-change authority.
 ```
 
-Nếu hai request cùng lúc đều vượt qua admission control, **đó chưa phải bảo đảm cho phép cả hai cùng commit**. Quy tắc về số lần đổi thành công, credential version và tình trạng bảo mật của account phải được kiểm tra/cập nhật **nguyên tử** tại điểm commit.
+If two requests pass admission control at the same time, **that does not guarantee both may commit**. Successful-change quotas, credential versions, and account security status must be checked/updated **atomically** at commit time.
 
-### Fixed window, sliding window và token bucket
+### Fixed Window, Sliding Window, and Token Bucket
 
-| Thuật toán | Đặc tính | Điểm cần kiểm tra |
+| Algorithm | Characteristics | Details to Check |
 | --- | --- | --- |
-| **Fixed window** | Đếm trong một khoảng cố định, dễ triển khai | Burst tại ranh giới cửa sổ; atomic increment và TTL |
-| **Sliding window** | Đếm trong khoảng trượt, giúp quan sát spike đều hơn | Số trạng thái, TTL, chi phí lưu trữ |
-| **Token bucket** | Cho phép burst nhỏ rồi bổ sung token theo nhịp | Capacity, refill rate, cập nhật nguyên tử và clock |
+| **Fixed window** | Counts within fixed intervals; easy to implement | Boundary bursts; atomic increments and TTLs |
+| **Sliding window** | Counts over rolling intervals; smooths spikes | State count, TTLs, storage cost |
+| **Token bucket** | Allows small bursts then refills at steady rate | Capacity, refill rate, atomic updates, and clocks |
 
-Với rate limiter phân tán, không dùng chuỗi `GET` → `SET` không nguyên tử. Redis script, gateway được bảo trì hoặc một dịch vụ limiter có tính nhất quán rõ ràng có thể giúp tránh lost update. Nếu kiểm tra nhiều khóa bằng các phép gọi độc lập, phải hiểu rằng những phép kiểm tra đó **không tự trở thành giao dịch nguyên tử đa khóa**, nhất là khi triển khai Redis Cluster.
+For distributed rate limiters, never use non-atomic `GET` -> `SET` sequences. Redis scripts, managed gateways, or limiter services with clear consistency semantics prevent lost updates. Checking multiple keys via separate calls **does not automatically form an atomic multi-key transaction**, especially on Redis Cluster.
 
-## 7. Cooldown mềm thay vì khóa cứng vô thời hạn
+## 7. Soft Cooldowns Instead of Indefinite Hard Locks
 
-**Cooldown** là khoảng thời gian giãn giữa các hành động. Nó hữu ích khi giúp người dùng tránh thao tác lặp nhầm, nhưng dễ phản tác dụng nếu kẻ xấu gây ra cooldown cho tài khoản người khác.
+A **cooldown** spaces out actions. It helps prevent accidental duplicate submissions, yet backfires if an adversary can trigger a cooldown against someone else's account.
 
-| Chính sách | Ưu điểm | Rủi ro |
+| Policy | Advantage | Risk |
 | --- | --- | --- |
-| Không có cooldown, chỉ reauthentication | Ít cản trở khôi phục khẩn cấp | Có thể bị lạm dụng nếu limiter/step-up yếu |
-| Giãn nhịp ngắn theo phiên/nguồn | Giảm spam và accidental double-submit | Cần xử lý retry và hiển thị UI rõ |
-| Cooldown mềm theo account + step-up | Giảm đổi hàng loạt, vẫn có cách tiếp tục khi đủ bằng chứng | Cần thiết kế kênh step-up an toàn |
-| Khóa account cố định nhiều giờ sau vài lần đổi | Dễ lập trình | Kẻ tấn công có thể cố ý khóa nạn nhân; ngăn xử lý sự cố thật |
-| Quy trình rà soát tăng cường khi rủi ro cao | Phù hợp hành động bất thường | Có thể làm tăng gánh nặng hỗ trợ và ảnh hưởng UX |
+| No cooldown, reauthentication only | Minimal friction for emergency recovery | Abusable if limiter/step-up is weak |
+| Short per-session/source pacing | Curbs spam and double-submits | Needs clean retry handling and clear UI |
+| Account-level soft cooldown + step-up | Curbs rapid bulk changes while allowing well-proven changes | Requires secure step-up design |
+| Fixed multi-hour account lock after a few changes | Simple to code | Attackers can intentionally lock victims; blocks real incident response |
+| Escalated review under high risk | Suits anomalous behavior | Increases support load and impacts UX |
 
-**Ưu tiên phản ứng theo rủi ro hơn một lệnh cấm đổi tuyệt đối.** Có thể thông báo rằng thao tác tiếp theo cần xác thực lại, yêu cầu MFA hoặc chuyển sang quy trình phục hồi. Đối với trường hợp có dấu hiệu bị chiếm quyền, chính sách nên có cách thực hiện một **thao tác thay đổi mật khẩu khẩn cấp, đủ mạnh và có kiểm toán** dù ngưỡng đổi bình thường đã chạm.
+**Prefer risk-based escalation over absolute bans.** You can inform the user that another change requires reauthentication, MFA, or recovery verification. When takeover signs exist, policy should allow a **strongly authenticated, audited emergency password change** even if normal thresholds were hit.
 
-Cooldown không thay thế việc kiểm tra mật khẩu hiện tại, bảo vệ CSRF và giới hạn số request đắt tài nguyên. Một client cố tình gửi 1.000 yêu cầu trong thời gian chờ vẫn phải bị chặn từ sớm.
+Cooldowns do not replace current-password checks, CSRF protection, or resource throttling. A client blasting 1,000 requests during a cooldown must still be rejected early.
 
-## 8. Password hashing làm thao tác đổi mật khẩu tốn tài nguyên
+## 8. Password Hashing Makes Password Changes Resource-Heavy
 
-Trong một lần đổi mật khẩu tiêu chuẩn, máy chủ có thể phải:
+During a standard password change, the server may need to:
 
-1. **Verify mật khẩu hiện tại**, tính password KDF với tham số đã lưu.
-2. **Kiểm tra mật khẩu mới có trùng mật khẩu hiện tại hoặc lịch sử không**, có thể phát sinh thêm phép verify nếu áp dụng chính sách lịch sử.
-3. **Hash mật khẩu mới** bằng tham số hiện hành và salt mới.
-4. **Commit** thay đổi và xử lý hậu kỳ.
+1. **Verify the current password**, running the password KDF with stored parameters.
+2. **Check whether the new password matches the current password or history**, potentially incurring extra verifies under a history policy.
+3. **Hash the new password** with current parameters and a fresh salt.
+4. **Commit** the update and run post-commit tasks.
 
-Điều đó có nghĩa một request đổi mật khẩu **có thể tốn nhiều phép KDF** hơn một request login bình thường. Với Argon2id hoặc scrypt, bộ nhớ làm việc có thể đáng kể; với bcrypt và PBKDF2, tải CPU có thể là nút thắt.
+Consequently, a password-change request **can execute more KDF operations** than a normal login request. With Argon2id or scrypt, working memory can be substantial; with bcrypt and PBKDF2, CPU load may bottleneck.
 
-Giả sử một lần Argon2id dùng khoảng **64 MiB** bộ nhớ làm việc. Nếu 80 request được cho phép thực hiện hash đồng thời, phép tính dung lượng đơn giản cho một pha hash trên mỗi request là:
+Suppose one Argon2id run uses roughly **64 MiB** of working memory. If 80 requests are permitted to hash concurrently, a simple capacity estimate for one hashing phase per request is:
 
 ```text
-80 × 64 MiB = 5.120 MiB ≈ 5 GiB
+80 × 64 MiB = 5,120 MiB ≈ 5 GiB
 ```
 
-Đây là **phép tính minh họa**, chưa cộng overhead và không nói 80 request sẽ thực sự dùng đúng 5 GiB ở mọi thư viện. Nếu một request tiến hành verify, kiểm tra history rồi hash mới **tuần tự**, bộ nhớ đỉnh không nhất thiết là tổng RAM của ba phép. Nếu hệ thống gọi song song nhiều phép KDF, áp lực bộ nhớ có thể khác. Cần đo peak RAM, CPU, thời gian xử lý và tải đồng thời.
+This is an **illustrative estimate**, excluding overhead and not claiming 80 requests consume exactly 5 GiB across every library. If a single request runs verify, history checks, and new hashing **sequentially**, peak memory is not necessarily the sum of all three. If a system executes multiple KDF calls in parallel, memory pressure differs. Measure peak RAM, CPU, latency, and concurrency.
 
-Biện pháp cần có:
+Required safeguards:
 
-- **Admission control trước KDF**, giới hạn số attempt đổi mật khẩu theo nguồn/phiên/account.
-- **Worker pool hoặc semaphore** giới hạn số tác vụ password hash/verify chạy cùng lúc, chia sẻ ngân sách với login, signup và reset.
-- **Hàng đợi có giới hạn**, timeout và backpressure; không giữ mật khẩu ở queue bền vững chỉ để hash sau.
-- **Benchmark p50/p95/p99** cho cả verify/hash mới và API end-to-end; theo dõi OOM, CPU throttling, queue length.
-- **Không hạ work factor hoặc thay bằng SHA-256 nhanh** chỉ vì endpoint bị spam; giải quyết tải ở tầng rate limiting và hạ tầng.
+- **Admission control before the KDF**, limiting change attempts per source/session/account.
+- **Worker pool or semaphore** capping concurrent password hash/verify tasks, sharing capacity budgets with login, signup, and reset.
+- **Bounded queues**, timeouts, and backpressure; never persist plaintext passwords in durable queues to hash later.
+- **Benchmark p50/p95/p99** for both verify/hash and end-to-end APIs; monitor OOMs, CPU throttling, and queue length.
+- **Never lower work factors or swap in fast SHA-256** under endpoint spam; solve load at rate limiting and infrastructure layers.
 
-**Rate limiting online không ngăn dò đoán offline** nếu password verifier bị lấy cắp. Dù đổi nhiều hay ít, mật khẩu mới luôn phải được lưu bằng password hasher phù hợp, salt riêng và cost đã được đánh giá.
+**Online rate limiting cannot stop offline guessing** if password verifiers are stolen. Regardless of change frequency, always store new passwords using a proper password hasher, unique salt, and evaluated cost.
 
-## 9. Chống race condition: credential version và compare-and-swap
+## 9. Preventing Race Conditions: Credential Version and Compare-and-Swap
 
-Giả sử cùng tài khoản đang có verifier `H0` và `credential_version=7`. Hai request đổi mật khẩu A và B chạy gần nhau:
+Suppose an account holds verifier `H0` and `credential_version=7`. Two change requests A and B run closely together:
 
 ```text
-Thời điểm 1: A đọc H0, version=7; verify mật khẩu hiện tại -> đúng.
-Thời điểm 2: B đọc H0, version=7; verify mật khẩu hiện tại -> đúng.
-Thời điểm 3: A tạo verifier H_A cho mật khẩu mới A.
-Thời điểm 4: B tạo verifier H_B cho mật khẩu mới B.
+Time 1: A reads H0, version=7; verifies current password -> valid.
+Time 2: B reads H0, version=7; verifies current password -> valid.
+Time 3: A computes verifier H_A for new password A.
+Time 4: B computes verifier H_B for new password B.
 
-Nếu UPDATE không có điều kiện:
-    A ghi H_A, B ghi H_B đè lên -> A tưởng đổi thành công nhưng
-    mật khẩu mới A không còn đăng nhập được.
+With unconditional UPDATE:
+    A writes H_A, B overwrites with H_B -> A thinks change succeeded,
+    yet new password A no longer logs in.
 
-Nếu UPDATE dùng credential_version:
-    A: UPDATE WHERE version=7 -> thành công, version=8.
-    B: UPDATE WHERE version=7 -> 0 dòng, phải xử lý xung đột.
+With credential_version UPDATE:
+    A: UPDATE WHERE version=7 -> succeeds, version=8.
+    B: UPDATE WHERE version=7 -> 0 rows, must handle conflict.
 ```
 
-Phải tránh kiểu cập nhật “last writer wins” đối với credential. Một cách làm là **optimistic concurrency control** với `credential_version` và khóa tài khoản lấy từ session đã xác thực.
+Avoid "last writer wins" updates for credentials. One solution is **optimistic concurrency control** using `credential_version` and the account ID from the authenticated session.
 
-### SQL minh họa
+### Illustrative SQL
 
 ```sql
--- Cấu trúc tối giản theo cú pháp PostgreSQL.
+-- Minimal schema using PostgreSQL syntax.
 CREATE TABLE password_credentials (
     user_id BIGINT PRIMARY KEY,
     password_verifier TEXT NOT NULL,
@@ -235,8 +235,8 @@ CREATE TABLE password_credentials (
     changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Hệ thống đã xác minh quyền đổi và tạo :fresh_verifier trước đó.
--- :expected_version là phiên bản đã đọc trước khi verify.
+-- The system already verified change authority and computed :fresh_verifier.
+-- :expected_version is the version read prior to verification.
 UPDATE password_credentials
 SET password_verifier = :fresh_verifier,
     credential_version = credential_version + 1,
@@ -246,34 +246,34 @@ WHERE user_id = :authenticated_user_id
 RETURNING credential_version, changed_at;
 ```
 
-**Chỉ khi UPDATE trả đúng một dòng và transaction commit thành công mới công bố rằng mật khẩu đã thay đổi.** Nếu trả 0 dòng, đó có thể là thay đổi đồng thời, record đã bị chuyển hoặc trạng thái không hợp lệ; không tự thử UPDATE không điều kiện để “chắc chắn thành công”.
+**Report that the password changed only when UPDATE returns exactly one row and the transaction commits.** If 0 rows match, a concurrent change, moved record, or invalid state occurred; never fall back to an unconditional `UPDATE` to "force success."
 
-Trong production, việc kiểm tra quota số lần **đổi thành công** theo account có thể cần thực hiện trong **cùng transaction hoặc thao tác nguyên tử** với thay credential. Nếu kiểm tra quota ở một nơi rồi UPDATE ở nơi khác không đồng bộ, hai request có thể cùng vượt ngưỡng dù đã có CAS. Tùy chính sách, có thể khóa ngắn một bản ghi trạng thái, kiểm tra policy và cập nhật dữ liệu liên quan cùng giao dịch; **không giữ khóa DB trong suốt thời gian chạy KDF** nếu có cách thiết kế an toàn khác.
+In production, checking **successful-change quotas** per account may need to happen inside the **same transaction or atomic operation** as updating the credential. Checking quota in one place and updating asynchronously elsewhere lets two concurrent requests slip past the cap even with CAS. Depending on policy, briefly lock a state record, verify policy, and update related fields together; **never hold DB locks throughout KDF execution** if a safer design exists.
 
-### Xử lý request lặp và lỗi mạng
+### Handling Retries and Network Failures
 
-Sau khi DB commit, kết nối có thể đứt trước khi client nhận response. Client retry với mật khẩu cũ có thể thất bại vì password đã đổi. Do đó:
+After the DB commits, the connection may drop before the client receives the response. A client retrying with the old password will fail because the password already changed. Therefore:
 
-- **Không tự động thực hiện lại thao tác đổi** với mật khẩu đã bị stale mà không xác minh lại trạng thái.
-- Có thể dùng **idempotency key được gắn với actor/session và thời gian**, nhưng không lưu plaintext password trong cache hoặc bảng idempotency. Một bản ghi kết quả trạng thái đã khử nhạy cảm có thể hỗ trợ trả lời retry theo policy.
-- Khi xác định hai request cạnh tranh, trả lỗi xung đột/thông báo an toàn để người dùng tải lại, đăng nhập lại hoặc thực hiện phục hồi phù hợp.
-- Bảo đảm callback thông báo và sự kiện audit không tuyên bố thành công trước khi biết transaction đã commit.
+- **Never automatically re-run the change** using a stale password without re-verifying state.
+- You may use an **idempotency key bound to actor/session and time**, without storing plaintext passwords in caches or idempotency tables. A sanitized status record can answer retries per policy.
+- When two requests collide, return a conflict error/safe notice prompting the user to reload, re-login, or follow proper recovery.
+- Ensure notification callbacks and audit events never claim success before transaction commit is confirmed.
 
 ```mermaid
 flowchart TD
-    A[Đọc verifier H0, version 7] --> B[Verify old password + step-up]
-    B --> C[Hash new password thành H1]
+    A[Read verifier H0, version 7] --> B[Verify old password + step-up]
+    B --> C[Hash new password to H1]
     C --> D[UPDATE WHERE credential_version=7]
-    D --> E{Có bản ghi được cập nhật và commit?}
-    E -->|Không| F[Không ghi đè; xung đột, kiểm tra lại]
-    E -->|Có| G[Version 8; ghi audit/outbox]
-    G --> H[Thu hồi phiên/token theo policy]
-    H --> I[Thông báo thành công]
+    D --> E{Row updated and committed?}
+    E -->|No| F[Do not overwrite; conflict, re-check]
+    E -->|Yes| G[Version 8; write audit/outbox]
+    G --> H[Revoke sessions/tokens per policy]
+    H --> I[Report success]
 ```
 
-## 10. Ví dụ Python: điều phối đổi mật khẩu an toàn
+## 10. Python Example: Orchestrating Safe Password Changes
 
-Ví dụ sau dùng `argon2-cffi` và một số thành phần repository/auth giả định để minh họa cách sắp xếp những quyết định nhạy cảm. Nó **không phải endpoint hoàn chỉnh chạy ngay**: các interface phải được triển khai với transaction, rate limiter phân tán, chính sách xác thực lại và session management thực tế.
+This example uses `argon2-cffi` and hypothetical repository/auth components to illustrate how sensitive decisions are ordered. It is **not a drop-in complete endpoint**: interfaces must be backed by real transactions, distributed rate limiters, reauthentication policies, and session management.
 
 ```python
 from dataclasses import dataclass
@@ -301,10 +301,10 @@ class ChangeResult:
     outcome: ChangeOutcome
 
 
-# Cấu hình LAB: cần đo trên production-like infrastructure.
+# LAB configuration: benchmark on production-like infrastructure.
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, ví dụ 64 MiB
+    memory_cost=65536,  # KiB, e.g., 64 MiB
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -324,42 +324,42 @@ def change_password(
     session_manager,
     audit,
 ) -> ChangeResult:
-    # user_id phải lấy từ session phía server, không từ client body.
+    # user_id must come from server-side session, never client body.
     user_id = auth.authenticated_subject(session)
     if user_id is None:
         return ChangeResult(ChangeOutcome.AUTH_REQUIRED)
 
-    # Admission control trước mọi phép KDF. Các khóa nguồn/phiên/account
-    # và giới hạn concurrent KDF được quản lý phía server.
+    # Admission control before any KDF work. Source/session/account keys
+    # and KDF concurrency bounds are managed server-side.
     if not limiter.allow_password_change_attempt(session, user_id):
         return ChangeResult(ChangeOutcome.DENIED)
 
     if not auth.has_required_recent_reauthentication(session, user_id):
         return ChangeResult(ChangeOutcome.AUTH_REQUIRED)
 
-    # Kiểm tra chính sách không cần hash trước để giảm tải.
+    # Validate non-hashing policy checks first to reduce load.
     password_policy.validate_candidate(new_password)
     credential = repo.read_password_credential(user_id)
     if credential is None:
         return ChangeResult(ChangeOutcome.DENIED)
 
-    # Trong production, repo/parser phải validate algorithm/params và
-    # giới hạn tài nguyên trước khi gọi verify.
+    # In production, repo/parser must validate algorithm/params and
+    # resource bounds before calling verify.
     if not repo.is_supported_verifier(credential.password_verifier):
         return ChangeResult(ChangeOutcome.DENIED)
 
-    # Bước 1: mật khẩu HIỆN TẠI phải xác minh được.
+    # Step 1: CURRENT password must verify.
     try:
         hasher.verify(credential.password_verifier, old_password)
     except VerifyMismatchError:
         return ChangeResult(ChangeOutcome.DENIED)
     except (InvalidHashError, VerificationError):
-        # Verifier lỗi hoặc lỗi xác minh khác: fail closed; ghi mã lỗi
-        # đã khử nhạy cảm ở tầng ứng dụng, không coi là password sai.
+        # Corrupted verifier or verification failure: fail closed; emit sanitized
+        # error code in application logs, do not treat as wrong password.
         return ChangeResult(ChangeOutcome.TEMPORARILY_UNAVAILABLE)
 
-    # Bước 2: mật khẩu MỚI không được trùng mật khẩu hiện tại.
-    # VerifyMismatchError ở bước này là kết quả mong muốn (khác nhau).
+    # Step 2: NEW password must not match current password.
+    # VerifyMismatchError here is the desired outcome (they differ).
     try:
         hasher.verify(credential.password_verifier, new_password)
     except VerifyMismatchError:
@@ -369,9 +369,9 @@ def change_password(
     else:
         return ChangeResult(ChangeOutcome.DENIED)
 
-    # Kiểm tra quota lần đổi thành công, tín hiệu rủi ro và chính sách
-    # override/khẩn cấp phải được repo xác thực ở điểm commit.
-    fresh_verifier = hasher.hash(new_password)  # Salt mới từ CSPRNG.
+    # Successful-change quota checks, risk signals, and override/emergency
+    # policies must be validated by repo at commit time.
+    fresh_verifier = hasher.hash(new_password)  # Fresh salt from CSPRNG.
     changed = repo.compare_and_swap_change_with_policy(
         user_id=user_id,
         expected_version=credential.credential_version,
@@ -381,58 +381,58 @@ def change_password(
     if not changed:
         return ChangeResult(ChangeOutcome.CONFLICT)
 
-    # Session revocation và outbox/audit cần bảo đảm được kích hoạt
-    # bền vững khi commit; xem mục nói về giao dịch và outbox.
+    # Session revocation and outbox/audit must be triggered durably on commit;
+    # see sections on transactions and outbox.
     session_manager.revoke_other_sessions(user_id, current=session.id)
     audit.record_password_change_event(user_id)
     return ChangeResult(ChangeOutcome.CHANGED)
 ```
 
-**Lưu ý chuyên môn về ví dụ:**
+**Technical notes on the example:**
 
-- Thư viện `argon2-cffi` ném `VerifyMismatchError` (một dạng `VerificationError`) khi mật khẩu không khớp: ở bước verify **mật khẩu hiện tại** thì phải từ chối; ở bước verify **mật khẩu mới** thì đó là kết quả cho thấy hai mật khẩu khác nhau. Vì vậy phải bắt ngoại lệ này **trước** `VerificationError`, không dùng một nhánh xử lý cho cả hai mục đích.
-- Khi cần kiểm tra mật khẩu mới **không trùng mật khẩu cũ**, một lần gọi `verify(old_verifier, new_password)` tốn thêm KDF và phải được giới hạn tài nguyên. Những ngoại lệ khác ngoài mismatch cần được phân loại/giám sát riêng ở implementation thật, không đưa vào nhánh thành công.
-- Nếu hệ thống dùng bcrypt, scrypt hoặc PBKDF2 legacy, hàm verify phải dispatch theo algorithm identifier và tham số đã lưu; không gọi Argon2id một cách máy móc lên verifier cũ.
-- Kiểm tra mật khẩu có trong danh sách bị lộ, chính sách mật khẩu dài, Unicode/byte encoding và MFA phải được triển khai bởi những thành phần có trách nhiệm rõ ràng, **không log mật khẩu**.
-- `compare_and_swap_change_with_policy` cần bảo đảm trong DB rằng **credential version vẫn đúng và quy tắc commit cho phép thay đổi**; một hàm repo chỉ gọi UPDATE đơn giản nhưng không kiểm tra state có thể bỏ qua quota hoặc account protection.
-- Trong production, không nên xem thao tác gọi session manager/audit sau DB là bảo đảm nguyên tử. Cần thiết kế outbox hoặc cơ chế có thể retry an toàn, như phần tiếp theo.
+- `argon2-cffi` raises `VerifyMismatchError` (a subclass of `VerificationError`) on mismatch: when verifying the **current password**, mismatch must reject; when verifying the **new password**, mismatch confirms the two passwords differ. Therefore catch `VerifyMismatchError` **before** `VerificationError` rather than sharing one handler for both purposes.
+- When ensuring the new password **does not match the old one**, calling `verify(old_verifier, new_password)` costs an extra KDF and must be resource-bounded. Exceptions other than mismatch require separate classification/monitoring in real code rather than falling into success.
+- If the system holds legacy bcrypt, scrypt, or PBKDF2 records, dispatch verification by stored algorithm identifier and parameters; never blindly feed legacy verifiers into Argon2id.
+- Breached-password lookups, long-password rules, Unicode/byte encoding, and MFA must be enforced by dedicated components **without logging passwords**.
+- `compare_and_swap_change_with_policy` must enforce inside the DB that the **credential version still matches and commit rules allow the change**; a naive repo `UPDATE` ignoring state can bypass quotas or account protections.
+- In production, calling session manager/audit after the DB call is not atomic by itself. Use an outbox or safe retry mechanism as described next.
 
-## 11. Sau khi đổi: phiên đăng nhập, token và thông báo
+## 11. Post-Change: Sessions, Tokens, and Notifications
 
-Nếu mật khẩu đã đổi mà các phiên trái phép vẫn còn hiệu lực, kẻ tấn công có session bị đánh cắp có thể tiếp tục truy cập. Một chính sách đổi mật khẩu cần nói rõ:
+If the password changes while unauthorized sessions remain valid, an attacker with a stolen session retains access. A password-change policy must specify:
 
-1. **Thu hồi những phiên đăng nhập nào?** Nhiều sản phẩm thu hồi các session khác và yêu cầu đăng nhập lại; với rủi ro cao có thể thu hồi cả phiên hiện tại sau khi hoàn tất thao tác.
-2. **Refresh token, remember-me token và token dài hạn** có được vô hiệu hóa hoặc tăng phiên bản credential/session để chặn sử dụng tiếp không?
-3. **Ứng dụng nhiều thiết bị** có đồng bộ trạng thái thu hồi kịp thời không? Tránh chỉ xóa cookie trên trình duyệt hiện tại trong khi token cũ ở thiết bị khác vẫn dùng được.
-4. **Thông báo thay đổi** có được gửi tới kênh liên hệ đã xác minh, không đính kèm password/verifier, và có đường báo cáo thay đổi không mong muốn?
-5. **Các thay đổi liên quan** như email khôi phục, MFA enrollment, passkey, thiết bị tin cậy có cần yêu cầu thêm xác thực và ghi audit độc lập không?
+1. **Which sessions are revoked?** Many products revoke other sessions and require re-login; under high risk, revoke even the current session after completion.
+2. **Refresh tokens, remember-me tokens, and long-lived tokens:** are they invalidated or blocked via an incremented credential/session version?
+3. **Multi-device apps:** does revocation state propagate promptly? Avoid clearing cookies only in the active browser while old tokens stay valid elsewhere.
+4. **Change notifications:** sent to a verified contact channel without passwords/verifiers, offering a way to report unauthorized changes?
+5. **Related changes:** recovery emails, MFA enrollment, passkeys, and trusted devices—do they require extra auth and independent audits?
 
-Không nhất thiết mọi sản phẩm thu hồi tất cả phiên trong mọi trường hợp; quyết định phụ thuộc threat model, trải nghiệm và quy định. Tuy nhiên, **cần chính sách rõ, có kiểm thử và cơ chế kiểm soát các phiên bị nghi đã chiếm đoạt**.
+Not every product must revoke all sessions in all cases; decisions depend on threat model, UX, and regulations. Still, **there must be a clear, tested policy and mechanism to contain compromised sessions**.
 
-### Commit DB và side effect phải nhất quán
+### DB Commit and Side Effects Must Be Consistent
 
-Lỗi hay gặp: DB đã lưu password mới, nhưng dịch vụ thu hồi token bị timeout hoặc sự kiện audit chưa được gửi. Hệ thống không thể coi “mật khẩu đã đổi” đồng nghĩa “mọi session đã bị thu hồi”.
+Common mistake: the DB saved the new password, yet the token revocation service timed out or the audit event dropped. The system cannot treat "password changed" as automatically meaning "all sessions revoked."
 
-Một cách tiếp cận:
+One approach:
 
-- **Trong cùng transaction** cập nhật verifier/version, trạng thái quota thành công, mốc thay đổi, ghi audit/outbox có độ bền phù hợp và (nếu thiết kế cho phép) tăng `session_version`.
-- **Sau commit**, worker tin cậy xử lý outbox để thu hồi các session/token và gửi thông báo; tác vụ phải idempotent và có retry.
-- Với thao tác có yêu cầu thu hồi **ngay**, có thể dùng `session_version` hoặc `token_version` được kiểm tra khi xác thực mỗi request để token cũ không còn quyền trước cả khi hệ thống dọn các bản ghi session.
-- Khi dependency lỗi, phải có monitoring, retry và biện pháp giảm rủi ro; **không báo rằng mọi phiên đã thu hồi nếu chưa có bằng chứng**.
+- **In the same transaction**, update the verifier/version, successful quota state, change timestamp, durable audit/outbox entries, and (if supported) increment `session_version`.
+- **Post-commit**, a trusted worker processes the outbox to revoke sessions/tokens and send notifications; tasks must be idempotent with retries.
+- Where **immediate** revocation is required, check `session_version` or `token_version` on every request so old tokens lose access even before session records are cleaned up.
+- When dependencies fail, maintain monitoring, retries, and mitigations; **never report all sessions revoked without proof**.
 
-Không đưa plaintext password hoặc full verifier vào outbox, queue hay hệ thống email. Chỉ lưu ID sự kiện, account, phiên bản credential/session và metadata tối thiểu cần thiết theo chính sách bảo mật.
+Never place plaintext passwords or full verifiers in outboxes, queues, or emails. Store only event IDs, account IDs, credential/session versions, and minimal metadata per security policy.
 
-## 12. Có nên cấm tái sử dụng mật khẩu cũ?
+## 12. Should Reusing Old Passwords Be Prohibited?
 
-**Password history** là một chính sách riêng với rate limiting. Hệ thống có thể cần kiểm tra người dùng không sử dụng lại mật khẩu gần đây, đặc biệt trong môi trường có yêu cầu tuân thủ cụ thể. Nhưng cách triển khai đòi hỏi cân nhắc:
+**Password history** is a distinct policy from rate limiting. Organizations may need to block reusing recent passwords, especially under specific compliance requirements. Implementation demands care:
 
-- **Không lưu danh sách mật khẩu cũ dạng rõ.** Nếu kiểm tra tái sử dụng, chỉ lưu verifier cũ cần thiết và giới hạn số bản ghi/lifetime theo policy.
-- **Một mật khẩu ứng viên phải verify lần lượt với từng hash lịch sử** để xem có trùng không; không so sánh chuỗi vì mỗi hash có salt khác nhau. Với N hash lịch sử, có thể phát sinh N phép KDF tốn CPU/RAM.
-- **Hash lịch sử làm tăng dữ liệu rủi ro nếu DB bị lộ.** Cân nhắc lợi ích chính sách so với lưu thêm nhiều verifier; hạn chế quyền đọc, thời hạn và số lượng.
-- **Không bắt người dùng đổi mật khẩu định kỳ vô lý** chỉ để “tăng an toàn”; nó có thể khuyến khích đặt mật khẩu theo mẫu hoặc gây gánh nặng.
-- **Danh sách mật khẩu phổ biến/bị lộ** có mục đích khác: ngăn chọn mật khẩu dễ đoán, không yêu cầu lưu mọi mật khẩu từng dùng.
+- **Never store old passwords in plaintext.** If blocking reuse, store only needed old verifiers and bound count/retention per policy.
+- **Verify a candidate sequentially against each historical hash** to check for matches; never compare strings because salts differ. With N historical hashes, this can incur N CPU/RAM-heavy KDF runs.
+- **Historical hashes expand sensitive data at rest if the DB leaks.** Weigh policy value against storing extra verifiers; restrict read access, lifetime, and count.
+- **Do not force arbitrary periodic password rotation** just to "increase safety"; it encourages predictable patterns and burdens users.
+- **Common/breached password lists** serve a different goal: blocking guessable passwords without storing every past user password.
 
-Ví dụ logic (mã giả):
+Logic example (pseudocode):
 
 ```text
 after_reauthentication:
@@ -447,179 +447,179 @@ after_reauthentication:
     atomic_change_with_history_and_version(fresh)
 ```
 
-Trong triển khai thật, hàm `verify` có thể **ném ngoại lệ khi không khớp**, cần phân biệt mismatch với hash hỏng. Không chạy vô hạn phép verify vì một danh sách lịch sử dài do dữ liệu bị lỗi; phải giới hạn cost, thuật toán, số bản ghi và đồng thời.
+In real code, `verify` may **raise exceptions on mismatch**, requiring separation from corrupted hashes. Never run unbounded verifies over an unexpectedly long history from corrupted data; cap cost, algorithms, record count, and concurrency.
 
-**Tránh dùng “đổi liên tục để né password history” làm lý do bắt chờ lâu giữa các lần đổi**. Nếu chính sách bắt nhớ N mật khẩu gần đây, hãy kiểm tra đúng danh sách giới hạn và cập nhật history nguyên tử. Cooldown chỉ là lớp bảo vệ vận hành, không thay cho cơ chế này.
+**Avoid citing "rapid-fire changes to evade password history" as a reason for long forced waits.** If policy tracks the last N passwords, enforce that bounded list and update history atomically. Cooldowns are operational rate guards, not a replacement for history tracking.
 
-## 13. Phân biệt thay mật khẩu và nâng cấp password hash
+## 13. Distinguishing Password Change from Password Hash Upgrades
 
-Đôi khi verifier được **rehash sau đăng nhập thành công** để tăng work factor hoặc chuyển thuật toán, dù người dùng **không đổi mật khẩu**. Không nên tính thao tác nội bộ đó như một lần “đổi mật khẩu liên tục” của người dùng.
+Sometimes a verifier is **rehashed after a valid login** to raise the work factor or migrate algorithms, even though the user **did not change their password**. That internal operation should not count toward a user's "rapid-fire password change" quota.
 
-| Hành động | Mật khẩu gốc có đổi không? | Có tạo verifier mới không? | Có tính vào quota đổi mật khẩu? |
+| Action | Did Original Password Change? | New Verifier Created? | Counts Toward Password-Change Quota? |
 | --- | --- | --- | --- |
-| Người dùng đổi sang mật khẩu mới | **Có** | Có, salt và policy mới | Thường có |
-| Người dùng reset và đặt mật khẩu mới | Có | Có | Theo chính sách reset riêng; liên hệ signals tài khoản |
-| Lazy rehash sau login thành công | **Không** | Có thể có | **Không nên** coi là user-initiated password change |
-| Tăng cost bằng cách sửa metadata của hash cũ | Không | **Sai kỹ thuật** | Không được thực hiện |
-| Đổi tên algorithm trong verifier bằng thay chuỗi | Không | **Sai kỹ thuật** | Không được thực hiện |
+| User changes to a new password | **Yes** | Yes, fresh salt and policy | Normally yes |
+| User resets and sets a new password | Yes | Yes | Per separate reset policy; tied to account signals |
+| Lazy rehash after valid login | **No** | Possibly | **Should not** count as user-initiated change |
+| Raising cost by editing old hash metadata | No | **Technically wrong** | Must never be done |
+| Renaming algorithm in verifier via string replace | No | **Technically wrong** | Must never be done |
 
-Argon2id, bcrypt, scrypt và PBKDF2 có cách lưu cost khác nhau; phải xác minh với **tham số đã lưu** rồi mới rehash thành cấu hình mới từ mật khẩu đã được xác minh. Các thao tác nội bộ cũng cần CAS để không ghi đè việc đổi mật khẩu vừa xảy ra.
+Argon2id, bcrypt, scrypt, and PBKDF2 encode costs differently; always verify using **stored parameters** before rehashing into the new configuration from the verified password. Internal upgrades also need CAS so they never overwrite a concurrent password change.
 
-Ví dụ khi login và change diễn ra đồng thời:
+Example when login and change overlap:
 
 ```text
-Login: đọc verifier H0, verify đúng, dự định rehash -> H1
-Change: đọc verifier H0, verify quyền, đổi sang password mới -> H2
+Login: reads verifier H0, verifies valid, plans rehash -> H1
+Change: reads verifier H0, verifies authority, changes to new password -> H2
 
-Nếu Change commit H2 trước:
-    Login rehash H1 chỉ được ghi khi H0/version chưa đổi.
-    CAS fail -> KHÔNG ghi H1 đè H2.
+If Change commits H2 first:
+    Login rehash H1 may write ONLY if H0/version is unchanged.
+    CAS fails -> MUST NOT overwrite H2 with H1.
 ```
 
-**Một lần login rehash không được thay đổi chính sách session/password-change quota như thể người dùng vừa đổi mật khẩu.** Audit nên phân biệt `password_changed` với `password_hash_upgraded`.
+**A login rehash must not alter session/password-change quota policies as if the user changed their password.** Audits should separate `password_changed` from `password_hash_upgraded`.
 
-## 14. Thông báo, phản hồi lỗi và khả năng quan sát
+## 14. Notifications, Error Responses, and Observability
 
-Endpoint đổi mật khẩu có thể vô tình tiết lộ dữ liệu nếu trả các thông báo quá chi tiết hoặc ghi log không kiểm soát. Hãy phân biệt dữ liệu **công khai với người dùng đã được xác thực** và **metadata nội bộ**:
+The password-change endpoint can accidentally leak details through overly verbose errors or unchecked logs. Separate data **exposed to the authenticated user** from **internal metadata**:
 
-| Tình huống | Phản hồi công khai nên cân nhắc | Ghi nhận nội bộ |
+| Situation | Public Response to Consider | Internal Logging |
 | --- | --- | --- |
-| Vượt ngưỡng attempt | Thử lại sau hoặc thực hiện step-up theo policy | Nguồn/tài khoản giả danh, lớp limiter, trạng thái tài nguyên |
-| Mật khẩu hiện tại không khớp | Thông báo đủ chung, hướng dẫn nhập lại | `reauth_failed` và tín hiệu abuse |
-| Password mới không đạt policy | Giải thích quy tắc cần sửa, không log password | Mã lý do policy, không giữ chuỗi thực |
-| Xung đột phiên bản credential | Yêu cầu tải lại/xác minh lại, không giả thành công | `credential_conflict`, version đã khử nhạy cảm |
-| DB/secret service lỗi | Thông báo tạm thời không xử lý được | Mã dependency, correlation ID, cảnh báo |
-| Đổi thành công | Xác nhận và giải thích ảnh hưởng tới session | Audit password change, actor và dấu thời gian |
+| Attempt threshold exceeded | Retry later or complete step-up per policy | Pseudonymized source/account, limiter tier, resource status |
+| Current password mismatch | Generic notice prompting re-entry | `reauth_failed` and abuse signals |
+| New password fails policy | Explain rule to fix, never log password | Policy reason code, never raw string |
+| Credential version conflict | Prompt reload/re-verification, never fake success | `credential_conflict`, sanitized versions |
+| DB/secret service outage | Temporary unavailability notice | Dependency code, correlation ID, alerts |
+| Change succeeded | Confirm change and explain session impact | Audit password change, actor, and timestamp |
 
-**Không log** mật khẩu cũ/mới, password verifier, pepper, OTP hoặc reset token. Chỉ ghi account ID đã quản lý quyền, mã sự kiện, phiên bản credential, yếu tố xác thực và correlation ID ở mức cần thiết. Tránh đưa nguyên username/email vào Redis key hoặc analytics nếu có thể dùng khóa giả danh phù hợp.
+**Never log** old/new passwords, password verifiers, peppers, OTPs, or reset tokens. Record only access-controlled account IDs, event codes, credential versions, auth factors, and correlation IDs as needed. Avoid putting raw usernames/emails into Redis keys or analytics when pseudonymized keys work.
 
-Nếu người dùng bấm đổi nhiều lần do UI phản hồi chậm, hệ thống nên khóa nút theo trạng thái request ở phía client **để cải thiện trải nghiệm**, nhưng vẫn phải áp dụng rate limit và CAS trên server: client có thể bị bỏ qua hoặc bị sửa.
+If a user clicks submit repeatedly due to UI lag, disable the button per request state on the client **to improve UX**, while still enforcing server-side rate limits and CAS: clients can be bypassed or modified.
 
-Theo dõi cả **đổi thất bại** và **đổi đã commit**; việc nhiều lần đổi thành công liên tiếp từ các phiên khác nhau là tín hiệu cảnh báo mạnh hơn nhiều request bị rate limit. Tuy nhiên, không coi mọi lần đổi liên tiếp đều là tấn công: phải đối chiếu với khôi phục khẩn cấp, đặc điểm tenant, thay đổi phần mềm và lỗi retry.
+Monitor both **failed changes** and **committed changes**; rapid successive successful changes across different sessions is a stronger warning sign than rate-limited bursts. Yet never assume every rapid series is an attack: cross-check emergency recoveries, tenant traits, software updates, and retry bugs.
 
-## 15. Các tình huống cần xử lý
+## 15. Scenarios to Handle
 
-### Tình huống A — Người dùng cần đổi ngay lần thứ hai
+### Scenario A — User Needs an Immediate Second Change
 
-Sau khi thay mật khẩu, người dùng phát hiện password manager lưu sai. Chính sách cứng “không được đổi trong 24 giờ” khiến họ không sửa được.
+Right after changing their password, the user realizes their password manager saved the wrong string. A rigid "no changes for 24 hours" rule blocks them from fixing it.
 
-**Đánh giá:** giới hạn này có nguy cơ tự gây từ chối dịch vụ. Dùng xác thực lại/step-up để cho phép thao tác hợp lệ, hoặc có đường khôi phục an toàn; không khóa cứng không ngoại lệ.
+**Assessment:** this restriction risks self-inflicted DoS. Use reauthentication/step-up to allow legitimate changes, or maintain a safe recovery path; avoid hard locks with no exceptions.
 
-### Tình huống B — Session của nạn nhân bị đánh cắp
+### Scenario B — Victim's Session Is Stolen
 
-Một session lâu chưa qua MFA cố đổi mật khẩu nhiều lần. Nếu API chỉ kiểm tra cookie còn hạn, kẻ tấn công có thể thay credential và giữ phiên khác.
+A stale session that has not passed MFA in days attempts repeated password changes. If the API checks only an unexpired cookie, the attacker swaps credentials and locks out other sessions.
 
-**Đánh giá:** hành động nhạy cảm phải có reauthentication theo policy, MFA/step-up nếu cần, giám sát rủi ro và thu hồi session/token phù hợp khi đổi thành công.
+**Assessment:** sensitive actions require policy-backed reauthentication, MFA/step-up where needed, risk monitoring, and appropriate session/token revocation upon commit.
 
-### Tình huống C — Hai tab đổi mật khẩu cùng lúc
+### Scenario C — Two Tabs Change Password Simultaneously
 
-Hai tab đều đọc verifier version 10 và đều verify mật khẩu cũ thành công. Tab A đổi sang mật khẩu A, tab B đổi sang mật khẩu B.
+Both tabs read verifier version 10 and verify the old password. Tab A changes to password A; Tab B changes to password B.
 
-**Đánh giá:** CAS `WHERE credential_version=10` chỉ cho phép một tab cập nhật. Tab thua không được ghi đè, phải thông báo xung đột và hướng dẫn xác minh lại.
+**Assessment:** CAS `WHERE credential_version=10` allows only one tab to update. The losing tab must not overwrite; report conflict and prompt re-verification.
 
-### Tình huống D — Bot gửi hàng nghìn request với mật khẩu cũ sai
+### Scenario D — Bot Blasts Thousands of Requests with Wrong Old Passwords
 
-Bot không biết mật khẩu hiện tại, nhưng mỗi request vẫn khiến máy chủ chạy Argon2id để kiểm tra.
+The bot does not know the current password, yet every request triggers Argon2id verification on the server.
 
-**Đánh giá:** admission trước KDF, rate limit nguồn/phiên/account, worker pool và queue giới hạn. Không đợi tới khi hash sai mới giới hạn tất cả request.
+**Assessment:** admission control before KDF, per-source/session/account rate limits, bounded worker pools, and finite queues. Never wait for hash mismatch before limiting request volume.
 
-### Tình huống E — Redis limiter không hoạt động
+### Scenario E — Redis Limiter Goes Down
 
-Rate limiter phân tán gặp sự cố. Ứng dụng mặc định cho phép vô hạn request đổi mật khẩu.
+The distributed rate limiter fails. The application defaults to permitting unlimited password-change requests.
 
-**Đánh giá:** đó là lựa chọn fail-open nguy hiểm cho endpoint tốn KDF và nhạy cảm. Cần chính sách suy giảm có kiểm soát: deny tạm, limiter cục bộ chặt đã đánh giá, hoặc yêu cầu xác thực bổ sung; giám sát và khôi phục.
+**Assessment:** a dangerous fail-open choice for a sensitive, KDF-heavy endpoint. Define controlled degradation: temporary denial, evaluated strict local limiter, or extra verification; monitor and recover.
 
-### Tình huống F — Mật khẩu mới trùng với mật khẩu cũ
+### Scenario F — New Password Matches Old Password
 
-Người dùng gửi một chuỗi mới có cùng nội dung mật khẩu hiện tại; ứng dụng tạo salt mới nên hash mới nhìn khác hash cũ.
+The user submits a new string identical to the current password; the app creates a fresh salt so the new hash looks different from the old hash.
 
-**Đánh giá:** không so chuỗi verifier mới và cũ. So sánh bí mật theo chính sách hoặc verify mật khẩu ứng viên với verifier cũ sau khi đã reauthenticate; tránh thực hiện KDF dư thừa mà không có giới hạn.
+**Assessment:** never compare new and old verifier strings. Compare secrets per policy or verify the candidate against the old verifier post-reauthentication; avoid unbounded redundant KDF work.
 
-### Tình huống G — History không cập nhật trong cùng transaction
+### Scenario G — History Not Updated in the Same Transaction
 
-Hai lần đổi đồng thời làm một verifier cũ được bỏ qua khỏi danh sách history, dẫn đến người dùng có thể tái sử dụng mật khẩu mà policy cấm.
+Two concurrent changes cause an old verifier to drop out of the history table, letting the user reuse a forbidden password.
 
-**Đánh giá:** cập nhật history và credential trong transaction có kiểm soát, kiểm tra version/quota tại commit, giới hạn số verifier lịch sử và chi phí verify.
+**Assessment:** update history and credential inside a controlled transaction, check version/quota at commit, and bound historical verifiers and verify cost.
 
-### Tình huống H — Hash upgrade ở login ghi đè password mới
+### Scenario H — Login Hash Upgrade Overwrites New Password
 
-Luồng login đọc hash cũ, xác minh đúng và bắt đầu rehash, trong lúc người dùng đổi sang mật khẩu mới ở phiên khác.
+The login path reads the old hash, verifies it, and starts rehashing while the user changes to a new password in another session.
 
-**Đánh giá:** login rehash phải dùng CAS theo verifier/version cũ và bị từ chối khi version đã đổi. Không xóa lịch sử thay mật khẩu hoặc session state do thao tác upgrade nội bộ.
+**Assessment:** login rehashes must use CAS on the old verifier/version and abort if version changed. Never clear change history or session state during internal upgrades.
 
-### Tình huống I — Đổi thành công nhưng phiên cũ vẫn còn hoạt động
+### Scenario I — Change Succeeds Yet Old Sessions Keep Running
 
-DB đã cập nhật hash mới, nhưng dịch vụ session gặp timeout và token bị đánh cắp vẫn còn dùng được.
+The DB updates the new hash, but the session service times out and stolen tokens keep working.
 
-**Đánh giá:** cần invalidation theo version hoặc cơ chế outbox/retry an toàn; kiểm chứng token/session thực sự bị thu hồi và cảnh báo nếu chưa hoàn tất.
+**Assessment:** use version-based invalidation or safe outbox/retry mechanisms; verify tokens/sessions are genuinely revoked and alert if incomplete.
 
-### Tình huống J — Reset email liên tục để phá người dùng
+### Scenario J — Rapid Reset Emails Used to Harass User
 
-Người xấu kích hoạt hàng trăm email reset rồi tìm cách khóa nút đổi mật khẩu qua cooldown liên kết.
+An adversary triggers hundreds of reset emails trying to lock the password-change button via a coupled cooldown.
 
-**Đánh giá:** đặt limiter riêng cho yêu cầu phát token, kiểm tra token và change, chống spam/kênh enumerate, không để email spam tự động khóa đường đổi/khôi phục hợp lệ.
+**Assessment:** use separate limiters for token issuance, token redemption, and change flows; curb spam/enumeration and never let email spam auto-lock legitimate change/recovery paths.
 
-## 16. Bảng kiểm triển khai và kiểm thử
+## 16. Implementation and Testing Checklist
 
-| Câu hỏi | Dấu hiệu hoàn tất |
+| Question | Completion Criterion |
 | --- | --- |
-| Có phân biệt change, reset và hash upgrade không? | Mỗi loại có policy, quota, audit khác nhau |
-| Người được đổi lấy từ session server không? | Không nhận account ID tự khai làm chủ thể đổi |
-| Có bảo vệ HTTPS, CSRF theo ngữ cảnh và reauthentication? | Phiên phải đủ mới/đủ yếu tố cho thao tác nhạy cảm |
-| Có giới hạn attempt trước các phép KDF không? | Rate limiter và worker pool kiểm soát CPU/RAM |
-| Có giới hạn source, account, session và toàn hệ thống không? | Không dựa một khóa duy nhất dễ né/làm DoS |
-| Có kiểm soát lỗi limiter phân tán không? | Atomic counter, TTL và chính sách khi Redis lỗi |
-| Cooldown có chặn mất đường khôi phục khẩn cấp không? | Có step-up hoặc recovery xác thực đủ mạnh |
-| Mật khẩu mới có được hash với salt mới không? | Dùng password hasher và cost hiện hành |
-| Có phân biệt password mismatch với verifier lỗi? | Fail closed và telemetry tách biệt |
-| Có tránh race khi hai request cùng đổi không? | CAS/credential version; transaction kiểm tra quota thành công |
-| Có tránh race giữa login rehash và password change không? | Rehash cũng dùng CAS; không ghi đè mật khẩu mới |
-| Có xử lý history không lưu plaintext không? | Verifier giới hạn, chi phí verify được kiểm soát |
-| Có thu hồi session/token theo policy sau commit không? | Session/token version hoặc outbox/retry bền vững |
-| Có giám sát và thông báo đổi bất thường không? | Audit không chứa password, thông báo qua kênh xác minh |
-| Có xử lý retry khi mạng đứt sau commit không? | Không mù quáng đổi lại; đối chiếu trạng thái và idempotency |
-| Có hỗ trợ user hợp lệ đổi lại ngay khi cần không? | Không khóa cứng chỉ vì hai lần đổi gần nhau |
+| Are change, reset, and hash upgrade separated? | Each has distinct policies, quotas, and audits |
+| Is the target user taken from server-side session? | Never accepts self-declared account IDs as change target |
+| Are HTTPS, contextual CSRF, and reauthentication enforced? | Session must be fresh/strong enough for sensitive action |
+| Are attempts throttled before KDF execution? | Rate limiters and worker pools bound CPU/RAM |
+| Are limits applied by source, account, session, and globally? | Does not rely on a single bypassable/DoS-prone key |
+| Are distributed limiter failures handled? | Atomic counters, TTLs, and defined policy when Redis fails |
+| Does cooldown block emergency recovery paths? | Step-up or strongly verified recovery remains accessible |
+| Is the new password hashed with a fresh salt? | Uses current password hasher and approved cost |
+| Are password mismatches separated from corrupted verifiers? | Fail closed with distinct telemetry |
+| Are concurrent change races prevented? | CAS/`credential_version`; transaction checks successful quota |
+| Are races between login rehash and password change prevented? | Rehash also uses CAS; never overwrites newer passwords |
+| Is history checked without storing plaintext? | Bounded verifiers, controlled verify cost |
+| Are sessions/tokens revoked post-commit per policy? | Session/token versions or durable outbox/retries |
+| Are anomalous changes monitored and notified? | Secret-free audits, notices via verified channels |
+| Are network drops post-commit handled on retry? | No blind re-change; state check and idempotency |
+| Can legitimate users change again right away if needed? | No rigid lockout merely for two close changes |
 
-### Bộ test gợi ý
+### Suggested Test Cases
 
 ```text
-01. Một lần đổi hợp lệ, đủ reauthentication      -> COMMIT một verifier mới
-02. Mật khẩu hiện tại sai                        -> DENY, không hash/ghi credential mới
-03. Session hết độ mới, chưa step-up             -> AUTH_REQUIRED
-04. Nhiều request cùng nguồn trong ít giây       -> throttle trước KDF
-05. Nhiều nguồn cùng nhắm một account            -> account/risk limiter có tác dụng
-06. Người dùng đổi hai lần hợp lệ sau sự cố       -> không khóa cứng vô lý
-07. Hai request cùng credential_version         -> chỉ một commit, request còn lại CONFLICT
-08. Login lazy rehash cạnh tranh với change      -> không ghi đè mật khẩu đã đổi
-09. Tham số verifier/cost bất thường             -> DENY trước KDF không giới hạn
-10. DB UPDATE trả 0 dòng                         -> không báo đổi thành công
-11. Mất response sau DB commit                   -> retry không ghi đè hoặc lặp mù
-12. Phiên khác/token cũ sau đổi                  -> không còn quyền theo chính sách
-13. Session revoke service lỗi                   -> outbox/retry hoặc token version giảm rủi ro
-14. Redis limiter lỗi                            -> chính sách suy giảm đã xác định
-15. Mật khẩu mới trùng cũ                        -> policy xử lý đúng dù salt khác
-16. Nhiều hash history                           -> giới hạn vòng verify và dữ liệu lưu
-17. Account không tồn tại/không có password      -> không tạo credential từ request đổi
-18. Log, trace, queue, email                      -> không chứa password/verifier
-19. Reset token được gửi lặp                     -> limiter riêng, không làm hỏng change
-20. MFA step-up chưa hoàn tất                     -> không commit thay đổi
+01. Valid single change with proper reauthentication -> COMMIT one new verifier
+02. Wrong current password                           -> DENY, no new hash/credential write
+03. Stale session without step-up                    -> AUTH_REQUIRED
+04. Burst of requests from same source in seconds    -> throttled before KDF
+05. Multiple sources targeting one account             -> account/risk limiter triggers
+06. User validly changes twice after incident        -> no unreasonable hard lock
+07. Two requests with same credential_version        -> only one commits, other gets CONFLICT
+08. Login lazy rehash racing with password change    -> does not overwrite new password
+09. Malformed verifier/cost parameters               -> DENY before unbounded KDF
+10. DB UPDATE affects 0 rows                         -> never reports change succeeded
+11. Response lost after DB commit                    -> retry neither overwrites nor loops blindly
+12. Other sessions / old tokens post-change          -> lose access per policy
+13. Session revoke service fails                     -> outbox/retry or token version mitigates risk
+14. Redis limiter outage                             -> defined degradation policy applies
+15. New password matches old password                -> handled properly despite different salts
+16. Multiple history hashes                          -> bounded verify loop and storage
+17. Nonexistent account / no password                -> never creates credential from change request
+18. Logs, traces, queues, emails                     -> contain no passwords/verifiers
+19. Repeated reset token requests                    -> separate limiter, does not break change
+20. Incomplete MFA step-up                           -> does not commit change
 ```
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Chống đổi liên tục không phải cấm đổi mật khẩu.** Phải ngăn bot và phiên bị chiếm quyền, nhưng vẫn cho phép chủ tài khoản thay mật khẩu khẩn cấp qua xác thực đủ mạnh.
-- **Giới hạn request trước KDF**, phối hợp theo nguồn/phiên/account/toàn cụm và giới hạn concurrency, vì verify mật khẩu cũ, kiểm tra history và hash mới đều tốn tài nguyên.
-- **Reauthentication/MFA quyết định quyền đổi; quota quyết định tần suất.** Hai cơ chế bổ sung nhau, không thay thế nhau.
-- **Không dùng cooldown cứng tạo targeted lockout.** Ưu tiên step-up, giãn nhịp có kiểm soát và luồng recovery tách biệt.
-- **Cập nhật credential bằng transaction và CAS/credential version.** Điều này ngăn hai request đổi hoặc login rehash ghi đè một mật khẩu vừa được cập nhật.
-- **Sau khi đổi cần xử lý session/token, audit và thông báo**, không chỉ ghi verifier mới. Thiết kế version/outbox để không bỏ sót thu hồi phiên khi dependency lỗi.
-- **Không ghi mật khẩu rõ hoặc giảm work factor để giảm tải.** Dùng Argon2id/bcrypt/scrypt/PBKDF2 cấu hình phù hợp, salt mới, bảo vệ log và giới hạn tài nguyên trên máy chủ.
+- **Preventing rapid-fire changes does not mean banning password changes.** Block bots and hijacked sessions while letting account owners perform emergency changes via strong authentication.
+- **Throttle requests before KDF execution**, combining source/session/account/cluster limits and concurrency caps, because verifying old passwords, checking history, and hashing anew are all resource-intensive.
+- **Reauthentication/MFA governs authority to change; quotas govern frequency.** The two complement rather than replace each other.
+- **Never turn hard cooldowns into targeted lockouts.** Prefer step-up, paced throttling, and an independent recovery flow.
+- **Update credentials with transactions and CAS/`credential_version`.** This stops concurrent changes or login rehashes from overwriting a freshly updated password.
+- **Handle post-change sessions/tokens, audits, and notifications**, not just writing a new verifier. Design versions/outboxes so session revocation is not dropped when dependencies fail.
+- **Never log plaintext passwords or lower work factors to shed load.** Use properly tuned Argon2id/bcrypt/scrypt/PBKDF2, fresh salts, log redaction, and server resource limits.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): yêu cầu xác thực lại cho chức năng nhạy cảm, phòng chống thử đoán và xử lý lỗi.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset password, token dùng một lần, rate limiting và khôi phục an toàn.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): quản lý session, làm mới/thu hồi khi có thay đổi thông tin xác thực nhạy cảm.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): salt, Argon2id/scrypt/bcrypt/PBKDF2, work factor và rehash an toàn.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): hướng dẫn về mật khẩu, giới hạn thử xác thực, tái xác thực và vòng đời credential.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): tham số Argon2id, mục tiêu memory-hard và chi phí mỗi phép hash.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication for sensitive functions, anti-guessing controls, and error handling.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): password resets, single-use tokens, rate limiting, and safe recovery.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, renewal/revocation upon sensitive credential changes.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): salts, Argon2id/scrypt/bcrypt/PBKDF2, work factors, and safe rehashing.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): password policies, authentication throttling, reauthentication, and credential lifecycles.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id parameters, memory-hard goals, and per-hash cost.

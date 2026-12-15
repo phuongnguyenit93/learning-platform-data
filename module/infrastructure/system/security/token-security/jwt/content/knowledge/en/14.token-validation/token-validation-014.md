@@ -1,26 +1,26 @@
-# Phân biệt thao tác decode với verify trong API thư viện
+# Distinguishing Decode from Verify in Library APIs
 
-## 1. Vì sao phải phân biệt decode và verify?
+## 1. Why Must Decode and Verify Be Distinguished?
 
-Khi xử lý JSON Web Token (JWT), nhiều thư viện cung cấp các thao tác có tên như `decode`, `parse`, `verify` hoặc `decrypt`. Các tên này nghe gần nhau nhưng có thể thực hiện những công việc bảo mật rất khác nhau.
+When working with JSON Web Tokens (JWT), many libraries expose operations named `decode`, `parse`, `verify`, or `decrypt`. These names sound similar yet perform vastly different security tasks.
 
-- **Decode/parse:** đọc cấu trúc token, giải mã Base64url và chuyển JSON thành dữ liệu để quan sát.
-- **Verify:** kiểm tra chữ ký JWS bằng khóa xác minh và thuật toán được tin cậy.
-- **Decrypt/authenticate:** giải mã JWE, đồng thời xác minh authentication tag theo thuật toán mã hóa nội dung.
-- **Validate claims:** kiểm tra các claim như issuer, audience, thời hạn và các điều kiện nghiệp vụ.
-- **Authorize:** quyết định chủ thể đã được xác thực có được phép thực hiện hành động hay truy cập tài nguyên hay không.
+- **Decode/parse:** reads token structure, decodes Base64url, and converts JSON into data for inspection.
+- **Verify:** validates the JWS signature using a trusted verification key and algorithm.
+- **Decrypt/authenticate:** decrypts a JWE while verifying the authentication tag per the content encryption algorithm.
+- **Validate claims:** verifies claims such as issuer, audience, expiration, and business conditions.
+- **Authorize:** decides whether the authenticated principal is allowed to perform an action or access a resource.
 
-Một payload JWT có thể đọc được sau khi decode nhưng vẫn chưa được xác thực. Kẻ tấn công có thể tự tạo token, thay đổi claim, tính lại Base64url và gửi token đó tới hệ thống. Việc parse thành công chỉ chứng minh dữ liệu có cấu trúc mà thư viện đọc được; nó không chứng minh dữ liệu đến từ issuer đáng tin.
+A JWT payload is readable after decoding yet remains unauthenticated. An attacker can craft a token, modify claims, recompute Base64url, and send that token to the system. Successful parsing proves only that the data matches a structure the library can read; it does not prove the data came from a trusted issuer.
 
-**Nguyên tắc quan trọng:** không dùng kết quả decode-only làm căn cứ xác thực người dùng, dịch vụ hoặc quyền truy cập. Chỉ sử dụng claims sau khi token đã vượt qua các bước xác minh mật mã và kiểm tra chính sách cần thiết.
+**Key principle:** never use decode-only output as grounds for authenticating users, services, or access rights. Use claims only after the token passes required cryptographic verification and policy checks.
 
-Bài học này thuộc chương **Xác minh token** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung áp dụng cho JWT/JOSE nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+This lesson belongs to the **Token Verification** chapter of the **Security - JSON Web Token (JWT)** module (`SECURITY_TOKEN_SECURITY_JWT`). The content applies to JWT/JOSE generally, independent of programming language or framework.
 
-## 2. Decode thực hiện những gì?
+## 2. What Does Decode Perform?
 
-### 2.1. Đọc cấu trúc và Base64url
+### 2.1. Reading Structure and Base64url
 
-Một JWS Compact thường có ba phần:
+A JWS Compact typically has three parts:
 
 ```text
 BASE64URL(protected-header)
@@ -30,17 +30,17 @@ BASE64URL(payload)
 BASE64URL(signature)
 ```
 
-Thao tác decode thường:
+A decode operation typically:
 
-1. Tách token theo dấu chấm.
-2. Giải mã Base64url của header.
-3. Giải mã Base64url của payload.
-4. Parse JSON thành cấu trúc dữ liệu.
-5. Có thể trả về header, payload hoặc cả hai.
+1. Splits the token on dots.
+2. Base64url-decodes the header.
+3. Base64url-decodes the payload.
+4. Parses JSON into data structures.
+5. Optionally returns the header, payload, or both.
 
-Các bước này không cần khóa bí mật. Bất kỳ ai có token đều có thể đọc header và payload của một JWS thông thường vì Base64url chỉ là encoding, không phải encryption.
+These steps require no secret key. Anyone holding the token can read the header and payload of a typical JWS because Base64url is encoding, not encryption.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -52,11 +52,11 @@ Ví dụ payload:
 }
 ```
 
-Sau decode, ứng dụng có thể nhìn thấy `role = admin`. Nhưng nếu chưa verify chữ ký, không có cơ sở để tin rằng issuer thực sự đã phát hành claim đó.
+After decoding, an application can see `role = admin`. Yet without verifying the signature, there is no basis to believe the issuer actually issued that claim.
 
-### 2.2. Decode không chứng minh tính toàn vẹn
+### 2.2. Decode Does Not Prove Integrity
 
-Giả sử token ban đầu chứa:
+Suppose the original token contains:
 
 ```json
 {
@@ -65,7 +65,7 @@ Giả sử token ban đầu chứa:
 }
 ```
 
-Kẻ tấn công có thể tạo payload khác:
+An attacker can craft a different payload:
 
 ```json
 {
@@ -74,140 +74,140 @@ Kẻ tấn công có thể tạo payload khác:
 }
 ```
 
-Họ có thể Base64url-encode JSON mới và ghép thành một chuỗi có hình dạng JWT. Họ không cần tạo được chữ ký hợp lệ để khiến thao tác decode-only đọc được payload đó.
+They can Base64url-encode the new JSON and assemble a JWT-shaped string. They do not need to produce a valid signature for a decode-only operation to read that payload.
 
-Nếu ứng dụng chỉ decode rồi tin claim, kẻ tấn công có thể tự khai báo danh tính, vai trò, audience hoặc thời hạn theo ý muốn.
+If the application simply decodes and trusts claims, an attacker can self-assert any identity, role, audience, or expiration.
 
-### 2.3. Decode có thể thất bại vì lỗi cú pháp
+### 2.3. Decode Can Still Fail on Syntax Errors
 
-Decode-only vẫn có thể kiểm tra các lỗi định dạng như:
+Decode-only may still catch formatting errors such as:
 
-- Token thiếu hoặc thừa phần.
-- Base64url không hợp lệ.
-- JSON bị lỗi cú pháp.
-- Header hoặc payload không đúng kiểu dữ liệu mong đợi.
-- Token vượt giới hạn kích thước.
+- Missing or extra token segments.
+- Invalid Base64url.
+- Syntactically invalid JSON.
+- Header or payload not matching expected data types.
+- Token exceeding size limits.
 
-Những kiểm tra này hữu ích cho parsing, nhưng **không thay thế verify**. Một token có JSON hợp lệ vẫn có thể có chữ ký giả, issuer sai hoặc đã hết hạn.
+These checks are useful for parsing, yet **do not replace verify**. A token with valid JSON can still carry a forged signature, wrong issuer, or expired timestamp.
 
-## 3. Verify thực hiện những gì?
+## 3. What Does Verify Perform?
 
-### 3.1. Verify chữ ký JWS
+### 3.1. Verifying JWS Signatures
 
-JWS (JSON Web Signature) bảo vệ nội dung bằng chữ ký số hoặc MAC tùy thuật toán. Với JWS Compact, dữ liệu ký được tạo từ:
+JWS (JSON Web Signature) protects content with a digital signature or MAC depending on the algorithm. For JWS Compact, the signing input is constructed from:
 
 ```text
 BASE64URL(protected-header) + "." + BASE64URL(payload)
 ```
 
-Bên xác minh dùng thuật toán và khóa phù hợp để kiểm tra chữ ký:
+The verifier uses the matching algorithm and key to check the signature:
 
-- Với thuật toán bất đối xứng như `RS256` hoặc `ES256`, issuer ký bằng private key và bên nhận xác minh bằng public key tương ứng.
-- Với thuật toán MAC như `HS256`, các bên dùng chung secret key; mọi bên giữ khóa đều có khả năng tạo MAC hợp lệ.
-- Nếu chữ ký không hợp lệ, token phải bị từ chối.
+- With asymmetric algorithms like `RS256` or `ES256`, the issuer signs with the private key and the recipient verifies with the corresponding public key.
+- With MAC algorithms like `HS256`, parties share a secret key; every party holding the key can produce a valid MAC.
+- If the signature is invalid, the token must be rejected.
 
-Verify thành công cho biết chữ ký/MAC khớp với dữ liệu và khóa được dùng trong phép kiểm tra. Nó không tự động có nghĩa mọi claim đều đúng với ngữ cảnh ứng dụng.
+Successful verification indicates the signature/MAC matches the data and key used in the check. It does not automatically mean all claims fit the application context.
 
-### 3.2. Verify phải gắn với policy tin cậy
+### 3.2. Verify Must Be Bound to Trusted Policy
 
-Không nên để token tự quyết định thuật toán hoặc khóa được chấp nhận. Bên nhận cần cấu hình:
+Do not let the token decide which algorithm or key is accepted. The recipient must configure:
 
-- Danh sách thuật toán JWS được phép.
-- Nguồn khóa xác minh tin cậy.
-- Issuer dự kiến và cách ánh xạ issuer với key set.
-- Audience dự kiến.
-- Quy tắc kiểm tra claim và loại token.
-- Chính sách thời gian, clock skew và trạng thái thu hồi nếu có.
+- Permitted JWS algorithm list.
+- Trusted verification key source.
+- Expected issuer and issuer-to-key-set mapping.
+- Expected audience.
+- Claim and token-type validation rules.
+- Time policy, clock skew, and revocation status if applicable.
 
-Header được parse trước khi chữ ký được xác minh, nên các giá trị như `alg` và `kid` ban đầu vẫn là dữ liệu chưa đáng tin. Có thể dùng chúng làm gợi ý tra cứu trong một trust store đã cấu hình, nhưng không được để chúng mở rộng nguồn khóa hoặc policy.
+The header is parsed before signature verification, so values like `alg` and `kid` initially remain untrusted data. They may serve as lookup hints within a configured trust store, but must never expand key sources or policies.
 
-### 3.3. Verify không phải lúc nào cũng kiểm tra đầy đủ claims
+### 3.3. Verify Does Not Always Check All Claims
 
-Một số thư viện có thể kiểm tra `exp`, `nbf`, `iss` hoặc `aud` ngay trong cùng lời gọi verify. Thư viện khác chỉ xác minh chữ ký rồi trả payload cho ứng dụng tự kiểm tra.
+Some libraries check `exp`, `nbf`, `iss`, or `aud` inside the same verify call. Other libraries verify only the signature and return the payload for the application to validate.
 
-Vì vậy, phải đọc hợp đồng API và cấu hình rõ các điều kiện cần thiết. Đừng suy luận rằng một hàm tên `verify` tự động kiểm tra mọi claim mà hệ thống cần.
+Therefore, read the API contract and explicitly configure required checks. Never assume a function named `verify` automatically checks every claim the system needs.
 
-## 4. Tên API không thống nhất giữa các thư viện
+## 4. API Names Are Not Standardized Across Libraries
 
-Đây là điểm dễ gây lỗi khi chuyển từ thư viện này sang thư viện khác. Tên hàm không phải một quy tắc chung của JWT.
+This is a common pitfall when switching from one library to another. Function names are not a universal JWT standard.
 
-| Tên thao tác thường gặp | Có thể thực hiện | Điều phải xác minh trong tài liệu thư viện |
+| Common operation name | What it might do | What to confirm in library docs |
 | --- | --- | --- |
-| `decode` | Chỉ parse và giải mã Base64url | Có xác minh chữ ký mặc định không? Có tùy chọn tắt verify không? |
-| `parse` | Đọc cấu trúc token | Có kiểm tra chữ ký, tag hoặc claim nào không? |
-| `verify` | Xác minh chữ ký JWS | Có kiểm tra issuer, audience, thời hạn và thuật toán không? |
-| `validate` | Kiểm tra claims hoặc policy | Có xác minh chữ ký trước đó hay chỉ nhận payload đã parse? |
-| `decrypt` | Giải mã JWE | Có xác thực authentication tag trước khi trả plaintext không? |
-| `decodeAndVerify` | Parse và xác minh trong một thao tác | Những thuật toán, khóa và claim nào được cấu hình? |
+| `decode` | Only parses and Base64url-decodes | Does it verify signature by default? Is there an option that disables verify? |
+| `parse` | Reads token structure | Does it check any signature, tag, or claims? |
+| `verify` | Verifies JWS signature | Does it check issuer, audience, expiration, and algorithms? |
+| `validate` | Validates claims or policy | Did it verify the signature beforehand or only accept a pre-parsed payload? |
+| `decrypt` | Decrypts JWE | Does it authenticate the authentication tag before returning plaintext? |
+| `decodeAndVerify` | Parses and verifies in one call | Which algorithms, keys, and claims are configured? |
 
-Có thư viện đặt tên `decode` cho một thao tác vừa parse vừa xác minh chữ ký khi truyền khóa và cấu hình thích hợp. Cũng có thư viện dùng `decode` chỉ để đọc token mà không xác minh, còn `verify` mới là thao tác xác thực.
+Some libraries name an operation `decode` when it both parses and verifies signatures given proper keys and configuration. Other libraries use `decode` strictly for unverified reading, reserving `verify` for validation.
 
-Tương tự, `verify` thường nói đến chữ ký JWS; JWE cần thao tác giải mã có xác thực (authenticated decryption). Một thư viện có thể gom các bước này vào một API tổng hợp, nhưng về mặt mật mã chúng vẫn là các công việc khác nhau.
+Similarly, `verify` usually refers to JWS signatures; JWE requires authenticated decryption. A library may wrap these steps into a composite API, yet cryptographically they remain distinct tasks.
 
-**Không chọn API chỉ dựa trên tên hàm.** Trước khi tích hợp, cần xác nhận chính xác:
+**Never choose an API based solely on function name.** Before integrating, confirm precisely:
 
-1. Hàm có xác minh chữ ký hay chỉ parse?
-2. Hàm có chấp nhận thuật toán nào, và danh sách đó có được ứng dụng giới hạn không?
-3. Khóa được lấy từ đâu và có ràng buộc với issuer/recipient không?
-4. Claim nào được tự động kiểm tra?
-5. Có hỗ trợ JWE không, và authentication tag được kiểm tra trước khi trả plaintext không?
-6. Những tùy chọn nào có thể vô hiệu hóa kiểm tra bảo mật?
+1. Does the function verify signatures or only parse?
+2. Which algorithms does it accept, and is that list restricted by the application?
+3. Where are keys fetched from, and are they bound to the issuer/recipient?
+4. Which claims are validated automatically?
+5. Is JWE supported, and is the authentication tag checked before returning plaintext?
+6. Which options could disable security checks?
 
-## 5. Phân biệt bốn lớp xử lý token
+## 5. Distinguishing Four Token Processing Layers
 
-Nên tách rõ các lớp sau để tránh nhầm kết quả của một thao tác với kết quả của thao tác khác.
+Separate these layers cleanly to avoid mistaking one operation's result for another's.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 | --- | --- | --- |
-| Parsing / decode | Token có cấu trúc đọc được không? | Tách compact parts, parse JSON |
-| Cryptographic verification / authenticated decryption | Nội dung có khớp chữ ký hoặc authentication tag với khóa tin cậy không? | Verify JWS, decrypt-and-authenticate JWE |
-| Claims validation | Token có đúng issuer, audience, thời hạn và loại token không? | Kiểm tra `iss`, `aud`, `exp`, `nbf` |
-| Authorization | Chủ thể có được phép làm hành động này không? | Kiểm tra scope, role, tenant và quyền tài nguyên |
+| Parsing / decode | Does the token have readable structure? | Split compact parts, parse JSON |
+| Cryptographic verification / authenticated decryption | Does content match signature or authentication tag under a trusted key? | Verify JWS, decrypt-and-authenticate JWE |
+| Claims validation | Does the token have the right issuer, audience, expiration, and token type? | Check `iss`, `aud`, `exp`, `nbf` |
+| Authorization | Is the principal permitted to perform this action? | Check scope, role, tenant, and resource permissions |
 
 ```mermaid
 flowchart TD
-    A[Nhận token] --> B[Parse / decode cấu trúc]
-    B -->|Sai định dạng| X[Từ chối]
-    B --> C{Loại token}
-    C -->|JWS| D[Verify chữ ký / MAC]
-    C -->|JWE| E[Decrypt và xác thực tag]
-    D -->|Không hợp lệ| X
-    E -->|Không hợp lệ| X
+    A[Receive token] --> B[Parse / decode structure]
+    B -->|Invalid format| X[Reject]
+    B --> C{Token type}
+    C -->|JWS| D[Verify signature / MAC]
+    C -->|JWE| E[Decrypt and authenticate tag]
+    D -->|Invalid| X
+    E -->|Invalid| X
     D --> F[Validate claims]
     E --> F
-    F -->|Issuer, audience, thời hạn hoặc loại sai| X
+    F -->|Wrong issuer, audience, expiry, or type| X
     F --> G[Authorization]
-    G -->|Không đủ quyền| Y[Từ chối truy cập]
-    G -->|Đủ điều kiện| Z[Cho phép theo policy]
+    G -->|Insufficient permissions| Y[Deny access]
+    G -->|Conditions met| Z[Allow per policy]
 ```
 
-Sơ đồ mô tả luồng tổng quát. Một số thư viện gộp parsing, cryptographic verification và một phần claims validation vào cùng API. Dù API được gộp, ứng dụng vẫn phải hiểu từng điều kiện nào đã được kiểm tra và điều kiện nào còn thiếu.
+The diagram shows the general flow. Some libraries combine parsing, cryptographic verification, and partial claims validation into a single API. Even with combined APIs, the application must know which conditions were checked and which remain.
 
-## 6. Decode và verify đối với JWS
+## 6. Decode and Verify for JWS
 
-### 6.1. Luồng không an toàn: decode rồi tin payload
+### 6.1. Insecure Flow: Decode and Trust Payload
 
 ```text
-// MÃ GIẢ KHÔNG AN TOÀN
+// INSECURE PSEUDOCODE
 payload = JWT.decode(token)
 if payload.role == "admin":
     grantAdminAccess()
 ```
 
-Vấn đề:
+Problems:
 
-- Không kiểm tra chữ ký.
-- Không xác minh issuer.
-- Không kiểm tra audience.
-- Có thể tin claim do attacker tự tạo.
-- Có thể bỏ qua thời hạn hoặc loại token.
+- No signature verification.
+- No issuer verification.
+- No audience check.
+- Can trust attacker-crafted claims.
+- Can bypass expiration or token type.
 
-Chỉ nên dùng decode-only cho mục đích quan sát, chẩn đoán hoặc hiển thị dữ liệu chưa tin cậy; không dùng nó làm bước xác thực.
+Decode-only should only be used for inspection, diagnostics, or displaying untrusted data; never use it as an authentication step.
 
-### 6.2. Luồng an toàn: verify với cấu hình tin cậy
+### 6.2. Safe Flow: Verify with Trusted Configuration
 
 ```text
-// MÃ GIẢ KHÁI NIỆM
+// CONCEPTUAL PSEUDOCODE
 verifiedClaims = JOSE.verifyJWS(
     token = receivedToken,
     trustedIssuerKeys = configuredIssuerKeySet,
@@ -225,118 +225,118 @@ authorize(
 )
 ```
 
-Đây là API minh họa, không phải chữ ký hàm của một thư viện cụ thể. Nếu thư viện chỉ verify chữ ký mà không kiểm tra claims, ứng dụng phải gọi bước claims validation riêng trước authorization.
+This is an illustrative API, not a specific library's function signature. If a library only verifies signatures without checking claims, the application must invoke a separate claims validation step before authorization.
 
-### 6.3. Header vẫn là dữ liệu chưa tin cậy trước khi verify
+### 6.3. Headers Remain Untrusted Until Verified
 
-Bên nhận thường phải đọc header để biết thuật toán hoặc `kid` nhằm chọn khóa. Nhưng header chưa được xác thực cho đến khi chữ ký được kiểm tra thành công.
+Recipients often must read the header to learn the algorithm or `kid` for key selection. Still, the header is unauthenticated until signature verification succeeds.
 
-Cách xử lý an toàn:
+Safe handling:
 
-- Chọn issuer hoặc trust domain từ cấu hình endpoint, client hoặc ngữ cảnh đã xác thực.
-- Chỉ tra cứu `kid` trong key set đã tin cậy của issuer đó.
-- Kiểm tra `alg` nằm trong allowlist của profile.
-- Không lấy `jku`/`x5u` tùy ý từ token để tải khóa.
-- Không tin JWK nhúng trong header nếu chưa xác minh binding với trust anchor.
-- Không cho token chọn một khóa hoặc thuật toán nằm ngoài policy.
+- Pick the issuer or trust domain from endpoint config, client, or authenticated context.
+- Look up `kid` only within that issuer's trusted key set.
+- Verify `alg` belongs to the profile's allowlist.
+- Never fetch arbitrary `jku`/`x5u` from the token to retrieve keys.
+- Never trust embedded JWKs in headers without verifying binding to a trust anchor.
+- Never let the token pick a key or algorithm outside policy.
 
-`kid` là định danh hỗ trợ chọn khóa, không phải bằng chứng khóa thuộc issuer.
+`kid` is a lookup helper identifier, not proof the key belongs to the issuer.
 
-## 7. Decode và verify đối với JWE
+## 7. Decode and Verify for JWE
 
-### 7.1. JWE không dùng verify chữ ký giống JWS
+### 7.1. JWE Does Not Verify Signatures Like JWS
 
-JWE (JSON Web Encryption) mã hóa nội dung. Một JWE thường có năm phần trong Compact Serialization:
+JWE (JSON Web Encryption) encrypts content. A JWE typically has five segments in Compact Serialization:
 
 ```text
 protected.encrypted_key.iv.ciphertext.tag
 ```
 
-Đối với JWE, quy trình tương ứng là:
+For JWE, the corresponding workflow is:
 
-1. Parse cấu trúc và protected header.
-2. Đối chiếu `alg`, `enc` và recipient với policy.
-3. Khôi phục hoặc suy ra CEK theo thuật toán quản lý khóa `alg`.
-4. Giải mã nội dung và xác minh authentication tag theo `enc`.
-5. Chỉ sử dụng plaintext sau khi authenticated decryption thành công.
+1. Parse structure and protected header.
+2. Match `alg`, `enc`, and recipient against policy.
+3. Recover or derive the CEK per key-management algorithm `alg`.
+4. Decrypt content and verify the authentication tag per `enc`.
+5. Use plaintext only after authenticated decryption succeeds.
 
-Một thao tác parse/decode JWE không thể đọc payload nếu chưa có khóa giải mã phù hợp. Nhưng parse header thành công vẫn không chứng minh token hợp lệ.
+A JWE parse/decode operation cannot read the payload without the proper decryption key. Still, succeeding in parsing the header does not prove the token is valid.
 
-### 7.2. Authentication tag không phải chữ ký issuer
+### 7.2. Authentication Tag Is Not an Issuer Signature
 
-Tag JWE xác thực dữ liệu theo khóa và tham số mã hóa. Với khóa đối xứng, mọi bên giữ khóa có thể tạo tag hợp lệ. Với public-key encryption cho recipient, bất kỳ ai có public key của recipient đều có thể tạo JWE mới gửi cho họ.
+A JWE tag authenticates data under the encryption key and parameters. With symmetric keys, every holder of the key can forge a valid tag. With public-key encryption for a recipient, anyone possessing the recipient's public key can create a new JWE sent to them.
 
-Do đó, **decrypt-and-authenticate thành công không tự chứng minh issuer đã phát hành payload**. Nếu cần xác thực nguồn phát hành, có thể dùng nested JWT: issuer ký JWS trước rồi JWE mã hóa JWS đó.
+Therefore, **successful decrypt-and-authenticate does not by itself prove the issuer minted the payload**. If source authentication is needed, use a nested JWT: the issuer signs a JWS first, then JWE encrypts that JWS.
 
-### 7.3. Luồng nested JWT
+### 7.3. Nested JWT Flow
 
 ```mermaid
 flowchart TD
-    A[Claims] --> B[Issuer ký JWS]
-    B --> C[JWS bên trong]
-    C --> D[Mã hóa thành JWE]
-    D --> E[Recipient nhận token]
-    E --> F[Decrypt và xác thực tag JWE]
-    F --> G[Verify chữ ký JWS bên trong]
+    A[Claims] --> B[Issuer signs JWS]
+    B --> C[Inner JWS]
+    C --> D[Encrypt into JWE]
+    D --> E[Recipient receives token]
+    E --> F[Decrypt and verify JWE tag]
+    F --> G[Verify inner JWS signature]
     G --> H[Validate claims]
     H --> I[Authorization]
 ```
 
-Thứ tự xử lý:
+Processing order:
 
-- Xác thực JWE và lấy plaintext.
-- Xác minh chữ ký JWS bên trong bằng khóa issuer tin cậy.
-- Kiểm tra issuer, audience, thời hạn, loại token và quyền.
-- Chỉ sau đó mới quyết định truy cập.
+- Authenticate the JWE and extract plaintext.
+- Verify the inner JWS signature using the trusted issuer key.
+- Check issuer, audience, expiration, token type, and permissions.
+- Only then make access decisions.
 
-Giá trị `cty: "JWT"` có thể chỉ ra nội dung là JWT lồng nhau, nhưng bản thân giá trị header không thay thế việc xác minh chữ ký JWS.
+A `cty: "JWT"` value can indicate nested JWT content, yet the header value alone never replaces verifying the JWS signature.
 
-## 8. Claims validation là bước riêng cần cấu hình
+## 8. Claims Validation Is a Separate Step Requiring Configuration
 
-Ngay cả khi chữ ký hợp lệ, token vẫn có thể không phù hợp với ứng dụng hiện tại.
+Even with a valid signature, a token may still be unsuitable for the current application.
 
-| Claim | Cần kiểm tra điều gì? | Rủi ro nếu bỏ qua |
+| Claim | What to check? | Risk if omitted |
 | --- | --- | --- |
-| `iss` | Issuer có đúng nguồn được tin cậy không? | Chấp nhận token từ issuer khác |
-| `aud` | Token có dành cho API/service hiện tại không? | Token hợp lệ ở hệ thống khác bị dùng sai nơi |
-| `exp` | Token còn trong thời hạn không? | Chấp nhận token đã hết hạn |
-| `nbf` | Token đã đến thời điểm được phép sử dụng chưa? | Chấp nhận token có hiệu lực trong tương lai |
-| `iat` | Thời điểm phát hành có hợp lý theo policy không? | Khó phát hiện token quá cũ hoặc thời gian bất thường nếu policy cần |
-| `sub` | Chủ thể có tồn tại và phù hợp ngữ cảnh không? | Gán danh tính sai hoặc không rõ nghĩa |
-| `jti` | Có cần theo dõi, thu hồi hoặc chống replay không? | Không phát hiện token đã dùng lại nếu nghiệp vụ yêu cầu |
-| `typ` | Token có đúng loại được endpoint chấp nhận không? | Nhầm access token, ID token hoặc loại JWT khác |
+| `iss` | Does the issuer match the trusted source? | Accepting tokens from another issuer |
+| `aud` | Is the token intended for the current API/service? | Tokens valid elsewhere misused here |
+| `exp` | Is the token still within validity? | Accepting expired tokens |
+| `nbf` | Has the allowed start time arrived? | Accepting future-dated tokens |
+| `iat` | Is issuance time reasonable per policy? | Hard to catch stale tokens or abnormal timestamps when required by policy |
+| `sub` | Does the subject exist and fit context? | Wrong or ambiguous identity assignment |
+| `jti` | Is tracking, revocation, or anti-replay needed? | Failing to detect token reuse when required by business rules |
+| `typ` | Is the token the right type accepted by the endpoint? | Confusing access tokens, ID tokens, or other JWT types |
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- `exp` và `nbf` thường được kiểm tra với đồng hồ hệ thống; chỉ cho phép clock skew trong giới hạn nhỏ đã cấu hình.
-- `iat` không tự động có nghĩa token hết hạn. Nếu cần giới hạn tuổi tối đa, ứng dụng phải đặt policy rõ.
-- `jti` chỉ là định danh. Muốn phát hiện replay hoặc thu hồi, cần cơ chế trạng thái hoặc danh sách thu hồi phù hợp.
-- Không phải mọi JWT đều có cùng bộ claim. Profile của issuer và giao thức quyết định claim nào bắt buộc.
-- Chữ ký hợp lệ không đồng nghĩa claims hợp lệ trong mọi ngữ cảnh.
+- `exp` and `nbf` are typically checked against the system clock; permit only small configured clock skew.
+- `iat` does not automatically mean expiration. If a maximum age is needed, the app must set an explicit policy.
+- `jti` is merely an identifier. Detecting replay or revocation requires an appropriate state mechanism or revocation list.
+- Not every JWT carries the same set of claims. The issuer profile and protocol dictate which claims are required.
+- A valid signature does not equate to valid claims in every context.
 
-## 9. Những tùy chọn nguy hiểm trong API thư viện
+## 9. Dangerous Options in Library APIs
 
-Nhiều thư viện cung cấp tùy chọn để hỗ trợ test, migration hoặc tương thích cũ. Nếu bật nhầm trong đường xử lý production, các tùy chọn đó có thể vô hiệu hóa xác minh.
+Many libraries offer options for testing, migration, or legacy compatibility. If accidentally enabled in production paths, those options can disable verification.
 
-| Tùy chọn hoặc cách dùng | Rủi ro | Hướng xử lý |
+| Option or usage | Risk | Remediation |
 | --- | --- | --- |
-| Tắt kiểm tra chữ ký (`verify_signature = false` hoặc tương đương) | Payload được tin dù không có chữ ký hợp lệ | Không dùng cho xác thực production |
-| Cho phép `none` không có chữ ký | Token không có bảo vệ chữ ký | Từ chối trừ khi một giao thức chuyên biệt có profile rõ ràng và được phê duyệt |
-| Không giới hạn thuật toán | Token có thể yêu cầu thuật toán ngoài policy | Cấu hình allowlist tĩnh |
-| Dùng secret đối xứng ở nơi mong đợi public key | Có thể gây algorithm/key confusion | Ràng buộc key type và thuật toán |
-| Tin `kid` để tải khóa từ nguồn tùy ý | Key substitution, SSRF hoặc tải key độc hại | Tra cứu trong trust store đã cấu hình |
-| Bỏ kiểm tra `iss`/`aud` | Token của issuer hoặc đối tượng nhận khác có thể được chấp nhận | Cấu hình issuer và audience mong đợi |
-| Bỏ kiểm tra `exp`/`nbf` | Token hết hạn hoặc chưa có hiệu lực vẫn được dùng | Bật kiểm tra thời gian theo policy |
-| Decode-only trong middleware xác thực | Không xác minh nguồn và toàn vẹn | Dùng API verify/decrypt đúng loại token |
-| Dùng hàm decrypt nhưng bỏ qua tag lỗi | Chấp nhận ciphertext bị sửa | Bắt buộc authenticated decryption thành công |
+| Disabling signature checks (`verify_signature = false` or equivalent) | Payload is trusted without a valid signature | Never use for production authentication |
+| Allowing `none` without signature | Token lacks signature protection | Reject unless an approved specialized protocol explicitly defines a profile |
+| Unconstrained algorithms | Token can request out-of-policy algorithms | Configure static allowlist |
+| Using symmetric secrets where public keys are expected | Can cause algorithm/key confusion | Bind key types and algorithms |
+| Trusting `kid` to load keys from arbitrary sources | Key substitution, SSRF, or malicious key loading | Look up in configured trust store |
+| Skipping `iss`/`aud` checks | Tokens from other issuers or recipients accepted | Configure expected issuer and audience |
+| Skipping `exp`/`nbf` checks | Expired or not-yet-valid tokens remain usable | Enable time checks per policy |
+| Decode-only in authentication middleware | Fails to verify origin and integrity | Use verify/decrypt API appropriate to token type |
+| Calling decrypt while ignoring tag errors | Accepts tampered ciphertext | Require authenticated decryption success |
 
-Không nên copy nguyên ví dụ từ tài liệu kiểm thử vào production nếu ví dụ đó tắt xác minh để đơn giản hóa.
+Never copy test-doc examples straight into production if those examples disable verification for simplicity.
 
-## 10. Thiết kế một lớp xử lý token rõ ràng
+## 10. Designing a Clean Token Processing Layer
 
-Một API nội bộ tốt nên thể hiện rõ trạng thái tin cậy thay vì trả về một payload không phân biệt nguồn gốc.
+A well-designed internal API should reflect trust state explicitly rather than returning a payload stripped of provenance.
 
-Ví dụ về các kiểu kết quả khái niệm:
+Example conceptual result types:
 
 ```text
 UntrustedDecodedToken
@@ -360,9 +360,9 @@ ValidatedToken
     tokenType
 ```
 
-Không nhất thiết phải dùng đúng các kiểu dữ liệu này. Ý tưởng là tránh truyền một payload vừa decode qua các thành phần ứng dụng rồi vô tình coi nó là claims đã xác thực.
+You do not have to use these exact type names. The idea is to avoid passing a freshly decoded payload across application components and accidentally treating it as authenticated claims.
 
-### 10.1. Luồng xử lý tổng quát
+### 10.1. General Processing Flow
 
 ```text
 function authenticateIncomingToken(token, endpointPolicy):
@@ -399,79 +399,79 @@ function authenticateIncomingToken(token, endpointPolicy):
     return authorizeAccordingToApplicationPolicy(claims)
 ```
 
-Đây là mã giả kiến trúc. Một triển khai thật phải xác định loại token theo endpoint/profile, xử lý nested JWT theo hợp đồng và không tự động thử JWS/JWE hoặc nhiều thuật toán cho đến khi một cách giải mã thành công.
+This is architectural pseudocode. Real implementations must determine token type from endpoint/profile, process nested JWTs per contract, and never probe JWS/JWE or multiple algorithms until one succeeds.
 
-## 11. Xử lý lỗi và logging
+## 11. Error Handling and Logging
 
-Các lỗi parsing, chữ ký, tag, claims và authorization cần được phân biệt trong nội bộ để chẩn đoán, nhưng không nên tiết lộ chi tiết nhạy cảm cho client.
+Parsing, signature, tag, claims, and authorization errors must be distinguished internally for diagnostics without leaking sensitive details to clients.
 
-| Nhóm lỗi | Ví dụ | Kết quả |
+| Error group | Examples | Outcome |
 | --- | --- | --- |
-| Parse/decode | Sai số phần, Base64url hoặc JSON | Từ chối token |
-| Cryptographic verification | Chữ ký JWS sai hoặc thuật toán không được phép | Từ chối token |
-| JWE authenticated decryption | Không khôi phục được CEK hoặc tag không hợp lệ | Từ chối token |
-| Claims validation | Issuer, audience hoặc thời hạn sai | Từ chối token |
-| Authorization | Chủ thể không đủ quyền | Từ chối hành động |
+| Parse/decode | Wrong part count, Base64url, or JSON | Reject token |
+| Cryptographic verification | Bad JWS signature or disallowed algorithm | Reject token |
+| JWE authenticated decryption | Unable to recover CEK or invalid tag | Reject token |
+| Claims validation | Wrong issuer, audience, or expiration | Reject token |
+| Authorization | Principal lacks sufficient permissions | Deny action |
 
-Nguyên tắc:
+Principles:
 
-- Không trả plaintext hoặc claims chưa xác thực trong lỗi.
-- Không ghi token đầy đủ, chữ ký, CEK, private key hoặc plaintext nhạy cảm vào log.
-- Không tạo khác biệt phản hồi bên ngoài giữa các lỗi mật mã theo cách có thể trở thành oracle.
-- Có thể ghi mã lỗi nội bộ, profile, issuer đã xác định từ cấu hình và key ID đã làm sạch.
-- Không dùng dữ liệu từ decode-only làm dữ liệu kiểm toán có độ tin cậy cao.
+- Never return plaintext or unauthenticated claims in errors.
+- Never log full tokens, signatures, CEKs, private keys, or sensitive plaintext.
+- Do not create external response differences among cryptographic errors in ways that could form an oracle.
+- You may log internal error codes, profiles, config-derived issuers, and sanitized key IDs.
+- Never use decode-only data for high-trust audit logs.
 
-## 12. Kiểm thử để chứng minh API được dùng đúng
+## 12. Testing to Prove Correct API Usage
 
-Kiểm thử cần phân biệt rõ decode-only, verify và claims validation.
+Tests must clearly separate decode-only, verify, and claims validation.
 
-| Ca kiểm thử | Decode-only | Verify / authenticated decrypt |
+| Test case | Decode-only | Verify / authenticated decrypt |
 | --- | --- | --- |
-| Token hợp lệ | Có thể parse thành công | Phải xác minh thành công nếu đúng policy |
-| Payload bị sửa nhưng cấu trúc hợp lệ | Vẫn có thể parse | Phải từ chối do chữ ký/tag sai |
-| Chữ ký giả hoặc sai khóa | Có thể parse | Phải từ chối |
-| `alg` ngoài allowlist | Có thể đọc header | Phải từ chối |
-| Issuer không mong đợi | Có thể đọc claim `iss` | Claims validation phải từ chối |
-| Audience không đúng | Có thể đọc claim `aud` | Claims validation phải từ chối |
-| Token hết hạn | Có thể đọc claim `exp` | Claims validation phải từ chối |
-| Token có `nbf` trong tương lai | Có thể đọc claim | Claims validation phải từ chối |
-| JWE tag bị sửa | Có thể parse header/parts | Authenticated decryption phải từ chối |
-| JWE chứa JWS lồng có chữ ký sai | Có thể parse sau khi giải mã ở môi trường test | Verify JWS bên trong phải từ chối |
-| Token đúng chữ ký nhưng chủ thể không có quyền | Có thể đọc claims | Verify/claims có thể thành công; authorization phải từ chối |
+| Valid token | Parses successfully | Must verify successfully if matching policy |
+| Tampered payload with valid structure | Still parses | Must reject due to invalid signature/tag |
+| Forged signature or wrong key | Parses | Must reject |
+| `alg` outside allowlist | Reads header | Must reject |
+| Unexpected issuer | Reads `iss` claim | Claims validation must reject |
+| Wrong audience | Reads `aud` claim | Claims validation must reject |
+| Expired token | Reads `exp` claim | Claims validation must reject |
+| Token with future `nbf` | Reads claim | Claims validation must reject |
+| Tampered JWE tag | Parses header/parts | Authenticated decryption must reject |
+| JWE with nested invalid JWS | Parses after decryption in test env | Inner JWS verify must reject |
+| Valid signature, unauthorized principal | Reads claims | Verify/claims pass; authorization must deny |
 
-Các test âm tính quan trọng:
+Important negative tests:
 
-1. Tạo token có payload sửa đổi nhưng giữ chữ ký cũ.
-2. Tạo token có chữ ký bằng khóa không thuộc issuer tin cậy.
-3. Thay `alg` sang thuật toán ngoài allowlist.
-4. Dùng đúng chữ ký nhưng sai `iss` hoặc `aud`.
-5. Dùng token hết hạn hoặc chưa tới `nbf`.
-6. Sửa authentication tag của JWE.
-7. Dùng nested JWE chứa JWS có chữ ký không hợp lệ.
-8. Xác nhận đường decode-only không được middleware hoặc endpoint bảo vệ dùng để cấp quyền.
+1. Create a token with a modified payload keeping the old signature.
+2. Create a token signed by a key outside the trusted issuer.
+3. Change `alg` to an out-of-allowlist algorithm.
+4. Use a valid signature with wrong `iss` or `aud`.
+5. Use an expired token or one before `nbf`.
+6. Modify the JWE authentication tag.
+7. Use a nested JWE containing an invalid-signature JWS.
+8. Verify decode-only code paths are never used by middleware or protected endpoints to grant permissions.
 
-Nên kiểm thử với token giả lập và khóa thử nghiệm. Kiểm tra cả hành vi mặc định của thư viện và hành vi sau khi cấu hình các tùy chọn.
+Test with mock tokens and test keys. Check both library defaults and behavior after configuring options.
 
-## 13. Checklist tích hợp API JWT
+## 13. JWT API Integration Checklist
 
-- [ ] Đã đọc tài liệu chính xác của phiên bản thư viện đang sử dụng.
-- [ ] Đã xác định decode/parse chỉ đọc dữ liệu hay còn thực hiện xác minh.
-- [ ] Đã xác định API verify kiểm tra chữ ký nào và có tự validate claims không.
-- [ ] Với JWS, đã cấu hình khóa tin cậy và allowlist thuật toán.
-- [ ] Với JWE, đã dùng authenticated decryption và không bỏ qua authentication tag.
-- [ ] Không dùng kết quả decode-only để xác thực danh tính hoặc cấp quyền.
-- [ ] Không tin header hoặc claims trước khi cryptographic verification thành công.
-- [ ] Đã kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token và các claim bắt buộc.
-- [ ] Đã xử lý nested JWT theo đúng thứ tự decrypt rồi verify chữ ký bên trong.
-- [ ] Không bật `none`, tắt verify hoặc dùng fallback thuật toán trong production.
-- [ ] `kid` chỉ được ánh xạ vào nguồn khóa tin cậy đã cấu hình.
-- [ ] Lỗi parse, verify, decrypt, claims và authorization được xử lý đúng.
-- [ ] Có test âm tính cho payload sửa đổi, chữ ký sai, tag sai, issuer/audience sai và token hết hạn.
-- [ ] Log không chứa token, plaintext hoặc khóa bí mật.
+- [ ] Read exact documentation for the library version in use.
+- [ ] Confirmed whether decode/parse only reads data or also verifies.
+- [ ] Confirmed which signature checks the verify API performs and whether it validates claims automatically.
+- [ ] For JWS, configured trusted keys and algorithm allowlist.
+- [ ] For JWE, used authenticated decryption without ignoring authentication tags.
+- [ ] Never used decode-only output to authenticate identity or grant permissions.
+- [ ] Never trusted headers or claims before cryptographic verification succeeds.
+- [ ] Verified `iss`, `aud`, `exp`, `nbf`, token type, and required claims.
+- [ ] Handled nested JWTs in the right order: decrypt first, then verify inner signature.
+- [ ] Never enabled `none`, disabled verify, or used algorithm fallbacks in production.
+- [ ] Mapped `kid` solely to configured trusted key sources.
+- [ ] Handled parse, verify, decrypt, claims, and authorization errors properly.
+- [ ] Added negative tests for tampered payloads, bad signatures, bad tags, wrong issuer/audience, and expired tokens.
+- [ ] Kept tokens, plaintext, and secret keys out of logs.
 
-**Kết luận:** Decode chỉ giúp đọc cấu trúc và dữ liệu của token; nó không chứng minh token hợp lệ. Verify JWS kiểm tra chữ ký hoặc MAC, còn JWE phải được giải mã kèm xác thực authentication tag. Sau bước mật mã vẫn cần kiểm tra claims và authorization. Vì tên API khác nhau giữa các thư viện, hãy xác minh hành vi thực tế, cấu hình allowlist và khóa tin cậy, rồi kiểm thử cả trường hợp hợp lệ lẫn token giả mạo. Không bao giờ dùng kết quả decode-only làm căn cứ cấp quyền.
+**Conclusion:** Decode only reads token structure and data; it does not prove a token is valid. JWS verify checks the signature or MAC, while JWE must be decrypted with authentication tag verification. Even after cryptographic checks, claims and authorization still need checking. Because API names vary across libraries, verify actual behavior, configure allowlists and trusted keys, and test both valid tokens and forged tokens. Never use decode-only results as grounds for granting access.
 
-### Tài liệu tiêu chuẩn
+### Reference Standards
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)

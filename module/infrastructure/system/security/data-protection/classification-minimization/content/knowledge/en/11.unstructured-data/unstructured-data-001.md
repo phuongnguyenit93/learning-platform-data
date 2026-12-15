@@ -1,158 +1,158 @@
-# Document discovery – Khám phá và kiểm kê tài liệu phi cấu trúc
+# Document discovery – Discovering and inventorying unstructured documents
 
-**Document discovery (khám phá tài liệu)** là quá trình **xác định tài liệu đang tồn tại ở đâu, thuộc ai, chứa loại thông tin nào, được tạo hoặc sao chép vì mục đích gì và ai có thể truy cập**. Kết quả của quá trình này là một danh mục có khả năng truy vết để phục vụ phân loại, tối thiểu hóa, quản trị quyền, retention và xóa dữ liệu. Đây không chỉ là việc tìm tệp theo tên, cũng không đồng nghĩa với thu thập toàn bộ nội dung về một kho tập trung.
+**Document discovery** is the process of **identifying where documents exist, who owns them, what types of information they contain, why they were created or copied, and who can access them**. The outcome of this process is a traceable inventory to support classification, minimization, access governance, retention, and data deletion. This is not merely searching for files by name, nor does it mean collecting all content into a centralized repository.
 
-Ví dụ, hồ sơ hỗ trợ khách hàng có thể xuất hiện dưới dạng PDF đính kèm ticket, ảnh giấy tờ gửi qua email, file CSV xuất từ hệ thống vận hành, bản scan lưu trên ổ chia sẻ và bản nháp trong thư mục cá nhân. Những vị trí này có thể có quyền truy cập, bản sao, thời hạn lưu giữ và mức bảo vệ khác nhau. Chỉ kiểm kê database chính sẽ bỏ sót một phần đáng kể dữ liệu.
+For example, a customer support case may appear as a PDF attached to a ticket, photos of identity documents sent via email, a CSV file exported from an operational system, a scanned copy stored on a shared drive, and a draft in a personal folder. These locations may have different access permissions, copies, retention periods, and protection levels. Inventorying only the primary database will miss a significant portion of data.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, document discovery cung cấp đầu vào cho **kiểm kê dữ liệu, gắn nhãn nhạy cảm, xác định mục đích xử lý, giới hạn chia sẻ và data minimization**. Từ kết quả khám phá, người học có thể đề xuất masking/redaction, hạn chế thu thập, quản trị retention và xóa dữ liệu, đồng thời bảo vệ log, bản sao và dữ liệu kiểm thử trong suốt vòng đời.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, document discovery provides inputs for **data inventory, sensitivity labeling, identifying processing purposes, limiting sharing, and data minimization**. From discovery results, learners can propose masking/redaction, collection restrictions, retention governance, and data deletion, while protecting logs, copies, and test data throughout the lifecycle.
 
-> Khám phá tài liệu giúp biết **cái gì đang có và nằm ở đâu**. Việc phát hiện một tệp không tự chứng minh tệp đó cần tiếp tục tồn tại, được phép dùng cho mục đích mới hoặc đã được phân loại chính xác.
+> Document discovery helps reveal **what exists and where it resides**. Finding a file does not by itself prove that the file must continue to exist, is permitted for a new purpose, or has been accurately classified.
 
-## 1. Đặc điểm của tài liệu phi cấu trúc
+## 1. Characteristics of unstructured documents
 
-**Dữ liệu phi cấu trúc (unstructured data)** thường không tuân theo một schema bảng cố định. Nội dung có thể là văn bản, hình ảnh, âm thanh hoặc tập tài liệu kết hợp nhiều định dạng. Một số file có cấu trúc nội bộ như DOCX, email hay PDF, nhưng việc nhận diện các trường nghiệp vụ và nội dung nhạy cảm vẫn khó hơn truy vấn một cột database đã đặt tên rõ ràng.
+**Unstructured data** generally does not follow a fixed tabular schema. Content may be text, images, audio, or document sets combining multiple formats. Some files have internal structure such as DOCX, email, or PDF, yet identifying business fields and sensitive content remains harder than querying a clearly named database column.
 
-| Loại tài liệu | Ví dụ | Nội dung có thể cần phát hiện | Khó khăn |
+| Document type | Examples | Content that may need detection | Challenges |
 | --- | --- | --- | --- |
-| **Văn bản và tài liệu văn phòng** | TXT, DOCX, ODT, PDF | Họ tên, email, địa chỉ, hợp đồng, bảng giá, nội dung khách hàng | Có bảng, chú thích, nhận xét, lịch sử sửa đổi hoặc thành phần nhúng. |
-| **Bảng tính và bản xuất** | XLSX, CSV, TSV | Danh sách liên hệ, giao dịch, số định danh, dữ liệu tài chính | Nhiều sheet, cột ẩn, công thức và metadata; file CSV có thể không có schema rõ. |
-| **Email và hội thoại** | Email, bản lưu chat, ticket hỗ trợ | Người gửi/nhận, nội dung, file đính kèm, thông tin người thứ ba | Một luồng có nhiều người nhận, bản chuyển tiếp và bản sao. |
-| **Ảnh và scan** | JPEG, PNG, TIFF, PDF scan | Ảnh giấy tờ, nhãn bưu kiện, chứng từ có chữ viết | Cần phương pháp nhận dạng hình ảnh/chữ phù hợp; dễ bỏ sót nội dung nhỏ hoặc mờ. |
-| **Âm thanh/video** | File ghi âm, cuộc họp, màn hình quay lại | Giọng nói, hội thoại, thông tin hiển thị | Không thể chỉ dựa vào tên file; trích xuất có thể tạo thêm dữ liệu nhạy cảm. |
-| **File nén hoặc gói dữ liệu** | ZIP, TAR, bản export đa tệp | Bản sao nhiều loại tài liệu | Có tệp con, đường dẫn, nén lồng nhau, mật khẩu hoặc nội dung không mong đợi. |
-| **Tệp hệ thống phát sinh** | Log, dump, file temp, báo cáo lỗi | Token, request body, dữ liệu khách hàng hoặc thông tin vận hành | Được tạo tự động, khó thấy trong inventory nghiệp vụ. |
+| **Text and office documents** | TXT, DOCX, ODT, PDF | Full name, email, address, contracts, price lists, customer content | May contain tables, annotations, comments, revision history, or embedded components. |
+| **Spreadsheets and exports** | XLSX, CSV, TSV | Contact lists, transactions, identification numbers, financial data | Multiple sheets, hidden columns, formulas, and metadata; CSV files may lack a clear schema. |
+| **Email and conversations** | Emails, chat archives, support tickets | Sender/recipient, body content, attachments, third-party information | One thread can involve multiple recipients, forwards, and copies. |
+| **Images and scans** | JPEG, PNG, TIFF, scanned PDFs | Photos of documents, shipping labels, vouchers with written text | Requires suitable image/text recognition methods; small or blurry content is easily missed. |
+| **Audio/video** | Audio recordings, meetings, screen recordings | Speech, conversations, displayed information | Cannot rely solely on filenames; extraction can generate additional sensitive data. |
+| **Compressed files or data packages** | ZIP, TAR, multi-file exports | Copies of multiple document types | Contains child files, paths, nested archives, passwords, or unexpected content. |
+| **System-generated files** | Logs, dumps, temp files, error reports | Tokens, request bodies, customer data, or operational information | Generated automatically; hard to spot in business inventories. |
 
-**Metadata** như tên, kích thước, ngày sửa, owner và quyền truy cập thường dễ lấy hơn nội dung. Tuy nhiên, chỉ dựa vào metadata không thể kết luận một file có chứa thông tin cá nhân hay bí mật. Ngược lại, mở hoặc sao chép toàn bộ nội dung để phân tích có thể tạo thêm rủi ro. Vì vậy discovery cần các **lớp kiểm tra tăng dần**, ưu tiên dữ liệu và quyền tối thiểu.
+**Metadata** such as name, size, modification date, owner, and access permissions is usually easier to retrieve than content. However, relying solely on metadata cannot determine whether a file contains personal information or secrets. Conversely, opening or copying all content for analysis can introduce additional risk. Therefore, discovery requires **progressive inspection layers**, prioritizing minimal data and least privilege.
 
-## 2. Document discovery khác những hoạt động nào?
+## 2. How does document discovery differ from other activities?
 
-| Hoạt động | Câu hỏi chính | Quan hệ với discovery |
+| Activity | Core question | Relationship to discovery |
 | --- | --- | --- |
-| **Data inventory** | Những tài sản dữ liệu nào đang có, ai quản lý và vì sao? | Discovery cung cấp danh sách và bằng chứng về tài liệu thực tế. |
-| **Data mapping / lineage** | Dữ liệu đi từ đâu đến đâu, qua bản sao nào? | Discovery tìm các điểm lưu, sau đó liên kết chúng thành luồng. |
-| **Data classification** | Tài liệu có mức nhạy cảm/rủi ro nào? | Discovery tạo đầu vào cho phân loại; quét tự động chỉ là tín hiệu, cần quy tắc xác nhận. |
-| **Content indexing/search** | Làm sao tìm nội dung để phục vụ người dùng? | Công cụ tìm kiếm có thể hỗ trợ discovery nhưng index có thể tạo bản sao thông tin nhạy cảm. |
-| **DLP (ngăn ngừa thất thoát dữ liệu)** | Có nội dung nhạy cảm bị chuyển hoặc dùng sai chính sách? | Kết quả discovery có thể cấp nhãn/quy tắc cho DLP; DLP không thay thế inventory đầy đủ. |
-| **eDiscovery/điều tra** | Tìm và bảo toàn tài liệu liên quan một vụ việc có phạm vi cụ thể? | Có thể dùng kỹ thuật tương tự, nhưng mục đích, nghĩa vụ và cách giữ chứng cứ khác hoạt động inventory thường xuyên. |
-| **Data minimization** | Có cần thu thập, sao chép hoặc giữ dữ liệu đó không? | Discovery chỉ ra những bản sao và trường hợp dùng thừa cần xử lý. |
-| **Retention/deletion** | Khi nào và ở đâu phải giữ hoặc xóa? | Discovery xác định các nơi dữ liệu còn tồn tại để áp dụng chính sách. |
+| **Data inventory** | What data assets exist, who manages them, and why? | Discovery supplies the list and evidence of actual documents. |
+| **Data mapping / lineage** | Where does data flow from and to, and through which copies? | Discovery finds storage locations, then links them into flows. |
+| **Data classification** | What sensitivity/risk level does a document carry? | Discovery provides inputs for classification; automated scanning is only a signal requiring verification rules. |
+| **Content indexing/search** | How do we search content to serve users? | Search tools can assist discovery, but indexing can create copies of sensitive information. |
+| **DLP (Data Loss Prevention)** | Is sensitive content being transferred or used against policy? | Discovery results can supply labels/rules to DLP; DLP does not replace a complete inventory. |
+| **eDiscovery/investigation** | How do we find and preserve documents relevant to a scoped matter? | May use similar techniques, but purpose, obligations, and evidence preservation differ from ongoing inventory operations. |
+| **Data minimization** | Does that data need to be collected, copied, or retained? | Discovery highlights redundant copies and over-use cases that need remediation. |
+| **Retention/deletion** | When and where must data be retained or deleted? | Discovery identifies places where data still persists to apply policy. |
 
-Một nền tảng search có thể trả được nội dung của mọi file nhưng điều đó không có nghĩa nó đã ghi rõ **chủ sở hữu, mục đích, người nhận, thời hạn và đường xóa**. Ngược lại, một catalog chứa danh sách hệ thống chưa chắc thấy những file xuất thủ công đang nằm trên máy nhân viên. Hai kết quả cần được đối chiếu.
+A search platform may return the content of every file, but that does not mean it records **the owner, purpose, recipients, retention period, and deletion path**. Conversely, a catalog listing systems may fail to see manual exports sitting on employee workstations. Both results need to be reconciled.
 
-## 3. Xác định phạm vi: tài liệu có thể ở đâu?
+## 3. Scoping: where can documents reside?
 
-Khảo sát nên bắt đầu từ **luồng nghiệp vụ**, sau đó mở rộng đến các nơi tài liệu được tạo, sao chép, chia sẻ và lưu tạm.
+Surveying should begin from **business workflows**, then expand to places where documents are created, copied, shared, and temporarily stored.
 
-| Nguồn | Dạng tài liệu có thể gặp | Câu hỏi khám phá |
+| Source | Document forms encountered | Discovery questions |
 | --- | --- | --- |
-| **File server và NAS** | Hợp đồng, scan, file chia sẻ theo phòng ban | Ai sở hữu thư mục, ai đọc được, có thư mục cũ không còn người quản lý? |
-| **Cloud object storage** | PDF, ảnh, backup, export, staging | Bucket/container nào, có versioning, replication, lifecycle và URL chia sẻ không? |
-| **Cloud drive cộng tác** | Docs, file văn phòng, thư mục dùng chung | Ai là owner, quyền link, thành viên ngoài tổ chức, phiên bản và file đã xóa ở đâu? |
-| **Email** | Nội dung thư, file đính kèm, bản chuyển tiếp | Có cần quét nội dung hay chỉ metadata; xử lý hộp thư cá nhân và người nhận thứ ba thế nào? |
-| **Ticket, CRM, hỗ trợ** | Mô tả lỗi, ảnh đính kèm, bản xuất | Nội dung tự do có thể chứa dữ liệu vượt mục đích hay không? |
-| **Ứng dụng nhắn tin/cộng tác** | File, ghi chú, trích dẫn tài liệu | Dữ liệu được chia sẻ vào kênh nào, thành viên hoặc khách nào có quyền? |
-| **Git và hệ thống CI/CD** | Tài liệu, cấu hình, artifact, log build | Có token/khóa bí mật hoặc file thật vô tình được commit/upload không? |
-| **Máy trạm và thiết bị người dùng** | Tệp tải xuống, thư mục temp, bản scan, bản export | Chính sách thiết bị và quyền riêng tư cho phép khảo sát đến đâu? |
-| **Backup, archive và snapshot** | Bản sao lịch sử của các nguồn trên | Có thể tìm hoặc xóa ở mức nào; restore có làm dữ liệu cũ quay lại? |
-| **Dev/test và công cụ phân tích** | Dataset thử nghiệm, notebook, file trung gian | Có dữ liệu production được sao chép mà thiếu phê duyệt không? |
+| **File servers and NAS** | Contracts, scans, department shared files | Who owns the folder, who can read it, and are there legacy folders with no active custodian? |
+| **Cloud object storage** | PDFs, images, backups, exports, staging | Which buckets/containers exist, and do they have versioning, replication, lifecycle rules, and shared URLs? |
+| **Collaborative cloud drives** | Docs, office files, shared folders | Who is the owner, what link permissions exist, are there external members, and where are versions and deleted files kept? |
+| **Email** | Message bodies, attachments, forwards | Should content be scanned or only metadata; how are personal mailboxes and third-party recipients handled? |
+| **Tickets, CRM, support** | Bug descriptions, attached images, exports | Can free-text fields contain data beyond the intended purpose? |
+| **Messaging/collaboration apps** | Files, notes, document excerpts | Which channels receive shared data, and which members or guests have access? |
+| **Git and CI/CD systems** | Documentation, configs, artifacts, build logs | Were tokens/secret keys or real files accidentally committed/uploaded? |
+| **Workstations and user devices** | Downloads, temp folders, scans, exports | How far do device and privacy policies permit surveying? |
+| **Backups, archives, and snapshots** | Historical copies of the above sources | At what granularity can data be searched or deleted; does a restore bring back old data? |
+| **Dev/test and analytics tools** | Test datasets, notebooks, intermediate files | Was production data copied without approval? |
 
-Không nên mặc định rằng quyền quản trị một hệ thống đồng nghĩa **được phép đọc mọi nội dung** trong hệ thống đó. Trước khi chạy discovery cần xác định phạm vi được ủy quyền, dữ liệu bị giới hạn, trách nhiệm của nhà cung cấp và cơ chế kiểm soát việc truy cập.
+It should not be assumed that administrative privilege over a system means **permission to read every piece of content** inside it. Before running discovery, determine the authorized scope, restricted data, provider responsibilities, and access control mechanisms.
 
-### Những nơi thường bị bỏ sót
+### Places frequently overlooked
 
-- File nén và tài liệu đính kèm bên trong file khác.
-- Bản xuất được gửi qua email hoặc tải về máy trạm.
-- Thùng rác, phiên bản cũ, snapshot, backup, vùng lưu lỗi.
-- Tệp đã được chuyển tiếp cho đối tác hoặc nằm trong công cụ bên thứ ba.
-- File tạm sinh bởi OCR, chuyển đổi PDF, xử lý ảnh, ETL và đánh chỉ mục.
-- Log lỗi chứa đoạn văn bản hoặc bản dump được tạo khi xử lý tài liệu.
+- Compressed files and documents embedded inside other files.
+- Exports sent via email or downloaded to workstations.
+- Trash bins, old versions, snapshots, backups, and error storage areas.
+- Files forwarded to partners or residing in third-party tools.
+- Temporary files generated by OCR, PDF conversion, image processing, ETL, and indexing.
+- Error logs containing text snippets or dumps generated during document processing.
 
-Một danh mục đầy đủ phải có cách ghi nhận **phạm vi chưa quét được** thay vì âm thầm coi những vị trí đó là không có dữ liệu.
+A complete inventory must have a way to record **unscanned scope** rather than silently treating those locations as containing no data.
 
-## 4. Lập kế hoạch discovery theo rủi ro và mục đích
+## 4. Planning discovery by risk and purpose
 
-Discovery là một hoạt động xử lý dữ liệu: chính quá trình quét có thể truy cập thông tin nhạy cảm và tạo index, kết quả tìm kiếm, log hoặc bản sao tạm. Vì vậy cần phê duyệt **mục đích khám phá**, phạm vi, người vận hành, dữ liệu được thu thập từ nguồn và thời hạn tồn tại của kết quả.
+Discovery is itself a data processing activity: the scanning process itself may access sensitive information and generate indexes, search results, logs, or temporary copies. Therefore, approval is required for the **discovery purpose**, scope, operators, data collected from sources, and retention period of the results.
 
-Trước khi bắt đầu, cần xác định:
+Before starting, define:
 
-1. **Kết quả cần đạt:** tìm toàn bộ tài sản tài liệu, phát hiện tệp có dấu hiệu dữ liệu nhạy cảm hay phục vụ một đợt rà soát retention?
-2. **Nguồn và giới hạn:** hệ thống, thư mục, tenant, tài khoản hoặc môi trường được phép quét; có khu vực loại trừ hay không.
-3. **Chủ sở hữu và thẩm quyền:** data owner, technical owner, security/privacy reviewer khi cần, người phê duyệt việc đọc nội dung.
-4. **Phương pháp:** lấy metadata trước, kiểm tra nội dung có chọn lọc, quét trên nguồn nếu có thể, hạn chế sao chép.
-5. **Nhóm dữ liệu cần nhận diện:** dữ liệu liên hệ, giấy tờ định danh, bí mật truy cập, hồ sơ giao dịch, tài liệu hợp đồng hay các lớp khác theo chính sách.
-6. **Biện pháp bảo vệ scanner:** quyền tối thiểu, xác thực dịch vụ, kênh truyền an toàn, hạn mức, cách cô lập bộ xử lý tệp.
-7. **Nơi lưu kết quả:** metadata, nhãn, mức tin cậy, bằng chứng đã rút gọn; không tự động lưu toàn văn.
-8. **Vòng đời:** retention của kết quả discovery, buffer, OCR output, index, log, tệp lỗi và cách xóa.
-9. **Cách đánh giá:** tỷ lệ nguồn đã quét, trường hợp không đọc được, false positive/false negative và quy trình review.
+1. **Required outcome:** finding all document assets, detecting files with signs of sensitive data, or supporting a retention review?
+2. **Sources and boundaries:** systems, folders, tenants, accounts, or environments permitted to scan; whether exclusions apply.
+3. **Owners and authority:** data owner, technical owner, security/privacy reviewer when needed, and approver for content reading.
+4. **Method:** collect metadata first, inspect content selectively, scan at the source where possible, and minimize copying.
+5. **Data categories to identify:** contact data, identity documents, access secrets, transaction records, contract documents, or other classes per policy.
+6. **Scanner safeguards:** least privilege, service authentication, secure transport, rate limits, and isolation of file processors.
+7. **Result storage:** metadata, labels, confidence levels, and redacted evidence; do not automatically store full text.
+8. **Lifecycle:** retention of discovery results, buffers, OCR output, indexes, logs, error files, and deletion procedures.
+9. **Evaluation criteria:** percentage of sources scanned, unreadable cases, false positives/false negatives, and review workflow.
 
-Không nên “đọc hết rồi phân loại sau” nếu chưa đánh giá hậu quả của việc đưa tài liệu thật sang nền tảng phân tích hoặc nhà cung cấp OCR/AI. Ưu tiên **xử lý gần nguồn và chỉ gửi metadata/nhãn đã được kiểm soát** khi điều đó đáp ứng mục đích.
+Do not "read everything first and classify later" without evaluating the consequences of sending real documents to an analytics platform or an OCR/AI provider. Prioritize **processing near the source and sending only controlled metadata/labels** when that meets the objective.
 
-## 5. Quy trình khám phá nhiều tầng
+## 5. Multi-tier discovery workflow
 
-Một quy trình thực hành thường gồm năm giai đoạn lớn: kiểm kê nguồn, thu thập metadata, nhận diện nội dung có kiểm soát, phân loại và xử lý sau phát hiện.
+A practical workflow typically consists of five major phases: source inventory, metadata collection, controlled content inspection, classification, and post-discovery handling.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục đích và nguồn đã được ủy quyền"] --> B["Liệt kê repository, thư mục và metadata"]
-    B --> C["Kiểm tra owner, ACL, chia sẻ và vòng đời"]
-    C --> D{"Có cần kiểm tra nội dung?"}
-    D -->|Không| E["Ghi catalog dựa trên metadata và trạng thái cần review"]
-    D -->|Có| F["Quét an toàn có giới hạn và không lấy thừa"]
-    F --> G["Phát hiện loại dữ liệu và tín hiệu nhạy cảm"]
-    G --> H{"Đủ tin cậy và đúng phạm vi?"}
-    H -->|Chưa rõ| I["Review có phân quyền; ghi bất định"]
-    H -->|Có| J["Đề xuất nhãn và biện pháp xử lý"]
+    A["Define purpose and authorized sources"] --> B["List repositories, folders, and metadata"]
+    B --> C["Check owner, ACL, sharing, and lifecycle"]
+    C --> D{"Is content inspection needed?"}
+    D -->|No| E["Record catalog based on metadata and review-needed status"]
+    D -->|Yes| F["Scan safely with limits and no over-collection"]
+    F --> G["Detect data types and sensitive signals"]
+    G --> H{"Sufficient confidence and within scope?"}
+    H -->|Unclear| I["Authorized review; record uncertainty"]
+    H -->|Yes| J["Propose labels and handling measures"]
     I --> J
-    E --> K["Liên kết asset, bản sao, mục đích và owner"]
+    E --> K["Link asset, copies, purpose, and owner"]
     J --> K
-    K --> L["Phê duyệt, thực thi và giám sát"]
-    L --> M["Rà soát theo thay đổi, retention và xóa"]
+    K --> L["Approve, enforce, and monitor"]
+    L --> M["Review on changes, retention, and deletion"]
 ~~~
 
-### Bước 1 – Khám phá repository
+### Step 1 – Repository discovery
 
-Tạo danh sách các kho và điểm tích hợp đã được cho phép: file share, cloud drive, object storage, ticket, email archive, backup, staging và các vị trí khác. Ghi nhận owner, phạm vi, phương thức kết nối và giới hạn. Nếu một nguồn không thể quét, đánh dấu **NOT_SCANNED** kèm lý do và người xử lý thay vì đánh dấu “không có dữ liệu nhạy cảm”.
+Compile a list of authorized repositories and integration points: file shares, cloud drives, object storage, tickets, email archives, backups, staging, and other locations. Record the owner, scope, connection method, and limits. If a source cannot be scanned, mark it **NOT_SCANNED** with the reason and responsible handler instead of marking it "no sensitive data."
 
-### Bước 2 – Thu thập metadata
+### Step 2 – Metadata collection
 
-Đối với mỗi tài liệu, trước tiên cân nhắc ghi **mã tham chiếu nội bộ, loại file, kích thước, thời điểm tạo/sửa, owner, vị trí logic, quyền truy cập, trạng thái chia sẻ, retention hiện tại và quan hệ với nguồn**.
+For each document, first consider recording **internal reference ID, file type, size, created/modified timestamps, owner, logical location, access permissions, sharing status, current retention, and relationship to the source**.
 
-Tên file, đường dẫn và metadata cũng có thể chứa thông tin riêng tư, ví dụ tên người hoặc số hồ sơ. Không tự đưa chúng vào log công khai hoặc dashboard cho mọi người.
+Filenames, paths, and metadata can also contain private information, such as a person's name or case number. Do not automatically put them into public logs or dashboards visible to everyone.
 
-### Bước 3 – Kiểm tra nội dung khi có căn cứ
+### Step 3 – Content inspection when justified
 
-Chọn bộ xử lý theo loại file và cấu hình an toàn. Có thể kiểm tra MIME/type thực tế, cấu trúc tệp, nội dung văn bản trích xuất, ảnh scan hoặc các thành phần nhúng. Với tài liệu có mật khẩu, hỏng, không được hỗ trợ hoặc mã hóa, ghi nhận trạng thái **UNREADABLE / NEEDS_REVIEW** thay vì kết luận không chứa dữ liệu nhạy cảm.
+Select processors by file type and safe configuration. You can inspect actual MIME/type, file structure, extracted text content, scanned images, or embedded components. For password-protected, corrupted, unsupported, or encrypted documents, record the status **UNREADABLE / NEEDS_REVIEW** rather than concluding they contain no sensitive data.
 
-### Bước 4 – Đề xuất classification và xác minh
+### Step 4 – Propose classification and verify
 
-Kết quả detector là **tín hiệu**. Nhãn có thể dựa trên quy tắc tổ chức về loại dữ liệu, bối cảnh, quyền chia sẻ và tác động khi lộ. Trường hợp không chắc chắn cần chuyển người có thẩm quyền xem xét, với quyền đọc nội dung được giới hạn.
+Detector outputs are **signals**. Labels can be based on organizational rules regarding data types, context, sharing permissions, and exposure impact. Uncertain cases must be routed to an authorized reviewer, with restricted content-reading permissions.
 
-### Bước 5 – Hành động và kiểm tra hiệu lực
+### Step 5 – Act and verify effectiveness
 
-Đối với tài liệu phù hợp, triển khai giới hạn quyền, nhãn, mục đích, retention và đường xóa. Với file thừa, bản sao không được phép hoặc bí mật bị lộ, thực hiện quy trình xử lý theo mức rủi ro. Theo dõi kết quả, lỗi xử lý và sự thay đổi ở nguồn.
+For eligible documents, enforce permission restrictions, labels, purpose, retention, and deletion paths. For redundant files, unauthorized copies, or exposed secrets, execute remediation workflows commensurate with risk. Monitor outcomes, processing errors, and changes at the source.
 
-## 6. Metadata cần lưu trong data catalog
+## 6. Metadata to store in the data catalog
 
-Danh mục discovery phải **đủ dùng để quản trị** nhưng không biến thành một kho sao chép nội dung nhạy cảm mới.
+The discovery catalog must be **sufficient for governance** without turning into a new repository copying sensitive content.
 
-| Nhóm metadata | Trường tham khảo | Ý nghĩa |
+| Metadata group | Reference fields | Meaning |
 | --- | --- | --- |
-| **Định danh tài sản** | assetId, repositoryRef, documentRef, versionRef | Phân biệt tài liệu và các phiên bản. |
-| **Vị trí logic** | sourceSystem, containerRef, locationType | Tìm tài liệu mà không cần công bố đường dẫn nhạy cảm. |
-| **Loại tài liệu** | format, mimeType, size, languageHint | Chọn bộ phân tích và giới hạn tài nguyên phù hợp. |
-| **Chủ sở hữu** | dataOwner, technicalOwner, steward | Ai chịu trách nhiệm nội dung, vận hành và review. |
-| **Quyền truy cập** | aclSummary, sharingScope, externalRecipients | Nhận diện tình trạng chia sẻ vượt phạm vi. |
-| **Mục đích** | purposeRefs, businessProcessRef | Lý do tài liệu được tạo và lưu. |
-| **Phân loại** | sensitivity, confidence, rationale, reviewer | Mức đề xuất/xác nhận và cơ sở đánh giá. |
-| **Phát hiện nội dung** | findingTypes, countBands, reviewStatus | Loại rủi ro mà không cần lưu toàn văn hoặc giá trị nhạy cảm. |
-| **Vòng đời** | createdAt, lastModified, retentionPolicyRef, expiryTrigger | Xác định khi nào cần review/xóa. |
-| **Bản sao/lineage** | sourceAssetRef, duplicateGroup, derivedFrom | Biết tài liệu xuất phát từ đâu và có bản sao nào. |
-| **Tiến độ quét** | lastScanAt, scanVersion, coverageStatus, scanErrors | Tránh hiểu nhầm kết quả quét cũ là hiện trạng. |
-| **Xử lý sau phát hiện** | actionStatus, owner, decisionRef, evidenceRef | Theo dõi phân quyền, khắc phục hoặc ngoại lệ. |
+| **Asset identification** | assetId, repositoryRef, documentRef, versionRef | Distinguishes documents and versions. |
+| **Logical location** | sourceSystem, containerRef, locationType | Locates documents without exposing sensitive paths. |
+| **Document type** | format, mimeType, size, languageHint | Selects appropriate analyzers and resource limits. |
+| **Ownership** | dataOwner, technicalOwner, steward | Who is responsible for content, operations, and review. |
+| **Access permissions** | aclSummary, sharingScope, externalRecipients | Identifies out-of-scope sharing. |
+| **Purpose** | purposeRefs, businessProcessRef | Why the document was created and stored. |
+| **Classification** | sensitivity, confidence, rationale, reviewer | Proposed/confirmed level and basis of assessment. |
+| **Content findings** | findingTypes, countBands, reviewStatus | Risk types without storing full text or sensitive values. |
+| **Lifecycle** | createdAt, lastModified, retentionPolicyRef, expiryTrigger | Determines when review/deletion is needed. |
+| **Copies/lineage** | sourceAssetRef, duplicateGroup, derivedFrom | Tracks where the document originated and what copies exist. |
+| **Scan progress** | lastScanAt, scanVersion, coverageStatus, scanErrors | Prevents mistaking stale scan results for current state. |
+| **Post-discovery handling** | actionStatus, owner, decisionRef, evidenceRef | Tracks access control, remediation, or exceptions. |
 
-### Ví dụ metadata YAML
+### Sample metadata YAML
 
-Đây là cấu trúc tham khảo cho catalog, không phải định dạng bắt buộc của bất kỳ phần mềm nào.
+This is a reference structure for a catalog, not a mandatory format for any specific software.
 
 ~~~yaml
 documentAsset:
@@ -174,7 +174,7 @@ documentAsset:
       - contact_data
       - free_text
     confidenceBand: MEDIUM
-    rationale: "Tài liệu đính kèm ticket có thể chứa dữ liệu cá nhân"
+    rationale: "Ticket attachment document may contain personal data"
   lineage:
     sourceAssetRef: support-ticket-asset
     copyType: uploaded_attachment
@@ -193,127 +193,127 @@ documentAsset:
     - retention_change
 ~~~
 
-Một trạng thái như **COMPLETED_WITH_LIMITATIONS** cho biết công việc kỹ thuật đã chạy nhưng có thành phần chưa xử lý. Không nên chuyển nó thành “tài liệu an toàn” hay nhãn đã phê duyệt. Trong môi trường thật phải có người được chỉ định đánh giá phần còn thiếu và thực thi quyền trong thời gian chờ.
+A state like **COMPLETED_WITH_LIMITATIONS** indicates that the technical job ran but had unprocessed components. Do not convert it into a "safe document" or an approved label. In a real environment, a designated person must evaluate the missing parts and enforce permissions in the meantime.
 
-## 7. Phát hiện thông tin nhạy cảm trong nội dung tài liệu
+## 7. Detecting sensitive information in document content
 
-Một bộ quét có thể tìm những tín hiệu như email, điện thoại, mã định danh, mẫu định dạng thẻ, khóa truy cập hoặc từ khóa nghiệp vụ. Tuy nhiên, **khớp mẫu chưa đủ để kết luận dữ liệu nhạy cảm**, và **không khớp mẫu không chứng minh tài liệu an toàn**.
+A scanner can search for signals such as emails, phone numbers, identification numbers, card format patterns, access keys, or business keywords. However, **a pattern match is not sufficient to conclude data is sensitive**, and **no pattern match does not prove a document is safe**.
 
-| Phương pháp | Có thể hỗ trợ phát hiện | Hạn chế |
+| Method | Can help detect | Limitations |
 | --- | --- | --- |
-| **Regex và pattern** | Chuỗi có cấu trúc rõ, email, số điện thoại, định dạng mã | False positive cao nếu thiếu ngữ cảnh; ký tự bị tách hoặc bị che sẽ không khớp. |
-| **Từ điển và quy tắc nghiệp vụ** | Nhãn tài liệu, mẫu form, từ khóa liên quan hồ sơ | Thay đổi cách diễn đạt, ngôn ngữ và tên riêng làm giảm hiệu quả. |
-| **Kiểm tra checksum/định dạng** | Một số mã có quy tắc kiểm tra nội bộ | Một chuỗi vượt qua phép kiểm tra vẫn chưa chứng minh là dữ liệu thật. |
-| **NLP/NER/classifier** | Tên người, địa chỉ, ngữ cảnh đoạn văn | Có sai sót do miền dữ liệu, đa ngôn ngữ, viết tắt hoặc ngữ cảnh. |
-| **OCR/nhận dạng ảnh** | Chữ trong scan, ảnh chụp hóa đơn, nhãn giao hàng | Chất lượng ảnh và bố cục ảnh hưởng; dễ mất ký tự hoặc sai vị trí. |
-| **Phân tích cấu trúc và metadata** | Tên sheet, field, form, chú thích, file nhúng | Có thể bỏ qua nội dung ẩn hoặc chưa hỗ trợ. |
-| **Review thủ công có chọn lọc** | Trường hợp phức tạp, nhãn mức cao, mẫu khó nhận dạng | Tốn công, cần giới hạn quyền và tránh sao chép bằng chứng quá mức. |
+| **Regex and patterns** | Well-structured strings, emails, phone numbers, ID formats | High false positives without context; split or masked characters will not match. |
+| **Dictionaries and business rules** | Document labels, form templates, case-related keywords | Variations in phrasing, language, and proper names reduce effectiveness. |
+| **Checksum/format checks** | Certain codes with internal validation rules | A string passing a check still does not prove it is real data. |
+| **NLP/NER/classifiers** | Person names, addresses, paragraph context | Prone to errors from domain shift, multilingual text, abbreviations, or context. |
+| **OCR/image recognition** | Text in scans, receipt photos, shipping labels | Image quality and layout affect accuracy; small or blurry text is easily missed. |
+| **Structure and metadata analysis** | Sheet names, fields, forms, annotations, embedded files | May overlook hidden or unsupported content. |
+| **Selective manual review** | Complex cases, high-level labels, hard-to-recognize patterns | Labor-intensive; requires access limits and avoiding excessive evidence copying. |
 
-### Phân biệt precision và recall
+### Distinguishing precision and recall
 
-- **Precision:** trong các phát hiện được gắn cờ, bao nhiêu trường hợp thực sự phù hợp với định nghĩa tìm kiếm?
-- **Recall:** trong các trường hợp thực sự tồn tại, hệ thống đã phát hiện được bao nhiêu?
+- **Precision:** among the findings flagged, how many cases genuinely match the search definition?
+- **Recall:** among the cases that actually exist, how many did the system detect?
 
-Tăng số lượng mẫu kiểm tra có thể làm tăng recall nhưng cũng gây thêm false positive. Một detector có precision tốt không đảm bảo recall cao, đặc biệt với tài liệu scan, tiếng Việt không dấu, ký tự lỗi hoặc dữ liệu lẫn trong hình ảnh. Cần kiểm tra trên **bộ dữ liệu giả hoặc mẫu được phê duyệt**, ghi rõ phạm vi định dạng và ngôn ngữ.
+Increasing the number of test patterns can improve recall, but it also introduces more false positives. A detector with good precision does not guarantee high recall, especially with scanned documents, unaccented Vietnamese text, corrupted characters, or data embedded in images. Test against **synthetic datasets or approved samples**, clearly documenting supported formats and languages.
 
-### Nội dung phi cấu trúc có thể chứa dữ liệu không được mong đợi
+### Unstructured content can contain unexpected data
 
-Một trường mô tả ticket có thể cần cho mục đích hỗ trợ, nhưng người dùng có thể tải lên giấy tờ, số tài khoản, mật khẩu, thông tin của người khác hoặc ảnh chụp màn hình chứa token. Việc trường đó được chấp thuận **không có nghĩa mọi nội dung người dùng đưa vào đều phù hợp**.
+A ticket description field may be necessary for support purposes, yet users may upload identity documents, account numbers, passwords, third-party information, or screenshots containing tokens. The fact that the field is approved **does not mean all user-entered content is appropriate**.
 
-Khám phá cần phát hiện ngoại lệ và hỗ trợ quy trình giảm dữ liệu: hướng dẫn người dùng, giới hạn file đính kèm, xóa/redact trường không cần, chặn chia sẻ vượt mục đích và rà soát quyền.
+Discovery needs to detect anomalies and support data reduction workflows: user guidance, attachment restrictions, deleting/redacting unnecessary fields, blocking out-of-purpose sharing, and reviewing permissions.
 
-## 8. Xử lý tài liệu khó đọc, file nhúng và bản scan
+## 8. Handling hard-to-read documents, embedded files, and scans
 
-Một tài liệu có thể có phần văn bản trích xuất được và phần không thể trích xuất. Ví dụ PDF scan chứa ảnh; DOCX có ảnh màn hình; bảng tính có sheet ẩn; email có ZIP đính kèm.
+A document may have both extractable text and unextractable parts. For example, a scanned PDF containing images; a DOCX with screenshots; a spreadsheet with hidden sheets; an email with a ZIP attachment.
 
-Khi thiết kế pipeline:
+When designing the pipeline:
 
-1. **Nhận diện định dạng dựa trên nội dung và metadata phù hợp**, không tin riêng phần mở rộng do người dùng cung cấp.
-2. **Liệt kê thành phần nhúng** khi công cụ hỗ trợ, với giới hạn độ sâu, số tệp con và tổng kích thước nhằm tránh xử lý vô hạn.
-3. **Cô lập bộ phân tích** để giảm tác động của tài liệu lỗi hoặc chứa mã độc; dùng parser được duy trì và quyền tối thiểu.
-4. **Chỉ chạy OCR khi được phép và có ích**; OCR có thể tạo text mới chứa dữ liệu nhạy cảm, do đó output tạm và log phải được bảo vệ/xóa.
-5. **Đánh dấu phần không đọc được**, ví dụ file được bảo vệ mật khẩu, trang ảnh chưa xử lý hoặc định dạng không hỗ trợ.
-6. **Hạn chế lưu bản trích xuất đầy đủ**; nếu chỉ cần nhãn/phát hiện, ưu tiên trả metadata và bằng chứng rút gọn.
-7. **Không gửi file nhạy cảm mặc định tới dịch vụ bên thứ ba** chỉ để tăng khả năng phân tích; cần đánh giá người nhận, mục đích, điều kiện và retention.
+1. **Identify format based on actual content and appropriate metadata**, not solely trusting user-supplied extensions.
+2. **Enumerate embedded components** when supported by the tool, with limits on nesting depth, child file count, and total size to avoid unbounded processing.
+3. **Isolate parsers** to reduce the impact of malformed or malicious documents; use maintained parsers and least privilege.
+4. **Run OCR only when authorized and useful**; OCR can generate new text containing sensitive data, so temporary outputs and logs must be protected/deleted.
+5. **Flag unreadable parts**, such as password-protected files, unprocessed image pages, or unsupported formats.
+6. **Limit storing full extracted text**; if only labels/findings are needed, prefer returning metadata and redacted evidence.
+7. **Do not send sensitive files to third-party services by default** just to improve analysis; evaluate recipients, purpose, conditions, and retention.
 
-Với tài liệu có dấu hiệu độc hại, không nên cho scanner thực thi macro, script hoặc thành phần nhúng. Bộ xử lý nên đọc dữ liệu ở chế độ an toàn, có giới hạn tài nguyên và cơ chế báo lỗi.
+For documents with signs of malicious content, do not allow the scanner to execute macros, scripts, or embedded components. The processor should read data in a safe mode with resource limits and error handling.
 
-## 9. Phân loại sau discovery: gắn nhãn dựa trên nội dung và ngữ cảnh
+## 9. Post-discovery classification: labeling based on content and context
 
-Detection và classification là hai bước khác nhau. Một tệp chứa chuỗi trông giống email có thể là ví dụ trong tài liệu kỹ thuật; một tài liệu không chứa email vẫn có thể tiết lộ chiến lược giá hoặc bí mật vận hành.
+Detection and classification are two separate steps. A file containing strings that look like emails may be an example in technical documentation; a document without emails may still disclose pricing strategy or operational secrets.
 
-Ví dụ với mô hình nhãn tham khảo:
+Example with a reference label model:
 
-| Tài liệu phát hiện | Mức đề xuất ban đầu | Câu hỏi cần xác nhận |
+| Discovered document | Initial proposed level | Questions to confirm |
 | --- | --- | --- |
-| Hướng dẫn đã được công bố | PUBLIC nếu bản được duyệt công bố | Có thành phần nhúng, ghi chú hoặc bản nháp chưa được duyệt không? |
-| Runbook chung không có bí mật | INTERNAL | Có đường dẫn hay cấu hình nhạy cảm không? |
-| Ticket hỗ trợ chứa email và nội dung riêng tư | CONFIDENTIAL | Có ảnh giấy tờ hoặc dữ liệu đặc biệt nhạy cảm cần mức cao hơn không? |
-| File scan giấy tờ định danh | RESTRICTED theo chính sách minh họa | Việc thu thập có căn cứ và mục đích riêng không, cần ai đọc? |
-| File chứa token production | RESTRICTED | Bí mật đã bị lộ cho ai, có cần thu hồi/đổi và xử lý sự cố không? |
-| Báo cáo tổng hợp theo vùng | Có thể INTERNAL sau đánh giá | Nhóm nhỏ hoặc nguồn kết hợp có thể tiết lộ cá nhân không? |
+| Published user guide | PUBLIC if approved for publication | Are there embedded components, notes, or unapproved drafts? |
+| General runbook without secrets | INTERNAL | Are there sensitive paths or configurations? |
+| Support ticket containing emails and private details | CONFIDENTIAL | Are there document photos or especially sensitive data requiring a higher level? |
+| Scanned file of identity documents | RESTRICTED per illustrative policy | Does collection have a valid basis and dedicated purpose, and who needs read access? |
+| File containing production tokens | RESTRICTED | Who was the secret exposed to, and does it require revocation/rotation and incident handling? |
+| Aggregated report by region | Potentially INTERNAL after assessment | Could small groups or combined sources reveal individuals? |
 
-Nhãn PUBLIC, INTERNAL, CONFIDENTIAL và RESTRICTED là **ví dụ**, không phải chuẩn bắt buộc. Đơn vị có thẩm quyền cần ghi mức, lý do, reviewer và cách xử lý. Khi chưa đủ bằng chứng, dùng trạng thái **PENDING_REVIEW** với quyền chia sẻ thận trọng.
+Labels such as PUBLIC, INTERNAL, CONFIDENTIAL, and RESTRICTED are **examples**, not mandatory standards. The authorized unit must record the level, rationale, reviewer, and handling method. When evidence is insufficient, use **PENDING_REVIEW** with cautious sharing permissions.
 
-**Nhãn đi theo nội dung và phạm vi truy cập thực tế**: file được xuất từ hệ thống production sang test vẫn có thể chứa cùng dữ liệu nhạy cảm; PDF được nén hay mã hóa vẫn có nội dung gốc sau giải mã. Việc xóa cột tên khỏi một bản xuất không tự chứng minh dữ liệu đã ẩn danh.
+**Labels follow actual content and effective access scope:** a file exported from production to test can still contain the same sensitive data; a compressed or encrypted PDF still holds the original content after decryption. Removing the name column from an export does not by itself prove the data is anonymized.
 
-## 10. Trùng lặp, phiên bản và lineage tài liệu
+## 10. Duplicates, versions, and document lineage
 
-Một tài liệu có thể xuất hiện tại nhiều nơi do gửi email, đồng bộ drive, tải xuống, sao lưu hoặc xuất báo cáo. Nếu không nhận diện quan hệ bản sao, tổ chức khó giới hạn chia sẻ và thực hiện xóa đầy đủ.
+A document may appear in multiple places through emailing, drive syncing, downloading, backing up, or report exporting. Without identifying copy relationships, an organization struggles to restrict sharing and execute complete deletion.
 
-### Các dạng quan hệ cần phân biệt
+### Relationship types to distinguish
 
-| Quan hệ | Ví dụ | Lưu ý |
+| Relationship | Example | Notes |
 | --- | --- | --- |
-| **Bản sao giống hệt** | File PDF được copy nguyên vẹn vào hai thư mục | Hash có thể giúp phát hiện nội dung byte-for-byte giống nhau nếu được sử dụng an toàn. |
-| **Phiên bản sửa đổi** | Hợp đồng bản nháp, bản ký, bản đã che thông tin | Hash khác nhau; cần metadata nguồn, phiên bản và chủ sở hữu. |
-| **Bản chuyển định dạng** | DOCX được xuất thành PDF | Nội dung gần giống nhưng byte khác; có thể có metadata/ghi chú không giống nhau. |
-| **Bản đã trích xuất** | OCR text của một tài liệu scan | Bản mới có thể chứa thông tin nhạy cảm như bản gốc, dù ít hình ảnh hơn. |
-| **Bản chỉ chứa trích đoạn** | Một phần nội dung được dán vào ticket hoặc chat | Có thể lộ thông tin nhưng không được nhận ra bằng hash toàn file. |
-| **Snapshot/backup** | Bản lưu phiên bản cũ của folder | Không luôn có thể xóa từng tài liệu ngay; cần quản trị vòng đời riêng. |
+| **Identical copy** | A PDF file copied intact into two folders | Hashes can help detect byte-for-byte identical content if used securely. |
+| **Modified version** | Contract draft, signed version, redacted version | Hashes differ; requires source metadata, version, and owner. |
+| **Format conversion** | DOCX exported to PDF | Nearly identical content but different bytes; may have different metadata/annotations. |
+| **Extracted copy** | OCR text of a scanned document | The new copy can hold sensitive information just like the original, even with fewer images. |
+| **Excerpt-only copy** | A portion of content pasted into a ticket or chat | Can expose information yet will not be recognized by a whole-file hash. |
+| **Snapshot/backup** | Historical copy of a folder | Cannot always delete individual documents immediately; requires separate lifecycle governance. |
 
-Hash nội dung hỗ trợ phát hiện bản sao byte giống nhau, nhưng **không phải cơ chế ẩn danh**, cũng không chứng minh hai file chỉ khác vài ký tự là cùng một tài liệu. Tên file giống nhau cũng không chứng minh nội dung giống nhau. Kết quả so khớp gần đúng cần đánh giá rủi ro kết hợp dữ liệu và có thể sai.
+Content hashing helps detect byte-identical copies, but it **is not an anonymization mechanism**, nor does it prove two files differing by a few characters are the same document. Identical filenames also do not prove identical content. Fuzzy matching results require data-combination risk assessment and can produce false matches.
 
-### Data map của một file hỗ trợ
+### Data map of a support file
 
 ~~~mermaid
 flowchart TD
-    U["Khách hàng gửi file đính kèm"] --> T["Support ticket + kho đính kèm"]
-    T --> A["Agent xem file theo quyền"]
-    T --> I["Search index có kiểm soát"]
+    U["Customer sends attachment"] --> T["Support ticket + attachment store"]
+    T --> A["Agent views file per permissions"]
+    T --> I["Controlled search index"]
     T --> B["Backup / archive"]
-    T --> E["Export khi điều tra"]
+    T --> E["Export during investigation"]
     E --> S["Staging file"]
-    S --> R["Báo cáo nội bộ"]
-    T --> L["Log xử lý, không chứa payload"]
-    I --> D["Retention / purge index"]
-    B --> F["Vòng đời backup"]
-    S --> C["Cleanup file tạm"]
-    R --> G["Retention của bản xuất"]
+    S --> R["Internal report"]
+    T --> L["Processing log, no payload"]
+    I --> D["Index retention / purge"]
+    B --> F["Backup lifecycle"]
+    S --> C["Temporary file cleanup"]
+    R --> G["Export retention"]
 ~~~
 
-Với mỗi mũi tên cần ghi: **mục đích, trường/nội dung được chuyển, người nhận, phân loại, quyền, thời hạn và cách xử lý khi tài liệu bị sửa hoặc xóa**. Nếu file đã được chuyển cho đối tác, inventory cần ghi thêm đích đó; không thể mặc định mọi bản sao nằm trong tổ chức.
+For each arrow, record: **purpose, transferred fields/content, recipient, classification, permissions, retention period, and how it is handled when the document is modified or deleted**. If the file has been transferred to a partner, the inventory must also record that destination; one cannot assume all copies reside inside the organization.
 
-## 11. Bảo vệ chính pipeline document discovery
+## 11. Protecting the document discovery pipeline itself
 
-Discovery có thể trở thành một công cụ truy xuất lượng lớn dữ liệu nhạy cảm nếu được cấp quyền quá rộng hoặc cho phép tải toàn văn tùy ý.
+Discovery can become a tool for exfiltrating large volumes of sensitive data if granted overly broad permissions or allowed arbitrary full-text downloads.
 
-| Rủi ro | Biện pháp bảo vệ |
+| Risk | Safeguard |
 | --- | --- |
-| **Tài khoản scanner có quyền cao** | Dùng danh tính dịch vụ riêng, quyền đọc giới hạn và thời hạn cấp quyền phù hợp; không cho phép sửa/xóa ngoài nhiệm vụ. |
-| **Nội dung nguồn bị sao chép vào index** | Ưu tiên chỉ lưu metadata/nhãn; nếu cần index nội dung phải có phân quyền, retention và chính sách riêng. |
-| **Snippet chứa PII trong kết quả** | Redaction, giới hạn người xem và không hiển thị toàn văn cho vai trò không cần. |
-| **Log scanner ghi nguyên file** | Ghi documentRef, trạng thái, mã lỗi và thống kê thay cho payload, token hoặc nội dung trích xuất. |
-| **Parser lỗi hoặc tài liệu độc hại** | Cô lập bộ xử lý, hạn chế tài nguyên, xử lý an toàn file nén/nhúng và cập nhật thành phần. |
-| **OCR/AI provider ngoài tổ chức** | Đánh giá mục đích, người nhận, vị trí xử lý, hợp đồng, retention và quyền trước khi gửi nội dung. |
-| **Tệp tạm, cache, queue và DLQ** | Giới hạn trường/nội dung, quyền truy cập, TTL, cleanup khi lỗi và cơ chế xử lý bản mồ côi. |
-| **Kết quả discovery bị chia sẻ rộng** | Phân quyền catalog, tách quyền xem metadata khỏi quyền xem bằng chứng/nội dung gốc. |
-| **Ảnh hưởng hiệu năng nguồn** | Giới hạn tốc độ quét, thời gian, kích thước tài liệu và khả năng hủy job. |
-| **Phát hiện không chính xác** | Ghi confidence, lỗi/giới hạn, review có thẩm quyền và khả năng phân loại lại. |
+| **Over-privileged scanner account** | Use a dedicated service identity, scoped read permissions, and appropriate grant durations; disallow modify/delete outside its mandate. |
+| **Source content copied into index** | Prefer storing only metadata/labels; if content indexing is needed, enforce separate access control, retention, and policy. |
+| **Snippets containing PII in results** | Redact, restrict viewers, and do not display full text to roles that do not need it. |
+| **Scanner logs record raw files** | Log documentRef, status, error codes, and statistics instead of payloads, tokens, or extracted content. |
+| **Buggy parsers or malicious documents** | Isolate processors, restrict resources, safely handle compressed/embedded files, and keep components updated. |
+| **External OCR/AI providers** | Assess purpose, recipient, processing location, contracts, retention, and permissions before sending content. |
+| **Temp files, caches, queues, and DLQs** | Restrict fields/content, access permissions, TTL, cleanup on errors, and orphan-handling mechanisms. |
+| **Discovery results broadly shared** | Enforce catalog access control; separate metadata-viewing permissions from evidence/original-content viewing permissions. |
+| **Performance impact on sources** | Rate-limit scans, restrict execution windows, limit document size, and support job cancellation. |
+| **Inaccurate detections** | Record confidence, errors/limitations, authorized review, and reclassification capability. |
 
-Đặc biệt, **tên file, đường dẫn, vị trí, ID chủ sở hữu và snippet** đều có thể là dữ liệu nhạy cảm. Không nên coi catalog là PUBLIC chỉ vì nó “chỉ lưu metadata”.
+In particular, **filenames, paths, locations, owner IDs, and snippets** can all be sensitive data. Do not treat a catalog as PUBLIC merely because it "only stores metadata."
 
-### Sự kiện log an toàn hơn
+### Safer log event
 
 ~~~json
 {
@@ -327,64 +327,64 @@ Discovery có thể trở thành một công cụ truy xuất lượng lớn d�
 }
 ~~~
 
-Ví dụ không chứa nội dung tài liệu, email, số định danh, đường dẫn gốc hoặc token. Tuy nhiên mã tham chiếu vẫn có thể truy ngược về một cá nhân nếu kết hợp với catalog; log cần được phân loại và kiểm soát quyền/retention theo bối cảnh.
+The example contains no document content, emails, identification numbers, original paths, or tokens. However, the reference ID can still trace back to an individual when combined with the catalog; logs must be classified and governed by context-appropriate access controls and retention.
 
-## 12. Thiết kế kết quả discovery và cách duyệt phát hiện
+## 12. Designing discovery results and reviewing findings
 
-Một phát hiện tự động có thể dùng để **ưu tiên người xem xét** hoặc kích hoạt một kiểm soát tạm thời. Trước khi thực hiện hành động ảnh hưởng lớn như xóa file, khóa quyền toàn nhóm hoặc công bố nhãn thấp hơn, cần có chính sách và mức tin cậy phù hợp.
+An automated finding can be used to **prioritize human review** or trigger a temporary control. Before taking high-impact actions such as deleting files, locking group-wide access, or publishing a lower label, appropriate policy and confidence levels are required.
 
-### Trạng thái nên phân biệt
+### Statuses to distinguish
 
-- **DISCOVERED:** đã nhận diện tài liệu, chưa kiểm tra nội dung đầy đủ.
-- **SCANNED:** đã chạy bộ phân tích trong phạm vi được hỗ trợ.
-- **PARTIAL:** chỉ quét được một phần; có file nhúng/ảnh/định dạng chưa xử lý.
-- **UNREADABLE:** không thể truy xuất hoặc giải mã nội dung trong quyền và công cụ hiện có.
-- **FINDING_REVIEW_REQUIRED:** có tín hiệu dữ liệu nhạy cảm hoặc rủi ro, cần xác minh.
-- **CLASSIFIED:** có quyết định mức nhạy cảm đã được phê duyệt.
-- **REMEDIATION_PENDING / RESOLVED:** đang xử lý hoặc đã xác minh hoàn thành biện pháp.
+- **DISCOVERED:** document identified, content not yet fully inspected.
+- **SCANNED:** analyzer ran within supported scope.
+- **PARTIAL:** only partially scanned; contains unprocessed embedded files/images/formats.
+- **UNREADABLE:** unable to extract or decrypt content within current permissions and tooling.
+- **FINDING_REVIEW_REQUIRED:** signals of sensitive data or risk detected, requiring verification.
+- **CLASSIFIED:** sensitivity level decision approved.
+- **REMEDIATION_PENDING / RESOLVED:** remediation in progress or verified complete.
 
-Tránh dùng một cờ duy nhất “sensitive: false” cho mọi trường hợp không tìm thấy pattern. Kết quả âm tính chỉ có ý nghĩa trong **phạm vi detector và phần nội dung thực sự đọc được**.
+Avoid using a single `sensitive: false` flag for all cases where no pattern is found. A negative result is meaningful only within the **scope of the detector and the content actually readable**.
 
-### Ví dụ quyết định sau phát hiện
+### Post-finding decision example
 
-Một file CSV được phát hiện có nhiều chuỗi giống email và nằm trong thư mục dùng chung với người ngoài tổ chức.
+A CSV file is found containing many email-like strings and resides in a folder shared with external users.
 
-1. Scanner ghi **nhãn đề xuất** và đánh dấu phạm vi quyền chia sẻ, không đưa toàn bộ email vào log.
-2. Data owner xác minh mục đích: file có cần tồn tại trong thư mục chia sẻ này không?
-3. Nếu chỉ cần thống kê số lượng, nhóm tạo bản tổng hợp và **không tiếp tục chia sẻ bản danh sách gốc**.
-4. Chủ sở hữu kiểm tra liên kết ngoài, lịch sử export, đối tác đã nhận và các bản sao liên quan.
-5. Áp dụng quy trình thu hồi quyền, retention hoặc xử lý sự cố phù hợp với kết quả điều tra.
-6. Lưu bằng chứng tối thiểu về quyết định, người duyệt, trạng thái và ngày kiểm tra.
+1. The scanner records the **proposed label** and flags the sharing permission scope, without writing all emails into logs.
+2. The data owner verifies the purpose: does the file need to exist in this shared folder?
+3. If only aggregate counts are needed, the team generates a summary and **stops sharing the original list**.
+4. The owner checks external links, export history, partner recipients, and related copies.
+5. Apply permission revocation, retention, or incident-handling workflows appropriate to the investigation findings.
+6. Store minimal evidence of the decision, approver, status, and review date.
 
-Không thể mặc định xóa ngay một tài liệu chỉ vì quét thấy email: có thể tồn tại nghĩa vụ giữ lại hoặc nhu cầu nghiệp vụ hợp lệ. Quyết định phải dựa trên **mục đích, điều kiện xử lý và chính sách áp dụng**, không chỉ số lượng pattern.
+One cannot automatically delete a document immediately just because emails were detected: retention obligations or valid business needs may exist. Decisions must be based on **purpose, processing conditions, and applicable policy**, not merely pattern counts.
 
-## 13. Tối thiểu hóa, retention và xóa sau discovery
+## 13. Minimization, retention, and deletion after discovery
 
-Document discovery chỉ thực sự có ích cho bảo vệ dữ liệu khi phát hiện được chuyển thành **quyết định sử dụng và vòng đời cụ thể**.
+Document discovery is truly useful for data protection only when findings translate into **concrete usage and lifecycle decisions**.
 
-| Kết quả phát hiện | Câu hỏi tiếp theo | Hành động có thể cân nhắc |
+| Finding | Follow-up question | Actions to consider |
 | --- | --- | --- |
-| File đính kèm chứa trường không cần thiết | Nghiệp vụ có cần dữ liệu đầy đủ không? | Redaction, yêu cầu gửi lại bản ít dữ liệu hơn, hạn chế quyền. |
-| Nhiều bản export giống nhau | Mỗi bản sao có mục đích còn hiệu lực không? | Giảm bản sao, quản trị nơi nhận, xóa theo quy trình khi hết nhu cầu. |
-| Thư mục cũ không có owner | Ai chịu trách nhiệm nội dung và nghĩa vụ lưu giữ? | Gán owner, hạn chế chia sẻ tạm, đánh giá retention. |
-| File scan giấy tờ trong test | Dữ liệu thật có cần cho kiểm thử không? | Ưu tiên dữ liệu giả; nếu có ngoại lệ, phê duyệt, bảo vệ và xóa. |
-| PDF có thông tin khách hàng được tải lên công cụ AI ngoài | Có căn cứ, người nhận và mục đích phù hợp không? | Đánh giá luồng, kiểm soát upload, giảm dữ liệu, xử lý bản sao đã gửi. |
-| Secret nằm trong tài liệu hoặc log | Bí mật có thể bị khai thác không? | Ngăn phát sinh, giới hạn truy cập, đánh giá xoay vòng/thu hồi và xử lý sự cố. |
-| Backup chứa file đã hết retention | Backup được quản lý và khôi phục ra sao? | Theo vòng đời backup, hạn chế restore và tái áp dụng thay đổi/xóa hợp lệ. |
+| Attachment contains unnecessary fields | Does the business process need the full data? | Redact, request re-submission with less data, restrict permissions. |
+| Multiple identical exports | Does each copy still have a valid purpose? | Reduce copies, govern recipients, delete per workflow when no longer needed. |
+| Legacy folder with no owner | Who is responsible for content and retention obligations? | Assign an owner, temporarily restrict sharing, evaluate retention. |
+| Scanned identity documents in test | Is real data needed for testing? | Prefer synthetic data; if an exception applies, approve, protect, and delete. |
+| PDF with customer info uploaded to external AI tool | Are the basis, recipient, and purpose appropriate? | Assess the flow, control uploads, minimize data, handle already-sent copies. |
+| Secrets in documents or logs | Can the secret be exploited? | Prevent generation, restrict access, evaluate rotation/revocation and incident response. |
+| Backups containing expired files | How are backups managed and restored? | Follow backup lifecycle, restrict restores, and re-apply valid changes/deletions. |
 
-### Khi tài liệu bị sửa hoặc xóa
+### When a document is modified or deleted
 
-1. Xác định hệ thống có thẩm quyền hoặc nguồn lưu quản lý phiên bản.
-2. Tra data map để tìm search index, preview, cache, bản OCR, bản export, file đính kèm, backup và bên nhận.
-3. Xử lý bản gốc và các bản sao theo chính sách và nghĩa vụ cụ thể; phân biệt xóa logic, hết hạn và xóa khỏi các kho vật lý.
-4. Ghi trạng thái từng đích, lỗi, ngoại lệ và người chịu trách nhiệm.
-5. Kiểm tra việc khôi phục từ snapshot hoặc replay queue không khiến dữ liệu đã bị xử lý hợp lệ xuất hiện trở lại ngoài kiểm soát.
+1. Identify the authoritative system or version-managed source repository.
+2. Consult the data map to locate search indexes, previews, caches, OCR copies, exports, attachments, backups, and recipients.
+3. Process the original and copies according to specific policies and obligations; distinguish logical deletion, expiration, and deletion across physical stores.
+4. Record the status of each target, errors, exceptions, and responsible owners.
+5. Verify that restoring from snapshots or replaying queues does not cause validly processed data to reappear out of control.
 
-**Không có một retention chung cho mọi tài liệu PDF hay DOCX.** Thời hạn phải gắn với mục đích, loại hồ sơ, nghĩa vụ và chính sách. Cũng không nên dùng lý do “có thể còn giá trị phân tích” để giữ toàn bộ bản scan hoặc file xuất vô hạn.
+**There is no single retention period for all PDF or DOCX documents.** Retention must be tied to purpose, record type, obligations, and policy. Nor should "potential future analytical value" be used as an excuse to retain all scans or exports indefinitely.
 
-## 14. Ví dụ pipeline discovery an toàn
+## 14. Example of a safe discovery pipeline
 
-Mã giả dưới đây nhấn mạnh các giới hạn quyền và cách không tạo bản sao nội dung không cần thiết. Đây không phải chương trình hoàn chỉnh; từng hệ thống cần bộ parser, ACL, cơ chế lưu và xử lý lỗi tương ứng.
+The pseudocode below emphasizes permission boundaries and avoiding unnecessary content copies. This is not a complete program; each system needs corresponding parsers, ACLs, storage mechanisms, and error handling.
 
 ~~~text
 function discoverRepository(repositoryRef, approvedJob):
@@ -439,98 +439,98 @@ function discoverRepository(repositoryRef, approvedJob):
     publishCoverageAndErrorMetricsWithoutDocumentContent()
 ~~~
 
-**Lưu ý kỹ thuật:** Khối finally không được bảo đảm chạy nếu tiến trình bị dừng đột ngột; cần một cơ chế độc lập dọn artifact mồ côi. Kết quả scanner có thể bị lỗi, bỏ sót hoặc không đọc hết file; dữ liệu đầu ra phải ghi rõ coverage. Kiểm tra quyền truy cập hiệu lực trong các hệ thống có nhiều lớp ACL có thể phức tạp hơn hàm summarizeEffectiveAccess ở ví dụ.
+**Technical note:** The `finally` block is not guaranteed to run if the process is terminated abruptly; an independent mechanism is needed to clean up orphan artifacts. Scanner results can fail, miss items, or fail to read entire files; output data must explicitly record coverage. Checking effective access permissions in systems with layered ACLs can be more complex than the `summarizeEffectiveAccess` function in the example.
 
-Không dùng pipeline discovery làm đường vòng để cấp cho nhóm phân tích quyền xem tài liệu mà họ không được phép mở ở nguồn. Nếu cần xét nội dung cho mục đích quản trị, phải có thẩm quyền và kiểm soát riêng, đồng thời quản lý việc hiển thị kết quả.
+Do not use the discovery pipeline as a backdoor to grant analysts view access to documents they are not permitted to open at the source. If content inspection is needed for governance, separate authorization and controls are required, and result visibility must be managed.
 
-## 15. Kiểm chứng độ bao phủ và chất lượng discovery
+## 15. Verifying discovery coverage and quality
 
-Một đợt quét “chạy thành công” không đồng nghĩa đã tìm đủ tài liệu hoặc đã nhận diện đúng nội dung nhạy cảm. Cần ghi các chỉ số và giới hạn:
+A "successful scan run" does not mean all documents were found or all sensitive content was accurately identified. Metrics and limitations must be recorded:
 
-| Chỉ số/kiểm tra | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric/check | Meaning | Signals requiring investigation |
 | --- | --- | --- |
-| **Nguồn đã kiểm kê / nguồn dự kiến** | Độ đầy đủ của repository inventory | Có nguồn chưa được cho phép hoặc chưa có connector. |
-| **Số tệp phát hiện theo nguồn/loại** | Phân bố tài sản thực tế | File xuất/tạm tăng bất thường sau một release. |
-| **Tỷ lệ quét nội dung thực sự** | Phần nội dung đã được parser xử lý | Nhiều file được chỉ đọc metadata nhưng báo cáo như đã quét đầy đủ. |
-| **Tệp PARTIAL/UNREADABLE** | Phạm vi mù của detector | Nhiều scan ảnh, file nén, tài liệu có mật khẩu. |
-| **Tỷ lệ finding cần review** | Khối lượng công việc xác minh | Tồn đọng làm nhãn PENDING_REVIEW không được xử lý. |
-| **Precision/recall trên bộ mẫu đã duyệt** | Chất lượng tín hiệu nội dung | Thay phiên bản parser làm tăng bỏ sót hoặc báo sai. |
-| **File có quyền chia sẻ rộng bất thường** | Rủi ro người đọc vượt mục đích | Tệp CONFIDENTIAL có link công khai hoặc người nhận ngoài. |
-| **Bản sao không có owner** | Lỗ hổng trách nhiệm | Không ai chịu trách nhiệm xóa hoặc cấp quyền. |
-| **Tệp quá thời hạn hoặc không có retention** | Rủi ro lưu giữ vượt nhu cầu | Bản xuất và staging không có expiry. |
-| **Độ trễ cập nhật catalog** | Kết quả có phản ánh nguồn hiện tại? | Tài liệu đổi quyền/xóa nhưng nhãn và index chưa đồng bộ. |
+| **Inventoried sources / expected sources** | Completeness of repository inventory | Sources not yet authorized or lacking connectors. |
+| **Files discovered by source/type** | Actual asset distribution | Abnormal spikes in exports/temp files after a release. |
+| **Actual content scan rate** | Portion of content processed by parsers | Many files read metadata-only yet reported as fully scanned. |
+| **PARTIAL/UNREADABLE files** | Detector blind spots | Many image scans, archives, or password-protected documents. |
+| **Findings needing review rate** | Verification workload | Backlog leaving `PENDING_REVIEW` labels unhandled. |
+| **Precision/recall on approved samples** | Content signal quality | Parser version changes increasing misses or false alerts. |
+| **Files with unusually broad sharing** | Risk of readers exceeding purpose | `CONFIDENTIAL` files with public links or external recipients. |
+| **Copies without an owner** | Accountability gap | Nobody responsible for deletion or granting permissions. |
+| **Expired files or missing retention** | Risk of retention beyond need | Exports and staging files lacking expiry. |
+| **Catalog update lag** | Do results reflect current source state? | Document permissions/deletions changed while labels and indexes remain out of sync. |
 
-### Các ca kiểm tra quan trọng
+### Key test cases
 
-1. Tài liệu PDF có trang văn bản và trang scan: hệ thống ghi rõ phần được đọc, phần chưa được OCR.
-2. ZIP chứa tài liệu nhạy cảm và file không hỗ trợ: scanner giới hạn độ sâu, không tự nhận định cả ZIP an toàn.
-3. File chứa email giả trong hướng dẫn: detector có thể báo tín hiệu nhưng không tự kết luận đó là hồ sơ khách hàng thật.
-4. File chứa token giả có marker test: hệ thống phát hiện theo phạm vi detector, không ghi nguyên token trong log.
-5. Tài liệu được chuyển từ private sang public link: quyền chia sẻ được phát hiện thay đổi và kích hoạt review.
-6. Job scanner bị dừng giữa chừng: catalog ghi PARTIAL/INTERRUPTED; file tạm được xử lý bởi sweeper.
-7. Người dùng không có quyền xem nội dung: không thể đọc toàn văn từ catalog, index hoặc snippet của scanner.
-8. Tệp được xóa ở nguồn: index/cache được cập nhật và backup được quản lý theo vòng đời; không báo xóa hoàn toàn khi chưa có bằng chứng.
-9. Tệp mới được thêm sau đợt quét: có cơ chế quét tăng dần hoặc lịch rà soát phù hợp, không coi snapshot cũ là hiện trạng.
+1. PDF document with text pages and scanned pages: system clearly records which parts were read and which lack OCR.
+2. ZIP containing sensitive documents and unsupported files: scanner enforces depth limits and does not assume the entire ZIP is safe.
+3. File containing dummy emails in a guide: detector can raise a signal without automatically concluding it is a real customer record.
+4. File containing dummy tokens with a test marker: system detects within detector scope without logging raw tokens.
+5. Document switched from private to public link: sharing permission change is detected and triggers review.
+6. Scanner job interrupted mid-run: catalog records `PARTIAL/INTERRUPTED`; temporary files are cleaned up by a sweeper.
+7. User without content-read permission: cannot read full text from the catalog, index, or scanner snippets.
+8. File deleted at source: index/cache are updated and backups are governed per lifecycle; full deletion is not reported without evidence.
+9. New files added after a scan: incremental scanning or an appropriate review schedule exists; stale snapshots are not treated as current state.
 
-Sử dụng **tài liệu giả, định danh thử và token giả** trong bài test. Nếu phải dùng mẫu thực vì một ngoại lệ có căn cứ, cần được phê duyệt, giới hạn và xóa theo chính sách; không gửi toàn văn mẫu đó qua công cụ không phù hợp.
+Use **synthetic documents, test identifiers, and dummy tokens** in tests. If real samples must be used under a justified exception, they must be approved, restricted, and deleted per policy; do not pass their full text through inappropriate tools.
 
-## 16. Tình huống thực hành: tài liệu hỗ trợ phân tán
+## 16. Practical scenario: distributed support documents
 
-Một doanh nghiệp bán hàng phát hiện những nơi lưu:
+A retail enterprise discovers the following storage locations:
 
 ~~~text
 support-drive:
-  PDF hóa đơn, file đính kèm ticket, bản scan chứng từ
+  Invoice PDFs, ticket attachments, scanned vouchers
 team-email:
-  Email khách hàng, file đính kèm, chuỗi chuyển tiếp
+  Customer emails, attachments, forwarding chains
 analytics-staging:
-  CSV xuất toàn bộ ticket để kiểm tra chất lượng
+  Full ticket CSV exports for quality inspection
 search-index:
-  Trích đoạn nội dung tài liệu hỗ trợ
+  Support document content excerpts
 backup-archive:
-  Snapshot của support-drive và email archive
+  Snapshots of support-drive and email archive
 test-repository:
-  Một phần tài liệu production được sao chép để tái hiện lỗi
+  Subset of production documents copied to reproduce bugs
 ~~~
 
-Nhóm bảo mật được giao mục tiêu: **“Xác định những tài liệu có contact data, giấy tờ định danh hoặc bí mật xác thực và đề xuất phạm vi lưu giữ, chia sẻ phù hợp”**. Một số tài liệu có thể chứa cả ba loại thông tin; một số file scan chưa thể trích xuất chữ bằng công cụ hiện tại.
+The security team is given the objective: **"Identify documents containing contact data, identity documents, or authentication secrets, and propose appropriate retention and sharing scopes"**. Some documents may contain all three types of information; some scanned files cannot yet have text extracted by current tooling.
 
-### Yêu cầu
+### Requirements
 
-1. Xác định **nguồn, chủ sở hữu, quyền và mục đích** cần ghi vào discovery plan.
-2. Đề xuất **quy trình quét tăng dần** và cách đánh dấu file chưa đọc được.
-3. Mô tả những metadata nên ghi trong catalog mà **không sao chép nội dung gốc**.
-4. Phân loại các tài sản theo nội dung và bối cảnh, nêu trường hợp cần review.
-5. Xác định các bản sao và đường chia sẻ để xử lý khi một tài liệu phải xóa hoặc thu hồi quyền.
-6. Nêu kiểm soát cho scanner, OCR, log, môi trường test và các bên nhận ngoài tổ chức.
+1. Identify **sources, owners, permissions, and purposes** to record in the discovery plan.
+2. Propose a **progressive scanning workflow** and how to mark unreadable files.
+3. Describe what metadata should be recorded in the catalog **without copying original content**.
+4. Classify the assets by content and context, noting cases requiring review.
+5. Identify copies and sharing paths to address when a document must be deleted or have permissions revoked.
+6. Specify controls for the scanner, OCR, logs, test environment, and external recipients.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**Bước 1 – Phạm vi và thẩm quyền.** Ghi repositoryRef, owner, nhóm tài liệu, quyền người dùng và quyền scanner, mục đích discovery. Không tự quét hộp thư cá nhân hay thư mục ngoài phạm vi được phép. Kết quả quét thiếu quyền cần ghi NOT_SCANNED hoặc ACCESS_DENIED.
+**Step 1 – Scope and authority.** Record `repositoryRef`, owner, document groups, user permissions, scanner permissions, and discovery purpose. Do not unilaterally scan personal mailboxes or out-of-scope folders. Scan results lacking permissions should be recorded as `NOT_SCANNED` or `ACCESS_DENIED`.
 
-**Bước 2 – Quét hai tầng.** Trước tiên liệt kê metadata, quyền và bản sao; sau đó kiểm tra nội dung trong phạm vi được phê duyệt bằng parser phù hợp. Với file scan có trang chưa đọc hoặc ZIP lồng nhau vượt giới hạn, ghi PARTIAL/UNREADABLE kèm lý do và yêu cầu review, không tự coi là “không nhạy cảm”.
+**Step 2 – Two-tier scanning.** First enumerate metadata, permissions, and copies; then inspect content within approved scope using appropriate parsers. For scanned files with unread pages or nested ZIPs exceeding limits, record `PARTIAL/UNREADABLE` with the reason and require review—never automatically treat them as "non-sensitive."
 
-**Bước 3 – Catalog ít dữ liệu.** Chỉ lưu documentRef, sourceRef, owner, định dạng, trạng thái chia sẻ, nhãn đề xuất, loại finding, confidence, coverage, retentionPolicyRef và đường tham chiếu có quyền. Không lưu toàn bộ email, số định danh, token hoặc snippet chưa kiểm soát trong bảng kết quả.
+**Step 3 – Minimal catalog.** Store only `documentRef`, `sourceRef`, owner, format, sharing status, proposed label, finding types, confidence, coverage, `retentionPolicyRef`, and an authorized reference path. Do not store full emails, identification numbers, tokens, or uncontrolled snippets in the results table.
 
-**Bước 4 – Phân loại theo nội dung.** File hỗ trợ chứa email có thể cần mức CONFIDENTIAL trong ma trận tham khảo; giấy tờ định danh hoặc token có thể cần RESTRICTED. File đã mask hoặc chuyển sang test không tự giảm mức. Dữ liệu tổng hợp có thể được xem xét riêng sau đánh giá khả năng suy luận.
+**Step 4 – Content-based classification.** Support files containing emails may require `CONFIDENTIAL` in the reference matrix; identity documents or tokens may require `RESTRICTED`. Masked files or files moved to test do not automatically drop in level. Aggregated data may be evaluated separately after inference-risk assessment.
 
-**Bước 5 – Xử lý bản sao.** Data map phải bao gồm drive, email, staging CSV, index/snippet, archive, backup và test repository. Nếu nguồn bị xóa hoặc đổi quyền, xác định các đích cần cập nhật/xử lý theo chính sách; ghi ngoại lệ của backup và nghĩa vụ lưu giữ thay vì khẳng định mọi bản sao đã biến mất.
+**Step 5 – Handling copies.** The data map must include drives, emails, staging CSVs, indexes/snippets, archives, backups, and test repositories. If the source is deleted or permissions change, identify downstream targets to update/process per policy; record backup exceptions and retention obligations instead of claiming all copies have vanished.
 
-**Bước 6 – Khắc phục và kiểm chứng.** Ưu tiên bỏ CSV thừa, giới hạn quyền chia sẻ, dùng dữ liệu giả trong test, không log nội dung tài liệu và kiểm tra đường tạo file OCR tạm. Nếu phát hiện token thật, thực hiện quy trình sự cố, đánh giá việc vô hiệu hóa/đổi bí mật và rà soát mọi nơi token có thể đã được sao chép.
+**Step 6 – Remediation and verification.** Prioritize removing redundant CSVs, restricting sharing permissions, using synthetic data in tests, not logging document content, and auditing temporary OCR file paths. If real tokens are detected, execute the incident workflow, evaluate secret invalidation/rotation, and audit all places where the token may have been copied.
 
-## 17. Checklist tự đánh giá
+## 17. Self-assessment checklist
 
-- Tôi có phân biệt **document discovery, data inventory, classification và data mapping**?
-- Phạm vi quét đã có **mục đích, quyền, owner, nguồn và giới hạn rõ ràng**?
-- Tôi có xét cả **file server, cloud storage, email, ticket, backup, test, export, log và file tạm**?
-- Metadata catalog có đủ để **truy vết tài sản và quyền chia sẻ**, nhưng không nhân bản thông tin nhạy cảm không cần thiết?
-- Kết quả detector được xem là **tín hiệu có độ tin cậy và phạm vi giới hạn**, không tự động là kết luận cuối?
-- File scan, mã hóa, nhúng, không hỗ trợ hoặc không đọc được có được gắn **trạng thái rõ ràng**?
-- Khi OCR hoặc quét nội dung, có kiểm soát **tệp tạm, index, log, nhà cung cấp, quyền và retention**?
-- Có phân biệt bản sao giống hệt, phiên bản, bản chuyển định dạng, bản trích đoạn và bản backup?
-- Người dùng có quyền xem metadata nhưng không được xem nội dung có bị giới hạn **snippet và bản tìm kiếm** đúng không?
-- Nhãn nhạy cảm được đánh giá theo **nội dung và ngữ cảnh**, không chỉ tên file, định dạng hoặc môi trường?
-- Sau phát hiện, có quy trình **minimization, review, chia sẻ, retention, xóa và xử lý ngoại lệ**?
-- Có chỉ số về **coverage, file chưa đọc, lỗi quét, review tồn đọng, quyền chia sẻ và bản sao quá hạn**?
+- Did I distinguish **document discovery, data inventory, classification, and data mapping**?
+- Does the scan scope have a clear **purpose, permissions, owner, sources, and boundaries**?
+- Did I account for **file servers, cloud storage, email, tickets, backups, tests, exports, logs, and temp files**?
+- Is catalog metadata sufficient to **trace assets and sharing permissions**, without unnecessarily duplicating sensitive information?
+- Are detector outputs treated as **signals with limited confidence and scope**, rather than automatic final conclusions?
+- Are scanned, encrypted, embedded, unsupported, or unreadable files assigned **clear statuses**?
+- When running OCR or content scanning, are **temp files, indexes, logs, providers, permissions, and retention** controlled?
+- Are identical copies, versions, format conversions, excerpts, and backups distinguished?
+- Are users permitted to view metadata but not content properly restricted from **snippets and search results**?
+- Are sensitivity labels evaluated by **content and context**, not just filename, format, or environment?
+- After discovery, is there a workflow for **minimization, review, sharing, retention, deletion, and exception handling**?
+- Are there metrics on **coverage, unreadable files, scan errors, review backlogs, sharing permissions, and overdue copies**?
 
-**Kết quả học tập mong đợi:** người học có thể thiết kế quy trình document discovery trong môi trường có dữ liệu phi cấu trúc, lựa chọn phạm vi và phương pháp phát hiện an toàn, ghi metadata hữu ích mà không sao chép thừa nội dung, đề xuất phân loại có căn cứ, kết nối các bản sao với data map, đồng thời triển khai và kiểm chứng các quyết định về quyền truy cập, masking/redaction, retention và xóa xuyên suốt kho tài liệu, log, bản sao và môi trường kiểm thử.
+**Expected learning outcome:** learners can design a document discovery workflow in environments with unstructured data, select safe scopes and detection methods, record useful metadata without over-copying content, propose justified classifications, connect copies to a data map, and implement and verify access control, masking/redaction, retention, and deletion decisions across document stores, logs, copies, and test environments.

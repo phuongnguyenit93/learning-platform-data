@@ -1,241 +1,241 @@
-# Rotation theo lịch
+# Scheduled Rotation
 
-Rotation theo lịch là việc PAM chủ động thay password của tài khoản được quản lý theo một chính sách thời gian đã xác định. Mục tiêu là giới hạn thời gian một password có thể tiếp tục được sử dụng, giảm phụ thuộc vào thay đổi thủ công và tạo bằng chứng về vòng đời credential.
+Scheduled rotation is the proactive changing by PAM of the password for a managed account according to a defined time-based policy. The goal is to limit how long a password can continue to be used, reduce reliance on manual changes, and produce evidence of the credential lifecycle.
 
-Trong hệ thống Privileged Access Management, tài khoản có thể thuộc máy chủ, cơ sở dữ liệu, thiết bị mạng hoặc một dịch vụ nhạy cảm. Một lần rotation đúng phải duy trì được tính nhất quán giữa password ở hệ thống đích, giá trị trong vault và các bên tiêu thụ credential. Đến giờ chạy job chưa có nghĩa việc thay đổi đã thành công.
+In a Privileged Access Management system, an account may belong to a server, database, network device, or sensitive service. A proper rotation must maintain consistency between the password on the target system, the value in the vault, and the credential consumers. Reaching the scheduled job run time does not mean the change has succeeded.
 
-Bài học tập trung vào password của tài khoản đặc quyền được PAM quản lý. Chính sách cho tài khoản người dùng thông thường cần được đánh giá theo bối cảnh riêng; không suy rộng rằng mọi password đều phải đổi với cùng một chu kỳ. Với token, chứng chỉ hoặc workload identity, cơ chế cấp mới và hết hạn có thể khác với đổi password.
+This lesson focuses on passwords of privileged accounts managed by PAM. Policies for regular user accounts must be evaluated in their own context; do not generalize that every password must rotate on the same cadence. For tokens, certificates, or workload identities, renewal and expiration mechanisms may differ from password changes.
 
-## 1. Mục tiêu và giới hạn của rotation định kỳ
+## 1. Objectives and Scope of Periodic Rotation
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt lịch chạy, thời điểm đến hạn, tuổi password và cửa sổ bảo trì.
-- Thiết kế chu kỳ theo rủi ro, khả năng hệ thống đích và phụ thuộc ứng dụng.
-- Mô tả luồng rotation từ kiểm tra điều kiện đến xác nhận target, vault và consumer.
-- Xử lý chạy trùng, lịch bị bỏ lỡ, lỗi mạng và kết quả chưa rõ mà không làm lệch credential.
-- Xây dựng chỉ số và bằng chứng để biết rotation có thực sự hoàn tất đúng hạn hay không.
+- Distinguish between run schedule, due time, password age, and maintenance window.
+- Design rotation cadences based on risk, target system capabilities, and application dependencies.
+- Describe the rotation flow from precondition checks through target, vault, and consumer confirmation.
+- Handle concurrent runs, missed schedules, network failures, and ambiguous outcomes without causing credential drift.
+- Build metrics and evidence to verify whether rotations actually complete on time.
 
-Rotation định kỳ giúp quản lý vòng đời nhưng không thay thế least privilege, JIT/JEA, giám sát phiên và thu hồi truy cập. Một password mới vẫn nguy hiểm nếu tài khoản có quyền quá rộng hoặc nhiều workload không liên quan cùng sử dụng.
+Periodic rotation helps manage the lifecycle, but it does not replace least privilege, JIT/JEA, session monitoring, and access revocation. A new password remains dangerous if the account has overly broad permissions or is shared across unrelated workloads.
 
-Nếu nghi password đã bị lộ, không chờ tới lịch tiếp theo. Cần kích hoạt quy trình ứng phó phù hợp, đồng thời xét token, phiên hoặc quyền đã được tạo bằng credential đó. Đổi password không tự đóng mọi phiên đã xác thực.
+If a password is suspected to be compromised, do not wait for the next scheduled run. Trigger the appropriate incident response process, while also evaluating tokens, sessions, or permissions created using that credential. Changing a password does not automatically close every already-authenticated session.
 
-## 2. Các mốc thời gian không được đánh đồng
+## 2. Time Milestones That Must Not Be Equated
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Schedule | Quy tắc xác định khi nào tác vụ được xem xét hoặc khởi chạy |
-| Due time | Mốc một credential cần được rotation theo chính sách |
-| Maintenance window | Khoảng được phép thực hiện thay đổi có thể tác động dịch vụ |
-| Last attempt | Lần gần nhất hệ thống đã thử thực hiện |
-| Last verified success | Lần gần nhất có đủ xác nhận thành công theo tiêu chí đã định nghĩa |
-| Password age | Khoảng thời gian password hiện hành đã có hiệu lực, dựa trên dữ liệu đáng tin cậy |
-| Overdue | Đã vượt mốc phải hoàn tất theo chính sách mà chưa có kết quả đạt yêu cầu |
+| Schedule | Rule defining when a task is evaluated or triggered |
+| Due time | Timestamp by which a credential must be rotated under policy |
+| Maintenance window | Time range permitted for changes that may impact services |
+| Last attempt | Most recent time the system attempted execution |
+| Last verified success | Most recent time sufficient confirmation of success was obtained per defined criteria |
+| Password age | Duration the current password has been effective, based on trustworthy data |
+| Overdue | Past the policy completion deadline without an acceptable result |
 
-Một lần thử thất bại không được làm password trở nên mới hơn. Cập nhật `last_attempt` rồi dùng nó thay cho `last_success` có thể che giấu nhiều ngày không rotation thành công.
+A failed attempt must not make a password appear newer. Updating `last_attempt` and using it in place of `last_success` can hide many days without a successful rotation.
 
-Nếu target đã đổi nhưng consumer chưa cập nhật, cần theo dõi riêng tuổi credential tại target và trạng thái hoàn tất toàn quy trình. Không ép cả hai vào một trường thành công chung.
+If the target has changed but consumers have not yet updated, track credential age at the target and end-to-end workflow completion separately. Do not force both into a single shared success field.
 
-Nếu không biết password hiện hành bắt đầu có hiệu lực khi nào, trạng thái nên là chưa xác minh cùng kế hoạch xử lý. Ngày tạo đối tượng trong vault không tự chứng minh tuổi password ở target.
+If it is unknown when the current password became effective, the state should be unverified along with a remediation plan. The object creation date in the vault does not by itself prove the password age on the target.
 
-## 3. Chọn kiểu lịch phù hợp
+## 3. Choosing an Appropriate Schedule Type
 
-### 3.1. Lịch theo mốc thời gian cố định
+### 3.1. Fixed-Time Schedules
 
-Ví dụ: một nhóm tài khoản được xử lý trong cửa sổ bảo trì đã thống nhất vào một ngày trong tuần. Ưu điểm là dễ điều phối nhân sự và phụ thuộc; hạn chế là những lần thất bại cần được theo dõi riêng để không chờ vô thức đến kỳ sau.
+For example, a group of accounts is processed during an agreed maintenance window on a specific day of the week. The advantage is easier coordination of staffing and dependencies; the limitation is that failures must be tracked separately so they do not silently wait until the next cycle.
 
-Quy tắc phải ghi múi giờ, cách xử lý ngày không tồn tại trong lịch tháng và hành vi khi cửa sổ rơi vào thời gian hệ thống không cho thay đổi. Không mặc định mọi scheduler hiểu cron hoặc lịch tháng giống nhau.
+Rules must specify the time zone, how non-existent dates in monthly calendars are handled, and behavior when the window falls during a period when the system disallows changes. Do not assume every scheduler interprets cron or monthly calendars identically.
 
-### 3.2. Lịch dựa trên lần thành công đã xác minh
+### 3.2. Schedules Based on Last Verified Success
 
-Ví dụ minh họa: đến hạn sau một khoảng thời gian tính từ lần rotation thành công. Cách này gắn chu kỳ với tuổi credential, nhưng cần quy tắc cho cửa sổ bảo trì và mức trễ được chấp nhận.
+Illustrative example: due after a defined interval measured from the last successful rotation. This ties cadence to credential age, but requires rules for maintenance windows and acceptable delay tolerances.
 
-Công thức khái niệm có thể là:
+A conceptual formula might be:
 
 ```text
 due_at = verified_password_effective_at + policy_interval
 eligible_window = approved_window_that_can_meet(due_at, policy_rules)
 ```
 
-Đây không phải công thức đủ cho mọi triển khai. Cần xác định `due_at` là thời điểm bắt đầu được phép đổi hay hạn phải hoàn tất. Nếu đó là hạn tối đa, chờ tới cửa sổ đầu tiên sau hạn có thể làm vi phạm chính sách.
+This is not a complete formula for all implementations. You must define whether `due_at` is the earliest time a change is permitted or the deadline by which it must complete. If it is a hard deadline, waiting until the first window after the due time can violate policy.
 
-### 3.3. Lịch kết hợp giới hạn tuổi và cửa sổ
+### 3.3. Combining Age Limits and Maintenance Windows
 
-Một thiết kế có thể chạy bộ kiểm tra thường xuyên, xác định tài khoản sắp đến hạn, rồi xếp vào cửa sổ phù hợp trước hạn tối đa. Khi không có cửa sổ đáp ứng, tạo cảnh báo hoặc ngoại lệ có thời hạn thay vì dời vô hạn.
+A design can run a frequent evaluator, identify accounts approaching their due time, and schedule them into an appropriate window before the hard deadline. When no window can meet the deadline, raise an alert or time-bounded exception rather than deferring indefinitely.
 
-Các giá trị như chu kỳ, biên cảnh báo và cửa sổ cần được tổ chức lựa chọn theo rủi ro và khả năng vận hành. Bài học không ấn định một số ngày chung cho mọi tài khoản.
+Values such as cadence, warning thresholds, and windows should be chosen by the organization based on risk and operational capacity. This lesson does not prescribe a single number of days for all accounts.
 
-### 3.4. Múi giờ và thay đổi thời gian
+### 3.4. Time Zones and Clock Changes
 
-Lưu thời điểm tuyệt đối đủ rõ và giữ thông tin múi giờ của chính sách khi cần giải thích lịch. Múi giờ có thay đổi giờ theo mùa có thể xuất hiện giờ bị bỏ qua hoặc lặp lại; hành vi scheduler phải được xác định.
+Store absolute timestamps unambiguously and retain the policy's time zone metadata when explaining schedules. Time zones with seasonal clock changes can produce skipped or repeated hours; scheduler behavior must be explicitly defined.
 
-Dùng nguồn thời gian đáng tin cậy phù hợp và phát hiện độ lệch lớn. Không để một thay đổi đồng hồ làm cùng tài khoản bị xử lý hai lần hoặc bỏ qua kiểm tra quá hạn.
+Use an appropriate trustworthy time source and detect large clock skew. Do not let a clock change cause the same account to be processed twice or skip overdue checks.
 
-## 4. Thiết kế chính sách theo loại tài khoản
+## 4. Designing Policies by Account Type
 
-| Nhóm tài khoản | Đặc điểm cần xét | Hướng thiết kế |
+| Account Group | Characteristics to Consider | Design Direction |
 | --- | --- | --- |
-| Tài khoản quản trị tương tác | Có checkout hoặc phiên đang mở | Điều phối với sử dụng hiện tại và chính sách sau tiết lộ |
-| Tài khoản dịch vụ | Có ứng dụng, tác vụ hoặc connection pool phụ thuộc | Kiểm kê consumer và cách cập nhật trước khi bật lịch |
-| Tài khoản tích hợp của PAM | Dùng để quản lý tài khoản khác | Tránh làm mất đường quản lý hoặc tạo phụ thuộc vòng |
-| Tài khoản khẩn cấp | Cần khả năng sử dụng khi một phần hạ tầng lỗi | Rotation và kiểm tra theo runbook, duy trì đường phục hồi phù hợp |
-| Tài khoản dùng chung trên nhiều nút | Có thể được đồng bộ hoặc dùng bởi nhiều thành phần | Xác định đơn vị rotation và thứ tự xác nhận các bên |
+| Interactive administrative accounts | Active checkouts or open sessions | Coordinate with active usage and post-disclosure policy |
+| Service accounts | Dependent applications, jobs, or connection pools | Inventory consumers and update mechanisms before enabling schedule |
+| PAM integration accounts | Used to manage other accounts | Avoid losing management paths or creating circular dependencies |
+| Emergency accounts | Must remain usable when part of infrastructure fails | Rotate and verify per runbook, maintaining proper recovery paths |
+| Shared accounts across multiple nodes | May be synchronized or used by multiple components | Define the unit of rotation and confirmation order across parties |
 
-Chọn chu kỳ dựa trên tác động nếu credential bị lộ, mức quyền, tần suất tiết lộ, khả năng phát hiện, giới hạn kỹ thuật và chi phí gián đoạn. Tài khoản không có owner hoặc chưa biết phụ thuộc chưa đủ điều kiện để bật một lịch thay đổi tự động rộng.
+Choose cadences based on impact if the credential is exposed, privilege level, disclosure frequency, detection capability, technical limits, and disruption cost. Accounts without an owner or with unknown dependencies are not yet ready for a broad automated change schedule.
 
-Không để nhiều đối tượng PAM cùng quản lý một password thực tế mà không có điều phối. Ví dụ, một tài khoản miền được tham chiếu bởi nhiều target vẫn có thể chỉ có một credential cần rotation; đổi độc lập theo từng máy có thể gây xung đột.
+Do not let multiple PAM objects independently manage the same physical password without coordination. For example, a domain account referenced by multiple targets may still represent a single credential to rotate; changing it independently per machine can cause conflicts.
 
-## 5. Điều kiện sẵn sàng trước khi bật lịch
+## 5. Readiness Preconditions Before Enabling a Schedule
 
-### 5.1. Hồ sơ tài khoản và phụ thuộc
+### 5.1. Account Profile and Dependencies
 
-Cần xác định target, principal ID, owner, môi trường, mức quyền và nơi lưu credential. Liệt kê mọi consumer đã biết cùng cách reload, restart hoặc lấy lại giá trị.
+Identify the target, principal ID, owner, environment, privilege level, and credential storage location. List all known consumers along with how they reload, restart, or re-fetch values.
 
-Với tác vụ thưa kỳ, phải biết lịch chạy tiếp theo hoặc có cách xác nhận chủ động. Một ứng dụng hoạt động bình thường ngay sau rotation chưa chứng minh một batch hằng tuần đã nhận password mới.
+For infrequent tasks, know the next scheduled run time or have an active verification method. An application functioning normally right after rotation does not prove a weekly batch job has received the new password.
 
-### 5.2. Khả năng thay đổi ở target
+### 5.2. Change Capability at the Target
 
-Kiểm tra connector hỗ trợ đúng nền tảng và thao tác cần dùng. Phân biệt đổi password bằng credential hiện hành với reset bằng một danh tính quản lý khác; quyền và bằng chứng của hai đường có thể khác nhau.
+Verify the connector supports the exact platform and operation required. Distinguish changing a password using the current credential from resetting it with another administrative identity; permissions and evidence for the two paths may differ.
 
-Xác định các ràng buộc như độ dài, tập ký tự được chấp nhận, lịch sử password, tuổi tối thiểu, hạn dùng và ngưỡng khóa tài khoản. Candidate mới phải được sinh bằng cơ chế ngẫu nhiên phù hợp và tương thích với các bên liên quan.
+Identify constraints such as length, allowed character set, password history, minimum age, maximum lifetime, and account lockout thresholds. The new candidate must be generated using a suitable cryptographic random mechanism and be compatible with all involved parties.
 
-Không giảm độ mạnh hoặc tái sử dụng một mẫu password dễ đoán để làm automation thuận tiện. Đồng thời, không giả định một chuỗi hợp lệ ở target sẽ được mọi consumer xử lý đúng nếu chúng có lỗi escaping hoặc giới hạn cấu hình.
+Do not weaken password strength or reuse a predictable password pattern to make automation convenient. At the same time, do not assume a string valid on the target will be handled properly by every consumer if they have escaping bugs or configuration limits.
 
-### 5.3. Kết nối và tin cậy
+### 5.3. Connectivity and Trust
 
-Kiểm tra từ đúng connector được phân công, không chỉ từ máy của người quản trị. Xác minh endpoint, danh tính máy chủ và quyền tài khoản tích hợp.
+Test from the exact assigned connector, not just from an administrator's workstation. Verify endpoints, host identity, and integration account permissions.
 
-Lỗi kết nối không nên được suy thành password sai để rồi thử nhiều lần. Cần phân loại lỗi mạng, xác thực, quyền, policy và trạng thái hệ thống.
+Connection errors should not be interpreted as an incorrect password and retried repeatedly. Classify network, authentication, authorization, policy, and system state errors separately.
 
-### 5.4. Phương án phục hồi
+### 5.4. Recovery Plan
 
-Trước khi bật lịch, xác định cách đối soát khi vault và target lệch, ai xử lý, quyền nào cần thiết và khi nào phải dừng cấp phát. Không giữ credential phục hồi duy nhất trong một đường phụ thuộc vào chính tài khoản đang bị đổi.
+Before enabling a schedule, define how to reconcile if the vault and target diverge, who handles it, what permissions are required, and when to halt issuance. Do not keep the sole recovery credential on a path that depends on the very account being rotated.
 
-Nếu nền tảng chỉ cho một password có hiệu lực và consumer không cập nhật liền mạch, có thể cần cửa sổ bảo trì. Không hứa hẹn không gián đoạn khi kiến trúc không cung cấp điều kiện đó.
+If the platform allows only one active password and consumers cannot update seamlessly, a maintenance window may be required. Do not promise zero disruption when the architecture does not provide the conditions for it.
 
-## 6. Luồng rotation tham chiếu
+## 6. Reference Rotation Flow
 
 ```mermaid
 flowchart TD
-    S[Scheduler xác định tài khoản đến hạn] --> E[Kiểm tra điều kiện và cửa sổ]
-    E -->|Chưa đủ điều kiện| H[Ghi lý do và theo dõi hạn]
-    E -->|Đủ điều kiện| L[Điều phối một tác vụ cho tài khoản]
-    L --> P[Chuẩn bị candidate được bảo vệ]
-    P --> T[Thay password tại target]
-    T --> V[Xác minh trạng thái tại target]
-    V --> U[Cập nhật phiên bản hiện hành trong vault]
-    U --> C[Cập nhật và xác nhận consumer]
-    C --> D[Đối chiếu tiêu chí hoàn tất và audit]
-    T -->|Kết quả chưa rõ| R[Đối soát có kiểm soát]
-    V -->|Không xác minh được| R
-    C -->|Còn consumer lỗi| PART[Theo dõi trạng thái hoàn tất một phần]
+    S[Scheduler identifies account due] --> E[Check preconditions and window]
+    E -->|Preconditions not met| H[Record reason and track deadline]
+    E -->|Preconditions met| L[Coordinate single task for account]
+    L --> P[Prepare protected candidate]
+    P --> T[Change password at target]
+    T --> V[Verify state at target]
+    V --> U[Update current version in vault]
+    U --> C[Update and confirm consumers]
+    C --> D[Check completion criteria and audit]
+    T -->|Uncertain outcome| R[Controlled reconciliation]
+    V -->|Cannot verify| R
+    C -->|Consumer errors remain| PART[Track partial completion state]
 ```
 
-Đây là trình tự logic tham chiếu. Thứ tự một số bước phụ thuộc khả năng target, vault và consumer. Các điểm bất biến cần giữ là không mất candidate sau khi target đã đổi, không cấp phát nhầm phiên bản chưa được xác nhận và không mô tả hoàn tất khi phụ thuộc bắt buộc còn lỗi.
+This is a reference logical sequence. The order of some steps depends on target, vault, and consumer capabilities. The invariants to preserve are: never lose the candidate after the target has changed, never mistakenly issue an unverified version, and never report completion while required dependencies remain in error.
 
-### 6.1. Chuẩn bị trạng thái bền vững
+### 6.1. Preparing Durable State
 
-Tạo operation ID, ràng buộc tài khoản, target, phiên bản đang biết và policy áp dụng. Candidate mới cần được bảo vệ và có đường khôi phục phù hợp trước khi thực hiện thay đổi bên ngoài.
+Create an operation ID, bind the account, target, known current version, and applicable policy. The new candidate must be protected and have a proper recovery path before performing external changes.
 
-Không chỉ giữ candidate trong bộ nhớ rồi đổi target và hy vọng ghi vault thành công sau đó. Nếu tiến trình dừng sau khi target đổi, hệ thống có thể mất giá trị cần để truy cập.
+Do not hold the candidate only in memory, change the target, and hope writing to the vault succeeds afterward. If the process stops after the target changes, the system may lose the value needed for access.
 
-Ngược lại, lưu candidate không đồng nghĩa được đánh dấu là password đang hoạt động. Cần phân biệt phiên bản chuẩn bị với phiên bản đã được xác minh tại target.
+Conversely, storing a candidate does not mean marking it as the active password. Distinguish a staged version from a version verified at the target.
 
-### 6.2. Thay đổi và xác minh
+### 6.2. Changing and Verifying
 
-Thực hiện bằng connector có quyền phù hợp, theo dõi kết quả và xác minh bằng phương pháp được nền tảng hỗ trợ. Giới hạn số lần xác thực và chọn thao tác kiểm tra có tác động tối thiểu.
+Execute using a connector with appropriate permissions, track the outcome, and verify using a platform-supported method. Limit authentication attempts and choose verification operations with minimal impact.
 
-Nếu có độ trễ đồng bộ giữa các nút hoặc endpoint, xác định phạm vi cần xác minh và thời gian chờ được phép. Không dựa vào một endpoint thuận lợi rồi bỏ qua nơi consumer thực sự xác thực.
+If there is replication delay across nodes or endpoints, define the scope requiring verification and the allowed wait time. Do not rely on one convenient endpoint while ignoring where consumers actually authenticate.
 
-### 6.3. Cập nhật consumer và đóng tác vụ
+### 6.3. Updating Consumers and Closing the Task
 
-Sau khi phiên bản mới đủ điều kiện sử dụng, cập nhật các consumer theo kế hoạch. Có thể là làm mới tham chiếu secret, reload cấu hình, tạo kết nối mới hoặc khởi động lại có kiểm soát.
+Once the new version is eligible for use, update consumers according to plan. This may involve refreshing secret references, reloading configuration, establishing new connections, or performing a controlled restart.
 
-Xác nhận consumer đang dùng credential mới theo mức quan sát mà kiến trúc cung cấp. Một kết nối cũ còn hoạt động không chứng minh kết nối mới sẽ xác thực được.
+Confirm consumers are using the new credential to the degree of observability the architecture provides. An existing connection remaining active does not prove a new connection can authenticate.
 
-Chỉ đánh dấu hoàn tất toàn quy trình khi đạt tiêu chí đã định nghĩa cho target, vault và consumer bắt buộc. Các lần thành công kỹ thuật ở từng bước vẫn cần được ghi riêng để xử lý lỗi chính xác.
+Mark the entire workflow complete only when defined criteria are met for the target, vault, and required consumers. Technical successes at individual steps should still be recorded separately for accurate failure handling.
 
-## 7. Phân tán tải và kiểm soát chạy trùng
+## 7. Load Distribution and Concurrency Control
 
-### 7.1. Không dồn mọi tài khoản vào cùng một phút
+### 7.1. Do Not Pile All Accounts Into the Same Minute
 
-Nếu hàng nghìn tài khoản cùng đến hạn, connector, vault, hệ thống xác thực và ứng dụng có thể bị dồn tải. Phân nhóm theo môi trường, loại target và khả năng xử lý; đặt giới hạn đồng thời phù hợp.
+If thousands of accounts become due simultaneously, connectors, the vault, authentication systems, and applications can suffer load spikes. Group by environment, target type, and processing capacity; set appropriate concurrency limits.
 
-Jitter có thể phân tán thời điểm bắt đầu trong một khoảng cho phép. Khoảng này phải nằm trong cửa sổ và không đẩy thời điểm hoàn tất dự kiến vượt hạn tối đa. Không thêm độ trễ ngẫu nhiên vô hạn rồi vẫn báo lịch đáp ứng chính sách.
+Jitter can spread start times across an allowed interval. This interval must stay within the window and must not push expected completion past the hard deadline. Do not add unbounded random delays and still report that the schedule meets policy.
 
-Tránh thay đồng thời tất cả tài khoản phục hồi hoặc các tài khoản có cùng một phụ thuộc quan trọng. Xem xét phạm vi ảnh hưởng thay vì chỉ giới hạn tổng số job.
+Avoid rotating all recovery accounts or accounts sharing a critical dependency at the same time. Consider blast radius rather than only limiting total job count.
 
-### 7.2. Một luồng điều phối cho cùng credential
+### 7.2. Single Orchestration Flow for the Same Credential
 
-Scheduler, thao tác thủ công và rotation do sự cố cần đi qua cơ chế điều phối chung hoặc có ràng buộc tương đương. Một job thủ công không nên âm thầm đua với job theo lịch.
+Scheduler runs, manual triggers, and incident rotations should go through a shared coordination mechanism or equivalent constraint. A manual job should not silently race with a scheduled job.
 
-Có thể dùng khóa theo đối tượng, kiểm tra phiên bản và trạng thái tác vụ. Nếu dùng lease có thời hạn, phải xử lý trường hợp worker cũ vẫn chạy sau khi lease hết hạn.
+Object-level locks, version checks, and task states can be used. If using time-bounded leases, handle the case where an old worker continues running after its lease expires.
 
-Fencing chỉ có hiệu lực nếu thành phần thực hiện hoặc hệ thống đích thực sự kiểm tra được quyền của tác vụ mới nhất. Không coi một cột lock trong database là đã ngăn mọi thao tác cũ ở target bên ngoài.
+Fencing is effective only if the executing component or target system can actually validate the authority of the latest task. Do not assume a lock column in a database prevents all stale operations on an external target.
 
-Định danh lần rotation cần giúp nhận diện cùng một ý định thay đổi. Các lần gửi lại của cùng tác vụ nên tham chiếu operation hiện có, không tự trở thành nhiều lần đổi password mới.
+Rotation identifiers should identify the same change intent. Resubmissions of the same task should reference the existing operation rather than turning into multiple new password changes.
 
-### 7.3. Khi bỏ lỡ cửa sổ
+### 7.3. When a Window Is Missed
 
-Nếu scheduler hoặc connector ngừng hoạt động, cần quy tắc xử lý khi phục hồi: bỏ qua, chạy bù có giới hạn, xếp cửa sổ mới hoặc báo ngoại lệ. Cách chọn phụ thuộc chính sách và độ khẩn cấp.
+If the scheduler or connector goes down, rules are needed for recovery: skip, bounded catch-up, reschedule into a new window, or raise an exception. The choice depends on policy and urgency.
 
-Không phát lại tất cả các mốc lịch đã bỏ lỡ thành nhiều lần đổi liên tiếp. Thông thường cần đánh giá trạng thái credential hiện tại và ý định rotation còn cần thiết, thay vì chạy lại máy móc từng thời điểm.
+Do not replay all missed schedule ticks as consecutive password changes. Usually you should evaluate the current credential state and whether rotation intent is still needed, rather than mechanically re-running every missed timestamp.
 
-Nếu đã quá hạn, việc dời lịch cần được ghi nhận là trễ hoặc ngoại lệ có owner, lý do và thời điểm xử lý. Không sửa lịch để xóa dấu vết vi phạm.
+If overdue, rescheduling must be recorded as late or an exception with an owner, reason, and remediation time. Do not edit the schedule to erase evidence of policy violation.
 
-## 8. Retry, timeout và trạng thái chưa rõ
+## 8. Retries, Timeouts, and Ambiguous States
 
-### 8.1. Phân loại điểm lỗi
+### 8.1. Classifying Failure Points
 
-| Điểm lỗi | Trạng thái có thể biết | Hướng xử lý |
+| Failure Point | Knowable State | Handling Approach |
 | --- | --- | --- |
-| Trước khi gửi thay đổi tới target | Chưa có bằng chứng target đã đổi | Sửa điều kiện, retry trong giới hạn hoặc dời lịch có kiểm soát |
-| Target từ chối rõ ràng | Có kết quả từ chối cho thao tác cụ thể | Xác định policy, quyền hoặc điều kiện sai; không thử vô hạn |
-| Mất phản hồi sau khi gửi thay đổi | Chưa biết target đã đổi hay chưa | Giữ candidate và operation, đối soát trước lần thay đổi mới |
-| Target đã xác minh, vault chưa chuyển phiên bản | Password mới có thể đã hiệu lực ở đích | Hoàn tất đồng bộ theo trạng thái đã biết, tránh cấp phát bản cũ |
-| Vault đã chuyển, consumer còn lỗi | Hoàn tất một phần | Cập nhật hoặc phục hồi consumer, không coi là chưa đổi target |
-| Mất quyền hoặc tài khoản bị khóa | Không thể tiếp tục kiểm tra an toàn | Dừng thử lặp, cảnh báo và xử lý theo runbook |
+| Before sending change to target | No evidence target changed | Fix preconditions, bounded retry, or controlled reschedule |
+| Target explicitly rejects | Rejection result for specific operation | Identify invalid policy, permissions, or conditions; do not retry infinitely |
+| Lost response after sending change | Unknown whether target changed | Preserve candidate and operation, reconcile before new change |
+| Target verified, vault version not switched | New password may already be active at target | Complete sync per known state, avoid issuing old version |
+| Vault switched, consumer still failing | Partial completion | Update or recover consumer, do not treat as target unchanged |
+| Lost permissions or account locked | Cannot safely continue checks | Stop retry loop, alert, and handle per runbook |
 
-Một timeout không chứng minh target chưa đổi. Nếu từ password A chuyển sang B rồi mất phản hồi, tạo ngay C để retry có thể làm khó đối soát và gây lỗi thêm.
+A timeout does not prove the target did not change. If transitioning from password A to B and the response is lost, immediately generating C to retry can complicate reconciliation and cause further errors.
 
-Candidate B và trạng thái tác vụ cần được bảo vệ đủ để có thể xác định kết quả. Cách xác nhận có thể gồm kiểm tra được hỗ trợ, log target hoặc đối soát qua tài khoản quản lý phù hợp.
+Candidate B and task state must be protected well enough to determine the outcome. Confirmation methods may include supported checks, target logs, or reconciliation via an appropriate administrative account.
 
-### 8.2. Retry có giới hạn
+### 8.2. Bounded Retries
 
-Retry cần có số lần, khoảng chờ, thời hạn và tiêu chí dừng. Phân biệt lỗi tạm thời với lỗi cấu hình hoặc quyền không thể tự phục hồi.
+Retries must have attempt limits, backoff intervals, deadlines, and stop criteria. Distinguish transient errors from configuration or permission errors that cannot self-heal.
 
-Backoff và jitter giảm dồn tải nhưng không thay thế kiểm tra trạng thái. Đặc biệt, retry thao tác đổi password có thể không idempotent: lịch sử password hoặc tuổi tối thiểu có thể khiến cùng một thao tác không thể lặp lại như lần đầu.
+Backoff and jitter reduce load spikes but do not replace state checking. In particular, retrying a password change operation may not be idempotent: password history or minimum age may prevent repeating the exact same operation as the first time.
 
-Nếu không thể xác định trạng thái trong giới hạn, chuyển sang `reconciliation_required` hoặc trạng thái tương đương, có owner và cảnh báo. Không chuyển thành thành công chỉ để hàng đợi hết lỗi.
+If state cannot be determined within limits, transition to `reconciliation_required` or an equivalent state with an owner and alert. Do not mark it successful just to clear the error queue.
 
-### 8.3. Hoàn tất một phần
+### 8.3. Partial Completion
 
-Ví dụ target và vault đã dùng B, nhưng một ứng dụng vẫn cache A. Trạng thái phải cho biết bước nào đã thành công và consumer nào còn thiếu.
+For example, target and vault are using B, but an application still caches A. State must show which steps succeeded and which consumers are still pending.
 
-Không tự đổi target về A chỉ vì consumer chưa reload. A có thể không được chấp nhận theo lịch sử, đã bị nghi lộ hoặc đã được các consumer khác bỏ. Thường cần xử lý tiếp để các bên về một trạng thái nhất quán, theo khả năng nền tảng.
+Do not automatically revert the target to A just because a consumer has not reloaded. A may be rejected by password history, suspected compromised, or already abandoned by other consumers. Usually you need to drive remaining parties forward to a consistent state, within platform capabilities.
 
-Nếu thực sự phải quay lui, đó là một thao tác thay đổi có điều kiện và kiểm chứng, không phải việc chỉ đặt lại con trỏ phiên bản trong vault.
+If rollback is truly required, it is a conditional and verified change operation, not merely resetting a version pointer in the vault.
 
-## 9. Theo dõi trạng thái và chính sách minh họa
+## 9. State Tracking and Illustrative Policy
 
-Một mô hình theo dõi có thể dùng các trạng thái sau:
+A tracking model might use the following states:
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative State | Meaning |
 | --- | --- |
-| `scheduled` | Có ý định thực hiện theo lịch hoặc hạn |
-| `deferred` | Chưa chạy vì một điều kiện đã được ghi rõ |
-| `prechecked` | Đã kiểm tra điều kiện tại thời điểm tương ứng |
-| `candidate_prepared` | Candidate được bảo vệ, chưa coi là hiện hành |
-| `target_change_attempted` | Đã thử tác động target, cần kết quả quan sát |
-| `target_verified` | Có bằng chứng phù hợp rằng credential mới hoạt động tại đích |
-| `consumers_pending` | Còn phụ thuộc chưa được xác nhận cập nhật |
-| `succeeded` | Đạt tiêu chí hoàn tất của chính sách |
-| `failed` | Có thất bại xác định, kèm phạm vi và bước lỗi |
-| `reconciliation_required` | Chưa đủ thông tin để kết luận trạng thái cuối |
+| `scheduled` | Intent exists to execute per schedule or due time |
+| `deferred` | Not yet run due to a documented condition |
+| `prechecked` | Preconditions checked at the corresponding time |
+| `candidate_prepared` | Candidate protected, not yet considered active |
+| `target_change_attempted` | Target modification attempted, awaiting observed result |
+| `target_verified` | Sufficient evidence that the new credential works at the target |
+| `consumers_pending` | Dependencies not yet confirmed updated |
+| `succeeded` | Meets policy completion criteria |
+| `failed` | Deterministic failure, including scope and failed step |
+| `reconciliation_required` | Insufficient information to conclude final state |
 
-Tên trạng thái không quan trọng bằng ý nghĩa và các điều kiện chuyển. Một tác vụ `failed` vẫn có thể đã thay đổi target; trường bước và kết quả phải giữ được thông tin đó.
+State names matter less than their semantics and transition conditions. A `failed` task may still have modified the target; step and outcome fields must preserve that fact.
 
-Cấu hình học tập dưới đây không phải schema của sản phẩm:
+The educational configuration below is not a product schema:
 
 ```yaml
 rotation_policy:
@@ -261,130 +261,130 @@ rotation_policy:
     audit_profile_ref: privileged-password-lifecycle
 ```
 
-Các tham chiếu cần có nội dung cụ thể trong thiết kế triển khai: khoảng thời gian, giới hạn tải, tiêu chí xác minh và người chịu trách nhiệm. Không coi việc khai báo `require_target_verification: true` là bằng chứng connector đã thực hiện được kiểm tra.
+References must map to concrete details in the implementation design: intervals, load limits, verification criteria, and accountable owners. Do not treat declaring `require_target_verification: true` as proof that the connector actually performs the check.
 
-## 10. Lịch và các sự kiện ngoài lịch
+## 10. Schedules and Out-of-Band Events
 
-Rotation theo lịch có thể cùng tồn tại với rotation sau checkout, sau một phiên hoặc khi có sự cố. Cần một quy tắc tránh thay đổi thừa và đảm bảo các yêu cầu bảo mật vẫn được đáp ứng.
+Scheduled rotation can coexist with post-checkout, post-session, or incident-driven rotation. Rules are needed to avoid redundant changes while ensuring security requirements remain met.
 
-Nếu vừa có một lần rotation thành công do sự kiện, scheduler cần đánh giá lại hạn theo chính sách. Với lịch cố định, có thể vẫn có một mốc kiểm tra tiếp theo; với lịch dựa trên tuổi password, mốc đến hạn có thể thay đổi.
+If an event-driven rotation just succeeded, the scheduler should re-evaluate the due time under policy. With fixed schedules, a next check milestone may still apply; with password-age schedules, the due timestamp may shift.
 
-Không tự xem lần thay đổi ngoài PAM là thành công của PAM nếu chưa xác minh và đồng bộ. Một quản trị viên đổi password trực tiếp có thể làm vault lệch ngay cả khi password mới đáp ứng độ tuổi.
+Do not automatically treat a change made outside PAM as a PAM success without verification and synchronization. An administrator changing a password directly can put the vault out of sync even if the new password satisfies age rules.
 
-Với checkout hoặc phiên đang hoạt động, xác định khi nào được trì hoãn, khi nào vẫn phải đổi và ảnh hưởng đến người dùng. Ngoại lệ trì hoãn phải có thời hạn và không biến thành cách giữ password vô thời hạn.
+For active checkouts or sessions, define when deferral is allowed, when rotation must still proceed, and the user impact. Deferral exceptions must be time-bounded and must not become a way to keep a password indefinitely.
 
-Trong sự cố nghi lộ, quyết định ưu tiên xử lý phải xét cả phạm vi ảnh hưởng dịch vụ. Thay đổi khẩn cấp cần điều phối nhưng không bị chặn máy móc chỉ vì chưa đến giờ của lịch thường.
+During a suspected compromise, prioritization decisions must also consider service impact scope. Emergency changes need coordination but must not be mechanically blocked simply because the regular scheduled time has not arrived.
 
-## 11. Audit và chỉ số vận hành
+## 11. Audit and Operational Metrics
 
-### 11.1. Chuỗi bằng chứng
+### 11.1. Evidence Chain
 
-Mỗi lần rotation cần nối được policy, tài khoản, target, operation và kết quả từng bước. Các trường hữu ích gồm:
+Each rotation must link policy, account, target, operation, and per-step outcomes. Useful fields include:
 
-- Account ID, target ID, môi trường và owner.
-- Policy ID, phiên bản và mốc đến hạn hoặc lần lịch tương ứng.
-- Thời điểm xếp hàng, bắt đầu, thử thay đổi, xác minh và hoàn tất.
-- Danh tính scheduler, worker hoặc người khởi tạo.
-- Tham chiếu phiên bản cũ và candidate hoặc phiên bản mới khi phù hợp.
-- Kết quả target, kết quả cập nhật vault, consumer còn thiếu và mã lỗi đã được làm sạch.
-- Lý do trì hoãn, ngoại lệ, người chịu trách nhiệm và hạn xử lý.
+- Account ID, target ID, environment, and owner.
+- Policy ID, version, and corresponding due milestone or schedule run.
+- Timestamps for queuing, start, change attempt, verification, and completion.
+- Identity of scheduler, worker, or initiator.
+- References to old version and candidate or new version as appropriate.
+- Target outcome, vault update outcome, pending consumers, and sanitized error codes.
+- Deferral reason, exception, accountable owner, and remediation deadline.
 
-Không ghi password cũ hoặc mới, request chứa secret, khóa giải mã hay dump response của connector vào audit. Tham chiếu phiên bản đủ để đối chiếu mà không làm lộ giá trị.
+Do not log old or new passwords, requests containing secrets, decryption keys, or raw connector response dumps into audit logs. Version references suffice for correlation without exposing values.
 
-Nếu dùng hàng đợi sự kiện, cần theo dõi mất kết nối, trùng sự kiện và khoảng trống. Audit thành công của scheduler chỉ chứng minh đã điều phối, không thay cho bằng chứng target.
+If using an event queue, monitor disconnects, duplicate events, and gaps. A scheduler audit entry proving dispatch does not replace target evidence.
 
-### 11.2. Đo điều có ý nghĩa
+### 11.2. Measuring What Matters
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Tài khoản đến hạn và quá hạn | Khả năng đáp ứng chính sách theo phạm vi tài khoản thực |
-| Tuổi password đã xác minh | Giới hạn tuổi credential, không dùng lần thử cuối làm thay thế |
-| Tỷ lệ hoàn tất toàn quy trình | Bao gồm các tiêu chí consumer bắt buộc, không chỉ lệnh đổi thành công |
-| Độ trễ hàng đợi và thời gian xử lý | Giúp phát hiện cửa sổ hoặc năng lực connector không đủ |
-| Lỗi theo nhóm target và connector | Nhận diện vấn đề tích hợp hoặc quyền |
-| Tác vụ cần đối soát | Phạm vi trạng thái chưa rõ chưa được giải quyết |
-| Consumer chưa chuyển | Nguy cơ gián đoạn hoặc dùng credential cũ |
-| Số lần bị khóa hoặc tăng lỗi xác thực | Dấu hiệu retry, cấu hình hoặc cập nhật phụ thuộc có vấn đề |
+| Due and overdue accounts | Ability to meet policy across actual account scope |
+| Verified password age | Credential age limit, without substituting last attempt |
+| End-to-end completion rate | Includes mandatory consumer criteria, not just change command success |
+| Queue delay and processing duration | Helps detect insufficient windows or connector capacity |
+| Errors by target group and connector | Identifies integration or permission issues |
+| Tasks requiring reconciliation | Scope of unresolved ambiguous states |
+| Unmigrated consumers | Risk of disruption or continued use of old credentials |
+| Lockout count or authentication error spikes | Sign of problematic retries, configuration, or dependency updates |
 
-Tỷ lệ thành công cao có thể che một nhóm tài khoản quan trọng luôn bị bỏ qua. Báo cáo cần thể hiện mẫu số, tài khoản bị loại trừ, ngoại lệ và mức quan trọng.
+A high success rate can mask a group of critical accounts that are consistently skipped. Reports should show denominators, excluded accounts, exceptions, and criticality levels.
 
-Cảnh báo việc không có lần chạy mới hoặc không có kết quả mới, không chỉ lỗi được worker chủ động gửi. Scheduler đã dừng có thể không phát ra lỗi nào.
+Alert on the absence of new runs or new outcomes, not only errors actively emitted by workers. A stopped scheduler may emit no errors at all.
 
-## 12. Tình huống: rotation tài khoản ứng dụng Orders
+## 12. Scenario: Rotating the Orders Application Account
 
-Một tài khoản cơ sở dữ liệu có bốn consumer: hai nhóm ứng dụng, một worker chạy lâu và một tác vụ định kỳ. Chính sách yêu cầu hoàn tất trong một cửa sổ đã được owner chấp thuận, với hạn của lần này là 02:30.
+A database account has four consumers: two application groups, one long-running worker, and one periodic job. Policy requires completion within an owner-approved window, with this run's deadline at 02:30.
 
-### Bước 1: Trước cửa sổ
+### Step 1: Before the Window
 
-Nhóm xác nhận đủ consumer, cách reload và giới hạn đồng thời. Connector có đường quản lý hợp lệ; vault giữ phiên bản hiện hành A; chưa có tác vụ khác đang đổi cùng credential.
+The team confirms all consumers, reload methods, and concurrency limits. The connector has a valid management path; the vault holds current version A; no other task is changing the same credential.
 
-Một candidate B được chuẩn bị trong ranh giới bảo vệ phù hợp và gắn với operation cụ thể. B chưa được coi là credential hiện hành.
+A candidate B is prepared within an appropriate protection boundary and bound to a specific operation. B is not yet considered the active credential.
 
-### Bước 2: Target thay đổi nhưng mất phản hồi
+### Step 2: Target Changes but Response Is Lost
 
-Lúc 02:01, connector gửi yêu cầu đổi sang B rồi gặp timeout. Worker giữ trạng thái chưa rõ, không tạo C để thử đổi lại ngay và không báo hoàn tất.
+At 02:01, the connector sends the change request to B and times out. The worker preserves an unknown state, does not immediately generate C to retry, and does not report completion.
 
-Qua phương pháp xác minh được hỗ trợ, nhóm xác định B đã có hiệu lực tại target. Vault chuyển phiên bản hiện hành theo kết quả đã biết và tiếp tục kế hoạch consumer.
+Using a supported verification method, the team determines B is effective at the target. The vault switches the current version based on the known outcome and proceeds with the consumer plan.
 
-### Bước 3: Một consumer còn giữ A
+### Step 3: One Consumer Still Holds A
 
-Hai nhóm ứng dụng nhận cấu hình mới, tác vụ định kỳ được kiểm tra theo kế hoạch, nhưng worker chạy lâu vẫn cache A. Job ở trạng thái hoàn tất một phần; mốc target đổi đã được ghi nhưng quy trình chưa đóng.
+The two application groups pick up the new configuration and the periodic job is verified per plan, but the long-running worker still caches A. The job remains in partial completion; the target change timestamp is recorded, but the workflow is not closed.
 
-Nhóm reload worker theo runbook và kiểm tra một kết nối mới. Không chỉ quan sát tác vụ đang chạy trên một kết nối cũ.
+The team reloads the worker per runbook and tests a new connection. They do not merely observe the task continuing to run on an old connection.
 
-### Bước 4: Hoàn tất có bằng chứng
+### Step 4: Completion with Evidence
 
-Lúc 02:09, target, vault và bốn consumer đạt tiêu chí. Operation được đóng với các mốc riêng, không lấy thời điểm retry thay cho thời điểm password có hiệu lực.
+At 02:09, the target, vault, and four consumers meet criteria. The operation is closed with distinct timestamps, without using the retry timestamp as the password effective time.
 
-Nếu consumer chưa khắc phục trước 02:30, báo cáo phải thể hiện phần chưa hoàn tất và việc vượt hạn theo định nghĩa chính sách. Không đổi tiêu chí giữa chừng để đạt một con số đẹp.
+If the consumer were not remediated before 02:30, reporting must reflect the incomplete portion and the deadline breach as defined by policy. Do not alter criteria mid-flight to achieve a clean number.
 
-## 13. Kiểm thử chấp nhận trước khi mở rộng
+## 13. Acceptance Testing Before Broad Rollout
 
-Các trường hợp sau dùng để thiết kế và thử trong môi trường được chấp thuận; không yêu cầu gây lỗi trên tài khoản production.
+The following cases are for design and testing in an approved environment; do not induce failures on production accounts.
 
-| Trường hợp | Điều kiện đạt |
+| Case | Pass Condition |
 | --- | --- |
-| Chạy đúng lịch trong cửa sổ | Đúng tài khoản, target, policy và giới hạn tải |
-| Đến hạn nhưng có điều kiện không đạt | Có lý do, cảnh báo và xử lý hạn; không bỏ qua âm thầm |
-| Scheduler dừng rồi phục hồi | Không bỏ mất trạng thái quá hạn hoặc đổi liên tiếp cho mọi mốc đã lỡ |
-| Hai worker cùng nhận một tài khoản | Không tạo hai thay đổi cạnh tranh ngoài kiểm soát |
-| Chạy thủ công trùng lịch | Được điều phối với operation đang tồn tại |
-| Target từ chối password mới | Không chuyển candidate thành hiện hành sai |
-| Timeout sau khi gửi thay đổi | Giữ trạng thái chưa rõ và đối soát trước khi thay đổi mới |
-| Target đổi xong nhưng vault ghi lỗi | Có đường khôi phục candidate và hoàn tất đồng bộ |
-| Consumer không reload được | Trạng thái hoàn tất một phần rõ, không báo toàn bộ thành công |
-| Password cũ có thời gian chấp nhận chuyển tiếp | Tiêu chí thu hồi được hiểu đúng, không suy từ việc password mới dùng được |
-| Connector mất quyền hoặc tài khoản khóa | Retry có giới hạn, không làm tác động lan rộng |
-| Thay policy hoặc múi giờ | Lịch mới được tính đúng và không chạy trùng không chủ đích |
-| Log và tracing ở nhánh lỗi | Không lộ password, candidate hoặc vật liệu bảo vệ |
-| Khôi phục vault từ backup cũ | Đối soát target trước khi bật lại lịch tự động |
+| Scheduled run within window | Correct account, target, policy, and load limits |
+| Due but precondition fails | Reason, alert, and deadline handling present; not silently skipped |
+| Scheduler stops and recovers | Does not lose overdue state or run consecutive changes for every missed tick |
+| Two workers pick up the same account | Does not create two uncontrolled competing changes |
+| Manual run overlaps schedule | Coordinated with the existing operation |
+| Target rejects new password | Does not erroneously promote candidate to current |
+| Timeout after sending change | Preserves unknown state and reconciles before new change |
+| Target changed but vault write fails | Recovery path exists for candidate to complete sync |
+| Consumer fails to reload | Clear partial completion state, does not report full success |
+| Old password has transition grace period | Revocation criteria understood properly, not inferred from new password working |
+| Connector loses permissions or account locks | Bounded retries, avoids cascading impact |
+| Policy or time zone change | New schedule calculated accurately without unintended duplicate runs |
+| Logs and tracing on error branches | No leakage of passwords, candidates, or protection material |
+| Vault restored from old backup | Target reconciled before re-enabling automated schedule |
 
-Xác minh password mới hoạt động không luôn chứng minh password cũ đã hết hiệu lực ở mọi nơi. Nếu nền tảng có thời gian chuyển tiếp hoặc sao chép chậm, cần kiểm tra theo cách được hỗ trợ và giới hạn thử để tránh gây khóa.
+Verifying the new password works does not always prove the old password is invalid everywhere. If the platform has a transition period or replication lag, test using supported methods and limit attempts to avoid lockouts.
 
-Hoàn tất kiểm thử cần có owner chấp nhận, giới hạn đã biết và runbook xử lý lỗi. Sau đó mở rộng theo nhóm phù hợp, quan sát ảnh hưởng trước khi triển khai rộng.
+Completing testing requires owner sign-off, documented known limits, and failure-handling runbooks. Then expand in appropriate groups, observing impact before broad rollout.
 
-## 14. Lỗi thường gặp và bài thực hành
+## 14. Common Mistakes and Practice Exercise
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Dùng `last_attempt` để tính tuổi password | Chuỗi thất bại vẫn có vẻ tuân thủ | Tách lần thử khỏi kết quả target và hoàn tất đã xác minh |
-| Bật lịch khi chưa biết consumer | Ứng dụng mất kết nối sau thay đổi | Kiểm kê và thử quy trình cập nhật trước |
-| Thử đổi password mới ở mọi retry | Tăng sai lệch và khó điều tra | Giữ operation, candidate và đối soát điểm lỗi |
-| Dồn mọi tài khoản vào cùng mốc | Quá tải connector hoặc dịch vụ xác thực | Phân nhóm, giới hạn đồng thời và phân tán trong cửa sổ |
-| Dời lịch để xóa quá hạn | Mất bằng chứng về khả năng đáp ứng chính sách | Giữ lịch sử và quản lý ngoại lệ có trách nhiệm |
-| Thấy phiên cũ còn chạy là kết luận không ảnh hưởng | Bỏ sót lỗi của kết nối mới | Kiểm tra đường xác thực và consumer mới |
-| Quay lui chỉ bằng con trỏ vault | Vault và target có thể lệch | Thay đổi và xác minh trạng thái thực tế ở các bên |
-| Rotation được coi là thu hồi mọi truy cập | Bỏ sót session, token và quyền còn tồn tại | Xử lý vòng đời truy cập bằng cơ chế đích phù hợp |
+| Using `last_attempt` to calculate password age | Strings of failures still appear compliant | Separate attempts from target results and verified completion |
+| Enabling schedule before consumers are known | Applications lose connectivity after change | Inventory and test update procedures beforehand |
+| Trying a new password on every retry | Increases drift and complicates investigation | Preserve operation, candidate, and reconcile failure point |
+| Scheduling all accounts at the same timestamp | Overloads connectors or authentication services | Group, limit concurrency, and spread across window |
+| Moving schedule to erase overdue status | Loses evidence of policy adherence | Keep history and manage exceptions accountably |
+| Treating running old sessions as zero impact | Misses failures of new connections | Test authentication path and new consumers |
+| Rolling back only via vault pointer | Vault and target may diverge | Change and verify actual state across parties |
+| Treating rotation as revoking all access | Misses surviving sessions, tokens, and grants | Manage access lifecycle with appropriate target mechanisms |
 
-Hãy thiết kế một chính sách rotation cho tài khoản quản trị tương tác và một tài khoản dịch vụ có ba consumer:
+Design a rotation policy for an interactive administrative account and a service account with three consumers:
 
-1. Chọn kiểu lịch, múi giờ, ý nghĩa của hạn và cách xử lý cửa sổ bị bỏ lỡ.
-2. Xác định tuổi password từ dữ liệu nào và trường hợp nào phải coi là chưa rõ.
-3. Liệt kê điều kiện sẵn sàng, quyền connector, ràng buộc password và phương án phục hồi.
-4. Vẽ luồng candidate, target, vault và từng consumer; đánh dấu nơi có thể xảy ra thay đổi một phần.
-5. Mô tả điều phối khi scheduler, người vận hành và quy trình sự cố cùng yêu cầu rotation.
-6. Viết cách xử lý timeout sau khi target có thể đã đổi password.
-7. Chọn bằng chứng hoàn tất và chỉ số quá hạn mà không ghi giá trị secret.
-8. Thiết kế kiểm thử giới hạn cho retry, consumer cache và phục hồi từ backup.
+1. Choose the schedule type, time zone, meaning of due time, and missed-window handling.
+2. Define which data determines password age and when it must be treated as unknown.
+3. List readiness preconditions, connector permissions, password constraints, and recovery plan.
+4. Diagram the flow across candidate, target, vault, and each consumer; mark where partial changes can occur.
+5. Describe coordination when scheduler, operator, and incident process request rotation concurrently.
+6. Write handling for timeout after the target may have changed the password.
+7. Choose completion evidence and overdue metrics without logging secret values.
+8. Design boundary tests for retries, consumer caches, and backup restoration.
 
-Bản thiết kế đạt yêu cầu khi có thể giải thích password nào đang có hiệu lực, ai còn phụ thuộc vào phiên bản cũ và bằng chứng nào xác nhận lần rotation đã hoàn tất. Lịch là điểm khởi đầu của quy trình; kết quả cần đạt là credential được thay đổi đúng hạn và các bên trở về trạng thái nhất quán.
+A design meets requirements when it can explain which password is effective, who still depends on the old version, and what evidence confirms the rotation completed. The schedule is the starting point of the workflow; the required outcome is that the credential changes on time and all parties return to a consistent state.

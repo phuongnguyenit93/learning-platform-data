@@ -1,59 +1,59 @@
 # Token record separation
 
-## 1. Vì sao cần tách bản ghi token?
+## 1. Why separate token records?
 
-Một ứng dụng bắt đầu với bảng `users` có các cột `password_hash`, `reset_token` và `reset_expires_at`. Khi thêm khôi phục MFA, xác minh email mới và gửi lại liên kết, lập trình viên tiếp tục tái sử dụng cột `reset_token`. Kết quả là cùng một vị trí lưu trữ phải biểu diễn nhiều mục đích, nhiều yêu cầu và nhiều trạng thái khác nhau.
+An application often starts with a `users` table containing `password_hash`, `reset_token`, and `reset_expires_at` columns. As MFA recovery, new email verification, and link resends are added, developers keep reusing the `reset_token` column. As a result, a single storage slot has to represent multiple purposes, multiple requests, and multiple different states.
 
-Thiết kế này dễ dẫn đến những vấn đề cụ thể:
+This design easily leads to concrete problems:
 
-- Lần gửi lại ghi đè token của một luồng khác mà không có quyết định thu hồi rõ ràng.
-- API đọc hồ sơ người dùng vô tình trả cả token hoặc verifier qua cơ chế serialize entity.
-- Token xác minh email bị dùng như token đặt lại mật khẩu vì không lưu mục đích riêng.
-- Không phân biệt được token đã dùng, đã hết hạn hay đã bị thu hồi.
-- Nhân viên hỗ trợ cần xem trạng thái khôi phục nhưng lại được quyền đọc dữ liệu có thể dùng để chiếm quyền.
+- A resend overwrites a token from another flow without an explicit revocation decision.
+- A user-profile API accidentally returns the token or verifier through entity serialization.
+- An email-verification token gets used as a password-reset token because no separate purpose is stored.
+- It becomes impossible to distinguish whether a token was used, expired, or revoked.
+- Support staff who need to view recovery status gain read access to data that could be used for account takeover.
 
-**Token record separation** là việc dành bản ghi và hợp đồng truy cập riêng cho token, tách nó khỏi các dữ liệu có trách nhiệm, mức nhạy cảm hoặc vòng đời khác. Một lần cấp token có danh tính và trạng thái riêng, liên kết rõ với tài khoản và luồng khôi phục tương ứng.
+**Token record separation** is dedicating distinct records and access contracts to tokens, separating them from data with different responsibilities, sensitivity levels, or lifecycles. Each token issuance has its own identity and state, explicitly linked to the corresponding account and recovery flow.
 
-Tách bản ghi không đồng nghĩa bắt buộc xây thêm một microservice hay một cơ sở dữ liệu. Cũng không có nghĩa chỉ cần chuyển token nguyên bản sang một bảng khác là đã bảo vệ được token. Mục tiêu là quản lý đúng ngữ cảnh, giảm nơi có thể truy cập bí mật và duy trì các chuyển trạng thái an toàn.
+Separating records does not mean you must build an extra microservice or a separate database. Nor does it mean merely moving plaintext tokens to another table protects them. The goal is to manage context properly, reduce where secrets can be accessed, and maintain safe state transitions.
 
-Bài học sử dụng một mô hình nội bộ minh họa cho khôi phục tài khoản. Các tên bảng, trường và chính sách là lựa chọn của ví dụ.
+This lesson uses an illustrative internal model for account recovery. Table names, fields, and policies are example choices.
 
-## 2. Những loại dữ liệu cần được phân biệt
+## 2. Data types that need to be distinguished
 
-| Loại dữ liệu | Trách nhiệm chính | Vì sao cần phân biệt với bản ghi token khôi phục? |
+| Data type | Primary responsibility | Why separate it from the recovery token record? |
 | --- | --- | --- |
-| Hồ sơ tài khoản | Định danh tài khoản và dữ liệu hồ sơ được phép sử dụng | Được nhiều chức năng đọc, không nên kéo theo bí mật khôi phục |
-| Thông tin xác thực | Mật khẩu đã băm, đăng ký passkey, cấu hình authenticator | Có vòng đời và cách bảo vệ khác token dùng một lần |
-| Recovery flow | Mục đích, chính sách, tiến trình và bằng chứng của một lần khôi phục | Một flow có thể có nhiều challenge, không phải bản thân một token |
-| Recovery token | Verifier, ràng buộc, thời hạn và trạng thái sử dụng | Cần kiểm tra và tiêu thụ riêng từng lần cấp |
-| Dữ liệu gửi | Nội dung cần chuyển tới email, SMS hoặc ứng dụng | Có thể tạm cần bí mật nguyên bản để giao cho người dùng |
-| Audit event | Ai thực hiện, quyết định nào, lúc nào và đối tượng liên quan | Cần lưu dấu vết nhưng không cần chứa token dùng được |
-| Session hoặc refresh token | Duy trì quyền truy cập sau xác thực | Không được dùng chung trạng thái hoặc phạm vi với token khôi phục |
+| Account profile | Account identity and permitted profile data | Read by many features; should not drag recovery secrets along |
+| Credentials | Hashed password, passkey registrations, authenticator configuration | Different lifecycle and protection requirements than single-use tokens |
+| Recovery flow | Purpose, policy, progress, and evidence of a recovery attempt | A flow may have multiple challenges; it is not a single token itself |
+| Recovery token | Verifier, bindings, expiry, and usage state | Needs per-issuance verification and consumption |
+| Delivery data | Content to deliver via email, SMS, or app | May temporarily need the raw secret for user delivery |
+| Audit event | Who acted, what decision, when, and related subjects | Needs a trail without holding usable tokens |
+| Session or refresh token | Maintaining post-authentication access | Must not share state or scope with recovery tokens |
 
-Một tài khoản có thể đồng thời có hai yêu cầu khôi phục hợp lệ theo chính sách, một phiên đăng nhập và một yêu cầu xác minh kênh mới. Nếu chỉ có một cột `token`, rất khó diễn đạt chính xác những quan hệ này.
+An account may simultaneously have two policy-valid recovery requests, an active login session, and a new-channel verification request. With only a single `token` column, expressing these relationships accurately is very difficult.
 
-OWASP yêu cầu token đặt lại mật khẩu được lưu an toàn, gắn với người dùng, có thời hạn và dùng một lần. Tách bản ghi là một cách tổ chức dữ liệu để hỗ trợ các yêu cầu đó, không phải một yêu cầu OWASP rằng mọi sản phẩm phải có cùng số bảng. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP requires password reset tokens to be securely stored, bound to the user, time-limited, and single-use. Record separation is one way to organize data to support those requirements, not an OWASP mandate that every product have the same number of tables. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-## 3. Tách ở những lớp nào?
+## 3. At which layers to separate?
 
-Có nhiều mức tách biệt, mỗi mức giải quyết một phần vấn đề.
+There are multiple levels of separation, each addressing part of the problem.
 
-| Mức tách biệt | Ví dụ | Điều nó giúp đạt được | Điều chưa được bảo đảm |
+| Separation level | Example | What it achieves | What it does not yet guarantee |
 | --- | --- | --- | --- |
-| Bản ghi nghiệp vụ | Một token có một `token_id` và trạng thái riêng | Truy vết, tiêu thụ, hết hạn, gửi lại có ngữ nghĩa rõ | Quyền đọc bí mật đã bị giới hạn |
-| Bảng hoặc schema | `recovery_token` tách khỏi `account_profile` | Tổ chức dữ liệu và phân quyền chi tiết hơn | Các role dùng chung quyền toàn cơ sở dữ liệu sẽ bị chặn |
-| Repository và DTO | Chỉ luồng xác minh đọc verifier; API hỗ trợ nhận DTO không có verifier | Tránh lộ qua truy vấn và serialize ngoài ý muốn | Một lỗi phân quyền ở tầng khác đã được loại bỏ |
-| Danh tính truy cập | Role hỗ trợ chỉ đọc view trạng thái; dịch vụ gửi có quyền riêng | Giới hạn quyền theo tác vụ thực tế | Người có quyền quản trị toàn hệ thống không thể đọc |
-| Kho khóa và dữ liệu | Khóa HMAC hoặc khóa giải mã nằm ngoài dữ liệu token | Giảm tác động khi chỉ một kho dữ liệu bị lộ | Runtime có cả dữ liệu và quyền dùng khóa đã an toàn tuyệt đối |
-| Hệ thống hoặc cơ sở dữ liệu riêng | Dịch vụ token có API và dữ liệu riêng | Có thể tăng mức cô lập theo mô hình đe dọa | Giao dịch liên hệ thống vẫn đơn giản như một giao dịch SQL |
+| Domain record | Each token has its own `token_id` and state | Clear semantics for tracing, consumption, expiry, and resend | That read access to secrets is restricted |
+| Table or schema | `recovery_token` separated from `account_profile` | Cleaner data organization and finer-grained permissions | That roles sharing database-wide privileges are blocked |
+| Repository and DTO | Only the verification flow reads the verifier; support APIs receive DTOs without verifiers | Prevents leaks via queries and unintended serialization | That authorization bugs at other layers are eliminated |
+| Access identity | Support role reads only a status view; delivery service has its own privileges | Restricts permissions to actual tasks | That full-system administrators cannot read it |
+| Key and data store | HMAC or decryption keys live outside token data | Reduces impact when only one data store leaks | That a runtime holding both data and key usage rights is completely safe |
+| Separate system or database | Token service has its own API and data store | Can increase isolation per threat model | That cross-system transactions remain as simple as a single SQL transaction |
 
-Ví dụ chọn các bản ghi và hợp đồng truy cập riêng trong một cơ sở dữ liệu giao dịch. Cách này cho phép tiêu thụ token và cập nhật thông tin xác thực trong cùng giao dịch khi cần. Chỉ tách sang hệ thống khác khi lợi ích cô lập và quyền vận hành bù được chi phí phối hợp, đối soát và xử lý lỗi.
+The example chooses separate records and access contracts within a transactional database. This allows consuming the token and updating credentials in the same transaction when needed. Only split into a separate system when the isolation and operational ownership benefits outweigh the costs of coordination, reconciliation, and error handling.
 
-Nếu role của ứng dụng vẫn được đọc và sửa mọi bảng, việc đổi tên bảng chỉ tạo ranh giới tổ chức. Muốn có ranh giới quyền, phải cấu hình quyền truy cập và bảo vệ các đường đi vòng như truy vấn quản trị, export, backup, log và công cụ hỗ trợ.
+If the application's role can still read and modify every table, renaming tables only creates an organizational boundary. To establish a privilege boundary, you must configure access controls and protect bypass paths such as admin queries, exports, backups, logs, and support tools.
 
-## 4. Một mô hình bản ghi riêng cho token
+## 4. A dedicated record model for tokens
 
-Mô hình khái niệm có thể như sau:
+The conceptual model can look like this:
 
 ```mermaid
 erDiagram
@@ -76,9 +76,9 @@ erDiagram
     }
 ```
 
-Sơ đồ thể hiện quan hệ nghiệp vụ, không phải một schema hoàn chỉnh. Trong hệ thống nhiều tenant, các quan hệ tham chiếu cần bảo đảm tài khoản, flow và token thuộc đúng cùng tenant.
+The diagram shows domain relationships, not a complete schema. In a multi-tenant system, referential constraints must ensure the account, flow, and token belong to the exact same tenant.
 
-Một bản ghi token chi tiết hơn có thể chứa:
+A more detailed token record might contain:
 
 ```text
 RecoveryTokenRecord
@@ -103,102 +103,102 @@ RecoveryTokenRecord
     revoked_at
 ```
 
-Các trường được chia theo trách nhiệm:
+Fields are grouped by responsibility:
 
-- **Định danh và quan hệ:** `tenant_id`, `token_id`, `subject_id`, `flow_id`.
-- **Ngữ cảnh sử dụng:** `purpose`, `token_kind`, binding kênh, thế hệ và phiên bản bảo mật.
-- **Kiểm tra bí mật:** thuật toán verifier, định danh khóa nếu cần, và giá trị verifier.
-- **Vòng đời:** thời điểm cấp, hạn dùng, trạng thái, số lần thử và thời điểm kết thúc.
+- **Identity and relationships:** `tenant_id`, `token_id`, `subject_id`, `flow_id`.
+- **Usage context:** `purpose`, `token_kind`, channel binding, generation, and security epoch.
+- **Secret verification:** verifier algorithm, key identifier if needed, and verifier value.
+- **Lifecycle:** issuance time, expiry, state, attempt count, and termination timestamps.
 
-`token_id` là ID bản ghi hoặc bộ chọn để tra cứu. Nó không thay thế bí mật token và không đủ để được khôi phục tài khoản. Nếu token công khai có định dạng `selector.secret`, máy chủ dùng selector để tìm bản ghi rồi kiểm tra secret bằng verifier. Cần quy định việc mã hóa và phân tích định dạng; không dùng một định dạng cho phép phần nhập nhằng bị diễn giải khác nhau ở các thành phần.
+`token_id` is a record ID or selector for lookup. It does not replace the token secret and is not sufficient for account recovery. If the public token has the format `selector.secret`, the server uses the selector to find the record and then checks the secret via the verifier. Encoding and format parsing rules must be specified; do not use a format that allows ambiguous segments to be interpreted differently across components.
 
-Các ràng buộc tham chiếu cần ngăn token của tài khoản A trỏ vào flow của tài khoản B. Có thể thực hiện bằng khóa tham chiếu tổng hợp phù hợp hoặc kiểm tra có thẩm quyền trong giao dịch. Không chỉ kiểm tra rằng cả hai ID đều tồn tại ở đâu đó.
+Referential constraints must prevent a token for account A from pointing to a flow for account B. This can be enforced using appropriate composite foreign keys or authoritative checks inside the transaction. Do not merely check that both IDs exist somewhere.
 
-Không biến `metadata` JSON thành nơi chứa tùy ý mật khẩu mới, OTP nguyên bản, tài liệu định danh hoặc URL khôi phục. Tách bảng nhưng dồn mọi thứ vào một cột không có hợp đồng sẽ làm mất lợi ích của việc tách trách nhiệm.
+Do not turn a JSON `metadata` column into a dumping ground for new passwords, raw OTPs, identity documents, or recovery URLs. Separating tables only to cram everything into a single uncontracted column defeats the purpose of separating responsibilities.
 
-## 5. Phân biệt bí mật, verifier và ID bản ghi
+## 5. Distinguishing secret, verifier, and record ID
 
-| Giá trị | Dùng để làm gì? | Có cần giữ nguyên bản lâu dài? |
+| Value | What is it for? | Must it be kept in plaintext long-term? |
 | --- | --- | --- |
-| Bí mật token | Người dùng trình để chứng minh sở hữu token | Thường không cần sau khi giao, ngoài nhu cầu gửi đang chờ được kiểm soát |
-| Verifier | Máy chủ đối chiếu token được trình | Cần trong khoảng token có thể được xác minh |
-| ID bản ghi | Tra cứu và liên kết nội bộ | Có thể cần lâu hơn cho trạng thái hoặc audit, nhưng vẫn là dữ liệu cần bảo vệ |
-| Khóa HMAC hoặc khóa giải mã | Tạo, kiểm tra hoặc giải mã dữ liệu theo thiết kế | Quản lý riêng theo quyền sử dụng và vòng đời khóa |
+| Token secret | Presented by the user to prove token ownership | Usually unnecessary after delivery, aside from controlled pending delivery needs |
+| Verifier | Checked by the server against the presented token | Needed while the token can be verified |
+| Record ID | Internal lookup and linking | May be needed longer for status or audit, yet remains protected data |
+| HMAC or decryption key | Create, verify, or decrypt data per design | Managed separately by usage permissions and key lifecycle |
 
-### Token ngẫu nhiên có entropy cao
+### High-entropy random tokens
 
-Với token sinh ngẫu nhiên bằng nguồn an toàn và có đủ entropy, có thể lưu một giá trị băm mật mã thay cho token nguyên bản. Khi nhận token, máy chủ tính lại và đối chiếu theo định dạng đã chọn.
+For tokens generated randomly from a secure source with sufficient entropy, a cryptographic hash value can be stored instead of the raw token. When receiving a token, the server recomputes and compares according to the chosen format.
 
-Cơ chế này khác với lưu mật khẩu do con người chọn. Không suy từ việc dùng hàm băm nhanh cho bí mật ngẫu nhiên dài sang việc dùng cùng cơ chế cho mật khẩu có khả năng đoán cao. Kho mật khẩu vẫn có thuật toán và chính sách riêng.
+This mechanism differs from storing human-chosen passwords. Do not extrapolate from using a fast hash on long random secrets to using the same mechanism for highly guessable passwords. Password storage still has its own algorithms and policies.
 
-### OTP hoặc mã có không gian nhỏ
+### OTPs or small-space codes
 
-Một OTP ngắn có thể bị thử hết khi kẻ tấn công lấy được verifier băm không khóa. Trong ví dụ, loại này dùng HMAC với khóa được quản lý riêng, gắn ngữ cảnh như tenant, token ID, flow, mục đích và thế hệ vào dữ liệu xác minh bằng cách mã hóa không nhập nhằng.
+A short OTP can be exhausted if an attacker obtains an unkeyed hash verifier. In the example, this type uses HMAC with a separately managed key, binding context such as tenant, token ID, flow, purpose, and generation into the verification input via unambiguous encoding.
 
-Khóa không nằm trong bản ghi token hay cùng bản export dữ liệu. `verifier_key_id` chỉ định khóa cần dùng, không chứa bản thân khóa. Xoay khóa cần tính đến những token chưa hết hạn; nếu khóa cũ bị thu hồi vì sự cố, hệ thống phải xử lý những token phụ thuộc vào nó thay vì giữ một đường kiểm tra không còn được tin cậy.
+The key is not stored in the token record or in the same data export. `verifier_key_id` specifies which key to use; it does not contain the key itself. Key rotation must account for unexpired tokens; if an old key is revoked due to an incident, the system must handle tokens relying on it rather than keeping an untrusted verification path open.
 
-HMAC không tăng số khả năng của mã và không thay thế giới hạn thử trực tuyến. Nếu runtime đã bị chiếm và có thể yêu cầu dùng khóa để xác minh tùy ý, lợi ích của việc tách kho khóa cũng bị giới hạn bởi quyền và cơ chế kiểm soát runtime đó.
+HMAC does not increase the code's number of possibilities and does not replace online attempt limits. If the runtime is compromised and can request key usage for arbitrary verification, the benefit of separating the key store is also bounded by that runtime's permissions and controls.
 
-### Mã hóa không đồng nghĩa chỉ lưu verifier
+### Encryption is not equivalent to storing only a verifier
 
-Nếu lưu token nguyên bản dưới dạng mã hóa có thể giải ngược, thành phần có quyền giải mã vẫn lấy lại được token để sử dụng. Điều đó có thể cần cho một tác vụ gửi đang chờ, nhưng thường không cần cho phần kiểm tra token.
+If the raw token is stored in reversibly encrypted form, any component with decryption rights can still retrieve the token for use. That may be necessary for a pending delivery job, but is usually unnecessary for token verification.
 
-OWASP khuyến nghị tách khóa khỏi dữ liệu mã hóa khi có thể. Tuy nhiên, hiệu quả phụ thuộc vào việc người tấn công có thể lấy được cả hai phía hay không; đổi vị trí lưu mà không đổi quyền truy cập không tạo ra sự cô lập thực tế. [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#separation-of-keys-and-data)
+OWASP recommends separating keys from encrypted data where possible. However, effectiveness depends on whether an attacker can obtain both sides; changing storage locations without changing access controls does not create real isolation. [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#separation-of-keys-and-data)
 
-Mã hóa ổ đĩa hoặc cơ sở dữ liệu cũng không thay thế việc lưu verifier: một truy vấn SQL được cấp quyền vẫn thường đọc dữ liệu ở dạng mà ứng dụng sử dụng. Cần xác định đang bảo vệ trước việc mất bản sao ổ đĩa, lộ bản dump hay truy cập qua tài khoản ứng dụng.
+Disk or database encryption also does not replace storing verifiers: an authorized SQL query typically still reads data in the form the application uses. You must clarify whether you are protecting against lost disk copies, dump leaks, or access via an application account.
 
-## 6. Tách dữ liệu gửi khỏi trạng thái kiểm tra token
+## 6. Separating delivery data from token verification state
 
-Hệ thống cần gửi liên kết hoặc OTP tới người dùng, trong khi kho xác minh được thiết kế chỉ giữ verifier. Đây là hai nhu cầu khác nhau cần được giải quyết rõ ràng.
+The system needs to deliver links or OTPs to users, while the verification store is designed to keep only verifiers. These are two distinct needs that must be addressed explicitly.
 
-Một lựa chọn của ví dụ là:
+One option in the example is:
 
 ```text
-Kho token:
-    token_id, verifier, ngữ cảnh, thời hạn, trạng thái
+Token store:
+    token_id, verifier, context, expiry, state
 
-Tác vụ gửi có kiểm soát:
-    delivery_job_id, token_id, đích nhận tham chiếu,
-    payload mã hóa, thời hạn gửi, trạng thái gửi
+Controlled delivery job:
+    delivery_job_id, token_id, destination reference,
+    encrypted payload, delivery deadline, delivery state
 
-Sự kiện kiểm toán:
-    event_id, flow_id, token_id, loại quyết định, thời điểm
+Audit event:
+    event_id, flow_id, token_id, decision type, timestamp
 ```
 
-Tác vụ gửi có thể tạm chứa bản mã của bí mật hoặc liên kết hoàn chỉnh. Khóa giải mã và quyền đọc payload được giới hạn cho thành phần gửi phù hợp; không dùng cùng quyền với trang hỗ trợ hoặc hệ thống phân tích. Payload này vẫn là dữ liệu nhạy cảm, kể cả khi nằm trong outbox, hàng đợi retry hoặc bản sao dự phòng.
+The delivery job can temporarily hold the ciphertext of the secret or full link. The decryption key and payload read access are restricted to the appropriate delivery component; do not share the same privileges with the support site or analytics systems. This payload remains sensitive data, even while sitting in an outbox, retry queue, or backup copy.
 
-Nếu dùng outbox để giao việc bền vững, không trộn payload gửi chứa bí mật vào cùng hợp đồng audit hoặc event bus mà nhiều consumer được quyền đọc. Một sự kiện “token đã được cấp” chỉ cần tham chiếu và metadata tối thiểu, không cần có token để các dịch vụ khác dùng thử.
+If using an outbox for durable dispatch, do not mix delivery payloads containing secrets into the same audit contract or event bus readable by many consumers. A “token issued” event only needs references and minimal metadata, without containing the token for other services to try.
 
-Trước khi gửi một tác vụ bị trì hoãn, dispatcher cần biết tác vụ còn được phép gửi theo trạng thái token và thế hệ hiện hành hay không. Retry giao cùng thông báo không nên tự tạo thêm token mới hoặc sửa lại verifier của bản ghi cũ.
+Before sending a delayed job, the dispatcher needs to know whether the job is still permitted to send given the current token state and generation. Retrying delivery of the same message should not silently generate a new token or overwrite an existing record's verifier.
 
-Ngay cả khi đã kiểm tra trước lúc gửi, vẫn có thể xảy ra cuộc đua khiến thông báo cũ đến sau khi token bị thu hồi. Tính an toàn phải dựa vào kiểm tra tại lúc sử dụng token; kiểm tra trước gửi chủ yếu giảm thông báo không còn hữu ích.
+Even with a pre-send check, a race can still occur where an old notification arrives after the token was revoked. Safety must rely on checks at token redemption time; pre-send checks mainly reduce unhelpful notifications.
 
-Sau khi giao thành công hoặc hết thời hạn gửi, bản mã nhạy cảm cần được dọn theo chính sách. Có thể giữ trạng thái gửi, mã lỗi nhà cung cấp và ID tham chiếu để đối soát mà không giữ toàn bộ nội dung khôi phục.
+After successful delivery or delivery timeout, the sensitive ciphertext should be cleaned up per policy. Delivery status, provider error codes, and reference IDs can be retained for reconciliation without keeping the entire recovery payload.
 
-Thiết kế cần thừa nhận nhà cung cấp email hoặc SMS có thể xử lý nội dung được gửi. Việc kho ứng dụng chỉ giữ verifier không làm token biến mất khỏi tất cả hệ thống tham gia phân phối.
+The design must acknowledge that email or SMS providers can process the delivered content. Keeping only verifiers in the application store does not make the token vanish from all systems participating in distribution.
 
-## 7. Tách quyền truy cập theo tác vụ
+## 7. Separating access permissions by task
 
-Không phải thành phần nào biết có một token cũng cần đọc verifier hoặc bí mật của token đó.
+Not every component that knows a token exists needs to read its verifier or secret.
 
-| Thành phần | Dữ liệu cần thiết trong ví dụ | Quyền không nên cấp chỉ vì tiện lợi |
+| Component | Necessary data in the example | Privileges that should not be granted merely for convenience |
 | --- | --- | --- |
-| API hồ sơ | Thông tin hồ sơ được phép công khai | Đọc bản ghi token hoặc dữ liệu gửi |
-| Luồng xác minh token | Bản ghi token và trạng thái bảo mật liên quan | Export mọi token cho chức năng hỗ trợ |
-| Thành phần gửi | Payload cần giao và metadata gửi tối thiểu | Sửa verifier, đổi chủ tài khoản hoặc đánh dấu token đã dùng |
-| Giao diện hỗ trợ | Mục đích, trạng thái, thời gian, mã lỗi đã lọc | Xem OTP, token nguyên bản, verifier hoặc khóa |
-| Audit và phân tích | Sự kiện đã lọc, tham chiếu cần thiết | Truy vấn toàn bộ kho bí mật hoặc giải mã tác vụ gửi |
-| Migration và bảo trì | Quyền đặc biệt theo thao tác được quản lý | Dùng quyền đó làm danh tính thường trực của API công khai |
+| Profile API | Publicly permitted profile info | Reading token records or delivery data |
+| Token verification flow | Token record and relevant security state | Exporting all tokens for support features |
+| Delivery component | Delivery payload and minimal delivery metadata | Modifying verifiers, changing account owner, or marking tokens consumed |
+| Support UI | Purpose, state, timestamps, filtered error codes | Viewing OTPs, raw tokens, verifiers, or keys |
+| Audit and analytics | Filtered events, necessary references | Querying the entire secret store or decrypting delivery jobs |
+| Migration and maintenance | Special privileges for managed operations | Using those privileges as the permanent identity of public APIs |
 
-OWASP nhấn mạnh phân quyền tối thiểu cho việc truy cập bí mật và khả năng cấu hình quyền chi tiết. Trong ví dụ, bảng riêng chỉ phát huy tác dụng khi các danh tính thực thi được cấp đúng phần quyền cần dùng. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#23-access-control)
+OWASP emphasizes least privilege for secret access and fine-grained permission configuration. In the example, separate tables only work when execution identities are granted only the exact permissions they need. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#23-access-control)
 
-Ở cơ sở dữ liệu quan hệ, có thể sử dụng quyền trên bảng, cột, view hoặc API lưu trữ phù hợp. PostgreSQL, chẳng hạn, phân biệt các quyền như `SELECT`, `INSERT`, `UPDATE` và cho phép cấp một số quyền ở mức cột. Việc chọn bảng riêng không thay thế cấu hình những quyền đó. [PostgreSQL: Privileges](https://www.postgresql.org/docs/current/ddl-priv.html)
+In a relational database, appropriate table, column, view, or stored API permissions can be used. PostgreSQL, for example, distinguishes privileges like `SELECT`, `INSERT`, and `UPDATE` and allows granting some privileges at the column level. Choosing separate tables does not replace configuring those privileges. [PostgreSQL: Privileges](https://www.postgresql.org/docs/current/ddl-priv.html)
 
-Một view chỉ bỏ cột verifier chưa tự giới hạn dòng theo tenant. Quyền xem tài khoản nào vẫn phải được thực thi bằng cơ chế phân quyền dữ liệu phù hợp hoặc một API có kiểm soát. Không dùng tham số `tenant_id` do client tự khai làm bằng chứng được phép xem tenant đó.
+A view that merely omits the verifier column does not filter rows by tenant on its own. Which accounts may be viewed must still be enforced by proper data access controls or a controlled API. Do not treat a client-declared `tenant_id` parameter as proof of permission to view that tenant.
 
-### Tách entity lưu trữ và DTO trả ra ngoài
+### Separating storage entities and external DTOs
 
-Ví dụ DTO hỗ trợ chỉ chứa:
+An example support DTO contains only:
 
 ```json
 {
@@ -210,25 +210,25 @@ Ví dụ DTO hỗ trợ chỉ chứa:
 }
 ```
 
-Đây là dữ liệu giả minh họa. DTO này không chứa bí mật, verifier, khóa hoặc đích nhận đầy đủ. Nó vẫn cần kiểm tra quyền đối tượng và tenant trước khi trả về.
+This is illustrative mock data. This DTO contains no secrets, verifiers, keys, or full destinations. It still requires object-level and tenant authorization checks before being returned.
 
-Repository phục vụ giao diện nên chỉ lấy những cột cần dùng. Đánh dấu một thuộc tính là không serialize có thể giúp giảm rủi ro ở một đường trả JSON, nhưng không bảo vệ các đường log entity, debug dump, export hoặc truy vấn trực tiếp. Tránh để một entity tài khoản tự động nạp quan hệ tới mọi bản ghi token rồi đi qua các lớp không cần biết chúng.
+UI-serving repositories should select only needed columns. Marking an attribute as non-serializable helps reduce risk on one JSON response path, but does not protect entity logging, debug dumps, exports, or direct queries. Avoid letting an account entity eagerly load relationships to all token records and pass them through layers that have no need for them.
 
-## 8. Tách bản ghi nhưng giữ tính nguyên tử khi dùng token
+## 8. Separating records while preserving atomicity during token use
 
-Tách dữ liệu không được làm một token dùng một lần trở thành token có thể dùng hai lần do cập nhật rời rạc.
+Separating data must not turn a single-use token into a token usable twice due to fragmented updates.
 
-Một lần hoàn tất đặt lại mật khẩu có thể cần phối hợp:
+Completing a password reset may need to coordinate:
 
-1. Kiểm tra và tiêu thụ token.
-2. Lưu mật khẩu mới theo cơ chế bảo vệ mật khẩu đã thiết kế.
-3. Kết thúc flow hoặc ghi nhận bước đã hoàn tất.
-4. Thu hồi các quyền liên quan theo chính sách.
-5. Ghi sự kiện bền vững phục vụ audit và lan truyền thay đổi.
+1. Verify and consume the token.
+2. Store the new password using the designed password-protection mechanism.
+3. Finish the flow or record the completed step.
+4. Revoke related privileges per policy.
+5. Write a durable event for audit and change propagation.
 
-Nếu các dữ liệu này ở cùng cơ sở dữ liệu, có thể đặt các thay đổi bắt buộc trong cùng giao dịch. Việc token nằm ở bảng riêng không ngăn dùng giao dịch chung.
+If this data lives in the same database, the required changes can be placed in the same transaction. Placing tokens in a separate table does not prevent using a shared transaction.
 
-Mã giả SQL dưới đây chỉ minh họa bước tiêu thụ sau khi đã kiểm tra bí mật và khóa hoặc xác minh phiên bản trạng thái cần thiết:
+The SQL pseudocode below illustrates only the consumption step after verifying the secret and acquiring locks or checking the required state version:
 
 ```sql
 UPDATE recovery_token
@@ -244,93 +244,93 @@ WHERE tenant_id = :tenant_id
   AND security_epoch = :locked_security_epoch
   AND expires_at > :database_now;
 
--- Chỉ tiếp tục khi affected_rows = 1.
--- Cập nhật credential, flow và sự kiện bắt buộc trong cùng giao dịch.
+-- Proceed only when affected_rows = 1.
+-- Update credentials, flow, and required events in the same transaction.
 ```
 
-`verified_token_record_id` không được lấy trực tiếp từ client rồi coi là đã xác minh. Bí mật được trình phải khớp verifier của đúng bản ghi; binding kênh, trạng thái flow, hạn dùng và ngân sách thử cũng phải hợp lệ theo chính sách.
+`verified_token_record_id` must not be taken directly from the client and treated as verified. The presented secret must match that exact record's verifier; channel binding, flow state, expiry, and attempt budget must also be valid per policy.
 
-Nếu hai request cạnh tranh, chỉ một request được chuyển token từ `ACTIVE` sang `CONSUMED`. Request còn lại không được thực hiện tiếp thay đổi mật khẩu chỉ vì trước đó từng đọc thấy token đang hoạt động.
+If two requests race, only one request transitions the token from `ACTIVE` to `CONSUMED`. The other request must not proceed with the password change merely because it previously read the token as active.
 
-Nếu giao dịch thay đổi mật khẩu thất bại và rollback toàn bộ, trạng thái token và flow trở lại nhất quán theo quyết định của thiết kế. Với các nhánh sai bí mật, bộ đếm thử cần được ghi theo cách không bị rollback mất cùng lỗi nghiệp vụ; không đặt mọi cập nhật vào một nhánh rồi hoàn nguyên cả giới hạn thử.
+If the password-change transaction fails and rolls back completely, token and flow state revert consistently per design. For wrong-secret branches, attempt counters must be recorded in a way that is not rolled back along with the business error; do not place every update in one branch and roll back the attempt limit too.
 
-### Khi dữ liệu thuộc nhiều hệ thống
+### When data spans multiple systems
 
-Nếu kho token và nhà cung cấp thông tin xác thực nằm ở hai hệ thống độc lập, một giao dịch SQL không bao trùm cả hai. Cần workflow bền vững với bước đặt chỗ hoặc chuyển trạng thái, khóa idempotency cho thao tác bên ngoài, xử lý retry và đối soát kết quả chưa rõ.
+If the token store and credential provider live in two independent systems, a single SQL transaction does not cover both. A durable workflow is needed with reservation or state-transition steps, idempotency keys for external operations, retry handling, and reconciliation of uncertain outcomes.
 
-Không thể đơn giản đánh dấu token đã dùng rồi quên thay đổi mật khẩu khi mạng lỗi. Cũng không nên gọi thay đổi mật khẩu trước và cho phép mọi retry dùng lại token tùy ý. Bản ghi token riêng giúp lưu trạng thái phối hợp, nhưng không tự tạo ra tính nguyên tử liên hệ thống.
+You cannot simply mark the token consumed and forget the password change on a network failure. Nor should you call the password change first and let retries reuse the token arbitrarily. A separate token record helps hold coordination state, but does not create cross-system atomicity by itself.
 
-## 9. Phân biệt các loại token và thông tin xác thực
+## 9. Distinguishing token types and credentials
 
-Tên gọi đều liên quan bảo mật không có nghĩa mọi dữ liệu nên vào cùng một bảng `tokens` với vài cột tùy chọn.
+Having security-related names does not mean everything belongs in a single `tokens` table with a few optional columns.
 
-| Loại | Đặc điểm vòng đời | Hướng tách trong thiết kế minh họa |
+| Type | Lifecycle characteristics | Separation direction in illustrative design |
 | --- | --- | --- |
-| Liên kết đặt lại mật khẩu | Bí mật ngẫu nhiên, hạn ngắn, dùng một lần | Bản ghi recovery token gắn đúng purpose và flow |
-| OTP khôi phục | Không gian mã nhỏ, có giới hạn thử | Kiểu challenge có verifier và quy tắc riêng |
-| Recovery code lưu ngoại tuyến | Một tập mã, mỗi mã có trạng thái dùng riêng | Tập phát hành và bản ghi verifier từng mã; không gộp cả tập thành một cờ |
-| Recovery grant | Quyền hạn chế để tiếp tục một flow | Bản ghi hoặc token có phạm vi, thời hạn và điều kiện thu hồi riêng |
-| Refresh token | Liên hệ session, client, family và quy tắc đổi token | Kho phiên hoặc authorization token với hợp đồng riêng |
-| Passkey | Đăng ký credential và khóa công khai, có metadata authenticator | Kho authenticator; không coi khóa công khai là bearer recovery token |
-| Seed TOTP | Bí mật dùng để xác minh nhiều mã theo thời gian | Kho bí mật authenticator được bảo vệ phù hợp; không chỉ băm như token ngẫu nhiên một lần |
+| Password reset link | Random secret, short lifetime, single-use | Recovery token record bound to exact purpose and flow |
+| Recovery OTP | Small code space, attempt-limited | Challenge type with its own verifier and rules |
+| Offline recovery codes | A set of codes, each with its own usage state | Issuance batch and per-code verifier records; do not lump the whole set into one flag |
+| Recovery grant | Restricted authority to continue a flow | Record or token with its own scope, lifetime, and revocation conditions |
+| Refresh token | Tied to session, client, family, and rotation rules | Session or authorization token store with its own contract |
+| Passkey | Credential registration and public key, with authenticator metadata | Authenticator store; do not treat public keys as bearer recovery tokens |
+| TOTP seed | Secret used to verify many codes over time | Appropriately protected authenticator secret store; do not merely hash like a one-time random token |
 
-Có thể dùng một số cấu trúc hạ tầng chung nếu chúng biểu diễn đầy đủ các khác biệt. Khi dùng bảng chung, cần loại token rõ ràng, ràng buộc dữ liệu, quyền truy cập và logic xử lý riêng từng loại. Không để bất kỳ token nào còn hạn cũng được chấp nhận tại bất kỳ endpoint nào.
+Some shared infrastructure structures can be used if they faithfully represent all differences. When sharing a table, clear token types, data constraints, access permissions, and per-type processing logic are needed. Never allow any unexpired token to be accepted at any endpoint.
 
-Sự phân biệt này quan trọng khi người dùng mất MFA hoặc passkey: hoàn tất một challenge khôi phục không tự động cho phép xóa mọi authenticator hoặc tạo phiên đầy đủ. Chính sách quyết định quyền đó, còn các bản ghi lưu trữ phải giữ được quan hệ giữa bằng chứng, mục đích và hành động được phép.
+This distinction matters when a user loses MFA or a passkey: completing one recovery challenge does not automatically authorize deleting all authenticators or creating a full session. Policy decides that authority, while storage records must preserve the relationship between evidence, purpose, and permitted actions.
 
-## 10. Gửi lại, hết hạn và dọn dữ liệu
+## 10. Resends, expiration, and data cleanup
 
-Mỗi lần cấp token nên có bản ghi thể hiện được danh tính lần cấp. Nếu chính sách yêu cầu gửi lại làm token trước mất hiệu lực, hãy ghi sự thu hồi hoặc thế hệ mới rõ ràng; không âm thầm thay verifier trong một bản ghi rồi để audit vẫn chỉ vào cùng một “token” không phân biệt trước sau.
+Each token issuance should have a record representing that issuance's identity. If policy requires a resend to invalidate the prior token, record the revocation or new generation explicitly; do not silently overwrite the verifier in an existing record and leave audit pointing to the same indistinguishable “token.”
 
-Một thiết kế khác có thể gửi lại cùng token khi tác vụ gửi ban đầu chưa hoàn tất. Khi đó cần giải thích nguồn lấy lại bí mật, thời hạn giữ payload và giới hạn retry. Không thể vừa khẳng định hệ thống đã xóa mọi bản sao bí mật sau lần gửi đầu, vừa yêu cầu đọc lại bí mật từ verifier để gửi lần nữa.
+Another design may resend the same token when the initial delivery job has not finished. In that case, document where the secret is retrieved from, payload retention lifetime, and retry limits. You cannot simultaneously claim the system deleted every copy of the secret after the first send while expecting to read the secret back from the verifier to resend.
 
-Phân biệt hai thời điểm:
+Distinguish two points in time:
 
 ```text
-Hết hạn chấp nhận token: do expires_at và chính sách xác minh quyết định
-Xóa bản ghi vật lý:     do chính sách dọn dữ liệu quyết định
+Token acceptance expiry: determined by expires_at and verification policy
+Physical record deletion: determined by data cleanup policy
 ```
 
-Tác vụ cleanup chậm không được làm token quá hạn tiếp tục hợp lệ. Ngược lại, không xóa dấu thu hồi quá sớm nếu vẫn có điểm kiểm tra có thể chấp nhận một token được trình mà không còn thấy bản ghi từ chối. Với kho token yêu cầu bản ghi đang hoạt động mới chấp nhận, bản ghi không tồn tại phải được xử lý là không hợp lệ, không phải mặc định hợp lệ.
+A slow cleanup job must never allow an expired token to remain valid. Conversely, do not delete revocation markers too early if a verification point could still accept a presented token once the denial record is gone. In a token store requiring an active record for acceptance, a missing record must be treated as invalid, not valid by default.
 
-Có thể giữ metadata kết thúc tối thiểu để phục vụ audit và đối soát sau khi đã loại bỏ verifier hoặc payload gửi theo chính sách. Cần tính cả cache, hàng đợi lỗi, log truy vấn, bản sao đọc và bản backup; xóa ở bảng chính không đồng nghĩa mọi bản sao đã biến mất.
+Minimal terminal metadata can be kept for audit and reconciliation after removing verifiers or delivery payloads per policy. Remember caches, dead-letter queues, query logs, read replicas, and backups; deleting from the primary table does not mean every copy is gone.
 
-Với tài khoản đã xóa hoặc kênh đã bị thu hồi, quan hệ tham chiếu và chính sách vòng đời phải ngăn bản ghi token mồ côi trở thành quyền khôi phục không còn gắn với đối tượng hợp lệ.
+For deleted accounts or revoked channels, referential constraints and lifecycle policies must prevent orphaned token records from becoming recovery authority no longer attached to a valid subject.
 
-## 11. Backup, sự cố và giới hạn của việc tách bản ghi
+## 11. Backups, incidents, and limits of record separation
 
-Tách kho token giúp xác định nơi chứa dữ liệu nhạy cảm, nhưng cần xem xét điều gì xảy ra khi một thành phần bị lộ.
+Separating token stores helps clarify where sensitive data lives, yet you must consider what happens when a component is compromised.
 
-| Phần bị lộ | Tác động có thể có | Điều giúp giảm tác động trong mô hình |
+| Compromised part | Possible impact | What mitigates impact in the model |
 | --- | --- | --- |
-| DTO hỗ trợ đã lọc | Lộ trạng thái hoặc lịch sử khôi phục | Không chứa verifier, bí mật và đích nhận đầy đủ; vẫn cần phân quyền |
-| Bản dump verifier token ngẫu nhiên mạnh | Lộ metadata và khả năng thử đoán ngoại tuyến | Không giữ token nguyên bản; bí mật đủ entropy |
-| Bản dump OTP băm không khóa | Có thể thử hết không gian mã nhỏ | Cơ chế verifier có khóa được tách và giới hạn vòng đời |
-| Payload gửi cùng quyền giải mã | Có thể lấy token hoặc mã còn hiệu lực | Quyền giải mã hẹp, thời hạn ngắn, thu hồi khi sự cố |
-| Runtime xác minh bị chiếm | Có thể đọc bí mật đang được trình hoặc dùng quyền của dịch vụ | Giảm quyền và phạm vi, phát hiện, cô lập, thu hồi; tách bảng không tự giải quyết |
-| Quyền sửa dữ liệu bảo mật bị chiếm | Có thể sửa trạng thái, quan hệ hoặc credential để vượt kiểm soát | Bảo vệ quyền ghi và đường quản trị; không chỉ bảo vệ quyền đọc |
+| Filtered support DTO | Leaks recovery status or history | Contains no verifier, secret, or full destination; still needs authorization |
+| Dump of strong random token verifiers | Leaks metadata and enables offline guessing | Holds no raw tokens; secrets have sufficient entropy |
+| Dump of unkeyed hashed OTPs | Small code space can be exhausted | Separated keyed verifier mechanism and lifecycle limits |
+| Delivery payload with decryption rights | Can retrieve valid tokens or codes | Narrow decryption rights, short lifetime, incident revocation |
+| Compromised verification runtime | Can read presented secrets or use service privileges | Minimize privileges and scope, detect, isolate, revoke; table separation alone does not solve this |
+| Compromised security data write access | Can alter state, links, or credentials to bypass controls | Protect write access and admin paths; do not protect read access alone |
 
-Không khẳng định verifier làm cơ sở dữ liệu bị chiếm quyền hoàn toàn trở nên vô hại. Kẻ có quyền sửa credential hoặc quyết định chính sách có nhiều đường khác ngoài việc đoán token.
+Never claim verifiers render a compromised database completely harmless. An attacker with permission to modify credentials or policy decisions has many paths besides guessing tokens.
 
-### Khôi phục từ snapshot
+### Restoring from a snapshot
 
-Một snapshot cũ có thể chứa token `ACTIVE` mà hệ thống vận hành sau đó đã tiêu thụ hoặc thu hồi. Nếu phục hồi snapshot rồi mở lưu lượng ngay, những token đó có nguy cơ sống lại nếu vẫn còn hạn theo đồng hồ hiện tại.
+An old snapshot may contain `ACTIVE` tokens that the live system subsequently consumed or revoked. If you restore the snapshot and immediately open traffic, those tokens risk coming back to life if still valid by the current clock.
 
-Quy trình phục hồi cần xử lý trạng thái bảo mật trước khi nhận request. Một lựa chọn đơn giản cho token khôi phục là vô hiệu hóa các token đang hoạt động được phục hồi từ snapshot, chặn các tác vụ gửi cũ tương ứng và yêu cầu cấp challenge mới. Nếu hệ thống chọn giữ một phần token, phải có nguồn quyết định đủ tin cậy để đối soát những lần dùng và thu hồi đã xảy ra sau snapshot.
+The recovery procedure must handle security state before accepting requests. A simple option for recovery tokens is to invalidate active tokens restored from a snapshot, block corresponding stale delivery jobs, and require issuing new challenges. If the system chooses to retain a subset of tokens, it must have a sufficiently trustworthy source of truth to reconcile uses and revocations that occurred after the snapshot.
 
-Đồng thời phải xét phiên, refresh token và các quyền trung gian đã được cấp từ flow. Việc chỉ dọn bảng recovery token không tự thu hồi grant hoặc session đã tồn tại ở kho khác.
+You must also examine sessions, refresh tokens, and intermediate grants already issued from flows. Cleaning only the recovery token table does not automatically revoke grants or sessions existing in other stores.
 
-## 12. Ví dụ tổng hợp một lần đặt lại mật khẩu
+## 12. End-to-end example of a password reset
 
-Tài khoản A đang có mật khẩu cũ và một email khôi phục hợp lệ. Người dùng tạo flow F1; hệ thống cấp token T1.
+Account A currently has an old password and a valid recovery email. The user creates flow F1; the system issues token T1.
 
-1. `account_profile` vẫn chỉ chứa dữ liệu tài khoản cần cho các chức năng thông thường. Bí mật T1 không được thêm vào entity hồ sơ.
-2. `recovery_flow` lưu F1 với mục đích đặt lại mật khẩu và chính sách cần áp dụng.
-3. `recovery_token` lưu bản ghi T1, verifier, quan hệ với F1, binding email, thời hạn và trạng thái `ACTIVE`.
-4. Tác vụ gửi tạm giữ payload được bảo vệ để giao liên kết. Audit chỉ nhận sự kiện có ID tham chiếu, không nhận liên kết nguyên vẹn.
-5. Người dùng trình T1. Dịch vụ xác minh lấy đúng bản ghi, đối chiếu bí mật và kiểm tra toàn bộ ngữ cảnh.
-6. Giao dịch hợp lệ tiêu thụ T1, lưu mật khẩu mới, kết thúc bước của F1 và ghi các quyết định thu hồi hoặc sự kiện cần thiết theo chính sách.
-7. Giao diện hỗ trợ chỉ nhìn thấy mục đích, trạng thái và thời gian đã được phép xem. Nó không có token để đăng nhập hoặc khôi phục thay người dùng.
-8. Dữ liệu nhạy cảm được dọn theo vòng đời, trong khi dấu vết tối thiểu được giữ theo chính sách đối soát và quyền truy cập.
+1. `account_profile` continues to hold only account data needed for normal features. T1's secret is not added to the profile entity.
+2. `recovery_flow` stores F1 with the password-reset purpose and applicable policy.
+3. `recovery_token` stores T1's record, verifier, relation to F1, email binding, expiry, and `ACTIVE` state.
+4. The delivery job temporarily holds a protected payload to deliver the link. Audit receives only an event with reference IDs, not the intact link.
+5. The user presents T1. The verification service fetches the exact record, checks the secret, and validates the full context.
+6. A valid transaction consumes T1, saves the new password, completes F1's step, and records revocation decisions or events required by policy.
+7. The support UI sees only permitted purpose, state, and timestamps. It has no token to log in or recover on the user's behalf.
+8. Sensitive data is purged according to lifecycle rules, while a minimal trail is kept per reconciliation and access-control policies.
 
-Giá trị của token record separation nằm ở việc mỗi loại dữ liệu có trách nhiệm rõ ràng: hồ sơ không mang bí mật khôi phục, kho xác minh không giữ bí mật chỉ để tiện gửi lại, audit không trở thành nơi sao chép token, và các thay đổi bắt buộc vẫn nhất quán khi token được sử dụng một lần.
+The value of token record separation lies in each kind of data having a clear responsibility: profiles do not carry recovery secrets, verification stores do not retain secrets just for convenient resends, audits do not become token copies, and required changes remain consistent when a token is used once.

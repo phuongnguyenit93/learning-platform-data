@@ -1,14 +1,14 @@
-# Principal attributes — Thuộc tính của principal trong phân quyền
+# Principal Attributes in Authorization
 
-Trong chương **Subject và principal** của học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một câu hỏi thường gặp là: sau khi hệ thống biết *ai đang gọi API*, hệ thống cần biết thêm **điều gì về danh tính đó** để quyết định cấp quyền? Câu trả lời nằm ở **principal attributes** — những thuộc tính mô tả danh tính, trạng thái, quan hệ và điều kiện xác thực của principal.
+In the **Subjects and Principals** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, a common question is: once the system knows *who is calling the API*, what else does it need to know **about that identity** to make an authorization decision? The answer lies in **principal attributes** — attributes describing the principal's identity, status, relationships, and authentication conditions.
 
-Thuộc tính principal là đầu vào quan trọng cho RBAC, ABAC, quyền theo từng đối tượng và ranh giới tenant. Tuy nhiên, **có một thuộc tính không đồng nghĩa với có quyền**: server vẫn phải kết hợp thuộc tính của principal với hành động, tài nguyên, ngữ cảnh và chính sách đang có hiệu lực.
+Principal attributes are crucial inputs for RBAC, ABAC, object-level permissions, and tenant boundaries. However, **possessing an attribute does not equal having permission**: the server must still combine principal attributes with the action, resource, context, and active policies.
 
-## 1. Principal và principal attributes là gì?
+## 1. What Are Principal and Principal Attributes?
 
-**Principal** thường là danh tính hoặc thực thể đã được một cơ chế bảo mật xác nhận, chẳng hạn người dùng đăng nhập, service account được xác thực bằng chứng thư, hoặc workload có danh tính máy. Trong nhiều framework, `principal` là đối tượng cung cấp danh tính và các claim đã xác minh để code phía server sử dụng.
+A **principal** is typically an identity or entity verified by a security mechanism, such as a logged-in user, a service account authenticated via certificate, or a workload with a machine identity. In many frameworks, `principal` is the object providing the verified identity and claims for server-side code to use.
 
-**Principal attributes** là các thuộc tính gắn với principal hoặc được hệ thống bổ sung từ nguồn dữ liệu đáng tin cậy, phục vụ việc nhận diện và đánh giá quyền. Ví dụ:
+**Principal attributes** are attributes attached to the principal or enriched by the system from trusted data sources to support identification and permission evaluation. For example:
 
 ```json
 {
@@ -26,87 +26,87 @@ Thuộc tính principal là đầu vào quan trọng cho RBAC, ABAC, quyền the
 }
 ```
 
-Đây là **mô hình minh họa sau khi server dựng principal**, không phải nội dung người gọi được tự gửi hay một cấu trúc JWT tiêu chuẩn. Các trường `accountStatus`, `memberships`, `role` và thông tin MFA phải có nguồn đáng tin; thời điểm MFA chỉ có ý nghĩa khi gắn với bằng chứng xác thực được hệ thống chấp nhận.
+This is an **illustrative model after the server constructs the principal**, not payload self-submitted by the caller or a standard JWT structure. Fields like `accountStatus`, `memberships`, `role`, and MFA details must come from trusted sources; the MFA timestamp is meaningful only when tied to authentication proof accepted by the system.
 
-### Phân biệt principal, subject và resource
+### Distinguishing Principal, Subject, and Resource
 
-| Thuật ngữ | Trả lời câu hỏi | Ví dụ |
+| Term | Answers the Question | Example |
 | --- | --- | --- |
-| **Principal** | Hệ thống nhận diện và xác thực thực thể nào? | `usr_42`, service `svc_report` |
-| **Principal attribute** | Hệ thống biết gì về thực thể đó, từ nguồn nào và trong phạm vi nào? | Trạng thái hoạt động, role tại tenant A, mức bảo đảm xác thực |
-| **Subject** | Ai hoặc thực thể nào đang được xét quyền trong yêu cầu này? | `usr_42` yêu cầu duyệt hóa đơn; có thể khác actor trong luồng ủy quyền |
-| **Action** | Muốn thực hiện thao tác gì? | `invoice:approve` |
-| **Resource** | Truy cập đối tượng cụ thể nào? | Hóa đơn `inv_17` thuộc tenant `org_a` |
-| **Context** | Các điều kiện của yêu cầu là gì? | Thời điểm, IP đã được xác định, loại thiết bị, trạng thái yêu cầu |
+| **Principal** | Which entity did the system identify and authenticate? | `usr_42`, service `svc_report` |
+| **Principal attribute** | What does the system know about that entity, from which source, and in what scope? | Active status, role in tenant A, authentication assurance level |
+| **Subject** | Who or what entity is being evaluated for access in this request? | `usr_42` requesting invoice approval; may differ from actor in delegation flows |
+| **Action** | What operation is requested? | `invoice:approve` |
+| **Resource** | Which specific object is being accessed? | Invoice `inv_17` belonging to tenant `org_a` |
+| **Context** | What are the conditions of the request? | Timestamp, verified IP, device type, request state |
 
-Trong hệ thống đơn giản, principal được xác thực và subject được kiểm tra có thể là cùng một thực thể. Khi một dịch vụ hành động thay người dùng, **actor thực hiện**, **danh tính được đại diện** và **subject mà policy đánh giá** có thể khác nhau. Việc ghi nhận riêng chúng tránh nhầm lẫn và giúp truy vết quyết định.
+In a simple system, the authenticated principal and the evaluated subject may be the same entity. When a service acts on behalf of a user, the **executing actor**, the **represented identity**, and the **subject evaluated by policy** may differ. Recording them separately avoids confusion and makes decisions traceable.
 
-> **Phân biệt xác thực và phân quyền:** Xác thực kiểm tra bằng chứng danh tính rồi tạo principal đáng tin. Phân quyền dùng thông tin principal cùng action, resource và context để ra quyết định **Permit/Deny**. Người đã đăng nhập vẫn có thể bị từ chối trên một tài nguyên cụ thể.
+> **Distinguishing authentication and authorization:** Authentication verifies identity proof and constructs a trusted principal. Authorization uses principal details alongside action, resource, and context to produce a **Permit/Deny** decision. A logged-in user can still be denied access to a specific resource.
 
-## 2. Các nhóm principal attributes thường gặp
+## 2. Common Groups of Principal Attributes
 
-| Nhóm | Thuộc tính ví dụ | Ý nghĩa trong quyết định quyền |
+| Group | Example Attributes | Meaning in Authorization Decisions |
 | --- | --- | --- |
-| **Định danh** | `id`, `kind`, `issuer`, `externalSubject` | Phân biệt người dùng, service, nhà phát hành và danh tính bên ngoài |
-| **Trạng thái tài khoản** | `active`, `disabled`, `suspended` | Từ chối nếu tài khoản bị khóa hoặc không còn hiệu lực |
-| **Vai trò và nhóm** | `role`, `groupIds` | Cơ sở cho RBAC, cần xét phạm vi gán và hiệu lực |
-| **Quan hệ phạm vi** | `tenantMemberships`, `projectMemberships` | Xác định principal được tham gia tenant/dự án nào |
-| **Thuộc tính nghiệp vụ** | `department`, `clearance`, `employmentType` | Đầu vào cho ABAC khi chính sách thực sự cần |
-| **Thuộc tính xác thực** | `authMethod`, `authTime`, `mfaVerifiedAt`, `assuranceLevel` | Chứng minh yêu cầu xác thực mạnh hoặc xác thực lại đối với thao tác nhạy cảm |
-| **Quyền được giao/ủy quyền** | `scopes`, `delegationId`, `actorId`, `expiresAt` | Giới hạn quyền của ứng dụng, service hoặc phiên hành động thay |
-| **Thông tin vận hành** | `policyVersion`, `membershipVersion` (nếu dùng) | Hỗ trợ phát hiện quyền lỗi thời, kiểm toán và quản lý chính sách |
+| **Identity** | `id`, `kind`, `issuer`, `externalSubject` | Distinguishes users, services, issuers, and external identities |
+| **Account status** | `active`, `disabled`, `suspended` | Denies access if the account is locked or inactive |
+| **Roles and groups** | `role`, `groupIds` | Basis for RBAC; must consider assignment scope and validity |
+| **Scoped relationships** | `tenantMemberships`, `projectMemberships` | Determines which tenants/projects the principal may participate in |
+| **Business attributes** | `department`, `clearance`, `employmentType` | Inputs for ABAC when policies genuinely require them |
+| **Authentication attributes** | `authMethod`, `authTime`, `mfaVerifiedAt`, `assuranceLevel` | Proves strong or step-up authentication for sensitive operations |
+| **Delegated authority** | `scopes`, `delegationId`, `actorId`, `expiresAt` | Bounds permissions of apps, services, or acting-on-behalf sessions |
+| **Operational metadata** | `policyVersion`, `membershipVersion` (if used) | Helps detect stale permissions, auditing, and policy management |
 
-Không phải hệ thống nào cũng cần toàn bộ thuộc tính trên. Thiết kế tốt chỉ thu thập và truyền những dữ liệu **thực sự cần thiết**, đồng thời xác định rõ nguồn, phạm vi, thời gian hiệu lực và cách thu hồi cho mỗi thuộc tính.
+Not every system needs all of the attributes above. Good design collects and passes only data that is **truly necessary**, while clearly defining the source, scope, validity lifetime, and revocation mechanism for each attribute.
 
-### Định danh không phải quyền
+### Identity Is Not Permission
 
-`principal.id = "usr_42"` chỉ xác định người gọi, **không nói người đó có thể làm gì**. Tương tự, địa chỉ email thuộc miền công ty không tự chứng minh người dùng đang là nhân viên có quyền quản trị. Quyền phải xuất phát từ chính sách và dữ liệu phân quyền do hệ thống quản lý.
+`principal.id = "usr_42"` only identifies the caller; it **does not state what that caller may do**. Similarly, an email address under a corporate domain does not prove the user is an employee with administrative privileges. Permissions must originate from policies and authorization data managed by the system.
 
-### Role và group không phải luôn là thuộc tính toàn cục
+### Roles and Groups Are Not Always Global Attributes
 
-Principal có thể có role `admin` ở một tenant và `viewer` ở tenant khác. Group cũng có thể bị giới hạn theo dự án. Vì vậy, một giá trị đơn giản như `principal.role = "admin"` thường không đủ trong ứng dụng nhiều tenant; cần mô hình quan hệ **ai có vai trò gì, ở đâu, từ bao giờ và còn hiệu lực không**.
+A principal may hold role `admin` in one tenant and `viewer` in another. Groups may also be scoped to a project. Thus, a simple value like `principal.role = "admin"` is usually insufficient in multi-tenant applications; you need a relational model capturing **who has which role, where, since when, and whether it is still valid**.
 
-### Thuộc tính xác thực không thay thế kiểm tra quyền
+### Authentication Attributes Do Not Replace Permission Checks
 
-MFA có thể là điều kiện cần để phê duyệt khoản thanh toán lớn. Nhưng “đã hoàn thành MFA” không cho phép principal duyệt mọi khoản thanh toán: họ vẫn cần đúng role, tenant, giới hạn phê duyệt và tài nguyên phù hợp. Một số cơ chế xác thực có mức bảo đảm khác nhau; hãy đánh giá tín hiệu thực tế được IdP/ứng dụng hỗ trợ, tránh suy diễn từ tên claim.
+MFA may be a prerequisite for approving large payments. Yet “completed MFA” does not allow a principal to approve every payment: they still need the right role, tenant, approval limit, and eligible resource. Authentication mechanisms also vary in assurance; evaluate real signals supported by the IdP/application rather than inferring meaning from claim names.
 
-## 3. Nguồn gốc và mức độ đáng tin của attributes
+## 3. Provenance and Trustworthiness of Attributes
 
-Một thuộc tính chỉ hữu ích cho quyết định bảo mật khi hệ thống biết **ai đã khẳng định giá trị đó và đã kiểm chứng thế nào**. Có thể chia dữ liệu thành các nguồn:
+An attribute is useful for security decisions only when the system knows **who asserted the value and how it was verified**. Data can be categorized by source:
 
-| Nguồn | Ví dụ | Cách sử dụng an toàn |
+| Source | Examples | Safe Usage |
 | --- | --- | --- |
-| **Bằng chứng xác thực đã kiểm tra** | JWT/OIDC token được xác minh, phiên server, chứng thư mTLS | Dùng danh tính sau khi kiểm tra chữ ký, issuer, audience, thời hạn và ràng buộc áp dụng |
-| **Nguồn phân quyền do server quản lý** | Bảng membership, gán role, quan hệ owner, policy store | Lấy thuộc tính hiệu lực theo tenant/resource; xác định quy tắc thu hồi và cập nhật |
-| **IdP hoặc hệ thống quản trị được tin cậy** | Nhóm người dùng, phòng ban, trạng thái nhân viên | Ánh xạ claim đúng issuer và ngữ nghĩa; xử lý độ trễ đồng bộ |
-| **Ngữ cảnh server xác định** | Thời điểm trên server, trạng thái resource từ DB, thông tin kết nối đã kiểm chứng | Đánh giá trong context; không lẫn với đặc điểm bất biến của principal |
-| **Giá trị do client tự khai** | `req.body.userId`, `role`, `isAdmin`, `tenantId` | Chỉ coi là tham số/yêu cầu lựa chọn; **không** tự động coi là quyền hoặc danh tính đã xác minh |
+| **Verified authentication proof** | Verified JWT/OIDC tokens, server sessions, mTLS certificates | Use identity after verifying signature, issuer, audience, expiration, and applicable bindings |
+| **Server-managed authorization source** | Membership tables, role assignments, ownership records, policy stores | Obtain effective attributes per tenant/resource; define revocation and update rules |
+| **Trusted IdP or directory system** | User groups, department, employment status | Map claims per issuer and semantics; handle synchronization lag |
+| **Server-determined context** | Server clock, resource state from DB, verified connection metadata | Evaluate as context; do not mix with immutable principal traits |
+| **Client self-asserted values** | `req.body.userId`, `role`, `isAdmin`, `tenantId` | Treat strictly as selection parameters/requests; **never** treat as granted permissions or verified identity |
 
-Ví dụ API sau là **không an toàn**:
+The following API is **unsafe**:
 
 ```ts
-// Sai: client có thể tự sửa userId và role trong JSON.
+// Wrong: client can tamper with userId and role in JSON.
 if (req.body.role === "admin") {
   await deleteDocument(req.body.documentId);
 }
 ```
 
-Cách tiếp cận đúng là để middleware xác thực tạo principal phía server, tải quan hệ/role hiệu lực từ nguồn có thẩm quyền rồi đánh giá quyền **trên tài liệu thật sự được truy xuất**. Trường `tenantId` client chọn chỉ là tenant mà người gọi **muốn** thao tác; server cần xác minh principal có quyền trong tenant của resource.
+The proper approach is to have authentication middleware build the principal server-side, load effective relationships/roles from an authoritative source, and evaluate permissions **against the actual retrieved document**. A client-selected `tenantId` indicates only the tenant the caller **wishes** to operate in; the server must verify the principal holds permissions within the resource's tenant.
 
-### Claim trong token: đáng tin ở mức nào?
+### Claims in Tokens: How Trustworthy Are They?
 
-Một JWT ký hợp lệ vẫn có thể không phù hợp cho API hiện tại. Server cần kiểm tra ít nhất các ràng buộc liên quan đến token: thuật toán/chữ ký hợp lệ theo cấu hình được phép, `iss` (bên phát hành), `aud` (đối tượng nhận), `exp` (hết hạn), `nbf` (chưa có hiệu lực) khi có, và loại token/cơ chế cấp phát theo giao thức đang dùng. Không tự cho rằng access token dành cho API khác có quyền tại API này.
+Even a validly signed JWT may be unsuitable for the current API. The server must verify at least the token constraints: valid algorithm/signature per allowed configuration, `iss` (issuer), `aud` (audience), `exp` (expiration), `nbf` (not before) when present, and token type/issuance flow per the protocol in use. Never assume an access token meant for another API grants permissions at this API.
 
-- `sub` thường là định danh subject **trong phạm vi issuer**. Với nhiều IdP, khóa ánh xạ phù hợp thường dựa trên `(issuer, sub)`, không dùng `sub` đơn lẻ như ID toàn cầu.
-- `email`, `name` hoặc `preferred_username` phục vụ hiển thị/liên hệ; các trường đó có thể đổi và không phải khóa quyền ổn định. `email_verified`, nếu có và phù hợp giao thức, chỉ xác nhận ngữ nghĩa kiểm chứng email mà IdP công bố, không biến email thành vai trò.
-- `roles`, `groups`, `permissions` thường là **custom claim** hoặc claim có ngữ nghĩa phụ thuộc nhà cung cấp. Phải biết chúng được ai cấp, cho ứng dụng/tenant nào và độ tươi dữ liệu.
-- `auth_time`, `amr`, `acr` có thể giúp xác định thời điểm hoặc phương thức/mức bảo đảm xác thực nếu IdP thực sự cung cấp và mô tả ngữ nghĩa; **không** suy ra “MFA mạnh” chỉ từ một chuỗi bất kỳ.
+- `sub` is typically the subject identifier **within the issuer's scope**. With multiple IdPs, the right mapping key is usually `(issuer, sub)`, not `sub` alone as a global ID.
+- `email`, `name`, or `preferred_username` are for display/contact; these fields can change and are not stable authorization keys. `email_verified`, when present and protocol-appropriate, only confirms email verification semantics published by the IdP—it does not turn an email into a role.
+- `roles`, `groups`, and `permissions` are often **custom claims** or provider-specific claims. You must know who issued them, for which app/tenant, and how fresh the data is.
+- `auth_time`, `amr`, and `acr` can help determine authentication time or method/assurance level if the IdP genuinely supplies and documents their semantics; **never** infer “strong MFA” from an arbitrary string.
 
-Trong thiết kế có quyền nhạy cảm hoặc thu hồi tức thời, chỉ dựa vào role nhúng trong access token dài hạn có thể khiến quyền cũ tiếp tục hiệu lực tới khi token hết hạn. Cân nhắc truy vấn membership hiện tại, cache ngắn hạn, phiên ngắn, hoặc cơ chế sự kiện/phiên bản thu hồi tùy yêu cầu bảo mật và quy mô vận hành.
+In designs with sensitive permissions or immediate revocation needs, relying solely on roles embedded inside long-lived access tokens can allow revoked privileges to persist until token expiration. Consider live membership lookups, short-lived caches, short sessions, or event/version-based revocation mechanisms depending on security requirements and operational scale.
 
-## 4. Mô hình hóa thuộc tính có phạm vi và thời gian hiệu lực
+## 4. Modeling Scoped and Time-Bounded Attributes
 
-Giả sử nhân viên `usr_42` làm việc trên hai tenant:
+Suppose employee `usr_42` works across two tenants:
 
 ```json
 {
@@ -128,26 +128,26 @@ Giả sử nhân viên `usr_42` làm việc trên hai tenant:
 }
 ```
 
-`approvalLimitMinor` thể hiện hạn mức dưới dạng **đơn vị tiền tệ nhỏ nhất** (chẳng hạn xu nếu loại tiền hỗ trợ), tránh dùng số thực cho tiền. Giá trị trong ví dụ do **server quản lý**. Phải xác định cùng đơn vị tiền tệ và quy tắc xử lý ngoại tệ trước khi áp dụng hạn mức vào hệ thống thật.
+`approvalLimitMinor` expresses the limit in the **smallest currency unit** (such as cents when supported), avoiding floating-point numbers for money. Values in the example are **server-managed**. Currency units and foreign-exchange rules must be normalized before applying limits in a real system.
 
-Nhận xét:
+Observations:
 
-1. Principal được phép duyệt hóa đơn ở `org_a` **chỉ khi** các điều kiện khác của policy đều thỏa mãn.
-2. Principal không được dùng role `invoice_approver` của `org_a` để duyệt tài nguyên `org_b`.
-3. Nếu membership bị vô hiệu hóa, quyền phải được thu hồi theo chính sách hiệu lực và chiến lược cập nhật đã chọn.
-4. Một principal có thể có nhiều role trong cùng tenant; lúc đó hệ thống cần quy tắc gộp quyền/deny rõ ràng, không tùy tiện lấy phần tử đầu tiên.
+1. The principal may approve invoices in `org_a` **only when** all other policy conditions are satisfied.
+2. The principal must not use `org_a`'s `invoice_approver` role to approve `org_b` resources.
+3. If membership is deactivated, permissions must be revoked according to the chosen validity policy and refresh strategy.
+4. A principal may hold multiple roles in the same tenant; in that case, the system needs clear permission/deny combining rules rather than arbitrarily picking the first item.
 
-Một hệ thống lớn có thể lưu assignment dưới dạng quan hệ `(principalId, tenantId, roleId, validFrom, validUntil)` thay vì nhúng mảng membership trong principal. **Hình thức lưu trữ không thay đổi yêu cầu bảo mật:** mọi quyết định phải kiểm tra đúng phạm vi và hiệu lực hiện tại.
+A large system might store assignments as relations `(principalId, tenantId, roleId, validFrom, validUntil)` rather than embedding a memberships array in the principal. **The storage format does not alter security requirements:** every decision must check exact scope and current validity.
 
-### Phân biệt thuộc tính bền vững và ngữ cảnh thay đổi
+### Distinguishing Durable Attributes from Changing Context
 
-`principal.id` và `principal.kind` thường tương đối ổn định; `role`, `group`, `tenantMembership` có thể thay đổi giữa hai request. Thời điểm hiện tại, IP kết nối và trạng thái hóa đơn lại là **context/resource attributes**. Tách bạch các loại dữ liệu giúp tránh cache quyết định quyền quá lâu hoặc suy diễn rằng principal luôn có đặc điểm của một request cũ.
+`principal.id` and `principal.kind` are relatively stable; `role`, `group`, and `tenantMembership` can change between two requests. Current timestamp, client IP, and invoice status are **context/resource attributes**. Separating these data categories prevents caching authorization decisions for too long or assuming a principal retains traits from an earlier request.
 
-## 5. Principal attributes trong RBAC, ABAC và quyền theo đối tượng
+## 5. Principal Attributes in RBAC, ABAC, and Object-Level Permissions
 
-**RBAC** dùng principal attributes như role và role assignment để chọn quyền. Tuy nhiên phải kiểm tra role **trong phạm vi** được cấp, sau đó đối chiếu với action của request.
+**RBAC** uses principal attributes such as roles and role assignments to select permissions. Still, the role must be checked **within the scope** granted, then matched against the request's action.
 
-**ABAC** dùng nhiều thuộc tính cùng lúc. Ví dụ một chính sách chỉ cho phép đọc báo cáo nếu principal có membership ở tenant của báo cáo, phòng ban của họ khớp phòng ban tài liệu và mức phân loại phù hợp:
+**ABAC** evaluates multiple attributes together. For example, a policy allows reading a report only if the principal holds membership in the report's tenant, their department matches the document's department, and their clearance is sufficient:
 
 ```text
 allow if
@@ -158,35 +158,35 @@ allow if
     AND action == "report:read"
 ```
 
-Đây là **giả mã chính sách**, không phải cú pháp thực thi của một engine cụ thể. Thuộc tính `department` và `clearance` phải có nguồn cấp đáng tin; nếu thiếu dữ liệu quyết định, cơ chế phải xử lý an toàn thay vì đoán giá trị thuận lợi cho việc cho phép.
+This is **policy pseudocode**, not executable syntax for a specific engine. The `department` and `clearance` attributes must come from trusted sources; if decision data is missing, the mechanism must handle it safely rather than assuming favorable defaults.
 
-**Quyền theo từng đối tượng** còn kiểm tra quan hệ giữa principal và resource, ví dụ `resource.ownerId === principal.id` hoặc quan hệ chia sẻ được lưu ở server. Hai principal có cùng role có thể nhận kết quả khác nhau trên hai tài liệu khác nhau.
+**Object-level permissions** also check relationships between principal and resource, such as `resource.ownerId === principal.id` or server-stored sharing relationships. Two principals with the same role may receive different decisions on two different documents.
 
 ```mermaid
 flowchart TD
-    A[Client gọi API] --> B[Server xác thực token hoặc phiên]
-    B -->|Không hợp lệ| U[401: Chưa xác thực hợp lệ]
-    B --> C[Principal với identity đã xác minh]
-    C --> D[Bổ sung membership, role, trạng thái từ nguồn đáng tin]
-    D --> E[Tải resource và thuộc tính thực tế]
-    E --> F[PDP đánh giá principal + action + resource + context]
-    F -->|Permit| G[PEP cho thực hiện thao tác]
-    F -->|Deny / lỗi / không áp dụng| H[PEP từ chối theo chính sách mặc định an toàn]
-    G --> I[Kiểm toán quyết định]
+    A[Client calls API] --> B[Server verifies token or session]
+    B -->|Invalid| U[401: Not validly authenticated]
+    B --> C[Principal with verified identity]
+    C --> D[Enrich membership, role, status from trusted source]
+    D --> E[Load resource and actual attributes]
+    E --> F[PDP evaluates principal + action + resource + context]
+    F -->|Permit| G[PEP allows operation to execute]
+    F -->|Deny / error / not applicable| H[PEP denies per safe default policy]
+    G --> I[Audit decision]
     H --> I
 ```
 
-Sơ đồ nhấn mạnh sự khác biệt giữa **dựng principal sau xác thực** và **đánh giá quyền với tài nguyên tại server**. Ẩn nút trong giao diện không thay thế kiểm tra tại API hoặc service. Khi cần che giấu sự tồn tại của resource, API có thể trả `404` thay vì `403` theo chiến lược nhất quán và được đánh giá trước về khả năng rò rỉ thông tin.
+The diagram emphasizes the difference between **building a principal after authentication** and **evaluating resource permissions on the server**. Hiding UI buttons does not replace API or service checks. When needing to conceal resource existence, an API can return `404` instead of `403` using a consistent strategy evaluated beforehand for information leakage.
 
-## 6. Ví dụ TypeScript: dùng principal attributes để duyệt hóa đơn
+## 6. TypeScript Example: Using Principal Attributes to Approve Invoices
 
-Xét một chức năng `invoice:approve` với chính sách nghiệp vụ minh họa:
+Consider an `invoice:approve` operation with an illustrative business policy:
 
-- Principal phải là user có tài khoản đang hoạt động và membership hiệu lực tại tenant **của hóa đơn**.
-- Vai trò ở tenant đó phải là `invoice_approver`.
-- Hóa đơn phải đang ở trạng thái `submitted` và chưa được chính người gửi duyệt (tách nhiệm vụ).
-- Số tiền không vượt quá hạn mức duyệt do server quản lý cho membership đó.
-- Principal phải có bằng chứng **MFA gần đây** do cơ chế xác thực đáng tin cung cấp, trong vòng 10 phút theo đồng hồ server; quy định này là lựa chọn của ví dụ, không phải chuẩn mặc định cho mọi API.
+- The principal must be an active user holding an active membership in the **invoice's tenant**.
+- The role in that tenant must be `invoice_approver`.
+- The invoice must be in `submitted` state and not submitted by the approver (separation of duties).
+- The amount must not exceed the server-managed approval limit for that membership.
+- The principal must hold proof of **recent MFA** supplied by a trusted authentication mechanism, within 10 minutes on the server clock; this rule is a choice of the example, not a universal default for every API.
 
 ```ts
 type Role = "viewer" | "invoice_approver";
@@ -200,11 +200,11 @@ type TenantMembership = {
 
 type UserPrincipal = {
   kind: "user";
-  id: string; // định danh nội bộ, đã ánh xạ từ identity được xác thực
+  id: string; // internal identifier, mapped from verified identity
   accountStatus: "active" | "disabled";
-  memberships: readonly TenantMembership[]; // lấy từ nguồn server quản lý
+  memberships: readonly TenantMembership[]; // from server-managed source
   authentication: {
-    // Chỉ được cấp từ bằng chứng MFA đã xác minh; null nghĩa là chưa đáp ứng.
+    // Populated only from verified MFA proof; null means unsatisfied.
     mfaVerifiedAtMs: number | null;
   };
 };
@@ -273,9 +273,9 @@ function canApproveInvoice(
 }
 ```
 
-**Giả định và giới hạn:** mỗi user có tối đa một membership hiệu lực trên một tenant. Số tiền và hạn mức đã được chuẩn hóa cùng đơn vị tiền tệ, dữ liệu đã được kiểm tra hợp lệ khi nhập/lưu, và thời gian hiện tại do server cung cấp. Code trình bày **hàm policy thuần**; phần xác thực phiên, nạp thuộc tính, kiểm tra tính nhất quán và cập nhật DB thuộc trách nhiệm lớp thực thi.
+**Assumptions and limitations:** each user has at most one active membership per tenant. Amounts and limits are normalized to the same currency unit, inputs have been validated on ingestion/storage, and the current time is provided by the server. The code presents a **pure policy function**; session verification, attribute loading, consistency checks, and DB updates are responsibilities of the enforcement layer.
 
-Ví dụ gọi tại server (giả mã điểm tích hợp):
+Server invocation example (integration-point pseudocode):
 
 ```ts
 const principal = await authenticatedUserPrincipal(request);
@@ -290,100 +290,100 @@ if (!decision.allow) {
   return reply.status(403).send({ error: "ACCESS_DENIED" });
 }
 
-// Cần kiểm tra điều kiện và cập nhật nhất quán trong giao dịch/DB để tránh
-// trạng thái hóa đơn hoặc membership thay đổi giữa kiểm tra và ghi.
+// Must check conditions and update atomically in a transaction/DB to avoid
+// invoice state or membership changing between check and write.
 await approveInvoiceWithGuards(invoice.id, principal.id);
 ```
 
-Các hàm `authenticatedUserPrincipal`, `loadInvoiceFromDatabase`, `auditAuthorizationDecision` và `approveInvoiceWithGuards` là **các điểm tích hợp minh họa**, không phải các hàm sẵn có trong ngôn ngữ. Việc xác thực token và nạp membership phải diễn ra ở phía server, đồng thời kiểm tra thay đổi đồng thời cần được triển khai theo tính nhất quán nghiệp vụ. Audit nên ghi `reason` nội bộ, tránh trả chi tiết nhạy cảm về role hoặc resource cho client.
+`authenticatedUserPrincipal`, `loadInvoiceFromDatabase`, `auditAuthorizationDecision`, and `approveInvoiceWithGuards` are **illustrative integration points**, not built-in language functions. Token verification and membership loading must happen server-side, and concurrency checks must follow business consistency guarantees. Audits should log the internal `reason` while avoiding returning sensitive role or resource details to the client.
 
-### Vì sao cùng một principal vẫn có thể bị từ chối?
+### Why Can the Same Principal Still Be Denied?
 
-| Tình huống | Kết quả | Thuộc tính/quy tắc quyết định |
+| Scenario | Outcome | Deciding Attribute / Rule |
 | --- | --- | --- |
-| `invoice_approver` tại `org_a`, duyệt hóa đơn `org_a`, MFA còn hiệu lực, trong hạn mức | **Permit** | Role đúng scope và đầy đủ điều kiện |
-| Cùng user duyệt hóa đơn `org_b` nơi chỉ là `viewer` | **Deny** | Role được gán theo tenant |
-| Admin từ `org_a` thao tác hóa đơn `org_b` khi không có membership tại B | **Deny** | Không được dùng role bên tenant khác |
-| User đủ role nhưng duyệt hóa đơn do chính mình gửi | **Deny** | Quy tắc tách nhiệm vụ theo resource |
-| User đủ role, MFA hết hạn so với policy | **Deny** | Thuộc tính xác thực/ngữ cảnh không còn đáp ứng |
-| User đủ role nhưng membership vừa bị vô hiệu hóa | **Deny** | Quan hệ quyền đã hết hiệu lực |
+| `invoice_approver` in `org_a`, approving `org_a` invoice, fresh MFA, within limit | **Permit** | Role matches scope and all conditions met |
+| Same user approves `org_b` invoice where only `viewer` | **Deny** | Roles are assigned per tenant |
+| Admin from `org_a` operates on `org_b` invoice without membership in B | **Deny** | Cannot apply another tenant's role |
+| User has right role but approves invoice they submitted | **Deny** | Resource-level separation-of-duties rule |
+| User has right role, MFA expired per policy | **Deny** | Authentication/context attribute no longer satisfied |
+| User has right role, but membership was just deactivated | **Deny** | Permission relationship is no longer valid |
 
-## 7. Service principal và trường hợp ủy quyền
+## 7. Service Principals and Delegation Cases
 
-Không phải principal nào cũng là người dùng có phiên đăng nhập giao diện. Với **service principal/workload identity**, thuộc tính đáng quan tâm có thể gồm:
+Not every principal is a user with a UI login session. For a **service principal / workload identity**, relevant attributes may include:
 
-- Định danh service ổn định, issuer của workload identity hoặc danh tính chứng thư đã xác minh.
-- `audience`, quyền/scope được cấp và danh sách tenant/project được phép thao tác.
-- Trạng thái khóa, thời hạn chứng thực và cách thu hồi quyền.
-- Mục đích chạy tác vụ và các giới hạn vận hành đã xác thực.
+- Stable service identifier, workload identity issuer, or verified certificate identity.
+- `audience`, granted permissions/scopes, and list of permitted tenants/projects.
+- Lock status, credential validity period, and revocation mechanism.
+- Task purpose and verified operational constraints.
 
-Ví dụ một dịch vụ `svc_export` có scope `report:export` ở tenant A không được xuất báo cáo của tenant B; cũng không được tự suy ra quyền xóa báo cáo. Scope cần được hiểu đúng **audience, resource và tenant**; một chuỗi scope do client tự gửi không thể cấp thêm quyền cho workload.
+For instance, a service `svc_export` with scope `report:export` in tenant A must not export reports of tenant B, nor assume permission to delete reports. Scopes must be interpreted against **audience, resource, and tenant**; a self-sent scope string from a client can never grant additional privileges to a workload.
 
-Trong trường hợp **ủy quyền/hành động thay**, cần phân biệt:
+In **delegation / acting-on-behalf** scenarios, distinguish:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `actor` | Dịch vụ `svc_assistant` | Ai thực sự thực thi request |
-| `onBehalfOf` hoặc delegated subject | `usr_42` | Dịch vụ đang được phép hành động thay ai |
-| `delegationScope` | `document:read` tại `org_a` | Giới hạn các hành động được ủy quyền |
-| `delegationExpiresAt` | Thời điểm hiệu lực kết thúc | Chặn sử dụng ủy quyền đã hết hạn |
+| `actor` | Service `svc_assistant` | Who is actually executing the request |
+| `onBehalfOf` or delegated subject | `usr_42` | Whom the service is authorized to act on behalf of |
+| `delegationScope` | `document:read` in `org_a` | Bounds the delegated actions |
+| `delegationExpiresAt` | Validity end timestamp | Prevents using expired delegations |
 
-Khi đánh giá quyền, server cần kiểm tra **cả quyền của actor lẫn tính hợp lệ của ủy quyền**, theo mô hình chính sách cụ thể. Không thay ID của actor bằng ID người dùng rồi bỏ qua nguồn gốc thao tác. Kiểm toán cần có đủ actor, principal/subject liên quan, scope, tenant, action và quyết định, nhưng tránh ghi nguyên token hoặc dữ liệu nhạy cảm không cần thiết.
+When evaluating permissions, the server must verify **both the actor's permissions and the validity of the delegation**, per the specific policy model. Never overwrite the actor's ID with the user's ID and discard provenance. Audits must record the actor, related principals/subjects, scope, tenant, action, and decision, while avoiding logging raw tokens or unnecessary sensitive data.
 
-## 8. Lỗi thiết kế thường gặp và cách phòng tránh
+## 8. Common Design Mistakes and Mitigations
 
-| Lỗi | Rủi ro | Cách xử lý |
+| Mistake | Risk | Mitigation |
 | --- | --- | --- |
-| Tin `role`, `userId`, `isAdmin` do client gửi | Giả mạo principal, leo thang quyền | Dựng principal từ phiên/token đã xác minh và kho quyền server |
-| Xem role là toàn cục | Quyền ở tenant A bị dùng trên tenant B | Mô hình role assignment có scope và kiểm tra tenant của resource |
-| Dùng email làm định danh quyền bất biến | Quyền bị gán nhầm khi email thay đổi/tái sử dụng | Dùng ID nội bộ ổn định, ánh xạ theo issuer/subject |
-| Đồng nhất mọi JWT có chữ ký hợp lệ với quyền truy cập | Token sai audience hoặc hết hạn vẫn bị dùng | Kiểm tra đầy đủ ràng buộc token và chính sách API |
-| Tin role cũ trong token dài hạn | Quyền đã thu hồi nhưng vẫn dùng được | Cơ chế quyền hiệu lực, làm mới phiên hoặc thu hồi phù hợp |
-| Chỉ kiểm tra role, bỏ owner/resource/tenant | IDOR/BOLA hoặc sửa tài nguyên người khác | Đánh giá action trên đối tượng cụ thể và context liên quan |
-| Tin claim MFA mà không kiểm tra ngữ nghĩa hoặc độ mới | Vượt qua yêu cầu xác thực lại | Dùng tín hiệu đã xác minh, chính sách step-up rõ ràng |
-| Cho service kế thừa toàn quyền của người dùng | Service có đặc quyền ngoài mục đích | Quyền tối thiểu, giới hạn scope và đánh giá delegation |
-| Ghi tất cả principal attributes vào log | Rò rỉ danh tính, token, dữ liệu cá nhân | Log định danh tối thiểu, mã lý do, phiên bản chính sách nếu cần |
+| Trusting client-sent `role`, `userId`, `isAdmin` | Principal spoofing, privilege escalation | Construct principal from verified session/token and server permission store |
+| Treating roles as global | Permissions from tenant A used in tenant B | Scoped role assignment model and resource tenant checks |
+| Using email as an immutable permission key | Permissions misassigned on email change/reuse | Use stable internal IDs mapped by issuer/subject |
+| Equating any validly signed JWT with access | Wrong-audience or expired tokens accepted | Verify full token constraints and API policies |
+| Trusting stale roles in long-lived tokens | Revoked permissions continue working | Effective permission checks, session refresh, or appropriate revocation |
+| Checking only role, omitting owner/resource/tenant | IDOR/BOLA or editing others' resources | Evaluate action on specific object and relevant context |
+| Trusting MFA claims without checking semantics or freshness | Bypassing re-authentication requirements | Use verified signals and explicit step-up policies |
+| Letting a service inherit full user permissions | Service holds excess privileges beyond purpose | Least privilege, scope limits, and delegation evaluation |
+| Logging all principal attributes | Leakage of identities, tokens, personal data | Log minimal identifiers, reason codes, and policy versions as needed |
 
-Đối với các chính sách phức tạp, nên tập trung kiểm tra tại **Policy Decision Point (PDP)** hoặc một lớp policy nhất quán và thực thi ở **Policy Enforcement Point (PEP)** tại server. **Policy Administration Point (PAP)** quản lý thay đổi chính sách; **Policy Information Point (PIP)** có thể cung cấp các thuộc tính đáng tin. Cần kiểm soát ai được chỉnh role/policy, có audit cho việc cấp và thu hồi quyền, và không biến thay đổi thuộc tính thành đường vòng để mở rộng đặc quyền.
+For complex policies, centralize evaluation at a **Policy Decision Point (PDP)** or consistent policy layer and enforce at the **Policy Enforcement Point (PEP)** on the server. A **Policy Administration Point (PAP)** manages policy changes; a **Policy Information Point (PIP)** supplies trusted attributes. Control who can edit roles/policies, audit permission grants and revocations, and prevent attribute edits from becoming a backdoor to broaden privileges.
 
-## 9. Kiểm thử principal attributes trong phân quyền
+## 9. Testing Principal Attributes in Authorization
 
-Kiểm thử phải bao gồm cả trường hợp **được cấp quyền** và nhiều trường hợp **bị từ chối**. Với ví dụ duyệt hóa đơn, bảng kiểm thử tối thiểu là:
+Testing must cover both **granted** cases and numerous **denied** cases. For the invoice approval example, a minimum test table is:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Không có bằng chứng xác thực hợp lệ | `401` hoặc phản hồi chưa xác thực tương đương trước khi kiểm tra policy |
-| Token có `aud` sai hoặc hết hạn | Không dựng principal hợp lệ, không cấp quyền |
-| Client sửa `userId`, `role`, `tenantId` trong payload | Quyết định không thay đổi theo giá trị giả mạo |
-| Principal `disabled` dù token chưa hết hạn | Từ chối theo trạng thái tài khoản hiệu lực |
-| Role `invoice_approver` đúng tenant, hóa đơn hợp lệ, MFA mới | Cho phép nếu mọi điều kiện đáp ứng |
-| Role giống nhau nhưng khác tenant của hóa đơn | Từ chối, không lộ metadata của tenant khác |
-| Membership hết hạn/đã thu hồi | Từ chối theo nguồn quyền hiệu lực |
-| User không có role phê duyệt | Từ chối |
-| User tự duyệt hóa đơn do mình gửi | Từ chối |
-| Số tiền vượt hạn mức hoặc hóa đơn không ở trạng thái `submitted` | Từ chối |
-| MFA không có, cũ hoặc thời điểm không hợp lệ | Từ chối và yêu cầu step-up qua cơ chế xác thực an toàn |
-| Một user có nhiều role trong một tenant | Áp dụng đúng quy tắc gộp role đã định nghĩa; không phụ thuộc thứ tự phần tử |
-| Actor/service tự khai `onBehalfOf` không có ủy quyền | Từ chối, ghi dấu vết cố gắng sử dụng sai delegation |
+| No valid authentication proof | `401` or equivalent unauthenticated response before policy evaluation |
+| Token with wrong `aud` or expired | No valid principal constructed; no access granted |
+| Client tampers with `userId`, `role`, `tenantId` in payload | Decision does not change based on spoofed values |
+| Principal `disabled` even though token is unexpired | Denied based on effective account status |
+| `invoice_approver` role in right tenant, valid invoice, fresh MFA | Permitted if all conditions are satisfied |
+| Same role but different tenant from the invoice | Denied; no metadata of other tenant leaked |
+| Expired/revoked membership | Denied per effective permission source |
+| User lacks approval role | Denied |
+| User approves invoice they submitted | Denied |
+| Amount exceeds limit or invoice not in `submitted` state | Denied |
+| MFA missing, stale, or invalid timestamp | Denied with step-up required via secure auth mechanism |
+| User holds multiple roles in one tenant | Apply defined role-combining rules; independent of array order |
+| Actor/service self-declares `onBehalfOf` without delegation | Denied; log attempted delegation misuse |
 
-Thử nghiệm quan trọng để phát hiện **Broken Object Level Authorization (BOLA/IDOR)** là giữ nguyên principal nhưng thay ID tài nguyên sang một đối tượng khác, kể cả từ tenant khác. Nếu API chỉ kiểm tra “đã đăng nhập” hoặc “có role phù hợp ở đâu đó”, kiểm thử này thường phát hiện lỗ hổng.
+A critical test to detect **Broken Object Level Authorization (BOLA/IDOR)** is keeping the same principal while changing the resource ID to another object, including one from another tenant. If an API checks only “logged in” or “holds an appropriate role somewhere,” this test commonly uncovers the vulnerability.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Tình huống 1.** Access token chứa `role: "admin"` do một IdP hợp lệ phát hành, nhưng role này được cấp cho ứng dụng khác. Có được cho phép thao tác quản trị ở API hiện tại không?
+**Scenario 1.** An access token contains `role: "admin"` issued by a valid IdP, but that role was issued for a different application. Should administrative actions be permitted at the current API?
 
-**Trả lời:** Không. Phải kiểm tra audience, phạm vi và ngữ nghĩa quyền của API/tenant hiện tại; nhãn role đơn lẻ không đủ.
+**Answer:** No. You must verify audience, scope, and permission semantics for the current API/tenant; a bare role label is not enough.
 
-**Tình huống 2.** `usr_42` có role `editor` trong tenant A. Người này thay `tenantId` trong request thành tenant B và gọi API xóa tài liệu ở B. Việc thay trường có cấp thêm quyền không?
+**Scenario 2.** `usr_42` holds role `editor` in tenant A. They change `tenantId` in the request to tenant B and call the API to delete a document in B. Does changing that field grant additional permissions?
 
-**Trả lời:** Không. `tenantId` từ client chỉ là đầu vào chọn phạm vi; server phải đối chiếu tenant của resource và assignment thực tế.
+**Answer:** No. Client-supplied `tenantId` is only a scope selection input; the server must cross-check the resource's tenant and actual assignments.
 
-**Tình huống 3.** Nhân viên vừa bị thu hồi quyền phê duyệt nhưng token chứa role cũ vẫn còn hiệu lực. Phải giải quyết ở đâu?
+**Scenario 3.** An employee's approval permission was just revoked, yet a token carrying the old role is still valid. Where must this be addressed?
 
-**Trả lời:** Trong thiết kế nguồn quyền và chiến lược làm mới/thu hồi thuộc tính. Với thao tác nhạy cảm, PDP cần thông tin quyền đủ mới để tránh dùng role đã thu hồi.
+**Answer:** In the permission source design and attribute refresh/revocation strategy. For sensitive operations, the PDP needs sufficiently fresh permission data to avoid honoring revoked roles.
 
-## 10. Các nguyên tắc cần nhớ
+## 10. Key Principles to Remember
 
-**Principal attributes mô tả danh tính đã được xác minh và các thuộc tính liên quan, nhưng không phải giấy phép truy cập độc lập.** Một quyết định phân quyền đúng phải kiểm tra nguồn gốc và độ tươi của thuộc tính, scope tenant/dự án, quyền trên từng tài nguyên, hành động cần thực hiện và ngữ cảnh hiện tại.
+**Principal attributes describe a verified identity and its relevant properties, but they are not an independent access pass.** A sound authorization decision must verify attribute provenance and freshness, tenant/project scope, per-resource permissions, the requested action, and current context.
 
-Hãy dựng principal bằng dữ liệu đáng tin tại server, phân biệt identity với role và membership, quản lý quyền theo phạm vi, kiểm tra tài nguyên thực tế và mặc định từ chối khi thiếu thông tin quyết định. Với service hoặc hành động thay, phải giữ ranh giới actor–subject rõ ràng. Audit và kiểm thử nhiều kịch bản từ chối là phần thiết yếu để phát hiện sai sót về gán quyền, lỗ hổng truy cập chéo tenant và quyền cấp đối tượng.
+Construct principals from server-trusted data, distinguish identity from roles and memberships, manage permissions within scope, inspect actual resources, and deny by default when decision data is missing. For services or delegated actions, maintain a clear actor–subject boundary. Auditing and testing multiple denial scenarios are essential to uncover misassigned permissions, cross-tenant flaws, and object-level authorization bugs.

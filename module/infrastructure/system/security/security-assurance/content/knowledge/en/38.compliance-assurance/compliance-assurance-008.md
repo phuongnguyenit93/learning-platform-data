@@ -1,321 +1,321 @@
-# Exception compliance: Quản lý ngoại lệ tuân thủ có kiểm soát và bằng chứng
+# Exception compliance: Managing compliance exceptions with control and evidence
 
-Một tổ chức áp dụng chính sách rằng mọi tài khoản quản trị production phải dùng xác thực đa yếu tố (MFA). Tuy nhiên, một hệ thống legacy không hỗ trợ MFA trực tiếp; nhóm vận hành đề nghị cho phép truy cập bằng mật khẩu trong ba tháng để kịp hoàn thành nâng cấp. Nếu đơn giản đánh dấu yêu cầu “đã được miễn”, doanh nghiệp có thể đánh mất khả năng kiểm soát rủi ro, trách nhiệm phê duyệt và lịch sử không tuân thủ. Nếu từ chối mọi ngoại lệ bất kể hoàn cảnh, tổ chức có thể buộc đội kỹ thuật tự tạo cách lách chính sách không được giám sát.
+An organization enforces a policy requiring all production administrative accounts to use multi-factor authentication (MFA). However, a legacy system does not support MFA natively; the operations team requests allowing password-only access for three months to finish upgrading. Simply marking the requirement "waived" risks losing risk visibility, approval accountability, and noncompliance history. Refusing all exceptions regardless of context can push engineering teams into creating unmonitored workarounds.
 
-**Exception compliance** là năng lực nhận diện, đánh giá, phê duyệt (khi được phép), giới hạn, giám sát và kết thúc những trường hợp **không đáp ứng một yêu cầu kiểm soát hoặc tiêu chí tuân thủ ở phạm vi cụ thể**, đồng thời duy trì bằng chứng về trạng thái thực tế và nghĩa vụ còn phải thực hiện. Ngoại lệ là một **quyết định quản trị có điều kiện**, không phải thao tác đổi kết quả kiểm tra từ FAIL thành PASS.
+**Exception compliance** is the capability to identify, evaluate, approve (when permitted), bound, monitor, and close cases **failing to meet a control requirement or compliance criterion within a specific scope**, while preserving evidence of actual state and remaining obligations. An exception is a **conditional governance decision**, not an operation turning a check result from `FAIL` to `PASS`.
 
-Trong chương **Compliance assurance** của module **SECURITY_SECURITY_ASSURANCE**, bài này tiếp cận ngoại lệ theo mô hình bảo đảm an ninh dựa trên bằng chứng: từ yêu cầu và rủi ro, tới security controls, kiểm tra hiện trạng, phân quyền quyết định, theo dõi hạn khắc phục và retest. Mục tiêu là giúp tổ chức đánh giá trung thực rằng **điều gì đã đạt, điều gì chưa đạt, ngoại lệ nào được cho phép, căn cứ là gì và rủi ro còn lại được kiểm soát đến đâu** trong quá trình phát triển và vận hành liên tục.
+In the **Compliance assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this lesson approaches exceptions through evidence-based security assurance: from requirements and risks to security controls, current-state verification, decision authority, remediation deadline tracking, and retesting. The goal is enabling honest organizational assessment of **what passed, what failed, which exceptions are permitted, on what grounds, and how well residual risk is controlled** during continuous development and operations.
 
-Sau bài học, người học có thể phân biệt các loại ngoại lệ; phân tích tính hợp lệ về chính sách, hợp đồng và pháp luật; thiết kế exception register và workflow; đánh giá compensating controls; tạo bằng chứng audit; theo dõi thời hạn, drift và khắc phục; xây dựng kết luận assurance có thể truy vết.
+After this lesson, learners can distinguish exception types; analyze policy, contractual, and legal validity; design exception registers and workflows; evaluate compensating controls; build audit evidence; track deadlines, drift, and remediation; and craft traceable assurance conclusions.
 
-## 1. Hiểu đúng “ngoại lệ tuân thủ”
+## 1. Understanding "compliance exception" accurately
 
-Không phải mọi trường hợp chưa đạt yêu cầu đều là ngoại lệ hợp lệ. Trước tiên phải phân biệt **sự kiện thực tế**, **yêu cầu áp dụng**, **cơ chế cho phép** và **quyết định xử lý rủi ro**.
+Not every unmet requirement is a valid exception. First distinguish **observed facts**, **applicable requirements**, **permission mechanisms**, and **risk treatment decisions**.
 
-| Khái niệm | Ý nghĩa thực tế | Có tự thay đổi kết quả control không? |
+| Concept | Practical Meaning | Does It Alter the Control Outcome? |
 |---|---|---|
-| **Noncompliance / nonconformity** | Một yêu cầu áp dụng không được đáp ứng tại đối tượng hoặc thời kỳ đánh giá. | Không; là tình trạng/nhận định dựa trên bằng chứng. |
-| **Deviation** | Hành vi hoặc cấu hình lệch khỏi quy trình, chuẩn hay baseline đã định. | Không; cần xem đó là lệch được cho phép hay sai phạm. |
-| **Policy exception / waiver** | Sự cho phép có phạm vi, điều kiện và thời hạn đối với một yêu cầu **nội bộ** trong thẩm quyền tổ chức. | Không mặc nhiên; có thể cho phép vận hành có điều kiện nhưng vẫn phải báo đúng mức đạt control. |
-| **Risk acceptance** | Chủ thể có thẩm quyền quyết định chấp nhận rủi ro còn lại trong giới hạn xác định. | Không; quyết định rủi ro không chứng minh control hoạt động. |
-| **Compensating control** | Biện pháp khác giảm một phần hoặc toàn bộ rủi ro do yêu cầu gốc chưa được đáp ứng. | Phải kiểm chứng hiệu lực và tính phù hợp; không mặc nhiên tương đương hoặc được bên áp yêu cầu công nhận. |
-| **Temporary mitigation** | Hành động giảm phơi nhiễm trước khi sửa triệt để. | Không; phải ghi hạn chế và kiểm tra thực tế. |
-| **Corrective action** | Biện pháp xử lý nguyên nhân không phù hợp, tránh tái diễn. | Chỉ chứng minh khắc phục khi có retest đúng phạm vi. |
-| **Formal exemption under a rule** | Trường hợp được văn bản quy phạm, chuẩn, chương trình hoặc hợp đồng cho phép loại trừ theo điều kiện cụ thể. | Tùy văn bản; cần chứng cứ rằng điều kiện áp dụng thực sự được đáp ứng. |
+| **Noncompliance / nonconformity** | An applicable requirement is unmet on the assessed target or period. | No; it is an evidence-based state/finding. |
+| **Deviation** | Behavior or configuration departing from defined processes, standards, or baselines. | No; must determine whether permitted variance or violation. |
+| **Policy exception / waiver** | Scoped, conditional, time-bound permission for an **internal** requirement within organizational authority. | Not automatically; may permit conditional operation while still reporting true control attainment. |
+| **Risk acceptance** | Authorized subject decides to accept residual risk within defined limits. | No; a risk decision does not prove a control operates. |
+| **Compensating control** | Alternate measure reducing part or all of the risk from an unmet original requirement. | Must verify effectiveness and suitability; not inherently equivalent or accepted by external issuers. |
+| **Temporary mitigation** | Action lowering exposure prior to permanent fix. | No; limitations and live checks must be recorded. |
+| **Corrective action** | Measure addressing root cause of nonconformity to prevent recurrence. | Proves remediation only upon scoped retest. |
+| **Formal exemption under a rule** | Exclusion permitted by a statutory instrument, standard, program, or contract under specific conditions. | Depends on text; requires evidence that applicability conditions are genuinely met. |
 
-**Ba câu hỏi then chốt:** (1) yêu cầu nào bị lệch, (2) ai có thẩm quyền cho phép điều gì, và (3) dữ liệu nào chứng minh kiểm soát/rủi ro đang ở trạng thái thực tế nào?
+**Three core questions:** (1) which requirement is deviated from, (2) who holds authority to permit what, and (3) what data proves the real state of controls and risks?
 
-Ví dụ: đội ứng dụng có thể phê duyệt ngoại lệ với quy định nội bộ “mọi gói thư viện phải được cập nhật trong 30 ngày” nếu chính sách phân quyền như vậy. Nhưng không thể chỉ bằng chữ ký nội bộ để “miễn” một nghĩa vụ pháp lý bắt buộc, một điều khoản hợp đồng không cho phép ngoại lệ hoặc yêu cầu của cơ quan giám sát. Khi vấn đề liên quan pháp luật, hợp đồng hay quy định ngành, phải tham vấn người phụ trách pháp lý/compliance và xem chính xác điều kiện áp dụng.
+Example: an application team may approve an exception to an internal rule "all library packages must update within 30 days" if policy delegates that authority. However, internal signatures cannot "waive" a mandatory legal obligation, a non-waivable contract clause, or a regulator requirement. When issues touch laws, contracts, or sector rules, consult legal/compliance and examine exact applicability conditions.
 
-### 1.1. Tính hợp lệ khác hiệu lực bảo mật
+### 1.1. Validity differs from security effectiveness
 
-Giả sử một ngoại lệ đã được người có thẩm quyền phê duyệt đúng quy trình nhưng biện pháp bù trừ vẫn chưa được triển khai. Khi đó:
+Suppose an exception is properly approved per procedure, yet the compensating measure has not been deployed. Then:
 
-- **Quy trình phê duyệt:** có thể đạt yêu cầu về thủ tục.
-- **Kiểm soát gốc:** vẫn chưa đạt tại đối tượng được ngoại lệ.
-- **Biện pháp bù trừ:** chưa đạt cho tới khi có bằng chứng hoạt động.
-- **Mức rủi ro còn lại:** có thể cao hơn mức đã phê duyệt, buộc đánh giá hoặc thu hồi quyết định.
-- **Kết luận tổng thể:** không được dùng câu “đã phê duyệt” để suy ra “an toàn/tuân thủ đầy đủ”.
+- **Approval workflow:** may satisfy procedural requirements.
+- **Original control:** remains unmet on the exempted target.
+- **Compensating measure:** unmet until operational evidence exists.
+- **Residual risk:** may exceed approved appetite, forcing re-evaluation or revocation.
+- **Overall conclusion:** "approved" must never be used to imply "fully secure/compliant."
 
-Phân tách các trục này giúp auditor nhìn thấy thực trạng thay vì một nhãn “Compliant with exceptions” thiếu giải thích.
+Separating these axes lets auditors see reality instead of an unexplained `"Compliant with exceptions"` label.
 
-## 2. Xác định yêu cầu gốc và quyền cho phép ngoại lệ
+## 2. Identifying root requirements and exception authority
 
-Trước khi xét đề nghị ngoại lệ, phải lập **requirement applicability mapping**: yêu cầu đến từ đâu, áp dụng cho ai, khi nào, trên dữ liệu và hệ thống nào, có lựa chọn thay thế hay điều kiện loại trừ chính thức không.
+Before reviewing an exception request, create a **requirement applicability mapping**: where the requirement comes from, who it binds, when, on which data and systems, and whether official alternatives or exclusions exist.
 
-| Nguồn yêu cầu | Ví dụ | Vấn đề cần làm rõ |
+| Requirement Source | Example | Issues to Clarify |
 |---|---|---|
-| **Pháp luật/quy định** | Nghĩa vụ bảo vệ dữ liệu, lưu hồ sơ, an toàn theo ngành. | Phạm vi tài phán, đối tượng áp dụng, điều kiện, cơ chế miễn trừ hợp pháp nếu có và cơ quan có thẩm quyền. |
-| **Hợp đồng/DPA/SLA** | Cam kết thông báo sự cố, giới hạn subprocessor, thời gian xử lý dữ liệu hoặc yêu cầu mã hóa. | Bên nào có thể thay đổi/waive, thủ tục sửa hợp đồng, thời điểm hiệu lực và quyền của khách hàng. |
-| **Chuẩn hoặc chương trình chứng nhận** | Một bộ yêu cầu kiểm soát được tổ chức tuyên bố áp dụng hoặc chương trình đánh giá yêu cầu. | Chuẩn có cho phép biện pháp tương đương/ngoại lệ không; cách báo cáo phạm vi và nonconformity ra sao. |
-| **Chính sách nội bộ** | MFA cho quản trị, quản lý bản vá, code review, giữ log. | Ai sở hữu chính sách, cơ chế xin exception, mức rủi ro được quyền phê duyệt. |
-| **Baseline hoặc security standard kỹ thuật** | Cấu hình hệ điều hành, network segmentation, encryption settings. | Baseline được thừa kế từ chính sách nào, rủi ro và cách kiểm chứng bù trừ. |
-| **Cam kết với khách hàng/cơ quan kiểm toán** | Các tuyên bố assurance và remediation đã cam kết. | Có bị ràng buộc kỳ hạn/thủ tục thông báo hay cần sự chấp thuận bên ngoài không. |
+| **Laws/regulations** | Data protection, recordkeeping, sector-specific security. | Jurisdiction, applicable subjects, conditions, lawful exemption mechanisms if any, and competent authorities. |
+| **Contracts/DPA/SLA** | Incident notification, subprocessor limits, data processing timelines, encryption demands. | Which party can modify/waive, contract amendment steps, effective dates, and customer rights. |
+| **Standards or certification programs** | Control requirement set committed to or required by an assessment program. | Does the standard permit equivalent measures/exceptions; how are scope and nonconformities reported? |
+| **Internal policies** | Admin MFA, patch management, code review, log retention. | Policy owner, exception mechanism, risk tiers within approval authority. |
+| **Technical baselines or security standards** | OS hardening, network segmentation, encryption settings. | Which policy the baseline inherits from, risks, and compensating verification. |
+| **Commitments to customers/auditors** | Committed assurance statements and remediation plans. | Bound by deadlines/notification procedures or needing external consent? |
 
-### 2.1. Phân biệt yêu cầu “bắt buộc” và hướng dẫn
+### 2.1. Distinguishing "mandatory" requirements from guidance
 
-Một framework thường gồm nguyên tắc, yêu cầu, hướng dẫn và các cách triển khai tham khảo. Không nên gắn mọi khuyến nghị kỹ thuật thành nghĩa vụ pháp lý; cũng không được xem yêu cầu hợp đồng bắt buộc như tùy chọn. Người đánh giá cần lưu bản yêu cầu có **tên, phiên bản, điều khoản/định danh, ngày hiệu lực và phạm vi**.
+A framework often includes principles, requirements, guidance, and reference implementations. Do not turn every technical recommendation into a legal obligation; nor treat mandatory contractual requirements as optional. Assessors must store requirement records with **name, version, clause/identifier, effective date, and scope**.
 
-Ví dụ tổ chức áp dụng một chuẩn nội bộ yêu cầu dùng thuật toán mã hóa cụ thể. Có thể có phương án kỹ thuật tương đương được hội đồng kiến trúc phê duyệt. Nhưng nếu một điều khoản hợp đồng yêu cầu thuật toán cụ thể và không có quyền sửa đổi đơn phương, phê duyệt kiến trúc nội bộ **không đủ** thay đổi cam kết với khách hàng.
+For instance, an organization adopts an internal standard requiring a specific encryption algorithm. An architecture board might approve an equivalent technical option. Yet if a contractual clause specifies that exact algorithm without unilateral amendment rights, internal architectural approval **is insufficient** to alter the customer commitment.
 
-### 2.2. Hệ quả của “không có thẩm quyền”
+### 2.2. Consequences of "lacking authority"
 
-Nếu chưa xác định được cơ chế hợp lệ để cho phép lệch khỏi yêu cầu, có thể:
+If no valid mechanism exists to permit departing from a requirement, options are:
 
-1. Tạm dừng hoặc giới hạn hoạt động không đáp ứng.
-2. Sửa thiết kế để đáp ứng yêu cầu.
-3. Đàm phán sửa đổi/đồng ý của bên có quyền theo hợp đồng, nếu được phép.
-4. Xin quyết định/miễn trừ theo thủ tục luật định khi thật sự có cơ chế đó.
-5. Báo cáo không phù hợp, xử lý rủi ro và theo dõi remediation.
+1. Pause or restrict the non-compliant activity.
+2. Fix the design to meet the requirement.
+3. Negotiate contract amendments/consent with authorized parties, if permitted.
+4. Seek statutory exemption/relief under legal procedures where such mechanism genuinely exists.
+5. Report nonconformity, manage risk, and track remediation.
 
-**Risk acceptance chỉ quyết định doanh nghiệp có tiếp tục chịu rủi ro trong thẩm quyền của mình**, không biến nghĩa vụ pháp luật hoặc quyền của bên khác thành không còn hiệu lực.
+**Risk acceptance only decides whether the enterprise continues bearing risk within its own authority**—it never renders legal obligations or counterparty rights void.
 
-## 3. Các tình huống tạo ngoại lệ trong hệ thống thực tế
+## 3. Real-world scenarios generating exceptions
 
-Một ngoại lệ có thể xuất hiện trong cả development và operations:
+Exceptions arise across both development and operations:
 
-| Tình huống | Yêu cầu bị lệch | Hướng đánh giá |
+| Scenario | Requirement Deviated From | Assessment Direction |
 |---|---|---|
-| Server legacy không hỗ trợ MFA trực tiếp. | Chính sách tài khoản quản trị phải dùng MFA. | Xét bastion, JIT, phân đoạn mạng, logging và kế hoạch thay platform. |
-| Thiết bị OT không thể vá ngay vì dây chuyền sản xuất. | Patch SLA của tài sản rủi ro cao. | Xác định CVE/exposure, môi trường kiểm thử, virtual patching/segmentation, lịch bảo trì. |
-| Database cũ chưa hỗ trợ mã hóa như baseline. | Encryption at rest theo chính sách/hợp đồng. | Kiểm tra nghĩa vụ áp dụng, quyền truy cập, encryption ở lớp khác, đánh giá rủi ro và hạn chuyển đổi. |
-| SaaS không xuất đủ loại audit log. | Retention/monitoring control nội bộ. | Hạn quan sát, quyền nhà cung cấp, chứng cứ bù trừ, SLA thay đổi, cân nhắc vendor. |
-| Tính năng mới chưa hoàn tất penetration testing. | Release security gate. | Rủi ro chức năng, dữ liệu, exposure, test tối thiểu, điều kiện giới hạn rollout. |
-| Lỗ hổng thư viện chưa có bản vá upstream. | Vulnerability remediation deadline. | Chặn đường khai thác, theo dõi advisory, đánh giá code path, lịch kiểm tra lại. |
-| Nhà cung cấp chưa có chứng cứ theo phạm vi hợp đồng. | Third-party assurance evidence. | Ghi evidence gap, yêu cầu bổ sung, tránh coi thiếu bằng chứng là đã đạt. |
-| Nhà quản trị cần truy cập khẩn cấp ngoài change window. | Quy trình phê duyệt trước và quyền tạm thời. | Break-glass có logging, hai người xác nhận hậu kiểm, thu hồi, thời gian hiệu lực. |
+| Legacy server lacks native MFA. | Policy requiring MFA for admin accounts. | Evaluate bastion, JIT, network segmentation, logging, and platform replacement plan. |
+| OT device cannot patch immediately due to production line. | High-risk asset patch SLA. | Identify CVE/exposure, test environment, virtual patching/segmentation, maintenance window. |
+| Legacy database lacks baseline encryption support. | Encryption at rest per policy/contract. | Check applicable obligations, access permissions, encryption at another layer, risk rating, migration deadline. |
+| SaaS cannot export required audit log types. | Internal retention/monitoring control. | Observability limits, vendor capabilities, compensating evidence, change SLA, vendor re-evaluation. |
+| New feature has not finished penetration testing. | Release security gate. | Functional risk, data, exposure, minimum tests, rollout restriction conditions. |
+| Library vulnerability lacks upstream patch. | Vulnerability remediation deadline. | Block exploit paths, monitor advisories, check code paths, recheck schedule. |
+| Vendor lacks evidence matching contract scope. | Third-party assurance evidence. | Log evidence gap, request supplements; avoid treating missing evidence as met. |
+| Admin needs emergency access outside change window. | Pre-approval and temporary privilege process. | Break-glass with logging, two-person post-review, revocation, time limits. |
 
-Một vấn đề có thể được xử lý bằng nhiều **loại hồ sơ khác nhau**: ngoại lệ chính sách, incident, finding, remediation ticket, contractual deviation hoặc waiver chính thức. Chúng cần **liên kết ID**, không gộp thành một biểu mẫu mơ hồ.
+One issue may span multiple **record types**: policy exception, incident, finding, remediation ticket, contractual deviation, or formal waiver. Link them by **ID** rather than merging into one vague form.
 
-## 4. Định nghĩa phạm vi ngoại lệ chính xác
+## 4. Defining exact exception scope
 
-Một phê duyệt như “miễn áp dụng MFA cho hệ thống legacy” quá rộng để kiểm soát. Ngoại lệ nên mô tả được **tập đối tượng và hành động** chịu hiệu lực, đủ để máy hoặc người đánh giá kiểm tra.
+An approval like "exempt legacy system from MFA" is too broad to govern. Exceptions should specify **affected targets and actions** precisely enough for machines or reviewers to test.
 
-### 4.1. Trường cần có trong exception register
+### 4.1. Required fields in an exception register
 
-| Nhóm trường | Nội dung |
+| Field Group | Content |
 |---|---|
-| **Định danh** | Exception ID ổn định, trạng thái, version, liên kết finding/incident/change. |
-| **Yêu cầu** | Requirement/control ID, văn bản và phiên bản, tiêu chí chưa đạt, nguồn nghĩa vụ. |
-| **Đối tượng** | Asset/resource IDs, account, cluster, environment, owner, data class, region, dịch vụ. |
-| **Lệch cụ thể** | Điều gì đang không đáp ứng, thời điểm phát hiện, bằng chứng kỹ thuật, mức độ và nguyên nhân. |
-| **Rủi ro** | Threat scenario, tác động tới bảo mật/nghiệp vụ/pháp lý, xác suất, exposure, risk rating. |
-| **Biện pháp hiện có và bù trừ** | Control ID, triển khai, bằng chứng hoạt động, limitation và người chịu trách nhiệm. |
-| **Phê duyệt** | Business/data/control owner, security/risk/compliance/legal theo quyền; thời điểm, phạm vi và điều kiện. |
-| **Thời hạn** | Ngày bắt đầu, hạn hết hiệu lực, mốc kiểm tra giữa kỳ, remediation deadline. |
-| **Giám sát** | Telemetry, ngưỡng cảnh báo, sự kiện phải đánh giá lại, người nhận/escalation. |
-| **Kết thúc** | Bằng chứng khắc phục, retest, kết quả, người đóng và các nhiệm vụ còn tồn đọng. |
+| **Identification** | Stable Exception ID, status, version, links to finding/incident/change. |
+| **Requirement** | Requirement/control ID, document and version, unmet criterion, obligation source. |
+| **Target** | Asset/resource IDs, account, cluster, environment, owner, data class, region, service. |
+| **Specific deviation** | What is unmet, discovery timestamp, technical evidence, severity, and root cause. |
+| **Risk** | Threat scenario, security/business/legal impact, likelihood, exposure, risk rating. |
+| **Existing and compensating measures** | Control IDs, deployment, operational evidence, limitations, and accountable owner. |
+| **Approval** | Business/data/control owners, security/risk/compliance/legal per authority; timestamps, scope, and conditions. |
+| **Duration** | Start date, expiration date, mid-term check milestones, remediation deadline. |
+| **Monitoring** | Telemetry, alert thresholds, re-evaluation triggers, recipients/escalation. |
+| **Closure** | Remediation evidence, retest, outcome, closer, and remaining tasks. |
 
-### 4.2. Ngoại lệ cần “hẹp nhất có thể”
+### 4.2. Exceptions must be "as narrow as possible"
 
-- Theo **đối tượng**: một nhóm server có asset ID, không phải “toàn hệ thống production”.
-- Theo **quyền**: một vai trò cần sử dụng, không phải mọi tài khoản administrator.
-- Theo **hành động**: một đường vào quản trị legacy, không phải mọi hình thức truy cập.
-- Theo **thời gian**: có hiệu lực và hết hạn; không dùng “cho đến khi nâng cấp xong” nếu không có deadline.
-- Theo **dữ liệu**: chỉ loại dữ liệu đã được đánh giá.
-- Theo **địa điểm/vùng**: giới hạn trong môi trường, khu vực hoặc network đã xác nhận.
+- **By target:** specific server asset IDs, not "all production systems."
+- **By privilege:** one needed role, not every administrator account.
+- **By action:** one legacy management path, not every access method.
+- **By time:** clear start and expiry; avoid "until upgrade finishes" without a hard deadline.
+- **By data:** strictly the assessed data types.
+- **By location/zone:** bounded to confirmed environments, regions, or networks.
 
-Nếu tài sản được đổi, nhóm người dùng mở rộng, dữ liệu nhạy cảm hơn hoặc dịch vụ được mở Internet, phạm vi phê duyệt **cần được xem lại**. Ngoại lệ không tự động “kế thừa” sang mọi tài sản mới cùng tên.
+If assets change, user groups expand, data grows more sensitive, or services open to the Internet, approval scope **must be re-reviewed**. Exceptions never auto-inherit onto new assets bearing similar names.
 
-## 5. Vòng đời Exception compliance
+## 5. Exception compliance lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện lệch / đề nghị ngoại lệ"] --> B["Xác minh yêu cầu, scope và tính hợp lệ"]
-    B --> C{"Có quyền phê duyệt ngoại lệ loại này?"}
-    C -->|Không| D["Noncompliance: khắc phục / xử lý pháp lý-hợp đồng"]
-    C -->|Có| E["Đánh giá rủi ro và phương án"]
-    E --> F["Xác định control bù trừ + phép kiểm tra"]
-    F --> G{"Đủ bằng chứng và rủi ro trong thẩm quyền?"}
-    G -->|Không| H["Từ chối, giảm phạm vi hoặc yêu cầu khắc phục"]
-    G -->|Có| I["Phê duyệt có điều kiện, expiry, owner"]
-    I --> J["Thực thi, kiểm thử và giám sát liên tục"]
-    J --> K{"Có thay đổi, hết hạn hoặc vi phạm điều kiện?"}
-    K -->|Có| L["Tái đánh giá, thu hồi hoặc gia hạn có kiểm soát"]
+    A["Deviation detected / exception requested"] --> B["Verify requirement, scope, and validity"]
+    B --> C{"Authority to approve this exception type?"}
+    C -->|No| D["Noncompliance: remediate / legal-contractual handling"]
+    C -->|Yes| E["Assess risk and options"]
+    E --> F["Define compensating controls + test checks"]
+    F --> G{"Sufficient evidence and risk within authority?"}
+    G -->|No| H["Reject, narrow scope, or require remediation"]
+    G -->|Yes| I["Approve conditionally, expiry, owner"]
+    I --> J["Enforce, test, and monitor continuously"]
+    J --> K{"Change, expiry, or condition breach?"}
+    K -->|Yes| L["Reassess, revoke, or controlled renewal"]
     L --> E
-    K -->|Không| M["Khắc phục nguyên nhân gốc theo kế hoạch"]
-    M --> N["Retest control gốc, xác minh scope"]
-    N --> O{"Đạt yêu cầu?"}
-    O -->|Không| E
-    O -->|Có| P["Đóng ngoại lệ, lưu lịch sử bằng chứng"]
+    K -->|No| M["Remediate root cause per plan"]
+    M --> N["Retest original control, verify scope"]
+    N --> O{"Meets requirement?"}
+    O -->|No| E
+    O -->|Yes| P["Close exception, retain evidence history"]
 ~~~
 
-### Bước 1 — Tạo request gắn với evidence
+### Step 1 — Create request linked to evidence
 
-Người đề nghị mô tả requirement, asset, nguyên nhân chưa đáp ứng, thời gian cần, dữ liệu/phơi nhiễm và lý do chưa thể sửa ngay. Đi kèm bằng chứng như inventory, kết quả scanner, policy export, kiểm thử quyền hoặc tài liệu giới hạn sản phẩm. Không chấp nhận yêu cầu chỉ ghi “không phù hợp công nghệ hiện tại” mà thiếu chứng minh.
+The requester describes the requirement, assets, reason unmet, duration needed, data/exposure, and why immediate remediation isn't feasible. Attach evidence such as inventory, scanner outputs, policy exports, access tests, or product limitation docs. Reject requests stating only "incompatible with current tech" without proof.
 
-### Bước 2 — Kiểm tra applicability và thẩm quyền
+### Step 2 — Verify applicability and authority
 
-Compliance/Legal hoặc control owner xác định yêu cầu có áp dụng thực sự, cần phân loại là policy exception hay noncompliance pháp lý/hợp đồng, có quyền phê duyệt/điều chỉnh hay không. Nếu chưa rõ luật hoặc điều khoản, đánh dấu **PENDING LEGAL/CONTRACT REVIEW**, không cho phép mặc định.
+Compliance/Legal or control owner confirms whether the requirement truly applies, whether it is a policy exception or legal/contractual noncompliance, and whether approval/adjustment authority exists. If law or clauses remain unclear, mark **PENDING LEGAL/CONTRACT REVIEW**—never approve by default.
 
-### Bước 3 — Phân tích nguyên nhân và lựa chọn
+### Step 3 — Root cause and option analysis
 
-Tìm root cause: không tương thích phần mềm, sai kiến trúc, thiếu ngân sách, phụ thuộc nhà cung cấp, quy trình chưa trưởng thành hay ưu tiên release. Xem các phương án: sửa ngay, thay thiết kế, tắt chức năng, giảm dữ liệu, triển khai control bù trừ, thay vendor hoặc chấp nhận rủi ro có điều kiện.
+Find the root cause: software incompatibility, architectural flaw, budget gap, vendor dependency, immature process, or release priority. Weigh options: immediate fix, redesign, feature disablement, data minimization, compensating controls, vendor replacement, or conditional risk acceptance.
 
-### Bước 4 — Đánh giá rủi ro và compensating controls
+### Step 4 — Risk assessment and compensating controls
 
-Kết hợp độ quan trọng dữ liệu, mức truy cập, exploitability, exposure, thời gian kéo dài, khả năng phát hiện, tác động và tác dụng của control bù trừ. Phải có **bằng chứng control bù trừ đã được thiết kế và thực thi**, không chỉ kế hoạch lắp đặt.
+Combine data criticality, access level, exploitability, exposure, duration, detection capability, impact, and compensating control effectiveness. Require **evidence compensating controls are designed and executing**, not merely planned installations.
 
-### Bước 5 — Phê duyệt có điều kiện
+### Step 5 — Conditional approval
 
-Người có thẩm quyền ký hoặc xác nhận trong hệ thống quản trị: đúng control, scope, hạn, điều kiện không được vượt, owner, việc giám sát, lịch sửa và hậu quả khi vi phạm. Tránh tự phê duyệt bởi cùng cá nhân tạo cấu hình yếu và chấp nhận rủi ro, nhất là với ngoại lệ nghiêm trọng.
+Authorized signers approve in the governance system: exact control, scope, expiry, unbreachable conditions, owner, monitoring, remediation schedule, and breach consequences. Avoid self-approval where the same individual introducing weak configs accepts the risk, especially for severe exceptions.
 
-### Bước 6 — Thực thi, kiểm tra và theo dõi
+### Step 6 — Enforcement, testing, and monitoring
 
-Xác minh chính những biện pháp được đặt làm điều kiện phê duyệt: bastion thực hiện MFA, đường trực tiếp bị chặn, log tới SIEM, access review theo lịch hoặc node được phân đoạn. Đánh giá lại khi có incident, CVE mới, thay đổi kiến trúc hoặc bằng chứng suy giảm.
+Verify the exact measures set as approval conditions: bastion enforcing MFA, direct routes blocked, logs reaching SIEM, scheduled access reviews, or segmented nodes. Re-assess upon incidents, new CVEs, architectural changes, or degrading evidence.
 
-### Bước 7 — Expiry, quyết định tiếp tục hoặc thu hồi
+### Step 7 — Expiry, renewal decision, or revocation
 
-Khi đến hạn, không mặc định phê duyệt tiếp. Cần lấy bằng chứng mới, lý do chậm khắc phục, rủi ro cập nhật, lựa chọn thay thế, người duyệt và hạn mới nếu được phép. Nếu thiếu quyết định mới, exception chuyển trạng thái **EXPIRED / NOT AUTHORIZED**, escalated theo chính sách; hành động cô lập hoặc dừng dịch vụ cần do người có thẩm quyền thực hiện theo kế hoạch an toàn.
+At expiry, never auto-renew. Gather fresh evidence, delay rationale, updated risk, alternatives, approver, and a new deadline if permitted. Lacking a new decision, the exception flips to **EXPIRED / NOT AUTHORIZED** and escalates per policy; isolation or service shutdown must follow authorized safe procedures.
 
-### Bước 8 — Retest và đóng
+### Step 8 — Retest and closure
 
-Sau khi vá, nâng cấp, sửa IAM hoặc đổi thiết kế, chạy lại phép kiểm tra **control gốc** trên mọi đối tượng thuộc scope; xác nhận không còn đường bypass, biện pháp tạm/đặc quyền tạm được thu hồi, finding được đóng theo bằng chứng. Lưu lịch sử ngoại lệ và những thời kỳ chưa đáp ứng, không xóa dấu vết để báo cáo kỳ trước thành PASS.
+After patching, upgrading, fixing IAM, or redesigning, re-run **original control** tests across all in-scope targets; confirm zero bypass paths remain, temporary measures/privileges are revoked, and findings close with evidence. Retain exception history and non-compliant intervals—never erase history to turn past periods into `PASS`.
 
-## 6. Đánh giá rủi ro thay vì chấm điểm theo cảm giác
+## 6. Risk assessment instead of gut-feeling scoring
 
-Rủi ro còn lại cần được đánh giá theo kịch bản đe dọa và điều kiện thực tế, không chỉ ghép một CVSS với một mức “medium”.
+Residual risk must be assessed against threat scenarios and live conditions, not merely mapping a CVSS score to "medium."
 
-### 6.1. Phân tích theo tình huống
+### 6.1. Scenario-based analysis
 
-Hãy hỏi:
+Ask:
 
-1. **Tài sản và dữ liệu:** ảnh hưởng tới dịch vụ, dữ liệu nhạy cảm hoặc tính an toàn vật lý thế nào?
-2. **Threat actor và capability:** ai có thể khai thác sự thiếu control, cần điều kiện gì?
-3. **Attack path/exposure:** đường từ Internet, mạng nội bộ, quản trị từ xa, đối tác, CI/CD hay tài khoản bị lộ?
-4. **Tác động:** mất bí mật, sai toàn vẹn, gián đoạn, nghĩa vụ pháp lý/hợp đồng hay gian lận?
-5. **Khả năng phát hiện và phản ứng:** có telemetry, triage, on-call và containment trong thời gian phù hợp không?
-6. **Compensating controls:** làm thay đổi khả năng/độ nghiêm trọng đến đâu, bằng chứng hiệu lực là gì?
-7. **Thời hạn:** ngoại lệ kéo dài qua bao lâu, có tăng exposure hoặc vượt ngưỡng rủi ro theo thời gian không?
-8. **Bối cảnh thay đổi:** patch mới, sự cố bên ngoài, mức tải, vùng hoạt động hoặc quyền mới có làm kết luận cũ lỗi thời?
+1. **Assets and data:** how does this affect services, sensitive data, or physical safety?
+2. **Threat actors and capability:** who can exploit the missing control, under what preconditions?
+3. **Attack paths/exposure:** reachable from Internet, internal network, remote admin, partners, CI/CD, or compromised accounts?
+4. **Impact:** confidentiality loss, integrity corruption, outage, legal/contractual liability, or fraud?
+5. **Detection and response:** are telemetry, triage, on-call, and containment timely?
+6. **Compensating controls:** how much do they alter likelihood/severity, and what proves effectiveness?
+7. **Duration:** how long will the exception last; does exposure grow or breach risk thresholds over time?
+8. **Changing context:** do new patches, external incidents, traffic loads, operating regions, or privileges invalidate earlier conclusions?
 
-### 6.2. Ma trận quyết định minh họa
+### 6.2. Illustrative decision matrix
 
-| Mức rủi ro sau kiểm soát bù trừ | Ví dụ điều kiện | Hướng xử lý gợi ý |
+| Risk Level Post-Compensating Controls | Example Conditions | Suggested Direction |
 |---|---|---|
-| **Không thể chấp nhận** | Dữ liệu đặc biệt nhạy cảm phơi lộ rộng, điều kiện bắt buộc không thể bỏ qua hoặc đường tấn công còn hoạt động. | Không phê duyệt ngoại lệ trong thẩm quyền hiện tại; hạn chế/dừng, khắc phục hoặc xử lý pháp lý/hợp đồng. |
-| **Cao** | Bỏ control phòng ngừa quan trọng, exposure lớn, phát hiện yếu hoặc thời hạn dài. | Escalate risk owner cấp cao, giảm phạm vi, đặt gate và kiểm tra thường xuyên nếu có thể được cho phép. |
-| **Trung bình** | Exposure đã được giới hạn, có biện pháp bù trừ hữu hiệu, owner và remediation rõ. | Có thể xét ngoại lệ ngắn hạn theo thẩm quyền và kỳ kiểm tra xác định. |
-| **Thấp** | Lệch nhỏ trong scope hẹp, không ảnh hưởng mục tiêu trọng yếu và có bằng chứng kiểm soát tương đương. | Quy trình phê duyệt đơn giản hơn nhưng vẫn lưu lý do, điều kiện và hạn. |
+| **Unacceptable** | Highly sensitive data broadly exposed, non-waivable mandatory condition, or live attack path remains. | Do not approve exception under current authority; restrict/stop, remediate, or resolve legally/contractually. |
+| **High** | Key preventive control bypassed, large exposure, weak detection, or long duration. | Escalate to senior risk owner, shrink scope, enforce strict gates and frequent checks if permitted. |
+| **Medium** | Exposure bounded, effective compensating measures exist, clear owner and remediation. | Consider short-term exception per authority with defined check cadence. |
+| **Low** | Minor deviation in narrow scope, no critical objective impact, equivalent control evidence. | Lighter approval workflow while retaining rationale, conditions, and expiry. |
 
-Đây là **khung đánh giá minh họa**, không phải phương pháp tính rủi ro chuẩn. Tổ chức phải dùng risk appetite, ma trận đánh giá và quyền phê duyệt được ban hành. Với nghĩa vụ pháp lý bắt buộc, mức “thấp” không tự cho phép một hành vi không đáp ứng.
+This is an **illustrative evaluation framework**, not a standard risk calculation formula. Organizations must use published risk appetites, scoring matrices, and approval authorities. For mandatory legal obligations, a "low" risk score never authorizes non-compliance.
 
-### 6.3. Đừng nhầm “thời gian ngoại lệ” với thời gian an toàn
+### 6.3. Do not confuse "exception duration" with safe duration
 
-Ngoại lệ 90 ngày có thể phù hợp với dự án nâng cấp nếu rủi ro được kiểm soát. Nhưng nếu xuất hiện khai thác đang diễn ra hoặc lỗ hổng nghiêm trọng mới, **điều kiện an toàn thay đổi ngay**. Phải có trigger để thu hồi hoặc đánh giá lại trước ngày hết hạn, không chờ vòng review kế tiếp.
+A 90-day exception may suit an upgrade project if risk is controlled. Yet if active exploitation emerges or a severe new vulnerability hits, **safety conditions change immediately**. Triggers must revoke or re-evaluate prior to expiry rather than waiting for the next review cycle.
 
-## 7. Compensating controls: Kiểm soát bù trừ có thực sự tương xứng?
+## 7. Compensating controls: Is the substitute truly commensurate?
 
-Biện pháp bù trừ chỉ có ý nghĩa khi **giảm được rủi ro của mục tiêu control gốc**, có thể thực thi và đo được. Một biện pháp giám sát không phải lúc nào cũng thay thế phòng ngừa; một biện pháp phòng ngừa ở lớp khác không mặc nhiên được framework hoặc hợp đồng chấp nhận.
+A compensating measure holds meaning only when it **reduces the risk of the original control objective**, is enforceable, and is measurable. A detective measure does not always replace prevention; a preventive measure at another layer is not automatically accepted by frameworks or contracts.
 
-### 7.1. Đánh giá bằng mô hình mục tiêu–mối đe dọa–biện pháp
+### 7.1. Evaluating via the objective–threat–measure model
 
-Giả sử control gốc là “MFA khi truy cập quản trị máy chủ”. Mục tiêu là giảm nguy cơ tài khoản bị chiếm và sử dụng trái phép. Hệ thống legacy không có MFA trong ứng dụng nhưng hỗ trợ quản trị qua bastion.
+Suppose the original control is "MFA for server administrative access." The objective is reducing compromised-credential abuse. A legacy system lacks in-app MFA yet supports administration via a bastion.
 
-| Biện pháp đề xuất | Lợi ích | Bằng chứng cần xem | Giới hạn |
+| Proposed Measure | Benefit | Evidence to Inspect | Limitation |
 |---|---|---|---|
-| MFA tại bastion/JIT gateway | Tăng đảm bảo xác thực trước khi vào môi trường quản trị. | Effective access policy, test đăng nhập, danh sách người dùng. | Nếu còn đường SSH/RDP trực tiếp, mục tiêu có thể chưa được đáp ứng. |
-| Chặn quản trị trực tiếp ngoài bastion | Giảm bypass path. | Network/IAM config, thử kết nối từ đường không được phép. | Rule có thể drift hoặc server mới chưa nằm trong scope. |
-| Least privilege và session expiry | Giảm thời gian/quyền khi tài khoản bị lộ. | Role mapping, thời hạn phiên, access review. | Không thay được việc kiểm soát chứng thực nếu token bị lạm dụng. |
-| Session recording + alert | Phát hiện và hỗ trợ điều tra hành vi nguy hiểm. | Audit end-to-end, synthetic alert, người trực xác nhận. | Phát hiện không nhất thiết ngăn hành vi kịp thời. |
-| Segmentation và allowlist | Giảm vùng nguồn được phép kết nối. | Policy, thực nghiệm reachability, asset inventory. | IP tin cậy vẫn có thể bị xâm phạm. |
-| Kế hoạch nâng cấp/thay thế | Loại bỏ lý do ngoại lệ trong tương lai. | Change plan, budget, milestones, test sau nâng cấp. | Kế hoạch chưa triển khai không giảm rủi ro hiện tại. |
+| MFA at bastion/JIT gateway | Raises authentication assurance before entering admin zone. | Effective access policy, login tests, user lists. | If direct SSH/RDP routes remain, objective may stay unmet. |
+| Block direct admin outside bastion | Eliminates bypass paths. | Network/IAM config, connection attempts from unauthorized routes. | Rules can drift or new servers escape scope. |
+| Least privilege and session expiry | Limits exposure window/blast radius if account leaks. | Role mapping, session TTLs, access reviews. | Cannot substitute for credential verification if tokens are abused. |
+| Session recording + alerts | Detects and aids investigating risky behavior. | End-to-end audits, synthetic alerts, on-call confirmation. | Detection may not stop damage in time. |
+| Segmentation and allowlists | Narrows permitted source zones. | Policies, reachability tests, asset inventory. | Trusted IPs can still be compromised. |
+| Upgrade/replacement plan | Eliminates exception cause in the future. | Change plan, budget, milestones, post-upgrade tests. | Unbuilt plans reduce zero current risk. |
 
-Để chứng minh mục tiêu được kiểm soát phù hợp, cần **kiểm thử đường vào bình thường, đường bypass, tài khoản đặc quyền, break-glass, service identities và giám sát**. Một ảnh màn hình “MFA enabled” tại bastion không đủ nếu còn network path trực tiếp vào server.
+To prove the objective is properly controlled, **test normal paths, bypass paths, privileged accounts, break-glass, service identities, and monitoring**. A screenshot showing "MFA enabled" on the bastion fails if direct network paths still reach the server.
 
-### 7.2. Kiểm chứng theo mức tương đương
+### 7.2. Checking equivalence
 
-Một câu hỏi hữu ích là: “Khi control gốc bị thiếu, kẻ tấn công có thể làm gì mà biện pháp bù trừ chưa ngăn hoặc chưa phát hiện đủ sớm?” Nếu phát hiện được lỗ hổng đó, mô tả limitation và mức rủi ro còn lại.
+Ask: "With the original control missing, what can an attacker do that compensating controls fail to stop or detect early enough?" Where gaps appear, document limitations and residual risk.
 
-Đối với một chương trình tuân thủ bên ngoài, việc dùng compensating controls **chỉ được công nhận theo cơ chế của chương trình đó**. Không dùng đánh giá nội bộ “tương đương về kỹ thuật” làm bằng chứng rằng cơ quan kiểm toán/chương trình đã chấp nhận một thay thế chưa được cho phép.
+For external compliance programs, compensating controls **are recognized strictly per that program's mechanisms**. Never treat an internal "technically equivalent" judgment as proof that an auditor/program accepted an unpermitted substitute.
 
-## 8. Quản trị phê duyệt: Ai có quyền và ai phải độc lập?
+## 8. Approval governance: Who decides and who must stay independent?
 
-Không nhất thiết mọi ngoại lệ đều cần hội đồng cấp cao. Nhưng thẩm quyền cần được xác định trước và tăng theo rủi ro, nguồn yêu cầu và tác động.
+Not every exception needs an executive committee. Yet authority must be predefined and scale with risk, requirement source, and impact.
 
-| Vai trò | Trách nhiệm thông thường |
+| Role | Typical Responsibility |
 |---|---|
-| **Requestor / System Owner** | Mô tả lệch, cung cấp bằng chứng, đề xuất phạm vi và kế hoạch khắc phục. |
-| **Control Owner** | Giải thích mục tiêu yêu cầu, xem kỹ thuật và phép kiểm tra của biện pháp thay thế. |
-| **Security/Risk Assessor** | Đánh giá threat scenario, residual risk, coverage và điều kiện giám sát. |
-| **Business/Data Risk Owner** | Quyết định chấp nhận rủi ro trong quyền được ủy quyền, với tác động nghiệp vụ/dữ liệu. |
-| **Compliance/Legal/Privacy** | Kiểm tra yêu cầu áp dụng, điều kiện cho phép, nghĩa vụ báo cáo và các hạn chế pháp lý/hợp đồng. |
-| **Operations / Engineering** | Triển khai, giám sát control bù trừ và remediation đúng hạn. |
-| **Internal Audit / Independent Reviewer** | Đánh giá tính phù hợp của quy trình, bằng chứng và kết luận; không tự thay vai trò chủ sở hữu quyết định. |
-| **Governance Committee (khi áp dụng)** | Xem các ngoại lệ vượt ngưỡng, kéo dài hoặc có xung đột lợi ích đáng kể. |
+| **Requestor / System Owner** | Describe deviation, supply evidence, propose scope and remediation plan. |
+| **Control Owner** | Explain requirement objective, evaluate technical aspects and tests of substitutes. |
+| **Security/Risk Assessor** | Assess threat scenarios, residual risk, coverage, and monitoring conditions. |
+| **Business/Data Risk Owner** | Decide risk acceptance within delegated authority, weighing business/data impact. |
+| **Compliance/Legal/Privacy** | Check applicability, permission rules, reporting duties, and legal/contract limits. |
+| **Operations / Engineering** | Deploy, monitor compensating controls, and remediate on time. |
+| **Internal Audit / Independent Reviewer** | Assess adequacy of process, evidence, and conclusions; never substitute for decision owners. |
+| **Governance Committee (when applicable)** | Review threshold-exceeding, prolonged, or conflicted exceptions. |
 
 ### 8.1. Segregation of duties
 
-Không nên để một người vừa đề nghị ngoại lệ, tự đánh giá rủi ro, tự phê duyệt, rồi tự xác nhận tất cả control bù trừ đều đạt mà không có review phù hợp. Với tổ chức nhỏ, có thể thiết lập kiểm tra chéo theo vai trò hoặc yêu cầu xem xét định kỳ bởi bộ phận độc lập trong phạm vi khả thi.
+Never let one person request an exception, assess its risk, approve it, and verify all compensating controls without proper review. In smaller organizations, establish role-based cross-checks or periodic independent reviews as feasible.
 
-### 8.2. Ma trận thẩm quyền
+### 8.2. Authority matrix
 
-Ví dụ nội bộ có thể quy định:
+An internal policy might define:
 
-- Ngoại lệ thấp, ngắn hạn: control owner và service owner phê duyệt theo chính sách.
-- Ngoại lệ trung bình: security/risk review và business owner phê duyệt.
-- Ngoại lệ cao: cấp có thẩm quyền cao hơn, điều kiện bù trừ và lịch review chặt.
-- Liên quan pháp luật/hợp đồng hoặc yêu cầu bên ngoài: **kiểm tra tính hợp lệ riêng**, tham vấn/được chấp thuận bởi chủ thể có quyền phù hợp; không chỉ tăng cấp risk approver.
+- Low, short-term exceptions: control owner and service owner approve per policy.
+- Medium exceptions: security/risk review and business owner approval.
+- High exceptions: higher authority, strict compensating controls, tight review cadence.
+- Involving law/contracts or external rules: **dedicated validity check**, consulted/approved by authorized parties—not merely escalating risk-approver rank.
 
-Không tự đưa ra một bảng thẩm quyền chung cho mọi tổ chức; các ngưỡng và chức danh minh họa phải được nội bộ phê duyệt.
+Never invent a universal authority matrix for all organizations; illustrative thresholds and titles require internal approval.
 
-## 9. Quản lý ngoại lệ khẩn cấp và break-glass
+## 9. Managing emergency exceptions and break-glass
 
-Một số tình huống đòi hành động nhanh hơn chu kỳ phê duyệt thông thường: sự cố production nghiêm trọng, cần truy cập hệ thống khôi phục hoặc thay đổi firewall để ngăn sự cố lan rộng. Điều đó không có nghĩa cho phép ngoại lệ không có giới hạn.
+Some situations demand faster action than standard approval cycles: severe production incidents, accessing recovery systems, or firewall edits to halt spread. That never permits unbounded exceptions.
 
-### 9.1. Điều kiện cho emergency exception
+### 9.1. Conditions for emergency exceptions
 
-1. Định nghĩa trước **trigger** như incident severity, tác động dịch vụ và quyền khẩn.
-2. Giới hạn phạm vi, thời gian và tài khoản được sử dụng; cấp quyền tạm với expiry nếu hệ thống hỗ trợ.
-3. Bảo đảm có xác thực, log, session recording, two-person review hoặc biện pháp thích hợp với rủi ro.
-4. Thông báo người trực và người phê duyệt, ghi decision log cùng lý do không thể chờ workflow thường.
-5. Sau sự cố, thực hiện **retrospective review** trong thời hạn theo chính sách và thu hồi quyền.
-6. Nếu phát hiện misuse hoặc thiếu evidence, mở finding/incident và cải tiến playbook.
+1. Predefine **triggers** such as incident severity, service impact, and emergency privileges.
+2. Bound scope, duration, and accounts; grant time-limited rights with TTL where supported.
+3. Ensure authentication, logging, session recording, two-person review, or risk-appropriate controls.
+4. Notify on-call and approvers; record decision logs explaining why standard workflows couldn't wait.
+5. Post-incident, execute **retrospective review** within policy deadlines and revoke privileges.
+6. Upon misuse or missing evidence, open findings/incidents and improve playbooks.
 
-### 9.2. Không dùng khẩn cấp để làm lỗ hổng thường trực
+### 9.2. Never turn emergencies into permanent workarounds
 
-Nếu một hệ thống phải sử dụng break-glass hằng tuần vì cấu hình kém, đó là dấu hiệu **root cause chưa được xử lý**. Nên theo dõi số lần, người sử dụng, lý do và khả năng thay thiết kế, thay vì gia hạn quyền khẩn vô thời hạn.
+If a system uses break-glass weekly due to poor config, **root cause remains unaddressed**. Track frequency, users, reasons, and redesign opportunities rather than endlessly renewing emergency access.
 
-## 10. Evidence chain và trạng thái kiểm soát trong kỳ audit
+## 10. Evidence chain and control statuses during audit periods
 
-Đây là điểm mấu chốt của compliance assurance: **một ngoại lệ được phê duyệt không xóa được sự thật lịch sử rằng yêu cầu gốc chưa được đáp ứng**.
+This is a core principle of compliance assurance: **an approved exception does not erase the historical fact that the original requirement was unmet**.
 
 ~~~mermaid
 flowchart LR
-    R["Requirement + scope + kỳ kiểm tra"] --> T["Test control gốc"]
-    T --> V{"Kết quả kỹ thuật"}
-    V -->|PASS| P["Lưu evidence và reviewer"]
+    R["Requirement + scope + check period"] --> T["Test original control"]
+    T --> V{"Technical outcome"}
+    V -->|PASS| P["Record evidence and reviewer"]
     V -->|FAIL| F["Finding / nonconformity"]
     V -->|INCONCLUSIVE| G["Evidence gap"]
     F --> E["Exception request + risk assessment"]
-    E --> A["Approval / rejection + điều kiện"]
+    E --> A["Approval / rejection + conditions"]
     A --> C["Compensating control tests"]
-    C --> M["Giám sát, hạn, remediation"]
-    M --> RT["Retest control gốc"]
-    RT --> H["Kết quả mới có version; không ghi đè lịch sử"]
+    C --> M["Monitoring, expiry, remediation"]
+    M --> RT["Retest original control"]
+    RT --> H["New versioned outcome; never overwrite history"]
 ~~~
 
-### 10.1. Hai loại kết luận phải ghi riêng
+### 10.1. Two conclusions to record separately
 
-| Trục | Câu hỏi | Ví dụ kết quả |
+| Axis | Question | Example Result |
 |---|---|---|
-| **Control operating effectiveness** | Yêu cầu gốc có được đáp ứng trên đối tượng và kỳ đánh giá không? | **FAIL**: tài khoản không dùng MFA tại ứng dụng legacy. |
-| **Exception governance conformance** | Ngoại lệ có hợp lệ, còn hạn, đúng scope, được phê duyệt, có bù trừ/giám sát như yêu cầu không? | **PASS** về quản lý ngoại lệ nếu mọi điều kiện quản trị được kiểm chứng. |
-| **Compensating control effectiveness** | Biện pháp thay thế có vận hành thực tế và giảm rủi ro mục tiêu không? | **PASS/FAIL** tùy test gateway, firewall, audit và alert. |
-| **Risk decision** | Chủ thể có thẩm quyền cho tiếp tục vận hành trong giới hạn nào? | **ACCEPTED UNTIL DATE** hoặc **REJECTED**. |
-| **External requirement compliance** | Nghĩa vụ pháp luật/hợp đồng/chương trình có được đáp ứng hoặc cho phép cách xử lý đã chọn không? | Phải đánh giá riêng; có thể FAIL dù policy exception được duyệt. |
+| **Control operating effectiveness** | Was the original requirement met on the target and period? | **FAIL**: accounts lack MFA on legacy application. |
+| **Exception governance conformance** | Is the exception valid, unexpired, scoped, approved, compensated/monitored per policy? | **PASS** on exception governance if all governance conditions verified. |
+| **Compensating control effectiveness** | Does the substitute operate live and lower target risk? | **PASS/FAIL** depending on gateway, firewall, audit, and alert tests. |
+| **Risk decision** | Within what bounds did authority permit continued operation? | **ACCEPTED UNTIL DATE** or **REJECTED**. |
+| **External requirement compliance** | Are legal/contractual/program obligations satisfied or permitting the chosen handling? | Must evaluate separately; may **FAIL** even when policy exception approved. |
 
-Một dashboard chỉ có hai trạng thái “compliant/noncompliant” dễ che khác biệt này. Nên bổ sung các trường **control_result, exception_status, risk_decision, compensating_control_result, external_obligation_status**.
+A binary `"compliant/noncompliant"` dashboard easily obscures these distinctions. Add fields **control_result, exception_status, risk_decision, compensating_control_result, external_obligation_status**.
 
-### 10.2. Đánh giá trong cả kỳ
+### 10.2. Period-of-time evaluation
 
-Giả sử ngoại lệ có hiệu lực từ ngày 10 đến ngày 30, nhưng yêu cầu áp dụng từ ngày 1. Không được suy ra cả tháng đã có phê duyệt. Nếu có gap ngày 1–9, phải ghi noncompliance tại kỳ đó và đánh giá biện pháp xử lý, tùy quy định đã phê duyệt.
+Suppose an exception is effective from day 10 to day 30, while the requirement applied from day 1. Never assume the entire month had approval. For the day 1–9 gap, record noncompliance in that window and evaluate remediation per approved rules.
 
-Tương tự, một ngoại lệ hết hạn ngày 20, được ký gia hạn ngày 25 **không tự hợp thức hóa** giai đoạn ngày 21–24, trừ khi có cơ chế pháp lý/chính sách cho phép và bằng chứng cụ thể. Tập hợp period-of-time cần có lịch sử trạng thái, ngày hiệu lực, không chỉ trạng thái hiện tại.
+Similarly, an exception expiring on day 20 and renewed on day 25 **does not retroactively legitimize** days 21–24, unless specific legal/policy rules and evidence permit. Period-of-time sets need status histories and effective dates, not merely current status.
 
-## 11. Mẫu Exception register có thể truy vết
+## 11. Traceable exception register template
 
-Mẫu YAML sau dùng cho mục đích học thuật, không phải cấu hình chuẩn của một hệ thống GRC:
+The YAML below serves educational purposes, not a standard config for any GRC tool:
 
 ~~~yaml
 exception:
@@ -331,7 +331,7 @@ requirement:
   type: "internal-security-policy"
   id: "IAM-MFA-ADM-01"
   version: "2026.3"
-  objective: "Giảm nguy cơ truy cập quản trị bằng thông tin xác thực bị lộ"
+  objective: "Reduce risk of administrative access via compromised credentials"
   original_control_result: "FAIL"
   legal_contract_review_required: true
   legal_contract_review_outcome: "NO_CONFLICT_IDENTIFIED_IN_REVIEW_SCOPE"
@@ -402,250 +402,250 @@ assurance:
   status_at_assessment: "ACTIVE_WITH_CONDITIONS"
 ~~~
 
-Những ID, ngày, thời hạn và mức rủi ro ở đây là **ví dụ giả định**, không mang ý nghĩa chuẩn hay thời hạn áp dụng phổ quát. `original_control: FAIL` cùng `exception_governance: PASS` **không mâu thuẫn**: yêu cầu MFA tại ứng dụng chưa được đáp ứng nhưng quyết định ngoại lệ và biện pháp bù trừ đã được quản trị đúng phạm vi giả định.
+IDs, dates, durations, and risk tiers here are **hypothetical examples**, holding no universal standard or deadline force. `original_control: FAIL` alongside `exception_governance: PASS` **is not contradictory**: in-app MFA remains unmet while exception governance and compensating controls were properly managed within hypothetical scope.
 
-### 11.1. Tránh thiếu bằng chứng về phê duyệt
+### 11.1. Avoiding missing approval evidence
 
-Một dòng “approved by security” không đủ nếu không biết người phê duyệt, quyền được ủy quyền, nội dung đã xem, phiên bản đánh giá và thời điểm có hiệu lực. Cần lưu artifact phê duyệt điện tử hoặc biên bản phù hợp, có version và access control.
+A line `"approved by security"` is insufficient without knowing the approver, delegated authority, reviewed content, evaluated version, and effective timestamp. Preserve electronic approval artifacts or proper minutes, versioned and access-controlled.
 
-### 11.2. Tránh tham chiếu mơ hồ
+### 11.2. Avoiding vague references
 
-Mỗi bằng chứng nên có ID ổn định, phạm vi, thời gian, nguồn và phép kiểm tra. Tránh liên kết đến “latest-report.pdf” có thể bị ghi đè. Nếu evidence chứa dữ liệu nhạy cảm, dùng link trong kho hạn quyền thay vì đưa toàn bộ log/token vào ticket.
+Every evidence item needs a stable ID, scope, timestamp, source, and test check. Avoid links like `"latest-report.pdf"` that can be overwritten. If evidence holds sensitive data, link to access-restricted storage rather than pasting raw logs/tokens into tickets.
 
-## 12. Kiểm tra vận hành và giám sát ngoại lệ liên tục
+## 12. Operational testing and continuous exception monitoring
 
-Trong giai đoạn còn hiệu lực, một ngoại lệ nên được coi là **đối tượng giám sát** thay vì tài liệu chờ đến ngày hết hạn.
+While active, an exception should be treated as a **monitored object** rather than a document sitting until expiry.
 
-| Tín hiệu | Việc cần theo dõi | Phản ứng khi sai |
+| Signal | What to Monitor | Reaction on Deviation |
 |---|---|---|
-| **Control bù trừ** | Agent, bastion MFA, firewall, WAF, access review, audit event hoặc scanner hoạt động. | Cảnh báo owner; hạn chế/tạm dừng hoạt động nếu điều kiện an toàn không còn. |
-| **Inventory drift** | Asset mới, account mới, namespace/region mới đi vào cùng đường truy cập. | Kiểm tra lại scope; chưa tự động cho phép đối tượng mới. |
-| **Exposure thay đổi** | Endpoint chuyển từ private ra Internet; quyền tăng; dữ liệu nhạy cảm hơn. | Đánh giá lại risk rating và phê duyệt. |
-| **Threat intelligence** | Khai thác đang diễn ra, advisory mới, lỗ hổng mới tác động đến asset. | Xem xét thu hồi ngoại lệ/triển khai mitigation ngay theo mức rủi ro. |
-| **Remediation progress** | Mốc thiết kế, ngân sách, release, test và deployment. | Escalate khi trễ, không kéo hạn tự động. |
-| **Thời hạn** | Trước ngày hết hạn có yêu cầu retest và quyết định mới. | EXPIRED/ESCALATED nếu không có quyết định đúng thẩm quyền. |
-| **Vendor dependencies** | Nhà cung cấp thay sản phẩm, DPA, logging API hoặc điều kiện support. | Review nghĩa vụ, scope, control bù trừ và phương án thay. |
-| **Incident or detection** | Alert cho thấy đường rủi ro còn bị khai thác. | Kích hoạt IR, containment, thu thập evidence, reassessment. |
+| **Compensating controls** | Agent, bastion MFA, firewall, WAF, access reviews, audit events, or scanners operating. | Alert owner; restrict/pause activity if safe conditions fail. |
+| **Inventory drift** | New assets, accounts, namespaces/regions entering the same access path. | Re-check scope; do not auto-authorize new targets. |
+| **Exposure shifts** | Endpoint shifts from private to Internet; privileges expand; data grows more sensitive. | Re-evaluate risk rating and approval. |
+| **Threat intelligence** | Active exploitation, new advisories, new vulnerabilities hitting the asset. | Consider revoking exception/deploying immediate mitigation per risk. |
+| **Remediation progress** | Design, budget, release, test, and deployment milestones. | Escalate on delay; never auto-extend deadlines. |
+| **Expiry** | Require retest and new decision prior to expiration date. | `EXPIRED/ESCALATED` if no authorized decision exists. |
+| **Vendor dependencies** | Vendor changes product, DPA, logging API, or support terms. | Review obligations, scope, compensating controls, and alternatives. |
+| **Incidents or detections** | Alerts showing the risk path is being exploited. | Activate IR, containment, evidence preservation, reassessment. |
 
 ### 12.1. Expiry automation
 
-Có thể xây dựng workflow cảnh báo theo chu kỳ, ví dụ trước hạn 30/14/7 ngày tùy chính sách nội bộ; khi hết hạn, gắn cờ, khóa việc tự gia hạn và gửi escalation. Thông báo chỉ nhắc hạn **không thay thế** người đánh giá lại control và rủi ro.
+Automated workflows can alert periodically—for instance 30/14/7 days before expiry per internal policy; upon expiry, flag, block auto-renewal, and escalate. Reminders **never replace** human re-evaluation of controls and risks.
 
-### 12.2. Detect drift, không chỉ chứng minh baseline một lần
+### 12.2. Detect drift rather than proving baseline once
 
-Nếu ngoại lệ cho phép đúng hai VM, nhưng deployment mở rộng thành tám VM, collector phải phát hiện asset drift. Nếu bastion đã bật MFA nhưng mạng mới tạo đường quản trị trực tiếp, kiểm tra bypass cần được chạy lại. Giám sát nên dựa vào inventory và cấu hình hiệu lực, không chỉ lời xác nhận hằng quý.
+If an exception permits exactly two VMs, yet deployment scales to eight VMs, collectors must catch asset drift. If the bastion has MFA yet network edits create a direct admin path, re-run bypass checks. Monitoring should inspect inventories and effective configs rather than relying solely on quarterly attestations.
 
-## 13. Audit evidence và tiêu chí chấp nhận hồ sơ ngoại lệ
+## 13. Audit evidence and exception record acceptance criteria
 
-Một auditor muốn xem được **toàn bộ đường đi quyết định**, không chỉ một trạng thái trong GRC.
+Auditors want to inspect **the full decision path**, not just a GRC status field.
 
-### 13.1. Chuỗi bằng chứng tối thiểu
+### 13.1. Minimum evidence chain
 
 ~~~mermaid
 flowchart TD
-    R["Requirement version + scope"] --> D["Kết quả test: noncompliance"]
-    D --> F["Finding + nguyên nhân"]
+    R["Requirement version + scope"] --> D["Test result: noncompliance"]
+    D --> F["Finding + root cause"]
     F --> Q["Exception request"]
     Q --> K["Risk assessment + legal/contract applicability"]
     K --> C["Compensating control design"]
     C --> T["Test output + raw evidence"]
-    T --> A["Phê duyệt đúng thẩm quyền"]
+    T --> A["Authorized approval"]
     A --> M["Monitoring + review + expiry"]
     M --> P["Remediation/change artifact"]
-    P --> V["Retest control gốc"]
-    V --> Z["Closure và giữ lịch sử"]
+    P --> V["Retest original control"]
+    V --> Z["Closure and history preservation"]
 ~~~
 
-### 13.2. Tiêu chí chất lượng evidence
+### 13.2. Evidence quality criteria
 
-- **Relevance:** dữ liệu chứng minh đúng control, điều kiện, rủi ro và phạm vi.
-- **Authenticity/provenance:** xác định người/hệ thống thu thập, nguồn, phiên bản, timestamp.
-- **Completeness:** bao phủ tất cả asset, identities và thời kỳ; không loại trừ âm thầm tài sản mới.
-- **Integrity:** bản gốc và bản chuyển đổi có lịch sử/hashing/version khi phù hợp.
-- **Timeliness:** bằng chứng không quá cũ so với sự thay đổi rủi ro.
-- **Reproducibility:** có thể kiểm thử lại với truy vấn, script, tham số, input IDs.
-- **Independence:** review và phê duyệt có mức tách biệt tương xứng.
-- **Confidentiality/retention:** lưu đủ cho audit và điều tra nhưng không mở rộng quyền truy cập dữ liệu nhạy cảm.
+- **Relevance:** data proves exact control, conditions, risks, and scope.
+- **Authenticity/provenance:** identifies collector/system, source, version, timestamp.
+- **Completeness:** covers all assets, identities, and periods; never silently drops new assets.
+- **Integrity:** originals and transformations maintain history/hashing/versioning where suitable.
+- **Timeliness:** evidence is not stale relative to risk changes.
+- **Reproducibility:** re-testable with queries, scripts, parameters, input IDs.
+- **Independence:** reviews and approvals maintain commensurate segregation.
+- **Confidentiality/retention:** retained sufficiently for audits and investigations without over-exposing sensitive data.
 
-Đặc biệt, **một hash không chứng minh nguồn đầy đủ**, ảnh cấu hình không chứng minh hiệu lực xuyên kỳ, và chứng nhận của nhà cung cấp không chứng minh mọi control của tenant đã đạt.
+Specifically, **a hash does not prove source completeness**, a config snapshot does not prove period-long effectiveness, and a vendor certificate does not prove all tenant controls pass.
 
-### 13.3. Không ghi đè lịch sử
+### 13.3. Never overwrite history
 
-Nếu control FAIL tháng 11, exception được duyệt tháng 12, control được sửa vào tháng 1, phải giữ cả ba sự kiện và kết luận theo thời kỳ. Bằng chứng mới có thể chứng minh **từ thời điểm retest** control đã đạt; nó không làm kỳ trước tự trở thành tuân thủ.
+If a control `FAIL`ed in November, an exception was approved in December, and the control was fixed in January, keep all three events and period conclusions. New evidence proves the control passes **from retest onward**; it never turns the earlier period compliant.
 
-## 14. Kết luận PASS, FAIL và INCONCLUSIVE đúng bản chất
+## 14. True-to-nature PASS, FAIL, and INCONCLUSIVE conclusions
 
-Nên tách các kết quả:
+Separate outcomes clearly:
 
-| Loại đánh giá | PASS | FAIL | INCONCLUSIVE |
+| Assessment Type | PASS | FAIL | INCONCLUSIVE |
 |---|---|---|---|
-| **Original control** | Đáp ứng yêu cầu gốc trên scope/kỳ. | Chứng cứ cho thấy không đáp ứng. | Không đủ chứng cứ xác định trạng thái. |
-| **Exception authorization** | Đúng nguồn yêu cầu, cơ chế cho phép, phạm vi, người duyệt, hạn và điều kiện. | Thiếu quyền phê duyệt, hết hạn, vượt scope hoặc vi phạm điều kiện. | Không xác minh được quyền/phạm vi/hiệu lực. |
-| **Compensating control** | Biện pháp được triển khai và hoạt động theo phép thử phù hợp. | Đường bypass hoặc control không hoạt động. | Chưa thử đủ phạm vi hoặc mất telemetry. |
-| **Remediation** | Root cause được xử lý và retest đạt. | Khắc phục chưa xong hoặc retest thất bại. | Chưa có đủ bằng chứng nghiệm thu. |
-| **External compliance** | Đáp ứng đúng điều kiện luật/hợp đồng/chương trình áp dụng. | Có bằng chứng không đáp ứng nghĩa vụ. | Applicability hoặc điều kiện chưa xác minh được. |
+| **Original control** | Meets original requirement across scope/period. | Evidence shows unmet. | Insufficient evidence to determine status. |
+| **Exception authorization** | Matches requirement source, permission mechanism, scope, approver, expiry, and conditions. | Lacks approval authority, expired, out-of-scope, or condition breached. | Cannot verify authority/scope/validity. |
+| **Compensating control** | Measure deployed and operating per appropriate tests. | Bypass path exists or control fails to operate. | Insufficient scope tested or telemetry lost. |
+| **Remediation** | Root cause resolved and retest passes. | Fix unfinished or retest failed. | Insufficient acceptance evidence. |
+| **External compliance** | Meets exact legal/contractual/program conditions. | Evidence shows unmet obligation. | Applicability or conditions unverified. |
 
-**NOT_APPLICABLE** chỉ dùng khi một yêu cầu thật sự không thuộc phạm vi có căn cứ, không dùng thay cho “có ngoại lệ” hoặc “chưa thử”. Một policy exception không biến requirement thành N/A nếu requirement vẫn áp dụng nhưng chưa được đáp ứng.
+**NOT_APPLICABLE** is used strictly when a requirement genuinely sits outside justified scope—never as a substitute for "has exception" or "untested." A policy exception does not turn a requirement into N/A while the requirement still applies and remains unmet.
 
-### 14.1. Ví dụ về hai báo cáo khác nhau
+### 14.1. Example of two distinct reports
 
-- Báo cáo kỹ thuật: “Control IAM-MFA-ADM-01 FAIL trên hai VM production, các đường truy cập khác đã kiểm tra đạt.”
-- Báo cáo quản trị: “Exception EXC-008 ACTIVE đến ngày X, risk owner đã duyệt, bastion MFA và chặn direct path đạt các phép thử, remediation target ngày Y, external contractual compliance cần đánh giá riêng.”
+- Technical report: "Control `IAM-MFA-ADM-01` FAILS on two production VMs; other access paths tested pass."
+- Governance report: "Exception `EXC-008` ACTIVE until date X, approved by risk owner, bastion MFA and direct-path blocks pass tests, remediation target date Y, external contractual compliance requires separate assessment."
 
-Cả hai đều hữu ích và có thể đồng thời đúng. Điều không đúng là thay cả hai thành “compliant: true” mà không giải thích.
+Both are helpful and simultaneously true. What is wrong is collapsing both into `"compliant: true"` without explanation.
 
-## 15. Ngoại lệ trong cloud, nhà cung cấp và chuỗi sản phẩm
+## 15. Exceptions in cloud, vendors, and product pipelines
 
 ### 15.1. Shared responsibility
 
-Ở cloud, provider và khách hàng chịu trách nhiệm cho các lớp khác nhau. Nếu dịch vụ managed không xuất được loại log khách hàng cần, không thể tự viết “cloud provider đã chịu trách nhiệm” rồi đóng finding. Phải làm rõ: yêu cầu thuộc ai, nhà cung cấp cam kết gì, khách hàng có quyền cấu hình hoặc export nào, biện pháp thay thế và giới hạn điều tra.
+In cloud, providers and customers own different layers. If a managed service cannot export a log type the customer needs, one cannot write `"cloud provider responsible"` and close the finding. Clarify: whose requirement it is, what the provider committed to, what config or export options the customer holds, alternate measures, and investigation limits.
 
 ### 15.2. Third-party exceptions
 
-Nếu nhà cung cấp không cung cấp bằng chứng audit kịp kỳ đánh giá, đây có thể là **evidence exception** chứ chưa chứng minh control vendor vận hành sai. Tuy nhiên thiếu bằng chứng vẫn ngăn kết luận assurance mạnh. Cần xác định hợp đồng, người sở hữu quan hệ, deadline bổ sung và risk treatment. Không coi “vendor đã trả lời email” là evidence đủ cho control cụ thể.
+If a vendor fails to supply audit evidence within the assessment period, that may be an **evidence exception** rather than proving the vendor's control malfunctioned. Still, missing evidence blocks strong assurance claims. Identify contract terms, relationship owner, follow-up deadline, and risk treatment. Never treat `"vendor replied to email"` as sufficient evidence for a concrete control.
 
-### 15.3. Secure SDLC và release gates
+### 15.3. Secure SDLC and release gates
 
-Một đội phát triển có thể đề nghị release khi chưa hoàn tất penetration testing hoặc còn phát hiện medium. Để kiểm soát, cần scope chức năng, exposure, dữ liệu, test tối thiểu, feature flag, canary, monitoring, rollback và hạn sửa. Nếu có yêu cầu phát hành bắt buộc do hợp đồng/pháp luật hoặc chính sách không cho exception, release owner không thể tự cấp waiver trái quy định.
+A development team might request releasing before penetration testing finishes or with open medium findings. To govern this, require feature scope, exposure, data, minimum tests, feature flags, canaries, monitoring, rollback, and fix deadlines. Where mandatory release rules stem from contracts/law or non-waivable policy, release owners cannot grant unauthorized waivers.
 
-### 15.4. Patch exceptions và EOL systems
+### 15.4. Patch exceptions and EOL systems
 
-Với lỗ hổng chưa có patch hoặc hệ thống EOL, cần ghi advisory/CVE, đường khai thác, tình trạng vendor, biện pháp giảm phơi nhiễm, kiểm thử segmentation/WAF, dự án nâng cấp và giám sát CVE mới. Không cho phép gia hạn liên tục một hệ thống EOL mà không có review các phương án thay thế.
+For unpatched vulnerabilities or EOL systems, document advisories/CVEs, exploit paths, vendor status, exposure-reduction measures, segmentation/WAF tests, upgrade projects, and new-CVE monitoring. Never allow continuous extensions on an EOL system without reviewing replacement options.
 
-## 16. Metrics: Đo chương trình ngoại lệ nhưng không “tối ưu để đẹp số”
+## 16. Metrics: Measuring the exception program without "optimizing for pretty numbers"
 
-Chỉ số phải phản ánh phạm vi, trọng số rủi ro và chất lượng bằng chứng.
+Metrics must reflect scope, risk weighting, and evidence quality.
 
-| Chỉ số | Ý nghĩa | Điều dễ hiểu sai |
+| Metric | Meaning | Common Misinterpretation |
 |---|---|---|
-| **Open exceptions by risk/severity** | Số ngoại lệ còn hiệu lực, theo tác động và yêu cầu nguồn. | Số thấp có thể do không phát hiện hoặc không ghi nhận, không hẳn kiểm soát tốt. |
-| **Expired exceptions** | Số ngoại lệ quá hạn mà chưa có quyết định hợp lệ. | Không tính chỉ những ngoại lệ còn được lọc trên dashboard “active”. |
-| **Median/percentile exception age** | Tuổi ngoại lệ từ lúc phát hiện/phê duyệt theo định nghĩa. | Cần phân biệt thời gian chưa phê duyệt và thời gian hiệu lực được phép. |
-| **Compensating control verification** | Ngoại lệ áp dụng có biện pháp bù trừ được kiểm tra đạt trong kỳ / tổng ngoại lệ yêu cầu bù trừ. | Một test PASS trên mẫu nhỏ không chứng minh mọi asset cùng đáp ứng. |
-| **Scope drift rate** | Tỷ lệ ngoại lệ có thay đổi asset/identity/data ngoài phạm vi đã duyệt. | Đòi nguồn inventory đầy đủ. |
-| **Renewal rate và repeat exceptions** | Số lần gia hạn và các ngoại lệ cùng nguyên nhân liên tục tái diễn. | Gia hạn đúng thủ tục vẫn có thể cho thấy rủi ro tồn kéo dài. |
-| **Remediation on-time closure** | Tỷ lệ khắc phục và retest đạt trước hạn. | Ticket đóng không đồng nghĩa control đạt. |
-| **Evidence completeness** | Hồ sơ có requirement, scope, risk, approval, control test, expiry và monitoring. | Điền đủ ô không đồng nghĩa thông tin chính xác hoặc hợp lệ. |
-| **Unapproved deviations** | Các tình trạng lệch phát hiện nhưng không có phê duyệt hợp lệ. | Không được che bằng cách ghi N/A hoặc xóa finding. |
-| **Legal/contractual conflict cases** | Các trường hợp cần hành động bên ngoài quyền phê duyệt nội bộ. | Không gộp vào policy exception đã được duyệt. |
+| **Open exceptions by risk/severity** | Active exceptions by impact and source requirement. | Low counts may reflect lack of detection or logging, not good control. |
+| **Expired exceptions** | Overdue exceptions lacking valid new decisions. | Do not count only items filtered on an "active" dashboard. |
+| **Median/percentile exception age** | Age from discovery or approval per definition. | Separate unapproved waiting time from permitted effective time. |
+| **Compensating control verification** | Active exceptions with passing compensating-control tests in period / total requiring compensation. | One passing small sample does not prove all assets comply. |
+| **Scope drift rate** | Share of exceptions with assets/identities/data added outside approved scope. | Requires complete inventory sources. |
+| **Renewal rate and repeat exceptions** | Renewal counts and exceptions recurring for the same cause. | Procedurally proper renewals can still signal lingering structural risk. |
+| **Remediation on-time closure** | Share remediated and passing retest before deadline. | Closed ticket does not mean control passes. |
+| **Evidence completeness** | Records holding requirement, scope, risk, approval, control tests, expiry, and monitoring. | Filled fields do not guarantee accurate or valid content. |
+| **Unapproved deviations** | Detected deviations lacking valid approval. | Never hide by marking N/A or deleting findings. |
+| **Legal/contractual conflict cases** | Cases needing action beyond internal approval authority. | Never lump into approved policy exceptions. |
 
-### 16.1. Ví dụ phép đo
+### 16.1. Measurement example
 
-Giả sử tổ chức có 30 ngoại lệ đang được theo dõi, trong đó 24 còn hạn, 4 đã quá hạn chưa được duyệt lại, 2 đang chờ quyết định. Trong 24 ngoại lệ còn hạn, 20 yêu cầu biện pháp bù trừ, nhưng chỉ 16 có kết quả test còn hiệu lực.
+Suppose an organization tracks 30 exceptions: 24 unexpired, 4 overdue without re-approval, 2 awaiting decision. Among the 24 unexpired, 20 require compensating measures, yet only 16 have valid test results.
 
-- **Hợp lệ về thời hạn:** 24/30 = 80% trên tổng danh mục đang theo dõi (chưa nói gì về kỹ thuật).
-- **Quá hạn chưa giải quyết:** 4/30 ≈ 13,3%.
-- **Kiểm chứng biện pháp bù trừ:** 16/20 = 80% trong tập yêu cầu kiểm tra (không tự suy ra “80% an toàn”).
-- Hai request đang chờ **không phải** ngoại lệ được phê duyệt; phải quản lý trạng thái riêng.
+- **Valid by expiry:** 24/30 = 80% of the tracked register (saying nothing about technical safety).
+- **Unresolved overdue:** 4/30 ≈ 13.3%.
+- **Compensating control verification:** 16/20 = 80% within required test set (never infer "80% secure").
+- Two pending requests **are not** approved exceptions; track their status separately.
 
-Những con số là giả định và mẫu số phải được giải thích. Nếu có 10 deviation chưa từng được ghi vào hệ thống, tỷ lệ dựa trên 30 hồ sơ sẽ che một phần quan trọng của thực trạng.
+Numbers are hypothetical and denominators must be explained. If 10 deviations were never logged in the system, ratios over 30 records conceal a major portion of reality.
 
-### 16.2. Escalation khi số liệu tăng
+### 16.2. Escalating when numbers rise
 
-Nhiều ngoại lệ lặp lại ở cùng một control thường chỉ ra **vấn đề thiết kế chương trình hoặc thiếu đầu tư**, không phải đơn thuần trách nhiệm của từng system owner. Có thể cần thay baseline, hỗ trợ migration, cải tiến quy trình mua sắm, sửa kiến trúc hoặc phân bổ nguồn lực thay vì chỉ yêu cầu các nhóm cập nhật ngày hết hạn.
+Repeated exceptions on the same control usually point to **program design flaws or underinvestment**, rather than individual system owner fault. It may require adjusting baselines, funding migrations, improving procurement, fixing architecture, or reallocating resources instead of merely asking teams to bump expiry dates.
 
-## 17. Tình huống thực hành: Ngoại lệ MFA cho ứng dụng legacy
+## 17. Practical scenario: MFA exception for a legacy application
 
-Một ngân hàng giả định quản lý hệ thống back-office cũ, truy cập thông qua máy chủ trung gian (bastion). Chính sách nội bộ yêu cầu MFA cho mọi tài khoản quản trị production. Ứng dụng legacy không hỗ trợ MFA native; nhóm vận hành xin ngoại lệ sáu tháng.
+A hypothetical bank manages an older back-office system accessed via an intermediate server (bastion). Internal policy mandates MFA for all production admin accounts. The legacy application lacks native MFA; operations requests a six-month exception.
 
-Thông tin ban đầu:
+Initial facts:
 
-- Hai VM application chạy trong mạng nội bộ, nhưng một cổng quản trị trực tiếp vẫn mở từ subnet hỗ trợ.
-- Bastion đã bật MFA cho nhân viên nội bộ, chưa kiểm tra tài khoản của nhà thầu.
-- Audit log tại ứng dụng chỉ lưu 7 ngày; security policy yêu cầu kỳ lưu dài hơn.
-- Nhóm vận hành dự kiến nâng cấp trong sáu tháng nhưng chưa có mốc release và người chịu trách nhiệm.
-- Hệ thống xử lý dữ liệu khách hàng; bộ phận pháp lý chưa rà các yêu cầu hợp đồng liên quan.
-- Service Owner đã ký “chấp nhận rủi ro” trong ticket, nhưng chính sách quy định risk owner cấp cao hơn duyệt ngoại lệ rủi ro cao.
+- Two application VMs run inside the internal network, yet a direct administrative port remains open from a support subnet.
+- Bastion enforces MFA for internal staff; contractor accounts have not been checked.
+- Application audit logs retain only 7 days; security policy mandates longer retention.
+- Operations plans an upgrade within six months, yet lacks release milestones and an accountable owner.
+- The system processes customer data; Legal has not reviewed relevant contractual requirements.
+- The Service Owner signed "risk accepted" in the ticket, yet policy requires a higher-tier risk owner for high-risk exceptions.
 
-### 17.1. Câu hỏi
+### 17.1. Questions
 
-1. Có thể coi ngoại lệ đã được phê duyệt hợp lệ chưa?
-2. Biện pháp MFA tại bastion có bù trừ đủ khi còn cổng quản trị trực tiếp?
-3. Cần kiểm tra những danh tính nào và những dữ liệu nào?
-4. Yêu cầu logging bị thiếu có thể được gộp vào ngoại lệ MFA hay cần hồ sơ riêng?
-5. Những bằng chứng và điều kiện nào cần có trước khi cho phép tiếp tục hoạt động có giới hạn?
+1. Can the exception be considered validly approved?
+2. Does bastion MFA adequately compensate while a direct admin port stays open?
+3. Which identities and data need checking?
+4. Can the missing logging requirement be folded into the MFA exception or does it need its own record?
+5. What evidence and conditions are needed before permitting bounded continued operation?
 
-### 17.2. Hướng giải
+### 17.2. Solution path
 
-**Bước 1 — Xác định yêu cầu và thẩm quyền.** Đây là lệch control MFA nội bộ, nhưng còn cần kiểm tra nghĩa vụ hợp đồng/pháp luật cho dữ liệu khách hàng. Chữ ký của Service Owner chưa đủ vì ngoài thẩm quyền phê duyệt rủi ro cao theo chính sách; trạng thái request vẫn **PENDING/NOT AUTHORIZED** cho đến khi có quyết định đúng quyền.
+**Step 1 — Determine requirements and authority.** This deviates from internal MFA controls, yet also needs legal/contract checks for customer data. The Service Owner's signature is insufficient as it sits outside policy authority for high-risk exceptions; request status stays **PENDING/NOT AUTHORIZED** until properly authorized.
 
-**Bước 2 — Xác định scope đầy đủ.** Liệt kê hai VM, mọi tài khoản quản trị và service account có đường vào, account nhà thầu, IP/subnet nguồn, đường trực tiếp và đường bastion. Chỉ nói “hai VM nội bộ” chưa đủ vì subnet hỗ trợ có thể mở rộng và tài khoản đối tác có rủi ro khác.
+**Step 2 — Define full scope.** List both VMs, every admin and service account with access paths, contractor accounts, source IPs/subnets, direct paths, and bastion paths. Saying "two internal VMs" is insufficient since the support subnet may be broad and partner accounts carry distinct risks.
 
-**Bước 3 — Kiểm thử compensating controls.** Thử đăng nhập qua bastion (MFA bắt buộc), đường SSH/RDP trực tiếp bị từ chối, thời hạn phiên/JIT, access review và log tới kho tập trung. Cổng trực tiếp còn mở và nhà thầu chưa được kiểm tra => **chưa đạt các điều kiện bù trừ đề xuất**.
+**Step 3 — Test compensating controls.** Test bastion login (MFA enforced), direct SSH/RDP denial, session TTL/JIT, access reviews, and logs reaching central storage. With direct ports open and contractors unchecked => **proposed compensating conditions fail**.
 
-**Bước 4 — Tách findings.** Yêu cầu log retention là control khác; cần mở hoặc liên kết finding riêng với loại event, mức giữ, khả năng export và kiểm chứng end-to-end. Có thể dùng cùng kế hoạch khắc phục tổng thể, nhưng không tự động cấp waiver cho cả logging trong ngoại lệ MFA.
+**Step 4 — Separate findings.** Log retention is a distinct control; open or link a separate finding specifying event types, retention level, export capability, and end-to-end checks. It may share an overarching remediation plan, yet never auto-grant a logging waiver inside an MFA exception.
 
-**Bước 5 — Hoàn thiện đánh giá rủi ro.** Xem dữ liệu, đường khai thác, nhà thầu, tài khoản có quyền cao, khả năng giám sát và mức độ phơi nhiễm. Yêu cầu Legal/Compliance xác nhận nghĩa vụ ngoài nội bộ trước khi đưa ra kết luận về quyền cho phép.
+**Step 5 — Complete risk assessment.** Evaluate data, exploit paths, contractors, high-privilege accounts, monitoring capability, and exposure. Request Legal/Compliance confirmation on external obligations before concluding authorization eligibility.
 
-**Bước 6 — Phương án quản lý.** Đóng cổng trực tiếp, xác minh MFA cho mọi actor thuộc phạm vi, đưa log tới kho bảo vệ, đặt milestones và owner cho nâng cấp; sau đó gửi phê duyệt đúng thẩm quyền với hạn ngắn và trigger review. Nếu các điều kiện không thể đạt hoặc có nghĩa vụ không cho phép ngoại lệ, phải **giới hạn/dừng đường quản trị rủi ro hoặc thay phương án kỹ thuật**.
+**Step 6 — Management plan.** Close direct ports, verify MFA across all in-scope actors, route logs to protected storage, set upgrade milestones and owner; then submit to proper authority for short-term approval with review triggers. If conditions cannot be met or obligations forbid exceptions, **restrict/halt risky management paths or switch technical approaches**.
 
-**Bước 7 — Retest và kết luận.** Dù ngoại lệ quản trị về sau đạt, control MFA native vẫn chưa đạt theo mục tiêu được định nghĩa; ghi riêng tình trạng control gốc, control bù trừ, phê duyệt và nghĩa vụ ngoài tổ chức. Chỉ đóng sau khi triển khai giải pháp đáp ứng control và kiểm thử không còn đường bypass.
+**Step 7 — Retest and conclude.** Even if governance exception passes later, native MFA remains unmet against defined objectives; separately record original control, compensating controls, approval, and external obligations. Close only after deploying a compliant solution and testing zero bypass paths.
 
-### 17.3. Bảng kết luận tại thời điểm ban đầu
+### 17.3. Initial conclusion summary table
 
-| Hạng mục | Bằng chứng ban đầu | Kết luận |
+| Item | Initial Evidence | Conclusion |
 |---|---|---|
-| Control MFA gốc | Ứng dụng không hỗ trợ MFA native | **FAIL** cho yêu cầu hiện tại. |
-| Authorization | Service Owner chưa đủ quyền theo chính sách | **FAIL** về điều kiện phê duyệt nếu đang coi là active. |
-| MFA qua bastion | Đã bật cho nhân viên; nhà thầu chưa kiểm tra | **INCONCLUSIVE** cho toàn bộ actor. |
-| Chặn đường bypass | Cổng trực tiếp còn mở | **FAIL** đối với kiểm soát bù trừ. |
-| Logging retention | Chỉ 7 ngày, không đáp ứng policy đã nêu | **FAIL** theo control logging, cần xử lý riêng. |
-| Legal/contract applicability | Chưa rà soát | **INCONCLUSIVE**, chưa thể kết luận được quyền ngoại lệ. |
-| Remediation timeline | Chưa có milestone/owner | **FAIL** đối với điều kiện kế hoạch khắc phục đầy đủ. |
+| Original MFA control | Application lacks native MFA | **FAIL** for current requirement. |
+| Authorization | Service Owner lacks authority per policy | **FAIL** on approval conditions if treated as active. |
+| Bastion MFA | Enabled for staff; contractors unchecked | **INCONCLUSIVE** across all actors. |
+| Bypass path blocking | Direct port remains open | **FAIL** for compensating control. |
+| Logging retention | Only 7 days, fails stated policy | **FAIL** on logging control; handle separately. |
+| Legal/contract applicability | Unreviewed | **INCONCLUSIVE**; cannot conclude exception eligibility. |
+| Remediation timeline | Missing milestones/owner | **FAIL** on complete remediation plan conditions. |
 
-**Kết luận:** Không thể gọi trường hợp này “compliant with exception” tại thời điểm ban đầu. Nếu vì tính thiết yếu nghiệp vụ vẫn cần truy cập để khắc phục, phải dùng cơ chế khẩn và điều kiện bảo vệ phù hợp theo thẩm quyền; không ký hậu kiểm giả để che việc truy cập ngoài phê duyệt.
+**Conclusion:** This case cannot be labeled `"compliant with exception"` initially. If business criticality requires immediate access to remediate, use emergency procedures and authorized safeguards; never sign fake post-approvals to mask unauthorized access.
 
-## 18. Trường hợp đặc biệt: Nghĩa vụ không được phép “waive” nội bộ
+## 18. Special case: Obligations prohibited from internal "waiver"
 
-Giả sử doanh nghiệp xử lý dữ liệu của khách hàng theo hợp đồng quy định một biện pháp bảo mật bắt buộc, không có điều khoản cho phép thay thế đơn phương. Đội kỹ thuật cho rằng biện pháp hiện tại khác nhưng “tương đương 90%” và trưởng bộ phận kỹ thuật duyệt ngoại lệ.
+Suppose an enterprise processes customer data under a contract mandating a specific security measure without unilateral substitution clauses. Engineering believes the current measure differs yet is "90% equivalent" and the engineering lead approves an exception.
 
-Điều cần xem xét:
+Items to examine:
 
-1. **Contractual obligation:** cách diễn đạt, phạm vi, quyền sửa đổi, người có quyền chấp thuận và yêu cầu thông báo.
-2. **Legal applicability:** luật bắt buộc nào áp dụng, có quy trình miễn trừ hợp lệ hay không; không suy đoán từ tên framework.
-3. **Evidence of equivalence:** biện pháp thay thế giảm rủi ro ra sao; kết quả kiểm thử và giới hạn.
-4. **Decision path:** đàm phán, bổ sung phụ lục hợp đồng hoặc thay thiết kế nếu được phép; không che sự khác biệt bằng ticket nội bộ.
-5. **Reporting:** trong khi chưa giải quyết, báo trạng thái không phù hợp hoặc chưa đủ bằng chứng theo định nghĩa, phân công remediation và đánh giá tác động.
+1. **Contractual obligation:** exact wording, scope, amendment rights, authorized approver, and notification duties.
+2. **Legal applicability:** which mandatory laws apply, whether valid exemption processes exist—never infer from framework names.
+3. **Evidence of equivalence:** how the substitute reduces risk; test results and limitations.
+4. **Decision path:** negotiate, add contract addenda, or redesign if permitted; never mask differences with internal tickets.
+5. **Reporting:** while unresolved, report nonconforming or insufficient-evidence status per definitions, assign remediation, and assess impact.
 
-Trong ngữ cảnh GDPR, HIPAA, PCI DSS, tiêu chuẩn chứng nhận hoặc luật địa phương, **cơ chế sử dụng biện pháp thay thế và ngoại lệ rất khác nhau**. Không khẳng định mọi chuẩn cho phép “compensating control” theo cùng thủ tục, hay mọi nonconformity đều có thể giải quyết bằng chấp nhận rủi ro. Hãy đối chiếu phiên bản yêu cầu hiện hành và tư vấn chuyên môn phù hợp, tách kỹ thuật khỏi kết luận pháp lý.
+Across GDPR, HIPAA, PCI DSS, certification schemes, or local laws, **mechanisms for substitutes and exceptions vary widely**. Never assert all standards permit "compensating controls" via the same workflow, or that every nonconformity can be solved by risk acceptance. Consult current requirement versions and specialist counsel, separating technical facts from legal conclusions.
 
-## 19. Sai lầm phổ biến và cách phòng tránh
+## 19. Common mistakes and how to prevent them
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng ngoại lệ như một nhãn biến FAIL thành PASS. | Báo cáo assurance không còn trung thực. | Tách control effectiveness, exception governance và risk decision. |
-| Phê duyệt nghĩa vụ bắt buộc bằng chữ ký nội bộ. | Rủi ro vi phạm pháp luật/hợp đồng vẫn tồn tại. | Kiểm tra applicability, thẩm quyền và cơ chế hợp lệ trước approval. |
-| Ngoại lệ không giới hạn asset hoặc actor. | Phạm vi mở rộng âm thầm, khó giám sát. | Dùng asset IDs, identities, action, environment, data scope cụ thể. |
-| Đặt hạn “cho đến khi có bản vá”. | Ngoại lệ kéo dài vô thời hạn. | Chốt expiry, milestones, trigger và escalation. |
-| Cho phép một người tự phê duyệt mọi thứ. | Xung đột lợi ích và thiếu độc lập. | Tách quyền request, assess, risk accept và verify phù hợp. |
-| Chỉ mô tả control bù trừ, không test. | Không biết có bypass hay không. | Test end-to-end, lưu raw evidence và retest định kỳ. |
-| Nhầm detection với prevention tương đương. | Tấn công xảy ra trước khi alert được xử lý. | Đánh giá mục tiêu kiểm soát và khả năng giảm rủi ro còn lại. |
-| Không theo dõi asset/config drift. | Tài sản mới nằm ngoài phê duyệt nhưng vẫn dùng waiver cũ. | Giám sát inventory, effective config và điều kiện kích hoạt review. |
-| Gia hạn tự động vì đã được duyệt kỳ trước. | Không xét rủi ro mới và nguyên nhân chậm sửa. | Yêu cầu reassessment và phê duyệt lại dựa trên bằng chứng mới. |
-| Ticket remediation đóng dù retest chưa đạt. | Root cause tồn tại, finding bị che. | Retest control gốc, owner khác xác nhận nếu cần. |
-| Chỉ đếm ngoại lệ “active”, bỏ quá hạn. | Dashboard đẹp nhưng thiếu trung thực. | Báo tất cả trạng thái pending, denied, expired, revoked và closed. |
-| Không lưu history hoặc approval version. | Không chứng minh được thời kỳ nào cho phép điều gì. | Immutable/versioned decision log, timestamps, audit trail. |
-| Gộp policy, contract và legal exception. | Nhầm thẩm quyền và nghĩa vụ thông báo. | Phân loại nguồn yêu cầu, lập hồ sơ liên kết nhưng giữ outcome riêng. |
-| Giữ ngoại lệ cho tài sản đã xóa mà không đối soát. | Danh mục sai và quyền tạm có thể còn. | Kiểm tra decommission, revoke quyền và đóng theo bằng chứng. |
+| Using exception as a label turning `FAIL` into `PASS` | Assurance report loses honesty. | Separate control effectiveness, exception governance, and risk decisions. |
+| Approving mandatory obligations with internal signatures | Legal/contractual breach risk persists. | Check applicability, authority, and valid mechanisms pre-approval. |
+| Exceptions unbounded by assets or actors | Scope creeps silently; hard to monitor. | Specify asset IDs, identities, actions, environments, data scope. |
+| Setting expiry "until patch available" | Exceptions drag indefinitely. | Lock expiries, milestones, triggers, and escalations. |
+| Letting one person self-approve everything | Conflict of interest and zero independence. | Segregate request, assess, risk accept, and verify roles appropriately. |
+| Describing compensating controls without testing | Blind to bypass paths. | Test end-to-end, save raw evidence, and retest periodically. |
+| Confusing detection with equivalent prevention | Attacks succeed before alerts are handled. | Evaluate control objective and residual risk reduction. |
+| Not tracking asset/config drift | New assets sit outside approval while inheriting old waivers. | Monitor inventories, effective configs, and review triggers. |
+| Auto-renewing because approved last period | Ignores fresh risks and delay causes. | Require reassessment and re-approval based on new evidence. |
+| Closing remediation tickets despite failed retest | Root cause persists; finding masked. | Retest original control; require independent confirmation if needed. |
+| Counting only "active" exceptions, ignoring overdue | Pretty yet dishonest dashboard. | Report all pending, denied, expired, revoked, and closed statuses. |
+| Dropping history or approval versions | Cannot prove what was permitted when. | Immutable/versioned decision logs, timestamps, audit trails. |
+| Merging policy, contract, and legal exceptions | Confuses authority and notification duties. | Classify sources, link records, yet keep outcomes separate. |
+| Keeping exceptions for deleted assets unreconciled | Bad catalog and lingering temp rights. | Check decommissioning, revoke rights, close with evidence. |
 
-## 20. Checklist đánh giá Exception compliance
+## 20. Exception compliance assessment checklist
 
-Trước khi phê duyệt, gia hạn hoặc đóng một ngoại lệ, người làm security assurance cần xác minh:
+Prior to approving, renewing, or closing an exception, security assurance practitioners must verify:
 
-1. **Yêu cầu gốc:** Có control/requirement ID, nguồn, phiên bản, ngày hiệu lực và tiêu chí cần đáp ứng không?
-2. **Applicability:** Yêu cầu có áp dụng cho scope này không? Ngoại lệ có được phép theo chính sách, hợp đồng và luật không?
-3. **Tình trạng thực tế:** Có phép kiểm tra và evidence cho lệch hiện tại, không dựa riêng vào mô tả của người đề nghị không?
-4. **Phạm vi:** Asset, actor, region, môi trường, dữ liệu, đường truy cập và hành động được phép có giới hạn rõ không?
-5. **Rủi ro:** Threat scenario, exposure, impact, dữ liệu và residual risk đã được đánh giá theo khung được duyệt chưa?
-6. **Biện pháp bù trừ:** Có control ID, kết quả thử hiệu lực, giới hạn, chủ sở hữu và cơ chế theo dõi không?
-7. **Thẩm quyền:** Người phê duyệt có đúng quyền, không xung đột vai trò; compliance/legal đã tham gia khi cần chưa?
-8. **Thời gian:** Có ngày bắt đầu/hết hạn, mốc đánh giá, remediation deadline và người xử lý không?
-9. **Giám sát:** Có phát hiện khi policy drift, tài sản mới, nguy cơ tăng, control bù trừ lỗi hoặc có incident không?
-10. **Evidence:** Có nguồn, timestamp, scope, test procedure, artifact, reviewer, decision log và version phù hợp không?
-11. **Kết luận:** Đã tách kết quả control gốc, governance ngoại lệ, compensating control và nghĩa vụ bên ngoài chưa?
-12. **Gia hạn:** Có reassessment, bằng chứng mới, nguyên nhân chậm, phương án thay thế và quyết định đúng quyền không?
-13. **Khắc phục:** Control gốc đã retest trên toàn bộ scope và finding đã đóng theo bằng chứng chưa?
-14. **Lịch sử:** Các kỳ FAIL, thời hạn hết hiệu lực, ngoại lệ được duyệt và kết quả sau sửa có được bảo toàn không?
-15. **Liên tục:** Có cơ chế đo coverage, overdue, repeat exceptions và cải tiến control/architecture để giảm nguyên nhân tái diễn không?
+1. **Original requirement:** Are control/requirement ID, source, version, effective date, and acceptance criteria documented?
+2. **Applicability:** Does the requirement apply to this scope? Are exceptions allowed by policy, contracts, and law?
+3. **Actual state:** Are there checks and evidence for the live deviation rather than relying solely on the requester's description?
+4. **Scope:** Are assets, actors, regions, environments, data, access paths, and permitted actions narrowly bounded?
+5. **Risk:** Have threat scenarios, exposure, impact, data, and residual risk been evaluated under the approved framework?
+6. **Compensating measures:** Are control IDs, effectiveness test results, limitations, owners, and monitoring documented?
+7. **Authority:** Do approvers hold valid authority without role conflicts; were Compliance/Legal consulted when needed?
+8. **Timing:** Are start/expiry dates, review milestones, remediation deadlines, and owners specified?
+9. **Monitoring:** Are policy drift, new assets, rising threats, compensating-control failures, or incidents detected?
+10. **Evidence:** Are source, timestamps, scope, test procedure, artifacts, reviewer, decision log, and versions intact?
+11. **Conclusions:** Are original control outcomes, exception governance, compensating controls, and external obligations separated?
+12. **Renewals:** Are reassessments, fresh evidence, delay reasons, alternatives, and authorized re-approvals recorded?
+13. **Remediation:** Has the original control been retested across full scope and finding closed with evidence?
+14. **History:** Are past `FAIL` periods, expirations, approved exceptions, and post-fix results preserved?
+15. **Continuity:** Are coverage, overdue rates, repeat exceptions, and architectural improvements tracked to reduce recurring causes?
 
-**Exception compliance có giá trị security assurance khi tổ chức không che khuất sự lệch khỏi yêu cầu, mà chứng minh được ranh giới cho phép, quyền quyết định, mức rủi ro, hiệu lực biện pháp bù trừ, kế hoạch khắc phục và trạng thái từng kỳ bằng bằng chứng có thể truy vết. Một ngoại lệ được quản trị tốt là ngoại lệ có điều kiện, có hạn và có đường kết thúc — không phải giấy phép bỏ qua tuân thủ vô thời hạn.**
+**Exception compliance delivers security assurance value when organizations do not conceal departures from requirements, but instead prove allowed boundaries, decision authority, risk levels, compensating control effectiveness, remediation plans, and period-by-period status with traceable evidence. A well-governed exception is conditional, time-bound, and has an exit path—not an open-ended license to skip compliance.**

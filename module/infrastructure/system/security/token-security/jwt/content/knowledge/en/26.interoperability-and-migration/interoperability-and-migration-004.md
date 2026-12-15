@@ -1,81 +1,81 @@
-# Tương thích chữ ký ECDSA giữa JOSE và API mật mã
+# ECDSA Signature Compatibility Between JOSE and Cryptographic APIs
 
-## 1. Vì sao hai hệ thống cùng dùng ECDSA vẫn không xác minh được chữ ký?
+## 1. Why Do Two Systems Both Using ECDSA Still Fail Signature Verification?
 
-ECDSA là thuật toán chữ ký số dựa trên đường cong elliptic. JOSE và nhiều thư viện mật mã đều hỗ trợ ECDSA, nhưng điều đó không có nghĩa byte chữ ký do một bên tạo ra có thể chuyển trực tiếp sang bên kia.
+ECDSA is a digital signature algorithm based on elliptic curves. Both JOSE and many cryptographic libraries support ECDSA, but that does not mean signature bytes produced by one side can be passed directly to the other.
 
-Khác biệt phổ biến nằm ở cách tuần tự hóa chữ ký:
+The common difference lies in how the signature is serialized:
 
-- JWS theo JOSE biểu diễn chữ ký ECDSA bằng hai số nguyên không dấu có độ dài cố định, ghép nối theo thứ tự R rồi S.
-- Nhiều API mật mã tổng quát biểu diễn chữ ký ECDSA dưới dạng ASN.1 DER: một SEQUENCE chứa hai INTEGER có độ dài biến đổi.
+- JWS under JOSE represents an ECDSA signature as two fixed-length unsigned integers concatenated in the order `R` followed by `S`.
+- Many general-purpose cryptographic APIs represent an ECDSA signature in ASN.1 DER format: a `SEQUENCE` containing two variable-length `INTEGER`s.
 
-Hai dạng này biểu diễn cùng một cặp giá trị toán học (r, s), nhưng byte khác nhau. Nếu đưa chữ ký DER trực tiếp vào trường signature của JWS, hoặc đưa chữ ký JOSE raw vào API chỉ nhận DER, xác minh thường thất bại.
+Both formats encode the exact same mathematical pair `(r, s)`, but their bytes differ. Passing a DER signature directly into the JWS signature field, or passing a raw JOSE signature into an API that accepts only DER, typically causes verification to fail.
 
-Ngoài định dạng chữ ký, hai bên còn phải thống nhất:
+Beyond signature format, both sides must also agree on:
 
-- Đường cong elliptic và kích thước khóa.
-- Thuật toán băm.
-- Dữ liệu chính xác được ký.
-- API nhận message hay digest đã băm.
-- Cách mã hóa Base64URL trong JWS.
-- Cách biểu diễn public key và private key.
-- Quy tắc kiểm tra chữ ký và xử lý lỗi.
+- Elliptic curve and key size.
+- Hash algorithm.
+- Exact bytes being signed.
+- Whether the API expects the message or a precomputed digest.
+- Base64URL encoding in JWS.
+- Public and private key representations.
+- Signature validation and error-handling rules.
 
-Vì vậy, kiểm tra “cả hai đều hỗ trợ ECDSA” là chưa đủ. Cần đối chiếu toàn bộ hợp đồng JOSE và hợp đồng API mật mã.
+Therefore, checking "both sides support ECDSA" is not enough. You must verify the entire JOSE contract and cryptographic API contract.
 
-## 2. Các thuật toán ECDSA trong JWA
+## 2. ECDSA Algorithms in JWA
 
-RFC 7518 định nghĩa ba thuật toán ECDSA phổ biến cho JWS:
+RFC 7518 defines three common ECDSA algorithms for JWS:
 
-| JWS alg | Đường cong | Hàm băm | Độ rộng mỗi số R/S | Độ dài chữ ký JOSE |
+| JWS alg | Curve | Hash function | Width of each R/S | JOSE signature length |
 | --- | --- | --- | ---: | ---: |
-| ES256 | P-256 (secp256r1/prime256v1) | SHA-256 | 32 byte | 64 byte |
-| ES384 | P-384 (secp384r1) | SHA-384 | 48 byte | 96 byte |
-| ES512 | P-521 (secp521r1) | SHA-512 | 66 byte | 132 byte |
+| ES256 | P-256 (`secp256r1`/`prime256v1`) | SHA-256 | 32 bytes | 64 bytes |
+| ES384 | P-384 (`secp384r1`) | SHA-384 | 48 bytes | 96 bytes |
+| ES512 | P-521 (`secp521r1`) | SHA-512 | 66 bytes | 132 bytes |
 
-Tên ES512 chỉ định ECDSA trên đường cong P-521 kết hợp SHA-512. Nó không có nghĩa đường cong có kích thước 512 bit. P-521 có trường 521 bit, nên mỗi tọa độ/số nguyên chữ ký cần tối đa 66 byte.
+The name `ES512` specifies ECDSA over curve `P-521` combined with SHA-512. It does not mean the curve is 512 bits. `P-521` has a 521-bit field, so each coordinate/signature integer requires up to 66 bytes.
 
-### 2.1. Đường cong phải khớp chính xác
+### 2.1. The Curve Must Match Exactly
 
-P-256, P-384 và P-521 là các lựa chọn đường cong cụ thể. Không thay thế bằng một đường cong khác chỉ vì kích thước gần tương đương hoặc thư viện dùng tên alias khác.
+`P-256`, `P-384`, and `P-521` are specific curve selections. Never substitute another curve simply because its bit size is similar or a library uses different alias names.
 
-Một số tên thường gặp:
+Common aliases:
 
-- P-256 có thể xuất hiện dưới tên secp256r1 hoặc prime256v1.
-- P-384 thường có tên secp384r1.
-- P-521 thường có tên secp521r1.
+- `P-256` may appear as `secp256r1` or `prime256v1`.
+- `P-384` is commonly named `secp384r1`.
+- `P-521` is commonly named `secp521r1`.
 
-Tên alias có thể khác giữa API, nhưng tham số đường cong phải chỉ cùng một nhóm toán học. Không nhầm P-256 với secp256k1; chúng là hai đường cong khác nhau.
+Aliases may vary between APIs, but the curve parameters must point to the exact same mathematical group. Never confuse `P-256` with `secp256k1`; they are two different curves.
 
-### 2.2. Thuật toán băm là một phần của alg
+### 2.2. The Hash Algorithm Is Part of `alg`
 
-Không tự chọn SHA-256 cho mọi ECDSA signature. JWS ES256, ES384 và ES512 lần lượt gắn với SHA-256, SHA-384 và SHA-512 theo JWA.
+Do not arbitrarily pick SHA-256 for every ECDSA signature. JWS `ES256`, `ES384`, and `ES512` are paired with SHA-256, SHA-384, and SHA-512 respectively per JWA.
 
-Nếu bên ký dùng P-256/SHA-384 trong khi bên xác minh xử lý theo ES256/P-256/SHA-256, chữ ký sẽ không khớp. Cặp curve/hash phải được ràng buộc bởi token profile và thuật toán JOSE được cho phép.
+If the signing side uses `P-256`/SHA-384 while the verifying side verifies under `ES256`/`P-256`/SHA-256, the signature will not match. The curve/hash pair must be bound by the token profile and allowed JOSE algorithms.
 
-## 3. Hai định dạng chữ ký: JOSE raw và ASN.1 DER
+## 3. Two Signature Formats: JOSE Raw vs. ASN.1 DER
 
-### 3.1. Dạng JOSE: R nối S với độ rộng cố định
+### 3.1. JOSE Format: Fixed-Width `R` Followed by `S`
 
-Trong JWS, chữ ký ECDSA được tạo từ hai số nguyên r và s:
+In JWS, an ECDSA signature is constructed from two integers `r` and `s`:
 
 ~~~text
 JOSE_SIGNATURE = I2OSP(r, width) || I2OSP(s, width)
 ~~~
 
-I2OSP biểu diễn một số nguyên không dấu thành chuỗi octet big-endian có độ rộng cố định. width là 32 byte cho ES256, 48 byte cho ES384 và 66 byte cho ES512.
+`I2OSP` converts an unsigned integer into a fixed-width big-endian octet string. `width` is 32 bytes for `ES256`, 48 bytes for `ES384`, and 66 bytes for `ES512`.
 
-Vì độ rộng cố định, chữ ký JOSE có độ dài chính xác:
+Because of fixed width, JOSE signatures have exact lengths:
 
-- ES256: 32 + 32 = 64 byte.
-- ES384: 48 + 48 = 96 byte.
-- ES512: 66 + 66 = 132 byte.
+- `ES256`: `32 + 32 = 64` bytes.
+- `ES384`: `48 + 48 = 96` bytes.
+- `ES512`: `66 + 66 = 132` bytes.
 
-Không có byte tag ASN.1, không có trường length và không có separator giữa R và S. Consumer biết điểm chia từ thuật toán/curve đã được cấu hình.
+There are no ASN.1 tag bytes, no length fields, and no separator between `R` and `S`. The consumer knows the split point from the configured algorithm/curve.
 
-### 3.2. Dạng ASN.1 DER: SEQUENCE hai INTEGER
+### 3.2. ASN.1 DER Format: `SEQUENCE` of Two `INTEGER`s
 
-Nhiều API mật mã trả về chữ ký dạng ASN.1 Distinguished Encoding Rules (DER), có cấu trúc khái quát:
+Many cryptographic APIs return signatures in ASN.1 Distinguished Encoding Rules (DER) format, structured conceptually as:
 
 ~~~text
 ECDSA-Signature ::= SEQUENCE {
@@ -84,20 +84,20 @@ ECDSA-Signature ::= SEQUENCE {
 }
 ~~~
 
-DER là encoding có cấu trúc:
+DER is a structured encoding:
 
-- SEQUENCE có tag và length.
-- Mỗi INTEGER có tag, length và nội dung.
-- INTEGER ASN.1 là số nguyên có dấu theo biểu diễn two's complement.
-- Độ dài INTEGER thay đổi theo giá trị và quy tắc biểu diễn số dương.
+- `SEQUENCE` has a tag and length.
+- Each `INTEGER` has a tag, length, and content octets.
+- An ASN.1 `INTEGER` is a signed two's-complement integer.
+- The `INTEGER` length varies depending on the value and positive-sign encoding rules.
 
-Nếu byte cao nhất của một INTEGER dương có bit cao bằng 1, DER thêm byte 00 ở đầu để tránh diễn giải thành số âm. Nếu có các byte zero dư thừa ở đầu, DER canonical loại bỏ chúng.
+If the highest bit of the most significant byte of a positive `INTEGER` is 1, DER prepends a `00` byte to prevent it from being interpreted as negative. If there are redundant leading zero bytes, canonical DER strips them.
 
-Vì vậy, chữ ký DER có độ dài biến đổi. Nó không có độ dài 64/96/132 byte cố định như chữ ký JOSE.
+Consequently, DER signatures have variable length. They do not have the fixed 64/96/132-byte length of JOSE signatures.
 
-### 3.3. Minh họa sự khác nhau
+### 3.3. Illustrating the Difference
 
-Giả sử R và S đều có độ rộng 32 byte:
+Suppose `R` and `S` each have width 32 bytes:
 
 ~~~text
 JOSE:
@@ -111,11 +111,11 @@ DER:
     Total length varies
 ~~~
 
-Hai chữ ký có thể chứa cùng giá trị r và s, nhưng DER có tag/length và quy tắc INTEGER; JOSE chỉ ghép hai octet string có độ rộng cố định. Không thể chỉ đổi tên định dạng hoặc Base64URL encode lại để chuyển đổi.
+Both signatures can hold the exact same `r` and `s` values, but DER adds tags/lengths and `INTEGER` sign rules, whereas JOSE simply concatenates two fixed-width octet strings. You cannot convert between them by merely renaming the format or re-encoding Base64URL.
 
-## 4. Vị trí chữ ký trong JWS Compact Serialization
+## 4. Signature Placement in JWS Compact Serialization
 
-JWS Compact Serialization gồm ba phần Base64URL:
+JWS Compact Serialization consists of three Base64URL parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -125,9 +125,9 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Với ECDSA, phần signature là Base64URL encoding không padding của chuỗi byte JOSE R || S, không phải ASN.1 DER.
+For ECDSA, the signature part is the unpadded Base64URL encoding of the JOSE `R || S` byte sequence, not ASN.1 DER.
 
-Ví dụ header:
+Header example:
 
 ~~~json
 {
@@ -137,7 +137,7 @@ Ví dụ header:
 }
 ~~~
 
-Signing input chính xác là:
+The exact signing input is:
 
 ~~~text
 ASCII(
@@ -147,52 +147,52 @@ ASCII(
 )
 ~~~
 
-Chữ ký được tạo trên signing input này theo thuật toán ES256. Sau đó byte signature JOSE được Base64URL encode và nối thành compact token.
+The signature is computed over this signing input using `ES256`. Then the JOSE signature bytes are Base64URL-encoded and appended to form the compact token.
 
-### 4.1. Không ký JSON object trừu tượng
+### 4.1. Do Not Sign an Abstract JSON Object
 
-Verifier phải dùng chính xác các byte signing input trong JWS. Không decode JSON rồi serialize lại header hoặc payload trước khi verify. Việc serialize lại có thể thay đổi:
+The verifier must use the exact signing input bytes from the JWS. Never decode JSON and re-serialize the header or payload before verifying. Re-serialization can alter:
 
-- Thứ tự member.
-- Khoảng trắng.
-- Escape sequence.
-- Cách biểu diễn số.
-- Encoding Unicode.
+- Member order.
+- Whitespace.
+- Escape sequences.
+- Number formatting.
+- Unicode encoding.
 
-Các biểu diễn JSON khác nhau có thể mang cùng ý nghĩa ở tầng ứng dụng nhưng tạo ra byte khác nhau và chữ ký khác nhau. JWS xác minh byte được ký, không xác minh một object JSON đã được chuẩn hóa ngầm.
+Different JSON representations can carry the same application-level meaning yet yield different bytes and different signatures. JWS verifies the signed bytes, not an implicitly canonicalized JSON object.
 
-### 4.2. Base64URL không phải bước chuyển đổi DER
+### 4.2. Base64URL Is Not a DER Conversion Step
 
-Base64URL chỉ biến byte thành chuỗi ký tự để truyền trong compact serialization. Nó không chuyển ASN.1 DER thành JOSE raw.
+Base64URL only encodes bytes into characters for transport in compact serialization. It does not convert ASN.1 DER into JOSE raw.
 
-Sai:
+Incorrect:
 
 ~~~text
 JWS signature segment = BASE64URL(DER_signature)
 ~~~
 
-Đúng:
+Correct:
 
 ~~~text
 JWS signature segment = BASE64URL(R_fixed_width || S_fixed_width)
 ~~~
 
-Nếu API ký trả DER, phải chuyển DER sang JOSE raw trước khi Base64URL encode. Nếu API verify nhận DER, phải chuyển JOSE raw sang DER trước khi gọi API đó.
+If the signing API outputs DER, convert DER to JOSE raw before Base64URL-encoding. If the verifying API expects DER, convert JOSE raw to DER before calling that API.
 
-## 5. Chuyển đổi DER sang JOSE raw
+## 5. Converting DER to JOSE Raw
 
-Chuyển đổi phải thực hiện trên cấu trúc ASN.1 đã parse và kiểm tra, không cắt byte theo offset giả định.
+Conversion must operate on a parsed and validated ASN.1 structure, never by slicing bytes at assumed offsets.
 
-Quy trình khái quát:
+General procedure:
 
-1. Parse DER như một ASN.1 SEQUENCE.
-2. Yêu cầu sequence chứa đúng hai INTEGER là R và S.
-3. Xác nhận encoding DER hợp lệ/canonical theo parser và policy.
-4. Xác nhận R và S là số nguyên dương, khác zero và nhỏ hơn bậc của nhóm đường cong.
-5. Lấy biểu diễn unsigned big-endian của từng giá trị.
-6. Loại bỏ byte zero dẫn đầu chỉ phục vụ biểu diễn số dương trong DER.
-7. Left-pad mỗi giá trị bằng byte zero đến đúng độ rộng của curve.
-8. Ghép hai phần theo thứ tự R rồi S.
+1. Parse DER as an ASN.1 `SEQUENCE`.
+2. Require the sequence to contain exactly two `INTEGER`s, `R` and `S`.
+3. Verify valid/canonical DER encoding per parser and policy.
+4. Verify `R` and `S` are positive, non-zero integers strictly less than the curve group order.
+5. Extract the unsigned big-endian representation of each value.
+6. Strip the leading zero byte that serves solely as DER positive sign-padding.
+7. Left-pad each value with zero bytes to the exact curve width.
+8. Concatenate the two parts in `R` then `S` order.
 
 ~~~text
 function derToJose(derSignature, width, curveOrder):
@@ -217,20 +217,20 @@ function derToJose(derSignature, width, curveOrder):
     return rFixed || sFixed
 ~~~
 
-Điểm quan trọng là bỏ byte 00 chỉ khi nó là sign-padding của DER INTEGER. Không được xóa mọi byte zero ở đầu sau khi đã chuyển sang fixed-width, vì zero đầu là một phần bắt buộc của biểu diễn JOSE.
+The key point is to strip a `00` byte only when it is DER `INTEGER` sign-padding. Never strip all leading zero bytes after converting to fixed width, because leading zeros are a mandatory part of the JOSE representation.
 
-## 6. Chuyển đổi JOSE raw sang DER
+## 6. Converting JOSE Raw to DER
 
-Chiều ngược lại cũng cần parse đúng độ rộng:
+The reverse direction also requires parsing at the exact width:
 
-1. Xác định curve/width từ alg đã được policy cho phép.
-2. Yêu cầu signature có đúng 2 * width byte.
-3. Chia chính xác thành R và S.
-4. Parse mỗi nửa như unsigned big-endian integer.
-5. Kiểm tra 1 <= r < n và 1 <= s < n, trong đó n là bậc nhóm.
-6. Mã hóa mỗi giá trị thành ASN.1 DER INTEGER dương canonical.
-7. Bọc hai INTEGER trong ASN.1 DER SEQUENCE.
-8. Truyền DER signature cho API mật mã nếu API đó yêu cầu DER.
+1. Determine curve/width from the policy-allowed `alg`.
+2. Require the signature to be exactly `2 * width` bytes.
+3. Split cleanly into `R` and `S`.
+4. Parse each half as an unsigned big-endian integer.
+5. Verify `1 <= r < n` and `1 <= s < n`, where `n` is the group order.
+6. Encode each value as a canonical positive ASN.1 DER `INTEGER`.
+7. Wrap both `INTEGER`s in an ASN.1 DER `SEQUENCE`.
+8. Pass the DER signature to the cryptographic API if that API requires DER.
 
 ~~~text
 function joseToDer(joseSignature, width, curveOrder):
@@ -251,19 +251,19 @@ function joseToDer(joseSignature, width, curveOrder):
     return derEncodeSequence(rInteger, sInteger)
 ~~~
 
-derEncodePositiveInteger phải tạo encoding DER canonical: bỏ zero đầu không cần thiết và thêm một byte 00 khi bit cao nhất của byte đầu tiên là 1 để INTEGER không bị hiểu là âm. Với P-521, sequence DER có thể cần dạng length nhiều byte vì tổng nội dung có thể vượt 127 byte.
+`derEncodePositiveInteger` must produce canonical DER encoding: strip unnecessary leading zeros and add a `00` byte when the top bit of the first byte is 1 so the `INTEGER` is not interpreted as negative. For `P-521`, the DER `SEQUENCE` may require multi-byte length encoding because the total content can exceed 127 bytes.
 
-### 6.1. Không dùng độ dài DER cố định
+### 6.1. Do Not Assume a Fixed DER Length
 
-Không giả định ES256 DER luôn dài 70 hoặc 71/72 byte, ES384 luôn dài một số byte cố định, hoặc ES512 luôn có một kích thước cố định. Giá trị R/S và sign-padding ảnh hưởng độ dài. Parser phải đọc tag và length theo ASN.1 DER.
+Never assume `ES256` DER is always 70 or 71/72 bytes, `ES384` is always one fixed length, or `ES512` is always one fixed size. The values of `R`/`S` and sign-padding affect the length. Parsers must read tags and lengths according to ASN.1 DER.
 
-Không chấp nhận một cấu trúc có INTEGER thứ ba, trailing bytes, INTEGER âm, encoding không canonical hoặc giá trị nằm ngoài miền hợp lệ.
+Reject structures with a third `INTEGER`, trailing bytes, negative `INTEGER`s, non-canonical encoding, or out-of-range values.
 
-## 7. Độ rộng cố định và leading zero
+## 7. Fixed Width and Leading Zeros
 
-Một lỗi chuyển đổi phổ biến là loại bỏ zero đầu của R hoặc S rồi ghép trực tiếp. Điều này làm chữ ký ngắn hơn độ dài JOSE yêu cầu và khiến điểm chia R/S sai.
+A common conversion bug is stripping leading zeros from `R` or `S` and concatenating directly. This makes the signature shorter than JOSE requires and shifts the `R`/`S` split boundary.
 
-Ví dụ với ES256:
+Example with `ES256`:
 
 ~~~text
 R mathematical value:
@@ -281,279 +281,279 @@ Signature:
     R[32] || S[32] = 64 bytes
 ~~~
 
-DER INTEGER lại dùng độ dài tối thiểu để biểu diễn số dương. Nếu giá trị có byte đầu 0x80 đến 0xFF, DER thêm 0x00 để giữ dấu dương. Byte này không thuộc giá trị toán học.
+DER `INTEGER`, by contrast, uses the minimum length needed to represent a positive integer. If the value has a leading byte from `0x80` to `0xFF`, DER prepends `0x00` to keep the sign positive. That byte is not part of the mathematical value.
 
-Đối với P-521:
+For `P-521`:
 
-- Độ rộng JOSE của R và S là 66 byte.
-- Không được dùng 65 byte chỉ vì nhiều thư viện hiển thị số nguyên theo số bit gần nhất.
-- Giá trị nhỏ hơn 2^520 có thể cần zero padding ở đầu để đủ 66 byte.
-- Vì P-521 chỉ cần 521 bit trong trường 528 bit, byte đầu của số R/S luôn có các bit cao bằng zero; INTEGER DER của giá trị hợp lệ có thể dài tối đa 66 byte. Tuy nhiên, SEQUENCE chứa hai INTEGER có thể vượt 127 byte và cần dạng length nhiều byte.
+- The JOSE width of `R` and `S` is 66 bytes.
+- Never use 65 bytes simply because some libraries display integer sizes rounded to the nearest bit boundary.
+- Values smaller than `2^520` may need leading zero padding to reach 66 bytes.
+- Since `P-521` uses only 521 bits inside a 528-bit field, the top byte of valid `R`/`S` values always has zero upper bits; a valid DER `INTEGER` is at most 66 bytes. However, a `SEQUENCE` containing both `INTEGER`s can exceed 127 bytes and require multi-byte DER length encoding.
 
-## 8. JWK key representation khác signature representation
+## 8. JWK Key Representation Differs from Signature Representation
 
-JWK EC thường biểu diễn public key bằng:
+An EC JWK typically represents a public key with:
 
-- kty: loại khóa, thường là EC.
-- crv: đường cong, ví dụ P-256, P-384, P-521.
-- x, y: tọa độ public.
-- d: tham số private nếu JWK chứa private key; không được công bố trong JWKS public.
+- `kty`: key type, `EC`.
+- `crv`: curve, e.g., `P-256`, `P-384`, `P-521`.
+- `x`, `y`: public coordinates.
+- `d`: private parameter if the JWK holds a private key; must never be published in a public JWKS.
 
-x, y là Base64urlUInt theo quy tắc JWK, còn chữ ký JOSE ECDSA là hai phần fixed-width. Không dùng cùng một hàm encode/decode cho cả hai nếu hàm không thể hiện rõ quy tắc biểu diễn.
+`x` and `y` follow JWK rules (`Base64urlUInt`/fixed field width per spec), whereas a JOSE ECDSA signature is two fixed-width parts. Do not share a single encode/decode helper for both unless the function explicitly captures each representation's rules.
 
-Với Base64urlUInt, số nguyên được biểu diễn bằng số byte tối thiểu cần thiết. Khi tạo EC public key cho API yêu cầu tọa độ đúng độ rộng, cần chuyển về độ rộng curve tương ứng. Với signature JOSE, R và S luôn có độ rộng cố định theo thuật toán.
+With `Base64urlUInt`, integers are represented in the minimum number of bytes needed. When building an EC public key for an API requiring curve-width coordinates, pad to the corresponding curve width. For JOSE signatures, `R` and `S` are always fixed width per algorithm.
 
-Không nhầm:
+Do not confuse:
 
-| Dữ liệu | Biểu diễn thường gặp |
+| Data | Typical representation |
 | --- | --- |
-| JWK x, y | Base64urlUInt của tọa độ public |
-| JWK d | Base64urlUInt của tham số private; phải giữ bí mật |
-| JWS ECDSA signature | Fixed-width R || S, rồi Base64URL |
-| API ECDSA signature | Có thể là ASN.1 DER hoặc raw P1363 tùy API |
-| EC private key file | PEM/DER container như PKCS#8 hoặc định dạng khác |
-| EC public key file | PEM/DER container như SubjectPublicKeyInfo hoặc định dạng khác |
+| JWK `x`, `y` | Public coordinate encoding |
+| JWK `d` | Private parameter encoding; must remain secret |
+| JWS ECDSA signature | Fixed-width `R \|\| S`, then Base64URL |
+| API ECDSA signature | May be ASN.1 DER or raw P1363 depending on API |
+| EC private key file | PEM/DER container such as PKCS#8 or another format |
+| EC public key file | PEM/DER container such as SubjectPublicKeyInfo or another format |
 
-PEM, PKCS#8 và SubjectPublicKeyInfo mô tả container/encoding của key. Chúng không tự cho biết chữ ký đầu ra dùng DER hay JOSE raw.
+PEM, PKCS#8, and SubjectPublicKeyInfo describe key containers/encodings. They do not by themselves indicate whether output signatures use DER or JOSE raw.
 
-Raw ECDSA theo IEEE P1363 thường cũng là hai số unsigned fixed-width ghép R || S. Nếu API thực sự dùng quy ước P1363, cùng curve, cùng độ rộng và cùng thứ tự big-endian, byte signature có thể tương thích trực tiếp với JOSE mà không cần chuyển đổi DER. Vẫn phải kiểm tra tài liệu API và test vector; tên “raw” đơn lẻ chưa đủ để kết luận định dạng.
+Raw ECDSA per IEEE P1363 is also normally two fixed-width unsigned integers concatenated as `R || S`. If an API truly follows the P1363 convention with the same curve, same width, and big-endian order, the signature bytes may be directly compatible with JOSE without DER conversion. Still, verify the API documentation and test vectors; the word "raw" alone is insufficient to guarantee format.
 
-## 9. Phân biệt API nhận message và API nhận digest
+## 9. Distinguishing Message-Level APIs from Digest-Level APIs
 
-Ngoài định dạng signature, API có thể khác nhau ở điểm băm dữ liệu.
+Beyond signature format, APIs can differ in where data is hashed.
 
-### 9.1. API ký message
+### 9.1. Message-Signing APIs
 
-Một API cấp cao có thể nhận message bytes và tự áp dụng hash được chọn:
+A high-level API may accept message bytes and apply the selected hash internally:
 
 ~~~text
 signature = sign(messageBytes, ECDSA_P256_SHA256)
 ~~~
 
-Trong trường hợp này, caller truyền đúng JWS Signing Input. Không tự SHA-256 trước nếu API sẽ tự hash, nếu không sẽ ký trên SHA-256 của digest thay vì trên signing input theo ES256.
+In this case, the caller passes the exact JWS Signing Input. Do not pre-hash with SHA-256 if the API hashes internally, otherwise you will sign the SHA-256 of the digest instead of the `ES256` signing input.
 
-### 9.2. API ký digest
+### 9.2. Digest-Signing APIs
 
-Một API cấp thấp có thể yêu cầu digest đã tính:
+A low-level API may require a precomputed digest:
 
 ~~~text
 digest = SHA256(jwsSigningInput)
 signature = signDigest(privateKey, digest)
 ~~~
 
-Chỉ dùng API digest-level khi hợp đồng xác định rõ nó mong đợi digest nào và không tự hash lần nữa. Cần kiểm tra API có tự truncation digest theo quy tắc ECDSA/curve hay caller phải xử lý.
+Only use a digest-level API when the contract explicitly specifies which digest it expects and guarantees it will not hash again. Verify whether the API handles digest truncation per ECDSA/curve rules or expects the caller to handle it.
 
-### 9.3. Tránh double hashing và hash mismatch
+### 9.3. Avoiding Double Hashing and Hash Mismatches
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Hash signing input trước rồi truyền vào API SignData vốn tự hash.
-- Truyền raw JSON payload thay vì JWS Signing Input.
-- Băm chuỗi compact JWT hoàn chỉnh, bao gồm cả signature segment.
-- Dùng SHA-256 cho ES384/ES512.
-- Một bên ký digest, bên kia verify message.
+- Hashing the signing input before passing it to a `SignData`-style API that hashes internally.
+- Passing the raw JSON payload instead of the JWS Signing Input.
+- Hashing the complete compact JWT string, including the signature segment.
+- Using SHA-256 for `ES384`/`ES512`.
+- One side signing a digest while the other verifies a message.
 
-Kiểm thử cần chứng minh cả hai phía dùng cùng signing input và cùng quy tắc hash.
+Tests must prove both sides use the exact same signing input and hashing rules.
 
-## 10. ECDSA nonce k và tính an toàn của quá trình ký
+## 10. ECDSA Nonce `k` and Signing Security
 
-ECDSA dùng một giá trị nonce bí mật tạm thời k cho mỗi lần ký. Nonce này khác với JWT claim jti, OAuth nonce hoặc DPoP server nonce.
+ECDSA uses a temporary secret nonce value `k` for each signature. This nonce is distinct from the JWT `jti` claim, OAuth `nonce`, or DPoP server nonce.
 
-Nếu cùng private key tái sử dụng cùng k cho hai thông điệp khác nhau, hoặc nonce có thể đoán/thiên lệch, attacker có thể suy ra private key từ các chữ ký. Vì vậy:
+If the same private key reuses the same `k` across two different messages, or if the nonce is predictable/biased, an attacker can recover the private key from the signatures. Therefore:
 
-- Nguồn ngẫu nhiên phải đủ mạnh nếu API dùng nonce ngẫu nhiên.
-- Không tự triển khai sinh k bằng PRNG thông thường.
-- Không tái sử dụng nonce giữa các lần ký.
-- Bảo vệ khỏi side-channel và lỗi triển khai trong thiết bị ký.
-- Ưu tiên thư viện/cryptographic module được duy trì và có kiểm chứng.
+- The randomness source must be cryptographically strong when using random nonces.
+- Never implement `k` generation using a standard non-cryptographic PRNG.
+- Never reuse nonces across signatures.
+- Protect against side-channel attacks and implementation bugs in the signing device.
+- Prefer maintained, audited libraries and cryptographic modules.
 
-RFC 6979 định nghĩa cách tạo nonce ECDSA xác định từ private key và digest, giúp tránh phụ thuộc vào random nonce cho mỗi lần ký. Chữ ký xác định theo RFC 6979 vẫn là chữ ký ECDSA hợp lệ; tuy nhiên, việc hai bên có cùng deterministic implementation không phải điều kiện để xác minh lẫn nhau.
+RFC 6979 defines deterministic ECDSA nonce generation from the private key and digest, eliminating reliance on per-signature random nonces. Deterministic signatures per RFC 6979 are valid ECDSA signatures; however, having both sides use the same deterministic implementation is not required for mutual verification.
 
-Hai chữ ký ECDSA khác byte vẫn có thể hợp lệ cho cùng signing input và public key vì nonce k có thể khác nhau. Interoperability test phải kiểm tra verify thành công, không yêu cầu hai lần ký tạo ra chuỗi signature giống hệt nhau.
+Two ECDSA signatures with different bytes can both be valid for the same signing input and public key because the nonce `k` can differ. Interoperability tests must assert verification success, not require two signing runs to produce identical signature strings.
 
-## 11. High-S/low-S và tính chuẩn hóa chữ ký
+## 11. High-S / Low-S and Signature Canonicalization
 
-Với một chữ ký ECDSA hợp lệ (r, s), cặp (r, n - s) cũng có thể xác minh hợp lệ trong cùng nhóm, với n là bậc của nhóm. Đây là một dạng signature malleability: một thông điệp có thể có nhiều biểu diễn chữ ký hợp lệ.
+For any valid ECDSA signature `(r, s)`, the pair `(r, n - s)` also verifies validly in the same group, where `n` is the group order. This is a form of signature malleability: one message can have multiple valid signature representations.
 
-Một số giao thức hoặc hệ sinh thái áp dụng quy tắc low-S để chọn một biểu diễn chuẩn, thường yêu cầu s <= n/2. Tuy nhiên, không nên tự áp đặt quy tắc low-S lên mọi JWS ECDSA nếu token profile hoặc giao thức không yêu cầu.
+Some protocols or ecosystems enforce a low-S rule to select a canonical representation, typically requiring `s <= n/2`. However, do not arbitrarily enforce low-S on all ECDSA JWS tokens unless the token profile or protocol requires it.
 
-Khi tích hợp:
+When integrating:
 
-- Xác định verifier có enforce low-S hay không.
-- Không giả định mọi API ký đều normalize S giống nhau.
-- Nếu profile yêu cầu low-S, normalize hoặc reject theo đúng contract và test hai phía.
-- Không thay đổi S tùy tiện sau khi ký mà không hiểu tác động đến chữ ký và semantics.
-- Không dùng signature bytes làm định danh duy nhất của thông điệp nếu hệ thống phải chịu được malleability.
+- Determine whether the verifier enforces low-S.
+- Do not assume all signing APIs normalize `S` identically.
+- If the profile requires low-S, normalize or reject according to the exact contract and test both sides.
+- Never modify `S` arbitrarily after signing without understanding its effect on signatures and semantics.
+- Never use raw signature bytes as a unique message identifier if the system must tolerate malleability.
 
-Đối với JWT, nên dùng claims/identifier phù hợp như jti và trạng thái nghiệp vụ để nhận diện token/operation, không dựa vào hash của signature bytes như một định danh logic duy nhất.
+For JWT, use appropriate claims/identifiers such as `jti` and business state to identify tokens/operations, rather than relying on a hash of signature bytes as a unique logical identifier.
 
-## 12. Ràng buộc thuật toán, curve và key
+## 12. Binding Algorithm, Curve, and Key
 
-Khi verify JWS, thuật toán trong JOSE header là dữ liệu đầu vào. Verifier phải có allowlist và ràng buộc key với algorithm/curve.
+When verifying a JWS, the algorithm in the JOSE header is untrusted input. The verifier must enforce an allowlist and bind keys to algorithms/curves.
 
-Ví dụ các điều kiện cho ES256:
+Example conditions for `ES256`:
 
-- JWS alg là ES256.
-- JWK kty là EC.
-- JWK crv là P-256.
-- Public key có tọa độ hợp lệ trên curve.
-- Key được phép dùng cho verify/sign theo metadata và policy.
-- Hash là SHA-256.
-- Signature segment decode thành đúng 64 byte JOSE raw.
+- JWS `alg` is `ES256`.
+- JWK `kty` is `EC`.
+- JWK `crv` is `P-256`.
+- Public key coordinates are valid on the curve.
+- Key is authorized for `verify`/`sign` per metadata and policy.
+- Hash is SHA-256.
+- Signature segment decodes to exactly 64 JOSE raw bytes.
 
-Tương tự, ES384 phải dùng P-384/SHA-384/96-byte signature; ES512 phải dùng P-521/SHA-512/132-byte signature.
+Similarly, `ES384` must use `P-384`/SHA-384/96-byte signature; `ES512` must use `P-521`/SHA-512/132-byte signature.
 
-Không:
+Never:
 
-- Dùng khóa P-256 để xác minh token khai báo ES384.
-- Chấp nhận alg chỉ vì API mật mã có thể thử một số thuật toán.
-- Dùng private JWK lấy từ token làm nguồn khóa tin cậy.
-- Lấy public key từ URL tùy ý trong header.
-- Dùng cùng key ID cho nhiều issuer mà không namespace theo issuer.
-- Tự fallback từ ES256 sang thuật toán khác khi verify thất bại.
+- Use a `P-256` key to verify a token claiming `ES384`.
+- Accept an `alg` simply because the crypto API supports trying several algorithms.
+- Use a private JWK embedded in a token as a trusted key source.
+- Fetch public keys from arbitrary URLs in headers.
+- Share the same key ID across multiple issuers without namespacing by issuer.
+- Automatically fall back from `ES256` to another algorithm when verification fails.
 
-## 13. Quy trình tích hợp giữa JOSE và API mật mã
+## 13. Integration Flow Between JOSE and Cryptographic APIs
 
-### 13.1. Khi ký JWS bằng API mật mã trả DER
-
-~~~text
-1. Tạo protected header và payload bytes.
-2. Base64URL encode header và payload theo JWS.
-3. Tạo signing input chính xác: encodedHeader + "." + encodedPayload.
-4. Ký signing input bằng đúng curve và hash theo ES alg.
-5. Nhận DER signature từ crypto API.
-6. Parse DER và kiểm tra R/S.
-7. Chuyển R/S thành fixed-width JOSE raw.
-8. Base64URL encode raw signature, không padding.
-9. Ghép ba phần thành JWS Compact Serialization.
-~~~
-
-### 13.2. Khi verify JWS bằng API mật mã nhận DER
+### 13.1. Signing JWS with a Crypto API That Returns DER
 
 ~~~text
-1. Parse compact JWS và giới hạn kích thước đầu vào.
-2. Đọc header chưa xác minh; chỉ dùng để chọn profile/key trong cấu hình tin cậy.
-3. Kiểm tra alg được allowlist và curve/key tương ứng.
-4. Decode signature segment từ Base64URL.
-5. Kiểm tra độ dài raw signature là 2 * curveWidth.
-6. Tách R và S, kiểm tra miền giá trị.
-7. Chuyển JOSE raw thành ASN.1 DER canonical.
-8. Tạo đúng signing input từ hai phần compact đầu.
-9. Gọi crypto API verify với đúng curve/hash/key.
-10. Nếu chữ ký hợp lệ, tiếp tục validate iss, aud, exp, nbf, typ và profile.
+1. Build protected header and payload bytes.
+2. Base64URL-encode header and payload per JWS.
+3. Construct exact signing input: encodedHeader + "." + encodedPayload.
+4. Sign signing input using the exact curve and hash for the ES alg.
+5. Receive DER signature from the crypto API.
+6. Parse DER and validate R/S.
+7. Convert R/S to fixed-width JOSE raw.
+8. Base64URL-encode raw signature without padding.
+9. Join the three parts into JWS Compact Serialization.
 ~~~
 
-Nếu thư viện JOSE đã xử lý chuyển đổi raw/DER nội bộ, không chuyển đổi lần thứ hai. Chỉ thêm adapter khi ranh giới API thực sự yêu cầu.
+### 13.2. Verifying JWS with a Crypto API That Expects DER
 
-## 14. Các lỗi tích hợp phổ biến
+~~~text
+1. Parse compact JWS and enforce input size limits.
+2. Read unverified header; use only to select profile/key from trusted configuration.
+3. Verify alg is allowlisted and matches curve/key.
+4. Base64URL-decode signature segment.
+5. Verify raw signature length equals 2 * curveWidth.
+6. Split R and S, validate range.
+7. Convert JOSE raw to canonical ASN.1 DER.
+8. Construct exact signing input from the first two compact segments.
+9. Call crypto API verify with exact curve/hash/key.
+10. If signature is valid, continue validating iss, aud, exp, nbf, typ, and profile.
+~~~
 
-| Lỗi | Nguyên nhân | Biểu hiện/cách xử lý |
+If the JOSE library already handles raw/DER conversion internally, do not convert a second time. Add an adapter only at API boundaries that actually require it.
+
+## 14. Common Integration Mistakes
+
+| Mistake | Cause | Symptom / Resolution |
 | --- | --- | --- |
-| Đưa DER trực tiếp vào JWS | JOSE yêu cầu fixed-width R||S | Chuyển DER sang raw trước Base64URL |
-| Đưa raw JOSE vào API chỉ nhận DER | API parser chờ ASN.1 SEQUENCE | Chuyển raw sang DER canonical |
-| Signature dài sai | Sai curve hoặc bỏ leading zero | Kiểm tra độ dài 64/96/132 byte |
-| R/S bị đảo | Adapter ghép sai thứ tự | Luôn dùng R trước S |
-| Mất zero padding | Cắt zero đầu trong fixed-width raw | Left-pad từng số đúng độ rộng |
-| DER INTEGER bị âm | Không xử lý sign-padding | Parse INTEGER dương canonical |
-| Dùng SHA-256 cho mọi ES alg | Không ràng buộc hash theo alg | ES256/384/512 dùng đúng hash |
-| Double hashing | Dùng API message và tự băm trước | Chọn message API hoặc digest API |
-| Ký payload thay signing input | Không tuân theo JWS | Ký đúng encodedHeader + "." + encodedPayload |
-| Re-serialize JSON khi verify | Signing bytes thay đổi | Dùng nguyên compact signing input |
-| Dùng curve alias sai | Nhầm curve tương tự | Kiểm tra tham số curve, không chỉ tên |
-| So sánh byte signature của hai lần ký | ECDSA có nonce khác nhau | Verify kết quả, không so byte |
-| Tự áp low-S | Hai phía khác policy | Chốt profile và kiểm thử tương thích |
-| Chấp nhận DER malformed | Parser quá dễ dãi | Strict DER parsing và kiểm tra miền R/S |
+| Putting DER directly into JWS | JOSE requires fixed-width `R\|\|S` | Convert DER to raw before Base64URL |
+| Feeding JOSE raw into DER-only API | API parser expects ASN.1 `SEQUENCE` | Convert raw to canonical DER |
+| Wrong signature length | Wrong curve or stripped leading zero | Check 64/96/132-byte lengths |
+| `R`/`S` swapped | Adapter joins in wrong order | Always place `R` before `S` |
+| Lost zero padding | Stripped leading zeros in fixed-width raw | Left-pad each integer to exact width |
+| Negative DER `INTEGER` | Missing sign-padding handling | Parse canonical positive `INTEGER`s |
+| Using SHA-256 for all `ES` algs | Hash not bound to `alg` | `ES256`/`384`/`512` use matching hashes |
+| Double hashing | Using message API after pre-hashing | Choose either message API or digest API |
+| Signing payload instead of signing input | Non-compliance with JWS | Sign exact `encodedHeader + "." + encodedPayload` |
+| Re-serializing JSON during verify | Signing bytes altered | Use exact compact signing input |
+| Wrong curve alias | Confusing similar curves | Verify curve parameters, not just name |
+| Comparing signature bytes across two runs | ECDSA uses distinct nonces | Verify signatures, do not compare bytes |
+| Enforcing low-S unilaterally | Policy mismatch across sides | Align profile and test compatibility |
+| Accepting malformed DER | Overly permissive parser | Strict DER parsing and `R`/`S` range validation |
 
-## 15. Kiểm thử tương thích liên thư viện
+## 15. Cross-Library Compatibility Testing
 
-Test interoperability nên có ít nhất hai hướng:
+Interoperability tests should cover at least two directions:
 
-- Bên JOSE ký, API mật mã xác minh.
-- API mật mã ký, bên JOSE xác minh.
+- JOSE side signs, cryptographic API verifies.
+- Cryptographic API signs, JOSE side verifies.
 
-Thực hiện riêng cho từng thuật toán/curve được triển khai.
+Run separately for each deployed algorithm/curve.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Test | ES256 | ES384 | ES512 | Kết quả mong đợi |
+| Test | ES256 | ES384 | ES512 | Expected outcome |
 | --- | --- | --- | --- | --- |
-| JOSE sign → JOSE verify | Có | Có | Có | Thành công |
-| JOSE sign → API verify | Có | Có | Có | Thành công sau adapter nếu cần |
-| API sign → JOSE verify | Có | Có | Có | Thành công sau adapter nếu cần |
-| DER signature bị đưa trực tiếp vào JWS | Có | Có | Có | Bị phát hiện/từ chối |
-| Raw signature đưa vào DER-only API | Có | Có | Có | Adapter chuyển đổi trước verify |
-| Signature thiếu byte leading zero | Có | Có | Có | Từ chối độ dài sai |
-| Signature thừa byte | Có | Có | Có | Từ chối |
-| R/S bằng zero hoặc ngoài bậc curve | Có | Có | Có | Từ chối |
-| Sai hash hoặc sai curve | Có | Có | Có | Từ chối |
-| Payload/header bị sửa | Có | Có | Có | Từ chối chữ ký |
+| JOSE sign → JOSE verify | Yes | Yes | Yes | Success |
+| JOSE sign → API verify | Yes | Yes | Yes | Success via adapter if needed |
+| API sign → JOSE verify | Yes | Yes | Yes | Success via adapter if needed |
+| DER signature placed directly into JWS | Yes | Yes | Yes | Detected/rejected |
+| Raw signature passed to DER-only API | Yes | Yes | Yes | Adapter converts before verify |
+| Signature missing leading zero byte | Yes | Yes | Yes | Rejected for invalid length |
+| Signature with extra bytes | Yes | Yes | Yes | Rejected |
+| `R`/`S` equal to zero or exceeding curve order | Yes | Yes | Yes | Rejected |
+| Wrong hash or wrong curve | Yes | Yes | Yes | Rejected |
+| Modified payload/header | Yes | Yes | Yes | Signature rejected |
 
-### 15.2. Test vector và property test
+### 15.2. Test Vectors and Property Tests
 
-Nên dùng test vector chuẩn từ RFC 7515 và RFC 7518, cùng test vector của thư viện/crypto provider đang tích hợp.
+Use standard test vectors from RFC 7515 and RFC 7518, together with test vectors from the integrated library/crypto provider.
 
-Property test hữu ích:
+Useful property tests:
 
-- DER sang JOSE rồi về DER giữ nguyên giá trị toán học R/S.
-- JOSE sang DER rồi về JOSE tạo lại đúng chuỗi fixed-width ban đầu nếu đầu vào hợp lệ.
-- Mọi signature JOSE được tạo ra có độ dài chính xác theo curve.
-- DER malformed không được parser chấp nhận.
-- Signature hợp lệ verify được ở thư viện độc lập thứ hai.
-- Signature bytes bị sửa phải verify thất bại.
+- DER to JOSE and back to DER preserves the mathematical `R`/`S` values.
+- JOSE to DER and back to JOSE reproduces the exact original fixed-width sequence for valid inputs.
+- Every generated JOSE signature has the exact length for its curve.
+- Malformed DER is never accepted by the parser.
+- Valid signatures verify in a second independent library.
+- Modified signature bytes fail verification.
 
-Không yêu cầu sign(message) chạy hai lần phải tạo byte giống nhau. Với ECDSA dùng nonce ngẫu nhiên, chữ ký có thể khác nhau nhưng đều verify thành công. Nếu hệ thống yêu cầu deterministic signature, đó là yêu cầu riêng về cách sinh nonce, không phải điều kiện interoperability cơ bản.
+Do not require running `sign(message)` twice to produce identical bytes. With random-nonce ECDSA, signatures can differ byte-for-byte yet all verify validly. If a system requires deterministic signatures, that is a separate requirement on nonce generation, not a basic interoperability requirement.
 
-## 16. Kiểm tra lỗi và giới hạn đầu vào
+## 16. Error Checking and Input Limits
 
-Chữ ký là dữ liệu không đáng tin cậy. Adapter phải từ chối dữ liệu sai trước khi gọi crypto API hoặc phải xử lý exception theo hướng fail-closed.
+Signatures are untrusted input. Adapters must reject malformed inputs before calling cryptographic APIs or fail closed on exceptions.
 
-Kiểm tra:
+Checks:
 
-- Base64URL sai định dạng hoặc vượt giới hạn kích thước.
-- JWS không có đúng ba phần compact.
-- Signature segment decode ra độ dài không đúng.
-- DER thiếu SEQUENCE/INTEGER, length sai hoặc có trailing bytes.
-- INTEGER âm, zero, vượt độ rộng hoặc vượt bậc curve.
-- DER có encoding không canonical.
-- Key curve không khớp alg.
-- Public key không nằm trên curve hoặc tham số không hợp lệ.
-- Header có alg không được cho phép.
-- kid không thuộc key set của issuer tin cậy.
+- Malformed Base64URL or oversized inputs.
+- JWS does not have exactly three compact segments.
+- Decoded signature segment has wrong length.
+- DER missing `SEQUENCE`/`INTEGER`, invalid length, or trailing bytes.
+- Negative, zero, oversized, or out-of-order `INTEGER`s.
+- Non-canonical DER encoding.
+- Key curve does not match `alg`.
+- Public key not on curve or invalid parameters.
+- Header contains disallowed `alg`.
+- `kid` not in trusted issuer's key set.
 
-Không thử lần lượt DER, raw, nhiều curve hoặc nhiều hash cho đến khi một cách verify thành công. Tự động dò định dạng làm mờ contract, mở rộng bề mặt tấn công và có thể tạo cách diễn giải khác nhau giữa các verifier.
+Never try DER, raw, multiple curves, or multiple hashes sequentially until one succeeds. Auto-detecting formats blurs the contract, expands the attack surface, and can cause divergent interpretations across verifiers.
 
-## 17. Di trú từ API ECDSA hiện có sang JOSE
+## 17. Migrating Existing ECDSA APIs to JOSE
 
-Khi chuyển một hệ thống ký ECDSA hiện hữu sang JWT/JWS, cần kiểm kê rõ:
+When migrating an existing ECDSA signing system to JWT/JWS, inventory:
 
-1. Curve và key pair hiện tại.
-2. Hash đang được API áp dụng.
-3. API nhận message hay digest.
-4. Signature output là DER hay raw P1363.
-5. Public key được phân phối dưới PEM, DER hay JWK.
-6. JOSE alg tương ứng có được hỗ trợ không.
-7. Adapter chuyển đổi nằm ở bên ký, bên verify hay thư viện JOSE.
-8. Cách rotation và kid được quản lý.
-9. Consumer nào cần cập nhật và thứ tự rollout.
+1. Current curve and key pair.
+2. Hash currently applied by the API.
+3. Whether the API takes a message or a digest.
+4. Whether signature output is DER or raw P1363.
+5. Whether public keys are distributed as PEM, DER, or JWK.
+6. Whether the corresponding JOSE `alg` is supported.
+7. Whether the conversion adapter lives on the signing side, verifying side, or inside the JOSE library.
+8. How rotation and `kid` are managed.
+9. Which consumers must be updated and in what rollout order.
 
-Không đổi đồng thời curve, hash, key format, signature format và token profile nếu không cần thiết. Di trú theo từng bước giúp xác định lỗi tương thích.
+Avoid changing curve, hash, key format, signature format, and token profile simultaneously unless necessary. Step-by-step migration makes compatibility failures easier to isolate.
 
-### 17.1. Chiến lược rollout
+### 17.1. Rollout Strategy
 
-- Tạo key mới hoặc xác định key hiện có có đúng curve/profile không.
-- Công bố public JWK phù hợp, không công bố private parameter.
-- Bổ sung adapter/JOSE library và kiểm thử hai chiều.
-- Chạy shadow verification trên token test hoặc traffic được kiểm soát; không dùng kết quả shadow để cấp quyền.
-- Triển khai verifier hỗ trợ key/alg mới trước khi issuer bắt đầu phát hành token.
-- Phát hành token mới với alg, kid và profile rõ ràng.
-- Theo dõi lỗi verify theo issuer, kid, alg và consumer.
-- Loại bỏ đường xác minh cũ sau khi hết thời gian chuyển tiếp và token cũ không còn được chấp nhận.
+- Generate new keys or confirm existing keys match the required curve/profile.
+- Publish the matching public JWK without publishing private parameters.
+- Add the adapter/JOSE library and test bidirectionally.
+- Run shadow verification on test tokens or controlled traffic; never use shadow results to grant access.
+- Deploy verifiers supporting the new key/`alg` before the issuer starts issuing tokens.
+- Issue new tokens with explicit `alg`, `kid`, and profile.
+- Monitor verification errors by issuer, `kid`, `alg`, and consumer.
+- Remove the legacy verification path after the transition window ends and legacy tokens are no longer accepted.
 
-Nếu cần hỗ trợ đồng thời token cũ và mới, dùng allowlist profile rõ ràng. Không cho phép một token tự chọn format hoặc thuật toán bất kỳ.
+If old and new tokens must be supported simultaneously, use an explicit profile allowlist. Never let a token pick an arbitrary format or algorithm.
 
-## 18. Quan sát vận hành và xử lý sự cố
+## 18. Operational Observability and Troubleshooting
 
-Khi chữ ký không tương thích, log/metric nên phân biệt:
+When signatures fail interoperability, logs and metrics should distinguish:
 
 - Signature length mismatch.
 - JOSE raw/DER format mismatch.
@@ -561,46 +561,46 @@ Khi chữ ký không tương thích, log/metric nên phân biệt:
 - Curve/key mismatch.
 - Algorithm/hash mismatch.
 - Signature verification failure.
-- Unknown kid/key lookup failure.
+- Unknown `kid`/key lookup failure.
 - Issuer/audience/profile validation failure.
 
-Không ghi private key, raw token hoặc toàn bộ signature/payload nhạy cảm vào log. Có thể ghi alg, kid, issuer đã chuẩn hóa, độ dài signature và mã lỗi kỹ thuật. Hạn chế log chi tiết parser ở môi trường production để tránh lộ dữ liệu hoặc tạo log injection.
+Never log private keys, raw tokens, or sensitive full signatures/payloads. You may log `alg`, `kid`, normalized issuer, signature length, and technical error codes. Restrict verbose parser logs in production to avoid data leaks or log injection.
 
-Một lỗi format thường xuất hiện đồng loạt ở một nhóm consumer sau khi rollout thư viện hoặc adapter. Theo dõi tỷ lệ lỗi theo phiên bản producer/consumer giúp khoanh vùng nhanh hơn.
+A format mismatch often shows up across a whole cohort of consumers after rolling out a library or adapter. Tracking error rates by producer/consumer version speeds up isolation.
 
-## 19. Tình huống tự kiểm tra
+## 19. Self-Check Scenario
 
-Issuer phát hành JWS với alg=ES256. API mật mã của một consumer nhận message bytes và trả về chữ ký ASN.1 DER. Nhóm tích hợp Base64URL encode trực tiếp byte DER thành signature segment. Một consumer JOSE khác từ chối mọi token, dù public key và curve đều là P-256.
+An issuer issues a JWS with `alg=ES256`. A consumer's cryptographic API accepts message bytes and returns an ASN.1 DER signature. The integration team directly Base64URL-encodes the DER bytes into the signature segment. Another JOSE consumer rejects every token, even though both public key and curve are `P-256`.
 
-**Câu hỏi 1:** Vì sao chữ ký bị từ chối?
+**Question 1:** Why are the signatures rejected?
 
-**Trả lời:** JWS ECDSA yêu cầu signature segment là Base64URL của R || S với mỗi phần 32 byte. Consumer đang nhận Base64URL của ASN.1 DER SEQUENCE, nên định dạng và độ dài không đúng JOSE.
+**Answer:** JWS ECDSA requires the signature segment to be Base64URL of `R || S` with 32 bytes each. The consumer is receiving Base64URL of an ASN.1 DER `SEQUENCE`, so both format and length violate JOSE.
 
-**Câu hỏi 2:** Có cần đổi private/public key không?
+**Question 2:** Must the private/public keys be replaced?
 
-**Trả lời:** Không nhất thiết. Nếu key pair là P-256 hợp lệ và hash là SHA-256, có thể giữ key và chuyển DER signature sang JOSE raw bằng adapter đúng chuẩn. Cần xác nhận API thực sự ký đúng JWS Signing Input.
+**Answer:** Not necessarily. If the key pair is valid `P-256` and the hash is SHA-256, you can keep the keys and convert the DER signature to JOSE raw with a compliant adapter. Confirm that the API actually signs the exact JWS Signing Input.
 
-**Câu hỏi 3:** Nếu bỏ zero đầu của R/S để rút ngắn DER thì có đúng không?
+**Question 3:** Is stripping leading zeros from `R`/`S` to shorten DER valid?
 
-**Trả lời:** Không được thao tác bằng cách cắt byte tùy tiện. DER phải được parse theo ASN.1; JOSE raw phải left-pad mỗi số về đúng 32 byte. Zero đầu có ý nghĩa khác nhau trong hai định dạng.
+**Answer:** Never manipulate signatures by arbitrary byte slicing. DER must be parsed via ASN.1; JOSE raw must left-pad each number to exactly 32 bytes. Leading zeros have different meanings in the two formats.
 
-**Câu hỏi 4:** Hai lần ký cùng payload có bắt buộc tạo signature bytes giống nhau không?
+**Question 4:** Must two signing operations on the same payload produce identical signature bytes?
 
-**Trả lời:** Không. ECDSA có thể dùng nonce k khác nhau và tạo các chữ ký khác byte nhưng đều hợp lệ. Kiểm tra tương thích bằng verify, không bằng so sánh byte chữ ký.
+**Answer:** No. ECDSA can use different nonces `k` and produce different signature bytes that all verify validly. Test compatibility by verification, not by comparing signature bytes.
 
-## 20. Ghi nhớ
+## 20. Summary
 
-JOSE ECDSA và nhiều API mật mã dùng cùng thuật toán toán học nhưng có thể khác định dạng byte. JWS yêu cầu chữ ký raw R || S với độ rộng cố định: 64 byte cho ES256, 96 byte cho ES384 và 132 byte cho ES512. Nhiều API trả ASN.1 DER có độ dài biến đổi.
+JOSE ECDSA and many cryptographic APIs use the same underlying mathematical algorithm yet differ in byte formatting. JWS requires fixed-width raw `R || S` signatures: 64 bytes for `ES256`, 96 bytes for `ES384`, and 132 bytes for `ES512`. Many APIs return variable-length ASN.1 DER.
 
-Muốn liên thông, phải chuyển đổi DER/raw đúng quy tắc, giữ leading zero theo đúng định dạng, ràng buộc curve/hash với JOSE alg và ký chính xác JWS Signing Input. Cũng cần phân biệt API nhận message với API nhận digest, quản lý nonce ECDSA an toàn và không so sánh byte giữa các chữ ký ECDSA khác lần ký.
+For interoperability, convert properly between DER and raw, preserve leading zeros according to each format's rules, bind curve/hash to JOSE `alg`, and sign the exact JWS Signing Input. Also distinguish message APIs from digest APIs, manage ECDSA nonces safely, and never compare byte equality across separate ECDSA signing operations.
 
-**Tương thích ECDSA không chỉ là cùng curve và cùng hash; nó còn là cùng dữ liệu được ký, cùng quy tắc xử lý digest và đúng định dạng chữ ký ở ranh giới JOSE/API.**
+**ECDSA compatibility is not just having the same curve and hash; it also requires the exact same signed input, the same digest handling rules, and the right signature format at the JOSE/API boundary.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Signing Input, Compact Serialization và test vector ECDSA.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): cấu trúc JWK/JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): ES256, ES384, ES512 và định dạng ECDSA signature trong JOSE.
-- [RFC 6979 — Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA)](https://www.rfc-editor.org/rfc/rfc6979): sinh nonce ECDSA xác định.
-- [SEC 1 — Elliptic Curve Cryptography](https://www.secg.org/sec1-v2.pdf): biểu diễn và thao tác chữ ký/khóa elliptic curve.
-- [ITU-T X.690 — ASN.1 encoding rules](https://www.itu.int/rec/T-REC-X.690): BER/CER/DER và encoding ASN.1.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Signing Input, Compact Serialization, and ECDSA test vectors.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS structure.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): `ES256`, `ES384`, `ES512`, and ECDSA signature format in JOSE.
+- [RFC 6979 — Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA)](https://www.rfc-editor.org/rfc/rfc6979): deterministic ECDSA nonce generation.
+- [SEC 1 — Elliptic Curve Cryptography](https://www.secg.org/sec1-v2.pdf): elliptic curve signature/key representations and operations.
+- [ITU-T X.690 — ASN.1 encoding rules](https://www.itu.int/rec/T-REC-X.690): BER/CER/DER and ASN.1 encoding.

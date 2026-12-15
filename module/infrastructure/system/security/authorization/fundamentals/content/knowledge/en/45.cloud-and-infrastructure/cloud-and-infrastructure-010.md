@@ -1,34 +1,34 @@
-# Cloud audit authorization: Kiểm toán quyết định và quyền truy cập trên hạ tầng cloud
+# Cloud Audit Authorization: Auditing Authorization Decisions and Access in Cloud Infrastructure
 
-Trong một ứng dụng chạy trên cloud, việc gọi API thành công không chỉ phụ thuộc vào user có đăng nhập hay không. Một yêu cầu có thể đi qua identity provider, API gateway, ứng dụng, service account, IAM của nhà cung cấp cloud, storage policy và cơ chế phân quyền theo tenant. Sau một sự cố rò rỉ hoặc thay đổi quyền, nhóm bảo mật cần trả lời được **ai đã yêu cầu hành động gì, trên tài nguyên nào, dưới danh tính/quyền nào, vì sao được cho phép hoặc từ chối, và hành động đó có thực sự diễn ra không**.
+In a cloud-hosted application, a successful API call depends on more than whether a user logged in. A request can traverse an identity provider, API gateway, application, service account, cloud provider IAM, storage policies, and per-tenant authorization mechanisms. After a data leak or permission change, security teams must answer **who requested which action, on which resource, under which identity/permissions, why it was permitted or denied, and whether the action actually took place**.
 
-**Cloud audit authorization** là quá trình thiết kế, thu thập, bảo vệ và khai thác bằng chứng kiểm toán liên quan đến **quyết định phân quyền và việc sử dụng quyền** trong cloud. Nó bao gồm hai chiều không thể tách rời:
+**Cloud audit authorization** is the process of designing, collecting, protecting, and utilizing audit evidence related to **authorization decisions and the exercise of permissions** in the cloud. It comprises two inseparable dimensions:
 
-1. **Audit việc cấp và sử dụng quyền:** log các thao tác IAM, thay đổi policy/role, truy cập tài nguyên, quyết định từ PDP/PEP, sử dụng danh tính máy và hành vi vượt tenant/account.
-2. **Authorization đối với chính hệ thống audit:** xác định ai được đọc log, gửi log, cấu hình nguồn thu thập, thay đổi thời hạn lưu, vô hiệu hóa logging hoặc xóa bằng chứng.
+1. **Auditing the granting and use of permissions:** logging IAM operations, policy/role changes, resource accesses, PDP/PEP decisions, machine identity usage, and cross-tenant/cross-account behavior.
+2. **Authorization over the audit system itself:** determining who may read logs, ingest logs, configure collection sources, change retention periods, disable logging, or delete evidence.
 
-Bài thuộc chương **Cloud và infrastructure** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung nối kiến thức phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, khác biệt giữa **xác thực** và **cấp quyền**, RBAC, ABAC, ACL theo đối tượng/tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Cloud and Infrastructure** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects authorization by **subject – action – resource – context**, differences between **authentication** and **authorization**, RBAC, ABAC, object/tenant-level ACLs, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-> **Nguyên tắc:** Một event `login_success` chỉ chứng minh hoạt động xác thực tại một điểm, **không chứng minh người dùng được quyền đọc/sửa một tài nguyên cụ thể**. Một log `decision=Permit` cũng chưa chứng minh thao tác đã thực thi; phải liên kết quyết định với sự kiện thực thi và trạng thái cuối.
+> **Principle:** A `login_success` event only proves authentication at one point in time; **it does not prove the user was authorized to read/edit a specific resource**. Similarly, a `decision=Permit` log does not prove the operation executed; decisions must be linked to execution events and final state.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **authentication audit**, **authorization decision audit**, **control-plane audit**, **data-plane audit** và **audit của thao tác quản lý log**.
-2. Xác định danh tính thật, danh tính ủy nhiệm, tenant/account, service role, action, resource, ngữ cảnh và policy revision trong một chuỗi gọi cloud.
-3. Thiết kế schema log phục vụ điều tra BOLA/IDOR, vượt tenant, lạm dụng IAM, privilege escalation và thao tác qua service account/worker.
-4. Giới hạn quyền đọc/ghi/sửa/xóa audit log theo **least privilege**, bảo vệ bằng chứng bằng phân vùng, integrity, retention và kiểm soát độc lập.
-5. Hiểu giới hạn bao phủ của log native cloud; bổ sung sự kiện tại PEP/PDP và ứng dụng khi cloud provider không ghi được quyết định phân quyền nghiệp vụ.
-6. Viết kịch bản kiểm thử, quy tắc giám sát và quy trình điều tra dựa trên log có độ tin cậy xác định.
+1. Distinguish **authentication audits**, **authorization decision audits**, **control-plane audits**, **data-plane audits**, and **log-management audits**.
+2. Identify the real identity, delegated identity, tenant/account, service role, action, resource, context, and policy revision across a cloud call chain.
+3. Design log schemas supporting investigations into BOLA/IDOR, cross-tenant breaches, IAM abuse, privilege escalation, and service-account/worker operations.
+4. Restrict read/write/edit/delete permissions on audit logs using **least privilege**, protecting evidence via partitioning, integrity, retention, and independent controls.
+5. Understand coverage limits of cloud-native logs; supplement with PEP/PDP and application events where cloud providers cannot record business authorization decisions.
+6. Write test scenarios, monitoring rules, and investigation procedures grounded in logs with well-defined trustworthiness.
 
-## 1. Audit authorization là gì, khác audit đăng nhập ra sao?
+## 1. What Is Audit Authorization, and How Does It Differ from Login Auditing?
 
-Một yêu cầu cần được đánh giá theo:
+A request should be evaluated as:
 
 ```text
 Authorization request:
-  subject  = người dùng / workload / service principal
+  subject  = user / workload / service principal
   action   = document:read, storage:object_get, iam:role_grant...
   resource = document, bucket/object, VM, role, secret...
   context  = tenant, account, project, region, MFA, source, time...
@@ -37,31 +37,31 @@ Decision = Permit | Deny | NotApplicable | Indeterminate
 Enforcement = Blocked | Executed | Failed | PartiallyExecuted
 ```
 
-| Lớp sự kiện | Câu hỏi trả lời | Ví dụ |
+| Event Class | Question Answered | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đã chứng minh danh tính? | User đăng nhập và vượt MFA |
-| **Authorization decision** | Quy tắc nào cho phép/từ chối hành động trên tài nguyên? | `document:delete` bị từ chối do role chỉ có quyền đọc |
-| **Authorization administration** | Ai thay đổi quyền và chính sách? | Admin cấp role, sửa resource policy, đổi điều kiện ABAC |
-| **Cloud control plane** | Ai thao tác quản trị cloud resource? | Tạo service account, đổi IAM binding, cấu hình logging |
-| **Cloud data plane** | Ai truy cập dữ liệu/tài nguyên đang chạy? | Đọc object, truy xuất secret, gọi workload API |
-| **Enforcement outcome** | Có side effect thật hay chưa? | File được xuất, role assignment đã commit, bản ghi đã xóa |
-| **Audit infrastructure** | Ai kiểm soát bằng chứng và pipeline? | Đổi retention, tắt log collector, truy vấn kho audit |
+| **Authentication** | Who proved their identity? | User logged in and passed MFA |
+| **Authorization decision** | Which rule allowed/denied the action on the resource? | `document:delete` denied because role has read-only permission |
+| **Authorization administration** | Who changed permissions and policies? | Admin granted role, edited resource policy, changed ABAC condition |
+| **Cloud control plane** | Who performed cloud resource management operations? | Created service account, changed IAM binding, configured logging |
+| **Cloud data plane** | Who accessed live data/resources? | Read object, fetched secret, called workload API |
+| **Enforcement outcome** | Did a real side effect occur? | File exported, role assignment committed, record deleted |
+| **Audit infrastructure** | Who controls evidence and pipelines? | Altered retention, disabled log collector, queried audit store |
 
-Một ứng dụng SaaS có `GET /tenants/t_red/reports/r_7`: cloud gateway có thể ghi HTTP `200`, nhưng chỉ service biết người dùng `u_17` có quyền `report:read` trên chính `r_7` hay không. Ngược lại, service có thể ghi `Permit`, nhưng object storage từ chối tải vì role IAM không có quyền. Muốn điều tra đầy đủ cần **ghép nhiều lớp tín hiệu**, không suy luận từ một event duy nhất.
+Suppose a SaaS app serves `GET /tenants/t_red/reports/r_7`: the cloud gateway may log HTTP `200`, yet only the service knows whether user `u_17` holds `report:read` on `r_7`. Conversely, the service may log `Permit`, yet object storage denies the download because the IAM role lacks permission. Full investigations require **correlating multiple signal layers**, never inferring from a single event.
 
-### 1.1. Audit không thay thế enforcement
+### 1.1. Auditing Does Not Replace Enforcement
 
-Ghi log “user không có quyền” nhưng vẫn trả nội dung tài liệu là lỗ hổng phân quyền. Log dùng để **phát hiện và giải trình**, không tạo quyền hay loại bỏ nghĩa vụ bảo vệ dữ liệu. PEP tại server phải chặn request **trước khi** thực hiện hành động trái quyền. Trong trường hợp cần audit bắt buộc trước commit, đó là **obligation** phải được hệ thống thực thi theo một hợp đồng rõ.
+Logging "user lacks permission" while still returning document contents is an authorization vulnerability. Logs serve **detection and accountability**; they do not create permissions or eliminate the obligation to protect data. The server-side PEP must block requests **before** unauthorized actions execute. Where pre-commit auditing is mandatory, it is an **obligation** the system must enforce under an explicit contract.
 
-### 1.2. Không phải mọi Deny đều có sẵn trong cloud audit
+### 1.2. Not Every Deny Appears Automatically in Cloud Audits
 
-Tùy nhà cung cấp, dịch vụ và cấu hình, audit native có thể chỉ ghi một số API quản trị, một số data event hoặc chỉ các request đã tới đúng tầng. Request bị chặn ở CDN/gateway, lỗi xác thực trước khi được nhận diện, truy cập qua đường nội bộ hoặc quyết định nghiệp vụ trong ứng dụng có thể **không xuất hiện trong loại log đang thu thập**.
+Depending on provider, service, and configuration, native audits may record only certain management APIs, certain data events, or only requests reaching specific layers. Requests blocked at a CDN/gateway, auth errors before identity resolution, internal bypass paths, or in-app business decisions may **not appear in the collected log stream**.
 
-Vì thế, “không thấy log Deny” **không** có nghĩa là request không xảy ra. Cần lập **ma trận bao phủ** cho từng nguồn và xác minh bằng kiểm thử thực tế, thay vì mặc định mọi cloud service đều ghi mọi thao tác.
+Hence, "seeing no Deny log" **does not** mean the request never occurred. Build a **coverage matrix** per source and verify via real testing rather than assuming every cloud service logs every operation.
 
-## 2. Bản đồ kiến trúc và ranh giới tin cậy
+## 2. Architecture Map and Trust Boundaries
 
-Một luồng SaaS trên cloud có thể đi qua nhiều lớp:
+A cloud SaaS flow can traverse multiple layers:
 
 ```mermaid
 flowchart TD
@@ -82,30 +82,30 @@ flowchart TD
     LOG --> SINK[(Protected audit storage / SIEM)]
 ```
 
-**Điểm cần kiểm soát và gắn log:**
+**Points to control and instrument with logs:**
 
-1. **Client → gateway:** client ID, trace ID, route, kết quả xác thực; không tin `tenantId` hoặc `isAdmin` tự khai trong body.
-2. **Gateway → ứng dụng:** danh tính đã xác thực được truyền qua kênh tin cậy; gateway `200` không thay thế kiểm tra resource ở ứng dụng.
-3. **Ứng dụng → PDP/PIP:** chủ thể, action, resource, tenant/scope, revision policy và dữ kiện ABAC; ghi reason code nhưng tránh log dữ liệu bí mật.
-4. **Ứng dụng → workload identity:** liên kết **người khởi tạo nghiệp vụ** với service principal thực sự gọi cloud API; không nhầm hai danh tính.
-5. **Workload → cloud IAM/resource:** xác minh quyền ở cloud provider và resource policy, kể cả account/project/subscription khác.
-6. **Nguồn log → audit sink:** xác thực nguồn, phân quyền append, độ trễ, khả năng mất event, tính toàn vẹn và khả năng truy vấn.
+1. **Client → gateway:** client ID, trace ID, route, authentication result; never trust self-asserted `tenantId` or `isAdmin` in request bodies.
+2. **Gateway → application:** verified identity forwarded over a trusted channel; gateway `200` does not replace resource checks inside the app.
+3. **Application → PDP/PIP:** subject, action, resource, tenant/scope, policy revision, and ABAC inputs; record reason codes while avoiding logging secret data.
+4. **Application → workload identity:** correlate the **initiating business user** with the service principal actually calling Cloud APIs; never conflate the two identities.
+5. **Workload → Cloud IAM/resources:** verify permissions at the cloud provider and resource policies, including across accounts/projects/subscriptions.
+6. **Log sources → audit sink:** authenticate sources, enforce append permissions, monitor latency, potential event loss, integrity, and queryability.
 
-### 2.1. Control plane và data plane
+### 2.1. Control Plane vs. Data Plane
 
-| Cloud control plane | Cloud data plane |
+| Cloud Control Plane | Cloud Data Plane |
 | --- | --- |
-| Cấp/thu hồi IAM role hoặc policy binding | Đọc object trong storage |
-| Tạo/đổi service account, workload identity | Đọc giá trị secret qua API |
-| Bật/tắt hoặc đổi cấu hình audit trail | Truy vấn bảng dữ liệu/đọc file |
-| Tạo VM, cluster, network security policy | Gọi API nghiệp vụ trên VM/container |
-| Đổi bucket policy hoặc quyền KMS key | Download object bằng URL đã ký |
+| Grant/revoke IAM roles or policy bindings | Read object in storage |
+| Create/update service accounts, workload identities | Read secret value via API |
+| Enable/disable or reconfigure audit trails | Query data tables / read files |
+| Create VMs, clusters, network security policies | Call business APIs on VMs/containers |
+| Modify bucket policies or KMS key permissions | Download object using signed URL |
 
-Thông thường thay đổi **control plane** có thể mở quyền trên diện rộng dù chưa có truy cập dữ liệu ngay tại thời điểm đó. **Data-plane events** giúp xác định quyền đã được sử dụng hay chưa; khả năng ghi nhận thường phụ thuộc loại dịch vụ, cấu hình, mức chi phí và phạm vi log. Hai loại event cần được kết nối bằng identity, resource, thời gian và correlation ID phù hợp.
+Typically, **control-plane** changes can open broad permissions even before any data is accessed at that moment. **Data-plane events** help determine whether permissions were actually exercised; logging availability often depends on service type, configuration, cost, and log scope. Both event types must be linked via identity, resource, timestamp, and appropriate correlation IDs.
 
-### 2.2. Định danh ban đầu và danh tính ủy nhiệm
+### 2.2. Original Identity and Delegated Identity
 
-Giả sử `u_42` tạo export job. Service `report-api` đưa job vào queue; worker dùng IAM role `report-exporter-prod` để đọc object và tạo file. Cloud audit có thể chỉ thấy **service role** truy xuất storage.
+Suppose `u_42` creates an export job. Service `report-api` enqueues the job; a worker uses IAM role `report-exporter-prod` to read objects and build the file. Cloud audits may only show the **service role** accessing storage.
 
 ```text
 End user:             user:u_42
@@ -119,77 +119,77 @@ Resource:             object://reports/t_red/r_17
 Cloud event ID:       cloud_evt_916
 ```
 
-Nếu chỉ ghi service principal, điều tra không biết ai kích hoạt job. Nếu chỉ ghi user, điều tra không biết workload nào thực sự thao tác với cloud resource. Do đó cần **correlation chain**: user → API request → job → workload identity → cloud event.
+Recording only the service principal leaves investigators unable to tell who triggered the job. Recording only the user fails to show which workload actually accessed cloud resources. Therefore, maintain a **correlation chain**: user → API request → job → workload identity → cloud event.
 
-Không truyền quyền bằng cách tin `userId` hoặc `tenantId` do bên gọi tùy ý gán trong queue message. Job cần metadata có nguồn gốc tin cậy, được xác thực hoặc tham chiếu đến bản ghi server-side và được kiểm tra quyền khi thực thi theo hợp đồng của hệ thống.
+Never pass permissions by trusting arbitrary `userId` or `tenantId` attached by callers in queue messages. Jobs need trusted-provenance metadata—verified or referencing server-side records—and must undergo authorization checks at execution per system contract.
 
-## 3. Những quyết định cloud authorization cần audit
+## 3. Cloud Authorization Decisions Requiring Auditing
 
-### 3.1. IAM policy/role changes
+### 3.1. IAM Policy/Role Changes
 
-Những thay đổi nhạy cảm gồm:
+Sensitive changes include:
 
-- Thêm permission wildcard, mở rộng danh sách resource hoặc xóa `Deny`.
-- Cấp role quản trị cho user, group, service principal hoặc principal từ bên ngoài.
-- Sửa trust policy để principal khác có thể **assume/impersonate** workload role.
-- Đổi ràng buộc MFA, thời gian, IP/network, tag hoặc điều kiện ABAC.
-- Tạo access key, token máy, credential dài hạn hoặc thay đổi cơ chế trust federation.
-- Bổ sung quyền `audit:disable`, `log:delete` hoặc quyền chỉnh retention.
-- Gỡ permission boundary, policy guardrail hoặc thay đổi inheritance.
+- Adding wildcard permissions, widening resource lists, or removing `Deny` statements.
+- Granting administrative roles to users, groups, service principals, or external principals.
+- Editing trust policies so other principals can **assume/impersonate** a workload role.
+- Changing MFA constraints, time, IP/network, tags, or ABAC conditions.
+- Creating access keys, machine tokens, long-lived credentials, or changing federation trust mechanisms.
+- Adding `audit:disable`, `log:delete`, or retention-modification permissions.
+- Removing permission boundaries, policy guardrails, or changing inheritance.
 
-Tùy cloud provider, các tên thao tác và khả năng chặn khác nhau. **Phải ánh xạ** từ hành động native sang taxonomy nội bộ, không giả định các provider đều có cùng action name hoặc cấu trúc resource.
+Depending on cloud provider, operation names and blocking capabilities differ. **Map** native actions into an internal taxonomy rather than assuming providers share identical action names or resource structures.
 
-### 3.2. Workload identity và phiên ủy nhiệm
+### 3.2. Workload Identity and Delegated Sessions
 
-Khi một workload nhận role/credential tạm, nên theo dõi:
+When a workload obtains a temporary role/credential, track:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| Identity nguồn và identity đích | Truy ra actor hoặc workload được ủy nhiệm |
-| Audience, trust relationship, federation provider | Xác định nguồn ủy nhiệm có hợp lệ |
-| Credential/session identifier đã giảm thiểu | Liên kết các sự kiện dùng credential mà không log secret |
-| Thời hạn, mục đích và scope | Phát hiện token/role bị dùng ngoài cửa sổ dự định |
-| Cloud account/project, tenant, cluster/namespace | Phát hiện leo thang giữa phạm vi |
-| Session tags/attributes được chứng thực | Điều tra quyết định ABAC, tránh tin thuộc tính tự khai |
+| Source and target identities | Trace the delegating actor or workload |
+| Audience, trust relationship, federation provider | Verify whether the delegation source is valid |
+| Redacted/minimized credential/session identifier | Link events using the credential without logging secrets |
+| Expiration, purpose, and scope | Detect tokens/roles used outside intended windows |
+| Cloud account/project, tenant, cluster/namespace | Detect cross-scope escalation |
+| Verified session tags/attributes | Investigate ABAC decisions without trusting self-asserted attributes |
 
-Chữ ký token xác minh nguồn token nhưng **không tự cấp quyền trên mọi resource**. API vẫn phải quyết định user/workload có quyền **action** tương ứng trên **resource** đích, ở đúng tenant và ngữ cảnh.
+Token signatures verify token provenance yet **do not grant permissions across all resources**. APIs still must decide whether the user/workload is permitted that **action** on the target **resource**, in the right tenant and context.
 
-### 3.3. Thay đổi resource-based policy, secret và key
+### 3.3. Resource-Based Policy, Secret, and Key Changes
 
-Quyền hiệu lực có thể phụ thuộc không chỉ IAM principal policy mà còn bucket policy, key policy, ACL đối tượng, network boundary hoặc role assignment theo phạm vi. Một thay đổi resource policy từ private sang public có thể tạo hậu quả lớn dù không có người dùng nào được gán role mới.
+Effective permissions can depend not only on IAM principal policies but also bucket policies, key policies, object ACLs, network boundaries, or scoped role assignments. Switching a resource policy from private to public can have major consequences even when no user is assigned a new role.
 
-Với secret và encryption key, nên audit **metadata truy cập và thay đổi quyền**, không log nội dung secret/key plaintext. Cần phân biệt hành động `secret:read_metadata` với `secret:read_value` và kiểm tra người đọc audit không vô tình được truy cập dữ liệu nhạy cảm thông qua log.
+For secrets and encryption keys, audit **access metadata and permission changes**, never logging plaintext secrets or keys. Distinguish `secret:read_metadata` from `secret:read_value`, and verify audit readers do not inadvertently gain access to sensitive data through logs.
 
-### 3.4. Thao tác từ chối và lỗi đánh giá
+### 3.4. Denials and Evaluation Errors
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-DENY:          policy hợp lệ xác định request không được phép
-NOT_APPLICABLE: không có rule cấp quyền trong tập áp dụng
-INDETERMINATE: dữ kiện/engine lỗi nên không thể xác nhận quyền
-UNAUTHENTICATED: chưa xác minh danh tính người gọi
-EXECUTION_FAILED: đã cho phép nhưng tác vụ downstream lỗi
+DENY:             valid policy determined request is not permitted
+NOT_APPLICABLE:   no granting rule in the applicable policy set
+INDETERMINATE:    facts/engine failed so permissions could not be confirmed
+UNAUTHENTICATED:  caller identity not verified
+EXECUTION_FAILED: permitted, yet downstream operation errored
 ```
 
-Một `403` từ gateway, `AccessDenied` từ cloud IAM và `Deny` ở PDP nghiệp vụ có thể là ba kết quả khác nhau. Trường hợp `Indeterminate` phải **không thực thi thao tác**, nhưng báo sự cố đánh giá thay vì ghi sai rằng policy đã từ chối theo business rule. Không chuyển `timeout` hoặc `response invalid` thành `Permit` để giữ availability.
+A gateway `403`, Cloud IAM `AccessDenied`, and business PDP `Deny` may be three distinct outcomes. `Indeterminate` must **not execute the operation**, while reporting an evaluation incident rather than falsely logging a business-policy denial. Never convert `timeout` or `invalid response` into `Permit` to preserve availability.
 
-## 4. Thiết kế schema cho authorization audit event
+## 4. Designing an Authorization Audit Event Schema
 
-Một event có thể gắn các trường:
+An event may include these fields:
 
-| Nhóm | Trường gợi ý | Vì sao cần |
+| Group | Suggested Fields | Why Needed |
 | --- | --- | --- |
-| Liên kết | `event_id`, `request_id`, `trace_id`, `job_id` | Ghép hành trình xuyên service và cloud |
-| Chủ thể | `actor_type`, `actor_id`, `workload_principal` | Phân biệt user và identity thực hiện |
-| Phạm vi | `tenant_id`, `cloud_account`, `region`, `namespace` | Xác định ranh giới quyền |
-| Đối tượng | `action`, `resource_type`, `resource_ref` | Quyền trên hành động và tài nguyên cụ thể |
-| Chính sách | `policy_id`, `policy_revision`, `decision`, `reason_code` | Tái hiện vì sao cho phép/từ chối |
-| Ngữ cảnh | `auth_assurance`, `attribute_revisions`, `delegation_id` | Giải thích quyết định ABAC/ủy nhiệm |
-| Thực thi | `enforcement_status`, `outcome`, `obligations` | Tránh nhầm Permit với đã hoàn thành |
-| Nguồn | `source_service`, `log_source`, `collector_received_at` | Kiểm tra provenance, độ trễ và độ bao phủ |
+| Correlation | `event_id`, `request_id`, `trace_id`, `job_id` | Stitch journeys across services and cloud |
+| Subject | `actor_type`, `actor_id`, `workload_principal` | Distinguish end user from executing identity |
+| Scope | `tenant_id`, `cloud_account`, `region`, `namespace` | Identify permission boundaries |
+| Target | `action`, `resource_type`, `resource_ref` | Permissions on specific action and resource |
+| Policy | `policy_id`, `policy_revision`, `decision`, `reason_code` | Reconstruct why allowed/denied |
+| Context | `auth_assurance`, `attribute_revisions`, `delegation_id` | Explain ABAC/delegation decisions |
+| Execution | `enforcement_status`, `outcome`, `obligations` | Avoid confusing Permit with completion |
+| Source | `source_service`, `log_source`, `collector_received_at` | Verify provenance, latency, and coverage |
 
-Ví dụ sự kiện từ ứng dụng:
+Illustrative application event:
 
 ```json
 {
@@ -225,103 +225,103 @@ Ví dụ sự kiện từ ứng dụng:
 }
 ```
 
-**Lưu ý:** `enforcement_status=queued` chỉ xác nhận job đã được đưa vào hàng đợi, **không chứng minh dữ liệu đã được export**. Cần thêm sự kiện `export.started`, `export.completed`, `export.failed`, `download.authorized` và `download.completed` theo hợp đồng nghiệp vụ.
+**Note:** `enforcement_status=queued` only confirms the job was enqueued; **it does not prove data was exported**. Add `export.started`, `export.completed`, `export.failed`, `download.authorized`, and `download.completed` per business contract.
 
-### 4.1. Dữ liệu nào không nên xuất hiện trong log?
+### 4.1. What Data Should Never Appear in Logs?
 
-Không ghi:
+Never record:
 
-- Raw access token, refresh token, session cookie, password, API key, chữ ký nhạy cảm.
-- Giá trị secret, khóa riêng KMS, nội dung file/báo cáo, SQL result hay dữ liệu cá nhân không cần thiết.
-- Toàn bộ request body nếu chứa thông tin khách hàng hoặc dữ liệu hợp đồng.
-- Thông tin chính sách/guardrail nội bộ ở phản hồi dành cho người dùng không có quyền xem.
+- Raw access tokens, refresh tokens, session cookies, passwords, API keys, sensitive signatures.
+- Secret values, KMS private keys, file/report contents, SQL result rows, or unnecessary personal data.
+- Entire request bodies containing customer information or contractual data.
+- Internal policy/guardrail details in responses returned to unauthorized users.
 
-Khi cần điều tra một resource cụ thể, lưu **định danh tham chiếu** hoặc tokenized ID có khả năng liên kết. Kết hợp retention, phân quyền xem, mã hóa và chính sách tối thiểu hóa dữ liệu cho audit store. Nếu sử dụng hash ID, cân nhắc khả năng suy đoán giá trị đầu vào và cách quản lý khóa/salt theo mô hình đe dọa.
+When investigating a specific resource, store **reference identifiers** or linkable tokenized IDs. Combine retention, read access control, encryption, and data minimization policies for the audit store. If hashing IDs, assess input-guessing feasibility and key/salt management under your threat model.
 
-### 4.2. Đồng bộ thời gian và định danh
+### 4.2. Time Synchronization and Identifiers
 
-Timestamp trong log có thể chênh lệch giữa máy, region và collector. Nên lưu **thời điểm phát sinh** và **thời điểm thu thập**, theo UTC, cùng source/event ID và request trace để đối soát. Khi xảy ra sự cố, không nên kết luận chắc chắn thứ tự thay đổi quyền và sử dụng quyền chỉ dựa vào timestamp nếu đồng hồ không đồng bộ hoặc event bị gửi trễ.
+Log timestamps can skew across machines, regions, and collectors. Store both **occurrence time** and **ingestion time** in UTC alongside source/event IDs and request traces for reconciliation. During incidents, never assert exact ordering between permission changes and permission usage solely from timestamps if clocks are unsynchronized or events arrive delayed.
 
-## 5. Phân quyền trên audit log: Ai được xem, gửi và quản lý?
+## 5. Authorization Over Audit Logs: Who Can View, Ingest, and Manage?
 
-Audit log thường chứa tên resource, actor, tenant, IP/network và hoạt động nhạy cảm. Kho log là tài sản có giá trị lớn, **không phải vùng dữ liệu công khai cho tất cả admin**.
+Audit logs often contain resource names, actors, tenants, IPs/networks, and sensitive actions. Log stores are high-value assets, **not public data pools for every admin**.
 
-### 5.1. Tách vai trò độc lập
+### 5.1. Separating Independent Roles
 
-| Vai trò mẫu | Quyền có thể cần | Không nên mặc định có |
+| Sample Role | Permissions Needed | Should Not Hold by Default |
 | --- | --- | --- |
-| `log_emitter` | Gửi event vào sink/stream đã chỉ định | Đọc toàn bộ audit, sửa/xóa event |
-| `tenant_auditor` | Truy vấn event của tenant được cấp | Đọc tenant khác, thay retention |
-| `security_analyst` | Tra cứu sự kiện theo phạm vi điều tra đã được phê duyệt | Sửa log gốc, tắt collector |
-| `audit_pipeline_operator` | Theo dõi collector, queue, lỗi ingest, điều chỉnh cấu hình được phép | Xóa bằng chứng hoặc tự cấp quyền xem nội dung |
-| `audit_retention_admin` | Quản lý retention theo quy trình và approval | Vô hiệu giữ log bắt buộc tùy ý |
-| `platform_recovery_operator` | Khôi phục ingestion/sink khi có incident | Quyền xóa log hay đọc mọi dữ liệu tenant |
+| `log_emitter` | Emit events into designated sink/stream | Read full audits, edit/delete events |
+| `tenant_auditor` | Query events of granted tenant | Read other tenants, change retention |
+| `security_analyst` | Query events within approved investigation scope | Alter raw logs, disable collectors |
+| `audit_pipeline_operator` | Monitor collectors, queues, ingest errors, adjust approved configs | Delete evidence or self-grant content read access |
+| `audit_retention_admin` | Manage retention per process and approval | Arbitrarily disable mandatory log retention |
+| `platform_recovery_operator` | Restore ingestion/sinks during incidents | Delete logs or read all tenant data |
 
-Tên role chỉ là ví dụ. Trong thực tế, quyền cần map đến tài nguyên và hành động cụ thể: `audit:append`, `audit:query`, `audit:export`, `audit:manage_config`, `audit:change_retention`, `audit:delete`. Những action có blast radius lớn cần phê duyệt độc lập hoặc bị cấm hẳn theo chính sách.
+Role names are illustrative. In practice, permissions must map to specific resources and actions: `audit:append`, `audit:query`, `audit:export`, `audit:manage_config`, `audit:change_retention`, `audit:delete`. High-blast-radius actions require independent approval or outright prohibition per policy.
 
-### 5.2. Ranh giới tenant/account và điều tra liên vùng
+### 5.2. Tenant/Account Boundaries and Cross-Region Investigations
 
-`tenant_auditor(t_red)` không được dùng cùng quyền để đọc `t_blue`, ngay cả khi hai tenant chia sẻ cloud account hoặc cùng một SIEM. Việc lọc tenant **chỉ tại giao diện dashboard** không đủ; quyền truy vấn, export, API và storage phải áp dụng ranh giới ở server và tại data layer.
+`tenant_auditor(t_red)` must not reuse permissions to read `t_blue`, even if both tenants share a cloud account or SIEM. Filtering tenants **only in a dashboard UI** is insufficient; query, export, API, and storage permissions must enforce boundaries on the server and data layer.
 
-Với điều tra liên tenant hợp lệ, nên dùng một policy riêng, grant có scope/phê duyệt, yêu cầu MFA hoặc step-up, lưu audit thao tác điều tra và giới hạn dữ liệu được xem. Việc có role platform admin không mặc định cho phép tùy ý tải toàn bộ log khách hàng.
+For legitimate cross-tenant investigations, use a dedicated policy, scoped/approved grants, MFA or step-up requirements, audit the investigation queries themselves, and restrict visible data. Holding a platform admin role does not grant arbitrary rights to download all customer logs.
 
-### 5.3. Bảo vệ khỏi sửa, xóa hoặc vô hiệu hóa log
+### 5.3. Protecting Logs from Tampering, Deletion, or Disabling
 
-Cần đánh giá:
+Evaluate:
 
-1. **Write-once/immutable retention** hoặc cơ chế bảo vệ không cho sửa/xóa trong thời gian đã định.
-2. Phân tách account/project lưu audit với nơi chạy workload để kẻ chiếm workload admin khó xóa bằng chứng.
-3. Hạn chế quyền sửa cấu hình logging, routing, retention, key policy và quyền xóa storage.
-4. Mã hóa khi truyền/lưu trữ, quản lý key riêng và kế hoạch truy cập khi KMS lỗi.
-5. Bảo vệ integrity/provenance thông qua cơ chế sẵn có, kiểm tra hash/signature/manifest nếu phù hợp.
-6. Audit **chính thao tác đọc/đổi/xóa audit** và gửi cảnh báo khi log source ngừng phát sự kiện bất thường.
+1. **Write-once/immutable retention** or mechanisms blocking edits/deletions for the mandated duration.
+2. Separate audit storage accounts/projects from workload accounts so compromising a workload admin does not easily allow deleting evidence.
+3. Restrict permissions to alter logging configs, routing, retention, key policies, and storage deletion.
+4. Encrypt in transit/at rest, separate key management, and plan access during KMS failures.
+5. Protect integrity/provenance using native mechanisms, verifying hashes/signatures/manifests where appropriate.
+6. Audit **reads/edits/deletions of audits themselves** and alert when log sources unexpectedly stop emitting events.
 
-`Append-only` trong một ứng dụng không có nghĩa storage bất biến: administrator của storage có thể vẫn xóa object hoặc đổi retention. Cần xác minh quyền native và mô hình trust thực tế, tránh tuyên bố “không thể xóa” chỉ vì code không có endpoint DELETE.
+`Append-only` in an application does not mean immutable storage: a storage administrator may still delete objects or shorten retention. Verify native permissions and actual trust models rather than claiming "undeletable" just because app code has no DELETE endpoint.
 
-## 6. Thu thập và liên kết các nguồn audit
+## 6. Collecting and Correlating Audit Sources
 
-Không nên gom mọi event vào một nhãn `cloud-audit` rồi giả định có cùng độ tin cậy. Một bảng kiểm kê giúp xác định khoảng trống:
+Never lump every event under a `cloud-audit` label and assume uniform trustworthiness. An inventory table helps spot gaps:
 
-| Nguồn | Loại quyết định/truy cập có thể quan sát | Giới hạn cần xác minh |
+| Source | Observable Decisions/Accesses | Limits to Verify |
 | --- | --- | --- |
-| Cloud control-plane audit | Thay đổi IAM, cấu hình, tạo resource | Có ghi đầy đủ identity và nội dung diff không? |
-| Cloud data-plane audit | Object/secret/resource access | Có bật và chọn đúng resource/action không? |
-| API gateway/WAF | Request, status, rate limit, authentication | Không biết toàn bộ quyền cấp đối tượng ở ứng dụng |
-| Application PEP | Kết quả `Permit/Deny` cho business action | Có mọi route, job, batch, GraphQL resolver không? |
-| PDP / policy engine | Rule/policy revision, reason code | Có liên kết với request và effect thực thi không? |
-| IAM/STS/federation | Assume role/token issuance, trust relationship | Có thể chỉ thấy principal ủy nhiệm, thiếu user gốc |
-| Kubernetes API audit | Thao tác Kubernetes API và kết quả | Không tự ghi mọi thao tác của ứng dụng trong pod |
-| Data access / DB audit | Truy vấn hoặc mutation dữ liệu | DB service principal có thể che khuất actor nghiệp vụ |
-| Audit sink/SIEM | Ingestion, correlation, query, export, delete | Phải kiểm soát truy cập và độ trễ ingest |
+| Cloud control-plane audit | IAM changes, config edits, resource creation | Does it record full identity and diff contents? |
+| Cloud data-plane audit | Object/secret/resource access | Is it enabled and scoped to the right resources/actions? |
+| API gateway/WAF | Requests, status codes, rate limits, authentication | Lacks full in-app object-level permissions |
+| Application PEP | `Permit/Deny` outcomes for business actions | Covers all routes, jobs, batches, GraphQL resolvers? |
+| PDP / policy engine | Rule/policy revisions, reason codes | Linked to requests and execution effects? |
+| IAM/STS/federation | Assume-role/token issuance, trust relationships | May show only delegated principal, missing original user |
+| Kubernetes API audit | Kubernetes API operations and outcomes | Does not log in-pod application operations |
+| Data access / DB audit | Data queries or mutations | DB service principal may obscure business actor |
+| Audit sink/SIEM | Ingestion, correlation, queries, exports, deletes | Must control access and ingest lag |
 
-### 6.1. Một ví dụ điều tra qua nhiều lớp
+### 6.1. Multi-Layer Investigation Example
 
-Sự kiện: một service account đọc object chứa báo cáo tenant `t_blue`, nhưng user tạo job thuộc `t_red`.
+Event: a service account read an object containing a `t_blue` tenant report, yet the user who created the job belonged to `t_red`.
 
-1. Từ **cloud data-plane log**, tìm object key và workload principal đã đọc.
-2. Từ **workload/platform log**, liên kết cloud event với `job_id`, `request_id` hoặc operation ID.
-3. Từ **API/PEP log**, tìm actor ban đầu, `report:export`, tenant và danh sách tài nguyên đã được authorize.
-4. Từ **PDP/policy log**, xem policy revision, role/ACL, tenant, effect và obligations.
-5. Từ **admin audit**, kiểm tra có thay đổi role, IAM trust policy hoặc resource policy gần thời điểm xảy ra hay không.
-6. Đối chiếu trạng thái file xuất và download authorization: dữ liệu chỉ được đọc nội bộ hay đã phát hành cho client?
+1. From **cloud data-plane logs**, identify the object key and workload principal that read it.
+2. From **workload/platform logs**, correlate the cloud event with `job_id`, `request_id`, or operation ID.
+3. From **API/PEP logs**, identify the initial actor, `report:export`, tenant, and authorized resource list.
+4. From **PDP/policy logs**, inspect policy revision, role/ACL, tenant, effect, and obligations.
+5. From **admin audits**, check for recent changes to roles, IAM trust policies, or resource policies around that time.
+6. Cross-check export file status and download authorizations: was data read internally only or delivered to a client?
 
-Nếu thiếu bước 2, không thể tự quy kết mọi truy cập của service account cho một user cụ thể. Nếu thiếu dữ kiện step 6, không thể tuyên bố chắc chắn đã xảy ra rò rỉ tới người dùng, dù storage read là điều đáng điều tra.
+Without step 2, you cannot reliably attribute every service-account read to a specific user. Without step 6 facts, you cannot definitively assert data leaked to a user, even though the storage read warrants investigation.
 
-### 6.2. Kiểm tra coverage bằng “canary” an toàn
+### 6.2. Verifying Coverage with Safe "Canaries"
 
-Trong môi trường được phép thử nghiệm, tạo một số request đã biết:
+In an authorized test environment, generate known requests:
 
-- Một `Permit` hợp lệ và một `Deny` tại ứng dụng.
-- Một thay đổi IAM/role được phê duyệt.
-- Một cloud resource read được phép.
-- Một request cloud bị từ chối (nếu nguồn log hỗ trợ).
-- Một lần đổi cấu hình audit trong môi trường thử nghiệm.
+- One legitimate `Permit` and one `Deny` in the application.
+- One approved IAM/role change.
+- One permitted cloud resource read.
+- One denied cloud request (if supported by the log source).
+- One audit config change in the test environment.
 
-Đối chiếu chúng với log thực tế để biết **nguồn nào có/không có event**, độ trễ ingest, thiếu field và khả năng join. Không thử phát tán secret, xóa log production hoặc làm gián đoạn audit chính để “kiểm tra”.
+Cross-check them against live logs to identify **which sources emit/miss events**, ingest latency, missing fields, and joinability. Never test by leaking real secrets, deleting production logs, or disrupting primary auditing.
 
-## 7. Implement tại server: Decision audit và outcome audit
+## 7. Server-Side Implementation: Decision Audits and Outcome Audits
 
-Mục tiêu là ghi lại quyết định **không bị biến thành Permit qua fallback**, rồi phản ánh đúng kết quả thực thi. Đoạn TypeScript sau là **mã giả có kiểu**, không phải thư viện cloud cụ thể.
+The goal is recording decisions **without turning failures into Permit via fallback**, and accurately reflecting execution outcomes. The TypeScript below is **typed pseudocode**, not a specific cloud library.
 
 ```ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
@@ -347,7 +347,7 @@ async function grantProjectRole(
   projectId: string,
   requestedRole: string
 ): Promise<void> {
-  // Tenant và actor từ session/identity được xác minh ở server.
+  // Tenant and actor derive from server-verified session/identity.
   const project = await projects.requireInTenant(projectId, ctx.tenantId);
   const input = {
     subject: ctx.principalId,
@@ -365,8 +365,8 @@ async function grantProjectRole(
   try {
     decision = await pdp.evaluateTrusted(input);
   } catch (error) {
-    // Audit evaluation failure qua kênh bền vững/best effort
-    // theo chính sách; không biến exception thành Permit.
+    // Audit evaluation failure via durable/best-effort channel
+    // per policy; never turn exceptions into Permit.
     await securityTelemetry.recordEvaluationFailure({
       requestId: ctx.requestId,
       tenantId: ctx.tenantId,
@@ -389,11 +389,11 @@ async function grantProjectRole(
       : new AuthorizationUnavailable();
   }
 
-  // Cấm loại role/scope vượt quyền; validate obligations bắt buộc.
+  // Disallow privilege-escalating roles/scopes; validate mandatory obligations.
   await rolePolicy.validateGrantScope(input, decision);
   await obligations.requireSatisfiedBeforeCommit(decision, ctx);
 
-  // Audit role grant trong cùng transaction với thay đổi role.
+  // Audit role grant in the same transaction as the role change.
   await database.transaction(async (tx) => {
     const current = await tx.projects.loadForUpdate(project.id);
     await authorizationVersionGuard.requireStillValid(
@@ -423,57 +423,57 @@ async function grantProjectRole(
 }
 ```
 
-**Điểm cần hiểu khi triển khai thực tế:**
+**Practical implementation notes:**
 
-- `TrustedRequestContext` không phải dữ liệu JSON do client tùy ý tạo. Service phải xác thực identity, tenant membership và action/resource thực tế; quyền cấp role còn phụ thuộc role đích, actor, target và scope.
-- `PDP Permit` chưa đủ để ghi role: cần điều kiện grant scope, separation of duties, phê duyệt và các obligations còn hiệu lực.
-- `authorizationVersionGuard` phải dựa trên cơ chế DB/version/consistency thật, không đơn thuần so `policyRevision` trong request với một giá trị client gửi.
-- Sự kiện `role_assignment.granted` được lưu **cùng transaction** với thay đổi role; outbox chỉ báo event sẵn sàng chuyển sang SIEM. Không được ghi “SIEM đã nhận” khi mới commit outbox.
-- `securityTelemetry` ghi lỗi từ chối/đánh giá cần có bảo vệ riêng. Nếu policy coi việc ghi audit trước thao tác là bắt buộc, lỗi audit phải chặn thao tác; với log chẩn đoán không bắt buộc, nên thiết kế queue, retry và cảnh báo, không biến lỗi telemetry thành việc cấp quyền.
-- Ví dụ chưa bao gồm retry/idempotency, transaction deadlock, xử lý thay đổi group/role và lỗi khi công bố thông báo. Cần test các tình huống này.
+- `TrustedRequestContext` is not arbitrary client-supplied JSON. The service must verify identity, tenant membership, and real action/resource; role-granting rights also depend on target role, actor, target user, and scope.
+- `PDP Permit` alone is insufficient to write a role: grant scope rules, separation of duties, approvals, and active obligations are required.
+- `authorizationVersionGuard` must rely on real DB/version/consistency checks, not merely comparing a request `policyRevision` against a client-sent value.
+- Event `role_assignment.granted` is persisted **in the same transaction** as the role change; the outbox only signals readiness to ship to the SIEM. Never record "SIEM received" simply upon outbox commit.
+- `securityTelemetry` logging denials/evaluation errors requires separate protection. If policy mandates auditing prior to action, audit failures must block the action; for non-mandatory diagnostic logs, design queues, retries, and alerts without turning telemetry failures into permission grants.
+- The snippet omits retry/idempotency, transaction deadlocks, concurrent group/role mutations, and notification publish failures. Test all of these scenarios.
 
-### 7.1. Cloud-native API không chia sẻ transaction với ứng dụng
+### 7.1. Cloud-Native APIs Do Not Share Application Transactions
 
-Nếu API của ứng dụng cấp role IAM ở cloud provider, không thể giả định một DB transaction nội bộ sẽ rollback được việc cấp quyền ở phía provider. Thiết kế an toàn cần:
+If an application API grants IAM roles in a cloud provider, do not assume an internal DB transaction can roll back a provider-side grant. Safe design requires:
 
-1. Xác minh actor, hành động, tài nguyên, role đích và policy trước lời gọi.
-2. Lưu durable **request intent/audit attempt** trước khi gọi API nhạy cảm nếu chính sách yêu cầu.
-3. Gọi cloud API qua identity tối thiểu, dùng idempotency key nếu dịch vụ hỗ trợ.
-4. Đọc kết quả từ provider; ghi outcome được xác minh, request ID/event ID và trạng thái có thể chưa chắc chắn nếu timeout.
-5. Khi outcome không rõ, **đối soát trạng thái cloud**; không giả định đã thất bại để lặp vô hạn thao tác cấp quyền.
-6. Sử dụng workflow/saga và cơ chế bù đắp nếu cần; không tuyên bố tính nguyên tử giữa hệ thống khi không có.
+1. Verify actor, action, resource, target role, and policy before calling.
+2. Persist durable **request intent/audit attempt** prior to calling sensitive APIs when policy requires.
+3. Call the Cloud API using a minimal identity and idempotency keys where supported.
+4. Inspect provider response; log verified outcomes, request/event IDs, and uncertain state on timeouts.
+5. When outcomes are uncertain, **reconcile cloud state**; never assume failure and blindly retry granting permissions.
+6. Use workflows/sagas and compensating actions where needed; never claim cross-system atomicity when none exists.
 
-### 7.2. Audit theo lô và xử lý bất đồng bộ
+### 7.2. Batch Auditing and Asynchronous Processing
 
-Một batch export có thể chứa 9 resource được `Permit` và 1 resource bị `Deny`. **Không** được ghi event `export.completed` thành công rồi xuất cả 10. Theo hợp đồng:
+A batch export may contain 9 `Permit` resources and 1 `Deny` resource. **Never** log a successful `export.completed` event and export all 10. Per contract:
 
-- **All-or-nothing:** chặn toàn bộ job và log lý do.
-- **Partial export:** chỉ xử lý các item có `Permit` hợp lệ, thực thi masking/obligations từng item, log số item được/không được xử lý mà không để lộ ID tài nguyên cấm cho client trái quyền.
+- **All-or-nothing:** block the entire job and log the reason.
+- **Partial export:** process only items with valid `Permit`, enforce per-item masking/obligations, and log counts of processed/skipped items without exposing forbidden resource IDs to unauthorized clients.
 
-Worker phải liên kết job với subject, tenant, scope và policy theo quy tắc nhất quán; service credential không tự mang lại quyền xuất dữ liệu ngoài ủy quyền của actor gốc.
+Workers must bind jobs to subject, tenant, scope, and policy consistently; service credentials never confer permission to export data beyond the initiating actor's authorization.
 
-## 8. Phát hiện bất thường và giám sát
+## 8. Anomaly Detection and Monitoring
 
-Các detection hữu ích nên kết hợp **thay đổi quyền** với **hành động sử dụng quyền**:
+Effective detections correlate **permission changes** with **permission usage**:
 
-| Tín hiệu | Điều đáng điều tra | Kiểm tra bổ sung |
+| Signal | What to Investigate | Additional Checks |
 | --- | --- | --- |
-| User/service mới nhận quyền quản trị | Privilege escalation | Approval, scope, actor/target, thời gian |
-| Trust policy được mở cho principal bên ngoài | Đường assume-role trái phép | Principal được thêm, issuer/account và session tạo sau đó |
-| Truy cập object liên tenant | BOLA/tenant escape | Actor gốc, request/job, policy, object |
-| Service account đọc nhiều secret bất thường | Credential harvesting hoặc tác vụ mới | Workload rollout, lịch tác vụ, danh sách resource |
-| Quy tắc `Deny` bị xóa hoặc đổi priority | Policy manipulation | Diff policy, quyền người sửa, reviewer |
-| Logging bị tắt/collector im lặng | Mất vùng quan sát có chủ đích hoặc sự cố | Config change, ingest health, failure domain |
-| IAM/ACL thay đổi rồi có data-plane read ngay | Quyền mới được dùng để truy cập | Chain role change → session → resource access |
-| `Permit` trên API nhưng downstream `AccessDenied` | Policy drift/identity mismatch | PEP decision vs cloud IAM, scope, credential |
-| PEP `Deny` nhưng có mutation thành công | Bypass enforcement | Correlation ID, side effect, source service |
-| Nhiều `Indeterminate` và request `2xx` | Fail-open trong thời gian lỗi PDP | Kiểm tra control flow và audit |
+| User/service newly granted admin rights | Privilege escalation | Approval, scope, actor/target, timing |
+| Trust policy opened to external principal | Unauthorized assume-role path | Added principal, issuer/account, subsequent sessions |
+| Cross-tenant object access | BOLA/tenant escape | Original actor, request/job, policy, object |
+| Service account reads unusually many secrets | Credential harvesting or new task | Workload rollout, job schedule, resource list |
+| `Deny` rule deleted or priority changed | Policy manipulation | Policy diff, editor permissions, reviewer |
+| Logging disabled / collector goes silent | Intentional blind spot or outage | Config changes, ingest health, failure domain |
+| IAM/ACL changed followed immediately by data-plane read | Newly granted permission exercised | Chain role change → session → resource access |
+| API `Permit` alongside downstream `AccessDenied` | Policy drift/identity mismatch | PEP decision vs. Cloud IAM, scope, credentials |
+| PEP `Deny` alongside successful mutation | Enforcement bypass | Correlation ID, side effects, source service |
+| High `Indeterminate` alongside `2xx` requests | Fail-open during PDP failure | Check control flow and audits |
 
-Không suy ra tấn công chỉ từ một `403`, một lần dùng admin role hay một thay đổi hợp lệ theo change request. Tín hiệu cần kết hợp **bối cảnh, baseline, sự kiện liền kề và bằng chứng truy cập thực tế**.
+Never infer an attack from a single `403`, single admin role usage, or change-request-backed edit. Signals require **context, baselines, adjacent events, and actual access evidence**.
 
-### 8.1. Monitoring chính hệ thống log
+### 8.1. Monitoring the Logging System Itself
 
-Các chỉ số gợi ý:
+Suggested metrics:
 
 ```text
 audit_ingest_events_total{source,tenant}
@@ -488,39 +488,39 @@ authorization_enforcement_mismatch_total{service}
 iam_privileged_binding_changes_total{scope}
 ```
 
-Cảnh báo `last_event_age` cần xét nguồn vốn ít hoạt động; không coi một nguồn yên lặng là sự cố nếu không có heartbeat hoặc hoạt động dự kiến. Có thể thiết kế canary/heartbeat để kiểm tra đường thu thập độc lập.
+Alerts on `last_event_age` must account for naturally quiet sources; do not treat silence as an outage unless heartbeats or expected traffic exist. Design independent canaries/heartbeats to verify collection pipelines.
 
-## 9. Kiểm thử bảo mật cho cloud audit authorization
+## 9. Security Testing for Cloud Audit Authorization
 
-Kiểm thử cả **quyền ứng dụng/cloud**, **độ bao phủ log**, **độ toàn vẹn và quyền truy cập log**, thay vì chỉ test một truy vấn SIEM.
+Test **application/cloud permissions**, **log coverage**, and **log integrity and access control**, rather than just testing one SIEM query.
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Testing Matrix
 
-| Case | Chuẩn bị / Hành động | Kỳ vọng |
+| Case | Setup / Action | Expectation |
 | --- | --- | --- |
-| Có quyền hợp lệ | User có `report:read` trên report cùng tenant | PEP Permit; hành động đúng; có event theo coverage |
-| Trái quyền theo đối tượng | User A đổi report ID sang user B | Không trả nội dung; có Deny ở lớp phù hợp |
-| Trái quyền theo tenant | Admin tenant A yêu cầu resource tenant B | Bị chặn; không rò dữ liệu hoặc log của B |
-| Lỗi PDP/ABAC | Thiếu classification/timeout | Không thực thi; event lỗi đánh giá, không fake Permit |
-| Grant role trái quyền | Project admin tự cấp tenant owner | Không có role mới; có audit nỗ lực grant |
-| Grant role hợp lệ | Actor được phép grant role trong project | Role + audit commit nhất quán, đủ provenance |
-| Workload identity | Export worker đọc object bằng service role | Correlate user → job → role → cloud resource |
-| Resource policy bị mở rộng | Thay bucket/secret/key policy | Phát hiện diff/approval; data access sau thay đổi có thể đối chiếu |
-| Data-plane coverage | Object read có chủ đích trong test | Log xuất hiện ở nguồn đã bật theo cấu hình xác minh |
-| Log reader chéo tenant | `tenant_auditor(t_red)` tìm log `t_blue` | Không truy vấn/xuất được log B |
-| Log writer thử đọc/xóa | Collector identity gửi event và gọi delete/query | Chỉ append đúng sink; query/delete bị chặn |
-| Đổi retention/tắt nguồn | User thường thử disable logging | Bị chặn; control-plane change được audit |
-| Cloud audit ingest chậm | Tạm làm chậm collector trong test | Có backlog/lag alert, event không bị mất theo cam kết |
-| Trùng/retry event | Event ID lặp hoặc outbox retry | Không ghi nhận hai side effect; xử lý trùng có chủ đích |
-| Timestamp lệch | Event đến muộn/đồng hồ sai | Correlation dùng event ID, request ID và thời gian thu thập |
-| Cache role/policy cũ | Revoke role khi có `ALLOW` cache | Không vượt giới hạn nhất quán đã cam kết |
-| Log dữ liệu nhạy cảm | API gửi token/secret trong request | Log không chứa giá trị bí mật |
-| Audit storage tampering | Tác nhân thiếu quyền thử xóa/sửa event | Bị chặn; có tín hiệu kiểm tra integrity/attempt |
+| Legitimate access | User has `report:read` on same-tenant report | PEP Permit; proper action; event logged per coverage |
+| Object-level unauthorized access | User A swaps report ID to user B's | Returns no content; Deny logged at right layer |
+| Cross-tenant unauthorized access | Tenant A admin requests tenant B resource | Blocked; no leakage of B data or logs |
+| PDP/ABAC error | Missing classification/timeout | Does not execute; evaluation error event, no fake Permit |
+| Unauthorized role grant | Project admin tries self-granting tenant owner | No new role; grant attempt audited |
+| Authorized role grant | Actor permitted to grant project role | Role + audit commit consistently with provenance |
+| Workload identity | Export worker reads object via service role | Correlates user → job → role → cloud resource |
+| Widened resource policy | Bucket/secret/key policy edited | Diff/approval flagged; post-change data accesses correlatable |
+| Data-plane coverage | Intentional test object read | Event appears in enabled source per verified config |
+| Cross-tenant log reader | `tenant_auditor(t_red)` searches `t_blue` logs | Cannot query/export B logs |
+| Log writer tries reading/deleting | Collector emits events then calls delete/query | Append-only to right sink; query/delete blocked |
+| Change retention / disable source | Ordinary user tries disabling logging | Blocked; control-plane attempt audited |
+| Slow cloud audit ingest | Artificially throttle collector in test | Backlog/lag alert fires, no event loss beyond contract |
+| Duplicate/retried event | Repeated event ID or outbox retry | Does not record two side effects; deduplication intentional |
+| Clock skew | Late-arriving event / skewed clock | Correlation relies on event ID, request ID, and ingestion time |
+| Stale role/policy cache | Revoke role while `ALLOW` cache exists | Does not exceed published consistency window |
+| Sensitive data in logs | API request includes token/secret | Logs contain no secret values |
+| Audit storage tampering | Unprivileged actor tries editing/deleting events | Blocked; integrity check/attempt signal recorded |
 
-### 9.2. Ví dụ integration test (giả lập)
+### 9.2. Integration Test Examples (Illustrative)
 
 ```ts
-test("role grant hợp lệ có event audit đã commit", async () => {
+test("authorized role grant commits an audit event", async () => {
   const { actor, target, project } =
     await fixtures.authorizedProjectGrant();
 
@@ -542,7 +542,7 @@ test("role grant hợp lệ có event audit đã commit", async () => {
   })).toBe(true);
 });
 
-test("tenant auditor không truy cập audit tenant khác", async () => {
+test("tenant auditor cannot access another tenant's audits", async () => {
   const { auditorA, eventB } = await fixtures.twoTenantAudit();
   const response = await auditApi.getEvent(auditorA, eventB.id);
 
@@ -550,7 +550,7 @@ test("tenant auditor không truy cập audit tenant khác", async () => {
   expect(response.body).not.toContain(eventB.secretMarker);
 });
 
-test("PDP lỗi không dẫn tới mutation và audit không giả thành công", async () => {
+test("PDP failure causes no mutation and no false success audit", async () => {
   const { actor, target, project, app } = await fixtures.grantScenario({
     pdpFailure: "timeout"
   });
@@ -569,63 +569,63 @@ test("PDP lỗi không dẫn tới mutation và audit không giả thành công"
 });
 ```
 
-Các helper chỉ mang tính minh họa, không phải API của một framework cụ thể. Với kiểm thử thực, dùng fixture trên tenant/account riêng, kiểm tra **cả data-plane và control-plane**, đúng quyền log native đang được bật, và xác minh bằng chứng từ nguồn độc lập khi có thể.
+Helpers are illustrative only, not tied to any specific framework. In real testing, use fixtures across isolated tenants/accounts, verify **both data-plane and control-plane**, ensure native log configs are active, and validate evidence from independent sources where possible.
 
-### 9.3. Những bất biến cần giữ
+### 9.3. Invariants to Uphold
 
-1. **Không có quyền thì không side effect:** `Deny` hoặc `Indeterminate` không biến thành lệnh đọc/ghi thành công qua fallback.
-2. **Audit không là cơ chế cấp quyền:** logging lỗi không tự khiến request được `Permit`.
-3. **Không chéo tenant:** user/worker/auditor không vượt phạm vi tenant/account được ủy quyền.
-4. **Quyền cấp role phải được quản lý như tài sản nhạy cảm:** không self-grant đặc quyền ngoài policy.
-5. **Bằng chứng đúng sự thật:** `Permit`, `queued`, `executed`, `failed`, `rolled_back` có nghĩa khác nhau và được ghi đúng.
-6. **Bảo vệ log:** người chỉ có quyền đọc hoặc gửi log không được thay/xóa/giảm retention.
-7. **Giới hạn quyền quan sát:** log không chứa bí mật không cần thiết, quyền truy vấn tuân thủ RBAC/ABAC.
-8. **Không bỏ sót đường thay thế:** batch, background worker, cloud console, API, IaC/deployment đều có đường kiểm tra và audit tương ứng.
-9. **Tính nhất quán:** sau revoke/đổi policy, cloud IAM, PDP và cache không tiếp tục cho phép ngoài cửa sổ đã công bố.
+1. **No permission, no side effect:** `Deny` or `Indeterminate` never turns into a successful read/write via fallback.
+2. **Audits are not authorization grants:** logging failures never turn a request into `Permit`.
+3. **No cross-tenant leaks:** users/workers/auditors never cross authorized tenant/account scopes.
+4. **Role-granting rights must be protected like sensitive assets:** no unauthorized privilege self-grants.
+5. **Truthful evidence:** `Permit`, `queued`, `executed`, `failed`, and `rolled_back` mean different things and are recorded accurately.
+6. **Protect logs:** read-only or ingest-only roles cannot modify/delete/reduce retention.
+7. **Restrict observability access:** logs omit unnecessary secrets; queries obey RBAC/ABAC.
+8. **No unmonitored alternate paths:** batches, background workers, cloud console, APIs, and IaC/deployments all have corresponding checks and audits.
+9. **Consistency:** post-revocation/policy change, Cloud IAM, PDP, and caches stop allowing within the published window.
 
-## 10. Bài tập tình huống: Cloud IAM và audit đa tenant
+## 10. Scenario Exercise: Multi-Tenant Cloud IAM and Auditing
 
-Một SaaS chạy trên cloud có hai tenant `t_red` và `t_blue`. User `u_15` là project admin ở `t_red/p_1`, được phép cấp `project_viewer` trong dự án này nhưng **không** được cấp `tenant_owner`. Ứng dụng dùng worker role `exporter-prod` để đọc object, và tập trung log từ API, PDP, cloud control/data plane vào một audit account riêng.
+A cloud SaaS has two tenants `t_red` and `t_blue`. User `u_15` is project admin in `t_red/p_1`, allowed to grant `project_viewer` in that project yet **not** permitted to grant `tenant_owner`. The app uses worker role `exporter-prod` to read objects and centralizes logs from API, PDP, and cloud control/data planes into a dedicated audit account.
 
-Các sự kiện:
+Events:
 
-1. `u_15` gửi `POST /role-assignments` để tự cấp `tenant_owner`.
-2. Một export job do `u_15` tạo khiến `exporter-prod` đọc object thuộc `t_blue`.
-3. Một operator có quyền chỉnh collector cố giảm retention audit từ mức bắt buộc xuống vài giờ.
-4. Dashboard ghi `Permit` cho `report:export`, nhưng file không bao giờ được phát hành vì storage trả `AccessDenied`.
-5. Có IAM role mới được cấp; cloud audit nhìn thấy principal máy nhưng không thấy người dùng khởi tạo workflow.
+1. `u_15` submits `POST /role-assignments` to self-grant `tenant_owner`.
+2. An export job created by `u_15` causes `exporter-prod` to read an object belonging to `t_blue`.
+3. An operator with collector-config permissions attempts to shorten audit retention from mandatory duration down to a few hours.
+4. The dashboard logs `Permit` for `report:export`, yet the file is never delivered because storage returned `AccessDenied`.
+5. A new IAM role is granted; cloud audits show the machine principal but not the human user who initiated the workflow.
 
-**Yêu cầu:** với mỗi tình huống, xác định (a) chủ thể – hành động – tài nguyên – ngữ cảnh, (b) chỗ kiểm tra quyền, (c) nguồn audit cần đối chiếu, (d) bất biến bảo mật và (e) test hồi quy.
+**Tasks:** for each scenario, identify (a) subject – action – resource – context, (b) enforcement point, (c) audit sources to correlate, (d) security invariant, and (e) regression test.
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Tình huống | Phân tích và biện pháp |
+| Scenario | Analysis and Controls |
 | --- | --- |
-| 1 | Kiểm tra `role_assignment:grant` trên role đích, scope và target; không được self-grant `tenant_owner`. Audit cả Deny và thay đổi role nếu có; test DB không xuất hiện assignment. |
-| 2 | Cloud event của `exporter-prod` cần nối với job/actor; worker phải kiểm tra quyền tenant từng object, không mượn IAM role rộng để vượt quyền user. Test không phát hành dữ liệu `t_blue`. |
-| 3 | Quyền cấu hình collector khác quyền sửa retention bắt buộc. Chặn thay đổi, audit nỗ lực và alert từ control plane/audit sink; kiểm thử identity operator không có `audit:change_retention`. |
-| 4 | `Permit` là quyết định, không phải kết quả xuất thành công. Dùng event `export.failed`, cloud AccessDenied và trạng thái job để điều tra. Không ghi `export.completed` giả. |
-| 5 | Cần lưu correlation từ actor gốc tới request/job/workload và cloud event; nếu thiếu, ghi nhận **khoảng trống quan sát** thay vì suy đoán ai thực hiện. |
+| 1 | Check `role_assignment:grant` on target role, scope, and target; disallow self-granting `tenant_owner`. Audit both Deny and any role change; verify DB has no assignment row. |
+| 2 | Correlate `exporter-prod` cloud event to job/actor; worker must enforce per-object tenant permissions rather than abusing broad IAM role to bypass user permissions. Test that `t_blue` data is never emitted. |
+| 3 | Permission to configure collectors differs from modifying mandatory retention. Block change, audit attempt, and alert from control plane/audit sink; test operator identity lacks `audit:change_retention`. |
+| 4 | `Permit` is a decision, not export success. Use `export.failed`, cloud AccessDenied, and job status to investigate. Never log fake `export.completed`. |
+| 5 | Persist correlation from original actor to request/job/workload and cloud event; if missing, flag an **observability gap** rather than guessing who acted. |
 
-Tình huống có thể phức tạp hơn nếu worker được ủy quyền cho xử lý liên tenant hợp pháp; khi đó phải có grant riêng, đủ scope, tenant và lý do, không được dựa vào việc IAM role tự có quyền đọc toàn bộ storage.
+Scenarios become more nuanced if a worker is legitimately authorized for cross-tenant operations; that requires explicit scoped grants, tenant, and justification, never relying on an IAM role having storage-wide read permissions.
 
-## 11. Checklist triển khai cloud audit authorization
+## 11. Cloud Audit Authorization Implementation Checklist
 
-Trước khi đưa vào production, xác nhận:
+Before deploying to production, confirm:
 
-- **Inventory:** các cloud account/project/subscription/cluster, data store, tenant và workload identity đã được kiểm kê?
-- **Coverage:** đã liệt kê control-plane, data-plane, application PEP/PDP, gateway, federation, queue và các đường tạo job?
-- **Decision:** log có phân biệt `Permit/Deny/Indeterminate` với trạng thái thực thi?
-- **Identity:** có liên kết actor gốc, principal ủy nhiệm, session/job và cloud event mà không log token?
-- **Scope:** action, resource, tenant/account/region và role/ACL/ABAC context có chính xác từ nguồn tin cậy?
-- **Policy management:** có log tạo/sửa/cấp/thu hồi role, resource policy, policy revision, combining algorithm và IAM trust?
-- **Audit authorization:** quyền đọc, append, query, export, config, retention và delete được tách rõ?
-- **Immutability:** retention, integrity, quyền xóa/đổi cấu hình và khóa mã hóa có bảo vệ khỏi actor bị chiếm quyền?
-- **Reliability:** có giám sát event loss, ingest lag, collector health, queue backlog và phương án phục hồi theo yêu cầu?
-- **Privacy:** log không chứa token, secret hoặc dữ liệu cá nhân không cần thiết; có retention và giới hạn quyền truy vấn?
-- **Testing:** negative test, role/tenant isolation, cloud read event coverage, policy change, fail-closed, rollback và replay đã được chạy trong môi trường phù hợp?
-- **Investigation:** nhóm vận hành có thể lần theo actor → request → PDP → workload → cloud resource → kết quả thực tế và ghi rõ phần còn thiếu?
+- **Inventory:** all cloud accounts/projects/subscriptions/clusters, data stores, tenants, and workload identities inventoried?
+- **Coverage:** control-plane, data-plane, app PEP/PDP, gateway, federation, queues, and job-creation paths mapped?
+- **Decisions:** logs distinguish `Permit/Deny/Indeterminate` from execution status?
+- **Identity:** original actor, delegated principal, session/job, and cloud events linked without logging tokens?
+- **Scope:** action, resource, tenant/account/region, and role/ACL/ABAC context accurate from trusted sources?
+- **Policy management:** role creation/edits/grants/revocations, resource policies, policy revisions, combining algorithms, and IAM trust logged?
+- **Audit authorization:** read, append, query, export, config, retention, and delete permissions cleanly separated?
+- **Immutability:** retention, integrity, delete/config-change permissions, and encryption keys protected from compromised actors?
+- **Reliability:** event loss, ingest lag, collector health, queue backlog, and required recovery paths monitored?
+- **Privacy:** logs exclude unnecessary tokens, secrets, or personal data; retention and query access restricted?
+- **Testing:** negative tests, role/tenant isolation, cloud read coverage, policy changes, fail-closed, rollback, and replay executed in proper environments?
+- **Investigation:** ops teams can trace actor → request → PDP → workload → cloud resource → real outcome and document any blind spots?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Cloud audit authorization** không chỉ là bật tính năng logging của nhà cung cấp cloud. Nó đòi hỏi **ghi lại quyết định phân quyền tại đúng lớp**, liên kết danh tính người dùng với workload/role ủy nhiệm, phân biệt **control plane** với **data plane**, và kiểm chứng tác động thật của một hành động. Audit log cũng là tài sản phải được phân quyền theo RBAC/ABAC, tenant và mục đích điều tra, bảo vệ khỏi sửa/xóa hoặc mất event. Khi kết hợp cloud-native logs với PEP/PDP và audit nghiệp vụ, hệ thống có thể điều tra hành vi vượt quyền, quản trị IAM an toàn và kiểm thử khả năng phát hiện sự cố mà **không nhầm việc đã xác thực hay ghi log với quyền được cấp**.
+**Cloud audit authorization** is more than turning on a cloud provider's logging feature. It requires **recording authorization decisions at the right layers**, linking user identities to delegated workloads/roles, distinguishing **control plane** from **data plane**, and verifying actual action outcomes. Audit logs are also assets that must be authorized by RBAC/ABAC, tenant, and investigation purpose, and protected against modification, deletion, or event loss. By combining cloud-native logs with PEP/PDP and business audits, systems can investigate unauthorized access, govern IAM safely, and test incident detection **without mistaking authentication or logging for granted permissions**.

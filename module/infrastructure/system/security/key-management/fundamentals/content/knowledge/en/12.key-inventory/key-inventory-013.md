@@ -1,61 +1,61 @@
-# Version và predecessor – Theo dõi phiên bản và quan hệ tiền nhiệm của khóa mật mã
+# Version and Predecessor – Tracking Key Versions and Lineage in Cryptographic Inventories
 
-**Version (phiên bản khóa)** và **predecessor (khóa hoặc phiên bản tiền nhiệm)** là hai khái niệm giúp **key inventory** ghi nhận chính xác **vật liệu khóa nào đã được sử dụng, nó thay thế phiên bản nào và những hệ thống/dữ liệu nào còn phụ thuộc phiên bản cũ**. Khi xoay vòng (rotation), một khóa mới có thể được cấp phát cho thao tác mã hóa hoặc ký mới trong khi khóa tiền nhiệm vẫn phải được quản lý có kiểm soát để giải mã dữ liệu hoặc xác minh chữ ký lịch sử.
+**Version** and **predecessor** are two concepts enabling a **key inventory** to record accurately **which key material was used, which version it replaced, and which systems or data still depend on older versions**. Upon rotation, a new key may be provisioned for new encryption or signing operations while its predecessor remains governed under controlled rules to decrypt historical data or verify past signatures.
 
-Trong chương **Key inventory** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, theo dõi version và predecessor tạo nền tảng cho vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Hai trường này liên kết mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để tránh **dùng nhầm khóa, mất dữ liệu sau rotation hoặc tiếp tục tin khóa đã bị lộ**.
+In the **Key inventory** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, tracking version and predecessor underpins the **create → provision → store → use → rotate → revoke → destroy** lifecycle. These two fields connect symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to prevent **wrong-key usage, post-rotation data loss, or continued trust in compromised keys**.
 
-> **Cốt lõi:** Version cho biết **đang nói về thế hệ vật liệu khóa nào**; predecessor thể hiện **quan hệ kế tiếp trực tiếp trong một chuỗi thay khóa do hệ thống định nghĩa**. Cả hai chỉ là **metadata quản trị**, không tự bảo đảm khóa an toàn, không phải secret và không có nghĩa khóa mới được dẫn xuất bằng mật mã từ khóa cũ.
+> **Core point:** Version identifies **which generation of key material** is referenced; predecessor captures the **direct succession relationship within a system-defined replacement chain**. Both are **governance metadata**—they neither guarantee key strength by themselves, constitute secrets, nor imply the new key was cryptographically derived from the old key.
 
-## 1. Tại sao key inventory cần version và predecessor?
+## 1. Why Does a Key Inventory Need Version and Predecessor?
 
-Giả sử Billing Service dùng **KEK v3** trong KMS để bọc 50.000 DEK phục vụ dữ liệu hóa đơn. Khi tạo KEK v4, hệ thống cần biết:
+Suppose Billing Service uses **KEK v3** in KMS to wrap 50,000 DEKs for invoice records. Upon creating KEK v4, the system must answer:
 
-- Phiên bản nào **được phép wrap DEK mới**?
-- Những DEK nào vẫn được bảo vệ bằng **KEK v3**, kể cả ở backup?
-- **KEK v4 thay thế v3 hay là khóa của một nhóm khác**?
-- Nếu ngừng v3, các dịch vụ đang chạy phiên bản cũ có còn khả năng **unwrap** không?
-- Khi v4 bị nghi lộ, cần điều tra v4 và những phiên bản nào khác?
-- Có thể chứng minh **ai phê duyệt và khi nào** việc chuyển từ v3 sang v4?
+- Which version is **permitted to wrap new DEKs**?
+- Which DEKs remain protected under **KEK v3**, including in backups?
+- **Does KEK v4 replace v3, or belong to a separate key group?**
+- If v3 is disabled, can running services still **unwrap** legacy records?
+- If v4 is suspected compromised, must v4 and which other versions be investigated?
+- Can you prove **who approved and when** the transition from v3 to v4?
 
-Nếu chỉ có một alias **billing-kek-current**, các câu hỏi trên khó trả lời vì alias có thể đã đổi từ v3 sang v4. Inventory cần ghi nhận **định danh phiên bản bất biến, quan hệ tiền nhiệm, trạng thái từng phiên bản và dữ liệu còn phụ thuộc**.
+With only an alias `billing-kek-current`, these questions are hard to answer because the alias has already shifted from v3 to v4. Inventory must store **immutable version identifiers, predecessor links, per-version states, and remaining data dependencies**.
 
-Một ví dụ khác: Payment Service xoay khóa ký từ **S1** sang **S2**. Sau khi S2 ký sự kiện mới, Ledger Service có thể vẫn phải xác minh sự kiện cũ bằng **public key S1** trong thời hạn được cho phép. Nếu xóa S1 khỏi mọi nguồn trust quá sớm, các sự kiện cũ bị từ chối; nếu tiếp tục tin S1 vô thời hạn sau khi private key bị lộ, chữ ký giả có thể được chấp nhận.
+Another example: Payment Service rotates its signing key from **S1** to **S2**. Once S2 signs new events, Ledger Service may still need to verify older events with **public key S1** within an authorized window. Dropping S1 from all trust stores too early rejects valid historical events; trusting S1 indefinitely after private-key compromise lets attackers pass forged signatures.
 
-**Version và predecessor cho phép phân biệt hai câu hỏi khác nhau:** khóa **nào hiện được ưu tiên cho thao tác mới**, và khóa **nào còn cần cho thao tác lịch sử**.
+**Version and predecessor separate two distinct questions:** which key **is preferred for new operations**, and which key **is still needed for historical operations**.
 
-## 2. Bốn lớp định danh thường bị nhầm
+## 2. Four Commonly Confused Identification Layers
 
-Một hệ thống quản lý khóa có thể đồng thời sử dụng **logical key**, **key object**, **material version** và **alias**.
+A key management system often uses **logical key**, **key object**, **material version**, and **alias** simultaneously.
 
-| Khái niệm | Ví dụ | Đặc điểm |
+| Concept | Example | Characteristics |
 | --- | --- | --- |
-| **Logical key family** | billing-invoice-kek | Nhóm khóa cùng mục đích, owner và phạm vi nghiệp vụ; do hệ thống quản trị định nghĩa. |
-| **Provider key object** | ID hoặc resource URI của KMS/HSM | Đối tượng mà nhà cung cấp quản lý; có thể duy trì nhiều phiên bản vật liệu hoặc dùng đối tượng mới khi rotate. |
-| **Key material version** | v3, v4 hoặc một version ID bất biến | Xác định **thế hệ vật liệu mật mã** cụ thể; quan trọng khi phân tích dữ liệu và lịch sử sử dụng. |
-| **Alias/current pointer** | billing-kek-current | Đường tham chiếu tiện dụng đến khóa/phiên bản dùng cho thao tác mới; có thể thay đổi theo thời gian. |
+| **Logical key family** | `billing-invoice-kek` | Group of keys sharing purpose, owner, and business scope; governance-defined. |
+| **Provider key object** | KMS/HSM ID or resource URI | Provider-managed object; may hold multiple internal material versions or spawn new objects per rotation. |
+| **Key material version** | `v3`, `v4`, or an immutable version ID | Identifies a specific **generation of cryptographic material**; critical for data and usage forensics. |
+| **Alias / current pointer** | `billing-kek-current` | Convenient pointer to the key/version used for new operations; changes target over time. |
 
-**Không có một quy ước version chung cho mọi KMS.** Một số nhà cung cấp tự động xoay vật liệu bên trong cùng một key ID và giải mã bản mã cũ theo cơ chế nội bộ; nơi khác tạo key object mới hoặc công khai version ID. Inventory nên lưu **đúng định danh bất biến mà provider thực sự cung cấp**, cộng với **phiên bản logic** của tổ chức nếu cần, đồng thời ghi rõ hai lớp này khác nhau.
+**There is no universal versioning convention across all KMSes.** Some providers rotate material internally under one key ID and decrypt old ciphertexts automatically; others mint a new key object or expose version IDs explicitly. Inventory should persist the **exact immutable identifiers the provider actually exposes**, plus an internal **logical version** where helpful, while clearly distinguishing the two layers.
 
-### 2.1. Ví dụ các bản ghi theo thời gian
+### 2.1. Example Records Over Time
 
-| Ngày hiệu lực minh họa | Logical family | Material version | Predecessor | Dùng cho thao tác mới? |
+| Illustrative Effective Phase | Logical Family | Material Version | Predecessor | Used for New Operations? |
 | --- | --- | --- | --- | --- |
-| Giai đoạn đầu | billing-invoice-kek | v1 | Không có | Có, ở thời điểm v1 hoạt động. |
-| Sau rotation lần 1 | billing-invoice-kek | v2 | v1 | Có, sau khi v2 được kích hoạt. |
-| Sau rotation lần 2 | billing-invoice-kek | v3 | v2 | Có, sau khi v3 được kích hoạt. |
-| Giai đoạn hiện tại | billing-invoice-kek | v4 | v3 | Có, khi v4 active và hệ thống đã chuyển. |
+| Initial phase | `billing-invoice-kek` | `v1` | None | Yes, while v1 is active. |
+| After rotation 1 | `billing-invoice-kek` | `v2` | `v1` | Yes, once v2 activates. |
+| After rotation 2 | `billing-invoice-kek` | `v3` | `v2` | Yes, once v3 activates. |
+| Current phase | `billing-invoice-kek` | `v4` | `v3` | Yes, once v4 is active and cut over. |
 
-Khi v4 active, v1–v3 không tự biến mất. Chúng có thể được duy trì cho **decrypt/unwrap/verify lịch sử**, hoặc chuyển sang trạng thái revoked/disabled nếu có sự cố theo chính sách. **Trạng thái** là một chiều quản trị riêng, không suy ra trực tiếp chỉ từ số version.
+When v4 activates, v1–v3 do not vanish. They may persist for **historical decrypt/unwrap/verify**, or transition to revoked/disabled per incident policy. **State** is an independent governance dimension, never inferred purely from version numbers.
 
-### 2.2. Version không phải độ mạnh của thuật toán
+### 2.2. Version Does Not Measure Algorithm Strength
 
-**v4 không mặc nhiên an toàn hơn v3**: phiên bản mới có thể được sinh từ RNG cấu hình sai, bị cấp quyền quá rộng hoặc dùng thuật toán không phù hợp. Đánh giá an toàn phải dựa trên **algorithm, key size, key usage, custody, access policy, provenance và rủi ro đã biết**.
+**v4 is not inherently stronger than v3:** a new version could be generated from a misconfigured RNG, receive overly broad permissions, or use a weak algorithm. Assess security from **algorithm, key size, key usage, custody, access policy, provenance, and known exposure**.
 
-Tương tự, tên **AES-256** cho biết thuật toán/kích thước khóa nhưng **không chỉ ra phiên bản DEK**. Hai DEK đều là AES-256 vẫn là hai vật liệu khóa khác nhau.
+Likewise, `AES-256` states algorithm and key size yet **does not specify DEK version**. Two AES-256 DEKs remain completely distinct key material.
 
-## 3. Predecessor là gì và khác với dependency ra sao?
+## 3. What Is Predecessor and How Does It Differ from Dependency?
 
-**Predecessor** là một **liên kết lịch sử có hướng** từ phiên bản khóa mới tới **phiên bản trực tiếp đứng trước trong cùng chuỗi thay thế** do ứng dụng định nghĩa.
+**Predecessor** is a **directed historical link** from a newer key version to the **immediately preceding version in the same replacement chain** defined by the application.
 
 ~~~mermaid
 flowchart LR
@@ -64,72 +64,72 @@ flowchart LR
     V3 --> V4["KEK v4: active"]
 ~~~
 
-Đọc sơ đồ theo chiều thời gian: **v4 có predecessor là v3**, v3 có predecessor là v2, v2 có predecessor là v1. Liên kết này ghi nhận lịch sử **thay thế vì mục đích vận hành**; nó không nói khóa v4 được suy ra bằng KDF từ v3.
+Read chronologically: **v4's predecessor is v3**, v3's is v2, and v2's is v1. This records **operational replacement lineage**; it does not mean v4 was derived via KDF from v3.
 
-**Phân biệt predecessor với các quan hệ khác:**
+**Distinguishing predecessor from other relationships:**
 
-| Quan hệ | Ví dụ | Ý nghĩa |
+| Relationship | Example | Meaning |
 | --- | --- | --- |
-| **PREDECESSOR_OF / SUCCESSOR_OF** | v3 → v4 | Lịch sử phiên bản và lần thay khóa. |
-| **WRAPS / WRAPPED_BY** | KEK v4 → DEK-A | Vật liệu khóa nào bảo vệ khóa nào. |
-| **ENCRYPTS / ENCRYPTED_BY** | DEK-A → invoice-2026 | Dữ liệu nào được mã hóa bởi khóa nào. |
-| **SIGNS / VERIFIED_BY** | signing S2 → event-batch | Bản ghi được ký bằng private key nào và xác minh theo public key nào. |
-| **TRUSTS** | Ledger Service → signing S1 | Consumer còn chấp nhận public key nào. |
-| **OWNED_BY** | KEK v4 → Billing Security | Trách nhiệm quản trị, không phải quan hệ mật mã. |
-| **REPLICATED_TO / BACKED_UP_IN** | wrapped DEK → archive | Những bản sao nào còn phụ thuộc bản mã/khóa. |
+| **PREDECESSOR_OF / SUCCESSOR_OF** | `v3 → v4` | Version history and key replacement chain. |
+| **WRAPS / WRAPPED_BY** | `KEK v4 → DEK-A` | Which key material protects which key. |
+| **ENCRYPTS / ENCRYPTED_BY** | `DEK-A → invoice-2026` | Which data is encrypted under which key. |
+| **SIGNS / VERIFIED_BY** | `signing S2 → event-batch` | Which private key signed a record and which public key verifies it. |
+| **TRUSTS** | `Ledger Service → signing S1` | Which public keys a consumer still accepts. |
+| **OWNED_BY** | `KEK v4 → Billing Security` | Governance accountability, not a cryptographic relation. |
+| **REPLICATED_TO / BACKED_UP_IN** | `wrapped DEK → archive` | Which copies still depend on ciphertexts/keys. |
 
-**Một key có thể có predecessor nhưng vẫn không có dependency nào được ghi nhận.** Ngược lại, một KEK đang active có thể bọc hàng nghìn DEK mà không có predecessor nếu nó là khóa đầu tiên trong family.
+**A key can have a predecessor yet zero recorded data dependencies.** Conversely, an active KEK can wrap thousands of DEKs with no predecessor if it is the family's first version.
 
-### 3.1. Predecessor có bắt buộc là version n − 1?
+### 3.1. Must Predecessor Always Be Version `n − 1`?
 
-**Không phải quy tắc chung.** Nếu tổ chức dùng version tuần tự cho **một chuỗi tuyến tính**, có thể áp dụng n → n+1. Nhưng trong thực tế:
+**Not as a universal rule.** Organizations enforcing sequential integers over **one linear chain** may use `n → n+1`. In practice, however:
 
-- Version ID do provider cấp có thể là UUID/chuỗi không có thứ tự số học.
-- Một phiên bản thử nghiệm có thể **chưa từng được kích hoạt**.
-- Một lần migration có thể đưa dữ liệu sang **key object mới** với hệ version khác.
-- Có thể cần phục hồi về một phiên bản được tin cậy cũ; việc đổi alias trở lại **không tạo ra vật liệu khóa mới**.
-- Sau sự cố có thể xuất hiện **nhánh hoặc nhiều thế hệ song song** cần được quản lý riêng.
+- Provider-issued version IDs may be UUIDs or non-numeric strings.
+- A staged test version may **never have activated**.
+- A migration may jump to a **new key object** with a different versioning scheme.
+- Rollbacks may revert to a previously trusted version; pointing an alias back **does not mint new key material**.
+- Post-incident recovery can create **branches or parallel generations** requiring distinct governance.
 
-Vì vậy predecessor cần là **tham chiếu rõ ràng tới bản ghi trước**, không nên suy bằng phép trừ số version. Nếu mô hình chỉ cho phép một chuỗi tuyến tính, phải **thực thi ràng buộc đó** thay vì giả định nó luôn đúng.
+Predecessor must therefore be an **explicit reference to the prior record**, never calculated by subtracting 1 from a version integer. If your model requires a strict linear chain, **enforce that invariant explicitly** rather than assuming it holds.
 
-### 3.2. Nhánh, rollback và migration
+### 3.2. Branches, Rollbacks, and Migrations
 
-Một số tổ chức có thể chọn mô hình **lineage dạng đồ thị** thay vì linked list:
+Some organizations adopt a **graph lineage model** instead of a linked list:
 
 ~~~mermaid
 flowchart TD
-    A["v1: ban đầu"] --> B["v2: production"]
-    B --> C["v3: kế hoạch rotate A"]
-    B --> D["v3b: kế hoạch phục hồi B"]
-    C --> E["v4: chọn thay thế"]
+    A["v1: initial"] --> B["v2: production"]
+    B --> C["v3: planned rotation A"]
+    B --> D["v3b: recovery plan B"]
+    C --> E["v4: chosen replacement"]
     D --> E
 ~~~
 
-Nếu có **hai nhánh tiền nhiệm** đi vào một nút, trường đơn **predecessor** không đủ mô tả toàn bộ lịch sử. Khi đó có thể cần **lineage edges** có loại quan hệ, hoặc một chuỗi chính kèm **migrationFrom/relatedVersions**. Không tự ép mọi quan hệ migration thành predecessor trực tiếp.
+When **two predecessor branches** converge into one node, a single `predecessor` field cannot describe full history. Use typed **lineage edges**, or keep one primary chain plus `migrationFrom/relatedVersions`. Never force arbitrary migration links into direct predecessor fields.
 
-**Rollback alias** từ v4 trở về v3 cũng không đồng nghĩa “v3 mới là successor của v4”. Phải ghi **alias history / activation event**, không sửa lại lịch sử sinh vật liệu khóa.
+**Rolling back an alias** from v4 to v3 does not make "v3 the successor of v4." Record **alias history / activation events** rather than rewriting key-material generation history.
 
-**Đơn giản hóa hợp lý cho đa số dịch vụ:** mỗi logical family có **một nhánh active cho thao tác mới**, version bất biến, **predecessor một bước**, và ghi lại các sự kiện rollback/migration riêng. Chỉ mở rộng thành DAG khi nghiệp vụ thực sự cần.
+**Practical simplification for most services:** give each logical family **one active branch for new operations**, immutable versions, **single-step predecessors**, and dedicated rollback/migration event logs. Expand into a full DAG only when business needs demand it.
 
-## 4. Metadata để mô tả version và predecessor
+## 4. Metadata for Describing Version and Predecessor
 
-Một bản ghi key inventory có thể chứa:
+A key inventory record can include:
 
-| Trường minh họa | Công dụng | Ràng buộc nên có |
+| Illustrative Field | Purpose | Recommended Constraints |
 | --- | --- | --- |
-| **familyId** | Nhóm khóa theo owner, scope và purpose. | Không đồng nhất giữa tenant/môi trường không liên quan. |
-| **materialVersionId** | Định danh bất biến của vật liệu khóa. | Duy nhất trong phạm vi family/provider đã định nghĩa. |
-| **providerKeyRef** | Đường tham chiếu thật trong KMS/HSM. | Được xác nhận từ provider và kiểm soát quyền xem. |
-| **predecessorRef** | Bản ghi khóa được phiên bản này thay thế trực tiếp. | Phải tồn tại hoặc có trạng thái migration được xác nhận; không được tạo vòng. |
-| **algorithm/keyUsage** | AES/Ed25519/RSA..., WRAP/UNWRAP/SIGN... | Có chính sách chuyển đổi giữa phiên bản và mục đích rõ ràng. |
-| **createdAt/activatedAt/retiredAt** | Mốc thời gian trong vòng đời. | Phân biệt thời điểm tạo với thời điểm chuyển traffic. |
-| **lifecycleState** | PREPARED, ACTIVE, RETIRED, REVOKED... | Không suy từ version; phải cập nhật qua quy trình được phép. |
-| **custody/exportability** | Nơi giữ private/secret key và ranh giới bảo vệ. | Không ghi secret bytes vào inventory. |
-| **rotationReason/approvalRef** | Vì sao thay và ai phê duyệt. | Có audit trail và yêu cầu separation of duties. |
-| **dependencies** | Ciphertext, wrapped DEK, consumer, backup. | Có nguồn đối soát, không tin một số đếm tự khai. |
-| **observationSource/observedAt** | Nguồn và độ mới của dữ liệu. | Phân biệt trạng thái quan sát với state đã được xác nhận. |
+| **familyId** | Groups keys sharing owner, scope, and purpose. | Never shared across unrelated tenants or environments. |
+| **materialVersionId** | Immutable identifier of key material. | Unique within defined family/provider scope. |
+| **providerKeyRef** | Real reference inside KMS/HSM. | Verified against provider with controlled read access. |
+| **predecessorRef** | Key record directly replaced by this version. | Must exist or carry verified migration state; forbid cycles. |
+| **algorithm / keyUsage** | AES/Ed25519/RSA..., WRAP/UNWRAP/SIGN... | Explicit version-transition and purpose rules. |
+| **createdAt / activatedAt / retiredAt** | Lifecycle timestamps. | Separate creation time from traffic cutover time. |
+| **lifecycleState** | PREPARED, ACTIVE, RETIRED, REVOKED... | Never inferred from version number; updated via approved workflows. |
+| **custody / exportability** | Private/secret storage location and protection boundary. | Never record secret bytes in inventory. |
+| **rotationReason / approvalRef** | Why rotated and who approved. | Audit trail with separation of duties. |
+| **dependencies** | Ciphertexts, wrapped DEKs, consumers, backups. | Reconciled from authoritative sources, not blind counts. |
+| **observationSource / observedAt** | Data provenance and freshness. | Separate observed state from attested state. |
 
-Ví dụ tài liệu metadata **giả lập**:
+Illustrative **simulated** metadata document:
 
 ~~~yaml
 familyId: billing-invoice-kek
@@ -155,150 +155,150 @@ observation:
   observedAt: "2026-11-28T00:00:00Z"
 ~~~
 
-Đây **không phải schema của nhà cung cấp cụ thể**. Một KMS có thể chỉ trả về key ID và trạng thái hiện tại; inventory không được bịa **materialVersionId** hoặc giả định provider cung cấp mapping đầy đủ giữa các thế hệ. Khi thiếu dữ liệu xác minh, ghi nhận **unknown/not exposed** và tham chiếu chứng cứ, thay vì công bố lineage như sự thật đã kiểm chứng.
+This is **not a specific vendor's schema**. A KMS may return only a key ID and current state; never fabricate `materialVersionId` or pretend the provider exposes full generational mappings when it does not. Where details are absent, record **unknown/not exposed** alongside evidence references instead of asserting unverified lineage.
 
-**Không đưa KEK/DEK/private key vào YAML inventory**. Chỉ lưu metadata và các tham chiếu được phân quyền; bản thân đường dẫn, owner và dependency graph cũng có thể nhạy cảm và cần RBAC.
+**Never place KEKs, DEKs, or private keys in inventory YAML.** Store only metadata and authorized references; even paths, owners, and dependency graphs are sensitive and merit RBAC.
 
-## 5. Các bất biến cần giữ khi xây version chain
+## 5. Invariants to Maintain When Building a Version Chain
 
-Một hệ thống quản trị không nên coi predecessor là trường văn bản để client ghi tùy ý. Các bất biến giúp giảm lỗi và tấn công:
+Never treat predecessor as an unconstrained text field editable by callers. Enforce invariants to prevent bugs and tampering:
 
-1. **Identity bất biến:** sau khi tạo, materialVersionId và familyId không được thay đổi tùy tiện.
-2. **Không tự tham chiếu:** một phiên bản không thể là predecessor của chính nó.
-3. **Không tạo chu trình:** chuỗi v2 → v3 → v4 không được nối ngược từ v2 tới v4.
-4. **Scope nhất quán:** mặc định predecessor phải cùng logical family/owner/tenant/environment, trừ migration được phê duyệt.
-5. **Ý nghĩa thay thế rõ:** successor thay thế vai trò nào (SIGN mới, ENCRYPT mới, WRAP mới), không tự suy quyền cho thao tác khác.
-6. **Một điểm active cho thao tác mới:** nếu chính sách yêu cầu chuỗi tuyến tính, chỉ một version được chỉ định để tạo mới ở thời điểm đã xác định.
-7. **Không ghi đè lịch sử:** không tái sử dụng một version ID cho vật liệu khóa khác hay xóa audit của lần chuyển trước.
-8. **Tính toàn vẹn nguồn:** chỉ actor/pipeline có quyền mới được đăng ký successor và thay current pointer.
-9. **Ràng buộc dữ liệu phụ thuộc:** metadata ciphertext/signature phải cho phép truy đúng version hoặc cơ chế giải mã/xác minh lịch sử mà provider bảo đảm.
-10. **Xử lý đồng thời:** hai yêu cầu rotate xuất phát từ cùng predecessor không được âm thầm thay current pointer theo thứ tự bất định.
+1. **Immutable identity:** once created, `materialVersionId` and `familyId` never mutate arbitrarily.
+2. **No self-reference:** a version cannot be its own predecessor.
+3. **Acyclic:** `v2 → v3 → v4` must never loop back from v2 to v4.
+4. **Scope consistency:** predecessor belongs to the same logical family, owner, tenant, and environment unless an approved migration explicitly spans boundaries.
+5. **Clear replacement semantics:** clarify which role the successor takes over (new SIGN, new ENCRYPT, new WRAP) without implicitly granting unrelated operations.
+6. **Single active write pointer:** under linear-chain policies, at most one version is designated for new creations at a given instant.
+7. **Never overwrite history:** never reassign a version ID to different key material or erase prior transition audits.
+8. **Source integrity:** only authorized actors/pipelines may register successors and flip the current pointer.
+9. **Dependent-data binding:** ciphertext/signature metadata must resolve the exact version or use provider-guaranteed historical decryption/verification.
+10. **Concurrency safety:** two rotation jobs starting from the same predecessor must never race to overwrite the current pointer unpredictably.
 
-### 5.1. Vì sao cần idempotency và compare-and-swap?
+### 5.1. Why Idempotency and Compare-and-Swap Matter
 
-Giả sử hai worker cùng phát hiện cần rotate **KEK v4**. Worker A tạo successor **v5a**, worker B tạo **v5b**. Nếu cả hai đều ghi alias current mà không kiểm soát, các dịch vụ có thể đan xen dữ liệu mới giữa hai khóa và không biết ai đã được phê duyệt.
+Suppose two workers simultaneously detect **KEK v4** needs rotation. Worker A creates successor **v5a**; Worker B creates **v5b**. If both overwrite the `current` alias unchecked, services interleave new writes across two keys with conflicting approvals.
 
-Giải pháp có thể bao gồm:
+Solutions include:
 
-- **Idempotency key** cho từng kế hoạch rotation: retry không tạo version mới không cần thiết.
-- **Optimistic concurrency / compare-and-swap (CAS):** chỉ chuyển current từ v4 sang v5 nếu current **vẫn là v4**.
-- **Transaction hoặc cơ chế bù trừ:** metadata inventory, policy KMS và phân phối trust có thể không cập nhật cùng một giao dịch; phải có trạng thái **PREPARED/ACTIVATING** để quan sát và phục hồi.
-- **Audit đầy đủ:** ghi lại ai đề xuất, bản kế hoạch, phiên bản nguồn/đích, thời điểm switch và kết quả.
+- **Idempotency keys** per rotation plan so retries do not spawn redundant versions.
+- **Optimistic concurrency / compare-and-swap (CAS):** switch `current` from v4 to v5 only if `current` **still equals v4**.
+- **Transactions or compensating workflows:** because inventory metadata, KMS policies, and trust stores rarely share one atomic transaction, use explicit **PREPARED/ACTIVATING** states for observability and recovery.
+- **Full auditing:** log proposer, plan ID, source/target versions, cutover timestamp, and outcome.
 
-**Không cập nhật current trước khi successor sẵn sàng dùng**. Với khóa ký, phải đảm bảo verifier đã nhận public key mới; với KEK, phải đảm bảo ứng dụng có quyền sử dụng phiên bản mới và đường khôi phục dữ liệu cũ hoạt động.
+**Never update `current` before the successor is ready for production traffic.** For signing keys, verify verifiers hold the new public key; for KEKs, confirm apps hold permissions on the new version and legacy recovery paths work.
 
-## 6. Chuyển version trong envelope encryption
+## 6. Version Transitions in Envelope Encryption
 
-Trong **envelope encryption**, dữ liệu được mã hóa bằng **DEK** (thường AES-GCM), còn DEK được bảo vệ bởi **KEK** trong KMS/HSM. Hai chuỗi version riêng biệt có thể tồn tại đồng thời.
+In **envelope encryption**, data is encrypted with a **DEK** (typically AES-GCM), while the DEK is protected by a **KEK** in KMS/HSM. Two independent version chains can evolve simultaneously.
 
 ~~~mermaid
 flowchart TD
-    K3["KEK v3: tiền nhiệm"] --> K4["KEK v4: active"]
-    K3 -. "rewrap DEK-A" .-> WK4["DEK-A được bọc dưới KEK v4"]
+    K3["KEK v3: predecessor"] --> K4["KEK v4: active"]
+    K3 -. "rewrap DEK-A" .-> WK4["DEK-A wrapped under KEK v4"]
     K4 --> WK4
-    D1["DEK-A v1"] --> C1["Ciphertext hóa đơn lịch sử"]
+    D1["DEK-A v1"] --> C1["Historical invoice ciphertexts"]
     WK4 --> D1
-    D1 --> D2["DEK-A v2: thay DEK"]
-    D2 --> C2["Ciphertext được mã hóa lại"]
+    D1 --> D2["DEK-A v2: DEK replacement"]
+    D2 --> C2["Re-encrypted ciphertexts"]
 ~~~
 
-Sơ đồ thể hiện hai loại thay đổi **khác nhau**:
+This illustrates two **distinct** transitions:
 
-- **KEK rotation / DEK rewrap:** DEK-A v1 có thể **giữ nguyên giá trị bí mật**; chỉ bản bọc DEK chuyển từ KEK v3 sang KEK v4. Dữ liệu mã hóa dưới DEK-A v1 **thường không cần mã hóa lại**.
-- **DEK rotation:** DEK-A v2 là vật liệu khóa **mới**; nếu muốn thay thế bảo vệ dữ liệu cũ, cần **re-encrypt/migrate ciphertext** theo kế hoạch. Chỉ đổi alias DEK hoặc thay metadata version mà không thay bản mã là sai.
+- **KEK rotation / DEK rewrap:** DEK-A v1 can **keep its secret value**; only the DEK's wrapper moves from KEK v3 to KEK v4. Payloads encrypted under DEK-A v1 **normally need no re-encryption**.
+- **DEK rotation:** DEK-A v2 introduces **fresh key material**; replacing old data protection requires **re-encrypting/migrating ciphertexts** per plan. Simply updating a DEK alias or editing version metadata without touching ciphertexts is broken.
 
-**Predecessor của KEK v4 là KEK v3**, không phải DEK-A v1. Quan hệ **KEK v4 WRAPS DEK-A v1** là dependency khác; **predecessor của DEK-A v2** (nếu ứng dụng chọn theo dõi như family) là DEK-A v1.
+**KEK v4's predecessor is KEK v3**, not DEK-A v1. `KEK v4 WRAPS DEK-A v1` is a separate dependency edge; **DEK-A v2's predecessor** (if tracked as a family) is DEK-A v1.
 
-### 6.1. Những gì ciphertext cần mang theo
+### 6.1. What Ciphertexts Must Carry
 
-Một record mã hóa hoặc metadata liên kết cần đủ dữ liệu để giải mã đúng, ví dụ:
+Encrypted records or linked metadata need enough context for deterministic decryption, such as:
 
-- **Thuật toán/mode**: AES-GCM và tham số phù hợp.
-- **Nonce/IV và authentication tag** theo format mã hóa.
-- **DEK ID/material version** hoặc tham chiếu đến một đối tượng chứa thông tin cần giải mã.
-- **Wrapped DEK** và **KMS key reference/phiên bản** nếu giao thức/provider cần; một số blob do KMS sinh đã tự mang thông tin nội bộ.
-- **AAD/encryption context** phù hợp và cơ chế bảo vệ tính toàn vẹn của các trường nhạy cảm với ngữ cảnh.
-- **Định dạng/phiên bản schema** để code cũ và mới đọc thống nhất trong giai đoạn chuyển đổi.
+- **Algorithm/mode:** AES-GCM and parameters.
+- **Nonce/IV and authentication tag** per format.
+- **DEK ID/material version** or reference to an object carrying decryption metadata.
+- **Wrapped DEK** and **KMS key reference/version** where required by protocol/provider (some KMS blobs embed internal version metadata).
+- **AAD/encryption context** plus integrity protection for context-sensitive attributes.
+- **Schema/format version** so old and new code interoperate smoothly during cutovers.
 
-**Không phải mọi KMS cho phép hoặc yêu cầu ứng dụng chọn một material version cụ thể để decrypt.** Một số dịch vụ tự chọn lịch sử vật liệu tương ứng theo blob mã hóa. Do đó inventory cần ghi **mức lineage thực sự quan sát được**, không giả định mỗi ciphertext đều có một phiên bản provider do application đọc ra.
+**Not every KMS lets or requires applications to select an explicit material version on decrypt.** Some vendors resolve the right historical version directly from the ciphertext blob. Inventory must capture **actual observable lineage** rather than assuming every ciphertext exposes a separate provider version to app code.
 
-### 6.2. Dual-read và single-write
+### 6.2. Dual-Read and Single-Write
 
-Trong cửa sổ migration, một chiến lược thường dùng là:
+During migration windows, a standard pattern is:
 
-1. **Single-write:** mọi dữ liệu mới được mã hóa/wrap bằng version hiện hành.
-2. **Dual-read hoặc multi-version read:** hệ thống vẫn có khả năng đọc dữ liệu cũ bằng version tương ứng theo metadata/khả năng của KMS.
-3. **Migration/rewrap nền:** dần chuyển các đối tượng còn phụ thuộc version tiền nhiệm.
-4. **Đối soát:** inventory xác nhận những bản mã, archive và backup nào còn dùng predecessor.
-5. **Retire rồi destroy:** chỉ ngừng quyền cũ và hủy vật liệu sau khi đánh giá đầy đủ nhu cầu khôi phục, retention và sự cố.
+1. **Single-write:** all new records encrypt/wrap using the active current version.
+2. **Dual-read or multi-version read:** readers still resolve legacy versions from metadata or provider capabilities.
+3. **Background migration/rewrap:** incrementally move records off predecessor versions.
+4. **Reconciliation:** inventory identifies which ciphertexts, archives, and backups still rely on predecessors.
+5. **Retire then destroy:** revoke old write/read grants and destroy material only after resolving recovery, retention, and incident checks.
 
-**Dual-read không có nghĩa “thử mọi secret key đến khi giải mã thành công”**. Hãy sử dụng key reference đã xác thực và phiên bản phù hợp; việc thử bừa có thể gây lỗi phân quyền, khó kiểm toán và mở rộng bề mặt lạm dụng API Decrypt.
+**Dual-read does not mean "try every secret key until one decrypts."** Always look up verified key references and versions; blind trial decryption breaks least privilege, muddies audits, and widens Decrypt API abuse surfaces.
 
-### 6.3. Rủi ro khi predecessor bị lộ
+### 6.3. Risks When a Predecessor Leaks
 
-Nếu **DEK v1 đã bị lộ**, bọc lại **cùng DEK v1** dưới KEK v4 không làm ciphertext cũ bí mật trở lại. Cần đánh giá tạo **DEK v2 và re-encrypt** những dữ liệu còn nhạy cảm.
+If **DEK v1 leaked**, rewrapping **that same DEK v1** under KEK v4 does not re-secure old ciphertexts. Provision **DEK v2 and re-encrypt** sensitive data.
 
-Nếu **KEK v3 bị nghi lộ**, phải đánh giá DEK nào có thể đã được lấy hoặc mở từ v3, ai đã gọi Unwrap và những bản sao lịch sử nào còn tồn tại. Việc tạo KEK v4 là một phần ứng phó, **không tự xóa tác động đã xảy ra**.
+If **KEK v3 is suspected compromised**, determine which DEKs could have been extracted or unwrapped via v3, who called Unwrap, and which historical copies remain. Minting KEK v4 is part of containment—**it does not undo past exposure**.
 
-## 7. Version và predecessor của khóa ký số
+## 7. Version and Predecessor for Digital Signing Keys
 
-Đối với khóa ký Ed25519/ECDSA/RSA-PSS, **version chain** giúp chuyển người ký sang cặp khóa mới và bảo đảm bên xác minh không nhầm khóa.
+For Ed25519/ECDSA/RSA-PSS signing keys, **version chains** transition signers onto new key pairs while keeping verifiers aligned.
 
 ~~~mermaid
 sequenceDiagram
     participant K as KMS / Key registry
     participant S as Payment Service
     participant V as Ledger Service
-    K->>K: Sinh signing key S2, predecessor S1
-    K->>V: Công bố public key S2 qua kênh tin cậy
-    V->>K: Xác nhận trust policy/khả năng Verify S2
-    K->>S: Cho phép chuyển signer sang S2
-    S->>V: Sự kiện mới + signature + key ID S2
-    V->>V: Verify bằng public key S2 đã xác thực
-    Note over V: S1 có thể còn dùng xác minh sự kiện cũ theo policy
-    K->>K: Retire quyền Sign của S1, đánh giá thu hồi/hủy
+    K->>K: Generate signing key S2, predecessor S1
+    K->>V: Publish public key S2 over trusted channel
+    V->>K: Confirm trust policy / S2 Verify readiness
+    K->>S: Cut over signer to S2
+    S->>V: New event + signature + key ID S2
+    V->>V: Verify using authenticated public key S2
+    Note over V: S1 may stay valid for old events per policy
+    K->>K: Retire Sign on S1, assess revocation/destruction
 ~~~
 
-**Key ID/kid** giúp bên xác minh chọn **đúng khóa trong tập khóa đáng tin**, nhưng **không tự tạo niềm tin**. Verifier vẫn phải kiểm tra issuer, thuật toán, audience, mục đích, thời hạn và nguồn public key (ví dụ JWKS/chứng chỉ/registry đã được cấu hình tin cậy).
+**Key ID/`kid`** helps verifiers choose the **right key inside a trusted key set**, yet **never establishes trust alone**. Verifiers must still validate issuer, algorithm, audience, purpose, expiry, and public-key origin (e.g., trusted JWKS, certificates, or registries).
 
-**Điểm đặc thù:** Hủy **private signing key S1** không khiến public key S1 mất khả năng xác minh chữ ký cũ về mặt toán học. Tuy nhiên việc **còn được chấp nhận một chữ ký S1 hay không** phụ thuộc trạng thái thu hồi, thời điểm ký, chứng chỉ, bằng chứng thời gian và chính sách nghiệp vụ.
+**Important nuance:** Destroying **private signing key S1** does not mathematically stop public key S1 from verifying past signatures. Whether **a signature under S1 remains acceptable** depends on revocation status, signing timestamp, certificates, time evidence, and business policy.
 
-### 7.1. Không suy ra chính sách trust chỉ từ predecessor
+### 7.1. Never Derive Trust Policy Solely from Predecessor
 
-Không nên thiết kế “nếu S2 được tin thì mọi predecessor của S2 đều được tin”. Khóa tiền nhiệm có thể đã **bị lộ**, dùng thuật toán bị cấm hoặc vượt hạn sử dụng. Một successor mới không tự khôi phục sự tin cậy của các predecessor.
+Avoid rules like "if S2 is trusted, automatically trust every predecessor of S2." A predecessor could be **compromised**, use a banned algorithm, or exceed its lifetime. A valid successor never rehabilitates a compromised predecessor.
 
-Trust policy cần xác định:
+Trust policy must explicitly state:
 
-- Version nào **được phép ký mới**.
-- Version nào **được phép xác minh bản ghi lịch sử** và trong thời hạn/điều kiện nào.
-- Version nào **bị thu hồi hoàn toàn** hoặc chỉ có giá trị xác minh bằng chứng lịch sử cụ thể.
-- Consumer nào còn dùng public key cũ và đã cập nhật đến phiên bản nào.
+- Which version is **allowed to sign new data**.
+- Which versions remain **allowed to verify historical records**, under what bounds and conditions.
+- Which versions are **fully revoked** or restricted strictly to specific timestamped historical evidence.
+- Which consumers still hold old public keys and which versions they have synced.
 
-## 8. Version trong KMS/HSM và các hệ thống nhiều nhà cung cấp
+## 8. Versions Across KMS/HSM and Multi-Provider Environments
 
-KMS/HSM có thể dùng nhiều mô hình quản lý version:
+KMS/HSMs handle versioning differently:
 
-| Mô hình | Đặc điểm | Thiết kế inventory phù hợp |
+| Model | Characteristics | Appropriate Inventory Design |
 | --- | --- | --- |
-| **Một key object, nhiều thế hệ vật liệu bên trong** | Provider tự rotate và giữ khả năng decrypt theo cơ chế riêng. | Ghi key object + version/rotation metadata **nếu provider công khai**; không bịa version ID nội bộ. |
-| **Mỗi rotation tạo key object mới** | Alias/current pointer chuyển từ object cũ sang object mới. | Dùng **logical family** để nối predecessor giữa các provider key objects. |
-| **HSM slot/label + object ID** | Định danh phụ thuộc thiết bị/cluster và khả năng backup. | Ghi tham chiếu bất biến trong phạm vi HSM, phân biệt label có thể đổi. |
-| **BYOK/imported key material** | Vật liệu do bên ngoài tạo/nhập với quy tắc riêng. | Ghi provenance, phạm vi export, hạn dùng, rotation/backup khác khóa provider-generated. |
-| **Cross-region/cross-provider migration** | Dữ liệu và key reference có thể đổi namespace. | Dùng edge migration riêng hoặc predecessor được phê duyệt, có mapping minh bạch. |
+| **One key object, internal material generations** | Provider auto-rotates internally and handles legacy decryption transparently. | Track key object + version/rotation metadata **only as exposed**; never invent internal version IDs. |
+| **New key object per rotation** | Alias/current pointer switches from old object to new object. | Use a **logical family** linking predecessor across distinct provider key objects. |
+| **HSM slot/label + object ID** | Identifiers tied to device/cluster and backup topology. | Record HSM-scoped immutable references; distinguish mutable labels. |
+| **BYOK / imported key material** | Externally generated/imported material with custom lifecycles. | Track provenance, exportability, expiry, and rotation/backup differences vs. provider-generated keys. |
+| **Cross-region / cross-provider migration** | Data and key references change namespaces. | Use explicit migration edges or approved predecessors with transparent mappings. |
 
-**Không nên ép ứng dụng đọc raw key để tự tính version.** Key fingerprint của public key có thể là metadata công khai, nhưng với khóa đối xứng, không nên gọi ExportKey hoặc băm secret thô chỉ để định danh. Dùng **provider key ID, phiên bản có thẩm quyền và hệ thống đăng ký đã kiểm chứng**.
+**Never force apps to read raw keys to compute versions.** Public-key fingerprints are safe public metadata, yet for symmetric keys, never call `ExportKey` or hash raw secrets just for identification. Rely on **provider key IDs, authoritative versions, and verified registries**.
 
-Một **KMS non-exportable key** giảm rủi ro lộ vật liệu, nhưng không ngăn dịch vụ có quyền gọi **Sign/Decrypt/Unwrap** lạm dụng API. Inventory cần ghi **policy và principal được phép**, không chỉ version.
+A **KMS non-exportable key** curbs material extraction, yet cannot stop an over-privileged service from abusing **Sign/Decrypt/Unwrap** APIs. Inventory must track **policies and authorized principals**, not just versions.
 
-## 9. Java 17: mô phỏng key version chain và chuyển current an toàn
+## 9. Java 17: Modeling a Key Version Chain and Safe Current Cutover
 
-Ví dụ dưới đây chỉ quản lý **metadata** theo một logical family; không tạo, xuất, mã hóa hoặc sao chép vật liệu khóa. Nó minh họa:
+This example manages **metadata only** within a logical family—it never creates, exports, encrypts, or copies key material. It illustrates:
 
-- Mỗi version có **định danh bất biến** và **predecessor trực tiếp**.
-- Successor chỉ được đăng ký khi predecessor **đang là current**.
-- Một successor được tạo ở trạng thái **PREPARED**, chưa dùng cho thao tác mới.
-- **Activate** chỉ chuyển current nếu predecessor vẫn đúng; phiên bản cũ thành **RETIRED**, để còn phục vụ lịch sử theo chính sách.
-- Bản ghi version cũ có thể tra cứu qua ID ngay cả khi alias/current đã chuyển.
+- Every version holds an **immutable identifier** and **direct predecessor**.
+- A successor can only be staged when its predecessor **is currently active**.
+- Successors start in **PREPARED**, barred from new traffic.
+- **Activate** flips `current` only if the expected predecessor still holds; the old version becomes **RETIRED** for policy-governed historical use.
+- Older version records remain lookup-addressable by ID even after the `current` pointer advances.
 
 ~~~java
 import java.time.Instant;
@@ -380,8 +380,8 @@ public class KeyVersionInventoryDemo {
                 throw new IllegalStateException("Invalid rotation state");
             }
 
-            // Mô phỏng CAS trong một tiến trình. Production cần transaction
-            // hoặc CAS bền vững + phối hợp policy KMS và consumer readiness.
+            // Simulates single-process CAS. Production requires durable
+            // transactions/CAS + KMS policy sync and consumer readiness.
             records.put(expectedPredecessor, records.get(
                     expectedPredecessor).withState(State.RETIRED));
             records.put(successor, next.withState(State.ACTIVE));
@@ -394,7 +394,7 @@ public class KeyVersionInventoryDemo {
         }
 
         synchronized KeyRecord historical(KeyRef ref) {
-            // Chỉ tra metadata; việc Decrypt/Verify còn phải qua policy.
+            // Metadata lookup only; Decrypt/Verify still requires policy checks.
             return records.get(ref);
         }
     }
@@ -410,8 +410,8 @@ public class KeyVersionInventoryDemo {
         System.out.println("Before activate: " +
                 inventory.currentForNewUse("billing-kek")); // v1
 
-        // Ở hệ thống thật: xác minh key v2 sẵn sàng, quyền KMS,
-        // consumer readiness và kế hoạch dữ liệu trước khi activate.
+        // In production: verify v2 readiness, KMS permissions,
+        // consumer readiness, and data plans prior to activating.
         inventory.activate(v2, v1);
         System.out.println("After activate: " +
                 inventory.currentForNewUse("billing-kek")); // v2
@@ -423,135 +423,135 @@ public class KeyVersionInventoryDemo {
 }
 ~~~
 
-### 9.1. Tại sao ví dụ không tự gọi Decrypt hoặc Destroy?
+### 9.1. Why Doesn't This Example Call Decrypt or Destroy?
 
-**RETIRED** trong ví dụ chỉ là trạng thái metadata: chính sách thật có thể cho phép **UNWRAP dữ liệu lịch sử**, hoặc có thể cấm ngay nếu sự cố. **Không được suy quyền mật mã từ enum Java** mà bỏ qua ACL và trạng thái thật của KMS/HSM.
+`RETIRED` here is strictly metadata: live policy might allow **historical UNWRAP**, or block everything immediately during an incident. **Never derive cryptographic permissions solely from a Java enum** while bypassing ACLs and live KMS/HSM state.
 
-Ngoài ra, code dùng **synchronized và HashMap trong một tiến trình** nên không giải quyết hai instance ghi cùng lúc, crash giữa các bước, retry mạng, race với consumer hoặc KMS policy cập nhật không đồng bộ. Production cần lưu **idempotency key, revision/CAS tại database**, nhật ký sự kiện, chính sách quyền và một quy trình điều phối rotation có thể tiếp tục sau lỗi.
+Furthermore, single-process `synchronized` and `HashMap` cannot protect against concurrent writers across instances, mid-step crashes, network retries, consumer race conditions, or lagging KMS policy propagation. Production requires **idempotency keys, DB-level CAS/revisions**, durable event logs, access policies, and crash-recoverable rotation orchestration.
 
-### 9.2. Điểm cần bổ sung trong triển khai thật
+### 9.2. Additions Needed for Real Deployments
 
-- **Tách quyền PREPARE, APPROVE, ACTIVATE và DESTROY**.
-- Lưu **rotation request ID**, actor, reason, approval, expected old/current và timestamps.
-- Dùng **providerKeyRef** đã được xác thực từ KMS; không tin đường dẫn do caller tự khai.
-- Kiểm tra **owner, tenant, environment, key usage, algorithm** của successor trước khi kích hoạt.
-- Thực thi **cập nhật current an toàn khi có nhiều node** và ghi audit có tính toàn vẹn.
-- Có **quy trình quay lại** nếu activation thất bại, nhưng không sửa ngược quan hệ predecessor đã ghi.
-- Liên kết **ciphertext/DEK/signing consumer** để xác minh khả năng đọc và chuyển sử dụng.
-- Không tự động hủy predecessor chỉ vì successor đã active.
+- **Separate permissions for PREPARE, APPROVE, ACTIVATE, and DESTROY.**
+- Record `rotationRequestId`, actor, reason, approval, expected old/current, and timestamps.
+- Use verified `providerKeyRef` from KMS rather than caller-supplied paths.
+- Validate successor **owner, tenant, environment, key usage, and algorithm** before activation.
+- Enforce **multi-node safe current-pointer updates** with tamper-evident auditing.
+- Provide **rollback procedures** on activation failure without altering already-recorded predecessor lineage.
+- Link **ciphertexts/DEKs/signing consumers** to confirm readability and traffic cutover.
+- Never auto-destroy the predecessor simply because the successor activated.
 
-## 10. Kiểm toán phiên bản và truy vết sự kiện thay khóa
+## 10. Auditing Versions and Tracing Rotation Events
 
-Inventory cần giữ được chuỗi sự kiện, không chỉ trạng thái cuối.
+Inventories must retain the full event sequence, not merely the latest state.
 
-| Sự kiện | Dữ liệu nên ghi | Rủi ro cần tránh |
+| Event | Fields to Record | Risks to Avoid |
 | --- | --- | --- |
-| **KeyCreated / KeyImported** | Key ref, owner, thuật toán, purpose, nguồn, thời gian, actor. | Không log private/secret key material. |
-| **VersionRegistered** | Material version, predecessor, approval, provenance. | Không cho sửa predecessor sau khi đã được xác nhận. |
-| **RotationPrepared** | Old/new refs, kế hoạch, trạng thái consumer, request ID. | Không coi PREPARED là ACTIVE. |
-| **TrustPublished / ConsumerReady** | Signing public key/chứng chỉ và consumer readiness đã xác minh. | Không suy public key đáng tin chỉ vì được đăng ký. |
-| **VersionActivated** | CAS expected/current, old/new, actor, thời điểm, policy revision. | Tránh hai successor đồng thời cùng được chọn làm current. |
-| **KeyRetired / Disabled / Revoked** | Lý do, phạm vi tác động, chính sách read/verify lịch sử. | Không đánh đồng retire với destroy hoặc revoke. |
-| **Rewrap / ReencryptProgress** | Số đối tượng đã xử lý, dữ liệu tồn đọng và nguồn đối soát. | Không ghi plaintext/DEK vào audit. |
-| **KeyDestroyed** | Bằng chứng hủy, bản sao và phụ thuộc đã được kiểm kê, phê duyệt. | Không tuyên bố destroyed chỉ vì xóa một bản ghi inventory. |
+| **KeyCreated / KeyImported** | Key ref, owner, algorithm, purpose, origin, timestamp, actor. | Never log private/secret key material. |
+| **VersionRegistered** | Material version, predecessor, approval, provenance. | Never let confirmed predecessors be edited later. |
+| **RotationPrepared** | Old/new refs, plan, consumer status, request ID. | Never treat `PREPARED` as `ACTIVE`. |
+| **TrustPublished / ConsumerReady** | Signing public key/cert and verified consumer readiness. | Registration alone does not prove public key trustworthiness. |
+| **VersionActivated** | CAS expected/current, old/new, actor, timestamp, policy revision. | Prevent two concurrent successors both becoming current. |
+| **KeyRetired / Disabled / Revoked** | Reason, impact scope, historical read/verify policy. | Never conflate retire with destroy or revoke. |
+| **Rewrap / ReencryptProgress** | Processed counts, remaining backlog, reconciliation source. | Never write plaintext/DEKs into audit logs. |
+| **KeyDestroyed** | Destruction evidence, inventoried copies and dependencies, approval. | Never report destroyed simply because an inventory row was deleted. |
 
-Nên giữ **event history dạng append-only hoặc có khả năng phát hiện sửa đổi**, đồng thời giới hạn người có quyền thay lineage. Nếu một bản ghi bị xóa hoặc một predecessor bị tráo, việc điều tra phải có cơ sở truy ra giá trị trước và người thay đổi.
+Maintain **append-only or tamper-evident event history**, strictly limiting who can modify lineage. If a record is deleted or a predecessor swapped, forensics must recover prior values and the acting identity.
 
-**Timeline của khóa không chỉ có một đồng hồ:** createdAt, approvedAt, activatedAt, firstUsedAt, retiredAt và destroyedAt có thể khác nhau. Đối với signing key, thời điểm ký một tài liệu và thời gian chứng chỉ/chính sách còn hiệu lực cũng là các khái niệm riêng.
+**Key timelines span more than one clock:** `createdAt`, `approvedAt`, `activatedAt`, `firstUsedAt`, `retiredAt`, and `destroyedAt` all differ. For signing keys, signing time and certificate/policy validity windows are separate dimensions too.
 
-## 11. Các tình huống vận hành cần xử lý
+## 11. Operational Scenarios to Handle
 
-### 11.1. Predecessor đã hủy nhưng còn backup
+### 11.1. Predecessor Destroyed While Backups Remain
 
-**Tình huống:** Inventory chỉ còn KEK v4 active; predecessor v3 đã hủy sau khi các DEK trực tuyến được rewrap, nhưng snapshot cũ vẫn chứa wrapped DEK chỉ dưới v3.
+**Scenario:** Inventory keeps only active KEK v4; predecessor v3 was destroyed after live DEKs rewrapped, yet older snapshots still hold DEKs wrapped only under v3.
 
-**Tác động:** Khi phục hồi snapshot, hệ thống có thể **không unwrap được DEK**, làm mất khả năng đọc dữ liệu.
+**Impact:** Restoring a snapshot fails to **unwrap DEKs**, causing permanent data loss.
 
-**Phòng vệ:** Trước hủy, kiểm kê **backup/replica/archive**, thử restore theo quy trình, xác định chính sách retention và phương án rewrap/migration. **Không mặc định khi dữ liệu trực tuyến đã chuyển thì mọi bản sao cũng đã chuyển**.
+**Defense:** Prior to destruction, inventory **backups/replicas/archives**, execute restore drills, verify retention policies, and run migration/rewrap plans. **Never assume migrating live data migrates every backup copy.**
 
-### 11.2. Khóa ký mới đã dùng nhưng verifier chưa cập nhật
+### 11.2. New Signing Key Used Before Verifiers Update
 
-**Tình huống:** Payment Service chuyển từ signing S1 sang S2 ngay sau khi tạo S2; Ledger Service vẫn chỉ có public key S1.
+**Scenario:** Payment Service switches from signing key S1 to S2 right after creation; Ledger Service holds only public key S1.
 
-**Tác động:** Chữ ký mới hợp lệ về mật mã nhưng Ledger từ chối vì thiếu trust mapping hoặc key version.
+**Impact:** Valid signatures fail verification at Ledger due to missing trust mapping or key version.
 
-**Phòng vệ:** **Công bố và xác minh readiness của public key S2 trước**, rồi mới kích hoạt luồng ký mới. Kiểm tra issuer, key usage, thuật toán và audience; trong giai đoạn chuyển đổi giữ khả năng xác minh S1 theo chính sách.
+**Defense:** **Publish and confirm consumer readiness for public key S2 first**, then activate signing on S2. Check issuer, key usage, algorithm, and audience; keep S1 verifiable during transition per policy.
 
-### 11.3. Hai pipeline cùng tạo successor
+### 11.3. Two Pipelines Mint Competing Successors
 
-**Tình huống:** Từ v4, hai pipeline tạo v5a và v5b. Nếu chỉ dùng một trường version=5, inventory không thể phân biệt vật liệu khóa nào đang được dùng.
+**Scenario:** From v4, two pipelines create v5a and v5b. With only an integer `version=5`, inventory cannot tell which key material is live.
 
-**Phòng vệ:** Có **material ID bất biến** cho từng khóa, idempotency, CAS, phê duyệt và kiểm soát branch. Khi có nhiều nhánh hợp lệ, model lineage cần hỗ trợ **khóa có liên quan** mà không giả định một predecessor duy nhất mô tả hết.
+**Defense:** Assign **immutable material IDs** per key, idempotency, CAS, approvals, and branch controls. If valid forks ever occur, model lineage cleanly to support **related versions** without assuming one predecessor tells all.
 
-### 11.4. Xóa alias bị hiểu nhầm là đã hủy khóa
+### 11.4. Deleting an Alias Mistaken for Destroying a Key
 
-**Tình huống:** Quản trị viên xóa alias billing-kek-current, nhưng key object và các phiên bản cũ trong KMS vẫn còn.
+**Scenario:** An admin deletes alias `billing-kek-current`, while the KMS key object and older material versions survive intact.
 
-**Tác động:** Ứng dụng dùng alias có thể lỗi, nhưng key material chưa chắc bị hủy. Ngược lại, xóa bản ghi inventory cũng không hủy private key.
+**Impact:** Alias-dependent apps error out, yet key material remains un-erased. Conversely, deleting an inventory row never destroys HSM private keys.
 
-**Phòng vệ:** Phân biệt **alias update, permission disable, key deletion scheduling, crypto-shredding và destruction evidence**. Mỗi thao tác có tác động và điều kiện riêng.
+**Defense:** Distinguish **alias updates, permission disables, scheduled key deletion, crypto-shredding, and destruction evidence**—each carries distinct effects and prerequisites.
 
-### 11.5. Chuyển thuật toán hoặc KMS provider
+### 11.5. Migrating Algorithms or KMS Providers
 
-**Tình huống:** Một tổ chức muốn chuyển từ RSA signing key sang Ed25519, hoặc chuyển KEK từ KMS A sang KMS B.
+**Scenario:** Moving from RSA signing to Ed25519, or moving a KEK from KMS A to KMS B.
 
-**Phòng vệ:** Có thể tạo **logical successor** theo mục đích nhưng phải ghi **migration type**, thuật toán/provider cũ-mới, khả năng consumer tương thích, chính sách xuất/nhập key, rewrap hoặc chuyển dữ liệu. Đừng mặc định successor có thể giải mã bản mã predecessor hoặc xác minh chữ ký bằng cùng API/encoding.
+**Defense:** Create a **logical successor** for the purpose while capturing **migration type**, old/new algorithms and providers, consumer compatibility, key import/export rules, and rewrap/re-encrypt flows. Never assume a successor can decrypt predecessor ciphertexts or verify signatures with identical APIs/encodings.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ lưu alias current, không lưu version đã dùng | Không tìm được khóa giải mã/xác minh dữ liệu lịch sử. | Lưu material version/ref bất biến và chính sách tương thích. |
-| Suy predecessor bằng version − 1 | Sai khi có gap, rollback, UUID version hoặc migration. | Ghi liên kết predecessor tường minh, kiểm tra nguồn. |
-| Đồng nhất predecessor với khóa wrap DEK | Sai dependency graph, có thể hủy KEK/DEK nhầm. | Tách edge SUCCEEDS, WRAPS, ENCRYPTS, TRUSTS. |
-| Dùng predecessor như secret để dẫn xuất key mới | Trộn khái niệm quản trị với mật mã, có thể tạo khóa không an toàn. | Sinh vật liệu bằng CSPRNG/KMS/HSM hoặc KDF chuẩn khi thiết kế yêu cầu. |
-| Cho caller tự sửa predecessor/owner/version | Có thể tạo lịch sử giả, vượt quyền hoặc che giấu khóa bị lộ. | RBAC, kiểm tra invariant, audit không thể sửa tùy tiện. |
-| Kích hoạt successor trước khi consumer sẵn sàng | Chữ ký mới bị từ chối; dữ liệu mới không giải mã được. | PREPARED → kiểm tra readiness → CAS activation. |
-| Coi v4 active là v3 đã an toàn để hủy | Có thể còn ciphertext, backup hoặc event ký lịch sử. | Đối soát dependency graph và retention trước hủy. |
-| Chỉ rewrap KEK khi DEK đã bị lộ | Ciphertext cũ vẫn có thể bị giải mã. | Thay DEK và re-encrypt dữ liệu còn cần bảo vệ. |
-| Coi mọi predecessor vẫn đáng tin | Khóa bị lộ/hết hạn có thể được chấp nhận vô hạn. | Trust policy độc lập theo version, thời điểm và trạng thái sự cố. |
-| Dùng cùng AES-GCM key và reset nonce counter sau rotate alias | Dễ trùng key+nonce khi alias đổi nhưng material không đổi. | Kiểm soát nonce theo vật liệu khóa thật và key lifetime. |
-| Cập nhật current bằng last-write-wins | Hai kế hoạch rotation ghi đè nhau, lệch metadata. | Idempotency, CAS/transaction, audit/điều phối. |
-| Nhầm một KMS key ID với một material version | Không phản ánh rotation nội bộ của provider. | Lưu cả logical family và version nếu có; ghi thiếu thông tin nếu provider không cung cấp. |
-| Mặc định provider luôn hỗ trợ decrypt theo version ID | Lỗi tương thích hoặc mất khả năng tìm lại khóa. | Theo dõi hợp đồng API/provider và định dạng ciphertext thật. |
-| Xóa lịch sử predecessor khi retire | Không điều tra được sự cố hoặc di chuyển dữ liệu. | Lưu lịch sử lineage và metadata theo retention. |
-| Không ghi private-key custody và quyền API | Non-exportable vẫn bị lạm dụng để Sign/Decrypt trái phép. | Least privilege, KMS/HSM policy và giám sát thao tác. |
+| Storing only `current` alias instead of used version | Cannot locate keys for historical decrypt/verify | Persist immutable material version/ref and compatibility policy |
+| Inferring predecessor as `version − 1` | Breaks on gaps, rollbacks, UUID versions, migrations | Store explicit predecessor links verified from sources |
+| Confusing predecessor with DEK-wrapping key | Corrupts dependency graphs; risks deleting wrong KEK/DEK | Separate `SUCCEEDS`, `WRAPS`, `ENCRYPTS`, and `TRUSTS` edges |
+| Using predecessor as secret to derive next key | Mixes governance metadata with crypto; risks weak keys | Generate fresh material via CSPRNG/KMS/HSM or approved KDFs |
+| Letting callers edit predecessor/owner/version | Forged history, privilege escalation, hidden compromises | RBAC, invariant checks, tamper-resistant audits |
+| Activating successor before consumers are ready | New signatures rejected; new data undecryptable | `PREPARED` → readiness checks → CAS activation |
+| Treating active v4 as permission to destroy v3 | Breaks remaining ciphertexts, backups, or signed events | Reconcile dependency graph and retention pre-destruction |
+| Only rotating/rewrapping KEK when DEK leaked | Old ciphertexts remain decryptable | Replace DEK and re-encrypt sensitive data |
+| Trusting all predecessors automatically | Compromised/expired legacy keys stay trusted indefinitely | Per-version trust policies bounded by time and incidents |
+| Reusing AES-GCM key and resetting nonce counter after alias flip | Catastrophic key+nonce collisions | Track nonces strictly per physical key material |
+| Updating `current` via last-write-wins | Concurrent rotations overwrite and skew metadata | Idempotency, DB CAS/transactions, orchestration |
+| Equating a KMS key ID with one material version | Misses provider-internal auto-rotation | Store logical family plus version where exposed; note gaps honestly |
+| Assuming providers always decrypt by explicit version ID | Integration errors or broken lookups | Track actual provider API contracts and ciphertext formats |
+| Deleting predecessor history upon retirement | Loses incident forensics and migration lineage | Retain lineage and metadata per retention rules |
+| Omitting private-key custody and API permissions | Non-exportable keys still abused for unauthorized Sign/Decrypt | Least privilege, KMS/HSM policies, usage monitoring |
 
-## 13. Checklist thiết kế version lineage
+## 13. Version Lineage Design Checklist
 
-Trước khi triển khai version và predecessor cho key inventory, hãy kiểm tra:
+Before implementing version and predecessor tracking in key inventory, check:
 
-1. **Logical family** có gắn rõ owner, môi trường, tenant và mục đích khóa chưa?
-2. **Key object**, **material version** và **alias** có được phân biệt trong schema và API không?
-3. Predecessor biểu diễn **thay thế trực tiếp** hay một quan hệ migration rộng hơn? Có định nghĩa rõ không?
-4. Nếu provider không công khai version nội bộ, inventory có phản ánh hạn chế đó trung thực không?
-5. Có bảo đảm **identity bất biến, không vòng, không nhánh ngoài ý muốn** không?
-6. Có CAS/idempotency để tránh hai pipeline cùng kích hoạt successor không?
-7. Có tách trạng thái **PREPARED, ACTIVE, RETIRED, REVOKED/COMPROMISED, DESTROYED** theo policy không?
-8. Dữ liệu mã hóa/chữ ký cũ có chỉ ra đúng key ref và scheme để xử lý lịch sử không?
-9. Trong envelope encryption, có phân biệt **KEK rotation/rewrap** với **DEK rotation/re-encrypt** không?
-10. Với khóa ký, verifier đã nhận public key mới trước khi signer chuyển sang successor chưa?
-11. Có biết những **ciphertext, wrapped DEK, certificate, token, release, consumer và backup** còn phụ thuộc predecessor không?
-12. Có kế hoạch khi **private key, DEK hoặc KEK bị lộ** mà không nhầm lẫn giữa việc thay vật liệu và việc bảo vệ dữ liệu cũ không?
-13. Có audit actor, approval, old/new ref, thời điểm và kết quả change policy/current pointer không?
-14. Việc hủy predecessor có phụ thuộc **recovery test và retention** chứ không chỉ số version không?
-15. Tài liệu và cảnh báo có chỉ rõ trạng thái nào là **source-of-truth** từ KMS/HSM/trust registry không?
+1. Does **logical family** clearly bind owner, environment, tenant, and key purpose?
+2. Are **key object**, **material version**, and **alias** distinct across schema and APIs?
+3. Does predecessor model **direct replacement** or broader migrations, and is that contract explicit?
+4. When providers hide internal versions, does inventory record that gap honestly without inventing fake IDs?
+5. Are **immutable identities, cycle prevention, and unintended-branch protections** enforced?
+6. Do CAS/idempotency controls stop two pipelines from activating competing successors?
+7. Are **PREPARED, ACTIVE, RETIRED, REVOKED/COMPROMISED, and DESTROYED** tracked separately per policy?
+8. Do encrypted payloads and signatures carry exact key refs and schemes for historical processing?
+9. In envelope encryption, is **KEK rotation/rewrap** separated from **DEK rotation/re-encrypt**?
+10. For signing keys, do verifiers receive new public keys before signers switch to the successor?
+11. Can you list all **ciphertexts, wrapped DEKs, certificates, tokens, releases, consumers, and backups** tied to a predecessor?
+12. Are incident plans clear on **private key, DEK, vs. KEK compromise** without confusing material replacement and legacy data protection?
+13. Do audits capture actor, approval, old/new refs, timestamps, and policy/current-pointer transitions?
+14. Does destroying a predecessor require **recovery tests and retention clearance**, never version numbers alone?
+15. Do documentation and alerts specify **source-of-truth** state from KMS/HSM/trust registries?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Version khác **logical key family**, **provider key ID** và **alias current** như thế nào?
-2. Predecessor của KEK v4 nói lên điều gì? Nó có chứng minh KEK v4 được dẫn xuất từ KEK v3 không?
-3. Vì sao **predecessor không nhất thiết là version n − 1**?
-4. Predecessor khác quan hệ **WRAPS** hoặc **ENCRYPTS** như thế nào?
-5. Nếu alias chuyển sang v4, có thể bỏ v3 ra khỏi hệ thống ngay không? Vì sao?
-6. Tại sao **KEK rewrap** thường không đòi hỏi mã hóa lại dữ liệu, còn **DEK rotation** thường có?
-7. Nếu DEK v1 bị lộ, chỉ rotate KEK có đủ bảo vệ bản mã cũ không?
-8. Vì sao **public key S2** nên được công bố trước khi chuyển signer sang S2?
-9. Sau khi private signing key S1 bị hủy, hệ thống còn xác minh chữ ký lịch sử bằng dữ liệu nào?
-10. Hai worker cùng tạo successor từ một predecessor cần kiểm soát đồng thời thế nào?
-11. Khi KMS không cung cấp version ID nội bộ, inventory có nên tự bịa ID để coi là đã kiểm kê đầy đủ không?
-12. Nếu v4 bị revoke, tất cả predecessor có tự trở nên đáng tin hoặc không đáng tin không?
-13. Khác nhau giữa **rollback alias**, **register successor** và **destroy key material** là gì?
-14. Một inventory chỉ biết current version nhưng không biết backup phụ thuộc có đủ cơ sở để crypto-shred khóa cũ không?
+1. How does version differ from **logical key family**, **provider key ID**, and **`current` alias**?
+2. What does KEK v4's predecessor tell you? Does it prove KEK v4 was cryptographically derived from KEK v3?
+3. Why isn't **predecessor necessarily `version n − 1`**?
+4. How does predecessor differ from **WRAPS** or **ENCRYPTS** relationships?
+5. Once an alias switches to v4, can v3 be purged immediately? Why or why not?
+6. Why does **KEK rewrapping** typically avoid re-encrypting data, whereas **DEK rotation** typically requires it?
+7. If DEK v1 leaked, is rotating the KEK enough to protect legacy ciphertexts?
+8. Why should **public key S2** be published before switching the signer to S2?
+9. After private signing key S1 is destroyed, what data lets the system verify historical signatures?
+10. How should two workers racing to create a successor from the same predecessor be synchronized?
+11. If a KMS hides internal version IDs, should the inventory fabricate IDs to look complete?
+12. If v4 is revoked, do all predecessors automatically become trusted or untrusted?
+13. What separates **alias rollback**, **registering a successor**, and **destroying key material**?
+14. Is an inventory knowing only the current version sufficient to crypto-shred an old key safely?
 
-**Ghi nhớ:** **Version** xác định thế hệ vật liệu khóa cần quản lý; **predecessor** liên kết thế hệ đó với phiên bản được thay thế trong lịch sử. Chúng giúp **key inventory** truy vết rotation, lựa chọn đúng khóa cho dữ liệu mới và cũ, kiểm soát tác động tới DEK/KEK, chữ ký số, consumer và backup. Tuy nhiên **lineage không thay thế key usage policy, KMS/HSM, xác thực nguồn public key, phân quyền, kiểm toán hay kiểm kê dependency thực tế**. Chỉ khi phối hợp các yếu tố này mới có thể xoay vòng, thu hồi và hủy khóa **mà không làm mất dữ liệu hoặc tiếp tục tin khóa không an toàn**.
+**Takeaway:** **Version** pinpoints which generation of key material is governed; **predecessor** links that generation to the historical version it replaced. Together they help **key inventories** trace rotations, choose exact keys for new vs. legacy data, and manage impact across DEKs/KEKs, signatures, consumers, and backups. Still, **lineage never replaces key-usage policies, KMS/HSM protections, public-key authentication, access control, auditing, or live dependency inventories**. Only combining all of these lets you rotate, revoke, and destroy keys **without losing data or trusting unsafe keys**.

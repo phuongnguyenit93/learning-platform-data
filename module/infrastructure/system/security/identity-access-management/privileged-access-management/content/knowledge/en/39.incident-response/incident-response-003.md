@@ -1,199 +1,199 @@
-# Revoke active token trong ứng phó sự cố PAM
+# Revoke Active Token in PAM Incident Response
 
-## 1. Vì sao phải thu hồi token đang hoạt động?
+## 1. Why Must Active Tokens Be Revoked?
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), người quản trị thường không sử dụng mật khẩu gốc cho mọi thao tác. Sau khi xác thực, được phê duyệt và nhận quyền có thời hạn, họ có thể được cấp access token, refresh token, cookie phiên hoặc một loại thông tin xác thực ngắn hạn để truy cập hạ tầng nhạy cảm.
+In a Privileged Access Management (PAM) system, administrators typically do not use root passwords for every operation. After authenticating, receiving approval, and obtaining time-bound privileges, they may be issued an access token, refresh token, session cookie, or short-lived credential to access sensitive infrastructure.
 
-Khi phát hiện tài khoản bị chiếm quyền, một phiên quản trị có hành vi bất thường hoặc một token bị lộ, khóa tài khoản và đổi mật khẩu chưa đủ để kết luận truy cập đã bị cắt. Token đã được cấp có thể tiếp tục được chấp nhận bởi API, gateway hoặc dịch vụ đích cho tới khi hết hạn hay nhận được trạng thái thu hồi.
+When an account compromise, anomalous administrative session, or exposed token is detected, locking the account and changing the password are not enough to conclude access has been cut off. An already issued token may continue to be accepted by APIs, gateways, or target services until it expires or receives a revoked state.
 
-**Revoke active token** là làm cho token đang có hiệu lực không còn được phép tạo ra các hành động được bảo vệ, trước thời điểm hết hạn tự nhiên của nó. Trong một sự cố PAM, mục tiêu thực tế là chặn khả năng tiếp tục sử dụng quyền đặc biệt, bao gồm cả đường lấy token mới và đường sử dụng token cũ.
+**Revoke active token** means making an active token no longer permitted to authorize protected actions before its natural expiration time. In a PAM incident, the practical goal is to block continued use of privileged access, encompassing both paths to obtain new tokens and paths to use old ones.
 
-Ví dụ xuyên suốt bài học:
+Running example throughout the lesson:
 
-- Quản trị viên `ops-an` nhận quyền JIT để vận hành dịch vụ thanh toán trong 30 phút.
-- PAM cấp quyền gắn với grant `grant-482` và phiên `pam-session-127`.
-- Một access token được cấp cho API quản trị; một refresh token cho phép tiếp tục lấy access token trong thời hạn grant.
-- SOC phát hiện API này được gọi từ một thiết bị ngoài dự kiến, đồng thời phiên quản trị xuất hiện thao tác trái với yêu cầu thay đổi.
-- Đội ứng phó cần cắt truy cập đang diễn ra, giữ bằng chứng và chứng minh rằng các điểm thực thi đã ngừng chấp nhận quyền đó.
+- Administrator `ops-an` receives JIT access to operate the payment service for 30 minutes.
+- PAM issues access tied to grant `grant-482` and session `pam-session-127`.
+- An access token is issued for the management API; a refresh token allows obtaining further access tokens within the grant window.
+- SOC detects this API being called from an unexpected device, while the administrative session exhibits actions contrary to the change request.
+- The response team must cut off ongoing access, preserve evidence, and prove that enforcement points have stopped accepting those privileges.
 
-Bài học tập trung vào phần thu hồi quyền truy cập bằng token. Việc điều tra nguyên nhân, khôi phục dữ liệu và luân chuyển credential có liên quan nhưng là các công việc riêng, cần phối hợp trong cùng kế hoạch ứng phó.
+This lesson focuses on revoking token-based access. Root cause investigation, data recovery, and credential rotation are related but separate tasks that must be coordinated within the same response plan.
 
-## 2. Phân biệt token, grant và phiên
+## 2. Distinguishing Token, Grant, and Session
 
-### 2.1. Access token
+### 2.1. Access Token
 
-Access token được trình cho tài nguyên để thực hiện một thao tác. Token thường giới hạn bởi chủ thể, đối tượng nhận (`audience`), quyền hoặc scope, thời điểm hết hạn và có thể cả thiết bị hay cơ chế ràng buộc với bên gửi.
+An access token is presented to a resource to perform an operation. Tokens are typically bounded by subject, audience, permissions or scope, expiration timestamp, and potentially device or sender-binding mechanisms.
 
-Token có thể là một chuỗi opaque được tra cứu ở phía máy chủ hoặc một cấu trúc tự chứa có chữ ký như JWT. Đây là hai cách biểu diễn; chúng không tự quyết định toàn bộ cơ chế thu hồi. Một JWT vẫn có thể được kiểm tra trạng thái trực tuyến, còn token opaque vẫn có thể bị chấp nhận quá lâu nếu dịch vụ đích giữ cache kết quả xác thực quá lâu.
+A token may be an opaque string looked up server-side or a signed self-contained structure like a JWT. These are two representation formats; they do not by themselves dictate the entire revocation mechanism. A JWT can still be checked online for status, while an opaque token can still be accepted too long if the target service caches validation results for too long.
 
-### 2.2. Refresh token
+### 2.2. Refresh Token
 
-Refresh token dùng để xin access token mới theo chính sách của bên cấp. Nó không nên được gửi cho mọi API nghiệp vụ như access token.
+A refresh token is used to request new access tokens according to the issuer's policy. It should not be sent to every business API like an access token.
 
-Thu hồi refresh token chặn một đường cấp access token mới, nhưng không mặc nhiên làm mất hiệu lực các access token đã phát hành. Ngược lại, thu hồi một access token chưa chắc chặn được refresh token đang còn hiệu lực. Khi xử lý sự cố, phải xác định cả hai đường này.
+Revoking a refresh token blocks one path to obtaining new access tokens, but does not inherently invalidate already issued access tokens. Conversely, revoking one access token does not guarantee blocking an active refresh token. During incident handling, both paths must be addressed.
 
-### 2.3. Grant hoặc quyền được cấp
+### 2.3. Grant or Entitlement
 
-Grant là quan hệ cấp quyền đứng sau token: ai được làm gì, trên tài nguyên nào, theo yêu cầu nào, trong bao lâu. Một grant có thể sinh nhiều access token hoặc nhiều phiên hoạt động.
+A grant is the authorization relationship behind tokens: who may do what, on which resource, under which request, and for how long. One grant may spawn multiple access tokens or active sessions.
 
-Nếu chỉ thu hồi token vừa bị phát hiện, các token khác của cùng grant có thể vẫn hoạt động. Nếu ngừng cả grant, hệ thống có thể chặn toàn bộ quyền sinh từ quyết định cấp quyền đó, miễn là các thành phần phát hành và thực thi đều áp dụng trạng thái này.
+If only the detected token is revoked, other tokens under the same grant may remain active. Terminating the entire grant enables the system to block all privileges derived from that authorization decision, provided issuing and enforcement components apply this state.
 
-### 2.4. Phiên PAM và phiên tại hệ thống đích
+### 2.4. PAM Session and Target-System Session
 
-Phiên PAM có thể đại diện cho một luồng truy cập qua proxy, portal hoặc session broker. Hệ thống đích có thể tạo thêm phiên ứng dụng, kết nối SSH, kết nối cơ sở dữ liệu hoặc công việc nền dựa trên lần xác thực ban đầu.
+A PAM session may represent an access flow through a proxy, portal, or session broker. The target system may create additional application sessions, SSH connections, database connections, or background jobs based on the initial authentication.
 
-Thu hồi token không đảm bảo mọi kết nối đã thiết lập đều tự đóng. Một kết nối chỉ xác thực khi bắt đầu có thể tiếp tục thực hiện lệnh nếu không có cơ chế kiểm tra lại hoặc buộc kết thúc phiên. Vì vậy cần phân biệt:
+Revoking a token does not guarantee that all established connections close automatically. A connection that only authenticates at startup can continue executing commands unless re-validation or forced session termination exists. Therefore, distinguish:
 
-| Đối tượng | Thu hồi hoặc kết thúc nhằm đạt điều gì? | Điều chưa được bảo đảm chỉ bằng hành động này |
+| Object | What Revocation or Termination Aims to Achieve | What Is Not Guaranteed by This Action Alone |
 |---|---|---|
-| Một access token | Chặn lần sử dụng tiếp theo của token tại điểm có kiểm tra thu hồi | Không chặn token khác hoặc đường refresh |
-| Refresh token hoặc token family | Chặn việc tiếp tục cấp token từ chuỗi refresh bị ảnh hưởng | Không tự hủy access token đã cấp |
-| Grant đặc quyền | Ngừng quyền được phê duyệt và các đường phát hành liên quan | Không tự đóng mọi phiên tại đích nếu thiếu tích hợp |
-| Phiên PAM | Cắt luồng truy cập do PAM trực tiếp kiểm soát | Không bảo đảm phiên trực tiếp hoặc phiên ứng dụng khác đã đóng |
-| Phiên tại tài nguyên | Chặn kết nối hoặc phiên đã được tài nguyên chấp nhận | Không tự chặn lần đăng nhập mới qua đường khác |
-| Credential gốc | Chặn việc tiếp tục dùng bí mật cũ để xác thực mới | Không mặc nhiên thu hồi mọi token hay phiên hiện có |
+| Single access token | Block subsequent use of the token at points checking revocation | Does not block other tokens or refresh paths |
+| Refresh token or token family | Block continued token issuance from the affected refresh chain | Does not automatically invalidate already issued access tokens |
+| Privileged grant | Terminate approved authorization and related issuance paths | Does not automatically close all target-side sessions without integration |
+| PAM session | Cut off the access stream directly controlled by PAM | Does not guarantee direct or other application sessions are closed |
+| Resource-side session | Drop connections or sessions already accepted by the resource | Does not automatically block new logins via another path |
+| Root credential | Prevent further use of the old secret for new authentication | Does not inherently revoke all existing tokens or sessions |
 
-Một phản ứng hiệu quả thường cần tác động tới nhiều đối tượng trong bảng, với phạm vi dựa trên dấu hiệu xâm nhập đã biết.
+An effective response often must act on multiple objects in the table, scoped to known compromise indicators.
 
-## 3. Thu hồi ở đâu mới thực sự có tác dụng?
+## 3. Where Does Revocation Actually Take Effect?
 
-### 3.1. Ba phần của một chuỗi thu hồi
+### 3.1. Three Parts of a Revocation Chain
 
-Một hệ thống có thể ghi nhận “đã thu hồi” trong cơ sở dữ liệu nhưng tài nguyên vẫn chấp nhận token. Để tránh nhầm lẫn, cần nhìn thu hồi thành ba phần:
+A system might mark "revoked" in a database while the resource still accepts the token. To avoid confusion, view revocation in three parts:
 
-1. **Quyết định:** xác định token, grant, phiên hoặc chủ thể phải bị chặn.
-2. **Phân phối:** đưa trạng thái thu hồi tới nơi phát hành và các điểm thực thi có liên quan.
-3. **Thực thi:** các điểm đó từ chối sử dụng tiếp theo, ngăn cấp lại và kết thúc phiên nếu chính sách yêu cầu.
+1. **Decision:** identify the token, grant, session, or subject to block.
+2. **Distribution:** propagate the revoked state to issuers and relevant enforcement points.
+3. **Enforcement:** those points reject subsequent use, prevent re-issuance, and terminate sessions if policy requires.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện sự cố đặc quyền] --> B[Xác định grant, token và phiên liên quan]
-    B --> C[Ghi quyết định thu hồi bền vững]
-    C --> D[Chặn cấp token mới và refresh]
-    C --> E[Phân phối trạng thái tới điểm thực thi]
-    E --> F[Gateway hoặc dịch vụ từ chối token cũ]
-    E --> G[Kết thúc phiên đang chạy nếu cần]
-    D --> H[Kiểm chứng hiệu lực và lưu bằng chứng]
+    A[Detect privileged incident] --> B[Identify related grant, tokens, and sessions]
+    B --> C[Persist durable revocation decision]
+    C --> D[Block new token issuance and refresh]
+    C --> E[Distribute state to enforcement points]
+    E --> F[Gateway or service rejects old token]
+    E --> G[Terminate running sessions if needed]
+    D --> H[Verify effectiveness and preserve evidence]
     F --> H
     G --> H
 ```
 
-Nếu một API có đường truy cập trực tiếp bỏ qua gateway, việc cập nhật gateway chưa đủ. Nếu hệ thống có nhiều vùng hoặc nhiều cụm, xác nhận của một cụm chưa đại diện cho tất cả cụm phục vụ tài nguyên bị ảnh hưởng.
+If an API has a direct access path bypassing the gateway, updating the gateway is insufficient. If the system spans multiple regions or clusters, confirmation from one cluster does not represent all clusters serving affected resources.
 
-### 3.2. Token được tra cứu trạng thái trực tuyến
+### 3.2. Tokens Looked Up Online
 
-Với token được kiểm tra qua kho trạng thái hoặc dịch vụ introspection, nơi thực thi có thể biết token đã không còn hoạt động. Tuy nhiên, thời gian thu hồi thực tế còn phụ thuộc:
+For tokens checked via a state store or introspection service, enforcement points can learn that a token is no longer active. However, actual revocation latency still depends on:
 
-- Thời gian ghi và đọc nhất quán của kho trạng thái.
-- Cache kết quả “active” ở gateway hoặc dịch vụ.
-- Thời gian truyền sự kiện hoặc vô hiệu hóa cache.
-- Cách xử lý khi không liên lạc được dịch vụ kiểm tra trạng thái.
-- Các đường truy cập không sử dụng cùng cơ chế kiểm tra.
+- Read/write consistency time of the state store.
+- Caching of "active" results at the gateway or service.
+- Event delivery or cache invalidation latency.
+- Fallback behavior when the status service is unreachable.
+- Access paths that do not use the same validation mechanism.
 
-Nếu trạng thái token được cache là hợp lệ trong 5 phút, một thao tác thu hồi tức thời tại máy chủ cấp token có thể vẫn để lại khoảng chấp nhận token ở phía tài nguyên. Chính sách cache cần được thiết kế theo mức độ đặc quyền, không chỉ theo mục tiêu giảm tải.
+If a token's status is cached as valid for 5 minutes, an immediate revocation at the token issuer may still leave a window of token acceptance at the resource. Cache policies must be designed according to privilege sensitivity, not solely to reduce load.
 
-### 3.3. Token tự chứa được xác thực ngoại tuyến
+### 3.3. Self-Contained Tokens Validated Offline
 
-Giả sử tài nguyên chỉ kiểm tra chữ ký, issuer, audience và hạn dùng của JWT bằng khóa công khai đã có. Nó không truy vấn trạng thái token, không kiểm tra phiên bản grant và không nhận danh sách thu hồi.
+Suppose a resource only checks a JWT's signature, issuer, audience, and expiration using a cached public key. It does not query token status, check grant version, or receive revocation lists.
 
-Trong thiết kế này, việc đổi một cờ ở máy chủ cấp token không thể tự làm cho tài nguyên biết rằng JWT đã bị thu hồi. Token còn hạn vẫn có thể vượt qua các kiểm tra đang được triển khai.
+In this design, flipping a flag on the token issuer cannot make the resource know the JWT is revoked. Unexpired tokens can still pass deployed checks.
 
-Các cách bổ sung khả năng cắt quyền gồm:
+Ways to add access-cutting capability include:
 
-- Kiểm tra danh sách thu hồi theo định danh token.
-- Kiểm tra trạng thái hoặc phiên bản grant trước thao tác nhạy cảm.
-- Áp dụng kiểm tra trực tuyến tại một điểm bắt buộc trên mọi đường truy cập.
-- Dùng access token có thời hạn ngắn để giới hạn phần phơi nhiễm còn lại, đồng thời chặn cấp lại.
-- Tạm chặn truy cập ở lớp mạng hoặc tài nguyên khi cơ chế thu hồi token chưa đáp ứng yêu cầu ứng phó.
+- Checking a revocation list by token identifier.
+- Checking grant state or version before sensitive operations.
+- Enforcing online checks at a mandatory point across all access paths.
+- Using short-lived access tokens to bound residual exposure while blocking re-issuance.
+- Temporarily blocking access at the network or resource layer when token revocation fails to meet response needs.
 
-Thời hạn ngắn là biện pháp giới hạn thời gian sử dụng token bị lộ; nó không tương đương với thu hồi tức thì. Nếu hệ thống chỉ có thể chờ token hết hạn, báo cáo sự cố phải thể hiện rõ giới hạn đó và biện pháp cô lập bù đắp.
+Short lifetimes limit exposure duration of a leaked token; they are not equivalent to immediate revocation. If a system can only wait for token expiration, the incident report must explicitly state that limit and compensating containment controls.
 
-### 3.4. Không dùng thay khóa ký như thao tác thu hồi thường lệ
+### 3.4. Do Not Use Signing Key Rotation as Routine Revocation
 
-Khóa ký thường được dùng cho nhiều token và nhiều chủ thể. Thay hoặc loại bỏ khóa có thể gây tác động rộng, trong khi tài nguyên còn cache khóa cũ vẫn tiếp tục chấp nhận token nếu thiết kế chưa xử lý trường hợp này.
+Signing keys are typically shared across many tokens and subjects. Rotating or removing a key can cause widespread impact, while resources still caching the old key continue accepting tokens unless designed to handle that case.
 
-Sự cố lộ khóa ký cần quy trình ứng phó riêng, có kiểm kê bên xác minh và kiểm chứng cập nhật khóa. Với một token hoặc một grant bị ảnh hưởng, cơ chế thu hồi theo đúng đối tượng thường cho phép kiểm soát phạm vi tốt hơn.
+Signing key compromise requires a dedicated response process with verifier inventory and key-update verification. For a single affected token or grant, targeted revocation mechanisms usually provide better scope control.
 
-## 4. Chọn phạm vi thu hồi
+## 4. Selecting Revocation Scope
 
-### 4.1. Xác định điều đã biết và điều còn nghi ngờ
+### 4.1. Distinguish What Is Known from What Is Suspected
 
-Một cảnh báo có thể cho biết chính xác token bị lộ, hoặc chỉ cho thấy tài khoản đang thực hiện hành vi bất thường. Phạm vi thu hồi phải phản ánh mức độ chắc chắn của bằng chứng.
+An alert may pinpoint an exact exposed token, or merely indicate an account performing anomalous actions. Revocation scope must reflect evidence certainty.
 
-| Tình huống | Phạm vi có thể cần thu hồi | Kiểm tra bổ sung |
+| Scenario | Scope Likely Needing Revocation | Additional Checks |
 |---|---|---|
-| Xác định một token bị đưa vào log | Token đó và đường tạo lại nếu cũng có khả năng lộ | Token khác cùng grant, nơi lưu bản sao, truy cập vào log |
-| Refresh token bị lộ | Refresh token hoặc family, access token liên quan theo khả năng nền tảng | Cấp lại do replay, phiên nguồn, thiết bị nguồn |
-| Phiên quản trị bị chiếm quyền | Grant và các token của phiên; kết thúc phiên PAM và phiên tại đích | Phiên song song, token đã trao đổi, công việc đang chạy |
-| Tài khoản đặc quyền bị chiếm quyền | Các grant và phiên liên quan của tài khoản; chặn cấp mới | MFA, thiết bị, credential khác, quyền trực tiếp ngoài PAM |
-| Workload bị xâm nhập | Token của instance hoặc workload bị ảnh hưởng và đường phát hành | Replica khác, bí mật dùng chung, tác động gián đoạn dịch vụ |
+| Specific token found in logs | That token and its re-issuance path if also potentially exposed | Other tokens under same grant, copy locations, log access |
+| Refresh token exposed | Refresh token or family, related access tokens per platform capability | Replay re-issuance, source session, source device |
+| Administrative session hijacked | Session's grant and tokens; terminate PAM and target sessions | Parallel sessions, exchanged tokens, running jobs |
+| Privileged account compromised | Account's related grants and sessions; block new issuance | MFA, devices, other credentials, direct privileges outside PAM |
+| Workload compromised | Affected instance or workload tokens and issuance paths | Other replicas, shared secrets, service outage impact |
 
-Đây là khung lựa chọn, không phải một phép tự động “thu hồi tất cả”. Chỉ huy sự cố hoặc vai trò được ủy quyền quyết định phạm vi theo mức rủi ro, khả năng cô lập và ảnh hưởng vận hành.
+This is a selection framework, not an automatic "revoke everything" rule. The incident commander or authorized role decides scope based on risk, containment capability, and operational impact.
 
-### 4.2. Không chỉ dựa vào tên tài khoản
+### 4.2. Do Not Rely Only on Account Name
 
-Một người có thể có nhiều grant hợp lệ cho nhiều mục đích. Một tài khoản dịch vụ có thể được nhiều instance sử dụng. Nếu dữ liệu chỉ có `username`, đội ứng phó khó thu hồi chính xác mà không gây gián đoạn rộng.
+One person may hold multiple valid grants for different purposes. One service account may be used by multiple instances. If records only contain `username`, the response team struggles to revoke accurately without causing broad disruption.
 
-Các định danh nên liên kết được với nhau gồm:
+Identifiers that should be linkable include:
 
-- Chủ thể người dùng hoặc workload.
-- Grant hoặc entitlement có thời hạn.
-- Phiên PAM và phiên đích, nếu có.
-- Định danh token hoặc refresh token family dưới dạng tham chiếu an toàn.
-- Client, audience, scope và tài nguyên chịu ảnh hưởng.
-- Ticket phê duyệt hoặc mã sự cố.
-- Instance, thiết bị hoặc vùng phát hành khi cần phân biệt.
+- User or workload subject.
+- Time-bound grant or entitlement.
+- PAM session and target session, if applicable.
+- Token identifier or refresh token family as a safe reference.
+- Client, audience, scope, and affected resources.
+- Approval ticket or incident ID.
+- Instance, device, or issuing region when disambiguation is needed.
 
-Không cần thu thập toàn bộ chuỗi token vào hồ sơ sự cố để có các liên kết này. Việc lưu token nguyên văn có thể tạo thêm một nơi làm lộ thông tin xác thực.
+It is unnecessary to collect full token strings into the incident record to maintain these links. Storing raw tokens creates another exposure point for authentication material.
 
-### 4.3. Token trao đổi hoặc quyền được ủy nhiệm
+### 4.3. Exchanged Tokens or Delegated Privileges
 
-Token ban đầu có thể được dùng để lấy token khác cho tài nguyên khác. Một phiên quản trị cũng có thể tạo credential mới hoặc một phiên được ủy nhiệm tại hệ thống đích.
+An initial token may be exchanged for another token targeting a different resource. An administrative session can also create new credentials or a delegated session on a target system.
 
-Không giả định rằng thu hồi token nguồn sẽ tự thu hồi mọi quyền phái sinh. Runbook cần kiểm tra khả năng lan truyền thu hồi của từng tích hợp. Nếu không có lan truyền tự động, phải liệt kê và xử lý các token hoặc phiên phái sinh có liên quan bằng cơ chế của hệ thống đích.
+Do not assume revoking the source token automatically revokes all derived privileges. Runbooks must verify revocation propagation for each integration. If automatic propagation is absent, enumerate and handle related derived tokens or sessions via the target system's mechanisms.
 
-## 5. Quy trình thu hồi trong sự cố PAM
+## 5. Revocation Workflow in a PAM Incident
 
-### Bước 1 — Mở ngữ cảnh sự cố và xác nhận mục tiêu
+### Step 1 — Open Incident Context and Confirm Targets
 
-Gắn yêu cầu với mã sự cố, người hoặc cơ chế khởi tạo, lý do và phạm vi dự kiến. Xác nhận định danh từ nguồn tin cậy, thay vì sao chép một tên hiển thị có thể trùng hoặc một trường chưa được xác minh trong cảnh báo.
+Associate the request with the incident ID, initiating person or mechanism, reason, and intended scope. Confirm identifiers from authoritative sources rather than copying potentially colliding display names or unverified alert fields.
 
-Trong ví dụ, mục tiêu ban đầu là `grant-482`, liên kết với `pam-session-127` và API quản trị dịch vụ thanh toán. SOC cần biết đây là phiên đang hoạt động, quyền được cấp còn hạn và sự kiện cảnh báo thực sự liên quan tới grant đó.
+In the example, the initial target is `grant-482`, linked to `pam-session-127` and the payment service management API. SOC needs to know whether this session is active, the granted entitlement is still valid, and the alert event genuinely relates to that grant.
 
-Các quyền thực hiện thu hồi phải được phân công trước khi có sự cố. Với hành động khẩn cấp đã được ủy quyền trong runbook, sử dụng luồng khẩn cấp có ghi vết; các yêu cầu kiểm soát bổ sung không nên vô tình tạo khoảng chờ cho truy cập trái phép tiếp tục.
+Authority to perform revocation must be assigned prior to incidents. For emergency actions pre-authorized in the runbook, use the audited emergency flow; extra control gates should not inadvertently create delays allowing unauthorized access to continue.
 
-### Bước 2 — Chặn đường nhận token mới
+### Step 2 — Block Paths to Obtain New Tokens
 
-Tùy hệ thống, có thể cần:
+Depending on the system, it may be necessary to:
 
-- Đình chỉ grant JIT đang bị ảnh hưởng.
-- Chặn refresh hoặc thu hồi refresh token family liên quan.
-- Ngừng cấp token cho phiên hoặc workload bị cô lập.
-- Hạn chế đăng nhập hoặc yêu cầu xác thực lại sau khi xử lý tài khoản, thiết bị.
-- Ngừng các luồng ủy nhiệm có thể tái tạo quyền vừa bị cắt.
+- Suspend the affected JIT grant.
+- Block refresh or revoke the related refresh token family.
+- Halt token issuance for the isolated session or workload.
+- Restrict login or require re-authentication after remediating account and device.
+- Stop delegation flows that could recreate cut-off privileges.
 
-Việc chặn cấp mới và thu hồi token hiện có nên thuộc một quyết định ứng phó nhất quán. Nếu hai thao tác được thực hiện tách rời, phải xử lý khả năng refresh xảy ra ở giữa.
+Blocking new issuance and revoking existing tokens should belong to one consistent response decision. If the two steps execute separately, handle the possibility of a refresh occurring in between.
 
-Không đặt lại grant về hoạt động chỉ để một thao tác quản trị dễ chạy hơn. Nếu cần truy cập cứu hộ, sử dụng đường break-glass được quản lý riêng, có phạm vi và bằng chứng độc lập.
+Never reset a grant back to active simply to make an administrative task easier to run. If rescue access is needed, use a separately managed break-glass path with distinct scope and independent evidence.
 
-### Bước 3 — Ghi trạng thái thu hồi bền vững
+### Step 3 — Persist Durable Revocation State
 
-Trạng thái cần tồn tại sau restart, retry và mất kết nối tạm thời. Một thông báo trên hàng đợi hoặc một mục trong cache cục bộ không nên là bản ghi duy nhất của quyết định thu hồi.
+The state must survive restarts, retries, and temporary connectivity loss. A queue message or local cache entry should not be the sole record of a revocation decision.
 
-Tùy thiết kế, trạng thái có thể là:
+Depending on design, the state may be:
 
-- Bản ghi token đã bị thu hồi tới khi không còn khả năng được chấp nhận.
-- Grant bị chuyển sang trạng thái đình chỉ hoặc thu hồi.
-- Phiên bản grant tăng lên, khiến token mang phiên bản cũ bị từ chối.
-- Phiên hoặc token family bị đánh dấu không còn được dùng để phát hành.
+- A record of the revoked token retained until it can no longer be accepted.
+- The grant transitioned to suspended or revoked status.
+- An incremented grant version causing tokens with older versions to be rejected.
+- The session or token family marked no longer usable for issuance.
 
-Lưu mã yêu cầu, lý do, người thực hiện, thời điểm ghi nhận, phiên bản trạng thái và các đối tượng chịu ảnh hưởng. Thời điểm là bằng chứng vận hành; không nên dùng đồng hồ không đồng bộ làm cơ chế duy nhất để xác định token nào còn quyền.
+Record request ID, reason, actor, commit timestamp, state version, and affected objects. Timestamps serve as operational evidence; unsynchronized clocks should not be the sole mechanism determining which tokens remain valid.
 
-### Bước 4 — Phân phối tới mọi điểm thực thi liên quan
+### Step 4 — Distribute to All Relevant Enforcement Points
 
-Gửi trạng thái tới gateway, dịch vụ, broker hoặc thành phần quản lý phiên phù hợp với kiến trúc. Vô hiệu hóa cache “active” nếu hệ thống hỗ trợ, đồng thời giữ kiểm tra trạng thái bền vững để khôi phục sau khi một thành phần bị lỡ sự kiện.
+Push state to gateways, services, brokers, or session managers matching the architecture. Invalidate "active" caches if supported, while maintaining durable state checks to recover after a component misses an event.
 
-Theo dõi riêng từng điểm cần áp dụng. Một kết quả như sau cho biết việc thu hồi chưa hoàn tất trên toàn phạm vi:
+Track application per point individually. A result like the following indicates revocation is not yet complete across the full scope:
 
 ```text
 request: revoke-ir-091
@@ -206,61 +206,61 @@ target-session: TERMINATION_PENDING
 overall: PARTIALLY_ENFORCED
 ```
 
-`PARTIALLY_ENFORCED` phải kích hoạt công việc xử lý phần thiếu, chẳng hạn cô lập đường trực tiếp hoặc kết thúc phiên tại đích. Không đổi tên trạng thái này thành “success” chỉ vì yêu cầu đã được tiếp nhận.
+`PARTIALLY_ENFORCED` must trigger work on the missing pieces, such as isolating the direct path or terminating the target-side session. Never rename this status to "success" merely because the request was accepted.
 
-### Bước 5 — Xử lý phiên và thao tác đang chạy
+### Step 5 — Handle Active Sessions and In-Flight Operations
 
-Kiểm tra xem tài nguyên có đánh giá lại token cho từng yêu cầu hay chỉ khi tạo kết nối. Các trường hợp cần chú ý gồm:
+Verify whether the resource re-evaluates the token on every request or only at connection creation. Cases requiring attention include:
 
-- Kết nối dài qua WebSocket hoặc luồng tương tự.
-- Phiên terminal, SSH hoặc cơ sở dữ liệu đã xác thực.
-- Giao dịch đang xử lý sau khi đã vượt qua bước kiểm tra quyền.
-- Công việc nền đã được xếp hàng hoặc đã khởi chạy.
-- Quy trình tạo thêm tài khoản, khóa hoặc quyền lâu dài tại hệ thống đích.
+- Long-lived WebSocket or streaming connections.
+- Authenticated terminal, SSH, or database sessions.
+- Transactions already executing after passing initial authorization checks.
+- Queued or already launched background jobs.
+- Processes creating persistent accounts, keys, or privileges on target systems.
 
-Với phiên còn hoạt động, dùng khả năng kết thúc phiên của PAM hoặc tài nguyên theo runbook. Với công việc đang chạy, đánh giá riêng khả năng hủy, tác động tới tính nhất quán và thẩm quyền quyết định. Thu hồi token không hoàn tác thao tác đã được thực hiện hoặc dữ liệu đã bị đọc.
+For active sessions, use PAM or resource session-termination capabilities per runbook. For running jobs, separately evaluate cancellation feasibility, consistency impact, and decision authority. Token revocation does not undo already executed operations or data already read.
 
-### Bước 6 — Kiểm chứng từ góc nhìn tài nguyên
+### Step 6 — Verify from the Resource Perspective
 
-Kiểm chứng cần bao gồm cả phía cấp và phía sử dụng:
+Verification must cover both issuance and usage sides:
 
-1. Không cấp mới hoặc refresh thành công từ ngữ cảnh đã bị thu hồi.
-2. Token cũ bị từ chối tại các đường truy cập thuộc phạm vi.
-3. Phiên cần kết thúc đã thực sự đóng hoặc bị cô lập.
-4. Không xuất hiện thao tác thành công mới từ quyền đã bị cắt sau mốc hiệu lực đã xác nhận.
-5. Các tài khoản hoặc workload ngoài phạm vi tiếp tục hoạt động theo dự kiến.
+1. No new issuance or successful refresh from the revoked context.
+2. Old tokens are rejected across in-scope access paths.
+3. Sessions targeted for termination have actually closed or been isolated.
+4. No new successful operations appear from cut-off privileges after the confirmed effective timestamp.
+5. Out-of-scope accounts or workloads continue functioning as expected.
 
-Không dùng một thao tác gây thay đổi dữ liệu để thử token trong môi trường sản xuất. Ưu tiên công cụ kiểm chứng trạng thái, điểm kiểm tra quyền không có tác dụng phụ hoặc phép thử đã được chuẩn bị trong runbook. Nếu không thể tái sử dụng token bị nghi lộ một cách an toàn, dùng bằng chứng từ các điểm thực thi và cơ chế quan sát được phê duyệt, đồng thời ghi rõ giới hạn của phép kiểm chứng.
+Do not use data-modifying operations to test a token in production. Prefer state verification tools, side-effect-free authorization check endpoints, or runbook-prepared tests. If an exposed token cannot be safely replayed, use enforcement-point evidence and approved observability mechanisms, documenting verification limits.
 
-HTTP `401` hoặc `403` có thể xuất hiện tùy giao thức và thiết kế tài nguyên. Chỉ nhìn mã HTTP chưa đủ phân biệt token bị thu hồi, token sai audience, thiếu quyền hay dịch vụ đang lỗi. Cần đối chiếu mã lý do nội bộ và log có liên kết với yêu cầu thu hồi.
+HTTP `401` or `403` may appear depending on protocol and resource design. Looking only at HTTP status codes is insufficient to distinguish a revoked token, wrong audience, missing permission, or service error. Cross-check internal reason codes and logs linked to the revocation request.
 
-### Bước 7 — Giữ trạng thái chặn và chuẩn bị phục hồi
+### Step 7 — Maintain Block State and Prepare Recovery
 
-Sau khi xác nhận đã cắt truy cập, tiếp tục điều tra tài khoản, thiết bị hoặc workload nguồn. Xác định có cần đổi credential, đăng ký lại yếu tố xác thực, sửa quyền trực tiếp hoặc khắc phục điểm làm lộ token hay không.
+After confirming access is cut off, continue investigating the source account, device, or workload. Determine whether credentials must be rotated, auth factors re-enrolled, direct permissions fixed, or the token leak source remediated.
 
-Khi cho phép hoạt động lại, cấp một grant và token mới sau các kiểm tra cần thiết. Token đã bị thu hồi không nên được “mở lại” chỉ bằng cách xóa một mục khỏi danh sách chặn. Nếu dùng phiên bản grant, việc tái kích hoạt phải tiếp tục bảo đảm token mang phiên bản cũ không hợp lệ.
+When resuming operations, issue a new grant and new token after required checks. A revoked token should never be "reopened" simply by deleting an entry from a blocklist. If using grant versioning, reactivation must ensure tokens carrying older versions remain invalid.
 
-## 6. Xử lý race condition giữa phát hành và thu hồi
+## 6. Handling Race Conditions Between Issuance and Revocation
 
-### 6.1. Vì sao thu hồi theo danh sách token có thể bỏ sót?
+### 6.1. Why Enumerate-and-Revoke Lists Can Miss Tokens
 
-Xét chuỗi sự kiện:
+Consider this event sequence:
 
 ```text
-10:15:00.100  Worker ứng phó liệt kê token của grant-482.
-10:15:00.120  Một yêu cầu refresh đang xử lý phát hành token mới.
-10:15:00.150  Worker thu hồi các token trong danh sách đã lấy.
+10:15:00.100  Response worker enumerates tokens of grant-482.
+10:15:00.120  An in-flight refresh request issues a new token.
+10:15:00.150  Worker revokes tokens in the retrieved list.
 ```
 
-Nếu hệ thống chỉ chặn các token nằm trong danh sách ban đầu, token phát hành ở giữa có thể bị bỏ sót. Lặp lại việc liệt kê không tạo ra bảo đảm vững chắc nếu đường phát hành vẫn mở.
+If the system only blocks tokens in the initial list, the token issued in between may be missed. Repeating enumeration provides no solid guarantee while the issuance path remains open.
 
-Một thiết kế mạnh hơn kết hợp ngừng grant và kiểm tra một trạng thái có thứ tự rõ ràng. Mục tiêu là token được cấp trước hoặc trong cuộc đua đều không thể tiếp tục mang quyền của grant đã bị thu hồi.
+A stronger design combines halting the grant with checking an explicitly ordered state. The goal is that tokens issued before or during the race cannot continue carrying privileges of a revoked grant.
 
-### 6.2. Ví dụ dùng phiên bản grant
+### 6.2. Example Using Grant Versioning
 
-Giả sử mỗi grant có `generation` tăng đơn điệu. Token được cấp gắn với grant và generation tương ứng. Các điểm thực thi kiểm tra token bằng trạng thái grant đáng tin cậy, có chính sách độ mới đáp ứng yêu cầu ứng phó.
+Suppose each grant has a monotonically increasing `generation`. Issued tokens are bound to the grant and corresponding generation. Enforcement points validate tokens against trusted grant state with a freshness policy meeting response requirements.
 
-Đoạn sau là mã giả mô tả thiết kế, không phải API của một sản phẩm PAM:
+The following is pseudocode illustrating design, not an API of a PAM product:
 
 ```text
 issueToken(grantId, subject, audience):
@@ -309,91 +309,91 @@ authorize(token, resource, action):
     allow request
 ```
 
-Có hai ràng buộc quan trọng trong ví dụ:
+Two important constraints exist in this example:
 
-- Phát hành và thu hồi có thứ tự nhất quán đối với cùng grant. Token phát hành trước quyết định thu hồi sẽ mang generation cũ; sau quyết định đó, grant không còn hoạt động để phát hành tiếp.
-- Tài nguyên thực sự kiểm tra trạng thái và generation. Chỉ thêm claim vào token mà không kiểm tra ở nơi thực thi không tạo ra khả năng thu hồi.
+- Issuance and revocation are consistently ordered for the same grant. Tokens issued before the revocation decision carry the old generation; after the decision, the grant is no longer active for further issuance.
+- The resource actually verifies state and generation. Adding a claim to a token without checking it at enforcement creates no revocation capability.
 
-Nếu `readTrustedGrantState` trả về cache cũ, khả năng chấp nhận token cũ vẫn tồn tại trong thời gian cache đó được dùng. Thiết kế phải quy định độ mới tối đa, hành vi khi không lấy được trạng thái và biện pháp cô lập khi độ trễ vượt ngưỡng.
+If `readTrustedGrantState` returns stale cache data, old token acceptance persists for the duration that cache is used. The design must specify maximum staleness, behavior when state is unreachable, and containment measures when latency exceeds thresholds.
 
-Việc ghi sự kiện trong cùng giao dịch thể hiện mẫu lưu sự kiện bền vững trước khi phân phối. Nó tránh tình huống cơ sở dữ liệu đã cập nhật nhưng tiến trình chết trước khi gửi thông báo. Một bộ phân phối vẫn cần retry, chống xử lý lặp và đối soát các bên nhận.
+Writing the event in the same transaction illustrates the durable outbox pattern before distribution. It avoids situations where the database updates but the process crashes before sending notifications. A distributor still needs retries, deduplication, and recipient reconciliation.
 
-Kể cả khi kiểm tra quyền có tính nhất quán mạnh, yêu cầu đã được cho phép trước thời điểm thu hồi vẫn có thể hoàn tất sau đó. Để kiểm soát hành động đặc biệt nhạy cảm, tài nguyên có thể cần kiểm tra lại tại ranh giới thực thi hoặc hỗ trợ hủy phiên, giao dịch theo chính sách.
+Even with strongly consistent authorization checks, a request authorized before revocation may still finish afterward. To control particularly sensitive actions, resources may need re-checks at execution boundaries or policy-based session/transaction cancellation support.
 
-## 7. Độ trễ thu hồi và tiêu chí hoàn tất
+## 7. Revocation Latency and Completion Criteria
 
-### 7.1. Tách các mốc thời gian
+### 7.1. Separating Timestamps
 
-Nên ghi nhận ít nhất:
+At a minimum, record:
 
-- `detected_at`: thời điểm hệ thống phát hiện dấu hiệu sự cố.
-- `requested_at`: thời điểm yêu cầu thu hồi được gửi.
-- `decision_committed_at`: thời điểm trạng thái thu hồi đã được lưu bền vững.
-- `enforced_at` theo từng điểm: thời điểm xác nhận điểm thực thi đã áp dụng.
-- `verified_at`: thời điểm hoàn tất kiểm chứng trong phạm vi sự cố.
+- `detected_at`: when the system detected incident indicators.
+- `requested_at`: when the revocation request was sent.
+- `decision_committed_at`: when the revocation state was durably persisted.
+- `enforced_at` per point: when each enforcement point confirmed application.
+- `verified_at`: when verification within incident scope completed.
 
-Chênh lệch giữa phát hiện và yêu cầu cho biết độ trễ phản ứng. Chênh lệch giữa quyết định và thực thi cho biết độ trễ phân phối, cache và áp dụng. Nếu gộp tất cả vào một nhãn “revoked at”, việc đánh giá hiệu quả kiểm soát sẽ thiếu chính xác.
+The gap between detection and request indicates response delay. The gap between decision and enforcement indicates distribution, cache, and application delay. Collapsing everything into a single "revoked at" label reduces accuracy when assessing control effectiveness.
 
-### 7.2. Ước lượng cửa sổ còn chấp nhận token
+### 7.2. Estimating the Token Acceptance Window
 
-Với một điểm thực thi cụ thể, có thể ước lượng thận trọng:
+For a specific enforcement point, a conservative estimate is:
 
 ```text
-Độ trễ áp dụng trạng thái
-≈ độ trễ phân phối + thời gian giữ cache cũ + độ trễ xử lý tại điểm thực thi
+State enforcement latency
+≈ distribution latency + stale cache TTL + processing latency at enforcement point
 ```
 
-Đây là mô hình vận hành, không phải công thức bảo đảm cho mọi kiến trúc. Các bước có thể chồng lấp, một bên nhận có thể mất kết nối và đồng hồ giữa hệ thống có sai lệch. Muốn có giới hạn trên đáng tin cậy phải có chính sách thời gian chờ, cache, xử lý lỗi và cô lập được thực thi thực tế.
+This is an operational model, not a guaranteed formula for every architecture. Steps may overlap, a recipient may be disconnected, and clocks across systems may drift. Achieving a reliable upper bound requires actually enforced timeout, cache, error-handling, and containment policies.
 
-Ví dụ minh họa: access token còn hạn 8 phút, gateway giữ cache trạng thái trong tối đa 20 giây và có cơ chế nhận sự kiện để xóa cache sớm. Nếu sự kiện bị lỡ nhưng cache hết hạn đúng chính sách, lần tra cứu tiếp theo có thể nhận trạng thái đã thu hồi. Tuy nhiên, một API trực tiếp chỉ kiểm tra chữ ký vẫn có thể chấp nhận token tới khi hết hạn. Không được dùng con số 20 giây của gateway để mô tả hiệu lực trên toàn hệ thống.
+Illustrative example: an access token has 8 minutes remaining, the gateway caches status for up to 20 seconds and supports event-driven early cache invalidation. If the event is missed but the cache expires per policy, the next lookup receives the revoked status. However, a direct API performing only signature verification could still accept the token until expiration. Never use the gateway's 20-second figure to describe system-wide effectiveness.
 
-### 7.3. Trạng thái báo cáo nên phản ánh bằng chứng
+### 7.3. Reporting States Should Reflect Evidence
 
-Một mô hình trạng thái vận hành có thể gồm:
+An operational state model may include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| REQUESTED | Đã nhận yêu cầu, chưa chứng minh quyết định được lưu |
-| DECISION_RECORDED | Đã ghi trạng thái bền vững, cần tiếp tục phân phối và kiểm chứng |
-| PARTIALLY_ENFORCED | Một số điểm đã áp dụng, vẫn còn điểm chưa xác nhận |
-| ENFORCED | Các điểm thực thi trong phạm vi đã xác nhận áp dụng |
-| VERIFIED | Đã hoàn tất các phép kiểm chứng được yêu cầu và lưu bằng chứng |
-| FAILED hoặc UNCONFIRMED | Có lỗi hoặc thiếu bằng chứng để kết luận |
+| REQUESTED | Request received, decision durability not yet proven |
+| DECISION_RECORDED | State durably persisted, distribution and verification still required |
+| PARTIALLY_ENFORCED | Some points applied, unconfirmed points remain |
+| ENFORCED | In-scope enforcement points confirmed application |
+| VERIFIED | Required verification checks completed and evidence saved |
+| FAILED or UNCONFIRMED | Error occurred or insufficient evidence to conclude |
 
-Tên trạng thái có thể khác theo sản phẩm. Điều cần giữ là sự phân biệt giữa tiếp nhận yêu cầu và chặn truy cập thực tế. Một phản hồi thành công của endpoint thu hồi có thể chỉ xác nhận việc xử lý yêu cầu theo giao thức, không chứng minh mọi tài nguyên đã dừng chấp nhận token.
+State names may vary by product. What matters is preserving the distinction between accepting a request and actually blocking access. A success response from a revocation endpoint may only confirm protocol-level request handling, not that all resources stopped accepting the token.
 
-## 8. Khi thành phần thu hồi gặp lỗi
+## 8. When Revocation Components Fail
 
-### 8.1. Không liên lạc được dịch vụ trạng thái
+### 8.1. Unreachable Status Service
 
-Nếu tài nguyên không truy vấn được trạng thái token hoặc grant, phải áp dụng chính sách đã được thiết kế cho loại thao tác đó.
+If a resource cannot query token or grant status, it must apply the policy designed for that operation type.
 
-Với quyền quản trị có rủi ro cao, một lựa chọn thường được xem xét là từ chối hoặc tạm dừng thao tác khi trạng thái không đủ mới. Với luồng phục vụ liên tục, tổ chức có thể có cơ chế xử lý riêng với giới hạn rõ ràng. Quyết định này cần được xác lập và kiểm thử trước, vì cả tiếp tục cho phép lẫn dừng dịch vụ đều có tác động.
+For high-risk administrative privileges, a commonly considered choice is denying or pausing operations when status is insufficiently fresh. For continuity-critical flows, an organization may define specific mechanisms with explicit limits. This decision must be pre-established and tested, as both fail-open and fail-closed have impacts.
 
-Trong sự cố đang diễn ra, không được âm thầm chuyển sang chấp nhận mọi token chỉ để bỏ qua lỗi. Nếu một điểm không thể bảo đảm cắt quyền, sử dụng biện pháp cô lập đã được ủy quyền và đánh dấu điểm đó là chưa xác nhận cho tới khi có bằng chứng.
+During an active incident, never silently fall back to accepting all tokens merely to bypass errors. If a point cannot guarantee access cutoff, apply authorized containment measures and mark that point unconfirmed until evidence is obtained.
 
-### 8.2. Yêu cầu bị gửi lặp hoặc không rõ kết quả
+### 8.2. Duplicate or Ambiguous Requests
 
-Mạng có thể ngắt sau khi máy chủ đã ghi quyết định nhưng trước khi trả phản hồi. Vì vậy thao tác thu hồi cần hỗ trợ retry an toàn:
+Networks can drop after the server persists a decision but before returning the response. Revocation operations therefore need safe retry support:
 
-- Dùng mã yêu cầu ổn định cho cùng một hành động.
-- Liên kết mã yêu cầu với đúng mục tiêu và phạm vi; phát hiện việc dùng lại mã cho nội dung khác.
-- Thu hồi lại một token đã bị thu hồi không làm nó có hiệu lực trở lại.
-- Đọc trạng thái xử lý bằng tham chiếu yêu cầu để phân biệt “chưa chạy” với “đã chạy nhưng mất phản hồi”.
+- Use a stable request ID for the same action.
+- Bind the request ID to exact target and scope; detect reuse of the ID for different content.
+- Re-revoking an already revoked token must not make it valid again.
+- Query processing status by request reference to distinguish "never ran" from "ran but response lost."
 
-Không tạo vô hạn yêu cầu mới chỉ vì client gặp timeout. Điều đó làm khó đối soát, che mất quyết định gốc và có thể gây quá tải thành phần đang xử lý sự cố.
+Do not generate unlimited new requests simply because a client times out. That complicates reconciliation, obscures the original decision, and risks overloading incident-handling components.
 
-### 8.3. Dọn danh sách thu hồi quá sớm
+### 8.3. Pruning Revocation Lists Too Early
 
-Với denylist theo token, cần giữ bản ghi tới khi token không thể được chấp nhận nữa theo tất cả điểm liên quan, bao gồm hạn dùng và dung sai thời gian mà các điểm đó cho phép.
+For token-based denylists, retain entries until the token can no longer be accepted by any relevant point, accounting for expiration and clock skew tolerances permitted by those points.
 
-Nếu xóa bản ghi khi token vẫn còn khả năng được xác thực, token cũ có thể hoạt động lại. Với grant dùng generation, không khôi phục số generation cũ khi tái kích hoạt. Trạng thái bị thu hồi không nên biến mất chỉ vì tiến trình restart hoặc cache bị làm trống.
+Deleting an entry while a token can still validate allows the old token to work again. For generation-based grants, never restore an old generation number upon reactivation. Revoked state must not vanish simply because a process restarts or a cache is cleared.
 
-## 9. Bằng chứng cần giữ mà không làm lộ token
+## 9. Preserving Evidence Without Exposing Tokens
 
-Hồ sơ thu hồi nên đủ để trả lời: ai quyết định, quyết định tác động tới đâu, nơi nào đã thực thi và có truy cập thành công nào tiếp tục sau đó hay không.
+A revocation record should suffice to answer: who decided, how far the decision reached, where it was enforced, and whether any successful access continued afterward.
 
-Ví dụ bản ghi minh họa, các định danh không phải token thật:
+Illustrative record example; identifiers are not real tokens:
 
 ```json
 {
@@ -416,123 +416,123 @@ Ví dụ bản ghi minh họa, các định danh không phải token thật:
 }
 ```
 
-Không ghi access token, refresh token, cookie, khóa riêng hoặc header `Authorization` nguyên văn trong log, ticket, ảnh chụp hay cuộc hội thoại xử lý sự cố. Dùng định danh token không mang quyền truy cập hoặc tham chiếu do hệ thống cấp. Nếu phải tạo dấu vân tay từ token, dùng cơ chế được tổ chức phê duyệt, bảo vệ khóa khi có sử dụng và giới hạn khả năng liên kết dữ liệu.
+Do not write raw access tokens, refresh tokens, cookies, private keys, or `Authorization` headers into logs, tickets, screenshots, or incident chats. Use non-privileged token identifiers or system-issued references. If fingerprinting a token is necessary, use an organizationally approved mechanism, protect keys when used, and limit linkability.
 
-Log kiểm toán phải phân quyền, giữ tính toàn vẹn và có thời hạn lưu phù hợp. Bằng chứng về lời gọi bị từ chối nên chỉ ra lý do như `GRANT_REVOKED` hoặc `TOKEN_REVOKED` trong kênh nội bộ, trong khi phản hồi ra bên ngoài chỉ cung cấp mức thông tin cần thiết theo thiết kế bảo mật.
+Audit logs must be access-controlled, integrity-protected, and appropriately retained. Evidence of rejected calls should indicate reasons such as `GRANT_REVOKED` or `TOKEN_REVOKED` in internal channels, while external responses provide only the minimum information required by security design.
 
-Không kéo dài truy cập trái phép chỉ để thu thập đủ bằng chứng. Thu thập tối thiểu những dữ liệu cần thiết, thực hiện cắt quyền theo runbook và bảo toàn các nguồn log hoặc dấu vết còn lại song song khi có thể.
+Do not prolong unauthorized access just to collect complete evidence. Collect the minimum needed, cut off access per runbook, and preserve remaining logs or artifacts in parallel where possible.
 
-## 10. Minh họa xử lý sự cố theo dòng thời gian
+## 10. Incident Handling Timeline Illustration
 
-Giả sử SOC kết luận cần thu hồi `grant-482`. Các thời điểm dưới đây chỉ minh họa cách ghi nhận, không phải cam kết độ trễ của PAM.
+Suppose SOC concludes `grant-482` must be revoked. The timestamps below illustrate logging practices, not PAM latency guarantees.
 
-| Mốc | Diễn biến | Nhận định |
+| Milestone | Event | Assessment |
 |---|---|---|
-| 10:15:00 | Phát hiện truy cập quản trị bất thường | Sự cố bắt đầu được xử lý |
-| 10:15:05 | Người ứng phó gửi yêu cầu thu hồi grant | Mới có yêu cầu, chưa thể kết luận truy cập đã bị cắt |
-| 10:15:06 | Grant bị thu hồi; đường refresh bị chặn | Đã ngăn cấp mới trong phạm vi đã xác định |
-| 10:15:08 | Hai gateway áp dụng trạng thái mới | Token cũ bị từ chối qua hai gateway |
-| 10:15:10 | Phiên terminal qua PAM bị kết thúc | Luồng terminal đã đóng; vẫn cần kiểm tra phiên khác |
-| 10:15:13 | Phát hiện API trực tiếp chưa nhận trạng thái | Thu hồi mới đạt hiệu lực một phần |
-| 10:15:16 | Áp dụng biện pháp cô lập API trực tiếp theo runbook | Đường truy cập còn thiếu được chặn |
-| 10:15:21 | Kiểm chứng không cấp mới; các đường cũ đều bị từ chối | Có thể xác nhận cắt quyền trong phạm vi đã kiểm chứng |
+| 10:15:00 | Anomalous admin access detected | Incident handling begins |
+| 10:15:05 | Responder submits grant revocation request | Request sent only; cannot yet conclude access is cut off |
+| 10:15:06 | Grant revoked; refresh path blocked | New issuance prevented within identified scope |
+| 10:15:08 | Both gateways apply new state | Old token rejected via both gateways |
+| 10:15:10 | PAM terminal session terminated | Terminal stream closed; still need to check other sessions |
+| 10:15:13 | Discovered direct API has not received state | Revocation is only partially enforced |
+| 10:15:16 | Applied direct API containment per runbook | Remaining access path blocked |
+| 10:15:21 | Verified no new issuance; old paths all rejected | Access cutoff confirmed within verified scope |
 
-Sau mốc cuối, đội ứng phó vẫn cần điều tra các thao tác đã xảy ra trước đó. Nếu token đã được dùng để tạo một credential khác hoặc thiết lập một quyền lâu dài, việc chặn grant ban đầu không xóa được hậu quả này.
+After the last milestone, the response team must still investigate operations performed earlier. If the token was used to create another credential or establish persistent privileges, blocking the original grant does not erase that aftermath.
 
-Khi dịch vụ cần quản trị để phục hồi, dùng một grant mới sau khi xác minh người, thiết bị và yêu cầu công việc. Hồ sơ phải liên kết việc cấp mới với quyết định phục hồi, tránh nhầm đây là phần tiếp tục của phiên đã bị thu hồi.
+When the service needs administration for recovery, use a new grant after verifying user, device, and work request. Records must tie the new issuance to the recovery decision, avoiding confusion with a continuation of the revoked session.
 
-## 11. Các lỗi thiết kế và vận hành thường gặp
+## 11. Common Design and Operational Mistakes
 
-### Chỉ đổi mật khẩu rồi kết luận token mất hiệu lực
+### Only Changing Password and Concluding Tokens Are Invalid
 
-Token đã cấp có vòng đời và cơ chế kiểm tra riêng. Cần xác minh quan hệ giữa đổi mật khẩu, grant, refresh token và các phiên hiện hữu theo từng tích hợp.
+Issued tokens have separate lifecycles and validation mechanisms. Verify relationships between password changes, grants, refresh tokens, and existing sessions for each integration.
 
-### Chỉ thu hồi refresh token
+### Only Revoking the Refresh Token
 
-Đường lấy token mới đã bị chặn nhưng access token cũ có thể còn dùng được. Cần cơ chế cắt access token hoặc biện pháp cô lập tới khi nó không còn khả năng được chấp nhận.
+The path to obtain new tokens is blocked, but old access tokens may remain usable. Mechanisms to cut off access tokens or apply containment are needed until they can no longer be accepted.
 
-### Chỉ thu hồi một access token khi grant còn hoạt động
+### Only Revoking One Access Token While the Grant Remains Active
 
-Client hoặc kẻ tấn công có thể lấy token mới qua đường refresh, đăng nhập hoặc ủy nhiệm vẫn còn mở. Phải kiểm tra đường cấp lại tương ứng với phạm vi xâm nhập.
+Clients or attackers can obtain new tokens via still-open refresh, login, or delegation paths. Check re-issuance paths matching the compromise scope.
 
-### Tin vào chữ ký JWT như bằng chứng token chưa bị thu hồi
+### Trusting a JWT Signature as Proof the Token Is Not Revoked
 
-Chữ ký hợp lệ chứng minh token không bị sửa và do bên nắm khóa tương ứng ký theo mô hình tin cậy. Nó không tự chứng minh grant vẫn được phép hoạt động ở thời điểm hiện tại.
+A valid signature proves the token was unmodified and signed by the key holder under the trust model. It does not prove the grant is still permitted to operate at the current time.
 
-### Xác nhận thành công chỉ từ phản hồi của máy chủ cấp
+### Confirming Success Solely from Issuing Server Response
 
-Điểm thực thi có thể còn cache cũ, mất kết nối hoặc bỏ qua trạng thái. Cần bằng chứng tại các tài nguyên trong phạm vi.
+Enforcement points may hold stale caches, be disconnected, or ignore status. Evidence is required at the in-scope resources.
 
-### Bỏ qua phiên dài và công việc nền
+### Ignoring Long-Lived Sessions and Background Jobs
 
-Token có thể chỉ được dùng ở thời điểm tạo phiên hoặc khởi chạy công việc. Cần cơ chế kết thúc hoặc cô lập ở tài nguyên, đồng thời phân tích tác động của việc hủy.
+Tokens may only be checked at session creation or job launch. Resource-side termination or containment mechanisms are needed alongside impact analysis for cancellation.
 
-### Thu hồi rộng mà không biết phụ thuộc workload
+### Broad Revocation Without Knowing Workload Dependencies
 
-Thu hồi toàn bộ token của một tài khoản dịch vụ dùng chung có thể dừng nhiều hệ thống. Kiểm kê chủ sở hữu, instance và phụ thuộc giúp lựa chọn phạm vi đủ chặn sự cố mà vẫn kiểm soát ảnh hưởng.
+Revoking all tokens of a shared service account can halt multiple systems. Inventorying owners, instances, and dependencies helps pick a scope sufficient to stop the incident while controlling impact.
 
-### Tái kích hoạt grant làm token cũ hợp lệ trở lại
+### Reactivating a Grant Causing Old Tokens to Become Valid Again
 
-Nếu hệ thống chỉ đổi `REVOKED` về `ACTIVE` mà không giữ dấu vết phiên bản, token cũ còn hạn có thể lại được chấp nhận. Phục hồi phải tạo ngữ cảnh cấp quyền mới và giữ hiệu lực của quyết định thu hồi cũ.
+If a system simply flips `REVOKED` back to `ACTIVE` without version tracking, unexpired old tokens may be accepted again. Recovery must create a new authorization context while keeping old revocation decisions effective.
 
-## 12. Bài thực hành trên môi trường cô lập
+## 12. Lab Exercise in an Isolated Environment
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-Dùng một môi trường thử nghiệm không có dữ liệu thật, có một bên cấp token, một gateway và một tài nguyên thử nghiệm. Chuẩn bị:
+Use a test environment with no real data, featuring a token issuer, a gateway, and a test resource. Prepare:
 
-- Hai chủ thể thử nghiệm A và B với grant tách biệt.
-- Một access token và một đường refresh cho A.
-- Một token cho B để kiểm tra ảnh hưởng ngoài phạm vi.
-- Một endpoint kiểm tra quyền không thay đổi dữ liệu.
-- Log phát hành, log thực thi và khả năng liên kết theo grant hoặc request ID.
-- Nếu môi trường hỗ trợ, một kết nối dài và một đường truy cập trực tiếp tới tài nguyên.
+- Two test subjects A and B with separate grants.
+- One access token and one refresh path for A.
+- One token for B to verify out-of-scope impact.
+- A non-modifying authorization check endpoint.
+- Issuance logs, enforcement logs, and correlation by grant or request ID.
+- If supported, a long-lived connection and a direct access path to the resource.
 
-Không đưa token vào báo cáo. Dùng bí danh token trong ghi chép; công cụ thử nghiệm phải giữ chúng ở nơi được bảo vệ và không in ra đầu ra dùng chung.
+Do not include raw tokens in the report. Use token aliases in notes; test tools must store them in a protected location and not print them to shared output.
 
-### 12.2. Thực hiện
+### 12.2. Execution
 
-1. Xác nhận A và B đều gọi được endpoint thử nghiệm theo đúng quyền.
-2. Ghi nhận thời hạn token, chính sách cache và các điểm sẽ kiểm tra thu hồi.
-3. Thu hồi grant của A bằng mã yêu cầu cố định.
-4. Kiểm tra đường refresh của A không còn cấp token mới.
-5. Kiểm tra token cũ của A qua từng đường truy cập, ghi nhận thời gian và lý do bị từ chối.
-6. Kiểm tra kết nối dài của A đã đóng hoặc không còn thực hiện được thao tác cần chặn.
-7. Xác nhận token của B vẫn hoạt động đúng quyền.
-8. Gửi lại yêu cầu thu hồi với cùng mã yêu cầu để kiểm tra tính lặp an toàn.
-9. Giả lập một điểm nhận sự kiện bị gián đoạn, xác minh trạng thái “chưa áp dụng đủ” và cơ chế đối soát khi nó hoạt động lại.
-10. Tạo một grant mới cho A sau quyết định phục hồi thử nghiệm; xác nhận token cũ không hợp lệ trở lại.
+1. Confirm both A and B can call the test endpoint with their respective privileges.
+2. Record token lifetimes, cache policies, and points where revocation will be tested.
+3. Revoke A's grant using a fixed request ID.
+4. Verify A's refresh path no longer issues new tokens.
+5. Test A's old token across each access path, recording timestamps and rejection reasons.
+6. Verify A's long-lived connection has closed or can no longer execute blocked operations.
+7. Confirm B's token continues functioning with proper privileges.
+8. Resend the revocation request with the same request ID to verify safe idempotency.
+9. Simulate an event-receiving point being disrupted, verify "partially enforced" status, and verify reconciliation when it recovers.
+10. Create a new grant for A following a simulated recovery decision; verify old tokens do not become valid again.
 
-Nếu môi trường có hỗ trợ kiểm soát đồng thời, thực hiện thêm phép thử refresh và thu hồi cùng lúc. Điều cần kiểm tra là token phát sinh trong cuộc đua không tiếp tục sử dụng được quyền sau khi trạng thái thu hồi đã có hiệu lực theo cam kết của hệ thống.
+If the environment supports concurrency control, perform an additional test of concurrent refresh and revocation. Verify that tokens spawned during the race cannot continue using privileges once the revocation state takes effect per system guarantees.
 
-### 12.3. Sản phẩm cần nộp
+### 12.3. Deliverables
 
-Báo cáo thực hành gồm sơ đồ các điểm phát hành và thực thi, phạm vi thu hồi, dòng thời gian từng điểm, kết quả kiểm tra cấp lại, kết quả kiểm tra phiên dài và giới hạn còn tồn tại. Tách rõ “đã ghi yêu cầu”, “đã áp dụng” và “đã kiểm chứng”.
+The lab report should include a diagram of issuance and enforcement points, revocation scope, per-point timeline, re-issuance check results, long-lived session check results, and remaining limitations. Clearly separate "request recorded," "enforced," and "verified."
 
-Một kết quả chưa đạt vẫn có giá trị nếu xác định được nguyên nhân cụ thể, chẳng hạn API trực tiếp chỉ xác thực JWT ngoại tuyến hoặc cache không được vô hiệu hóa. Không gán nhãn thu hồi tức thì khi quan sát thực tế cho thấy phải chờ hết hạn.
+An unsuccessful check remains valuable if the exact cause is identified, such as a direct API performing offline JWT validation only or un-invalidated caches. Never label it immediate revocation when observations show waiting for expiration is required.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Vì sao token vẫn dùng được sau khi tài khoản đã bị khóa?**
+**Why can a token still work after an account is locked?**
 
-Tài nguyên có thể chỉ kiểm tra chữ ký và hạn dùng, hoặc đang sử dụng cache trạng thái cũ. Khóa tài khoản không tự truyền thành quyết định thu hồi tới mọi điểm thực thi.
+Resources may only check signature and expiration, or may use stale status caches. Locking an account does not automatically propagate a revocation decision to every enforcement point.
 
-**Thu hồi refresh token giải quyết phần nào của sự cố?**
+**Which part of an incident does revoking a refresh token resolve?**
 
-Nó chặn đường cấp access token mới gắn với refresh token theo cơ chế của hệ thống. Cần kiểm tra riêng access token đã phát hành và các đường cấp lại khác.
+It blocks the path to obtain new access tokens tied to that refresh token per system mechanisms. Already issued access tokens and other re-issuance paths must be checked separately.
 
-**Có thể kết luận đã cắt quyền khi endpoint thu hồi trả thành công không?**
+**Can you conclude access is cut off when the revocation endpoint returns success?**
 
-Chưa đủ. Cần biết phản hồi đó biểu thị mức nào, kiểm tra các điểm thực thi, phiên đang hoạt động và đường phát hành liên quan.
+Not enough. You must understand what level that response indicates, verify enforcement points, active sessions, and related issuance paths.
 
-**Tại sao chặn grant có thể cần thiết hơn chỉ liệt kê token để thu hồi?**
+**Why may blocking a grant be more necessary than only listing tokens to revoke?**
 
-Grant đang hoạt động có thể tiếp tục sinh token trong lúc thu hồi danh sách cũ. Chặn grant và dùng cơ chế kiểm tra trạng thái nhất quán giúp giải quyết đường cấp mới và cuộc đua đó.
+An active grant can continue minting tokens while enumerating old ones. Blocking the grant and checking consistent state addresses new issuance and that race condition.
 
-**Token đã thu hồi có nên hoạt động lại sau khi tài khoản được phục hồi?**
+**Should a revoked token work again after an account is restored?**
 
-Không. Hoạt động phục hồi cần ngữ cảnh cấp quyền mới; dấu vết thu hồi hoặc generation phải tiếp tục khiến token cũ bị từ chối.
+No. Recovery operations require a new authorization context; revocation records or generations must continue causing old tokens to be rejected.
 
-**Tiêu chí thực tế để xác nhận hoàn tất thu hồi trong một sự cố là gì?**
+**What are the practical criteria to confirm complete revocation in an incident?**
 
-Đã chặn đường cấp lại trong phạm vi, các điểm thực thi liên quan đã áp dụng, phiên cần cắt đã được xử lý và có bằng chứng kiểm chứng kết quả. Những điểm chưa xác nhận phải được ghi rõ, đi kèm biện pháp cô lập hoặc công việc còn mở.
+In-scope re-issuance paths are blocked, relevant enforcement points have applied it, targeted sessions are handled, and verification evidence exists. Unconfirmed points must be documented explicitly with interim containment or open follow-up tasks.

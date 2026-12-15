@@ -1,24 +1,24 @@
-# Proxy và gateway có thay đổi audience không?
+# Do Proxies and Gateways Change Audience?
 
-**Trả lời ngắn:** Một **reverse proxy**, **load balancer** hay **API gateway** chỉ chuyển tiếp HTTP request **không tự làm thay đổi audience** của access token. Claim `aud` là một phần dữ liệu mà Authorization Server (AS) đã phát hành; với JWT access token được ký, việc sửa `aud` trực tiếp sẽ làm chữ ký không còn hợp lệ. Tuy nhiên, gateway **có thể tham gia một luồng cấp token mới** (chẳng hạn token exchange được AS hỗ trợ), hoặc chấm dứt việc sử dụng token bên ngoài và chuyển sang bằng chứng nội bộ khác. Khi đó **token mới hoặc bằng chứng mới** có thể dành cho một audience khác, chứ không phải token cũ tự biến đổi khi qua proxy.
+**Short answer:** A **reverse proxy**, **load balancer**, or **API gateway** that merely forwards HTTP requests **does not automatically change the audience** of an access token. The `aud` claim is part of the data issued by the Authorization Server (AS); for signed JWT access tokens, modifying `aud` directly invalidates the signature. However, a gateway **can participate in a new token-issuance flow** (such as AS-supported token exchange), or terminate use of the external token and switch to a different internal credential. In that case, **the new token or new credential** can target a different audience—rather than the old token mutating on its own as it passes through the proxy.
 
-Ví dụ: Trình duyệt gọi `https://api.example.test/orders/42` qua gateway; gateway chuyển request đến `http://orders-service:8080/orders/42`. Nếu access token chứa `"aud": "orders-api"`, việc đổi hostname và cổng mạng **không** đổi claim thành `orders-service`. Order API phải kiểm token theo audience **đã được AS và hệ thống thống nhất**, không đoán audience từ hostname nội bộ mà nó nhìn thấy.
+Example: A browser calls `https://api.example.test/orders/42` via a gateway; the gateway forwards the request to `http://orders-service:8080/orders/42`. If the access token contains `"aud": "orders-api"`, changing the network hostname and port **does not** turn the claim into `orders-service`. Order API must verify the token against the audience **agreed upon by the AS and system**, not guess audience from the internal hostname it sees.
 
-Bài này thuộc chương **Audience** trong module **Security Token Security Fundamentals**. Ta sẽ xem vì sao điều đó quan trọng với JWT, opaque token, OAuth 2.0/OIDC, scope, issuer, kiểm soát quyền ở từng API, token exchange và phòng chống token bị dùng nhầm dịch vụ.
+This lesson belongs to the **Audience** chapter in the **Security Token Security Fundamentals** module. We will examine why that matters for JWTs, opaque tokens, OAuth 2.0/OIDC, scopes, issuers, per-API permission checks, token exchange, and preventing tokens from being used at the wrong service.
 
-## 1. Tách ba thứ thường bị gọi chung là “đích”
+## 1. Separating Three Things Often Called "Target"
 
-Khi nói “token đi qua gateway đến API B”, cần phân biệt:
+When saying "a token passes through the gateway to API B," distinguish:
 
-| Khái niệm | Nó mô tả gì? | Ví dụ |
+| Concept | What Does It Describe? | Example |
 |---|---|---|
-| **HTTP destination** | Host, path, port thực tế của request ở mỗi chặng mạng | `api.example.test` → `orders-service:8080` |
-| **OAuth resource identifier / audience** | Resource server logic mà token được phát hành để phục vụ; định danh theo hợp đồng với AS | `orders-api` hoặc `https://api.example.test/orders` |
-| **Backend service identity** | Danh tính workload/microservice nhận kết nối hoặc gọi lẫn nhau | `spiffe://example.test/ns/prod/sa/orders` |
+| **HTTP destination** | Actual host, path, and port of the request at each network hop | `api.example.test` → `orders-service:8080` |
+| **OAuth resource identifier / audience** | Logical resource server the token was issued to serve; identifier per AS contract | `orders-api` or `https://api.example.test/orders` |
+| **Backend service identity** | Workload/microservice identity accepting connections or calling peers | `spiffe://example.test/ns/prod/sa/orders` |
 
-Ba giá trị này **có thể trùng nhau trong một thiết kế**, nhưng không bắt buộc. Sự khác nhau không phải lỗi; lỗi xảy ra khi bên nhận token **bỏ qua hợp đồng audience** và tự suy từ `Host` hoặc từ tên container.
+These three values **can coincide in one design**, though they do not have to. A difference is not a bug; the bug occurs when the token recipient **ignores the audience contract** and guesses from `Host` or container names.
 
-Một access token minh họa:
+An illustrative access token:
 
 ~~~json
 {
@@ -32,45 +32,45 @@ Một access token minh họa:
 }
 ~~~
 
-Token này mô tả:
+This token describes:
 
-- `iss`: bên phát hành token; phải trùng một issuer được resource server tin cậy.
-- `aud`: bên nhận dự kiến, ở đây là **Order API** theo định danh logic `orders-api`.
-- `sub`: chủ thể được token mô tả theo profile phát hành; không tự chứng minh HTTP request hiện tại do An gửi.
-- `client_id`: client được cấp token, khi profile có và bảo đảm claim này.
-- `scope`: quyền truy cập được cấp cho token; `orders:read` không mặc nhiên cho xem mọi đơn hàng.
+- `iss`: the token issuer; must match an issuer trusted by the resource server.
+- `aud`: intended recipient, here **Order API** by logical identifier `orders-api`.
+- `sub`: subject described by the token per issuance profile; does not by itself prove the current HTTP request was sent by An.
+- `client_id`: client issued the token, when the profile includes and guarantees this claim.
+- `scope`: access permissions granted to the token; `orders:read` does not implicitly allow viewing all orders.
 
-Gateway có thể thay hostname, path, thêm request ID hoặc kết thúc TLS mà **không sửa các claim kể trên**. Muốn quyền hợp lệ, Order API vẫn phải xác minh token rồi kiểm scope, tenant, quan hệ sở hữu đơn hàng và chính sách nghiệp vụ.
+The gateway may rewrite hostnames, paths, add request IDs, or terminate TLS **without altering the claims above**. To grant valid access, Order API must still verify the token and then check scope, tenant, order ownership, and business policy.
 
-## 2. JWT đã ký không thể bị “rewrite aud” mà vẫn giữ chữ ký cũ
+## 2. A Signed JWT Cannot Have `aud` Rewritten While Keeping the Old Signature
 
-Với access token JWT ở dạng **JWS Compact Serialization**, một token ký phổ biến có ba phần:
+For a JWT access token in **JWS Compact Serialization**, a typical signed token has three parts:
 
 ~~~text
 BASE64URL(protected-header).BASE64URL(claims-payload).BASE64URL(signature)
 ~~~
 
-Chữ ký bảo vệ nội dung header và payload đã được ký. Nếu gateway giải mã Base64URL, thay:
+The signature protects the signed header and payload contents. If a gateway Base64URL-decodes it and replaces:
 
 ~~~json
 {"aud": "gateway-api"}
 ~~~
 
-bằng:
+with:
 
 ~~~json
 {"aud": "orders-api"}
 ~~~
 
-rồi giữ phần signature cũ, resource server phải **từ chối vì chữ ký không hợp lệ**. Nếu gateway ký lại token bằng một khóa riêng, nó đã tạo **một token mới với nguồn phát hành/trust contract khác**. Việc đó chỉ an toàn khi được thiết kế như một cơ chế phát hành token/bằng chứng được ủy quyền: có issuer và khóa được tin, audience, subject/actor, scope, thời hạn, chính sách giới hạn và khả năng audit rõ ràng. Gateway không được tự suy rằng mình có quyền nâng scope hay giả danh người dùng.
+while keeping the old signature, the resource server must **reject due to an invalid signature**. If the gateway re-signs the token with a separate key, it has created **a new token with a different issuing source/trust contract**. That is safe only when designed as an authorized token/credential issuance mechanism: with a trusted issuer and key, explicit audience, subject/actor, scope, lifetime, constraint policy, and auditability. A gateway must never assume it has authority to elevate scopes or impersonate users.
 
-**Không phải mọi JWT đều là JWS ba phần**: JWT cũng có thể dùng JWE để mã hóa. Với JWE, gateway càng không thể tự diễn giải hay sửa nội dung nếu không có quyền giải mã; dù có giải mã được, quy tắc về tính toàn vẹn và cấp lại token vẫn phải được tuân thủ.
+**Not every JWT is a three-part JWS**: JWTs can also use JWE for encryption. With JWE, a gateway is even less able to interpret or alter contents without decryption keys; even if it can decrypt, rules on integrity and re-issuance must still be obeyed.
 
-Với **opaque access token**, chuỗi token cũng không thay đổi ý nghĩa chỉ vì đi qua proxy. Chính AS hoặc hệ thống introspection quyết định token có còn `active`, dành cho resource nào và có scope gì. Gateway không thể tự thay đổi binding của một opaque token bằng cách sửa header HTTP.
+For **opaque access tokens**, the token string likewise does not change meaning merely by crossing a proxy. Only the AS or introspection system determines whether the token remains `active`, which resource it targets, and which scopes it carries. A gateway cannot change an opaque token's binding by editing HTTP headers.
 
-### Đổi `Host` không đồng nghĩa đổi `aud`
+### Changing `Host` Does Not Change `aud`
 
-Ví dụ cùng một request trên hai chặng:
+Example of the same request across two hops:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -78,7 +78,7 @@ Host: api.example.test
 Authorization: Bearer eyJ...redacted...
 ~~~
 
-Sau khi gateway route vào mạng nội bộ:
+After the gateway routes into the internal network:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -88,45 +88,45 @@ X-Forwarded-Host: api.example.test
 X-Forwarded-Proto: https
 ~~~
 
-Đây là ví dụ **token relay**: byte của token được giữ nguyên, audience giữ nguyên. `X-Forwarded-Host` và `X-Forwarded-Proto` là metadata về đường đi HTTP, **không phải claim JWT** và không phải bằng chứng phân quyền. Các header forwarded có thể bị giả mạo nếu gateway không loại bỏ giá trị đến từ client và backend không giới hạn nguồn được tin.
+This is an example of **token relay**: the token bytes are preserved untouched, and the audience stays the same. `X-Forwarded-Host` and `X-Forwarded-Proto` are HTTP routing metadata, **not JWT claims** and not authorization proof. Forwarded headers can be spoofed unless the gateway strips client-supplied values and backends restrict trusted sources.
 
-## 3. Bốn mô hình gateway thường gặp
+## 3. Four Common Gateway Patterns
 
-| Mô hình | Gateway làm gì với token bên ngoài? | Backend kiểm gì? | Audience có đổi không? |
+| Pattern | What Does the Gateway Do with the External Token? | What Does the Backend Verify? | Does Audience Change? |
 |---|---|---|---|
-| **A. Proxy thuần / token relay** | Chuyển tiếp nguyên access token đến resource API | API tự xác minh issuer, audience, thời hạn, scope và quyền dữ liệu | **Không** |
-| **B. Gateway kiểm rồi relay** | Gateway kiểm sơ bộ token/route, sau đó chuyển nguyên token | Backend vẫn kiểm token dành cho mình hoặc thực thi trust contract được bảo vệ | **Không** |
-| **C. Gateway chấm dứt token bên ngoài** | Gateway kiểm token rồi chuyển **ngữ cảnh nội bộ có bảo vệ** hoặc một token nội bộ do issuer được tin phát hành | Backend xác minh bằng chứng nội bộ, danh tính dịch vụ và quyền nghiệp vụ | Token bên ngoài **không bị sửa**; bằng chứng **mới** có thể có audience riêng |
-| **D. Token exchange / phát hành lại** | Gateway hoặc service xin AS một access token **mới** cho backend | Backend xác minh token mới dành cho chính mình | **Có thể khác** ở **token mới**, không phải token cũ |
+| **A. Pure proxy / token relay** | Forwards the raw access token to the resource API | API verifies issuer, audience, expiration, scope, and data permissions itself | **No** |
+| **B. Gateway checks then relays** | Gateway performs preliminary token/route checks, then forwards raw token | Backend still verifies token intended for itself or enforces a protected trust contract | **No** |
+| **C. Gateway terminates external token** | Gateway validates token then passes a **protected internal context** or an internal token issued by a trusted issuer | Backend verifies internal proof, service identity, and business permissions | External token is **not modified**; the **new** credential may have its own audience |
+| **D. Token exchange / re-issuance** | Gateway or service requests a **new** access token for the backend from the AS | Backend verifies the new token intended for itself | **Can differ** in the **new token**, not the old token |
 
-Không có một mô hình duy nhất đúng cho mọi hệ thống. Điều quan trọng là biết **thành phần nào là resource server**, token hoặc bằng chứng nào được chấp nhận ở mỗi hop, và **ai thực thi quyền đối tượng**.
+No single pattern fits every system. What matters is knowing **which component is the resource server**, which token or credential is accepted at each hop, and **who enforces object permissions**.
 
-### Mô hình A: reverse proxy chỉ route
+### Pattern A: Routing-Only Reverse Proxy
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng An
+    actor U as User An
     participant C as Web client
     participant AS as Authorization Server
     participant G as Gateway / Reverse proxy
     participant O as Order API
-    U->>C: Yêu cầu xem đơn hàng
-    C->>AS: Xin token cho orders-api
+    U->>C: Request to view order
+    C->>AS: Request token for orders-api
     AS-->>C: Access token aud=orders-api
     C->>G: GET /orders/42 + bearer token
-    G->>O: Forward request và token không đổi
-    O->>O: Xác minh iss, aud, exp và scope
-    O->>O: Kiểm người gọi được xem order 42
-    O-->>G: 200 hoặc từ chối
-    G-->>C: Chuyển phản hồi
+    G->>O: Forward request and token unchanged
+    O->>O: Verify iss, aud, exp, and scope
+    O->>O: Check caller may view order 42
+    O-->>G: 200 or reject
+    G-->>C: Forward response
 ~~~
 
-Một đặc điểm của mô hình này là **Order API vẫn là resource server dùng access token**. Gateway có thể triển khai TLS termination, rate limiting, WAF, routing hoặc xác minh sơ bộ, nhưng nó không tự làm `aud` chuyển thành địa chỉ của backend.
+A key trait of this pattern is that **Order API remains the resource server consuming the access token**. The gateway may handle TLS termination, rate limiting, WAF, routing, or preliminary checks, yet it does not automatically transform `aud` into the backend's address.
 
-### Mô hình B: gateway kiểm token trước, backend vẫn có ranh giới riêng
+### Pattern B: Gateway Validates First, Backend Retains Its Own Boundary
 
-Gateway có thể từ chối token sai issuer, hết hạn hoặc không có scope chung **trước khi** request đến API. Điều đó hữu ích nhưng không đủ khi backend có nhiều cách được gọi trực tiếp, hoặc cần kiểm chủ sở hữu đơn hàng:
+The gateway can reject tokens with wrong issuers, expired lifetimes, or missing general scopes **before** requests reach the API. That helps, yet is insufficient when backends have multiple direct call paths or need to check order ownership:
 
 ~~~text
 Gateway:
@@ -139,23 +139,23 @@ Order API:
   enforce order:read and ownership/tenant policy
 ~~~
 
-Nếu gateway và backend đều kiểm **cùng access token**, chúng phải thống nhất audience nào được cấp cho resource API và các token profile liên quan. Không nên để gateway nhận `aud=api-gateway` rồi backend mặc nhiên nhận mọi token đó như token dành cho Order API chỉ vì gateway đã cho đi qua.
+If both gateway and backend check **the same access token**, they must agree on which audience is issued for the resource API and related token profiles. Never let the gateway accept `aud=api-gateway` and have the backend implicitly accept all such tokens as meant for Order API merely because the gateway let them pass.
 
-### Mô hình C: gateway là nơi sử dụng token bên ngoài
+### Pattern C: Gateway Consumes the External Token
 
-Gateway có thể là **resource server ở ranh giới public**, nhận access token `aud=api-gateway` và **không relay** access token đó tới backend. Sau khi xác minh, gateway giao tiếp với backend bằng một cơ chế tin cậy riêng, chẳng hạn:
+The gateway can act as the **resource server at the public boundary**, receiving `aud=api-gateway` access tokens and **not relaying** those access tokens to the backend. After verification, the gateway communicates with backends using a dedicated trust mechanism, such as:
 
-- Kết nối mTLS xác định được danh tính gateway và truyền ngữ cảnh người dùng đã xác thực bằng một **assertion có chữ ký**, giới hạn audience/TTL.
-- Gateway xin token nội bộ **dành riêng cho Order API** từ một issuer mà backend tin cậy.
-- Service mesh hoặc gateway cung cấp **identity và authorization context** theo một cơ chế đã được thiết kế và bảo vệ đầu cuối.
+- An mTLS connection identifying the gateway while passing verified user context via a **signed assertion** with bounded audience/TTL.
+- The gateway obtains an internal token **dedicated to Order API** from an issuer trusted by the backend.
+- A service mesh or gateway supplies **identity and authorization context** via a designed, end-to-end protected mechanism.
 
-Ở backend, một assertion có `aud=orders-api` vẫn phải được kiểm **issuer, chữ ký, thời hạn, subject/actor và policy**. Nếu chỉ gửi `X-User-Id: user:an` bằng HTTP thông thường, attacker có thể tự khai người dùng khi tìm được đường gọi trực tiếp. mTLS **chứng minh kết nối từ gateway được cấp quyền**, nhưng không tự xác nhận header tùy ý đến từ user/đã được cấp quyền đối tượng. Gateway phải **xóa** các header bảo mật do client gửi trước khi tự thêm, và backend phải không thể bị truy cập qua đường vòng không được bảo vệ.
+At the backend, an assertion with `aud=orders-api` must still be checked for **issuer, signature, expiration, subject/actor, and policy**. Simply sending `X-User-Id: user:an` over plain HTTP lets an attacker spoof users if they find a direct call path. mTLS **proves the connection comes from an authorized gateway**, yet does not automatically validate arbitrary headers as user-originated or object-authorized. The gateway must **strip** security headers sent by clients before adding its own, and backends must be unreachable via unprotected bypass paths.
 
-**Phân biệt:** Đây là việc **đổi cơ chế tin cậy tại boundary**, không phải gateway tự sửa claim `aud` của JWT bên ngoài.
+**Distinction:** This is **switching trust mechanisms at the boundary**, not the gateway editing the `aud` claim of an external JWT.
 
-### Mô hình D: gateway hoặc service xin token downstream
+### Pattern D: Gateway or Service Requests a Downstream Token
 
-Khi token bên ngoài có audience của gateway/API A nhưng backend B cần token khác, **OAuth 2.0 Token Exchange (RFC 8693)** là một lựa chọn nếu AS hỗ trợ. Client/service nộp subject token cùng thông tin resource/audience và chính sách áp dụng để xin token mới. AS quyết định có cho phép việc đại diện, phạm vi quyền và đích nhận hay không:
+When the external token has the gateway/API A's audience yet backend B requires a different token, **OAuth 2.0 Token Exchange (RFC 8693)** is an option if the AS supports it. The client/service submits the subject token along with target resource/audience info and applicable policy to request a new token. The AS decides whether to permit delegation, permission scope, and recipient:
 
 ~~~mermaid
 sequenceDiagram
@@ -165,20 +165,20 @@ sequenceDiagram
     participant AS as Authorization Server
     participant B as Order API
     C->>G: Access token aud=report-api
-    G->>G: Xác minh token và quyền tại G
-    G->>AS: Token exchange xin token dành cho orders-api
-    AS->>AS: Kiểm grant, client/actor, scope, audience và chính sách
-    AS-->>G: Access token MỚI aud=orders-api, scope được cấp
-    G->>B: Gọi với token MỚI
-    B->>B: Xác minh token, aud, scope và quyền trên order
-    B-->>G: Kết quả được phép hoặc từ chối
+    G->>G: Verify token and permissions at G
+    G->>AS: Token exchange requesting token for orders-api
+    AS->>AS: Verify grant, client/actor, scope, audience, and policy
+    AS-->>G: NEW access token aud=orders-api, granted scope
+    G->>B: Call with NEW token
+    B->>B: Verify token, aud, scope, and order permissions
+    B-->>G: Permitted result or reject
 ~~~
 
-Token mới có thể giữ người dùng ở `sub` và biểu diễn actor qua `act` theo profile token exchange, hoặc đại diện cho chính service trong mô hình `client_credentials`. **Không được coi mọi token exchange là tự động an toàn hoặc tự động downscope**: AS phải thực thi chính sách không cho quyền tăng vượt grant/subject/client/actor được phép, còn backend kiểm quyền trên tài nguyên.
+The new token may keep the user in `sub` and represent the actor via `act` per the token exchange profile, or represent the service itself under `client_credentials`. **Never treat every token exchange as automatically safe or automatically downscoped**: the AS must enforce policies preventing permissions from exceeding the permitted grant/subject/client/actor, while the backend enforces resource permissions.
 
-## 4. Audience phải theo resource server logic, không theo hostname tình cờ
+## 4. Audience Must Follow the Logical Resource Server, Not Accidental Hostnames
 
-Trong kiến trúc thực tế:
+In a real architecture:
 
 ~~~text
 Public URL:
@@ -192,23 +192,23 @@ AS + Order API contract:
   audience = orders-api
 ~~~
 
-Với token `aud=orders-api`, Order API có thể chấp nhận dù request URL nội bộ khác public URL, miễn các điều kiện token và quyền khác đạt. Nếu AS định nghĩa audience là URI `https://api.example.test/orders` thì backend phải so sánh với **URI đó**, không tự đổi thành `http://orders-service...`. Cả hai cách đặt tên đều có thể được lựa chọn theo hợp đồng/profile; không nên trộn các quy tắc trong cùng hệ thống.
+With token `aud=orders-api`, Order API can accept it even though the internal request URL differs from the public URL, provided other token and permission conditions hold. If the AS defines audience as URI `https://api.example.test/orders`, the backend must compare against **that URI**, rather than changing it to `http://orders-service...`. Either naming convention can be chosen per contract/profile; avoid mixing conventions within the same system.
 
-### Điều gì không được dùng để suy audience?
+### What Must Never Be Used to Infer Audience?
 
-Không tự tính expected audience từ:
+Never compute expected audience from:
 
-- Header `Host` do client gửi; trong nhiều kiến trúc nó có thể bị thay đổi bởi proxy.
-- `X-Forwarded-Host`, `Forwarded`, `X-Original-URL` hay header tự khai không được kiểm nguồn.
-- Tên service discovery, tên pod, hostname nội bộ hay cổng lắng nghe.
-- Chuỗi path hoặc giá trị query do attacker điều khiển.
-- Claim `aud` của token **chưa được xác minh**; không dùng giá trị do token tự khai để cấu hình tiêu chí kiểm của chính nó.
+- Client-sent `Host` header; in many architectures it can be altered by proxies.
+- `X-Forwarded-Host`, `Forwarded`, `X-Original-URL`, or unverified self-declared headers.
+- Service discovery names, pod names, internal hostnames, or listening ports.
+- Path strings or query values controlled by an attacker.
+- The **unverified** token's `aud` claim; never use a token's self-declared value to configure its own validation criteria.
 
-Thay vào đó, resource server dùng **audience identifier được cấu hình đáng tin cậy** hoặc quy tắc ánh xạ được kiểm soát, nhất quán với AS. Việc chọn validator theo route phải lấy từ cấu hình policy của hệ thống, không để input không đáng tin tự quyết định mình cần được kiểm theo audience nào.
+Instead, the resource server uses a **trusted configured audience identifier** or controlled mapping rules consistent with the AS. Selecting validators per route must come from system policy config, never letting untrusted inputs decide which audience they should be validated against.
 
-### Resource indicators khi xin token
+### Resource Indicators When Requesting Tokens
 
-**RFC 8707 (Resource Indicators for OAuth 2.0)** cho phép client chỉ định resource mong muốn bằng tham số `resource` khi giao tiếp với AS theo các luồng được hỗ trợ:
+**RFC 8707 (Resource Indicators for OAuth 2.0)** lets clients specify the desired resource via the `resource` parameter when communicating with the AS in supported flows:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -221,24 +221,24 @@ scope=orders%3Aread&
 resource=https%3A%2F%2Fapi.example.test%2Forders
 ~~~
 
-Đây là **yêu cầu**, không phải quyền tự cấp; AS vẫn xác thực client, kiểm grant, resource được phép và scope, rồi quyết định phát hành. Quan hệ giữa resource URI và `aud` phụ thuộc profile và cấu hình của AS; với profile có quy định cụ thể, phải tuân thủ quy định đó. Backend chỉ chấp nhận audience **thực tế trong token đã xác minh** theo hợp đồng của mình.
+This is a **request**, not self-granted permission; the AS still authenticates the client, checks grant, allowed resource, and scope, then decides issuance. The relationship between resource URI and `aud` depends on AS profile and configuration; where a profile specifies rules, follow them. Backends accept only the audience **actually inside the verified token** per their contract.
 
-## 5. Token relay, token exchange và token nội bộ: chọn cách nào?
+## 5. Token Relay, Token Exchange, and Internal Tokens: Which to Choose?
 
-| Điều kiện hệ thống | Hướng thường phù hợp | Lưu ý |
+| System Condition | Usually Suitable Approach | Notes |
 |---|---|---|
-| Gateway chỉ reverse proxy, backend là RS trực tiếp | **Relay token dành cho backend** | Backend kiểm `aud` của chính mình, scope và quyền đối tượng |
-| Gateway xác minh để lọc request và backend cũng nhận token | **Kiểm lặp theo từng boundary cần bảo vệ** | Không cho backend dựa mù vào kết luận gateway; chuẩn hóa validator |
-| Token ngoài dành cho gateway, backend không nhận trực tiếp | **Chấm dứt external token + bằng chứng nội bộ đáng tin** | Backend vẫn cần nhận dạng caller và kiểm quyền, chống đường vòng |
-| Service A gọi B thay mặt người dùng nhưng token chỉ dành cho A | **Token exchange hoặc cơ chế phát hành downstream được AS hỗ trợ** | AS kiểm delegation/actor/scope; token mới dành cho B |
-| Service batch gọi B bằng quyền của chính mình | **Client credentials** với audience B | Không giả định có người dùng cuối; policy riêng cho service |
-| AS cấp token cho nhóm API chung có cùng audience logic | **Shared audience có chủ đích** | Phạm vi dùng token rộng hơn; phải kiểm quyền riêng ở mỗi API |
+| Gateway is solely a reverse proxy, backend is the direct RS | **Relay token intended for backend** | Backend verifies its own `aud`, scope, and object permissions |
+| Gateway verifies to filter requests and backend also receives tokens | **Check repeatedly at each boundary needing protection** | Do not let backend blindly rely on gateway verdict; standardize validators |
+| External token is for gateway, backend does not receive it directly | **Terminate external token + trusted internal credential** | Backend still identifies caller and checks permissions, blocking bypasses |
+| Service A calls B on user's behalf yet token is only for A | **Token exchange or AS-supported downstream issuance** | AS checks delegation/actor/scope; new token targets B |
+| Batch service calls B with its own permissions | **Client credentials** with B's audience | Do not assume an end user; dedicated policy for service |
+| AS issues token for a shared API group with one logical audience | **Intentional shared audience** | Broader token usage scope; each API must enforce permissions separately |
 
-**Không chọn cách giải quyết bằng việc bỏ kiểm audience ở backend** chỉ để “hệ thống chạy được”. Nếu gateway và backend chưa thống nhất ranh giới token, cần làm rõ ai là RS, token được cấp cho ai và cơ chế bằng chứng cho từng hop.
+**Never resolve mismatches by removing audience checks at the backend** just to "make the system work." If gateway and backend have not agreed on token boundaries, clarify who the RS is, who tokens are issued for, and the credential mechanism per hop.
 
-## 6. Một token có nhiều audience có giải quyết được mọi thứ không?
+## 6. Does One Multi-Audience Token Solve Everything?
 
-Theo RFC 7519, `aud` có thể là một JSON string hoặc array of strings:
+Under RFC 7519, `aud` can be a JSON string or array of strings:
 
 ~~~json
 {"aud": "orders-api"}
@@ -248,18 +248,18 @@ Theo RFC 7519, `aud` có thể là một JSON string hoặc array of strings:
 {"aud": ["orders-api", "report-api"]}
 ~~~
 
-Một resource server được cấu hình là `orders-api` có thể chấp nhận token có `aud` dạng mảng chứa đúng `orders-api` **nếu token profile và policy cho phép**. Nhưng token đa audience không phải lời giải mặc định cho mọi call giữa các microservice:
+A resource server configured as `orders-api` may accept tokens with an array `aud` containing exact `orders-api` **if token profile and policy permit**. Yet multi-audience tokens are not the default answer for every microservice call:
 
-1. **Tăng phạm vi token có thể bị dùng nếu rò rỉ:** một bearer token hợp lệ ở nhiều service sẽ có thêm đích để kẻ cắp thử sử dụng.
-2. **Không giải quyết delegation:** service A có được hành động thay user ở B hay không vẫn là quyết định chính sách.
-3. **Không thay thế scope:** `orders:read` không cho phép `payments:write`, và không cấp quyền trên từng bản ghi.
-4. **Không thay thế xác thực người gửi:** với bearer token, `client_id` và `sub` trong claims không chứng minh tiến trình hiện cầm token là bên hợp pháp.
+1. **Expands exposure if leaked:** a bearer token valid across multiple services gives thieves more targets to try.
+2. **Does not solve delegation:** whether service A may act on a user's behalf at B remains a policy decision.
+3. **Does not replace scope:** `orders:read` does not grant `payments:write`, nor grant per-record permissions.
+4. **Does not replace sender authentication:** for bearer tokens, `client_id` and `sub` in claims do not prove the current process holding the token is legitimate.
 
-Khi có thể, ưu tiên phát hành token với **audience hẹp theo resource server** và **scope tối thiểu**. Chỉ dùng audience chung hoặc đa audience khi đã xác định rõ trust boundary và tác động của việc token bị đánh cắp.
+Where possible, prefer issuing tokens with a **narrow resource-server audience** and **minimal scope**. Only use shared or multi-audience tokens when trust boundaries and stolen-token impact have been clearly evaluated.
 
-## 7. Nếu gateway nhận OIDC ID token thì sao?
+## 7. What If the Gateway Receives an OIDC ID Token?
 
-**OIDC ID token** dành cho **client (relying party)**, thường có `aud` là `client_id` của ứng dụng đăng nhập. Một ID token như:
+An **OIDC ID token** is meant for the **client (relying party)**, usually having the login app's `client_id` as `aud`. An ID token like:
 
 ~~~json
 {
@@ -271,13 +271,13 @@ Khi có thể, ưu tiên phát hành token với **audience hẹp theo resource 
 }
 ~~~
 
-không phải access token cho Order API. Việc nó có chữ ký hợp lệ của cùng AS và gateway đã xác thực người dùng **không biến nó thành access token**. Gateway phải dùng ID token cho mục đích OIDC tại client, còn để gọi API cần **access token hoặc bằng chứng nội bộ phù hợp** được resource server chấp nhận.
+is not an access token for Order API. Having a valid signature from the same AS and the gateway having authenticated the user **does not turn it into an access token**. The gateway must use the ID token for client OIDC purposes, and use an **access token or suitable internal credential** accepted by the resource server to call APIs.
 
-Đối với **JWT access token theo RFC 9068**, có những yêu cầu profile như token type `at+jwt` và các claims OAuth; resource server cần kiểm profile được hỗ trợ để giảm **token confusion**. Không chỉ kiểm chữ ký rồi đọc `sub`, cũng không dựa độc nhất vào `typ` để bỏ qua issuer/audience/hiệu lực.
+For **JWT access tokens under RFC 9068**, there are profile requirements such as token type `at+jwt` and OAuth claims; resource servers must validate supported profiles to reduce **token confusion**. Never check only signature and read `sub`, nor rely solely on `typ` to skip issuer/audience/validity checks.
 
-## 8. Opaque token và introspection phía gateway/backend
+## 8. Opaque Tokens and Introspection Across Gateway/Backend
 
-Một opaque access token không thể tự parse ra `aud` bằng cách decode Base64URL. Gateway hoặc backend có thể dùng **OAuth 2.0 Token Introspection (RFC 7662)** qua kênh tin cậy:
+An opaque access token cannot be parsed for `aud` via Base64URL decoding. Gateway or backend can use **OAuth 2.0 Token Introspection (RFC 7662)** over a trusted channel:
 
 ~~~json
 {
@@ -291,29 +291,29 @@ Một opaque access token không thể tự parse ra `aud` bằng cách decode B
 }
 ~~~
 
-Các điều kiện vẫn giống về bản chất: xác định AS đáng tin, token đang hoạt động, audience/mục đích dành cho API, scope và quyền đối tượng. **Gateway gọi introspection không tự thay đổi token**. Một AS có thể giới hạn phản hồi introspection theo resource server được phép hỏi, nhưng API không nên đoán điều đó nếu không có hợp đồng bảo đảm rõ.
+The core conditions remain unchanged: trusted AS, active token, audience/purpose targeting the API, scope, and object permissions. **The gateway calling introspection does not alter the token itself**. An AS may scope introspection responses to the calling resource server, yet the API should not assume that without an explicit guaranteed contract.
 
-Nếu phản hồi không có `aud` hoặc một binding tương đương đáng tin, backend phải biết AS và cơ chế bảo vệ của hệ thống **thực sự ràng buộc token vào resource nào**. Khi không chứng minh được token dành cho mình, hãy **fail closed**. Cache introspection nên có thời hạn phù hợp vì việc thu hồi token hoặc quyền có thể xảy ra trước khi cache hết hạn.
+If the response lacks `aud` or a trusted equivalent binding, the backend must know which resource the AS and system controls **actually bind the token to**. When unable to prove the token targets itself, **fail closed**. Introspection caches should have an appropriate lifetime since token or permission revocation can happen before cache expiry.
 
-## 9. Với mTLS và DPoP, proxy có thể làm hỏng ràng buộc token
+## 9. With mTLS and DPoP, Proxies Can Break Token Binding
 
-Audience không thay đổi khi qua proxy, nhưng **bằng chứng người gửi** (proof of possession) có thể bị ảnh hưởng bởi cách proxy kết thúc kết nối hoặc viết lại URL.
+Audience does not change across a proxy, yet **sender proof** (proof of possession) can be affected by how the proxy terminates connections or rewrites URLs.
 
-### Access token ràng buộc chứng chỉ (mTLS)
+### Certificate-Bound Access Tokens (mTLS)
 
-Với token bị ràng buộc với client certificate, resource server phải xác minh ràng buộc thích hợp với chứng chỉ dùng trong luồng tương ứng. Nếu gateway kết thúc mTLS từ client và mở một kết nối mTLS khác đến backend bằng chứng chỉ **của gateway**, backend không thể đơn giản coi chứng chỉ ở hop trong là chứng chỉ của client ban đầu. Cần một kiến trúc kiểm token/ràng buộc tại điểm phù hợp hoặc cơ chế chứng thực nội bộ được backend tin cậy.
+For tokens bound to a client certificate, the resource server must verify the appropriate binding against the certificate used in the corresponding flow. If a gateway terminates mTLS from the client and opens a separate mTLS connection to the backend with the **gateway's own certificate**, the backend cannot simply treat the inner-hop certificate as the original client's certificate. An architecture checking token/binding at the proper point or an internal attestation trusted by the backend is needed.
 
 ### DPoP
 
-DPoP có thể ràng buộc access token với một khóa của client và dùng proof bao gồm các thuộc tính như HTTP method và URI mục tiêu. Nếu proxy **đổi path, host hoặc scheme**, backend cần hiểu đúng **URI bên ngoài** theo trust contract để kiểm proof, hoặc gateway là điểm kiểm DPoP và tạo bằng chứng downstream riêng. Không lấy `X-Forwarded-*` do client tự gửi làm URI được chứng thực; chỉ dùng giá trị đã được proxy tin cậy chuẩn hóa và bảo vệ.
+DPoP can bind an access token to a client key and use a proof containing attributes such as HTTP method and target URI. If a proxy **changes path, host, or scheme**, the backend must understand the exact **external URI** per trust contract to verify the proof, or the gateway checks DPoP and creates a separate downstream credential. Never take client-sent `X-Forwarded-*` headers as the authenticated URI; use only values normalized and protected by a trusted proxy.
 
-**Bài học:** “Proxy không đổi `aud`” không có nghĩa proxy vô hình với mọi bảo vệ token. Chữ ký JWT, audience, scope và các ràng buộc người gửi là **các điều kiện độc lập**, mỗi điều kiện cần được kiểm tại trust boundary thích hợp.
+**Takeaway:** "Proxies do not change `aud`" does not mean proxies are invisible to all token protections. JWT signature, audience, scope, and sender constraints are **independent conditions**, each needing verification at the proper trust boundary.
 
-## 10. Kiểm audience và quyền ở backend: ví dụ Java/Spring
+## 10. Validating Audience and Permissions at the Backend: Java/Spring Example
 
-Trong Spring Security 6.x, resource server dùng JWT thường kiểm chữ ký, issuer và thời gian theo cấu hình, nhưng **đừng giả định audience luôn được kiểm đúng API nếu chưa cấu hình validator**.
+In Spring Security 6.x, JWT resource servers typically verify signature, issuer, and timestamps per config, yet **never assume audience is automatically checked for the exact API without configuring a validator**.
 
-Một ví dụ cấu hình cho Order API:
+Example configuration for Order API:
 
 ~~~java
 @Configuration
@@ -323,7 +323,7 @@ public class OrderApiSecurityConfig {
             @Value("${security.oauth2.issuer}") String issuer,
             @Value("${security.oauth2.jwks-uri}") String trustedJwksUri) {
 
-        // Chỉ dùng JWKS URI đã được cấu hình từ nguồn tin cậy.
+        // Use only a JWKS URI configured from a trusted source.
         NimbusJwtDecoder decoder =
             NimbusJwtDecoder.withJwkSetUri(trustedJwksUri).build();
 
@@ -358,11 +358,11 @@ public class OrderApiSecurityConfig {
 }
 ~~~
 
-Đoạn mã chỉ là **khung minh họa**: cần imports/dependencies, cấu hình thuật toán/JWK đáng tin, kiểm token profile/loại, các bảo vệ web và kiểm quyền nghiệp vụ trong service. `SCOPE_orders:read` giả định cách ánh xạ scope thông dụng của Spring Security; mapping có thể được tùy biến. Với API dùng opaque token, hãy dùng cơ chế introspection phù hợp thay vì JWT decoder.
+This snippet is only an **illustrative skeleton**: imports/dependencies, trusted algorithm/JWK settings, token profile/type checks, web protections, and service-level business authorization are still needed. `SCOPE_orders:read` assumes Spring Security's common scope mapping; mappings can be customized. For APIs using opaque tokens, use appropriate introspection mechanisms instead of a JWT decoder.
 
-**Điểm cần chú ý:** `orders-api` là hằng số cấu hình **được AS và Order API thống nhất**. Không dùng `request.getServerName()`, header `Host` hoặc hostname container để làm expected audience. Trong một triển khai khác, audience có thể là resource URI, nhưng cũng phải được cấu hình rõ.
+**Key point:** `orders-api` is a configuration constant **agreed upon by the AS and Order API**. Never use `request.getServerName()`, the `Host` header, or container hostnames as the expected audience. In another deployment, audience may be a resource URI, yet must likewise be explicitly configured.
 
-### Kiểm thêm quyền trên từng đối tượng
+### Checking Object-Level Permissions Further
 
 ~~~text
 function getOrder(request, id):
@@ -384,28 +384,28 @@ function getOrder(request, id):
     return HTTP_200_with_allowed_fields
 ~~~
 
-`verifiedTenant` và `clientOrActor` là **ngữ cảnh đã được kiểm chứng theo hợp đồng token/nguồn quyền**, không phải những claim có sẵn bắt buộc trong mọi access token. Resource server phải tự thực thi authorization trên tài nguyên ngay cả khi token đã được gateway kiểm.
+`verifiedTenant` and `clientOrActor` are **context verified per token contract/authority source**, not mandatory built-in claims in every access token. The resource server must enforce resource authorization itself even when the token was already checked by a gateway.
 
-## 11. Lỗi kiến trúc thường gặp
+## 11. Common Architectural Mistakes
 
-| Sai lầm | Điều có thể xảy ra | Cách xử lý |
+| Mistake | What Can Happen | Fix |
 |---|---|---|
-| Gateway rewrite `Host` nên backend đổi expected `aud` theo host mới | Token hợp lệ bị từ chối hoặc đội phát triển bỏ kiểm audience để “chạy được” | Dùng audience logic từ cấu hình tin cậy |
-| Gateway nhận token `aud=gateway-api` rồi relay đến mọi backend | Backend có thể chấp nhận nhầm token không dành cho mình | Thiết kế endpoint gateway như RS và dùng bằng chứng downstream riêng, hoặc cấp token đúng backend |
-| Backend không kiểm audience vì gateway đã kiểm chữ ký | Token hợp lệ của API A có thể bị dùng ở API B | Kiểm theo boundary và contract; tránh đường gọi trực tiếp bypass |
-| Gateway sửa payload `aud` và giữ signature cũ | JWT không hợp lệ | Không sửa JWT đã ký; phát hành token mới đúng quy trình nếu cần |
-| Gateway tự ký token mới và tự gán mọi scope | Vượt quyền, mất kiểm soát issuer/actor | AS/issuer được tin phải áp dụng grant, delegation, downscoping |
-| Tin `X-User-Id` và `X-Tenant-Id` đến từ client | Giả mạo principal và vượt tenant | Loại bỏ header từ ngoài; truyền ngữ cảnh đã xác thực theo kênh được bảo vệ |
-| Dùng OIDC ID token làm access token ở gateway | Token confusion, sai audience và mục đích | Xác minh token profile và dùng access token/bằng chứng phù hợp |
-| Nhận nhiều audience tùy ý mà không kiểm scope | Mở rộng vùng token bị dùng và vượt quyền | Giới hạn audience/scope và kiểm object-level authorization |
-| Chuyển tiếp token ràng buộc mTLS/DPoP mà không kiểm bằng chứng phù hợp ở hop sau | Ràng buộc người gửi bị bỏ qua hoặc luôn thất bại | Xác định điểm kiểm proof, URL/cert canonical và bằng chứng downstream |
-| Gateway cache introspection quá lâu | Token bị thu hồi vẫn được coi là active | TTL/cache theo chính sách, kiểm trạng thái/thu hồi cần thiết |
+| Gateway rewrites `Host`, so backend changes expected `aud` to match new host | Valid tokens get rejected or dev team removes audience checks to "make it work" | Use logical audience from trusted configuration |
+| Gateway accepts `aud=gateway-api` and relays to every backend | Backends mistakenly accept tokens not meant for them | Design gateway endpoints as RS and use separate downstream credentials, or issue backend-specific tokens |
+| Backend skips audience because gateway checked signature | Valid token for API A can be used at API B | Check per boundary and contract; prevent direct bypass calls |
+| Gateway edits payload `aud` and keeps old signature | Invalid JWT | Never edit signed JWTs; issue a new token properly if needed |
+| Gateway re-signs new token itself and grants all scopes | Privilege escalation, loss of issuer/actor control | Trusted AS/issuer must enforce grant, delegation, downscoping |
+| Trusting `X-User-Id` and `X-Tenant-Id` from client | Spoofing principals and crossing tenants | Strip external headers; pass verified context over protected channel |
+| Using OIDC ID token as access token at gateway | Token confusion, wrong audience and purpose | Verify token profile and use proper access token/credential |
+| Accepting arbitrary multiple audiences without checking scope | Expands token usability surface and escalates privilege | Restrict audience/scope and check object-level authorization |
+| Forwarding mTLS/DPoP-bound tokens without validating proper proof at next hop | Sender constraint bypassed or always fails | Define proof verification point, canonical URL/cert, and downstream credential |
+| Gateway caches introspection too long | Revoked tokens remain treated as active | Policy-bound TTL/cache; check revocation/status as needed |
 
-Một dạng rủi ro nổi bật là **confused deputy**: API hoặc gateway có quyền rộng bị client ít quyền khiến nó thực hiện hành động không được phép. Audience là một ranh giới, nhưng phải kết hợp **scope, subject/client/actor và quyền theo đối tượng** để tránh dịch vụ trở thành “người đại diện bị lợi dụng”.
+A prominent risk is **confused deputy**: an API or gateway with broad privileges is tricked by a less-privileged client into performing unauthorized actions. Audience is one boundary, yet must combine with **scope, subject/client/actor, and object-level permissions** to avoid services becoming abused deputies.
 
-## 12. Ma trận kiểm thử cho proxy/gateway
+## 12. Test Matrix for Proxies and Gateways
 
-Giả sử hệ thống:
+Suppose the system is:
 
 ~~~text
 Public ingress: https://api.example.test
@@ -415,29 +415,29 @@ Payment API:    payment-api  (backend payments-service:8080)
 Issuer:         https://login.example.test
 ~~~
 
-Mỗi phép thử dưới đây nên được thực hiện cả qua gateway và qua **mọi đường vào backend được phép tồn tại**; nếu backend không được phép gọi trực tiếp, cần xác minh đường vào trực tiếp thực sự bị chặn.
+Each test below should run both through the gateway and through **every backend entry path permitted to exist**; if backends must not be called directly, verify direct entry is genuinely blocked.
 
-| Kịch bản | Điều kiện | Kỳ vọng |
+| Scenario | Condition | Expectation |
 |---|---|---|
-| **Route rewrite thông thường** | Token `aud=orders-api`, request public tới `/orders/42` và backend có host khác | Order API xử lý nếu token, scope và quyền đối tượng hợp lệ |
-| **Token của API khác** | Token `aud=payment-api` gửi đến Order API | **401 / invalid_token**, không vì chung issuer mà cho qua |
-| **Token của gateway** | Token `aud=gateway-api` được relay nguyên tới backend mong đợi `orders-api` | Backend **từ chối** nếu không có contract chấp nhận token này |
-| **Đa audience có chủ đích** | Token `aud=["orders-api","payment-api"]` | Mỗi API chỉ cân nhắc chấp nhận nếu profile/policy cho phép, sau đó kiểm scope và quyền |
-| **Audience gần giống** | `aud=orders-api-v2` khi expected là `orders-api` | **Từ chối**, không so tiền tố |
-| **Token thiếu `aud` hoặc sai kiểu** | JWT access token thuộc profile đòi audience | **Từ chối** |
-| **Issuer lạ hoặc signature bị sửa** | Payload có `aud=orders-api` nhưng không đáng tin | **Từ chối** trước khi dùng claims cấp quyền |
-| **OIDC ID token** | `aud=sales-web`, dùng làm bearer tại Order API | **Từ chối** do sai mục đích/token profile |
-| **Token exchange hợp lệ** | Gateway có token mới từ AS với `aud=orders-api`, scope giảm | Order API kiểm token mới và quyền trên resource |
-| **Token exchange xin tăng scope** | Gateway xin scope ngoài quyền client/subject | AS phải **từ chối** hoặc giới hạn theo policy; không tự cấp quyền tăng |
-| **Header giả mạo** | Client gửi `X-User-Id: admin` và `X-Forwarded-Host` | Không được thay đổi principal, audience hay quyền |
-| **Opaque token đã thu hồi** | Introspection trả `active=false` | **Từ chối** ở hop chịu trách nhiệm kiểm |
-| **Sai quyền đối tượng** | Đúng `aud=orders-api` và `scope=orders:read` nhưng order khác tenant | **403 hoặc 404**; không lộ dữ liệu |
-| **Bỏ qua gateway** | Client gọi trực tiếp backend qua cổng nội bộ | Không được truy cập nếu đường vào không được phép; backend vẫn kiểm policy |
-| **DPoP/mTLS sai ngữ cảnh** | Proxy đổi URL/cert nhưng không có cơ chế kiểm proof hợp lệ | **Từ chối** hoặc xử lý qua thiết kế binding phù hợp; không bỏ kiểm proof |
+| **Normal route rewrite** | Token `aud=orders-api`, public request to `/orders/42` with different backend host | Order API processes if token, scope, and object permissions hold |
+| **Token for another API** | Token `aud=payment-api` sent to Order API | **401 / invalid_token**, never passed because of shared issuer |
+| **Gateway token** | Token `aud=gateway-api` relayed raw to backend expecting `orders-api` | Backend **rejects** unless contracted to accept this token |
+| **Intentional multi-audience** | Token `aud=["orders-api","payment-api"]` | Each API considers accepting only if profile/policy allows, then checks scope & permissions |
+| **Lookalike audience** | `aud=orders-api-v2` when expected is `orders-api` | **Reject**, no prefix matching |
+| **Missing `aud` or wrong type** | JWT access token under profile requiring audience | **Reject** |
+| **Unknown issuer or tampered signature** | Payload has `aud=orders-api` yet untrusted | **Reject** before using claims for authorization |
+| **OIDC ID token** | `aud=sales-web`, used as bearer at Order API | **Reject** for wrong purpose/token profile |
+| **Valid token exchange** | Gateway gets new token from AS with `aud=orders-api`, reduced scope | Order API checks new token and resource permissions |
+| **Token exchange requesting elevated scope** | Gateway requests scope beyond client/subject rights | AS must **reject** or cap per policy; never auto-escalate |
+| **Spoofed headers** | Client sends `X-User-Id: admin` and `X-Forwarded-Host` | Must not alter principal, audience, or permissions |
+| **Revoked opaque token** | Introspection returns `active=false` | **Reject** at responsible verification hop |
+| **Wrong object permissions** | Valid `aud=orders-api` and `scope=orders:read` yet order in another tenant | **403 or 404**; leak no data |
+| **Bypassing gateway** | Client calls backend directly via internal port | Access denied if direct path disallowed; backend still checks policy |
+| **Wrong DPoP/mTLS context** | Proxy alters URL/cert without valid proof verification mechanism | **Reject** or handle via proper binding design; never drop proof checks |
 
-### Bài tập tình huống
+### Scenario Exercise
 
-AS phát hành token:
+The AS issues a token:
 
 ~~~json
 {
@@ -449,48 +449,48 @@ AS phát hành token:
 }
 ~~~
 
-Client gọi `https://api.example.test/reports/daily`. Gateway đưa token đến **Report API**. Sau đó Report API lấy token nguyên bản gửi đến **Order API** qua `http://orders-service:8080`.
+Client calls `https://api.example.test/reports/daily`. The gateway routes the token to **Report API**. Then Report API sends the original token as-is to **Order API** via `http://orders-service:8080`.
 
-**Câu 1:** Gateway có khiến `aud` tự đổi thành `orders-api` sau khi route không?
+**Question 1:** Does the gateway cause `aud` to automatically change to `orders-api` after routing?
 
-**Đáp án:** Không. Audience token vẫn là `report-api`; rewrite đường đi HTTP không sửa nội dung token.
+**Answer:** No. The token's audience remains `report-api`; HTTP path rewriting does not modify token contents.
 
-**Câu 2:** Order API nên chấp nhận vì token có `scope=orders:read` và issuer đúng không?
+**Question 2:** Should Order API accept it because the token has `scope=orders:read` and the right issuer?
 
-**Đáp án:** Không. Token **không dành cho Order API**. Scope không thay thế audience. Order API cần từ chối token sai audience.
+**Answer:** No. The token **is not intended for Order API**. Scope does not replace audience. Order API must reject wrong-audience tokens.
 
-**Câu 3:** Làm thế nào để Report API đọc đơn hàng hợp lệ mà vẫn bảo toàn delegation?
+**Question 3:** How can Report API read orders legitimately while preserving delegation?
 
-**Đáp án:** Report API có thể xin **token downstream dành cho `orders-api`** từ AS qua cơ chế được hỗ trợ, ví dụ token exchange, với scope và subject/actor được AS cho phép. Order API xác minh token mới, rồi tiếp tục kiểm quyền An trên từng đơn hàng. Một phương án khác là dùng **service credential và policy service** nếu hoạt động được phép với danh tính service, nhưng không được tự giả rằng nó thay mặt An.
+**Answer:** Report API can request a **downstream token for `orders-api`** from the AS via a supported mechanism, such as token exchange, with scope and subject/actor permitted by the AS. Order API verifies the new token, then still checks An's permissions on each order. Another option is using **service credentials and a service policy** if the operation is permitted under service identity, without pretending it acts on An's behalf.
 
-**Câu 4:** Nếu gateway tự gắn `X-User-Id: user:an` vào request đến Order API thì có đủ không?
+**Question 4:** If the gateway attaches `X-User-Id: user:an` to the request to Order API, is that enough?
 
-**Đáp án:** Chưa đủ. Backend cần tin được **nguồn, tính toàn vẹn và quyền sử dụng ngữ cảnh**, chặn các header giả từ client và kiểm quyền đối tượng; chỉ có một header do proxy chuyển tiếp không tạo delegation an toàn.
+**Answer:** Not enough. The backend must trust the **origin, integrity, and authority to use that context**, strip spoofed client headers, and enforce object permissions; merely forwarding a proxy header does not create secure delegation.
 
-## 13. Checklist thiết kế trước khi triển khai
+## 13. Pre-Deployment Design Checklist
 
-1. **Resource server nào chấp nhận token tại từng hop?** Gateway là RS, backend là RS hay cả hai?
-2. **Audience identifier là gì?** Đó là URI hay ID logic do AS định nghĩa? Mỗi service có validator từ cấu hình tin cậy?
-3. **Proxy có đang relay token hay chấm dứt token bên ngoài?** Hợp đồng cho ngữ cảnh downstream có rõ ràng và được bảo vệ?
-4. **Có tránh tự đổi expected audience theo Host, X-Forwarded-Host hoặc hostname container?** Chỉ dùng thông tin định tuyến đã được tin cậy cho những mục đích thích hợp.
-5. **Có phân biệt reissue/token exchange với sửa JWT?** Token mới phải do issuer được tin cấp và theo chính sách không nâng quyền ngoài ý muốn.
-6. **Có kiểm token profile và đúng audience?** Phân biệt JWT/opaque, access/ID/refresh token, issuer, `exp`, `scope`, actor/client.
-7. **Backend có kiểm quyền nghiệp vụ?** Scope, tenant, owner, role và trạng thái đối tượng đều được áp dụng tại ranh giới phù hợp?
-8. **Có bảo vệ đường vào nội bộ?** mTLS/service identity, xác minh assertion nội bộ, chống giả header và chặn bypass gateway?
-9. **Token bị đánh cắp hoặc thu hồi thì sao?** TTL, introspection cache, downscoping, ràng buộc người gửi và log an toàn có đủ không?
-10. **Có kiểm thử qua cả proxy và đường vào trực tiếp?** Test token đúng chữ ký nhưng sai audience, route rewrite, multi-aud, delegation, DPoP/mTLS và dữ liệu sai tenant.
+1. **Which resource server accepts tokens at each hop?** Is the gateway the RS, the backend the RS, or both?
+2. **What is the audience identifier?** Is it a URI or logical ID defined by the AS? Does each service have a validator from trusted configuration?
+3. **Does the proxy relay tokens or terminate external tokens?** Is the contract for downstream context explicit and protected?
+4. **Did you avoid dynamically changing expected audience from `Host`, `X-Forwarded-Host`, or container hostnames?** Use trusted routing info only for appropriate purposes.
+5. **Did you distinguish re-issuance/token exchange from modifying JWTs?** New tokens must be issued by a trusted issuer under policies preventing unintended privilege escalation.
+6. **Are token profiles and exact audiences checked?** Distinguish JWT/opaque, access/ID/refresh tokens, issuer, `exp`, `scope`, actor/client.
+7. **Does the backend check business permissions?** Are scope, tenant, owner, role, and object state enforced at proper boundaries?
+8. **Are internal entry paths protected?** mTLS/service identity, internal assertion verification, anti-header-spoofing, and blocking gateway bypasses?
+9. **What if a token is stolen or revoked?** Are TTL, introspection cache, downscoping, sender binding, and safe logging sufficient?
+10. **Have you tested both through the proxy and direct entry paths?** Test valid-signature/wrong-audience tokens, route rewrites, multi-aud, delegation, DPoP/mTLS, and wrong-tenant data.
 
-**Ghi nhớ:** **Proxy/gateway không tự đổi `aud` của access token khi route request.** Nếu cần một audience khác ở backend, phải có **token/bằng chứng mới theo hợp đồng tin cậy**, ví dụ do Authorization Server phát hành sau token exchange. Resource server không được bỏ kiểm audience vì token đi qua mạng nội bộ; đồng thời audience đúng chỉ là **một điều kiện**, vẫn cần kiểm issuer, hiệu lực, scope và quyền trên tài nguyên cụ thể.
+**Key takeaway:** **Proxies/gateways do not automatically alter an access token's `aud` when routing requests.** If a different audience is needed at the backend, there must be a **new token/credential per trust contract**, such as one issued by the Authorization Server after token exchange. Resource servers must never skip audience checks merely because traffic travels over an internal network; meanwhile, a right audience is only **one condition**—issuer, validity, scope, and permissions on specific resources must still be verified.
 
-### Chuẩn tham khảo
+### Reference Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** claim `aud` và yêu cầu kiểm bên nhận JWT.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** các vai trò AS, RS, client và grant.
-- **RFC 6750 — Bearer Token Usage:** gửi bearer token và xử lý token không hợp lệ.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** chỉ định resource đích khi xin token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và quy tắc profile JWT access token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** tra hiệu lực và ngữ cảnh của opaque token.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** xin token mới cho resource/audience downstream.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token vào khóa và proof HTTP.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** ràng buộc token vào chứng chỉ.
-- **OpenID Connect Core 1.0:** ID token dành cho client, khác access token của resource server.
+- **RFC 7519 — JSON Web Token (JWT):** `aud` claim and JWT recipient validation requirements.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** AS, RS, client, and grant roles.
+- **RFC 6750 — Bearer Token Usage:** presenting bearer tokens and handling invalid tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** specifying target resources when requesting tokens.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and rules for JWT access token profiles.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking validity and context of opaque tokens.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** requesting new tokens for downstream resources/audiences.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to keys and HTTP proofs.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** binding tokens to certificates.
+- **OpenID Connect Core 1.0:** ID tokens intended for clients, distinct from resource server access tokens.

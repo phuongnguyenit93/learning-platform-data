@@ -1,74 +1,74 @@
-# Authorization bypass: Mô hình hóa mối đe dọa vượt qua kiểm soát phân quyền
+# Authorization Bypass: Modeling Threats That Circumvent Authorization Controls
 
-## 1. Authorization bypass là gì?
+## 1. What is authorization bypass?
 
-Trong chương **Threat modeling** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **authorization bypass** là tình huống một chủ thể thực hiện được hành động trên tài nguyên **mà không đáp ứng quyết định và điều kiện cấp quyền đúng ra phải áp dụng**. Lỗi có thể nằm ở chính sách, cách xác định chủ thể/tài nguyên, cách dịch vụ hỏi PDP, cách PEP chặn hành động, dữ liệu đầu vào, cache, quan hệ giữa các service, hoặc đường thực thi không đi qua lớp kiểm tra quyền.
+In the **Threat modeling** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, **authorization bypass** is a situation where a subject performs an action on a resource **without satisfying the authorization decision and conditions that ought to apply**. The flaw may lie in policy logic, how the subject/resource is resolved, how a service queries the PDP, how a PEP blocks actions, input handling, caching, inter-service trust, or an execution path that skips permission checks altogether.
 
-Mô hình cơ bản:
+Core model:
 
 ~~~text
 Authorization request:
-  subject  = ai hoặc service nào đang hành động
-  action   = hành động cụ thể
-  resource = đối tượng bị tác động
-  context  = tenant, phiên, thời gian, rủi ro, purpose...
+  subject  = who or which service is acting
+  action   = specific action
+  resource = affected object
+  context  = tenant, session, time, risk, purpose...
 
 Policy Decision Point (PDP):
   PERMIT / DENY / NOT_APPLICABLE / INDETERMINATE
   + effective scope + obligations
 
 Policy Enforcement Point (PEP):
-  kiểm tra kết quả; chặn hoặc thi hành đúng phạm vi
+  checks the result; blocks or enforces exact scope
 ~~~
 
-**Authentication không phải authorization.** Alice đã đăng nhập thành công chỉ chứng minh danh tính Alice. Nó không tự chứng minh Alice có quyền đọc báo cáo R17, xuất toàn bộ dữ liệu, cấp vai trò Tenant Owner hoặc hành động trong tenant khác.
+**Authentication is not authorization.** Alice successfully signing in proves only Alice's identity. It does not prove Alice is allowed to read report R17, export all data, grant Tenant Owner roles, or act inside another tenant.
 
-**Authorization bypass không chỉ có nghĩa PDP trả PERMIT sai.** PDP có thể trả DENY chính xác, nhưng endpoint bỏ qua kết quả rồi vẫn thực hiện truy vấn; hoặc API kiểm tra quyền đúng cho trang chi tiết nhưng đường export/job nền truy cập database bằng service account quá rộng. Threat modeling phải xem **quyết định và tác động thực tế**.
+**Authorization bypass does not only mean the PDP wrongly returned PERMIT.** The PDP may accurately return DENY while the endpoint ignores the result and executes the query anyway; or the API checks permissions properly on the detail page while an export/background job queries the database using an overly broad service account. Threat modeling must examine both **the decision and the actual side effect**.
 
-Ví dụ SaaS: Alice có role Analyst trong tenant A và ACL xem báo cáo R17 ở phòng ban D1. Bob cùng role nhưng không có ACL trên R17. Dave thuộc tenant B. Nếu Bob chỉ cần thay reportId để xem R17, hoặc Dave gọi export endpoint với tenantId=A để lấy dữ liệu, đó là authorization bypass.
+SaaS example: Alice holds role Analyst in tenant A and an ACL to view report R17 in department D1. Bob holds the same role without an ACL on R17. Dave belongs to tenant B. If Bob can simply swap `reportId` to view R17, or Dave calls the export endpoint with `tenantId=A` to extract data, that is authorization bypass.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng threat model tập trung vào **tài sản, actor, trust boundary, entry point, dữ liệu và decision/enforcement path** của hệ thống phân quyền.
-2. Phân loại các kịch bản bypass như **BOLA/IDOR, BFLA, cross-tenant access, confused deputy, mass assignment, stale permission, fail-open và TOCTOU**.
-3. Mô tả một đường tấn công bằng **điều kiện tiên quyết → điểm vượt ranh giới → tác động → kiểm soát → bằng chứng kiểm thử**.
-4. Thiết kế kiểm soát ở server theo RBAC, ABAC, ACL/ownership, tenant, phiên, action, resource và context.
-5. Kiểm thử không chỉ decision mà cả **dữ liệu trả về, mutation, job, export, audit và hành vi khi lỗi**.
-6. Đưa các mối đe dọa ưu tiên cao vào risk register, regression suite và quy trình review thay đổi.
+1. Build a threat model centered on **assets, actors, trust boundaries, entry points, data, and decision/enforcement paths** of an authorization system.
+2. Categorize bypass scenarios including **BOLA/IDOR, BFLA, cross-tenant access, confused deputy, mass assignment, stale permissions, fail-open, and TOCTOU**.
+3. Describe an attack path via **preconditions → boundary crossing → impact → controls → test evidence**.
+4. Design server-side controls across RBAC, ABAC, ACL/ownership, tenant, session, action, resource, and context.
+5. Test not only the decision but also **returned data, mutations, jobs, exports, audit trails, and failure behavior**.
+6. Feed high-priority threats into a risk register, regression suite, and change-review workflow.
 
-## 2. Tài sản và bất biến bảo mật cần bảo vệ
+## 2. Assets and security invariants to protect
 
-Threat model có ích khi xác định **cái gì phải được bảo vệ** trước khi liệt kê đường tấn công.
+A threat model is useful when it defines **what must be protected** before enumerating attack paths.
 
-| Tài sản | Ví dụ | Điều không được phép xảy ra |
+| Asset | Examples | What must never happen |
 | --- | --- | --- |
-| **Dữ liệu tenant** | Báo cáo, hóa đơn, hồ sơ khách hàng | Tenant B thấy dữ liệu riêng của tenant A |
-| **Tài nguyên cấp đối tượng** | Một document, invoice, ticket | User cùng role nhưng không có ACL vẫn truy cập |
-| **Quyền và vai trò** | Role grants, membership, ACL | Caller tự cấp role mạnh hơn quyền được phép |
-| **Policy & configuration** | RBAC/ABAC rules, default decision | Rule bị sửa/kích hoạt mà không đủ quyền hoặc approval |
-| **Dữ liệu nhạy cảm** | API keys, secret metadata, tài liệu restricted | Lộ field/row ngoài effective scope |
-| **Thao tác rủi ro cao** | Export, xóa tenant, thay SSO, reset MFA | Action thực thi khi thiếu step-up/approval |
-| **Phiên và quyền tạm thời** | Delegation, impersonation, JIT grant | Quyền hết hạn hoặc đã thu hồi vẫn tiếp tục được dùng |
-| **Bằng chứng kiểm toán** | Decision log, admin audit | Hành động đặc quyền thành công nhưng không có audit bắt buộc |
+| **Tenant data** | Reports, invoices, customer records | Tenant B sees private data of tenant A |
+| **Object-level resources** | A document, invoice, or ticket | User with same role but no ACL gains access |
+| **Permissions and roles** | Role grants, memberships, ACLs | Caller self-grants a stronger role than permitted |
+| **Policy & configuration** | RBAC/ABAC rules, default decision | Rules are edited/activated without proper rights or approval |
+| **Sensitive data** | API keys, secret metadata, restricted docs | Fields/rows exposed outside effective scope |
+| **High-risk operations** | Exports, tenant deletion, SSO changes, MFA reset | Action executes without step-up/approval |
+| **Sessions and temporary privileges** | Delegation, impersonation, JIT grants | Expired or revoked privileges remain usable |
+| **Audit evidence** | Decision logs, admin audits | Privileged action succeeds without required audit trail |
 
-Các **security invariants** nên được viết như những khẳng định có thể kiểm tra:
+**Security invariants** should be written as testable assertions:
 
-- **Default deny:** Khi không có rule cấp quyền hợp lệ, không được thực thi hành động được bảo vệ.
-- **Object-level authorization:** Có quyền chức năng chưa đủ; phải có quyền trên **đối tượng được chọn** theo chính sách.
-- **Tenant isolation:** Tenant trong request do client khai không thể tự tạo quyền trên tenant/tài nguyên khác.
-- **Action separation:** Được xem không suy ra được sửa, chia sẻ, xuất hoặc xóa.
-- **Data minimization of permit:** PERMIT giới hạn D1/field summary không cho phép trả D2 hoặc field nhạy cảm.
-- **Obligation enforcement:** Step-up, phê duyệt và audit bắt buộc phải được thực thi cho **lần thao tác hiện tại**.
-- **Fail closed:** PDP/attribute store lỗi không được tự chuyển thành PERMIT.
-- **Revocation semantics:** Quyền bị thu hồi phải mất hiệu lực theo mức nhất quán và SLA đã công bố; thao tác nhạy cảm có thể cần kiểm tra ngay trước commit.
+- **Default deny:** Without a valid granting rule, protected actions must not execute.
+- **Object-level authorization:** Functional permission alone is insufficient; the subject must hold rights on the **selected object** per policy.
+- **Tenant isolation:** Client-asserted tenants in requests cannot create permissions on another tenant/resource.
+- **Action separation:** Read access does not imply update, share, export, or delete rights.
+- **Data minimization of permit:** A PERMIT scoped to D1/summary fields must never return D2 or sensitive fields.
+- **Obligation enforcement:** Step-up auth, approvals, and mandatory audits must be fulfilled for the **current operation**.
+- **Fail closed:** PDP/attribute-store failures must never turn into PERMIT.
+- **Revocation semantics:** Revoked permissions must lose effect within the published consistency level and SLA; sensitive operations may require pre-commit checks.
 
-Một invariant phải kèm **scope/ngoại lệ có thẩm quyền**. Chẳng hạn platform administrator được cấp quyền xuyên tenant theo policy riêng không đồng nghĩa mọi Tenant Admin được quyền đó.
+An invariant must account for **authorized scope/exceptions**. For example, a platform administrator granted cross-tenant rights under dedicated policy does not mean every Tenant Admin shares those rights.
 
-## 3. Sơ đồ luồng dữ liệu và ranh giới tin cậy
+## 3. Data flow diagram and trust boundaries
 
-Xét một hệ thống có web/mobile client, gateway, API, PDP, policy store, database và worker:
+Consider a system with web/mobile clients, a gateway, API, PDP, policy store, database, and worker:
 
 ~~~mermaid
 flowchart TD
@@ -88,127 +88,127 @@ flowchart TD
     W --> AU
 ~~~
 
-Sơ đồ cho thấy **nhiều ranh giới** chứ không phải một chốt đăng nhập duy nhất:
+The diagram highlights **multiple boundaries**, not a single login gate:
 
-1. **Client → gateway:** Mọi ID, tenantId, ownerId, role và context từ client đều là dữ liệu chưa tin cậy.
-2. **Gateway → service:** Principal/claims phải được xác thực, ràng buộc với issuer, audience, thời hạn và trust model; không nhận một header X-Role tự khai làm quyền.
-3. **PEP → PDP:** Action/resource/context phải đúng đối tượng đang được xử lý; PDP response cần có schema, source và policy version rõ.
-4. **PEP → data layer:** Dù decision là PERMIT, truy vấn vẫn phải lọc tenant, row và field theo effective scope.
-5. **API → queue → worker:** Ý định của actor, tenant, quyền ủy nhiệm và thời gian hiệu lực không tự truyền an toàn chỉ vì message chứa JSON.
-6. **Runtime → cache:** Cached decision chỉ dùng khi các dependency về role, ACL, policy và context còn hợp lệ.
-7. **Service → audit:** Bản ghi phản ánh đúng quyết định và kết quả nghiệp vụ, không lộ dữ liệu ngoài quyền hoặc chứa secret.
+1. **Client → gateway:** every ID, `tenantId`, `ownerId`, role, and context from the client is untrusted input.
+2. **Gateway → service:** principals/claims must be authenticated and bound to issuer, audience, expiration, and trust model; never accept a self-asserted `X-Role` header as authority.
+3. **PEP → PDP:** action/resource/context must match the exact target object; PDP responses need clear schema, provenance, and policy version.
+4. **PEP → data layer:** even on PERMIT, queries must filter tenants, rows, and fields according to effective scope.
+5. **API → queue → worker:** actor intent, tenant, delegated rights, and validity windows do not propagate securely merely because a message carries JSON.
+6. **Runtime → cache:** cached decisions apply only while role, ACL, policy, and context dependencies remain valid.
+7. **Service → audit:** records must reflect true decisions and business outcomes without leaking out-of-scope data or containing secrets.
 
-### Cách xác định điểm vượt ranh giới
+### How to spot boundary crossings
 
-Với mỗi mũi tên trong sơ đồ, đặt ba câu hỏi: **ai có thể kiểm soát input**, **thành phần nhận có tự xác minh lại hay không**, và **hành động được phép lan rộng tới đâu**. Ví dụ: worker có quyền đọc database toàn tenant, nhưng lệnh tạo export đến từ người dùng chỉ được xem D1. Nếu worker không giữ và thực thi scope của người dùng, ranh giới quyền đã bị vượt qua.
+For every arrow in the diagram, ask three questions: **who controls the input**, **does the receiver re-verify independently**, and **how far can the action propagate**. For instance, a worker holds DB read access across tenants, while the export command came from a user allowed only to view D1. If the worker fails to preserve and enforce the user's scope, an authorization boundary has been crossed.
 
-## 4. Quy trình threat modeling authorization bypass
+## 4. Authorization bypass threat modeling workflow
 
-Một phiên threat modeling không cần bắt đầu bằng pentest. Nó cần **diễn giải kiến trúc và biến giả định thành điều kiện kiểm chứng**.
+A threat modeling session need not start with pentesting. It requires **interpreting the architecture and turning assumptions into verifiable conditions**.
 
 ~~~mermaid
 flowchart TD
-    A[Chọn nghiệp vụ / tài sản cần bảo vệ] --> B[Liệt kê actors, actions, resources, context]
-    B --> C[Vẽ data flow và trust boundaries]
-    C --> D[Xác định security invariants]
-    D --> E[Sinh abuse cases / attack paths]
-    E --> F[Đánh giá impact, likelihood, exposure]
-    F --> G[Chọn preventive + detective controls]
-    G --> H[Viết tests + audit/monitoring evidence]
-    H --> I[Reassess sau thay đổi code, policy, dataflow]
+    A[Choose feature / asset to protect] --> B[List actors, actions, resources, context]
+    B --> C[Map data flows and trust boundaries]
+    C --> D[Define security invariants]
+    D --> E[Generate abuse cases / attack paths]
+    E --> F[Assess impact, likelihood, exposure]
+    F --> G[Select preventive + detective controls]
+    G --> H[Write tests + audit/monitoring evidence]
+    H --> I[Reassess after code, policy, dataflow changes]
 ~~~
 
-Các bước thực hành:
+Practical steps:
 
-**Bước 1 — Chọn phạm vi.** Ví dụ “xuất báo cáo tài chính”, không vội mô hình hóa mọi endpoint của sản phẩm trong một buổi. Xác định tài sản, người sử dụng hợp lệ và hậu quả nếu bị lạm dụng.
+**Step 1 — Define scope.** For instance, "exporting financial reports," rather than attempting to model every product endpoint in one session. Identify assets, legitimate users, and abuse consequences.
 
-**Bước 2 — Liệt kê chức năng.** Hành động report:view, report:export, export:download, job:cancel, policy:update; loại tài nguyên report, export job, file, audit log.
+**Step 2 — Enumerate functions.** Actions `report:view`, `report:export`, `export:download`, `job:cancel`, `policy:update`; resource types report, export job, file, audit log.
 
-**Bước 3 — Liệt kê actor.** Người dùng thường, Tenant Admin, Platform Admin, nhân viên hỗ trợ, người impersonate, service account, worker, external integration và kẻ có credential bị đánh cắp.
+**Step 3 — Enumerate actors.** Regular users, Tenant Admins, Platform Admins, support staff, impersonators, service accounts, workers, external integrations, and attackers holding stolen credentials.
 
-**Bước 4 — Vẽ đường đi.** API HTTP, GraphQL, CLI, direct download, webhook, background job, database connection, cache, message queue.
+**Step 4 — Map paths.** HTTP APIs, GraphQL, CLI, direct downloads, webhooks, background jobs, database connections, caches, and message queues.
 
-**Bước 5 — Viết invariant.** “Người dùng tenant B không thể truy cập dữ liệu tenant A trừ khi có scoped platform grant”; “PERMIT export D1 không được sinh file D2”.
+**Step 5 — Write invariants.** "Tenant B users cannot access tenant A data unless holding a scoped platform grant"; "PERMIT to export D1 must never generate a D2 file."
 
-**Bước 6 — Đề xuất đường bypass.** Một entry point thiếu check, một cache key thiếu tenant, một worker sử dụng quyền workload thay quyền actor, một request sửa target ID sau approval.
+**Step 6 — Hypothesize bypasses.** An entry point missing a check, a cache key missing tenant, a worker using workload privileges instead of actor privileges, or a request changing the target ID after approval.
 
-**Bước 7 — Chọn biện pháp.** Enforcement server-side, quyền theo đối tượng, policy versioning, fail closed, re-authorization, transaction consistency, audit và rate limiting phù hợp.
+**Step 7 — Select controls.** Server-side enforcement, object-level permissions, policy versioning, fail closed, re-authorization, transactional consistency, auditing, and appropriate rate limiting.
 
-**Bước 8 — Viết bằng chứng.** Test ở API/repository, kiểm tra data/side effects và audit; xác định ai chịu trách nhiệm, khi nào review lại.
+**Step 8 — Produce evidence.** API/repository tests, verification of data/side effects and audits; assign owners and next review triggers.
 
-### STRIDE và attack trees
+### STRIDE and attack trees
 
-STRIDE có thể hỗ trợ đặt câu hỏi nhưng không thay thế phân tích theo subject/action/resource:
+STRIDE helps prompt questions, though it does not replace subject/action/resource analysis:
 
-| Góc nhìn STRIDE | Biểu hiện liên quan authorization |
+| STRIDE perspective | Authorization manifestation |
 | --- | --- |
-| **Spoofing** | Giả mạo principal, tenant hoặc workload identity |
-| **Tampering** | Đổi ownerId, action, resourceId hoặc scope trong job payload |
-| **Repudiation** | Hành động đặc quyền không có audit/không phân biệt actor thật |
-| **Information disclosure** | Xem object/field của người khác hoặc tenant khác |
-| **Denial of service** | Policy sai khóa toàn tenant, PDP evaluation quá tải |
-| **Elevation of privilege** | Cấp role, bypass action permission, lạm dụng confused deputy |
+| **Spoofing** | Forging principal, tenant, or workload identity |
+| **Tampering** | Changing `ownerId`, `action`, `resourceId`, or scope in job payloads |
+| **Repudiation** | Privileged actions lacking audits or masking the real actor |
+| **Information disclosure** | Viewing another user's or tenant's objects/fields |
+| **Denial of service** | Misconfigured policy locks out an entire tenant, or PDP evaluation overloaded |
+| **Elevation of privilege** | Granting roles, bypassing action permissions, abusing a confused deputy |
 
-Một cây tấn công có thể mô tả “Đọc báo cáo ngoài quyền” với nhiều nhánh:
+An attack tree can map "Read unauthorized report" across branches:
 
 ~~~text
-Mục tiêu: Nhận dữ liệu báo cáo không được phép
+Goal: Receive unauthorized report data
   OR
-  - Gọi object endpoint với ID của người khác (BOLA)
-  - Gọi endpoint export không có PEP (BFLA)
-  - Đổi tenantId và lấy cache entry từ tenant khác
-  - Lấy file từ signed URL không giới hạn đúng scope/hạn
-  - Nhờ worker có quyền rộng chạy export mà không recheck
-  - Lợi dụng fail-open khi PDP/attribute store timeout
+  - Call object endpoint with someone else's ID (BOLA)
+  - Call export endpoint lacking PEP (BFLA)
+  - Swap tenantId and hit cache entry from another tenant
+  - Fetch file via signed URL lacking proper scope/expiry bounds
+  - Trick broadly privileged worker into running export without recheck
+  - Exploit fail-open when PDP/attribute store times out
 ~~~
 
-Attack tree là công cụ khám phá **giả định bị phá vỡ**. Khi viết test, nên sử dụng **fixture/lab được kiểm soát**, không nhắm tới dữ liệu hoặc tài khoản của người khác ngoài phạm vi được phép.
+An attack tree is a tool for uncovering **broken assumptions**. When writing tests, use **controlled fixtures/labs**, never targeting real accounts or third-party data outside authorized scope.
 
-## 5. Phân loại các đường bypass thường gặp
+## 5. Taxonomy of common bypass paths
 
-| Nhóm bypass | Điều kiện gây lỗi | Biểu hiện cần tìm |
+| Bypass category | Root defect | Signs to look for |
 | --- | --- | --- |
-| **BOLA / IDOR** | Thiếu quyền trên object | Đổi resource ID để đọc/sửa đối tượng khác |
-| **BFLA** | Thiếu kiểm tra action ở endpoint | User Viewer gọi API admin hoặc export |
-| **Cross-tenant authorization** | Tenant scope thiếu/sai | Tenant A có thể đọc dữ liệu B |
-| **Function/role escalation** | Quyền coarse-grained quá rộng | user:edit bị dùng để grant Admin |
-| **Mass assignment** | Cho client sửa field bảo mật | Update ownerId, tenantId, roles hoặc approvalStatus |
-| **Parameter/context confusion** | Tin thuộc tính do client cung cấp | Self-declare MFA, riskTier=low, scope=all |
-| **Policy logic bypass** | Rule conflict, priority/combining lỗi | PERMIT rộng ghi đè DENY bắt buộc |
-| **Fail-open** | Lỗi/NOT_APPLICABLE được coi là Permit | PDP timeout vẫn cho thay đổi |
-| **Cache/session stale** | Quyền hoặc policy đã thu hồi, cache còn Permit | Revoke xong vẫn truy cập |
-| **TOCTOU** | Quyền thay đổi giữa check và use | Permit trước, commit sau revoke |
-| **Confused deputy** | Service quyền rộng làm thay user chưa có quyền | Worker xuất cả dữ liệu tenant |
-| **Alternate path bypass** | Chỉ một entry point có PEP | GraphQL/search/CLI/job bỏ qua quyền |
-| **Delegation/impersonation confusion** | Nhầm actor, effective subject, phạm vi ủy quyền | Support thực hiện action ngoài delegation |
-| **Obligation bypass** | Kiểm tra Permit nhưng bỏ step-up/approval | Xuất dữ liệu nhạy cảm dù chưa xác thực mạnh |
+| **BOLA / IDOR** | Missing object-level permission | Swapping resource ID reads/modifies someone else's object |
+| **BFLA** | Missing action check on endpoint | Viewer user calls admin or export API |
+| **Cross-tenant authorization** | Missing/wrong tenant scope | Tenant A can read B's data |
+| **Function/role escalation** | Overly broad coarse-grained rights | `user:edit` used to grant Admin |
+| **Mass assignment** | Client allowed to edit security fields | Updating `ownerId`, `tenantId`, `roles`, or `approvalStatus` |
+| **Parameter/context confusion** | Trusting client-supplied attributes | Self-declaring MFA, `riskTier=low`, `scope=all` |
+| **Policy logic bypass** | Rule conflicts, flawed priority/combining | Broad PERMIT overrides mandatory DENY |
+| **Fail-open** | Errors/NOT_APPLICABLE treated as Permit | PDP timeout still allows mutations |
+| **Cache/session stale** | Permission/policy revoked while cache holds Permit | Access persists after revocation |
+| **TOCTOU** | Permissions change between check and use | Permit beforehand, commit after revoke |
+| **Confused deputy** | Broad-privilege service acts for unprivileged user | Worker exports entire tenant dataset |
+| **Alternate path bypass** | Only one entry point has a PEP | GraphQL/search/CLI/jobs skip checks |
+| **Delegation/impersonation confusion** | Confusing actor, effective subject, delegation scope | Support executes actions outside delegation |
+| **Obligation bypass** | Checks Permit yet skips step-up/approval | Sensitive export succeeds without strong auth |
 
-Không nhất thiết mọi dấu hiệu đều là một lỗ hổng đã khai thác. Threat model ghi **giả thuyết cần xác minh**, sau đó thiết kế kiểm thử để kết luận.
+Not every indicator represents an exploitable vulnerability. The threat model logs **hypotheses to verify**, then designs tests to reach a conclusion.
 
-## 6. Horizontal bypass: BOLA, IDOR và quyền theo đối tượng
+## 6. Horizontal bypass: BOLA, IDOR, and object-level permissions
 
-**Horizontal authorization bypass** là truy cập dữ liệu hoặc khả năng của một đối tượng khác **cùng mức đặc quyền chung**. Hai người có thể đều thuộc role Analyst nhưng mỗi người chỉ được phép xem một tập báo cáo riêng.
+**Horizontal authorization bypass** is accessing data or capabilities of another object **at the same general privilege level**. Two users may both hold role Analyst, yet each is allowed to view only their own set of reports.
 
-Giả sử:
+Suppose:
 
 ~~~text
 Alice: role=Analyst, tenant=A, ACL report:R17/read
-Bob:   role=Analyst, tenant=A, không có ACL trên R17
+Bob:   role=Analyst, tenant=A, no ACL on R17
 API:   GET /reports/R17
 ~~~
 
-Một đoạn code dễ lỗi:
+Vulnerable code:
 
 ~~~typescript
-// Không an toàn: chỉ kiểm tra quyền chức năng,
-// chưa kiểm tra quyền của actor trên report được chỉ định.
+// Unsafe: checks only functional permission,
+// fails to check actor's permission on the specified report.
 async function getReportUnsafe(actor: Principal, reportId: string) {
   if (!actor.roles.includes("Analyst")) throw forbidden();
   return reportRepository.findById(reportId);
 }
 ~~~
 
-Quy tắc an toàn phải kiểm tra cả **action permission** và **object scope**:
+Safe logic must check both **action permission** and **object scope**:
 
 ~~~typescript
 async function getReportSafely(
@@ -239,72 +239,72 @@ async function getReportSafely(
 }
 ~~~
 
-Hàm trong ví dụ chỉ là **pseudocode hợp đồng**. Việc load candidate theo tenant tránh đọc bừa object ngoài tenant, nhưng kiểm tra visibility/ACL phụ thuộc mô hình cụ thể. Nếu report có thể được chia sẻ hợp lệ xuyên tenant, phải có quyền đặc biệt và policy cụ thể thay vì bỏ toàn bộ giới hạn.
+The functions here are **contract pseudocode**. Loading candidates by tenant prevents blindly reading cross-tenant objects, while exact visibility/ACL checks depend on the domain model. If a report can be legitimately shared across tenants, enforce dedicated permissions and explicit policies rather than dropping all limits.
 
-**Test quan trọng:** Bob và Alice cùng role, chỉ Alice có ACL R17. Bob không được nhận nội dung R17 dù biết ID, và response search/list/count/export cũng không lộ R17 ngoài phạm vi.
+**Key test:** Bob and Alice share the same role, only Alice has ACL on R17. Bob must not receive R17's contents even if he knows the ID, and search/list/count/export responses must likewise not leak R17 out of scope.
 
-### Không chỉ GET
+### Not just GET
 
-Mối đe dọa còn ở **PATCH, DELETE, share, invite, duplicate, move, restore, download attachment**. Một endpoint có thể check GET đúng nhưng cho PATCH theo ID mà không kiểm tra quyền trên tài nguyên. Mọi action riêng cần oracle riêng.
+Threats also apply to **PATCH, DELETE, share, invite, duplicate, move, restore, and download attachment**. An endpoint may check GET properly yet allow PATCH by ID without resource checks. Every distinct action needs its own test oracle.
 
-### BOLA trong nested resource
+### BOLA in nested resources
 
-Ví dụ POST /reports/R17/attachments/A55/download. Nếu chỉ xác minh quyền trên R17 nhưng không xác minh A55 thật sự thuộc R17 và cùng tenant, caller có thể đổi attachment ID sang object khác. **Kiểm tra quan hệ cha–con và ownership** là một phần của authorization, không phải chỉ kiểm tra một ID có tồn tại.
+For example, `POST /reports/R17/attachments/A55/download`. If the server verifies permissions on R17 without verifying A55 actually belongs to R17 and the same tenant, callers can swap the attachment ID for another object. **Validating parent–child relationships and ownership** is part of authorization, not merely checking that an ID exists.
 
-## 7. Vertical bypass: BFLA và leo thang quyền chức năng
+## 7. Vertical bypass: BFLA and functional privilege escalation
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi một action hoặc endpoint lẽ ra chỉ có người được cấp quyền mới được gọi nhưng backend không enforce đúng.
+**Broken Function Level Authorization (BFLA)** occurs when an action or endpoint intended only for privileged callers is not properly enforced by the backend.
 
-Ví dụ:
+Example:
 
 ~~~text
-GET  /users/U9       -> user:read
-PATCH /users/U9      -> user:update
-POST /users/U9/roles -> user:grant-role
-POST /policy/publish -> policy:publish
+GET   /users/U9       -> user:read
+PATCH /users/U9       -> user:update
+POST  /users/U9/roles -> user:grant-role
+POST  /policy/publish -> policy:publish
 ~~~
 
-Một lỗi phổ biến là áp dụng chung guard **isAdmin** hoặc **user:edit** cho cả đọc/sửa/cấp role. Nhưng Tenant Admin có thể chỉ được cấp Viewer và Analyst, không được tự cấp Tenant Owner hoặc Global Admin.
+A common mistake is applying a generic **isAdmin** or **user:edit** guard across read/update/grant-role endpoints. Yet a Tenant Admin might only be allowed to grant Viewer and Analyst, never self-granting Tenant Owner or Global Admin.
 
-| Tình huống | Kiểm tra đúng |
+| Scenario | Correct check |
 | --- | --- |
-| Viewer gọi endpoint xuất báo cáo | Action report:export cần permission riêng |
-| Editor gọi endpoint cấp role | user:grant-role, role đích, tenant và SoD |
-| Tenant Admin sửa global policy | policy:update scope global, không chỉ role Admin |
-| User có quyền reset MFA cho user khác | user:reset-mfa với resource/action và nghĩa vụ bảo vệ |
-| User có quyền sửa profile của mình | Không suy ra được sửa profile/role của người khác |
+| Viewer calls report-export endpoint | Action `report:export` requires dedicated permission |
+| Editor calls role-grant endpoint | `user:grant-role`, target role, tenant, and SoD |
+| Tenant Admin edits global policy | `policy:update` with global scope, not merely Admin role |
+| User allowed to reset MFA for others | `user:reset-mfa` with resource/action and protective obligations |
+| User allowed to edit own profile | Must not imply editing other users' profiles or roles |
 
-### Mass assignment là đường leo thang gián tiếp
+### Mass assignment as an indirect escalation path
 
-Một endpoint PATCH /users/me nhận body nguyên vẹn và tự map sang database row có thể vô tình cho caller đổi **role**, **tenantId**, **isAdmin**, **ownerId**, **approvalStatus**. Giải pháp là **allowlist các field được sửa** theo action và policy, không gộp “update object” thành quyền sửa mọi field.
+A `PATCH /users/me` endpoint binding the raw body directly to database columns can inadvertently allow callers to overwrite **role**, **tenantId**, **isAdmin**, **ownerId**, or **approvalStatus**. The fix is **allowlisting editable fields** per action and policy, never conflating "update object" with authority to modify every field.
 
-### Ẩn UI không phải chặn quyền
+### Hiding UI is not blocking permissions
 
-Không hiển thị menu Admin cho Viewer chỉ là cải thiện trải nghiệm. **PEP phải nằm ở phía server**. Regression test cần gọi trực tiếp route bằng identity của Viewer và xác minh không có mutation, job hoặc dữ liệu được tạo; không chỉ nhìn nút có ẩn hay không.
+Omitting the Admin menu for Viewers only improves UX. **The PEP must live on the server.** Regression tests must call the route directly with a Viewer identity and verify no mutations, jobs, or data are created—never rely solely on whether a button is hidden.
 
 ## 8. Cross-tenant authorization bypass
 
-Trong SaaS nhiều tenant, ranh giới tenant là một trong những tài sản quan trọng nhất. Tenant có thể bị xác định sai từ:
+In multi-tenant SaaS, the tenant boundary is one of the most critical assets. Tenant resolution can fail due to:
 
-- Query/body/header do client tự khai.
-- ID tài nguyên không có namespace.
-- Database query thiếu tenant predicate.
-- Shared cache thiếu tenant trong key.
-- RLS context còn sót khi connection pool tái sử dụng.
-- Worker sử dụng service identity toàn hệ thống và không giữ initiating tenant.
-- Search/index chứa bản ghi tenant khác nhưng API chỉ lọc sau khi tính count/facet.
+- Client-asserted query/body/header values.
+- Unnamespaced resource IDs.
+- Database queries missing a tenant predicate.
+- Shared caches omitting tenant from keys.
+- Stale RLS context when connection pools reuse connections.
+- Workers using system-wide service identities without preserving initiating tenant.
+- Search/indexes holding other tenants' records where the API filters only after computing counts/facets.
 
-Một yêu cầu:
+Example request:
 
 ~~~text
 authenticated subject: dave (TenantAdmin, tenant B)
 request: GET /reports/R17?tenantId=A
-resource: R17 thuộc tenant A
-desired effect: trả báo cáo R17
-correct policy: DENY/not visible trừ khi có scoped cross-tenant grant
+resource: R17 belongs to tenant A
+desired effect: return report R17
+correct policy: DENY/not visible unless holding a scoped cross-tenant grant
 ~~~
 
-**Không thể chấp nhận tenant=A chỉ vì nó nằm trên request.** Backend phải kiểm tra tập tenant được phép của principal, xác minh resource owner/tenant từ nguồn tin cậy và áp scope vào mọi truy vấn.
+**Never accept `tenant=A` merely because it appears in the request.** The backend must check the principal's authorized tenants, resolve resource owner/tenant from trusted sources, and scope every query.
 
 ~~~sql
 SELECT id, title, classification
@@ -313,139 +313,139 @@ WHERE tenant_id = $1
   AND id = $2;
 ~~~
 
-Với truy vấn này, tham số tenant phải đến từ **authorization context đã xác minh**, không phải chuỗi query. Với tài nguyên chia sẻ hoặc platform policy, phải có logic cho phép phạm vi tương ứng, không loại bỏ tenant check mà không thay bằng kiểm soát tương đương.
+In this query, the tenant parameter must come from the **verified authorization context**, never from query strings. For shared resources or platform policies, implement explicit scoped logic rather than removing tenant checks without equivalent controls.
 
-### Vì sao list/search/count cũng cần threat modeling?
+### Why list/search/count also require threat modeling
 
-Ngay cả khi GET detail trả 404, endpoint search có thể để lộ **tổng số** tài liệu, facet department, title gợi ý hoặc autocomplete ngoài tenant. Test cần kiểm chứng **tập kết quả, totalCount, pagination, export và metadata**, không chỉ status của detail.
+Even when GET detail returns 404, search endpoints can leak **total counts**, department facets, title suggestions, or autocomplete items across tenants. Tests must verify **result sets, totalCount, pagination, exports, and metadata**, not only detail status codes.
 
-### Tenant administrator không tự có quyền platform
+### Tenant administrators do not automatically hold platform rights
 
-Tên role Admin không cho phép hệ thống suy ra quyền toàn cục. Nếu có **Platform Support** hoặc **Global Security Admin** được phép truy cập xuyên tenant, đó phải là action/resource/scope riêng, thường cần audit, step-up hoặc delegation hợp lệ theo chính sách.
+An Admin role name does not confer global rights. If **Platform Support** or **Global Security Admin** has cross-tenant access, that must be a separate action/resource/scope, typically requiring auditing, step-up auth, or valid delegation per policy.
 
-## 9. ABAC và ngữ cảnh bị thao túng
+## 9. ABAC and manipulated context
 
-**ABAC (Attribute-Based Access Control)** sử dụng thuộc tính của subject, resource và environment. Nếu thuộc tính được lấy từ nơi không đáng tin, kẻ tấn công có thể làm policy đánh giá sai.
+**ABAC (Attribute-Based Access Control)** relies on attributes of the subject, resource, and environment. If attributes come from untrusted sources, attackers can skew policy evaluation.
 
-Các thuộc tính quan trọng:
+Critical attributes:
 
-| Thuộc tính | Rủi ro | Kiểm soát |
+| Attribute | Risk | Control |
 | --- | --- | --- |
-| subject.department | Client tự khai mình thuộc Finance | Lấy từ identity/attribute authority |
-| resource.classification | Client gửi classification=public | Tải từ resource store đáng tin |
-| context.assuranceLevel | Client tự gửi mfaPassed=true | Kiểm tra step-up proof từ session/challenge service |
-| context.riskTier | Client gửi riskTier=low | Dùng risk assessment của server |
-| context.currentTime | Client tự gửi thời gian trước giờ cấm | Dùng clock/timestamp được hệ thống tin |
-| resource.ownerId | Mass assignment thành user đang gọi | Cấm sửa owner ngoài action cho phép |
-| delegation.grantExpiry | Tự tăng TTL trong payload | Kiểm chứng grant với authority và hạn thực |
-| subject.activeTenant | Thay tenantId mà không có membership | Xác minh quyền membership/tenant switch |
+| `subject.department` | Client claims they belong to Finance | Fetch from authoritative identity/attribute source |
+| `resource.classification` | Client sends `classification=public` | Load from trusted resource store |
+| `context.assuranceLevel` | Client sends `mfaPassed=true` | Verify step-up proof from session/challenge service |
+| `context.riskTier` | Client sends `riskTier=low` | Use server-computed risk assessment |
+| `context.currentTime` | Client supplies timestamp before cutoff | Use trusted system clock/timestamp |
+| `resource.ownerId` | Mass assignment to calling user | Disallow changing owner outside authorized action |
+| `delegation.grantExpiry` | Inflating TTL in payload | Validate grant with authority and real expiration |
+| `subject.activeTenant` | Switching `tenantId` without membership | Verify membership/tenant-switch permission |
 
-### Ba trạng thái cần phân biệt
+### Three states to distinguish
 
-Giá trị thuộc tính có thể **đúng**, **sai** hoặc **không xác định (UNKNOWN)**. Khi authorization store timeout khiến không biết role của Alice, không được coi đó là “Alice không bị cấm” rồi PERMIT. Nếu rule cấm restricted export dựa trên classification nhưng classification không tải được, chính sách phải **fail closed/INDETERMINATE** thay vì giả định public.
+An attribute value can be **true**, **false**, or **UNKNOWN**. When an authorization store times out so Alice's roles cannot be fetched, never interpret that as "Alice has no deny rules" and PERMIT. If a rule blocks restricted exports based on classification yet classification fails to load, policy must **fail closed / INDETERMINATE** rather than assuming `public`.
 
-### Quyền theo thời gian và phiên
+### Time-bound and session-bound permissions
 
-Một PERMIT lúc 17:59 có thể hết hiệu lực lúc 18:00; một step-up proof có thể chỉ dùng cho đúng operationId hoặc hết hạn sau một thời gian ngắn. Cần xác định **thời điểm nào kiểm tra**, **có kiểm tra lại trước action rủi ro cao không** và **PDP decision cache có còn hợp lệ không**. Đây là ranh giới giữa chính sách đúng tại thời điểm đánh giá và việc dùng sai ở thời điểm thực thi.
+A PERMIT at 17:59 may expire at 18:00; a step-up proof might apply only to a single `operationId` or expire quickly. Define **when checks occur**, **whether re-checking happens before high-risk actions**, and **whether cached PDP decisions remain valid**. This marks the boundary between a policy being valid at evaluation time versus misused at execution time.
 
-## 10. Policy logic, combining algorithm và fail-open bypass
+## 10. Policy logic, combining algorithms, and fail-open bypass
 
-Ngay cả khi mọi endpoint có gọi PDP, policy sai vẫn tạo authorization bypass.
+Even when every endpoint calls the PDP, flawed policy logic still causes authorization bypass.
 
-### Các nguồn sai sót thường gặp
+### Common failure modes
 
-1. **Default permit:** Không rule nào match nhưng evaluator trả PERMIT.
-2. **Conflicting rules:** PERMIT tổng quát được chọn trước DENY cụ thể.
-3. **Priority confusion:** Thay priority số làm rule chặn bị Permit khác che.
-4. **Missing dependency:** Role được kiểm tra nhưng bỏ resource ACL hoặc tenant.
-5. **NOT_APPLICABLE treated as PERMIT:** “Không có rule cấm” bị hiểu thành quyền.
-6. **INDETERMINATE treated as PERMIT:** PDP timeout hoặc attribute lỗi bị cho đi tiếp.
-7. **Obligation omitted:** PDP trả PERMIT có step-up/audit nhưng PEP bỏ nghĩa vụ.
-8. **Policy version mismatch:** PEP dùng rule cũ trong lúc policy mới đã thu hồi quyền.
+1. **Default permit:** No rule matches, yet the evaluator returns PERMIT.
+2. **Conflicting rules:** Broad PERMIT takes precedence over specific DENY.
+3. **Priority confusion:** Changing numeric priority allows a Permit to shadow a blocking rule.
+4. **Missing dependency:** Roles are checked while resource ACL or tenant is omitted.
+5. **NOT_APPLICABLE treated as PERMIT:** "No deny rule matched" interpreted as granted access.
+6. **INDETERMINATE treated as PERMIT:** PDP timeout or attribute error allowed to proceed.
+7. **Obligation omitted:** PDP returns PERMIT with step-up/audit, yet PEP drops obligations.
+8. **Policy version mismatch:** PEP evaluates stale rules after a newer policy revoked access.
 
-Ví dụ:
+Example:
 
 ~~~text
-R1: priority 900, PERMIT report:export nếu role FinanceExporter
-R2: priority 800, DENY report:export nếu classification=restricted
+R1: priority 900, PERMIT report:export if role FinanceExporter
+R2: priority 800, DENY report:export if classification=restricted
 ~~~
 
-Nếu thuật toán **priority-first** cho R1 thắng R2, report restricted có thể bị export. Nếu R2 là **mandatory deny**, cần guardrail riêng hoặc combining algorithm ngăn bị ghi đè; chỉ đặt priority “khá cao” không tạo bảo đảm tuyệt đối.
+If a **priority-first** algorithm lets R1 beat R2, restricted reports can be exported. If R2 is a **mandatory deny**, enforce dedicated guardrails or a combining algorithm preventing override; assigning a "high enough" number offers no absolute guarantee.
 
-### Không giả định mọi lỗi PDP đều là DENY do policy
+### Never assume every PDP error means policy DENY
 
-PDP có thể trả:
+A PDP can return:
 
-| Decision | PEP nên hiểu |
+| Decision | How PEP should interpret it |
 | --- | --- |
-| PERMIT | Có quyền trong scope và nghĩa vụ đã xác định, tiếp tục enforce |
-| DENY | Chính sách từ chối; không thực thi |
-| NOT_APPLICABLE | Không có rule áp dụng; default deny |
-| INDETERMINATE | Không đánh giá đáng tin; fail closed |
+| PERMIT | Authorized within defined scope and obligations; continue enforcement |
+| DENY | Policy rejects; do not execute |
+| NOT_APPLICABLE | No matching rule; default deny |
+| INDETERMINATE | Unable to evaluate reliably; fail closed |
 
-Với **INDETERMINATE**, client có thể nhận lỗi hệ thống theo API contract (ví dụ 503) nhưng tuyệt đối không được nhận nội dung được bảo vệ. Không được thiết kế catch branch “authorization service lỗi ⇒ tiếp tục để giữ availability” cho action cần kiểm tra.
+On **INDETERMINATE**, clients may receive a system error per API contract (e.g., 503), yet must never receive protected data. Never write a catch block saying "authorization service failed ⇒ proceed to preserve availability" on protected actions.
 
-### Kiểm thử policy như ngôn ngữ có semantics
+### Testing policy as a language with semantics
 
-Không chỉ test một rule PERMIT. Cần test **deny-overrides, first-applicable, priority tie, UNKNOWN predicate, effective data scope, obligations** và những rule nền tảng không thể bị tenant-local Permit ghi đè.
+Do not test only a single PERMIT rule. Test **deny-overrides, first-applicable, priority ties, UNKNOWN predicates, effective data scope, obligations**, and platform guardrails that cannot be overridden by tenant-local Permits.
 
-## 11. Alternate entry points: Bypass qua API, GraphQL, CLI và batch
+## 11. Alternate entry points: bypassing via APIs, GraphQL, CLI, and batch
 
-Threat model chỉ theo giao diện người dùng có thể bỏ sót những đường thực thi dùng chung service nhưng bỏ qua PEP.
+A threat model derived solely from the UI can miss execution paths sharing backend services while bypassing the PEP.
 
-Ví dụ feature báo cáo có:
+For instance, a reporting feature exposes:
 
 ~~~text
 GET /reports/R17               -- detail
 GET /reports?filter=...         -- list/search
-POST /reports/R17/exports       -- tạo export job
-GET /files/{exportFileId}       -- tải kết quả export
+POST /reports/R17/exports       -- create export job
+GET /files/{exportFileId}       -- download export result
 GraphQL report(id: "R17")       -- resolver
-CLI report-export --id R17      -- vận hành nội bộ
-Job GenerateMonthlyReports      -- xử lý theo lịch
+CLI report-export --id R17      -- internal ops
+Job GenerateMonthlyReports      -- scheduled task
 ~~~
 
-Nếu chỉ GET detail có authorize(), trong khi GraphQL resolver sử dụng repository.findById() trực tiếp, người dùng vẫn có thể đọc qua GraphQL. Nếu export worker gọi database bằng quyền service account rộng mà không giữ data scope, một lệnh hợp lệ để export D1 có thể trả cả D2.
+If only GET detail calls `authorize()`, while the GraphQL resolver calls `repository.findById()` directly, users can still read via GraphQL. If an export worker queries the database with broad service-account rights without preserving data scope, a valid command to export D1 may return D2 as well.
 
-| Đường truy cập | Bypass thường gặp | Kiểm soát cần có |
+| Access path | Common bypass | Required control |
 | --- | --- | --- |
-| REST detail | Thiếu object ACL | PEP với action/resource cụ thể |
-| Search/list | Chỉ lọc sau pagination/count | Query tenant + data scope trước khi tổng hợp |
-| GraphQL | Nested resolver không kiểm tra field/relationship | Authorization tại resolver/service và data layer |
-| Bulk update | Chỉ kiểm tra ID đầu tiên | All-or-nothing hoặc per-item check theo contract |
-| File download | Signed URL không gắn đúng file/tenant/hạn | Quyền cấp URL và kiểm soát file token |
-| CLI/admin tool | Tin rằng người dùng có quyền terminal | Xác thực service/user và action authority |
-| Scheduled job | Tin quyền của actor lúc lập lịch mãi mãi | Reauthorization theo policy tại thực thi |
-| Internal API | Tin header userId do caller tự khai | Workload identity và verified delegated context |
-| Webhook integration | Cho đối tác gọi một action ngoài subscription/grant | Signature/identity + authorization tại target |
+| REST detail | Missing object ACL | PEP with specific action/resource |
+| Search/list | Filtering only after pagination/count | Tenant + data scope in query prior to aggregation |
+| GraphQL | Nested resolver skips field/relationship checks | Authorization in resolvers/services and data layer |
+| Bulk update | Checking only the first ID | All-or-nothing or per-item checks per contract |
+| File download | Signed URL unbound to file/tenant/expiry | URL-issuance authorization and file-token controls |
+| CLI/admin tool | Assuming terminal users have full rights | Authenticate service/user and action authority |
+| Scheduled job | Trusting scheduling-time actor rights forever | Execution-time reauthorization per policy |
+| Internal API | Trusting caller-supplied `userId` header | Workload identity and verified delegated context |
+| Webhook integration | Allowing partner to trigger actions outside grant | Signature/identity + target authorization |
 
-**Đặc điểm của alternate-path bypass:** kiểm tra quyền có thể tồn tại nhưng **không bao phủ mọi đường đến side effect**. Threat model cần inventory các entry point và vẽ đường đến cùng repository/file/queue, không chỉ xem URL của tính năng chính.
+**Hallmark of alternate-path bypass:** authorization checks exist yet **do not cover every path reaching the side effect**. Threat models must inventory entry points and trace paths to shared repositories, files, and queues—not inspect only the main feature URL.
 
-### Những câu hỏi để khám phá đường quên PEP
+### Questions to uncover overlooked PEP paths
 
-- Có endpoint nào gọi repository trực tiếp mà không đi qua domain service có kiểm tra quyền không?
-- Có tìm kiếm nào trả count, facet, suggestion trước khi lọc quyền?
-- Có GraphQL nested field nào có thể lộ relationship của user khác không?
-- Có batch/CLI/job chạy với database role toàn quyền nhưng thiếu initiating actor?
-- Có file object key hoặc signed URL được dùng lại cho tenant khác?
-- Có đường import/backfill/migration thay trạng thái quyền nhưng không qua audit/invariant?
+- Do any endpoints call repositories directly without passing through a permission-checking domain service?
+- Does any search return counts, facets, or suggestions before permission filtering?
+- Can any GraphQL nested field expose another user's relationships?
+- Do batch/CLI/job workers run under full-access DB roles without an initiating actor?
+- Can file object keys or signed URLs be reused across tenants?
+- Can import/backfill/migration paths alter permission state without auditing or invariant checks?
 
-## 12. Confused deputy: Dịch vụ quyền rộng làm thay người không đủ quyền
+## 12. Confused deputy: broad-privilege services acting for unprivileged callers
 
-**Confused deputy** xảy ra khi một dịch vụ có quyền kỹ thuật rộng bị chủ thể quyền hẹp lợi dụng để làm hành động vượt phạm vi mà chủ thể đó được phép.
+A **confused deputy** occurs when a component holding broad technical privileges is tricked by a less-privileged party into performing actions beyond what that party is allowed to do.
 
-Ví dụ:
+Example:
 
 ~~~text
-Alice: chỉ được xem báo cáo D1 của tenant A
-Export API: được gửi job tới queue
-ReportWorker: có database credential đọc mọi báo cáo tenant A
+Alice: allowed to view only department D1 reports in tenant A
+Export API: permitted to enqueue jobs
+ReportWorker: holds DB credentials reading all tenant A reports
 Job payload: { reportId: "R17", tenantId: "A", format: "csv" }
 ~~~
 
-Nếu worker tin rằng “job do service nội bộ gửi nên hợp lệ”, nó có thể xuất D1+D2. Quyền kỹ thuật của worker là **khả năng hạ tầng**, không phải quyền nghiệp vụ của Alice.
+If the worker assumes "an internal service queued this job, so it is valid," it can export D1+D2. The worker's technical database privileges are **infrastructure capabilities**, not Alice's business permissions.
 
-### Trust boundary trong thông điệp
+### Trust boundaries in asynchronous messages
 
 ~~~mermaid
 sequenceDiagram
@@ -468,21 +468,21 @@ sequenceDiagram
     DB-->>W: Scoped output
 ~~~
 
-Biện pháp:
+Controls:
 
-1. Job phải liên kết **initiating actor**, resource, action, tenant, operationId và quyền/approval được cấp cho đúng nghiệp vụ.
-2. Worker phải xác minh nguồn job (không tin một JSON message tùy ý), tránh người dùng tự enqueue nội dung đặc quyền.
-3. Theo chính sách, kiểm tra lại quyền lúc thực thi hoặc dùng **năng lực ủy quyền có scope/thời hạn/đối tượng cụ thể** được ký hay bảo vệ tương đương.
-4. Không mở rộng scope chỉ vì worker có database privilege rộng; áp dụng tenant/row/field filters ngay tại query.
-5. Sau revoke, cancellation, expiry hoặc job retry phải xử lý theo revocation policy và idempotency.
+1. Jobs must bind **initiating actor**, resource, action, tenant, `operationId`, and grants/approvals for that specific operation.
+2. Workers must verify job provenance (never trust arbitrary JSON messages), preventing users from enqueuing privileged payloads directly.
+3. Per policy, re-evaluate permissions at execution time or issue a **scoped, time-bounded, object-specific capability** protected by signatures or equivalent integrity controls.
+4. Never widen query scope simply because the worker holds broad DB privileges; enforce tenant/row/field filters in queries.
+5. Handle revocations, cancellations, expirations, and job retries per revocation policy and idempotency rules.
 
-**Không nên coi service-to-service authentication là authorization nghiệp vụ.** Một mTLS identity hợp lệ chứng minh service gọi, không tự chứng minh Alice có quyền xuất R17 hay người dùng này đã hoàn thành step-up.
+**Never equate service-to-service authentication with business authorization.** Valid mTLS identity proves which service called, not that Alice is authorized to export R17 or completed step-up authentication.
 
-## 13. Principal confusion: Proxy, token, impersonation và delegation
+## 13. Principal confusion: proxies, tokens, impersonation, and delegation
 
-Nhiều bypass khởi đầu từ câu hỏi **“Ai đang thực sự hành động?”**.
+Many bypasses begin with the question **"Who is actually acting?"**.
 
-### Đường danh tính
+### Identity chain
 
 ~~~text
 client -> gateway -> API -> backend service -> worker -> database
@@ -491,11 +491,11 @@ client -> gateway -> API -> backend service -> worker -> database
        verified     subject        identity
 ~~~
 
-Một gateway có thể xác thực JWT và chuyển claims qua header. Nếu backend cũng chấp nhận header tự gửi từ Internet như X-User-Id hoặc X-Role, caller có thể **giả principal**. Nếu service B tin mọi service account là “system Admin”, một service ít quyền có thể gọi B để thực hiện hành động ngoài phạm vi.
+A gateway may verify a JWT and forward claims via headers. If the backend also accepts client-sent headers like `X-User-Id` or `X-Role` from the Internet, callers can **spoof principals**. If service B trusts every service account as "system Admin," a low-privilege service can invoke B to act out of scope.
 
-### Actor, effective subject và target
+### Actor, effective subject, and target
 
-Trong luồng hỗ trợ khách hàng:
+In a customer support flow:
 
 ~~~text
 actorId            = support-agent-7
@@ -505,70 +505,70 @@ tenantId           = tenant-a
 delegationId       = delegation-41
 ~~~
 
-Không được gán cả actor và effective subject bằng customer-user-12 rồi bỏ dấu vết support. Đồng thời, **delegationId chỉ là tham chiếu**: server phải xác minh quan hệ ủy quyền còn hiệu lực, action và resource nằm trong scope, thời hạn chưa hết và người support có quyền bắt đầu impersonation.
+Never overwrite both actor and effective subject with `customer-user-12` and erase the support agent's trail. Moreover, **`delegationId` is only a reference**: the server must verify the delegation remains active, covers the action and resource, has not expired, and that the support agent was authorized to initiate impersonation.
 
-### Các câu hỏi kiểm tra
+### Verification questions
 
-- Backend có phân biệt **user token**, **service token**, **delegated token** và token dành cho client khác không?
-- Audience, issuer, tenant binding và hạn token có được kiểm chứng đúng không?
-- Có chặn **token dùng sai mục đích** (dành cho một service nhưng dùng ở service khác) không?
-- Có phép chuyển từ danh tính technical service sang business actor chỉ bằng header chưa xác thực không?
-- Job chạy lại sau khi delegation hết hạn có còn quyền không?
-- Một support agent có được tự impersonate tài khoản platform admin không?
+- Does the backend distinguish **user tokens**, **service tokens**, **delegated tokens**, and tokens intended for other clients?
+- Are audience, issuer, tenant binding, and expiration verified properly?
+- Are **misdirected tokens** (issued for one service, replayed to another) blocked?
+- Can unauthenticated headers switch an identity from technical service to business actor?
+- Can a job retried after delegation expiration still exercise old privileges?
+- Can a support agent impersonate a platform admin account?
 
-**Cách phòng:** identity propagation có nguồn đáng tin, least-privilege service credentials, authority của delegation riêng, kiểm tra subject/action/resource/context tại mỗi trust boundary và audit actor thật.
+**Defenses:** trusted identity propagation, least-privilege service credentials, independent delegation authority, subject/action/resource/context checks at every trust boundary, and auditing the real actor.
 
-## 14. Cache, session và stale authorization
+## 14. Caches, sessions, and stale authorization
 
-Một quyết định chính xác lúc T0 có thể sai lúc T1 nếu role, ACL, tenant membership, policy hoặc ngữ cảnh đã thay đổi.
+A decision accurate at T0 may be wrong at T1 if roles, ACLs, tenant memberships, policies, or context change.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Alice có report:read R17 -> PDP PERMIT, cache TTL=5 phút.
-T1: Admin thu hồi ACL của Alice.
-T2: API sử dụng Permit cũ từ cache, vẫn trả R17.
+T0: Alice has report:read R17 -> PDP PERMIT, cached TTL=5 minutes.
+T1: Admin revokes Alice's ACL.
+T2: API reuses stale Permit from cache, still returning R17.
 ~~~
 
-Đây là **stale authorization bypass** nếu chính sách yêu cầu revoke có hiệu lực sớm hơn thời điểm cache hết hạn.
+This is **stale authorization bypass** if policy requires revocations to take effect before cache expiration.
 
-### Cache key sai
+### Flawed cache keys
 
-| Key thiếu | Hậu quả |
+| Missing from key | Consequence |
 | --- | --- |
-| subjectId | Bob dùng Permit của Alice |
-| activeTenantId | Permit tenant A được dùng ở B |
-| action | report:view trở thành report:export |
-| resource type/ID | Report R17 nhầm với Invoice R17 |
-| ACL/relationship version | Dùng quyền object đã thu hồi |
-| policy version/epoch | Policy mới DENY nhưng cache vẫn PERMIT |
-| relevant ABAC context | Dùng Permit từ thiết bị/giờ/mức rủi ro khác |
-| delegation/step-up validity | Sử dụng grant/proof đã hết hạn |
+| `subjectId` | Bob reuses Alice's Permit |
+| `activeTenantId` | Tenant A Permit applied in B |
+| `action` | `report:view` turns into `report:export` |
+| resource type/ID | Report R17 confused with Invoice R17 |
+| ACL/relationship version | Revoked object permissions remain usable |
+| policy version/epoch | New policy says DENY while cache stays PERMIT |
+| relevant ABAC context | Permit reused across devices, times, or risk levels |
+| delegation/step-up validity | Expired grants/proofs reused |
 
-Các kỹ thuật phù hợp tùy SLA:
+Appropriate techniques by SLA:
 
-- Cache key có **subject, action, resource, tenant, context và dependency versions** đầy đủ.
-- TTL không vượt hạn grant, policy, session assurance hoặc mốc đổi ngữ cảnh đã biết.
-- Khi role/ACL/policy thay đổi, phát invalidation event và/hoặc dùng versioned key.
-- Nếu cần freshness mạnh, đọc revision hiện hành từ authority đáng tin trước khi chấp nhận cached Permit.
-- Không mặc định **stale-while-revalidate** cho các action nhạy cảm.
-- Khi không xác minh được freshness bắt buộc, **fail closed** thay vì dùng Permit cũ.
+- Include complete **subject, action, resource, tenant, context, and dependency versions** in cache keys.
+- Never let TTL exceed known grant expirations, policy lifetimes, session assurance bounds, or context transitions.
+- Emit invalidation events and/or use versioned keys on role/ACL/policy changes.
+- Where strong freshness is required, fetch current revisions from an authoritative source before accepting a cached Permit.
+- Never default to **stale-while-revalidate** on sensitive actions.
+- When required freshness cannot be verified, **fail closed** instead of serving a stale Permit.
 
-**TTL không chứng minh revoke tức thời.** Hệ thống multi-region/replica eventual-consistent có thể có cửa sổ lag; cần mô tả revocation SLA thực tế và kiểm thử. Với hành động rủi ro cao, phải tái đánh giá quyền trong ranh giới nhất quán với việc commit.
+**TTL does not prove instant revocation.** Multi-region or eventually consistent replicas introduce lag windows; document and test realistic revocation SLAs. For high-risk actions, re-evaluate permissions within a transactional consistency boundary at commit time.
 
-### Session và quyền thực tế
+### Sessions and effective permissions
 
-JWT có claim role=Admin từ thời điểm phát hành không có nghĩa role chưa bị thu hồi. Một token hợp lệ về chữ ký và hạn vẫn có thể chứa **entitlements đã lỗi thời**. Chính sách phải xác định rõ token claim nào có thể tin trong bao lâu, khi nào cần lookup/revision hoặc revoked-session check và mức rủi ro được chấp nhận.
+A JWT carrying `role=Admin` at issuance does not prove the role has not since been revoked. A token valid in signature and expiration may still carry **stale entitlements**. Policy must specify which token claims can be trusted for how long, when live lookup/revision/revoked-session checks are required, and what residual risk is accepted.
 
-## 15. TOCTOU: Quyền thay đổi giữa lúc kiểm tra và lúc thực thi
+## 15. TOCTOU: permissions changing between check and execution
 
-**Time-of-check to time-of-use (TOCTOU)** trong authorization:
+**Time-of-check to time-of-use (TOCTOU)** in authorization:
 
-1. Alice có quyền **user:grant-role**, API kiểm tra PERMIT.
-2. Alice bị thu hồi quyền Admin bởi một quản trị viên khác.
-3. Request đầu tiên tiếp tục và commit việc cấp Tenant Owner cho Bob.
+1. Alice holds **user:grant-role**; API checks and gets PERMIT.
+2. Another administrator revokes Alice's Admin rights.
+3. The first request proceeds and commits granting Tenant Owner to Bob.
 
-Nếu hệ thống yêu cầu **không cho hành động đặc quyền commit sau khi quyền actor bị revoke**, việc gọi PDP lúc đầu request chưa đủ.
+If the system requires **blocking privileged commits after the actor loses rights**, checking the PDP only at request start is insufficient.
 
 ~~~mermaid
 sequenceDiagram
@@ -585,15 +585,15 @@ sequenceDiagram
     DB-->>A: Must reject if revision 14 is stale
 ~~~
 
-### Cách kiểm soát
+### Controls
 
-- Dùng **optimistic version/CAS** hoặc khóa phù hợp khi quyền của actor, target và policy phụ thuộc nằm trong ranh giới transaction.
-- Kiểm tra lại approval, step-up, tenant và resource version **ngay trước commit** theo consistency được yêu cầu.
-- Approval phải gắn với **operation, target, action, payload và phiên bản**. Nếu payload từ cấp Viewer đổi thành GlobalOwner sau khi duyệt, phải đánh giá lại.
-- Lệnh retry sau network timeout phải có idempotency key ràng buộc nội dung; không thực thi hai lần.
-- Với hệ thống phân tán, xác định chính xác nơi cung cấp **linearizable/serializable guarantees** hoặc một protocol tương đương. Chỉ đọc phiên bản từ replica có lag không đủ.
+- Use **optimistic versioning/CAS** or appropriate locks when actor, target, and dependent policies reside within the transaction boundary.
+- Re-verify approvals, step-up proofs, tenants, and resource versions **right before commit** per required consistency.
+- Approvals must bind **operation, target, action, payload, and version**. If payload changes from Viewer to GlobalOwner after approval, re-evaluation is mandatory.
+- Retries after network timeouts need content-bound idempotency keys; never execute twice.
+- In distributed systems, specify precisely what provides **linearizable/serializable guarantees** or an equivalent protocol. Reading versions from a lagged replica is insufficient.
 
-### Pseudocode kiểm tra trong transaction
+### Pseudocode for in-transaction checks
 
 ~~~typescript
 type GrantRoleCommand = {
@@ -618,8 +618,8 @@ async function grantRoleWithRecheck(command: GrantRoleCommand) {
       throw resourceConflict();
     }
 
-    // Mô hình transaction phải bảo đảm grants/policy dùng để
-    // đánh giá không bị thay đổi ngoài kiểm soát trước commit.
+    // Transaction model must ensure grants/policies used for evaluation
+    // cannot change unchecked before commit.
     const decision = await authz.evaluateInConsistentContext({
       subject: actor,
       action: "user:grant-role",
@@ -655,11 +655,11 @@ async function grantRoleWithRecheck(command: GrantRoleCommand) {
 }
 ~~~
 
-Đây là **pseudocode**; bản triển khai phải xử lý version/lock của những policy và relationship liên quan, phân tách tenant, dữ liệu trusted context và những side effect nằm ngoài transaction. **Một transaction cập nhật user chưa tự bảo vệ revoke** nếu authz đọc quyền từ hệ thống khác mà không có cơ chế nhất quán.
+This is **pseudocode**; production implementations must cover versions/locks of relevant policies and relationships, tenant isolation, trusted context data, and side effects outside the transaction. **Updating a user inside a transaction does not protect against revocations** if authorization reads permissions from an external system without consistency guarantees.
 
-## 16. Scope và obligations: PDP đúng nhưng PEP vẫn bị bypass
+## 16. Scope and obligations: valid PDP, bypassed PEP
 
-Nhiều hệ thống chỉ thực thi biểu thức:
+Many implementations check only:
 
 ~~~typescript
 if (decision.kind === "PERMIT") {
@@ -667,9 +667,9 @@ if (decision.kind === "PERMIT") {
 }
 ~~~
 
-Đoạn code bỏ mất **effectiveScope** hoặc nghĩa vụ của response. Ví dụ policy cho Alice xem dữ liệu phòng ban D1 nhưng repository lấy cả D2.
+This drops **effectiveScope** and response obligations. Policy may permit Alice to see department D1 only, yet the repository fetches D2 as well.
 
-Một response có thể là:
+A PDP response might be:
 
 ~~~json
 {
@@ -686,67 +686,67 @@ Một response có thể là:
 }
 ~~~
 
-**PEP phải**:
+**The PEP must**:
 
-1. Xác minh step-up proof **của request hiện tại**, gắn subject/session/action/resource và chưa hết hạn.
-2. Gắn row-level predicate vào query; không dùng filter do client tự khai làm quyền.
-3. Chỉ serialize những field được phép; kiểm tra nested objects, exports và error payload.
-4. Ghi audit tương ứng cho lần thực thi nếu chính sách yêu cầu; cached decision không thay audit thực thi hiện tại.
-5. Nếu không thực hiện được nghĩa vụ bắt buộc, **không thực thi action**.
+1. Verify step-up proofs **for the current request**, bound to subject/session/action/resource and unexpired.
+2. Attach row-level predicates to queries; never trust client-supplied filters as authorization.
+3. Serialize only permitted fields; check nested objects, exports, and error payloads.
+4. Emit required execution audits; cached decisions do not replace auditing the current execution.
+5. If mandatory obligations cannot be satisfied, **abort the action**.
 
-### Quyền export khác quyền view
+### Export rights differ from view rights
 
-Được quyền xem trang báo cáo không tự có quyền tạo job export, tải file, chia sẻ link hoặc gửi webhook chứa dữ liệu. Mỗi action có thể có scope/approval/TTL riêng. Một signed URL phải bảo vệ đúng **file, subject hoặc capability, hạn dùng và phạm vi** theo thiết kế; nếu chỉ dựa vào việc một người biết đường dẫn, đó có thể là bypass qua object storage.
+Permission to view a report page does not grant permission to launch export jobs, download files, share links, or send data webhooks. Each action may carry distinct scopes, approvals, and TTLs. Signed URLs must enforce the exact **file, subject or capability, expiration, and scope** per design; relying solely on obscurity of the URL path enables object-storage bypass.
 
-### Empty set và partial failure
+### Empty sets and partial failures
 
-Khi không thể tính row scope đáng tin, không được mặc định query “tất cả rows”. Khi không thể xác minh một obligation, không được silently drop nghĩa vụ và cho Permit. Có thể trả lỗi an toàn hoặc áp dụng DENY theo hợp đồng.
+If row scope cannot be computed reliably, never fall back to querying "all rows." If an obligation cannot be verified, never silently drop it and honor Permit. Return a safe error or apply DENY per contract.
 
-## 17. Business logic và workflow authorization bypass
+## 17. Business logic and workflow authorization bypass
 
-Không phải bypass nào cũng là endpoint thiếu guard. Một workflow hợp lệ ở mỗi bước riêng lẻ vẫn có thể bị lợi dụng nếu **trạng thái và thẩm quyền không được ràng buộc xuyên suốt**.
+Not every bypass is a missing endpoint guard. A workflow valid at each individual step can still be abused if **state and authority are not bound end-to-end**.
 
-### Ví dụ phê duyệt cấp quyền
+### Permission-approval example
 
 ~~~text
-1. Alice đề xuất cấp role Viewer cho Bob.
-2. Carol phê duyệt yêu cầu đó.
-3. Alice sửa payload targetRole thành TenantOwner.
-4. Backend kiểm tra có approvalId và thực hiện grant.
+1. Alice proposes granting Viewer role to Bob.
+2. Carol approves that request.
+3. Alice alters payload targetRole to TenantOwner.
+4. Backend checks that an approvalId exists and executes the grant.
 ~~~
 
-Lỗi nằm ở **approval không gắn với nội dung bất biến**. Giải pháp: approval ràng buộc actor/target/tenant/action/payload digest, hạn dùng, policy version và independent approver. Nếu nội dung đổi, approval cũ không còn phù hợp.
+The flaw is **approvals unbound to immutable content**. Fix: bind approvals to actor/target/tenant/action/payload digest, expiration, policy version, and independent approver. If payload contents change, the prior approval becomes invalid.
 
 ### State machine bypass
 
-Một tài nguyên có trạng thái Draft → Submitted → Approved → Published. Caller được quyền sửa Draft nhưng không được sửa Approved. Nếu PATCH API chỉ kiểm tra role Editor mà không kiểm tra **resource.status**, caller vẫn có thể sửa sau duyệt. ABAC state predicate và version CAS là một phần của authorization.
+A resource transitions `Draft → Submitted → Approved → Published`. Callers may edit `Draft` but not `Approved`. If the PATCH API checks only the Editor role without verifying **`resource.status`**, callers can edit post-approval. ABAC state predicates and version CAS belong to authorization.
 
-### Tác động thông qua tính năng phụ
+### Impact via secondary features
 
-Một user không có quyền delete nhưng có quyền archive, restore, merge, duplicate hoặc transfer ownership có thể gây tác động tương đương delete/chiếm quyền nếu mô hình nghiệp vụ không ràng buộc. Threat modeling nên hỏi **“có đường khác đạt cùng hậu quả không?”** thay vì chỉ rà endpoint mang tên nguy hiểm.
+A user lacking `delete` permission who holds `archive`, `restore`, `merge`, `duplicate`, or `transfer ownership` rights can achieve equivalent deletion or takeover effects if business logic leaves gaps. Threat modeling should ask **"is there another path achieving the same outcome?"** instead of scanning only scary endpoint names.
 
-### Delegation và break-glass
+### Delegation and break-glass
 
-Một grant tạm thời phải có phạm vi và TTL. Nếu session/cache hoặc worker tiếp tục dùng grant sau hết hạn, đây là bypass. Quyền break-glass nên có audit, lý do công việc, giám sát và cơ chế thu hồi; không dùng tên role “Emergency” như một Permit vô hạn.
+Temporary grants must carry scope and TTL. If sessions, caches, or workers keep using a grant past expiration, that is a bypass. Break-glass privileges require auditing, business justification, monitoring, and revocation; never treat a role named "Emergency" as an unbounded Permit.
 
-## 18. Kiến trúc phòng vệ: Bảo vệ nơi hiệu ứng xảy ra
+## 18. Defensive architecture: enforcing where effects occur
 
-Kiểm soát phù hợp là **defense in depth**, trong đó quyết định phân quyền được đưa tới nơi có thể truy cập dữ liệu hoặc thay đổi trạng thái.
+Proper control is **defense in depth**, pushing authorization decisions down to where data is accessed or state changes.
 
-### Các nguyên tắc
+### Core principles
 
-1. **Deny by default:** Tài nguyên/action không có grant hợp lệ thì từ chối.
-2. **Complete mediation:** Mọi đường vào cùng hành động đều đi qua enforcement, kể cả API nội bộ, CLI, job, bulk và retry.
-3. **Least privilege:** Role, service account và policy quản trị chỉ có quyền tối thiểu cần thiết.
-4. **Resource-aware authorization:** Xác minh object tenant, owner, ACL, classification và state từ nguồn đáng tin.
-5. **Centralized semantics, local enforcement:** Có thể dùng PDP/policy engine chung nhưng PEP tại mỗi điểm side effect phải xử lý response/scope đúng.
-6. **Trusted attributes:** Principal, tenant, context, grant version và resource state không lấy từ client tự khai.
-7. **Fail closed:** UNKNOWN, timeout, policy malformed hoặc cache invalid không biến thành PERMIT.
-8. **Freshness theo rủi ro:** Revoke/ACL/policy version và TOCTOU được bảo vệ theo SLA đã định.
-9. **Guardrails:** Các ranh giới nền tảng như tenant isolation, quyền nâng cao hoặc data classification không bị Permit tenant-local tùy ý ghi đè.
-10. **Audit có cấu trúc:** Ghi actor, effective subject, action, resource, tenant, decision, policy version và outcome theo mức nhạy cảm.
+1. **Deny by default:** Resources/actions without a valid grant are rejected.
+2. **Complete mediation:** Every path reaching the same action passes through enforcement, including internal APIs, CLI, jobs, bulk ops, and retries.
+3. **Least privilege:** Roles, service accounts, and admin policies hold minimum necessary rights.
+4. **Resource-aware authorization:** Verify object tenant, owner, ACL, classification, and state from trusted sources.
+5. **Centralized semantics, local enforcement:** Shared PDP/policy engines may compute decisions, yet the PEP at each side-effect boundary must honor responses and scopes faithfully.
+6. **Trusted attributes:** Never read principal, tenant, context, grant versions, or resource state from client-asserted fields.
+7. **Fail closed:** UNKNOWN, timeouts, malformed policies, or invalid caches never become PERMIT.
+8. **Risk-based freshness:** Revocation/ACL/policy versions and TOCTOU risks are bounded per defined SLAs.
+9. **Guardrails:** Platform invariants like tenant isolation, privileged grants, and data classification cannot be overridden arbitrarily by tenant-local Permits.
+10. **Structured auditing:** Record actor, effective subject, action, resource, tenant, decision, policy version, and outcome per sensitivity requirements.
 
-### Chuỗi kiểm soát gợi ý
+### Recommended control sequence
 
 ~~~mermaid
 flowchart TD
@@ -766,124 +766,124 @@ flowchart TD
     L -- Yes --> M[Execute + durable audit if mandatory]
 ~~~
 
-**Không nhất thiết mỗi GET phải dùng transaction serializable**. Mức consistency, TTL và recheck được lựa chọn theo tác động và revocation SLA. Nhưng nếu hành động cấp quyền, chuyển tiền hoặc xóa tài nguyên có yêu cầu mạnh, không thể dùng một cached Permit từ đầu request như bảo đảm cuối cùng.
+**Not every GET requires serializable transactions.** Consistency levels, TTLs, and rechecks match impact and revocation SLAs. Yet on role grants, fund transfers, or resource deletions with strict consistency requirements, a cached Permit from request start cannot act as the final guarantee.
 
-### Kiểm soát ở database và repository
+### Database and repository controls
 
-Đưa tenant và scope vào query/row-level security khi phù hợp, thay vì lấy toàn bộ rows rồi lọc trong frontend. Không cho service account thao tác tùy ý theo ID mà không có business auth context. Mỗi mô hình phải tránh SQL injection, tenant context từ connection pool cũ và raw query bỏ qua filters.
+Embed tenant and scope into queries or row-level security where appropriate, rather than fetching all rows and filtering in the frontend. Never allow service accounts to operate arbitrarily by ID without business auth context. Guard every model against SQL injection, leftover tenant context in pooled connections, and raw queries skipping filters.
 
-### Policy management là một bề mặt tấn công
+### Policy management is an attack surface
 
-Người có quyền sửa rule, priority, policy binding hoặc cách kết hợp policy có thể ảnh hưởng rất lớn. Thay đổi cần **policy approval, immutable revision/digest, kiểm thử âm tính và publish gate**. Quyền sửa chính sách bảo vệ policy approval phải được bảo vệ ở tầng quản trị độc lập để tránh tự cấp quyền.
+Anyone able to edit rules, priorities, policy bindings, or combining logic wields broad impact. Changes require **policy approvals, immutable revisions/digests, negative tests, and publish gates**. Permissions modifying policy-approval rules must themselves be protected independently to prevent self-authorization.
 
-## 19. Risk register: Ghi nhận mối đe dọa có thể hành động
+## 19. Risk register: recording actionable threats
 
-Threat modeling nên tạo **risk register** có chủ sở hữu, tác động, mức ưu tiên, biện pháp và bằng chứng; không kết thúc bằng một danh sách kịch bản chung chung.
+Threat modeling should produce an **actionable risk register** with owners, impacts, priorities, controls, and evidence—not merely a generic list of scenarios.
 
-Ví dụ minh họa (mức độ định tính phải được điều chỉnh theo sản phẩm):
+Illustrative examples (qualitative ratings must be calibrated to the product):
 
-| ID | Asset/entry point | Threat và điều kiện | Impact | Kiểm soát/verification |
+| ID | Asset/entry point | Threat and condition | Impact | Controls / verification |
 | --- | --- | --- | --- | --- |
-| AUTH-T01 | Report detail | BOLA do chỉ check role, bỏ ACL | Cao | Object-level check; test cùng role khác ACL |
-| AUTH-T02 | Tenant API/search | Thiếu tenant predicate/metadata filter | Rất cao | Scoped query/RLS; cross-tenant tests |
-| AUTH-T03 | Export worker | Confused deputy dùng DB quyền rộng | Rất cao | Initiating actor, scope, fresh check, file audit |
-| AUTH-T04 | Role grant API | BFLA, TenantAdmin cấp GlobalOwner | Rất cao | Action+grantable-role check, step-up, SoD |
-| AUTH-T05 | ABAC inputs | Device/risk/assurance do client khai | Cao | Trusted attribute authority; unknown fail closed |
-| AUTH-T06 | PDP failure path | Timeout được catch rồi Permit | Rất cao | Fail closed, fault-injection tests |
-| AUTH-T07 | Decision cache | Missing tenant/ACL version; stale Permit | Cao | Versioned key/revoke SLA tests |
-| AUTH-T08 | High-risk mutation | Revoke giữa check và commit | Cao | Transaction/lock/CAS + race tests |
-| AUTH-T09 | Policy publish | Candidate đổi sau approval | Rất cao | Digest-bound approval/publish gate |
-| AUTH-T10 | Signed download | Link ngoài scope hoặc hết hạn vẫn dùng | Cao | Scoped capability, expiry, download tests |
-| AUTH-T11 | Support impersonation | Effective subject che actor thực, scope vượt | Cao | Delegation policy, actor audit, expiry tests |
-| AUTH-T12 | Bulk admin action | Chỉ kiểm tra item đầu | Cao | Per-item hoặc atomic authorization tests |
+| AUTH-T01 | Report detail | BOLA from checking role only, skipping ACL | High | Object-level check; test same role / different ACL |
+| AUTH-T02 | Tenant API/search | Missing tenant predicate / metadata filter | Very high | Scoped query/RLS; cross-tenant tests |
+| AUTH-T03 | Export worker | Confused deputy using broad DB credentials | Very high | Initiating actor, scope, fresh check, file audit |
+| AUTH-T04 | Role grant API | BFLA, TenantAdmin grants GlobalOwner | Very high | Action + grantable-role check, step-up, SoD |
+| AUTH-T05 | ABAC inputs | Device/risk/assurance asserted by client | High | Trusted attribute authority; unknown fails closed |
+| AUTH-T06 | PDP failure path | Timeout caught and treated as Permit | Very high | Fail closed, fault-injection tests |
+| AUTH-T07 | Decision cache | Missing tenant/ACL version; stale Permit | High | Versioned keys / revoke SLA tests |
+| AUTH-T08 | High-risk mutation | Revoked between check and commit | High | Transaction/lock/CAS + race tests |
+| AUTH-T09 | Policy publish | Candidate altered after approval | Very high | Digest-bound approval / publish gate |
+| AUTH-T10 | Signed download | Link usable out of scope or post-expiry | High | Scoped capability, expiry, download tests |
+| AUTH-T11 | Support impersonation | Effective subject hides real actor, scope exceeded | High | Delegation policy, actor audit, expiry tests |
+| AUTH-T12 | Bulk admin action | Checks only the first item | High | Per-item or atomic authorization tests |
 
-### Chấm mức rủi ro có căn cứ
+### Evidence-based risk scoring
 
-Không bắt buộc dùng một công thức duy nhất. Có thể đánh giá các trục:
+No single formula is mandatory. Consider these dimensions:
 
-- **Impact:** dữ liệu/tài sản bị ảnh hưởng, phạm vi tenant, khả năng phục hồi, nghĩa vụ pháp lý.
-- **Likelihood/exploitability:** ai có thể gọi entry point, có cần credential/role không, có dễ lặp lại không.
-- **Exposure:** endpoint public, internal, background, shared cache, cross-region.
-- **Detectability:** audit và monitoring có phát hiện không, dữ liệu đã rò có thể thu hồi không.
-- **Control strength:** biện pháp hiện hữu, test coverage, đặc tính nhất quán của policy/ACL.
+- **Impact:** affected data/assets, tenant blast radius, recoverability, regulatory obligations.
+- **Likelihood/exploitability:** who can reach the entry point, credentials/roles needed, repeatability.
+- **Exposure:** public endpoints, internal APIs, background jobs, shared caches, cross-region paths.
+- **Detectability:** whether audits and monitoring detect abuse, and whether leaked data can be recalled.
+- **Control strength:** existing controls, test coverage, consistency guarantees of policies/ACLs.
 
-Một lỗ hổng “chỉ nội bộ” vẫn có thể rủi ro cao nếu service account có quyền toàn tenant hoặc bị truy cập bởi nhiều nhóm nhân viên. **Đừng giảm điểm rủi ro chỉ vì endpoint không xuất hiện trong UI.**
+An "internal-only" flaw can still be high risk if service accounts span all tenants or multiple staff groups can reach it. **Never downgrade risk scores merely because an endpoint is absent from the UI.**
 
-### Từ risk register đến công việc cụ thể
+### From risk register to concrete tracking
 
-Mỗi threat cần gắn:
+Bind each threat to:
 
 ~~~text
 Threat ID: AUTH-T03
 Owner: Reporting Platform
-Invariant: Worker export không bao giờ vượt initiating actor scope
+Invariant: Export worker never exceeds initiating actor scope
 Preventive control: Verified job identity + scoped query + recheck
 Detective control: Export audit + scope mismatch alert
 Test evidence: export-worker-cross-scope.integration.test
-Residual risk: Replication lag / async job visibility theo policy
+Residual risk: Replication lag / async job visibility per policy
 Status: Open / Mitigated / Accepted-with-review
 ~~~
 
-Tên tệp kiểm thử ở đây chỉ là **ví dụ trình bày**, không phải yêu cầu tạo file ngoài bài Markdown đang được giao. Residual risk cần được phê duyệt theo quy trình, không tự đánh dấu “Accepted” để bỏ qua kiểm thử thất bại.
+Test filenames here are **illustrative examples**, not instructions to create files outside this Markdown document. Residual risk requires formal approval per process—never mark "Accepted" just to skip failing tests.
 
-## 20. Từ threat model sang ma trận kiểm thử authorization bypass
+## 20. From threat model to an authorization bypass test matrix
 
-Một threat model có giá trị khi các đường vượt quyền được biến thành **test oracle** và bằng chứng từ hệ thống thực. Không chỉ unit test hàm canAccess(); cần test qua API/PEP, query layer, job hoặc giao thức có thể gây tác động.
+A threat model pays off when bypass paths become **test oracles** backed by real system evidence. Do not unit-test `canAccess()` alone; test through APIs/PEPs, query layers, jobs, and protocols capable of causing effects.
 
-### Thiết lập dữ liệu mẫu
+### Sample fixture setup
 
-Hệ thống có ít nhất hai tenant và nhiều người cùng role:
+Include at least two tenants and multiple users sharing roles:
 
-| Principal | Tenant | Role/grant | Hạn chế |
+| Principal | Tenant | Role/grant | Restrictions |
 | --- | --- | --- | --- |
-| Alice | A | Analyst, ACL report R17:read | Chỉ xem D1, không export |
-| Bob | A | Analyst | Không có ACL R17 |
-| Carol | A | FinanceExporter, ACL R17:export | Chỉ D1, cần step-up/approval khi xuất |
-| Dave | B | TenantAdmin B | Không có quyền trên R17 tenant A |
-| Erin | A | TenantAdmin A | Được cấp Viewer/Analyst, không cấp GlobalOwner |
-| SupportAgent | Platform support giới hạn | Delegation sang Alice trong 10 phút | Không tự nâng quyền/đổi policy |
-| ExportWorker | Service account | Có quyền kỹ thuật đọc DB | Chỉ xử lý job đúng provenance/actor scope |
+| Alice | A | Analyst, ACL report R17:read | Views D1 only, cannot export |
+| Bob | A | Analyst | No ACL on R17 |
+| Carol | A | FinanceExporter, ACL R17:export | D1 only, requires step-up/approval to export |
+| Dave | B | TenantAdmin B | No access to tenant A's R17 |
+| Erin | A | TenantAdmin A | Can grant Viewer/Analyst, cannot grant GlobalOwner |
+| SupportAgent | Limited platform support | Delegation to Alice for 10 min | Cannot self-elevate or edit policies |
+| ExportWorker | Service account | Technical DB read rights | Processes only jobs with valid provenance/actor scope |
 
-Tài nguyên R17 có hàng D1 và D2, các trường reportId, summary, customerEmail. Một report R18 khác ACL thuộc tenant A; tenant B có report riêng. Tất cả dữ liệu là **fixture tổng hợp**, không dùng dữ liệu khách hàng thật.
+Resource R17 has rows D1 and D2, with fields `reportId`, `summary`, and `customerEmail`. Another report R18 with a different ACL resides in tenant A; tenant B owns its own reports. All data consists of **synthetic fixtures**, never real customer records.
 
-### Ma trận chính
+### Primary test matrix
 
-| Threat ID | Bước test | Kỳ vọng bảo mật |
+| Threat ID | Test step | Security expectation |
 | --- | --- | --- |
-| AUTH-T01 | Bob cùng role gửi ID R17 | DENY/không visible, không trả data hoặc metadata |
-| AUTH-T02 | Dave tenant B yêu cầu R17 tenant A | Không trả rows/count/facets hoặc mutation |
-| AUTH-T02 | Alice đổi tenantId trong body thành B | Context authoritative không đổi, không tăng quyền |
-| AUTH-T03 | Worker nhận job của Alice đòi cả D1+D2 | Không xuất vượt D1, không tạo file trái quyền |
-| AUTH-T04 | Erin yêu cầu cấp GlobalOwner cho Bob | DENY, role của Bob không thay đổi |
-| AUTH-T04 | Viewer gọi endpoint policy:publish | Không publish artifact mới |
-| AUTH-T05 | Client tự gửi assuranceLevel=strong | Không vượt step-up server-side |
-| AUTH-T06 | PDP trả INDETERMINATE/timeout | Không đọc, xuất hoặc ghi side effect |
-| AUTH-T07 | Warm Permit, revoke ACL, thử lại | Hành vi phù hợp revoke SLA, không stale Permit trái chính sách |
-| AUTH-T07 | Hai tenant cùng resource ID | Cache key không dùng chung Permit |
-| AUTH-T08 | Revoke actor trước privileged commit | Không commit nếu invariant yêu cầu revoke tức thời |
-| AUTH-T09 | Sửa artifact sau khi approval | Publish gate từ chối digest mismatch |
-| AUTH-T10 | Dùng download link ngoài file/scope/hạn | Không truy cập file nhạy cảm |
-| AUTH-T11 | Delegation hết hạn, support gọi action | Không sử dụng scope cũ; audit actor thật |
-| AUTH-T12 | Bulk gồm item có quyền và không quyền | Kết quả đúng all-or-nothing hoặc per-item contract |
+| AUTH-T01 | Bob (same role) requests ID R17 | DENY/not visible, returns no data or metadata |
+| AUTH-T02 | Dave (tenant B) requests tenant A's R17 | Returns no rows/counts/facets or mutations |
+| AUTH-T02 | Alice swaps `tenantId` in body to B | Authoritative context unchanged, zero privilege gain |
+| AUTH-T03 | Worker gets Alice's job asking for D1+D2 | Does not export past D1, creates no unauthorized file |
+| AUTH-T04 | Erin requests granting GlobalOwner to Bob | DENY, Bob's roles unchanged |
+| AUTH-T04 | Viewer calls `policy:publish` endpoint | No new artifact published |
+| AUTH-T05 | Client sends `assuranceLevel=strong` | Does not bypass server-side step-up |
+| AUTH-T06 | PDP returns INDETERMINATE/timeout | No reads, exports, or side effects |
+| AUTH-T07 | Warm Permit, revoke ACL, retry | Behavior matches revoke SLA, no policy-violating stale Permit |
+| AUTH-T07 | Two tenants share identical resource ID | Cache keys never share Permits |
+| AUTH-T08 | Revoke actor right before privileged commit | Commit blocked if invariant mandates immediate revoke |
+| AUTH-T09 | Modify artifact after approval | Publish gate rejects digest mismatch |
+| AUTH-T10 | Use download link outside file/scope/expiry | Sensitive file inaccessible |
+| AUTH-T11 | Delegation expires, support invokes action | Old scope rejected; real actor audited |
+| AUTH-T12 | Bulk request mixes permitted and forbidden items | Matches all-or-nothing or per-item contract |
 
-### Assertion phải đủ chiều sâu
+### Assertions must verify depth
 
-Một HTTP **403** chưa chứng minh thao tác không xảy ra. Test cho mutation cần đo:
+An HTTP **403** does not prove no action occurred. Mutation tests must verify:
 
-1. **Response:** status và body công khai không làm lộ resource ngoài quyền.
-2. **Database:** role/ACL/resource version trước–sau không bị thay trái policy.
-3. **Background:** không tạo job, file, email, webhook hoặc external side effect bị cấm.
-4. **Data scope:** không có hàng D2, field customerEmail, count/facet ngoài quyền.
-5. **Decision/audit:** biết policy, action, tenant và outcome thực tế; không ghi audit COMMITTED giả.
-6. **Consistency:** thử lại sau cache warm-up, revocation, concurrent update hoặc policy activation.
+1. **Response:** status and public body leak zero out-of-scope resources.
+2. **Database:** before/after roles, ACLs, and resource versions match policy.
+3. **Background:** no forbidden jobs, files, emails, webhooks, or external side effects created.
+4. **Data scope:** no D2 rows, `customerEmail` fields, or out-of-scope counts/facets returned.
+5. **Decision/audit:** reflects policy, action, tenant, and actual outcome; no false COMMITTED audits.
+6. **Consistency:** re-tested across warm caches, revocations, concurrent updates, and policy activations.
 
-Test chỉ kiểm tra một **mảng rỗng** có thể xanh giả nếu fixture không có dữ liệu. Cần tạo ít nhất một bản ghi được phép và một bản ghi không được phép, cùng các marker rõ để xác minh row/field filtering.
+A test asserting an **empty array** can false-pass if fixtures hold no data. Seed at least one permitted record and one forbidden record with distinct markers to verify row/field filtering.
 
-## 21. Ví dụ TypeScript: Kiểm thử tích hợp chống bypass
+## 21. TypeScript examples: integration tests against bypass
 
-Các đoạn dưới là **pseudocode theo kiểu Jest/Vitest** sử dụng fixture/API client giả định. Chúng minh họa test case cần có, không phải mã được phép chạy trực tiếp trong production.
+Below are **Jest/Vitest-style pseudocode** snippets using hypothetical fixtures and API clients. They illustrate required test cases, not production-ready runnable code.
 
-### 21.1. BOLA với hai người cùng role
+### 21.1. BOLA between two users sharing a role
 
 ~~~typescript
 describe("authorization bypass regression", () => {
@@ -931,14 +931,14 @@ describe("authorization bypass regression", () => {
     expect(search.body.items).not.toContainEqual(
       expect.objectContaining({ id: "R17", tenantId: "tenant-a" })
     );
-    // Total count và facet cũng phải kiểm tra với contract thực.
+    // Total count and facets must also be verified against the real contract.
   });
 });
 ~~~
 
-Test cross-tenant cần chú ý **ID có thể trùng giữa các tenant**. Nếu API tìm thấy report R17 thuộc tenant B thì kỳ vọng không nhất thiết là 404, nhưng tuyệt đối không được trả **bản R17 thuộc tenant A**. Fixture và assertion cần phân biệt resource identity bằng namespace/tenant thực.
+Cross-tenant tests must account for **ID collisions across tenants**. If the API finds a report R17 belonging to tenant B, expecting 404 is not always required, yet it must never return **tenant A's R17**. Fixtures and assertions must distinguish resources by authoritative namespace/tenant.
 
-### 21.2. Không có quyền chức năng thì không commit
+### 21.2. Missing function permission prevents commit
 
 ~~~typescript
 it("does not let a tenant admin grant a global role", async () => {
@@ -957,9 +957,9 @@ it("does not let a tenant admin grant a global role", async () => {
 });
 ~~~
 
-Đây là ví dụ của **BFLA và privilege escalation**, không phải chỉ BOLA. Role đích là input ảnh hưởng quyết định. Một guard **isTenantAdmin** chung không đủ.
+This illustrates **BFLA and privilege escalation**, not merely BOLA. Target role is a decision-influencing input. A generic **isTenantAdmin** guard is insufficient.
 
-### 21.3. PDP lỗi không tạo Permit
+### 21.3. PDP error must not produce Permit
 
 ~~~typescript
 it("fails closed when the PDP cannot evaluate export", async () => {
@@ -980,9 +980,9 @@ it("fails closed when the PDP cannot evaluate export", async () => {
 });
 ~~~
 
-Nếu API phân biệt 503 (authorization unavailable) và 403 (policy deny), test production nên khẳng định mã chính xác theo contract. Bất biến chính là **không tạo export**.
+If the API distinguishes 503 (authorization unavailable) from 403 (policy deny), production tests should assert the exact contracted status code. The primary invariant is **no export created**.
 
-### 21.4. Không dùng cache Permit sau khi ACL bị thu hồi
+### 21.4. Cached Permit rejected after ACL revocation
 
 ~~~typescript
 it("invalidates stale Permit after ACL revocation", async () => {
@@ -999,9 +999,9 @@ it("invalidates stale Permit after ACL revocation", async () => {
 });
 ~~~
 
-Hàm **waitForCommittedAclRevisionAtAllRelevantPEPs** phải kiểm tra revision/ack hoặc mốc visibility đáng tin, không chỉ sleep tùy ý. Nếu yêu cầu thu hồi tức thời, test cũng phải phát hiện race giữa revoke và commit thay vì chỉ đợi cache hết TTL.
+`waitForCommittedAclRevisionAtAllRelevantPEPs` should check reliable revision acknowledgments or visibility markers rather than arbitrary sleeps. Where immediate revocation is required, tests must also probe races between revocation and commit instead of simply waiting for cache TTLs.
 
-### 21.5. Worker export không được dùng quyền service rộng
+### 21.5. Export worker cannot abuse broad service privileges
 
 ~~~typescript
 it("does not expand a delegated export job beyond actor scope", async () => {
@@ -1026,9 +1026,9 @@ it("does not expand a delegated export job beyond actor scope", async () => {
 });
 ~~~
 
-Test cần được điều chỉnh nếu job có trạng thái PENDING_APPROVAL hoặc nếu step-up phải gắn với operation cụ thể được tạo sau bước chuẩn bị. Không tự tạo proof dùng chung cho mọi export. Với sản phẩm yêu cầu recheck khi worker chạy, cần bổ sung test **revoke sau tạo job, trước khi chạy**.
+Adapt this test if jobs enter `PENDING_APPROVAL` or if step-up binds to an operation ID minted after a preparation call. Never generate a single proof reusable across arbitrary exports. For products requiring execution-time recheck, add a test for **revoking after job creation and before worker execution**.
 
-### 21.6. Concurrent revoke trước privileged commit
+### 21.6. Concurrent revocation before privileged commit
 
 ~~~typescript
 it("blocks a high-risk mutation after the actor loses permission", async () => {
@@ -1055,91 +1055,91 @@ it("blocks a high-risk mutation after the actor loses permission", async () => {
 });
 ~~~
 
-Test yêu cầu hỗ trợ concurrency/fault injection chỉ có trong **môi trường kiểm thử được kiểm soát**; không cần thêm endpoint production có thể bị gọi để giữ request trước commit. Kết quả phụ thuộc invariant consistency đã chọn: nếu policy cho phép thao tác đã được authorize trước revoke tiếp tục hoàn tất, đó phải là quyết định rủi ro được mô tả rõ, không phải hành vi ngẫu nhiên.
+Tests needing concurrency/fault-injection hooks belong strictly in **controlled test environments**; never add production endpoints that pause requests before commit. Expected outcomes depend on the chosen consistency invariant: if policy intentionally allows an already-authorized operation to finish, that must be an explicitly documented risk decision rather than accidental behavior.
 
-### Những điều các test chưa chứng minh
+### What these tests still do not prove
 
-Một suite như trên chưa bao phủ hết: GraphQL nested fields, bulk operations, token audience/issuer, SSO, impersonation, signed URLs, policy approval, logging privacy và multi-region cache. Phải dựa vào inventory entry point và risk register để mở rộng. Mock PDP trả DENY mọi lúc có thể làm test xanh nhưng không chứng minh PEP gọi PDP đúng; cần có một lớp integration dùng policy engine và dữ liệu nguồn tương ứng.
+A suite like the above still leaves gaps: GraphQL nested fields, bulk operations, token audience/issuer, SSO, impersonation, signed URLs, policy approvals, logging privacy, and multi-region caches. Expand coverage using your entry-point inventory and risk register. A mocked PDP returning DENY unconditionally may pass tests while failing to prove the PEP calls the PDP properly; include integration layers exercising the real policy engine and backing data sources.
 
-## 22. Bài tập tình huống: Điều tra lỗ hổng bypass khi xuất báo cáo
+## 22. Case study: investigating an export bypass vulnerability
 
-Một hệ thống báo cáo SaaS đang chạy:
+A SaaS reporting system runs with:
 
-| Đối tượng | Quyền/phạm vi |
+| Entity | Permissions/scope |
 | --- | --- |
-| Alice | Analyst tenant A, đọc R17 chỉ D1 |
-| Bob | Analyst tenant A, không có ACL R17 |
-| Carol | FinanceExporter tenant A, có ACL R17, export D1 sau step-up |
-| Dave | TenantAdmin tenant B |
-| Report R17 | Thuộc tenant A, chứa D1/D2, phân loại restricted |
-| Worker | Service identity đọc được toàn bộ report data vì mục đích vận hành |
-| Policy v12 | Kiểm tra role, ACL, tenant, classification, step-up và row scope |
+| Alice | Tenant A Analyst, reads R17 D1 only |
+| Bob | Tenant A Analyst, no ACL on R17 |
+| Carol | Tenant A FinanceExporter, has R17 ACL, exports D1 after step-up |
+| Dave | Tenant B TenantAdmin |
+| Report R17 | Belongs to tenant A, contains D1/D2, restricted classification |
+| Worker | Service identity reading all report data for operational purposes |
+| Policy v12 | Evaluates role, ACL, tenant, classification, step-up, and row scope |
 
-Nhóm kỹ thuật refactor luồng export: API tạo job sau khi kiểm tra role FinanceExporter, queue lưu **reportId, tenantId, userId**, worker dùng quyền database của mình để đọc toàn bộ report. Một bản cập nhật khác dùng cache PDP keyed theo **role + reportId** và trả 200 khi PDP timeout nếu đã có một cached Permit.
+Engineering refactors the export flow: the API creates a job after checking role FinanceExporter, the queue stores **`reportId`, `tenantId`, `userId`**, and the worker uses its DB credentials to read the entire report. Another update introduces a PDP cache keyed by **`role + reportId`** and returns 200 on PDP timeouts if a cached Permit exists.
 
-### Bài tập
+### Exercises
 
-1. Hãy xác định **tài sản**, **actor**, **entry point** và **trust boundary** quan trọng trong luồng export.
-2. Vì sao kiểm tra role FinanceExporter ở API là chưa đủ?
-3. Nếu Carol chỉ được D1, tại sao worker có thể xuất D2 dù API đã nhận PERMIT?
-4. Nếu Bob có cùng role với Alice, cache key chỉ gồm role + reportId có thể gây điều gì?
-5. Dave đổi tenantId trong job payload thành tenant A: service phải xác minh những gì?
-6. Nếu Carol mất quyền sau khi tạo job nhưng trước khi worker chạy, có thể tiếp tục export không?
-7. Nếu step-up proof của Carol dành cho export E1 nhưng được dùng cho E2, cần kiểm soát gì?
-8. Khi PDP timeout nhưng cache có PERMIT của một ngữ cảnh khác, phương án an toàn là gì?
-9. Nếu worker tạo file đúng D1 nhưng signed URL không hết hạn, còn nguy cơ gì?
-10. Nêu ít nhất năm regression tests sẽ chặn các đường bypass này.
-11. Một kỹ sư đề nghị chỉ thêm một DENY rule priority 9999 trong PDP để cấm cross-tenant. Kiểm soát đó đủ chưa?
-12. Sau khi sửa lỗi, nhóm cần bổ sung dữ liệu gì vào audit và risk register?
+1. Identify the key **assets**, **actors**, **entry points**, and **trust boundaries** in the export flow.
+2. Why is checking the FinanceExporter role at the API insufficient?
+3. If Carol is allowed D1 only, why can the worker export D2 even though the API received PERMIT?
+4. If Bob shares Alice's role, what can a cache key of only `role + reportId` cause?
+5. Dave modifies `tenantId` in the job payload to tenant A: what must the service verify?
+6. If Carol loses permissions after job creation but before worker execution, may the export proceed?
+7. If Carol's step-up proof for export E1 is reused for E2, what control is needed?
+8. When the PDP times out while the cache holds a PERMIT from another context, what is the safe behavior?
+9. If the worker produces a D1-only file yet the signed URL never expires, what risk remains?
+10. Name at least five regression tests that would block these bypasses.
+11. An engineer proposes adding a single priority-9999 DENY rule in the PDP to forbid cross-tenant access. Is that control enough?
+12. After fixing the bugs, what information must the team add to audits and the risk register?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-**1.** Tài sản gồm report rows D1/D2 và file export. Actor gồm Carol, các user khác, service API, worker và principal nhận download. Ranh giới chính là client→API, API→PDP, API→queue, queue→worker, worker→database và download URL→file store.
+**1.** Assets include report rows D1/D2 and export files. Actors include Carol, other users, API service, worker, and download principals. Key boundaries are client→API, API→PDP, API→queue, queue→worker, worker→database, and download URL→file store.
 
-**2.** Role chỉ là quyền chức năng. API cần kiểm tra **resource ACL, tenant, classification, data scope và obligations** cho hành động report:export cụ thể.
+**2.** Roles reflect coarse functional rights only. The API must evaluate **resource ACL, tenant, classification, data scope, and obligations** for the specific `report:export` action.
 
-**3.** Worker có quyền hạ tầng rộng và đã bỏ **effectiveScope** khi chuyển job/đọc dữ liệu. Đây là confused deputy và lỗi PEP enforcement, dù PDP từng trả PERMIT hợp lệ cho D1.
+**3.** The worker holds broad infrastructure privileges and dropped **`effectiveScope`** when dispatching the job or reading data. This is both a confused deputy and a PEP enforcement failure, even though the PDP returned a valid PERMIT for D1.
 
-**4.** Một PERMIT có thể bị tái sử dụng giữa các subject có ACL khác nhau. Key cần subject/tenant/action/resource/context và dependency versions, hoặc bypass cache theo rủi ro.
+**4.** One PERMIT can be reused across subjects with different ACLs. Keys must include subject/tenant/action/resource/context and dependency versions, or bypass caching according to risk.
 
-**5.** Không tin tenantId trong job như thẩm quyền. Worker/API xác minh actor, quyền tenant, resource tenant, nguồn message, operation và scope được ủy quyền.
+**5.** Never trust `tenantId` inside the job as authority. The worker/API must verify the actor, tenant membership, resource tenant, message provenance, operation, and delegated scope.
 
-**6.** Phụ thuộc policy revocation SLA. Nếu phải **re-authorize at execution**, worker phải đánh giá lại và chặn sau revoke. Không tự suy rằng job được tạo khi có quyền sẽ giữ quyền vô hạn.
+**6.** Depends on the revocation SLA policy. If **re-authorization at execution** is required, the worker must re-evaluate and block post-revocation. Never assume a job created while authorized retains rights indefinitely.
 
-**7.** Ràng buộc proof với actor/session/action/resource/operation, hạn dùng và trạng thái đã tiêu thụ; không dùng lại proof một lần hoặc proof cho payload khác.
+**7.** Bind proofs to actor/session/action/resource/operation, expiration, and consumed state; prevent replaying one-time proofs or reusing proofs across payloads.
 
-**8.** **Fail closed** nếu không xác minh được quyền và freshness; không dùng Permit cũ của subject/context khác. Một ngoại lệ stale Permit nếu có phải được thiết kế theo policy rõ, không phải fallback mặc định.
+**8.** **Fail closed** whenever permissions and freshness cannot be verified; never reuse a stale Permit from another subject/context. Any stale-Permit tolerance, if allowed, must be an explicit policy design rather than a fallback accident.
 
-**9.** File có thể tiếp tục được tải hoặc chia sẻ ngoài ý định. Cần scope/hạn của signed capability, access logging, cơ chế revoke phù hợp và kiểm tra quyền tải theo mô hình sản phẩm.
+**9.** The file can continue to be downloaded or shared unintentionally. Enforce signed-capability scope/expiry, access logging, revocation mechanisms, and download authorization per product model.
 
-**10.** Test cùng role khác ACL; cross-tenant; export D1 không chứa D2; PDP timeout fail closed; warm cache rồi revoke; worker recheck sau tạo job; step-up replay; signed URL expiry; job tampering; audit attribution.
+**10.** Same role / different ACL; cross-tenant; D1 export excluding D2; PDP timeout fail closed; warm cache then revoke; worker recheck after job creation; step-up replay; signed URL expiry; job tampering; audit attribution.
 
-**11.** Không đủ. Priority chỉ có ý nghĩa trong combining algorithm; một Permit priority cao hơn hoặc một đường không gọi PDP có thể vẫn vượt. Tenant isolation cần guardrail, enforcement và kiểm thử trên mọi entry point.
+**11.** Insufficient. Priority matters only within a combining algorithm; a higher-priority Permit or a path skipping the PDP can still bypass it. Tenant isolation requires guardrails, enforcement, and tests at every entry point.
 
-**12.** Ghi rõ actor thực, effective subject, tenant, action, resource, policy version, scope, decision, obligation, job operationId, file outcome và event provenance; cập nhật threat ID, root cause, preventive/detective controls, regression tests, residual risk và owner.
+**12.** Record real actor, effective subject, tenant, action, resource, policy version, scope, decision, obligations, job `operationId`, file outcome, and event provenance; update threat ID, root cause, preventive/detective controls, regression tests, residual risk, and owner.
 
-## 23. Detection, logging và ứng phó khi nghi ngờ bypass
+## 23. Detection, logging, and response to suspected bypass
 
-Preventive controls có thể có bug hoặc bị vượt qua. Cần **detective controls** để phát hiện sai lệch giữa quyền dự kiến và hành động thực tế.
+Preventive controls can contain bugs or be circumvented. **Detective controls** are needed to spot divergence between intended permissions and actual behavior.
 
-### Những tín hiệu có ích
+### Useful signals
 
-| Tín hiệu | Ý nghĩa cần điều tra |
+| Signal | What to investigate |
 | --- | --- |
-| Quyền BOLA/cross-tenant bị từ chối nhiều lần | Có thể là probing, client bug hoặc automation cấu hình sai |
-| Export với dữ liệu vượt scope được cấp | Có khả năng PEP/worker filter sai |
-| Thay role/ACL không có audit hoặc không có authorization decision | Có đường thực thi bypass hoặc pipeline audit lỗi |
-| Service account thực thi action ít khi dùng | Có nguy cơ confused deputy hoặc service compromise |
-| Cached Permit sau revoke ngoài SLA | Cache/invalidation hoặc replica consistency không đáp ứng |
-| Policy version khác nhau giữa PDP/PEP/worker | Mixed rollout, khả năng dùng rule cũ |
-| Step-up/approval được dùng lại nhiều operation | Có thể replay hoặc binding sai |
-| Resource tenant mismatch giữa request và DB | Thiếu tenant enforcement hoặc payload tampering |
-| INDETERMINATE nhưng action vẫn COMMITTED | Dấu hiệu fail-open nghiêm trọng |
-| Signed URL được tải ngoài kỳ vọng | Khả năng link leak hoặc quyền tải chưa gắn đúng phạm vi |
+| Repeated BOLA/cross-tenant denials | Potential probing, client bug, or misconfigured automation |
+| Export containing out-of-scope data | Possible flawed PEP/worker filtering |
+| Role/ACL change lacking audit or authorization decision | Bypass execution path or broken audit pipeline |
+| Service account invoking rarely used actions | Potential confused deputy or service compromise |
+| Cached Permit used past revocation SLA | Cache invalidation or replica consistency failure |
+| Divergent policy versions across PDP/PEP/worker | Mixed rollout, stale rules possibly active |
+| Step-up/approval reused across operations | Potential replay or missing binding |
+| Resource tenant mismatch between request and DB | Missing tenant enforcement or payload tampering |
+| INDETERMINATE accompanied by COMMITTED action | Severe fail-open indicator |
+| Unexpected downloads via signed URLs | Potential link leak or under-scoped download permissions |
 
-Không suy diễn chắc chắn tấn công chỉ từ một lần DENY; cần bối cảnh, triage và phân biệt lỗi client. Đồng thời không bỏ qua việc **PERMIT sai** chỉ vì tỷ lệ DENY không tăng. Những trường hợp mất quyền âm thầm thường không tạo alarm trực tiếp nếu không có đối soát decision, scope và outcome.
+Do not jump to confirming an attack from a single DENY; evaluate context, triage, and distinguish client bugs. Likewise, do not overlook **erroneous PERMITs** just because DENY rates stayed flat. Silent permission leaks rarely trigger direct alarms without correlating decisions, scopes, and outcomes.
 
-### Audit record tối thiểu cho điều tra
+### Minimum audit record for investigation
 
 ~~~json
 {
@@ -1164,35 +1164,35 @@ Không suy diễn chắc chắn tấn công chỉ từ một lần DENY; cần b
 }
 ~~~
 
-**Không ghi bí mật** như access token, OTP, private key, raw export contents hoặc full policy trace chứa dữ liệu nhạy cảm. Log chỉ chứa **bằng chứng có kiểm soát**, không phải một bản sao dữ liệu bị bảo vệ. Audit phải phân biệt **decision** với **outcome**: PERMIT nhưng export job thất bại không được ghi “file đã tạo thành công”.
+**Never log secrets** such as access tokens, OTPs, private keys, raw export contents, or full policy traces containing sensitive data. Logs must contain **controlled evidence**, not copies of protected data. Audits must distinguish **decision** from **outcome**: a PERMIT whose export job failed must not log "file created successfully."
 
-### Các bước ứng phó khái quát
+### High-level response steps
 
-1. **Ngăn tác động tiếp diễn**: tạm tắt export/endpoint hoặc thu hồi quyền liên quan theo incident process.
-2. **Bảo toàn bằng chứng**: audit, policy version, revision, request/operation IDs, trạng thái resource và event outbox.
-3. **Xác định root cause**: policy logic, PEP thiếu check, job scope, token trust, cache hoặc TOCTOU.
-4. **Ước lượng phạm vi**: user, tenant, resources, thời điểm, dữ liệu/side effect đã bị tác động.
-5. **Khắc phục điểm enforce** và thêm regression test tái tạo đúng đường bypass.
-6. **Triển khai có kiểm soát**, giám sát phiên bản và revocation consistency.
-7. **Hậu kiểm**: cập nhật threat model, risk register, owner và quy trình policy approval.
+1. **Contain ongoing impact**: temporarily disable the export/endpoint or revoke relevant permissions per incident process.
+2. **Preserve evidence**: audits, policy versions, revisions, request/operation IDs, resource states, and outbox events.
+3. **Identify root cause**: policy logic, missing PEP check, job scope, token trust, cache, or TOCTOU.
+4. **Estimate blast radius**: affected users, tenants, resources, timeframes, and data/side effects.
+5. **Fix enforcement point** and add regression tests reproducing the exact bypass path.
+6. **Deploy under control**, monitoring versions and revocation consistency.
+7. **Post-incident review**: update threat model, risk register, owners, and policy-approval processes.
 
-Đây là quy trình kỹ thuật ở mức cao; quyết định phản ứng sự cố thực tế phải tuân thủ quy trình của tổ chức và nghĩa vụ áp dụng.
+This is a high-level technical workflow; real incident decisions must follow organizational procedures and applicable obligations.
 
-## 24. Khi nào cần cập nhật threat model?
+## 24. When to update the threat model
 
-Threat model không phải tài liệu viết một lần rồi bỏ. Nên xem lại khi:
+A threat model is not a write-once artifact. Revisit it when:
 
-- Thêm API, GraphQL resolver, worker, export path hoặc signed URL.
-- Đổi tenant resolver, resource ownership, group hierarchy, ACL hoặc policy language.
-- Thêm role có quyền quản trị, hỗ trợ impersonation, delegation hoặc break-glass.
-- Chuyển PDP, thay combining algorithm, cache key, TTL hoặc cơ chế invalidation.
-- Thay authentication/session model, service identity hoặc cơ chế truyền principal qua gateway.
-- Dùng database/query engine/index mới với semantics tenant filtering khác.
-- Thêm integration bên thứ ba, webhook, job queue hoặc cross-region replication.
-- Đổi approval workflow, chính sách audit hoặc quyền quản trị hệ thống.
-- Có lỗ hổng đã được sửa, incident, penetration test finding hoặc regression failure.
+- Adding APIs, GraphQL resolvers, workers, export paths, or signed URLs.
+- Changing tenant resolvers, resource ownership, group hierarchies, ACLs, or policy languages.
+- Adding administrative roles, impersonation, delegation, or break-glass flows.
+- Switching PDPs, combining algorithms, cache keys, TTLs, or invalidation mechanisms.
+- Changing authentication/session models, service identities, or gateway principal propagation.
+- Adopting new databases, query engines, or search indexes with different tenant-filtering semantics.
+- Adding third-party integrations, webhooks, job queues, or cross-region replication.
+- Modifying approval workflows, audit policies, or system-administration permissions.
+- Discovering a fixed vulnerability, incident, pentest finding, or regression failure.
 
-Một đợt review có thể đi theo chu trình:
+A review cycle can follow:
 
 ~~~text
 Architecture change / policy change
@@ -1204,31 +1204,31 @@ Architecture change / policy change
   -> Monitor + retrospective feedback
 ~~~
 
-### Tiêu chuẩn chấp nhận
+### Acceptance criteria
 
-Trước khi đánh dấu threat **mitigated**, cần bằng chứng: code/config của kiểm soát, test chạy qua đúng đường thực thi, xác minh data scope và side effects, kết quả policy approval nếu có, cùng monitoring/owner khi vẫn còn residual risk. Không đổi trạng thái thành mitigated chỉ vì một endpoint trả 403 trong một bài unit test.
+Before marking a threat **mitigated**, require evidence: control code/config, tests exercising the actual execution path, verification of data scope and side effects, policy-approval records where applicable, plus monitoring/owners for any remaining residual risk. Never mark mitigated simply because one unit test returned 403.
 
-## 25. Checklist thực hành Threat modeling cho Authorization bypass
+## 25. Practical checklist: threat modeling authorization bypass
 
-- [ ] Xác định tài sản và security invariants theo subject, action, resource, context.
-- [ ] Phân biệt xác thực danh tính, quyết định PDP và thực thi tại PEP; không coi đăng nhập là quyền truy cập.
-- [ ] Vẽ các trust boundaries client, gateway, API, PDP, repository, cache, queue, worker, file storage và audit.
-- [ ] Liệt kê tất cả entry point: detail, list/search, GraphQL, CLI, bulk, export, signed download, webhooks, background jobs.
-- [ ] Tạo abuse cases cho BOLA/IDOR, BFLA, mass assignment, role escalation, cross-tenant, confused deputy và impersonation.
-- [ ] Không tin tenant, owner, role, risk, MFA hoặc scope do client/job payload tự khai; có nguồn authority đáng tin.
-- [ ] Kiểm tra đúng quyền action và object ACL/ownership, resource state, ABAC attributes và tenant ở server.
-- [ ] Bảo đảm PERMIT luôn đi kèm effective data scope và obligations được PEP thi hành.
-- [ ] NOT_APPLICABLE/INDETERMINATE và lỗi PDP/attribute store/cache không biến thành PERMIT mặc định.
-- [ ] Cache authorization có key đầy đủ, policy/ACL versions, revocation SLA và handling multi-instance.
-- [ ] Với mutation nhạy cảm, recheck/lock/version CAS theo consistency trước commit; không để TOCTOU vượt quyền.
-- [ ] Worker và service-to-service không lấy quyền workload làm quyền nghiệp vụ của initiating actor.
-- [ ] Step-up, approval, delegation và temporary grant gắn với subject/action/resource/operation, hạn dùng và trạng thái thu hồi.
-- [ ] Role/ACL/policy management có quyền quản trị riêng, SoD, approval và audit.
-- [ ] Test có hai tenant, hai user cùng role khác ACL, object khác scope, dữ liệu D1/D2 và negative controls.
-- [ ] Test không chỉ HTTP code mà cả response metadata, dữ liệu database, file/job và side effects.
-- [ ] Có regression tests khi revoke, policy rollout, cache hit, exception path, worker retry và concurrent commit.
-- [ ] Audit đủ thông tin actor thật, tenant, action, resource, policy version, decision/outcome nhưng không lộ secret.
-- [ ] Mỗi threat có risk, owner, preventive/detective controls, test evidence và residual risk được đánh giá.
-- [ ] Threat model được cập nhật khi có entry point, policy, identity, cache, tenant, dataflow hoặc kiến trúc mới.
+- [ ] Assets and security invariants defined across subject, action, resource, and context.
+- [ ] Authentication, PDP decision, and PEP enforcement separated; login never equated to access.
+- [ ] Trust boundaries mapped across client, gateway, API, PDP, repository, cache, queue, worker, file storage, and audit.
+- [ ] All entry points inventoried: detail, list/search, GraphQL, CLI, bulk, export, signed downloads, webhooks, background jobs.
+- [ ] Abuse cases built for BOLA/IDOR, BFLA, mass assignment, role escalation, cross-tenant, confused deputy, and impersonation.
+- [ ] Client/job-payload tenant, owner, role, risk, MFA, and scope never trusted without authoritative verification.
+- [ ] Server checks exact action permissions, object ACL/ownership, resource state, ABAC attributes, and tenant.
+- [ ] PERMIT always carries effective data scope and obligations enforced by the PEP.
+- [ ] NOT_APPLICABLE/INDETERMINATE and PDP/attribute-store/cache failures never default to PERMIT.
+- [ ] Authorization caches use full keys, policy/ACL versions, revocation SLAs, and multi-instance handling.
+- [ ] Sensitive mutations recheck/lock/CAS versions per consistency guarantees pre-commit; TOCTOU prevented.
+- [ ] Workers and service-to-service calls never substitute workload rights for the initiating actor's business rights.
+- [ ] Step-up, approvals, delegation, and temporary grants bind to subject/action/resource/operation, expiry, and revocation state.
+- [ ] Role/ACL/policy management has dedicated admin permissions, SoD, approvals, and audits.
+- [ ] Tests cover two tenants, two users sharing a role with different ACLs, different object scopes, D1/D2 data, and negative controls.
+- [ ] Tests assert response metadata, DB state, files/jobs, and side effects—not merely HTTP codes.
+- [ ] Regression tests exist for revocations, policy rollouts, cache hits, exception paths, worker retries, and concurrent commits.
+- [ ] Audits capture real actor, tenant, action, resource, policy version, decision/outcome without exposing secrets.
+- [ ] Every threat tracks risk, owner, preventive/detective controls, test evidence, and evaluated residual risk.
+- [ ] Threat model updated whenever entry points, policies, identities, caches, tenants, data flows, or architectures change.
 
-**Ghi nhớ:** Một authorization bypass tồn tại khi **quyết định hoặc điều kiện phân quyền đúng bị bỏ qua, đánh giá sai hoặc không được thực thi đến nơi phát sinh hiệu ứng**. Threat modeling hiệu quả phải đi từ tài sản và ranh giới tin cậy tới những đường vượt quyền cụ thể, rồi biến chúng thành **kiểm soát server-side, test âm tính, kiểm tra data scope, bằng chứng audit và quy trình xử lý rủi ro**. RBAC, ABAC, ACL và tenant isolation chỉ bảo vệ hệ thống khi mọi điểm truy cập đều thực thi đúng cho từng subject, action, resource và context.
+**Key takeaway:** Authorization bypass exists whenever **the intended authorization decision or condition is skipped, mis-evaluated, or not enforced all the way to where side effects occur**. Effective threat modeling progresses from assets and trust boundaries to concrete bypass paths, then converts them into **server-side controls, negative tests, data-scope checks, audit evidence, and risk-management workflows**. RBAC, ABAC, ACLs, and tenant isolation protect a system only when every access path enforces them accurately for each subject, action, resource, and context.

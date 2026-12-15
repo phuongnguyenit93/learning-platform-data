@@ -1,171 +1,171 @@
-# Số lượng identity trong IAM: đếm đúng đối tượng, hiểu đúng rủi ro
+# Identity Count in IAM: Counting the Right Entities, Understanding the Right Risks
 
-**Số lượng identity** (*identity count*) là một chỉ số nền tảng trong Identity and Access Management (IAM). Chỉ số này trả lời: tại một thời điểm, tổ chức đang quản lý bao nhiêu danh tính số, thuộc những loại nào và đang ở trạng thái vòng đời nào? Con số tưởng như đơn giản nhưng rất dễ sai nếu cộng số tài khoản ứng dụng, bỏ sót tài khoản dịch vụ hoặc không phân biệt người đã nghỉ việc với danh tính đã bị xóa.
+**Identity count** is a foundational metric in Identity and Access Management (IAM). This metric answers: at a given point in time, how many digital identities is the organization managing, what types do they belong to, and what lifecycle states are they in? Although the number seems simple, it is very easy to get wrong if you sum application account counts, omit service accounts, or fail to distinguish departed personnel from deleted identities.
 
-Trong quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**, số lượng identity giúp đối soát việc tiếp nhận nhân sự, chuyển vai trò, ngừng quyền truy cập và phát hiện danh tính tồn dư. Chỉ số cần kết hợp thông tin từ hệ thống nguồn có thẩm quyền, nhà cung cấp danh tính (*Identity Provider — IdP*), hệ thống đăng nhập một lần (*Single Sign-On — SSO*), các kết nối cấp phát như *System for Cross-domain Identity Management — SCIM*, và kho tài khoản tại ứng dụng đích.
+In identity lifecycle management following the **Joiner–Mover–Leaver (JML)** model, identity count helps reconcile employee onboarding, role transitions, access termination, and the detection of residual identities. The metric needs to combine information from authoritative source systems, the Identity Provider (*IdP*), Single Sign-On (*SSO*), provisioning connectors such as *System for Cross-domain Identity Management (SCIM)*, and account stores at target applications.
 
-## 1. Đếm identity, không nhầm với số tài khoản
+## 1. Count identities, do not confuse them with account counts
 
-**Identity** là bản ghi định danh một chủ thể cần được nhận diện, quản lý vòng đời và gắn trách nhiệm trong hệ thống IAM. Chủ thể có thể là con người hoặc một thực thể phi con người (*non-human identity — NHI*) như dịch vụ, workload, bot hoặc tiến trình tự động.
+An **identity** is a record identifying a subject that needs to be recognized, lifecycle-managed, and assigned accountability in the IAM system. A subject can be a human or a non-human entity (*non-human identity — NHI*) such as a service, workload, bot, or automated process.
 
-Một identity có thể sở hữu nhiều **account** tại IdP, hệ điều hành, cơ sở dữ liệu và các ứng dụng. Một account cũng có thể gắn nhiều quyền (*entitlements*) và vai trò (*roles*). Vì vậy, ba phép đếm này phải tách biệt:
+One identity can own multiple **accounts** across the IdP, operating systems, databases, and applications. One account can also be bound to multiple **entitlements** and **roles**. Therefore, these three counts must be kept separate:
 
-| Đối tượng | Câu hỏi đang đo | Ví dụ |
+| Entity | Question being measured | Example |
 |---|---|---|
-| **Identity** | Có bao nhiêu chủ thể số duy nhất đang được quản lý? | Một nhân viên mang mã danh tính `H-1042` |
-| **Account** | Có bao nhiêu tài khoản đã được tạo ở các hệ thống? | `H-1042` có account tại IdP, Git và CRM |
-| **Role/entitlement** | Các chủ thể được cấp bao nhiêu vai trò hoặc quyền cụ thể? | Identity trên có vai trò `developer` và quyền đọc báo cáo |
+| **Identity** | How many unique digital subjects are being managed? | One employee with identity ID `H-1042` |
+| **Account** | How many accounts have been created across systems? | `H-1042` has accounts in the IdP, Git, and CRM |
+| **Role/entitlement** | How many specific roles or permissions are granted to subjects? | The identity above has the `developer` role and report-read permission |
 
-Ví dụ, nhân viên An có một identity nhân sự nhưng có ba account ứng dụng; dashboard **human identity count** ghi nhận **1**, còn dashboard **account count** ghi nhận **3**. Nếu An có thêm tài khoản quản trị đặc quyền, chính sách định danh của tổ chức phải quy định rõ đây là account phụ thuộc identity của An hay một danh tính đặc quyền độc lập. Không tự ý đổi quy tắc đếm giữa các kỳ báo cáo.
+For example, employee An has one HR identity but three application accounts; the **human identity count** dashboard records **1**, while the **account count** dashboard records **3**. If An also has a privileged administrative account, the organization's identity policy must clearly specify whether this is a dependent account of An's identity or an independent privileged identity. Do not arbitrarily change counting rules between reporting periods.
 
-Những nhóm cần xem xét khi xây dựng phạm vi:
+Groups to consider when defining scope:
 
-- **Human identities:** nhân viên, nhà thầu, đối tác, người dùng bên ngoài được tổ chức quản lý. Cần có khóa định danh bền vững và nguồn xác nhận tư cách hợp lệ.
-- **Non-human identities:** tài khoản dịch vụ, workload identity, automation/bot, danh tính được dùng bởi luồng tích hợp. Mỗi identity cần chủ sở hữu nghiệp vụ hoặc kỹ thuật chịu trách nhiệm.
-- **Danh tính đặc quyền và khẩn cấp:** identity/account quản trị, break-glass; cần xác định quan hệ với chủ thể sở hữu, tránh bỏ sót hoặc đếm đôi.
-- **Danh tính khách/được liên kết liên miền:** có thể tồn tại tại nhiều tenant hoặc IdP; cần quy tắc phân biệt một người với các bản ghi liên kết của họ.
+- **Human identities:** employees, contractors, partners, and external users managed by the organization. A persistent identifier key and a source verifying valid status are required.
+- **Non-human identities:** service accounts, workload identities, automation/bots, and identities used by integration flows. Each identity needs a responsible business or technical owner.
+- **Privileged and emergency identities:** administrative identities/accounts and break-glass accounts; their relationship to the owning subject must be defined to avoid omission or double counting.
+- **Guest/cross-domain federated identities:** may exist across multiple tenants or IdPs; rules are needed to distinguish one person from their linked records.
 
-> **Quy tắc cốt lõi:** Một identity được đếm đúng một lần trong một phạm vi và một thời điểm xác định, dựa trên **khóa định danh chuẩn** (*canonical identity ID*). Tổng account, phiên SSO, số token hay số quyền không được dùng làm phép thay thế trực tiếp.
+> **Core rule:** An identity is counted exactly once within a defined scope and point in time, based on a **canonical identity ID**. Total accounts, SSO sessions, token counts, or permission counts must not be used as a direct proxy.
 
-## 2. Chốt định nghĩa trước khi công bố chỉ số
+## 2. Lock down definitions before publishing metrics
 
-Cùng tên “số lượng identity” có thể tạo ra các kết quả rất khác nhau. Mỗi báo cáo phải công bố đủ bốn điều kiện: **phạm vi**, **đơn vị đếm**, **trạng thái được tính**, **thời điểm chốt dữ liệu**.
+The same label "identity count" can produce very different results. Every report must publish all four conditions: **scope**, **counting unit**, **counted states**, and **data cutoff timestamp**.
 
-Ví dụ về quy ước cho một doanh nghiệp:
+Example conventions for an enterprise:
 
-| Chỉ số | Định nghĩa vận hành đề xuất | Ý nghĩa |
+| Metric | Proposed operational definition | Meaning |
 |---|---|---|
-| **Registered identity count** | Số `canonical_identity_id` duy nhất có trạng thái `pending`, `active` hoặc `disabled`, chưa bị xóa vĩnh viễn | Tổng danh tính còn trong phạm vi quản lý vòng đời |
-| **Active identity count** | Số identity có trạng thái vòng đời `active` tại thời điểm chốt | Quy mô chủ thể được đánh dấu đang hoạt động |
-| **Pending identity count** | Số identity đã đăng ký nhưng chưa hoàn tất xác minh/kích hoạt | Tải công việc của quy trình Joiner |
-| **Disabled identity count** | Số identity đang bị vô hiệu hóa, tạm khóa hoặc đã hoàn tất bước vô hiệu hóa khi Leaver | Các bản ghi còn lưu để kiểm soát, đối soát hoặc chờ xóa |
-| **Human identity count** | Số identity thuộc nhóm con người, theo quy tắc định danh chuẩn | Quy mô người dùng quản lý |
-| **Non-human identity count** | Số identity dịch vụ/workload/bot theo quy tắc định danh chuẩn | Quy mô danh tính máy cần chủ sở hữu, vòng đời và kiểm toán |
+| **Registered identity count** | Number of unique `canonical_identity_id` values in `pending`, `active`, or `disabled` state, not permanently deleted | Total identities still within lifecycle management scope |
+| **Active identity count** | Number of identities in the `active` lifecycle state at the cutoff time | Scale of subjects marked as currently active |
+| **Pending identity count** | Number of identities registered but not yet verified/activated | Workload of the Joiner process |
+| **Disabled identity count** | Number of identities currently disabled, suspended, or having completed the disable step on Leaver | Records retained for control, reconciliation, or pending deletion |
+| **Human identity count** | Number of identities in the human group, per canonical identity rules | Scale of managed human users |
+| **Non-human identity count** | Number of service/workload/bot identities per canonical identity rules | Scale of machine identities requiring an owner, lifecycle, and audit |
 
-Các tên trạng thái trên là **ví dụ về mô hình chuẩn hóa**, không phải tên trạng thái bắt buộc của mọi IdP. Tổ chức cần ánh xạ trạng thái từ HRIS, IdP, thư mục và ứng dụng về cùng một từ điển trước khi tổng hợp. Trạng thái `disabled` ở IdP không bảo đảm mọi account đích đều đã bị khóa; việc thu hồi thực tế phải được xác minh riêng.
+The state names above are **examples of a normalized model**, not mandatory state names of every IdP. The organization needs to map states from HRIS, IdP, directories, and applications into a single dictionary before aggregating. A `disabled` state in the IdP does not guarantee that all target accounts have been locked; actual revocation must be verified separately.
 
-Đặt (I(t)) là tập các identity duy nhất còn được quản lý tại thời điểm (t), sau chuẩn hóa và loại bỏ bản ghi đã xóa vĩnh viễn. Khi đó:
+Let (I(t)) be the set of unique identities still under management at time (t), after normalization and removal of permanently deleted records. Then:
 
 \[
 N_{\mathrm{registered}}(t)=|I(t)|
 \]
 
-Nếu (S(i,t)) là trạng thái vòng đời đã chuẩn hóa của identity (i), thì:
+If (S(i,t)) is the normalized lifecycle state of identity (i), then:
 
 \[
 N_{\mathrm{active}}(t)=\left|\{i\in I(t):S(i,t)=\mathrm{active}\}\right|
 \]
 
-Khi các trạng thái `pending`, `active`, `disabled` **loại trừ lẫn nhau và bao phủ toàn bộ** tập đang quản lý:
+When the `pending`, `active`, and `disabled` states are **mutually exclusive and collectively exhaustive** over the managed set:
 
 \[
 N_{\mathrm{registered}}=N_{\mathrm{pending}}+N_{\mathrm{active}}+N_{\mathrm{disabled}}
 \]
 
-Nếu có thêm trạng thái như `suspended`, `expired` hay `quarantined`, phải mở rộng phương trình và không gộp ngầm. Danh tính đã **xóa** có thể giữ bản ghi kiểm toán dạng tombstone nhưng không được âm thầm tính vào tổng đang quản lý. Cần định nghĩa rõ “active” phản ánh **trạng thái vòng đời**; nó không đồng nghĩa “đã đăng nhập trong 30 ngày” hoặc “còn truy cập được tới mọi ứng dụng”.
+If additional states exist such as `suspended`, `expired`, or `quarantined`, the equation must be extended and states must not be implicitly lumped together. **Deleted** identities may retain tombstone audit records, but must not be silently included in the managed total. It must be clearly defined that "active" reflects **lifecycle state**; it is not synonymous with "logged in within 30 days" or "still able to access every application."
 
-## 3. Ví dụ tính số lượng identity
+## 3. Example of calculating identity count
 
-Giả sử tại cuối ngày 22/11/2026, tập identity chuẩn của một doanh nghiệp như sau:
+Suppose at the end of November 22, 2026, an enterprise's canonical identity set is as follows:
 
-| Loại identity | Active | Disabled | Pending | Tổng |
+| Identity type | Active | Disabled | Pending | Total |
 |---|---:|---:|---:|---:|
-| Con người | 1.000 | 75 | 25 | 1.100 |
-| Phi con người | 120 | 5 | 5 | 130 |
-| **Tổng** | **1.120** | **80** | **30** | **1.230** |
+| Human | 1,000 | 75 | 25 | 1,100 |
+| Non-human | 120 | 5 | 5 | 130 |
+| **Total** | **1,120** | **80** | **30** | **1,230** |
 
-Khi đó:
+Then:
 
-- **Registered identity count = 1.230**.
-- **Active identity count = 1.120**.
-- **Human identity count = 1.100** (tính cả active, disabled và pending theo quy ước này).
+- **Registered identity count = 1,230**.
+- **Active identity count = 1,120**.
+- **Human identity count = 1,100** (including active, disabled, and pending under this convention).
 - **Non-human identity count = 130**.
 
-Hệ thống cũng có thể tìm thấy **1.470 account** trên các ứng dụng được quản lý. Không cộng 1.470 vào 1.230: nhiều account có thể thuộc cùng identity. Nếu trong số account đó có **6 account còn đăng nhập được nhưng chưa ánh xạ tới identity chuẩn**, đây là một nhóm **account không liên kết rõ nguồn gốc cần điều tra**, không tự động coi là 6 identity mới. Kết luận chúng là *orphan accounts* chỉ nên đưa ra sau đối soát chủ thể, nguồn dữ liệu và ngoại lệ hợp lệ.
+The system might also find **1,470 accounts** across managed applications. Do not add 1,470 to 1,230: multiple accounts can belong to the same identity. If among those accounts there are **6 accounts that can still log in but are not yet mapped to a canonical identity**, this is a group of **unlinked accounts of unclear origin requiring investigation**, not automatically counted as 6 new identities. Concluding that they are *orphan accounts* should only be done after reconciling subjects, data sources, and valid exceptions.
 
-Một dashboard tốt hiển thị tổng cùng **phân tách loại identity và trạng thái**, không chỉ một số lớn duy nhất. Ví dụ, 1.230 identity không cho biết 130 identity phi con người có được gán chủ sở hữu hay 80 identity disabled đã bị thu hồi account đích hay chưa.
+A good dashboard displays the total along with **breakdowns by identity type and state**, not just a single large number. For example, 1,230 identities does not reveal whether the 130 non-human identities have assigned owners or whether the 80 disabled identities have had their target accounts revoked.
 
-## 4. Số lượng identity thay đổi ra sao qua Joiner–Mover–Leaver?
+## 4. How does identity count change across Joiner–Mover–Leaver?
 
-### Joiner: xác minh, tạo identity, cấp phát account
+### Joiner: verify, create identity, provision accounts
 
-Khi có nhân viên hoặc nhà thầu mới, nguồn có thẩm quyền (ví dụ HRIS hoặc hệ thống quản lý đối tác) xác nhận thông tin, tạo hoặc khớp `canonical_identity_id`; IdP tạo bản ghi tương ứng; SSO và SCIM hỗ trợ kết nối, cấp phát account tới ứng dụng.
+When a new employee or contractor arrives, the authoritative source (e.g., HRIS or partner management system) verifies information and creates or matches a `canonical_identity_id`; the IdP creates the corresponding record; SSO and SCIM support connecting and provisioning accounts to applications.
 
-- Nếu identity mới đi vào trạng thái `pending`, **registered count tăng**, còn **active count chưa tăng**.
-- Khi xác minh và kích hoạt thành công, `pending` giảm một và `active` tăng một; **registered count không đổi**.
-- Nếu hệ thống đích tạo ba account cho cùng một người, **identity count vẫn chỉ tăng một**.
+- If the new identity enters the `pending` state, **registered count increases**, while **active count has not yet increased**.
+- Upon successful verification and activation, `pending` decreases by one and `active` increases by one; **registered count stays unchanged**.
+- If target systems create three accounts for the same person, **identity count still increases by only one**.
 
-Một sự kiện provision lại account lỗi hoặc đồng bộ IdP/SCIM lặp lại không được biến thành identity mới. Khóa định danh chuẩn và cơ chế đồng bộ idempotent giúp giữ số liệu đúng.
+A failed account re-provisioning event or repeated IdP/SCIM sync must not turn into a new identity. A canonical identifier key and idempotent sync mechanisms help keep metrics accurate.
 
-### Mover: thay đổi vai trò, đơn vị, chính sách truy cập
+### Mover: change role, organizational unit, access policy
 
-Khi một nhân viên chuyển phòng ban hoặc từ nhà thầu thành nhân viên, thông thường đây vẫn là **một identity**. Dữ liệu thuộc tính đổi, chính sách **RBAC** (theo vai trò) hoặc **ABAC** (theo thuộc tính) được tính lại; quyền cũ cần được rà soát và thu hồi.
+When an employee transfers departments or converts from contractor to employee, this typically remains **one identity**. Attribute data changes, **RBAC** (role-based) or **ABAC** (attribute-based) policies are recomputed; old permissions need to be reviewed and revoked.
 
-Nếu dashboard cho thấy tổng identity tăng sau một đợt Mover lớn, cần kiểm tra xem ứng dụng/IdP có vô tình tạo identity mới vì thay đổi email, tên đăng nhập, đơn vị hoặc tenant hay không. Trường hợp di chuyển phạm vi giữa các tenant có thể làm thay đổi **count của từng tenant**, nhưng tổng hợp liên tenant phải dựa trên quy tắc chống đếm đôi.
+If the dashboard shows total identities increasing after a large Mover wave, check whether an application/IdP accidentally created new identities due to changes in email, username, unit, or tenant. Cross-tenant scope migrations can change **per-tenant counts**, but cross-tenant aggregation must rely on deduplication rules.
 
-### Leaver: khóa truy cập, thu hồi, lưu vết, xóa theo chính sách
+### Leaver: lock access, revoke, retain audit trail, delete per policy
 
-Khi nhân viên rời tổ chức, quy trình thường vô hiệu hóa identity, chấm dứt phiên/token hợp lệ, thu hồi quyền và account liên quan, rồi xóa hoặc lưu trữ theo thời hạn đã được phê duyệt.
+When an employee leaves the organization, the workflow typically disables the identity, terminates valid sessions/tokens, revokes associated permissions and accounts, and then deletes or archives per the approved retention period.
 
-- Chuyển `active` sang `disabled`: **active count giảm**, nhưng **registered count thường chưa giảm**.
-- Xóa hẳn identity ra khỏi tập đang quản lý: **registered count giảm**; bằng chứng kiểm toán có thể được lưu riêng.
-- Nếu identity đã `disabled` ở IdP nhưng account tại ứng dụng đích vẫn dùng được do lỗi hoặc chậm SCIM, **identity count có thể hoàn toàn đúng trong khi rủi ro truy cập tồn dư vẫn còn**.
+- Transitioning `active` to `disabled`: **active count decreases**, but **registered count usually has not decreased yet**.
+- Permanently removing the identity from the managed set: **registered count decreases**; audit evidence can be stored separately.
+- If the identity is already `disabled` in the IdP but a target application account remains usable due to SCIM failure or delay, **identity count can be completely accurate while residual access risk still remains**.
 
-Ví dụ tính biến động: từ ảnh chụp ở mục 3, ngày tiếp theo có **20 Joiner mới được kích hoạt**, **15 Mover** thay vai trò, **8 Leaver** chuyển từ active sang disabled, và **1 identity đã disabled từ trước** được xóa vĩnh viễn. Giả định không có biến động khác:
+Example movement calculation: starting from the snapshot in section 3, the next day has **20 newly activated Joiners**, **15 Movers** changing roles, **8 Leavers** moving from active to disabled, and **1 previously disabled identity** permanently deleted. Assuming no other changes:
 
-| Chỉ số | Đầu kỳ | Biến động | Cuối kỳ |
+| Metric | Start of period | Change | End of period |
 |---|---:|---|---:|
-| Active | 1.120 | +20 Joiner − 8 Leaver | **1.132** |
-| Disabled | 80 | +8 Leaver − 1 xóa | **87** |
-| Pending | 30 | Không đổi | **30** |
-| Registered | 1.230 | +20 Joiner − 1 xóa | **1.249** |
+| Active | 1,120 | +20 Joiners − 8 Leavers | **1,132** |
+| Disabled | 80 | +8 Leavers − 1 deleted | **87** |
+| Pending | 30 | Unchanged | **30** |
+| Registered | 1,230 | +20 Joiners − 1 deleted | **1,249** |
 
-Không trừ 15 Mover khỏi identity count: thay đổi quyền và vai trò không phải xóa danh tính. Đồng thời không trừ 8 Leaver khỏi registered count ngay khi mới chuyển `disabled`.
+Do not subtract the 15 Movers from identity count: changing permissions and roles is not deleting an identity. Also do not subtract the 8 Leavers from registered count immediately upon moving to `disabled`.
 
-## 5. Tổ chức nguồn dữ liệu và quy trình đối soát
+## 5. Organizing data sources and reconciliation workflow
 
-Số lượng identity đáng tin cậy phải được dựng từ một **tập định danh chuẩn**, không cộng thẳng bảng xuất của từng hệ thống. Luồng dữ liệu có thể triển khai như sau:
+Reliable identity counts must be built from a **canonical identity set**, not by directly summing exports from individual systems. The data flow can be implemented as follows:
 
 ```mermaid
 flowchart TD
-    A[HRIS / nguồn nhân sự và đối tác] --> D[Chuẩn hóa và đối chiếu identity]
-    B[Kho chủ sở hữu service / workload] --> D
-    C[IdP / thư mục danh tính] --> D
-    D --> E[(Kho identity chuẩn)]
-    E --> F[Snapshot theo thời điểm]
-    F --> G[Dashboard IAM metrics]
+    A[HRIS / HR and partner sources] --> D[Normalize and reconcile identities]
+    B[Service / workload owner inventory] --> D
+    C[IdP / identity directory] --> D
+    D --> E[(Canonical identity store)]
+    E --> F[Point-in-time snapshot]
+    F --> G[IAM metrics dashboard]
     C --> H[SSO / SCIM / provisioning]
-    H --> I[Account tại ứng dụng đích]
-    I --> J[Đối soát identity ↔ account]
+    H --> I[Target application accounts]
+    I --> J[Identity ↔ account reconciliation]
     E --> J
     J --> G
 ```
 
-Luồng triển khai nên làm rõ vai trò của từng nguồn:
+The implementation flow should clarify the role of each source:
 
-1. **Nguồn có thẩm quyền:** HRIS xác nhận quan hệ lao động; registry đối tác xác nhận người ngoài; service inventory/CMDB xác nhận danh tính dịch vụ và người chịu trách nhiệm. Một nguồn có thể chỉ có thẩm quyền đối với một nhóm identity hoặc một số thuộc tính.
-2. **IdP và SSO:** cung cấp bản ghi danh tính, trạng thái xác thực, liên kết tenant và khả năng đăng nhập; SSO thường là luồng xác thực, không tự nó xác lập số người duy nhất.
-3. **SCIM và hệ thống đích:** cung cấp trạng thái cấp phát/thu hồi account; dữ liệu này được dùng để đối soát và phát hiện quyền tồn dư.
-4. **Kho chuẩn và snapshot:** ghép dữ liệu theo ID bền vững, khử trùng lặp, chuẩn hóa trạng thái, giữ dấu thời gian, xuất một bản ghi cho mỗi identity trong mỗi kỳ chốt.
+1. **Authoritative sources:** HRIS confirms employment relationships; partner registry confirms external personnel; service inventory/CMDB confirms service identities and accountable owners. A source may only be authoritative for a subset of identities or certain attributes.
+2. **IdP and SSO:** provide identity records, authentication state, tenant bindings, and sign-in capability; SSO is generally an authentication flow and does not by itself establish unique person counts.
+3. **SCIM and target systems:** provide account provisioning/revocation status; this data is used for reconciliation and detecting residual permissions.
+4. **Canonical store and snapshots:** join data by persistent ID, deduplicate, normalize states, preserve timestamps, and output one record per identity per cutoff period.
 
-Các trường dữ liệu tối thiểu nên có:
+Minimum recommended fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `canonical_identity_id` | Khóa ổn định, duy nhất trong phạm vi báo cáo |
-| `identity_type` | Human, service/workload/bot hoặc nhóm được định nghĩa rõ |
-| `authoritative_source`, `source_record_id` | Truy vết nguồn xác nhận danh tính và chống tạo trùng |
-| `lifecycle_state` | Trạng thái đã chuẩn hóa, có quy tắc ánh xạ và ưu tiên nguồn |
-| `created_at`, `activated_at`, `disabled_at`, `deleted_at` | Xây dựng lịch sử Joiner–Mover–Leaver và số lượng theo thời điểm |
-| `owner_identity_id` hoặc `responsible_team` | Người/nhóm chịu trách nhiệm, đặc biệt với NHI |
-| `tenant_id`, `environment`, `org_unit` | Phân tách phạm vi, tránh cộng trùng giữa các miền |
-| `snapshot_at` | Thời điểm tính toán, múi giờ và độ trễ cập nhật |
+| `canonical_identity_id` | Stable, unique key within reporting scope |
+| `identity_type` | Human, service/workload/bot, or clearly defined category |
+| `authoritative_source`, `source_record_id` | Trace identity-confirming source and prevent duplicate creation |
+| `lifecycle_state` | Normalized state, with mapping and source-precedence rules |
+| `created_at`, `activated_at`, `disabled_at`, `deleted_at` | Build Joiner–Mover–Leaver history and point-in-time counts |
+| `owner_identity_id` or `responsible_team` | Accountable person/team, especially for NHIs |
+| `tenant_id`, `environment`, `org_unit` | Scope separation, avoiding double-counting across domains |
+| `snapshot_at` | Calculation timestamp, time zone, and update latency |
 
-**Cảnh báo về khóa định danh:** email, tên người dùng, display name và tên service dễ thay đổi hoặc tái sử dụng. Chúng phù hợp làm thuộc tính tra cứu, nhưng không nên mặc nhiên dùng làm khóa đếm duy nhất. Khi một người có nhiều bản ghi từ nhiều nguồn, cần bảng liên kết hoặc quy tắc hợp nhất được kiểm chứng, có lưu dấu vết thay đổi.
+**Warning on identifier keys:** email, username, display name, and service name are prone to change or reuse. They are suitable as lookup attributes, but should not be used by default as the unique counting key. When one person has multiple records across multiple sources, a link table or verified merge rules with change audit trails are required.
 
-## 6. Ví dụ truy vấn dashboard và kiểm soát chất lượng
+## 6. Example dashboard query and quality controls
 
-Giả sử nhóm IAM đã có bảng `iam_identity_daily` chứa **mỗi `canonical_identity_id` đúng một hàng cho mỗi `snapshot_date`**, với `identity_type` nhận `human`/`non_human` và `lifecycle_state` nhận `pending`/`active`/`disabled`. Truy vấn PostgreSQL sau tính số lượng ở một ngày chốt:
+Suppose the IAM team already has an `iam_identity_daily` table containing **exactly one row per `canonical_identity_id` per `snapshot_date`**, with `identity_type` taking `human`/`non_human` and `lifecycle_state` taking `pending`/`active`/`disabled`. The following PostgreSQL query computes counts for a cutoff date:
 
 ```sql
 SELECT
@@ -192,66 +192,66 @@ WHERE snapshot_date = DATE '2026-11-22'
 GROUP BY snapshot_date;
 ```
 
-**Tiền điều kiện quan trọng:** đã xác minh tính duy nhất của `(snapshot_date, canonical_identity_id)`, đã loại bản ghi bị xóa khỏi tập snapshot hiện hành và đã chuẩn hóa danh mục trạng thái. Nếu bảng chỉ chứa log sự kiện hoặc nhiều phiên bản cùng ID, `COUNT(*)` sẽ đếm sai; phải chọn bản ghi có hiệu lực tại thời điểm chốt trước khi tính.
+**Important preconditions:** uniqueness of `(snapshot_date, canonical_identity_id)` has been verified, deleted records have been excluded from the active snapshot set, and state categories have been normalized. If the table only contains event logs or multiple versions of the same ID, `COUNT(*)` will miscount; the effective record at cutoff time must be selected before calculating.
 
-Để phát hiện dữ liệu thiếu ánh xạ, đối soát song song các account đang tồn tại với bảng liên kết `account_identity_link`. Ví dụ, account chưa tìm thấy `canonical_identity_id` cần được xếp vào hàng đợi điều tra, đồng thời kiểm tra account có thuộc phạm vi quản lý và có trường hợp ngoại lệ được phê duyệt hay không. Không tự cộng các account đó vào số identity; cũng không mặc định mọi account không ánh xạ đều đang truy cập được.
+To detect unmapped data, reconcile existing accounts in parallel against the `account_identity_link` mapping table. For instance, an account without a matching `canonical_identity_id` should be queued for investigation while checking whether the account is within management scope and whether an approved exception exists. Do not automatically add those accounts to the identity count; nor should you assume every unmapped account is currently accessible.
 
-Các phép kiểm soát tối thiểu:
+Minimum quality checks:
 
-| Kiểm tra | Ý nghĩa của kết quả bất thường | Hành động |
+| Check | Meaning of anomalous result | Action |
 |---|---|---|
-| Trùng `canonical_identity_id` trong cùng snapshot | Đếm đôi hoặc lỗi hợp nhất nguồn | Xác minh quy tắc deduplicate, ràng buộc duy nhất |
-| Identity không có nguồn có thẩm quyền | Không xác nhận được chủ thể/vòng đời | Đối chiếu HRIS, registry hoặc service inventory |
-| NHI thiếu owner | Dịch vụ không có người chịu trách nhiệm khi cần thu hồi/luân chuyển | Gán owner và chính sách vòng đời |
-| Account đích không liên kết identity | Có thể là tài khoản mồ côi, account chia sẻ hoặc thiếu mapping | Phân loại và điều tra nguyên nhân |
-| Identity disabled nhưng account đích vẫn active | Dấu hiệu thu hồi chưa hoàn tất hoặc trạng thái đồng bộ chậm | Kiểm tra SCIM, API provisioning và nhật ký thu hồi |
-| Tổng theo trạng thái không khớp registered | Bỏ sót trạng thái hoặc trùng bản ghi | Rà soát từ điển trạng thái và phép lọc |
-| Tăng/giảm đột ngột sau đồng bộ IdP | Có thể là import hàng loạt, thiếu nguồn hoặc đổi ID | So sánh sự kiện JML, danh sách thay đổi và lỗi đồng bộ |
+| Duplicate `canonical_identity_id` in the same snapshot | Double counting or source merge bug | Verify deduplication rules and uniqueness constraints |
+| Identity without an authoritative source | Subject/lifecycle cannot be confirmed | Reconcile against HRIS, registry, or service inventory |
+| NHI missing owner | Service has no accountable person when revocation/rotation is needed | Assign owner and lifecycle policy |
+| Target account not linked to an identity | Possible orphan account, shared account, or missing mapping | Classify and investigate root cause |
+| Identity disabled but target account still active | Sign of incomplete revocation or slow sync state | Check SCIM, provisioning APIs, and revocation logs |
+| Sum by state does not match registered | Omitted state or duplicate records | Review state dictionary and filters |
+| Sudden spike/drop after IdP sync | Possible bulk import, missing source, or ID change | Compare JML events, change lists, and sync errors |
 
-Độ trễ SCIM, cơ chế JIT provisioning, đồng bộ theo lô hoặc kết nối nhiều IdP có thể làm hai nguồn chênh nhau trong thời gian ngắn. Hãy hiển thị **thời điểm chốt**, **nguồn dữ liệu**, **độ trễ cập nhật** và **trạng thái đối soát** để người xem phân biệt biến động thực với chênh lệch kỹ thuật.
+SCIM latency, JIT provisioning mechanisms, batch syncing, or multi-IdP connections can cause two sources to diverge briefly. Display **cutoff timestamp**, **data source**, **update latency**, and **reconciliation status** so viewers can distinguish real changes from technical lag.
 
-## 7. Kết hợp identity count với những chỉ số rủi ro nào?
+## 7. Which risk metrics should be combined with identity count?
 
-Identity count là mẫu số hữu ích cho phân tích IAM, nhưng tự nó không nói hệ thống an toàn đến đâu. Để phát hiện rủi ro quyền truy cập tồn dư, hãy kết hợp với một số tỷ lệ có định nghĩa rõ:
+Identity count is a useful denominator for IAM analytics, but by itself does not tell how secure the system is. To detect residual access risk, combine it with clearly defined ratios:
 
-**Tỷ lệ identity không có chủ sở hữu:**
-
-\[
-R_{\mathrm{unowned\ NHI}}=\frac{N_{\mathrm{NHI\ thiếu\ owner}}}{N_{\mathrm{NHI\ thuộc\ phạm\ vi}}}\times100\%
-\]
-
-**Tỷ lệ account đã ánh xạ với identity:**
+**Unowned identity ratio:**
 
 \[
-R_{\mathrm{mapped\ accounts}}=\frac{N_{\mathrm{account\ có\ liên\ kết\ identity\ hợp\ lệ}}}{N_{\mathrm{account\ thuộc\ phạm\ vi\ đối\ soát}}}\times100\%
+R_{\mathrm{unowned\ NHI}}=\frac{N_{\mathrm{NHI\ missing\ owner}}}{N_{\mathrm{in-scope\ NHI}}}\times100\%
 \]
 
-Ngoài ra có thể theo dõi **số identity active không có hoạt động xác thực trong thời gian quy định**, **số account còn active sau sự kiện Leaver**, **số identity đặc quyền chưa được tái chứng nhận quyền**, và **thời gian từ khi sự kiện nghỉ việc có hiệu lực tới khi vô hiệu hóa tại tất cả hệ thống cần thiết**. Định nghĩa “ít hoạt động” cần tính đến service hoạt động qua API hoặc token; không thể lấy `last_login` của nhân viên áp nguyên cho mọi loại NHI.
+**Account-to-identity mapped ratio:**
 
-Theo dõi xu hướng theo ngày/tuần/tháng sẽ giúp so sánh với số Joiner, Mover và Leaver thực tế. Có thể cảnh báo khi identity tăng mạnh ngoài kế hoạch nhân sự hoặc khi có account chưa liên kết; ngưỡng cảnh báo và SLA cần lấy từ chính sách vận hành của tổ chức, **không có một ngưỡng phần trăm chung phù hợp cho mọi doanh nghiệp**.
+\[
+R_{\mathrm{mapped\ accounts}}=\frac{N_{\mathrm{accounts\ with\ valid\ identity\ link}}}{N_{\mathrm{accounts\ in\ reconciliation\ scope}}}\times100\%
+\]
 
-**RBAC/ABAC và rà soát quyền** bổ sung phần còn thiếu của phép đếm: một identity có tồn tại hợp lệ vẫn có thể nắm quyền vượt mức cần thiết. Cần kết hợp bản ghi identity với quyết định cấp quyền, nhật ký truy cập, kết quả recertification và trạng thái thu hồi tại ứng dụng để đánh giá rủi ro thực tế.
+You can also track **active identities without authentication activity within a defined period**, **accounts still active after a Leaver event**, **privileged identities pending access recertification**, and **time from effective termination event to disablement across all required systems**. The definition of "low activity" must account for services operating via APIs or tokens; an employee `last_login` cannot be applied verbatim to all NHI types.
 
-## 8. Những sai lầm thường gặp
+Tracking daily/weekly/monthly trends helps compare against actual Joiner, Mover, and Leaver counts. Alerts can be triggered when identities spike unexpectedly outside HR plans or when unlinked accounts appear; alert thresholds and SLAs must come from the organization's operational policy—**there is no single universal percentage threshold suitable for every enterprise**.
 
-1. **Cộng số user từ từng ứng dụng rồi gọi là identity count:** một người có nhiều account bị đếm nhiều lần. Cần chuẩn hóa theo ID chủ thể.
-2. **Chỉ đếm IdP chính:** dễ bỏ sót danh tính dịch vụ, workload, ứng dụng legacy, tenant phụ và người dùng bên ngoài.
-3. **Coi `disabled` tương đương `deleted`:** làm sai tổng registered, làm mất khả năng giải thích số tồn kho và có thể che khuất việc còn account đích.
-4. **Coi hoạt động đăng nhập là trạng thái identity:** một identity active có thể không đăng nhập lâu ngày; một dịch vụ có thể chỉ sử dụng token/API.
-5. **Đếm bằng email hoặc username:** đổi họ tên, địa chỉ email hoặc tên đăng nhập có thể tạo số liệu tăng giả.
-6. **Dùng số identity thay cho đo mức đặc quyền:** số lượng ít vẫn có thể có quyền quá rộng; cần thêm inventory quyền và định kỳ recertification.
-7. **Không cố định phạm vi và thời điểm:** số liệu từ tenant A hôm nay cộng với tenant B hôm qua gây chênh lệch; bản ghi chưa kịp SCIM sync làm snapshot không đồng nhất.
+**RBAC/ABAC and access reviews** fill in the missing piece of counting: a validly existing identity can still hold excessive permissions. Identity records must be combined with entitlement grants, access logs, recertification results, and application revocation status to assess real risk.
 
-## 9. Cách tự kiểm tra hiểu biết
+## 8. Common mistakes
 
-**Tình huống 1.** Một nhà thầu có một identity chuẩn, hai account ứng dụng và một account SSO. Hỏi có bao nhiêu identity? **Đáp án:** một, nếu cả ba account liên kết cùng chủ thể chuẩn theo chính sách đếm; số account là ba.
+1. **Summing user counts from each application and calling it identity count:** one person with multiple accounts gets counted multiple times. Normalize by subject ID.
+2. **Counting only the primary IdP:** easily omits service identities, workloads, legacy apps, secondary tenants, and external users.
+3. **Treating `disabled` as equivalent to `deleted`:** distorts registered totals, loses the ability to explain inventory, and can obscure remaining target accounts.
+4. **Treating login activity as identity state:** an active identity may not log in for a long time; a service may use only tokens/APIs.
+5. **Counting by email or username:** name changes, email address changes, or username changes can create artificial metric inflation.
+6. **Using identity count as a substitute for privilege measurement:** a small count can still hold overly broad permissions; add entitlement inventory and periodic recertification.
+7. **Failing to fix scope and point in time:** combining tenant A's numbers today with tenant B's numbers yesterday causes discrepancies; records pending SCIM sync create inconsistent snapshots.
 
-**Tình huống 2.** Một identity từ `active` chuyển sang `disabled` khi nhân viên nghỉ việc. Hỏi chỉ số nào thay đổi? **Đáp án:** active giảm một, disabled tăng một; registered giữ nguyên cho đến khi identity bị xóa khỏi tập quản lý.
+## 9. Self-check scenarios
 
-**Tình huống 3.** Một đợt Mover làm 40 tài khoản được cấp vai trò mới và thu hồi vai trò cũ. Hỏi số identity có cần tăng 40 không? **Đáp án:** không, nếu không phát sinh chủ thể mới; nên đo thêm biến động quyền và tỷ lệ thu hồi quyền cũ.
+**Scenario 1.** A contractor has one canonical identity, two application accounts, and one SSO account. How many identities are there? **Answer:** one, if all three accounts link to the same canonical subject under counting rules; the account count is three.
 
-**Tình huống 4.** IdP ghi nhận 900 active identities nhưng 12 account ứng dụng vẫn active sau khi các chủ thể tương ứng nghỉ việc. Hỏi có thể kết luận mọi truy cập đã được thu hồi chỉ từ con số 900 không? **Đáp án:** không. Phải đối soát account đích, trạng thái SCIM/provisioning và bằng chứng thu hồi.
+**Scenario 2.** An identity transitions from `active` to `disabled` when an employee leaves. Which metrics change? **Answer:** active decreases by one, disabled increases by one; registered remains unchanged until the identity is deleted from the managed set.
 
-## Ghi nhớ
+**Scenario 3.** A Mover wave causes 40 accounts to receive new roles and have old roles revoked. Should identity count increase by 40? **Answer:** no, if no new subjects were created; entitlement changes and old-permission revocation rates should be measured separately.
 
-Một phép đo **số lượng identity** có giá trị khi người đọc trả lời được bốn câu hỏi: **đang đếm chủ thể nào, bằng khóa nào, ở trạng thái nào, tại thời điểm nào?** Dùng ID chuẩn để tránh đếm đôi; tách danh tính con người khỏi danh tính dịch vụ; báo cáo cả trạng thái `pending`/`active`/`disabled`; và kiểm tra quan hệ identity–account để phát hiện truy cập tồn dư. Đây là nền tảng để đánh giá hiệu quả Joiner–Mover–Leaver, IdP/SSO/SCIM, chính sách RBAC/ABAC và quy trình kiểm toán trong IAM.
+**Scenario 4.** The IdP records 900 active identities, but 12 application accounts remain active after their corresponding subjects left. Can you conclude all access has been revoked solely from the number 900? **Answer:** no. You must reconcile target accounts, SCIM/provisioning status, and revocation evidence.
+
+## Key takeaways
+
+An **identity count** metric is valuable when readers can answer four questions: **which subjects are being counted, by what key, in what states, and at what point in time?** Use canonical IDs to avoid double counting; separate human identities from service identities; report `pending`/`active`/`disabled` states together; and verify identity–account relationships to detect residual access. This is the foundation for evaluating Joiner–Mover–Leaver effectiveness, IdP/SSO/SCIM, RBAC/ABAC policies, and auditing processes in IAM.

@@ -1,10 +1,10 @@
 # Subject identifier
 
-## 1. Vì sao cần hiểu subject identifier?
+## 1. Why understand subject identifiers?
 
-Trong chương **OpenID Connect** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, **subject identifier** là nền tảng giúp ứng dụng biết **người dùng nào đã được OpenID Provider xác thực**, rồi liên kết người dùng đó với một tài khoản nội bộ theo chính sách. Trong OpenID Connect (OIDC), subject identifier được biểu diễn bằng claim **`sub`**.
+In the **OpenID Connect** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, the **subject identifier** is the foundation telling an application **which user was authenticated by the OpenID Provider**, and enabling it to link that user to an internal account per policy. In OpenID Connect (OIDC), the subject identifier is represented by the **`sub`** claim.
 
-Giả sử Alice đăng nhập ứng dụng **Shop Web** qua **OpenID Provider (OP)** tại `https://login.example.com`. Sau Authorization Code flow, Shop Web nhận một **ID token** đã được xác minh:
+Suppose Alice signs into **Shop Web** via an **OpenID Provider (OP)** at `https://login.example.com`. After Authorization Code flow, Shop Web receives a verified **ID token**:
 
 ~~~json
 {
@@ -16,52 +16,52 @@ Giả sử Alice đăng nhập ứng dụng **Shop Web** qua **OpenID Provider (
 }
 ~~~
 
-Đây chỉ là **payload minh họa**, không phải JWT có chữ ký. Trong ứng dụng thật, Shop Web phải xác minh token theo đặc tả OIDC trước khi tin bất kỳ claim nào.
+This is only an **illustrative payload**, not a signed JWT. In a real application, Shop Web must validate the token per the OIDC specification before trusting any claim.
 
-Claim `sub` trả lời câu hỏi:
+The `sub` claim answers the question:
 
-> **Trong phạm vi issuer đã xác minh, đây là subject nào?**
+> **Within the scope of the verified issuer, which subject is this?**
 
-Nó **không tự trả lời**:
+It **does not answer by itself**:
 
-- Alice có email gì, tên hiển thị nào, vai trò admin hay thuộc tenant nào?
-- Alice có quyền xem đơn hàng `order-721` hay không?
-- ID token có thể dùng làm access token gọi Orders API hay không?
-- `sub` ở một issuer khác có chỉ cùng người dùng hay không?
+- What email, display name, admin role, or tenant Alice belongs to?
+- Whether Alice has permission to view `order-721`?
+- Whether the ID token can be used as an access token to call Orders API?
+- Whether `sub` at another issuer refers to the same user?
 
-Để tránh nhầm danh tính và ranh giới tin cậy, ứng dụng nên nhận diện một external identity bằng cặp **`(iss, sub)`**, không chỉ một chuỗi `sub` hoặc email.
+To avoid identity confusion and trust-boundary errors, applications should identify an external identity by the **`(iss, sub)`** pair, not merely a `sub` string or an email.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và giải thích chính xác ngữ nghĩa, phạm vi duy nhất và tính ổn định của claim `sub`.
-2. Hiểu tại sao **`(iss, sub)`** là khóa liên kết external identity và vì sao `sub` không được tự coi là email, username hay quyền truy cập.
-3. Phân biệt hai kiểu subject identifier trong OIDC: **`public`** và **`pairwise`**.
-4. Hiểu **Sector Identifier**, `sector_identifier_uri`, quan hệ với redirect URI và tác động đến quyền riêng tư.
-5. Đối chiếu `sub` của **ID token** và **UserInfo response**, xử lý token substitution và issuer mix-up.
-6. Thiết kế mapping user nội bộ, account linking, migration issuer/sector, multi-tenant và đồng bộ dữ liệu an toàn.
-7. Viết kiểm thử và ví dụ Java/Spring Security/SQL tránh merge nhầm tài khoản hoặc cấp quyền vượt phạm vi.
+1. Read and accurately explain the semantics, uniqueness scope, and stability of the `sub` claim.
+2. Understand why **`(iss, sub)`** is the key for linking external identities and why `sub` must never be assumed to be an email, username, or permission.
+3. Distinguish the two subject identifier types in OIDC: **`public`** and **`pairwise`**.
+4. Understand **Sector Identifiers**, `sector_identifier_uri`, their relation to redirect URIs, and their privacy impact.
+5. Match `sub` between the **ID token** and **UserInfo response**, handling token substitution and issuer mix-up.
+6. Design internal user mapping, account linking, issuer/sector migrations, multi-tenancy, and safe data syncing.
+7. Write tests and Java/Spring Security/SQL examples that avoid mis-merging accounts or granting excessive permissions.
 
-## 2. Ngữ nghĩa chuẩn của `sub` trong OIDC
+## 2. Standard semantics of `sub` in OIDC
 
-Theo **OpenID Connect Core 1.0**, `sub` là *Subject Identifier*: một định danh **duy nhất cục bộ trong phạm vi Issuer** của End-User và **không được tái cấp cho người dùng khác**. Đây là claim **bắt buộc** trong ID token OIDC.
+Per **OpenID Connect Core 1.0**, `sub` is the *Subject Identifier*: a **locally unique identifier within the Issuer's scope** for the End-User that **is never reassigned to another user**. It is a **required** claim in an OIDC ID token.
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính | Điều phải hiểu |
+| Property | What you must know |
 |---|---|
-| Tên claim | `sub`, viết thường đúng theo chuẩn |
-| Kiểu dữ liệu | Chuỗi (**string**), không phải số nguyên |
-| Phạm vi duy nhất | Trong ngữ cảnh **issuer** và cơ chế subject type/sector của OP |
-| Tính nhạy với chữ hoa/thường | **Có**: `Alice-7` khác `alice-7` |
-| Độ dài | Theo OIDC Core, **không quá 255 ký tự ASCII** |
-| Tái cấp cho user khác | **Không được** trong phạm vi nhận diện tương ứng |
-| Tính chất định danh cá nhân | **Không nhất thiết** là email, tên thật hoặc số điện thoại |
-| Tính chất bí mật | **Không phải mật khẩu/token**; vẫn có thể là dữ liệu liên kết danh tính cần bảo vệ |
-| Dùng làm quyền | **Không**; phải kiểm tra authorization riêng |
+| Claim name | `sub`, lowercase strictly per spec |
+| Data type | **String**, not an integer |
+| Uniqueness scope | Within the **issuer** and OP's subject type/sector mechanism |
+| Case sensitivity | **Yes**: `Alice-7` differs from `alice-7` |
+| Length | Per OIDC Core, **must not exceed 255 ASCII characters** |
+| Reassignment to another user | **Never** within its corresponding identification scope |
+| Personal identifier nature | **Not necessarily** an email, real name, or phone number |
+| Secret nature | **Not a password/token**; still potentially identity-correlating data needing protection |
+| Used as permission | **No**; separate authorization checks are required |
 
-Ví dụ đúng ở cấp ứng dụng:
+Correct application-level example:
 
 ~~~text
 issuer = https://login.example.com
@@ -71,55 +71,55 @@ External identity key:
   (https://login.example.com, usr_7Jx3qA2)
 ~~~
 
-Ví dụ không nên giả định:
+Examples you must not assume:
 
 ~~~text
-sub = alice@example.com  => email luôn đúng/không đổi
-sub = 000123             => được parse thành số 123
+sub = alice@example.com  => email is always valid/immutable
+sub = 000123             => safe to parse as number 123
 sub = admin              => role=ADMIN
-sub = usr_7Jx3qA2       => cùng user ở mọi issuer
+sub = usr_7Jx3qA2       => same user at every issuer
 ~~~
 
-### 2.1. `sub` là opaque identifier đối với client
+### 2.1. `sub` is an opaque identifier to the client
 
-Client nên xem subject string là **giá trị opaque**: lưu, so sánh chính xác và không suy diễn cấu trúc nội bộ. Dù hiện tại issuer phát chuỗi dạng `usr_1234`, một ngày nó có thể dùng chuỗi ngẫu nhiên dài hoặc subject pairwise.
+Clients should treat the subject string as an **opaque value**: store it, compare it exact-match, and avoid inferring internal structure. Even if the issuer currently emits `usr_1234`, one day it may emit long random strings or pairwise subjects.
 
-Không làm:
+Do not do:
 
 ~~~java
-// SAI: coi subject là số, có thể mất số 0 đầu và sai kiểu dữ liệu.
+// WRONG: treating subject as numeric can strip leading zeros and fail type checks.
 long userId = Long.parseLong(sub);
 
-// SAI: suy role/tenant từ tiền tố subject không có hợp đồng.
+// WRONG: inferring role/tenant from subject prefix without a contract.
 boolean isAdmin = sub.startsWith("admin_");
 
-// SAI: chuẩn hóa subject tùy tiện, có thể gộp hai danh tính.
+// WRONG: arbitrarily normalizing subject can merge two distinct identities.
 String normalizedSub = sub.toLowerCase();
 ~~~
 
-Không được tự trim, lowercase, URL-decode, Unicode-normalize hay cắt chuỗi `sub` trước khi so sánh nếu không có hợp đồng được kiểm soát; cách an toàn là **so sánh giá trị string chính xác do issuer đã được xác minh trả về**.
+Never trim, lowercase, URL-decode, Unicode-normalize, or truncate `sub` before comparing without a controlled contract; the safe approach is **comparing the exact string returned by the verified issuer**.
 
-### 2.2. `sub` không có nghĩa giống nhau giữa các issuer
+### 2.2. `sub` does not carry the same meaning across issuers
 
-Hai OP độc lập có thể cùng phát:
+Two independent OPs can both issue:
 
 ~~~json
 {"iss":"https://login.company-a.example","sub":"12345"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {"iss":"https://login.partner-b.example","sub":"12345"}
 ~~~
 
-Hai cặp này là **hai external identities khác nhau**. Nếu ứng dụng chỉ lưu `sub=12345`, Alice từ OP A có thể bị gắn nhầm vào tài khoản Bob từ OP B.
+These two pairs are **two distinct external identities**. If an application stores only `sub=12345`, Alice from OP A could be mistakenly mapped to Bob's account from OP B.
 
-**Khóa identity tối thiểu ở cấp OIDC là `issuer + subject`**, cùng các kiểm tra token đã hoàn thành. Các thuộc tính bổ sung như tenant/organization/client registration có thể cần cho chính sách ứng dụng, nhưng không được thay thế issuer binding.
+**The minimum OIDC-level identity key is `issuer + subject`**, alongside completed token checks. Additional attributes like tenant/organization/client registration may be needed for app policy, yet never replace issuer binding.
 
-### 2.3. `sub` không phải quyền truy cập
+### 2.3. `sub` is not an access permission
 
-Giả sử Shop Web xác minh ID token và tạo session cho Alice:
+Suppose Shop Web verifies the ID token and creates a session for Alice:
 
 ~~~text
 iss = https://login.example.com
@@ -127,7 +127,7 @@ sub = usr_7Jx3qA2
 local_user_id = 42
 ~~~
 
-Khi Alice gọi:
+When Alice calls:
 
 ~~~http
 GET /api/orders/order-999 HTTP/1.1
@@ -135,25 +135,25 @@ Host: orders.example.com
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Orders API còn phải kiểm tra access token có **issuer, audience, thời gian, scope/token type** đúng và Alice có quyền với **order-999**. `sub` hoặc phiên đăng nhập hợp lệ không tự cho phép đọc mọi đơn hàng.
+Orders API must still verify the access token has the right **issuer, audience, timestamps, scope/token type**, and that Alice is permitted to access **order-999**. `sub` or a valid login session does not automatically allow reading all orders.
 
-## 3. ID token, access token và UserInfo: cùng có `sub` nhưng khác vai trò
+## 3. ID token, access token, and UserInfo: all carry `sub`, yet serve different roles
 
-OIDC xây trên OAuth 2.0, nhưng **xác thực danh tính ở client** và **ủy quyền truy cập resource** là hai mục đích khác nhau:
+OIDC builds on OAuth 2.0, yet **client identity authentication** and **resource access authorization** are two distinct goals:
 
-| Thành phần | Đối tượng sử dụng chính | Vai trò của `sub` |
+| Component | Primary consumer | Role of `sub` |
 |---|---|---|
-| **ID token** | OIDC client/Relying Party (RP) | Khẳng định subject End-User đã được OP xác thực cho client |
-| **UserInfo response** | OIDC client gọi UserInfo endpoint | Cung cấp claims về End-User, bắt buộc có `sub` để đối chiếu |
-| **OAuth access token** | Resource Server như Orders API | Có thể có subject theo token profile; là credential **API**, không phải ID token |
-| **Refresh token** | Client gửi về AS/token endpoint | Dùng xin access token mới theo grant; không phải object ID của user |
-| **Authorization code** | Client đổi code ở token endpoint | Không phải subject identifier |
+| **ID token** | OIDC client/Relying Party (RP) | Asserts the End-User subject authenticated by OP for client |
+| **UserInfo response** | OIDC client calling UserInfo endpoint | Supplies End-User claims, requiring `sub` for correlation |
+| **OAuth access token** | Resource Server such as Orders API | May carry subject per token profile; it is an **API credential**, not an ID token |
+| **Refresh token** | Client sent to AS/token endpoint | Requests new access tokens per grant; not a user object ID |
+| **Authorization code** | Client exchanged at token endpoint | Not a subject identifier |
 
-Không được dùng ID token để gọi Orders API chỉ vì JWT chứa `sub` và có chữ ký đúng. ID token có **audience là client**, trong khi access token phải đáp ứng audience/token profile của resource server.
+Never use an ID token to call Orders API just because the JWT contains `sub` and a valid signature. The ID token's **audience is the client**, whereas an access token must satisfy the resource server's audience/token profile.
 
-### 3.1. ID token tối thiểu cần xác minh
+### 3.1. Minimum ID token checks
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -166,21 +166,21 @@ Ví dụ payload:
 }
 ~~~
 
-Một OIDC client cần xác minh theo profile:
+An OIDC client must verify per profile:
 
-1. Chữ ký/thuật toán và khóa của **issuer đã tin cậy**, hoặc cơ chế bảo mật ID token tương ứng.
-2. `iss` chính xác là issuer đã cấu hình/chọn cho authorization request.
-3. `aud` chứa client ID đúng; kiểm tra `azp` khi các điều kiện của OIDC Core yêu cầu.
-4. `exp`, `iat` và các điều kiện thời gian khác được áp dụng đúng.
-5. `nonce` khớp khi client đã gửi nonce hoặc profile yêu cầu.
-6. `sub` hiện diện, có định dạng/giới hạn theo giao thức và được lấy từ **token đã xác minh**.
-7. Authorization response đã được gắn với request/phiên hợp lệ bằng state/issuer/PKCE theo luồng đang dùng.
+1. Signature/algorithm and keys of a **trusted issuer**, or corresponding ID token protection mechanism.
+2. `iss` matches exactly the issuer configured/selected for the authorization request.
+3. `aud` contains the right client ID; check `azp` when required by OIDC Core conditions.
+4. `exp`, `iat`, and other time conditions are enforced properly.
+5. `nonce` matches when the client sent a nonce or profile requires it.
+6. `sub` is present, complies with protocol format/limits, and comes from a **verified token**.
+7. The authorization response was bound to a valid request/session via state/issuer/PKCE per the flow used.
 
-**Không dùng việc decode payload Base64 của JWT làm bằng chứng xác thực.** Trong OIDC, chỉ đọc `sub` sau khi token và ngữ cảnh login đã vượt qua các kiểm tra bắt buộc.
+**Never treat Base64-decoding a JWT payload as proof of authentication.** In OIDC, read `sub` only after the token and login context pass mandatory verification.
 
-### 3.2. UserInfo response phải có `sub` khớp ID token
+### 3.2. UserInfo response must have `sub` matching the ID token
 
-Sau khi client xác minh ID token, nó có thể dùng **access token phù hợp** gọi UserInfo endpoint của OP:
+After verifying the ID token, the client can use an **appropriate access token** to call the OP's UserInfo endpoint:
 
 ~~~http
 GET /userinfo HTTP/1.1
@@ -189,7 +189,7 @@ Authorization: Bearer <ACCESS_TOKEN_FOR_USERINFO>
 Accept: application/json
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -201,10 +201,10 @@ Ví dụ response:
 }
 ~~~
 
-**OIDC Core yêu cầu `sub` trong UserInfo response và client phải kiểm tra `sub` đó khớp chính xác `sub` của ID token** trước khi sử dụng những claims khác. Nếu không khớp, **không được sử dụng UserInfo response** để cập nhật hay đăng nhập user.
+**OIDC Core requires `sub` in the UserInfo response, and the client must verify that `sub` matches the ID token's `sub` exactly** before using other claims. If they do not match, the **UserInfo response must not be used** to update or sign in the user.
 
 ~~~text
-ID token đã xác minh:
+Verified ID token:
     sub = usr_7Jx3qA2
 
 UserInfo response:
@@ -212,86 +212,86 @@ UserInfo response:
 
 Decision:
     REJECT UserInfo data
-    không ghi name/email/role vào tài khoản hiện tại
+    do not write name/email/role to the current account
 ~~~
 
-Điều này giúp phát hiện response bị trộn hoặc dùng access token cho sai subject. Kiểm tra `sub` không thay thế TLS, access token protection, signature/UserInfo verification khi profile yêu cầu, hay issuer binding của OP.
+This catches mixed responses or an access token belonging to the wrong subject. Checking `sub` does not replace TLS, access token protection, UserInfo signature/verification when profile requires, or OP issuer binding.
 
-### 3.3. Khi không gọi UserInfo thì sao?
+### 3.3. What when UserInfo is not called?
 
-OIDC client **không bắt buộc gọi UserInfo endpoint** cho mọi login. ID token đã xác minh có `sub` cần thiết để nhận diện End-User; nhiều ứng dụng chỉ dùng issuer/sub để tạo external identity. UserInfo là nguồn claims bổ sung, cần scope và policy thích hợp.
+An OIDC client **is not required to call the UserInfo endpoint** for every login. A verified ID token already provides the `sub` needed to identify the End-User; many apps use issuer/sub alone to establish external identity. UserInfo is a supplementary claim source requiring proper scope and policy.
 
-Không nên tự gọi UserInfo chỉ để lấy email rồi bỏ `sub`. Nếu có gọi, phải đối chiếu `sub` theo chuẩn.
+Never call UserInfo just to grab an email while ignoring `sub`. Whenever it is called, match `sub` per the standard.
 
-## 4. Hai subject identifier types: public và pairwise
+## 4. Two subject identifier types: public and pairwise
 
-OpenID Connect hỗ trợ hai kiểu subject identifier quan trọng:
+OpenID Connect supports two key subject identifier types:
 
-- **`public`**: OP cung cấp một subject identifier nhất quán cho cùng End-User đối với các client của OP.
-- **`pairwise`**: OP cung cấp subject identifier được xác định theo **Sector Identifier** để giảm khả năng các ứng dụng ở các sector khác nhau liên kết hoạt động của cùng End-User.
+- **`public`**: the OP supplies a consistent subject identifier for the same End-User across clients of the OP.
+- **`pairwise`**: the OP supplies a subject identifier scoped by **Sector Identifier** to reduce the ability of applications in different sectors to correlate the same End-User's activity.
 
-Sự khác nhau ảnh hưởng đến **quyền riêng tư, account mapping và tích hợp nhiều ứng dụng**. Nó không làm thay đổi ý nghĩa nền tảng: `sub` vẫn cần được so sánh trong bối cảnh issuer và không được tái gán tùy tiện.
+The difference affects **privacy, account mapping, and multi-app integration**. It does not alter the core semantics: `sub` must still be evaluated within the issuer's context and never reassigned arbitrarily.
 
 ### 4.1. Public subject identifier
 
-Minh họa:
+Illustration:
 
-| Issuer | Client | Alice nhận `sub` |
+| Issuer | Client | `sub` issued to Alice |
 |---|---|---|
 | `https://login.example.com` | Shop Web | `usr-alice-83` |
 | `https://login.example.com` | Shop Mobile | `usr-alice-83` |
 | `https://login.example.com` | Helpdesk Portal | `usr-alice-83` |
 
-Với **public subject**, các client có thể thấy cùng subject string cho Alice trong một OP. Điều này có thể thuận tiện cho hệ sinh thái ứng dụng cùng tổ chức, nhưng cũng tạo khả năng **liên kết dữ liệu giữa những client** nếu họ chia sẻ dữ liệu.
+With **public subjects**, clients see the same subject string for Alice within one OP. This simplifies an ecosystem of apps inside one organization, yet enables **correlating data across clients** if they share data.
 
-Public `sub` **không nhất thiết là thông tin công khai theo nghĩa có thể đăng lên mạng**. Tên `public` nói về cách identifier được chia sẻ nhất quán giữa các client, không miễn trừ bảo vệ dữ liệu cá nhân và access control.
+A public `sub` **is not automatically public in the sense of being safe to post online**. The term `public` refers to sharing a consistent identifier across clients, not exempting personal data protection and access control.
 
 ### 4.2. Pairwise subject identifier
 
-Với pairwise subject, OP tính hoặc ánh xạ `sub` theo **subject nội bộ + Sector Identifier**. Giả sử Alice đăng nhập:
+With pairwise subjects, the OP computes or maps `sub` from **internal subject + Sector Identifier**. Suppose Alice signs in:
 
-| Issuer | Sector | Subject cấp cho Alice |
+| Issuer | Sector | Subject issued to Alice |
 |---|---|---|
 | `https://login.example.com` | `shop.example.com` | `pws_Ku91X7` |
 | `https://login.example.com` | `helpdesk.example.net` | `pws_4hB02Z` |
 | `https://login.example.com` | `billing.example.org` | `pws_M5aa92` |
 
-Các giá trị là minh họa, không phải thuật toán chính thức. Những ứng dụng ở **các sector khác nhau** không thể đơn giản dùng `sub` để nối bản ghi cùng Alice, giảm khả năng cross-client tracking khi không có quyền.
+These values are illustrative, not an official algorithm. Apps in **different sectors** cannot simply join records on `sub` to track Alice across clients without authorization.
 
-Một OP có thể tạo pairwise subject bằng **hàm dẫn xuất mật mã dùng secret/salt** hoặc **bảng ánh xạ riêng**. Nếu dùng hàm dẫn xuất, đầu vào phải được đóng khung/phân tách rõ, khóa và salt được bảo vệ; không chỉ nối email với domain rồi băm SHA-256 không khóa và coi đó là privacy.
+An OP can generate pairwise subjects via a **cryptographic derivation function using a secret/salt** or a **private mapping table**. If using a derivation function, inputs must be unambiguously framed/delimited with protected keys and salts; never merely concatenate email and domain, run an unkeyed SHA-256 hash, and call it privacy.
 
-### 4.3. Pairwise không có nghĩa luôn khác giữa mọi client
+### 4.3. Pairwise does not always mean different for every client
 
-Nếu nhiều client cùng một **Sector Identifier** theo quy tắc OIDC, OP có thể cấp subject identifier nhất quán trong sector đó. Mục tiêu là **phân tách giữa các sector**, không khẳng định mọi `client_id` luôn nhận một chuỗi khác nhau.
+If multiple clients share the same **Sector Identifier** per OIDC rules, the OP may issue a consistent subject identifier within that sector. The goal is **isolating across sectors**, not guaranteeing every `client_id` always gets a unique string.
 
-Vì thế:
+Therefore:
 
-- Không dùng pairwise `sub` để tự kết luận hai login ở hai sector là **hai người khác nhau**.
-- Không dùng public `sub` để kết luận dữ liệu có thể chia sẻ giữa các client mà không cần policy.
-- Không suy luận same-person giữa hai sector bằng cách so trực tiếp `sub`; cần cơ chế liên kết có căn cứ và quyền.
+- Never use pairwise `sub` to conclude two logins in different sectors are **two different people**.
+- Never use public `sub` to conclude data may be shared across clients without policy.
+- Never infer same-person across two sectors by comparing `sub` directly; require a justified, authorized linking mechanism.
 
-### 4.4. Chọn kiểu subject nào?
+### 4.4. Choosing a subject type
 
-| Bối cảnh | Cân nhắc |
+| Context | Considerations |
 |---|---|
-| Nhiều client thuộc cùng một sản phẩm và cần account mapping nhất quán | Public hoặc cùng sector pairwise tùy privacy policy |
-| Nhiều ứng dụng không liên quan, cần hạn chế correlation | Pairwise thường phù hợp |
-| Ứng dụng phụ thuộc email để nối user | Phải sửa identity model; email không thay `sub` |
-| Client chuyển issuer hoặc sector | Cần kế hoạch migration/linking chủ động |
-| AS/OP hỗ trợ hai kiểu | Client registration và discovery metadata quyết định kiểu thực tế |
+| Multiple clients in one product needing consistent account mapping | Public or shared-sector pairwise depending on privacy policy |
+| Multiple unrelated apps needing minimal correlation | Pairwise is usually appropriate |
+| App relies on email to join users | Must fix identity model; email does not replace `sub` |
+| Client migrates issuer or sector | Needs proactive migration/linking plan |
+| AS/OP supports both types | Client registration and discovery metadata govern actual type |
 
-**Không tự đổi kiểu subject khi hệ thống đang vận hành mà không có kế hoạch dữ liệu.** Đổi public sang pairwise có thể khiến `sub` của user thay đổi đối với một số client, dẫn đến tạo tài khoản trùng hoặc mất liên kết nếu ứng dụng không được chuẩn bị.
+**Never change subject type in a live system without a data migration plan.** Switching public to pairwise can change users' `sub` values for certain clients, creating duplicate accounts or broken links if the app is unprepared.
 
-## 5. Sector Identifier và `sector_identifier_uri`
+## 5. Sector Identifier and `sector_identifier_uri`
 
-Trong OIDC pairwise, **Sector Identifier** là ranh giới giúp OP biết các client nào có thể thuộc cùng nhóm nhận diện subject. Hai khái niệm dễ bị nhầm:
+In OIDC pairwise mode, the **Sector Identifier** is the boundary telling the OP which clients may share a subject identification group. Two easily confused concepts:
 
-1. **Sector Identifier**: danh tính sector mà OP dùng khi tạo pairwise subject.
-2. **`sector_identifier_uri`**: một URI HTTPS đăng ký với OP để xác định sector và công bố danh sách redirect URIs của client.
+1. **Sector Identifier**: the sector identity the OP uses when generating pairwise subjects.
+2. **`sector_identifier_uri`**: an HTTPS URI registered with the OP to identify the sector and publish a list of client redirect URIs.
 
-### 5.1. Khi client không đăng ký `sector_identifier_uri`
+### 5.1. When a client does not register `sector_identifier_uri`
 
-Theo OpenID Connect Core, với pairwise subject và không có `sector_identifier_uri`, OP dùng **host component của redirect URI đã đăng ký** làm sector identifier. Ví dụ:
+Per OpenID Connect Core, with pairwise subjects and no `sector_identifier_uri`, the OP uses the **host component of the registered redirect URI** as the sector identifier. Example:
 
 ~~~text
 redirect_uri:
@@ -304,11 +304,11 @@ sector identifier:
     shop.example.com
 ~~~
 
-Không dùng toàn bộ path `/oidc/callback` làm sector ID theo quy tắc trên. Việc thay một path của cùng host không nhất thiết tạo sector mới, nhưng phải quản lý redirect URI an toàn và đúng client registration.
+Do not use the full path `/oidc/callback` as the sector ID under this rule. Changing a path on the same host does not necessarily create a new sector, though redirect URIs must still be managed securely per client registration.
 
-### 5.2. Khi có nhiều redirect hosts
+### 5.2. When multiple redirect hosts exist
 
-Nếu client đăng ký redirect URIs trên **nhiều hostname**, và sử dụng pairwise subject, OIDC yêu cầu đăng ký `sector_identifier_uri` theo quy tắc liên quan:
+If a client registers redirect URIs across **multiple hostnames** while using pairwise subjects, OIDC requires registering `sector_identifier_uri` per the relevant rules:
 
 ~~~text
 Client registration:
@@ -320,7 +320,7 @@ Client registration:
     https://accounts.example.com/oidc/sector.json
 ~~~
 
-Ở URI trên, host **`accounts.example.com`** được dùng làm sector identifier. OP truy xuất file HTTPS tại đường dẫn được đăng ký, ví dụ:
+In the URI above, the host **`accounts.example.com`** serves as the sector identifier. The OP fetches the HTTPS file at the registered location, e.g.:
 
 ~~~json
 [
@@ -329,79 +329,79 @@ Client registration:
 ]
 ~~~
 
-File chứa **JSON array của các redirect URI**; OP phải xác minh các redirect URI đã đăng ký hiện diện theo quy tắc OIDC trước khi chấp nhận registration. Ví dụ chỉ dùng hai URI giả định và không bao hàm đầy đủ yêu cầu đăng ký động của mỗi sản phẩm OP.
+The file holds a **JSON array of redirect URIs**; the OP must verify all registered redirect URIs are listed per OIDC rules before accepting registration. This example uses two hypothetical URIs and does not cover every OP's full dynamic registration requirements.
 
-### 5.3. Những điều `sector_identifier_uri` không làm
+### 5.3. What `sector_identifier_uri` does not do
 
 `sector_identifier_uri`:
 
-- **Không** phải token endpoint hay UserInfo endpoint.
-- **Không** phải một redirect URI thay thế cho authorization code.
-- **Không** phải URL nhận ID token hoặc access token.
-- **Không** biến hostname thành bằng chứng Alice có quyền ở mọi tenant.
-- **Không** phải nơi client gửi refresh token hay secret.
-- **Không** tự cho phép liên kết tài khoản giữa các tổ chức không có quyền.
+- Is **not** a token endpoint or UserInfo endpoint.
+- Is **not** an alternate redirect URI for authorization codes.
+- Is **not** a URL receiving ID tokens or access tokens.
+- Does **not** turn a hostname into proof Alice has permissions across every tenant.
+- Is **not** a place for clients to send refresh tokens or secrets.
+- Does **not** allow unauthorized account linking across organizations.
 
-OP phải xử lý URI đăng ký như **đầu vào có rủi ro SSRF**: HTTPS và danh sách host/đích được phép, chặn IP/endpoint nội bộ không tin cậy, chống redirect sang private network, timeout và giới hạn kích thước dữ liệu. Đừng cho registration do caller nhập chỉ định một URL nội bộ như metadata service để OP fetch mà không kiểm soát.
+The OP must treat the registered URI as **SSRF-sensitive input**: enforce HTTPS and allowed hosts/destinations, block untrusted internal IPs/endpoints, prevent redirects into private networks, and enforce timeouts and payload size caps. Never let caller-supplied registration point to an internal metadata service for the OP to fetch unchecked.
 
-### 5.4. Thay đổi redirect host hoặc sector URI ảnh hưởng gì?
+### 5.4. How do changing redirect hosts or sector URIs affect `sub`?
 
-Giả sử một client ban đầu dùng pairwise với redirect host `shop.example.com`, rồi chuyển callback sang `login.shop-new.example` mà không duy trì sector identifier cũ.
+Suppose a client initially uses pairwise with redirect host `shop.example.com`, then moves its callback to `login.shop-new.example` without maintaining the old sector identifier.
 
 ~~~text
-Issuer không đổi:
+Unchanged issuer:
     https://login.example.com
 
-Trước migration:
+Before migration:
     sector = shop.example.com
     sub = pws_Ku91X7
 
-Sau migration:
+After migration:
     sector = login.shop-new.example
     sub = pws_SectorChanged
 ~~~
 
-**Cùng Alice có thể nhận subject khác** vì sector đã thay đổi. Nếu ứng dụng tạo user mới chỉ dựa vào cặp `(iss, sub)` mới, Alice có thể nhìn thấy tài khoản trống hoặc mất liên kết với dữ liệu cũ.
+**The same Alice can receive a different subject** because the sector changed. If the application creates a new user solely from the new `(iss, sub)` pair, Alice could see an empty account or lose links to prior data.
 
-Giải pháp cần được lên kế hoạch trước:
+Solutions require advance planning:
 
-1. Xác định tất cả client registrations và redirect hosts đang ảnh hưởng.
-2. Cân nhắc giữ **Sector Identifier ổn định** qua `sector_identifier_uri` được kiểm soát nếu OP và kế hoạch hỗ trợ.
-3. Kiểm tra sự ổn định của subject trong môi trường thử nghiệm với user fixtures.
-4. Nếu subject bắt buộc đổi, thiết kế **migration mapping qua kênh admin tin cậy hoặc account linking có chứng minh**, không tự nối bằng email.
-5. Có kế hoạch rollback, điều tra lỗi đăng nhập và bảo vệ chống account takeover.
+1. Identify all affected client registrations and redirect hosts.
+2. Consider keeping a **stable Sector Identifier** via a controlled `sector_identifier_uri` if supported by the OP and plan.
+3. Verify subject stability in a staging environment with user fixtures.
+4. If the subject must change, design a **migration mapping via a trusted admin channel or verified account linking**, never auto-joining by email.
+5. Prepare rollback, login failure investigation, and account-takeover defenses.
 
-Đừng giả định thay `client_id`, redirect host hoặc chuyển nhà cung cấp OP hoàn toàn không ảnh hưởng subject. Tính ổn định phải được kiểm tra theo **issuer + sector + registration policy thực tế**.
+Never assume changing `client_id`, redirect host, or OP vendor leaves subjects unaffected. Stability must be verified against the actual **issuer + sector + registration policy**.
 
-### 5.5. Bảo vệ tính ổn định nhưng không làm mất privacy
+### 5.5. Preserving stability without breaking privacy
 
-Một tổ chức có thể muốn nhiều app nội bộ chia sẻ một sector để có cùng subject. Đây là quyết định có tác động đến khả năng **correlation**. Chỉ gom client vào cùng sector khi có mục đích hợp lệ, quản trị đăng ký và chính sách dữ liệu tương ứng.
+An organization may want several internal apps to share a sector for consistent subjects. This directly impacts **correlation**. Only group clients into the same sector with valid justification, registration governance, and matching data policies.
 
-Không hợp nhất sector của nhiều đối tác chỉ để tiện phân tích hành vi người dùng. Với pairwise, giá trị bảo mật và riêng tư nằm ở việc tôn trọng ranh giới giữa các ứng dụng độc lập.
+Never merge sectors across independent partners just for user behavior analytics. With pairwise, security and privacy value stems from respecting boundaries between independent applications.
 
-## 6. `sub` không phải email, username, số điện thoại hay thuộc tính hồ sơ
+## 6. `sub` is not an email, username, phone number, or profile attribute
 
-Đây là một trong những lỗi account mapping phổ biến nhất: dùng email làm khóa thay cho `(iss, sub)`.
+One of the most common account-mapping bugs is using email as the key instead of `(iss, sub)`.
 
-### 6.1. Một người dùng có thể thay email nhưng giữ subject
+### 6.1. A user can change email while keeping the same subject
 
 ~~~text
-Lần đăng nhập 1:
+Login 1:
     iss   = https://login.example.com
     sub   = usr_7Jx3qA2
     email = alice@old.example
 
-Lần đăng nhập 2:
+Login 2:
     iss   = https://login.example.com
     sub   = usr_7Jx3qA2
     email = alice@new.example
 
-=> Đây có thể vẫn là cùng một external identity.
+=> This can still be the exact same external identity.
 ~~~
 
-Nếu hệ thống coi email là primary key, user có thể bị tạo tài khoản mới hoặc bị mất liên kết tài nguyên. Nếu `sub` không đổi trong issuer/sector và ID token hợp lệ, ứng dụng thường cập nhật **email thuộc tính** theo policy, không tạo một identity khác.
+If the system treats email as the primary key, the user could get a duplicate account or lose access to existing resources. When `sub` stays unchanged under the same issuer/sector and the ID token is valid, the application normally updates the **email attribute** per policy rather than creating a distinct identity.
 
-### 6.2. Cùng email không chứng minh cùng external identity
+### 6.2. Matching email does not prove the same external identity
 
 ~~~text
 Issuer A:
@@ -415,44 +415,44 @@ Issuer B:
     email = alice@example.com
 ~~~
 
-Hai bản ghi có thể do cùng Alice sở hữu, nhưng **không thể suy ra an toàn chỉ từ email**. Email có thể:
+Both records might belong to the same Alice, yet **this cannot be safely inferred from email alone**. Emails can:
 
-- Được thay đổi hoặc chuyển giao qua vòng đời tổ chức.
-- Được tái cấp cho người khác sau khi tài khoản bị đóng.
-- Không được issuer xác minh theo cùng tiêu chuẩn.
-- Là email chung hoặc bí danh do nhiều người truy cập.
-- Được chuẩn hóa khác nhau giữa các OP.
+- Change or transfer across organizational lifecycles.
+- Be reassigned to someone else after account closure.
+- Be verified by different issuers under unequal standards.
+- Be shared mailboxes or aliases accessed by multiple people.
+- Be normalized differently across OPs.
 
-Ngay cả `email_verified=true` chỉ thể hiện OP đã xác minh claim email theo quá trình của OP tại thời điểm/điều kiện phù hợp; nó **không biến email thành định danh bất biến và duy nhất trên mọi issuer**.
+Even `email_verified=true` only indicates the OP verified the email claim via its own process at a specific time/condition; it **does not turn email into an immutable, globally unique identifier across all issuers**.
 
-### 6.3. Thuộc tính nào dùng vào việc gì?
+### 6.3. Which attribute serves which purpose?
 
-| Thuộc tính | Mục đích thích hợp | Có nên làm khóa external identity? |
+| Attribute | Proper purpose | Use as external identity key? |
 |---|---|---|
-| `iss` + `sub` | Nhận diện subject trong OP đã xác minh | **Có** |
-| `email` | Liên lạc, gửi thông báo, hiển thị | **Không** |
-| `email_verified` | Tín hiệu về quá trình xác minh email | **Không** |
-| `preferred_username` | Tên đăng nhập/hiển thị có thể thay đổi | **Không** |
-| `name` | Tên người dùng | **Không** |
-| `phone_number` | Thông tin liên lạc có thể thay đổi | **Không** |
-| `sid` nếu có | Định danh phiên OIDC theo profile | **Không** |
-| `auth_time`, `acr`, `amr` | Ngữ cảnh/thời điểm và phương pháp xác thực | **Không** |
-| `client_id`/`azp` | Xác định client/bên được ủy quyền theo profile | **Không** |
-| Tenant/organization ID | Đầu vào cho chính sách tenant khi được xác minh | Không thay `(iss, sub)` |
+| `iss` + `sub` | Identify subject within verified OP | **Yes** |
+| `email` | Contact, notifications, display | **No** |
+| `email_verified` | Signal regarding email verification process | **No** |
+| `preferred_username` | Mutable login/display name | **No** |
+| `name` | User's name | **No** |
+| `phone_number` | Mutable contact info | **No** |
+| `sid` if present | OIDC session identifier per profile | **No** |
+| `auth_time`, `acr`, `amr` | Authentication context/time and methods | **No** |
+| `client_id`/`azp` | Identify client/authorized party per profile | **No** |
+| Tenant/organization ID | Input for tenant policy once verified | Does not replace `(iss, sub)` |
 
-**`sid` khác `sub`:** cùng Alice có thể có nhiều session ID trên các thiết bị; session thay đổi khi đăng nhập/đăng xuất, còn subject dùng để nhận diện End-User theo issuer. Không dùng `sid` làm user PK.
+**`sid` differs from `sub`:** the same Alice may hold multiple session IDs across devices; sessions rotate on login/logout, whereas subject identifies the End-User per issuer. Never use `sid` as a user primary key.
 
-### 6.4. `sub` không nên chứa PII chỉ để tiện nhìn
+### 6.4. `sub` should not contain PII just for readability
 
-Một OP có thể chọn giá trị subject không mang ý nghĩa, chẳng hạn chuỗi ngẫu nhiên, để giảm khả năng tiết lộ danh tính cá nhân. Client không nên yêu cầu `sub` phải bằng email hoặc số nhân viên để tiện debug.
+An OP may pick a meaningless subject value, such as a random string, to minimize personal data disclosure. Clients should not demand `sub` equal an email or employee ID for debugging convenience.
 
-Nếu cần log, ưu tiên **internal user ID** hoặc event correlation ID đã được quản lý và giới hạn retention. `sub` vẫn có thể được xem là dữ liệu có khả năng liên kết hoạt động của người dùng, đặc biệt với public subject; không công khai hoặc chia sẻ tùy tiện.
+For logs, prefer an **internal user ID** or managed event correlation ID with bounded retention. `sub` can still act as personal-activity-correlating data, especially for public subjects; never expose or share it arbitrarily.
 
-## 7. Nhận diện user nội bộ bằng cặp `(iss, sub)`
+## 7. Identifying internal users via the `(iss, sub)` pair
 
-Ứng dụng thường có **một bảng user nội bộ** gắn quyền, đơn hàng, preferences và dữ liệu nghiệp vụ, cùng **một bảng external identity** lưu các định danh từ OP.
+Applications typically maintain **an internal users table** holding permissions, orders, preferences, and business data, paired with **an external identities table** storing OP identifiers.
 
-### 7.1. Mô hình dữ liệu gợi ý
+### 7.1. Suggested data model
 
 ~~~text
 local_users
@@ -464,17 +464,17 @@ local_users
 external_identities
   id
   user_id             -> local_users.id
-  issuer              -> iss đã xác minh
-  subject             -> sub chính xác từ OP
-  source_registration -> client/connection nếu policy cần
+  issuer              -> verified iss
+  subject             -> exact sub from OP
+  source_registration -> client/connection if policy requires
   created_at
   last_seen_at
 
 Unique identity key:
-  (issuer, subject)  [trong phạm vi namespace subject đã định nghĩa]
+  (issuer, subject)  [within the defined subject namespace scope]
 ~~~
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ~~~sql
 CREATE TABLE local_users (
@@ -494,38 +494,38 @@ CREATE TABLE external_identities (
 );
 ~~~
 
-SQL chỉ minh họa, chưa chứa index, DB collation, transaction hay lifecycle đầy đủ. **Phải dùng collation/so sánh phân biệt chữ hoa-thường** cho `subject` (và so sánh issuer theo định danh cấu hình chính xác), nếu không hai subject `AbC` và `abc` có thể bị DB xem là cùng giá trị.
+This SQL is illustrative and omits indexes, DB collations, transactions, and full lifecycles. **You must use case-sensitive collation/comparison** on `subject` (and exact configured identifier matching on `issuer`), otherwise two subjects `AbC` and `abc` could be treated as identical by the DB.
 
-Với pairwise subject, một ứng dụng có thể gặp nhiều định danh cho cùng End-User ở các sector. Nếu xây một identity directory dùng chung cho nhiều RP, mô hình namespace còn phải tính đến **issuer + sector/client context theo thiết kế OP**, thay vì giả định mọi subject có thể so sánh chéo sector. Khóa `(iss, sub)` chỉ được sử dụng sau khi hiểu đúng phạm vi giá trị `sub` mà OP đã phát.
+With pairwise subjects, an app may encounter multiple identifiers for the same End-User across sectors. If building a shared identity directory across multiple RPs, the namespace model must also account for **issuer + sector/client context per OP design**, rather than assuming subjects can be compared across sectors. Keying by `(iss, sub)` only makes sense after understanding the exact scope of `sub` values issued by the OP.
 
-### 7.2. Luồng đăng nhập an toàn
+### 7.2. Secure login flow
 
 ~~~mermaid
 flowchart TD
-    A[Client hoàn tất OIDC Authorization Code + PKCE] --> B[Kiểm tra ID token và issuer]
-    B --> C{iss, sub hợp lệ và thuộc request này?}
-    C -- Không --> X[Từ chối đăng nhập]
-    C -- Có --> D[Tra external identity theo issuer + subject]
-    D --> E{Đã tồn tại?}
-    E -- Có --> F[Load local user và kiểm tra trạng thái]
-    E -- Không --> G{Policy cho phép tạo user hoặc liên kết?}
-    G -- Không --> Y[Từ chối / yêu cầu onboarding]
-    G -- Có --> H[Tạo mapping an toàn trong transaction]
+    A[Client completes OIDC Authorization Code + PKCE] --> B[Validate ID token and issuer]
+    B --> C{iss, sub valid and belong to this request?}
+    C -- No --> X[Reject login]
+    C -- Yes --> D[Look up external identity by issuer + subject]
+    D --> E{Already exists?}
+    E -- Yes --> F[Load local user and check status]
+    E -- No --> G{Policy permits creating user or linking?}
+    G -- No --> Y[Reject / require onboarding]
+    G -- Yes --> H[Create mapping safely inside transaction]
     H --> F
-    F --> I[Áp tenant/policy và tạo session ứng dụng]
+    F --> I[Apply tenant/policy and create app session]
 ~~~
 
-Các bước quan trọng:
+Critical steps:
 
-1. Chỉ nhận `iss`/`sub` từ **ID token đã được thư viện OIDC xác minh**, không từ JSON body/cookie do browser tự gửi.
-2. Dùng cặp `(iss, sub)` để tìm **external identity**.
-3. Nếu chưa có mapping, áp chính sách **JIT provisioning, mời thành viên hoặc account linking**; không tự ghép dựa trên email trùng.
-4. Khi tìm được local user, kiểm tra **trạng thái user, tenant, mối quan hệ tổ chức và quyền truy cập**.
-5. Tạo session ứng dụng/đăng nhập nội bộ theo chính sách; không dùng raw ID token làm session cookie không được bảo vệ.
+1. Accept `iss`/`sub` only from an **ID token verified by the OIDC library**, never from browser-supplied JSON bodies/cookies.
+2. Use the `(iss, sub)` pair to look up the **external identity**.
+3. If no mapping exists, apply **JIT provisioning, member invitation, or account linking** policy; never auto-merge by matching email.
+4. Once a local user is found, verify **user status, tenant, organizational relationship, and access permissions**.
+5. Create the internal app/login session per policy; never use raw ID tokens as unprotected session cookies.
 
-### 7.3. Multi-tenant và subject
+### 7.3. Multi-tenancy and subject
 
-Trong một SaaS có nhiều tenant, cùng external subject có thể có membership ở nhiều tenant. Nếu người dùng đăng nhập với `sub=usr_7Jx3qA2`:
+In a multi-tenant SaaS, one external subject may have memberships across multiple tenants. If the user logs in with `sub=usr_7Jx3qA2`:
 
 ~~~text
 external_identity:
@@ -538,33 +538,33 @@ tenant_memberships:
     user 42 -> tenant B : none
 ~~~
 
-`sub` nhận diện subject, **không quyết định membership hoặc role**. Khi gọi API với tenant B, backend phải kiểm tra membership và quyền trên từng resource, không cho phép chỉ vì người dùng đã xác thực ở issuer tin cậy.
+`sub` identifies the subject, **not memberships or roles**. When calling an API for tenant B, the backend must verify membership and per-resource permissions, never granting access solely because the user authenticated at a trusted issuer.
 
-Trong hệ thống mà mỗi tenant có issuer riêng, hai issuer có cùng `sub` càng không được gộp chỉ vì chuỗi giống nhau.
+In systems where each tenant has its own issuer, two issuers emitting the same `sub` must never be merged simply because the strings match.
 
-### 7.4. Tránh race khi JIT provisioning
+### 7.4. Avoiding races during JIT provisioning
 
-Hai browser tabs có thể hoàn tất login gần nhau:
+Two browser tabs might complete login simultaneously:
 
 ~~~text
-Request A: không thấy mapping (iss, sub)
-Request B: không thấy mapping (iss, sub)
-Request A: tạo local user 42
-Request B: tạo local user 43
-=> Có thể có hai tài khoản cho cùng external identity.
+Request A: finds no mapping for (iss, sub)
+Request B: finds no mapping for (iss, sub)
+Request A: creates local user 42
+Request B: creates local user 43
+=> Risk of creating two accounts for the same external identity.
 ~~~
 
-Giải pháp:
+Solution:
 
-- Dùng **unique constraint** thật cho external identity key ở database.
-- Tạo mapping trong transaction; xử lý unique conflict bằng **đọc lại mapping đã commit**, không tạo user mới vô hạn.
-- Bảo đảm không để local user rác hoặc orphaned record khi một transaction thất bại.
-- Không dựa vào distributed cache/SELECT trước insert như biện pháp đồng bộ duy nhất.
-- Bảo đảm account linking cũng tuân thủ unique constraint để một external identity không bị chiếm bởi hai local users.
+- Enforce a true **unique constraint** on the external identity key in the database.
+- Create the mapping inside a transaction; handle unique violations by **re-reading the committed mapping**, avoiding creating unbounded duplicate users.
+- Ensure no orphan local user records are left behind when a transaction fails.
+- Never rely on distributed caches or pre-insert SELECTs as the sole synchronization mechanism.
+- Ensure account linking also honors the unique constraint so one external identity cannot be claimed by two local users.
 
-## 8. Account linking: một người dùng có thể có nhiều external identities
+## 8. Account linking: one user can hold multiple external identities
 
-Shop Web có thể cho phép Alice đăng nhập bằng nhiều phương thức:
+Shop Web might let Alice log in through multiple providers:
 
 ~~~text
 Local user 42
@@ -576,35 +576,35 @@ Local user 42
   +-- (https://login.enterprise.example, employee-039)
 ~~~
 
-Ba cặp `(iss, sub)` có thể cùng liên kết tới **một tài khoản nội bộ** chỉ khi ứng dụng đã có quy trình chứng minh người dùng được quyền nối các danh tính đó.
+Three `(iss, sub)` pairs may map to **one internal account** only when the application enforces a process proving the user is authorized to link those identities.
 
-### 8.1. Không tự linking bằng email giống nhau
+### 8.1. Never auto-link by matching email
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
-// SAI: email trùng không đủ căn cứ để liên kết external identity.
+// WRONG: matching email is insufficient grounds to attach an external identity.
 LocalUser user = users.findByEmail(oidcClaims.email());
 externalIdentities.attach(user.id(), issuer, subject);
 ~~~
 
-Nếu một issuer mới có thể phát email trùng với tài khoản đã tồn tại (hoặc email đã đổi chủ), attacker có thể được gắn vào tài khoản cũ. Ngay cả khi OP cung cấp `email_verified=true`, điều đó không tự chứng minh hai identities có cùng chủ sở hữu ở mọi thời điểm và mọi nhà cung cấp.
+If a new issuer can emit an email matching an existing account (or an email changed owners), an attacker can attach themselves to the victim's account. Even if the OP supplies `email_verified=true`, that does not prove both identities share the same owner at all times across all providers.
 
-**Quy tắc:** matching by email có thể được dùng như **gợi ý giao diện** trong quy trình có xác minh bổ sung, nhưng không nên là thao tác tự động cấp quyền cho tài khoản nội bộ đã có.
+**Rule:** email matching may serve as a **UI hint** inside a workflow with additional verification, never as an automatic operation granting access to an existing internal account.
 
-### 8.2. Quy trình linking an toàn
+### 8.2. Safe linking workflow
 
-Một cách thiết kế:
+One design approach:
 
-1. Alice đăng nhập **tài khoản nội bộ đang tồn tại** bằng một phương thức hợp lệ.
-2. Alice chủ động chọn **Liên kết nhà cung cấp đăng nhập khác**.
-3. Ứng dụng tạo OIDC authorization request riêng với **state, PKCE và issuer binding**, có thể yêu cầu reauthentication/step-up cho hành động nhạy cảm.
-4. Sau callback, ứng dụng xác minh ID token mới và thu được cặp `(iss2, sub2)`.
-5. Ứng dụng kiểm tra external identity mới **chưa thuộc một local user khác**.
-6. Người dùng xác nhận ý định liên kết; backend gắn `(iss2, sub2)` với tài khoản đang đăng nhập trong transaction.
-7. Ghi audit không chứa token và cập nhật các chính sách recovery/MFA phù hợp.
+1. Alice logs into her **existing internal account** via a valid method.
+2. Alice explicitly selects **Link another sign-in provider**.
+3. The app creates a dedicated OIDC authorization request with **state, PKCE, and issuer binding**, optionally requiring reauthentication/step-up for this sensitive action.
+4. On callback, the app validates the new ID token and obtains the `(iss2, sub2)` pair.
+5. The app checks that the new external identity **is not already linked to another local user**.
+6. The user confirms intent to link; the backend attaches `(iss2, sub2)` to the logged-in account inside a transaction.
+7. Write a token-free audit log and update recovery/MFA policies as appropriate.
 
-**Không** cho một API công khai nhận JSON:
+**Never** expose an API accepting JSON like:
 
 ~~~json
 {
@@ -614,38 +614,38 @@ Một cách thiết kế:
 }
 ~~~
 
-rồi tự nối bản ghi vì caller khai như vậy. Backend phải lấy `issuer` và `sub` từ OIDC login **đã xác minh**, chứng minh quyền sửa liên kết của local user và bảo vệ chống CSRF/session hijacking.
+and blindly link records because the caller said so. The backend must derive `issuer` and `sub` from a **verified OIDC login**, verify permission to modify the local user's links, and defend against CSRF/session hijacking.
 
-### 8.3. Unlink và tránh khóa mất tài khoản
+### 8.3. Unlinking and preventing account lockout
 
-Khi user gỡ một external identity:
+When a user removes an external identity:
 
-- Yêu cầu xác thực lại khi rủi ro cao, xác nhận đúng connection.
-- Kiểm tra account còn **ít nhất một phương thức đăng nhập hoặc recovery** đã được phép.
-- Không xóa dữ liệu nghiệp vụ chỉ vì gỡ một identity nếu policy không yêu cầu.
-- Kiểm tra session và refresh token liên quan; unlink mapping không tự thu hồi mọi token đã phát hành.
-- Giữ audit và cấm tái chiếm identity đang liên kết với tài khoản khác.
+- Require reauthentication for high-risk links and confirm the right connection.
+- Verify the account retains **at least one allowed login or recovery method**.
+- Do not delete business data just because one identity was unlinked unless policy dictates.
+- Review active sessions and refresh tokens; unlinking a mapping does not automatically revoke all issued tokens.
+- Keep audit trails and block re-claiming identities still bound to other accounts.
 
-Nếu external identity bị OP khóa hoặc xóa, ứng dụng cũng phải xử lý trạng thái provisioning/deprovisioning theo chính sách, không cứ thấy `sub` cũ là cho đăng nhập mãi.
+If an external identity is disabled or deleted at the OP, the app must also apply provisioning/deprovisioning status rules rather than allowing login forever just because the old `sub` exists.
 
-### 8.4. Linking pairwise subjects từ hai sector
+### 8.4. Linking pairwise subjects across two sectors
 
-Giả sử cùng Alice nhận `pws_A` tại Shop Web và `pws_B` tại Helpdesk vì hai client khác sector. Ứng dụng không thể nối hai bản ghi chỉ bằng phép so `sub`.
+Suppose the same Alice receives `pws_A` at Shop Web and `pws_B` at Helpdesk because the two clients sit in different sectors. Apps cannot link those two records by comparing `sub`.
 
-Nếu doanh nghiệp có nhu cầu business hợp pháp để liên kết chúng, cần một quy trình:
+If an enterprise has a legitimate business need to link them, use a process where:
 
-- Người dùng xác thực hợp lệ vào cả hai ngữ cảnh hoặc
-- Có kênh quản trị/identity provisioning được ủy quyền, có bằng chứng và audit rõ.
+- The user validly authenticates in both contexts, or
+- An authorized administrative/identity provisioning channel provides clear evidence and auditing.
 
-Việc suy ra cùng user nhờ email hoặc thiết kế một tracking identifier ngầm có thể **phá mục tiêu riêng tư của pairwise subject**. Cần xem xét chính sách dữ liệu và quyền liên kết trước khi triển khai.
+Inferring the same user via email or building a hidden tracking identifier can **defeat pairwise subjects' privacy goal**. Review data policies and linking authorization before implementation.
 
-## 9. Vòng đời subject identifier: ổn định, xóa tài khoản và migration
+## 9. Subject identifier lifecycle: stability, deletion, and migration
 
-`sub` được thiết kế để **ổn định và không tái cấp cho một End-User khác** trong phạm vi hợp đồng của OP. Nhưng điều đó không có nghĩa dữ liệu liên quan user tồn tại vĩnh viễn hoặc mọi thay đổi hạ tầng đều giữ nguyên chuỗi.
+`sub` is designed to be **stable and never reassigned to another End-User** under the OP's contract. That does not mean user-related data lasts forever or that every infrastructure change preserves strings.
 
-### 9.1. Đổi thuộc tính, không đổi subject tùy tiện
+### 9.1. Attributes change, subjects must not change arbitrarily
 
-Những thay đổi thông thường như:
+Routine changes like:
 
 ~~~text
 preferred_username: alice -> alice.nguyen
@@ -653,67 +653,67 @@ email: alice@old.example -> alice@new.example
 name: Alice N. -> Alice Nguyen
 ~~~
 
-không nên tự làm `sub` đổi theo. Nếu `sub` được tính trực tiếp từ một email có thể thay đổi, OP có nguy cơ vi phạm kỳ vọng về tính ổn định của subject.
+must not cause `sub` to change. If `sub` is computed directly from a mutable email, the OP risks violating subject stability expectations.
 
-Ứng dụng nên đặt quyền và lịch sử nghiệp vụ lên **local user ID**, còn `(iss, sub)` là cách định vị external identity đã xác minh.
+Applications should anchor permissions and business history to the **local user ID**, using `(iss, sub)` to locate the verified external identity.
 
-### 9.2. Xóa tài khoản và không tái cấp subject
+### 9.2. Account deletion and never reassigning subjects
 
-Khi Alice đóng tài khoản ở OP:
+When Alice closes her account at the OP:
 
-- OP có thể dừng xác thực/cho cấp token cho subject đó và xử lý dữ liệu theo chính sách.
-- Subject cũ **không được tái cấp cho người dùng khác** theo ràng buộc OIDC.
-- Ứng dụng có thể lưu trạng thái tombstone hoặc liên kết lịch sử theo nhu cầu pháp lý/chính sách để ngăn user mới kế thừa dữ liệu.
-- Không suy rằng chỉ vì subject không còn ở OP thì tất cả JWT access token offline tại RS đã tự bị thu hồi trước `exp`.
+- The OP may stop authenticating or issuing tokens for that subject and handle data per policy.
+- The old subject **must never be reassigned to another user** under OIDC constraints.
+- Apps may retain tombstones or historical references per legal/policy needs so new users cannot inherit old data.
+- Never assume that deleting a subject at the OP automatically revokes all offline JWT access tokens at RSs before `exp`.
 
-Đừng tái sử dụng `(iss, sub)` để mở lại local account cho một người khác chỉ vì email của người mới giống email cũ.
+Never reuse `(iss, sub)` to reopen a local account for a different person simply because the newcomer happens to get the old email.
 
-### 9.3. Thay issuer hoặc hợp nhất IdP
+### 9.3. Changing issuers or consolidating IdPs
 
-Ví dụ doanh nghiệp chuyển từ:
+Suppose an enterprise migrates from:
 
 ~~~text
 iss = https://login-old.example.com
 sub = employee-039
 ~~~
 
-sang:
+to:
 
 ~~~text
 iss = https://identity-new.example.com
 sub = 6b2a8f...
 ~~~
 
-Đây là **hai external identity keys khác nhau**, ngay cả khi issuer mới giữ nguyên chuỗi subject hoặc cùng đăng ký email.
+These are **two distinct external identity keys**, even if the new issuer preserves the subject string or registers the same email.
 
-Kế hoạch migration an toàn:
+Safe migration plan:
 
-1. Xác nhận issuer mới, client registration, redirect URI, JWKS và token profile.
-2. Thiết kế **mapping old identity → new identity** qua kênh tin cậy, ví dụ tài liệu provisioning được bảo vệ hoặc reauthentication cả hai identities.
-3. Di chuyển/đăng ký mappings trong transaction và có kiểm tra xung đột một-một.
-4. Giữ khả năng rollback có kiểm soát, tránh tự link bằng email.
-5. Giám sát đăng nhập thất bại, provisioning tạo user trùng và cảnh báo privilege escalation.
-6. Khi kết thúc, bỏ trust với issuer cũ theo kế hoạch và xử lý token/session còn hạn.
+1. Confirm new issuer, client registrations, redirect URIs, JWKS, and token profiles.
+2. Build an **old identity → new identity mapping** via a trusted channel, such as protected provisioning feeds or reauthentication of both identities.
+3. Migrate/register mappings inside transactions with one-to-one conflict checks.
+4. Keep controlled rollback options and avoid auto-linking by email.
+5. Monitor login failures, duplicate provisioning, and privilege escalation alerts.
+6. Upon completion, remove trust for the old issuer per plan and handle unexpired tokens/sessions.
 
-**Không** chỉ thêm URL issuer mới vào allowlist JWT rồi chấp nhận mọi `sub` giống nhau như tài khoản cũ. Nếu key/issuer validation và account mapping bị trộn, có thể xảy ra **issuer confusion hoặc account takeover**.
+**Never** simply add the new issuer URL to a JWT allowlist and accept matching `sub` strings as old accounts. Mixing key/issuer validation and account mapping invites **issuer confusion or account takeover**.
 
 ### 9.4. Pairwise sector migration
 
-Khi thay domain callback hoặc `sector_identifier_uri`, pairwise subject có thể thay. Trước khi đổi:
+Changing callback domains or `sector_identifier_uri` can alter pairwise subjects. Before switching:
 
-- Tạo user fixtures và xác minh giá trị sub trước/sau.
-- Thống nhất với OP cách giữ ổn định sector nếu có thể.
-- Nếu phải đổi, dùng một **mapping do OP hoặc quy trình account linking đáng tin cung cấp**, không reverse-engineer cách OP băm subject.
-- Tránh lộ salt/khóa dùng sinh pairwise subject.
-- Kiểm tra việc xóa và khôi phục tài khoản không vô tình tạo một subject liên quan user khác.
+- Create user fixtures and verify `sub` values before and after.
+- Coordinate with the OP on keeping the sector stable if possible.
+- If changes are unavoidable, use a **mapping supplied by the OP or a trusted account-linking flow**, never reverse-engineering the OP's subject hashing.
+- Protect salts/keys used to derive pairwise subjects.
+- Verify that account deletion and recovery never accidentally yield a subject colliding with another user.
 
-Nếu OP hỗ trợ nhiều issuer hoặc nhiều môi trường staging/production, không lấy một subject từ staging làm khóa identity cho production trừ khi chính sách và issuer binding được thiết kế rõ.
+If an OP serves multiple issuers or staging/production environments, never treat a staging subject as a production identity key unless policies and issuer bindings are explicitly designed for it.
 
-## 10. Ranh giới OIDC subject và phân quyền API
+## 10. Boundary between OIDC subject and API authorization
 
-Một ứng dụng có thể vừa là OIDC **Relying Party** vừa là OAuth **client**, nhưng resource server vẫn có nhiệm vụ riêng. Điều này quan trọng trong module về token security.
+An app can be both an OIDC **Relying Party** and an OAuth **client**, while the resource server retains its own responsibilities. This is vital in token security.
 
-### 10.1. Luồng từ đăng nhập đến API
+### 10.1. Flow from login to API
 
 ~~~mermaid
 sequenceDiagram
@@ -722,103 +722,103 @@ sequenceDiagram
     participant OP as OpenID Provider
     participant DB as Local User Database
     participant RS as Orders API
-    A->>C: Đăng nhập
+    A->>C: Sign in
     C->>OP: Authorization Code + PKCE
-    OP-->>C: ID token + access token đúng grant
+    OP-->>C: ID token + access token per grant
     C->>C: Verify ID token iss, sub, aud, exp, signature, nonce
-    C->>DB: Find/create mapping (iss, sub) theo policy
+    C->>DB: Find/create mapping (iss, sub) per policy
     DB-->>C: local_user_id = 42
     C->>RS: Authorization: Bearer <ACCESS_TOKEN>
     RS->>RS: Validate access token issuer, audience, scope, time
-    RS->>RS: Authorize principal với order cụ thể
-    RS-->>C: 200 hoặc 401/403 theo điều kiện
+    RS->>RS: Authorize principal for specific order
+    RS-->>C: 200 or 401/403 per conditions
 ~~~
 
-Trường hợp access token là JWT theo profile, RS có thể dùng `sub` để biết principal do AS khẳng định. Nhưng **chỉ RS và chính sách cấp token** xác định `sub` đó có mang ý nghĩa End-User, workload hay actor trong grant cụ thể.
+When the access token is a profile-compliant JWT, the RS may read `sub` to know the AS-asserted principal. Yet **only the RS and issuance policy** define whether `sub` represents an End-User, workload, or actor in that grant.
 
-### 10.2. `sub` trong OAuth access token không luôn là End-User OIDC
+### 10.2. `sub` in an OAuth access token is not always an OIDC End-User
 
-Với `client_credentials`, access token có thể đại diện cho **client/workload** và không có một Alice đang đăng nhập. Profile token có thể sử dụng `sub` cho service principal hoặc có chính sách riêng. Đừng coi mọi access token có `sub` là một OIDC End-User có thể gắn email.
+With `client_credentials`, an access token may represent a **client/workload** with no logged-in Alice. Token profiles may use `sub` for the service principal or apply separate rules. Never assume every access token carrying `sub` is an OIDC End-User attachable to an email.
 
 ~~~text
 Authorization Code + OIDC user:
-    sub có thể biểu diễn End-User đã được OP xác thực.
+    sub can represent an OP-authenticated End-User.
 
 Client Credentials Grant:
-    subject/principal có thể biểu diễn workload/client.
+    subject/principal can represent a workload/client.
 
 Token exchange / delegated call:
-    cần phân biệt subject, actor và audience theo profile.
+    must distinguish subject, actor, and audience per profile.
 ~~~
 
-Nếu hệ thống tự ánh xạ `sub=service-orders` thành người dùng nội bộ rồi áp quyền Alice, có thể tạo **confused deputy**.
+If a system blindly maps `sub=service-orders` to an internal human user and applies Alice's permissions, it creates a **confused deputy**.
 
-### 10.3. Phân biệt authentication và authorization
+### 10.3. Distinguishing authentication and authorization
 
-| Câu hỏi | Kiểm soát đúng |
+| Question | Proper control |
 |---|---|
-| Đây có phải ID token OIDC tin cậy cho Shop Web không? | Chữ ký, issuer, audience, thời gian, nonce, profile |
-| Đang là End-User nào ở OP? | **`(iss, sub)` của ID token đã xác minh** |
-| User nội bộ nào tương ứng? | Bảng external identity mapping và provisioning policy |
-| User thuộc tenant nào? | Tenant membership/policy của ứng dụng |
-| Access token dùng cho API này được không? | Token type, issuer, audience, expiry và scope |
-| User có được đọc order-999 không? | Authorization theo principal, action, resource, tenant và context |
-| User có đăng nhập gần đây/MFA không? | `auth_time`, `acr`, `amr`/policy khi được hỗ trợ, không phải chỉ `sub` |
+| Is this a trusted OIDC ID token for Shop Web? | Signature, issuer, audience, timestamps, nonce, profile |
+| Which End-User at the OP is this? | **`(iss, sub)` from verified ID token** |
+| Which internal user corresponds? | External identity mapping table and provisioning policy |
+| Which tenant does the user belong to? | Application tenant membership/policy |
+| May the access token call this API? | Token type, issuer, audience, expiry, and scope |
+| May the user read order-999? | Authorization across principal, action, resource, tenant, and context |
+| Did the user log in recently / with MFA? | `auth_time`, `acr`, `amr`/policy when supported, never just `sub` |
 
-**Subject identifier không phải quyền.** Một `sub` ổn định khiến việc mapping nhất quán hơn, nhưng không chứng minh user được xem mọi dữ liệu liên quan trong hệ thống.
+**A subject identifier is not a permission.** A stable `sub` makes mapping consistent, yet never proves the user may read every related record in the system.
 
-## 11. Bảo vệ quyền riêng tư và quản trị dữ liệu subject
+## 11. Privacy protection and subject data governance
 
-Mặc dù `sub` không phải mật khẩu, nó có thể là **persistent identifier**. Một chuỗi được nhiều hệ thống ghi log có thể trở thành cách liên kết hoạt động của người dùng.
+Although `sub` is not a password, it can act as a **persistent identifier**. A string logged across many systems can become a way to correlate user activity.
 
-### 11.1. Thu thập tối thiểu
+### 11.1. Minimal collection
 
-- Chỉ lưu `iss`, `sub`, metadata liên kết và user ID nội bộ thực sự cần cho authentication/account mapping.
-- Không bắt buộc lấy email, tên, số điện thoại nếu ứng dụng không cần cho nghiệp vụ.
-- Giới hạn việc sao chép subject vào analytics, CDN logs, trace spans và support exports.
-- Với public subject, đánh giá rủi ro correlation khi nhiều client chia sẻ cùng identifier.
-- Với pairwise, không tạo một master cross-sector tracking key không có cơ sở quyền riêng tư.
+- Store only `iss`, `sub`, linking metadata, and internal user ID actually needed for authentication/account mapping.
+- Do not require email, name, or phone number unless needed by the business.
+- Limit copying subjects into analytics, CDN logs, trace spans, and support exports.
+- For public subjects, assess correlation risks when multiple clients share the same identifier.
+- For pairwise, never build an unapproved master cross-sector tracking key lacking privacy justification.
 
-### 11.2. Log metadata nhưng không tiết lộ credential
+### 11.2. Log metadata without exposing credentials
 
-Không log:
+Do not log:
 
 ~~~text
 Authorization: Bearer <ACCESS_TOKEN>
 id_token=<SIGNED_ID_TOKEN>
 refresh_token=<SECRET>
 authorization_code=<CODE>
-email=alice@example.com (nếu không cần)
+email=alice@example.com (if unnecessary)
 ~~~
 
-Có thể ghi, theo chính sách:
+Acceptable to log, per policy:
 
 ~~~text
 traceId
 issuerId
 clientRegistrationId
-localUserId (đã quản lý truy cập)
+localUserId (access-controlled)
 authenticationDecision=ALLOW|DENY
 mappingOperation=FOUND|CREATED|LINKED|REJECTED
 reasonCategory=ISSUER_MISMATCH|SUB_MISMATCH|ACCOUNT_DISABLED
-tenantId khi nghiệp vụ cần và đã có quyền
+tenantId when needed for business and authorized
 ~~~
 
-Nếu phải correlation qua nhiều log, có thể dùng **HMAC có khóa** trên cặp issuer/subject với quy tắc encoding cố định và khóa do hệ thống bảo vệ, thay vì unsalted hash đơn giản có thể bị đoán. Dù đã băm, định danh giả vẫn có thể là dữ liệu cá nhân; không xem đó là ẩn danh tuyệt đối.
+If correlation across logs is needed, use a **keyed HMAC** over the issuer/subject pair with fixed encoding rules and system-protected keys, rather than simple unsalted hashes susceptible to guessing. Even hashed, pseudonymous identifiers can still count as personal data; do not treat them as absolute anonymity.
 
-### 11.3. OP không nên dùng thông tin nhạy cảm làm subject dễ đoán
+### 11.3. OPs must not use sensitive data as predictable subjects
 
-Pairwise subject thường giúp hạn chế linkability giữa các sector. OP không nên vô tình tiết lộ email, mã nhân viên hoặc số điện thoại trực tiếp trong pairwise `sub`, vì như vậy các app vẫn có thể liên kết danh tính bất chấp tên kiểu "pairwise".
+Pairwise subjects usually help curb linkability across sectors. An OP should not accidentally leak email, employee ID, or phone number directly inside a pairwise `sub`, since apps could still correlate identities regardless of the "pairwise" label.
 
-Nếu dùng hàm dẫn xuất từ local identifier và sector, cần key/salt được bảo vệ, thuật toán ổn định, collision resistance và chính sách thay khóa/migration. Không phát public account ID ra mọi client khi policy yêu cầu pairwise isolation.
+If deriving from local identifier and sector, protect keys/salts, ensure stable collision-resistant algorithms, and maintain key-rotation/migration policies. Never emit public account IDs to all clients when policy requires pairwise isolation.
 
-## 12. Java/Spring Security: lấy subject từ OIDC principal đã xác minh
+## 12. Java/Spring Security: reading subject from a verified OIDC principal
 
-Trong Spring Security, một ứng dụng sử dụng `oauth2Login` với OIDC có thể nhận `OidcUser` sau khi bộ lọc hoàn tất quy trình đăng nhập và kiểm tra ID token. Đừng tự xử lý một JWT string không tin cậy trong controller để lấy subject.
+In Spring Security, an app using `oauth2Login` with OIDC receives an `OidcUser` after filters complete login and ID token validation. Never parse an untrusted JWT string inside a controller to extract the subject.
 
-### 12.1. Cấu hình OIDC client
+### 12.1. OIDC client configuration
 
-Ví dụ `application.yml` cho web backend:
+Example `application.yml` for a web backend:
 
 ~~~yaml
 spring:
@@ -841,18 +841,18 @@ spring:
             issuer-uri: https://login.example.com
 ~~~
 
-Ví dụ chỉ minh họa; production cần:
+Illustrative example only; production requires:
 
-- Client registration và redirect URI chính xác ở OP.
-- Client secret/key lưu an toàn, không commit giá trị thật.
-- Authorization Code + PKCE S256 theo profile và phiên bản Spring đang dùng.
-- Session/CSRF, callback state, nonce/issuer mix-up protection khi áp dụng.
-- OP discovery/JWKS tin cậy, kiểm tra ID token đầy đủ.
-- Cấu hình role/tenant/provisioning không suy ra từ username hoặc `sub` prefix.
+- Accurate client registration and redirect URI at the OP.
+- Secure client secret/key storage, never committing real values.
+- Authorization Code + PKCE S256 per profile and Spring version used.
+- Session/CSRF, callback state, and nonce/issuer mix-up protection where applicable.
+- Trusted OP discovery/JWKS and full ID token validation.
+- Role/tenant/provisioning configuration never inferred from username or `sub` prefix.
 
-**Client secret không thay PKCE** trong thiết kế yêu cầu cả hai; cũng không được để public browser client giữ một client secret trong JavaScript bundle.
+**Client secret does not replace PKCE** in designs requiring both; nor may a public browser client store a client secret inside a JavaScript bundle.
 
-### 12.2. Controller đọc `iss` và `sub` từ OidcUser
+### 12.2. Controller reading `iss` and `sub` from OidcUser
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -878,7 +878,7 @@ public class CurrentUserController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
 
-        // Principal được tạo bởi OIDC login pipeline đã được cấu hình.
+        // Principal was created by a properly configured OIDC login pipeline.
         OidcIdToken idToken = principal.getIdToken();
         String issuer = idToken.getClaimAsString("iss");
         String subject = idToken.getSubject();
@@ -887,8 +887,8 @@ public class CurrentUserController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
 
-        // Defense-in-depth: OIDC client chuẩn đã phải so sub UserInfo
-        // với sub ID token trước khi dùng UserInfo.
+        // Defense-in-depth: compliant OIDC clients must already match UserInfo sub
+        // against ID token sub before using UserInfo.
         OidcUserInfo userInfo = principal.getUserInfo();
         if (userInfo != null
                 && !subject.equals(userInfo.getSubject())) {
@@ -901,13 +901,13 @@ public class CurrentUserController {
 }
 ~~~
 
-`IdentityService`, `UserProfile` là type do ứng dụng định nghĩa. Đoạn code **không tự thực hiện JWT signature/issuer/audience/nonce validation**: nó dựa vào Spring OAuth2/OIDC login pipeline đã được cấu hình và kiểm thử chính xác. Nếu authentication principal bị tự tạo từ request không tin cậy, giả định này không còn đúng.
+`IdentityService` and `UserProfile` are application-defined types. This code **does not verify JWT signature/issuer/audience/nonce itself**: it relies on a properly configured and tested Spring OAuth2/OIDC login pipeline. If an authentication principal is forged from untrusted requests, that assumption fails.
 
-**Không** viết endpoint `/login?sub=...` rồi nhận `sub` trong query thay vì OIDC principal. Cũng không tự parse `Authorization: Bearer` bất kỳ thành OIDC ID token nếu API thật sự phải nhận OAuth access token.
+**Never** expose `/login?sub=...` reading `sub` from a query parameter instead of an OIDC principal. Nor manually parse an arbitrary `Authorization: Bearer` header as an OIDC ID token when an API should actually accept OAuth access tokens.
 
-### 12.3. Dữ liệu ánh xạ phải giữ chính xác subject string
+### 12.3. Mapping data must preserve the exact subject string
 
-Tầng service có thể dùng value object:
+The service layer can use a value object:
 
 ~~~java
 import java.util.Objects;
@@ -925,11 +925,11 @@ public record ExternalIdentityKey(String issuer, String subject) {
 }
 ~~~
 
-Đây là **kiểm tra tối thiểu minh họa**, không thay toàn bộ OIDC validation. Vì OIDC subject giới hạn ASCII và issuer có cú pháp URL, production có thể thêm kiểm tra định dạng đúng chuẩn ở ranh giới nhận dữ liệu **sau** khi đã xác minh token; không nên sửa `issuer`/`subject` cho "đẹp" trước lookup.
+This is an **illustrative minimal check**, not full OIDC validation. Since OIDC subjects are ASCII-bounded and issuers have URL syntax, production can add format checks at ingress **after** token verification; never rewrite `issuer`/`subject` to look "pretty" before lookup.
 
-Java record giữ `subject` nguyên dạng. Không chuyển thành `long`, không lowercase và không gộp với username. Khi dùng database, phải đảm bảo **unique index phân biệt case**, kể cả khi default collation của DB không phân biệt chữ hoa/thường.
+The Java record preserves `subject` verbatim. Never convert to `long`, lowercase, or merge with username. In databases, enforce a **case-sensitive unique index**, even if the DB's default collation is case-insensitive.
 
-### 12.4. Cấu hình security chain
+### 12.4. Security chain configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -952,11 +952,11 @@ public class ShopSecurityConfig {
 }
 ~~~
 
-Đây không phải production config đầy đủ: cần chính sách session, CSRF, cookie, logout, error handling, mapping authorities và OIDC token validation theo phiên bản. Nếu `scope=openid` không được yêu cầu hoặc OP không hỗ trợ OIDC, một OAuth2 principal thông thường **không tương đương** OIDC ID token đã xác minh.
+This is not a complete production config: session, CSRF, cookie, logout, error handling, authority mapping, and version-specific OIDC token validation are still required. If `scope=openid` is omitted or the OP does not support OIDC, a generic OAuth2 principal **does not equal** a verified OIDC ID token.
 
-### 12.5. Resource Server dùng access token, không dùng ID token
+### 12.5. Resource Server uses access tokens, not ID tokens
 
-Orders API có cấu hình riêng:
+Orders API has its own configuration:
 
 ~~~yaml
 spring:
@@ -967,15 +967,15 @@ spring:
           issuer-uri: https://login.example.com
 ~~~
 
-Cấu hình issuer là bước đầu; API còn cần expected audience, token type/profile, expiration, scope/authority mapping và kiểm tra quyền nghiệp vụ. Khi AS phát hành opaque access token, API cần introspection hoặc cách kiểm tra được hỗ trợ.
+Configuring the issuer is step one; the API still needs expected audience, token type/profile, expiration, scope/authority mapping, and business permission checks. When the AS issues opaque access tokens, the API needs introspection or a supported verification mechanism.
 
-**Không giả định** một `sub` trong access token luôn là End-User có ID token tương ứng, đặc biệt với client credentials hoặc token exchange.
+**Never assume** a `sub` inside an access token is always an End-User with an ID token, especially with client credentials or token exchange.
 
-## 13. OIDC discovery, client metadata và issuer binding
+## 13. OIDC discovery, client metadata, and issuer binding
 
-OP có thể công bố metadata như `issuer`, `jwks_uri`, `authorization_endpoint`, `token_endpoint` và `subject_types_supported` trong discovery. Client có thể đăng ký `subject_type` và `sector_identifier_uri` theo cơ chế registration được OP hỗ trợ.
+An OP may publish metadata such as `issuer`, `jwks_uri`, `authorization_endpoint`, `token_endpoint`, and `subject_types_supported` in discovery. Clients can register `subject_type` and `sector_identifier_uri` via OP-supported registration mechanisms.
 
-Ví dụ **rút gọn** metadata:
+Abbreviated metadata example:
 
 ~~~json
 {
@@ -987,282 +987,282 @@ Ví dụ **rút gọn** metadata:
 }
 ~~~
 
-Đây là ví dụ giải thích, không phải toàn bộ tài liệu discovery hợp lệ. Khả năng OP hỗ trợ subject type **không có nghĩa client đang đăng ký với type đó**; phải biết registration chính xác.
+This is an explanatory example, not a full valid discovery document. That an OP supports a subject type **does not mean the client is registered with that type**; confirm exact registration.
 
-### 13.1. Không lấy trust anchor từ token chưa xác minh
+### 13.1. Never take trust anchors from unverified tokens
 
-Một lỗi thiết kế nguy hiểm:
+A dangerous design flaw:
 
 ~~~java
-// SAI: tự tin issuer/URL do token chưa xác minh khai báo.
+// WRONG: trusting issuer/URL declared by an unverified token.
 String issuer = parseJwtWithoutVerification(idToken).get("iss");
 String jwksUri = issuer + "/jwks";
 PublicKey key = fetchAnyUrl(jwksUri);
 trustSubject(parseJwtWithoutVerification(idToken).get("sub"));
 ~~~
 
-Attacker có thể tạo JWT với issuer do họ kiểm soát, phát khóa tương ứng rồi khiến client tin token giả. Với OIDC, **issuer/client registration phải được chọn và tin cậy trước hoặc được ràng buộc với authorization request**, sau đó token mới được xác minh với metadata/key được phép của issuer đó.
+An attacker can forge a JWT with an attacker-controlled issuer, serve matching keys, and trick the client into trusting a forged token. In OIDC, **issuer/client registration must be pre-selected and trusted or bound to the authorization request**, and tokens are verified only using that issuer's authorized metadata/keys.
 
-Tránh dynamic JWKS lookup theo một `jku`/`x5u` URL trong JWT header mà không có policy cho phép, vì có thể dẫn đến key confusion và SSRF.
+Avoid dynamic JWKS lookups from a `jku`/`x5u` URL inside a JWT header lacking explicit policy authorization, as that invites key confusion and SSRF.
 
-### 13.2. Bảo vệ multi-issuer login
+### 13.2. Protecting multi-issuer login
 
-Giả sử Shop Web hỗ trợ:
+Suppose Shop Web supports:
 
 ~~~text
 OP A = https://login.company-a.example
 OP B = https://login.partner-b.example
 ~~~
 
-Client cần lưu issuer, client registration, redirect URI, state/PKCE verifier của request gốc. Trong callback, không sử dụng issuer do browser khai để **chọn bất kỳ token endpoint nào**. Đây là điểm cần chống **Authorization Server Mix-Up**; RFC 9207 cung cấp tham số `iss` trong authorization response khi OP và client hỗ trợ.
+The client must store the original request's issuer, client registration, redirect URI, and state/PKCE verifier. On callback, never use a browser-supplied issuer to **pick any token endpoint**. This prevents **Authorization Server Mix-Up**; RFC 9207 adds the `iss` parameter in authorization responses when supported by OP and client.
 
-Sau khi đã xác minh ID token:
+After verifying the ID token:
 
 ~~~text
 (OP A, sub=12345) ≠ (OP B, sub=12345)
 ~~~
 
-Nếu cơ chế đăng nhập không ràng buộc issuer, account lookup `(iss, sub)` cũng có thể sai ngay từ bước **chọn issuer được tin**, không chỉ ở database.
+If login fails to bind the issuer, even `(iss, sub)` lookups can go wrong at the **trusted issuer selection** step, not only in the database.
 
-### 13.3. Đừng suy issuer từ email domain
+### 13.3. Never infer issuer from email domain
 
-Nếu Alice có `email=alice@company-a.example`, ứng dụng có thể dùng email domain để **gợi ý home realm discovery** theo chính sách, nhưng không được tự suy rằng ID token phải đến từ một URL được ghép từ email string. Issuer dùng xác minh token phải là giá trị tin cậy được cấu hình/chọn qua discovery an toàn.
+If Alice has `email=alice@company-a.example`, the app can use the email domain to **suggest home realm discovery** per policy, yet must never assume the ID token comes from a URL concatenated from the email string. The issuer used to verify tokens must be a trusted value configured/chosen via safe discovery.
 
-**Không tạo account mapping trước khi kiểm tra issuer và chữ ký.**
+**Never create account mappings before verifying issuer and signature.**
 
-## 14. Những lỗi cụ thể trong triển khai subject identifier
+## 14. Specific pitfalls in subject identifier implementation
 
-| Sai lầm | Nguy cơ | Hướng sửa |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Chỉ dùng `sub` làm khóa trên nhiều issuer | Gộp nhầm hai người cùng subject string | Dùng `(iss, sub)` từ ID token đã xác minh |
-| Dùng email làm khóa chính | Đổi/tái cấp email gây account takeover | Email là claim thuộc tính, không thay subject |
-| Tin email_verified để auto-link mọi OP | Quyền xác minh email không đồng nhất | Linking cần bằng chứng và sự đồng ý |
-| Parse `sub` thành số | Mất số 0 đầu hoặc sai cú pháp | Giữ opaque string |
-| Lowercase `sub` | Gộp hai subject khác case | So sánh case-sensitive |
-| Tin JWT chỉ vì payload có `sub` | Token giả có thể được tự tạo | Xác minh issuer/keys/audience/time/nonce |
-| Dùng ID token làm Bearer của API | Audience và mục đích sai | Dùng access token đúng resource |
-| Không so UserInfo sub với ID token sub | Mix dữ liệu của user khác | So khớp chính xác rồi mới dùng claims |
-| Suy pairwise `sub` giống nhau ở mọi sector | Gộp/mất tài khoản | Tôn trọng sector và migration policy |
-| Dùng hash email không khóa làm pairwise subject | Linkability và dễ đoán | OP dùng opaque pairwise mapping/KDF bảo vệ |
-| Đổi redirect host mà không kiểm tra sector | Pairwise sub thay đổi bất ngờ | Giữ sector hoặc migration có kiểm soát |
-| Link hai identities theo email giống nhau | Gắn attacker vào tài khoản cũ | Proof-of-control cả hai hoặc kênh admin tin cậy |
-| Bỏ unique constraint khi JIT provisioning | Tạo hai user trong race | DB uniqueness + transaction/retry |
-| Dùng DB collation không phân biệt case | Subject khác nhau bị xem là trùng | Cấu hình binary/case-sensitive comparison |
-| `sub` đủ để cấp role admin | Privilege escalation | Role/tenant/resource policy riêng |
-| Dùng `sid` làm user ID | Session đổi gây mất tài khoản | `sid` là session identifier, `sub` là subject |
-| Reassign subject sau khi user bị xóa | User mới kế thừa dữ liệu user cũ | Không tái cấp subject trong phạm vi OP |
-| Chấp nhận mọi issuer có JWKS hợp lệ | Issuer confusion | Trust allowlist và issuer binding |
-| Log public subject khắp nơi | Tracking/correlation/privacy leak | Data minimization, retention và pseudonymous logs |
+| Using `sub` alone as key across multiple issuers | Merges two users sharing a subject string | Use `(iss, sub)` from verified ID token |
+| Using email as primary key | Email change/reassignment causes account takeover | Email is a profile claim, never replaces subject |
+| Trusting `email_verified` to auto-link across all OPs | Email verification rigor varies across OPs | Linking requires proof and user consent |
+| Parsing `sub` as a number | Drops leading zeros or fails syntax | Keep as opaque string |
+| Lowercasing `sub` | Merges two subjects differing only in case | Case-sensitive comparison |
+| Trusting JWT just because payload contains `sub` | Forged tokens can be crafted easily | Verify issuer/keys/audience/time/nonce |
+| Using ID token as API Bearer | Wrong audience and purpose | Use right-resource access token |
+| Skipping UserInfo sub vs ID token sub check | Mixes another user's data | Exact match before consuming claims |
+| Assuming pairwise `sub` is identical across all sectors | Wrong merges/lost accounts | Respect sectors and migration policies |
+| Unkeyed email hash as pairwise subject | Linkable and predictable | OP uses opaque pairwise mapping/protected KDF |
+| Changing redirect host without checking sector | Pairwise sub changes unexpectedly | Stabilize sector or use controlled migration |
+| Linking two identities by matching email | Attaches attacker to existing account | Proof-of-control on both or trusted admin channel |
+| Skipping unique constraint during JIT provisioning | Race creates duplicate users | DB uniqueness + transaction/retry |
+| Using case-insensitive DB collation | Distinct subjects collide | Configure binary/case-sensitive comparison |
+| Treating `sub` as sufficient for admin role | Privilege escalation | Separate role/tenant/resource policies |
+| Using `sid` as user ID | Rotating session loses account | `sid` is session identifier, `sub` is subject |
+| Reassigning subject after user deletion | New user inherits old user's data | Never reassign subjects within OP scope |
+| Accepting any issuer with a valid JWKS | Issuer confusion | Trust allowlist and issuer binding |
+| Logging public subjects everywhere | Tracking/correlation/privacy leak | Data minimization, retention, and pseudonymous logs |
 
-## 15. Ma trận kiểm thử OIDC subject identifier
+## 15. OIDC subject identifier test matrix
 
-### 15.1. ID token và issuer
+### 15.1. ID token and issuer
 
-| Test | Kết quả mong muốn |
+| Test | Expected result |
 |---|---|
-| ID token hợp lệ, đúng issuer, audience và subject | Lấy `(iss, sub)` và tiếp tục mapping |
-| ID token không có `sub` | Từ chối theo OIDC validation |
-| `sub` không phải string hoặc vượt giới hạn chuẩn | Từ chối |
-| JWT decode được nhưng chữ ký sai | Từ chối |
-| JWT chữ ký đúng từ issuer khác | Từ chối với client registration hiện tại |
-| JWT đúng issuer nhưng aud dành cho client khác | Từ chối |
-| JWT hết hạn hoặc iat/nonce sai theo profile | Từ chối |
-| Callback được gắn với issuer khác request gốc | Từ chối/mix-up protection |
-| `sub=AbC` và `sub=abc` của cùng issuer | Hai subject khác nhau |
-| `sub="00123"` và `sub="123"` | Hai subject khác nhau |
-| Cùng `sub` nhưng hai issuer khác | Hai external identities khác nhau |
+| Valid ID token, right issuer, audience, and subject | Extract `(iss, sub)` and proceed to mapping |
+| ID token missing `sub` | Reject per OIDC validation |
+| `sub` non-string or exceeds standard length | Reject |
+| Decodable JWT with invalid signature | Reject |
+| Valid signature from different issuer | Reject for current client registration |
+| Valid issuer yet aud meant for another client | Reject |
+| Expired JWT or invalid iat/nonce per profile | Reject |
+| Callback bound to different issuer than original request | Reject/mix-up protection |
+| `sub=AbC` and `sub=abc` from same issuer | Two distinct subjects |
+| `sub="00123"` and `sub="123"` | Two distinct subjects |
+| Same `sub` across two distinct issuers | Two distinct external identities |
 
-### 15.2. UserInfo và claims thuộc tính
+### 15.2. UserInfo and attribute claims
 
-| Test | Kết quả mong muốn |
+| Test | Expected result |
 |---|---|
-| UserInfo sub khớp ID token sub | Có thể xử lý claims khác theo policy |
-| UserInfo sub khác ID token sub | **Không sử dụng UserInfo response** |
-| UserInfo không có sub | Từ chối UserInfo response |
-| Email thay đổi, `(iss, sub)` không đổi | Cập nhật email theo policy, không tạo user mới |
-| Email trùng ở hai OP khác | Không tự gộp local users |
-| email_verified=true của OP lạ | Không tự cấp quyền account linking |
-| preferred_username thay đổi | Không thay external identity |
-| ID token không có email | Vẫn có thể nhận diện bằng `(iss, sub)` nếu policy cho phép |
-| sub dùng làm role/tenant hint | Từ chối suy diễn quyền |
+| UserInfo sub matches ID token sub | May process other claims per policy |
+| UserInfo sub differs from ID token sub | **Do not use UserInfo response** |
+| UserInfo missing sub | Reject UserInfo response |
+| Email changes while `(iss, sub)` stays same | Update email per policy, do not create new user |
+| Matching email across two different OPs | Do not auto-merge local users |
+| `email_verified=true` from unfamiliar OP | Do not auto-grant account linking |
+| `preferred_username` changes | External identity unchanged |
+| ID token lacks email | Can still identify via `(iss, sub)` if policy permits |
+| `sub` used as role/tenant hint | Reject privilege inference |
 
-### 15.3. Public, pairwise và sector
+### 15.3. Public, pairwise, and sector
 
-| Test | Kết quả mong muốn |
+| Test | Expected result |
 |---|---|
-| Public subject cùng OP cho cùng End-User ở hai client | Subject nhất quán theo profile/OP |
-| Pairwise subject cùng End-User ở hai sector | Có thể khác; không giả định phải ghép |
-| Hai client chung sector theo đăng ký pairwise | Kiểm tra đúng subject behavior được OP bảo đảm |
-| Chuyển redirect host không có sector URI ổn định | Phát hiện nguy cơ subject thay đổi |
-| Client có nhiều redirect hostname nhưng không có sector_identifier_uri | Registration bị từ chối theo OIDC khi yêu cầu |
-| Sector file không liệt kê đầy đủ redirect URI | Registration bị từ chối |
-| Sector URI trỏ vào network nội bộ không tin cậy | Chặn SSRF/unsafe fetching |
-| Pairwise subject băm trực tiếp từ email | Security/privacy review thất bại |
-| Đổi từ public sang pairwise trong production | Có migration plan, không tự gộp bằng email |
+| Public subject same OP for same End-User at two clients | Consistent subject per profile/OP |
+| Pairwise subject same End-User across two sectors | May differ; never assume joinable |
+| Two clients sharing sector under pairwise registration | Verify exact subject behavior guaranteed by OP |
+| Changing redirect host without stable sector URI | Detect risk of subject change |
+| Client with multiple redirect hostnames lacking `sector_identifier_uri` | Registration rejected per OIDC when required |
+| Sector file omits full list of redirect URIs | Registration rejected |
+| Sector URI points to untrusted internal network | Block SSRF/unsafe fetching |
+| Pairwise subject hashed directly from email | Security/privacy review fails |
+| Switching public to pairwise in production | Migration plan required, never auto-merge by email |
 
-### 15.4. Account linking, mapping và API
+### 15.4. Account linking, mapping, and APIs
 
-| Test | Kết quả mong muốn |
+| Test | Expected result |
 |---|---|
-| Hai login đồng thời từ cùng `(iss, sub)` | Chỉ một external identity mapping |
-| External identity đã gắn local user A, caller muốn gắn B | Từ chối trừ khi có quy trình quản trị an toàn |
-| Link provider mới thiếu reauthentication khi policy yêu cầu | Từ chối |
-| User bị disable trong local DB nhưng OIDC token hợp lệ | Từ chối session/đăng nhập theo policy |
-| User không có tenant membership | Từ chối quyền tenant |
-| ID token đúng nhưng gọi API sai audience | Resource server từ chối |
-| Access token scope read nhưng đọc resource của user khác | Từ chối theo resource policy |
-| Subject cũ bị OP tái cấp cho account khác | Phát hiện vi phạm hợp đồng OP, chặn nguy cơ chiếm account |
-| Issuer migration không có mapping đáng tin | Không tự chuyển ownership bằng email |
+| Two concurrent logins for same `(iss, sub)` | Only one external identity mapping created |
+| External identity linked to local user A, caller tries linking to B | Reject unless via secure admin process |
+| Linking new provider without reauthentication when policy requires | Reject |
+| User disabled in local DB despite valid OIDC token | Reject session/login per policy |
+| User lacks tenant membership | Deny tenant access |
+| Valid ID token sent to API with wrong audience | Resource server rejects |
+| Access token with read scope reads another user's resource | Reject per resource policy |
+| Old subject reassigned by OP to another account | Detect OP contract violation, block account takeover risk |
+| Issuer migration lacking trusted mapping | Never transfer ownership via email |
 
-## 16. Tình huống suy luận
+## 16. Reasoning scenarios
 
-### Tình huống A — Hai issuer cùng `sub`
+### Scenario A — Two issuers with the same `sub`
 
-Một người dùng đăng nhập qua `https://login.a.example` với `sub=5723`. Sau đó có login qua `https://login.b.example`, cũng `sub=5723`.
+A user logs in via `https://login.a.example` with `sub=5723`. Later a login arrives from `https://login.b.example`, also with `sub=5723`.
 
-**Câu hỏi:** Shop Web có thể coi hai phiên là cùng một người không?
+**Question:** Can Shop Web treat both sessions as the same person?
 
-**Trả lời:** Không chỉ dựa trên `sub`. Hai keys `(https://login.a.example, 5723)` và `(https://login.b.example, 5723)` khác nhau. Chỉ linking sau khi có bằng chứng và chính sách cho phép; email trùng không tự chứng minh ownership.
+**Answer:** Not from `sub` alone. The keys `(https://login.a.example, 5723)` and `(https://login.b.example, 5723)` differ. Link only after proof and policy authorization; matching emails do not prove ownership.
 
-### Tình huống B — Email đổi nhưng subject giữ nguyên
+### Scenario B — Email changes while subject stays the same
 
-Alice cập nhật email từ `alice@old.example` sang `alice@new.example`; OP vẫn trả cùng issuer và `sub`.
+Alice updates her email from `alice@old.example` to `alice@new.example`; the OP still returns the same issuer and `sub`.
 
-**Câu hỏi:** Ứng dụng có nên tạo local user mới không?
+**Question:** Should the application create a new local user?
 
-**Trả lời:** Không chỉ vì email đổi. Mapping theo `(iss, sub)` vẫn xác định external identity đã có. Email nên được cập nhật như thuộc tính theo policy, và các quy trình xác minh lại email/notification nếu cần.
+**Answer:** Not just because email changed. Mapping by `(iss, sub)` still locates the existing external identity. Update email as an attribute per policy, triggering re-verification/notifications if needed.
 
-### Tình huống C — ID token hợp lệ, UserInfo thuộc user khác
+### Scenario C — Valid ID token, UserInfo belongs to another user
 
-ID token chứa `sub=alice-007`, nhưng UserInfo response chứa `sub=bob-002` cùng email của Bob.
+The ID token contains `sub=alice-007`, yet the UserInfo response contains `sub=bob-002` with Bob's email.
 
-**Câu hỏi:** Có thể tin email trong UserInfo vì kết nối HTTPS không?
+**Question:** May the app trust the UserInfo email because it arrived over HTTPS?
 
-**Trả lời:** Không. OIDC yêu cầu `sub` của UserInfo **khớp chính xác** `sub` của ID token đã xác minh. Nếu mismatch, không sử dụng UserInfo response; điều tra token/userinfo binding thay vì cập nhật profile.
+**Answer:** No. OIDC requires UserInfo `sub` to **match exactly** the verified ID token `sub`. On mismatch, discard the UserInfo response and investigate token/userinfo binding rather than updating the profile.
 
-### Tình huống D — `sub` có chữ hoa
+### Scenario D — Uppercase in `sub`
 
-OP trả `sub=AbC-009` cho một user và `sub=abc-009` cho người khác. DB dùng collation không phân biệt case.
+The OP issues `sub=AbC-009` to one user and `sub=abc-009` to another. The DB uses a case-insensitive collation.
 
-**Câu hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Trả lời:** DB có thể coi hai định danh là cùng một key, dẫn đến sai mapping/account takeover. Cần xử lý subject như chuỗi case-sensitive và bảo vệ unique constraint đúng ngữ nghĩa.
+**Answer:** The DB may treat both identifiers as the same key, causing wrong mapping/account takeover. Treat subjects as case-sensitive strings and enforce case-sensitive unique constraints.
 
-### Tình huống E — Chuyển redirect host
+### Scenario E — Changing redirect host
 
-Client pairwise trước đây dùng `https://shop.example.com/callback`, sau chuyển sang `https://login.shop-new.example/callback`, không có `sector_identifier_uri`.
+A pairwise client previously used `https://shop.example.com/callback`, then moved to `https://login.shop-new.example/callback` without a `sector_identifier_uri`.
 
-**Câu hỏi:** Người dùng có thể mất liên kết tài khoản không?
+**Question:** Could users lose links to their accounts?
 
-**Trả lời:** Có thể. OP có thể dùng redirect hostname làm sector identifier, nên pairwise `sub` thay đổi khi sector đổi. Cần quản lý sector ổn định hoặc migration mapping qua kênh đáng tin.
+**Answer:** Yes. The OP may use the redirect hostname as the sector identifier, causing pairwise `sub` to change when the sector changes. Maintain a stable sector or migrate mappings via a trusted channel.
 
-### Tình huống F — Hai client có cùng sector
+### Scenario F — Two clients in the same sector
 
-Shop Web và Shop Mobile được OP đăng ký pairwise trong cùng sector. Nhóm phát triển cho rằng pairwise bắt buộc mọi client nhận một `sub` khác hẳn.
+Shop Web and Shop Mobile are registered pairwise in the same sector at the OP. The dev team assumes pairwise forces every client to receive a totally different `sub`.
 
-**Câu hỏi:** Giả định đó đúng không?
+**Question:** Is that assumption true?
 
-**Trả lời:** Không. Pairwise ràng buộc với **Sector Identifier**. Các client cùng sector có thể chia sẻ subject identifier theo cơ chế OP; mục tiêu privacy là phân tách giữa các sector. Không thể suy kiểu subject chỉ từ `client_id`.
+**Answer:** No. Pairwise binds to the **Sector Identifier**. Clients in the same sector may share a subject identifier per OP mechanism; the privacy goal is isolation across sectors. Never infer subject type from `client_id` alone.
 
-### Tình huống G — Login thành công nhưng order bị từ chối
+### Scenario G — Login succeeds yet order is denied
 
-Alice có OIDC ID token đúng `iss`, `sub`, `aud` dành cho Shop Web. Ứng dụng gọi Orders API bằng ID token và nhận 401.
+Alice holds an OIDC ID token with valid `iss`, `sub`, `aud` for Shop Web. The app calls Orders API with the ID token and gets 401.
 
-**Câu hỏi:** Có nên cấu hình Orders API chấp nhận ID token không?
+**Question:** Should Orders API be configured to accept ID tokens?
 
-**Trả lời:** Không. ID token dành cho RP xác thực người dùng. Orders API cần **access token** đúng audience, type và scope; sau đó kiểm tra quyền trên order cụ thể.
+**Answer:** No. ID tokens are for the RP to authenticate users. Orders API requires an **access token** with matching audience, type, and scope, then enforces permissions on the specific order.
 
-### Tình huống H — Attacker tự cung cấp JWT có `sub`
+### Scenario H — Attacker supplies a self-asserted JWT with `sub`
 
-Frontend gửi JSON `{"iss":"https://evil.example","sub":"alice-007"}` và server dùng các giá trị này tìm account.
+Frontend sends JSON `{"iss":"https://evil.example","sub":"alice-007"}` and the server uses those values to look up an account.
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is this safe?
 
-**Trả lời:** Không. `iss` và `sub` phải được lấy từ **ID token đã xác minh qua OP tin cậy** trong ngữ cảnh login hợp lệ, không từ request body hoặc JWT tự khai chưa xác thực.
+**Answer:** No. `iss` and `sub` must come from a **verified ID token from a trusted OP** within a valid login context, never from request bodies or unverified self-asserted JWTs.
 
-### Tình huống I — Gộp tài khoản bằng email_verified
+### Scenario I — Merging accounts via `email_verified`
 
-Account A đăng ký bằng OP công ty; một OP bên thứ ba khác trả `email=alice@example.com` và `email_verified=true`. App tự link vào A.
+Account A was registered with the corporate OP; a third-party OP returns `email=alice@example.com` and `email_verified=true`. The app auto-links to A.
 
-**Câu hỏi:** Có thể tạo lỗ hổng không?
+**Question:** Can this introduce a vulnerability?
 
-**Trả lời:** Có. Các OP có quy trình xác minh và vòng đời email khác nhau; email có thể đổi chủ. Account linking cần bằng chứng quyền đối với tài khoản hiện có và external identity mới, kèm transaction/audit.
+**Answer:** Yes. OPs vary in email verification rigor and email lifecycles; emails can change hands. Account linking requires proof of authority over both the existing account and new external identity, with transactions and auditing.
 
-### Tình huống J — Chuyển nhà cung cấp SSO
+### Scenario J — Switching SSO providers
 
-Doanh nghiệp di chuyển OP và giữ `sub=employee-039`, nhưng `iss` đổi.
+An enterprise switches OPs and keeps `sub=employee-039`, while `iss` changes.
 
-**Câu hỏi:** Có nên giữ nguyên mapping chỉ bằng `sub`?
+**Question:** Should the existing mapping be kept using `sub` alone?
 
-**Trả lời:** Không. Đây là external identity key mới. Cần mapping migration đáng tin hoặc reauthentication/linking; `sub` trùng không cho phép bỏ issuer binding.
+**Answer:** No. This is a new external identity key. Use a trusted migration mapping or reauthentication/linking; matching `sub` never justifies dropping issuer binding.
 
-### Tình huống K — Client credentials có `sub`
+### Scenario K — Client credentials carrying `sub`
 
-Orders Worker nhận OAuth access token qua client credentials, trong đó `sub=orders-worker`. Backend tự coi đây là End-User và tải dữ liệu tài khoản người dùng cùng tên.
+Orders Worker obtains an OAuth access token via client credentials where `sub=orders-worker`. The backend treats it as an End-User and loads user data of the same name.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What went wrong?
 
-**Trả lời:** `sub` trong access token thuộc token profile/loại grant, không tự là OIDC End-User. Cần phân biệt service principal với user principal và áp quyền workload riêng.
+**Answer:** `sub` in an access token depends on token profile/grant type and is not automatically an OIDC End-User. Distinguish service principals from user principals and apply workload-specific authorization.
 
-### Tình huống L — Quyền admin được mã hóa trong subject
+### Scenario L — Admin rights encoded in subject
 
-Một OP trả `sub=admin_alice_007`. Ứng dụng thấy tiền tố `admin_` rồi cho Alice quyền xóa tài khoản.
+An OP returns `sub=admin_alice_007`. The app sees the `admin_` prefix and grants Alice permission to delete accounts.
 
-**Câu hỏi:** Có phù hợp không?
+**Question:** Is this appropriate?
 
-**Trả lời:** Không. Subject là opaque identifier, không phải role. Role/permission phải đến từ nguồn đã tin cậy và được áp theo authorization policy, không suy từ naming convention.
+**Answer:** No. Subjects are opaque identifiers, not roles. Roles/permissions must come from trusted sources and follow authorization policy, never inferred from naming conventions.
 
-### Tình huống M — Pairwise dùng email hash không khóa
+### Scenario M — Pairwise using unkeyed email hash
 
-OP tạo `sub=SHA256(email + sector)` và cho rằng mọi client không thể nối danh tính người dùng.
+An OP computes `sub=SHA256(email + sector)` and claims clients cannot correlate users.
 
-**Câu hỏi:** Có đảm bảo privacy không?
+**Question:** Does this guarantee privacy?
 
-**Trả lời:** Không chắc. Email là dữ liệu có thể đoán và có miền giá trị nhỏ hơn secret ngẫu nhiên; các client có thể thử email phổ biến hoặc thông tin đã biết để liên kết. OP nên dùng mapping opaque hoặc hàm dẫn xuất có key/salt bí mật và thiết kế quyền riêng tư có kiểm chứng.
+**Answer:** Doubtful. Emails are guessable and span a smaller space than random secrets; clients can test common emails or known data to correlate users. OPs should use opaque pairwise mappings or secret-keyed/salted derivations with verifiable privacy properties.
 
-### Tình huống N — JIT provisioning đồng thời
+### Scenario N — Concurrent JIT provisioning
 
-Hai request callback đã xác thực cùng `(iss, sub)` nhưng cả hai cùng thấy "chưa có user" rồi tạo user ID khác nhau.
+Two authenticated callback requests for the same `(iss, sub)` both see "no user yet" and create different local user IDs.
 
-**Câu hỏi:** Khắc phục thế nào?
+**Question:** How do we fix this?
 
-**Trả lời:** Dùng unique constraint ở DB với so sánh đúng case, transaction và xử lý conflict bằng tra lại mapping. Không chỉ kiểm tra tồn tại trước khi insert bằng SELECT.
+**Answer:** Enforce a case-sensitive DB unique constraint, wrap in a transaction, and handle conflicts by re-querying the mapping. Never rely solely on a pre-insert SELECT check.
 
-## 17. Quy trình xử lý sự cố identity mapping
+## 17. Identity mapping incident response procedure
 
-Nếu hệ thống phát hiện tài khoản bị gộp sai, một subject bất thường hoặc OP đổi issuer/sector ngoài kế hoạch, cần xử lý như **vấn đề ranh giới danh tính**, không chỉ là lỗi hiển thị avatar.
+If the system discovers erroneously merged accounts, an anomalous subject, or an unplanned OP issuer/sector change, treat it as an **identity-boundary incident**, not merely an avatar display bug.
 
-### 17.1. Điều tra có thứ tự
+### 17.1. Ordered investigation
 
-1. **Khoanh vùng:** issuer/client registration/sector nào, thời điểm nào và những local users nào bị ảnh hưởng?
-2. **Xác minh nguồn token:** login flow, signature/issuer/audience/nonce validation, UserInfo subject check có thực thi không?
-3. **Kiểm tra mapping:** unique constraint, DB collation, thao tác link/unlink/JIT provisioning và các migration đã chạy.
-4. **Kiểm tra quyền:** những session/access token nào đang hoạt động, tenant memberships và resource accesses đã xảy ra?
-5. **Ngăn tiếp tục lỗi:** tạm dừng auto-link hoặc provisioning liên quan, không vội xóa toàn bộ mappings.
-6. **Sửa qua kênh tin cậy:** unlink/link lại theo bằng chứng, lưu audit, giữ tính toàn vẹn tài liệu nghiệp vụ.
-7. **Xử lý token/session:** revoke hoặc chặn theo thiết kế; JWT offline có thể còn hạn đến `exp` nếu không có denylist/state check.
-8. **Phục hồi:** kiểm tra quyền sở hữu tài nguyên và dữ liệu, không chuyển ownership chỉ vì đổi account mapping.
+1. **Scope:** which issuer/client registration/sector, which timeframe, and which local users were affected?
+2. **Verify token provenance:** were login flows, signature/issuer/audience/nonce checks, and UserInfo subject checks actually enforced?
+3. **Inspect mappings:** check unique constraints, DB collation, link/unlink/JIT provisioning paths, and recent migrations.
+4. **Audit permissions:** which active sessions/access tokens exist, and which tenant memberships and resource accesses occurred?
+5. **Stop further damage:** pause related auto-linking or provisioning without hastily deleting all mappings.
+6. **Remediate via trusted channel:** unlink/re-link based on evidence, keep audit trails, and preserve business record integrity.
+7. **Handle tokens/sessions:** revoke or block per design; offline JWTs may remain valid until `exp` without denylists/state checks.
+8. **Recover:** verify resource ownership and data integrity, never shifting ownership solely from changing an account mapping.
 
-### 17.2. Vì sao sửa bảng mapping thôi có thể chưa đủ?
+### 17.2. Why fixing the mapping table alone may be insufficient
 
-Nếu Alice từng bị ánh xạ nhầm sang Bob, access token và session đã cấp có thể đã được sử dụng để:
+If Alice was ever mis-mapped to Bob, issued access tokens and sessions may already have been used to:
 
-- Đọc đơn hàng của Bob.
-- Thay đổi thông tin thanh toán hoặc quyền trên tài nguyên.
-- Cấp refresh token/session mới.
-- Thực hiện hành động không thể đảo ngược.
+- Read Bob's orders.
+- Alter payment info or resource permissions.
+- Mint new refresh tokens/sessions.
+- Execute irreversible actions.
 
-Sửa mapping giúp ngăn login mới bị sai, nhưng **không hoàn tác dữ liệu đã bị đọc hoặc hành động đã thực hiện**. Cần kiểm tra audit và phạm vi API access, xử lý incident response theo chính sách.
+Fixing the mapping prevents new bad logins, **yet does not undo data already read or actions already executed**. Inspect audits and API access scope, executing incident response per policy.
 
-### 17.3. Kiểm soát thay đổi issuer/sector
+### 17.3. Controlling issuer/sector changes
 
-Trước khi phát hành thay đổi:
+Before releasing changes:
 
 ~~~text
 Change request:
     old issuer / new issuer
     old sector / new sector
-    client registrations bị ảnh hưởng
+    affected client registrations
     expected sub stability
     mapping strategy
     rollback plan
@@ -1270,28 +1270,28 @@ Change request:
     regression tests
 ~~~
 
-Đảm bảo privacy/security review và stakeholder approval phù hợp; không coi `sub` như một tên cột có thể thay đổi tùy ý mà không ảnh hưởng identity semantics.
+Ensure appropriate privacy/security review and stakeholder approval; never treat `sub` as an arbitrary column editable without affecting identity semantics.
 
-## 18. Checklist kiến trúc OIDC Subject Identifier
+## 18. OIDC Subject Identifier architecture checklist
 
-1. **Trust:** chỉ nhận OIDC principal/ID token từ issuer được cấu hình tin cậy; kiểm tra signature, audience, thời gian và nonce khi áp dụng.
-2. **Identity key:** dùng **`(iss, sub)`** để định danh external identity; không chỉ `sub` hoặc email.
-3. **String semantics:** giữ nguyên chuỗi subject, case-sensitive, tối đa 255 ASCII chars theo OIDC; không parse thành số hay dùng prefix làm role.
-4. **ID token vs access token:** ID token cho RP; resource server nhận access token đúng issuer/audience/token type.
-5. **UserInfo:** yêu cầu `sub` của UserInfo trùng chính xác ID token `sub` trước khi dùng claims khác.
-6. **Subject type:** hiểu OP/client dùng `public` hay `pairwise`, không giả định hai kiểu có cùng cross-client behavior.
-7. **Sector:** với pairwise, quản lý redirect hosts, `sector_identifier_uri` và danh sách redirect URIs đã đăng ký.
-8. **Privacy:** dùng pairwise đúng mục tiêu giảm correlation, bảo vệ OP secret/mapping, không suy identity chéo sector trái policy.
-9. **DB mapping:** unique constraint với collation case-sensitive, transaction/JIT provisioning chống race.
-10. **Account linking:** không auto-link theo email, username hoặc email_verified; phải có bằng chứng kiểm soát danh tính.
-11. **Multi-tenant:** subject không thay tenant membership, role hoặc resource/action policy.
-12. **Issuer migration:** đổi issuer là đổi external identity key; cần migration mapping đáng tin.
-13. **Sector migration:** tránh đổi sector bất ngờ làm thay pairwise subject; test trước và có rollback.
-14. **Lifecycle:** OP không tái cấp subject cho user khác; xử lý deprovisioning/recovery/session/token theo policy.
-15. **Logging:** giảm lưu persistent identifiers, không log raw tokens/codes/credentials, áp retention và access controls.
-16. **Kiểm thử:** bao phủ issuer mix-up, UserInfo mismatch, pairwise/public, case sensitivity, linking, JIT race và API authorization.
+1. **Trust:** accept OIDC principals/ID tokens only from configured trusted issuers; verify signature, audience, timestamps, and nonce where applicable.
+2. **Identity key:** use **`(iss, sub)`** to identify external identities; never `sub` or email alone.
+3. **String semantics:** keep subject strings verbatim, case-sensitive, max 255 ASCII chars per OIDC; never parse as numbers or use prefixes as roles.
+4. **ID token vs access token:** ID tokens belong to RP; resource servers accept access tokens with right issuer/audience/token type.
+5. **UserInfo:** require UserInfo `sub` to match ID token `sub` exactly before consuming any claims.
+6. **Subject type:** know whether OP/client uses `public` or `pairwise`; never assume identical cross-client behavior across both.
+7. **Sector:** for pairwise, manage redirect hosts, `sector_identifier_uri`, and registered redirect URI lists.
+8. **Privacy:** apply pairwise properly to limit correlation, protect OP secrets/mappings, and never infer cross-sector identity against policy.
+9. **DB mapping:** case-sensitive unique constraint, race-safe transaction/JIT provisioning.
+10. **Account linking:** never auto-link by email, username, or email_verified; require proof of identity control.
+11. **Multi-tenant:** subject never replaces tenant membership, roles, or resource/action policies.
+12. **Issuer migration:** changing issuer changes the external identity key; require trusted migration mappings.
+13. **Sector migration:** prevent unexpected sector changes that shift pairwise subjects; test ahead and keep rollback plans.
+14. **Lifecycle:** OP never reassigns subjects to other users; handle deprovisioning/recovery/sessions/tokens per policy.
+15. **Logging:** minimize storing persistent identifiers, never log raw tokens/codes/credentials, enforce retention and access controls.
+16. **Testing:** cover issuer mix-up, UserInfo mismatch, pairwise/public, case sensitivity, linking, JIT races, and API authorization.
 
-### Nhớ nhanh trong 30 giây
+### 30-second recap
 
 ~~~text
 OIDC identity:
@@ -1306,36 +1306,36 @@ NOT identity key:
     client_id
 
 public:
-    sub nhất quán cho cùng End-User ở một OP theo public mode
+    consistent sub for the same End-User at an OP in public mode
 
 pairwise:
-    sub được phân tách theo Sector Identifier
+    sub separated by Sector Identifier
 
 UserInfo:
-    sub phải bằng sub trong ID token đã xác minh
+    sub must equal sub in the verified ID token
 
 Resource API:
-    cần access token đúng aud/scope + quyền trên resource
+    needs access token with right aud/scope + resource permissions
 ~~~
 
-**Kết luận:** `sub` là subject identifier của OIDC, **opaque, case-sensitive và không được tái cấp cho người khác trong phạm vi issuer**. Ứng dụng nhận diện external identity bằng **`(iss, sub)` từ ID token đã xác minh**, tôn trọng cách OP phát `public` hoặc `pairwise` subject, kiểm tra `sub` khi dùng UserInfo và không dùng email/username thay định danh. Bảo vệ subject là bảo vệ ranh giới **ai đang đăng nhập**, nhưng quyết định **người đó được làm gì** vẫn phải dựa trên grant, access token, audience, scope, tenant và authorization trên từng resource.
+**Conclusion:** `sub` is OIDC's subject identifier—**opaque, case-sensitive, and never reassigned within the issuer's scope**. Applications identify external identities via **`(iss, sub)` from verified ID tokens**, respect whether the OP issues `public` or `pairwise` subjects, verify `sub` when calling UserInfo, and never substitute email/username for identity. Protecting subjects guards the boundary of **who is logging in**, while deciding **what that person may do** still rests on grants, access tokens, audience, scope, tenant, and per-resource authorization.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): claim `iss`, `sub`, `aud`, thời gian và ID token validation.
-- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): định nghĩa `public`, `pairwise`, Sector Identifier và `sector_identifier_uri`.
-- [OpenID Connect Core 1.0 — UserInfo Response](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse): UserInfo `sub` và yêu cầu so khớp với ID token.
-- [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation): xác minh issuer, audience, chữ ký, thời gian và nonce.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): issuer metadata, JWKS và `subject_types_supported`.
+- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): `iss`, `sub`, `aud`, timestamps, and ID token validation.
+- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): definitions of `public`, `pairwise`, Sector Identifier, and `sector_identifier_uri`.
+- [OpenID Connect Core 1.0 — UserInfo Response](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse): UserInfo `sub` and ID token matching requirement.
+- [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation): verifying issuer, audience, signature, timestamps, and nonce.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): issuer metadata, JWKS, and `subject_types_supported`.
 - [OpenID Connect Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html): `subject_type`, `redirect_uris`, `sector_identifier_uri`.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token, scope và Authorization Code flow.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE S256 bảo vệ authorization code.
-- [RFC 9207 — Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer binding chống mix-up khi hỗ trợ nhiều AS.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): client/issuer binding, token leakage và bảo vệ hiện đại.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token và cách hiểu subject trong token profile.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra opaque access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token và grant.
-- [Spring Security Reference — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login và client authentication.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token, scope, and Authorization Code flow.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE S256 protecting authorization codes.
+- [RFC 9207 — Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer binding preventing mix-up with multiple ASs.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): client/issuer binding, token leakage, and modern protections.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access tokens and subject interpretation in token profiles.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque access tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking tokens and grants.
+- [Spring Security Reference — OAuth 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC login and client authentication.
 - [Spring Security Reference — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): JWT/opaque token validation.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): identity management, authentication và các rủi ro liên kết danh tính.
-- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): authorization flow, issuer security và token handling.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): identity management, authentication, and identity-linking risks.
+- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): authorization flow, issuer security, and token handling.

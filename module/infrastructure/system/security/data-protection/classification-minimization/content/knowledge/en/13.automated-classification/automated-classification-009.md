@@ -1,48 +1,48 @@
-# False negative trong phân loại dữ liệu tự động: phát hiện bỏ sót và kiểm soát rủi ro
+# False negatives in automated data classification: detecting misses and controlling risks
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **false negative (FN)** khi hệ thống phân loại tự động không nhận diện được dữ liệu thực sự thuộc nhóm nhạy cảm hoặc thuộc một category cần bảo vệ.
-2. Đọc **confusion matrix** và tính **recall, false negative rate (FNR), precision, specificity**; giải thích vì sao accuracy cao không đồng nghĩa dữ liệu nhạy cảm đã được nhận diện đủ.
-3. Phân biệt **FN do mô hình/luật nhận diện sai** với **khoảng trống bao phủ** do tệp, luồng dữ liệu hoặc môi trường không được quét.
-4. Nhận diện nguồn gây FN trong cột database, JSON lồng nhau, văn bản tự do, hình ảnh, file đính kèm, log, queue, dữ liệu dẫn xuất và tài sản mã nguồn.
-5. Thiết kế **bộ dữ liệu đánh giá có ground truth**, cách kiểm tra mẫu âm tính, phân tầng theo rủi ro và cách theo dõi chất lượng theo từng category.
-6. Áp dụng kiểm soát giảm rủi ro như nhãn mặc định an toàn, nhiều lớp phát hiện, xác minh bằng con người, field allowlist, hạn chế chia sẻ, masking, retention và xóa.
-7. Tổ chức vòng phản hồi khi phát hiện FN trong production: khoanh vùng, sửa nhãn, kiểm tra lineage và bản sao, xử lý vi phạm mục đích nếu có và ngăn lỗi tái diễn.
+1. Define **false negative (FN)** when an automated classification system fails to recognize data that actually belongs to a sensitive group or a category requiring protection.
+2. Read a **confusion matrix** and compute **recall, false negative rate (FNR), precision, specificity**; explain why high accuracy does not mean sensitive data has been adequately identified.
+3. Distinguish **FN caused by model/rule misrecognition** from **coverage gaps** caused by unscanned files, data streams, or environments.
+4. Identify FN sources in database columns, nested JSON, free text, images, attachments, logs, queues, derived data, and source-code assets.
+5. Design **ground-truth evaluation datasets**, negative-sample checks, risk stratification, and per-category quality tracking.
+6. Apply risk-mitigation controls such as safe default labels, multi-layered detection, human verification, field allowlists, sharing restrictions, masking, retention, and deletion.
+7. Organize feedback loops when FNs surface in production: scoping, relabeling, checking lineage and copies, handling out-of-purpose incidents if any, and preventing recurrence.
 
-> **Nguyên tắc quan trọng:** **Không phát hiện dữ liệu nhạy cảm** khác với **đã chứng minh dữ liệu không nhạy cảm**. Khi scanner hay mô hình bỏ sót một trường, chính sách xử lý có thể trở nên quá lỏng ở API, log, báo cáo, bản sao và bên nhận ngoài tổ chức.
+> **Core principle:** **Not detecting sensitive data** differs from **proving data is non-sensitive**. When a scanner or model misses a field, handling policies can become overly permissive across APIs, logs, reports, copies, and external recipients.
 
-Bài thuộc chương **Phân loại tự động** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, có phạm vi thiết kế chính sách phân loại, gắn nhãn nhạy cảm và tối thiểu hóa dữ liệu từ kiểm kê, mục đích xử lý, masking, giới hạn thu thập/chia sẻ tới retention, xóa, log, backup và dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Automated Classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, covering classification policies, sensitivity labeling, and data minimization from inventory, processing purpose, masking, and collection/sharing limits to retention, deletion, logs, backups, and test data throughout the entire lifecycle.
 
-## 1. False negative là gì trong automated classification?
+## 1. What is a false negative in automated classification?
 
-Trong một bài toán phát hiện nhị phân **sensitive vs. not-sensitive**, quy ước:
+In a binary **sensitive vs. not-sensitive** detection task, by convention:
 
-- **Positive (P):** dữ liệu thực sự cần được nhận diện là nhạy cảm theo định nghĩa của policy/category đang đánh giá.
-- **Negative (N):** dữ liệu thực sự không thuộc nhóm dương tính đó.
-- **Predicted positive:** hệ thống tự động kết luận có chứa loại dữ liệu nhạy cảm cần phát hiện.
-- **Predicted negative:** hệ thống kết luận không có loại dữ liệu đó, hoặc không kích hoạt nhãn tương ứng.
+- **Positive (P):** data genuinely requiring sensitive recognition under the definition of the policy/category under evaluation.
+- **Negative (N):** data genuinely outside that positive group.
+- **Predicted positive:** automated system concludes the target sensitive data category is present.
+- **Predicted negative:** system concludes that data category is absent, or fails to trigger the corresponding label.
 
-**False negative (FN)** xảy ra khi **ground truth là positive** nhưng **bộ phân loại dự đoán negative**.
+A **false negative (FN)** occurs when **ground truth is positive** yet **the classifier predicts negative**.
 
-Ví dụ, một trường chứa **địa chỉ người nhận thật** được owner xác nhận thuộc category **PERSONAL_LOCATION**, nhưng scanner chỉ đọc tên cột **delivery_note**, không thấy mẫu địa chỉ và đánh dấu **NO_PERSONAL_DATA**. Đối với category PERSONAL_LOCATION, đó là một false negative nếu dữ liệu nằm trong phạm vi quét và có nhãn ground truth đáng tin cậy.
+For example, a field containing **real recipient addresses** confirmed by its owner as category **PERSONAL_LOCATION** is scanned only by column name **delivery_note**; finding no address patterns, the scanner marks **NO_PERSONAL_DATA**. For the PERSONAL_LOCATION category, that is a false negative if the data fell within scan scope and had trusted ground-truth labeling.
 
-Một ví dụ khác: một file JSON test chứa token có hiệu lực, nhưng công cụ chỉ rà soát mã Java và kết luận repository “không có secret”. Trường hợp này có thể gồm **khoảng trống bao phủ** (JSON không được quét), chứ không nên gộp mọi thất bại vào sai số của thuật toán đã chạy.
+Another example: a JSON test file holds an active token, yet the tool scans only Java source code and concludes the repository is "secret-free." That case may involve a **coverage gap** (JSON went unscanned) rather than lumping every failure into the error rate of the executed algorithm.
 
-### 1.1. Bốn ô của confusion matrix
+### 1.1. The four cells of a confusion matrix
 
-| Ground truth / Dự đoán | Dự đoán **Sensitive** | Dự đoán **Not sensitive** |
+| Ground truth / Prediction | Predicted **Sensitive** | Predicted **Not sensitive** |
 |---|---:|---:|
-| **Thực sự Sensitive** | **TP — True Positive:** phát hiện đúng | **FN — False Negative:** bỏ sót |
-| **Thực sự Not sensitive** | **FP — False Positive:** báo nhầm | **TN — True Negative:** loại đúng |
+| **Actually Sensitive** | **TP — True Positive:** caught properly | **FN — False Negative:** missed |
+| **Actually Not sensitive** | **FP — False Positive:** false alarm | **TN — True Negative:** passed properly |
 
-**Không được đảo chiều nhãn positive tùy tiện.** Nếu đang đo khả năng phát hiện **PERSONAL_CONTACT**, positive là trường thực sự chứa loại thông tin liên hệ đó. Nếu đổi sang bài toán “có thể công bố”, phải định nghĩa lại positive/negative rõ ràng, vì ý nghĩa FN cũng sẽ đổi.
+**Never invert positive labels arbitrarily.** If measuring **PERSONAL_CONTACT** detection, positive means fields genuinely holding that contact info. If switching to "safe to publish," positive/negative must be redefined clearly, because FN's meaning flips accordingly.
 
-### 1.2. Tác động điển hình của một FN
+### 1.2. Typical impact of an FN
 
-Giả sử pipeline chọn chính sách bằng nhãn:
+Suppose a pipeline selects policies via labels:
 
 ~~~text
 Field classification -> Access policy -> API projection
@@ -52,42 +52,42 @@ Field classification -> Access policy -> API projection
                      -> Retention and deletion handling
 ~~~
 
-Nếu **customer_contact** thực sự nhạy cảm nhưng bị gắn **PUBLIC**, hệ thống có thể:
+If **customer_contact** is truly sensitive yet labeled **PUBLIC**, the system may:
 
-1. Không áp masking khi phản hồi.
-2. Cho nhiều vai trò/consumer đọc bản rõ hơn dự kiến.
-3. Xuất dữ liệu vào bảng báo cáo hoặc bản dump không cần thiết.
-4. Bỏ qua chính sách hạn chế log hoặc chia sẻ.
-5. Ánh xạ sai retention và dữ liệu còn sót trong bản sao.
-6. Không kích hoạt review khi dùng dữ liệu cho mục đích thứ cấp.
+1. Skip masking in responses.
+2. Grant plaintext read access to broader roles/consumers than intended.
+3. Export data unnecessarily into reporting tables or data dumps.
+4. Bypass log- or sharing-restriction policies.
+5. Map incorrect retention, leaving data lingering in copies.
+6. Skip reviews when repurposing data for secondary uses.
 
-Đây là **hệ quả có thể xảy ra**, không phải định luật rằng mọi FN đều dẫn tới lộ lọt. Khả năng gây hại phụ thuộc thiết kế policy engine, các kiểm soát phòng vệ khác và đường đi thực tế.
+These are **potential consequences**, not an absolute law that every FN causes a breach. Actual harm depends on policy engine design, defense-in-depth controls, and real data paths.
 
-## 2. Phân biệt FN với những lỗi gần giống
+## 2. Distinguishing FNs from closely related failures
 
-| Tình huống | Cách gọi thích hợp | Vì sao cần phân biệt |
+| Scenario | Proper term | Why distinguish them |
 |---|---|---|
-| Scanner xử lý file và dự đoán không nhạy cảm trong khi ground truth nhạy cảm | **False negative của detector** | Có dữ liệu để tính recall/FNR |
-| Scanner không hỗ trợ PDF scan, file bị bỏ qua | **Coverage gap / unsupported format** | Chưa có dự đoán thực sự cho file |
-| Job quét không chạy sau khi thêm bảng mới | **Inventory/coverage gap** | Không thể kết luận mô hình đã đánh giá bảng |
-| Detector phát hiện đúng **PERSONAL_CONTACT**, nhưng policy engine không chặn export | **Policy enforcement failure** | Chẩn đoán ở lớp thực thi, không phải detector |
-| Detector gắn nhãn **CONFIDENTIAL**, reviewer sai khi hạ **PUBLIC** | **Label governance/review failure** | Quyết định của con người và dấu vết phê duyệt |
-| Có nhãn đúng nhưng retention job không xóa bản sao | **Lifecycle control failure** | Nhãn không đảm bảo hành động được thực hiện |
-| Detector dự đoán nhạy cảm cho dữ liệu giả hợp lệ | **False positive** nếu ground truth negative | Làm tăng review không cần thiết, khác FN |
-| Ground truth sai hoặc lỗi thời | **Evaluation data quality issue** | Số đo FN có thể sai; cần adjudication |
+| Scanner processes file and predicts non-sensitive when ground truth is sensitive | **Detector false negative** | Yields data for recall/FNR |
+| Scanner lacks scanned-PDF support and skips the file | **Coverage gap / unsupported format** | No actual prediction occurred for the file |
+| Scan job never ran after adding a new table | **Inventory/coverage gap** | Cannot claim the model evaluated the table |
+| Detector catches **PERSONAL_CONTACT**, yet policy engine fails to block export | **Policy enforcement failure** | Failure at enforcement layer, not detector |
+| Detector labels **CONFIDENTIAL**, reviewer wrongly downgrades to **PUBLIC** | **Label governance/review failure** | Human decision and approval trail issue |
+| Label is right yet retention job fails to delete copies | **Lifecycle control failure** | Labels do not guarantee execution |
+| Detector predicts sensitive on valid dummy data | **False positive** if ground truth is negative | Raises needless reviews, distinct from FN |
+| Ground truth is wrong or outdated | **Evaluation data quality issue** | FN counts may be invalid; needs adjudication |
 
-Trong quản trị, **tất cả các trường hợp trên đều có thể tạo dữ liệu chưa được bảo vệ đúng mức**. Nhưng nếu gộp toàn bộ vào một con số FNR thì không biết phải cải thiện mô hình, phạm vi quét hay policy enforcement.
+In governance, **all of these can leave data under-protected**. Yet folding everything into a single FNR number hides whether to fix the model, scan coverage, or policy enforcement.
 
-## 3. Các chỉ số đo false negative
+## 3. Metrics for measuring false negatives
 
-Đặt:
+Let:
 
-- **TP:** số positive thực được dự đoán positive.
-- **FN:** số positive thực bị dự đoán negative.
-- **FP:** số negative thực bị dự đoán positive.
-- **TN:** số negative thực được dự đoán negative.
+- **TP:** true positives predicted positive.
+- **FN:** true positives predicted negative.
+- **FP:** true negatives predicted positive.
+- **TN:** true negatives predicted negative.
 
-Các công thức:
+Formulas:
 
 \[
 \text{Recall (Sensitivity, TPR)} = \frac{TP}{TP + FN}
@@ -113,329 +113,329 @@ Các công thức:
 \text{Accuracy} = \frac{TP + TN}{TP + FN + FP + TN}
 \]
 
-Cần xác định đơn vị đánh giá: **field, record, tài liệu, file, token, đoạn văn hay dataset**. Các chỉ số ở những cấp này **không thể so sánh trực tiếp** nếu cách đếm khác nhau.
+Define the evaluation unit clearly: **field, record, document, file, token, paragraph, or dataset**. Metrics across granularities **cannot be compared directly** if counting units differ.
 
-### 3.1. Ví dụ tính toán với 1.000 trường
+### 3.1. Worked calculation across 1,000 fields
 
-Bộ kiểm thử được xác minh có:
+A verified test set has:
 
-- **200 trường thực sự nhạy cảm**.
-- **800 trường thực sự không nhạy cảm**.
+- **200 truly sensitive fields**.
+- **800 truly non-sensitive fields**.
 
-Hệ thống cho kết quả:
+System outcomes:
 
-| Kết quả | Số trường |
+| Outcome | Field count |
 |---|---:|
 | TP | 170 |
 | FN | 30 |
 | FP | 50 |
 | TN | 750 |
-| **Tổng** | **1.000** |
+| **Total** | **1,000** |
 
-Suy ra:
+Giving:
 
 - **Recall** = 170 / (170 + 30) = **85%**.
 - **FNR** = 30 / (170 + 30) = **15%**.
-- **Precision** = 170 / (170 + 50) ≈ **77,27%**.
-- **Specificity** = 750 / (750 + 50) = **93,75%**.
-- **FPR** = 50 / (750 + 50) = **6,25%**.
-- **Accuracy** = (170 + 750) / 1.000 = **92%**.
+- **Precision** = 170 / (170 + 50) ≈ **77.27%**.
+- **Specificity** = 750 / (750 + 50) = **93.75%**.
+- **FPR** = 50 / (750 + 50) = **6.25%**.
+- **Accuracy** = (170 + 750) / 1,000 = **92%**.
 
-**Điểm then chốt:** accuracy **92%** nghe có vẻ tốt, nhưng **30/200 trường nhạy cảm vẫn bị bỏ sót**. Nếu một trong 30 trường đó là secret có hiệu lực hoặc vị trí của người cần được bảo vệ, hậu quả có thể không tương xứng với số lượng nhỏ.
+**Key point:** **92% accuracy** sounds reassuring, yet **30 out of 200 sensitive fields were missed**. If even one holds an active secret or the location of a protected individual, the harm is disproportionate to the small count.
 
-### 3.2. Không dùng accuracy làm chỉ tiêu duy nhất
+### 3.2. Never use accuracy as the sole metric
 
-Khi dữ liệu nhạy cảm hiếm, mô hình luôn dự đoán **not sensitive** có thể đạt accuracy rất cao nhưng **recall bằng 0%** cho nhóm cần phát hiện.
+When sensitive data is rare, a model always predicting **not sensitive** scores huge accuracy while achieving **0% recall** on the target group.
 
-Ví dụ có 990 trường không nhạy cảm và 10 trường nhạy cảm: dự đoán tất cả là negative được **99% accuracy**, nhưng có **10 FN**, **0 TP** và **FNR = 100%**.
+For instance, with 990 non-sensitive fields and 10 sensitive fields: predicting all negative yields **99% accuracy**, yet **10 FNs**, **0 TPs**, and **FNR = 100%**.
 
-Do đó, cần báo cáo **recall/FNR theo category và mức tác động**, bên cạnh precision/FPR, coverage và chất lượng policy enforcement.
+Report **per-category and impact-weighted recall/FNR**, alongside precision/FPR, coverage, and policy enforcement quality.
 
-### 3.3. Nếu mẫu không có positive?
+### 3.3. What if the sample has zero positives?
 
-Khi **TP + FN = 0**, **recall và FNR không xác định** trên mẫu đó; không ghi FNR=0% hay recall=100%.
+When **TP + FN = 0**, **recall and FNR are undefined** on that sample; never report FNR=0% or recall=100%.
 
-Tương tự, nếu **TP + FP = 0**, precision không xác định trong trường hợp mô hình không dự đoán positive nào. Dashboard nên hiển thị **N/A, không đủ mẫu** thay vì thay bằng giá trị đẹp.
+Similarly, when **TP + FP = 0**, precision is undefined if the model made zero positive predictions. Dashboards should show **N/A, insufficient samples** instead of fabricating favorable numbers.
 
-### 3.4. False negative ở bài toán đa nhãn
+### 3.4. False negatives in multi-label tasks
 
-Một trường có thể đồng thời là:
+One field can simultaneously be:
 
 - **FREE_TEXT**.
 - **PERSONAL_CONTACT**.
 - **PERSONAL_LOCATION**.
 - **POTENTIALLY_SENSITIVE**.
 
-Nếu detector dự đoán **PERSONAL_CONTACT** nhưng bỏ **PERSONAL_LOCATION**, thì kết quả là **TP đối với CONTACT** và **FN đối với LOCATION**. Không nên coi cả trường “đã được phát hiện nhạy cảm” là bằng chứng detector đã tìm đủ mọi category.
+If a detector predicts **PERSONAL_CONTACT** while missing **PERSONAL_LOCATION**, that counts as **TP for CONTACT** and **FN for LOCATION**. Never treat "the field was flagged sensitive" as proof every category was detected.
 
-Với multi-label classification:
+For multi-label classification:
 
-1. Lập confusion matrix **cho từng category**.
-2. Tính recall/FNR từng category.
-3. Báo cáo macro và micro aggregate nếu cần, nhưng giữ chi tiết category hiếm có tác động cao.
-4. Theo dõi trường hợp thiếu **mức độ nhạy cảm** riêng với thiếu **data category**.
-5. Đánh giá độ đúng của tổ hợp **field + purpose + recipient** nếu nhãn đó điều khiển policy.
+1. Build a confusion matrix **for each category**.
+2. Compute per-category recall/FNR.
+3. Report macro and micro aggregates if needed, while preserving visibility into rare, high-impact categories.
+4. Track missing **sensitivity levels** separately from missing **data categories**.
+5. Evaluate accuracy of **field + purpose + recipient** combinations if those drive policies.
 
-**Macro average** cho các lớp trọng số ngang nhau; **micro average** cộng các quyết định ở các lớp trước khi tính tỷ lệ. Cả hai có thể che FN của lớp nhỏ đặc biệt quan trọng nên không thay thế báo cáo theo lớp.
+**Macro average** weights classes equally; **micro average** pools decisions before taking ratios. Both can hide FNs in small critical classes, so neither replaces per-class reporting.
 
-## 4. Vì sao automated classification bỏ sót dữ liệu?
+## 4. Why automated classification misses data
 
-### 4.1. Dữ liệu không theo định dạng kỳ vọng
+### 4.1. Data does not match expected formats
 
-Detector dựa trên regular expression hoặc tên field có thể hoạt động tốt với **email**, nhưng bỏ qua:
+Detectors using regular expressions or field names may handle **emails** well yet miss:
 
-- Số điện thoại được viết có khoảng trắng, dấu chấm hoặc tiền tố địa phương.
-- Địa chỉ viết tự do, viết tắt hoặc dùng nhiều ngôn ngữ.
-- Chuỗi token/secret có định dạng mới hoặc chưa có rule.
-- Văn bản được tách thành nhiều trường rồi ghép ở downstream.
-- Dữ liệu mã hóa, nén hoặc có lớp định dạng mà công cụ không đọc được.
+- Phone numbers written with spaces, dots, or local prefixes.
+- Free-form addresses, abbreviations, or multilingual prose.
+- Tokens/secrets using novel or unmodeled formats.
+- Text split across multiple fields and reassembled downstream.
+- Encrypted, compressed, or encoded layers unreadable by the tool.
 
-Việc xử lý tiếng Việt cần chú ý **dấu tiếng Việt, cách viết tắt địa chỉ, Unicode normalization và ngữ cảnh ngôn ngữ**, không nên dựa hoàn toàn vào mẫu dữ liệu tiếng Anh.
+Vietnamese text processing requires attention to **diacritics, address abbreviations, Unicode normalization, and linguistic context**, rather than relying solely on English corpora.
 
-### 4.2. Hệ thống chỉ nhìn tên cột
+### 4.2. Relying solely on column names
 
-Tên **user_email** gợi ý dữ liệu liên hệ. Nhưng:
+`user_email` suggests contact info. However:
 
-- **notes** có thể chứa email, địa chỉ hoặc thông tin sức khỏe.
-- **payload** có thể chứa JSON với nhiều loại dữ liệu.
-- **identifier** có thể là mã liên kết tới hồ sơ cá nhân.
-- **location_hint** có thể tiết lộ nơi cư trú.
-- **hash** có thể vẫn là mã định danh ổn định và có khả năng đối chiếu.
+- **notes** may hold emails, addresses, or health details.
+- **payload** may hold JSON with mixed data categories.
+- **identifier** may be a linkable key pointing to personal profiles.
+- **location_hint** may reveal home addresses.
+- **hash** may remain a stable, cross-referenceable identifier.
 
-Tên cột chỉ nên là **một tín hiệu**. Cần kết hợp schema, metadata nguồn, kiểm tra giá trị có kiểm soát, thông tin từ data owner và lineage.
+Column names are only **one signal**. Combine schemas, source metadata, controlled value sampling, data owner knowledge, and lineage.
 
-### 4.3. Không đọc nội dung phi cấu trúc
+### 4.3. Skipping unstructured content
 
-Dữ liệu có thể nằm trong:
+Data may reside in:
 
-- Ghi chú hỗ trợ, ticket và chat.
-- File PDF, ảnh, scan và file đính kèm.
-- Notebook với output cell.
-- Tài liệu, comment trong source code, fixture.
-- Audio/video hoặc bản chép lời.
-- File JSON/XML lồng nhau.
-- Archive, file nén hoặc định dạng không được scanner hỗ trợ.
+- Support notes, tickets, and chats.
+- PDFs, images, scans, and attachments.
+- Notebooks with cell outputs.
+- Docs, source-code comments, fixtures.
+- Audio/video or transcripts.
+- Deeply nested JSON/XML files.
+- Archives, compressed files, or unsupported formats.
 
-Nếu công cụ chỉ đọc văn bản trong CSV/SQL, các nguồn này có thể **không được bao phủ**. Không xem **file không quét được** là **đã quét và âm tính**.
+If tools read only CSV/SQL text, these sources remain **uncovered**. Never treat **unscanned files** as **scanned negative**.
 
-### 4.4. Chỉ lấy mẫu quá nhỏ hoặc sai cách
+### 4.4. Overly small or skewed sampling
 
-Một bộ scanner chỉ lấy **100 dòng đầu** có thể bỏ sót trường mà dữ liệu nhạy cảm chỉ xuất hiện ở một vài bản ghi hiếm hoặc trong giai đoạn vận hành nhất định.
+A scanner sampling only the **first 100 rows** can miss fields where sensitive values appear rarely or during specific operational periods.
 
-Những trường hợp khó phát hiện có thể xuất hiện khi:
+Hard-to-spot cases arise when:
 
-- Mẫu được chọn từ ban ngày, dữ liệu nhạy cảm chỉ xuất hiện trong job đêm.
-- Tập dữ liệu có nhiều vùng/định dạng khác nhau.
-- Một bảng có dữ liệu lịch sử khác cấu trúc hiện tại.
-- Dữ liệu test không có trường hợp ngoại lệ thực tế.
-- Dữ liệu nhạy cảm nằm trong **null/empty-heavy field** với rất ít giá trị dương.
+- Samples come from daytime runs while sensitive records arrive in overnight jobs.
+- Datasets span multiple regions/formats.
+- Tables hold legacy rows differing from current structure.
+- Test data lacks realistic edge cases.
+- Sensitive data sits in **null/empty-heavy fields** with sparse positives.
 
-Bởi vậy **chiến lược sampling** là một phần của chất lượng classifier, không chỉ là chi tiết tối ưu hiệu năng.
+Hence, **sampling strategy** is core to classifier quality, not merely a performance tweak.
 
-### 4.5. Drift của schema và phân bố dữ liệu
+### 4.5. Schema and data distribution drift
 
-Ban đầu field **event_details** có thể chỉ ghi mã sự kiện. Sau một lần nâng cấp, một service bắt đầu đưa **địa chỉ người nhận** vào cùng field.
+Initially, `event_details` might store only event codes. After an upgrade, a service starts placing **recipient addresses** into that same field.
 
-Nếu rule phân loại cũ không được chạy lại, nhãn sẽ lỗi thời. Tương tự khi:
+If older classification rules are not re-run, labels go stale. The same happens when:
 
-- Có API hoặc event type mới.
-- Thêm provider hoặc định dạng token mới.
-- Dữ liệu được ghép với nguồn khác.
-- Đổi ngôn ngữ hoặc địa bàn triển khai.
-- Dùng mô hình AI mới sinh ra thông tin suy luận.
-- Thay đổi mục đích, người nhận hoặc retention.
+- New APIs or event types appear.
+- New providers or token formats are added.
+- Data is joined with external sources.
+- Deployment languages or regions shift.
+- New AI models generate inferred details.
+- Purposes, recipients, or retention policies change.
 
-Đây là lý do phân loại tự động cần **re-scan và review theo trigger**, không chỉ một lần tại ngày tạo bảng.
+This is why automated classification needs **trigger-based re-scanning and review**, not a one-time run at table creation.
 
-### 4.6. Threshold và thiết kế bộ phân loại
+### 4.6. Thresholds and classifier design
 
-Một mô hình gán điểm tin cậy có thể bị cấu hình **ngưỡng phát hiện quá cao**, dẫn đến bỏ sót nhiều trường nhạy cảm. Điều chỉnh threshold có thể cải thiện recall nhưng làm tăng FP và khối lượng review.
+Confidence-scoring models may have **detection thresholds set too high**, missing sensitive fields. Lowering thresholds boosts recall yet raises FPs and review volume.
 
-Với category tác động cao, tổ chức có thể chọn **ngưỡng nhạy hơn** kết hợp review và kiểm soát mặc định an toàn. Tuy nhiên **không được chọn threshold chỉ theo mục tiêu giảm số cảnh báo**, vì điều đó có thể âm thầm tăng FN.
+For high-impact categories, organizations may pick **more sensitive thresholds** paired with review and safe defaults. However, **never set thresholds purely to cut alert counts**, as doing so silently drives up FNs.
 
-### 4.7. Nhãn ground truth sai và reviewer bất đồng
+### 4.7. Wrong ground truth and reviewer disagreement
 
-Nếu người gắn nhãn tham chiếu hiểu sai category, một phát hiện đúng có thể bị chấm là FP hoặc một FN không được ghi nhận.
+If reference annotators misunderstand a category, valid detections get scored as FPs or FNs go unrecorded.
 
-Ví dụ trường **device_identifier** có thể được gắn “không phải dữ liệu cá nhân” chỉ vì không chứa tên, dù bối cảnh cho phép liên kết tới người. Cần định nghĩa rõ **tiêu chí, phạm vi và ví dụ**, cùng quy trình giải quyết bất đồng.
+For example, `device_identifier` might be marked "non-personal" simply for lacking a name, even though context links it to a person. Clear **criteria, scope, and examples** plus disagreement resolution are essential.
 
-## 5. Hậu quả của false negative đối với classification và minimization
+## 5. Consequences of false negatives for classification and minimization
 
-Một FN có thể gây hậu quả vượt phạm vi **mô hình phân loại**.
+An FN creates impact beyond the **classification model**.
 
-| Điểm trong vòng đời | Cách FN gây rủi ro | Kiểm soát cần thiết |
+| Lifecycle point | How FN creates risk | Needed control |
 |---|---|---|
-| **Collection** | Trường không được nhận diện là nhạy cảm nên thu mặc định dù không cần | Kiểm tra purpose/necessity độc lập với scanner |
-| **Classification** | Gắn PUBLIC/INTERNAL sai cho dữ liệu cần hạn chế | Review các asset chưa chắc chắn, nhãn theo rủi ro |
-| **Labeling** | Metadata sai được sao chép sang catalog và API | Versioning, lineage, phê duyệt thay đổi |
-| **Authorization** | Role có thể đọc dữ liệu không cần | Policy theo purpose, record scope và allowlist |
-| **Masking** | Bản rõ không được che khi cần | Kiểm thử response và field projection |
-| **Sharing** | Event/ETL/đối tác nhận dữ liệu không cần | Contract theo consumer, giới hạn trường |
-| **Logging** | Request body/secret vào trace hoặc log | Log allowlist/redaction độc lập |
-| **Analytics** | Data warehouse có bản rõ hoặc thông tin dẫn xuất | Tách nguồn, tổng hợp, review tái nhận diện |
-| **Test** | Dữ liệu production bị xem nhầm là giả | Synthetic data, kiểm tra provenance và quyền |
-| **Retention** | Không áp chính sách lưu/xóa phù hợp | Map purpose/asset, job và evidence |
-| **Backup/restore** | Bản sao giữ nhãn cũ, phục hồi dữ liệu lỗi thời | Bảo vệ tương ứng và reconcile sau restore |
-| **AI pipeline** | Prompt, embedding hoặc tập huấn luyện chứa dữ liệu bỏ sót | Kiểm soát nguồn, bên nhận, mục đích và đầu ra |
+| **Collection** | Unrecognized sensitive field gets collected needlessly by default | Check purpose/necessity independently of scanners |
+| **Classification** | Wrong PUBLIC/INTERNAL label on data needing restriction | Review uncertain assets; risk-based defaults |
+| **Labeling** | Wrong metadata propagates to catalogs and APIs | Versioning, lineage, change approval |
+| **Authorization** | Roles read data they do not need | Purpose, record-scope, and allowlist policies |
+| **Masking** | Plaintext goes unmasked when required | Test responses and field projections |
+| **Sharing** | Events/ETL/partners receive unnecessary fields | Per-consumer contracts, field limits |
+| **Logging** | Request bodies/secrets enter traces or logs | Independent log allowlists/redaction |
+| **Analytics** | Warehouses hold plaintext or derived info | Isolate sources, aggregate, check re-identification |
+| **Test** | Production data mistaken for synthetic | Synthetic data, provenance checks, access control |
+| **Retention** | Fails to enforce proper retention/deletion | Map purpose/assets, jobs, evidence |
+| **Backup/restore** | Copies hold stale labels, resurrecting old data | Matching protection and post-restore reconciliation |
+| **AI pipelines** | Prompts, embeddings, or training sets absorb missed data | Govern sources, recipients, purposes, outputs |
 
-**Giải pháp không phải chỉ nâng tất cả dữ liệu lên mức cao nhất.** Cần đưa ra quyết định đúng dựa trên nội dung và mục đích; đồng thời giữ **đường kiểm soát khác** để một FN đơn lẻ không tự dẫn đến xuất bản rõ trái phạm vi.
+**The fix is not raising all data to the highest level.** Make sound decisions grounded in content and purpose while keeping **independent controls** so a single FN never directly causes unauthorized raw release.
 
-## 6. Lập bộ dữ liệu đánh giá có ground truth đáng tin cậy
+## 6. Building ground-truth evaluation datasets reliably
 
-Một tập đánh giá phải đo được **dữ liệu nhạy cảm nào bị bỏ qua**, không chỉ các cảnh báo mà detector đã phát hiện.
+An evaluation set must measure **which sensitive data gets missed**, not just alerts the detector raised.
 
-### 6.1. Định nghĩa policy trước khi gắn nhãn
+### 6.1. Define policy before labeling
 
-Ví dụ:
+Example:
 
-> **PERSONAL_LOCATION** là dữ liệu địa điểm hoặc vị trí cho phép liên hệ hoặc xác định bối cảnh của một cá nhân theo cách hệ thống sử dụng, bao gồm địa chỉ giao chi tiết và lịch sử vị trí liên kết với tài khoản.
+> **PERSONAL_LOCATION** is location or position data enabling contact with or contextualizing an individual as used by the system, including detailed delivery addresses and account-linked location histories.
 
-Định nghĩa cần nêu:
+Definitions must specify:
 
-- Đơn vị đánh giá (field/document/record).
-- Các category và điều kiện positive.
-- Cách xử lý định danh gián tiếp, dữ liệu dẫn xuất, văn bản tự do.
-- Khi nào một mẫu là **unknown/needs review**.
-- Trường hợp ngoại lệ hoặc dữ liệu thử tổng hợp.
-- Ai có thẩm quyền quyết định khi reviewer bất đồng.
+- Evaluation unit (field/document/record).
+- Categories and positive criteria.
+- Handling of indirect identifiers, derived data, free text.
+- When a sample is **unknown/needs review**.
+- Exceptions or synthetic test data.
+- Who holds adjudication authority when reviewers disagree.
 
-Không thể so sánh FNR giữa hai lần đo nếu tiêu chí ground truth đã đổi mà không ghi version.
+You cannot compare FNR across two runs if ground-truth criteria changed without versioning.
 
-### 6.2. Tạo mẫu đại diện và mẫu thách thức
+### 6.2. Creating representative and challenging samples
 
-Một tập đánh giá nên bao phủ nhiều chiều:
+An evaluation set should span multiple dimensions:
 
-| Chiều | Ví dụ |
+| Dimension | Examples |
 |---|---|
-| Nguồn | RDBMS, JSON, CSV, object storage, log, code/fixture |
-| Cấu trúc | Cột rõ nghĩa, nested field, free text, file scan |
-| Category | Liên hệ, vị trí, tài chính, secret, dữ liệu nhạy cảm theo bối cảnh |
-| Ngôn ngữ | Tiếng Việt, tiếng Anh, hỗn hợp, viết tắt, Unicode |
-| Quy mô | Một field, bảng lớn, lịch sử nhiều bản ghi |
-| Nguồn gốc | Người nhập, hệ thống sinh, đối tác, dữ liệu suy luận |
-| Môi trường | Production, analytics, test, log, backup |
-| Rủi ro | Field thông thường, asset mức cao, tài sản có người nhận rộng |
-| Thay đổi | Trước và sau schema drift hoặc chuyển provider |
+| Source | RDBMS, JSON, CSV, object storage, logs, code/fixtures |
+| Structure | Well-named columns, nested fields, free text, scanned files |
+| Category | Contact, location, financial, secrets, context-sensitive data |
+| Language | Vietnamese, English, mixed, abbreviations, Unicode |
+| Scale | Single fields, large tables, multi-record histories |
+| Origin | User-entered, system-generated, partner-supplied, inferred data |
+| Environment | Production, analytics, test, logs, backups |
+| Risk | Routine fields, high-level assets, broadly shared assets |
+| Change | Before and after schema drift or provider switches |
 
-**Synthetic data** giúp tạo tình huống khó và kiểm thử an toàn. Tuy nhiên chỉ dùng dữ liệu giả có cấu trúc đẹp có thể đánh giá quá lạc quan. Nếu đánh giá cần mẫu production, phải giới hạn mục đích, truy cập, lượng dữ liệu, thời hạn và biện pháp bảo vệ được phê duyệt; không đưa raw sample vào báo cáo công khai.
+**Synthetic data** builds edge cases safely. Yet relying solely on tidy dummy data gives overly rosy metrics. If real production samples are required for evaluation, bound purpose, access, volume, duration, and approved safeguards; never put raw samples into public reports.
 
-### 6.3. Phương pháp gắn nhãn và adjudication
+### 6.3. Labeling and adjudication workflow
 
-Quy trình minh họa:
+Illustrative steps:
 
-1. Chọn mẫu từ danh sách asset được kiểm kê, bao gồm cả **dự đoán negative**.
-2. Cung cấp tiêu chí category và quy tắc xử lý cho reviewer.
-3. Hai reviewer độc lập đánh giá một phần mẫu có rủi ro hoặc bất đồng.
-4. Giải quyết bất đồng bằng data owner hoặc chuyên gia được giao.
-5. Ghi ground truth, lý do ngắn gọn và phiên bản policy.
-6. Cố định một phần **holdout set** để theo dõi thay đổi, đồng thời bổ sung set mới phản ánh drift.
-7. Giới hạn quyền và xóa dữ liệu đánh giá theo mục đích riêng.
+1. Sample from inventoried assets, including **predicted negatives**.
+2. Provide category criteria and handling rules to reviewers.
+3. Have two independent reviewers label risky or contested subsets.
+4. Resolve disagreements via data owners or designated specialists.
+5. Record ground truth, concise rationale, and policy version.
+6. Lock a **holdout set** to track regression while adding fresh sets reflecting drift.
+7. Restrict access and delete evaluation data per dedicated purpose limits.
 
-Nếu chỉ cho con người xem những gì **scanner đã gắn cờ**, đội review sẽ đánh giá được FP nhưng **không biết có bao nhiêu positive bị bỏ sót trong nhóm âm tính**.
+Reviewing only **scanner-flagged** items measures FP yet **reveals nothing about positives missed inside the negative pool**.
 
-## 7. Đánh giá false negative bằng sampling âm tính
+## 7. Evaluating false negatives via negative sampling
 
-### 7.1. Vì sao phải kiểm tra kết quả negative?
+### 7.1. Why inspect negative outputs?
 
-Để tìm FN, phải kiểm tra một phần **những mẫu được dự đoán negative**, bởi FN nằm chính ở đó. Việc có 10.000 cảnh báo được reviewer xác nhận đúng **không chứng minh recall cao** khi không biết còn bao nhiêu dữ liệu nhạy cảm chưa được gắn cờ.
+To find FNs, you must inspect a slice of **predicted negatives**, because FNs live there. Confirming 10,000 true alerts **proves nothing about high recall** without knowing how much sensitive data went unflagged.
 
-### 7.2. Thiết kế sampling có thể dùng
+### 7.2. Usable sampling designs
 
-- Lấy mẫu ngẫu nhiên từ nhóm predicted negative để đánh giá mức bỏ sót.
-- Lấy mẫu phân tầng theo **nguồn, category nghi vấn, format, hệ thống, mức rủi ro và thời điểm**.
-- Tăng cường kiểm tra vùng có khả năng FN cao: free text, file mới, cột thiếu mô tả, log, bản export.
-- Duy trì một nhóm mẫu có thể tái kiểm tra giữa các phiên bản.
-- Không chỉ kiểm tra mẫu “dễ” có tên cột rõ hoặc file mẫu do người viết scanner cung cấp.
+- Random sampling from predicted negatives to estimate miss rates.
+- Stratified sampling by **source, suspected category, format, system, risk, and time**.
+- Targeted checks on high-FN regions: free text, new files, undocumented columns, logs, exports.
+- Maintain a repeatable regression cohort across versions.
+- Avoid testing only "easy" well-named columns or vendor-supplied sample files.
 
-**Cảnh báo thống kê:** Nếu lấy mẫu quá nhiều từ nhóm nguy cơ cao, tỷ lệ FN quan sát được **không thể được coi trực tiếp là FNR chung của toàn hệ thống** nếu không có cách lấy mẫu và trọng số phù hợp. Nên báo cáo theo từng tầng, mô tả phương pháp và giới hạn suy luận.
+**Statistical caution:** Oversampling high-risk groups means observed miss rates **cannot be cited directly as global system FNR** without proper sampling weights. Report per stratum, stating sampling methodology and inference limits.
 
-### 7.3. Hai thước đo khác nhau
+### 7.3. Two distinct measurements
 
-1. **FNR trong một test set có ground truth:** FN/(TP+FN), với positive thực được biết.
-2. **Tỷ lệ phát hiện positive trong mẫu predicted negative:** tỷ lệ trường nhạy cảm được tìm thấy khi kiểm tra mẫu âm tính.
+1. **FNR on a ground-truth test set:** FN/(TP+FN), where true positives are known.
+2. **Positive rate discovered in predicted-negative samples:** share of sensitive fields uncovered when auditing negative outputs.
 
-Thước đo thứ hai rất hữu ích để tìm vấn đề, nhưng **không tự đồng nghĩa FNR** nếu chưa biết số positive thực của toàn bộ tập và cách chọn mẫu.
+The second metric is great for hunting blind spots yet **is not equivalent to true FNR** unless total population positives and sampling weights are known.
 
-### 7.4. Kích thước mẫu và độ không chắc chắn
+### 7.4. Sample size and uncertainty
 
-Không nên kết luận “FNR=0” khi chỉ kiểm tra 20 mẫu và không thấy FN. Kết quả đó chỉ nói **chưa quan sát thấy FN trong 20 mẫu theo quy trình kiểm tra đã áp dụng**.
+Never claim "FNR=0" after checking 20 samples and finding zero FNs. That proves only **no FNs were observed across 20 samples under the applied inspection workflow**.
 
-Muốn so sánh phiên bản hoặc chứng minh đạt ngưỡng chất lượng, cần có:
+To compare versions or certify thresholds, ensure:
 
-- Cỡ mẫu phù hợp và đủ positive cho từng category.
-- Phương pháp chọn mẫu rõ ràng.
-- Độ không chắc chắn/khoảng tin cậy hoặc cách báo cáo tương đương.
-- Các nhóm bị thiếu dữ liệu đánh giá và giới hạn coverage.
-- Lịch sử thay đổi tỷ lệ giữa nhiều chu kỳ.
+- Adequate sample size and sufficient positives per category.
+- Explicit sampling methodology.
+- Uncertainty/confidence intervals or equivalent reporting.
+- Groups lacking evaluation data and coverage limits.
+- Historical trend tracking across cycles.
 
-Không bịa số liệu thực tế hoặc giả định rằng một con số đánh giá từ tập test đại diện chắc chắn cho production.
+Never fabricate real-world statistics or assume test-set figures automatically match production.
 
-## 8. Precision–recall trade-off và nguyên tắc kiểm soát
+## 8. Precision–recall trade-offs and control principles
 
-### 8.1. Hạ ngưỡng có thể giảm FN
+### 8.1. Lowering thresholds can reduce FNs
 
-Với mô hình có điểm confidence, một ngưỡng **thấp hơn** thường phát hiện thêm positive và có thể giảm FN, nhưng cũng thường làm tăng FP. Độ lớn thay đổi phải được kiểm chứng trên dữ liệu phù hợp.
+For confidence-scoring models, a **lower** threshold typically flags more positives and cuts FNs, while increasing FPs. Actual shifts must be measured on appropriate data.
 
-Không có ngưỡng tối ưu cho mọi category:
+No single threshold fits every category:
 
-- Với **active credentials**, bỏ sót một secret có thể cần ưu tiên phát hiện rất cao.
-- Với **văn bản tự do trong hàng triệu ticket**, ngưỡng quá nhạy có thể tạo nhiều cảnh báo không thể review, khiến phát hiện thật bị chìm.
-- Với **dữ liệu vị trí suy luận**, cần kết hợp rule và ngữ cảnh thay vì chỉ dùng regex.
-- Với **báo cáo tổng hợp**, rủi ro có thể đến từ kết hợp và nhóm nhỏ, không thể giải quyết bằng ngưỡng nhận diện một cột.
+- For **active credentials**, missing one secret demands very high detection sensitivity.
+- For **free text across millions of tickets**, overly sensitive thresholds create unreviewable alert floods drowning real findings.
+- For **inferred location data**, pair rules with context rather than regex alone.
+- For **aggregated reports**, risks stem from combinations and small groups—unsolvable via single-column detection thresholds.
 
-### 8.2. Đừng “giảm cảnh báo” bằng cách che FN
+### 8.2. Do not "cut alerts" by hiding FNs
 
-Một nhóm đặt mục tiêu giảm 90% số cảnh báo có thể nâng threshold, làm precision tăng nhưng recall giảm. Nếu không theo dõi FN, dashboard trông gọn hơn trong khi dữ liệu nhạy cảm bị bỏ qua.
+A team targeting a 90% alert reduction might raise thresholds, boosting precision while cutting recall. Without FN tracking, dashboards look cleaner while sensitive data slips through.
 
-Cần ghi ít nhất:
+Track at minimum:
 
-- Recall/FNR theo category tác động cao.
-- Precision và số cảnh báo cần xử lý.
-- Coverage theo nguồn và định dạng.
-- Tỷ lệ mẫu âm tính kiểm tra lại có chứa positive.
-- Khối lượng tồn đọng và thời gian xử lý review.
-- Tỷ lệ policy violation sau khi gắn nhãn.
+- Recall/FNR for high-impact categories.
+- Precision and actionable alert counts.
+- Coverage by source and format.
+- Positive rate found in audited negative samples.
+- Review backlog volume and turnaround time.
+- Post-labeling policy violation rates.
 
-### 8.3. Chọn biện pháp theo chi phí rủi ro
+### 8.3. Choose controls by risk cost
 
-Không chỉ dựa trên score kỹ thuật. Tổ chức cần xác định:
+Do not rely solely on technical scores. Determine:
 
-1. FN của category đó có thể gây hậu quả gì?
-2. Một FP khiến workflow bị chậm hoặc cần review đến mức nào?
-3. Có thể dùng trạng thái **NEEDS_REVIEW** thay vì quyết định PUBLIC ngay không?
-4. Có khả năng thêm detector thứ hai hoặc rule dựa trên lineage không?
-5. Những đường xuất dữ liệu có thể bị giới hạn độc lập với dự đoán không?
+1. What harm can an FN in that category cause?
+2. How severely does an FP delay workflows or strain reviews?
+3. Can **NEEDS_REVIEW** hold items instead of defaulting immediately to PUBLIC?
+4. Can secondary detectors or lineage rules be layered in?
+5. Can egress paths be constrained independently of predictions?
 
-Một phương án thường hiệu quả là **high-recall detection + review + enforcement độc lập theo mục đích**, thay vì đòi classifier phải đúng tuyệt đối.
+A common effective pattern is **high-recall detection + review + purpose-based independent enforcement**, rather than demanding perfection from classifiers alone.
 
-## 9. Kiến trúc nhiều lớp để giảm rủi ro FN
+## 9. Multi-layered architecture to mitigate FN risk
 
 ~~~mermaid
 flowchart TD
-    A["Inventory: asset, schema, owner, source"] --> B["Coverage check: loại nguồn, file, lịch quét"]
-    B --> C["Rule / regex / secret scanner"]
+    A["Inventory: asset, schema, owner, source"] --> B["Coverage check: source type, file, scan schedule"]
+    B --> C["Rules / regex / secret scanner"]
     B --> D["Schema + metadata + lineage inference"]
-    B --> E["NLP / document content review khi phù hợp"]
+    B --> E["NLP / document content review where appropriate"]
     C --> F["Combine findings, confidence, evidence"]
     D --> F
     E --> F
-    F --> G{"Nhãn đủ tin cậy và đã duyệt?"}
-    G -- "Chưa" --> H["NEEDS_REVIEW / mặc định hạn chế an toàn"]
-    G -- "Có" --> I["Approved category + sensitivity + purpose"]
-    H --> J["Human adjudication, cải tiến rule"]
+    F --> G{"Confidence sufficient and approved?"}
+    G -- "Not yet" --> H["NEEDS_REVIEW / safe restricted default"]
+    G -- "Yes" --> I["Approved category + sensitivity + purpose"]
+    H --> J["Human adjudication, rule improvement"]
     J --> I
     I --> K["Policy enforcement: access, projection, masking, export"]
     K --> L["Monitoring, negative sampling, schema drift"]
     L --> B
 ~~~
 
-Sơ đồ là **thiết kế tham khảo**, không tuyên bố công cụ cụ thể đã đáp ứng toàn bộ kiểm soát.
+This diagram is a **reference architecture**, not a claim that any single tool satisfies every control.
 
-### 9.1. Inventory/coverage phải đứng trước kết luận
+### 9.1. Inventory/coverage comes before conclusions
 
-Scanner chỉ phát hiện trên những gì nó **thực sự nhìn thấy**. Tạo coverage record cho asset:
+Scanners detect only what they **actually see**. Maintain coverage records per asset:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | asset_id | support.ticket_attachment |
 | source_type | OBJECT_STORAGE |
@@ -447,41 +447,41 @@ Scanner chỉ phát hiện trên những gì nó **thực sự nhìn thấy**. T
 | review_owner | support_data_owner |
 | downstream_export_policy | RESTRICT_UNTIL_REVIEW |
 
-**UNSUPPORTED_FORMAT** không được đổi thành **NOT_SENSITIVE** chỉ để pipeline có giá trị nhãn. Cũng không lấy trạng thái **scan job success** làm bằng chứng tất cả asset đã được phân loại.
+**UNSUPPORTED_FORMAT** must never flip to **NOT_SENSITIVE** just to populate a label column. Nor does **scan job success** prove every asset was classified.
 
-### 9.2. Các lớp có điểm mạnh và vùng mù khác nhau
+### 9.2. Layers have distinct strengths and blind spots
 
-| Phương pháp | Có thể giúp phát hiện | Giới hạn |
+| Method | Helps detect | Limitations |
 |---|---|---|
-| Tên field + schema | Category rõ từ dữ liệu cấu trúc | Bỏ sót nội dung tự do/ẩn nghĩa |
-| Regex/pattern | Email, mã/secret có định dạng đã biết | Định dạng lạ, ngôn ngữ, dữ liệu phân mảnh |
-| Secret scanner | Credential theo mẫu, chuỗi nghi vấn | Có FP/FN, có thể bỏ qua file/binary/lịch sử |
-| NLP/ML | Văn bản ngữ cảnh, ghi chú phi cấu trúc | Phụ thuộc training data, threshold, drift |
-| OCR/đọc tài liệu | Text trong ảnh/PDF nếu được triển khai phù hợp | Chất lượng ảnh, cấu trúc, chi phí và vùng chưa hỗ trợ |
-| DLP policy | Một số dạng dữ liệu khi truyền/xuất | Phụ thuộc tích hợp điểm kiểm soát |
-| Lineage/metadata | Biết dữ liệu dẫn xuất từ nguồn nhạy cảm | Không tự đo được mức tái nhận diện sau biến đổi |
-| Human review | Hiểu ngữ cảnh, xử lý trường hợp khó | Không thể review vô hạn và có bất đồng |
-| Contract/allowlist | Ngăn xuất field ngoài mục đích | Không thay thế phân loại nội dung trường tự do |
+| Field names + schema | Clear structured categories | Misses free-form/implicit content |
+| Regex/patterns | Emails, known code/secret formats | Unfamiliar formats, languages, split data |
+| Secret scanners | Patterned credentials, suspicious strings | Has FPs/FNs; may skip binaries/history |
+| NLP/ML | Contextual text, unstructured notes | Dependent on training data, thresholds, drift |
+| OCR/doc readers | Text in images/PDFs when properly deployed | Image quality, layout, cost, unsupported regions |
+| DLP policies | Certain data forms in transit/export | Depends on enforcement-point integration |
+| Lineage/metadata | Traces data derived from sensitive sources | Cannot measure re-identifiability post-transform |
+| Human review | Grasps context, handles edge cases | Cannot scale infinitely; subject to disagreement |
+| Contracts/allowlists | Blocks out-of-purpose field exports | Does not replace free-text content classification |
 
-**Kết hợp nhiều detector** có thể cải thiện bao phủ, nhưng cũng có thể tạo lỗi tương quan nếu dùng chung dữ liệu huấn luyện/quy tắc. Phải đo kết quả thực tế thay vì giả định nhiều mô hình là luôn tốt hơn.
+**Layering detectors** improves coverage, yet can still produce correlated errors if layers share training data or rules. Measure real outcomes rather than assuming multiple models automatically outperform.
 
-## 10. Trạng thái nhãn và policy mặc định an toàn
+## 10. Label states and safe default policies
 
-Một mô hình trạng thái minh họa:
+Illustrative state model:
 
-| State | Ý nghĩa | Hành vi đề xuất |
+| State | Meaning | Recommended behavior |
 |---|---|---|
-| **DISCOVERED** | Asset/field được tìm thấy | Chưa cho phép kết luận không nhạy cảm |
-| **SCAN_PENDING** | Đang chờ phân tích | Chặn chia sẻ mở rộng theo policy |
-| **INFERRED_SENSITIVE** | Detector gắn cờ nhạy cảm | Áp kiểm soát tạm và review |
-| **INFERRED_NEGATIVE** | Detector không tìm thấy category đang xét | Không tự động PUBLIC |
-| **NEEDS_REVIEW** | Thiếu bằng chứng hoặc có xung đột | Quyền hẹp và owner review |
-| **APPROVED** | Owner đã xác minh và policy đã quyết định | Thực thi mức và mục đích phù hợp |
-| **RETIRED** | Asset không còn mục đích hoạt động | Xử lý retention/xóa và bản sao |
+| **DISCOVERED** | Asset/field discovered | Insufficient to conclude non-sensitive |
+| **SCAN_PENDING** | Awaiting analysis | Block broad sharing per policy |
+| **INFERRED_SENSITIVE** | Detector flagged sensitive | Apply provisional controls and review |
+| **INFERRED_NEGATIVE** | Detector missed target category | Do not auto-mark PUBLIC |
+| **NEEDS_REVIEW** | Missing evidence or conflict | Narrow access and owner review |
+| **APPROVED** | Owner verified and policy decided | Enforce matching level and purpose |
+| **RETIRED** | Asset lacks active purpose | Process retention/deletion and copies |
 
-Lưu ý, **INFERRED_NEGATIVE** không đồng nghĩa một category pháp lý hay nhạy cảm chưa tồn tại. Có thể vẫn cần kiểm tra bên nhận, mục đích, ngữ cảnh và các nhóm dữ liệu khác.
+Note that **INFERRED_NEGATIVE** does not guarantee no legal or sensitive category applies. Recipients, purposes, context, and other data classes may still require inspection.
 
-### 10.1. Một ví dụ chính sách chia sẻ
+### 10.1. Example sharing policy
 
 ~~~text
 function mayExport(asset, field, recipient, purpose, context):
@@ -507,17 +507,17 @@ function mayExport(asset, field, recipient, purpose, context):
     return ALLOW_MINIMAL_FIELD_PROJECTION
 ~~~
 
-Đây là **pseudocode**, không phải hệ thống phân quyền hoàn chỉnh. Những trường chưa được phân loại **không được tự truyền toàn bộ**; đồng thời triển khai thực tế cần cơ chế xử lý trường hợp hệ thống quan trọng bị thiếu metadata mà vẫn bảo đảm an toàn.
+This is **pseudocode**, not a complete authorization system. Unclassified fields **must never transfer in bulk**; real implementations also need safe handling when critical systems lack metadata without sacrificing safety.
 
-### 10.2. Tách classification và policy enforcement
+### 10.2. Separating classification from policy enforcement
 
-Ngay cả khi detector nhầm, một **API contract theo nhiệm vụ** vẫn có thể từ chối xuất tất cả trường không nằm trong allowlist. Ví dụ đối tác giao hàng chỉ nhận **order_reference, destination cho đúng đơn, contact khi cần**; scanner bỏ sót một email trong **support_note** nhưng trường note không được phép đi vào payload giao hàng.
+Even when detectors fail, a **task-scoped API contract** still blocks exporting fields outside the allowlist. For example, a delivery partner receives only **order_reference, destination for that order, contact when required**; even if a scanner misses an email in **support_note**, the note field is barred from delivery payloads.
 
-Đây là **defense in depth**: không để một kết quả classification duy nhất quyết định mọi đường xuất dữ liệu.
+This is **defense in depth**: never let a single classification outcome govern every egress path.
 
-## 11. Metadata cho FN và bằng chứng kiểm tra
+## 11. Metadata for FNs and inspection evidence
 
-Ví dụ YAML **minh họa** cho một finding:
+**Illustrative** YAML for a finding:
 
 ~~~yaml
 finding_id: FN_EXAMPLE_001
@@ -550,155 +550,155 @@ policy:
   default_handling: RESTRICT_UNTIL_REVIEW
 ~~~
 
-Tệp mô tả **không chứa địa chỉ thật hoặc bí mật thật**. Tập đánh giá và report nên chỉ chứa tham chiếu tới bằng chứng có quyền riêng, để không tạo kho dữ liệu cá nhân mới trong công cụ quản lý lỗi.
+The file **contains no real addresses or real secrets**. Evaluation sets and reports should carry only references to separately permissioned evidence, avoiding a new personal-data store inside bug trackers.
 
-### 11.1. Metadata nên có khi theo dõi detector
+### 11.1. Metadata to capture when tracking detectors
 
 - **asset_id, field_path, schema_version**.
-- **category_under_test** và định nghĩa positive.
+- **category_under_test** and positive definition.
 - **scanner_version, rule/version, threshold**.
 - **scan coverage, format, timestamp**.
-- **predicted label, confidence** nếu có.
-- **ground_truth status, reviewer và policy version**.
-- **FN/FP finding type**, lý do, severity/risk context.
+- **predicted label, confidence** if applicable.
+- **ground_truth status, reviewer, and policy version**.
+- **FN/FP finding type**, rationale, severity/risk context.
 - **remediation owner, due date, evidence**.
-- **purpose, recipient, handling_policy_id** liên quan.
-- **lineage và các bản sao cần kiểm tra**.
+- **purpose, recipient, handling_policy_id** involved.
+- **lineage and copies needing inspection**.
 
-Không nên ghi nội dung nhạy cảm làm **finding title** hoặc dùng secret thật để chứng minh lỗi scanner ở báo cáo phổ thông.
+Never put sensitive contents into a **finding title** or paste real secrets into general bug reports to prove a scanner missed them.
 
-## 12. Ví dụ xuyên suốt: pipeline phân loại dữ liệu đơn hàng
+## 12. End-to-end example: order data classification pipeline
 
-Giả sử nền tảng bán hàng có:
+Suppose an e-commerce platform has:
 
-- Orders DB với **customer_email**, **shipping_address** và **order_status**.
-- Ticket hỗ trợ với trường văn bản tự do **message**.
-- Event bus chuyển trạng thái đơn.
-- Log lỗi ghi một số tham số request.
-- Warehouse tổng hợp số đơn theo vùng.
-- Staging chứa test fixture.
+- Orders DB with **customer_email**, **shipping_address**, and **order_status**.
+- Support tickets with free-text **message**.
+- Event bus streaming order status updates.
+- Error logs recording selected request parameters.
+- Warehouse aggregating order counts by region.
+- Staging holding test fixtures.
 
-Mục đích nghiệp vụ là xử lý đơn, giao hàng, hỗ trợ và báo cáo; các mục đích này có yêu cầu dữ liệu khác nhau.
+Business purposes cover order processing, delivery, support, and reporting, each with distinct data needs.
 
-### 12.1. Kết quả scanner ban đầu
+### 12.1. Initial scanner outcomes
 
-| Asset/field | Ground truth | Scanner dự đoán | Kết luận |
+| Asset/field | Ground truth | Scanner prediction | Conclusion |
 |---|---|---|---|
-| orders.customer_email | PERSONAL_CONTACT | PERSONAL_CONTACT | TP với CONTACT |
-| orders.shipping_address | PERSONAL_LOCATION | PERSONAL_LOCATION | TP với LOCATION |
-| orders.order_status | NOT_PERSONAL_LOCATION | NOT_PERSONAL_LOCATION | TN với LOCATION |
-| tickets.message (chứa địa chỉ theo ngữ cảnh) | PERSONAL_LOCATION | NOT_DETECTED | **FN với LOCATION** |
-| test.fixture (có email thật) | PERSONAL_CONTACT | NOT_DETECTED | **FN với CONTACT** nếu đã quét; coverage gap nếu bị bỏ qua |
-| logs.request_dump (chứa raw token) | AUTHENTICATION_SECRET | NOT_DETECTED | **FN với SECRET** nếu đã quét |
-| analytics.region_count | AGGREGATED_METRIC | AGGREGATED_METRIC | Cần đánh giá thêm nhóm nhỏ/tái nhận diện |
-| scanned_pdf_attachment | PERSONAL_IDENTITY | UNSUPPORTED_FORMAT | **Coverage gap**, không tính như TN |
+| orders.customer_email | PERSONAL_CONTACT | PERSONAL_CONTACT | TP for CONTACT |
+| orders.shipping_address | PERSONAL_LOCATION | PERSONAL_LOCATION | TP for LOCATION |
+| orders.order_status | NOT_PERSONAL_LOCATION | NOT_PERSONAL_LOCATION | TN for LOCATION |
+| tickets.message (contextual address) | PERSONAL_LOCATION | NOT_DETECTED | **FN for LOCATION** |
+| test.fixture (real email present) | PERSONAL_CONTACT | NOT_DETECTED | **FN for CONTACT** if scanned; coverage gap if skipped |
+| logs.request_dump (raw token present) | AUTHENTICATION_SECRET | NOT_DETECTED | **FN for SECRET** if scanned |
+| analytics.region_count | AGGREGATED_METRIC | AGGREGATED_METRIC | Needs small-group/re-identification check |
+| scanned_pdf_attachment | PERSONAL_IDENTITY | UNSUPPORTED_FORMAT | **Coverage gap**, never counted as TN |
 
-Các ví dụ cần được kiểm tra bằng ground truth trong tình huống thật. Tên field và nhãn ở bảng chỉ minh họa logic chẩn đoán.
+Examples must be verified against ground truth in real settings. Field names and labels here illustrate diagnostic logic.
 
-### 12.2. Tác động từ FN trong ticket
+### 12.2. Impact of an FN in tickets
 
-Nếu nhãn **message=INTERNAL/NOT_SENSITIVE**, hệ thống có thể đưa message vào:
+If **message=INTERNAL/NOT_SENSITIVE**, the system might feed messages into:
 
-- Dashboard phân tích lỗi hỗ trợ.
-- Search index cho nhiều nhân viên.
-- Prompt AI để tóm tắt ticket.
-- Event hoặc file export cho hệ thống ngoài.
-- Log/tracing khi xử lý lỗi.
+- Support error-analysis dashboards.
+- Broadly accessible staff search indexes.
+- AI prompts summarizing tickets.
+- External events or exports.
+- Error logs/tracing.
 
-Một FN ban đầu có thể làm dữ liệu đi qua **nhiều người nhận và vòng đời khác nhau**. Cần kiểm tra đường đi thực tế, không suy diễn rằng đã rò rỉ nếu chưa có evidence.
+One initial FN can route data across **diverse recipients and lifecycles**. Trace actual paths rather than assuming exposure occurred without evidence.
 
-### 12.3. Cách giảm tác động ở kiến trúc
+### 12.3. Architectural impact reduction
 
-1. **Không đưa ticket body vào event** nếu consumer chỉ cần ID và trạng thái.
-2. **Search index** có quyền theo ticket và field projection.
-3. **Log allowlist** không ghi raw body hoặc token.
-4. **AI pipeline** cần purpose, input minimization và recipient review riêng.
-5. **Staging** dùng synthetic fixture, không mặc định dùng dữ liệu khách thật.
-6. **Warehouse** chỉ nhận số liệu tổng hợp đã đánh giá, không nhận raw note.
-7. **Catalog** đánh dấu field free text có thể nhạy cảm cho đến khi xác minh.
-8. **Retention** theo mục đích và bản sao, không dựa duy nhất nhãn scanner.
+1. **Exclude ticket bodies from events** if consumers need only IDs and status.
+2. **Search indexes** enforce per-ticket permissions and field projections.
+3. **Log allowlists** omit raw bodies and tokens.
+4. **AI pipelines** enforce separate purpose, input minimization, and recipient reviews.
+5. **Staging** uses synthetic fixtures, never real customer data by default.
+6. **Warehouses** receive vetted aggregates, not raw notes.
+7. **Catalog** marks free-text fields potentially sensitive until verified.
+8. **Retention** governs by purpose and copies, not scanner labels alone.
 
-**Không cần đợi model đạt recall tuyệt đối** mới có thể triển khai các kiểm soát giảm dữ liệu độc lập này.
+**Do not wait for 100% model recall** before deploying these independent data-minimization controls.
 
-## 13. Quy trình xử lý khi phát hiện false negative trong production
+## 13. Procedure when a false negative surfaces in production
 
-### Bước 1 — Xác nhận finding mà không tạo thêm bản sao nhạy cảm
+### Step 1 — Confirm the finding without spawning extra sensitive copies
 
-Người có quyền xem mẫu theo quy trình, xác nhận category và ngữ cảnh. Ghi finding đã redacted và tham chiếu. Nếu dữ liệu chứa credential thực, xử lý theo quy trình secret exposure thích hợp; **không in raw credential vào ticket**.
+Authorized personnel inspect samples per workflow, confirming category and context. Record redacted findings and references. If real credentials appear, follow secret-exposure procedures; **never paste raw credentials into tickets**.
 
-### Bước 2 — Khoanh vùng phiên bản scanner và thời gian
+### Step 2 — Scope scanner versions and time windows
 
-Xác định:
+Determine:
 
-- Rule/model version nào đã chạy.
-- Asset/field và schema version nào bị ảnh hưởng.
-- Khoảng thời gian mẫu lỗi có thể tồn tại.
-- Có dataset/source tương tự cùng nguy cơ không.
-- Những job nào không được quét hoặc quét không đầy đủ.
+- Which rule/model version ran.
+- Which assets/fields and schema versions are impacted.
+- The timeframe during which flawed patterns likely existed.
+- Whether similar datasets/sources share the risk.
+- Which jobs went unrun or scanned incompletely.
 
-Không sửa nhãn của một cột rồi đóng finding khi vấn đề xuất phát từ **cả họ định dạng** hoặc **connector không hỗ trợ**.
+Never relabel one column and close the finding when the gap spans an **entire file format** or **unsupported connector**.
 
-### Bước 3 — Tạm giới hạn quyền và luồng sử dụng
+### Step 3 — Temporarily constrain permissions and flows
 
-Tùy mức tác động, có thể tạm:
+Depending on impact, temporarily:
 
-- Chuyển asset sang NEEDS_REVIEW hoặc mức bảo vệ phù hợp.
-- Dừng export mới hay tắt consumer đang nhận dữ liệu không cần.
-- Giảm quyền read/search và bật masking.
-- Ngừng ghi bản rõ vào log.
-- Cô lập tập thử hoặc dữ liệu dẫn xuất đang chứa nội dung vượt phạm vi.
+- Move assets to NEEDS_REVIEW or appropriate protection levels.
+- Pause new exports or disable consumers receiving unneeded fields.
+- Narrow read/search permissions and enable masking.
+- Stop plaintext logging.
+- Quarantine test sets or derived outputs holding out-of-scope content.
 
-Việc áp dụng phải cân nhắc tính liên tục của dịch vụ quan trọng và có owner chịu trách nhiệm; nhưng không được mặc định giữ cách xử lý có nguy cơ rõ chỉ vì scanner cần thêm thời gian cải tiến.
+Consider continuity of critical services with accountable owners; yet never leave high-risk flows open merely because scanner fixes take time.
 
-### Bước 4 — Truy theo lineage và bản sao
+### Step 4 — Trace lineage and copies
 
-Rà soát có hệ thống:
+Systematically audit:
 
-- Database và replica.
-- API payload, event, queue, DLQ.
-- Log, trace, APM và search index.
-- BI/warehouse, export và notebook.
-- Backup, snapshot và restore.
-- Staging, test fixture và bộ dữ liệu đánh giá.
-- Đối tác, vendor, pipeline AI và dữ liệu dẫn xuất.
+- Databases and replicas.
+- API payloads, events, queues, DLQs.
+- Logs, traces, APM, search indexes.
+- BI/warehouses, exports, notebooks.
+- Backups, snapshots, restores.
+- Staging, test fixtures, evaluation datasets.
+- Partners, vendors, AI pipelines, derived data.
 
-Mục tiêu là xác định **nơi đã có dữ liệu**, **ai có thể truy cập**, **mục đích và retention nào áp dụng**, không chỉ tìm field ở nguồn.
+The goal is identifying **where data went**, **who can access it**, and **which purposes/retention apply**, not merely fixing the source field.
 
-### Bước 5 — Sửa nguyên nhân và kiểm thử
+### Step 5 — Fix root cause and test
 
-Có thể:
+Options include:
 
-1. Bổ sung rule/ngữ cảnh hoặc cải thiện model.
-2. Sửa coverage của connector.
-3. Bổ sung nhãn từ schema/data owner.
-4. Cập nhật policy mặc định cho free text, unknown format.
-5. Tách dữ liệu nhạy cảm khỏi log/test/BI.
-6. Tạo regression tests từ trường hợp đã redacted hoặc synthetic.
-7. Đánh giá lại recall/FNR trên tập test độc lập.
+1. Adding rules/context or improving models.
+2. Fixing connector coverage.
+3. Enriching labels from schemas/data owners.
+4. Updating default policies for free text and unknown formats.
+5. Separating sensitive data from logs/tests/BI.
+6. Adding regression tests from redacted or synthetic cases.
+7. Re-evaluating recall/FNR on independent test sets.
 
-Nếu phát hiện secret đã lộ, cần cân nhắc **thu hồi hoặc luân chuyển** theo quy trình thực tế; việc đổi nhãn không làm credential hết hiệu lực.
+When exposed secrets surface, prioritize **revocation or rotation** per operational procedures; relabeling never invalidates credentials.
 
-### Bước 6 — Xem điều kiện xử lý, retention và nghĩa vụ khác
+### Step 6 — Review processing conditions, retention, and obligations
 
-Nếu dữ liệu đã dùng hoặc chia sẻ ngoài mục đích/điều kiện được phép, cần chuyển tới các vai trò security/privacy/legal/compliance phù hợp. Xem trách nhiệm xử lý sự cố hoặc thông báo theo quy định áp dụng, **không tự kết luận chỉ từ điểm FNR**.
+If data was used or shared beyond permitted purposes/conditions, escalate to security/privacy/legal/compliance roles. Assess incident-handling or notification obligations under applicable rules; **never decide solely from an FNR score**.
 
-Dữ liệu không còn căn cứ giữ cần được xử lý qua quy trình xóa/giảm nhận diện tương ứng, bao gồm bản sao trong khả năng kiểm soát. Với backup, cần chính sách vòng đời và reconcile sau restore.
+Data lacking valid retention grounds must undergo deletion/de-identification workflows, including controllable copies. For backups, enforce lifecycle policies and post-restore reconciliation.
 
-### Bước 7 — Đóng finding bằng bằng chứng
+### Step 7 — Close the finding with evidence
 
-Một FN chỉ nên được kết luận đã xử lý khi có:
+An FN closes only with:
 
-- Phân loại/nhãn đúng và policy liên quan đã cập nhật.
-- Rule/model/coverage đã sửa, có regression test.
-- Các luồng nguy cơ cao được kiểm tra.
-- Quyền, log, chia sẻ, retention và bản sao được xử lý phù hợp.
-- Residual risk và quyết định người có thẩm quyền được ghi nhận.
+- Accurate classification/labels and updated policies.
+- Fixed rules/models/coverage backed by regression tests.
+- High-risk pipelines verified.
+- Permissions, logs, sharing, retention, and copies remediated.
+- Residual risks and authorized sign-offs recorded.
 
-**Closed finding** không đồng nghĩa mọi rủi ro bằng 0; phải nêu rõ giới hạn còn lại.
+**Closed finding** does not mean zero risk; document remaining limitations explicitly.
 
-## 14. Kiểm thử để tìm FN và ngăn hậu quả
+## 14. Testing to uncover FNs and prevent consequences
 
-### 14.1. Kiểm thử detector theo category
+### 14.1. Testing detectors per category
 
 ~~~text
 GIVEN a labeled evaluation set contains positive and negative samples
@@ -708,7 +708,7 @@ AND   report recall, FNR, precision and coverage
 AND   report missing denominators as N/A
 ~~~
 
-### 14.2. Kiểm thử nguồn phi cấu trúc và âm tính
+### 14.2. Testing unstructured and negative sources
 
 ~~~text
 GIVEN a ticket includes a synthetic address hidden in free text
@@ -722,9 +722,9 @@ THEN  state is UNSCANNED_OR_NEEDS_REVIEW
 AND   not PUBLIC or VERIFIED_NOT_SENSITIVE
 ~~~
 
-Sử dụng địa chỉ/token **giả có chủ đích** trong test; không đưa dữ liệu cá nhân production vào bộ test công khai.
+Use **deliberately synthetic** addresses/tokens in tests; never place production personal data into public test suites.
 
-### 14.3. Kiểm thử policy dù scanner bỏ sót
+### 14.3. Testing policy defense despite scanner misses
 
 ~~~text
 GIVEN a new unreviewed field arrives in an order event
@@ -738,7 +738,7 @@ THEN  result contains only approved aggregates
 AND   raw customer contact and support notes are not included
 ~~~
 
-### 14.4. Kiểm thử log và môi trường test
+### 14.4. Testing logs and test environments
 
 ~~~text
 GIVEN an application processes a fake secret and fake personal marker
@@ -750,7 +750,7 @@ WHEN  provenance validation runs
 THEN  no unapproved production-derived sensitive values are present
 ~~~
 
-### 14.5. Kiểm thử regression và thay đổi schema
+### 14.5. Regression and schema-change testing
 
 ~~~text
 GIVEN schema v3 introduces field "delivery_comment"
@@ -764,155 +764,155 @@ THEN  the example remains in the regression suite
 AND   category-level recall is compared against the previous baseline
 ~~~
 
-Các test minh họa yêu cầu; hệ thống chỉ có bằng chứng đáp ứng khi đã chạy trong môi trường thích hợp và kiểm tra kết quả thực tế.
+These tests illustrate requirements; systems hold compliance evidence only once executed in suitable environments with verified runtime results.
 
-## 15. Giám sát chất lượng phân loại và coverage
+## 15. Monitoring classification quality and coverage
 
-Một dashboard cần tách **số đo chất lượng detector** khỏi **tình trạng thực thi chính sách**.
+Dashboards must separate **detector quality metrics** from **policy enforcement status**.
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metric | Meaning |
 |---|---|---|
-| **Detection** | Recall/FNR theo category | Bỏ sót bao nhiêu positive trong mẫu đánh giá |
-| **Detection** | Precision/FPR theo category | Cảnh báo nhầm và chi phí review |
-| **Detection** | FN có tác động cao | Số trường hợp cần ưu tiên, không chỉ tỷ lệ trung bình |
-| **Coverage** | Tỷ lệ asset/field được quét thành công | Có bao nhiêu tài sản thực sự được kiểm tra |
-| **Coverage** | Số định dạng/nguồn unsupported | Khoảng trống ngoài mô hình |
-| **Coverage** | Tỷ lệ asset mới chưa scan | Độ trễ khi schema/hệ thống thay đổi |
-| **Ground truth** | Tỷ lệ mẫu có reviewer xác nhận | Chất lượng dữ liệu đánh giá |
-| **Ground truth** | Bất đồng và chính sách gắn nhãn thay đổi | Độ ổn định của tiêu chí positive |
-| **Operational** | Thời gian xử lý FN và review backlog | Rủi ro tồn đọng |
-| **Policy** | Số luồng export không đúng allowlist | Hiệu lực bảo vệ độc lập |
-| **Lifecycle** | Số bản sao chưa gắn retention/owner | Khả năng xử lý dữ liệu ngoài mục đích |
-| **Change** | Recall sau nâng cấp classifier | Phát hiện suy giảm chất lượng và drift |
+| **Detection** | Recall/FNR by category | Share of positives missed in evaluation samples |
+| **Detection** | Precision/FPR by category | False alarms and review overhead |
+| **Detection** | High-impact FNs | Priority counts, not just average rates |
+| **Coverage** | Share of assets/fields scanned successfully | How many assets were actually inspected |
+| **Coverage** | Unsupported format/source counts | Blind spots outside model scope |
+| **Coverage** | Share of new unscanned assets | Lag during schema/system changes |
+| **Ground truth** | Share of reviewer-verified samples | Quality of evaluation datasets |
+| **Ground truth** | Disagreement and label-policy changes | Stability of positive criteria |
+| **Operational** | FN remediation time and review backlog | Accumulation risk |
+| **Policy** | Export flows failing allowlist checks | Independent protection effectiveness |
+| **Lifecycle** | Copies lacking retention/owner | Out-of-purpose data exposure |
+| **Change** | Recall post-classifier upgrade | Catches degradation and drift |
 
-### 15.1. Khi nào phải tái đánh giá?
+### 15.1. When re-evaluation is mandatory
 
-- Thêm loại file/connector hoặc nguồn mới.
-- Thêm schema field, DTO, event hoặc dữ liệu tự do mới.
-- Đổi quốc gia/ngôn ngữ hoặc quy tắc nhận diện.
-- Đổi purpose hoặc người nhận.
-- Đổi phiên bản rule/model/threshold.
-- Thêm sản phẩm AI, analytics, kho vector hoặc nhà cung cấp.
-- Có false negative nghiêm trọng hoặc nhiều mẫu khó mới.
-- Phát hiện việc scanner bỏ qua file lớn, binary hoặc asset lâu không quét.
+- Adding new file types, connectors, or sources.
+- Adding schema fields, DTOs, events, or free-text inputs.
+- Changing countries/languages or recognition rules.
+- Changing purposes or recipients.
+- Updating rule/model/threshold versions.
+- Adding AI products, analytics, vector stores, or vendors.
+- Severe false negatives or surges in hard samples.
+- Discovering scanners skipping large files, binaries, or stale assets.
 
-Không tự quy định một lần scan mỗi năm là đủ cho mọi hệ thống; nhịp rà soát theo rủi ro và tần suất thay đổi thực tế.
+Never assume a single annual scan suffices for every system; cadence must match real risk and change velocity.
 
-## 16. False negative và dữ liệu phi cấu trúc, mã nguồn, AI
+## 16. False negatives in unstructured data, source code, and AI
 
-### 16.1. Free text và nội dung khách hàng
+### 16.1. Free text and customer content
 
-Một trường ghi chú có thể chứa **loại dữ liệu không biết trước**. Một scanner chỉ nhận diện email theo pattern sẽ bỏ qua nội dung địa chỉ hoặc thông tin nhạy cảm theo ngữ cảnh.
+A notes field can hold **unanticipated data types**. A pattern-only email scanner misses contextual addresses or sensitive prose.
 
-Cách bảo vệ:
+Mitigations:
 
-- Giới hạn trường được thu và hướng dẫn người nhập.
-- Cân nhắc phát hiện nội dung ở điểm nhập khi phù hợp.
-- Phân quyền theo ticket hoặc bản ghi.
-- Không serialize raw note vào log/event/BI.
-- Dùng nhãn **POTENTIALLY_SENSITIVE** cho dữ liệu tự do chưa được review.
-- Kiểm tra mẫu âm tính và thêm regression cases.
+- Bound collected fields and guide user input.
+- Consider input-point content detection where appropriate.
+- Restrict access per ticket or record.
+- Never serialize raw notes into logs/events/BI.
+- Mark unreviewed free text **POTENTIALLY_SENSITIVE**.
+- Audit negative samples and add regression cases.
 
-### 16.2. Source code, config và fixture
+### 16.2. Source code, configs, and fixtures
 
-Secret scanner có thể bỏ qua:
+Secret scanners can miss:
 
-- Secret có định dạng không biết.
-- Thông tin nằm trong file binary hoặc archive.
-- Nội dung trong branch/commit lịch sử.
-- Fixture chứa dữ liệu khách thật nhưng trông giống test.
-- PR comment, CI log và artifact bên ngoài phạm vi scanner.
+- Secrets in unknown formats.
+- Info inside binaries or archives.
+- Content in historical branches/commits.
+- Fixtures holding real customer data disguised as tests.
+- PR comments, CI logs, and artifacts outside scanner scope.
 
-Ngoài detector, cần **secret management**, quyền repository, CI artifact allowlist, synthetic test fixtures và quy trình xử lý secret đã lộ. Một FN không nên tự làm secret production được phép tồn tại trong Git.
+Beyond detectors, enforce **secret management**, repo permissions, CI artifact allowlists, synthetic fixtures, and exposure remediation. An FN never authorizes leaving production secrets in Git.
 
-### 16.3. AI-generated output và embedding
+### 16.3. AI-generated outputs and embeddings
 
-Một mô hình có thể tạo thông tin suy luận từ nhiều trường vốn không bị detector gắn cờ. Dữ liệu có thể xuất hiện trong prompt, log của pipeline, feature store, embedding, checkpoint hoặc phản hồi.
+Models can infer sensitive facts from combinations of fields that individually never triggered detectors. Data can surface in prompts, pipeline logs, feature stores, embeddings, checkpoints, or responses.
 
-Không đánh đồng **embedding** với dữ liệu chắc chắn ẩn danh. Nếu có thể liên kết hoặc suy ra thông tin cá nhân, phải đánh giá theo mục đích, quyền, classification và retention phù hợp.
+Never equate **embeddings** with guaranteed anonymous data. Where individuals can be linked or inferred, evaluate purpose, access, classification, and retention appropriately.
 
-Các detector được huấn luyện trên văn bản thông thường có thể không phát hiện tốt dữ liệu dẫn xuất hoặc chuỗi mang ý nghĩa ngữ cảnh. Cần kết hợp **lineage và đánh giá tác động**.
+Detectors trained on standard prose often miss derived data or contextual strings. Combine **lineage and impact assessment**.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Scan pass nên dữ liệu không nhạy cảm” | Bỏ qua FN và format chưa được hỗ trợ | Tách coverage, kết quả dự đoán và approval |
-| Chỉ đo accuracy | Che giấu recall thấp của dữ liệu hiếm | Theo dõi recall/FNR theo category |
-| Chỉ review positive alerts | Không phát hiện phần nhạy cảm trong predicted negative | Lấy mẫu và review âm tính |
-| Tính FN trên asset chưa được quét như TN | Làm méo metric và tạo cảm giác an toàn | Báo UNSCANNED/coverage gap riêng |
-| Không định nghĩa positive | TP/FN bị đảo nghĩa giữa các nhóm | Ghi rõ category, ground truth, đơn vị |
-| Lấy mẫu âm tính không đại diện | Ước lượng sai cho production | Sampling phân tầng và báo cáo giới hạn |
-| Không xử lý dữ liệu phi cấu trúc | Bỏ sót note, PDF, image, ticket | Kiểm kê loại file và review thích hợp |
-| Chỉ dựa tên field | Bỏ sót nội dung nhạy cảm trong cột “notes” | Kết hợp nội dung, owner, schema và lineage |
-| Tăng threshold chỉ để giảm cảnh báo | FN tăng mà không được theo dõi | Quyết định theo rủi ro và recall |
-| Tất cả field thiếu nhãn đều PUBLIC | Trường mới có thể được export trái phạm vi | Mặc định an toàn và review |
-| Nhãn đúng nhưng không áp policy | API/SQL/log vẫn trả raw | Field allowlist, authorization và test |
-| Chỉ sửa scanner mà không truy bản sao | Dữ liệu đã lan qua log, BI, đối tác | Kiểm tra lineage và downstream |
-| Đưa giá trị bí mật thật vào bug ticket | Tạo bản sao mới khi xử lý FN | Redaction và quyền riêng cho evidence |
-| Nhận diện nhạy cảm rồi vẫn giữ vì “debug” | Overcollection và retention sai | Purpose-based minimization và xóa |
-| Chỉ dùng model và không có review | Sai số/ngoại lệ thiếu người chịu trách nhiệm | Human review theo rủi ro |
-| Giảm FNR bằng cách dán nhãn mọi thứ nhạy cảm | FP cao, mất khả năng phân biệt, không xử lý nhu cầu | Cải thiện detector và kiểm soát nhiều lớp |
-| Quên data/category drift | Nhãn lỗi thời sau schema và workflow change | Re-scan, version, change trigger |
-| Coi FNR=0 với 0 positive trong test | Dùng công thức sai | Báo N/A, bổ sung mẫu phù hợp |
+| "Scan passed, so data isn't sensitive" | Ignores FNs and unsupported formats | Separate coverage, predictions, and approval |
+| Measuring only accuracy | Hides low recall on rare sensitive data | Track per-category recall/FNR |
+| Reviewing only positive alerts | Misses sensitive data inside predicted negatives | Sample and audit negatives |
+| Counting unscanned assets as TN | Skews metrics and breeds false confidence | Report UNSCANNED/coverage gaps separately |
+| Leaving positive undefined | TP/FN meanings clash across teams | Document category, ground truth, and unit |
+| Unrepresentative negative sampling | Misestimates production miss rates | Stratified sampling with stated limits |
+| Ignoring unstructured data | Misses notes, PDFs, images, tickets | Inventory file types and appropriate reviews |
+| Relying solely on field names | Misses sensitive prose inside "notes" | Combine content, owner, schema, and lineage |
+| Raising thresholds just to cut alerts | FNs climb untracked | Choose by risk and recall |
+| Assuming all unlabeled fields are PUBLIC | New fields export out of scope | Safe defaults and reviews |
+| Labeling right without enforcing policy | APIs/SQL/logs still emit raw data | Field allowlists, authorization, testing |
+| Fixing scanner without tracing copies | Data already spread via logs, BI, partners | Audit lineage and downstream |
+| Pasting real secrets into bug tickets | Spawns new copies during FN fixes | Redaction and separate evidence permissions |
+| Keeping detected data indefinitely for "debug" | Overcollection and broken retention | Purpose-based minimization and deletion |
+| Running models with zero review | Errors/exceptions lack accountable owners | Risk-based human review |
+| Eliminating FNR by labeling everything sensitive | High FP, loses signal, blocks real needs | Improve detectors and layer controls |
+| Forgetting data/category drift | Labels go stale after schema/workflow edits | Re-scan, version, change triggers |
+| Reporting FNR=0 with 0 test positives | Misapplies formula | Report N/A; add proper samples |
 
-## 18. Bài tập thực hành: phát hiện và xử lý FN trong hệ thống dữ liệu
+## 18. Practical exercise: detecting and handling FNs in a data system
 
-Một ứng dụng có bốn luồng:
+An application has four streams:
 
-1. **Order DB:** cột email, địa chỉ giao, trạng thái đơn.
-2. **Support:** nội dung ticket tự do và tài liệu đính kèm.
-3. **Observability:** log API chứa metadata, một số request body.
-4. **Analytics:** dataset tổng hợp theo vùng và notebook phân tích.
+1. **Order DB:** email, delivery address, order status columns.
+2. **Support:** free-text ticket bodies and attachments.
+3. **Observability:** API logs holding metadata and some request bodies.
+4. **Analytics:** regional summary datasets and analysis notebooks.
 
-Bộ quét tự động chỉ kiểm tra database và CSV. Trong một bộ kiểm thử đã được reviewer xác minh có **150 positive** và **850 negative**. Kết quả scanner: **TP=120, FN=30, FP=40, TN=810**.
+Automated scanners inspect only databases and CSVs. In a reviewer-verified test set with **150 positives** and **850 negatives**, the scanner scores **TP=120, FN=30, FP=40, TN=810**.
 
-Ngoài ra, một file scan trong hệ thống hỗ trợ không được quét vì định dạng không hỗ trợ. Nhóm báo cáo định xem mọi trường không được gắn nhãn là **PUBLIC** để đẩy nhanh tích hợp BI.
+Additionally, a scanned file in support goes unread due to unsupported format. The reporting team wants to treat all unlabeled fields as **PUBLIC** to speed up BI integration.
 
-### 18.1. Yêu cầu
+### 18.1. Requirements
 
-1. Tính recall, FNR, precision, specificity, FPR và accuracy từ confusion matrix.
-2. Giải thích vì sao file scan chưa được quét **không được tính TN**.
-3. Phân biệt FN trong trường support message với lỗi không có connector cho file scan.
-4. Đưa ra hai ví dụ vì sao nhãn thiếu không được tự hiểu là PUBLIC.
-5. Thiết kế cách kiểm tra **predicted negatives** để tìm dữ liệu nhạy cảm bị bỏ sót.
-6. Lập ma trận rủi ro cho log, support, BI và staging nếu metadata bị sai.
-7. Đề xuất 4–6 biện pháp giảm rủi ro **không phụ thuộc tuyệt đối vào classifier**.
-8. Đề xuất quy trình xử lý nếu phát hiện một credential có hiệu lực trong log.
-9. Viết hai bài test hồi quy và một test policy export.
-10. Nêu cách đánh giá lại khi detector hỗ trợ thêm PDF/image hoặc khi schema thay đổi.
+1. Compute recall, FNR, precision, specificity, FPR, and accuracy from the confusion matrix.
+2. Explain why the unscanned image file **cannot count as TN**.
+3. Distinguish an FN in support messages from lacking a connector for scanned files.
+4. Give two examples why missing labels must never default to PUBLIC.
+5. Design checks on **predicted negatives** to uncover missed sensitive data.
+6. Build a risk matrix for logs, support, BI, and staging if metadata is wrong.
+7. Propose 4–6 risk-reduction controls **not wholly reliant on classifiers**.
+8. Outline response steps if an active credential surfaces in logs.
+9. Write two regression tests and one export-policy test.
+10. Describe how to re-evaluate once detectors add PDF/image support or schemas change.
 
-### 18.2. Gợi ý lời giải về chỉ số
+### 18.2. Metric solution guide
 
-Tổng = 120 + 30 + 40 + 810 = **1.000**.
+Total = 120 + 30 + 40 + 810 = **1,000**.
 
-| Chỉ số | Phép tính | Kết quả |
+| Metric | Calculation | Result |
 |---|---:|---:|
 | **Recall** | 120 / (120 + 30) | **80%** |
 | **FNR** | 30 / (120 + 30) | **20%** |
 | **Precision** | 120 / (120 + 40) | **75%** |
-| **Specificity** | 810 / (810 + 40) | **≈95,29%** |
-| **FPR** | 40 / (810 + 40) | **≈4,71%** |
-| **Accuracy** | (120 + 810) / 1.000 | **93%** |
+| **Specificity** | 810 / (810 + 40) | **≈95.29%** |
+| **FPR** | 40 / (810 + 40) | **≈4.71%** |
+| **Accuracy** | (120 + 810) / 1,000 | **93%** |
 
-Với accuracy **93%**, hệ thống vẫn bỏ sót **20% số positive trong bộ kiểm thử**. Số này có ý nghĩa trong tập đánh giá đã định nghĩa; không tự suy rộng thành FNR thực của toàn bộ production.
+Even at **93% accuracy**, the system missed **20% of positives in the test set**. These numbers apply to the defined evaluation set; never extrapolate directly as full production FNR.
 
-**File scan không được quét:** báo **UNSCANNED/UNSUPPORTED_FORMAT**, yêu cầu review và kiểm soát xuất. Không dùng nó làm bằng chứng cho mô hình “dự đoán negative đúng”.
+**Unscanned file:** mark **UNSCANNED/UNSUPPORTED_FORMAT**, require review, and control exports. Never count it as evidence of a "correct negative prediction."
 
-### 18.3. Gợi ý giảm rủi ro
+### 18.3. Risk-reduction suggestions
 
-| Luồng | Hành động |
+| Stream | Action |
 |---|---|
-| **Support** | Mặc định hạn chế với free text/tệp chưa review; quyền theo ticket, không xuất raw note không cần |
-| **Logging** | Cấm token, credential, raw request body không cần; redaction và kiểm tra log sink |
-| **Analytics** | Dùng field allowlist và số liệu tổng hợp; không cho BI đọc bản rõ tự do |
-| **Staging/Test** | Synthetic data và provenance check, ngoại lệ production được kiểm soát |
-| **Catalog** | Nhãn thiếu hoặc xung đột → NEEDS_REVIEW, không mặc định PUBLIC |
-| **Detector** | Bổ sung coverage, review mẫu âm tính, regression cases, theo dõi FNR theo category |
+| **Support** | Default restrictions on unreviewed free text/files; per-ticket access; avoid needless raw note exports |
+| **Logging** | Prohibit unnecessary tokens, credentials, raw bodies; sanitize and audit log sinks |
+| **Analytics** | Field allowlists and aggregates; deny BI raw free-text reads |
+| **Staging/Test** | Synthetic data and provenance checks; governed production exceptions |
+| **Catalog** | Missing or conflicting labels → NEEDS_REVIEW, never default PUBLIC |
+| **Detector** | Expand coverage, audit negatives, add regressions, track per-category FNR |
 
-Nếu phát hiện **credential có hiệu lực trong log**, phải đánh giá và ưu tiên **vô hiệu hóa/luân chuyển theo quy trình**, khoanh vùng quyền và bản sao, sửa logging, kiểm thử lại; chỉ dán nhãn HIGHLY_SENSITIVE không xử lý nguy cơ credential còn dùng được.
+If an **active credential surfaces in logs**, prioritize **disabling/rotating per workflow**, scoping access and copies, fixing logging, and retesting; merely labeling logs HIGHLY_SENSITIVE fails to neutralize live credentials.
 
-### 18.4. Kiểm thử minh họa
+### 18.4. Illustrative tests
 
 ~~~text
 GIVEN controlled synthetic free-text contains an address variation
@@ -931,29 +931,29 @@ THEN  output excludes raw email, shipping address and support notes
 AND   export respects recipient field allowlist
 ~~~
 
-Để kết luận chất lượng cải thiện, cần chạy lại trên tập có ground truth và kiểm chứng các bản sao đã nhận dữ liệu trước khi sửa lỗi.
+To certify improved quality, re-run on ground-truth sets and verify copies that received data prior to the fix.
 
-## 19. Checklist triển khai kiểm soát False negative
+## 19. False negative control implementation checklist
 
-- [ ] Đã định nghĩa rõ category được đo, đơn vị mẫu và thế nào là positive/negative.
-- [ ] Có confusion matrix, recall/FNR và precision/FPR theo từng category quan trọng.
-- [ ] Không dùng accuracy làm chỉ số duy nhất, nhất là dữ liệu nhạy cảm hiếm.
-- [ ] Có ground truth và quy trình adjudication cho những trường hợp khó.
-- [ ] Bộ kiểm thử gồm định dạng phổ biến, ngữ cảnh khó, ngôn ngữ và schema biến đổi.
-- [ ] Có kế hoạch kiểm tra mẫu **predicted negative**, không chỉ review cảnh báo.
-- [ ] Có theo dõi coverage cho nguồn, file type, thời điểm và asset mới.
-- [ ] Tách **FN của detector**, **coverage gap**, **lỗi phê duyệt nhãn** và **policy enforcement failure**.
-- [ ] Unknown/unsupported/unreviewed không tự biến thành PUBLIC.
-- [ ] Threshold được chọn theo tác động và chi phí FN/FP, có đo hiệu quả.
-- [ ] Có kiểm soát giảm dữ liệu độc lập: API/event allowlist, role, record scope, masking.
-- [ ] Log, trace, queue, BI, export, backup và test nằm trong data map.
-- [ ] Dữ liệu nhạy cảm trong source code hoặc fixture được xử lý theo loại, không chỉ nâng nhãn.
-- [ ] Có lineage và quy trình xem lại bản sao khi phát hiện FN.
-- [ ] Retention/xóa được thực thi và xác minh theo mục đích, không chỉ lưu metadata.
-- [ ] Secret bị lộ được xử lý thu hồi/luân chuyển khi phù hợp, không chỉ đổi classification.
-- [ ] Có regression tests từ trường hợp FN đã xử lý và đánh giá lại khi model/schema/nguồn đổi.
-- [ ] Mỗi finding có owner, severity, quyết định, bằng chứng và thời điểm review.
-- [ ] Không báo FNR=0 khi mẫu không có positive hoặc chưa đủ kiểm chứng.
-- [ ] Báo cáo rõ giới hạn sampling, coverage và residual risk.
+- [ ] Defined evaluated categories, sample units, and positive/negative rules.
+- [ ] Maintained confusion matrices, recall/FNR, and precision/FPR per key category.
+- [ ] Avoided single-metric accuracy reliance, especially on rare sensitive data.
+- [ ] Maintained ground truth and adjudication workflows for hard cases.
+- [ ] Test suites cover common formats, hard contexts, languages, and schema shifts.
+- [ ] Planned audits of **predicted negative** samples, not just flagged alerts.
+- [ ] Tracked coverage across sources, file types, timestamps, and new assets.
+- [ ] Separated **detector FNs**, **coverage gaps**, **label-approval errors**, and **policy enforcement failures**.
+- [ ] Unknown/unsupported/unreviewed items never become PUBLIC automatically.
+- [ ] Thresholds chosen by impact and FN/FP costs, verified empirically.
+- [ ] Independent minimization controls exist: API/event allowlists, roles, record scope, masking.
+- [ ] Logs, traces, queues, BI, exports, backups, and tests mapped in data inventory.
+- [ ] Sensitive data in source code or fixtures handled by type, not merely higher labels.
+- [ ] Lineage and copy-audit workflows exist when FNs occur.
+- [ ] Retention/deletion enforced and verified by purpose, not merely stored as metadata.
+- [ ] Exposed secrets revoked/rotated appropriately, not merely reclassified.
+- [ ] Regression tests built from resolved FNs and re-evaluated on model/schema/source changes.
+- [ ] Each finding records owner, severity, decision, evidence, and review timestamp.
+- [ ] Never report FNR=0 when test positives equal zero or verification is lacking.
+- [ ] Explicitly reported sampling limits, coverage gaps, and residual risk.
 
-**Ghi nhớ:** **False negative** trong phân loại tự động là **dữ liệu thực sự cần phát hiện nhưng hệ thống dự đoán không có**, làm tăng khả năng xử lý sai mức bảo vệ. Để kiểm soát FN, tổ chức cần **định nghĩa ground truth, đo recall/FNR, kiểm tra mẫu âm tính, quản lý vùng chưa được quét, phát hiện drift và triển khai nhiều lớp bảo vệ**. Một classifier tốt hỗ trợ quyết định; **data minimization, mục đích xử lý, field allowlist, quyền, masking, retention, xóa và kiểm tra bản sao** mới giúp hạn chế tác động khi classifier vẫn có sai số.
+**Key takeaway:** A **false negative** in automated classification occurs when **data truly needing detection is predicted negative**, raising the risk of under-protection. Controlling FNs requires **defining ground truth, measuring recall/FNR, auditing negative samples, governing unscanned zones, detecting drift, and deploying layered defenses**. Good classifiers aid decisions; **data minimization, processing purpose, field allowlists, permissions, masking, retention, deletion, and copy audits** limit damage when classifiers inevitably err.

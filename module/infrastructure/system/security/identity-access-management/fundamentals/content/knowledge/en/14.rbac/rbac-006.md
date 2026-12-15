@@ -1,28 +1,28 @@
-# Dynamic separation of duties — Phân tách nhiệm vụ động trong RBAC
+# Dynamic separation of duties — Dynamic separation of duties in RBAC
 
-## 1. Bài toán: một người có nhiều năng lực nhưng không được dùng mọi năng lực cùng lúc
+## 1. The problem: one person has multiple capabilities but must not use all of them at once
 
-Một hệ thống nội bộ có hai vai trò:
+An internal system has two roles:
 
-- `PAYMENT_INITIATOR`: lập và gửi lệnh thanh toán.
-- `PAYMENT_APPROVER`: xét duyệt lệnh thanh toán đã được gửi.
+- `PAYMENT_INITIATOR`: creates and submits payment orders.
+- `PAYMENT_APPROVER`: reviews and approves submitted payment orders.
 
-Lan được đào tạo để làm cả hai công việc, giúp đội vận hành thay ca khi thiếu nhân sự. Tuy nhiên, tổ chức muốn kiểm soát cách các năng lực này được sử dụng. Có hai yêu cầu cần phân biệt:
+Lan is trained to perform both jobs, helping the operations team cover shifts during staffing shortages. However, the organization wants to control how these capabilities are used. Two requirements must be distinguished:
 
-1. Một phiên làm việc không được kích hoạt đồng thời hai role trên.
-2. Người lập một lệnh không được tự duyệt chính lệnh đó, kể cả khi đổi phiên hoặc đổi tài khoản.
+1. A single working session must not activate both roles simultaneously.
+2. The creator of an order must not self-approve that same order, even by switching sessions or accounts.
 
-Yêu cầu thứ nhất là ví dụ về Dynamic Separation of Duties, viết tắt DSD, theo mô hình RBAC dựa trên role đang kích hoạt trong phiên. Yêu cầu thứ hai cần kiểm tra quan hệ giữa người thực hiện và lịch sử của từng lệnh. Hai yêu cầu có thể cùng được triển khai nhưng không thay thế nhau.
+The first requirement is an example of Dynamic Separation of Duties, abbreviated DSD, under an RBAC model based on roles activated in a session. The second requirement requires checking the relationship between the actor and each order's history. Both requirements can be implemented together, yet neither replaces the other.
 
-NIST mô tả thành phần DSD của RBAC bằng các quan hệ đối với role được kích hoạt trong session; thành phần Static Separation of Duty lại đặt quan hệ lên việc gán role cho người dùng. Nguồn: [NIST RBAC — FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+NIST describes the DSD component of RBAC in terms of relations over roles activated within a session; the Static Separation of Duty component instead places relations on assigning roles to users. Source: [NIST RBAC — FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-DSD hữu ích khi tổ chức muốn giữ tính linh hoạt của việc một người được giao nhiều nhiệm vụ nhưng vẫn kiểm soát tổ hợp quyền đang được sử dụng. Nó cần được nối với quản lý phiên, kiểm tra quyền tại backend, vòng đời role và kiểm toán để có hiệu lực thực tế.
+DSD is useful when an organization wants the flexibility of assigning multiple duties to one person while still controlling combinations of permissions in active use. It must connect to session management, backend permission checks, role lifecycles, and auditing to be effective in practice.
 
-## 2. Role được gán khác role đang kích hoạt
+## 2. Assigned roles differ from activated roles
 
-### 2.1. Ba tập dữ liệu cần tách
+### 2.1. Three datasets to keep separate
 
-Trong ví dụ này:
+In this example:
 
 ```text
 authorizedRoles(Lan) = {
@@ -37,11 +37,11 @@ activeRoles(session-01) = {
 }
 ```
 
-`authorizedRoles` là các role Lan được phép sử dụng trong phạm vi đã xác định. Trong mô hình phẳng, tập này có thể lấy từ role được gán trực tiếp. Nếu có hierarchy, group hoặc cơ chế cấp quyền khác, cần xác định rõ cách suy ra tập role được phép.
+`authorizedRoles` are the roles Lan is allowed to use within the defined scope. In a flat model, this set can come from directly assigned roles. If hierarchies, groups, or other grant mechanisms exist, how authorized roles are derived must be stated clearly.
 
-`activeRoles` là tập role thực sự được kích hoạt trong một session cụ thể. Một role có trong tập được phép chưa đồng nghĩa nó đã được kích hoạt.
+`activeRoles` is the set of roles actually activated in a specific session. Having a role in the authorized set does not mean it is already activated.
 
-Tập permission của phiên được suy ra từ các role đang kích hoạt theo mô hình quyền của ứng dụng. Ví dụ:
+Session permissions are derived from activated roles under the application's permission model. For example:
 
 ```text
 PAYMENT_INITIATOR -> payment:create, payment:submit
@@ -49,80 +49,80 @@ PAYMENT_APPROVER  -> payment:approve
 PAYMENT_VIEWER    -> payment:read
 ```
 
-Nếu phiên của Lan chỉ kích hoạt INITIATOR và VIEWER, backend không được cho phép `payment:approve` chỉ vì APPROVER có trong hồ sơ role được gán của Lan.
+If Lan's session only activates INITIATOR and VIEWER, the backend must not permit `payment:approve` simply because APPROVER is in Lan's assigned role profile.
 
-Tài liệu nền tảng của NIST giải thích role activation và yêu cầu thao tác phải được phép bởi role đang hoạt động. Nguồn: [Role-Based Access Control: Features and Motivations, mục 2.4](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916537).
+Foundational NIST literature explains role activation and requires operations to be authorized by an active role. Source: [Role-Based Access Control: Features and Motivations, Section 2.4](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916537).
 
-### 2.2. Điều kiện tập con
+### 2.2. Subset condition
 
-Một điều kiện cơ bản là:
+A fundamental condition is:
 
 ```text
 activeRoles(session) ⊆ authorizedRoles(user, scope)
 ```
 
-Trong ứng dụng nhiều tenant, `scope` cần được xác định rõ. Lan có thể là APPROVER trong tenant A và chỉ là VIEWER trong tenant B. Không dùng một role có tên giống nhau ở tenant khác làm bằng chứng cho phép kích hoạt.
+In a multi-tenant application, `scope` must be stated explicitly. Lan may be an APPROVER in tenant A and only a VIEWER in tenant B. Do not use an identically named role in another tenant as evidence permitting activation.
 
-Việc client gửi `activeRole=PAYMENT_APPROVER` chỉ là yêu cầu chọn role. Backend phải xác minh danh tính, quyền sử dụng role, phạm vi và các constraint trước khi chấp nhận.
+A client sending `activeRole=PAYMENT_APPROVER` is merely a role-selection request. The backend must verify identity, permission to use the role, scope, and constraints before accepting.
 
-### 2.3. DSD không buộc mọi phiên chỉ có một role
+### 2.3. DSD does not force every session to have only one role
 
-Một phiên có thể đồng thời kích hoạt INITIATOR và VIEWER nếu tổ hợp đó hợp lệ. DSD giới hạn những tổ hợp được chính sách xác định là xung đột; nó không mặc định cấm mọi tổ hợp nhiều role.
+A session can activate INITIATOR and VIEWER simultaneously if that combination is valid. DSD restricts combinations defined by policy as conflicting; it does not forbid all multi-role combinations by default.
 
-Nếu sản phẩm chọn thiết kế một role tại một thời điểm, đó là một cách đơn giản hóa trạng thái hoạt động. Vẫn cần kiểm tra role được chọn và các quyền thực tế mà nó đem lại.
+If a product chooses a single-role-at-a-time design, that is a simplification of active state. The selected role and the actual permissions it confers still need checking.
 
-## 3. Phân biệt SSD, DSD theo phiên và phân tách theo giao dịch
+## 3. Distinguishing SSD, session-based DSD, and per-transaction separation
 
-| Cơ chế | Đối tượng bị ràng buộc | Ví dụ của bài học | Điều nó chưa tự bảo đảm |
+| Mechanism | Target constrained | Lesson example | What it does not guarantee by itself |
 | --- | --- | --- | --- |
-| Static Separation of Duties, SSD | Việc một user được gán hoặc được phép có các role xung đột | Không cho cùng user được cấp cả INITIATOR và APPROVER trong phạm vi đã định | Hai account cùng một người không đi vòng nếu chưa có kiểm soát danh tính tương ứng |
-| DSD theo session trong RBAC | Tổ hợp role đang kích hoạt của một session | Có thể được cấp cả hai role nhưng không kích hoạt đồng thời trong cùng phiên | Không tự cấm dùng hai phiên khác nhau hoặc đổi role qua thời gian |
-| Phân tách theo giao dịch hoặc lịch sử | Ai đã làm bước nào trên đối tượng nào | Người lập payment-204 không được duyệt payment-204 | Người duyệt vẫn phải có quyền và đúng phạm vi |
-| Quy tắc hai người khác nhau | Sự khác biệt giữa các tác nhân chịu trách nhiệm | Lệnh cần người lập và người duyệt là hai người được xác minh khác nhau | Không loại bỏ mọi khả năng hai người thông đồng |
+| Static Separation of Duties, SSD | Whether a user may be assigned or authorized conflicting roles | Disallow granting both INITIATOR and APPROVER to the same user in a defined scope | Two accounts for one person bypassing if corresponding identity controls are missing |
+| Session-based DSD in RBAC | Combination of roles activated in one session | May hold both roles, but cannot activate both at once in the same session | Does not automatically forbid using two sessions or switching roles over time |
+| Per-transaction or history-based separation | Who performed which step on which object | Creator of payment-204 cannot approve payment-204 | Approver must still hold permissions and valid scope |
+| Two-person rule | Distinctness between accountable actors | Order requires creator and approver to be two verified distinct people | Does not eliminate all possibility of collusion between two people |
 
-Trong tài liệu về kiểm soát truy cập, thuật ngữ dynamic SoD còn có thể được dùng rộng cho kiểm soát tại thời điểm truy cập, gồm two-person rule và ràng buộc theo lịch sử. NIST IR 7316 mô tả các dạng này. Vì vậy, khi thiết kế hoặc mua sản phẩm, cần mô tả rõ phạm vi thay vì chỉ ghi “có DSD”. Nguồn: [NIST IR 7316, mục 5.2.2](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=50886).
+In access control literature, the term dynamic SoD can also be used more broadly for access-time controls, including two-person rules and history-based constraints. NIST IR 7316 describes these forms. Therefore, when designing or purchasing a product, specify the exact scope rather than just writing "supports DSD." Source: [NIST IR 7316, Section 5.2.2](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=50886).
 
-Bài học dùng cụm “DSD theo phiên” cho ràng buộc active roles và “phân tách theo giao dịch” cho điều kiện dựa trên lịch sử một đối tượng. Cách gọi này giúp tránh nhầm giữa hai bằng chứng khác nhau.
+This lesson uses "session-based DSD" for active-role constraints and "per-transaction separation" for conditions based on an object's history. This phrasing avoids confusing two different pieces of evidence.
 
-### 3.1. Một tình huống vượt ngoài phạm vi DSD theo phiên
+### 3.1. A scenario beyond session-based DSD
 
 ```text
-Phiên S1 của Lan:
+Lan's session S1:
     activeRoles = { PAYMENT_INITIATOR }
-    Lan tạo payment-204.
+    Lan creates payment-204.
 
-Phiên S2 của Lan:
+Lan's session S2:
     activeRoles = { PAYMENT_APPROVER }
-    Lan yêu cầu duyệt payment-204.
+    Lan requests approving payment-204.
 ```
 
-Mỗi phiên riêng lẻ đều không có cặp role xung đột. Vì vậy, chỉ kiểm tra active roles của từng phiên sẽ không phát hiện việc Lan tự duyệt lệnh đã tạo.
+Each session individually lacks a conflicting role pair. Thus, checking active roles per session alone will not catch Lan self-approving an order she created.
 
-Ngay cả khi Lan đóng S1 rồi dùng S2, vấn đề vẫn còn. Nếu mục tiêu là hai người độc lập, backend phải so sánh actor hiện tại với người đã lập lệnh hoặc với tập người bị loại khỏi bước duyệt.
+Even if Lan closes S1 and then uses S2, the issue remains. If the goal is two independent people, the backend must compare the current actor against the order creator or against the set of people excluded from the approval step.
 
-Có thể bổ sung ràng buộc không cho cùng user kích hoạt hai nhiệm vụ trên mọi phiên đang mở. Nhưng đó là phạm vi kiểm soát rộng hơn DSD theo từng session, và vẫn không thay thế lịch sử giao dịch khi user thực hiện các bước ở những thời điểm khác nhau.
+One could add a constraint forbidding the same user from activating both duties across all open sessions. That is a broader control scope than per-session DSD, and still does not replace transaction history when a user performs steps at different times.
 
-## 4. Biểu diễn ràng buộc DSD
+## 4. Representing DSD constraints
 
-### 4.1. Tập role và ngưỡng xung đột
+### 4.1. Role set and conflict threshold
 
-Một ràng buộc có thể viết thành cặp:
+A constraint can be written as a pair:
 
 ```text
 (roleSet, threshold)
 ```
 
-Trong đó, số role đang kích hoạt thuộc `roleSet` phải nhỏ hơn `threshold`:
+Where the number of active roles belonging to `roleSet` must be less than `threshold`:
 
 ```text
 |activeRoles(session) ∩ roleSet| < threshold
 ```
 
-Ngưỡng là số lượng bắt đầu bị cấm, không phải số role tối đa được phép. Với tập hai role và threshold bằng 2, phiên chỉ được kích hoạt tối đa một role trong tập đó.
+The threshold is the count at which exclusion begins, not the maximum allowed role count. With a two-role set and threshold 2, a session can activate at most one role from that set.
 
-Biểu diễn này dựa trên định nghĩa DSD trong bài báo đề xuất mô hình chuẩn RBAC của Ferraiolo và cộng sự. Nguồn: [Proposed NIST Standard for Role-Based Access Control, Definition 4](https://ecs.syr.edu/faculty/chin/assurance/readings/rbac/standard.pdf).
+This representation is based on the DSD definition in the proposed RBAC standard paper by Ferraiolo et al. Source: [Proposed NIST Standard for Role-Based Access Control, Definition 4](https://ecs.syr.edu/faculty/chin/assurance/readings/rbac/standard.pdf).
 
-Ví dụ chính sách của ứng dụng:
+Example application policy:
 
 ```yaml
 constraintId: payment-duty-conflict
@@ -133,90 +133,90 @@ threshold: 2
 scope: SESSION_WITHIN_TENANT
 ```
 
-YAML trên chỉ minh họa cấu hình của ứng dụng, không phải schema chuẩn bắt buộc của NIST hay một nhà cung cấp IAM.
+The YAML above merely illustrates an application configuration, not a mandatory standard schema from NIST or an IAM vendor.
 
-| Active roles trong phiên | Số role giao với tập xung đột | Kết quả |
+| Active roles in session | Roles intersecting conflict set | Outcome |
 | --- | --- | --- |
-| Không có role | 0 | Không vi phạm constraint này |
-| INITIATOR | 1 | Hợp lệ |
-| APPROVER | 1 | Hợp lệ |
-| INITIATOR, VIEWER | 1 | Hợp lệ |
-| INITIATOR, APPROVER | 2 | Vi phạm |
-| INITIATOR, APPROVER, VIEWER | 2 | Vi phạm |
+| No roles | 0 | Does not violate this constraint |
+| INITIATOR | 1 | Valid |
+| APPROVER | 1 | Valid |
+| INITIATOR, VIEWER | 1 | Valid |
+| INITIATOR, APPROVER | 2 | Violation |
+| INITIATOR, APPROVER, VIEWER | 2 | Violation |
 
-Phiên không có role có thể không vi phạm DSD nhưng vẫn không được thực hiện thao tác cần permission. Kiểm tra DSD và kiểm tra quyền thao tác là hai điều kiện khác nhau.
+A session with no roles may not violate DSD yet still cannot perform operations requiring permissions. DSD checks and operational permission checks are two distinct conditions.
 
-### 4.2. Không phải mọi ràng buộc đều là cặp loại trừ
+### 4.2. Not every constraint is pairwise mutual exclusion
 
-Giả sử một quy trình có INITIATOR, REVIEWER và RELEASER. Tổ chức muốn cấm một phiên có đủ cả ba nhiệm vụ, nhưng cho phép mọi tổ hợp hai role.
+Suppose a workflow has INITIATOR, REVIEWER, and RELEASER. The organization wants to forbid one session from having all three duties, while allowing any two-role combination.
 
 ```text
 roleSet = { INITIATOR, REVIEWER, RELEASER }
 threshold = 3
 ```
 
-Chính sách này cho phép `{INITIATOR, REVIEWER}`. Nếu chuyển thành ba quy tắc loại trừ từng cặp, hệ thống sẽ chỉ cho một role trong bộ ba, chặt hơn yêu cầu ban đầu.
+This policy permits `{INITIATOR, REVIEWER}`. Converting it into three pairwise exclusion rules would allow only one role from the trio, which is stricter than the original requirement.
 
-Ngược lại, constraint threshold bằng 3 vẫn cho một phiên vừa lập vừa kiểm tra nếu hai role đó được phép cùng hoạt động. Phải đối chiếu cấu hình với mục tiêu kiểm soát cụ thể.
+Conversely, a threshold-3 constraint still allows one session to both initiate and review if those two roles are allowed active together. Configurations must be checked against specific control objectives.
 
-### 4.3. Kiểm tra tất cả constraint áp dụng
+### 4.3. Check all applicable constraints
 
-Một role có thể thuộc nhiều tập xung đột. Khi kích hoạt role, phải kiểm tra toàn bộ constraint có liên quan tới scope và trạng thái đề xuất.
+One role can belong to multiple conflict sets. When activating roles, all constraints relevant to the scope and proposed state must be checked.
 
-Không dừng ở quy tắc đầu tiên thấy hợp lệ. Để chấp nhận tập active roles mới, mọi ràng buộc bắt buộc đều phải được thỏa mãn.
+Do not stop at the first rule that looks valid. To accept a new active role set, every mandatory constraint must be satisfied.
 
-Cũng cần phân biệt “chính sách được cấu hình hợp lệ và không có constraint” với “không tải được chính sách”. Lỗi tải cấu hình không được âm thầm biến thành danh sách rỗng để cho phép mọi tổ hợp.
+Also distinguish "policy is validly configured and has no constraints" from "failed to load policy." A policy-loading failure must never silently turn into an empty list that allows every combination.
 
-## 5. Luồng kích hoạt và chuyển role
+## 5. Activation and role-switching workflow
 
-### 5.1. Kích hoạt là một thay đổi trạng thái quyền
+### 5.1. Activation is a change in authorization state
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu thay đổi active roles"] --> B["Xác minh actor, session và tenant"]
-    B --> C["Đọc role được phép và policy áp dụng"]
-    C --> D["Tạo tập active roles đề xuất"]
-    D --> E{"Tập con hợp lệ và thỏa mọi DSD?"}
-    E -->|Không| F["Từ chối, giữ trạng thái cũ, ghi kết quả"]
-    E -->|Có| G["Lưu trạng thái và tăng phiên bản theo cách nhất quán"]
-    G --> H["Request nghiệp vụ dùng context role đang có hiệu lực"]
+    A["Receive request to change active roles"] --> B["Verify actor, session, and tenant"]
+    B --> C["Read authorized roles and applicable policy"]
+    C --> D["Build proposed active role set"]
+    D --> E{"Valid subset and satisfies all DSD?"}
+    E -->|No| F["Reject, preserve old state, log result"]
+    E -->|Yes| G["Save state and increment version consistently"]
+    G --> H["Business requests use current effective role context"]
 ```
 
-Backend cần kiểm soát session nào thuộc actor nào. Một user không được truyền ID phiên của người khác rồi chọn role cho phiên đó.
+The backend needs to enforce which session belongs to which actor. A user must not pass another person's session ID and select roles for that session.
 
-Nếu request thay toàn bộ tập active roles, phải kiểm tra tập thay thế hoàn chỉnh. Nếu request chỉ thêm một role, phải tạo tập đề xuất bằng trạng thái hiện hành cộng role mới, rồi kiểm tra trước khi ghi.
+If a request replaces the entire active role set, validate the full replacement set. If a request only adds one role, construct the proposed set from current state plus the new role, and validate before saving.
 
-### 5.2. Chuyển nhiệm vụ không phải cộng thêm quyền
+### 5.2. Switching duties is not adding permissions
 
-Giả sử trạng thái hiện hành là:
+Suppose the current state is:
 
 ```text
 { PAYMENT_INITIATOR, PAYMENT_VIEWER }
 ```
 
-Thêm APPROVER sẽ vi phạm constraint. Nếu nghiệp vụ cho phép chuyển nhiệm vụ, một yêu cầu thay thế có thể đề xuất:
+Adding APPROVER would violate the constraint. If business rules allow duty switching, a replacement request can propose:
 
 ```text
 { PAYMENT_APPROVER, PAYMENT_VIEWER }
 ```
 
-Backend đánh giá và lưu toàn bộ tập mới như một thay đổi nhất quán. Không triển khai bằng cách kích hoạt APPROVER trước rồi mới dự định tắt INITIATOR ở một bước có thể thất bại.
+The backend evaluates and saves the entire new set as one consistent change. Do not implement this by activating APPROVER first and then planning to deactivate INITIATOR in a subsequent step that could fail.
 
-Sản phẩm cũng có thể yêu cầu người dùng kết thúc công việc đang mở, nhập lý do hoặc xác thực lại trước khi chuyển sang nhiệm vụ nhạy cảm. Những điều kiện bổ sung cần được quy định riêng; DSD tự nó không quy định lúc nào bắt buộc MFA.
+Products may also require users to finish open work, enter a reason, or re-authenticate before switching to a sensitive duty. Supplemental conditions must be specified separately; DSD on its own does not dictate when MFA is mandatory.
 
-### 5.3. Giao diện chỉ phản ánh quyết định backend
+### 5.3. The UI only reflects backend decisions
 
-Giao diện có thể hiển thị nhiệm vụ hiện hành và lý do không thể kích hoạt role. Tuy nhiên, việc ẩn một lựa chọn không thay thế kiểm tra tại API.
+The UI can show the current duty and why a role cannot be activated. However, hiding an option does not replace API-level checks.
 
-Hai tab trình duyệt có thể dùng cùng cookie session. Chọn APPROVER ở tab thứ hai không nhất thiết tạo một session RBAC độc lập. Thiết kế cần quy định rõ tab, session ứng dụng và context kích hoạt được liên kết như thế nào.
+Two browser tabs can share the same session cookie. Selecting APPROVER in a second tab does not necessarily create an independent RBAC session. The design must define clearly how tabs, application sessions, and activation contexts are bound.
 
-Không dùng một biến JavaScript làm nguồn chuẩn cho active roles. Mỗi request được bảo vệ cần context role đã được backend xác minh theo cơ chế của hệ thống.
+Do not use a JavaScript variable as the source of truth for active roles. Every protected request needs a role context verified by the backend under the system's mechanism.
 
-## 6. Ví dụ Java: kiểm tra một tập active roles đề xuất
+## 6. Java example: validating a proposed active role set
 
-Ví dụ dưới đây dùng mô hình role phẳng. Các tập role đã được backend xác định đúng user, tenant và phiên bản quyền. Hàm chỉ kiểm tra tập con cùng constraint DSD; nó không triển khai xác thực, session store, role hierarchy hay ghi dữ liệu đồng thời.
+The example below uses a flat role model. Role sets have already been resolved by the backend for the right user, tenant, and permission version. The function only checks subset validity and DSD constraints; it does not implement authentication, session storage, role hierarchy, or concurrent persistence.
 
 ```java
 import java.util.List;
@@ -273,9 +273,9 @@ public final class DsdPolicy {
 }
 ```
 
-Code sử dụng record của Java 17 và trả về tập bất biến. Dữ liệu cấu hình không hợp lệ làm phát sinh lỗi; caller phải chuyển lỗi thành hành vi từ chối hoặc lỗi dịch vụ phù hợp, không bắt exception rồi tiếp tục với tập role cũ do client gửi.
+The code uses Java 17 records and returns an immutable set. Invalid configuration throws an error; callers must translate errors into denial behavior or appropriate service errors, never catching exceptions and proceeding with a client-sent role set.
 
-Ví dụ cách khai báo:
+Example declaration:
 
 ```java
 var authorized = Set.of(
@@ -294,36 +294,36 @@ var accepted = DsdPolicy.validate(
         List.of(constraint));
 ```
 
-Kết quả mong đợi theo dữ liệu ví dụ:
+Expected results for the example data:
 
-| Tập đề xuất | Kết quả |
+| Proposed set | Outcome |
 | --- | --- |
-| APPROVER, VIEWER | Trả lại tập đề xuất bất biến |
-| INITIATOR, APPROVER | Từ chối vì vi phạm DSD |
-| SECURITY_ADMIN | Từ chối vì không thuộc authorizedRoles |
-| Không có role | Hợp lệ đối với constraint, nhưng không có permission nghiệp vụ từ các role này |
+| APPROVER, VIEWER | Returns immutable proposed set |
+| INITIATOR, APPROVER | Rejected due to DSD violation |
+| SECURITY_ADMIN | Rejected because not in authorizedRoles |
+| No roles | Valid with respect to constraint, but has no business permissions from these roles |
 
-### 6.1. Ranh giới trách nhiệm của hàm
+### 6.1. Responsibility boundaries of the function
 
-Hàm không biết `authorizedRoles` có còn hiệu lực hay không. Backend phải chịu trách nhiệm lấy đúng tập role có thẩm quyền, không lấy từ payload chưa được xác minh.
+The function does not know whether `authorizedRoles` is still effective. The backend is responsible for fetching the right authoritative role set, not taking it from an unverified payload.
 
-Hàm cũng không biết role APPROVER có được gán trong tenant hiện hành không. Không truyền một tập hợp role đã gộp từ mọi tenant rồi cho rằng kiểm tra tập con đã giải quyết scope.
+The function also does not know whether APPROVER was assigned in the current tenant. Do not pass a merged role set from all tenants and assume the subset check resolved scope.
 
-Nếu dùng hierarchy, cần quy định rõ constraint xét role kích hoạt trực tiếp hay một tập hiệu lực được mô hình hóa riêng. Không thêm closure kế thừa vào code một cách tùy tiện rồi gọi đó là cùng một chính sách.
+If hierarchy is used, specify clearly whether constraints evaluate directly activated roles or a separately modeled effective set. Do not arbitrarily add inheritance closure to the code and call it the same policy.
 
-### 6.2. Hàm thuần không bảo đảm việc lưu trạng thái là nguyên tử
+### 6.2. A pure function does not make state persistence atomic
 
-Hai request có thể cùng gọi hàm trên với snapshot session đã cũ. Mỗi lời gọi hợp lệ trên dữ liệu nó thấy chưa chứng minh kết quả cuối trong session store hợp lệ.
+Two requests may call the function concurrently using stale session snapshots. Each call being valid against the data it saw does not guarantee the final state in the session store is valid.
 
-Một luồng lưu khái niệm:
+A conceptual persistence flow:
 
 ```text
-begin transaction hoặc cơ chế tương đương:
+begin transaction or equivalent mechanism:
 
     session = loadSessionForUpdate(trustedSessionId)
-    require session thuộc actor và tenant đang được phép
-    require session còn hiệu lực
-    require expectedVersion khớp session.version
+    require session belongs to allowed actor and tenant
+    require session is still valid
+    require expectedVersion matches session.version
 
     authorization = loadRequiredRoleAuthorization(actor, tenant)
     policy = loadRequiredDsdPolicy(tenant)
@@ -335,7 +335,7 @@ begin transaction hoặc cơ chế tương đương:
         policy.constraints
     )
 
-    save session với:
+    save session with:
         activeRoles = accepted
         version = version + 1
         policyRevision = policy.revision
@@ -343,65 +343,65 @@ begin transaction hoặc cơ chế tương đương:
 commit
 ```
 
-Đây là pseudocode, không phải một implementation transaction đa hệ thống. Nếu role assignment và policy nằm ngoài database của session, cần cơ chế nhất quán hoặc giới hạn độ trễ phù hợp cho các nguồn đó.
+This is pseudocode, not a multi-system transaction implementation. If role assignments and policies live outside the session database, consistent mechanisms or bounded staleness controls are required for those sources.
 
-Có thể dùng khóa, compare-and-set hoặc version check theo khả năng của session store. Khóa trong một JVM không đủ nếu nhiều instance cùng ghi trạng thái. Mọi đường cập nhật active roles phải tuân theo cùng invariant.
+Locks, compare-and-set, or version checks can be used depending on the session store's capabilities. Locking inside one JVM is insufficient if multiple instances write state concurrently. Every path updating active roles must obey the same invariant.
 
-## 7. Race condition, token cũ và request đang chạy
+## 7. Race conditions, stale tokens, and in-flight requests
 
-### 7.1. Hai lần kích hoạt cùng đọc trạng thái cũ
+### 7.1. Two activations reading the same old state
 
-Giả sử phiên chưa kích hoạt role xung đột:
+Suppose a session has not yet activated conflicting roles:
 
 ```text
-R1 đọc activeRoles = {}
-R2 đọc activeRoles = {}
+R1 reads activeRoles = {}
+R2 reads activeRoles = {}
 
-R1 kiểm tra thêm INITIATOR: hợp lệ trên snapshot của R1.
-R2 kiểm tra thêm APPROVER: hợp lệ trên snapshot của R2.
+R1 checks adding INITIATOR: valid on R1's snapshot.
+R2 checks adding APPROVER: valid on R2's snapshot.
 ```
 
-Nếu các lệnh ghi sau đó cộng dồn role mà không đánh giá lại cùng trạng thái, phiên có thể kết thúc với cả INITIATOR và APPROVER.
+If subsequent writes append roles without re-evaluating against the shared state, the session can end up with both INITIATOR and APPROVER.
 
-Nếu lệnh ghi thay toàn bộ tập, có thể xảy ra mất cập nhật thay vì xuất hiện cả hai role. Vì vậy, lỗi cụ thể phụ thuộc cách lưu; điểm chung là không thể dùng kiểm tra trên snapshot cũ làm bằng chứng cho trạng thái mới.
+If writes overwrite the entire set, a lost update may occur instead of both roles appearing. Thus the exact failure mode depends on storage mechanics; the common thread is that checks on stale snapshots cannot justify new states.
 
-Version check phải buộc request bị cạnh tranh đọc lại và đánh giá lại hoặc trả lỗi để client làm mới. Không retry bằng cách chỉ ghi lại kết quả kiểm tra cũ.
+Version checks must force competing requests to re-read and re-evaluate, or return an error for the client to refresh. Do not retry by merely re-writing the old check result.
 
-### 7.2. Token phản ánh lần kích hoạt trước
+### 7.2. Tokens reflecting an earlier activation
 
-Giả sử hệ thống cấp token T1 chứa INITIATOR. Sau khi chuyển nhiệm vụ, backend cấp T2 chứa APPROVER. Nếu T1 vẫn được chấp nhận độc lập tới lúc hết hạn, người dùng có thể tiếp tục gửi request với cả hai context quyền.
+Suppose the system issues token T1 containing INITIATOR. After switching duties, the backend issues T2 containing APPROVER. If T1 continues to be accepted independently until it expires, the user can keep sending requests with both permission contexts.
 
-Điều này không tự có cùng ý nghĩa trong mọi thiết kế. Nếu T1 và T2 là các session độc lập và chính sách chỉ ràng buộc từng session, mỗi session có thể vẫn thỏa DSD. Nếu cả hai đại diện cùng một phiên mà sản phẩm hứa chỉ một tập active roles hiện hành, chấp nhận T1 cũ có thể phá vỡ lời hứa đó.
+This does not automatically mean the same thing across all designs. If T1 and T2 are independent sessions and policy constrains each session individually, each session may still satisfy DSD. If both represent the same session where the product promises only one current active role set, accepting stale T1 can break that promise.
 
-Có thể ràng buộc token với session và activation version được kiểm tra, dùng cơ chế thu hồi phù hợp hoặc chọn mô hình context khác. Token có thời hạn ngắn chỉ giảm một khoảng trễ; nó không tự làm context cũ mất hiệu lực ngay khi đổi role.
+You can bind tokens to a checked session and activation version, use appropriate revocation mechanisms, or choose a different context model. Short-lived tokens only reduce a delay window; they do not automatically invalidate the old context immediately upon role switch.
 
-Ví dụ thiết kế cần mô tả rõ:
+Design examples must state clearly:
 
 ```text
 Session S, version 17: INITIATOR
-Chuyển nhiệm vụ thành công.
+Duty switch succeeds.
 Session S, version 18: APPROVER
 
-Request mang activationVersion 17:
-    xử lý theo quy tắc context cũ đã công bố;
-    nếu yêu cầu chỉ dùng trạng thái hiện hành thì phải bị từ chối.
+Request carrying activationVersion 17:
+    handle per published stale-context rule;
+    if requirement demands current state only, it must be rejected.
 ```
 
-Không tin activation version chỉ vì client tự gửi một số. Nó phải gắn với context được xác minh và được đối chiếu với nguồn trạng thái đúng.
+Do not trust an activation version just because the client sends a number. It must be bound to a verified context and checked against the authoritative state source.
 
-### 7.3. Thay role không tự hủy tác động đã được phép
+### 7.3. Switching roles does not undo already-permitted side effects
 
-Một request tạo lệnh có thể đã được cho phép trước thời điểm phiên chuyển sang APPROVER. Việc đổi active roles không tự hoàn tác request đang chạy hoặc hủy tác động đã commit.
+A request creating an order may already have been permitted before the session switched to APPROVER. Changing active roles does not automatically roll back in-flight requests or cancel committed effects.
 
-Nếu mục tiêu nghiệp vụ yêu cầu không có hai nhiệm vụ nhạy cảm đang thực thi đồng thời, cần mô hình hóa thêm ranh giới thực thi, khóa hoặc điều kiện tác vụ. Ràng buộc active roles tại thời điểm quyết định không tự trở thành cơ chế quản lý mọi công việc đang chạy.
+If business requirements demand that no two sensitive duties execute concurrently, model execution boundaries, locks, or task conditions explicitly. Active role constraints at decision time do not automatically manage every running task.
 
-Với yêu cầu chống tự duyệt, vẫn cần kiểm tra lịch sử giao dịch dù request tạo và request duyệt chạy tuần tự hay đồng thời.
+For anti-self-approval requirements, transaction history must still be checked regardless of whether creation and approval requests run sequentially or concurrently.
 
-## 8. Bổ sung phân tách nhiệm vụ theo giao dịch
+## 8. Adding per-transaction separation of duties
 
-### 8.1. Đánh giá trên đúng lệnh và đúng người
+### 8.1. Evaluating on the right order and right person
 
-Với payment-204, hệ thống có thể lưu:
+For payment-204, the system can store:
 
 ```text
 payment_id: payment-204
@@ -412,25 +412,25 @@ content_revision: 5
 version: 12
 ```
 
-Khi duyệt, các điều kiện minh họa là:
+When approving, illustrative conditions are:
 
 ```text
-actor đã được xác thực
-AND tenant được phép khớp tenant của lệnh
-AND active roles cung cấp payment:approve
-AND context kích hoạt còn được chấp nhận
-AND status là SUBMITTED
-AND actor.personId khác createdByPersonId
-AND phiên bản lệnh thỏa điều kiện ghi
+actor is authenticated
+AND allowed tenant matches the order's tenant
+AND active roles provide payment:approve
+AND activation context is still accepted
+AND status is SUBMITTED
+AND actor.personId differs from createdByPersonId
+AND order version satisfies write condition
 ```
 
-Quy tắc hai người khác nhau là một dạng SoD được NIST mô tả: người thực hiện bước sau phải khác người đã thực hiện bước trước theo chính sách. Nguồn: [NIST Glossary — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
+The two-person rule is a form of SoD described by NIST: the person performing the later step must differ from the person who performed the earlier step per policy. Source: [NIST Glossary — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
 
-Ở đây, `personId` là định danh nội bộ đã được hệ thống quản lý, không phải trường client tùy ý khai báo. Nếu chính sách chỉ yêu cầu hai account khác nhau, user ID có thể là tiêu chí. Nếu chính sách yêu cầu hai người khác nhau, hai account của Lan phải được nhận diện là cùng một người theo cơ chế quản trị danh tính tương ứng.
+Here, `personId` is a system-managed internal identifier, not an arbitrary client-declared field. If policy only requires two distinct accounts, user ID may be the criterion. If policy requires two distinct humans, Lan's two accounts must be recognized as the same person via corresponding identity governance mechanisms.
 
-### 8.2. Ghi có điều kiện
+### 8.2. Conditional writes
 
-Một câu SQL minh họa:
+An illustrative SQL statement:
 
 ```sql
 UPDATE payment_orders
@@ -444,104 +444,104 @@ WHERE id = :payment_id
   AND version = :expected_version;
 ```
 
-Các tham số danh tính và tenant phải đến từ context đã kiểm tra. Câu lệnh này không thay thế việc xác minh permission, active roles hoặc hạn mức phê duyệt. Nó minh họa việc giữ một số điều kiện đối tượng tại ranh giới ghi.
+Identity and tenant parameters must come from a verified context. This statement does not replace verifying permissions, active roles, or approval limits. It illustrates keeping certain object conditions at the write boundary.
 
-Số hàng cập nhật bằng 0 có thể do nhiều nguyên nhân. Backend cần phản hồi theo hợp đồng API mà không tiết lộ thông tin ngoài quyền được phép.
+Zero updated rows can happen for several reasons. The backend must respond according to the API contract without leaking information beyond authorized permissions.
 
-Nếu lịch sử tham gia phức tạp hơn “người tạo”, chẳng hạn ai đã sửa tài khoản nhận tiền cũng không được duyệt, cần một mô hình participant/history phù hợp. Một phép so sánh `createdBy` đơn lẻ sẽ không bao phủ yêu cầu đó.
+If participation history is more complex than "creator"—for example, whoever edited the payout bank account cannot approve either—a suitable participant/history model is needed. A single `createdBy` comparison will not cover that requirement.
 
-### 8.3. Phê duyệt phải gắn với nội dung được phê duyệt
+### 8.3. Approval must bind to the approved content
 
-Giả sử Minh duyệt một lệnh có số tiền và người nhận cụ thể. Sau đó Lan sửa người nhận. Nếu hệ thống vẫn giữ phê duyệt cũ mà không kiểm tra điều kiện, hai người có tham gia quy trình nhưng không nhất thiết đã đồng ý cùng nội dung cuối.
+Suppose Minh approves an order with a specific amount and recipient. Then Lan edits the recipient. If the system keeps the old approval without checking conditions, two people participated in the workflow without necessarily agreeing on the same final content.
 
-Trong ví dụ thiết kế, có thể ràng buộc quyết định duyệt với content revision và hủy hiệu lực các phê duyệt liên quan khi nội dung được bảo vệ thay đổi. Cách reset hay yêu cầu duyệt lại cần do chính sách quy trình xác định.
+In the example design, approval decisions can be bound to content revision, invalidating related approvals when protected content changes. How resets or re-approval requests work must be defined by workflow policy.
 
-Tương tự, hai lượt duyệt bằng cùng một người không được đếm thành hai người độc lập nếu yêu cầu là hai approver khác nhau. Cần chống ghi lặp theo actor và bước duyệt, đồng thời xử lý request đồng thời.
+Likewise, two approvals by the same person must not count as two independent people if the requirement is two distinct approvers. Prevent duplicate writes by actor and approval step while handling concurrent requests.
 
-DSD quản lý tổ hợp role không giải quyết thay việc lưu những bằng chứng nghiệp vụ này.
+DSD managing role combinations does not replace recording this business evidence.
 
-## 9. Hierarchy, quyền trực tiếp và đường đi vòng
+## 9. Hierarchy, direct permissions, and bypass paths
 
-### 9.1. Một role tổng hợp có thể gom cả hai nhiệm vụ
+### 9.1. A composite role can bundle both duties
 
-Giả sử sau này có role:
+Suppose later there is a role:
 
 ```text
 FINANCE_SUPERVISOR
-    -> có payment:create
-    -> có payment:submit
-    -> có payment:approve
+    -> has payment:create
+    -> has payment:submit
+    -> has payment:approve
 ```
 
-Nếu constraint chỉ liệt kê INITIATOR và APPROVER, phiên kích hoạt một mình FINANCE_SUPERVISOR có thể không vi phạm phép đếm tên role, nhưng vẫn có cả hai năng lực mà tổ chức muốn phân tách.
+If constraints only list INITIATOR and APPROVER, a session activating FINANCE_SUPERVISOR alone might not violate role-name counting, yet still possess both capabilities the organization wants separated.
 
-Đây không phải bằng chứng công thức DSD sai. Nó cho thấy role engineering và constraint chưa phản ánh mục tiêu nhiệm vụ.
+This is not evidence that the DSD formula is wrong. It shows role engineering and constraints fail to reflect duty objectives.
 
-Cần chọn cách thiết kế phù hợp: tránh role tổng hợp xung đột, bổ sung constraint, định nghĩa nhiệm vụ hiệu lực hoặc giữ ràng buộc trên giao dịch. Cách nào được chọn cũng cần kiểm tra cùng permission inheritance và scope.
+Choose an appropriate design: avoid conflicting composite roles, add constraints, define effective duties, or enforce constraints on transactions. Whichever option is chosen must also be checked together with permission inheritance and scope.
 
-### 9.2. Không dùng toàn bộ role được gán để tính quyền phiên
+### 9.2. Do not use all assigned roles to compute session permissions
 
-Một lỗi triển khai điển hình:
+A classic implementation bug:
 
 ```text
-UI hiển thị active role = INITIATOR.
+UI displays active role = INITIATOR.
 
-Backend lại lấy mọi role từ hồ sơ Lan:
+Backend fetches all roles from Lan's profile:
     INITIATOR + APPROVER + VIEWER.
 
-Backend gộp permission của cả ba role.
+Backend unions permissions of all three roles.
 ```
 
-Trong trường hợp đó, chức năng chọn role chỉ thay đổi giao diện. DSD không kiểm soát tập permission thực sự được sử dụng.
+In that case, the role selector only changes the UI. DSD does not control the permission set actually used.
 
-Điểm thực thi phải nhận đúng context kích hoạt và tính quyền theo mô hình đã công bố. Nếu ứng dụng hỗ trợ permission cấp trực tiếp hoặc một cơ chế cấp quyền khác, phải xác định rõ cách chúng tham gia các ràng buộc nhiệm vụ.
+Enforcement points must receive the real activation context and compute permissions under the published model. If the application supports directly assigned permissions or another grant mechanism, explicitly define how they interact with duty constraints.
 
-### 9.3. Endpoint nội bộ và tài khoản quản trị
+### 9.3. Internal endpoints and administrative accounts
 
-API quản trị, batch import hoặc job nền có thể vô tình đi vòng nếu chỉ controller dành cho người dùng kiểm tra phân tách nhiệm vụ.
+Admin APIs, batch imports, or background jobs can inadvertently bypass controls if only user-facing controllers check separation of duties.
 
-Ví dụ, một endpoint “sửa trạng thái lệnh” cho phép đổi trực tiếp sang APPROVED sẽ làm mất ý nghĩa của luồng duyệt nếu không có chính sách tương đương cho thao tác đó.
+For instance, an "edit order status" endpoint allowing a direct switch to APPROVED defeats the approval workflow unless equivalent policy applies to that operation.
 
-Nếu có cơ chế xử lý khẩn cấp, hãy mô hình hóa nó thành quyền và workflow riêng với phạm vi, điều kiện cùng dấu vết cụ thể. Không dùng một nhánh `if admin then allow` ở mọi nơi rồi tiếp tục khẳng định rằng mọi lệnh đều cần hai người.
+If an emergency mechanism exists, model it as a separate permission and workflow with explicit scope, conditions, and audit trails. Do not put an `if admin then allow` branch everywhere and still claim every order requires two people.
 
-Đây là lựa chọn chính sách của sản phẩm; báo cáo kiểm soát phải nêu đúng những trường hợp được áp dụng hoặc được ngoại lệ.
+This is a product policy choice; control reports must state accurately which cases are enforced or exempted.
 
-## 10. Vòng đời quyền, workload và vận hành
+## 10. Permission lifecycle, workloads, and operations
 
-### 10.1. Thu hồi role và thay đổi constraint
+### 10.1. Role revocation and constraint changes
 
-Khi Lan bị thu hồi APPROVER, không chỉ màn hình danh sách role cần thay đổi. Các session, token hoặc context kích hoạt đã tồn tại phải được xử lý theo yêu cầu hiệu lực đã xác định.
+When Lan has APPROVER revoked, not only the role list screen must change. Existing sessions, tokens, or activation contexts must be handled per defined validity requirements.
 
-Nếu một policy mới cấm tổ hợp đang được kích hoạt ở phiên hiện hữu, hệ thống cần có quy tắc tái đánh giá, loại role, đóng context hoặc từ chối thao tác liên quan. Chỉ kiểm tra constraint khi tạo session sẽ bỏ qua thay đổi giữa vòng đời.
+If a new policy forbids a combination currently activated in an existing session, the system needs rules for re-evaluation, dropping the role, closing the context, or rejecting related operations. Checking constraints only at session creation misses mid-lifecycle changes.
 
-Mức độ mới bắt buộc và cơ chế phân phối là quyết định kiến trúc. Cần đo được giới hạn đã cam kết; không suy ra hiệu lực tức thì chỉ từ việc ghi dữ liệu mới vào kho IAM.
+Required freshness and distribution mechanisms are architectural decisions. Measure committed limits; do not infer immediate effect solely from writing new data into the IAM store.
 
-### 10.2. Workload thực hiện thay người dùng
+### 10.2. Workloads acting on behalf of users
 
-Một job có thể lập lệnh theo yêu cầu của Lan, còn service account là danh tính gọi database. Nếu mọi lệnh đều ghi người lập là service account, kiểm tra “người lập khác người duyệt” có thể không nhận ra Lan đứng sau cả hai bước.
+A job may create an order at Lan's request, with the service account as the identity calling the database. If every order records the creator as the service account, checking "creator differs from approver" may fail to recognize Lan behind both steps.
 
-Nên phân biệt tối thiểu:
+Distinguish at minimum:
 
-- Danh tính workload thực thi.
-- Actor hoặc người yêu cầu nghiệp vụ đã được xác minh.
-- Người được đại diện, nếu có ủy quyền.
-- Bằng chứng hoặc grant cho phép thực hiện tác vụ.
+- Executing workload identity.
+- Verified business actor or requester.
+- Represented user, if delegated.
+- Evidence or grant permitting task execution.
 
-Chính sách phải định nghĩa quan hệ nào bị coi là xung đột. Không tự coi hai service khác nhau là hai con người độc lập. Nếu sản phẩm chấp nhận phê duyệt tự động bởi máy, hãy gọi đúng đó là workflow tự động với điều kiện của nó.
+Policy must define which relationships count as conflicting. Do not automatically treat two different services as two independent humans. If the product accepts automated machine approval, label it accurately as an automated workflow with its own conditions.
 
-### 10.3. DSD, quyền tạm thời và MFA có mục tiêu khác nhau
+### 10.3. DSD, temporary privileges, and MFA have different goals
 
-Quyền được cấp trong một khoảng thời gian ngắn làm giảm thời gian tồn tại của đặc quyền. MFA tăng yêu cầu về bằng chứng xác thực. DSD kiểm soát tổ hợp nhiệm vụ được sử dụng theo phạm vi đã chọn.
+Permissions granted for a short window reduce privilege lifetime. MFA strengthens authentication evidence. DSD controls combinations of duties used within the chosen scope.
 
-Một người có thể vượt qua MFA và kích hoạt quyền tạm thời nhưng vẫn là người đã lập lệnh cần duyệt. Vì vậy, hai cơ chế này không tự chứng minh yêu cầu hai người khác nhau đã được đáp ứng.
+A person can pass MFA and activate temporary privileges yet still be the creator of the order needing approval. Thus, those two mechanisms do not prove the two-person requirement has been met.
 
-Ngược lại, phiên thỏa DSD cũng chưa chứng minh người dùng đáp ứng mức xác thực cần thiết cho thao tác nhạy cảm.
+Conversely, a session satisfying DSD does not prove the user meets the authentication assurance level needed for a sensitive operation.
 
-## 11. Kiểm toán và ma trận kiểm chứng
+## 11. Auditing and verification matrix
 
-### 11.1. Ghi được trạng thái kích hoạt và quyết định nghiệp vụ
+### 11.1. Recording activation state and business decisions
 
-Sự kiện chuyển role minh họa:
+Illustrative role-switch event:
 
 ```text
 event_type: ACTIVE_ROLES_CHANGED
@@ -558,66 +558,66 @@ result: SUCCESS
 correlation_id: request-reference
 ```
 
-Đây là schema minh họa. Session reference phục vụ tương quan không nên là cookie hoặc secret có thể dùng để chiếm phiên. Không ghi access token, mật khẩu hoặc nội dung nhạy cảm của lệnh chỉ để lưu dấu vết role activation.
+This is an illustrative schema. A session reference for correlation should not be a cookie or secret usable for session hijacking. Do not log access tokens, passwords, or sensitive order contents just to trace role activation.
 
-Nên liên kết sự kiện kích hoạt với quyết định duyệt và kết quả cập nhật lệnh khi cần điều tra. Một lần kích hoạt APPROVER thành công không chứng minh mọi lệnh sau đó đã được duyệt đúng.
+Link activation events with approval decisions and order update outcomes when investigating. One successful APPROVER activation does not prove all subsequent orders were approved properly.
 
-Các lần từ chối có thể dùng reason code nội bộ như `DSD_CONFLICT`, `ROLE_NOT_AUTHORIZED`, `STALE_ACTIVATION` hoặc `SAME_PERSON_AS_INITIATOR`. Thông báo bên ngoài không nhất thiết tiết lộ toàn bộ chi tiết chính sách.
+Rejections can use internal reason codes like `DSD_CONFLICT`, `ROLE_NOT_AUTHORIZED`, `STALE_ACTIVATION`, or `SAME_PERSON_AS_INITIATOR`. External error messages do not necessarily expose full policy details.
 
-### 11.2. Các tình huống cần kiểm tra
+### 11.2. Scenarios to test
 
-Bảng sau là tiêu chí kiểm chứng cho implementation tương lai, không phải báo cáo đã chạy thử ứng dụng:
+The table below gives verification criteria for future implementation, not a test report from a running application:
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| User có cả INITIATOR và APPROVER nhưng chỉ kích hoạt INITIATOR | Được dùng permission của nhiệm vụ hiện hành, không tự có quyền duyệt |
-| Kích hoạt INITIATOR cùng VIEWER | Được phép nếu mọi constraint áp dụng đều thỏa |
-| Thêm APPROVER khi INITIATOR đang hoạt động | Bị chặn nếu tập đề xuất chứa cả hai |
-| Thay INITIATOR bằng APPROVER | Chuyển trạng thái đúng điều kiện, không tồn tại trạng thái trung gian trái chính sách |
-| Kích hoạt role ngoài tập được phép | Bị từ chối |
-| Kích hoạt role được gán ở tenant khác | Không đi vòng qua scope |
-| Constraint gồm ba role và threshold bằng 3 | Cho phép hai, từ chối ba theo đúng cấu hình |
-| Một role thuộc nhiều constraint | Kiểm tra đủ mọi constraint liên quan |
-| Hai request kích hoạt đồng thời | Trạng thái lưu và context được cấp vẫn đáp ứng invariant |
-| Token chứa activation version cũ | Xử lý đúng chính sách hiệu lực của context |
-| Hai tab dùng cùng session | Không giả định hai trạng thái role độc lập nếu backend không thiết kế như vậy |
-| Cùng người tạo và duyệt qua hai session | Bị chặn bởi quy tắc giao dịch nếu yêu cầu hai người khác nhau |
-| Hai account được ánh xạ cùng personId | Không bị đếm thành hai người trong chính sách theo người |
-| Role tổng hợp có cả hai permission | Không bỏ qua mục tiêu phân tách chỉ vì tên role khác |
-| Role bị thu hồi hoặc constraint thay đổi | Session hiện hữu được xử lý trong giới hạn hiệu lực yêu cầu |
-| Nội dung lệnh đổi sau khi đã được duyệt | Phê duyệt cũ không tự áp dụng trái chính sách cho nội dung mới |
-| Job nền thực hiện thay người dùng | Giữ được actor và điều kiện phân tách tương ứng |
-| Không tải được policy bắt buộc | Không tự mở toàn bộ role activation |
-| Endpoint quản trị đổi trạng thái trực tiếp | Áp dụng đúng quyền và quy trình được thiết kế |
+| User holds both INITIATOR and APPROVER but activates only INITIATOR | Gets permissions of current duty, does not automatically get approval rights |
+| Activate INITIATOR with VIEWER | Permitted if all applicable constraints are satisfied |
+| Add APPROVER while INITIATOR is active | Blocked if proposed set contains both |
+| Replace INITIATOR with APPROVER | State transitions under conditions, with no policy-violating intermediate state |
+| Activate role outside authorized set | Denied |
+| Activate role assigned in a different tenant | Does not bypass scope |
+| Constraint with three roles and threshold 3 | Allows two, denies three per configuration |
+| One role belongs to multiple constraints | All related constraints checked |
+| Two concurrent activation requests | Persisted state and issued context preserve invariants |
+| Token carries old activation version | Handled per context validity policy |
+| Two tabs share one session | Does not assume two independent role states unless backend is designed for it |
+| Same person creates and approves across two sessions | Blocked by transaction rule if two distinct humans required |
+| Two accounts mapped to same personId | Not counted as two people under person-based policy |
+| Composite role carries both permissions | Separation objective not bypassed merely via different role name |
+| Role revoked or constraint changed | Existing sessions handled within required validity limits |
+| Order content modified after approval | Old approval does not apply improperly to new content |
+| Background job runs on behalf of user | Preserves actor and corresponding separation conditions |
+| Required policy fails to load | Does not silently open all role activations |
+| Admin endpoint changes status directly | Enforces designed permissions and workflow |
 
-Kiểm tra hàm policy giúp xác nhận phép đếm và tập con. Kiểm tra tích hợp qua session store, token và API mới cho thấy cơ chế được thực thi xuyên suốt.
+Testing policy functions verifies counting and subset logic. Integration tests across session stores, tokens, and APIs demonstrate end-to-end enforcement.
 
-Cũng cần các trường hợp được phép để chứng minh người dùng vẫn hoàn thành công việc hợp lệ. Một cơ chế luôn từ chối activation không đáp ứng mục tiêu vận hành của DSD.
+Positive cases are also needed to prove users can still complete legitimate work. A mechanism that always denies activation fails DSD's operational goal.
 
-### 11.3. Giới hạn của bằng chứng
+### 11.3. Limits of evidence
 
-Hai người có role hợp lệ vẫn có thể phối hợp sai phạm. Phân tách nhiệm vụ làm giảm khả năng một chủ thể tự thực hiện trọn chuỗi nhạy cảm theo phạm vi được thiết kế; nó không phải bằng chứng tuyệt đối rằng mọi quyết định nghiệp vụ là đúng.
+Two people with valid roles can still collude improperly. Separation of duties reduces the likelihood that one subject completes an entire sensitive chain alone within designed scope; it is not absolute proof that every business decision is sound.
 
-Log chỉ hỗ trợ phát hiện và điều tra. Nếu API đã cho phép tự duyệt trái chính sách, việc ghi lại hành vi sau đó không thay thế điểm chặn cần có trước tác động.
+Logs only support detection and investigation. If an API allows self-approval against policy, logging the event afterward does not replace the preventive control needed before the side effect.
 
-## 12. Bài tập thiết kế
+## 12. Design exercise
 
-Một hệ thống thanh toán đang cho user có nhiều role. Mỗi khi đăng nhập, API gộp toàn bộ permission của user vào token. Giao diện có ô chọn “đang làm người lập” hoặc “đang làm người duyệt”, nhưng lựa chọn chỉ được lưu trong local storage.
+A payment system currently allows users to hold multiple roles. On every login, the API bundles all of the user's permissions into a token. The UI has a toggle for "acting as initiator" or "acting as approver," but the selection is stored only in local storage.
 
-Tổ chức bổ sung hai yêu cầu:
+The organization adds two requirements:
 
-1. Trong một session, không có đồng thời nhiệm vụ lập và duyệt.
-2. Một lệnh phải do người khác với người lập duyệt, kể cả khi người lập dùng account quản trị.
+1. Within one session, initiator and approver duties must not be active simultaneously.
+2. An order must be approved by someone different from the creator, even if the creator uses an admin account.
 
-Hãy thiết kế lại các phần sau:
+Redesign the following parts:
 
-- Tập role được phép, tập role đang kích hoạt và scope tenant.
-- Constraint DSD, ý nghĩa threshold và API thay đổi trạng thái.
-- Cơ chế lưu phiên bản cùng xử lý hai request kích hoạt đồng thời.
-- Cách token hoặc context cũ mất hiệu lực theo yêu cầu của sản phẩm.
-- Định danh nào được dùng để biết hai account thuộc cùng một người.
-- Điều kiện duyệt tại backend, kiểm soát ghi đồng thời và xử lý nội dung thay đổi.
-- Actor được lưu khi workload làm thay người dùng.
-- Sự kiện kiểm toán và các tình huống thử thể hiện hai yêu cầu đều được thực thi.
+- Authorized role set, active role set, and tenant scope.
+- DSD constraint, threshold meaning, and state-change API.
+- Versioning mechanism and handling of two concurrent activation requests.
+- How old tokens or contexts are invalidated per product requirements.
+- Which identifier is used to know two accounts belong to the same person.
+- Backend approval conditions, concurrent write control, and handling content changes.
+- Actor recorded when a workload acts on a user's behalf.
+- Audit events and test scenarios showing both requirements are enforced.
 
-Một lời giải đạt yêu cầu phải chỉ ra cả điểm kiểm soát active roles và điểm kiểm soát lịch sử lệnh. Chỉ bổ sung nút chuyển role sẽ không tạo DSD có hiệu lực; chỉ cấm hai role cùng phiên sẽ chưa đủ chứng minh quy tắc hai người khác nhau trên một giao dịch.
+An adequate solution must identify both the active-role control point and the order-history control point. Simply adding a role-switch button does not produce effective DSD; merely forbidding two roles in one session does not prove the two-person rule on a transaction.

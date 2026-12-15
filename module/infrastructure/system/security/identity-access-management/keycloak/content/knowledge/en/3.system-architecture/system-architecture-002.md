@@ -1,181 +1,181 @@
-# Admin Console, Account Console và các endpoint giao thức
+# Admin Console, Account Console, and Protocol Endpoints
 
-Trong kiến trúc Keycloak, một hostname có thể phục vụ nhiều mục đích rất khác nhau: quản trị realm, giúp người dùng quản lý tài khoản và xử lý thông điệp đăng nhập của ứng dụng. Nếu chỉ nhìn thấy “trang Keycloak”, đội triển khai dễ mở nhầm đường quản trị ra Internet, cấu hình callback sai hoặc gọi một trang HTML như thể đó là API.
+In Keycloak architecture, a single hostname can serve very different purposes: administering realms, helping users manage their accounts, and processing application login messages. If a deployment team only sees "the Keycloak page," they can easily expose administrative paths to the Internet by mistake, misconfigure callbacks, or call an HTML page as if it were an API.
 
-Bài học này thuộc chương **Kiến trúc hệ thống**, tập trung vào ranh giới và mối liên hệ giữa các bề mặt trên. Ví dụ dùng realm `acme`, ứng dụng web `learning-web` và API `learning-api`. Các nguyên tắc áp dụng cho ứng dụng ở mọi nền tảng và ngôn ngữ có thư viện OIDC/SAML phù hợp.
+This lesson belongs to the **System Architecture** chapter and focuses on the boundaries and relationships among these surfaces. Examples use the `acme` realm, the `learning-web` web application, and the `learning-api` API. The principles apply to applications on any platform or language with suitable OIDC/SAML libraries.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn đúng giao diện cho quản trị, tự phục vụ tài khoản hoặc tích hợp đăng nhập.
-- Đọc một URL Keycloak để nhận ra realm, nhóm chức năng và chủ thể dự kiến sử dụng.
-- Mô tả đường đi của trình duyệt và máy chủ trong Authorization Code Flow.
-- Phân biệt endpoint Keycloak với callback, API nghiệp vụ và phiên cục bộ của ứng dụng.
-- Thiết kế việc công bố endpoint qua reverse proxy mà vẫn giữ nguyên danh tính issuer của realm.
-- Khoanh vùng sự cố theo giao thức, quyền truy cập và đường mạng thay vì thử đổi cấu hình ngẫu nhiên.
+- Choose the right interface for administration, account self-service, or login integration.
+- Read a Keycloak URL to identify the realm, functional group, and intended caller.
+- Describe the browser and server paths in the Authorization Code Flow.
+- Distinguish Keycloak endpoints from application callbacks, business APIs, and local application sessions.
+- Design endpoint exposure through a reverse proxy while preserving the realm's issuer identity.
+- Isolate incidents by protocol, access permissions, and network path instead of changing configurations at random.
 
-## 2. Ba bề mặt truy cập, ba loại công việc
+## 2. Three Access Surfaces, Three Types of Work
 
-| Bề mặt | Ai sử dụng? | Công việc điển hình | Có phải API đăng nhập cho ứng dụng? |
+| Surface | Who uses it? | Typical tasks | Is it a login API for applications? |
 |---|---|---|---|
-| Admin Console | Quản trị viên được phân quyền | Cấu hình realm, client, role, group, phiên và chính sách xác thực | Không; đây là giao diện quản trị |
-| Admin REST API | Công cụ vận hành hoặc dịch vụ quản trị có quyền | Tự động hóa những thao tác quản trị được cấp phép | Không; đây là API quản trị |
-| Account Console | Người dùng cuối | Quản lý thông tin và phương thức đăng nhập được cho phép | Không; đây là giao diện tự phục vụ |
-| Endpoint OIDC/SAML | Trình duyệt, ứng dụng và thư viện giao thức | Đăng nhập, phát hành token/assertion và đăng xuất | Có; đây là hợp đồng tích hợp giao thức |
+| Admin Console | Authorized administrators | Configuring realms, clients, roles, groups, sessions, and authentication policies | No; this is an administrative UI |
+| Admin REST API | Authorized operational tools or management services | Automating permitted administrative operations | No; this is an administrative API |
+| Account Console | End users | Managing permitted profile information and sign-in methods | No; this is a self-service UI |
+| OIDC/SAML Endpoints | Browsers, applications, and protocol libraries | Logging in, issuing tokens/assertions, and logging out | Yes; this is the protocol integration contract |
 
-Một người có thể sử dụng nhiều bề mặt nhưng với quyền khác nhau. Nhân viên tên Lan được đăng nhập ứng dụng học tập không có nghĩa Lan được sửa client. Lan truy cập Account Console của mình cũng không có nghĩa Lan được chỉnh role hay xem tài khoản của người khác.
+One person may use multiple surfaces, but with different permissions. Just because an employee named Lan can log into the learning application does not mean Lan can edit clients. Similarly, Lan accessing her Account Console does not mean Lan can edit roles or view other users' accounts.
 
-Có thể dùng hai khái niệm kiến trúc để đọc sơ đồ:
+Two architectural concepts can be used to read the diagram:
 
-- **Luồng quản trị:** thay đổi cấu hình và vòng đời danh tính.
-- **Luồng xác thực:** xử lý các phiên và thông điệp giao thức mà ứng dụng dựa vào.
+- **Administrative flow:** modifying configuration and identity lifecycle.
+- **Authentication flow:** processing sessions and protocol messages that applications rely on.
 
-Đây là cách phân tích trách nhiệm, không phải khẳng định rằng Keycloak chạy hai sản phẩm hoặc hai cụm máy chủ riêng biệt.
+This is a separation of responsibilities, not a claim that Keycloak runs two separate products or two separate server clusters.
 
 ```mermaid
 flowchart LR
-    A[Quản trị viên] --> G[Cổng quản trị / VPN]
+    A[Administrator] --> G[Admin gateway / VPN]
     G --> AC[Admin Console]
     AC --> AR[Admin REST API]
-    T[Công cụ tự động hóa có quyền] --> AR
-    U[Người dùng cuối] --> APP[Ứng dụng]
-    APP --> P[Endpoint OIDC hoặc SAML]
+    T[Authorized automation tool] --> AR
+    U[End user] --> APP[Application]
+    APP --> P[OIDC or SAML Endpoints]
     U --> ACCOUNT[Account Console]
     ACCOUNT --> P
-    AR --> KC[Realm, client, người dùng và phiên]
+    AR --> KC[Realms, clients, users, and sessions]
     P --> KC
 ```
 
-Sơ đồ thể hiện quan hệ chức năng. Trong triển khai thực tế, trang đăng nhập và các lời gọi giao thức còn đi qua trình duyệt hoặc kênh máy chủ tùy từng bước.
+The diagram shows functional relationships. In an actual deployment, login pages and protocol calls also pass through the browser or a server-to-server channel depending on the step.
 
-## 3. Đọc cấu trúc URL trước khi thao tác
+## 3. Read the URL Structure Before Operating
 
-Giả sử URL gốc công khai của Keycloak là:
+Assume Keycloak's public base URL is:
 
 ```text
 https://sso.example.com
 ```
 
-Một bản đồ định hướng thường gặp:
+A common navigation map:
 
 ```text
-/admin/master/console/                         Giao diện quản trị
-/admin/realms/acme/...                         Admin REST API cho realm acme
-/realms/acme/account/                          Account Console của realm acme
-/realms/acme/.well-known/openid-configuration  Tài liệu discovery OIDC
-/realms/acme/protocol/openid-connect/...        Endpoint OIDC
-/realms/acme/protocol/saml                      Endpoint SAML của realm
-/realms/acme/protocol/saml/descriptor           Metadata SAML
+/admin/master/console/                         Admin interface
+/admin/realms/acme/...                         Admin REST API for the acme realm
+/realms/acme/account/                          Account Console for the acme realm
+/realms/acme/.well-known/openid-configuration  OIDC discovery document
+/realms/acme/protocol/openid-connect/...        OIDC endpoints
+/realms/acme/protocol/saml                      Realm SAML endpoint
+/realms/acme/protocol/saml/descriptor           SAML metadata
 ```
 
-Các đường dẫn đều tương đối với URL gốc đã cấu hình. Nếu hệ thống công bố Keycloak dưới một prefix như `/identity`, prefix đó phải xuất hiện nhất quán trong URL thực tế. Không tự thêm `/auth` chỉ vì một hướng dẫn cũ sử dụng đường dẫn đó.
+Paths are relative to the configured base URL. If the system exposes Keycloak under a prefix such as `/identity`, that prefix must appear consistently in the actual URLs. Do not add `/auth` just because an older guide uses that path.
 
-Hai đoạn URL nhìn gần giống nhau nhưng phục vụ công việc khác nhau:
+Two URL segments look similar but serve different tasks:
 
 ```text
-/admin/acme/console/    Giao diện quản trị trong ngữ cảnh realm
-/admin/realms/acme/     Tài nguyên của Admin REST API
+/admin/acme/console/    Admin UI in realm context
+/admin/realms/acme/     Admin REST API resources
 ```
 
-Tên realm trong đường dẫn là một phần ngữ cảnh định tuyến và giao thức. Đổi chuỗi `acme` sang realm khác không tạo ra quyền quản trị mới. Máy chủ phải xác thực và kiểm tra quyền của người gọi trên tài nguyên đích.
+The realm name in the path is part of the routing and protocol context. Changing the string `acme` to another realm does not grant new administrative permissions. The server must authenticate and check the caller's permissions on the target resource.
 
-Không sao chép nguyên URL điều hướng nội bộ của console để dùng làm API. Một đường dẫn giao diện có thể được xử lý bởi bộ định tuyến phía trình duyệt và trả về HTML, trong khi ứng dụng tích hợp cần JSON, XML hoặc phản hồi chuyển hướng đúng giao thức.
+Do not copy an internal console navigation URL verbatim to use as an API. A UI route may be handled by a browser-side router and return HTML, whereas an integrating application needs JSON, XML, or a protocol-compliant redirect response.
 
-## 4. Admin Console: giao diện điều khiển danh tính
+## 4. Admin Console: The Identity Control Interface
 
-Admin Console là nơi quản trị viên tạo và điều chỉnh cấu hình ảnh hưởng đến các lần đăng nhập sau này. Những nhóm công việc thường gặp gồm:
+The Admin Console is where administrators create and adjust configurations that affect subsequent logins. Common task groups include:
 
-- Đăng ký client, khai báo callback hợp lệ và cấu hình khả năng xác thực của client.
-- Quản lý người dùng, nhóm, role và ánh xạ quyền.
-- Điều chỉnh authentication flow, yêu cầu MFA và required action.
-- Cấu hình identity provider bên ngoài hoặc nguồn người dùng liên kết.
-- Quan sát và kết thúc phiên theo quyền được cấp.
-- Thiết lập sự kiện để phục vụ điều tra và kiểm soát thay đổi.
+- Registering clients, declaring valid callbacks, and configuring client authentication capabilities.
+- Managing users, groups, roles, and permission mappings.
+- Adjusting authentication flows, MFA requirements, and required actions.
+- Configuring external identity providers or federated user sources.
+- Observing and terminating sessions according to granted permissions.
+- Configuring events for investigation and change tracking.
 
-Các khả năng cụ thể trên giao diện phụ thuộc phiên bản, cấu hình realm và quyền quản trị. Cần đối chiếu hướng dẫn quản trị của bản Keycloak đang vận hành. [Tài liệu quản trị Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Specific UI capabilities depend on the version, realm configuration, and administrative permissions. Consult the administration guide for the running Keycloak version. [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-### 4.1. Ngữ cảnh realm và quyền quản trị
+### 4.1. Realm Context and Administrative Permissions
 
-Khi một quản trị viên đang xem realm `acme`, các thay đổi client hoặc user phải được hiểu trong phạm vi realm đó. Trước thao tác có tác động lớn, cần xác nhận đồng thời:
+When an administrator views the `acme` realm, client or user changes must be understood within that realm's scope. Before high-impact operations, confirm all of the following simultaneously:
 
-1. Môi trường đang mở là development, staging hay production.
-2. Realm đang chọn có đúng tenant hoặc phạm vi danh tính dự kiến không.
-3. Tài nguyên đích là đúng client hoặc đúng người dùng.
-4. Quyền thao tác đã được cấp cho nhiệm vụ này.
+1. Whether the open environment is development, staging, or production.
+2. Whether the selected realm matches the intended tenant or identity scope.
+3. Whether the target resource is the right client or the right user.
+4. Whether permission for the operation has been granted for this task.
 
-Ví dụ, cùng tên client `learning-web` có thể tồn tại ở staging và production. Tên client giống nhau không giúp phân biệt môi trường; hostname và realm phải được thể hiện rõ trong quy trình vận hành.
+For example, the same client name `learning-web` may exist in staging and production. Identical client names do not distinguish environments; the hostname and realm must be made explicit in operational procedures.
 
-Không nên cho đội hỗ trợ tài khoản quyền quản trị toàn bộ hệ thống chỉ để thực hiện một nhóm tác vụ nhỏ. Thiết kế quyền theo nhiệm vụ, kiểm tra khả năng xem dữ liệu nhạy cảm và ghi lại các thay đổi cần truy vết.
+Do not grant an account support team system-wide administrative privileges just to perform a small set of tasks. Design permissions by role, review visibility into sensitive data, and record changes that require auditability.
 
-### 4.2. Admin Console và Admin REST API
+### 4.2. Admin Console and Admin REST API
 
-Console là một ứng dụng giao diện; các thao tác quản trị của nó cần được máy chủ kiểm tra quyền. Khi tự động hóa, sử dụng **Admin REST API được tài liệu hóa** thay vì mô phỏng click hoặc dựa vào chi tiết nội bộ của màn hình.
+The console is a UI application; its administrative operations must be permission-checked by the server. When automating, use the **documented Admin REST API** rather than simulating clicks or relying on internal screen details.
 
-Ví dụ yêu cầu đọc thông tin realm, chỉ có tính minh họa:
+Illustrative request to read realm information:
 
 ```http
 GET /admin/realms/acme HTTP/1.1
 Host: admin.example.com
-Authorization: Bearer <access-token-quan-tri-hop-le>
+Authorization: Bearer <valid-admin-access-token>
 Accept: application/json
 ```
 
-API này có cơ sở đường dẫn `/admin/realms`. Tham số `{realm}` là tên realm; ở nhiều API client, `{client-uuid}` là ID nội bộ, khác với chuỗi `client_id` mà ứng dụng sử dụng khi đăng nhập. Nhầm hai loại định danh có thể dẫn đến tìm sai tài nguyên hoặc nhận `404`. [Tham chiếu Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/).
+This API uses `/admin/realms` as its base path. The `{realm}` parameter is the realm name; in many client APIs, `{client-uuid}` is an internal ID, distinct from the `client_id` string that applications use when logging in. Confusing these two identifiers can lead to querying the wrong resource or receiving `404`. [Admin REST API Reference](https://www.keycloak.org/docs-api/latest/rest-api/).
 
-Token quản trị cần có quyền phù hợp với tài nguyên đích. Không dùng việc “token còn hạn” làm kết luận rằng mọi API quản trị đều phải thành công. Một công cụ chỉ kiểm tra cấu hình client nên có quyền đọc cần thiết, thay vì quyền sửa realm hoặc xóa người dùng.
+An admin token must have permissions appropriate to the target resource. Do not conclude from "the token is not expired" that every admin API call should succeed. A tool that only inspects client configuration should have the necessary read permissions rather than permissions to modify realms or delete users.
 
-Client phục vụ tự động hóa quản trị cũng cần được tách khỏi client ứng dụng học tập. Nếu ứng dụng học tập bị xâm nhập, thông tin xác thực của nó không nên trở thành đường truy cập quản trị danh tính.
+A client used for administrative automation should also be separated from the learning application's client. If the learning application is compromised, its credentials must not become a path to identity administration.
 
-## 5. Account Console: người dùng tự quản lý tài khoản
+## 5. Account Console: User Account Self-Service
 
-Account Console thường được truy cập tại:
+The Account Console is typically accessed at:
 
 ```text
 https://sso.example.com/realms/acme/account/
 ```
 
-Đây là giao diện dành cho người dùng đã xác thực trong realm. Tùy chính sách và tính năng được bật, người dùng có thể quản lý thông tin cá nhân, phương thức đăng nhập, các phiên hoặc liên kết tài khoản được cho phép. Không coi mọi mục giao diện là luôn hiện diện ở mọi phiên bản hoặc mọi realm. [Hướng dẫn quản trị và tài khoản Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+This is an interface for authenticated users in the realm. Depending on enabled policies and features, users can manage allowed personal information, sign-in methods, sessions, or account links. Do not assume every UI item is always present in every version or every realm. [Keycloak Server Administration and Account Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-### 5.1. Tự phục vụ không có nghĩa là tự cấp quyền
+### 5.1. Self-Service Does Not Mean Self-Granting Privileges
 
-Giả sử Lan là học viên trong `acme`. Có thể cho Lan cập nhật thông tin hồ sơ được phép chỉnh và thiết lập phương thức đăng nhập bổ sung. Điều đó không đồng nghĩa Lan được:
+Suppose Lan is a learner in `acme`. Lan may be allowed to update editable profile information and configure additional sign-in methods. That does not mean Lan can:
 
-- Tự gán role `course-admin`.
-- Thêm mình vào nhóm vận hành có đặc quyền.
-- Sửa client hoặc đăng ký callback mới.
-- Quản lý phiên của người dùng khác.
+- Assign herself the `course-admin` role.
+- Add herself to a privileged operations group.
+- Edit clients or register new callbacks.
+- Manage another user's sessions.
 
-Phân quyền nghiệp vụ phải được bảo vệ phía máy chủ. Việc ẩn một nút trong giao diện ứng dụng không thay thế được kiểm tra quyền khi xử lý yêu cầu.
+Business authorization must be enforced on the server side. Hiding a button in the application UI does not replace permission checks when handling requests.
 
-### 5.2. Ranh giới giữa tài khoản danh tính và hồ sơ nghiệp vụ
+### 5.2. Boundary Between Identity Account and Business Profile
 
-Keycloak có thể lưu các thuộc tính danh tính cần cho đăng nhập và phát hành claim. Ứng dụng học tập vẫn có dữ liệu riêng như tiến độ khóa học, bài nộp, lịch sử thanh toán hoặc tùy chọn học tập.
+Keycloak can store identity attributes needed for login and claim issuance. The learning application still has its own data such as course progress, submissions, payment history, or learning preferences.
 
-Một thiết kế dễ quản lý là quy định rõ hệ thống sở hữu từng nhóm dữ liệu:
+A manageable design explicitly defines the system of record for each data group:
 
-| Dữ liệu | Nơi quản lý theo thiết kế ví dụ | Lý do |
+| Data | Where managed in example design | Reason |
 |---|---|---|
-| Phương thức đăng nhập và credential | Keycloak hoặc nguồn danh tính liên kết có thẩm quyền | Gắn với xác thực |
-| Thuộc tính hồ sơ dùng chung được cho phép | Nguồn danh tính đã được quy định | Tránh nhiều nơi cùng ghi mà không có quy tắc |
-| Tiến độ học và quyền truy cập tài nguyên khóa học | Hệ thống nghiệp vụ | Gắn với trạng thái nghiệp vụ |
-| Định danh liên kết tài khoản | Ứng dụng lưu cặp issuer và subject | Liên kết rõ nguồn phát hành danh tính |
+| Sign-in methods and credentials | Keycloak or an authoritative federated identity source | Tied to authentication |
+| Permitted shared profile attributes | Designated identity source | Avoids uncoordinated multi-writer conflicts |
+| Learning progress and course resource access | Business system | Tied to business state |
+| Account link identifier | Application stores issuer and subject pair | Unambiguously links the identity issuer |
 
-Không chọn email làm khóa bất biến chỉ vì email xuất hiện thuận tiện trên giao diện. Với OIDC, liên kết tài khoản ứng dụng cần cân nhắc cặp `(iss, sub)`; tên hiển thị và email có thể thay đổi.
+Do not choose email as an immutable key merely because email appears conveniently in the UI. With OIDC, application account linking should consider the `(iss, sub)` pair; display names and emails can change.
 
-### 5.3. Account Console cũng cần một vòng đăng nhập đúng
+### 5.3. Account Console Also Needs a Proper Login Round-Trip
 
-Người dùng có thể truy cập Account Console trực tiếp hoặc từ liên kết “Quản lý tài khoản” trong ứng dụng. Nếu chưa có phiên phù hợp, họ có thể được yêu cầu xác thực. Một phiên đăng nhập tồn tại trong ứng dụng không tự chứng minh rằng mọi cookie và phiên của Keycloak cũng đang hợp lệ.
+Users may access the Account Console directly or from a "Manage Account" link inside the application. If there is no suitable session, they may be prompted to authenticate. Having an active session in the application does not prove that all Keycloak cookies and sessions are also valid.
 
-Khi thiết kế liên kết trở về ứng dụng, chỉ chấp nhận đích điều hướng đã được kiểm soát. Không xây một URL chuyển hướng tùy ý từ tham số không tin cậy.
+When designing return links back to the application, accept only controlled navigation targets. Do not build an arbitrary redirect URL from untrusted parameters.
 
-## 6. Endpoint OIDC: hợp đồng giữa ứng dụng và nhà cung cấp danh tính
+## 6. OIDC Endpoints: Contract Between Application and Identity Provider
 
-OIDC bổ sung lớp danh tính trên OAuth 2.0. Ứng dụng không lấy một trang Admin Console rồi phân tích HTML để đăng nhập. Nó trao đổi các thông điệp theo giao thức với endpoint của realm.
+OIDC adds an identity layer on top of OAuth 2.0. An application does not fetch an Admin Console page and parse HTML to log users in. It exchanges protocol messages with realm endpoints.
 
-### 6.1. Discovery là điểm xuất phát
+### 6.1. Discovery Is the Starting Point
 
-Với realm `acme`:
+For the `acme` realm:
 
 ```http
 GET /realms/acme/.well-known/openid-configuration HTTP/1.1
@@ -183,7 +183,7 @@ Host: sso.example.com
 Accept: application/json
 ```
 
-Ví dụ rút gọn dưới đây chỉ minh họa cấu trúc, không phải toàn bộ phản hồi:
+The abbreviated example below illustrates the structure only, not the full response:
 
 ```json
 {
@@ -194,196 +194,196 @@ Ví dụ rút gọn dưới đây chỉ minh họa cấu trúc, không phải to
 }
 ```
 
-Ưu tiên để thư viện OIDC hỗ trợ discovery từ issuer tin cậy. Không nhận một URL issuer bất kỳ từ người dùng rồi tự động tin mọi endpoint nó quảng bá.
+Prefer letting the OIDC library handle discovery from a trusted issuer. Do not accept an arbitrary issuer URL from a user and automatically trust every endpoint it advertises.
 
-### 6.2. Bản đồ endpoint thường dùng
+### 6.2. Map of Commonly Used Endpoints
 
-Các đường dẫn sau tương đối với `/realms/acme/protocol/openid-connect`:
+The following paths are relative to `/realms/acme/protocol/openid-connect`:
 
-| Đường dẫn | Vai trò |
+| Path | Role |
 |---|---|
-| `/auth` | Bắt đầu yêu cầu xác thực qua trình duyệt |
-| `/token` | Đổi authorization code hoặc refresh token theo grant được phép |
-| `/certs` | Công bố khóa công khai dạng JWKS |
-| `/userinfo` | Trả claim cho yêu cầu có access token phù hợp |
-| `/logout` | Tham gia luồng đăng xuất theo giao thức |
-| `/revoke` | Tiếp nhận yêu cầu thu hồi token theo chính sách |
-| `/token/introspect` | Tra cứu trạng thái token với xác thực client phù hợp |
+| `/auth` | Initiates an authentication request via the browser |
+| `/token` | Exchanges an authorization code or refresh token under permitted grants |
+| `/certs` | Publishes public keys in JWKS format |
+| `/userinfo` | Returns claims for requests carrying an appropriate access token |
+| `/logout` | Participates in protocol-based logout flows |
+| `/revoke` | Receives token revocation requests according to policy |
+| `/token/introspect` | Queries token status with appropriate client authentication |
 
-Phương thức HTTP, tham số và yêu cầu xác thực khác nhau giữa các endpoint; không mặc định tất cả đều là `GET`. Discovery và mô tả endpoint chính thức là cơ sở tích hợp. [Endpoint OpenID Connect của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
+HTTP methods, parameters, and authentication requirements differ across endpoints; do not assume all of them use `GET`. Discovery and official endpoint specifications are the basis for integration. [Keycloak OpenID Connect Endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
 
-### 6.3. Luồng trình duyệt và luồng máy chủ
+### 6.3. Browser Flow and Server Flow
 
-Xét một ứng dụng web có backend giữ phiên và dùng Authorization Code Flow với PKCE:
+Consider a web application with a backend holding sessions and using Authorization Code Flow with PKCE:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant W as Ứng dụng web
+    participant U as Browser
+    participant W as Web application
     participant K as Keycloak
-    participant API as API nghiệp vụ
-    U->>W: Mở tài nguyên cần đăng nhập
-    W-->>U: Chuyển hướng đến authorization endpoint
+    participant API as Business API
+    U->>W: Open resource requiring login
+    W-->>U: Redirect to authorization endpoint
     U->>K: Authorization request + PKCE challenge
-    K-->>U: Đăng nhập / MFA nếu cần
-    K-->>U: Chuyển hướng về callback với code và state
-    U->>W: Gọi callback của ứng dụng
-    W->>W: Kiểm tra state và ngữ cảnh yêu cầu
-    W->>K: Đổi code tại token endpoint + PKCE verifier
+    K-->>U: Login / MFA if needed
+    K-->>U: Redirect to callback with code and state
+    U->>W: Call application callback
+    W->>W: Validate state and request context
+    W->>K: Exchange code at token endpoint + PKCE verifier
     K-->>W: Token response
-    W->>W: Xác minh phản hồi OIDC, tạo phiên ứng dụng
-    W->>API: Gọi API với access token phù hợp
-    API-->>W: Kết quả sau kiểm tra token và quyền
-    W-->>U: Nội dung ứng dụng
+    W->>W: Verify OIDC response, create application session
+    W->>API: Call API with appropriate access token
+    API-->>W: Result after token and permission checks
+    W-->>U: Application content
 ```
 
-Đây là một mô hình triển khai cụ thể. Ứng dụng trình duyệt thuần hoặc ứng dụng di động có vị trí xử lý callback và giữ token khác, nhưng vẫn cần tuân thủ quy tắc của loại client và luồng giao thức tương ứng.
+This is one specific deployment model. Pure browser applications or mobile apps handle callbacks and store tokens in different locations, yet must still follow the rules for their client type and protocol flow.
 
-Ba URL phải được phân biệt:
+Three URLs must be distinguished:
 
 ```text
-https://sso.example.com/.../auth       Endpoint của Keycloak
-https://learn.example.com/oidc/callback Callback do ứng dụng sở hữu
-https://api.example.com/courses       API nghiệp vụ
+https://sso.example.com/.../auth       Keycloak endpoint
+https://learn.example.com/oidc/callback Callback owned by the application
+https://api.example.com/courses       Business API
 ```
 
-Callback của ứng dụng không phải endpoint Keycloak. API nghiệp vụ cũng không được thay thế bằng `/userinfo`; thông tin danh tính và dữ liệu khóa học là hai loại tài nguyên khác nhau.
+The application callback is not a Keycloak endpoint. Nor should the business API be replaced by `/userinfo`; identity attributes and course data are two different resource types.
 
-### 6.4. Phân biệt token và phiên
+### 6.4. Distinguishing Tokens and Sessions
 
-- **ID token** phục vụ client xử lý kết quả xác thực; không lấy nó làm access token mặc định để gọi mọi API.
-- **Access token** được gửi đến resource server phù hợp; resource server kiểm tra tính hợp lệ và quyền.
-- **Refresh token** được dùng theo chính sách để yêu cầu token mới; không gửi nó đến API nghiệp vụ.
-- **Phiên SSO tại Keycloak** và **phiên ứng dụng** có vòng đời và cơ chế kết thúc riêng.
+- **ID token** serves the client processing authentication results; do not treat it as a default access token to call every API.
+- **Access token** is sent to an appropriate resource server; the resource server validates its validity and permissions.
+- **Refresh token** is used per policy to request new tokens; do not send it to business APIs.
+- **SSO session at Keycloak** and **application session** have separate lifecycles and termination mechanisms.
 
-Ví dụ, người dùng kết thúc phiên tại Keycloak nhưng ứng dụng vẫn giữ cookie phiên cục bộ. Nếu ứng dụng không xử lý đăng xuất và vòng đời phiên đúng, giao diện có thể còn hiển thị trạng thái đã đăng nhập. Ngược lại, xóa cookie ứng dụng không tự bảo đảm rằng phiên SSO đã kết thúc.
+For example, a user terminates their session at Keycloak, yet the application still holds a local session cookie. If the application does not handle logout and session lifecycles properly, the UI may continue showing a logged-in state. Conversely, deleting the application cookie does not guarantee that the SSO session has ended.
 
-Khi API xác minh JWT bằng JWKS, nó còn phải kiểm tra các ràng buộc như issuer, audience dự kiến, thời gian hiệu lực và chính sách thuật toán. “Xác minh được chữ ký” chưa đủ để kết luận token được phép gọi API này.
+When an API verifies a JWT using JWKS, it must also validate constraints such as issuer, expected audience, validity period, and algorithm policy. "Signature verified" is not enough to conclude the token is allowed to call this API.
 
-Việc một API xác minh JWT cục bộ cũng có nghĩa nó không tự hỏi Keycloak về trạng thái phiên trong mỗi yêu cầu. Không hứa rằng mọi access token đã phát hành sẽ lập tức mất tác dụng ở mọi API chỉ vì người dùng nhấn đăng xuất.
+The fact that an API verifies JWTs locally also means it does not automatically query Keycloak about session status on every request. Do not promise that every issued access token will immediately stop working across all APIs just because the user clicked logout.
 
-## 7. SAML: cùng mục tiêu SSO, hợp đồng thông điệp khác
+## 7. SAML: Same SSO Goal, Different Message Contract
 
-Khi Keycloak là SAML Identity Provider, ứng dụng đóng vai trò Service Provider. Thay vì xử lý các token OIDC qua cùng một bộ endpoint, hai bên trao đổi thông điệp SAML theo binding và cấu hình đã thống nhất.
+When Keycloak acts as a SAML Identity Provider, the application acts as a Service Provider. Instead of exchanging OIDC tokens over the same endpoint set, the two sides exchange SAML messages according to agreed bindings and configuration.
 
-Một URL metadata thường gặp:
+A common metadata URL:
 
 ```text
 https://sso.example.com/realms/acme/protocol/saml/descriptor
 ```
 
-Metadata giúp phía tích hợp lấy thông tin định danh và endpoint phù hợp. Keycloak công bố metadata này để hỗ trợ cấu hình SAML. [Tài liệu cấu hình SAML của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc).
+Metadata helps the integrating side obtain identity details and appropriate endpoints. Keycloak publishes this metadata to support SAML configuration. [Keycloak SAML Configuration Documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc).
 
-Khi kiểm tra tích hợp, xác định các điểm sau:
+When checking an integration, verify the following points:
 
-1. **Entity ID:** danh tính của IdP và SP có khớp cấu hình hai phía không.
-2. **Binding:** thông điệp được truyền bằng cơ chế nào theo cấu hình.
-3. **ACS của ứng dụng:** địa chỉ do SP sở hữu để nhận phản hồi SAML.
-4. **Chữ ký và chứng thư:** bên nhận phải kiểm tra theo cấu hình tin cậy.
-5. **Thời gian và ngữ cảnh:** assertion phải phù hợp bên nhận và yêu cầu đăng nhập.
+1. **Entity ID:** do the IdP and SP identities match the configuration on both sides?
+2. **Binding:** by what configured mechanism are messages transmitted?
+3. **Application ACS:** the address owned by the SP to receive SAML responses.
+4. **Signatures and certificates:** the receiving side must verify according to trust configuration.
+5. **Timestamps and context:** the assertion must match the intended recipient and login request.
 
-Không dùng thuật ngữ “callback” như thể OIDC redirect URI và SAML ACS có cùng cấu trúc thông điệp. Chúng đều có thể là điểm trở về ứng dụng nhưng được kiểm tra theo hai giao thức khác nhau.
+Do not use the term "callback" as if an OIDC redirect URI and a SAML ACS share the same message structure. Both can serve as return points to the application, but they are validated under two different protocols.
 
-Nếu Keycloak liên kết với một IdP bên ngoài, Keycloak còn có vai trò ở phía nhận thông điệp từ IdP đó. Khi đọc log, cần biết đang điều tra chặng **ứng dụng ↔ Keycloak** hay **Keycloak ↔ IdP ngoài**. Hai chặng có client, metadata và callback tương ứng; sửa callback ở sai chặng thường không giải quyết lỗi.
+If Keycloak brokers to an external IdP, Keycloak also acts on the receiving side for messages from that IdP. When reading logs, know whether you are investigating the **application ↔ Keycloak** leg or the **Keycloak ↔ external IdP** leg. The two legs have corresponding clients, metadata, and callbacks; fixing the callback on the wrong leg usually does not resolve the error.
 
-## 8. Công bố endpoint và ranh giới tin cậy
+## 8. Exposing Endpoints and Trust Boundaries
 
-### 8.1. Public không đồng nghĩa vô điều kiện
+### 8.1. Public Does Not Mean Unconditional
 
-Người dùng bên ngoài thường cần truy cập trang đăng nhập và các endpoint giao thức liên quan. Một số tài nguyên như discovery hoặc khóa công khai được thiết kế để client lấy về mà không cần phiên người dùng. Tuy vậy, việc công bố đường dẫn không miễn yêu cầu HTTPS, kiểm tra tham số, kiểm soát tải hoặc quan sát sự kiện.
+External users typically need access to the login page and related protocol endpoints. Certain resources such as discovery or public keys are designed for clients to fetch without a user session. However, exposing a path does not waive requirements for HTTPS, parameter validation, rate control, or event observability.
 
-Ngược lại, endpoint `/token` có thể cần được ứng dụng di động hoặc trình duyệt truy cập tùy kiến trúc. Không áp dụng quy tắc “mọi token request chỉ được phép trong mạng nội bộ” nếu chưa kiểm tra các loại client thực tế.
+Conversely, the `/token` endpoint may need to be reachable by mobile or browser applications depending on architecture. Do not apply a blanket rule that "every token request is only allowed from the internal network" without checking actual client types.
 
-Hãy xây ma trận truy cập từ luồng sử dụng:
+Build an access matrix from usage flows:
 
-| Nhóm truy cập | Ví dụ đường đi | Câu hỏi thiết kế |
+| Access group | Example paths | Design questions |
 |---|---|---|
-| Người dùng cuối | Trang đăng nhập, Account Console | Người dùng ngoài mạng công ty có cần dùng không? |
-| Client theo giao thức | Discovery, token, JWKS, metadata | Client chạy ở đâu và xác thực với endpoint như thế nào? |
-| Quản trị viên | Admin Console | Có đi qua VPN, cổng quản trị và MFA không? |
-| Công cụ quản trị | Admin REST API | Dịch vụ nào được gọi, đến realm nào, với quyền gì? |
-| Hệ thống giám sát | Endpoint vận hành được cấu hình riêng | Đường giám sát có độc lập với đường đăng nhập không? |
+| End users | Login page, Account Console | Do users outside the corporate network need access? |
+| Protocol clients | Discovery, token, JWKS, metadata | Where do clients run and how do they authenticate to endpoints? |
+| Administrators | Admin Console | Does access go through VPN, an admin gateway, and MFA? |
+| Admin tools | Admin REST API | Which services are allowed to call it, for which realm, and with what permissions? |
+| Monitoring systems | Separately configured operational endpoints | Is the monitoring path independent from the login path? |
 
-Không coi endpoint kiểm tra sức khỏe hoặc metrics là một phần của hợp đồng OIDC/SAML. Vị trí và cách công bố các endpoint vận hành cần được xác định theo cấu hình triển khai cụ thể.
+Do not treat health check or metrics endpoints as part of the OIDC/SAML contract. The location and exposure of operational endpoints must be determined by the specific deployment configuration.
 
-### 8.2. Hostname quản trị riêng chưa phải tường lửa
+### 8.2. A Separate Admin Hostname Is Not a Firewall
 
-Có thể công bố giao diện quản trị bằng hostname riêng, ví dụ `admin.example.com`. Tuy nhiên, cấu hình `hostname-admin` không tự ngăn truy cập Admin REST API qua hostname frontend. Muốn giới hạn API quản trị, phải thực thi quy tắc phù hợp ở reverse proxy hoặc lớp mạng. [Tài liệu cấu hình hostname Keycloak](https://www.keycloak.org/server/hostname).
+You can expose the admin UI on a dedicated hostname, such as `admin.example.com`. However, configuring `hostname-admin` does not automatically block Admin REST API access through the frontend hostname. To restrict the admin API, you must enforce appropriate rules at the reverse proxy or network layer. [Keycloak Hostname Configuration Guide](https://www.keycloak.org/server/hostname).
 
-Từ đó có thể suy ra yêu cầu kiểm chứng khi triển khai: thử cả hostname công khai lẫn hostname quản trị với các đường quản trị cần bảo vệ. Kiểm tra riêng `/admin/.../console/` và `/admin/realms/...`; việc chặn giao diện chưa chứng minh API đã bị chặn.
+This implies a concrete verification step during deployment: test both the public hostname and the admin hostname against protected admin paths. Check `/admin/.../console/` and `/admin/realms/...` separately; blocking the UI does not prove the API is blocked.
 
-Quy tắc định tuyến cần được kiểm thử sau các thay đổi ingress. Không mở lại toàn bộ đường quản trị để chữa một lỗi tài nguyên tĩnh mà chưa hiểu nguyên nhân.
+Routing rules must be tested after ingress changes. Do not reopen all administrative paths to fix a static asset error without understanding the root cause.
 
-### 8.3. Issuer là danh tính logic, không chỉ là địa chỉ mạng
+### 8.3. Issuer Is a Logical Identity, Not Just a Network Address
 
-Giả sử token chứa:
+Suppose a token contains:
 
 ```json
 {
   "iss": "https://sso.example.com/realms/acme",
-  "sub": "subject-minh-hoa"
+  "sub": "illustrative-subject"
 }
 ```
 
-Ứng dụng đã cấu hình tin issuer này sẽ không nên chấp nhận tùy ý một issuer khác như:
+An application configured to trust this issuer should not arbitrarily accept a different issuer such as:
 
 ```text
 http://keycloak-internal:8080/realms/acme
 ```
 
-Hai URL có thể trỏ về cùng cụm máy chủ, nhưng điều đó không khiến chúng trở thành cùng một giá trị issuer trong kiểm tra giao thức. Nếu cần đường mạng nội bộ cho một số lời gọi backend, phải thiết kế hostname, discovery và xác minh token nhất quán với khả năng được hỗ trợ; không giải quyết bằng cách bỏ kiểm tra issuer.
+Both URLs may point to the same server cluster, but that does not make them the same issuer value in protocol verification. If an internal network path is needed for certain backend calls, hostname, discovery, and token validation must be designed consistently with supported capabilities; do not resolve it by disabling issuer validation.
 
-Reverse proxy cũng phải chuyển đúng thông tin scheme và host theo cấu hình đáng tin cậy. Nếu máy chủ tạo link đăng nhập hoặc callback bằng sai scheme/host, người dùng có thể gặp vòng lặp chuyển hướng, URL nội bộ hoặc lỗi callback không hợp lệ.
+The reverse proxy must also forward accurate scheme and host information according to trusted configuration. If the server generates login links or callbacks using the wrong scheme/host, users can encounter redirect loops, internal URLs, or invalid callback errors.
 
-### 8.4. Giữ thông tin xác thực khỏi nơi không cần thiết
+### 8.4. Keep Credentials Out of Unnecessary Places
 
-Các công việc cụ thể cần được thiết kế gồm:
+Specific design tasks include:
 
-- Không đưa client secret vào mã tải xuống trình duyệt.
-- Không chuyển token qua query string tùy ý để tiện điều hướng.
-- Không ghi access token, refresh token, authorization code hoặc cookie phiên vào log phân tích thông thường.
-- Dùng callback đã đăng ký cụ thể; chỉ mở rộng phạm vi khi có nhu cầu và đánh giá rõ.
-- Cấu hình CORS theo client thật; không dùng CORS như cơ chế phân quyền API.
-- Bảo vệ tài khoản quản trị và đường tự động hóa quản trị tương xứng với tác động của chúng.
+- Do not place client secrets in code downloaded to the browser.
+- Do not pass tokens via arbitrary query strings for navigation convenience.
+- Do not write access tokens, refresh tokens, authorization codes, or session cookies into routine analytics logs.
+- Use specifically registered callbacks; widen scope only with clear need and review.
+- Configure CORS according to real clients; do not use CORS as an API authorization mechanism.
+- Protect administrative accounts and administrative automation paths commensurate with their impact.
 
-Những điểm trên áp dụng cho mọi nền tảng tích hợp; không phụ thuộc framework xử lý HTTP của ứng dụng.
+These points apply across all integration platforms and do not depend on the application's HTTP framework.
 
-## 9. Tình huống chẩn đoán theo bề mặt
+## 9. Surface-Based Diagnostic Scenarios
 
-| Hiện tượng | Kiểm tra đầu tiên | Cách diễn giải cần tránh |
+| Symptom | First check | Interpretation to avoid |
 |---|---|---|
-| Console mở được nhưng gọi API quản trị nhận `403` | Token, quyền thực tế và realm đích | “Đăng nhập được nghĩa là có toàn quyền” |
-| Discovery trả URL dùng hostname nội bộ | Cấu hình hostname, proxy và base path | “Ứng dụng cứ thay mọi URL bằng chuỗi khác là được” |
-| Đăng nhập xong báo redirect URI không hợp lệ | Callback được gửi và danh sách cho phép của đúng client | “Mở wildcard toàn bộ domain để hết lỗi” |
-| API từ chối token | Issuer, audience, loại token, thời hạn và chữ ký | “JWT đọc được bằng công cụ giải mã nên hợp lệ” |
-| Account Console không hiện tính năng mong đợi | Quyền, chính sách và cấu hình tài khoản | “Người dùng phải được cấp quyền quản trị” |
-| Người dùng đã logout nhưng ứng dụng còn phiên | Phiên cục bộ và luồng logout của ứng dụng | “Một thao tác logout luôn xóa mọi trạng thái ở mọi nơi” |
-| Metadata SAML hợp lệ nhưng SP từ chối phản hồi | Entity ID, ACS, binding, chữ ký và thời gian | “Lấy được XML nghĩa là SSO đã hoạt động” |
-| Admin Console bị chặn nhưng Admin REST vẫn truy cập được | Rule ingress cho từng đường dẫn và hostname | “Hostname quản trị riêng đã đủ giới hạn mạng” |
+| Console opens, but calling Admin API returns `403` | Token, actual permissions, and target realm | "Being able to log in means full permissions" |
+| Discovery returns URLs with an internal hostname | Hostname, proxy, and base path configuration | "The application can just string-replace every URL" |
+| Invalid redirect URI reported after login | Sent callback and allowlist of the right client | "Open a domain-wide wildcard to clear the error" |
+| API rejects token | Issuer, audience, token type, expiration, and signature | "Since a decoder tool can read the JWT, it is valid" |
+| Account Console lacks expected features | Permissions, policies, and account configuration | "The user must be granted admin rights" |
+| User logged out, but app still has a session | Local session and application logout flow | "One logout action always clears all state everywhere" |
+| SAML metadata is valid, but SP rejects response | Entity ID, ACS, binding, signature, and timestamps | "Fetching XML means SSO already works" |
+| Admin Console is blocked, but Admin REST is reachable | Ingress rules per path and hostname | "A dedicated admin hostname is enough network restriction" |
 
-Mã HTTP chỉ là một tín hiệu. Ví dụ `404` có thể bắt nguồn từ đường dẫn sai, prefix sai hoặc tài nguyên không tồn tại. Cần xem phản hồi của đúng tầng: reverse proxy, Keycloak hay ứng dụng nghiệp vụ.
+An HTTP status code is only a signal. For instance, `404` could originate from a wrong path, wrong prefix, or nonexistent resource. Inspect the response from the right layer: reverse proxy, Keycloak, or business application.
 
-Khi dùng công cụ mạng của trình duyệt, hãy xác định request thuộc một trong ba nhóm: tài nguyên giao diện, thông điệp giao thức hoặc API quản trị. Từ đó mới chọn log và cấu hình cần xem. Trước khi chia sẻ ảnh chụp hoặc HAR, loại bỏ cookie, token và dữ liệu nhạy cảm.
+When using browser developer tools, classify the request into one of three groups: UI resources, protocol messages, or admin APIs. Only then choose which logs and configurations to inspect. Before sharing screenshots or HAR captures, strip cookies, tokens, and sensitive data.
 
-## 10. Bài thực hành: lập bản đồ cho một realm thử nghiệm
+## 10. Lab Exercise: Mapping a Test Realm
 
-Bài thực hành này chỉ cần môi trường thử nghiệm và các quyền đọc phù hợp. Không thay đổi cấu hình production để minh họa.
+This lab requires only a test environment and appropriate read permissions. Never modify production configuration for demonstration purposes.
 
-### Bước 1: Xác định URL gốc và issuer
+### Step 1: Identify Base URL and Issuer
 
-Ghi lại từ cấu hình triển khai đã biết:
+Record from the known deployment configuration:
 
 ```text
-URL gốc: https://sso.example.com
+Base URL: https://sso.example.com
 Realm: acme
-Issuer dự kiến: https://sso.example.com/realms/acme
+Expected issuer: https://sso.example.com/realms/acme
 ```
 
-Nếu có base path, đưa nó vào cả ba giá trị tương ứng. Xác định các giá trị này từ nguồn tin cậy, không lấy từ một đường link người lạ cung cấp.
+If there is a base path, include it in all three values accordingly. Determine these values from a trusted source, not from a link supplied by an unknown party.
 
-### Bước 2: Đọc discovery
+### Step 2: Read Discovery
 
-Ví dụ PowerShell chỉ đọc discovery, không gửi credential:
+Read-only PowerShell example without sending credentials:
 
 ```powershell
 $issuer = 'https://sso.example.com/realms/acme'
@@ -391,50 +391,50 @@ $discovery = Invoke-RestMethod -Uri "$issuer/.well-known/openid-configuration"
 $discovery | Select-Object issuer, authorization_endpoint, token_endpoint, jwks_uri
 ```
 
-Đối chiếu:
+Verify:
 
-- `issuer` có đúng giá trị mà ứng dụng sẽ tin không.
-- Endpoint có dùng HTTPS và hostname dự kiến không.
-- Có xuất hiện hostname nội bộ, cổng bất thường hoặc thiếu base path không.
+- Does `issuer` match the exact value the application will trust?
+- Do endpoints use HTTPS and the expected hostname?
+- Are any internal hostnames, unexpected ports, or missing base paths appearing?
 
-Không sửa thủ công phản hồi discovery rồi coi cấu hình máy chủ đã đúng.
+Do not manually patch the discovery response and consider the server configuration fixed.
 
-### Bước 3: Lập bảng quyền truy cập
+### Step 3: Build an Access Matrix
 
-Với từng bề mặt, ghi rõ ai cần truy cập và bằng đường mạng nào. Ví dụ:
+For each surface, specify who needs access and over which network path. Example:
 
 ```text
-Người học ngoài Internet → giao thức đăng nhập và Account Console
-Quản trị viên qua VPN → Admin Console
-Công cụ đồng bộ nội bộ → Admin REST API, quyền hạn được giới hạn
-Ứng dụng web → discovery, token và JWKS theo thiết kế tích hợp
+External learners → login protocol and Account Console
+Administrators over VPN → Admin Console
+Internal sync tool → Admin REST API, restricted permissions
+Web application → discovery, token, and JWKS per integration design
 ```
 
-Đây là dữ liệu đầu vào cho thiết kế ingress và phân quyền, không phải một cấu hình duy nhất phù hợp mọi hệ thống.
+This serves as input to ingress and authorization design, not a one-size-fits-all configuration.
 
-### Bước 4: Theo dõi một vòng đăng nhập
+### Step 4: Trace a Login Round-Trip
 
-Dùng client thử nghiệm đã đăng ký đúng callback. Quan sát:
+Use a test client with a properly registered callback. Observe:
 
-1. Request khởi tạo đến authorization endpoint.
-2. Trang đăng nhập hoặc việc tái sử dụng phiên SSO.
-3. Lần chuyển hướng về callback thuộc ứng dụng.
-4. Việc ứng dụng hoàn tất vòng giao thức và tạo phiên của nó.
-5. Request từ ứng dụng đến API nghiệp vụ.
+1. The initial request to the authorization endpoint.
+2. The login page or reuse of an SSO session.
+3. The redirect back to the application-owned callback.
+4. The application completing the protocol round-trip and creating its session.
+5. Requests from the application to the business API.
 
-Với mô hình backend đổi code, bước gọi token endpoint xảy ra giữa hai máy chủ; không kết luận “thiếu token request” chỉ vì trình duyệt không hiển thị request đó.
+In a backend code-exchange model, the token endpoint call occurs server-to-server; do not conclude "missing token request" simply because the browser does not display that request.
 
-### Bước 5: Giải thích ranh giới đăng xuất
+### Step 5: Explain Logout Boundaries
 
-Mô tả riêng ba trạng thái: phiên ứng dụng, phiên SSO và token mà API có thể còn chấp nhận theo chính sách. Ghi rõ cơ chế nào làm từng trạng thái hết hiệu lực. Nếu chưa xác định được, đó là một điểm thiết kế cần làm rõ trước khi cam kết hành vi logout với người dùng.
+Separately describe three states: the application session, the SSO session, and tokens that APIs may still accept under policy. Specify which mechanism invalidates each state. If any cannot be determined, it is a design point to clarify before promising logout behavior to users.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một người dùng mở được Account Console có được quyền gọi API sửa client không? Hãy nêu tầng phải kiểm tra quyền.
-2. Tại sao callback OIDC phải thuộc ứng dụng mà không phải đường dẫn Admin Console?
-3. Có thể dùng JWKS để biết một tài khoản vừa bị quản trị viên kết thúc phiên hay không?
-4. Nếu `hostname-admin` đã cấu hình riêng, cần kiểm tra thêm điều gì ở hostname công khai?
-5. Vì sao issuer nội bộ và issuer công khai không thể được hoán đổi tùy ý dù cùng trỏ về một cụm Keycloak?
-6. Một ứng dụng SAML đã tải được metadata nhưng đăng nhập vẫn thất bại; cần phân biệt những hợp đồng nào giữa IdP và SP?
+1. Does a user who can open the Account Console have permission to call the API to modify clients? State the layer where permissions must be checked.
+2. Why must an OIDC callback belong to the application rather than an Admin Console path?
+3. Can JWKS be used to know whether an account just had its session terminated by an administrator?
+4. If `hostname-admin` is configured separately, what else must be checked on the public hostname?
+5. Why can internal and external issuers not be swapped arbitrarily even though both point to the same Keycloak cluster?
+6. A SAML application has downloaded metadata, yet login still fails; which contracts between IdP and SP must be distinguished?
 
-Một câu trả lời tốt cần nêu rõ chủ thể, endpoint, realm, loại thông điệp và nơi kiểm tra quyền. Chỉ nói “Keycloak xử lý đăng nhập” chưa đủ để thiết kế hoặc vận hành hệ thống danh tính tập trung.
+A strong answer clearly states the actor, endpoint, realm, message type, and where permissions are enforced. Simply saying "Keycloak handles login" is not sufficient to design or operate a centralized identity system.

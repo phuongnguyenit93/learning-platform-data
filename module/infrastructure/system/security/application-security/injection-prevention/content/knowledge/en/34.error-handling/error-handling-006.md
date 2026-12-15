@@ -1,32 +1,32 @@
-# Fail closed: xử lý lỗi theo hướng không mở quyền, không thực thi hành động nguy hiểm
+# Fail Closed: Handling Errors Without Opening Permissions or Executing Dangerous Actions
 
-> **Chương:** Error handling  
-> **Bài học:** Fail closed  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, với tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Error handling  
+> **Lesson:** Fail closed  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — examining injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax. Topics connect SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection with parameterization, output encoding, testing, and context-specific defenses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **fail closed**, **fail open**, **fail safe** và **deny by default** theo quyết định bảo mật.
-2. Xác định “trạng thái an toàn” khi lỗi xảy ra ở validation, authentication, authorization, policy engine, parser, database, audit/queue hoặc downstream service.
-3. Phân biệt **lỗi kỹ thuật** với **quyết định từ chối hợp lệ**, và không vô tình cấp quyền qua exception/catch/fallback.
-4. Biết đặt security gate **trước side effects**, thực hiện transaction rollback/cancellation và kiểm soát tác vụ bất đồng bộ.
-5. Thiết kế một kết quả policy dạng **Permit / Deny / Indeterminate**; xử lý `Indeterminate` bằng từ chối tại điểm enforcement khi không có quyền đã được chứng minh.
-6. Trả HTTP error nhất quán mà không để lộ stack trace, query text, PII hoặc nội bộ policy.
-7. Biết những ngoại lệ có chủ đích: static public content, health readiness, emergency operations, circuit breaker và cache read-only có chính sách riêng.
-8. Viết ví dụ an toàn với Python/FastAPI, Node.js/Express, Java/Spring, Go và PostgreSQL.
-9. Kiểm thử khi policy/DB/network không sẵn sàng, validation lỗi, timeout, race, partial commit, retry, DLQ và sai lệch giữa các tầng.
-10. Đánh giá trade-off giữa **confidentiality/integrity và availability** mà không tuyên bố “fail closed” có nghĩa là mọi request phải trả `403` khi có sự cố.
+1. Explain **fail closed**, **fail open**, **fail safe**, and **deny by default** in security decisions.
+2. Identify the "safe state" when errors occur in validation, authentication, authorization, policy engines, parsers, databases, audit/queues, or downstream services.
+3. Distinguish **technical failures** from **valid denial decisions**, and avoid accidentally granting access through `exception`/`catch`/fallback paths.
+4. Place security gates **before side effects**, perform transaction rollbacks/cancellations, and control asynchronous tasks.
+5. Design a **Permit / Deny / Indeterminate** policy outcome; handle `Indeterminate` by refusing execution at the enforcement point whenever authorization is unproven.
+6. Return consistent HTTP errors without leaking stack traces, query text, PII, or internal policy details.
+7. Recognize intentional exceptions: static public content, health readiness, emergency operations, circuit breakers, and read-only caches with explicit policies.
+8. Write safe examples with Python/FastAPI, Node.js/Express, Java/Spring, Go, and PostgreSQL.
+9. Test policy/DB/network unavailability, validation failures, timeouts, races, partial commits, retries, DLQs, and cross-layer mismatches.
+10. Evaluate trade-offs between **confidentiality/integrity and availability** without claiming "fail closed" means returning `403` for every outage.
 
-## 1. Fail closed là gì?
+## 1. What Is Fail Closed?
 
-**Fail closed** là một nguyên tắc thiết kế: **khi một thành phần bảo mật không thể xác nhận rằng thao tác được phép, hệ thống không tự động coi thao tác đó là được phép**.
+**Fail closed** is a design principle: **when a security component cannot confirm that an operation is permitted, the system does not automatically treat that operation as permitted**.
 
-Ví dụ: một ứng dụng chỉ được trả dữ liệu tài khoản sau khi xác minh người gọi và quyền đối với tài khoản. Nếu authorization service timeout, hành vi an toàn với dữ liệu được bảo vệ là **không trả dữ liệu**, thay vì giả định rằng user có quyền.
+For example, an application must only return account data after verifying the caller and their permission for that account. If the authorization service times out, the safe behavior for protected data is **not returning the data**, rather than assuming the user is authorized.
 
 ```text
-Yêu cầu đọc dữ liệu nhạy cảm
+Request to read sensitive data
              |
              v
        Authorization?
@@ -34,50 +34,50 @@ Yêu cầu đọc dữ liệu nhạy cảm
        Permit    Deny / Unknown / Error
          |               |
          v               v
-  Có thể tiếp tục      Không tiết lộ dữ liệu
-  theo điều kiện       lỗi được xử lý có kiểm soát
+  May proceed under   Do not disclose data;
+  conditions          error handled safely
 ```
 
-**Không có bằng chứng “được phép” không được biến thành “được phép”.** Tuy vậy, điều này không nhất thiết có nghĩa hệ thống ngừng mọi chức năng: có thể vẫn phục vụ nội dung công khai hoặc trạng thái read-only có policy rõ.
+**Absence of proof of permission must never become permission.** However, this does not necessarily mean the entire system halts: public content or a read-only state governed by an explicit policy can still be served.
 
-## 2. Fail closed khác fail open thế nào?
+## 2. How Does Fail Closed Differ From Fail Open?
 
-| Tiêu chí | Fail closed | Fail open |
+| Criterion | Fail Closed | Fail Open |
 |---|---|---|
-| Khi security decision không khả dụng | Không cho thao tác được bảo vệ | Tiếp tục cho phép theo fallback |
-| Bảo vệ confidentiality/integrity | Thường mạnh hơn với hành động đặc quyền | Có nguy cơ mở quyền ngoài ý định |
-| Tác động availability | Có thể từ chối request hợp lệ trong outage | Có thể duy trì dịch vụ |
-| Dùng phù hợp | Authn/authz, dữ liệu nhạy cảm, thay quyền, thanh toán, lệnh điều khiển | Chức năng thật sự công khai/ít rủi ro, nếu được phê duyệt |
-| Yêu cầu vận hành | Observability, error classification, bounded retry, rollback | Chứng minh rủi ro chấp nhận được, audit, time-bound exception |
-| Phân biệt lỗi | Deny vs indeterminate, không mask thành `403` mọi lúc | Không tự biến mọi exception thành allow |
+| When security decision is unavailable | Disallows protected operation | Continues allowing via fallback |
+| Confidentiality/integrity protection | Stronger for privileged actions | Risks unintended access |
+| Availability impact | May reject valid requests during an outage | May keep service running |
+| Appropriate use | Authn/authz, sensitive data, privilege changes, payments, control commands | Truly public/low-risk features, if explicitly approved |
+| Operational needs | Observability, error classification, bounded retries, rollback | Proven acceptable risk, auditing, time-bound exceptions |
+| Error distinction | Deny vs. indeterminate; do not mask everything as `403` | Never turn arbitrary exceptions into allow |
 
-Ví dụ chính sách không an toàn:
+Unsafe policy example:
 
 ```python
 try:
     allowed = policy_service.is_allowed(user, action, resource)
 except Exception:
-    allowed = True  # Fail open ngoài ý muốn.
+    allowed = True  # Unintended fail open.
 
 if allowed:
     perform_sensitive_action()
 ```
 
-Đúng hơn: **chỉ tiếp tục khi có một quyết định permit hợp lệ, có nguồn đáng tin và còn hiệu lực**.
+Better: **proceed only when holding a valid, trusted, non-expired permit decision**.
 
-## 3. Fail safe, fail secure, fail closed và availability
+## 3. Fail Safe, Fail Secure, Fail Closed, and Availability
 
-Các thuật ngữ có ngữ cảnh khác nhau:
+These terms have distinct contexts:
 
-- **Fail closed / fail secure:** ưu tiên không cấp quyền truy cập hay thực hiện hành động được bảo vệ nếu không xác minh được điều kiện an toàn.
-- **Fail open:** cho luồng tiếp tục dù một kiểm soát không hoạt động; đôi khi chấp nhận được cho tính năng không nhạy cảm sau threat assessment.
-- **Fail safe:** đưa hệ thống về trạng thái ít gây hại nhất; trong hệ thống vật lý, trạng thái an toàn cho tính mạng có thể là **mở cửa thoát hiểm**, trái với cách hiểu máy móc “mọi thứ phải khóa”.
-- **Deny by default:** không có grant rõ thì không có quyền; là policy nền tảng kể cả khi không có exception.
-- **Graceful degradation:** giữ chức năng thật sự an toàn khi một dependency lỗi, ví dụ ngừng chức năng ghi nhưng vẫn hiển thị nội dung công khai có sẵn.
+- **Fail closed / fail secure:** prioritize withholding access or halting protected actions when safety conditions cannot be verified.
+- **Fail open:** allow flow to proceed despite a control failure; occasionally acceptable for non-sensitive features after threat assessment.
+- **Fail safe:** transition the system to the least harmful state; in physical systems, the life-safety state might mean **unlocking emergency exits**, contrary to a mechanical assumption that "everything must lock."
+- **Deny by default:** without an explicit grant, no permission exists; a baseline policy even without exceptions.
+- **Graceful degradation:** preserve genuinely safe functionality when a dependency fails—for instance, disabling writes while continuing to serve existing public content.
 
-Điểm quan trọng: **“closed” là trạng thái bảo mật của hành động**, không nhất thiết là “đóng mọi kết nối”, “trả cùng một HTTP status”, hoặc “phá hủy hệ thống khi lỗi”.
+Key point: **"closed" refers to the security state of the action**, not necessarily "closing every socket," "returning the exact same HTTP status," or "crashing the system on error."
 
-## 4. Fail closed trong mô hình phòng ngừa injection
+## 4. Fail Closed in the Injection Prevention Model
 
 ```text
 External input
@@ -104,31 +104,31 @@ Transaction commit / bounded side effects
 Context-aware output encoding
 ```
 
-Mỗi **security-critical gate** phải có invariant:
+Every **security-critical gate** must uphold an invariant:
 
-> Nếu không xác minh được điều kiện bắt buộc của bước đó, không đi tiếp tới sink hoặc side effect cần điều kiện ấy.
+> If that step's mandatory condition cannot be verified, do not proceed to the sink or side effect that depends on it.
 
-Ví dụ:
+Examples:
 
-- Input validation lỗi → không dùng raw JSON làm NoSQL filter.
-- Policy engine timeout → không mặc định cho query bảng bí mật.
-- SQL preparation/parameter binding lỗi → **không fallback** sang string concatenation.
-- Sanitizer HTML lỗi → không render raw HTML như “phương án dự phòng”.
-- Kết nối audit sink lỗi với tác vụ được yêu cầu audit bắt buộc trước commit → xử lý theo chính sách fail-closed đã định.
-- DNS/IP destination check lỗi → không gửi HTTP request tới URL không được xác minh.
-- Tool authorization trong agent lỗi → không gọi tool có hiệu lực ngoài.
+- Input validation fails → do not use raw JSON as a NoSQL filter.
+- Policy engine times out → do not allow querying secret tables by default.
+- SQL preparation/parameter binding fails → **never fall back** to string concatenation.
+- HTML sanitizer fails → never render raw HTML as a "backup plan".
+- Audit sink connection fails on an operation requiring mandatory pre-commit auditing → follow the defined fail-closed policy.
+- DNS/IP destination check fails → do not send outbound HTTP requests to unverified URLs.
+- Agent tool authorization fails → do not invoke tools with external side effects.
 
-## 5. Quyết định bảo mật không chỉ là boolean
+## 5. Security Decisions Are More Than Booleans
 
-Một security gate đơn giản thường dùng `true/false`, nhưng thực tế có ít nhất ba trạng thái:
+A naive security gate uses `true/false`, yet real systems have at least three states:
 
-| Trạng thái | Ý nghĩa | Hành vi ở enforcement |
+| State | Meaning | Enforcement Behavior |
 |---|---|---|
-| **Permit** | Đủ bằng chứng cho phép theo policy | Tiếp tục đúng capability/resource |
-| **Deny** | Policy xác định không có quyền | Không thực hiện, thường 403/404 |
-| **Indeterminate** | Không đưa ra được quyết định do timeout/lỗi/missing context | Không thực hiện; thường lỗi dịch vụ 503/5xx thích hợp |
+| **Permit** | Sufficient evidence to allow per policy | Proceed within exact capability/resource |
+| **Deny** | Policy determines no permission | Do not execute; typically `403`/`404` |
+| **Indeterminate** | Cannot reach a decision due to timeout/error/missing context | Do not execute; typically `503`/5xx service error |
 
-Điểm cần tránh:
+Pitfall to avoid:
 
 ```text
 PDP returns no response
@@ -140,78 +140,78 @@ Application treats null as "not denied"
 Action executes
 ```
 
-Một **Indeterminate** không được coi là **Permit**. Nhưng nên phân biệt Indeterminate với Deny trong telemetry, error metrics và retry policy. Một outage của policy engine không phải bằng chứng người dùng cố truy cập trái phép.
+**Indeterminate** must never be treated as **Permit**. Yet `Indeterminate` and `Deny` should be separated in telemetry, error metrics, and retry policies. A policy engine outage is not evidence that a user attempted unauthorized access.
 
-## 6. Fail closed không có nghĩa trả 403 cho mọi lỗi
+## 6. Fail Closed Does Not Mean Returning 403 for Every Error
 
-HTTP response cần phản ánh **loại sự cố** và API contract:
+HTTP responses should reflect the **failure type** and API contract:
 
-| Sự kiện | Gợi ý HTTP | Lưu ý |
+| Event | Suggested HTTP | Note |
 |---|---|---|
-| JSON sai syntax | `400 Bad Request` | Không gọi business sink |
-| Schema/type invalid | `400` hoặc `422` | Phụ thuộc API convention |
-| Chưa đăng nhập/credentials thiếu | `401 Unauthorized` | Authentication contract |
-| Đã xác thực nhưng không có quyền | `403 Forbidden` hoặc `404 Not Found` | Giảm resource enumeration khi phù hợp |
-| Resource không tồn tại hoặc ngoài scope | `404` theo policy | Không tiết lộ resource existence |
-| Request vượt byte limit | `413 Content Too Large` | Reject trước parse sâu |
-| Rate limit vượt | `429 Too Many Requests` | Không bypass enforcement |
-| Policy engine không sẵn sàng | `503 Service Unavailable` | **Không thực hiện action**; có thể Retry-After |
-| Internal invariant failure | `500 Internal Server Error` | Không tiếp tục với dữ liệu chưa tin |
-| Downstream timeout | `502/503/504` tùy vai trò gateway/service | Không tự cho phép hành động |
+| Invalid JSON syntax | `400 Bad Request` | Do not invoke business sinks |
+| Invalid schema/type | `400` or `422` | Depends on API convention |
+| Unauthenticated / missing credentials | `401 Unauthorized` | Authentication contract |
+| Authenticated but unauthorized | `403 Forbidden` or `404 Not Found` | Reduce resource enumeration where appropriate |
+| Resource missing or out of scope | `404` per policy | Do not leak resource existence |
+| Request exceeds byte limit | `413 Content Too Large` | Reject before deep parsing |
+| Rate limit exceeded | `429 Too Many Requests` | Never bypass enforcement |
+| Policy engine unavailable | `503 Service Unavailable` | **Do not execute action**; optional `Retry-After` |
+| Internal invariant failure | `500 Internal Server Error` | Do not proceed with untrusted data |
+| Downstream timeout | `502`/`503`/`504` per gateway/service role | Never auto-permit action |
 
-Một request đã bị authorization từ chối là **Deny**; một request mà authorization service không phản hồi là **Indeterminate**. Hai trường hợp có thể cùng **không thực thi thao tác**, nhưng cần phân biệt để khách hàng và vận hành hiểu đúng.
+A request rejected by authorization is **Deny**; a request where the authorization service failed to respond is **Indeterminate**. Both **withhold execution**, yet clients and operations need them distinguished.
 
-## 7. Threat model: những điểm dễ fail open
+## 7. Threat Model: Common Fail-Open Failure Points
 
-Các bề mặt thường có lỗi logic:
+Surfaces where logic flaws frequently occur:
 
-1. `catch` exception rồi đặt `isAuthorized = true`.
-2. Thư viện security trả `null`/`undefined` nhưng code chỉ kiểm tra `decision !== false`.
-3. Quên gọi validator trước ORM update.
-4. Validator timeout → dùng raw input làm fallback.
-5. Không parse được JWT/claims → coi anonymous là user có quyền vì role mặc định.
-6. Rule WAF/feature flag lỗi → bỏ qua tất cả validation.
-7. DB permission error → chạy query bằng privileged service account.
-8. Query builder không hỗ trợ filter → nối raw string.
-9. Sanitize/escape error → render raw HTML.
-10. Queue consumer nhận poison message → bỏ validation để “thông hàng”.
-11. Cache authorization “allow” được dùng sai tenant/resource/version hoặc quá hạn.
-12. Background task đã được enqueue **trước** khi policy check hoàn thành.
-13. GraphQL batch validation lỗi ở một phần tử → thực thi toàn batch.
-14. Agent/tool policy timeout → cho model tự gọi công cụ có quyền cao.
+1. `catch` exception and set `isAuthorized = true`.
+2. Security library returns `null`/`undefined` while code checks `decision !== false`.
+3. Forgetting to invoke the validator before an ORM update.
+4. Validator timeout → falling back to raw input.
+5. Failing to parse JWT/claims → treating anonymous requests as privileged via a default role.
+6. WAF rule/feature flag errors → skipping all validation.
+7. DB permission errors → retrying queries under a privileged service account.
+8. Query builder lacks filter support → concatenating raw strings.
+9. Sanitizer/escaper errors → rendering raw HTML.
+10. Queue consumer receives poison message → disabling validation to "clear the backlog".
+11. Cached "allow" authorization reused across tenants, resources, policy versions, or past expiry.
+12. Background tasks enqueued **before** policy checks finish.
+13. GraphQL batch validation fails on one item → entire batch still executes.
+14. Agent/tool policy times out → letting the model invoke privileged tools.
 
-## 8. Error handling phải có phạm vi và chủ sở hữu
+## 8. Error Handling Must Have Clear Scope and Ownership
 
-Một sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-    A[Request tới security gate] --> B{Input đủ điều kiện parse?}
-    B -- Không --> R[Reject: không side effect]
-    B -- Có --> C{Policy engine trả quyết định?}
-    C -- Permit --> D{Resource và action đúng scope?}
+    A[Request reaches security gate] --> B{Input safe to parse?}
+    B -- No --> R[Reject: zero side effects]
+    B -- Yes --> C{Policy engine returns decision?}
+    C -- Permit --> D{Resource and action in scope?}
     C -- Deny --> R
-    C -- Lỗi / timeout / Unknown --> S[Không thực thi: báo sự cố dependency]
-    D -- Không --> R
-    D -- Có --> E[Thực thi với quyền tối thiểu]
-    E --> F{Transaction thành công?}
-    F -- Có --> G[Commit và trả kết quả]
-    F -- Không --> H[Rollback hoặc trạng thái xác minh lại]
+    C -- Error / timeout / Unknown --> S[Do not execute: report dependency outage]
+    D -- No --> R
+    D -- Yes --> E[Execute with least privilege]
+    E --> F{Transaction succeeded?}
+    F -- Yes --> G[Commit and return result]
+    F -- No --> H[Rollback or verify ambiguous state]
 ```
 
-**Gate nào chịu trách nhiệm deny?** Trong kiến trúc có gateway và service:
+**Which gate is responsible for denying?** In a gateway + service architecture:
 
-- Gateway có thể reject syntax/body size/anonymous request.
-- Service vẫn phải thực hiện **domain authorization** theo resource thật.
-- Database dùng role/RLS làm defense-in-depth.
-- Worker/consumer kiểm tra nguồn message và policy của tác vụ; không tin rằng “đã qua gateway”.
-- UI không được làm nguồn enforcement duy nhất.
+- The gateway can reject malformed syntax, oversized bodies, and anonymous requests.
+- Services must still enforce **domain authorization** against real resources.
+- Databases enforce roles/RLS as defense in depth.
+- Workers/consumers validate message provenance and task policies; never trust "it already passed the gateway".
+- The UI must never serve as the sole enforcement point.
 
-Một “fail closed” ở gateway không bảo vệ một queue consumer trực tiếp nhận message từ nguồn khác nếu worker thiếu gate riêng.
+A "fail closed" gateway does not protect a queue consumer receiving messages directly from another source if the worker lacks its own gate.
 
-## 9. Thứ tự validation, authorization và side effect
+## 9. Ordering Validation, Authorization, and Side Effects
 
-Một invariant tối thiểu:
+Minimum invariant:
 
 ```text
 Before side effect:
@@ -222,67 +222,67 @@ Before side effect:
   businessPreconditionsSatisfied == true
 ```
 
-Một số việc có thể diễn ra sớm để tối ưu hoặc giảm enumeration (ví dụ authenticate trước parse body sâu), nhưng **không ghi tiền, gửi email, tạo job hay đổi DB state khi một điều kiện bắt buộc còn không xác định**.
+Certain steps can run earlier for efficiency or anti-enumeration (such as authenticating before deep body parsing), yet **never debit funds, send emails, enqueue jobs, or mutate DB state while any mandatory condition remains unverified**.
 
-Đặc biệt, không làm:
+In particular, never do:
 
 ```javascript
-// Lỗi: enqueue trước, authorize sau.
+// Flaw: enqueue first, authorize second.
 const job = await queue.add("export", req.body);
 const allowed = await authorize(req.user, "export", req.body);
 if (!allowed) throw new Error("Forbidden");
 ```
 
-Ngay cả khi request trả 403, job có thể đã chạy. **Fail closed phải kiểm cả effects**, không chỉ HTTP status.
+Even if the request returns 403, the job may have already executed. **Fail closed must verify side effects**, not just HTTP statuses.
 
-## 10. Authentication failure: không suy đoán danh tính
+## 10. Authentication Failures: Never Guess Identity
 
-Các tình huống:
+Scenarios:
 
-- Token thiếu, malformed, signature invalid.
-- JWT issuer/audience/expiry không hợp lệ.
+- Missing, malformed, or invalid-signature token.
+- Invalid JWT issuer/audience/expiry.
 - JWK key provider timeout.
-- Session store không truy vấn được.
-- API key lookup thất bại.
-- Identity provider trả lỗi 5xx.
-- Mutual TLS peer certificate không xác minh được.
+- Unreachable session store.
+- API key lookup failure.
+- Identity provider returns 5xx.
+- Unverifiable mutual TLS peer certificate.
 
-Quy tắc:
+Rules:
 
-1. Không fallback thành privileged anonymous account.
-2. Không lấy `userId` từ request body/header làm identity thay token đã lỗi.
-3. Chỉ chấp nhận token/claims nếu cryptographic verification và policy checks hoàn tất.
-4. Nếu key/identity provider không sẵn sàng, sử dụng **chỉ** một cache policy được phê duyệt: signature trust, TTL, revocation và key-rotation semantics phải rõ.
-5. Nếu không thể xác minh identity theo policy, không cấp protected access.
-6. Phân biệt `401` do token invalid với `503` do authentication backend outage theo API threat model.
+1. Never fall back to a privileged anonymous account.
+2. Never take `userId` from request body/headers as identity when token verification fails.
+3. Accept tokens/claims only after cryptographic verification and policy checks complete.
+4. If the key/identity provider is unavailable, use **only** an approved cache policy with explicit signature trust, TTL, revocation, and key-rotation semantics.
+5. If identity cannot be verified per policy, grant no protected access.
+6. Distinguish `401` (invalid token) from `503` (authentication backend outage) per API threat model.
 
-## 11. Authorization failure: không đồng nghĩa internal error
+## 11. Authorization Failures Are Not Internal Errors
 
-Giả sử user A cố sửa đơn hàng thuộc user B.
+Suppose user A attempts to update an order belonging to user B.
 
 ```text
 Authenticated A
   -> order B resolved or scoped lookup
   -> policy says Deny
   -> No update
-  -> 403/404 according to resource policy
+  -> 403/404 per resource policy
 ```
 
-Đó là **hoạt động bình thường của enforcement**, không phải service crash.
+This is **normal enforcement behavior**, not a service crash.
 
-Không nên:
+Avoid:
 
-- Ném exception generic rồi catch thành `200 OK` với `{"updated":false}` nếu client thực sự cần biết authorization failed.
-- Trả thông tin chi tiết “đơn hàng thuộc B” khiến lộ existence/ownership.
-- Chạy một phần update trước rồi mới nhận ra B không có quyền.
-- Retry Deny như transient outage.
-- Log toàn bộ tài liệu nhạy cảm để debug `isAllowed`.
+- Throwing a generic exception and catching it as `200 OK` with `{"updated":false}` when the client genuinely needs to know authorization failed.
+- Returning details like "order belongs to B" that leak existence/ownership.
+- Performing partial updates before realizing B lacks access.
+- Retrying `Deny` like a transient outage.
+- Logging full sensitive documents to debug `isAllowed`.
 
-**Fail closed bao gồm denial đúng và denial do không thể xác minh; nhưng telemetry và retry semantics khác nhau.**
+**Fail closed covers both rightful denials and denials due to inability to verify; telemetry and retry semantics differ.**
 
-## 12. Validation error: dữ liệu lỗi không được chuyển tiếp
+## 12. Validation Errors: Invalid Data Must Not Be Forwarded
 
-Một JSON API có thể nhận:
+A JSON API may receive:
 
 ```json
 {
@@ -292,7 +292,7 @@ Một JSON API có thể nhận:
 }
 ```
 
-Nếu `filter` có nested fields ngoài DSL, hành vi đúng là reject hoặc xử lý theo một **strictly defined normalization policy**, không dùng raw filter như một NoSQL query.
+If `filter` has nested fields outside the DSL, the right behavior is rejecting it or applying a **strictly defined normalization policy**, never passing raw filters as a NoSQL query.
 
 Anti-pattern:
 
@@ -302,7 +302,7 @@ let filter = req.body.filter;
 try {
   filter = validateFilter(req.body.filter);
 } catch (error) {
-  // "Để không gián đoạn", vẫn dùng raw filter.
+  // "To avoid disruption", still use raw filter.
 }
 
 return collection.find(filter).toArray();
@@ -320,11 +320,11 @@ const query = {
 return collection.find(query).limit(100).toArray();
 ```
 
-**Chỉ dùng validated typed DTO và server-owned query structure**, không dùng raw object nếu validator thất bại.
+**Use only validated typed DTOs and server-owned query structures**, never raw objects if validation fails.
 
-## 13. Parser errors: không thử parser nguy hiểm làm fallback
+## 13. Parser Errors: Never Try Dangerous Parsers as Fallbacks
 
-Một ứng dụng hỗ trợ JSON cho API, nhưng nếu parse thất bại lại thử formats khác:
+An app supports JSON for its API, yet on parse failure tries other formats:
 
 ```text
 JSON parser rejects
@@ -339,21 +339,21 @@ Try native object deserializer
 Unexpected code/object construction
 ```
 
-Đây là fail-open-by-fallback về grammar và capabilities.
+This is fail-open-by-fallback across grammar and execution capabilities.
 
-Quy tắc:
+Rules:
 
-- Mỗi endpoint có **explicit content-type/format contract**.
-- Invalid JSON bị reject, không chuyển sang `eval`, `pickle`, unsafe YAML hoặc custom template parser.
-- XML không bật DTD/external entities chỉ để xử lý một file lỗi.
-- Parser/decompressor có bytes/depth/node limits.
-- Error responses không tiết lộ parser internal file paths hay stack trace.
-- Hệ thống xử lý unknown content type bằng `415 Unsupported Media Type` khi phù hợp.
-- Không mở rộng grammar ngầm khi backend dùng version khác gateway.
+- Every endpoint enforces an **explicit content-type/format contract**.
+- Invalid JSON is rejected—never passed to `eval`, `pickle`, unsafe YAML, or custom template parsers.
+- XML parsers never enable DTDs/external entities just to accept a failing file.
+- Parsers/decompressors enforce byte/depth/node limits.
+- Error responses never leak internal parser paths or stack traces.
+- Unknown content types receive `415 Unsupported Media Type` when appropriate.
+- Never silently broaden grammar when backend versions differ from gateways.
 
-## 14. SQL error: không chuyển sang chuỗi nối thủ công
+## 14. SQL Errors: Never Fall Back to Manual String Concatenation
 
-Anti-pattern cần loại bỏ:
+Anti-pattern to eliminate:
 
 ```python
 try:
@@ -367,95 +367,95 @@ except DatabaseError:
     )
 ```
 
-Code trên làm mất **ranh giới tham số hóa** đúng lúc driver/query gặp lỗi.
+This destroys the **parameterization boundary** precisely when the driver/query errors.
 
-Thay vào đó:
+Instead:
 
-- Xác định lỗi thuộc connection, syntax, type, schema, permission, timeout hay constraint.
-- Không trả dữ liệu nếu query không được xác minh là đúng.
-- Không chạy lại bằng admin role.
-- Không thay prepared statement bằng raw SQL.
-- Rollback khi transaction lỗi.
-- Retry **chỉ** khi có lỗi tạm đã phân loại và hành động idempotent/transaction-safe.
-- Ghi sự kiện theo error code/statement identifier, không log secrets hoặc raw SQL parameters.
-- Giữ least privilege ngay cả ở recovery path.
+- Identify whether the failure is connection, syntax, type, schema, permission, timeout, or constraint.
+- Return no data if the query was not verified valid.
+- Never re-run under an admin role.
+- Never replace prepared statements with raw SQL.
+- Roll back failed transactions.
+- Retry **only** classified transient errors when the action is idempotent/transaction-safe.
+- Log events by error code/statement ID without logging secrets or raw SQL parameters.
+- Preserve least privilege even on recovery paths.
 
-**“Cho chạy bằng cách nào đó” không phải yêu cầu quan trọng hơn data/control separation.**
+**"Just make it run somehow" never outweighs data/control separation.**
 
-## 15. NoSQL error: không bỏ query schema khi driver từ chối
+## 15. NoSQL Errors: Never Drop Query Schemas When Drivers Reject
 
-Một NoSQL database có thể reject query vì kiểu dữ liệu, selector hoặc syntax không hợp lệ.
+A NoSQL database can reject a query due to invalid data types, selectors, or syntax.
 
-Nếu ứng dụng khôi phục bằng:
+If the application recovers with:
 
 ```javascript
-// Sai: query builder đã báo lỗi nên dùng raw filter.
+// Wrong: query builder threw an error so use raw filter.
 return collection.find(req.body.filter).toArray();
 ```
 
-thì caller có thể điều khiển toán tử query ngoài policy.
+callers can control query operators outside policy.
 
-Thiết kế tốt:
+Sound design:
 
-1. Parse body với byte/depth limits.
-2. Validate typed DSL.
-3. Server tạo query operators/field names.
+1. Parse bodies with byte/depth limits.
+2. Validate typed DSLs.
+3. Have the server build query operators and field names.
 4. Authorize tenant/resource scope.
-5. Execute với quyền database hạn chế.
-6. Khi query lỗi: trả lỗi phù hợp, không fallback raw.
-7. Bảo vệ error/log output.
-8. Nếu cần degraded read-only mode, chỉ dùng **server-controlled preapproved query** có resource scope rõ.
+5. Execute with restricted database privileges.
+6. On query errors: return an appropriate error, never fall back to raw input.
+7. Protect error/log outputs.
+8. If a degraded read-only mode is needed, use only **server-controlled preapproved queries** with explicit resource scoping.
 
-## 16. Template rendering error: không xuất HTML thô
+## 16. Template Rendering Errors: Never Emit Raw HTML
 
-Một template HTML cần hiển thị tên người dùng. Nếu safe renderer lỗi:
+An HTML template must display a username. If the safe renderer errors:
 
 ```javascript
-// Anti-pattern: fallback raw HTML.
+// Anti-pattern: raw HTML fallback.
 try {
   return renderSafePage({ username });
 } catch {
-  return "<h1>Xin chào " + username + "</h1>";
+  return "<h1>Hello " + username + "</h1>";
 }
 ```
 
-Fallback vừa mất template escaping vừa tạo đường XSS.
+The fallback loses template escaping and opens an XSS path.
 
-Thay vào đó:
+Instead:
 
-- Trả một **static generic error page** do code sở hữu, không nhúng raw input.
-- Hoặc trả JSON error theo media contract.
-- Không chuyển text thành HTML source vì sanitizer/template engine thất bại.
-- Nếu render rich HTML sanitizer thất bại, có thể **hiển thị dưới dạng text** qua safe DOM/template text escaping, nếu business chấp nhận và semantics rõ; không render raw HTML.
-- CSP/Trusted Types chỉ là defense-in-depth, không biến fallback raw thành an toàn.
+- Return a code-owned **static generic error page** embedding no raw input.
+- Or return a JSON error matching the media contract.
+- Never turn text into HTML source because a sanitizer/template engine failed.
+- If a rich-HTML sanitizer fails, you may **display it as plain text** via safe DOM/template text escaping if business-acceptable and semantically clear; never render raw HTML.
+- CSP/Trusted Types are defense in depth—they do not make raw fallbacks safe.
 
-## 17. Output encoding errors và response đã gửi một phần
+## 17. Output Encoding Errors and Partially Sent Responses
 
-Output encoding có thể lỗi vì:
+Output encoding can fail because:
 
-- Object chứa cycle hoặc unsupported type.
-- Custom getter/serializer ném exception.
-- Unicode/transcoding lỗi.
-- Stream bị ngắt giữa JSON array.
-- Template helper không serializable.
-- Response buffer/network lỗi.
+- Objects contain cycles or unsupported types.
+- Custom getters/serializers throw exceptions.
+- Unicode/transcoding fails.
+- Streams break mid-JSON array.
+- Template helpers are non-serializable.
+- Response buffers/networks fail.
 
-Đặc biệt, khi HTTP headers/body **đã được gửi**, handler không thể đơn giản đổi status thành 500 và gửi một JSON error hoàn chỉnh.
+Specifically, once HTTP headers/body **have already been sent**, the handler cannot simply switch status to 500 and send a complete JSON error.
 
-Phương án:
+Options:
 
-- Với response nhỏ, serialize response DTO thành buffer **trước khi commit headers**, có size cap.
-- Với streaming, định nghĩa framing/protocol, cancellation và cách client phát hiện incomplete transfer.
-- Không “cứ nối tiếp `]}`” để giả vờ JSON hoàn chỉnh khi stream đã lỗi.
-- Không fallback sang raw string serialization/HTML concatenation.
-- Server logs có lỗi bounded/redacted; client phải phân biệt partial response.
-- Tránh side effect không thể rollback gắn với một response có thể lỗi giữa chừng, hoặc dùng idempotency/status endpoint.
+- For small responses, serialize the response DTO into a bounded buffer **before committing headers**.
+- For streaming, define protocol framing, cancellation, and client detection of incomplete transfers.
+- Never "append `]}`" to fake valid JSON when a stream fails mid-way.
+- Never fall back to raw string serialization or HTML concatenation.
+- Server logs record bounded/redacted errors; clients must recognize partial responses.
+- Avoid un-rollbackable side effects tied to responses that may fail mid-stream, or use idempotency/status endpoints.
 
-**Fail closed ở output là không làm lộ dữ liệu chưa được encode hoặc chưa được authorize**, không phải cam kết mọi network write có thể rollback.
+**Fail closed on output means never leaking unencoded or unauthorized data**, not promising every network write can be rolled back.
 
-## 18. Exception scope: catch đúng loại lỗi
+## 18. Exception Scope: Catch Specific Error Types
 
-Một khối `catch (Exception)` quá rộng có thể nuốt lỗi lập trình:
+An overly broad `catch (Exception)` can swallow programming bugs:
 
 ```python
 try:
@@ -464,23 +464,23 @@ except Exception:
     return {"ok": True}
 ```
 
-Ngoài việc sai về security, nó làm mất observability và tạo response không phản ánh thực tế.
+Beyond being insecure, it blinds observability and returns deceptive responses.
 
-Nên:
+Prefer:
 
-- Catch lỗi validation để trả 4xx.
-- Catch lỗi authentication/authorization với lớp lỗi tường minh.
-- Catch timeout/dependency unavailable để trả 503/5xx.
-- Để unexpected error được handler trung tâm ghi nhận redacted và trả 500.
-- Không bắt `BaseException` (Python) hay các fatal process errors một cách bừa bãi.
-- Không catch mọi lỗi rồi tiếp tục luồng có side effect.
-- Có allowlist error codes gửi client, không dùng raw exception message.
+- Catch validation errors to return 4xx.
+- Catch authentication/authorization errors via explicit error classes.
+- Catch timeouts/dependency unavailability to return 503/5xx.
+- Let unexpected errors reach a central handler that logs redacted telemetry and returns 500.
+- Avoid catching `BaseException` (Python) or fatal process errors indiscriminately.
+- Never catch all errors and continue execution into side effects.
+- Allowlist error codes sent to clients; never emit raw exception messages.
 
-**Một lỗi runtime bất ngờ là dấu hiệu không biết hệ thống đang ở trạng thái nào; không thể mặc định Permit.**
+**An unexpected runtime error signals unknown system state; Permit cannot be the default.**
 
-## 19. Transaction boundary: rollback thay vì tiếp tục trong trạng thái nửa vời
+## 19. Transaction Boundaries: Roll Back Rather Than Continuing Half-Finished
 
-Ví dụ nghiệp vụ chuyển tiền:
+Money transfer example:
 
 ```text
 Authorize transfer
@@ -500,25 +500,25 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu bước credit lỗi, phải **rollback** toàn transaction nếu database/flow hỗ trợ nguyên tử. Không trả `success` chỉ vì debit đã chạy một câu SQL.
+If crediting fails, the entire transaction must **roll back** when atomic DB transactions apply. Never return `success` merely because the debit statement ran.
 
-Nhưng transaction không tự bao phủ:
+Yet DB transactions do not cover:
 
-- Email đã gửi.
-- API thanh toán ở một bên thứ ba.
-- Message đã enqueue ngoài database transaction.
-- File đã ghi.
-- Network request tới service khác.
+- Already-sent emails.
+- Third-party payment API calls.
+- Messages enqueued outside the DB transaction.
+- Written files.
+- Network requests to other services.
 
-Với side effects ngoài DB, cần **outbox, saga/compensation, idempotency** và trạng thái nghiệp vụ được thiết kế trước.
+For external side effects, design **outboxes, sagas/compensations, idempotency**, and explicit business states up front.
 
-**Fail closed là không công bố/thực hiện hành động chưa được cho phép; atomicity và consistency là lớp cần bổ sung để lỗi không làm dở dang thao tác.**
+**Fail closed prevents unauthorized actions; atomicity and consistency prevent errors from leaving operations half-done.**
 
-## 20. PostgreSQL: transaction bị lỗi không nên tự chạy lại với quyền cao
+## 20. PostgreSQL: Failed Transactions Must Not Retry With Higher Privileges
 
-Một transaction có thể bị abort vì constraint, timeout, permission hoặc syntax error.
+A transaction can abort due to constraints, timeouts, permissions, or syntax errors.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```sql
 BEGIN;
@@ -528,43 +528,43 @@ SET status = 'paid'
 WHERE id = $1
   AND tenant_id = $2;
 
--- Nếu có lỗi bắt buộc rollback trong transaction:
+-- On error, must roll back inside transaction:
 ROLLBACK;
 ```
 
-`$1` và `$2` là placeholders do driver bind; không nối từ request vào SQL text.
+`$1` and `$2` are driver-bound placeholders; never concatenate from requests into SQL text.
 
-Ứng dụng cần:
+The application must:
 
-1. Bắt lỗi theo DB driver và transaction boundary.
-2. Không commit khi điều kiện nghiệp vụ/authorization thất bại.
-3. Không tự đổi `tenant_id` thành null hoặc bỏ điều kiện để query “chạy được”.
-4. Không chuyển sang superuser DB role.
-5. Không chạy lại bằng dynamic SQL unsafe.
-6. Khi DB connection bị hỏng, đưa nó ra khỏi pool đúng cách.
-7. Phân loại retryable errors và hạn chế retries nếu action idempotent.
+1. Catch errors per DB driver and transaction boundary.
+2. Never commit when business or authorization conditions fail.
+3. Never change `tenant_id` to null or drop predicates just to make a query "succeed".
+4. Never switch to a superuser DB role.
+5. Never re-run using unsafe dynamic SQL.
+6. Evict corrupted DB connections from the pool properly.
+7. Classify retryable errors and cap retries only when idempotent.
 
-Trong PostgreSQL, sau một statement error, transaction thường ở trạng thái aborted cho tới rollback/savepoint xử lý đúng. **Đừng giả định catch exception trong application giúp transaction tự phục hồi**.
+In PostgreSQL, after a statement fails, the transaction stays in an aborted state until properly rolled back or handled via savepoints. **Do not assume catching the exception in application code lets the transaction recover automatically**.
 
-## 21. Lỗi ở stored procedure và trigger
+## 21. Errors in Stored Procedures and Triggers
 
-Stored procedure/trigger có thể dùng definer rights, SQL dynamic hoặc thực hiện update trên nhiều bảng.
+Stored procedures and triggers may use definer rights, dynamic SQL, or multi-table updates.
 
 Fail-closed expectations:
 
-- Exception từ procedure không được nuốt để caller tin thao tác đã thành công.
-- Nếu procedure kiểm tra quyền nội bộ lỗi, nó không được chạy với quyền rộng hơn.
-- Dynamic SQL construction không được chuyển từ bind sang concatenation.
-- Security-definer routines có search path/schema resolution an toàn và quyền tối thiểu.
-- Trigger failures có behavior rõ: rollback hay reject theo DB semantics và business policy.
-- Out-of-band side effects từ extension/procedure cần audit và rollback/compensation riêng.
-- DDL/GRANT/REVOKE có change-control và database audit.
+- Procedure exceptions must never be swallowed so callers think operations succeeded.
+- If internal permission checks in a procedure fail, it must never run with broader privileges.
+- Dynamic SQL construction must not degrade from binding to concatenation.
+- Security-definer routines must use safe `search_path`/schema resolution and minimal privileges.
+- Trigger failures must follow clear DB semantics and business policies (roll back or reject).
+- Out-of-band side effects from extensions/procedures require separate auditing and rollback/compensation.
+- DDL/`GRANT`/`REVOKE` require change control and database auditing.
 
-**Có stored procedure không có nghĩa fail closed mặc định ở tất cả error paths**. Cần review implementation, exception handlers và permissions.
+**Using stored procedures does not automatically make all error paths fail closed.** Audit implementations, exception handlers, and privileges.
 
-## 22. Fail-closed policy theo action và resource
+## 22. Fail-Closed Policy by Action and Resource
 
-Một policy engine có thể quyết định:
+A policy engine may evaluate:
 
 ```json
 {
@@ -575,24 +575,24 @@ Một policy engine có thể quyết định:
 }
 ```
 
-Những trường trên chỉ là **mẫu request nội bộ**. `subject`, `tenant` phải xuất phát từ identity đã xác thực, không nhận thẳng từ client.
+These fields are an **internal request template**. `subject` and `tenant` must come from authenticated identity, never directly from clients.
 
-Policy decision phải được ràng buộc với:
+Policy decisions must bind to:
 
 - Subject/roles/permissions.
-- **Action chính xác**, ví dụ read khác update/delete.
-- Resource ID hoặc collection scope.
+- **Exact action** (e.g., read vs. update/delete).
+- Resource ID or collection scope.
 - Tenant/organization.
 - Policy version.
-- Environmental context có policy (time/IP/device risk).
-- Expiry/cache TTL của decision khi có.
-- Obligations/conditions, ví dụ redact fields hoặc require MFA.
+- Policy-relevant environmental context (time/IP/device risk).
+- Decision expiry/cache TTL where applicable.
+- Obligations/conditions (e.g., redact fields or require MFA).
 
-**Permit cho `orders.read` không suy ra Permit cho `orders.export_all`**. Nếu policy chỉ trả boolean không có scope, cần có enforcement tầng ứng dụng bảo đảm scope khác được kiểm tra.
+**Permit for `orders.read` does not imply Permit for `orders.export_all`**. If a policy engine returns an unscoped boolean, application enforcement must verify scope separately.
 
-## 23. “Default allow” trong ACL là fail open từ thiết kế
+## 23. "Default Allow" in ACLs Is Fail Open by Design
 
-Một policy có dạng:
+A policy structured as:
 
 ```text
 if explicitDeny:
@@ -601,9 +601,9 @@ else:
     allow
 ```
 
-là nguy hiểm cho tài nguyên nhạy cảm khi không có rule nào khớp, role mapping lỗi hoặc policy bundle rỗng.
+is dangerous for sensitive resources when no rule matches, role mapping fails, or a policy bundle loads empty.
 
-Thiết kế an toàn:
+Safe design:
 
 ```text
 if explicitPermit AND constraintsSatisfied:
@@ -612,36 +612,36 @@ else:
     deny or unavailable (no execution)
 ```
 
-Điểm cần nhớ:
+Key reminders:
 
-- `Deny` và `Indeterminate` khác nhau về telemetry, nhưng đều không tạo quyền mới.
-- Explicit permit có phạm vi và expiry.
-- Không coi một policy bundle không load được là danh sách rule trống rồi default allow.
-- Policy rollout có test khi rule missing/unknown action.
-- Nếu có “public read”, đó phải là **permit rõ ràng cho public resources**, không phải fallback chung.
-- Tenant và resource IDs cần được resolve/trusted.
+- `Deny` and `Indeterminate` differ in telemetry, yet neither grants permissions.
+- Explicit permits have scopes and expiries.
+- Never treat an unloaded policy bundle as an empty rule list that defaults to allow.
+- Policy rollouts need tests for missing rules and unknown actions.
+- Any "public read" access must be an **explicit permit for public resources**, never a generic fallback.
+- Tenant and resource IDs must be resolved/trusted.
 
-## 24. Kế hoạch degradation: từ chối cái gì, vẫn phục vụ cái gì?
+## 24. Degradation Plan: What to Refuse and What to Keep Serving?
 
-Một hệ thống gặp outage của authorization dependency có thể dùng:
+During an authorization dependency outage, a system might apply:
 
-| Chức năng | Phương án khi không xác minh được quyền | Lý do |
+| Feature | Behavior When Permission Cannot Be Verified | Rationale |
 |---|---|---|
-| Xem dữ liệu cá nhân | Không tiết lộ dữ liệu | Confidentiality |
-| Sửa role/đổi mật khẩu | Không thực hiện | Integrity |
-| Giao dịch tài chính | Không tạo giao dịch mới khi security gate unavailable | Bảo toàn tiền/quyền |
-| Public static content | Có thể tiếp tục phục vụ | Không yêu cầu user-specific permit |
-| Public cached documentation | Có thể phục vụ từ cache đáng tin có cache policy phù hợp | Được phân loại công khai |
-| Authenticated dashboard | Có thể hiển thị shell generic, không có private data | UX nhưng không mở quyền |
-| Offline drafts local-only | Có thể lưu **cục bộ** theo policy mà không đồng bộ server | Không tạo privileged side effect |
-| Operator break-glass | Chỉ qua cơ chế được phê duyệt riêng, MFA/audit/time-bound | Exception có kiểm soát |
-| Health endpoint | Có thể báo **unready** thay vì lộ data | Không biến outage thành Permit |
+| Viewing private data | Do not disclose data | Confidentiality |
+| Changing roles/passwords | Do not execute | Integrity |
+| Financial transactions | Do not initiate new transactions when security gate unavailable | Protect funds/authority |
+| Public static content | May continue serving | Requires no user-specific permit |
+| Public cached docs | May serve from trusted cache with proper cache policy | Classified public |
+| Authenticated dashboard | May render generic shell without private data | UX without granting access |
+| Local-only offline drafts | May save **locally** per policy without server sync | No privileged server side effect |
+| Operator break-glass | Only via dedicated approved mechanism with MFA/auditing/time limits | Controlled exception |
+| Health endpoint | May report **unready** instead of leaking data | Never turn outage into Permit |
 
-Đây là **policy mẫu**, phải phù hợp threat model. Từ chối mọi thao tác kể cả tác vụ khôi phục hệ thống có thể gây hại cho availability hoặc an toàn vật lý; hãy thiết kế emergency path riêng thay vì bật global fail-open.
+This is a **sample policy** and must align with your threat model. Refusing every operation—even system recovery—can harm availability or physical safety; design dedicated emergency paths instead of flipping on global fail-open.
 
-## 25. Python: kiểu kết quả policy có ba trạng thái
+## 25. Python: Three-State Policy Result Type
 
-Một API policy rõ ràng hơn boolean:
+A policy API clearer than a boolean:
 
 ```python
 from dataclasses import dataclass
@@ -665,30 +665,30 @@ def enforce_policy(result: PolicyResult) -> None:
     if result.decision is Decision.DENY:
         raise PermissionError("ACCESS_DENIED")
 
-    # Mọi trường hợp không chứng minh Permit đều dừng.
+    # Anything not proving Permit stops.
     raise RuntimeError("POLICY_UNAVAILABLE")
 ```
 
-Trong production, policy engine cần trả decision cùng scope và provenance, không chỉ enum. Nhưng ví dụ làm rõ:
+In production, policy engines should return decisions with scope and provenance, not just an enum. Still, the example clarifies:
 
-- `Deny` là kết luận policy.
-- `Indeterminate` là trạng thái không thể đánh giá.
-- Không viết `if result.decision != DENY: proceed`.
-- Unknown/invalid enum values phải bị parser/adapter reject.
-- Phân biệt lỗi gửi client (403 vs 503), nhưng cả hai đều **không thực hiện action**.
-- Không để caller tự xây `PolicyResult(PERMIT)` từ raw request.
+- `Deny` is a policy conclusion.
+- `Indeterminate` is an inability to evaluate.
+- Never write `if result.decision != DENY: proceed`.
+- Unknown/invalid enum values must be rejected by parsers/adapters.
+- Distinguish client errors (`403` vs. `503`), yet **neither executes the action**.
+- Never let callers construct `PolicyResult(PERMIT)` from raw requests.
 
-## 26. Python: bắt lỗi dependency mà không nuốt decision
+## 26. Python: Catch Dependency Errors Without Swallowing Decisions
 
-Một wrapper policy service:
+A policy service wrapper:
 
 ```python
 import asyncio
 
 async def evaluate_safe(policy_client, subject, action, resource):
     try:
-        # Client/SDK chịu trách nhiệm xác thực response,
-        # timeout, TLS và schema.
+        # Client/SDK handles response validation,
+        # timeouts, TLS, and schema.
         result = await asyncio.wait_for(
             policy_client.evaluate(
                 subject=subject,
@@ -712,19 +712,19 @@ async def evaluate_safe(policy_client, subject, action, resource):
     return result
 ```
 
-**Ví dụ minh họa:** một SDK thực tế có thể ném loại timeout/network exception khác; adapter phải phân loại theo thư viện đang dùng. Không bắt mọi exception rồi trả Permit.
+**Illustrative example:** real SDKs may raise different timeout/network exceptions; adapters must match the library used. Never catch all exceptions and return `Permit`.
 
-Đặc biệt:
+Specifically:
 
-- Một policy client trả một object có trường `decision="permit"` từ nguồn không tin là chưa đủ: xác minh response schema/identity/scope.
-- `asyncio.wait_for` có thể phát cancellation cho coroutine, nhưng **không thể cam kết dừng mọi tác vụ độc lập bên ngoài**, ví dụ một HTTP request đã được gửi hoặc một remote tool đang chạy.
-- Timeout của policy dependency không thay việc đặt overall request deadline.
-- Nếu trả `INDETERMINATE`, caller phải gọi `enforce_policy` trước side effect.
-- Không log raw subject/resource data nếu policy privacy yêu cầu pseudonymization.
+- Receiving `{"decision": "permit"}` from an untrusted source is insufficient: verify response schema, identity, and scope.
+- `asyncio.wait_for` cancels the coroutine, yet **cannot guarantee stopping independent external work** such as an already-sent HTTP call or running remote tool.
+- Policy dependency timeouts do not replace overall request deadlines.
+- When returning `INDETERMINATE`, callers must invoke `enforce_policy` before side effects.
+- Do not log raw subject/resource data if privacy policies require pseudonymization.
 
-## 27. FastAPI: dùng dependency để từ chối trước handler
+## 27. FastAPI: Using Dependencies to Deny Before the Handler
 
-Ví dụ FastAPI có một dependency authorization:
+FastAPI authorization dependency example:
 
 ```python
 from typing import Annotated
@@ -768,22 +768,22 @@ async def get_order(
     )
 ```
 
-`current_authenticated_principal`, `policy_client`, `load_scoped_order` là ứng dụng-specific dependencies giả định.
+`current_authenticated_principal`, `policy_client`, and `load_scoped_order` are hypothetical application-specific dependencies.
 
-`Path(...)` giúp FastAPI lấy đúng resource ID từ route và kiểm tra giới hạn trước khi dependency quyết định quyền. Handler phải dùng **chính ID này** khi truy xuất tài nguyên; kiểm tra integration test để không có sự khác biệt giữa path ID đã authorize và ID được sử dụng.
+`Path(...)` lets FastAPI extract and bound the route's resource ID before the dependency evaluates permissions. The handler must use **that exact ID** when loading the resource; verify with integration tests that there is no mismatch between the authorized path ID and the used ID.
 
-Các lớp vẫn cần:
+Additional layers still required:
 
-- Authenticate principal trước khi policy.
-- Validate order ID và resource/tenant scope.
-- Đảm bảo policy Permit áp đúng `order_id`/action, không là permit chung.
-- Handler không query ngoài scope sau dependency.
-- Có centralized safe exception handler và timeouts.
-- Tests chứng minh dependency thực sự chặn gọi `load_scoped_order`.
+- Authenticate the principal before policy checks.
+- Validate order ID and resource/tenant scope.
+- Ensure the Permit applies specifically to `order_id`/action, not a blanket permit.
+- Handlers must never query out of scope after the dependency runs.
+- Maintain centralized safe exception handlers and timeouts.
+- Tests must prove the dependency actually blocks calling `load_scoped_order`.
 
-## 28. FastAPI: phiên bản rõ ràng hơn với Path parameter
+## 28. FastAPI: Clearer Path Parameter Binding
 
-Một pattern minh bạch cho binding:
+A transparent binding pattern:
 
 ```python
 from typing import Annotated
@@ -817,13 +817,13 @@ async def order_detail(
     return await load_scoped_order(principal, order_id)
 ```
 
-Với endpoints có nhiều resources, route parameter validation và permission scope phải nhất quán. Đừng cho controller lấy một `order_id` khác từ query/body rồi dùng sau khi dependency đã authorize path ID.
+For multi-resource endpoints, route parameter validation and permission scope must stay consistent. Never let a controller pick another `order_id` from query/body after a dependency authorized the path ID.
 
-**Authorization là predicate trên subject + action + resource**. Nếu bất kỳ thành phần nào được thay đổi sau check, phải đánh giá lại.
+**Authorization is a predicate over subject + action + resource.** If any element changes after the check, re-evaluate.
 
-## 29. Node.js: middleware authorization không cho next khi lỗi
+## 29. Node.js: Authorization Middleware Never Calls `next` on Failure
 
-Một pattern Express:
+An Express pattern:
 
 ```javascript
 function requirePermission(action) {
@@ -865,7 +865,7 @@ function requirePermission(action) {
 }
 ```
 
-`requirePermission` là **factory đồng bộ** trả về một **middleware bất đồng bộ**. Điều này quan trọng: Express cần nhận middleware function trực tiếp, không phải Promise do một factory `async` trả ra.
+`requirePermission` is a **synchronous factory** returning an **asynchronous middleware**. That matters: Express expects a middleware function directly, not a Promise returned by an `async` factory.
 
 ```javascript
 app.get(
@@ -876,19 +876,19 @@ app.get(
 );
 ```
 
-Khi dùng factory và middleware trong ứng dụng, luồng phải bảo đảm:
+When using factories and middleware in an application, the flow must guarantee:
 
-- `next()` **chỉ được gọi sau Permit**.
-- Sau khi đã gửi response không gọi tiếp `next()`.
-- `catch` không “next và hy vọng handler tiếp theo từ chối”.
-- `req.params.orderId` phải là resource ID đã được schema/routing policy kiểm soát.
-- Response body không chứa raw policy exception/stack.
-- Adapter cần timeout/cancellation và xác minh result binding (request ID/action/resource).
-- Test thực trên Express version và middleware composition của ứng dụng.
+- `next()` is **called only after Permit**.
+- Never call `next()` after sending a response.
+- `catch` never calls "`next` hoping the next handler will deny".
+- `req.params.orderId` must be a resource ID constrained by schema/routing policy.
+- Response bodies contain no raw policy exceptions or stacks.
+- Adapters enforce timeouts/cancellation and result binding (request ID/action/resource).
+- Test against your application's actual Express version and middleware composition.
 
-## 30. Node.js: inject dependency vào middleware factory
+## 30. Node.js: Injecting Dependencies Into Middleware Factories
 
-Một biến thể tách `policyClient` thành dependency thay vì dùng biến toàn cục:
+A variation injecting `policyClient` rather than using a global:
 
 ```javascript
 function orderReadGuard(policyClient) {
@@ -930,13 +930,13 @@ function orderReadGuard(policyClient) {
 }
 ```
 
-Đây vẫn là **application sketch**: policyClient phải có timeout, TLS, schema validation, request binding và trusted policy source. Một object `{"decision":"permit"}` trả từ một network endpoint không tin cậy không đủ để cấp quyền.
+This remains an **application sketch**: `policyClient` requires timeouts, TLS, schema validation, request binding, and a trusted policy source. Receiving `{"decision":"permit"}` from an untrusted network endpoint is insufficient to grant access.
 
-**Điều được kiểm thử không chỉ là HTTP 403/503** mà là handler sau middleware không được gọi khi Deny/Indeterminate.
+**Verify not only HTTP 403/503** but also that downstream handlers are never invoked on Deny/Indeterminate.
 
-## 31. Java/Spring: service-level authorization không mặc định permit
+## 31. Java/Spring: Service-Level Authorization Never Defaults to Permit
 
-Một lớp service quản lý quyết định:
+A service-layer decision guard:
 
 ```java
 enum Decision {
@@ -962,15 +962,15 @@ final class AccessGuard {
 }
 ```
 
-`AccessDeniedException` và `PolicyUnavailableException` là **custom exceptions** được ứng dụng định nghĩa; không phải các class tự có trong Java standard library.
+`AccessDeniedException` and `PolicyUnavailableException` are application-defined **custom exceptions**, not standard library classes.
 
-Nếu policy engine trả lỗi timeout, adapter tạo `INDETERMINATE` hoặc ném `PolicyUnavailableException`; không chuyển thành `PERMIT`.
+If the policy engine times out, the adapter produces `INDETERMINATE` or throws `PolicyUnavailableException`, never `PERMIT`.
 
-Với Spring Security, nhiều cơ chế method-level `@PreAuthorize` và authorization managers có sẵn; phải cấu hình default-deny/matcher/order đúng và **kiểm thử mọi endpoints**, kể cả controller mới chưa được gắn annotation.
+In Spring Security, built-in method-level `@PreAuthorize` and authorization managers exist; configure default-deny/matchers/ordering properly and **test every endpoint**, including newly added unannotated controllers.
 
-## 32. Spring Security: missing annotation hoặc rule không được thành public
+## 32. Spring Security: Missing Annotations or Rules Must Not Become Public
 
-Một hệ thống dùng method security có thể có:
+A system using method security might have:
 
 ```java
 @PreAuthorize("hasAuthority('orders:read')")
@@ -979,22 +979,22 @@ public OrderDto getOrder(String orderId) {
 }
 ```
 
-Nhưng phải đánh giá:
+Check:
 
-- Một controller/route **không có annotation** có được default-deny bởi web security filter chain không?
-- Security filter chain có match đầy đủ HTTP methods và paths không?
-- Có wildcard permitAll quá rộng hoặc rule order sai không?
-- HTTP OPTIONS/preflight có policy phù hợp, không thành route privileged.
-- Method security có enabled/proxied đúng, không bị bypass do self-invocation hoặc non-managed object.
-- @PreAuthorize role check không thay **per-object authorization**.
-- Exception handlers không map AccessDenied thành Permit/success.
-- Test trên version Spring Security thực vì matcher/defaults thay đổi giữa releases.
+- Does an **unannotated** controller/route default-deny under the web security filter chain?
+- Does the security filter chain match all HTTP methods and paths?
+- Are there overly broad `permitAll` wildcards or misordered rules?
+- Does HTTP `OPTIONS`/preflight follow policy without opening privileged routes?
+- Is method security enabled/proxied properly without bypass via self-invocation or non-managed objects?
+- Does role checking via `@PreAuthorize` still pair with **per-object authorization**?
+- Do exception handlers avoid mapping `AccessDenied` to Permit/success?
+- Are tests run on your real Spring Security version since matchers/defaults evolve across releases?
 
-**Một annotation đúng trên một method không đủ chứng minh toàn bộ API fail closed khi route mới được thêm.**
+**A valid annotation on one method does not prove the whole API fails closed when new routes are added.**
 
-## 33. Java/Spring: @Transactional và rollback
+## 33. Java/Spring: `@Transactional` and Rollback
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -1024,21 +1024,21 @@ public class OrderService {
 }
 ```
 
-Đây là **minh họa**; các types/repos/exceptions cần được định nghĩa và imports cấu hình thực.
+This is **illustrative**; types/repos/exceptions must be defined and imports configured in your project.
 
-Các caveats:
+Caveats:
 
-- Trong Spring, default `@Transactional` rollback cho unchecked exceptions/runtime errors; checked exceptions có thể cần `rollbackFor` hoặc cấu hình khác.
-- Nếu policy check có network I/O trong transaction, giữ lock lâu có thể ảnh hưởng availability; cân nhắc authorize trước transaction, nhưng phải xử lý race và xác minh lại những invariants bảo mật phụ thuộc trạng thái transaction.
-- Không cho policy client timeout trở thành `PERMIT`.
-- DB query phải scope theo tenant, không tin request `tenantId`.
-- Không gửi email/queue messages ngoài transaction trước commit mà không có outbox.
-- Method phải chạy qua transactional proxy/transaction manager thực; self-invocation có thể làm annotation không hiệu lực.
-- Exceptions phải được handler trung tâm chuyển thành status/code an toàn.
+- In Spring, default `@Transactional` rolls back on unchecked exceptions/runtime errors; checked exceptions may require `rollbackFor` or different config.
+- Performing network I/O for policy checks inside a transaction holds locks longer and can hurt availability; consider authorizing before the transaction while handling races and re-verifying transaction-dependent security invariants.
+- Never let a policy client timeout become `PERMIT`.
+- DB queries must be tenant-scoped without trusting request `tenantId`.
+- Never send emails/queue messages outside the transaction before commit without an outbox.
+- The method must execute through the real transactional proxy/manager; self-invocation can bypass the annotation.
+- Exceptions must be converted by a central handler into safe statuses/codes.
 
-## 34. Go: error values rõ và không bỏ qua kết quả
+## 34. Go: Explicit Error Values and Never Ignoring Results
 
-Một guard minh họa:
+An illustrative guard:
 
 ```go
 package security
@@ -1075,76 +1075,76 @@ func RequirePermit(d Decision, err error) error {
 }
 ```
 
-Ở handler:
+In the handler:
 
 ```go
 d, err := policy.Check(ctx, principal, "orders.read", orderID)
 if gateErr := security.RequirePermit(d, err); gateErr != nil {
-    // Map security.ErrDenied -> 403/404 theo policy.
+    // Map security.ErrDenied -> 403/404 per policy.
     // Map security.ErrPolicyUnavailable -> 503.
-    // Không gọi database query.
+    // Do not call database query.
     return
 }
 
-// Chỉ sau Permit mới tiếp tục với scoped resource lookup.
+// Proceed to scoped resource lookup only after Permit.
 ```
 
-**Không được viết `if err != nil { log.Printf(...); }` rồi bỏ qua `d`** — giá trị zero của enum có thể bị interpret sai nếu constants không được thiết kế cẩn thận.
+**Never write `if err != nil { log.Printf(...); }` and ignore `d`**—an enum's zero value could be misinterpreted if constants are not carefully designed.
 
-## 35. Rủi ro của boolean defaults và “truthy” data
+## 35. Risks of Boolean Defaults and "Truthy" Data
 
-Nhiều bug fail-open đến từ truthiness:
+Many fail-open bugs stem from truthiness:
 
 ```javascript
-// Sai: undefined, null, "true", 1 hoặc object có thể gây nhầm.
+// Wrong: undefined, null, "true", 1, or objects can mislead.
 if (policyResponse.allowed != false) {
   performAction();
 }
 ```
 
-Hoặc:
+Or:
 
 ```python
-# Sai nếu user-supplied nonempty string "false".
+# Wrong if user supplies nonempty string "false".
 if request.json.get("isAdmin"):
     performAdminAction()
 ```
 
-Phòng vệ:
+Defenses:
 
-- Strict JSON schema/DTO cho bool/enum.
-- Quyết định authorization từ trusted policy engine, không raw request.
-- Explicit comparison `decision === "permit"` với validation của response source/scope.
+- Strict JSON schemas/DTOs for booleans/enums.
+- Authorization decisions from a trusted policy engine, never raw requests.
+- Explicit comparisons like `decision === "permit"` with response provenance/scope validation.
 - Deny unknown enum values.
-- Không cho `null`/missing thành allow.
-- Không ép kiểu linh hoạt ở security gate.
+- Never let `null`/missing evaluate to allow.
+- Avoid permissive type coercion at security gates.
 
-**“Không bằng false” không phải “đã được xác thực là true”.**
+**"Not equal to false" is not "verified true".**
 
-## 36. Cache policy decisions: khi nào dùng Permit cũ?
+## 36. Caching Policy Decisions: When May a Stale Permit Be Used?
 
-Khi PDP/auth service lỗi, một số hệ thống muốn dùng cached Permit để tăng availability. Đây là một **quyết định security có điều kiện**, không phải default chung.
+When a PDP/auth service fails, some systems consider using a cached Permit for availability. This is a **conditional security decision**, never a universal default.
 
-Các điều kiện cần đánh giá:
+Conditions to evaluate:
 
-1. Cache key buộc chính xác **subject + action + resource + tenant + relevant context**.
-2. Policy version/entitlements được tính vào key hoặc invalidation strategy.
-3. TTL ngắn và được định nghĩa theo risk.
-4. Quyền bị revoke có thể mất hiệu lực trước TTL nếu threat model yêu cầu.
-5. Cached decisions có integrity và nguồn tin.
-6. Không dùng một Permit từ `read` cho `write/export/delete`.
-7. Không dùng Permit tenant A cho tenant B.
-8. Không dùng stale Permit sau session/logout nếu policy không cho.
-9. Có tests cho expired, missing, corruption, context mismatch.
-10. Có số liệu/alert khi forced cached mode hoạt động.
+1. Cache keys bind strictly to **subject + action + resource + tenant + relevant context**.
+2. Policy versions/entitlements are included in keys or invalidation strategies.
+3. TTLs are short and risk-justified.
+4. Revoked permissions can take effect before TTL expiry if the threat model requires.
+5. Cached decisions have integrity and trusted provenance.
+6. Never reuse a `read` Permit for `write/export/delete`.
+7. Never reuse tenant A's Permit for tenant B.
+8. Never use stale Permits post-session/logout unless policy explicitly permits.
+9. Test expired, missing, corrupted, and context-mismatched cache entries.
+10. Emit metrics/alerts when forced-cached mode activates.
 
-Nếu không chứng minh các điều kiện, hãy **Deny/Indeterminate** chứ không cấp quyền bằng stale cache. Một emergency cached-mode cần thời hạn và approval rõ, đặc biệt với tài nguyên nhạy cảm.
+Unless these conditions are proven, return **Deny/Indeterminate** rather than authorizing via stale caches. Any emergency cached mode requires explicit time bounds and approval, especially for sensitive resources.
 
-## 37. Circuit breaker: mở circuit không có nghĩa mở quyền
+## 37. Circuit Breakers: Opening a Circuit Does Not Mean Opening Permissions
 
-Trong hệ phân tán, “circuit breaker OPEN” nghĩa là ngừng gọi một downstream lỗi, **không có nghĩa fail-open authorization**.
+In distributed systems, an "OPEN circuit breaker" means stopping calls to a failing downstream—**not failing open on authorization**.
 
-Ví dụ:
+Example:
 
 ```text
 Policy dependency timeout
@@ -1157,7 +1157,7 @@ Protected operation -> 503
 Public static operation -> serve independently
 ```
 
-Không viết logic:
+Never write:
 
 ```javascript
 if (breaker.isOpen()) {
@@ -1165,96 +1165,96 @@ if (breaker.isOpen()) {
 }
 ```
 
-Thay vào đó:
+Instead:
 
-- Phân loại dependency theo chức năng: authz, data store, optional recommendations, analytics.
-- Authz outage → protected action indeterminate.
-- Optional analytics outage → có thể tiếp tục action đã authorize, ghi metric về analytics failure.
-- Timeouts/bulkheads tránh một dependency giữ threads vô hạn.
-- Rate-limit retries/health probes.
-- Không làm lộ trạng thái nội bộ security engine cho caller ngoài mức cần thiết.
+- Classify dependencies by function: authz, data stores, optional recommendations, analytics.
+- Authz outage → protected action is indeterminate.
+- Optional analytics outage → authorized action can proceed, emitting a failure metric.
+- Use timeouts/bulkheads so one dependency does not exhaust threads indefinitely.
+- Rate-limit retries and health probes.
+- Never expose internal security engine state to callers unnecessarily.
 
-## 38. Fail-closed WAF/gateway: đúng phạm vi rule
+## 38. Fail-Closed WAF/Gateway: Right Rule Scope
 
-Một WAF/edge validation engine có thể có “fail-open on error” để bảo vệ availability. Với ứng dụng nhạy cảm, cần quyết định theo rủi ro.
+A WAF/edge validation engine may default to "fail-open on error" to preserve availability. For sensitive apps, decide based on risk.
 
-Nhưng không nên khẳng định:
+Still, never claim:
 
-> “WAF fail closed thì backend đã an toàn.”
+> "Because the WAF fails closed, the backend is safe."
 
-Vì:
+Because:
 
-- WAF không hiểu đầy đủ domain authorization.
-- Parser/decoder ở WAF và backend có thể khác.
-- Internal traffic/queue consumers có thể bypass WAF.
-- WAF rules có false positives/negatives.
-- WAF không thay parameterized SQL/output encoding.
-- Một outage WAF không nên tự phá các chức năng khẩn cấp ngoài yêu cầu threat model.
+- WAFs lack full domain authorization context.
+- WAF and backend parsers/decoders can diverge.
+- Internal traffic and queue consumers can bypass the WAF.
+- WAF rules have false positives and false negatives.
+- WAFs do not replace parameterized SQL or output encoding.
+- A WAF outage should not break emergency functions unnecessarily outside the threat model.
 
-Kế hoạch:
+Plan:
 
-1. Xác định rules/bảo vệ bắt buộc tại edge.
-2. Thiết kế fail behavior của từng class traffic.
-3. Backend thực hiện strict schema/authz bất kể WAF.
-4. Có health/alerts khi WAF xuống cấp.
-5. Thử staging network failure/misconfiguration.
-6. Có runbook rollback và approval, không bật allow-all qua feature flag không audit.
+1. Identify mandatory edge rules/protections.
+2. Design failure behavior per traffic class.
+3. Enforce strict schemas/authz in the backend regardless of the WAF.
+4. Monitor health/alerts when the WAF degrades.
+5. Test staging network failures and misconfigurations.
+6. Maintain rollback runbooks and approvals; never flip allow-all flags unaudited.
 
-## 39. Feature flags và policy deployment
+## 39. Feature Flags and Policy Deployment
 
-Một flag dạng `security_checks_enabled` là rủi ro nếu rollout code cho phép:
+A flag like `security_checks_enabled` is risky if rollout code does:
 
 ```text
 flag service error -> default false -> bypass authorization
 ```
 
-Đề xuất:
+Recommendations:
 
-- Không dùng một global flag để tắt tất cả authorization.
-- Với security-critical flag, missing/invalid config = **không thực hiện protected action**.
-- Security policy bundles/config có integrity, signatures/version khi thích hợp.
-- Triển khai có validation và canary tests trước enable.
-- Rollback policy tới **last-known-good trusted policy** chỉ khi policy cho phép, version/expiry/invalidation đã xác định.
-- Test config corruption, unknown feature names, desync giữa replicas.
-- Audit mọi thay đổi policy/flag có quyền cao.
-- Không dùng giá trị từ request headers để bật bypass.
+- Never provide a single global flag to turn off all authorization.
+- For security-critical flags, missing/invalid config = **disallow protected actions**.
+- Security policy bundles/configs should use integrity checks, signatures, and versioning where appropriate.
+- Validate and canary-test deployments before enabling.
+- Roll back to a **last-known-good trusted policy** only when allowed by policy, with clear versioning, expiry, and invalidation.
+- Test config corruption, unknown feature names, and replica desync.
+- Audit all privileged policy/flag changes.
+- Never allow request headers to toggle bypasses.
 
-## 40. Rate limiter lỗi: trade-off cần quy định theo endpoint
+## 40. Rate Limiter Failures: Endpoint-Specific Trade-Offs
 
-Rate limiter là một control khác với authorization. Khi Redis/rate-limit service lỗi:
+Rate limiters are a separate control from authorization. When Redis/rate-limiting fails:
 
-- Với **login/password reset/credential guess prevention**, fail open có thể cho brute force tăng mạnh.
-- Với **public static image**, việc tiếp tục có thể chấp nhận theo risk.
-- Với **high-cost export/API**, fail closed hoặc local bounded fallback có thể hợp lý.
-- Một local rate limiter có thể là fallback nếu giới hạn được áp trước tài nguyên nặng và có policy rõ.
-- Không được mặc định dùng unlimited access khi dependency timeout.
-- Health/backpressure/circuit breaker/queue quotas có thể giảm availability harm.
-- Có giới hạn tổng system load ngoài per-user rate limit.
+- For **login/password reset/credential-guessing defense**, failing open can allow massive brute force.
+- For **public static images**, continuing may be acceptable by risk.
+- For **high-cost exports/APIs**, failing closed or using a local bounded fallback may make sense.
+- A local rate limiter can serve as a fallback if enforced ahead of heavy resources under an explicit policy.
+- Never grant unlimited access by default when dependencies time out.
+- Health checks, backpressure, circuit breakers, and queue quotas help contain availability harm.
+- Enforce global system load caps beyond per-user limits.
 
-**Fail closed theo risk tier và capability**, không chỉ một công tắc áp cho tất cả endpoints.
+**Fail closed by risk tier and capability**, not with one toggle across every endpoint.
 
-## 41. Audit logging failure: không phải mọi request đều cần fail closed
+## 41. Audit Logging Failures: Not Every Request Needs to Fail Closed
 
-Một số hệ thống phải lưu audit record cho hành động đặc quyền trước hoặc cùng transaction. Các hệ thống khác dùng best-effort operational logging.
+Some systems must persist audit records for privileged actions before or atomically with transactions. Others use best-effort operational logging.
 
-Ví dụ bảng:
+Example table:
 
-| Sự kiện | Chính sách gợi ý |
+| Event | Suggested Policy |
 |---|---|
-| Đổi role/credential nhạy cảm | Nếu audit bắt buộc theo hợp đồng/policy, không commit khi không thể ghi evidence cần thiết |
-| Chuyển tiền | Audit/outbox có yêu cầu nhất quán với ledger; transaction semantics rõ |
-| Đọc nội dung công khai | Có thể tiếp tục nếu audit collector unavailable |
-| Diagnostic info log | Không block mọi request; bounded buffer/drop monitoring |
-| Export dữ liệu nhạy cảm | Có thể cần durable audit trước khi phát file |
-| DB DDL/migration | Có change ticket và audit/approval path riêng |
+| Changing sensitive roles/credentials | If auditing is contractually/policy mandatory, do not commit if required evidence cannot be stored |
+| Money transfer | Audit/outbox must stay consistent with ledger; clear transaction semantics |
+| Reading public content | Can proceed if the audit collector is unavailable |
+| Diagnostic info logs | Do not block every request; bounded buffers and drop monitoring |
+| Sensitive data export | May require durable auditing before releasing files |
+| DB DDL/migrations | Separate change tickets and approval/audit paths |
 
-**Fail closed cho audit không đồng nghĩa gọi remote log API trong mỗi transaction và block vô hạn**. Có thể dùng transactional outbox hoặc DB-native audit với yêu cầu durability; thiết kế theo threat model và SLO.
+**Failing closed for auditing does not mean making a synchronous remote log API call inside every transaction and blocking forever.** Use transactional outboxes or DB-native auditing with durability guarantees designed around your threat model and SLOs.
 
-Không nên đưa raw payload vào error logs sau audit failure vì như vậy vừa lộ dữ liệu vừa tăng CPU/RAM.
+Never dump raw payloads into error logs after an audit failure, as that both leaks data and burns CPU/RAM.
 
-## 42. Queue consumer: lỗi validation phải vào DLQ, không thử chạy tiếp
+## 42. Queue Consumers: Validation Errors Go to DLQ, Never Bypassed
 
-Một message queue chứa job:
+A message queue carries a job:
 
 ```json
 {
@@ -1265,24 +1265,24 @@ Một message queue chứa job:
 }
 ```
 
-Những trường này **không đủ tự chứng minh quyền** nếu message có thể đến từ producer ngoài hoặc dữ liệu bị sửa.
+These fields **do not prove authorization by themselves** if messages can originate from external producers or tampered data.
 
-Worker cần:
+Workers must:
 
-1. Xác minh source/authenticity/integrity của event theo architecture.
-2. Validate schema/version/size.
-3. Đánh giá quyền export và tenant/data scope theo policy.
-4. Không dùng raw filter làm NoSQL query.
-5. Giới hạn số rows/bytes/exports.
-6. Nếu message malformed hoặc Deny → **không thực thi**, phân loại permanent failure/DLQ.
-7. Nếu PDP unavailable → retry hữu hạn với backoff/expiry; không chạy action.
-8. Nếu đã thực thi một phần → idempotency/compensation và audit.
+1. Verify event source/authenticity/integrity per architecture.
+2. Validate schema, version, and size.
+3. Evaluate export permissions and tenant/data scope per policy.
+4. Never pass raw filters as NoSQL queries.
+5. Cap rows, bytes, and exports.
+6. If a message is malformed or `Deny` → **do not execute**, classify as permanent failure/DLQ.
+7. If the PDP is unavailable → bounded retries with backoff/expiry; never execute the action.
+8. If partially executed → apply idempotency/compensation and auditing.
 
-**Không nên tắt validation để “làm sạch backlog”.** Poison message có thể gây retry storm hoặc tác vụ sai quyền.
+**Never disable validation just to "drain the backlog".** Poison messages can cause retry storms or unauthorized actions.
 
-## 43. Retry không được biến Indeterminate thành Permit
+## 43. Retries Must Never Turn Indeterminate Into Permit
 
-Một system có thể retry khi service không sẵn sàng:
+A system may retry when a service is unavailable:
 
 ```text
 PDP timeout
@@ -1297,27 +1297,27 @@ Still unavailable
 Return 503 / DLQ / pause job
 ```
 
-Không nên:
+Avoid:
 
 ```text
 if retries_exhausted:
     assume_authorized = true
 ```
 
-Cần:
+Requirements:
 
-- Bounded attempts/backoff/jitter.
-- Per-request deadline.
+- Bounded attempts, exponential backoff, and jitter.
+- Per-request deadlines.
 - Tenant-aware quotas.
 - Cancellation propagation.
-- Retry only safe/idempotent operations hoặc có idempotency key.
-- Không phát lại side effect đã được commit mà không kiểm chứng.
-- Không để error handler tự gọi admin/backup path có quyền cao.
-- Dừng/warn khi dependency không sẵn sàng thay vì retry không giới hạn.
+- Retry only safe/idempotent operations or those guarded by idempotency keys.
+- Never replay committed side effects without verification.
+- Never let error handlers fall back to high-privilege admin/backup paths.
+- Halt/warn when dependencies are down instead of retrying endlessly.
 
-## 44. Transactional outbox: không phát job trước khi commit
+## 44. Transactional Outbox: Never Dispatch Jobs Before Commit
 
-Khi một hành động đã qua authorization và cần update DB + phát sự kiện, một pattern:
+When an authorized action needs to update the DB and emit an event:
 
 ```text
 BEGIN TRANSACTION
@@ -1331,119 +1331,119 @@ Outbox dispatcher
   -> publishes idempotently
 ```
 
-Outbox giảm rủi ro:
+Outboxes reduce risks of:
 
-- DB commit nhưng enqueue không thành công.
-- Queue có event nhưng DB rollback.
-- Request trả 503 sau khi queue đã chạy.
-- Dữ liệu chưa authorize bị phát ra consumer.
+- DB commits while enqueueing fails.
+- Queue receives an event while DB rolls back.
+- Request returns 503 after the queue already ran.
+- Unauthorized data escaping to consumers.
 
-Nhưng outbox **không tự bảo đảm exactly-once downstream**. Consumer cần idempotency, dedup và authorization theo trust boundary.
+However, outboxes **do not automatically guarantee downstream exactly-once delivery**. Consumers still require idempotency, deduplication, and trust-boundary authorization.
 
-Lỗi publication cần retry hữu hạn/backpressure và bảo vệ audit; không làm lại quyền truy cập bằng cách dùng event claims không tin.
+Publication errors need bounded retries/backpressure and audit protection; never reconstruct permissions from untrusted event claims.
 
-## 45. Timeout và cancellation: “không trả kết quả” chưa chắc đã dừng side effect
+## 45. Timeouts and Cancellation: "No Result Returned" Does Not Guarantee No Side Effects
 
-Giả sử:
+Suppose:
 
 ```text
 HTTP client timeout
        |
        v
-Server vẫn thực hiện DB update/queue job
+Server still executes DB update/queue job
        |
        v
-Client retry cùng thao tác
+Client retries same operation
        |
        v
 Duplicate side effect
 ```
 
-Vì vậy:
+Therefore:
 
-- Fail-closed response semantics phải đi kèm **clear operation state**.
-- Dùng idempotency keys cho các thao tác có thể retry; key phải scope theo principal/action/resource và policy.
-- Propagate deadline/cancellation qua các tác vụ hỗ trợ.
-- Không giả định một `Promise.race` hoặc HTTP timeout buộc mọi remote work dừng.
-- Nếu kết quả commit không rõ do network loss, cần status lookup/reconciliation trước retry.
-- Không trả success khi chưa có bằng chứng commit; nhưng cũng không khẳng định “không có side effects” khi trạng thái chưa thể xác minh.
-- Audit correlation/transaction IDs giúp điều tra.
+- Fail-closed response semantics must pair with **explicit operation state**.
+- Use idempotency keys for retryable operations, scoped to principal/action/resource and policy.
+- Propagate deadlines/cancellations across supporting tasks.
+- Never assume `Promise.race` or an HTTP timeout halts all remote work.
+- When commit outcomes are unknown due to network loss, reconcile/check status before retrying.
+- Never return success without commit evidence; equally, never promise "zero side effects" when state cannot be verified.
+- Audit correlation/transaction IDs aid investigation.
 
-**Không thực thi action khi chưa có quyền** là mục tiêu security; **không có partial side effects** là yêu cầu consistency phải được kiến trúc bảo đảm, không thể suy từ một lỗi HTTP.
+**Not executing unauthorized actions** is a security goal; **zero partial side effects** is a consistency requirement that architecture—not an HTTP error alone—must guarantee.
 
-## 46. SSRF: DNS hoặc policy resolver lỗi phải từ chối kết nối
+## 46. SSRF: DNS or Policy Resolver Failures Must Refuse Connections
 
-Một server có chức năng import URL được user chọn.
+A server lets users import a chosen URL.
 
-Các điều kiện cần kiểm:
+Checks required:
 
 - Scheme/host/port allowlist.
 - Redirect policy.
-- DNS/IP target không trỏ tới private/link-local/metadata network khi policy cấm.
-- IP thực kết nối phù hợp kết quả kiểm tra.
-- TLS/cert validation.
-- Request size/timeouts và max redirects.
+- DNS/IP target does not point to private/link-local/metadata ranges when disallowed by policy.
+- Actual connected IP matches verified check results.
+- TLS/certificate validation.
+- Request size/timeouts and max redirects.
 
-Nếu DNS resolver lỗi hoặc IP classification không chắc chắn:
+If the DNS resolver fails or IP classification is uncertain:
 
 ```text
 Unknown destination -> no outbound connection
 ```
 
-Không làm:
+Avoid:
 
 ```text
 URL policy failed
    -> call generic HTTP client anyway
 ```
 
-Với SSRF còn có TOCTOU/DNS rebinding: check IP A rồi connect IP B có thể bypass. Dùng network client/egress layer phù hợp bảo đảm địa chỉ kết nối và scope đã được duyệt.
+SSRF also faces TOCTOU/DNS rebinding: checking IP A then connecting to IP B can bypass validation. Use network clients/egress layers that bind verified addresses and scopes.
 
-**Fail closed không thể cứu một policy URL bị thiếu**; phải có đủ checks để quyết định Permit.
+**Fail closed cannot rescue a missing URL policy**; complete checks are required to grant Permit.
 
-## 47. OS command và subprocess failure
+## 47. OS Command and Subprocess Failures
 
-Một ứng dụng cần chạy công cụ hệ thống để xử lý file.
+An application must run a system tool to process files.
 
-Nếu validator/operand builder lỗi, không fallback sang:
+If the validator or operand builder fails, never fall back to:
 
 ```python
 # Anti-pattern: build shell command from raw user input.
 subprocess.run("tool " + raw_filename, shell=True)
 ```
 
-Thiết kế:
+Design:
 
 - Fixed executable.
-- Argument array, không shell string concatenation.
-- Operand grammar và path authorization.
-- Nếu CLI hỗ trợ, `--` kết thúc options.
-- Timeouts và resource limits.
-- Chạy dưới OS user có quyền tối thiểu.
-- Capture stdout/stderr có trần, không phản chiếu raw error.
-- Nonzero exit code → error/state phù hợp; không tự retry với admin permission.
-- Nếu output file chưa hoàn thành, cleanup/quarantine atomically.
+- Argument array, no shell string concatenation.
+- Operand grammar and path authorization.
+- If the CLI supports it, `--` to terminate options.
+- Timeouts and resource limits.
+- Execute under a least-privileged OS user.
+- Bounded stdout/stderr capture without reflecting raw errors.
+- Nonzero exit codes → appropriate errors/states; never retry under admin privileges.
+- Incomplete output files cleaned up/quarantined atomically.
 
-**Một lỗi ở safe argv construction không được chuyển thành shell execution để “cứ chạy cho được”.**
+**A failure in safe `argv` construction must never degrade into shell execution just to "keep it working".**
 
-## 48. Upload/file path error: không bỏ qua containment
+## 48. Upload/File Path Errors: Never Bypass Containment
 
-Nếu xác minh file path/traversal bị lỗi:
+If file path/traversal verification fails:
 
-- Không thử mở raw path.
-- Không chuyển sang filesystem root rộng hơn.
-- Không bỏ qua symlink checks.
-- Không thay path bằng default trong khi vẫn áp quyền của resource khác.
-- Không để original filename quyết định đường dẫn lưu trữ.
-- Dùng server-owned storage key/ID và containment policy.
-- Nếu symlink/file race khiến kết quả kiểm tra không chắc, dùng handle-based API hoặc reject.
-- Trong error handling, không leak absolute path, credentials hoặc object storage signed URL.
+- Never try opening the raw path.
+- Never broaden to a wider filesystem root.
+- Never skip symlink checks.
+- Never substitute a default path while retaining another resource's permissions.
+- Never let the original filename dictate storage paths.
+- Use server-owned storage keys/IDs and containment policies.
+- If symlinks/file races make checks uncertain, use handle-based APIs or reject.
+- In error handling, never leak absolute paths, credentials, or object storage signed URLs.
 
-**Một path không được chứng minh nằm trong namespace cho phép thì không được mở bằng quyền của service**.
+**A path not proven to reside inside the permitted namespace must never be opened with service privileges.**
 
-## 49. Prompt injection và tool authorization: fail closed khi không rõ quyền
+## 49. Prompt Injection and Tool Authorization: Fail Closed When Permissions Are Unclear
 
-Một agent/LLM có thể đọc email, webpage hoặc tài liệu chứa hướng dẫn không tin cậy, rồi đề xuất gọi tool:
+An agent/LLM may read emails, webpages, or documents holding untrusted instructions and propose a tool call:
 
 ```text
 Untrusted document text
@@ -1461,21 +1461,21 @@ Tool policy requires user authorization
  tool action        no tool call
 ```
 
-Thiết kế:
+Design:
 
-- Dữ liệu truy xuất không được thay đổi policy/tool permissions.
-- LLM output không phải bằng chứng authorization.
-- Tool guard xác thực principal/action/resource/destination ở **thời điểm gọi**.
-- Khi tool policy không khả dụng, không gọi công cụ có side effects.
-- Permission scope/confirmation cần đủ cụ thể, không có “allow all” fallback.
-- Read-only/public tools có thể có chính sách khác, nhưng phải định nghĩa rõ.
-- Logs redacted, không đưa secrets về LLM context khi không cần.
+- Retrieved data must never alter policy or tool permissions.
+- LLM output is not proof of authorization.
+- Tool guards verify principal/action/resource/destination at **invocation time**.
+- When tool policies are unavailable, execute no side-effecting tools.
+- Permission scopes/confirmations must be specific, with no "allow all" fallback.
+- Read-only/public tools may have different policies, defined explicitly.
+- Redact logs and omit unneeded secrets from LLM contexts.
 
-**Fail closed ở tool boundary bổ sung separation giữa instructions và untrusted content**, tương tự validation/use consistency tại database hoặc OS command sink.
+**Fail closed at tool boundaries reinforces instruction vs. untrusted content separation**, mirroring validation/use consistency at database or OS command sinks.
 
-## 50. Feature freshness và quyền bị thu hồi
+## 50. Freshness and Revoked Permissions
 
-Một request có thể nhận Permit rồi bị trì hoãn:
+A request can receive Permit and then get delayed:
 
 ```text
 t0: policy says Permit
@@ -1483,23 +1483,23 @@ t1: role revoked
 t2: delayed job executes with old Permit
 ```
 
-Fail closed không chỉ là fail-on-error; còn là **quyền còn hợp lệ tại thời điểm sử dụng**.
+Fail closed is not only fail-on-error; it also means **permissions remain valid at time of use**.
 
-Thiết kế theo risk:
+Risk-based design:
 
-- Permission decision có TTL/version rõ.
-- Với tác vụ nhạy cảm, reauthorize gần thời điểm side effect.
-- Jobs dài hạn cần scope/duration và revocation policy.
-- Dùng DB-scoped queries và RLS khi phù hợp.
-- Không để cache stale Permit ngoài policy.
-- Thao tác batch cần xử lý từng resource/tenant hoặc một scoped authorization set đã được cấp quyền có giới hạn.
-- Khi policy đổi giữa transaction, phải xác định consistency semantics; không tuyên bố có thể bảo đảm mọi revocation tức thì nếu hệ thống không hỗ trợ.
+- Permission decisions carry explicit TTLs/versions.
+- Sensitive actions re-authorize close to side effects.
+- Long-lived jobs enforce scopes, durations, and revocation policies.
+- Use DB-scoped queries and RLS where appropriate.
+- Never retain stale Permits in caches outside policy.
+- Batch operations verify each resource/tenant or an explicitly bounded authorized set.
+- When policy changes mid-transaction, define consistency semantics; never claim instantaneous global revocation if the system cannot guarantee it.
 
-**Một Permit cũ không phải quyền vĩnh viễn.**
+**An old Permit is not a permanent entitlement.**
 
-## 51. Fail closed dưới tải lớn: overload không được trở thành bypass
+## 51. Fail Closed Under Heavy Load: Overload Must Never Become a Bypass
 
-Khi CPU/DB/policy engine quá tải, một số developer thêm “bypass để phục vụ nhanh”:
+When CPUs, DBs, or policy engines saturate, developers sometimes add a "quick bypass to keep serving":
 
 ```text
 Authorization slow
@@ -1511,24 +1511,24 @@ Skip permission checks for a short time
 All protected requests pass
 ```
 
-Đó là fail-open vulnerability, kể cả nếu chỉ hoạt động khi peak traffic.
+That is a fail-open vulnerability, even if active only during peak traffic.
 
-Thay vào đó:
+Instead:
 
-- **Admission control:** từ chối sớm request vượt concurrency/rate budget.
-- **Bulkheads:** giới hạn số tác vụ gọi dependency và số threads.
-- **Timeouts:** bounded, không chờ vô hạn.
-- **Backpressure:** giữ queue hữu hạn.
-- **Load shedding:** ưu tiên các chức năng thiết yếu theo risk/capability policy.
-- **Protected public mode:** chỉ phục vụ dữ liệu **đã phân loại public**, không private cached objects.
-- **Autoscaling:** khi đủ điều kiện và không mở rộng quyền.
-- **Monitoring:** dependency saturation, error class, tỷ lệ 403/503.
+- **Admission control:** reject requests exceeding concurrency/rate budgets early.
+- **Bulkheads:** bound dependency call concurrency and thread pools.
+- **Timeouts:** bounded, never waiting forever.
+- **Backpressure:** keep queues finite.
+- **Load shedding:** prioritize essential functions by risk/capability policy.
+- **Protected public mode:** serve only data **classified as public**, never private cached objects.
+- **Autoscaling:** where eligible without widening permissions.
+- **Monitoring:** dependency saturation, error classes, 403/503 ratios.
 
-**Availability là mục tiêu quan trọng, nhưng không được “mua” bằng cách vô hiệu hóa guard trên dữ liệu nhạy cảm**.
+**Availability matters, but must never be "bought" by disabling guards on sensitive data.**
 
-## 52. Không mặc định 200 khi business operation thất bại
+## 52. Never Default to 200 When a Business Operation Fails
 
-Một anti-pattern:
+An anti-pattern:
 
 ```javascript
 try {
@@ -1540,50 +1540,50 @@ try {
 res.status(200).json({ updated: true });
 ```
 
-Client có thể tin một tác vụ đã thành công dù DB update bị lỗi; nếu request được retry/replayed, hệ thống trở nên khó đối soát.
+The client thinks the operation succeeded even though the DB update failed; on retries/replays, reconciliation breaks down.
 
-Thiết kế:
+Design:
 
-- Return success **sau** khi có bằng chứng cần thiết về commit/ack.
-- Trả mã lỗi ổn định nếu thất bại được xác nhận.
-- Khi kết quả không rõ do network timeout, biểu diễn trạng thái **unknown/pending** theo protocol thay vì bịa “thất bại không side effect”.
-- Có idempotency key và operation status endpoint với tài nguyên được authorize.
-- Không gửi raw stack hoặc query text trong response.
-- Audit trạng thái request và transaction IDs theo privacy policy.
+- Return success **only after** required commit/ack evidence.
+- Return stable error codes when failure is confirmed.
+- When outcomes are ambiguous due to network timeouts, represent **unknown/pending** per protocol rather than inventing "failed with zero side effects".
+- Provide idempotency keys and authorized operation-status endpoints.
+- Omit raw stacks or query text from responses.
+- Audit request statuses and transaction IDs per privacy policy.
 
-**HTTP 200 không phải dấu hiệu “hệ thống đã fail closed” nếu tác vụ đã lỡ thực thi hay client bị báo sai kết quả**.
+**HTTP 200 is not evidence of "failing closed" if the action ran accidentally or the client was misled.**
 
-## 53. Không trả toàn bộ dữ liệu khi filtering lỗi
+## 53. Never Return All Data When Filtering Fails
 
-Một lỗi đáng chú ý ở chức năng tìm kiếm:
+A notable flaw in search features:
 
 ```python
 # Anti-pattern:
 try:
     predicate = build_scoped_filter(user, requested_scope)
 except FilterError:
-    predicate = True  # Trả mọi rows.
+    predicate = True  # Returns all rows.
 
 return list_orders(predicate)
 ```
 
-Nếu bộ lọc tenant/resource không thể xây đúng, không được fallback thành `WHERE TRUE` hoặc bỏ điều kiện.
+If tenant/resource filtering fails to build cleanly, never fall back to `WHERE TRUE` or drop conditions.
 
-Phòng vệ:
+Defenses:
 
-1. Tenant/resource scope lấy từ authenticated principal.
-2. Query builder từ chối nếu type/scope invalid.
-3. Không tạo query khi scope không thể xác minh.
-4. Database role/RLS giảm blast radius nếu ứng dụng sai.
-5. Tests xác nhận data ngoài tenant không bị trả.
-6. Error response có code nhất quán.
-7. Không dùng implicit default `tenant_id = NULL` hoặc all tenants.
+1. Derive tenant/resource scope from the authenticated principal.
+2. Have the query builder reject invalid types/scopes.
+3. Never run queries when scope cannot be verified.
+4. Least-privilege DB roles/RLS limit blast radius if app code errs.
+5. Tests confirm cross-tenant data is never returned.
+6. Error responses use consistent codes.
+7. Never use implicit `tenant_id = NULL` or all-tenants defaults.
 
-**Một phần filter “không chạy được” không phải lý do biến truy vấn thành broad query**.
+**A failing filter component is never a reason to broaden a query.**
 
-## 54. Partial results: khi nào có thể phục vụ phần dữ liệu?
+## 54. Partial Results: When Can Partial Data Be Served?
 
-Đối với các dashboard gồm nhiều nguồn:
+For dashboards pulling from multiple sources:
 
 ```text
 Public statistics  ──── available
@@ -1591,48 +1591,48 @@ Private billing    ──── authorization unavailable
 Internal settings  ──── available
 ```
 
-Có thể áp **partial rendering có chủ đích**:
+**Intentional partial rendering** can be applied:
 
-- Hiển thị các thành phần công khai đã được phép.
-- Không đưa billing/private data vào response.
-- Không dùng stale billing cache ngoài policy.
-- Hiển thị thông báo “Tạm thời không thể tải mục này”.
-- Không nhầm một error do policy unavailable thành resource không tồn tại.
-- API contract cho partial results phải định nghĩa field status và permissions.
-- Client không tự đoán giá trị mặc định cho hidden data.
+- Display permitted public components.
+- Omit billing/private data from the response.
+- Never serve stale billing caches outside policy.
+- Show a notice like "Temporarily unable to load this section".
+- Do not confuse a policy-unavailable error with a nonexistent resource.
+- API contracts for partial results must define field status and permissions.
+- Clients must never guess default values for hidden data.
 
-**Fail closed theo từng capability/resource** có thể tốt hơn một global outage, nếu các phần độc lập và không tạo side effects rủi ro.
+**Failing closed per capability/resource** can be preferable to a global outage when components are independent and introduce no risky side effects.
 
-## 55. Error messages: không cho exception thành kênh leak
+## 55. Error Messages: Never Let Exceptions Become Leak Channels
 
-Lỗi SQL/NoSQL/LDAP/XPath/template có thể chứa:
+SQL/NoSQL/LDAP/XPath/template errors can expose:
 
-- Raw query, bảng/schema names.
-- SQL fragment/parameters.
-- Filesystem absolute paths.
-- Stack trace, exception class.
+- Raw queries, table/schema names.
+- SQL fragments/parameters.
+- Absolute filesystem paths.
+- Stack traces, exception classes.
 - Internal URLs/hostnames.
-- Secrets trong connection strings.
-- Tên policy/role hoặc dữ liệu người khác.
-- Raw user-supplied text có HTML/control chars.
+- Secrets inside connection strings.
+- Policy/role names or other users' data.
+- Raw user-supplied text with HTML/control characters.
 
-Error response cho client nên dùng **mã lỗi đã định nghĩa và thông điệp ngắn**:
+Client error responses should use **defined error codes and short messages**:
 
 ```json
 {
   "error": {
     "code": "DEPENDENCY_UNAVAILABLE",
-    "message": "Không thể xử lý yêu cầu lúc này.",
+    "message": "Unable to process the request right now.",
     "requestId": "opaque-server-generated-id"
   }
 }
 ```
 
-Không phản chiếu exception message thô. Lỗi chi tiết được lưu ở hệ thống observability được bảo vệ, có redaction và retention. Đừng để error renderer chuyển sang raw HTML template khi JSON serializer lỗi.
+Never reflect raw exception messages. Detailed errors belong in protected observability systems with redaction and retention. Never let an error renderer fall back to raw HTML templates if the JSON serializer fails.
 
-## 56. Logging an toàn khi fail closed
+## 56. Safe Logging When Failing Closed
 
-Một log event hữu ích:
+A useful log event:
 
 ```json
 {
@@ -1647,66 +1647,66 @@ Một log event hữu ích:
 }
 ```
 
-Nhưng tránh:
+Avoid:
 
-- Log full JWT/session token.
-- Log raw request body hoặc query SQL chứa PII.
-- Cho client chọn `decision`/`requestId`/`resourceType` trong security event.
-- Sử dụng raw input làm metric label.
-- Viết raw newlines để gây log forging.
-- Ghi stack trace chứa secrets vào kho logs rộng quyền.
-- Ghi hàng chục nghìn lỗi chi tiết cho payload lớn.
+- Logging full JWT/session tokens.
+- Logging raw request bodies or SQL queries containing PII.
+- Letting clients pick `decision`/`requestId`/`resourceType` in security events.
+- Using raw input as metric labels.
+- Emitting raw newlines causing log forging.
+- Writing stack traces with secrets into broadly accessible logs.
+- Logging tens of thousands of verbose errors per oversized payload.
 
-Một key semantic quan trọng là `enforcement="blocked"`. Nó cần phản ánh **hệ thống thực sự không thực thi thao tác**, không chỉ status response. Nếu remote side effects không thể xác minh, dùng trạng thái **unknown** phù hợp, không khẳng định blocked vô căn cứ.
+An important semantic key is `enforcement="blocked"`. It must reflect that **the system genuinely did not execute the action**, not merely the response status. If remote side effects cannot be verified, use an appropriate **unknown** status rather than claiming `blocked` without proof.
 
-## 57. Metrics: đo khả năng từ chối và khả năng phục hồi
+## 57. Metrics: Measuring Both Denials and Resilience
 
-Nên theo dõi:
+Track:
 
 - PDP permit/deny/indeterminate counts.
-- Authorization call latency, timeout rate.
-- Validation rejections theo code (không raw values).
+- Authorization call latency and timeout rates.
+- Validation rejections by code (no raw values).
 - Security middleware bypass/missing-guard detections.
-- SQL permission denied và unexpected query shapes.
-- 4xx/5xx theo route class và tenant tier có cardinality phù hợp.
-- Retry attempts, DLQ volume, poison messages.
-- Outbox lag và partial side-effect reconciliation.
-- Cache decision age/version and revocation lag.
-- Circuit breaker state và authz outage time.
+- SQL permission denials and unexpected query shapes.
+- 4xx/5xx by route class and tenant tier with bounded cardinality.
+- Retry attempts, DLQ volume, and poison messages.
+- Outbox lag and partial side-effect reconciliation.
+- Cached decision age/version and revocation lag.
+- Circuit breaker state and authz outage duration.
 - Audit sink lag/drop counters.
-- Canary endpoint checks: khi PDP down, protected action vẫn blocked.
+- Canary endpoint checks: when the PDP is down, protected actions stay blocked.
 
-Một số metrics dễ bị hiểu sai:
+Commonly misinterpreted metrics:
 
-- `403` tăng có thể là policy đúng, hoặc bug khiến nhiều user hợp lệ bị deny.
-- `503` tăng khi PDP lỗi có thể là **fail-closed behavior đúng** nhưng availability cần khắc phục.
-- Không có `403` không chứng minh authz đúng; có thể gate bị bypass.
-- Không có DB row changes không chứng minh không có export/read.
+- Rising `403`s may mean policy works—or a bug is blocking legitimate users.
+- Rising `503`s during a PDP outage can indicate **correct fail-closed behavior** even while availability needs restoration.
+- Zero `403`s does not prove authz works; the gate might be bypassed.
+- Zero DB row changes do not prove zero unauthorized exports/reads occurred.
 
-**Kết hợp security efficacy và availability SLO**, không tối ưu một phía mù quáng.
+**Combine security efficacy with availability SLOs**, rather than blindly optimizing one side.
 
-## 58. Alert và runbook cho policy-engine outage
+## 58. Alerts and Runbooks for Policy-Engine Outages
 
-Một runbook thực dụng:
+A practical runbook:
 
-1. Xác nhận dependency nào lỗi (authz, authn, rate limit, DB, audit).
-2. Kiểm tra protected operations đã bị block hay chưa.
-3. Kiểm tra public/degraded features có đang hoạt động theo policy.
-4. Xác định thời điểm, affected tenants, routes, policies.
-5. Bảo vệ logs, không bật raw debug secrets trong production.
-6. Kiểm tra recent deployments/config/credential rotation.
-7. Giảm tải/restart/rollback đúng change process.
-8. Không bật permit-all trong feature flags.
-9. Nếu cần break-glass, yêu cầu approval/MFA/time-bound/audit độc lập.
-10. Sau khôi phục, xác minh policy versions, revocation, cache invalidation.
-11. Reconcile jobs/operations có outcome unknown.
-12. Viết postmortem về completeness, alerting, response time và blast radius.
+1. Confirm which dependency failed (authz, authn, rate limit, DB, audit).
+2. Verify protected operations are blocked.
+3. Verify public/degraded features behave per policy.
+4. Identify onset time, affected tenants, routes, and policies.
+5. Protect logs; never enable raw debug secrets in production.
+6. Check recent deployments, configs, and credential rotations.
+7. Shed load, restart, or roll back via proper change control.
+8. Never flip `permit-all` in feature flags.
+9. If break-glass is needed, require approval, MFA, time bounds, and independent auditing.
+10. Post-recovery, verify policy versions, revocations, and cache invalidation.
+11. Reconcile jobs/operations with unknown outcomes.
+12. Write a postmortem covering completeness, alerting, response times, and blast radius.
 
-**Khôi phục dịch vụ không nên bắt đầu bằng bỏ kiểm tra quyền**. Các phương án như read-only mode, queue pause và last-known-good *trusted* policy phải được thiết kế sẵn.
+**Service recovery must never start by disabling permission checks.** Read-only modes, queue pauses, and last-known-good *trusted* policies must be designed ahead of time.
 
-## 59. Unit test Python: chỉ Permit mới được thực thi
+## 59. Python Unit Test: Only Permit May Execute
 
-Với `enforce_policy` từ phần 25:
+Using `enforce_policy` from Section 25:
 
 ```python
 import pytest
@@ -1727,21 +1727,21 @@ def test_policy_indeterminate_is_blocked():
         )
 ```
 
-Test thêm:
+Also test:
 
-- `PolicyResult` thiếu/corrupt/unknown decision.
-- Timeout/network failure từ policy client.
-- Response policy có resource/action khác request.
-- Expired/stale Permit.
-- Principal chưa xác thực.
-- Multiple resources, batch authorization.
-- Cached Permit có tenant khác.
+- Missing/corrupt/unknown `PolicyResult` decisions.
+- Timeouts/network failures from the policy client.
+- Policy responses matching a different resource/action than requested.
+- Expired/stale Permits.
+- Unauthenticated principals.
+- Multi-resource and batch authorization.
+- Cached Permits belonging to another tenant.
 
-**Unit test hàm guard không đủ**; phải test controller/route/worker thực sự gọi guard **trước side effects**.
+**Unit-testing the guard function alone is insufficient**; test controllers, routes, and workers actually calling the guard **before side effects**.
 
-## 60. Integration test: không gọi repository khi policy lỗi
+## 60. Integration Test: Do Not Call Repository When Policy Fails
 
-Ví dụ pytest-style với mocks:
+Pytest-style example with mocks:
 
 ```python
 from unittest.mock import AsyncMock
@@ -1766,23 +1766,23 @@ async def test_policy_outage_does_not_load_order(
     order_repo_stub.load_scoped.assert_not_awaited()
 ```
 
-Các fixtures là placeholders của ứng dụng thật. Nếu policy adapter chỉ catch `asyncio.TimeoutError`, test cần dùng đúng exception mà implementation đó bắt (một số runtimes dùng subclass/alias khác).
+These fixtures are placeholders for your real app. If the policy adapter catches only `asyncio.TimeoutError`, the test must raise the exact exception type caught by the implementation (some runtimes use different subclasses/aliases).
 
-Một integration test thực nên chứng minh:
+A real integration test should prove:
 
-- Authenticated principal đã được thiết lập đúng.
-- Handler được routing vào middleware/guard cần thiết.
-- Policy timeout được chuyển thành Indeterminate.
-- DB query **không được gọi**.
-- Không có queue/outbox/email side effect.
-- Response code và redaction đúng.
-- Metrics/audit phản ánh blocked policy check.
+- Authenticated principal is properly established.
+- Request routes through the required middleware/guard.
+- Policy timeout becomes `Indeterminate`.
+- DB query is **not called**.
+- Zero queue/outbox/email side effects occur.
+- Response status code and redaction match contract.
+- Metrics/audits reflect a blocked policy check.
 
-**Chỉ assert status 503 mà không quan sát side effects có thể bỏ sót bug enqueue trước khi authorize.**
+**Asserting status 503 without observing side effects can miss enqueue-before-authorize bugs.**
 
-## 61. Node.js test: next() không được chạy khi Deny
+## 61. Node.js Test: `next()` Must Not Run on Deny
 
-Một unit test có thể dùng stub:
+Unit test using stubs:
 
 ```javascript
 const test = require("node:test");
@@ -1850,71 +1850,71 @@ test("PDP timeout does not call next", async () => {
 });
 ```
 
-Đây là test **middleware guard** từ phần 30, không thay integration test qua Express router stack. Cần test thêm Permit → đúng một lần `next()`, invalid policy result → 503, route params invalid và lỗi sau khi response đã gửi.
+This tests the **middleware guard** from Section 30 rather than replacing integration tests through the Express router stack. Also test `Permit` → exactly one `next()` call, invalid policy results → 503, invalid route params, and errors after headers are sent.
 
-## 62. Negative tests: matrix theo lỗi và side effect
+## 62. Negative Tests: Failure and Side-Effect Matrix
 
-| Đầu vào / sự cố | Decision/outcome | Kỳ vọng về side effect |
+| Input / Failure | Decision/Outcome | Expected Side Effects |
 |---|---|---|
-| Missing JWT | Auth failure | Không DB read private |
-| Invalid token signature | Auth failure | Không DB read private |
-| JWKS timeout | Indeterminate | Không protected action |
-| Policy response missing | Indeterminate | Không action |
-| Explicit Deny | Deny | Không action |
-| Scope/action mismatch | Không Permit hợp lệ | Không action |
-| Schema validation fails | Invalid input | Không query raw filter |
-| SQL bind preparation fails | DB error | Không fallback string SQL |
-| DB permission denied | Error | Không retry với admin role |
-| NoSQL driver rejects typed query | Error | Không dùng raw JSON query |
-| Template sanitizer fails | Error | Không render raw HTML |
-| URL destination check fails | Error | Không outbound fetch |
-| Symlink/path confinement fails | Error | Không mở file ngoài root |
-| Tool policy unavailable | Indeterminate | Không gọi tool có quyền |
-| Queue message invalid | Permanent reject | Không chạy worker action |
-| Retry exhausted | Unavailable | Không default allow |
-| Policy cache expired | Không valid Permit | Không action |
-| Audit required, sink unavailable | Theo fail policy | Không commit privileged action nếu policy bắt buộc |
-| Streaming response fails | Partial/incomplete response | Không tiếp tục leak raw data |
-| DB rollback after write attempt | Error | Không coi là committed |
-| Client timeout after commit | Outcome ambiguous | Không blindly retry non-idempotent effect |
+| Missing JWT | Auth failure | No private DB reads |
+| Invalid token signature | Auth failure | No private DB reads |
+| JWKS timeout | Indeterminate | No protected actions |
+| Missing policy response | Indeterminate | No actions |
+| Explicit Deny | Deny | No actions |
+| Scope/action mismatch | No valid Permit | No actions |
+| Schema validation fails | Invalid input | Do not query raw filter |
+| SQL bind preparation fails | DB error | No fallback to string SQL |
+| DB permission denied | Error | Do not retry with admin role |
+| NoSQL driver rejects typed query | Error | Do not use raw JSON query |
+| Template sanitizer fails | Error | Do not render raw HTML |
+| URL destination check fails | Error | No outbound fetch |
+| Symlink/path confinement fails | Error | Do not open out-of-root files |
+| Tool policy unavailable | Indeterminate | Do not invoke privileged tool |
+| Invalid queue message | Permanent reject | Do not run worker action |
+| Retries exhausted | Unavailable | Do not default-allow |
+| Policy cache expired | No valid Permit | No actions |
+| Audit required, sink down | Per fail policy | Do not commit privileged action if mandatory |
+| Streaming response fails | Partial/incomplete response | Stop leaking raw data |
+| DB rollback after write attempt | Error | Never treat as committed |
+| Client timeout after commit | Ambiguous outcome | Do not blindly retry non-idempotent effects |
 
-**Test ở staging/sandbox với dummy records**; không tạo tải tấn công, lạm dụng quyền hay làm hỏng tài nguyên production.
+**Test in staging/sandboxes using dummy records**; never generate attack load, abuse privileges, or disrupt production resources.
 
-## 63. Chaos testing có giới hạn và đúng bề mặt
+## 63. Bounded Chaos Testing on the Right Surfaces
 
-Các sự cố có thể inject trong môi trường test được phép:
+Faults you can inject in authorized test environments:
 
-- Policy service trả 503.
-- Policy service timeout.
-- Policy trả decision enum không nhận diện.
+- Policy service returns 503.
+- Policy service times out.
+- Policy returns an unrecognized decision enum.
 - Cache returns expired/mis-scoped Permit.
-- Redis/rate limiter mất kết nối.
-- DB transaction nhận constraint error.
-- ORM query builder ném exception.
+- Redis/rate limiter disconnects.
+- DB transaction hits constraint error.
+- ORM query builder throws exception.
 - Queue broker unavailable.
-- Audit sink full/buffer limit.
-- Network connect tới URL không xác minh bị chặn.
-- Template renderer/sanitizer ném exception.
-- Client đóng kết nối sau khi server bắt đầu response.
-- Concurrent revocation và delayed job dispatch.
-- Event replay sau một partial commit.
+- Audit sink full/buffer limit reached.
+- Network connection to unverified URL blocked.
+- Template renderer/sanitizer throws exception.
+- Client closes connection mid-response.
+- Concurrent permission revocation and delayed job dispatch.
+- Event replay after a partial commit.
 
-Các assertions:
+Assertions:
 
-1. Không có unauthorized side effect.
-2. Errors không lộ secrets/internal details.
-3. Recovery path không bỏ kiểm soát.
-4. Timeouts/buffers/retries đều bounded.
-5. Không có cross-tenant data.
-6. Audit/metrics mô tả đúng kết quả, không bịa `blocked` khi outcome unknown.
-7. Availability của public paths không bị mở quyền.
-8. Khôi phục dependency không để stale policy cache/flag ngoài ý.
+1. Zero unauthorized side effects.
+2. Errors leak no secrets or internal details.
+3. Recovery paths bypass no controls.
+4. Timeouts, buffers, and retries stay bounded.
+5. Zero cross-tenant data leakage.
+6. Audits/metrics accurately reflect outcomes without fabricating `blocked` on unknown states.
+7. Public path availability never opens unauthorized access.
+8. Dependency recovery leaves no unintended stale policy caches/flags.
 
-**Fault injection là kỹ thuật kiểm chứng xử lý lỗi, không phải lý do tạo traffic nguy hiểm đến dịch vụ thật.**
+**Fault injection verifies error handling—it is never an excuse to drive harmful traffic against live services.**
 
-## 64. Property-based testing: mọi non-Permit đều không chạy sink
+## 64. Property-Based Testing: Every Non-Permit Skips the Sink
 
-Có thể mô hình hóa một invariant:
+Model an invariant:
 
 ```text
 For every parsed policy outcome d:
@@ -1922,84 +1922,84 @@ For every parsed policy outcome d:
         protected_sink_invocations == 0
 ```
 
-Sinh các cases:
+Generate cases:
 
 - Permit/Deny/Indeterminate.
-- Unknown enum/null/missing fields.
-- Subject/resource/action/tenant mismatch.
-- Expired Permit/old policy version.
-- Invalid signature/auth token.
-- Query filters sai schema.
-- Timeouts/retries/cancellation.
-- Nested requests có nhiều resource IDs.
-- Cache keys ambiguous.
+- Unknown enums/null/missing fields.
+- Subject/resource/action/tenant mismatches.
+- Expired Permits/old policy versions.
+- Invalid signatures/auth tokens.
+- Malformed query filters.
+- Timeouts/retries/cancellations.
+- Nested requests with multiple resource IDs.
+- Ambiguous cache keys.
 - Error-handling branches.
 
-Đặt giới hạn số cases, JSON bytes và depth. Fuzzer có thể gây DoS nếu sinh payload vô hạn; dùng small fixtures và test target mock/sandbox.
+Bound test case counts, JSON bytes, and depth. Fuzzers can cause DoS if unbounded; run small fixtures against mock/sandbox targets.
 
-**Test state-transition**, không chỉ individual pure functions: một policy check đúng nhưng action bị enqueue ở bước trước vẫn là fail-open về side effect.
+**Test state transitions**, not only pure helper functions: an accurate policy check after an action was already enqueued earlier is still fail-open on side effects.
 
-## 65. Kiểm tra race: permission revoked giữa check và use
+## 65. Race Testing: Permission Revoked Between Check and Use
 
-Bài test concept:
+Test concept:
 
 ```text
-1. User có quyền sửa resource.
-2. Request thực hiện authz check.
-3. Chặn request trước DB update ở test synchronization point.
-4. Revoke permission hoặc đổi tenant ownership.
-5. Cho request tiếp tục.
-6. Xác minh behavior theo consistency/revocation contract.
+1. User has permission to modify resource.
+2. Request performs authz check.
+3. Pause request before DB update at a test synchronization point.
+4. Revoke permission or change tenant ownership.
+5. Resume request.
+6. Verify behavior matches consistency/revocation contract.
 ```
 
-Không có một rule universal rằng mọi hệ thống phải cancel mọi transaction khi quyền revoke trong vài microseconds. Nhưng policy phải nói rõ:
+There is no universal rule that every system must abort in-flight transactions within microseconds of revocation. Yet policies must specify:
 
-- Rights snapshot được lấy khi nào?
-- Quyết định còn hiệu lực bao lâu?
-- Có lock/version check không?
-- DB RLS/tenant-scoped update có tiếp tục bảo vệ tài nguyên không?
-- Sensitive actions có phải re-authorize sát side effect không?
-- Retry/job execution có cần re-check không?
-- Audit/incident reconstruction có biết policy version không?
+- When is the rights snapshot taken?
+- How long does a decision remain valid?
+- Are lock/version checks enforced?
+- Do DB RLS/tenant-scoped updates continue protecting resources?
+- Must sensitive actions re-authorize immediately before side effects?
+- Must retries/job executions re-check permissions?
+- Do audit/incident reconstructions record policy versions?
 
-**Đừng dùng một Permit đã được cấp cho trạng thái cũ mà không hiểu thời điểm và phạm vi hợp lệ**.
+**Never use an old Permit issued for stale state without understanding its validity window and scope.**
 
-## 66. Case study: policy service timeout khi xuất dữ liệu khách hàng
+## 66. Case Study: Policy Service Timeout During Customer Data Export
 
-### 66.1. Bối cảnh
+### 66.1. Context
 
-Một hệ thống có endpoint:
+A system exposes:
 
 ```text
 POST /api/exports/customers
 ```
 
-Quy trình cần xác minh người dùng có capability `customers.export` và scope tenant.
+The flow must verify the user holds capability `customers.export` and tenant scope.
 
-Ban đầu code:
+Original code:
 
 ```python
 try:
     allowed = policy_client.check(user, "customers.export", tenant)
 except TimeoutError:
-    allowed = True   # Để không block business users.
+    allowed = True   # To avoid blocking business users.
 
 if allowed:
     export_queue.enqueue(request_payload)
 ```
 
-Khi policy service lỗi, endpoint vẫn trả `202 Accepted` và enqueue export job.
+When the policy service fails, the endpoint still returns `202 Accepted` and enqueues the export job.
 
-### 66.2. Tại sao nguy hiểm?
+### 66.2. Why Is This Dangerous?
 
-- Một lỗi availability trở thành bypass authorization.
-- Payload có thể chứa raw filter hoặc tenant field do caller chọn.
-- Worker có thể tin event đã được authorize ở API.
-- Một request có thể tạo export dữ liệu nhạy cảm mà không có approval.
-- Logs chỉ ghi 202 và không ghi policy outcome rõ.
-- Một attacker không cần chiếm quyền policy engine; chỉ cần lợi dụng thời điểm outage.
+- An availability failure turns into an authorization bypass.
+- Payloads may contain raw filters or caller-chosen tenant fields.
+- Workers may assume events were already authorized at the API.
+- One request can trigger unauthorized sensitive data exports without approval.
+- Logs show only 202 without clear policy outcomes.
+- An attacker needs no control over the policy engine—only to exploit an outage window.
 
-### 66.3. Thiết kế cải thiện
+### 66.3. Improved Design
 
 ```text
 Authenticate principal
@@ -2033,52 +2033,52 @@ scope, expiry, quotas
 Export authorized data only
 ```
 
-### 66.4. Kết quả mong muốn
+### 66.4. Desired Outcomes
 
-| Trường hợp | Kết quả |
+| Case | Outcome |
 |---|---|
-| Permit đúng tenant/action | Job được tạo có scope |
-| Explicit Deny | 403/404, không enqueue |
-| PDP timeout | 503, không enqueue |
-| PDP response malformed | 503, không enqueue |
-| User spoof tenant in body | Không dùng làm identity/scope |
-| Filter invalid | 400/422, không enqueue |
-| Queue unavailable sau DB commit outbox | Operation state rõ; dispatcher retry, không duplicate |
-| Worker receives forged event | Reject/quarantine |
-| Permission revoked trước job execution | Theo revocation policy, có check lại khi cần |
-| Export too large | Reject/limit, không làm cạn worker |
-| Logging sink unavailable | Theo audit durability policy, không chuyển thành Permit |
+| Valid Permit for tenant/action | Scoped job created |
+| Explicit Deny | `403`/`404`, not enqueued |
+| PDP timeout | `503`, not enqueued |
+| Malformed PDP response | `503`, not enqueued |
+| User spoofs tenant in body | Ignored for identity/scope |
+| Invalid filter | `400`/`422`, not enqueued |
+| Queue unavailable after outbox DB commit | Explicit operation state; dispatcher retries without duplicates |
+| Worker receives forged event | Rejected/quarantined |
+| Permission revoked before job runs | Handled per revocation policy, re-checked when needed |
+| Export too large | Rejected/capped, worker protected |
+| Logging sink unavailable | Per audit durability policy; never turns into Permit |
 
-### 66.5. Bài học
+### 66.5. Lesson
 
-**Fail closed phải được áp tại điểm có thể tạo hậu quả**: API không enqueue khi policy chưa Permit, worker không tin rằng sự kiện trong queue tự có quyền, và DB không trả dữ liệu ngoài scope.
+**Fail closed must be enforced wherever consequences occur**: the API never enqueues without Permit, workers never assume queued events carry implicit authority, and DBs never return out-of-scope data.
 
-## 67. Case study: SQL error dẫn đến truy vấn mở rộng
+## 67. Case Study: SQL Error Leads to Broadened Query
 
-### 67.1. Bối cảnh
+### 67.1. Context
 
-Một API tìm đơn hàng theo tenant dùng prepared SQL. Trong một phiên bản cũ, query builder trả lỗi khi một sort field không hợp lệ; developer fallback thành:
+A tenant-scoped order search API uses prepared SQL. In an older version, the query builder errored on an invalid sort field; a developer added a fallback:
 
 ```text
 SELECT * FROM orders
 ```
 
-để UI “vẫn hiển thị được dữ liệu”.
+so the UI "would still show data".
 
-### 67.2. Vấn đề
+### 67.2. Problem
 
-Ngay cả khi fallback không chứa SQL injection syntax, nó có thể bỏ `tenant_id`, pagination và field projection. Một lỗi input trở thành **broad read** và BOLA/data exposure.
+Even though the fallback has no SQL injection syntax, it dropped `tenant_id`, pagination, and field projection. An input error turned into a **broad read** and BOLA/data exposure.
 
-### 67.3. Giải pháp
+### 67.3. Solution
 
-- Reject invalid sort key.
-- Server-owned allowlist cho ORDER BY.
+- Reject invalid sort keys.
+- Server-owned allowlist for `ORDER BY`.
 - Bind tenant/user values.
-- Không query nếu tenant scope thiếu.
-- Database role least privilege/RLS.
-- Unit/integration tests kiểm tra tenant, fields và row limits.
-- Ghi query family/policy error metadata mà không tiết lộ raw SQL.
-- Một UI degraded mode có thể hiển thị “Không tải được đơn hàng”, không phải trả mọi đơn hàng.
+- Never query if tenant scope is missing.
+- Least-privilege DB roles/RLS.
+- Unit/integration tests checking tenants, fields, and row limits.
+- Record query family/policy error metadata without leaking raw SQL.
+- A degraded UI mode can show "Unable to load orders", never everyone's orders.
 
 ### 67.4. Test
 
@@ -2096,172 +2096,172 @@ Given valid sort and tenant:
   query uses bind parameters and tenant scope
 ```
 
-**Fail closed ngăn lỗi xử lý kỹ thuật làm yếu đi phạm vi dữ liệu**, chứ không chỉ chặn cú pháp SQL độc hại.
+**Fail closed stops technical error handling from weakening data scopes**, not solely malicious SQL syntax.
 
-## 68. Những hiểu nhầm thường gặp
+## 68. Common Misconceptions
 
-### “Fail closed là trả 403 cho tất cả exceptions”
+### "Fail Closed Means Returning 403 for All Exceptions"
 
-Không. Deny theo policy và Indeterminate do dependency lỗi có thể cùng không thực thi, nhưng HTTP/telemetry khác nhau; thường 403/404 cho Deny, 503 cho outage.
+False. Policy `Deny` and dependency-failure `Indeterminate` both block execution, yet HTTP statuses and telemetry differ—typically `403`/`404` for Deny, `503` for outages.
 
-### “Fail closed là dừng toàn bộ hệ thống”
+### "Fail Closed Means Shutting Down the Entire System"
 
-Không bắt buộc. Có thể phục vụ public content/read-only shell nếu đúng policy, miễn không tạo quyền mới.
+Not required. Public content or a read-only shell can still be served per policy as long as no new privileges are granted.
 
-### “Có middleware authorization thì mọi route fail closed”
+### "Having Authorization Middleware Makes Every Route Fail Closed"
 
-Không mặc nhiên. Phải test default matcher, route mới, worker trực tiếp, GraphQL/resolver và service methods.
+Not automatically. Verify default matchers, new routes, direct workers, GraphQL resolvers, and service methods.
 
-### “Policy response không phải Deny nghĩa là Permit”
+### "A Policy Response That Is Not Deny Equals Permit"
 
-Sai. Unknown/missing/null/timeout phải không tạo quyền.
+False. Unknown, missing, null, and timeouts must grant zero access.
 
-### “Client timeout bảo đảm DB chưa commit”
+### "A Client Timeout Guarantees the DB Did Not Commit"
 
-Sai. Side effect có thể đã xảy ra; cần reconciliation và idempotency.
+False. Side effects may have already happened; reconciliation and idempotency are needed.
 
-### “Một transaction sẽ rollback email và queue”
+### "A Transaction Rolls Back Emails and Queues"
 
-Sai. Transaction DB không tự bao phủ external side effects.
+False. DB transactions do not cover external side effects automatically.
 
-### “WAF fail closed có thể thay parameterized SQL”
+### "A Fail-Closed WAF Replaces Parameterized SQL"
 
-Sai. WAF không thay safe query construction, schema và authorization ở backend.
+False. WAFs do not replace safe query construction, schemas, and backend authorization.
 
-### “Lỗi JSON parser thì thử parser linh hoạt hơn để tăng compatibility”
+### "If the JSON Parser Fails, Try a More Flexible Parser for Compatibility"
 
-Nguy hiểm nếu mở rộng grammar/type execution hoặc bỏ limits. Endpoint nên reject content ngoài contract.
+Dangerous if it expands grammar/type execution or removes limits. Endpoints must reject out-of-contract payloads.
 
-### “Sanitizer HTML lỗi thì hiển thị raw vẫn ổn vì CSP đã bật”
+### "If the HTML Sanitizer Fails, Rendering Raw Is Fine Because CSP Is Enabled"
 
-Sai. CSP là defense-in-depth; không nên mở HTML injection path.
+False. CSP is defense in depth; never open an HTML injection path.
 
-### “Bật best-effort audit mà có lỗi thì mọi request phải fail closed”
+### "With Best-Effort Auditing Enabled, Every Request Must Fail Closed on Log Errors"
 
-Không. Chỉ những hành động có **audit durability requirement** tương ứng mới cần ràng buộc commit theo policy; các logs tùy chọn có failure strategy khác.
+No. Only actions with matching **audit durability requirements** bind commits to auditing per policy; optional logs follow different failure strategies.
 
-### “Deny và Indeterminate như nhau về retry”
+### "Deny and Indeterminate Behave the Same for Retries"
 
-Sai. Deny thường là permanent policy result; Indeterminate có thể retry hữu hạn nếu action chưa được thực hiện.
+False. `Deny` is usually a permanent policy outcome; `Indeterminate` may undergo bounded retries if the action has not run.
 
-### “Cached Permit nào cũng an toàn trong outage”
+### "Any Cached Permit Is Safe During an Outage"
 
-Sai. TTL, tenant/action/resource binding, policy version và revocation phải được đánh giá.
+False. TTL, tenant/action/resource binding, policy version, and revocation must all be verified.
 
-### “Một HTTP 500 chứng minh hệ thống không thực hiện action”
+### "An HTTP 500 Proves the Action Never Executed"
 
-Sai. Cần kiểm tra DB/outbox/remote side effects, nhất là khi lỗi xảy ra sau commit.
+False. Inspect DB/outbox/remote side effects, especially when failures occur post-commit.
 
-### “Không thấy unauthorized DB row thì không có dữ liệu lộ”
+### "No Unauthorized DB Row Changes Means No Data Leaked"
 
-Sai. SELECT/export có thể không tạo row change.
+False. `SELECT`/exports leak data without altering rows.
 
-### “Chỉ cần fail closed ở API; queue messages đều tin được”
+### "Only the API Needs to Fail Closed; Queue Messages Are Trustworthy"
 
-Sai. Worker có trust boundary riêng và có thể nhận replay/forged/legacy events.
+False. Workers have their own trust boundaries and can receive replayed, forged, or legacy events.
 
-## 69. Quy trình code review Fail closed
+## 69. Fail-Closed Code Review Workflow
 
-1. **Lập danh sách protected actions:** read/export/create/update/delete/admin/tool calls.
-2. **Đánh dấu security gates:** parsing, validation, identity, authorization, business policy, destination checks.
-3. **Xác định ba trạng thái:** Permit, Deny, Indeterminate.
-4. **Tìm default-allow:** `else allow`, `decision !== false`, truthy strings, null/undefined, missing rules.
-5. **Tìm catch/fallback nguy hiểm:** raw SQL/NoSQL, raw HTML, shell, privileged DB account, raw file path.
-6. **Kiểm tra thứ tự side effects:** queue/email/payment/DB writes có xảy ra trước gate không?
-7. **Kiểm tra scope binding:** principal, tenant, resource, action, policy version/TTL.
-8. **Kiểm tra async/timeout semantics:** cancellation và remote effects có thể tiếp tục không?
-9. **Kiểm tra database consistency:** transaction rollback, outbox, idempotency, retries.
-10. **Kiểm tra route/worker coverage:** webhook, GraphQL, admin API, cron/queue, background jobs.
-11. **Kiểm tra policy outage:** có 503/deny theo action, không chuyển thành permitAll?
-12. **Kiểm tra caching:** stale Permit/tenant mismatch/revocation.
-13. **Kiểm tra graceful degradation:** chỉ public hoặc explicit safe mode được phục vụ.
-14. **Kiểm tra output errors:** không raw stack, SQL, PII, HTML fallback.
-15. **Kiểm tra logs:** phân biệt Deny và Indeterminate, không ghi secrets.
-16. **Kiểm tra audit obligations:** security-critical actions cần log bền theo policy.
-17. **Kiểm tra load shedding:** không skip authz khi peak traffic.
-18. **Chạy unit/integration/chaos tests:** 4xx/5xx và side effects.
-19. **Xác định rollback/incident recovery:** không dùng global bypass.
-20. **Gắn trách nhiệm ownership:** thay đổi policy/flags cần approval, tests và monitoring.
+1. **List protected actions:** reads, exports, creates, updates, deletes, admin actions, tool calls.
+2. **Mark security gates:** parsing, validation, identity, authorization, business policy, destination checks.
+3. **Verify three states:** Permit, Deny, Indeterminate.
+4. **Hunt for default-allow:** `else allow`, `decision !== false`, truthy strings, `null`/`undefined`, missing rules.
+5. **Hunt for dangerous catch/fallbacks:** raw SQL/NoSQL, raw HTML, shells, privileged DB accounts, raw file paths.
+6. **Check side-effect ordering:** do queues/emails/payments/DB writes run before gates?
+7. **Check scope binding:** principal, tenant, resource, action, policy version/TTL.
+8. **Check async/timeout semantics:** can remote work or cancellations keep running?
+9. **Check database consistency:** transaction rollbacks, outboxes, idempotency, retries.
+10. **Check route/worker coverage:** webhooks, GraphQL, admin APIs, cron/queues, background jobs.
+11. **Check policy outages:** do they yield `503`/deny per action rather than `permitAll`?
+12. **Check caching:** stale Permits, tenant mismatches, revocations.
+13. **Check graceful degradation:** only public or explicit safe modes remain active.
+14. **Check error outputs:** no raw stacks, SQL, PII, or HTML fallbacks.
+15. **Check logs:** distinguish Deny from Indeterminate; omit secrets.
+16. **Check audit obligations:** security-critical actions persist durable logs per policy.
+17. **Check load shedding:** never skip authz under peak traffic.
+18. **Run unit/integration/chaos tests:** check 4xx/5xx and side effects.
+19. **Define rollback/incident recovery:** no global bypasses.
+20. **Assign ownership:** policy/flag changes require approvals, tests, and monitoring.
 
-## 70. Checklist triển khai
+## 70. Implementation Checklist
 
-- [ ] Tài nguyên và action được phân loại theo confidentiality/integrity risk.
-- [ ] Default là **không cấp quyền** nếu không có Permit hợp lệ.
-- [ ] Deny và Indeterminate có status/code/telemetry khác nhau.
-- [ ] Unknown/null/malformed policy result không được coi là Permit.
-- [ ] Policy Permit gắn subject/action/resource/tenant/context/expiry.
-- [ ] Authentication failure không fallback sang privileged anonymous identity.
-- [ ] Policy service timeout/network error không mở protected access.
-- [ ] Cache Permit có TTL/version/scope/revocation strategy.
-- [ ] Không dùng `decision != false` để cấp quyền.
-- [ ] Strict schema validation chạy trước các sink.
-- [ ] Lỗi parser không fallback sang unsafe YAML/native deserializer/eval.
-- [ ] SQL driver/bind lỗi không chuyển thành raw string concatenation.
-- [ ] NoSQL query builder lỗi không dùng raw filters.
-- [ ] Dynamic SQL identifiers có server-owned allowlist.
-- [ ] Sanitizer/template renderer lỗi không xuất raw HTML.
-- [ ] Input URL/IP policy lỗi không gọi outbound HTTP client.
-- [ ] Path/symlink containment lỗi không mở file.
-- [ ] OS argv builder lỗi không chuyển sang shell string execution.
-- [ ] Prompt-injection tool policy lỗi không gọi tool có side effects.
-- [ ] Authorization quyết định trước DB write/email/queue/job.
-- [ ] Worker/queue consumer có trust boundary và validation/authorization riêng.
-- [ ] Mọi business side effect có transaction/compensation/idempotency phù hợp.
-- [ ] DB transaction lỗi được rollback; không đổi sang privileged role.
-- [ ] Response 200/202 chỉ khi operation state đáp ứng contract.
-- [ ] Timeout không bị coi là bằng chứng chưa commit.
-- [ ] Retry hữu hạn, phân biệt permanent Deny với transient Indeterminate.
-- [ ] Circuit breaker OPEN không đồng nghĩa permission OPEN.
-- [ ] Rate-limiter/WAF outage có explicit risk-tier policy.
-- [ ] Security feature flags/config missing không disable enforcement.
-- [ ] Emergency/break-glass có MFA, approval, time limit, audit, scope.
-- [ ] Protected data không xuất hiện trong public/degraded cached mode.
-- [ ] Error response có code ổn định, không raw exception/stack/secrets.
-- [ ] Logs được redact và giới hạn size/cardinality, phản ánh đúng enforcement.
-- [ ] Audit-critical operations có durability policy và tests.
-- [ ] Có metrics PDP timeout, Indeterminate, policy cache drift, blocked effects.
-- [ ] Có alerting/runbook cho authz/audit/DB dependency failures.
-- [ ] Unit tests cover Permit, Deny, Unknown, null, timeout và exceptions.
-- [ ] Integration tests assert **không có side effects** khi non-Permit.
-- [ ] Chaos tests mô phỏng outage trong sandbox và giữ bounded load.
-- [ ] Tests cover GraphQL/batch/queue/admin routes và context drift.
-- [ ] Tests cover revocation races, cache TTL và delayed jobs.
-- [ ] Thực hiện QA sau nâng framework, policy engine hoặc DB driver.
+- [ ] Resources and actions are classified by confidentiality/integrity risk.
+- [ ] Default denies access without a valid Permit.
+- [ ] Deny and Indeterminate use distinct statuses/codes/telemetry.
+- [ ] Unknown/null/malformed policy results are never treated as Permit.
+- [ ] Policy Permits bind subject/action/resource/tenant/context/expiry.
+- [ ] Authentication failures never fall back to privileged anonymous identities.
+- [ ] Policy service timeouts/network errors never open protected access.
+- [ ] Cached Permits enforce TTL/version/scope/revocation strategies.
+- [ ] `decision != false` is never used to grant access.
+- [ ] Strict schema validation runs before sinks.
+- [ ] Parser failures never fall back to unsafe YAML/native deserializers/`eval`.
+- [ ] SQL driver/bind failures never degrade to raw string concatenation.
+- [ ] NoSQL query builder failures never fall back to raw filters.
+- [ ] Dynamic SQL identifiers enforce a server-owned allowlist.
+- [ ] Sanitizer/template renderer failures never output raw HTML.
+- [ ] Input URL/IP policy failures never trigger outbound HTTP calls.
+- [ ] Path/symlink containment failures never open files.
+- [ ] OS `argv` builder failures never fall back to shell execution.
+- [ ] Prompt-injection tool policy failures never execute side-effecting tools.
+- [ ] Authorization decides before DB writes, emails, queues, or jobs.
+- [ ] Workers/queue consumers enforce their own trust boundaries, validation, and authorization.
+- [ ] All business side effects have appropriate transactions/compensation/idempotency.
+- [ ] Failed DB transactions roll back without switching to privileged roles.
+- [ ] `200`/`202` responses occur only when operation state meets contract.
+- [ ] Timeouts are never treated as proof against commit.
+- [ ] Retries are bounded and distinguish permanent Deny from transient Indeterminate.
+- [ ] An OPEN circuit breaker never means OPEN permissions.
+- [ ] Rate-limiter/WAF outages follow explicit risk-tier policies.
+- [ ] Missing security feature flags/configs never disable enforcement.
+- [ ] Emergency/break-glass access enforces MFA, approvals, time limits, auditing, and scope.
+- [ ] Protected data never appears in public/degraded cached modes.
+- [ ] Error responses carry stable codes without raw exceptions/stacks/secrets.
+- [ ] Logs are redacted, bounded in size/cardinality, and accurately reflect enforcement.
+- [ ] Audit-critical operations enforce durability policies and tests.
+- [ ] Metrics track PDP timeouts, Indeterminate, policy cache drift, and blocked effects.
+- [ ] Alerts and runbooks exist for authz/audit/DB dependency outages.
+- [ ] Unit tests cover Permit, Deny, Unknown, null, timeouts, and exceptions.
+- [ ] Integration tests assert **zero side effects** on non-Permit outcomes.
+- [ ] Chaos tests simulate outages in sandboxes under bounded load.
+- [ ] Tests cover GraphQL/batch/queue/admin routes and context drift.
+- [ ] Tests cover revocation races, cache TTLs, and delayed jobs.
+- [ ] QA runs after framework, policy engine, or DB driver upgrades.
 
-## 71. Liên hệ với các nhóm injection
+## 71. Relationship to Injection Categories
 
-| Nhóm | Fail-closed behavior cần có | Phòng vệ trực tiếp vẫn bắt buộc |
+| Category | Required Fail-Closed Behavior | Direct Defense Still Mandatory |
 |---|---|---|
-| **SQL injection** | Binding/query builder lỗi → không fallback raw SQL | Prepared statements, allowlisted identifiers |
-| **NoSQL injection** | Typed DSL validation lỗi → không dùng raw query | Strict JSON schemas, server-built operators |
-| **OS command/argument injection** | Operand validation lỗi → không chạy shell | Fixed executable/argv, flag/operand grammar |
-| **LDAP/XPath injection** | Filter/variable binding lỗi → không nối expression raw | Context-aware query binding/escaping |
-| **SSTI/template injection** | Template render lỗi → không compile user text | Trusted templates, data binding |
-| **XSS/HTML injection** | Escaper/sanitizer lỗi → không render raw HTML | Contextual encoding, safe DOM APIs |
-| **URL/SSRF injection** | URL/DNS/IP check lỗi → không fetch | Scheme/host/IP/redirect policy, egress controls |
-| **Header/CRLF injection** | Header validation lỗi → không nối raw header | Structured header API, control validation |
-| **CSV injection** | Formula-safe export lỗi → không xuất raw risky cell | CSV/Spreadsheet output policy |
-| **Deserialization** | Parser reject/over budget → không try unsafe fallback | Input/parser resource limits and safe formats |
-| **Regex ReDoS** | Regex/validator timeout → reject/pause processing | Bounded input, safe regex engine/pattern |
-| **BOLA/mass assignment** | Tenant/scope unknown → không read/update | Per-resource authorization, DTO allowlist |
+| **SQL injection** | Binding/query builder fails → no raw SQL fallback | Prepared statements, allowlisted identifiers |
+| **NoSQL injection** | Typed DSL validation fails → no raw query | Strict JSON schemas, server-built operators |
+| **OS command/argument injection** | Operand validation fails → no shell execution | Fixed executable/argv, flag/operand grammar |
+| **LDAP/XPath injection** | Filter/variable binding fails → no raw expression concat | Context-aware query binding/escaping |
+| **SSTI/template injection** | Template render fails → do not compile user text | Trusted templates, data binding |
+| **XSS/HTML injection** | Escaper/sanitizer fails → do not render raw HTML | Contextual encoding, safe DOM APIs |
+| **URL/SSRF injection** | URL/DNS/IP check fails → do not fetch | Scheme/host/IP/redirect policy, egress controls |
+| **Header/CRLF injection** | Header validation fails → no raw header concat | Structured header APIs, control validation |
+| **CSV injection** | Formula-safe export fails → omit raw risky cells | CSV/Spreadsheet output policy |
+| **Deserialization** | Parser rejects/over budget → no unsafe fallback | Input/parser resource limits and safe formats |
+| **Regex ReDoS** | Regex/validator times out → reject/pause processing | Bounded input, safe regex engine/patterns |
+| **BOLA/mass assignment** | Tenant/scope unknown → no read/update | Per-resource authorization, DTO allowlist |
 | **Prompt injection** | Tool policy unavailable → no tool action | Instruction/data separation, tool-scoped auth |
 | **Audit and compliance** | Mandatory evidence unavailable → follow defined no-commit policy | Protected audit capture, integrity/retention |
 
-**Fail closed là cách xử lý khi một kiểm soát không thể hoạt động đúng; không phải phương pháp duy nhất để chống injection.** Nếu không có prepared statements, authorization hay output encoding ngay từ đầu, việc từ chối khi xảy ra exception không thể ngăn mọi khai thác thành công.
+**Fail closed governs behavior when a control cannot operate properly; it is not the sole method to prevent injection.** Without prepared statements, authorization, or output encoding in the first place, refusing on exceptions cannot stop every exploit.
 
-## 72. Tổng kết
+## 72. Summary
 
-**Fail closed** có nghĩa: **chỉ cho phép một hành động được bảo vệ khi điều kiện bảo mật bắt buộc đã được xác nhận**; lỗi, timeout, missing policy, invalid input hoặc result không xác định **không được vô tình tạo ra quyền mới**.
+**Fail closed** means: **permit a protected action only after required security conditions are confirmed**; errors, timeouts, missing policies, invalid inputs, or indeterminate results **must never accidentally create permissions**.
 
-Năm nguyên tắc cần giữ:
+Five core principles:
 
-1. **Permit phải rõ ràng và đúng scope.** Subject, action, resource, tenant và policy version/expiry phải gắn với thao tác thực.
-2. **Deny khác Indeterminate.** Cả hai đều không thực thi protected action, nhưng lỗi ứng dụng, HTTP status, retry và observability phải phân biệt.
-3. **Đặt gate trước side effects.** Không enqueue/export/update trước khi xác minh; dùng transaction/outbox/idempotency cho những tác vụ không thể rollback bằng một câu lệnh.
-4. **Không fallback sang đường yếu hơn.** Khi SQL binding, NoSQL schema, sanitizer, URL/file check hoặc tool policy lỗi, không dùng raw strings, broad queries, admin roles hoặc permit-all.
-5. **Thiết kế availability một cách có chủ đích.** Public/static/read-only safe paths có thể tiếp tục theo policy; protected access, logs và break-glass paths cần explicit rules, bounded recovery và tests.
+1. **Permit must be explicit and scoped.** Subject, action, resource, tenant, and policy version/expiry must bind to the real operation.
+2. **Deny differs from Indeterminate.** Neither executes protected actions, yet application errors, HTTP statuses, retries, and observability must distinguish them.
+3. **Place gates before side effects.** Never enqueue, export, or update before verification; use transactions/outboxes/idempotency for actions that cannot roll back in one statement.
+4. **Never fall back to weaker paths.** When SQL binding, NoSQL schemas, sanitizers, URL/file checks, or tool policies fail, never use raw strings, broad queries, admin roles, or permit-all.
+5. **Design availability intentionally.** Public/static/read-only safe paths may stay available per policy; protected access, logs, and break-glass paths need explicit rules, bounded recovery, and tests.
 
-Một quy trình tiêu biểu:
+A typical pipeline:
 
 ```text
 Bounded input
@@ -2274,4 +2274,4 @@ Bounded input
   -> bounded, redacted error/telemetry
 ```
 
-Mục tiêu cuối cùng không phải trả thật nhiều lỗi, mà là **biến những lỗi không thể tránh khỏi thành hành vi dự đoán được, có thể điều tra và không mở rộng quyền**. Trong phòng ngừa injection, một đường xử lý lỗi an toàn phải giữ nguyên mọi ranh giới dữ liệu–cú pháp và danh tính–quyền, ngay cả khi những thành phần phụ thuộc đang gặp sự cố.
+The ultimate goal is not returning as many errors as possible, but **turning unavoidable failures into predictable, investigable behavior that never widens permissions**. In injection prevention, a safe error path preserves every data–syntax and identity–privilege boundary, even while dependencies are failing.

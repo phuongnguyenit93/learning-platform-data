@@ -1,268 +1,268 @@
-# Chọn nơi thực hiện xác thực tăng cường giữa ứng dụng và IdP
+# Choosing Where to Perform Step-Up Authentication Between Application and IdP
 
-Một nhân viên đã đăng nhập vào cổng nội bộ bằng hệ thống đăng nhập một lần (Single Sign-On – **SSO**). Khi họ chỉ xem lịch làm việc, phiên hiện tại có thể đủ. Nhưng khi họ muốn **thêm người quản trị, thay phương tiện MFA hoặc tải dữ liệu mật**, ứng dụng phải yêu cầu **xác thực tăng cường (step-up authentication)**. Câu hỏi kiến trúc xuất hiện: **ứng dụng nên tự yêu cầu và xác minh yếu tố mạnh, hay chuyển việc đó cho nhà cung cấp danh tính (Identity Provider – IdP)?**
+An employee has signed in to an internal portal using Single Sign-On (**SSO**). When merely viewing their work schedule, the current session may suffice. Yet when they attempt to **add an administrator, swap MFA factors, or download confidential data**, the application must require **step-up authentication**. An architectural question emerges: **should the application prompt for and verify the strong factor itself, or delegate that to the Identity Provider (IdP)?**
 
-Không có câu trả lời đúng cho mọi hệ thống. Đưa toàn bộ step-up vào IdP giúp thống nhất danh tính, phương thức và chính sách, nhưng IdP có thể **không hiểu từng giao dịch nghiệp vụ**. Đưa step-up vào ứng dụng giúp xác thực ngay tại điểm có dữ liệu và thao tác nhạy cảm, nhưng dễ tạo **nhiều hệ thống đăng ký khóa, khôi phục tài khoản và kiểm toán riêng**. Mô hình kết hợp có thể cân bằng hai bên, miễn là trách nhiệm được phân định rõ.
+No single answer fits every system. Putting all step-up at the IdP unifies identities, methods, and policies, yet the IdP may **lack awareness of specific business transactions**. Putting step-up inside the application authenticates right where data and sensitive actions reside, yet tends to create **duplicate key enrollment, account recovery, and separate auditing systems**. A hybrid model can balance both sides, provided responsibilities are clearly delineated.
 
-Bài thuộc chương **Tích hợp hệ thống định danh**, trong kiến thức **bảo mật xác thực đa yếu tố (MFA)** nói chung; không phụ thuộc ngôn ngữ lập trình, framework hoặc nhà cung cấp. Trọng tâm là **quyết định nơi step-up diễn ra**, cách truyền và kiểm tra bằng chứng giữa IdP–ứng dụng–API, giới hạn tin cậy và các ca kiểm thử.
+This lesson belongs to the **Identity System Integration** chapter within general **multi-factor authentication (MFA) security** knowledge, independent of programming language, framework, or vendor. The focus is on **deciding where step-up occurs**, how evidence is conveyed and verified across IdP–application–API, trust boundaries, and test cases.
 
-> **Nguyên tắc cốt lõi:** **Ứng dụng sở hữu quyết định nghiệp vụ “hành động này cần bảo đảm gì”; IdP có thể sở hữu việc xác thực người dùng để đạt bảo đảm đó; ứng dụng vẫn phải xác minh bằng chứng và kiểm tra quyền đối với hành động.** Không chuyển trách nhiệm phân quyền cho IdP chỉ vì IdP đã thực hiện MFA.
+> **Core principle:** **The application owns the business decision of “what assurance this action requires”; the IdP can own authenticating the user to achieve that assurance; the application must still verify the evidence and check permissions for the action.** Never shift authorization responsibility to the IdP merely because the IdP performed MFA.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò **IdP, Relying Party (RP), Service Provider (SP), Authorization Server (AS), Resource Server (RS)** trong bước xác thực tăng cường.
-- So sánh ba phương án **IdP-centric**, **application-local** và **hybrid step-up**.
-- Chọn phương án dựa trên **độ nhạy của tài nguyên, mức bảo đảm, trải nghiệm, phạm vi SSO, thiết bị, pháp lý và năng lực tích hợp**.
-- Hiểu sự khác biệt giữa **yêu cầu thực hiện step-up** và **bằng chứng step-up đã thật sự đạt**.
-- Sử dụng đúng ý nghĩa của `max_age`, `auth_time`, `acr`, `amr` trong OpenID Connect và cách RFC 9470 cho API yêu cầu xác thực mạnh hơn.
-- Nhận diện trách nhiệm xác minh assertion/token, ánh xạ danh tính, vòng đời phiên và kiểm soát quyền tại ứng dụng.
-- Xử lý các trường hợp IdP không hỗ trợ phương thức cần thiết, người dùng có nhiều IdP, ứng dụng chứa giao dịch nhạy cảm, hệ thống cũ hoặc tài khoản đã bị thu hồi.
-- Lập **hợp đồng tin cậy**, ma trận chính sách, kế hoạch kiểm thử và checklist vận hành.
+- Distinguish the roles of **IdP, Relying Party (RP), Service Provider (SP), Authorization Server (AS), and Resource Server (RS)** during step-up authentication.
+- Compare three options: **IdP-centric**, **application-local**, and **hybrid step-up**.
+- Choose an option based on **resource sensitivity, assurance level, user experience, SSO scope, devices, regulatory rules, and integration capabilities**.
+- Understand the difference between **requesting step-up** and **evidence that step-up actually succeeded**.
+- Properly apply `max_age`, `auth_time`, `acr`, and `amr` in OpenID Connect, as well as how RFC 9470 lets APIs demand stronger authentication.
+- Identify responsibilities for verifying assertions/tokens, identity mapping, session lifecycles, and permission checks at the application.
+- Handle cases where the IdP lacks the required method, users span multiple IdPs, apps contain sensitive transactions, legacy systems exist, or accounts were revoked.
+- Build a **trust contract**, policy matrix, test plan, and operational checklist.
 
-## 2. Bản đồ các bên tham gia
+## 2. Map of Participating Parties
 
-Một luồng step-up liên kết định danh thường có các vai trò:
+A federated step-up flow typically involves these roles:
 
-| Vai trò | Công việc chính | Không nên mặc nhiên đảm nhận |
+| Role | Primary Job | Should Not Automatically Assume |
 | --- | --- | --- |
-| **IdP / Credential Service Provider** | Xác thực danh tính, quản lý authenticator, phát khẳng định về sự kiện xác thực | Phân quyền từng nghiệp vụ bên trong mọi ứng dụng |
-| **RP / ứng dụng phụ thuộc** | Tạo phiên ứng dụng, kiểm tra bằng chứng từ IdP, áp chính sách truy cập | Tin mọi khẳng định do client tự gửi |
-| **SP trong SAML** | Ứng dụng sử dụng SAML assertion từ IdP | Coi assertion vừa phát nghĩa là người dùng vừa MFA |
-| **AS trong OAuth/OIDC** | Phát token thông qua luồng cấp quyền; thường cùng hệ thống IdP nhưng không bắt buộc | Tự biết mức nhạy cảm của mọi endpoint API |
-| **RS / API** | Bảo vệ tài nguyên, xác minh access token và yêu cầu bảo đảm cho thao tác | Coi access token hợp lệ là được phép mọi hành động |
-| **Người dùng và authenticator** | Cung cấp yếu tố/bằng chứng cho nghi thức xác thực | Tự khai báo cho server rằng đã đạt mức MFA |
-| **Bộ phận vận hành/help desk** | Hỗ trợ đăng ký, khôi phục, thu hồi và ứng cứu | Bỏ qua chính sách step-up mà không có kiểm soát |
+| **IdP / Credential Service Provider** | Authenticates identity, manages authenticators, issues authentication assertions | Per-operation business authorization inside every application |
+| **RP / relying application** | Creates app sessions, verifies IdP evidence, enforces access policy | Trusting unverified client-supplied assertions |
+| **SP in SAML** | Application consuming SAML assertions from the IdP | Treating a newly issued assertion as fresh MFA |
+| **AS in OAuth/OIDC** | Issues tokens via authorization flows; often co-located with IdP, though not required | Knowing sensitivity of every API endpoint on its own |
+| **RS / API** | Protects resources, verifies access tokens and operation assurance requirements | Treating a valid access token as blanket authorization for any action |
+| **User and authenticator** | Provides factors/evidence during authentication ceremonies | Self-reporting to the server that MFA tier was achieved |
+| **Operations / help desk** | Assists with enrollment, recovery, revocation, and incident response | Bypassing step-up policy without strict controls |
 
-**NIST SP 800-63C-4** mô tả federation là cơ chế IdP cung cấp khẳng định xác thực cho các RP quản lý riêng. RP chỉ thiết lập phiên khi đã xử lý **assertion hợp lệ từ IdP dự kiến** và liên kết đúng tài khoản người dùng. Điều đó không làm mất vai trò kiểm soát truy cập của RP.
+**NIST SP 800-63C-4** describes federation as a mechanism where an IdP provides authentication assertions to separately administered RPs. An RP establishes a session only after processing a **valid assertion from an expected IdP** and linking the right user account. That does not eliminate the RP's access-control duties.
 
-### Chú ý thuật ngữ
+### Terminology note
 
-Trong OIDC, nhiều triển khai gom **IdP** và **OAuth Authorization Server** thành một nền tảng. Trong hệ thống thực tế, chức năng có thể được tách ra. Khi vẽ kiến trúc, dùng đúng vai trò mà các thành phần đang đảm nhiệm, không dựa hoàn toàn vào tên sản phẩm.
+In OIDC, many deployments combine the **IdP** and **OAuth Authorization Server** into one platform. In real systems, these functions may be separated. When diagramming architectures, label the exact role each component performs rather than relying solely on product names.
 
-## 3. Step-up có ba quyết định khác nhau
+## 3. Step-Up Involves Three Distinct Decisions
 
-Một hệ thống cần tách ba câu hỏi:
+A system must separate three questions:
 
-1. **Ai quyết định cần bảo đảm cao hơn?** Thường là thành phần hiểu tài nguyên/hành động: ứng dụng hoặc API.
-2. **Ai thực hiện việc xác minh yếu tố bổ sung/mạnh hơn?** IdP, ứng dụng, hoặc một thành phần xác thực riêng được ủy quyền.
-3. **Ai kiểm tra kết quả và cấp quyền thực hiện thao tác?** Thành phần kiểm soát tài nguyên: ứng dụng/API, dù xác thực diễn ra ở đâu.
+1. **Who decides higher assurance is required?** Usually the component that understands the resource/action: the application or API.
+2. **Who verifies the additional or stronger factor?** The IdP, the application, or a dedicated delegated verification service.
+3. **Who checks the outcome and authorizes the operation?** The component controlling the resource: the application/API, regardless of where authentication ran.
 
-Ví dụ: ứng dụng quản trị quyết định hành động `CHANGE_ADMIN_ROLE` cần **xác thực chống phishing đủ mới**. IdP có thể yêu cầu WebAuthn với User Verification (UV), rồi phát bằng chứng về mức xác thực và thời điểm. Ứng dụng vẫn phải xác minh bằng chứng, kiểm tra người dùng có quyền cấp quản trị hay không, và chỉ thực hiện **đúng thao tác** đã được yêu cầu.
+For example: an admin app decides `CHANGE_ADMIN_ROLE` requires **sufficiently fresh phishing-resistant authentication**. The IdP can demand WebAuthn with User Verification (UV) and emit evidence of level and timestamp. The app must still verify that evidence, check whether the user holds admin-granting permissions, and execute **only that exact requested action**.
 
-**Step-up không phải authorization.** Người dùng vừa vượt qua MFA mạnh vẫn có thể không có quyền xem dữ liệu, chuyển tiền hoặc thay chính sách.
+**Step-up is not authorization.** A user who just passed strong MFA may still lack permission to view data, transfer funds, or change policies.
 
-## 4. Ba mô hình triển khai
+## 4. Three Deployment Models
 
-| Mô hình | Vị trí xác thực yếu tố | Ai quyết định mức cần đạt? | Ưu điểm | Hạn chế chính |
+| Model | Where Factor Is Verified | Who Decides Required Level? | Advantages | Key Limitations |
 | --- | --- | --- | --- | --- |
-| **A. Tập trung tại IdP** | IdP xác thực lại bằng authenticator do IdP quản lý | RP/API yêu cầu, IdP thực hiện theo hợp đồng | Một nơi quản lý yếu tố, recovery, audit và phương thức mạnh | RP phải tin và hiểu đúng claim; IdP có thể thiếu ngữ cảnh giao dịch |
-| **B. Tại ứng dụng** | Ứng dụng xác thực một yếu tố/credential do chính ứng dụng quản lý | Ứng dụng | Hiểu sâu nghiệp vụ và có thể gắn step-up sát thao tác | Trùng hệ thống khóa, enrollment, recovery; khó quản trị nhất quán |
-| **C. Kết hợp** | IdP xác thực danh tính/mức bảo đảm; ứng dụng xác nhận giao dịch hoặc thêm kiểm soát địa phương | Ứng dụng/API và IdP theo trách nhiệm đã phân định | Giữ MFA tập trung, bổ sung ràng buộc theo nghiệp vụ | Phức tạp hơn, dễ nhầm giữa “xác thực” và “đã phê duyệt giao dịch” |
+| **A. Centralized at IdP** | IdP reauthenticates using IdP-managed authenticators | RP/API requests; IdP enforces per contract | Single place for factors, recovery, auditing, and strong methods | RP must trust and parse claims accurately; IdP may lack transaction context |
+| **B. At the application** | App verifies an app-managed factor/credential | Application | Deep business awareness; binds step-up closely to operations | Duplicates key stores, enrollment, recovery; harder to govern consistently |
+| **C. Hybrid** | IdP verifies identity/assurance; app confirms transaction or adds local controls | Application/API and IdP per divided duties | Preserves centralized MFA while adding business-specific binding | More complex; easy to confuse “authenticated” with “approved transaction” |
 
-**Lựa chọn mặc định hợp lý cho nhiều tổ chức:** để **IdP thực hiện xác thực người dùng** khi nó đáp ứng được mức bảo đảm, còn ứng dụng quản lý **quyết định khi nào cần step-up, kiểm tra kết quả và phân quyền**. Chỉ dùng step-up riêng tại ứng dụng khi có nhu cầu cụ thể và có khả năng bảo vệ vòng đời credential.
+**Sensible default for many organizations:** let the **IdP perform user authentication** when it meets required assurance, while the application owns **deciding when step-up is needed, verifying results, and enforcing authorization**. Use app-local step-up only for specific needs where the app can fully secure the credential lifecycle.
 
-Đây là **nguyên tắc kiến trúc**, không phải yêu cầu bắt buộc cho mọi sản phẩm hoặc môi trường.
+This is an **architectural principle**, not a mandatory rule for every product or environment.
 
-## 5. Sơ đồ ranh giới tin cậy
+## 5. Trust Boundary Diagram
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> APP["Ứng dụng / RP"]
+    U["User"] --> APP["Application / RP"]
     APP --> API["API / Resource Server"]
     APP <-->|"OIDC / SAML"| IDP["IdP / Authorization Server"]
-    IDP <-->|"WebAuthn, OTP, push..."| AUTH["Authenticator IdP"]
-    APP <-->|"Nếu chọn local step-up"| LOCAL["Authenticator riêng của ứng dụng"]
-    API -->|"Decision: cần step-up"| APP
-    APP -->|"Action policy + transaction"| RULE["Quyền, giao dịch, nhật ký"]
+    IDP <-->|"WebAuthn, OTP, push..."| AUTH["IdP Authenticator"]
+    APP <-->|"If local step-up chosen"| LOCAL["App-specific authenticator"]
+    API -->|"Decision: step-up needed"| APP
+    APP -->|"Action policy + transaction"| RULE["Permissions, transaction, logs"]
     API --> RULE
 ```
 
-**Ranh giới 1 – RP ↔ IdP:** RP phải xác minh issuer, chữ ký, đối tượng nhận, thời hạn và ngữ cảnh xác thực; không tin phản hồi chưa được kiểm chứng.
+**Boundary 1 – RP ↔ IdP:** RP must verify issuer, signature, audience, expiration, and authentication context; never trust unverified responses.
 
-**Ranh giới 2 – RP ↔ API:** API phải xác minh token/phiên được phép đối với chính tài nguyên của mình; nếu API có chính sách assurance riêng, giao diện không được đơn phương tuyên bố đã đạt.
+**Boundary 2 – RP ↔ API:** API must verify tokens/sessions authorized for its own resources; if the API has dedicated assurance rules, the UI must never unilaterally assert compliance.
 
-**Ranh giới 3 – RP ↔ authenticator riêng:** nếu chọn local step-up, ứng dụng trở thành bên quản lý khóa/seed, đăng ký, khôi phục, thu hồi và kiểm toán tương ứng.
+**Boundary 3 – RP ↔ local authenticator:** if choosing local step-up, the application assumes full responsibility for key/seed storage, enrollment, recovery, revocation, and auditing.
 
-**Ranh giới 4 – IdP ↔ authenticator:** IdP chịu trách nhiệm kiểm tra phương thức, chính sách yếu tố và tạo khẳng định đúng về kết quả.
+**Boundary 4 – IdP ↔ authenticator:** IdP is responsible for checking methods, factor policies, and emitting accurate outcome assertions.
 
-**Ranh giới 5 – người dùng ↔ nội dung giao dịch:** việc người dùng xác thực danh tính không tự chứng minh họ đã nhìn thấy và đồng ý với từng trường dữ liệu nghiệp vụ.
+**Boundary 5 – user ↔ transaction content:** authenticating identity does not automatically prove the user saw and approved every business data field.
 
-## 6. Tiêu chí chọn nơi thực hiện step-up
+## 6. Criteria for Choosing Where Step-Up Happens
 
-Đặt câu hỏi theo **tài sản, yêu cầu bảo đảm và khả năng kỹ thuật**, không chỉ theo mức tiện khi tích hợp.
+Ask based on **assets, assurance demands, and technical capabilities**, not mere integration convenience.
 
-| Tiêu chí | Thường nghiêng về IdP | Thường cần ứng dụng/hybrid |
+| Criterion | Usually Favors IdP | Usually Needs App / Hybrid |
 | --- | --- | --- |
-| Nhiều ứng dụng dùng chung nhân viên và chính sách | IdP thống nhất credential, MFA, khôi phục | Ứng dụng vẫn kiểm tra quyền theo nghiệp vụ |
-| Tài khoản quản trị cần FIDO2/WebAuthn | IdP nếu hỗ trợ đúng yêu cầu, UV và chính sách | Local chỉ khi không thể đáp ứng tập trung và có lý do rõ |
-| Bảo đảm về **thời điểm MFA** | IdP phát được bằng chứng xác thực lại đáng tin | Ứng dụng phải kiểm tra độ mới theo từng hành động |
-| Thao tác cần ký/duyệt **nội dung giao dịch** | IdP giúp xác thực người dùng | Ứng dụng/hệ thống giao dịch sở hữu snapshot và phê duyệt nội dung |
-| API có nhiều client, gồm không có giao diện | AS/IdP cung cấp step-up qua luồng có user khi phù hợp | RS vẫn phải yêu cầu mức bảo đảm và chặn token yếu |
-| Nhân viên dùng nhiều IdP khác nhau | IdP nếu có hợp đồng assurance chung | RP cần mapping và cách xử lý IdP không đạt |
-| Vòng đời credential và recovery | IdP quản lý tập trung thường đơn giản hơn | Local tăng rủi ro quản trị và phải có quy trình riêng |
-| Hệ thống legacy chưa hỗ trợ federation | Có thể dùng access gateway thực thi MFA | Phải chứng minh không có đường vào trực tiếp bypass |
-| Yêu cầu pháp lý về khóa không xuất, dữ liệu sinh trắc | IdP nếu có bằng chứng thiết bị và policy cần thiết | Có thể cần thành phần chuyên biệt + kiểm tra pháp lý |
-| Tính sẵn sàng khi IdP gặp sự cố | Tập trung làm tăng phụ thuộc chung | Hybrid/break-glass có thể giúp, nhưng không được trở thành bypass thường trực |
+| Many apps share employees and policies | IdP unifies credentials, MFA, recovery | App still enforces business-level permissions |
+| Admin accounts need FIDO2/WebAuthn | IdP if it enforces requirements, UV, and policy | Local only if centralized cannot satisfy with clear justification |
+| Assurance of **MFA recency** | IdP emits trustworthy reauthentication evidence | App must check freshness per action |
+| Action needs signing/approving **transaction content** | IdP helps authenticate the user | App/transaction system owns snapshot and content approval |
+| API serves multiple clients, including headless | AS/IdP offers interactive step-up when appropriate | RS must still demand assurance and block weak tokens |
+| Users span multiple different IdPs | IdP if shared assurance contract exists | RP needs mapping and handling for non-compliant IdPs |
+| Credential lifecycle and recovery | Centralized IdP management is simpler | Local increases governance risk and demands separate workflows |
+| Legacy app lacking federation support | Can use access gateway to enforce MFA | Must prove no direct bypass paths exist |
+| Regulatory rules on non-exportable keys, biometrics | IdP if it supplies needed device proofs and policy | May need specialized components + legal review |
+| Availability during IdP outages | Centralization increases shared dependency | Hybrid/break-glass can help, but must never become a standing bypass |
 
-**Đừng chọn local step-up chỉ vì “ứng dụng đã có nút nhập OTP”.** Một hệ thống xác thực cục bộ là **một vòng đời bảo mật mới**, không chỉ một biểu mẫu.
+**Never choose local step-up merely because “the app already has an OTP input screen”.** A local authentication system introduces a **whole new security lifecycle**, not just a UI form.
 
-## 7. Mô hình A – Step-up tập trung tại IdP
+## 7. Model A – Centralized Step-Up at the IdP
 
-### Luồng điển hình
+### Typical flow
 
-1. Người dùng đăng nhập ứng dụng qua IdP và nhận phiên RP.
-2. Họ yêu cầu thao tác nhạy cảm; **RP/API đánh giá chính sách** và thấy phiên hiện tại chưa đủ mức bảo đảm hoặc đã quá cũ.
-3. RP tạo **step-up request riêng** gắn tài khoản, phiên, mục đích và yêu cầu bảo đảm.
-4. RP chuyển người dùng tới **IdP đã được tin cậy**, yêu cầu mức/phương thức và độ mới thích hợp.
-5. IdP thực hiện xác thực lại, ví dụ passkey với UV.
-6. IdP phát token/assertion theo giao thức.
-7. RP xác minh token/assertion, **mức bảo đảm thực tế và thời điểm xác thực**, đối chiếu đúng yêu cầu đang chờ.
-8. RP/API kiểm tra quyền, trạng thái phiên và giao dịch; chỉ sau đó mới cho phép thao tác.
+1. User logs into the app via the IdP and receives an RP session.
+2. User requests a sensitive action; **RP/API evaluates policy** and finds the current session lacks strength or is too stale.
+3. RP creates a **dedicated step-up request** bound to account, session, purpose, and required assurance.
+4. RP redirects the user to the **trusted IdP**, requesting the appropriate level/method and freshness.
+5. IdP performs reauthentication—e.g., passkey with UV.
+6. IdP issues a protocol token/assertion.
+7. RP verifies the token/assertion, **actual assurance level, and authentication timestamp**, matching against the pending request.
+8. RP/API checks permissions, session state, and transaction; only then permits the action.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng / RP
+    participant U as User
+    participant RP as Application / RP
     participant IDP as IdP
     participant API as API / RS
-    U->>RP: Xin đổi quyền quản trị
-    RP->>API: Yêu cầu hành động
-    API-->>RP: Chưa đủ mức xác thực / độ mới
-    RP->>IDP: Yêu cầu step-up theo chính sách
-    IDP->>U: Xác thực lại bằng phương thức phù hợp
-    U-->>IDP: Hoàn thành
+    U->>RP: Request admin role change
+    RP->>API: Request action
+    API-->>RP: Insufficient auth level / freshness
+    RP->>IDP: Request step-up per policy
+    IDP->>U: Reauthenticate with appropriate method
+    U-->>IDP: Complete
     IDP-->>RP: Token / assertion
-    RP->>RP: Kiểm tra danh tính, mức, thời gian, request
-    RP->>API: Thử lại hành động với bằng chứng đạt yêu cầu
-    API->>API: Kiểm tra token, policy và quyền
-    API-->>RP: Thành công / từ chối
+    RP->>RP: Verify identity, level, timestamp, request
+    RP->>API: Retry action with compliant evidence
+    API->>API: Verify token, policy, and permissions
+    API-->>RP: Success / denial
 ```
 
-### Điều kiện để mô hình an toàn
+### Conditions for this model to be safe
 
-- **IdP hỗ trợ** phương thức và mức bảo đảm cần thiết, không chỉ một nhãn “MFA enabled”.
-- RP và IdP có **hợp đồng ngữ nghĩa** về thời điểm xác thực, lớp bảo đảm và phương thức.
-- RP không tin việc **vừa quay về từ IdP** là đủ; phải kiểm tra nội dung assertion.
-- API không dựa riêng vào UI; nó xác minh token và chính sách tại chính endpoint.
-- Có cơ chế xử lý **step-up không thành công** và người dùng hủy.
-- Có quản lý vòng đời session/token, logout, recovery, thay yếu tố và giám sát.
+- **IdP supports** the exact required method and assurance tier, not just a generic “MFA enabled” flag.
+- RP and IdP maintain a **semantic contract** for auth timestamps, assurance classes, and methods.
+- RP does not assume **returning from the IdP** suffices; it inspects assertion contents.
+- API does not rely on UI alone; it validates tokens and policy at the endpoint.
+- Handle **failed step-up** and user cancellation cleanly.
+- Manage session/token lifecycles, logout, recovery, factor changes, and monitoring.
 
-### Khi nên ưu tiên
+### When to prefer
 
-Phù hợp hệ thống có **nhiều ứng dụng dùng chung danh tính**, cần MFA đồng nhất và có IdP đủ năng lực phát bằng chứng xác thực đáng tin. Lợi ích rõ nhất là giảm việc mỗi ứng dụng phải tự phát hành, lưu trữ và khôi phục nhiều bộ credential khác nhau.
+Best suited for ecosystems with **many applications sharing identities**, needing uniform MFA, and backed by an IdP capable of emitting trustworthy authentication evidence. The clearest benefit is avoiding duplicating key storage, enrollment, and recovery across every app.
 
-## 8. Mô hình B – Step-up thực hiện tại ứng dụng
+## 8. Model B – Step-Up Performed at the Application
 
-Một ứng dụng có thể sử dụng SSO cho **đăng nhập ban đầu**, nhưng giữ cơ chế riêng cho một thao tác cực kỳ nhạy cảm, chẳng hạn **WebAuthn credential gắn với chính RP của ứng dụng**.
+An application may use SSO for **initial sign-in**, while keeping a dedicated mechanism for an ultra-sensitive action—such as a **WebAuthn credential bound directly to the app's own RP ID**.
 
-### Luồng điển hình
+### Typical flow
 
-1. Người dùng vào ứng dụng bằng phiên SSO đã xác minh.
-2. Ứng dụng xác định cần bảo đảm bổ sung.
-3. Ứng dụng tạo challenge riêng cho **credential đã đăng ký trực tiếp với RP**, gắn account/session/purpose.
-4. Authenticator tạo bằng chứng, ví dụ WebAuthn assertion cho **RP ID của ứng dụng**.
-5. Ứng dụng kiểm tra chữ ký, challenge, origin/RP ID, UP/UV, credential thuộc account và còn hiệu lực.
-6. Ứng dụng ghi **step-up grant cục bộ** có thời hạn/phạm vi thích hợp, rồi kiểm tra quyền và thao tác.
+1. User enters the app with a verified SSO session.
+2. App determines additional assurance is required.
+3. App creates a dedicated challenge for a **credential registered directly with the RP**, bound to account/session/purpose.
+4. Authenticator produces evidence, e.g., a WebAuthn assertion for the **app's RP ID**.
+5. App verifies signature, challenge, origin/RP ID, UP/UV, credential ownership, and active status.
+6. App records a **local step-up grant** with appropriate scope/expiry, then checks permissions and executes.
 
-### Ưu điểm
+### Advantages
 
-- Chủ động chọn mức bảo đảm cho những hành động rất đặc thù.
-- Có thể triển khai xác minh gần **điểm quyết định nghiệp vụ**, không phụ thuộc việc IdP có biết hành động đó.
-- Có thể hỗ trợ các luồng cần **xác nhận nội dung** bằng cơ chế đáng tin riêng, nếu được thiết kế phù hợp.
+- Full control over assurance requirements for specialized actions.
+- Can execute verification right next to **business decision points**, regardless of IdP action visibility.
+- Can support **content confirmation** flows via dedicated trusted mechanisms when designed appropriately.
 
-### Chi phí bảo mật phải chấp nhận
+### Security costs to accept
 
-- **Đăng ký credential**: ai được thêm khóa, có reauthentication trước khi thêm không?
-- **Khôi phục**: khi người dùng mất khóa cục bộ, ai có quyền reset? Có đường fallback yếu không?
-- **Thu hồi**: RP xóa credential, xử lý session/grant và cảnh báo thế nào?
-- **Phân biệt danh tính**: account local phải ánh xạ đúng subject liên kết của IdP.
-- **Giám sát**: IdP có thể không biết ứng dụng đã xác thực lại cục bộ; các ứng dụng khác **không nên tự thừa hưởng** sự kiện này.
-- **Tuân thủ và khả năng tiếp cận**: phương thức local có đáp ứng yêu cầu thiết bị, quyền riêng tư và dự phòng không?
+- **Credential enrollment:** who may add keys, and is reauthentication required beforehand?
+- **Recovery:** when a user loses a local key, who can reset it, and are weak fallbacks prevented?
+- **Revocation:** how does the RP delete credentials, handle active sessions/grants, and send alerts?
+- **Identity separation:** local accounts must map accurately to the IdP's federated subject.
+- **Visibility:** the IdP may not know the app locally reauthenticated; other apps **must not inherit** that event.
+- **Compliance and accessibility:** do local methods satisfy device, privacy, and backup requirements?
 
-**Không sử dụng lại mật khẩu/OTP của một hệ thống khác theo cách không được ủy quyền.** Nếu ứng dụng tự giữ seed TOTP hoặc khóa WebAuthn, nó phải được xem là **bên xác minh có trách nhiệm đầy đủ** đối với credential đó.
+**Never reuse passwords/OTPs from another system without authorization.** If an app stores TOTP seeds or WebAuthn keys itself, it must operate as a **fully accountable verifier** for those credentials.
 
-## 9. Mô hình C – Kết hợp: IdP xác thực, ứng dụng ràng buộc nghiệp vụ
+## 9. Model C – Hybrid: IdP Authenticates, Application Binds Business Context
 
-Mô hình hybrid thường phù hợp khi:
+Hybrid works well when:
 
-- IdP có thể cung cấp **MFA mạnh** và xác thực lại đủ mới.
-- Ứng dụng cần **phê duyệt đúng một giao dịch** hoặc áp hạn mức/quyền đặc thù.
-- Không muốn ứng dụng phải tạo một kho passkey/MFA riêng chỉ để chứng minh lại danh tính.
+- The IdP supplies **strong MFA** and sufficiently fresh reauthentication.
+- The app must **approve an exact transaction** or apply specialized limits/permissions.
+- You want to avoid building a separate app passkey/MFA store just to re-prove identity.
 
-**Luồng khuyến nghị:**
+**Recommended flow:**
 
-1. Ứng dụng tạo giao dịch ở trạng thái **PENDING**, với ID và phiên bản/snapshot dữ liệu quan trọng.
-2. Ứng dụng xác định mức MFA và độ mới cần có; nếu chưa đạt, yêu cầu step-up tại IdP.
-3. IdP thực hiện xác thực và trả bằng chứng đạt chính sách.
-4. Ứng dụng kiểm tra bằng chứng đúng account/phiên/yêu cầu và độ mới.
-5. Ứng dụng hiển thị **nội dung giao dịch đáng tin cậy** để người dùng xác nhận.
-6. Khi nghiệp vụ đòi bảo đảm người dùng phê duyệt chính nội dung, ứng dụng áp dụng **cơ chế xác nhận/ký phù hợp** thay vì coi một sự kiện MFA là chữ ký trên nội dung.
-7. Trước thực thi, ứng dụng đối chiếu **transaction ID/version/snapshot**, phân quyền và trạng thái; chỉ thực hiện một lần.
+1. App creates the transaction in **PENDING** state with an ID and critical data snapshot/version.
+2. App determines required MFA level and freshness; if unmet, requests step-up at the IdP.
+3. IdP authenticates and returns policy-compliant evidence.
+4. App verifies evidence matches the right account/session/request and freshness.
+5. App displays **trustworthy transaction content** for user confirmation.
+6. When business rules require proof the user approved exact content, the app applies an **appropriate confirmation/signing mechanism** rather than treating an MFA login as a content signature.
+7. Before execution, app re-checks **transaction ID/version/snapshot**, permissions, and state; executes once.
 
-**Ranh giới phải nhớ:** WebAuthn tại IdP thường tạo bằng chứng cho **RP ID của IdP**, không phải chữ ký mà authenticator đã ký trực tiếp toàn bộ giao dịch của ứng dụng. Đưa một mã giao dịch vào ghi chú ở RP **không tự tạo transaction signing**. Cần thiết kế riêng nếu cần bảo đảm nội dung đã được phê duyệt trên kênh đáng tin.
+**Boundary to remember:** WebAuthn at the IdP typically produces evidence for the **IdP's RP ID**, not a signature made by the authenticator over the entire application transaction payload. Putting a transaction ID into an RP note **does not create transaction signing**. Design a dedicated mechanism if content integrity on a trusted channel is required.
 
-## 10. Hợp đồng tin cậy giữa IdP và ứng dụng
+## 10. Trust Contract Between IdP and Application
 
-Muốn ủy quyền step-up cho IdP, hai phía cần thống nhất **mức bảo đảm có ý nghĩa chính xác**.
+To delegate step-up to the IdP, both sides must agree on **precisely defined assurance levels**.
 
-| Nội dung hợp đồng | Cần làm rõ |
+| Contract Item | Must Clarify |
 | --- | --- |
-| **Nguồn danh tính** | Issuer nào được tin và cách liên kết subject với account RP |
-| **Mức xác thực** | `acr`/lớp bảo đảm nào tương ứng với yêu cầu MFA, chống phishing, UV, thiết bị quản lý |
-| **Phương thức** | Ý nghĩa của các giá trị `amr`, trường hợp mật khẩu/TOTP/passkey/push |
-| **Thời điểm** | Khi nào IdP ghi `auth_time` hoặc thời điểm step-up; có làm mới khi silent SSO không? |
-| **Yêu cầu lại** | IdP xử lý `max_age`/`prompt` hoặc yêu cầu SAML như thế nào |
-| **Không đạt** | Trả lỗi hay phát bằng chứng mức thấp; RP phải xử lý ra sao |
-| **Khóa/ký và xác minh** | Quản lý JWKS/chứng thư, thời hạn, issuer, audience, replay |
-| **Vòng đời** | Logout, revoke, đổi yếu tố, khôi phục và thông báo sự cố |
-| **Nhiều ứng dụng/IdP** | Mức bảo đảm và ánh xạ có nhất quán giữa các IdP không |
-| **Giám sát và audit** | Ai lưu log event, ai điều tra nếu bị bypass hoặc có sự cố |
+| **Identity source** | Which issuers are trusted and how subjects link to RP accounts |
+| **Authentication level** | Which `acr`/class maps to MFA, phishing resistance, UV, managed device |
+| **Methods** | Meanings of `amr` values across password/TOTP/passkey/push |
+| **Timestamps** | When the IdP updates `auth_time` or step-up time; whether silent SSO updates it |
+| **Reauthentication** | How the IdP handles `max_age`/`prompt` or SAML requests |
+| **Unmet requests** | Return an error or emit a lower-level proof; how the RP handles it |
+| **Keys/signing & validation** | JWKS/certificate management, lifetimes, issuer, audience, replay |
+| **Lifecycle** | Logout, revocation, factor changes, recovery, incident notifications |
+| **Multi-app/multi-IdP** | Whether assurance tiers and mappings stay consistent across IdPs |
+| **Monitoring and audit** | Who retains event logs, who investigates bypasses or incidents |
 
-### Vì sao một claim `acr=high` chưa đủ?
+### Why a claim like `acr=high` is not enough
 
-Giá trị `high` do một IdP phát có thể có nghĩa “đã dùng OTP”, trong khi IdP khác dùng nó cho “khóa FIDO2 có UV”. **Tên claim không tự xác định bảo đảm**. RP phải tin vào **định nghĩa và thực thi** của IdP theo hợp đồng, không so sánh chuỗi một cách tùy tiện.
+`high` emitted by one IdP might mean “OTP used”, while another IdP uses it for “FIDO2 key with UV”. **Claim names do not self-certify assurance.** The RP must rely on the IdP's **contractual definition and enforcement**, never arbitrary string comparisons.
 
-**AAL và FAL khác nhau:** **AAL** liên quan mức bảo đảm xác thực; **FAL** liên quan bảo đảm của giao thức liên kết danh tính và assertion. Một giao thức federation mạnh không làm yếu tố xác thực ban đầu trở thành MFA mạnh, và một MFA mạnh không sửa được lỗi xử lý assertion tại RP.
+**AAL and FAL differ:** **AAL** concerns authentication assurance; **FAL** concerns federation protocol and assertion assurance. A strong federation protocol does not turn a weak factor into strong MFA, and strong MFA cannot fix broken assertion validation at the RP.
 
-## 11. OpenID Connect: ứng dụng yêu cầu mức và độ mới ra sao?
+## 11. OpenID Connect: How Applications Request Level and Freshness
 
-OpenID Connect (OIDC) cung cấp các tham số/claim để RP trao đổi yêu cầu xác thực với IdP:
+OpenID Connect (OIDC) provides parameters/claims for RPs to communicate authentication requirements to the IdP:
 
-| Thành phần | Ý nghĩa | Lưu ý khi dùng step-up |
+| Element | Meaning | Step-Up Caveat |
 | --- | --- | --- |
-| `acr_values` | Danh sách giá trị Authentication Context Class Reference muốn IdP đáp ứng | Phải có thỏa thuận về nghĩa và khả năng enforce |
-| `max_age` | Tuổi tối đa cho sự kiện xác thực được IdP chấp nhận, tính bằng giây | Nếu dùng, ID Token phải có `auth_time` theo OIDC Core |
-| `prompt=login` | Yêu cầu IdP nhắc người dùng đăng nhập lại | **Không tự áp mức MFA cụ thể** |
-| `auth_time` | Thời điểm IdP xác thực người dùng | **Không phải** thời điểm token được phát |
-| `acr` | Lớp/ngữ cảnh xác thực mà IdP báo đã đạt | RP phải so với mapping đã thống nhất |
-| `amr` | Các phương thức được sử dụng, nếu được phát | Không tự đủ chứng minh UV/phishing resistance |
-| `iat` | Thời điểm phát ID Token | **Không dùng thay `auth_time`** |
-| `nonce` và `state` | Liên kết request/response và chống một số kiểu giả mạo/replay theo luồng | Không tự diễn đạt policy mức bảo đảm |
+| `acr_values` | List of Authentication Context Class Reference values desired from IdP | Requires contract on meaning and enforcement |
+| `max_age` | Maximum allowable age of authentication event in seconds | When used, ID Token must include `auth_time` per OIDC Core |
+| `prompt=login` | Requests IdP to prompt user to log in again | **Does not automatically enforce a specific MFA level** |
+| `auth_time` | Time when IdP authenticated the user | **Not** when the token was minted |
+| `acr` | Authentication context class IdP reports was achieved | RP must compare against agreed mapping |
+| `amr` | Methods used, if emitted | Not sufficient alone to prove UV/phishing resistance |
+| `iat` | Time ID Token was issued | **Never substitute for `auth_time`** |
+| `nonce` and `state` | Bind request/response and prevent certain forgery/replay flows | Do not express assurance level policy |
 
-**Ví dụ:** RP muốn người dùng vừa xác thực lại trong ngưỡng do chính sách đặt ra bằng phương thức mạnh. RP gửi `max_age` cùng giá trị `acr_values` đã thống nhất với IdP. Khi người dùng quay lại, RP **không được chỉ thấy việc redirect thành công** rồi cấp quyền. Phải kiểm tra ID Token/phiên và các thông tin bảo đảm tương ứng.
+**Example:** an RP wants recent authentication within a policy threshold using a strong method. It sends `max_age` alongside contractual `acr_values`. When the user returns, the RP **must not treat a successful redirect alone** as enough; it must validate the ID Token/session and corresponding assurance data.
 
-### Phân biệt yêu cầu với kết quả
+### Distinguishing request from outcome
 
-**RP yêu cầu** `acr_values=urn:example:phishing-resistant` là một **đề nghị** trong giao thức. Nó **không chứng minh** IdP đã đạt mức đó. RP phải kiểm tra `acr` thực nhận và chính sách của mình. IdP có thể không đáp ứng được mức yêu cầu; hệ thống phải xử lý thất bại hoặc mức thấp một cách an toàn.
+**The RP requesting** `acr_values=urn:example:phishing-resistant` is a **protocol preference**. It **does not prove** the IdP achieved that tier. The RP must verify the actual returned `acr` against policy. The IdP may be unable to satisfy the request; the system must handle failures or lower levels safely.
 
-**Dùng `max_age=0`** có thể yêu cầu xác thực ngay theo ngữ nghĩa OIDC; nhưng nếu chính sách đòi MFA chống phishing, vẫn cần yêu cầu/kiểm tra mức bảo đảm tương ứng chứ không chỉ ép nhập lại mật khẩu.
+**Using `max_age=0`** requests immediate reauthentication per OIDC semantics; however, if policy demands phishing-resistant MFA, you must still request/verify the appropriate assurance tier rather than merely forcing password re-entry.
 
-Tài liệu: [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
+Reference: [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
 
-## 12. OAuth API: RFC 9470 cho RS yêu cầu step-up
+## 12. OAuth APIs: RFC 9470 Lets Resource Servers Demand Step-Up
 
-Một ứng dụng giao diện có thể không biết trước mọi chính sách của từng API. **Resource Server (RS)** mới là nơi biết endpoint đang yêu cầu mức xác thực cao hơn. RFC 9470 cung cấp một cách chuẩn để RS phản hồi rằng **access token hiện tại chưa có đủ độ mạnh hoặc độ mới của xác thực người dùng**.
+A frontend app may not know every API endpoint's policy upfront. The **Resource Server (RS)** knows when an endpoint demands stronger authentication. RFC 9470 provides a standard way for an RS to respond that the **current access token lacks sufficient user authentication strength or freshness**.
 
-### Luồng khái niệm
+### Conceptual flow
 
-1. Client gửi access token tới API.
-2. API xác minh token và nhận thấy **mức xác thực gắn với token chưa đủ**.
-3. API trả về **HTTP 401** cùng thử thách `WWW-Authenticate` báo `insufficient_user_authentication`, kèm `acr_values` và/hoặc `max_age`.
-4. Client khởi tạo authorization request mới đến Authorization Server/IdP theo yêu cầu.
-5. IdP thực hiện xác thực người dùng thích hợp và phát access token mới có hoặc tham chiếu tới **ngữ cảnh xác thực** tương ứng.
-6. Client thử lại API; **API tự kiểm tra** access token mới và chính sách hiện tại trước khi trả tài nguyên.
+1. Client sends an access token to the API.
+2. API validates the token and sees **associated authentication assurance is insufficient**.
+3. API returns **HTTP 401** with a `WWW-Authenticate` challenge citing `insufficient_user_authentication`, plus `acr_values` and/or `max_age`.
+4. Client initiates a new authorization request to the Authorization Server/IdP as requested.
+5. IdP performs appropriate user authentication and issues a new access token carrying or referencing the **corresponding auth context**.
+6. Client retries the API; **the API independently checks** the new access token and current policy before returning resources.
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -271,395 +271,395 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
   max_age="300"
 ```
 
-**Đây là ví dụ cú pháp theo ý tưởng RFC 9470**, trong đó `urn:example:...` là giá trị giả định, còn `300` giây là giá trị minh họa theo chính sách ứng dụng, **không phải thời hạn chuẩn bắt buộc**.
+**This is an illustrative syntax example following RFC 9470**, where `urn:example:...` is a hypothetical value and `300` seconds is an app policy example, **not a mandatory standard timeout**.
 
-### Bốn điểm quan trọng
+### Four key points
 
-- **401 yêu cầu xác thực tăng cường** khác với **403 từ chối do thiếu quyền**: hoàn tất step-up không cấp thêm quyền mà tài khoản vốn không có.
-- **RS phải enforce lại** mức bảo đảm, độ mới và quyền sau khi nhận token mới, không tin rằng client “đã làm step-up”.
-- **Access token** cần chứa hoặc tham chiếu thông tin xác thực mà RS có thể đánh giá một cách đáng tin; không dựa vào ID Token dành cho RP như thể đó là access token của API.
-- Với client **không có người dùng tương tác** (service-to-service), đòi OIDC user step-up thường không phù hợp. Cần chính sách xác thực workload/authorization riêng.
+- **401 requesting step-up** differs from **403 denied for missing permissions**: completing step-up never grants permissions an account lacks.
+- **RS must re-enforce** assurance, freshness, and permissions on the new token, never trusting a client claim that it “did step-up”.
+- **Access tokens** must carry or reference auth context that the RS can reliably evaluate; never pass an RP's ID Token as an API access token.
+- For **non-interactive clients** (service-to-service), demanding OIDC user step-up is inappropriate. Use dedicated workload authentication/authorization policies.
 
 RFC: [OAuth 2.0 Step Up Authentication Challenge Protocol – RFC 9470](https://www.rfc-editor.org/rfc/rfc9470.html).
 
-## 13. SAML: yêu cầu xác thực lại và mức bảo đảm
+## 13. SAML: Requesting Reauthentication and Assurance Levels
 
-Ở ứng dụng sử dụng SAML 2.0, SP có thể gửi **AuthnRequest** để yêu cầu IdP xác thực lại:
+In SAML 2.0 applications, the SP can send an **AuthnRequest** asking the IdP to reauthenticate:
 
-- `ForceAuthn="true"`: yêu cầu IdP thực hiện xác thực lại theo ngữ nghĩa SAML, thay vì chỉ tận dụng phiên trước.
-- `RequestedAuthnContext`: trình bày lớp/ngữ cảnh xác thực SP muốn IdP thực hiện, nếu IdP hỗ trợ.
-- `AuthnInstant` trong AuthnStatement: thời điểm IdP khẳng định sự kiện xác thực.
-- `AuthnContextClassRef`: lớp/ngữ cảnh xác thực được báo đã sử dụng.
-- `InResponseTo`: liên kết assertion với yêu cầu mà SP đã phát theo profile áp dụng.
+- `ForceAuthn="true"`: requests direct reauthentication per SAML semantics instead of reusing an earlier session.
+- `RequestedAuthnContext`: states the authentication context class the SP wants the IdP to satisfy, if supported.
+- `AuthnInstant` in `AuthnStatement`: timestamp asserted by the IdP for the authentication event.
+- `AuthnContextClassRef`: authentication context class reported as used.
+- `InResponseTo`: links the assertion to the SP's issued request per applicable profile.
 
-**Không nhầm `ForceAuthn=true` với “chắc chắn đã dùng MFA”.** IdP có thể xác thực lại ở mức yếu nếu không có chính sách/ngữ cảnh phù hợp. SP phải kiểm tra **thời gian, AuthnContext và các điều kiện tin cậy** của assertion.
+**Do not confuse `ForceAuthn=true` with “guaranteed MFA”.** The IdP might reauthenticate weakly without matching policy/context. The SP must verify **timestamp, AuthnContext, and assertion trust conditions**.
 
-SP còn phải kiểm tra chữ ký, issuer, audience, recipient/destination, điều kiện thời gian, subject và request correlation. **Một assertion mới không mặc nhiên là một sự kiện MFA mới**.
+The SP must also verify signature, issuer, audience, recipient/destination, time conditions, subject, and request correlation. **A new assertion is not automatically a new MFA event.**
 
-Tài liệu: [OASIS SAML 2.0](https://www.oasis-open.org/standard/saml/).
+Reference: [OASIS SAML 2.0](https://www.oasis-open.org/standard/saml/).
 
-## 14. Mức bảo đảm và độ mới đều phải đạt
+## 14. Both Assurance Level and Freshness Must Be Met
 
-Có hai trục độc lập cần kiểm tra:
+Verify two independent axes:
 
-1. **Strength / assurance:** phương thức và quá trình đã đạt mức được quy định chưa?
-2. **Freshness / recency:** lần đạt mức đó có đủ gần thời điểm thao tác không?
+1. **Strength / assurance:** did the method and ceremony reach the required tier?
+2. **Freshness / recency:** did that tier occur close enough to the operation?
 
-| Tình huống | Mức bảo đảm | Độ mới | Quyết định |
+| Scenario | Assurance Level | Freshness | Decision |
 | --- | --- | --- | --- |
-| Passkey UV/phishing-resistant vừa dùng | Đạt | Đạt | Có thể tiếp tục nếu đúng quyền, phiên, mục đích |
-| Passkey UV từ sáng nay, hành động yêu cầu xác thực vừa thực hiện | Đạt | **Không đạt** | Yêu cầu xác thực lại |
-| Mật khẩu vừa nhập trong khi policy yêu cầu FIDO2 | **Không đạt** | Đạt | Step-up bằng phương thức phù hợp |
-| Token mới phát từ phiên IdP cũ | Chưa chứng minh thay đổi | Không thể suy từ `iat` | Kiểm tra `auth_time`/ngữ cảnh |
-| OIDC `acr` không được IdP cam kết ý nghĩa | Chưa đủ bằng chứng | Có thể có thời gian | Không cấp quyền mức cao |
-| Passkey mạnh tại IdP nhưng local credential đã bị revoke | IdP có thể đạt | Có thể đạt | Vẫn kiểm tra trạng thái local/hành động |
+| Phishing-resistant passkey UV just used | Met | Met | May proceed if permissions, session, and purpose match |
+| Passkey UV from this morning; action requires recent auth | Met | **Not met** | Require reauthentication |
+| Password just entered when policy requires FIDO2 | **Not met** | Met | Step-up using compliant method |
+| Fresh token minted from old IdP session | No change proven | Cannot infer from `iat` | Verify `auth_time`/context |
+| OIDC `acr` lacks IdP commitment on meaning | Insufficient evidence | May have timestamp | Do not grant high privilege |
+| Strong passkey at IdP, yet local credential revoked | IdP may pass | May pass | Must still verify local/action status |
 
-**Thời hạn 5 phút hoặc 15 phút trong một ví dụ không phải tiêu chuẩn chung.** Ứng dụng quyết định ngưỡng theo phân loại rủi ro, yêu cầu bảo đảm và các chuẩn có hiệu lực. Cần tránh “dùng lại một sự kiện step-up vô hạn” chỉ vì token tiếp tục được làm mới.
+**Windows like 5 or 15 minutes in examples are not universal standards.** Applications pick thresholds based on risk classification, assurance requirements, and applicable regulations. Avoid “indefinitely reusing a single step-up event” merely because tokens keep refreshing.
 
-## 15. Phiên IdP, phiên ứng dụng và phiên API không phải một
+## 15. IdP Session, App Session, and API Session Are Not the Same
 
-Sau khi đăng nhập SSO:
+After SSO login:
 
-- **IdP** có phiên riêng để hỗ trợ những lần chuyển hướng sau.
-- **RP** có session cookie hoặc token phiên riêng.
-- **API** có thể chấp nhận access token với hạn và phạm vi riêng.
-- **Local step-up grant** (nếu có) là bằng chứng khác, có thể chỉ hợp lệ trong một khoảng và mục đích hẹp.
+- **IdP** holds its own session supporting future redirects.
+- **RP** holds its own session cookie or session token.
+- **API** accepts access tokens with separate lifetimes and scopes.
+- **Local step-up grant** (if any) is separate evidence, potentially valid only for a narrow window and purpose.
 
-### Những lỗi phải tránh
+### Pitfalls to avoid
 
-**Lỗi A – Silent SSO được coi là xác thực lại.** IdP phát assertion mới dựa vào phiên cũ; RP nhìn thời điểm phát token thay vì `auth_time`.
+**Pitfall A – Treating Silent SSO as reauthentication.** IdP mints a new assertion from an old session; RP checks token issuance time instead of `auth_time`.
 
-**Lỗi B – Logout IdP mà RP vẫn mở.** Nếu không có phối hợp logout/revocation, phiên ứng dụng vẫn có thể sống. RP phải có timeout và thu hồi phù hợp.
+**Pitfall B – IdP logs out while RP stays open.** Without coordinated logout/revocation, app sessions persist. RP needs proper timeouts and revocation.
 
-**Lỗi C – Local step-up tại ứng dụng A được coi là mức bảo đảm của ứng dụng B.** Không có cơ chế ủy quyền/tin cậy phù hợp, B không nên thừa hưởng bằng chứng do A tự xác minh.
+**Pitfall C – Local step-up at App A treated as assurance for App B.** Without proper delegation/trust mechanisms, B must not inherit evidence verified solely by A.
 
-**Lỗi D – Access token còn hiệu lực sau khi quyền đã bị thu hồi.** API phải có chính sách đánh giá quyền/trạng thái và cơ chế giảm cửa sổ thu hồi.
+**Pitfall D – Access token stays valid after permissions are revoked.** APIs need permission/state evaluation policies and mechanisms to shrink revocation windows.
 
-**Lỗi E – Grant step-up còn sống sau đổi mật khẩu, mất khóa hoặc recovery.** Phải xác định sự kiện nào khiến grant cũ bị hủy.
+**Pitfall E – Step-up grant survives password reset, lost key, or recovery.** Define which events invalidate prior grants.
 
-**Nguyên tắc:** mỗi thành phần quản lý phiên/token phải hiểu rõ nguồn xác thực mà nó tin và **khi nào sự tin cậy đó chấm dứt**.
+**Principle:** every session/token-managing component must understand which authentication source it trusts and **when that trust ends**.
 
-## 16. Tính nhất quán khi có nhiều IdP
+## 16. Consistency Across Multiple IdPs
 
-Một ứng dụng có thể chấp nhận người dùng từ **IdP doanh nghiệp, IdP đối tác và một nền tảng bên ngoài**. Cùng một tên `acr` không nhất thiết có nghĩa tương đương.
+An application may accept logins from an **enterprise IdP, partner IdP, and external platform**. Identical `acr` names need not share identical meanings.
 
-Ví dụ:
+For example:
 
-- IdP A dùng `strong` cho passkey có UV.
-- IdP B dùng `strong` cho mật khẩu + SMS.
-- IdP C không phát `acr` nhưng ghi `amr` theo cách riêng.
+- IdP A uses `strong` for passkeys with UV.
+- IdP B uses `strong` for password + SMS.
+- IdP C omits `acr` and emits custom `amr` values.
 
-Nếu ứng dụng chấp nhận tất cả chỉ vì chuỗi `strong`, chính sách chống phishing có thể bị **downgrade**.
+If the app accepts all three solely on the string `strong`, phishing-resistant policy suffers a **downgrade**.
 
-### Cách thiết kế
+### How to design
 
-- Xây dựng **assurance mapping theo từng issuer**.
-- Chỉ tin issuer đã được đăng ký và key/signature hợp lệ.
-- Ánh xạ `issuer + subject` tới tài khoản nội bộ theo cơ chế ổn định; không dựa duy nhất vào email có thể đổi.
-- Xác định trường hợp IdP **không cung cấp bằng chứng đủ mức**: chuyển sang một luồng được chấp nhận, local step-up đã phê duyệt, hoặc từ chối.
-- Không cho người dùng **đổi IdP trong lúc step-up** để né chính sách mà không có kiểm tra account-linking.
-- Rà soát thay đổi khi IdP nâng cấp, đổi cơ chế MFA hoặc thay ý nghĩa claim.
+- Build **per-issuer assurance mappings**.
+- Trust only registered issuers with valid keys/signatures.
+- Map `issuer + subject` to internal accounts stably; never rely solely on mutable emails.
+- Define fallback behavior when an IdP **lacks sufficient evidence**: switch to an approved flow, approved local step-up, or deny.
+- Prevent users from **switching IdPs mid-step-up** to dodge policy without proper account-linking checks.
+- Review mappings whenever an IdP upgrades, alters MFA methods, or redefines claim meanings.
 
-**Không phải mọi IdP đều hỗ trợ step-up theo cùng giao thức/claim.** Đó là dữ liệu cần kiểm tra qua hợp đồng và thử nghiệm, không suy từ việc IdP có tính năng “MFA”.
+**Not every IdP supports step-up using the same protocols/claims.** Verify through contracts and testing, never assuming from a vendor marketing bullet saying “MFA”.
 
-## 17. Identity linking: step-up đúng người nào?
+## 17. Identity Linking: Stepping Up Whom?
 
-Trong federation, **đã xác thực tại IdP** chưa đủ nếu RP liên kết sai tài khoản.
+In federation, **authenticating at the IdP** is insufficient if the RP links the wrong account.
 
-Cần kiểm tra:
+Verify:
 
-1. **Issuer dự kiến** và subject định danh từ assertion hợp lệ.
-2. Liên kết giữa federated identifier và **RP account** được tạo/xác minh theo chính sách.
-3. Account còn hoạt động, chưa bị khóa và có quyền sử dụng tài nguyên.
-4. Step-up request gắn đúng **RP account/session**, không để client đổi account ở bước callback.
-5. Nếu người dùng có nhiều danh tính/tenant, mức bảo đảm và quyền áp dụng đúng **tenant/ngữ cảnh**.
-6. Khi tài khoản bị liên kết lại, sự kiện đó phải được coi là **thay đổi bảo mật nhạy cảm** có kiểm toán.
+1. **Expected issuer** and subject identifier from a valid assertion.
+2. Link between federated identifier and **RP account** was created/verified per policy.
+3. Account is active, unlocked, and authorized for the resource.
+4. Step-up request binds to the exact **RP account/session**, preventing client-side account swaps on callback.
+5. When users have multiple identities/tenants, assurance and permissions apply to the **exact tenant/context**.
+6. Re-linking accounts must be treated as a **sensitive, audited security event**.
 
-**Ví dụ lỗi:** người dùng B xác thực thành công tại IdP nhưng ứng dụng nhận email trùng/alias rồi gắn kết quả B vào tài khoản quản trị A. Dù IdP đã làm MFA mạnh, RP vẫn cấp sai quyền.
+**Bug example:** User B authenticates cleanly at the IdP, yet the app matches a duplicate/alias email and attaches B's result to Admin Account A. Despite strong IdP MFA, the RP grants unauthorized privileges.
 
-**Giải pháp:** dùng mapping đáng tin dựa trên định danh liên kết được quản lý, không chỉ một thuộc tính hồ sơ tự khai báo hoặc địa chỉ email chưa được xác minh đúng ngữ cảnh.
+**Solution:** use trusted mappings built on governed federated identifiers, never self-asserted profile attributes or contextually unverified email addresses.
 
-## 18. Tài nguyên quyết định, ứng dụng phối hợp, IdP xác thực
+## 18. Resource Decides, Application Coordinates, IdP Authenticates
 
-Trong kiến trúc nhiều tầng, **API/Resource Server là nơi thường biết mức rủi ro thực**. Một trang giao diện “Xem hồ sơ” có thể gọi API chứa dữ liệu nhạy cảm hơn dự kiến.
+In multi-tier architectures, the **API/Resource Server often knows the true risk**. A UI page titled “View Profile” might call an API returning far more sensitive records than expected.
 
-### Ma trận trách nhiệm minh họa
+### Illustrative responsibility matrix
 
-| Việc cần làm | IdP / AS | Ứng dụng / RP | API / RS |
+| Task | IdP / AS | Application / RP | API / RS |
 | --- | --- | --- | --- |
-| Định nghĩa mức bảo đảm được hỗ trợ | **Chịu trách nhiệm mô tả/thực thi** | Đối chiếu với rủi ro nghiệp vụ | Biết mức cần cho endpoint |
-| Đánh giá yêu cầu bước tăng cường | Thực hiện mức được yêu cầu | Khởi tạo/điều phối UX | **Quyết định bắt buộc tại tài nguyên** |
-| Xác minh authenticator | **Có**, nếu IdP-centric | **Có**, nếu local | Thường tin bằng chứng đã xác minh qua token/hợp đồng |
-| Phát assertion/access token | **Có** | Nhận và kiểm tra | Nhận và kiểm tra token |
-| Kiểm tra `acr/auth_time` hoặc bằng chứng tương đương | Phát nội dung chính xác | **Có** | **Có**, nếu policy dựa vào nó |
-| Phân quyền tài nguyên | Không biết hết chính sách ứng dụng | Có ở cấp hành động | **Có ở endpoint** |
-| Phê duyệt nội dung giao dịch | Không mặc nhiên | **Có**, nếu nghiệp vụ yêu cầu | Kiểm tra giao dịch trước thực thi |
-| Thu hồi local grant/phiên | Thu hồi phiên IdP | Thu hồi phiên RP | Giảm hiệu lực token/grant theo policy |
+| Define supported assurance tiers | **Owns description/enforcement** | Aligns with business risk | Knows tier needed per endpoint |
+| Evaluate step-up need | Executes requested tier | Initiates/orchestrates UX | **Mandatory enforcement at resource** |
+| Verify authenticator | **Yes**, if IdP-centric | **Yes**, if local | Typically trusts token/contract evidence |
+| Issue assertion/access token | **Yes** | Receives and validates | Receives and validates token |
+| Verify `acr/auth_time` or equivalent | Emits accurately | **Yes** | **Yes**, if policy depends on it |
+| Resource authorization | Lacks full app policy visibility | Action-level checks | **Endpoint-level checks** |
+| Approve transaction content | Not by default | **Yes**, if business requires | Re-verifies transaction before execution |
+| Revoke local grants/sessions | Revokes IdP session | Revokes RP session | Invalidates token/grant per policy |
 
-**Không được bỏ kiểm tra tại API chỉ vì ứng dụng đã khóa nút trong giao diện.** Client có thể bị thay đổi hoặc gọi API trực tiếp. Chính API phải bảo vệ tài nguyên.
+**Never skip API checks because the UI disabled a button.** Clients can be modified or APIs invoked directly. The API itself must protect the resource.
 
-## 19. Trường hợp IdP không đáp ứng mức step-up yêu cầu
+## 19. When the IdP Cannot Meet the Required Step-Up Level
 
-Điều này thường xảy ra khi:
+This commonly happens when:
 
-- IdP chỉ hỗ trợ SMS/TOTP, trong khi thao tác yêu cầu **phishing-resistant MFA**.
-- IdP không cung cấp `auth_time` đáng tin, không phân biệt được phiên cũ với xác thực lại.
-- IdP không phát `acr`/assurance theo hợp đồng hoặc không bảo đảm UV.
-- Người dùng không có authenticator phù hợp.
-- Một IdP đối tác không hỗ trợ tham số `max_age` hoặc không cho RP yêu cầu mức cao hơn.
+- The IdP supports only SMS/TOTP while the operation requires **phishing-resistant MFA**.
+- The IdP omits reliable `auth_time`, failing to distinguish stale sessions from reauthentication.
+- The IdP does not emit contractual `acr`/assurance or guarantee UV.
+- The user lacks a compliant authenticator.
+- A partner IdP ignores `max_age` or refuses RP requests for stronger levels.
 
-### Các phương án theo thứ tự ưu tiên
+### Options in priority order
 
-1. **Nâng năng lực IdP** hoặc cấu hình chính sách phương thức mạnh phù hợp.
-2. Cung cấp **phương thức thay thế tương đương** mà IdP hỗ trợ.
-3. Nếu có lý do rõ, dùng **local step-up** được bảo vệ đầy đủ, gắn đúng account/session và có quy trình enrollment/recovery.
-4. **Giảm phạm vi tài nguyên/hành động** cho đến khi người dùng đạt mức bảo đảm cần thiết.
-5. **Từ chối thao tác** khi không có cách đáp ứng mà rủi ro vẫn vượt ngưỡng.
+1. **Upgrade IdP capabilities** or configure appropriate strong-method policies.
+2. Offer an **equivalent compliant method** supported by the IdP.
+3. With clear justification, use fully protected **local step-up** bound to account/session with proper enrollment/recovery.
+4. **Restrict resource/action scope** until the user satisfies the needed assurance.
+5. **Deny the action** when requirements cannot be met and risk remains unacceptable.
 
-**Không thay thế âm thầm bằng yếu tố yếu hơn** rồi giữ nguyên nhãn “MFA mạnh”. Nếu tổ chức có chính sách ngoại lệ, mỗi ngoại lệ phải có chủ sở hữu, thời hạn, biện pháp bù đắp và thẩm quyền hợp lệ; ngoại lệ **không làm biến một luồng yếu thành đạt AAL bắt buộc**.
+**Never silently substitute a weaker factor** while keeping a “strong MFA” label. If exceptions exist under policy, every exception needs an owner, expiration, compensating controls, and valid authority; exceptions **never convert a weak flow into compliant AAL**.
 
-## 20. Giao dịch nghiệp vụ: IdP không sở hữu nội dung cần duyệt
+## 20. Business Transactions: The IdP Does Not Own What Is Being Approved
 
-Một IdP có thể biết rằng “người dùng vừa hoàn tất xác thực bằng phương thức mạnh”, nhưng không nhất thiết biết:
+An IdP may know “the user just completed strong authentication”, without necessarily knowing:
 
-- Đối tượng nhận chuyển tiền.
-- Số tiền, đồng tiền, tài khoản nguồn.
-- Quyền quản trị nào sẽ được cấp cho ai.
-- Tệp dữ liệu nào sẽ được xuất.
-- Phiên bản nội dung nào đã hiển thị trên màn hình.
+- The recipient of a wire transfer.
+- Amount, currency, or source account.
+- Which admin privileges are granted to whom.
+- Which dataset is being exported.
+- Which version of content was displayed on screen.
 
-Vì thế, bước **phê duyệt nội dung giao dịch** thường phải được bảo vệ tại **ứng dụng hoặc hệ thống nghiệp vụ**, nơi dữ liệu được quản lý.
+Therefore, **transaction content approval** usually must be protected at the **application or business system** where data is managed.
 
-### Quy trình an toàn
+### Safe workflow
 
-1. Ứng dụng chốt **transaction ID/version/snapshot** của dữ liệu quan trọng.
-2. Yêu cầu mức step-up phù hợp tại IdP nếu hiện tại chưa đủ.
-3. Khi quay về, RP kiểm tra **assurance, freshness, account/session**.
-4. Người dùng xác nhận nội dung giao dịch trên một đường/giao diện phù hợp rủi ro.
-5. Nếu yêu cầu **chữ ký trên nội dung**, thiết kế cơ chế ký/xác nhận riêng có độ tin cậy tương ứng.
-6. Ngay trước thực thi, API kiểm tra giao dịch **chưa đổi**, quyền còn đủ và phê duyệt chưa hết hạn/đã dùng.
-7. Thực hiện một lần, ghi audit an toàn.
+1. App locks in **transaction ID/version/snapshot** of critical fields.
+2. Requests appropriate step-up at the IdP if current assurance/freshness is insufficient.
+3. Upon return, RP verifies **assurance, freshness, and account/session**.
+4. User confirms transaction details over a risk-appropriate channel/UI.
+5. If **content signing** is required, design a dedicated signing/confirmation mechanism with commensurate trust.
+6. Immediately prior to execution, API verifies the transaction **is unchanged**, permissions hold, and approval is unexpired/unused.
+7. Execute once and audit securely.
 
-**Không đồng nhất “WebAuthn tại IdP đạt UV” với “người dùng đã ký nội dung giao dịch tại RP”.** Cần đánh giá riêng **authentication**, **transaction authorization** và **data integrity**.
+**Never equate “WebAuthn UV at the IdP” with “the user signed transaction contents at the RP”.** Evaluate **authentication**, **transaction authorization**, and **data integrity** separately.
 
-## 21. Rủi ro khi step-up tại ứng dụng nhưng SSO không biết
+## 21. Risks When Step-Up Happens at the App Without SSO Knowing
 
-Nếu ứng dụng tự kiểm tra khóa local, SSO tại IdP có thể vẫn chỉ có một phiên xác thực mức thấp.
+If an app verifies a local key directly, the IdP SSO session may remain at a low authentication tier.
 
-Hệ quả:
+Consequences:
 
-- Những ứng dụng khác **không được tự tin** rằng người dùng đã đạt mức cao.
-- IdP **không nên phát lại `acr` mức cao** dựa trên một thông tin local chưa được trao đổi/ủy quyền đúng.
-- Đăng xuất hoặc revoke credential local phải ảnh hưởng tới **grant local**; IdP có thể cần nhận tín hiệu riêng nếu chính sách tích hợp quy định.
-- Trung tâm an ninh cần kết hợp log **IdP và RP** để điều tra tình huống.
-- Khi hỗ trợ khách hàng reset yếu tố local, **hợp đồng quản trị phải nêu rõ** ai kiểm tra danh tính và thu hồi.
+- Other applications **must not assume** the user achieved high assurance.
+- The IdP **must not emit high `acr`** based on an unverified or unauthorized local signal.
+- Logging out or revoking local credentials must affect the **local grant**; the IdP may need a separate signal if integration policy specifies it.
+- Security teams must correlate **IdP and RP** logs during investigations.
+- When help desk resets local factors, **governance contracts must specify** who verifies identity and performs revocation.
 
-**Cách giảm phức tạp:** chỉ để local step-up phục vụ một tập hành động hẹp, có owner rõ và policy riêng. Không biến nó thành hệ thống danh tính thứ hai thay thế toàn bộ IdP mà không có kế hoạch quản trị.
+**How to limit complexity:** confine local step-up to a narrow set of actions with a clear owner and dedicated policy. Never turn it into a shadow identity system replacing the IdP without proper governance.
 
-## 22. Threat model: điểm nào có thể làm step-up thất bại?
+## 22. Threat Model: Where Can Step-Up Fail?
 
-| ID | Nguy cơ | Lỗ hổng thiết kế thường gặp | Kiểm soát |
+| ID | Threat | Common Design Flaw | Control |
 | --- | --- | --- | --- |
-| T01 | **Assurance downgrade** | RP yêu cầu FIDO nhưng chấp nhận OTP yếu từ IdP | So khớp `acr/method` với policy, fail closed |
-| T02 | **Stale authentication** | Token mới có `iat` mới, nhưng `auth_time` cũ | Kiểm tra thời điểm xác thực đáng tin |
-| T03 | **Cross-account binding** | Assertion đúng người B được liên kết nhầm vào account A | Mapping issuer+subject, session correlation |
-| T04 | **Cross-client/tenant** | Token của client/tenant khác được chấp nhận | Kiểm tra audience, issuer, tenant, recipient |
-| T05 | **UI-only enforcement** | Frontend ẩn nút, API không yêu cầu step-up | Kiểm tra tại RS/endpoint |
-| T06 | **Replay/callback injection** | Phản hồi cũ hoặc không khớp request được dùng lại | State/nonce/InResponseTo/challenge kiểm tra đúng |
-| T07 | **Local authenticator takeover** | Session cũ cho thêm khóa local không step-up | Bảo vệ enrollment, reauthentication, cảnh báo |
-| T08 | **Fallback/recovery bypass** | Help desk bỏ MFA dễ hơn chính sách | Xác minh phục hồi, phân quyền, approval/audit |
-| T09 | **Session confusion** | Grant ứng dụng A được dùng cho B | Scope theo RP, session, purpose, thời hạn |
-| T10 | **IdP unavailable** | Mở bypass toàn hệ thống khi SSO lỗi | Kế hoạch khẩn cấp có owner, scope, hạn và giám sát |
-| T11 | **Transaction tampering** | IdP MFA đúng nhưng giao dịch bị đổi sau đó | Snapshot/version, xác nhận nội dung, chống TOCTOU |
-| T12 | **Revocation gap** | Thu hồi quyền/khóa nhưng session/token còn sống | TTL, revocation, event propagation và kiểm tra quyền |
+| T01 | **Assurance downgrade** | RP asks for FIDO yet accepts weak OTP from IdP | Match `acr/method` to policy; fail closed |
+| T02 | **Stale authentication** | New token has fresh `iat`, but old `auth_time` | Check trusted authentication timestamp |
+| T03 | **Cross-account binding** | Valid assertion for B linked to Account A | `issuer+subject` mapping, session correlation |
+| T04 | **Cross-client/tenant** | Token from another client/tenant accepted | Verify audience, issuer, tenant, recipient |
+| T05 | **UI-only enforcement** | Frontend hides button; API skips step-up check | Enforce at RS/endpoint |
+| T06 | **Replay/callback injection** | Old or mismatched callback responses reused | Properly validate state/nonce/InResponseTo/challenges |
+| T07 | **Local authenticator takeover** | Old session permits adding local key without step-up | Protect enrollment, reauthentication, alerts |
+| T08 | **Fallback/recovery bypass** | Help desk removes MFA more easily than policy allows | Verified recovery, RBAC, approval/auditing |
+| T09 | **Session confusion** | App A grant accepted by App B | Scope to RP, session, purpose, expiry |
+| T10 | **IdP unavailable** | Opening system-wide bypass during SSO outage | Contingency plan with owner, scope, expiry, monitoring |
+| T11 | **Transaction tampering** | IdP MFA passes, then transaction details change | Snapshot/version, content confirmation, anti-TOCTOU |
+| T12 | **Revocation gap** | Key/role revoked while sessions/tokens live on | TTLs, revocation, event propagation, permission checks |
 
-**Bảo mật không dừng ở khâu “IdP đăng nhập thành công”.** Cần kiểm tra **bằng chứng, vị trí quyết định và đường vòng** ở tất cả thành phần.
+**Security does not stop at “IdP login succeeded”.** Verify **evidence, decision points, and bypass paths** across every component.
 
-## 23. Ba kịch bản lựa chọn kiến trúc
+## 23. Three Architecture Selection Scenarios
 
-### Kịch bản A – Bộ ứng dụng nội bộ nhân viên
+### Scenario A – Internal employee application suite
 
-**Bối cảnh:** nhiều ứng dụng văn phòng dùng chung IdP. Quản trị viên cần phishing-resistant MFA, nhân viên thường dùng MFA theo mức rủi ro.
+**Context:** dozens of office apps share one IdP. Admins need phishing-resistant MFA; regular staff use risk-appropriate MFA.
 
-**Chọn:** **IdP-centric** cho xác thực; RP/API quyết định step-up theo thao tác.
+**Choice:** **IdP-centric** for authentication; RP/API decides step-up per operation.
 
-**Vì sao:** credential, thiết bị, khôi phục và phương thức được quản lý tập trung; không nhân bản kho khóa cho mỗi ứng dụng.
+**Why:** credentials, devices, recovery, and methods are centrally managed without cloning key stores per app.
 
-**Kiểm thử quan trọng:** ứng dụng phải từ chối khi IdP chỉ trả phiên cũ hoặc mức MFA thấp; API không có đường gọi trực tiếp bypass chính sách.
+**Key test:** applications must reject stale sessions or low MFA tiers from the IdP; APIs must expose no direct policy-bypass routes.
 
-### Kịch bản B – Hệ thống phê duyệt giao dịch có giá trị cao
+### Scenario B – High-value transaction approval system
 
-**Bối cảnh:** người dùng đã đăng nhập IdP nhưng cần duyệt giao dịch với đối tượng, số tiền và điều kiện cụ thể.
+**Context:** users are already logged into the IdP, yet must approve transfers with specific recipients, amounts, and conditions.
 
-**Chọn:** **Hybrid**. IdP thực hiện step-up để chứng minh danh tính; ứng dụng sở hữu transaction authorization và xác nhận nội dung.
+**Choice:** **Hybrid**. IdP handles step-up to prove identity; application owns transaction authorization and content confirmation.
 
-**Vì sao:** IdP không biết bản ghi giao dịch đầy đủ; ứng dụng phải kiểm soát việc thay đổi dữ liệu giữa xác thực và thực thi.
+**Why:** the IdP lacks full transaction records; the application must prevent data tampering between authentication and execution.
 
-**Kiểm thử quan trọng:** sau step-up, đổi số tiền/người nhận phải hủy phê duyệt; response từ giao dịch A không được dùng cho giao dịch B.
+**Key test:** after step-up, changing amount/recipient invalidates approval; a response from Transaction A cannot authorize Transaction B.
 
-### Kịch bản C – Ứng dụng chuyên biệt với yêu cầu riêng
+### Scenario C – Specialized app with unique requirements
 
-**Bối cảnh:** ứng dụng thực hiện nghiệp vụ nhạy cảm, IdP hiện tại chưa hỗ trợ một yêu cầu thiết bị/khóa cụ thể; tổ chức chấp thuận ứng dụng quản lý credential bổ sung.
+**Context:** an app performs sensitive operations requiring a specific device/key not yet supported by the corporate IdP; the organization approves the app managing an extra credential.
 
-**Chọn:** **Local step-up có phạm vi hẹp**, chỉ khi có khả năng quản lý enrollment/recovery, audit và vòng đời khóa đúng tiêu chuẩn.
+**Choice:** **Narrowly scoped local step-up**, only when standard-compliant enrollment/recovery, auditing, and key lifecycles are achievable.
 
-**Vì sao:** đáp ứng yêu cầu mà IdP chưa hỗ trợ nhưng tránh hạ mức bảo đảm của hành động.
+**Why:** satisfies requirements the IdP lacks without lowering action assurance.
 
-**Kiểm thử quan trọng:** credential local bị thu hồi không còn được dùng; account mapping từ IdP đúng; step-up local không bị dùng ở RP khác ngoài phạm vi.
+**Key test:** revoked local credentials fail immediately; IdP account mapping is exact; local step-up does not leak across other RPs.
 
-**Nếu không thể bảo vệ local authenticator đầy đủ,** phương án đúng có thể là **chặn hành động** và nâng cấp IdP thay vì triển khai một luồng OTP tự xây yếu.
+**If local authenticators cannot be fully secured**, the right choice may be **blocking the action** and upgrading the IdP rather than building a weak DIY OTP flow.
 
-## 24. Mẫu chính sách lựa chọn nơi step-up
+## 24. Policy Template for Choosing Step-Up Location
 
-Để tránh quyết định tùy từng lập trình viên hay từng ứng dụng, nên có **policy matrix** được chủ sở hữu hệ thống và an ninh cùng phê duyệt.
+To avoid ad-hoc decisions per developer or app, maintain a **policy matrix** jointly approved by system owners and security.
 
-| Action | Required assurance | Freshness | Where to step up | Owner / Enforcement |
+| Action | Required Assurance | Freshness | Where to Step Up | Owner / Enforcement |
 | --- | --- | --- | --- | --- |
-| `VIEW_STANDARD` | Phiên cơ sở hợp lệ | Theo session policy | Không cần thêm nếu phiên đạt | RP/API |
-| `EXPORT_SENSITIVE` | MFA được phê duyệt | Trong ngưỡng policy | IdP | RP yêu cầu; API enforce |
-| `ADD_ADMIN` | Phishing-resistant, UV nếu quy định | Mới theo policy | IdP | IdP verify; API kiểm quyền; audit |
-| `APPROVE_TRANSFER` | MFA mạnh + xác nhận giao dịch | Theo từng giao dịch | Hybrid | IdP authenticate; RP/API authorize transaction |
-| `SPECIAL_DEVICE_ACTION` | Credential/thiết bị đặc thù đã duyệt | Theo yêu cầu | Local trong phạm vi hẹp | Ứng dụng quản lý credential, API enforce |
-| `RESET_MFA` | Quy trình phục hồi đã phê duyệt | Theo recovery policy | IdP/help desk có kiểm soát | IAM/Security + logging |
+| `VIEW_STANDARD` | Valid baseline session | Per session policy | None extra if session meets tier | RP/API |
+| `EXPORT_SENSITIVE` | Approved MFA | Within policy window | IdP | RP requests; API enforces |
+| `ADD_ADMIN` | Phishing-resistant, UV if mandated | Fresh per policy | IdP | IdP verifies; API checks permissions; audit |
+| `APPROVE_TRANSFER` | Strong MFA + transaction confirmation | Per transaction | Hybrid | IdP authenticates; RP/API authorizes transaction |
+| `SPECIAL_DEVICE_ACTION` | Approved specialized credential/device | Per requirement | Narrowly scoped local | App manages credential; API enforces |
+| `RESET_MFA` | Approved recovery workflow | Per recovery policy | Controlled IdP / help desk | IAM/Security + logging |
 
-*Đây là dữ liệu minh họa; không phải thời hạn hoặc danh mục bắt buộc theo NIST.*
+*Illustrative data only; not mandatory NIST timeouts or categories.*
 
-### Mỗi dòng policy phải có
+### Every policy row must specify
 
-- **Bằng chứng thế nào là đạt?** Claim/credential nào, issuer nào được tin?
-- **Ai ra quyết định?** UI, backend, IdP, API?
-- **Khi không đạt?** Điều hướng step-up, từ chối hay quy trình recovery?
-- **Độ mới và phạm vi?** Theo session, hành động hay transaction?
-- **Có đường vòng?** API, mobile, tài khoản local, legacy, help desk?
-- **Ai kiểm thử và bảo trì?** Người chịu trách nhiệm, alert và thời điểm rà soát.
+- **What counts as passing evidence?** Which claim/credential and trusted issuer?
+- **Who decides?** UI, backend, IdP, API?
+- **When unmet?** Redirect to step-up, deny, or recovery workflow?
+- **Freshness and scope?** Per session, action, or transaction?
+- **Any bypass paths?** APIs, mobile, local accounts, legacy, help desk?
+- **Who tests and maintains it?** Owner, alerts, and review cadence?
 
-**Thiết kế policy một nơi không đủ nếu endpoint không enforce.** Kết quả cuối cùng phải được kiểm tra trên đường truy cập thật.
+**Designing policy in one place fails if endpoints do not enforce it.** Final behavior must be verified on real access paths.
 
-## 25. Kiểm thử tích hợp theo từng mô hình
+## 25. Integration Testing by Model
 
-Chỉ thử với tài khoản, thiết bị và hệ thống **được ủy quyền**, không tắt bảo vệ của môi trường thật ngoài quy trình đã phê duyệt.
+Test only with **authorized accounts, devices, and systems**; never disable production safeguards outside approved procedures.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| RP yêu cầu IdP mức mạnh, IdP chỉ trả mật khẩu | **Từ chối step-up** hoặc yêu cầu phương thức đạt chuẩn |
-| RP yêu cầu độ mới, IdP phát token mới từ phiên cũ | Không coi `iat` mới là MFA mới; kiểm tra `auth_time` |
-| Token/assertion sai issuer hoặc audience | Từ chối |
-| OIDC phản hồi không khớp state/nonce/request | Từ chối |
-| SAML assertion không khớp request hoặc sai AuthnContext | Từ chối |
-| IdP A/B đều trả `acr=strong` nhưng định nghĩa khác nhau | Áp mapping theo issuer, không suy từ chuỗi |
-| Step-up account B đưa vào phiên account A | Từ chối |
-| User đủ MFA nhưng không có quyền cấp admin | **403/deny theo policy**; không nâng quyền |
-| UI thực hiện step-up, client gọi API bằng token cũ | API từ chối yêu cầu không đủ assurance |
-| RFC 9470 RS trả 401 `insufficient_user_authentication` | Client có khả năng yêu cầu token mới; RS kiểm lại |
-| Token mới không có bằng chứng mức/thời gian cần thiết | API vẫn từ chối; không loop vô hạn |
-| Đăng nhập từ client không có người dùng tương tác | Không yêu cầu user MFA không thể thực hiện; áp chính sách workload |
-| Local passkey chưa đăng ký đúng RP account | Từ chối |
-| Local authenticator bị thu hồi | Từ chối assertion mới |
-| Session cũ cho phép thêm local credential không step-up | Bị chặn theo policy |
-| IdP session logout nhưng RP session còn sống | Kiểm tra timeout/revoke của RP theo thiết kế |
-| Local step-up ở app A được dùng như bằng chứng của app B | Từ chối nếu không có hợp đồng tin cậy |
-| Transaction được sửa sau step-up | Hủy phê duyệt/đòi xác nhận lại |
-| Callback step-up bị replay hoặc qua sai tab | Không hoàn tất yêu cầu khác |
-| Recovery/help desk reset yếu tố làm hạ bảo đảm | Áp quy trình kiểm chứng, không bypass im lặng |
-| IdP ngừng dịch vụ | Kích hoạt BCP được duyệt, không mở bỏ MFA diện rộng |
-| Khi yêu cầu thiết bị hỗ trợ truy cập đặc biệt | Có phương thức thay thế đạt assurance nếu khả thi |
-| Mọi sự kiện step-up thất bại/thành công | Có audit đủ ngữ cảnh, không log OTP/private key/token |
+| RP asks IdP for strong level; IdP returns password only | **Deny step-up** or require compliant method |
+| RP asks for freshness; IdP mints fresh token from old session | Do not treat fresh `iat` as fresh MFA; check `auth_time` |
+| Token/assertion has wrong issuer or audience | Reject |
+| OIDC response mismatches state/nonce/request | Reject |
+| SAML assertion mismatches request or wrong AuthnContext | Reject |
+| IdP A and B both emit `acr=strong` with different meanings | Apply per-issuer mapping; do not infer from string |
+| Account B step-up injected into Account A session | Reject |
+| User passes MFA yet lacks admin-granting role | **403/deny per policy**; no privilege elevation |
+| UI completes step-up; client calls API with old token | API rejects insufficient-assurance request |
+| RFC 9470 RS returns 401 `insufficient_user_authentication` | Client requests new token; RS re-verifies |
+| New token lacks required level/timestamp | API still rejects; no infinite redirect loop |
+| Non-interactive client login | Do not demand impossible human MFA; enforce workload policy |
+| Local passkey not registered to that exact RP account | Reject |
+| Local authenticator revoked | Reject new assertions |
+| Old session allows adding local credential without step-up | Blocked per policy |
+| IdP session logs out while RP session stays active | Verify RP timeout/revocation per design |
+| App A local step-up presented as proof to App B | Reject without trust contract |
+| Transaction modified after step-up | Invalidate approval / require fresh confirmation |
+| Step-up callback replayed or cross-tabbed | Cannot complete a different request |
+| Recovery/help desk factor reset lowers assurance | Enforce verification workflow; no silent bypass |
+| IdP outage | Activate approved BCP; never open wide MFA bypasses |
+| Accessibility accommodations required | Compliant alternative method achieving assurance where feasible |
+| All failed/successful step-up events | Audited with context; no OTP/private keys/tokens logged |
 
-### Kết quả phải có bằng chứng
+### Results require evidence
 
-Mỗi ca kiểm thử nên ghi **mức yêu cầu, mức thực nhận, issuer/account, thời điểm xác thực, phiên/request, kết quả của RP/API và audit event**. Không đánh giá chỉ bằng việc giao diện đã hiển thị màn hình MFA hay IdP đã gửi người dùng quay lại.
+Each test case should record **requested tier, actual received tier, issuer/account, authentication timestamp, session/request ID, RP/API outcome, and audit event**. Never evaluate solely by seeing the UI show an MFA prompt or the IdP redirect back.
 
-## 26. Bài tập tự đánh giá
+## 26. Self-Assessment Exercises
 
-**Bài 1 – Ứng dụng nên chọn mô hình nào?**
+**Exercise 1 – Which model should the application choose?**
 
-Một doanh nghiệp có 20 ứng dụng nội bộ cùng tin một IdP đã hỗ trợ passkey với UV. Các ứng dụng chỉ cần cấp quyền theo vai trò và không có giao dịch phải ký nội dung.
+An enterprise has 20 internal apps trusting one IdP that already supports passkeys with UV. Apps need role-based authorization and do not require content-signed transactions.
 
-**Đáp án:** Thường ưu tiên **IdP-centric** để dùng chung quản trị authenticator và chính sách; ứng dụng/API vẫn quyết định khi nào cần step-up và kiểm tra quyền từng tài nguyên.
+**Answer:** Typically prefer **IdP-centric** to share authenticator governance and policies; apps/APIs still decide when step-up is needed and check per-resource permissions.
 
-**Bài 2 – Tại sao dùng `acr=high` không đủ?**
+**Exercise 2 – Why is `acr=high` insufficient?**
 
-Ứng dụng dùng nhiều IdP, một IdP gán `high` cho mật khẩu + SMS, IdP khác gán `high` cho khóa FIDO2.
+An app uses two IdPs: one assigns `high` to password + SMS, the other assigns `high` to FIDO2 keys.
 
-**Đáp án:** Vì **giá trị assurance phụ thuộc định nghĩa của từng issuer**. Cần mapping, hợp đồng tin cậy và kiểm tra cách thực thi; không dùng một chuỗi chung để suy ra phishing-resistant MFA.
+**Answer:** Because **assurance values depend on each issuer's definition**. You need per-issuer mapping, trust contracts, and enforcement checks—never infer phishing-resistant MFA from a shared string.
 
-**Bài 3 – Một token mới nhưng xác thực cũ**
+**Exercise 3 – Fresh token, stale authentication**
 
-API đòi step-up gần đây. Client vừa lấy access token bằng refresh token, không có tương tác người dùng.
+An API requires recent step-up. The client just used a refresh token to fetch a new access token without user interaction.
 
-**Đáp án:** **Chưa có bằng chứng reauthentication mới.** API phải kiểm tra authentication context/age gắn token, và nếu chưa đủ có thể yêu cầu step-up theo RFC 9470.
+**Answer:** **No fresh reauthentication evidence exists.** The API must check token-bound authentication context/age and can trigger step-up via RFC 9470 when unmet.
 
-**Bài 4 – Vì sao IdP không quyết định số tiền?**
+**Exercise 4 – Why does the IdP not decide the transfer amount?**
 
-IdP hoàn tất WebAuthn UV khi người dùng duyệt giao dịch, nhưng sau đó số tiền bị sửa trước khi API thực thi.
+The IdP completes WebAuthn UV as a user approves a transfer, then the amount is altered before the API executes.
 
-**Đáp án:** IdP xác thực **người dùng**, không mặc nhiên xác minh **nội dung giao dịch**. RP/API phải giữ snapshot/phiên bản, kiểm tra khi thực thi và yêu cầu phê duyệt mới nếu dữ liệu đổi.
+**Answer:** The IdP authenticated the **user**, not **transaction contents**. The RP/API must hold a snapshot/version, verify at execution, and require fresh approval if data changed.
 
-**Bài 5 – Local step-up có dùng được cho toàn bộ SSO?**
+**Exercise 5 – Can local step-up cover all SSO apps?**
 
-Ứng dụng A kiểm tra WebAuthn trực tiếp, sau đó ghi local flag `mfa_strong=true`. Ứng dụng B nhìn thấy IdP session cũ.
+App A verifies WebAuthn directly and writes a local flag `mfa_strong=true`. App B sees the old IdP session.
 
-**Đáp án:** **Không tự động.** B không nên tin sự kiện local của A khi chưa có giao thức và hợp đồng tin cậy phù hợp; IdP cũng không được tự phát khẳng định mới dựa trên một cờ của A không được kiểm chứng.
+**Answer:** **Not automatically.** B must not trust A's local event without an appropriate protocol and trust contract; nor may the IdP mint new assertions from an unverified flag at A.
 
-**Bài 6 – Lỗi chọn nơi thực thi**
+**Exercise 6 – Enforcement placement flaw**
 
-Frontend bắt người dùng làm MFA trước khi hiện nút tải dữ liệu, nhưng endpoint API tải dữ liệu không kiểm tra assurance.
+The frontend forces MFA before rendering a data-download button, yet the download API endpoint checks no assurance.
 
-**Đáp án:** Đây là **UI-only enforcement**. API/RS phải kiểm tra token/bằng chứng và mức xác thực tại điểm truy cập thực.
+**Answer:** This is **UI-only enforcement**. The API/RS must verify tokens/evidence and authentication level right at the actual access point.
 
-**Bài 7 – IdP không hỗ trợ đúng mức**
+**Exercise 7 – IdP lacks the required tier**
 
-Một tài khoản quản trị chỉ có TOTP ở IdP, trong khi chính sách yêu cầu phishing-resistant MFA.
+An admin account has only TOTP at the IdP, while policy mandates phishing-resistant MFA.
 
-**Đáp án:** Không coi TOTP là đạt bảo đảm đó. Nâng IdP, cấp phương thức tương đương hoặc local step-up được quản lý an toàn; nếu vẫn không đáp ứng và rủi ro không chấp nhận được, **từ chối hành động**.
+**Answer:** Never treat TOTP as meeting that assurance. Upgrade the IdP, issue a compliant method, or use securely managed local step-up; if still unmet and risk is unacceptable, **deny the action**.
 
-## 27. Checklist chọn và vận hành nơi thực hiện step-up
+## 27. Checklist for Choosing and Operating Step-Up Location
 
-- [ ] Đã xác định **hành động/tài nguyên** nào thật sự yêu cầu tăng bảo đảm.
-- [ ] Phân biệt **ai yêu cầu**, **ai xác thực yếu tố** và **ai cấp quyền**.
-- [ ] Có lựa chọn rõ: **IdP-centric, application-local hoặc hybrid** và lý do.
-- [ ] Nếu IdP-centric, IdP có thể **enforce phương thức/mức bảo đảm thực sự**, không chỉ quảng cáo “MFA”.
-- [ ] Có hợp đồng về ý nghĩa `acr/amr`, `auth_time` và các yêu cầu tương ứng.
-- [ ] RP kiểm tra **assertion/token, issuer, audience, signature, expiry và request correlation**.
-- [ ] RP không dùng token `iat` hay silent SSO làm bằng chứng xác thực mới.
-- [ ] Nếu dùng OAuth API, RS enforce assurance tại endpoint; có thể dùng RFC 9470 khi phù hợp.
-- [ ] Đã tách **mức bảo đảm** khỏi **độ mới xác thực**, kiểm tra cả hai.
-- [ ] Mỗi RP có chính sách session, logout và revoke phù hợp, không chỉ phụ thuộc phiên IdP.
-- [ ] Account mapping dựa vào định danh liên kết đáng tin, không chỉ email/nhãn client.
-- [ ] Với nhiều IdP, có **assurance mapping theo issuer** và chính sách khi thiếu claim.
-- [ ] Nếu local step-up, ứng dụng bảo vệ **enrollment, credential storage, recovery, revocation và audit**.
-- [ ] Bằng chứng local không tự bị dùng cho RP khác ngoài phạm vi/hợp đồng.
-- [ ] Khi IdP không đáp ứng mức cần, hệ thống **không downgrade im lặng**.
-- [ ] Có phương thức thay thế/khôi phục an toàn và hỗ trợ khả năng tiếp cận.
-- [ ] Giao dịch nhạy cảm có **authorization và xác nhận nội dung** riêng, không nhầm với IdP MFA.
-- [ ] Mọi đường truy cập — web, mobile, API, legacy và help desk — áp kiểm soát nhất quán.
-- [ ] Có giám sát thất bại step-up, vòng lặp yêu cầu, thay đổi MFA và hoạt động bất thường.
-- [ ] Đã kiểm thử **claim sai, thiếu độ mới, sai tenant/account, revoke, replay, API bypass và transaction tampering**.
-- [ ] Tổ chức định kỳ rà soát năng lực IdP, hợp đồng claim, loại authenticator và chính sách theo rủi ro.
+- [ ] Identified which **actions/resources** truly require elevated assurance.
+- [ ] Separated **who requests**, **who verifies factors**, and **who authorizes actions**.
+- [ ] Made a clear choice—**IdP-centric, application-local, or hybrid**—with documented rationale.
+- [ ] If IdP-centric, IdP can **actually enforce the method/assurance tier**, not merely advertise “MFA”.
+- [ ] Contract defines `acr/amr`, `auth_time`, and corresponding request parameters.
+- [ ] RP verifies **assertions/tokens, issuer, audience, signature, expiry, and request correlation**.
+- [ ] RP never uses token `iat` or silent SSO as proof of fresh authentication.
+- [ ] For OAuth APIs, RS enforces assurance at endpoints; uses RFC 9470 where appropriate.
+- [ ] Separated **assurance level** from **authentication freshness** and verified both.
+- [ ] Each RP maintains proper session, logout, and revocation policies rather than relying solely on IdP sessions.
+- [ ] Account mapping uses trusted federated identifiers, never just emails/client labels.
+- [ ] Across multiple IdPs, maintained **per-issuer assurance mapping** and missing-claim handling.
+- [ ] If local step-up is used, app secures **enrollment, credential storage, recovery, revocation, and auditing**.
+- [ ] Local evidence does not leak to other RPs outside scope/contracts.
+- [ ] When the IdP cannot meet the required tier, the system **never silently downgrades**.
+- [ ] Safe backup/recovery methods and accessibility support are provided.
+- [ ] Sensitive transactions maintain independent **authorization and content confirmation**, distinct from IdP MFA.
+- [ ] All paths—web, mobile, API, legacy, and help desk—enforce consistent controls.
+- [ ] Monitors step-up failures, request loops, MFA modifications, and anomalies.
+- [ ] Tested **wrong claims, stale auth, cross-tenant/account swaps, revocation, replay, API bypass, and transaction tampering**.
+- [ ] Organization periodically reviews IdP capabilities, claim contracts, authenticator types, and risk policies.
 
-## Ghi nhớ
+## Remember
 
-- **Ứng dụng/API biết hành động cần bảo vệ; IdP thường biết cách xác thực người dùng.** Hai trách nhiệm cần hợp tác, không thay thế nhau.
-- **IdP-centric** phù hợp khi có nhiều ứng dụng và một hệ thống MFA mạnh được quản lý tập trung.
-- **Application-local** phù hợp cho nhu cầu đặc thù có lý do rõ nhưng đòi ứng dụng quản lý thêm một vòng đời credential an toàn.
-- **Hybrid** hữu ích khi cần IdP xác thực danh tính còn ứng dụng **phê duyệt nội dung giao dịch**.
-- **Yêu cầu step-up không phải bằng chứng đã step-up**: RP/API phải xác minh mức và thời điểm thực nhận.
-- **`acr/amr` chỉ có ý nghĩa theo hợp đồng tin cậy; `auth_time` khác `iat`.**
-- **API phải enforce tại tài nguyên**; MFA chỉ ở giao diện không đủ.
-- **Không tự truyền trạng thái step-up giữa nhiều phiên, RP hoặc IdP** khi chưa có cơ chế tin cậy.
-- **MFA mạnh không thay authorization, session management, bảo vệ giao dịch và recovery.**
+- **Apps/APIs know the action to protect; the IdP usually knows how to authenticate the user.** Both sides collaborate rather than replacing each other.
+- **IdP-centric** fits multi-app suites backed by a strong, centrally managed MFA system.
+- **Application-local** fits well-justified specialized needs, requiring the app to run another full, secure credential lifecycle.
+- **Hybrid** shines when the IdP authenticates identity while the application **approves transaction content**.
+- **Requesting step-up is not proof step-up occurred**: RP/API must verify actual received tier and timestamp.
+- **`acr/amr` only mean what the trust contract defines; `auth_time` differs from `iat`.**
+- **APIs must enforce at the resource**; UI-level MFA alone is insufficient.
+- **Never share step-up state across sessions, RPs, or IdPs** without a trusted mechanism.
+- **Strong MFA does not replace authorization, session management, transaction protection, or recovery.**
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): mức bảo đảm, xác thực lại, authenticator và quản lý phiên.
-- [NIST SP 800-63C-4 – Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): vai trò IdP/RP, bảo vệ assertion, giao thức federation và quan hệ tin cậy.
-- [NIST SP 800-63C-4 – Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/): kiểm tra assertion và thiết lập phiên RP.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `max_age`, `auth_time`, `acr`, `amr`, `nonce` và xác minh ID Token.
-- [IETF RFC 9470 – OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html): `insufficient_user_authentication`, `acr_values`, `max_age` và step-up tại Resource Server.
-- [OASIS – SAML 2.0](https://www.oasis-open.org/standard/saml/): AuthnRequest, `ForceAuthn`, `RequestedAuthnContext` và thời điểm xác thực.
-- [W3C – Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): RP ID, origin, UV/UP, challenge và kiểm tra bằng chứng mật mã.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại, step-up và các điều kiện đăng nhập.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): phương thức MFA, đăng ký, recovery và giảm rủi ro downgrade.
-- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): ràng buộc và phê duyệt nội dung giao dịch.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): assurance levels, reauthentication, authenticators, and session management.
+- [NIST SP 800-63C-4 – Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): IdP/RP roles, assertion protection, federation protocols, and trust relationships.
+- [NIST SP 800-63C-4 – Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/): assertion verification and RP session establishment.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `max_age`, `auth_time`, `acr`, `amr`, `nonce`, and ID Token verification.
+- [IETF RFC 9470 – OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html): `insufficient_user_authentication`, `acr_values`, `max_age`, and Resource Server step-up.
+- [OASIS – SAML 2.0](https://www.oasis-open.org/standard/saml/): AuthnRequest, `ForceAuthn`, `RequestedAuthnContext`, and authentication timestamps.
+- [W3C – Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): RP ID, origin, UV/UP, challenges, and cryptographic proof verification.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, step-up, and login conditions.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA methods, enrollment, recovery, and downgrade mitigation.
+- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): binding and approving transaction content.
 
-**Phạm vi sử dụng:** Các mô hình, ma trận và giá trị assurance trong bài là ví dụ để học và đánh giá kiến trúc trong phạm vi được ủy quyền. Khi áp dụng thực tế phải đối chiếu **mức bảo đảm, chuẩn giao thức, hợp đồng IdP–RP, yêu cầu pháp lý và chính sách vận hành** đang có hiệu lực.
+**Scope of use:** The models, matrices, and assurance values in this lesson are examples for learning and authorized architectural evaluation. In real deployments, verify against **applicable assurance levels, protocol standards, IdP–RP contracts, legal requirements, and active operational policies**.

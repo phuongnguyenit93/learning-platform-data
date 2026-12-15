@@ -1,47 +1,47 @@
 # Hex signature
 
-**Hex signature** là cách biểu diễn **chữ ký HMAC dạng byte** thành một chuỗi ký tự hệ cơ số 16 (*hexadecimal*, hay **Base16**) để truyền qua HTTP header, ghi vào test vector hoặc so sánh giữa các hệ thống. Ví dụ, HMAC-SHA256 tạo ra **32 byte tag**; khi encode đầy đủ sang hex, tag đó có **64 ký tự**.
+**Hex signature** is a way of representing a **byte-form HMAC signature** as a base-16 character string (*hexadecimal*, or **Base16**) for transmission in an HTTP header, recording in test vectors, or comparing across systems. For example, HMAC-SHA256 produces a **32-byte tag**; when fully encoded in hex, that tag has **64 characters**.
 
-Hex **không phải thuật toán ký**, không làm tăng sức mạnh mật mã và không thay thế bước xác minh HMAC. Nó chỉ là một **định dạng biểu diễn**. Hai phía phải thống nhất chính xác cách encode, decode và kiểm tra chuỗi chữ ký; nếu client dùng hex chữ hoa hoặc thêm tiền tố `0x` trong khi server chỉ cho hex chữ thường, một tag đúng về mặt byte vẫn có thể bị từ chối theo hợp đồng giao thức.
+Hex **is not a signing algorithm**, does not increase cryptographic strength, and does not replace HMAC verification. It is only a **representation format**. Both sides must agree on the exact encoding, decoding, and validation rules for the signature string; if the client uses uppercase hex or adds a `0x` prefix while the server only permits lowercase hex, a byte-accurate tag will still be rejected under the protocol contract.
 
-Bài học thuộc chương **Encoding chữ ký** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Trong mô-đun này, HTTP client và verifier dùng shared secret để tính HMAC trên **canonical request** gồm phương thức, URI, header và/hoặc body theo hợp đồng ký. Bên cạnh việc thống nhất encoding chữ ký, hệ thống còn phải chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và thực hiện authorization riêng sau authentication.
+This lesson belongs to the **Signature encoding** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. In this module, the HTTP client and verifier use a shared secret to compute HMAC over a **canonical request** containing the method, URI, headers, and/or body per the signing contract. Alongside agreeing on signature encoding, the system must also prevent replay via timestamps/nonces, manage key rotation, test proxies/gateways, and perform authorization separately after authentication.
 
-> **Điểm cần nhớ:** `HMAC(secret, canonicalBytes)` trả về **một dãy byte**. `HexEncode(tagBytes)` chỉ đổi cách trình bày. Khi xác minh, kiểm tra format hex, **decode về đúng byte tag** rồi so sánh với HMAC do server tự tính. Không thay một phép so sánh mật mã bằng việc so chuỗi hex tùy tiện.
+> **Key takeaway:** `HMAC(secret, canonicalBytes)` returns **a byte sequence**. `HexEncode(tagBytes)` only changes the presentation. When verifying, validate the hex format, **decode back to exact tag bytes**, and compare against the server-computed HMAC. Do not replace cryptographic comparison with arbitrary hex string comparison.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích hex encoding ở mức byte, bit và ký tự ASCII; phân biệt tag HMAC với chuỗi hex đại diện cho tag.
-2. Tính đúng độ dài hex cho HMAC-SHA256, HMAC-SHA384 và HMAC-SHA512.
-3. Giải thích các lựa chọn hợp đồng: hex chữ thường/chữ hoa, có/không tiền tố, có/không dấu cách, độ dài cố định, vị trí chữ ký và cú pháp header.
-4. Tránh lỗi mất số `0` đầu, xử lý hex như số nguyên, nhầm bytes với UTF-8, dùng sai thuật toán hoặc chấp nhận tag bị cắt.
-5. Viết Java 17 tạo và xác minh HMAC-SHA256 dạng **hex chữ thường** bằng JCA và `HexFormat`.
-6. Xây dựng verifier chống malformed signature và tích hợp nó với key ID, canonical request, timestamp/nonce, key rotation.
-7. Kiểm thử với vector HMAC chuẩn, test cases sai encoding và luồng client–gateway–server.
-8. Phân biệt chữ ký hợp lệ với quyền được phép thao tác trên resource cụ thể.
+1. Explain hex encoding at the byte, bit, and ASCII character levels; distinguish an HMAC tag from the hex string representing it.
+2. Compute the exact hex length for HMAC-SHA256, HMAC-SHA384, and HMAC-SHA512.
+3. Explain contract choices: lowercase/uppercase hex, with/without prefix, with/without spaces, fixed length, signature placement, and header syntax.
+4. Avoid bugs such as dropping leading `0`s, treating hex as an integer, confusing bytes with UTF-8, using the wrong algorithm, or accepting truncated tags.
+5. Write Java 17 to generate and verify **lowercase hex** HMAC-SHA256 using JCA and `HexFormat`.
+6. Build a verifier resistant to malformed signatures and integrate it with key ID, canonical request, timestamp/nonce, and key rotation.
+7. Test with standard HMAC vectors, invalid-encoding test cases, and client–gateway–server flows.
+8. Distinguish a valid signature from authorization to operate on a specific resource.
 
-## 2. Hex là phép mã hóa, không phải phép băm hay MAC
+## 2. Hex is encoding, not hashing or MAC
 
-### 2.1. Một byte thành hai chữ số hex
+### 2.1. One byte becomes two hex digits
 
-Mỗi byte có 8 bit, mang giá trị từ `0` tới `255`, hay từ `0x00` tới `0xFF`. Hex dùng 16 ký tự:
+Each byte has 8 bits, ranging in value from `0` to `255`, or `0x00` to `0xFF`. Hex uses 16 characters:
 
 ~~~text
 0123456789abcdef
 ~~~
 
-Một ký tự hex biểu diễn **4 bit** (*nibble*). Vì một byte có 8 bit, mỗi byte được encode bằng **hai ký tự hex**.
+One hex character represents **4 bits** (*nibble*). Because a byte has 8 bits, each byte is encoded using **two hex characters**.
 
 ~~~text
-Byte gốc (hex notation) : 00   0f   a0   ff
-Nibble cao/thấp         : 0 0  0 f  a 0  f f
-Chuỗi hex chữ thường    : 000fa0ff
+Original bytes (hex notation) : 00   0f   a0   ff
+High/low nibbles              : 0 0  0 f  a 0  f f
+Lowercase hex string          : 000fa0ff
 ~~~
 
-Ví dụ cụ thể:
+Concrete examples:
 
-| Byte | Dạng nhị phân | Hai ký tự hex |
+| Byte | Binary form | Two hex characters |
 | --- | --- | --- |
 | `0x00` | `00000000` | `00` |
 | `0x07` | `00000111` | `07` |
@@ -50,15 +50,15 @@ Ví dụ cụ thể:
 | `0xa0` | `10100000` | `a0` |
 | `0xff` | `11111111` | `ff` |
 
-Công thức:
+Formula:
 
 \[
 \text{hexLength} = 2 \times \text{numberOfBytes}
 \]
 
-Trong Java, `byte` có thể được xem như giá trị signed từ -128 tới 127. Đó **không làm thay đổi bit gốc**. Một bộ mã hóa hex chuẩn sẽ biểu diễn đúng hai chữ số cho mỗi byte bất kể dấu của kiểu `byte`.
+In Java, a `byte` can be viewed as a signed value from -128 to 127. That **does not change the underlying bits**. A standard hex encoder emits the exact two digits for each byte regardless of the `byte` type's sign.
 
-### 2.2. Hex encoding không sử dụng secret
+### 2.2. Hex encoding does not use a secret
 
 ~~~text
 messageBytes = UTF8("Hello")
@@ -70,29 +70,29 @@ tagBytes       = HMAC-SHA256(sharedSecret, canonicalBytes)
 signatureHex   = HexEncode(tagBytes)
 ~~~
 
-`digestHex` của SHA-256 và `signatureHex` của HMAC-SHA256 đều có thể dài 64 ký tự, nhưng **không có cùng ý nghĩa bảo mật**:
+`digestHex` of SHA-256 and `signatureHex` of HMAC-SHA256 can both be 64 characters long, but they **do not share the same security meaning**:
 
-- `SHA-256(message)` là digest không có khóa; bất kỳ ai biết message đều tính được.
-- `HMAC-SHA256(secret, message)` là tag có khóa; verifier có thể dùng nó để kiểm tra thông điệp đã ký bởi bên sở hữu secret.
-- `HexEncode(...)` chỉ biểu diễn kết quả; ai cũng có thể decode hex sang byte.
+- `SHA-256(message)` is an unkeyed digest; anyone who knows the message can compute it.
+- `HMAC-SHA256(secret, message)` is a keyed tag; the verifier can use it to check that the message was signed by a holder of the secret.
+- `HexEncode(...)` only formats the output; anyone can decode hex back to bytes.
 
-Không dùng `SHA256(secret + message)` thay HMAC hoặc xem một chuỗi hex dài là bằng chứng đã được xác thực.
+Do not use `SHA256(secret + message)` in place of HMAC, nor treat a long hex string as proof of authentication.
 
-## 3. Độ dài hex signature của các thuật toán HMAC
+## 3. Hex signature lengths of HMAC algorithms
 
-Độ dài **tag HMAC đầy đủ** được quyết định bởi hash nền, không phải bởi độ dài secret hay kích thước HTTP body.
+The **full HMAC tag** length is determined by the underlying hash function, not by the secret length or HTTP body size.
 
-| Thuật toán MAC | Độ dài tag byte | Hex đầy đủ | Base64URL không padding | Java JCA |
+| MAC Algorithm | Tag length in bytes | Full hex | Unpadded Base64URL | Java JCA |
 | --- | ---: | ---: | ---: | --- |
-| **HMAC-SHA256** | 32 byte | **64 ký tự** | 43 ký tự | `HmacSHA256` |
-| **HMAC-SHA384** | 48 byte | **96 ký tự** | 64 ký tự | `HmacSHA384` |
-| **HMAC-SHA512** | 64 byte | **128 ký tự** | 86 ký tự | `HmacSHA512` |
+| **HMAC-SHA256** | 32 bytes | **64 characters** | 43 characters | `HmacSHA256` |
+| **HMAC-SHA384** | 48 bytes | **96 characters** | 64 characters | `HmacSHA384` |
+| **HMAC-SHA512** | 64 bytes | **128 characters** | 86 characters | `HmacSHA512` |
 
-Một request dùng `HmacSHA256` và hợp đồng **full-tag lowercase hex** phải gửi **đúng 64 ký tự `[0-9a-f]`**. Một request gửi 32 ký tự không phải “chữ ký HMAC-SHA256 32 byte”: đó chỉ là **16 byte sau hex decode**, tức tag đã bị cắt.
+A request using `HmacSHA256` and a **full-tag lowercase hex** contract must send **exactly 64 `[0-9a-f]` characters**. A request sending 32 characters is not a "32-byte HMAC-SHA256 signature": that is only **16 bytes after hex decoding**, meaning a truncated tag.
 
-### 3.1. Vì sao kích thước tag không phải độ dài khóa?
+### 3.1. Why is tag size not key length?
 
-Một shared secret dài 32 byte có thể được dùng để tạo:
+A 32-byte shared secret can be used to produce:
 
 ~~~text
 HMAC-SHA256(secret32Bytes, message) -> 32-byte tag -> 64 hex
@@ -100,34 +100,34 @@ HMAC-SHA384(secret32Bytes, message) -> 48-byte tag -> 96 hex
 HMAC-SHA512(secret32Bytes, message) -> 64-byte tag -> 128 hex
 ~~~
 
-HMAC xử lý secret theo cấu trúc nội bộ của thuật toán. Không thể suy ra thuật toán hoặc chất lượng secret chỉ từ chiều dài chuỗi hex. Độ dài tag không thay thế việc cấp secret ngẫu nhiên, bảo vệ secret, ràng buộc key ID và chọn thuật toán theo chính sách server.
+HMAC processes the secret through the algorithm's internal construction. You cannot infer the algorithm or secret quality solely from hex string length. Tag length does not substitute for random secret provisioning, secret protection, key ID binding, or server-policy algorithm selection.
 
-### 3.2. Hex có làm HMAC “mạnh hơn” không?
+### 3.2. Does hex make HMAC "stronger"?
 
-**Không.** Hex biểu diễn cùng một tập bit bằng nhiều ký tự ASCII hơn. Với HMAC-SHA256, 32 byte tag nhị phân có cùng thông tin mật mã như 64 ký tự hex của nó.
+**No.** Hex represents the same set of bits with more ASCII characters. For HMAC-SHA256, the 32-byte binary tag contains the exact same cryptographic information as its 64 hex characters.
 
-Cũng không thể suy rằng `64 ký tự hex = 64 byte bí mật`. Mỗi ký tự hex chỉ mang 4 bit thông tin, nên 64 ký tự hex đại diện **256 bit** dữ liệu.
+Nor can you infer that `64 hex chars = 64 secret bytes`. Each hex character carries only 4 bits of information, so 64 hex characters represent **256 bits** of data.
 
-Đặc biệt, an toàn của request authentication phụ thuộc vào secret entropy, canonicalization, bảo vệ endpoint, replay protection, key rotation và authorization; tăng chiều dài chuỗi biểu diễn không khắc phục các lỗi giao thức.
+Specifically, the security of request authentication relies on secret entropy, canonicalization, endpoint protection, replay protection, key rotation, and authorization; lengthening the representation string does not fix protocol flaws.
 
-## 4. Hex so với Base64 và Base64URL
+## 4. Hex vs. Base64 and Base64URL
 
-Hex và Base64 đều phổ biến khi đưa byte tag vào HTTP header.
+Hex and Base64 are both common when placing a byte tag in an HTTP header.
 
-| Tiêu chí | Hex/Base16 | Base64 chuẩn | Base64URL |
+| Criterion | Hex/Base16 | Standard Base64 | Base64URL |
 | --- | --- | --- | --- |
-| Bảng ký tự | `0-9a-f` (hoặc `A-F` nếu protocol chọn) | Chữ/số, `+`, `/` và có thể `=` | Chữ/số, `-`, `_`, có thể `=` |
-| Ký tự trên 32 byte | 64 | 44 với padding | 43 nếu bỏ padding |
-| Dễ kiểm tra bằng mắt | Cao, từng byte gồm 2 ký tự | Thấp hơn | Thấp hơn |
-| Tính gọn | 2 ký tự/byte | Xấp xỉ 4 ký tự/3 byte | Xấp xỉ 4 ký tự/3 byte |
-| Phù hợp header | Có | Có | Có |
-| Khả năng nhầm encoding | Chữ hoa/thường, prefix `0x`, dấu cách | Padding, `+`/`/` | Padding, `-`/`_` |
+| Character set | `0-9a-f` (or `A-F` if chosen by protocol) | Alphanumeric, `+`, `/`, and optional `=` | Alphanumeric, `-`, `_`, optional `=` |
+| Chars per 32 bytes | 64 | 44 with padding | 43 without padding |
+| Human-inspectable | High, 2 chars per byte | Lower | Lower |
+| Compactness | 2 chars/byte | Approx. 4 chars/3 bytes | Approx. 4 chars/3 bytes |
+| Header-friendly | Yes | Yes | Yes |
+| Encoding pitfalls | Casing, `0x` prefix, spaces | Padding, `+`/`/` | Padding, `-`/`_` |
 
-Vì hex dài hơn Base64URL, nó tăng một phần kích thước header và log. Tuy nhiên, với HMAC-SHA256, **64 ký tự** thường vẫn nhỏ so với giới hạn header của hệ thống. Lựa chọn encoding nên do **hợp đồng tích hợp** quyết định, không để client tùy chọn lúc gửi.
+Because hex is longer than Base64URL, it slightly increases header and log size. However, for HMAC-SHA256, **64 characters** is typically small relative to system header limits. The encoding choice should be decided by the **integration contract**, not chosen ad hoc by the client at send time.
 
-### 4.1. Không tự nhận diện encoding từ hình dạng chuỗi
+### 4.1. Do not auto-detect encoding from string shape
 
-Ví dụ, verifier không nên viết:
+For example, a verifier should not write:
 
 ~~~text
 if signature.length == 64:
@@ -136,89 +136,89 @@ else:
     treatAsBase64(...)
 ~~~
 
-Dùng độ dài để **xác minh giá trị theo encoding đã quy định**, không dùng nó để **chọn encoding hoặc thuật toán mật mã**. Một protocol `v1` nên cố định `HmacSHA256 + lowercase hex + 64 characters`; các biến thể muốn tương thích cần version riêng và bộ test tương ứng.
+Use length to **validate a value against the specified encoding**, not to **choose the encoding or cryptographic algorithm**. A `v1` protocol should fix `HmacSHA256 + lowercase hex + 64 characters`; variants requiring compatibility need a separate version and matching test suite.
 
-### 4.2. Không lẫn hex của secret với hex của tag
+### 4.2. Do not confuse secret hex with tag hex
 
-Một secret có thể được **phân phối dưới dạng hex** rồi decode thành byte trước khi đưa vào HMAC:
+A secret may be **distributed in hex** and decoded to bytes before being passed into HMAC:
 
 ~~~text
-secretHex   = "0123456789abcdef..."  (secret được cấp riêng)
+secretHex   = "0123456789abcdef..."  (provisioned secret)
 secretBytes = HexDecode(secretHex)
 tagBytes    = HMAC-SHA256(secretBytes, canonicalRequestBytes)
 signature   = HexEncode(tagBytes)
 ~~~
 
-Đừng dùng `secretHex.getBytes(UTF_8)` nếu contract secret nói rằng chuỗi hex là **encoding của byte khóa**. Hai cách tạo byte này hoàn toàn khác nhau:
+Do not call `secretHex.getBytes(UTF_8)` if the secret contract states that the hex string is the **encoding of key bytes**. Those two byte derivations are completely different:
 
 ~~~text
 HexDecode("3031")           -> bytes [0x30, 0x31]
 UTF8("3031")                -> bytes [0x33, 0x30, 0x33, 0x31]
 ~~~
 
-Đồng thời, **không** đưa secret vào HTTP header cùng signature. Client chỉ gửi key ID (định danh không bí mật) và tag; secret chỉ tồn tại ở bên ký và verifier có thẩm quyền.
+Likewise, **never** send the secret in an HTTP header alongside the signature. The client sends only the key ID (a non-secret identifier) and the tag; the secret resides solely with the signer and authorized verifiers.
 
-## 5. Định dạng wire của một hex signature
+## 5. Wire format of a hex signature
 
-Một hợp đồng HTTP minh họa đặt chữ ký ở header:
+An illustrative HTTP contract places the signature in a header:
 
 ~~~http
 X-Signature: b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ~~~
 
-Giá trị trên là một **known-answer HMAC-SHA256 test tag** (được giải thích ở mục 10), không phải signature cho một HTTP request thực.
+The value above is a **known-answer HMAC-SHA256 test tag** (explained in section 10), not a signature for a real HTTP request.
 
-Định nghĩa `HMAC-REQUEST-V1` cho bài này:
+Defining `HMAC-REQUEST-V1` for this lesson:
 
-1. Thuật toán ký: **HMAC-SHA256**.
-2. Tag dùng **đầy đủ 32 byte**, không cắt ngắn.
-3. Encoding: **hex chữ thường ASCII** `0123456789abcdef`, **đúng 64 ký tự**.
-4. Không có `0x`, `sha256=`, dấu `:`, dấu cách, `\t`, xuống dòng hoặc `=` padding.
-5. Chỉ **một** header `X-Signature`; header trùng, kể cả khác cách viết hoa tên, phải bị từ chối.
-6. Nếu một protocol khác muốn dùng tiền tố `sha256=`, tiền tố là **một phần cú pháp đã quy định**, cần parser/version riêng; không tự thêm/bỏ prefix.
-7. Signature không nằm trong **canonical bytes tạo ra chính nó**; các metadata ảnh hưởng xác thực như key ID, timestamp, nonce, protocol version được ký theo hợp đồng.
-8. Verifier phải kiểm tra đúng cú pháp và decode về byte, rồi so sánh **đầy đủ 32 byte** với expected HMAC.
+1. Signing algorithm: **HMAC-SHA256**.
+2. Tag uses the **full 32 bytes**, no truncation.
+3. Encoding: **ASCII lowercase hex** `0123456789abcdef`, **exactly 64 characters**.
+4. No `0x`, `sha256=`, `:`, spaces, `\t`, newlines, or `=` padding.
+5. Only **one** `X-Signature` header; duplicate headers, even with different name casing, must be rejected.
+6. If another protocol chooses a `sha256=` prefix, that prefix is a **prescribed part of the syntax** requiring its own parser/version; never add or strip prefixes implicitly.
+7. The signature is excluded from the **canonical bytes that produce it**; authentication-affecting metadata such as key ID, timestamp, nonce, and protocol version are signed per contract.
+8. The verifier must validate exact syntax and decode to bytes, then compare **all 32 bytes** against the expected HMAC.
 
-Hợp đồng này **chọn chữ thường một cách có chủ đích**. Hex có thể tồn tại dạng chữ hoa và biểu diễn cùng byte, nhưng nếu server tự cho phép cả hai trong khi tài liệu chỉ quy định một dạng, nó tạo ra nhiều biểu diễn hợp lệ cho cùng một tag. Một quy tắc duy nhất giúp client, verifier và test vector ổn định.
+This contract **deliberately selects lowercase**. Hex can exist in uppercase and represent the same bytes, but if a server silently accepts both while documentation specifies only one, it creates multiple valid representations for the same tag. A single rule keeps clients, verifiers, and test vectors consistent.
 
-### 5.1. Quy tắc chữ hoa/chữ thường
+### 5.1. Casing rules
 
-Hai chuỗi:
+The two strings:
 
 ~~~text
 abcdef0123456789
 ABCDEF0123456789
 ~~~
 
-mã hóa cùng các byte nếu decoder chấp nhận cả hai kiểu chữ. Nhưng theo `HMAC-REQUEST-V1` ở đây, chỉ lowercase là **định dạng hợp lệ**.
+encode the same bytes if a decoder accepts both cases. However, under `HMAC-REQUEST-V1` here, only lowercase is a **valid format**.
 
-Không đánh đồng “hex chữ hoa có thể decode” với “request được chấp nhận theo contract”. Với hệ thống cần tương thích legacy uppercase, hãy ban hành quy tắc rõ ràng như **chấp nhận cả hai nhưng canonicalize theo lowercase trước khi lưu/so sánh**, sau khi đã kiểm tra ảnh hưởng của replay/cache/signature identity.
+Do not equate "uppercase hex can be decoded" with "the request is accepted under the contract." For systems needing legacy uppercase compatibility, publish an explicit rule such as **accepting both but canonicalizing to lowercase before storage/comparison**, after evaluating impacts on replay, caching, and signature identity.
 
-### 5.2. Không chấp nhận chữ ký thiếu số 0 ở đầu
+### 5.2. Do not accept signatures missing leading zeros
 
-Giả sử tag byte bắt đầu bằng:
+Suppose the tag bytes start with:
 
 ~~~text
 00 07 0f 80 ff ...
 ~~~
 
-Hex phải bắt đầu:
+Hex must start with:
 
 ~~~text
 00070f80ff...
 ~~~
 
-Nếu chuyển tag bytes thành một số nguyên rồi gọi `toString(16)`, các số `0` đầu có thể bị loại bỏ; độ dài sẽ không còn cố định. Đừng dùng `BigInteger(byteArray).toString(16)` để mã hóa tag HMAC:
+If tag bytes are converted to an integer and `toString(16)` is called, leading `0`s may be stripped; the length will no longer be fixed. Never use `BigInteger(byteArray).toString(16)` to encode an HMAC tag:
 
-- Nó có thể loại bỏ **leading zeros**.
-- Byte cao có bit dấu có thể khiến `BigInteger` được hiểu là số âm nếu không chỉ rõ signum.
-- Kết quả có thể không đủ **2 ký tự trên mỗi byte**.
+- It can drop **leading zeros**.
+- A high byte with the sign bit set can cause `BigInteger` to be interpreted as negative unless signum is explicitly specified.
+- The output may lack **2 characters per byte**.
 
-Dùng thư viện mã hóa **byte sang hex** như `HexFormat` để giữ nguyên mọi byte.
+Use a **byte-to-hex** encoding library such as `HexFormat` to preserve every byte.
 
-### 5.3. Không phân tách bằng dấu hai chấm hoặc khoảng trắng
+### 5.3. Do not separate with colons or whitespace
 
-Các định dạng hiển thị như:
+Display formats such as:
 
 ~~~text
 b0:34:4c:61:...
@@ -226,41 +226,41 @@ b0 34 4c 61 ...
 0xb0344c61...
 ~~~
 
-hữu ích trong một số công cụ debug nhưng **không hợp lệ** theo hợp đồng hex chữ thường liền mạch. Không tự strip `:`, whitespace hoặc prefix theo cách không được công bố; điều này làm mơ hồ định dạng dữ liệu mà hai phía đang xác minh.
+are helpful in some debugging tools but are **invalid** under a contiguous lowercase hex contract. Never strip `:`, whitespace, or prefixes in an undocumented manner; doing so makes the format verified by both sides ambiguous.
 
-## 6. Khi nào hex signature được tạo?
+## 6. When is the hex signature created?
 
-Quy trình client có thể xem như:
+The client workflow can be viewed as:
 
 ~~~mermaid
 flowchart TD
-    A[Tạo method, URI, headers, body] --> B[Chọn keyId và shared secret]
-    B --> C[Timestamp và nonce mới]
+    A[Build method, URI, headers, body] --> B[Select keyId and shared secret]
+    B --> C[Fresh timestamp and nonce]
     C --> D[Canonicalize method, path, query, signed headers, body digest]
     D --> E[UTF-8 canonical request bytes]
     E --> F[HMAC-SHA256 secret + canonical bytes]
-    F --> G[Tag gốc 32 byte]
-    G --> H[HexEncode lowercase: 64 ký tự]
-    H --> I[Đặt X-Signature và gửi HTTPS]
+    F --> G[32-byte raw tag]
+    G --> H[Lowercase HexEncode: 64 chars]
+    H --> I[Set X-Signature and send over HTTPS]
 ~~~
 
-Điểm quan trọng là **hex encode sau khi tính HMAC**:
+The crucial point is to **hex-encode after computing HMAC**:
 
 ~~~text
-ĐÚNG:
+RIGHT:
 HMAC(secret, canonicalRequestBytes) -> tagBytes -> HexEncode(tagBytes)
 
-SAI:
-HMAC(secret, HexEncode(canonicalRequestBytes))     # nếu contract ký raw UTF-8 bytes
-HexEncode(secret) + HexEncode(canonicalRequest)    # không phải HMAC
-SHA256(secret || canonicalRequest)                 # không phải HMAC
+WRONG:
+HMAC(secret, HexEncode(canonicalRequestBytes))     # if contract signs raw UTF-8 bytes
+HexEncode(secret) + HexEncode(canonicalRequest)    # not HMAC
+SHA256(secret || canonicalRequest)                 # not HMAC
 ~~~
 
-Việc chuyển canonical request thành một chuỗi hex **trước khi ký** là một giao thức khác. Nó chỉ hợp lệ nếu cả hai phía công bố rõ sẽ ký byte ASCII của hex canonical request; không nên tự phát minh bước này vì HMAC đã nhận trực tiếp byte.
+Converting the canonical request into a hex string **before signing** defines a different protocol. It is valid only if both sides explicitly publish that they sign the ASCII bytes of the hex-encoded canonical request; do not invent this extra step because HMAC already accepts raw bytes directly.
 
-## 7. Đưa hex signature vào HTTP canonical request
+## 7. Placing a hex signature into an HTTP canonical request
 
-Giả định một API đơn hàng nhận:
+Assume an orders API receives:
 
 ~~~http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -274,7 +274,7 @@ X-Signature: <64-lowercase-hex-characters>
 {"orderId":"order-42","amount":125000}
 ~~~
 
-Trong đó `X-Signature` là placeholder. Định nghĩa canonical request như sau:
+Here `X-Signature` is a placeholder. Define the canonical request as follows:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -289,47 +289,47 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<64-lowercase-hex-of-raw-body>
 ~~~
 
-Các quy tắc ví dụ:
+Example rules:
 
-- Chuỗi canonical dùng **UTF-8**, các dòng nối bằng **LF**, **không có LF cuối**.
-- Method và canonical path/query phải theo **contract URI** do cả client và verifier dùng chung.
-- Các signed headers được canonicalize lowercase name theo thứ tự cố định; giá trị đã được kiểm tra.
-- `audience:orders-api` ràng buộc chữ ký vào service nhận request theo chính sách server.
-- `X-Key-Id` dùng tra secret và principal trong key registry, không phải secret và không tự tạo quyền.
-- `X-Timestamp`, `X-Nonce` được ký để hỗ trợ freshness/replay protection.
-- Body digest là **SHA-256 của đúng raw body bytes** rồi encode hex; đây là **digest không khóa** nhưng được HMAC bảo vệ vì dòng digest nằm trong canonical request.
-- `X-Signature` là **tag đầu ra** nên không nằm trong canonical request.
+- The canonical string uses **UTF-8**, lines joined by **LF**, **no trailing LF**.
+- Method and canonical path/query must follow the **URI contract** shared by both client and verifier.
+- Signed headers are canonicalized with lowercase names in fixed order; values are validated.
+- `audience:orders-api` binds the signature to the receiving service per server policy.
+- `X-Key-Id` looks up the secret and principal in the key registry; it is not a secret and does not grant permissions.
+- `X-Timestamp` and `X-Nonce` are signed to support freshness/replay protection.
+- Body digest is **SHA-256 of the exact raw body bytes** encoded in hex; this is an **unkeyed digest**, but protected by HMAC because the digest line sits inside the canonical request.
+- `X-Signature` is the **output tag**, so it is excluded from the canonical request.
 
-Dòng `body-sha256:...` cũng dùng hex, nhưng **khác vai trò** với `X-Signature`:
+The `body-sha256:...` line also uses hex, yet serves a **different role** from `X-Signature`:
 
-| Giá trị | Công thức | Đầu ra hex | Secret? |
+| Value | Formula | Hex output | Secret? |
 | --- | --- | --- | --- |
-| Body digest | `SHA256(rawBodyBytes)` | 64 ký tự | Không |
-| HMAC signature | `HMAC-SHA256(K_mac, canonicalBytes)` | 64 ký tự | Có |
+| Body digest | `SHA256(rawBodyBytes)` | 64 characters | No |
+| HMAC signature | `HMAC-SHA256(K_mac, canonicalBytes)` | 64 characters | Yes |
 
-Dù đều 64 ký tự, **không được dùng body digest như chữ ký** hoặc dùng HMAC tag làm body digest.
+Although both are 64 characters, **never use the body digest as a signature** or use the HMAC tag as a body digest.
 
-### 7.1. Query, path, headers thay đổi vẫn phải bị phát hiện
+### 7.1. Changes to query, path, or headers must still be detected
 
-Hex encoding **không quyết định những gì được ký**. Nếu contract chỉ ký body mà không ký method/URI, kẻ tấn công có thể thay method hoặc path mà chữ ký vẫn đúng. Với API nhạy cảm, cần ký những thành phần ảnh hưởng tới hành động, tài nguyên, tenant và nội dung request.
+Hex encoding **does not determine what gets signed**. If a contract signs only the body without method/URI, an attacker can alter the method or path while keeping the signature valid. For sensitive APIs, sign every component affecting the action, resource, tenant, and request payload.
 
-Tương tự, nếu một header ngoài signed set như `X-HTTP-Method-Override` hoặc `X-Tenant-Id` được handler tin dùng, thay đổi header đó có thể đổi nghiệp vụ mà HMAC vẫn khớp. Phải đưa header ảnh hưởng semantics vào signed set, cấm nó, hoặc lấy dữ liệu từ trusted principal thay vì header tự khai.
+Similarly, if an unsigned header such as `X-HTTP-Method-Override` or `X-Tenant-Id` is trusted by the handler, modifying that header can alter business behavior while HMAC still matches. Include semantics-affecting headers in the signed set, forbid them, or derive values from the trusted principal rather than self-asserted headers.
 
-### 7.2. Xử lý request không có body
+### 7.2. Handling requests without a body
 
-Một `GET` có body rỗng vẫn có thể chứa dòng:
+A `GET` with an empty body can still include the line:
 
 ~~~text
 body-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Đây là SHA-256 hex của **dãy byte rỗng**. Không được thay digest này bằng chuỗi rỗng, `null` hoặc digest của JSON `{}` trừ khi contract định nghĩa rõ. Giá trị là digest thường, không phải HMAC signature.
+This is the hex SHA-256 of an **empty byte sequence**. Do not replace this digest with an empty string, `null`, or the digest of JSON `{}` unless the contract explicitly specifies it. The value is a plain digest, not an HMAC signature.
 
-## 8. Java 17: HexFormat và JCA HMAC
+## 8. Java 17: HexFormat and JCA HMAC
 
-Java 17 cung cấp `java.util.HexFormat` để encode/decode byte array. JCA cung cấp `javax.crypto.Mac` với `HmacSHA256`.
+Java 17 provides `java.util.HexFormat` to encode/decode byte arrays. JCA provides `javax.crypto.Mac` with `HmacSHA256`.
 
-### 8.1. Mã hóa và giải mã byte đơn giản
+### 8.1. Simple byte encoding and decoding
 
 ~~~java
 import java.util.HexFormat;
@@ -338,7 +338,7 @@ byte[] bytes = new byte[] {
         (byte) 0x00, (byte) 0x0f, (byte) 0xa0, (byte) 0xff
 };
 
-// HexFormat.of() mặc định cho lowercase hex, không delimiter.
+// HexFormat.of() defaults to lowercase hex with no delimiter.
 String hex = HexFormat.of().formatHex(bytes);
 assert hex.equals("000fa0ff");
 
@@ -346,7 +346,7 @@ byte[] decoded = HexFormat.of().parseHex(hex);
 assert java.util.Arrays.equals(bytes, decoded);
 ~~~
 
-Nếu có một byte `0x00` ở đầu, chuỗi có hai ký tự `00` tương ứng. `HexFormat` không tự loại bỏ leading zeros.
+If there is a leading `0x00` byte, the string has two corresponding `00` characters. `HexFormat` never strips leading zeros.
 
 ### 8.2. Helper HMAC-SHA256 → lowercase hex
 
@@ -366,7 +366,7 @@ public final class HmacSha256Hex {
             byte[] secret, byte[] canonicalBytes)
             throws GeneralSecurityException {
 
-        // Mac là stateful, không chia sẻ một instance giữa các thread.
+        // Mac is stateful; do not share one instance across threads.
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
         return mac.doFinal(canonicalBytes);
@@ -382,11 +382,11 @@ public final class HmacSha256Hex {
 }
 ~~~
 
-`computeTag` nhận **byte secret thật**, không phải chuỗi secret hex. Trong hệ thống production, byte secret cần được lấy từ secret manager/key registry theo credential đã được cấp phát, không hardcode trong source code.
+`computeTag` takes the **actual secret bytes**, not the hex secret string. In production systems, secret bytes must be fetched from a secret manager/key registry for the provisioned credential—never hardcoded in source code.
 
-### 8.3. Strict decoder cho chữ ký 64 ký tự
+### 8.3. Strict decoder for a 64-character signature
 
-Đây là ví dụ cố định full-tag HMAC-SHA256 lowercase hex:
+Here is a fixed full-tag HMAC-SHA256 lowercase hex example:
 
 ~~~java
 import java.util.HexFormat;
@@ -412,19 +412,19 @@ public final class SignatureHexV1 {
 }
 ~~~
 
-Regex `[0-9a-f]{64}` kiểm tra **ASCII lowercase hex** và đúng độ dài, vì thế từ chối:
+The regex `[0-9a-f]{64}` enforces **ASCII lowercase hex** and exact length, thus rejecting:
 
 - `ABCDEF...` (uppercase).
-- Prefix `0x` hoặc `sha256=`.
-- Dấu `:`, space, tab, newline.
-- Chuỗi có chữ ngoài `0-9a-f` như `g`, `O`, `l`.
-- Chuỗi lẻ ký tự hoặc độ dài 62/63/65 ký tự.
-- Signature bị cắt ngắn dù prefix có vẻ đúng.
-- Non-ASCII lookalike characters (ký tự Unicode trông giống chữ/số ASCII).
+- `0x` or `sha256=` prefixes.
+- `:`, spaces, tabs, newlines.
+- Strings containing characters outside `0-9a-f` such as `g`, `O`, `l`.
+- Odd character counts or lengths of 62/63/65 characters.
+- Truncated signatures even if the prefix looks valid.
+- Non-ASCII lookalike characters (Unicode characters resembling ASCII letters/digits).
 
-Không dùng `trim()` hay `toLowerCase()` để sửa input nếu contract **chỉ cho một dạng**. Việc parser HTTP tự xử lý optional whitespace (OWS) ở ranh giới wire cần được xác định rõ, và phải kiểm thử hành vi thực ở container/gateway.
+Do not use `trim()` or `toLowerCase()` to repair input if the contract **permits only one form**. How the HTTP parser itself handles optional whitespace (OWS) at the wire boundary must be explicitly defined, and actual container/gateway behavior must be tested.
 
-### 8.4. Verify tag bằng so sánh byte
+### 8.4. Verify tag by byte comparison
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -453,13 +453,13 @@ public final class HmacSha256HexVerifier {
 }
 ~~~
 
-**Vì sao nên so sánh byte thay vì string?** Chuỗi hex là biểu diễn văn bản của byte tag; so sánh bằng `String.equals` có thể có đặc điểm thời gian phụ thuộc vị trí khác nhau. Sau khi kiểm tra format và decode, `MessageDigest.isEqual` là API Java phù hợp để so sánh byte của kết quả mật mã.
+**Why compare bytes instead of strings?** A hex string is a textual representation of tag bytes; comparing with `String.equals` may exhibit timing characteristics dependent on the differing position. After format validation and decoding, `MessageDigest.isEqual` is the appropriate Java API for byte comparison of cryptographic outputs.
 
-Kiểm tra độ dài format trước khi chạy HMAC là chấp nhận được vì độ dài tag theo contract là thông tin công khai. Verifier vẫn cần bảo vệ chống lạm dụng/DoS, đồng thời không lộ tình trạng key/secret qua response khác biệt quá chi tiết.
+Checking format length before running HMAC is acceptable because the contract tag length is public information. The verifier still needs protection against abuse/DoS, while avoiding revealing key/secret status via overly detailed response differences.
 
-### 8.5. Tích hợp canonical HTTP request
+### 8.5. Integrating the canonical HTTP request
 
-Đoạn dưới dùng hợp đồng dòng LF đã mô tả ở mục 7:
+The snippet below uses the LF-delimited contract described in section 7:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -483,8 +483,8 @@ public final class CanonicalHttpV1 {
         String bodySha256 = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(rawBody));
 
-        // Các tham số method/path/query/header đã được validate
-        // theo hợp đồng riêng, không chứa CR/LF.
+        // method/path/query/header parameters are already validated
+        // per contract and contain no CR/LF.
         String canonicalText = String.join("\n",
                 "HMAC-REQUEST-V1",
                 method,
@@ -502,7 +502,7 @@ public final class CanonicalHttpV1 {
 }
 ~~~
 
-Client có thể ký:
+The client can sign:
 
 ~~~java
 byte[] canonical = CanonicalHttpV1.toBytes(
@@ -517,10 +517,10 @@ byte[] canonical = CanonicalHttpV1.toBytes(
 
 String signatureHeader =
         HmacSha256Hex.signHex(secretBytes, canonical);
-// Gửi X-Signature: signatureHeader bằng HTTPS.
+// Send X-Signature: signatureHeader over HTTPS.
 ~~~
 
-Server có thể dùng cùng hàm tạo canonical bytes từ **request nhận được** và kiểm tra:
+The server can use the same function to build canonical bytes from the **received request** and check:
 
 ~~~java
 boolean macValid = HmacSha256HexVerifier.verify(
@@ -529,13 +529,13 @@ boolean macValid = HmacSha256HexVerifier.verify(
         presentedSignatureHeader);
 ~~~
 
-**Giới hạn quan trọng:** Ví dụ không tự parse HTTP wire, không tìm secret, không chống replay và không phân quyền. `method`, `canonicalPath`, `canonicalQuery`, `contentType`, `keyId`, `nonce` phải được validate độc lập. Không cho CR/LF, header lặp, query/path nhập nhằng hoặc giá trị chưa chuẩn hóa làm phá định dạng dòng. Chỉ xử lý nghiệp vụ **sau khi** HMAC, freshness, replay gate và authorization đều thành công.
+**Important limitations:** The example does not parse HTTP wire bytes, resolve secrets, prevent replay, or enforce authorization. `method`, `canonicalPath`, `canonicalQuery`, `contentType`, `keyId`, and `nonce` must be validated independently. Never allow CR/LF, duplicate headers, ambiguous query/path strings, or unnormalized values to break the line-delimited format. Execute business logic **only after** HMAC, freshness, the replay gate, and authorization all succeed.
 
-## 9. Chuỗi hex là input không đáng tin
+## 9. A hex string is untrusted input
 
-### 9.1. Kiểm tra format trước khi decode
+### 9.1. Validate format before decoding
 
-Với tag HMAC-SHA256 hex, verifier nên yêu cầu:
+For an HMAC-SHA256 hex tag, the verifier should require:
 
 ~~~text
 signature != null
@@ -544,11 +544,11 @@ every character is one of: 0123456789abcdef
 decoded bytes length == 32
 ~~~
 
-Các bước này ngăn việc decoder “linh hoạt” vô tình chấp nhận nhiều biểu diễn hoặc tag sai độ dài. Không tự bỏ whitespace, không cho tag rỗng, không so prefix và không bỏ qua dấu phân cách không nằm trong contract.
+These steps prevent a "flexible" decoder from inadvertently accepting multiple representations or wrong-length tags. Never strip whitespace, accept empty tags, compare prefixes, or ignore delimiters not present in the contract.
 
-### 9.2. Không thử nhiều thuật toán để tìm chữ ký khớp
+### 9.2. Do not try multiple algorithms to find a matching signature
 
-Không nên làm:
+Avoid doing:
 
 ~~~text
 if length == 64:
@@ -559,11 +559,11 @@ else:
     try every secret and algorithm
 ~~~
 
-Thuật toán và định dạng phải được chọn **từ protocol version và key record do server kiểm soát**. Độ dài hex được dùng để **kiểm tra request đã khớp thuật toán được chọn**, không phải để cho client điều khiển thuật toán.
+The algorithm and format must be selected **from the server-controlled protocol version and key record**. Hex length is used to **verify that the request matches the chosen algorithm**, not to let the client dictate the algorithm.
 
-Nếu cần hỗ trợ nhiều thuật toán trong một giai đoạn di trú, cấu hình rõ `keyId → algorithm, version, secretRef, status, audience`. Verifier chỉ tính expected tag bằng thuật toán cho phép của record đã chọn.
+If multiple algorithms must be supported during a migration window, explicitly configure `keyId → algorithm, version, secretRef, status, audience`. The verifier computes the expected tag solely with the allowed algorithm of the selected record.
 
-### 9.3. Không cho kiểm tra một phần tag
+### 9.3. Do not allow partial tag checks
 
 ~~~text
 BAD: expectedHex.startsWith(presentedHex)
@@ -571,35 +571,35 @@ BAD: compare only first 8 hex characters
 BAD: suppliedTag.substring(0, expectedLength)
 ~~~
 
-Cách này biến một full-length MAC thành một tag ngắn bất ngờ. Một số protocol chuyên biệt có thể định nghĩa **truncated HMAC** với độ dài xác định và phân tích bảo mật riêng, nhưng đó phải là **một contract mới**. Đối với API minh họa, dùng **đầy đủ 32 byte** và từ chối mọi tag bị cắt.
+This turns a full-length MAC into an unexpectedly short tag. Specialized protocols may define a **truncated HMAC** with an explicit length and dedicated security analysis, but that must be a **new contract**. For the illustrative API, use **all 32 bytes** and reject any truncated tag.
 
-### 9.4. Không dùng hex signature làm ID duy nhất của request
+### 9.4. Do not use a hex signature as a unique request ID
 
-Một chữ ký HMAC là kết quả xác thực các byte đã ký. Nếu hai request có cùng canonical bytes, timestamp và nonce, chúng sẽ có cùng tag. Nhưng:
+An HMAC signature is the authentication result over signed bytes. If two requests share the same canonical bytes, timestamp, and nonce, they will have the same tag. However:
 
-- Một attacker có thể replay nguyên request với cùng chữ ký.
-- Nhiều request có thể dùng các key/version khác nhau.
-- Mỗi credential có namespace riêng và lịch rotation.
-- Chỉ dựa vào tag làm idempotency key sẽ không đủ nếu business semantics cần phân biệt các giao dịch.
+- An attacker can replay the exact request with the same signature.
+- Multiple requests may use different keys/versions.
+- Each credential has its own namespace and rotation schedule.
+- Relying solely on the tag as an idempotency key is insufficient when business semantics must distinguish transactions.
 
-Do đó chống replay cần timestamp/nonce đã ký và replay store; idempotency nghiệp vụ cần event/operation ID và store tương ứng.
+Therefore, replay protection needs signed timestamps/nonces and a replay store; business idempotency needs an event/operation ID and corresponding store.
 
-## 10. Kiểm thử thuật toán bằng vector tham chiếu RFC 4231
+## 10. Testing the algorithm with RFC 4231 reference vectors
 
-Trước khi kiểm thử HTTP canonicalization, hãy xác nhận HMAC primitive hoạt động đúng trên dãy byte cố định. **RFC 4231** cung cấp test vectors cho HMAC-SHA224/256/384/512.
+Before testing HTTP canonicalization, confirm that the HMAC primitive works properly on fixed byte sequences. **RFC 4231** provides test vectors for HMAC-SHA224/256/384/512.
 
-**Test case 1 của HMAC-SHA256:**
+**HMAC-SHA256 test case 1:**
 
 ~~~text
-Key:          20 byte, mỗi byte = 0x0b
+Key:          20 bytes, each byte = 0x0b
 Data:         ASCII "Hi There"
-Expected tag: 32 byte
-Expected hex (64 ký tự):
+Expected tag: 32 bytes
+Expected hex (64 characters):
 b0344c61d8db38535ca8afceaf0bf12b
 881dc200c9833da726e9376c2e32cff7
 ~~~
 
-Hai dòng `Expected hex` phải **nối liền không có newline hoặc space**. Mẫu key lặp byte `0x0b` là **test input**, không phải khuyến nghị cấp khóa production.
+The two `Expected hex` lines must be **joined directly without newlines or spaces**. The repeated `0x0b` key pattern is a **test input**, not a recommendation for production key provisioning.
 
 ### 10.1. Java known-answer test
 
@@ -624,19 +624,19 @@ if (!expected.equals(actual)) {
 }
 ~~~
 
-Nếu test này PASS nhưng HTTP signature thất bại, cần kiểm tra **shared secret thực tế**, canonical request bytes, thứ tự field, dấu LF, URI/query, signed headers, body digest, timestamp và gateway; đừng mặc định lỗi nằm ở hex encoding.
+If this test PASSES while the HTTP signature fails, inspect the **actual shared secret**, canonical request bytes, field order, LF delimiters, URI/query, signed headers, body digest, timestamp, and gateway; do not assume the bug lies in hex encoding.
 
-### 10.2. HMAC-SHA384 cũng dùng cùng quy tắc hex
+### 10.2. HMAC-SHA384 follows the same hex rules
 
-Nếu contract chọn `HmacSHA384`:
+If a contract selects `HmacSHA384`:
 
 ~~~text
-Expected tag length: 48 byte
-Full hex length:     96 ký tự
+Expected tag length: 48 bytes
+Full hex length:     96 characters
 Allowed lowercase:  [0-9a-f]{96}
 ~~~
 
-Vector HMAC-SHA384 RFC 4231 test case 1:
+RFC 4231 HMAC-SHA384 test case 1 vector:
 
 ~~~text
 afd03944d84895626b0825f4ab46907f
@@ -644,11 +644,11 @@ afd03944d84895626b0825f4ab46907f
 faea9ea9076ede7f4af152e8b2fa9cb6
 ~~~
 
-Đây là 96 ký tự sau khi nối ba dòng. Thay `HmacSHA256` bằng `HmacSHA384` đòi hỏi cập nhật đồng bộ **algorithm, tag length, regex, test vectors và key/policy metadata**. Không chỉ đổi tên thuật toán mà vẫn yêu cầu 64 ký tự hex.
+This is 96 characters when joining the three lines. Replacing `HmacSHA256` with `HmacSHA384` requires updating **algorithm, tag length, regex, test vectors, and key/policy metadata** together. Do not simply change the algorithm name while still expecting 64 hex characters.
 
-### 10.3. Test leading-zero
+### 10.3. Leading-zero test
 
-Test riêng encoder/decoder:
+Test the encoder/decoder independently:
 
 ~~~java
 import java.util.HexFormat;
@@ -662,39 +662,39 @@ assert Arrays.equals(
         bytes, HexFormat.of().parseHex(hex));
 ~~~
 
-Nếu một implementation cho ra `1ff`, nó đã **làm mất byte thông tin** do xử lý như số nguyên, không phải encoding đúng của byte array.
+If an implementation outputs `1ff`, it has **lost byte data** by treating the bytes as an integer rather than properly encoding a byte array.
 
-## 11. Dữ liệu nào được hex encode trong HTTP protocol?
+## 11. Which data items are hex-encoded in an HTTP protocol?
 
-Trong một protocol HMAC, **nhiều giá trị có thể dùng hex nhưng không đồng nghĩa**:
+In an HMAC protocol, **multiple values may use hex yet have different meanings**:
 
-| Giá trị | Ví dụ biểu diễn | Ai tạo? | Có bí mật? |
+| Value | Example representation | Who creates it? | Secret? |
 | --- | --- | --- | --- |
-| `X-Signature` | Hex của HMAC tag | Client ký; verifier tính lại | Không phải shared secret, nhưng có thể bị replay |
-| Body digest | Hex của `SHA-256(rawBody)` | Client/server tính từ body | Không |
-| Nonce | Hex của 16 byte ngẫu nhiên | Client | Không bí mật nhưng phải khó đoán và không lặp |
-| Key ID | Tên hoặc chuỗi định danh (có thể chứa hex) | Hệ thống cấp credential | Thông thường không |
-| Shared secret được lưu dưới dạng hex | Hex của byte khóa | Secret provisioning/manager | **Có**, phải bảo vệ |
-| Request ID | Có thể là hex UUID/random ID | Client/gateway | Không mặc nhiên là bằng chứng xác thực |
+| `X-Signature` | Hex of HMAC tag | Signed by client; recomputed by verifier | Not the shared secret, though replayable |
+| Body digest | Hex of `SHA-256(rawBody)` | Computed by client/server from body | No |
+| Nonce | Hex of 16 random bytes | Client | Not secret, but must be unpredictable and unique |
+| Key ID | Name or identifier string (may contain hex) | Credential provisioning system | Typically no |
+| Shared secret stored in hex | Hex of key bytes | Secret provisioning/manager | **Yes**, must be protected |
+| Request ID | May be a hex UUID/random ID | Client/gateway | Not inherently proof of authentication |
 
-### 11.1. Nonce hex không phải signature hex
+### 11.1. Nonce hex is not signature hex
 
-Ví dụ:
+For example:
 
 ~~~http
 X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <64-lowercase-hex-hmac-tag>
 ~~~
 
-`X-Nonce` có 32 ký tự hex vì nó đại diện **16 byte nonce**; `X-Signature` có 64 ký tự hex vì nó đại diện **32 byte HMAC-SHA256 tag**. Dù dùng cùng bảng ký tự, hai trường có mục đích và tiêu chí kiểm tra khác nhau.
+`X-Nonce` has 32 hex characters because it represents a **16-byte nonce**; `X-Signature` has 64 hex characters because it represents a **32-byte HMAC-SHA256 tag**. Although both use the same character set, the two fields have different purposes and validation criteria.
 
-Nonce phải được HMAC ký và server phải chống lặp bằng replay store. Hex encoding không mang thuộc tính random hoặc unique; chính **nguồn tạo nonce và quy trình kiểm soát** quyết định chất lượng nonce.
+The nonce must be signed by HMAC and the server must prevent reuse via a replay store. Hex encoding confers neither randomness nor uniqueness; the **nonce generator and enforcement flow** determine nonce quality.
 
-### 11.2. Không đưa secret hex vào log
+### 11.2. Never log secret hex
 
-Hex làm byte nhị phân dễ đọc nên cũng làm **secret dễ bị copy**. Mọi secret dù dưới dạng hex, Base64 hay byte array đều là bí mật. Không log hoặc gửi secret trong response/error. `X-Signature` không phải secret dài hạn, nhưng **signed request còn hạn có thể bị phát lại**, nên cũng không nên log toàn bộ request có đủ tag/timestamp/nonce và body nhạy cảm trong môi trường không được bảo vệ.
+Hex makes binary bytes readable, which also makes **secrets easy to copy**. Every secret—whether in hex, Base64, or a byte array—is confidential. Never log or send secrets in responses/errors. `X-Signature` is not a long-term secret, yet an **unexpired signed request can be replayed**, so full requests containing tags/timestamps/nonces and sensitive bodies should likewise not be logged in unprotected environments.
 
-## 12. HTTP header parsing và proxy/gateway
+## 12. HTTP header parsing and proxies/gateways
 
 ~~~mermaid
 sequenceDiagram
@@ -703,41 +703,41 @@ sequenceDiagram
     participant V as HMAC verifier
     participant P as Replay store / Authorization
 
-    C->>G: HTTPS + X-Signature hex + keyId/time/nonce
-    Note over G: Có thể đổi HTTP version, header casing, whitespace hoặc URI
-    G->>V: Request chuyển tiếp
-    V->>V: Parse header duy nhất và validate lowercase hex
-    V->>V: Tạo canonical bytes và HMAC expected
-    V->>V: Decode hex thành 32 byte, so sánh
-    V->>P: Timestamp/nonce mới, rồi principal/permission
-    P-->>C: Chấp nhận hoặc từ chối
+    C->>G: HTTPS + hex X-Signature + keyId/time/nonce
+    Note over G: May alter HTTP version, header casing, whitespace, or URI
+    G->>V: Forwarded request
+    V->>V: Parse single header and validate lowercase hex
+    V->>V: Build canonical bytes and expected HMAC
+    V->>V: Decode hex to 32 bytes, compare
+    V->>P: Fresh timestamp/nonce, then principal/permission
+    P-->>C: Accept or reject
 ~~~
 
-### 12.1. Tên header và giá trị header khác nhau
+### 12.1. Header names and header values differ
 
-Trong HTTP, **tên trường header không phân biệt chữ hoa/chữ thường**. Các dạng:
+In HTTP, **header field names are case-insensitive**. Forms like:
 
 ~~~http
 X-Signature: abcdef...
 x-signature: abcdef...
 ~~~
 
-có cùng tên header. Nhưng **giá trị hex** phải tuân theo format mà protocol quy định. Nếu contract yêu cầu lowercase hex, một proxy **không được tự ý chuyển giá trị signature sang uppercase** rồi mong verifier tự chấp nhận.
+have the same header name. However, the **hex value** must follow the format prescribed by the protocol. If the contract mandates lowercase hex, a proxy **must not arbitrarily convert the signature value to uppercase** and expect the verifier to accept it.
 
-Nếu request đồng thời chứa:
+If a request simultaneously contains:
 
 ~~~http
 X-Signature: aaaa...
 x-signature: bbbb...
 ~~~
 
-cần từ chối header lặp, không lấy “giá trị đầu” ở verifier nhưng “giá trị cuối” ở middleware. HTTP adapter cần phát hiện duplicate values/case-variants tại ranh giới tin cậy.
+duplicate headers must be rejected rather than taking the "first value" in the verifier while middleware takes the "last value." The HTTP adapter needs to detect duplicate values/case variants at the trust boundary.
 
-### 12.2. Khoảng trắng, line folding và combined values
+### 12.2. Whitespace, line folding, and combined values
 
-Một proxy hoặc HTTP library có thể trim optional whitespace quanh header value. Vì vậy contract cần nêu **giá trị mà verifier nhận từ HTTP parser** được kiểm tra thế nào. Ví dụ chỉ chấp nhận **64 ký tự hex không dấu cách** trong giá trị đã parse; nếu parser biến đổi OWS thì phải được kiểm thử nhất quán.
+A proxy or HTTP library may trim optional whitespace around a header value. Thus the contract should specify how the **value received by the verifier from the HTTP parser** is validated. For example, accept only **64 hex characters without spaces** in the parsed value; if the parser modifies OWS, that must be tested consistently.
 
-Các giá trị không hợp lệ:
+Invalid values:
 
 ~~~http
 X-Signature: b034...cff7,
@@ -745,34 +745,34 @@ X-Signature: b034...cff7 extra
 X-Signature: b034...cff7,deadbeef
 ~~~
 
-Dấu phẩy không thuộc regex hex nên bị từ chối. Header chứa CR/LF injection hoặc obsolete folding cũng phải bị parser/gateway từ chối; verifier không được nối lại nhiều dòng thành một tag không có trong contract.
+Commas are outside the hex regex and are rejected. Headers containing CR/LF injection or obsolete line folding must also be rejected by the parser/gateway; the verifier must not join multiple lines into an uncontracted tag.
 
-### 12.3. Khi gateway rewrite URI hoặc body
+### 12.3. When a gateway rewrites URI or body
 
-Hex signature có thể **được forward nguyên vẹn**, nhưng canonical request ở backend vẫn khác client đã ký nếu proxy:
+A hex signature may be **forwarded intact**, yet the canonical request at the backend will still differ from what the client signed if the proxy:
 
-- Thay path prefix hoặc trailing slash.
-- Decode percent escapes, sort query theo quy tắc khác hoặc bỏ tham số trùng.
-- Thay `Content-Type` hoặc các signed headers.
-- Parse/serialize lại JSON body.
-- Giải nén hoặc thay biểu diễn content.
-- Dùng authority/host khác trong khi contract ký hostname bên ngoài.
+- Alters path prefixes or trailing slashes.
+- Decodes percent-escapes, sorts queries differently, or drops duplicate parameters.
+- Modifies `Content-Type` or signed headers.
+- Parses and re-serializes the JSON body.
+- Decompresses or alters content representation.
+- Uses a different authority/host when the contract signs the external hostname.
 
-Vì vậy, “header `X-Signature` vẫn có 64 ký tự hex” **không chứng minh chữ ký phải hợp lệ**. HMAC cần được xác minh trên canonical bytes đúng tại một trust boundary được định nghĩa.
+Therefore, "the `X-Signature` header still has 64 hex characters" **does not prove the signature must be valid**. HMAC must be verified over accurate canonical bytes at a defined trust boundary.
 
-### 12.4. Hai kiến trúc xác minh
+### 12.4. Two verification architectures
 
-**Verifier ở gateway:** Gateway kiểm tra HMAC trên request ngoài trước khi rewrite. Sau khi xác thực, gateway truyền principal/trusted context qua kết nối nội bộ được bảo vệ; backend không được tin header `X-Authenticated-User` tự khai từ Internet. Mapping từ request được ký tới handler cuối cùng phải được kiểm soát.
+**Verifier at gateway:** The gateway checks HMAC on the external request before rewriting. After authentication, the gateway passes the principal/trusted context over a protected internal connection; the backend must never trust a self-asserted `X-Authenticated-User` header from the Internet. Mapping from the signed request to the final handler must be controlled.
 
-**Verifier ở backend:** Gateway phải giữ nguyên các signed components hoặc áp dụng một mapping hợp đồng được cả client/backend hiểu. Không tin header `X-Original-URI` hoặc `X-Forwarded-*` do client tự khai làm nguồn khôi phục request gốc.
+**Verifier at backend:** The gateway must preserve signed components or apply a contract mapping understood by both client and backend. Never trust client-supplied `X-Original-URI` or `X-Forwarded-*` headers as the source for reconstructing the original request.
 
-Trong cả hai kiến trúc, phải giới hạn kích thước header và body, kiểm tra HTTP framing và tránh parser differential/request smuggling. Việc encode tag thành hex không ảnh hưởng đến các trách nhiệm đó.
+In both architectures, enforce header and body size limits, validate HTTP framing, and prevent parser differentials/request smuggling. Encoding the tag as hex does not alter those responsibilities.
 
-## 13. Key rotation và di trú encoding
+## 13. Key rotation and encoding migration
 
-### 13.1. Key ID chọn thuật toán và secret
+### 13.1. Key ID selects algorithm and secret
 
-Một key record minh họa:
+An illustrative key record:
 
 ~~~yaml
 keyId: partner-a-k3
@@ -785,55 +785,55 @@ secretRef: secrets/orders/partner-a/k3
 status: ACTIVE
 ~~~
 
-Đây là **dữ liệu registry phía server**, không phải header cho client tự khai. Verifier phải tra `keyId` chính xác rồi kiểm tra algorithm/encoding/version/audience/trạng thái trước khi dùng secret.
+This is **server-side registry data**, not headers for the client to self-assert. The verifier must look up the exact `keyId` and check algorithm/encoding/version/audience/status before using the secret.
 
-Đừng cho client tự gửi:
+Never let a client send:
 
 ~~~http
 X-Signature-Algorithm: none
 X-Signature-Encoding: permissive
 ~~~
 
-và server tự làm theo. Thuật toán/encoding được chọn bằng **contract và chính sách do server quản lý**, không bằng yêu cầu tuỳ ý từ caller.
+and have the server obey it. Algorithm/encoding are chosen by **contract and server-managed policy**, not arbitrary caller requests.
 
-### 13.2. Key rotation không bắt buộc đổi encoding
+### 13.2. Key rotation does not require changing encoding
 
-Trong rotation có thể tồn tại:
+During rotation, there may exist:
 
 ~~~text
 partner-a-k2 -> secret v2, RETIRING, HmacSHA256, lowercase hex
 partner-a-k3 -> secret v3, ACTIVE,   HmacSHA256, lowercase hex
 ~~~
 
-Cả hai dùng một encoding, nhưng mỗi `keyId` chọn **secret khác nhau**. Khi đổi key ID, client phải tính **tag mới** bằng secret tương ứng. Không thay secret dưới cùng key ID rồi để server thử cả hai secret mù quáng.
+Both use one encoding, yet each `keyId` selects a **different secret**. When switching key IDs, the client must compute a **new tag** with the corresponding secret. Never swap the secret under the same key ID and make the server blindly try both secrets.
 
-### 13.3. Nếu di trú từ hex sang Base64URL
+### 13.3. Migrating from hex to Base64URL
 
-Nếu một nhóm client cần Base64URL, có thể ban hành:
+If a group of clients needs Base64URL, you can publish:
 
 ~~~text
-HMAC-REQUEST-V1 -> HmacSHA256, lowercase hex, tag 64 chars
-HMAC-REQUEST-V2 -> HmacSHA256, Base64URL no padding, tag 43 chars
+HMAC-REQUEST-V1 -> HmacSHA256, lowercase hex, 64-char tag
+HMAC-REQUEST-V2 -> HmacSHA256, unpadded Base64URL, 43-char tag
 ~~~
 
-Hai phiên bản cần có rule version selection theo server/key record, test vectors riêng và lịch ngừng chấp nhận V1 nếu cần. Trong cả hai trường hợp, HMAC tag gốc vẫn là **32 byte**, trừ khi có thay đổi thuật toán.
+Both versions need server/key-record version selection rules, separate test vectors, and a deprecation schedule for V1 if needed. In both cases, the raw HMAC tag remains **32 bytes**, unless the algorithm changes.
 
-Nếu protocol version là header `X-Signature-Version`, nó cần được ràng buộc vào canonical bytes hoặc vào một ngữ cảnh/key record không thể bị attacker đổi để gây nhầm lẫn. Không fallback “thử hex, nếu sai thử Base64” nếu version không quy định vậy.
+If the protocol version is a header like `X-Signature-Version`, it must be bound into the canonical bytes or into a context/key record that an attacker cannot alter to cause confusion. Do not fall back to "try hex, if it fails try Base64" unless the version explicitly specifies that.
 
-### 13.4. Di trú HMAC-SHA256 sang HMAC-SHA384
+### 13.4. Migrating HMAC-SHA256 to HMAC-SHA384
 
-Đây là thay đổi **MAC algorithm**, không chỉ encoding:
+This is a **MAC algorithm** change, not just an encoding change:
 
 ~~~text
 HmacSHA256 -> 32 bytes -> 64 lowercase hex
 HmacSHA384 -> 48 bytes -> 96 lowercase hex
 ~~~
 
-Verifier phải chọn algorithm theo key record/contract. Một request gửi 64 ký tự hex dưới policy HmacSHA384 full-tag phải bị từ chối do tag length sai, chứ không được tự tính HmacSHA256 làm fallback.
+The verifier must select the algorithm from the key record/contract. A request sending 64 hex characters under a full-tag HmacSHA384 policy must be rejected for wrong tag length rather than falling back to HmacSHA256.
 
-## 14. Timestamp/nonce: hex đúng không chứng minh request mới
+## 14. Timestamp/nonce: valid hex does not prove a fresh request
 
-Một signed request chứa:
+A signed request containing:
 
 ~~~http
 X-Key-Id: partner-a-k3
@@ -842,20 +842,20 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-64-character-lowercase-hex-tag>
 ~~~
 
-Có thể bị attacker **capture và gửi lại nguyên vẹn**. Chuỗi hex vẫn đúng, HMAC vẫn có thể khớp với cùng canonical bytes. Vì vậy verifier cần kiểm tra:
+can be **captured and replayed verbatim** by an attacker. The hex string remains valid, and HMAC still matches the same canonical bytes. Therefore the verifier must check:
 
-1. Timestamp đã ký nằm trong cửa sổ chấp nhận.
-2. Key record đang hoạt động, đúng audience/algorithm và không bị thu hồi.
-3. HMAC khớp **đầy đủ byte tag** với secret tương ứng.
-4. Nonce đã ký được ghi vào **shared replay store** bằng thao tác atomic put-if-absent, **sau khi MAC hợp lệ**.
-5. Nonce đã dùng bị từ chối; TTL nonce phải bao phủ toàn bộ thời gian request có thể được chấp nhận.
-6. Request tạo tác động nghiệp vụ cần **idempotency** độc lập, vì client có thể retry bằng timestamp/nonce/chữ ký mới cho cùng một đơn hàng.
+1. Signed timestamp is within the acceptance window.
+2. Key record is active, matches audience/algorithm, and is not revoked.
+3. HMAC matches the **full byte tag** for the corresponding secret.
+4. Signed nonce is recorded in a **shared replay store** using an atomic put-if-absent operation, **after MAC succeeds**.
+5. Reused nonces are rejected; nonce TTL must cover the entire period the request could remain acceptable.
+6. State-mutating requests need independent **idempotency**, since a legitimate client may retry with a new timestamp/nonce/signature for the same order.
 
-**Không dùng chính hex signature làm cơ chế chống replay duy nhất.** Một request có thể có những biểu diễn khác nhau nếu protocol cho phép uppercase/lowercase, hoặc có key/version rotation. Nên dùng định danh đã ký như nonce trong namespace credential/audience và policy tuổi request rõ ràng.
+**Do not use the hex signature itself as the sole replay-prevention mechanism.** A request could have alternate representations if a protocol allows uppercase/lowercase, or across key/version rotation. Use signed identifiers such as a nonce scoped to credential/audience namespaces and an explicit request-age policy.
 
-## 15. Authentication và authorization vẫn độc lập
+## 15. Authentication and authorization remain independent
 
-Giả sử client được cấp `partner-a-k3` để thao tác tenant A. Client dùng secret thật ký:
+Suppose a client is provisioned `partner-a-k3` to operate on tenant A. The client uses its real secret to sign:
 
 ~~~http
 DELETE /v1/tenants/tenant-B/orders/42 HTTP/1.1
@@ -865,96 +865,96 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <correct-lowercase-hex-hmac-tag>
 ~~~
 
-Giá trị hex có thể đúng 64 ký tự và HMAC có thể hoàn toàn hợp lệ. Nhưng **không chứng minh client A được xóa đơn hàng của tenant B**.
+The hex value may be an exact 64 characters and HMAC may be completely valid. Yet that **does not prove client A is permitted to delete tenant B's order**.
 
-- **Signature format validation**: Chuỗi có đúng hex format không?
-- **HMAC authentication**: Tag có khớp secret cho canonical bytes không?
-- **Freshness/replay**: Timestamp, nonce và key lifecycle có còn hợp lệ không?
-- **Authorization**: Principal từ key record có quyền action `DELETE` trên order của tenant B không?
+- **Signature format validation**: Is the string in valid hex format?
+- **HMAC authentication**: Does the tag match the secret for the canonical bytes?
+- **Freshness/replay**: Are timestamp, nonce, and key lifecycle still valid?
+- **Authorization**: Does the principal from the key record have permission for `DELETE` on tenant B's order?
 
-Trước khi handler thực thi, cả bốn lớp cần đạt kết quả phù hợp. Không lấy `X-Tenant-Id` hoặc `X-Role` do client tự gửi làm quyền truy cập, dù những header đó được HMAC ký. HMAC bảo vệ **lời yêu cầu** của caller, không cấp quyền cho nội dung của lời yêu cầu.
+Before the handler executes, all four layers must pass appropriately. Never treat client-supplied `X-Tenant-Id` or `X-Role` headers as access permissions, even if those headers are HMAC-signed. HMAC protects the caller's **claim/request**, it does not authorize the contents of that request.
 
-## 16. Ma trận kiểm thử hex signature
+## 16. Hex signature test matrix
 
-Bộ test nên tách **unit test encoder/decoder**, **HMAC known-answer test**, **signature verifier** và **HTTP end-to-end tests**.
+The test suite should separate **encoder/decoder unit tests**, **HMAC known-answer tests**, **signature verifier tests**, and **HTTP end-to-end tests**.
 
-| Nhóm | Ca kiểm thử | Kỳ vọng |
+| Group | Test case | Expected |
 | --- | --- | --- |
-| Encoding | Byte `00` | Hex `00`, không mất leading zero |
-| Encoding | Byte `0f` | Hex `0f`, đủ 2 ký tự |
-| Encoding | Byte `a0` hoặc `ff` | Hex `a0` hoặc `ff` |
+| Encoding | Byte `00` | Hex `00`, leading zero preserved |
+| Encoding | Byte `0f` | Hex `0f`, full 2 characters |
+| Encoding | Byte `a0` or `ff` | Hex `a0` or `ff` |
 | Encoding | `00 0f a0 ff` | Hex `000fa0ff` |
-| Encoding | Decode rồi encode lại | Trùng chính xác lowercase hex ban đầu |
-| KAT | RFC 4231 HMAC-SHA256 case 1 | Đúng hex 64 ký tự |
-| KAT | RFC 4231 HMAC-SHA384 case 1 | Đúng hex 96 ký tự |
-| Length | HMAC-SHA256 32-byte tag | 64 ký tự |
-| Length | HMAC-SHA384 48-byte tag | 96 ký tự |
-| Length | HMAC-SHA512 64-byte tag | 128 ký tự |
-| Invalid input | Chữ ký `null` | Từ chối |
-| Invalid input | Chuỗi rỗng | Từ chối |
-| Invalid input | Chuỗi dài 63 ký tự | Từ chối |
-| Invalid input | Chuỗi dài 65 ký tự | Từ chối |
-| Invalid input | Tag bị cắt còn 32 ký tự | Từ chối |
-| Invalid input | Có chữ `g` hoặc `O` | Từ chối |
-| Invalid input | Uppercase `ABCDEF` | Từ chối theo lowercase-only V1 |
-| Invalid input | Mixed case | Từ chối theo V1 |
-| Invalid input | Có `0x` hoặc `sha256=` prefix | Từ chối theo V1 |
-| Invalid input | Có `:` hoặc space giữa byte | Từ chối |
-| Invalid input | Có leading/trailing whitespace | Từ chối theo parsed-header contract |
-| Invalid input | Có non-ASCII lookalike | Từ chối |
-| Invalid input | Header `X-Signature` lặp | Từ chối request mơ hồ |
-| Correct MAC | Byte secret, canonical bytes, tag đều đúng | Tag match; tiếp tục freshness |
-| Wrong secret | Tag tính bằng secret khác | Từ chối |
-| Wrong algorithm | HmacSHA256 tag dưới contract HmacSHA384 | Từ chối theo key record/policy |
-| Wrong body | Sửa raw body, giữ signature | HMAC sai |
-| Wrong method | `POST` thành `DELETE`, giữ signature | HMAC sai |
-| Wrong path/query | Sửa URI đã ký, giữ signature | HMAC sai |
-| Wrong header | Sửa key ID/timestamp/nonce đã ký | HMAC sai hoặc credential không hợp lệ |
-| HTTP proxy | Gateway đổi header casing của tên `X-Signature` | Chấp nhận tên header như nhau; value giữ đúng hex |
-| HTTP proxy | Gateway uppercases hex value | Từ chối theo strict lowercase V1 |
-| HTTP proxy | Gateway rewrite path/body | Canonical bytes phải theo contract; từ chối nếu khác |
-| Replay | Gửi lại cùng signed request | Lần sau bị từ chối ở nonce store |
-| Concurrent replay | Hai node nhận cùng nonce | Tối đa một request qua replay gate |
-| Revocation | Tag đúng bằng secret đã thu hồi | Từ chối |
-| Rotation | K2/K3 overlap hợp lệ | Mỗi key ID dùng đúng secret |
-| Authorization | MAC đúng cho tenant khác | Authentication có thể đúng; authorization từ chối |
-| Cross-service | Mang tag orders sang billing | Từ chối vì key audience/contract không khớp |
+| Encoding | Decode then re-encode | Matches original lowercase hex exactly |
+| KAT | RFC 4231 HMAC-SHA256 case 1 | Exact 64-character hex |
+| KAT | RFC 4231 HMAC-SHA384 case 1 | Exact 96-character hex |
+| Length | HMAC-SHA256 32-byte tag | 64 characters |
+| Length | HMAC-SHA384 48-byte tag | 96 characters |
+| Length | HMAC-SHA512 64-byte tag | 128 characters |
+| Invalid input | `null` signature | Reject |
+| Invalid input | Empty string | Reject |
+| Invalid input | 63-character string | Reject |
+| Invalid input | 65-character string | Reject |
+| Invalid input | Tag truncated to 32 characters | Reject |
+| Invalid input | Contains `g` or `O` | Reject |
+| Invalid input | Uppercase `ABCDEF` | Reject under lowercase-only V1 |
+| Invalid input | Mixed case | Reject under V1 |
+| Invalid input | Has `0x` or `sha256=` prefix | Reject under V1 |
+| Invalid input | Has `:` or space between bytes | Reject |
+| Invalid input | Has leading/trailing whitespace | Reject per parsed-header contract |
+| Invalid input | Has non-ASCII lookalike | Reject |
+| Invalid input | Duplicate `X-Signature` header | Reject ambiguous request |
+| Correct MAC | Secret bytes, canonical bytes, tag all valid | Tag matches; proceed to freshness |
+| Wrong secret | Tag computed with another secret | Reject |
+| Wrong algorithm | HmacSHA256 tag under HmacSHA384 contract | Reject per key record/policy |
+| Wrong body | Modify raw body, keep signature | HMAC fails |
+| Wrong method | `POST` to `DELETE`, keep signature | HMAC fails |
+| Wrong path/query | Modify signed URI, keep signature | HMAC fails |
+| Wrong header | Modify signed key ID/timestamp/nonce | HMAC fails or invalid credential |
+| HTTP proxy | Gateway changes casing of header name `X-Signature` | Header matched identically; value keeps exact hex |
+| HTTP proxy | Gateway uppercases hex value | Reject under strict lowercase V1 |
+| HTTP proxy | Gateway rewrites path/body | Canonical bytes must follow contract; reject if mismatched |
+| Replay | Resend exact signed request | Subsequent attempt rejected at nonce store |
+| Concurrent replay | Two nodes receive same nonce | At most one request passes replay gate |
+| Revocation | Tag valid with revoked secret | Reject |
+| Rotation | Valid K2/K3 overlap | Each key ID uses its own secret |
+| Authorization | Valid MAC for another tenant | Authentication may pass; authorization denies |
+| Cross-service | Bring orders tag to billing | Reject because key audience/contract mismatches |
 
-### 16.1. Fuzz format trước khi test nghiệp vụ
+### 16.1. Fuzz format before business logic tests
 
-Một bộ input format có ích:
+A useful set of format inputs:
 
 ~~~text
-64 chữ số lowercase hex hoàn chỉnh
-63 chữ số lowercase hex
-65 chữ số lowercase hex
-64 chữ số uppercase hex
-64 ký tự mixed-case
+64 complete lowercase hex digits
+63 lowercase hex digits
+65 lowercase hex digits
+64 uppercase hex digits
+64 mixed-case characters
 prefix 0x + 64 hex
 sha256= + 64 hex
-64 hex có một ký tự g
+64 hex with one 'g' character
 64 hex + newline
-64 hex + dấu =
-64 hex có tab hoặc space
-hai header X-Signature
-không có header X-Signature
+64 hex + '=' sign
+64 hex with tab or space
+two X-Signature headers
+missing X-Signature header
 ~~~
 
-Với strict V1, **chỉ nhóm đầu** có thể qua bước format; nó còn phải vượt HMAC verification và các bước khác. Không được xem “đúng 64 ký tự hex” là đủ để xác thực.
+With strict V1, **only the first item** may pass the format check; it must still pass HMAC verification and subsequent checks. Never treat "exactly 64 hex characters" as sufficient for authentication.
 
-### 16.2. Negative tests ở cấp canonical bytes
+### 16.2. Negative tests at the canonical bytes level
 
-Cùng secret và cùng canonical request, `signHex` phải tạo cùng chuỗi hex. Nhưng nếu thay một byte đã ký, expected HMAC phải thay đổi theo kỳ vọng mật mã. Test nên sửa từng thành phần độc lập: method, canonical path, query, Content-Type, key ID, timestamp, nonce và body hash.
+With the same secret and same canonical request, `signHex` must produce the exact same hex string. Yet if one signed byte changes, the expected HMAC must change as cryptographically expected. Tests should mutate each component independently: method, canonical path, query, Content-Type, key ID, timestamp, nonce, and body hash.
 
-Ngược lại, nếu một header như `User-Agent` được contract bỏ khỏi chữ ký, thay nó sẽ không làm HMAC đổi. Đây là một **quyết định phạm vi bảo vệ**, không phải lỗi hex. Phải đảm bảo unsigned header không ảnh hưởng semantics hoặc được bảo vệ bởi cơ chế tin cậy khác.
+Conversely, if a header like `User-Agent` is excluded from signing by contract, changing it will not alter the HMAC. That is a **protection-scope decision**, not a hex bug. Ensure unsigned headers cannot influence semantics or are protected by another trust control.
 
-### 16.3. End-to-end test phải phân biệt MAC với replay rejection
+### 16.3. End-to-end tests must distinguish MAC failure from replay rejection
 
-Khi gửi lại request chỉ để xem việc đổi encoding có làm HMAC sai hay không, request có thể đã bị nonce store đánh dấu. Nếu test nhận `401`/`409` ở lần thứ hai, cần xác định **vì format, HMAC, timestamp hay replay**. Kiểm tra hex decoding và HMAC bằng unit test độc lập, sau đó chạy integration tests với nonce mới khi phù hợp.
+When resending a request solely to observe whether an encoding change breaks HMAC, the request may already have been marked by the nonce store. If a test receives `401`/`409` on the second attempt, determine **whether it was due to format, HMAC, timestamp, or replay**. Test hex decoding and HMAC in independent unit tests, then run integration tests with fresh nonces where appropriate.
 
-## 17. Tình huống thực tế: client Java gửi webhook với hex chữ ký
+## 17. Practical scenario: Java client sending webhooks with hex signature
 
-Một hệ thống thanh toán gọi webhook sang API đối tác. Hợp đồng ký quy định:
+A payment system invokes a webhook on a partner API. The signing contract specifies:
 
 ~~~text
 Protocol version: HMAC-REQUEST-V1
@@ -966,108 +966,108 @@ Signed fields:    method, path, query, audience,
 Transport:        HTTPS
 ~~~
 
-### 17.1. Luồng xử lý
+### 17.1. Processing flow
 
-1. Client tạo body JSON, giữ **đúng raw bytes** sẽ gửi.
-2. Client chọn `keyId` và shared secret tương ứng đang hoạt động.
-3. Sinh timestamp và nonce mới; gắn vào headers.
-4. Canonicalize method, path, query, signed headers và body digest theo V1.
-5. Tính HMAC-SHA256 thành byte tag 32 byte.
-6. Encode bằng `HexFormat.of().formatHex(tag)` để được 64 ký tự lowercase.
-7. Gửi `X-Signature` và body qua HTTPS.
-8. Gateway giữ nguyên signed semantics hoặc xác minh trước rewrite.
-9. Server validate signature format, tra đúng secret/key record, tái tạo canonical bytes, decode tag và so sánh.
-10. Server kiểm tra freshness/nonce, tạo principal rồi authorize trước khi cập nhật thanh toán.
+1. Client builds the JSON body, keeping the **exact raw bytes** to be sent.
+2. Client selects `keyId` and the corresponding active shared secret.
+3. Generates a fresh timestamp and nonce; attaches them to headers.
+4. Canonicalizes method, path, query, signed headers, and body digest per V1.
+5. Computes HMAC-SHA256 to a 32-byte tag.
+6. Encodes via `HexFormat.of().formatHex(tag)` to produce 64 lowercase characters.
+7. Sends `X-Signature` and body over HTTPS.
+8. Gateway preserves signed semantics or verifies before rewriting.
+9. Server validates signature format, looks up the exact secret/key record, rebuilds canonical bytes, decodes tag, and compares.
+10. Server checks freshness/nonce, creates principal, and authorizes before updating payment state.
 
-### 17.2. Phân tích bốn lỗi thường gặp
+### 17.2. Analysis of four common bugs
 
-**Lỗi A — chữ ký có 63 ký tự.**  
-Một client sử dụng `BigInteger.toString(16)` làm mất `0` đầu. Sửa bằng encoder byte→hex, không nới lỏng verifier để chấp nhận tag ngắn.
+**Bug A — signature has 63 characters.**  
+A client used `BigInteger.toString(16)`, dropping leading `0`s. Fix with a byte→hex encoder; do not relax the verifier to accept short tags.
 
-**Lỗi B — client gửi chữ hoa, server chỉ nhận chữ thường.**  
-Byte sau decode có thể như nhau, nhưng wire format vi phạm contract. Sửa client sang lowercase hoặc thay protocol version có quy tắc chấp nhận rõ. Không tự cho phép cả hai mà thiếu kiểm thử.
+**Bug B — client sends uppercase, server only accepts lowercase.**  
+Decoded bytes may be identical, yet the wire format violates the contract. Fix the client to lowercase or introduce a protocol version with explicit acceptance rules. Never silently allow both without testing.
 
-**Lỗi C — chữ ký dài đúng 64 ký tự nhưng vẫn sai.**  
-Cần so sánh secret, method/path/query, header canonicalization, LF/UTF-8, SHA-256 raw body và proxy rewrite. Độ dài đúng không bảo đảm HMAC đúng.
+**Bug C — signature is exactly 64 characters long yet still fails.**  
+Compare secret, method/path/query, header canonicalization, LF/UTF-8, raw body SHA-256, and proxy rewrites. Correct length does not guarantee a valid HMAC.
 
-**Lỗi D — HMAC hợp lệ nhưng request bị từ chối.**  
-Timestamp có thể đã quá hạn, nonce bị replay, key ID bị revoke, audience sai, hoặc principal không có quyền. Phải phân biệt **xác thực chữ ký** với **freshness, replay và authorization**.
+**Bug D — HMAC is valid yet the request is rejected.**  
+The timestamp may be expired, nonce replayed, key ID revoked, audience wrong, or principal unauthorized. Distinguish **signature authentication** from **freshness, replay, and authorization**.
 
-## 18. Bài tập tự thực hành
+## 18. Self-practice exercises
 
-### Bài tập 1 — Encode byte chính xác
+### Exercise 1 — Encode bytes accurately
 
-Dùng `HexFormat` encode mảng byte:
+Use `HexFormat` to encode the byte array:
 
 ~~~java
 byte[] input = { 0x00, 0x01, 0x0f, 0x10, (byte) 0x80, (byte) 0xff };
 ~~~
 
-Hãy tính hex kỳ vọng thủ công, decode lại và xác nhận mảng byte giữ nguyên. Sau đó thử một cách encode thông qua `BigInteger` để nhận ra rủi ro mất leading zeros hoặc signedness.
+Compute the expected hex manually, decode it back, and confirm the byte array is preserved. Then try encoding via `BigInteger` to observe the risk of losing leading zeros or signedness issues.
 
-### Bài tập 2 — Kiểm tra format
+### Exercise 2 — Format validation
 
-Viết JUnit tests cho `SignatureHexV1.decodeStrict` để từ chối chữ ký độ dài 63/65, uppercase, mixed case, `0x`, whitespace, `g`, empty string và `null`. Xác nhận **64 ký tự lowercase hex** decode thành đúng 32 byte.
+Write JUnit tests for `SignatureHexV1.decodeStrict` to reject signatures of length 63/65, uppercase, mixed case, `0x`, whitespace, `g`, empty string, and `null`. Confirm **64 lowercase hex characters** decode to exact 32 bytes.
 
-### Bài tập 3 — Known-answer HMAC
+### Exercise 3 — Known-answer HMAC
 
-Dùng vector RFC 4231 với key 20 byte `0x0b` và dữ liệu ASCII `Hi There`. Kiểm tra HMAC-SHA256 kết quả hex là 64 ký tự và trùng expected. Sau đó chuyển sang `HmacSHA384` và kiểm tra độ dài 96 cùng vector tham chiếu tương ứng.
+Use the RFC 4231 vector with 20-byte `0x0b` key and ASCII data `Hi There`. Verify the HMAC-SHA256 hex output is 64 characters and matches expected. Then switch to `HmacSHA384` and verify length 96 against its corresponding reference vector.
 
-### Bài tập 4 — HTTP canonical request
+### Exercise 4 — HTTP canonical request
 
-Cho request `POST /v1/orders?currency=VND`, body JSON cố định, `X-Key-Id`, timestamp và nonce. Hãy tính SHA-256 hex của raw body, tạo canonical bytes theo LF rồi tính HMAC hex. Sửa một byte path hoặc body và kiểm tra tag cũ không khớp.
+Given `POST /v1/orders?currency=VND`, a fixed JSON body, `X-Key-Id`, timestamp, and nonce, compute the raw body's hex SHA-256, build LF-delimited canonical bytes, and compute the hex HMAC. Mutate one byte of path or body and verify the old tag no longer matches.
 
-### Bài tập 5 — Gateway và signature normalization
+### Exercise 5 — Gateway and signature normalization
 
-Chạy client → gateway → verifier với `X-Signature` lowercase. Cố tình cấu hình middleware uppercases **giá trị** hoặc thêm whitespace. Quan sát verifier reject đúng contract và xác định nguyên nhân. Đồng thời test header `X-Signature` lặp, cả khác chữ hoa/thường của **tên header**.
+Run client → gateway → verifier with lowercase `X-Signature`. Deliberately configure middleware to uppercase the **value** or inject whitespace. Observe the verifier rejecting per contract and identify why. Also test duplicate `X-Signature` headers, including different casing of the **header name**.
 
-### Bài tập 6 — Key rotation và replay
+### Exercise 6 — Key rotation and replay
 
-Cấp `keyId` mới cho client và dùng secret tương ứng tạo chữ ký mới. Kiểm tra request ký bằng secret cũ không khớp khi tự đổi sang key ID mới. Gửi lại signed request có nonce cũ và phân biệt HMAC vẫn đúng với lý do bị replay gate từ chối.
+Provision a new `keyId` for the client and use its corresponding secret to create a new signature. Verify a request signed with the old secret fails when only swapping to the new key ID. Resend a signed request with an old nonce and distinguish valid HMAC from rejection at the replay gate.
 
-## 19. Checklist triển khai hex signature
+## 19. Hex signature implementation checklist
 
-- [ ] Chỉ rõ algorithm HMAC, protocol version, full/truncated tag policy và encoding trong tài liệu tích hợp.
-- [ ] HMAC tag được tính trên **canonical request bytes**, không trên một chuỗi tùy tiện khác.
-- [ ] Full HMAC-SHA256 tag = 32 byte = **64 hex**, SHA384 = 48 byte = **96 hex**, SHA512 = 64 byte = **128 hex**.
-- [ ] Hex encoding giữ **hai ký tự mỗi byte**, kể cả byte `00` ở đầu.
-- [ ] Dùng encoder chuẩn như Java 17 `HexFormat`; không mã hóa tag bằng `BigInteger.toString(16)`.
-- [ ] Wire format quy định lowercase/uppercase, prefix, delimiters, whitespace và tên header chính xác.
-- [ ] Verifier kiểm tra **exact length**, character set, one-value-only header rồi decode hex thành bytes.
-- [ ] HMAC được so sánh theo **byte đầy đủ** với `MessageDigest.isEqual`, không so prefix/cắt tag.
-- [ ] Thuật toán/encoding do **server contract và key record** quyết định; không fallback mù quáng theo độ dài.
-- [ ] Key ID và metadata có ảnh hưởng xác thực được ký và đối chiếu với registry tin cậy.
-- [ ] Body digest hex và signature hex được hiểu khác nhau; không nhầm SHA-256 body hash với MAC.
-- [ ] Method, URI, signed headers, raw body, UTF-8 và LF canonicalization được xác định chặt chẽ.
-- [ ] Timestamp/nonce được ký; replay store nguyên tử có TTL bao phủ cửa sổ chấp nhận.
-- [ ] Key rotation có ID mới, secret an toàn, trạng thái thu hồi và lịch chuyển tiếp rõ ràng.
-- [ ] Gateway không sửa signature value hoặc signed fields ngoài contract; xử lý header trùng, CR/LF, framing đúng protocol.
-- [ ] HTTPS/TLS bảo vệ kết nối; log không để lộ secret hoặc full signed request nhạy cảm.
-- [ ] Authentication không thay authorization: kiểm tra principal/action/resource/tenant riêng.
-- [ ] Có known-answer tests RFC 4231, format fuzz tests, negative HMAC tests và integration tests qua gateway.
+- [ ] Clearly specify HMAC algorithm, protocol version, full/truncated tag policy, and encoding in integration docs.
+- [ ] HMAC tag is computed over **canonical request bytes**, not another arbitrary string.
+- [ ] Full HMAC-SHA256 tag = 32 bytes = **64 hex**, SHA384 = 48 bytes = **96 hex**, SHA512 = 64 bytes = **128 hex**.
+- [ ] Hex encoding preserves **two characters per byte**, including leading `00` bytes.
+- [ ] Use a standard encoder like Java 17 `HexFormat`; do not encode tags via `BigInteger.toString(16)`.
+- [ ] Wire format specifies lowercase/uppercase, prefix, delimiters, whitespace, and exact header name.
+- [ ] Verifier validates **exact length**, character set, one-value-only header, then decodes hex into bytes.
+- [ ] HMAC is compared over **full bytes** with `MessageDigest.isEqual`, never comparing prefixes or truncating tags.
+- [ ] Algorithm/encoding is determined by **server contract and key record**; no blind fallback by length.
+- [ ] Key ID and authentication-affecting metadata are signed and verified against a trusted registry.
+- [ ] Body digest hex and signature hex are distinguished; never confuse SHA-256 body hash with MAC.
+- [ ] Method, URI, signed headers, raw body, UTF-8, and LF canonicalization are strictly defined.
+- [ ] Timestamp/nonce are signed; atomic replay store has TTL covering the acceptance window.
+- [ ] Key rotation uses new IDs, secure secrets, revocation states, and clear overlap schedules.
+- [ ] Gateway does not alter signature values or signed fields outside contract; handles duplicate headers, CR/LF, and framing per protocol.
+- [ ] HTTPS/TLS protects transport; logs never leak secrets or sensitive full signed requests.
+- [ ] Authentication does not replace authorization: check principal/action/resource/tenant separately.
+- [ ] Have RFC 4231 known-answer tests, format fuzz tests, negative HMAC tests, and gateway integration tests.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. **Hex signature là một thuật toán ký riêng phải không?** Không. Hex chỉ biểu diễn byte tag đã được HMAC tạo ra.
-2. **HMAC-SHA256 đầy đủ cần bao nhiêu ký tự hex?** 64 ký tự vì tag có 32 byte.
-3. **HMAC-SHA384 đầy đủ cần bao nhiêu ký tự hex?** 96 ký tự vì tag có 48 byte.
-4. **Vì sao `00` ở đầu tag phải giữ nguyên?** Nó biểu diễn một byte thật. Bỏ `00` làm đổi dãy byte và độ dài tag.
-5. **Vì sao không nên dùng `BigInteger.toString(16)` để encode HMAC?** Vì có thể mất leading zeros và gặp khác biệt về dấu của số nguyên.
-6. **Hex uppercase có thể decode thành cùng byte như lowercase không?** Có, nhưng contract lowercase-only có thể từ chối uppercase để đảm bảo một wire representation.
-7. **`X-Signature` có được đưa vào chính canonical request tạo ra nó không?** Thông thường không, vì đó là tag đầu ra cần so sánh.
-8. **Body SHA-256 hex và HMAC-SHA256 signature hex có cùng mục đích không?** Không. Body digest không khóa; HMAC tag có secret để xác thực canonical bytes.
-9. **Chuỗi có đúng 64 ký tự lowercase hex có đủ để request được chấp nhận không?** Không. Còn phải kiểm tra HMAC, key status, timestamp/nonce và authorization.
-10. **Có thể dùng chiều dài signature để tự chọn HmacSHA256 hay HmacSHA384 không?** Không nên; algorithm phải được chọn từ server contract/key record.
-11. **Khi gateway giữ header hex nhưng đổi URI đã ký, HMAC có còn đúng không?** Không nhất thiết; canonical bytes thay đổi nên tag có thể không khớp.
-12. **Một request có signature hex và HMAC đúng có thể bị replay không?** Có. Cần nonce store nguyên tử và timestamp đã ký.
-13. **Hex signature đúng có cấp quyền truy cập tenant khác không?** Không. Authorization luôn dựa vào principal và resource policy phía server.
+1. **Is a hex signature a separate signing algorithm?** No. Hex only represents the byte tag already produced by HMAC.
+2. **How many hex characters does full HMAC-SHA256 require?** 64 characters because the tag is 32 bytes.
+3. **How many hex characters does full HMAC-SHA384 require?** 96 characters because the tag is 48 bytes.
+4. **Why must leading `00` in a tag be preserved?** It represents a real byte. Dropping `00` changes the byte sequence and tag length.
+5. **Why should `BigInteger.toString(16)` not be used to encode HMAC?** Because it can drop leading zeros and suffer integer sign differences.
+6. **Can uppercase hex decode to the same bytes as lowercase?** Yes, but a lowercase-only contract may reject uppercase to enforce a single wire representation.
+7. **Is `X-Signature` included in the canonical request that generates it?** Typically no, because it is the output tag to be compared.
+8. **Do body SHA-256 hex and HMAC-SHA256 signature hex serve the same purpose?** No. Body digest is unkeyed; an HMAC tag uses a secret to authenticate canonical bytes.
+9. **Is an exact 64-character lowercase hex string enough for a request to be accepted?** No. HMAC, key status, timestamp/nonce, and authorization must also be checked.
+10. **Can signature length be used to automatically pick HmacSHA256 vs. HmacSHA384?** No; the algorithm must be selected from the server contract/key record.
+11. **If a gateway preserves the hex header but changes the signed URI, will HMAC still match?** Not necessarily; canonical bytes change so the tag can mismatch.
+12. **Can a request with a valid hex signature and valid HMAC be replayed?** Yes. An atomic nonce store and signed timestamp are required.
+13. **Does a valid hex signature grant access to another tenant?** No. Authorization always depends on the principal and server-side resource policy.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Định nghĩa cơ chế HMAC với shared secret và hash nền.
-- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, and HMAC-SHA-512.** Cung cấp known-answer tests cho các HMAC phổ biến.
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings.** Mô tả Base16 (hex), Base32 và Base64 encoding.
-- **NIST FIPS 198-1 — The Keyed-Hash Message Authentication Code (HMAC).** Tài liệu tham chiếu về thuật toán HMAC.
-- **Java SE 17 — `java.util.HexFormat`, `javax.crypto.Mac`, `java.security.MessageDigest`.** API encode/decode hex, tính HMAC và so sánh digest.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Defines the HMAC mechanism with a shared secret and underlying hash.
+- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, and HMAC-SHA-512.** Provides known-answer tests for common HMACs.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings.** Describes Base16 (hex), Base32, and Base64 encodings.
+- **NIST FIPS 198-1 — The Keyed-Hash Message Authentication Code (HMAC).** Reference specification for the HMAC algorithm.
+- **Java SE 17 — `java.util.HexFormat`, `javax.crypto.Mac`, `java.security.MessageDigest`.** APIs for hex encode/decode, HMAC computation, and digest comparison.
 
-**Kết luận:** **Hex signature là hình thức truyền tải của HMAC tag, không phải cơ chế xác thực tự thân.** Muốn tích hợp an toàn, cần xác định đúng thuật toán và kích thước tag, một wire format hex duy nhất, strict validation, byte decoding và so sánh HMAC đầy đủ. Sau đó vẫn phải bảo đảm canonical HTTP request nhất quán, shared secret/key rotation an toàn, timestamp/nonce chống replay, proxy/gateway không đổi ý nghĩa request và authorization độc lập với chữ ký.
+**Conclusion:** **A hex signature is the transport form of an HMAC tag, not a standalone authentication mechanism.** Secure integration requires specifying the exact algorithm and tag size, a single hex wire format, strict validation, byte decoding, and full HMAC comparison. Beyond that, you must still guarantee consistent canonical HTTP requests, secure shared secrets/key rotation, timestamp/nonce anti-replay, non-mutating proxies/gateways, and authorization independent of the signature.

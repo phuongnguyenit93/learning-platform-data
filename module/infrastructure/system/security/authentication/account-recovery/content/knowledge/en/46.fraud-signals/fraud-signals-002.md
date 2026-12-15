@@ -1,33 +1,33 @@
 # New device signal
 
-## 1. “Thiết bị mới” có nghĩa gì trong khôi phục tài khoản?
+## 1. What does "new device" mean in account recovery?
 
-**New device signal** là tín hiệu cho biết môi trường gửi yêu cầu chưa được hệ thống nhận diện trong lịch sử đáng tin cậy của một tài khoản. Nó có thể phản ánh một điện thoại mới, nhưng cũng có thể chỉ là trình duyệt khác, hồ sơ trình duyệt mới hoặc dữ liệu nhận diện đã bị xóa trên chính thiết bị cũ.
+**New device signal** is a signal indicating that the environment submitting a request has not been recognized in the trusted history of an account. It may reflect a new phone, or it may simply be a different browser, a new browser profile, or cleared recognition data on the very same old device.
 
-Ví dụ, người dùng làm mất điện thoại chứa ứng dụng MFA và mở luồng recovery trên máy tính mượn. Hệ thống thấy môi trường mới, nhưng đây chính là hoàn cảnh mà recovery cần phục vụ. Một kẻ đã lấy được email của nạn nhân cũng có thể mở cùng luồng từ máy tính của họ. Chỉ riêng dấu hiệu “mới” chưa phân biệt được hai trường hợp.
+For example, a user loses the phone holding their MFA app and starts the recovery flow on a borrowed computer. The system sees a new environment, yet this is precisely the situation recovery exists to serve. Someone who has gained access to the victim's email can also open the same flow from their own computer. The "new" indicator alone cannot distinguish these two cases.
 
-Câu hỏi phù hợp là:
+The right question is:
 
-> Với mức tin cậy của dữ liệu hiện có, môi trường này khác lịch sử đã xác minh đến đâu, và thay đổi đó ảnh hưởng thế nào đến thao tác recovery đang được yêu cầu?
+> Given the confidence of the available data, how different is this environment from the verified history, and how does that change affect the requested recovery operation?
 
-OWASP khuyến nghị sử dụng fingerprint, IP và cookie ghi nhớ thiết bị như tín hiệu rủi ro; chúng không thay thế việc xác thực. Đây là ranh giới quan trọng khi thiết kế recovery. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication)
+OWASP recommends using fingerprints, IP addresses, and device-recognition cookies as risk signals; they do not replace authentication. This is a critical boundary when designing recovery. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication)
 
-## 2. Phân biệt thiết bị, trình duyệt, phiên và authenticator
+## 2. Distinguishing device, browser, session, and authenticator
 
-Bốn khái niệm sau thường bị gom vào một biến như `trustedDevice`, khiến chính sách khó hiểu:
+The following four concepts are often collapsed into a single variable like `trustedDevice`, making policy hard to understand:
 
-| Khái niệm | Ví dụ | Điều có thể kết luận |
+| Concept | Example | What can be concluded |
 | --- | --- | --- |
-| Thiết bị vật lý | Điện thoại hoặc laptop | Là phương tiện người dùng đang sử dụng; web thường không nhận diện chắc chắn từng máy vật lý |
-| Môi trường trình duyệt | Một hồ sơ Chrome trên laptop | Có thể giữ cookie, cấu hình và lịch sử tương tác riêng |
-| Phiên đã xác thực | Session do máy chủ cấp sau đăng nhập | Có trạng thái, phạm vi và thời hạn xác thực cần kiểm tra |
-| Authenticator | Passkey, khóa bảo mật, ứng dụng OTP | Có thể cung cấp bằng chứng xác thực khi được kiểm chứng đúng giao thức |
+| Physical device | Phone or laptop | The hardware the user is operating; web apps generally cannot reliably identify individual physical machines |
+| Browser environment | A Chrome profile on a laptop | Can hold separate cookies, settings, and interaction history |
+| Authenticated session | Server-issued session after sign-in | Has authentication state, scope, and expiry that must be checked |
+| Authenticator | Passkey, security key, OTP app | Can provide authentication evidence when verified under the proper protocol |
 
-Một laptop có thể chứa nhiều hồ sơ trình duyệt. Một hồ sơ có thể mất cookie. Một phiên còn hiệu lực có thể tồn tại trên thiết bị bị đánh cắp.
+One laptop can contain multiple browser profiles. One profile can lose cookies. A valid session can exist on a stolen device.
 
-Cũng không nên suy ra “đúng máy vật lý cũ” chỉ vì một passkey đã đăng ký xác thực thành công: cách lưu giữ và khả năng đồng bộ của credential còn tùy loại authenticator. Hãy ghi nhận chính xác bằng chứng đã được giao thức xác minh, thay vì suy diễn danh tính thiết bị từ tên gọi.
+Nor should "the exact old physical machine" be inferred merely because a registered passkey authenticated successfully: credential storage and syncability depend on the authenticator type. Record the exact evidence verified by the protocol rather than inferring device identity from labels.
 
-Trong mô hình dữ liệu, nên dùng các thuộc tính có nghĩa cụ thể:
+In the data model, attributes with specific meanings should be used:
 
 ```text
 browserContinuity = UNKNOWN
@@ -36,158 +36,158 @@ authenticatorEvidence = NOT_PRESENTED
 deviceNovelty = FIRST_SEEN
 ```
 
-Cấu trúc này dễ diễn giải hơn `trustedDevice=false`, vốn có thể che giấu nhiều nguyên nhân khác nhau.
+This structure is easier to interpret than `trustedDevice=false`, which can mask many distinct causes.
 
-## 3. Những nguồn dữ liệu thường được dùng
+## 3. Commonly used data sources
 
-### 3.1. Cookie nhận diện do máy chủ phát hành
+### 3.1. Server-issued recognition cookies
 
-Máy chủ có thể cấp một giá trị ngẫu nhiên, không chứa thông tin tài khoản ở dạng đọc được, để nhận diện sự liên tục của một môi trường trình duyệt. Giá trị đó được đối chiếu với bản ghi phía máy chủ hoặc một cấu trúc có bảo vệ tính toàn vẹn thích hợp.
+The server can issue a random value, containing no readable account information, to recognize the continuity of a browser environment. That value is checked against a server-side record or a structure with appropriate integrity protection.
 
-Các điểm thiết kế cần làm rõ:
+Design points to clarify:
 
-- Cookie được cấp trong hoàn cảnh nào?
-- Nó chỉ đánh dấu một môi trường đã quan sát, hay một môi trường đã trải qua xác thực?
-- Bản ghi có liên hệ với đúng tài khoản đang recovery hay không?
-- Nó đã hết hạn, bị thu hồi hoặc bị thay thế chưa?
-- Nếu bị sao chép, kẻ khác có thể làm hệ thống tưởng môi trường là quen thuộc không?
+- Under what circumstances was the cookie issued?
+- Does it only mark an observed environment, or an environment that underwent authentication?
+- Is the record bound to the exact account undergoing recovery?
+- Has it expired, been revoked, or been replaced?
+- If copied, could someone else make the system think the environment is familiar?
 
-Cookie nhận diện nên có cơ chế bảo vệ phù hợp với cách sử dụng, như `Secure`, `HttpOnly` khi không cần JavaScript truy cập và chính sách `SameSite` phù hợp với luồng. Các thuộc tính này giảm một số đường lộ hoặc sử dụng sai; chúng không biến cookie thành bằng chứng rằng người đang cầm thiết bị là chủ tài khoản.
+Recognition cookies should carry protections suited to their use, such as `Secure`, `HttpOnly` when JavaScript access is unnecessary, and a `SameSite` policy fitting the flow. These attributes reduce certain exposure or misuse paths; they do not turn a cookie into proof that the person holding the device is the account owner.
 
-Nếu cookie được định nghĩa chỉ để đánh giá rủi ro, không được dùng sự hiện diện của nó để cấp quyền xem dữ liệu riêng tư, đổi mật khẩu hoặc gỡ MFA.
+If a cookie is defined solely for risk evaluation, its presence must not be used to grant access to private data, change passwords, or remove MFA.
 
-### 3.2. Đặc điểm trình duyệt và hệ điều hành
+### 3.2. Browser and operating system characteristics
 
-Các đặc điểm như họ trình duyệt, hệ điều hành, ngôn ngữ hoặc loại thiết bị giúp mô tả môi trường. Tuy nhiên, chúng có thể thay đổi khi cập nhật phần mềm, chuyển cấu hình hoặc dùng tính năng bảo vệ quyền riêng tư. Một số giá trị do client gửi có thể bị giả lập.
+Characteristics such as browser family, operating system, language, or device type help describe the environment. However, they can change during software updates, profile switches, or privacy-protection features. Some client-sent values can also be spoofed.
 
-Không nên coi việc User-Agent giống nhau là bằng chứng hai yêu cầu đến từ cùng một thiết bị. Cũng không nên coi việc User-Agent thay đổi là bằng chứng có một kẻ khác đang truy cập.
+An identical User-Agent should not be treated as proof that two requests came from the same device. Nor should a changed User-Agent be treated as proof that someone else is accessing the account.
 
-### 3.3. Fingerprint tổng hợp
+### 3.3. Composite fingerprints
 
-Fingerprint kết hợp nhiều đặc điểm để ước lượng khả năng một môi trường trùng với lịch sử. Nó vẫn có thể:
+Fingerprints combine multiple characteristics to estimate the likelihood that an environment matches historical records. They can still:
 
-- Tách cùng một môi trường thành nhiều định danh khi cấu hình thay đổi.
-- Gộp các môi trường khác nhau khi đặc điểm giống nhau.
-- Bị bắt chước hoặc bị giảm chất lượng bởi cơ chế chống theo dõi.
-- Tạo rủi ro quyền riêng tư nếu thu thập quá nhiều thuộc tính.
+- Split the same environment into multiple identifiers when configuration changes.
+- Merge different environments when characteristics overlap.
+- Be mimicked or degraded by anti-tracking protections.
+- Create privacy risks if too many attributes are collected.
 
-Do đó, kết quả phù hợp thường là mức độ tương đồng và độ tin cậy, thay vì một lời khẳng định tuyệt đối về thiết bị vật lý.
+Accordingly, an appropriate output is usually a similarity level and confidence score rather than an absolute assertion about a physical device.
 
-### 3.4. Khóa được liên kết với môi trường hoặc ứng dụng
+### 3.4. Keys bound to an environment or application
 
-Nếu hệ thống có cơ chế đăng ký khóa và kiểm tra quyền kiểm soát khóa, nó có thể cung cấp thông tin mạnh hơn so với so khớp thuộc tính trình duyệt. Nhưng vẫn cần biết khóa được đăng ký sau loại xác minh nào, có thể bị sao chép hay đồng bộ không, và quyền mà bằng chứng đó được phép hỗ trợ.
+If a system has a mechanism to register a key and verify key possession, it can provide stronger information than matching browser attributes. Even so, it is still necessary to know what verification preceded key registration, whether the key can be copied or synced, and what privileges that evidence is allowed to support.
 
-Không tự coi mọi “device key” là một authenticator đủ điều kiện cho recovery. Điều đó phải được xác định bởi giao thức và chính sách đăng ký, sử dụng, thu hồi của chính hệ thống.
+Do not automatically treat every "device key" as a qualifying authenticator for recovery. That must be determined by the system's own protocol and registration, usage, and revocation policies.
 
-## 4. Dùng trạng thái có giải thích thay cho một cờ nhị phân
+## 4. Using explainable states instead of a binary flag
 
-Một mô hình minh họa có thể phân loại sự quen thuộc của môi trường như sau:
+An illustrative model can classify environment familiarity as follows:
 
-| Trạng thái | Ý nghĩa | Giới hạn |
+| State | Meaning | Limitation |
 | --- | --- | --- |
-| `KNOWN_RECENT` | Có dấu hiệu liên tục với môi trường đã được xác minh gần đây | Có thể bị lộ cookie hoặc bị chiếm thiết bị |
-| `KNOWN_STALE` | Có bản ghi phù hợp nhưng lần xác minh đã cũ | Không nên hưởng cùng mức thuận lợi như bản ghi còn mới |
-| `FIRST_SEEN` | Chưa có liên hệ đáng tin cậy với tài khoản này | Có thể là người dùng thật đổi thiết bị |
-| `UNKNOWN` | Không đủ dữ liệu để so sánh | Không đồng nghĩa với đã xác nhận thiết bị mới |
-| `CONFLICTING` | Các nguồn đưa ra dấu hiệu mâu thuẫn cần xử lý | Không tự đồng nghĩa có tấn công |
-| `REVOKED` | Liên hệ hoặc khóa nhận diện đã bị thu hồi | Không dùng bản ghi đó để giảm yêu cầu kiểm tra |
+| `KNOWN_RECENT` | Signs of continuity with a recently verified environment | Cookies can be leaked or the device compromised |
+| `KNOWN_STALE` | Matching record exists, but verification is old | Should not receive the same leniency as a fresh record |
+| `FIRST_SEEN` | No trusted association with this account yet | May be a real user switching devices |
+| `UNKNOWN` | Insufficient data to compare | Not equivalent to a confirmed new device |
+| `CONFLICTING` | Sources give contradictory signals needing handling | Does not automatically mean an attack |
+| `REVOKED` | Recognition association or key has been revoked | Do not use that record to relax checks |
 
-Các tên trạng thái trên là đề xuất thiết kế trong bài, không phải một chuẩn giao thức.
+The state names above are design proposals in this article, not a protocol standard.
 
-Ví dụ, cookie không xuất hiện nhưng kho lịch sử cũng đang lỗi thì nên ghi `UNKNOWN`, với nguyên nhân thiếu dữ liệu. Ghi `FIRST_SEEN` trong trường hợp này khiến hệ thống biến lỗi quan sát thành kết luận về người dùng.
+For example, if no cookie is present while the history store is also failing, record `UNKNOWN` with a missing-data reason. Recording `FIRST_SEEN` in that case makes the system turn an observation failure into a conclusion about the user.
 
-Tương tự, một bản ghi đã bị thu hồi không trở lại đáng tin chỉ vì cookie tương ứng vẫn được gửi lên.
+Similarly, a revoked record does not become trusted again merely because the corresponding cookie is still sent.
 
-## 5. Xây dựng lịch sử từ sự kiện đã xác minh
+## 5. Building history from verified events
 
-Một tín hiệu chỉ có ý nghĩa nếu lịch sử so sánh đáng tin cậy. Nếu mọi yêu cầu recovery đều tự thêm môi trường vào danh sách “đã biết”, người tấn công có thể gửi yêu cầu trước, chờ một thời gian rồi quay lại như thể đó là thiết bị quen thuộc.
+A signal is only meaningful if the comparison baseline is trustworthy. If every recovery request automatically adds the environment to a "known" list, an attacker can send requests ahead of time, wait a while, and return as if it were a familiar device.
 
-Cần phân biệt:
+Distinguish the following fields:
 
 ```text
-firstObservedAt       : lần đầu môi trường được quan sát
-lastObservedAt        : lần gần nhất có tương tác
-lastVerifiedAt        : lần gần nhất hoàn tất xác minh phù hợp
-verificationMethod    : phương thức dùng trong lần xác minh
-verificationContext   : đăng nhập, recovery hoặc đăng ký authenticator
-revokedAt             : thời điểm thu hồi, nếu có
+firstObservedAt       : first time the environment was observed
+lastObservedAt        : most recent interaction
+lastVerifiedAt        : most recent completion of appropriate verification
+verificationMethod    : method used during verification
+verificationContext   : sign-in, recovery, or authenticator registration
+revokedAt             : revocation timestamp, if any
 ```
 
-Một thời điểm quan sát cũ không tương đương với một lịch sử xác minh tốt. Nhiều lần thử thất bại cũng không làm môi trường trở nên đáng tin cậy.
+An old observation timestamp is not equivalent to a good verification history. Repeated failed attempts do not make an environment trustworthy either.
 
-Ví dụ quy tắc thiết kế:
+Example design rules:
 
-1. Ghi nhận môi trường được quan sát để phát hiện lạm dụng.
-2. Giữ trạng thái chưa xác minh khi người yêu cầu chỉ mở trang hoặc xin code.
-3. Chỉ cập nhật lịch sử đã xác minh sau một sự kiện đáp ứng chính sách.
-4. Ghi rõ nguồn của sự kiện, thời điểm và phạm vi sử dụng.
-5. Giữ việc cấp thêm quyền cho thiết bị là một quyết định riêng khi cần.
+1. Record observed environments for abuse detection.
+2. Keep an unverified status when a requester only opens a page or requests a code.
+3. Update verified history only after an event that satisfies policy.
+4. Record the event source, timestamp, and usage scope.
+5. Keep granting additional device trust as a separate decision when needed.
 
-Một recovery vừa hoàn tất có thể tạo bản ghi “đã xác minh qua recovery”. Không nên tự biến bản ghi đó thành “thiết bị đủ tin cậy để bỏ mọi kiểm tra”, đặc biệt khi thao tác tiếp theo là thay kênh recovery hoặc gỡ MFA.
+A newly completed recovery may create a "verified via recovery" record. It should not automatically turn that record into "a device trusted enough to bypass all checks," especially when the next operation is changing a recovery channel or removing MFA.
 
-## 6. Thiết bị mới phải được xét cùng bối cảnh recovery
+## 6. New device must be evaluated with recovery context
 
-Độ mới của môi trường cần được kết hợp với loại yêu cầu và bằng chứng người dùng còn giữ.
+Environment novelty must be combined with the request type and the evidence the user still holds.
 
-| Tình huống | Ý nghĩa của tín hiệu thiết bị mới | Hướng xử lý về chính sách |
+| Situation | Meaning of the new device signal | Policy handling direction |
 | --- | --- | --- |
-| Mất điện thoại, còn recovery code đã cấp từ trước | Là tình huống có thể dự kiến | Xác minh bằng chứng theo yêu cầu của tài khoản |
-| Quên mật khẩu, còn authenticator đã đăng ký | Môi trường mới chưa phủ nhận bằng chứng có thể xác minh | Dùng quy trình phù hợp với authenticator còn giữ |
-| Xin gỡ MFA ngay sau khi đổi email recovery | Là một phần của chuỗi cần xem kỹ hơn | Đánh giá lịch sử thay đổi và yêu cầu bằng chứng phù hợp |
-| Có cookie quen thuộc nhưng không còn bằng chứng recovery hợp lệ | Cookie không tự giải quyết việc thiếu bằng chứng | Không bỏ yêu cầu recovery tối thiểu |
-| Nhiều môi trường mới thử nhiều tài khoản | Có thể phản ánh tự động hóa | Kết hợp kiểm soát tốc độ và phân tích lạm dụng |
-| Chỉ thiếu cookie sau khi xóa dữ liệu trình duyệt | Có thể là mất dấu nhận diện | Chuyển sang nhánh không phụ thuộc cookie cũ |
+| Lost phone, still holds previously issued recovery code | An expected situation | Verify evidence as required by the account |
+| Forgot password, still holds registered authenticator | New environment does not invalidate verifiable evidence | Use the flow suited to the retained authenticator |
+| Requests MFA removal right after changing recovery email | Part of a sequence requiring closer inspection | Evaluate change history and require appropriate evidence |
+| Has familiar cookie but no valid recovery evidence left | Cookie does not resolve missing evidence | Do not waive minimum recovery requirements |
+| Many new environments trying many accounts | May reflect automation | Combine rate controls and abuse analysis |
+| Only missing cookie after clearing browser data | May be lost recognition state | Switch to a branch that does not depend on old cookies |
 
-Không để nhiều dấu hiệu tương quan tạo ra cảm giác có nhiều bằng chứng độc lập. “Không có cookie”, “fingerprint lạ” và “trình duyệt mới” có thể cùng xuất phát từ một lần tạo hồ sơ trình duyệt.
+Do not let multiple correlated indicators create the illusion of multiple independent pieces of evidence. "No cookie," "unfamiliar fingerprint," and "new browser" can all come from creating one new browser profile.
 
-Đối với thay MFA, OWASP khuyến nghị kiểm tra rủi ro như thiết bị hoặc vị trí mới, không chỉ dựa vào session đang hoạt động và thông báo khi phương thức bị thay đổi. Khi người dùng đã mất phương thức cũ, cần chuyển sang quy trình recovery thích hợp thay vì yêu cầu vô hạn yếu tố họ không còn giữ. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+For MFA replacement, OWASP recommends checking risks such as a new device or location rather than relying solely on an active session, and notifying when factors change. When a user has lost old factors, switch to an appropriate recovery flow instead of endlessly demanding factors they no longer hold. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-## 7. Từ tín hiệu đến hành động
+## 7. From signal to action
 
-Một chính sách có thể sử dụng tín hiệu thiết bị mới để:
+A policy can use the new device signal to:
 
-- Yêu cầu thêm bằng chứng độc lập mà người dùng còn có khả năng cung cấp.
-- Chuyển từ một phương thức có kênh nghi ngờ sang phương thức recovery khác được phép.
-- Tạm giữ thao tác nhạy cảm trong khi hoàn tất xem xét.
-- Giới hạn quyền của trạng thái recovery trước khi xác minh xong.
-- Phát thông báo qua kênh đã thiết lập phù hợp với chính sách.
-- Tăng mức quan sát lạm dụng cho giao dịch, nguồn yêu cầu hoặc cụm hành vi.
+- Request additional independent evidence that the user is still able to provide.
+- Switch from a method whose channel is suspect to another permitted recovery method.
+- Temporarily hold a sensitive operation while review completes.
+- Limit privileges of the recovery state before verification finishes.
+- Send notifications through established channels per policy.
+- Increase abuse monitoring for the transaction, request source, or behavior cluster.
 
-Các hành động này cần có lý do và phạm vi rõ ràng. Không khóa toàn bộ tài khoản chỉ vì một người ngoài gửi yêu cầu từ môi trường mới; điều đó có thể tạo đường gây từ chối dịch vụ.
+These actions must have clear reasons and scope. Do not lock the entire account just because an outsider sends requests from a new environment; doing so can create a denial-of-service vector.
 
-Thời gian chờ cũng không phải bằng chứng danh tính. Chờ đủ lâu không làm một cookie không rõ nguồn trở thành bằng chứng hợp lệ. Nếu dùng thời gian chờ, hệ thống vẫn cần điều kiện xác minh và cách xử lý khi người dùng báo yêu cầu không phải của họ.
+Waiting periods are not identity evidence either. Waiting long enough does not turn an unknown-origin cookie into valid evidence. If a waiting period is used, the system still needs verification conditions and a way to handle users reporting that the request was not theirs.
 
-**Thiết bị mới là đầu vào để lựa chọn mức kiểm tra; bằng chứng recovery mới là thứ phải được xác minh trước khi cấp lại quyền.**
+**New device is an input for selecting the level of scrutiny; recovery evidence is what must be verified before restoring access.**
 
-## 8. Một luồng đánh giá có thể triển khai
+## 8. An implementable evaluation flow
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu recovery] --> B[Thu thập dấu hiệu môi trường]
-    B --> C[Đối chiếu lịch sử đã xác minh của tài khoản]
-    C --> D[Phân loại độ mới và độ tin cậy]
-    D --> E[Kết hợp thao tác, lịch sử bảo mật và lạm dụng]
-    E --> F[Chọn phương thức recovery được phép]
-    F --> G[Xác minh bằng chứng]
-    G --> H[Đánh giá lại trước khi hoàn tất]
-    H --> I{Đủ điều kiện?}
-    I -->|Có| J[Hoàn tất và cập nhật trạng thái phù hợp]
-    I -->|Chưa| K[Bổ sung bằng chứng hoặc chuyển nhánh]
+    A[Receive recovery request] --> B[Collect environment indicators]
+    B --> C[Compare against account verified history]
+    C --> D[Classify novelty and confidence]
+    D --> E[Combine operation, security history, and abuse]
+    E --> F[Select permitted recovery methods]
+    F --> G[Verify evidence]
+    G --> H[Re-evaluate before completion]
+    H --> I{Eligible?}
+    I -->|Yes| J[Complete and update appropriate state]
+    I -->|Not yet| K[Add evidence or switch branch]
 ```
 
-Luồng có hai thời điểm đánh giá quan trọng:
+The flow has two critical evaluation points:
 
-**Khi bắt đầu:** xác định phương thức và các giới hạn phù hợp với thông tin hiện có.
+**At the start:** determine the methods and limits appropriate for currently available information.
 
-**Trước khi hoàn tất:** xác nhận bằng chứng còn hiệu lực, trạng thái tài khoản chưa thay đổi theo cách làm quyết định cũ mất hiệu lực và không có sự kiện quan trọng mới.
+**Before completion:** confirm that evidence is still valid, account state has not changed in a way that invalidates the prior decision, and no new significant events occurred.
 
-Việc gắn giao dịch recovery với môi trường khởi tạo có thể giúp phát hiện chuyển giao bất thường. Tuy nhiên, người dùng có thể hợp pháp mở email trên máy khác. Nếu hỗ trợ chuyển thiết bị, cần thiết kế bước chuyển giao rõ ràng và kiểm tra bằng chứng thích hợp; không dựa vào fingerprint khớp tuyệt đối, cũng không tự động bỏ mọi ràng buộc.
+Binding a recovery transaction to the initiating environment can help detect anomalous handoffs. However, a user may legitimately open an email on a different machine. If cross-device handoff is supported, design an explicit handoff step with appropriate evidence checks; neither rely on exact fingerprint matching nor automatically drop all bindings.
 
-Token vẫn phải được kiểm tra đúng tài khoản, mục đích, thời hạn và trạng thái sử dụng. Việc hai yêu cầu đồng thời sử dụng token cần được bảo vệ ở bước cập nhật trạng thái; chấm tín hiệu thiết bị không thay thế được cơ chế đó.
+Tokens must still be validated for the right account, purpose, expiry, and usage state. Concurrent use of a token by two requests must be guarded at the state-update step; device signal scoring cannot replace that mechanism.
 
-## 9. Mã giả phân loại môi trường
+## 9. Pseudocode for classifying an environment
 
-Đoạn mã giả sau minh họa cách giữ riêng các loại kết luận. Đây không phải mã hoàn chỉnh để cấp quyền recovery:
+The following pseudocode illustrates keeping different kinds of conclusions separate. It is not complete code for granting recovery authority:
 
 ```text
 function assessEnvironment(request, accountReference):
@@ -242,39 +242,39 @@ function assessEnvironment(request, accountReference):
     )
 ```
 
-Kết quả `KNOWN_RECENT` vẫn chỉ mô tả lịch sử nhận diện. Một bước khác phải xác minh session hoặc bằng chứng recovery và quyết định quyền được cấp.
+A `KNOWN_RECENT` result still only describes recognition history. Another step must verify the session or recovery evidence and decide what authority to grant.
 
-`accountReference` cần do máy chủ phân giải và kiểm soát. Không cho client gửi một `deviceId` tùy ý rồi dùng nó tra ra dữ liệu bảo mật của tài khoản khác.
+`accountReference` must be resolved and checked by the server. Do not allow the client to send an arbitrary `deviceId` and use it to look up another account's security data.
 
-Nếu hệ thống chỉ có dữ liệu xác suất, hàm so khớp nên trả thêm độ tin cậy và nguồn; không nên đổi sự tương đồng yếu thành một liên hệ đã xác minh.
+If the system only has probabilistic data, the matcher should also return confidence and source; weak similarity should not be converted into a verified association.
 
-## 10. Ba ví dụ dễ nhầm lẫn
+## 10. Three easily confused examples
 
-### 10.1. Người dùng thật vừa mất điện thoại
+### 10.1. Real user who just lost their phone
 
-Lan mất điện thoại chứa MFA. Cô dùng laptop mới và cung cấp recovery code đã được cấp từ trước.
+Lan loses the phone holding her MFA. She uses a new laptop and provides a previously issued recovery code.
 
-Hệ thống ghi nhận `FIRST_SEEN`, nhưng không từ chối chỉ dựa vào trạng thái này. Nó xác minh code, các yêu cầu bằng chứng tương ứng và lịch sử bảo mật liên quan. Nếu đủ điều kiện, luồng có thể tiếp tục theo chính sách recovery.
+The system records `FIRST_SEEN` but does not reject solely on this state. It verifies the code, corresponding evidence requirements, and relevant security history. If eligible, the flow can proceed per recovery policy.
 
-Điểm cần giữ là: laptop mới không làm code tự mất giá trị; code hợp lệ cũng không tự cho phép mọi thao tác ngoài phạm vi đã xác minh.
+The point to preserve is: a new laptop does not invalidate the code; a valid code does not automatically permit operations outside the verified scope.
 
-### 10.2. Kẻ tấn công có cookie quen thuộc
+### 10.2. Attacker holding a familiar cookie
 
-Kẻ tấn công sao chép được cookie nhận diện từ trình duyệt của nạn nhân rồi dùng nó khi xin gỡ MFA.
+An attacker copies a recognition cookie from the victim's browser and uses it when requesting MFA removal.
 
-Nếu cookie đó chỉ dùng để đánh giá rủi ro, việc nó khớp không cho phép bỏ xác minh. Ngay cả khi có session, thao tác nhạy cảm vẫn phải đáp ứng yêu cầu riêng và xem xét khả năng session bị chiếm quyền.
+If that cookie is only for risk evaluation, a match does not permit skipping verification. Even when a session exists, sensitive operations must still meet their own requirements and account for possible session hijacking.
 
-Đây là lý do “không phải thiết bị mới” không tương đương với “không có gian lận”.
+This is why "not a new device" does not equal "no fraud".
 
-### 10.3. Kẻ tấn công làm bẩn lịch sử
+### 10.3. Attacker polluting history
 
-Một môi trường lạ gửi yêu cầu recovery mỗi ngày nhưng không hoàn tất xác minh. Sau một tuần, hệ thống thấy `firstObservedAt` đã cũ.
+An unfamiliar environment sends recovery requests every day without completing verification. After a week, the system sees `firstObservedAt` is old.
 
-Nếu chính sách dựa vào tuổi quan sát để cấp trạng thái quen thuộc, kẻ tấn công đã làm giảm cảnh giác mà chưa chứng minh quyền sở hữu tài khoản. Lịch sử phải giữ riêng lần quan sát và lần xác minh; các yêu cầu này vẫn thuộc môi trường chưa có liên hệ đã xác minh.
+If policy relies on observation age to grant a familiar state, the attacker has lowered suspicion without proving account ownership. History must keep observations separate from verifications; these requests still belong to an environment with no verified association.
 
-## 11. Nhật ký và quyền riêng tư
+## 11. Logging and privacy
 
-Một bản ghi đánh giá nội bộ có thể như sau:
+An internal assessment record might look like this:
 
 ```json
 {
@@ -290,46 +290,46 @@ Một bản ghi đánh giá nội bộ có thể như sau:
 }
 ```
 
-Không cần ghi toàn bộ thuộc tính fingerprint để giải thích mọi quyết định. Có thể lưu nhóm đặc điểm cần thiết, reason code, chất lượng dữ liệu và phiên bản chính sách.
+It is unnecessary to log every fingerprint attribute to explain every decision. Store the needed feature group, reason codes, data quality, and policy version.
 
-Không ghi token recovery, session secret hoặc cookie thô vào nhật ký. Nếu cần liên kết sự kiện bằng định danh dẫn xuất, chọn cơ chế phù hợp với loại dữ liệu và mô hình đe dọa; băm một giá trị ít khả năng không tự ngăn việc suy đoán hoặc theo dõi.
+Do not write recovery tokens, session secrets, or raw cookies into logs. If events need to be correlated via a derived identifier, choose a mechanism suited to the data type and threat model; hashing a low-entropy value does not by itself prevent guessing or tracking.
 
-NIST xem đặc điểm thiết bị, trình duyệt và mạng là các dữ liệu có thể dùng trong giám sát session, đồng thời yêu cầu xét tác động quyền riêng tư của việc thu thập và lưu lịch sử. [NIST SP 800-63B-4, mục 5.3](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring)
+NIST treats device, browser, and network characteristics as data usable in session monitoring, while requiring evaluation of privacy impacts from collecting and storing history. [NIST SP 800-63B-4, section 5.3](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring)
 
-Đối với thiết kế trong bài, nên giới hạn dữ liệu vào mục đích bảo vệ tài khoản, có thời gian lưu rõ ràng và kiểm soát truy cập. Không dùng khả năng nhận diện môi trường recovery làm lý do mở rộng theo dõi người dùng sang các ngữ cảnh không liên quan.
+For the design in this article, limit data to account-protection purposes with clear retention periods and access controls. Do not use recovery environment recognition as an excuse to expand user tracking into unrelated contexts.
 
-## 12. Giao diện cho người dùng và người hỗ trợ
+## 12. Interfaces for users and support staff
 
-Trước khi xác minh, thông báo công khai không nên tiết lộ:
+Before verification, public notices should not disclose:
 
-- Tài khoản có bao nhiêu thiết bị đã biết.
-- Thiết bị gần nhất là loại nào.
-- Có session nào đang hoạt động.
-- Phương thức recovery nào vừa được thay đổi.
-- Tín hiệu cụ thể nào giúp yêu cầu vượt qua kiểm tra.
+- How many known devices the account has.
+- What kind of device was used most recently.
+- Whether any session is currently active.
+- Which recovery method was recently changed.
+- Which specific signal helped a request pass checks.
 
-Một thông báo có thể nói: “Để tiếp tục, hãy hoàn tất phương thức khôi phục được cung cấp.” Hướng dẫn cụ thể chỉ xuất hiện ở giai đoạn phù hợp và tránh lộ thông tin tài khoản cho người chưa được xác minh.
+A message might say: "To continue, complete the provided recovery method." Specific instructions should appear only at the appropriate stage and avoid leaking account details to unverified parties.
 
-Người hỗ trợ có thể cần reason code nội bộ, nhưng không được bỏ qua quy trình chỉ vì người gọi mô tả đúng tên máy, loại điện thoại hoặc trình duyệt. Đây là các thông tin có thể biết được mà không có quyền sở hữu tài khoản.
+Support staff may need internal reason codes, but must not bypass procedures just because a caller accurately describes a computer name, phone model, or browser. That information can be known without owning the account.
 
-Sau xác minh, hệ thống có thể cho người dùng xem và thu hồi các môi trường hoặc session được ghi nhận theo phạm vi hỗ trợ. Giao diện cần phân biệt “trình duyệt đã nhận diện” với “phương thức xác thực đã đăng ký”, để người dùng hiểu hành động thu hồi sẽ ảnh hưởng điều gì.
+After verification, the system can let users view and revoke recorded environments or sessions within supported scope. The UI should distinguish "recognized browsers" from "registered authentication methods" so users understand what revoking an item will affect.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Rủi ro phát sinh | Cách xử lý phù hợp hơn |
+| Mistake | Resulting risk | Better approach |
 | --- | --- | --- |
-| Không có cookie thì chặn recovery | Người mất thiết bị không thể trở lại | Có nhánh recovery không phụ thuộc thiết bị cũ |
-| Cookie khớp thì tự gỡ MFA | Cookie bị lộ trở thành đường chiếm quyền | Giữ yêu cầu bằng chứng cho thao tác nhạy cảm |
-| Nhận `isTrustedDevice=true` từ client | Client tự quyết định độ tin cậy | Phân loại phía máy chủ từ nguồn đã kiểm tra |
-| Mọi yêu cầu đều thêm thiết bị vào danh sách tin cậy | Có thể làm bẩn lịch sử | Tách quan sát khỏi xác minh |
-| Đòi fingerprint trùng tuyệt đối | Cập nhật phần mềm hoặc bảo vệ riêng tư gây lỗi | Cho phép trạng thái thiếu dữ liệu và nhánh thay thế |
-| Coi cùng IP là cùng thiết bị | Nhầm người dùng trong mạng chung | Giữ IP là tín hiệu mạng riêng |
-| Kho lịch sử lỗi thì mặc định thiết bị quen thuộc | Mất dữ liệu dẫn đến giảm kiểm tra | Dùng `UNKNOWN` và chính sách suy giảm rõ ràng |
-| Thiết bị bị thu hồi vẫn giảm rủi ro | Trạng thái thu hồi không có hiệu lực thực tế | Kiểm tra thu hồi trước khi hưởng tín hiệu thuận lợi |
-| Hoàn tất recovery là bỏ mọi hạn chế của thiết bị | Quyền mới vượt quá điều đã xác minh | Quyết định riêng việc cấp quyền và đăng ký authenticator |
+| Blocking recovery when no cookie is present | Users who lost their device cannot recover | Provide a recovery branch independent of old devices |
+| Auto-removing MFA when cookie matches | Exposed cookie becomes a takeover path | Keep evidence requirements for sensitive operations |
+| Accepting `isTrustedDevice=true` from client | Client decides its own trust level | Classify server-side from inspected sources |
+| Every request adds device to trusted list | History can be poisoned | Separate observation from verification |
+| Requiring exact fingerprint match | Software updates or privacy tools cause errors | Allow missing-data states and fallback branches |
+| Treating same IP as same device | Confuses users on shared networks | Keep IP as a separate network signal |
+| Defaulting to familiar device when history store fails | Data loss lowers scrutiny | Use `UNKNOWN` and explicit degradation policy |
+| Revoked device still reduces risk | Revocation has no practical effect | Check revocation before applying favorable signals |
+| Completing recovery lifts all device restrictions | New privileges exceed what was verified | Decide privilege grants and authenticator enrollment separately |
 
-## 14. Nguyên tắc thiết kế
+## 14. Design principles
 
-Một tín hiệu thiết bị mới tốt phải diễn đạt được hệ thống biết gì và chưa biết gì về môi trường gửi yêu cầu. Độ mới luôn tương đối với một tài khoản, một lịch sử đã xác minh và một khoảng thời gian có ý nghĩa.
+A good new device signal must express what the system knows and does not know about the requesting environment. Novelty is always relative to an account, a verified history, and a meaningful time span.
 
-Trong recovery, hãy dự kiến người dùng hợp pháp có thể đang ở môi trường hoàn toàn mới. Dùng tín hiệu đó để lựa chọn mức kiểm tra phù hợp, bảo vệ lịch sử khỏi bị làm bẩn và giữ việc cấp lại quyền phụ thuộc vào bằng chứng đã được xác minh.
+In recovery, expect that legitimate users may be in a completely new environment. Use the signal to select the appropriate level of scrutiny, protect history from poisoning, and keep restoring access dependent on verified evidence.

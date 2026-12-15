@@ -1,194 +1,194 @@
-# Dependency update: nâng cấp thư viện password hashing an toàn trong ứng dụng
+# Dependency Update: Safely Upgrading Password Hashing Libraries in Applications
 
-## 1. Vì sao cập nhật dependency là một phần của bảo mật mật khẩu?
+## 1. Why Are Dependency Updates Part of Password Security?
 
-Giả sử nền tảng học tập lưu mật khẩu bằng Argon2id, có salt ngẫu nhiên riêng cho mỗi hash và work factor đủ mạnh. Một ngày, nhóm phát triển cập nhật thư viện password hashing. Unit test đăng ký mới vẫn xanh, nhưng nhiều tài khoản cũ không thể đăng nhập vì phiên bản mới thay đổi cách chấp nhận tham số, giới hạn độ dài đầu vào hoặc API xác minh. Nhóm vận hành vội quay lại bản cũ dù bản đó đang có lỗi bảo mật.
+Suppose a learning platform stores passwords using Argon2id, with unique random salts per hash and a strong work factor. One day, the engineering team updates the password hashing library. Unit tests for new registrations stay green, yet many older accounts can no longer log in because the new release changed parameter validation, input length caps, or verification APIs. Operations rushes to roll back to the old version, even though that version has a security flaw.
 
-Đây không chỉ là “lỗi cập nhật package”. **Thư viện mật mã là một thành phần của giao thức lưu và xác minh mật khẩu**. Thay đổi dependency có thể ảnh hưởng:
+This is not merely a "package upgrade glitch." **Cryptographic libraries are part of the password storage and verification protocol.** Changing a dependency can affect:
 
-- Khả năng **verify các hash đã lưu từ nhiều năm trước**.
-- Thuật toán và tham số **hash mới**: Argon2id, bcrypt, scrypt, PBKDF2, salt, work factor, kiểu encoding.
-- Cách **xử lý Unicode, mật khẩu quá dài**, lỗi hash hỏng và exception.
-- Chi phí **CPU/RAM**, hiệu năng khi nhiều lượt đăng nhập đồng thời và nguy cơ DoS.
-- An toàn **supply chain**: nguồn package, lockfile, artifact, thư viện native, bản vá CVE.
-- Chiến lược **rolling deployment, rollback và nâng cấp hash** trên tài khoản thật.
+- Ability to **verify hashes stored years earlier**.
+- Algorithms and parameters for **new hashes**: Argon2id, bcrypt, scrypt, PBKDF2, salts, work factors, encoding.
+- Handling of **Unicode, overly long passwords**, corrupted hashes, and exceptions.
+- **CPU/RAM cost**, performance under concurrent logins, and DoS exposure.
+- **Supply-chain** safety: package origin, lockfiles, artifacts, native libraries, CVE patches.
+- **Rolling deployment, rollback, and hash-upgrade** strategies across real accounts.
 
-Trong chương **Cài đặt ứng dụng** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, bài **“Dependency update”** tập trung vào cách thay đổi những thành phần phần mềm này mà vẫn bảo đảm mục tiêu cốt lõi: lưu/xác minh mật khẩu chống dò đoán ngoại tuyến, không nhầm password hashing với mã hóa có thể giải mã, dùng salt đúng cách, chọn chi phí tính toán phù hợp và duy trì luồng đăng nhập an toàn.
+Within the **Application Implementation** chapter of **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, the **"Dependency update"** lesson focuses on changing these software components while upholding core security goals: storing and verifying passwords safely against offline guessing, distinguishing password hashing from reversible encryption, using salts properly, tuning computational cost, and maintaining secure login flows.
 
-Sau bài này, bạn cần:
+After this lesson, you will be able to:
 
-1. Nhận diện **dependency trực tiếp và bắc cầu** liên quan tới password hashing và crypto provider.
-2. Hiểu sự khác nhau giữa cập nhật **thư viện**, cập nhật **tham số KDF**, **chuyển thuật toán** và **đổi mật khẩu người dùng**.
-3. Thiết kế **compatibility test** với hash lịch sử, bao gồm Unicode, bcrypt 72 byte và phiên bản định dạng.
-4. Xây pipeline **kiểm tra nguồn gốc, lockfile, SBOM, advisory, thử nghiệm tải và triển khai từng bước**.
-5. Lập kế hoạch **rehash-on-login**, rollback không gây khóa tài khoản và giám sát rủi ro sau release.
+1. Identify **direct and transitive dependencies** tied to password hashing and cryptographic providers.
+2. Distinguish updating a **library**, updating **KDF parameters**, **migrating algorithms**, and **changing user passwords**.
+3. Design **compatibility tests** against historical hashes, including Unicode, 72-byte bcrypt, and format versions.
+4. Build a pipeline covering **provenance checks, lockfiles, SBOMs, advisories, load tests, and phased rollouts**.
+5. Plan **rehash-on-login**, non-locking rollbacks, and post-release risk monitoring.
 
-**Nguyên tắc:** đừng chỉ kiểm tra `hash(new_password)`. Đường triển khai phải bảo toàn khả năng **verify đúng dữ liệu cũ** và bảo vệ được **hash mới** ngay cả khi phiên bản package, runtime hoặc provider thay đổi.
+**Principle:** do not test only `hash(new_password)`. Deployment pipelines must preserve accurate **verification of legacy records** while protecting **new hashes** even across package, runtime, or provider changes.
 
-## 2. Dependency nào ảnh hưởng đến password hashing?
+## 2. Which Dependencies Affect Password Hashing?
 
-Không phải chỉ package mang tên `argon2`, `bcrypt` hay `password-hashing` mới quan trọng. Một ứng dụng thường có nhiều lớp:
+Packages named `argon2`, `bcrypt`, or `password-hashing` are not the only ones that matter. Applications span multiple layers:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đăng ký / đăng nhập / reset"] --> B["Password hashing adapter"]
+    A["App registration / login / reset"] --> B["Password hashing adapter"]
     B --> C["Argon2id / bcrypt / scrypt / PBKDF2 library"]
-    C --> D["Native crypto library hoặc runtime provider"]
-    D --> E["Hệ điều hành, CPU/RAM và thư viện hệ thống"]
-    A --> F["Framework HTTP, parser Unicode, session, rate limit"]
-    A --> G["Database driver và schema lưu verifier"]
-    A --> H["KMS / pepper / secret manager (nếu có)"]
+    C --> D["Native crypto library or runtime provider"]
+    D --> E["OS, CPU/RAM, and system libraries"]
+    A --> F["HTTP framework, Unicode parser, session, rate limit"]
+    A --> G["Database driver and verifier storage schema"]
+    A --> H["KMS / pepper / secret manager (if used)"]
     A --> I["Build, package registry, lockfile, CI/CD"]
 ```
 
-| Thành phần | Ví dụ | Rủi ro khi thay đổi |
+| Component | Examples | Risks when changed |
 | --- | --- | --- |
-| **Thư viện password hashing** | `argon2-cffi`, `bcrypt`, thư viện scrypt/PBKDF2 | Đổi API, exception, thuật toán mặc định, giới hạn input và tham số |
-| **Native binding/thư viện bắc cầu** | `cffi`, `libargon2`, mã native trong wheel | Thay đổi ABI, nền tảng CPU, cách xử lý bộ nhớ/lỗi |
-| **Crypto provider/runtime** | OpenSSL, Python `hashlib`, Java JCE, Node `crypto` | Khả năng hỗ trợ thuật toán, chế độ FIPS, cấu hình bảo mật, mã lỗi |
-| **Framework đăng nhập** | Bộ chuyển đổi input, middleware authentication | Thứ tự normalization, lookup, verify và MFA/step-up |
-| **Database/ORM** | Column type, collation, migration tool | Cắt chuỗi hash, encode sai, đọc metadata cũ không tương thích |
-| **KMS/pepper client** | SDK secret manager, HSM integration | Rotation, cache key, lỗi xác thực khi provider không sẵn |
-| **Build và artifact** | Package manager, lockfile, container image | Supply-chain compromise, dependency confusion, bản build không tái lập |
-| **Hạ tầng thực thi** | Linux/Windows image, architecture, RAM limit | Throughput, OOM, timeout và giới hạn đồng thời KDF |
+| **Password hashing library** | `argon2-cffi`, `bcrypt`, scrypt/PBKDF2 libs | Changes in API, exceptions, default algorithm, input/parameter bounds |
+| **Native bindings / bridge libraries** | `cffi`, `libargon2`, native code in wheels | ABI changes, CPU target differences, memory/error behavior |
+| **Crypto provider / runtime** | OpenSSL, Python `hashlib`, Java JCE, Node `crypto` | Algorithm availability, FIPS mode, security policies, error codes |
+| **Authentication framework** | Input converters, auth middleware | Ordering of normalization, lookup, verification, and MFA/step-up |
+| **Database / ORM** | Column types, collations, migration tools | Truncated hash strings, mis-encoding, incompatible metadata reads |
+| **KMS / pepper client** | Secret manager SDKs, HSM integration | Rotation, key caching, auth failures when provider is unavailable |
+| **Build and artifacts** | Package managers, lockfiles, container images | Supply-chain compromise, dependency confusion, unreproducible builds |
+| **Execution infrastructure** | Linux/Windows images, CPU arch, RAM limits | Throughput, OOMs, timeouts, and KDF concurrency caps |
 
-**Dependency trực tiếp** là thư viện ứng dụng khai báo rõ. **Dependency bắc cầu** là thư viện do package khác kéo theo. **System dependency** là thư viện/provider được cài trong runtime hoặc OS image. Một bản cập nhật “không sửa file password code” vẫn có thể thay đổi những lớp này.
+**Direct dependencies** are libraries the app explicitly declares. **Transitive dependencies** are pulled in by other packages. **System dependencies** are libraries/providers installed in the runtime or OS image. An update that "never touches password code files" can still alter these layers.
 
-### 2.1. Bốn thay đổi khác nhau cần ghi riêng
+### 2.1. Four Distinct Changes to Track Separately
 
-| Thay đổi | Ví dụ | Có cần password người dùng? |
+| Change | Example | Requires user password? |
 | --- | --- | --- |
-| Cập nhật phiên bản thư viện nhưng giữ thuật toán và policy | Bản vá `argon2-cffi` tương thích | Thường không cần đổi mật khẩu; vẫn phải test verify |
-| Nâng **work factor** cho hash mới | Tăng Argon2id `m/t/p` hoặc PBKDF2 iterations | Rehash cần **mật khẩu ứng viên đã verify**, không sửa metadata đơn thuần |
-| Chuyển thuật toán lưu mật khẩu | bcrypt sang Argon2id | Cần verify bằng thuật toán cũ rồi tạo hash mới sau khi có password hoặc reset hợp lệ |
-| Thay mật khẩu do lộ hoặc do người dùng chọn | Người dùng đặt passphrase mới | Phải tạo hash mới với **salt mới**; xử lý phiên/MFA theo chính sách |
+| Library version update keeping algorithm and policy | Compatible `argon2-cffi` patch | Usually no password change; still requires verify tests |
+| Raising **work factor** for new hashes | Raising Argon2id `m/t/p` or PBKDF2 iterations | Rehash requires a **verified candidate password**; never edit metadata alone |
+| Migrating storage algorithm | bcrypt to Argon2id | Must verify via old algorithm, then hash anew from password or valid reset |
+| Changing password due to breach or user choice | User sets a new passphrase | Must generate new hash with **fresh salt**; manage sessions/MFA per policy |
 
-Thay `pip install -U ...` không tự nâng những hash đã lưu. **Hash có work factor được lưu theo từng bản ghi**; thư viện mới cần xác minh dữ liệu lịch sử đúng cách.
+Running `pip install -U ...` does not upgrade existing stored hashes. **Hashes carry per-record work factors**; the new library must still verify historical records properly.
 
-## 3. Phát hiện nhu cầu cập nhật và xác định phạm vi rủi ro
+## 3. Detecting Update Needs and Scoping Risk
 
-Một cuộc cập nhật có thể xuất phát từ CVE, thông báo bảo mật của maintainer, lỗi tương thích runtime, yêu cầu FIPS, hết hạn hỗ trợ hoặc kế hoạch nâng mật độ tài nguyên cho Argon2id.
+Updates may be triggered by CVEs, maintainer advisories, runtime compatibility bugs, FIPS mandates, end-of-life notices, or plans to raise Argon2id resource cost.
 
-### 3.1. Triage một cảnh báo dependency
+### 3.1. Triaging a Dependency Advisory
 
-Không phải mọi cảnh báo “high severity” đều áp dụng trực tiếp tới đường verify mật khẩu. Ngược lại, package có điểm CVSS vừa phải nhưng cho phép bỏ qua xác minh có thể là sự cố nghiêm trọng.
+Not every "high severity" alert directly impacts password verification paths. Conversely, a medium CVSS flaw that permits bypassing verification can be a critical incident.
 
-Đặt các câu hỏi:
+Ask:
 
-1. Package bị ảnh hưởng **có thực sự nằm trong artifact production** không?
-2. Phiên bản bị ảnh hưởng có phù hợp với lockfile, container image và thư viện native đang chạy?
-3. Điều kiện khai thác là gì: input tùy ý từ client, hash trong database, secret bị lộ, quyền local hay chỉ một code path không dùng?
-4. Có **bản vá, workaround hoặc biện pháp cô lập tạm thời** không?
-5. Lỗi ảnh hưởng **bảo mật**, **khả dụng**, **tính đúng của password verify** hay **chi phí tài nguyên**?
-6. Có kiểm tra được đường tấn công ở môi trường staging bằng dữ liệu tổng hợp mà không đụng tài khoản thật?
-7. Nếu đang dùng thư viện native hoặc system OpenSSL, bản package Python/Node/Java đã phản ánh đúng phiên bản binary được chạy chưa?
+1. Is the affected package **actually packaged in the production artifact**?
+2. Does the affected version match the lockfile, container image, and running native library?
+3. What are the exploitation prerequisites: arbitrary client input, database hash tampering, leaked secrets, local access, or an unused code path?
+4. Is there a **patch, workaround, or temporary isolation control**?
+5. Does the flaw affect **confidentiality/integrity**, **availability**, **verification correctness**, or **resource cost**?
+6. Can the attack path be tested in staging using synthetic data without touching real accounts?
+7. If native libraries or system OpenSSL are involved, does the Python/Node/Java package metadata reflect the actual binary executed at runtime?
 
-**Không suy đoán mức độ ảnh hưởng chỉ từ tên thư viện.** Đọc advisory chính thức và đối chiếu phiên bản/đường mã khi lên kế hoạch thực tế. Đặc biệt, package **bị thay thế/từ bỏ hỗ trợ** có thể nguy hiểm dù chưa có advisory công khai.
+**Never infer severity from package name alone.** Read official advisories and trace actual versions and code paths when planning. Also remember that **unmaintained/abandoned** packages can pose serious risks even without a published CVE.
 
-### 3.2. Không tin một nguồn thông báo duy nhất
+### 3.2. Do Not Rely on a Single Advisory Feed
 
-Nguồn hữu ích gồm advisory của nhà phát triển, OSV/GitHub Security Advisories, dữ liệu CVE, thông báo distro/runtime và công cụ SCA. Kết quả quét có thể có false positive hoặc không thấy lỗi chưa công bố. Cần **kết hợp danh mục phần mềm đang chạy, mức độ sử dụng và threat model**, không xem một badge “no vulnerabilities” là chứng nhận an toàn hoàn toàn.
+Useful sources include maintainer advisories, OSV/GitHub Security Advisories, CVE feeds, distro/runtime notices, and SCA tools. Scanners can yield false positives or miss undisclosed flaws. Combine **running software inventory, actual usage, and threat modeling**—never treat a "zero vulnerabilities" badge as complete security proof.
 
-## 4. Bảo vệ supply chain khi nâng cấp
+## 4. Protecting the Supply Chain During Upgrades
 
-Quá trình cập nhật cũng là lúc ứng dụng tải code mới. Nếu package bị thay thế hoặc build pipeline bị chiếm, việc “vá CVE” có thể vô tình đưa code độc hại vào chính đường nhận mật khẩu.
+Upgrading is also when applications pull in new code. If a package is swapped or a build pipeline is hijacked, "patching a CVE" can inject malicious code directly onto the path receiving plaintext passwords.
 
-### 4.1. Chọn đúng package và nhà cung cấp
+### 4.1. Choosing the Right Package and Source
 
-- Dùng **tên package chính thức** từ dự án/registry tin cậy, tránh package tương tự tên (*typosquatting*).
-- Xác nhận repository, maintainer, chữ ký/attestation khi hệ sinh thái hỗ trợ và lịch sử phát hành.
-- Ưu tiên thư viện được duy trì, có security policy, test và bản vá; không tự viết thuật toán Argon2id/bcrypt.
-- Xem nguồn dependency được tải khi build: public registry, registry mirror nội bộ và khả năng **dependency confusion**.
-- Giới hạn quyền của CI/CD; không cho build script mới đọc bừa production pepper, token, secret manager hay credential môi trường.
+- Use the **official package name** from a trusted project/registry, watching for **typosquatting**.
+- Verify repositories, maintainers, signatures/attestations where supported, and release history.
+- Prefer maintained libraries with security policies, tests, and patches; never roll custom Argon2id/bcrypt implementations.
+- Audit where dependencies download from at build time: public registries, internal mirrors, and **dependency confusion** exposure.
+- Restrict CI/CD privileges; never let new install/build scripts read production peppers, tokens, secret managers, or environment credentials.
 
-### 4.2. Pin version và giữ lockfile
+### 4.2. Version Pinning and Lockfiles
 
-**Dependency manifest** ghi yêu cầu phiên bản; **lockfile** ghi phiên bản cụ thể, cây dependency và trong nhiều hệ sinh thái có integrity/hash. Khi cập nhật:
+**Dependency manifests** state version constraints; **lockfiles** record exact resolved versions, dependency trees, and often artifact integrity hashes. When updating:
 
-1. Chỉnh dependency manifest trong một pull request có giải thích.
-2. Tạo lại lockfile bằng package manager được hỗ trợ, review **cả manifest lẫn lockfile**.
-3. Giữ build production theo cơ chế **frozen/locked install**, không tự tải `latest` khi khởi động.
-4. Đảm bảo container/image, binary/native wheels và runtime được cố định hợp lý; lockfile không tự khóa toàn bộ dependency của OS.
-5. Lưu provenance của artifact và khả năng triển khai lại phiên bản cũ **đã biết an toàn** nếu cần.
+1. Edit the dependency manifest in a clearly explained pull request.
+2. Regenerate the lockfile using the supported package manager and review **both manifest and lockfile**.
+3. Keep production builds on **frozen/locked installs**, never downloading `latest` at runtime.
+4. Pin containers/base images, native wheels/binaries, and runtimes cleanly; lockfiles alone do not pin OS dependencies.
+5. Preserve artifact provenance and the ability to redeploy the **last known-good** release if needed.
 
-Lockfile bảo đảm tính nhất quán hơn giữa các môi trường, **không tự chứng minh package không độc hại**. Hash artifact xác minh nội dung tải được có khớp lockfile; nó không xác nhận maintainer có hành vi tốt hay mã không có lỗi.
+Lockfiles improve cross-environment consistency, but **do not prove packages are benign**. Artifact hashes check downloaded content against the lockfile; they do not verify maintainer trustworthiness or bug-free code.
 
-### 4.3. SBOM và khả năng truy vết
+### 4.3. SBOMs and Traceability
 
-Một **SBOM** (*Software Bill of Materials*) liệt kê thành phần và phiên bản của artifact, hữu ích khi hỏi “những instance nào đang dùng phiên bản crypto provider bị ảnh hưởng?”. SBOM cần có quy trình tạo, cập nhật và liên hệ tới bản build cụ thể; bản SBOM của development có thể khác container production.
+A **SBOM** (*Software Bill of Materials*) lists artifact components and versions, essential when answering "which instances run the affected crypto provider version?" Generate, update, and link SBOMs to specific builds; development SBOMs can differ from production containers.
 
-Nếu deploy qua nhiều vùng hoặc nhiều tenant, hãy biết **phiên bản nào đang chạy ở mỗi nơi**. Không thể đánh giá việc thư viện mới tương thích với hash cũ nếu không xác định được đa phiên bản trong giai đoạn rolling release.
+When deploying across regions or tenants, know **which versions run where**. You cannot evaluate backward compatibility safely during rolling releases without knowing every active version.
 
-## 5. Hợp đồng tương thích: dữ liệu password hash phải sống lâu hơn phiên bản package
+## 5. Compatibility Contract: Password Hash Data Outlives Package Versions
 
-Trong thực tế, hash có thể được tạo nhiều năm trước khi dependency được nâng cấp. **Backward compatibility** phải dựa trên định dạng lưu thực tế và các phiên bản đã từng sử dụng.
+In practice, hashes may have been created years before a dependency upgrade. **Backward compatibility** must rest on actual stored formats and every historical version ever deployed.
 
-### 5.1. Lưu dữ liệu có thể tự mô tả
+### 5.1. Store Self-Describing Data
 
-Với Argon2id, chuỗi PHC có dạng **minh họa**:
+For Argon2id, an **illustrative** PHC string looks like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ```
 
-Đây là mẫu cấu trúc, **không phải hash thực để xác minh**. Chuỗi chứa biến thể thuật toán, phiên bản, tham số tính toán, salt và verifier. Đối với bcrypt, một chuỗi hash thường mang prefix phiên bản, cost, salt và kết quả theo định dạng của bcrypt.
+This is a structural pattern, **not a valid hash for verification**. It carries algorithm variant, version, cost parameters, salt, and verifier. Bcrypt hash strings similarly embed version prefix, cost, salt, and output in bcrypt format.
 
-PBKDF2 và scrypt được gọi trực tiếp qua nhiều API không tự cung cấp một chuỗi chuẩn chung; ứng dụng cần lưu **tên thuật toán, salt, iterations hoặc `N/r/p`, độ dài digest và input policy**.
+PBKDF2 and scrypt called via low-level APIs lack a universal encoded format; applications must store **algorithm name, salt, iterations or `N/r/p`, digest length, and input policy**.
 
-| Metadata | Vai trò khi cập nhật | Lỗi cần tránh |
+| Metadata | Role during upgrades | Mistakes to avoid |
 | --- | --- | --- |
-| `algorithm` / prefix | Chọn đúng verifier cho hash lịch sử | Gọi duy nhất Argon2id cho cả bản ghi bcrypt cũ |
-| `algorithm_version` | Tương thích phiên bản định dạng/biến thể | Xóa tiền tố `$2b$` hoặc `$argon2id$` |
-| `salt` | Dẫn xuất lại đúng verifier | Sinh salt mới khi verify |
-| `cost / m,t,p / N,r,p / iterations` | Verify bằng tham số cũ | Thay số cost trong metadata mà không rehash |
-| `digest_length` / encoding | Xác định kích thước và biểu diễn kết quả | Cắt cột database khiến hash thiếu byte |
-| `input_policy_version` | Unicode/UTF-8, raw/NFC và xử lý byte | Đổi normalization ngầm làm login sai |
-| `pepper_key_version`, nếu có | Chọn đúng cách bảo vệ/secret theo chính sách | Chỉ còn khóa mới nên không verify được hash cũ |
-| `created_at` / `hash_updated_at` | Audit và đo tiến độ nâng cấp | Coi rehash là lần đổi mật khẩu của người dùng |
+| `algorithm` / prefix | Picks the right verifier for historical hashes | Routing legacy bcrypt records through Argon2id |
+| `algorithm_version` | Preserves format/variant compatibility | Stripping `$2b$` or `$argon2id$` prefixes |
+| `salt` | Re-derives matching verifier | Generating a new salt during verification |
+| `cost / m,t,p / N,r,p / iterations` | Verifies with historical parameters | Editing cost numbers in metadata without rehashing |
+| `digest_length` / encoding | Preserves result size and encoding | Truncating DB columns and dropping bytes |
+| `input_policy_version` | Unicode/UTF-8, raw/NFC, and byte rules | Silently changing normalization and breaking logins |
+| `pepper_key_version`, if used | Selects proper policy secret | Retaining only the newest key and breaking old verifications |
+| `created_at` / `hash_updated_at` | Auditing and tracking upgrade progress | Treating rehash as a user-initiated password change |
 
-### 5.2. Không dùng default mới làm công thức verify hash cũ
+### 5.2. Never Use New Creation Defaults to Verify Old Hashes
 
-Ví dụ thư viện có thể thay đổi **tham số mặc định khi tạo hash** qua các phiên bản. Điều này không có nghĩa mọi hash cũ cần được diễn giải bằng default mới. **Verifier** phải đọc tham số từ hash đã lưu; **hash mới** nên dùng profile được ứng dụng chọn và thử tải rõ ràng.
+A library upgrade may change **default hash-creation parameters**. That does not mean old hashes should be evaluated with the new defaults. **Verifiers** must read parameters from the stored hash; **new hashes** should use an explicit, load-tested application profile.
 
-Sai:
+Wrong:
 
 ```python
-# PHẢN VÍ DỤ: tự hash lại bằng salt mới rồi so toàn bộ chuỗi.
+# ANTI-PATTERN: re-hashes with a fresh salt and compares full strings.
 new_hash = password_hasher.hash(candidate_password)
 return new_hash == stored_hash
 ```
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ```python
-# Dùng API verify của thư viện có hỗ trợ định dạng lịch sử.
+# Calls library verify API supporting historical formats.
 return password_hasher.verify(stored_hash, candidate_password)
 ```
 
-Khi verify thất bại, **không tự động thử mọi thuật toán, mọi cách chuẩn hóa và mọi cost có thể nghĩ ra**. Việc đó mở rộng không gian mật khẩu được chấp nhận, làm tăng CPU/RAM và tạo kênh timing. Chọn verifier theo **metadata đáng tin cậy của server** và tập định dạng được phép.
+When verification fails, **do not loop through every conceivable algorithm, normalization, and cost**. Doing so widens accepted password equivalence classes, spikes CPU/RAM, and opens timing channels. Select verifiers strictly from **server-trusted metadata** and allowed formats.
 
-## 6. Những thay đổi dễ gây regression khi nâng cấp
+## 6. Changes That Commonly Cause Regressions on Upgrade
 
-| Nhóm thay đổi | Ví dụ có thể xảy ra | Test bắt buộc |
+| Change category | What can happen | Required test |
 | --- | --- | --- |
-| API | Đổi tên hàm, keyword, kiểu trả về | Compile/import và integration test |
-| Exception | Hash sai/hỏng ném loại lỗi khác | Sai mật khẩu không gây HTTP 500; hash hỏng bị xử lý an toàn |
-| Default Argon2id | Thay memory/time/parallelism mặc định | Pin profile, đo RAM/latency và kiểm tra hash mới |
-| bcrypt input | Thay hành vi với input vượt 72 byte | Regression cho đăng ký mới và verify legacy |
-| Unicode | Thay encoding, normalization hoặc tiền xử lý | Round-trip NFC/decomposed, emoji, whitespace |
-| Native ABI | Wheel/library không tương thích OS/CPU | Smoke test trong đúng container/architecture |
-| OpenSSL/FIPS | Provider/thuật toán không khả dụng hoặc có policy khác | Test đúng runtime/chế độ cấu hình |
-| Định dạng hash | Phân tích prefix hoặc delimiter chặt hơn | Verify fixture của từng định dạng lịch sử |
-| KMS/pepper | Thay SDK, retry và phiên bản khóa | Test lỗi KMS, rotation và không fail-open |
-| Performance | Thư viện mới tiêu CPU/RAM khác dù cost như cũ | Benchmark throughput, concurrency, p95/p99, peak RAM |
-| Thời gian xử lý | Nhánh tài khoản không tồn tại chạy khác tài khoản có hash | Test timing leak và account enumeration có kiểm soát |
-| Logging | Exception hoặc debug có nội dung request | Không rò password/OTP/pepper/hash vào log |
+| API | Renamed functions, keyword args, return types | Compile/import and integration tests |
+| Exceptions | Wrong/corrupted hashes throw different exception types | Wrong password never causes HTTP 500; bad hashes handled safely |
+| Argon2id defaults | Changed default memory/time/parallelism | Pin profile, measure RAM/latency, inspect new hashes |
+| bcrypt input | Changed handling for inputs > 72 bytes | Regression tests for new signups and legacy verification |
+| Unicode | Altered encoding, normalization, or preprocessing | Round-trip NFC/decomposed, emojis, whitespace |
+| Native ABI | Wheel/library incompatible with OS/CPU | Smoke test inside exact target container/architecture |
+| OpenSSL/FIPS | Provider/algorithm disabled or policy changed | Test on exact target runtime and configuration mode |
+| Hash parsing | Stricter prefix or delimiter checks | Verify fixtures for every historical format |
+| KMS/pepper | Changed SDK, retries, or key versioning | Test KMS outages, rotation, and no fail-open |
+| Performance | Newer library spends different CPU/RAM at identical cost | Benchmark throughput, concurrency, p95/p99, peak RSS |
+| Processing time | Missing-account path diverges in timing from hashed accounts | Controlled timing-leak and account-enumeration tests |
+| Logging | Exceptions or debug logs include request payloads | Verify logs contain no passwords/OTPs/peppers/hashes |
 
-### 6.1. Bcrypt: 72 byte là giới hạn byte, không phải ký tự
+### 6.1. Bcrypt: 72 Bytes Is a Byte Limit, Not Characters
 
-Nhiều triển khai bcrypt truyền thống xử lý tối đa **72 byte đầu vào**; có phiên bản thư viện **âm thầm cắt**, có phiên bản khác **báo lỗi** nếu vượt giới hạn. Một bản nâng cấp có thể biến đường verify legacy vốn chấp nhận mật khẩu dài thành lỗi `ValueError` hoặc trạng thái không đăng nhập được.
+Many traditional bcrypt implementations process at most the **first 72 bytes**; some library versions **silently truncate**, while others **raise errors** past that limit. An upgrade can turn legacy verification paths that previously accepted long passwords into `ValueError` failures or login lockouts.
 
-Ví dụ:
+Example:
 
 ```python
 password = "🔒" * 19
@@ -196,34 +196,34 @@ assert len(password) == 19
 assert len(password.encode("utf-8")) == 76
 ```
 
-Thiết kế an toàn:
+Safe design:
 
-- Với **mật khẩu mới** trên bcrypt, kiểm tra giới hạn byte và **không cắt âm thầm**; ưu tiên Argon2id khi phù hợp nhu cầu passphrase dài.
-- Với **hash bcrypt lịch sử**, biết rõ phiên bản và quy tắc xử lý input đã áp dụng khi tạo. Cần duy trì verifier tương thích **có kiểm soát** cho giai đoạn chuyển đổi.
-- Không thử nhiều phép cắt, NFC/NFKC, SHA-256 trước bcrypt theo kiểu đoán mò để làm người dùng “vào được”.
-- Cân nhắc nâng cấp sau verify thành công hoặc reset an toàn cho những tài khoản không thể chuyển đổi tương thích.
+- For **new passwords** on bcrypt, validate byte length and **never silently truncate**; prefer Argon2id when long passphrases are desired.
+- For **historical bcrypt hashes**, know the exact library version and input behavior used at creation. Keep a **controlled compatible verifier** during the transition window.
+- Never guess across multiple truncations, NFC/NFKC, or SHA-256 pre-hashes before bcrypt just to let users "get in."
+- Consider upgrading after successful verification or offering a safe reset for accounts that cannot migrate cleanly.
 
-**Không khẳng định mọi phiên bản bcrypt đều hành xử giống nhau.** Khi xây kế hoạch thực tế, đọc release notes của đúng thư viện/ngôn ngữ và kiểm thử bằng fixture sản xuất mô phỏng.
+**Do not assume all bcrypt versions behave identically.** Read release notes for your specific library and language, and test with simulated production fixtures.
 
-### 6.2. Argon2id: default không phải policy
+### 6.2. Argon2id: Library Defaults Are Not Policy
 
-Không để việc nâng package vô tình làm tất cả hash mới tốn RAM cao gấp nhiều lần hoặc yếu đi. Các profile `memory_cost`, `time_cost` và `parallelism` nên được **quản lý bằng cấu hình đã kiểm chứng** của ứng dụng.
+Do not let a package upgrade inadvertently multiply RAM usage across all new hashes or silently weaken them. `memory_cost`, `time_cost`, and `parallelism` should come from **vetted application configuration**.
 
-Nếu thư viện thay đổi default, chưa chắc là lỗi: cập nhật có thể phản ánh lời khuyên bảo mật mới. Tuy nhiên **việc thay work factor là một quyết định vận hành và bảo mật riêng**, cần benchmark trong điều kiện tải và đo tài nguyên.
+If a library raises its defaults, that may reflect updated security advice—yet **changing work factors is a distinct operational and security decision** requiring load benchmarks and capacity planning.
 
-### 6.3. PBKDF2, scrypt và crypto provider
+### 6.3. PBKDF2, scrypt, and Crypto Providers
 
-Nếu dùng `hashlib.pbkdf2_hmac` hoặc `hashlib.scrypt`, cập nhật Python/OpenSSL/OS có thể ảnh hưởng khả năng hỗ trợ thuật toán, memory cap, exception hoặc hiệu năng. Với Java, nhà cung cấp `SecretKeyFactory`/JCE và dạng mã hóa password cần được kiểm tra. Với Node.js, bản Node/OpenSSL có thể tác động các API `crypto`.
+When using `hashlib.pbkdf2_hmac` or `hashlib.scrypt`, Python/OpenSSL/OS updates can affect algorithm availability, memory caps, exceptions, or speed. In Java, check `SecretKeyFactory`/JCE providers and password encoding formats. In Node.js, Node/OpenSSL releases impact `crypto` APIs.
 
-Không chỉ chạy test ở máy phát triển: **test trong image và cấu hình gần giống production**, nhất là khi hệ thống có FIPS hoặc giới hạn RAM/cgroup khác nhau.
+Never run tests solely on developer machines: **test in images and configurations matching production**, especially with FIPS mode or differing cgroup RAM limits.
 
-## 7. Xây compatibility test với hash lịch sử
+## 7. Building Compatibility Tests with Historical Hashes
 
-Đây là phần quan trọng nhất của một dependency update trong dịch vụ xác thực: **một bản ghi có thể được tạo bởi phiên bản cũ, nhưng được xác minh bởi phiên bản mới**.
+This is the single most critical test suite in an auth dependency update: **a record created by an old version must verify accurately under the new version**.
 
-### 7.1. Dùng fixture nhân tạo, không lấy mật khẩu người dùng thật
+### 7.1. Use Synthetic Fixtures, Never Real User Passwords
 
-Lập bộ fixture có kiểm soát trong môi trường thử nghiệm:
+Build a controlled fixture corpus in test environments:
 
 ```text
 fixture_id
@@ -231,58 +231,58 @@ algorithm + version
 input_policy_version (raw_utf8, nfc_utf8, ...)
 cost parameters / known library generation
 stored_hash
-synthetic_password (chỉ trong test fixture)
+synthetic_password (test fixtures only)
 expected_verify_correct
 expected_verify_wrong
 ```
 
-Nguồn fixture nên bao gồm **các phiên bản từng chạy trong production**, không chỉ phiên bản hiện tại. Tạo chúng bằng công cụ thử nghiệm được phê duyệt và dữ liệu **giả lập**, không sao chép hash/mật khẩu thực sang repository.
+Fixtures must span **every version ever deployed to production**, not just the current release. Generate them using approved test tooling and **synthetic** data—never copy real production hashes or passwords into repositories.
 
-Nếu test chứa cặp password–hash, dùng password **không dùng ở bất kỳ tài khoản thật nào**. Đánh dấu fixture rõ ràng để không nhầm thành dữ liệu production; không ghi fixture secret vào logs CI nếu không cần.
+When storing test password–hash pairs, pick passwords **used on zero real accounts**. Label fixtures clearly so they are never mistaken for production data, and avoid printing fixture secrets in CI logs unnecessarily.
 
-### 7.2. Ma trận kiểm thử tối thiểu
+### 7.2. Minimum Test Matrix
 
-| Nhóm fixture | Verify đúng | Verify sai | Điều cần quan sát |
+| Fixture group | Verify match | Verify mismatch | What to observe |
 | --- | --- | --- | --- |
-| Argon2id với profile cũ | Có | Có | Đọc đúng `m,t,p` và salt lịch sử |
-| Argon2id profile hiện tại | Có | Có | Tạo hash mới đúng cấu hình, không phụ thuộc default |
-| bcrypt có password dưới 72 byte | Có | Có | Prefix, cost, Unicode |
-| bcrypt legacy từng xử lý input dài | Có điều kiện theo policy legacy | Có | Khác biệt truncate/exception ở phiên bản mới |
-| scrypt với `N,r,p` cũ | Có | Có | Giới hạn bộ nhớ và metadata server quản lý |
-| PBKDF2-HMAC-SHA256 với iterations cũ | Có | Có | Salt, số vòng và digest length |
-| Unicode NFC/decomposed | Có theo input policy | Có | Giữ tương thích chính sách lịch sử |
-| Whitespace và NUL | Có nếu legacy cho phép | Có | Không tự `trim()` hoặc cắt kiểu C-string |
-| Hash hỏng/truncated/algorithm lạ | Không | Không | Không cấp phiên; không để exception thành bypass |
-| Pepper key version lịch sử | Có nếu khóa còn được cho phép | Có | KMS không sẵn phải xử lý an toàn |
+| Argon2id with old profile | Yes | Yes | Reads historical `m,t,p` and salt properly |
+| Argon2id current profile | Yes | Yes | Creates new hashes per explicit config, ignoring defaults |
+| bcrypt with password < 72 bytes | Yes | Yes | Prefix, cost, Unicode |
+| Legacy bcrypt with long inputs | Conditional per legacy policy | Yes | Truncation vs. exception differences in newer release |
+| scrypt with old `N,r,p` | Yes | Yes | Memory limits and server-managed metadata |
+| PBKDF2-HMAC-SHA256 old iterations | Yes | Yes | Salt, iteration count, and digest length |
+| Unicode NFC/decomposed | Yes per input policy | Yes | Preserves historical policy compatibility |
+| Whitespace and NUL | Yes if legacy allowed | Yes | No implicit `trim()` or C-string truncation |
+| Corrupted/truncated/unknown hash | No | No | Never issues session; exceptions never bypass auth |
+| Historical pepper key version | Yes if key still permitted | Yes | KMS outage handled safely |
 
-Một hash hỏng không được “sửa” bằng cách bỏ kiểm tra và cấp phiên; phải từ chối an toàn, ghi sự kiện nội bộ vừa đủ và có đường khôi phục hợp lệ cho người dùng.
+Never "repair" a corrupted hash by skipping checks and issuing a session; reject safely, emit minimal internal events, and provide a valid user recovery path.
 
-### 7.3. Những phép kiểm không nên dùng
+### 7.3. Assertions to Avoid
 
-Không khẳng định hai hash tạo từ cùng password phải bằng nhau — **salt mới** làm chuỗi khác nhau. Không lấy sự trùng lặp của hash mới làm điều kiện pass.
+Never assert that two hashes generated from the same password are equal—**fresh salts** make strings differ. Never treat duplicate hash outputs as a passing condition.
 
-Các assertion có ích là:
+Useful assertions include:
 
-- `verify(stored_old_hash, correct_password)` thành công.
-- `verify(stored_old_hash, wrong_password)` thất bại.
-- Hash mới có **thuật toán, salt và cost hiện hành**.
-- Hệ thống không đổi `password_changed_at` chỉ vì rehash cùng mật khẩu.
-- Đường đăng nhập không bypass MFA/rate limit/session policy.
+- `verify(stored_old_hash, correct_password)` succeeds.
+- `verify(stored_old_hash, wrong_password)` fails.
+- New hashes carry **current algorithm, salt, and cost**.
+- `password_changed_at` does not change when merely rehashing the same password.
+- Login flow never bypasses MFA, rate limits, or session policies.
 
-## 8. Ví dụ Python: cố định Argon2id profile và thử tương thích
+## 8. Python Example: Pinning an Argon2id Profile and Testing Compatibility
 
-Đây là **mã minh họa cách dùng `argon2-cffi`**, không chạy trực tiếp trong bài học và không thay thế bước benchmark/QA. Nó tạo fixture tổng hợp và phân biệt hash với verify.
+This **illustrative snippet uses `argon2-cffi`**; it is not executed directly inside this lesson and does not replace benchmarking or QA. It generates synthetic fixtures and separates hashing from verification.
 
 ```python
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 
-# Chỉ minh họa cấu hình đã được ứng dụng lựa chọn.
-# Cần benchmark lại với CPU/RAM và concurrency production.
+# Illustrates an application-selected configuration only.
+# Benchmark against production CPU/RAM and concurrency.
 CURRENT_HASHER = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB (~64 MiB cho mỗi tác vụ).
+    memory_cost=65536,  # KiB (~64 MiB per job).
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -290,8 +290,8 @@ CURRENT_HASHER = PasswordHasher(
 
 
 def create_new_argon2id_hash(new_password: str) -> str:
-    # Trước khi gọi: password policy, compromised blocklist và Unicode
-    # normalization/encoding phải được áp dụng theo contract ứng dụng.
+    # Before calling: password policy, compromised blocklist, and Unicode
+    # normalization/encoding must be applied per application contract.
     return CURRENT_HASHER.hash(new_password)
 
 
@@ -299,32 +299,32 @@ def verify_existing_argon2id_hash(
     stored_hash: str, password_candidate: str
 ) -> bool:
     try:
-        # Lấy salt/cost từ stored_hash; không tạo salt mới khi verify.
+        # Uses salt/cost from stored_hash; never creates a new salt on verify.
         return CURRENT_HASHER.verify(stored_hash, password_candidate)
     except (InvalidHashError, VerificationError):
         return False
 ```
 
-Ví dụ round-trip:
+Round-trip example:
 
 ```python
 test_password = "Synthetic-Strong-Passphrase-For-Tests!🔒"
 first = create_new_argon2id_hash(test_password)
 second = create_new_argon2id_hash(test_password)
 
-assert first != second               # Hai salt ngẫu nhiên thường khác.
+assert first != second               # Two random salts normally differ.
 assert verify_existing_argon2id_hash(first, test_password)
 assert verify_existing_argon2id_hash(second, test_password)
 assert not verify_existing_argon2id_hash(first, "wrong-password")
 ```
 
-Trong test nâng cấp package, **không chỉ tạo fixture bằng package mới rồi test nó với chính package mới**. Việc đó kiểm tra đường hiện tại, không chứng minh tương thích ngược. Cần lưu **fixture synthetic đã được tạo bằng phiên bản lịch sử** rồi chạy verify bằng phiên bản chuẩn bị triển khai.
+When testing a package upgrade, **do not only generate fixtures with the new package and verify them with that same new package**. That tests current behavior, not backward compatibility. Save **synthetic fixtures created by historical versions** and verify them under the candidate upgrade.
 
-### 8.1. Dùng `check_needs_rehash` đúng mục đích
+### 8.1. Using `check_needs_rehash` Properly
 
-`argon2-cffi PasswordHasher` có API `check_needs_rehash(stored_hash)` để xem tham số trong hash có khác profile hiện tại hay không. Nhưng một **khác biệt tham số không chứng minh profile hiện tại mạnh hơn**. Nếu cấu hình bị thay thấp xuống do nhầm lẫn, gọi rehash sẽ vô tình **hạ chuẩn bảo mật**.
+`argon2-cffi PasswordHasher` exposes `check_needs_rehash(stored_hash)` to test whether a hash's parameters differ from the current profile. Yet a **parameter difference does not prove the current profile is stronger**. If configuration was mistakenly lowered, rehashing would silently **downgrade security**.
 
-Một đường đăng nhập tham khảo:
+Reference login path:
 
 ```python
 def verify_and_offer_rehash(
@@ -333,24 +333,24 @@ def verify_and_offer_rehash(
     if not verify_existing_argon2id_hash(stored_hash, candidate):
         return False, None
 
-    # Chỉ chạy khi policy hiện tại đã được phê duyệt là phù hợp;
-    # không dựa vào default thư viện mới hoặc dữ liệu client.
+    # Run only when current policy has been explicitly approved as appropriate;
+    # never rely on new library defaults or client data.
     if CURRENT_HASHER.check_needs_rehash(stored_hash):
-        return True, CURRENT_HASHER.hash(candidate)  # Salt mới.
+        return True, CURRENT_HASHER.hash(candidate)  # Fresh salt.
     return True, None
 ```
 
-Đây là **đề xuất hash mới**, chưa phải lệnh ghi DB. Production phải:
+This only **proposes a new hash**, not a DB write. Production must:
 
-1. Xác minh account/MFA/session và các điều kiện luồng đăng nhập.
-2. Kiểm soát ngân sách CPU/RAM trước khi làm rehash thứ hai.
-3. Dùng **compare-and-swap/conditional update** để tránh ghi đè mật khẩu vừa được đổi hoặc reset.
-4. Không thay `password_changed_at` nếu chỉ rehash cùng password.
-5. Có cơ chế xử lý trường hợp định dạng hash không nằm trong danh sách được hỗ trợ.
+1. Verify account/MFA/session and login policy requirements.
+2. Check CPU/RAM budget before executing the second rehash computation.
+3. Use **compare-and-swap / conditional updates** to avoid overwriting concurrent password changes or resets.
+4. Preserve `password_changed_at` when merely rehashing the same password.
+5. Handle records whose hash format is not on the allowlist.
 
-### 8.2. Ngoại lệ và API đổi giữa phiên bản
+### 8.2. Exceptions and API Changes Across Versions
 
-Một số phiên bản API có thể khác nhau về loại exception, typing hoặc hỗ trợ input. Bộ test phải xác nhận:
+Library versions can differ in exception types, typing, or input handling. Test suites must confirm:
 
 ```text
 correct password   -> verify succeeds
@@ -360,11 +360,11 @@ unsupported format -> controlled failure / recovery, never bypass
 resource limit     -> controlled rejection, no secret in error/log
 ```
 
-Không catch toàn bộ mọi exception rồi mặc định cấp quyền. Với lỗi hệ thống như KMS unavailable hoặc memory allocation failure, **không được coi là verify thành công**; cần xử lý availability riêng thay vì nuốt lỗi mà không giám sát.
+Never catch all exceptions and grant access by default. System errors such as KMS outages or memory allocation failures **must never be treated as successful verification**; handle availability explicitly instead of silently swallowing errors.
 
-## 9. Ví dụ Python: quy tắc tương thích PBKDF2 và Unicode
+## 9. Python Example: PBKDF2 Compatibility and Unicode Rules
 
-Để thấy vì sao dependency update liên quan nhiều hơn một version string, xét PBKDF2 được gọi trực tiếp. Ứng dụng phải lưu salt, iterations và quy tắc chuyển Unicode thành bytes.
+To see why dependency updates involve more than a version string, consider PBKDF2 called directly. The app must store salt, iterations, and the exact rule turning Unicode into bytes.
 
 ```python
 import hashlib
@@ -374,7 +374,7 @@ import unicodedata
 
 PBKDF2_PROFILE = {
     "algorithm": "pbkdf2_hmac_sha256",
-    "iterations": 600_000,  # Giá trị minh họa; kiểm tra policy thực tế.
+    "iterations": 600_000,  # Illustrative value; check real policy.
     "dklen": 32,
     "salt_bytes": 16,
     "input_policy": "nfc_utf8_v1",
@@ -413,7 +413,7 @@ def pbkdf2_verify_record(record: dict[str, object], password: str) -> bool:
             return False
         iterations = int(record["iterations"])
         if not 100_000 <= iterations <= 2_000_000:
-            return False  # Trần và floor phụ thuộc profile lịch sử thực.
+            return False  # Floor and ceiling depend on real historical profiles.
         salt = bytes.fromhex(str(record["salt_hex"]))
         expected = bytes.fromhex(str(record["digest_hex"]))
         if len(salt) != 16 or len(expected) != 32:
@@ -429,7 +429,7 @@ def pbkdf2_verify_record(record: dict[str, object], password: str) -> bool:
         return False
 ```
 
-Ví dụ:
+Example:
 
 ```python
 legacy_text = "Cafe\u0301-For-Test"
@@ -439,64 +439,64 @@ assert pbkdf2_verify_record(record, "Caf\u00e9-For-Test")
 assert not pbkdf2_verify_record(record, "Cafe-For-Test")
 ```
 
-**Lưu ý:** mã giới thiệu profile, encoding và validation metadata; không hoàn chỉnh cho production. Cần trần kích thước mật khẩu, quota KDF, bảo vệ giao dịch, input policy dành cho các hash legacy khác, MFA và log an toàn.
+**Note:** this illustrates profiles, encoding, and metadata validation; it is not production-complete. Add password size limits, KDF quotas, transaction protection, input policies for other legacy hashes, MFA, and safe logging.
 
-Khi cập nhật dependency hoặc runtime, nếu vô tình chuyển từ `raw_utf8_v0` sang `nfc_utf8_v1` cho **mọi hash cũ**, tập mật khẩu được chấp nhận sẽ thay đổi. **Không tự sửa metadata input policy theo mặc định mới**. Khi người dùng đổi/reset mật khẩu hoặc có một kế hoạch migration đã đánh giá, mới tạo hash mới theo policy tương ứng.
+When upgrading dependencies or runtimes, accidentally flipping `raw_utf8_v0` to `nfc_utf8_v1` across **all old hashes** changes the set of accepted passwords. **Never mutate `input_policy` metadata to match new defaults.** Only create hashes under the new policy when users change/reset passwords or through an evaluated migration plan.
 
-## 10. Rehash và migration: nâng thư viện không đồng nghĩa nâng mọi tài khoản
+## 10. Rehashing and Migration: Upgrading a Library Does Not Upgrade Accounts
 
-Một ứng dụng lâu năm có thể chứa nhiều loại hash:
+Long-lived applications often contain multiple hash types:
 
 ```text
-User A: Argon2id với m/t/p cũ
-User B: bcrypt cost cũ
-User C: PBKDF2-HMAC-SHA256 iterations cũ
-User D: scrypt N/r/p cũ
+User A: Argon2id with old m/t/p
+User B: legacy bcrypt cost
+User C: PBKDF2-HMAC-SHA256 old iterations
+User D: scrypt old N/r/p
 
-Ứng dụng mới: muốn tạo mọi hash mới bằng Argon2id profile hiện hành.
+New app goal: create all new hashes under the current Argon2id profile.
 ```
 
-Đường xử lý cần có **dispatcher theo metadata**, không chọn thuật toán chỉ dựa vào một biến global.
+The flow requires a **metadata-driven dispatcher**, not picking a single algorithm from one global setting.
 
 ```mermaid
 flowchart TD
-    A["POST /login: account + password"] --> B["Rate limit, giới hạn input và KDF concurrency"]
-    B --> C["Đọc hash + thuật toán + input policy từ DB"]
-    C --> D{"Định dạng lịch sử được phép?"}
-    D -->|Không| E["Từ chối an toàn / đường khôi phục"]
-    D -->|Có| F["Verify bằng thuật toán, salt, cost và encoding cũ"]
-    F --> G{"Password đúng?"}
-    G -->|Không| H["Lỗi chung; không cấp session"]
-    G -->|Có| I["Account state, MFA/step-up và risk policy"]
-    I --> J{"Cần rehash theo policy đã phê duyệt?"}
-    J -->|Không| K["Hoàn tất xác thực; session phù hợp"]
-    J -->|Có| L["Hash lại với salt mới + Argon2id profile hiện tại"]
-    L --> M["Conditional update, không ghi đè đổi mật khẩu"]
+    A["POST /login: account + password"] --> B["Rate limit, input bounds, and KDF concurrency"]
+    B --> C["Read hash + algorithm + input policy from DB"]
+    C --> D{"Historical format allowed?"}
+    D -->|No| E["Safe rejection / recovery path"]
+    D -->|Yes| F["Verify using old algorithm, salt, cost, and encoding"]
+    F --> G{"Password correct?"}
+    G -->|No| H["Generic error; no session issued"]
+    G -->|Yes| I["Account state, MFA/step-up, and risk policy"]
+    I --> J{"Needs rehash per approved policy?"}
+    J -->|No| K["Complete auth; appropriate session"]
+    J -->|Yes| L["Rehash with fresh salt + current Argon2id profile"]
+    L --> M["Conditional update, never overwrite password change"]
     M --> K
 ```
 
-### 10.1. Không thể rehash từ hash cũ nếu không có mật khẩu
+### 10.1. Cannot Rehash from an Old Hash Without the Password
 
-Password hashing **không phải mã hóa có thể giải mã**. Nếu chỉ có bcrypt/PBKDF2 hash cũ mà không có password, không thể tính `Argon2id(password)` mới từ verifier đó. Các lựa chọn thực tế:
+Password hashing **is not decryptable encryption**. Given only an old bcrypt/PBKDF2 hash without the password, you cannot compute a new `Argon2id(password)` from that verifier. Practical options:
 
-- **Rehash-on-login:** sau khi verify mật khẩu người dùng nhập đúng.
-- **Password change/reset có xác minh:** với tài khoản lâu không đăng nhập hoặc định dạng cũ phải loại bỏ.
-- **Duy trì verify legacy trong giai đoạn chuyển tiếp**: giám sát và đặt ngày ngừng hỗ trợ theo rủi ro.
+- **Rehash-on-login:** after verifying the user's submitted password.
+- **Verified password change/reset:** for dormant accounts or obsolete formats that must be retired.
+- **Keep legacy verification during a transition period**: monitor usage and set risk-based retirement dates.
 
-Không bao giờ yêu cầu logging password rõ “tạm thời để migration”. Không dùng reversible encryption cho mật khẩu để giải quyết vấn đề nâng cấp.
+Never log plaintext passwords "temporarily for migration." Never store passwords with reversible encryption to simplify future upgrades.
 
-### 10.2. Cập nhật có điều kiện để tránh race
+### 10.2. Conditional Updates to Prevent Races
 
-Giả sử:
+Suppose:
 
-1. Request A verify password cũ, bắt đầu tính hash Argon2id mới.
-2. Request B hoàn tất **đổi mật khẩu** và ghi hash cho password mới.
-3. Request A hoàn tất, ghi đè bằng hash của **password cũ**.
+1. Request A verifies the old password and starts computing a new Argon2id hash.
+2. Request B completes a **password change** and writes the new password's hash.
+3. Request A finishes and overwrites with the hash of the **old password**.
 
-Nếu không có điều kiện cạnh tranh, request A có thể làm password cũ hợp lệ trở lại.
+Without a concurrency check, request A resurrects the old password.
 
 ```sql
--- Pseudocode; cú pháp phụ thuộc hệ quản trị DB.
+-- Pseudocode; exact syntax depends on the DBMS.
 UPDATE accounts
 SET password_hash = :rehash_result,
     hash_updated_at = :now
@@ -505,214 +505,214 @@ WHERE account_id = :account_id
   AND credential_version = :expected_credential_version;
 ```
 
-Chỉ coi rehash thành công nếu số hàng cập nhật đúng yêu cầu. **Không tự cập nhật `password_changed_at` hoặc xóa cờ compromise** khi chỉ làm rehash. Luồng đổi/reset mật khẩu phải tăng `credential_version` và xử lý session phù hợp.
+Consider the rehash successful only when the expected row count updates. **Never update `password_changed_at` or clear compromise flags** on a mere rehash. Password change/reset flows must increment `credential_version` and handle sessions accordingly.
 
-### 10.3. Không tự hạ work factor khi cập nhật dependency
+### 10.3. Never Accidentally Lower Work Factors During Dependency Updates
 
-`check_needs_rehash` báo **khác profile**, không có nghĩa profile mới mạnh hơn. Có thể xảy ra trường hợp thư viện mới có default thấp hơn, test không phát hiện, và rehash khiến hàng nghìn hash bị **hạ chi phí**.
+`check_needs_rehash` flags **profile mismatch**, not whether the new profile is stronger. A new library version could ship a lower default that slips past tests, causing rehashing to **downgrade** thousands of hashes.
 
-Policy phải được **duyệt riêng**, ghi lại cấu hình hiện hành cùng lý do lựa chọn, benchmark và điều kiện phần cứng. Khi một tham số thay đổi, đánh giá **cả bảo mật và khả dụng**; đặc biệt Argon2id/scrypt có chi phí RAM.
+Policies must be **separately approved**, documenting current settings, rationale, benchmarks, and hardware conditions. Whenever parameters change, evaluate **both security and availability**—especially RAM usage for Argon2id/scrypt.
 
-## 11. Benchmark sau khi cập nhật: CPU, RAM, latency và nguy cơ DoS
+## 11. Post-Upgrade Benchmarking: CPU, RAM, Latency, and DoS Risk
 
-Hai phiên bản thư viện cùng chạy một hash với `m=65536, t=3, p=1` không nhất thiết có cùng latency trên mọi runtime, CPU hoặc binary. Cần benchmark **đúng artifact chuẩn bị deploy**.
+Two library versions computing `m=65536, t=3, p=1` will not necessarily exhibit identical latency across every runtime, CPU, or binary. Benchmark **the exact artifact scheduled for deployment**.
 
-### 11.1. Các phép đo cần có
+### 11.1. Measurements Needed
 
-| Chỉ số | Vì sao cần? |
+| Metric | Why it matters |
 | --- | --- |
-| Latency verify p50/p95/p99 | Người dùng và timeout có bị ảnh hưởng? |
-| Peak resident memory / RSS | Argon2id/scrypt có làm vượt memory limit? |
-| CPU utilization và throughput | Năng lực đăng nhập đồng thời sau upgrade |
-| Queue length/timeout/rejection | Backpressure có hoạt động? |
-| Số tác vụ KDF đồng thời | Có chặn DoS trước khi cạn RAM không? |
-| Tỷ lệ sai mật khẩu/exception | API có regression, case legacy bị từ chối không? |
-| Thời gian rehash và khối lượng rehash | Rolling upgrade có tạo thác tải không? |
-| Tỷ lệ MFA/login hoàn tất | Verify đúng có tiếp tục qua MFA và session không? |
+| Verify latency p50/p95/p99 | Will users or timeouts be affected? |
+| Peak resident memory / RSS | Could Argon2id/scrypt exceed memory limits? |
+| CPU utilization and throughput | Concurrent login capacity after upgrade |
+| Queue depth/timeouts/rejections | Is backpressure working? |
+| Concurrent KDF count | Prevents DoS before exhausting RAM? |
+| Wrong-password / exception rates | Any API regressions or legacy rejections? |
+| Rehash duration and volume | Will rolling upgrades trigger load spikes? |
+| MFA / login completion rate | Do valid passwords still proceed through MFA and sessions? |
 
-### 11.2. Ước lượng bộ nhớ song song
+### 11.2. Estimating Concurrent Memory
 
-Ví dụ một phép Argon2id dùng khoảng **64 MiB bộ nhớ làm việc** và instance cho chạy tối đa **24 phép KDF đồng thời**:
+For example, if one Argon2id operation uses roughly **64 MiB working memory** and an instance allows up to **24 concurrent KDFs**:
 
 ```text
-24 × 64 MiB = 1536 MiB ≈ 1,5 GiB
+24 × 64 MiB = 1536 MiB ≈ 1.5 GiB
 ```
 
-Đây chỉ là ước lượng sơ bộ; còn overhead của runtime, native library, web server, bộ đệm, các task khác và cơ chế allocator. **Không chọn concurrency bằng phép nhân này rồi triển khai luôn**; đo trên container với giới hạn thực tế, bao gồm cả rehash.
+This is a rough lower bound; add overhead for the runtime, native library, web server, buffers, other tasks, and the allocator. **Never pick concurrency from this multiplication alone and deploy blindly**; measure inside containers under real limits, including rehashes.
 
-Một update có thể tăng chi phí thêm dù không đổi policy. Nếu tải vượt ngưỡng, điều chỉnh **quota KDF, admission, queue hữu hạn, khả năng phục vụ hoặc lộ trình rollout**, không âm thầm hạ tham số hash để “chữa” CPU.
+An upgrade can increase resource usage even with an unchanged policy. If load exceeds limits, adjust **KDF quotas, admission control, bounded queues, capacity, or rollout pacing**—never silently lower hash parameters to "fix" CPU usage.
 
-### 11.3. Rate limiting và dummy verify
+### 11.3. Rate Limiting and Dummy Verification
 
-Để hạn chế timing leak/liệt kê tài khoản, hệ thống có thể thực hiện **dummy verify** khi account không tồn tại. Việc này có chi phí KDF thật. Sau khi nâng dependency, nếu latency hoặc RAM tăng, bot thử các định danh lạ có thể gây quá tải.
+To reduce timing leaks/account enumeration, systems may run a **dummy verification** when an account does not exist. That incurs real KDF cost. After upgrading a dependency, if latency or RAM rises, bots probing unknown identifiers can overload servers.
 
-Đặt rate limit đa chiều và giới hạn concurrency **trước** bước KDF. Không tạo dummy hash mới cho mỗi request, không để việc xử lý lỗi dependency khiến nhánh không có tài khoản chạy nhanh vượt trội.
+Enforce multi-dimensional rate limits and concurrency caps **before** KDF execution. Never generate a fresh dummy hash per request, and never let dependency error handling make non-existent-account paths dramatically faster.
 
-## 12. Triển khai theo giai đoạn, rollback và tính tương thích hai chiều
+## 12. Phased Rollout, Rollback, and Two-Way Compatibility
 
-Một bản cập nhật thư viện mật mã thường triển khai trên nhiều instance. Có lúc **bản cũ và bản mới cùng chạy**. Nếu bản mới tạo hash theo định dạng hay tham số mà bản cũ **không verify được**, người dùng có thể đăng nhập thành công trên instance mới nhưng thất bại ở instance cũ.
+Cryptographic library updates normally roll out across multiple instances. For a period, **old and new versions run side by side**. If the new version writes hashes with formats or parameters the old version **cannot verify**, users can log in on new instances yet fail on old ones.
 
-### 12.1. Compatibility matrix cho rolling deploy
+### 12.1. Rolling Deploy Compatibility Matrix
 
-| Kịch bản | Phiên bản cũ | Phiên bản mới | Yêu cầu |
+| Scenario | Old version | New version | Requirement |
 | --- | --- | --- | --- |
-| Verify hash legacy | Phải hoạt động theo quy tắc cũ | Phải tiếp tục hoạt động | Test với fixture lịch sử |
-| Verify hash tạo bởi bản mới | Có thể chưa hỗ trợ thuật toán/định dạng mới | Phải hoạt động | Không bật ghi định dạng mới trước khi mọi reader hỗ trợ |
-| Rehash-on-login | Có thể không biết profile mới | Có thể viết profile mới | Feature flag/compatibility gate |
-| Rollback application | Bản cũ phải verify dữ liệu đã được ghi khi nâng cấp | Bản mới có thể đã phát hành verifier mới | Kiểm tra rollback trước khi bật writer mới |
-| Rollback DB schema | Có thể mất metadata mới | Cần metadata đầy đủ | Ưu tiên schema additive/expand-contract |
+| Verify legacy hash | Must work per old rules | Must continue working | Test with historical fixtures |
+| Verify hash created by new version | May lack support for new algorithm/format | Must work | Never enable writing new format until all readers support it |
+| Rehash-on-login | May not know new profile | Can write new profile | Feature flag / compatibility gate |
+| Application rollback | Old version must verify data written during upgrade | New version may have issued new verifiers | Verify rollback before enabling new writer |
+| DB schema rollback | May lose new metadata | Requires complete metadata | Prefer additive / expand-contract schemas |
 
-### 12.2. Quy trình triển khai “reader trước, writer sau”
+### 12.2. "Reader First, Writer Second" Rollout Process
 
-1. **Đánh giá định dạng mới**: bản cũ có đọc được không? Nếu không, phải quyết định một giai đoạn tương thích.
-2. Triển khai bản mới có **khả năng verify cả cũ lẫn mới** nhưng **vẫn tạo hash theo profile cũ** trong giai đoạn đầu khi cần.
-3. Xác nhận toàn bộ instance và worker liên quan đã chạy reader tương thích.
-4. Bật việc tạo hash mới/rehash bằng **feature flag server-side** sau khi QA và benchmark.
-5. Giám sát error rate, thất bại đăng nhập, rehash, memory, MFA, khôi phục.
-6. Chỉ loại bỏ verifier legacy khi không còn account phụ thuộc hoặc có quy trình reset hợp lệ, và đã duyệt phương án rollback.
+1. **Assess new format:** can the old version read it? If not, plan a compatibility phase.
+2. Deploy the new version with **capability to verify both old and new**, while **still writing under the old profile** initially when needed.
+3. Confirm all instances and relevant workers run the compatible reader.
+4. Enable new hash creation / rehashing via a **server-side feature flag** after QA and benchmarks.
+5. Monitor error rates, login failures, rehashes, memory, MFA, and recovery.
+6. Retire legacy verifiers only once zero accounts depend on them or valid reset paths exist, and rollback implications are approved.
 
-Không chạy migration đồng loạt tự “chuyển hash” mà không có mật khẩu. Và **không** dùng một feature flag do client gửi để cho phép dùng thuật toán yếu hoặc bypass verify.
+Never run a mass migration "converting hashes" without user passwords. And **never** let a client-sent flag pick weak algorithms or bypass verification.
 
-### 12.3. Rollback code không tự rollback dữ liệu
+### 12.3. Rolling Back Code Does Not Roll Back Data
 
-Nếu package mới đã ghi Argon2id hash mà package cũ chỉ hỗ trợ bcrypt, quay code về bản cũ có thể khiến tài khoản mới/đã rehash **không đăng nhập được**. Rollback phải tính **tính tương thích của dữ liệu đã ghi**, không chỉ file image.
+If the new package wrote Argon2id hashes while the old package only understands bcrypt, rolling back code will **lock out** newly registered or rehashed accounts. Rollbacks must account for **compatibility with already-written data**, not just container images.
 
-Một kế hoạch phù hợp có thể giữ đường verifier mới trong bản rollback đã chuẩn bị trước, hoặc trì hoãn bật writer mới cho đến khi cửa sổ rollback an toàn. Không hạ đồng loạt hash mới về thuật toán yếu để tiện rollback nếu không có quyết định rủi ro và cơ chế an toàn.
+A sound plan keeps the new verifier path inside a pre-prepared rollback build, or delays enabling the new writer until the rollback window passes safely. Never mass-downgrade newly written hashes back to weak algorithms just for rollback convenience without an explicit risk decision and safe controls.
 
-## 13. Pipeline kiểm tra cập nhật dependency theo từng lớp
+## 13. Layered Verification Pipeline for Dependency Updates
 
-Một ví dụ workflow:
+Example workflow:
 
 ```mermaid
 flowchart TD
-    A["Nhận đề xuất / advisory cập nhật"] --> B["Xác nhận package, phiên bản, phạm vi ảnh hưởng"]
+    A["Receive update proposal / advisory"] --> B["Confirm package, version, and blast radius"]
     B --> C["Review source, lockfile, SBOM, changelog"]
-    C --> D["Build hermetic / frozen install từ nguồn tin cậy"]
-    D --> E["Static/security scan + kiểm tra artifact"]
-    E --> F["Test API/hash mới + fixture hash lịch sử"]
-    F --> G["Test Unicode, bcrypt 72 byte, exception, MFA"]
+    C --> D["Hermetic / frozen install build from trusted source"]
+    D --> E["Static/security scan + artifact check"]
+    E --> F["Test new API/hashes + historical hash fixtures"]
+    F --> G["Test Unicode, 72-byte bcrypt, exceptions, MFA"]
     G --> H["Benchmark CPU/RAM, concurrency, latency, DoS"]
-    H --> I{"Có tương thích và đạt guardrail?"}
-    I -->|Không| J["Giữ bản ổn định, sửa kế hoạch / blocker"]
-    I -->|Có| K["Canary + shadow metrics"]
-    K --> L["Triển khai reader tương thích"]
-    L --> M["Bật writer/rehash có kiểm soát"]
-    M --> N["Theo dõi, xử lý sự cố, cập nhật SBOM/tài liệu"]
+    H --> I{"Compatible and within guardrails?"}
+    I -->|No| J["Hold on stable release, fix plan / blockers"]
+    I -->|Yes| K["Canary + shadow metrics"]
+    K --> L["Deploy compatible readers"]
+    L --> M["Enable writer/rehash under control"]
+    M --> N["Monitor, handle incidents, update SBOM/docs"]
 ```
 
-### 13.1. Static scan và review không thay behavior test
+### 13.1. Static Scans and Reviews Do Not Replace Behavioral Tests
 
-Lint/test có thể xanh dù ứng dụng **không thể verify hash cũ**. Mặt khác, compatibility test có thể xanh nhưng package mới có vulnerability. Hai nhóm kiểm tra phải **cùng tồn tại**:
+Linters and unit tests can pass even when the app **cannot verify legacy hashes**. Conversely, compatibility tests can pass while the new package contains a vulnerability. Both test categories must **coexist**:
 
-- **Supply-chain/security review:** nguồn package, advisory, license, SBOM, lockfile, registry, artifact provenance.
-- **Behavior/cryptographic review:** hash/verify, salt, cost, input policy, exception, pepper, timing, migration, session, MFA.
-- **Operational review:** CPU/RAM, concurrency, load test, canary, rollback và runbook.
+- **Supply-chain/security review:** package origin, advisories, license, SBOM, lockfile, registry, artifact provenance.
+- **Behavioral/cryptographic review:** hash/verify, salt, cost, input policy, exceptions, pepper, timing, migration, sessions, MFA.
+- **Operational review:** CPU/RAM, concurrency, load tests, canary, rollback, and runbooks.
 
-### 13.2. Không chạy thử nghiệm trên tài khoản production
+### 13.2. Never Test Against Production Accounts
 
-Không sử dụng mật khẩu thật để tạo fixture. Nếu cần thống kê mức độ hash legacy, có thể query **metadata không chứa mật khẩu** từ cơ sở dữ liệu qua quy trình vận hành được phép; không đưa password hash hoặc dữ liệu định danh cần bảo vệ vào CI/log.
+Never use real passwords to build fixtures. To measure legacy hash counts, query **password-free metadata** through authorized operational procedures; never copy password hashes or sensitive identifiers into CI or logs.
 
-Việc thử password hash ở staging nên dùng dữ liệu **tổng hợp**. Không brute force hoặc fuzz tải lớn lên endpoint production để xem thư viện có chịu được không.
+Test password hashing in staging using **synthetic** data. Never brute-force or fuzz-load production endpoints to see whether a library holds up.
 
-## 14. Quan sát sau release: biết lỗi trước khi người dùng phải gọi hỗ trợ
+## 14. Post-Release Observability: Spot Failures Before Users Call Support
 
-Không chỉ dựa vào số package đã cập nhật. Đo **đường đăng nhập và trạng thái hash**:
+Do not track only whether the package number bumped. Measure the **login path and hash state**:
 
-| Chỉ số | Đọc như thế nào? |
+| Metric | How to read it |
 | --- | --- |
-| `login_verify_success_rate` | Giảm đột ngột có thể do regression, nhưng cũng do bot/tăng sai mật khẩu |
-| `login_verify_exception_rate` theo algorithm/profile | Tăng sau upgrade có thể là mất tương thích định dạng |
-| `login_legacy_profile_distribution` | Biết còn bao nhiêu hash bcrypt/PBKDF2/cost cũ |
-| `rehash_attempted/succeeded/conflicted` | Đo hiệu quả migration và race |
-| `argon2_verify_p95/p99` và RAM | Chi phí thư viện mới có vượt guardrail? |
-| `mfa_completion_rate` | Không nhầm password đúng với login hoàn tất |
-| `account_recovery_rate` | Tăng có thể báo hiệu người dùng bị khóa bởi lỗi verify |
-| `rate_limit_rejection_rate` | Tránh tưởng lỗi thư viện là do bị bot chặn |
-| `app_version / crypto_lib_version` | Định vị canary/instance bị lỗi |
+| `login_verify_success_rate` | Sudden drops may signal a regression, or bot/mistype surges |
+| `login_verify_exception_rate` by algorithm/profile | Post-upgrade spike often indicates format incompatibility |
+| `login_legacy_profile_distribution` | Shows remaining bcrypt/PBKDF2/old-cost hashes |
+| `rehash_attempted/succeeded/conflicted` | Tracks migration progress and races |
+| `argon2_verify_p95/p99` and RAM | Does the new library stay within guardrails? |
+| `mfa_completion_rate` | Avoid confusing right password with completed login |
+| `account_recovery_rate` | Spikes may show users locked out by verify bugs |
+| `rate_limit_rejection_rate` | Avoid mistaking library failures for bot blocking |
+| `app_version / crypto_lib_version` | Pinpoints failing canaries or instances |
 
-Audit event có thể ghi **tên thuật toán, profile, phiên bản thư viện, rule ID và kết quả**, nhưng **không ghi mật khẩu, token reset, TOTP, pepper, session cookie, request body**. Password hash là dữ liệu nhạy cảm có thể hỗ trợ tấn công ngoại tuyến; không đưa toàn bộ verifier vào hệ thống metrics công khai.
+Audit events may record **algorithm name, profile, library version, rule ID, and outcome**, yet **must never record passwords, reset tokens, TOTP codes, peppers, session cookies, or request bodies**. Password hashes are sensitive data that aid offline attacks; never publish full verifiers to broad metrics systems.
 
-### 14.1. Phân biệt lỗi khách hàng và lỗi hệ thống
+### 14.1. Separating Client Errors from System Failures
 
-| Dấu hiệu | Không nên kết luận vội | Hành động phù hợp |
+| Symptom | Do not jump to conclusions | Appropriate action |
 | --- | --- | --- |
-| Nhiều mật khẩu sai | Thư viện mới sai | Xem nguồn bot, rate limit và phân bố theo phiên bản |
-| Hash hỏng tăng ở phiên bản mới | Người dùng quên mật khẩu | Kiểm tra parser, encoding, DB column và compatibility |
-| Verify chậm | Kẻ tấn công chắc chắn đang hoạt động | So sánh KDF cost, library, CPU, RAM, rehash và workload |
-| MFA hoàn tất giảm | Lỗi hash duy nhất | Xem session/IdP/MFA cùng đợt deploy |
-| Nhiều tài khoản phải reset | Người dùng đặt mật khẩu kém | Có thể do mất tương thích bcrypt/Unicode/pepper |
+| More wrong passwords | New library is broken | Check bot origins, rate limits, and per-version breakdown |
+| Corrupted hashes rise on new release | Users forgot passwords | Inspect parser, encoding, DB column, and compatibility |
+| Slow verification | Attackers are definitely active | Compare KDF cost, library, CPU, RAM, rehash, and workload |
+| MFA completions drop | Only a hash bug | Check session/IdP/MFA changes in the same deploy |
+| Many accounts resetting passwords | Users chose weak passwords | Could stem from bcrypt/Unicode/pepper incompatibility |
 
-### 14.2. Runbook khi phát hiện regression nghiêm trọng
+### 14.2. Runbook When a Severe Regression Is Detected
 
-1. **Dừng mở rộng rollout**, tắt writer/rehash mới nếu feature flag cho phép và không hạ an toàn.
-2. Phân tách ảnh hưởng theo version/algorithm/profile, kiểm tra log **không có secret** và fixture synthetic.
-3. Nếu cần rollback, đảm bảo phiên bản nhận rollback **verify được tất cả định dạng đã được ghi**.
-4. Nếu có lỗ hổng bypass hoặc dữ liệu bị chiếm, chuyển incident response; đánh giá phiên đang hoạt động, reset và thông báo.
-5. Sửa tương thích/triển khai bản vá trong staging, rồi canary lại. Không “chữa” bằng cách bỏ exception và cấp session, tắt MFA hoặc giảm work factor tùy tiện.
+1. **Halt rollout expansion**, disable the new writer/rehash via feature flag if safe without weakening security.
+2. Isolate impact by version/algorithm/profile using **secret-free** logs and synthetic fixtures.
+3. Before rolling back, confirm the target rollback release **verifies all formats already written**.
+4. If a bypass or data compromise occurred, trigger incident response; evaluate active sessions, resets, and notifications.
+5. Fix compatibility/deploy patches in staging, then canary again. Never "fix" by swallowing exceptions to issue sessions, disabling MFA, or arbitrarily lowering work factors.
 
-## 15. Bảo mật các thao tác đăng ký, đăng nhập, reset và đổi mật khẩu sau cập nhật
+## 15. Security of Registration, Login, Reset, and Password Change After Updates
 
-Dependency update phải được thử **xuyên vòng đời**, không chỉ hàm hash:
+Dependency updates must be tested **across the entire lifecycle**, not just the `hash` function:
 
-| Luồng | Cần bảo đảm sau update |
+| Flow | What to verify after update |
 | --- | --- |
-| **Đăng ký** | Salt CSPRNG mới, password policy/Unicode nhất quán, hash với profile được duyệt |
-| **Đăng nhập** | Verify hash lịch sử đúng, lỗi chung, không account enumeration, rate limit trước KDF |
-| **MFA/step-up** | Không cấp full session ngay khi password đúng nếu còn MFA; grant scope hẹp |
-| **Đổi mật khẩu** | Xác thực lại, tạo hash với salt mới, revoke session theo chính sách |
-| **Reset mật khẩu** | Token entropy cao, hạn ngắn, dùng một lần, tạo hash/salt mới sau xác minh |
-| **Khôi phục MFA** | Không mặc định xóa MFA vì reset password hoặc thư viện lỗi |
-| **Rehash-on-login** | Sau verify đúng, cấu hình mới được duyệt, cập nhật có điều kiện |
-| **Pepper/KMS** | Đọc đúng key version, xử lý outage an toàn, không bỏ bước verify |
+| **Registration** | Fresh CSPRNG salt, consistent password/Unicode policy, approved hash profile |
+| **Login** | Accurate legacy hash verification, generic errors, no account enumeration, pre-KDF rate limit |
+| **MFA/step-up** | Never issue full session on password match alone if MFA remains; narrow pre-auth scope |
+| **Password change** | Reauthentication, new hash with fresh salt, session revocation per policy |
+| **Password reset** | High-entropy, short-TTL, single-use token; new hash/salt after verification |
+| **MFA recovery** | Never silently wipe MFA due to a password reset or library error |
+| **Rehash-on-login** | After valid match, approved new config, conditional update |
+| **Pepper/KMS** | Reads right key version, handles outages safely, never skips verification |
 
-### 15.1. Account enumeration trong giai đoạn upgrade
+### 15.1. Account Enumeration During Upgrades
 
-Khi thư viện mới xử lý exception khác, một lỗi hash hỏng có thể khiến backend trả `500` cho tài khoản tồn tại, trong khi định danh không tồn tại vẫn trả `401`. Đó là một **kênh liệt kê** có thể phát sinh sau dependency update.
+When a new library alters exception behavior, a corrupted-hash fault can make the backend return `500` for existing accounts while unknown identifiers return `401`. That creates an **enumeration channel** introduced by the dependency update.
 
-Kiểm thử phản hồi/status/timing cho trường hợp account có/không có và hash hợp lệ/hỏng. Không nhất thiết toàn bộ thời gian phản hồi phải bằng nhau tuyệt đối, nhưng nên giảm chênh lệch dễ khai thác, dùng dummy verify nếu thích hợp và có **quota để tránh DoS**.
+Test responses/statuses/timing across existing vs. missing accounts and valid vs. corrupted hashes. Whole-endpoint timing need not be mathematically identical, but minimize exploitable gaps, use dummy verification where suitable, and apply **quotas to prevent DoS**.
 
-### 15.2. Không đánh đổi hash mạnh để “đăng nhập lại được”
+### 15.2. Never Trade Strong Hashing Just to "Get Users Logged In Again"
 
-Nếu update làm bcrypt legacy thất bại cho một nhóm password Unicode dài, không giải quyết bằng cách chuyển toàn bộ ứng dụng sang `SHA256(password)` hoặc bỏ MFA. Cần duy trì verifier legacy có kiểm soát, hỗ trợ reset an toàn hoặc sửa input compatibility theo chính sách đã áp dụng trong quá khứ.
+If an update breaks legacy bcrypt for a set of long Unicode passwords, do not solve it by switching the entire app to `SHA256(password)` or disabling MFA. Maintain a controlled legacy verifier, provide safe resets, or restore historical input compatibility per past policy.
 
-**Không chấp nhận hash do client tự gửi thay password** nếu giao thức không được thiết kế để chống replay: hash có thể trở thành password-equivalent secret.
+**Never accept client-computed hashes in place of passwords** unless the protocol was explicitly designed against replay: a hash otherwise becomes a password-equivalent secret.
 
-## 16. Bộ kiểm thử cần có trước khi chấp thuận dependency update
+## 16. Required Test Suite Before Approving a Dependency Update
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| DU-01 | Tạo hash Argon2id mới sau update | Thuật toán/profile được duyệt, salt mới cho mỗi hash |
-| DU-02 | Verify hash Argon2id tạo bởi phiên bản cũ | Đúng password thành công, sai password thất bại |
-| DU-03 | Verify bcrypt legacy dưới 72 byte | Vẫn tương thích prefix/cost/input policy |
-| DU-04 | bcrypt legacy đã chấp nhận password dài | Có kế hoạch tương thích rõ; không khóa tài khoản ngoài dự kiến |
-| DU-05 | Tạo password bcrypt mới vượt 72 byte | Không cắt âm thầm; từ chối rõ hoặc dùng KDF phù hợp |
-| DU-06 | Verify PBKDF2 iterations cũ | Sử dụng salt/cost lịch sử, không tự áp iterations mặc định mới |
-| DU-07 | Verify scrypt N/r/p cũ | Không bị lỗi crypto provider/giới hạn RAM không dự kiến |
-| DU-08 | Unicode NFC, decomposed, emoji, whitespace | Hành vi theo input policy của từng tài khoản |
-| DU-09 | Hash malformed/truncated/algorithm không hỗ trợ | Từ chối an toàn, không cấp phiên, không lộ lỗi nội bộ |
-| DU-10 | Pepper key version cũ | Verify hợp lệ theo chính sách và secret tương ứng |
-| DU-11 | KMS/pepper không khả dụng | Không fail-open hoặc bỏ pepper |
-| DU-12 | Hai lần hash cùng password | Hash thường khác do salt; cả hai verify đúng |
-| DU-13 | Wrong password | Không nâng hash/không cấp phiên |
-| DU-14 | Rehash do nâng cost | Sau verify đúng, salt mới, update có điều kiện |
-| DU-15 | Rehash cũ chạy cùng password change | Không ghi đè password mới |
-| DU-16 | Rehash không phải đổi password | Giữ nguyên `password_changed_at` |
-| DU-17 | Hash mới của instance canary gặp instance cũ | Verify được hoặc writer mới vẫn tắt |
-| DU-18 | Rollback sau khi có hash mới | Bản rollback còn đọc được format đã ghi |
-| DU-19 | API password verify ném exception mới | Mapping lỗi an toàn, không `500` rò dữ liệu hoặc bypass |
-| DU-20 | Account không tồn tại và hash tồn tại bị lỗi | Không có thông điệp/timing rõ rệt để liệt kê tài khoản |
-| DU-21 | Bot gửi request KDF đồng thời | Quota CPU/RAM, queue và rate limit giữ tải an toàn |
-| DU-22 | Argon2id/scrypt benchmark ở container production-like | p95/p99, peak RSS và throughput đạt guardrail |
-| DU-23 | Đăng nhập đúng nhưng MFA chưa hoàn tất | Không cấp full session |
-| DU-24 | Password reset bằng token còn hiệu lực | Token dùng một lần, hash mới với salt mới |
-| DU-25 | Thư viện mới được build lại trên OS/architecture khác | Verify fixture và smoke test vẫn đúng |
-| DU-26 | CI chạy với lockfile | Reproducible/frozen install, dependency source đúng |
-| DU-27 | SBOM và advisory scan | Artifact có inventory và cảnh báo được triage |
-| DU-28 | Log/tracing khi lỗi verify | Không chứa password, verifier, pepper, token hoặc OTP |
-| DU-29 | Cập nhật có thay đổi default cost | Cấu hình server hiện hành vẫn được kiểm soát rõ |
-| DU-30 | Failover/rolling deploy nhiều instance | Kết quả verify nhất quán trên mọi instance |
+| DU-01 | Create new Argon2id hash after update | Approved algorithm/profile, fresh salt per hash |
+| DU-02 | Verify Argon2id hash created by old version | Right password succeeds, wrong password fails |
+| DU-03 | Verify legacy bcrypt < 72 bytes | Prefix/cost/input policy remain compatible |
+| DU-04 | Legacy bcrypt that previously accepted long passwords | Explicit compatibility plan; no unexpected account lockouts |
+| DU-05 | Create new bcrypt password > 72 bytes | No silent truncation; clear rejection or suitable KDF |
+| DU-06 | Verify old PBKDF2 iterations | Uses historical salt/cost, not new default iterations |
+| DU-07 | Verify old scrypt `N/r/p` | No unexpected crypto provider or RAM-limit errors |
+| DU-08 | Unicode NFC, decomposed, emojis, whitespace | Behavior matches each account's input policy |
+| DU-09 | Malformed/truncated/unsupported hash | Safely rejected, no session, no internal errors leaked |
+| DU-10 | Old pepper key version | Verifies accurately per policy and corresponding secret |
+| DU-11 | KMS/pepper unavailable | No fail-open or skipping pepper |
+| DU-12 | Hash same password twice | Hashes normally differ via salt; both verify cleanly |
+| DU-13 | Wrong password | No rehash / no session |
+| DU-14 | Rehash due to cost increase | After valid match, fresh salt, conditional update |
+| DU-15 | Old rehash races with password change | Does not overwrite new password |
+| DU-16 | Rehash is not a password change | Preserves `password_changed_at` |
+| DU-17 | New hash from canary hits old instance | Verifies cleanly or new writer stays disabled |
+| DU-18 | Rollback after new hashes exist | Rollback release still reads written formats |
+| DU-19 | Verify API throws a new exception | Safe error mapping, no data-leaking `500` or bypass |
+| DU-20 | Missing account vs. existing account with bad hash | No clear message/timing channel enumerating accounts |
+| DU-21 | Bots send concurrent KDF requests | CPU/RAM quotas, queues, and rate limits keep load safe |
+| DU-22 | Argon2id/scrypt benchmark in prod-like container | p95/p99, peak RSS, and throughput meet guardrails |
+| DU-23 | Valid login with incomplete MFA | No full session issued |
+| DU-24 | Password reset with valid token | Single-use token, new hash with fresh salt |
+| DU-25 | New library rebuilt on different OS/arch | Fixtures and smoke tests pass |
+| DU-26 | CI runs with lockfile | Reproducible/frozen install, verified dependency source |
+| DU-27 | SBOM and advisory scan | Artifact inventoried and advisories triaged |
+| DU-28 | Logs/tracing on verification error | Contain no password, verifier, pepper, token, or OTP |
+| DU-29 | Update changes library default cost | Application's explicit server config remains enforced |
+| DU-30 | Failover/rolling deploy across instances | Consistent verification outcomes everywhere |
 
-### 16.1. Mẫu pytest cho hành vi quan trọng
+### 16.1. `pytest` Sample for Key Behaviors
 
 ```python
 def test_new_argon2id_hash_uses_fresh_salt():
@@ -735,80 +735,80 @@ def test_pbkdf2_nfc_contract():
     assert not pbkdf2_verify_record(record, "Cafe test!")
 ```
 
-Test trên giúp bảo vệ hợp đồng hiện tại nhưng **không thay thế fixture hash lịch sử**. Cần bổ sung test với dữ liệu synthetic được tạo ở các phiên bản đã từng deploy, integration test với database/KMS/session và test tải/rolling rollback. Không chạy lại quá nhiều phép KDF nặng không cần thiết trong từng build; có thể tách suite nhanh và suite compatibility/performance chạy ở pipeline được kiểm soát.
+These tests protect the current contract, yet **do not replace historical hash fixtures**. Add tests using synthetic data created under previously deployed versions, integration tests with DB/KMS/sessions, and load/rolling-rollback tests. Avoid running excessive heavy KDF operations in every quick build; split fast unit suites from controlled compatibility/performance pipelines.
 
-## 17. Tình huống thực hành: cập nhật bcrypt gây lỗi đăng nhập
+## 17. Practical Scenario: Bcrypt Upgrade Breaks Logins
 
-Một dịch vụ có lịch sử:
+A service has this history:
 
-1. Nhiều năm trước dùng bcrypt; thư viện cũ **âm thầm cắt input sau 72 byte**.
-2. Sau đó cho phép người dùng nhập passphrase Unicode rất dài, nhưng giao diện **không kiểm tra byte UTF-8**.
-3. Nhóm phát triển cập nhật package bcrypt để vá lỗi; phiên bản mới bắt đầu **báo lỗi cho input vượt 72 byte** thay vì xử lý như trước.
-4. Test chỉ tạo password mới dài dưới 72 byte và verify chính hash mới, nên CI xanh.
-5. Khi phát hành, một nhóm tài khoản cũ không đăng nhập được; nhóm hỗ trợ đề nghị “tắt bcrypt verify, cho vào bằng OTP email”.
+1. Years ago it used bcrypt; the older library **silently truncated inputs after 72 bytes**.
+2. Later, users were allowed to enter very long Unicode passphrases, while the UI **did not check UTF-8 byte length**.
+3. The team upgraded the bcrypt package to patch a bug; the new version began **throwing errors on inputs over 72 bytes** instead of behaving as before.
+4. Tests only created new passwords under 72 bytes and verified those same new hashes, so CI passed.
+5. After release, a group of older accounts could not log in; support suggested "disabling bcrypt verification and letting them in via email OTP."
 
-### Phân tích
+### Analysis
 
-**Nguyên nhân gốc:** bộ test không có fixture và chính sách tương thích cho input bcrypt legacy. Đổi hành vi ở ranh giới **thư viện × encoding × password policy**, không phải chỉ lỗi vài tài khoản “gõ sai”.
+**Root cause:** the test suite lacked fixtures and a compatibility policy for legacy bcrypt inputs. Behavior changed at the intersection of **library × encoding × password policy**, not because users "mistyped."
 
-**Đề xuất “tắt verify để vào bằng email” không an toàn** nếu email không phải kênh khôi phục đủ bảo đảm và có thể làm bypass MFA. Không được đổi nguồn chứng minh quyền truy cập chỉ để sửa regression.
+**The suggestion to "skip verification and let users in via email" is unsafe** if email is not a sufficiently assured recovery channel and can bypass MFA. Never swap access-proof standards just to patch over a regression.
 
-### Kế hoạch giải quyết hợp lý
+### Sound Resolution Plan
 
-1. **Ngăn rollout mở rộng**, ghi nhận nhóm tài khoản có thể bị ảnh hưởng qua metadata/log an toàn.
-2. Tạo fixture synthetic tái hiện chính xác kiểu hash/password dài dưới **phiên bản cũ**.
-3. Đánh giá và triển khai **verifier legacy tương thích có phạm vi hẹp** hoặc quy trình reset có xác minh độc lập. Không đưa phép cắt âm thầm vào đường tạo hash mới.
-4. Khi verify legacy thành công, **rehash sang Argon2id** với salt/cost hiện hành, kiểm soát việc thay đổi input policy và bảo vệ ghi đè đồng thời.
-5. Đảm bảo MFA/session/rate limit không bị bỏ qua, kể cả khi có nhánh fallback.
-6. Cập nhật CI bằng fixtures, kiểm thử Unicode 72-byte và ma trận rolling deployment/rollback.
-7. Sau khi đủ tài khoản chuyển đổi, mới lên kế hoạch loại bỏ verifier legacy theo mức rủi ro.
+1. **Halt rollout expansion** and estimate affected accounts via safe metadata/logs.
+2. Create synthetic fixtures reproducing the exact long-password hash behavior under the **old version**.
+3. Evaluate and deploy a **narrowly scoped compatible legacy verifier** or an independently verified reset flow. Never reintroduce silent truncation into new hash creation.
+4. Once legacy verification succeeds, **rehash to Argon2id** with current salt/cost, controlling any input-policy change and guarding against concurrent overwrites.
+5. Ensure MFA, session controls, and rate limits stay enforced even along fallback branches.
+6. Update CI with fixtures, 72-byte Unicode tests, and rolling-deployment/rollback matrices.
+7. Only after enough accounts have migrated should legacy verifiers be scheduled for risk-based retirement.
 
-### Câu hỏi thảo luận
+### Discussion Questions
 
-1. Vì sao unit test tạo hash mới rồi verify ngay chưa đủ chứng minh dependency update an toàn?
-2. Hash bcrypt chứa salt/cost, vậy tại sao vẫn có thể có lỗi đăng nhập sau nâng package?
-3. Vì sao **72 byte** khác 72 ký tự, nhất là với emoji?
-4. Tại sao không thể chuyển bcrypt cũ sang Argon2id chỉ bằng cách lấy hash cũ?
-5. Nếu bản mới tạo format mà bản cũ không verify được, rollback code có còn an toàn không?
-6. Khi `check_needs_rehash()` trả `True`, điều gì phải được xác minh trước khi tạo hash mới?
-7. Vì sao cần giới hạn số KDF chạy đồng thời cả khi dùng dummy verify cho tài khoản không tồn tại?
-8. Tại sao không nên đưa password hash fixture từ tài khoản thật lên repository để test?
-9. Nếu xảy ra lỗi KMS/pepper sau update, tại sao không được tạm bỏ pepper?
-10. Cần ghi những metrics nào để phát hiện lỗi compatibility trong vài phút đầu của canary?
+1. Why are unit tests that hash and immediately verify new passwords insufficient to prove a dependency upgrade is safe?
+2. Since bcrypt hashes embed salt and cost, why can login errors still happen after upgrading the package?
+3. Why are **72 bytes** different from 72 characters, especially with emojis?
+4. Why can't old bcrypt hashes be converted to Argon2id using only the old hashes?
+5. If the new version writes a format the old version cannot verify, is a code rollback still safe?
+6. When `check_needs_rehash()` returns `True`, what must be verified before creating the new hash?
+7. Why bound concurrent KDF executions even when using dummy verification for non-existent accounts?
+8. Why must real users' password hashes never be committed as test fixtures?
+9. If KMS/pepper fails after an update, why can't pepper be temporarily skipped?
+10. Which metrics help detect compatibility regressions within the first minutes of a canary?
 
-## 18. Checklist triển khai dependency update
+## 18. Dependency Update Implementation Checklist
 
-- [ ] Xác định dependency trực tiếp/bắc cầu, crypto provider, native library và runtime production thực tế.
-- [ ] Đọc advisory, release notes, breaking changes và trạng thái duy trì của package.
-- [ ] Xác thực nguồn registry, artifact, lockfile, provenance; cập nhật SBOM của build.
-- [ ] Dùng frozen/locked install trong CI/CD; không tải `latest` không kiểm soát lúc chạy.
-- [ ] Ghi rõ **password hashing profile** của ứng dụng, không phụ thuộc vào default mới.
-- [ ] Lưu thuật toán, salt, work factor, input policy và pepper version để verify hash lịch sử.
-- [ ] Có **synthetic fixtures của các phiên bản từng triển khai**, không sử dụng mật khẩu người dùng thật.
-- [ ] Test đúng/sai/hỏng format, Unicode, NUL, whitespace, bcrypt 72 byte, exception và KMS lỗi.
-- [ ] Với Argon2id/scrypt, benchmark CPU, RAM, latency p95/p99 và concurrency trên image production-like.
-- [ ] Giữ rate limit, dummy verify có quota, chống account enumeration, MFA và session.
-- [ ] Phân biệt **dependency update**, **rehash**, **đổi mật khẩu** và **pepper rotation**.
-- [ ] Chỉ rehash sau verify đúng, dùng salt/cost mới được duyệt và conditional update.
-- [ ] Không đổi `password_changed_at` hoặc xóa compromise flag chỉ vì rehash.
-- [ ] Kiểm tra **reader trước writer**, dual-version rolling deploy và tính tương thích rollback.
-- [ ] Có canary, feature flag server-side, metrics, alert và runbook dừng rollout.
-- [ ] Không log password, token, OTP, pepper hay password hash vào báo cáo test/production.
-- [ ] Đảm bảo mọi đường đăng ký, đăng nhập, đổi/reset và MFA recovery vẫn an toàn sau update.
+- [ ] Identify direct/transitive dependencies, crypto providers, native libraries, and exact production runtimes.
+- [ ] Read advisories, release notes, breaking changes, and package maintenance status.
+- [ ] Verify registry origins, artifacts, lockfiles, and provenance; update the build SBOM.
+- [ ] Use frozen/locked installs in CI/CD; never pull unpinned `latest` at runtime.
+- [ ] Explicitly declare the application's **password hashing profile**, never relying on new defaults.
+- [ ] Store algorithm, salt, work factor, input policy, and pepper version to verify historical hashes.
+- [ ] Maintain **synthetic fixtures across all previously deployed versions**, using zero real user passwords.
+- [ ] Test valid/wrong/malformed formats, Unicode, NUL, whitespace, 72-byte bcrypt, exceptions, and KMS failures.
+- [ ] For Argon2id/scrypt, benchmark CPU, RAM, p95/p99 latency, and concurrency on a production-like image.
+- [ ] Preserve rate limits, quota-bounded dummy verify, anti-enumeration, MFA, and sessions.
+- [ ] Distinguish **dependency updates**, **rehashing**, **password changes**, and **pepper rotation**.
+- [ ] Rehash only after valid verification, with new approved salt/cost and conditional updates.
+- [ ] Never alter `password_changed_at` or clear compromise flags solely for a rehash.
+- [ ] Verify **reader before writer**, dual-version rolling deploys, and rollback compatibility.
+- [ ] Prepare canaries, server-side feature flags, metrics, alerts, and rollout-halt runbooks.
+- [ ] Never log passwords, tokens, OTPs, peppers, or password hashes in test or production reports.
+- [ ] Confirm registration, login, change/reset, and MFA recovery remain secure after the upgrade.
 
-**Điểm cần nhớ:** **dependency update của password hashing là thay đổi bảo mật, dữ liệu và vận hành cùng lúc**. Cập nhật library để nhận bản vá là cần thiết, nhưng phải bảo toàn khả năng verify những hash lịch sử, kiểm soát rõ thuật toán/salt/cost/Unicode, đề phòng thay đổi API và hành vi bcrypt 72-byte, đồng thời đo tải KDF và bảo vệ nguồn package. Triển khai theo giai đoạn, có ma trận tương thích/rollback, chỉ rehash sau xác minh thành công và không bao giờ đánh đổi MFA, phiên hay chất lượng mật mã để xử lý regression.
+**Remember:** **updating a password hashing dependency is simultaneously a security, data, and operational change**. Updating libraries for security patches is essential, yet you must preserve verification of historical hashes, explicitly control algorithms/salts/costs/Unicode, guard against API and 72-byte bcrypt behavioral changes, measure KDF load, and protect package provenance. Roll out in phases with a compatibility/rollback matrix, rehash only after successful verification, and never sacrifice MFA, session security, or cryptographic rigor to work around regressions.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn KDF, salt, work factor, pepper và nâng cấp thuật toán/hash.
-- OWASP, [Software Component Verification Standard](https://owasp.org/www-project-software-component-verification-standard/) — đánh giá thành phần phần mềm và quản lý rủi ro dependency.
-- OWASP, [Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html) — kiểm soát nguồn gốc, dependency và build.
-- OpenSSF, [Scorecard](https://securityscorecards.dev/) — tín hiệu về thực hành bảo mật dự án mã nguồn mở; không thay thế code review.
-- OpenSSF, [SLSA](https://slsa.dev/) — provenance và mức bảo vệ chuỗi cung ứng build.
-- OSV, [Open Source Vulnerabilities](https://osv.dev/) — cơ sở dữ liệu advisory cho dependency mã nguồn mở.
-- Python, [`argon2-cffi PasswordHasher` API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — verify, profile và `check_needs_rehash`.
-- Python, [`bcrypt` package](https://pypi.org/project/bcrypt/) — release notes/version-specific behavior, đặc biệt giới hạn đầu vào bcrypt.
-- Python, [`hashlib` — PBKDF2 và scrypt](https://docs.python.org/3/library/hashlib.html) — API và phụ thuộc runtime/provider.
-- IETF, [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — tham số Argon2id, định dạng và cân nhắc memory hardness.
-- IETF, [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt và tham số chi phí.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — quản lý xác thực và lưu memorized secrets theo mức bảo đảm áp dụng.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF selection, salts, work factors, peppers, and algorithm/hash upgrades.
+- OWASP, [Software Component Verification Standard](https://owasp.org/www-project-software-component-verification-standard/) — software component evaluation and dependency risk management.
+- OWASP, [Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html) — provenance, dependency, and build controls.
+- OpenSSF, [Scorecard](https://securityscorecards.dev/) — signals on open-source security practices; does not replace code review.
+- OpenSSF, [SLSA](https://slsa.dev/) — build provenance and supply-chain integrity levels.
+- OSV, [Open Source Vulnerabilities](https://osv.dev/) — advisory database for open-source dependencies.
+- Python, [`argon2-cffi PasswordHasher` API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — verification, profiles, and `check_needs_rehash`.
+- Python, [`bcrypt` package](https://pypi.org/project/bcrypt/) — release notes/version-specific behavior, especially bcrypt input limits.
+- Python, [`hashlib` — PBKDF2 and scrypt](https://docs.python.org/3/library/hashlib.html) — APIs and runtime/provider dependencies.
+- IETF, [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id parameters, format, and memory-hardness considerations.
+- IETF, [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt and cost parameters.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — managing authentication and storing memorized secrets at applicable assurance levels.

@@ -1,23 +1,23 @@
-# Active và retired key
+# Active and retired keys
 
-Khi Authorization Server (AS) ký access token JWT, không có nghĩa khóa ký đó phải tồn tại mãi mãi. Khóa có thể được thay định kỳ, bị thu hồi khẩn cấp khi lộ, hoặc hết thời gian được phép tạo chữ ký mới. Tuy nhiên, **dừng dùng một khóa để ký token mới không đồng nghĩa lập tức ngừng xác minh những token hợp lệ đã được ký bằng khóa ấy**.
+When an Authorization Server (AS) signs JWT access tokens, that signing key does not have to remain in service forever. A key may be replaced on a schedule, urgently revoked on exposure, or reach the end of its permitted window for creating new signatures. However, **stopping use of a key to sign new tokens does not mean immediately stopping verification of valid tokens already signed with that key**.
 
-Ví dụ, AS đang dùng khóa **K1** để ký JWT có thời hạn 15 phút. Lúc 10:00, AS chuyển sang **K2** để phát hành token mới. Một JWT được ký bằng **K1 lúc 09:59** vẫn có thể hợp lệ đến 10:14 (cộng leeway nếu chính sách cho phép). Nếu Resource Server (RS) xóa public key K1 khỏi kho tin cậy đúng 10:00, request hợp lệ sẽ bị từ chối. Ngược lại, nếu K1 đã **bị lộ private key**, tiếp tục tin mọi JWT ký bằng K1 chỉ vì “chưa hết thời gian overlap” lại có thể tạo rủi ro nghiêm trọng.
+For example, suppose an AS uses key **K1** to sign 15-minute JWTs. At 10:00, the AS switches to **K2** for issuing new tokens. A JWT signed with **K1 at 09:59** can remain valid until 10:14 (plus leeway if policy allows). If the Resource Server (RS) removes public key K1 from its trust store right at 10:00, valid requests will be rejected. Conversely, if **K1's private key was compromised**, continuing to trust K1-signed JWTs merely because “the overlap window hasn't ended” creates severe risk.
 
-Vì thế, cần phân biệt:
+Therefore, distinguish:
 
-- **Active key:** khóa được hệ thống chỉ định **sử dụng cho thao tác mới** theo vai trò, ví dụ AS được ký JWT mới bằng private signing key này.
-- **Retired key:** khóa **không còn được dùng cho thao tác tạo mới** nhưng có thể được giữ để **xác minh hoặc giải mã dữ liệu cũ** trong một thời gian giới hạn và theo chính sách.
-- **Revoked/disabled/compromised key:** khóa không còn được tin hoặc bị cấm sử dụng do rủi ro/chính sách; có thể cần ngừng cả việc xác minh, bất kể token còn hạn.
-- **Destroyed key:** key material đã bị tiêu hủy theo quy trình, không thể dùng tiếp; phải tính đến backup, replicas, HSM và quy định retention.
+- **Active key:** the key designated by the system to **perform new operations** for its role — e.g., the AS may sign new JWTs with this private signing key.
+- **Retired key:** a key **no longer used for new creation operations** yet optionally retained to **verify or decrypt older artifacts** for a bounded duration per policy.
+- **Revoked/disabled/compromised key:** a key no longer trusted or prohibited from use due to risk/policy; verification may also need to stop immediately regardless of token expiration.
+- **Destroyed key:** key material destroyed per procedure, unusable going forward; must account for backups, replicas, HSMs, and retention rules.
 
-Bài **“Active và retired key”** thuộc chương **Key management** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Bài kết nối quản lý khóa với vòng đời JWT/opaque access token, refresh token, OAuth 2.0/OIDC, kiểm `iss`/`aud`/`exp`/`scope`, phát hành, xác minh, thu hồi và phòng chống token theft/replay.
+This lesson **“Active and retired keys”** belongs to the **Key management** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects key management to lifecycles of JWT/opaque access tokens, refresh tokens, OAuth 2.0/OIDC, checking `iss`/`aud`/`exp`/`scope`, issuance, verification, revocation, and preventing token theft/replay.
 
-> **Nguyên tắc:** **Retire một signing key thường nghĩa là “ngừng ký mới, tiếp tục verify có điều kiện trong cửa sổ cần thiết”.** Nó **không** có nghĩa khóa đã bị compromise, và cũng **không** tự làm các JWT cũ bị revoke. Khi khóa lộ hoặc không còn đáng tin, phải dùng **emergency distrust/revocation** riêng, không áp máy móc lịch rotation thông thường.
+> **Principle:** **Retiring a signing key normally means “stop signing new tokens, continue conditional verification within the required window”.** It **does not** mean the key was compromised, nor does it automatically revoke old JWTs. When a key leaks or loses trust, apply separate **emergency distrust/revocation** rather than mechanically following the normal rotation schedule.
 
-## 1. Cần phân biệt hai chiều sử dụng khóa
+## 1. Distinguish the two directions of key usage
 
-Với **JWS JWT access token** dùng chữ ký bất đối xứng:
+For **JWS JWT access tokens** using asymmetric signatures:
 
 ~~~text
 Authorization Server (issuer)
@@ -25,36 +25,36 @@ Authorization Server (issuer)
          |
          | Sign(header.payload)
          v
-  JWT có kid=K1
+  JWT with kid=K1
          |
-         | Bearer token qua client
+         | Bearer token via client
          v
 Resource Server
   public verification key K1
          |
          | Verify signature
          v
-  Kiểm iss, aud, exp, nbf, token type, scope,
-  tenant, quyền trên tài nguyên và revocation
+  Check iss, aud, exp, nbf, token type, scope,
+  tenant, resource permissions, and revocation
 ~~~
 
-Khi AS ngừng **ký mới** bằng K1, RS vẫn có thể phải giữ **public verification key K1** để kiểm những JWT hợp lệ chưa hết hạn. Hai vai trò được tách bằng quyền sử dụng khóa:
+When the AS stops **new signing** with K1, RSs may still need to keep **public verification key K1** to check valid unexpired JWTs. The two roles are separated by key usage permissions:
 
-| Hoạt động | Ai thực hiện? | Khóa cần dùng | Khi K1 vừa retired |
-| --- | --- | --- | --- |
-| **Ký JWT mới** | AS/issuer signing service | Private key K1 | **Không được tiếp tục** |
-| **Xác minh JWT cũ** | RS/gateway | Public key K1 | **Có thể được phép** đến khi hết trust window |
-| **Phát JWT mới bằng K2** | AS | Private key K2 | **Có**, khi K2 active và đã được chuẩn bị |
-| **Xác minh JWT mới bằng K2** | RS | Public key K2 | **Có**, nếu RS đã lấy/trust K2 |
-| **Kiểm tra quyền API** | RS | Claims + policy/state | **Luôn cần**, không phụ thuộc key active/retired |
+| Operation | Who performs it? | Key needed | Once K1 just retired |
+|---|---|---|---|
+| **Sign new JWTs** | AS/issuer signing service | Private key K1 | **Must not continue** |
+| **Verify old JWTs** | RS/gateway | Public key K1 | **May be permitted** until trust window ends |
+| **Issue new JWTs with K2** | AS | Private key K2 | **Yes**, once K2 is active and prepared |
+| **Verify new JWTs with K2** | RS | Public key K2 | **Yes**, once RS fetched/trusted K2 |
+| **Check API permissions** | RS | Claims + policy/state | **Always required**, regardless of active/retired key |
 
-**Không phải mọi phương thức dùng khóa đều có cách phân tách này.** Với HMAC/HS256, issuer và verifier dùng **chung secret**. Một verifier biết secret vẫn có khả năng tạo MAC hợp lệ. Với JWE, quy tắc có thể là **ngừng mã hóa mới bằng key cũ nhưng vẫn giữ quyền giải mã ciphertext cũ**. Cần xác định *key purpose* trước khi đặt trạng thái.
+**Not all key schemes share this separation.** With HMAC/HS256, issuer and verifier hold the **same shared secret**. Any verifier knowing the secret retains the ability to forge valid MACs. With JWE, the rule may be **stop encrypting new content with the old key while keeping decrypt access for old ciphertexts**. Identify *key purpose* before assigning state.
 
-### 1.1. “Active” và “retired” là thuật ngữ lifecycle nội bộ
+### 1.1. “Active” and “retired” are internal lifecycle terms
 
-JOSE/JWK định nghĩa các trường như `kid`, `kty`, `alg`, `use` và `key_ops`, nhưng **không có một cờ chuẩn JOSE bắt buộc tên `status: retired`** áp dụng phổ quát cho mọi issuer. Trạng thái active/retired thường nằm trong **key registry, KMS/HSM metadata và deployment policy** của tổ chức.
+JOSE/JWK defines fields like `kid`, `kty`, `alg`, `use`, and `key_ops`, yet **there is no mandatory standard JOSE flag named `status: retired`** universally enforced across all issuers. Active/retired states typically live inside the organization's **key registry, KMS/HSM metadata, and deployment policies**.
 
-Một key record nội bộ có thể chứa:
+An internal key record might hold:
 
 ~~~yaml
 kid: issuer-sign-2026-11
@@ -67,32 +67,32 @@ verify_until: "2026-11-23T03:20:00Z"
 compromised: false
 ~~~
 
-**Đây là schema minh họa, không phải một JWK public chuẩn.** Không công khai private key, thông tin KMS nhạy cảm hoặc internal lifecycle policy qua JWKS chỉ vì đối tượng quản trị có thể lưu YAML tương tự.
+**This is an illustrative schema, not a standard public JWK.** Never publish private keys, sensitive KMS info, or internal lifecycle policies via JWKS simply because governance records store similar YAML.
 
-### 1.2. Trạng thái của key không phải trạng thái của token
+### 1.2. Key state is not token state
 
-Khóa K1 retired nhưng **một JWT được ký bằng K1** vẫn có thể:
+Key K1 is retired, yet **a JWT signed with K1** can still be:
 
-- Hợp lệ: chữ ký đúng, còn hạn, đúng audience và policy cho phép key này verify.
-- Không hợp lệ: hết hạn `exp`, sai issuer/audience, thiếu scope, token đã bị revoke.
-- Phải bị chặn ngay: nếu K1 compromised và RS đã distrust K1.
+- Valid: signature passes, unexpired, right audience, and policy allows verifying with this key.
+- Invalid: past `exp`, wrong issuer/audience, missing scope, or token revoked.
+- Blocked immediately: if K1 was compromised and the RS distrusted K1.
 
-**“JWT được ký bằng retired key” không tự đồng nghĩa “JWT invalid”.** Phải xem định nghĩa retirement và thời điểm hiệu lực của **verification trust**.
+**“JWT signed by a retired key” does not automatically mean “invalid JWT”.** Check the retirement definition and the effective **verification trust** window.
 
-## 2. Vòng đời khóa đầy đủ
+## 2. Complete key lifecycle
 
-Một thiết kế vận hành rõ ràng thường tách các trạng thái sau:
+A clear operational design typically separates these states:
 
-| Trạng thái | Được ký/mã hóa dữ liệu **mới**? | Được verify/decrypt dữ liệu **cũ**? | Ý nghĩa |
-| --- | --- | --- | --- |
-| **CREATED / STAGED** | Chưa | Chưa hoặc chỉ trong test | Khóa đã sinh, được gắn identity/permissions |
-| **PREPUBLISHED / PENDING** | Chưa | Có thể xuất public key cho RS nhận trước | Chuẩn bị phân phối trước cutover |
-| **ACTIVE** | **Có**, theo policy | **Có** | Khóa hiện hành cho mục đích được cấp |
-| **RETIRED / VERIFY_ONLY** | **Không ký mới** | **Có điều kiện**, đến trust deadline | Hỗ trợ token/ciphertext cũ |
-| **DISABLED / REVOKED** | **Không** | **Không**, khi policy distrust | Dừng chấp nhận khóa |
-| **DESTROYED** | Không | Không thể dùng key material | Kết thúc vòng đời theo quy trình |
+| State | Encrypt/Sign **new** data? | Verify/Decrypt **old** data? | Meaning |
+|---|---|---|---|
+| **CREATED / STAGED** | Not yet | Not yet, or test only | Key generated, assigned identity/permissions |
+| **PREPUBLISHED / PENDING** | Not yet | Public key may be exposed for RS pre-fetch | Preparing distribution prior to cutover |
+| **ACTIVE** | **Yes**, per policy | **Yes** | Current key for assigned purpose |
+| **RETIRED / VERIFY_ONLY** | **No new signing** | **Conditionally yes**, until trust deadline | Supports older tokens/ciphertexts |
+| **DISABLED / REVOKED** | **No** | **No**, when distrust policy applies | Stop accepting key |
+| **DESTROYED** | No | Key material unusable | End of lifecycle per procedure |
 
-**Một số hệ thống dùng tên khác:** `DEACTIVATED`, `ARCHIVED`, `SUSPENDED`, `COMPROMISED`, `DELETED`. Không ánh xạ trạng thái KMS thành “JWT còn hợp lệ” chỉ theo tên; cần biết chính xác **những crypto operations được cho phép**.
+**Some systems use other names:** `DEACTIVATED`, `ARCHIVED`, `SUSPENDED`, `COMPROMISED`, `DELETED`. Never map a KMS status to “JWT still valid” by label alone; know the exact **permitted cryptographic operations**.
 
 ~~~mermaid
 flowchart LR
@@ -105,49 +105,49 @@ flowchart LR
     D -. "Compromise / emergency" .-> E
 ~~~
 
-Trong sơ đồ, `br` trong nhãn chỉ trình bày; các **trạng thái là ví dụ thiết kế**, không phải các trạng thái được bắt buộc bởi RFC 7517.
+In the diagram, `<br/>` in labels is purely for formatting; the **states are design examples**, not states mandated by RFC 7517.
 
-### 2.1. Tại sao cần PREPUBLISHED?
+### 2.1. Why is PREPUBLISHED needed?
 
-RS có thể cache JWKS nhiều phút. Nếu AS ký token bằng K2 **trước khi RS tải public key K2**, RS sẽ thấy `kid=K2` chưa biết và có thể từ chối request hợp lệ. Do đó, **xuất bản public key K2 trước**, đợi thời gian phân phối/caching phù hợp, rồi mới chuyển signing key sang K2.
+RSs can cache JWKS for several minutes. If the AS signs tokens with K2 **before RSs fetch public key K2**, RSs see an unknown `kid=K2` and may reject valid requests. Hence, **publish public key K2 first**, wait an appropriate distribution/caching window, and then switch the signing key to K2.
 
-### 2.2. Tại sao cần RETIRED?
+### 2.2. Why is RETIRED needed?
 
-Token đã phát bằng K1 có thể còn hạn sau cutover. Retired K1 cho phép RS verify những JWT cũ **đến khi không còn token hợp lệ nào cần public key đó**, cộng margin theo time-skew/distribution policy.
+Tokens already issued under K1 may remain unexpired past cutover. Retired K1 allows RSs to verify those old JWTs **until no valid tokens require that public key**, plus a margin per time-skew/distribution policy.
 
-### 2.3. Tại sao DISABLED khác RETIRED?
+### 2.3. Why does DISABLED differ from RETIRED?
 
-Khi private signing key K1 bị lộ, attacker có thể tạo chữ ký hợp lệ cho JWT giả. Giữ K1 trong tập trusted verification keys có thể tiếp tục chấp nhận token do attacker tạo. **Phải đánh giá emergency distrust**, kể cả gây invalidation rộng, thay vì coi compromised key chỉ là một retired key bình thường.
+When private signing key K1 leaks, attackers can produce valid signatures for forged JWTs. Leaving K1 in the trusted verification set allows attacker-minted tokens to pass. **Evaluate emergency distrust**, even at the cost of broad invalidation, rather than treating a compromised key like an ordinary retired key.
 
-### 2.4. Có cần lưu private key của retired signing key?
+### 2.4. Must the private key of a retired signing key be kept?
 
-Để **Resource Server verify JWS bất đối xứng**, chỉ cần **public key** K1. Về nguyên tắc AS có thể ngừng/khóa quyền **sign** của private key K1 sau cutover; không cần phân phối private key K1 cho verifiers. Việc archive/destroy private key phải tuân quy trình KMS/HSM, backup/forensics và an toàn, nhưng **không phải điều kiện để giữ public verification capability**.
+For **Resource Servers to verify asymmetric JWS**, only **public key** K1 is needed. In principle, the AS can disable/lock **sign** permissions on private key K1 after cutover; private key K1 never needs distribution to verifiers. Archiving/destroying the private key must follow KMS/HSM, backup/forensics, and safety procedures, yet **is not required to preserve public verification capability**.
 
-## 3. Ví dụ thời gian: chuyển active K1 sang K2
+## 3. Timing example: transitioning active K1 to K2
 
-Giả sử:
+Suppose:
 
 ~~~text
 Issuer: https://auth.example.com
 Audience: https://api.example.com/orders
-JWT access-token lifetime tối đa: 15 phút
-Clock leeway tối đa tại RS: 60 giây
+Max JWT access-token lifetime: 15 minutes
+Max clock leeway at RS: 60 seconds
 Signing key K1: RS256, kid=issuer-sign-1
 Signing key K2: RS256, kid=issuer-sign-2
 ~~~
 
-Một lịch chuyển khóa minh họa:
+An illustrative rotation schedule:
 
-| Thời điểm | AS làm gì? | RS cần làm gì? |
-| --- | --- | --- |
-| **09:40** | Sinh K2; đưa public K2 vào trusted JWKS | Bắt đầu có thể discover/refresh K2 |
-| **09:50** | K1 vẫn ACTIVE; K2 PREPUBLISHED | Có thể verify tokens ký K1, đã biết K2 |
-| **10:00** | Dừng ký K1, bắt đầu ký K2 | Chấp nhận JWT hợp lệ ký **cả K1 và K2** |
-| **10:14** | K1 không ký mới | JWT K1 phát 09:59 còn có thể hợp lệ |
-| **10:16** | K1 đã hết cửa sổ token/clock policy trong ví dụ | Có thể ngừng tin K1 theo runbook và phân phối |
-| **Sau cutover** | K2 ACTIVE, K1 retired/disabled theo policy | Chỉ tiếp tục nhận keys có trust state phù hợp |
+| Time | What does AS do? | What must RS do? |
+|---|---|---|
+| **09:40** | Generate K2; place public K2 in trusted JWKS | Can begin discovering/refreshing K2 |
+| **09:50** | K1 still ACTIVE; K2 PREPUBLISHED | Verifies K1 tokens, already knows K2 |
+| **10:00** | Stop signing K1, start signing K2 | Accepts valid JWTs signed with **both K1 and K2** |
+| **10:14** | K1 signs nothing new | K1 JWT issued at 09:59 can still be valid |
+| **10:16** | K1 past example token/clock policy window | May stop trusting K1 per runbook and propagation |
+| **Post-cutover** | K2 ACTIVE, K1 retired/disabled per policy | Continues accepting only keys with valid trust state |
 
-**Mốc 09:40 và 10:16 chỉ là ví dụ**, không phải số phút chuẩn cho mọi AS. Nếu access-token max lifetime là một giờ, có refresh JWT profile riêng, hoặc có consumer offline, cửa sổ phải tính lại.
+**09:40 and 10:16 are examples only**, not standard minute values for every AS. If max access-token lifetime is one hour, a separate refresh JWT profile exists, or offline consumers exist, recalculate the window.
 
 ~~~mermaid
 sequenceDiagram
@@ -155,28 +155,28 @@ sequenceDiagram
     participant AS as Authorization Server
     participant JWKS as Trusted JWKS/CDN
     participant RS as Orders Resource Server
-    AS->>JWKS: Publish public K1 + K2 (K2 chưa sign)
-    RS->>JWKS: Refresh keys, có K1 + K2
+    AS->>JWKS: Publish public K1 + K2 (K2 not signing yet)
+    RS->>JWKS: Refresh keys, obtains K1 + K2
     Note over AS: Cutover: K2 ACTIVE, K1 RETIRED
-    AS-->>RS: JWT mới: kid=K2
-    RS->>RS: Verify bằng public K2
-    Note over RS: Token cũ kid=K1 vẫn có thể chưa hết exp
-    RS->>RS: Verify K1 + kiểm exp/aud/scope
-    Note over AS,RS: Sau max old-token validity + margin
-    AS->>JWKS: Stop publishing K1 theo policy
-    RS->>RS: Distrust K1 theo lịch/refresh
+    AS-->>RS: New JWT: kid=K2
+    RS->>RS: Verify using public K2
+    Note over RS: Old token kid=K1 may still be unexpired
+    RS->>RS: Verify K1 + check exp/aud/scope
+    Note over AS,RS: After max old-token validity + margin
+    AS->>JWKS: Stop publishing K1 per policy
+    RS->>RS: Distrust K1 per schedule/refresh
 ~~~
 
-### 3.1. Cách tính cửa sổ verify tối thiểu
+### 3.1. Computing the minimum verification window
 
-Ký hiệu:
+Notation:
 
-- \(T_{\text{stop}}\): thời điểm **cuối cùng** AS còn được ký bằng K1.
-- \(L_{\max}\): lifetime lớn nhất của **tất cả token classes** có thể được verify bằng K1.
-- \(\Delta_{\text{clock}}\): khoảng leeway/clock drift tối đa mà verifiers cho phép.
-- \(\Delta_{\text{operations}}\): biên độ vận hành/phân phối được xác định theo SLA, nếu cần.
+- \(T_{\text{stop}}\): the **last** timestamp the AS could still sign with K1.
+- \(L_{\max}\): the maximum lifetime across **all token classes** verifiable with K1.
+- \(\Delta_{\text{clock}}\): maximum leeway/clock drift allowed by verifiers.
+- \(\Delta_{\text{operations}}\): operational/distribution margin defined per SLA, if needed.
 
-Một cách tính conservative:
+A conservative calculation:
 
 \[
 T_{\text{verify-until}} \ge T_{\text{stop}}
@@ -184,46 +184,46 @@ T_{\text{verify-until}} \ge T_{\text{stop}}
  + \Delta_{\text{operations}}
 \]
 
-**Điều kiện:** AS không tiếp tục phát token bằng K1 sau `T_stop`; lifetime có upper bound được enforce; verifiers không cho phép tokens vượt `exp`; các consumers được liệt kê đầy đủ. Nếu điều kiện sai, công thức **không còn là bảo đảm**.
+**Conditions:** the AS stops issuing K1 tokens after `T_stop`; lifetimes have an enforced upper bound; verifiers reject tokens past `exp`; and all consumers are accounted for. If any condition fails, the formula **is no longer a guarantee**.
 
-### 3.2. Phải dùng lifetime tối đa của token sử dụng khóa đó
+### 3.2. Must use the max lifetime of tokens sharing that key
 
-Nếu K1 ký:
+If K1 signs:
 
 ~~~text
-Access token A: exp = issued + 15 phút
-ID token I:     exp = issued + 60 phút
-Client assertion C: exp = issued + 2 phút
+Access token A: exp = issued + 15 minutes
+ID token I:     exp = issued + 60 minutes
+Client assertion C: exp = issued + 2 minutes
 ~~~
 
-thì không thể giữ K1 chỉ 16 phút nếu còn OIDC clients có thể verify ID token **trong 60 phút** và dùng **cùng signing key** cho các token classes. Tốt hơn là **phân tách keys theo purpose/token profile**; nếu không, phải tính validity horizon của **mọi loại thông điệp** còn cần verify.
+then you cannot keep K1 for only 16 minutes if OIDC clients may verify ID tokens **for 60 minutes** using **the same signing key** across token classes. Better yet, **separate keys by purpose/token profile**; otherwise, compute the validity horizon across **every message type** that still needs verification.
 
-**Refresh token** có thể là opaque hoặc JWT theo AS, và có lifecycle khác. Không tự suy rằng mọi refresh tokens đều dùng cùng JWS signing key hoặc đều có TTL 15 phút.
+**Refresh tokens** may be opaque or JWT depending on the AS, with a distinct lifecycle. Do not assume all refresh tokens use the same JWS signing key or have a 15-minute TTL.
 
-### 3.3. JWKS cache duration không phải token lifetime
+### 3.3. JWKS cache duration is not token lifetime
 
-`Cache-Control: max-age=300` nghĩa là client/cache có thể giữ JWKS khoảng 5 phút theo HTTP policy; nó **không** khiến access token có `exp` 15 phút kéo dài thành 20 phút. Tuy nhiên, caching tác động đến **khi nào RS biết K2 mới và khi nào RS ngừng tin K1 cũ**.
+`Cache-Control: max-age=300` means clients/caches can retain the JWKS for ~5 minutes per HTTP policy; it **does not** extend a 15-minute access token's `exp` to 20 minutes. Still, caching governs **when RSs learn new K2 and when RSs stop trusting old K1**.
 
-Hai thời gian cần quản lý **độc lập**:
+Two timelines must be managed **independently**:
 
-1. Token validity horizon: `iat/nbf/exp`, token purpose và revocation.
+1. Token validity horizon: `iat/nbf/exp`, token purpose, and revocation.
 2. Key distribution/trust horizon: prepublication, JWKS cache/refresh, emergency invalidation.
 
-### 3.4. Đừng ký tiếp bằng K1 do một node cập nhật chậm
+### 3.4. Avoid continued K1 signing from a slow-updating node
 
-Trong AS nhiều instances, cutover phải bảo đảm **mọi signing nodes** đã chuyển K2 hoặc không còn cấp token bằng K1:
+In a multi-instance AS, cutover must guarantee **all signing nodes** switched to K2 or stopped minting with K1:
 
 ~~~text
 AS node A: activeSigningKey=K2
 AS node B: activeSigningKey=K2
-AS node C: activeSigningKey=K1  <-- lỗi cấu hình / stale state
+AS node C: activeSigningKey=K1  <-- misconfig / stale state
 ~~~
 
-Node C có thể phát token K1 **sau** lúc operator tin rằng K1 retired, khiến JWT hợp lệ xuất hiện ngoài cửa sổ tính trước. Cần deployment coordination, signer-side policy, metrics `tokens_signed_by_kid` và kiểm chứng actual last issuance time.
+Node C can emit K1 tokens **after** operators believed K1 retired, leaving valid JWTs beyond the pre-calculated window. Enforce deployment coordination, signer-side policy, `tokens_signed_by_kid` metrics, and verify actual last issuance time.
 
-## 4. `kid` và trust của public signing key
+## 4. `kid` and trust in public signing keys
 
-Trong **JWS protected header**, `kid` (*key ID*) thường giúp RS chọn public key thuộc issuer đã tin:
+In the **JWS protected header**, `kid` (*key ID*) typically helps RSs select the trusted issuer's public key:
 
 ~~~json
 {
@@ -233,7 +233,7 @@ Trong **JWS protected header**, `kid` (*key ID*) thường giúp RS chọn publi
 }
 ~~~
 
-RS có thể tải trusted JWKS:
+The RS can fetch the trusted JWKS:
 
 ~~~json
 {
@@ -258,30 +258,30 @@ RS có thể tải trusted JWKS:
 }
 ~~~
 
-**Dữ liệu trên chỉ minh họa public JWKS.** Hai `n` là placeholders; signing private key không bao giờ được đưa vào JWKS public.
+**The data above illustrates a public JWKS only.** Both `n` values are placeholders; signing private keys must never appear in a public JWKS.
 
-### 4.1. `kid` không xác thực issuer
+### 4.1. `kid` does not authenticate the issuer
 
-`kid=issuer-sign-2` do JWT header cung cấp là **dữ liệu chưa tin cậy cho đến khi verify**. RS phải chọn khóa trong **registry/JWKS gắn issuer đã được cho phép** và theo algorithm/token profile. Attacker có thể tự tạo token mang cùng `kid`; chỉ verify bằng đúng key tin cậy mới có ý nghĩa.
+`kid=issuer-sign-2` supplied by a JWT header is **untrusted data until verified**. The RS must pick keys from the **registry/JWKS bound to an allowed issuer**, matching algorithm and token profile. An attacker can craft a token bearing the same `kid`; only verifying with the exact trusted key is meaningful.
 
-### 4.2. `kid` không nên được tái sử dụng cho key material khác
+### 4.2. `kid` should not be reused for different key material
 
-Nếu K1 bị retired và K2 mới thay thế, dùng **kid mới** là cách vận hành đơn giản:
+When K1 retires and new K2 replaces it, using a **new `kid`** keeps operations straightforward:
 
 ~~~text
 K1 public key bytes => kid=issuer-sign-1
 K2 public key bytes => kid=issuer-sign-2
 ~~~
 
-Thay nội dung public key nhưng **giữ nguyên `kid`** có thể gây confusion giữa các JWKS caches, rollback và đồng bộ nhiều nodes. Đừng dựa vào key ID có thể bị tái sử dụng để xác định key version.
+Changing the public key content while **keeping the same `kid`** causes confusion across JWKS caches, rollbacks, and multi-node sync. Never rely on a reusable key ID to determine key version.
 
-### 4.3. `kid` không nhất thiết duy nhất toàn cầu
+### 4.3. `kid` is not necessarily globally unique
 
-Hai issuers khác nhau có thể có cùng `kid`. Namespace trust phải gồm **issuer + token purpose/profile + key ID** theo policy, không dùng một map `kid -> publicKey` chung cho mọi tenants/issuers mà không kiểm context.
+Two different issuers can share the same `kid`. Trust namespacing must combine **issuer + token purpose/profile + key ID** per policy; never use a single flat `kid -> publicKey` map across all tenants/issuers without checking context.
 
-### 4.4. Không tải `jku`/`x5u` tùy ý từ JWT header
+### 4.4. Do not fetch arbitrary `jku`/`x5u` from JWT headers
 
-Một token attacker tự ký có thể đặt:
+An attacker-signed token may specify:
 
 ~~~json
 {
@@ -291,88 +291,88 @@ Một token attacker tự ký có thể đặt:
 }
 ~~~
 
-Nếu RS tải JWKS theo `jku` **không nằm trong trust registry**, attacker có thể thay thế nguồn public key hoặc gây SSRF. Địa chỉ JWKS phải được **cấu hình/tìm từ metadata issuer đã tin**, không lấy từ unverified header như một chỉ thị cấp quyền.
+If the RS fetches JWKS from a `jku` **outside the trust registry**, the attacker can swap the public key source or trigger SSRF. JWKS locations must be **configured/resolved from trusted issuer metadata**, never taken from an unverified header as an authorization directive.
 
-### 4.5. `use` và `key_ops` không phải active/retired status
+### 4.5. `use` and `key_ops` are not active/retired status
 
-`use=sig` hoặc `key_ops=["verify"]` mô tả **mục đích/operation**, không phải thông báo “đây là key mới nhất”. Một retired key có thể tiếp tục xuất hiện với public `use=sig` để RS xác minh token cũ. Trạng thái signing-active nằm trong **AS key registry**; public JWKS một mình có thể không nói key nào **đang được AS dùng ký token mới**.
+`use=sig` or `key_ops=["verify"]` describes **purpose/operations**, not “this is the newest key”. A retired key can continue appearing publicly with `use=sig` so RSs verify old tokens. Signing-active status lives in the **AS key registry**; public JWKS alone may not tell which key **the AS currently uses to sign new tokens**.
 
-## 5. Signing-key lifecycle khác encryption-key lifecycle
+## 5. Signing-key lifecycle differs from encryption-key lifecycle
 
-Chủ đề active/retired không chỉ áp cho JWT signing:
+Active/retired applies beyond JWT signing:
 
-| Khóa | ACTIVE thường làm gì? | RETIRED có thể làm gì? | Hạn lưu |
-| --- | --- | --- | --- |
-| **JWS issuer private key** | Ký JWT mới | Không ký mới; private key có thể bị vô hiệu/archived | Đến thời điểm destroy theo policy |
-| **JWS issuer public key** | Xác minh JWS đang phát | Xác minh JWS cũ cho đến verify deadline | Đến khi không còn signed tokens hợp lệ cần key |
-| **JWE recipient public encryption key** | Mã hóa content/CEK mới cho RS | Không tạo ciphertext mới bằng key cũ | Theo cutover contract |
-| **JWE recipient private decryption key** | Giải mã JWE hiện hành | Giải mã ciphertext cũ còn hợp lệ | Theo ciphertext/token validity |
-| **HMAC secret (HS256)** | Tạo và verify MAC | Có thể verify cũ, nhưng bên có secret vẫn tạo MAC | Cần kiểm soát đặc biệt về secret exposure |
-| **At-rest KEK trong KMS** | Wrap DEKs/CEKs mới | Unwrap keys cũ để đọc backups/data | Có thể dài theo data retention, cần rewrap |
-| **mTLS client key** | Chứng minh caller identity tại handshake | Certificate cũ có thể bị ngừng tin theo rollout | Theo certificate/registration policy |
+| Key | What does ACTIVE usually do? | What can RETIRED do? | Retention Horizon |
+|---|---|---|---|
+| **JWS issuer private key** | Signs new JWTs | No new signing; private key may be disabled/archived | Until destruction per policy |
+| **JWS issuer public key** | Verifies current JWSs | Verifies old JWSs until verification deadline | Until no valid signed tokens need key |
+| **JWE recipient public encryption key** | Encrypts new content/CEKs for RS | Do not create new ciphertext with old key | Per cutover contract |
+| **JWE recipient private decryption key** | Decrypts current JWEs | Decrypts valid older ciphertexts | Per ciphertext/token validity |
+| **HMAC secret (HS256)** | Creates and verifies MACs | May verify old ones, though holders can still forge MACs | Needs strict secret-exposure controls |
+| **At-rest KEK in KMS** | Wraps new DEKs/CEKs | Unwraps old keys to read backups/data | May be long per data retention; requires rewrap |
+| **mTLS client key** | Proves caller identity at handshake | Old cert can be distrusted per rollout | Per certificate/registration policy |
 
-### 5.1. JWE: retired nghĩa là decrypt-only
+### 5.1. JWE: retired means decrypt-only
 
-Giả sử AS mã hóa JWT cho Orders RS bằng public key `E1`. Khi RS chuyển sang key pair `E2`:
+Suppose the AS encrypts JWTs for Orders RS using public key `E1`. When the RS rotates to key pair `E2`:
 
-1. Đăng ký **public encryption key E2** với bên phát token.
-2. Bên phát mã hóa **token mới** bằng E2 sau khi Orders RS sẵn sàng giải mã E2.
-3. Giữ **private decryption key E1** đủ lâu để giải mã **JWE cũ còn hợp lệ**.
-4. Sau khi token/ciphertext E1 hết vòng đời và chính sách cho phép, ngừng giải mã và hủy/archive E1 theo quy trình.
+1. Register **public encryption key E2** with the token issuer.
+2. Issuer encrypts **new tokens** with E2 once Orders RS is ready to decrypt E2.
+3. Retain **private decryption key E1** long enough to decrypt **valid older JWEs**.
+4. Once E1 tokens/ciphertexts expire and policy permits, stop decrypting and destroy/archive E1 per procedure.
 
-**Không mang nhầm signing-key rule:** public signing key retired có thể giữ công khai để verify. Với JWE, private decryption key E1 là **bí mật cực kỳ nhạy cảm**, giữ lại là giữ tiếp khả năng giải mã dữ liệu cũ; cần access control, KMS/HSM và delete policy nghiêm ngặt.
+**Do not misapply signing-key rules:** retired public signing keys can remain public to verify. For JWE, retired private decryption key E1 is an **extremely sensitive secret**; keeping it preserves decryption capability over past data, requiring strict access control, KMS/HSM, and deletion policies.
 
-### 5.2. Dữ liệu at rest có retention lâu hơn JWT
+### 5.2. Data at rest has longer retention than JWTs
 
-Một KEK mã hóa dữ liệu backup có thể cần decrypt ciphertext nhiều năm sau, trong khi access token JWT hết hạn sau vài phút. Không dùng **JWT TTL** để suy deadline xóa encryption key dùng cho database/backups. Thay vào đó cần **rewrap/re-encrypt** dữ liệu dưới key mới trước khi destroy key cũ, hoặc chấp nhận dữ liệu cũ không thể giải mã theo retention policy.
+A KEK encrypting database backups may need to decrypt ciphertext years later, whereas access JWTs expire in minutes. Never use **JWT TTL** to schedule deleting encryption keys protecting databases/backups. Instead, **rewrap/re-encrypt** data under a new key before destroying the old key, or accept data becoming unreadable per retention policy.
 
-### 5.3. HMAC/HS256 có rủi ro khác asymmetric signatures
+### 5.3. HMAC/HS256 carries different risks than asymmetric signatures
 
-Với HS256, issuer và mọi verifier có **cùng shared secret**. Khi key “retired cho ký mới nhưng còn verify”, việc chia shared secret cho verifier vẫn tạo **khả năng giả mạo MAC** nếu một verifier bị compromise. Không có cơ chế public-key-only verification thật sự. Trong hệ thống nhiều RS/trust domains, nên cân nhắc **asymmetric JWS signatures** để RS chỉ giữ public key và giảm blast radius.
+With HS256, the issuer and every verifier hold **the same shared secret**. When a key is “retired for new signing yet still verifying”, sharing the secret with verifiers preserves **MAC forgery capability** if a verifier is compromised. There is no true public-key-only verification. In systems with multiple RSs/trust domains, prefer **asymmetric JWS signatures** so RSs hold only public keys and blast radius shrinks.
 
-## 6. Rotation bình thường: một giao thức chuyển trạng thái có thứ tự
+## 6. Normal rotation: an ordered state-transition protocol
 
-Không nên triển khai key rotation như hai lệnh độc lập “tạo key mới” và “xóa key cũ”. Trong hệ thống phát hành/xác minh JWT phân tán, rotation là **quy trình phối hợp**:
+Do not treat key rotation as two isolated commands “create new key” and “delete old key”. In distributed JWT issuance/verification systems, rotation is a **coordinated protocol**:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo K2, đăng ký issuer/alg/purpose"] --> B["PREPUBLISH public K2 tới trusted JWKS"]
-    B --> C["RS refresh/prefetch K2; kiểm khả dụng"]
-    C --> D["AS chuyển K2 thành ACTIVE signing key"]
-    D --> E["K1 thành RETIRED / no-new-sign"]
-    E --> F["Giữ public K1 cho tokens cũ còn hợp lệ"]
-    F --> G{"Hết validity horizon và đạt checks?"}
-    G -->|Chưa| F
-    G -->|Có| H["Loại K1 khỏi trust set theo runbook"]
-    H --> I["Archive/destroy key material theo policy"]
+    A["Generate K2, register issuer/alg/purpose"] --> B["PREPUBLISH public K2 to trusted JWKS"]
+    B --> C["RS refreshes/prefetches K2; check availability"]
+    C --> D["AS promotes K2 to ACTIVE signing key"]
+    D --> E["K1 becomes RETIRED / no-new-sign"]
+    E --> F["Keep public K1 for unexpired valid tokens"]
+    F --> G{"Validity horizon ended and checks passed?"}
+    G -->|No| F
+    G -->|Yes| H["Remove K1 from trust set per runbook"]
+    H --> I["Archive/destroy key material per policy"]
 ~~~
 
-### 6.1. Bước 1 — Tạo key và xác định danh tính
+### 6.1. Step 1 — Generate key and establish identity
 
-AS tạo key pair hoặc yêu cầu KMS/HSM sinh key với:
+The AS generates a key pair or asks KMS/HSM to generate one with:
 
-- **Issuer/trust domain** rõ ràng.
-- **Key purpose** riêng: JWS signing, JWE encryption/decryption, HMAC, mTLS…
-- **Algorithm policy** đúng (ví dụ RSA-PSS/RS256/ES256), kích thước key phù hợp và crypto provider đã được duyệt.
-- **Unique `kid`** trong key namespace, không dùng lại khi rotate.
-- **Key custody:** ai có quyền sign, verify, rotate, disable, destroy và audit?
+- Clear **issuer/trust domain**.
+- Specific **key purpose**: JWS signing, JWE encryption/decryption, HMAC, mTLS, etc.
+- Right **algorithm policy** (e.g., RSA-PSS/RS256/ES256), compliant key size, and approved crypto provider.
+- **Unique `kid`** in the key namespace, never reused on rotation.
+- **Key custody:** who may sign, verify, rotate, disable, destroy, and audit?
 
-**Không tự tạo key bằng seed/timestamp** hoặc commit PEM private key vào Git/container image. Nếu cần HSM hoặc cloud KMS, quyền **sign** nên ở issuer service; Resource Server chỉ cần public verification keys.
+**Never generate keys from seeds/timestamps** or commit PEM private keys into Git/container images. When using an HSM or cloud KMS, **sign** rights belong on the issuer service; Resource Servers need only public verification keys.
 
-### 6.2. Bước 2 — Prepublish public key K2
+### 6.2. Step 2 — Pre-publish public key K2
 
-Đưa **public JWK K2** vào JWKS của **trusted issuer** khi K1 vẫn là active signing key. Nếu có CDN, proxy, RS caches, multi-region, cần đủ thời gian để K2 được tải về. Có thể dùng:
+Add **public JWK K2** to the **trusted issuer's** JWKS while K1 remains the active signing key. Account for CDNs, proxies, RS caches, and multi-region propagation so K2 can be fetched in time. Use:
 
-- `Cache-Control` và `ETag` phù hợp cho JWKS;
-- Scheduled refresh/prefetch ở RS;
-- Canary verification với test token được ký K2 trong môi trường phù hợp;
-- Theo dõi tỷ lệ `unknown_kid` và `signature_invalid`.
+- Appropriate `Cache-Control` and `ETag` for JWKS;
+- Scheduled refresh/prefetch at RSs;
+- Canary verification with K2-signed test tokens in an appropriate environment;
+- Tracking `unknown_kid` and `signature_invalid` rates.
 
-**Không dựa vào “AS đã publish K2, RS chắc chắn đã biết”**: RS có thể đang dùng JWKS cache, offline, hoặc cấu hình sai issuer/JWKS URL.
+**Never assume “AS published K2, so RSs surely know it”**: RSs may hold cached JWKS, be offline, or misconfigure issuer/JWKS URLs.
 
-### 6.3. Bước 3 — Chuyển signing key trên tất cả issuer nodes
+### 6.3. Step 3 — Switch signing key across all issuer nodes
 
-Tại thời điểm cutover:
+At cutover:
 
 ~~~text
 Before cutover:
@@ -385,43 +385,43 @@ After cutover:
   K1.private.sign_permission=DISABLED
 ~~~
 
-Đảm bảo:
+Ensure:
 
-1. Chỉ có một policy active signing key cho **đúng issuer/purpose** tại mỗi issuance transaction.
-2. Issuer nodes không lấy signing key từ cache stale không bị giới hạn.
-3. New tokens có `kid=K2`, signature thuộc private K2 và claims đúng.
-4. Không có fallback âm thầm sang K1 nếu K2/KMS tạm lỗi.
-5. Token issuance/audit có thể ghi **kid, issuer alias, token type và thời điểm** mà không log raw JWT.
+1. Exactly one active signing key policy applies per **issuer/purpose** for each issuance transaction.
+2. Issuer nodes do not pick signing keys from an unbounded stale cache.
+3. New tokens carry `kid=K2`, private-K2 signature, and valid claims.
+4. No silent fallback to K1 if K2/KMS temporarily errors.
+5. Token issuance/audits record **kid, issuer alias, token type, and timestamp** without logging raw JWTs.
 
-**K1 retired phải được enforce tại signer**, không chỉ là nhãn trên dashboard.
+**Retired K1 must be enforced at the signer**, not merely shown as a label on a dashboard.
 
-### 6.4. Bước 4 — Retain public K1 trong overlap
+### 6.4. Step 4 — Retain public K1 during overlap
 
-Sau cutover, K1 bị cấm ký mới nhưng RS vẫn verify **JWT cũ, chưa hết hạn**. Lưu public key K1 trong JWKS/trust registry đến thời điểm đủ an toàn, với các giới hạn:
+Post-cutover, K1 is forbidden from signing new tokens while RSs continue verifying **old, unexpired JWTs**. Keep public key K1 in JWKS/trust registries until a safe horizon, subject to:
 
-- Chỉ những token types/profiles sử dụng K1 theo issuer policy.
-- Claims phải đúng `iss`, `aud`, `exp`, `nbf`, scope và resource authorization.
-- Chỉ chấp nhận thuật toán nằm trong allowlist.
-- Không có incident key compromise buộc distrust sớm.
-- Không chấp nhận `exp` xa bất thường hoặc `iat` sau stop-signing theo policy nếu hệ thống có đủ thông tin để kiểm.
+- Only token types/profiles using K1 per issuer policy.
+- Claims must satisfy `iss`, `aud`, `exp`, `nbf`, scope, and resource authorization.
+- Only allowlisted algorithms accepted.
+- No key compromise incident forcing early distrust.
+- Reject abnormally far-future `exp` or `iat` after stop-signing per policy when the system has reliable evidence.
 
-**Không cần và không nên tiếp tục dùng private K1 để phát JWT cho tới lúc hết overlap.**
+**Neither necessary nor safe to keep using private K1 to issue JWTs throughout the overlap.**
 
-### 6.5. Bước 5 — Loại K1 khỏi trusted verification
+### 6.5. Step 5 — Remove K1 from trusted verification
 
-Chỉ sau khi xác định **không còn token hợp lệ được phép verify bằng K1**, operator mới lên lịch:
+Only after confirming **no valid tokens remain eligible for K1 verification**, operators schedule:
 
-1. Ngừng publish public K1 trong JWKS theo policy.
-2. Đẩy/cưỡng chế trust update khi yêu cầu.
-3. Theo dõi RS đã cập nhật trust state; không suy tất cả node đã biết ngay.
-4. Kiểm tra không có dịch vụ dựa vào K1 cho token khác (ID token, assertions, legacy clients).
-5. Hủy/archive private key material khi retention/forensics cho phép.
+1. Stop publishing public K1 in JWKS per policy.
+2. Push/enforce trust updates where required.
+3. Monitor RS trust-state updates; never assume every node sees it immediately.
+4. Confirm no service relies on K1 for other tokens (ID tokens, assertions, legacy clients).
+5. Destroy/archive private key material once retention/forensics allow.
 
-**Không đồng nhất loại public key khỏi JWKS với hủy private key**. Hai đối tượng có thể có lifecycle và trách nhiệm vận hành khác nhau.
+**Do not equate removing the public key from JWKS with destroying the private key.** Those two objects can have distinct lifecycles and operational owners.
 
-## 7. JWKS caching làm rotation thành bài toán phân tán
+## 7. JWKS caching turns rotation into a distributed systems problem
 
-Public JWK thường được phân phối theo **JWKS URI** trong issuer metadata đáng tin. RS có thể tải key set qua HTTPS và cache:
+Public JWKs are typically served from the **JWKS URI** in trusted issuer metadata. RSs fetch the key set over HTTPS and cache it:
 
 ~~~http
 GET /.well-known/jwks.json HTTP/1.1
@@ -429,7 +429,7 @@ Host: auth.example.com
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -441,75 +441,75 @@ ETag: "jwks-version-42"
          {"kty":"RSA","kid":"K2","use":"sig","n":"...","e":"AQAB"}]}
 ~~~
 
-Các keys/values trong response trên chỉ mang tính mô phỏng, **không phải JWKS RSA có thể verify token thực**. Issuer thực tế có thể dùng URI khác và cache directives khác.
+Keys/values above are illustrative mocks only, **not an RSA JWKS capable of verifying real tokens**. Real issuers may use different URIs and cache directives.
 
-### 7.1. Publish mới quá muộn
-
-~~~text
-10:00:00 AS đưa K2 vào JWKS và bắt đầu sign K2
-10:00:01 RS vẫn giữ JWKS cache trước 10:00:00, chỉ có K1
-10:00:02 RS nhận JWT kid=K2 -> unknown kid
-10:03:00 RS refresh cache, mới biết K2
-~~~
-
-Đây là **outage xác thực do key distribution**, không phải các JWT K2 “sai chữ ký”. Cách phòng: **prepublish K2 và kiểm nhận diện K2 trước cutover**.
-
-### 7.2. Retire key quá sớm
+### 7.1. Publishing the new key too late
 
 ~~~text
-10:00:00 AS stop sign K1, start sign K2
-10:00:01 AS xóa public K1 khỏi JWKS
-10:01:00 RS refresh JWKS chỉ còn K2
-10:01:01 Client gửi JWT K1 còn exp=10:15
-10:01:01 RS không verify được K1 -> user bị 401
+10:00:00 AS adds K2 to JWKS and starts signing K2
+10:00:01 RS still holds JWKS cached before 10:00:00, containing only K1
+10:00:02 RS receives JWT kid=K2 -> unknown kid
+10:03:00 RS refreshes cache, finally learns K2
 ~~~
 
-Đây là lỗi **retirement window**, trừ khi policy cố ý invalid tất cả tokens K1 vì incident. Rotation thường phải để K1 public verification key tồn tại đến khi old-token validity hết.
+This is a **key-distribution authentication outage**, not “invalid signatures” on K2 JWTs. Prevention: **pre-publish K2 and verify K2 visibility prior to cutover**.
 
-### 7.3. Unknown `kid` không được là lý do tắt verify
+### 7.2. Retiring a key too early
 
-Khi RS nhận JWT với `kid` chưa thấy:
+~~~text
+10:00:00 AS stops signing K1, starts signing K2
+10:00:01 AS removes public K1 from JWKS
+10:01:00 RS refreshes JWKS leaving only K2
+10:01:01 Client sends K1 JWT with exp=10:15
+10:01:01 RS cannot verify K1 -> user receives 401
+~~~
 
-1. Kiểm format/size/header theo policy; không xử lý các URL tùy ý.
-2. Nếu hợp lý, refresh **trusted JWKS URI** theo cơ chế bounded, rate-limited.
-3. Tìm đúng issuer/key/algorithm sau refresh.
-4. Nếu vẫn không có key hợp lệ, **từ chối token**.
+This is a **retirement window** bug, unless policy deliberately invalidated all K1 tokens due to an incident. Normally, K1's public verification key must stay until old-token validity expires.
 
-Không:
+### 7.3. Unknown `kid` must never justify turning off verification
+
+When an RS receives a JWT with an unseen `kid`:
+
+1. Validate format/size/headers per policy; ignore arbitrary URLs.
+2. If reasonable, perform a bounded, rate-limited refresh of the **trusted JWKS URI**.
+3. Look up exact issuer/key/algorithm after refresh.
+4. If still no valid key exists, **reject the token**.
+
+Never:
 
 ~~~text
 if unknown_kid:
-    accept_unverified_jwt()   // NGUY HIỂM
+    accept_unverified_jwt()   // DANGEROUS
 ~~~
 
-Không tải `jku` từ unverified token, không thử mọi public key của mọi issuer. Đặc biệt phải giới hạn refresh khi attacker flood nhiều `kid` ngẫu nhiên để tránh **JWKS refresh DoS**.
+Never fetch `jku` from an unverified token, never brute-force public keys across every issuer. Crucially, throttle refreshes when attackers flood random `kid`s to prevent **JWKS refresh DoS**.
 
-### 7.4. Khi JWKS unavailable
+### 7.4. When JWKS is unavailable
 
-Nếu public key **đã được RS tải và còn hiệu lực trong trust cache theo policy**, RS có thể tiếp tục verify offline theo cấu hình đã duyệt. Nếu RS không có key phù hợp, hoặc policy yêu cầu key revocation state mới nhất nhưng không lấy được, cần **fail closed** cho request tương ứng.
+If the public key was **already fetched by the RS and remains valid in its trust cache per policy**, the RS can keep verifying offline per approved config. If the RS lacks a matching key, or policy requires fresh key revocation status that cannot be fetched, **fail closed** for affected requests.
 
-**Không gia hạn cache/trust vô hạn trong sự cố** khi có yêu cầu emergency distrust hoặc giới hạn key freshness. Phải phân biệt graceful outage của JWKS với trạng thái kompromat của key.
+**Never extend cache/trust indefinitely during an outage** when emergency distrust or key freshness bounds apply. Distinguish graceful JWKS outages from key compromise states.
 
-### 7.5. CDN, cache và đồng hồ
+### 7.5. CDNs, caches, and clocks
 
-Cần theo dõi:
+Monitor:
 
-- `Cache-Control`, proxy behavior và stale cache semantics;
-- Conditional GET/ETag khi hỗ trợ;
-- `Last-Modified` nếu dùng, nhưng không coi timestamp là cryptographic proof;
-- Timeouts/retries/backoff có giới hạn;
-- Cache refresh jitter giữa nhiều RS instances;
-- NTP và clock skew khi kiểm JWT `exp`/`nbf`.
+- `Cache-Control`, proxy behavior, and stale-cache semantics;
+- Conditional GET/ETag where supported;
+- `Last-Modified` if used, though never treat timestamps as cryptographic proof;
+- Bounded timeouts/retries/backoff;
+- Cache refresh jitter across RS instances;
+- NTP and clock skew when checking JWT `exp`/`nbf`.
 
-JWKS dùng HTTPS với certificate validation, hostname đúng và issuer trust. **Public key có thể công khai nhưng nguồn public key phải đáng tin**.
+JWKS uses HTTPS with certificate validation, exact hostname, and issuer trust. **Public keys may be public, yet the source of public keys must be trusted.**
 
-## 8. Retired key có làm token hợp lệ đến vô hạn không?
+## 8. Does a retired key keep tokens valid forever?
 
-**Không**, nếu RS luôn kiểm đúng token validity. Một public key có thể ở JWKS trong nhiều ngày nhưng JWT được ký bằng key đó vẫn phải bị từ chối khi `exp` đã qua, `aud` sai hoặc token bị revoke.
+**No**, provided the RS always validates token validity properly. A public key may sit in JWKS for days, yet JWTs signed by it must still be rejected once `exp` passes, `aud` mismatches, or the token is revoked.
 
-### 8.1. Bắt buộc kiểm `exp` và `nbf`
+### 8.1. Mandatory `exp` and `nbf` enforcement
 
-Với JWT:
+Given JWT:
 
 ~~~json
 {
@@ -522,11 +522,11 @@ Với JWT:
 }
 ~~~
 
-RS phải từ chối sau `exp` theo clock skew policy, dù `kid` vẫn xuất hiện trong trusted JWKS. **Signature có thể hợp lệ mật mã mãi mãi; OAuth token không vì thế tồn tại mãi**.
+The RS must reject past `exp` per clock-skew policy, even if `kid` still appears in the trusted JWKS. **A signature can remain mathematically valid forever; an OAuth token does not live forever because of it.**
 
-### 8.2. Kiểm `iat` theo key activation window có ích nhưng không hoàn hảo
+### 8.2. Checking `iat` against the key activation window helps, yet is imperfect
 
-Hệ thống có thể đặt policy:
+Systems can set policy:
 
 ~~~text
 Token signed with K1:
@@ -535,79 +535,79 @@ Token signed with K1:
   token's aud/iss/type must be correct
 ~~~
 
-Nếu issuer vô tình ký K1 sau cutover, checks này có thể phát hiện. Nhưng **đừng coi `iat` là bằng chứng không thể giả mạo thời điểm ký** khi attacker đã đánh cắp private K1: họ có thể ký JWT mới với `iat` **nằm trong quá khứ** và `exp` vẫn còn trong horizon. Cần xử lý key compromise bằng distrust/revocation, không chỉ dùng `iat` cutoff.
+If an issuer accidentally signs with K1 post-cutover, these checks can catch it. Yet **never treat `iat` as unforgeable proof of signing time** when an attacker stole private K1: they can mint new JWTs with a **backdated `iat`** and an `exp` still inside the horizon. Handle key compromise via distrust/revocation, not solely an `iat` cutoff.
 
-### 8.3. `exp` kéo quá xa phải bị từ chối
+### 8.3. Abnormally far-future `exp` must be rejected
 
-Nếu AS policy cho access token tối đa 15 phút, RS có thể enforce `exp - iat <= 15 phút` khi contract cho phép. Nếu chỉ kiểm token chưa hết hạn mà không giới hạn lifetime, attacker có compromised key có thể tạo JWT `exp` xa tùy ý. **Max-lifetime check giúp hardening nhưng không thay key compromise response**.
+If AS policy caps access tokens at 15 minutes, the RS can enforce `exp - iat <= 15 minutes` where the contract permits. If you only check unexpired `exp` without bounding lifetime, an attacker holding a compromised key can forge JWTs with arbitrary far-future `exp`. **Max-lifetime checks harden defenses, yet do not replace key compromise response.**
 
-### 8.4. Retired verify key có thể vẫn tạo rủi ro tấn công
+### 8.4. Retired verification keys can still carry attack risk
 
-Một retired public key vẫn thuộc **trusted verification set** trong overlap. Nếu private K1 rơi vào tay attacker, họ có thể lợi dụng cửa sổ đó. Vì thế:
+A retired public key remains part of the **trusted verification set** during overlap. If private K1 fell into attacker hands, they can exploit that window. Therefore:
 
-- Giữ overlap **đủ dùng nhưng không vô hạn**.
-- Không làm các JWT cũ sống lâu hơn `exp` nhờ cache.
-- Monitor tokens có `kid=K1` được xuất hiện **sau khi K1 retired**.
-- Khi nghi ngờ compromise, chuyển sang incident response.
+- Keep overlap **long enough, never indefinite**.
+- Never let caches extend old JWTs past `exp`.
+- Monitor tokens carrying `kid=K1` appearing **after K1 retired**.
+- Upon suspected compromise, switch to incident response.
 
-### 8.5. JWT key lifetime và revocation lifetime là hai chiều
+### 8.5. JWT key lifetime and revocation lifetime are two separate dimensions
 
-Một JWT K2 active có thể bị revoke **ngay sau khi phát**. Một JWT K1 retired có thể vẫn được chấp nhận vì chưa hết hạn và chưa revoked. **Key rotation không thay access-token revocation**; RS phải kiểm denylist, introspection hoặc state theo security SLA nếu yêu cầu thu hồi sớm.
+A JWT signed by active K2 can be revoked **right after issuance**. A JWT signed by retired K1 may still be accepted because it is unexpired and unrevoked. **Key rotation does not replace access-token revocation**; RSs must check denylists, introspection, or state per security SLA when early revocation is required.
 
-## 9. Emergency key compromise: không áp overlap thông thường
+## 9. Emergency key compromise: never apply normal overlap
 
-**K1 retired do lịch rotation** khác hoàn toàn với **K1 bị lộ private signing key**.
+**K1 retired on a rotation schedule** is completely different from **K1 having its private signing key leaked**.
 
-### 9.1. Kịch bản nguy hiểm
+### 9.1. Dangerous scenario
 
-Attacker lấy private K1 từ một backup, có thể:
+An attacker extracts private K1 from a backup and can:
 
-1. Ký JWT mới với `kid=K1`.
-2. Tự đặt `sub`, `scope`, `aud`, `iat`, `exp` trong phạm vi validator cho phép.
-3. Gửi JWT giả tới RS vẫn tin public K1 trong overlap.
+1. Sign new JWTs with `kid=K1`.
+2. Set arbitrary `sub`, `scope`, `aud`, `iat`, `exp` within parser bounds.
+3. Send forged JWTs to RSs still trusting public K1 during overlap.
 
-Do signature hợp lệ với K1, RS không thể nhận biết JWT này **không do AS thật phát** chỉ từ chữ ký. Nó cần nguồn trạng thái cấp phát có quyền kiểm chứng, allowlist issued-token IDs, introspection hoặc **ngừng tin K1**.
+Since the signature verifies against K1, RSs cannot tell from the signature alone that the JWT **was not issued by the real AS**. They need an authoritative issuance-state source, issued-token ID allowlist, introspection, or **to stop trusting K1**.
 
-### 9.2. Phản ứng khác rotation bình thường
+### 9.2. Response differs from normal rotation
 
 ~~~mermaid
 flowchart TD
-    D["Phát hiện private signing key K1 compromised"] --> A["Dừng sign bằng K1 tại tất cả issuer nodes"]
-    A --> B["Chuyển sang key sạch K2/K3"]
-    B --> C["Emergency distrust K1 ở mọi RS"]
-    C --> E["Invalidate tokens ký K1 theo policy"]
-    E --> F["Kiểm consistency/cache, ngăn bypass/partition"]
-    F --> G["Audit, forensic, revoke grants khi cần"]
-    G --> H["Rotate secrets/keys liên quan và cải thiện custody"]
+    D["Detect private signing key K1 compromised"] --> A["Stop signing with K1 across all issuer nodes"]
+    A --> B["Switch to clean key K2/K3"]
+    B --> C["Emergency distrust K1 at all RSs"]
+    C --> E["Invalidate K1-signed tokens per policy"]
+    E --> F["Check consistency/caches, prevent bypass/partition"]
+    F --> G["Audit, forensics, revoke grants as needed"]
+    G --> H["Rotate related secrets/keys and harden custody"]
 ~~~
 
-**Không đợi đến cuối overlap K1** khi đã biết key bị compromise. Có thể cần dừng một số API để tránh chấp nhận token giả trên RS chưa nhận trạng thái distrust.
+**Do not wait until K1 overlap ends** once key compromise is known. You may need to pause certain APIs to avoid accepting forged tokens on RSs that have not yet received the distrust update.
 
-### 9.3. Không chỉ xóa K1 khỏi JWKS rồi tuyên bố an toàn
+### 9.3. Never just drop K1 from JWKS and declare safety
 
-RS có thể đang cache K1. Ngay cả khi AS loại key khỏi JWKS, các nodes/regions chưa refresh vẫn có thể verify JWT giả. Cần:
+RSs may be caching K1. Even after the AS removes the key from JWKS, unrefreshed nodes/regions can still verify forged JWTs. You need:
 
-- Control plane thông báo **force-distrust** hoặc phiên bản trust bundle mới;
-- Xác minh per-RS/per-region acknowledgment;
-- Cho nodes stale **fail closed** với đường API yêu cầu guarantee;
-- Khi cần, network isolation/gateway blocking cho đến khi trust state mới được áp;
-- Đo thời gian từ incident/commit đến request signed K1 thực sự bị chặn.
+- A control plane broadcasting **force-distrust** or a new trust-bundle version;
+- Per-RS/per-region acknowledgments;
+- Stale nodes **failing closed** on routes requiring guarantees;
+- Where needed, network isolation/gateway blocking until the new trust state applies;
+- Measuring elapsed time from incident/commit until K1-signed requests are actually blocked.
 
-### 9.4. “Revoke all tokens signed by K1” có phạm vi lớn
+### 9.4. “Revoke all tokens signed by K1” has broad blast radius
 
-Khác denylist một `jti`, distrust signing key K1 có thể vô hiệu **hàng triệu JWT hợp lệ** đã phát bằng K1. Cần kế hoạch **forced reauthentication/token refresh** cho legitimate clients, nếu có đường an toàn, và thông báo incident minh bạch. Nhưng **không được duy trì trust K1 nguy hiểm chỉ để tránh lỗi 401**.
+Unlike denylisting a single `jti`, distrusting signing key K1 can invalidate **millions of valid JWTs** already issued under K1. Plan **forced reauthentication/token refresh** for legitimate clients via safe paths and communicate transparently. Never **keep trusting dangerous K1 just to avoid 401 errors**.
 
-### 9.5. Nếu chỉ lộ public key?
+### 9.5. What if only the public key leaked?
 
-Với chữ ký bất đối xứng, **public verification key được thiết kế để công khai**. Việc biết public key không tạo khả năng ký JWT mới theo thuật toán an toàn. Sự cố là **private signing key lộ, trust registry bị thay thế hoặc algorithm/key confusion**, không phải đơn thuần client tải JWKS.
+With asymmetric signatures, **public verification keys are designed to be public**. Knowing the public key grants zero ability to forge new JWTs under secure algorithms. An incident is **private signing key leakage, trust registry tampering, or algorithm/key confusion**, not merely a client downloading the JWKS.
 
-### 9.6. Nếu compromised là HMAC secret?
+### 9.6. What if an HMAC secret was compromised?
 
-Với HS256/HS512, secret của issuer và verifier là **cùng một bí mật**. Lộ secret ở bất kỳ RS nào có thể cho attacker tạo MAC hợp lệ. Cần rotate secret, update tất cả verifiers và vô hiệu old-secret tokens theo incident policy; không thể “giữ old public verification key” vì **không có public-only verifier**.
+With HS256/HS512, issuer and verifier hold the **same secret**. A secret leak at any RS lets attackers forge valid MACs. Rotate the secret, update all verifiers, and invalidate old-secret tokens per incident policy; there is no “keep the old public verification key” because **there is no public-only verifier**.
 
-## 10. Key retirement trong môi trường nhiều issuers và tenants
+## 10. Key retirement in multi-issuer and multi-tenant environments
 
-Một Resource Server có thể tin:
+A Resource Server may trust:
 
 ~~~text
 Issuer A: https://auth-a.example.com
@@ -619,33 +619,33 @@ Issuer B: https://auth-b.example.com
   kid=b-2026-11 (active)
 ~~~
 
-Một tenant hoặc API có thể chỉ chấp nhận tokens của issuer A. Dù JWT của issuer B ký đúng, vẫn **không hợp lệ cho trust domain A**.
+A tenant or API may accept tokens only from Issuer A. Even when an Issuer B JWT has a valid signature, it is **invalid for trust domain A**.
 
-### 10.1. Định danh key cần đủ namespace
+### 10.1. Key identifiers need sufficient namespacing
 
-Một key registry an toàn tối thiểu ràng buộc:
+A secure key registry binds at minimum:
 
 ~~~text
 (trusted_issuer, token_purpose, kid, key_material_fingerprint)
 ~~~
 
-Nên tách **JWS signing verification** khỏi **JWE decryption**, **client assertion**, **DPoP public key** và các token classes khác. `kid` có thể trùng giữa issuers, giữa phiên bản hoặc giữa loại key; không phải toàn cầu duy nhất.
+Separate **JWS signing verification** from **JWE decryption**, **client assertions**, **DPoP public keys**, and other token classes. `kid` can collide across issuers, versions, or key types; it is not globally unique.
 
-### 10.2. Multi-tenant issuer và scope
+### 10.2. Multi-tenant issuers and scopes
 
-Một JWT có `tenant_id=acme` từ issuer A không tự được phép xem orders của tenant Globex. Sau khi verify token bằng active/retired key, RS vẫn phải ràng buộc **user membership, scope và object ownership** với dữ liệu đáng tin.
+A JWT carrying `tenant_id=acme` from Issuer A does not automatically allow reading Globex's orders. After verifying a token with an active/retired key, the RS must still bind **user membership, scope, and object ownership** against trusted data.
 
-### 10.3. Issuer discovery cũng có lifecycle
+### 10.3. Issuer discovery also has a lifecycle
 
-RS phải chọn **đúng trusted issuer/JWKS URI**, không dựa vào `iss` chưa verify như một lệnh tải URL tùy ý. Trong môi trường multi-issuer, có thể dùng allowlisted issuer registry rồi validate chính xác token against selected issuer. Không fan-out bearer JWT/opaque token tới nhiều endpoints ngoài trust policy.
+RSs must choose the **exact trusted issuer/JWKS URI**, never treating an unverified `iss` as a command to fetch an arbitrary URL. In multi-issuer environments, use an allowlisted issuer registry and validate the token strictly against the selected issuer. Never fan out bearer JWTs/opaque tokens to endpoints outside trust policy.
 
-## 11. Key status có cần xuất hiện trong JWT hay JWKS không?
+## 11. Should key status appear inside a JWT or JWKS?
 
-Thông thường **không cần** nhúng `key_status=ACTIVE` vào JWT để kiểm key lifecycle. Vì JWT mang claims tại thời điểm phát hành, trường ấy sẽ **cũ đi** khi K1 retired. RS phải dựa vào trust set và policy hiện hành, không tin status tĩnh trong token.
+Normally there is **no need** to embed `key_status=ACTIVE` inside a JWT to check key lifecycle. Because JWTs capture claims at issuance time, that field goes **stale** once K1 retires. RSs must rely on live trust sets and policies, never static status inside the token.
 
-### 11.1. Không dùng JWT claim để tự cho phép verify key
+### 11.1. Never trust a JWT claim to authorize key verification
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -655,21 +655,21 @@ Sai:
 }
 ~~~
 
-K1 có thể đã bị distrust ở RS, nhưng token cũ vẫn ghi `key_status=ACTIVE`. **Chữ ký hoặc claim của token không điều khiển được việc key đang có được tin hay không**.
+K1 may already be distrusted at the RS, yet an old token still says `key_status=ACTIVE`. **A token's signature or claims must not dictate whether a key is currently trusted.**
 
-### 11.2. Khi nào cần metadata status mở rộng?
+### 11.2. When is extended status metadata needed?
 
-Hệ thống có thể có **trusted control-plane API** phân phối danh sách key versions, effective windows, emergency distrust flags. Nếu làm vậy, phải xác minh **nguồn gốc, integrity, freshness, replay/rollback resistance** của chính control-plane data.
+Systems may run a **trusted control-plane API** distributing key versions, effective windows, and emergency distrust flags. When doing so, verify the **provenance, integrity, freshness, and replay/rollback resistance** of the control-plane data itself.
 
-Không tự coi một property `retired=true` trong JWKS lấy từ URL attacker là authority. JWKS chuẩn chủ yếu phân phối **JWK key material/metadata**, không bảo đảm hỗ trợ internal status semantics.
+Never treat a `retired=true` property in a JWKS loaded from an attacker URL as authoritative. Standard JWKS primarily distributes **JWK key material/metadata** and does not guarantee internal status semantics.
 
-### 11.3. Có phải JWT với `kid` không tồn tại là revoked?
+### 11.3. Does a JWT with an unknown `kid` mean revoked?
 
-**Không thể kết luận nguồn cơn chỉ từ một lỗi verify.** `unknown_kid` có thể do AS rotate quá sớm, RS cache stale, cấu hình issuer sai, hoặc token giả. Resource Server **phải từ chối request**, nhưng giám sát vận hành cần phân loại nguyên nhân thay vì tự gắn mọi lỗi là “user token bị revoke”.
+**Root cause cannot be concluded from one verification error.** `unknown_kid` could mean early AS rotation, stale RS cache, misconfigured issuer, or a forged token. The Resource Server **must reject the request**, while operations monitoring categorizes causes rather than labeling every failure “user token revoked”.
 
-## 12. Java 17: diễn giải active/retired bằng key-policy metadata
+## 12. Java 17: expressing active/retired via key-policy metadata
 
-Ví dụ dưới đây không tự triển khai JWS. Nó thể hiện **quy tắc nội bộ** mà một issuer có thể dùng trước khi yêu cầu KMS/HSM ký:
+The example below does not implement JWS itself. It expresses **internal policy rules** an issuer can evaluate before requesting KMS/HSM signing:
 
 ~~~java
 import java.time.Instant;
@@ -682,7 +682,7 @@ public final class SigningKeyLifecyclePolicy {
         RETIRED, DISABLED, DESTROYED
     }
 
-    // Lưu metadata; KHÔNG chứa private key bytes.
+    // Holds metadata; MUST NOT hold private key bytes.
     public record KeyVersion(
         String issuer,
         String kid,
@@ -709,7 +709,7 @@ public final class SigningKeyLifecyclePolicy {
         }
     }
 
-    /** Chỉ ACTIVE key trong issuance window mới được ký mới. */
+    /** Only an ACTIVE key within its issuance window may sign new tokens. */
     public static boolean maySign(KeyVersion key, Instant now) {
         return key.state() == State.ACTIVE
             && !key.compromised()
@@ -718,8 +718,8 @@ public final class SigningKeyLifecyclePolicy {
     }
 
     /**
-     * Metadata gate minh họa cho verify; chưa xác minh chữ ký,
-     * issuer, audience, exp hoặc JWT token type.
+     * Illustrative metadata gate for verify; does not verify signature,
+     * issuer, audience, exp, or JWT token type.
      */
     public static boolean mayVerify(KeyVersion key, Instant now) {
         boolean statusAllows =
@@ -731,7 +731,7 @@ public final class SigningKeyLifecyclePolicy {
             && !now.isAfter(key.verifyUntil());
     }
 
-    /** Không fallback sang RETIRED nếu không có đúng 1 active key. */
+    /** Do not fall back to RETIRED if there is not exactly 1 active key. */
     public static KeyVersion selectForSigning(
             String trustedIssuer,
             Instant now,
@@ -750,7 +750,7 @@ public final class SigningKeyLifecyclePolicy {
 }
 ~~~
 
-### 12.1. Minh họa K1 retired, K2 active
+### 12.1. Illustrating K1 retired, K2 active
 
 ~~~java
 import java.time.Instant;
@@ -788,30 +788,30 @@ var active = SigningKeyLifecyclePolicy.selectForSigning(
 assert active.kid().equals("issuer-sign-2");
 ~~~
 
-Đây là **snippet minh họa sử dụng lớp trước đó**, không phải file Java độc lập có các biến ngoài ngữ cảnh. Nó kiểm chính sách **chọn khóa**, không phát JWT thực và không xác minh signature.
+This is an **illustrative snippet exercising the previous class**, not a standalone Java file with external context. It checks **key selection policy**, does not issue real JWTs, and does not verify signatures.
 
-### 12.2. Các giới hạn của mẫu Java
+### 12.2. Limitations of the Java sample
 
-1. `mayVerify` là **metadata gate**, không thay JOSE verifier của RS.
-2. Public trust registry ở RS có thể **không đồng bộ cùng trạng thái** với AS key registry; phải thiết kế phân phối cập nhật.
-3. Không cho `status=RETIRED` làm quyền ký thông qua logic phụ. Cần áp **KMS/HSM sign permission** độc lập.
-4. `stopSigningAt` phải phản ánh actual last issuance khi tính verify deadline; deployment skew làm assumptions sai.
-5. `mayVerify` không kiểm `exp`, `aud`, `iss`, `scope`, revocation. Chữ ký phải được kiểm **trước khi tin claims**.
-6. Mẫu code dùng `Instant` UTC, nhưng không thể tự chứng minh clock không bị lệch hoặc rollback.
-7. Nếu `compromised=true` hoặc state DISABLED, cả sign lẫn verify bị từ chối; production cần cơ chế **immediate propagation**.
-8. Code không mô hình hóa JWE encryption/decryption hay symmetric HMAC secret; áp status theo đúng key purpose.
+1. `mayVerify` is a **metadata gate**, not a replacement for the RS's JOSE verifier.
+2. RS public trust registries may **lag behind** the AS key registry; update distribution must be engineered.
+3. Never allow `status=RETIRED` to regain signing rights via side paths. Enforce **KMS/HSM sign permissions** independently.
+4. `stopSigningAt` must reflect actual last issuance when calculating verification deadlines; deployment skew breaks assumptions.
+5. `mayVerify` does not check `exp`, `aud`, `iss`, `scope`, or revocation. Verify signatures **before trusting claims**.
+6. Sample code uses UTC `Instant`, yet cannot itself prove clocks have not drifted or rolled back.
+7. If `compromised=true` or state is DISABLED, both sign and verify are denied; production needs **immediate propagation**.
+8. Code does not model JWE encryption/decryption or symmetric HMAC secrets; apply statuses per exact key purpose.
 
-### 12.3. Chọn khóa phải fail closed
+### 12.3. Key selection must fail closed
 
-Nếu có **hai active signing keys cho cùng issuer/purpose**, đó có thể là lỗi control-plane. Không được “chọn phần tử đầu tiên từ database” một cách ngẫu nhiên. Nếu không có active key do KMS outage/rotation sai, **ngừng phát token mới** và báo lỗi, không fallback sang K1 retired để giữ uptime.
+If **two active signing keys exist for the same issuer/purpose**, that likely indicates a control-plane bug. Never “pick the first record from the database” arbitrarily. If no active key exists due to a KMS outage or bad rotation, **stop issuing new tokens** and fail rather than falling back to retired K1 for uptime.
 
-### 12.4. Kiểm token vừa ký trước khi trả client
+### 12.4. Verify newly signed tokens before returning to clients
 
-Issuer có thể xác minh/kiểm soát output của signing service: `kid` đúng version, `alg` allowlist, `iss/aud/scope/exp` hợp lệ và JWS được tạo bằng private key đã cho phép. Không log full token chỉ để xác minh metrics.
+The issuer can validate/sanity-check signing service output: right `kid` version, allowlisted `alg`, valid `iss/aud/scope/exp`, and JWS created with an authorized private key. Never log full tokens solely for verification metrics.
 
-## 13. Spring Security: public JWKS verification qua nhiều key versions
+## 13. Spring Security: public JWKS verification across key versions
 
-Với **Spring Boot 3 / Spring Security 6**, Resource Server có thể lấy public keys từ issuer JWKS để xác minh signed JWT. Một cấu hình cơ bản:
+With **Spring Boot 3 / Spring Security 6**, a Resource Server can load public keys from issuer JWKS to verify signed JWTs. Basic config:
 
 ~~~yaml
 spring:
@@ -822,11 +822,11 @@ spring:
           issuer-uri: https://auth.example.com
 ~~~
 
-Thư viện sẽ dùng issuer metadata/JWKs theo cách mà version của Spring hỗ trợ. Khi JWKS cùng lúc công bố K1 và K2, verifier thường có thể chọn key theo `kid` và policy, nhưng **không tự hiểu các trạng thái ACTIVE/RETIRED nội bộ của AS**.
+The library loads issuer metadata/JWKs as supported by that Spring version. When JWKS publishes K1 and K2 together, the verifier can select keys by `kid` and policy, yet **does not natively understand the AS's internal ACTIVE/RETIRED states**.
 
-### 13.1. Ràng buộc algorithm, issuer, audience
+### 13.1. Enforcing algorithm, issuer, and audience
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.util.List;
@@ -880,11 +880,11 @@ public class OrdersJwtDecoderConfiguration {
 }
 ~~~
 
-**Điểm quan trọng:** Trong cấu hình này, **K1/K2 có thể cùng tồn tại trong trusted JWKS** và decoder verify signature theo key matching/policy. Nhưng Spring Security **không tự biết** K1 mới retired do AS UI đổi status nếu public JWKS/trust config chưa được cập nhật.
+**Important:** In this config, **K1/K2 can coexist in the trusted JWKS** and the decoder verifies signatures per key matching/policy. Yet Spring Security **does not automatically learn** that K1 retired in the AS UI unless the public JWKS/trust config updates.
 
-**Khi cấu hình custom decoder**, cần tiếp tục kiểm token type/profile `at+jwt` (khi dùng RFC 9068), scope, principal, tenant, ownership, max token lifetime và revocation theo contract. Không nghĩ signature thành công là đã hoàn tất authorization.
+**When configuring a custom decoder**, still enforce token type/profile `at+jwt` (if using RFC 9068), scope, principal, tenant, ownership, max token lifetime, and revocation per contract. Never assume a passing signature completes authorization.
 
-### 13.2. Phân quyền API là lớp riêng
+### 13.2. API authorization is a separate layer
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -914,38 +914,38 @@ public class OrdersApiSecurity {
 }
 ~~~
 
-Code trên là **mẫu bảo mật routes**. Nó chưa kiểm tenant, row-level ownership, object permissions hoặc session revocation. K1 retired nhưng JWT vẫn đúng audience/scope và chưa hết hạn **có thể được nhận** theo overlap policy.
+This code is a **route security template**. It does not check tenants, row-level ownership, object permissions, or session revocation. A K1-retired JWT with matching audience/scope and unexpired lifetime **may still be accepted** under overlap policy.
 
-### 13.3. Không chọn `jwk-set-uri` theo token header
+### 13.3. Never choose `jwk-set-uri` from a token header
 
-Sai:
+Wrong:
 
 ~~~java
-// Sai ý tưởng: chọn JWKS URL do attacker đưa trong JWT.
+// Wrong idea: picking a JWKS URL supplied by an attacker in the JWT.
 String jwksUri = untrustedJwtHeader.get("jku");
 createDecoder(jwksUri).decode(rawToken);
 ~~~
 
-Đúng: RS dùng **trusted issuer/JWKS configuration**. `kid` chỉ tìm trong key set tin cậy; không có quyền “mở rộng” key sources hoặc phá algorithm allowlist.
+Right: RS uses **trusted issuer/JWKS configuration**. `kid` only looks up inside the trusted key set; it never has permission to “expand” key sources or break algorithm allowlists.
 
-### 13.4. Retired key và library caches
+### 13.4. Retired keys and library caches
 
-Một số JWT verifiers refresh JWKS khi gặp `kid` chưa biết, một số chỉ refresh theo TTL, một số cache dữ liệu lâu hơn. **Không giả định cùng một cache behavior ở mọi phiên bản thư viện**. Phải test:
+Some JWT verifiers refresh JWKS on unknown `kid`, some refresh solely on TTL, and some cache data longer. **Do not assume identical cache behavior across all library versions.** Test:
 
-- Token mới `kid=K2` ngay sau cutover;
-- Token cũ `kid=K1` trước `exp`;
-- Token `kid=K1` sau trust withdrawal;
+- New `kid=K2` tokens right after cutover;
+- Old `kid=K1` tokens prior to `exp`;
+- `kid=K1` tokens after trust withdrawal;
 - JWKS unavailable;
-- K1/K2 có cùng `kid` do cấu hình sai;
-- Hàng nghìn token `kid` ngẫu nhiên gây refresh storm.
+- K1/K2 sharing a `kid` due to misconfiguration;
+- Thousands of random `kid` tokens causing refresh storms.
 
-### 13.5. Emergency revoke key cần thay đổi trust state
+### 13.5. Emergency key revocation requires changing trust state
 
-Nếu K1 bị compromise, không thể chỉ đổi `signingActiveKid=K2` ở AS mà mong Spring RS lập tức từ chối K1. Cần force-refresh/clear trust cache, custom key-distrust gate, phiên bản security config mới hoặc cơ chế central validation đáp ứng SLA; **một số routes có thể phải fail closed** cho tới khi chứng minh keys đã được cập nhật.
+If K1 is compromised, changing `signingActiveKid=K2` at the AS does not make Spring RS reject K1 immediately. You need force-refresh/clearing trust caches, a custom key-distrust gate, a new security config version, or central validation meeting SLAs; **sensitive routes may have to fail closed** until key updates are confirmed.
 
-## 14. Key registry và dữ liệu vận hành
+## 14. Key registry and operational data
 
-Một schema registry nội bộ có thể lưu status, key purpose và thời gian. Ví dụ **PostgreSQL**:
+An internal registry schema can track status, key purpose, and timestamps. **PostgreSQL** example:
 
 ~~~sql
 CREATE TABLE signing_key_versions (
@@ -972,18 +972,18 @@ CREATE TABLE signing_key_versions (
     CHECK (verify_until >= stop_signing_at)
 );
 
--- Chỉ một key ACTIVE cho một issuer/purpose
--- trong mẫu policy "single active signing key".
+-- Only one ACTIVE key per issuer/purpose
+-- in a "single active signing key" policy model.
 CREATE UNIQUE INDEX uniq_active_key_per_issuer_purpose
 ON signing_key_versions (issuer_id, purpose)
 WHERE state = 'ACTIVE';
 ~~~
 
-**Đây là schema minh họa, không phải một tiêu chuẩn RFC.** Nó không lưu private key bytes trong database, chỉ giữ **KMS key reference**. Tổ chức có thể cần thiết kế khác nếu chủ động hỗ trợ nhiều active signing keys theo partition/tenant; khi đó unique index và selection policy phải thay tương ứng.
+**This is an illustrative schema, not an RFC standard.** It stores zero private key bytes in the database, holding only the **KMS key reference**. Organizations may need a different design if intentionally supporting multiple active signing keys per partition/tenant; in that case, adjust unique indexes and selection policies accordingly.
 
-### 14.1. Không lưu private key trong registry chung
+### 14.1. Never store private keys in the shared registry
 
-Registry nên nắm metadata, không chứa PEM private key như một trường `private_key`. Secret material phải được bảo vệ bởi HSM/KMS hoặc secret manager đủ mạnh, với audit và quyền tách biệt:
+The registry should hold metadata, never a `private_key` column containing PEM private keys. Secret material must be protected by HSM/KMS or a strong secret manager with audits and separated permissions:
 
 ~~~text
 Token issuer workload:
@@ -999,9 +999,9 @@ Security operations:
   no permission: directly read private key plaintext
 ~~~
 
-### 14.2. State transition cần transaction và revision
+### 14.2. State transitions require transactions and revisions
 
-Cutover K1→K2 không nên là:
+Cutover K1→K2 should never look like:
 
 ~~~text
 Update K2 ACTIVE on node A;
@@ -1009,11 +1009,11 @@ wait;
 Update K1 RETIRED on node B;
 ~~~
 
-Điều này có thể tạo cửa sổ **hai active keys** hoặc không key active. Dùng authoritative transaction/config revision có tính nhất quán phù hợp, signer-side validation và atomic deployment semantics; với KMS policy thay đổi riêng, cần phối hợp để **không phát token K1 ngoài cửa sổ**.
+This creates windows with **two active keys** or zero active keys. Use authoritative transactions/config revisions with proper consistency, signer-side validation, and atomic deployment semantics; when changing KMS policies separately, coordinate so **K1 tokens are never issued outside the window**.
 
-### 14.3. Audit đủ để trả lời “last token signed by K1 khi nào?”
+### 14.3. Sufficient audit to answer “when was the last token signed by K1?”
 
-Một audit record không chứa token raw:
+A raw-token-free audit record:
 
 ~~~text
 event=token_issued
@@ -1026,32 +1026,32 @@ signer_instance=as-node-a
 correlation_id=<non-secret-id>
 ~~~
 
-Khi K1 được retired, dựa trên dữ liệu actual issuance để xác minh `T_stop` và `L_max`. **Không chỉ tin thời điểm operator bấm nút “Retire” nếu các signing workers chưa đồng bộ**.
+When retiring K1, rely on actual issuance data to confirm `T_stop` and `L_max`. **Never blindly trust the timestamp an operator clicked “Retire” if signing workers were out of sync.**
 
-### 14.4. Quản lý state change bằng least privilege
+### 14.4. Govern state changes with least privilege
 
-Không nên để một developer bất kỳ tự chuyển `DISABLED` → `ACTIVE` cho compromised key. Cần phân quyền, change approval/dual control khi phù hợp, immutable audit, incident tracking và quy trình rollback **không hồi sinh khóa bị distrust**.
+An arbitrary developer must never be able to flip a compromised key from `DISABLED` → `ACTIVE`. Enforce RBAC, change approvals/dual control where appropriate, immutable audits, incident tracking, and rollback procedures **that never resurrect a distrusted key**.
 
-## 15. Race conditions trong key rotation
+## 15. Race conditions in key rotation
 
-Mỗi giai đoạn của rotation có thể gặp race:
+Every stage of rotation can encounter races:
 
-| Race | Ví dụ | Hệ quả | Cách phòng |
-| --- | --- | --- | --- |
-| **Key published chậm** | K2 ACTIVE trước RS thấy public K2 | JWT K2 bị 401 | Prepublish/prefetch |
-| **Signing stale** | AS node C vẫn sign K1 sau cutover | Old-token horizon kéo dài | Signer-side revision/metrics |
-| **Key removed sớm** | JWKS không còn K1 khi tokens K1 chưa hết hạn | JWT K1 hợp lệ bị 401 | Overlap đủ dài |
-| **JWKS cache stale** | RS cache K1 sau khi key compromised | Token giả có thể verify | Emergency distrust/forced update |
-| **Reused `kid`** | K1 và K2 cùng ID | Chọn sai public key | Versioned unique `kid` |
-| **Issuer mismatch** | RS chọn K2 của issuer B | Cross-issuer trust bug | Namespace issuer/kid |
-| **Clock skew** | RS có leeway quá lớn | Token còn hiệu lực ngoài SLA | Đồng bộ đồng hồ/giới hạn skew |
-| **Restore backup** | AS quay về cấu hình K1 active | Ký lại bằng retired/compromised key | Monotonic revision, KMS gate |
-| **Blue-green deploy** | Cluster cũ và mới giữ active key khác | Khó audit và mismatch | Deployment choreography |
-| **Event đến sai thứ tự** | RETIRED event trước ACTIVE event cũ | Key bị re-activate ngoài ý muốn | Versioned transitions/rollback defense |
+| Race | Example | Consequence | Prevention |
+|---|---|---|---|
+| **Key published late** | K2 ACTIVE before RS sees public K2 | K2 JWTs get 401 | Pre-publish/prefetch |
+| **Stale signing** | AS node C keeps signing K1 post-cutover | Old-token horizon stretches | Signer-side revision/metrics |
+| **Key removed early** | JWKS drops K1 while K1 tokens unexpired | Valid K1 JWTs get 401 | Sufficient overlap |
+| **JWKS cache stale** | RS caches K1 after key compromise | Forged tokens may verify | Emergency distrust/forced update |
+| **Reused `kid`** | K1 and K2 share an ID | Wrong public key selected | Versioned unique `kid` |
+| **Issuer mismatch** | RS picks Issuer B's K2 | Cross-issuer trust bug | Issuer/kid namespacing |
+| **Clock skew** | RS allows excessive leeway | Tokens accepted past SLA | Clock sync/bounded skew |
+| **Backup restore** | AS reverts to K1 active config | Re-signs with retired/compromised key | Monotonic revision, KMS gate |
+| **Blue-green deploy** | Old and new clusters hold different active keys | Hard to audit and mismatches | Deployment choreography |
+| **Out-of-order events** | RETIRED event arrives before older ACTIVE event | Key unexpectedly reactivated | Versioned transitions/rollback defense |
 
-### 15.1. Version monotonic cho key policy
+### 15.1. Monotonic versions for key policies
 
-Một control-plane event:
+A control-plane event:
 
 ~~~json
 {
@@ -1064,60 +1064,60 @@ Một control-plane event:
 }
 ~~~
 
-Các nodes chỉ áp policy version **mới hơn** và từ nguồn authenticated. Nếu event `version=41, state=ACTIVE` đến sau version 42, không được **hồi sinh K1**. Với compromise, có thể cần một **irreversible emergency distrust flag** cho tới khi security authority phê duyệt xử lý riêng.
+Nodes apply only **newer** policy versions from authenticated sources. If event `version=41, state=ACTIVE` arrives after version 42, **K1 must never resurrect**. On compromise, use an **irreversible emergency distrust flag** until a security authority approves separate remediation.
 
-### 15.2. Transactional outbox cho trust updates
+### 15.2. Transactional outbox for trust updates
 
-Nếu authoritative DB ghi K1 disabled nhưng message broker không phát event do process crash, các RS khác có thể giữ trust state cũ. **Transactional outbox** và idempotent consumers giúp giảm lost update. Nhưng với emergency distrust, vẫn cần policy **fail closed khi consumer không chứng minh đã cập nhật tới version yêu cầu**.
+If the authoritative DB marks K1 disabled yet the message broker drops the event due to a process crash, RSs retain stale trust state. A **transactional outbox** and idempotent consumers reduce lost updates. Still, for emergency distrust, enforce a policy to **fail closed when consumers cannot prove they reached the required version**.
 
-### 15.3. Không rollback vô điều kiện
+### 15.3. Never roll back unconditionally
 
-Giả sử K2 vừa phát JWT mới, operator rollback app sang bản K1. Nếu K1 bị retired đúng quy trình, rollback **không được tự khôi phục quyền ký K1**. Rollback code và rollback **security state** là hai việc khác nhau; security authority giữ policy monotonic và signer phải fail nếu current key không được phép.
+Suppose K2 has already issued new JWTs and an operator rolls the app back to the K1 build. If K1 was properly retired, rollback **must not automatically restore K1 signing rights**. Code rollback and **security-state** rollback are distinct; the security authority keeps policies monotonic and the signer must fail if the current key is disallowed.
 
-## 16. Khóa active/retired trong OIDC, OAuth và các token classes
+## 16. Active/retired keys across OIDC, OAuth, and token classes
 
-Không chỉ **JWT access token** cần phân biệt key lifecycle:
+Not only **JWT access tokens** need key lifecycle distinction:
 
-| Đối tượng | Khóa/vai trò | Điều cần cân nhắc khi retired |
-| --- | --- | --- |
-| **JWT access token** | AS signing key, RS verify | Max AT TTL, audience/scope, key trust overlap |
-| **OIDC ID token** | OP signing key, OIDC client verify | ID token profile/lifetime, `aud` client, `nonce` |
-| **JWT client assertion** | Client signing key, AS verify | Key registration client và assertion expiry/replay |
-| **DPoP proof JWT** | Client DPoP private key, AS/RS verify | Sender key binding, proof replay window, token confirmation |
-| **JWE token** | Recipient encryption/decryption key | Còn encrypted tokens cần decrypt, recipient key rotation |
-| **Refresh token** | Có thể opaque/JWT theo AS | Family/rotation/revocation và token storage, không suy kiểu key |
-| **mTLS-bound access token** | Client cert/key + AS signing key | Certificate binding/rotation độc lập JWT signing key |
-| **Opaque AT + introspection** | Có thể không có public JWS verification key ở RS | AS introspection state và caller auth, key lifecycle nội bộ khác |
+| Subject | Key/Role | Retirement Considerations |
+|---|---|---|
+| **JWT access token** | AS signing key, RS verifies | Max AT TTL, audience/scope, key trust overlap |
+| **OIDC ID token** | OP signing key, OIDC client verifies | ID token profile/lifetime, client `aud`, `nonce` |
+| **JWT client assertion** | Client signing key, AS verifies | Client key registration and assertion expiry/replay |
+| **DPoP proof JWT** | Client DPoP private key, AS/RS verifies | Sender key binding, proof replay window, token confirmation |
+| **JWE token** | Recipient encryption/decryption key | Unexpired encrypted tokens needing decrypt, recipient key rotation |
+| **Refresh token** | Opaque or JWT per AS | Family/rotation/revocation and token storage, do not assume JWS key |
+| **mTLS-bound access token** | Client cert/key + AS signing key | Certificate binding/rotation independent of JWT signing key |
+| **Opaque AT + introspection** | RS may have no public JWS verification key | AS introspection state and caller auth; internal key lifecycle differs |
 
-### 16.1. OIDC client phải xử lý key rollover của OP
+### 16.1. OIDC clients must handle OP key rollover
 
-Client có thể verify ID token từ OP qua public JWKS. Khi OP đổi signing key, client cần nhận key mới trước khi OP dùng, đồng thời vẫn verify ID token cũ trong window được profile cho phép. **OIDC nonce vẫn phải được kiểm** ở đúng transaction; biết key mới không thay issuer/client audience/nonce verification.
+Clients verify ID tokens from the OP via public JWKS. When the OP rotates signing keys, clients need the new key before the OP signs with it, while still verifying old ID tokens within the profile window. **OIDC `nonce` must still be checked** per transaction; knowing a new key does not replace issuer/client audience/nonce verification.
 
-### 16.2. JWT client assertion key là một trust domain khác
+### 16.2. JWT client assertion keys belong to a separate trust domain
 
-Trong `private_key_jwt`, OAuth client ký assertion bằng **private key của client**, AS xác minh bằng **public key đã đăng ký của client**. Khi client key Kc1 retired:
+In `private_key_jwt`, an OAuth client signs assertions with the **client's private key**, and the AS verifies with the **client's registered public key**. When client key Kc1 retires:
 
-- Client ngừng ký assertions mới bằng Kc1.
-- AS có thể giữ khả năng verify assertions còn hạn bằng Kc1 theo contract.
-- `iss`, `sub`, `aud`, `exp`, algorithm và replay checks vẫn bắt buộc.
+- The client stops signing new assertions with Kc1.
+- The AS may continue verifying unexpired assertions signed by Kc1 per contract.
+- `iss`, `sub`, `aud`, `exp`, algorithm, and replay checks remain mandatory.
 
-**Không trộn Kc1 với AS signing key phát access token**, dù cả hai đều tạo JWS.
+**Never mix Kc1 with the AS signing key issuing access tokens**, even though both create JWSs.
 
-### 16.3. DPoP key rotation còn ràng buộc với access token
+### 16.3. DPoP key rotation also binds access tokens
 
-DPoP-bound access token có `cnf.jkt` trỏ tới thumbprint của DPoP key. Nếu client tự đổi sang key mới mà access token cũ vẫn bound với key cũ, proof ký bằng key mới **không tự hợp lệ** cho token cũ. Cần token issuance/rotation policy phù hợp. Không lấy quy tắc “retired issuer signing public key” để suy DPoP client key có thể dùng tùy ý.
+DPoP-bound access tokens carry `cnf.jkt` pointing to the DPoP key thumbprint. If a client switches to a new key while the old access token stays bound to the old key, proofs signed by the new key **are not automatically valid** for the old token. Apply proper token issuance/rotation policy. Never apply “retired issuer signing public key” rules to treat old/new DPoP client keys as interchangeable.
 
-### 16.4. Key retirement không thay revoke token/grant
+### 16.4. Key retirement does not replace token/grant revocation
 
-Một JWT ký bằng K2 active có thể bị revoke khi user logout hoặc bị rút quyền. Một JWT K1 retired vẫn có thể chưa revoked. **Token validity = signature/key trust + claims/time/audience + revocation/business policy**, không chỉ key state.
+A JWT signed by active K2 can be revoked on user logout or privilege removal. A JWT signed by retired K1 may still be unrevoked. **Token validity = signature/key trust + claims/time/audience + revocation/business policy**, not key state alone.
 
-## 17. Hợp đồng vận hành về thời điểm retirement
+## 17. Operational contract for retirement timing
 
-Một yêu cầu mơ hồ:
+A vague instruction:
 
-> “Đổi key ngày 1, xóa key cũ ngay.”
+> “Swap the key on the 1st, delete the old key immediately.”
 
-Không đủ để thực hiện an toàn. Hãy ghi rõ:
+is insufficient for safe execution. Specify explicitly:
 
 ~~~text
 Issuer: https://auth.example.com
@@ -1135,17 +1135,17 @@ Emergency K1 distrust path: <runbook>
 Actual per-node uptake proof: <metrics/check>
 ~~~
 
-### 17.1. Tối thiểu cần cam kết điều gì?
+### 17.1. Minimum commitments required
 
-- **Không phát token mới bằng retired K1** sau cutover.
-- **Không từ chối token K1 hợp lệ quá sớm** trong normal rotation.
-- **Không chấp nhận token K1 sau trust removal** nếu policy yêu cầu, kể cả RS cache cũ.
-- **Không chấp nhận key compromised** chỉ vì token `exp` còn hạn.
-- **Không bypass issuer/audience/scope** khi key rotate hoặc JWKS unavailable.
+- **No new tokens signed by retired K1** after cutover.
+- **No premature rejection of valid K1 tokens** during normal rotation.
+- **No acceptance of K1 tokens after trust removal** when policy requires, even with stale RS caches.
+- **No acceptance of compromised keys** merely because token `exp` is unexpired.
+- **No bypassing issuer/audience/scope** during key rotation or JWKS outages.
 
-### 17.2. Điều cần đo để chứng minh
+### 17.2. Metrics needed as proof
 
-Chỉ báo có thể dùng:
+Useful indicators:
 
 ~~~text
 issuer_signing_kid_active{issuer_alias="auth-A"} = K2
@@ -1161,433 +1161,433 @@ retired_key_verify_success_count
 requests_with_unexpected_retired_kid_total
 ~~~
 
-**Không đưa raw JWT, secret, private JWK, user PII hoặc `kid` nhạy cảm do attacker tự đặt vào metric labels**. `kid` là string attacker có thể kiểm soát ở JWT header; metrics phải chuẩn hóa vào **known key alias** hoặc nhóm `unknown`, tránh cardinality attack.
+**Never put raw JWTs, secrets, private JWKs, user PII, or arbitrary attacker-set `kid`s into metric labels.** `kid` is an attacker-controllable string in the JWT header; metrics must normalize to **known key aliases** or an `unknown` bucket to prevent cardinality attacks.
 
-## 18. Các tình huống thực tế
+## 18. Practical scenarios
 
-**Tình huống A — AS đổi sang K2 nhưng chưa public K2.**
+**Scenario A — AS switches to K2 without publishing K2.**
 
-10:00 AS phát JWT có `kid=K2`; Orders RS cache JWKS chỉ chứa K1.
+10:00 AS issues JWT with `kid=K2`; Orders RS JWKS cache has only K1.
 
-**Phân tích:** JWT K2 có thể hợp lệ nhưng RS không có trusted key để verify. Đó là lỗi **prepublication/key distribution**. Không tắt verify; cần prepublish K2, refresh trusted JWKS và đồng bộ cutover.
+**Analysis:** The K2 JWT may be valid, yet the RS has no trusted key to verify it. This is a **prepublication/key distribution** bug. Never disable verification; pre-publish K2, refresh trusted JWKS, and synchronize cutover.
 
-**Tình huống B — Operator xóa K1 khỏi JWKS ngay khi retire.**
+**Scenario B — Operator deletes K1 from JWKS immediately upon retiring.**
 
-JWT ký K1 từ 09:59 có `exp=10:14`; RS refresh JWKS lúc 10:02 chỉ còn K2.
+A K1-signed JWT from 09:59 has `exp=10:14`; RS refreshes JWKS at 10:02 and sees only K2.
 
-**Phân tích:** Normal rotation làm token hợp lệ thất bại. Giữ retired verification key đến deadline tính từ **last K1 issuance + max lifetime + clock policy**.
+**Analysis:** Normal rotation broke valid tokens. Retain the retired verification key until the deadline calculated from **last K1 issuance + max lifetime + clock policy**.
 
-**Tình huống C — Không thể refresh K2 do JWKS outage.**
+**Scenario C — Cannot refresh K2 due to JWKS outage.**
 
-RS nhận JWT K2 mới nhưng không có public key K2.
+RS receives a new K2 JWT without possessing public key K2.
 
-**Phân tích:** Fail closed với token chưa verify; phân biệt availability incident với `invalid_token` thật, không cho phép signed token chưa có trusted public key. Dùng prefetch, retry/backoff và monitoring thay vì fallback bypass.
+**Analysis:** Fail closed on the unverified token; distinguish an availability incident from a true `invalid_token`, never permitting a signed token without a trusted public key. Use prefetch, bounded retry/backoff, and monitoring instead of fallback bypasses.
 
-**Tình huống D — Một AS node vẫn ký bằng K1.**
+**Scenario D — One AS node keeps signing with K1.**
 
-AS A/B chuyển K2, AS C từ bản deploy cũ vẫn sign K1 10 phút sau.
+AS A/B switched to K2; AS C on an older deploy kept signing K1 for 10 more minutes.
 
-**Phân tích:** `T_stop` thực tế muộn hơn kế hoạch; old-token horizon bị kéo dài. Enforce signer-side active policy, kiểm all nodes và audit issuance by `kid`. Không sửa `exp` của token để che vấn đề.
+**Analysis:** Actual `T_stop` occurred later than planned; the old-token horizon lengthened. Enforce signer-side active policy, inspect all nodes, and audit issuance by `kid`. Never falsify token `exp` to mask the issue.
 
-**Tình huống E — K1 retired nhưng token K1 còn `exp`.**
+**Scenario E — K1 retired, K1 token still within `exp`.**
 
-Orders RS verify chữ ký K1 đúng, `aud=orders-api`, scope hợp lệ.
+Orders RS verifies valid K1 signature, `aud=orders-api`, valid scope.
 
-**Phân tích:** Theo normal overlap policy, token **có thể** tiếp tục được chấp nhận tới `exp`, trừ khi grant/token bị revoke hoặc key K1 compromised. Retired không tự là invalid.
+**Analysis:** Under normal overlap policy, the token **may** continue being accepted until `exp`, unless the grant/token was revoked or K1 was compromised. Retired does not automatically mean invalid.
 
-**Tình huống F — K1 bị lộ sau khi retired.**
+**Scenario F — K1 compromised after retirement.**
 
-Attacker lấy private K1 từ backup và ký JWT mới với `iat` lùi về trước thời điểm retire.
+An attacker extracts private K1 from a backup and signs a new JWT with `iat` backdated before the retirement timestamp.
 
-**Phân tích:** Kiểm `iat` nằm trong signing window không chứng minh JWT do AS thật phát. Phải **emergency distrust K1**, cập nhật RS caches/trust policy, xử lý tokens đã cấp.
+**Analysis:** Checking that `iat` falls inside the signing window does not prove the real AS issued the JWT. You must **emergency distrust K1**, update RS caches/trust policies, and handle issued tokens.
 
-**Tình huống G — Public K1 xuất hiện trên Internet.**
+**Scenario G — Public K1 appears on the Internet.**
 
-Một auditor báo “public RSA key trong JWKS bị lộ”.
+An auditor reports “our public RSA key in JWKS leaked”.
 
-**Phân tích:** Public key được thiết kế để phân phối. Cần xác định có **private key leak**, JWKS integrity compromise hay thuật toán/key confusion không, thay vì coi riêng việc tải public JWK là sự cố.
+**Analysis:** Public keys are designed for distribution. Verify whether there was a **private key leak**, JWKS integrity compromise, or algorithm/key confusion rather than treating fetching a public JWK as an incident by itself.
 
-**Tình huống H — Shared HS256 secret được copy tới 20 microservices.**
+**Scenario H — Shared HS256 secret copied to 20 microservices.**
 
-AS không còn sign bằng secret K1 nhưng các RS vẫn giữ K1 để verify tokens cũ.
+The AS stopped signing with secret K1, yet RSs keep K1 to verify old tokens.
 
-**Phân tích:** Mỗi RS có K1 đều có khả năng tạo MAC hợp lệ. Retired verify-only chỉ là **policy tổ chức**, không phải giới hạn cryptographic của shared secret. Xem xét chuyển sang asymmetric JWS hoặc phạm vi shared secret rất hẹp.
+**Analysis:** Every RS holding K1 can create valid MACs. Retired verify-only here is an **organizational policy**, not a cryptographic boundary of a shared secret. Consider moving to asymmetric JWS or narrowing shared-secret scope.
 
-**Tình huống I — Encrypted JWT cũ không decrypt sau rotation.**
+**Scenario I — Old encrypted JWTs fail to decrypt after rotation.**
 
-RS xóa private JWE decryption key E1 ngay khi issuer bắt đầu encrypt bằng E2.
+The RS deletes private JWE decryption key E1 as soon as the issuer starts encrypting with E2.
 
-**Phân tích:** JWT/JWE cũ còn hạn vẫn dùng E1; private E1 phải được giữ cho **decrypt-only window** hoặc tokens phải được reissued theo thiết kế. Khác với public verification key của JWS.
+**Analysis:** Unexpired old JWTs/JWEs still use E1; private E1 must be kept for a **decrypt-only window** or tokens re-issued by design. Different from JWS public verification keys.
 
-**Tình huống J — KEK cũ bị destroy, backup cũ không mở được.**
+**Scenario J — Old KEK destroyed, old backups cannot open.**
 
-KMS xóa K1 dùng wrap encryption keys của database backup, chưa rewrap backup DEKs.
+KMS deletes K1 used to wrap database backup encryption keys before rewrapping backup DEKs.
 
-**Phân tích:** Key retirement at rest phải xét **data retention/rewrap/re-encryption**, không dùng access token lifetime để quyết định xóa key.
+**Analysis:** Key retirement at rest must account for **data retention/rewrap/re-encryption**, never using access token lifetimes to schedule key deletion.
 
-**Tình huống K — JWT ký đúng K2 nhưng `aud=payments-api`.**
+**Scenario K — JWT validly signed by K2 with `aud=payments-api`.**
 
-Orders RS tin K2 và signature đúng.
+Orders RS trusts K2 and signature passes.
 
-**Phân tích:** Vẫn từ chối; **key trust không cấp quyền trên resource**. Cần kiểm `aud`, `scope`, token purpose, tenant và business permissions.
+**Analysis:** Still reject; **key trust does not grant resource access**. Check `aud`, `scope`, token purpose, tenant, and business permissions.
 
-**Tình huống L — ID token ký bởi K2 được dùng làm API bearer.**
+**Scenario L — ID token signed by K2 used as API bearer.**
 
-ID token có `iss` và signature hợp lệ nhưng `aud=oidc-client`.
+ID token has valid `iss` and signature, yet `aud=oidc-client`.
 
-**Phân tích:** Orders RS phải từ chối sai **token type/audience**, dù OP mới rotate key thành công. Không chỉ xem `kid` và chữ ký.
+**Analysis:** Orders RS must reject the wrong **token type/audience**, even after a clean OP key rotation. Never inspect only `kid` and signature.
 
-**Tình huống M — JWT K1 bị revoke trước expiry.**
+**Scenario M — K1 JWT revoked prior to expiry.**
 
-User logout hoặc admin disable account; K1 retired vẫn có public key trong JWKS.
+User logs out or admin disables account; retired K1 still has its public key in JWKS.
 
-**Phân tích:** RS phải áp **token/grant revocation policy** nếu muốn chặn trước `exp`. Retired-key overlap không phủ nhận revocation.
+**Analysis:** The RS must enforce **token/grant revocation policy** if blocking before `exp` is required. Retired-key overlap does not override revocation.
 
-**Tình huống N — `kid` bị dùng lại giữa hai khóa RSA.**
+**Scenario N — `kid` reused across two RSA keys.**
 
-K1/K2 cùng `kid=2026`, RS caches có public key khác nhau.
+K1/K2 share `kid=2026`; RS caches hold conflicting public keys.
 
-**Phân tích:** Key mismatch và key-trust confusion. Dùng **key IDs riêng**, không sửa vật liệu của một key ID đang được cache, lập kế hoạch rollover.
+**Analysis:** Key mismatch and key-trust confusion. Use **distinct key IDs**, never mutate material under a cached key ID, and plan rollovers.
 
-**Tình huống O — Attacker thêm `jku` vào JWT mới.**
+**Scenario O — Attacker injects `jku` into a new JWT.**
 
-JWT `kid=K3` và `jku=https://attacker.example/jwks`.
+JWT has `kid=K3` and `jku=https://attacker.example/jwks`.
 
-**Phân tích:** RS không được tải URL tùy ý; chỉ chọn key từ **trusted issuer JWKS** đã được allowlist. Đừng để việc đang rotate thành cơ hội key injection/SSRF.
+**Analysis:** The RS must never fetch arbitrary URLs; select keys only from an allowlisted **trusted issuer JWKS**. Never let rotation become a key-injection/SSRF vector.
 
-**Tình huống P — RS cache public K1 sau emergency revoke.**
+**Scenario P — RS caches public K1 after emergency revocation.**
 
-AS đã loại K1 khỏi JWKS nhưng một RS ở region xa còn tin K1.
+AS removed K1 from JWKS, yet a remote-region RS still trusts K1.
 
-**Phân tích:** Phải đo/truyền emergency distrust state, buộc refresh, fail closed hoặc cô lập RS stale. JWKS publication **không đồng nghĩa tất cả consumers đã nhận**.
+**Analysis:** Measure/propagate emergency distrust state, force refresh, fail closed, or isolate stale RSs. Updating JWKS **does not mean all consumers received it**.
 
-**Tình huống Q — Client assertion key Kc1 retired.**
+**Scenario Q — Client assertion key Kc1 retired.**
 
-OAuth client vừa chuyển sang Kc2, AS còn nhận assertion Kc1 chưa quá `exp`.
+OAuth client just rotated to Kc2; AS still receives an unexpired Kc1 assertion.
 
-**Phân tích:** Có thể cần verification overlap ngắn theo contract, nhưng không cho client **ký assertion mới** bằng Kc1. Vẫn kiểm audience, expiry, signature, `jti` replay.
+**Analysis:** A short verification overlap may be needed per contract, yet disallow the client from **signing new assertions** with Kc1. Still enforce audience, expiry, signature, and `jti` replay checks.
 
-**Tình huống R — DPoP key của client thay đổi.**
+**Scenario R — Client's DPoP key changes.**
 
-Access token bound với DPoP key D1, client tạo proof mới bằng D2.
+Access token is bound to DPoP key D1; client creates a new proof with D2.
 
-**Phân tích:** Proof D2 không tự khớp `cnf.jkt` của token D1. Cần token issuance/refresh theo key mới; đây không phải issuer K1/K2 rollover.
+**Analysis:** Proof D2 will not match token D1's `cnf.jkt`. Token reissuance/refresh under the new key is needed; this is not issuer K1/K2 rollover.
 
-**Tình huống S — Key status trong JWT ghi `ACTIVE`.**
+**Scenario S — Key status in JWT says `ACTIVE`.**
 
-Attacker gửi JWT cũ chứa `key_status=ACTIVE` dù RS đã distrust key.
+An attacker replays an old JWT containing `key_status=ACTIVE` after the RS distrusted the key.
 
-**Phân tích:** Nội dung token là snapshot tại issuance, không thay live trust registry. Không dùng claim làm authority để re-enable key.
+**Analysis:** Token contents are a snapshot at issuance, never replacing a live trust registry. Never use a claim as authority to re-enable a key.
 
-**Tình huống T — Deploy rollback sau signing-key compromise.**
+**Scenario T — Deployment rollback after signing-key compromise.**
 
-Build cũ có config `activeKid=K1` được redeploy.
+An old build containing `activeKid=K1` is redeployed.
 
-**Phân tích:** KMS/signing service phải từ chối K1 vì security state đã distrust, bất kể app config rollback. Không đồng nhất rollback code với rollback key policy.
+**Analysis:** KMS/signing service must reject K1 because security state distrusted it, regardless of app config rollback. Never equate code rollback with key policy rollback.
 
-## 19. Những sai lầm thường gặp
+## 19. Common misconceptions
 
-### 19.1. “Retired nghĩa là revoked”
+### 19.1. “Retired means revoked”
 
-**Sai** trong rotation bình thường. Retired signing key có thể tiếp tục được dùng để verify tokens cũ, còn compromised/revoked key cần distrust ngay.
+**False** in normal rotation. A retired signing key can keep verifying old tokens, whereas a compromised/revoked key requires immediate distrust.
 
-### 19.2. “Đổi active signing key khiến JWT cũ hết hạn”
+### 19.2. “Switching the active signing key expires old JWTs”
 
-**Sai.** Token lifetime được quyết định bởi claims/profile và RS validation, không phải active key hiện tại.
+**False.** Token lifetime is governed by claims/profile and RS validation, not the current active signing key.
 
-### 19.3. “Nếu key còn trong JWKS, AS chắc chắn đang ký bằng key ấy”
+### 19.3. “If a key is still in JWKS, the AS must still be signing with it”
 
-**Sai.** JWKS có thể chứa **active và retired public verification keys** để hỗ trợ overlap.
+**False.** JWKS can contain **both active and retired public verification keys** to support overlap.
 
-### 19.4. “Ngừng sign bằng K1 thì có thể xóa K1 ngay”
+### 19.4. “Once we stop signing with K1, we can delete K1 right away”
 
-**Sai** nếu còn JWT hợp lệ cần verify hoặc JWE cần decrypt bằng old key. Phải tính validity/retention horizon theo purpose.
+**False** if valid JWTs remain to verify or JWEs remain to decrypt with the old key. Calculate the validity/retention horizon by purpose.
 
-### 19.5. “JWS public key của retired key phải giữ bí mật”
+### 19.5. “The JWS public key of a retired key must be kept secret”
 
-**Sai.** Public verification key vốn có thể công khai. **Private signing key** mới phải được bảo vệ và giới hạn quyền.
+**False.** Public verification keys are meant to be public. Only the **private signing key** must be protected and restricted.
 
-### 19.6. “HS256 retired secret an toàn như RSA public verification key”
+### 19.6. “A retired HS256 secret is as safe as an RSA public verification key”
 
-**Sai.** HMAC secret cho phép cả tạo và kiểm MAC. Chia secret làm tăng nguy cơ giả mạo token.
+**False.** An HMAC secret permits both creating and verifying MACs. Sharing the secret increases token forgery risk.
 
-### 19.7. “JWT tự có `key_status` nên không cần trust registry”
+### 19.7. “The JWT itself carries `key_status`, so no trust registry is needed”
 
-**Sai.** Key trust là quyết định **hiện hành**, không được token chưa verify hay claim cũ quyết định.
+**False.** Key trust is a **current** decision, never governed by an unverified token or stale claim.
 
-### 19.8. “JWKS refresh là đủ cho key compromise”
+### 19.8. “Refreshing JWKS is enough for key compromise”
 
-**Không luôn đúng.** Consumers có thể cache lâu, offline hoặc mất kết nối; yêu cầu emergency revoke cần trust propagation/fail-closed assurance.
+**Not always true.** Consumers may cache long, run offline, or lose connectivity; emergency revocation demands trust-propagation/fail-closed guarantees.
 
-### 19.9. “Token `iat` trước retire chứng minh không bị attacker ký sau retire”
+### 19.9. “Token `iat` before retirement proves an attacker didn't sign it post-retirement”
 
-**Sai khi private K1 compromised.** Kẻ có key có thể ký token mới chứa `iat` giả quá khứ.
+**False when private K1 is compromised.** Anyone holding the key can sign a new token with a forged past `iat`.
 
-### 19.10. “Một `kid` có thể dùng mãi, chỉ cần thay modulus”
+### 19.10. “One `kid` can be kept forever by swapping the modulus”
 
-**Rủi ro.** JWKS caches và verifiers có thể giữ mapping cũ, gây mismatch/confusion. Nên version key IDs duy nhất.
+**Risky.** JWKS caches and verifiers retain stale mappings, causing mismatches/confusion. Always version key IDs uniquely.
 
-### 19.11. “Có `kid` lạ thì tắt verify và chấp nhận”
+### 19.11. “If `kid` is unknown, skip verification and accept”
 
-**Nguy hiểm.** Unknown key phải dẫn tới bounded trusted refresh hoặc từ chối, tuyệt đối không fail open.
+**Dangerous.** Unknown keys must lead to bounded trusted refresh or rejection, never failing open.
 
-### 19.12. “Signing key của issuer có thể dùng giải mã JWE”
+### 19.12. “The issuer's signing key can also decrypt JWEs”
 
-**Sai về purpose/trust model.** Tách signing và recipient encryption keys; không tùy tiện tái dùng một RSA key pair.
+**Wrong purpose/trust model.** Separate signing keys from recipient decryption keys; never casually reuse one RSA key pair.
 
-### 19.13. “K1 retired nên token K1 được miễn kiểm `exp` để tránh gián đoạn”
+### 19.13. “K1 is retired, so K1 tokens skip `exp` checks to avoid disruption”
 
-**Sai.** Signature vẫn cần đúng, và `exp`, `nbf`, audience/scope/revocation không bị miễn.
+**False.** Signatures must still pass, and `exp`, `nbf`, audience/scope/revocation are never waived.
 
-### 19.14. “Xóa public key khỏi JWKS là xóa private key khỏi mọi backup”
+### 19.14. “Removing the public key from JWKS deletes the private key from all backups”
 
-**Sai.** JWKS, KMS/HSM, backup, restore image, operator snapshots là các nơi khác nhau, cần inventory và destruction policy.
+**False.** JWKS, KMS/HSM, backups, restore images, and operator snapshots are separate locations needing inventory and destruction policies.
 
-### 19.15. “Một key policy áp cho mọi tenant/issuer”
+### 19.15. “One key policy fits all tenants/issuers”
 
-**Rủi ro.** Key/trust domain và token types có thể khác nhau; không gộp mọi `kid` vào một danh sách chung bỏ qua issuer.
+**Risky.** Keys/trust domains and token types can differ; never merge all `kid`s into a single issuer-blind list.
 
-## 20. Bộ kiểm thử rotation và retired key
+## 20. Rotation and retired key test suite
 
-| Test case | Kỳ vọng |
-| --- | --- |
-| K2 PREPUBLISHED trong trusted JWKS, chưa active | RS đã load K2; AS vẫn ký mới K1 |
-| AS active K2 sau prepublish | JWT mới có `kid=K2` và signature đúng |
-| K1 chuyển RETIRED | AS không tiếp tục ký JWT mới bằng K1 |
-| K1 retired, JWT K1 chưa hết `exp` | RS vẫn verify được theo normal overlap |
-| K1 retired, JWT K1 đã hết `exp` | RS từ chối |
-| K1 retired, JWT K1 sai `aud` | RS từ chối |
-| K1 retired, JWT K1 bị revoke | RS từ chối theo revocation policy |
-| K1 retired nhưng AS node stale vẫn sign K1 | Signer-side policy/test phát hiện |
-| K1 retired và K2 active, thiếu active signing key khi KMS lỗi | Issuer ngừng phát, không fallback K1 |
-| Hai keys cùng ACTIVE trong policy single-active | Registry/issuer từ chối trạng thái |
-| JWKS chưa có K2 lúc AS cutover | Predeployment test fail, không thực hiện rollout |
-| RS chỉ có K1 cached, nhận token K2 | Bounded trusted JWKS refresh; không bypass |
-| RS nhận JWT `kid` ngẫu nhiên | Không gọi untrusted URL, rate limit refresh |
-| JWT chứa `jku` attacker | Không tải arbitrary JWKS |
-| JWT `alg=none` | Từ chối |
-| JWT header đổi RS256 sang HS256 | Từ chối alg/key confusion |
-| JWT `kid` trùng giữa issuers | Không chọn key sai trust domain |
-| K2 dùng lại `kid` của K1 với key bytes khác | Rotation validation fail |
-| Một JWT `iat` sau stop-signing bằng K1 | Từ chối theo issuer/key-window policy nếu contract áp |
-| K1 private compromised, JWT attacker `iat` giả quá khứ | Emergency distrust ngăn key acceptance |
-| K1 compromised nhưng RS cache public K1 | RS stale bị cập nhật/cô lập hoặc fail closed |
-| K1 chỉ retired bình thường, không compromise | Không làm mất JWT cũ hợp lệ trước hạn |
-| Client assertion Kc1 còn hạn và chưa bị reuse | Verify theo allowed client-key window |
-| Client assertion Kc1 sau retirement phát mới | Issuer/client policy từ chối |
-| ID token OP ký K1 cũ còn trong validity window | OIDC client verify issuer/audience/nonce đầy đủ |
-| JWE mã hóa bằng public E1 trước cutover | RS giữ private E1 để decrypt đúng hạn |
-| New JWE encrypt bằng retired public E1 | Bên phát từ chối theo policy |
-| Decryption key E1 xóa khi old ciphertext còn cần | Lifecycle test fail |
-| KEK cũ bị destroy trước rewrap backups | Retention/recovery test fail |
-| HMAC secret retired còn ở nhiều RS | Security review nhận diện khả năng MAC forgery |
-| Issuer K1/K2 signer clock lệch | Không phát ngoài allowed window |
-| JWT expiry leeway bị tăng quá mức | Policy/test phát hiện kéo dài token acceptance |
-| JWKS outage lúc RS đã có trusted K1/K2 | Chỉ xử lý theo bounded cache policy |
-| JWKS outage khi RS chưa biết K2 | Fail closed, không skip signature |
-| Cutover có network partition | Node stale không vi phạm required trust policy |
-| Rollback app config cố bật lại compromised K1 | KMS/signer-side gate từ chối |
-| Disable key event đến trước active event cũ | Version monotonic, không re-enable |
-| Signing key K1 public được truy cập từ JWKS | Bình thường, không đánh dấu leak private key |
-| Public JWKS chứa private RSA parameters | Security test thất bại |
-| API nhận ID token làm access token | Từ chối purpose/audience |
-| Scope đúng nhưng order thuộc tenant khác | Từ chối object authorization |
-| User disable nhưng JWT K2 còn hạn | Áp revocation/account-state policy theo SLA |
-| Logs chứa raw access token/private key/secret | Security test thất bại |
+| Test Case | Expected |
+|---|---|
+| K2 PREPUBLISHED in trusted JWKS, not yet active | RS loads K2; AS still signs new tokens with K1 |
+| AS activates K2 after prepublication | New JWTs carry `kid=K2` and valid signature |
+| K1 transitions to RETIRED | AS stops signing new JWTs with K1 |
+| K1 retired, K1 JWT unexpired | RS still verifies per normal overlap |
+| K1 retired, K1 JWT past `exp` | RS rejects |
+| K1 retired, K1 JWT wrong `aud` | RS rejects |
+| K1 retired, K1 JWT revoked | RS rejects per revocation policy |
+| K1 retired yet stale AS node still signs K1 | Signer-side policy/test detects it |
+| K1 retired and K2 active, no active key during KMS error | Issuer halts issuance, never falls back to K1 |
+| Two keys simultaneously ACTIVE under single-active policy | Registry/issuer rejects state |
+| JWKS lacks K2 during AS cutover | Pre-deployment test fails, rollout blocked |
+| RS holds only cached K1, receives K2 token | Bounded trusted JWKS refresh; no bypass |
+| RS receives JWT with random `kid` | Never fetches untrusted URL, rate-limits refresh |
+| JWT carries attacker `jku` | Never loads arbitrary JWKS |
+| JWT `alg=none` | Rejected |
+| JWT header flips RS256 to HS256 | Rejects alg/key confusion |
+| Colliding JWT `kid` across issuers | Never picks key from wrong trust domain |
+| K2 reuses K1's `kid` with different key bytes | Rotation validation fails |
+| JWT `iat` after K1 stop-signing | Rejected per issuer/key-window policy if enforced |
+| K1 private compromised, attacker JWT has backdated `iat` | Emergency distrust blocks key acceptance |
+| K1 compromised yet RS caches public K1 | Stale RS updated/isolated or fails closed |
+| K1 only retired normally, no compromise | Does not break valid unexpired old tokens |
+| Client assertion Kc1 unexpired and un-reused | Verified per allowed client-key window |
+| Newly issued client assertion Kc1 post-retirement | Issuer/client policy rejects |
+| Old OP-signed K1 ID token still in validity window | OIDC client verifies issuer/audience/nonce completely |
+| JWE encrypted with public E1 prior to cutover | RS keeps private E1 to decrypt until expiry |
+| New JWE encrypted with retired public E1 | Encryptor rejects per policy |
+| Decryption key E1 deleted while old ciphertext needed | Lifecycle test fails |
+| Old KEK destroyed before rewrapping backups | Retention/recovery test fails |
+| Retired HMAC secret still held at multiple RSs | Security review flags MAC forgery capability |
+| Issuer K1/K2 signer clock skewed | Never issues outside allowed window |
+| JWT expiry leeway inflated excessively | Policy/test catches extended acceptance window |
+| JWKS outage while RS already holds trusted K1/K2 | Operates strictly within bounded cache policy |
+| JWKS outage while RS does not yet know K2 | Fails closed, never skips signatures |
+| Cutover under network partition | Stale nodes do not violate required trust policy |
+| App config rollback tries re-enabling compromised K1 | KMS/signer-side gate rejects |
+| Disable key event arrives before older active event | Monotonic version prevents re-enabling |
+| Public signing key K1 fetched from JWKS | Normal, not flagged as private key leak |
+| Public JWKS contains private RSA parameters | Security test fails |
+| API receives ID token as access token | Rejects purpose/audience |
+| Right scope, yet order belongs to another tenant | Object authorization denies |
+| User disabled while K2 JWT unexpired | Revocation/account-state policy enforced per SLA |
+| Logs contain raw access token/private key/secret | Security test fails |
 
-### 20.1. Tầng unit tests
+### 20.1. Unit tests layer
 
-Kiểm key state transitions, `signFrom`, `stopSigningAt`, `verifyUntil`, `compromised`, duplicate active keys, issuer/algorithm namespace và key-selection fail-closed.
+Verify key state transitions, `signFrom`, `stopSigningAt`, `verifyUntil`, `compromised`, duplicate active keys, issuer/algorithm namespacing, and fail-closed key selection.
 
-### 20.2. Tầng AS integration tests
+### 20.2. AS integration tests layer
 
-Ký token trước/sau cutover, kiểm actual `kid`, KMS/HSM permission, old signer nodes, issuance concurrency, max token lifetime, replay/rollback policy và audit.
+Sign tokens before/after cutover, check actual `kid`, KMS/HSM permissions, stale signer nodes, issuance concurrency, max token lifetime, replay/rollback policies, and auditing.
 
-### 20.3. Tầng RS integration tests
+### 20.3. RS integration tests layer
 
-Load public K1/K2 qua trusted JWKS, kiểm validity of old/new JWT, issuer/audience/type/time/scope, unknown `kid`, invalid signature, refresh/caching/outages.
+Load public K1/K2 via trusted JWKS, test old/new JWT validity, issuer/audience/type/time/scope, unknown `kid`, invalid signatures, refresh/caching/outages.
 
 ### 20.4. Multi-region/chaos tests
 
-Mô phỏng CDN JWKS stale, network partition, failover KMS, partial rollout, deleted key in cache, active-key rollback, event backlog, emergency distrust và RS stale. Đo thời điểm **API thực sự từ chối key compromised**, không chỉ thời điểm publisher thay JSON.
+Simulate stale CDN JWKS, network partitions, KMS failover, partial rollouts, cached deleted keys, active-key rollbacks, event backlogs, emergency distrust, and stale RSs. Measure when **APIs actually reject the compromised key**, not just when the publisher swapped JSON.
 
 ### 20.5. Security incident drill
 
-Dùng **test key/issuer trong môi trường cô lập**, không dùng production private key. Giả lập compromised K1 và kiểm K1 bị chặn trên tất cả RS, K2 tiếp tục hoạt động, metrics/alerts báo đúng, không có fallback bỏ signature.
+Use **test keys/issuers in an isolated environment**, never production private keys. Simulate compromised K1 and verify K1 is blocked across all RSs, K2 continues working, metrics/alerts fire properly, and no signature-skipping fallbacks exist.
 
-## 21. Runbook: normal key rotation và emergency distrust
+## 21. Runbook: normal key rotation and emergency distrust
 
-### 21.1. Runbook A — Rotation có kế hoạch
+### 21.1. Runbook A — Planned rotation
 
 ~~~text
 PREPARE
-  [ ] Inventory token types/issuers/consumers dùng K1
-  [ ] Đo max token TTL, exp, skew, cache TTL và retention
-  [ ] Sinh K2 trong KMS/HSM; gán kid mới và policy đúng
-  [ ] Đăng ký K2 với issuer signing service
+  [ ] Inventory token types/issuers/consumers using K1
+  [ ] Measure max token TTL, exp, skew, cache TTL, and retention
+  [ ] Generate K2 in KMS/HSM; assign new kid and compliant policy
+  [ ] Register K2 with issuer signing service
 
 PREPUBLISH
-  [ ] Publish public K2 vào trusted JWKS
-  [ ] Kiểm CDN/RS caches/tenants/regions đã thấy K2
-  [ ] Canary thử verify K2, không log raw JWT
+  [ ] Publish public K2 to trusted JWKS
+  [ ] Confirm CDN/RS caches/tenants/regions see K2
+  [ ] Canary-verify K2 without logging raw JWTs
 
 CUTOVER
-  [ ] Atomic/control-plane chuyển active signing K1 -> K2
-  [ ] Cấm K1 sign ở signer/KMS policy
-  [ ] Audit tất cả issuer nodes chỉ sign K2
-  [ ] Giữ public K1 + K2 trong verify window
+  [ ] Atomically/control-plane switch active signing K1 -> K2
+  [ ] Forbid K1 signing in signer/KMS policy
+  [ ] Audit all issuer nodes sign only K2
+  [ ] Keep public K1 + K2 in verification window
 
 OVERLAP
-  [ ] JWT K1 cũ vẫn verify nếu đúng exp/aud/scope
-  [ ] JWT K2 mới verify bình thường
-  [ ] Theo dõi unknown kid, signature errors, expired tokens
-  [ ] Kiểm không có K1 signing sau cutover
+  [ ] Old K1 JWTs still verify if exp/aud/scope valid
+  [ ] New K2 JWTs verify normally
+  [ ] Monitor unknown kid, signature errors, expired tokens
+  [ ] Confirm zero K1 signing after cutover
 
 SUNSET
-  [ ] Xác nhận old-token validity horizon đã kết thúc
-  [ ] Remove K1 khỏi JWKS/trust bundles theo policy
-  [ ] Xác nhận các consumers đã nhận trust update
-  [ ] Archive/destroy private material theo policy
-  [ ] Lưu audit rotation và kiểm recovery
+  [ ] Confirm old-token validity horizon ended
+  [ ] Remove K1 from JWKS/trust bundles per policy
+  [ ] Confirm consumers received trust update
+  [ ] Archive/destroy private material per policy
+  [ ] Save rotation audit and verify recovery
 ~~~
 
-### 21.2. Runbook B — Private signing key bị lộ
+### 21.2. Runbook B — Private signing key compromised
 
 ~~~text
 DETECT
-  [ ] Phân loại incident: private signing key hay public JWK?
-  [ ] Xác định issuers, kids, token classes, affected RS
-  [ ] Ngăn tiếp tục sử dụng compromised signing key
+  [ ] Classify incident: private signing key vs public JWK?
+  [ ] Identify affected issuers, kids, token classes, RSs
+  [ ] Stop further use of compromised signing key
 
 CONTAIN
-  [ ] Kích hoạt K2/K3 sạch và signing service policy mới
-  [ ] Force-distrust K1 tại RS; không chờ normal expiry
-  [ ] Bắt buộc chứng minh trust-policy version trên mọi node
-  [ ] Stale/offline RS fail closed hoặc bị cô lập khi cần
+  [ ] Activate clean K2/K3 and new signing service policy
+  [ ] Force-distrust K1 at RSs; do not wait for normal expiry
+  [ ] Require trust-policy version proof across every node
+  [ ] Stale/offline RSs fail closed or are isolated as needed
 
 RECOVER
-  [ ] Revoke/invalidate tokens K1 theo khả năng kiến trúc
-  [ ] Reissue legitimate tokens qua trust chain an toàn
-  [ ] Đánh giá forged JWT / privileges abused / data accessed
-  [ ] Rotate các credentials/keys liên đới khi cần
+  [ ] Revoke/invalidate K1 tokens per architectural capability
+  [ ] Reissue legitimate tokens through secure trust chain
+  [ ] Assess forged JWTs / abused privileges / accessed data
+  [ ] Rotate associated credentials/keys as needed
 
 VERIFY
-  [ ] Token thử ký K1 không được RS chấp nhận
-  [ ] Token mới ký K2 vẫn được kiểm đúng policy
-  [ ] Không fallback unverified JWT/old HMAC secret
-  [ ] Rà soát logs, backups, KMS policies và access history
+  [ ] Test tokens signed with K1 are rejected by RSs
+  [ ] New K2-signed tokens validate per policy
+  [ ] No fallback to unverified JWTs/old HMAC secrets
+  [ ] Review logs, backups, KMS policies, and access history
 ~~~
 
-**Tuyên bố đúng mức:** hoàn thành lệnh **disable K1 trong KMS** không chứng minh mọi RS đã distrust public K1. Mỗi RS có trust cache riêng; cần **end-to-end test**.
+**Accurate claims:** completing **`disable K1` in KMS** does not prove all RSs distrusted public K1. Each RS has its own trust cache; an **end-to-end test** is required.
 
-### 21.3. Ai phê duyệt và chịu trách nhiệm?
+### 21.3. Who approves and owns accountability?
 
-Một ma trận tối thiểu:
+A minimum matrix:
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
+| Role | Responsibilities |
+|---|---|
 | **Security / Key custodians** | Threat model, key protection, approval/distrust, audit |
 | **AS owner** | Signer policy, issuance, JWKS publication, token lifetime |
 | **RS/API owners** | Verification/trust refresh, audience/scope authorization |
-| **SRE/Operations** | Multi-region rollout, outage, alarms, cache/secret rotation |
-| **Product/Support** | Hành vi logout/relogin và thông báo tác động client |
+| **SRE/Operations** | Multi-region rollout, outages, alarms, cache/secret rotation |
+| **Product/Support** | Logout/relogin UX and client-impact communications |
 
-Tùy tổ chức, người vận hành có thể kiêm nhiều vai trò, nhưng **quyền thay đổi key state** không nên không được kiểm soát.
+Depending on the organization, operators may wear multiple hats, yet **permissions to alter key state** must never go unchecked.
 
-## 22. Checklist production
+## 22. Production checklist
 
-1. **Định nghĩa đúng purpose:** signing vs verify, encrypt vs decrypt, HMAC vs asymmetric, JWKS key vs KMS key.
-2. **Lifecycle rõ:** staged/prepublished/active/retired/disabled/destroyed với transitions được kiểm soát.
-3. **Không công khai private keys:** public JWKS chỉ chứa public verification material; KMS/HSM quản lý private key.
-4. **`kid` có version và namespace:** không tái dùng cho key bytes khác; ràng issuer/token purpose.
-5. **Algorithm allowlist:** RS chặn `alg=none`, HS/RS confusion và key type sai.
-6. **Prepublish key mới:** K2 phải được trusted consumers nhận trước khi AS bắt đầu ký.
-7. **Switch ký có kiểm soát:** issuer nodes dùng đúng active key; signer/KMS không fallback retired K1.
-8. **Retired = verify-only trong normal rotation:** không xóa old public key quá sớm khi JWT còn hạn.
-9. **Max token horizon:** tính theo last issuance, mọi token profiles, `exp`, skew và margins đã duyệt.
-10. **Không mở rộng JWT lifetime vì JWKS cache:** verification luôn kiểm token expiry và policy.
-11. **Key status không đến từ JWT claim:** dùng authoritative key registry/trust policy, không tin status self-declared.
-12. **JWKS trust source:** HTTPS issuer metadata allowlisted, chống SSRF/unverified `jku`, cache/ETag phù hợp.
-13. **Unknown `kid` xử lý an toàn:** bounded refresh rồi từ chối, không fail open hoặc brute force all keys.
-14. **Emergency distrust độc lập:** khi private key compromised, force-remove trust, không chờ normal overlap.
-15. **Trust update có consistency:** revision monotonic, ACK/health của RS và stale-node fail-closed policy.
-16. **HMAC shared secret đúng risk:** verifier có signing capability; giới hạn trust domain hoặc chuyển asymmetric keys.
-17. **JWE lifecycle riêng:** encrypt new bằng E2, decrypt old bằng E1; private keys giữ an toàn đến khi hết nhu cầu.
-18. **At-rest KEK retention đúng dữ liệu:** rewrap/re-encrypt trước destroy, test backup restores.
-19. **OIDC ID token client verify đúng:** issuer/audience/expiry/nonce và key rollover.
-20. **JWT client assertions riêng:** client key lifecycle và replay `jti` không nhầm issuer signing keys.
-21. **DPoP/mTLS sender binding:** client key/certificate rotation không tự rebind access token cũ.
-22. **RS luôn làm authorization:** issuer, audience, token type, expiry, scope, tenant, ownership và revocation.
-23. **Không dùng key rotation thay logout:** refresh token family/grant revocation có lifecycle khác.
-24. **Observability an toàn:** known-kid aliases, rotation events, trust versions, no raw tokens/secret/private JWK.
-25. **Kiểm concurrency/rollback:** multi-issuer nodes, JWKS cache, key reactivation, KMS availability.
-26. **Có runbook incident:** compromised signing key, decryption key, HMAC secret và JWKS endpoint takeover.
-27. **Kiểm thử end-to-end:** token K1 cũ đúng hạn, token K2 mới, K1 compromised và RS stale đều có expected outcomes.
-28. **Không tuyên bố quá mức:** “K1 retired” không tự nghĩa toàn bộ JWT ký K1 đã revoke hoặc không còn được RS chấp nhận.
+1. **Define exact purposes:** signing vs. verify, encrypt vs. decrypt, HMAC vs. asymmetric, JWKS key vs. KMS key.
+2. **Clear lifecycle:** staged/prepublished/active/retired/disabled/destroyed with controlled transitions.
+3. **Never publish private keys:** public JWKS contains only public verification material; KMS/HSM governs private keys.
+4. **Versioned, namespaced `kid`s:** never reuse for different key bytes; bind to issuer/token purpose.
+5. **Algorithm allowlist:** RS blocks `alg=none`, HS/RS confusion, and wrong key types.
+6. **Pre-publish new keys:** K2 must reach trusted consumers before the AS begins signing.
+7. **Controlled signing switch:** issuer nodes use the exact active key; signer/KMS never fall back to retired K1.
+8. **Retired = verify-only in normal rotation:** never drop old public keys prematurely while JWTs stay unexpired.
+9. **Max token horizon:** compute from last issuance, all token profiles, `exp`, skew, and approved margins.
+10. **Do not extend JWT lifetime via JWKS cache:** verification always checks token expiry and policy.
+11. **Key status never comes from JWT claims:** use an authoritative key registry/trust policy, never self-declared status.
+12. **Trusted JWKS source:** allowlisted HTTPS issuer metadata, SSRF/unverified `jku` defense, proper cache/ETag.
+13. **Safe unknown `kid` handling:** bounded refresh then reject, never fail open or brute-force all keys.
+14. **Independent emergency distrust:** when a private key is compromised, force-remove trust without waiting for normal overlap.
+15. **Consistent trust updates:** monotonic revisions, RS ACKs/health, stale-node fail-closed policy.
+16. **Proper HMAC shared-secret risk handling:** verifiers hold signing power; narrow trust domains or move to asymmetric keys.
+17. **Separate JWE lifecycle:** encrypt new with E2, decrypt old with E1; keep private keys secure until no longer needed.
+18. **Data-matched at-rest KEK retention:** rewrap/re-encrypt before destruction, test backup restores.
+19. **Proper OIDC ID token client verification:** issuer/audience/expiry/nonce and key rollover.
+20. **Separate JWT client assertions:** client key lifecycle and `jti` replay distinct from issuer signing keys.
+21. **DPoP/mTLS sender binding:** client key/certificate rotation does not automatically rebind old access tokens.
+22. **RS always authorizes:** issuer, audience, token type, expiry, scope, tenant, ownership, and revocation.
+23. **Never use key rotation for logout:** refresh token family/grant revocation is a separate lifecycle.
+24. **Safe observability:** known-kid aliases, rotation events, trust versions, zero raw tokens/secrets/private JWKs.
+25. **Test concurrency/rollbacks:** multi-issuer nodes, JWKS caches, key reactivation, KMS availability.
+26. **Maintain incident runbooks:** compromised signing key, decryption key, HMAC secret, and JWKS endpoint takeover.
+27. **End-to-end tests:** unexpired old K1 tokens, new K2 tokens, compromised K1, and stale RSs all produce expected outcomes.
+28. **Do not overclaim:** “K1 retired” does not mean all K1-signed JWTs are revoked or immediately rejected by RSs.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-**Câu 1.** Khi K1 đã RETIRED và K2 ACTIVE, một JWT K1 chưa hết hạn có nên được RS chấp nhận?
+**Question 1.** When K1 is RETIRED and K2 is ACTIVE, should an unexpired K1 JWT be accepted by an RS?
 
-**Trả lời:** Trong rotation **bình thường**, có thể **có**, nếu K1 còn trong trusted verification window và token đáp ứng tất cả kiểm tra JWT/authorization/revocation. Nếu K1 bị compromise hoặc đã distrust, phải từ chối.
+**Answer:** In **normal** rotation, possibly **yes**, if K1 remains within its trusted verification window and the token passes all JWT/authorization/revocation checks. If K1 was compromised or distrusted, reject.
 
-**Câu 2.** Vì sao phải publish K2 trước khi AS bắt đầu ký?
+**Question 2.** Why publish K2 before the AS begins signing with it?
 
-**Trả lời:** RS có thể cache JWKS. Nếu chưa biết K2, RS không có key tin cậy để verify JWT mới. Prepublish giảm `unknown_kid` và outage khi cutover.
+**Answer:** RSs can cache JWKS. Without knowing K2, the RS has no trusted key to verify new JWTs. Pre-publishing prevents `unknown_kid` errors and cutover outages.
 
-**Câu 3.** AS dừng ký K1 lúc 10:00, access token max TTL 15 phút và leeway 60 giây. Có thể xóa K1 khỏi JWKS ngay 10:00 không?
+**Question 3.** AS stops signing K1 at 10:00, max access token TTL is 15 minutes, leeway is 60 seconds. Can K1 be removed from JWKS right at 10:00?
 
-**Trả lời:** Thường **không** trong normal rotation; các JWT K1 vừa phát trước 10:00 có thể còn hợp lệ tới khoảng 10:16 theo giả định. Cần tính cả token profiles khác, actual last issuance, distribution/operational margins.
+**Answer:** Usually **no** in normal rotation; K1 JWTs issued right before 10:00 remain valid until ~10:16 under these assumptions. Account for other token profiles, actual last issuance, and distribution/operational margins.
 
-**Câu 4.** K1 đã bị lộ private key nhưng JWT có `iat` trước thời điểm retire. Có thể tin token đó không?
+**Question 4.** K1's private key leaked, yet a JWT carries `iat` prior to retirement. Can that token be trusted?
 
-**Trả lời:** Không chỉ dựa vào `iat`. Attacker có private key có thể ký JWT mới với `iat` giả quá khứ. Cần emergency distrust/issued-token evidence hoặc authoritative state phù hợp.
+**Answer:** Not based on `iat` alone. Attackers holding the private key can sign new JWTs with a backdated `iat`. You need emergency distrust/issued-token evidence or appropriate authoritative state.
 
-**Câu 5.** `use=sig` trong public JWK chứng minh key đang ACTIVE không?
+**Question 5.** Does `use=sig` in a public JWK prove the key is currently ACTIVE?
 
-**Trả lời:** Không. Nó mô tả mục đích **signature**, không phải lifecycle status. Retired public key vẫn có thể được publish để verify JWS cũ.
+**Answer:** No. It describes the **signature** purpose, not lifecycle status. Retired public keys can still be published to verify old JWSs.
 
-**Câu 6.** Nếu dùng HS256, Resource Server có một “public verification key” tương tự RS256 không?
+**Question 6.** With HS256, does the Resource Server hold a “public verification key” akin to RS256?
 
-**Trả lời:** Không. HS256 dựa trên **shared secret**, nên bên verify có secret cũng có khả năng tạo MAC. Khi secret bị lộ ở RS, không thể chỉ giữ “public part” an toàn.
+**Answer:** No. HS256 relies on a **shared secret**, so any verifier holding the secret can also create MACs. When the secret leaks at an RS, there is no “public part” you can safely leave trusted.
 
-**Câu 7.** Tại sao đổi JWE recipient encryption key lại phải giữ private decryption key cũ?
+**Question 7.** Why must rotating a JWE recipient encryption key retain the old private decryption key?
 
-**Trả lời:** JWE cũ đã được mã hóa cho key E1; nếu không có private E1 và chưa reissue/re-encrypt, recipient không giải mã được ciphertext cũ dù token vẫn còn hạn.
+**Answer:** Older JWEs were encrypted for key E1; without private E1 and absent reissuance/re-encryption, the recipient cannot decrypt unexpired older ciphertexts.
 
-**Câu 8.** JWKS đã loại K1 khỏi response nhưng RS đang cache K1. Key K1 có bị vô hiệu ngay ở RS không?
+**Question 8.** JWKS dropped K1 from its response while RS still caches K1. Is K1 immediately invalidated at the RS?
 
-**Trả lời:** Chưa chắc. RS có thể chưa refresh và tiếp tục verify token K1. Emergency distrust phải có cache invalidation, trust-update propagation và xử lý stale nodes theo SLA.
+**Answer:** Not necessarily. The RS may not have refreshed and may keep verifying K1 tokens. Emergency distrust requires cache invalidation, trust-update propagation, and handling stale nodes per SLA.
 
-**Câu 9.** Token ký K2 đúng chữ ký, nhưng `aud=payments-api` được gửi đến Orders API?
+**Question 9.** A K2-signed token passes signature verification yet carries `aud=payments-api` when sent to Orders API?
 
-**Trả lời:** Orders phải từ chối. Signing key đúng không thay **audience/scope/tenant và object-level authorization**.
+**Answer:** Orders must reject. A valid signing key does not replace **audience/scope/tenant and object-level authorization**.
 
-**Câu 10.** Quản trị viên revoke refresh token nhưng RS còn nhận JWT K2 đã phát. Rotation có sửa vấn đề không?
+**Question 10.** An admin revokes a refresh token, yet the RS still accepts an already-issued K2 JWT. Does key rotation fix that?
 
-**Trả lời:** Không tự động. Cần access-token revocation/denylist/introspection hoặc chờ `exp`; refresh-token revoke cắt khả năng phát mới theo AS policy.
+**Answer:** Not automatically. You need access-token revocation/denylist/introspection or to wait for `exp`; revoking the refresh token cuts off minting new tokens per AS policy.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, `kid`, `use`, `key_ops` và key representation.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): ký, protected header, thuật toán và xác minh signature.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): recipient decryption key, encrypted content và key management.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithm identifiers, key types và crypto parameters.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, `kid`, `use`, `key_ops`, and key representation.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing, protected headers, algorithms, and signature verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): recipient decryption keys, encrypted content, and key management.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithm identifiers, key types, and crypto parameters.
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `aud`, `iat`, `nbf`, `exp`, `jti`.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm/key trust, cross-JWT confusion và issuer validation.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, issuer/audience, algorithm và claims validation.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer metadata và discovery of endpoints/JWKS.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm/key trust, cross-JWT confusion, and issuer validation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, issuer/audience, algorithms, and claims validation.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer metadata and discovery of endpoints/JWKS.
 - [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, access/refresh-token lifecycle.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revocation khác signing-key retirement.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): online token-state checks và caller authentication.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revocation distinct from signing-key retirement.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): online token-state checks and caller authentication.
 - [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth threat model, token theft/replay, key/token best practices.
-- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT client assertions và public-key client authentication.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens và DPoP key binding.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens và mTLS client identity.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token signing/verification, issuer/audience/nonce và OIDC clients.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle, cryptoperiods, key protection và compromise.
+- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT client assertions and public-key client authentication.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens and DPoP key binding.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens and mTLS client identity.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token signing/verification, issuer/audience/nonce, and OIDC clients.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle, cryptoperiods, key protection, and compromise.
 - [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWKS-backed JWT validation/decoding.
-- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): token signing, validation, storage và operational security.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): key storage, rotation, algorithms và protection.
+- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): token signing, validation, storage, and operational security.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): key storage, rotation, algorithms, and protection.
 
-**Ghi nhớ:** **Active key** là khóa được phép thực hiện thao tác **mới** theo purpose, ví dụ AS ký JWT access token mới. **Retired signing key** thường **ngừng ký mới nhưng tiếp tục cho RS verify JWT cũ** trong cửa sổ xác định bởi *last issuance + max token lifetime + clock/operational margins*. Muốn chuyển khóa an toàn, cần **prepublish public key mới, phối hợp tất cả signer/RS nodes, giữ public key cũ đủ lâu rồi ngừng tin theo policy**. Nếu **private key bị compromise**, không được đợi hết overlap: phải kích hoạt **emergency distrust và xác minh mọi RS đã cập nhật trust state**. Dù token ký bằng active hay retired key, Resource Server vẫn phải kiểm **signature/issuer/audience/token type/expiry/scope, revocation, tenant và quyền trên tài nguyên**.
+**Remember:** An **active key** is the key authorized to perform **new** operations for its purpose, such as the AS signing new JWT access tokens. A **retired signing key** typically **stops signing new tokens while remaining available to RSs for verifying older JWTs** during a window defined by *last issuance + max token lifetime + clock/operational margins*. To transition keys safely, **pre-publish the new public key, coordinate all signer/RS nodes, retain the old public key long enough, and then withdraw trust per policy**. If a **private key is compromised**, never wait out overlap: trigger **emergency distrust and verify every RS updated its trust state**. Whether a token is signed with an active or retired key, Resource Servers must still enforce **signature/issuer/audience/token type/expiry/scope, revocation, tenant, and resource permissions**.

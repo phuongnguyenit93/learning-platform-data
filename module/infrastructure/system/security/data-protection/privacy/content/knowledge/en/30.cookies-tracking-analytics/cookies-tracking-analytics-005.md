@@ -1,179 +1,179 @@
-# Phân biệt cookie cần thiết và không cần thiết
+# Distinguishing essential and non-essential cookies
 
-Một website có thể cần lưu trạng thái đăng nhập, nội dung giỏ hàng hoặc lựa chọn về quyền riêng tư để hoạt động đúng. Cùng lúc, website có thể muốn đo hành vi người dùng, thử nghiệm giao diện, cá nhân hóa quảng cáo và theo dõi chuyển đổi. Những mục đích này **không có cùng mức độ cần thiết**, dù chúng đều có thể sử dụng cookie hoặc công nghệ tương đương.
+A website may need to store login state, shopping cart contents, or privacy preferences to function properly. At the same time, the website may want to measure user behavior, run UI experiments, personalize advertisements, and track conversions. These purposes **do not carry the same level of necessity**, even though they may all use cookies or equivalent technologies.
 
-Trong chủ đề **Cookie, tracking và analytics** của module **SECURITY_DATA_PROTECTION_PRIVACY**, việc phân loại đúng là một bước quan trọng của **Privacy by Design**: xác định rõ mục đích, giảm thu thập, minh bạch với người dùng, kiểm soát chia sẻ cho bên thứ ba, thiết lập thời hạn lưu và tôn trọng lựa chọn của chủ thể dữ liệu. Câu hỏi trung tâm không phải “cookie này có hữu ích cho doanh nghiệp không?”, mà là **“có thực sự cần công nghệ hoặc hoạt động này để cung cấp chức năng mà người dùng đã yêu cầu không?”**
+In the **Cookies, tracking, and analytics** topic of the **SECURITY_DATA_PROTECTION_PRIVACY** module, proper classification is an essential step of **Privacy by Design**: clearly defining purposes, minimizing collection, being transparent with users, controlling third-party sharing, setting retention limits, and respecting data subject choices. The central question is not "is this cookie useful for the business?", but **"is this technology or activity genuinely necessary to provide the functionality the user requested?"**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích sự khác nhau giữa cookie/công nghệ lưu trữ **cần thiết cho dịch vụ** và cookie/công nghệ **không cần thiết**.
-- Phân loại theo **mục đích và hành vi xử lý thực tế**, thay vì theo tên nhà cung cấp, thời hạn tồn tại hoặc first-party/third-party.
-- Nhận diện các trường hợp ranh giới như chống gian lận, ghi nhớ tùy chọn, theo dõi lỗi, analytics và dịch vụ nhúng.
-- Thiết kế việc hỏi, lưu, áp dụng và rút lại lựa chọn quyền riêng tư cho những hoạt động cần sự đồng ý theo quy định áp dụng.
-- Kiểm thử để xác nhận công cụ tracking không chạy trước khi được phép và đã ngừng khi người dùng thay đổi lựa chọn.
+- Explain the difference between cookies/storage technologies **essential for the service** and **non-essential** cookies/technologies.
+- Classify according to **purpose and actual processing behavior**, rather than by vendor name, lifetime, or first-party/third-party status.
+- Recognize borderline cases such as fraud prevention, remembering preferences, error tracking, analytics, and embedded services.
+- Design asking, storing, applying, and withdrawing privacy choices for activities requiring consent under applicable rules.
+- Test to confirm tracking tools do not run before being permitted and stop when the user changes their choice.
 
-## 1. Trước tiên, cookie và tracking là gì?
+## 1. First, what are cookies and tracking?
 
-**Cookie** là dữ liệu nhỏ mà trình duyệt lưu và có thể gửi kèm yêu cầu đến một miền phù hợp. Cookie có thể giúp duy trì phiên làm việc, nhớ tùy chọn hoặc gắn nhiều lượt truy cập với cùng một định danh. Nhưng tracking không chỉ tồn tại dưới dạng cookie.
+A **cookie** is a small piece of data that a browser stores and can send with requests to a matching domain. Cookies can help maintain sessions, remember preferences, or tie multiple visits to the same identifier. However, tracking does not exist solely as cookies.
 
-| Công nghệ hoặc cơ chế | Ví dụ sử dụng | Điều cần lưu ý |
+| Technology or mechanism | Usage example | What to note |
 | --- | --- | --- |
-| HTTP cookie | Phiên đăng nhập, trạng thái giỏ hàng, mã nhận diện quảng cáo | Có thể đặt từ phía server hoặc JavaScript; thuộc tính như Secure, HttpOnly, SameSite ảnh hưởng tới bảo vệ kỹ thuật chứ không tự quyết định tính cần thiết |
-| Local storage / IndexedDB | Ghi nhớ lựa chọn, lưu mã nhận diện hoặc trạng thái ứng dụng | Không phải cookie nhưng vẫn có thể lưu định danh và hỗ trợ theo dõi |
-| SDK trong ứng dụng di động | Analytics, đo tương tác, báo lỗi, quảng cáo | Có thể truy cập định danh thiết bị hoặc gửi sự kiện về nhà cung cấp |
-| Pixel / beacon | Báo rằng một trang được mở hoặc một chuyển đổi đã xảy ra | Có thể phát sinh yêu cầu tới bên thứ ba dù không đặt cookie |
-| Fingerprinting | Kết hợp thông tin thiết bị, trình duyệt, font, IP hoặc đặc điểm môi trường | Có thể nhận diện/lặp lại nhận diện mà không cần cookie truyền thống |
-| Server-side tracking | Server chuyển sự kiện và định danh tới dịch vụ analytics/quảng cáo | Không được tự coi là cần thiết chỉ vì trình duyệt không trực tiếp tải script |
+| HTTP cookie | Login session, cart state, advertising identifier | Can be set server-side or via JavaScript; attributes like `Secure`, `HttpOnly`, `SameSite` affect technical protection, not necessity itself |
+| Local storage / IndexedDB | Remembering choices, storing identifiers or app state | Not a cookie, yet can still store identifiers and support tracking |
+| Mobile app SDK | Analytics, engagement measurement, crash reporting, ads | May access device identifiers or send events to vendors |
+| Pixel / beacon | Signaling that a page was opened or a conversion occurred | Can trigger requests to third parties even without setting cookies |
+| Fingerprinting | Combining device, browser, font, IP, or environment traits | Can identify/re-identify without traditional cookies |
+| Server-side tracking | Server forwards events and identifiers to analytics/ad services | Cannot be assumed essential merely because the browser does not directly load a script |
 
-**Điểm mấu chốt:** việc không đặt cookie không đồng nghĩa không xử lý dữ liệu cá nhân, không theo dõi hoặc không cần xem xét cơ sở pháp lý. Ngược lại, không phải mọi cookie đều phục vụ tracking. Phân loại phải xét **mục đích, dữ liệu được xử lý, bên nhận và cách hệ thống thực sự vận hành**.
+**Key point:** not setting a cookie does not mean no personal data is processed, no tracking occurs, or no legal basis review is needed. Conversely, not every cookie serves tracking. Classification must examine **purpose, data processed, recipients, and how the system actually operates**.
 
-## 2. “Cần thiết” phải được hiểu từ góc độ dịch vụ người dùng yêu cầu
+## 2. "Essential" must be understood from the service requested by the user
 
-Trong nhiều khung quy định về quyền riêng tư và truy cập/lưu trữ thông tin trên thiết bị, có ngoại lệ cho hoạt động **thực sự cần thiết** để truyền thông tin hoặc cung cấp một dịch vụ mà người dùng chủ động yêu cầu. Phạm vi và điều kiện áp dụng cụ thể khác nhau theo khu vực pháp lý. Vì vậy, bảng phân loại trong bài là **mô hình đánh giá kỹ thuật và sản phẩm**, không phải kết luận pháp lý tự động cho mọi quốc gia.
+In many privacy frameworks governing storing or accessing information on a device, there is an exemption for activities **strictly necessary** to transmit a communication or provide a service explicitly requested by the user. Exact scope and conditions vary by jurisdiction. Therefore, the classification table in this lesson is a **technical and product assessment model**, not an automatic legal conclusion for every country.
 
-Một hoạt động thường có cơ sở được xem là cần thiết khi:
+An activity generally has grounds to be considered essential when:
 
-1. Gắn trực tiếp với một chức năng người dùng đang yêu cầu, như đăng nhập, thanh toán hoặc lưu hàng trong giỏ.
-2. Nếu thiếu hoạt động đó, chức năng được yêu cầu sẽ **không thể thực hiện đúng hoặc an toàn ở mức hợp lý**.
-3. Chỉ thu thập và lưu lượng dữ liệu **tối thiểu đủ cho chức năng**; không lồng ghép mục đích thứ hai.
-4. Không duy trì định danh hoặc thời hạn lưu lâu hơn mức cần cho mục đích đó.
-5. Có thể giải thích cụ thể **vì sao hoạt động cần thiết**, thay vì chỉ ghi “cải thiện trải nghiệm”.
+1. It is directly tied to a functionality the user is requesting, such as logging in, checking out, or keeping items in a cart.
+2. Without that activity, the requested functionality **could not operate properly or reasonably securely**.
+3. It collects and stores only the **minimum data sufficient for the functionality**; no secondary purpose is bundled in.
+4. It does not retain identifiers or storage lifetimes longer than necessary for that purpose.
+5. It can be specifically explained **why the activity is necessary**, rather than merely writing "improve experience."
 
-Một hoạt động thường thuộc nhóm **không cần thiết** nếu mục đích chính là phân tích hành vi để tối ưu kinh doanh, quảng cáo, đo chuyển đổi, tạo hồ sơ người dùng, gợi ý nội dung dựa trên theo dõi hoặc theo dõi xuyên website. Các hoạt động này có thể mang lại giá trị lớn nhưng **giá trị kinh doanh không đủ để biến chúng thành thiết yếu cho dịch vụ được yêu cầu**.
+An activity typically falls into the **non-essential** group if its primary purpose is behavioral analysis for business optimization, advertising, conversion measurement, user profiling, tracking-based content recommendations, or cross-website tracking. These activities can deliver significant business value, yet **business value alone does not make them essential for the requested service**.
 
-### Phân biệt ba câu hỏi dễ bị trộn lẫn
+### Distinguishing three easily confused questions
 
-| Câu hỏi | Ý nghĩa | Ví dụ |
+| Question | Meaning | Example |
 | --- | --- | --- |
-| Có ích không? | Hoạt động tạo lợi ích cho sản phẩm hoặc tổ chức | Analytics giúp biết trang nào ít người dùng |
-| Có cần cho chức năng người dùng yêu cầu không? | Chức năng có phụ thuộc thật sự vào hoạt động đó không? | Cookie phiên giúp người dùng duy trì đăng nhập |
-| Có được phép thực hiện theo quy định không? | Có căn cứ, thông báo, lựa chọn và kiểm soát phù hợp không? | Hoạt động analytics có thể cần đồng ý trước khi triển khai trong bối cảnh nhất định |
+| Is it useful? | Does the activity benefit the product or organization? | Analytics shows which pages have few users |
+| Is it necessary for the functionality the user requested? | Does the functionality genuinely depend on that activity? | A session cookie keeps the user logged in |
+| Is it permitted under applicable rules? | Is there an appropriate basis, notice, choice, and control? | Analytics may require prior consent before deployment in certain contexts |
 
-**Không đồng nhất “không cần thiết” với “bị cấm”.** Hoạt động không cần thiết vẫn có thể được sử dụng khi đáp ứng yêu cầu pháp lý và quyền lựa chọn phù hợp. Tương tự, gọi một hoạt động là “cần thiết” không miễn trừ các nghĩa vụ bảo mật, tối thiểu hóa, minh bạch và thời hạn lưu dữ liệu.
+**Do not equate "non-essential" with "prohibited."** Non-essential activities can still be used when legal requirements and appropriate user choices are satisfied. Similarly, calling an activity "essential" does not exempt it from security, minimization, transparency, and data retention obligations.
 
-## 3. Bảng phân loại các mục đích thường gặp
+## 3. Classification table for common purposes
 
-Các ví dụ dưới đây là **định hướng phân tích**, cần kiểm tra thiết kế và phạm vi sử dụng thực tế trước khi kết luận.
+The examples below provide **analytical guidance**; actual design and usage scope must be checked before concluding.
 
-| Mục đích | Phân loại thường gặp | Lý do và điều kiện cần xem xét |
+| Purpose | Common classification | Rationale and conditions to examine |
 | --- | --- | --- |
-| Duy trì phiên đăng nhập | **Cần thiết** cho chức năng đăng nhập | Chỉ duy trì phiên xác thực; không dùng cùng định danh để quảng cáo hoặc phân tích chéo |
-| Giữ sản phẩm trong giỏ hàng | **Cần thiết** cho chức năng giỏ hàng | Lưu giỏ ở mức và thời hạn hợp lý; không kèm tracking hành vi ngoài giỏ |
-| Phân phối lưu lượng hoặc duy trì phiên qua máy chủ | **Có thể cần thiết** | Dùng để cung cấp dịch vụ ổn định, không gắn mục đích profiling |
-| Lưu lựa chọn từ chối/đồng ý tracking | **Thường cần thiết** để ghi nhận lựa chọn quyền riêng tư | Chỉ lưu trạng thái và thông tin tối thiểu; không biến thành định danh để quảng cáo |
-| Phòng chống tấn công, gian lận trong giao dịch | **Có thể cần thiết** | Phải chứng minh phạm vi an ninh thực sự cần, tránh dùng danh nghĩa bảo mật để theo dõi chung |
-| Nhớ ngôn ngữ do người dùng chọn | **Có thể cần thiết** cho tùy chọn đã yêu cầu | Chỉ nhớ ngôn ngữ, thời hạn hợp lý; nếu chỉ phục vụ cá nhân hóa tự suy đoán, cần đánh giá lại |
-| Analytics về lượt truy cập, đường đi và thời gian ở lại | **Thường không cần thiết** | Dùng để đo lường/điều chỉnh sản phẩm; một số chế độ đo lường giới hạn có thể có ngoại lệ riêng tùy quy định |
-| Theo dõi hiệu năng chi tiết ở cấp cá nhân | **Thường không cần thiết** nếu phục vụ phân tích trải nghiệm | Cần tách log chẩn đoán tối thiểu cho vận hành khỏi profiling hành vi |
-| A/B testing và tối ưu chuyển đổi | **Thường không cần thiết** | Phục vụ thử nghiệm và tối ưu kinh doanh, trừ khi có đánh giá cụ thể về chức năng |
-| Cá nhân hóa nội dung dựa trên lịch sử hành vi | **Thường không cần thiết** | Theo dõi và tạo hồ sơ ngoài thao tác trực tiếp hiện tại |
-| Quảng cáo theo hành vi, retargeting | **Không cần thiết** cho dịch vụ chính | Nhận diện, phân khúc hoặc chia sẻ để quảng cáo |
-| Pixel đo chuyển đổi, liên kết dữ liệu với mạng quảng cáo | **Không cần thiết** cho dịch vụ chính | Có thể gửi định danh, IP, URL và sự kiện cho đối tác |
-| Nút chia sẻ mạng xã hội tải SDK theo dõi ngay khi mở trang | **Không cần thiết** ở trạng thái mặc định | Người dùng chưa yêu cầu sử dụng chức năng chia sẻ |
-| Trình phát video hoặc bản đồ nhúng bên ngoài | **Tùy cách tích hợp và thao tác yêu cầu** | Có thể chỉ tải sau khi người dùng chọn xem; cần phân biệt tải nội dung với tracking bổ sung |
-| Chat hỗ trợ do người dùng chủ động mở | **Có thể cần thiết** cho phiên chat | Chỉ thông tin đủ để vận hành chat; tracking tiếp thị tích hợp trong SDK vẫn cần phân loại riêng |
+| Maintaining a login session | **Essential** for login functionality | Maintain authenticated session only; do not reuse the same identifier for ads or cross-analysis |
+| Keeping items in a shopping cart | **Essential** for cart functionality | Store cart at reasonable level and lifetime; do not attach off-cart behavioral tracking |
+| Load balancing or server session stickiness | **Potentially essential** | Used to deliver stable service without attaching profiling purposes |
+| Storing tracking opt-out/consent choices | **Usually essential** to record privacy choices | Store state and minimal info only; do not turn into an advertising identifier |
+| Preventing attacks and transaction fraud | **Potentially essential** | Must substantiate genuinely needed security scope; avoid using security as a pretext for general tracking |
+| Remembering user-selected language | **Potentially essential** for requested preference | Remember language only with reasonable duration; if used for inferred personalization, re-evaluate |
+| Analytics on visits, paths, and time on page | **Usually non-essential** | Used to measure/tune product; certain narrowly scoped measurement modes may have specific regulatory exemptions |
+| Detailed individual-level performance tracking | **Usually non-essential** if serving experience analytics | Separate minimal operational diagnostic logs from behavioral profiling |
+| A/B testing and conversion optimization | **Usually non-essential** | Serves experimentation and business optimization, unless specifically evaluated as functional |
+| Content personalization based on behavioral history | **Usually non-essential** | Tracking and profiling beyond the immediate direct action |
+| Behavioral advertising, retargeting | **Non-essential** for core service | Identifying, segmenting, or sharing for advertising |
+| Conversion pixels, linking data with ad networks | **Non-essential** for core service | May send identifiers, IPs, URLs, and events to partners |
+| Social share buttons loading tracking SDKs on page open | **Non-essential** by default | User has not requested using the sharing feature yet |
+| Embedded external video players or maps | **Depends on integration and requested action** | Can load only after user chooses to view; distinguish content loading from extra tracking |
+| Support chat actively opened by the user | **Potentially essential** for the chat session | Only data sufficient to operate chat; marketing tracking bundled in the SDK still requires separate classification |
 
-Các nhãn “có thể” và “thường” có chủ ý: **một tên chức năng không chứng minh mục đích thực**. Ví dụ, cookie tên security_id vẫn có thể dùng để phân nhóm quảng cáo, còn cookie tên preferences chỉ có thể lưu ngôn ngữ đã chọn. Cần đọc cấu hình, tài liệu xử lý và hành vi phát sinh trên hệ thống.
+The qualifiers "potentially" and "usually" are intentional: **a feature name does not prove actual purpose**. For example, a cookie named `security_id` could still be used for ad segmentation, while a cookie named `preferences` might store only the chosen language. Inspect configurations, processing documentation, and actual runtime behavior.
 
-## 4. Những thuộc tính KHÔNG tự quyết định tính cần thiết
+## 4. Attributes that do NOT by themselves determine necessity
 
-### First-party hay third-party
+### First-party or third-party
 
-**First-party** cho biết miền/phạm vi gắn với website đang truy cập; **third-party** cho biết có thực thể hoặc miền khác tham gia theo bối cảnh kỹ thuật. Đây không phải nhãn về mục đích:
+**First-party** indicates the domain/scope tied to the visited website; **third-party** indicates another entity or domain participates in the technical context. This is not a purpose label:
 
-- Cookie first-party dùng để đo chuyển đổi quảng cáo **vẫn có thể không cần thiết**.
-- Cookie từ dịch vụ bên ngoài hỗ trợ chức năng thanh toán được người dùng chủ động yêu cầu **có thể phục vụ chức năng cần thiết**, nhưng vẫn phải đánh giá dữ liệu gửi đi và những mục đích độc lập của nhà cung cấp.
+- A first-party cookie used to measure ad conversions **can still be non-essential**.
+- A cookie from an external service supporting a payment feature actively requested by the user **may serve an essential function**, though outbound data and independent vendor purposes must still be evaluated.
 
-### Session hay persistent
+### Session or persistent
 
-**Session cookie** thường mất khi phiên trình duyệt kết thúc; **persistent cookie** có thời hạn tồn tại xác định. Một session cookie dùng cho quảng cáo vẫn là hoạt động quảng cáo. Một cookie ghi nhớ lựa chọn riêng tư tồn tại qua nhiều phiên có thể hợp lý nếu thời hạn được giới hạn phù hợp.
+A **session cookie** typically expires when the browser session ends; a **persistent cookie** has a defined lifetime. A session cookie used for advertising is still advertising activity. A cookie remembering privacy choices across sessions can be reasonable if its lifetime is appropriately bounded.
 
-### Không có thông tin định danh trực tiếp
+### Absence of direct identifying information
 
-Một mã ngẫu nhiên ổn định vẫn có thể liên kết nhiều lượt truy cập của cùng một người. IP, thông số thiết bị, sự kiện và thời gian cũng có thể góp phần nhận dạng. **Bỏ họ tên/email khỏi payload không tự biến tracking thành cần thiết hay ẩn danh.**
+A stable random ID can still link multiple visits by the same person. IP addresses, device parameters, events, and timestamps can also contribute to identification. **Omitting name/email from a payload does not automatically make tracking essential or anonymous.**
 
-### Tự lưu trong máy chủ thay vì gửi cho đối tác
+### Self-hosted on internal servers instead of sent to a partner
 
-Analytics first-party, server-side tagging hay giải pháp tự lưu trữ vẫn phải được đánh giá theo mục đích và dữ liệu thực tế. Cùng một hành vi phân tích không trở thành cần thiết chỉ vì đổi nhà cung cấp hoặc địa điểm xử lý.
+First-party analytics, server-side tagging, or self-hosted solutions must still be evaluated by actual purpose and data. The same analytical activity does not become essential simply by changing vendors or processing locations.
 
-### Được gọi là “performance”, “functional” hoặc “legitimate”
+### Labeled "performance," "functional," or "legitimate"
 
-Danh mục do nền tảng quản lý consent hoặc nhà cung cấp đặt tên chỉ là cách tổ chức thông tin. **Quyết định phải dựa trên bản chất xử lý và điều kiện pháp lý áp dụng**, không dựa vào nhãn hiển thị trong bảng điều khiển.
+Categories named by consent management platforms or vendors are merely ways of organizing information. **Decisions must rest on the nature of processing and applicable legal conditions**, not on the label shown in a dashboard.
 
-## 5. Quy trình ra quyết định cho một cookie hoặc SDK
+## 5. Decision workflow for a cookie or SDK
 
-Khi một nhóm sản phẩm đề nghị thêm công cụ theo dõi, hãy lập bản ghi cho **từng mục đích** của công cụ đó, rồi lần lượt đánh giá:
+When a product team proposes adding a tracking tool, create a record for **each purpose** of that tool and evaluate in order:
 
-1. **Mô tả mục đích cụ thể:** “duy trì phiên mua hàng” rõ hơn “cải thiện trải nghiệm”.
-2. **Xác định hành vi:** công cụ đặt cookie, đọc local storage, thu IP, tạo ID, gửi sự kiện, truy cập thiết bị hay chuyển dữ liệu cho bên thứ ba?
-3. **Xác định chức năng người dùng yêu cầu:** chức năng nào không thể vận hành đúng nếu bỏ hành vi đó?
-4. **Kiểm tra cách ít xâm phạm hơn:** dùng trạng thái trong phiên, thống kê tổng hợp, không lưu ID, hoặc chỉ tải sau tương tác có đáp ứng được không?
-5. **Phân tích mọi mục đích phụ:** bảo mật và quảng cáo cùng sử dụng một ID thì phải tách riêng; không “kế thừa” trạng thái cần thiết từ một mục đích khác.
-6. **Xác định căn cứ và cơ chế lựa chọn theo khu vực áp dụng:** không mặc định mọi nơi đều áp dụng một loại đồng ý hay ngoại lệ giống nhau.
-7. **Ghi nhận quyết định và kiểm thử:** xác nhận hành vi thật sự đúng mô tả, giới hạn thời gian lưu, người nhận và khả năng rút lựa chọn.
+1. **Describe the specific purpose:** "maintain shopping session" is clearer than "improve experience."
+2. **Identify behavior:** does the tool set cookies, read local storage, capture IPs, generate IDs, send events, access device info, or transfer data to third parties?
+3. **Identify user-requested functionality:** which feature cannot operate properly if this behavior is omitted?
+4. **Check less intrusive alternatives:** can in-session state, aggregate statistics, ID-free counting, or load-on-interaction meet the need?
+5. **Analyze any secondary purposes:** if security and advertising share one ID, separate them; never "inherit" essential status from another purpose.
+6. **Determine legal basis and choice mechanism per applicable region:** do not assume every region applies the exact same consent type or exemptions.
+7. **Document the decision and test:** confirm actual behavior matches the description, retention limits, recipients, and choice withdrawal capability.
 
 ~~~mermaid
 flowchart TD
-    A[Cookie hoặc công nghệ được đề xuất] --> B[Liệt kê mục đích và dữ liệu xử lý]
-    B --> C{Có mục đích độc lập khác không?}
-    C -- Có --> D[Tách từng mục đích để đánh giá]
-    C -- Không --> E{Cần cho chức năng người dùng yêu cầu?}
+    A[Proposed cookie or technology] --> B[List purposes and processed data]
+    B --> C{Any other independent purpose?}
+    C -- Yes --> D[Separate each purpose for evaluation]
+    C -- No --> E{Necessary for user-requested function?}
     D --> E
-    E -- Có --> F[Chứng minh sự cần thiết và tối thiểu hóa]
-    E -- Không --> G[Đánh giá cơ chế lựa chọn hoặc căn cứ phù hợp]
-    F --> H[Kiểm tra ngoại lệ và yêu cầu pháp lý áp dụng]
+    E -- Yes --> F[Substantiate necessity and minimize]
+    E -- No --> G[Evaluate choice mechanism or appropriate basis]
+    F --> H[Verify applicable exemptions and legal requirements]
     G --> H
-    H --> I[Ghi cấu hình, thời hạn, bên nhận và thử hành vi thực tế]
+    H --> I[Document config, retention, recipients, and test live behavior]
 ~~~
 
-**Nguyên tắc bảo thủ:** nếu chưa có đủ bằng chứng rằng một hoạt động thuộc ngoại lệ cần thiết, đừng bật nó mặc định bằng cách tự gắn nhãn “essential”. Yêu cầu chủ sở hữu nêu rõ mục đích và cùng bộ phận phụ trách quyền riêng tư xác định cách triển khai phù hợp.
+**Conservative principle:** if there is insufficient evidence that an activity qualifies for an essential exemption, do not enable it by default by labeling it "essential." Require the owner to state the exact purpose and work with the privacy team to determine the proper implementation.
 
-## 6. Ví dụ xuyên suốt: website bán hàng
+## 6. End-to-end example: e-commerce website
 
-Một cửa hàng trực tuyến có đăng nhập, giỏ hàng, thanh toán, hỗ trợ chat, dashboard nội bộ và quảng cáo. Sau khi rà soát, đội phát triển ghi:
+An online store has login, cart, checkout, support chat, internal dashboards, and advertising. After review, the engineering team documents:
 
-| Thành phần | Hành vi dự kiến | Phân loại ban đầu | Cách triển khai |
+| Component | Expected behavior | Initial classification | Implementation approach |
 | --- | --- | --- | --- |
-| Session ID | Nhận biết phiên đăng nhập của khách | Cần thiết | Chỉ dùng cho phiên, bảo vệ thuộc tính cookie, không dùng lại cho quảng cáo |
-| Cart token | Giữ giỏ hàng trong quá trình mua | Cần thiết | Chỉ gắn thông tin giỏ và thời hạn hợp lý |
-| Cookie lựa chọn quyền riêng tư | Nhớ khách đã từ chối analytics/ads | Thường cần thiết | Lưu lựa chọn tối thiểu, không gắn ID theo dõi |
-| Analytics SDK | Thu page view và hành trình để tối ưu trang bán | Không cần thiết cho mua hàng | Không khởi tạo trước khi đủ điều kiện được phép |
-| Pixel quảng cáo | Gửi lượt xem sản phẩm và chuyển đổi tới nền tảng quảng cáo | Không cần thiết cho mua hàng | Chỉ kích hoạt khi đáp ứng yêu cầu riêng cho mục đích quảng cáo |
-| Công cụ chống gian lận thanh toán | Phát hiện giao dịch bất thường trong bước thanh toán | Có thể cần thiết | Giới hạn dữ liệu/mục đích và đánh giá từng SDK/nhà cung cấp |
-| Chat hỗ trợ | Khách nhấn mở phiên chat | Có thể cần thiết cho phiên chat | Chỉ tải khi khách yêu cầu; tách các thành phần marketing nếu có |
+| Session ID | Identify customer's logged-in session | Essential | Use only for session, secure cookie flags, never reuse for ads |
+| Cart token | Preserve cart during shopping | Essential | Bind only cart data with reasonable lifetime |
+| Privacy choice cookie | Remember customer rejected analytics/ads | Usually essential | Store minimal choice, attach no tracking ID |
+| Analytics SDK | Collect page views and journeys to optimize storefront | Non-essential for purchasing | Do not initialize before permission requirements are met |
+| Advertising pixel | Send product views and conversions to ad platform | Non-essential for purchasing | Activate only when separate ad-purpose requirements are satisfied |
+| Payment fraud-check tool | Detect anomalous transactions at checkout | Potentially essential | Limit data/purpose and evaluate each SDK/vendor |
+| Support chat | Customer clicks to open chat session | Potentially essential for chat session | Load only upon customer request; separate marketing features if any |
 
-**Tình huống A – chưa đưa ra lựa chọn:** khách mở trang sản phẩm. Website vẫn có thể hiển thị sản phẩm, cho thêm vào giỏ và vận hành bảo mật cần thiết. Analytics SDK và pixel quảng cáo chưa được tải nếu chúng đòi hỏi đồng ý trước trong bối cảnh áp dụng.
+**Scenario A – no choice made yet:** a customer opens a product page. The website can still display products, allow adding to cart, and run essential security. The analytics SDK and advertising pixel are not loaded if they require prior consent in the applicable context.
 
-**Tình huống B – khách từ chối analytics nhưng chấp nhận quảng cáo:** nếu cơ chế đồng ý được thiết kế theo từng mục đích và pháp luật cho phép lựa chọn này, chỉ công cụ quảng cáo tương ứng có thể khởi tạo; không được ngầm bật analytics vì một nhà cung cấp dùng chung thư viện.
+**Scenario B – customer rejects analytics but accepts advertising:** if consent is designed per purpose and law permits this choice, only the corresponding advertising tool may initialize; analytics must not be silently enabled just because one vendor shares a library.
 
-**Tình huống C – khách rút lựa chọn:** ứng dụng phải ngừng các xử lý tùy chọn trong phạm vi có thể kiểm soát, xử lý ID/cookie và lệnh gửi còn tồn đọng theo thiết kế, đồng thời cập nhật lựa chọn đã lưu. Các tác động đến dữ liệu đã chuyển cho đối tác và nghĩa vụ xử lý tiếp theo cần được quản lý theo thỏa thuận và quy định áp dụng.
+**Scenario C – customer withdraws choice:** the app must stop optional processing within controllable scope, handle remaining IDs/cookies and queued transmissions per design, and update stored preferences. Impacts on data already transferred to partners and subsequent processing obligations must be managed under applicable agreements and rules.
 
-### Khi một công cụ có nhiều mục đích
+### When a single tool has multiple purposes
 
-Giả sử SDK fraud-check vừa phục vụ xác minh rủi ro thanh toán vừa gửi sự kiện cho mạng quảng cáo. **Không được coi toàn bộ SDK là cần thiết** chỉ vì chức năng chống gian lận được đánh giá cần thiết. Cần phân tách cấu hình, dữ liệu và mục đích xử lý. Nếu không thể tắt phần quảng cáo mà vẫn giữ tính năng an ninh, đội kỹ thuật và pháp chế/quyền riêng tư cần đánh giá lựa chọn nhà cung cấp hoặc kiến trúc khác.
+Suppose a fraud-check SDK both verifies payment risk and sends events to an ad network. **The entire SDK must not be treated as essential** just because the fraud-prevention function is deemed essential. Separate configurations, data, and processing purposes. If the advertising portion cannot be disabled while retaining security functionality, engineering and legal/privacy teams must evaluate alternative vendors or architectures.
 
-## 7. Consent và quyền lựa chọn: phải điều khiển được hành vi thực tế
+## 7. Consent and choice: must control actual behavior
 
-Trong bối cảnh yêu cầu đồng ý trước đối với công nghệ không cần thiết, **banner hoặc giao diện cài đặt chỉ là một phần**. Việc triển khai phải bảo đảm công cụ tùy chọn chưa được kích hoạt trước khi có lựa chọn hợp lệ, và lựa chọn được áp dụng cho mọi đường xử lý liên quan.
+In contexts requiring prior consent for non-essential technologies, **a banner or settings UI is only one piece**. Implementation must ensure optional tools are not activated before a valid choice exists, and that choices apply across all relevant processing paths.
 
-Một trải nghiệm được thiết kế tốt thường có:
+A well-designed experience typically includes:
 
-- **Giải thích rõ mục đích:** cookie/công nghệ dùng để làm gì, nhóm dữ liệu nào được xử lý, các bên nhận chính, thời hạn và nơi xem chi tiết.
-- **Lựa chọn có ý nghĩa:** có khả năng từ chối, chấp nhận hoặc tùy chỉnh các mục đích độc lập khi cần; không đánh lừa bằng nút hoặc câu chữ.
-- **Trạng thái mặc định đúng quy định:** hoạt động cần sự đồng ý trước sẽ không chạy khi người dùng chưa đồng ý, im lặng hoặc đóng hộp thoại.
-- **Không gộp mục đích không liên quan:** analytics không tự động được cho phép chỉ vì người dùng đồng ý marketing, hoặc ngược lại.
-- **Rút lựa chọn dễ tiếp cận:** có đường mở lại cài đặt, thực thi việc ngừng xử lý trong phạm vi kiểm soát và quản lý dữ liệu đã thu thập theo yêu cầu áp dụng.
-- **Ghi nhận có kiểm soát:** lưu mức độ và phiên bản lựa chọn, thời điểm nếu cần chứng minh, nhưng không dùng hồ sơ lựa chọn làm công cụ tracking mới.
+- **Clear purpose explanation:** what the cookie/technology is for, categories of data processed, main recipients, duration, and where to see details.
+- **Meaningful choices:** ability to reject, accept, or customize independent purposes where needed; no deceptive buttons or wording.
+- **Compliant default state:** activities requiring prior consent do not run when the user has not consented, remains silent, or dismisses the dialog.
+- **No bundling of unrelated purposes:** analytics is not automatically permitted because the user consented to marketing, or vice versa.
+- **Accessible withdrawal:** an easy path to reopen settings, enforce stopping processing within control, and handle collected data per applicable requirements.
+- **Controlled recording:** store choice granularity and version, plus timestamp if proof is needed, without turning the choice record into a new tracking tool.
 
-**Lưu ý pháp lý:** một số quy định cho phép các dạng đo lường khán giả rất giới hạn trong những điều kiện nhất định, còn các quy định khác có yêu cầu khác. Vì vậy không tuyên bố “mọi analytics luôn cần consent” hoặc “analytics first-party luôn miễn consent”. Cần đánh giá đúng khu vực, cấu hình, mục đích và nghĩa vụ về dữ liệu cá nhân.
+**Legal note:** some regulations permit very limited forms of audience measurement under strict conditions, while others have different requirements. Therefore, do not declare "all analytics always requires consent" or "first-party analytics is always exempt from consent." Evaluate the exact jurisdiction, configuration, purpose, and personal data obligations.
 
-### Tình huống kỹ thuật minh họa
+### Illustrative technical scenario
 
-Ví dụ dưới đây là **mã giả dạng JavaScript** để minh họa nguyên tắc khởi tạo theo mục đích; các hàm kết nối với SDK phải được hiện thực trong hệ thống thật.
+The example below is **JavaScript-style pseudocode** illustrating purpose-gated initialization; functions connecting to SDKs must be implemented in the real system.
 
 ~~~javascript
-// Mục đích chưa được người dùng đồng ý sẽ mặc định không kích hoạt.
-const saved = readPrivacyPreference(); // null nếu chưa có lựa chọn hợp lệ
+// Purposes not yet consented to by the user remain inactive by default.
+const saved = readPrivacyPreference(); // null if no valid choice yet
 startNecessarySessionAndCart();
 
 if (saved?.analytics === true) {
@@ -184,7 +184,7 @@ if (saved?.marketing === true) {
 }
 
 async function onPrivacyChoiceChanged(next) {
-  // Ngừng xử lý tùy chọn trước khi lưu trạng thái mới.
+  // Stop optional processing before saving the new state.
   if (next.analytics !== true) {
     await stopAnalyticsAndClearControlledIdentifiers();
   }
@@ -206,122 +206,122 @@ async function onPrivacyChoiceChanged(next) {
 }
 ~~~
 
-Trong hệ thống thật cần xử lý thêm:
+In a real system, also handle:
 
-1. **Không có script tự chạy ở HTML, Tag Manager hoặc SDK tải sẵn** trước khi điều kiện được kiểm tra.
-2. **Tránh khởi tạo lặp** khi người dùng lưu cài đặt nhiều lần hoặc chuyển trang trong ứng dụng một trang (SPA).
-3. **Chặn yêu cầu đang chạy hoặc hàng đợi sự kiện** khi rút đồng ý; một lệnh stop giả lập không bảo đảm nhà cung cấp đã ngừng gửi.
-4. **Dọn định danh thuộc quyền quản lý được phép** và thực hiện cơ chế opt-out/revocation mà từng nhà cung cấp hỗ trợ. Xóa một cookie phía mình không thể tự xóa mọi dữ liệu đã gửi cho đối tác.
-5. **Quản lý thời hạn và phiên bản lựa chọn:** khi mục đích hoặc đối tác thay đổi đáng kể, cần đánh giá lại tính hợp lệ của lựa chọn cũ.
-6. **Bảo vệ dữ liệu lưu trên trình duyệt:** thông tin trong local storage không dùng làm chứng thực hay kiểm soát truy cập; lựa chọn người dùng cần được kiểm tra và đồng bộ đúng thiết kế.
+1. **No auto-running scripts in HTML, Tag Manager, or preloaded SDKs** before conditions are checked.
+2. **Prevent duplicate initialization** when users save settings multiple times or navigate routes in a single-page application (SPA).
+3. **Block in-flight requests or event queues** upon withdrawal; a mocked stop call does not guarantee a vendor stopped sending.
+4. **Clean up identifiers under controllable authority** and invoke opt-out/revocation mechanisms supported by each vendor. Deleting a local cookie cannot automatically erase all data already sent to partners.
+5. **Manage choice lifetime and versioning:** when purposes or partners change materially, re-evaluate the validity of prior choices.
+6. **Protect data stored in the browser:** data in local storage is not used for authentication or access control; user choices must be validated and synced as designed.
 
-Mã giả cho thấy **điểm kích hoạt và điểm ngừng**, không phải một giải pháp consent hoàn chỉnh hoặc chứng nhận tuân thủ.
+The pseudocode shows **activation and stop points**, not a complete consent solution or compliance certification.
 
-## 8. Kiểm thử để xác minh phân loại và lựa chọn
+## 8. Testing to verify classification and choices
 
-Không nên chỉ tin cấu hình trên giao diện quản lý cookie. Hãy dùng trình duyệt hoặc công cụ kiểm thử trong phạm vi được phép để kiểm tra **cookie, storage, yêu cầu mạng và sự kiện thực sự** trước/sau mỗi trạng thái.
+Do not trust cookie-management UI configurations alone. Use a browser or testing tools within authorized scope to inspect **cookies, storage, network requests, and actual events** before and after each state.
 
-| Mã test | Trạng thái người dùng | Hành vi kỳ vọng |
+| Test ID | User state | Expected behavior |
 | --- | --- | --- |
-| C-01 | Lần đầu mở trang, chưa chọn | Chức năng cần thiết hoạt động; hoạt động tùy chọn cần đồng ý không chạy |
-| C-02 | Đóng banner mà chưa chọn | Không xem là đã đồng ý; tracking bị yêu cầu chặn vẫn chưa chạy |
-| C-03 | Chọn từ chối tất cả mục đích tùy chọn | Không nạp SDK hoặc gửi sự kiện thuộc các mục đích bị từ chối; giỏ hàng/đăng nhập vẫn hoạt động |
-| C-04 | Chỉ đồng ý analytics | Chỉ hoạt động analytics được phép chạy; quảng cáo không tự bật |
-| C-05 | Chỉ đồng ý marketing | Hoạt động quảng cáo theo lựa chọn; analytics không tự bật |
-| C-06 | Chấp nhận rồi rút analytics | Ngừng ghi nhận/sending analytics trong phạm vi kiểm soát; xử lý identifier và hàng đợi theo thiết kế |
-| C-07 | Tải lại trang, mở tab mới, điều hướng SPA | Quyết định phù hợp được áp dụng nhất quán, không kích hoạt tùy chọn sớm |
-| C-08 | Công cụ được nạp qua Tag Manager, iframe hoặc plugin | Không tạo đường vòng vượt qua chính sách lựa chọn |
-| C-09 | Người dùng thay đổi ngôn ngữ hoặc dùng chat hỗ trợ | Chỉ lưu/tải dữ liệu cần cho chức năng đã yêu cầu; SDK không kèm tracking phụ |
-| C-10 | Có thay đổi về mục đích, đối tác hoặc phiên bản consent | Hệ thống áp dụng cơ chế thông báo và lấy lại lựa chọn khi cần |
+| C-01 | First page open, no choice yet | Essential functionality works; optional consent-requiring activities do not run |
+| C-02 | Banner dismissed without choosing | Not treated as consent; restricted tracking still does not run |
+| C-03 | Reject all optional purposes | No SDKs loaded or events sent for rejected purposes; cart/login still work |
+| C-04 | Consent to analytics only | Only permitted analytics runs; advertising does not auto-enable |
+| C-05 | Consent to marketing only | Advertising operates per choice; analytics does not auto-enable |
+| C-06 | Accept then withdraw analytics | Stops recording/sending analytics within controllable scope; handles identifiers and queues per design |
+| C-07 | Page reload, new tab, SPA navigation | Appropriate decision applied consistently; no premature optional activation |
+| C-08 | Tools loaded via Tag Manager, iframe, or plugin | Creates no bypass around choice policy |
+| C-09 | User changes language or uses support chat | Stores/loads only data needed for requested function; SDK carries no extra tracking |
+| C-10 | Change in purpose, partners, or consent version | System applies notice and re-collection mechanism when needed |
 
-### Hướng dẫn kiểm tra bằng trình duyệt
+### Browser inspection guide
 
-1. Mở một phiên kiểm thử sạch (không có cookie và storage tồn dư) với tài khoản giả lập.
-2. Quan sát yêu cầu mạng **trước khi nhấn bất kỳ lựa chọn nào**. Xác định endpoint analytics, pixel, iframe, SDK, tag manager và request server-side nếu có khả năng truy xuất log đúng quyền.
-3. Kiểm tra cookie, local storage, IndexedDB và định danh đã phát sinh. Không kết luận “không tracking” chỉ vì danh sách cookie trống.
-4. Thử **từ chối tất cả**, tải lại, điều hướng nhiều trang, thao tác đăng nhập/giỏ hàng và xác minh chức năng cơ bản vẫn hoạt động.
-5. Chấp nhận từng mục đích một, rồi so sánh yêu cầu mạng và storage để phát hiện công cụ chạy sai mục đích.
-6. Rút lại lựa chọn, quan sát việc ngừng phát sự kiện, xử lý cookie/ID, tác vụ đang chạy, và xác minh sau khi tải lại trang.
-7. Ghi kết quả ở mức tối thiểu: môi trường, phiên bản ứng dụng, tên công cụ, mục đích, trạng thái lựa chọn, endpoint/định danh thử và hiện tượng; không đưa dữ liệu cá nhân thật vào log kiểm thử.
+1. Open a clean test session (no leftover cookies or storage) using a mock account.
+2. Observe network requests **before clicking any choice**. Identify analytics endpoints, pixels, iframes, SDKs, tag managers, and server-side requests if authorized log access is available.
+3. Inspect cookies, local storage, IndexedDB, and generated identifiers. Do not conclude "no tracking" just because the cookie list is empty.
+4. Test **reject all**, reload, navigate multiple pages, perform login/cart actions, and verify core functionality still works.
+5. Accept each purpose individually, then compare network requests and storage to spot tools running for the wrong purpose.
+6. Withdraw the choice, observe event emission stopping, cookie/ID handling, in-flight tasks, and verify after a page reload.
+7. Record minimal results: environment, app version, tool name, purpose, choice state, test endpoints/identifiers, and observations; do not place real personal data into test logs.
 
-**Đặc biệt kiểm tra bên thứ ba:** một SDK có thể tải script từ một miền và gửi sự kiện sang nhiều miền khác. Đánh giá đầy đủ chuỗi nhận dữ liệu, không chỉ miền đặt cookie hoặc nguồn script ban đầu.
+**Inspect third parties especially carefully:** an SDK can load a script from one domain and send events to several other domains. Evaluate the full data-receiving chain, not only the domain setting cookies or the initial script source.
 
-## 9. Các tình huống ranh giới cần thảo luận
+## 9. Borderline scenarios for discussion
 
-### 9.1. Bảo mật và chống gian lận
+### 9.1. Security and fraud prevention
 
-Một cookie giúp bảo vệ phiên đăng nhập khỏi giả mạo có thể thật sự cần thiết. Nhưng việc dùng cùng dấu nhận diện để phân tích sở thích hoặc quảng cáo không tự trở thành cần thiết. Với fingerprinting phục vụ chống gian lận, phải đánh giá mức thu thập, đối tượng áp dụng, thời hạn, độ chính xác, phạm vi bên nhận và ngoại lệ pháp lý; không đánh đồng mọi fingerprinting với an ninh.
+A cookie protecting a login session against forgery may be genuinely essential. However, using the same identifier to analyze interests or advertise does not automatically become essential. For anti-fraud fingerprinting, evaluate collection level, target population, duration, accuracy, recipient scope, and legal exemptions; do not equate all fingerprinting with security.
 
-### 9.2. Analytics không dùng quảng cáo
+### 9.2. Non-advertising analytics
 
-Ngay cả khi không quảng cáo và tự vận hành công cụ, analytics vẫn có thể dùng định danh để nối trang, thiết bị và lượt truy cập. Cần xem mục đích, mức chi tiết, thời hạn và khả năng miễn trừ nếu pháp luật cho phép. Nếu chỉ cần theo dõi số lượng truy cập tổng thể, cân nhắc phương án giảm dữ liệu: không dùng định danh ổn định, báo cáo tổng hợp và thời hạn ngắn, sau khi kiểm tra hệ quả pháp lý của cấu hình thực tế.
+Even without advertising and when self-hosted, analytics can still use identifiers to link pages, devices, and visits. Examine purpose, granularity, duration, and any exemptions if permitted by law. If only overall traffic counts are needed, consider data-minimization approaches: no persistent identifiers, aggregate reporting, and short lifetimes, after checking the legal consequences of the actual setup.
 
-### 9.3. Tùy chọn người dùng
+### 9.3. User preferences
 
-Người dùng bấm chọn “Tiếng Việt” và muốn website nhớ ngôn ngữ: cơ chế lưu tùy chọn có thể cần thiết để đáp ứng yêu cầu đó. Ngược lại, công cụ tự suy đoán cá tính, sở thích bằng lịch sử duyệt rồi tùy biến trang là hoạt động khác, cần được đánh giá riêng.
+A user clicks "Vietnamese" and wants the website to remember the language: a preference-storage mechanism may be essential to fulfill that request. Conversely, a tool inferring personality or interests from browsing history to customize the page is a different activity requiring separate assessment.
 
-### 9.4. Dịch vụ nhúng
+### 9.4. Embedded services
 
-Một video hoặc bản đồ có thể tải tài nguyên từ nền tảng ngoài. Có thể thiết kế **placeholder** và chỉ nạp khi người dùng chủ động yêu cầu xem, kèm giải thích về xử lý dữ liệu bổ sung. Tuy nhiên, thao tác bấm xem không mặc nhiên là đồng ý hợp lệ cho mọi cookie quảng cáo, theo dõi chéo hoặc mục đích độc lập của nhà cung cấp.
+A video or map may load resources from an external platform. Design a **placeholder** and load only when the user actively requests to view it, accompanied by an explanation of additional data processing. However, clicking to view is not automatically valid consent for all advertising cookies, cross-tracking, or independent vendor purposes.
 
-### 9.5. Công cụ chẩn đoán lỗi
+### 9.5. Error diagnostic tools
 
-Log kỹ thuật ở mức tối thiểu để phát hiện lỗi hoặc vận hành an toàn có thể khác với công cụ ghi toàn bộ phiên, con trỏ, nhập liệu và hành vi. Session replay có thể vô tình thu được thông tin nhập vào biểu mẫu. Hãy phân loại riêng việc giám sát vận hành cần thiết và việc phân tích tương tác chi tiết, đồng thời lọc dữ liệu nhạy cảm tại nguồn.
+Minimal technical logs for detecting errors or safe operations differ from tools recording entire sessions, cursors, keystrokes, and behaviors. Session replay can inadvertently capture form inputs. Classify essential operational monitoring separately from detailed interaction analytics, and filter sensitive data at the source.
 
-### 9.6. Không thể xóa mọi dấu vết khi rút lựa chọn
+### 9.6. Inability to erase all traces upon withdrawal
 
-Rút một lựa chọn có thể ngừng xử lý trong tương lai; việc xóa dữ liệu đã thu trước đó phụ thuộc loại dữ liệu, cơ sở xử lý, yêu cầu pháp luật và khả năng của từng bên nhận. Hệ thống cần có trách nhiệm và quy trình cụ thể, không hứa “một nút bấm xóa sạch dữ liệu ở mọi đối tác” nếu không thể thực hiện.
+Withdrawing a choice can stop future processing; deleting previously collected data depends on data type, processing basis, legal requirements, and each recipient's capabilities. Systems need clear accountability and processes, rather than promising "one button erases data at all partners" when impossible.
 
-## 10. Quản trị danh mục cookie, tracking và analytics
+## 10. Governing the cookie, tracking, and analytics inventory
 
-Một bản kiểm kê hữu ích nên cập nhật theo **mục đích**, không chỉ theo tên cookie. Mẫu tối thiểu:
+A useful inventory should be maintained by **purpose**, not solely by cookie name. Minimum template:
 
-| Trường trong danh mục | Nội dung cần ghi |
+| Inventory field | Content to record |
 | --- | --- |
-| Công cụ và bên cung cấp | Tên SDK, miền, nhà cung cấp, đội sở hữu nội bộ |
-| Mục đích cụ thể | Duy trì phiên, nhớ ngôn ngữ, đo lưu lượng, tiếp thị… |
-| Dữ liệu và công nghệ | ID, IP, sự kiện, cookie, local storage, pixel, SDK, server-side |
-| Phân loại và lý do | Cần thiết, không cần thiết hoặc chờ đánh giá; căn cứ lập luận |
-| Điều kiện kích hoạt | Trang, thao tác, mục đích được đồng ý, vai trò hoặc khu vực |
-| Bên nhận và chia sẻ | Hệ thống nội bộ, đối tác, luồng chuyển tiếp dữ liệu |
-| Thời hạn và vị trí lưu | Thời gian tồn tại cookie, log, báo cáo, bản sao và cơ chế xóa |
-| Kiểm tra và phê duyệt | Người chịu trách nhiệm, test trạng thái lựa chọn, ngày rà soát |
+| Tool and vendor | SDK name, domain, provider, internal owning team |
+| Specific purpose | Session maintenance, remember language, traffic measurement, marketing... |
+| Data and technology | ID, IP, events, cookie, local storage, pixel, SDK, server-side |
+| Classification and rationale | Essential, non-essential, or pending assessment; supporting reasoning |
+| Activation conditions | Pages, actions, consented purpose, role, or region |
+| Recipients and sharing | Internal systems, partners, onward data transfer flows |
+| Retention and storage location | Cookie lifetime, logs, reports, copies, and deletion mechanism |
+| Verification and approval | Responsible owner, choice-state test results, review date |
 
-Thực hiện rà soát khi có tag mới, SDK cập nhật, đối tác thêm mục đích, thay đổi hợp đồng xử lý hoặc chuyển tracking từ client sang server. Kiểm tra cả hệ thống đã được triển khai thực tế vì thư viện bên thứ ba có thể thay đổi hành vi theo phiên bản.
+Perform reviews when adding tags, updating SDKs, when partners add purposes, when processing agreements change, or when moving tracking from client to server. Inspect the live deployed system as third-party libraries can change behavior across versions.
 
-Việc phân loại còn phải gắn với **minh bạch và quyền của chủ thể dữ liệu**: cung cấp thông tin dễ hiểu, tiếp nhận yêu cầu hợp lệ, giới hạn mục đích, xử lý lựa chọn và các nghĩa vụ về dữ liệu cá nhân theo phạm vi áp dụng. Một cookie được xem là cần thiết cũng không được lưu vô hạn hoặc dùng lại cho mục đích chưa thông báo.
+Classification must also tie into **transparency and data subject rights**: providing understandable information, receiving valid requests, purpose limitation, handling choices, and personal data obligations within applicable scope. Even a cookie deemed essential must not be retained indefinitely or reused for undisclosed purposes.
 
-## 11. Bài tập áp dụng: phân loại 6 hoạt động
+## 11. Applied exercise: classifying 6 activities
 
-Giả sử nhóm phát triển đề xuất sáu thay đổi cho một ứng dụng đặt lịch khám. Hãy phân loại “cần thiết / không cần thiết / cần thêm thông tin”, nêu **mục đích**, **phương án ít thu thập hơn** và **cách kiểm thử**:
+Suppose an engineering team proposes six changes for a medical appointment booking app. Classify each as "essential / non-essential / needs more information," state the **purpose**, **lower-collection alternative**, and **how to test**:
 
-1. Lưu mã phiên để bệnh nhân hoàn thành việc đặt lịch qua nhiều bước.
-2. Đặt cookie nhớ ngôn ngữ sau khi bệnh nhân chọn tiếng Việt.
-3. Gửi tên bệnh nhân, thời gian đặt lịch và danh mục khám cho mạng quảng cáo để đo chuyển đổi.
-4. Thu thời gian phản hồi của API dưới dạng thống kê tổng hợp, không định danh người dùng, để phát hiện sự cố vận hành.
-5. Gắn mã theo dõi ổn định để nối mọi trang bệnh nhân xem nhằm tối ưu phễu đăng ký.
-6. Tải SDK chống gian lận khi bệnh nhân thanh toán; SDK đồng thời có tính năng gợi ý tiếp thị.
+1. Store a session ID so patients can complete booking across multiple steps.
+2. Set a cookie remembering language after the patient selects Vietnamese.
+3. Send patient name, appointment time, and clinic category to an ad network to measure conversions.
+4. Collect API response times as aggregate statistics, without identifying users, to detect operational incidents.
+5. Attach a persistent tracking ID to link every page a patient views to optimize the registration funnel.
+6. Load an anti-fraud SDK when the patient pays; the SDK also includes marketing recommendation features.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- **(1) Thường cần thiết:** duy trì luồng đặt lịch mà bệnh nhân yêu cầu; giới hạn phiên, bảo vệ ID và không dùng lại cho analytics.
-- **(2) Có thể cần thiết:** nhớ tùy chọn chủ động; lưu đúng ngôn ngữ đã chọn với thời hạn phù hợp.
-- **(3) Không cần thiết và có rủi ro rất cao:** dữ liệu liên quan dịch vụ y tế không cần gửi cho mạng quảng cáo để đặt lịch; cần xem xét ngừng luồng dữ liệu này và các nghĩa vụ xử lý nghiêm ngặt.
-- **(4) Cần thêm thông tin:** việc đo hiệu năng tổng hợp có thể là vận hành kỹ thuật; phải xác minh có truy cập/lưu trên thiết bị, có ID/log cá nhân hay chuyển dữ liệu sang nơi khác không.
-- **(5) Thường không cần thiết:** tối ưu phễu không phải chức năng bệnh nhân trực tiếp yêu cầu; nếu dùng phải đáp ứng điều kiện phù hợp và không thu thập vượt mục đích.
-- **(6) Cần tách mục đích:** phần chống gian lận có thể cần thiết; phần gợi ý tiếp thị phải được đánh giá và kiểm soát riêng. Không bật toàn bộ SDK dưới nhãn “bảo mật”.
+- **(1) Usually essential:** maintains the booking flow requested by the patient; bound the session, protect the ID, and do not reuse for analytics.
+- **(2) Potentially essential:** remembers an explicit choice; store only the selected language with an appropriate duration.
+- **(3) Non-essential and very high risk:** data related to healthcare services should not be sent to an ad network for appointment booking; consider stopping this data flow and strict processing obligations.
+- **(4) Needs more information:** aggregate performance measurement may be technical operations; must verify whether device access/storage occurs, whether personal IDs/logs exist, or whether data is transferred elsewhere.
+- **(5) Usually non-essential:** funnel optimization is not a function the patient directly requested; if used, must satisfy appropriate conditions and not collect beyond purpose.
+- **(6) Requires purpose separation:** the anti-fraud portion may be essential; the marketing recommendation portion must be evaluated and controlled separately. Do not enable the entire SDK under a "security" label.
 
-## 12. Danh sách kiểm tra trước khi phát hành
+## 12. Pre-release checklist
 
-- [ ] Mỗi cookie, SDK, pixel, local storage và hoạt động server-side được ghi theo **mục đích thực tế**.
-- [ ] Mọi nhãn “cần thiết” đều có lời giải thích gắn với chức năng người dùng yêu cầu và mức thu thập tối thiểu.
-- [ ] Công cụ nhiều mục đích đã được tách xử lý; không dùng ngoại lệ cần thiết để bao phủ analytics/marketing.
-- [ ] Các yêu cầu về đồng ý, thông báo, căn cứ xử lý và ngoại lệ đã được đánh giá theo khu vực áp dụng.
-- [ ] Các công nghệ cần đồng ý trước không chạy khi chưa có lựa chọn hợp lệ hoặc khi bị từ chối.
-- [ ] Người dùng có thể thay đổi lựa chọn; trạng thái từ chối/đồng ý được áp dụng nhất quán và có giới hạn thời gian.
-- [ ] Đã kiểm tra cookie, storage, network, SDK, iframe, Tag Manager và đường server-side trên bản triển khai thực.
-- [ ] Có giải pháp cho việc dừng tracking, dọn định danh thuộc quyền kiểm soát và quản lý yêu cầu với bên nhận.
-- [ ] Thời hạn lưu, người nhận, quyền truy cập, xử lý yêu cầu riêng tư và trách nhiệm quản trị được ghi rõ.
-- [ ] Những thay đổi mục đích, công nghệ hoặc nhà cung cấp phải kích hoạt rà soát lại danh mục và kiểm thử.
+- [ ] Every cookie, SDK, pixel, local storage entry, and server-side activity is documented by **actual purpose**.
+- [ ] Every "essential" label has an explanation tied to a user-requested feature and minimal collection.
+- [ ] Multi-purpose tools are separated in processing; essential exemptions are not used to cover analytics/marketing.
+- [ ] Consent, notice, legal basis, and exemption requirements have been evaluated per applicable region.
+- [ ] Technologies requiring prior consent do not run without a valid choice or when rejected.
+- [ ] Users can change choices; reject/accept states are enforced consistently and are time-bounded.
+- [ ] Tested cookies, storage, network, SDKs, iframes, Tag Manager, and server-side paths on the live implementation.
+- [ ] Mechanisms exist for stopping tracking, cleaning controllable identifiers, and managing recipient requests.
+- [ ] Retention limits, recipients, access rights, privacy request handling, and governance ownership are documented.
+- [ ] Changes to purpose, technology, or vendors trigger inventory review and re-testing.
 
-**Ghi nhớ:** “cần thiết” là một kết luận **theo mục đích, chức năng và bối cảnh**, không phải thuộc tính cố định của cookie hay SDK. Phân loại đúng giúp website giữ được những chức năng thiết yếu mà người dùng yêu cầu, đồng thời bảo đảm các hoạt động phân tích và theo dõi bổ sung được minh bạch, kiểm soát và triển khai phù hợp với quyền riêng tư.
+**Takeaway:** "essential" is a conclusion **by purpose, functionality, and context**, not a fixed property of a cookie or SDK. Proper classification enables a website to preserve essential features users request, while ensuring additional analytics and tracking activities remain transparent, controlled, and deployed in line with privacy.

@@ -1,248 +1,248 @@
-# Privileged account — tài khoản đặc quyền
+# Privileged Account
 
-## 1. Khi nào một tài khoản được xem là đặc quyền?
+## 1. When Is an Account Considered Privileged?
 
-**Privileged account** là tài khoản có khả năng thực hiện những hành động nhạy cảm hoặc có phạm vi tác động lớn đối với hệ thống, dữ liệu hay quyền truy cập của các chủ thể khác. Tài khoản đó có thể được con người sử dụng, được phần mềm sử dụng hoặc được dành riêng cho tình huống khẩn cấp.
+A **privileged account** is an account capable of performing sensitive actions or actions with a broad impact on systems, data, or the access permissions of other principals. Such an account may be used by a human, by software, or reserved for emergency situations.
 
-Một tài khoản quản trị có thể tạo người dùng, thay cấu hình bảo mật hoặc dừng dịch vụ. Một tài khoản khác chỉ được đọc kho sao lưu nhưng kho đó chứa toàn bộ dữ liệu quan trọng của tổ chức. Cả hai đều cần được đánh giá theo tác động thực tế của quyền đang có, thay vì chỉ nhìn tên role.
+One administrative account may be able to create users, change security configurations, or stop services. Another account may only read a backup repository, yet that repository holds all of an organization's critical data. Both must be evaluated by the actual impact of their held permissions rather than looking solely at role names.
 
-Ví dụ, người dùng `lan` dùng tài khoản làm việc thông thường để đọc email và xử lý công việc hằng ngày. Khi cần thay cấu hình production, Lan dùng một ngữ cảnh quản trị được cấp đúng quyền. Việc tách hai ngữ cảnh giúp giảm khả năng một sự cố trong hoạt động thông thường kéo theo ngay quyền quản trị.
+For example, user `lan` uses an ordinary work account to read email and handle daily work. When needing to change a production configuration, Lan uses an administrative context granted the appropriate permissions. Separating the two contexts helps reduce the likelihood that an incident during ordinary activity immediately escalates into administrative privileges.
 
-Tính đặc quyền không nhất thiết là thuộc tính cố định suốt đời của tài khoản. Một account có thể đủ điều kiện nhận quyền nhạy cảm nhưng chỉ thực sự có quyền đó trong một phiên đã được kích hoạt. Ngược lại, account có tên bình thường vẫn có thể trở thành đặc quyền vì được thêm vào một group hoặc được phép đại diện cho account mạnh hơn.
+Privilege is not necessarily a permanent lifetime property of an account. An account may be eligible to receive sensitive permissions yet only actually hold those permissions during an activated session. Conversely, an account with an ordinary name can still become privileged by being added to a group or permitted to act on behalf of a stronger account.
 
-## 2. Phân biệt account, role, credential và session
+## 2. Distinguishing Account, Role, Credential, and Session
 
-Các khái niệm này liên quan với nhau nhưng không thay thế cho nhau:
+These concepts are related to one another but are not interchangeable:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Account | Danh tính tồn tại trong một hệ thống quản lý | Tài khoản quản trị cơ sở dữ liệu của Lan |
-| Role hoặc permission | Các hành động và phạm vi được cấp | Thay cấu hình một cụm cơ sở dữ liệu |
-| Credential | Bằng chứng xác thực | Khóa, token hoặc thông tin xác thực phù hợp |
-| Session | Ngữ cảnh truy cập sau khi xác thực và thiết lập quyền | Phiên bảo trì production có thời hạn |
+| Account | Identity existing in a management system | Lan's database administration account |
+| Role or permission | Granted actions and scope | Changing configuration of a database cluster |
+| Credential | Authentication proof | Key, token, or appropriate authentication credential |
+| Session | Access context after authentication and permission establishment | Time-limited production maintenance session |
 
-Khóa được lưu an toàn không làm mất đi tác động của role quá rộng. Token hết hạn nhanh không bảo đảm tài khoản không thể xin token mới. Gỡ một role cũng chưa chắc chấm dứt mọi phiên đang mở, vì điều đó phụ thuộc cách hệ thống thực thi quyền và quản lý phiên.
+A securely stored key does not eliminate the impact of an overly broad role. A rapidly expiring token does not guarantee the account cannot request a new token. Removing a role also does not necessarily terminate all open sessions, as that depends on how the system enforces permissions and manages sessions.
 
-Cần phân biệt thêm **quyền quản lý account** và **quyền mà account có trên tài nguyên**. Một người không được đọc dữ liệu trực tiếp nhưng được đặt lại phương thức xác thực của quản trị viên có thể tạo ra đường tiếp cận đặc quyền gián tiếp. Vì vậy, account quản trị và các đường khôi phục account đều thuộc phạm vi cần bảo vệ.
+It is also necessary to distinguish **permission to manage an account** from **permissions the account holds on resources**. Someone who cannot read data directly but can reset an administrator's authentication methods can create an indirect privileged access path. Therefore, administrative accounts and account recovery paths are both within the scope that must be protected.
 
-## 3. Những dạng tài khoản đặc quyền thường gặp
+## 3. Common Types of Privileged Accounts
 
-| Dạng tài khoản | Khả năng nhạy cảm điển hình | Trọng tâm quản lý |
+| Account type | Typical sensitive capabilities | Management focus |
 | --- | --- | --- |
-| Quản trị hệ điều hành cục bộ | Cài phần mềm, sửa cấu hình hoặc tác động tiến trình trên máy | Giới hạn máy đích, người dùng và cách nâng quyền |
-| Quản trị danh tính hoặc thư mục | Quản lý account, group, phương thức xác thực và một phần chính sách truy cập | Bảo vệ ranh giới danh tính và đường khôi phục |
-| Quản trị nền tảng hoặc hạ tầng | Tạo, thay đổi hoặc xóa tài nguyên vận hành | Giới hạn môi trường, phạm vi quản trị và quyền ủy quyền |
-| Quản trị cơ sở dữ liệu | Thay schema, phân quyền hoặc thao tác dữ liệu diện rộng | Phân biệt quyền vận hành với quyền truy cập dữ liệu |
-| Quản trị ứng dụng | Đổi thiết lập, cấp quyền hoặc quản lý người dùng trong ứng dụng | Xác định tác động nghiệp vụ và phạm vi tenant |
-| Service account đặc quyền | Chạy backup, triển khai, migration hoặc quản lý tài nguyên | Bảo vệ workload và mọi bên có thể đại diện cho account |
-| Tài khoản truy cập của đối tác | Hỗ trợ hoặc bảo trì một phần hệ thống | Chủ sở hữu nội bộ, thời hạn và phạm vi được phép |
-| Tài khoản khẩn cấp | Khôi phục quyền kiểm soát khi luồng quản trị bình thường không dùng được | Khả năng sẵn sàng, kiểm soát sử dụng và điều tra sau sự kiện |
+| Local OS administration | Installing software, modifying configuration, or affecting processes on a host | Limiting target hosts, users, and elevation methods |
+| Identity or directory administration | Managing accounts, groups, authentication methods, and parts of access policy | Protecting identity boundaries and recovery paths |
+| Platform or infrastructure administration | Creating, modifying, or deleting operational resources | Limiting environments, administrative scope, and delegation permissions |
+| Database administration | Altering schemas, assigning permissions, or performing broad data operations | Separating operational permissions from data access permissions |
+| Application administration | Changing settings, granting permissions, or managing users in an application | Determining business impact and tenant scope |
+| Privileged service account | Running backups, deployments, migrations, or managing resources | Protecting the workload and all parties able to represent the account |
+| Partner access account | Supporting or maintaining part of a system | Internal owner, expiration, and permitted scope |
+| Emergency account | Restoring control when normal administrative flows are unusable | Availability, usage controls, and post-event investigation |
 
-Các loại trên không tạo thành một thứ bậc cố định cho mọi tổ chức. Quản trị viên của một ứng dụng thử nghiệm không mặc nhiên mạnh hơn người chỉ đọc dữ liệu production nhạy cảm. Mức độ đặc quyền phải xét theo hệ thống, tài nguyên và hành động cụ thể.
+The types above do not form a fixed hierarchy across every organization. An administrator of a test application is not automatically more powerful than someone with read-only access to sensitive production data. The degree of privilege must be assessed by the specific system, resource, and action.
 
-Tương tự, một tài khoản quản trị cục bộ không tự động có quyền quản trị toàn bộ tổ chức. Tuy nhiên, nếu người có quyền trên máy đó có thể thu được credential của một account mạnh hơn đang được sử dụng trên máy, phạm vi tác động có thể vượt khỏi quyền cục bộ ban đầu.
+Similarly, a local administrative account does not automatically hold organization-wide administrative permissions. However, if someone with permissions on that host can obtain credentials of a stronger account currently used on the host, the scope of impact can extend beyond the initial local permissions.
 
-## 4. Nhận diện bằng khả năng thực tế
+## 4. Identification by Actual Capabilities
 
-Một account cần được xem xét như tài khoản đặc quyền nếu có một hoặc nhiều khả năng sau:
+An account should be considered a privileged account if it has one or more of the following capabilities:
 
-1. Thay đổi người nào được truy cập hệ thống hoặc dữ liệu.
-2. Tạo, thay hoặc thu hồi credential của danh tính khác.
-3. Thay cấu hình xác thực, chính sách trust hoặc cơ chế khôi phục.
-4. Thực thi mã, triển khai phần mềm hoặc sửa artifact được thành phần đặc quyền sử dụng.
-5. Đọc hoặc thay đổi lượng lớn dữ liệu nhạy cảm, secret hay bản sao lưu.
-6. Dừng dịch vụ quan trọng, thay cấu hình vận hành hoặc tác động cơ chế bảo vệ.
-7. Sửa hoặc làm mất bằng chứng kiểm toán quan trọng.
+1. Changing who can access systems or data.
+2. Creating, modifying, or revoking another identity's credentials.
+3. Changing authentication configurations, trust policies, or recovery mechanisms.
+4. Executing code, deploying software, or modifying artifacts used by privileged components.
+5. Reading or modifying large volumes of sensitive data, secrets, or backups.
+6. Stopping critical services, changing operational configurations, or affecting protective controls.
+7. Modifying or destroying critical audit evidence.
 
-Không cần account có đầy đủ các khả năng trên mới được phân loại. Quyền đặt lại MFA cho một nhóm quản trị viên có thể đã đủ nhạy cảm, ngay cả khi account không có role mang tên `Administrator`.
+An account does not need all of the capabilities above to be classified as privileged. Permission to reset MFA for a group of administrators may already be sensitive enough, even if the account does not hold a role named `Administrator`.
 
-### Quyền trực tiếp và gián tiếp
+### Direct and Indirect Permissions
 
-Quyền trực tiếp xuất hiện khi account được phép thực hiện hành động nhạy cảm trên tài nguyên. Quyền gián tiếp xuất hiện khi account có thể kiểm soát một thành phần khác có quyền đó.
+Direct permission occurs when an account is permitted to perform a sensitive action on a resource. Indirect permission occurs when an account can control another component that holds that permission.
 
-Ví dụ, một account có quyền sửa pipeline triển khai và pipeline được phép chạy mã dưới service account quản trị production có thể tạo ra một đường đặc quyền. Đường này phụ thuộc các kiểm soát trên pipeline, phê duyệt, artifact và danh tính runtime; không thể chỉ nhìn role trực tiếp của account đầu tiên để kết luận an toàn.
+For example, an account with permission to modify a deployment pipeline where the pipeline is allowed to run code under a production administrative service account can create a privileged path. This path depends on controls over the pipeline, approvals, artifacts, and runtime identity; you cannot inspect only the first account's direct role to conclude it is safe.
 
-Những quan hệ cần kiểm tra gồm group, role kế thừa, chính sách trên tài nguyên, khả năng impersonate, quyền gắn account vào workload và quyền thay đổi đường cấp phát credential. Cách kết hợp chúng phụ thuộc mô hình IAM của nền tảng, không có một công thức cộng quyền áp dụng đúng cho mọi hệ thống.
+Relationships to check include groups, inherited roles, resource policies, impersonation capabilities, permission to attach accounts to workloads, and permission to modify credential-issuance paths. How they combine depends on the platform's IAM model; there is no single permission-summing formula valid for every system.
 
-### Những trường hợp dễ đánh giá thiếu
+### Commonly Underestimated Cases
 
-| Tình huống | Vì sao cần xem xét đặc quyền? |
+| Situation | Why should privilege be assessed? |
 | --- | --- |
-| Account chỉ được đọc secret quản trị | Secret có thể cho phép hành động với quyền của một account khác |
-| Account hỗ trợ được đặt lại phương thức xác thực | Có thể tác động đường đăng nhập hoặc khôi phục của chủ thể nhạy cảm |
-| Account backup được đọc toàn bộ dữ liệu | Có thể gây lộ dữ liệu diện rộng dù không sửa dữ liệu nguồn |
-| Account được sửa image mà dịch vụ đặc quyền sẽ chạy | Có thể kiểm soát mã chạy trong ngữ cảnh mạnh hơn nếu các bước còn lại cho phép |
-| Account được sửa chính sách ghi log | Có thể làm suy giảm khả năng phát hiện và điều tra hành động đặc quyền |
+| Account can only read administrative secrets | Secrets may allow acting with the permissions of another account |
+| Support account can reset authentication methods | Can affect the login or recovery path of sensitive principals |
+| Backup account can read all data | Can cause broad data exposure even without modifying source data |
+| Account can modify the image that a privileged service runs | Can control code running in a stronger context if remaining steps permit |
+| Account can modify logging policies | Can degrade detection and investigation of privileged actions |
 
-## 5. Tách hoạt động thông thường và hoạt động quản trị
+## 5. Separating Regular Activities from Administrative Activities
 
-Với con người, một mô hình phổ biến là dùng tài khoản thông thường cho công việc hằng ngày và một tài khoản hoặc ngữ cảnh riêng cho quản trị. Mục tiêu là không mang quyền nhạy cảm vào mọi lần mở tài liệu, đọc email hoặc sử dụng ứng dụng thông thường.
+For humans, a common model is using a regular account for daily work and a separate account or context for administration. The goal is not to carry sensitive permissions into every action of opening documents, reading email, or using ordinary applications.
 
-Có thể tách bằng account riêng, role được kích hoạt khi cần hoặc cơ chế nâng quyền có kiểm soát. Cách triển khai phụ thuộc hệ thống, nhưng cần đạt các tính chất sau:
+Separation can be achieved via separate accounts, roles activated when needed, or controlled elevation mechanisms. Implementation details depend on the system, but should achieve these properties:
 
-- Người thực hiện được định danh rõ ràng.
-- Quyền quản trị không tự động xuất hiện trong mọi phiên làm việc.
-- Phạm vi và thời gian có quyền phù hợp với công việc.
-- Hoạt động quản trị được ghi nhận và có thể đối chiếu với người thực hiện.
+- The actor is clearly identified.
+- Administrative permissions do not automatically appear in every work session.
+- Scope and duration of permissions fit the task.
+- Administrative activity is recorded and reconcilable to the actor.
 
-Ví dụ:
+Example:
 
-| Ngữ cảnh | Hoạt động được phép |
+| Context | Permitted activities |
 | --- | --- |
-| Tài khoản làm việc thông thường của Lan | Email, công cụ cộng tác, ứng dụng nghiệp vụ trong phạm vi được cấp |
-| Ngữ cảnh vận hành cơ sở dữ liệu của Lan | Một số thao tác bảo trì trên cụm được phân công |
-| Ngữ cảnh quản lý danh tính | Chỉ cấp cho người và công việc thật sự cần thay đổi account hoặc policy |
+| Lan's regular work account | Email, collaboration tools, business applications within granted scope |
+| Lan's database operations context | Selected maintenance operations on assigned clusters |
+| Identity management context | Granted only to people and tasks that genuinely need to change accounts or policies |
 
-Không nên xem một account quản trị toàn năng là cách tách quyền đã đầy đủ. Ngữ cảnh quản trị vẫn cần nguyên tắc ít quyền nhất. Người vận hành cơ sở dữ liệu không nhất thiết cần quyền thay cấu hình đăng nhập của cả tổ chức.
+One all-powerful administrative account should not be treated as sufficient permission separation. Administrative contexts still need the principle of least privilege. A database operator does not necessarily need permission to change login settings for the entire organization.
 
-Môi trường sử dụng account đặc quyền cũng cần được kiểm soát. Một phiên quản trị trên máy hoặc trình duyệt đã bị xâm nhập có thể làm lộ token và thao tác nhạy cảm. Việc có MFA không loại bỏ mọi rủi ro sau khi đăng nhập.
+The environment where a privileged account is used also needs control. An administrative session on a compromised host or browser can expose tokens and sensitive operations. Having MFA does not eliminate all post-login risks.
 
-## 6. Tài khoản cá nhân và tài khoản dùng chung
+## 6. Personal Accounts vs. Shared Accounts
 
-Tài khoản quản trị gắn với từng người giúp liên hệ sự kiện với một cá nhân cụ thể, quản lý vòng đời khi người đó đổi vai trò hoặc rời tổ chức và áp dụng điều kiện truy cập phù hợp.
+Administrative accounts tied to individuals help link events to a specific person, manage lifecycles when that person changes roles or leaves the organization, and apply appropriate access conditions.
 
-Nếu cả nhóm dùng chung một account và chia sẻ credential, log tại hệ thống đích thường chỉ cho thấy account chung. Khi xảy ra thay đổi, rất khó xác định ai đã thực hiện nếu không có bằng chứng bổ sung đáng tin cậy.
+If an entire team shares a single account and shares credentials, logs on the target system usually show only the shared account. When a change occurs, it is very difficult to determine who performed it without reliable supplementary evidence.
 
-Một số hệ thống chỉ có tài khoản kỹ thuật dùng chung ở đích. Trong trường hợp đó, có thể sử dụng cơ chế môi giới truy cập: từng người xác thực bằng danh tính cá nhân, hệ thống kiểm tra quyền rồi mở một phiên được kiểm soát tới account kỹ thuật.
+Some systems only have a shared technical account on the target. In that case, an access-brokering mechanism can be used: each person authenticates with a personal identity, the system checks permissions, and then opens a controlled session to the technical account.
 
 ```text
-Danh tính cá nhân
-    -> kiểm tra quyền và yêu cầu truy cập
-    -> phiên truy cập có mã tương quan
-    -> account kỹ thuật ở hệ thống đích
-    -> hành động trên tài nguyên
+Personal identity
+    -> check permissions and access request
+    -> access session with correlation ID
+    -> technical account on target system
+    -> action on resource
 ```
 
-Thiết kế này cần bảo toàn quan hệ giữa người dùng ban đầu, phiên môi giới và sự kiện tại đích. Chỉ đặt một cổng truy cập ở phía trước không tự bảo đảm trách nhiệm giải trình nếu credential chung vẫn bị phân phối rộng và cho phép đăng nhập trực tiếp ngoài cổng.
+This design must preserve the relationship between the original user, the brokered session, and events at the target. Placing an access portal in front does not guarantee accountability if shared credentials remain widely distributed and direct logins bypassing the portal are permitted.
 
-Ghi hình hoặc ghi lệnh có thể hỗ trợ điều tra nhưng không tự chứng minh mọi hành động đều hợp lệ. Cần bảo vệ tính toàn vẹn của bằng chứng, kiểm soát người được xem và tránh thu thập bí mật hoặc dữ liệu nhạy cảm không cần thiết.
+Session recording or command logging can aid investigation, but does not by itself prove every action was legitimate. Evidence integrity must be protected, viewers controlled, and unnecessary capture of secrets or sensitive data avoided.
 
-## 7. Tài khoản đặc quyền của phần mềm
+## 7. Software Privileged Accounts
 
-Một service account chạy tác vụ backup, triển khai hoặc sửa hạ tầng có thể có quyền rất lớn mà không bao giờ mở màn hình đăng nhập. Vì vậy, danh sách tài khoản đặc quyền không được giới hạn ở tài khoản quản trị của con người.
+A service account running backups, deployments, or infrastructure changes can hold very broad permissions without ever opening a login screen. Therefore, the inventory of privileged accounts must not be limited to human administrative accounts.
 
-Đối với account của phần mềm, cần biết:
+For software accounts, you need to know:
 
-1. Workload nào đang sử dụng danh tính đó?
-2. Nhóm nào chịu trách nhiệm và quyết định vòng đời quyền?
-3. Credential được cấp và làm mới bằng cách nào?
-4. Những bên nào có thể tạo credential, xin token hoặc chạy mã dưới account đó?
-5. Tài nguyên nào có thể bị tác động khi workload bị xâm nhập?
+1. Which workload uses that identity?
+2. Which team is responsible and decides the permission lifecycle?
+3. How are credentials issued and refreshed?
+4. Which parties can create credentials, request tokens, or run code under that account?
+5. Which resources can be affected if the workload is compromised?
 
-Không nên dùng cùng một account đặc quyền cho pipeline triển khai và tiến trình phục vụ nghiệp vụ nếu nhu cầu của chúng khác nhau. Account triển khai có thể được thay cấu hình; account runtime thường chỉ cần gọi một tập API phục vụ chức năng của ứng dụng.
+Do not use the same privileged account for a deployment pipeline and a business-serving process if their needs differ. A deployment account may be able to modify configurations; a runtime account usually only needs to call a set of APIs supporting application functionality.
 
-Xác thực tương tác bằng MFA không phù hợp với mọi workload tự động. Thay vào đó, cần kiểm soát danh tính nguồn, chính sách trust, đường cấp credential, môi trường chạy và quyền đại diện cho account. Các thao tác quản trị account của phần mềm vẫn phải chịu kiểm soát phù hợp đối với người thực hiện.
+Interactive MFA authentication is not suitable for every automated workload. Instead, control source identities, trust policies, credential issuance paths, runtime environments, and permissions to impersonate the account. Administrative actions on software accounts themselves must still undergo controls appropriate for the human actors performing them.
 
-Credential ngắn hạn hoặc danh tính do nền tảng quản lý có thể giảm việc phân phối secret dài hạn. Chúng không tự thu hẹp role đã cấp, cũng không ngăn kẻ kiểm soát workload tiếp tục xin credential nếu đường cấp phát vẫn cho phép.
+Short-lived credentials or platform-managed identities can reduce the distribution of long-lived secrets. They do not automatically narrow granted roles, nor do they stop an attacker controlling the workload from continuing to request credentials if the issuance path still allows it.
 
-## 8. Vòng đời của một privileged account
+## 8. Lifecycle of a Privileged Account
 
-### 8.1. Tạo account theo nhu cầu đã xác định
+### 8.1. Creating Accounts for Identified Needs
 
-Trước khi tạo, cần mô tả mục đích, chủ sở hữu, tài nguyên đích, quyền cần thiết và thời hạn hoặc điều kiện rà soát. Account không có chủ sở hữu rõ ràng rất dễ tồn tại sau khi nhu cầu ban đầu kết thúc.
+Before creation, document the purpose, owner, target resources, required permissions, and duration or review conditions. Accounts without clear ownership easily persist long after the original need ends.
 
-Quyết định tạo account và cấp quyền nhạy cảm cần có sự xem xét độc lập phù hợp với mức tác động. Người yêu cầu không nên có khả năng tự tạo account, tự cấp quyền rộng và tự xóa bằng chứng mà không có kiểm soát khác.
+Decisions to create accounts and grant sensitive permissions need independent review commensurate with the impact. Requesters should not be able to self-create accounts, self-grant broad permissions, and self-delete evidence without other controls.
 
-### 8.2. Cấp quyền trong phạm vi cần thiết
+### 8.2. Granting Permissions Within Necessary Scope
 
-Quyền cần được phân theo hành động và tài nguyên, thay vì cấp role toàn cục chỉ vì dễ vận hành. Có thể giới hạn theo môi trường, nhóm máy, cụm dữ liệu, tenant hoặc công việc cụ thể nếu cơ chế thực thi hỗ trợ.
+Permissions should be scoped by action and resource rather than assigning global roles merely for operational convenience. Limit by environment, host group, data cluster, tenant, or specific task where enforcement mechanisms support it.
 
-Với quyền được kích hoạt theo yêu cầu, cần phân biệt trạng thái **đủ điều kiện** và trạng thái **đang có quyền**. Một người đủ điều kiện quản trị chưa chắc được phép thực hiện ngay mọi hành động; họ có thể cần kích hoạt, xác thực bổ sung hoặc đáp ứng điều kiện khác.
+For on-demand activated permissions, distinguish the **eligible** state from the **active** state. Someone eligible for administration is not necessarily allowed to perform every action immediately; they may need activation, additional authentication, or other conditions satisfied.
 
-### 8.3. Sử dụng trong một ngữ cảnh có thể kiểm toán
+### 8.3. Using Within an Auditable Context
 
-Một phiên đặc quyền cần xác định được principal, mục tiêu, thời điểm bắt đầu, quyền đang dùng và kết quả các thao tác quan trọng. Nếu có delegation hoặc impersonation, nên giữ liên hệ với actor ban đầu theo khả năng của hệ thống.
+A privileged session should identify the principal, target, start time, active permissions, and outcomes of significant operations. If delegation or impersonation occurs, preserve the link to the original actor according to system capabilities.
 
-Lý do truy cập hoặc mã yêu cầu thay đổi có thể giúp đối chiếu hành động với mục đích. Tuy nhiên, một lý do do người dùng nhập không tự làm cho hành động trở thành được phép; chính sách vẫn cần được thực thi tại điểm truy cập và tài nguyên.
+An access reason or change request ID helps match actions to intent. However, a user-entered reason does not by itself make an action permitted; policies still must be enforced at the access point and resource.
 
-### 8.4. Kết thúc quyền và xử lý phiên
+### 8.4. Ending Permissions and Handling Sessions
 
-Khi công việc hoàn tất hoặc thời hạn kết thúc, cần xác minh quyền không còn hiệu lực theo thiết kế. Có thể phải gỡ role tạm, đóng phiên, ngăn cấp token mới hoặc thu hồi credential.
+When work finishes or the time limit ends, verify permissions are no longer effective as designed. It may be necessary to remove temporary roles, close sessions, prevent new token issuance, or revoke credentials.
 
-Hết thời hạn phê duyệt không tự động đồng nghĩa mọi kết nối đang tồn tại đã bị cắt. Một số hệ thống đánh giá quyền khi bắt đầu phiên, một số đánh giá trên từng yêu cầu. Cần biết rõ cơ chế của tài nguyên đích và giới hạn thời gian phản ánh thay đổi.
+Expiration of an approval does not automatically mean all existing connections have been severed. Some systems evaluate permissions at session start, while others evaluate per request. You must understand the target resource's exact mechanism and propagation delays for changes.
 
-### 8.5. Rà soát, vô hiệu hóa và dọn dẹp
+### 8.5. Reviewing, Disabling, and Cleaning Up
 
-Khi người dùng đổi công việc, đối tác kết thúc hợp đồng hoặc workload bị thay thế, cần rà soát account và quyền liên quan. Việc xóa người dùng khỏi một group không bảo đảm đã xử lý hết các credential, phiên hoặc quan hệ ủy quyền khác.
+When users change jobs, partners end contracts, or workloads are replaced, review related accounts and permissions. Removing a user from one group does not guarantee all other credentials, sessions, or delegation relationships have been handled.
 
-Trước khi xóa account kỹ thuật, cần kiểm tra phụ thuộc để tránh gián đoạn. Sau khi không còn nhu cầu, xử lý cả quyền, credential, trust, phiên và các bản cấu hình có tham chiếu tới account theo quy trình phù hợp.
+Before deleting a technical account, check dependencies to avoid outages. Once no longer needed, clean up permissions, credentials, trusts, sessions, and configuration files referencing the account through an appropriate process.
 
-## 9. Tài khoản khẩn cấp
+## 9. Emergency Accounts
 
-Tài khoản khẩn cấp, thường được gọi là break-glass account, phục vụ việc lấy lại quyền kiểm soát khi cách quản trị bình thường không còn sử dụng được. Ví dụ, luồng liên kết danh tính gặp lỗi khiến quản trị viên không thể dùng đường đăng nhập quen thuộc.
+Emergency accounts, often called break-glass accounts, serve to regain control when normal administrative methods are no longer usable. For example, an identity federation failure prevents administrators from using their usual login path.
 
-Đường khẩn cấp cần được thiết kế để vẫn hoạt động trong kịch bản sự cố đã xác định. Nếu nó phụ thuộc hoàn toàn vào cùng thành phần đang hỏng, nó không giải quyết được kịch bản đó. Tuy nhiên, khả năng độc lập không có nghĩa được bỏ mọi yêu cầu bảo vệ.
+An emergency path must be designed to remain operational in the defined incident scenario. If it relies entirely on the same failing component, it will not resolve that scenario. However, independence does not mean waiving all protection requirements.
 
-Các nguyên tắc cần có gồm:
+Essential principles include:
 
-- Mục đích sử dụng và người chịu trách nhiệm rõ ràng.
-- Phương thức bảo vệ, lưu giữ và tiếp cận credential được kiểm soát.
-- Cảnh báo khi account được sử dụng và bằng chứng đủ để điều tra.
-- Kiểm tra định kỳ khả năng sử dụng trong phạm vi được phép.
-- Rà soát sau lần sử dụng và thay hoặc xử lý credential theo cơ chế phù hợp.
+- Clear purpose and responsible owners.
+- Controlled protection, storage, and access to credentials.
+- Alerts when the account is used and sufficient evidence for investigation.
+- Periodic testing of usability within authorized scope.
+- Post-use review and replacing or handling credentials via an appropriate mechanism.
 
-Không dùng account khẩn cấp cho bảo trì thường ngày vì như vậy sẽ biến ngoại lệ thành đường quản trị thường trực. Cũng không nên đưa ra một quy tắc chung rằng mọi account khẩn cấp phải tắt MFA; phương án xác thực cần phù hợp với kịch bản lỗi, yêu cầu sẵn sàng và mô hình bảo vệ cụ thể.
+Do not use emergency accounts for routine maintenance because doing so turns an exception into a standing administrative path. Nor should there be a blanket rule that every emergency account must disable MFA; authentication methods should fit the failure scenario, availability requirements, and specific protection model.
 
-## 10. Lập danh mục và đánh giá mức rủi ro
+## 10. Inventorying and Assessing Risk Levels
 
-Một danh mục privileged account có thể ghi nhận:
+A privileged account inventory can record:
 
 ```text
 Account: db-ops-prod-lan
-Loại: tài khoản quản trị cá nhân
-Chủ sở hữu sử dụng: Lan
-Nhóm chịu trách nhiệm: vận hành cơ sở dữ liệu
-Mục đích: bảo trì cụm dữ liệu production được phân công
-Quyền nhạy cảm: thay một số cấu hình và thực hiện tác vụ vận hành đã xác định
-Cách có quyền: kích hoạt role trong thời hạn được cấp
-Đường truy cập: môi trường quản trị được cho phép
-Quan hệ phụ thuộc: hệ thống danh tính, cơ chế truy cập và cụm dữ liệu đích
-Trạng thái: đang sử dụng
-Điều kiện rà soát: thay đổi vai trò, phạm vi công việc hoặc cấu hình quyền
+Type: personal administrative account
+Usage owner: Lan
+Responsible team: database operations
+Purpose: maintenance of assigned production data clusters
+Sensitive permissions: modify selected settings and perform defined operational tasks
+How permissions are obtained: role activation within granted time limit
+Access path: permitted administrative environment
+Dependencies: identity system, access mechanism, and target cluster
+Status: active
+Review triggers: role change, job scope change, or permission configuration change
 ```
 
-Đây là mô tả quản trị, không phải cú pháp cấu hình của một sản phẩm cụ thể. Mục danh mục cũng cần liên kết tới nguồn cấu hình thực để tránh tình trạng tài liệu nói một phạm vi còn hệ thống cấp một phạm vi khác.
+This is a governance description, not configuration syntax for a specific product. Inventory entries must also link to the actual configuration source to avoid situations where documentation states one scope while the system grants another.
 
-Khi đánh giá rủi ro, nên xét ít nhất bốn chiều:
+When assessing risk, evaluate at least four dimensions:
 
-| Chiều đánh giá | Câu hỏi |
+| Assessment dimension | Question |
 | --- | --- |
-| Phạm vi tác động | Account có thể tác động bao nhiêu hệ thống và loại dữ liệu nào? |
-| Khả năng duy trì truy cập | Account có thể tạo credential, cấp thêm quyền hoặc sửa trust không? |
-| Khả năng bị sử dụng sai | Ai và workload nào có thể đại diện cho account? |
-| Khả năng phát hiện, thu hồi | Có thể truy vết, chặn sử dụng và xử lý phiên trong bao lâu? |
+| Impact scope | How many systems and what types of data can the account affect? |
+| Persistence capability | Can the account create credentials, grant more permissions, or modify trusts? |
+| Misuse potential | Who and which workloads can act as the account? |
+| Detection and revocation capability | How quickly can usage be traced, blocked, and sessions handled? |
 
-Số lượng role hoặc số permission đơn thuần không phản ánh đầy đủ rủi ro. Một quyền tạo credential cho account quản trị có thể quan trọng hơn nhiều quyền đọc metadata ít nhạy cảm.
+The raw count of roles or permissions does not fully reflect risk. One permission to create credentials for an administrative account may matter more than many low-sensitivity metadata read permissions.
 
-Danh mục cũng không chỉ lấy từ một màn hình quản lý tập trung. Account cục bộ, account tích hợp ứng dụng, danh tính pipeline và tài khoản kỹ thuật của hệ thống cũ có thể tồn tại ngoài công cụ đang được dùng để quản lý truy cập đặc quyền.
+Inventories also cannot be pulled solely from one centralized management console. Local accounts, application-integrated accounts, pipeline identities, and technical accounts on legacy systems may exist outside the tool currently used for privileged access management.
 
-## 11. Ví dụ nhận diện và xử lý
+## 11. Identification and Remediation Example
 
-Một tổ chức có ba account sau:
+An organization has the following three accounts:
 
-| Account | Quyền hiện tại | Đánh giá |
+| Account | Current permissions | Assessment |
 | --- | --- | --- |
-| `mai-support` | Đặt lại thông tin xác thực của một nhóm người dùng | Nhạy cảm vì có thể ảnh hưởng đường truy cập; cần xét kỹ phạm vi người dùng được hỗ trợ |
-| `deploy-prod` | Triển khai mã vào dịch vụ production | Cần đánh giá cả danh tính runtime và các bước phê duyệt trước khi mã được thực thi |
-| `backup-reader` | Đọc toàn bộ bản sao lưu dữ liệu khách hàng | Nhạy cảm về bảo mật dữ liệu dù không có quyền sửa dữ liệu nguồn |
+| `mai-support` | Reset authentication info for a group of users | Sensitive because it can affect access paths; must carefully check the supported user scope |
+| `deploy-prod` | Deploy code to production services | Must assess both runtime identity and approval steps before code executes |
+| `backup-reader` | Read all customer data backups | Sensitive for data confidentiality even without permission to modify source data |
 
-Nếu chỉ tìm role có chữ `Admin`, cả ba account có thể bị bỏ sót. Cách xử lý phù hợp bắt đầu từ khả năng thực tế: giới hạn nhóm người dùng mà bộ phận hỗ trợ được tác động; kiểm soát mã, artifact và danh tính được pipeline sử dụng; giới hạn dữ liệu backup và các workload được đọc.
+If you only search for roles containing `Admin`, all three accounts could be missed. Appropriate remediation starts from actual capabilities: restricting which user groups support can affect; controlling code, artifacts, and identities used by the pipeline; and restricting backup data and readable workloads.
 
-Sau đó kiểm chứng cả trường hợp hợp lệ và trường hợp ngoài phạm vi. Ví dụ, account hỗ trợ không được đặt lại xác thực của quản trị viên ngoài phạm vi được giao; pipeline staging không nhận được danh tính production; account backup không tự cấp thêm quyền IAM.
+Then verify both valid cases and out-of-scope cases. For example, the support account cannot reset authentication for administrators outside its assigned scope; the staging pipeline cannot obtain production identities; the backup account cannot grant itself additional IAM permissions.
 
-Những kiểm chứng này phải dùng đúng danh tính mục tiêu. Một công cụ vô tình sử dụng credential quản trị viên đang đăng nhập có thể làm kết quả thử nghiệm sai lệch.
+These verifications must use the exact target identity. A tool accidentally using a currently logged-in administrator's credentials can skew test results.
 
-## 12. Những ngộ nhận cần tránh
+## 12. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu phù hợp |
+| Misconception | More accurate understanding |
 | --- | --- |
-| Chỉ account tên root hoặc administrator mới là đặc quyền | Cần xét hành động, dữ liệu và các đường quyền gián tiếp |
-| Đã có MFA thì account an toàn trong mọi phiên | Cần bảo vệ cả thiết bị, token, phiên và quyền sau đăng nhập |
-| Tách account thường và account admin là đủ | Account admin vẫn cần giới hạn quyền, đường sử dụng và vòng đời |
-| Service account không phải con người nên không thuộc quản lý đặc quyền | Account của phần mềm có thể kiểm soát tài nguyên rất nhạy cảm |
-| Account dùng chung chỉ cần lưu mật khẩu trong kho secret | Cần xác định người sử dụng thực tế và ngăn đường truy cập ngoài kiểm soát |
-| Hết thời hạn cấp quyền là mọi phiên lập tức kết thúc | Phải xác minh cơ chế token, phiên, cache và thực thi tại tài nguyên |
-| Account khẩn cấp không cần giám sát vì ít sử dụng | Mỗi lần sử dụng cần có cảnh báo, bằng chứng và rà soát |
-| Account không hoạt động thì không còn tác động | Quyền, credential và quan hệ trust có thể vẫn tồn tại |
+| Only accounts named root or administrator are privileged | Must examine actions, data, and indirect permission paths |
+| Having MFA makes the account safe in every session | Must protect devices, tokens, sessions, and post-login permissions |
+| Separating regular and admin accounts is enough | Admin accounts still need limits on permissions, usage paths, and lifecycle |
+| Service accounts are not human so they are outside privilege management | Software accounts can control very sensitive resources |
+| Shared accounts only need passwords stored in a secrets vault | Must identify actual users and prevent uncontrolled access paths |
+| Permission expiration immediately ends all sessions | Must verify tokens, sessions, caches, and enforcement at resources |
+| Emergency accounts do not need monitoring because they are rarely used | Every use requires alerts, evidence, and review |
+| Inactive accounts have no impact | Permissions, credentials, and trust relationships may still exist |
 
-Một privileged account cần được nhận diện qua quyền hiệu lực và khả năng đại diện cho nó. Quản lý đầy đủ bao gồm xác định chủ sở hữu, giới hạn phạm vi, kiểm soát cách sử dụng, duy trì dấu vết kiểm toán và thu hồi quyền khi mục đích hoặc điều kiện tin cậy thay đổi.
+A privileged account must be identified through its effective permissions and who can represent it. Comprehensive management includes defining owners, limiting scope, controlling usage, maintaining audit trails, and revoking permissions when the purpose or trust conditions change.

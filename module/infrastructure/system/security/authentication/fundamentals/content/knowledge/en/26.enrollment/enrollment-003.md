@@ -1,80 +1,80 @@
-# Device enrollment — Đăng ký và thiết lập niềm tin cho thiết bị
+# Device enrollment — Registering and establishing trust for devices
 
-> **Chương:** Enrollment  
-> **Chủ đề:** Device enrollment  
-> **Phạm vi:** Security Authentication Fundamentals — đăng ký thiết bị với tài khoản hoặc tổ chức, thiết lập danh tính thiết bị bằng khóa/chứng chỉ, xác minh quyền giữ khóa, đánh giá trạng thái quản lý và vận hành vòng đời thiết bị.
+> **Chapter:** Enrollment  
+> **Topic:** Device enrollment  
+> **Scope:** Security Authentication Fundamentals — registering devices with accounts or organizations, establishing device identity via keys/certificates, verifying key possession, assessing management status, and operating the device lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt device enrollment, device registration, credential enrollment và quản lý thiết bị MDM/UEM.
-2. Thiết kế quy trình bootstrap để liên kết một thiết bị với đúng người dùng, tài khoản và tổ chức.
-3. Giải thích vai trò của khóa thiết bị, phần cứng bảo vệ khóa, chứng chỉ và attestation.
-4. Xây dựng giao thức challenge-response để chứng minh thiết bị đang giữ private key đã đăng ký.
-5. Đánh giá khác biệt giữa thiết bị managed, BYOD, shared/kiosk và thiết bị không có phần cứng bảo mật.
-6. Quản lý trạng thái pending, active, suspended, lost và revoked; xử lý thay thiết bị, mất thiết bị, offboarding và khôi phục.
-7. Xác định các tín hiệu thiết bị có thể dùng trong risk policy và giới hạn của chúng.
-8. Kiểm thử enrollment, binding, attestation, proof of possession, thu hồi và cô lập tenant.
+1. Distinguish device enrollment, device registration, credential enrollment, and MDM/UEM device management.
+2. Design a bootstrap process to bind a device to the right user, account, and organization.
+3. Explain the role of device keys, hardware key protection, certificates, and attestation.
+4. Build a challenge-response protocol to prove a device holds a registered private key.
+5. Evaluate differences between managed devices, BYOD, shared/kiosk devices, and devices without security hardware.
+6. Manage pending, active, suspended, lost, and revoked states; handle device replacement, lost devices, offboarding, and recovery.
+7. Identify device signals usable in risk policies and their limitations.
+8. Test enrollment, binding, attestation, proof of possession, revocation, and tenant isolation.
 
-## 1. Device enrollment là gì?
+## 1. What is device enrollment?
 
-**Device enrollment** là quy trình đưa một thiết bị vào phạm vi nhận diện và chính sách của một ứng dụng hoặc tổ chức. Trong quá trình này, hệ thống xác định thiết bị thuộc tài khoản/tổ chức nào, thiết lập một hoặc nhiều bằng chứng mật mã để nhận diện thiết bị, và ghi nhận trạng thái quản lý cũng như quyền được phép của thiết bị.
+**Device enrollment** is the process of bringing a device into the identity and policy scope of an application or organization. During this process, the system determines which account/organization the device belongs to, establishes one or more cryptographic proofs to identify the device, and records its management status and permitted access.
 
-Ví dụ: Nhân viên mới đăng nhập cổng công ty trên laptop. Sau khi xác minh danh tính, cổng yêu cầu thiết bị tạo một cặp khóa. Private key được giữ trong vùng bảo mật của thiết bị; public key được gửi về server và gắn với tài khoản nhân viên cùng tổ chức. Từ đó, thiết bị có thể chứng minh quyền giữ khóa khi truy cập tài nguyên yêu cầu thiết bị đã đăng ký.
+Example: A new employee signs into the company portal on a laptop. After identity verification, the portal instructs the device to generate a key pair. The private key is kept inside the device's secure area; the public key is sent to the server and bound to the employee's account and organization. Thereafter, the device can prove key possession when accessing resources that require an enrolled device.
 
-Enrollment tạo ra một quan hệ giữa các thực thể:
+Enrollment establishes a relationship among entities:
 
-- **User/account:** người dùng hoặc tài khoản nội bộ được xác thực;
-- **Organization/tenant:** tổ chức sở hữu chính sách và phạm vi quản lý;
-- **Device:** thiết bị vật lý hoặc môi trường thiết bị được định danh;
-- **Device credential:** public key, certificate hoặc credential dùng để chứng minh quyền giữ khóa;
-- **Management authority:** MDM/UEM hoặc hệ thống quản lý thiết bị nếu có;
-- **Relying service:** ứng dụng/API chấp nhận bằng chứng thiết bị theo policy.
+- **User/account:** the authenticated user or internal account;
+- **Organization/tenant:** the organization owning the policy and management scope;
+- **Device:** the physical device or identified device environment;
+- **Device credential:** a public key, certificate, or credential used to prove key possession;
+- **Management authority:** MDM/UEM or a device management system if present;
+- **Relying service:** the application/API accepting device proof per policy.
 
-**Thiết bị đã enrollment không mặc nhiên là an toàn.** Enrollment chỉ thiết lập danh tính và trạng thái ban đầu. Thiết bị có thể bị mất, bị root/jailbreak, bị malware chiếm quyền, bị gỡ quản lý hoặc không còn đáp ứng policy sau đó.
+**An enrolled device is not inherently secure.** Enrollment only establishes initial identity and status. A device can subsequently be lost, rooted/jailbroken, compromised by malware, unenrolled from management, or fall out of policy compliance.
 
-## 2. Phân biệt enrollment với các khái niệm gần nhau
+## 2. Distinguishing enrollment from related concepts
 
-| Khái niệm | Điều gì được thiết lập? | Ví dụ |
+| Concept | What is established? | Example |
 | --- | --- | --- |
-| **Device enrollment** | Liên kết thiết bị với tài khoản/tổ chức và policy | Đưa laptop của nhân viên vào danh sách thiết bị được phép |
-| **Device registration** | Ghi nhận một thiết bị/credential để nhận diện hoặc đăng nhập | Lưu public key của điện thoại cho tài khoản |
-| **Credential enrollment** | Tạo một phương thức xác thực | Đăng ký passkey hoặc khóa bảo mật |
-| **MDM/UEM enrollment** | Đưa thiết bị vào hệ thống quản lý cấu hình và tuân thủ | Cài profile quản lý, áp dụng screen lock và mã hóa đĩa |
-| **Device attestation** | Cung cấp bằng chứng về nguồn gốc hoặc thuộc tính của khóa/nền tảng | Xác minh khóa được tạo trong TPM/secure hardware theo policy |
-| **Device authentication** | Chứng minh đang kiểm soát credential của thiết bị | Ký challenge bằng private key đã đăng ký |
-| **Device compliance** | Đánh giá thiết bị hiện có đáp ứng policy không | OS còn được hỗ trợ, có mã hóa và không bị jailbreak |
+| **Device enrollment** | Binds a device to an account/organization and policy | Adding an employee's laptop to the permitted devices list |
+| **Device registration** | Records a device/credential for recognition or login | Storing a phone's public key for an account |
+| **Credential enrollment** | Creates an authentication method | Registering a passkey or security key |
+| **MDM/UEM enrollment** | Brings a device under configuration and compliance management | Installing management profiles, enforcing screen lock and disk encryption |
+| **Device attestation** | Provides evidence regarding key/platform origin or properties | Verifying a key was generated in TPM/secure hardware per policy |
+| **Device authentication** | Proves control over a device's credential | Signing a challenge with a registered private key |
+| **Device compliance** | Evaluates whether the device currently satisfies policy | OS still supported, encrypted, and not jailbroken |
 
-Các hoạt động có thể diễn ra trong cùng một trải nghiệm nhưng trả lời các câu hỏi khác nhau. Một thiết bị có thể đã đăng ký khóa nhưng chưa được MDM quản lý. Ngược lại, một laptop có thể được MDM quản lý nhưng chưa có credential để chứng minh danh tính với một API.
+Activities may occur within the same experience yet answer different questions. A device may have a registered key without being MDM-managed. Conversely, a laptop may be MDM-managed yet lack a credential to prove its identity to an API.
 
-### Device identity không phải user identity
+### Device identity is not user identity
 
-Khóa thiết bị chứng minh quyền kiểm soát một credential gắn với thiết bị hoặc môi trường thiết bị. Nó không tự chứng minh người đang ngồi trước thiết bị là nhân viên nào. Hệ thống thường cần cả:
+A device key proves control over a credential bound to a device or device environment. It does not on its own prove which employee is sitting at the device. Systems typically need both:
 
-- Bằng chứng danh tính người dùng;
-- Bằng chứng thiết bị đang giữ khóa;
-- Chính sách liên kết hai danh tính;
-- Kiểm tra account, tenant, quyền và trạng thái hiện hành.
+- Proof of user identity;
+- Proof that the device holds the key;
+- Policy linking the two identities;
+- Checks on account, tenant, privileges, and current status.
 
-Không dùng một chứng chỉ thiết bị để thay thế hoàn toàn xác thực người dùng, trừ khi hệ thống có mô hình workload/device identity riêng và đã xác định rõ chủ thể được đại diện.
+Do not use a device certificate to completely replace user authentication, unless the system has a dedicated workload/device identity model and clearly defines the represented principal.
 
-## 3. Mô hình tin cậy và ranh giới bảo mật
+## 3. Trust model and security boundaries
 
-Một kiến trúc enrollment thường có các miền tin cậy:
+An enrollment architecture typically spans these trust domains:
 
 `````````mermaid
 flowchart LR
-    subgraph USER["Miền người dùng"]
+    subgraph USER["User domain"]
         U["User / Account"]
         APP["Enrollment client"]
     end
-    subgraph DEVICE["Miền thiết bị"]
+    subgraph DEVICE["Device domain"]
         KEY["Private key"]
         HW["TPM / Secure Enclave / Keystore"]
         KEY --- HW
     end
-    subgraph CONTROL["Miền kiểm soát"]
+    subgraph CONTROL["Control domain"]
         ENROLL["Enrollment service"]
         REG["Device registry"]
         CA["CA / Key service"]
@@ -83,107 +83,107 @@ flowchart LR
         ENROLL --> CA
         MDM --> REG
     end
-    subgraph RESOURCE["Miền tài nguyên"]
+    subgraph RESOURCE["Resource domain"]
         API["Gateway / Resource API"]
         POLICY["Device + user policy"]
         API --> POLICY
     end
     U --> APP
     APP -->|"Challenge / public key / proof"| ENROLL
-    HW -->|"Chữ ký hoặc attestation"| ENROLL
+    HW -->|"Signature or attestation"| ENROLL
     REG --> POLICY
     CA --> REG
     MDM --> POLICY
 `````````
 
-Các ranh giới cần bảo vệ:
+Boundaries to protect:
 
-- **Account binding:** ai được quyền thêm thiết bị vào tài khoản?
-- **Tenant binding:** thiết bị thuộc tenant nào và có thể được dùng ở tenant khác không?
-- **Key custody:** private key có thể bị export hoặc sao chép không?
-- **Attestation trust:** hệ thống tin nhà sản xuất, nền tảng và chuỗi chứng thực nào?
-- **Management trust:** trạng thái MDM/compliance đến từ nguồn có thẩm quyền nào?
-- **Runtime trust:** bằng chứng cũ còn đủ tin cậy ở thời điểm request hiện tại không?
+- **Account binding:** who is authorized to add a device to an account?
+- **Tenant binding:** which tenant does the device belong to and can it be used in another tenant?
+- **Key custody:** can the private key be exported or copied?
+- **Attestation trust:** which manufacturers, platforms, and certificate chains does the system trust?
+- **Management trust:** which authoritative source provides MDM/compliance state?
+- **Runtime trust:** is stale evidence still trustworthy at the time of the current request?
 
-## 4. Thiết kế bootstrap: xác minh người dùng trước khi đăng ký thiết bị
+## 4. Designing bootstrap: verifying the user before device registration
 
-Enrollment là thao tác có thể làm tăng khả năng truy cập của attacker. Nếu kẻ tấn công đã chiếm session người dùng, chúng có thể đăng ký thiết bị của mình rồi tiếp tục truy cập sau khi session ban đầu bị thu hồi. Vì vậy, việc thêm thiết bị cần được bảo vệ như một thao tác bảo mật nhạy cảm.
+Enrollment is an operation that can expand an attacker's access. If an attacker hijacks a user's session, they can enroll their own device and retain access after the initial session is revoked. Therefore, adding a device must be protected as a security-sensitive operation.
 
-### Điều kiện trước enrollment
+### Pre-enrollment conditions
 
-1. Người dùng đã được xác thực bằng phương thức phù hợp với mức rủi ro.
-2. Với tài khoản nhạy cảm, yêu cầu step-up bằng passkey/MFA hoặc phương thức chống phishing.
-3. Xác định account và tenant từ dữ liệu server-side; không tin user ID/tenant ID do client tự gửi.
-4. Kiểm tra account còn active và người dùng có quyền đăng ký thiết bị.
-5. Tạo enrollment transaction riêng, có ID ngẫu nhiên, mục đích, thời hạn và trạng thái pending.
-6. Áp dụng giới hạn số thiết bị, số lần thử và tốc độ tạo enrollment.
-7. Thông báo cho người dùng hoặc quản trị viên khi có thiết bị mới được thêm.
+1. The user is authenticated using a method matching the risk level.
+2. For sensitive accounts, require step-up with a passkey/MFA or phishing-resistant method.
+3. Determine account and tenant from server-side data; never trust client-submitted user IDs/tenant IDs.
+4. Check that the account is still active and the user has permission to enroll devices.
+5. Create a dedicated enrollment transaction with a random ID, purpose, expiration, and pending state.
+6. Enforce limits on device count, attempt count, and enrollment creation rate.
+7. Notify the user or administrator when a new device is added.
 
-### Không dùng email đơn lẻ làm bằng chứng enrollment
+### Never use email alone as enrollment proof
 
-Một link email có thể là bước xác nhận hoặc kênh thông báo, nhưng không nên là bằng chứng duy nhất để thêm thiết bị có quyền truy cập cao. Email có thể bị chiếm, chuyển tiếp hoặc bị tái sử dụng. Với thao tác nhạy cảm, cần xác minh lại bằng credential đã tin cậy hoặc quy trình recovery có assurance phù hợp.
+An email link may serve as a confirmation step or notification channel, but should not be the sole proof for adding a device with high access privileges. Email can be compromised, forwarded, or reused. For sensitive operations, require re-authentication with a trusted credential or a recovery process with commensurate assurance.
 
-## 5. Tạo danh tính mật mã cho thiết bị
+## 5. Establishing cryptographic device identity
 
-Một cách phổ biến để nhận diện thiết bị là tạo cặp khóa bất đối xứng:
+A common way to identify a device is generating an asymmetric key pair:
 
-- Thiết bị tạo **private key** và giữ khóa trong vùng bảo mật phù hợp;
-- Server nhận **public key** và lưu cùng device record;
-- Khi cần xác thực thiết bị, server gửi challenge mới;
-- Thiết bị ký challenge bằng private key;
-- Server xác minh chữ ký bằng public key đã lưu.
+- The device generates a **private key** and retains it in an appropriate secure storage area;
+- The server receives the **public key** and stores it alongside the device record;
+- When device authentication is needed, the server sends a fresh challenge;
+- The device signs the challenge with the private key;
+- The server verifies the signature using the stored public key.
 
-Private key không cần rời thiết bị. Đây là nền tảng cho proof of possession (PoP).
+The private key never needs to leave the device. This is the foundation for proof of possession (PoP).
 
-### Nơi lưu khóa
+### Key storage locations
 
-| Nền tảng/vị trí | Thuộc tính thường có | Giới hạn cần đánh giá |
+| Platform/location | Typical properties | Limitations to evaluate |
 | --- | --- | --- |
-| **TPM** | Phần cứng bảo vệ khóa, có thể hỗ trợ key attestation và policy | Tính năng phụ thuộc thiết bị, firmware và cấu hình |
-| **Secure Enclave / Secure Element** | Vùng phần cứng tách biệt để bảo vệ thao tác khóa | API và mức đảm bảo khác nhau theo nền tảng |
-| **Hardware-backed Keystore** | Khóa có thể được tạo/giữ trong phần cứng bảo mật | Không phải mọi thiết bị đều hỗ trợ cùng cấp độ |
-| **Software Keystore** | Lưu khóa qua cơ chế hệ điều hành/phần mềm | Khả năng chống trích xuất phụ thuộc OS và trạng thái thiết bị |
-| **File/key store thông thường** | Dễ triển khai và di chuyển | Private key có thể bị sao chép nếu môi trường bị chiếm |
+| **TPM** | Hardware key protection, may support key attestation and policy | Features depend on device, firmware, and configuration |
+| **Secure Enclave / Secure Element** | Isolated hardware area protecting key operations | APIs and assurance levels vary by platform |
+| **Hardware-backed Keystore** | Keys may be generated/held in security hardware | Not all devices support the same tier |
+| **Software Keystore** | Stores keys via OS/software mechanisms | Extraction resistance depends on OS and device state |
+| **Regular file/key store** | Easy to deploy and migrate | Private key can be copied if the environment is compromised |
 
-Nếu policy yêu cầu khóa không xuất được hoặc hardware-backed, cần xác minh thuộc tính đó bằng cơ chế nền tảng phù hợp. Chỉ nhìn tên thiết bị hoặc trường client tự khai không chứng minh khóa được bảo vệ bằng phần cứng.
+If policy requires non-exportable or hardware-backed keys, verify that property using an appropriate platform mechanism. Merely reading a device name or client-asserted field does not prove hardware key protection.
 
-### Một thiết bị có thể có nhiều khóa
+### One device may hold multiple keys
 
-Có thể tách khóa theo mục đích:
+Keys can be separated by purpose:
 
-- Khóa thiết bị để chứng minh device identity;
-- Khóa client certificate cho mTLS;
-- Khóa passkey để xác thực người dùng qua WebAuthn;
-- Khóa ký dữ liệu hoặc mã hóa cục bộ.
+- A device key to prove device identity;
+- A client certificate key for mTLS;
+- A passkey for user authentication via WebAuthn;
+- Keys for data signing or local encryption.
 
-Không nên tái sử dụng một private key cho nhiều giao thức/mục đích nếu policy hoặc chuẩn không yêu cầu. Phân tách giúp giới hạn tác động khi một credential bị lộ hoặc cần thu hồi.
+Avoid reusing one private key across multiple protocols/purposes unless required by policy or standards. Separation limits blast radius when a credential is exposed or needs revocation.
 
-## 6. Challenge-response và proof of possession
+## 6. Challenge-response and proof of possession
 
-Sau enrollment, server cần xác minh thiết bị đang kiểm soát private key tương ứng với public key đã đăng ký. Không nên chỉ dựa vào device ID, serial number hoặc chuỗi định danh do client gửi.
+After enrollment, the server must verify the device controls the private key corresponding to the registered public key. Never rely solely on a device ID, serial number, or client-submitted identifier string.
 
-### Luồng challenge-response
+### Challenge-response flow
 
-1. Client yêu cầu xác thực thiết bị.
-2. Server tạo nonce/challenge ngẫu nhiên, có thời hạn và gắn với request, device record, tenant và mục đích.
-3. Server trả challenge cho client.
-4. Thiết bị ký một thông điệp có cấu trúc chứa challenge cùng context cần thiết.
-5. Client gửi chữ ký, key ID và transaction reference về server.
-6. Server xác minh chữ ký bằng public key đã đăng ký.
-7. Server kiểm tra challenge chưa hết hạn/chưa dùng, đúng device/tenant/purpose và tiêu thụ challenge một cách atomic.
-8. Server tiếp tục kiểm tra trạng thái thiết bị và authorization.
+1. The client requests device authentication.
+2. The server generates a random, time-bound nonce/challenge bound to the request, device record, tenant, and purpose.
+3. The server returns the challenge to the client.
+4. The device signs a structured message containing the challenge and necessary context.
+5. The client sends the signature, key ID, and transaction reference back to the server.
+6. The server verifies the signature using the registered public key.
+7. The server checks that the challenge is unexpired/unused, matches the right device/tenant/purpose, and consumes the challenge atomically.
+8. The server proceeds to check device status and authorization.
 
-### Nội dung cần ràng buộc trong thông điệp ký
+### Content to bind in the signed message
 
-- Challenge ngẫu nhiên do server tạo;
+- Server-generated random challenge;
 - Device credential/key identifier;
-- Audience hoặc service nhận proof;
-- HTTP method/path hoặc transaction/action nếu proof gắn với request;
-- Timestamp/expiry nếu giao thức yêu cầu;
-- Tenant/account context lấy từ server;
-- Version/algorithm hoặc domain separator để tránh dùng proof ở giao thức khác.
+- Audience or receiving service of the proof;
+- HTTP method/path or transaction/action if the proof is request-bound;
+- Timestamp/expiry if required by protocol;
+- Server-derived tenant/account context;
+- Version/algorithm or domain separator to prevent cross-protocol proof reuse.
 
-### Pseudocode minh họa
+### Illustrative pseudocode
 
 `````````
 verifyDeviceProof(deviceId, challengeId, signedPayload, signature):
@@ -204,111 +204,111 @@ verifyDeviceProof(deviceId, challengeId, signedPayload, signature):
     return DEVICE_AUTHENTICATED(device.id)
 `````````
 
-Đây là pseudocode khái niệm. Giao thức thật cần dùng serialization và thuật toán chữ ký chuẩn, xử lý canonicalization, domain separation, nonce và replay đúng cách. Không tự thiết kế một giao thức mật mã mới để thay thế chuẩn đã được kiểm chứng.
+This is conceptual pseudocode. Real protocols must use standard serialization and signature algorithms, properly handling canonicalization, domain separation, nonces, and replay. Do not invent a custom cryptographic protocol to replace proven standards.
 
-## 7. Attestation: thiết bị chứng minh điều gì?
+## 7. Attestation: what does a device prove?
 
-**Attestation** là bằng chứng được một thành phần tin cậy ký để mô tả thuộc tính của khóa, authenticator, phần cứng hoặc trạng thái nền tảng. Trong enrollment, attestation có thể giúp server đánh giá liệu khóa được tạo trong TPM/secure hardware hoặc authenticator có đáp ứng policy hay không.
+**Attestation** is evidence signed by a trusted component describing properties of a key, authenticator, hardware, or platform state. During enrollment, attestation can help the server assess whether the key was created in a TPM/secure hardware or authenticator meeting policy.
 
-Attestation có thể cung cấp thông tin như:
+Attestation may provide information such as:
 
-- Khóa được tạo trong môi trường/phần cứng nào;
-- Loại authenticator hoặc model family;
-- Chuỗi chứng chỉ và nhà phát hành chứng thực;
-- Thuộc tính bảo vệ khóa theo profile;
-- Challenge/nonce được gắn với lần attestation cụ thể.
+- In which environment/hardware the key was generated;
+- Authenticator type or model family;
+- Certificate chain and attestation issuer;
+- Key protection properties per profile;
+- The challenge/nonce bound to that specific attestation.
 
-### Attestation không chứng minh mọi điều
+### Attestation does not prove everything
 
-Attestation hợp lệ không tự chứng minh:
+Valid attestation does not automatically prove:
 
-- Thiết bị chưa từng bị malware hoặc người dùng có quyền quản trị độc hại kiểm soát;
-- Hệ điều hành luôn ở trạng thái mới nhất;
-- Người đang dùng thiết bị là chủ tài khoản;
-- Thiết bị không bị mất hoặc chia sẻ;
-- Mọi ứng dụng trên thiết bị đều an toàn;
-- Thiết bị luôn compliant trong mọi request tương lai.
+- The device has never been compromised by malware or a malicious local administrator;
+- The operating system is fully up to date;
+- The person using the device is the account owner;
+- The device has not been lost or shared;
+- Every app on the device is safe;
+- The device remains compliant on all future requests.
 
-Attestation là một tín hiệu có phạm vi. Nó cần được kết hợp với xác thực người dùng, quản lý thiết bị, trạng thái runtime, session risk và authorization.
+Attestation is a scoped signal. It must be combined with user authentication, device management, runtime state, session risk, and authorization.
 
-### Quy trình kiểm tra attestation
+### Attestation verification process
 
-1. Chỉ chấp nhận format/profile attestation được cấu hình.
-2. Xác minh chữ ký và chuỗi chứng chỉ tới trust anchor đã phê duyệt.
-3. Kiểm tra nonce/challenge khớp enrollment transaction.
-4. Kiểm tra thời hạn, trạng thái thu hồi và chính sách chứng chỉ nếu áp dụng.
-5. Đánh giá model/AAGUID/attestation type hoặc thuộc tính phần cứng theo policy.
-6. Kiểm tra format và version; từ chối dữ liệu thiếu hoặc sai cấu trúc.
-7. Lưu kết quả đánh giá và metadata cần thiết, không lưu dữ liệu vượt mục đích.
+1. Accept only configured attestation formats/profiles.
+2. Verify the signature and certificate chain up to an approved trust anchor.
+3. Verify the nonce/challenge matches the enrollment transaction.
+4. Check validity period, revocation status, and certificate policies where applicable.
+5. Evaluate model/AAGUID/attestation type or hardware properties against policy.
+6. Validate format and version; reject missing or malformed data.
+7. Store evaluation results and required metadata without storing excessive data beyond the purpose.
 
-### Quyền riêng tư của attestation
+### Attestation privacy
 
-Một số dạng attestation có thể cho phép liên kết nhiều lần đăng ký với cùng một thiết bị hoặc một khóa gốc. Điều này có thể tạo rủi ro theo dõi người dùng. Ưu tiên loại attestation và mức chi tiết phù hợp mục tiêu bảo mật; không yêu cầu unique device identifier toàn cục nếu không cần.
+Some attestation forms allow linking multiple enrollments to the same device or root key. This can introduce user-tracking risks. Prefer attestation types and granularity matching security objectives; avoid requiring globally unique device identifiers unnecessarily.
 
-## 8. Device certificate và PKI
+## 8. Device certificates and PKI
 
-Một tổ chức có thể cấp **device certificate** cho thiết bị sau enrollment. Chứng chỉ liên kết public key với một định danh thiết bị hoặc principal theo chính sách của Certificate Authority (CA).
+An organization can issue a **device certificate** to a device after enrollment. The certificate binds a public key to a device identity or principal per Certificate Authority (CA) policy.
 
-### Luồng cấp chứng chỉ
+### Certificate issuance flow
 
-1. Thiết bị tạo key pair tại nơi lưu khóa phù hợp.
-2. Thiết bị tạo Certificate Signing Request (CSR) chứa public key và subject/attributes được phép.
-3. Enrollment service xác minh user, tenant, device và policy.
-4. CA hoặc certificate service phát hành chứng chỉ theo template/profile đã phê duyệt.
-5. Thiết bị cài chứng chỉ và giữ private key tương ứng.
-6. Khi dùng mTLS, client chứng minh quyền giữ private key bằng handshake TLS.
-7. Resource server kiểm tra certificate chain, EKU, SAN, thời hạn, issuer và trạng thái thu hồi theo policy.
+1. The device generates a key pair in an appropriate key storage location.
+2. The device creates a Certificate Signing Request (CSR) containing the public key and permitted subject/attributes.
+3. The enrollment service verifies user, tenant, device, and policy.
+4. The CA or certificate service issues the certificate per an approved template/profile.
+5. The device installs the certificate and retains the corresponding private key.
+6. When using mTLS, the client proves private key possession during the TLS handshake.
+7. The resource server checks the certificate chain, EKU, SAN, validity period, issuer, and revocation status per policy.
 
-### Device certificate không phải chứng chỉ người dùng
+### A device certificate is not a user certificate
 
-Chứng chỉ thiết bị chứng minh danh tính khóa/thiết bị theo CA đã cấp. Nếu ứng dụng cần biết user nào đang thao tác, vẫn cần xác thực user hoặc một cơ chế delegation rõ ràng. Một laptop dùng chung có thể có một device certificate nhưng nhiều người dùng khác nhau.
+A device certificate proves key/device identity per the issuing CA. If an application needs to know which user is acting, user authentication or an explicit delegation mechanism is still needed. A shared laptop may hold one device certificate yet serve many different users.
 
 ### Certificate lifecycle
 
-- Phát hành và cài đặt;
-- Gia hạn/rotation trước expiry;
-- Thu hồi khi mất thiết bị, compromise hoặc offboarding;
-- Cập nhật trust store/CA;
-- Kiểm tra CRL/OCSP hoặc cơ chế trạng thái tương ứng;
-- Xử lý chứng chỉ hết hạn và private key bị xóa;
-- Audit mọi thao tác cấp, gia hạn và thu hồi.
+- Issuance and installation;
+- Renewal/rotation before expiry;
+- Revocation upon device loss, compromise, or offboarding;
+- Updating trust stores/CAs;
+- Checking CRL/OCSP or equivalent status mechanisms;
+- Handling expired certificates and deleted private keys;
+- Auditing all issuance, renewal, and revocation operations.
 
-Không dùng serial number hoặc subject DN làm danh tính duy nhất nếu hệ thống không bảo đảm tính duy nhất và namespace. Nên lưu certificate fingerprint, issuer/serial, device record và trạng thái cùng nhau.
+Do not use serial numbers or subject DNs as sole unique identifiers unless the system guarantees uniqueness and namespacing. Store certificate fingerprint, issuer/serial, device record, and status together.
 
-## 9. Managed device, BYOD và thiết bị dùng chung
+## 9. Managed devices, BYOD, and shared devices
 
-Chính sách enrollment nên phản ánh quyền sở hữu và mức quản lý thực tế.
+Enrollment policies should reflect actual ownership and management levels.
 
-| Loại thiết bị | Mô hình | Kiểm soát phù hợp |
+| Device type | Model | Appropriate controls |
 | --- | --- | --- |
-| **Corporate-managed** | Tổ chức sở hữu hoặc quản lý bằng MDM/UEM | Device certificate, compliance, encryption, screen lock, remote wipe theo policy |
-| **BYOD** | Nhân viên sở hữu thiết bị cá nhân | Phân vùng dữ liệu công việc, hạn chế thu thập dữ liệu cá nhân, selective wipe, điều kiện truy cập rõ |
-| **Shared/kiosk** | Nhiều người dùng dùng chung thiết bị | User authentication riêng từng người, session isolation, khóa thiết bị và auto logout |
-| **Contractor device** | Thiết bị của đối tác/nhà thầu | Access scope và thời hạn giới hạn, tenant/resource riêng, offboarding rõ |
-| **Unmanaged device** | Không có MDM hoặc không cung cấp compliance evidence | Giới hạn tài nguyên, step-up hoặc từ chối theo risk policy |
+| **Corporate-managed** | Organization-owned or managed via MDM/UEM | Device certificate, compliance, encryption, screen lock, remote wipe per policy |
+| **BYOD** | Employee owns personal device | Work data partitioning, limiting personal data collection, selective wipe, clear access conditions |
+| **Shared/kiosk** | Multiple users share a device | Per-user authentication, session isolation, device locking, and auto-logout |
+| **Contractor device** | Partner/contractor device | Limited access scope and duration, dedicated tenant/resources, clear offboarding |
+| **Unmanaged device** | No MDM or lacks compliance evidence | Restrict resources, require step-up, or deny per risk policy |
 
 ### MDM/UEM enrollment
 
-MDM/UEM có thể cung cấp:
+MDM/UEM can provide:
 
-- Inventory và device ownership;
-- OS version, patch level hoặc compliance state;
-- Screen lock, disk encryption và cấu hình bảo mật;
+- Inventory and device ownership;
+- OS version, patch level, or compliance state;
+- Screen lock, disk encryption, and security configuration;
 - Certificate/profile deployment;
-- Remote lock/wipe hoặc selective wipe;
-- Disable thiết bị và báo trạng thái về policy engine.
+- Remote lock/wipe or selective wipe;
+- Disabling devices and reporting status to the policy engine.
 
-RP cần xác định nguồn MDM nào có thẩm quyền cho tenant và cách nhận trạng thái. Không tin một trường managed=true do client tự gửi. Nếu dùng attestation/compliance API, cần xác minh chữ ký, audience, freshness và ràng buộc device/account.
+The RP must determine which MDM source is authoritative for the tenant and how status is received. Never trust a client-supplied `managed=true` field. If using attestation/compliance APIs, verify signatures, audience, freshness, and device/account binding.
 
-### BYOD và quyền riêng tư
+### BYOD and privacy
 
-Với BYOD, tổ chức nên thu thập ít dữ liệu nhất đủ để đưa ra quyết định bảo mật. Phân biệt dữ liệu thiết bị công việc và dữ liệu cá nhân; giải thích rõ dữ liệu nào được đọc, lưu, xóa và trong hoàn cảnh nào. Remote wipe nên giới hạn theo vùng dữ liệu công việc nếu nền tảng hỗ trợ.
+For BYOD, organizations should collect the minimum data needed for security decisions. Distinguish corporate device data from personal data; clearly explain what data is read, stored, deleted, and under what circumstances. Remote wipe should be scoped to the work data container where supported by the platform.
 
-## 10. Liên kết thiết bị với người dùng và tổ chức
+## 10. Binding devices to users and organizations
 
-Device record cần có định danh nội bộ ổn định và liên kết rõ với owner/tenant. Tránh dùng serial number, hostname hoặc tên do người dùng đặt làm bằng chứng xác thực.
+A device record needs a stable internal identifier and clear bindings to owner/tenant. Avoid using serial numbers, hostnames, or user-chosen names as authentication proof.
 
-### Metadata gợi ý
+### Suggested metadata
 
 `````````yaml
 device:
@@ -328,154 +328,154 @@ device:
   status: active
 `````````
 
-Đây là metadata minh họa. Không lưu private key hoặc secret thiết bị trong registry. Các thuộc tính như hostname, model, serial và OS version có thể hỗ trợ inventory nhưng không tự chứng minh device identity.
+This is illustrative metadata. Never store private keys or device secrets in the registry. Attributes like hostname, model, serial, and OS version aid inventory but do not independently prove device identity.
 
-### Quy tắc binding
+### Binding rules
 
-- Một device credential thuộc một device record cụ thể;
-- Device record thuộc tenant xác định;
-- Owner/account được xác minh tại thời điểm enrollment;
-- Việc chuyển owner phải có quy trình riêng, audit và step-up;
-- Không cho thiết bị của tenant A tự chuyển sang tenant B bằng cách sửa request;
-- Có thể hỗ trợ nhiều user trên shared device, nhưng phải tách user identity và device identity;
-- Khi credential bị rotate, cập nhật binding có kiểm soát và giữ audit lịch sử.
+- One device credential belongs to one specific device record;
+- A device record belongs to a defined tenant;
+- Owner/account is verified at enrollment time;
+- Ownership transfers require a separate workflow, audit, and step-up;
+- Never allow a device in tenant A to switch to tenant B by modifying a request;
+- Multiple users can be supported on shared devices, provided user identity and device identity remain separated;
+- When credentials rotate, update bindings in a controlled manner and preserve audit history.
 
 ## 11. Enrollment lifecycle
 
-Device enrollment không phải thao tác một lần rồi quên. Thiết bị và credential cần có trạng thái rõ ràng.
+Device enrollment is not a one-time set-and-forget operation. Devices and credentials require explicit states.
 
 `````````mermaid
 stateDiagram-v2
-    [*] --> PENDING: Bắt đầu enrollment
-    PENDING --> ACTIVE: Xác minh user, key và policy thành công
-    PENDING --> REJECTED: Attestation/proof/policy không đạt
-    PENDING --> EXPIRED: Enrollment transaction hết hạn
-    ACTIVE --> SUSPENDED: Tạm ngừng do risk/compliance
-    ACTIVE --> LOST: Người dùng báo mất thiết bị
-    ACTIVE --> REVOKED: Thu hồi vĩnh viễn
-    SUSPENDED --> ACTIVE: Đánh giá lại và cho phép
-    SUSPENDED --> REVOKED: Không còn đáp ứng policy
-    LOST --> REVOKED: Xác nhận mất hoặc compromise
-    LOST --> ACTIVE: Khôi phục sau xác minh và đánh giá
+    [*] --> PENDING: Enrollment started
+    PENDING --> ACTIVE: User, key, and policy verified
+    PENDING --> REJECTED: Attestation/proof/policy failed
+    PENDING --> EXPIRED: Enrollment transaction expired
+    ACTIVE --> SUSPENDED: Suspended due to risk/compliance
+    ACTIVE --> LOST: User reports device lost
+    ACTIVE --> REVOKED: Permanently revoked
+    SUSPENDED --> ACTIVE: Re-evaluated and allowed
+    SUSPENDED --> REVOKED: No longer meets policy
+    LOST --> REVOKED: Confirmed lost or compromised
+    LOST --> ACTIVE: Recovered after verification and review
     REJECTED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 `````````
 
-Ý nghĩa trạng thái:
+State meanings:
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 | --- | --- |
-| **PENDING** | Chưa được dùng để cấp quyền; chờ xác minh và phê duyệt |
-| **ACTIVE** | Có thể chứng minh device credential và tiếp tục qua policy |
-| **SUSPENDED** | Tạm từ chối hoặc giới hạn truy cập trong khi đánh giá |
-| **LOST** | Được báo mất; chặn hoặc hạn chế ngay theo policy |
-| **REJECTED** | Enrollment không đạt điều kiện |
-| **EXPIRED** | Transaction chưa hoàn tất trong thời hạn |
-| **REVOKED** | Credential/device không còn được chấp nhận |
+| **PENDING** | Cannot be used to grant access; awaiting verification and approval |
+| **ACTIVE** | Can prove device credential and proceed through policy evaluation |
+| **SUSPENDED** | Temporarily denied or restricted during review |
+| **LOST** | Reported lost; immediately blocked or restricted per policy |
+| **REJECTED** | Enrollment failed conditions |
+| **EXPIRED** | Transaction not completed within deadline |
+| **REVOKED** | Credential/device no longer accepted |
 
-Không tái sử dụng record REVOKED cho một thiết bị mới. Enrollment mới nên tạo transaction và credential mới, giữ lịch sử để audit.
+Never reuse a REVOKED record for a new device. New enrollments should create new transactions and credentials, preserving history for audit.
 
-## 12. Xác thực thiết bị trong mỗi lần truy cập
+## 12. Device authentication on every access
 
-Sau enrollment, hệ thống có thể yêu cầu bằng chứng thiết bị ở một số request hoặc phiên. Có nhiều mức:
+After enrollment, systems may require device proof on certain requests or sessions. Tiers include:
 
-- **Device credential proof:** ký challenge mới bằng private key;
-- **mTLS:** client certificate chứng minh quyền giữ khóa trong TLS handshake;
-- **Device-bound token:** token được ràng buộc với khóa thiết bị theo profile/giao thức hỗ trợ;
-- **Managed-device assertion:** MDM/attestation service cung cấp bằng chứng compliance có chữ ký;
-- **Risk signal:** OS version, network, location hoặc behavioral signals hỗ trợ đánh giá.
+- **Device credential proof:** signing a fresh challenge with the private key;
+- **mTLS:** client certificate proves key possession in the TLS handshake;
+- **Device-bound token:** token bound to a device key per supported profile/protocol;
+- **Managed-device assertion:** MDM/attestation service supplies signed compliance proof;
+- **Risk signals:** OS version, network, location, or behavioral signals supporting evaluation.
 
-Các bằng chứng này không tương đương. mTLS chứng minh client kiểm soát khóa chứng chỉ ở thời điểm handshake; nó không tự chứng minh người dùng đang hoạt động hoặc thiết bị vẫn compliant. Device compliance assertion cần được kiểm tra nguồn, audience, thời gian và device binding.
+These proofs are not equivalent. mTLS proves the client controls the certificate key at handshake time; it does not prove the user is active or the device remains compliant. Device compliance assertions must be verified for source, audience, timestamp, and device binding.
 
-### Không dùng một lần enrollment thay cho kiểm tra hiện tại
+### Do not substitute one-time enrollment for current checks
 
-Một laptop được enrollment tháng trước có thể đã bị mất hôm qua hoặc bị gỡ khỏi MDM sáng nay. Resource server cần dùng trạng thái hiện hành hoặc cache có thời hạn phù hợp với rủi ro.
+A laptop enrolled last month may have been lost yesterday or unenrolled from MDM this morning. Resource servers must use current state or caches with TTLs aligned to risk.
 
-Đối với thao tác nhạy cảm, có thể yêu cầu:
+For sensitive operations, require:
 
-1. User reauthentication/step-up;
-2. Device proof mới;
-3. Compliance evidence còn freshness;
-4. Authorization theo tenant/resource;
-5. Risk evaluation và transaction confirmation.
+1. User re-authentication/step-up;
+2. Fresh device proof;
+3. Fresh compliance evidence;
+4. Tenant/resource authorization;
+5. Risk evaluation and transaction confirmation.
 
-## 13. Thu hồi, mất thiết bị và khôi phục
+## 13. Revocation, lost devices, and recovery
 
-Khi thiết bị bị mất hoặc nghi bị compromise, mục tiêu đầu tiên là ngăn credential tiếp tục được chấp nhận.
+When a device is lost or suspected compromised, the first goal is preventing its credential from continuing to be accepted.
 
-### Quy trình mất thiết bị
+### Lost device procedure
 
-1. Người dùng hoặc quản trị viên báo mất thiết bị qua kênh đã xác minh.
-2. Đánh dấu device record LOST/SUSPENDED tại nguồn có thẩm quyền.
-3. Thu hồi device certificate hoặc credential nếu cần.
-4. Thu hồi session, refresh token và token/device binding liên quan.
-5. Gửi lệnh lock/wipe qua MDM nếu phù hợp và được phép.
-6. Kiểm tra audit từ thời điểm nghi mất: login, API, thay đổi recovery, đăng ký thiết bị mới.
-7. Thông báo cho người dùng và chủ sở hữu tổ chức.
-8. Nếu cần thiết bị thay thế, chạy enrollment mới sau khi xác minh user và policy.
+1. The user or administrator reports the device lost via a verified channel.
+2. Mark the device record LOST/SUSPENDED at the authoritative source.
+3. Revoke the device certificate or credential if necessary.
+4. Revoke associated sessions, refresh tokens, and token/device bindings.
+5. Issue a lock/wipe command via MDM if appropriate and permitted.
+6. Inspect audits from the suspected time of loss: logins, APIs, recovery changes, new device enrollments.
+7. Notify the user and organizational owner.
+8. If a replacement device is needed, run a new enrollment after verifying user and policy.
 
-### Thu hồi có propagation
+### Revocation requires propagation
 
-Một device có thể được cache ở gateway, API, token verifier hoặc policy engine. Cần đo thời gian từ lúc revoke được commit tới khi mọi điểm thực thi từ chối proof của thiết bị.
+A device may be cached at gateways, APIs, token verifiers, or policy engines. Measure the time from when a revocation commits until every enforcement point rejects the device's proof.
 
-Với certificate, xử lý CRL/OCSP hoặc cơ chế revocation tương ứng. Với public key registry, cần cập nhật trạng thái và vô hiệu hóa cache. Không coi việc xóa thiết bị khỏi UI quản trị là đã thu hồi toàn bộ quyền.
+For certificates, handle CRL/OCSP or equivalent revocation mechanisms. For public key registries, update status and invalidate caches. Never treat deleting a device from an admin UI as full privilege revocation.
 
 ### Recovery
 
-Người dùng mất thiết bị không nên được phép đăng ký thiết bị mới chỉ bằng một email dễ bị chiếm. Quy trình recovery có thể yêu cầu:
+Users who lose a device should not be allowed to enroll a new device solely via a compromise-prone email. Recovery workflows may require:
 
-- Passkey/credential dự phòng;
-- Xác minh lại qua IdP doanh nghiệp;
-- Helpdesk với kiểm tra danh tính và phê duyệt độc lập;
-- Quản trị viên tenant xác nhận theo policy;
-- Thời gian chờ, cảnh báo và giới hạn giao dịch sau recovery.
+- Backup passkey/credential;
+- Re-verification via the corporate IdP;
+- Helpdesk with identity verification and independent approval;
+- Tenant administrator confirmation per policy;
+- Waiting periods, alerts, and post-recovery transaction restrictions.
 
-Recovery phải có assurance tương xứng với enrollment ban đầu. Sau recovery, đánh giá credential cũ, session cũ và thiết bị đã mất; không tự động kích hoạt lại credential chưa được xác minh.
+Recovery must have assurance commensurate with initial enrollment. After recovery, evaluate old credentials, old sessions, and the lost device; never automatically reactivate unverified credentials.
 
-## 14. Thay đổi thiết bị, rotation và chuyển quyền sở hữu
+## 14. Device replacement, rotation, and ownership transfer
 
-### Thay khóa
+### Key rotation
 
-Private key có thể cần thay khi:
+Private keys may need rotation when:
 
-- Thiết bị đổi phần cứng hoặc cài lại OS;
-- Khóa hết vòng đời hoặc thuật toán bị suy yếu;
-- Chứng chỉ sắp hết hạn;
-- Khóa có dấu hiệu bị lộ;
-- Policy yêu cầu rotation định kỳ.
+- Device hardware changes or OS is reinstalled;
+- Keys reach end of lifecycle or algorithms weaken;
+- Certificates approach expiration;
+- Keys show signs of exposure;
+- Policy mandates periodic rotation.
 
-Quy trình rotation nên xác minh thiết bị/owner hiện tại, tạo key pair mới, xác minh proof/attestation, cập nhật public key/certificate và thu hồi khóa cũ. Nếu khóa cũ bị compromise, không giữ overlap chỉ để tiện chuyển đổi.
+Rotation workflows should verify the current device/owner, generate a new key pair, verify proof/attestation, update the public key/certificate, and revoke the old key. If the old key is compromised, do not keep an overlap period merely for transition convenience.
 
-### Chuyển thiết bị sang người dùng khác
+### Transferring a device to another user
 
-Đối với laptop dùng chung hoặc chuyển nhân viên:
+For shared laptops or employee handovers:
 
-1. Kết thúc session và xóa dữ liệu/credential thuộc người dùng cũ theo policy;
-2. Thu hồi hoặc xóa device-user binding cũ;
-3. Xử lý certificate và key cũ;
-4. Kiểm tra MDM ownership/compliance;
-5. Tạo binding mới sau khi xác minh người dùng mới;
-6. Lưu audit cả hành động gỡ liên kết và đăng ký mới.
+1. Terminate sessions and wipe old user data/credentials per policy;
+2. Revoke or remove old device-user bindings;
+3. Handle old certificates and keys;
+4. Check MDM ownership/compliance;
+5. Create a new binding after verifying the new user;
+6. Audit both the unbinding and new enrollment actions.
 
-Không đổi owner ID trên record cũ mà không có bằng chứng. Việc chuyển thiết bị là một sự kiện bảo mật, không chỉ là chỉnh sửa inventory.
+Never overwrite the owner ID on an old record without evidence. Device transfer is a security event, not merely an inventory edit.
 
-## 15. Tín hiệu thiết bị và quyết định risk-based
+## 15. Device signals and risk-based decisions
 
-Một policy engine có thể kết hợp nhiều tín hiệu:
+A policy engine can combine multiple signals:
 
-| Tín hiệu | Có thể cho biết | Không chứng minh |
+| Signal | Can indicate | Does not prove |
 | --- | --- | --- |
-| Device key proof | Client đang kiểm soát private key đã đăng ký | Người dùng cụ thể đang thao tác |
-| Hardware-backed key attestation | Khóa được tạo/giữ trong môi trường đáp ứng profile | Thiết bị hoàn toàn không bị compromise |
-| MDM managed/compliant | Thiết bị đáp ứng trạng thái do MDM báo | Mọi ứng dụng và request đều an toàn |
-| OS version/patch level | Mức cập nhật được báo | Không có lỗ hổng chưa vá |
-| Screen lock/encryption | Một số kiểm soát nền tảng đang bật | Không có malware hoặc session theft |
-| Network/IP reputation | Ngữ cảnh kết nối | Danh tính thiết bị hoặc người dùng |
-| Device age/last seen | Lịch sử sử dụng | Thiết bị hiện còn thuộc người dùng |
-| Location signal | Tín hiệu rủi ro theo ngữ cảnh | Vị trí chính xác hoặc bằng chứng danh tính |
+| Device key proof | Client controls the registered private key | Which specific user is acting |
+| Hardware-backed key attestation | Key generated/held in an environment meeting profile | Device is completely uncompromised |
+| MDM managed/compliant | Device meets MDM-reported state | Every app and request is safe |
+| OS version/patch level | Reported update level | No unpatched vulnerabilities |
+| Screen lock/encryption | Certain platform controls are enabled | No malware or session theft |
+| Network/IP reputation | Connection context | Device or user identity |
+| Device age/last seen | Usage history | Device still belongs to the user |
+| Location signal | Contextual risk signal | Exact location or identity proof |
 
-### Ví dụ policy
+### Policy example
 
 `````````
 authorizeSensitiveAction(user, device, request):
@@ -489,103 +489,103 @@ authorizeSensitiveAction(user, device, request):
     return ALLOW
 `````````
 
-Đây là pseudocode minh họa. Thực tế cần xác định nguồn dữ liệu, freshness, xử lý lỗi MDM và cách đánh giá risk. Nếu compliance service tạm thời không phản hồi, hành vi phải được quy định rõ theo mức rủi ro; không mặc định một tín hiệu cũ vẫn còn hợp lệ vô thời hạn.
+This is illustrative pseudocode. In practice, define data sources, freshness, MDM failure handling, and risk evaluation. If a compliance service is temporarily unresponsive, define behavior clearly by risk level; do not assume stale signals remain valid indefinitely.
 
-## 16. Threat model: tấn công enrollment và device identity
+## 16. Threat model: attacks on enrollment and device identity
 
-| Rủi ro | Mô tả | Kiểm soát |
+| Risk | Description | Controls |
 | --- | --- | --- |
-| **Unauthorized enrollment** | Attacker chiếm session rồi thêm thiết bị của mình | Step-up, transaction binding, notification, rate limit |
-| **Enrollment CSRF** | Browser bị dụ khởi tạo hoặc xác nhận enrollment | CSRF protection, state, user confirmation |
-| **Device impersonation** | Client giả device ID/serial/hostname | Challenge-response bằng private key |
-| **Key extraction** | Private key bị sao chép khỏi thiết bị | Hardware-backed non-exportable key khi phù hợp, OS protection |
-| **Attestation forgery/replay** | Attestation giả hoặc dùng lại bằng chứng cũ | Trust chain, nonce, expiry, profile validation |
-| **Tenant mix-up** | Thiết bị được gắn vào tenant khác | Tenant context server-side và unique binding |
-| **Stale compliance** | Dùng trạng thái MDM cũ để cấp quyền | Freshness, signed assertion, re-evaluation |
-| **Lost device** | Kẻ nhặt được thiết bị tiếp tục dùng session/key | Revoke, remote lock/wipe, short session, user verification |
-| **Shared-device leakage** | User trước để lại session/data cho user sau | Session isolation, auto logout, per-user binding |
-| **Certificate misuse** | Device certificate bị dùng để giả danh user | Tách device identity và user identity |
-| **Weak recovery** | Email/helpdesk yếu hơn enrollment | Recovery assurance, dual control, alerts |
-| **Revocation delay** | Cache/gateway vẫn chấp nhận credential đã revoke | SLA, invalidation, post-revoke monitoring |
-| **Privacy overcollection** | Thu thập serial/location/attestation quá mức | Data minimization, transparency, retention |
+| **Unauthorized enrollment** | Attacker hijacks session and adds their device | Step-up, transaction binding, notifications, rate limits |
+| **Enrollment CSRF** | Browser tricked into initiating or confirming enrollment | CSRF protection, state, user confirmation |
+| **Device impersonation** | Client spoofs device ID/serial/hostname | Private-key challenge-response |
+| **Key extraction** | Private key copied off the device | Hardware-backed non-exportable keys where appropriate, OS protection |
+| **Attestation forgery/replay** | Forged attestation or replaying old evidence | Trust chain, nonce, expiry, profile validation |
+| **Tenant mix-up** | Device bound to a different tenant | Server-side tenant context and unique binding |
+| **Stale compliance** | Using old MDM state to grant access | Freshness, signed assertions, re-evaluation |
+| **Lost device** | Finder continues using session/key | Revoke, remote lock/wipe, short sessions, user verification |
+| **Shared-device leakage** | Prior user leaves session/data for next user | Session isolation, auto-logout, per-user binding |
+| **Certificate misuse** | Device certificate used to impersonate a user | Separate device identity from user identity |
+| **Weak recovery** | Email/helpdesk weaker than enrollment | Recovery assurance, dual control, alerts |
+| **Revocation delay** | Cache/gateway still accepts revoked credential | SLAs, invalidation, post-revocation monitoring |
+| **Privacy overcollection** | Collecting excessive serial/location/attestation data | Data minimization, transparency, retention |
 
-### Giới hạn tin cậy
+### Trust limits
 
-Thiết bị có thể bị compromise sau khi enrollment. Hardware-backed key làm khó việc trích xuất private key nhưng không ngăn attacker điều khiển thiết bị để yêu cầu ký trong lúc thiết bị đang mở khóa hoặc bị chiếm quyền. Vì vậy, cần kết hợp user verification, session controls, device compliance và authorization.
+Devices can be compromised after enrollment. Hardware-backed keys impede private key extraction, yet cannot stop an attacker controlling an unlocked or compromised device from requesting signatures. Therefore, combine user verification, session controls, device compliance, and authorization.
 
-## 17. Tình huống thiết kế: nhân viên đăng ký điện thoại mới
+## 17. Design scenario: employee enrolling a new phone
 
-Nhân viên Mai đang dùng cổng nội bộ trên laptop công ty. Cô muốn thêm điện thoại cá nhân để phê duyệt đăng nhập và nhận thông báo. Cổng cần xác minh người dùng, liên kết điện thoại với đúng tenant và có thể thu hồi khi điện thoại bị mất.
+Employee Mai is using the internal portal on a corporate laptop. She wants to add her personal phone to approve logins and receive notifications. The portal must verify the user, bind the phone to the right tenant, and support revocation if the phone is lost.
 
-### Thiết kế chưa an toàn
+### Insecure design
 
-1. Cổng gửi link email; ai mở link cũng có thể thêm thiết bị.
-2. Ứng dụng lấy model, serial và device name do client gửi rồi coi đó là danh tính thiết bị.
-3. Server không tạo challenge, chỉ lưu public key nhận được.
-4. Thiết bị được đánh dấu managed dù không có MDM evidence.
-5. Khi Mai báo mất điện thoại, chỉ xóa tên thiết bị khỏi giao diện; API vẫn chấp nhận public key.
+1. The portal sends an email link; anyone opening the link can add a device.
+2. The app reads model, serial, and device name sent by the client and treats them as device identity.
+3. The server generates no challenge and simply stores the received public key.
+4. The device is marked managed despite having no MDM evidence.
+5. When Mai reports her phone lost, only the device name is deleted from the UI; the API still accepts the public key.
 
-### Thiết kế lại
+### Redesigned approach
 
-1. Mai đăng nhập bằng passkey trên laptop và thực hiện step-up.
-2. Server tạo enrollment transaction gắn account, tenant, purpose và thời hạn.
-3. Điện thoại tạo key pair; private key được giữ trong keystore phù hợp.
-4. Điện thoại ký challenge enrollment; nếu policy yêu cầu, gửi attestation có nonce.
-5. Enrollment service xác minh proof, attestation và trạng thái account/tenant.
-6. Server lưu public key, key ID, device record và trạng thái **BYOD**; không gán managed nếu chưa có MDM.
-7. Cổng hiển thị thông tin nhận diện phù hợp và gửi thông báo thiết bị mới.
-8. Mỗi lần cần device proof, server tạo challenge mới và xác minh chữ ký; thao tác nhạy cảm vẫn yêu cầu user step-up.
-9. Khi Mai báo mất điện thoại, server đánh dấu LOST, revoke key/session và kiểm tra propagation tới API.
-10. Điện thoại thay thế phải chạy enrollment mới; credential cũ không được tự kích hoạt lại.
+1. Mai logs in with a passkey on her laptop and performs step-up.
+2. The server creates an enrollment transaction bound to account, tenant, purpose, and expiration.
+3. The phone generates a key pair; the private key stays in an appropriate keystore.
+4. The phone signs the enrollment challenge; if policy requires, sends nonce-bound attestation.
+5. The enrollment service verifies proof, attestation, and account/tenant status.
+6. The server stores the public key, key ID, device record, and **BYOD** status; it does not mark managed without MDM.
+7. The portal displays appropriate identifying info and sends a new-device notification.
+8. Whenever device proof is required, the server creates a fresh challenge and verifies the signature; sensitive actions still require user step-up.
+9. When Mai reports her phone lost, the server marks it LOST, revokes keys/sessions, and checks propagation to APIs.
+10. A replacement phone must undergo a new enrollment; old credentials are never auto-reactivated.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Chỉ Mai sau khi xác minh mới có thể thêm thiết bị vào account của mình;
-- Device record gắn đúng tenant và owner;
-- Server xác minh quyền giữ private key, không tin device ID do client khai;
-- Trạng thái BYOD được phân biệt với managed/compliant;
-- Attestation chỉ được dùng trong phạm vi policy đã định;
-- Mất thiết bị làm credential/session cũ bị từ chối theo SLA;
-- Audit không chứa private key, token hoặc dữ liệu cá nhân không cần thiết.
+- Only Mai, after verification, can add a device to her account;
+- The device record binds to the right tenant and owner;
+- The server verifies private key possession without trusting client-declared device IDs;
+- BYOD status is distinguished from managed/compliant;
+- Attestation is used strictly within defined policy bounds;
+- Device loss results in rejection of old credentials/sessions within SLA;
+- Audits contain no private keys, tokens, or unnecessary personal data.
 
-## 18. Bộ kiểm thử chấp nhận
+## 18. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| **Enrollment hợp lệ** | User đã xác thực, key proof hợp lệ | Tạo device record ACTIVE theo policy |
-| **User chưa xác thực** | Gửi yêu cầu enrollment không có transaction hợp lệ | Từ chối |
-| **Step-up thiếu** | Tài khoản rủi ro cao thêm thiết bị mà không reauthenticate | Từ chối hoặc yêu cầu step-up |
-| **Challenge sai** | Ký challenge không thuộc transaction | Từ chối |
-| **Challenge replay** | Gửi lại proof đã dùng | Từ chối |
-| **Challenge hết hạn** | Gửi proof sau TTL | Từ chối |
-| **Sai tenant** | Sửa tenant ID trong request | Server dùng binding đã lưu và từ chối |
-| **Sai owner** | Dùng credential thuộc account khác | Từ chối |
-| **Public key thay đổi** | Gửi proof bằng khóa khác với registry | Từ chối |
-| **Private key unavailable** | Thiết bị không thể chứng minh possession | Từ chối |
-| **Attestation nonce sai** | Attestation không gắn challenge hiện tại | Từ chối nếu policy yêu cầu attestation |
-| **Attestation chain không tin cậy** | Dùng certificate chain ngoài trust store | Từ chối hoặc hạ mức theo policy được phê duyệt |
-| **Attestation absent** | Thiết bị không hỗ trợ attestation | Xử lý đúng nhánh policy, không tự gán hardware-backed |
-| **MDM state spoofing** | Client tự gửi managed=true | Bỏ qua; chỉ dùng nguồn MDM đã xác minh |
-| **Stale compliance** | Assertion compliance đã hết hạn | Yêu cầu refresh hoặc từ chối theo policy |
-| **Device suspended** | Gửi proof từ thiết bị SUSPENDED | Từ chối hoặc giới hạn theo policy |
-| **Device revoked** | Gửi proof từ thiết bị REVOKED | Từ chối tại mọi resource server |
-| **Lost device** | Báo mất rồi tiếp tục gọi API | Credential/session bị chặn theo SLA |
-| **Shared device** | User A logout, User B đăng nhập | Không đọc được session/dữ liệu của A |
-| **Owner transfer** | Đổi owner mà không có quy trình | Từ chối và audit |
-| **Key rotation** | Thêm khóa mới rồi thu hồi khóa cũ | Khóa mới hoạt động; khóa cũ bị từ chối sau mốc |
-| **Certificate expiry** | Dùng certificate hết hạn | mTLS/certificate validation từ chối |
-| **Certificate revoked** | Dùng certificate đã thu hồi | Từ chối theo revocation policy |
-| **Enrollment flood** | Tạo nhiều yêu cầu liên tục | Rate limit và alert |
-| **Audit redaction** | Kiểm tra application/MDM/audit logs | Không có private key, token, secret hoặc attestation payload nhạy cảm không cần thiết |
-| **Recovery** | Mất thiết bị và đăng ký thiết bị thay thế | Chỉ hoàn tất sau recovery assurance và audit |
+| **Valid enrollment** | Authenticated user, valid key proof | Create ACTIVE device record per policy |
+| **Unauthenticated user** | Submit enrollment request without valid transaction | Rejected |
+| **Missing step-up** | High-risk account adds device without re-authentication | Rejected or step-up required |
+| **Wrong challenge** | Sign a challenge not belonging to the transaction | Rejected |
+| **Challenge replay** | Resubmit already-used proof | Rejected |
+| **Expired challenge** | Submit proof after TTL | Rejected |
+| **Wrong tenant** | Tamper with tenant ID in request | Server uses stored binding and rejects |
+| **Wrong owner** | Use credential belonging to another account | Rejected |
+| **Public key changed** | Submit proof using a key differing from registry | Rejected |
+| **Private key unavailable** | Device cannot prove possession | Rejected |
+| **Wrong attestation nonce** | Attestation not bound to current challenge | Rejected if policy requires attestation |
+| **Untrusted attestation chain** | Use certificate chain outside trust store | Rejected or downgraded per approved policy |
+| **Attestation absent** | Device does not support attestation | Follow right policy branch; never auto-mark hardware-backed |
+| **MDM state spoofing** | Client sends `managed=true` | Ignored; use only verified MDM source |
+| **Stale compliance** | Expired compliance assertion | Require refresh or reject per policy |
+| **Device suspended** | Submit proof from SUSPENDED device | Rejected or restricted per policy |
+| **Device revoked** | Submit proof from REVOKED device | Rejected at all resource servers |
+| **Lost device** | Report lost then continue calling API | Credentials/sessions blocked within SLA |
+| **Shared device** | User A logs out, User B logs in | Cannot read A's sessions/data |
+| **Owner transfer** | Change owner without workflow | Rejected and audited |
+| **Key rotation** | Add new key then revoke old key | New key works; old key rejected after cutoff |
+| **Certificate expiry** | Use expired certificate | mTLS/certificate validation rejects |
+| **Certificate revoked** | Use revoked certificate | Rejected per revocation policy |
+| **Enrollment flood** | Generate repeated requests continuously | Rate limited and alerted |
+| **Audit redaction** | Inspect application/MDM/audit logs | No private keys, tokens, secrets, or unnecessary sensitive attestation payloads |
+| **Recovery** | Lose device and register replacement | Completes only after recovery assurance and audit |
 
-Kiểm thử nên bao gồm cả enrollment API, device registry, policy engine, gateway và resource server. Chỉ kiểm tra giao diện hiển thị thiết bị mới không chứng minh thiết bị đã được xác minh hoặc thu hồi thực sự.
+Testing should cover the enrollment API, device registry, policy engine, gateway, and resource servers. Checking only that the UI displays a new device does not prove the device was actually verified or revoked.
 
-## 19. Audit, giám sát và chỉ số vận hành
+## 19. Auditing, monitoring, and operational metrics
 
-Enrollment cần có audit cho cả thay đổi quản trị và hành vi sử dụng thiết bị.
+Enrollment requires auditing for both administrative changes and device usage behavior.
 
-| Event | Trường dữ liệu gợi ý |
+| Event | Suggested data fields |
 | --- | --- |
 | device.enrollment.started | Transaction ID, actor/account reference, tenant, purpose |
 | device.enrollment.approved | Device ID, owner, approver, policy version |
@@ -599,58 +599,58 @@ Enrollment cần có audit cho cả thay đổi quản trị và hành vi sử d
 | device.revoked | Credential reference, actor, reason, propagation status |
 | device.recovery.completed | Recovery method reference, new device reference, approval |
 
-Không ghi private key, secret, raw access token, session cookie hoặc toàn bộ attestation payload nếu không cần. Device serial, hostname, IP và location có thể là dữ liệu nhạy cảm; giới hạn quyền truy cập và retention.
+Never log private keys, secrets, raw access tokens, session cookies, or full attestation payloads unnecessarily. Device serials, hostnames, IPs, and locations can be sensitive data; restrict access and retention.
 
-### Chỉ số nên theo dõi
+### Metrics to track
 
-- **Active device inventory:** số thiết bị ACTIVE theo tenant, owner, platform và management state;
-- **Unowned device count:** thiết bị không có owner chịu trách nhiệm;
-- **Enrollment completion/failure rate:** tỷ lệ hoàn tất và lý do thất bại;
-- **Unauthorized enrollment attempts:** yêu cầu bị từ chối do user/tenant/step-up không hợp lệ;
-- **Attestation rejection rate:** phân loại lỗi trust chain, nonce, format hoặc policy;
-- **Hardware-backed key coverage:** tỷ lệ credential đáp ứng yêu cầu phần cứng trong nhóm policy tương ứng;
-- **Compliance freshness:** tỷ lệ thiết bị có compliance evidence còn mới;
-- **Device proof failure rate:** số lần proof không hợp lệ hoặc replay;
-- **Revocation propagation latency:** thời gian từ commit revoke tới mọi điểm thực thi từ chối;
-- **Post-revocation accepted requests:** request vẫn được chấp nhận sau mốc revoke có hiệu lực;
-- **Lost-device response time:** thời gian từ báo mất tới chặn credential/session;
-- **Recovery abuse rate:** số recovery bất thường hoặc cần ngoại lệ.
+- **Active device inventory:** count of ACTIVE devices by tenant, owner, platform, and management state;
+- **Unowned device count:** devices lacking an accountable owner;
+- **Enrollment completion/failure rate:** completion ratios and failure reasons;
+- **Unauthorized enrollment attempts:** requests rejected due to invalid user/tenant/step-up;
+- **Attestation rejection rate:** breakdown by trust chain, nonce, format, or policy failures;
+- **Hardware-backed key coverage:** percentage of credentials meeting hardware requirements in corresponding policy groups;
+- **Compliance freshness:** percentage of devices with fresh compliance evidence;
+- **Device proof failure rate:** number of invalid or replayed proofs;
+- **Revocation propagation latency:** time from revocation commit until all enforcement points reject;
+- **Post-revocation accepted requests:** requests still accepted after revocation takes effect;
+- **Lost-device response time:** time from loss report to blocking credentials/sessions;
+- **Recovery abuse rate:** anomalous recoveries or those requiring exceptions.
 
-Không tối ưu riêng số lượng thiết bị enrolled hoặc completion rate. Một hệ thống có nhiều thiết bị đăng ký nhưng thiếu owner, không thu hồi được khóa hoặc chấp nhận compliance cũ vẫn có rủi ro lớn.
+Do not optimize solely for enrolled device count or completion rate. A system with many enrolled devices that lack owners, cannot revoke keys, or accept stale compliance remains at severe risk.
 
-## 20. Checklist triển khai Device enrollment
+## 20. Device enrollment implementation checklist
 
-- **Identity bootstrap:** User được xác thực đủ mạnh trước khi thêm thiết bị?
-- **Tenant binding:** Tenant và account được xác định từ server-side context?
-- **Transaction:** Enrollment có challenge, transaction ID, expiry, purpose binding và single-use?
-- **Key generation:** Private key được tạo bằng CSPRNG/keystore phù hợp và không gửi lên server?
-- **Key protection:** Policy có phân biệt hardware-backed và software-backed?
-- **Attestation:** Trust anchor, nonce, format, certificate chain và privacy được xử lý rõ?
-- **Certificate:** CSR, CA profile, EKU/SAN, expiry, renewal và revocation có quy trình?
-- **MDM/UEM:** Managed/compliant lấy từ nguồn có thẩm quyền, có chữ ký/freshness?
-- **Device registry:** Device ID, owner, tenant, key/certificate, status và lịch sử được lưu nhất quán?
-- **Proof of possession:** Challenge-response ràng buộc request, audience, purpose và chống replay?
-- **User/device separation:** Device proof không thay user authentication hoặc authorization?
-- **Lifecycle:** Pending, active, suspended, lost, rejected, expired và revoked có semantics rõ?
-- **Recovery:** Mất thiết bị có recovery đủ mạnh và enrollment mới?
-- **Offboarding:** Disable account/tenant có thu hồi session, credential, certificate và quyền?
-- **Privacy:** BYOD và attestation chỉ thu thập dữ liệu cần thiết?
-- **Monitoring:** Có owner inventory, compliance freshness, revocation latency và alert?
-- **Testing:** Đã thử enrollment trái phép, challenge replay, tenant mix-up, attestation sai, lost device và propagation?
+- **Identity bootstrap:** Is the user sufficiently authenticated before adding a device?
+- **Tenant binding:** Are tenant and account derived from server-side context?
+- **Transaction:** Does enrollment have a challenge, transaction ID, expiry, purpose binding, and single-use semantics?
+- **Key generation:** Is the private key generated via an appropriate CSPRNG/keystore and kept off the server?
+- **Key protection:** Does policy distinguish hardware-backed from software-backed keys?
+- **Attestation:** Are trust anchors, nonces, formats, certificate chains, and privacy handled explicitly?
+- **Certificate:** Are CSR, CA profile, EKU/SAN, expiry, renewal, and revocation workflows defined?
+- **MDM/UEM:** Is managed/compliant state fetched from an authoritative source with signature/freshness?
+- **Device registry:** Are device ID, owner, tenant, key/certificate, status, and history stored consistently?
+- **Proof of possession:** Does challenge-response bind request, audience, purpose, and prevent replay?
+- **User/device separation:** Does device proof avoid replacing user authentication or authorization?
+- **Lifecycle:** Do pending, active, suspended, lost, rejected, expired, and revoked states have clear semantics?
+- **Recovery:** Does device loss have strong recovery and fresh enrollment?
+- **Offboarding:** Does disabling an account/tenant revoke sessions, credentials, certificates, and privileges?
+- **Privacy:** Do BYOD and attestation collect only necessary data?
+- **Monitoring:** Are owner inventory, compliance freshness, revocation latency, and alerts tracked?
+- **Testing:** Were unauthorized enrollment, challenge replay, tenant mix-up, invalid attestation, lost devices, and propagation tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Device enrollment khác credential enrollment và MDM enrollment như thế nào?
-2. Vì sao device ID hoặc serial number do client gửi không đủ để chứng minh thiết bị?
-3. Challenge-response chứng minh điều gì về private key?
-4. Attestation có thể chứng minh thuộc tính nào và không chứng minh được điều gì?
-5. Device certificate khác user certificate ở mục đích và cách dùng nào?
-6. Vì sao một thiết bị đã enrollment vẫn cần kiểm tra compliance và trạng thái hiện tại?
-7. Khi mất thiết bị, vì sao chỉ xóa record khỏi UI là chưa đủ?
-8. Làm thế nào để hỗ trợ BYOD mà không thu thập quá mức dữ liệu cá nhân?
-9. Vì sao device proof không thay thế xác thực người dùng?
-10. Cần đo chỉ số nào để biết revocation đã lan tới mọi resource server?
+1. How does device enrollment differ from credential enrollment and MDM enrollment?
+2. Why are client-sent device IDs or serial numbers insufficient to prove a device?
+3. What does challenge-response prove about the private key?
+4. Which properties can attestation prove, and what can it not prove?
+5. How does a device certificate differ from a user certificate in purpose and usage?
+6. Why does an already-enrolled device still require compliance and current-state checks?
+7. When a device is lost, why is simply deleting the record from the UI insufficient?
+8. How can BYOD be supported without overcollecting personal data?
+9. Why does device proof not replace user authentication?
+10. Which metrics should be measured to know revocation has propagated to all resource servers?
 
-## Kết luận
+## Conclusion
 
-**Device enrollment thiết lập mối liên kết có thể kiểm chứng giữa thiết bị, credential, người dùng và tổ chức.** Một quy trình an toàn xác minh người dùng trước khi thêm thiết bị, tạo khóa phù hợp, kiểm tra proof of possession và attestation theo policy, lưu device record có tenant/owner rõ ràng, rồi đánh giá compliance và trạng thái thiết bị trong suốt vòng đời. Device certificate, MDM enrollment và passkey có vai trò khác nhau; không nên dùng một tín hiệu để thay thế mọi lớp tin cậy. Khi thiết bị mất, đổi owner hoặc bị compromise, hệ thống phải thu hồi khóa, certificate, session và quyền ở mọi điểm thực thi theo thời hạn đo được. Enrollment chỉ là điểm bắt đầu của quản lý niềm tin thiết bị; quyền truy cập vẫn cần xác thực người dùng, authorization và đánh giá rủi ro ở thời điểm sử dụng.
+**Device enrollment establishes a verifiable binding among a device, credential, user, and organization.** A secure process verifies the user before adding a device, generates appropriate keys, validates proof of possession and attestation per policy, stores device records with explicit tenant/owner bindings, and continuously evaluates compliance and device state across its lifecycle. Device certificates, MDM enrollment, and passkeys serve distinct roles; no single signal should replace all trust layers. When a device is lost, changes owner, or is compromised, the system must revoke keys, certificates, sessions, and privileges across all enforcement points within a measurable deadline. Enrollment is only the starting point of device trust management; access still requires user authentication, authorization, and risk evaluation at the time of use.

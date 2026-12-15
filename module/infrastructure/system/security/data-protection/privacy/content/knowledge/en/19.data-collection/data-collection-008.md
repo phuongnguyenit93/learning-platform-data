@@ -1,307 +1,307 @@
-# Thu thập qua telemetry và thiết bị
+# Collection via Telemetry and Devices
 
-> **Chương:** Thu thập dữ liệu  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động.  
-> **Trọng tâm:** Cách phần mềm thu dữ liệu qua **telemetry**, trình duyệt, hệ điều hành, thiết bị, cảm biến và SDK; cách xác định mục đích, thu tối thiểu, thực thi lựa chọn và kiểm chứng những gì thực sự rời thiết bị. Không coi dữ liệu máy hoặc log kỹ thuật là tự động “vô danh” hay được phép dùng cho mọi mục đích.
+> **Chapter:** Data Collection  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy throughout the personal data lifecycle, from purpose specification, minimization, transparent notice, and data subject rights to Privacy by Design, sharing, retention, deletion, and impact assessments.  
+> **Focus:** How software collects data via **telemetry**, browsers, operating systems, devices, sensors, and SDKs; how to specify purposes, minimize capture, enforce choices, and verify what actually leaves the device. Never assume machine data or technical logs are automatically "anonymous" or permitted for every purpose.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích sự khác nhau giữa **telemetry vận hành**, **telemetry bảo mật**, **analytics sản phẩm**, **dữ liệu thiết bị**, **dữ liệu cảm biến** và **dữ liệu suy luận**.
-2. Xác định khi nào một dữ liệu kỹ thuật có thể là **dữ liệu cá nhân** vì nhận diện hoặc liên kết được với một người, kể cả khi không có họ tên/email.
-3. Lập bản đồ **nguồn thu → SDK/client → collector → broker → consumer → warehouse/vendor → retention**, bao gồm bộ đệm và luồng phát sinh trước khi có lựa chọn.
-4. Phân biệt **quyền truy cập thiết bị do hệ điều hành/trình duyệt cấp**, **lựa chọn/consent cho mục đích xử lý**, **căn cứ pháp lý** và **quyền của chủ thể dữ liệu**.
-5. Thiết kế event contract có **purpose ID, field allowlist, loại dữ liệu, mức chi tiết, thời hạn và người nhận** rõ ràng.
-6. Áp dụng **privacy by default**, giảm chi tiết/sampling/tổng hợp theo ngữ cảnh, và tránh fingerprinting hoặc định danh bền vững không cần thiết.
-7. Kiểm soát SDK và sự kiện **trước khi lựa chọn hợp lệ**, khi người dùng từ chối, rút lại, đổi tài khoản hoặc hoạt động offline.
-8. Thiết kế kiểm tra tại **client, API, queue worker, batch, cache và vendor**, không phụ thuộc duy nhất vào một công tắc UI.
-9. Xây dựng test và bằng chứng xác nhận dữ liệu thu thực tế, đánh giá rủi ro, DPIA/PIA khi cần và xử lý sự cố thu thập vượt phạm vi.
+1. Explain the differences between **operational telemetry**, **security telemetry**, **product analytics**, **device data**, **sensor data**, and **inferred data**.
+2. Identify when technical data can be **personal data** because it identifies or links to a person, even without names or emails.
+3. Map **collection origin → SDK/client → collector → broker → consumer → warehouse/vendor → retention**, including buffers and flows occurring before user choices.
+4. Distinguish **device permissions granted by the OS/browser**, **choice/consent for processing purposes**, **legal basis**, and **data subject rights**.
+5. Design event contracts with clear **purpose IDs, field allowlists, data categories, granularity, retention, and recipients**.
+6. Apply **privacy by default**, reducing granularity/sampling/aggregation contextually, and avoiding unnecessary fingerprinting or persistent IDs.
+7. Control SDKs and events **prior to valid choice**, and when users decline, withdraw, switch accounts, or operate offline.
+8. Design checks at **client, API, queue worker, batch, cache, and vendor**, without relying solely on a UI toggle.
+9. Build tests and evidence verifying actual collected data, assess risks, conduct DPIAs/PIAs when needed, and handle out-of-scope collection incidents.
 
-## 1. Tình huống mở đầu: “Chúng tôi chỉ ghi telemetry”
+## 1. Opening Scenario: "We Only Log Telemetry"
 
-Một ứng dụng học trực tuyến ra mắt màn hình **“Không tham gia phân tích sử dụng”**. Người học A tắt lựa chọn này. Nhóm Product cho rằng đã bảo vệ quyền riêng tư vì giao diện hiển thị **OFF**.
+An online learning app launches a screen **"Opt out of usage analytics."** Learner A turns this option off. Product assumes privacy is protected because the UI displays **OFF**.
 
-Nhưng SDK analytics được khởi tạo ngay khi app mở và đã tự gửi:
+Yet the analytics SDK initialized immediately on app launch and already transmitted:
 
-- thời gian mở ứng dụng, màn hình đã xem và sự kiện click;
-- mã cài đặt ứng dụng có thể duy trì qua nhiều phiên;
-- địa chỉ IP do server hoặc nhà cung cấp quan sát;
-- phiên bản hệ điều hành, mẫu thiết bị, ngôn ngữ và kích thước màn hình;
-- sự kiện lỗi kèm một phần URL hoặc nội dung nhập;
-- mã người dùng sau khi đăng nhập;
-- dữ liệu trong queue được gửi lại khi có mạng.
+- app launch time, viewed screens, and click events;
+- an app installation ID persistent across sessions;
+- IP address observed by servers or providers;
+- OS version, device model, language, and screen size;
+- error events carrying partial URLs or typed input;
+- user ID after login;
+- queued events re-sent upon regaining connectivity.
 
-Nhóm phát triển phản hồi: “Đó chỉ là **telemetry**, không phải hồ sơ cá nhân”. Kết luận này **không an toàn**. Kết hợp nhiều tín hiệu có thể liên kết các phiên hoặc nhận ra cùng một người. Một số SDK còn có cơ chế tự thu thập mà đội sản phẩm chưa cấu hình rõ.
+Engineering responds: "That's just **telemetry**, not a personal profile." This conclusion is **unsafe**. Combining signals links sessions or recognizes the same person. Some SDKs also auto-collect fields the product team never explicitly configured.
 
-> **Bài học quan trọng:** Tên gọi “telemetry”, “diagnostics”, “device metadata” hay “anonymous events” không quyết định bản chất dữ liệu hoặc điều kiện xử lý. Hãy xem **giá trị thực, khả năng liên kết, mục đích, bên nhận, thời hạn và tác động với cá nhân**.
+> **Key Lesson:** Labels like "telemetry," "diagnostics," "device metadata," or "anonymous events" do not determine the nature of data or processing conditions. Look at **actual values, linkability, purpose, recipients, retention, and individual impact**.
 
-Vấn đề cần giải không phải xóa toàn bộ logging. Hệ thống vẫn có thể cần số liệu về lỗi và bảo mật một cách có căn cứ, tối thiểu và an toàn. Vấn đề là **không trộn một cách vô hình các mục đích khác nhau vào cùng pipeline**.
+The goal is not deleting all logging. Systems may legitimately need error and security metrics with proper basis, minimization, and safeguards. The problem is **invisibly mixing distinct purposes into the same pipeline**.
 
-## 2. Telemetry và dữ liệu thiết bị là gì?
+## 2. What Are Telemetry and Device Data?
 
-**Telemetry** là thông tin được phần mềm hoặc thiết bị ghi nhận để hiểu trạng thái, hiệu năng, lỗi, cách sử dụng hoặc hành vi hệ thống. Thuật ngữ này mô tả **nguồn/cách ghi nhận** chứ không phải căn cứ pháp lý.
+**Telemetry** is information software or devices record to understand system state, performance, errors, usage, or behavior. The term describes **the recording mechanism/source**, not a legal basis.
 
-**Dữ liệu thiết bị** là những thông tin liên quan tới thiết bị hoặc môi trường chạy ứng dụng: nền tảng, cấu hình, thông số kỹ thuật, định danh, mạng, khả năng truy cập cảm biến và tín hiệu từ phần cứng.
+**Device data** is information relating to the device or runtime environment: platform, configuration, hardware specs, identifiers, network info, sensor capabilities, and hardware signals.
 
-### 2.1. Các nhóm cần tách
+### 2.1. Groups to Separate
 
-| Nhóm | Ví dụ | Câu hỏi privacy |
+| Category | Examples | Privacy Questions |
 | --- | --- | --- |
-| **Operational telemetry** | API latency, lỗi, CPU, số request, phiên bản app | Có cần ID người dùng hoặc raw payload để đo trạng thái không? |
-| **Security telemetry** | Lần đăng nhập thất bại, tín hiệu bất thường, audit quyền truy cập | Có giới hạn mục đích bảo mật, dữ liệu và thời hạn không? |
-| **Product analytics** | Màn hình được xem, nút được nhấn, funnel học tập | Mục đích, điều kiện thu thập và quyền lựa chọn được xác định chưa? |
-| **Crash diagnostics** | Crash stack, lỗi thread, phiên bản máy, breadcrumbs | Stack/log có chứa token, URL, nội dung bài học hay dữ liệu riêng tư không? |
-| **Device metadata** | Loại máy, hệ điều hành, ngôn ngữ, múi giờ, cấu hình | Tổ hợp có thể giúp fingerprinting hoặc suy ra thông tin cá nhân không? |
-| **Sensor data** | Vị trí, camera, micro, cảm biến vận động, sức khỏe | Có thực sự cần tín hiệu chi tiết, liên tục và lưu giữ không? |
-| **Network metadata** | IP, hostname, user-agent, request IDs | Ai thấy thông tin? Có liên kết được với tài khoản/phiên không? |
-| **Derived telemetry** | Điểm tương tác, nhóm hành vi, dự đoán bỏ học | Hồ sơ suy luận có ảnh hưởng đến cá nhân và cần quyền/kiểm soát riêng không? |
+| **Operational telemetry** | API latency, errors, CPU, request counts, app version | Are user IDs or raw payloads needed to measure health? |
+| **Security telemetry** | Failed logins, anomaly signals, access audits | Bounded strictly to security purpose, minimal fields, retention? |
+| **Product analytics** | Screens viewed, buttons tapped, study funnels | Purpose, collection conditions, and choice rights defined? |
+| **Crash diagnostics** | Crash stacks, thread errors, OS builds, breadcrumbs | Do stacks/logs hold tokens, URLs, lesson text, or private data? |
+| **Device metadata** | Hardware model, OS, language, timezone, config | Could combinations enable fingerprinting or infer personal info? |
+| **Sensor data** | Location, camera, microphone, motion, health sensors | Are continuous, detailed signals and storage genuinely needed? |
+| **Network metadata** | IP, hostname, user-agent, request IDs | Who sees it? Linkable to accounts/sessions? |
+| **Derived telemetry** | Engagement scores, behavioral cohorts, dropout predictions | Do inferred profiles impact individuals and need dedicated rights/controls? |
 
-Những nhóm này **có thể giao nhau**. Một event mở bài học phục vụ báo cáo vận hành có thể đồng thời được gửi cho quảng cáo nếu không có kiểm soát. Khi đó cần tách theo **mục đích** và **quyền của bên nhận**, không lấy nhãn “vận hành” để bao phủ hành vi khác.
+These groups **can overlap**. A lesson-open event serving operational reports can simultaneously reach ad systems if uncontrolled. Separate by **purpose** and **recipient permissions**, never using "operations" to cover unrelated behaviors.
 
-### 2.2. Telemetry có thể được tạo ở đâu?
+### 2.2. Where Can Telemetry Be Generated?
 
-- Trình duyệt: page view, network timing, JavaScript error, cookie/local storage, API trình duyệt trong phạm vi cho phép.
-- Ứng dụng mobile: sự kiện UI, crash reporter, SDK, mã cài đặt, permission API, tín hiệu hệ điều hành.
-- Desktop/thiết bị chuyên dụng: tiến trình, lỗi, cấu hình và tín hiệu phần cứng.
-- Gateway và server: IP/headers, trace, request metadata, authentication events, exception.
-- Message broker và worker: retry, queue lag, consumer outcome, nội dung message nếu logging sai.
-- Nhà cung cấp: analytics, error monitoring, push notification, CDN, anti-abuse và cloud observability.
+- Browsers: page views, network timings, JS errors, cookies/local storage, permitted browser APIs.
+- Mobile apps: UI events, crash reporters, SDKs, install IDs, permission APIs, OS signals.
+- Desktop/specialized devices: processes, errors, configurations, hardware signals.
+- Gateways and servers: IPs/headers, traces, request metadata, auth events, exceptions.
+- Message brokers and workers: retries, queue lags, consumer outcomes, message bodies if mislogged.
+- Vendors: analytics, error monitoring, push notifications, CDNs, anti-abuse, cloud observability.
 
-Dữ liệu thu từ phía server vẫn có thể là dữ liệu thiết bị hoặc dữ liệu cá nhân; việc client không gọi một SDK không đồng nghĩa server không quan sát IP hoặc user-agent.
+Server-side collection can still capture device or personal data; avoiding a client SDK does not stop servers from observing IPs or user-agents.
 
-## 3. Vì sao metadata kỹ thuật có thể là dữ liệu cá nhân?
+## 3. Why Technical Metadata Can Be Personal Data
 
-Một giá trị không cần trực tiếp chứa tên để nhận diện hoặc liên kết tới cá nhân. Cần xem **khả năng định danh bằng những phương tiện hợp lý trong ngữ cảnh** và luật áp dụng.
+A value need not contain a name directly to identify or link to an individual. Evaluate **identifiability via reasonable means in context** and applicable law.
 
-### 3.1. Những trường có rủi ro liên kết
+### 3.1. Fields with Linkage Risks
 
-| Trường hoặc nhóm | Rủi ro khi kết hợp | Ghi chú thiết kế |
+| Field or Group | Risk When Combined | Design Note |
 | --- | --- | --- |
-| `account_id`, `learner_id` | Liên kết trực tiếp với hồ sơ người học | Chỉ gửi khi mục đích thực sự cần |
-| Cookie ID, installation ID, advertising ID | Nối nhiều sự kiện/phiên thành lịch sử dài hạn | Xem phạm vi, khả năng reset và điều kiện áp dụng |
-| IP hoặc network metadata | Có thể hỗ trợ xác định mạng, khu vực hoặc truy vết phiên | Không mặc nhiên vô danh; có thể cần phục vụ an ninh trong phạm vi riêng |
-| User-agent, model máy, màn hình, font, ngôn ngữ | Tổ hợp có thể hỗ trợ fingerprinting | Không thu và kết hợp trường chỉ để tạo ID ổn định nếu không cần |
-| GPS và lịch sử thời gian | Suy luận nhà, nơi học/làm, thói quen, địa điểm nhạy cảm | Ưu tiên độ chi tiết tối thiểu và không giữ lịch sử khi không cần |
-| Crash stack, URL, query params | Có thể vô tình chứa email, token, tên khóa học hoặc nội dung riêng | Sanitization và allowlist trước khi ghi |
-| Tín hiệu sử dụng liên tục | Tạo hồ sơ hành vi, suy luận sở thích hoặc đặc điểm nhạy cảm | Phải xác định mục đích, quyền và hậu quả đối với cá nhân |
+| `account_id`, `learner_id` | Direct link to learner profile | Send only when purpose genuinely needs it |
+| Cookie ID, installation ID, advertising ID | Links events/sessions into long-term history | Review scope, reset ability, and applicable conditions |
+| IP or network metadata | Helps identify networks, regions, or trace sessions | Not anonymous by default; may serve security within dedicated scope |
+| User-agent, device model, screen, fonts, language | Combinations enable fingerprinting | Never collect and combine fields just to build stable IDs needlessly |
+| GPS and timestamp history | Infers home, workplace, habits, sensitive visits | Prefer minimal precision and avoid storing history unless needed |
+| Crash stacks, URLs, query params | May leak emails, tokens, course titles, or private text | Sanitize and allowlist before writing |
+| Continuous usage signals | Builds behavioral profiles, infers interests or sensitive traits | Define purpose, rights, and consequences for individuals |
 
-**Mã giả danh (pseudonymous ID)** giúp giảm hiển thị định danh trực tiếp trong một số trường hợp, nhưng vẫn có thể là dữ liệu cá nhân nếu có khả năng liên kết trở lại. **Hash một email** cũng không tự biến dữ liệu thành ẩn danh.
+**Pseudonymous IDs** reduce direct visibility in some settings yet remain personal data if linkable back. **Hashing an email** likewise does not turn data anonymous automatically.
 
-### 3.2. Suy luận có thể nhạy cảm hơn trường nguồn
+### 3.2. Inferences Can Be More Sensitive Than Source Fields
 
-Một chuỗi sự kiện “mở khóa học X lúc 23:00, xem bài Y, học lại chương Z” có thể cho phép suy luận tình trạng học tập hoặc sở thích nhạy cảm. Một bảng điểm “nguy cơ bỏ học” được tạo từ telemetry có thể ảnh hưởng cơ hội của người học nếu dùng cho quyết định quan trọng.
+A sequence "opened Course X at 23:00, viewed Lesson Y, repeated Module Z" can allow inferring learning challenges or sensitive interests. A "dropout risk" score generated from telemetry can harm learner opportunities if used for consequential decisions.
 
-Do đó đánh giá privacy không chỉ xem **raw event** mà còn xem **dữ liệu dẫn xuất và quyết định downstream**.
+Thus privacy reviews must inspect **derived data and downstream decisions**, not only **raw events**.
 
-## 4. Bắt đầu từ mục đích trước khi chọn công cụ đo
+## 4. Start with Purpose Before Picking Measurement Tools
 
-Câu hỏi thiết kế đầu tiên không phải “SDK nào dễ tích hợp?” mà là **“Cần biết điều gì để thực hiện mục đích nào?”**
+The first design question is not "Which SDK is easiest to integrate?" but **"What do we need to know, and for which purpose?"**
 
-### 4.1. Ví dụ nền tảng học tập
+### 4.1. Learning Platform Examples
 
-| Nhu cầu | Dữ liệu có thể đủ | Dữ liệu có thể dư | Giải pháp ít xâm phạm |
+| Need | Potentially Sufficient Data | Potentially Excess Data | Less Intrusive Solution |
 | --- | --- | --- | --- |
-| Đo tỷ lệ API lỗi | Endpoint dạng template, status, latency, thời điểm gần đúng | Nội dung request, email, token, lịch sử bài học | Metric tổng hợp theo route/status |
-| Xác định tính năng hay lỗi | Mã lỗi, build version, trạng thái module | Crash dump không lọc, toàn bộ màn hình và text người dùng | Sanitized stack và error category |
-| Đo số lượt hoàn thành khóa học tổng thể | Số lượng theo khóa học/thời gian đủ lớn | ID ổn định của từng người trong báo cáo cuối | Tổng hợp tại nguồn hoặc xử lý có giới hạn |
-| Gợi ý lộ trình tùy chọn | Chủ đề đã học, sở thích tự chọn | Vị trí GPS, lịch sử email, mọi tương tác | Purpose-specific event/feature store |
-| Đặt thời gian nhắc bài theo múi giờ | Múi giờ của hệ thống hoặc lựa chọn thủ công | GPS chính xác liên tục | Không xin quyền vị trí |
-| Bảo vệ tài khoản | Sự kiện xác thực, tín hiệu rủi ro thích hợp | Toàn bộ dữ liệu cảm biến và nội dung học | Tối thiểu hóa theo threat model và căn cứ phù hợp |
+| Measure API error rate | Route template, status, latency, coarse timestamp | Request body, email, token, lesson history | Aggregated metrics by route/status |
+| Identify buggy feature | Error code, build version, module state | Unfiltered crash dump, full screen and user text | Sanitized stack and error category |
+| Count overall course completions | Counts per sufficiently large course/period | Per-person stable IDs in final reports | Source aggregation or bounded processing |
+| Optional path recommendations | Completed topics, user-selected interests | GPS location, email history, all clicks | Purpose-specific event/feature store |
+| Schedule reminders by timezone | System timezone or manual selection | Continuous precise GPS | Do not request location permission |
+| Protect accounts | Auth events, proportionate risk signals | All sensor data and study content | Minimize per threat model and valid basis |
 
-Một mục đích có thể có căn cứ xử lý độc lập, hoặc yêu cầu sự đồng ý/điều kiện khác theo luật áp dụng. **Không giả định mọi telemetry đều cần consent, cũng không giả định mọi telemetry được miễn consent vì có tính kỹ thuật.**
+A purpose may have an independent processing basis, or require consent/other conditions under applicable law. **Never assume all telemetry needs consent, nor assume all telemetry is consent-exempt just for being technical.**
 
-### 4.2. Mô tả mục đích đủ cụ thể
+### 4.2. Describe Purposes Specifically
 
-**Không rõ:** “Thu thập dữ liệu để cải thiện trải nghiệm và bảo đảm chất lượng”.
+**Vague:** "Collect data to improve experience and ensure quality."
 
-**Rõ hơn:** “Thu các mã lỗi và thời gian phản hồi đã được giảm chi tiết để phát hiện API đang lỗi, giữ theo chính sách giám sát dịch vụ”; hoặc “thu sự kiện sử dụng tính năng tùy chọn khi điều kiện xử lý được đáp ứng, phục vụ phân tích cách dùng ứng dụng”.
+**Clearer:** "Collect reduced error codes and response latencies to detect failing APIs, retained per service monitoring policy"; or "collect optional feature-usage events when processing conditions are met, for app usage analysis."
 
-Mục đích khác nhau dẫn tới **nguồn, trường, bên nhận, retention và quyền kiểm soát khác nhau**.
+Different purposes yield **different sources, fields, recipients, retention, and controls**.
 
-### 4.3. Không mở rộng mục đích bằng cách đổi tên event
+### 4.3. Do Not Expand Purpose by Renaming Events
 
-Một event `security.login_failed` được thu để phát hiện bất thường không nên tự được chuyển sang hệ thống nhắm quảng cáo chỉ bằng việc đổi `event_type`. Tái sử dụng dữ liệu cần được đánh giá theo mục đích ban đầu, luật áp dụng và điều kiện thực tế.
+A `security.login_failed` event collected for anomaly detection cannot be piped into ad targeting simply by renaming `event_type`. Data reuse must be evaluated against original purpose, applicable law, and real conditions.
 
-## 5. OS permission, sự đồng ý và quyền dữ liệu: ba lớp riêng biệt
+## 5. OS Permissions, Consent, and Data Rights: Three Separate Layers
 
-Một ứng dụng xin quyền camera, micro hoặc vị trí thông qua hộp thoại hệ điều hành. Việc người dùng chọn **Allow** ở hộp thoại đó **không tự chứng minh** họ đã đồng ý hợp lệ cho mọi mục đích xử lý tiếp theo.
+An app requests camera, microphone, or location via OS dialogs. Clicking **Allow** there **does not prove** valid consent for all subsequent processing purposes.
 
-| Lớp | Điều được kiểm soát | Ví dụ |
+| Layer | What Is Controlled | Example |
 | --- | --- | --- |
-| **OS/browser permission** | Quyền kỹ thuật để ứng dụng truy cập API, phần cứng hoặc một nhóm dữ liệu | Cho phép dùng micro trong tính năng ghi âm phát âm. |
-| **Lựa chọn hoặc consent theo mục đích** | Quyết định của cá nhân đối với hoạt động xử lý trong phạm vi luật/thiết kế áp dụng | Cho phép gửi bản ghi âm tới dịch vụ chấm phát âm trực tuyến thay vì xử lý cục bộ, khi có điều kiện tương ứng. |
-| **Căn cứ và nghĩa vụ pháp lý** | Điều kiện tổ chức được xử lý, thông báo, lưu, chia sẻ và đáp ứng quyền | Bên nào quyết định mục đích, dữ liệu được giữ bao lâu, yêu cầu xóa xử lý ra sao. |
+| **OS/browser permission** | Technical permission for app to access API, hardware, or data group | Allow microphone in pronunciation practice feature. |
+| **Purpose-based choice or consent** | Individual's decision on a processing activity under applicable law/design | Allow sending voice clips to cloud pronunciation scoring instead of local processing, under matching conditions. |
+| **Legal basis and obligations** | Conditions permitting processing, notice, storage, sharing, and rights fulfillment | Who decides purpose, retention duration, how erasure requests execute. |
 
-### 5.1. Ví dụ camera
+### 5.1. Camera Example
 
-Người học mở bài tập quét mã QR chứng chỉ và cấp quyền camera. App chỉ cần đọc mã QR trong phiên; **không tự có quyền**:
+A learner opens a certificate QR scanner and grants camera access. The app only needs to read the QR code in-session; it **does not gain rights to**:
 
-- ghi video liên tục;
-- gửi ảnh nền tới analytics;
-- lưu toàn bộ khung hình;
-- bật camera ở các màn hình khác;
-- dùng hình ảnh để xây mô hình nhận dạng người.
+- record continuous video;
+- send background frames to analytics;
+- store all captured frames;
+- keep camera active on other screens;
+- use images to build facial recognition models.
 
-Thiết kế nên thu **kết quả đã quét** khi đủ cho chức năng, đóng tài nguyên camera sau khi sử dụng và tránh lưu khung hình thừa.
+Design to extract **only the scanned value** when sufficient, release the camera resource immediately, and avoid storing unneeded frames.
 
-### 5.2. Ví dụ vị trí
+### 5.2. Location Example
 
-Nếu mục đích chỉ là đặt múi giờ, hãy ưu tiên múi giờ hệ thống hoặc lựa chọn người dùng. Nếu một chức năng thật sự cần vị trí, phải phân biệt **vị trí chính xác/gần đúng**, tần suất, thời gian theo dõi và cách xử lý khi người dùng từ chối.
+If the goal is merely setting timezone, prefer system timezone or manual selection. If a feature truly needs location, distinguish **precise vs. approximate**, frequency, tracking duration, and behavior when users decline.
 
-### 5.3. Từ chối quyền không có nghĩa được “lách” bằng fingerprinting
+### 5.3. Refusing Permission Does Not Authorize Fingerprinting Workarounds
 
-Nếu người dùng từ chối quyền vị trí, không nên âm thầm dựng vị trí tương đương bằng các tín hiệu khác cho cùng một mục đích mà chưa đánh giá điều kiện xử lý. Một thiết kế hỗ trợ người dùng phải cung cấp **phương án phù hợp, thông báo đúng và giới hạn thu** thay vì tìm cách vượt quyết định.
+If a user denies location permission, never silently reconstruct equivalent location via other signals for the same purpose without assessing processing conditions. User-respecting design provides **graceful fallbacks, honest notices, and collection limits** instead of circumventing user choices.
 
-## 6. Các nguồn telemetry trên thiết bị và bề mặt rủi ro
+## 6. Device Telemetry Sources and Risk Surfaces
 
-### 6.1. Trình duyệt
+### 6.1. Browsers
 
-Các công cụ có thể thu page URL, referrer, viewport, tương tác UI, lỗi JavaScript hoặc timing. Một số thông tin có thể tự phát sinh trong request mạng. Cookies/storage và các kỹ thuật truy cập/ghi thông tin trên thiết bị có thể chịu **quy định riêng tùy khu vực**.
+Tools can capture page URLs, referrers, viewports, UI interactions, JS errors, or timings. Some data arises naturally in network requests. Cookies/storage and techniques accessing/writing device info may carry **jurisdiction-specific rules**.
 
-Rủi ro thực tế: URL hoặc query string chứa mã truy cập/tên email; form autocapture lấy nội dung gõ; session replay ghi thông tin không cần; third-party script thu trước khi người dùng quyết định.
+Real risks: URLs/queries carrying access codes/emails; form autocapture grabbing typed values; session replay capturing unneeded info; third-party scripts collecting prior to user decisions.
 
 ### 6.2. Mobile
 
-SDK có thể phát lifecycle events, crash breadcrumbs, installation identifier, push token hoặc metadata thiết bị. Permission API điều khiển một số nguồn, nhưng **không phải mọi telemetry đều hiện hộp thoại hệ điều hành**.
+SDKs emit lifecycle events, crash breadcrumbs, installation identifiers, push tokens, or device metadata. Permission APIs gate some sources, yet **not all telemetry triggers an OS prompt**.
 
-Rủi ro: SDK khởi tạo trước màn hình quyền riêng tư; app gửi event đã buffer sau khi OFF; trạng thái analytics không đồng bộ khi đổi tài khoản; push token bị dùng sai mục đích.
+Risks: SDK initializing prior to privacy screens; apps flushing buffered events after OFF; analytics states desyncing across account switches; push tokens misused.
 
-### 6.3. Desktop và thiết bị chuyên dụng
+### 6.3. Desktop and Specialized Devices
 
-Ứng dụng có thể đọc môi trường máy, phiên bản hệ điều hành, thành phần phần cứng và thông tin crash. Nếu không cần chẩn đoán chi tiết, chỉ giữ **nhóm cấu hình** thay vì liệt kê định danh phần cứng ổn định.
+Apps can read host environments, OS builds, hardware components, and crash info. When granular diagnostics are unnecessary, keep only **configuration buckets** rather than stable hardware serials.
 
-### 6.4. Backend và hạ tầng
+### 6.4. Backend and Infrastructure
 
-Gateway, CDN, reverse proxy và APM có thể quan sát IP, user-agent, trace ID, route, request body hoặc error stack. Dù người dùng tắt client analytics, một số log kỹ thuật vẫn có thể được xử lý cho mục đích độc lập đã đánh giá; không được vì vậy tái sử dụng chúng làm hồ sơ hành vi tùy chọn.
+Gateways, CDNs, reverse proxies, and APMs observe IPs, user-agents, trace IDs, routes, request bodies, or error stacks. Even when users disable client analytics, certain technical logs may still be processed for an independently assessed purpose; never repurpose them into optional behavioral profiles.
 
-## 7. Cảm biến và tín hiệu nhạy cảm: thu ở độ chi tiết thấp nhất có ích
+## 7. Sensors and Sensitive Signals: Collect at Lowest Useful Granularity
 
-| Tín hiệu | Có thể cần cho | Rủi ro nếu thu quá mức | Phương án thiết kế |
+| Signal | Potentially Needed For | Over-Collection Risk | Design Alternative |
 | --- | --- | --- | --- |
-| **Vị trí** | Chức năng theo địa điểm hoặc múi giờ | Theo dõi nhà, nơi làm việc, địa điểm nhạy cảm | Chọn múi giờ, chỉ lấy vùng/địa điểm khi thật sự cần, không lưu lịch sử mặc định |
-| **Micro** | Ghi âm luyện phát âm | Bắt tiếng người khác hoặc nội dung riêng | Kích hoạt theo thao tác, hiển thị trạng thái, hạn thời gian, xử lý cục bộ khi phù hợp |
-| **Camera** | Quét mã, chụp bài tập | Thu khuôn mặt, bối cảnh xung quanh | Chỉ lấy ảnh/kết quả cần, không upload frame liên tục |
-| **Gia tốc/chuyển động** | Tương tác học tập chuyên biệt | Tạo tín hiệu nhận diện thiết bị hoặc hoạt động | Giảm tần suất, xử lý cục bộ, không gửi raw stream nếu chỉ cần kết quả |
-| **Tín hiệu sức khỏe/sinh trắc** | Tính năng y tế/tiếp cận đặc thù | Nhóm dữ liệu nhạy cảm và tác động nghiêm trọng | Đánh giá chuyên sâu, hạn phạm vi, quyền/điều kiện tương ứng |
-| **Bluetooth/thiết bị gần** | Ghép nối thiết bị học tập | Suy ra vị trí, quan hệ, chuyển động | Chỉ quét khi cần, tránh lưu danh sách thiết bị không liên quan |
-| **Bộ nhớ/dung lượng/cấu hình** | Tối ưu hiệu năng | Tổ hợp hỗ trợ fingerprinting | Dùng nhóm/bucket thay vì các giá trị quá chi tiết |
+| **Location** | Location-based feature or timezone | Tracking home, work, sensitive venues | Use timezone, coarse area/venue only when needed, no default history |
+| **Microphone** | Recording pronunciation practice | Capturing bystanders or private speech | Action-triggered recording, clear indicator, time limit, local processing where fit |
+| **Camera** | Scanning codes, capturing work | Capturing faces, surrounding room | Take only needed image/result, no continuous frame uploads |
+| **Accelerometer/motion** | Specialized learning interactions | Creating device or activity fingerprints | Reduce frequency, process locally, avoid raw streams if result suffices |
+| **Health/biometric signals** | Specialized medical/accessibility features | Sensitive data category and severe harm | Deep assessment, strict scope, matching rights/conditions |
+| **Bluetooth/nearby devices** | Pairing study hardware | Inferring location, relationships, movements | Scan only when needed, avoid saving unrelated device lists |
+| **Memory/storage/specs** | Performance tuning | Combinations aiding fingerprinting | Use coarse buckets instead of exact specs |
 
-**Không thu cảm biến chỉ vì API sẵn có.** Với dữ liệu nhạy cảm, trẻ em hoặc hoạt động theo dõi liên tục, mức xem xét pháp lý và đánh giá tác động có thể cao hơn.
+**Never collect sensors simply because APIs exist.** Sensitive data, children, or continuous monitoring can elevate legal scrutiny and impact assessments.
 
-### 7.1. Event-level thay vì raw stream
+### 7.1. Event-Level Instead of Raw Streams
 
-Nếu cần biết người học đã hoàn thành một bài luyện phát âm, có thể chỉ cần `practice_completed`, thời lượng làm tròn và một kết quả phù hợp. Không mặc định cần lưu toàn bộ audio, spectrogram, chi tiết cường độ âm hoặc video môi trường học.
+To record that a learner finished a pronunciation drill, `practice_completed`, rounded duration, and an appropriate result may suffice. Storing raw audio, spectrograms, decibel timelines, or study-room video is not needed by default.
 
-### 7.2. Xử lý trên thiết bị
+### 7.2. On-Device Processing
 
-Khi chức năng cho phép, xử lý tín hiệu **cục bộ** rồi chỉ gửi kết quả tối thiểu có thể giảm dữ liệu gửi tới server/vendor. Nhưng cần kiểm tra liệu kết quả đó còn là dữ liệu cá nhân, được lưu bao lâu và có thể suy luận gì từ nó.
+Where feasible, processing signals **locally** and sending only minimal results reduces server/vendor data exposure. Still check whether the result remains personal data, how long it is kept, and what can be inferred from it.
 
-## 8. Device identifier, session identifier và fingerprinting
+## 8. Device Identifiers, Session Identifiers, and Fingerprinting
 
-Một tổ chức thường muốn đo số thiết bị, chống gian lận hoặc liên kết phiên học. Tuy nhiên định danh có thể tạo khả năng **theo dõi xuyên thời gian hoặc xuyên ngữ cảnh**.
+Organizations often want device counts, anti-fraud, or session continuity. Yet identifiers enable **tracking across time and contexts**.
 
-### 8.1. Phân biệt các loại ID
+### 8.1. Distinguishing ID Types
 
-| Loại | Ý nghĩa | Điều cần kiểm soát |
+| Type | Meaning | What to Control |
 | --- | --- | --- |
-| `request_id` | Tương quan một lần gọi API | Không dùng làm định danh người dùng lâu dài |
-| `session_id` | Tương quan một phiên đã định nghĩa | TTL, giới hạn scope và thay khi đăng xuất |
-| `installation_id` | Tương quan một bản cài đặt/app instance | Khả năng reset, phạm vi và retention |
-| `account_id` | Liên kết trực tiếp với tài khoản | Chỉ dùng ở mục đích cần xác thực/liên kết tài khoản |
-| `advertising_id` | Mã dùng cho một số chức năng quảng cáo tùy nền tảng | Điều kiện nền tảng/pháp luật và lựa chọn; không coi có thể truy cập mọi lúc |
-| `device_fingerprint` | Tổ hợp nhiều tín hiệu tạo nhận diện | Nguy cơ theo dõi bền vững, phải đánh giá tính cần thiết và điều kiện áp dụng |
-| `trace_id` | Tương quan giao dịch qua service | Không để trace trở thành khóa hồ sơ người dùng lâu dài |
+| `request_id` | Correlates a single API call | Never use as long-term user ID |
+| `session_id` | Correlates one defined session | TTL, scoped boundaries, rotate on logout |
+| `installation_id` | Correlates one app install/instance | Reset ability, scope, and retention |
+| `account_id` | Directly tied to user account | Use only for purposes needing account identity |
+| `advertising_id` | ID for certain ad functions per platform | Platform/legal rules and choices; never assume constant access |
+| `device_fingerprint` | Signal combination creating identification | Persistent tracking risk; must justify necessity and applicable conditions |
+| `trace_id` | Correlates transaction across services | Prevent traces from becoming long-term user profile keys |
 
-### 8.2. Random ID không đồng nghĩa anonymous
+### 8.2. Random IDs Are Not Anonymous
 
-Một chuỗi ngẫu nhiên như `install-8f7...` vẫn có thể là **pseudonymous identifier** nếu nó theo người dùng qua nhiều phiên và được nối với lịch sử hoạt động.
+A random string like `install-8f7...` remains a **pseudonymous identifier** if it follows a user across sessions and links to activity histories.
 
-Xóa tên/email khỏi event nhưng giữ cùng một ID ổn định không tự loại bỏ khả năng tạo hồ sơ cá nhân. Hash cũng có giới hạn tương tự.
+Stripping names/emails from events while keeping a stable ID does not eliminate personal profiling capability. Hashing carries similar limits.
 
-### 8.3. Tránh định danh bền vững khi không cần
+### 8.3. Avoid Persistent IDs When Unneeded
 
-Một nhóm chỉ muốn biết “số lượt crash theo phiên bản app” có thể dùng đếm sự kiện tổng hợp theo phiên bản và mã lỗi, không cần giữ định danh thiết bị qua nhiều tháng.
+A team wanting "crashes per app version" can use aggregate counts per version and error code, without tracking device IDs across months.
 
-Với bài toán phòng chống lạm dụng thực sự cần ID/tín hiệu, xác định **phạm vi bảo mật, thời hạn, hạn quyền và kênh phản đối/quyền tương ứng**, không tái sử dụng chúng cho marketing mặc định.
+Where anti-abuse genuinely needs IDs/signals, define **security scope, retention, access limits, and objection/rights channels**—never reuse them for marketing by default.
 
-### 8.4. Không dùng fingerprinting để vượt lựa chọn
+### 8.4. Never Use Fingerprinting to Bypass Choices
 
-Việc kết hợp font, độ phân giải, ngôn ngữ, thời gian, thông số phần cứng hoặc network để theo dõi một người đã hạn chế cookie/analytics có thể tạo rủi ro đặc biệt. Không tự thay cookie bằng fingerprint rồi tuyên bố ứng dụng “không theo dõi bằng cookie”.
+Combining fonts, resolution, language, clock, hardware specs, or network traits to track someone who restricted cookies/analytics poses severe risk. Never replace cookies with fingerprints and claim "we don't track with cookies."
 
-## 9. Mục đích, căn cứ và trạng thái lựa chọn cần được mô hình hóa
+## 9. Purpose, Basis, and Choice States Must Be Modeled
 
-Một cờ `telemetry_enabled=true` không thể hiện đầy đủ các mục đích xử lý.
+A single `telemetry_enabled=true` flag cannot represent distinct processing purposes.
 
-### 9.1. Ví dụ purpose registry
+### 9.1. Example Purpose Registry
 
-| `purpose_id` | Mục đích | Đầu ra | Cần xác định riêng |
+| `purpose_id` | Purpose | Output | Separate Definitions Needed |
 | --- | --- | --- | --- |
-| `service_reliability` | Phát hiện lỗi và độ trễ thiết yếu | Error count, latency distribution | Căn cứ/điều kiện, dữ liệu tối thiểu, retention |
-| `security_monitoring` | Bảo vệ tài khoản và hạ tầng | Authentication anomaly, access audit | Kiểm soát truy cập, giới hạn mục đích, nghĩa vụ liên quan |
-| `optional_product_analytics` | Phân tích cách sử dụng tính năng | Feature engagement metrics | Consent/lựa chọn và các điều kiện áp dụng |
-| `personalized_learning` | Gợi ý bài học dựa trên tiến độ | Recommendation output | Tín hiệu tối thiểu, lựa chọn, dữ liệu dẫn xuất |
-| `marketing_measurement` | Đo chuyển đổi chiến dịch | Attribution metrics | Điều kiện quảng cáo/tracking, bên nhận, mục đích riêng |
-| `diagnostic_upload` | Hỗ trợ debug trường hợp lỗi cụ thể | Sanitized diagnostics bundle | Phạm vi, quyền/điều kiện, thu theo tình huống |
+| `service_reliability` | Detect essential errors and latency | Error counts, latency distribution | Separate basis/conditions, minimal fields, retention |
+| `security_monitoring` | Protect accounts and infra | Auth anomalies, access audits | Access controls, purpose limits, related duties |
+| `optional_product_analytics` | Analyze feature usage | Feature engagement metrics | Consent/choice and applicable conditions |
+| `personalized_learning` | Recommend lessons from progress | Recommendation outputs | Minimal signals, choices, derived data |
+| `marketing_measurement` | Measure campaign conversions | Attribution metrics | Comms/tracking rules, recipients, separate purpose |
+| `diagnostic_upload` | Debug specific error cases | Sanitized diagnostics bundle | Scope, permissions/conditions, situational capture |
 
-Không có quy tắc phổ quát rằng **service reliability** luôn miễn consent hoặc **optional analytics** luôn cần cùng một cơ chế ở mọi nơi. Hãy xác định theo luật áp dụng, thực tế thu thập và loại công nghệ, trong đó có quy tắc riêng về thiết bị/cookie khi phù hợp.
+There is no universal rule that **service reliability** is always consent-free or **optional analytics** uses the same mechanism everywhere. Determine by applicable law, actual collection, and technology type—including device/cookie rules where applicable.
 
-### 9.2. Ba nguồn quyết định
+### 9.2. Three Sources of Truth
 
-**Purpose policy:** hoạt động nào, dữ liệu và bên nhận nào, căn cứ nào, retention nào.  
-**User choice:** người dùng đã chọn điều gì, phạm vi/phiên bản và thời điểm nào.  
-**Enforcement:** tại điểm thu/xử lý có đáp ứng các điều kiện theo policy không.
+**Purpose policy:** which activity, data, recipients, basis, and retention.  
+**User choice:** what the user chose, scope/version, and timestamp.  
+**Enforcement:** whether collection/processing points meet policy conditions.
 
-Không cho phép client tự gửi `legal_basis=consent` rồi server tin rằng hoạt động hợp lệ.
+Never allow clients to pass `legal_basis=consent` and have the server blindly trust validity.
 
-## 10. Privacy by Default: trước khi người dùng chọn
+## 10. Privacy by Default: Before the User Chooses
 
-Nếu một mục đích cần lựa chọn hợp lệ trước khi được thực hiện, **việc khởi tạo SDK tự động trước lựa chọn** có thể đã tạo ra quá trình thu thập trái kỳ vọng hoặc không đáp ứng điều kiện.
+If a purpose requires valid choice prior to execution, **auto-initializing an SDK before choice** may already cause out-of-expectation or non-compliant collection.
 
-### 10.1. Trình tự khởi động khuyến nghị
+### 10.1. Recommended Startup Sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant APP as Web/Mobile App
     participant POLICY as Purpose Policy
     participant CHOICE as Choice State
     participant SDK as Optional Analytics SDK
     participant API as Collector
-    U->>APP: Mở ứng dụng
-    APP->>POLICY: Tải cấu hình mục đích
-    APP->>CHOICE: Xác định lựa chọn có hiệu lực
-    alt Chưa đủ điều kiện tùy chọn
-        APP->>APP: Không khởi tạo hoặc không phát SDK tùy chọn
-        APP-->>U: Cung cấp chức năng không phụ thuộc analytics
-    else Có điều kiện hợp lệ
-        APP->>SDK: Khởi tạo theo field allowlist
-        SDK->>API: Gửi event tối thiểu được phép
+    U->>APP: Open app
+    APP->>POLICY: Load purpose config
+    APP->>CHOICE: Resolve effective choice
+    alt Optional conditions unmet
+        APP->>APP: Do not initialize or fire optional SDK
+        APP-->>U: Deliver functions independent of analytics
+    else Valid conditions met
+        APP->>SDK: Initialize with field allowlist
+        SDK->>API: Send minimal allowed events
     end
-    U->>APP: Thay đổi lựa chọn
-    APP->>CHOICE: Ghi quyết định mới
-    CHOICE-->>APP: Xác nhận + revision
-    APP->>SDK: Dừng thu/gửi theo phạm vi
-    APP->>APP: Xử lý buffer chưa gửi theo policy
+    U->>APP: Change choice
+    APP->>CHOICE: Record new decision
+    CHOICE-->>APP: Ack + revision
+    APP->>SDK: Halt collection/sending within scope
+    APP->>APP: Handle unsent buffer per policy
 ~~~
 
-Sơ đồ chỉ là kiến trúc minh họa. Cần áp dụng đúng loại hoạt động thực tế: những log kỹ thuật cần thiết và có căn cứ riêng có thể vận hành theo quy tắc khác, nhưng **không được trộn mục đích phụ vào pipeline đó**.
+This diagram is an illustrative architecture. Match real activity types: essential, independently based technical logs may operate under different rules, yet **never mix secondary purposes into that pipeline**.
 
-### 10.2. “Không gửi” khác “không thu”
+### 10.2. "Not Sending" Differs from "Not Collecting"
 
-Một SDK có thể **ghi vào bộ nhớ hoặc local storage** trước rồi mới upload. Khi chặn request mạng, dữ liệu vẫn có thể đã được truy cập hoặc lưu cục bộ. Cần đánh giá việc ghi trên thiết bị và công nghệ liên quan theo điều kiện áp dụng.
+An SDK may **write to memory or local storage** first and upload later. Blocking network calls leaves data locally accessed or stored. Evaluate on-device storage and related technologies under applicable conditions.
 
-Kiểm thử không chỉ nhìn số request ở thời điểm đầu; còn phải xem **buffer, cache, disk, retry sau khi reconnect và hook autocapture**.
+Testing cannot look only at initial requests; inspect **buffers, caches, disk, reconnect retries, and autocapture hooks**.
 
-### 10.3. Thiết kế không phụ thuộc dashboard SDK
+### 10.3. Do Not Depend on SDK Dashboard Defaults
 
-Không dùng mặc định “vendor bật chức năng autocapture” nếu nhóm chưa kiểm soát được những trường và bề mặt nó thu. Tắt các module không cần thiết từ cấu hình, rà lại mỗi lần nâng cấp SDK và kiểm tra theo môi trường production.
+Never leave "vendor autocapture enabled" by default unless the team audited every field and surface captured. Turn off unneeded modules in config, re-verify on every SDK upgrade, and inspect production environments.
 
-## 11. Thiết kế event contract: purpose, schema và field allowlist
+## 11. Designing Event Contracts: Purpose, Schema, and Field Allowlists
 
-Sự kiện telemetry thường đi qua nhiều hệ thống. Một event contract nên nói rõ **trường nào được phép**, tại sao, mức chi tiết nào, ai có thể nhận và thời hạn ra sao.
+Telemetry events traverse many systems. An event contract should specify **permitted fields**, why, at what precision, who receives them, and for how long.
 
-### 11.1. Ví dụ event được giảm dữ liệu
+### 11.1. Data-Minimized Event Example
 
 ~~~json
 {
@@ -319,9 +319,9 @@ Sự kiện telemetry thường đi qua nhiều hệ thống. Một event contra
 }
 ~~~
 
-Mẫu này **chỉ minh họa giảm trường**. Tùy mục đích và khả năng kết hợp với log/metadata mạng, event vẫn có thể thuộc phạm vi dữ liệu cá nhân. Một field `account_identifier=null` không chứng minh toàn bộ dòng sự kiện vô danh nếu collector còn gắn cookie, IP hoặc token khác.
+This sample **illustrates field reduction only**. Depending on purpose and linkability with network logs/metadata, events can still fall within personal data scope. Having `account_identifier=null` does not prove anonymity if the collector attaches cookies, IPs, or tokens.
 
-### 11.2. Ví dụ schema policy
+### 11.2. Schema Policy Example
 
 ~~~yaml
 event_name: lesson_completed
@@ -370,44 +370,44 @@ governance:
   privacy_review_on_schema_change: true
 ~~~
 
-Mẫu không có nghĩa tất cả trường `allowed_fields` đều luôn cần. Cần **field-by-field necessity review** trước khi đưa vào production. `APPROVED_*` là điểm phải điền quyết định và hồ sơ thực tế.
+The sample does not imply all `allowed_fields` are always necessary. Perform **field-by-field necessity reviews** pre-production. `APPROVED_*` placeholders require real decisions and records.
 
-### 11.3. Event name cũng có thể nhạy cảm
+### 11.3. Event Names Can Also Be Sensitive
 
-Tên event như `view_sensitive_course_type_X` có thể tiết lộ sở thích hoặc đặc điểm của người học ngay cả khi payload không chứa account ID. Khi tạo hệ thống đo lường, xem xét **taxonomy sự kiện** cùng khả năng nhận diện lại từ thời điểm/khóa học hiếm.
+An event like `view_sensitive_course_type_X` reveals interests or traits even without an account ID in the payload. Review **event taxonomy** alongside re-identifiability from rare courses or timestamps.
 
-## 12. Giảm độ chi tiết và tần suất trước khi thu
+## 12. Reducing Granularity and Frequency Before Collection
 
-Data minimization không chỉ là xóa cột khỏi database. Với telemetry, còn phải xét **độ phân giải theo thời gian, độ chính xác cảm biến, tần suất, khả năng liên kết và số nơi nhận**.
+Data minimization goes beyond dropping DB columns. For telemetry, assess **temporal resolution, sensor precision, frequency, linkability, and recipient count**.
 
-| Thay đổi thiết kế | Ví dụ | Lợi ích | Rủi ro còn lại |
+| Design Change | Example | Benefit | Residual Risk |
 | --- | --- | --- | --- |
-| **Bucket hóa thời gian** | 14 phút → nhóm 10–20 phút | Giảm độ chính xác hành vi | Nhóm nhỏ vẫn có thể nhận diện qua các trường khác |
-| **Làm tròn thời điểm** | Theo ngày/giờ khi không cần millisecond | Giảm khả năng nối chuỗi chi tiết | Vẫn liên kết khi có ID ổn định |
-| **Giảm vị trí** | Múi giờ/vùng → không lưu GPS | Tránh lịch sử tọa độ | Múi giờ và IP vẫn có thể suy luận vùng |
-| **Tổng hợp theo nhóm** | Đếm completion per course/day | Giảm dữ liệu từng người tại đầu ra | Nhóm nhỏ hoặc truy vấn chênh lệch có thể lộ cá nhân |
-| **Lấy mẫu có kiểm soát** | Chỉ một phần event phục vụ hiệu năng | Giảm khối lượng dữ liệu | Không tự làm dữ liệu vô danh hoặc hợp lệ |
-| **Event tối thiểu** | Chỉ gửi error code thay vì full request | Tránh payload thừa | Cần xác minh code/stack không chứa PII |
-| **Xử lý trên thiết bị** | Tính metric cục bộ, chỉ gửi thống kê phù hợp | Giảm raw stream lên server | Vẫn cần xem output và metadata vận chuyển |
-| **Giới hạn retention** | Dữ liệu thô giữ ngắn, metric tổng hợp theo mục đích | Giảm rủi ro tích lũy | Backup, warehouse, vendor cần có cùng cơ chế phù hợp |
+| **Time bucketing** | 14 min → 10–20 min bucket | Reduces behavioral precision | Small cohorts still identifiable via other fields |
+| **Timestamp rounding** | Day/hour when milliseconds unneeded | Reduces fine sequence linking | Still linkable if stable ID present |
+| **Location reduction** | Timezone/region → drop GPS | Avoids coordinate history | Timezone and IP still suggest region |
+| **Group aggregation** | Completion counts per course/day | Reduces per-person output data | Small groups or differencing queries can expose individuals |
+| **Controlled sampling** | Subset of events for performance | Reduces data volume | Does not make data anonymous or lawful by itself |
+| **Minimal events** | Error code only instead of full request | Prevents excess payloads | Must verify codes/stacks lack PII |
+| **On-device processing** | Compute local metric, send safe stats | Cuts raw stream to server | Must still inspect outputs and transport metadata |
+| **Retention limits** | Short raw retention, purpose-bound aggregates | Cuts accumulation risk | Backups, warehouse, vendors need matching rules |
 
-### 12.1. Sampling không phải căn cứ pháp lý
+### 12.1. Sampling Is Not a Legal Basis
 
-Thu 10% sự kiện không tự biến hoạt động ngoài mục đích thành hợp lệ. Nó chỉ là một kỹ thuật giảm lượng dữ liệu; cần đánh giá quyền, căn cứ và tính đại diện của mẫu.
+Collecting 10% of events does not legitimize an out-of-purpose activity. It is merely a volume-reduction technique; rights, bases, and sample representativeness still need evaluation.
 
-### 12.2. Tổng hợp cần kiểm tra nhận diện lại
+### 12.2. Aggregation Needs Re-Identification Checks
 
-Một báo cáo “số người học chủ đề đặc biệt theo lớp” với nhóm 1–2 người có thể cho phép người quản lý suy ra dữ liệu cá nhân. Có thể cần **ngưỡng nhóm, hạn bộ lọc, kiểm tra phép so sánh giữa báo cáo, phân quyền và retention**.
+A report showing "learners in special topic X per class" with 1–2 people allows managers to infer individual data. Apply **group thresholds, filter limits, query-differencing checks, access controls, and retention**.
 
-### 12.3. Differential privacy hoặc kỹ thuật nâng cao
+### 12.3. Differential Privacy or Advanced Techniques
 
-Một số hệ thống cân nhắc nhiễu thống kê, aggregation an toàn hoặc các phương pháp bảo vệ nâng cao. Chúng đòi **tham số, mô hình đe dọa và triển khai chuyên môn**; không tự dán nhãn “differential privacy” cho phép làm tròn số hoặc thêm nhiễu tùy ý.
+Some systems explore statistical noise, secure aggregation, or advanced protections. These require **formal parameters, threat models, and specialist implementation**—never label arbitrary rounding or noise "differential privacy."
 
-## 13. Pipeline telemetry: điểm thu thập không nằm một chỗ
+## 13. Telemetry Pipelines: Collection Points Are Distributed
 
 ~~~mermaid
 flowchart LR
-    S["Thiết bị / Trình duyệt<br/>UI, lỗi, cảm biến"] --> SDK["SDK / Client Collector"]
+    S["Device / Browser<br/>UI, errors, sensors"] --> SDK["SDK / Client Collector"]
     SDK --> BUF[("Local Buffer<br/>offline/retry")]
     SDK --> EDGE["Network / API Gateway"]
     BUF --> EDGE
@@ -425,25 +425,25 @@ flowchart LR
     FS --> RET
 ~~~
 
-Sơ đồ cho thấy nhiều nơi có thể phát sinh **bản sao, dữ liệu dẫn xuất và nghĩa vụ vòng đời**. Mỗi mũi tên cần có lý do và điều kiện xử lý.
+The diagram highlights where **copies, derived data, and lifecycle duties** arise. Every arrow needs justification and processing conditions.
 
-### 13.1. Trước và sau gateway
+### 13.1. Before and After the Gateway
 
-Một gateway có thể thấy IP, headers và đường dẫn ngay cả khi payload đã giảm. Vì vậy danh mục dữ liệu phải bao gồm **metadata do hạ tầng tự tạo hoặc quan sát**, không chỉ JSON mà developer gửi.
+A gateway sees IPs, headers, and paths even when payloads are minimal. Data inventories must cover **infrastructure-observed or generated metadata**, not only developer-sent JSON.
 
-### 13.2. Broker có thể khuếch đại mục đích
+### 13.2. Brokers Can Amplify Purposes
 
-Một event `lesson_completed` ban đầu phục vụ tính năng học tập, nhưng consumer analytics/marketing được thêm sau có thể mở rộng sử dụng ngoài mục đích. Cần **consumer registry, recipient allowlist, kiểm soát đăng ký topic và review thay đổi**.
+A `lesson_completed` event built for learning progress can get subscribed to later by analytics/marketing consumers, expanding beyond original purpose. Maintain **consumer registries, recipient allowlists, topic ACLs, and change reviews**.
 
-### 13.3. Warehouse không phải “vùng trung lập”
+### 13.3. Warehouses Are Not "Neutral Zones"
 
-Dữ liệu ở warehouse có thể ghép nhiều bảng để tạo hồ sơ chi tiết hơn từng event. Cần xét khả năng kết hợp, quyền truy vấn/export, thời hạn giữ và dữ liệu dẫn xuất. Không coi dữ liệu an toàn chỉ vì đã chuyển khỏi ứng dụng.
+Warehouse tables join across sources to build richer profiles than isolated events. Review join capabilities, query/export permissions, retention, and derived outputs. Never consider data safe merely because it moved out of the app.
 
-## 14. Enforcement tại client, collector và consumer
+## 14. Enforcement at Client, Collector, and Consumer
 
-Một hệ thống chỉ chặn thu ở client có thể vẫn lỗi khi app cũ hoặc SDK gửi event ngoài phạm vi. Một hệ thống chỉ chặn tại server có thể đã ghi dữ liệu trên thiết bị khi chưa có điều kiện. Cần nhiều lớp tương xứng.
+Blocking only at the client fails when legacy apps or SDKs emit out-of-scope events. Blocking only at the server still leaves data written on-device prematurely. Defense requires proportionate layers.
 
-### 14.1. Mã giả phía client
+### 14.1. Client Pseudocode
 
 ~~~text
 function trackOptionalEvent(event):
@@ -463,9 +463,9 @@ function trackOptionalEvent(event):
     return sendOrBufferAccordingToApprovedPolicy(sanitized)
 ~~~
 
-Đây là **mã giả**, không phải hàm kiểm chứng consent hợp lệ. Logic thực tế phải xác định phạm vi tài khoản/thiết bị, policy version, điều kiện hợp pháp và khả năng cập nhật trạng thái.
+This is **pseudocode**, not a complete consent verification routine. Real logic must resolve account/device scope, policy versions, legal conditions, and state updates.
 
-### 14.2. Mã giả tại collector
+### 14.2. Collector Pseudocode
 
 ~~~text
 function ingestTelemetry(authContext, incoming):
@@ -487,9 +487,9 @@ function ingestTelemetry(authContext, incoming):
     return ACK_ACCEPTED_FOR_INGESTION
 ~~~
 
-Lưu ý: ACK của ingestion **không chứng minh** tất cả consumer và vendor đã xử lý đúng. Nếu collector cần xử lý identifier để xác thực trạng thái, phải quản lý chính metadata đó theo căn cứ và retention riêng.
+Note: ingestion ACK **does not prove** all consumers and vendors processed properly. If the collector handles identifiers to verify state, govern that metadata under its own basis and retention.
 
-### 14.3. Mã giả tại consumer
+### 14.3. Consumer Pseudocode
 
 ~~~text
 function consumeOptionalAnalytics(message):
@@ -509,77 +509,77 @@ function consumeOptionalAnalytics(message):
     return APPLIED
 ~~~
 
-**Đã vào queue từ trước** không đồng nghĩa luôn được tiếp tục xử lý sau khi lựa chọn đổi. Khi có yêu cầu dừng một mục đích, worker cần kiểm tra lại theo policy hiện hành và luật áp dụng.
+**Already in the queue** does not guarantee continued permission after choices change. When halting a purpose, workers must re-check against current policy and applicable law.
 
-### 14.4. Không tự triển khai chế độ fail-open
+### 14.4. Do Not Fail-Open
 
-Đối với hoạt động tùy chọn phụ thuộc consent, nếu không xác minh được điều kiện xử lý, không nên mặc định “cho phép để tránh mất số liệu”. Có thể trì hoãn hoặc chặn theo thiết kế được phê duyệt và xử lý lỗi minh bạch.
+For optional consent-dependent activities, if processing conditions cannot be verified, never default to "allow so we don't lose metrics." Defer or block per approved design and handle errors transparently.
 
-## 15. Offline, buffer, retry và event đến trễ
+## 15. Offline, Buffering, Retries, and Late Events
 
-Ứng dụng học có thể chạy offline. Telemetry được tạo và giữ tạm trên thiết bị, sau đó gửi khi kết nối lại.
+Learning apps often run offline. Telemetry gets buffered locally and sent on reconnect.
 
-### 15.1. Dòng thời gian điển hình
+### 15.1. Typical Timeline
 
 ~~~text
-09:00  Người dùng đã cho phép analytics tùy chọn
-09:05  App offline; SDK đưa event E1 vào buffer
-09:06  Người dùng vào Privacy Center và chọn rút lại
-09:07  App ngừng thu/gửi analytics cục bộ theo policy
-09:20  App online; server ghi quyết định WITHDRAW có hiệu lực
-09:21  SDK chuẩn bị gửi buffer E1
-09:21  Trước khi gửi, SDK kiểm tra policy và lựa chọn hiện hành
-09:21  Event E1 được xử lý theo quy tắc withdrawal/buffer đã duyệt
+09:00  User allowed optional analytics
+09:05  App offline; SDK buffers event E1
+09:06  User opens Privacy Center and withdraws choice
+09:07  App halts local analytics capture/sending per policy
+09:20  App online; server records effective WITHDRAW decision
+09:21  SDK prepares to flush buffer E1
+09:21  Before sending, SDK checks current policy and choice
+09:21  Event E1 handled per approved withdrawal/buffer rules
 ~~~
 
-**Không mặc định rằng event phát sinh trước withdrawal luôn được quyền gửi về sau.** Cần đánh giá theo mục đích, luật, mốc hiệu lực, notice, trạng thái offline và chính sách đối với dữ liệu đã ghi cục bộ.
+**Do not assume events generated prior to withdrawal are always allowed to transmit later.** Evaluate against purpose, law, effective timestamps, notices, offline states, and local-buffer policy.
 
-### 15.2. Những trường hợp phải định nghĩa rõ
+### 15.2. Cases to Define Explicitly
 
-- Người dùng bấm rút lại khi offline: app có thể dừng mục đích cục bộ ngay, nhưng **không báo server đã commit** nếu chưa nhận xác nhận.
-- App bị kill trước khi gửi event: dữ liệu buffer có được giữ không? Trong bao lâu?
-- Một event được retry: có trùng và bị xử lý nhiều lần không?
-- Event đến sau khi account bị xóa: có được phép gán lại vào tài khoản mới không?
-- Người dùng đổi tài khoản trên cùng thiết bị: buffer của tài khoản A có bị gửi như của B không?
-- Policy/notice thay đổi khi thiết bị offline: event cũ được xét theo phiên bản và điều kiện nào?
-- SDK/collector trả HTTP Accepted: kết quả còn phải được kiểm tra ở consumer/vendor không?
+- User withdraws offline: app halts local purpose immediately, yet **never claims server committed** before receiving ack.
+- App killed before sending events: does buffered data persist? For how long?
+- Retried events: can duplicates occur and double-process?
+- Event arrives after account deletion: could it attach to a new account?
+- User switches accounts on same device: could Account A's buffer send under B?
+- Policy/notice changed while offline: which version and conditions govern old events?
+- SDK/collector returns HTTP Accepted: must consumers/vendors still be checked?
 
-### 15.3. Revision và idempotency
+### 15.3. Revisions and Idempotency
 
-Event thay đổi lựa chọn nên có `revision` hoặc cơ chế xác định thứ tự authoritative. Một yêu cầu GRANT cũ bị retry không được tự ghi đè WITHDRAW mới. Event telemetry nên có `event_id` phù hợp để hạn chế xử lý trùng, tránh nhân bản dữ liệu và làm sai kết quả thống kê.
+Choice-change events need `revision` or authoritative ordering. A retried stale GRANT must never overwrite a newer WITHDRAW. Telemetry events need `event_id` for deduplication, preventing duplicate writes and skewed metrics.
 
-## 16. Thu dữ liệu crash và diagnostics mà không lộ bí mật
+## 16. Collecting Crash and Diagnostic Data Without Leaking Secrets
 
-Crash reporter có vẻ là telemetry vận hành, nhưng một bản stack trace có thể chứa:
+Crash reporters look like operational telemetry, yet stack traces can contain:
 
-- URL với query chứa token/địa chỉ email;
-- body của request;
-- tên tệp hoặc đường dẫn máy chứa tên cá nhân;
-- thông báo lỗi phản chiếu dữ liệu người dùng nhập;
-- nội dung màn hình/breadcrumbs trước crash;
-- khóa API, header xác thực hoặc session cookie.
+- URLs with queries holding tokens/emails;
+- request bodies;
+- filenames or host paths containing personal names;
+- error messages echoing user-typed inputs;
+- screen contents/breadcrumbs prior to crash;
+- API keys, auth headers, or session cookies.
 
-### 16.1. Thiết kế sạch từ nguồn
+### 16.1. Clean-at-Source Design
 
-1. **Không log secrets**: token, password, API key, OTP, khóa phiên.
-2. **Không log full request/response body mặc định**.
-3. Dùng route template như `/courses/{id}/progress` thay vì URL thực có query cá nhân.
-4. Định nghĩa nhóm lỗi và mã lỗi đủ để gỡ lỗi mà không chứa nội dung nhạy cảm.
-5. Giảm breadcrumbs: giữ loại thao tác, không giữ nội dung form.
-6. Hạn thời gian giữ crash artifacts và phân quyền truy cập.
-7. Kiểm tra cấu hình tự thu của SDK mỗi khi nâng cấp.
-8. Có cơ chế hỗ trợ người dùng gửi thêm diagnostics **theo tình huống** khi cần và được thông tin phù hợp.
+1. **Never log secrets:** tokens, passwords, API keys, OTPs, session keys.
+2. **Never log full request/response bodies by default**.
+3. Use route templates like `/courses/{id}/progress` instead of raw URLs with personal queries.
+4. Define error classes and codes sufficient for debugging without sensitive contents.
+5. Minimize breadcrumbs: keep action type, drop form input values.
+6. Bound crash artifact retention and restrict access.
+7. Audit SDK auto-capture configs on every upgrade.
+8. Offer **situational** diagnostics upload when needed and appropriately noticed.
 
-### 16.2. Ví dụ log trước và sau
+### 16.2. Log Before and After Example
 
-**Không phù hợp:**
+**Unsuitable:**
 
 ~~~text
 ERROR login failed url=/login?email=user@example.test&token=SECRET_EXAMPLE
 body={"password":"EXAMPLE_SECRET","device":"full-device-fingerprint"}
 ~~~
 
-**Đúng hướng hơn:**
+**Better Direction:**
 
 ~~~json
 {
@@ -592,81 +592,81 @@ body={"password":"EXAMPLE_SECRET","device":"full-device-fingerprint"}
 }
 ~~~
 
-Giá trị là ví dụ giả. `correlation_ref` cũng cần có retention và giới hạn liên kết; không vì dùng mã ngẫu nhiên mà mặc định vô danh.
+Values are synthetic examples. `correlation_ref` also needs retention and linkage limits; using a random ID does not make it anonymous by default.
 
-### 16.3. Sanitization phải diễn ra trước khi ghi và chuyển tiếp
+### 16.3. Sanitization Must Happen Before Writing and Forwarding
 
-Một log thô đã được gửi sang vendor rồi mới che ở dashboard là **quá muộn** đối với việc thu/gửi dữ liệu không cần. Ưu tiên giảm tại nguồn, kết hợp lọc ở collector và kiểm soát downstream.
+Masking raw logs on a vendor dashboard after transmission is **too late** for preventing unneeded collection/transfer. Prioritize reduction at source, collector filtering, and downstream controls.
 
-## 17. Telemetry vận hành và analytics: không trộn purpose
+## 17. Operational Telemetry vs. Analytics: Do Not Mix Purposes
 
-Một công ty có thể cần biết dịch vụ có lỗi nghiêm trọng để duy trì an ninh và độ tin cậy, đồng thời muốn phân tích cách người dùng tương tác để phát triển tính năng.
+A company needs critical error metrics for security/reliability while analyzing feature usage for product development.
 
-Hai nhu cầu có thể chia sẻ một số hạ tầng nhưng không nên chia sẻ **quyền dùng dữ liệu vô hạn**.
+Both may share some infrastructure yet must never share **unlimited data usage rights**.
 
-### 17.1. Bảng tách luồng
+### 17.1. Stream Separation Table
 
-| Yếu tố | Reliability/Security | Optional Product Analytics |
+| Factor | Reliability/Security | Optional Product Analytics |
 | --- | --- | --- |
-| Mục đích | Phát hiện lỗi, bảo vệ/duy trì dịch vụ | Phân tích cách dùng tính năng |
-| Dữ liệu tối thiểu | Route template, status, latency, lỗi, security signal cần thiết | Event được chọn, nhóm tính năng, dữ liệu hợp lệ theo mục đích |
-| Định danh | Chỉ khi có nhu cầu điều tra/ứng phó được đánh giá | Tránh ID bền vững nếu không cần |
-| Lựa chọn | Xác định căn cứ/điều kiện riêng, không tự gọi là consent | Kiểm tra consent hoặc cơ chế phù hợp khi luật yêu cầu |
-| Bên nhận | Operations, Security, nhà xử lý giám sát được duyệt | Analytics owner, vendor được duyệt theo phạm vi |
-| Thời hạn | Phụ thuộc mục đích an ninh/vận hành đã đánh giá | Hạn thô/tổng hợp theo mục đích và nghĩa vụ |
-| Quyền truy cập | Vai trò vận hành và điều tra phù hợp | Vai trò phân tích được cấp tối thiểu |
-| Nguy cơ tái sử dụng | Dùng log an ninh để marketing | Tích hợp analytics với hồ sơ nhạy cảm |
+| Purpose | Detect errors, protect/maintain service | Analyze feature usage |
+| Minimal data | Route template, status, latency, errors, needed security signals | Selected events, feature groups, purpose-valid data |
+| Identifiers | Only when assessed investigation/response need exists | Avoid persistent IDs if unneeded |
+| Choice | Define separate basis/conditions; do not mislabel as consent | Check consent or suitable mechanism when law requires |
+| Recipients | Operations, Security, approved monitoring processors | Analytics owner, approved scoped vendors |
+| Retention | Depends on assessed security/ops purpose | Raw/aggregate limits per purpose and obligations |
+| Access | Operational and investigative roles | Least-privilege analyst roles |
+| Reuse risk | Using security logs for marketing | Joining analytics with sensitive profiles |
 
-### 17.2. Một broker chung vẫn cần kiểm soát riêng
+### 17.2. A Shared Broker Still Needs Separate Controls
 
-Có thể cùng dùng hạ tầng stream, nhưng schema, topic, recipient, policy gate và quyền truy cập phải hỗ trợ phân tách. Một người dùng tắt analytics không nên bị hiểu là đã tắt bảo mật tài khoản; ngược lại, không nên dùng nhãn “an ninh” để ngụy trang tracking tùy chọn.
+Shared streaming infrastructure works only if schemas, topics, recipients, policy gates, and permissions enforce separation. A user opting out of analytics must not be treated as opting out of account security; conversely, never disguise optional tracking under a "security" label.
 
-## 18. Nhà cung cấp SDK và telemetry bên thứ ba
+## 18. Third-Party SDK and Telemetry Vendors
 
-Khi cài một SDK, nhóm phát triển thường không tự viết từng event SDK gửi. Điều đó **không loại bỏ trách nhiệm đánh giá**.
+When installing an SDK, developers rarely hand-write every event it fires. That **does not remove evaluation responsibility**.
 
-### 18.1. Checklist trước khi thêm SDK
+### 18.1. Pre-Adoption SDK Checklist
 
-- SDK tự phát những event nào khi khởi tạo?
-- Có tự thu IP, device ID, URL, màn hình, form hoặc crash breadcrumbs không?
-- Có chế độ tắt **autocapture**, advertising attribution hoặc session replay không?
-- Có thể dùng chế độ mặc định không gửi trước khi đủ điều kiện không?
-- SDK có local buffer, retry, background upload và persistence riêng không?
-- Khi người dùng từ chối/rút lại, có API **stop/disable/reset/delete** với ngữ nghĩa nào?
-- Vendor nhận dữ liệu cho mục đích gì, có nhà thầu phụ hoặc bên nhận khác không?
-- Có thể xác minh payload outbound không?
-- Có chính sách retention, hỗ trợ thực hiện quyền và xác nhận kết quả phù hợp không?
-- Khi nâng cấp SDK, hành vi và cấu hình mặc định có đổi không?
-- Những quy định của nền tảng/pháp luật về identifiers, tracking hoặc thiết bị có áp dụng không?
+- Which events does the SDK auto-emit on initialization?
+- Does it auto-collect IP, device ID, URLs, screens, forms, or crash breadcrumbs?
+- Can **autocapture**, ad attribution, or session replay be disabled?
+- Is there a default no-send mode until conditions are met?
+- Does the SDK keep its own local buffer, retries, background uploads, and persistence?
+- On decline/withdrawal, what **stop/disable/reset/delete** APIs exist and what are their semantics?
+- For what purposes does the vendor receive data; any subprocessors or other recipients?
+- Can outbound payloads be verified?
+- Are retention policies, rights support, and deletion confirmations appropriate?
+- Do defaults and behavior change on SDK upgrades?
+- Do platform/legal rules on identifiers, tracking, or devices apply?
 
-### 18.2. Một phản hồi API không chứng minh toàn bộ việc xử lý
+### 18.2. An API Response Does Not Prove Complete Processing
 
-Nếu vendor trả `202 Accepted` khi yêu cầu dừng/xóa, bằng chứng chỉ xác nhận mức tiếp nhận theo API, không tự xác nhận kết quả đã áp dụng. Cần lưu `vendor_request_id`, trạng thái, cơ chế đối soát và trách nhiệm khi vendor không phản hồi.
+If a vendor returns `202 Accepted` on a stop/delete request, that proves only API intake, not completed execution. Track `vendor_request_id`, status, reconciliation mechanisms, and escalation if the vendor fails to respond.
 
-### 18.3. Data Processing Agreement không thay kiểm thử SDK
+### 18.3. A Data Processing Agreement Does Not Replace SDK Testing
 
-Hợp đồng là một phần quản trị vai trò/trách nhiệm, nhưng **hành vi thực tế** của SDK cần được kiểm tra bằng cấu hình, data map, network test và việc xử lý yêu cầu quyền.
+Contracts govern roles and duties, yet **actual SDK behavior** must be verified via config checks, data maps, network tests, and rights request execution.
 
-## 19. Data map và data lineage cho telemetry
+## 19. Telemetry Data Map and Data Lineage
 
-Một sơ đồ ghi “client → analytics” thường thiếu những bản sao và biến đổi quan trọng.
+A diagram stating "client → analytics" misses crucial copies and transformations.
 
-### 19.1. Danh mục các điểm cần kiểm kê
+### 19.1. Points to Inventory
 
-| Điểm | Câu hỏi điều tra |
+| Point | Investigation Questions |
 | --- | --- |
-| **SDK/client** | Thu tự động khi nào, lưu ở đâu, ai bật/tắt được? |
-| **Device local buffer** | Dữ liệu gì, giữ bao lâu, mã hóa/thao tác xóa thế nào? |
-| **Proxy/CDN/API Gateway** | Metadata nào được sinh hoặc lưu ngoài payload? |
-| **Ingestion** | Schema/purpose/choice được kiểm tra ở đâu? |
-| **Broker/DLQ** | Có bản sao message, retry, reprocessing và retention nào? |
-| **Consumer** | Mục đích nào, quyền nào và có thêm dữ liệu vào event không? |
-| **Warehouse** | Có bảng thô, bảng dẫn xuất, feature store, snapshot và export không? |
-| **Vendor** | Những trường nào được nhận, giữ, suy luận và chia sẻ? |
-| **Log/APM** | Có lưu request body, query params hoặc token không? |
-| **Backup/restore** | Có thể làm sống lại dữ liệu hoặc lựa chọn đã xóa/rút không? |
+| **SDK/client** | When does it auto-collect, where does it store, who can toggle? |
+| **Device local buffer** | What data, how long held, encryption/clearing behavior? |
+| **Proxy/CDN/API Gateway** | Which metadata is generated or stored outside payloads? |
+| **Ingestion** | Where are schema/purpose/choice verified? |
+| **Broker/DLQ** | What message copies, retries, reprocessing, and retention exist? |
+| **Consumer** | Which purpose, permissions, and does it enrich events? |
+| **Warehouse** | Are there raw tables, derived tables, feature stores, snapshots, exports? |
+| **Vendor** | Which fields received, retained, inferred, and shared? |
+| **Logs/APM** | Storing request bodies, query params, or tokens? |
+| **Backup/restore** | Could erased/withdrawn choices or records resurrect? |
 
-### 19.2. Mô hình lineage minh họa
+### 19.2. Illustrative Lineage Model
 
 ~~~text
 user_action: completed_lesson
@@ -680,297 +680,297 @@ user_action: completed_lesson
     -> retention/deletion workflow
 ~~~
 
-Mỗi mũi tên phải có **owner, mục đích, nhóm dữ liệu, điều kiện, bên nhận và bằng chứng**. Một nhánh mới sang quảng cáo cần đánh giá riêng trước khi kích hoạt.
+Each arrow must carry **owner, purpose, data categories, conditions, recipients, and evidence**. A new branch toward advertising needs independent review before activation.
 
-### 19.3. Dữ liệu suy luận và export ngoài pipeline
+### 19.3. Inferred Data and Off-Pipeline Exports
 
-Bản CSV xuất từ dashboard, một notebook phân tích hoặc bản export tới đối tác có thể làm dữ liệu tồn tại ngoài hệ thống chính. Data map cần có cách quản trị **đường xuất và nơi nhận**, không chỉ các service tự động.
+Dashboard CSV exports, analyst notebooks, or partner exports move data outside core pipelines. Data maps must govern **export paths and destinations**, not only automated services.
 
-## 20. Quyền của chủ thể dữ liệu áp dụng thế nào với telemetry?
+## 20. How Do Data Subject Rights Apply to Telemetry?
 
-Khi telemetry là dữ liệu cá nhân, các quyền và nghĩa vụ tương ứng cần được đánh giá theo luật áp dụng và loại xử lý.
+When telemetry constitutes personal data, corresponding rights and duties must be evaluated under applicable law and processing type.
 
-### 20.1. Những yêu cầu thường gặp
+### 20.1. Common Requests
 
-| Người dùng yêu cầu | Điều cần xác định | Bằng chứng cần có |
+| User Request | What Must Be Determined | Evidence Needed |
 | --- | --- | --- |
-| “Cho tôi biết đã thu những gì từ thiết bị” | Data categories, nguồn, mục đích, người nhận, dữ liệu có thể gắn người dùng | Data map và bản giải thích đúng thực tế |
-| “Tắt phân tích tùy chọn” | Đây là rút consent, thay đổi preference hay quyền khác? | Choice event và kiểm thử enforcement |
-| “Xuất dữ liệu của tôi” | Telemetry nào thuộc phạm vi truy cập/cung cấp, có dữ liệu của người khác không? | Decision scope, result export có lọc và giao an toàn |
-| “Sửa dữ liệu thiết bị sai” | Có ảnh hưởng quyền, bản ghi nguồn/dẫn xuất nào cần cập nhật? | Quyết định và task ở đích |
-| “Xóa dữ liệu theo yêu cầu” | Có căn cứ giữ lại/ngoại lệ, log/warehouse/vendor/backup nào? | Task per target và đối soát kết quả |
-| “Tôi không muốn dùng telemetry để lập hồ sơ” | Mục đích/căn cứ, quyền phản đối/rút lại/hạn chế theo điều kiện | Policy decision và kết quả ngừng xử lý |
+| "Tell me what you collected from my device" | Data categories, sources, purposes, recipients, linkable data | Accurate data map and truthful explanation |
+| "Turn off optional analytics" | Consent withdrawal, preference change, or another right? | Choice event and enforcement tests |
+| "Export my data" | Which telemetry falls in access/portability scope, any others' data? | Scope decision, filtered export, secure delivery |
+| "Fix wrong device data" | Affects rights, which source/derived records update? | Decision and target tasks |
+| "Delete data per request" | Retention bases/exceptions, which logs/warehouse/vendors/backups? | Per-target tasks and reconciliation |
+| "Stop profiling me via telemetry" | Purpose/basis, objection/withdrawal/restriction under conditions | Policy decision and processing halt outcomes |
 
-### 20.2. Định danh để thực hiện quyền có thể khó
+### 20.2. Identifying Data for Rights Can Be Hard
 
-Một installation ID không phải lúc nào cũng gắn với một tài khoản, và dữ liệu server có thể không còn khả năng xác định cá nhân. Không tự **thu thêm dấu vân tay thiết bị** chỉ để “có thể tìm toàn bộ telemetry” nếu không cần và không phù hợp.
+An installation ID is not always tied to an account, and server data may no longer identify individuals. Never **collect extra device fingerprints** solely "to find all telemetry" unless needed and appropriate.
 
-Cần thiết kế trước cách tra cứu hợp lý, tránh tiết lộ dữ liệu cho người giả mạo, và **không khẳng định đã xóa mọi dữ liệu** nếu hệ thống chưa xác định được tất cả bản sao thuộc phạm vi.
+Design reasonable lookup mechanisms beforehand, prevent leaking data to impersonators, and **never claim all data was deleted** if the system cannot locate all in-scope copies.
 
-### 20.3. Đừng đồng nhất withdrawal với erasure
+### 20.3. Do Not Conflate Withdrawal with Erasure
 
-Rút lại sự đồng ý cho analytics có thể buộc dừng xử lý theo consent đã rút; việc xử lý dữ liệu trước đó và yêu cầu xóa cần đánh giá **mục đích, căn cứ, retention và ngoại lệ**. Một số telemetry bảo mật có căn cứ riêng cần được phân loại riêng, không bị tự gộp vào một nút “Xóa tất cả dấu vết”.
+Withdrawing analytics consent requires halting consent-based processing; prior collected data and erasure requests depend on **purpose, basis, retention, and exceptions**. Security telemetry with its own basis must stay classified separately rather than wiped blindly via an "Erase all traces" button.
 
-## 21. Retention, xóa, backup và dữ liệu dẫn xuất
+## 21. Retention, Deletion, Backups, and Derived Data
 
-Telemetry có xu hướng tạo khối lượng lớn, nhiều bản sao và nhiều kho tạm. Nếu không có thiết kế vòng đời, “giữ vài ngày” ở collector có thể trở thành **giữ vô hạn** ở warehouse hoặc vendor.
+Telemetry generates huge volumes, many copies, and temporary stores. Without lifecycle design, "keep a few days" at the collector becomes **keep forever** in warehouses or vendors.
 
-### 21.1. Lớp retention khác nhau
+### 21.1. Distinct Retention Layers
 
-| Lớp | Câu hỏi bắt buộc |
+| Layer | Mandatory Questions |
 | --- | --- |
-| **Device cache/buffer** | TTL và xóa khi người dùng đổi lựa chọn/đổi tài khoản? |
-| **Collector raw events** | Có cần giữ dữ liệu thô sau khi tạo metric? Bao lâu và tại sao? |
-| **Event broker/DLQ** | Replay/truy cập lại được trong bao lâu? |
-| **Operational logs** | Có payload không cần, ai có quyền xem, khi nào dọn? |
-| **Analytics warehouse** | Dữ liệu người dùng, bảng tổng hợp và dữ liệu dẫn xuất giữ theo mục đích nào? |
-| **Feature store** | Hồ sơ suy luận/cá nhân hóa có được xóa/hạn chế khi cần? |
-| **Vendor** | Có chính sách và bằng chứng retention/xóa theo hợp đồng và nghĩa vụ? |
-| **Backup** | Có thể khôi phục lựa chọn hoặc bản ghi cũ trái với yêu cầu đã có hiệu lực? |
+| **Device cache/buffer** | TTL and purge on choice change/account switch? |
+| **Collector raw events** | Must raw data persist after computing metrics? How long and why? |
+| **Event broker/DLQ** | How long replayable/accessible? |
+| **Operational logs** | Any unneeded payloads, who has view rights, when purged? |
+| **Analytics warehouse** | User data, summary tables, and derived data retained for which purpose? |
+| **Feature store** | Are inferred/personalization profiles erased/restricted when needed? |
+| **Vendors** | Policies and proof of retention/deletion per contract and duties? |
+| **Backups** | Can restores revive old choices or records against active requests? |
 
-### 21.2. Dừng thu mới chưa xử lý xong dữ liệu lịch sử
+### 21.2. Stopping New Collection Does Not Handle Historical Data
 
-Sau khi mục đích tùy chọn bị tắt, nhóm cần xem dữ liệu thô, dẫn xuất, cache và vendor đã có từ trước; không mặc định chúng được giữ mãi hoặc phải xóa ngay trong mọi trường hợp. Phân tích căn cứ/điều kiện cụ thể và quyền áp dụng.
+After disabling an optional purpose, check pre-existing raw data, derivatives, caches, and vendor copies; never assume they stay forever or always delete instantly. Analyze exact basis/conditions and applicable rights.
 
-### 21.3. Restore không làm sống lại quyền đã rút
+### 21.3. Restores Must Not Revive Withdrawn Rights
 
-Nếu restore backup cũ có `analytics_choice=GRANTED`, hệ thống cần đối soát/replay quyết định mới hơn hoặc cơ chế tương đương **trước khi khởi động các job phụ thuộc lựa chọn**. Kiểm thử phải gồm trường hợp restore và event replay.
+If an old backup holds `analytics_choice=GRANTED`, reconcile/replay newer decisions or equivalents **before starting choice-dependent jobs**. Tests must cover backup restore and event replay.
 
-## 22. Telemetry với trẻ em và nhóm người dễ bị tổn thương
+## 22. Telemetry Involving Children and Vulnerable Groups
 
-Trong nền tảng đào tạo, dữ liệu từ thiết bị của trẻ em có thể tiết lộ thời khóa biểu, nơi sinh hoạt, khó khăn học tập hoặc quan hệ xã hội. Một SDK “đo engagement” có thể tạo dấu vết hành vi dài hạn.
+In learning platforms, device telemetry from children can reveal schedules, daily locations, learning struggles, or social ties. An "engagement" SDK can build long-term behavioral trails.
 
-### 22.1. Nguyên tắc tăng cường bảo vệ
+### 22.1. Heightened Protection Principles
 
-- Chỉ thu dữ liệu cần cho chức năng và mục đích đã đánh giá, không mặc định theo dõi sâu.
-- Chọn cấu hình bảo vệ quyền riêng tư mạnh theo bối cảnh và quy định áp dụng.
-- Thông báo rõ, phù hợp độ tuổi và đối tượng đọc.
-- Xem điều kiện đồng ý của người đại diện và quyền của trẻ khi có quy định.
-- Tránh dùng device fingerprint, vị trí liên tục hoặc hồ sơ hành vi ngoài mục đích.
-- Hạn chia sẻ ra nhà cung cấp và khả năng export/liên kết dữ liệu.
-- Có cơ chế thực hiện quyền, xóa/hạn chế và xử lý khi sai mục đích.
-- Cân nhắc PIA/DPIA hoặc đánh giá chuyên sâu khi hoạt động và luật áp dụng yêu cầu.
+- Collect only data needed for assessed functions/purposes; never enable deep tracking by default.
+- Select strong privacy-protective defaults per context and applicable regulations.
+- Provide clear notices suited to age and audience.
+- Check representative consent conditions and children's rights where regulated.
+- Avoid device fingerprinting, continuous location, or out-of-purpose behavioral profiles.
+- Limit vendor sharing and data export/linking.
+- Maintain rights execution, erasure/restriction, and misuse handling mechanisms.
+- Consider PIA/DPIA or specialist review when activities and law require.
 
-### 22.2. Đừng dùng telemetry để kết luận nhạy cảm khi không cần
+### 22.2. Do Not Use Telemetry for Unneeded Sensitive Judgments
 
-Một hệ thống có thể suy luận “học viên mất tập trung” từ thời gian nhìn màn hình, thời điểm tương tác hoặc cảm biến. Những suy luận này có thể sai hoặc gây ảnh hưởng bất lợi nếu dùng để đánh giá thành tích. Cần đánh giá **độ chính xác, quyền lựa chọn, minh bạch, tác động đối với cá nhân và biện pháp tránh gây hại**, không xem đây chỉ là một metric kỹ thuật.
+A system might infer "learner is distracted" from screen gaze time, interaction timestamps, or sensors. Such inferences can be wrong or harmful if used to grade performance. Assess **accuracy, choice rights, transparency, individual impact, and harm prevention**—never treat it as merely a technical metric.
 
-## 23. PIA/DPIA và đánh giá rủi ro cho hoạt động thu thập
+## 23. PIA/DPIA and Risk Assessment for Telemetry Collection
 
-Thu telemetry có thể mang rủi ro cao hơn khi mở rộng **quy mô, độ chi tiết, thời gian theo dõi, liên kết định danh hoặc bên nhận**.
+Telemetry collection carries heightened risk when expanding **scale, granularity, tracking duration, identity linkage, or recipients**.
 
-### 23.1. Những thay đổi cần xem xét
+### 23.1. Changes Warranting Review
 
-- Thu vị trí chính xác liên tục hoặc dữ liệu camera/micro.
-- Tạo ID bền vững để theo dõi nhiều ứng dụng, dịch vụ hoặc thiết bị.
-- Thêm SDK quảng cáo/analytics mới có autocapture.
-- Ghi session replay, toàn bộ màn hình, form hoặc nội dung người dùng nhập.
-- Liên kết telemetry với thông tin sức khỏe, danh tính, trẻ em hoặc nhóm nhạy cảm.
-- Dùng telemetry để quyết định quyền lợi, xếp hạng hoặc phân loại người học.
-- Chuyển dữ liệu tới vendor/vùng lưu mới.
-- Kéo dài retention hoặc mở dữ liệu thô cho nhóm truy cập rộng hơn.
-- Chuyển từ metric tổng hợp sang giám sát theo từng người.
-- Không còn khả năng thực hiện rút lại, phản đối, xóa hoặc hạn chế khi quyền áp dụng.
+- Collecting continuous precise location or camera/microphone data.
+- Creating persistent IDs tracking across apps, services, or devices.
+- Adding new ad/analytics SDKs with autocapture.
+- Recording session replay, full screens, forms, or user-typed text.
+- Linking telemetry with health info, identity, children, or sensitive categories.
+- Using telemetry to decide benefits, rankings, or learner classifications.
+- Sending data to new vendors/storage regions.
+- Extending retention or opening raw data to broader access groups.
+- Shifting from aggregated metrics to per-person monitoring.
+- Losing ability to execute withdrawal, objection, erasure, or restriction where rights apply.
 
-### 23.2. Ma trận rủi ro minh họa
+### 23.2. Illustrative Risk Matrix
 
-| Rủi ro | Hậu quả đối với cá nhân | Biện pháp |
+| Risk | Consequence to Individual | Controls |
 | --- | --- | --- |
-| SDK gửi event trước lựa chọn hợp lệ | Thu/xử lý ngoài điều kiện hoặc kỳ vọng | Chặn khởi tạo, policy gate, network test |
-| Crash reporter thu token/form | Tiết lộ bí mật, tài khoản hoặc nội dung riêng | Sanitization tại nguồn, allowlist, test stack |
-| GPS chính xác được dùng chỉ để lấy múi giờ | Theo dõi địa điểm không cần thiết | Dùng timezone hệ thống hoặc cho chọn thủ công |
-| Installation ID tồn tại quá lâu | Hồ sơ sử dụng liên tục qua nhiều phiên | Xem có cần ID không, giới hạn phạm vi/TTL/reset |
-| Consumer mới dùng event cho marketing | Mở rộng mục đích không được đánh giá | Consumer allowlist, change review, purpose boundary |
-| Offline buffer gửi sau withdrawal | Quyết định của người dùng không được thực thi | Dừng/đánh giá buffer, recheck tại gửi và consumer |
-| Báo cáo có nhóm quá nhỏ | Suy ra dữ liệu một học viên | Ngưỡng nhóm, kiểm tra truy vấn chênh lệch |
-| Vendor giữ raw event lâu | Tăng rủi ro liên kết và lộ dữ liệu | Hợp đồng, retention, đối soát xóa |
-| Backup phục hồi ID/trạng thái cũ | Quyền đã thực hiện bị đảo ngược | Restore test, replay/đối soát |
-| Log telemetry bị dùng để kỷ luật nhân viên | Tái sử dụng vượt kỳ vọng, tác động quan hệ lao động | Purpose review, phân quyền, kiểm soát mục đích và minh bạch |
+| SDK sends events before valid choice | Out-of-condition or unexpected collection/processing | Block init, policy gates, network tests |
+| Crash reporter captures tokens/forms | Exposes secrets, accounts, or private content | Source sanitization, allowlists, stack tests |
+| Precise GPS used just for timezone | Unneeded location tracking | System timezone or manual selection |
+| Installation ID persists too long | Continuous cross-session profile | Assess ID need, limit scope/TTL/reset |
+| New consumer uses events for marketing | Unassessed purpose expansion | Consumer allowlists, change reviews, purpose boundaries |
+| Offline buffer flushes post-withdrawal | User decisions bypassed | Halt/evaluate buffer, re-check at send and consumer |
+| Reports contain tiny groups | Infers individual learner data | Group thresholds, differencing query checks |
+| Vendor retains raw events long-term | Heightens linkage and breach risks | Contracts, retention, deletion reconciliation |
+| Backup restores old IDs/states | Exercised rights undone | Restore tests, replay/reconciliation |
+| Telemetry logs used for employee discipline | Repurposing beyond expectations, workplace imbalance | Purpose review, access controls, purpose limits, transparency |
 
-**Ma trận hỗ trợ ưu tiên, không tự kết luận hoạt động hợp pháp.** Thiếu điều kiện pháp lý bắt buộc không được xử lý bằng cách ký “chấp nhận rủi ro”.
+**Matrices aid prioritization; they do not make activities lawful.** Missing mandatory legal conditions cannot be resolved by signing "risk accepted."
 
-### 23.3. Ghi nhận quyết định thiết kế thay vì chỉ ký đánh giá
+### 23.3. Document Design Decisions, Not Just Signatures
 
-Một đánh giá có chất lượng cần cho thấy **phương án ít xâm phạm đã được xem**, biện pháp đã triển khai và bằng chứng vận hành. Một file DPIA có chữ ký nhưng SDK vẫn tự gửi dữ liệu không chứng minh được sự tuân thủ thực tế.
+Quality assessments show **less intrusive options were considered**, implemented controls, and operational evidence. A signed DPIA while the SDK still auto-sends data does not prove real compliance.
 
-## 24. Kiểm thử privacy cho telemetry và dữ liệu thiết bị
+## 24. Privacy Testing for Telemetry and Device Data
 
-Test phải kiểm tra **dữ liệu thực sự được thu, lưu và gửi**, không chỉ nhãn OFF trên UI.
+Tests must verify **what is actually collected, stored, and transmitted**, not just an OFF label on the UI.
 
-### 24.1. Ma trận tình huống
+### 24.1. Scenario Matrix
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Người dùng mới chưa chọn analytics tùy chọn | Không có SDK/autocapture/đệm sự kiện thuộc mục đích cần lựa chọn khi chưa đủ điều kiện |
-| Người dùng từ chối trước khi vào khóa học | Không phát event tùy chọn từ Web/Mobile và các đường liên quan |
-| Người dùng chỉ bật gợi ý | Analytics/marketing độc lập không tự bật theo |
-| Người dùng rút analytics khi app đang mở | SDK và buffer xử lý đúng phạm vi; backend/consumer không tiếp tục xử lý phụ thuộc consent |
-| User OFF khi offline | UI thể hiện trạng thái chưa xác nhận ở server; dừng xử lý cục bộ theo policy |
-| Event GRANT cũ bị retry sau withdrawal | Revision authoritative không bị ghi đè |
-| Queue có event cũ | Consumer kiểm tra lại quyền/điều kiện trước xử lý |
-| App đổi tài khoản | Buffer và identifiers không nối nhầm lịch sử của hai tài khoản |
-| App bị restart | Không khởi tạo SDK với trạng thái mặc định sai |
-| Nâng cấp SDK | Không có trường mới, autocapture, ID mới hoặc endpoint mới ngoài review |
-| Crash chứa URL có token | Không ghi/gửi token hoặc nội dung riêng |
-| Người dùng từ chối quyền camera/micro/location | App không lách qua nguồn khác cho cùng mục đích; có hành vi dự phòng phù hợp |
-| API event có field ngoài allowlist | Collector chặn hoặc xử lý theo policy, không lưu raw lỗi chứa dữ liệu |
-| Third-party endpoint nhận metadata | Bản đồ outbound phản ánh đúng đích và payload thực tế |
-| Report nhóm nhỏ | Không tiết lộ dữ liệu người học từ nhóm/so sánh nhiều bộ lọc |
-| Quy trình xóa dữ liệu telemetry | Task bao phủ collector, warehouse, feature store, vendor và backup theo phạm vi |
-| Restore snapshot cũ | Không kích hoạt lại analytics trái lựa chọn còn hiệu lực |
-| Thiết bị của trẻ em | Cấu hình thu, thông báo và thẩm quyền đáp ứng điều kiện được đánh giá |
+| New user hasn't chosen optional analytics | No SDK/autocapture/buffering under choice-dependent purpose before conditions met |
+| User declines before entering course | No optional events emitted from Web/Mobile or related paths |
+| User enables only recommendations | Independent analytics/marketing stay off |
+| User withdraws analytics while app open | SDK and buffer handle within scope; backend/consumers halt consent-dependent processing |
+| User toggles OFF while offline | UI shows server-unconfirmed state; stops local capture per policy |
+| Old GRANT event retries post-withdrawal | Authoritative revision not overwritten |
+| Queue holds stale events | Consumer re-checks rights/conditions before processing |
+| App switches accounts | Buffers and identifiers never cross-link two accounts' histories |
+| App restarts | SDK does not initialize with wrong default state |
+| SDK upgrade | No unreviewed fields, autocapture, IDs, or endpoints |
+| Crash involves URL with token | Tokens and private text excluded from logs/reports |
+| User denies camera/mic/location | App does not bypass via other signals for same purpose; graceful fallback |
+| API event contains out-of-allowlist fields | Collector blocks or handles per policy without logging raw data values |
+| Third-party endpoint receives metadata | Outbound map matches true destinations and payloads |
+| Small-group reports | No individual learner data exposed via grouping/filter combinations |
+| Telemetry deletion workflow | Covers collector, warehouse, feature store, vendors, and backups within scope |
+| Restoring old snapshot | Does not reactivate analytics against active choices |
+| Children's devices | Capture configs, notices, and authority meet assessed conditions |
 
-### 24.2. Kiểm tra trên từng lớp
+### 24.2. Per-Layer Checks
 
-- **Client:** network inspection, SDK lifecycle, local buffer/storage, permission API.
-- **Gateway/collector:** schema strict, field allowlist, purpose state, metadata log.
-- **Broker/worker:** retry, reordering, late event, DLQ, policy recheck.
-- **Warehouse/vendor:** đúng bên nhận, loại trường, retention và quyền dữ liệu.
-- **UI:** từ chối, thay đổi, rút lại có thể tìm thấy và sử dụng; thông báo đúng thực tế.
-- **Restore:** sự kiện/decision mới hơn không bị đảo ngược bởi backup.
-- **Observability:** log kiểm tra không vô tình tạo bản sao dữ liệu không cần.
+- **Client:** network inspection, SDK lifecycle, local buffers/storage, permission APIs.
+- **Gateway/collector:** strict schemas, field allowlists, purpose states, metadata logs.
+- **Broker/worker:** retries, reordering, late events, DLQs, policy re-checks.
+- **Warehouse/vendor:** exact recipients, field types, retention, and data rights.
+- **UI:** decline, change, withdraw discoverable and functional; notices match reality.
+- **Restore:** newer events/decisions not reverted by backups.
+- **Observability:** test logs do not create unneeded data copies.
 
-### 24.3. Bằng chứng tốt phải có phạm vi
+### 24.3. Credible Evidence Requires Scope
 
-Một kết quả “PASS” cần ghi: app/build/SDK version, môi trường, loại thiết bị, trạng thái lựa chọn, event/endpoint đã kiểm tra, thời gian, cách quan sát, kết quả và những đường chưa được kiểm tra. Test trên Android không tự chứng minh iOS đã đạt; test staging không tự bảo đảm cấu hình production.
+A "PASS" result must log: app/build/SDK version, environment, device type, choice state, tested events/endpoints, timestamps, observation method, outcomes, and untested paths. Passing on Android does not prove iOS passes; staging tests do not guarantee production configs.
 
-## 25. Các bất biến kỹ thuật nên kiểm thử
+## 25. Technical Invariants to Test
 
 ~~~text
 INVARIANT 1:
-  Nếu hoạt động cần lựa chọn hợp lệ trước xử lý,
-  không thu/gửi/thực hiện mục đích đó khi điều kiện chưa đáp ứng.
+  If an activity requires valid choice before processing,
+  never collect/send/execute that purpose when conditions are unmet.
 
 INVARIANT 2:
-  Event chỉ chứa trường và mức chi tiết được duyệt
-  theo purpose_id, schema_version và recipient.
+  Events contain only fields and granularity approved
+  for purpose_id, schema_version, and recipient.
 
 INVARIANT 3:
-  Lựa chọn của mục đích A không tự bật mục đích B.
+  Choosing purpose A never auto-enables purpose B.
 
 INVARIANT 4:
-  SDK, queue và worker không xử lý theo GRANT cũ
-  nếu đã có WITHDRAW mới hơn có hiệu lực cho cùng phạm vi.
+  SDKs, queues, and workers never process under stale GRANT
+  when a newer effective WITHDRAW exists for the same scope.
 
 INVARIANT 5:
-  Việc đổi tài khoản không trộn buffer, session ID
-  hoặc trạng thái consent của hai chủ thể.
+  Account switching never mixes buffers, session IDs,
+  or consent states of two subjects.
 
 INVARIANT 6:
-  Log và crash artifact không chứa secrets hoặc raw payload
-  ngoài cấu hình đã duyệt.
+  Logs and crash artifacts contain no secrets or raw payloads
+  beyond approved configuration.
 
 INVARIANT 7:
-  "Không thấy event" chỉ là bằng chứng khi phạm vi
-  quan sát đủ và hệ thống đo được kiểm thử đối chứng.
+  "No events observed" is valid evidence only when observation scope
+  is sufficient and telemetry monitors were control-tested.
 
 INVARIANT 8:
-  Không tuyên bố dữ liệu đã xóa tại mọi nơi chỉ từ
-  kết quả thành công ở một collector/database.
+  Never declare data deleted everywhere solely from
+  success at a single collector or database.
 ~~~
 
-Đây là các **quy tắc kiểm thử định hướng**, không phải chuẩn pháp lý chung. Cần điều chỉnh theo luật áp dụng, hợp đồng xử lý, phương pháp thu và bối cảnh sản phẩm.
+These are **guiding test rules**, not universal legal standards. Adapt to applicable law, processing contracts, collection methods, and product context.
 
-## 26. Tình huống xuyên suốt: thiết kế telemetry cho LearningHub
+## 26. End-to-End Scenario: Designing Telemetry for LearningHub
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Nền tảng giả định **LearningHub** có Web, Android, iOS, Learning API, Recommendation Service, Analytics Collector, Event Broker, Warehouse, nhà cung cấp email và crash monitoring.
+Hypothetical platform **LearningHub** spans Web, Android, iOS, Learning API, Recommendation Service, Analytics Collector, Event Broker, Warehouse, email provider, and crash monitoring.
 
-Nhóm Product muốn đo:
+Product wants to measure:
 
-1. App crash bao nhiêu lần theo phiên bản.
-2. Có bao nhiêu người hoàn thành bài học theo tuần.
-3. Người dùng có dùng chức năng gợi ý lộ trình không.
-4. Email quảng cáo có dẫn tới việc mở khóa học không.
-5. Có thể tự phát hiện múi giờ để nhắc bài không.
+1. How often the app crashes per version.
+2. Weekly course completion counts.
+3. Whether users use path recommendations.
+4. Whether promotional emails drive course opens.
+5. Whether timezone can auto-detect for study reminders.
 
-Phương án ban đầu dùng một SDK tổng hợp, bật autocapture, thu URL đầy đủ, installation ID, model máy, GPS và các sự kiện học chi tiết cho tất cả mục đích.
+The initial proposal used one all-in-one SDK with autocapture on, collecting full URLs, installation IDs, device models, GPS, and detailed study events for all purposes.
 
-### 26.2. Vấn đề của thiết kế ban đầu
+### 26.2. Flaws in the Initial Design
 
-- Không phân biệt telemetry vận hành và phân tích tùy chọn.
-- Thu GPS cho nhu cầu chỉ cần múi giờ.
-- Không có field allowlist; URL có thể chứa thông tin cá nhân.
-- SDK gửi dữ liệu trước khi người dùng lựa chọn.
-- ID bền vững nối cả crash event, marketing và học tập.
-- Broker cho consumer mới đăng ký mà không có purpose review.
-- Offline buffer gửi event cũ sau withdrawal.
-- Warehouse giữ raw event không có retention cụ thể.
-- Vendor nhận dữ liệu từ app nhưng chủ sở hữu tích hợp chưa kiểm tra payload thực tế.
+- Fails to distinguish operational telemetry from optional analytics.
+- Collects GPS just to determine timezone.
+- Lacks field allowlists; URLs can hold personal info.
+- SDK sends data before users choose.
+- Persistent ID links crash events, marketing, and learning.
+- Broker lets new consumers subscribe without purpose reviews.
+- Offline buffer sends old events post-withdrawal.
+- Warehouse keeps raw events with no defined retention.
+- Integration owner never inspected actual vendor outbound payloads.
 
-### 26.3. Thiết kế lại theo từng mục đích
+### 26.3. Purpose-by-Purpose Redesign
 
-| Mục đích | Dữ liệu và cách xử lý tối thiểu | Cách kiểm soát |
+| Purpose | Minimal Data and Processing | Controls |
 | --- | --- | --- |
-| Đếm crash theo phiên bản | Error code đã sanitize, major build, platform category | Crash policy riêng, không full payload, giới hạn truy cập/retention |
-| Báo cáo hoàn thành tuần | Tổng hợp số hoàn thành theo nhóm đủ lớn | Giảm dữ liệu mức cá nhân ở đầu ra, kiểm tra nhóm nhỏ |
-| Gợi ý tùy chọn | Chủ đề đã hoàn thành và sở thích cần thiết | Policy/lựa chọn riêng, không gộp analytics |
-| Đo marketing | Sự kiện/nguồn chuyển đổi được đánh giá riêng | Điều kiện truyền thông/tracking, kênh và vendor rõ |
-| Nhắc bài theo múi giờ | Múi giờ thiết bị hoặc nhập thủ công | Không thu GPS chính xác |
+| Count crashes by version | Sanitized error code, major build, platform category | Separate crash policy, no raw payloads, restricted access/retention |
+| Weekly completion reports | Aggregated counts across sufficiently large cohorts | Reduce individual-level output data, small-group suppression |
+| Optional recommendations | Completed topics and needed interests | Separate policy/choice, decoupled from general analytics |
+| Marketing measurement | Separately assessed conversion events/sources | Clear comms/tracking conditions, channels, and vendors |
+| Timezone reminders | Device timezone or manual input | Never collect precise GPS |
 
-### 26.4. Triển khai theo bước
+### 26.4. Step-by-Step Implementation
 
-**Bước 1 — Purpose register:** mỗi hoạt động có purpose ID, căn cứ/điều kiện xử lý đã đánh giá, dữ liệu cần và owner.
+**Step 1 — Purpose register:** each activity has purpose ID, assessed legal basis/conditions, needed data, and owner.
 
-**Bước 2 — Data map:** ghi mọi chỗ sinh/nhận dữ liệu từ client, SDK, gateway, broker, data warehouse, vendor, log và backup.
+**Step 2 — Data map:** record every generation/receipt point across client, SDK, gateway, broker, data warehouse, vendors, logs, and backups.
 
-**Bước 3 — SDK inventory:** tắt autocapture không cần, kiểm tra auto-generated metadata và callback/background upload.
+**Step 3 — SDK inventory:** turn off unneeded autocapture, audit auto-generated metadata and callbacks/background uploads.
 
-**Bước 4 — Privacy by Default:** với mục đích cần lựa chọn trước, không kích hoạt bộ thu khi chưa đủ điều kiện. Cung cấp trải nghiệm học cơ bản theo phạm vi xử lý có căn cứ riêng.
+**Step 4 — Privacy by Default:** for purposes needing prior choice, keep collectors inactive until conditions pass. Provide core study experience under its own valid basis.
 
-**Bước 5 — Field allowlist:** giới hạn event name, thời gian, category, định danh, dữ liệu dẫn xuất và bên nhận.
+**Step 5 — Field allowlists:** constrain event names, timestamps, categories, identifiers, derived data, and recipients.
 
-**Bước 6 — Server/consumer gate:** không chỉ tin client; kiểm tra tại collector và điểm xử lý, gồm event offline/replay.
+**Step 6 — Server/consumer gates:** never trust client alone; enforce at collector and processing points, including offline/replay events.
 
-**Bước 7 — Retention:** TTL cụ thể theo nhóm dữ liệu, dọn raw event và quản trị warehouse/vendor/backup.
+**Step 7 — Retention:** concrete TTLs per data group, purge raw events, govern warehouse/vendors/backups.
 
-**Bước 8 — Quyền dữ liệu:** có cách thực hiện yêu cầu khi áp dụng mà không tự thu thêm fingerprint để tìm dữ liệu.
+**Step 8 — Data rights:** handle applicable requests without collecting extra fingerprints to search data.
 
-**Bước 9 — Kiểm thử:** đo network/SDK/buffer, analytics after withdrawal, crash scrubbing, vendor outbound và restore.
+**Step 9 — Testing:** verify network/SDK/buffers, post-withdrawal analytics, crash scrubbing, vendor outbound payloads, and restores.
 
-**Bước 10 — Đánh giá lại:** khi thay SDK, thêm event, tăng thời hạn, dùng mô hình suy luận hoặc bổ sung vendor.
+**Step 10 — Re-evaluation:** when changing SDKs, adding events, extending retention, adding inference models, or onboarding vendors.
 
-### 26.5. Bằng chứng đối soát minh họa
+### 26.5. Illustrative Reconciliation Evidence
 
-| Kiểm soát | Bằng chứng | Tình trạng giả định |
+| Control | Evidence | Hypothetical Status |
 | --- | --- | --- |
-| SDK không gửi trước lựa chọn | Network test Web/Android/iOS và buffer inspection | PASS ở build được kiểm tra |
-| Crash log không chứa token/raw form | Sanitization test và kiểm tra sample đã ẩn danh phù hợp | PASS trong tập case định nghĩa |
-| Collector chặn field ngoài contract | Strict schema test | PASS |
-| Queue kiểm tra trạng thái mới | Test event cũ đến sau WITHDRAW | FAIL — cần sửa trước kết luận |
-| Vendor không nhận GPS | Outbound payload test + vendor config | IN_PROGRESS |
-| Warehouse retention | TTL job và đối soát dữ liệu quá hạn | INCONCLUSIVE |
-| Backup không làm sống lại lựa chọn | Restore test | CHƯA CHẠY |
+| SDK silent before choice | Web/Android/iOS network tests & buffer check | PASS on tested build |
+| Crash logs free of tokens/forms | Sanitization tests & appropriately anonymized sample check | PASS in defined cases |
+| Collector blocks out-of-contract fields | Strict schema tests | PASS |
+| Queue checks fresh state | Stale event test post-WITHDRAW | FAIL — fix before sign-off |
+| Vendor receives no GPS | Outbound payload test + vendor config | IN_PROGRESS |
+| Warehouse retention | TTL jobs and expired-data audit | INCONCLUSIVE |
+| Backup doesn't revive choices | Restore test | NOT_RUN |
 
-**Kết luận đúng:** chưa thể khẳng định toàn bộ xử lý analytics đã được kiểm soát khi queue còn lỗi, cấu hình vendor chưa đối soát và retention/restore chưa được xác minh. Sửa kỹ thuật và thu bằng chứng trước khi xác nhận tuân thủ trong phạm vi.
+**Right conclusion:** cannot declare full analytics compliance while queue enforcement fails, vendor config remains unreconciled, and retention/restore are unverified. Fix engineering gaps and gather evidence before signing off scope.
 
-## 27. Bài tập thực hành
+## 27. Practical Exercises
 
-### Đề bài A — Kiểm kê SDK
+### Prompt A — SDK Inventory
 
-Một nhóm thêm SDK “Product Insights” với các mặc định:
+A team adds a "Product Insights" SDK with defaults:
 
-- tự thu page view và tap;
-- giữ installation ID;
-- ghi user-agent, IP qua endpoint nhận dữ liệu;
-- lưu event offline rồi gửi lại;
-- tự gửi error stack;
-- có chế độ session replay tùy chọn.
+- auto-captures page views and taps;
+- retains installation ID;
+- records user-agent and IP at ingestion endpoint;
+- queues events offline and flushes later;
+- auto-sends error stacks;
+- includes an optional session replay mode.
 
-Hãy xác định:
+Determine:
 
-1. Những trường nào có thể là dữ liệu cá nhân, kể cả không có email?
-2. Mục đích nào khác nhau cần tách?
-3. Có nên bật autocapture và session replay ngay khi app mở không?
-4. Chỗ nào cần thu dữ liệu để debug crash, chỗ nào chỉ cần metric tổng hợp?
-5. Làm sao bảo đảm OFF trên UI đồng nghĩa dữ liệu không tiếp tục bị thu/xử lý theo mục đích liên quan?
-6. Cần test trên thiết bị, collector, queue, vendor và warehouse những gì?
-7. Bằng chứng gì chứng minh SDK version mới không thu thêm trường?
+1. Which fields can be personal data, even without email?
+2. Which distinct purposes must be separated?
+3. Should autocapture and session replay start immediately on app launch?
+4. Where is crash debugging data needed vs. only aggregated metrics?
+5. How to guarantee UI OFF stops collection/processing within scope?
+6. What must be tested across device, collector, queue, vendor, and warehouse?
+7. What evidence proves a new SDK version does not capture extra fields?
 
-### Đề bài B — Chuyển một event thô thành hợp đồng tối thiểu
+### Prompt B — Converting Raw Event to Minimal Contract
 
-Event ban đầu:
+Initial event:
 
 ~~~json
 {
@@ -987,70 +987,70 @@ Event ban đầu:
 }
 ~~~
 
-**Mục đích giả định:** tính **thời lượng xem video trung bình theo nhóm khóa học trong tuần**, không theo cá nhân.
+**Hypothetical purpose:** compute **weekly average video watch duration per course group**, not per individual.
 
-Hãy thiết kế một hoặc nhiều bước xử lý phù hợp để:
+Design one or more processing steps to:
 
-- Không đưa email, token, GPS hoặc fingerprint vào metric cuối.
-- Chỉ giữ thời lượng ở mức chi tiết cần thiết.
-- Xem có thể tổng hợp trên thiết bị hoặc theo lô ở nguồn trước khi gửi không.
-- Hạn báo cáo nhóm nhỏ và giảm khả năng suy ngược cá nhân.
-- Xác định mục đích, điều kiện xử lý, bên nhận, retention và bằng chứng test.
-- Trình bày giới hạn: giảm cột không tự biến dữ liệu thành anonymous nếu còn ID, IP hoặc khả năng nối từ nguồn.
+- Exclude email, token, GPS, and fingerprint from final metrics.
+- Keep duration only at needed granularity.
+- Evaluate on-device or batch source aggregation before sending.
+- Suppress small groups to reduce re-identification risk.
+- Define purpose, processing conditions, recipients, retention, and test evidence.
+- State limitations: dropping columns does not make data anonymous if IDs, IPs, or source linkage remain.
 
-### Gợi ý
+### Hint
 
-Tách mục đích và nguồn, không bắt đầu bằng “giữ mọi field rồi lọc trong dashboard”. Thiết kế phương án **aggregate tại nguồn**, giảm độ chi tiết, dùng event contract allowlist, tránh nhận định tuyệt đối về ẩn danh, và kiểm tra cả metadata do collector/vendor bổ sung.
+Separate purpose and source—never start with "keep all fields and filter in the dashboard." Design **source aggregation**, reduce granularity, enforce event allowlists, avoid absolute anonymity claims, and inspect collector/vendor-added metadata.
 
-## 28. Checklist triển khai thu thập qua telemetry và thiết bị
+## 28. Checklist for Telemetry and Device Collection
 
-### Mục đích, dữ liệu và điều kiện
+### Purposes, Data, and Conditions
 
-- [ ] Có inventory theo purpose ID cho security/reliability, diagnostics, analytics, marketing và personalization.
-- [ ] Xác định căn cứ/điều kiện xử lý và luật áp dụng, kể cả quy định liên quan thiết bị/cookie khi phù hợp.
-- [ ] Mỗi event/SDK có nhóm dữ liệu, bên nhận, owner và thời hạn được duyệt.
-- [ ] Không tự coi IP, device ID, pseudonymous ID và crash metadata là dữ liệu vô danh.
-- [ ] Đã đánh giá dữ liệu dẫn xuất, khả năng liên kết và ảnh hưởng tới cá nhân.
+- [ ] Inventory by purpose ID covers security/reliability, diagnostics, analytics, marketing, and personalization.
+- [ ] Processing basis/conditions and applicable laws determined, including device/cookie rules where relevant.
+- [ ] Each event/SDK has approved data types, recipients, owner, and retention.
+- [ ] Never automatically treat IP, device ID, pseudonymous ID, and crash metadata as anonymous.
+- [ ] Evaluated derived data, linkability, and individual impact.
 
-### Thu thập tại thiết bị
+### On-Device Collection
 
-- [ ] Không xin quyền cảm biến hoặc thu raw stream khi có phương án ít xâm phạm hơn.
-- [ ] OS permission và consent/lựa chọn theo mục đích được phân biệt rõ.
-- [ ] SDK tùy chọn không tự khởi tạo/thu/gửi trước khi có điều kiện hợp lệ.
-- [ ] Đã kiểm tra autocapture, session replay, background upload, local storage và retry.
-- [ ] Không tạo fingerprint hoặc mã bền vững chỉ để thay tracking đã bị từ chối.
-- [ ] Có hành vi phù hợp khi người dùng đổi tài khoản, offline hoặc rút lại lựa chọn.
+- [ ] No sensor permissions or raw streams requested when less intrusive options exist.
+- [ ] OS permissions and purpose-based consent/choices clearly separated.
+- [ ] Optional SDKs do not auto-init/collect/send before valid conditions are met.
+- [ ] Audited autocapture, session replay, background uploads, local storage, and retries.
+- [ ] No fingerprints or persistent IDs created solely to replace declined tracking.
+- [ ] Appropriate handling on account switches, offline transitions, and choice withdrawals.
 
-### Pipeline và vendor
+### Pipelines and Vendors
 
-- [ ] Event contract dùng field allowlist và version, không chỉ blocklist tùy hứng.
-- [ ] Collector và consumer kiểm tra đúng purpose/choice khi luật và policy yêu cầu.
-- [ ] Consumer registry, topic permission và outbound destinations được quản lý.
-- [ ] Log, trace, error stack và DLQ không vô tình lưu token hoặc nội dung riêng tư.
-- [ ] Vendor được đánh giá về dữ liệu tự thu, retention, subprocessor và khả năng dừng/xóa.
-- [ ] Không coi một HTTP Accepted hoặc hợp đồng là bằng chứng thực thi hoàn tất.
+- [ ] Event contracts enforce versioned field allowlists, not ad-hoc blocklists.
+- [ ] Collectors and consumers verify purposes/choices where law and policy require.
+- [ ] Consumer registries, topic permissions, and outbound destinations governed.
+- [ ] Logs, traces, error stacks, and DLQs protected against storing tokens or private content.
+- [ ] Vendors assessed for auto-captured data, retention, subprocessors, and stop/delete capabilities.
+- [ ] Never treat HTTP Accepted or a contract alone as proof of completed enforcement.
 
-### Vòng đời, quyền và bằng chứng
+### Lifecycle, Rights, and Evidence
 
-- [ ] Raw telemetry, aggregated metrics và dữ liệu dẫn xuất có retention riêng phù hợp.
-- [ ] Có quy trình thực hiện quyền dữ liệu khi áp dụng, bao gồm dữ liệu ở vendor và backup.
-- [ ] Restore không làm sống lại trạng thái quyền đã rút hoặc bản ghi đã xử lý theo yêu cầu.
-- [ ] Network/SDK/API/broker/warehouse test phản ánh đúng phiên bản và môi trường.
-- [ ] Thử các trường hợp DENY, WITHDRAW, retry, offline, account switch và SDK upgrade.
-- [ ] Test artifacts được giảm dữ liệu, phân quyền và giữ đúng thời hạn.
-- [ ] Có privacy/risk review khi thêm thiết bị, cảm biến, vendor, định danh hoặc mục đích mới.
-- [ ] Đã cân nhắc PIA/DPIA khi có rủi ro cao hoặc nghĩa vụ đánh giá theo luật áp dụng.
+- [ ] Raw telemetry, aggregated metrics, and derived data have fitting separate retention.
+- [ ] Workflows execute applicable data rights, including at vendors and backups.
+- [ ] Restores never revive withdrawn rights states or previously remediated records.
+- [ ] Network/SDK/API/broker/warehouse tests reflect exact builds and environments.
+- [ ] Tested DENY, WITHDRAW, retries, offline, account switches, and SDK upgrades.
+- [ ] Test artifacts minimized, access-controlled, and retained per limits.
+- [ ] Privacy/risk reviews triggered by new devices, sensors, vendors, IDs, or purposes.
+- [ ] PIA/DPIA considered for high-risk processing or statutory review mandates.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- **GDPR — Regulation (EU) 2016/679:** [Văn bản chính thức](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) để nghiên cứu định nghĩa dữ liệu cá nhân, nguyên tắc xử lý, điều kiện consent, Privacy by Design, an ninh và đánh giá tác động trong phạm vi GDPR.
-- **EDPB:** [Tài liệu và hướng dẫn chính thức](https://www.edpb.europa.eu/). Tham khảo khi tìm hiểu consent, minh bạch, vai trò controller/processor và đánh giá tác động.
-- **Quy định về thiết bị/cookie/tracking:** Ở những thị trường chịu khung quy định tương ứng, cần xem quy tắc riêng về lưu hoặc truy cập thông tin trên thiết bị, cùng luật bảo vệ dữ liệu. Không tự cho rằng GDPR là căn cứ duy nhất điều chỉnh SDK hoặc cookie.
-- **OWASP:** Tài liệu kỹ thuật liên quan đến mobile security, logging, bảo vệ dữ liệu và kiểm thử quyền truy cập có thể hỗ trợ triển khai. Tiêu chí kỹ thuật không thay thế đánh giá privacy.
-- **Việt Nam:** Đối chiếu Luật Bảo vệ dữ liệu cá nhân số **91/2025/QH15**, các văn bản hướng dẫn và pháp luật có liên quan **theo hiệu lực tại thời điểm triển khai**, bao gồm quy định về dữ liệu cá nhân, thiết bị, thông tin mạng và ngành nghề nếu áp dụng.
+- **GDPR — Regulation (EU) 2016/679:** [Official text](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) for studying personal data definitions, processing principles, consent conditions, Privacy by Design, security, and impact assessments within GDPR scope.
+- **EDPB:** [Official documents and guidelines](https://www.edpb.europa.eu/). Reference for consent, transparency, controller/processor roles, and impact assessments.
+- **Device/cookie/tracking regulations:** In jurisdictions governed by corresponding frameworks, inspect specific rules on storing or accessing device information alongside data protection law. Never assume GDPR is the sole rule governing SDKs or cookies.
+- **OWASP:** Technical resources on mobile security, logging, data protection, and access control testing can aid implementation. Technical criteria do not replace privacy reviews.
+- **Vietnam:** Cross-check **Personal Data Protection Law No. 91/2025/QH15**, implementing regulations, and related laws **as effective at deployment**, including rules on personal data, devices, network info, and sectoral laws where applicable.
 
-Các nguồn là định hướng học thuật. Điều kiện sử dụng vị trí, micro, device ID, cookies, analytics SDK, log bảo mật hoặc dữ liệu trẻ em **phụ thuộc phạm vi pháp luật, mục đích thực tế và người quyết định xử lý**; không có một nút consent hay một cấu hình SDK bảo đảm mọi hoạt động đều hợp lệ.
+Sources are educational references. Conditions for using location, microphone, device IDs, cookies, analytics SDKs, security logs, or children's data **depend on legal scope, actual purposes, and decision-makers**; no single consent button or SDK config makes every activity valid.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thu thập qua telemetry và thiết bị vẫn là hoạt động xử lý dữ liệu cần được thiết kế có mục đích và giới hạn rõ ràng.** Hãy bắt đầu bằng câu hỏi “cần biết gì?”, chọn **dữ liệu ít nhất và độ chi tiết thấp nhất**, phân biệt telemetry vận hành/bảo mật với analytics tùy chọn, và kiểm soát cả **SDK tự thu, quyền cảm biến, định danh, metadata mạng, bộ đệm offline, queue và vendor**. Đặt điều kiện xử lý ở **nguồn thu lẫn điểm sử dụng**, bảo đảm từ chối/rút lại được áp dụng đúng phạm vi, và xử lý dữ liệu lịch sử theo quyền và retention. Privacy by Design không kết thúc ở công tắc trên màn hình: phải có **data map, field allowlist, kiểm thử network/runtime, bằng chứng đối soát và cơ chế xóa/giảm dữ liệu** để những gì hệ thống thật sự thu thập phù hợp với những gì người dùng được thông tin và có quyền kiểm soát.
+**Collection via telemetry and devices remains a data processing activity requiring clear purpose and boundaries.** Begin by asking "what do we need to know?", select **the least data at the lowest granularity**, separate operational/security telemetry from optional analytics, and govern **auto-collecting SDKs, sensor permissions, identifiers, network metadata, offline buffers, queues, and vendors**. Enforce processing conditions at both **the collection source and the point of use**, ensure refusals/withdrawals take effect within scope, and handle historical data under rights and retention. Privacy by Design does not end at an on-screen toggle: maintain **data maps, field allowlists, network/runtime testing, reconciliation evidence, and deletion/minimization mechanisms** so what systems truly collect aligns with what users are told and control.

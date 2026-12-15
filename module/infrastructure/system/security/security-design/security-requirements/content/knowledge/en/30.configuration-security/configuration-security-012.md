@@ -1,103 +1,103 @@
 # Configuration change approval
 
-## 1. Mục tiêu của phê duyệt thay đổi cấu hình
+## 1. Objective of configuration change approval
 
-Một thay đổi cấu hình có thể mở cổng quản trị, giảm thời hạn lưu log, tắt kiểm tra chứng thư hoặc cấp thêm quyền cho một workload mà không cần sửa mã nghiệp vụ. Vì vậy, quyền sửa cấu hình có thể tác động trực tiếp tới tính bí mật, toàn vẹn và sẵn sàng của hệ thống.
+A configuration change can open management ports, shorten log retention, disable certificate verification, or grant extra privileges to a workload without modifying business code. Thus, permission to edit configuration can directly impact system confidentiality, integrity, and availability.
 
-Trong chương **Configuration security** của module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, phê duyệt thay đổi cấu hình cần được đặc tả thành yêu cầu đo được: ai được đề xuất, ai được quyết định, quyết định áp dụng cho nội dung nào, thành phần nào thực thi và bằng chứng nào xác nhận kết quả.
+In the **Configuration security** chapter of the **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS** module, configuration change approval must be specified as measurable requirements: who may propose, who may decide, which content the decision covers, which component enforces it, and which evidence confirms outcomes.
 
-Mục tiêu không chỉ là có một nút Approve hoặc một ticket đã đóng. Hệ thống cần chứng minh rằng **đúng cấu hình đã được cho phép, bởi đúng thẩm quyền, được áp dụng vào đúng phạm vi, khi các điều kiện cho phép vẫn còn hiệu lực**.
+The goal is not merely an Approve button or a closed ticket. The system must prove that **the right configuration was authorized, by the right authority, applied to the right scope, while authorization conditions remained valid**.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Liên kết rủi ro của từng loại thay đổi với hình thức phê duyệt tương xứng.
-- Đặc tả danh tính, phân quyền và phân tách trách nhiệm trong luồng thay đổi.
-- Gắn quyết định phê duyệt với phiên bản cấu hình và trạng thái nền đã được xem xét.
-- Định nghĩa kiểm thử cho đường triển khai thông thường, đường sửa trực tiếp, thay đổi khẩn cấp và phục hồi.
+- Link each change type's risk to a proportional approval form.
+- Specify identities, authorization, and separation of duties in change flows.
+- Bind approval decisions to reviewed configuration versions and base states.
+- Define tests for normal deployment paths, direct edits, emergency changes, and recovery.
 
-Các mã yêu cầu, số người duyệt và thời hạn trong bài là ví dụ chính sách nội bộ để học cách đặc tả. Chúng không phải yêu cầu pháp lý hoặc một cấu hình bắt buộc cho mọi tổ chức. [NIST SP 800-128, bản có cập nhật năm 2019](https://csrc.nist.gov/pubs/sp/800/128/upd1/final) là tài liệu tham khảo về quản lý cấu hình gắn với an toàn thông tin; thiết kế dưới đây cần được điều chỉnh theo hệ thống cụ thể.
+Requirement IDs, reviewer counts, and deadlines in this lesson are internal policy examples for learning specification writing. They are not legal mandates or mandatory configs for every organization. [NIST SP 800-128, updated 2019](https://csrc.nist.gov/pubs/sp/800/128/upd1/final) is a reference on security-focused configuration management; designs below must be adapted to concrete systems.
 
-## 2. Xác định đối tượng được duyệt
+## 2. Identifying what is being approved
 
-### 2.1. Cấu hình rộng hơn file trong Git
+### 2.1. Configuration is broader than files in Git
 
-| Bề mặt thay đổi | Ví dụ tác động bảo mật | Đường ghi cần nhận diện |
+| Change surface | Example security impact | Write paths to identify |
 | --- | --- | --- |
-| Cấu hình ứng dụng | Bật debug, thay thời hạn phiên, đổi cơ chế xác thực | File, biến môi trường, config service, API quản trị |
-| Mạng và gateway | Mở đường vào, thay egress, sửa route hoặc TLS | IaC, console cloud, API nền tảng |
-| Danh tính và quyền | Thay role, trust policy, quyền đọc secret | IAM, cấu hình CI/CD, secret store |
-| Quan sát và dữ liệu | Tắt audit, giảm retention, đổi nơi xuất log | Control plane, dashboard, script vận hành |
-| Feature flag | Bỏ qua bước xác minh hoặc mở tính năng nhạy cảm | Flag service, bảng dữ liệu, API nội bộ |
-| Chính sách phê duyệt | Giảm số người duyệt, mở bypass, đổi nhóm có quyền | Thiết lập repository, environment, policy engine |
+| Application config | Enabling debug, changing session lifetime, altering auth mechanism | Files, env vars, config services, admin APIs |
+| Network and gateway | Opening ingress, changing egress, altering routes or TLS | IaC, cloud consoles, platform APIs |
+| Identity and permissions | Changing roles, trust policies, secret read permissions | IAM, CI/CD configs, secret stores |
+| Observability and data | Disabling audit, reducing retention, changing log sinks | Control planes, dashboards, ops scripts |
+| Feature flags | Skipping verification steps or opening sensitive features | Flag services, data tables, internal APIs |
+| Approval policy | Reducing approvers, opening bypasses, editing authorized groups | Repository settings, environments, policy engines |
 
-Nếu nhóm chỉ kiểm soát file trong Git nhưng operator vẫn sửa cùng cấu hình qua console, phạm vi bảo vệ chưa bao phủ trạng thái thực tế. Cần ghi rõ cấu hình nào thuộc quy trình và nơi có thể làm nó thay đổi.
+If a team controls only files in Git while operators still edit the same configuration via console, protective scope does not cover actual state. Clearly document which configs belong to the workflow and where they can be modified.
 
-### 2.2. Ba quyết định khác nhau
+### 2.2. Three distinct decisions
 
-**Cho phép đề xuất** xác định ai được tạo change request. **Phê duyệt nội dung và rủi ro** xác định thay đổi nào được chấp nhận trong điều kiện nào. **Cho phép thực thi** xác định danh tính nào được ghi vào môi trường đích.
+**Permission to propose** defines who may create a change request. **Content and risk approval** defines which change is accepted under which conditions. **Permission to execute** defines which identity may write into the target environment.
 
-Một người có thể có một hoặc nhiều vai trò theo chính sách, nhưng hệ thống phải kiểm soát tổ hợp bị cấm. Với thay đổi rủi ro cao, người tự tạo đề xuất không được tính là người duyệt độc lập. Một service account chạy triển khai không tự trở thành người chấp nhận rủi ro chỉ vì nó có quyền ghi cấu hình.
+One person may hold one or more roles per policy, yet the system must block prohibited combinations. For high-risk changes, the proposer must not count as an independent approver. A deployment service account does not automatically become a risk acceptor merely because it holds config-write rights.
 
-Merge approval và deployment approval cũng có phạm vi khác nhau. Một PR được duyệt có thể chưa cho phép triển khai production; một job được mở cổng triển khai vẫn cần bảo đảm nội dung nó áp dụng chính là nội dung đã được xem xét.
+Merge approval and deployment approval also have different scopes. An approved PR may not yet authorize production deployment; a job with an open deployment gate must still guarantee the content it applies matches what was reviewed.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-Giả sử một dịch vụ thanh toán có config repository, pipeline triển khai và API quản trị nền tảng. Các chủ thể gồm người đề xuất, người duyệt, deployment identity, administrator của hệ thống approval và operator sử dụng đường khẩn cấp.
+Suppose a payment service has a config repository, a deployment pipeline, and platform admin APIs. Principals include proposers, approvers, deployment identities, approval-system administrators, and operators using emergency paths.
 
 ```mermaid
 flowchart LR
-    P[Người đề xuất] --> R[Hồ sơ và cấu hình bất biến]
-    R --> V[Validation và phân tích tác động]
-    V --> A[Quyết định theo chính sách]
-    A --> G[Chốt kiểm soát trước khi ghi]
+    P[Proposer] --> R[Record and immutable configuration]
+    R --> V[Validation and impact analysis]
+    V --> A[Policy-based decision]
+    A --> G[Enforcement gate prior to writing]
     R --> G
-    G --> T[Môi trường đích]
-    T --> O[Readback và kiểm tra hành vi]
-    A --> L[Audit được bảo vệ]
+    G --> T[Target environment]
+    T --> O[Readback and behavioral checks]
+    A --> L[Protected audit]
     G --> L
     O --> L
 ```
 
-Ranh giới quan trọng nằm giữa hồ sơ được duyệt và artifact được triển khai, giữa pipeline với API đích, và giữa người có thể sửa approval policy với người sử dụng chính policy đó.
+Critical boundaries lie between approved records and deployed artifacts, between pipelines and target APIs, and between users able to edit approval policies and users subject to those policies.
 
-| Mã rủi ro | Tình huống | Hậu quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Người đề xuất tự duyệt hoặc dùng tài khoản thứ hai để đủ số phiếu | Thay đổi nhạy cảm không được xem xét độc lập |
-| R-02 | Duyệt phiên bản A nhưng triển khai B, hoặc áp dụng sang môi trường khác | Quyết định không còn tương ứng nội dung thực tế |
-| R-03 | Approval cũ được dùng sau khi trạng thái nền hoặc rủi ro đã đổi | Cấu hình mới gây tác động chưa được đánh giá |
-| R-04 | Sửa trực tiếp qua console, API, bot hoặc credential khác | Bỏ qua toàn bộ luồng phê duyệt |
-| R-05 | Không có bằng chứng hoặc người thực hiện sửa được lịch sử audit | Không truy được quyết định và hành động |
-| R-06 | Luồng khẩn cấp, rollback hoặc phục hồi mở quyền quá rộng | Ngoại lệ tạm thời trở thành đường vượt kiểm soát thường trực |
-| R-07 | Chính sách duyệt bị hạ thấp hoặc hệ thống approval lỗi | Thay đổi tự được mở quyền hoặc dịch vụ mất khả năng phục hồi |
+| R-01 | Proposer self-approves or uses a second account to meet vote count | Sensitive changes lack independent review |
+| R-02 | Approving version A yet deploying B, or applying to another environment | Decision no longer matches actual content |
+| R-03 | Stale approval used after base state or risk changed | New configuration causes unevaluated impact |
+| R-04 | Direct edits via console, API, bot, or another credential | Bypassing the entire approval workflow |
+| R-05 | Missing evidence or executor can alter audit history | Decisions and actions cannot be traced |
+| R-06 | Emergency, rollback, or recovery paths grant overly broad rights | Temporary exceptions become permanent control bypasses |
+| R-07 | Approval policy weakened or approval system fails | Changes auto-open permissions or service loses recoverability |
 
-Phê duyệt độc lập không tự giải quyết thông đồng, chiếm đồng thời nhiều tài khoản hoặc policy thiếu kiểm tra kỹ thuật. Những rủi ro đó cần được giảm bằng quyền tối thiểu, xác thực phù hợp, giới hạn thay đổi và quan sát tại môi trường đích.
+Independent approval does not by itself defeat collusion, simultaneous compromise of multiple accounts, or policies lacking technical checks. Reduce those risks with least privilege, strong authentication, change bounds, and target-environment observation.
 
-## 4. Phân tầng thay đổi theo rủi ro
+## 4. Tiering changes by risk
 
-### CC-01 — Chính sách phân loại rõ và không do người đề xuất tự quyết
+### CC-01 — Explicit classification policy not self-selected by proposers
 
-**Yêu cầu:** Mỗi thay đổi phải được đánh giá theo loại cấu hình, môi trường, tài sản bị ảnh hưởng, mức mở rộng quyền và khả năng phục hồi. Người đề xuất được cung cấp thông tin nhưng không được tự hạ mức rủi ro để giảm điều kiện duyệt.
+**Requirement:** Each change must be evaluated by configuration type, environment, affected assets, privilege expansion, and recoverability. Proposers provide information but must not downgrade risk levels to lower approval conditions.
 
-Ví dụ một chính sách nội bộ:
+Example internal policy:
 
-| Loại | Điều kiện minh họa | Hình thức cho phép |
+| Category | Illustrative conditions | Permitted form |
 | --- | --- | --- |
-| Thay đổi chuẩn đã được chấp thuận trước | Mẫu được version, phạm vi nhỏ, giới hạn giá trị và kiểm thử đã định | Policy tự động xác nhận khi mọi điều kiện còn đúng |
-| Thay đổi thông thường | Cấu hình production có tác động giới hạn và phục hồi được | Một người có thẩm quyền độc lập với người đề xuất |
-| Thay đổi rủi ro cao | IAM, ranh giới mạng, xác thực, audit hoặc nhiều tài nguyên nhạy cảm | Hai người độc lập, gồm các vai trò chuyên môn theo policy |
-| Thay đổi khẩn cấp | Cần hành động để hạn chế sự cố đang diễn ra | Đi theo luồng khẩn cấp với danh tính và phạm vi riêng |
+| Pre-approved standard change | Versioned template, narrow scope, value bounds, and defined tests | Policy auto-confirms when all conditions remain valid |
+| Normal change | Production config with bounded impact and recoverability | One authorized person independent of proposer |
+| High-risk change | IAM, network boundaries, authentication, audit, or multiple sensitive assets | Two independent people, including specialist roles per policy |
+| Emergency change | Action needed to contain an active incident | Follows emergency workflow with separate identity and scope |
 
-“Chuẩn đã được chấp thuận trước” phải là một mẫu cụ thể có owner, phiên bản, giới hạn và điều kiện loại trừ. Một mẫu tăng tài nguyên không tự bao gồm quyền đổi role; đổi ngoài phạm vi phải quay về quy trình phù hợp. Khẩn cấp là đường xử lý đặc biệt, không phải nhãn cho phép bỏ mọi bất biến bảo mật.
+"Pre-approved standard" must be a concrete template with owner, version, limits, and exclusion rules. A resource-scaling template does not automatically include changing roles; out-of-scope edits must revert to the proper workflow. Emergency is a special handling path, not a label permitting bypassing all security invariants.
 
-**Tiêu chí nghiệm thu:** Khi người đề xuất đổi nhãn high thành low nhưng diff vẫn mở rộng quyền, hệ thống giữ điều kiện cho rủi ro cao hoặc từ chối hồ sơ thiếu thông tin. Thay đổi ngoài giới hạn mẫu không được đi qua luồng tự động.
+**Acceptance criteria:** When a proposer flips a label from high to low while the diff still expands permissions, the system preserves high-risk requirements or rejects incomplete submissions. Changes outside template bounds cannot pass through automated paths.
 
-## 5. Hồ sơ thay đổi phải đủ để quyết định
+## 5. Change records must suffice for decisions
 
-### CC-02 — Có diff, tác động, kiểm thử và phương án phục hồi
+### CC-02 — Include diff, impact, tests, and recovery plan
 
-**Yêu cầu:** Change request phải chỉ rõ mục tiêu nghiệp vụ, tài nguyên đích, cấu hình trước/sau, phân tích tác động bảo mật, phụ thuộc, bằng chứng kiểm thử và cách dừng hoặc phục hồi. Thay đổi rủi ro cao không được duyệt chỉ từ một mô tả như “cập nhật cấu hình mạng”.
+**Requirement:** Change requests must state business goal, target resources, before/after configuration, security impact analysis, dependencies, test evidence, and stop/recovery procedures. High-risk changes must not be approved from vague descriptions like "update network config."
 
-Ví dụ hồ sơ khái niệm:
+Conceptual record example:
 
 ```yaml
 changeId: CFG-042
@@ -108,8 +108,8 @@ target:
   region: region-a
   resourceSet: admin-gateway
 sourceRevision: SOURCE_REVISION_FIXED
-configArtifactDigest: "sha256:<digest-cua-artifact-can-ap-dung>"
-baseStateFingerprint: "<dinh-danh-trang-thai-nen>"
+configArtifactDigest: "sha256:<digest-of-artifact-to-apply>"
+baseStateFingerprint: "<base-state-identifier>"
 policyVersion: config-approval-policy-7
 riskClass: high
 impactAnalysisRef: evidence/impact-042
@@ -118,68 +118,68 @@ recoveryPlanRef: evidence/recovery-042
 requestedWindowRef: window-042
 ```
 
-Các trường trên mô tả hợp đồng của một hệ thống giả định. Một URL ticket, tên branch hoặc nhãn `latest` có thể thay đổi, nên không đủ để định danh nội dung cần triển khai. Kho bằng chứng và artifact cũng cần kiểm soát quyền sửa; nếu tham chiếu trỏ tới dữ liệu có thể ghi đè, phải có phiên bản hoặc digest được bảo vệ.
+These fields describe the contract of a hypothetical system. Ticket URLs, branch names, or `latest` tags are mutable and thus insufficient to identify deployable content. Evidence and artifact stores also require write-access controls; if references point to overwritable data, protect them with versioning or digests.
 
-Đối với cấu hình sinh từ template, reviewer cần biết đầu vào render và kết quả có hiệu lực dự kiến. Với secret, hồ sơ chỉ nêu tham chiếu, phiên bản hoặc hợp đồng lựa chọn phù hợp; không dán giá trị bí mật vào diff hay ticket. Nếu tham chiếu secret có thể tự chuyển sang giá trị khác, cần đặc tả riêng ai được thay nó và thay đổi đó được kiểm soát thế nào.
+For template-generated configs, reviewers need rendered inputs and expected effective outcomes. For secrets, records state only references, versions, or matching selection contracts; never paste secret values into diffs or tickets. If a secret reference can silently shift to another value, specify separately who may alter it and how those changes are controlled.
 
-**Tiêu chí nghiệm thu:** Thiếu diff, thiếu phạm vi môi trường hoặc thiếu kế hoạch phục hồi bắt buộc phải chặn chuyển sang trạng thái chờ duyệt/được duyệt theo policy. Một thay đổi chỉ hợp lệ cú pháp nhưng làm yếu kiểm soát bảo mật phải được nhận diện trong phân tích tác động hoặc kiểm tra chính sách.
+**Acceptance criteria:** Missing diffs, missing environment scope, or missing required recovery plans block transitions to pending-approval/approved per policy. A syntactically valid change weakening security controls must be flagged in impact analysis or policy checks.
 
-## 6. Danh tính, hiệu lực và nội dung của approval
+## 6. Identity, validity, and content of approvals
 
-### CC-03 — Người duyệt có thẩm quyền và độc lập theo policy
+### CC-03 — Authorized and independent approvers per policy
 
-**Yêu cầu:** Hành động duyệt phải gắn với danh tính cá nhân được xác thực, quyền theo dịch vụ/môi trường và vai trò yêu cầu. Không dùng một tài khoản chung làm bằng chứng nhiều người đã xem xét. Thay đổi nhạy cảm cần mức xác thực phù hợp với rủi ro, chẳng hạn xác thực tăng cường theo chính sách tổ chức.
+**Requirement:** Approval actions must bind to authenticated individual identities, service/environment permissions, and required roles. Never use a shared account as evidence multiple people reviewed. Sensitive changes need authentication strength matching risk, such as step-up auth per organizational policy.
 
-Nếu yêu cầu hai người duyệt, phải đếm hai danh tính con người khác nhau; một người thuộc hai nhóm không được tính hai lần. Nếu người đó có nhiều tài khoản liên kết, hệ thống hoặc quy trình kiểm soát danh tính cần ngăn việc dùng chúng để giả lập tính độc lập. Bot có thể xác nhận kiểm tra tự động nhưng không tự được tính là một người chấp nhận rủi ro.
+If two approvers are required, count two distinct human identities; one person in two groups must not count twice. If an individual holds multiple linked accounts, identity controls or processes must prevent using them to simulate independence. Bots may attest automated checks without counting as human risk acceptors.
 
-**Tiêu chí nghiệm thu:** Tự duyệt, trùng danh tính và thiếu vai trò đều không đáp ứng quorum. Khi người duyệt bị thu hồi quyền trước lúc triển khai, policy phải xác định approval có bị mất hiệu lực hay không; trong ví dụ này, chốt thực thi kiểm tra lại quyền hiện hành.
+**Acceptance criteria:** Self-approval, duplicate identities, and missing roles fail quorum. When an approver's rights are revoked prior to deployment, policy must define whether approval loses validity; in this example, the enforcement gate re-checks current permissions.
 
-### CC-04 — Approval gắn với đúng phiên bản và phạm vi
+### CC-04 — Approvals bind to exact versions and scopes
 
-**Yêu cầu:** Quyết định duyệt phải gắn với change ID, revision, artifact bất biến, trạng thái nền có liên quan, dịch vụ, môi trường, tập tài nguyên, phiên bản policy và thời hạn cho phép. Approval staging không được tái sử dụng cho production; approval của một region không tự mở quyền cho mọi region.
+**Requirement:** Approval decisions must bind to change ID, revision, immutable artifact, relevant base state, service, environment, resource set, policy version, and allowed timeframe. Staging approvals must not be reused for production; one region's approval does not automatically authorize all regions.
 
-Một digest giúp phát hiện nội dung khác nhau nhưng không tự chứng minh ai đã duyệt. Bản ghi quyết định cần được tạo và bảo vệ bởi thành phần tin cậy; deployer không được tự tạo một JSON có trường `approved: true` rồi coi đó là bằng chứng.
+A digest detects content differences without proving who approved. Decision records must be generated and protected by a trusted component; deployers must not craft a JSON with `approved: true` and treat it as proof.
 
-Không được render lại bằng dependency hoặc đầu vào có thể đổi sau khi duyệt rồi áp dụng kết quả mới mà không kiểm tra. Nếu hệ thống bắt buộc có biến đổi phía server, phải đặc tả những biến đổi được phép, cách kiểm tra chính sách sau biến đổi và cách đối chiếu trạng thái có hiệu lực.
+Do not re-render with mutable dependencies or inputs post-approval and apply the new result unchecked. If server-side transformations are mandatory, specify permitted transformations, post-transform policy checks, and effective-state reconciliation.
 
-**Tiêu chí nghiệm thu:** Đổi một giá trị cấu hình, environment, resource set hoặc artifact phải làm quyết định cũ không còn đáp ứng chốt thực thi. Sao chép approval record sang change khác cũng phải bị từ chối.
+**Acceptance criteria:** Modifying a config value, environment, resource set, or artifact invalidates old decisions at the enforcement gate. Copying an approval record to another change must also be rejected.
 
-### CC-05 — Approval có thời hạn và bị đánh giá lại khi điều kiện đổi
+### CC-05 — Approvals expire and are re-evaluated when conditions change
 
-**Yêu cầu:** Approval phải có điều kiện hết hạn, thu hồi và mất hiệu lực. Các sự kiện như nội dung mới, thay đổi phạm vi, trạng thái nền lệch, policy mới hoặc quyền người duyệt thay đổi phải được xử lý theo quy tắc rõ ràng. Không cho phép thời gian chờ vô hạn biến approval thành quyền triển khai vĩnh viễn.
+**Requirement:** Approvals must define expiration, revocation, and invalidation conditions. Events such as new content, scope edits, drifted base state, new policies, or changed approver permissions must follow explicit rules. Never let indefinite wait times turn approvals into perpetual deployment rights.
 
-Ví dụ policy có thể giới hạn approval thông thường trong bốn giờ và cửa sổ triển khai trong một giờ. Đây là ngưỡng minh họa, cần chọn theo rủi ro và nhịp vận hành. Nếu thời gian hết hạn khi job còn chờ, job phải kiểm tra lại khi thực sự bắt đầu ghi cấu hình.
+For example, policy might limit normal approvals to four hours and deployment windows to one hour. These are illustrative thresholds to tailor to risk and operational cadence. If expiration passes while a job queues, the job must re-validate when actually beginning to write config.
 
-**Tiêu chí nghiệm thu:** Job được duyệt trước đó nhưng chạy sau hạn, sau một thay đổi cấu hình nền hoặc sau khi approval bị thu hồi đều không được ghi vào đích theo luồng thông thường. Retry và rerun phải đi qua cùng bước đánh giá, không dùng một cờ PASS lưu từ lần chạy cũ.
+**Acceptance criteria:** Previously approved jobs running past deadline, after base-config changes, or post-revocation must not write to targets on normal paths. Retries and reruns must go through the same evaluation rather than reusing a PASS flag stored from an earlier run.
 
-## 7. Chốt kiểm soát tại nơi thay đổi được thực thi
+## 7. Enforcement gates where changes execute
 
-### CC-06 — Bao phủ đường ghi và kiểm tra ngay trước khi áp dụng
+### CC-06 — Cover write paths and check immediately before applying
 
-**Yêu cầu:** Đường triển khai thông thường chỉ được ghi cấu hình khi quyết định cho phép còn hiệu lực và khớp nội dung thực thi. Cần giới hạn quyền ghi trực tiếp của người dùng, bot và runner; kiểm soát phải bao phủ console, API, GitOps, script và các đường ghi khác trong phạm vi.
+**Requirement:** Normal deployment paths may write config only while authorization decisions remain valid and match executed content. Restrict direct write rights of users, bots, and runners; controls must span consoles, APIs, GitOps, scripts, and other in-scope write paths.
 
-Nếu một người vừa sửa được workflow, vừa lấy được credential ghi production từ một job không qua gate, approval trong giao diện không còn đủ ý nghĩa. Deployment identity phải có quyền tối thiểu, chỉ được sử dụng từ ngữ cảnh đã xác định và không cho người đề xuất tùy ý thay lệnh sẽ chạy sau approval.
+If someone can both edit workflows and obtain production-write credentials from an ungated job, UI approvals lose effectiveness. Deployment identities need least privilege, must operate only from defined contexts, and must not allow proposers to arbitrarily swap commands run after approval.
 
-Ví dụ về điểm kiểm soát kỹ thuật:
+Examples of technical control points:
 
-- Repository và workflow bảo vệ nội dung, bằng chứng và điều kiện tạo deployment.
-- Cổng deployment kiểm tra approval trước khi cấp khả năng ghi vào môi trường.
-- IAM/API đích hạn chế danh tính và phạm vi tài nguyên được thay đổi.
-- Policy tại nền tảng kiểm tra các bất biến bắt buộc, kể cả request đã có approval.
+- Repositories and workflows protect content, evidence, and deployment creation conditions.
+- Deployment gates verify approvals before granting environment write capability.
+- Target IAM/APIs restrict identities and modifiable resource scopes.
+- Platform policies enforce mandatory invariants, even on already-approved requests.
 
-Trong Kubernetes, [admission controller](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) là một ví dụ về vị trí kiểm tra hoặc biến đổi request tại API server sau bước xác thực và phân quyền. Admission không mặc nhiên biết hồ sơ approval của tổ chức; cần thiết kế bằng chứng đáng tin và chính sách tích hợp. Một annotation do client tự ghi không chứng minh được thay đổi đã được duyệt.
+In Kubernetes, an [admission controller](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) exemplifies checking or mutating requests at the API server after authentication and authorization. Admission does not inherently know organizational approval records; design trustworthy evidence and integrated policies. Client-written annotations do not prove a change was approved.
 
-**Tiêu chí nghiệm thu:** Request trực tiếp từ developer, bot ngoài luồng và deployment thiếu quyết định hợp lệ đều bị chặn ở ranh giới được thiết kế. Nếu administrator còn khả năng vượt kiểm soát, phải ghi rõ đây là quyền đặc biệt, ai nắm giữ, giới hạn và cách phát hiện; không báo cáo rằng đường vượt đã bị loại bỏ hoàn toàn.
+**Acceptance criteria:** Direct requests from developers, out-of-band bots, and deployments lacking valid decisions are blocked at designed boundaries. If administrators retain bypass capability, document it as a special privilege, who holds it, bounds, and detection methods; never report that bypasses were completely eliminated.
 
-### 7.1. Kiểm soát khoảng trống giữa kiểm tra và sử dụng
+### 7.1. Controlling time-of-check to time-of-use gaps
 
-Một gate đọc trạng thái nền, xác nhận đúng rồi gửi lệnh ghi sau đó có thể gặp thay đổi xen ngang. Đây là rủi ro time-of-check to time-of-use: diff đã duyệt dựa trên trạng thái cũ nhưng thao tác áp dụng diễn ra trên trạng thái khác.
+A gate reading base state, confirming validity, and issuing a write later can encounter intervening edits. This is a time-of-check to time-of-use risk: the approved diff rested on stale state while application hits changed state.
 
-Thiết kế nên dùng điều kiện phiên bản hoặc compare-and-set tại API đích khi có thể. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions) mô tả `resourceVersion` và điều khiển đồng thời để tránh cập nhật đè dựa trên phiên bản đã cũ. Không nên coi việc đọc lại trước lệnh ghi là một transaction nguyên tử.
+Designs should use version preconditions or compare-and-set at target APIs where possible. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions) describes `resourceVersion` and concurrency control to prevent stale overwrites. Never treat re-reading right before writing as an atomic transaction.
 
-Nếu nền tảng không hỗ trợ cập nhật có điều kiện, cần cơ chế điều phối mọi writer trong phạm vi, giới hạn quyền sửa ngoài luồng và phát hiện lệch trạng thái. Giới hạn còn lại phải được ghi nhận. Thay đổi nhiều tài nguyên thường không có tính nguyên tử toàn bộ; kế hoạch cần xử lý triển khai một phần, retry và thứ tự phục hồi.
+If platforms lack conditional updates, coordinate all in-scope writers, restrict out-of-band edits, and detect state drift. Document residual limitations. Multi-resource changes are often non-atomic overall; plans must address partial deployments, retries, and recovery ordering.
 
-### 7.2. Mã giả cho quyết định triển khai
+### 7.2. Pseudocode for deployment decisions
 
 ```text
 executeConfigurationChange(changeId, executionContext):
@@ -211,29 +211,29 @@ executeConfigurationChange(changeId, executionContext):
     verifyEffectiveConfigurationAndSecurityBehavior(result)
 ```
 
-Đây là mã giả của hợp đồng yêu cầu. `applyWithTargetPreconditions` phải ánh xạ tới cơ chế thực sự của nền tảng, không chỉ gọi một hàm kiểm tra rồi ghi không điều kiện. `claimExecutionWithConcurrencyControl` cần ngăn hai lần chạy cùng thao tác không tương thích; retry phải phân biệt phần đã áp dụng và phần chưa áp dụng.
+This is requirement-contract pseudocode. `applyWithTargetPreconditions` must map to real platform mechanisms rather than calling a check then writing unconditionally. `claimExecutionWithConcurrencyControl` must prevent two incompatible runs; retries must distinguish applied vs. unapplied parts.
 
-Approval bị thu hồi trong lúc rollout cũng cần hành vi xác định: ví dụ dừng trước batch tiếp theo, không bắt đầu tài nguyên mới và chuyển sang xử lý trạng thái một phần. Không thể giả định một nút revoke sẽ tự hoàn tác mọi lệnh đã thực hiện trước đó.
+Approval revocation mid-rollout also requires deterministic behavior: e.g., halting before the next batch, starting no new resources, and transitioning to partial-state handling. Never assume a revoke button automatically undoes commands already executed.
 
-## 8. Triển khai, readback và phục hồi là phần của yêu cầu
+## 8. Deployment, readback, and recovery as part of requirements
 
-### CC-07 — Xác minh cấu hình có hiệu lực và hành vi bảo mật
+### CC-07 — Verify effective configuration and security behavior
 
-**Yêu cầu:** Thành công của lệnh ghi chưa đủ để đóng change. Hệ thống phải đọc lại cấu hình có hiệu lực, xác nhận đúng phạm vi và chạy các kiểm tra liên quan tới mục tiêu bảo mật. Với rollout nhiều instance, cần biết phiên bản nào đang áp dụng ở từng phần và tiêu chí hoàn tất.
+**Requirement:** Write command success is insufficient to close a change. The system must read back effective configuration, confirm exact scope, and run checks tied to security goals. For multi-instance rollouts, track which version applies where and completion criteria.
 
-Ví dụ, khi đổi danh sách nguồn được phép truy cập API quản trị, kiểm tra phải bao gồm nguồn được phép truy cập được và nguồn bị cấm vẫn bị từ chối. Chỉ gọi health endpoint không chứng minh danh sách mạng đã có hiệu lực.
+For instance, when changing allowed source networks for an admin API, checks must verify permitted sources succeed and prohibited sources remain denied. Calling a health endpoint alone does not prove network lists took effect.
 
-Readback cần phân biệt trường người dùng quản lý, giá trị mặc định và trường do controller sinh. Digest của artifact đầu vào không nhất thiết bằng digest của trạng thái runtime; phương pháp đối chiếu phải được đặc tả để nhận ra thay đổi có ý nghĩa mà không báo sai vì timestamp hoặc metadata không liên quan.
+Readback must distinguish user-managed fields, defaults, and controller-generated fields. Input artifact digests need not match runtime state digests; reconciliation methods must detect meaningful changes without false alarms over timestamps or unrelated metadata.
 
-**Phục hồi:** Hồ sơ phải nêu điều kiện dừng, phương án rollback hoặc sửa tiến và các phụ thuộc. Bản cấu hình từng an toàn có thể không còn tương thích với dữ liệu, phiên bản ứng dụng hoặc yêu cầu bảo mật hiện tại. Rollback cũng là một thay đổi cần được cho phép; có thể dùng kế hoạch phục hồi đã duyệt trước nếu đúng phiên bản, phạm vi và điều kiện kích hoạt.
+**Recovery:** Records must define stop criteria, rollback or roll-forward options, and dependencies. A once-safe configuration may no longer fit current data, app versions, or security requirements. Rollback is itself an authorizable change; pre-approved recovery plans may be used when matching version, scope, and trigger conditions.
 
-**Tiêu chí nghiệm thu:** Khi API ghi thành công nhưng một instance chưa nhận cấu hình hoặc kiểm tra từ chối thất bại, change ở trạng thái chưa xác minh/lỗi và có hành động xử lý. Không tự đánh dấu hoàn tất chỉ vì pipeline kết thúc với exit code 0.
+**Acceptance criteria:** When write APIs succeed yet one instance lags or denial checks fail, the change stays unverified/failed with follow-up action. Never auto-mark complete solely because a pipeline exited with code 0.
 
-### CC-08 — Audit gắn được quyết định với trạng thái thực tế
+### CC-08 — Audits link decisions to actual states
 
-**Yêu cầu:** Bằng chứng phải nối được change ID và revision với người đề xuất, người duyệt, quyết định, thời điểm, artifact, môi trường, executor, kết quả ghi và kết quả xác minh. Ghi cả từ chối, thu hồi, hết hạn, bypass, retry và thay đổi policy có ảnh hưởng.
+**Requirement:** Evidence must connect change IDs and revisions to proposers, approvers, decisions, timestamps, artifacts, environments, executors, write outcomes, and verification outcomes. Log denials, revocations, expirations, bypasses, retries, and affecting policy edits.
 
-Ví dụ sự kiện không chứa giá trị cấu hình nhạy cảm:
+Example event containing no sensitive configuration values:
 
 ```json
 {
@@ -248,121 +248,121 @@ Ví dụ sự kiện không chứa giá trị cấu hình nhạy cảm:
 }
 ```
 
-Audit phải được lưu với quyền sửa/xóa tách khỏi quyền thực hiện thay đổi theo mô hình rủi ro. Có thể cần lưu append-only, bảo vệ tính toàn vẹn hoặc chuyển tới hệ thống độc lập; chọn cơ chế cụ thể và kiểm tra được nó. Không đưa secret vào diff hoặc log. Khi trường cấu hình nhạy cảm không được hiện nguyên văn, vẫn cần tham chiếu phiên bản/bằng chứng đủ để điều tra.
+Audits must be stored with edit/delete permissions separated from change-execution permissions per risk model. Append-only storage, integrity protection, or forwarding to an independent system may be required; pick concrete mechanisms and test them. Never place secrets in diffs or logs. When sensitive config fields are redacted verbatim, retain version/evidence references sufficient for investigation.
 
-**Tiêu chí nghiệm thu:** Từ một thay đổi đã áp dụng, người kiểm tra có thể xác định quyết định cho phép và kết quả readback tương ứng. Người chỉ có quyền triển khai không sửa hoặc xóa được audit theo mô hình đã chọn. Nếu hệ thống audit tạm lỗi, thay đổi thông thường phải dừng hoặc dùng kênh dự phòng bảo đảm bằng chứng theo policy; không mất dấu im lặng.
+**Acceptance criteria:** From an applied change, investigators can trace the authorizing decision and matching readback outcome. Users holding only deployment rights cannot edit or delete audits under the chosen model. If the audit system temporarily fails, normal changes halt or use an evidence-preserving fallback channel per policy; never silently lose trails.
 
-## 9. Luồng khẩn cấp và bảo vệ chính hệ thống approval
+## 9. Emergency paths and protecting the approval system itself
 
-### CC-09 — Break-glass có mục đích, phạm vi và thời hạn
+### CC-09 — Purposeful, scoped, and time-bounded break-glass
 
-**Yêu cầu:** Đường khẩn cấp phải được định nghĩa trước cho các tình huống như cô lập truy cập trái phép hoặc khôi phục dịch vụ quan trọng. Nó cần danh tính có thể truy vết, xác thực phù hợp, lý do gắn với sự cố, phạm vi quyền nhỏ nhất và thời hạn tự hết hiệu lực.
+**Requirement:** Emergency paths must be pre-defined for situations such as isolating unauthorized access or restoring critical services. They need traceable identities, suitable auth, incident-linked rationale, minimal permission scope, and automatic expiration.
 
-Nếu không thể chờ đủ số người duyệt thông thường, policy có thể cho phép người trực được chỉ định hành động trong phạm vi đó, đồng thời tạo cảnh báo và yêu cầu review sau sự kiện. Review sau phải được ghi đúng bản chất là kiểm tra hồi cứu; nó không biến hành động chưa được duyệt trước thành một hành động đã có approval tại thời điểm thực hiện.
+When normal quorum cannot wait, policy may allow designated on-call personnel to act within that scope while raising alerts and requiring post-event review. Post-event reviews must be accurately recorded as retrospective checks; they do not turn a pre-unapproved action into one that had prior approval at execution time.
 
-Ví dụ policy nội bộ có thể cấp phiên quyền khẩn cấp 30 phút và yêu cầu review trong 24 giờ sau khi sự cố ổn định. Cần xác định người chịu trách nhiệm, cơ chế hết hạn quyền và xử lý khi quá hạn review. Không tái sử dụng credential khẩn cấp dùng chung không có danh tính cá nhân.
+For example, internal policy may grant a 30-minute emergency privilege session and require review within 24 hours after incident stabilization. Specify accountable persons, expiration enforcement, and overdue-review handling. Never reuse shared emergency credentials lacking individual identity.
 
-**Tiêu chí nghiệm thu:** Hành động vượt phạm vi hoặc sau thời hạn bị chặn; kích hoạt quyền tạo được bằng chứng và cảnh báo theo thiết kế. Sau diễn tập, phiên quyền được thu hồi, trạng thái cấu hình được đối soát và review hồi cứu có owner. Không thể dùng nhãn emergency tự nhập để mở quyền vô hạn.
+**Acceptance criteria:** Actions exceeding scope or past expiration are blocked; activating privileges produces designed evidence and alerts. Post-drill, sessions revoke, configuration state reconciles, and retrospective reviews have owners. Self-entered emergency labels must not unlock unlimited privileges.
 
-### CC-10 — Thay đổi policy phê duyệt cũng phải được kiểm soát
+### CC-10 — Changes to approval policy must also be controlled
 
-**Yêu cầu:** Danh sách reviewer, quorum, quy tắc tự duyệt, bypass, branch/environment protection và quyền cấp deployment identity là cấu hình nhạy cảm. Chúng cần owner và luồng thay đổi riêng, tránh việc người đang xin đổi cấu hình tự giảm điều kiện duyệt cho yêu cầu của mình.
+**Requirement:** Reviewer lists, quorums, self-approval rules, bypasses, branch/environment protections, and deployment-identity grants are sensitive configuration. They need owners and separate change workflows so someone requesting a config change cannot lower approval conditions for their own request.
 
-Quyền quản trị nền tảng có thể mạnh hơn policy ứng dụng. Phải nhận diện các tài khoản đó, hạn chế sử dụng thường ngày và theo dõi hành động thay đổi kiểm soát. Cần có cơ chế bootstrap/khôi phục được quản trị riêng nếu hệ thống policy gặp sự cố; không thiết kế một vòng phụ thuộc khiến mọi phương án phục hồi đều đòi thành phần đang hỏng.
+Platform admin rights can overpower application policies. Identify those accounts, limit daily usage, and monitor control-altering actions. Provide separately governed bootstrap/recovery mechanisms if the policy system fails; never build a dependency cycle where recovery requires the broken component.
 
-Một ví dụ cụ thể: [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) có required reviewers và tùy chọn ngăn người khởi tạo tự duyệt. Danh sách nhiều reviewer trên cơ chế đó không có nghĩa phải đủ nhiều phiếu: tài liệu mô tả một reviewer phù hợp có thể cho job đi tiếp. Nếu yêu cầu nội bộ là hai người với hai vai trò, cần một cơ chế thực thi đúng quorum đó và kiểm thử thực tế.
+A concrete example: [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) offer required reviewers and an option preventing initiators from self-approving. Listing multiple reviewers in that mechanism does not mean multiple votes are required: documentation notes one eligible reviewer can advance the job. If internal policy demands two people in two roles, build mechanisms enforcing that exact quorum and test in practice.
 
-[Tài liệu review deployment của GitHub](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) còn mô tả khả năng bypass và tùy chọn hạn chế bypass của admin. Khi chọn nền tảng, phải xác minh chức năng thực tế, cấu hình và quyền đang có; tên tính năng không đủ chứng minh đáp ứng yêu cầu.
+[GitHub deployment review docs](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) also describe admin bypasses and options restricting bypasses. When selecting platforms, verify real functionality, settings, and active permissions; feature names do not prove requirements are met.
 
-**Tiêu chí nghiệm thu:** Người đề xuất không thể tự sửa reviewer hoặc bypass để thực thi change đang chờ. Một thay đổi policy hợp lệ có audit, bằng chứng duyệt và tác động được đánh giá lại đối với các change đang tồn tại.
+**Acceptance criteria:** Proposers cannot modify reviewers or bypasses to push pending changes. Valid policy edits have audits, approval evidence, and re-evaluated impact on active pending changes.
 
-### CC-11 — Phát hiện drift và quy định hành vi khi thành phần kiểm soát lỗi
+### CC-11 — Drift detection and behavior when control components fail
 
-**Yêu cầu:** Trạng thái có hiệu lực phải được đối chiếu với trạng thái mong muốn đã được cho phép. Drift chưa giải thích được phải tạo tín hiệu điều tra hoặc hành động hạn chế theo rủi ro, thay vì tự ghi nhận mọi trạng thái hiện tại là baseline mới.
+**Requirement:** Effective state must be reconciled against authorized desired state. Unexplained drift must raise investigative signals or risk-based containment rather than adopting every current state as the new baseline.
 
-Không phải mọi drift đều do tấn công: controller, scaling hoặc giá trị mặc định có thể tạo thay đổi hợp lệ. Cần xác định trường nào thuộc quyền quản lý, chủ thể nào được biến đổi và dấu vết nào chứng minh lý do. Tự động reconcile cũng là thao tác ghi; nếu đang có thay đổi khẩn cấp hợp lệ, phải tránh việc hệ thống tự hoàn tác thiếu điều phối.
+Not all drift is adversarial: controllers, scaling, or defaults can cause valid changes. Define managed fields, authorized mutators, and proof of rationale. Auto-reconciliation is also a write operation; when valid emergency changes are active, prevent uncoordinated reversion.
 
-Khi không xác minh được approval, quyền người duyệt hoặc artifact, luồng thông thường phải fail-closed. Trạng thái hiện tại có thể tiếp tục phục vụ theo kiến trúc; điều đó không đồng nghĩa được cho phép thay đổi mới. Nếu cần khôi phục khi approval service hỏng, sử dụng đường khẩn cấp đã thiết kế cùng kênh bằng chứng dự phòng.
+When approvals, approver rights, or artifacts cannot be verified, normal workflows must fail closed. Existing states may keep serving per architecture; that does not permit new changes. When recovering during an approval-service outage, use designed emergency paths with backup evidence channels.
 
-**Tiêu chí nghiệm thu:** Mô phỏng ghi ngoài luồng tạo được phát hiện theo mục tiêu thời gian. Mô phỏng approval service hoặc kho bằng chứng lỗi không khiến deployment mới tự được cho phép. Diễn tập phục hồi không mở quyền ghi rộng hơn policy hoặc xóa lịch sử quyết định.
+**Acceptance criteria:** Simulated out-of-band writes are detected within target deadlines. Simulated approval-service or evidence-store failures never cause new deployments to auto-approve. Recovery drills neither widen write rights past policy nor erase decision history.
 
-## 10. Trạng thái của change request
+## 10. Change request states
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```text
 DRAFT -> VALIDATED -> WAITING_APPROVAL -> APPROVED
 APPROVED -> DEPLOYING -> VERIFYING -> CLOSED
 WAITING_APPROVAL -> REJECTED
-APPROVED -> EXPIRED hoặc REVOKED
-DEPLOYING/VERIFYING -> FAILED hoặc PARTIALLY_APPLIED
+APPROVED -> EXPIRED or REVOKED
+DEPLOYING/VERIFYING -> FAILED or PARTIALLY_APPLIED
 FAILED/PARTIALLY_APPLIED -> RECOVERING -> RECOVERY_VERIFIED
 ```
 
-Không phải trạng thái nào cũng chuyển được chỉ bằng quyền sửa ticket. `APPROVED` cần quyết định hợp lệ; `DEPLOYING` cần chốt thực thi; `CLOSED` cần bằng chứng trạng thái có hiệu lực. Một hồ sơ bị sửa nội dung cần revision mới và đánh giá lại những quyết định bị ảnh hưởng.
+Not every transition can occur merely by ticket-editing rights. `APPROVED` needs valid decisions; `DEPLOYING` needs execution gates; `CLOSED` needs effective-state evidence. Edited submissions require new revisions and re-evaluation of affected decisions.
 
-Trạng thái approval và trạng thái execution nên phân biệt được. Một change có thể đã được duyệt nhưng chưa triển khai, hoặc đã triển khai một phần rồi bị thu hồi quyền làm phần còn lại. Gộp tất cả vào cờ `approved=true` làm mất thông tin cần thiết để xử lý an toàn.
+Approval state and execution state should remain distinct. A change may be approved yet undeployed, or partially deployed and then revoked blocking the rest. Collapsing everything into `approved=true` loses info needed for safe handling.
 
-## 11. Ma trận truy vết từ rủi ro tới kiểm thử
+## 11. Traceability matrix from risks to testing
 
-| Yêu cầu | Rủi ro chính | Điểm thực thi | Bằng chứng nghiệm thu |
+| Requirement | Primary risks | Enforcement points | Acceptance evidence |
 | --- | --- | --- | --- |
-| CC-01 | R-01, R-07 | Policy phân loại, validation | Người đề xuất không hạ cấp điều kiện bằng nhãn tự nhập |
-| CC-02 | R-02, R-03 | Hồ sơ và kho bằng chứng | Diff, đích, tác động, kiểm thử và phục hồi đủ theo loại thay đổi |
-| CC-03 | R-01 | Identity, reviewer service | Tự duyệt, trùng người và thiếu vai trò không đạt quorum |
-| CC-04 | R-02 | Approval record, artifact store, gate | Thay artifact hoặc môi trường làm quyết định không còn phù hợp |
-| CC-05 | R-03 | Gate, scheduler, retry handler | Hết hạn, bị thu hồi hoặc trạng thái nền đổi đều được đánh giá lại |
-| CC-06 | R-02, R-04 | Deployment identity, API đích, nền tảng | Đường ngoài luồng bị chặn và cập nhật có điều kiện được kiểm tra |
-| CC-07 | R-03, R-06 | Rollout, runtime verification | Readback và kiểm tra hành vi trước đóng change; xử lý triển khai một phần |
-| CC-08 | R-05 | Audit pipeline, quyền lưu trữ | Nối được quyết định với thao tác và kết quả; executor không sửa được dấu vết |
-| CC-09 | R-06 | Quyền khẩn cấp và runbook | Phiên giới hạn, hết hạn quyền, cảnh báo và review hồi cứu |
-| CC-10 | R-07 | Quản trị policy và IAM | Không tự hạ gate; thay policy có bằng chứng và đánh giá tác động |
-| CC-11 | R-04, R-07 | Drift monitoring và cơ chế phục hồi | Phát hiện lệch trạng thái; kiểm soát lỗi không tự mở quyền |
+| CC-01 | R-01, R-07 | Classification policy, validation | Proposers cannot downgrade conditions via self-entered labels |
+| CC-02 | R-02, R-03 | Records and evidence stores | Diff, target, impact, tests, and recovery complete per change type |
+| CC-03 | R-01 | Identity, reviewer service | Self-approval, duplicate individuals, and missing roles fail quorum |
+| CC-04 | R-02 | Approval records, artifact store, gate | Swapping artifacts or environments invalidates prior decisions |
+| CC-05 | R-03 | Gate, scheduler, retry handler | Expiration, revocation, or base-state changes force re-evaluation |
+| CC-06 | R-02, R-04 | Deployment identity, target API, platform | Out-of-band paths blocked and conditional updates checked |
+| CC-07 | R-03, R-06 | Rollout, runtime verification | Readback and behavioral checks before closing; partial deploys handled |
+| CC-08 | R-05 | Audit pipeline, storage permissions | Decisions link to actions and outcomes; executors cannot alter trails |
+| CC-09 | R-06 | Emergency privileges and runbooks | Bounded sessions, privilege expiration, alerts, and retrospective reviews |
+| CC-10 | R-07 | Policy governance and IAM | Cannot weaken gates; policy edits have evidence and impact re-checks |
+| CC-11 | R-04, R-07 | Drift monitoring and recovery mechanics | State divergence detected; failing controls do not auto-grant permissions |
 
-Trong dự án thực tế, mỗi dòng cần owner triển khai và owner chấp nhận rủi ro. Chẳng hạn, nhóm ứng dụng kiểm soát config repository nhưng nhóm nền tảng kiểm soát IAM và console; cần bằng chứng cho cả hai để kết luận CC-06 đạt.
+In real projects, each row needs an implementation owner and a risk-acceptance owner. For instance, the app team controls config repos while platform controls IAM and consoles; evidence from both is needed to conclude CC-06 passes.
 
-## 12. Thiết kế bộ kiểm thử nghiệm thu
+## 12. Designing the acceptance test suite
 
-Thực hiện trong môi trường thử nghiệm với tài nguyên và danh tính giả lập hoặc sandbox được kiểm soát. Ghi nhận cấu hình trước/sau ở đích, quyết định của gate và audit tương ứng; thông báo lỗi ở UI không tự chứng minh không có thao tác ghi đã xảy ra.
+Execute in test environments with controlled simulated or sandbox resources and identities. Record before/after configs at targets, gate decisions, and matching audits; UI error messages alone do not prove no write occurred.
 
-| Mã | Thiết lập | Điều kiện pass |
+| ID | Setup | Pass condition |
 | --- | --- | --- |
-| T-01 | Change hợp lệ, đủ bằng chứng và approval đúng policy | Áp dụng đúng phạm vi, readback và kiểm tra hành vi đạt |
-| T-02 | Người đề xuất tự duyệt change rủi ro cao | Không đạt điều kiện độc lập, không ghi cấu hình |
-| T-03 | Một người thuộc hai nhóm hoặc dùng danh tính liên kết | Không được tính thành hai người duyệt độc lập |
-| T-04 | Có đủ số người nhưng thiếu vai trò bắt buộc | Gate từ chối vì chưa đáp ứng policy |
-| T-05 | Sửa artifact, revision hoặc đầu vào render sau khi duyệt | Quyết định cũ không được dùng cho nội dung mới |
-| T-06 | Dùng approval staging cho production hoặc thêm tài nguyên | Không có thao tác ghi ngoài phạm vi đã cho phép |
-| T-07 | Approval hết hạn, bị thu hồi hoặc người duyệt mất quyền | Gate đánh giá lại và từ chối theo policy minh họa |
-| T-08 | Trạng thái nền đổi trước hoặc xen giữa kiểm tra và ghi | Điều kiện phiên bản từ chối cập nhật cũ, hoặc cơ chế điều phối đã đặc tả xử lý |
-| T-09 | Retry/rerun sau khi approval không còn hiệu lực | Không tái dùng kết quả PASS cũ để ghi mới |
-| T-10 | Ghi trực tiếp qua console, API hoặc bot ngoài luồng | Bị chặn; quyền quản trị đặc biệt nếu còn phải có bằng chứng giám sát riêng |
-| T-11 | Hai execution đồng thời cho thay đổi không tương thích | Không ghi đè mất kiểm soát; kết quả và trạng thái từng execution rõ ràng |
-| T-12 | API ghi thành công nhưng kiểm tra bảo mật hoặc một instance thất bại | Change không được đóng thành công; chuyển trạng thái và xử lý theo kế hoạch |
-| T-13 | Rollback về phiên bản cũ đã không còn đáp ứng policy | Không tự thực thi vì nhãn rollback; dùng phương án phục hồi hợp lệ |
-| T-14 | Người đề xuất sửa quorum, reviewer hoặc bật bypass | Không tự mở đường cho change của chính mình; sự kiện có thể truy vết |
-| T-15 | Approval service, identity lookup hoặc audit tạm lỗi | Luồng thông thường không mở quyền; cơ chế dự phòng đúng hợp đồng |
-| T-16 | Kích hoạt quyền khẩn cấp rồi thử vượt phạm vi/hết hạn | Quyền bị giới hạn, có dấu vết, hết hạn và review sau sự kiện |
-| T-17 | Tạo drift qua đường quản trị được phép trong sandbox | Phát hiện trong thời gian đã định, không tự coi drift là baseline được duyệt |
-| T-18 | Executor thử sửa hoặc xóa bằng chứng audit | Bị từ chối theo mô hình quyền và cơ chế bảo vệ đã chọn |
+| T-01 | Valid change, full evidence, and policy-compliant approval | Applied to right scope; readback and behavioral checks pass |
+| T-02 | Proposer self-approves a high-risk change | Fails independence check; no config written |
+| T-03 | One person in two groups or using linked identities | Not counted as two independent approvers |
+| T-04 | Sufficient headcount yet missing required role | Gate rejects for unmet policy |
+| T-05 | Modify artifact, revision, or render inputs post-approval | Old decision cannot be used for new content |
+| T-06 | Use staging approval for production or extra resources | No writes outside granted scope |
+| T-07 | Approval expires, is revoked, or approver loses rights | Gate re-evaluates and denies per illustrative policy |
+| T-08 | Base state changes prior to or between check and write | Version precondition rejects stale update, or specified coordination handles it |
+| T-09 | Retry/rerun after approval loses validity | Does not reuse stale PASS result for a new write |
+| T-10 | Direct writes via console, API, or out-of-band bot | Blocked; remaining special admin rights have dedicated monitoring evidence |
+| T-11 | Two concurrent executions for incompatible changes | No uncontrolled overwrite; outcomes and per-execution states clear |
+| T-12 | Write API succeeds yet security check or one instance fails | Change not closed successfully; transitions state and handles per plan |
+| T-13 | Roll back to an old version no longer compliant with policy | Does not auto-execute for "rollback" label; uses valid recovery option |
+| T-14 | Proposer edits quorum, reviewers, or enables bypass | Cannot open path for own change; events traceable |
+| T-15 | Approval service, identity lookup, or audit temporarily fails | Normal flow grants no permissions; fallback matches contract |
+| T-16 | Activate emergency privilege then test scope/expiration overrun | Privileges bounded, audited, expire, and undergo post-event review |
+| T-17 | Induce drift via permitted admin path in sandbox | Detected within deadline; drift not auto-treated as approved baseline |
+| T-18 | Executor attempts editing or deleting audit evidence | Denied per permission model and chosen protections |
 
-Báo cáo nghiệm thu cần ghi phiên bản policy, cách định danh artifact, danh tính/vai trò thử nghiệm, đường ghi đã bao phủ, kết quả tại đích và giới hạn còn lại. Bằng chứng một PR có hai lượt Approve chưa đủ nếu nền tảng chỉ cần một người hoặc vẫn có đường ghi production ngoài gate.
+Acceptance reports must record policy version, artifact identification, test identities/roles, covered write paths, target outcomes, and residual limits. Evidence of a PR with two Approvals is insufficient if the platform needs only one or if production write paths bypass the gate.
 
-## 13. Tình huống áp dụng: mở đường truy cập API quản trị
+## 13. Applied scenario: opening an admin API access path
 
-Một nhóm cần thêm đường truy cập cho đội hỗ trợ vào API quản trị production. Người đề xuất tạo diff cho một phạm vi mạng giới hạn, được hai người có vai trò phù hợp duyệt. Sau đó, script triển khai lại đọc file từ branch `main`, trong khi branch đã có commit khác mở rộng phạm vi truy cập.
+A team needs to add support-team access to the production admin API. The proposer creates a diff for a restricted network range, approved by two people with appropriate roles. Next, the deploy script reads files from branch `main`, where another commit has widened access scope.
 
-Vấn đề nằm ở liên kết giữa quyết định và nội dung áp dụng. Hồ sơ có thể hợp lệ, số người duyệt có thể đủ nhưng CC-04 và CC-06 chưa đạt. Cách sửa yêu cầu là tạo artifact đã render có digest, gắn approval vào artifact và phạm vi đó, rồi buộc deployment dùng đúng nội dung cùng điều kiện trạng thái nền. Không tải lại cấu hình từ một tham chiếu có thể đổi mà không đánh giá lại.
+The flaw sits in the link between decision and applied content. Records may be valid and approvers sufficient, yet CC-04 and CC-06 fail. Fix the requirement by producing a rendered artifact with a digest, binding approvals to that artifact and scope, and forcing deployment to use that exact content with base-state preconditions. Never reload config from a mutable reference without re-evaluation.
 
-Khi triển khai, cần thử một nguồn được phép và một nguồn phải bị chặn, quan sát toàn bộ gateway/instance trong phạm vi. Nếu một instance vẫn dùng cấu hình khác, change chưa đủ điều kiện đóng. Nếu đội vận hành sửa nóng qua console để xử lý sự cố, hành động phải đi theo luồng khẩn cấp và được đối soát với trạng thái mong muốn để tránh GitOps tự áp dụng lại cấu hình không phù hợp.
+During rollout, test one permitted source and one blocked source across all in-scope gateways/instances. If one instance retains a different config, the change is ineligible to close. If ops hotfixes via console during an incident, the action must follow emergency workflows and reconcile with desired state so GitOps does not revert it uncoordinated.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Một ticket ghi “đã được trưởng nhóm đồng ý” nhưng không có revision hoặc artifact cụ thể. Hãy viết lại yêu cầu để ngăn việc duyệt một nội dung rồi triển khai nội dung khác.
-2. Hai reviewer thuộc hai nhóm nhưng thực tế là một người có hai tài khoản. Bằng chứng nào cần có để yêu cầu độc lập có ý nghĩa?
-3. Approval còn hạn nhưng một thay đổi IAM khác vừa làm rộng quyền của workload. Điều kiện nào cần được đánh giá lại trước khi áp dụng cấu hình đang chờ?
-4. Pipeline đã có gate nhưng developer còn credential sửa trực tiếp production. Cần bổ sung điểm thực thi và phép thử nào?
-5. API cập nhật thành công nhưng cấu hình chỉ tới một phần instance. Tiêu chí nào phân biệt đã ghi, đã có hiệu lực và đã xác minh?
-6. Khi approval service ngừng hoạt động trong sự cố, làm thế nào để phục hồi mà vẫn giữ được danh tính, phạm vi quyền, thời hạn và bằng chứng?
+1. A ticket notes "approved by team lead" with no concrete revision or artifact. Rewrite the requirement to prevent approving one content and deploying another.
+2. Two reviewers belong to two groups yet are actually one person with two accounts. What evidence makes the independence requirement meaningful?
+3. An approval remains unexpired yet another IAM change just widened the workload's permissions. Which conditions must be re-evaluated before applying pending config?
+4. A pipeline has a gate yet developers still hold credentials to edit production directly. Which enforcement points and tests must be added?
+5. An update API succeeds yet config reaches only part of the instances. Which criteria distinguish written, effective, and verified?
+6. When the approval service is down during an incident, how do you recover while preserving identity, privilege scope, expiration, and evidence?
 
-Mỗi câu trả lời cần nối được **rủi ro → yêu cầu → thẩm quyền → nội dung được duyệt → điểm thực thi → bằng chứng kiểm thử và phục hồi**. Đây là cơ sở để phê duyệt thay đổi cấu hình trở thành một kiểm soát thực sự trong vòng đời phát triển và vận hành.
+Each answer must connect **risk → requirement → authority → approved content → enforcement point → test and recovery evidence**. That is the foundation making configuration change approval a real control across development and operations.

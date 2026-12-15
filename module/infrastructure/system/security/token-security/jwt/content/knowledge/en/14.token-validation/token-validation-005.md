@@ -1,24 +1,24 @@
-# Kiểm tra thuật toán, loại khóa và nguồn khóa
+# Validating Algorithm, Key Type, and Key Source
 
-## 1. Ba câu hỏi phải trả lời trước khi dùng khóa
+## 1. Three Questions That Must Be Answered Before Using a Key
 
-Khi xác minh JSON Web Token (JWT), việc tìm được một khóa có cùng mã định danh với trường **kid** chưa đủ để sử dụng khóa đó. Bên nhận cần xác định đồng thời:
+When verifying a JSON Web Token (JWT), finding a key whose identifier matches the **kid** field is not sufficient to use that key. The recipient must determine simultaneously:
 
-1. **Thuật toán nào được phép?** Thuật toán trong JOSE header có nằm trong chính sách của endpoint, issuer và token profile không?
-2. **Khóa có đúng loại và đủ mạnh không?** Loại khóa, kích thước, đường cong, mục đích sử dụng và metadata của khóa có tương thích với thuật toán không?
-3. **Nguồn khóa có đáng tin cậy không?** Khóa đến từ cấu hình được quản trị, JWKS đã gắn với issuer, kho bí mật hoặc chuỗi chứng chỉ được xác minh theo trust anchor đã biết?
+1. **Which algorithm is allowed?** Is the algorithm in the JOSE header permitted by the policy for the endpoint, issuer, and token profile?
+2. **Is the key the right type and strong enough?** Are the key type, size, curve, usage, and metadata compatible with the algorithm?
+3. **Is the key source trustworthy?** Does the key come from managed configuration, a JWKS bound to the issuer, a secret store, or a certificate chain verified against a known trust anchor?
 
-Ba câu hỏi này tạo thành một chuỗi kiểm soát. Thuật toán hợp lệ nhưng khóa không phù hợp vẫn phải bị từ chối. Khóa đúng định dạng nhưng đến từ nguồn do token tự chỉ định cũng không được tin cậy. Nguồn khóa tin cậy nhưng thuật toán nằm ngoài allowlist cũng không thể được sử dụng.
+These three questions form a chain of control. A valid algorithm with an incompatible key must still be rejected. A well-formed key from a token-specified source must not be trusted. A trusted key source with an out-of-allowlist algorithm cannot be used either.
 
-Điểm xuất phát luôn là **chính sách xác minh đã được cấu hình từ ngữ cảnh tin cậy**. Header và metadata do token mang theo chỉ giúp đối chiếu và chọn ứng viên bên trong phạm vi đó. Chúng không được tự tạo danh sách thuật toán, mở rộng nguồn khóa hoặc thay đổi mục đích sử dụng khóa.
+The starting point is always **the validation policy configured from trusted context**. Headers and metadata carried by the token only help match and select candidates within that boundary. They must never generate algorithm lists, expand key sources, or alter key usage.
 
-Nội dung này thuộc chương Xác minh token của module Security - JSON Web Token (JWT), áp dụng cho bảo mật JWT/JOSE nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This material belongs to the Token Verification chapter of the Security - JSON Web Token (JWT) module and applies to JWT/JOSE security generally, independent of programming language or framework.
 
-## 2. Ràng buộc thuật toán bằng allowlist
+## 2. Constraining Algorithms with an Allowlist
 
-Trường **alg** trong JWS header chỉ ra thuật toán chữ ký mà token tự khai báo. Trong JWE, **alg** chỉ thuật toán quản lý khóa hoặc thiết lập khóa nội dung, còn **enc** chỉ thuật toán mã hóa nội dung. Bên nhận cần hiểu đúng ngữ nghĩa theo loại JOSE đang xử lý.
+The **alg** field in a JWS header indicates the signature algorithm declared by the token. In JWE, **alg** indicates the key management or content key establishment algorithm, while **enc** indicates the content encryption algorithm. The recipient must interpret semantics accurately according to the JOSE type being processed.
 
-Không được để token quyết định thuật toán được phép. Một endpoint nên có allowlist nhỏ, rõ ràng và gắn với issuer/token profile. Ví dụ:
+Do not let the token choose permitted algorithms. An endpoint should have a small, explicit allowlist bound to the issuer/token profile. For example:
 
 ~~~yaml
 signedJwtPolicy:
@@ -30,48 +30,48 @@ signedJwtPolicy:
   minimumRsaBits: 2048
 ~~~
 
-Đây là cấu hình minh họa, không phải cú pháp chuẩn. Hệ thống có thể dùng thuật toán khác nếu profile và mô hình khóa yêu cầu, nhưng phải định nghĩa rõ thuật toán nào được chấp nhận và loại khóa tương ứng.
+This is an illustrative configuration, not a standard syntax. A system may use other algorithms if required by its profile and key model, but must explicitly define which algorithms are accepted and their corresponding key types.
 
-### 2.1. Không chấp nhận thuật toán ngoài chính sách
+### 2.1. Rejecting Out-of-Policy Algorithms
 
-Nếu policy chỉ cho phép RS256:
+If the policy permits only RS256:
 
-- Header có **alg = RS256**: tiếp tục kiểm tra khóa RSA phù hợp và xác minh chữ ký.
-- Header có **alg = HS256**: từ chối; không diễn giải khóa công khai RSA thành bí mật HMAC.
-- Header có **alg = none**: từ chối trong profile yêu cầu chữ ký.
-- Header thiếu alg, sai kiểu hoặc dùng tên thuật toán không hỗ trợ: từ chối.
+- Header has **alg = RS256**: proceed to check a compatible RSA key and verify the signature.
+- Header has **alg = HS256**: reject; do not reinterpret an RSA public key as an HMAC secret.
+- Header has **alg = none**: reject in profiles requiring signatures.
+- Header is missing alg, has the wrong type, or names an unsupported algorithm: reject.
 
-Không thử lần lượt nhiều thuật toán cho tới khi có một phép xác minh thành công. Cách làm đó làm rộng bề mặt tấn công và có thể tạo ra lỗi algorithm confusion hoặc downgrade. Nếu một thuật toán hoặc thư viện gặp lỗi, không tự động chuyển sang thuật toán yếu hơn.
+Do not try multiple algorithms sequentially until one verification succeeds. That widens the attack surface and can cause algorithm confusion or downgrade flaws. If an algorithm or library encounters an error, never automatically switch to a weaker algorithm.
 
-### 2.2. Phân biệt tên thuật toán và cấu hình thực thi
+### 2.2. Distinguishing Algorithm Name from Execution Configuration
 
-Tên thuật toán là một phần của hợp đồng JOSE, nhưng chỉ tên đúng chưa đảm bảo cách thực thi đúng. Bộ xác minh cần dùng triển khai tuân thủ chuẩn, bao gồm các tham số bắt buộc như:
+The algorithm name is part of the JOSE contract, but the right name alone does not guarantee right execution. The verifier must use a standards-compliant implementation, including mandatory parameters such as:
 
-- RSA-PSS (PS256, PS384, PS512): hash, MGF1 và độ dài salt phải theo yêu cầu của JWA.
-- ECDSA (ES256, ES384, ES512): đường cong và định dạng chữ ký phải phù hợp thuật toán tương ứng.
-- EdDSA: loại đường cong Edwards và định dạng khóa phải được profile hỗ trợ.
-- HMAC (HS256, HS384, HS512): độ dài bí mật phải đủ theo thuật toán; không dùng mật khẩu người dùng hoặc chuỗi dễ đoán làm khóa.
+- RSA-PSS (PS256, PS384, PS512): hash, MGF1, and salt length must conform to JWA requirements.
+- ECDSA (ES256, ES384, ES512): curve and signature format must match the corresponding algorithm.
+- EdDSA: Edwards curve type and key format must be supported by the profile.
+- HMAC (HS256, HS384, HS512): secret length must suffice for the algorithm; do not use user passwords or predictable strings as keys.
 
-Không tự cài đặt phép toán mật mã từ các ví dụ. Nên dùng thư viện JOSE/crypto đã được kiểm chứng và cấu hình chính xác allowlist cùng tham số.
+Do not implement cryptographic primitives from examples. Use a vetted JOSE/crypto library and configure the allowlist and parameters accurately.
 
-## 3. Tách chính sách JWS và JWE
+## 3. Separating JWS and JWE Policies
 
-JWS và JWE đều sử dụng JOSE header nhưng mục đích mật mã khác nhau. Không dùng một trường alg với cùng cách hiểu cho cả hai.
+JWS and JWE both use JOSE headers, but their cryptographic goals differ. Do not apply the same interpretation of alg to both.
 
-| Thành phần | JWS | JWE |
+| Component | JWS | JWE |
 | --- | --- | --- |
-| Mục tiêu | Bảo vệ tính toàn vẹn và xác thực nguồn ký theo khóa | Bảo vệ tính bí mật và tính toàn vẹn của nội dung theo cơ chế mã hóa có xác thực |
-| alg | Thuật toán chữ ký/MAC | Thuật toán quản lý khóa hoặc thiết lập khóa |
-| enc | Không dùng | Thuật toán mã hóa nội dung |
-| Khóa điển hình | Public key để xác minh chữ ký bất đối xứng hoặc shared secret cho HMAC | Private key/secret để giải mã hoặc khóa thỏa thuận theo thuật toán |
-| Bằng chứng | Signature hoặc MAC | Authentication tag và kết quả giải mã được xác thực |
-| Câu hỏi tin cậy | Ai có quyền ký bằng khóa này? | Ai có thể tạo/giải mã nội dung và hợp đồng có chứng minh issuer riêng không? |
+| Goal | Protect integrity and authenticate signing source by key | Protect confidentiality and content integrity via authenticated encryption |
+| alg | Signature/MAC algorithm | Key management or key establishment algorithm |
+| enc | Unused | Content encryption algorithm |
+| Typical key | Public key for asymmetric verification or shared secret for HMAC | Private key/secret for decryption or key agreement per algorithm |
+| Proof | Signature or MAC | Authentication tag and authenticated decryption result |
+| Trust question | Who is authorized to sign with this key? | Who can produce/decrypt the content, and does the contract independently prove the issuer? |
 
-Một JWE có thể được tạo bởi bất kỳ bên nào có khả năng mã hóa bằng public key của người nhận. Vì vậy, giải mã JWE thành công không nhất thiết chứng minh nội dung do issuer cụ thể phát hành. Nếu cần xác thực issuer, profile có thể yêu cầu chữ ký JWS bên trong (nested JWT) hoặc một cơ chế xác thực nguồn riêng.
+A JWE can be created by anyone capable of encrypting with the recipient's public key. Therefore, successful JWE decryption does not necessarily prove the content was issued by a specific issuer. If issuer authentication is needed, the profile can require an inner JWS signature (nested JWT) or a separate source authentication mechanism.
 
-### 3.1. Chính sách JWE phải kiểm tra cả alg và enc
+### 3.1. JWE Policy Must Check Both alg and enc
 
-Ví dụ một policy JWE có thể chỉ cho phép một cặp thuật toán:
+For example, a JWE policy might permit only one algorithm pair:
 
 ~~~yaml
 encryptedJwtPolicy:
@@ -83,268 +83,268 @@ encryptedJwtPolicy:
   requireAuthenticatedEncryption: true
 ~~~
 
-Không chỉ kiểm tra enc rồi bỏ qua alg hoặc ngược lại. Cặp thuật toán phải tương thích với loại khóa, cách phân phối khóa và profile đã định nghĩa. Nếu header yêu cầu thuật toán quản lý khóa hoặc mã hóa nội dung ngoài allowlist, từ chối trước khi thực hiện thao tác mật mã.
+Do not check enc while ignoring alg or vice versa. The algorithm pair must be compatible with the key type, key distribution method, and defined profile. If the header requests a key management or content encryption algorithm outside the allowlist, reject before performing cryptographic operations.
 
-## 4. Chọn loại khóa phù hợp với thuật toán
+## 4. Selecting a Key Type Compatible with the Algorithm
 
-Mỗi thuật toán JOSE đòi hỏi loại khóa và tham số cụ thể. Bên xác minh phải kiểm tra khóa sau khi tra cứu, kể cả khi kid khớp.
+Each JOSE algorithm requires a specific key type and parameters. The verifier must check the key after lookup, even when kid matches.
 
-| Thuật toán | Loại khóa | Ràng buộc chính |
+| Algorithm | Key type | Key constraints |
 | --- | --- | --- |
-| RS256, RS384, RS512 | RSA | Public RSA key hợp lệ, modulus đủ lớn, exponent hợp lệ |
-| PS256, PS384, PS512 | RSA | Khóa RSA đủ mạnh và tham số PSS đúng chuẩn |
-| ES256 | EC | Đường cong P-256 |
-| ES384 | EC | Đường cong P-384 |
-| ES512 | EC | Đường cong P-521 |
-| EdDSA | OKP | Đường cong Edwards được thuật toán/profile hỗ trợ, ví dụ Ed25519 hoặc Ed448 |
-| HS256, HS384, HS512 | oct (symmetric secret) | Bí mật có entropy và độ dài phù hợp; quản lý như secret |
+| RS256, RS384, RS512 | RSA | Valid RSA public key, sufficiently large modulus, valid exponent |
+| PS256, PS384, PS512 | RSA | Sufficiently strong RSA key and standard PSS parameters |
+| ES256 | EC | P-256 curve |
+| ES384 | EC | P-384 curve |
+| ES512 | EC | P-521 curve |
+| EdDSA | OKP | Edwards curve supported by algorithm/profile, e.g., Ed25519 or Ed448 |
+| HS256, HS384, HS512 | oct (symmetric secret) | Secret with sufficient entropy and length; managed as a secret |
 
-Bảng trên nêu các nhóm thường gặp, không phải danh sách cho phép mặc định. Một hệ thống có thể hỗ trợ một tập con phù hợp với môi trường và thư viện đang dùng.
+The table lists common groups, not a default permitted list. A system may support a subset appropriate to its environment and library.
 
 ### 4.1. RSA
 
-JWK RSA biểu diễn khóa công khai bằng các thành phần như **n** (modulus) và **e** (public exponent). Bộ xác minh cần kiểm tra:
+An RSA JWK represents a public key via components such as **n** (modulus) and **e** (public exponent). The verifier must check:
 
-- n và e có mặt, đúng kiểu Base64URLUInt và giải mã thành số nguyên dương hợp lệ.
-- Modulus có kích thước tối thiểu theo thuật toán và chính sách; với các thuật toán RSA JOSE phổ biến theo RFC 7518, yêu cầu tối thiểu là 2048 bit.
-- Public exponent hợp lệ và không tạo cấu hình yếu hoặc không tương thích.
-- Khóa chỉ có thành phần công khai trong nguồn public JWKS; không để lộ private exponent hay các tham số riêng.
-- Không dùng một RSA public key như HMAC secret.
+- n and e are present, properly typed as Base64URLUInt, and decode to valid positive integers.
+- Modulus meets the minimum size per algorithm and policy; for common JOSE RSA algorithms under RFC 7518, the minimum requirement is 2048 bits.
+- Public exponent is valid and does not create a weak or incompatible configuration.
+- Key contains only public components in a public JWKS source; no private exponent or private parameters exposed.
+- Never use an RSA public key as an HMAC secret.
 
-Với RSA-PSS, thư viện phải áp dụng đúng tham số hash/MGF1/salt của JWA. Không thay thế bằng cấu hình PSS tùy ý chỉ vì tên thuật toán có chữ PS.
+For RSA-PSS, the library must apply the exact JWA hash/MGF1/salt parameters. Do not substitute arbitrary PSS configurations merely because the algorithm name starts with PS.
 
 ### 4.2. Elliptic Curve (EC)
 
-JWK EC thường có **crv**, **x** và **y**. Bộ xác minh cần kiểm tra:
+An EC JWK typically has **crv**, **x**, and **y**. The verifier must check:
 
-- Đường cong nằm trong danh sách được thuật toán/profile hỗ trợ.
-- Tọa độ x/y có độ dài và định dạng đúng.
-- Điểm công khai nằm trên đường cong và không phải điểm vô hiệu theo yêu cầu của thư viện/chuẩn.
-- Đường cong phù hợp đúng thuật toán; ví dụ ES256 yêu cầu P-256, không dùng P-384 chỉ vì nó cũng là EC.
-- Không chấp nhận tham số private d trong một public JWKS.
+- Curve is in the list supported by the algorithm/profile.
+- Coordinates x/y have the right length and format.
+- Public point lies on the curve and is not an invalid point per library/standard requirements.
+- Curve matches the exact algorithm: e.g., ES256 requires P-256—do not use P-384 simply because it is also EC.
+- Reject private parameter d in a public JWKS.
 
-Không tự chuyển đổi hoặc đoán đường cong dựa trên độ dài tọa độ. Thuộc tính crv phải được kiểm tra rõ ràng.
+Never automatically convert or guess curves based on coordinate length. The crv attribute must be checked explicitly.
 
-### 4.3. OKP và EdDSA
+### 4.3. OKP and EdDSA
 
-JWK loại **OKP** có thể dùng cho các đường cong Edwards. Các trường thường gồm **crv** và **x** cho public key; **d** là private key material.
+**OKP** JWKs can be used for Edwards curves. Fields typically include **crv** and **x** for the public key; **d** is private key material.
 
-Chỉ chấp nhận đường cong được profile và thư viện hỗ trợ, ví dụ Ed25519 hoặc Ed448 theo đặc tả tương ứng. Không suy luận rằng mọi OKP đều dùng EdDSA hoặc mọi thuật toán EdDSA đều chấp nhận mọi đường cong.
+Accept only curves supported by the profile and library, such as Ed25519 or Ed448 per their respective specifications. Do not infer that every OKP uses EdDSA or that every EdDSA algorithm accepts every curve.
 
-### 4.4. Khóa đối xứng HMAC
+### 4.4. HMAC Symmetric Keys
 
-JWK loại **oct** chứa bí mật trong trường **k**. Đây là key material nhạy cảm và không được công bố trong JWKS công khai.
+**oct** JWKs store the secret in the **k** field. This is sensitive key material and must not be published in a public JWKS.
 
-Độ dài khóa HMAC phải tối thiểu bằng độ dài đầu ra hash theo yêu cầu của JWA: HS256 cần ít nhất 256 bit, HS384 ít nhất 384 bit và HS512 ít nhất 512 bit. Khóa phải được tạo bằng nguồn ngẫu nhiên mật mã phù hợp, không phải chuỗi mật khẩu hoặc giá trị dễ đoán.
+HMAC key length must be at least the hash output length required by JWA: HS256 needs at least 256 bits, HS384 at least 384 bits, and HS512 at least 512 bits. Keys must be generated using a suitable cryptographic random source, not password strings or predictable values.
 
-HMAC có đặc tính mọi bên giữ shared secret đều có khả năng tạo MAC hợp lệ. Vì vậy, nếu nhiều resource server cùng biết một bí mật, mỗi server đều có năng lực ký token theo bí mật đó. Cần cân nhắc blast radius, phân phối secret và quyền truy cập. Với hệ thống nhiều bên xác minh độc lập, chữ ký bất đối xứng thường giúp tách quyền ký của issuer khỏi quyền xác minh của resource server.
+HMAC has the property that every party holding the shared secret can generate a valid MAC. Thus, if multiple resource servers share a secret, every server can sign tokens with that secret. Consider blast radius, secret distribution, and access privileges. In systems with multiple independent verifiers, asymmetric signatures generally separate the issuer's signing authority from the resource server's verification authority.
 
-## 5. Kiểm tra metadata JWK
+## 5. Checking JWK Metadata
 
-Một JWK có thể chứa các trường metadata giúp giới hạn mục đích sử dụng khóa. Các trường này không thay thế kiểm tra vật liệu khóa, nhưng cần được kiểm tra khi xuất hiện và theo profile.
+A JWK may contain metadata fields that restrict key usage. These fields do not replace checking the key material itself, but must be checked when present and per profile.
 
-| Trường JWK | Ý nghĩa | Quy tắc xác minh |
+| JWK field | Meaning | Verification rule |
 | --- | --- | --- |
-| **kty** | Loại khóa | Bắt buộc tương thích với thuật toán và vật liệu khóa |
-| **kid** | Định danh khóa | So khớp trong đúng tập khóa của issuer; không coi là bằng chứng tin cậy |
-| **use** | Mục đích tổng quát, ví dụ sig hoặc enc | Nếu có phải phù hợp thao tác; không dùng khóa sig cho mục đích enc trái policy |
-| **key_ops** | Các thao tác được phép trên khóa | Nếu có phải cho phép thao tác cần thiết, ví dụ verify hoặc decrypt |
-| **alg** | Thuật toán mà khóa được dự định sử dụng | Nếu có phải khớp thuật toán trong policy |
-| **crv** | Đường cong cho EC/OKP | Phải nằm trong tập được hỗ trợ và phù hợp thuật toán |
-| **n**, **e** | Thành phần public RSA | Phải hợp lệ và đạt kích thước yêu cầu |
-| **x**, **y** | Tọa độ EC hoặc public coordinate của OKP | Phải đúng định dạng, độ dài và đường cong |
-| **d**, **p**, **q**, **dp**, **dq**, **qi**, **k** | Thành phần private hoặc secret tùy loại khóa | Không được xuất hiện trong public JWKS; chỉ lưu trong vùng bí mật phù hợp |
+| **kty** | Key type | Must be compatible with algorithm and key material |
+| **kid** | Key identifier | Match within the right issuer's key set; not proof of trust |
+| **use** | General intended use, e.g., sig or enc | If present, must suit operation; never use sig key for enc against policy |
+| **key_ops** | Permitted operations on the key | If present, must allow needed operation, e.g., verify or decrypt |
+| **alg** | Intended algorithm for the key | If present, must match the algorithm in policy |
+| **crv** | Curve for EC/OKP | Must be supported and match algorithm |
+| **n**, **e** | RSA public components | Must be valid and meet size requirement |
+| **x**, **y** | EC coordinates or OKP public coordinate | Must match format, length, and curve |
+| **d**, **p**, **q**, **dp**, **dq**, **qi**, **k** | Private or secret components depending on key type | Must not appear in public JWKS; store only in appropriate secret storage |
 
-### 5.1. use và key_ops phải nhất quán
+### 5.1. use and key_ops Must Be Consistent
 
-Trường **use** thường là sig cho chữ ký hoặc enc cho mã hóa. Trường **key_ops** mô tả các thao tác được phép như sign, verify, encrypt, decrypt, wrapKey, unwrapKey, deriveKey hoặc deriveBits.
+The **use** field is typically sig for signature or enc for encryption. **key_ops** describes allowed operations such as sign, verify, encrypt, decrypt, wrapKey, unwrapKey, deriveKey, or deriveBits.
 
-Nếu một JWK có cả use và key_ops, chúng phải nhất quán. Ví dụ:
+If a JWK contains both use and key_ops, they must be consistent. For example:
 
-- JWS verification cần khóa có thể thực hiện verify; nếu use có mặt, use phải phù hợp với sig.
-- JWE decryption cần khóa có thể thực hiện decrypt hoặc thao tác quản lý khóa tương ứng; nếu use có mặt, use phải phù hợp với enc.
-- Một khóa chỉ cho encrypt không thể được dùng để decrypt.
-- Một khóa chỉ cho sign không thể được dùng để verify nếu metadata giới hạn thao tác và profile yêu cầu kiểm tra nó.
+- JWS verification requires a key capable of verify; if use is present, use must be consistent with sig.
+- JWE decryption requires a key capable of decrypt or the corresponding key management operation; if use is present, use must be consistent with enc.
+- A key marked only encrypt cannot be used for decrypt.
+- A key marked only sign cannot be used for verify if metadata restricts operations and the profile requires checking it.
 
-Metadata có thể vắng mặt trong JWK hợp lệ; khi đó policy vẫn phải xác định cách dùng khóa. Không tự suy ra mọi thao tác đều được phép chỉ vì trường use hoặc key_ops không có.
+Metadata may be absent in a valid JWK; in that case, policy must still dictate how the key is used. Never infer that all operations are permitted simply because use or key_ops is absent.
 
-### 5.2. Không để khóa có nhiều vai trò ngoài dự kiến
+### 5.2. Prevent Unintended Multi-Role Key Usage
 
-Một khóa có thể được cấu hình cho nhiều thao tác trong một số hệ thống, nhưng việc dùng chung một vật liệu khóa cho nhiều mục đích làm tăng nguy cơ nhầm lẫn. Nên tách khóa ký và khóa mã hóa khi có thể; tách khóa theo issuer, môi trường và mục đích; tránh dùng chung key material giữa các giao thức khác nhau.
+A key might be configured for multiple operations in some systems, but sharing one piece of key material across multiple purposes increases confusion risks. Separate signing and encryption keys whenever possible; isolate keys by issuer, environment, and purpose; avoid sharing key material across different protocols.
 
-Nếu policy yêu cầu một khóa chỉ dùng cho một thuật toán, trường alg trong JWK nên được kiểm tra và ràng buộc. Không dùng cùng một kid để đại diện cho nhiều vật liệu khóa hoặc nhiều thuật toán không tương thích trong cùng một tập khóa.
+If policy requires a key to be used for only one algorithm, the alg field in the JWK should be checked and enforced. Never use the same kid to represent multiple key materials or incompatible algorithms within the same key set.
 
-## 6. Phân biệt public key, private key và secret
+## 6. Distinguishing Public Key, Private Key, and Secret
 
-Nguồn khóa và vai trò của bên tham gia cần được xác định rõ:
+Key sources and participant roles must be clearly defined:
 
-| Mô hình | Bên phát hành | Bên xác minh/nhận |
+| Model | Issuer | Verifier/Recipient |
 | --- | --- | --- |
-| Chữ ký bất đối xứng JWS | Giữ private signing key | Giữ public verification key |
-| HMAC JWS | Giữ shared secret | Cũng phải giữ cùng shared secret |
-| JWE với public-key encryption | Dùng public key của người nhận để mã hóa/thiết lập khóa | Giữ private decryption key |
-| JWE với shared secret | Dùng secret theo thuật toán quản lý khóa | Giữ secret tương ứng |
-| Nested signed-and-encrypted JWT | Có thể ký bằng private key rồi mã hóa cho người nhận | Giải mã lớp ngoài, sau đó xác minh chữ ký lớp trong |
+| Asymmetric JWS signature | Holds private signing key | Holds public verification key |
+| HMAC JWS | Holds shared secret | Must also hold the same shared secret |
+| JWE with public-key encryption | Uses recipient's public key to encrypt/establish key | Holds private decryption key |
+| JWE with shared secret | Uses secret per key management algorithm | Holds corresponding secret |
+| Nested signed-and-encrypted JWT | May sign with private key then encrypt for recipient | Decrypts outer layer, then verifies inner signature |
 
-Với chữ ký bất đối xứng, public key có thể được phân phối rộng hơn, nhưng private key phải được giới hạn cho issuer hoặc hệ thống được ủy quyền ký. Với HMAC, mọi bên xác minh đều nắm khả năng tạo MAC, do đó quyền xác minh và quyền phát hành không được tách biệt bằng mật mã.
+With asymmetric signatures, the public key can be distributed widely, while the private key must be restricted to the issuer or authorized signing system. With HMAC, every verifier holds the ability to mint MACs, so verification authority and issuance authority are not cryptographically separated.
 
-Không bao giờ đưa private key hoặc HMAC secret vào public JWKS, log, mã nguồn, image triển khai công khai hoặc phản hồi API. Private material phải được lưu trong secret manager, HSM hoặc kho khóa có kiểm soát truy cập phù hợp. Việc chọn một khóa đúng loại không có nghĩa là quyền truy cập vào khóa đó cũng an toàn; quyền đọc, sử dụng, xoay vòng và thu hồi phải được quản trị riêng.
+Never place private keys or HMAC secrets in public JWKS, logs, source code, public deployment images, or API responses. Private material must be stored in a secret manager, HSM, or key store with proper access control. Selecting a key of the right type does not automatically mean access to that key is secure; read permissions, usage, rotation, and revocation must be governed separately.
 
-## 7. Xác minh nguồn gốc của khóa
+## 7. Verifying the Origin of the Key
 
-Một khóa chỉ đáng tin cậy nếu bên nhận biết **vì sao khóa đó thuộc về issuer hoặc vai trò đang được kiểm tra**. Các nguồn thường gặp:
+A key is trustworthy only if the recipient knows **why that key belongs to the issuer or role under verification**. Common sources:
 
-| Nguồn khóa | Cách thiết lập tin cậy | Rủi ro cần kiểm soát |
+| Key source | How trust is established | Risks to control |
 | --- | --- | --- |
-| Cấu hình public key tĩnh | Khóa được provision qua kênh quản trị tin cậy, có fingerprint và quy trình thay thế | Cấu hình cũ, sai môi trường, thay khóa không đồng bộ |
-| JWKS của issuer | JWKS URI được gắn với issuer đã đăng ký hoặc metadata discovery đã xác minh | SSRF, issuer mix-up, cache chéo issuer, phản hồi giả |
-| Chứng chỉ X.509 | Chuỗi chứng chỉ được kiểm tra đến trust anchor đã cấu hình | Chứng chỉ tự ký, sai hostname, hết hạn, sai key usage/EKU |
-| Secret manager | Secret được tạo và cấp qua quy trình quản trị bí mật | Lộ secret, phân phối quá rộng, dùng chung môi trường |
-| HSM hoặc thiết bị quản lý khóa | Key handle và quyền thao tác được cấp theo danh tính hệ thống | Cấu hình quyền sai, key slot nhầm, phụ thuộc vận hành |
+| Static public key configuration | Key provisioned via trusted administrative channel with fingerprint and replacement process | Stale config, wrong environment, unsynchronized key swap |
+| Issuer JWKS | JWKS URI bound to registered issuer or verified discovery metadata | SSRF, issuer mix-up, cross-issuer cache, forged response |
+| X.509 certificates | Certificate chain verified to configured trust anchor | Self-signed cert, wrong hostname, expired, wrong key usage/EKU |
+| Secret manager | Secret generated and issued via secret governance workflow | Secret exposure, overly broad distribution, shared across environments |
+| HSM or key management device | Key handle and operation rights granted per system identity | Misconfigured permissions, wrong key slot, operational dependency |
 
-### 7.1. JWKS: tin cậy issuer trước, sau đó mới tin tập khóa
+### 7.1. JWKS: Trust the Issuer First, Then Trust the Key Set
 
-JWKS là một tập các JWK được công bố để bên nhận lấy khóa. Việc một URL trả về JSON có cấu trúc JWKS không làm cho các khóa trong đó tự động đáng tin cậy.
+A JWKS is a set of published JWKs for recipients to retrieve keys. That a URL returns JSON with JWKS structure does not make the keys inside automatically trustworthy.
 
-Quy trình thiết lập nguồn JWKS:
+Process for establishing a JWKS source:
 
-1. Bắt đầu từ issuer đã được đăng ký và phê duyệt trong cấu hình tin cậy.
-2. Nếu dùng discovery, lấy metadata từ issuer đã đăng ký qua HTTPS và xác minh trường issuer khớp chính xác giá trị dự kiến.
-3. Lấy jwks_uri từ metadata đã được xác minh hoặc từ cấu hình trực tiếp; không lấy URL từ jku/x5u chưa xác minh trong JWT.
-4. Kiểm soát TLS, DNS, redirect, egress, timeout và kích thước phản hồi.
-5. Parse JWKS nghiêm ngặt; kiểm tra số lượng khóa, kid, kty, use, key_ops, alg và vật liệu khóa.
-6. Gắn tập khóa với issuer và nguồn đã xác minh; không dùng chung cache chỉ theo kid.
+1. Start from an issuer already registered and approved in trusted configuration.
+2. If using discovery, fetch metadata from the registered issuer over HTTPS and verify the issuer field exactly matches the expected value.
+3. Obtain jwks_uri from verified metadata or direct configuration; never take URLs from unverified jku/x5u in the JWT.
+4. Control TLS, DNS, redirects, egress, timeouts, and response size.
+5. Parse JWKS strictly; validate key count, kid, kty, use, key_ops, alg, and key material.
+6. Bind the key set to the verified issuer and source; never share caches solely by kid.
 
-Nếu nhiều issuer có cùng kid, chúng vẫn là những khóa khác nhau trong các miền tin cậy khác nhau. Cache key cần bao gồm issuer và nguồn JWKS, không chỉ kid.
+If multiple issuers share the same kid, they remain distinct keys in distinct trust domains. Cache keys must include the issuer and JWKS source, not just kid.
 
-### 7.2. Chứng chỉ X.509 và x5c
+### 7.2. X.509 Certificates and x5c
 
-Một header có thể chứa chuỗi chứng chỉ x5c hoặc tham chiếu chứng chỉ. Bên nhận không được coi chứng chỉ nhúng là trust anchor. Nếu profile cho phép dùng chứng chỉ:
+A header may contain an x5c certificate chain or certificate reference. The recipient must not treat an embedded certificate as a trust anchor. If the profile permits certificates:
 
-- Xác minh chuỗi chứng chỉ tới CA/trust anchor được cấu hình.
-- Kiểm tra thời hạn hiệu lực, trạng thái thu hồi theo chính sách và mục đích sử dụng.
-- Kiểm tra key usage và extended key usage phù hợp vai trò ký/xác minh.
-- Kiểm tra danh tính/issuer theo hợp đồng; không chỉ dựa vào việc chứng chỉ có chữ ký CA.
-- Đối chiếu khóa công khai trong chứng chỉ với vật liệu khóa được dùng xác minh.
+- Verify the certificate chain up to a configured CA/trust anchor.
+- Check validity period, revocation status per policy, and intended usage.
+- Check key usage and extended key usage suitable for signing/verification roles.
+- Check identity/issuer per contract; do not rely solely on CA signature presence.
+- Match the public key inside the certificate against the key material used for verification.
 
-Không tự động truy cập x5u do token chỉ định. Nếu cần tải chứng chỉ, nguồn phải được giới hạn và xác minh độc lập.
+Never automatically fetch x5u specified by a token. If certificates must be downloaded, the source must be restricted and independently verified.
 
-### 7.3. Khóa tĩnh và fingerprint
+### 7.3. Static Keys and Fingerprints
 
-Với hệ thống nhỏ hoặc tích hợp cố định, public key có thể được provision trực tiếp. Cần có kênh quản trị tin cậy để phân phối khóa, ghi nhận fingerprint, xác định issuer, mục đích và thời gian hiệu lực. Thay đổi fingerprint phải được quản lý như thay đổi trust configuration, không phải cập nhật dữ liệu thông thường.
+For small systems or fixed integrations, public keys may be provisioned directly. A trusted administrative channel is needed to distribute keys, record fingerprints, and specify issuer, purpose, and validity period. Fingerprint changes must be managed as trust configuration changes, not routine data updates.
 
-Không lấy public key từ email, request hoặc tệp tải lên rồi tự động đưa vào trust store. Khóa mới phải được phê duyệt và gắn với đúng issuer/profile trước khi được sử dụng.
+Never take public keys from emails, requests, or uploaded files and automatically insert them into a trust store. New keys must be approved and bound to the right issuer/profile before use.
 
-## 8. Chống SSRF và nguồn khóa do token điều khiển
+## 8. Preventing SSRF and Token-Controlled Key Sources
 
-Các header như **jku** và **x5u** chứa URL. Nếu bộ xác minh tự động truy cập URL chưa xác minh, token có thể trở thành phương tiện yêu cầu máy chủ truy cập:
+Headers such as **jku** and **x5u** contain URLs. If a verifier automatically fetches unverified URLs, a token can become a vehicle directing the server to access:
 
-- Địa chỉ loopback hoặc mạng nội bộ.
-- Metadata endpoint của nền tảng cloud.
-- Dịch vụ quản trị hoặc hệ thống chỉ truy cập được từ mạng nội bộ.
-- Máy chủ do kẻ tấn công kiểm soát để trả về public key của họ.
+- Loopback addresses or internal networks.
+- Cloud platform metadata endpoints.
+- Admin services or systems reachable only from internal networks.
+- Attacker-controlled servers returning the attacker's own public key.
 
-Đây là rủi ro SSRF và trust substitution. Cách phòng tránh:
+This is an SSRF and trust substitution risk. Mitigations:
 
-1. Không tự động tải jku/x5u từ header chưa xác minh.
-2. Dùng JWKS URI được cấu hình hoặc discovery từ issuer đã đăng ký.
-3. Áp dụng egress allowlist và chặn địa chỉ IP riêng, loopback, link-local cùng các vùng nhạy cảm.
-4. Kiểm tra redirect từng bước; tốt nhất không cho redirect hoặc chỉ cho đích đã được phê duyệt.
-5. Giới hạn DNS resolution, tránh DNS rebinding và xác thực địa chỉ kết nối cuối cùng.
-6. Dùng HTTPS và xác minh chứng chỉ máy chủ.
-7. Giới hạn timeout, số lần retry, kích thước phản hồi và số khóa.
-8. Không chuyển sang nguồn khóa khác khi nguồn tin cậy bị lỗi.
+1. Never automatically fetch jku/x5u from unverified headers.
+2. Use configured JWKS URIs or discovery from registered issuers.
+3. Apply egress allowlists and block private, loopback, link-local IPs, and sensitive ranges.
+4. Validate redirects step by step; preferably disallow redirects or allow only approved destinations.
+5. Restrict DNS resolution, prevent DNS rebinding, and validate the final connected IP address.
+6. Use HTTPS and verify server certificates.
+7. Bound timeouts, retries, response sizes, and key counts.
+8. Do not fall back to another key source when the trusted source fails.
 
-Nếu một profile yêu cầu tham chiếu khóa bên ngoài, hãy thiết kế nó như một cơ chế trust establishment riêng với danh sách cho phép và audit trail. Không coi URL trong token là một nguồn có thẩm quyền.
+If a profile requires external key references, design it as a separate trust establishment mechanism with an allowlist and audit trail. Never treat a URL inside a token as an authoritative source.
 
-## 9. Lựa chọn khóa trong JWKS
+## 9. Selecting a Key Within a JWKS
 
-Sau khi đã có JWKS tin cậy gắn với issuer, bộ xác minh mới tiến hành lọc ứng viên:
+Once a trusted JWKS bound to the issuer is obtained, the verifier filters candidates:
 
-1. Đọc protected header trong giới hạn; kiểm tra alg thuộc allowlist.
-2. Nếu policy yêu cầu kid, tìm khóa có kid khớp chính xác trong JWKS của issuer đó.
-3. Kiểm tra kty phù hợp với thuật toán.
-4. Kiểm tra use/key_ops nếu có; chúng phải cho phép thao tác cần thực hiện.
-5. Kiểm tra alg trong JWK nếu có; không mâu thuẫn với policy/header.
-6. Kiểm tra tham số vật liệu khóa, kích thước và đường cong.
-7. Loại khóa đã bị vô hiệu hóa hoặc không còn trong thời gian được chấp nhận theo policy.
-8. Đảm bảo kết quả không mơ hồ và số ứng viên nằm trong giới hạn.
-9. Dùng khóa được chọn để xác minh mật mã; nếu thất bại thì từ chối token.
+1. Read the protected header within bounds; check alg belongs to the allowlist.
+2. If policy requires kid, find keys whose kid matches exactly within that issuer's JWKS.
+3. Check kty matches the algorithm.
+4. Check use/key_ops if present; they must permit the needed operation.
+5. Check alg in the JWK if present; it must not conflict with policy/header.
+6. Check key material parameters, size, and curve.
+7. Exclude disabled keys or keys no longer within accepted policy windows.
+8. Ensure the result is unambiguous and candidate count stays within limits.
+9. Use the selected key for cryptographic verification; if it fails, reject the token.
 
-Nếu kid không có trong JWKS cache, có thể làm mới JWKS một lần theo chính sách rate limit. Sau khi refresh vẫn không có khóa phù hợp, từ chối. Không thử mọi khóa trong hệ thống, không tra cứu kid ở issuer khác và không tự tải URL trong header.
+If kid is absent from the JWKS cache, refresh JWKS once per rate-limit policy. If no matching key exists after refresh, reject. Do not try all keys in the system, look up kid under another issuer, or fetch header URLs.
 
-### 9.1. Trường hợp không có kid
+### 9.1. Cases Without kid
 
-Không phải mọi profile đều yêu cầu kid, nhưng khi không có kid, bên nhận cần quy tắc rõ ràng:
+Not every profile requires kid, but when kid is absent, the recipient needs explicit rules:
 
-- Nếu policy yêu cầu kid, từ chối ngay.
-- Nếu policy cho phép thiếu kid, chỉ tìm trong một tập khóa rất nhỏ, được gắn với đúng issuer và có thể phân giải duy nhất theo thuật toán/metadata.
-- Nếu có nhiều khóa phù hợp, từ chối do mơ hồ hoặc dùng quy tắc lựa chọn đã được chuẩn hóa và kiểm thử.
-- Giới hạn số phép thử mật mã; không cho phép một token buộc hệ thống thử hàng trăm khóa.
+- If policy requires kid, reject immediately.
+- If policy permits missing kid, search only a very small set of keys bound to the right issuer that can be uniquely resolved by algorithm/metadata.
+- If multiple keys match, reject due to ambiguity or use a standardized, tested selection rule.
+- Limit cryptographic attempts; never let a token force the system to try hundreds of keys.
 
-Không coi thiếu kid là lý do để nới allowlist thuật toán hoặc chuyển sang nguồn khóa khác.
+Do not treat a missing kid as a reason to relax the algorithm allowlist or switch key sources.
 
-## 10. Cache, rotation và thu hồi khóa
+## 10. Caching, Rotation, and Key Revocation
 
-Nguồn JWKS có thể thay đổi khi issuer luân chuyển khóa. Bộ xác minh phải hỗ trợ giai đoạn chuyển tiếp nhưng vẫn kiểm soát việc dùng khóa cũ.
+A JWKS source can change as an issuer rotates keys. The verifier must support transition periods while still controlling use of old keys.
 
-### 10.1. Cache an toàn
+### 10.1. Safe Caching
 
-Cache nên được gắn với:
+Caches should be bound to:
 
-- Issuer đã xác minh.
-- JWKS URI hoặc định danh nguồn khóa đã được đăng ký.
-- Thời điểm lấy, TTL và chính sách stale.
-- Phiên bản/dấu vân tay tập khóa nếu hệ thống dùng.
-- Trạng thái khóa và metadata đã kiểm tra.
+- Verified issuer.
+- Registered JWKS URI or key source identifier.
+- Fetch timestamp, TTL, and stale policy.
+- Key set version/fingerprint if used by the system.
+- Key status and verified metadata.
 
-Không cache vô thời hạn. Không chia sẻ cache giữa issuer khác nhau chỉ vì kid trùng. Khi nguồn khóa không truy cập được, chỉ dùng stale cache trong thời gian và điều kiện đã định nghĩa; không bỏ qua xác minh.
+Do not cache indefinitely. Do not share caches across different issuers simply because kid collides. When a key source is unreachable, serve stale cache only under defined duration and conditions; never skip verification.
 
-### 10.2. Luân chuyển khóa thông thường
+### 10.2. Routine Key Rotation
 
-Một quy trình rotation thường gồm:
+A typical rotation workflow includes:
 
-1. Issuer tạo khóa mới và công bố public key mới trong JWKS.
-2. Resource server có thời gian tải và cache khóa mới.
-3. Issuer bắt đầu ký token bằng khóa mới và kid tương ứng.
-4. JWKS tiếp tục chứa khóa cũ trong thời gian token cũ còn hiệu lực.
-5. Sau khi token cũ hết hạn cộng thời gian leeway/cache cần thiết, issuer loại khóa cũ.
-6. Resource server cập nhật cache và ngừng chấp nhận khóa cũ.
+1. Issuer creates a new key and publishes the new public key in JWKS.
+2. Resource servers have time to fetch and cache the new key.
+3. Issuer starts signing tokens with the new key and corresponding kid.
+4. JWKS retains the old key while old tokens remain valid.
+5. After old tokens expire plus needed leeway/cache time, issuer removes the old key.
+6. Resource servers update caches and stop accepting the old key.
 
-Thời gian overlap cần dựa trên TTL, thời hạn token, độ lệch đồng hồ và độ trễ phân phối. Không loại khóa cũ quá sớm khiến token hợp lệ bị lỗi; cũng không giữ khóa đã bị lộ lâu hơn mức cần thiết.
+Overlap time should account for TTL, token lifetime, clock skew, and distribution lag. Do not remove old keys too early (breaking valid tokens) or retain compromised keys longer than necessary.
 
-### 10.3. Khóa bị lộ hoặc cần vô hiệu hóa khẩn cấp
+### 10.3. Key Compromise or Emergency Invalidation
 
-Nếu private key hoặc shared secret bị lộ, quy trình thông thường không đủ. Cần:
+If a private key or shared secret is compromised, routine rotation is insufficient. You must:
 
-- Đánh dấu khóa không còn được chấp nhận trong policy.
-- Gỡ khóa khỏi tập khóa được tin cậy hoặc áp dụng denylist theo định danh/fingerprint.
-- Làm mới cache trên mọi instance, không chờ TTL thông thường.
-- Ngừng phát hành token bằng khóa đó và phát hành khóa thay thế.
-- Đánh giá token/phiên đã phát hành trong khoảng thời gian bị ảnh hưởng.
-- Kiểm tra log và điều tra phạm vi truy cập có thể đã bị xâm phạm.
+- Mark the key no longer accepted in policy.
+- Remove the key from the trusted key set or apply a denylist by identifier/fingerprint.
+- Flush caches across all instances without waiting for normal TTL.
+- Stop issuing tokens with that key and issue a replacement key.
+- Evaluate tokens/sessions issued during the affected window.
+- Inspect logs and investigate potentially compromised access scope.
 
-Với HMAC secret, phải thay secret trên tất cả bên dùng chung và tính đến việc mọi bên có secret đều có thể tạo MAC.
+For HMAC secrets, rotate secrets across all sharing parties and account for the fact that every holder of the secret could forge MACs.
 
-## 11. Rủi ro khi kiểm tra thuật toán và khóa không đầy đủ
+## 11. Risks of Incomplete Algorithm and Key Validation
 
-| Lỗi | Hậu quả có thể xảy ra | Kiểm soát cần có |
+| Error | Potential consequence | Required control |
 | --- | --- | --- |
-| Tin alg do token khai báo | Algorithm confusion, downgrade hoặc chấp nhận none | Allowlist theo policy, không thử thuật toán dự phòng |
-| Không kiểm tra kty | Dùng khóa sai loại hoặc sai thuật toán | Ràng buộc alg-kty-key material |
-| Không kiểm tra kích thước/đường cong | Khóa yếu, sai định dạng hoặc lỗi thư viện | Kiểm tra tham số theo JWA và policy |
-| Dùng RSA public key làm HMAC secret | Giả mạo MAC khi xảy ra nhầm lẫn thuật toán | Tách loại khóa và thuật toán |
-| Tin kid như định danh toàn cục | Chọn nhầm khóa giữa issuer | Phân vùng JWKS/cache theo issuer |
-| Tin jku/x5u tùy ý | SSRF hoặc attacker-controlled key | Nguồn khóa được cấu hình và kiểm soát egress |
-| Tin jwk/x5c nhúng | Tự xác minh token bằng khóa do người gửi tự tạo | Trust anchor và xác minh chứng chỉ độc lập |
-| Bỏ qua use/key_ops | Dùng khóa sai mục đích | Kiểm tra metadata và policy |
-| JWKS chứa private material | Lộ khả năng ký/giải mã | Từ chối public JWK có thành phần bí mật |
-| Không giới hạn refresh khi kid lạ | DoS qua mạng/JWKS | Rate limit, single-flight và cache có giới hạn |
-| Dùng stale key vô thời hạn | Tiếp tục tin khóa đã bị thu hồi | TTL, emergency invalidation và rotation policy |
+| Trusting token-declared alg | Algorithm confusion, downgrade, or accepting none | Policy allowlist, no fallback algorithm probing |
+| Not checking kty | Using wrong key type or wrong algorithm | Bind alg, kty, and key material |
+| Not checking size/curve | Weak keys, wrong format, or library errors | Check parameters per JWA and policy |
+| Using RSA public key as HMAC secret | MAC forgery under algorithm confusion | Separate key types and algorithms |
+| Treating kid as global identifier | Selecting wrong key across issuers | Partition JWKS/cache by issuer |
+| Trusting arbitrary jku/x5u | SSRF or attacker-controlled keys | Configured key sources and egress control |
+| Trusting embedded jwk/x5c | Self-verifying tokens with sender-created keys | Independent trust anchor and certificate verification |
+| Ignoring use/key_ops | Using keys for unintended purposes | Verify metadata and policy |
+| JWKS containing private material | Exposing signing/decryption capabilities | Reject public JWKs containing secret members |
+| Unbounded refresh on unknown kid | Network/JWKS DoS | Rate limiting, single-flight, bounded cache |
+| Serving stale keys indefinitely | Continuing to trust revoked keys | TTL, emergency invalidation, and rotation policy |
 
-## 12. Mã giả kiểm tra thuật toán, khóa và nguồn khóa
+## 12. Pseudocode for Algorithm, Key, and Key Source Validation
 
-Đoạn mã giả mô tả logic kiểm tra JWS. Các hàm parse và mật mã phải được thực hiện bằng thư viện JOSE/crypto đã được đánh giá:
+The pseudocode illustrates JWS verification logic. Parsing and cryptographic functions must be performed by an evaluated JOSE/crypto library:
 
 ~~~text
 function validateSignedJwt(rawToken, trustedPolicy):
@@ -382,81 +382,81 @@ function validateSignedJwt(rawToken, trustedPolicy):
     return ValidatedTokenContext(claims, trustedPolicy.id)
 ~~~
 
-Với JWE, thay bước xác minh chữ ký bằng quy trình kiểm tra cặp **alg/enc**, chọn khóa giải mã hoặc khóa quản lý nội dung phù hợp, xác thực authentication tag và giải mã theo chuẩn. Sau đó tiếp tục kiểm tra nested JWT/chữ ký bên trong nếu profile yêu cầu. Không dùng pseudocode JWS làm quy trình xác minh JWE.
+For JWE, replace signature verification with checking the **alg/enc** pair, selecting the appropriate decryption or key management key, authenticating the tag, and decrypting per specification. Then continue checking nested JWTs/inner signatures if required by the profile. Never use JWS pseudocode as a JWE verification flow.
 
-## 13. Ví dụ quyết định chấp nhận hoặc từ chối
+## 13. Example Acceptance and Rejection Decisions
 
-Giả sử endpoint hóa đơn chỉ chấp nhận JWS access token do issuer **https://identity.example.org/** phát hành, audience là **https://api.example.org/invoices**, thuật toán RS256 và khóa RSA tối thiểu 2048 bit từ JWKS đã đăng ký.
+Suppose the invoices endpoint accepts only JWS access tokens issued by **https://identity.example.org/**, audience **https://api.example.org/invoices**, algorithm RS256, and RSA keys of at least 2048 bits from the registered JWKS.
 
-| Đầu vào | Quyết định | Lý do |
+| Input | Decision | Reason |
 | --- | --- | --- |
-| alg=RS256, kid hợp lệ, RSA key 3072 bit, use=sig, key_ops có verify, JWKS đúng issuer | Tiếp tục xác minh chữ ký | Thuật toán, khóa và nguồn đều phù hợp |
-| alg=RS256 nhưng kid trỏ tới EC key | Từ chối | Loại khóa không tương thích |
-| alg=HS256 trong khi policy chỉ cho RS256 | Từ chối | Thuật toán ngoài allowlist |
-| RSA key chỉ 1024 bit | Từ chối | Không đạt mức tối thiểu theo chính sách/JWA |
-| EC key dùng P-384 nhưng header khai ES256 | Từ chối | Đường cong không phù hợp thuật toán |
-| JWK có use=enc nhưng đang dùng để verify JWS | Từ chối | Sai mục đích sử dụng |
-| JWK có key_ops chỉ gồm sign | Từ chối | Không cho phép thao tác verify |
-| kid đúng nhưng JWKS được tải từ URL jku do token cung cấp | Từ chối | Nguồn khóa không được tin cậy |
-| JWKS đúng issuer nhưng public JWK chứa private exponent d | Từ chối và cảnh báo nguồn khóa | Public key set làm lộ private material |
-| Chữ ký hợp lệ nhưng iss/aud không khớp policy | Từ chối token | Khóa đúng không làm token đúng đối tượng |
+| alg=RS256, valid kid, 3072-bit RSA key, use=sig, key_ops includes verify, right issuer JWKS | Proceed to signature verification | Algorithm, key, and source all match |
+| alg=RS256, but kid points to an EC key | Reject | Incompatible key type |
+| alg=HS256 while policy allows only RS256 | Reject | Algorithm outside allowlist |
+| RSA key is only 1024 bits | Reject | Below minimum required by policy/JWA |
+| EC key uses P-384, but header declares ES256 | Reject | Curve does not match algorithm |
+| JWK has use=enc, used to verify JWS | Reject | Wrong intended usage |
+| JWK has key_ops containing only sign | Reject | verify operation not permitted |
+| Valid kid, but JWKS fetched from token-supplied jku URL | Reject | Untrusted key source |
+| Right issuer JWKS, but public JWK contains private exponent d | Reject and alert key source | Public key set exposes private material |
+| Valid signature, but iss/aud do not match policy | Reject token | Right key does not make token valid for this target |
 
-Ví dụ cho thấy kết quả chỉ có thể được chấp nhận khi **thuật toán, khóa, nguồn khóa và claims** cùng phù hợp.
+These examples show that a result is acceptable only when **algorithm, key, key source, and claims** all align.
 
-## 14. Kiểm thử và quan sát vận hành
+## 14. Testing and Operational Observability
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Nhóm | Ca kiểm thử |
+| Category | Test cases |
 | --- | --- |
-| Allowlist | Thuật toán được phép, ngoài allowlist, none, sai kiểu, sai chữ hoa/thường |
-| Algorithm confusion | Thay RS256 thành HS256; thay đổi alg nhưng giữ nguyên key material |
-| Loại khóa | RSA/EC/OKP/oct không tương thích; curve sai; RSA modulus nhỏ; secret HMAC quá ngắn |
-| JWK metadata | use sai, key_ops sai, alg JWK xung đột, kid trùng, thiếu kid, tham số khóa sai |
-| Key material | Public JWKS có d/p/q/k; tọa độ EC không hợp lệ; số nguyên RSA không hợp lệ |
-| Nguồn khóa | JWKS đúng issuer, JWKS issuer khác, jku/x5u tùy ý, redirect, TLS lỗi, DNS rebinding |
-| Cache/rotation | Khóa mới, khóa cũ, kid lạ, refresh đồng thời, stale cache, khóa khẩn cấp bị vô hiệu |
-| JWE | alg/enc hợp lệ, cặp không được phép, key type sai, tag sai, khóa giải mã sai |
-| Multi-issuer | Hai issuer cùng kid, cùng alg; xác minh không dùng chéo cache hoặc JWKS |
-| Vận hành | JWKS timeout, phản hồi quá lớn, nhiều khóa, lỗi mạng, rate limit và log an toàn |
+| Allowlist | Permitted algorithms, out-of-allowlist, none, wrong type, wrong casing |
+| Algorithm confusion | Changing RS256 to HS256; changing alg while keeping same key material |
+| Key types | Incompatible RSA/EC/OKP/oct; wrong curve; small RSA modulus; overly short HMAC secret |
+| JWK metadata | Wrong use, wrong key_ops, conflicting JWK alg, duplicate kid, missing kid, invalid key parameters |
+| Key material | Public JWKS containing d/p/q/k; invalid EC coordinates; invalid RSA integers |
+| Key source | Right-issuer JWKS, other-issuer JWKS, arbitrary jku/x5u, redirects, TLS errors, DNS rebinding |
+| Cache/rotation | New key, old key, unknown kid, concurrent refreshes, stale cache, emergency-disabled key |
+| JWE | Valid alg/enc, disallowed pair, wrong key type, wrong tag, wrong decryption key |
+| Multi-issuer | Two issuers with same kid and alg; verify no cross-use of cache or JWKS |
+| Operations | JWKS timeout, oversized response, excessive key count, network error, rate limiting, safe logging |
 
-### 14.2. Chỉ số và log
+### 14.2. Metrics and Logs
 
-Theo dõi các số liệu giúp phát hiện sai cấu hình hoặc tấn công:
+Monitoring the following metrics helps detect misconfigurations or attacks:
 
-- Số token bị từ chối do thuật toán ngoài allowlist.
-- Số lần kid không tìm thấy, khóa không tương thích hoặc nhiều ứng viên mơ hồ.
-- Số lần tải/làm mới JWKS, thời gian phản hồi, kích thước và số khóa nhận được.
-- Số lỗi TLS, issuer mismatch, nguồn khóa không hợp lệ và lỗi parse JWK.
-- Số khóa đang hoạt động, sắp hết hạn, bị vô hiệu hóa và số lần rotation.
-- Tỷ lệ xác minh thành công/thất bại theo policy ID và endpoint.
+- Tokens rejected for out-of-allowlist algorithms.
+- Unfound kid, incompatible key, or ambiguous candidate counts.
+- JWKS fetch/refresh counts, response latency, response size, and key count received.
+- TLS errors, issuer mismatches, invalid key sources, and JWK parse errors.
+- Active keys, keys nearing expiration, disabled keys, and rotation counts.
+- Verification success/failure rates by policy ID and endpoint.
 
-Không ghi JWT, private key, HMAC secret hoặc toàn bộ JWK nhạy cảm. Có thể ghi policy ID, issuer ID đã được cấu hình, kid sau khi giới hạn độ dài, fingerprint public key và mã lỗi. Dữ liệu chưa xác minh phải được escape/giới hạn trước khi ghi log.
+Never log JWTs, private keys, HMAC secrets, or sensitive full JWKs. Log policy ID, configured issuer ID, length-bounded kid, public key fingerprint, and error codes. Unverified data must be escaped/bounded before logging.
 
-## 15. Checklist triển khai
+## 15. Deployment Checklist
 
-1. [ ] Chính sách xác minh có allowlist thuật toán cụ thể theo endpoint, issuer và token profile.
-2. [ ] JWS và JWE được xử lý theo hai quy trình đúng ngữ nghĩa; JWE kiểm tra cả alg và enc.
-3. [ ] Loại khóa tương thích với thuật toán; kiểm tra RSA size, EC curve, OKP curve và độ dài HMAC secret.
-4. [ ] JWK được kiểm tra kty, kid, use, key_ops, alg và vật liệu khóa.
-5. [ ] Public JWKS không chứa private key material hoặc HMAC secret.
-6. [ ] Khóa ký, khóa mã hóa và secret được phân tách theo mục đích khi có thể.
-7. [ ] JWKS source được gắn với issuer đã đăng ký; không tải jku/x5u tùy ý.
-8. [ ] Chứng chỉ x5c được xác minh đến trust anchor và đúng mục đích nếu profile sử dụng.
-9. [ ] Cache khóa gắn với issuer/source; có giới hạn refresh và kế hoạch rotation/khẩn cấp.
-10. [ ] Không có fallback thuật toán hoặc nguồn khóa khi xác minh thất bại.
-11. [ ] Có kiểm thử algorithm confusion, key confusion, SSRF, kid trùng và key metadata sai.
-12. [ ] Log/metrics không tiết lộ token hoặc bí mật và có thể truy vết policy đã áp dụng.
+1. [ ] Validation policy defines explicit algorithm allowlists per endpoint, issuer, and token profile.
+2. [ ] JWS and JWE are handled via two semantically correct flows; JWE checks both alg and enc.
+3. [ ] Key types match algorithms; RSA size, EC curve, OKP curve, and HMAC secret length are checked.
+4. [ ] JWKs are checked for kty, kid, use, key_ops, alg, and key material.
+5. [ ] Public JWKS contain no private key material or HMAC secrets.
+6. [ ] Signing keys, encryption keys, and secrets are separated by purpose whenever possible.
+7. [ ] JWKS source is bound to a registered issuer; never fetch arbitrary jku/x5u.
+8. [ ] x5c certificates are verified to a trust anchor and for right usage if used by the profile.
+9. [ ] Key caches are bound to issuer/source; refresh limits and rotation/emergency plans exist.
+10. [ ] No algorithm or key source fallback occurs when verification fails.
+11. [ ] Tests cover algorithm confusion, key confusion, SSRF, duplicate kid, and invalid key metadata.
+12. [ ] Logs/metrics do not disclose tokens or secrets and trace the applied policy.
 
-## 16. Tài liệu tiêu chuẩn liên quan
+## 16. Relevant Standards
 
-- **RFC 7515 — JSON Web Signature (JWS):** chữ ký, protected header và xác minh JWS.
-- **RFC 7516 — JSON Web Encryption (JWE):** thuật toán quản lý khóa, mã hóa nội dung và authentication tag.
-- **RFC 7517 — JSON Web Key (JWK):** loại khóa, metadata, JWK Set và cách biểu diễn vật liệu khóa.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán JOSE và các ràng buộc tham số/độ dài khóa.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT và claims.
-- **RFC 7638 — JSON Web Key (JWK) Thumbprint:** cách tạo dấu vân tay khóa từ các thành phần JWK được xác định.
-- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** OKP, EdDSA và các thuật toán liên quan.
-- **RFC 8725 — JSON Web Token Best Current Practices:** lựa chọn thuật toán, ràng buộc khóa và nguồn khóa, phòng algorithm confusion và issuer confusion.
+- **RFC 7515 — JSON Web Signature (JWS):** signatures, protected headers, and JWS verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** key management algorithms, content encryption, and authentication tags.
+- **RFC 7517 — JSON Web Key (JWK):** key types, metadata, JWK Set, and key material representations.
+- **RFC 7518 — JSON Web Algorithms (JWA):** JOSE algorithms and parameter/key-length constraints.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure and claims.
+- **RFC 7638 — JSON Web Key (JWK) Thumbprint:** computing key thumbprints from specified JWK components.
+- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** OKP, EdDSA, and related algorithms.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm selection, binding keys and key sources, preventing algorithm confusion and issuer confusion.
 
-**Nguyên tắc ghi nhớ:** Chỉ sử dụng thuật toán nằm trong allowlist; chỉ sử dụng khóa đúng loại, đúng mục đích và đủ mạnh; chỉ tin khóa có nguồn gốc được thiết lập độc lập với token. Sau phép xác minh mật mã, vẫn phải kiểm tra issuer, audience, thời gian và token profile trước khi chấp nhận JWT.
+**Core principle:** Use only algorithms in the allowlist; use only keys of the right type, right usage, and sufficient strength; trust only keys whose provenance is established independently of the token. Even after cryptographic verification, issuer, audience, time, and token profile must still be checked before accepting the JWT.

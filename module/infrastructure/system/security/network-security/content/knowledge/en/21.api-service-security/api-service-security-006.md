@@ -1,28 +1,28 @@
-# Request size limit cho network service: giới hạn đầu vào để bảo vệ API và tài nguyên mạng
+# Request Size Limits for Network Services: Bounding Inputs to Protect APIs and Network Resources
 
-Trong chương **API và network service security** của module **SECURITY_NETWORK_SECURITY**, **request size limit** là tập hợp các giới hạn đối với kích thước dữ liệu mà một dịch vụ mạng cho phép nhận, chuyển tiếp, giải mã, phân tích và xử lý trong **một yêu cầu hoặc một đơn vị thông điệp**. Đây là biện pháp phòng vệ thiết thực trước rủi ro cạn kiệt **RAM, CPU, file descriptor, băng thông, bộ nhớ đệm, dung lượng đĩa và tài nguyên backend**.
+Within the **API and network service security** chapter of the **SECURITY_NETWORK_SECURITY** module, **request size limits** are the set of caps governing how much data a network service permits to be received, forwarded, decoded, parsed, and processed in **a single request or message unit**. They provide practical defense against exhausting **RAM, CPU, file descriptors, bandwidth, buffers, disk space, and backend resources**.
 
-Ví dụ: một endpoint JSON chỉ cần vài kilobyte nhưng lại nhận body hàng trăm megabyte; một client gửi số lượng lớn trường header; một tệp nén rất nhỏ phình thành nhiều gigabyte khi giải nén; hoặc một phiên HTTP/2 chứa nhiều streams với thông điệp lớn đồng thời. Dù hành vi là lỗi client, tăng tải hợp lệ hay có chủ đích, nếu hệ thống không có ngân sách tài nguyên rõ ràng thì proxy, WAF, API gateway hoặc ứng dụng có thể bị quá tải.
+Examples: a JSON endpoint expecting a few kilobytes receives hundreds of megabytes; a client sends excessive header fields; a tiny compressed archive expands into gigabytes upon decompression; or an HTTP/2 session opens many concurrent streams carrying large messages. Whether caused by client bugs, legitimate load spikes, or intentional abuse, without explicit resource budgets, proxies, WAFs, API gateways, or applications can collapse.
 
-**Giới hạn request không chỉ là đặt một con số max body size.** Cần xác định loại dữ liệu nào được tính, đo ở bước nào, có giải nén không, có xử lý streaming hay multipart không, điểm nào có quyền từ chối, phản hồi HTTP ra sao và có còn đường bypass ở một gateway khác không.
+**Limiting requests is more than setting one max body size.** You must specify what data is counted, at which stage it is measured, whether decompression occurs, how streaming or multipart uploads work, which layer may reject, what HTTP response is returned, and whether bypass paths exist on another gateway.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **request-line/URI, headers, body, file part, dữ liệu giải nén, gRPC message, HTTP stream** và các ngưỡng kích thước tương ứng.
-- Hiểu giới hạn khi request dùng **Content-Length, Transfer-Encoding: chunked, HTTP/2 hoặc HTTP/3**; không tin tuyệt đối số bytes do client tự khai.
-- Thiết kế nhiều lớp kiểm soát từ **CDN/WAF, reverse proxy, API gateway** đến **ứng dụng, parser, queue và storage**.
-- Đọc cấu hình NGINX minh họa cho **client_max_body_size, client_body_buffer_size, client_body_timeout** và giải thích vì sao chúng không tương đương nhau.
-- Bảo vệ **JSON, XML, multipart upload, payload nén, WebSocket và gRPC**, cùng những yêu cầu streaming dài.
-- Phân biệt **413, 414, 415, 429, 431, 503** và các phản hồi do backend/proxy tạo ra.
-- Lập ngân sách tài nguyên, giám sát, kiểm thử giới hạn an toàn và giảm false positive với request hợp lệ.
+- Distinguish **request-line/URI, headers, body, file parts, decoded payload, gRPC messages, HTTP streams**, and their respective thresholds.
+- Understand limits under **`Content-Length`, `Transfer-Encoding: chunked`, HTTP/2, or HTTP/3** without blindly trusting client-declared byte counts.
+- Design layered controls from **CDN/WAF, reverse proxy, and API gateway** down to **application, parser, queue, and storage**.
+- Read illustrative NGINX configs for **`client_max_body_size`, `client_body_buffer_size`, and `client_body_timeout`** and explain why they are not interchangeable.
+- Protect **JSON, XML, multipart uploads, compressed payloads, WebSockets, and gRPC**, including long-lived streaming requests.
+- Distinguish **`413`, `414`, `415`, `429`, `431`, and `503`** as well as proxy- vs. backend-generated responses.
+- Budget resources, monitor, safely test limits, and reduce false positives for legitimate requests.
 
-## 1. Bài toán: một request có thể tiêu thụ bao nhiêu tài nguyên?
+## 1. The Problem: How Many Resources Can One Request Consume?
 
-Một API request bình thường đi qua nhiều tầng:
+A typical API request traverses multiple layers:
 
 ~~~mermaid
 flowchart LR
-    C["Client / SDK / thiết bị IoT"] --> E["CDN / WAF / Edge"]
+    C["Client / SDK / IoT device"] --> E["CDN / WAF / Edge"]
     E --> L["Load balancer / Reverse proxy"]
     L --> G["API gateway"]
     G --> A["Application / Parser"]
@@ -33,56 +33,56 @@ flowchart LR
     A -. "Decode / memory / validation" .-> O
 ~~~
 
-Ở mỗi tầng, **request có thể được biểu diễn khác nhau**: bytes trên mạng, bytes body sau HTTP framing, payload sau giải nén, cấu trúc JSON/XML đã parse, đối tượng ứng dụng, tệp tạm hoặc một bản ghi đưa vào queue. Một giới hạn chỉ kiểm tra **Content-Length** chưa chắc ngăn ứng dụng tạo cấu trúc trong RAM lớn hơn hàng trăm lần.
+At each layer, **the request takes a different representation**: bytes on the wire, body bytes after HTTP framing, payload after decompression, parsed JSON/XML structures, application objects, temp files, or queue records. A cap checking only **`Content-Length`** may fail to stop an app from allocating RAM structures hundreds of times larger.
 
-| Tài nguyên | Cách request lớn ảnh hưởng | Dấu hiệu cần theo dõi |
-| --- | --- | --- |
-| **Băng thông ingress** | Client truyền quá nhiều bytes, nhất là ở upload hoặc telemetry | Bytes/s, throughput, ingress drops |
-| **Proxy buffers / RAM** | Nhiều request bodies và headers được giữ đồng thời | RSS, heap, per-request buffer, OOM |
-| **Temporary disk** | Reverse proxy ghi body lớn xuống tệp tạm | Dung lượng trống, I/O, inode, temporary file count |
-| **CPU** | JSON/XML/protobuf parser, giải nén, kiểm tra chữ ký, antivirus | CPU time/request, saturation, parser duration |
-| **App workers / queues** | Request lớn xử lý lâu, chiếm slot, gây hàng đợi | In-flight requests, queue wait, timeout |
-| **DB và object store** | Payload tạo nhiều write/query hoặc đối tượng rất lớn | Write bytes, DB pool, transaction time |
-| **TLS, sockets và conntrack** | Kết nối dài hoặc đồng thời với nhiều body streams | Active connections, streams, FD, conntrack usage |
-| **Giám sát và logging** | Ghi raw body hoặc header lớn vào log | Log pipeline drops, storage usage, chi phí thu thập |
+| Resource | How Large Requests Impact It | Signals to Monitor |
+|---|---|---|
+| **Ingress bandwidth** | Clients transmit excessive bytes, especially on uploads or telemetry | Bytes/s, throughput, ingress drops |
+| **Proxy buffers / RAM** | Many request bodies and headers held concurrently | RSS, heap, per-request buffers, OOMs |
+| **Temporary disk** | Reverse proxies spill large bodies to temp files | Free space, I/O, inodes, temp file count |
+| **CPU** | JSON/XML/protobuf parsers, decompression, signature checks, antivirus | CPU time/request, saturation, parser duration |
+| **App workers / queues** | Large requests process slowly, hold slots, build queues | In-flight requests, queue wait, timeouts |
+| **DB and object store** | Payloads generate heavy writes/queries or huge objects | Write bytes, DB pool, transaction time |
+| **TLS, sockets, and conntrack** | Long or concurrent connections carrying large body streams | Active connections, streams, FDs, conntrack usage |
+| **Monitoring and logging** | Writing raw bodies or huge headers into logs | Log pipeline drops, storage usage, ingest cost |
 
-**Giới hạn kích thước không thay thế rate limit hoặc connection limit.** Một request cực lớn và một triệu request nhỏ có thể gây quá tải theo những cơ chế khác nhau. Kiến trúc phải có nhiều ngân sách độc lập.
+**Size limits do not replace rate limits or connection limits.** One giant request and one million tiny requests cause overload via different mechanisms. Architecture requires independent budgets for each.
 
-### 1.1. Request hợp lệ vẫn có thể lớn
+### 1.1. Legitimate Requests Can Still Be Large
 
-Ví dụ những nhu cầu có thể chính đáng:
+Legitimate workloads vary:
 
-1. API CRUD thường nhận JSON vài kilobyte.
-2. Thiết bị IoT gửi telemetry theo lô vài trăm kilobyte.
-3. Người dùng upload một hình ảnh hoặc tài liệu hàng chục megabyte.
-4. Khách hàng upload video dung lượng lớn qua **resumable/chunked application uploads**.
-5. gRPC hoặc WebSocket trao đổi nhiều message có kích thước khác nhau.
+1. Standard CRUD APIs typically accept a few kilobytes of JSON.
+2. IoT devices send telemetry batches of several hundred kilobytes.
+3. Users upload images or documents tens of megabytes in size.
+4. Customers upload large videos via **resumable/chunked application uploads**.
+5. gRPC or WebSockets exchange messages of varying sizes.
 
-**Không đặt một ngưỡng toàn hệ thống chỉ theo request nhỏ nhất hoặc lớn nhất.** Nên áp **mức nền an toàn tại ingress** và **policy theo route, phương thức, loại media, user/tenant và nhu cầu nghiệp vụ**. Một ngoại lệ upload lớn phải có hạn mức, xác thực, quota, storage controls và giám sát riêng.
+**Never pick one global threshold based on only the smallest or largest request.** Enforce a **safe baseline at ingress** and tailor **policies per route, method, media type, user/tenant, and business need**. Large-upload exceptions require dedicated bounds, authentication, quotas, storage controls, and monitoring.
 
-## 2. Phải định nghĩa chính xác “kích thước request”
+## 2. Defining "Request Size" Precisely
 
-Từ **request size** có thể chỉ những đại lượng khác nhau:
+The term **request size** can refer to distinct quantities:
 
-| Đại lượng | Đếm gì? | Ví dụ về hạn mức |
-| --- | --- | --- |
-| **Request target / URI** | Path, query string, request target của HTTP/1.x | Giới hạn độ dài URI và số query parameters |
-| **HTTP header block** | Tổng tên/giá trị headers và các giới hạn từng field | Tổng header bytes, số fields, kích thước cookie/auth header |
-| **Encoded body size** | Bytes body sau khi lớp HTTP transfer framing được diễn giải, nhưng có thể **chưa giải nén Content-Encoding** | Max body 1 MiB |
-| **Decoded body size** | Bytes sau khi giải nén hoặc decode nội dung theo policy | Max decoded body 4 MiB |
-| **Multipart total size** | Tổng body kể cả boundaries, field data, file parts và metadata | Max multipart 25 MiB |
-| **Per-file / per-part size** | Bytes của từng file hoặc part trong multipart | Max mỗi file 20 MiB |
-| **Object count / field count** | Số part, JSON items, XML nodes hoặc số phần tử | Max 5 files, 50 fields |
-| **Parser complexity** | Depth, nesting, số tokens, tham chiếu hoặc thời gian xử lý | Max JSON depth 32 |
-| **gRPC message** | Một thông điệp gRPC sau xử lý framing/nén phù hợp | Max received message theo service |
-| **WebSocket frame/message** | Kích thước frame và message tích lũy qua nhiều frame | Max message 256 KiB |
-| **Aggregate concurrency** | Tổng bytes đang chờ đọc/parse trên nhiều request cùng lúc | Tổng buffer/queue budget |
+| Quantity | What Is Counted? | Limit Example |
+|---|---|---|
+| **Request target / URI** | Path, query string, HTTP/1.x request target | Max URI length and query parameter count |
+| **HTTP header block** | Combined header names/values and per-field bounds | Total header bytes, field count, cookie/auth header size |
+| **Encoded body size** | Body bytes after HTTP transfer framing is stripped, potentially **before `Content-Encoding` decompression** | Max body 1 MiB |
+| **Decoded body size** | Bytes after decompression or content decoding per policy | Max decoded body 4 MiB |
+| **Multipart total size** | Entire body including boundaries, field data, file parts, and metadata | Max multipart 25 MiB |
+| **Per-file / per-part size** | Bytes of each individual file or part inside multipart | Max 20 MiB per file |
+| **Object count / field count** | Number of parts, JSON items, XML nodes, or elements | Max 5 files, 50 fields |
+| **Parser complexity** | Depth, nesting, token count, entity references, or parse duration | Max JSON depth 32 |
+| **gRPC message** | One gRPC message after framing/decompression handling | Max received message per service |
+| **WebSocket frame/message** | Frame size and reassembled message size across frames | Max message 256 KiB |
+| **Aggregate concurrency** | Total bytes buffered/parsing across concurrent requests | Total buffer/queue budget |
 
-**1 MiB = 1.048.576 bytes**. Cần ghi rõ đơn vị **MiB/MByes**, tránh người viết policy hiểu 1 MB là 1.000.000 bytes còn công cụ cấu hình tính theo lũy thừa hai. Một số proxy sử dụng hậu tố **k/m/g** theo quy tắc riêng; xác minh trên phiên bản triển khai.
+**1 MiB = 1,048,576 bytes.** Always state **`MiB`/`MB`** explicitly so policy authors expecting 1,000,000 bytes do not mismatch tools calculating powers of two. Proxies interpret suffixes like **`k`/`m`/`g`** according to their own rules; verify against your deployed version.
 
-### 2.1. Header size và body size không cùng một loại control
+### 2.1. Header Size and Body Size Are Separate Controls
 
-Một request body 1 KiB nhưng chứa nhiều header fields hoặc cookie quá lớn vẫn có thể tạo áp lực parser/buffer ở proxy. **Body limit không thay header limit**. Tương tự, một URI/query cực dài cần chính sách riêng.
+A 1 KiB request body carrying dozens of headers or oversized cookies can still exhaust proxy parser/buffers. **Body limits do not replace header limits.** Likewise, overly long URIs/queries need their own policy.
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -94,29 +94,29 @@ Authorization: Bearer <redacted-token>
 {"item":"demo","quantity":2,"note":"example"}
 ~~~
 
-Đây là biểu diễn **khái niệm**; Content-Length trong ví dụ chỉ để minh họa trường header, không được coi là phép đo chính xác cho chuỗi JSON hiển thị. Khi tính bytes thật, phải đếm **octets truyền qua HTTP theo quy tắc của giao thức**, không dùng số ký tự Unicode hay giá trị ước lượng.
+This is a **conceptual** snippet; `Content-Length` here illustrates the header field rather than serving as an exact measurement of the displayed JSON string. Real byte accounting counts **HTTP-transmitted octets per protocol rules**, not Unicode character counts or estimates.
 
-**Authorization và Cookie** đôi khi lớn vì JWT, nhiều cookies hoặc cơ chế session. Tăng header limit vô hạn để chữa lỗi đăng nhập thường che nguyên nhân gốc và làm tăng bề mặt DoS.
+**`Authorization` and `Cookie`** headers sometimes grow large due to bloated JWTs, many cookies, or session bloat. Raising header limits indefinitely to paper over login errors masks the root cause and widens the DoS surface.
 
-### 2.2. Raw bytes, decoded bytes và objects là ba ngân sách khác nhau
+### 2.2. Raw Bytes, Decoded Bytes, and Objects Are Three Distinct Budgets
 
-Ví dụ body dùng Content-Encoding: gzip:
+Consider a body using `Content-Encoding: gzip`:
 
 ~~~text
-Độ dài body truyền trên HTTP:          120 KiB
-Độ dài sau giải nén Content-Encoding:  18 MiB
-Object tạo ra khi parse JSON:          Có thể dùng > 18 MiB RAM
+HTTP wire body length:                120 KiB
+Length after Content-Encoding decode:  18 MiB
+Objects allocated on JSON parse:       May exceed 18 MiB RAM
 ~~~
 
-Một gateway chỉ giới hạn **120 KiB bytes nén** có thể cho phép payload mở rộng đến 18 MiB hoặc hơn ở tầng ứng dụng. Cần tính riêng **giới hạn bytes nén, bytes giải nén, tỷ lệ mở rộng, độ sâu parse và thời gian CPU** nếu stack xử lý compressed request bodies.
+A gateway capping **120 KiB compressed** could let payloads expand to 18 MiB or more at the app layer. Track **compressed bytes, decompressed bytes, expansion ratio, parse depth, and CPU time** separately whenever compressed request bodies are accepted.
 
-Một số proxy/WAF có thể **không tự giải nén** body trước khi đo limit. Đừng khẳng định đã bảo vệ decoded payload khi chưa xác minh thứ tự các filter/decompression thực tế.
+Some proxies/WAFs **do not automatically decompress** bodies before checking size limits. Never claim decoded payloads are protected without verifying actual filter/decompression ordering.
 
-## 3. HTTP/1.1: Content-Length và Transfer-Encoding
+## 3. HTTP/1.1: `Content-Length` and `Transfer-Encoding`
 
-### 3.1. Khi client gửi Content-Length
+### 3.1. When the Client Sends `Content-Length`
 
-**Content-Length** biểu thị kích thước body theo ngữ nghĩa HTTP phù hợp. Nếu request khai Content-Length lớn hơn mức cho phép và server/proxy đã kiểm tra được nó, hệ thống có thể **từ chối sớm** mà không cần nhận toàn bộ body.
+**`Content-Length`** declares body size per HTTP semantics. If the declared `Content-Length` exceeds policy and the server/proxy inspects it, the system can **reject early** without reading the entire body.
 
 ~~~text
 Client:
@@ -126,19 +126,19 @@ Client:
 API ingress policy:
   Max request body: 1048576 bytes
 
-Kết quả mong đợi:
-  Reject theo policy (thường HTTP 413),
-  không phân bổ buffer 12 MiB để xử lý body.
+Expected result:
+  Reject per policy (typically HTTP 413),
+  without allocating a 12 MiB buffer to process the body.
 ~~~
 
-Nhưng **Content-Length là thông tin từ phía client**. Không được lấy giá trị này làm bằng chứng request thực tế chỉ có đúng chừng đó bytes trong mọi giao thức/trường hợp. Server HTTP phải tuân thủ framing, phát hiện request không hợp lệ và **đo bytes thực sự được nhận/đưa vào body**.
+However, **`Content-Length` is client-supplied metadata**. Never treat it as proof of exact byte count across all protocols/scenarios. HTTP servers must enforce framing, reject malformed requests, and **count bytes actually received/ingested into the body**.
 
-### 3.2. Khi body được truyền theo chunked framing
+### 3.2. When the Body Uses Chunked Framing
 
-Với **HTTP/1.1 Transfer-Encoding: chunked**, tổng kích thước body có thể **không được biết trước** khi request bắt đầu. Proxy/ứng dụng cần đếm dần phần nội dung đã nhận và **ngừng nhận/parse khi vượt limit**, thay vì chỉ kiểm tra Content-Length.
+With **HTTP/1.1 `Transfer-Encoding: chunked`**, total body length may be **unknown upfront** when the request begins. Proxies/apps must tally received content incrementally and **abort reading/parsing upon exceeding the cap**, rather than checking `Content-Length` alone.
 
 ~~~text
-Nhận body theo dòng dữ liệu:
+Streamed body ingestion:
   accumulated = 0
   for each decoded HTTP body chunk:
       accumulated += chunk.byteLength
@@ -147,35 +147,35 @@ Nhận body theo dòng dữ liệu:
           stop expensive processing and clean up resources
 ~~~
 
-Đây là **pseudocode**, không phải parser HTTP tự viết. Phải để **HTTP stack được bảo trì** xử lý chunk framing, tiêu đề, trailers và các trạng thái kết nối. Không tự triển khai một parser HTTP bằng cách quét chuỗi Content-Length hay boundary thủ công.
+This is **conceptual pseudocode**, not a custom HTTP parser. Let a **maintained HTTP stack** handle chunk framing, headers, trailers, and connection state. Never build a custom HTTP parser by scanning `Content-Length` or boundaries manually.
 
-### 3.3. Request smuggling/desynchronization và framing nhất quán
+### 3.3. Request Smuggling/Desynchronization and Framing Consistency
 
-Trong một chuỗi nhiều proxy, rủi ro xuất hiện nếu **frontend và backend diễn giải ranh giới request khác nhau** (chẳng hạn các trường framing không hợp lệ hoặc mâu thuẫn). Đây là một lớp vấn đề độc lập với max body size; chỉ đặt ngưỡng bytes không giải quyết được.
+Across multi-proxy chains, risk emerges when **frontend and backend disagree on request boundaries** (e.g., malformed or conflicting framing headers). This is independent of max body size; byte caps alone will not fix it.
 
-Các nguyên tắc phòng vệ:
+Defensive principles:
 
-- Sử dụng HTTP parser và reverse proxy được hỗ trợ, cập nhật bản vá.
-- **Từ chối request framing mơ hồ/không hợp lệ** theo chính sách giao thức.
-- Hạn chế các chuyển đổi HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3 không được kiểm thử.
-- Đồng bộ cách xử lý **Content-Length, Transfer-Encoding, trailers và connection reuse** giữa các hop.
-- Thử nghiệm các **invalid framing fixtures được cấp quyền** tại staging để xác nhận frontend/backend không hiểu khác nhau.
+- Use supported, patched HTTP parsers and reverse proxies.
+- **Reject ambiguous/invalid request framing** per protocol policy.
+- Minimize untested HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3 conversions.
+- Align **`Content-Length`, `Transfer-Encoding`, trailers, and connection reuse** handling across hops.
+- Test **authorized invalid-framing fixtures** in staging to confirm frontend/backend agreement.
 
-Không cần thử kỹ thuật request desynchronization vào dịch vụ không sở hữu để đánh giá chính sách của mình.
+Never test request desynchronization techniques against services you do not own to evaluate your policies.
 
-### 3.4. Expect: 100-continue
+### 3.4. `Expect: 100-continue`
 
-Client HTTP/1.1 có thể dùng **Expect: 100-continue** để hỏi server trước khi gửi body lớn. Nếu gateway biết request vượt limit dựa trên header/authorization, nó có thể từ chối sớm theo giao thức.
+HTTP/1.1 clients can send **`Expect: 100-continue`** to check with the server before transmitting a large body. If the gateway sees the request violates limits based on headers/authorization, it can reject early per protocol.
 
-Tuy nhiên, không thể dựa vào cơ chế này để bảo vệ: **không phải client nào cũng dùng Expect**, một số client không chờ lâu và body có thể không có độ dài khai trước. Vẫn phải có kiểm soát **bytes thực nhận**.
+Still, do not rely on this mechanism for protection: **not all clients send `Expect`**, some do not wait long, and bodies may lack declared lengths. Enforcing **actual received byte limits** remains mandatory.
 
-## 4. HTTP/2 và HTTP/3: nhiều streams trên một connection
+## 4. HTTP/2 and HTTP/3: Multiple Streams on One Connection
 
-HTTP/2 vận chuyển request qua **streams** cùng một TCP connection; HTTP/3 dùng **QUIC streams** qua UDP. Không còn cách diễn giải đơn giản “một kết nối TCP = một request”.
+HTTP/2 transports requests as **streams** over one TCP connection; HTTP/3 uses **QUIC streams** over UDP. The simple rule "one TCP connection = one request" no longer applies.
 
 ~~~mermaid
 flowchart TB
-    C["Một client connection"] --> S1["Stream 1: /api/search"]
+    C["Single client connection"] --> S1["Stream 1: /api/search"]
     C --> S2["Stream 3: /api/events"]
     C --> S3["Stream 5: /upload"]
     S1 --> G["Proxy / API gateway"]
@@ -184,55 +184,55 @@ flowchart TB
     G --> L["Per-stream body limit + aggregate concurrency/buffer budget"]
 ~~~
 
-### 4.1. Limit theo stream và theo connection phải tách riêng
+### 4.1. Separate Per-Stream and Per-Connection Limits
 
-Một hệ thống cần xem:
+A system must govern:
 
-1. **Giới hạn body của từng request/stream**.
-2. **Giới hạn header list** sau khi giải mã HPACK (HTTP/2) hoặc QPACK (HTTP/3) theo khả năng stack.
-3. **Số streams đang hoạt động đồng thời** trên một connection và trên toàn listener.
-4. **Tổng bytes đang buffer** của nhiều request streams.
-5. **Flow-control và timeout** để client không giữ tài nguyên vô hạn mà không tiến triển.
-6. **Giới hạn upstream concurrency**, vì một client connection có thể khuếch đại thành nhiều công việc backend.
+1. **Per-request/per-stream body limit**.
+2. **Header list limit** after HPACK (HTTP/2) or QPACK (HTTP/3) decoding per stack capabilities.
+3. **Concurrent active streams** per connection and per listener.
+4. **Total buffered bytes** across active request streams.
+5. **Flow control and timeouts** so clients cannot hold resources idle indefinitely.
+6. **Upstream concurrency caps**, since one client connection can fan out into many backend tasks.
 
-Việc header được nén trên wire **không đồng nghĩa kích thước header sau giải nén nhỏ**. Cần giới hạn **header list/metadata** ở cấp HTTP parser và application, không chỉ theo số bytes wire.
+Wire-compressed headers **do not mean small decoded header blocks**. Cap **header list/metadata size** at the HTTP parser and application, not just wire bytes.
 
-### 4.2. Content-Length trong HTTP/2/3
+### 4.2. `Content-Length` in HTTP/2/3
 
-Một HTTP/2/3 request có thể có trường Content-Length hợp lệ trong ngữ cảnh thích hợp, nhưng framing dùng **DATA frames/streams** chứ không dùng chunked transfer coding của HTTP/1.1. Vì vậy:
+An HTTP/2/3 request may carry a valid `Content-Length` in appropriate contexts, yet framing uses **DATA frames/streams** rather than HTTP/1.1 chunked coding. Thus:
 
-- Không dùng parser chunked của HTTP/1.1 áp vào HTTP/2/3.
-- Kiểm tra nhất quán giữa Content-Length khai báo và số bytes DATA theo quy tắc protocol.
-- Đo số bytes body sau HTTP framing, không cộng tất cả kích thước frame headers vào “body limit” trừ khi policy nói rõ.
-- Cân nhắc việc proxy **downgrade** request xuống upstream HTTP/1.1; giới hạn cần giữ nguyên ý nghĩa sau chuyển đổi.
+- Never apply an HTTP/1.1 chunked parser to HTTP/2/3.
+- Verify consistency between declared `Content-Length` and actual DATA bytes per protocol rules.
+- Measure body bytes after HTTP framing without lumping all frame headers into "body limit" unless policy explicitly specifies so.
+- Account for proxy **downgrades** to HTTP/1.1 upstreams; limits must retain consistent meaning across translation.
 
-### 4.3. Giới hạn tổng thể
+### 4.3. Aggregate Limits
 
-Nếu mỗi stream được phép 2 MiB và có 1.000 streams active, hệ thống có thể phải xử lý tới **khoảng 2.000 MiB body data** trong một khoảng, trước khi cộng overhead/parser. Con số này **không nhất thiết đồng thời ở RAM** nếu hệ thống streaming/buffering hợp lý, nhưng chỉ có per-stream limit là chưa đủ cho tài nguyên node.
+If each stream allows 2 MiB and 1,000 streams run concurrently, the system could ingest **around 2,000 MiB of body data** in short order before parser overhead. That figure **need not sit in RAM simultaneously** with proper streaming/buffering, yet per-stream limits alone cannot protect node resources.
 
-Cần dùng **concurrency budget, bounded buffers, connection/stream limits và admission control**, đo bằng telemetry thay vì suy từ một cấu hình đơn lẻ.
+Use **concurrency budgets, bounded buffers, connection/stream limits, and admission control**, validated with telemetry rather than guessing from a single setting.
 
-## 5. Phân loại API trước khi chọn ngưỡng
+## 5. Classifying APIs Before Picking Thresholds
 
-Một bảng phân loại theo **hợp đồng nghiệp vụ và đặc tính lưu lượng**:
+Classification table by **business contract and traffic profile**:
 
-| Loại endpoint | Payload thường gặp | Chính sách nên xem xét |
-| --- | --- | --- |
-| **Authentication / token** | JSON hoặc form nhỏ, metadata xác thực | Body nhỏ, header/cookie limits, rate/abuse controls |
-| **CRUD REST JSON** | Vài KiB đến giới hạn nghiệp vụ cụ thể | Encoded body + parsed structure + schema constraints |
-| **Batch/telemetry ingestion** | Hàng trăm hoặc hàng nghìn events | Total bytes, item count, per-event size, per-tenant quota |
-| **GraphQL** | JSON có query và variables | Body size **và** query complexity/depth/cost limits |
-| **File upload** | Multipart hoặc binary body | Total body, per-file size, count, MIME validation, storage quota |
-| **Compressed payload ingestion** | gzip/br/định dạng nén được hỗ trợ | Encoded bytes, decoded bytes, expansion ratio, CPU/time |
-| **gRPC unary** | Một message cho request/response theo RPC | Max received message, metadata size, RPC deadline |
-| **gRPC streaming** | Chuỗi messages theo stream | Per-message, aggregate stream, concurrency và backpressure |
-| **WebSocket** | Nhiều frames/messages qua phiên dài | Max frame/message, aggregate rate, connection lifetime |
-| **IoT/binary protocols** | Length-prefixed frames hoặc datagrams | Message length validation trước allocation, quotas theo device |
+| Endpoint Type | Typical Payload | Policy to Consider |
+|---|---|---|
+| **Authentication / token** | Small JSON or form, auth metadata | Tight body, header/cookie limits, rate/abuse controls |
+| **CRUD REST JSON** | A few KiB up to explicit business cap | Encoded body + parsed structure + schema constraints |
+| **Batch/telemetry ingestion** | Hundreds or thousands of events | Total bytes, item count, per-event size, per-tenant quota |
+| **GraphQL** | JSON with query and variables | Body size **and** query complexity/depth/cost limits |
+| **File upload** | Multipart or binary body | Total body, per-file size, count, MIME validation, storage quota |
+| **Compressed payload ingestion** | gzip/br/supported compression | Encoded bytes, decoded bytes, expansion ratio, CPU/time |
+| **gRPC unary** | Single request/response message per RPC | Max received message, metadata size, RPC deadline |
+| **gRPC streaming** | Sequence of messages per stream | Per-message, aggregate stream, concurrency, backpressure |
+| **WebSocket** | Frames/messages across long sessions | Max frame/message, aggregate rate, connection lifetime |
+| **IoT/binary protocols** | Length-prefixed frames or datagrams | Validate message length pre-allocation, per-device quotas |
 
-**Các giá trị dưới đây là minh họa, không phải khuyến cáo cấu hình mặc định**:
+**Values below are illustrative, not recommended defaults:**
 
 ~~~yaml
-# Policy ví dụ để thảo luận, KHÔNG phải syntax chuẩn của một API gateway.
+# Example policy for discussion, NOT standard syntax for any API gateway.
 default:
   max_encoded_body: "256 KiB"
   max_header_list: "16 KiB"
@@ -257,11 +257,11 @@ routes:
     storage_quota: "Per user / tenant policy"
 ~~~
 
-Khi sử dụng policy-as-code, cần xác định **bytes tính trước hay sau decompression**, cách làm tròn đơn vị, việc kiểm tra ở hop nào và cơ chế áp dụng khi body không khai độ dài.
+When using policy-as-code, specify **whether bytes are measured pre- or post-decompression**, unit rounding, which hop checks, and how unknown-length bodies are handled.
 
-### 5.1. Effective limit trong chuỗi nhiều tầng
+### 5.1. Effective Limit Across Multi-Tier Chains
 
-Giả sử:
+Suppose:
 
 ~~~text
 CDN/WAF edge         : 10 MiB body
@@ -270,25 +270,25 @@ API gateway          : 2 MiB body
 Application JSON     : 1 MiB body
 ~~~
 
-Nếu cùng đo **một kiểu biểu diễn body**, request 1,5 MiB có thể qua CDN/proxy/gateway rồi bị application từ chối. **Giới hạn hiệu lực** cho luồng này là mức thấp nhất trong đường đi, nhưng điều đó chỉ đúng nếu các tầng đang đếm **cùng một đại lượng**.
+If every tier measures **the same body representation**, a 1.5 MiB request passes the CDN/proxy/gateway and gets rejected by the application. The **effective limit** is the lowest cap along the path—but only when every tier measures **the exact same quantity**.
 
-Nếu edge đo compressed bytes còn app đo decoded bytes, không thể suy ra effective limit bằng phép lấy min của bốn con số. Cần ghi **định nghĩa, đơn vị, thứ tự xử lý và nơi trả lỗi** của từng control.
+If the edge counts compressed bytes while the app counts decoded bytes, you cannot simply take the minimum of the four numbers. Document each control's **definition, units, processing order, and error-emitting point**.
 
-### 5.2. Tránh cho route ít quyền mở ngoại lệ lớn
+### 5.2. Avoid Giving Low-Privilege Routes Broad Exceptions
 
-Một endpoint upload lớn có thể cần policy riêng, nhưng **không có nghĩa mở body limit 100 MiB cho toàn bộ /api/**. Nên giới hạn theo:
+A large upload endpoint may need a dedicated policy, but **that does not justify a 100 MiB body limit across all of `/api/`**. Scope limits by:
 
-- Route và HTTP method đã phê duyệt.
-- Identity/user/tenant nếu đã xác thực, nhưng vẫn có baseline bảo vệ **trước auth**.
-- Content type và parser thực tế.
-- Concurrency, bytes-per-minute hoặc storage quota.
-- Môi trường, đường đi, vùng mạng và thiết bị hợp lệ.
+- Approved route and HTTP method.
+- Identity/user/tenant post-auth, while keeping baseline **pre-auth** protection.
+- Content type and actual parser.
+- Concurrency, bytes-per-minute, or storage quotas.
+- Environment, path, network zone, and valid devices.
 
-Đừng xem giá trị **Content-Type** client tự gửi là bằng chứng payload thuộc loại an toàn; application cần xác minh và parse theo định dạng/kiểu đã hỗ trợ.
+Never treat client-sent **`Content-Type`** as proof a payload is safe; the application must verify and parse only supported formats/types.
 
-## 6. Reverse proxy, WAF và API gateway giới hạn body ở đâu?
+## 6. Where Do Reverse Proxies, WAFs, and API Gateways Limit Bodies?
 
-Các lớp có vai trò khác nhau:
+Layers have distinct roles:
 
 ~~~mermaid
 flowchart LR
@@ -302,39 +302,39 @@ flowchart LR
     G -. "413 / 429" .-> C
 ~~~
 
-### 6.1. Edge/WAF: từ chối sớm khi có thể
+### 6.1. Edge/WAF: Reject Early Where Possible
 
-Đặt body/header limit ở **đường ingress Internet** giúp giảm bytes đi sâu vào hạ tầng. Nhưng cần xem:
+Placing body/header caps at the **Internet ingress** cuts wasted bytes entering deeper layers. Still, verify:
 
-- Dịch vụ CDN/WAF có **maximum inspection size** khác **maximum accepted request size** không?
-- Payload quá mức inspect được xử lý thế nào: **reject, bypass inspection, log only hay partial inspection** theo cấu hình?
-- Nếu WAF chỉ inspect vài KiB đầu, có nguy cơ phần còn lại tới ứng dụng mà chưa được kiểm tra nội dung theo nhu cầu bảo mật không?
-- Traffic **trực tiếp tới origin**, đường VPN/private network hoặc load balancer khác có thể đi vòng edge không?
-- HTTP/2/3, compressed bodies và multipart có được kiểm tra cùng semantics không?
+- Does the CDN/WAF have a **maximum inspection size** smaller than its **maximum accepted request size**?
+- How are payloads above inspection size handled: **rejected, inspection-bypassed, log-only, or partially inspected** per configuration?
+- If the WAF inspects only the first few KiB, could unchecked trailing content reach your application?
+- Can **direct-to-origin** traffic, VPN/private paths, or alternate load balancers bypass the edge?
+- Are HTTP/2/3, compressed bodies, and multipart requests inspected with matching semantics?
 
-**WAF inspection limit không đồng nghĩa request size limit.** Một WAF có thể ngừng inspect phần payload vượt ngưỡng nhưng vẫn chuyển request, tùy sản phẩm/chính sách. Cần kiểm tra hành vi thực của mỗi chế độ.
+**WAF inspection limit does not equal request size limit.** Some WAFs stop inspecting bytes past a threshold while still forwarding the request, depending on product/policy. Verify real behavior in every mode.
 
-### 6.2. Reverse proxy: đọc và buffer có giới hạn
+### 6.2. Reverse Proxy: Bounded Reading and Buffering
 
-Reverse proxy có thể **đọc toàn bộ request trước khi gửi upstream**, ghi phần lớn xuống temporary files, hoặc **stream request** tới backend. Chọn cách nào ảnh hưởng tài nguyên:
+Reverse proxies can **buffer the entire request before forwarding upstream**, spill large ones to temp files, or **stream requests** to backends. Each option affects resources differently:
 
-| Cách xử lý | Lợi ích | Rủi ro cần kiểm soát |
-| --- | --- | --- |
-| **Buffer trước khi proxy_pass** | Có thể kiểm tra/ngắt request trước khi backend nhận toàn bộ; tách client chậm khỏi upstream | Tiêu thụ RAM/disk, tăng thời gian đợi, cần quota temporary storage |
-| **Streaming passthrough** | Giảm lưu body ở proxy, hỗ trợ upload lớn | Backend phải chịu client chậm, partial writes và enforcement streaming |
-| **Direct-to-object-storage upload** | Tách bytes lớn khỏi API workers/proxy nếu hạ tầng hỗ trợ | Cần size/TTL/content-type/identity quotas, kiểm tra file sau upload |
+| Approach | Benefit | Risk to Control |
+|---|---|---|
+| **Buffer before `proxy_pass`** | Inspect/abort before backend gets full body; isolates slow clients from upstreams | RAM/disk usage, added latency, needs temp storage quotas |
+| **Streaming passthrough** | Saves proxy body storage; supports large uploads | Exposes backend to slow clients, partial writes, requires streaming enforcement |
+| **Direct-to-object-storage upload** | Keeps heavy bytes off API workers/proxies where supported | Needs size/TTL/content-type/identity quotas and post-upload checks |
 
-Tắt buffering **không tự làm hệ thống an toàn hơn**; có thể chuyển áp lực từ proxy sang backend, khiến số upstream connections và thời gian giữ worker tăng.
+Disabling buffering **does not automatically make systems safer**; it can shift pressure onto backends, tying up upstream connections and worker slots longer.
 
-### 6.3. Backend: giới hạn cuối cùng không thể bỏ
+### 6.3. Backend: The Final Limit That Cannot Be Omitted
 
-Ngay cả khi edge đã đặt 1 MiB limit, backend vẫn cần kiểm tra riêng vì có thể nhận request từ **internal service, service mesh, VPN, localhost hoặc gateway khác**. Một bên có quyền gọi nội bộ không có nghĩa được phép gửi body không giới hạn.
+Even with a 1 MiB edge limit, the backend must still enforce its own caps because requests can arrive from **internal services, service meshes, VPNs, localhost, or alternate gateways**. Internal callers do not get unlimited body privileges.
 
-Application phải từ chối payload vượt schema/size **trước khi đưa vào parser hoặc cơ sở dữ liệu với tài nguyên không giới hạn**, đồng thời kiểm tra authentication và authorization sau khi xử lý đủ thông tin cần thiết.
+Applications must reject oversized/schema-violating payloads **before feeding unbounded data into parsers or databases**, alongside authentication and authorization at the appropriate points.
 
-## 7. Cấu hình mẫu NGINX cho request size limit
+## 7. Sample NGINX Configuration for Request Size Limits
 
-Ví dụ này minh họa **một private reverse proxy được cấp quyền**. Nó không phải cấu hình production đầy đủ; phải bổ sung TLS hardening, audit, WAF, rate limit, trusted proxy chain, monitoring và quy trình rollback theo nền tảng thực.
+This example illustrates an **authorized private reverse proxy**. It is not a full production config; add TLS hardening, auditing, WAF, rate limits, trusted proxy chains, monitoring, and rollback plans for your platform.
 
 ~~~nginx
 events {
@@ -359,7 +359,7 @@ http {
         ssl_certificate     /etc/nginx/tls/api-chain.pem;
         ssl_certificate_key /etc/nginx/tls/api.key;
 
-        # Giới hạn cơ sở cho endpoint không có ngoại lệ riêng.
+        # Baseline limit for endpoints without dedicated exceptions.
         client_max_body_size    256k;
         client_header_timeout   10s;
         client_body_timeout     15s;
@@ -374,7 +374,7 @@ http {
         }
 
         location /uploads/ {
-            # Chỉ dùng cho route upload có authentication/quota ở backend.
+            # Use only for upload routes with backend authentication/quotas.
             client_max_body_size 20m;
             proxy_pass http://api_backend;
         }
@@ -382,45 +382,45 @@ http {
 }
 ~~~
 
-Tên **api.example.test** dùng cho ví dụ; backend IP thuộc dải private. Đoạn này chỉ cho thấy các directives liên quan, **không định nghĩa toàn bộ firewall/authentication, authorization hoặc body parser policy**.
+`api.example.test` is an example name; backend IPs are private ranges. This snippet shows only relevant directives and **does not define full firewalling, authentication, authorization, or body-parser policies**.
 
-### 7.1. Đọc chính xác từng directive
+### 7.1. Reading Each Directive Accurately
 
-| Directive | Ý nghĩa | Không phải |
-| --- | --- | --- |
-| **client_max_body_size** | Mức tối đa body của request theo ngữ nghĩa NGINX; có thể đặt trong http/server/location | Không phải giới hạn header, JSON nesting hay decoded payload |
-| **client_body_buffer_size** | Kích thước buffer dùng khi NGINX đọc body; body lớn hơn có thể ghi ra file tạm | Không phải hard max size của request |
-| **client_body_timeout** | Thời gian chờ khi đọc body từ client theo semantics **inactivity giữa các lần đọc** | Không phải tổng deadline của upload |
-| **client_header_timeout** | Thời gian chờ để nhận đủ headers theo logic NGINX | Không tự đặt giới hạn tổng bytes header |
-| **proxy_request_buffering** | Kiểm soát cách NGINX buffer request body trước khi chuyển upstream | Không thay thế giới hạn body hoặc quota đĩa |
-| **request_length** | Thông số log độ dài request theo định nghĩa NGINX | Không phải kích thước JSON sau giải nén |
-| **proxy_pass** | Chuyển request đến upstream phù hợp | Không xác minh logic nghiệp vụ hay schema của backend |
+| Directive | Meaning | What It Is NOT |
+|---|---|---|
+| **`client_max_body_size`** | Max request body size per NGINX semantics; settable in `http`/`server`/`location` | Not a limit on headers, JSON nesting, or decoded payloads |
+| **`client_body_buffer_size`** | Buffer size used while NGINX reads body; larger bodies spill to temp files | Not the hard max request size |
+| **`client_body_timeout`** | Wait timeout while reading body from client under **inactivity between reads** semantics | Not total upload deadline |
+| **`client_header_timeout`** | Wait timeout to receive full headers per NGINX logic | Does not cap total header byte size by itself |
+| **`proxy_request_buffering`** | Controls whether NGINX buffers the body before forwarding upstream | Does not replace body limits or disk quotas |
+| **`request_length`** | Log variable recording request length per NGINX definition | Not decompressed JSON size |
+| **`proxy_pass`** | Forwards request to designated upstream | Does not validate backend business logic or schema |
 
-Với NGINX, nếu body vượt **client_max_body_size**, phản hồi thường là **413 Content Too Large**. Khi gửi body lớn, một số client có thể quan sát hành vi đóng/gián đoạn kết nối tùy thời điểm reject và cách xử lý HTTP; cần kiểm thử với client thật.
+In NGINX, exceeding **`client_max_body_size`** typically yields **`413 Content Too Large`**. When sending oversized bodies, some clients may observe connection resets/aborts depending on rejection timing and HTTP handling; test with real clients.
 
-### 7.2. Điểm cần xác minh trước triển khai
+### 7.2. Pre-Deployment Verification Items
 
-1. **Route matching:** location /uploads/ có khớp đúng endpoint upload thật không? Có route khác dễ đi vòng không?
-2. **Đơn vị:** 256k, 1m, 20m cần được xác nhận theo semantics phiên bản NGINX và acceptance tests.
-3. **Header limits:** cấu hình riêng cho request-line/header fields và buffers theo nhu cầu.
-4. **Temporary files:** NGINX có quyền ghi và dung lượng/quotas đủ, không để đầy root filesystem.
-5. **Timeout:** client_body_timeout không đo toàn thời gian upload; cần tổng ngân sách ở ứng dụng hoặc hệ thống khác nếu nghiệp vụ yêu cầu.
-6. **Upstream:** app cũng có giới hạn tương thích; NGINX không bảo đảm body giải nén ở backend nhỏ.
-7. **TLS/SNI:** certificate của api.example.test phải hợp lệ; test size limit qua đúng HTTPS endpoint.
-8. **Logs:** request_length hữu ích nhưng không phải độ dài decompressed; không log raw Authorization, Cookies hay body.
-9. **Validation:** sử dụng cấu hình/phiên bản thực và kiểm tra cú pháp trước rollout; chạy positive/negative tests có giới hạn.
+1. **Route matching:** does `location /uploads/` match exact real upload endpoints without alternate bypass routes?
+2. **Units:** confirm `256k`, `1m`, `20m` against NGINX version semantics and acceptance tests.
+3. **Header limits:** configure dedicated request-line/header field and buffer caps as needed.
+4. **Temporary files:** ensure NGINX has write permissions and sufficient dedicated space/quotas without filling the root filesystem.
+5. **Timeouts:** `client_body_timeout` does not measure total upload duration; enforce overall budgets in the app or elsewhere if needed.
+6. **Upstream:** confirm the app enforces compatible limits; NGINX does not guarantee small decoded bodies in the backend.
+7. **TLS/SNI:** ensure `api.example.test`'s cert is valid; test size limits over the real HTTPS endpoint.
+8. **Logs:** `request_length` is helpful but is not decompressed size; never log raw `Authorization`, `Cookie`, or bodies.
+9. **Validation:** validate syntax against the target version before rollout; run bounded positive/negative tests.
 
-### 7.3. Vì sao 413 ở proxy không phải lúc nào cũng đến backend?
+### 7.3. Why Proxy 413s Do Not Always Reach Backend Logs
 
-Nếu edge/proxy **từ chối trước khi proxy_pass**, application có thể **không nhìn thấy request** và không có application log tương ứng. Khi điều tra, cần kiểm tra **access/error logs tại nơi trả 413**, chứ không kết luận gateway bị bypass chỉ vì backend không ghi event.
+If an edge/proxy **rejects before `proxy_pass`**, the application **never sees the request** and writes no application log. During triage, inspect **access/error logs at the 413-emitting layer** rather than assuming gateway bypass simply because backend logs are silent.
 
-Ngược lại, nếu proxy cho qua mà ứng dụng từ chối do limit nhỏ hơn, HTTP status do backend tạo có thể được proxy chuyển về client. Correlation theo **request ID/tracing và ingress logs** giúp xác định chính xác nơi kiểm soát được thực thi.
+Conversely, if the proxy forwards and the app rejects due to a tighter cap, the backend's status propagates back to the client. Correlating via **request IDs/tracing and ingress logs** pinpoints the enforcing layer.
 
-## 8. Kiểm soát streaming: không chờ đọc xong mới kiểm tra
+## 8. Streaming Controls: Do Not Wait Until Full Read to Check
 
-Một sai lầm phổ biến là **đọc toàn bộ request body vào RAM** rồi mới so sánh kích thước. Cách đó để request lớn tiêu tốn bộ nhớ **trước khi policy có tác dụng**.
+A common mistake is **buffering the entire request body into RAM** before checking size. That lets oversized requests consume memory **before policy ever triggers**.
 
-Pseudocode cho application/gateway streaming có giới hạn:
+Pseudocode for bounded application/gateway streaming:
 
 ~~~text
 policy = lookupVerifiedRoutePolicy(route, identity)
@@ -442,106 +442,106 @@ for chunk in parserProvidedRequestBodyStream:
 finishValidation()
 ~~~
 
-**Đây là pseudocode nguyên tắc**, không phải một HTTP parser thay thế cho thư viện/framework. Muốn triển khai đúng cần:
+This is **conceptual pseudocode**, not an HTTP parser replacement for libraries/frameworks. Proper implementation requires:
 
-- Dùng body stream **sau khi HTTP stack đã xử lý framing**, không tự ghép TCP bytes.
-- Giới hạn **bytes thực nhận** kể cả khi không có Content-Length.
-- Giới hạn **buffers** và khả năng ghi xuống sink (backpressure).
-- Có xử lý **cleanup file tạm, rollback transaction, release quotas và cancel upstream** khi vượt ngưỡng.
-- Biết **điểm nào đã tạo side effect**, vì một phần dữ liệu có thể đã được ghi trước khi phát hiện quá limit.
-- Kiểm tra **Content-Encoding** ở lớp giải nén, không nhầm raw bytes với decoded bytes.
-- Có chính sách **response/connection draining** theo giao thức/HTTP stack, tránh phá lệch ranh giới request trên keepalive connection.
+- Reading the body stream **after the HTTP stack handles framing**, never gluing raw TCP bytes manually.
+- Capping **actual received bytes** even when `Content-Length` is absent.
+- Bounding **buffers** and sink write speeds (backpressure).
+- Cleaning up **temp files, rolling back transactions, releasing quotas, and cancelling upstreams** upon breach.
+- Knowing **where side effects begin**, as partial data may be written prior to hitting the limit.
+- Checking **`Content-Encoding`** at the decompression layer so raw wire bytes are never confused with decoded bytes.
+- Handling **response/connection draining** per HTTP stack to avoid desynchronizing keepalive connections.
 
-### 8.1. Bảo vệ khi Content-Length không đáng tin
+### 8.1. Guarding Against Untrusted `Content-Length`
 
-Content-Length có thể vắng, sai hoặc không áp dụng theo cách người viết code giả định. Đừng tạo buffer với kích thước client khai mà không áp **trần phân bổ** và kiểm tra điều kiện hợp lệ.
+`Content-Length` can be missing, wrong, or handled unexpectedly. Never allocate buffers directly sized from a client-declared header without a **hard allocation ceiling** and validation.
 
-Ví dụ nguy hiểm về mặt thiết kế: cấp ngay một mảng RAM với độ lớn do header chưa xác minh quyết định. Thiết kế an toàn hơn là **bounded streaming reads** và phân bổ bộ nhớ có giới hạn phù hợp với workload.
+An unsafe design pattern: allocating a RAM array directly from an unverified header length. Safer design uses **bounded streaming reads** and workload-sized memory caps.
 
-### 8.2. Dữ liệu đã bị ứng dụng tiêu thụ trước khi reject
+### 8.2. Data Already Consumed Before Rejection
 
-Trong API xử lý streaming upload, nếu từng chunk được ghi ngay vào storage chính, việc reject ở chunk cuối có thể để lại **partial object**. Cần:
+In streaming upload APIs, writing chunks straight into primary storage can leave **partial objects** if the final chunk triggers rejection. You should:
 
-- Ghi vào **temporary/quarantine area** trước khi xác thực tổng thể và commit.
-- Sử dụng **atomic move/commit** hoặc protocol application đã hỗ trợ resumable upload.
-- Xóa hoặc expire dữ liệu tạm sau abort; theo dõi cleanup failure.
-- Không công khai object chưa qua **size/type/authorization/malware checks** khi quy trình yêu cầu.
+- Write to a **temporary/quarantine area** until overall validation and commit succeed.
+- Use **atomic move/commit** or app protocols supporting resumable uploads.
+- Delete or expire temp data on abort; alert on cleanup failures.
+- Never publish objects before completing **size/type/authorization/malware checks** where required.
 
-Đặt limit có ý nghĩa nhất khi **hệ thống biết cách hủy an toàn** một request vượt ngưỡng.
+Size caps work best when **the system knows how to safely abort** an over-limit request.
 
-## 9. Payload nén và decompression bomb
+## 9. Compressed Payloads and Decompression Bombs
 
-Một payload sử dụng **Content-Encoding** như gzip có thể nhỏ trên mạng nhưng giải nén ra dữ liệu lớn. Ngoài kích thước, **CPU và thời gian giải nén** cũng là tài nguyên phải giới hạn.
+Payloads using **`Content-Encoding`** like gzip can be tiny on the wire yet expand massively upon decompression. Beyond size, **CPU and decompression time** must also be bounded.
 
 ~~~mermaid
 flowchart LR
     W["Encoded HTTP body: 100 KiB"] --> D["Decompressor"]
-    D --> B["Decoded body: nhiều MiB"]
+    D --> B["Decoded body: many MiB"]
     B --> P["JSON/XML Parser"]
-    P --> O["Object graph và nghiệp vụ"]
+    P --> O["Object graph and business logic"]
     W -. "Encoded bytes cap" .-> G["Defense budgets"]
     D -. "Decoded bytes/ratio/time cap" .-> G
     P -. "Depth/items/CPU cap" .-> G
 ~~~
 
-### 9.1. Những hạn mức cần tách
+### 9.1. Thresholds to Separate
 
-| Ngưỡng | Mục đích | Nhầm lẫn cần tránh |
-| --- | --- | --- |
-| **Max compressed body bytes** | Không nhận quá nhiều dữ liệu truyền vào | Không ngăn payload nhỏ nở rất lớn |
-| **Max decompressed bytes** | Giới hạn dữ liệu sau giải nén | Phải đo **trong khi giải nén**, không tạo toàn bộ kết quả trước |
-| **Max expansion ratio** | Phát hiện tình huống nén quá chặt bất thường | Có thể false positive với dữ liệu lặp hợp lệ; dùng cùng trần decoded size |
-| **Max nesting/recursion depth** | Hạn chế parser tạo cấu trúc quá sâu | Body nhỏ vẫn có thể gây chi phí parse lớn |
-| **CPU/time budget** | Ngăn xử lý vô hạn hoặc thuật toán giải nén quá tốn | Timeout không đồng nghĩa thư viện tự giải phóng bộ nhớ |
-| **Max aggregate in-flight decoded bytes** | Không để nhiều request cùng dùng hết RAM | Per-request limit một mình chưa đủ |
+| Threshold | Purpose | Mistake to Avoid |
+|---|---|---|
+| **Max compressed body bytes** | Cap ingested wire bytes | Does not stop tiny payloads from expanding hugely |
+| **Max decompressed bytes** | Cap post-decompression output | Must measure **during decompression**, not after full expansion |
+| **Max expansion ratio** | Detect abnormally tight compression | Can false-positive on valid repetitive data; pair with decoded size cap |
+| **Max nesting/recursion depth** | Stop parsers from building overly deep trees | Tiny bodies can still incur huge parse cost |
+| **CPU/time budget** | Stop runaway processing or costly decompression | Timeouts do not guarantee libraries free allocated memory automatically |
+| **Max aggregate in-flight decoded bytes** | Prevent concurrent requests exhausting RAM | Per-request cap alone is insufficient |
 
-Nếu định dạng hỗ trợ nhiều lớp nén/encoding, cần policy cho **số lớp giải mã** và kiểm tra mỗi bước. Không tự động tin extension file hay Content-Type để quyết định giải nén.
+If formats support nested compression/encodings, define a policy for **decoding layer count** and enforce checks at every step. Never trust file extensions or `Content-Type` blindly to trigger decompression.
 
-### 9.2. XML, JSON và dữ liệu phức tạp
+### 9.2. XML, JSON, and Complex Data
 
-Một request có thể ít bytes nhưng parser tạo nhiều đối tượng do:
+Even small byte payloads can cause parsers to allocate massive object graphs via:
 
-- JSON arrays rất dài hoặc **nested objects** sâu.
-- XML entities/references nếu parser cho phép cơ chế không cần thiết.
-- Protobuf hoặc định dạng binary có các trường lặp/số lượng phần tử lớn.
-- GraphQL query body nhỏ nhưng dẫn tới **fan-out hoặc độ phức tạp tính toán lớn**.
+- Huge JSON arrays or deeply **nested objects**.
+- XML entities/references when parsers leave unnecessary features enabled.
+- Protobuf or binary formats with huge repeated fields/element counts.
+- Tiny GraphQL query bodies driving **massive fan-out or computational complexity**.
 
-Giới hạn body là lớp đầu tiên; vẫn cần **schema validation, depth/item count, query complexity, timeouts và DB/work quotas**. Với XML, cấu hình parser để **vô hiệu hóa external entity resolution và các tính năng không cần thiết** theo threat model, không chỉ tăng max body.
+Body limits are only layer one; also enforce **schema validation, depth/item counts, query complexity, timeouts, and DB/work quotas**. For XML, configure parsers to **disable external entity resolution and unneeded features** per threat model—not merely raising max body size.
 
-## 10. Multipart/form-data và file upload
+## 10. `multipart/form-data` and File Uploads
 
-Với multipart, **total request size** gồm boundary và metadata của từng part; một form có nhiều field/file có thể tiêu thụ nhiều tài nguyên hơn chỉ số “file lớn nhất”.
+In multipart requests, **total request size** includes boundaries and per-part metadata; a form carrying many fields/files can consume far more resources than "max file size" suggests.
 
-### 10.1. Bộ giới hạn cho upload
+### 10.1. Upload Limit Set
 
-| Control | Mục tiêu |
-| --- | --- |
-| **Max total multipart body** | Tránh tổng request vượt ngân sách |
-| **Max file count** | Tránh hàng chục nghìn file nhỏ gây overhead |
-| **Max per-file size** | Ngăn một file vượt nhu cầu nghiệp vụ |
-| **Max field count/value length** | Giới hạn metadata và parser allocations |
-| **Max filename/part header length** | Tránh header của part cực dài |
-| **Memory-to-disk threshold** | Xác định khi nào ghi tạm thay vì giữ trong RAM |
-| **Storage quota và lifetime** | Không để uploads không hoàn tất lấp đầy disk/bucket |
-| **Content validation** | Kiểm tra file type/magic bytes/format theo nghiệp vụ |
-| **Malware scanning/quarantine** | Giới hạn tác động của tệp không đáng tin theo chính sách |
+| Control | Goal |
+|---|---|
+| **Max total multipart body** | Keep total request within budget |
+| **Max file count** | Stop tens of thousands of tiny files creating overhead |
+| **Max per-file size** | Cap single files to business requirements |
+| **Max field count/value length** | Bound metadata and parser allocations |
+| **Max filename/part header length** | Prevent oversized part headers |
+| **Memory-to-disk threshold** | Decide when to spill to temp storage instead of RAM |
+| **Storage quota and lifetime** | Stop incomplete uploads filling disks/buckets |
+| **Content validation** | Verify file type/magic bytes/format per business rules |
+| **Malware scanning/quarantine** | Limit impact of untrusted files per policy |
 
-**client_max_body_size 20m** ở reverse proxy không có nghĩa ứng dụng tự giới hạn mỗi file ở 20 MiB, số file hay metadata. Ứng dụng/framework multipart parser cần cấu hình riêng và có test.
+**`client_max_body_size 20m`** at a reverse proxy does not automatically cap per-file sizes, file counts, or metadata in the application. Configure and test the app/framework multipart parser explicitly.
 
-### 10.2. Xử lý filename và định dạng
+### 10.2. Filename and Format Handling
 
-- Không tin **filename** do client tự đặt làm đường dẫn lưu trực tiếp.
-- Chuẩn hóa tên và dùng ID do server cấp; chống path traversal ở lớp storage.
-- Kiểm tra Content-Type nhưng **không chỉ dựa vào giá trị do client gửi**.
-- Giới hạn số trang/frames/pixels khi giải mã PDF/ảnh hoặc các định dạng cần parse sâu.
-- Tách quyền upload với quyền **đọc hoặc thực thi** tệp.
-- Giới hạn thời gian lưu dữ liệu tạm và xử lý file scan failures có kiểm soát.
+- Never trust client-supplied **filenames** directly as storage paths.
+- Normalize names and assign server-generated IDs; prevent path traversal in storage layers.
+- Check `Content-Type`, yet **never rely solely on client-supplied values**.
+- Cap pages/frames/pixels when decoding PDFs/images or deep-parsed formats.
+- Separate upload rights from file **read or execute** permissions.
+- Bound temp retention and handle scan failures safely.
 
-Một request vừa đúng 20 MiB nhưng tạo **file giải nén/ảnh giải mã** cực lớn vẫn cần các ngưỡng theo định dạng.
+A request sitting right at 20 MiB can still produce a **giant decompressed file or decoded image bitmap**, requiring format-specific bounds.
 
-### 10.3. Upload lớn qua object storage
+### 10.3. Large Uploads via Object Storage
 
-Khi tệp hợp lệ có thể tới hàng gigabyte, kiến trúc tốt hơn thường là **upload trực tiếp tới object storage** bằng quyền tạm thời, thay vì đưa toàn bộ bytes qua API workers:
+When legitimate files reach gigabytes, a better architecture is **direct upload to object storage** using temporary credentials instead of streaming bytes through API workers:
 
 ~~~mermaid
 sequenceDiagram
@@ -549,50 +549,50 @@ sequenceDiagram
     participant A as API service
     participant S as Object storage
     participant V as Validation / Scanner
-    C->>A: Xin quyền upload với metadata
-    A-->>C: Cấp upload authorization scope/time limit
-    C->>S: Upload theo cơ chế được phê duyệt
+    C->>A: Request upload permission with metadata
+    A-->>C: Grant scoped/time-bounded upload authorization
+    C->>S: Upload via approved mechanism
     S-->>A: Upload completion event / callback
-    A->>V: Kiểm tra kích thước, loại, quyền và nội dung
+    A->>V: Verify size, type, permissions, and content
     V-->>A: Pass / quarantine / reject
-    A-->>C: File sẵn sàng hoặc lý do từ chối
+    A-->>C: File ready or rejection reason
 ~~~
 
-**Signed upload URL không mặc nhiên bảo đảm kích thước**. Tùy dịch vụ/storage API, cần cấu hình điều kiện kích thước, method, key prefix, content type, expiration và quyền upload trong phạm vi tính năng thực hỗ trợ. Sau upload, phải **đo kích thước thực của object**, kiểm tra checksum khi phù hợp và chỉ publish sau validation.
+**Signed upload URLs do not automatically guarantee size enforcement.** Depending on storage APIs, bind size conditions, HTTP methods, key prefixes, content types, expirations, and upload rights within supported features. Post-upload, **measure the actual stored object size**, verify checksums where applicable, and publish only after validation.
 
-Không dùng một URL ghi tùy ý vào mọi object trong bucket. Hạn chế **identity, key prefix, TTL, số lần dùng và tenant quota** khi có khả năng.
+Never issue an upload URL permitting writes to arbitrary keys across a bucket. Constrain **identity, key prefix, TTL, usage count, and tenant quota** wherever possible.
 
-## 11. gRPC, WebSocket và các network services không phải REST
+## 11. gRPC, WebSockets, and Non-REST Network Services
 
 ### 11.1. gRPC
 
-gRPC dùng framing riêng cho các messages và thường chạy qua HTTP/2; các message có thể được nén tùy cấu hình. Cần phân biệt:
+gRPC frames messages independently and typically runs over HTTP/2 with optional message compression. Distinguish:
 
-- **Max receive message size** tại gRPC server/client theo framework và phiên bản.
-- **HTTP/2 transport limits** và gateway body limits.
+- **Max receive message size** on gRPC server/client per framework and version.
+- **HTTP/2 transport limits** and gateway body limits.
 - **Max metadata/header list size**.
-- **Unary RPC** có một request message theo semantics của phương thức, khác **client/bidirectional streaming** có nhiều messages.
-- **Per-message cap, aggregate stream cap và stream lifetime/rate** đều có giá trị độc lập.
-- **RPC deadline, cancellation, concurrent streams** hạn chế việc giữ worker lâu.
+- **Unary RPCs** (single request message per semantics) vs. **client/bidirectional streaming** (many messages).
+- **Per-message caps, aggregate stream caps, and stream lifetime/rates** each enforce distinct protections.
+- **RPC deadlines, cancellations, and concurrent streams** prevent worker exhaustion.
 
-Một gRPC request có thể trả **gRPC status như RESOURCE_EXHAUSTED** thay vì một HTTP 413 được phơi bày trực tiếp, phụ thuộc tầng kiểm tra, framework và giao thức. Không mặc định quan sát HTTP status là đủ để biết lỗi kích thước gRPC.
+A gRPC call may return **gRPC statuses like `RESOURCE_EXHAUSTED`** rather than a directly exposed HTTP 413, depending on enforcing layer, framework, and protocol. Do not rely on HTTP status codes alone to spot gRPC size violations.
 
-### 11.2. WebSocket
+### 11.2. WebSockets
 
-Sau HTTP Upgrade hoặc thiết lập WebSocket tương ứng, giới hạn body HTTP ban đầu **không tự đảm bảo** từng **WebSocket frame/message** đều bị giới hạn.
+After the HTTP Upgrade or WebSocket establishment, initial HTTP body limits **do not cap** individual **WebSocket frames/messages**.
 
-Các control cần có:
+Required controls:
 
-- Max frame size và **max reconstructed message size** qua nhiều frames.
-- Giới hạn số messages hoặc bytes trên thời gian theo identity/connection.
-- Thời gian idle, heartbeat và max connection lifetime khi nghiệp vụ cần.
-- Giới hạn aggregate buffers của các clients đồng thời.
-- Backpressure cho client gửi nhanh hoặc nhận chậm.
-- Authorization theo channel/event, không chỉ vào được WebSocket là được gửi mọi message.
+- Max frame size and **max reconstructed message size** across fragmented frames.
+- Rate limits on messages or bytes over time per identity/connection.
+- Idle timeouts, heartbeats, and max connection lifetimes when appropriate.
+- Aggregate buffer caps across concurrent clients.
+- Backpressure for fast senders or slow receivers.
+- Per-channel/event authorization—opening a WebSocket does not grant rights to send arbitrary messages.
 
-### 11.3. TCP binary protocol
+### 11.3. TCP Binary Protocols
 
-Một network service tùy chỉnh có thể dùng **length-prefixed messages**:
+Custom network services often use **length-prefixed messages**:
 
 ~~~text
 Message:
@@ -605,28 +605,28 @@ Server logic:
   reject malformed/incomplete frame
 ~~~
 
-Không phân bổ mảng/byte buffer trực tiếp theo length field chưa xác thực. Bảo vệ **integer bounds, signed/unsigned conversions, cumulative totals** và số messages trong một session.
+Never allocate arrays/byte buffers directly from an unvalidated length field. Guard **integer bounds, signed/unsigned conversions, cumulative totals**, and per-session message counts.
 
-### 11.4. UDP và IoT/datagram services
+### 11.4. UDP and IoT/Datagram Services
 
-UDP không có stream body giống HTTP. Tuy nhiên, ứng dụng vẫn cần giới hạn kích thước datagram, fragments/reassembly, số messages và chi phí parser. Với các giao thức có thể phản hồi lớn hơn request, phải xét nguy cơ **reflection/amplification**; size limit chỉ là một phần cùng với xác thực nguồn hợp lý, rate limiting và chính sách mạng.
+UDP lacks HTTP-style stream bodies, yet applications must still bound datagram sizes, fragmentation/reassembly, message counts, and parser cost. For protocols where responses can exceed requests, evaluate **reflection/amplification** risks; size caps work alongside source validation, rate limiting, and network policies.
 
-## 12. Status code, lỗi và hợp đồng với API client
+## 12. Status Codes, Errors, and API Client Contracts
 
-| HTTP status | Ngữ cảnh thường gặp | Hướng xử lý |
-| --- | --- | --- |
-| **400 Bad Request** | Framing/syntax không hợp lệ hoặc lỗi parse chung theo server | Ghi nguyên nhân nội bộ; không lộ parser internals nhạy cảm |
-| **413 Content Too Large** | Request body lớn hơn mức server cho phép | Client cần giảm body/chia lô hoặc dùng upload flow được hỗ trợ |
-| **414 URI Too Long** | Request target/URI vượt giới hạn | Không đưa payload lớn vào query string; dùng contract thích hợp |
-| **415 Unsupported Media Type** | Media type/encoding không được endpoint hỗ trợ | Client chuyển định dạng hợp lệ; đừng dùng để báo mọi trường hợp quá cỡ |
-| **422 Unprocessable Content** | Syntax hợp lệ nhưng dữ liệu không đạt quy tắc ngữ nghĩa theo API | Chỉnh nội dung; không đồng nghĩa vượt byte limit |
-| **429 Too Many Requests** | Quota hoặc rate limit theo thời gian | Backoff theo hợp đồng; Retry-After nếu có và phù hợp |
-| **431 Request Header Fields Too Large** | Một hoặc nhiều header fields lớn quá mức | Giảm cookie/header/metadata hoặc sửa client |
-| **503 Service Unavailable** | Dịch vụ tạm không thể xử lý do quá tải/maintenance | Kiểm tra overload policy và retry budget |
+| HTTP Status | Typical Context | Handling |
+|---|---|---|
+| **`400 Bad Request`** | Invalid framing/syntax or general parse failure per server | Log internal cause; avoid leaking sensitive parser internals |
+| **`413 Content Too Large`** | Request body exceeds server allowance | Client must shrink body/batch or use supported upload flow |
+| **`414 URI Too Long`** | Request target/URI exceeds limit | Avoid stuffing payloads in query strings; use proper contract |
+| **`415 Unsupported Media Type`** | Media type/encoding unsupported by endpoint | Client switches to valid format; do not misuse for size breaches |
+| **`422 Unprocessable Content`** | Valid syntax yet fails API semantic rules | Fix content; distinct from byte caps |
+| **`429 Too Many Requests`** | Time-based rate limit or quota hit | Back off per contract; honor `Retry-After` if present |
+| **`431 Request Header Fields Too Large`** | One or more header fields exceed limits | Trim cookies/headers/metadata or fix client |
+| **`503 Service Unavailable`** | Service temporarily unable to handle due to overload/maintenance | Check overload policy and retry budget |
 
-**413** là cách phổ biến khi request body vượt giới hạn. Nhưng quan sát thực tế có thể bị ảnh hưởng bởi **kết nối bị reset, gRPC mapping, framework exceptions hoặc proxy tạo HTML error page**. Cần kiểm tra từ client và tại từng hop, không mặc định application luôn nhận request và tự trả 413.
+**`413`** is standard for oversized request bodies, yet observed behavior can be affected by **connection resets, gRPC mapping, framework exceptions, or HTML proxy error pages**. Test from clients and at each hop rather than assuming the app always receives requests and returns 413.
 
-### 12.1. Mẫu phản hồi 413 thân thiện cho client
+### 12.1. Client-Friendly `413` Response Template
 
 ~~~json
 {
@@ -638,98 +638,98 @@ UDP không có stream body giống HTTP. Tuy nhiên, ứng dụng vẫn cần gi
 }
 ~~~
 
-Đây là **ví dụ minh họa** định dạng tương tự Problem Details, không phải mọi proxy tự trả JSON như trên. Thông tin limit có thể giúp client sửa request, nhưng có hệ thống cần tránh tiết lộ chi tiết nội bộ; cân bằng giữa usability và thông tin có thể cung cấp công khai.
+This is an **illustrative** Problem Details–style format; proxies do not automatically emit JSON like this. Disclosing limits helps clients fix requests, though some systems avoid exposing internals; balance usability against disclosure policy.
 
-### 12.2. Có nên retry request bị 413?
+### 12.2. Should Clients Retry `413` Requests?
 
-Nếu body không được sửa hoặc route không đổi, **retry cùng một request lớn thường tiếp tục bị từ chối**, gây tải vô ích. Client nên:
+Without shrinking the body or changing the route, **retrying the exact oversized request fails repeatedly**, wasting capacity. Clients should:
 
-1. Đọc API contract hoặc max-size được tài liệu hóa.
-2. **Giảm batch size, chia chunk ứng dụng hoặc dùng resumable upload** khi được hỗ trợ.
-3. Không đổi Content-Length giả để cố vượt limit.
-4. Không tự động retry vô hạn; áp backoff và idempotency semantics phù hợp cho các lỗi có thể phục hồi.
+1. Read documented API contracts and max sizes.
+2. **Reduce batch size, chunk at the app layer, or use resumable uploads** where supported.
+3. Never spoof `Content-Length` to evade limits.
+4. Never retry endlessly; apply backoff and idempotency semantics only for recoverable errors.
 
-**413 không phải 429**; tăng delay nhưng không giảm payload chưa chắc khắc phục được vấn đề.
+**413 is not 429**; adding delay without shrinking payloads will not fix it.
 
-## 13. Request size limit, rate limit và timeout phối hợp ra sao?
+## 13. How Request Size Limits, Rate Limits, and Timeouts Coordinate
 
-Ba control phải phối hợp chứ không thay thế nhau:
+Three controls complement—and never replace—one another:
 
-| Control | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| **Size limit** | Một request được mang bao nhiêu bytes/objects? | Max 1 MiB JSON |
-| **Rate limit** | Một identity/tenant có thể gửi bao nhiêu request hoặc bytes trong một khoảng? | 30 requests/s hoặc bytes/min |
-| **Concurrency limit** | Bao nhiêu request đồng thời được phép giữ tài nguyên? | Max 100 in-flight requests per route |
-| **Timeout/deadline** | Một thao tác có thể giữ tài nguyên bao lâu? | Total request deadline và body read inactivity timeout |
-| **Storage/DB quota** | Tác động thực của các request tới backend được phép tới đâu? | 5 GiB files per tenant; DB pool |
+| Control | Primary Question | Example |
+|---|---|---|
+| **Size limit** | How many bytes/objects may one request carry? | Max 1 MiB JSON |
+| **Rate limit** | How many requests or bytes may an identity/tenant send over time? | 30 requests/s or bytes/min |
+| **Concurrency limit** | How many simultaneous requests may hold resources? | Max 100 in-flight requests per route |
+| **Timeout/deadline** | How long may an operation hold resources? | Total request deadline and body read inactivity timeout |
+| **Storage/DB quota** | What total backend footprint is permitted? | 5 GiB files per tenant; DB pool |
 
-### 13.1. Ví dụ sizing tài nguyên
+### 13.1. Resource Sizing Example
 
-Giả sử gateway cho phép mỗi request body tối đa **2 MiB**, có **300 request bodies** đang được xử lý đồng thời. Nếu hệ thống giữ toàn bộ body trong RAM, riêng dữ liệu body có thể lên tới:
+Suppose a gateway allows **2 MiB** per request body with **300 concurrent request bodies** in flight. If buffered entirely in RAM, body data alone reaches:
 
 ~~~text
 2 MiB/request x 300 requests = 600 MiB
 
-Chưa tính:
+Not yet counting:
   - Headers, TLS buffers, HTTP metadata
   - JSON object graphs / decoded data
-  - App workers, logs và caches
+  - App workers, logs, and caches
 ~~~
 
-Nếu gateway streaming từng chunk 64 KiB, lượng dữ liệu **đang buffer** có thể ít hơn nhiều, nhưng vẫn cần xem concurrency, disk spill, upstream backpressure và decoded payload allocations.
+If the gateway streams in 64 KiB chunks, **active buffer usage** can be far smaller, yet concurrency, disk spill, upstream backpressure, and decoded payload allocations still matter.
 
-**Không lấy công thức này làm sizing thực tế nếu chưa biết số buffer copies**, shared memory, compression, queue, allocator overhead và hành vi khi client chậm.
+**Never treat this math as real capacity sizing** without accounting for buffer copies, shared memory, compression, queues, allocator overhead, and slow-client behavior.
 
-### 13.2. Slow uploads
+### 13.2. Slow Uploads
 
-Một client có thể gửi request body dưới 1 MiB **rất chậm** và giữ kết nối hàng phút. Size limit không tự đóng kết nối; cần **client body read timeout, min data-rate policy khi được hỗ trợ, connection quota và tổng deadline** phù hợp.
+A client can trickle a request body under 1 MiB **very slowly**, holding a connection open for minutes. Size limits do not close slow connections; pair them with **body read inactivity timeouts, minimum data-rate policies where supported, connection quotas, and overall deadlines**.
 
-Ngược lại, timeout quá nhỏ có thể chặn người dùng trên mạng di động yếu khi upload hợp lệ. Phải thử nghiệm với workload và SLO thực, không coi mọi client gửi chậm là attacker.
+Conversely, overly aggressive timeouts can drop valid users on weak mobile networks. Calibrate against real workloads and SLOs rather than treating every slow client as malicious.
 
-### 13.3. Requests nhỏ nhưng đắt
+### 13.3. Small but Expensive Requests
 
-Một GraphQL query 2 KiB có thể tạo hàng nghìn truy vấn phụ thuộc, hoặc một API JSON 1 KiB có thể khởi động công việc tính toán lớn. **Body size limit không đo chi phí nghiệp vụ**; cần **query cost, resource quotas, execution timeout, caching, concurrency và authorization**.
+A 2 KiB GraphQL query can trigger thousands of nested queries, or a 1 KiB JSON payload can start an expensive computation. **Body size limits do not measure business cost**; add **query cost caps, resource quotas, execution timeouts, caching, concurrency limits, and authorization**.
 
-## 14. Threat model cho request size ở network service
+## 14. Threat Model for Request Sizes on Network Services
 
-| Threat / sai lệch | Nguyên nhân hoặc đường tác động | Biện pháp cần kiểm tra |
-| --- | --- | --- |
-| **Oversized body DoS** | Proxy/app nhận body cực lớn | Early 413, max body tại mọi ingress, streaming bounded reads |
-| **Oversized headers/cookies** | Header parser/buffer bị bão hòa | Header count/size limits, 431, cookie/session design |
-| **Very long URI/query** | Parser/router/logs tốn tài nguyên | URI/query limits, 414, contract validation |
-| **Compressed payload expansion** | Body nén nhỏ giải nén thành dữ liệu khổng lồ | Encoded + decoded size, expansion ratio, CPU/time budget |
-| **Deep JSON/XML/protobuf** | Parser dùng nhiều CPU/RAM hoặc recursion | Depth/items/schema limits, hardened parsers |
-| **Multipart part flood** | Rất nhiều files/fields nhỏ vượt giới hạn tổng | Part count, per-file limits, total limit, tmp disk quota |
-| **Incomplete/slow streaming** | Client giữ connection/buffers kéo dài | Read inactivity timeout, connection/concurrency cap, backpressure |
-| **HTTP framing inconsistency** | Proxy/backend hiểu khác nhau về ranh giới request | Standards-compliant parsing, reject ambiguous framing, upgrade tests |
-| **HTTP/2/3 multiplex saturation** | Nhiều streams/messages trên một transport connection | Per-stream body/header limits, concurrent streams, aggregate budgets |
-| **Bypass proxy size rule** | Origin hoặc gateway khác tiếp nhận request trực tiếp | Network boundary, service auth, policy at every ingress, negative tests |
-| **Log/storage exhaustion** | Hệ thống log raw body hoặc tmp files không dọn | Redaction, bounded logs, quota, lifecycle cleanup |
-| **Misconfigured per-route exception** | Upload lớn vô tình áp cho /api hoặc anonymous traffic | Explicit route/method auth, config review, tests |
-| **Request size false positive** | Giới hạn dưới nhu cầu nghiệp vụ, CDN/proxy khác policy | Per-route baseline, app contract, pilot, error metrics |
-| **Retry storm sau 413/5xx** | Client lặp request lớn không thay đổi | Client SDK contract, retry budget, 413 nonretryable |
+| Threat / Misconfiguration | Cause or Impact Path | Controls to Verify |
+|---|---|---|
+| **Oversized body DoS** | Proxy/app accepts huge bodies | Early 413, max body on all ingresses, bounded streaming reads |
+| **Oversized headers/cookies** | Header parser/buffers saturated | Header count/size limits, 431, cookie/session hygiene |
+| **Very long URI/query** | Parser/router/logs waste resources | URI/query limits, 414, contract validation |
+| **Compressed payload expansion** | Small compressed body expands hugely | Encoded + decoded size, expansion ratio, CPU/time budgets |
+| **Deep JSON/XML/protobuf** | Parser burns CPU/RAM or recurses deeply | Depth/items/schema caps, hardened parsers |
+| **Multipart part flood** | Thousands of tiny files/fields stay under total cap | Part count, per-file caps, total limit, temp disk quotas |
+| **Incomplete/slow streaming** | Clients hold connections/buffers open | Read inactivity timeouts, connection/concurrency caps, backpressure |
+| **HTTP framing inconsistency** | Proxy/backend disagree on request boundaries | Standards-compliant parsing, reject ambiguity, upgrade tests |
+| **HTTP/2/3 multiplex saturation** | Many streams/messages on one connection | Per-stream body/header limits, concurrent streams, aggregate budgets |
+| **Bypassing proxy size rules** | Origin or alternate gateway accepts direct requests | Network boundaries, service auth, limits at every ingress, negative tests |
+| **Log/storage exhaustion** | Raw bodies logged or temp files never cleaned | Redaction, bounded logs, quotas, lifecycle cleanup |
+| **Misconfigured per-route exception** | Large upload cap accidentally covers `/api` or anonymous traffic | Explicit route/method auth, config reviews, tests |
+| **Request size false positives** | Limits below business need; CDN/proxy mismatch | Per-route baselines, app contracts, pilots, error metrics |
+| **Retry storms after 413/5xx** | Clients resend unchanged oversized requests | Client SDK contracts, retry budgets, 413 non-retryable |
 
-**Mục tiêu không phải chặn mọi request lớn.** Mục tiêu là **cho đúng tải hợp lệ chạy trong ngân sách**, còn dữ liệu vượt nhu cầu hoặc ngữ nghĩa không hợp lệ phải bị từ chối trước khi tạo tác động lớn.
+**The goal is not blocking all large requests.** The goal is **serving valid load within budget** while rejecting out-of-contract or malformed data before heavy impact occurs.
 
-## 15. Observability: đo được limit nào đã thực thi
+## 15. Observability: Measuring Which Limits Enforced Decisions
 
-### 15.1. Các metrics thiết yếu
+### 15.1. Essential Metrics
 
-| Metric | Ý nghĩa | Cần phân biệt |
-| --- | --- | --- |
-| **Request body bytes** theo route/method/tenant | Đo phân phối payload và tail size | Wire/decoded/parsed bytes khác nhau |
-| **Header bytes/count** | Phát hiện oversized metadata | Header wire compression vs decoded header list |
-| **413/414/431 rate** | Số requests bị size policy từ chối | Nơi tạo status: CDN, proxy, gateway, app |
-| **File upload size/count** | Xác định hợp đồng upload thực | Partial/failed upload không được nhầm với completed |
-| **Compressed/decoded ratio** | Phát hiện expansion lớn | Chỉ có nếu thực sự có decompressor instrumentation |
-| **Parser CPU/time/memory** | Phát hiện request nhỏ nhưng tốn tài nguyên | Khác network body bytes |
-| **Proxy temporary disk usage** | Tránh file buffering làm đầy volume | Total disk, inode, cleanup age |
-| **Active requests/HTTP streams** | Đo tổng bytes có khả năng xử lý đồng thời | TCP connections không đủ cho H2/H3 |
-| **Client read timeout/abort** | Phân biệt request quá chậm hoặc bị dở | Không tự quy kết attacker |
-| **Backend OOM/GC/worker saturation** | Đo hiệu ứng sau khi qua size policy | Có thể là parser, DB, retry hay bug |
-| **Policy drift / route overrides** | Phát hiện giới hạn thay đổi ngoài kế hoạch | Review theo version/env/owner |
+| Metric | Meaning | What to Distinguish |
+|---|---|---|
+| **Request body bytes** by route/method/tenant | Payload distribution and tail size | Wire/decoded/parsed bytes differ |
+| **Header bytes/count** | Detect oversized metadata | Wire-compressed vs. decoded header list |
+| **413/414/431 rate** | Requests rejected by size policies | Source: CDN, proxy, gateway, or app |
+| **File upload size/count** | Track real upload usage | Do not confuse partial/failed uploads with completed ones |
+| **Compressed/decoded ratio** | Spot large expansions | Available only with decompressor instrumentation |
+| **Parser CPU/time/memory** | Spot tiny-but-expensive requests | Distinct from wire body bytes |
+| **Proxy temporary disk usage** | Prevent file buffering filling volumes | Total disk, inodes, cleanup age |
+| **Active requests/HTTP streams** | Measure concurrent byte exposure | TCP connections alone mislead for H2/H3 |
+| **Client read timeouts/aborts** | Spot overly slow or dropped uploads | Do not automatically attribute to attackers |
+| **Backend OOM/GC/worker saturation** | Post-limit pressure | Could be parsers, DB, retries, or bugs |
+| **Policy drift / route overrides** | Detect unapproved limit changes | Review by version/env/owner |
 
-### 15.2. Schema log minh họa
+### 15.2. Illustrative Log Schema
 
 ~~~json
 {
@@ -750,11 +750,11 @@ Một GraphQL query 2 KiB có thể tạo hàng nghìn truy vấn phụ thuộc,
 }
 ~~~
 
-Đây là **mẫu schema tự thiết kế**; các trường **observedBytes** và **bodyFullyReceived** có thể không được proxy cung cấp nếu reject sớm theo Content-Length. Nếu log đang ghi **declared Content-Length** thay vì bytes thực nhận, phải đặt tên rõ để tránh hiểu nhầm.
+This is a **custom illustrative schema**; **`observedBytes`** and **`bodyFullyReceived`** may be unavailable if the proxy rejects early from `Content-Length`. If logging **`declared Content-Length`** instead of received bytes, name the field clearly to avoid confusion.
 
-**Không log raw request body, password, Authorization, Cookie, API key hoặc upload file chỉ để debug size limit.** Dùng counters, request ID, policy ID, hash phù hợp khi cần và log có giới hạn truy cập/thời gian lưu.
+**Never log raw request bodies, passwords, `Authorization`, `Cookie`, API keys, or uploaded files just to debug size limits.** Use counters, request IDs, policy IDs, and controlled hashes in access-restricted, retention-bounded logs.
 
-### 15.3. Tương quan nhiều tầng
+### 15.3. Multi-Layer Correlation
 
 ~~~text
 Client -> CDN -> WAF -> Reverse proxy -> API -> Parser -> Storage
@@ -767,236 +767,236 @@ API:           no application request log for this ID
 Storage:       no object created
 ~~~
 
-Kịch bản trên **hoàn toàn có thể bình thường**, vì proxy ngăn request trước khi đến API. Không có log backend không đủ để kết luận log bị mất hoặc WAF không hoạt động. Dựa vào **tracing ID, timestamps và mỗi hop's policy outcome**.
+This scenario is **completely normal**, as the proxy blocked the request before it reached the API. Absent backend logs do not prove log loss or WAF failure. Rely on **tracing IDs, timestamps, and per-hop policy outcomes**.
 
-## 16. Case study: endpoint JSON bị chặn nhầm sau triển khai gateway
+## 16. Case Study: JSON Endpoint Falsely Blocked After Gateway Rollout
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một hệ thống quản lý thiết bị nhận **telemetry batch**. Team ứng dụng định nghĩa payload tối đa **2 MiB** và tối đa **1.000 events/batch**; tuy nhiên gateway mới được cấu hình giới hạn **1 MiB** cho toàn bộ API. Một số thiết bị gửi batch hợp lệ lớn hơn 1 MiB bắt đầu nhận 413.
+A device-management system ingests **telemetry batches**. The app team defined max payload **2 MiB** and **1,000 events/batch**; however, a newly deployed gateway imposed a global **1 MiB** limit across the entire API. Devices sending valid batches above 1 MiB began receiving 413s.
 
-### 16.2. Evidence giả định
+### 16.2. Synthetic Evidence
 
-| Evidence | Quan sát | Điều có thể kết luận |
-| --- | --- | --- |
-| **E1 – API contract** | /api/telemetry/batch cho tối đa 2 MiB encoded body | Gateway 1 MiB không khớp contract |
-| **E2 – reverse proxy log** | 413 tăng ở route telemetry, kèm policy 1 MiB | Proxy có thể đang từ chối trước ứng dụng |
-| **E3 – application log** | Không thấy request ID của các sự kiện 413 | Phù hợp với việc reject ở proxy, không tự là mất log |
-| **E4 – client telemetry** | Payload bị từ chối phần lớn 1,2–1,8 MiB | Có nhóm request phù hợp ngưỡng contract nhưng vượt proxy |
-| **E5 – baseline resource** | API/DB chịu được 2 MiB khi số batch hợp lý | Cần giữ quota/CPU/item count trước khi nới edge |
-| **E6 – staging tests** | 2 MiB được chấp nhận, >2 MiB bị từ chối, 1.000 events limit hoạt động | Policy alignment được xác nhận trong phạm vi test |
+| Evidence | Observation | Conclusion |
+|---|---|---|
+| **E1 – API contract** | `/api/telemetry/batch` permits up to 2 MiB encoded body | Gateway 1 MiB mismatches contract |
+| **E2 – reverse proxy log** | 413 spike on telemetry route under 1 MiB policy | Proxy likely rejecting before app |
+| **E3 – application log** | Missing request IDs for 413 events | Consistent with proxy rejection, not log loss |
+| **E4 – client telemetry** | Rejected payloads mostly 1.2–1.8 MiB | Valid contract range exceeding proxy cap |
+| **E5 – resource baseline** | API/DB handle 2 MiB safely at expected batch rates | Retain quotas/CPU/item caps before raising edge |
+| **E6 – staging tests** | 2 MiB passes, >2 MiB rejected, 1,000-event cap works | Policy alignment verified in test scope |
 
-Đây là **case giả định**, không phải dữ liệu production. Cần xác minh **bytes đang đo theo encoded hay decoded representation**, vì một số thiết bị có thể nén telemetry.
+This is a **synthetic case**, not production data. Confirm whether **bytes are measured encoded or decoded**, since some devices compress telemetry.
 
-### 16.3. Cách xử lý
+### 16.3. Resolution
 
-1. Xác định **route, method và body representation** của contract, không đổi global limit tùy tiện.
-2. Cấu hình **ngoại lệ hẹp cho /api/telemetry/batch**, vẫn giữ baseline nhỏ cho các endpoint khác.
-3. Kiểm tra backend có **decoded-size, event-count và per-device quotas**, không chỉ dựa vào 2 MiB.
-4. Test payload đúng ngưỡng, dưới và trên ngưỡng, có Content-Length, không biết trước độ dài, compressed nếu hỗ trợ.
-5. Triển khai canary, đo 413 và metrics backend, giám sát **giảm false positive** mà không tăng OOM/CPU.
-6. Cập nhật API documentation và SDK batching/retry behavior; 413 không nên được retry y hệt vô hạn.
+1. Confirm **route, method, and body representation** in the contract rather than changing global limits.
+2. Add a **narrow exception for `/api/telemetry/batch`**, keeping tight baselines on other endpoints.
+3. Verify the backend enforces **decoded-size, event-count, and per-device quotas**, not just 2 MiB.
+4. Test payloads right below, at, and above thresholds, with `Content-Length`, unknown length, and compression if supported.
+5. Roll out canary, track 413s and backend metrics, confirming **fewer false positives** without OOM/CPU spikes.
+6. Update API docs and SDK batching/retry behavior; 413s should not retry identically forever.
 
-**Bài học:** giới hạn đúng phải theo **contract và sức chịu tải của backend**, không chỉ copy một cấu hình tối thiểu cho mọi route.
+**Lesson:** proper limits follow **contracts and backend capacity**, rather than copying one minimal cap across every route.
 
-## 17. Case study: payload nén nhỏ làm parser quá tải
+## 17. Case Study: Small Compressed Payload Overwhelms Parser
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một API cho phép **Content-Encoding: gzip** để tiết kiệm bandwidth. Proxy giới hạn body truyền trên mạng ở **1 MiB**, nhưng ứng dụng giải nén body mà không kiểm tra bytes decoded. Một request dưới 100 KiB tạo dữ liệu nhiều chục MiB, làm độ trễ/GC tăng và gây áp lực bộ nhớ khi nhiều request đồng thời.
+An API enables **`Content-Encoding: gzip`** to save bandwidth. The proxy caps wire bodies at **1 MiB**, yet the app decompresses without checking decoded bytes. A request under 100 KiB expands into tens of MiB, spiking latency/GC and memory pressure under concurrent requests.
 
-### 17.2. Dòng điều tra
+### 17.2. Investigation Flow
 
 ~~~mermaid
 flowchart TD
     A["Encoded body < 1 MiB"] --> B["Proxy body size check: PASS"]
     B --> C["Application decompress"]
-    C --> D["Decoded bytes rất lớn"]
+    C --> D["Decoded bytes very large"]
     D --> E["JSON parser + object allocation"]
     E --> F["CPU/RAM pressure / queue latency"]
     F --> G["Service degradation"]
-    D -. "Chặn bằng decoded-size budget" .-> M["Mitigation"]
+    D -. "Block via decoded-size budget" .-> M["Mitigation"]
     E -. "Depth/items/time limits" .-> M
     A -. "Concurrency/bytes quota" .-> M
 ~~~
 
-### 17.3. Giải pháp có kiểm soát
+### 17.3. Controlled Mitigation
 
-- Xác định application có thực sự cần nhận compressed request bodies không; nếu không, **từ chối Content-Encoding không được hỗ trợ** theo hợp đồng.
-- Nếu cần, dùng **streaming decompressor** và dừng khi vượt **max decoded bytes**.
-- Đặt **time/CPU, JSON depth, item count** và ngân sách bộ nhớ hợp lý.
-- Giới hạn tổng **concurrent decompression operations** để tránh khuếch đại áp lực.
-- Từ chối/quarantine request trước khi tạo side effects; cleanup buffers/file tạm.
-- Có telemetry riêng cho compressed và decoded size, không suy luận từ Content-Length.
+- Determine whether the app truly needs compressed request bodies; if not, **reject unsupported `Content-Encoding`** per contract.
+- If needed, use a **streaming decompressor** that aborts upon breaching **max decoded bytes**.
+- Enforce sensible **time/CPU, JSON depth, item count**, and memory budgets.
+- Cap total **concurrent decompression operations** to prevent pressure amplification.
+- Reject/quarantine before side effects; clean up buffers/temp files.
+- Emit separate telemetry for compressed and decoded sizes rather than inferring from `Content-Length`.
 
-Không chỉ tăng RAM hoặc max body size để giải quyết vấn đề. Giới hạn đầu vào cần được thực thi đúng lớp **sau giải nén và trước parser**.
+Never just add RAM or raise max body size to fix this. Input bounds must execute **post-decompression and pre-parser**.
 
-## 18. Checklist kiểm thử có quyền
+## 18. Authorized Testing Checklist
 
-Các kiểm thử dưới đây áp dụng cho **staging/lab hoặc hệ thống đã được chủ sở hữu cho phép**, có giới hạn requests, bytes, concurrency và thời gian. Không thử các payload gây kiệt quệ tài nguyên trên hệ thống công cộng hoặc bên thứ ba.
+Tests below apply to **staging/labs or systems authorized by owners**, with bounded requests, bytes, concurrency, and duration. Never send resource-exhaustion payloads to public or third-party systems.
 
-| Test | Mô tả an toàn | Kết quả kỳ vọng |
-| --- | --- | --- |
-| **P1 – body nhỏ hợp lệ** | JSON dưới limit, đúng schema | Thành công; ghi đúng policy/request ID |
-| **P2 – sát ngưỡng** | Body đúng limit bytes theo định nghĩa đã ghi | Xử lý đúng; không off-by-one |
-| **N1 – vượt ngưỡng một byte** | Body lớn hơn limit một byte trong fixture | 413 hoặc error mapping theo contract; không tạo side effect |
-| **N2 – Content-Length lớn** | Request test khai và gửi body vượt limit | Reject sớm nếu công nghệ hỗ trợ, không allocate quá mức |
-| **N3 – unknown length / stream** | Staging client gửi body theo kiểu không biết tổng trước | Limit vẫn được thực thi qua bytes thực nhận |
-| **N4 – encoded vs decoded** | Fixture gzip nở lớn, trong phạm vi lab | Decoded cap/ratio/time budget từ chối đúng |
-| **N5 – headers** | Test header list vượt chính sách trong lab | Bị từ chối theo header policy, không nhầm body limit |
-| **N6 – URI/query** | Request target vượt limit staging | 414 hoặc error behavior được xác nhận |
-| **N7 – multipart count** | Nhiều file/fields nhỏ vượt count limit | Parser từ chối, cleanup file tạm |
-| **N8 – per-file size** | Một file part vượt limit đã cấu hình | Không persist file vượt policy |
-| **N9 – JSON nesting/items** | Fixture hợp lệ về bytes nhưng vượt depth/count | Validation từ chối mà không tràn RAM/stack |
-| **P3 – HTTP/2 hoặc H3** | Tập request trong nhiều streams có giới hạn | Body/header limits trên từng stream, aggregate budget hoạt động |
-| **N10 – gRPC/WebSocket** | Message test vượt per-message limit | Từ chối theo protocol, giải phóng session resources |
-| **N11 – direct origin bypass** | Kiểm thử đường truy cập origin nội bộ được cấp quyền | Không thể vượt size policy do bỏ qua edge |
-| **P4 – upload hợp lệ** | Tệp đúng quota, authorization và content policy | Upload/scan/commit đúng, không gián đoạn |
-| **F1 – abort giữa upload** | Client lab đóng kết nối sau một phần body | Temp data được cleanup, quota được hoàn lại đúng |
-| **O1 – logs/alerts** | Một request hợp lệ và một request vượt giới hạn | Ghi đúng policy/hop/status, không lộ secrets |
+| Test | Safe Description | Expected Result |
+|---|---|---|
+| **P1 – valid small body** | JSON below limit, valid schema | Succeeds; logs right policy/request ID |
+| **P2 – exact boundary** | Body at exact documented byte limit | Handled properly; no off-by-one rejection |
+| **N1 – 1 byte over limit** | Fixture 1 byte larger than limit | 413 or contract error mapping; zero side effects |
+| **N2 – large `Content-Length`** | Test request declares and sends over-limit body | Rejected early if supported; no excessive allocation |
+| **N3 – unknown length / stream** | Staging client streams body without upfront length | Limit still enforced via received bytes |
+| **N4 – encoded vs. decoded** | Lab-bounded expanding gzip fixture | Decoded cap/ratio/time budget rejects cleanly |
+| **N5 – headers** | Lab header list exceeding policy | Rejected per header policy, not confused with body limit |
+| **N6 – URI/query** | Staging request target exceeding cap | 414 or documented error behavior verified |
+| **N7 – multipart count** | Many small files/fields exceeding count limit | Parser rejects; temp files cleaned up |
+| **N8 – per-file size** | Single file part exceeding configured cap | Over-limit file not persisted |
+| **N9 – JSON nesting/items** | Small-byte fixture exceeding depth/count | Validation rejects without RAM/stack overflow |
+| **P3 – HTTP/2 or H3** | Bounded multi-stream request batch | Per-stream body/header caps and aggregate budget work |
+| **N10 – gRPC/WebSocket** | Test message exceeding per-message cap | Rejected per protocol; session resources freed |
+| **N11 – direct origin bypass** | Authorized internal origin path test | Cannot bypass edge size policies |
+| **P4 – valid upload** | File within quota, authZ, and content policy | Upload/scan/commit succeeds cleanly |
+| **F1 – mid-upload abort** | Lab client closes connection mid-body | Temp data cleaned up; quota refunded properly |
+| **O1 – logs/alerts** | One valid and one oversized request | Logs record policy/hop/status without leaking secrets |
 
-### 18.1. Những tiêu chí chấp nhận tối thiểu
+### 18.1. Minimum Acceptance Criteria
 
-Một thay đổi size policy đạt yêu cầu khi:
+A size policy change is acceptable when:
 
-- Các route có **định nghĩa kích thước, đơn vị, ownership và ngoại lệ** rõ ràng.
-- Request đúng contract không bị từ chối sai ở bất kỳ hop nào.
-- Request vượt giới hạn được từ chối **trước hoặc trong lúc đọc/parse có ràng buộc**, không chiếm RAM/disk không giới hạn.
-- **Compressed/decoded/multipart/message limits** được kiểm thử ở đúng chặng có xử lý các dạng dữ liệu đó.
-- **HTTP/2/3, gRPC/WebSocket, VPN/private ingress và direct-origin access** không tạo bypass ngoài policy.
-- Tài nguyên tạm và quota được **giải phóng sau abort**, không có partial object được công khai.
-- Có **metrics về 413/431/414 và resource usage**, phân biệt edge/proxy/backend enforcement.
-- Có owner, rollout canary, rollback và tiêu chí theo dõi false positive.
+- Routes declare clear **size definitions, units, ownership, and exceptions**.
+- Contract-compliant requests are never falsely rejected at any hop.
+- Over-limit requests fail **before or during bounded reading/parsing** without unbounded RAM/disk usage.
+- **Compressed/decoded/multipart/message limits** are tested at every layer handling those formats.
+- **HTTP/2/3, gRPC/WebSockets, VPN/private ingresses, and direct-origin paths** leave no policy bypasses.
+- Temp resources and quotas are **freed on abort**, with no partial objects exposed.
+- **Metrics for 413/431/414 and resource usage** distinguish edge/proxy/backend enforcement.
+- Owner, canary rollout, rollback, and false-positive tracking are in place.
 
-## 19. Runbook xử lý lỗi 413 hoặc resource exhaustion
+## 19. Runbook for 413 Errors or Resource Exhaustion
 
-### Bước 1 — Xác định chính xác nơi trả lỗi
+### Step 1 — Pinpoint the Error Source
 
-Thu **request ID, timestamp, method/route, status, content type/encoding và hop log**. Kiểm tra CDN/WAF, reverse proxy, API gateway, application và storage. Nếu API không thấy request, có thể đã bị từ chối sớm ở proxy.
+Gather **request ID, timestamp, method/route, status, content type/encoding, and hop logs**. Check CDN/WAF, reverse proxy, API gateway, app, and storage. If the app never saw the request, an upstream proxy rejected it early.
 
-### Bước 2 — Phân biệt loại limit
+### Step 2 — Identify the Limit Type
 
-Đó là **body**, **header**, **URI**, **multipart file**, **decoded payload**, **gRPC message** hay **quota theo tenant**? Nếu client thấy 413 nhưng body nhỏ, kiểm tra header/request-framing, bytes thực nhận, middleware, encoding và rule route cụ thể.
+Is it **body**, **header**, **URI**, **multipart file**, **decoded payload**, **gRPC message**, or **tenant quota**? If a client gets 413 on a small body, inspect header/framing, actual received bytes, middleware, encoding, and route-specific rules.
 
-### Bước 3 — Đối chiếu contract với config
+### Step 3 — Compare Contract Against Config
 
-So sánh **accepted representation** và hạn mức tại từng hop. Một tầng đo decoded body có thể lớn hơn encoded bytes ở edge. Kiểm tra thay đổi phiên bản hoặc cấu hình được triển khai theo canary.
+Compare **accepted representations** and caps at every hop. A downstream tier measuring decoded body can exceed an edge tier measuring encoded bytes. Check recent version changes or canary rollouts.
 
-### Bước 4 — Xác minh backend capacity
+### Step 4 — Verify Backend Capacity
 
-Đừng nới limit chỉ để hết 413. Đo **RAM, temporary disk, parser CPU, DB pool, object storage quotas, in-flight requests**; xem liệu backend xử lý ổn định ở kích thước lớn hơn không.
+Do not blindly raise limits just to stop 413s. Measure **RAM, temp disk, parser CPU, DB pools, object storage quotas, and in-flight requests** to confirm the backend handles larger sizes safely.
 
-### Bước 5 — Chọn giải pháp ít rủi ro nhất
+### Step 5 — Choose the Lowest-Risk Fix
 
-Các lựa chọn: **giảm batch size ở client, chia chunk ở application, dùng resumable/direct upload, ngoại lệ hẹp theo route, áp decoded limit** hoặc nâng capacity có kiểm soát. Không mở unlimited trên mọi API và không tắt WAF/IDS vì một endpoint upload cần body lớn.
+Options: **shrink client batch sizes, chunk at the app layer, use resumable/direct uploads, add narrow per-route exceptions, enforce decoded limits**, or scale capacity safely. Never open unlimited caps API-wide or disable WAF/IDS because one upload endpoint needs larger bodies.
 
-### Bước 6 — Kiểm tra lại toàn đường đi
+### Step 6 — Retest the Full Path
 
-Thử request ngay dưới/đúng/trên limit, có/không khai Content-Length, dạng nén nếu được hỗ trợ, multipart, HTTP/2/3 và trường hợp client abort. Xác nhận **không phát sinh side effect khi reject**.
+Test just below, at, and above limits, with/without `Content-Length`, compressed if supported, multipart, HTTP/2/3, and client aborts. Confirm **zero side effects on rejection**.
 
-### Bước 7 — Theo dõi sau thay đổi
+### Step 7 — Post-Change Monitoring
 
-Giám sát 413 rate, client complaints, latency, CPU/RAM/tmp disk, số request xử lý thành công, storage usage và bất thường theo tenant. Ghi **config revision, ticket, owner, phạm vi và điều kiện rollback**.
+Watch 413 rates, client complaints, latency, CPU/RAM/temp disk, successful request counts, storage usage, and per-tenant anomalies. Record **config revision, ticket, owner, scope, and rollback triggers**.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-1. **“Body limit 1 MiB là toàn bộ request không thể lớn hơn 1 MiB.”** Headers, URI, framing và parser overhead không nhất thiết nằm trong body count.
-2. **“Kiểm tra Content-Length là đủ.”** Có request streaming/unknown length và dữ liệu khai sai; phải đo bytes thực nhận.
-3. **“HTTP/2 dùng Transfer-Encoding: chunked như HTTP/1.1.”** H2/H3 có stream framing riêng.
-4. **“Một HTTP/2 connection chỉ có một request.”** Multiplexing cho phép nhiều concurrent streams.
-5. **“client_body_buffer_size là body size hard limit trong NGINX.”** Đây là kích thước buffer, không thay client_max_body_size.
-6. **“client_body_timeout là tổng thời gian upload.”** Trong NGINX nó chủ yếu kiểm tra khoảng không hoạt động khi đọc body.
-7. **“WAF inspection limit bằng request acceptance limit.”** Một số WAF có thể bỏ qua việc inspect phần vượt ngưỡng nhưng vẫn forward, tùy policy.
-8. **“Đặt size limit tại CDN thì origin không cần kiểm tra.”** Direct origin/private ingress có thể bypass edge.
-9. **“Một payload gzip 100 KiB chắc chỉ tốn 100 KiB RAM.”** Giải nén và parse có thể làm dữ liệu lớn hơn nhiều.
-10. **“Multipart tổng 20 MiB tự giới hạn số files và các field.”** Cần count/per-part/depth limits riêng.
-11. **“Tăng limit là luôn khắc phục 413 đúng cách.”** Có thể cần thay hợp đồng client, chia lô hoặc sửa endpoint.
-12. **“413 là rate limiting.”** 413 nói tới request content size; 429 mới liên quan quá nhiều requests/quota theo policy.
-13. **“Không thấy log ở app nghĩa request không hề đến hệ thống.”** Reverse proxy có thể reject trước khi proxy_pass.
-14. **“Chỉ JSON schema validation là đủ chống parser exhaustion.”** Cần giới hạn bytes, depth, item count, time và số request đồng thời.
-15. **“File upload đúng byte limit thì chắc chắn an toàn.”** Còn content validation, malware scanning, storage quota và authorization.
-16. **“Một request bị timeout chắc chắn không tạo dữ liệu.”** Backend có thể còn chạy hoặc đã tạo partial object.
-17. **“Client khai Content-Type: image/png thì có thể tin.”** Cần kiểm tra nội dung thực theo policy.
-18. **“Limit 1 MiB áp được mọi service.”** Telemetry, gRPC stream, upload và REST JSON có nhu cầu khác nhau.
-19. **“Body limit thay cho concurrency/rate limit.”** Nhiều request nhỏ vẫn có thể cạn tài nguyên.
-20. **“Đã có 413 nghĩa storage sạch.”** Nếu request bị reject sau partial write, phải cleanup/rollback.
+1. **"A 1 MiB body limit means no request can exceed 1 MiB."** Headers, URIs, framing, and parser overhead are not always inside body counts.
+2. **"Checking `Content-Length` is enough."** Streaming/unknown-length requests and spoofed lengths exist; count actual received bytes.
+3. **"HTTP/2 uses `Transfer-Encoding: chunked` like HTTP/1.1."** H2/H3 use their own stream framing.
+4. **"One HTTP/2 connection holds one request."** Multiplexing carries many concurrent streams.
+5. **"`client_body_buffer_size` is NGINX's hard body limit."** It sizes the buffer, not `client_max_body_size`.
+6. **"`client_body_timeout` caps total upload duration."** In NGINX it mostly measures read inactivity intervals.
+7. **"WAF inspection limit equals request acceptance limit."** Some WAFs stop inspecting past a limit while still forwarding requests, depending on policy.
+8. **"CDN size limits remove the need for origin checks."** Direct origin/private ingresses can bypass the edge.
+9. **"A 100 KiB gzip payload only takes 100 KiB of RAM."** Decompression and parsing can expand memory vastly.
+10. **"A 20 MiB multipart limit automatically caps file counts and fields."** Enforce count/per-part/depth caps separately.
+11. **"Raising the limit is always the right fix for 413."** Changing client contracts, batching, or endpoint design may be needed.
+12. **"413 is rate limiting."** 413 is request content size; 429 is request rate/quota over time.
+13. **"No app logs means the request never reached the system."** Reverse proxies can reject before `proxy_pass`.
+14. **"JSON schema validation alone stops parser exhaustion."** Also bound bytes, depth, item counts, time, and concurrency.
+15. **"Uploads within byte caps are automatically safe."** Content validation, malware scanning, storage quotas, and AuthZ still apply.
+16. **"A timed-out request definitely wrote no data."** Backends may still run or have written partial objects.
+17. **"Client-sent `Content-Type: image/png` is trustworthy."** Validate actual file content per policy.
+18. **"One 1 MiB cap fits every service."** Telemetry, gRPC streams, uploads, and REST JSON have different needs.
+19. **"Body limits replace concurrency/rate limits."** Many tiny requests can still exhaust resources.
+20. **"Once 413 is returned, storage is clean."** Rejecting after partial writes requires cleanup/rollback.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-### Bài 1 — Tìm giới hạn hiệu lực
+### Exercise 1 — Find the Effective Limit
 
-Một tuyến API có CDN limit **10 MiB**, reverse proxy **4 MiB**, gateway **2 MiB** và application **1 MiB**. Tất cả cùng đo **encoded HTTP body bytes**. Request 1,5 MiB bị chặn ở đâu?
+An API path has CDN limit **10 MiB**, reverse proxy **4 MiB**, gateway **2 MiB**, and application **1 MiB**. All measure **encoded HTTP body bytes**. Where is a 1.5 MiB request blocked?
 
-**Gợi ý:** application nếu các hop trước đều forward và cùng đếm một đại lượng. Hạn mức hiệu lực là 1 MiB; đừng kết luận dựa trên phép min nếu một tầng đo decoded bytes còn tầng khác đo encoded.
+**Hint:** at the application, assuming upstream hops forward and count the same metric. The effective cap is 1 MiB; never use `min` if one tier measures decoded bytes while another measures encoded bytes.
 
-### Bài 2 — Content-Length không có
+### Exercise 2 — Missing `Content-Length`
 
-Một client upload bằng HTTP/1.1 chunked framing và không khai tổng body size trước. Gateway đang chỉ kiểm tra Content-Length. Cần sửa thiết kế nào?
+A client uploads using HTTP/1.1 chunked framing with no upfront total body length. The gateway checks only `Content-Length`. What design change is needed?
 
-**Gợi ý:** giới hạn bytes thực nhận sau HTTP framing trong lúc streaming, có trần buffer/storage, timeout và cleanup. Không cần viết parser chunked mới nếu stack HTTP đã hỗ trợ.
+**Hint:** bound actual received bytes post-HTTP-framing during streaming, with buffer/storage ceilings, timeouts, and cleanup. No custom chunked parser is needed if the HTTP stack handles framing.
 
-### Bài 3 — Payload nén phình to
+### Exercise 3 — Compressed Payload Expansion
 
-Body truyền 80 KiB, sau giải nén là 32 MiB. Edge limit 1 MiB cho encoded body và không giải nén; app dùng 64 MiB RAM để parse. Có vi phạm edge size policy không, và cần control nào?
+Wire body is 80 KiB, expanding to 32 MiB after decompression. The edge caps encoded bodies at 1 MiB without decompressing; the app burns 64 MiB RAM parsing. Was edge policy violated, and what controls are missing?
 
-**Gợi ý:** có thể **không** vi phạm encoded cap, nhưng app cần **decoded-size/ratio/depth/concurrency budgets**. Edge và app phải khai rõ loại bytes mình đo.
+**Hint:** probably **not** violating the encoded cap, yet the app needs **decoded-size/ratio/depth/concurrency budgets**. Edge and app must declare which byte metric they enforce.
 
-### Bài 4 — HTTP/2 stream saturation
+### Exercise 4 — HTTP/2 Stream Saturation
 
-Một connection HTTP/2 duy nhất chứa 50 concurrent requests, mỗi request 1 MiB. Connection limit = 2 có bảo vệ đủ application không?
+One HTTP/2 connection carries 50 concurrent 1 MiB requests. Does a connection limit of 2 adequately protect the app?
 
-**Gợi ý:** không. Cần **per-stream body size**, concurrent stream/request budget, aggregate buffer/upstream limits và service quotas.
+**Hint:** no. Enforce **per-stream body size**, concurrent stream/request budgets, aggregate buffer/upstream caps, and service quotas.
 
-### Bài 5 — Multipart upload
+### Exercise 5 — Multipart Uploads
 
-API cho upload tối đa 5 tệp, mỗi tệp 10 MiB, tối đa 25 MiB total request. Một client gửi 100 tệp 1 KiB. Vì sao vẫn cần từ chối?
+An API permits up to 5 files, 10 MiB each, 25 MiB total request size. A client sends 100 files of 1 KiB each. Why must it still be rejected?
 
-**Gợi ý:** tổng bytes nhỏ nhưng **file count** vượt hợp đồng và gây parser/storage overhead; phải kiểm tra count độc lập với total body bytes.
+**Hint:** total bytes are small yet **file count** breaches the contract and creates parser/storage overhead; enforce part count independently of total bytes.
 
-### Bài 6 — Lỗi 413 sau rollout
+### Exercise 6 — 413 Spike After Rollout
 
-Một ứng dụng telemetry bắt đầu tăng 413 sau khi chuyển sang gateway mới. Contract cho phép 2 MiB, gateway chỉ cho 1 MiB. Có nên nâng toàn bộ API lên 10 MiB để hết lỗi?
+A telemetry app hits 413s after moving to a new gateway. Contract permits 2 MiB, while the gateway allows 1 MiB. Should you raise the entire API to 10 MiB to stop errors?
 
-**Gợi ý:** không. Xác minh contract và backend capacity, áp **ngoại lệ hẹp theo route**; kiểm thử ngưỡng, event count và compression, giữ baseline thấp cho API khác.
+**Hint:** no. Verify contract and backend capacity, grant a **narrow per-route exception**, test thresholds, event counts, and compression, and keep low baselines for other APIs.
 
-### Bài 7 — Thiết kế threat → control → evidence
+### Exercise 7 — Design Threat → Control → Evidence
 
-Cho hệ thống **CDN/WAF → NGINX → API gateway → Java service → object storage**, hỗ trợ REST JSON, GraphQL, gRPC và file upload. Hãy xây dựng ma trận:
+For a **`CDN/WAF → NGINX → API gateway → Java service → object storage`** stack supporting REST JSON, GraphQL, gRPC, and file uploads, map:
 
-- Mỗi route đo **encoded body, decoded body, header/URI, part/message count và parser cost** ở lớp nào?
-- Điểm nào trả **413/431/414**, và làm sao biết response đến từ proxy hay application?
-- Request không có Content-Length, HTTP/2 streams và compressed body được kiểm tra thế nào?
-- Có **rate/concurrency/deadline/storage quotas** nào bổ sung per-request size limit?
-- Làm sao **không lộ secrets** trong logs và xóa partial uploads khi reject?
-- Những **positive/negative/abort tests** nào chứng minh policy đúng với request hợp lệ lẫn trường hợp quá ngưỡng?
+- Which layer measures **encoded body, decoded body, header/URI, part/message count, and parser cost** per route?
+- Which hop emits **413/431/414**, and how do you tell proxy vs. application responses apart?
+- How are missing `Content-Length`, HTTP/2 streams, and compressed bodies enforced?
+- Which **rate/concurrency/deadline/storage quotas** complement per-request size limits?
+- How do you **keep secrets out** of logs and clean up partial uploads on rejection?
+- Which **positive/negative/abort tests** prove policies hold for valid and over-limit requests?
 
-**Gợi ý:** bắt đầu từ dữ liệu đầu vào thực tế và hợp đồng API, chọn limit theo **đơn vị chính xác** và **trust boundary**, rồi thiết kế telemetry để xác minh tại từng hop.
+**Hint:** start from real input shapes and API contracts, choose limits in **exact units** at each **trust boundary**, and design telemetry verifying enforcement hop by hop.
 
-## 22. Checklist triển khai cho đội API, Network và Security
+## 22. Implementation Checklist for API, Network, and Security Teams
 
-| Câu hỏi | Evidence mong đợi |
-| --- | --- |
-| Có inventory route/method và kích thước payload hợp lệ? | API contract, p95/p99 request sizes, owner |
-| Đã định nghĩa encoded, decoded, header, URI và object-count limits? | Policy-as-code có đơn vị và phạm vi |
-| Có bảo vệ khi body không có hoặc có Content-Length không đáng tin? | Streaming limit tests và reject logs |
-| HTTP/2/3 có limit theo stream và aggregate concurrency? | Gateway config, metrics streams/requests |
-| WAF inspect toàn bộ phần payload cần thiết hay có bypass policy? | WAF inspection behavior tests |
-| Direct-origin/private access có cùng size controls? | Network restrictions + negative tests |
-| NGINX client_max_body_size có đúng location? | Config review và 413 tests từng route |
-| client_body_buffer_size/temp disk có quota? | Proxy memory/disk monitoring, cleanup tests |
-| Compressed request có decoded-size/time policy? | Decompression fixture và metrics encoded/decoded |
-| Multipart có per-file/count/field limits? | Upload parser tests và storage quotas |
-| gRPC/WebSocket có per-message và per-stream policy? | Protocol-specific tests |
-| Client có contract và hướng xử lý 413? | SDK documentation, retry budget và batch guidance |
-| Có rate/concurrency/deadline cùng với size limit? | Capacity/overload plan, measured SLO |
-| Logs có request ID, policy ID và nơi trả reject? | SIEM dashboard, sanitized event sample |
-| Có bảo vệ private data trong logs/temporary files? | RBAC, encryption/retention, redaction |
-| Có chủ sở hữu, canary, rollback và theo dõi false positive? | Change ticket, validation report |
+| Question | Expected Evidence |
+|---|---|
+| Inventory exists for routes/methods and valid payload sizes? | API contracts, p95/p99 request sizes, owners |
+| Encoded, decoded, header, URI, and object-count limits defined? | Policy-as-code with units and scope |
+| Missing or untrusted `Content-Length` handled safely? | Streaming limit tests and reject logs |
+| HTTP/2/3 enforce per-stream and aggregate concurrency caps? | Gateway config, stream/request metrics |
+| WAF inspects needed payload portions without silent bypasses? | WAF inspection behavior tests |
+| Direct-origin/private access shares equivalent size controls? | Network restrictions + negative tests |
+| NGINX `client_max_body_size` placed in exact locations? | Config review and per-route 413 tests |
+| `client_body_buffer_size`/temp disk bounded by quotas? | Proxy memory/disk monitoring, cleanup tests |
+| Compressed requests have decoded-size/time policies? | Decompression fixtures and encoded/decoded metrics |
+| Multipart enforces per-file/count/field limits? | Upload parser tests and storage quotas |
+| gRPC/WebSockets enforce per-message and per-stream policies? | Protocol-specific tests |
+| Clients have contracts and 413 guidance? | SDK docs, retry budgets, batching guidance |
+| Rate/concurrency/deadlines paired with size limits? | Capacity/overload plan, measured SLOs |
+| Logs carry request ID, policy ID, and reject source? | SIEM dashboard, sanitized event samples |
+| Private data protected in logs/temp files? | RBAC, encryption/retention, redaction |
+| Owner, canary, rollback, and false-positive tracking exist? | Change ticket, validation report |
 
-## 23. Tổng kết
+## 23. Summary
 
-**Request size limit cho network service** là cơ chế phòng vệ giúp mỗi request chỉ tiêu thụ lượng dữ liệu và tài nguyên phù hợp với **hợp đồng API và năng lực hệ thống**. Để triển khai đúng cần phân biệt **URI, headers, encoded body, decoded body, multipart file/part, gRPC message, WebSocket message và số concurrent HTTP streams**, bởi một con số max body size không bao quát mọi hình thức cạn kiệt tài nguyên.
+**Request size limits for network services** ensure each request consumes only data and resource volumes consistent with **API contracts and system capacity**. Proper implementation distinguishes **URIs, headers, encoded bodies, decoded bodies, multipart files/parts, gRPC messages, WebSocket messages, and concurrent HTTP streams**, because a single max-body number cannot cover every resource-exhaustion vector.
 
-Trong kiến trúc **SECURITY_NETWORK_SECURITY**, nên kiểm soát đầu vào theo nhiều lớp: **CDN/WAF từ chối sớm khi có thể, reverse proxy kiểm tra framing/size/buffer, API gateway áp quota theo route và identity, application giới hạn parser/decoded content, storage kiểm soát tệp và quyền truy cập**. Kết hợp size limits với **rate limiting, connection/concurrency controls, timeouts, backpressure, IDS/IPS và giám sát mạng** để không bỏ sót các request nhỏ nhưng nhiều hoặc request lớn và chậm.
+In a **SECURITY_NETWORK_SECURITY** architecture, enforce layered input controls: **CDN/WAF rejecting early where possible, reverse proxies checking framing/size/buffers, API gateways applying per-route and per-identity quotas, applications bounding parsers/decoded content, and storage enforcing file and access rules**. Pair size limits with **rate limiting, connection/concurrency controls, timeouts, backpressure, IDS/IPS, and network monitoring** so neither high-rate small requests nor slow oversized ones slip through.
 
-Một chính sách được xem là hiệu quả khi **request hợp lệ được phục vụ đúng SLO**, **request vượt ngưỡng bị chặn và giải phóng tài nguyên an toàn**, **không có đường bypass ngoài chính sách**, và **có đủ log, metrics, tests cùng owner để chứng minh nơi giới hạn được áp dụng và xử lý những ngoại lệ hợp lệ**.
+A policy succeeds when **legitimate requests meet SLOs**, **over-limit requests are blocked and safely release resources**, **no bypass paths exist**, and **logs, metrics, tests, and owners prove where limits apply and govern valid exceptions**.

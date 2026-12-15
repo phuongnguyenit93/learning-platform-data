@@ -1,181 +1,181 @@
-# Keycloak là gì và các bài toán quản lý truy cập, danh tính
+# What Is Keycloak and What Identity and Access Management Problems Does It Solve
 
-## 1. Từ màn hình đăng nhập đến quản lý danh tính tập trung
+## 1. From Login Screens to Centralized Identity Management
 
-Một doanh nghiệp có cổng nhân viên, ứng dụng bán hàng, hệ thống báo cáo và ứng dụng di động. Nếu mỗi ứng dụng tự quản lý tài khoản, một nhân viên có thể có bốn mật khẩu, bốn quy trình đặt lại mật khẩu và bốn nơi cần khóa khi nghỉ việc. Khi doanh nghiệp bổ sung xác thực nhiều yếu tố, từng nhóm phát triển phải sửa ứng dụng của mình. Những chính sách giống nhau dễ bị triển khai khác nhau.
+An enterprise has an employee portal, a sales application, a reporting system, and a mobile app. If each application manages accounts on its own, one employee might have four passwords, four password reset workflows, and four places that must be locked when they leave the company. When the organization adds multi-factor authentication, each development team has to modify its own application. The same policies can easily end up implemented differently.
 
-**Keycloak là nền tảng Identity and Access Management — IAM — mã nguồn mở**, cung cấp các khả năng quản lý danh tính, xác thực và thông tin phục vụ kiểm soát truy cập. Keycloak hỗ trợ đăng nhập một lần, kết nối nhà cung cấp danh tính bên ngoài, liên kết kho người dùng và các giao thức OpenID Connect, OAuth 2.0, SAML. Các năng lực này được giới thiệu trên [trang chính thức Keycloak](https://www.keycloak.org/).
+**Keycloak is an open-source Identity and Access Management (IAM) platform** that provides identity management, authentication, and information used for access control. Keycloak supports single sign-on, connecting external identity providers, user store federation, and the OpenID Connect, OAuth 2.0, and SAML protocols. These capabilities are introduced on the [official Keycloak website](https://www.keycloak.org/).
 
-Trong kiến trúc sử dụng Keycloak, ứng dụng có thể chuyển việc đăng nhập cho một hệ thống danh tính chung. Ứng dụng nhận kết quả theo giao thức đã thống nhất rồi áp dụng quy tắc nghiệp vụ của mình. Cách tích hợp dựa trên giao thức cho phép các hệ thống dùng công nghệ khác nhau cùng sử dụng một nền tảng IAM; [hướng dẫn tích hợp chính thức](https://www.keycloak.org/securing-apps/overview) mô tả việc bảo vệ ứng dụng và dịch vụ thông qua các giao thức chuẩn.
+In an architecture that uses Keycloak, applications can delegate login to a shared identity system. Each application receives the result over an agreed protocol and then applies its own business rules. This protocol-based integration allows systems built on different technologies to share a single IAM platform; the [official Securing Applications and Services guide](https://www.keycloak.org/securing-apps/overview) describes protecting applications and services through standard protocols.
 
-Ví dụ xuyên suốt bài học là một nền tảng thương mại gồm:
+The running example throughout this lesson is a commerce platform consisting of:
 
-- Cổng khách hàng để xem và tạo đơn hàng.
-- Cổng nhân viên để hỗ trợ khách hàng.
-- API đơn hàng để xử lý yêu cầu.
-- Tác vụ nền để đồng bộ trạng thái vận chuyển.
+- A customer portal for viewing and creating orders.
+- An employee portal for assisting customers.
+- An order API for processing requests.
+- A background job for synchronizing shipping status.
 
-Bài toán danh tính chung là xác định chủ thể đang truy cập, chủ thể đã xác thực như thế nào và thông tin nào đáng tin để ứng dụng đưa ra quyết định.
+The common identity problem is identifying which principal is accessing the system, how that principal authenticated, and which information is trustworthy for the application to make a decision.
 
-## 2. Phân biệt danh tính, xác thực và phân quyền
+## 2. Distinguishing Identity, Authentication, and Authorization
 
-Ba khái niệm liên quan nhưng trả lời các câu hỏi khác nhau.
+These three concepts are related but answer different questions.
 
-| Khái niệm | Câu hỏi | Ví dụ trên nền tảng thương mại |
+| Concept | Question | Example in the commerce platform |
 |---|---|---|
-| Danh tính — identity | Chủ thể là ai trong hệ thống? | Khách hàng có mã định danh ổn định; tác vụ đồng bộ có danh tính dịch vụ |
-| Xác thực — authentication | Chủ thể chứng minh danh tính bằng cách nào? | Nhân viên dùng mật khẩu và yếu tố bổ sung |
-| Phân quyền — authorization | Chủ thể được thực hiện thao tác nào trên tài nguyên nào? | Nhân viên hỗ trợ được xem đơn hàng nhưng không được duyệt hoàn tiền |
+| Identity | Who is the principal in the system? | A customer has a stable identifier; the sync job has a service identity |
+| Authentication | How does the principal prove its identity? | An employee uses a password and an additional factor |
+| Authorization | Which action is the principal allowed to perform on which resource? | A support agent can view orders but cannot approve refunds |
 
-Email, tên hiển thị và mã định danh không có cùng vai trò. Email có thể thay đổi; tên hiển thị có thể trùng. Trong thiết kế ứng dụng, khóa liên kết tài khoản nên dựa trên định danh ổn định theo nhà phát hành danh tính, thay vì mặc định email là khóa duy nhất vĩnh viễn.
+Email addresses, display names, and identifiers do not serve the same role. An email address can change; display names can collide. In application design, the account linkage key should rely on a stable identifier scoped by the identity issuer, rather than assuming email is a permanent unique key.
 
-Xác thực thành công cũng chưa đủ để cho phép một thao tác. Người dùng có thể đăng nhập hợp lệ nhưng vẫn không được xem đơn hàng của người khác. Một quyết định truy cập thường cần cả hai nhóm thông tin:
+Successful authentication is also not enough to permit an operation. A user can log in validly and still not be allowed to view someone else's order. An access decision usually requires both groups of information:
 
 ```text
-Thông tin danh tính: người gọi là customer-17, đã đăng nhập, có role customer
-Thông tin nghiệp vụ: đơn hàng order-92 thuộc customer-23
-Kết quả: từ chối truy cập vì người gọi không sở hữu đơn hàng
+Identity information: caller is customer-17, logged in, has role customer
+Business information: order order-92 belongs to customer-23
+Result: access denied because the caller does not own the order
 ```
 
-Keycloak tham gia cung cấp và quản trị thông tin danh tính. Nơi bảo vệ tài nguyên phải thực thi quyết định phân quyền tương ứng; việc giao diện ẩn một nút không thay thế được kiểm tra ở API.
+Keycloak participates in providing and administering identity information. The component protecting a resource must enforce the corresponding authorization decision; hiding a button in the UI does not replace server-side checks in the API.
 
-## 3. Keycloak đứng ở đâu trong kiến trúc?
+## 3. Where Does Keycloak Sit in the Architecture?
 
-Sơ đồ dưới đây là một kiến trúc minh họa, không phải cấu hình bắt buộc cho mọi hệ thống:
+The diagram below is an illustrative architecture, not a mandatory configuration for every system:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> W[Cổng khách hàng hoặc nhân viên]
-    W -->|Chuyển trình duyệt đến đăng nhập| K[Keycloak]
-    K -->|Có thể ủy thác xác thực| I[Nhà cung cấp danh tính bên ngoài]
-    K -->|Có thể liên kết người dùng| L[LDAP hoặc Active Directory]
-    K -->|Kết quả theo giao thức| W
-    W -->|Yêu cầu có thông tin xác thực truy cập| A[API đơn hàng]
-    A --> P[Kiểm tra quyền và dữ liệu nghiệp vụ]
+    U[User] --> W[Customer or employee portal]
+    W -->|Redirects browser to log in| K[Keycloak]
+    K -->|May delegate authentication| I[External identity provider]
+    K -->|May federate users| L[LDAP or Active Directory]
+    K -->|Protocol result| W
+    W -->|Request with access credentials| A[Order API]
+    A --> P[Check permissions and business data]
 ```
 
-Các bên có trách nhiệm khác nhau:
+Each party has different responsibilities:
 
-- **Keycloak:** xử lý luồng đăng nhập đã cấu hình, quản lý danh tính và phiên, phát hành thông tin theo giao thức.
-- **Ứng dụng:** khởi tạo đúng luồng, kiểm tra kết quả đăng nhập và quản lý trạng thái ứng dụng phù hợp.
-- **API:** xác minh thông tin xác thực dành cho mình và kiểm tra quyền trên từng yêu cầu cần bảo vệ.
-- **Kho dữ liệu nghiệp vụ:** lưu đơn hàng, giao dịch và các quan hệ sở hữu phục vụ kiểm tra quyền.
+- **Keycloak:** handles the configured login flow, manages identities and sessions, and issues protocol-compliant assertions or tokens.
+- **Application:** initiates the proper flow, validates the login result, and manages appropriate application state.
+- **API:** verifies credentials intended for it and enforces permissions on every protected request.
+- **Business data store:** stores orders, transactions, and ownership relationships used for permission checks.
 
-Keycloak không cần nằm giữa mọi gói tin gửi tới API. Chẳng hạn, với access token dạng JWT và cơ chế xác minh chữ ký cục bộ, API có thể kiểm tra token bằng khóa công khai phù hợp. Cách này kéo theo yêu cầu xử lý thời hạn token, cập nhật khóa và thay đổi quyền; đây là các quyết định kiến trúc cần được làm rõ khi thiết kế.
+Keycloak does not need to sit in the path of every packet sent to the API. For example, with JWT access tokens and local signature verification, an API can validate tokens using the appropriate public key. This approach introduces requirements for handling token expiration, key rotation, and permission changes; these are architectural decisions that must be clarified during design.
 
-## 4. Những đối tượng cần hiểu ngay từ đầu
+## 4. Objects You Need to Understand Right from the Start
 
-Một mô hình khái niệm ngắn giúp đọc cấu hình mà không nhầm phạm vi:
+A short conceptual model helps you read configurations without confusing scopes:
 
-| Đối tượng | Ý nghĩa | Cách hiểu trong ví dụ |
+| Object | Meaning | Interpretation in the example |
 |---|---|---|
-| Realm | Miền quản lý người dùng, client, vai trò và chính sách xác thực | Miền danh tính cho một hệ thống hoặc một ranh giới quản trị đã chọn |
-| User | Tài khoản người dùng | Khách hàng hoặc nhân viên |
-| Client | Ứng dụng hay dịch vụ đăng ký tương tác với Keycloak | Cổng nhân viên, ứng dụng di động, API tùy thiết kế |
-| Role | Vai trò dùng để biểu diễn quyền hoặc trách nhiệm | `customer`, `support-agent`, `refund-approver` |
-| Group | Nhóm tổ chức người dùng | Nhóm hỗ trợ khu vực miền Nam |
-| Session | Trạng thái liên quan một lần đăng nhập và các ứng dụng tham gia | Phiên SSO của nhân viên trên trình duyệt |
-| Identity provider | Hệ thống có thể xác thực danh tính | Nhà cung cấp danh tính của đối tác |
+| Realm | Management domain for users, clients, roles, and authentication policies | An identity domain for a system or a chosen administrative boundary |
+| User | User account | Customer or employee |
+| Client | Application or service registered to interact with Keycloak | Employee portal, mobile app, or API depending on design |
+| Role | Role used to represent permissions or responsibilities | `customer`, `support-agent`, `refund-approver` |
+| Group | Group organizing users | Southern region support team |
+| Session | State associated with a login and the participating applications | An employee's browser SSO session |
+| Identity provider | System capable of authenticating identities | A partner's identity provider |
 
-Các thuật ngữ này được mô tả chi tiết trong [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html). Bảng trên chỉ đặt chúng vào một ví dụ học tập.
+These terms are described in detail in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html). The table above merely places them into a learning example.
 
-Một role không nên được hiểu đơn giản là tên màn hình được phép mở. Với `refund-approver`, yêu cầu thật có thể là duyệt hoàn tiền trong đúng đơn vị, dưới một hạn mức và không được tự duyệt yêu cầu do mình tạo. Role biểu diễn một phần thông tin; các điều kiện còn lại cần mô hình quyền và dữ liệu phù hợp.
+A role should not be understood simply as the name of a screen allowed to be opened. For `refund-approver`, the real requirement might be approving refunds within the right organizational unit, under a monetary limit, and without self-approving a request the user created. A role represents part of the information; the remaining conditions require an appropriate permission and data model.
 
-Một group cũng không tự động tạo ranh giới tenant an toàn. Nếu dùng nhóm để tổ chức người dùng của các khách hàng doanh nghiệp, ứng dụng vẫn phải xác định tenant của tài nguyên và kiểm tra người gọi được phép hoạt động trong tenant đó.
+A group also does not automatically create a secure tenant boundary. If groups are used to organize users of enterprise customers, the application must still determine the resource's tenant and check that the caller is permitted to operate within that tenant.
 
-## 5. Các bài toán Keycloak giúp giải quyết
+## 5. Problems Keycloak Helps Solve
 
-### 5.1. Đăng nhập một lần cho nhiều ứng dụng
+### 5.1. Single Sign-On Across Multiple Applications
 
-Nhân viên đăng nhập cổng hỗ trợ rồi mở hệ thống báo cáo. Khi các ứng dụng cùng tham gia miền SSO phù hợp và phiên còn hiệu lực, lần chuyển đến hệ thống danh tính có thể hoàn tất mà không yêu cầu nhập lại thông tin đăng nhập.
+An employee logs into the support portal and then opens the reporting system. When both applications participate in an appropriate SSO domain and the session is still valid, the redirect to the identity system can complete without prompting for credentials again.
 
-SSO giúp giảm số lần nhập mật khẩu, nhưng mỗi ứng dụng vẫn có thể giữ phiên riêng. Vì vậy, khi thiết kế đăng xuất cần phân biệt phiên tại Keycloak, phiên của ứng dụng và các token đã phát hành. Không nên suy luận rằng một thao tác đăng xuất luôn làm mọi bản sao access token mất hiệu lực ngay lập tức.
+SSO reduces how often passwords are entered, yet each application may still maintain its own session. Therefore, when designing logout, you must distinguish the Keycloak session, the application session, and already-issued tokens. You should not infer that a logout action always invalidates every copy of an access token immediately.
 
-### 5.2. Chính sách xác thực chung
+### 5.2. Shared Authentication Policies
 
-Thay vì để từng ứng dụng tự đặt quy trình đăng nhập, hệ thống có thể quản trị tập trung các yêu cầu xác thực. Ví dụ học tập: nhân viên thông thường dùng một chính sách, còn thao tác quản trị nhạy cảm yêu cầu mức xác thực cao hơn.
+Instead of having each application define its own login procedure, the system can centrally administer authentication requirements. Learning example: regular employees use one policy, while sensitive administrative actions require a higher level of authentication.
 
-Điểm quan trọng khi phân tích yêu cầu là xác định **ai cần xác thực mạnh hơn, khi nào và với bằng chứng nào**. Chỉ ghi “bật MFA” chưa diễn tả đủ trải nghiệm đăng ký yếu tố, khôi phục truy cập và quy trình hỗ trợ tài khoản mất yếu tố.
+The key point during requirements analysis is determining **who needs stronger authentication, when, and with what evidence**. Simply writing "enable MFA" does not sufficiently specify the factor enrollment experience, access recovery, and support workflow for accounts that lose a factor.
 
-### 5.3. Kết nối nguồn danh tính hiện có
+### 5.3. Connecting Existing Identity Sources
 
-Hai nhu cầu dễ bị gọi chung là “đăng nhập bằng hệ thống khác”:
+Two needs are easily lumped together under "log in with another system":
 
-- **Identity brokering:** Keycloak chuyển quá trình xác thực sang một nhà cung cấp danh tính bên ngoài rồi tiếp nhận kết quả.
-- **User federation:** Keycloak kết nối với nguồn người dùng như LDAP hoặc Active Directory để sử dụng danh tính hiện có.
+- **Identity brokering:** Keycloak delegates the authentication process to an external identity provider and then receives the result.
+- **User federation:** Keycloak connects to a user store such as LDAP or Active Directory to use existing identities.
 
-Keycloak hỗ trợ hai hướng này; phần giới thiệu của [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html) phân biệt các năng lực brokering và federation.
+Keycloak supports both approaches; the introduction of the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html) distinguishes brokering and federation capabilities.
 
-Ví dụ, doanh nghiệp đã quản lý nhân viên trong thư mục tập trung có thể muốn giữ nguồn đó làm nơi quản trị chính. Một đối tác đã có nhà cung cấp OIDC riêng lại cần một quan hệ tin cậy giữa hai hệ thống. Lựa chọn phải bắt đầu từ nguồn danh tính và chủ sở hữu vòng đời tài khoản.
+For example, an enterprise that already manages employees in a central directory may want to keep that source as the primary administration point. A partner that already has its own OIDC provider instead needs a trust relationship between the two systems. The choice must start from the identity source and the owner of the account lifecycle.
 
-### 5.4. Quản trị vai trò và nhóm nhất quán
+### 5.4. Consistent Role and Group Administration
 
-Một nhóm hỗ trợ có thể được gán vai trò chung thay vì gán từng quyền lặp lại cho từng thành viên. Khi nhân viên chuyển bộ phận, thay đổi quan hệ nhóm giúp giảm thao tác thủ công.
+A support group can be assigned shared roles instead of repeatedly assigning individual permissions to each member. When an employee transfers departments, changing group membership reduces manual work.
 
-Tuy nhiên, cần phân biệt trạng thái cấu hình hiện tại với thông tin đã nằm trong token được phát hành trước đó. Nếu API chỉ đọc quyền từ token còn hạn, việc đổi role trong hệ thống danh tính chưa chắc lập tức thay đổi kết quả của mọi yêu cầu. Yêu cầu thu hồi quyền nhanh cần được thiết kế cùng chiến lược phiên và token.
+However, you must distinguish current configuration state from information already embedded in previously issued tokens. If an API only reads permissions from an unexpired token, changing a role in the identity system may not immediately change the outcome of every request. Requirements for fast permission revocation must be designed alongside session and token strategies.
 
-### 5.5. Quản lý vòng đời tài khoản và phiên
+### 5.5. Account and Session Lifecycle Management
 
-Danh tính có vòng đời: được tạo, được cấp quyền, thay đổi trách nhiệm, bị tạm khóa hoặc ngừng hoạt động. Với ví dụ nhân viên nghỉ việc, quy trình cần trả lời:
+An identity has a lifecycle: created, granted permissions, responsibilities changed, temporarily locked, or deactivated. In the employee offboarding example, the workflow must answer:
 
-1. Nguồn nào phát sinh sự kiện nghỉ việc?
-2. Tài khoản được khóa ở đâu và đồng bộ theo cơ chế nào?
-3. Phiên hiện tại được xử lý thế nào?
-4. Các dịch vụ đang chấp nhận token cũ trong bao lâu?
-5. Có bằng chứng nào chứng minh việc thu hồi truy cập đã hoàn tất?
+1. Which source originates the offboarding event?
+2. Where is the account locked and through what mechanism is it synchronized?
+3. How are active sessions handled?
+4. For how long do services continue accepting old tokens?
+5. What evidence proves that access revocation has completed?
 
-Một nền tảng IAM tập trung giúp tổ chức các thao tác này, nhưng tính đầy đủ vẫn phụ thuộc vào quy trình và cách các ứng dụng tích hợp.
+A centralized IAM platform helps organize these operations, but completeness still depends on processes and how applications integrate.
 
-### 5.6. Danh tính cho dịch vụ tự động
+### 5.6. Identities for Automated Services
 
-Không phải mọi chủ thể đều là người dùng trên trình duyệt. Tác vụ đồng bộ vận chuyển cần truy cập API bằng danh tính dịch vụ và quyền giới hạn theo công việc của nó.
+Not every principal is a human user in a browser. A shipping sync job needs to access the API using a service identity with permissions scoped to its job.
 
-Trong mô hình này cần phân biệt quyền của dịch vụ với quyền của người dùng mà dịch vụ có thể thay mặt. Tài khoản quản trị dùng chung cho mọi tác vụ sẽ làm mất khả năng giới hạn phạm vi và truy vết trách nhiệm.
+In this model, you must distinguish the service's own permissions from the permissions of a user on whose behalf a service might act. A shared admin account used for all jobs eliminates the ability to restrict scope and audit accountability.
 
-## 6. OIDC, OAuth 2.0 và SAML liên quan thế nào?
+## 6. How Do OIDC, OAuth 2.0, and SAML Relate?
 
-| Giao thức | Trọng tâm cần nhớ khi nhập môn |
+| Protocol | Key focus to remember as a beginner |
 |---|---|
-| OAuth 2.0 | Khuôn khổ ủy quyền truy cập tài nguyên; access token được dùng để truy cập tài nguyên phù hợp |
-| OpenID Connect — OIDC | Lớp danh tính xây dựng trên OAuth 2.0, cho phép client xác minh thông tin xác thực người dùng |
-| SAML 2.0 | Trao đổi thông tin xác thực và thuộc tính bằng assertion theo giao thức SAML |
+| OAuth 2.0 | Resource access authorization framework; an access token is used to access appropriate resources |
+| OpenID Connect — OIDC | Identity layer built on OAuth 2.0, enabling clients to verify user authentication information |
+| SAML 2.0 | Exchange of authentication and attribute information using assertions under the SAML protocol |
 
-OIDC định nghĩa ID token cho thông tin về quá trình xác thực và danh tính người dùng. Access token có mục đích truy cập tài nguyên. Hai loại token có đối tượng nhận và quy tắc kiểm tra khác nhau; API không nên mặc định nhận ID token thay cho access token. Đây là sự phân biệt cốt lõi trong [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
+OIDC defines the ID token for information about the authentication event and the user's identity. An access token is intended for accessing resources. The two token types have different audiences and validation rules; an API should not accept an ID token in place of an access token by default. This is a core distinction in [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
 
-Một luồng đăng nhập OIDC minh họa ở mức khái niệm:
+An illustrative OIDC login flow at the conceptual level:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Ứng dụng
+    actor U as User
+    participant C as Application
     participant K as Keycloak
     participant A as API
-    U->>C: Mở trang cần đăng nhập
-    C->>K: Khởi tạo yêu cầu xác thực qua trình duyệt
-    K->>U: Thực hiện xác thực theo chính sách
-    K-->>C: Trả authorization code qua trình duyệt
-    C->>K: Đổi code lấy token theo cấu hình client
-    K-->>C: Trả token
-    C->>A: Gọi API kèm access token
-    A->>A: Kiểm tra token và quyền trên tài nguyên
-    A-->>C: Kết quả được phép hoặc từ chối
+    U->>C: Open page requiring login
+    C->>K: Initiate authentication request via browser
+    K->>U: Perform authentication according to policy
+    K-->>C: Return authorization code via browser
+    C->>K: Exchange code for tokens per client config
+    K-->>C: Return tokens
+    C->>A: Call API with access token
+    A->>A: Validate token and resource permissions
+    A-->>C: Allowed or denied result
 ```
 
-Sơ đồ lược bỏ các tham số và kiểm tra giao thức để tập trung vào trách nhiệm. Khi triển khai, ứng dụng phải dùng thư viện giao thức phù hợp và thực hiện đầy đủ các kiểm tra cần thiết. Việc chọn loại ứng dụng, cách bảo vệ code, nơi lưu token và cách xác minh token là nội dung thiết kế tiếp theo, không thể suy ra chỉ từ tên giao thức.
+The diagram omits protocol parameters and checks to focus on responsibilities. In implementation, the application must use a proper protocol library and perform all required validations. Choosing the application type, protecting the code, where to store tokens, and how to validate tokens are subsequent design topics and cannot be deduced solely from the protocol name.
 
-## 7. Phân chia trách nhiệm qua một yêu cầu cụ thể
+## 7. Splitting Responsibilities Through a Concrete Request
 
-Giả sử nhân viên Lan có vai trò `support-agent` và gửi yêu cầu đọc đơn hàng `order-92`.
+Suppose employee Lan has the `support-agent` role and sends a request to read order `order-92`.
 
-| Bước | Câu hỏi phải trả lời | Nơi có thông tin phù hợp |
+| Step | Question to answer | Where the appropriate information lives |
 |---|---|---|
-| Xác thực | Người dùng đã chứng minh danh tính theo chính sách chưa? | Hệ thống danh tính và luồng xác thực |
-| Kiểm tra thông tin truy cập | Token hợp lệ, còn hạn và dành cho API này không? | Bộ phận bảo vệ API |
-| Quyền chức năng | `support-agent` có được đọc đơn hàng không? | Chính sách quyền đã định nghĩa |
-| Quyền dữ liệu | Lan có được xem đơn hàng thuộc đơn vị này không? | Dữ liệu nghiệp vụ và ngữ cảnh truy cập |
-| Ghi nhận | Có thể truy vết ai đã xem dữ liệu và khi nào không? | Nhật ký ứng dụng kết hợp sự kiện danh tính |
+| Authentication | Has the user proven identity according to policy? | Identity system and authentication flow |
+| Access credential check | Is the token valid, unexpired, and intended for this API? | API protection layer |
+| Functional permission | Is `support-agent` allowed to read orders? | Defined permission policy |
+| Data permission | Is Lan allowed to view orders belonging to this organizational unit? | Business data and access context |
+| Auditing | Can we trace who viewed the data and when? | Application logs combined with identity events |
 
-Ví dụ giả mã độc lập ngôn ngữ:
+Language-agnostic pseudocode example:
 
 ```text
 readOrder(request):
@@ -187,33 +187,33 @@ readOrder(request):
     return allowedOrderFields(order, identity)
 ```
 
-Giả mã cho thấy kiểm tra danh tính là một mắt xích trong kiểm soát truy cập. Trường hợp Lan đăng nhập thành công nhưng thuộc đơn vị khác vẫn phải bị từ chối nếu chính sách không cho phép.
+The pseudocode shows that identity verification is one link in the access control chain. If Lan logs in successfully but belongs to a different unit, the request must still be denied if the policy does not allow it.
 
-## 8. Khi nào mô hình tập trung đem lại giá trị?
+## 8. When Does a Centralized Model Bring Value?
 
-Trong ví dụ thương mại, lợi ích rõ hơn khi có nhiều ứng dụng, nhiều nhóm phát triển hoặc nhiều nguồn danh tính. Chính sách dùng chung và khả năng tích hợp theo giao thức giúp giảm việc giải quyết lặp lại một bài toán ở nhiều nơi.
+In the commerce example, the benefits are clearer when there are multiple applications, multiple development teams, or multiple identity sources. Shared policies and protocol-based integration reduce solving the same problem repeatedly in many places.
 
-Đổi lại, nền tảng danh tính trở thành thành phần hạ tầng quan trọng. Nhóm triển khai phải tính đến vận hành, sao lưu, nâng cấp, giám sát và khả năng phục hồi. Việc một API kiểm tra JWT cục bộ tiếp tục phục vụ được trong một khoảng thời gian không có nghĩa toàn hệ thống không phụ thuộc vào Keycloak: đăng nhập mới, cấp token mới hoặc thao tác quản trị vẫn có thể cần dịch vụ này.
+In return, the identity platform becomes critical infrastructure. The implementation team must plan for operations, backups, upgrades, monitoring, and recovery capability. The fact that an API validating JWTs locally can continue serving for a period does not mean the whole system is independent of Keycloak: new logins, new token issuance, or administrative operations may still require the service.
 
-Khi đánh giá một dự án, có thể bắt đầu bằng các câu hỏi cụ thể:
+When evaluating a project, you can start with concrete questions:
 
-- Có bao nhiêu ứng dụng cùng dùng danh tính và chính sách?
-- Ai sở hữu dữ liệu người dùng và quyết định khóa tài khoản?
-- Có cần tích hợp danh tính đối tác, thư mục nhân viên hay tài khoản khách hàng?
-- Quyền nằm ở cấp chức năng, tài nguyên, tenant hay kết hợp nhiều cấp?
-- Sau khi khóa tài khoản, thời gian chấp nhận truy cập còn lại được phép là bao lâu?
-- Ai chịu trách nhiệm vận hành hệ thống danh tính và xử lý sự cố đăng nhập?
+- How many applications share identities and policies?
+- Who owns user data and decides when to lock accounts?
+- Is there a need to integrate partner identities, an employee directory, or customer accounts?
+- Do permissions live at the functional level, resource level, tenant level, or a combination?
+- After an account is locked, how long is residual access acceptable?
+- Who is responsible for operating the identity system and handling login incidents?
 
-Câu trả lời xác định phạm vi IAM cần thiết và ranh giới trách nhiệm của các hệ thống liên quan.
+The answers define the required IAM scope and the responsibility boundaries of the participating systems.
 
-## 9. Tự kiểm tra sự hiểu biết
+## 9. Check Your Understanding
 
-**Tình huống 1:** Khách hàng A đăng nhập hợp lệ và đổi URL để xem đơn của khách hàng B. Keycloak đã xác thực A; API vẫn cần kiểm tra quan hệ sở hữu đơn hàng và từ chối nếu không đủ quyền.
+**Scenario 1:** Customer A logs in validly and modifies the URL to view Customer B's order. Keycloak authenticated A; the API still needs to check order ownership and deny access if insufficient permissions exist.
 
-**Tình huống 2:** Tổ chức đã có nhà cung cấp OIDC cho nhân viên và muốn các ứng dụng mới dùng chung danh tính. Cần phân tích quan hệ brokering, ánh xạ tài khoản và chính sách tin cậy; không mặc định phải sao chép mật khẩu sang một cơ sở dữ liệu mới.
+**Scenario 2:** An organization already has an OIDC provider for employees and wants new applications to share that identity. You need to analyze the brokering relationship, account mapping, and trust policy; do not assume you must copy passwords into a new database.
 
-**Tình huống 3:** Quản trị viên bỏ role của một nhân viên, nhưng API vẫn chấp nhận access token cũ. Cần xem cách API lấy quyền, thời hạn token và cơ chế thu hồi; việc đổi role và hiệu lực của token đã phát hành là hai thời điểm khác nhau.
+**Scenario 3:** An administrator removes a role from an employee, yet the API still accepts the old access token. You need to examine how the API obtains permissions, token lifetimes, and revocation mechanisms; changing a role and the validity of already-issued tokens happen at different points in time.
 
-**Tình huống 4:** Một tác vụ đêm cần cập nhật vận chuyển. Chủ thể thích hợp là danh tính dịch vụ với quyền theo tác vụ; không nên đồng nhất tác vụ này với phiên đăng nhập của một nhân viên.
+**Scenario 4:** A nightly job needs to update shipping records. The appropriate principal is a service identity with task-scoped permissions; you should not equate this job with an employee's login session.
 
-Sau bài học, người học cần giải thích được Keycloak đóng vai trò gì, phân biệt được xác thực với phân quyền và chỉ ra ứng dụng còn phải kiểm tra điều gì sau khi nhận kết quả từ nền tảng danh tính.
+After this lesson, learners should be able to explain what role Keycloak plays, distinguish authentication from authorization, and point out what the application still needs to verify after receiving a result from the identity platform.

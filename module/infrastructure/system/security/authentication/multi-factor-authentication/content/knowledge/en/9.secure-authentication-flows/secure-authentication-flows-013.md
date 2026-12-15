@@ -1,149 +1,149 @@
-# Chỉ cấp quyền đầy đủ sau khi xác minh được bằng chứng MFA hợp lệ
+# Granting Full Privileges Only After Verifying Valid MFA Evidence
 
-## 1. Một mã đúng chưa chắc đã đủ để cấp quyền
+## 1. A Valid Code Does Not Automatically Suffice to Grant Access
 
-Một dịch vụ yêu cầu mật khẩu và mã xác thực dùng một lần (OTP). Sau khi kiểm tra mật khẩu, nó tạo cookie đăng nhập rồi hiển thị trang nhập OTP. Người dùng chưa điền mã, nhưng một API riêng tư chỉ kiểm tra cookie đã tồn tại và trả dữ liệu tài khoản. Trên giao diện có vẻ MFA đang hoạt động; thực tế, **quyền đã được cấp trước khi có bằng chứng MFA hợp lệ**.
+A service requires a password and a one-time code (OTP). Right after checking the password, it creates a login cookie and renders the OTP entry page. Before the user enters any code, a private API checks only that the cookie exists and returns account data. On screen, MFA looks active; in reality, **privileges were granted before valid MFA evidence existed**.
 
-Ở tình huống khác, một mã OTP đúng nhưng được tạo cho **tài khoản B** lại hoàn tất yêu cầu xác thực của **tài khoản A**, do dịch vụ nhận `account_id` từ dữ liệu người dùng gửi lên mà không đối chiếu phiên đang chờ. Cũng có hệ thống chấp nhận **cùng mã hai lần** trên các máy xác minh khác nhau. Những lỗi này cho thấy kiểm tra một chuỗi mã có đúng định dạng hoặc khớp thuật toán **chưa phải là kết thúc một giao dịch xác thực an toàn**.
+In another scenario, a valid OTP generated for **account B** completes an authentication request for **account A**, because the service reads `account_id` from client input without matching the pending session. Other systems accept the **same code twice** across separate verifier servers. These flaws show that checking whether a code string looks right or matches an algorithm **is not the end of a secure authentication transaction**.
 
-Trong chương **Thiết kế luồng xác thực an toàn**, bài học này tập trung vào **ranh giới quyết định cấp quyền**: chỉ khi máy chủ xác minh đủ bằng chứng về authenticator, tài khoản, giao dịch, thời điểm và mức bảo đảm, nó mới được tạo phiên có quyền tương ứng. Đây là kiến thức **bảo mật xác thực đa yếu tố (MFA) nói chung**, không phụ thuộc ngôn ngữ lập trình, framework hoặc nhà cung cấp cụ thể.
+Within the **Secure Authentication Flow Design** chapter, this lesson focuses on the **authorization-granting decision boundary**: only once the server verifies sufficient proof regarding authenticator, account, transaction, timestamp, and assurance level may it issue a session with corresponding privileges. This is **general Multi-Factor Authentication (MFA) security** knowledge, independent of programming language, framework, or specific vendor.
 
-Sau bài, người học có thể: xác định thế nào là bằng chứng MFA hợp lệ; thiết kế cổng cấp phiên bảo đảm (*authorization gate*); bảo vệ trạng thái xác thực một phần; ngăn replay, tráo tài khoản, đua đồng thời và nâng quyền sớm; phân biệt bằng chứng xác thực với quyền nghiệp vụ; và kiểm thử các trường hợp cố ý vượt MFA.
+After this lesson, learners can: define what constitutes valid MFA evidence; design an assured session-issuance gate (*authorization gate*); protect partially authenticated state; stop replay, account swapping, concurrency races, and premature elevation; distinguish authentication evidence from business permissions; and test intentional MFA bypass attempts.
 
-## 2. Phải phân biệt bốn điều: đăng ký, kiểm chứng, mức bảo đảm và quyền
+## 2. Four Concepts to Distinguish: Enrollment, Verification, Assurance Level, and Authorization
 
-| Điều kiện | Nó chứng minh điều gì? | Nó **không** chứng minh điều gì? |
+| Condition | What Does It Prove? | What Does It **Not** Prove? |
 |---|---|---|
-| **Tài khoản đã bật MFA** | Có chính sách hoặc authenticator đã đăng ký | Lần đăng nhập hiện tại đã vượt MFA |
-| **Mật khẩu hợp lệ** | Một bằng chứng thuộc loại *điều biết* đã được xác minh | Người đăng nhập đã hoàn thành MFA cần thiết |
-| **Bằng chứng MFA hợp lệ** | Verifier đã kiểm chứng yếu tố/giao thức cần thiết trong một giao dịch đúng tài khoản | Người đó được phép làm mọi hành động |
-| **Mức bảo đảm xác thực (AAL)** | Mức tin cậy của **sự kiện xác thực thực tế** theo quy tắc tương ứng | Quyền được đọc hồ sơ người khác hoặc cấp admin |
-| **Ủy quyền (authorization)** | Tài khoản có quyền với tài nguyên và thao tác cụ thể | Việc kiểm tra MFA có thể bị bỏ qua |
+| **Account has MFA enabled** | Policy or registered authenticators exist | Current login has passed MFA |
+| **Valid password** | *Knowledge* factor proof verified | Claimant completed required MFA |
+| **Valid MFA evidence** | Verifier validated required factor/protocol in a transaction for the right account | User may perform every action |
+| **Authentication Assurance Level (AAL)** | Trust level of the **actual authentication event** per applicable rules | Authority to read others' profiles or grant admin |
+| **Authorization** | Account holds permission for specific resources and actions | MFA checks may be skipped |
 
-**Authenticator** là cơ chế chứng minh quyền kiểm soát một yếu tố: ví dụ app TOTP, khóa FIDO2 hay thiết bị OTP phần cứng. **Verifier** là thành phần kiểm tra đáp án xác thực. **Phiên (session)** cho phép ứng dụng ghi nhớ sự kiện xác thực hợp lệ qua một bí mật phiên; nó **không tự sinh thêm một yếu tố**.
+An **authenticator** proves control of a factor: e.g., TOTP app, FIDO2 key, or hardware OTP token. The **verifier** checks the authentication response. A **session** lets the app remember a valid authentication event via a session secret; it **does not itself create an extra factor**.
 
-Ví dụ, `user.mfa_enabled = true` là thuộc tính tài khoản, không phải bằng chứng của phiên. Cờ `client.mfa_complete = true`, `aal = 3` hoặc một thông báo *MFA success* do trình duyệt tự tạo cũng không phải căn cứ để cấp token. Chỉ được tin **kết quả xác minh được máy chủ tin cậy ghi nhận**, hoặc assertion từ một nhà cung cấp danh tính đã được xác thực và kiểm tra đúng giao thức.
+For example, `user.mfa_enabled = true` is an account attribute, not session evidence. Flags like `client.mfa_complete = true`, `aal = 3`, or a browser-generated *MFA success* message are likewise no basis to mint tokens. Trust only **verification outcomes recorded by a trusted server**, or assertions from an authenticated identity provider validated per protocol.
 
-## 3. Nguyên tắc bất biến: xác minh trước, cấp quyền sau
+## 3. Invariant Principle: Verify First, Grant Access After
 
-Quy trình phải duy trì bất biến sau:
+Workflows must uphold the following invariant:
 
-> **Không phát hành phiên/token có quyền người dùng đầy đủ trước khi verifier đã xác minh mọi bằng chứng bắt buộc cho lần xác thực đó và ghi nhận kết quả theo cách không bị dùng lại hoặc tráo sang giao dịch khác.**
+> **Never issue a session/token with full user privileges before the verifier has validated every mandatory proof for that attempt and recorded the outcome in a way immune to reuse or cross-transaction swapping.**
 
-Áp dụng bất biến này cho giao diện, API, ứng dụng di động, SSO và cả đường truy cập cũ. Một trang chuyển hướng sang `/mfa` không có giá trị bảo vệ nếu API vẫn tin cookie sau bước mật khẩu.
+Enforce this invariant across UIs, APIs, mobile apps, SSO, and legacy entry points. Redirecting to `/mfa` offers zero protection if APIs still trust a cookie issued after the password step.
 
-| Trạng thái tại máy chủ | Được phép | Không được phép |
+| Server-Side State | Permitted | Forbidden |
 |---|---|---|
-| **Chưa xác thực** (`ANON`) | Xem tài nguyên công khai; bắt đầu đăng nhập | Truy cập tài nguyên riêng, phát hành access/refresh token đủ quyền |
-| **Đã qua bước đầu, chờ MFA** (`MFA_PENDING`) | Hoàn tất đúng thử thách, chọn phương thức đã được phép, hủy giao dịch | Đọc dữ liệu riêng, thêm authenticator, gọi API nghiệp vụ, cấp quyền admin |
-| **Đã xác minh MFA đủ yêu cầu** (`AUTHENTICATED`) | Có thể tạo phiên với AAL đã chứng minh; truy cập **nếu đủ quyền** | Tự động bỏ qua kiểm tra ủy quyền, bước xác thực lại hoặc phê duyệt giao dịch đặc biệt |
-| **Đang step-up** (`STEP_UP_PENDING`) | Hoàn tất xác thực bổ sung cho hành động nhạy cảm | Thực thi hành động trước khi mức bảo đảm mới được xác nhận |
+| **Unauthenticated** (`ANON`) | View public resources; initiate login | Access private resources, issue full-privilege access/refresh tokens |
+| **Passed initial step, awaiting MFA** (`MFA_PENDING`) | Complete exact challenge, pick eligible method, cancel transaction | Read private data, add authenticators, call business APIs, grant admin privileges |
+| **Verified required MFA** (`AUTHENTICATED`) | Create session at proven AAL; access **if authorized** | Automatically bypass authorization, reauthentication, or special transaction approvals |
+| **Stepping up** (`STEP_UP_PENDING`) | Complete supplemental auth for sensitive action | Execute action before new assurance level is confirmed |
 
-Một **multi-factor cryptographic authenticator** thích hợp có thể hoàn thành MFA trong **một nghi thức** (chẳng hạn WebAuthn có xác minh người dùng đáp ứng chính sách); không bắt buộc đi qua hai màn hình hoặc bước mật khẩu trước. Cái quyết định là **bằng chứng đã được kiểm tra**, không phải số bước giao diện.
+A suitable **multi-factor cryptographic authenticator** can satisfy MFA in **one ceremony** (such as WebAuthn with policy-compliant user verification); two screens or a prior password step are not mandatory. What decides is **verified evidence**, not UI step count.
 
 ```mermaid
 flowchart TD
-  A[Nhận yêu cầu xác thực] --> B[Kiểm tra bước đầu và chính sách]
-  B --> C{Đã đủ bằng chứng cho mức yêu cầu?}
-  C -->|Chưa| D[MFA_PENDING: chỉ cho quyền hoàn tất xác thực]
-  D --> E[Verifier kiểm tra bằng chứng bổ sung]
-  E --> F{Đúng tài khoản, giao dịch, authenticator, còn hạn, chưa dùng, đủ mức?}
-  F -->|Không| G[Từ chối, ghi nhận thử sai, không cấp quyền]
-  F -->|Có| H[Tiêu thụ thử thách và chốt kết quả xác thực]
-  C -->|Đủ qua một nghi thức hợp lệ| H
-  H --> I[Phát hành phiên/token mới ở AAL đã xác minh]
-  I --> J[Kiểm tra authorization khi truy cập từng tài nguyên]
+  A[Receive auth request] --> B[Verify initial step and policy]
+  B --> C{Sufficient proof for required level?}
+  C -->|Not yet| D[MFA_PENDING: auth-completion access only]
+  D --> E[Verifier checks supplemental proof]
+  E --> F{Right account, tx, authenticator, unexpired, unused, sufficient level?}
+  F -->|No| G[Deny, record failure, grant no access]
+  F -->|Yes| H[Consume challenge and finalize auth outcome]
+  C -->|Sufficient via one valid ceremony| H
+  H --> I[Issue new session/token at verified AAL]
+  I --> J[Enforce authorization on each resource access]
   G --> D
 ```
 
-Nhánh từ chối chỉ giữ trạng thái chờ **khi còn thời gian và lượt thử theo chính sách**; nếu hết hạn, bị khóa hoặc có dấu hiệu tấn công, phải vô hiệu hóa giao dịch và yêu cầu bắt đầu lại. Sơ đồ là mô hình nguyên tắc, không phải giao thức cho từng loại authenticator.
+The rejection branch keeps pending state **only while time and attempt limits per policy remain**; if expired, locked, or attack signs appear, invalidate the transaction and require restarting. This diagram illustrates principled flow, not a specific authenticator protocol.
 
-## 4. Một bằng chứng MFA được coi là hợp lệ khi nào?
+## 4. When Is MFA Evidence Considered Valid?
 
-Máy chủ không nên kiểm tra duy nhất *mã OTP có khớp không?*. Cần xác nhận đầy đủ các điều kiện phù hợp với phương thức xác thực:
+The server must never check solely *does the OTP match?*. Verify all conditions appropriate to the method:
 
-| Câu hỏi cần kiểm chứng | Lý do | Ví dụ kiểm thử âm tính |
+| Verification Question | Why | Negative Test Example |
 |---|---|---|
-| **1. Đúng tài khoản?** | Đáp án từ authenticator phải gắn với chủ tài khoản đang đăng nhập | Gửi mã của tài khoản B vào phiên của A |
-| **2. Authenticator đã đăng ký, còn hiệu lực?** | Khóa/token mới đang chờ hoặc đã bị thu hồi không được sử dụng | Dùng mã từ thiết bị đã báo mất |
-| **3. Đúng giao dịch/phiên?** | Phản hồi của một thử thách không được nâng trạng thái của phiên khác | Đổi `attempt_id` hoặc dùng push của tab khác |
-| **4. Bằng chứng có đúng mật mã/giao thức?** | Không tin thông điệp success tự báo, chữ ký sai hoặc OTP đoán được | Thay payload `approved=true` ở client |
-| **5. Còn thời hạn và chưa dùng lại?** | Ngăn replay hoặc phiên chờ tồn tại vô hạn | Nộp lại mã/challenge đã được chấp nhận |
-| **6. Đủ loại yếu tố và thuộc tính AAL?** | Một yếu tố sở hữu không luôn đủ chính sách hai yếu tố | Chỉ xác minh TOTP rồi ghi phiên là AAL2 khi thiếu yếu tố khác |
-| **7. Đúng chính sách hiện hành?** | Quyền/vai trò hoặc mức yêu cầu có thể thay đổi khi chờ | Quyền cao vừa được yêu cầu nhưng chỉ dùng fallback không đạt mức |
-| **8. Không có điều kiện từ chối bắt buộc?** | Tài khoản bị khóa, authenticator thu hồi, quá lượt thử, yêu cầu có nguy cơ bất thường | Dùng challenge cũ sau khi đã thu hồi thiết bị |
+| **1. Right account?** | Authenticator response must bind to the logging-in owner | Send account B's code to A's session |
+| **2. Registered, active authenticator?** | Pending or revoked keys/tokens must not work | Use code from device reported lost |
+| **3. Right transaction/session?** | One challenge's response must not elevate another session | Swap `attempt_id` or use another tab's push |
+| **4. Cryptographically/protocol valid?** | Never trust self-reported success, bad signatures, or guessed OTPs | Modify `approved=true` payload on client |
+| **5. Unexpired and un-replayed?** | Stop replay or indefinitely hanging sessions | Resubmit already-accepted code/challenge |
+| **6. Right factor types and AAL attributes?** | One possession factor may not satisfy two-factor policy | Verify TOTP only and label session AAL2 without another factor |
+| **7. Matches current policy?** | Roles or requirements might change mid-wait | High privilege requested yet weak fallback used |
+| **8. No mandatory denial condition?** | Locked account, revoked factor, max attempts, anomalous risk | Use old challenge after revoking device |
 
-Đối với TOTP, **mã sáu chữ số không được gắn mật mã với riêng một tab hoặc URL**. Verifier phải sử dụng trạng thái giao dịch phía máy chủ để gắn việc kiểm tra mã với **tài khoản và authenticator đã đăng ký**, và phải ngăn **sử dụng lại mã đã được chấp nhận** trong thời hạn hiệu lực, kể cả qua các phiên song song. Cơ chế này **không khiến TOTP chống phishing**: kẻ tấn công vẫn có thể lừa người dùng nhập hoặc chuyển tiếp mã ngay lúc mã còn hạn.
+For TOTP, **six-digit codes are not cryptographically bound to a specific tab or URL**. The verifier must use server-side transaction state to tie verification to the **registered account and authenticator**, and block **reusing already-accepted codes** within their validity window, even across concurrent sessions. This control **does not make TOTP phishing-resistant**: attackers can still trick users into entering or relaying live codes.
 
-### 4.1. Đặc tính bắt buộc khác nhau theo phương thức
+### 4.1. Mandatory Checks Differ by Method
 
-| Phương thức | Phải xác minh thực chất | Lỗi nghiêm trọng thường gặp |
+| Method | Must Substantively Verify | Common Critical Bug |
 |---|---|---|
-| **Mật khẩu + TOTP/HOTP** | Mật khẩu đúng, OTP tính từ seed đúng tài khoản, thời gian/bộ đếm phù hợp, chống replay và giới hạn thử | Tin một mã đúng nhưng bỏ qua bước mật khẩu hoặc chấp nhận lại TOTP |
-| **Mật khẩu + push** | Phản hồi từ authenticator đã đăng ký, thử thách đúng phiên, chưa dùng, còn hạn, thao tác chấp thuận thực sự | Chấp nhận chỉ vì có request `approve=true` hoặc push của tài khoản khác |
-| **WebAuthn/FIDO2** | Challenge, chữ ký, credential ID/public key đã đăng ký, RP ID/origin, cờ user presence/user verification theo chính sách | Chỉ tin credential ID hay cờ user verification do client báo ngoài kết quả đã xác minh |
-| **OTP/recovery code** | Phân biệt mã xác thực đã đăng ký với **mã dành cho quy trình recovery** | Nhận mã khôi phục rồi cấp ngay phiên MFA đầy đủ như OTP thường |
-| **SSO/federation** | Assertion/token hợp lệ từ IdP tin cậy, đúng chủ thể và ứng dụng đích, authentication context và độ mới | Tin redirect thành công hoặc claim `mfa=true` không được xác thực |
+| **Password + TOTP/HOTP** | Valid password, OTP from exact account's seed, valid time/counter, anti-replay, attempt limits | Trusting valid code while skipping password or re-accepting TOTP |
+| **Password + push** | Response from registered authenticator, exact session challenge, unused, unexpired, genuine approval | Accepting merely from `approve=true` request or another account's push |
+| **WebAuthn/FIDO2** | Challenge, signature, registered credential ID/public key, RP ID/origin, UP/UV flags per policy | Trusting client-reported credential ID or UV flag outside verified output |
+| **OTP/recovery code** | Distinguish registered auth codes from **recovery-only codes** | Accepting recovery code and granting full MFA session like normal OTP |
+| **SSO/federation** | Valid assertion/token from trusted IdP, right subject and target app, auth context, freshness | Trusting successful redirect or unverified `mfa=true` claim |
 
-Các phương thức còn phải đáp ứng quy định riêng của mức bảo đảm áp dụng. NIST **SP 800-63B-4 (2025)** nêu AAL2 yêu cầu hai yếu tố hoặc multi-factor authenticator phù hợp và **cung cấp ít nhất một lựa chọn chống phishing**; AAL3 có điều kiện chặt hơn, gồm sử dụng giao thức chống phishing và khóa riêng không xuất được được bảo vệ thích hợp. **Không suy AAL chỉ từ tên sản phẩm hoặc số màn hình.**
+Methods must also meet applicable assurance-level rules. NIST **SP 800-63B-4 (2025)** specifies AAL2 requires two factors or an appropriate multi-factor authenticator and **must offer at least one phishing-resistant option**; AAL3 adds stricter requirements including phishing-resistant protocols and appropriately protected non-exportable private keys. **Never infer AAL from product names or screen counts.**
 
-## 5. Thiết kế giao dịch đăng nhập chỉ có quyền tối thiểu trước MFA
+## 5. Designing Minimal-Privilege Login Transactions Before MFA
 
-Sau khi mật khẩu đúng nhưng chưa hoàn thành MFA, máy chủ có thể cần lưu một **giao dịch tạm** để biết người dùng đang chờ xác minh. Đó **không phải phiên đăng nhập đủ quyền**.
+After a valid password yet before MFA completion, the server may store a **temporary transaction** tracking who is awaiting verification. That is **not a full-privilege login session**.
 
-Một cấu trúc logic có thể có:
+A logical structure might include:
 
 ```text
 pending_authentication:
-  attempt_id:       định danh ngẫu nhiên, khó đoán
-  subject_id:       tham chiếu tài khoản ở server
-  first_step:       trạng thái bằng chứng đầu đã kiểm chứng
-  required_level:   yêu cầu AAL và đặc tính chính sách
-  allowed_methods:  authenticator hợp lệ cho giao dịch
-  challenge_ref:    thử thách và authenticator được chọn
-  expires_at:       thời điểm kết thúc giao dịch
-  retry_budget:     giới hạn thử và gửi lại
+  attempt_id:       random, unpredictable identifier
+  subject_id:       server-side account reference
+  first_step:       verified status of initial proof
+  required_level:   AAL and policy requirements
+  allowed_methods:  eligible authenticators for transaction
+  challenge_ref:    selected challenge and authenticator
+  expires_at:       transaction deadline
+  retry_budget:     attempt and resend limits
   status:           PENDING | VERIFIED | CONSUMED | EXPIRED | REVOKED
 
-Đây là mô hình dữ liệu để giải thích, không phải format chuẩn cần lưu nguyên văn.
+This is an explanatory data model, not a verbatim storage format.
 ```
 
-**Quan trọng:** dữ liệu này được **máy chủ giữ và kiểm soát**. Trình duyệt chỉ có thể mang một tham chiếu tạm có giới hạn; không được tự sửa `first_step`, `subject_id`, `required_level`, `status` rồi khiến server cấp quyền. Không đưa mật khẩu, seed, OTP hoặc recovery code vào định danh phiên, URL hay log.
+**Crucial:** this data is **held and controlled by the server**. Browsers may hold only a bounded temporary reference; they must never alter `first_step`, `subject_id`, `required_level`, or `status` to trick the server into granting access. Keep passwords, seeds, OTPs, and recovery codes out of session IDs, URLs, and logs.
 
-### 5.1. Chính xác cái gì được phép trong trạng thái chờ?
+### 5.1. What Exactly Is Permitted in Pending State?
 
-Chỉ các endpoint được xác định rõ cho **hoàn tất giao dịch**: xem thông báo tối thiểu, nhập đáp án thử thách, chọn giữa những authenticator phù hợp đã đăng ký, hủy hoặc thử lại trong giới hạn. Không cho thay email, thêm khóa, xuất dữ liệu, tạo API key, phát hành refresh token hoặc nhận quyền admin.
+Only explicitly defined endpoints for **completing the transaction**: viewing minimal prompts, submitting challenge responses, choosing among eligible registered authenticators, canceling, or retrying within limits. Disallow changing email, adding keys, exporting data, minting API keys, issuing refresh tokens, or accessing admin privileges.
 
-Nếu ứng dụng cần hiển thị nickname, chỉ hiển thị dữ liệu tối thiểu và phòng **liệt kê tài khoản**. Không để người có một mật khẩu bị lộ tra được toàn bộ phương thức MFA, địa chỉ email/điện thoại recovery hoặc lịch sử giao dịch của chủ tài khoản.
+If the UI must show a display hint, expose minimal data and guard against **account enumeration**. Never let someone with a leaked password query all MFA methods, recovery emails/phones, or transaction history of the account owner.
 
-## 6. Quy trình kiểm chứng và chốt cấp phiên: điều kiện nào phải đi trước?
+## 6. Verification and Session-Finalization Sequence: What Must Come First?
 
-Một lần đăng nhập nhiều bước có thể mô tả bằng sơ đồ sau:
+A multi-step login can be illustrated as:
 
 ```mermaid
 sequenceDiagram
-  participant U as Người dùng
-  participant C as Trình duyệt/ứng dụng
+  participant U as User
+  participant C as Browser/App
   participant V as Verifier
-  participant S as Kho trạng thái tin cậy
-  U->>C: Bắt đầu đăng nhập
-  C->>V: Gửi bằng chứng bước đầu
-  V->>S: Kiểm tra, tạo giao dịch PENDING đúng tài khoản
-  V-->>C: Ticket tạm có scope giới hạn
-  U->>C: Đưa bằng chứng MFA bổ sung
-  C->>V: Gửi ticket và đáp án qua kênh bảo vệ
-  V->>S: Đọc giao dịch, xác minh account/challenge/AAL
-  V->>S: Chốt kết quả; đánh dấu challenge đã dùng
-  S-->>V: Kết quả cuối cùng hợp lệ và chưa được tiêu thụ
-  V->>V: Phát hành session secret/token ở mức đã xác minh
-  V-->>C: Session đủ quyền theo scope được phép
-  C->>V: Yêu cầu tài nguyên riêng
-  V->>V: Kiểm tra session, AAL và authorization
+  participant S as Trusted State Store
+  U->>C: Initiate login
+  C->>V: Submit initial proof
+  V->>S: Verify, create PENDING tx for exact account
+  V-->>C: Narrow-scoped temp ticket
+  U->>C: Provide supplemental MFA proof
+  C->>V: Submit ticket and response over protected channel
+  V->>S: Read tx, verify account/challenge/AAL
+  V->>S: Finalize result; mark challenge used
+  S-->>V: Final valid, unconsumed outcome
+  V->>V: Issue session secret/token at verified level
+  V-->>C: Full-privilege session per allowed scope
+  C->>V: Request private resource
+  V->>V: Verify session, AAL, and authorization
 ```
 
-**Thứ tự logic phải đúng**: kiểm chứng thực sự → chốt kết quả có chống dùng lại → phát hành session. Nếu phát hành token đủ quyền **trước** khi trạng thái được kiểm tra/chốt, một lỗi ở bước cuối hoặc một lần thử trùng có thể để lại phiên hợp lệ không có bằng chứng MFA tương ứng.
+**Logical order must hold:** substantive verification → anti-reuse finalization → session issuance. Issuing full-privilege tokens **before** state is verified/finalized risks leaving valid sessions without matching MFA proof if a late step fails or races.
 
-### 6.1. Mã giả không phụ thuộc công nghệ
+### 6.1. Technology-Agnostic Pseudocode
 
 ```text
 function finish_authentication(pending_ticket, response):
@@ -175,210 +175,210 @@ function finish_authentication(pending_ticket, response):
     return issue_new_session_from_verified_result(commit, achieved)
 ```
 
-Đây là **mã giả về nguyên tắc**, không phải thư viện xác thực hoàn chỉnh. Với OTP không có challenge riêng từng phiên, thao tác tiêu thụ phải kiểm soát **OTP/bước thời gian theo authenticator** trên toàn hệ thống; với các giao thức có challenge, gắn challenge với giao dịch và chỉ chấp nhận một lần. Giao dịch đồng thời cần thiết kế chống race, không chỉ đặt một cờ boolean trong bộ nhớ một máy.
+This is **principled pseudocode**, not a complete authentication library. For OTPs lacking per-session challenges, consumption must enforce **system-wide OTP/time-step tracking per authenticator**; for challenge-based protocols, bind challenges to transactions and accept once. Concurrent requests need race-proof design, not merely an in-memory boolean on one server.
 
-### 6.2. Chốt ở nhiều máy chủ
+### 6.2. Finalizing Across Multiple Servers
 
-Giả sử hai yêu cầu gửi cùng mã TOTP gần như đồng thời tới hai instance verifier. Nếu mỗi máy cùng đọc `unused` rồi phát hành session trước khi ghi nhận, **cả hai đều có thể thành công**. Cần một cơ chế lưu trạng thái **nhất quán và cập nhật nguyên tử** để một lần sử dụng bằng chứng chỉ được chấp nhận theo chính sách. Khóa phiên, trạng thái tài khoản và thông tin thu hồi cũng phải được áp dụng nhất quán khi hạ tầng có nhiều replica.
+Suppose two requests send the same TOTP code nearly concurrently to two verifier instances. If each reads `unused` and issues a session before recording consumption, **both can succeed**. A **consistent, atomically updated** state mechanism is required so proof is accepted once per policy. Session locks, account state, and revocations must likewise enforce consistently across replicas.
 
-Khi một hệ thống tách verifier và dịch vụ phát hành phiên thành hai thành phần, dịch vụ cấp phiên phải nhận được **kết quả đã kiểm chứng từ kênh tin cậy**, ràng buộc đúng giao dịch, không nhận tín hiệu `MFA_SUCCESS` chỉ từ browser hoặc webhook không xác thực. Nếu xảy ra lỗi mạng giữa các bước, không được **giả định thành công**; xử lý retry/idempotency có kiểm soát, làm rõ việc cấp phiên đã xảy ra hay chưa trước khi cấp tiếp.
+When splitting verifier and session-issuer into two services, the issuer must receive **verified outcomes over a trusted channel**, bound to the exact transaction, never accepting `MFA_SUCCESS` from a browser or unauthenticated webhook. On network errors between steps, never **assume success**; handle retries/idempotency safely, confirming whether issuance occurred before issuing again.
 
-## 7. Sau khi kiểm chứng: cấp session đúng mức, đúng tài khoản và đúng thời điểm
+## 7. Post-Verification: Issuing Sessions at the Right Level, Account, and Time
 
-**Sự kiện xác thực** và **phiên duy trì đăng nhập** là hai đối tượng riêng. Phiên hợp lệ được tạo sau khi verifier có kết quả xác thực thực sự, với session secret được sinh an toàn và gắn với đúng chủ thể.
+**Authentication events** and **persistent login sessions** are separate entities. Valid sessions are created only after the verifier obtains genuine verification outcomes, with securely generated session secrets bound to the exact subject.
 
-Theo **NIST SP 800-63B-4**, phiên **không được xem là có AAL cao hơn sự kiện xác thực đã tạo ra nó**. Phiên có thể được đánh giá ở mức thấp hơn theo chính sách, nhưng không được nâng từ AAL1 lên AAL2 chỉ bằng việc sửa claim. NIST cũng yêu cầu session secret có ít nhất **64 bit** được tạo từ bộ sinh ngẫu nhiên được phê duyệt và được trao đổi qua kênh được bảo vệ; tổ chức nên dùng cơ chế quản lý phiên đã kiểm chứng thay vì tự thiết kế token có thể đoán.
+Per **NIST SP 800-63B-4**, a session **must not be treated as having a higher AAL than the authentication event that created it**. A session may be treated lower per policy, yet never upgraded from AAL1 to AAL2 merely by editing a claim. NIST also requires session secrets of at least **64 bits** from an approved random generator exchanged over protected channels; organizations should rely on vetted session mechanisms rather than inventing predictable tokens.
 
-### 7.1. Giữ token tạm và token đầy đủ tách biệt
+### 7.1. Keeping Temporary Tokens and Full Tokens Separate
 
-| Thành phần | Trước khi hoàn tất MFA | Sau khi hoàn tất MFA |
+| Component | Before MFA Completes | After MFA Completes |
 |---|---|---|
-| **Ticket/phiên tạm** | Chỉ cho thao tác cần hoàn thành MFA | Đánh dấu kết thúc/vô hiệu hóa; không tiếp tục dùng làm full session |
-| **Session ID/cookie** | Không mang quyền truy cập dữ liệu riêng | Cấp hoặc **rotate** sang secret mới gắn với kết quả xác thực |
-| **Access token** | Không phát hành quyền API đầy đủ | Chỉ phát hành scope/claim phù hợp mức xác thực và quyền thực có |
-| **Refresh token** | Không cấp refresh token đủ quyền từ giao dịch chưa hoàn tất | Chỉ cấp sau kết quả hợp lệ, với chính sách hạn dùng/thu hồi thích hợp |
-| **AAL và `auth_time`** | Không được tự tuyên bố hoàn tất | Ghi từ bằng chứng/sự kiện xác thực đã được verifier kiểm chứng |
+| **Temp ticket/session** | Only for actions completing MFA | Marked ended/invalidated; never kept as a full session |
+| **Session ID/cookie** | Carries no private data access | Issued or **rotated** to fresh secret bound to verified outcome |
+| **Access token** | No full API privileges issued | Issued only with scopes/claims matching auth level and real permissions |
+| **Refresh token** | No full-privilege refresh token issued prematurely | Issued only after valid outcome, with proper expiry/revocation rules |
+| **AAL and `auth_time`** | Never self-declared complete | Recorded from verifier-checked authentication evidence/event |
 
-OWASP khuyến nghị **đổi session ID khi mức đặc quyền thay đổi**, đặc biệt khi chuyển từ pre-auth sang authenticated, để giảm nguy cơ **session fixation**. Với web cookie nên dùng `Secure`, `HttpOnly`, `SameSite` phù hợp, TLS và bảo vệ CSRF cho thao tác thay đổi trạng thái. Cookie an toàn không thay thế kiểm tra MFA hoặc quyền; mã độc trên thiết bị và lộ session vẫn là rủi ro cần quản lý.
+OWASP recommends **rotating session IDs when privilege levels change**, especially transitioning pre-auth to authenticated, to mitigate **session fixation**. For web cookies, use `Secure`, `HttpOnly`, appropriate `SameSite`, TLS, and CSRF protection on state changes. Secure cookies do not replace MFA or authorization checks; device malware and session theft remain risks to manage.
 
-### 7.2. Không trộn trạng thái giao diện với trạng thái tin cậy
+### 7.2. Never Mix UI State with Trusted State
 
-Một giao diện có thể ẩn/hiện màn hình dựa trên trạng thái client, nhưng **mỗi request truy cập tài nguyên riêng** phải được kiểm tra bằng trạng thái/credential đáng tin ở phía dịch vụ. Không tin `localStorage.mfaDone`, query parameter, header tự đặt hoặc payload JSON chứa `mfa: true` nếu chúng không được xác minh như một token/claim phát hành bởi thực thể đáng tin.
+UIs may show/hide screens from client state, yet **every request to private resources** must verify server-side trusted state/credentials. Never trust `localStorage.mfaDone`, query parameters, custom headers, or JSON payloads saying `mfa: true` unless verified as tokens/claims issued by a trusted entity.
 
-Đừng gửi session secret qua URL vì có nguy cơ lộ trong history, referrer và log. Cần giới hạn thời gian tồn tại, hỗ trợ logout/thu hồi, kiểm tra token đã hết hạn và quyền đã thay đổi. MFA đúng lúc đăng nhập không tự bảo vệ được một cookie bị đánh cắp sau đó.
+Never pass session secrets in URLs due to leakage in history, referrers, and logs. Enforce lifetimes, support logout/revocation, and check expired tokens or changed permissions. Proper login MFA alone cannot protect a cookie stolen afterward.
 
-## 8. Bằng chứng đúng nhưng **không đủ mức** vẫn phải từ chối
+## 8. Valid Proof at an **Insufficient Level** Must Still Be Rejected
 
-Một mã TOTP có thể đúng về mặt thuật toán nhưng hệ thống đang yêu cầu phương thức **chống phishing**. Một khóa WebAuthn có thể xác minh chữ ký đúng nhưng không có dấu hiệu **user verification** trong khi chính sách đòi xác minh người dùng. Một người dùng có thể hoàn tất AAL2 nhưng hành động cần mức hoặc đặc tính mạnh hơn. Trong tất cả trường hợp, **không được cấp quyền cao hơn kết quả đã xác minh**.
+A TOTP code may be algorithmically right while the system demands a **phishing-resistant** method. A WebAuthn signature may validate while lacking **user verification** when policy requires UV. A user may satisfy AAL2 while an action demands a stronger level or property. In every case, **never grant privileges exceeding verified outcomes**.
 
-| Kết quả kỹ thuật | Chính sách của tài nguyên | Quyết định |
+| Technical Result | Resource Policy | Decision |
 |---|---|---|
-| Mật khẩu đúng, OTP chưa được xác minh | Cần MFA | Chỉ duy trì trạng thái tạm, **không cấp quyền** |
-| TOTP hợp lệ và yếu tố đầu hợp lệ | Cho phép tổ hợp này, đủ điều kiện cụ thể | Có thể tạo phiên ở mức thực sự đạt được |
-| TOTP hợp lệ | Tài khoản đặc quyền bắt buộc chống phishing | **Không đủ**, không nâng lên phiên đặc quyền |
-| WebAuthn chữ ký hợp lệ nhưng thiếu user verification theo yêu cầu | Cần multi-factor authenticator với UV | **Không đủ** mức đích |
-| WebAuthn đáp ứng kiểm tra giao thức và mức yêu cầu | Tài khoản còn hoạt động, không có chặn khác | Có thể cấp phiên **sau** chốt xác minh; quyền vẫn kiểm tra riêng |
-| Assertion IdP nói người dùng xác thực nhưng thiếu ngữ cảnh cần thiết | RP yêu cầu MFA ở mức xác định | Yêu cầu IdP cung cấp bằng chứng hoặc thực hiện step-up |
+| Valid password, OTP unverified | MFA required | Maintain pending state only, **grant no privileges** |
+| Valid TOTP and valid initial factor | Combination permitted, conditions met | May create session at actual achieved level |
+| Valid TOTP | Privileged account mandates phishing resistance | **Insufficient**, do not elevate to privileged session |
+| Valid WebAuthn signature lacking required UV | Multi-factor authenticator with UV needed | **Insufficient** for target level |
+| WebAuthn passes protocol and level checks | Account active, no other blocks | May issue session **after** finalization; permissions checked separately |
+| IdP assertion states authenticated yet lacks required context | RP requires MFA at defined level | Ask IdP for proof or enforce step-up |
 
-Không phải cứ dùng khóa FIDO2 là **đạt AAL3**: NIST 2025 còn yêu cầu private key không xuất được, bảo vệ phần cứng và những điều kiện kỹ thuật khác. **Tên phương thức không phải mức bảo đảm**; mức bảo đảm là kết quả kiểm chứng của giao dịch theo khung áp dụng.
+Using a FIDO2 key does not automatically equal **AAL3**: NIST 2025 also requires non-exportable private keys, hardware protection, and specific technical criteria. **Method name is not assurance level**; assurance level is the verified outcome of the transaction under the applicable framework.
 
-## 9. MFA không thể thay việc kiểm tra phân quyền và phê duyệt giao dịch
+## 9. MFA Cannot Replace Authorization and Transaction Approval
 
-Sau khi cấp phiên đầy đủ, hệ thống vẫn cần kiểm tra:
+Even after issuing a full session, the system must check:
 
-1. **Ai được phép?** Vai trò, phạm vi tài nguyên, quyền hiện hành và trạng thái tài khoản.
-2. **Đã xác thực ở mức nào?** Phiên có đáp ứng mức AAL, tính chống phishing hoặc đặc tính policy yêu cầu?
-3. **Có cần xác thực lại?** Thời gian từ lần xác thực gần nhất, rủi ro và yêu cầu step-up của hành động.
-4. **Có cần phê duyệt nội dung không?** Người nhận thanh toán, số tiền, quyền được cấp, phạm vi/xóa dữ liệu có cần xác nhận và/hoặc một người duyệt độc lập?
+1. **Who is permitted?** Roles, resource scope, active permissions, and account status.
+2. **At what level authenticated?** Does the session satisfy AAL, phishing resistance, or policy traits?
+3. **Is reauthentication needed?** Elapsed time since last auth, risk, and step-up rules for the action.
+4. **Is content approval needed?** Do recipient, amount, granted roles, or export/deletion scopes require confirmation and/or independent approval?
 
-Ví dụ, một người dùng không có quyền admin đăng nhập thành công bằng WebAuthn rất mạnh. Người này vẫn **không được cấp quyền admin** chỉ vì AAL cao. Ngược lại, một admin có quyền nhưng phiên chưa vượt MFA **không được vào trang quản trị** chỉ vì authorization có thể cho phép vai trò đó.
+For example, a user lacking admin roles logs in strongly with WebAuthn. They still **must not receive admin privileges** solely due to high AAL. Conversely, an authorized admin whose session bypassed MFA **must not enter admin consoles** merely because authorization allows that role.
 
-### 9.1. Step-up là một cổng xác thực mới cho hành động nhạy cảm
+### 9.1. Step-Up Is a Fresh Authentication Gate for Sensitive Actions
 
-Khi người dùng đang ở phiên hợp lệ nhưng yêu cầu đổi địa chỉ khôi phục, thêm authenticator hoặc cấp quyền, máy chủ có thể yêu cầu **reauthentication/step-up**. Chỉ khi bước xác thực bổ sung **đạt chính sách và còn đủ mới** mới thực hiện hành động. Nếu người dùng hủy hoặc hết hạn, **không thực thi giao dịch nhạy cảm**; phiên trước đó có thể tiếp tục ở mức cũ nếu vẫn hợp lệ và chính sách cho phép.
+When a user in a valid session requests changing a recovery address, adding an authenticator, or granting privileges, the server may demand **reauthentication/step-up**. Only once the supplemental step **meets policy and remains fresh** does the action run. If canceled or expired, **do not execute the sensitive transaction**; the prior session may continue at its old level if still valid and permitted.
 
-**Phê duyệt đúng nội dung** là lớp khác: không thể chỉ xác nhận người duyệt mà bỏ qua việc số tiền, người nhận hoặc vai trò đã bị thay sau màn hình xác nhận. Khi cần, máy chủ phải liên kết phê duyệt với **nội dung giao dịch bất biến** và kiểm tra lại ngay trước thực thi.
+**Exact content approval** is another layer: never verify only the approver while ignoring that amount, recipient, or role mutated after the confirmation screen. Where needed, the server must bind approval to **immutable transaction content** and recheck right before execution.
 
-## 10. Xử lý các đường thất bại theo nguyên tắc fail-closed
+## 10. Handling Failure Paths via Fail-Closed Principles
 
-| Sự kiện | Hệ thống nên làm | Tuyệt đối tránh |
+| Event | What the System Should Do | Strictly Avoid |
 |---|---|---|
-| OTP sai hoặc chưa có | Giữ trạng thái chờ trong giới hạn; ghi nhận thử sai | Cấp access token vì mật khẩu đã đúng |
-| Thử thách hết hạn | Vô hiệu hóa; yêu cầu tạo thử thách mới hợp lệ | Chấp nhận mã cũ để 'hỗ trợ người dùng' |
-| OTP đã dùng | Từ chối replay, ghi nhận khi cần | Chấp nhận lại trong cùng thời hạn |
-| Người dùng hủy MFA | Kết thúc giao dịch chờ, không cấp phiên đầy đủ | Giữ `logged_in` và cho truy cập API |
-| Push bị từ chối hoặc quá nhiều lần gửi | Không cấp quyền; giới hạn thông báo/điều tra | Đổi sang phương thức yếu tự động |
-| Verifier/IdP không phản hồi | Không chấp nhận kết quả chưa được xác minh; kích hoạt quy trình sự cố | 'Tạm coi MFA thành công' để giữ dịch vụ hoạt động |
-| Phát hiện authenticator bị thu hồi | Từ chối và vô hiệu hóa giao dịch liên quan | Tin cache cũ mà bỏ trạng thái thu hồi |
-| Mất mọi authenticator | Dùng quy trình **account recovery riêng** | Tự biến email recovery link thành lần MFA hợp lệ |
-| Lỗi sau khi chốt xác minh nhưng trước khi trả phiên | Kiểm tra trạng thái cuối, xử lý retry an toàn và tránh phát hành trùng | Phát hành full token dựa trên đoán rằng lần đầu đã thành công |
+| Wrong or missing OTP | Hold pending state within limits; log failure | Issuing access tokens just because password matched |
+| Challenge expired | Invalidate; require issuing valid new challenge | Accepting stale codes to "help the user" |
+| Already-used OTP | Reject replay, alert if needed | Re-accepting within the same window |
+| User cancels MFA | End pending transaction, grant no full session | Keeping `logged_in` and allowing API calls |
+| Push denied or spammed | Grant no privileges; throttle prompts/investigate | Auto-downgrading to weak factor |
+| Verifier/IdP unresponsive | Accept no unverified outcomes; run incident flow | "Temporarily assume MFA passed" to keep uptime |
+| Revoked authenticator detected | Reject and invalidate related transactions | Trusting stale cache ignoring revocation |
+| All authenticators lost | Route to **separate account recovery** | Turning email recovery links into valid MFA logins |
+| Error after auth commit before returning session | Check final outcome, retry safely, avoid duplicate minting | Minting full tokens by guessing first attempt succeeded |
 
-**Fail-closed** không đồng nghĩa khóa người dùng vĩnh viễn khi mạng lỗi. Có thể cung cấp một authenticator dự phòng đã đăng ký hoặc quy trình recovery phù hợp, nhưng **không cấp quyền cho một giao dịch chưa có bằng chứng hợp lệ**. Những tài khoản phục hồi khẩn cấp phải có chính sách riêng, quyền hạn và giám sát chặt; không biến thành bypass MFA diện rộng.
+**Fail-closed** does not mean permanently locking users out on network glitches. You can offer a registered backup authenticator or approved recovery workflow, yet **never grant privileges for a transaction lacking valid proof**. Emergency recovery accounts require dedicated policies, tight privileges, and monitoring; never turn them into wide MFA bypasses.
 
-### 10.1. MFA đã thành công nhưng thiết bị bị đánh cắp sau đó
+### 10.1. MFA Succeeded Yet Device Is Stolen Afterward
 
-Một lần MFA hợp lệ không đảm bảo phiên an toàn vô hạn. Nếu cookie/session token bị lấy sau login, kẻ tấn công có thể dùng phiên mà không cần vượt lại OTP. Cần timeout, reauthentication cho hành động nhạy cảm, phát hiện bất thường và thu hồi phiên khi có nguy cơ chiếm quyền.
+Valid login MFA does not keep a session safe forever. If a cookie/session token is stolen post-login, attackers can use the session without re-entering OTPs. Enforce timeouts, reauthentication for sensitive actions, anomaly detection, and revocation on suspected takeover.
 
-## 11. Liên kết nhiều hệ thống: bằng chứng MFA từ IdP/SSO
+## 11. Federating Multiple Systems: MFA Evidence from IdP/SSO
 
-Trong SSO, ứng dụng tiếp nhận (**Relying Party — RP**) thường không tự xác minh mật khẩu/khóa, mà dựa vào **assertion hoặc token do IdP phát hành**. Đây có thể là bằng chứng tin cậy **nếu** RP kiểm tra đúng giao thức, không phải chỉ nhận được một redirect thành công.
+In SSO, the relying application (**Relying Party — RP**) typically relies on **assertions or tokens issued by an IdP** rather than checking passwords/keys directly. This can serve as trusted proof **if** the RP validates per protocol, rather than merely receiving a successful redirect.
 
-Tại RP, cần kiểm chứng chữ ký/bảo vệ tính toàn vẹn, **issuer**, **audience**, thời hạn, **state/nonce** và chống replay khi giao thức yêu cầu, gắn đúng chủ thể và mức xác thực được thỏa thuận. Với OpenID Connect, `acr`, `amr`, `auth_time` có thể cung cấp ngữ cảnh, nhưng ý nghĩa cụ thể phụ thuộc hợp đồng giữa IdP và RP. Không tùy tiện diễn giải chuỗi `mfa` thành AAL3.
+The RP must verify signatures/integrity protection, **issuer**, **audience**, expiration, **state/nonce**, and anti-replay as required, binding exact subject and agreed authentication level. With OpenID Connect, `acr`, `amr`, and `auth_time` provide context, yet exact meanings depend on the IdP–RP contract. Never arbitrarily interpret `"mfa"` strings as AAL3.
 
-**Rủi ro đặc biệt:** một phiên SSO cũ có thể còn hiệu lực dù RP cần người dùng xác thực lại mới. RP phải kiểm tra **độ mới và mức bảo đảm của sự kiện tại IdP**, không chỉ chấp nhận một token mới được phát hành từ phiên IdP cũ. Việc RP cấp full session chỉ hợp lệ khi assertion đã được kiểm tra và **đáp ứng chính sách riêng của RP**.
+**Special risk:** an old SSO session may remain active even when the RP needs fresh reauthentication. The RP must verify **freshness and assurance level of the IdP event**, not simply accept a newly minted token from an old IdP session. RP full-session issuance is valid only once the assertion passes validation and **meets the RP's own policy**.
 
-## 12. Bộ ca kiểm thử: chứng minh rằng không thể cấp quyền sớm
+## 12. Test Suite: Proving No Early Privilege Grant Is Possible
 
-Các kiểm thử sau dành cho **tài khoản thử nghiệm trên hệ thống được cấp phép**. Mục đích là xác minh thiết kế, không thử trên tài khoản người khác.
+Tests below target **test accounts on authorized systems** to verify design, never real users' accounts.
 
-| Kịch bản thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Nhập đúng mật khẩu, **chưa cung cấp MFA** rồi truy cập API `/profile` | **Từ chối**, không trả dữ liệu riêng |
-| Truy cập thẳng download, GraphQL, WebSocket hoặc API mobile ở trạng thái chờ | **Từ chối** các chức năng cần phiên đầy đủ |
-| Thay `mfa_done=true`, `aal=3`, `account_id` trong payload client | Không nâng trạng thái máy chủ, không phát token |
-| Gửi OTP của tài khoản B cho phiên chờ của A | Từ chối; không đổi chủ thể xác thực |
-| Dùng OTP của authenticator đã thu hồi | Từ chối, ghi nhận nếu cần |
-| Dùng lại một OTP/challenge đã được chấp nhận | Từ chối replay, không cấp phiên khác |
-| Hai request song song dùng cùng bằng chứng | Không có hai kết quả xác thực độc lập từ cùng chứng cứ dùng một lần |
-| TOTP đúng nhưng thiếu yếu tố đầu mà chính sách yêu cầu | Không coi là đã đạt MFA |
-| OTP đúng nhưng policy bắt buộc chống phishing | Không cấp quyền đặc quyền cần chống phishing |
-| WebAuthn có chữ ký đúng nhưng thiếu cờ user verification bắt buộc | Không nâng AAL theo yêu cầu |
-| MFA sai/hết hạn/hủy hoặc verifier lỗi | Không có đường cấp quyền mặc định |
-| SSO assertion sai audience/issuer hoặc thiếu ngữ cảnh yêu cầu | Không cấp full session |
-| Bước MFA hợp lệ, hoàn tất thành công | Cấp session/token mới, đúng AAL và đúng tài khoản; ticket tạm vô hiệu |
-| Phiên MFA đã hoàn tất nhưng người dùng không có role | Từ chối tài nguyên do thiếu authorization |
-| Yêu cầu hành động nhạy cảm rồi hủy step-up | Hành động không được thực thi; mức phiên cũ không bị nâng |
-| Thu hồi session sau khi báo mất thiết bị | Cookie/token cũ không còn quyền theo chính sách thu hồi |
+| Enter valid password, **omit MFA**, call `/profile` API | **Denied**, zero private data returned |
+| Directly hit download, GraphQL, WebSocket, or mobile API in pending state | **Denied** for functions needing full sessions |
+| Tamper `mfa_done=true`, `aal=3`, `account_id` in client payload | Does not elevate server state or mint tokens |
+| Submit account B's OTP for A's pending session | Denied; no subject switch |
+| Use OTP from revoked authenticator | Denied, logged if needed |
+| Replay an already-accepted OTP/challenge | Replay rejected, no extra session issued |
+| Two parallel requests submit same proof | No two independent auth outcomes from single-use evidence |
+| Valid TOTP lacking required first factor | Not counted as MFA complete |
+| Valid OTP when policy mandates phishing resistance | No privileged phishing-resistant access granted |
+| Valid WebAuthn signature lacking required UV flag | Target AAL not granted |
+| MFA wrong/expired/canceled or verifier error | No default privilege-granting fallback |
+| SSO assertion with wrong audience/issuer or missing context | No full session issued |
+| Valid MFA step completes cleanly | Issues/rotates new session at exact AAL/account; temp ticket voided |
+| MFA-complete session yet user lacks role | Resource denied due to missing authorization |
+| Request sensitive action then cancel step-up | Action unexecuted; old session level unchanged |
+| Revoke session after device reported lost | Old cookies/tokens lose access per revocation policy |
 
-### 12.1. Kiểm thử bằng cách nào để tránh hiểu nhầm?
+### 12.1. How to Test Without Misleading Yourself?
 
-Không chỉ xem giao diện hiển thị trang MFA. Hãy kiểm tra **phản hồi thực sự từ máy chủ**, phiên được cấp, claims/scopes, cookie trước và sau xác thực, tính nhất quán giữa nhiều instance và trạng thái khi gửi yêu cầu song song. Bảo đảm hệ thống không lưu OTP, seed, session token hoặc thông tin bí mật vào artifact kiểm thử.
+Do not check only that the UI renders an MFA page. Inspect **actual server responses**, issued sessions, claims/scopes, pre/post-auth cookies, multi-instance consistency, and parallel request behavior. Ensure test artifacts never store OTPs, seeds, session tokens, or secrets.
 
-Các phép kiểm tra âm tính phải **thất bại như mong đợi**; đây là tín hiệu hệ thống chặn bypass, không phải kiểm thử hỏng. Lưu kết quả và liên hệ với yêu cầu chính sách cụ thể để có thể đánh giá lại sau mỗi thay đổi luồng đăng nhập.
+Negative tests must **fail as expected**; that proves bypass blocks work, not broken tests. Track results and link them to specific policy requirements for regression checks after any login-flow change.
 
-## 13. Ba tình huống minh họa và cách sửa
+## 13. Three Illustrative Scenarios and Fixes
 
-### Tình huống A — 'Mật khẩu đúng' bị hiểu thành 'đăng nhập thành công'
+### Scenario A — 'Valid Password' Treated as 'Logged In'
 
-Dịch vụ sau khi kiểm tra mật khẩu đặt `logged_in=true` trong session, gửi push rồi hiển thị màn hình chờ. Một đường API cũ chỉ kiểm tra `logged_in` nên cho tải file riêng tư.
+After checking the password, a service sets `logged_in=true` in the session, sends a push, and shows a waiting screen. A legacy API route only checks `logged_in` and serves private files.
 
-**Lỗi:** cấp quyền khi mới có bằng chứng bước đầu. **Sửa:** chỉ cấp ticket `MFA_PENDING` có scope hạn chế; API phải kiểm tra session `AUTHENTICATED` và AAL thực; chỉ sau khi verifier có kết quả MFA hợp lệ mới rotate/cấp phiên đầy đủ. Kiểm thử cả API cũ, không chỉ màn hình đăng nhập mới.
+**Flaw:** privileges granted on first-factor proof alone. **Fix:** issue only a narrowly scoped `MFA_PENDING` ticket; APIs must verify `AUTHENTICATED` sessions and true AAL; only after valid verifier MFA results should full sessions rotate/issue. Test legacy APIs, not just the new login UI.
 
-### Tình huống B — Hai phiên dùng cùng mã TOTP
+### Scenario B — Two Sessions Use the Same TOTP Code
 
-Tài khoản có hai lần đăng nhập cùng chờ TOTP. Hai request ở cùng khoảng thời gian chạy đến hai verifier khác nhau và đều thành công, vì mỗi instance chỉ lưu trạng thái 'đã dùng' trong bộ nhớ riêng.
+An account has two logins awaiting TOTP. Two requests in the same interval hit different verifiers and both succeed because each keeps "used" state in local memory.
 
-**Lỗi:** không chống dùng lại OTP trên toàn hệ thống. **Sửa:** dùng cơ chế ghi nhận việc chấp nhận mã theo authenticator và bước thời gian, đủ nhất quán khi xử lý đồng thời; kiểm tra/tiêu thụ theo thao tác nguyên tử. Không phát hành hai phiên độc lập chỉ vì cùng một mã đã được gửi tới hai instance.
+**Flaw:** missing system-wide OTP anti-reuse. **Fix:** record code acceptance per authenticator and time step with sufficient concurrency consistency; check/consume atomically. Never mint two independent sessions simply because one code hit two instances.
 
-### Tình huống C — MFA đúng nhưng thiếu điều kiện cho giao dịch admin
+### Scenario C — Valid MFA Yet Insufficient for Admin Action
 
-Nhân viên đăng nhập bằng password + TOTP, cả hai đều được kiểm tra đúng. Sau đó họ yêu cầu đổi chính sách bảo mật, nơi tổ chức bắt buộc dùng phương thức **chống phishing** và có phê duyệt độc lập.
+An employee logs in with password + TOTP, both verified properly. Then they request editing security policy, where the organization mandates **phishing-resistant** auth and independent approval.
 
-**Lỗi nếu cho phép:** nhầm bằng chứng MFA nói chung với **đúng mức/đặc tính** của hành động; bỏ qua authorization và phê duyệt. **Sửa:** giữ phiên thường ở mức đã đạt, yêu cầu step-up với phương thức phù hợp, kiểm tra quyền, hiển thị nội dung thay đổi và yêu cầu phê duyệt độc lập khi chính sách quy định. Nếu step-up không thành công, hành động không được thực thi.
+**Flaw if allowed:** conflating generic MFA proof with the action's **exact level/properties**, skipping authorization and approval. **Fix:** keep regular session at its achieved level, require step-up with an eligible method, check permissions, display changed content, and require independent approval per policy. If step-up fails, leave the action unexecuted.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Bài 1 — Tài khoản có MFA, phiên chưa có MFA
+### Exercise 1 — Account Has MFA, Session Does Not
 
-Một hồ sơ ghi `mfa_enabled = true`. Người dùng vừa nhập đúng mật khẩu, trang xác thực hiển thị yêu cầu mã. Có thể trả thông tin hồ sơ riêng cho API không? Nêu bằng chứng còn thiếu và trạng thái đúng.
+A profile states `mfa_enabled = true`. The user just typed the right password and sees the code prompt. May an API return private profile data? Name the missing proof and proper state.
 
-**Đáp án định hướng:** không. Hồ sơ đã đăng ký MFA khác với sự kiện hiện tại; trạng thái phải là `MFA_PENDING`, chỉ có quyền hoàn tất xác thực.
+**Suggested answer:** no. Profile MFA enrollment differs from the current event; state must be `MFA_PENDING`, limited strictly to completing verification.
 
-### Bài 2 — Mã đúng cho sai tài khoản
+### Exercise 2 — Valid Code for Wrong Account
 
-Mã TOTP hợp lệ cho B được gửi cùng trường `account_id=A`. Hãy nêu những kiểm tra máy chủ phải thực hiện trước khi chấp nhận.
+A valid TOTP for B is sent with `account_id=A`. List checks the server must run before accepting.
 
-**Đáp án:** tìm giao dịch/tài khoản từ ticket đáng tin phía server, chọn authenticator gắn với A, kiểm tra mã và trạng thái đã sử dụng, không tin `account_id` do client sửa. Mã của B không thể hoàn tất A.
+**Answer:** look up transaction/account from server-trusted ticket, pick authenticators bound to A, verify code and used state, ignore client-tampered `account_id`. B's code cannot complete A.
 
-### Bài 3 — Hai verifier cùng nhận một mã
+### Exercise 3 — Two Verifiers Receive One Code
 
-Hai máy xác minh đồng thời chấp nhận cùng mã OTP. Việc đặt `used = true` trong bộ nhớ mỗi máy giải quyết được không? Vì sao?
+Two verifiers accept the same OTP concurrently. Does setting `used = true` in each server's RAM solve it? Why?
 
-**Đáp án:** không, vì trạng thái không nhất quán giữa các instance. Cần lưu việc tiêu thụ trên phạm vi toàn hệ thống và cập nhật nguyên tử để ngăn replay/race.
+**Answer:** no, because state is inconsistent across instances. Record consumption system-wide and update atomically to stop replay/races.
 
-### Bài 4 — Phân biệt MFA hợp lệ và quyền admin
+### Exercise 4 — Distinguish Valid MFA from Admin Authority
 
-Một nhân viên không có role admin đăng nhập bằng khóa bảo mật và user verification hợp lệ. Người đó có được cấp quyền admin không?
+An employee without an admin role logs in with a security key and valid UV. Should they receive admin privileges?
 
-**Đáp án:** không. Xác thực hợp lệ không thay authorization; dịch vụ phải kiểm tra role/phạm vi hiện hành và từ chối nếu thiếu quyền.
+**Answer:** no. Valid authentication does not replace authorization; the service must check active roles/scopes and deny if missing.
 
-### Bài 5 — OTP hợp lệ nhưng chưa đủ mức yêu cầu
+### Exercise 5 — Valid OTP Yet Below Required Level
 
-Một giao dịch đòi phishing-resistant MFA, nhưng người dùng hoàn tất password + TOTP. Hệ thống nên xử lý ra sao?
+A transaction mandates phishing-resistant MFA, yet the user completed password + TOTP. How should the system respond?
 
-**Đáp án:** có thể ghi nhận bằng chứng đã kiểm chứng ở mức phù hợp với chính sách đăng nhập chung, nhưng **không** cho thực hiện giao dịch đòi chống phishing; yêu cầu phương thức đáp ứng chính sách, hoặc từ chối khi không có.
+**Answer:** it may record verified proof for general login policy, yet **must not** execute the phishing-resistant transaction; demand a compliant method or deny if unavailable.
 
-### Bài 6 — Kết quả MFA đến từ IdP
+### Exercise 6 — MFA Result from IdP
 
-RP nhận một ID token có chuỗi `amr=["mfa"]`, nhưng chưa kiểm tra issuer, chữ ký, audience hoặc thời điểm xác thực. Nó có được cấp full session không?
+An RP receives an ID token with `amr=["mfa"]`, without checking issuer, signature, audience, or auth timestamp. Should it grant a full session?
 
-**Đáp án:** không. Phải kiểm tra token/assertion theo giao thức, nguồn tin cậy, chủ thể, audience, hạn, chống replay và ngữ cảnh/độ mới xác thực theo chính sách RP. Một claim chưa được xác minh không phải bằng chứng.
+**Answer:** no. Validate token/assertion per protocol, trusted issuer, subject, audience, expiry, anti-replay, and auth context/freshness per RP policy. An unverified claim is not proof.
 
-## 15. Checklist trước khi đưa luồng xác thực vào sử dụng
+## 15. Pre-Deployment Checklist for Authentication Flows
 
-- [ ] Trạng thái chưa xác thực, chờ MFA, hoàn tất MFA và step-up được xác định và thực thi **ở server**.
-- [ ] Mật khẩu đúng hoặc `mfa_enabled` không tự tạo full session/access token.
-- [ ] Bằng chứng xác thực được kiểm tra **đúng tài khoản, authenticator, giao dịch, thời hạn, trạng thái thu hồi và chính sách**.
-- [ ] Mỗi OTP/challenge dùng một lần theo quy tắc, có giới hạn thử và chống replay/race giữa các máy xác minh.
-- [ ] Trạng thái thử thách được chốt đáng tin trước khi phát hành session; lỗi mạng/IdP không tự được coi thành công.
-- [ ] Phiên đầy đủ được cấp/rotate sau xác thực; ticket tạm bị vô hiệu hóa và không thể dùng như access/refresh token.
-- [ ] Phiên không được gán **AAL cao hơn sự kiện xác thực thật**; các đặc tính chống phishing và user verification được kiểm tra theo policy.
-- [ ] API, web, mobile, GraphQL, WebSocket, download và đường cũ đều kiểm tra trạng thái, AAL và quyền ở server.
-- [ ] `mfa=true`, `aal=3`, `logged_in=true` từ client không thể nâng trạng thái tin cậy.
-- [ ] SSO kiểm tra assertion/ID token, issuer, audience, auth context và độ mới; không tin redirect thành công là đủ MFA.
-- [ ] Hành động nhạy cảm có reauth/step-up và kiểm tra quyền, phê duyệt nội dung khi cần.
-- [ ] MFA sai/hủy/hết hạn, tài khoản khóa, authenticator bị thu hồi và IdP gián đoạn đều **không cấp quyền**.
-- [ ] Recovery là quy trình riêng có xác minh phù hợp, không thành nút bỏ qua MFA.
-- [ ] Có kiểm thử đường âm tính, gửi đồng thời, revocation và lưu audit **không chứa bí mật**.
+- [ ] Unauthenticated, MFA-pending, MFA-complete, and step-up states defined and enforced **server-side**.
+- [ ] Valid passwords or `mfa_enabled` never create full sessions/access tokens.
+- [ ] Authentication proof verified for **right account, authenticator, transaction, expiry, revocation status, and policy**.
+- [ ] Each OTP/challenge is single-use per rules, attempt-limited, and race/replay-proof across verifiers.
+- [ ] Challenge state finalized reliably prior to session issuance; network/IdP errors never count as success.
+- [ ] Full sessions issued/rotated post-auth; temporary tickets invalidated and unusable as access/refresh tokens.
+- [ ] Sessions never assigned an **AAL higher than the true authentication event**; phishing resistance and UV verified per policy.
+- [ ] APIs, web, mobile, GraphQL, WebSocket, downloads, and legacy routes all enforce state, AAL, and permissions server-side.
+- [ ] Client-sent `mfa=true`, `aal=3`, `logged_in=true` cannot elevate trust state.
+- [ ] SSO validates assertions/ID tokens, issuer, audience, auth context, and freshness; never trusts redirect success as sufficient MFA.
+- [ ] Sensitive actions enforce reauth/step-up, authorization checks, and content approval where needed.
+- [ ] Wrong/canceled/expired MFA, locked accounts, revoked authenticators, and IdP outages **never grant privileges**.
+- [ ] Recovery is a separate verified workflow, never an MFA skip button.
+- [ ] Negative tests, concurrency, revocation, and **secret-free** audit logging verified.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): verifier, các phương thức xác thực, AAL và chống replay.
-- [NIST SP 800-63B-4 — Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): kiểm chứng authenticator, OTP, mật mã, tính mới và chống dùng lại bằng chứng.
-- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session secret, tính liên tục của phiên và giới hạn AAL của phiên.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): sự kiện xác thực tại AAL1/AAL2/AAL3, chống phishing và điều kiện mức bảo đảm.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thực thi MFA, chống bypass, thay phương thức và quản lý recovery.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác minh, chống thử sai và reauthentication.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session fixation, đổi session ID sau đăng nhập, cookie và logout.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default và kiểm tra quyền trên từng yêu cầu.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, issuer/audience, `acr`, `amr`, `auth_time`, `nonce` và độ tin cậy của kết quả đăng nhập liên kết.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): verifiers, authentication methods, AALs, and anti-replay.
+- [NIST SP 800-63B-4 — Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): authenticator validation, OTPs, cryptography, freshness, and anti-reuse.
+- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session secrets, session continuity, and session AAL bounds.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): authentication events at AAL1/AAL2/AAL3, phishing resistance, and assurance criteria.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): enforcing MFA, anti-bypass, switching factors, and managing recovery.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): verification, anti-guessing, and reauthentication.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session fixation, post-login session ID rotation, cookies, and logout.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default and per-request permission checks.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Tokens, issuer/audience, `acr`, `amr`, `auth_time`, `nonce`, and trust in federated login outcomes.

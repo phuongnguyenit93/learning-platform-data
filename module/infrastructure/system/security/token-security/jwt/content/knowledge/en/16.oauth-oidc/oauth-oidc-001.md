@@ -1,83 +1,83 @@
-# Vai trò của JWT trong OAuth 2.0 và OpenID Connect
+# The Role of JWT in OAuth 2.0 and OpenID Connect
 
-## 1. JWT xuất hiện ở đâu trong OAuth 2.0 và OpenID Connect?
+## 1. Where Does JWT Appear in OAuth 2.0 and OpenID Connect?
 
-Khi tìm hiểu OAuth 2.0 và OpenID Connect (OIDC), ta thường thấy nhiều token được nhắc đến cùng lúc: access token, refresh token, ID token, JWT, authorization code và client assertion. Chúng có liên quan nhưng không cùng chức năng.
+When learning about OAuth 2.0 and OpenID Connect (OIDC), several tokens are often mentioned together: access token, refresh token, ID token, JWT, authorization code, and client assertion. They are related, yet they do not serve the same function.
 
-Điểm cần nắm trước tiên:
+Key points to understand first:
 
-- **OAuth 2.0** là framework ủy quyền. Nó định nghĩa vai trò, cách client yêu cầu quyền, cách authorization server cấp access token và cách client sử dụng token để truy cập tài nguyên. OAuth 2.0 không bắt buộc access token phải có định dạng JWT.
-- **OpenID Connect** là lớp định danh/xác thực được xây dựng trên OAuth 2.0. OIDC sử dụng **ID token**, được biểu diễn dưới dạng JWT, để truyền các khẳng định về kết quả xác thực đến client.
-- **JWT** là định dạng dữ liệu token mang claims. Nó có thể được sử dụng cho access token, ID token hoặc một số loại assertion theo hồ sơ cụ thể; bản thân JWT không định nghĩa toàn bộ giao thức OAuth hay OIDC.
+- **OAuth 2.0** is an authorization framework. It defines roles, how a client requests access, how an authorization server issues an access token, and how the client uses the token to access resources. OAuth 2.0 does not require an access token to use the JWT format.
+- **OpenID Connect** is an identity/authentication layer built on top of OAuth 2.0. OIDC uses an **ID token**, represented as a JWT, to convey claims about the authentication result to the client.
+- **JWT** is a token data format carrying claims. It can be used for an access token, an ID token, or certain types of assertions under a specific profile; JWT itself does not define the entire OAuth or OIDC protocol.
 
-Vì vậy, không nên đồng nhất:
+Therefore, do not equate them:
 
 ```text
 OAuth 2.0       != JWT
-Access Token    != luôn luôn là JWT
-OpenID Connect  != chỉ là JWT
-ID Token        = JWT theo quy tắc của OIDC
+Access Token    != always a JWT
+OpenID Connect  != just JWT
+ID Token        = JWT following OIDC rules
 ```
 
-Một hệ thống có thể triển khai OAuth 2.0 với access token opaque; một hệ thống khác có thể sử dụng JWT access token theo một profile như RFC 9068. Khi triển khai OIDC, client nhận ID token JWT để kiểm tra kết quả xác thực; access token đi kèm vẫn có thể là JWT hoặc opaque tùy thiết kế.
+One system may implement OAuth 2.0 with opaque access tokens; another may use JWT access tokens following a profile such as RFC 9068. When implementing OIDC, the client receives a JWT ID token to verify the authentication result; the accompanying access token may still be either a JWT or opaque depending on the design.
 
-Bài này thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào vai trò và ranh giới giữa định dạng token với các giao thức ủy quyền/định danh, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article falls within the general **Security - JSON Web Token (JWT)** scope, focusing on the roles and boundaries between the token format and authorization/identity protocols, independent of any programming language or framework.
 
-## 2. OAuth 2.0: framework ủy quyền và các vai trò
+## 2. OAuth 2.0: Authorization Framework and Roles
 
-OAuth 2.0 được đặc tả trong [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749). Mục tiêu chính là cho phép một client nhận quyền truy cập tài nguyên được bảo vệ thông qua authorization server.
+OAuth 2.0 is specified in [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749). Its primary goal is to allow a client to obtain access to protected resources through an authorization server.
 
-### 2.1. Bốn vai trò cốt lõi
+### 2.1. Four Core Roles
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Resource Owner** | Chủ thể có quyền cấp quyền truy cập tài nguyên; thường là người dùng | Người sở hữu tài khoản và dữ liệu đơn hàng |
-| **Client** | Ứng dụng yêu cầu quyền và sử dụng access token | Ứng dụng web hoặc ứng dụng di động |
-| **Authorization Server (AS)** | Xử lý yêu cầu cấp quyền và phát hành token | Dịch vụ ủy quyền/danh tính |
-| **Resource Server (RS)** | Lưu trữ tài nguyên được bảo vệ và chấp nhận/từ chối yêu cầu dựa trên access token | API đơn hàng |
+| **Resource Owner** | Entity capable of granting access to a resource; typically a user | Owner of an account and order data |
+| **Client** | Application requesting access and using the access token | Web application or mobile application |
+| **Authorization Server (AS)** | Processes authorization requests and issues tokens | Authorization/identity service |
+| **Resource Server (RS)** | Hosts protected resources and accepts/rejects requests based on the access token | Orders API |
 
-Một client có thể thay mặt người dùng yêu cầu quyền truy cập. Authorization server quyết định cấp token theo quy trình và chính sách. Resource server kiểm tra access token rồi áp dụng chính sách đối với tài nguyên cụ thể.
+A client may request access on behalf of a user. The authorization server decides whether to issue a token according to the flow and policy. The resource server validates the access token and then enforces policy for the specific resource.
 
-### 2.2. OAuth 2.0 không chuẩn hóa một cách đăng nhập duy nhất
+### 2.2. OAuth 2.0 Does Not Standardize a Single Login Method
 
-OAuth 2.0 quy định cách ủy quyền và trao đổi thông điệp, nhưng không định nghĩa một phương thức đăng nhập người dùng dùng chung cho mọi hệ thống. Authorization server có thể xác thực resource owner bằng mật khẩu, xác thực nhiều yếu tố, khóa bảo mật hoặc một cơ chế khác theo chính sách của mình.
+OAuth 2.0 specifies how authorization and message exchange work, but it does not define a single universal user login method for all systems. An authorization server can authenticate the resource owner via password, multi-factor authentication, security keys, or another mechanism according to its own policy.
 
-Do đó:
+Consequently:
 
-- Access token cho biết client đang trình một quyền truy cập được cấp theo giao thức.
-- Access token không tự chứng minh người dùng đã đăng nhập theo một phương thức cụ thể.
-- OAuth 2.0 không tự cung cấp cho client một hợp đồng chuẩn để nhận diện người dùng cuối như OIDC.
+- An access token indicates that the client is presenting access granted under the protocol.
+- An access token does not by itself prove that the user logged in via a specific method.
+- OAuth 2.0 does not by itself provide the client with a standard contract for identifying the end user the way OIDC does.
 
-OIDC bổ sung lớp định danh/xác thực mà OAuth 2.0 không cung cấp.
+OIDC adds the identity/authentication layer that OAuth 2.0 does not provide.
 
-## 3. Access token trong OAuth 2.0: JWT hay opaque đều có thể
+## 3. Access Tokens in OAuth 2.0: Either JWT or Opaque
 
-### 3.1. Access token đại diện cho quyền truy cập
+### 3.1. An Access Token Represents Granted Access
 
-Access token là credential mà client trình cho resource server để yêu cầu truy cập tài nguyên trong phạm vi được cấp. Nó thường gắn với các yếu tố như:
+An access token is a credential presented by a client to a resource server to request access to resources within the granted scope. It is typically associated with factors such as:
 
-- Client đã được cấp quyền.
-- Resource server hoặc audience được phép nhận token.
-- Scope hoặc quyền được cấp.
-- Thời hạn và trạng thái của token.
-- Người dùng hoặc client mà token đại diện, tùy grant và profile.
+- The client to which access was granted.
+- The resource server or audience permitted to accept the token.
+- The granted scope or permissions.
+- The token's lifetime and status.
+- The user or client the token represents, depending on the grant and profile.
 
-OAuth 2.0 **không quy định một định dạng nội bộ duy nhất cho access token**. Resource server cần biết cách kiểm tra token theo thỏa thuận và cơ chế mà authorization server hỗ trợ.
+OAuth 2.0 **does not mandate a single internal format for access tokens**. The resource server needs to know how to validate the token according to the agreement and mechanism supported by the authorization server.
 
-### 3.2. Hai cách biểu diễn access token
+### 3.2. Two Ways to Represent an Access Token
 
-| Loại access token | Cách hoạt động | Cách resource server kiểm tra |
+| Access Token Type | How It Works | How the Resource Server Validates It |
 | --- | --- | --- |
-| **Opaque/reference token** | Chuỗi tham chiếu, không tự bộc lộ claims | Tra cứu trạng thái hoặc gọi endpoint introspection theo RFC 7662/kho dữ liệu được tin cậy |
-| **JWT access token** | Mang claims trong token, thường được ký bằng JWS | Xác minh chữ ký với khóa tin cậy, kiểm tra issuer, audience, thời hạn, loại token và chính sách |
+| **Opaque/reference token** | A reference string that does not expose claims directly | Looks up state or calls the introspection endpoint per RFC 7662 / trusted data store |
+| **JWT access token** | Carries claims inside the token, typically signed with JWS | Verifies signature with a trusted key; checks issuer, audience, expiration, token type, and policy |
 
-Opaque token có thể giúp authorization server kiểm soát trạng thái tập trung và thu hồi bản ghi. JWT access token có thể giúp resource server xác minh cục bộ, giảm tra cứu trung tâm trong mỗi yêu cầu. Cả hai đều có đánh đổi về độ trễ, khả năng sẵn sàng, quản lý khóa, cache và thu hồi.
+Opaque tokens can help the authorization server control state centrally and revoke records. JWT access tokens can enable local verification at the resource server, reducing central lookups on every request. Both carry trade-offs regarding latency, availability, key management, caching, and revocation.
 
 ### 3.3. JWT Profile for OAuth 2.0 Access Tokens
 
-[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) định nghĩa một profile chuẩn cho **JWT access token trong OAuth 2.0**. Profile này cụ thể hóa cách tạo và xác minh access token dạng JWT, gồm các yêu cầu về header, claims và quy trình kiểm tra.
+[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) defines a standard profile for **JWT access tokens in OAuth 2.0**. This profile specifies how to create and validate access tokens in JWT format, including requirements for headers, claims, and validation procedures.
 
-Một JWT access token tuân thủ RFC 9068 thường có header dạng:
+An RFC 9068-compliant JWT access token typically has a header such as:
 
 ```json
 {
@@ -87,7 +87,7 @@ Một JWT access token tuân thủ RFC 9068 thường có header dạng:
 }
 ```
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -102,24 +102,24 @@ Payload minh họa:
 }
 ```
 
-Đây là các thành phần minh họa, không phải token đã ký. Với profile RFC 9068, các claims và cách kiểm tra phải đáp ứng đặc tả; không được coi payload tùy ý có `iss`, `sub` và `exp` là JWT access token tuân thủ profile.
+These are illustrative components, not a signed token. Under the RFC 9068 profile, claims and validation must satisfy the specification; an arbitrary payload containing `iss`, `sub`, and `exp` must not be treated as a profile-compliant JWT access token.
 
-Một số điểm cần lưu ý:
+Key points to note:
 
-- `typ: "at+jwt"` giúp phân biệt JWT access token theo profile với các loại JWT khác.
-- `iss` xác định authorization server phát hành.
-- `aud` ràng buộc token với resource server dự kiến.
-- `sub` xác định chủ thể mà token đại diện theo ngữ cảnh.
-- `client_id` xác định client được cấp token.
-- `iat`, `exp` biểu diễn thời điểm phát hành và hết hạn theo NumericDate.
-- `jti` định danh token; muốn thu hồi hoặc chống phát lại theo ID cần cơ chế trạng thái bổ sung.
-- `scope` biểu diễn phạm vi được cấp theo profile và chính sách.
+- `typ: "at+jwt"` helps distinguish a profile-compliant JWT access token from other types of JWTs.
+- `iss` identifies the issuing authorization server.
+- `aud` binds the token to the intended resource server.
+- `sub` identifies the subject represented by the token in context.
+- `client_id` identifies the client to which the token was issued.
+- `iat` and `exp` represent the issued-at and expiration times as `NumericDate`.
+- `jti` identifies the token; supporting revocation or replay protection by ID requires an additional state mechanism.
+- `scope` represents the granted scope according to the profile and policy.
 
-Resource server phải xác minh chữ ký, issuer, audience, thời hạn, loại token và các điều kiện bắt buộc khác theo RFC 9068. Không chỉ parse payload rồi tin claims.
+The resource server must verify the signature, issuer, audience, lifetime, token type, and other required conditions per RFC 9068. Do not merely parse the payload and trust the claims.
 
-### 3.4. Sử dụng access token
+### 3.4. Using Access Tokens
 
-Với bearer access token, client thường gửi token trong header:
+For a bearer access token, the client typically sends the token in the header:
 
 ```http
 GET /orders HTTP/1.1
@@ -127,17 +127,17 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ```
 
-Quy tắc bearer token được mô tả trong [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750). Bất kỳ bên nào chiếm được bearer token có thể thử sử dụng nó trong phạm vi được cấp, vì vậy token cần được bảo vệ qua HTTPS/TLS, lưu giữ an toàn, giới hạn scope/audience và thời hạn.
+Bearer token rules are described in [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750). Any party that captures a bearer token can attempt to use it within its granted scope, so the token must be protected over HTTPS/TLS, stored securely, and constrained by scope/audience and lifetime.
 
-Không phải access token nào cũng là bearer token. Một số kiến trúc sử dụng token ràng buộc với bên trình, ví dụ DPoP hoặc mutual TLS theo profile phù hợp. Khi đó resource server phải kiểm tra thêm bằng chứng ràng buộc.
+Not all access tokens are bearer tokens. Some architectures use sender-constrained tokens, such as DPoP or mutual TLS under the appropriate profile. In such cases, the resource server must also verify the binding proof.
 
-## 4. Refresh token trong OAuth 2.0
+## 4. Refresh Tokens in OAuth 2.0
 
-Refresh token là credential được client gửi đến authorization server để yêu cầu access token mới khi access token hiện tại hết hạn hoặc không còn phù hợp. Nó **không phải credential để gọi resource server**.
+A refresh token is a credential sent by the client to the authorization server to request a new access token when the current access token expires or is no longer suitable. It **is not a credential for calling a resource server**.
 
-Một refresh token có thể là chuỗi opaque hoặc một định dạng khác theo thiết kế; OAuth 2.0 không bắt buộc refresh token phải là JWT. Nếu refresh token được biểu diễn bằng JWT, hệ thống vẫn phải áp dụng chính sách riêng về audience, mục đích, thu hồi và chống sử dụng lại.
+A refresh token may be an opaque string or another format depending on design; OAuth 2.0 does not require refresh tokens to be JWTs. If a refresh token is represented as a JWT, the system must still enforce dedicated policies for audience, purpose, revocation, and reuse prevention.
 
-### 4.1. Luồng refresh cơ bản
+### 4.1. Basic Refresh Flow
 
 ```mermaid
 sequenceDiagram
@@ -146,38 +146,38 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
     C->>RS: API request + access token
-    RS-->>C: Token hết hạn / không còn hợp lệ
+    RS-->>C: Token expired / no longer valid
     C->>AS: Token request + refresh token
-    AS->>AS: Xác minh refresh credential và chính sách
-    alt Được phép cấp mới
-        AS-->>C: Access token mới (có thể kèm refresh token mới)
-        C->>RS: API request + access token mới
-        RS-->>C: Kết quả theo quyền
-    else Không được phép cấp mới
-        AS-->>C: Từ chối
+    AS->>AS: Verify refresh credential and policy
+    alt Re-issuance permitted
+        AS-->>C: New access token (optionally with new refresh token)
+        C->>RS: API request + new access token
+        RS-->>C: Authorized response
+    else Re-issuance denied
+        AS-->>C: Reject
     end
 ```
 
-Refresh token thường có giá trị cao vì có thể dùng để xin thêm access token. Cần bảo vệ nó nghiêm ngặt, chỉ gửi đến authorization server, giới hạn phạm vi sử dụng và áp dụng rotation/phát hiện reuse khi chính sách yêu cầu. Việc access token hết hạn không nhất thiết đồng nghĩa người dùng phải đăng nhập lại nếu refresh credential và phiên vẫn hợp lệ.
+Refresh tokens are typically high-value credentials because they can be used to obtain additional access tokens. They must be strictly protected, sent only to the authorization server, scoped appropriately, and paired with rotation/reuse detection when required by policy. Access token expiration does not necessarily mean the user must log in again if the refresh credential and session remain valid.
 
-## 5. OpenID Connect: lớp định danh trên OAuth 2.0
+## 5. OpenID Connect: Identity Layer on Top of OAuth 2.0
 
-### 5.1. OIDC bổ sung điều gì?
+### 5.1. What Does OIDC Add?
 
-OpenID Connect (OIDC) là một lớp định danh được xây dựng trên OAuth 2.0. OIDC chuẩn hóa cách client yêu cầu xác thực, nhận kết quả xác thực và diễn giải các claims về người dùng.
+OpenID Connect (OIDC) is an identity layer built on top of OAuth 2.0. OIDC standardizes how a client requests authentication, receives the authentication result, and interprets claims about the user.
 
-Một dấu hiệu quan trọng: client yêu cầu scope **`openid`**. Khi sử dụng OIDC, authorization server có thể trả về **ID token** chứa các khẳng định về quá trình xác thực và subject. ID token được biểu diễn dưới dạng JWT.
+An important indicator: the client requests the **`openid`** scope. When using OIDC, the authorization server can return an **ID token** containing claims about the authentication event and the subject. The ID token is represented as a JWT.
 
-OIDC không biến mọi access token thành JWT và không làm access token trở thành ID token. OIDC phân biệt hai mục đích:
+OIDC does not turn every access token into a JWT, nor does it turn an access token into an ID token. OIDC separates the two purposes:
 
-- **ID token:** dành cho client, mô tả kết quả xác thực và chủ thể.
-- **Access token:** dành cho resource server, cho phép truy cập tài nguyên được bảo vệ.
+- **ID token:** intended for the client, describing the authentication result and subject.
+- **Access token:** intended for the resource server, authorizing access to protected resources.
 
-### 5.2. ID token là JWT
+### 5.2. The ID Token Is a JWT
 
-Theo OpenID Connect Core 1.0, ID token là một cấu trúc JWT được ký bằng JWS và có thể được mã hóa bằng JWE theo các quy tắc của OIDC.
+According to OpenID Connect Core 1.0, an ID token is a JWT structure signed with JWS and optionally encrypted with JWE in accordance with OIDC rules.
 
-Ví dụ ID token payload minh họa:
+Illustrative ID token payload example:
 
 ```json
 {
@@ -191,216 +191,216 @@ Ví dụ ID token payload minh họa:
 }
 ```
 
-Các claim quan trọng:
+Key claims:
 
-| Claim | Vai trò trong ID token |
+| Claim | Role in the ID Token |
 | --- | --- |
-| `iss` | Issuer OIDC đã phát hành token |
-| `sub` | Định danh subject trong phạm vi issuer |
-| `aud` | Client hoặc các client được token hướng đến; thường bao gồm client_id của bên yêu cầu |
-| `exp` | Thời điểm ID token hết hạn |
-| `iat` | Thời điểm ID token được phát hành |
-| `auth_time` | Thời điểm người dùng được xác thực, khi được yêu cầu/trả về theo OIDC |
-| `nonce` | Giá trị liên kết ID token với yêu cầu xác thực ban đầu khi client gửi nonce |
-| `acr`, `amr` | Thông tin về mức độ hoặc phương thức xác thực, khi được cung cấp |
-| `azp` | Authorized party; khi xuất hiện phải khớp client_id; nếu `aud` có nhiều giá trị, client cần kiểm tra `azp` theo quy tắc OIDC |
+| `iss` | OIDC issuer that issued the token |
+| `sub` | Subject identifier scoped to the issuer |
+| `aud` | Client or clients the token is intended for; typically includes the requesting party's `client_id` |
+| `exp` | Expiration time of the ID token |
+| `iat` | Issued-at time of the ID token |
+| `auth_time` | Time when the user was authenticated, when requested/returned per OIDC |
+| `nonce` | Value binding the ID token to the initial authentication request when the client sent a nonce |
+| `acr`, `amr` | Information about authentication level or method, when provided |
+| `azp` | Authorized party; when present, must match `client_id`; if `aud` has multiple values, the client must check `azp` per OIDC rules |
 
-Không phải mọi claim đều bắt buộc trong mọi ID token. Client phải kiểm tra theo yêu cầu của OIDC Core và các tham số của yêu cầu xác thực.
+Not every claim is required in every ID token. The client must validate according to OIDC Core requirements and the parameters of the authentication request.
 
-### 5.3. ID token không phải access token
+### 5.3. An ID Token Is Not an Access Token
 
-Đây là ranh giới rất quan trọng:
+This is a critical boundary:
 
-| Tiêu chí | ID token | Access token |
+| Criterion | ID Token | Access Token |
 | --- | --- | --- |
-| Mục đích | Truyền kết quả xác thực/claims về subject cho client | Truy cập resource server |
-| Đối tượng nhận | OIDC client | Resource server/API |
-| Audience | Thường là client_id | Resource server hoặc audience tài nguyên |
-| Định dạng | JWT theo OIDC | Có thể là JWT hoặc opaque |
-| Bên xác minh chính | Client OIDC | Resource server |
-| Quy tắc | OIDC Core | OAuth 2.0 và profile access token được sử dụng |
+| Purpose | Convey authentication result/claims about the subject to the client | Access a resource server |
+| Intended recipient | OIDC client | Resource server/API |
+| Audience | Typically `client_id` | Resource server or resource audience |
+| Format | JWT per OIDC | Can be JWT or opaque |
+| Primary verifier | OIDC client | Resource server |
+| Governing rules | OIDC Core | OAuth 2.0 and the access token profile used |
 
-Không gửi ID token đến API như thể nó là access token. Resource server phải yêu cầu access token phù hợp audience và quyền của API. Ngược lại, client không được dùng access token như bằng chứng xác thực người dùng thay cho ID token.
+Do not send an ID token to an API as if it were an access token. The resource server must require an access token with the appropriate audience and permissions for the API. Conversely, the client must not use an access token as proof of user authentication in place of an ID token.
 
-## 6. Luồng Authorization Code với OpenID Connect
+## 6. Authorization Code Flow with OpenID Connect
 
-Authorization Code Flow là luồng phổ biến cho ứng dụng web và ứng dụng native. Khi kết hợp OIDC, client yêu cầu scope `openid` và có thể nhận ID token cùng access token ở bước đổi authorization code.
+The Authorization Code Flow is a common flow for web applications and native applications. When combined with OIDC, the client requests the `openid` scope and can receive an ID token alongside an access token at the authorization code exchange step.
 
-### 6.1. Luồng khái niệm
+### 6.1. Conceptual Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OIDC Client
     participant AS as Authorization Server / OP
     participant RS as Resource Server
-    U->>C: Bắt đầu đăng nhập / yêu cầu truy cập
+    U->>C: Initiate login / request access
     C->>AS: Authorization request (scope=openid, response_type=code, state, nonce, PKCE)
-    AS->>U: Xác thực người dùng và xin consent nếu cần
-    U->>AS: Hoàn tất xác thực / consent
-    AS-->>C: Redirect với authorization code + state
+    AS->>U: Authenticate user and request consent if needed
+    U->>AS: Complete authentication / consent
+    AS-->>C: Redirect with authorization code + state
     C->>AS: Token request (code + PKCE verifier)
-    AS-->>C: ID token + access token (+ refresh token nếu được cấp)
-    C->>C: Xác minh ID token theo OIDC
+    AS-->>C: ID token + access token (+ refresh token if issued)
+    C->>C: Validate ID token per OIDC
     C->>RS: API request + access token
-    RS->>RS: Xác minh access token và quyền
-    RS-->>C: Dữ liệu được phép
+    RS->>RS: Validate access token and permissions
+    RS-->>C: Authorized data
 ```
 
-Sơ đồ lược giản hóa các bước; endpoint, client authentication, PKCE, redirect URI và phản hồi phải tuân thủ OIDC/OAuth profile tương ứng.
+The diagram simplifies the steps; endpoints, client authentication, PKCE, redirect URI, and responses must comply with the corresponding OIDC/OAuth profile.
 
-### 6.2. Vai trò của các tham số bảo vệ luồng
+### 6.2. Roles of Flow-Protection Parameters
 
-| Tham số | Mục đích |
+| Parameter | Purpose |
 | --- | --- |
-| `scope=openid` | Báo rằng client đang yêu cầu một luồng OpenID Connect |
-| `response_type=code` | Yêu cầu authorization code |
-| `state` | Liên kết phản hồi với yêu cầu ban đầu và giảm rủi ro CSRF/correlation |
-| `nonce` | Liên kết ID token với yêu cầu xác thực, giúp client phát hiện token bị phát lại trong ngữ cảnh không phù hợp |
-| PKCE `code_challenge` / `code_verifier` | Ràng buộc việc đổi authorization code với client đã khởi tạo yêu cầu |
-| `redirect_uri` | Xác định endpoint được phép nhận authorization response |
+| `scope=openid` | Signals that the client is requesting an OpenID Connect flow |
+| `response_type=code` | Requests an authorization code |
+| `state` | Binds the response to the initial request and mitigates CSRF/correlation risks |
+| `nonce` | Binds the ID token to the authentication request, helping the client detect tokens replayed in an inappropriate context |
+| PKCE `code_challenge` / `code_verifier` | Binds authorization code exchange to the client that initiated the request |
+| `redirect_uri` | Specifies the endpoint permitted to receive the authorization response |
 
-`state`, `nonce` và PKCE giải quyết các vấn đề khác nhau; không nên coi chúng thay thế lẫn nhau. `state` không phải JWT claim bắt buộc. `nonce` có thể xuất hiện trong ID token khi được gửi trong yêu cầu và được yêu cầu theo OIDC.
+`state`, `nonce`, and PKCE solve different problems; they must not be treated as interchangeable. `state` is not a mandatory JWT claim. `nonce` can appear in the ID token when sent in the request and required by OIDC.
 
-### 6.3. Kết quả trả về có thể gồm nhiều loại credential
+### 6.3. The Response May Include Multiple Credential Types
 
-Trong luồng code OIDC, token response có thể chứa:
+In an OIDC code flow, the token response may contain:
 
-- **ID token:** JWT dành cho client để xác minh kết quả xác thực.
-- **Access token:** credential dành cho resource server.
-- **Refresh token:** có thể được cấp nếu đáp ứng điều kiện và chính sách; dùng để xin token mới tại authorization server.
+- **ID token:** a JWT for the client to verify the authentication result.
+- **Access token:** a credential for the resource server.
+- **Refresh token:** may be issued if conditions and policies are met; used to request new tokens from the authorization server.
 
-Ba giá trị có thể cùng xuất hiện trong một phản hồi nhưng không có cùng audience hoặc mục đích. Client phải lưu giữ và sử dụng từng credential đúng nơi.
+All three values may appear together in a single response, yet they do not share the same audience or purpose. The client must store and use each credential in the right place.
 
-## 7. JWT đóng vai trò gì ở từng điểm trong kiến trúc?
+## 7. What Role Does JWT Play at Each Point in the Architecture?
 
-| Vị trí | JWT có thể được dùng như thế nào? | Bên cần xác minh |
+| Location | How JWT Can Be Used | Party That Must Verify |
 | --- | --- | --- |
-| Authorization server → client | ID token trong OIDC; có thể là access token JWT nếu dùng profile phù hợp | Client xác minh ID token; access token được client bảo vệ và chuyển tiếp |
-| Client → resource server | Access token JWT theo profile được hỗ trợ | Resource server |
-| Client → authorization server | Refresh token nếu hệ thống chọn biểu diễn bằng JWT; không phải yêu cầu chung | Authorization server |
-| Client authentication → token endpoint | JWT client assertion theo RFC 7523 trong profile hỗ trợ | Authorization server |
-| JWT bearer authorization grant | JWT assertion được dùng làm authorization grant theo RFC 7523 trong trường hợp được hỗ trợ | Authorization server |
+| Authorization server → client | ID token in OIDC; possibly a JWT access token if an appropriate profile is used | Client verifies ID token; client protects and forwards access token |
+| Client → resource server | JWT access token following a supported profile | Resource server |
+| Client → authorization server | Refresh token if the system chooses JWT representation; not a general requirement | Authorization server |
+| Client authentication → token endpoint | JWT client assertion per RFC 7523 in supported profiles | Authorization server |
+| JWT bearer authorization grant | JWT assertion used as an authorization grant per RFC 7523 where supported | Authorization server |
 
-### 7.1. JWT client assertion là một vai trò khác
+### 7.1. JWT Client Assertion Is a Different Role
 
-[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) định nghĩa profile sử dụng JWT trong OAuth 2.0 cho **client authentication** và **authorization grant**.
+[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) defines a profile for using JWTs in OAuth 2.0 for **client authentication** and **authorization grants**.
 
-Trong client authentication, client có thể tạo một JWT assertion và gửi đến token endpoint để chứng minh danh tính client theo cơ chế đã đăng ký. Trong JWT bearer authorization grant, JWT assertion được gửi như một grant theo định danh chuẩn của RFC 7523.
+In client authentication, the client can generate a JWT assertion and send it to the token endpoint to prove the client's identity according to a registered mechanism. In a JWT bearer authorization grant, a JWT assertion is submitted as a grant using the standard identifier in RFC 7523.
 
-Các assertion này **không phải access token và cũng không phải OIDC ID token**. Chúng là JWT được sử dụng trong một vai trò giao thức khác, có audience, thời hạn, issuer/subject và quy tắc xác minh riêng.
+These assertions **are neither access tokens nor OIDC ID tokens**. They are JWTs used in a different protocol role, with their own audience, lifetime, issuer/subject, and validation rules.
 
-Không phải mọi hệ thống OAuth 2.0 đều dùng JWT client assertion hoặc JWT bearer grant. Chỉ sử dụng khi authorization server hỗ trợ và các bên đã cấu hình profile tương ứng.
+Not all OAuth 2.0 systems use JWT client assertions or JWT bearer grants. Use them only when the authorization server supports them and the parties have configured the corresponding profile.
 
-## 8. Xác minh JWT access token tại Resource Server
+## 8. Validating JWT Access Tokens at the Resource Server
 
-Nếu authorization server phát hành JWT access token theo RFC 9068, resource server cần xác minh theo profile và chính sách đã thống nhất.
+If the authorization server issues JWT access tokens per RFC 9068, the resource server needs to validate them according to the agreed profile and policy.
 
-Các bước khái niệm:
+Conceptual steps:
 
-1. **Xác định đúng loại token:** kiểm tra định dạng và `typ` theo profile, chẳng hạn `at+jwt` khi áp dụng RFC 9068.
-2. **Xác định issuer tin cậy:** đối chiếu `iss` với authorization server đã cấu hình.
-3. **Chọn khóa tin cậy:** dùng khóa công khai từ JWKS/metadata được xác thực; `kid` chỉ giúp chọn khóa trong tập đã tin.
-4. **Áp đặt thuật toán:** chỉ chấp nhận thuật toán được chính sách cho phép; không để token tự quyết định.
-5. **Xác minh chữ ký:** kiểm tra JWS bằng đúng khóa và thuật toán.
-6. **Kiểm tra audience:** `aud` phải phù hợp resource server đang nhận.
-7. **Kiểm tra thời gian:** xác minh `exp`, `nbf` nếu có và các ràng buộc tuổi token theo profile.
-8. **Kiểm tra claims và quyền:** scope/permission phải phù hợp yêu cầu; kiểm tra thêm quyền trên tài nguyên cụ thể.
-9. **Kiểm tra trạng thái bổ sung khi cần:** thu hồi, tài khoản, sender constraint hoặc các điều kiện nghiệp vụ.
+1. **Identify the correct token type:** check the format and `typ` per the profile, such as `at+jwt` when applying RFC 9068.
+2. **Identify a trusted issuer:** match `iss` against the configured authorization server.
+3. **Select a trusted key:** use a public key from a verified JWKS/metadata source; `kid` only helps select a key within the trusted set.
+4. **Enforce the algorithm:** accept only algorithms permitted by policy; do not let the token dictate the algorithm.
+5. **Verify the signature:** validate the JWS using the proper key and algorithm.
+6. **Validate the audience:** `aud` must match the receiving resource server.
+7. **Validate timing:** check `exp`, `nbf` if present, and token age constraints per the profile.
+8. **Validate claims and permissions:** scope/permission must match the request; also check permissions on the specific resource.
+9. **Perform additional state checks when needed:** revocation, account status, sender constraint, or business rules.
 
-Nếu token có chữ ký hợp lệ nhưng audience dành cho API khác, resource server phải từ chối. Nếu scope đủ nhưng chủ thể không có quyền trên tài nguyên cụ thể, API cũng phải từ chối.
+If a token has a valid signature but its audience is intended for a different API, the resource server must reject it. If the scope is sufficient but the subject lacks permission on the specific resource, the API must also reject the request.
 
-## 9. Xác minh ID token tại OIDC Client
+## 9. Validating ID Tokens at the OIDC Client
 
-Client nhận ID token phải xác minh nó theo OIDC Core. Các bước chính thường gồm:
+A client receiving an ID token must validate it according to OIDC Core. Key steps typically include:
 
-1. Lấy issuer và khóa từ cấu hình/metadata OIDC tin cậy.
-2. Xác minh chữ ký theo thuật toán được chấp nhận.
-3. Kiểm tra `iss` trùng issuer mong đợi.
-4. Kiểm tra `aud` chứa client_id của client.
-5. Kiểm tra `exp` và các ràng buộc thời gian; kiểm tra `iat` theo chính sách.
-6. Nếu client gửi `nonce`, so khớp giá trị trong ID token với giá trị đã lưu cho yêu cầu xác thực.
-7. Nếu `azp` xuất hiện, kiểm tra nó khớp client_id; khi `aud` có nhiều giá trị, kiểm tra `azp` theo yêu cầu của OIDC Core.
-8. Kiểm tra các điều kiện bổ sung theo flow và yêu cầu, ví dụ `auth_time`, `at_hash` hoặc `c_hash` khi áp dụng.
+1. Obtain the issuer and keys from trusted OIDC configuration/metadata.
+2. Verify the signature using an accepted algorithm.
+3. Verify that `iss` matches the expected issuer.
+4. Verify that `aud` contains the client's `client_id`.
+5. Check `exp` and timing constraints; check `iat` per policy.
+6. If the client sent a `nonce`, match the value in the ID token against the value stored for the authentication request.
+7. If `azp` is present, verify that it matches `client_id`; when `aud` has multiple values, check `azp` as required by OIDC Core.
+8. Check additional conditions depending on the flow and request, such as `auth_time`, `at_hash`, or `c_hash` when applicable.
 
-Không nên chỉ giải mã payload để đọc `sub` rồi coi người dùng đã đăng nhập. Client chỉ được sử dụng claims sau khi xác minh ID token thành công và đối chiếu đúng yêu cầu xác thực.
+Do not simply decode the payload to read `sub` and consider the user logged in. The client may only use the claims after successfully verifying the ID token and matching it against the authentication request.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| OAuth 2.0 bắt buộc access token là JWT | OAuth 2.0 không quy định một định dạng access token duy nhất; có thể opaque hoặc JWT |
-| Mọi JWT trong hệ thống OAuth đều là access token | JWT có thể là ID token, client assertion, bearer grant hoặc một loại token khác theo profile |
-| ID token có thể gửi đến API như access token | ID token dành cho client; API cần access token đúng audience và quyền |
-| Access token chứng minh người dùng đã đăng nhập | Access token đại diện cho quyền truy cập; OIDC ID token cung cấp khẳng định xác thực cho client |
-| OIDC chỉ là một kiểu JWT | OIDC là lớp định danh trên OAuth 2.0; JWT là định dạng của ID token và có thể được dùng cho access token theo profile |
-| Có `scope` nghĩa là được truy cập mọi tài nguyên | Scope là một đầu vào; resource server còn kiểm tra audience và quyền trên tài nguyên |
-| JWT đã ký thì không cần thu hồi | JWT có thể cần denylist, introspection hoặc cơ chế trạng thái bổ sung |
-| Refresh token gửi đến resource server | Refresh token được gửi đến authorization server để xin access token mới |
-| `state`, `nonce` và PKCE là một cơ chế | Chúng giải quyết các rủi ro và ràng buộc khác nhau |
-| JWT client assertion là access token | Assertion là credential cho client authentication hoặc authorization grant theo RFC 7523 |
+| OAuth 2.0 requires access tokens to be JWTs | OAuth 2.0 does not mandate a single access token format; it can be opaque or JWT |
+| Every JWT in an OAuth system is an access token | A JWT can be an ID token, client assertion, bearer grant, or another token type per profile |
+| An ID token can be sent to an API as an access token | An ID token is for the client; an API requires an access token with the right audience and permissions |
+| An access token proves the user logged in | An access token represents granted access; an OIDC ID token provides authentication assertions to the client |
+| OIDC is just a type of JWT | OIDC is an identity layer on OAuth 2.0; JWT is the format of the ID token and can also be used for access tokens per profile |
+| Having a `scope` means access to every resource is allowed | Scope is one input; the resource server also checks audience and resource-level permissions |
+| Signed JWTs do not need revocation | JWTs may require a denylist, introspection, or additional state mechanisms |
+| Refresh tokens are sent to the resource server | Refresh tokens are sent to the authorization server to obtain new access tokens |
+| `state`, `nonce`, and PKCE are one mechanism | They address different risks and bindings |
+| A JWT client assertion is an access token | An assertion is a credential for client authentication or an authorization grant per RFC 7523 |
 
-## 11. Chọn đúng loại token theo mục đích
+## 11. Choosing the Right Token Type for the Purpose
 
-| Mục đích | Loại phù hợp | Bên nhận |
+| Purpose | Appropriate Type | Recipient |
 | --- | --- | --- |
-| Truy cập API đơn hàng | Access token (JWT hoặc opaque) | Resource server |
-| Client nhận kết quả xác thực người dùng theo OIDC | ID token JWT | OIDC client |
-| Xin access token mới | Refresh token | Authorization server |
-| Client chứng minh danh tính tại token endpoint bằng assertion | JWT client assertion theo RFC 7523 | Authorization server |
-| Dùng JWT như một authorization grant | JWT bearer assertion theo RFC 7523 | Authorization server |
+| Access the orders API | Access token (JWT or opaque) | Resource server |
+| Client receives user authentication result per OIDC | JWT ID token | OIDC client |
+| Obtain a new access token | Refresh token | Authorization server |
+| Client proves identity at the token endpoint via assertion | JWT client assertion per RFC 7523 | Authorization server |
+| Use a JWT as an authorization grant | JWT bearer assertion per RFC 7523 | Authorization server |
 
-Đừng lựa chọn chỉ dựa vào tên hoặc hình thức token. Cần kiểm tra **profile, audience, issuer, mục đích và bên nhận**.
+Do not choose based solely on token name or appearance. Check the **profile, audience, issuer, purpose, and recipient**.
 
-## 12. Checklist triển khai an toàn
+## 12. Secure Implementation Checklist
 
-### Đối với Authorization Server
+### For the Authorization Server
 
-- [ ] Đã xác định access token là opaque hay JWT và công bố rõ profile cho resource server.
-- [ ] Nếu dùng JWT access token, đã xác định claims/header bắt buộc theo profile, ví dụ RFC 9068.
-- [ ] Đã giới hạn audience, scope và thời hạn theo quyền cần thiết.
-- [ ] Đã bảo vệ private signing key và có quy trình luân chuyển/thu hồi khóa.
-- [ ] Đã có chính sách refresh token, rotation, reuse detection và revocation phù hợp.
-- [ ] Nếu dùng OIDC, ID token đáp ứng yêu cầu về chữ ký, claims và audience.
+- [ ] Decided whether access tokens are opaque or JWT and clearly published the profile for resource servers.
+- [ ] If using JWT access tokens, defined mandatory claims/headers per the profile, such as RFC 9068.
+- [ ] Constrained audience, scope, and lifetime to the required permissions.
+- [ ] Protected private signing keys and established key rotation/revocation procedures.
+- [ ] Established appropriate refresh token, rotation, reuse detection, and revocation policies.
+- [ ] If using OIDC, ensured ID tokens meet signature, claims, and audience requirements.
 
-### Đối với Client
+### For the Client
 
-- [ ] Phân biệt ID token, access token và refresh token.
-- [ ] Chỉ dùng ID token để xử lý kết quả xác thực theo OIDC.
-- [ ] Chỉ gửi access token đến resource server phù hợp.
-- [ ] Chỉ gửi refresh token đến authorization server.
-- [ ] Xác minh ID token theo OIDC, bao gồm issuer, audience, thời gian và nonce khi áp dụng.
-- [ ] Dùng Authorization Code Flow với PKCE theo khuyến nghị cho client phù hợp.
-- [ ] Bảo vệ token khi lưu, truyền và tránh ghi token nguyên văn vào log.
+- [ ] Distinguishes between ID tokens, access tokens, and refresh tokens.
+- [ ] Uses ID tokens solely to process authentication results per OIDC.
+- [ ] Sends access tokens only to the appropriate resource servers.
+- [ ] Sends refresh tokens only to the authorization server.
+- [ ] Validates ID tokens per OIDC, including issuer, audience, timing, and nonce when applicable.
+- [ ] Uses Authorization Code Flow with PKCE as recommended for applicable clients.
+- [ ] Protects tokens in storage and transit, and avoids logging raw tokens.
 
-### Đối với Resource Server
+### For the Resource Server
 
-- [ ] Chấp nhận đúng loại access token/profile.
-- [ ] Xác minh chữ ký và thuật toán bằng khóa tin cậy.
-- [ ] Kiểm tra issuer, audience, thời gian và claims bắt buộc.
-- [ ] Không chấp nhận ID token thay cho access token.
-- [ ] Kiểm tra scope/permission cùng quyền trên tài nguyên.
-- [ ] Có cách xử lý thu hồi, sender constraint và sự cố khóa theo yêu cầu rủi ro.
+- [ ] Accepts only the expected access token type/profile.
+- [ ] Verifies the signature and algorithm using trusted keys.
+- [ ] Validates issuer, audience, timing, and mandatory claims.
+- [ ] Does not accept ID tokens in place of access tokens.
+- [ ] Checks scope/permissions along with resource-level authorization.
+- [ ] Handles revocation, sender constraints, and key incidents according to risk requirements.
 
-## 13. Kết luận
+## 13. Conclusion
 
-JWT là một định dạng token có thể tham gia vào OAuth 2.0 và OpenID Connect, nhưng **vai trò của JWT phụ thuộc loại token và profile đang được sử dụng**.
+JWT is a token format that can participate in OAuth 2.0 and OpenID Connect, but **the role of a JWT depends on the token type and profile in use**.
 
-- Trong OAuth 2.0, access token có thể là opaque hoặc JWT; RFC 9068 chuẩn hóa một profile JWT access token.
-- Trong OIDC, ID token là JWT dành cho client để truyền các khẳng định về kết quả xác thực.
-- Refresh token là credential dành cho authorization server để cấp access token mới; nó không mặc nhiên là JWT.
-- JWT cũng có thể được dùng làm client assertion hoặc authorization grant theo RFC 7523, đây là vai trò khác với access token và ID token.
+- In OAuth 2.0, an access token may be opaque or a JWT; RFC 9068 standardizes a JWT access token profile.
+- In OIDC, an ID token is a JWT intended for the client to convey assertions about the authentication result.
+- A refresh token is a credential intended for the authorization server to issue new access tokens; it is not inherently a JWT.
+- JWTs can also be used as client assertions or authorization grants under RFC 7523, which is a distinct role from access tokens and ID tokens.
 
-Khi triển khai, hãy xác định rõ **token nào được gửi cho ai, được phát hành theo profile nào, audience là gì và bên nhận phải xác minh những điều kiện nào**. Phân biệt đúng các vai trò này giúp tránh nhầm token và tạo ranh giới bảo mật rõ ràng giữa client, authorization server và resource server.
+When implementing, clearly define **which token is sent to whom, under which profile it is issued, what its audience is, and what conditions the recipient must verify**. Properly distinguishing these roles prevents token confusion and establishes clear security boundaries between client, authorization server, and resource server.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards and Further Reading
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò, authorization grant, access token và refresh token.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer access token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và quy tắc xác minh.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque/reference token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token.
-- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT client assertion và JWT bearer authorization grant.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, claims và xác minh theo OIDC.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật JWT.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, authorization grants, access tokens, and refresh tokens.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): usage of bearer access tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and validation rules.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): inspecting the state of opaque/reference tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation.
+- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT client assertions and JWT bearer authorization grants.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, claims, and OIDC validation.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT security best practices.

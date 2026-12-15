@@ -1,23 +1,23 @@
-# Dynamo expression input
+# Dynamo Expression Input
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **DynamoDB expression** là gì, những điểm nó có thể nhận **cú pháp do client điều khiển** và vì sao đây là một dạng rủi ro **NoSQL injection**.
-- Phân biệt `KeyConditionExpression`, `FilterExpression`, `ConditionExpression`, `UpdateExpression` và `ProjectionExpression` cùng tác động bảo mật của từng loại.
-- Sử dụng `ExpressionAttributeNames` và `ExpressionAttributeValues` đúng vai trò: **tên thuộc tính được tham chiếu** và **giá trị được truyền riêng**, không lẫn với toàn bộ nội dung expression.
-- Xây bộ lọc động từ **allowlist field/operator**, kiểm tra kiểu/độ dài/số điều kiện và **không ghép raw expression** từ HTTP, file, job hay AI.
-- Hiểu giới hạn của parameterization: **không tự giải quyết phân quyền**, không thay thế chính sách trên từng thuộc tính, không bảo đảm một query rẻ hoặc an toàn về nghiệp vụ.
-- Thiết kế kiểm thử cho injection, kiểm soát tenant, kiểm tra cập nhật có điều kiện, phân trang và các sink dữ liệu về sau.
+- Explain what a **DynamoDB expression** is, where it can receive **client-controlled syntax**, and why this constitutes a **NoSQL injection** risk.
+- Distinguish `KeyConditionExpression`, `FilterExpression`, `ConditionExpression`, `UpdateExpression`, and `ProjectionExpression` along with the security impact of each.
+- Use `ExpressionAttributeNames` and `ExpressionAttributeValues` in their proper roles: **referenced attribute names** and **separately bound values**, never mixed with raw expression syntax.
+- Build dynamic filters from **field/operator allowlists**, validate types/lengths/condition counts, and **never concatenate raw expressions** from HTTP, files, jobs, or AI.
+- Understand the limits of parameterization: **it does not solve authorization**, does not replace per-attribute policy, and does not guarantee cheap or business-valid queries.
+- Design tests for injection, tenant isolation, conditional updates, pagination, and downstream data sinks.
 
-Bài thuộc chương **NoSQL injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Trọng tâm là cú pháp biểu thức của **Amazon DynamoDB**, không phải MongoDB query operators hay SQL thông thường. Nguyên tắc chung của module vẫn là: không để dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; phương pháp cụ thể phải phù hợp bộ diễn giải đang sử dụng.
+This lesson belongs to the **NoSQL injection** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The focus is **Amazon DynamoDB** expression syntax, rather than MongoDB query operators or standard SQL. The module's overarching principle remains: never allow untrusted data to be interpreted as commands, queries, or executable syntax; specific mitigations must match the interpreter in use.
 
-## 1. DynamoDB expression là gì?
+## 1. What Is a DynamoDB Expression?
 
-DynamoDB là cơ sở dữ liệu NoSQL dạng key-value/document. Trong nhiều thao tác, ứng dụng truyền cho DynamoDB một **expression string** mô tả cách đọc, lọc, điều kiện ghi, cập nhật hoặc chọn thuộc tính.
+DynamoDB is a key-value/document NoSQL database. Across many operations, applications pass DynamoDB an **expression string** describing how to read, filter, conditionally write, update, or project attributes.
 
-Ví dụ:
+Example:
 
 ~~~js
 const command = new QueryCommand({
@@ -34,50 +34,50 @@ const command = new QueryCommand({
 });
 ~~~
 
-Trong câu lệnh này:
+In this command:
 
-- `KeyConditionExpression` là **cú pháp điều kiện khóa**, chẳng hạn `=`, `AND`, `begins_with`.
-- `#pk` và `#sk` là **placeholder cho tên thuộc tính**.
-- `:pk` và `:prefix` là **placeholder cho giá trị**.
-- `ExpressionAttributeNames` và `ExpressionAttributeValues` là những cấu trúc đi kèm giúp tách tên/giá trị khỏi nội dung expression theo khả năng của DynamoDB.
-- `TableName` là một lựa chọn tài nguyên riêng, **không được bảo vệ chỉ bằng expression placeholders**.
+- `KeyConditionExpression` is **key-condition syntax**, such as `=`, `AND`, and `begins_with`.
+- `#pk` and `#sk` are **placeholders for attribute names**.
+- `:pk` and `:prefix` are **placeholders for values**.
+- `ExpressionAttributeNames` and `ExpressionAttributeValues` are companion structures separating names and values from expression text within DynamoDB's capabilities.
+- `TableName` is a separate resource selector, **not protected solely by expression placeholders**.
 
-DynamoDB sử dụng một **ngôn ngữ biểu thức** của riêng nó. Nếu một phần expression string được tạo bằng cách ghép đầu vào không tin cậy, ứng dụng có thể để người gọi thay đổi ý nghĩa thao tác ngoài ý định. Đây là điều cần kiểm tra khi phòng tránh NoSQL injection.
+DynamoDB uses its own **expression language**. If any part of an expression string is built by concatenating untrusted input, the application can let callers alter operation semantics outside intent. This must be checked when preventing NoSQL injection.
 
-**Không đánh đồng:** JSON request hợp lệ, code dùng AWS SDK hoặc thao tác qua một dịch vụ NoSQL **không mặc nhiên đồng nghĩa không thể có injection**.
+**Do not equate:** valid JSON requests, using the AWS SDK, or calling a NoSQL service **does not automatically make injection impossible**.
 
-## 2. Năm loại expression cần phân biệt
+## 2. Five Expression Types to Distinguish
 
-| Thành phần | Thường dùng trong thao tác | Tác dụng | Câu hỏi bảo mật |
+| Component | Commonly Used In | Purpose | Security Question |
 | --- | --- | --- | --- |
-| `KeyConditionExpression` | `Query` | Chọn phân vùng khóa và, nếu có, điều kiện sort key | Partition key có được xác định từ tenant/ngữ cảnh đã xác minh không? |
-| `FilterExpression` | `Query`, `Scan` | Lọc item sau giai đoạn đọc ban đầu | Có cho client điều khiển predicate không? Có lầm filter là giới hạn quyền/chi phí không? |
-| `ConditionExpression` | `PutItem`, `UpdateItem`, `DeleteItem` và thao tác tương ứng | Chỉ cho phép ghi nếu điều kiện đúng | Điều kiện phiên bản/quyền/trạng thái có bị bỏ qua hoặc thay đổi không? |
-| `UpdateExpression` | `UpdateItem` | Mô tả thay đổi thuộc tính: `SET`, `REMOVE`, `ADD`, `DELETE` | Có cho phép cập nhật những trường không được cấp quyền không? |
-| `ProjectionExpression` | `GetItem`, `Query`, `Scan` | Chọn thuộc tính trả về | Có để client yêu cầu thuộc tính nội bộ hoặc thông tin nhạy cảm không? |
+| `KeyConditionExpression` | `Query` | Selects partition key and optional sort-key conditions | Is the partition key derived from verified tenant/context? |
+| `FilterExpression` | `Query`, `Scan` | Filters items after the initial read phase | Can clients control predicates? Is filtering mistaken for access or cost control? |
+| `ConditionExpression` | `PutItem`, `UpdateItem`, `DeleteItem`, and equivalents | Permits writes only if the condition holds | Can version, permission, or state predicates be bypassed or altered? |
+| `UpdateExpression` | `UpdateItem` | Describes attribute edits: `SET`, `REMOVE`, `ADD`, `DELETE` | Can unauthorized fields be modified? |
+| `ProjectionExpression` | `GetItem`, `Query`, `Scan` | Selects returned attributes | Can clients request internal attributes or sensitive data? |
 
-Một số expression khác như `ProjectionExpression` hoặc điều kiện trong batch/transaction có cách dùng và giới hạn riêng. Cần đối chiếu tài liệu của thao tác SDK đang gọi. Mỗi expression có **ngữ pháp hợp lệ khác nhau**: một operator được phép trong filter chưa chắc được phép trong key condition.
+Other expressions or condition contexts in batch/transaction APIs have their own usage rules and limits. Consult documentation for the exact SDK operation invoked. Each expression has **distinct valid grammar**: an operator allowed in a filter may not be allowed in a key condition.
 
-### Key condition khác filter thế nào?
+### How Key Condition Differs from Filter
 
-Với bảng dùng partition key `PK` và sort key `SK`:
+For a table with partition key `PK` and sort key `SK`:
 
 ~~~text
 KeyConditionExpression: PK = tenantKey AND begins_with(SK, "ORDER#")
-    → xác định các item theo key phù hợp trước khi lọc
+    → selects items by key before filtering
 
 FilterExpression: status = "PAID"
-    → loại item không khớp sau bước đọc
+    → discards non-matching items after the read step
 
 ProjectionExpression: id, status, total
-    → chọn thuộc tính có trong kết quả trả về
+    → selects which attributes appear in the returned response
 ~~~
 
-Đây là sự khác biệt quan trọng về **phạm vi đọc, chi phí và quyền**. Không nên dựa vào `FilterExpression` để thay thế điều kiện khóa hạn chế tenant, và không mặc định nó giảm chi phí đọc.
+This distinction matters deeply for **read scope, cost, and permissions**. Never rely on `FilterExpression` instead of key conditions to isolate tenants, and never assume it reduces read capacity cost.
 
-## 3. Threat model: dữ liệu trở thành expression syntax
+## 3. Threat Model: Data Becomes Expression Syntax
 
-Tưởng tượng API tìm đơn hàng nhận body:
+Imagine an order-search API accepting body:
 
 ~~~json
 {
@@ -86,7 +86,7 @@ Tưởng tượng API tìm đơn hàng nhận body:
 }
 ~~~
 
-Ứng dụng muốn áp một điều kiện `status = :status`. Sai lầm là cho client gửi nguyên một đoạn biểu thức:
+The application wants to apply `status = :status`. The mistake is letting the client send a raw expression fragment:
 
 ~~~json
 {
@@ -94,31 +94,31 @@ Tưởng tượng API tìm đơn hàng nhận body:
 }
 ~~~
 
-Nếu backend chấp nhận nguyên chuỗi này, client có thể quyết định **toán tử, thuộc tính, thứ tự ưu tiên và điều kiện lọc**. Dù câu lệnh cuối cùng có thể bị từ chối do cú pháp/placeholder, cách thiết kế đã trao nhầm quyền điều khiển ngôn ngữ truy vấn.
+If the backend accepts that raw string, the client can choose **operators, attributes, precedence, and filter conditions**. Even if DynamoDB rejects some payloads due to syntax or missing placeholders, the design itself mistakenly grants control over the query language.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / webhook / file / AI output"] --> B["Schema & allowlist phía server"]
-    B --> C["Tạo expression text từ mảnh mã cố định"]
-    B --> N["Tên thuộc tính từ tập được phép"]
-    B --> V["Giá trị theo kiểu vào :placeholders"]
+    A["HTTP / webhook / file / AI output"] --> B["Server-side schema & allowlist"]
+    B --> C["Build expression text from fixed code fragments"]
+    B --> N["Attribute names from approved set"]
+    B --> V["Typed values into :placeholders"]
     C --> D["AWS SDK DynamoDB command"]
     N --> D
     V --> D
-    P["Tenant / principal đã xác minh"] --> D
+    P["Verified tenant / principal"] --> D
     D --> E[("DynamoDB")]
-    A -. "Không truyền raw expression" .-> X["Expression string tùy ý"]
-    X -. "Đường nguy hiểm cần loại bỏ" .-> D
+    A -. "Never pass raw expression" .-> X["Arbitrary expression string"]
+    X -. "Dangerous path to eliminate" .-> D
 ~~~
 
-Để review, hãy truy dấu từng byte có thể thay đổi của `*Expression`: nó đến từ **hằng số server** hay từ input ngoài? Trong trường hợp tên thuộc tính do client chọn, nó đã qua allowlist **và** kiểm tra quyền xem/sửa thuộc tính đó chưa?
+During review, trace every variable byte of `*Expression`: does it come from a **server constant** or external input? Where a client chooses an attribute name, has it passed both an allowlist **and** read/write permission checks for that attribute?
 
-## 4. Anti-pattern: nối input vào expression string
+## 4. Anti-Pattern: Concatenating Input into Expression Strings
 
-Đoạn code cố ý không an toàn:
+Intentionally unsafe snippet:
 
 ~~~js
-// KHÔNG AN TOÀN: client chọn một mảnh expression.
+// UNSAFE: client chooses an expression fragment.
 const filter = req.body.filterExpression;
 
 const command = new ScanCommand({
@@ -129,10 +129,10 @@ const command = new ScanCommand({
 const result = await ddb.send(command);
 ~~~
 
-Một dạng khác nguy hiểm không kém:
+Equally dangerous variant:
 
 ~~~js
-// KHÔNG AN TOÀN: field/op/value đều được nối thành cú pháp.
+// UNSAFE: field, operator, and value concatenated into syntax.
 const { field, operator, value } = req.body;
 
 const expression =
@@ -144,12 +144,12 @@ await ddb.send(new ScanCommand({
 }));
 ~~~
 
-Ở DynamoDB, dấu nháy thủ công như ví dụ trên còn có thể không phù hợp cú pháp expression của thao tác cụ thể. Vấn đề nền tảng vẫn là **đầu vào được dùng để tự tạo ngôn ngữ truy vấn**.
+In DynamoDB, manual quoting like the snippet above may not even match valid operation syntax. The underlying flaw remains **using untrusted input to construct query-language syntax**.
 
-Ngay cả khi ứng dụng đã bind value, vẫn có nguy cơ qua field/operator:
+Even if the application binds the value, danger persists through field and operator:
 
 ~~~js
-// VẪN SAI: bind value nhưng field/operator là raw syntax.
+// STILL WRONG: value is bound, yet field/operator are raw syntax.
 const expression =
   req.body.field + " " + req.body.operator + " :v";
 
@@ -160,18 +160,18 @@ await ddb.send(new ScanCommand({
 }));
 ~~~
 
-Các placeholder không tự “rửa sạch” toàn bộ expression. Chúng chỉ tách những thành phần nằm ở **đúng vị trí được tham chiếu bằng placeholder**.
+Placeholders do not sanitize the surrounding expression. They isolate only those components referenced **at exact placeholder positions**.
 
-## 5. ExpressionAttributeNames và ExpressionAttributeValues
+## 5. `ExpressionAttributeNames` and `ExpressionAttributeValues`
 
-### 5.1. ExpressionAttributeNames dùng để làm gì?
+### 5.1. What Is `ExpressionAttributeNames` For?
 
-DynamoDB hỗ trợ placeholder dạng `#name` cho tên thuộc tính, hữu ích khi:
+DynamoDB supports `#name` placeholders for attribute names, useful when:
 
-- Tên thuộc tính trùng từ được dành riêng trong ngôn ngữ expression.
-- Tên thuộc tính có ký tự đặc biệt hoặc dấu chấm cần được coi là **một segment tên**, không phải đường dẫn lồng.
-- Ứng dụng cần ánh xạ nhiều tham chiếu đến cùng một tên.
-- Tên thuộc tính do server chọn qua một bảng ánh xạ.
+- An attribute name collides with a reserved keyword in the expression language.
+- An attribute name contains special characters or dots that must be treated as **one name segment**, not a nested path.
+- An application maps multiple references to the same name.
+- Server code selects attribute names via a lookup table.
 
 ~~~js
 const input = {
@@ -185,13 +185,13 @@ const input = {
 };
 ~~~
 
-`#s` biểu thị **tên thuộc tính**, không phải một toán tử hoặc đoạn expression. Tuy nhiên, nếu server cho client chọn *bất kỳ* tên thuộc tính nào để đưa vào `"#s"`, ứng dụng vẫn có thể cho phép lọc/đọc trường ngoài hợp đồng.
+`#s` denotes an **attribute name**, not an operator or expression fragment. Still, if the server lets a client pick *any* attribute name to put into `"#s"`, the application may expose filtering or reading of out-of-contract fields.
 
-**Quote/alias không thay thế authorization và allowlist.** Ví dụ cho một người dùng không đủ quyền yêu cầu `internalRiskScore` dưới dạng attribute name alias vẫn là vấn đề dù không phá cú pháp parser.
+**Quoting/aliasing does not replace authorization or allowlists.** Letting an unprivileged user request `internalRiskScore` via an attribute name alias remains a bug even without breaking parser syntax.
 
-### 5.2. ExpressionAttributeValues dùng để làm gì?
+### 5.2. What Is `ExpressionAttributeValues` For?
 
-Placeholder dạng `:value` đại diện cho **giá trị thuộc tính** trong expression.
+Placeholders like `:value` represent **attribute values** inside expressions.
 
 ~~~js
 const input = {
@@ -201,13 +201,13 @@ const input = {
 };
 ~~~
 
-Không cần đưa một giá trị chuỗi vào `KeyConditionExpression` bằng nối chuỗi. Khi dùng `DynamoDBDocumentClient`, SDK chuyển các kiểu JavaScript tương ứng sang DynamoDB AttributeValue theo cấu hình marshalling. Với **low-level DynamoDBClient**, cần truyền AttributeValue được gắn kiểu, như `{ S: "..." }` hoặc `{ N: "123" }`.
+Never embed string values into `KeyConditionExpression` via string concatenation. With `DynamoDBDocumentClient`, the SDK converts JavaScript types to DynamoDB AttributeValues per marshalling configuration. With the **low-level `DynamoDBClient`**, supply explicitly typed AttributeValues such as `{ S: "..." }` or `{ N: "123" }`.
 
-**Giới hạn quan trọng:** `ExpressionAttributeValues` không phải chỗ để truyền tên bảng, tên thuộc tính, phần operator `AND/OR`, hàm `begins_with` hay mảnh `UpdateExpression`.
+**Critical limitation:** `ExpressionAttributeValues` is not a place for table names, attribute names, `AND/OR` operators, `begins_with` functions, or `UpdateExpression` clauses.
 
-### 5.3. Đường dẫn thuộc tính lồng nhau
+### 5.3. Nested Attribute Paths
 
-Một tên như `profile.city` có thể mang nghĩa **đường dẫn map nested** trong expression. Nếu muốn tham chiếu hai segment, cần tạo alias cho mỗi segment:
+A name like `profile.city` can signify a **nested map path** in expressions. To reference two segments safely, alias each segment separately:
 
 ~~~js
 const input = {
@@ -222,11 +222,11 @@ const input = {
 };
 ~~~
 
-Đừng để client gửi nguyên raw document path. Hợp đồng cần định nghĩa rõ path nào được phép và từng segment thuộc tính được hiểu ra sao. Việc escape hoặc alias một segment không tự cấp phép truy cập mọi property trong map.
+Never let clients supply raw document paths. The contract must define exactly which paths are allowed and how each attribute segment is interpreted. Escaping or aliasing a segment does not authorize accessing arbitrary map properties.
 
-## 6. Trường, toán tử, giá trị và quyền: ma trận allowlist
+## 6. Fields, Operators, Values, and Permissions: The Allowlist Matrix
 
-Một API lọc đơn hàng nên nhận **key nghiệp vụ** thay vì cú pháp DynamoDB. Ví dụ:
+An order-filtering API should accept **business keys** rather than DynamoDB syntax. For example:
 
 ~~~json
 {
@@ -237,30 +237,30 @@ Một API lọc đơn hàng nên nhận **key nghiệp vụ** thay vì cú pháp
 }
 ~~~
 
-Chính sách server:
+Server policy:
 
-| Field API | Attribute DynamoDB | Toán tử cho phép | Kiểu value | Giới hạn |
+| API Field | DynamoDB Attribute | Permitted Operators | Value Type | Constraints |
 | --- | --- | --- | --- | --- |
 | `status` | `status` | `eq`, `in` | Enum string | `PAID`, `PENDING`, `CANCELLED` |
-| `amountCents` | `amountCents` | `gte`, `lte`, `between` | Số nguyên an toàn | 0 đến ngưỡng nghiệp vụ |
-| `customerEmail` | `customerEmail` | `eq`, `beginsWith` | Chuỗi | 1–254 ký tự |
-| `createdAt` | `createdAt` | `gte`, `lt` | Chuỗi timestamp UTC chuẩn | Giới hạn thời gian |
-| `internalNotes` | Không mở API lọc | **Không toán tử nào** | Không áp dụng | Không được lộ |
-| `PK`, `SK` | Key nội bộ | **Không chọn tùy ý trong filter** | Key từ server | Do điều kiện khóa kiểm soát |
+| `amountCents` | `amountCents` | `gte`, `lte`, `between` | Safe integer | `0` to business threshold |
+| `customerEmail` | `customerEmail` | `eq`, `beginsWith` | String | 1–254 characters |
+| `createdAt` | `createdAt` | `gte`, `lt` | Canonical UTC timestamp string | Bounded time window |
+| `internalNotes` | Not exposed to filter API | **No operators** | N/A | Must never be leaked |
+| `PK`, `SK` | Internal keys | **Never selectable in filter** | Server keys | Controlled by key condition |
 
-Vì **cặp field/operator** là quyết định bảo mật và hiệu năng, không chỉ kiểm tra mỗi field hay mỗi op riêng lẻ. `amountCents + beginsWith` hoặc `status + gte` phải bị từ chối.
+Because **field/operator pairings** are both security and performance decisions, never validate fields and operators solely in isolation. Combinations like `amountCents + beginsWith` or `status + gte` must be rejected.
 
-Cũng không tự cấp phép `ne`/`NOT`/`contains`/`OR` cho mọi trường. Có toán tử hợp lệ về cú pháp nhưng có thể dẫn tới quét lớn, lộ ngữ nghĩa dữ liệu hoặc vượt phạm vi sản phẩm.
+Do not casually grant `ne`/`NOT`/`contains`/`OR` on every field either. Operators can be syntactically valid yet trigger broad scans, infer hidden data, or exceed product scope.
 
-## 7. Ví dụ SDK JavaScript v3: truy vấn theo tenant an toàn
+## 7. AWS SDK for JavaScript v3 Example: Tenant-Scoped Querying
 
-Giả sử bảng `Orders` sử dụng:
+Suppose the `Orders` table uses:
 
-- Partition key: `PK`, giá trị như `TENANT#t-001`.
-- Sort key: `SK`, giá trị như `ORDER#o-101`.
-- Thuộc tính khác: `status`, `amountCents`, `createdAt`, `customerEmail`.
+- Partition key: `PK`, formatted like `TENANT#t-001`.
+- Sort key: `SK`, formatted like `ORDER#o-101`.
+- Other attributes: `status`, `amountCents`, `createdAt`, `customerEmail`.
 
-Lược đồ này chỉ là mô hình để học. Quyền tenant phải được xác minh tại ứng dụng; nếu dùng GSI hay nhiều kiểu item trong một bảng, mọi đường truy vấn khác cũng cần giữ cùng chính sách.
+This schema is purely an educational model. Tenant rights must be verified by the application; if GSIs or multiple item types share one table, every query path must maintain the same policy.
 
 ~~~js
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -273,7 +273,7 @@ const lowLevel = new DynamoDBClient({});
 const ddb = DynamoDBDocumentClient.from(lowLevel);
 
 async function listTenantOrders(auth, status) {
-  // auth.tenantId phải được xác minh trước khi gọi hàm.
+  // auth.tenantId must be verified prior to calling this function.
   const statusSet = new Set(["PAID", "PENDING", "CANCELLED"]);
   if (typeof status !== "string" || !statusSet.has(status)) {
     throw new Error("Invalid status");
@@ -303,23 +303,23 @@ async function listTenantOrders(auth, status) {
 }
 ~~~
 
-Đoạn mã minh họa cách **cố định cấu trúc và binding**. Trong sản phẩm thực tế còn cần xác minh `auth`, kiểm tra quyền `orders:read`, kiểm soát dữ liệu item trả về, phân trang và giới hạn quota/cost.
+This code demonstrates **fixed structure and binding**. Production systems also need `auth` verification, `orders:read` permission checks, returned-item filtering, pagination, and quota/cost controls.
 
-### Vì sao ví dụ không ghép SQL-like expression từ client?
+### Why Doesn't This Example Concatenate Client SQL-Like Expressions?
 
-- Client chỉ cung cấp `status` ở vị trí **giá trị**.
-- `PK` lấy từ tenant xác định bằng cơ chế xác thực và ánh xạ server.
-- `KeyConditionExpression` và `FilterExpression` được viết như hằng số.
-- Tên thuộc tính là hằng số server, dù được dùng qua `#placeholder`.
-- Không nhận `filterExpression`, `operator` hoặc `tableName` raw từ request.
+- The client provides only `status` in a **value** position.
+- `PK` comes from a verified tenant and server-side key mapping.
+- `KeyConditionExpression` and `FilterExpression` are written as constants.
+- Attribute names are server constants, even when referenced via `#placeholder`.
+- No raw `filterExpression`, `operator`, or `tableName` is accepted from the request.
 
-**Không suy luận quá mức:** Filter vẫn chạy sau bước đọc theo key condition; `Limit` và giá trị `LastEvaluatedKey` cần được hiểu đúng trước khi thiết kế API phân trang.
+**Do not over-infer:** `FilterExpression` still runs after the key-condition read step; `Limit` and `LastEvaluatedKey` semantics must be understood properly before designing pagination APIs.
 
-## 8. Xây FilterExpression động mà vẫn kiểm soát cú pháp
+## 8. Building Dynamic `FilterExpression` Safely with Syntax Control
 
-Nếu sản phẩm cần nhiều bộ lọc tùy chọn, server có thể tạo expression từ **những nhánh đã được kiểm tra**.
+If the product needs multiple optional filters, the server can construct the expression from **validated clauses**.
 
-### 8.1. Hợp đồng request
+### 8.1. Request Contract
 
 ~~~json
 {
@@ -330,17 +330,17 @@ Nếu sản phẩm cần nhiều bộ lọc tùy chọn, server có thể tạo 
 }
 ~~~
 
-Chính sách mẫu:
+Sample policy:
 
-- Tối đa **5 filter** trên một request.
-- Mỗi filter có đúng ba key `field`, `op`, `value`.
-- Chỉ hỗ trợ `status:eq/in`, `amountCents:gte/lte/between`, `customerEmail:eq/beginsWith`.
-- Mọi filter trong ví dụ được kết hợp bằng `AND`. Client không được gửi logic `OR`, ngoặc hoặc mảnh expression tự do.
-- `status:in` nhận từ 1–3 status thuộc enum.
-- `amountCents:between` nhận đúng mảng hai số có thứ tự hợp lệ.
-- Không cho phép lọc các trường khóa `PK/SK` trong phần FilterExpression; key scope được xác định riêng phía server.
+- At most **5 filters** per request.
+- Each filter has exactly three keys: `field`, `op`, `value`.
+- Supports only `status:eq/in`, `amountCents:gte/lte/between`, `customerEmail:eq/beginsWith`.
+- All filters in this example combine with `AND`. Clients may not submit `OR` logic, parentheses, or free-form expression fragments.
+- `status:in` accepts 1–3 valid enum statuses.
+- `amountCents:between` accepts a two-element ordered numeric array.
+- Key fields `PK/SK` are disallowed in `FilterExpression`; key scope is enforced separately by the server.
 
-### 8.2. Validator và expression builder
+### 8.2. Validator and Expression Builder
 
 ~~~js
 const STATUS_SET = new Set(["PAID", "PENDING", "CANCELLED"]);
@@ -439,7 +439,7 @@ function buildAllowedFilter(filters) {
     const nameToken = "#f" + i;
     const valueToken = ":v" + i;
 
-    // Attribute thực do FILTER_POLICY quy định.
+    // Actual attribute comes from FILTER_POLICY.
     names[nameToken] = FILTER_POLICY[term.field].attr;
 
     if (term.op === "eq") {
@@ -480,11 +480,11 @@ function buildAllowedFilter(filters) {
 }
 ~~~
 
-Điểm cần nhớ: `nameToken` và `valueToken` được server tạo theo **chỉ số vòng lặp nội bộ**. Không bao giờ chuyển `term.field`, `term.op` hoặc `term.value` thành một mảnh expression raw.
+Key takeaway: `nameToken` and `valueToken` are generated server-side from **internal loop indices**. Never put `term.field`, `term.op`, or `term.value` into raw expression text.
 
-Hàm cố ý giới hạn các toán tử. Nếu một toán tử không được hỗ trợ lọt qua validation do lỗi refactor, cần bảo đảm **fail closed**: không bỏ qua im lặng hay thay bằng một toán tử có phạm vi rộng hơn. Một phiên bản production có thể dùng `switch` đầy đủ với `default: throw` để làm tính chất đó rõ ràng.
+The function intentionally restricts operators. If an unsupported operator slips past validation during a future refactor, ensure **fail closed**: never ignore it silently or substitute a broader operator. A production implementation can use an exhaustive `switch` with `default: throw` to make that invariant explicit.
 
-### 8.3. Kết hợp builder vào QueryCommand
+### 8.3. Integrating the Builder into `QueryCommand`
 
 ~~~js
 async function queryOrdersWithFilters(auth, filters) {
@@ -519,39 +519,39 @@ async function queryOrdersWithFilters(auth, filters) {
 }
 ~~~
 
-Cách này cho phép request có `filters: []`, nhưng luôn giữ điều kiện khóa theo tenant. Nếu sản phẩm không cho lọc rỗng, đặt `minItems: 1`; không tự suy diễn “không lọc nghiệp vụ” thành “đọc mọi tenant”.
+This permits `filters: []` while always preserving the tenant key condition. If the product disallows empty filters, require `minItems: 1`; never interpret "no business filter" as "read across all tenants."
 
-Đây là mô hình thực hành, không phải một bộ SDK test đã được chạy trên tài khoản AWS. Cần thêm xử lý lỗi, kiểm soát schema, IAM và kiểm tra dữ liệu trả về theo môi trường triển khai.
+This is a learning model, not an SDK test suite executed against an AWS account. Add error handling, schema controls, IAM, and returned-data checks suited to your deployment environment.
 
-## 9. Ràng buộc cú pháp: không phải operator nào cũng dùng được ở mọi expression
+## 9. Syntax Constraints: Not Every Operator Works in Every Expression
 
-**DynamoDB không dùng một ngữ pháp expression duy nhất cho mọi chỗ.** Khi thiết kế code từ AST hoặc builder, cần xác định operator nào hợp lệ cho từng context.
+**DynamoDB does not share one uniform expression grammar everywhere.** When designing AST compilers or builders, check which operators are legal per context.
 
-| Context | Đặc điểm | Điều không nên suy diễn |
+| Context | Characteristics | What Not to Assume |
 | --- | --- | --- |
-| `KeyConditionExpression` | Partition key phải so sánh bằng; sort key dùng những điều kiện được hỗ trợ | Không dùng arbitrary `OR`, filter tùy ý trên bất kỳ non-key field nào |
-| `FilterExpression` | Lọc item sau khi query/scan đọc; hỗ trợ nhiều condition function/operator | Không tự giảm RCU theo dữ liệu bị lọc; không thay phân quyền |
-| `ConditionExpression` | Được đánh giá khi ghi, có thể ngăn ghi nếu không đạt | Không được để client sửa/loại bỏ điều kiện phiên bản/quyền |
-| `UpdateExpression` | Dùng action như `SET`, `REMOVE`, `ADD`, `DELETE` | Không nhận toàn bộ update actions từ client nếu chỉ được đổi status |
-| `ProjectionExpression` | Chọn những thuộc tính trả về | Không coi chọn ít thuộc tính là biện pháp giảm RCU hoặc lọc quyền hoàn chỉnh |
+| `KeyConditionExpression` | Partition key must use equality; sort key uses supported conditions | Cannot use arbitrary `OR` or filter non-key fields freely |
+| `FilterExpression` | Filters items after Query/Scan read; supports many functions/operators | Does not reduce RCUs for discarded items; does not replace authorization |
+| `ConditionExpression` | Evaluated on writes; aborts write if unmet | Clients must never edit or remove version/permission conditions |
+| `UpdateExpression` | Uses actions like `SET`, `REMOVE`, `ADD`, `DELETE` | Never accept arbitrary update actions from clients when only status may change |
+| `ProjectionExpression` | Selects attributes to return | Do not mistake fewer projected fields for RCU savings or full field authorization |
 
-Ví dụ, với thao tác `Query`, điều kiện partition key là phần xác định phạm vi dữ liệu. Nếu người dùng muốn tìm theo một non-key attribute, `FilterExpression` có thể dùng, nhưng nó **không thay thế** yêu cầu partition key trong `KeyConditionExpression`.
+For instance, in `Query`, the partition key defines the data partition read. If users need to filter by a non-key attribute, `FilterExpression` helps, yet **never replaces** the partition key requirement in `KeyConditionExpression`.
 
-Nếu cần tìm kiếm theo một field nằm ngoài key schema, cần thiết kế index hoặc access pattern phù hợp. Không chuyển sang `Scan` toàn bảng chỉ để đáp ứng một yêu cầu lọc động mà chưa đánh giá bảo mật và chi phí.
+If searching by a non-key field is a primary requirement, design an appropriate index or access pattern. Never switch to a full-table `Scan` solely to satisfy dynamic filtering without evaluating security and cost.
 
-## 10. FilterExpression không phải điều kiện phân quyền và không giảm phí đọc
+## 10. `FilterExpression` Is Neither Authorization Nor Read-Cost Reduction
 
-Trong `Query` và `Scan`, DynamoDB thực hiện đọc các item phù hợp phạm vi thao tác rồi mới áp dụng filter lên tập item đó. Vì vậy:
+In `Query` and `Scan`, DynamoDB reads items matching the key/table scope first and then applies `FilterExpression` to those items. Therefore:
 
-- `FilterExpression` không làm giảm dung lượng item mà hoạt động đọc đã xử lý cho mục đích tính read capacity.
-- `ProjectionExpression` có thể giảm dữ liệu truyền về, nhưng tự nó cũng **không làm giảm chi phí đọc tính theo kích thước item**.
-- Với một trang, filter có thể loại tất cả item đã đọc, khiến `Items` rỗng dù `LastEvaluatedKey` vẫn tồn tại.
-- Dùng filter để “loại tenant khác” sau một `Scan` rộng không tương đương với mô hình cô lập tenant ở tầng khóa và quyền truy cập.
+- `FilterExpression` does not reduce the volume of item data counted toward read capacity.
+- `ProjectionExpression` reduces network payload, yet **does not reduce read-capacity cost calculated from item size**.
+- On a single page, filtering can discard all read items, leaving `Items` empty even while `LastEvaluatedKey` is present.
+- Using a filter to "exclude other tenants" after a broad `Scan` is not equivalent to tenant isolation at the key and access-control layers.
 
-Ví dụ nguy hiểm về thiết kế quyền:
+Dangerous authorization-design example:
 
 ~~~js
-// THIẾT KẾ KHÔNG PHÙ HỢP CHO CÔ LẬP TENANT:
+// UNSUITABLE DESIGN FOR TENANT ISOLATION:
 await ddb.send(new ScanCommand({
   TableName: "Orders",
   FilterExpression: "#tenant = :tenant",
@@ -560,15 +560,15 @@ await ddb.send(new ScanCommand({
 }));
 ~~~
 
-Ở đây `tenantId` do client tự khai. Ngay cả khi giá trị đã bind, người dùng có thể chọn một tenant khác nếu backend không kiểm tra quyền. Scan còn có thể đọc phạm vi rộng và tiêu tốn tài nguyên đáng kể.
+Here `tenantId` is self-declared by the client. Even with bound values, a user can specify another tenant if the backend omits authorization. Moreover, `Scan` can read huge ranges and consume heavy capacity.
 
-Tốt hơn là mô hình dữ liệu/khóa và API truy vấn được thiết kế để lựa chọn đúng **partition của tenant từ ngữ cảnh đã xác minh**, kết hợp quyền IAM/ứng dụng theo chính sách.
+Prefer designing keys and query APIs to target the **verified tenant's partition directly**, combined with IAM and application policy controls.
 
-Một tình huống khác: GSI có partition key khác PK của bảng. Query trên GSI phải được review riêng; **điều kiện tenant ở base table không tự động áp dụng cho truy vấn index theo access pattern khác**.
+Another pitfall: GSIs can have different partition keys than the base table. Review GSI queries independently; **tenant conditions on the base table do not automatically carry over to an index designed for another access pattern**.
 
-## 11. ConditionExpression: điều kiện ghi là ranh giới quan trọng
+## 11. `ConditionExpression`: Write Preconditions Are a Critical Boundary
 
-`ConditionExpression` giúp bảo vệ thao tác ghi có điều kiện. Ví dụ chỉ sửa item khi version còn khớp và item thuộc chủ thể được phép.
+`ConditionExpression` protects conditional writes—for example, updating an item only when its version matches and it belongs to the authorized owner.
 
 ~~~js
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
@@ -617,13 +617,13 @@ async function updateOrderStatus(auth, orderId, newStatus, expectedVersion) {
 }
 ~~~
 
-Đoạn này minh họa **conditional update** và **optimistic concurrency**. Để dùng đúng thực tế, bảng phải có các thuộc tính `ownerId` và `version` phù hợp; `auth.tenantId` và `auth.userId` phải lấy từ principal đã xác minh. Kiểm tra vai trò `orders:update` và chính sách chuyển trạng thái (ví dụ chỉ từ PENDING sang PAID) có thể cần thêm, chứ không được suy ra từ `newStatus` thuộc enum.
+This illustrates **conditional updates** and **optimistic concurrency**. In practice, the table must contain `ownerId` and `version` attributes; `auth.tenantId` and `auth.userId` must come from a verified principal. Checking role `orders:update` and valid state transitions (e.g., only PENDING to PAID) may also be needed, rather than inferring permission merely because `newStatus` is in the enum.
 
-Với item không tồn tại, `UpdateItem` thông thường có thể tạo item; `attribute_exists(#pk)` trong condition giúp từ chối trường hợp không có item trong ví dụ. Khi condition sai, DynamoDB báo lỗi điều kiện không đạt, ứng dụng cần chuyển thành phản hồi nghiệp vụ phù hợp (chẳng hạn conflict hoặc không tìm thấy theo chính sách), không trả stack trace.
+For missing items, a plain `UpdateItem` creates an item; `attribute_exists(#pk)` in the condition rejects non-existent items here. When a condition fails, DynamoDB raises a conditional-check error, which the application should map to an appropriate business response (such as conflict or not found per policy) without returning stack traces.
 
-### Nếu client điều khiển ConditionExpression?
+### What If the Client Controls `ConditionExpression`?
 
-Một API nhận:
+An API accepting:
 
 ~~~json
 {
@@ -631,16 +631,16 @@ Một API nhận:
 }
 ~~~
 
-và chuyển nguyên chuỗi này vào `UpdateCommand` đã cho client khả năng làm yếu điều kiện version/owner. Đây là một lỗi thiết kế nghiêm trọng dù một số chuỗi cụ thể có thể bị DynamoDB từ chối. Điều kiện ghi phải được tạo từ **chính sách server**, còn phần client kiểm soát chỉ là giá trị được validate.
+and forwarding that raw string to `UpdateCommand` lets clients weaken version/owner checks. That is a serious design flaw even when DynamoDB rejects malformed strings. Write conditions must come from **server policy**, with clients controlling only validated values.
 
-## 12. UpdateExpression và mass assignment
+## 12. `UpdateExpression` and Mass Assignment
 
-`UpdateExpression` mô tả **thuộc tính nào được thay đổi** và cách thay đổi. Nếu API chỉ được đổi trạng thái đơn hàng, client không nên được phép cập nhật tùy ý các field như `ownerId`, `role`, `amountCents` hoặc cờ nội bộ.
+`UpdateExpression` specifies **which attributes change** and how. If an API is meant only to change order status, clients must not freely update fields such as `ownerId`, `role`, `amountCents`, or internal flags.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~js
-// KHÔNG PHÙ HỢP: client chọn raw expression và giá trị tương ứng.
+// INAPPROPRIATE: client picks raw expression and corresponding maps.
 await ddb.send(new UpdateCommand({
   TableName: "Orders",
   Key: { PK: tenantKey, SK: orderKey },
@@ -650,14 +650,14 @@ await ddb.send(new UpdateCommand({
 }));
 ~~~
 
-Vấn đề gồm:
+Problems include:
 
-1. Client có thể lựa chọn **thuộc tính được cập nhật** ngoài hợp đồng.
-2. Client có thể yêu cầu operator/action không mong muốn.
-3. Điều kiện phân quyền hoặc kiểm tra version có thể bị thiếu.
-4. Chuỗi expression do client quyết định bị đưa trực tiếp tới parser.
+1. Client can select **attributes to update** outside the contract.
+2. Client can invoke unwanted operators/actions.
+3. Authorization predicates or version checks may be omitted.
+4. Client-supplied expression strings go straight to the parser.
 
-Hướng an toàn: định nghĩa DTO như:
+Safe direction: define a DTO such as:
 
 ~~~json
 {
@@ -666,21 +666,21 @@ Hướng an toàn: định nghĩa DTO như:
 }
 ~~~
 
-Sau khi validation và authorization, server sử dụng `UpdateExpression` cố định, `ConditionExpression` cố định và những giá trị đã bind. Đây là biện pháp tránh **mass assignment** và giảm bề mặt NoSQL expression injection.
+After validation and authorization, the server applies a fixed `UpdateExpression`, a fixed `ConditionExpression`, and bound values. This prevents **mass assignment** and shrinks the NoSQL expression injection surface.
 
-### Trường hợp cập nhật nhiều field hợp lệ
+### Legitimate Multi-Field Updates
 
-Nếu sản phẩm thật sự cho phép chỉnh nhiều field:
+When a product genuinely allows editing multiple fields:
 
-- Tạo allowlist từng field được phép cập nhật theo vai trò.
-- Định nghĩa action hỗ trợ cho từng field (`SET`, `REMOVE`...) chứ không cho client gửi raw update syntax.
-- Đặt giới hạn số field, độ dài value, kiểu dữ liệu và concurrency.
-- Kết hợp condition quyền/version bắt buộc **không thể bị client thay thế**.
-- Cân nhắc chỉ cho các trạng thái hợp lệ hoặc dùng các endpoint chuyên biệt thay vì PATCH tổng quát.
+- Maintain a role-based allowlist of editable fields.
+- Define supported actions per field (`SET`, `REMOVE`, etc.) rather than accepting raw update syntax.
+- Cap field count, value lengths, data types, and concurrency.
+- Pair with mandatory permission/version conditions **impossible for the client to override**.
+- Consider restricting editable states or using purpose-built endpoints instead of a generic PATCH.
 
-## 13. ProjectionExpression: giới hạn trường trả về, không phải cơ chế phân quyền
+## 13. `ProjectionExpression`: Limiting Returned Fields, Not an Access Check
 
-Ứng dụng có thể muốn trả về `orderId`, `status`, `amountCents` thay vì toàn bộ item. Một projection do server chọn giúp thu hẹp payload:
+An app may return `orderId`, `status`, and `amountCents` rather than the entire item. A server-chosen projection narrows the payload:
 
 ~~~js
 const input = {
@@ -702,22 +702,22 @@ const input = {
 };
 ~~~
 
-Nếu client tự chọn `ProjectionExpression`, nó có thể yêu cầu những thuộc tính không được công khai. Dù alias đúng cú pháp, dữ liệu có thể bị lộ.
+If clients can choose `ProjectionExpression`, they can request non-public attributes. Even when attribute names are properly aliased, data can still leak.
 
-**Phòng vệ:** Dùng các projection profile do server định nghĩa; kiểm tra quyền theo tài nguyên và thuộc tính; áp dụng response DTO/serialization phù hợp. Với hệ thống có yêu cầu bảo mật cao, cân nhắc tách dữ liệu nhạy cảm sang item/bảng hoặc quyền truy cập khác theo mô hình dữ liệu.
+**Defense:** Use server-defined projection profiles; enforce resource- and attribute-level permissions; apply proper response DTOs/serialization. For high-security systems, consider separating sensitive data into distinct items, tables, or access controls in the data model.
 
-**Không nhầm projection với read-capacity optimization:** Chọn ít trường thường giảm payload mạng, không làm giảm số read-capacity units dựa trên kích thước item đã đọc.
+**Do not confuse projection with read-capacity optimization:** Returning fewer fields reduces network payload, not read-capacity units billed for the full read item size.
 
-## 14. Phân trang: Limit, LastEvaluatedKey và token phía client
+## 14. Pagination: `Limit`, `LastEvaluatedKey`, and Client Tokens
 
-Một lỗi thiết kế phổ biến là xem `Limit: 50` nghĩa là **luôn trả 50 bản ghi sau filter**. Với DynamoDB:
+A common design error is treating `Limit: 50` as **always returning 50 filtered records**. In DynamoDB:
 
-- `Limit` thường giới hạn **số item được đánh giá** trong thao tác, không đảm bảo số item còn lại sau `FilterExpression`.
-- DynamoDB có giới hạn dữ liệu đọc/xử lý theo trang (ví dụ ngưỡng 1 MB đối với `Query/Scan`) trước khi trả trang.
-- `LastEvaluatedKey` biểu thị có thể còn trang tiếp; một trang có **0 item sau filter** vẫn có thể có key tiếp tục.
-- Client phải lặp theo `LastEvaluatedKey` nếu cần thu thập thêm dữ liệu, nhưng phải có **ngân sách trang/chi phí** và xử lý timeout để không quét vô hạn.
+- `Limit` bounds **the number of items evaluated** during the operation, not the count surviving `FilterExpression`.
+- DynamoDB caps data read/processed per page (e.g., 1 MB threshold for `Query/Scan`) before returning a page.
+- `LastEvaluatedKey` indicates more pages may remain; a page with **0 items after filtering** can still return a continuation key.
+- Clients/services must loop using `LastEvaluatedKey` to gather additional items, while enforcing **page/cost budgets** and timeouts to avoid unbounded scans.
 
-Ví dụ logic đơn giản:
+Simple logic example:
 
 ~~~js
 async function readOnePage(auth, exclusiveStartKey) {
@@ -744,85 +744,85 @@ async function readOnePage(auth, exclusiveStartKey) {
 }
 ~~~
 
-Đây là hàm nội bộ minh họa cách dùng API. **Không nên đưa nguyên `LastEvaluatedKey` do client tùy ý gửi thành quyền truy cập.** Trong API công khai, có thể đóng gói cursor thành token **không thể bị sửa** (chữ ký/MAC hoặc bảo vệ tương đương) và gắn nó với tenant, operation, index và bộ lọc tương ứng. Hãy kiểm tra hạn dùng, cấu trúc và phạm vi trước khi đưa thành `ExclusiveStartKey`.
+This internal helper illustrates API usage. **Never treat an arbitrary client-supplied `LastEvaluatedKey` as authorization.** In public APIs, wrap cursors in **tamper-evident tokens** (HMAC/signature or equivalent protection) bound to the tenant, operation, index, and filter. Verify expiration, structure, and scope before setting `ExclusiveStartKey`.
 
-Một cursor được bảo vệ **không thay thế** key condition hoặc authorization. Nó hỗ trợ duy trì tính nhất quán của request và hạn chế thao tác pagination tùy tiện. Dữ liệu gốc trong key có thể nhạy cảm nên tránh tiết lộ raw key không cần thiết.
+A protected cursor **does not replace** key conditions or authorization. It helps preserve request consistency and restrict arbitrary pagination manipulation. Raw keys can contain sensitive values, so avoid exposing raw keys unnecessarily.
 
-## 15. Scan, Query, index và chi phí: vấn đề ngoài injection
+## 15. Scan, Query, Indexes, and Cost: Issues Beyond Injection
 
-Ngay cả expression được xây an toàn cũng có thể tạo truy vấn tốn tài nguyên hoặc tiền:
+Even safely constructed expressions can create queries that waste resources or money:
 
-| Access pattern | Rủi ro | Hướng xử lý |
+| Access Pattern | Risk | Mitigation |
 | --- | --- | --- |
-| `Scan` trên bảng lớn | Đọc phạm vi rộng rồi mới filter | Ưu tiên key-based Query hoặc index phù hợp |
-| Query partition quá lớn | Nhiều trang, high RCU, hotspot | Chọn key/index theo access pattern, pagination và quota |
-| Filter quá nhiều điều kiện | Tăng complexity và lượng dữ liệu đã đọc | Giới hạn số điều kiện, xem xét access pattern riêng |
-| Tìm kiếm chuỗi bất kỳ | `contains` thường không thay thế search engine chuyên dụng | Quy định use case và index; giới hạn độ dài |
-| GSI thiếu tenant scope | Truy vấn index có thể có key khác base table | Review lại quyền và mô hình khóa/index |
-| Projection ít thuộc tính | Có thể giảm payload nhưng không giảm RCU item đọc | Dùng đúng mục tiêu, không dựa vào projection để tiết kiệm RCU |
-| Nhiều batch nhỏ | Vẫn gây tải lớn khi gọi đồng thời | Rate limit, quota theo tenant, timeout |
+| `Scan` on large table | Reads broad range before filtering | Prefer key-based `Query` or proper indexes |
+| Huge partition query | Many pages, high RCUs, hotspots | Design keys/indexes for access pattern; paginate with quotas |
+| Too many filter conditions | Higher complexity and read volume | Cap condition count; consider dedicated access patterns |
+| Arbitrary substring search | `contains` is no substitute for a search engine | Scope use case and index; cap string length |
+| GSI lacking tenant scope | Index queries can have different keys from base table | Review index permissions and key models independently |
+| Narrow projection | Cuts payload yet does not cut item-read RCUs | Use appropriately; never rely on projection to save RCUs |
+| Many small batches | Heavy load under concurrent calls | Rate limits, per-tenant quotas, timeouts |
 
-Trong một API multi-tenant, thiết kế khóa dạng `TENANT#id` chỉ có giá trị bảo mật khi mọi thao tác trên bảng/index và cả write path đều kiểm soát đúng định danh tenant. Với một số thiết kế, IAM có thể hỗ trợ hạn chế quyền theo leading key bằng condition key phù hợp như `dynamodb:LeadingKeys`; khả năng áp dụng phụ thuộc access pattern và IAM policy thực tế. **Không xem điều kiện IAM là lớp duy nhất** nếu ứng dụng sử dụng một role chung cho nhiều tenant.
+In multi-tenant APIs, a `TENANT#id` key design holds security value only if every table/index operation and write path enforces the verified tenant identifier. In certain designs, IAM can restrict leading keys via condition keys such as `dynamodb:LeadingKeys`; applicability depends on access patterns and actual IAM policies. **Never rely on IAM conditions as the sole layer** when an application uses one shared role across multiple tenants.
 
-## 16. NoSQL injection, authorization failure và business logic abuse
+## 16. NoSQL Injection vs. Authorization Failure vs. Business Logic Abuse
 
-Ba lỗi khác nhau thường bị lẫn:
+Three distinct bugs are frequently conflated:
 
-| Hiện tượng | Loại vấn đề | Ví dụ |
+| Symptom | Issue Type | Example |
 | --- | --- | --- |
-| Client quyết định raw `FilterExpression`/`UpdateExpression` hoặc mảnh operator | NoSQL expression injection / unsafe query construction | Backend chuyển nguyên expression string client vào SDK |
-| Client chọn `tenantId` hoặc `orderId` không thuộc quyền, nhưng query vẫn đúng cú pháp | Authorization failure (BOLA/IDOR) | Server dùng key từ request mà không kiểm tra phạm vi |
-| Client gửi filter hợp lệ nhưng rộng, lặp vô hạn hoặc chọn update trạng thái nghiệp vụ không được phép | Resource/business logic abuse | Scan lớn, đổi trạng thái sai quy trình |
+| Client dictates raw `FilterExpression`/`UpdateExpression` or operator fragments | NoSQL expression injection / unsafe query construction | Backend passes client expression string straight to SDK |
+| Client chooses unauthorized `tenantId` or `orderId`, though query syntax is valid | Authorization failure (BOLA/IDOR) | Server uses request key without checking scope |
+| Client sends valid yet broad filters, loops endlessly, or performs disallowed status changes | Resource / business logic abuse | Large scans, invalid state transitions |
 
-Một hệ thống có thể bị **nhiều vấn đề đồng thời**. Ví dụ dùng `ExpressionAttributeValues` đúng cách nhưng vẫn lấy `tenantId` từ HTTP body. Lúc này không cần injection để truy cập dữ liệu ngoài quyền.
+A system can suffer **multiple issues simultaneously**. For example, binding values cleanly with `ExpressionAttributeValues` while taking `tenantId` from the HTTP body allows cross-tenant access without needing injection.
 
-Bộ kiểm tra nên độc lập:
+Verification checks should be independent:
 
-1. **Validation:** hình dạng JSON, kiểu field, enum, chiều dài, min/max và toán tử hỗ trợ.
-2. **Expression safety:** cấu trúc expression do server tạo; tên thuộc tính được map và values được bind.
-3. **Authorization:** principal có quyền đọc/sửa tài nguyên/tenant/field được chọn.
-4. **Cost control:** query access pattern, giới hạn trang, timeout, quota và rate limit.
-5. **Output safety:** không tiết lộ thuộc tính nhạy cảm hoặc diễn giải nội dung thành HTML/template/AI instruction ở sink tiếp theo.
+1. **Validation:** JSON shape, field types, enums, lengths, min/max, supported operators.
+2. **Expression safety:** expression text is server-built; attribute names mapped and values bound.
+3. **Authorization:** principal is permitted to read/modify the target resource/tenant/fields.
+4. **Cost control:** query access patterns, page caps, timeouts, quotas, rate limits.
+5. **Output safety:** no sensitive attributes exposed and no data interpreted as HTML/templates/AI instructions downstream.
 
-## 17. Dữ liệu đã lưu và đường đi qua AI vẫn không đáng tin
+## 17. Stored Data and AI Pipelines Remain Untrusted
 
-Một chuỗi lưu trong DynamoDB không tự động trở thành một đoạn expression an toàn để tái sử dụng.
+A string stored in DynamoDB does not automatically become a safe expression fragment for reuse.
 
 ~~~text
-Người dùng nhập bộ lọc trong ứng dụng
-    → API lưu bộ lọc bằng PutCommand an toàn
-    → Job nền đọc bộ lọc từ DynamoDB
-    → Job nối bộ lọc vào FilterExpression
-    → Lỗi NoSQL expression injection xuất hiện ở lần dùng sau
+User enters filter in the app
+    → API saves filter using a safe PutCommand
+    → Background job reads filter from DynamoDB
+    → Job concatenates filter into FilterExpression
+    → NoSQL expression injection occurs on subsequent use
 ~~~
 
-Đây là **second-order injection**: ban đầu dữ liệu được lưu như value, nhưng ở lần dùng tiếp theo lại được đưa thành cú pháp.
+This is **second-order injection**: data is initially stored as a value, yet later injected as syntax.
 
-Cách phòng vệ:
+Defenses:
 
-- Lưu filter dưới dạng DTO hẹp như `{field, op, value}` hoặc AST được giới hạn, **không lưu raw DynamoDB expression do client tạo**.
-- Khi job đọc lại, vẫn dùng **validator và builder server** để dịch DTO thành expression.
-- Xác định tenant/quyền ở ngữ cảnh job thực thi; không giả định quyền khi tạo filter vẫn còn mãi.
-- Version hóa schema filter nếu định dạng thay đổi.
-- Khi một mô hình AI đề xuất filter, coi kết quả là **dữ liệu không tin cậy**; công cụ truy vấn chỉ chấp nhận schema/allowlist và kiểm tra quyền.
+- Store filters as narrow DTOs like `{field, op, value}` or bounded ASTs, **never storing client-authored raw DynamoDB expressions**.
+- When jobs read them back, still run the **server validator and builder** to compile the DTO into an expression.
+- Resolve tenant/permissions in the executing job's context; never assume permissions at creation time last forever.
+- Version filter schemas if formats evolve.
+- When an AI model proposes a filter, treat its output as **untrusted data**; the query tool must enforce schemas, allowlists, and permissions.
 
-Prompt injection trong tài liệu, email hoặc kết quả tìm kiếm có thể khiến mô hình đề xuất truy vấn ngoài nhiệm vụ. Nhưng ranh giới quyết định an toàn là **backend công cụ không cho phép thực thi raw expression, truy cập bảng/field ngoài quyền hoặc thao tác ghi trái chính sách**.
+Prompt injection inside documents, emails, or search results can trick a model into proposing out-of-scope queries. The decisive safety boundary is **backend tool code refusing raw expressions, unauthorized tables/fields, and out-of-policy writes**.
 
-## 18. DynamoDB PartiQL: thêm một ngôn ngữ có thể bị ghép chuỗi
+## 18. DynamoDB PartiQL: Another Language Vulnerable to Concatenation
 
-Ngoài expression API, DynamoDB có khả năng thực thi các câu lệnh theo **PartiQL**, một ngôn ngữ truy vấn khác. Nếu ứng dụng cho client cung cấp raw statement, đây là một ranh giới code/data riêng cần bảo vệ.
+Beyond the expression API, DynamoDB can execute **PartiQL** statements—a separate query language. If an application lets clients supply raw statements, that creates another code/data boundary to protect.
 
-Sai:
+Wrong:
 
 ~~~js
-// KHÔNG AN TOÀN: customerId được ghép vào PartiQL statement.
+// UNSAFE: customerId is concatenated into PartiQL statement.
 const statement =
   'SELECT * FROM "Orders" WHERE customerId = \'' +
   req.body.customerId +
   '\'';
 ~~~
 
-Hướng tốt hơn là statement cố định cùng parameter binding theo API hỗ trợ. Ví dụ low-level SDK v3:
+Better approach: fixed statements with parameter binding supported by the API. Low-level SDK v3 example:
 
 ~~~js
 import {
@@ -832,7 +832,7 @@ import {
 
 const client = new DynamoDBClient({});
 
-// customerId đã được validate theo hợp đồng; quyền truy cập cần kiểm tra riêng.
+// customerId is contract-validated; access permissions must be checked separately.
 const result = await client.send(new ExecuteStatementCommand({
   Statement:
     'SELECT * FROM "Orders" WHERE PK = ? AND SK = ?',
@@ -843,45 +843,45 @@ const result = await client.send(new ExecuteStatementCommand({
 }));
 ~~~
 
-Cú pháp `?` và danh sách `Parameters` thuộc **PartiQL API**; đây không phải `ExpressionAttributeValues` của `QueryCommand`. Tên bảng và phần statement vẫn do server cố định. Nếu ứng dụng cho phép chọn table name hoặc operator động, chúng phải được allowlist hoặc thay bằng API chức năng hẹp.
+The `?` markers and `Parameters` list belong to the **PartiQL API**; these are not `ExpressionAttributeValues` from `QueryCommand`. Table names and statement text remain server-fixed. If an application permits dynamic table names or operators, they must be allowlisted or replaced by narrow purpose-built APIs.
 
-**Không coi PartiQL là cách “bỏ qua” giới hạn của DynamoDB expression**. Lựa chọn API nào cũng cần hợp đồng, binding, phân quyền, giới hạn tài nguyên và kiểm thử tương ứng.
+**Never treat PartiQL as a way to "bypass" DynamoDB expression restrictions.** Regardless of API choice, contracts, binding, authorization, resource limits, and testing still apply.
 
-## 19. Test matrix cho Dynamo expression input
+## 19. Test Matrix for Dynamo Expression Input
 
-Khi đánh giá một API nhận dữ liệu lọc hoặc cập nhật DynamoDB, cần kiểm thử trong môi trường được phép, với dữ liệu mẫu ở **ít nhất hai tenant** và các vai trò khác nhau.
+When evaluating an API accepting DynamoDB filter or update inputs, test in an authorized environment with sample data across **at least two tenants** and multiple roles.
 
-| Trục kiểm thử | Input/điều kiện | Kết quả mong đợi |
+| Test Axis | Input / Condition | Expected Outcome |
 | --- | --- | --- |
-| Sai kiểu | `filter` là chuỗi, `null` hoặc object lồng không đúng schema | Từ chối trước SDK |
-| Field ngoài allowlist | `internalNotes`, `PK` hoặc path lồng chưa cấp phép | Từ chối |
-| Operator ngoài allowlist | `raw`, `ne`, chuỗi mang cú pháp expression | Từ chối |
-| Value đặc biệt | Dấu nháy, chuỗi trông như expression, Unicode | Vẫn là value; expression text không đổi |
-| Enum sai | Status khác `PAID/PENDING/CANCELLED` | Từ chối |
-| Sai kiểu số | `"100"`, số âm, float, số quá lớn | Từ chối theo hợp đồng |
-| Mảng IN | Rỗng, 1 phần tử, max, max+1, phần tử trùng | Tuân thủ limit, các value được bind |
-| BETWEEN | Hai số đảo thứ tự, số ngoài range | Từ chối |
-| Nested path | `profile.city` hoặc ký tự chấm trong attribute | Chỉ path do server định nghĩa, segment aliases đúng |
-| Raw FilterExpression | Client cố gửi biểu thức nguyên văn | Không được chuyển vào SDK |
-| Raw UpdateExpression | Client yêu cầu sửa `ownerId` hoặc `role` | Bị chặn, không side effect |
-| Condition version | Version không khớp | Update không thực hiện |
-| Condition owner | Người không có quyền sửa | Update bị từ chối |
-| Tenant khác | User A đưa key tenant B | Không đọc/ghi ngoài quyền |
-| GSI khác access pattern | Query theo index partition không chứa tenant | Chính sách quyền vẫn được bảo đảm |
-| Filter rỗng | Không có filter nghiệp vụ | Không mở phạm vi khỏi tenant |
-| Pagination | Trang rỗng sau filter nhưng có cursor | Không bỏ sót trang; giới hạn số vòng |
-| Scan lớn | Request tìm kiếm rộng hoặc dồn dập | Giới hạn quota và chi phí |
-| Stored filter | DTO được lưu và tải lại | Revalidate và build expression tại lần dùng |
-| AI-generated filter | JSON do model đề xuất trường nhạy cảm | Không được cấp quyền vượt contract |
-| PartiQL | Value chứa cú pháp ngôn ngữ truy vấn | Chỉ nằm trong Parameters, không đổi Statement |
+| Wrong type | `filter` is a string, `null`, or malformed nested object | Rejected prior to SDK call |
+| Out-of-allowlist field | `internalNotes`, `PK`, or unapproved nested path | Rejected |
+| Out-of-allowlist operator | `raw`, `ne`, strings with expression syntax | Rejected |
+| Special values | Quotes, expression-like strings, Unicode | Kept as values; expression text unchanged |
+| Invalid enum | Status other than `PAID/PENDING/CANCELLED` | Rejected |
+| Numeric mismatch | `"100"`, negative, float, huge integer | Rejected per contract |
+| `IN` array | Empty, 1 item, max, max+1, duplicates | Bounds respected; values bound |
+| `BETWEEN` | Reversed bounds, out-of-range numbers | Rejected |
+| Nested path | `profile.city` or dots in attribute name | Only server-defined paths; segments properly aliased |
+| Raw `FilterExpression` | Client sends verbatim expression | Never passed to SDK |
+| Raw `UpdateExpression` | Client asks to edit `ownerId` or `role` | Blocked with zero side effects |
+| Version condition | Mismatched version | Update does not apply |
+| Owner condition | Unauthorized modifier | Update rejected |
+| Cross-tenant | User A submits tenant B's key | No unauthorized read or write |
+| GSI access pattern | Index query where partition omits tenant | Permission policy still enforced |
+| Empty filter | No business filter supplied | Scope remains bound to tenant |
+| Pagination | Empty page after filter with cursor | Does not drop pages; loop bounded |
+| Large scan | Broad or rapid search requests | Quotas and cost caps engage |
+| Stored filter | DTO saved and reloaded | Revalidated and compiled at execution time |
+| AI-generated filter | Model proposes sensitive field in JSON | Cannot exceed contract permissions |
+| PartiQL | Value containing query-language syntax | Stays in `Parameters`; `Statement` unchanged |
 
-### Ví dụ unit test trên builder
+### Builder Unit Test Example
 
 ~~~js
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-test("giữ input ở ExpressionAttributeValues", () => {
+test("keeps input inside ExpressionAttributeValues", () => {
   const value = "x OR attribute_exists(secret)";
 
   const result = buildAllowedFilter([
@@ -894,7 +894,7 @@ test("giữ input ở ExpressionAttributeValues", () => {
   assert.equal(result.expression.includes(value), false);
 });
 
-test("từ chối operator và attribute không hợp lệ", () => {
+test("rejects invalid operators and attributes", () => {
   assert.throws(() => buildAllowedFilter([
     { field: "status", op: "raw", value: "PAID" }
   ]));
@@ -904,7 +904,7 @@ test("từ chối operator và attribute không hợp lệ", () => {
   ]));
 });
 
-test("từ chối quá nhiều filter và sai kiểu", () => {
+test("rejects excess filters and wrong types", () => {
   const filters = Array.from({ length: 6 }, () => ({
     field: "status", op: "eq", value: "PAID"
   }));
@@ -916,96 +916,96 @@ test("từ chối quá nhiều filter và sai kiểu", () => {
 });
 ~~~
 
-Các đoạn test mang tính minh họa, không thay cho kiểm thử tích hợp với cấu hình SDK, IAM, bảng/index và dữ liệu thực. Một test “payload không nằm trong expression text” là hữu ích nhưng **chưa chứng minh quyền hoặc chi phí**.
+These tests are illustrative and do not replace integration testing against real SDK configuration, IAM, tables/indexes, and data. Checking "payload is absent from expression text" is helpful, yet **does not prove permissions or cost safety**.
 
-## 20. Quy trình code review và vận hành
+## 20. Code Review and Operational Workflow
 
-Khi thấy một command của DynamoDB trong source, làm theo quy trình:
+When encountering a DynamoDB command in source code, follow these steps:
 
-1. **Xác định sink:** `QueryCommand`, `ScanCommand`, `UpdateCommand`, `PutCommand`, `DeleteCommand`, `ExecuteStatementCommand` hoặc helper gọi chúng.
-2. **Liệt kê mọi trường động:** `TableName`, `IndexName`, `Key`, các `*Expression`, name/value maps, `Limit` và cursor.
-3. **Truy nguồn:** mỗi trường lấy từ hằng số, authenticated context, client JSON, file, webhook, database hay output AI?
-4. **Phân loại vai trò:** tên tài nguyên, tên thuộc tính, toán tử, value, điều kiện quyền, điều kiện chống ghi đè hay projection.
-5. **Kiểm tra cấu trúc:** expression text chỉ được tạo từ hằng số/allowlist; value được truyền riêng; không có raw snippet.
-6. **Kiểm tra phân quyền:** tenant, role, item, field, điều kiện ghi, IAM/table/index access pattern.
-7. **Kiểm tra chi phí:** Query/Scan, RCU, Limit trước filter, LastEvaluatedKey, số điều kiện, rate/quota.
-8. **Kiểm tra đầu ra:** projection, response DTO, không render raw HTML hoặc đưa metadata thành chỉ thị AI.
-9. **Viết test hồi quy:** test không chỉ lỗi cú pháp mà cả truy cập ngoài quyền và side effect.
-10. **Ghi nhận phát hiện:** source, sink, tác động, bằng chứng, hướng sửa, trạng thái kiểm thử.
+1. **Identify the sink:** `QueryCommand`, `ScanCommand`, `UpdateCommand`, `PutCommand`, `DeleteCommand`, `ExecuteStatementCommand`, or helpers wrapping them.
+2. **List all dynamic fields:** `TableName`, `IndexName`, `Key`, all `*Expression` fields, name/value maps, `Limit`, and cursors.
+3. **Trace provenance:** does each field come from a constant, authenticated context, client JSON, file, webhook, database, or AI output?
+4. **Classify roles:** resource name, attribute name, operator, value, permission predicate, concurrency condition, or projection.
+5. **Verify structure:** expression text is built solely from constants/allowlists; values are bound separately; zero raw snippets.
+6. **Verify authorization:** tenant, role, item, field, write conditions, IAM/table/index access patterns.
+7. **Verify cost:** Query/Scan, RCUs, pre-filter `Limit`, `LastEvaluatedKey`, condition count, rate/quotas.
+8. **Verify output:** projections, response DTOs, no raw HTML rendering or elevating metadata into AI instructions.
+9. **Write regression tests:** cover not just syntax errors, but unauthorized access and side effects.
+10. **Document findings:** source, sink, impact, evidence, remediation, test status.
 
-### Bảng dấu hiệu cảnh báo trong code
+### Red-Flag Patterns in Code
 
-| Mẫu cần nhìn | Vì sao đáng kiểm tra? |
+| Pattern to Spot | Why Inspect Closely? |
 | --- | --- |
-| `FilterExpression: req.body.filter` | Client có thể điều khiển cú pháp expression |
-| `UpdateExpression: payload.expression` | Client quyết định thao tác cập nhật |
-| `ExpressionAttributeNames: req.body.names` | Có thể cho phép tham chiếu field ngoài quyền |
-| `Key: { PK: req.body.tenantId }` | Có khả năng tenant scope không đến từ auth context |
-| `TableName: req.query.table` | Client có thể chọn tài nguyên không được cấp quyền |
-| `ScanCommand` cho chức năng tenant search | Có nguy cơ đọc rộng, chi phí lớn |
-| `ProjectionExpression` từ input client | Có thể trả field nhạy cảm |
-| `ExclusiveStartKey` raw từ query string | Cần kiểm tra phạm vi và tính toàn vẹn cursor |
-| `Statement: "SELECT ... " + input` | PartiQL injection qua statement text |
-| Stored filter được nối vào expression ở worker | Nguy cơ second-order injection |
+| `FilterExpression: req.body.filter` | Client can control expression syntax |
+| `UpdateExpression: payload.expression` | Client dictates update actions |
+| `ExpressionAttributeNames: req.body.names` | May expose unauthorized fields |
+| `Key: { PK: req.body.tenantId }` | Tenant scope may not come from auth context |
+| `TableName: req.query.table` | Client can select unauthorized resources |
+| `ScanCommand` for tenant search | Risks broad reads and high cost |
+| `ProjectionExpression` from client input | Can return sensitive fields |
+| Raw `ExclusiveStartKey` from query string | Must validate scope and cursor integrity |
+| `Statement: "SELECT ... " + input` | PartiQL injection via statement text |
+| Stored filter concatenated in worker | Second-order injection risk |
 
-## 21. Tình huống tự luyện
+## 21. Self-Practice Scenarios
 
-**Tình huống A — Có ExpressionAttributeValues nhưng nhận raw operator.** API tạo `FilterExpression = field + " " + op + " :v"` và bind `:v`. Có an toàn?
+**Scenario A — `ExpressionAttributeValues` present, yet raw operator accepted.** An API constructs `FilterExpression = field + " " + op + " :v"` and binds `:v`. Is it safe?
 
-**Phân tích:** Chưa. Value đã tách, nhưng field/op do client tự điều khiển trở thành cú pháp. Cần allowlist cặp field/operator, ánh xạ attribute tên do server sở hữu và tạo expression từ mảnh cố định.
+**Analysis:** Not yet. The value is separated, yet client-controlled `field`/`op` become syntax. Allowlist `(field, operator)` pairs, map to server-owned attribute names, and assemble expressions from fixed fragments.
 
-**Tình huống B — Query theo tenant nhưng tenant ID từ request.** Backend dùng `PK = :pk` và placeholder an toàn, trong đó `:pk` đến từ `req.body.tenantId`. Có lỗi injection?
+**Scenario B — Tenant query using request-supplied tenant ID.** The backend uses `PK = :pk` with safe placeholders, where `:pk` comes from `req.body.tenantId`. Is this an injection bug?
 
-**Phân tích:** Có thể không có NoSQL injection ở chỗ binding, nhưng có **authorization failure** nếu client chọn được tenant ngoài quyền. Tenant phải được xác định từ auth context/chính sách.
+**Analysis:** There may be no NoSQL injection in the binding itself, yet there is an **authorization failure** if clients can pick unauthorized tenants. Tenants must come from verified auth context/policy.
 
-**Tình huống C — FilterExpression trên Scan toàn bảng.** Backend Scan rồi Filter theo `tenantId`. Tại sao chưa phải giải pháp cô lập tenant tốt?
+**Scenario C — `FilterExpression` on a full-table `Scan`.** The backend scans and filters by `tenantId`. Why is this weak tenant isolation?
 
-**Phân tích:** Filter được áp sau khi đọc và không giảm read cost; nếu tenant ID do client khai, quyền còn có thể sai. Ưu tiên access pattern/query key phù hợp, IAM và authorization server.
+**Analysis:** Filters run after reading and do not reduce read cost; if `tenantId` is client-supplied, permissions can also fail. Prefer proper key/access-pattern queries, IAM, and server authorization.
 
-**Tình huống D — Attribute names được alias.** Một API cho client tự chọn bất kỳ thuộc tính làm `#f0`, nhưng đã dùng `ExpressionAttributeNames`. Có thể kết luận an toàn?
+**Scenario D — Aliased attribute names.** An API lets clients pick any attribute as `#f0`, while using `ExpressionAttributeNames`. Can we conclude it is safe?
 
-**Phân tích:** Alias giữ đúng cú pháp tên, không quyết định thuộc tính ấy có được phép đọc/lọc/sửa không. Cần allowlist và chính sách quyền ở cấp field.
+**Analysis:** Aliasing keeps name syntax safe; it does not decide whether that attribute is authorized for reading, filtering, or editing. Enforce allowlists and field-level policies.
 
-**Tình huống E — UpdateExpression từ JSON.** User chỉ có quyền đổi trạng thái nhưng API nhận `updateExpression` tùy ý. Vấn đề nào xuất hiện?
+**Scenario E — `UpdateExpression` from JSON.** A user only has permission to change status, yet the API accepts an arbitrary `updateExpression`. What goes wrong?
 
-**Phân tích:** Raw expression có thể cho người dùng chọn thêm thuộc tính và update action; đây là unsafe expression construction/mass assignment. Dùng DTO hẹp và update expression cố định cùng condition quyền/version.
+**Analysis:** Raw expressions let users target additional attributes and update actions; this is unsafe expression construction / mass assignment. Use narrow DTOs and fixed update expressions with permission/version conditions.
 
-**Tình huống F — Query trả mảng rỗng nhưng vẫn có LastEvaluatedKey.** Client bỏ cuộc vì không có item ở trang đầu. Có đúng không?
+**Scenario F — Query returns an empty array yet includes `LastEvaluatedKey`.** The client stops because page 1 had no items. Is that right?
 
-**Phân tích:** Chưa. Filter có thể loại toàn bộ item trong trang đã đọc trong khi DynamoDB vẫn còn trang. Cần xử lý cursor đúng, đồng thời giới hạn số trang và cost.
+**Analysis:** No. `FilterExpression` can discard every item on the read page while more pages remain in DynamoDB. Handle cursors properly while capping page count and cost.
 
-**Tình huống G — PartiQL được tạo bằng string concat.** Ứng dụng dùng `ExecuteStatementCommand`, lấy nguyên từ khóa search để ghép vào `Statement`. Có được bảo vệ vì đây là NoSQL?
+**Scenario G — PartiQL built via string concatenation.** An app uses `ExecuteStatementCommand`, concatenating a search keyword into `Statement`. Is it protected because DynamoDB is NoSQL?
 
-**Phân tích:** Không. PartiQL là ngôn ngữ truy vấn có cú pháp; giá trị phải được truyền qua `Parameters` phù hợp, còn statement/tài nguyên/toán tử giữ dưới kiểm soát server.
+**Analysis:** No. PartiQL is a query language with syntax; pass values via `Parameters`, while keeping statements, resources, and operators under server control.
 
-**Tình huống H — AI tạo filter hợp lệ về JSON.** Một trợ lý đề xuất `{"field":"internalNotes","op":"eq","value":"x"}`. Có nên đưa thẳng vào API query?
+**Scenario H — AI generates syntactically valid JSON filter.** An assistant proposes `{"field":"internalNotes","op":"eq","value":"x"}`. Should it go straight to the query API?
 
-**Phân tích:** Không. Output của AI vẫn phải qua schema, allowlist field/op, quyền theo người dùng và giới hạn chi phí, không được coi là câu truy vấn có đặc quyền.
+**Analysis:** No. AI output must still pass schemas, field/op allowlists, user permissions, and cost bounds—never treated as a privileged query.
 
-## 22. Checklist cuối bài
+## 22. End-of-Lesson Checklist
 
-- [ ] Mọi `KeyConditionExpression`, `FilterExpression`, `ConditionExpression`, `UpdateExpression`, `ProjectionExpression` đều được xem xét nguồn input.
-- [ ] Không chấp nhận **raw expression string** do client, webhook, file hoặc AI tạo nếu hợp đồng chỉ cần dữ liệu nghiệp vụ.
-- [ ] `ExpressionAttributeNames` trỏ tới thuộc tính được **server cho phép**, không phải bất kỳ field tùy ý.
-- [ ] `ExpressionAttributeValues` được dùng cho **giá trị**, với kiểu, length, range và collection-size được validate.
-- [ ] Mọi field/operator động đi qua ma trận allowlist; không có đường nối raw syntax vào expression.
-- [ ] Key condition giữ **phạm vi tenant** dựa trên principal đã xác minh; mỗi GSI/access pattern cũng được review.
-- [ ] `ConditionExpression` trên write bảo vệ tồn tại, version và chính sách thực thi phù hợp.
-- [ ] `UpdateExpression` chỉ thay đổi field và hành động được cấp phép; không có mass assignment.
-- [ ] `ProjectionExpression` và response DTO không lộ field nhạy cảm.
-- [ ] Query/Scan có giới hạn chi phí; không nhầm filter/projection với giảm RCU.
-- [ ] Pagination xử lý `LastEvaluatedKey` kể cả khi page rỗng sau filter; cursor công khai có phạm vi và tính toàn vẹn phù hợp.
-- [ ] Table/index names, role, tenant ID, key và PartiQL Statement không bị client kiểm soát ngoài hợp đồng.
-- [ ] Có unit/integration test: payload đặc biệt, quyền multi-tenant, update trái quyền, lỗi condition và cost.
-- [ ] Dữ liệu được lưu hoặc output AI vẫn được **validate lại** khi đi vào expression ở sink mới.
-- [ ] Mọi lớp phòng vệ giữ đúng vai trò: **validation**, **expression construction**, **authorization**, **resource limits** và **output safety**.
+- [ ] Inputs for all `KeyConditionExpression`, `FilterExpression`, `ConditionExpression`, `UpdateExpression`, and `ProjectionExpression` usages have been reviewed.
+- [ ] **Raw expression strings** from clients, webhooks, files, or AI are rejected when contracts only need business data.
+- [ ] `ExpressionAttributeNames` references only **server-approved attributes**, never arbitrary fields.
+- [ ] `ExpressionAttributeValues` carries **values** validated for type, length, range, and collection size.
+- [ ] Dynamic fields/operators pass through an allowlist matrix with zero paths for raw syntax concatenation.
+- [ ] Key conditions enforce **tenant scope** from a verified principal; every GSI/access pattern is reviewed too.
+- [ ] `ConditionExpression` on writes protects existence, version, and applicable policies.
+- [ ] `UpdateExpression` modifies only permitted fields and actions; no mass assignment.
+- [ ] `ProjectionExpression` and response DTOs omit sensitive fields.
+- [ ] Queries/Scans enforce cost bounds; filtering/projection is never mistaken for RCU savings.
+- [ ] Pagination handles `LastEvaluatedKey` even on empty post-filter pages; public cursors enforce scope and integrity.
+- [ ] Table/index names, roles, tenant IDs, keys, and PartiQL `Statement`s cannot be controlled by clients outside contract.
+- [ ] Unit/integration tests cover special payloads, multi-tenant permissions, unauthorized writes, condition failures, and cost.
+- [ ] Stored data and AI outputs are **revalidated** before entering expressions at new sinks.
+- [ ] Every defense layer stays in its lane: **validation**, **expression construction**, **authorization**, **resource limits**, and **output safety**.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **DynamoDB expression là ngôn ngữ có cú pháp**; ghép đầu vào không tin cậy vào `*Expression` có thể tạo rủi ro NoSQL expression injection.
-- **ExpressionAttributeNames** đại diện tên thuộc tính; **ExpressionAttributeValues** đại diện giá trị. Không cái nào tự cho phép client gửi expression tùy ý.
-- Mỗi field/operator phải được **allowlist và ánh xạ tại server**; dữ liệu được kiểm tra đúng kiểu và truyền dưới dạng value placeholders.
-- `KeyConditionExpression` xác định phạm vi đọc theo khóa; `FilterExpression` lọc sau bước đọc, **không thay thế phân quyền hoặc giảm RCU**.
-- `ConditionExpression` và `UpdateExpression` là điểm nhạy cảm của thao tác ghi; phải bảo vệ quyền, phiên bản và field được sửa.
-- Partition key/tenant, IAM, projections, indexes, pagination, query cost và quyền ở sink tiếp theo là **các lớp bảo vệ độc lập** với chống injection.
-- Nếu dùng DynamoDB PartiQL, hãy giữ **Statement** dưới quyền điều khiển của server và dùng **Parameters** cho giá trị; tiếp tục kiểm tra authorization và resource budget.
+- **DynamoDB expressions are a syntax-bearing language**; concatenating untrusted input into `*Expression` introduces NoSQL expression injection risks.
+- **ExpressionAttributeNames** represents attribute names; **ExpressionAttributeValues** represents values. Neither makes arbitrary client-supplied expressions safe.
+- Every field and operator must be **allowlisted and mapped server-side**; data is type-checked and passed via value placeholders.
+- `KeyConditionExpression` defines key-based read scope; `FilterExpression` filters post-read and **does not replace authorization or reduce RCUs**.
+- `ConditionExpression` and `UpdateExpression` are sensitive write boundaries; protect permissions, versions, and editable fields.
+- Partition keys/tenants, IAM, projections, indexes, pagination, query costs, and downstream sink protections are **independent defense layers** alongside injection prevention.
+- When using DynamoDB PartiQL, keep **Statement** under server control and pass values via **Parameters**, while continuing to enforce authorization and resource budgets.

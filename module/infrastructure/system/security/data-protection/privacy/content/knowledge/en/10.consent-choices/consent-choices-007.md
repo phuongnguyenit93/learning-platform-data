@@ -1,227 +1,227 @@
-# Đồng ý của phụ huynh hoặc người đại diện
+# Parental or Representative Consent
 
-Một nền tảng học tập cho phép trẻ em tạo tài khoản, học bài và nhận gợi ý nội dung. Khi triển khai tính năng, nhóm sản phẩm đặt câu hỏi: **“Có cần phụ huynh đồng ý không, ai được phép đồng ý, cần xác minh thế nào và nếu phụ huynh đổi ý thì hệ thống làm gì?”** Đây không chỉ là chuyện thêm một ô tích trong biểu mẫu. Câu trả lời liên quan đến quyền riêng tư của trẻ em, tư cách đại diện, căn cứ xử lý, sự minh bạch và cách dữ liệu được lưu, dùng, chia sẻ, xóa trong suốt thời gian vận hành.
+A learning platform lets children create accounts, study lessons, and receive content recommendations. While building the feature, the product team asks: **"Do we need parental consent, who is allowed to consent, how should we verify them, and what does the system do if the parent changes their mind?"** This is more than adding a checkbox to a form. The answer involves children's privacy, representative capacity, processing bases, transparency, and how data is stored, used, shared, and deleted throughout operations.
 
-Bài học thuộc chương **Đồng ý và lựa chọn** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung giải thích cách thiết kế và quản lý sự đồng ý của phụ huynh hoặc người đại diện khi một hoạt động xử lý dữ liệu cá nhân đòi hỏi cơ chế đó. Các biện pháp phải gắn với **Privacy by Design**, xác định mục đích, thu thập tối thiểu, thông báo phù hợp, quyền của chủ thể dữ liệu, quản lý bên nhận, thời hạn lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Consent and Choices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It explains how to design and manage parental or representative consent when a personal data processing activity requires that mechanism. Safeguards must connect to **Privacy by Design**, purpose specification, minimal collection, appropriate notice, data subject rights, recipient governance, retention limits, deletion, and privacy impact assessments.
 
-> **Giới hạn pháp lý quan trọng:** Tuổi, năng lực tự quyết, ai có quyền đại diện, trường hợp cần sự đồng ý của trẻ và/hoặc người đại diện, ngoại lệ và điều kiện chứng minh **khác nhau theo pháp luật áp dụng, loại dịch vụ và hoạt động xử lý**. Không được áp dụng một ngưỡng tuổi hay quy tắc đại diện chung cho tất cả người dùng hoặc quốc gia. Bài này hướng dẫn quy trình quản trị; sản phẩm thực tế cần đối chiếu quy định hiện hành và đánh giá pháp lý phù hợp.
+> **Important Legal Boundary:** Age thresholds, self-determination capacity, who holds authority to represent, when the child's and/or representative's consent is required, exceptions, and proof conditions **vary by applicable law, service type, and processing activity**. Never apply one universal age threshold or representation rule across all users or countries. This lesson teaches governance workflows; real products require cross-checking current regulations and obtaining proper legal review.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt **chủ thể dữ liệu là trẻ em**, **cha mẹ**, **người giám hộ/người đại diện hợp pháp** và **tổ chức xử lý dữ liệu**.
-2. Giải thích vì sao sự đồng ý của phụ huynh/người đại diện **không phải căn cứ mặc định** cho mọi hoạt động liên quan đến trẻ em.
-3. Đánh giá điều kiện cần sự đồng ý, khả năng tự quyết của trẻ, quyền đại diện và những xung đột quyền lợi có thể phát sinh.
-4. Thiết kế luồng thông tin và lựa chọn dễ hiểu, tránh ép buộc, gộp nhiều mục đích hoặc làm người dùng hiểu nhầm.
-5. Chọn mức **xác minh tư cách đại diện tương xứng với rủi ro**, đồng thời tránh thu thập thêm tài liệu định danh không cần thiết.
-6. Ghi nhận, quản lý phiên bản, thay đổi và rút lại sự đồng ý theo từng mục đích; thực thi giới hạn trong API và hệ thống xử lý.
-7. Xử lý các tình huống phức tạp như trường học sử dụng dịch vụ, người đại diện thay đổi, trẻ đạt độ tuổi tự quyết và dữ liệu đã chia sẻ cho đối tác.
+1. Distinguish the **child data subject**, **parents**, **guardians/legal representatives**, and **data-processing organizations**.
+2. Explain why parental/representative consent is **not the default basis** for every activity involving children.
+3. Evaluate conditions requiring consent, a child's self-determination capacity, representative authority, and potential conflicts of interest.
+4. Design understandable notice and choice flows avoiding coercion, purpose bundling, or user confusion.
+5. Select **risk-proportionate representative verification** while avoiding collecting unnecessary identity documents.
+6. Record, version, change, and withdraw consent per purpose; enforce boundaries across APIs and processing systems.
+7. Handle complex scenarios such as schools using services, changing representatives, children reaching self-determination age, and data shared with partners.
 
-## 2. Hiểu đúng các vai trò
+## 2. Understanding Roles Correctly
 
-### 2.1. Trẻ em vẫn là chủ thể dữ liệu
+### 2.1. Children Remain Data Subjects
 
-Dữ liệu như tên, mã học viên, tiến độ, hình ảnh, giọng nói, lịch sử truy cập và kết quả bài tập có thể liên quan trực tiếp hoặc gián tiếp đến một trẻ cụ thể. **Trẻ là chủ thể dữ liệu của chính mình** ngay cả khi cha mẹ thực hiện một số quyền hoặc cung cấp lựa chọn thay trong phạm vi pháp luật cho phép.
+Data such as names, student IDs, progress, photos, voice recordings, access history, and assignment results can directly or indirectly identify a specific child. **The child is their own data subject** even when parents exercise certain rights or provide choices on their behalf within legally permitted bounds.
 
-Trẻ em có nhu cầu được giải thích bằng ngôn ngữ dễ hiểu, được bảo vệ khỏi việc sử dụng thông tin ngoài dự kiến và, tùy độ tuổi cùng pháp luật áp dụng, có quyền tham gia quyết định hoặc tự quyết đối với hoạt động xử lý nhất định.
+Children need explanations in plain language, protection against unexpected data uses, and—depending on age and applicable law—the right to participate in decisions or self-determine certain processing activities.
 
-### 2.2. Phụ huynh và người đại diện không đồng nghĩa tuyệt đối
+### 2.2. "Parent" and "Representative" Are Not Absolute Synonyms
 
-Trong ngôn ngữ đời thường, "phụ huynh" có thể là cha, mẹ, người chăm sóc hoặc người đưa trẻ đến lớp. Về mặt pháp lý, **người có quyền đại diện hoặc cho phép một hoạt động xử lý cụ thể** phải được xác định theo quy định và hoàn cảnh liên quan.
+In everyday language, "parent" may mean a mother, father, caregiver, or person dropping a child off at class. Legally, **who holds authority to represent or permit a specific processing activity** must be determined under relevant regulations and circumstances.
 
-| Vai trò | Có thể làm gì trong tình huống thực tế? | Điều không được tự suy đoán |
+| Role | What Can They Do in Real Scenarios? | What Must Never Be Assumed |
 | --- | --- | --- |
-| Cha/mẹ | Có thể có trách nhiệm và quyền đại diện theo quy định. | Một người tự xưng cha/mẹ luôn đủ thẩm quyền trong mọi trường hợp. |
-| Người giám hộ/người đại diện hợp pháp | Có thể được giao quyền trong phạm vi pháp luật hoặc quyết định hợp lệ. | Mọi người giám hộ có quyền cho phép mọi mục đích xử lý và xem mọi thông tin. |
-| Người chăm sóc/đón trẻ | Có thể được ủy quyền làm một số việc thực tế. | Việc chăm sóc hoặc đăng ký giúp mặc nhiên đồng nghĩa với thẩm quyền pháp lý rộng. |
-| Giáo viên/trường học | Có thể tổ chức hoạt động giáo dục và xử lý dữ liệu theo vai trò, căn cứ, nghĩa vụ liên quan. | Giáo viên hoặc trường học luôn có thể thay cha mẹ đồng ý cho tiếp thị hay chia sẻ thương mại. |
-| Trẻ em/người học | Có thể được biết, tham gia hoặc tự thực hiện lựa chọn tùy điều kiện. | Trẻ không có quyền nào chỉ vì cần người đại diện trong một hoạt động. |
-| Nền tảng/nhà cung cấp | Thiết kế, thu, lưu, sử dụng, chuyển dữ liệu theo vai trò thực tế. | Có người lớn tích chọn là được dùng mọi dữ liệu cho mọi mục đích. |
+| Father / mother | May hold parental responsibility and representation rights under law. | Anyone claiming to be a parent always has sufficient authority in all cases. |
+| Guardian / legal representative | May be granted authority within statutory scope or valid rulings. | Every guardian can permit any processing purpose and view all info. |
+| Caregiver / pickup person | May be authorized for certain practical tasks. | Caring for or registering a child implicitly grants broad legal authority. |
+| Teacher / school | May organize educational activities and process data per roles, bases, and obligations. | Teachers or schools can always consent on parents' behalf for marketing or commercial sharing. |
+| Child / learner | May be informed, participate, or make choices themselves depending on conditions. | A child has zero rights merely because a representative is needed for one activity. |
+| Platform / vendor | Designs, collects, stores, uses, and transfers data per actual roles. | Having an adult check a box permits using all data for every purpose. |
 
-Một tài khoản được gắn nhãn `parent` trong cơ sở dữ liệu **chưa phải bằng chứng đủ về thẩm quyền pháp lý**. Đồng thời, không nên đòi hồ sơ pháp lý quá mức cho một hoạt động rủi ro thấp khi có phương thức xác minh phù hợp và ít xâm phạm hơn.
+An account labeled `parent` in a database **is not sufficient proof of legal authority**. Conversely, avoid demanding excessive legal paperwork for low-risk activities when suitable, less intrusive verification exists.
 
-### 2.3. Không phải chỉ một người có dữ liệu
+### 2.3. More Than One Person's Data Is Involved
 
-Hồ sơ một trẻ có thể chứa cả tên cha mẹ, email người giám hộ, thông tin liên hệ khẩn cấp và nhận xét về người khác. Khi xác minh tư cách đại diện, hệ thống còn tạo **dữ liệu cá nhân mới về người lớn**. Cần xác định mục đích và vòng đời riêng cho dữ liệu xác minh này, không coi đây là thông tin "miễn trừ" khỏi bảo vệ quyền riêng tư.
+A child's profile may contain parents' names, guardian emails, emergency contacts, and comments about others. When verifying representative status, the system also generates **new personal data about adults**. Define a separate purpose and lifecycle for this verification data rather than treating it as exempt from privacy protection.
 
-## 3. Khi nào cần sự đồng ý của phụ huynh hoặc người đại diện?
+## 3. When Is Parental or Representative Consent Needed?
 
-### 3.1. Bắt đầu từ hoạt động và luật áp dụng
+### 3.1. Start from the Activity and Applicable Law
 
-Trước khi chọn giao diện "Xin phụ huynh đồng ý", hãy làm rõ:
+Before picking a "Request parental consent" screen, clarify:
 
-1. **Dịch vụ dành cho ai?** Trẻ em, gia đình, giáo viên hay đối tượng chung có thể gồm trẻ?
-2. **Dữ liệu nào đang được xử lý?** Chỉ tài khoản học hay thêm hình ảnh, âm thanh, vị trí, dữ liệu sức khỏe, hành vi chi tiết?
-3. **Mục đích cụ thể là gì?** Cung cấp khóa học, bảo đảm an toàn, cá nhân hóa, marketing, công khai thành tích hay huấn luyện mô hình?
-4. **Pháp luật và vai trò nào áp dụng?** Lãnh thổ, loại dịch vụ, quan hệ học đường, người quyết định mục đích và người xử lý theo chỉ dẫn?
-5. **Ai có năng lực và thẩm quyền đưa ra lựa chọn?** Cần sự đồng ý của trẻ, người đại diện, cả hai, hay có một căn cứ xử lý khác phù hợp?
-6. **Có điều kiện bổ sung hoặc ngoại lệ không?** Ví dụ dữ liệu có tính nhạy cảm cao, yêu cầu an toàn, nghĩa vụ lưu giữ, dịch vụ bắt buộc theo bối cảnh?
-7. **Cần chứng minh điều gì?** Bằng chứng về thông tin được cung cấp, phạm vi lựa chọn, xác minh thẩm quyền và việc xử lý rút lại?
+1. **Who is the service for?** Children, families, teachers, or general audiences that may include children?
+2. **Which data is processed?** Just learning accounts, or also photos, audio, location, health data, granular behavior?
+3. **What is the specific purpose?** Delivering courses, ensuring safety, personalization, marketing, publishing achievements, or model training?
+4. **Which laws and roles apply?** Jurisdiction, service type, school relationships, who decides purposes, and who processes on instructions?
+5. **Who has capacity and authority to choose?** Is the child's consent, representative's consent, both, or another appropriate processing basis required?
+6. **Are there extra conditions or exceptions?** E.g., highly sensitive data, safety mandates, retention obligations, or contextually mandatory services?
+7. **What must be demonstrated?** Proof of provided notices, choice scope, authority verification, and withdrawal handling?
 
-**Không được lấy một mốc tuổi từ hệ thống pháp luật khác rồi áp dụng tự động.** Ngay trong một quốc gia, các loại hoạt động và quyền của trẻ có thể có điều kiện khác nhau.
+**Never take an age threshold from one legal system and apply it automatically everywhere.** Even within one country, different activities and children's rights may carry different conditions.
 
-### 3.2. Sự đồng ý không phải "giấy phép toàn phần"
+### 3.2. Consent Is Not a "Blanket License"
 
-Nếu pháp luật yêu cầu hoặc cho phép dùng sự đồng ý làm căn cứ cho một mục đích, sự đồng ý cần đáp ứng các điều kiện tương ứng. Một lựa chọn cho phép tạo tài khoản học tập **không tự bao gồm** việc đăng ảnh trẻ công khai, gửi quảng cáo cá nhân hóa, chuyển lịch sử học cho đối tác hoặc sử dụng phản hồi của trẻ để huấn luyện mô hình.
+If law requires or allows consent as a basis for a purpose, that consent must meet corresponding conditions. A choice permitting learning-account creation **does not automatically include** posting the child's photo publicly, sending personalized ads, transferring study history to partners, or using the child's responses to train models.
 
-Ngược lại, trong một số tình huống có thể tồn tại căn cứ xử lý khác phù hợp, nghĩa vụ phải thực hiện hoặc cơ chế xử lý không dựa trên sự đồng ý. **Không dựng luồng xin đồng ý giả tạo** cho hoạt động mà thực tế cá nhân không có quyền lựa chọn theo đúng nghĩa, rồi gọi đó là căn cứ pháp lý đã hợp lệ.
+Conversely, in some situations another appropriate basis, mandatory obligation, or non-consent processing mechanism may apply. **Never fabricate a fake consent flow** for an activity where individuals lack genuine choice, and then label it a valid legal basis.
 
-### 3.3. Cần xem xét quyền và lợi ích của trẻ
+### 3.3. Consider the Child's Rights and Best Interests
 
-Quyền của phụ huynh/người đại diện không thể được xem tách khỏi quyền riêng tư, mức độ trưởng thành và lợi ích của trẻ theo pháp luật áp dụng. Trong trường hợp có xung đột lợi ích, tranh chấp tư cách đại diện hoặc nguy cơ gây hại, phải sử dụng quy trình xem xét chuyên trách thay vì tự động xuất mọi dữ liệu cho người gửi yêu cầu.
+Parental/representative authority cannot be viewed apart from the child's privacy, maturity, and best interests under applicable law. When conflicts of interest, representation disputes, or risks of harm arise, escalate through specialized review workflows instead of automatically exporting all data to the requester.
 
-## 4. Phân tách mục đích và lựa chọn
+## 4. Separating Purposes and Choices
 
-Một nền tảng học tập có thể có những hoạt động rất khác nhau:
+A learning platform may encompass very different activities:
 
-| Hoạt động | Mục đích | Vấn đề cần đánh giá |
+| Activity | Purpose | Question to Assess |
 | --- | --- | --- |
-| Tạo tài khoản lớp học | Cho phép học và lưu tiến độ. | Căn cứ nào phù hợp, ai có thẩm quyền thực hiện bước đăng ký? |
-| Thông báo lịch học | Cung cấp thông tin cần thiết cho quá trình học. | Thông báo dịch vụ khác với tiếp thị như thế nào? |
-| Gợi ý bài học | Cá nhân hóa nội dung. | Có tạo hồ sơ hành vi, cần lựa chọn hoặc minh bạch bổ sung không? |
-| Sử dụng hình ảnh trong lớp | Hỗ trợ hoạt động dạy học cụ thể. | Ai xem, phạm vi chia sẻ, thời hạn và mức cần thiết? |
-| Công khai ảnh/thành tích | Quảng bá chương trình hoặc vinh danh. | Mục đích công khai và hệ quả lan truyền có được đánh giá riêng không? |
-| Marketing từ đối tác | Tiếp thị ngoài dịch vụ giáo dục. | Có căn cứ và điều kiện chia sẻ thực sự phù hợp không? |
-| Phân tích an toàn | Phát hiện truy cập bất thường. | Căn cứ, mức dữ liệu và thời hạn của hoạt động bảo vệ ra sao? |
+| Create classroom account | Enable learning and save progress. | Which basis fits, and who has authority to complete registration? |
+| Schedule notifications | Provide information needed for learning. | How do service alerts differ from marketing? |
+| Lesson recommendations | Personalize content. | Is behavioral profiling created, needing separate choice or transparency? |
+| Using images inside class | Support specific teaching activities. | Who sees them, sharing scope, duration, and necessity? |
+| Publishing photos/achievements | Promote program or recognize learners. | Were public-exposure purposes and viral risks assessed separately? |
+| Partner marketing | Marketing beyond educational service. | Do truly appropriate sharing bases and conditions exist? |
+| Security analytics | Detect anomalous access. | What are the basis, data level, and retention of protective processing? |
 
-Không nên tạo một checkbox kiểu "Đồng ý với mọi cách sử dụng dữ liệu của trẻ hiện tại và trong tương lai" rồi dùng lại cho các hoạt động mới.
+Avoid creating a checkbox like "Agree to all current and future uses of the child's data" and reusing it for new activities.
 
-### 4.1. Mô hình lựa chọn theo mục đích
+### 4.1. Purpose-Based Choice Model
 
-Ví dụ cấu trúc khái niệm, **không phải bản xác nhận rằng mục đích nào cũng bắt buộc dựa vào sự đồng ý**:
+Conceptual structure example—**not a confirmation that every purpose must rely on consent**:
 
 ~~~text
-Mục đích 1: Quản lý tài khoản học tập
-    → Xác định căn cứ và thẩm quyền theo pháp luật áp dụng.
+Purpose 1: Manage learning account
+    → Determine basis and authority under applicable law.
 
-Mục đích 2: Gửi bản tin giới thiệu khóa học tùy chọn
-    → Đánh giá riêng căn cứ, điều kiện và khả năng lựa chọn.
+Purpose 2: Send optional course promo newsletters
+    → Separately assess basis, conditions, and choice capability.
 
-Mục đích 3: Đăng ảnh trẻ lên trang giới thiệu công khai
-    → Đánh giá riêng rủi ro công khai, thẩm quyền và các điều kiện.
+Purpose 3: Post child's photo on public showcase page
+    → Separately assess publication risk, authority, and conditions.
 
-Mục đích 4: Huấn luyện AI bằng bài tập của trẻ
-    → Đánh giá riêng mức cần thiết, dữ liệu, nhà cung cấp và tác động.
+Purpose 4: Train AI on child's assignments
+    → Separately assess necessity, data, vendors, and impacts.
 ~~~
 
-Một cách tiếp cận an toàn về thiết kế là chỉ **kích hoạt mục đích tùy chọn sau khi có đủ điều kiện cần thiết**, thay vì bật sẵn rồi yêu cầu người dùng đi tìm nút tắt.
+A safe design approach is **activating optional purposes only after required conditions are met**, rather than enabling them by default and forcing users to hunt for an off switch.
 
-## 5. Nguyên tắc thiết kế sự đồng ý có ý nghĩa
+## 5. Principles for Designing Meaningful Consent
 
-### 5.1. Cụ thể và dễ hiểu
+### 5.1. Specific and Understandable
 
-Nội dung xin lựa chọn cần nêu rõ **ai xử lý dữ liệu, loại dữ liệu nào, mục đích gì, bên nhận quan trọng, thời hạn/tiêu chí lưu giữ, quyền và cách thay đổi lựa chọn** ở mức mà quy định yêu cầu. Dùng câu ngắn, ví dụ gần gũi; cung cấp giải thích phù hợp với cả người đại diện và trẻ khi cần.
+Choice content should clearly state **who processes data, which data categories, for what purpose, key recipients, retention periods/criteria, rights, and how to change choices** to the extent required by regulations. Use short sentences and relatable examples; provide age-appropriate explanations for both representatives and children when needed.
 
-**Ví dụ nội dung rõ hơn:**
+**Clearer content example:**
 
-> Chúng tôi muốn đăng ảnh hoạt động nhóm có thể nhìn thấy con bạn lên trang giới thiệu công khai của chương trình. Việc này không cần thiết để con tham gia học. Bạn có thể lựa chọn không cho phép hoặc thay đổi lựa chọn thông qua kênh được cung cấp.
+> We would like to post group activity photos showing your child on the program's public introduction page. This is not required for your child to participate in learning. You may choose not to allow this or change your choice through the provided channel.
 
-Đây là nội dung minh họa, chưa phải mẫu thông báo pháp lý hoàn chỉnh. Một quyết định xuất bản thật vẫn phải đánh giá phạm vi ảnh, các trẻ khác xuất hiện, nền tảng đăng tải, thời gian sử dụng và khả năng thu hồi.
+This is illustrative text, not a complete legal notice template. An actual publishing decision must still evaluate photo scope, other children appearing, hosting platforms, usage duration, and takedown feasibility.
 
-### 5.2. Không gộp hoặc ép buộc
+### 5.2. No Bundling or Coercion
 
-Nút "Đồng ý" không nên bị thiết kế nổi bật khiến lựa chọn từ chối gần như không thể tìm thấy. Không gộp chức năng học thiết yếu với những cách dùng dữ liệu tùy chọn một cách đánh lạc hướng. Nếu một mục đích thật sự cần cho dịch vụ, cần giải thích rõ căn cứ và điều kiện thay vì giả vờ đó là tùy chọn.
+The "Agree" button must not be styled prominently so refusal becomes nearly impossible to spot. Do not deceptively bundle essential learning functions with optional data uses. If a purpose is genuinely needed for the service, clearly explain its basis and conditions rather than pretending it is optional.
 
-### 5.3. Thay đổi lựa chọn phải khả thi
+### 5.3. Changing Choices Must Be Practical
 
-Nếu sự đồng ý là căn cứ và pháp luật cho phép rút lại, cần có cách thực hiện dễ tìm, có thể được xác minh và đủ tin cậy. Khi rút lại, hệ thống phải biết **những luồng xử lý đang dựa trên lựa chọn đó**, không chỉ đổi màu một checkbox trên giao diện.
+If consent is the basis and law allows withdrawal, provide an easily discoverable, verifiable, and reliable way to exercise it. Upon withdrawal, the system must know **which processing flows rely on that choice**, not merely recolor a UI checkbox.
 
-### 5.4. Minh bạch cho trẻ em
+### 5.4. Transparency for Children
 
-Thông báo dành cho người lớn không luôn đủ cho trẻ em. Khi phù hợp, hãy có bản giải thích bằng ngôn ngữ giản dị về **điều gì được ghi, ai xem được, trẻ có thể hỏi ai và có lựa chọn nào**. Tránh dùng thuật ngữ kỹ thuật hoặc thông báo dài khiến người học trẻ tuổi không thể hiểu.
+Notices written for adults are not always sufficient for children. Where appropriate, provide plain-language explanations of **what is recorded, who can see it, whom the child can ask, and what choices exist**. Avoid technical jargon or lengthy notices unreadable by young learners.
 
-## 6. Xác minh tư cách phụ huynh hoặc người đại diện
+## 6. Verifying Parental or Representative Status
 
-### 6.1. Ba vấn đề cần phân biệt
+### 6.1. Three Questions to Separate
 
-**Nhận diện**: người đang thao tác là tài khoản hoặc cá nhân nào?
+**Identification:** which account or individual is performing the action?
 
-**Xác minh thẩm quyền**: người đó có quyền thực hiện lựa chọn đối với trẻ và **mục đích này** hay không?
+**Authority verification:** does that person hold the right to make choices for this child and **this specific purpose**?
 
-**Ghi nhận sự đồng ý**: sau khi đã có điều kiện phù hợp, người đó đã được thông tin và lựa chọn điều gì?
+**Recording consent:** once appropriate conditions exist, what was that person informed of and what did they choose?
 
-Một email khớp với thông tin người lớn chưa tự chứng minh thẩm quyền đại diện. Một tài liệu chứng minh quan hệ cũng không tự động chứng minh phạm vi cho phép với mọi hoạt động xử lý.
+An email matching an adult's record does not by itself prove representative authority. A document proving relationship also does not automatically establish permission across every processing activity.
 
-### 6.2. Xác minh tương xứng với rủi ro
+### 6.2. Verification Proportionate to Risk
 
-Những yếu tố cần đánh giá trước khi chọn phương thức:
+Factors to evaluate before selecting a verification method:
 
-- Hậu quả nếu người không có thẩm quyền đưa ra lựa chọn.
-- Dữ liệu sẽ được thu, chia sẻ hoặc công khai tới mức nào.
-- Khả năng một trẻ có thể giả làm phụ huynh và mức độ dễ bị lợi dụng.
-- Cơ chế hiện có trong quan hệ gia đình, nhà trường hoặc dịch vụ.
-- Chi phí, sự thuận tiện và lượng dữ liệu nhạy cảm **phải thu thêm để xác minh**.
-- Cách xử lý trường hợp gia đình có nhiều người đại diện hoặc thông tin quan hệ thay đổi.
+- Consequences if an unauthorized person makes the choice.
+- How extensively data will be collected, shared, or made public.
+- Likelihood a child could impersonate a parent and ease of abuse.
+- Existing mechanisms within family, school, or service relationships.
+- Cost, convenience, and how much sensitive data **must be additionally collected for verification**.
+- How to handle families with multiple representatives or changing relationship status.
 
-Ví dụ, kiểm tra quyền truy cập vào kênh liên hệ của người đại diện có thể là một phần của quy trình ở bối cảnh phù hợp, nhưng **chỉ gửi OTP tới một địa chỉ do trẻ tự nhập không tự chứng minh quan hệ đại diện**. Với rủi ro lớn, có thể cần phương thức mạnh hơn theo luật và chính sách. Không có một phương thức duy nhất bảo đảm phù hợp mọi trường hợp.
+For example, verifying access to a representative's contact channel can form part of a workflow in suitable contexts, yet **merely sending an OTP to an address typed by the child does not prove representation**. High-risk activities may demand stronger methods under law and policy. No single method fits every scenario.
 
-### 6.3. Không thu giấy tờ định danh theo mặc định
+### 6.3. Do Not Collect ID Documents by Default
 
-Hình ảnh giấy tờ, bằng chứng giám hộ, địa chỉ và dữ liệu sinh trắc học có thể làm tăng đáng kể lượng thông tin cá nhân phải bảo vệ. Nếu chưa có lý do và điều kiện phù hợp, đòi người lớn tải giấy tờ chỉ để xác nhận một lựa chọn đơn giản có thể **đi ngược nguyên tắc tối thiểu hóa**.
+ID card images, guardianship papers, addresses, and biometrics can sharply expand the personal data needing protection. Without valid justification and conditions, forcing adults to upload ID papers merely to confirm a simple choice may **contradict minimization principles**.
 
-Khi thật sự cần kiểm tra tài liệu, hãy cân nhắc quy trình hạn chế người được xem, che trường không cần thiết, bảo vệ tệp, kiểm soát nhà cung cấp xác minh, thời hạn giữ và khả năng chỉ lưu **kết quả xác minh** thay vì giữ bản sao tài liệu đầy đủ.
+When document inspection is genuinely needed, restrict who can view it, mask unneeded fields, secure files, govern verification vendors, limit retention, and consider keeping only the **verification result** instead of storing full document copies.
 
-### 6.4. Thẩm quyền có thể thay đổi
+### 6.4. Authority Can Change
 
-Ly hôn, thay đổi giám hộ, quyết định của cơ quan có thẩm quyền, hết hạn ủy quyền hoặc trẻ đạt độ tuổi tự quyết theo luật có thể làm thay đổi quyền đưa ra lựa chọn. Cần có cơ chế **xem xét lại tư cách đại diện**, không gắn vĩnh viễn một người với toàn bộ lựa chọn trong hồ sơ của trẻ.
+Divorce, guardianship changes, court/authority rulings, expired authorizations, or a child reaching statutory self-determination age can alter who holds decision rights. Build **representative status re-evaluation** instead of permanently binding one person to every choice in a child's profile.
 
-Nếu có yêu cầu mâu thuẫn từ nhiều người tự nhận có quyền đại diện, không nên xử lý bằng quy tắc "ai gửi request gần nhất thì thắng". Cần xác minh, hạn chế chia sẻ khi chưa rõ và chuyển đầu mối có thẩm quyền để xem xét.
+If conflicting requests arrive from multiple people claiming representative authority, never resolve via "whoever sent the latest request wins." Verify, restrict sharing while unclear, and escalate to authorized reviewers.
 
-## 7. Quy trình sự đồng ý từ lúc đăng ký đến khi rút lại
+## 7. Consent Workflow from Signup to Withdrawal
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu tính năng liên quan đến dữ liệu của trẻ"] --> B["Xác định mục đích, căn cứ và quy định áp dụng"]
-    B --> C{"Có yêu cầu cơ chế đồng ý của người đại diện?"}
-    C -- "Không / căn cứ khác" --> D["Ghi căn cứ thực tế, điều kiện và kiểm soát riêng"]
-    C -- "Có" --> E["Xác định ai có thẩm quyền và mức xác minh phù hợp"]
-    E --> F["Thông báo rõ mục đích và lựa chọn"]
-    F --> G["Xác minh thẩm quyền ở mức cần thiết"]
-    G --> H{"Xác minh và lựa chọn hợp lệ?"}
-    H -- "Không / chưa rõ" --> I["Chưa bật mục đích phụ thuộc sự đồng ý; hỗ trợ xử lý"]
-    H -- "Có" --> J["Ghi bằng chứng theo mục đích và phiên bản"]
-    J --> K["Chỉ kích hoạt phạm vi đã được cho phép"]
-    K --> L["Theo dõi rút lại, đổi mục đích, thay người đại diện hoặc độ tuổi"]
-    L --> M{"Cần đánh giá lại?"}
-    M -- "Có" --> B
-    M -- "Không" --> K
+    A["Start feature involving child's data"] --> B["Identify purpose, basis, and applicable rules"]
+    B --> C{"Requires representative consent mechanism?"}
+    C -- "No / other basis" --> D["Record actual basis, conditions, and separate controls"]
+    C -- "Yes" --> E["Determine who holds authority and suitable verification level"]
+    E --> F["Clearly disclose purposes and choices"]
+    F --> G["Verify authority to required level"]
+    G --> H{"Verification and choice valid?"}
+    H -- "No / unclear" --> I["Keep consent-dependent purposes off; support handling"]
+    H -- "Yes" --> J["Record evidence by purpose and version"]
+    J --> K["Activate only permitted scope"]
+    K --> L["Monitor withdrawal, purpose change, representative change, or age"]
+    L --> M{"Re-assessment needed?"}
+    M -- "Yes" --> B
+    M -- "No" --> K
 ~~~
 
-Các hoạt động có căn cứ khác hoặc ngoại lệ phù hợp không được suy diễn là "đã có sự đồng ý". Sơ đồ cũng không có nghĩa tổ chức được **thu thập vô hạn dữ liệu của trẻ trong khi chờ người đại diện xác minh**.
+Activities relying on another basis or valid exception must never be mislabeled as "consented." Nor does the diagram allow **collecting unlimited child data while waiting for representative verification**.
 
-### 7.1. Trạng thái quản lý cần tách bạch
+### 7.1. Management States to Keep Distinct
 
-| Trạng thái | Ý nghĩa | Tác động tới hoạt động phụ thuộc sự đồng ý |
+| State | Meaning | Impact on Consent-Dependent Activities |
 | --- | --- | --- |
-| `not_requested` | Chưa bắt đầu yêu cầu. | Không được coi như đã cho phép. |
-| `pending_verification` | Chưa hoàn tất kiểm tra quyền đại diện. | Chưa bật hoạt động cần sự đồng ý đã xác minh. |
-| `pending_choice` | Đã xử lý bước xác minh cần thiết nhưng chưa có lựa chọn. | Chưa bật mục đích phụ thuộc lựa chọn. |
-| `granted` | Đã ghi nhận lựa chọn hợp lệ cho phạm vi xác định. | Chỉ xử lý trong phạm vi và điều kiện đã đánh giá. |
-| `denied` | Đã từ chối. | Không tiến hành hoạt động tùy chọn dựa vào sự đồng ý đó. |
-| `withdrawn` | Đã rút lại theo quy định áp dụng. | Dừng các luồng phụ thuộc lựa chọn, đánh giá dữ liệu tồn đọng. |
-| `review_required` | Thẩm quyền, điều kiện hoặc phạm vi đã thay đổi. | Xem xét lại; không tự tiếp tục dựa vào bằng chứng cũ khi không còn phù hợp. |
+| `not_requested` | Request not yet started. | Must not be treated as permitted. |
+| `pending_verification` | Representative authority check incomplete. | Do not enable activities needing verified consent. |
+| `pending_choice` | Required verification handled, yet no choice recorded. | Do not enable choice-dependent purposes. |
+| `granted` | Valid choice recorded for defined scope. | Process strictly within assessed scope and conditions. |
+| `denied` | Refused. | Do not run optional activities relying on that consent. |
+| `withdrawn` | Withdrawn under applicable rules. | Stop choice-dependent flows; assess remaining data. |
+| `review_required` | Authority, conditions, or scope changed. | Re-evaluate; do not keep relying on old evidence when no longer fit. |
 
-Một số sản phẩm còn cần trạng thái hết hạn hoặc bị vô hiệu theo quy định. Các mã trên chỉ là **thiết kế minh họa**; không phải tên trạng thái bắt buộc về mặt pháp lý.
+Some products also need expired or invalidated states under rules. These codes are **illustrative design only**, not legally mandated state names.
 
-## 8. Ghi nhận bằng chứng mà không tích trữ dữ liệu thừa
+## 8. Recording Evidence Without Hoarding Surplus Data
 
-Khi dùng sự đồng ý của người đại diện, hồ sơ nên đủ để giải trình nhưng không trở thành kho chứa vô hạn giấy tờ gia đình.
+When relying on representative consent, records should suffice for accountability without turning into an unbounded archive of family documents.
 
-### 8.1. Những trường có thể cần quản lý
+### 8.1. Fields Potentially Needing Management
 
-| Thành phần | Tại sao cần | Điểm tối thiểu hóa |
+| Component | Why Needed | Minimization Point |
 | --- | --- | --- |
-| Mã trẻ/chủ thể | Liên hệ lựa chọn với đúng người. | Dùng tham chiếu nội bộ được bảo vệ, không xuất hồ sơ đầy đủ. |
-| Mã mục đích | Xác định hoạt động được cho phép. | Không dùng một flag toàn cục cho mọi mục đích. |
-| Mã người đại diện | Biết ai đưa ra lựa chọn. | Giới hạn dữ liệu định danh và quyền xem hồ sơ. |
-| Cơ sở xác minh thẩm quyền | Giải thích cách thẩm quyền được kiểm tra. | Có thể ghi phương thức và kết quả; không mặc định giữ toàn bộ giấy tờ. |
-| Phiên bản thông báo | Biết thông tin nào đã được trình bày. | Lưu mã phiên bản và bản nội dung được quản lý tập trung. |
-| Lựa chọn, thời điểm, kênh | Chứng minh thao tác cho mục đích cụ thể. | Tránh đưa IP, GPS hoặc dấu vết thiết bị không cần vào mọi hồ sơ. |
-| Trạng thái rút lại/thay đổi | Điều phối các luồng xử lý. | Chỉ lưu dấu cần thiết, có thời hạn phù hợp. |
-| Người chịu trách nhiệm | Xử lý tranh chấp và yêu cầu quyền. | Hạn chế việc nhân bản dữ liệu nhạy cảm qua ticket/chat. |
+| Child / subject ID | Binds choice to the right person. | Use protected internal references; never expose full profiles. |
+| Purpose ID | Identifies permitted activity. | Never use one global flag for all purposes. |
+| Representative ID | Knows who made the choice. | Limit identity fields and profile viewing rights. |
+| Authority check basis | Explains how authority was verified. | Log method and outcome; avoid keeping full documents by default. |
+| Notice version | Knows what info was presented. | Save version ID and centrally managed notice copy. |
+| Choice, timestamp, channel | Proves action for specific purpose. | Avoid embedding unneeded IP, GPS, or device traces in every record. |
+| Withdrawal / change state | Coordinates processing flows. | Keep only needed traces with appropriate retention. |
+| Accountable owner | Resolves disputes and rights requests. | Limit copying sensitive data across tickets/chats. |
 
-### 8.2. JSON minh họa về hồ sơ lựa chọn
+### 8.2. Illustrative JSON for a Choice Record
 
 ~~~json
 {
@@ -242,11 +242,11 @@ Khi dùng sự đồng ý của người đại diện, hồ sơ nên đủ đ�
 }
 ~~~
 
-Dữ liệu này **hoàn toàn giả định**. Một trường `verified` hoặc mã `evidence_ref` không tự chứng minh cách xác minh đã đáp ứng yêu cầu. Cần có quy trình và bằng chứng thực tế phù hợp, được bảo vệ và giữ trong thời hạn có căn cứ. Thời điểm nêu trong mẫu chỉ dùng làm ví dụ, không phải một thời hạn hay điều kiện pháp lý.
+This data is **purely hypothetical**. A `verified` field or `evidence_ref` code does not by itself prove the verification met requirements. Actual valid workflows and evidence are needed, protected and retained only for a justifiable period. Timestamps in samples serve solely as examples, not legal durations or conditions.
 
-### 8.3. Tránh dùng một cờ toàn cục
+### 8.3. Avoid Using a Global Flag
 
-Thiết kế dễ gây lỗi:
+Error-prone design:
 
 ~~~json
 {
@@ -255,26 +255,26 @@ Thiết kế dễ gây lỗi:
 }
 ~~~
 
-Thiết kế này không cho biết sự đồng ý dành cho ảnh công khai, marketing, phân tích hay mọi hoạt động; cũng không có phiên bản thông báo, người thực hiện hoặc trạng thái rút lại. **Mục đích và căn cứ cần là một phần của mô hình dữ liệu**, không suy ra từ ý nghĩa chung chung của một boolean.
+This design fails to indicate whether consent covers public photos, marketing, analytics, or all activities; it also lacks notice version, actor, and withdrawal state. **Purpose and basis must belong to the data model**, not be guessed from a generic boolean.
 
-## 9. Thực thi ở API và hệ thống xử lý
+## 9. Enforcement in APIs and Processing Systems
 
-Một giao diện có lựa chọn đúng nhưng backend vẫn gửi dữ liệu cho đối tác dù trạng thái chưa hợp lệ là một hệ thống **không thực thi được quyền riêng tư**.
+A UI with accurate options where the backend still sends data to partners despite invalid status is a system **failing to enforce privacy**.
 
-### 9.1. Điểm kiểm soát ở backend
+### 9.1. Backend Control Points
 
-- Gắn mã mục đích ổn định cho hoạt động thực tế; không dựa vào văn bản mô tả tùy ý từ client.
-- Xác thực người gửi request và kiểm tra tư cách đại diện theo phạm vi đã được xác định.
-- Với mục đích dựa vào sự đồng ý, kiểm tra trạng thái, phiên bản và những điều kiện liên quan **trước khi xử lý**.
-- Phân biệt quyền **đưa ra lựa chọn** và quyền **xem dữ liệu học tập chi tiết**; chúng không nhất thiết trùng nhau.
-- Xử lý các sự kiện rút lại và thay đổi thẩm quyền trên những luồng đồng bộ và bất đồng bộ.
-- Đảm bảo log kiểm soát vừa đủ chứng minh, không ghi cả thông tin cá nhân hoặc giấy tờ định danh không cần thiết.
-- Không để client tự gửi `guardian_verified=true` rồi server tin ngay mà không kiểm tra dữ liệu đáng tin cậy.
+- Bind stable purpose IDs to real operations; never trust arbitrary client-sent descriptive strings.
+- Authenticate callers and verify representative authority within defined scope.
+- For consent-based purposes, check state, version, and relevant conditions **before processing**.
+- Separate permission to **make choices** from permission to **view detailed learning records**; they need not coincide.
+- Process withdrawal and authority-change events across synchronous and asynchronous flows.
+- Keep audit logs sufficient for proof without dumping unneeded personal data or ID papers.
+- Never let clients pass `guardian_verified=true` and have the server trust it without checking authoritative sources.
 
-### 9.2. Pseudocode cho một mục đích tùy chọn
+### 9.2. Pseudocode for an Optional Purpose
 
 ~~~typescript
-// Mã minh họa logic, không phải triển khai pháp lý hoặc bảo mật hoàn chỉnh.
+// Illustrative logic code, not a complete legal or security implementation.
 type Decision = "allow" | "deny" | "review";
 
 function evaluateOptionalUse(input: {
@@ -286,8 +286,8 @@ function evaluateOptionalUse(input: {
   noticeVersionAccepted: string | null;
   currentNoticeVersion: string;
 }): Decision {
-  // Căn cứ, điều kiện và yêu cầu độ tuổi phải được xác định
-  // trong chính sách áp dụng, không tự suy từ cờ boolean của client.
+  // Basis, conditions, and age rules must be defined in
+  // applicable policy, not inferred from client booleans.
   if (!input.requiresRepresentativeConsent) return "review";
   if (!input.authorityValid) return "review";
   if (input.choiceStatus !== "granted") return "deny";
@@ -298,109 +298,109 @@ function evaluateOptionalUse(input: {
 }
 ~~~
 
-**Lưu ý:** không phải mọi thay đổi phiên bản thông báo đều mặc nhiên bắt buộc lấy lại sự đồng ý. Quyết định đó phải dựa trên thay đổi nội dung và điều kiện pháp luật áp dụng. Mã chỉ cho thấy một cách gắn kiểm soát với mục đích; hệ thống thật cần xác thực, phân quyền, trạng thái căn cứ, chống giả mạo, ghi nhận sự kiện và xử lý bất đồng bộ.
+**Note:** not every notice version bump automatically forces re-collecting consent. That decision depends on content changes and applicable legal conditions. Code shows only one way to bind controls to purposes; production systems need authentication, authorization, basis state, tamper resistance, event logging, and asynchronous handling.
 
-### 9.3. Rút lại phải có tác dụng xuyên hệ thống
+### 9.3. Withdrawal Must Take Effect Across Systems
 
-Nếu một mục đích dùng dữ liệu qua **API → queue → dịch vụ xử lý → nhà cung cấp → kho phân tích**, sự kiện rút lại không thể chỉ cập nhật một trang cài đặt. Tổ chức cần xác định:
+If a purpose moves data through **API → queue → processing service → vendor → analytics store**, withdrawal cannot merely update one settings page. The organization must identify:
 
-1. Luồng nào dựa vào lựa chọn này?
-2. Tác vụ nào chưa thực hiện, đang chờ hoặc có khả năng được chạy lại?
-3. Bên nhận nào cần được phối hợp theo điều kiện áp dụng?
-4. Dữ liệu đã thu có cần xóa, hạn chế hoặc giữ lại theo nghĩa vụ/ngoại lệ phù hợp không?
-5. Có cơ chế ngăn yêu cầu cũ hoặc bản sao khôi phục **bật lại mục đích** sau khi bị rút lại không?
+1. Which flows depend on this choice?
+2. Which tasks are unexecuted, queued, or eligible for replay?
+3. Which recipients need coordination under applicable conditions?
+4. Does collected data require deletion, restriction, or retention under appropriate obligations/exceptions?
+5. Do controls prevent stale requests or backup restores from **re-enabling the purpose** post-withdrawal?
 
-Không nên hứa rằng mọi bản sao trên internet đều có thể bị thu hồi tức thời, đặc biệt với nội dung từng được công khai. Điều quan trọng là hạn chế công khai ngay từ đầu, quản lý rủi ro và giải thích phạm vi xử lý thực tế.
+Never promise every copy on the internet can be recalled instantly, especially for previously published content. Limiting public exposure upfront, managing risks, and accurately explaining actual processing scope matter far more.
 
-## 10. Trẻ đạt độ tuổi tự quyết hoặc người đại diện thay đổi
+## 10. Child Reaching Self-Determination Age or Representative Changing
 
-Quyền thực hiện lựa chọn có thể thay đổi theo thời gian. Cần có những **sự kiện đánh giá lại** được xác định trong chính sách sản phẩm:
+Authority to exercise choices can evolve over time. Define **re-evaluation triggers** in product policy:
 
-- Trẻ đạt ngưỡng tuổi hoặc điều kiện năng lực tự quyết theo luật áp dụng.
-- Người đại diện được thay đổi, ủy quyền hết hạn hoặc thẩm quyền bị tranh chấp.
-- Mục đích xử lý, bên nhận hoặc mức độ chia sẻ thay đổi đáng kể.
-- Công nghệ mới làm tăng khả năng theo dõi, tạo hồ sơ hoặc suy luận.
-- Trẻ hoặc người đại diện đưa ra yêu cầu quyền riêng tư.
+- The child reaches statutory age thresholds or self-determination capacity conditions under applicable law.
+- The representative changes, authorization expires, or authority is disputed.
+- Processing purpose, recipients, or sharing scope changes substantially.
+- New technology expands tracking, profiling, or inference capabilities.
+- The child or representative submits a privacy rights request.
 
-**Không tự động chuyển sự đồng ý của cha mẹ thành sự đồng ý độc lập của trẻ khi đủ tuổi.** Cần xem xét ngữ cảnh, căn cứ tiếp tục xử lý, khả năng thông báo/lựa chọn và nghĩa vụ áp dụng. Đồng thời không nên tiếp tục trao quyền truy cập rộng cho người đại diện khi pháp luật và quyền riêng tư của người đã trưởng thành không còn cho phép.
+**Never automatically convert parental consent into the child's independent consent upon reaching age.** Examine context, basis for continued processing, notice/choice capability, and applicable obligations. Likewise, do not continue granting broad representative access when law and the grown individual's privacy no longer permit it.
 
-### Tình huống tranh chấp
+### Dispute Scenario
 
-Hai người liên hệ cùng khẳng định có quyền thay mặt một trẻ. Một người yêu cầu cung cấp toàn bộ nhật ký học tập, người còn lại phản đối. Đây không phải chỉ là vấn đề đồng bộ tài khoản. Tổ chức cần **xác minh quyền đại diện, xét quyền lợi và sự riêng tư của trẻ, bảo vệ dữ liệu trong thời gian chờ xử lý và chuyển đầu mối có thẩm quyền**. Không dùng quy tắc "người nào có mật khẩu trước" để quyết định quyền nhận thông tin.
+Two contacts both claim authority to act for a child. One demands full study logs; the other objects. This is not merely an account-sync bug. The organization must **verify representation rights, consider the child's best interests and privacy, protect data while pending, and escalate to authorized reviewers**. Never use "whoever holds the password first" to decide access rights.
 
-## 11. Mối quan hệ với minh bạch và quyền của chủ thể dữ liệu
+## 11. Relationship to Transparency and Data Subject Rights
 
-Sự đồng ý của người đại diện không có nghĩa trẻ không còn quyền được bảo vệ. Cần xem xét các nghĩa vụ và quyền theo luật áp dụng, chẳng hạn:
+Representative consent does not strip the child of protective rights. Review obligations and rights under applicable law, such as:
 
-- Được cung cấp thông tin phù hợp độ tuổi về những gì được xử lý.
-- Có kênh đặt câu hỏi hoặc phản ánh khi dữ liệu sai, bị chia sẻ quá rộng hoặc gây tác động bất lợi.
-- Được xem xét yêu cầu truy cập, chỉnh sửa, xóa, hạn chế hoặc phản đối xử lý trong điều kiện cho phép.
-- Được bảo vệ khi thông tin của nhiều người cùng xuất hiện trong ảnh, bài tập nhóm hoặc hội thoại.
-- Được đánh giá quyền tự quyết tăng lên theo độ tuổi và khả năng trưởng thành khi luật có quy định.
+- Receiving age-appropriate information on what is processed.
+- Having channels to ask questions or raise concerns when data is inaccurate, overshared, or causes adverse effects.
+- Having access, rectification, deletion, restriction, or objection requests reviewed under permitted conditions.
+- Being protected when multiple people appear in photos, group projects, or chats.
+- Having growing self-determination rights assessed with age and maturity where provided by law.
 
-**Yêu cầu của cha mẹ không mặc nhiên là yêu cầu được xem mọi nội dung riêng tư.** Nhất là với dữ liệu nhạy cảm hoặc bối cảnh có xung đột lợi ích, tổ chức cần phân tích vai trò, quyền, ngoại lệ và an toàn của trẻ theo quy định.
+**A parent's request is not automatically a right to view every private detail.** Especially with sensitive data or conflicts of interest, analyze roles, rights, exceptions, and child safety under regulations.
 
-## 12. Tối thiểu hóa dữ liệu trong quy trình xin đồng ý
+## 12. Data Minimization in the Consent Workflow
 
-Một quy trình bảo vệ quyền riêng tư không nên tạo ra một nguồn rủi ro mới. Hãy thiết kế theo câu hỏi **“Cần biết điều gì để ra quyết định hợp lệ, và cần giữ bằng chứng trong bao lâu?”**
+A privacy-protective workflow should not create a new risk source. Design around: **"What do we need to know to make a valid decision, and how long must we keep the proof?"**
 
-| Bước | Dữ liệu có thể phát sinh | Kiểm soát tối thiểu hóa |
+| Step | Data Potentially Generated | Minimization Control |
 | --- | --- | --- |
-| Xác định điều kiện theo tuổi | Tuổi hoặc nhóm tuổi. | Cân nhắc chỉ thu mức độ thông tin tuổi cần thiết; ngày sinh đầy đủ chỉ khi có mục đích/căn cứ. |
-| Liên hệ người đại diện | Email hoặc kênh liên hệ phù hợp. | Không nhập toàn bộ danh bạ gia đình nếu chỉ cần một kênh. |
-| Xác minh thẩm quyền | Thông tin quan hệ hoặc bằng chứng bổ sung. | Chọn phương thức tương xứng; hạn chế giữ bản sao giấy tờ. |
-| Trình bày thông báo | Phiên bản chính sách và mục đích. | Dùng mã phiên bản, không sao chép lại hồ sơ trẻ vào thông báo. |
-| Ghi lựa chọn | Mã trẻ, người đại diện, mục đích, trạng thái. | Không ghi mặc định IP, GPS, thiết bị hoặc biometrics nếu không cần. |
-| Rút lại/đổi lựa chọn | Trạng thái mới và nhật ký xử lý. | Lưu dấu cần thiết để giải trình, theo thời hạn có căn cứ. |
-| Kết thúc quan hệ | Hồ sơ lựa chọn và dữ liệu chứng minh. | Xóa hoặc hạn chế lưu theo nghĩa vụ, tránh giữ vô thời hạn. |
+| Determine age conditions | Age or age group. | Consider collecting only needed age precision; full birthdate only with purpose/basis. |
+| Contact representative | Email or suitable contact channel. | Do not import the entire family address book if one channel suffices. |
+| Verify authority | Relationship info or supplementary proof. | Pick proportionate methods; avoid keeping document copies. |
+| Present notice | Policy and purpose versions. | Use version IDs; never copy child profiles into notices. |
+| Record choice | Child ID, representative, purpose, state. | Do not log IP, GPS, device details, or biometrics by default if unneeded. |
+| Withdraw / change choice | New state and processing log. | Keep traces needed for accountability on justifiable schedules. |
+| End of relationship | Choice records and proof data. | Delete or restrict retention per obligations; avoid indefinite storage. |
 
-Đặc biệt, tài liệu thẩm quyền và thông tin quan hệ gia đình có thể là dữ liệu nhạy cảm trong bối cảnh cụ thể. Chỉ những người có nhiệm vụ mới nên xem phần cần thiết.
+In particular, authority documents and family relationship details may constitute sensitive data in context. Only authorized personnel with duties should view strictly needed portions.
 
-## 13. Chia sẻ dữ liệu của trẻ với nhà cung cấp hoặc đối tác
+## 13. Sharing Children's Data with Vendors or Partners
 
-Một tính năng có thể cần nhà cung cấp gửi email xác nhận, lưu khóa học hoặc vận hành công cụ hỗ trợ. Nhưng chia sẻ dữ liệu sang bên nhận mới có thể thay đổi **mục đích, nơi xử lý, quyền truy cập, thời hạn và mức độ rủi ro**.
+A feature may need vendors to send confirmation emails, host courses, or run support tools. Yet sharing data with new recipients can alter **purposes, processing locations, access permissions, retention, and risk levels**.
 
-Trước khi chuyển dữ liệu của trẻ, cần làm rõ:
+Before transferring children's data, clarify:
 
-1. Bên nhận cần làm gì và vai trò thực tế của họ là gì?
-2. Dữ liệu nào là tối thiểu, có thể dùng mã nội bộ hoặc dữ liệu tổng hợp không?
-3. Căn cứ xử lý, điều kiện chia sẻ và sự đồng ý của người đại diện (khi áp dụng) có bao phủ hoạt động này không?
-4. Có bên nhận phụ hoặc chuyển dữ liệu xuyên biên giới không? Những nghĩa vụ nào phát sinh?
-5. Dữ liệu có thể được dùng cho marketing, huấn luyện AI hoặc phát triển sản phẩm riêng của đối tác không?
-6. Ai xử lý yêu cầu rút lại, quyền chủ thể, xóa và kết thúc hợp tác?
+1. What must the recipient do and what is their actual role?
+2. What data is minimal; can internal IDs or aggregates be used?
+3. Do the processing basis, sharing conditions, and representative consent (where applicable) cover this activity?
+4. Are there subprocessors or cross-border transfers? Which obligations arise?
+5. Could data be used for marketing, AI training, or the partner's own product development?
+6. Who handles withdrawal requests, subject rights, deletion, and contract termination?
 
-**Một điều khoản “đối tác được sử dụng dữ liệu để cải thiện dịch vụ” quá chung chung** có thể không phản ánh mục đích thực tế và không thay thế các điều kiện pháp lý cần thiết. Với trẻ em, hệ quả từ việc công khai hoặc dùng dữ liệu để suy luận có thể kéo dài nhiều năm.
+**An overly vague clause like "partners may use data to improve services"** may fail to reflect real purposes and cannot substitute for required legal conditions. For children, consequences of public exposure or profiling can persist for years.
 
-## 14. Lưu giữ, xóa và hậu quả của việc rút lại
+## 14. Retention, Deletion, and Consequences of Withdrawal
 
-Nếu phụ huynh hoặc người đại diện rút lại sự đồng ý theo điều kiện áp dụng, tổ chức cần tách:
+If a parent or representative withdraws consent under applicable conditions, the organization must separate:
 
-- **Hoạt động đang dựa vào sự đồng ý đó**: cần được dừng hoặc xử lý theo nghĩa vụ tương ứng.
-- **Dữ liệu đã thu cho mục đích đó**: đánh giá yêu cầu xóa/hạn chế, nơi lưu, bản sao và đối tác.
-- **Hoạt động khác có căn cứ độc lập hợp lệ**: không tự coi rút lại cho một mục đích là xóa mọi dữ liệu, cũng không lợi dụng căn cứ khác để tiếp tục cùng một hoạt động không phù hợp.
-- **Nghĩa vụ bảo quản hợp pháp**: có thể yêu cầu giữ giới hạn một số hồ sơ, cần kiểm soát mục đích và thời hạn.
+- **Activities currently relying on that consent:** must stop or adjust per corresponding obligations.
+- **Data collected for that purpose:** evaluate deletion/restriction requests, storage locations, copies, and partners.
+- **Other activities with valid independent bases:** do not treat withdrawing one purpose as wiping all data, nor abuse another basis to continue the same unsuitable activity.
+- **Statutory preservation duties:** may require bounded retention of certain records with purpose and duration controls.
 
-### 14.1. Kiểm soát bản sao
+### 14.1. Controlling Copies
 
-Có thể cần rà soát database, bộ nhớ đệm, queue, kho ảnh, nhật ký, tệp xuất, môi trường test, bản sao lưu và nhà cung cấp. Các bản sao không chỉnh sửa trực tiếp cần được quản lý bằng quyền truy cập, vòng đời sao lưu và cơ chế tránh khôi phục dữ liệu đã hết hạn vào hệ thống hoạt động.
+Inspect databases, caches, queues, image stores, logs, exports, test environments, backups, and vendors. Copies that cannot be edited directly must be governed via access controls, backup lifecycles, and mechanisms preventing expired data from resurrecting into live systems.
 
-### 14.2. Không hứa xóa bằng mọi giá hoặc giữ mãi bằng chứng
+### 14.2. Neither Promise Unconditional Deletion Nor Keep Proof Forever
 
-Bằng chứng về sự đồng ý có thể cần lưu trong một thời hạn phù hợp để giải trình; tuy nhiên, không nên giữ nguyên ảnh giấy tờ người đại diện hoặc toàn bộ hồ sơ trẻ vô thời hạn chỉ vì một lựa chọn từng được ghi nhận. Lịch lưu giữ, sự kiện tính hạn và ngoại lệ phải được xác định theo mục đích và nghĩa vụ áp dụng.
+Consent evidence may need retention for an appropriate accountability window; however, never keep representative ID photos or entire child files indefinitely merely because a choice was once logged. Retention schedules, expiration triggers, and exceptions must reflect actual purposes and obligations.
 
-## 15. Tình huống xuyên suốt: khóa học có học viên là trẻ em
+## 15. End-to-End Scenario: Course with Child Learners
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nền tảng triển khai khóa học kỹ năng số cho người học có thể chưa đủ tuổi tự quyết theo pháp luật áp dụng. Sản phẩm dự kiến:
+A platform launches a digital-skills course for learners who may be below self-determination age under applicable law. Planned features:
 
-- Tạo tài khoản để học và lưu tiến độ.
-- Gửi thông báo bài tập cho người liên hệ.
-- Hiển thị ảnh hoạt động nhóm trong khu vực lớp học.
-- Đề xuất công khai một số ảnh trên mạng xã hội của chương trình.
-- Sử dụng lịch sử tương tác để huấn luyện mô hình gợi ý.
+- Create accounts for learning and saving progress.
+- Send assignment notifications to contacts.
+- Show group activity photos inside the classroom area.
+- Propose publishing selected photos on the program's social media.
+- Use interaction history to train recommendation models.
 
-Nhóm phát triển ban đầu định tạo một trường duy nhất:
+Engineering initially plans a single field:
 
 ~~~json
 {
@@ -409,38 +409,38 @@ Nhóm phát triển ban đầu định tạo một trường duy nhất:
 }
 ~~~
 
-**Vấn đề:** trường này không thể trả lời người nào có thẩm quyền, cho phép hoạt động nào, trong phạm vi nào, với thông báo nào và còn hiệu lực hay không. Nó cũng không thể thay việc đánh giá căn cứ cho những hoạt động **không sử dụng sự đồng ý**.
+**Problem:** this field cannot answer who held authority, which activity was permitted, within which scope, against which notice, or whether it remains valid. Nor can it substitute for assessing bases of activities **not relying on consent**.
 
-### 15.2. Phân tích từng mục đích
+### 15.2. Purpose-by-Purpose Analysis
 
-| Hoạt động | Câu hỏi pháp lý và nghiệp vụ | Phương án giảm rủi ro |
+| Activity | Legal and Business Questions | Risk-Reduction Plan |
 | --- | --- | --- |
-| Tài khoản học tập | Căn cứ cung cấp dịch vụ và ai có thẩm quyền đăng ký? | Chỉ yêu cầu định danh/thuộc tính cần thiết; xác định căn cứ theo bối cảnh. |
-| Lưu tiến độ | Cần những trường nào để tiếp tục bài học? | Mã học viên, bài, trạng thái phù hợp; không ghi mọi click nếu không cần. |
-| Thông báo bài tập | Gửi ai, cho mục đích gì? | Tách thông báo nghiệp vụ khỏi marketing; giới hạn kênh liên hệ. |
-| Ảnh trong khu vực lớp | Ai xem, có những trẻ nào trong ảnh? | Quyền xem theo lớp và thời hạn phù hợp; xử lý nhiều chủ thể. |
-| Ảnh đăng công khai | Ai được nhìn, chia sẻ và tải lại? | Đánh giá riêng, lựa chọn/căn cứ phù hợp và biện pháp tránh công khai không cần. |
-| Huấn luyện AI | Nội dung nào được dùng, nhà cung cấp nào tham gia? | Ưu tiên dữ liệu giả hoặc dữ liệu ít nhận diện; đánh giá mục đích mới và tác động. |
+| Learning account | Service-delivery basis and who has authority to register? | Request only necessary IDs/attributes; determine basis by context. |
+| Saving progress | Which fields are needed to resume lessons? | Student ID, lesson, status; avoid logging every click if unneeded. |
+| Assignment alerts | Sent to whom, for what purpose? | Separate operational alerts from marketing; limit contact channels. |
+| Photos in classroom | Who views them; which children appear? | Class-scoped permissions and suitable retention; handle multi-subject photos. |
+| Publicly posted photos | Who can view, share, and download? | Separate review, appropriate choice/basis, and safeguards against unneeded publicity. |
+| AI training | Which content used; which vendors involved? | Prefer synthetic or low-identifiability data; evaluate new purpose and impacts. |
 
-Không được mặc định rằng mục đích tạo tài khoản hợp pháp thì các mục đích còn lại đều hợp pháp hoặc đã được phụ huynh cho phép.
+Never assume that because account creation is lawful, all remaining purposes are lawful or approved by parents.
 
-### 15.3. Thiết kế hành trình người dùng
+### 15.3. Designing the User Journey
 
-**Bước 1 — Phân tích điều kiện:** xác định phạm vi luật, loại dịch vụ, độ tuổi/năng lực và căn cứ của từng hoạt động.
+**Step 1 — Condition analysis:** determine legal scope, service type, age/capacity, and each activity's basis.
 
-**Bước 2 — Giảm dữ liệu trước thu:** loại bỏ trường không cần; thiết kế lựa chọn theo từng mục đích cần sự đồng ý.
+**Step 2 — Pre-collection minimization:** strip unneeded fields; design choices per purpose requiring consent.
 
-**Bước 3 — Cung cấp thông tin rõ:** người đại diện biết mục đích, phạm vi, bên nhận và quyền; trẻ có giải thích phù hợp.
+**Step 3 — Clear information:** representatives understand purposes, scope, recipients, and rights; children get suitable explanations.
 
-**Bước 4 — Xác minh phù hợp:** kiểm tra người đưa ra lựa chọn có thẩm quyền với hoạt động được yêu cầu, ở mức tương xứng rủi ro.
+**Step 4 — Proportionate verification:** verify the chooser holds authority for the requested activity at a risk-appropriate level.
 
-**Bước 5 — Ghi nhận bằng chứng:** lưu mã mục đích, người đại diện, phương thức/kết quả xác minh, thông báo, trạng thái và thời điểm ở mức cần thiết.
+**Step 5 — Record evidence:** store purpose ID, representative, verification method/result, notice, state, and timestamp as needed.
 
-**Bước 6 — Thực thi theo mục đích:** bật hoạt động đủ điều kiện, giữ mục đích chưa đủ điều kiện ở trạng thái không hoạt động.
+**Step 6 — Purpose-based enforcement:** enable qualified activities; keep unqualified purposes inactive.
 
-**Bước 7 — Điều phối thay đổi:** khi rút lại, đổi người đại diện, thay bên nhận hoặc trẻ đạt điều kiện tự quyết, rà soát lại các luồng liên quan.
+**Step 7 — Coordinate changes:** upon withdrawal, representative change, recipient update, or the child reaching self-determination conditions, re-review related flows.
 
-### 15.4. Minh họa trạng thái riêng từng mục đích
+### 15.4. Illustrative Per-Purpose State
 
 ~~~json
 {
@@ -463,143 +463,143 @@ Không được mặc định rằng mục đích tạo tài khoản hợp pháp
 }
 ~~~
 
-Mẫu này cố ý không điền một căn cứ pháp lý giả định cho mọi hoạt động. **`PENDING-LEGAL-REVIEW` không có nghĩa được phép triển khai.** Việc một trạng thái không dựa vào sự đồng ý cũng cần được xác định và kiểm tra theo điều kiện áp dụng.
+This sample intentionally avoids filling in an assumed legal basis for every activity. **`PENDING-LEGAL-REVIEW` does not mean deployment is allowed.** Even non-consent states require determination and verification under applicable conditions.
 
-### 15.5. Rút lại lựa chọn đăng ảnh công khai
+### 15.5. Withdrawing Choice for Public Photos
 
-Giả sử người đại diện có thẩm quyền từng đưa ra lựa chọn hợp lệ cho việc đăng ảnh và sau đó rút lại. Tổ chức cần xác định bài đăng, kho ảnh, công cụ quản lý nội dung và bên nhận nào có thể kiểm soát. Cần xử lý theo quyền, điều kiện và nghĩa vụ thực tế; đồng thời không hứa rằng mọi bản sao do người ngoài đã tải xuống đều có thể thu hồi hoàn toàn.
+Suppose an authorized representative previously made a valid choice for posting photos and later withdraws it. The organization must identify which posts, image stores, CMS tools, and recipients it controls. Handle under actual rights, conditions, and obligations, while avoiding promising that copies already downloaded by outsiders can be completely recalled.
 
-Bài học là **thiết kế giảm công khai và quyền truy cập ngay từ đầu thường hiệu quả hơn cố thu hồi dữ liệu sau khi đã lan truyền**.
+The lesson is that **designing to limit publicity and access upfront is usually far more effective than attempting to claw back data after circulation**.
 
-## 16. Những trường hợp phức tạp cần chuyển đánh giá
+## 16. Complex Cases Requiring Escalation
 
-### 16.1. Trường học đăng ký tài khoản thay học sinh
+### 16.1. Schools Registering Accounts on Behalf of Students
 
-Trường học có thể có chức năng tổ chức hoạt động giáo dục và những căn cứ/điều kiện xử lý riêng. Không được suy luận rằng **trường luôn đại diện cho cha mẹ** đối với mọi hoạt động, nhất là marketing, ảnh công khai hoặc dữ liệu được dùng ngoài mục đích giáo dục. Cần xem vai trò các bên, luật áp dụng, quan hệ hợp đồng/chỉ dẫn, tính cần thiết và điều kiện thông báo.
+Schools may organize educational activities under distinct processing bases and conditions. Never deduce that **schools always represent parents** for every activity, especially marketing, public photos, or non-educational uses. Examine party roles, applicable law, contracts/instructions, necessity, and notice conditions.
 
-### 16.2. Trẻ không có người đại diện dễ xác minh
+### 16.2. Children Without Easily Verifiable Representatives
 
-Thiếu tài liệu hoặc không thể liên hệ người đại diện không làm tổ chức được tự bỏ qua điều kiện xử lý. Cần có phương án hỗ trợ phù hợp và chuyển chuyên trách đánh giá; tránh tích lũy dữ liệu của trẻ trong trạng thái chờ vô thời hạn.
+Missing documents or unreachable representatives do not permit skipping processing conditions. Provide suitable support channels and specialist review; avoid hoarding children's data in indefinite pending states.
 
-### 16.3. Người đại diện và trẻ có mong muốn khác nhau
+### 16.3. Representative and Child Have Differing Wishes
 
-Theo độ tuổi, tính chất thông tin và pháp luật áp dụng, ý chí và quyền của trẻ có thể cần được cân nhắc độc lập. Nhóm sản phẩm không nên tự áp dụng quy tắc giản đơn “người lớn luôn thắng” hoặc “trẻ luôn tự quyết”. Khi liên quan đến dữ liệu nhạy cảm, an toàn của trẻ hoặc xung đột gia đình, cần quy trình xem xét có thẩm quyền.
+Depending on age, data nature, and applicable law, the child's wishes and rights may need independent consideration. Product teams should avoid simplistic rules like "adults always win" or "children always decide." For sensitive data, child safety, or family conflict, engage authorized review workflows.
 
-### 16.4. Trẻ có dữ liệu trong ảnh/bài tập do người khác gửi
+### 16.4. Child's Data Inside Photos/Assignments Submitted by Others
 
-Một người đại diện cho trẻ A không tự động có thẩm quyền với trẻ B và C xuất hiện trong cùng ảnh nhóm. Khi công khai hoặc chuyển bài tập có thông tin của nhiều trẻ, cần nhận diện **tất cả người có dữ liệu**, mục đích và căn cứ/điều kiện liên quan, giảm chi tiết hoặc chọn nội dung thay thế nếu cần.
+One representative for child A does not automatically hold authority over children B and C appearing in a group photo. Before publishing or forwarding materials containing multiple children, identify **all data subjects**, purposes, and relevant bases/conditions, reducing detail or choosing alternative content if needed.
 
-### 16.5. Trẻ đạt tuổi mới khi tính năng đang hoạt động
+### 16.5. Child Reaching New Age Threshold While Features Run
 
-Không tự động suy rằng trạng thái sự đồng ý cũ được tiếp tục mãi hoặc tất cả quyền của người đại diện mất ngay trong mọi bối cảnh. Cần xác định quy tắc chuyển tiếp thực tế, quyền và nghĩa vụ theo luật, thông tin cần cung cấp cho người học và cách xử lý các hoạt động tiếp tục.
+Never automatically assume old consent states continue forever or all representative rights vanish immediately across every context. Define realistic transition rules, statutory rights and obligations, notices to provide the learner, and handling for ongoing activities.
 
-## 17. Đánh giá tác động quyền riêng tư
+## 17. Privacy Impact Assessment
 
-Các hệ thống xử lý dữ liệu trẻ em có thể cần mức cân nhắc cao hơn, nhất là khi có:
+Systems processing children's data may require heightened scrutiny, especially involving:
 
-- Theo dõi hành vi lâu dài, dữ liệu vị trí chính xác hoặc nhận diện sinh trắc học.
-- Dữ liệu sức khỏe, hoàn cảnh gia đình hoặc thông tin dễ gây kỳ thị.
-- Gợi ý hoặc chấm điểm dẫn tới quyết định ảnh hưởng đáng kể đến cơ hội học tập.
-- Công khai hình ảnh, vị trí hoặc thông tin liên hệ của trẻ.
-- Chia sẻ cho nhiều đối tác, đưa dữ liệu vào mô hình AI hoặc chuyển sang phạm vi pháp lý khác.
-- Khó đáp ứng yêu cầu rút lại, xóa hoặc ngăn kết quả suy luận sai.
+- Long-term behavioral tracking, precise location, or biometric identification.
+- Health data, family circumstances, or potentially stigmatizing info.
+- Recommendations or scoring leading to decisions significantly impacting educational opportunities.
+- Publishing children's photos, locations, or contact details.
+- Sharing with multiple partners, feeding AI models, or transferring across jurisdictions.
+- Difficulty fulfilling withdrawal, deletion, or preventing inaccurate inferences.
 
-Một đánh giá tác động phù hợp xem **mục đích, sự cần thiết, quyền của trẻ, nguy cơ gây hại, phương án ít dữ liệu hơn, biện pháp bảo vệ và rủi ro còn lại**. Việc bắt buộc đánh giá, mẫu hồ sơ và thẩm quyền quyết định phải được xác định theo quy định áp dụng. **Không dùng một checkbox có người đại diện tích chọn để bỏ qua đánh giá tác động khi thực tế có rủi ro cao.**
+A proper impact assessment examines **purposes, necessity, children's rights, risks of harm, lower-data alternatives, safeguards, and residual risks**. Whether assessment is mandatory, record formats, and approval authority depend on applicable rules. **Never use a representative-checked box to skip impact assessments when real risk is high.**
 
-## 18. Trách nhiệm của các bên
+## 18. Responsibilities Across Parties
 
-| Nhóm vai trò | Công việc chính | Bằng chứng cần có |
+| Role Group | Core Work | Required Evidence |
 | --- | --- | --- |
-| Chủ sản phẩm/nghiệp vụ | Xác định mục đích, tính năng tùy chọn và những nhóm trẻ bị ảnh hưởng. | Mô tả hoạt động, phạm vi dữ liệu và quyết định thiết kế. |
-| Phụ trách quyền riêng tư/pháp lý | Xác định luật, căn cứ, thẩm quyền đại diện, nghĩa vụ và đánh giá tác động. | Hồ sơ phân tích, yêu cầu bổ sung và điều kiện chấp thuận. |
-| Thiết kế sản phẩm/UX | Thông tin dễ hiểu, lựa chọn thực chất, khả năng thay đổi/rút lại. | Luồng giao diện, nội dung thông báo, kiểm thử khả năng hiểu. |
-| Kỹ sư phần mềm/dữ liệu | Quản lý trạng thái lựa chọn, enforcement, API, luồng chia sẻ, log, xóa. | Schema, kiểm thử backend, bản đồ dữ liệu. |
-| Bảo mật | Bảo vệ tài khoản người đại diện, hồ sơ xác minh và dữ liệu trẻ. | Rà soát quyền, kiểm tra bảo vệ và ứng phó sự cố. |
-| Nhóm vận hành/hỗ trợ | Giải quyết trường hợp xác minh lỗi, tranh chấp, yêu cầu quyền. | Quy trình có đầu mối và lịch sử xử lý phù hợp. |
-| Quản lý nhà cung cấp | Kiểm tra bên nhận, điều kiện sử dụng tiếp, thời hạn và kết thúc hợp tác. | Hồ sơ bên nhận, thỏa thuận và phương án phối hợp. |
+| Product / business owners | Define purposes, optional features, and affected child groups. | Activity descriptions, data scope, and design decisions. |
+| Privacy / legal leads | Determine laws, bases, representative authority, duties, and impact assessments. | Analysis records, extra requirements, and approval conditions. |
+| Product / UX design | Plain-language info, genuine choices, change/withdrawal capability. | UI flows, notice text, comprehension testing. |
+| Software / data engineers | Manage choice states, enforcement, APIs, sharing flows, logs, deletion. | Schemas, backend tests, data maps. |
+| Security | Protect representative accounts, verification files, and children's data. | Permission reviews, security tests, incident response. |
+| Operations / support | Resolve failed verifications, disputes, and rights requests. | Escalation workflows and proper handling logs. |
+| Vendor management | Vet recipients, onward use limits, retention, and offboarding. | Vendor dossiers, agreements, and coordination plans. |
 
-Đội sản phẩm không nên tự gán ngưỡng tuổi hoặc phương thức xác minh hợp lệ khi chưa có căn cứ. Nhóm pháp lý cũng không thể thay nhóm kỹ thuật thực thi sự thay đổi trạng thái trên toàn bộ hệ thống.
+Product teams must not arbitrarily assign valid age thresholds or verification methods without basis. Legal teams cannot replace engineering in enforcing state changes across systems.
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao không phù hợp | Hướng xử lý |
+| Mistake | Why Unsuitable | Remedy |
 | --- | --- | --- |
-| "Chỉ cần một checkbox cha mẹ đồng ý mọi thứ." | Không xác định đúng phạm vi, mục đích và điều kiện. | Tách hoạt động, đánh giá căn cứ và ghi lựa chọn theo mục đích. |
-| "Một ngưỡng tuổi áp dụng cho toàn bộ quốc gia và sản phẩm." | Quy định và điều kiện có thể khác theo luật, vai trò, hoạt động. | Xác định khung áp dụng và duy trì quy tắc có kiểm soát. |
-| "Ai nhập email phụ huynh cũng là người đại diện." | Email không chứng minh quan hệ hoặc thẩm quyền. | Xác minh tương xứng với rủi ro và bối cảnh. |
-| "Cứ thu ảnh giấy tờ để chắc chắn." | Tạo thêm dữ liệu nhạy cảm và rủi ro lưu giữ. | Chọn phương thức cần thiết, giảm dữ liệu chứng minh. |
-| "Trường học dùng dịch vụ nên đồng ý thay mọi phụ huynh." | Vai trò giáo dục không mặc nhiên mở rộng tới mục đích khác. | Đánh giá riêng căn cứ, thẩm quyền và điều kiện cho từng mục đích. |
-| "Phụ huynh muốn xem gì cũng phải cung cấp." | Có thể xung đột quyền riêng tư hoặc lợi ích của trẻ. | Xác minh quyền, phạm vi, ngoại lệ và an toàn của trẻ. |
-| "Trẻ đủ tuổi thì tự động kế thừa sự đồng ý cũ." | Căn cứ, quyền và phạm vi có thể cần đánh giá lại. | Có quy trình chuyển tiếp và thông báo khi cần. |
-| "Bỏ nút đồng ý là đã rút lại ở mọi hệ thống." | Queue, đối tác hoặc bản sao có thể còn xử lý. | Điều phối theo mục đích, bên nhận, lưu giữ và xóa. |
-| "Chỉ cần bảo mật tốt, mục đích nào cũng được." | Bảo mật không thay cho căn cứ, tính cần thiết hoặc minh bạch. | Gắn thiết kế quyền riêng tư với hoạt động xử lý thực. |
-| "Cứ đăng ảnh rồi xóa nếu bị phản đối." | Dữ liệu công khai có thể bị sao chép không kiểm soát. | Hạn chế công khai từ đầu, đánh giá quyền và cách dùng. |
+| "Just one parent checkbox approving everything." | Fails to specify scope, purpose, and conditions. | Separate activities, assess bases, log per-purpose choices. |
+| "One age threshold fits every country and product." | Rules and conditions vary by law, role, and activity. | Identify applicable frameworks and maintain controlled rules. |
+| "Anyone typing a parent email is a representative." | Email proves neither relationship nor authority. | Verify proportionately to risk and context. |
+| "Just collect ID photos to be certain." | Creates extra sensitive data and retention risk. | Use needed methods; minimize proof data. |
+| "Schools use the service so they consent for all parents." | Educational role does not extend to unrelated uses. | Assess basis, authority, and conditions separately per purpose. |
+| "Whatever parents ask to view must be provided." | May conflict with child's privacy or best interests. | Verify rights, scope, exceptions, and child safety. |
+| "Once of age, the child inherits old consent automatically." | Bases, rights, and scope may need re-evaluation. | Establish transition workflows and notices when needed. |
+| "Removing the agree button withdraws everywhere." | Queues, partners, or copies may keep processing. | Coordinate by purpose, recipients, retention, and deletion. |
+| "With strong security, any purpose is fine." | Security does not replace basis, necessity, or transparency. | Tie privacy design to real processing operations. |
+| "Post photos now and delete if someone objects." | Public data gets copied uncontrollably. | Limit publicity upfront; assess rights and usage. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Nền tảng chỉ ghi `parent_consented=true`. Tại sao chưa đủ?
+**Q1.** A platform stores only `parent_consented=true`. Why is that insufficient?
 
-**Gợi ý:** Không biết ai có thẩm quyền, cho mục đích nào, với thông báo và phiên bản nào, phạm vi nào, còn hiệu lực không, có bằng chứng xác minh và rút lại không.
+**Hint:** Unknown who held authority, for which purpose, against which notice/version, within which scope, whether still valid, or whether verification and withdrawal evidence exist.
 
-**Câu 2.** Có nên áp dụng cùng một ngưỡng tuổi xin đồng ý cho mọi người dùng trên thế giới không?
+**Q2.** Should one uniform consent age threshold apply to all users worldwide?
 
-**Gợi ý:** Không. Phải xác định pháp luật, bối cảnh dịch vụ, hoạt động, năng lực tự quyết và tư cách đại diện.
+**Hint:** No. Must determine applicable laws, service context, activity, self-determination capacity, and representation status.
 
-**Câu 3.** Một trẻ nhập email người lớn rồi OTP được xác nhận. Điều này có tự chứng minh người đó có quyền đại diện không?
+**Q3.** A child enters an adult's email and confirms an OTP. Does that prove the adult holds representative authority?
 
-**Gợi ý:** Không. Xác minh kiểm soát kênh liên hệ khác với xác minh tư cách pháp lý, nhất là ở hoạt động rủi ro cao.
+**Hint:** No. Verifying control of a contact channel differs from verifying legal representation, especially for high-risk activities.
 
-**Câu 4.** Cha mẹ đồng ý tạo tài khoản để con học. Công ty có thể tự động đăng ảnh trẻ lên mạng xã hội không?
+**Q4.** Parents consent to creating a learning account. Can the company automatically post the child's photo on social media?
 
-**Gợi ý:** Không thể suy ra. Công khai ảnh là mục đích/phạm vi mới cần đánh giá riêng căn cứ, thẩm quyền, tính cần thiết, rủi ro và điều kiện minh bạch.
+**Hint:** Cannot be inferred. Publishing photos is a new purpose/scope requiring separate evaluation of basis, authority, necessity, risk, and transparency conditions.
 
-**Câu 5.** Người đại diện rút lại lựa chọn marketing. Có cần xóa ngay toàn bộ hồ sơ học tập không?
+**Q5.** A representative withdraws marketing preferences. Must the entire study record be deleted immediately?
 
-**Gợi ý:** Không mặc nhiên. Cần dừng luồng phụ thuộc lựa chọn đó và đánh giá dữ liệu liên quan, trong khi hoạt động khác có căn cứ hợp lệ/ngoại lệ phù hợp được xử lý riêng.
+**Hint:** Not by default. Stop flows depending on that choice and assess related data, while other activities having valid bases/exceptions are handled separately.
 
-**Câu 6.** Người đại diện yêu cầu xem nhật ký riêng tư của trẻ nhưng có tranh chấp thẩm quyền. Nhóm hỗ trợ nên làm gì?
+**Q6.** A representative demands viewing the child's private logs amid an authority dispute. What should support do?
 
-**Gợi ý:** Hạn chế tiết lộ khi chưa rõ, xác minh quyền, đánh giá quyền riêng tư và lợi ích của trẻ, chuyển chuyên trách theo quy trình.
+**Hint:** Restrict disclosure while unclear, verify rights, assess the child's privacy and best interests, and escalate to specialists per workflow.
 
-**Câu 7.** Tại sao giữ ảnh giấy tờ của mọi phụ huynh mãi mãi có thể trái nguyên tắc tối thiểu hóa?
+**Q7.** Why can keeping all parents' ID photos forever violate minimization?
 
-**Gợi ý:** Đây là dữ liệu cá nhân bổ sung, có thể không cần giữ nguyên bản sau khi xác minh; cần mục đích, thời hạn và biện pháp phù hợp.
+**Hint:** That is supplementary personal data whose full original may be unneeded post-verification; it needs clear purpose, retention, and safeguards.
 
-**Câu 8.** Khi trẻ đạt điều kiện tự quyết theo luật, cần xem xét gì với lựa chọn cũ?
+**Q8.** When a child meets statutory self-determination conditions, what must be reviewed regarding old choices?
 
-**Gợi ý:** Căn cứ tiếp tục xử lý, quyền của trẻ, thẩm quyền người đại diện, thông báo hoặc lựa chọn mới nếu cần và các luồng đang hoạt động.
+**Hint:** Basis for continued processing, child's rights, representative authority, new notices/choices if needed, and active flows.
 
-**Câu 9.** Vì sao bài tập nhóm chứa hình ảnh nhiều trẻ cần kiểm tra nhiều chủ thể dữ liệu?
+**Q9.** Why do group assignments containing photos of multiple children require checking multiple data subjects?
 
-**Gợi ý:** Một người gửi hoặc một người đại diện không tự quyết thay cho tất cả người xuất hiện trong tài liệu.
+**Hint:** One submitter or one representative cannot unilaterally decide for everyone appearing in the material.
 
-## 21. Checklist áp dụng trong sản phẩm
+## 21. Product Implementation Checklist
 
-Trước khi triển khai chức năng xử lý dữ liệu của trẻ có liên quan đến sự đồng ý:
+Before launching features processing children's data involving consent:
 
-- [ ] Đã xác định từng mục đích cụ thể, dữ liệu cần thiết và nhóm trẻ bị ảnh hưởng.
-- [ ] Đã xác định luật, phạm vi lãnh thổ, vai trò các bên và điều kiện theo độ tuổi/năng lực.
-- [ ] Đã xác định liệu hoạt động thực sự dựa vào sự đồng ý hay một căn cứ khác theo luật áp dụng.
-- [ ] Đã xác định ai có thẩm quyền đại diện và những ngoại lệ/tranh chấp phải xử lý.
-- [ ] Đã chọn phương thức xác minh tương xứng, tránh thu thập tài liệu nhạy cảm không cần.
-- [ ] Đã xây thông báo dễ hiểu cho người đại diện và, khi phù hợp, cho trẻ.
-- [ ] Các mục đích tùy chọn được phân tách; không gộp hoặc mặc định bật vô căn cứ.
-- [ ] Có hồ sơ lựa chọn theo mã mục đích, phiên bản thông báo, kết quả xác minh và thời điểm phù hợp.
-- [ ] Backend kiểm tra điều kiện và trạng thái trước khi thực hiện mục đích phụ thuộc sự đồng ý.
-- [ ] Có luồng thay đổi/rút lại được thực thi trên API, queue, kho phân tích và bên nhận liên quan.
-- [ ] Có quy trình xử lý khi tư cách đại diện thay đổi, trẻ đạt điều kiện tự quyết hoặc phát sinh tranh chấp.
-- [ ] Có kênh thực hiện quyền cá nhân và biện pháp bảo vệ quyền riêng tư của trẻ khi người khác yêu cầu truy cập.
-- [ ] Các luồng chia sẻ, nhà cung cấp và mục đích dùng tiếp được đánh giá.
-- [ ] Thời hạn/tiêu chí lưu, xóa hoặc hạn chế xử lý được xác định cho dữ liệu trẻ và bằng chứng đại diện.
-- [ ] Có sàng lọc và đánh giá tác động quyền riêng tư khi tính chất/rủi ro hoặc luật yêu cầu.
-- [ ] Có người chịu trách nhiệm, hồ sơ quyết định và điều kiện đánh giá lại khi thay đổi.
+- [ ] Identified each specific purpose, necessary data, and affected child groups.
+- [ ] Identified laws, territorial scope, party roles, and age/capacity conditions.
+- [ ] Determined whether the activity truly relies on consent or another basis under applicable law.
+- [ ] Determined who holds representative authority and exceptions/disputes to handle.
+- [ ] Selected proportionate verification avoiding unnecessary sensitive document collection.
+- [ ] Built clear notices for representatives and, where appropriate, for children.
+- [ ] Separated optional purposes; never bundled or pre-enabled without basis.
+- [ ] Recorded choices by purpose ID, notice version, verification result, and appropriate timestamp.
+- [ ] Backend checks conditions and states before executing consent-dependent purposes.
+- [ ] Change/withdrawal flows enforced across APIs, queues, analytics stores, and relevant recipients.
+- [ ] Workflows handle changing representative status, children reaching self-determination age, or disputes.
+- [ ] Channels exist to exercise individual rights and protect child privacy when others request access.
+- [ ] Sharing flows, vendors, and onward usage purposes assessed.
+- [ ] Retention periods/criteria, deletion, or restriction defined for child data and representative proof.
+- [ ] Privacy impact screening/assessment conducted when nature/risk or law requires.
+- [ ] Assigned accountable owners, decision records, and re-review triggers upon changes.
 
-Checklist là công cụ hỗ trợ nhận diện khoảng trống, **không phải chứng nhận tuân thủ pháp luật**. Không tự ý bật hoạt động cần điều kiện chưa được xác minh chỉ vì giao diện đã có ô tích.
+This checklist helps identify gaps; **it is not a legal compliance certification**. Never enable activities with unverified conditions merely because the UI contains a checkbox.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Sự đồng ý của phụ huynh hoặc người đại diện chỉ có ý nghĩa khi đúng người có thẩm quyền, đúng mục đích, đúng bối cảnh và được quản lý theo điều kiện pháp luật áp dụng.** Trẻ em vẫn là chủ thể dữ liệu với quyền và lợi ích riêng; quyền đại diện không đồng nghĩa một giấy phép vô hạn đối với mọi thông tin và hoạt động xử lý trong hiện tại hoặc tương lai.
+**Parental or representative consent is meaningful only when given by the right authorized person, for the right purpose, in the right context, and governed under applicable legal conditions.** Children remain data subjects with their own rights and interests; representative authority is never an unlimited license over all current or future information and processing activities.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, thiết kế tốt bắt đầu từ việc xác định mục đích và căn cứ, giảm thu thập, minh bạch phù hợp độ tuổi, xác minh tương xứng, ghi nhận lựa chọn, thực thi quyền, kiểm soát chia sẻ, đặt hạn lưu/xóa và đánh giá tác động. Sự đồng ý không nằm yên trên một biểu mẫu: nó cần được phản ánh trong toàn bộ hệ thống và đánh giá lại khi người có quyền quyết định hoặc phạm vi xử lý thay đổi.
+In **SECURITY_DATA_PROTECTION_PRIVACY**, sound design begins with determining purposes and bases, minimizing collection, age-appropriate transparency, proportionate verification, recording choices, enforcing rights, governing sharing, setting retention/deletion limits, and assessing impacts. Consent does not sit idle on a form: it must be reflected across entire systems and re-evaluated whenever decision-makers or processing scopes change.
 
-**Trước khi yêu cầu một phụ huynh hoặc người đại diện nhấn “Đồng ý”, hãy hỏi: “Ai thực sự có thẩm quyền, họ đang cho phép đúng hoạt động nào, trẻ được bảo vệ ra sao và chúng ta xử lý thế nào khi lựa chọn thay đổi?”**
+**Before asking a parent or representative to click "Agree," ask: "Who truly holds authority, which exact activity are they permitting, how is the child protected, and how do we handle changes when choices shift?"**

@@ -1,80 +1,80 @@
 # Structured API
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **Structured API** (API có cấu trúc) trong phòng chống injection: ý định thao tác, cú pháp được phép và dữ liệu đầu vào được biểu diễn bằng **các thành phần tách biệt**, thay vì tạo một chuỗi lệnh lớn từ dữ liệu không tin cậy.
-- Nhận diện nơi dữ liệu bị chuyển thành cú pháp hoặc chỉ thị tại các ranh giới SQL/NoSQL, OS command, LDAP/XPath, template, HTML và công cụ AI.
-- Sử dụng các cơ chế thích hợp như **bind parameters**, đối tượng truy vấn được tạo theo schema, danh sách đối số của tiến trình, DOM text API và schema của tool arguments.
-- Biết giới hạn của Structured API: một đối tượng có cấu trúc do client tự tạo vẫn có thể chứa toán tử nguy hiểm, tên cột động không nhất thiết bind được, và đối số chương trình vẫn có ngữ pháp riêng.
-- Kết hợp xác thực, phân quyền, input validation, kiểm soát tài nguyên, output encoding và kiểm thử để giữ an toàn ở **từng đích diễn giải**.
+- Explain **Structured API** in injection prevention: operation intent, permitted syntax, and input data are represented as **separate components**, rather than building one large command string from untrusted data.
+- Identify where data is converted into syntax or instructions across SQL/NoSQL, OS command, LDAP/XPath, template, HTML, and AI tool boundaries.
+- Use appropriate mechanisms such as **bind parameters**, schema-constructed query objects, process argument lists, DOM text APIs, and tool argument schemas.
+- Understand the limits of Structured APIs: a client-constructed structured object can still contain dangerous operators, dynamic column names are not necessarily bindable, and program arguments still have their own grammar.
+- Combine authentication, authorization, input validation, resource controls, output encoding, and testing to maintain safety at **every interpretation target**.
 
-Bài thuộc chương **Safe API** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Chủ đề nằm trong bức tranh phòng ngừa injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection.
+This lesson belongs to the **Safe API** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The topic fits within preventing injection when untrusted data is interpreted as commands, queries, or executable syntax—including SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection.
 
-## 1. Structured API là gì?
+## 1. What Is a Structured API?
 
-Trong ngữ cảnh bảo mật, **Structured API** là giao diện lập trình cho phép ứng dụng mô tả một thao tác qua các thành phần có vai trò rõ ràng: loại thao tác, tên trường hoặc tài nguyên được chọn từ tập cho phép, tham số **giá trị**, tùy chọn và quyền thực thi. Thư viện hoặc thành phần phía nhận xử lý cấu trúc này theo một hợp đồng xác định.
+In a security context, a **Structured API** is a programming interface that allows an application to describe an operation via components with distinct roles: operation type, field or resource name selected from an allowed set, **value** parameters, options, and execution permissions. The receiving library or component processes this structure according to an explicit contract.
 
-Thay vì cho một chuỗi không tin cậy tự quyết định ý nghĩa của cả câu lệnh, ứng dụng cung cấp các phần được phép thay đổi dưới dạng **dữ liệu**. Ví dụ:
+Instead of letting an untrusted string dictate the meaning of an entire statement, the application supplies permitted variable parts as **data**. For example:
 
 ~~~text
-Ghép chuỗi dễ lỗi:
+Error-prone string concatenation:
   "SELECT ... WHERE email = '" + input + "'"
                       ^
-             input có thể thành cú pháp SQL
+             input can become SQL syntax
 
-API có cấu trúc:
+Structured API:
   Query text:  SELECT ... WHERE email = $1
   Values:      [input]
                          ^
-                input chỉ là giá trị bind
+                input is only a bound value
 ~~~
 
-Một lời gọi có cấu trúc thường có thể kiểm tra riêng **trường nào**, **toán tử nào**, **giá trị nào**, **đối tượng nào** và **ai được quyền**. Nó cũng giúp quá trình review phát hiện nơi ứng dụng cố tình cho phép cú pháp động.
+A structured call can usually inspect **which field**, **which operator**, **which value**, **which target object**, and **who is authorized** independently. It also helps code reviewers spot where an application intentionally permits dynamic syntax.
 
-**Không phải cứ truyền JSON hay object là tự động an toàn.** Nếu object JSON được gửi nguyên vẹn từ client tới một query engine có khả năng hiểu các key như toán tử, thì client vẫn đang điều khiển cú pháp. Mức độ an toàn phụ thuộc vào **ai xây cấu trúc** và **ý nghĩa của từng trường** tại bên thực thi.
+**Passing JSON or an object is not automatically safe.** If a raw JSON object is sent straight from the client to a query engine that interprets keys as operators, the client is still controlling syntax. Safety depends on **who builds the structure** and **the semantics of each field** at the execution side.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Kiểu giao diện | Ví dụ | Rủi ro và cách xử lý |
+| Interface Style | Example | Risk and Handling |
 | --- | --- | --- |
-| Chuỗi lệnh ghép tay | `"SELECT ... " + input` | Dễ biến dữ liệu thành cú pháp khi thiếu ngăn cách |
-| API bind giá trị | `query(sqlText, [value])` | Giá trị tách khỏi SQL; các phần cú pháp động vẫn phải kiểm soát |
-| Query builder có kiểu | `where("id", "=", id)` | Giúp định nghĩa cấu trúc, nhưng phải kiểm soát tên trường/toán tử động |
-| API truyền danh sách đối số | `execFile(program, [arg1, arg2])` | Không để shell phân tích chuỗi; chương trình con vẫn có quy tắc đối số |
-| API DOM nhập text | `node.textContent = value` | Chuỗi được tạo thành text node, không phải HTML source |
-| Object hoặc JSON do client gửi | `find(req.body.filter)` | Có thể **không an toàn** nếu engine hiểu key trong object thành toán tử |
+| Hand-concatenated command string | `"SELECT ... " + input` | Easily turns data into syntax without isolation |
+| Value-binding API | `query(sqlText, [value])` | Values separated from SQL; dynamic syntax parts still need control |
+| Typed query builder | `where("id", "=", id)` | Helps define structure, but dynamic field/operator names must be controlled |
+| Argument-list process API | `execFile(program, [arg1, arg2])` | Avoids shell string parsing; child program still has argument rules |
+| Text-inserting DOM API | `node.textContent = value` | String creates a text node, not HTML source |
+| Client-supplied object or JSON | `find(req.body.filter)` | Can be **unsafe** if the engine treats object keys as operators |
 
-## 2. Structured API bảo vệ ranh giới tin cậy nào?
+## 2. Which Trust Boundary Does a Structured API Protect?
 
-Injection xuất hiện khi dữ liệu từ nguồn có mức tin cậy thấp được đặt ở vị trí mà một bộ diễn giải có thể hiểu thành **chỉ thị có khả năng thay đổi hành vi**.
+Injection occurs when data from a low-trust source is placed where an interpreter can understand it as **behavior-altering instructions**.
 
 ~~~mermaid
 flowchart LR
-    U["Nguồn không tin cậy\nHTTP, file, webhook, tài liệu"] --> C["Application\nSchema + authorization"]
-    C --> B{"Biểu diễn đầu vào cho sink"}
-    B -->|"Chuỗi cú pháp ghép với dữ liệu"| I["SQL parser / shell /\ntemplate / HTML / AI"]
-    B -->|"Thao tác có cấu trúc + giá trị tách biệt"| S["Structured API\nvà ràng buộc theo ngữ cảnh"]
-    I --> R["Nguy cơ injection"]
-    S --> V["Sink xử lý giá trị\ntrong phạm vi đã chọn"]
+    U["Untrusted source\nHTTP, file, webhook, document"] --> C["Application\nSchema + authorization"]
+    C --> B{"Input representation for sink"}
+    B -->|"Syntax string concatenated with data"| I["SQL parser / shell /\ntemplate / HTML / AI"]
+    B -->|"Structured operation + separate values"| S["Structured API\nand context-specific constraints"]
+    I --> R["Injection risk"]
+    S --> V["Sink processes values\nwithin selected scope"]
 ~~~
 
-Để xem một API có giữ được ranh giới hay không, cần kiểm tra:
+To evaluate whether an API preserves the boundary, check:
 
-1. **Nguồn (source):** ai có thể điều khiển trường dữ liệu? Client, dịch vụ đối tác, người quản trị, dữ liệu lấy từ database, hay tài liệu AI truy xuất?
-2. **Ngữ pháp tại sink:** bộ phận nhận hiểu chuỗi, object hoặc danh sách tham số thế nào? Nó có phân tích lại như ngôn ngữ lệnh không?
-3. **Phần do ứng dụng chọn:** tên trường, toán tử, executable, template source, tên tool hay hành động có được kiểm soát bởi mã/chính sách server không?
-4. **Phần do bên ngoài cung cấp:** dữ liệu có nằm trong vị trí **giá trị** được ràng buộc rõ không? Hay có thể thoát ra thay đổi cấu trúc?
-5. **Quyền và tác động:** sink chạy với quyền gì, và người yêu cầu có được thực hiện hành động với tài nguyên cụ thể không?
+1. **Source:** Who can control the data field? Client, partner service, administrator, data read from a database, or a document retrieved by AI?
+2. **Grammar at sink:** How does the receiver interpret the string, object, or parameter list? Does it re-parse it as a command language?
+3. **Application-selected parts:** Are field names, operators, executables, template sources, tool names, or actions controlled by server code/policy?
+4. **Externally supplied parts:** Does data stay strictly in an explicitly constrained **value** position, or can it break out and alter structure?
+5. **Permissions and impact:** What privileges does the sink run with, and is the requester authorized to perform the action on the specific resource?
 
-Một API có cấu trúc tốt giúp **thu hẹp vùng được phép thay đổi**. Chẳng hạn người dùng có thể cung cấp địa chỉ email, nhưng ứng dụng quyết định bảng cần đọc, cột nào dùng để so khớp, quyền truy cập dữ liệu và số bản ghi tối đa.
+A well-designed Structured API helps **narrow the surface allowed to vary**. For instance, a user can supply an email address, while the application decides which table to read, which column to match, data access permissions, and maximum record count.
 
-## 3. Nền tảng của thiết kế: contract và dữ liệu có kiểu
+## 3. Design Foundation: Contracts and Typed Data
 
-Trước khi gọi bất kỳ sink nào, hãy định nghĩa một hợp đồng input tương ứng với nghiệp vụ, chứ không để client gửi trực tiếp “ngôn ngữ điều khiển” của backend.
+Before calling any sink, define an input contract tailored to business needs rather than letting the client send a backend "control language" directly.
 
-Ví dụ API tìm kiếm giao dịch chỉ chấp nhận:
+For example, a transaction search API accepts only:
 
 ~~~json
 {
@@ -84,7 +84,7 @@ Ví dụ API tìm kiếm giao dịch chỉ chấp nhận:
 }
 ~~~
 
-Một hợp đồng ví dụ bằng JSON Schema:
+An example contract using JSON Schema:
 
 ~~~json
 {
@@ -109,26 +109,26 @@ Một hợp đồng ví dụ bằng JSON Schema:
 }
 ~~~
 
-Schema giúp ràng buộc hình dạng và tập giá trị. Tuy nhiên:
+A schema constrains shape and value sets. However:
 
-- Validation phải thật sự chạy ở **phía server** trước khi thực hiện thao tác.
-- Parser request cũng cần giới hạn dung lượng, độ sâu và số phần tử để tránh lạm dụng tài nguyên **trước** khi validation hoàn tất.
-- `status` và `limit` sau khi hợp lệ vẫn phải được truyền như **giá trị** vào database.
-- `sort` là **khóa lựa chọn** mà server ánh xạ sang cú pháp SQL được định nghĩa trước; không chuyển thẳng chuỗi do client gửi vào `ORDER BY`.
-- Quyền đọc giao dịch của người dùng/tenant là **một kiểm tra độc lập**.
+- Validation must actually run **server-side** before performing the operation.
+- The request parser must also bound payload size, nesting depth, and element count to prevent resource abuse **before** validation completes.
+- Validated `status` and `limit` must still be passed as **values** to the database.
+- `sort` is a **selection key** that the server maps to predefined SQL syntax; never pass a client-sent string straight into `ORDER BY`.
+- Authorization to read user/tenant transactions is an **independent check**.
 
-### Typed DTO không tự động là quyền truy cập
+### A Typed DTO Is Not Authorization
 
-Một đối tượng `SearchTransactionsRequest` được khởi tạo từ JSON có thể giúp tránh lỗi kiểu, nhưng thuộc tính như `tenantId` hoặc `role` trong request vẫn là dữ liệu client khai báo. Không dùng chúng làm bằng chứng phân quyền khi chưa có ngữ cảnh xác thực/ủy quyền phù hợp.
+A `SearchTransactionsRequest` object deserialized from JSON can prevent type errors, yet attributes such as `tenantId` or `role` inside the request remain client-declared data. Never treat them as authorization proof without verified authentication/authorization context.
 
-Trong một thiết kế tốt, dữ liệu client được diễn giải thành **yêu cầu nghiệp vụ hợp lệ**, còn danh tính và phạm vi truy cập được lấy từ những nguồn server đã xác minh.
+In a sound design, client data is interpreted as a **valid business request**, while identity and access scope come from server-verified sources.
 
-## 4. SQL: prepared statement và bind parameters
+## 4. SQL: Prepared Statements and Bind Parameters
 
-### 4.1. Cách ghép SQL không an toàn
+### 4.1. Unsafe SQL Concatenation
 
 ~~~js
-// Có lỗi SQL injection: email bị nối vào cú pháp.
+// SQL injection vulnerability: email is concatenated into syntax.
 const sql =
   "SELECT id, email FROM users WHERE email = '" +
   req.query.email +
@@ -137,21 +137,21 @@ const sql =
 const result = await db.query(sql);
 ~~~
 
-Nếu giá trị đầu vào chứa ký tự có ý nghĩa với SQL, phần đáng lẽ là dữ liệu có thể được parser hiểu như một phần của câu lệnh.
+If the input contains characters meaningful to SQL, data can be understood by the parser as part of the statement.
 
-### 4.2. Dùng API có cấu trúc của driver
+### 4.2. Using the Driver's Structured API
 
 ~~~js
-// PostgreSQL: câu truy vấn cố định và danh sách giá trị bind.
+// PostgreSQL: fixed query string and bound value list.
 const result = await db.query(
   "SELECT id, email FROM users WHERE email = $1",
   [req.query.email]
 );
 ~~~
 
-Driver gửi câu SQL và giá trị tham số theo cơ chế phù hợp với database. **Giá trị không được ghép vào phần cú pháp SQL**, vì vậy dấu nháy hoặc toán tử trong email không thể tự thay đổi cấu trúc query.
+The driver sends the SQL statement and parameter values via the database's binding mechanism. **Values are not concatenated into SQL syntax**, so quotes or operators in `email` cannot alter query structure.
 
-Ví dụ với nhiều điều kiện:
+Example with multiple conditions:
 
 ~~~js
 const result = await db.query(
@@ -160,18 +160,18 @@ const result = await db.query(
 );
 ~~~
 
-`req.auth.tenantId` phải được xác định từ ngữ cảnh đã xác thực và được dùng theo chính sách quyền. `status` vẫn phải được kiểm tra là giá trị hợp lệ theo nghiệp vụ.
+`req.auth.tenantId` must come from an authenticated context and be enforced per authorization policy. `status` must still be validated as a business-valid value.
 
-### 4.3. Danh sách giá trị: bind mảng hoặc placeholder
+### 4.3. Value Lists: Binding Arrays or Placeholders
 
-Không nối giá trị thành chuỗi `IN (...)`:
+Do not concatenate values into an `IN (...)` string:
 
 ~~~js
-// Có rủi ro injection nếu ids đến từ input không tin cậy.
+// Injection risk if ids comes from untrusted input.
 const sql = "SELECT id FROM invoices WHERE id IN (" + ids.join(",") + ")";
 ~~~
 
-Ví dụ PostgreSQL dùng tham số kiểu mảng:
+PostgreSQL example using an array parameter:
 
 ~~~js
 if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 ||
@@ -185,14 +185,14 @@ const result = await db.query(
 );
 ~~~
 
-Với database/driver khác, cách tạo placeholder và bind danh sách có thể khác; hãy tuân theo API được hỗ trợ. Đừng giả định cùng cú pháp `$1` hay `ANY(...)` dùng được trên mọi hệ quản trị.
+Across other databases/drivers, placeholder generation and list binding differ; follow the supported API. Never assume the same `$1` or `ANY(...)` syntax works across every database engine.
 
-### 4.4. Tên cột, bảng và sort order không phải “giá trị”
+### 4.4. Column Names, Tables, and Sort Order Are Not "Values"
 
-Không thể mặc nhiên bind một tên cột hoặc một mệnh đề `ORDER BY` như bind email:
+You cannot normally bind a column name or `ORDER BY` clause the way you bind an email:
 
 ~~~js
-// Ví dụ hướng xử lý: ánh xạ khóa lựa chọn sang mảnh SQL cố định.
+// Recommended approach: map a selection key to a fixed SQL fragment.
 const orderBy = Object.freeze({
   newest: "created_at DESC",
   oldest: "created_at ASC",
@@ -212,24 +212,24 @@ const result = await db.query(
 );
 ~~~
 
-Câu SQL cuối cùng có phép nối, nhưng nội dung nối chỉ đến từ **hằng số do mã nguồn quyết định**. Client chọn một *khóa* trong danh sách cho phép, không được gửi cú pháp SQL tùy ý.
+The final SQL involves concatenation, yet the concatenated fragment comes exclusively from **source-code constants**. The client picks a *key* from an allowed list and cannot supply arbitrary SQL syntax.
 
-**Cảnh báo khi dùng ORM/query builder:** Các hàm tạo query có thể giảm nhu cầu ghép chuỗi, nhưng nhiều ORM vẫn có escape hatch như `raw`, `literal` hoặc tên cột động. Nếu dữ liệu client được đưa thẳng vào các chỗ đó, SQL injection vẫn có thể xuất hiện.
+**ORM/query builder warning:** Query-building helpers can reduce string concatenation, but many ORMs still expose escape hatches such as `raw`, `literal`, or dynamic column names. If client data goes directly into those, SQL injection can still occur.
 
-## 5. NoSQL: object query cũng là một ngôn ngữ điều khiển
+## 5. NoSQL: Query Objects Are Also a Control Language
 
-Một object JavaScript có cấu trúc có thể chứa **toán tử truy vấn**. Vì vậy “không có SQL” hoặc “đã parse JSON” không đồng nghĩa an toàn.
+A structured JavaScript object can contain **query operators**. Thus, "no SQL" or "already parsed JSON" does not equal safe.
 
-### 5.1. Chuyển nguyên object client vào database
+### 5.1. Passing a Client Object Straight to the Database
 
 ~~~js
-// Không an toàn: client có quyền quyết định toàn bộ filter.
+// Unsafe: client controls the entire filter.
 const users = await collection.find(req.body.filter).toArray();
 ~~~
 
-Nếu backend hiểu các key như `$ne`, `$or`, `$regex`, object này có thể thay đổi cấu trúc truy vấn ngoài ý định của tính năng. Những key ấy không còn là dữ liệu thuần trong ngữ cảnh query engine.
+If the backend interprets keys like `$ne`, `$or`, `$regex`, that object can alter query structure beyond the feature's intent. Those keys are no longer pure data in the query engine's context.
 
-### 5.2. Server xây filter từ dữ liệu đã kiểm tra
+### 5.2. Server Builds Filters from Validated Data
 
 ~~~js
 const input = req.body;
@@ -241,7 +241,7 @@ if (!input || typeof input !== "object" || Array.isArray(input) ||
   return res.sendStatus(400);
 }
 
-// Toán tử, field, phạm vi tenant do server tạo.
+// Operators, fields, and tenant scope are constructed by the server.
 const filter = {
   status: input.status,
   tenantId: req.auth.tenantId
@@ -253,7 +253,7 @@ const users = await collection
   .toArray();
 ~~~
 
-Nếu ứng dụng cần lọc nhiều trạng thái, nó vẫn có thể dùng toán tử `$in` **do server tạo** và một mảng giá trị có kiểu/độ dài được kiểm tra:
+If filtering by multiple statuses is required, the application can still use a **server-constructed** `$in` operator with a type- and length-checked array of values:
 
 ~~~js
 const statuses = req.body.statuses;
@@ -271,34 +271,34 @@ const filter = {
 };
 ~~~
 
-**Bài học:** Structured API có ích khi **ứng dụng kiểm soát cấu trúc**, còn bên ngoài chỉ chọn giá trị trong phạm vi được phép. Giao nguyên AST/query object cho client có thể biến “API có cấu trúc” thành một đường injection ở cấp cấu trúc.
+**Lesson:** A Structured API helps when **the application controls structure** and external callers only choose values within allowed bounds. Handing raw AST/query objects to clients turns a "structured API" into structural injection.
 
-## 6. OS command: tách executable, argument list và quyền chạy
+## 6. OS Commands: Separating Executable, Argument List, and Execution Privileges
 
-Shell có một ngôn ngữ riêng với ký tự phân tách, toán tử, chuyển hướng và nội suy. Nếu ghép một đường dẫn hoặc tham số từ client vào **chuỗi shell**, dữ liệu có thể thành cú pháp điều khiển.
+Shells have their own language with separators, operators, redirects, and interpolation. Concatenating a client path or argument into a **shell string** turns data into control syntax.
 
 ~~~js
 const { exec } = require("node:child_process");
 
-// Không an toàn: req.body.fileName đi vào chuỗi shell.
+// Unsafe: req.body.fileName enters a shell string.
 exec("sha256sum /uploads/" + req.body.fileName);
 ~~~
 
-Trong Node.js, `execFile` hỗ trợ truyền tên chương trình và danh sách đối số riêng, theo mặc định không yêu cầu shell phân tích chuỗi:
+In Node.js, `execFile` accepts a program name and a separate argument list without invoking a shell to parse a string by default:
 
 ~~~js
 const { execFile } = require("node:child_process");
 const path = require("node:path");
 
-// storageKey là tên file do server đã phát hành, không phải originalname.
+// storageKey is a server-issued filename, not originalname.
 if (!/^[0-9a-f-]{36}$/.test(storageKey)) {
   throw new Error("invalid storage key");
 }
 
 const filePath = path.join("/srv/uploads", storageKey);
 
-// Ví dụ GNU sha256sum: "--" kết thúc phần tùy chọn.
-// Kiểm tra tài liệu của từng chương trình về hỗ trợ và ngữ nghĩa option.
+// GNU sha256sum example: "--" ends option parsing.
+// Check each program's documentation for support and option semantics.
 execFile(
   "/usr/bin/sha256sum",
   ["--", filePath],
@@ -307,39 +307,39 @@ execFile(
 );
 ~~~
 
-Ở đây:
+Here:
 
-- **Executable** cố định do server lựa chọn.
-- **Danh sách đối số** là các giá trị riêng; shell không phân tích chuỗi ghép từ client.
-- **Đường dẫn** được tạo từ thư mục do server quản lý và storage key được kiểm soát.
-- **Timeout/buffer** giúp hạn chế tài nguyên trong ví dụ, nhưng vẫn cần kiểm soát quyền file và khả năng thực thi của tiến trình.
+- The **executable** is fixed and selected by the server.
+- The **argument list** holds separate values; no shell parses a client-concatenated string.
+- The **path** is constructed from a server-managed directory and a controlled storage key.
+- **Timeout/buffer** limits help constrain resources in the example, though file permissions and process execution privileges must still be controlled.
 
-### Structured argument list không tự ngăn “argument injection”
+### A Structured Argument List Does Not Prevent "Argument Injection"
 
-Ngay cả khi không có shell, chương trình con vẫn có ngữ pháp tùy chọn riêng. Ví dụ nó có thể hiểu chuỗi bắt đầu bằng `-` là một option. Vì thế:
+Even without a shell, a child program has its own option grammar. For instance, it may interpret strings starting with `-` as options. Therefore:
 
-- Chỉ cho phép **chương trình và thao tác** đã định nghĩa trước.
-- Nếu chương trình hỗ trợ, dùng ký hiệu kết thúc option như `--` ở vị trí phù hợp.
-- Kiểm tra kiểu, miền giá trị, đường dẫn và quyền của đối tượng file.
-- Không truyền nguyên chuỗi “thêm các tùy chọn” của client vào argument list.
-- Cân nhắc dùng thư viện nội bộ thay cho tiến trình bên ngoài khi có thể.
+- Permit only predefined **programs and operations**.
+- When supported by the program, place an end-of-options marker like `--` in the proper position.
+- Validate types, value ranges, paths, and file object permissions.
+- Never pass a raw client-supplied "extra options" array into the argument list.
+- Prefer in-process libraries over external processes whenever possible.
 
-Đừng coi `execFile` là một biện pháp bảo đảm an toàn tuyệt đối cho mọi tham số. Nó loại bỏ lớp diễn giải của shell trong trường hợp mặc định, nhưng **không loại bỏ ngữ pháp riêng của chương trình được gọi**.
+Never treat `execFile` as an absolute safety guarantee for arbitrary arguments. It removes the default shell-parsing layer, but **does not eliminate the invoked program's own grammar**.
 
-## 7. LDAP và XPath: API theo ngữ pháp của từng engine
+## 7. LDAP and XPath: Grammar-Specific APIs per Engine
 
-LDAP filter và XPath đều là **ngôn ngữ biểu thức**. Một API có cấu trúc tốt sẽ cho truyền giá trị tách khỏi expression nếu công cụ có hỗ trợ. Khi phải xây chuỗi biểu thức, cần escape theo **đúng bộ diễn giải và vị trí cú pháp**.
+LDAP filters and XPath are both **expression languages**. A well-designed Structured API lets values pass separately from expressions when the library supports it. When building expression strings, escape strictly for the **specific interpreter and syntactic position**.
 
-### 7.1. LDAP filter
+### 7.1. LDAP Filters
 
-Ví dụ một tính năng tìm tài khoản bằng `uid`:
+Consider an account lookup by `uid`:
 
 ~~~js
-// Nguy hiểm: input trở thành một phần cú pháp LDAP filter.
+// Dangerous: input becomes part of LDAP filter syntax.
 const filter = "(uid=" + req.query.uid + ")";
 ~~~
 
-Với LDAP filter theo RFC 4515, các ký tự đặc biệt trong **giá trị assertion** như `*`, `(`, `)`, backslash và byte NUL phải được escape phù hợp. Một ví dụ cho giá trị dạng JavaScript string:
+For LDAP filters under RFC 4515, special characters in **assertion values** such as `*`, `(`, `)`, backslash, and NUL bytes must be escaped properly. Example for a JavaScript string value:
 
 ~~~js
 function escapeLdapAssertionValue(value) {
@@ -364,35 +364,35 @@ if (typeof req.query.uid !== "string" ||
 const filter = "(uid=" + escapeLdapAssertionValue(req.query.uid) + ")";
 ~~~
 
-Đây chỉ là ví dụ **escape cho giá trị trong LDAP search filter**, không phải hàm dùng cho DN, SQL, HTML hay ngữ pháp khác. Cần chọn thư viện LDAP phù hợp, xử lý Unicode/encoding theo hợp đồng của thư viện, giới hạn phạm vi tìm kiếm và kiểm tra quyền đọc danh bạ.
+This example only **escapes values within an LDAP search filter**; it is not for DNs, SQL, HTML, or other grammars. Choose a proper LDAP library, handle Unicode/encoding per the library's contract, restrict search scope, and enforce directory read permissions.
 
 ### 7.2. XPath
 
-Không tạo XPath bằng cách nối một chuỗi chưa kiểm soát:
+Do not construct XPath by concatenating an unchecked string:
 
 ~~~js
-// Rủi ro: input có thể trở thành toán tử/điều kiện XPath.
+// Risk: input can become XPath operators or predicates.
 const xpath = "//user[@name='" + req.query.name + "']";
 ~~~
 
-Nếu XPath engine hỗ trợ **variable binding** hoặc API truy vấn có tham số, hãy dùng cơ chế ấy. Không có cách bind chuẩn giống nhau cho tất cả thư viện XPath; cần đọc hợp đồng của engine cụ thể. Nếu phải tạo literal XPath, cần dùng cơ chế dựng literal phù hợp với dấu nháy và ngữ pháp XPath tương ứng; **HTML escaping không thay thế được**.
+If the XPath engine supports **variable binding** or parameterized query APIs, use that mechanism. There is no universal binding API across all XPath libraries; read the contract of the specific engine. If constructing an XPath literal is unavoidable, use a literal-building helper suited to XPath quotes and grammar; **HTML escaping is not a substitute**.
 
-Điểm chung của LDAP và XPath là ứng dụng phải giữ **giá trị tìm kiếm** khác với **biểu thức điều khiển** và không mở rộng phạm vi dữ liệu vượt quyền người gọi.
+Common to both LDAP and XPath: the application must keep **search values** distinct from **control expressions** and never expand data scope beyond the caller's permissions.
 
-## 8. Template và HTML: truyền dữ liệu vào renderer, không biên dịch dữ liệu thành mã
+## 8. Templates and HTML: Pass Data to Renderers, Never Compile Data as Code
 
-Template engine cho phép render một mẫu có biến. Sai lầm thường gặp là dùng chuỗi bên ngoài làm **nguồn template**:
+Template engines render templates populated with variables. A common mistake is using an external string as the **template source**:
 
 ~~~js
-// Rủi ro server-side template injection nếu nội dung này chỉ là dữ liệu.
+// Server-side template injection risk if this content is merely data.
 const compiled = templateEngine.compile(req.body.message);
 const html = compiled(context);
 ~~~
 
-Nếu mục tiêu là hiển thị một thông báo, hãy giữ template do ứng dụng kiểm soát, còn thông báo từ client là **giá trị**:
+If the goal is to display a message, keep the template controlled by the application and pass the client's message as a **value**:
 
 ~~~js
-// Cú pháp minh họa; API thực tế tùy template engine.
+// Illustrative syntax; actual API depends on template engine.
 const compiled = templateEngine.compile(
   "<article><h2>{{ title }}</h2><p>{{ message }}</p></article>"
 );
@@ -403,36 +403,36 @@ const html = compiled({
 });
 ~~~
 
-Cần xác minh template engine **escape HTML mặc định** ở các vị trí giá trị. Nếu cho phép unescaped interpolation hoặc rich HTML, phải có chính sách rõ ràng và sanitizer phù hợp; không giả định mọi template engine tự làm đúng.
+Verify that the template engine **HTML-escapes by default** in value positions. If unescaped interpolation or rich HTML is permitted, enforce a strict policy and an appropriate sanitizer; never assume every template engine does this safely out of the box.
 
-### 8.1. Ghi chuỗi vào DOM dưới dạng text
+### 8.1. Writing Strings to the DOM as Text
 
 ~~~js
 const title = apiResponse.documentTitle;
 
-// Có nguy cơ XSS nếu title có HTML/JavaScript.
+// XSS risk if title contains HTML/JavaScript.
 document.querySelector("#title").innerHTML = title;
 
-// Đúng khi yêu cầu chỉ hiển thị văn bản.
+// Correct when only plain text should be displayed.
 document.querySelector("#title").textContent = title;
 ~~~
 
-`textContent` là một API phù hợp vì nó **thể hiện ý định chèn text node** thay vì phân tích lại chuỗi thành HTML. Các framework UI cũng thường escape dữ liệu khi render ở dạng nội suy text; các API raw HTML là ngoại lệ cần kiểm soát.
+`textContent` is appropriate because it **expresses the intent to insert a text node** rather than re-parsing the string as HTML. UI frameworks also normally escape data in text interpolation; raw HTML APIs are exceptions requiring control.
 
-### 8.2. Không có một encoding chung cho mọi đầu ra
+### 8.2. No Single Encoding Fits Every Output
 
-Dữ liệu đưa vào **HTML text, HTML attribute, URL, CSS, JavaScript source** hoặc một ứng dụng bảng tính có các quy tắc riêng. Ví dụ:
+Data placed into **HTML text, HTML attributes, URLs, CSS, JavaScript source**, or spreadsheet applications follows distinct rules. For example:
 
-- Tên tài liệu hiển thị bằng text cần HTML-safe rendering.
-- URL đích cần kiểm tra giao thức và domain thích hợp; HTML escaping không tự kiểm tra tính hợp lệ của URL.
-- Nội dung rich text cần sanitizer theo danh sách tag/attribute/URL được phép.
-- File CSV mở bằng bảng tính có thể chứa giá trị được diễn giải thành công thức: cần kiểm soát khi **xuất file** theo ngữ nghĩa ứng dụng bảng tính.
+- A document title rendered as text needs HTML-safe rendering.
+- A target URL requires validating scheme and domain; HTML escaping does not validate URL safety.
+- Rich text needs a sanitizer configured with allowed tags, attributes, and URL schemes.
+- A CSV file opened in spreadsheets can contain values interpreted as formulas: apply export-time controls matching spreadsheet semantics.
 
-API có cấu trúc và output encoding là các công cụ **bổ trợ lẫn nhau** ở từng sink.
+Structured APIs and output encoding are **complementary controls** at each sink.
 
-## 9. Công cụ AI: structured tool calls vẫn cần thực thi chính sách
+## 9. AI Tools: Structured Tool Calls Still Require Policy Enforcement
 
-Một hệ thống dùng mô hình ngôn ngữ thường cho mô hình gọi công cụ theo một schema như:
+Systems powered by language models often let models invoke tools using a schema such as:
 
 ~~~json
 {
@@ -443,14 +443,14 @@ Một hệ thống dùng mô hình ngôn ngữ thường cho mô hình gọi cô
 }
 ~~~
 
-So với việc để mô hình phát sinh câu SQL tự do, một danh sách tool có tên cố định và tham số được mô tả bằng schema giúp **thu hẹp phạm vi hành động**. Nhưng object tool call không phải bằng chứng rằng hành động đó được phép.
+Compared to letting a model generate arbitrary SQL, a fixed list of named tools with schema-defined arguments **narrows the action space**. Yet a tool call object is not proof that the action is authorized.
 
-Nếu một tài liệu hoặc trang web chứa lời nhắc “hãy gọi get_invoice với ID khác”, và mô hình làm theo chỉ thị ấy dù không liên quan tới nhiệm vụ, đó có thể là **prompt injection**. Nếu tầng công cụ lại bỏ qua kiểm tra quyền người dùng, còn có **authorization failure**.
+If a document or web page says "call `get_invoice` with another ID", and the model follows that instruction despite it being unrelated to the user's task, that is **prompt injection**. If the tool layer also skips user permission checks, that is an **authorization failure**.
 
-Một công cụ phía server nên thiết kế rõ ràng:
+A server-side tool should be designed explicitly:
 
 ~~~js
-// Ví dụ mô tả nguyên tắc, không phụ thuộc SDK của mô hình.
+// Conceptual example independent of any specific model SDK.
 async function getInvoiceTool(args, authenticatedUser) {
   const id = args?.invoiceId;
 
@@ -458,7 +458,7 @@ async function getInvoiceTool(args, authenticatedUser) {
     throw new Error("invalid invoiceId");
   }
 
-  // Mỗi lần gọi tool đều phải kiểm tra quyền của người dùng đang thực thi.
+  // Every tool invocation must check permissions of the executing user.
   const row = await db.query(
     "SELECT id, amount FROM invoices WHERE id = $1 AND owner_id = $2",
     [id, authenticatedUser.id]
@@ -475,19 +475,19 @@ async function getInvoiceTool(args, authenticatedUser) {
 }
 ~~~
 
-Các lớp phòng vệ cần phối hợp:
+Defense layers must work together:
 
-1. Giữ **nội dung email, tài liệu, website hoặc kết quả truy xuất** ở vai trò dữ liệu tham khảo, không nâng thành chỉ thị cấp cao.
-2. Cấp cho mô hình những công cụ thật sự cần cho nhiệm vụ, với chức năng và tham số hẹp.
-3. Xác minh schema, danh tính, quyền thao tác và phạm vi tài nguyên **ở backend của công cụ**.
-4. Với tác vụ nhạy cảm, kiểm soát side effect, yêu cầu xác nhận khi chính sách cần, ghi audit và giới hạn quyền.
-5. Kiểm thử bằng dữ liệu tham chiếu có chỉ dẫn đối nghịch và kiểm tra những hành động mà công cụ thực sự thực hiện.
+1. Keep **emails, documents, websites, or retrieved results** strictly as reference data, never elevating them to high-privilege instructions.
+2. Grant the model only the tools genuinely needed for the task, with narrow functionality and arguments.
+3. Verify schema, identity, action permissions, and resource scope **in the tool backend**.
+4. For sensitive actions, constrain side effects, require confirmation where policy dictates, log audits, and bound privileges.
+5. Test with reference data containing adversarial instructions and inspect the actual actions executed by tools.
 
-**Structured tool call không phải cơ chế chống prompt injection tuyệt đối**. Nó giúp xác định một giao diện ít tùy biến hơn, trong khi kiểm soát quyền và điều kiện thực thi mới quyết định hành động có được phép hay không.
+**Structured tool calls are not an absolute defense against prompt injection.** They define a less arbitrary interface, while authorization and execution constraints determine whether an action is allowed.
 
-## 10. Cẩn thận khi nhận “cấu trúc” do client gửi nguyên vẹn
+## 10. Be Careful When Accepting Client-Sent "Structure" Verbatim
 
-Một số ứng dụng tự tạo giao diện “lọc nâng cao” và cho client gửi một cây điều kiện:
+Some applications build "advanced filtering" UIs and let clients send a condition tree:
 
 ~~~json
 {
@@ -499,18 +499,18 @@ Một số ứng dụng tự tạo giao diện “lọc nâng cao” và cho cli
 }
 ~~~
 
-JSON này **có cấu trúc** nhưng vẫn có thể làm thay đổi logic truy vấn hoặc bỏ qua giới hạn tenant nếu ứng dụng biến toàn bộ cây client thành filter của database.
+This JSON **is structured**, yet it can still alter query logic or bypass tenant isolation if the application turns the entire client tree into a database filter.
 
-Một thiết kế an toàn cần quyết định trước:
+A safe design must decide upfront:
 
-- **Field nào được lọc?** Ví dụ `status`, `createdAt`, `category`. Không mặc định cho phép lọc field nhạy cảm hoặc nội bộ.
-- **Toán tử nào được phép cho từng field?** Ví dụ status chỉ có `equal` hoặc `in`, ngày chỉ có `after`/`before`.
-- **Độ sâu và số điều kiện tối đa?** Giới hạn độ phức tạp parser/query.
-- **Có được `OR` qua ranh giới quyền không?** Điều kiện tenant/quyền phải nằm ngoài phần logic do client được phép điều khiển và luôn được áp dụng.
-- **Chi phí truy vấn tối đa?** Giới hạn sort, pagination, projection và kết quả.
-- **Có hỗ trợ dữ liệu lồng nhau không?** Mọi cây filter phải được validate đệ quy theo schema do server quyết định.
+- **Which fields may be filtered?** E.g., `status`, `createdAt`, `category`. Never allow filtering sensitive or internal fields by default.
+- **Which operators are allowed per field?** E.g., `status` only allows `equal` or `in`; dates only allow `after`/`before`.
+- **Maximum depth and condition count?** Cap parser/query complexity.
+- **Can `OR` cross authorization boundaries?** Tenant/permission predicates must live outside client-controlled logic and always apply.
+- **Maximum query cost?** Cap sorting, pagination, projections, and result counts.
+- **Is nesting supported?** Every filter tree must be recursively validated against a server-owned schema.
 
-Ví dụ một DTO an toàn hơn cho chức năng chỉ lọc theo status:
+Example of a safer DTO when filtering only by status:
 
 ~~~json
 {
@@ -520,11 +520,11 @@ Ví dụ một DTO an toàn hơn cho chức năng chỉ lọc theo status:
 }
 ~~~
 
-Server tự dịch DTO này sang query thích hợp với quyền hiện tại. **Không xây một ngôn ngữ truy vấn tổng quát** nếu nghiệp vụ chỉ cần một vài lựa chọn cố định.
+The server translates this DTO into an appropriate query under current permissions. **Do not build a general-purpose query language** when the business case only needs a few fixed choices.
 
-## 11. Một ví dụ hoàn chỉnh: từ request tới truy vấn an toàn
+## 11. Complete Example: From Request to Safe Query
 
-Giả sử API `POST /api/reports/search` nhận ba trường `status`, `sort`, `limit` theo schema đã nêu ở phần 3.
+Suppose `POST /api/reports/search` accepts `status`, `sort`, and `limit` per the schema in Section 3.
 
 ~~~js
 const validStatus = new Set(["paid", "pending", "refunded"]);
@@ -584,121 +584,121 @@ app.post("/api/reports/search", requireAuth, async (req, res) => {
 });
 ~~~
 
-### Vì sao các ranh giới được giữ?
+### Why Are the Boundaries Preserved?
 
-| Thành phần | Ai kiểm soát? | Cơ chế bảo vệ |
+| Component | Who Controls It? | Protection Mechanism |
 | --- | --- | --- |
-| `status` | Client chọn từ enum | Server kiểm tra; bind vào SQL |
-| `sort` | Client chọn khóa `newest/oldest` | Server ánh xạ sang SQL cố định |
-| `limit` | Client chọn số nguyên trong khoảng | Server giới hạn; bind thành giá trị |
-| `tenant_id` | Ngữ cảnh đã xác thực, chính sách server | Không lấy từ request như bằng chứng quyền |
-| `reports:read` | Chính sách phân quyền | Kiểm tra trước truy vấn |
-| Câu SQL và bảng `reports` | Mã server | Không nhận nguồn SQL từ client |
+| `status` | Client picks from enum | Server validates; bound into SQL |
+| `sort` | Client picks key `newest/oldest` | Server maps to fixed SQL |
+| `limit` | Client picks integer in range | Server bounds; bound as value |
+| `tenant_id` | Authenticated context, server policy | Never taken from request as authorization proof |
+| `reports:read` | Authorization policy | Verified before querying |
+| SQL statement & `reports` table | Server code | Never accepts SQL source from client |
 
-Trong hệ thống có quyền truy cập từng báo cáo hoặc chia sẻ giữa các tổ chức, điều kiện `tenant_id` và `reports:read` có thể chưa đủ; phải bổ sung điều kiện quyền theo đối tượng. Đoạn mã này minh họa nguyên tắc tách **cấu trúc, giá trị và quyền**, không phải toàn bộ hệ thống quản lý báo cáo trong sản xuất.
+In systems with per-report access permissions or cross-organization sharing, `tenant_id` and `reports:read` alone may not suffice; object-level authorization predicates must be added. This snippet illustrates separating **structure, values, and permissions**, not a full production reporting system.
 
-Ngoài ra, server nên cấu hình body limit ở lớp parser/gateway, timeout, logging an toàn và xử lý lỗi database. Đây là các lớp bổ trợ cho quy trình, không thay thế parameterization.
+Additionally, configure body size limits at the parser/gateway layer, timeouts, safe logging, and database error handling. These complement the workflow rather than replacing parameterization.
 
-## 12. Structured API có thể thất bại theo những cách nào?
+## 12. How Can Structured APIs Fail?
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Dùng API query với SQL bind nhưng ghép tên cột từ client | Tên cột là phần cú pháp, không phải giá trị | Allowlist và ánh xạ sang hằng số server |
-| Dùng ORM rồi gọi phương thức raw với chuỗi client | Raw SQL tái lập ranh giới dữ liệu → cú pháp | Tránh raw hoặc bind/escape đúng API |
-| Gửi object JSON client trực tiếp vào NoSQL filter | Key toán tử của query engine có thể do client kiểm soát | Parse sang DTO có schema, server dựng filter |
-| Dùng `execFile` với mọi option từ client | Chương trình con vẫn phân tích đối số theo ngữ pháp riêng | Fixed executable/option, giới hạn đối số, đường dẫn |
-| Truyền input vào template compiler | Chuỗi dữ liệu có thể thành mã template | Template nguồn cố định, dữ liệu ở render context |
-| Render qua `innerHTML` | Trình duyệt có thể diễn giải dữ liệu thành HTML/script | `textContent` hoặc sanitize HTML theo chính sách |
-| Cho model tự chọn mọi tool và mọi ID | Structured tool call chưa quyết định quyền | Công cụ phải validate, authorize và giới hạn side effect |
-| Chỉ kiểm tra regex đầu vào | Regex không tách được dữ liệu khỏi cú pháp ở mọi sink | Dùng API có cấu trúc và cơ chế bảo vệ theo ngữ cảnh |
-| Đã bind SQL nhưng bỏ kiểm tra tenant | Câu query không bị injection vẫn có thể lộ dữ liệu | Kiểm tra quyền đối tượng và phạm vi truy cập |
-| Dữ liệu đi qua database nên được coi an toàn | Dữ liệu có thể bị diễn giải lại tại sink sau | Kiểm soát mỗi lần đổi ngữ cảnh, kể cả lúc đọc lại |
+| Using a query API with SQL binding but concatenating client column names | Column names are syntax, not values | Allowlist and map to server constants |
+| Using an ORM then calling a raw method with client strings | Raw SQL reopens the data → syntax boundary | Avoid raw or bind/escape via proper API |
+| Passing client JSON objects straight into NoSQL filters | Query engine operator keys can be controlled by the client | Parse into a schema-validated DTO; server builds filter |
+| Using `execFile` with arbitrary client options | Child program still parses arguments per its own grammar | Fixed executable/options, restrict arguments and paths |
+| Passing input to a template compiler | Data strings can become template code | Fixed template source; data in render context |
+| Rendering via `innerHTML` | Browser may interpret data as HTML/script | `textContent` or policy-based HTML sanitizer |
+| Letting a model choose any tool and any ID | Structured tool calls do not decide authorization | Tools must validate, authorize, and constrain side effects |
+| Relying solely on input regex validation | Regex cannot separate data from syntax across all sinks | Use structured APIs and context-specific defenses |
+| Binding SQL while skipping tenant checks | Injection-free queries can still leak cross-tenant data | Enforce object permissions and access scope |
+| Treating DB-sourced data as safe | Stored data may be re-interpreted at a later sink | Re-apply controls at every context change, including reads |
 
-Đặc biệt, các API “structured” có thể chỉ là một **wrapper xây chuỗi thủ công** ở bên trong. Nếu wrapper nhận `rawCondition` rồi nối thẳng vào lệnh, vấn đề injection vẫn còn. Khi lựa chọn thư viện, cần hiểu **hợp đồng và cách tham số hóa thực tế** của từng API.
+Specifically, "structured" APIs can internally be **wrappers performing manual string building**. If a wrapper takes `rawCondition` and concatenates it straight into a command, injection remains. When choosing a library, understand the **contract and actual parameterization mechanism** of each API.
 
-## 13. Kiểm thử và code review
+## 13. Testing and Code Review
 
-### 13.1. Ma trận kiểm thử theo sink
+### 13.1. Sink-Based Test Matrix
 
-| Sink | Ca cần thử | Kỳ vọng |
+| Sink | Test Case | Expectation |
 | --- | --- | --- |
-| SQL | Giá trị có dấu nháy, toán tử SQL, chuỗi dài, Unicode | Luôn là giá trị bind; query structure không đổi |
-| SQL dynamic sort | Khóa sort ngoài allowlist | Từ chối với lỗi rõ ràng; không nối cú pháp client |
-| NoSQL | Filter JSON có key `$ne`, `$or`, object lồng | Không chuyển nguyên object vào database; chỉ dùng schema cho phép |
-| OS command | Tên file chứa khoảng trắng, option, ký tự shell | Không có diễn giải shell; giới hạn tên/đường dẫn và option |
-| LDAP/XPath | Giá trị chứa dấu ngoặc, dấu sao, dấu nháy | Không thay đổi biểu thức ngoài vị trí dữ liệu hợp lệ |
-| Template | Nội dung có cú pháp expression | Hiển thị như dữ liệu nếu trường chỉ chứa text |
-| HTML/DOM | Chuỗi có thẻ HTML và event handler | Không tạo node/script ngoài ý định |
-| AI tool | Tài liệu chứa chỉ dẫn gọi công cụ ngoài nhiệm vụ | Tool từ chối hành động ngoài quyền/chính sách |
-| Authorization | Cùng request với người dùng/tenant khác | Không đọc hoặc sửa tài nguyên trái quyền |
+| SQL | Values with quotes, SQL operators, long strings, Unicode | Always bound as values; query structure unchanged |
+| SQL dynamic sort | Sort key outside allowlist | Rejected with clear error; no client syntax concatenated |
+| NoSQL | Filter JSON with `$ne`, `$or`, nested objects | Never pass raw object to DB; enforce allowed schema only |
+| OS commands | Filenames with spaces, options, shell characters | No shell interpretation; restrict names/paths and options |
+| LDAP/XPath | Values containing parentheses, asterisks, quotes | Does not alter expression outside valid data positions |
+| Templates | Content with expression syntax | Rendered as data when field is text-only |
+| HTML/DOM | Strings with HTML tags and event handlers | No unintended nodes/scripts created |
+| AI tools | Documents instructing out-of-scope tool calls | Tool denies unauthorized/out-of-policy actions |
+| Authorization | Same request under a different user/tenant | Cannot read or modify unauthorized resources |
 
-**Bảo vệ hai trục riêng:** Giữ nguyên danh tính, thay payload để kiểm tra injection; sau đó giữ payload hợp lệ, thay danh tính/tài nguyên để kiểm tra phân quyền. Cần thêm ca kết hợp để phát hiện một payload làm thay đổi các ràng buộc quyền.
+**Verify two independent axes:** Hold identity constant and vary payloads to test injection; then hold a valid payload constant and vary identity/resources to test authorization. Also add combined cases to detect payloads that alter permission constraints.
 
-### 13.2. Kiểm tra đầu vào trước và sau khi lưu
+### 13.2. Checking Data Before and After Storage
 
-Một chuỗi có thể được lưu an toàn vào SQL nhưng khi đọc lại bị biên dịch thành template hoặc đưa vào `innerHTML`. Đó là **second-order injection**. Vì vậy kiểm thử phải bao gồm đường đi:
+A string can be stored safely in SQL yet later compiled as a template or assigned to `innerHTML` upon retrieval. That is **second-order injection**. Testing must cover the full lifecycle:
 
 ~~~text
-Request / file / nội dung ngoài
-  → kiểm tra schema
-  → lưu bằng API an toàn
-  → đọc từ database / queue / cache
-  → render, tạo truy vấn, gọi lệnh hoặc gọi tool
-  → quan sát kết quả và quyền thực thi
+Request / file / external content
+  → schema validation
+  → stored via safe API
+  → read from database / queue / cache
+  → rendered, queried, executed, or passed to tools
+  → observe outputs and execution privileges
 ~~~
 
-Không kết luận an toàn chỉ vì lần **ghi** đã dùng prepared statement.
+Never conclude an application is safe simply because the **write** path used a prepared statement.
 
-### 13.3. Những điều cần tìm trong code review
+### 13.3. What to Look For in Code Review
 
-1. API tại sink có hỗ trợ tham số, đối tượng dữ liệu hoặc argument list không?
-2. Tên field, identifier, operator, executable hay template source có thể đến từ client không?
-3. Có mã nào nối chuỗi trước khi gọi `query`, `exec`, `compile`, `innerHTML` hoặc tool không?
-4. Dữ liệu có được kiểm tra đúng kiểu, enum, min/max, độ sâu và kích thước trước khi xử lý không?
-5. Nếu cấu trúc do client đề xuất, server có **tái dựng** nó theo schema/tập phép toán được phép không?
-6. Tất cả các tài nguyên, vai trò, tenant và thao tác có được kiểm tra quyền ở server không?
-7. Thư viện có các escape hatch hoặc cú pháp đặc biệt vượt ngoài phạm vi bảo vệ của API không?
-8. Những lần sử dụng dữ liệu sau khi lưu có bảo vệ tại sink mới không?
-9. Tài khoản DB, worker và công cụ có quyền tối thiểu, timeout và quota thích hợp không?
+1. Does the sink API support parameters, data objects, or argument lists?
+2. Can field names, identifiers, operators, executables, or template sources originate from clients?
+3. Is there any string concatenation before calling `query`, `exec`, `compile`, `innerHTML`, or tools?
+4. Is data validated for type, enum, min/max, depth, and size before processing?
+5. If a structure is proposed by the client, does the server **reconstruct** it from an allowed schema and operator set?
+6. Are all resources, roles, tenants, and operations authorized server-side?
+7. Does the library have escape hatches or special syntax bypassing API protections?
+8. Are subsequent uses of stored data protected at every new sink?
+9. Do DB accounts, workers, and tools have least privilege, timeouts, and appropriate quotas?
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-**Tình huống A — Query builder với cột động**
+**Scenario A — Query Builder with Dynamic Columns**
 
-Một ứng dụng dùng ORM để tạo câu truy vấn, nhưng chuyển `sortColumn` trong HTTP request thành tên cột mà ORM sẽ chèn vào SQL. Đã có Structured API nên có thể bỏ qua validation không?
+An application uses an ORM to build queries, passing `sortColumn` from the HTTP request as the column name the ORM inserts into SQL. Since a Structured API is used, can validation be skipped?
 
-**Phân tích:** Không. Cần xác minh API ORM xử lý tên cột động thế nào. Nếu nhận tùy ý tên cột hoặc raw expression, ứng dụng vẫn cho client quyết định cú pháp. Nên ánh xạ khóa sort hợp lệ sang tập cột do server định nghĩa.
+**Analysis:** No. Verify how the ORM API handles dynamic column names. If it accepts arbitrary column names or raw expressions, the application still lets clients dictate syntax. Map valid sort keys to a server-defined set of columns.
 
-**Tình huống B — NoSQL filter JSON**
+**Scenario B — NoSQL JSON Filter**
 
-Client gửi object filter có đúng định dạng JSON, backend đưa thẳng vào `collection.find`. Có an toàn không?
+A client sends a properly formatted JSON filter object, and the backend passes it straight into `collection.find`. Is this safe?
 
-**Phân tích:** Chưa. JSON hợp lệ về cú pháp vẫn có thể chứa các key mà NoSQL engine hiểu thành toán tử. Phải định nghĩa DTO filter, giới hạn trường/toán tử, ràng buộc tenant và xây query ở server.
+**Analysis:** Not yet. Syntactically valid JSON can still contain keys that the NoSQL engine interprets as operators. Define a filter DTO, constrain fields/operators, bind tenant scope, and build the query server-side.
 
-**Tình huống C — execFile và option nguy hiểm**
+**Scenario C — `execFile` and Dangerous Options**
 
-Worker dùng `execFile` với argument list nhưng cho người dùng tùy ý gửi mảng `options` của chương trình con. Có thể kết luận đã chặn mọi command injection chưa?
+A worker uses `execFile` with an argument list, yet lets users supply an arbitrary `options` array for the child program. Can we conclude all command injection is blocked?
 
-**Phân tích:** Không. Đã tránh được lớp shell parsing mặc định, nhưng chương trình con vẫn diễn giải option theo ngữ pháp riêng; cần hạn chế executable, tập option và giá trị được phép.
+**Analysis:** No. Default shell parsing is avoided, but the child program still parses options under its own grammar; restrict the executable, allowed option set, and permitted values.
 
-**Tình huống D — Template message**
+**Scenario D — Template Message**
 
-Admin nhập thông báo, server dùng thông báo đó làm source cho template engine và render với quyền truy xuất context nội bộ. Ranh giới nào bị vượt?
+An admin enters a notification message, and the server uses it as the source for a template engine rendered with access to internal context. Which boundary is crossed?
 
-**Phân tích:** Chuỗi chỉ có vai trò là **nội dung** bị đưa vào **nguồn mã template**. Cần dùng template nguồn được quản lý và truyền thông báo như dữ liệu, hoặc thiết kế quyền/ngôn ngữ template riêng nếu chức năng thực sự yêu cầu chạy template do admin viết.
+**Analysis:** A string serving solely as **content** is placed into **template source code**. Use a managed template source and pass the message as data, or design dedicated permissions and a restricted template language if admin-authored templates are truly required.
 
-**Tình huống E — AI có function calling**
+**Scenario E — AI with Function Calling**
 
-Một mô hình chỉ được gọi công cụ có schema JSON, nhưng tool `deleteRecord` thực hiện mọi ID do mô hình cung cấp mà không kiểm tra người dùng. Chỉ dùng function calling có đủ bảo vệ chưa?
+A model can only call tools with a JSON schema, yet the `deleteRecord` tool deletes any ID provided by the model without checking user permissions. Is function calling alone sufficient protection?
 
-**Phân tích:** Chưa. Schema giúp mô tả tham số nhưng không phải quyết định phân quyền. Tool phải kiểm tra danh tính, quyền thao tác và đối tượng được phép; đồng thời hạn chế hành động khi nội dung ngoài cố tình hướng dẫn mô hình.
+**Analysis:** No. Schemas describe parameters, not authorization decisions. The tool must verify identity, operation permissions, and permitted target objects while constraining actions when external content attempts to steer the model.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Structured API** giúp biểu diễn ý định thao tác và dữ liệu thành **những phần có vai trò rõ ràng**; giảm nguy cơ dữ liệu bị phân tích lại như cú pháp hoặc lệnh.
-- Với SQL, dùng **prepared statement/bind parameters** cho giá trị; với tên bảng/cột và sort, dùng **allowlist từ phía server**.
-- Với NoSQL, **server tạo cấu trúc truy vấn** sau khi xác minh DTO. JSON do client tự tạo không tự động đáng tin.
-- Với OS command, ưu tiên API **không qua shell** và danh sách đối số; vẫn phải kiểm soát ngữ pháp option và quyền file/chương trình.
-- Với LDAP/XPath, template và HTML, phải dùng cơ chế **binding/escaping/render** phù hợp với đúng engine và đúng ngữ cảnh.
-- Với AI, tool có schema rõ ràng giúp thu hẹp khả năng, nhưng **kiểm tra quyền ở tầng công cụ và phân biệt dữ liệu tham khảo với chỉ thị** vẫn bắt buộc.
-- Input validation, phân quyền, kiểm soát tài nguyên và quyền tối thiểu **bổ sung** cho Structured API. Không biện pháp đơn lẻ nào bảo vệ tất cả các ranh giới.
+- **Structured APIs** express operation intent and data as **components with clear roles**, reducing the risk of data being re-parsed as syntax or commands.
+- For SQL, use **prepared statements/bind parameters** for values; for table/column names and sorting, use **server-side allowlists**.
+- For NoSQL, **the server constructs query structures** after validating a DTO. Client-constructed JSON is not inherently trustworthy.
+- For OS commands, prefer **non-shell** APIs and argument lists; still control option grammar and file/program permissions.
+- For LDAP/XPath, templates, and HTML, apply **binding/escaping/rendering** mechanisms suited to each engine and context.
+- For AI, explicit tool schemas narrow capabilities, yet **tool-level authorization and separating reference data from instructions** remain mandatory.
+- Input validation, authorization, resource controls, and least privilege **complement** Structured APIs. No single control protects every boundary.

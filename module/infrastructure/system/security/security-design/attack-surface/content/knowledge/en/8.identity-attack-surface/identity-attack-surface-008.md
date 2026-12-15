@@ -1,319 +1,319 @@
-# OAuth callback: điểm tiếp nhận phản hồi xác thực và cấp quyền
+# OAuth callback: receiving authentication and authorization responses
 
-**OAuth callback** là endpoint hoặc URI mà ứng dụng đăng ký để nhận phản hồi từ authorization server sau khi người dùng hoàn tất hoặc từ chối một bước cấp quyền. Trong luồng Authorization Code, trình duyệt được chuyển hướng từ authorization server về callback URI cùng authorization code và giá trị state; ứng dụng dùng code để yêu cầu token qua token endpoint. Khi sử dụng OpenID Connect (OIDC), callback cũng là một phần của luồng đăng nhập và ứng dụng cần xác minh ID token theo các quy tắc của OIDC.
+An **OAuth callback** is the endpoint or URI an application registers to receive responses from an authorization server after a user completes or denies a grant step. In the Authorization Code flow, the browser redirects from the authorization server back to the callback URI with an authorization code and a state value; the application exchanges the code for tokens via the token endpoint. When using OpenID Connect (OIDC), the callback is also part of the login flow, and the application must verify the ID token according to OIDC rules.
 
-Callback là một điểm vào quan trọng trong bề mặt tấn công danh tính. Nó nhận dữ liệu từ trình duyệt sau một luồng đi qua nhiều miền tin cậy: ứng dụng, trình duyệt, identity provider và có thể cả hệ thống quản lý phiên. Nếu ứng dụng xử lý sai state, redirect URI, authorization code hoặc token, kẻ tấn công có thể tìm cách gắn phiên đăng nhập sai người dùng, chiếm liên kết tài khoản, làm lộ code hoặc chuyển người dùng đến đích không mong muốn.
+The callback is a critical entry point in the identity attack surface. It receives browser-delivered data after a flow crossing multiple trust boundaries: the application, browser, identity provider, and potentially session management systems. If an application mishandles state, redirect URIs, authorization codes, or tokens, attackers can attempt to bind sessions to the wrong user, hijack account links, expose codes, or redirect users to unintended destinations.
 
-OAuth 2.0 là framework ủy quyền; bản thân OAuth không định nghĩa cách xác thực người dùng cuối. Khi ứng dụng cần đăng nhập người dùng, thường sử dụng OpenID Connect trên OAuth 2.0. Cần phân biệt access token dùng để gọi resource server với ID token dùng để cung cấp thông tin xác thực theo OIDC. Không được xem hai loại token này là thay thế cho nhau.
+OAuth 2.0 is an authorization framework; OAuth itself does not define end-user authentication. When an application needs user sign-in, OpenID Connect is typically layered atop OAuth 2.0. Distinguish between an access token used to call resource servers and an ID token providing OIDC authentication details. Never treat these two token types as interchangeable.
 
-## Callback nằm ở đâu trong luồng OAuth?
+## Where does the callback sit in the OAuth flow?
 
-Trong Authorization Code flow, ứng dụng chuyển người dùng đến authorization endpoint của nhà cung cấp danh tính hoặc authorization server. Sau khi người dùng đăng nhập và đồng ý cấp quyền (nếu cần), authorization server chuyển trình duyệt về redirect URI đã đăng ký. Callback nhận phản hồi, kiểm tra tính liên kết với giao dịch đã khởi tạo, rồi đổi code lấy token qua một kết nối phía máy chủ hoặc qua client phù hợp với loại ứng dụng.
+In the Authorization Code flow, the application directs the user to the authorization endpoint of an identity provider or authorization server. After the user logs in and grants consent (if required), the authorization server redirects the browser back to the registered redirect URI. The callback receives the response, verifies correlation with the initiated transaction, and exchanges the code for tokens via a server-side connection or client flow suited to the application type.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng / trình duyệt
-    participant C as Ứng dụng client
-    participant AS as Authorization server
-    participant T as Token endpoint
-    U->>C: Mở chức năng đăng nhập
-    C->>C: Tạo state, PKCE verifier và nonce nếu dùng OIDC
-    C-->>U: Chuyển hướng đến authorization endpoint
-    U->>AS: Yêu cầu authorization
-    AS->>U: Đăng nhập và consent
-    AS-->>U: Redirect về callback với code và state
-    U->>C: Gửi request đến callback
-    C->>C: Kiểm tra state và giao dịch đang chờ
-    C->>T: Đổi code bằng verifier và client authentication phù hợp
+    participant U as User / Browser
+    participant C as Client Application
+    participant AS as Authorization Server
+    participant T as Token Endpoint
+    U->>C: Open login feature
+    C->>C: Generate state, PKCE verifier, and nonce if using OIDC
+    C-->>U: Redirect to authorization endpoint
+    U->>AS: Authorization request
+    AS->>U: Login and consent
+    AS-->>U: Redirect to callback with code and state
+    U->>C: Send request to callback
+    C->>C: Validate state and pending transaction
+    C->>T: Exchange code with verifier and appropriate client auth
     T-->>C: Token response
-    C->>C: Xác minh token / nonce theo OIDC nếu áp dụng
-    C->>C: Tạo phiên ứng dụng mới
-    C-->>U: Chuyển đến trang nội bộ đã được xác định
+    C->>C: Verify token / nonce per OIDC if applicable
+    C->>C: Create new application session
+    C-->>U: Redirect to defined internal page
 ~~~
 
-Các bước có thể khác nhau theo loại client:
+Steps vary by client type:
 
-- **Ứng dụng web phía máy chủ (confidential client):** server giữ client credential, nhận callback và đổi code ở backend. Client secret phải được bảo vệ trong secret manager hoặc cơ chế quản lý bí mật phù hợp.
-- **Ứng dụng SPA (public client):** không thể giữ client secret an toàn trong mã chạy trên trình duyệt. Cần dùng Authorization Code với PKCE và cấu hình redirect URI dành cho SPA theo hướng dẫn của authorization server.
-- **Ứng dụng di động (public client):** thường dùng PKCE và redirect URI phù hợp như verified app link/universal link hoặc custom scheme được đăng ký. Cần bảo vệ liên kết giữa callback và ứng dụng dự kiến nhận nó.
+- **Server-side web application (confidential client):** the server holds client credentials, receives the callback, and exchanges the code on the backend. Client secrets must be protected in a secret manager or suitable secrets mechanism.
+- **SPA application (public client):** cannot securely store a client secret in browser-executed code. Must use Authorization Code with PKCE and configure SPA redirect URIs per the authorization server's guidance.
+- **Mobile application (public client):** typically uses PKCE and suitable redirect URIs such as verified app links/universal links or registered custom schemes. Protect the binding between the callback and the intended receiving app.
 
-Không nên sử dụng Implicit flow cho ứng dụng mới. Với các luồng hiện đại, Authorization Code cùng PKCE là lựa chọn phổ biến cho cả public client và confidential client.
+Do not use the Implicit flow for new applications. For modern flows, Authorization Code with PKCE is the standard choice for both public and confidential clients.
 
-## Những thành phần cần kiểm kê quanh callback
+## Components to inventory around the callback
 
-Callback không chỉ là một đường dẫn. Cần kiểm kê các thành phần có thể ảnh hưởng đến việc nhận và xử lý phản hồi.
+A callback is more than a single path. Inventory every component that affects receiving and processing responses.
 
-| Thành phần | Ví dụ | Câu hỏi cần trả lời |
+| Component | Example | Questions to answer |
 |---|---|---|
-| Client application | Web app, SPA, mobile app, desktop app | Ứng dụng thuộc nhóm nào? Ai sở hữu và vận hành? |
-| Redirect URI | https://app.example.com/auth/callback | URI chính xác nào được đăng ký? Có môi trường riêng không? |
-| Authorization endpoint | Endpoint bắt đầu luồng cấp quyền | Issuer nào được tin cậy? Client có dùng đúng endpoint không? |
-| Callback route | Route nhận code, state hoặc error | Route có được công khai đúng mục đích và chỉ nhận phản hồi phù hợp không? |
-| Token endpoint | Endpoint đổi code lấy token | Kết nối TLS, client authentication và PKCE được xử lý thế nào? |
-| State transaction | Bản ghi giao dịch đăng nhập đang chờ | State được tạo, ràng buộc với trình duyệt và dùng một lần ra sao? |
-| PKCE verifier | Bí mật tạm thời của giao dịch | Verifier được lưu ở đâu, sống bao lâu và có bị lộ qua log không? |
-| OIDC nonce | Giá trị liên kết ID token với yêu cầu đăng nhập | Nonce có được kiểm tra trong ID token không? |
-| Session store | Cookie, session database hoặc token session | Phiên mới được tạo và thu hồi như thế nào? |
-| Post-login destination | Trang người dùng được chuyển đến sau callback | Đích đến có được giới hạn để tránh open redirect không? |
-| Audit và telemetry | Log đăng nhập, lỗi callback, token exchange | Có thể truy vết mà không ghi code, token hoặc secret không? |
+| Client application | Web app, SPA, mobile app, desktop app | Which category does the app belong to? Who owns and operates it? |
+| Redirect URI | https://app.example.com/auth/callback | Which exact URIs are registered? Are environments separated? |
+| Authorization endpoint | Endpoint starting the grant flow | Which issuer is trusted? Does the client use the exact endpoint? |
+| Callback route | Route receiving code, state, or error | Is the route intentionally exposed and accepting only valid responses? |
+| Token endpoint | Endpoint exchanging code for tokens | How are TLS, client auth, and PKCE handled? |
+| State transaction | Pending login transaction record | How is state generated, bound to the browser, and made single-use? |
+| PKCE verifier | Temporary transaction secret | Where is the verifier stored, how long does it live, and is it excluded from logs? |
+| OIDC nonce | Value binding ID token to login request | Is the nonce validated inside the ID token? |
+| Session store | Cookies, session database, or token session | How are new sessions created and revoked? |
+| Post-login destination | Page the user reaches after callback | Are destinations constrained to prevent open redirects? |
+| Audit and telemetry | Login logs, callback errors, token exchange | Can we trace events without logging codes, tokens, or secrets? |
 
-Một ứng dụng có thể đăng ký nhiều callback URI cho development, staging, production hoặc nhiều client khác nhau. Mỗi URI cần có mục đích và chủ sở hữu rõ ràng. Không dùng callback production chung cho môi trường thử nghiệm nếu điều đó làm mờ ranh giới giữa client, dữ liệu và phiên.
+An application may register multiple callback URIs across development, staging, production, or multiple clients. Every URI requires a clear purpose and owner. Avoid sharing production callbacks with test environments if doing so blurs boundaries across clients, data, and sessions.
 
-## Vai trò của redirect URI
+## Role of the redirect URI
 
-Redirect URI là địa chỉ mà authorization server được phép chuyển trình duyệt về sau khi xử lý yêu cầu. Authorization server cần so khớp URI nhận được với URI đã đăng ký theo quy tắc chính xác của nền tảng và đặc tả áp dụng. Việc so khớp lỏng lẻo, wildcard quá rộng hoặc cho phép client tự chỉ định đích có thể tạo điều kiện cho authorization response bị chuyển đến nơi không mong muốn.
+The redirect URI is the address to which the authorization server is permitted to redirect the browser after processing the request. The authorization server must match the received URI against registered URIs using exact platform and specification rules. Loose matching, overly broad wildcards, or letting clients specify arbitrary destinations can cause authorization responses to be delivered to unintended places.
 
-Các nguyên tắc cần kiểm tra:
+Principles to verify:
 
-- Đăng ký redirect URI cụ thể, có scheme, hostname, port và path phù hợp; tránh wildcard nếu không thực sự cần.
-- Dùng HTTPS cho callback web trong môi trường thực tế, ngoại trừ các trường hợp loopback được đặc tả cho ứng dụng native.
-- Không nhận một URL callback tùy ý từ query parameter rồi chuyển authorization response đến đó.
-- Tách redirect URI theo client và môi trường khi cần, tránh dùng một URI chung cho nhiều hệ thống có mức tin cậy khác nhau.
-- Kiểm soát thay đổi danh sách redirect URI tại control plane của identity provider.
-- Khi ngừng một ứng dụng hoặc môi trường, gỡ callback URI không còn cần thiết và thu hồi credential liên quan.
+- Register specific redirect URIs specifying scheme, hostname, port, and path; avoid wildcards unless strictly necessary.
+- Require HTTPS for web callbacks in real environments, excluding specified loopback cases for native apps.
+- Never accept an arbitrary callback URL from a query parameter and send the authorization response there.
+- Separate redirect URIs per client and environment where needed; avoid sharing one URI across systems with differing trust levels.
+- Govern modifications to the redirect URI list in the identity provider's control plane.
+- When retiring an app or environment, remove obsolete callback URIs and revoke associated credentials.
 
-Redirect URI được kiểm tra tại authorization server không đồng nghĩa ứng dụng đã an toàn với mọi điều hướng sau đăng nhập. Ứng dụng vẫn cần kiểm tra tham số return URL hoặc destination nội bộ. Nếu cho phép chuyển hướng đến địa chỉ do người dùng kiểm soát, callback có thể trở thành mắt xích trong một open redirect.
+Redirect URI validation at the authorization server does not make the app safe against all post-login navigation flaws. The app must still validate return URL or internal destination parameters. Allowing redirects to user-controlled addresses turns the callback into a link in an open redirect chain.
 
-## State: liên kết callback với giao dịch do ứng dụng khởi tạo
+## State: binding the callback to the app-initiated transaction
 
-Giá trị **state** được client tạo trước khi chuyển người dùng đến authorization server và gửi lại trong authorization request. Authorization server trả lại giá trị này trong authorization response. Ứng dụng so sánh state nhận được với giao dịch đang chờ do chính ứng dụng tạo.
+The **state** value is generated by the client before redirecting the user to the authorization server and sent in the authorization request. The authorization server echoes this value in the authorization response. The application compares the returned state against the pending transaction it initiated.
 
-State giúp chống giả mạo request và liên kết response với phiên trình duyệt đã khởi tạo luồng đăng nhập. Một cách triển khai thường dùng là tạo giá trị ngẫu nhiên, khó đoán, thời hạn ngắn và chỉ dùng một lần; lưu bản ghi giao dịch phía server hoặc trong vùng lưu trữ an toàn gắn với trình duyệt; sau đó kiểm tra và tiêu thụ bản ghi khi callback đến.
+State prevents request forgery and binds the response to the browser session that started the login flow. A common implementation generates an unpredictable, short-lived, single-use random value; stores the transaction record server-side or in secure browser-bound storage; and verifies and consumes the record upon callback arrival.
 
-Những điểm cần chú ý:
+Points to watch:
 
-- State phải được tạo bằng bộ sinh số ngẫu nhiên mật mã phù hợp.
-- Không dùng giá trị cố định, tuần tự hoặc dễ đoán.
-- State cần được ràng buộc với browser session hoặc transaction cụ thể.
-- So sánh chính xác state trước khi xử lý code hoặc error response.
-- Từ chối state thiếu, sai, hết hạn hoặc đã được sử dụng.
-- Xóa/đánh dấu giao dịch đã tiêu thụ để ngăn replay.
-- Không đưa dữ liệu nhạy cảm trực tiếp vào state; nếu cần mang ngữ cảnh, dùng một mã tham chiếu ngẫu nhiên đến dữ liệu phía server.
+- State must be generated using an appropriate cryptographic RNG.
+- Never use static, sequential, or predictable values.
+- State must bind to a specific browser session or transaction.
+- Match state strictly before processing codes or error responses.
+- Reject missing, mismatched, expired, or already-used state.
+- Delete or mark consumed transactions to prevent replay.
+- Never put sensitive data directly inside state; if context is needed, use a random reference ID pointing to server-side data.
 
-Không nên chỉ kiểm tra rằng tham số state có tồn tại. Giá trị trả về phải khớp với giao dịch đã được tạo trước đó và chưa được sử dụng.
+Merely checking that a state parameter exists is insufficient. The returned value must match a previously created, unconsumed transaction.
 
-## PKCE: bảo vệ authorization code
+## PKCE: protecting the authorization code
 
-**Proof Key for Code Exchange (PKCE)** bổ sung một cơ chế chứng minh rằng client đổi code chính là client đã khởi tạo authorization request. Client tạo một code verifier ngẫu nhiên, sau đó tạo code challenge từ verifier và gửi challenge trong authorization request. Khi đổi code tại token endpoint, client gửi verifier; authorization server kiểm tra verifier khớp với challenge đã lưu.
+**Proof Key for Code Exchange (PKCE)** adds proof that the client exchanging the code is the exact client that initiated the authorization request. The client generates a random code verifier, derives a code challenge from the verifier, and sends the challenge in the authorization request. When redeeming the code at the token endpoint, the client sends the verifier; the authorization server checks that the verifier matches the stored challenge.
 
-Với phương thức S256, code challenge được tạo bằng cách băm SHA-256 verifier rồi mã hóa Base64URL không padding. Không nên dùng phương thức plain khi S256 được hỗ trợ.
+With the S256 method, the code challenge is computed by SHA-256 hashing the verifier and Base64URL-encoding without padding. Do not use the `plain` method when S256 is supported.
 
-PKCE đặc biệt quan trọng với public client vì chúng không thể giữ client secret an toàn. PKCE cũng là lớp bảo vệ hữu ích cho confidential client. Tuy nhiên, PKCE không thay thế state, redirect URI validation, token validation hoặc kiểm tra phiên.
+PKCE is especially vital for public clients because they cannot hold client secrets safely. PKCE also provides valuable defense-in-depth for confidential clients. However, PKCE does not replace state, redirect URI validation, token validation, or session checks.
 
-Các điểm cần kiểm kê:
+Items to inventory:
 
-- Client có tạo verifier mới cho mỗi giao dịch không?
-- Verifier có đủ độ ngẫu nhiên và nằm trong thời hạn giao dịch không?
-- Challenge method có dùng S256 không?
-- Verifier có được bảo vệ khỏi log, analytics, URL và script không tin cậy không?
-- Authorization server có bắt buộc kiểm tra PKCE cho client phù hợp không?
-- Code có bị ràng buộc với client, redirect URI và PKCE transaction không?
+- Does the client generate a fresh verifier per transaction?
+- Does the verifier have sufficient randomness and stay within transaction lifetime?
+- Does the challenge method enforce S256?
+- Is the verifier protected from logs, analytics, URLs, and untrusted scripts?
+- Does the authorization server require PKCE for eligible clients?
+- Is the code bound to the client, redirect URI, and PKCE transaction?
 
-## Nonce và xác minh OpenID Connect
+## Nonce and OpenID Connect validation
 
-Khi dùng OIDC, client có thể gửi **nonce** trong authentication request. Authorization server đưa nonce tương ứng vào ID token; client so sánh giá trị nhận được với nonce đã tạo để liên kết ID token với giao dịch đăng nhập. Nonce giúp giảm nguy cơ phát lại ID token trong ngữ cảnh khác.
+When using OIDC, the client can send a **nonce** in the authentication request. The authorization server embeds that nonce in the ID token; the client compares the received value against its generated nonce to bind the ID token to the login transaction. Nonce mitigates ID token replay in other contexts.
 
-Khi nhận ID token, client cần xác minh theo OIDC, bao gồm:
+Upon receiving an ID token, the client must validate per OIDC, including:
 
-- Chữ ký token dựa trên khóa tin cậy của issuer và thuật toán được chấp nhận.
-- Issuer (iss) khớp với issuer đã cấu hình và được tin cậy.
-- Audience (aud) chứa client ID của ứng dụng; kiểm tra azp khi áp dụng, đặc biệt khi có nhiều audience.
-- Thời hạn exp và các điều kiện thời gian liên quan.
-- Nonce khớp với nonce của giao dịch nếu đã gửi.
-- Các claim bắt buộc và quy tắc bổ sung theo loại flow hoặc yêu cầu ứng dụng.
+- Token signature against trusted issuer keys and accepted algorithms.
+- Issuer (`iss`) matches the configured trusted issuer.
+- Audience (`aud`) includes the app's client ID; validate `azp` when applicable, especially with multiple audiences.
+- Expiration (`exp`) and relevant timing conditions.
+- Nonce matches the transaction's nonce if sent.
+- Required claims and extra rules per flow type or app requirements.
 
-Không chỉ giải mã JWT rồi tin nội dung. Giải mã không xác minh chữ ký. Cũng không dùng access token như bằng chứng đăng nhập người dùng nếu ứng dụng cần xác minh danh tính theo OIDC. Access token được phát hành để resource server kiểm tra và cần được xử lý theo audience, scope và định dạng do authorization server quy định.
+Never merely decode a JWT and trust its payload. Decoding does not verify the signature. Nor should access tokens be used as proof of user login when OIDC identity verification is required. Access tokens are issued for resource servers to inspect and must be handled per audience, scope, and format defined by the authorization server.
 
-Với OAuth 2.0 không dùng OIDC, không có ID token hay nonce theo OIDC. Client vẫn cần kiểm tra state, PKCE và các điều kiện của authorization response; token được sử dụng theo mục đích và quy tắc của resource server.
+For plain OAuth 2.0 without OIDC, there is no OIDC ID token or nonce. Clients must still validate state, PKCE, and authorization response conditions; tokens are used per resource server rules and purpose.
 
-## Xác minh issuer và phòng chống authorization server mix-up
+## Issuer verification and preventing authorization server mix-up
 
-Ứng dụng có thể hỗ trợ nhiều identity provider hoặc authorization server. Nếu callback không xác định chính xác authorization server đã khởi tạo giao dịch, một response có thể bị gửi nhầm đến client hoặc token endpoint của issuer khác. Đây là dạng rủi ro thường được gọi là authorization server mix-up.
+Applications may support multiple identity providers or authorization servers. If the callback fails to identify which authorization server initiated the transaction, a response can be misdirected to the client or token endpoint of a different issuer. This risk is commonly called authorization server mix-up.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Lưu issuer và cấu hình endpoint cùng transaction khi bắt đầu luồng.
-- Chỉ chấp nhận response thuộc issuer đã chọn cho giao dịch đó.
-- Dùng cơ chế issuer identification trong authorization response nếu authorization server hỗ trợ, theo đặc tả phù hợp.
-- Có thể dùng redirect URI riêng cho từng issuer khi kiến trúc và đặc tả yêu cầu.
-- Không chọn token endpoint dựa trên dữ liệu không được xác minh từ callback.
-- Xác minh issuer trong ID token khi dùng OIDC.
+- Store the issuer and endpoint configuration with the transaction when starting the flow.
+- Accept responses only from the issuer selected for that transaction.
+- Use issuer identification mechanisms in authorization responses if supported by the authorization server, per applicable specifications.
+- Use distinct redirect URIs per issuer when architecture and specs require.
+- Never choose a token endpoint based on unverified callback data.
+- Verify issuer inside the ID token when using OIDC.
 
-Không để một tham số do trình duyệt gửi quyết định tùy ý nơi ứng dụng gửi authorization code. Token exchange phải dùng endpoint được xác định từ cấu hình tin cậy và transaction đã khởi tạo.
+Never let a browser-sent parameter arbitrarily dictate where the app sends an authorization code. Token exchange must use endpoints resolved from trusted configuration and the initiated transaction.
 
-## Xử lý authorization code và token response
+## Handling authorization codes and token responses
 
-Authorization code là thông tin tạm thời để đổi token. Code thường có thời hạn ngắn, dùng một lần và được ràng buộc với client cùng redirect URI theo triển khai của authorization server. Dù code không phải access token, việc lộ code vẫn có thể gây rủi ro nếu kẻ khác có thể hoàn tất token exchange.
+The authorization code is a temporary credential exchanged for tokens. Codes are typically short-lived, single-use, and bound to the client and redirect URI per the authorization server's implementation. Even though a code is not an access token, exposing it creates risk if another party can complete the token exchange.
 
-Khi xử lý callback:
+When processing the callback:
 
-1. Xác định transaction đang chờ và kiểm tra state.
-2. Kiểm tra response đến từ issuer và redirect URI dự kiến.
-3. Nếu response chứa error, xử lý lỗi theo transaction hợp lệ và không giả định người dùng đã đăng nhập.
-4. Nếu response chứa code, đổi code tại token endpoint bằng PKCE verifier và client authentication phù hợp với loại client.
-5. Kiểm tra token response và xác minh ID token nếu dùng OIDC.
-6. Chỉ sau khi xác minh thành công mới tạo phiên ứng dụng đã đăng nhập.
-7. Đánh dấu transaction đã sử dụng và xóa dữ liệu tạm thời.
+1. Locate the pending transaction and validate state.
+2. Verify the response comes from the expected issuer and redirect URI.
+3. If the response contains an error, handle it under the valid transaction without assuming login succeeded.
+4. If the response contains a code, exchange it at the token endpoint using the PKCE verifier and client authentication appropriate to the client type.
+5. Inspect the token response and verify the ID token if using OIDC.
+6. Only after verification succeeds, create the logged-in application session.
+7. Mark the transaction consumed and purge temporary data.
 
-Token endpoint phải được gọi qua TLS. Confidential client cần bảo vệ client secret hoặc phương thức client authentication tương ứng. Public client không được nhúng client secret cố định trong ứng dụng phân phối cho người dùng. Không gửi code hoặc token qua dịch vụ phân tích, URL chuyển hướng ngoài dự kiến hoặc log.
+Token endpoints must be called over TLS. Confidential clients must protect client secrets or equivalent client authentication credentials. Public clients must never embed static client secrets in user-distributed apps. Never send codes or tokens to analytics services, unintended redirect URLs, or logs.
 
-## Các rủi ro thường gặp ở OAuth callback
+## Common risks at OAuth callbacks
 
-| Rủi ro | Nguyên nhân | Kiểm soát cần có |
+| Risk | Cause | Required control |
 |---|---|---|
-| Login CSRF | Callback chấp nhận response không gắn với giao dịch do trình duyệt hiện tại khởi tạo | State ngẫu nhiên, ràng buộc với browser transaction và kiểm tra một lần |
-| Authorization code injection | Code từ một giao dịch hoặc client khác bị đưa vào callback | State, PKCE, client/redirect binding và issuer validation |
-| PKCE downgrade hoặc thiếu PKCE | Client không yêu cầu challenge hoặc chấp nhận verifier không phù hợp | Bắt buộc PKCE với public client, dùng S256 và kiểm thử negative case |
-| Open redirect | Tham số return URL cho phép chuyển người dùng đến domain không tin cậy | Chỉ cho phép route nội bộ hoặc allowlist đích đã xác minh |
-| Redirect URI mismatch | Callback được đăng ký quá rộng hoặc ứng dụng dùng URI khác với transaction | So khớp redirect URI chính xác và tách theo client/môi trường |
-| Authorization server mix-up | Response của issuer khác bị xử lý như giao dịch hiện tại | Ràng buộc issuer với transaction, kiểm tra issuer response/ID token |
-| Token hoặc code leakage | Code, token, state hoặc verifier xuất hiện trong log, history, referrer hay telemetry | Redaction, hạn chế lưu URL, Referrer-Policy và xử lý callback tối thiểu |
-| Replay | Callback hoặc code đã xử lý được gửi lại | Code dùng một lần, transaction state một lần, chống replay và xử lý idempotent |
-| Session fixation | Ứng dụng giữ nguyên session ID trước và sau đăng nhập | Tạo/rotate session ID sau xác thực thành công |
-| Account linking sai | Ứng dụng liên kết tài khoản bên ngoài mà không xác minh đúng chủ thể và ý định | Xác thực lại tài khoản hiện tại, kiểm tra issuer/subject và yêu cầu xác nhận phù hợp |
-| Error handling yếu | Error response làm lộ thông tin hoặc bị coi là đăng nhập thành công | Kiểm tra state, xử lý error riêng, thông báo tối thiểu và log an toàn |
+| Login CSRF | Callback accepts responses unbound to a transaction initiated by the current browser | Random state bound to browser transaction and single-use validation |
+| Authorization code injection | Code from another transaction or client is injected into the callback | State, PKCE, client/redirect binding, and issuer validation |
+| PKCE downgrade or missing PKCE | Client skips challenge or accepts mismatched verifier | Mandate PKCE for public clients, enforce S256, and test negative cases |
+| Open redirect | Return URL parameter lets users redirect to untrusted domains | Permit only internal routes or verified destination allowlists |
+| Redirect URI mismatch | Overly broad registered callback or app uses a URI differing from transaction | Exact redirect URI matching and isolation per client/environment |
+| Authorization server mix-up | Response from another issuer processed under current transaction | Bind issuer to transaction; validate issuer response/ID token |
+| Token or code leakage | Code, token, state, or verifier appears in logs, history, referrers, or telemetry | Redaction, minimizing URL retention, Referrer-Policy, and minimal callback handling |
+| Replay | Already-processed callback or code resubmitted | Single-use codes, single-use transaction state, anti-replay, and idempotent handling |
+| Session fixation | App retains same session ID before and after login | Generate/rotate session ID upon successful authentication |
+| Faulty account linking | App links external account without verifying subject and intent | Re-authenticate current account, validate issuer/subject, and require confirmation |
+| Weak error handling | Error response leaks info or gets treated as successful login | Validate state, handle errors separately, minimal messages, and safe logging |
 
-Không phải mọi lỗi callback đều có thể khai thác độc lập. Cần xem xét cách ứng dụng lưu transaction, loại client, cơ chế của authorization server, phiên hiện tại và tài sản mà phiên có thể truy cập.
+Not every callback bug is independently exploitable. Evaluate how the app stores transactions, client type, authorization server mechanics, active sessions, and accessible assets.
 
-## Thiết kế bản ghi OAuth callback inventory
+## Designing an OAuth callback inventory record
 
-Callback nên có bản ghi riêng trong inventory danh tính hoặc liên kết với application/client record.
+Callbacks should have dedicated records in the identity inventory or link to application/client records.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Callback ID | Định danh ổn định của callback |
-| Client ID | Định danh OAuth/OIDC client, không ghi client secret |
-| Application owner | Nhóm nghiệp vụ và nhóm kỹ thuật chịu trách nhiệm |
-| Client type | Confidential web, SPA, native/mobile hoặc loại khác |
-| Issuer | Authorization server/IdP được tin cậy |
-| Authorization endpoint | Endpoint bắt đầu authorization request |
-| Token endpoint | Endpoint đổi code lấy token |
-| Redirect URI | URI chính xác đã đăng ký theo môi trường |
-| Flow và response mode | Authorization Code, PKCE, OIDC; query hoặc form_post nếu áp dụng |
-| State handling | Nguồn ngẫu nhiên, nơi lưu transaction, TTL và quy tắc dùng một lần |
-| PKCE | Challenge method, nơi lưu verifier và chính sách bắt buộc |
-| OIDC nonce | Cách tạo, lưu và xác minh nonce |
-| Token validation | Chữ ký, issuer, audience, expiry, nonce và claim |
-| Session handling | Tạo mới, rotate, cookie, logout và thu hồi |
-| Post-login destination | Quy tắc cho phép route đích sau callback |
-| Logging | Sự kiện, redaction, retention và quyền truy cập |
-| Lifecycle | Active, migration, deprecated hoặc retired |
-| Last verified | Thời điểm kiểm tra và bằng chứng |
+| Callback ID | Stable identifier of the callback |
+| Client ID | OAuth/OIDC client identifier; never record client secrets |
+| Application owner | Accountable business and technical teams |
+| Client type | Confidential web, SPA, native/mobile, or other |
+| Issuer | Trusted authorization server/IdP |
+| Authorization endpoint | Endpoint initiating authorization requests |
+| Token endpoint | Endpoint exchanging codes for tokens |
+| Redirect URI | Exact registered URI per environment |
+| Flow and response mode | Authorization Code, PKCE, OIDC; query or form_post if applicable |
+| State handling | Random source, transaction store, TTL, and single-use rules |
+| PKCE | Challenge method, verifier storage, and enforcement policy |
+| OIDC nonce | How nonce is generated, stored, and verified |
+| Token validation | Signature, issuer, audience, expiry, nonce, and claims |
+| Session handling | Creation, rotation, cookies, logout, and revocation |
+| Post-login destination | Rules governing allowed destinations after callback |
+| Logging | Events, redaction, retention, and access controls |
+| Lifecycle | Active, migration, deprecated, or retired |
+| Last verified | Timestamp and evidence of verification |
 
-Không lưu access token, refresh token, ID token, authorization code, client secret, PKCE verifier hoặc private key vào inventory. Chỉ lưu metadata, chính sách và tham chiếu đến hệ thống quản lý bí mật phù hợp.
+Never store access tokens, refresh tokens, ID tokens, authorization codes, client secrets, PKCE verifiers, or private keys in the inventory. Store only metadata, policies, and references to appropriate secrets management systems.
 
-## Quy trình kiểm kê và xác minh OAuth callback
+## Process to inventory and verify OAuth callbacks
 
-### 1. Xác định phạm vi ứng dụng và issuer
+### 1. Define application and issuer scope
 
-Liệt kê ứng dụng, môi trường, client ID, issuer, tenant và callback URI được sử dụng. Phân biệt ứng dụng web phía server, SPA, mobile và tích hợp đối tác. Xác nhận quyền quản trị cấu hình tại IdP và nhóm chịu trách nhiệm ứng dụng.
+List apps, environments, client IDs, issuers, tenants, and used callback URIs. Distinguish server-side web apps, SPAs, mobile apps, and partner integrations. Confirm IdP configuration admin rights and accountable app teams.
 
-### 2. Thu thập cấu hình đăng ký
+### 2. Collect registration configuration
 
-Đối chiếu danh sách redirect URI, grant type, response type, client authentication, PKCE requirement, scope, consent và endpoint discovery. Lấy dữ liệu từ nguồn quản trị chính thức của IdP và cấu hình ứng dụng. Ghi ngày thu thập và môi trường.
+Cross-check redirect URI lists, grant types, response types, client authentication, PKCE requirements, scopes, consent, and discovery endpoints. Pull data from authoritative IdP admin sources and app configs. Record collection date and environment.
 
-### 3. Lần theo transaction từ lúc bắt đầu đến callback
+### 3. Trace transactions from start to callback
 
-Xác định nơi tạo state, PKCE verifier và nonce; cách lưu chúng; TTL; cách liên kết với browser session; và hành vi khi người dùng mở nhiều tab hoặc khởi tạo nhiều giao dịch đồng thời. Đảm bảo mỗi transaction có dữ liệu riêng và không ghi đè lẫn nhau.
+Identify where state, PKCE verifier, and nonce are generated; how they are stored; TTLs; how they bind to browser sessions; and behavior when users open multiple tabs or concurrent transactions. Ensure each transaction keeps isolated data without overwriting others.
 
-### 4. Kiểm tra redirect và issuer binding
+### 4. Check redirect and issuer binding
 
-Xác minh URI được gửi trong authorization request khớp chính xác với URI đã đăng ký và được lưu trong transaction. Kiểm tra issuer nào đã khởi tạo giao dịch và token endpoint nào sẽ được dùng. Kiểm tra mọi tham số đích sau đăng nhập có giới hạn phù hợp.
+Verify the URI sent in authorization requests matches registered URIs and transaction records exactly. Check which issuer initiated the transaction and which token endpoint will be called. Confirm post-login destination parameters enforce appropriate constraints.
 
-### 5. Kiểm tra state, PKCE và nonce
+### 5. Check state, PKCE, and nonce
 
-Xác minh state được kiểm tra trước khi xử lý response; code không thể đổi nếu verifier không khớp; nonce trong ID token khớp với transaction; và giá trị đã dùng không thể tái sử dụng. Kiểm tra trường hợp thiếu, sai, hết hạn, replay hoặc response đến sai browser transaction.
+Verify state is validated before processing responses; codes cannot be exchanged with mismatched verifiers; ID token nonce matches the transaction; and consumed values cannot be reused. Test missing, invalid, expired, replayed, or cross-browser-transaction responses.
 
-### 6. Xác minh token và session
+### 6. Check tokens and sessions
 
-Với OIDC, kiểm tra chữ ký, issuer, audience, expiry, nonce và các claim bắt buộc. Xác minh ứng dụng chỉ tạo session sau khi toàn bộ bước cần thiết thành công, thay session ID cũ và đặt cookie theo chính sách. Đánh giá logout, session timeout và thay đổi quyền.
+For OIDC, verify signature, issuer, audience, expiry, nonce, and required claims. Verify the app creates a session only after all required steps succeed, rotates the old session ID, and sets cookies per policy. Review logout, session timeouts, and privilege updates.
 
-### 7. Kiểm tra log, lỗi và điều hướng
+### 7. Check logs, errors, and redirects
 
-Đảm bảo log không chứa code, token, verifier, client secret hoặc dữ liệu người dùng không cần thiết. Kiểm tra lỗi access_denied, invalid_request và lỗi token exchange được xử lý an toàn. Kiểm tra callback không thể trở thành open redirect hoặc làm lộ thông tin qua trang lỗi.
+Ensure logs contain no codes, tokens, verifiers, client secrets, or unneeded user data. Verify `access_denied`, `invalid_request`, and token exchange errors are handled safely. Verify the callback cannot become an open redirect or leak info via error pages.
 
-### 8. Xác minh với owner và cập nhật inventory
+### 8. Confirm with owner and update inventory
 
-Ghi nhận phát hiện, bằng chứng, client, issuer, môi trường, callback URI, mức tác động, owner và thời hạn xử lý. Xác nhận các callback cũ hoặc môi trường đã ngừng được gỡ khỏi IdP và ứng dụng. Cập nhật inventory sau mỗi thay đổi cấu hình.
+Document findings, evidence, client, issuer, environment, callback URI, impact level, owner, and remediation deadline. Confirm obsolete callbacks or retired environments are removed from the IdP and app. Update the inventory after every configuration change.
 
-## Ví dụ: đăng nhập OIDC cho cổng khách hàng
+## Example: OIDC login for a customer portal
 
-Một cổng khách hàng sử dụng OIDC Authorization Code flow. Người dùng bấm đăng nhập, ứng dụng tạo state ngẫu nhiên, PKCE verifier và nonce. Ứng dụng chuyển trình duyệt đến authorization endpoint của issuer đã cấu hình. Sau khi đăng nhập, IdP chuyển về callback đã đăng ký với code và state.
+A customer portal uses the OIDC Authorization Code flow. When a user clicks login, the app generates a random state, PKCE verifier, and nonce. The app redirects the browser to the configured issuer's authorization endpoint. After login, the IdP redirects to the registered callback with a code and state.
 
-Ứng dụng kiểm tra state khớp transaction đang chờ và chưa được dùng. Backend đổi code tại token endpoint bằng PKCE verifier và client authentication dành cho confidential client. Sau khi nhận token response, ứng dụng xác minh chữ ký ID token, issuer, audience, thời hạn và nonce. Chỉ khi các bước này thành công, ứng dụng mới tạo session mới và chuyển người dùng đến trang tài khoản đã được xác định nội bộ.
+The app checks that state matches an active pending transaction and has not been used. The backend exchanges the code at the token endpoint using the PKCE verifier and confidential client authentication. Upon receiving the token response, the app validates the ID token signature, issuer, audience, expiry, and nonce. Only when all steps pass does the app issue a new session and redirect the user to an internally defined account page.
 
-| Bước | Dữ liệu hoặc quyết định | Kiểm soát |
+| Step | Data or decision | Control |
 |---|---|---|
-| Bắt đầu | Client ID, issuer, redirect URI, state, challenge, nonce | Issuer và redirect URI từ cấu hình tin cậy; state/verifier/nonce mới cho mỗi transaction |
-| Authorization response | Code, state hoặc error | State phải khớp transaction; kiểm tra issuer theo cơ chế hỗ trợ |
-| Token exchange | Code, verifier và client authentication | TLS, verifier đúng, code chưa dùng và endpoint đúng issuer |
-| OIDC validation | ID token | Chữ ký, iss, aud, exp, nonce và claim cần thiết |
-| Tạo phiên | Principal đã xác minh | Rotate session ID, cookie bảo vệ và lưu phiên phù hợp |
-| Điều hướng | Trang đích sau đăng nhập | Route nội bộ hoặc đích đã allowlist; không nhận URL tùy ý |
+| Initiation | Client ID, issuer, redirect URI, state, challenge, nonce | Issuer and redirect URI from trusted config; fresh state/verifier/nonce per transaction |
+| Authorization response | Code, state, or error | State must match transaction; verify issuer per supported mechanism |
+| Token exchange | Code, verifier, and client auth | TLS, valid verifier, unused code, and exact issuer endpoint |
+| OIDC validation | ID token | Signature, `iss`, `aud`, `exp`, nonce, and required claims |
+| Session creation | Verified principal | Rotate session ID, protective cookies, and appropriate session store |
+| Navigation | Post-login destination | Internal route or allowlisted destination; reject arbitrary URLs |
 
-Nếu callback nhận một state không khớp, ứng dụng từ chối transaction và không đổi code. Nếu token exchange thất bại hoặc ID token không hợp lệ, ứng dụng không tạo phiên đăng nhập. Log ghi transaction ID, issuer, client, kết quả và mã lỗi tổng quát; không ghi authorization code, token hoặc verifier.
+If the callback receives a mismatched state, the app rejects the transaction and does not exchange the code. If token exchange fails or the ID token is invalid, the app creates no session. Logs capture transaction ID, issuer, client, outcome, and generic error code; never authorization codes, tokens, or verifiers.
 
-## Kiểm thử OAuth callback trong phạm vi được phép
+## Scoped testing of OAuth callbacks
 
-Kiểm thử cần dùng ứng dụng, IdP, client, tài khoản và môi trường đã được phê duyệt. Ưu tiên tenant hoặc tài khoản thử nghiệm. Không thử nghiệm bằng cách chiếm tài khoản người khác, thu thập token thật hoặc chuyển authorization response đến hệ thống không thuộc phạm vi.
+Testing must use approved apps, IdPs, clients, accounts, and environments. Prefer test tenants or accounts. Never test by hijacking others' accounts, harvesting real tokens, or redirecting authorization responses to out-of-scope systems.
 
-Các trường hợp kiểm tra phù hợp gồm:
+Appropriate test cases include:
 
-- Callback thiếu state, state sai, state hết hạn hoặc state đã dùng.
-- Callback nhận code nhưng không có transaction tương ứng.
-- PKCE verifier không khớp hoặc bị thiếu trong luồng yêu cầu PKCE.
-- Redirect URI không đúng với URI đã đăng ký.
-- Response đến từ issuer không thuộc transaction.
-- ID token sai chữ ký, issuer, audience, expiry hoặc nonce trong môi trường kiểm thử.
-- Authorization server trả error response; ứng dụng không tạo session.
-- Người dùng mở nhiều giao dịch đăng nhập đồng thời trong các tab khác nhau.
-- Callback bị gửi lại sau khi transaction đã hoàn tất.
-- Tham số return destination chứa URL ngoài allowlist.
-- Session ID trước và sau đăng nhập có được thay đổi theo chính sách không.
-- Log, analytics và error page không chứa code, token, verifier hoặc secret.
+- Callback missing state, invalid state, expired state, or already-used state.
+- Callback receiving a code with no matching transaction.
+- Mismatched or missing PKCE verifier in PKCE-mandated flows.
+- Redirect URI mismatching registered URIs.
+- Response arriving from an issuer not belonging to the transaction.
+- ID token with bad signature, issuer, audience, expiry, or nonce in test environments.
+- Authorization server returning an error response; app creates no session.
+- User running multiple concurrent login transactions across browser tabs.
+- Callback resubmitted after transaction completion.
+- Return destination parameter containing a URL outside the allowlist.
+- Whether session ID rotates before and after login per policy.
+- Logs, analytics, and error pages free of codes, tokens, verifiers, or secrets.
 
-Ghi kết quả mong đợi, kết quả thực tế, bằng chứng tối thiểu, phạm vi và giới hạn. Một lỗi được xác minh cần liên kết với client, issuer, callback URI, phiên bản ứng dụng và tài sản mà session có thể truy cập.
+Record expected results, actual results, minimal evidence, scope, and constraints. Confirmed findings must link to client, issuer, callback URI, app version, and assets reachable by the session.
 
-## Duy trì callback theo vòng đời ứng dụng
+## Maintaining callbacks across the application lifecycle
 
-OAuth callback thay đổi khi ứng dụng thêm môi trường, chuyển domain, thay IdP, đổi client type hoặc chuyển đổi grant flow. Cần cập nhật inventory khi:
+OAuth callbacks change when apps add environments, change domains, switch IdPs, alter client types, or migrate grant flows. Update inventory when:
 
-- Thêm hoặc gỡ redirect URI.
-- Thay issuer, authorization endpoint hoặc token endpoint.
-- Chuyển từ implicit hoặc flow cũ sang Authorization Code với PKCE.
-- Thay đổi client authentication, scope, consent hoặc token validation.
-- Thay đổi session cookie, domain, callback route hoặc post-login destination.
-- Ứng dụng mobile thay custom scheme hoặc verified app/universal link.
-- Ngừng ứng dụng, tenant, môi trường hoặc tích hợp đối tác.
+- Adding or removing redirect URIs.
+- Changing issuer, authorization endpoint, or token endpoint.
+- Migrating from implicit or legacy flows to Authorization Code with PKCE.
+- Changing client authentication, scopes, consent, or token validation.
+- Updating session cookies, domains, callback routes, or post-login destinations.
+- Mobile apps changing custom schemes or verified app/universal links.
+- Retiring apps, tenants, environments, or partner integrations.
 
-Mọi thay đổi redirect URI hoặc client policy cần được review và phê duyệt phù hợp. Khi ngừng ứng dụng, thu hồi credential, refresh token và grant còn hiệu lực theo quy trình; gỡ callback URI cũ; xóa route không còn dùng; và xác minh không còn consumer phụ thuộc.
+Every redirect URI or client policy change needs review and approval. When retiring an app, revoke credentials, refresh tokens, and active grants per procedure; remove old callback URIs; delete unused routes; and verify no consumers still depend on them.
 
-Các chỉ số hữu ích gồm số client có callback đã xác minh, tỷ lệ callback dùng HTTPS ở web, tỷ lệ public client bắt buộc PKCE, số redirect URI wildcard hoặc không rõ owner, số client không còn sử dụng nhưng vẫn đăng ký, số lỗi state/nonce, số callback thất bại do cấu hình và thời gian xử lý callback URI không còn cần thiết.
+Useful metrics include count of clients with verified callbacks, percentage of web callbacks enforcing HTTPS, percentage of public clients enforcing PKCE, count of wildcard or ownerless redirect URIs, count of unused yet registered clients, state/nonce error counts, config-related callback failures, and time to remove obsolete callback URIs.
 
-## Những nhầm lẫn thường gặp
+## Common pitfalls
 
-- **OAuth là giao thức đăng nhập.** OAuth 2.0 chủ yếu là framework ủy quyền; OIDC bổ sung lớp xác thực người dùng.
-- **Callback chỉ là trang chuyển hướng.** Đây là endpoint nhận dữ liệu từ luồng cấp quyền và cần kiểm tra transaction, issuer, code và token.
-- **Chỉ cần state tồn tại là đủ.** State phải khớp với giá trị ngẫu nhiên đã lưu cho transaction của trình duyệt và chỉ được dùng một lần.
-- **PKCE thay thế state.** PKCE bảo vệ authorization code; state liên kết response với transaction và giúp chống CSRF. Hai cơ chế có mục đích bổ sung.
-- **Client secret có thể nhúng trong SPA hoặc mobile app.** Ứng dụng public không thể giữ secret cố định an toàn; dùng PKCE và cấu hình public client.
-- **Giải mã JWT là đã xác minh token.** Cần kiểm tra chữ ký, issuer, audience, thời hạn, nonce và các claim theo đặc tả.
-- **Access token và ID token giống nhau.** Chúng phục vụ mục đích và audience khác nhau.
-- **Redirect URI wildcard giúp cấu hình dễ hơn.** Wildcard rộng làm tăng nguy cơ response đến đích không mong muốn.
-- **Có thể dùng URL return do người dùng gửi để điều hướng sau đăng nhập.** Chỉ cho phép route nội bộ hoặc đích đã xác minh để tránh open redirect.
-- **Callback thành công đồng nghĩa session an toàn.** Cần rotate session ID, đặt cookie đúng và bảo vệ phiên sau đăng nhập.
-- **Log callback toàn bộ request giúp debug.** Code, token, state và verifier có thể trở thành bí mật nếu bị ghi vào log.
+- **OAuth is a login protocol.** OAuth 2.0 is primarily an authorization framework; OIDC adds the user authentication layer.
+- **Callbacks are just redirect pages.** They are endpoints receiving grant responses requiring transaction, issuer, code, and token validation.
+- **Checking state existence is enough.** State must match the random value stored for the browser's transaction and be single-use.
+- **PKCE replaces state.** PKCE protects the authorization code; state binds the response to the transaction and prevents CSRF. The two serve complementary purposes.
+- **Client secrets can live in SPAs or mobile apps.** Public apps cannot keep static secrets safe; use PKCE and public client configuration.
+- **Decoding a JWT verifies the token.** You must check signature, issuer, audience, expiration, nonce, and claims per spec.
+- **Access tokens and ID tokens are identical.** They serve different purposes and audiences.
+- **Wildcard redirect URIs simplify setup.** Broad wildcards raise the risk of responses going to unintended destinations.
+- **User-supplied return URLs are safe for post-login navigation.** Permit only internal routes or verified destinations to prevent open redirects.
+- **A successful callback means a safe session.** You must rotate session IDs, set proper cookies, and protect post-login sessions.
+- **Logging full callback requests helps debugging.** Codes, tokens, states, and verifiers become leaked secrets if logged.
 
-## Tự kiểm tra
+## Self-check
 
-1. OAuth 2.0 khác OIDC ở mục đích nào? Khi nào ứng dụng cần xác minh ID token?
-2. State liên kết callback với giao dịch nào và vì sao cần dùng một lần?
-3. PKCE bảo vệ authorization code như thế nào? Vì sao public client cần PKCE?
-4. Nonce được dùng ở đâu trong OIDC và cần được kiểm tra với giá trị nào?
-5. Vì sao redirect URI cần được đăng ký và so khớp chặt chẽ?
-6. Những kiểm tra nào cần thực hiện trước khi tạo session sau callback?
-7. Vì sao không được lưu code, token hoặc PKCE verifier trong log?
+1. How do OAuth 2.0 and OIDC differ in purpose? When must an application validate an ID token?
+2. Which transaction does `state` bind the callback to, and why must it be single-use?
+3. How does PKCE protect the authorization code? Why do public clients require PKCE?
+4. Where is `nonce` used in OIDC, and what value must it be verified against?
+5. Why must redirect URIs be registered and strictly matched?
+6. Which checks are required before creating a session after a callback?
+7. Why must codes, tokens, or PKCE verifiers never be stored in logs?
 
-## Kết luận
+## Conclusion
 
-OAuth callback là điểm vào nhận authorization response và có thể dẫn đến việc tạo phiên đăng nhập hoặc cấp quyền truy cập. Quản lý an toàn cần kiểm kê client, issuer, redirect URI, transaction state, PKCE, nonce, token endpoint, session và đường điều hướng sau đăng nhập. State, PKCE, issuer/redirect validation và OIDC token validation giải quyết các rủi ro khác nhau và cần được phối hợp. Khi callback được kiểm thử trong phạm vi, log được bảo vệ và cấu hình được cập nhật theo vòng đời ứng dụng, tổ chức có thể giảm nguy cơ giả mạo response, lộ code, liên kết tài khoản sai và chiếm phiên.
+The OAuth callback is an entry point receiving authorization responses that can lead to session creation or access grants. Secure management requires inventorying clients, issuers, redirect URIs, transaction state, PKCE, nonce, token endpoints, sessions, and post-login redirects. State, PKCE, issuer/redirect validation, and OIDC token validation address distinct risks and must work together. When callbacks are tested within scope, logs are protected, and configurations stay updated across the application lifecycle, organizations reduce the risk of response forgery, code leakage, faulty account linking, and session takeover.

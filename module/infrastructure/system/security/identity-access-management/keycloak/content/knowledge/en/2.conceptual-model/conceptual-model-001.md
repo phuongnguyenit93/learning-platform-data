@@ -1,54 +1,54 @@
-# Realm và phạm vi quản lý danh tính
+# Realm and Identity Management Scope
 
-Realm là một trong những quyết định nền tảng khi thiết kế Keycloak. Nó xác định phạm vi quản lý danh tính mà người dùng, client và nhiều chính sách cùng thuộc về. Nếu chọn ranh giới realm không phù hợp, hệ thống dễ gặp tài khoản trùng lặp, SSO khó hiểu hoặc yêu cầu phân tách quản trị không được đáp ứng.
+A realm is one of the foundational design decisions in Keycloak. It defines the identity management scope to which users, clients, and multiple policies belong. If the realm boundary is chosen poorly, the system easily runs into duplicate accounts, confusing SSO behavior, or unmet administrative separation requirements.
 
-Để hiểu realm, hãy bắt đầu từ câu hỏi: **những danh tính, ứng dụng và chính sách nào nên cùng nằm trong một miền quản lý và tin cậy?** Một realm có thể phục vụ nhiều ứng dụng; một cụm Keycloak có thể phục vụ nhiều realm. Những quan hệ này cần được thiết kế rõ thay vì suy từ tên phòng ban hay số lượng ứng dụng.
+To understand realms, start with the question: **which identities, applications, and policies should belong together in one management and trust domain?** One realm can serve multiple applications; one Keycloak cluster can serve multiple realms. These relationships should be explicitly designed rather than inferred from department names or the number of applications.
 
-## 1. Realm quản lý những gì?
+## 1. What does a realm manage?
 
-Keycloak mô tả realm như phạm vi quản lý người dùng, credential, role và group. Người dùng thuộc về và đăng nhập vào một realm; các realm có phạm vi danh tính độc lập. Xem phần khái niệm trong [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#core-concepts-and-terms).
+Keycloak describes a realm as the scope that manages users, credentials, roles, and groups. Users belong to and log in to a realm; realms have independent identity scopes. See the concepts section in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#core-concepts-and-terms).
 
-Trong thực hành, một realm còn có các đối tượng và cấu hình liên quan tới việc phục vụ ứng dụng:
+In practice, a realm also contains objects and configurations related to serving applications:
 
-| Thành phần | Vai trò trong realm |
+| Component | Role in the realm |
 | --- | --- |
-| Người dùng | Danh tính tham gia đăng nhập và sử dụng ứng dụng |
-| Credential hoặc liên kết credential | Bằng chứng được dùng trong quá trình xác thực theo nguồn danh tính |
-| Client | Đăng ký ứng dụng hoặc dịch vụ tương tác với realm |
-| Role và group | Tổ chức người dùng và các ánh xạ quyền |
-| Client scope và mapper | Cấu hình thông tin được đưa vào kết quả giao thức |
-| Authentication flow và policy | Điều phối cách xác thực và các yêu cầu liên quan |
-| Identity provider/federation | Liên kết tới hệ thống xác thực hoặc nguồn người dùng bên ngoài |
-| Session, token và key | Trạng thái và cấu hình phục vụ xác thực, phát hành kết quả giao thức |
+| Users | Identities that participate in login and use applications |
+| Credentials or credential links | Evidence used during authentication according to the identity source |
+| Clients | Registrations for applications or services that interact with the realm |
+| Roles and groups | User organization and permission mappings |
+| Client scopes and mappers | Configuration of information included in protocol outputs |
+| Authentication flows and policies | Orchestration of how authentication occurs and related requirements |
+| Identity providers/federation | Links to external authentication systems or user sources |
+| Sessions, tokens, and keys | State and configuration for authentication and issuing protocol results |
 
-Không phải mọi tham số vận hành đều thuộc realm. Database, tài nguyên tiến trình, cấu hình hạ tầng cluster và nhiều thiết lập server có phạm vi triển khai rộng hơn.
+Not every operational parameter belongs to a realm. The database, process resources, cluster infrastructure configuration, and many server settings have a broader deployment scope.
 
-## 2. Phân biệt server, realm và client
+## 2. Distinguishing server, realm, and client
 
 ```mermaid
 flowchart TB
-    K[Triển khai Keycloak]
+    K[Keycloak Deployment]
     K --> R1[Realm workforce]
     K --> R2[Realm customers]
-    R1 --> U1[Danh tính nhân viên]
-    R1 --> C1[Client cổng nhân sự]
-    R1 --> C2[Client quản lý tài chính]
-    R2 --> U2[Danh tính khách hàng]
-    R2 --> C3[Client cửa hàng]
-    R2 --> C4[Client hỗ trợ khách hàng]
+    R1 --> U1[Employee identities]
+    R1 --> C1[HR portal client]
+    R1 --> C2[Finance management client]
+    R2 --> U2[Customer identities]
+    R2 --> C3[Storefront client]
+    R2 --> C4[Customer support client]
 ```
 
-- **Triển khai Keycloak** là nơi chạy phần mềm và các phụ thuộc hạ tầng.
-- **Realm** xác định một miền quản lý danh tính và chính sách.
-- **Client** xác định một ứng dụng hoặc dịch vụ tương tác với realm qua giao thức được cấu hình.
+- **Keycloak deployment** is where the software and its infrastructure dependencies run.
+- **Realm** defines an identity management and policy domain.
+- **Client** defines an application or service that interacts with the realm through a configured protocol.
 
-Vì một realm có thể chứa nhiều client, không cần tạo realm mới chỉ vì có thêm ứng dụng. Ngược lại, nhiều realm cùng chạy trong một triển khai vẫn có thể chia sẻ database và tài nguyên máy chủ theo kiến trúc được chọn.
+Because one realm can contain many clients, you do not need to create a new realm simply because you add another application. Conversely, multiple realms running in the same deployment can still share a database and server resources depending on the chosen architecture.
 
-Một client có tên `portal` trong realm `workforce` và một client cùng tên trong realm `customers` là hai đăng ký độc lập. Khi cấu hình tích hợp, phải xác định cả realm/issuer và client; tên client đơn lẻ không đủ.
+A client named `portal` in the `workforce` realm and a client with the same name in the `customers` realm are two independent registrations. When configuring integration, you must specify both the realm/issuer and the client; the client name alone is not enough.
 
-## 3. Phạm vi danh tính: cùng email chưa phải cùng tài khoản
+## 3. Identity scope: the same email is not yet the same account
 
-Giả sử hai realm đều có một người dùng dùng địa chỉ `lan@example.test`:
+Suppose two realms both have a user with the address `lan@example.test`:
 
 ```text
 Realm workforce:
@@ -60,146 +60,146 @@ Realm customers:
     subject = user-b
 ```
 
-Đây là hai bản ghi danh tính trong hai phạm vi khác nhau. Chúng có thể tương ứng cùng một con người ngoài đời, nhưng ứng dụng không được tự kết luận rằng hai tài khoản có cùng quyền hoặc cùng lịch sử chỉ từ email.
+These are two identity records in two different scopes. They may correspond to the same real-world person, but an application must not automatically conclude that the two accounts share the same permissions or history based solely on email.
 
-Trong một tích hợp OIDC, ứng dụng nên đối chiếu danh tính theo định danh do issuer tin cậy phát hành, thường thể hiện bằng cặp `iss` và `sub` theo hợp đồng giao thức. Email phục vụ liên hệ và trải nghiệm; nó có thể thay đổi và có chính sách xác minh riêng.
+In an OIDC integration, an application should correlate identity using identifiers issued by a trusted issuer, typically represented by the `iss` and `sub` pair under the protocol contract. Email is for contact and user experience; it can change and has its own verification policy.
 
-Bài toán “một người dùng nhiều realm” cần một thiết kế danh tính rõ ràng: người dùng đăng nhập độc lập, dùng chung IdP bên ngoài hoặc được liên kết qua cơ chế brokering. Các phương án này không biến mọi bản ghi trong mọi realm thành một tài khoản duy nhất.
+The "one user across multiple realms" problem requires an explicit identity design: the user logs in independently, shares an external IdP, or is linked through brokering mechanisms. These options do not turn every record across every realm into a single account.
 
-## 4. Realm là một phần của ranh giới tin cậy giao thức
+## 4. A realm is part of the protocol trust boundary
 
-Một issuer OIDC minh họa có dạng:
+An illustrative OIDC issuer looks like this:
 
 ```text
 https://login.example.test/realms/workforce
 ```
 
-Realm khác có issuer khác:
+A different realm has a different issuer:
 
 ```text
 https://login.example.test/realms/customers
 ```
 
-URL thực tế còn phụ thuộc hostname và context path của triển khai. Ứng dụng cần lấy cấu hình từ issuer đã được tin cậy và kiểm tra phản hồi đúng với issuer dự kiến; không chấp nhận một realm bất kỳ chỉ vì nó chạy trên cùng hostname.
+The actual URL also depends on the deployment's hostname and context path. Applications must fetch configuration from the trusted issuer and verify that responses match the expected issuer; do not accept an arbitrary realm simply because it runs on the same hostname.
 
-Ví dụ API nhân sự chỉ chấp nhận token phát hành bởi realm `workforce` và có audience phù hợp. Token từ `customers` phải bị từ chối dù chữ ký được kiểm chứng bằng một khóa lấy từ hệ thống cùng tổ chức.
+For example, an HR API accepts only tokens issued by the `workforce` realm with an appropriate audience. A token from `customers` must be rejected even if its signature verifies against a key fetched from a system within the same organization.
 
 ```text
-Yêu cầu truy cập API nhân sự
+HR API access request
         │
-        ├── Issuer có đúng realm được API tin cậy?
-        ├── Token có đúng đối tượng nhận và mục đích?
-        ├── Chữ ký, thời hạn và ràng buộc liên quan có hợp lệ?
-        └── Chủ thể có quyền trên tài nguyên đang truy cập?
+        ├── Does the issuer match the realm trusted by the API?
+        ├── Does the token have the expected audience and purpose?
+        ├── Are the signature, lifetime, and related constraints valid?
+        └── Does the subject have permission on the accessed resource?
 ```
 
-Không dùng việc tên role giống nhau giữa hai realm để bỏ qua các bước này. Role `reader` chỉ có nghĩa trong ngữ cảnh được định nghĩa; sự trùng tên không tạo ra quan hệ tin cậy.
+Do not use identical role names across two realms as an excuse to skip these steps. A `reader` role only has meaning within the context where it is defined; matching names do not establish a trust relationship.
 
-## 5. SSO và phiên trong phạm vi realm
+## 5. SSO and sessions within a realm scope
 
-Hai ứng dụng trong cùng realm có thể tận dụng phiên SSO của realm khi luồng, chính sách và cấu hình cho phép. Ứng dụng thứ hai vẫn phải thực hiện giao thức đăng nhập của nó; Keycloak có thể tái sử dụng trạng thái xác thực hiện có để giảm tương tác.
+Two applications in the same realm can leverage the realm's SSO session when flows, policies, and configurations allow. The second application still has to execute its login protocol; Keycloak can reuse existing authentication state to reduce user interaction.
 
-Tách sang realm khác đồng nghĩa không nên giả định có SSO trực tiếp như trong cùng realm. Nếu realm B liên kết tới realm A hoặc cả hai dùng chung một IdP bên ngoài, người dùng có thể trải nghiệm ít lần nhập credential hơn. Khi đó trải nghiệm đến từ quan hệ liên kết và các phiên tương ứng, không phải mọi realm tự chia sẻ cùng phiên.
+Separating into another realm means you should not assume direct SSO as within the same realm. If realm B links to realm A, or both share an external IdP, users may experience fewer credential prompts. In that case, the experience comes from the federation/linking relationship and their respective sessions, not from all realms automatically sharing the same session.
 
-Mỗi ứng dụng còn có phiên cục bộ riêng. Bởi vậy, kể cả trong một realm, cần thiết kế logout và thời hạn rõ ràng:
+Each application also has its own local session. Therefore, even within a single realm, logout and lifetimes must be explicitly designed:
 
-| Câu hỏi | Vì sao cần trả lời |
+| Question | Why it must be answered |
 | --- | --- |
-| Logout ứng dụng có gọi cơ chế logout tại Keycloak không? | Xóa phiên cục bộ có thể vẫn giữ trạng thái SSO |
-| Các client khác được thông báo bằng cách nào? | Kết thúc một phiên không tự xóa mọi phiên ứng dụng |
-| Token đã phát hành được API kiểm tra ra sao? | JWT được xác minh cục bộ có thể còn hiệu lực tới khi hết hạn |
-| Có IdP bên ngoài tham gia không? | Phiên ở IdP ngoài có vòng đời và quy tắc logout riêng |
+| Does application logout invoke the logout mechanism at Keycloak? | Clearing only the local session may keep the SSO state alive |
+| How are other clients notified? | Ending one session does not automatically remove every application session |
+| How are issued tokens validated by APIs? | Locally verified JWTs may remain valid until expiration |
+| Is an external IdP involved? | The session at the external IdP has its own lifecycle and logout rules |
 
-## 6. Master realm và realm phục vụ nghiệp vụ
+## 6. Master realm and business realms
 
-`master` là realm đặc biệt phục vụ quản trị hệ thống realm. Quản trị viên được cấp quyền phù hợp trong `master` có thể quản lý một hoặc nhiều realm khác. Tài liệu Keycloak hướng dẫn dùng `master` cho việc tạo và quản lý realm, còn danh tính và ứng dụng nghiệp vụ đặt trong các realm riêng. Xem [The master realm](https://www.keycloak.org/docs/latest/server_admin/index.html#the-master-realm).
+`master` is a special realm dedicated to administering the realm system. Administrators granted appropriate permissions in `master` can manage one or more other realms. Keycloak documentation recommends using `master` for creating and managing realms, while placing business identities and applications in separate realms. See [The master realm](https://www.keycloak.org/docs/latest/server_admin/index.html#the-master-realm).
 
-Cần phân biệt hai loại quyền:
+Two kinds of permissions must be distinguished:
 
-- **Quyền quản trị Keycloak**: tạo client, đổi flow, quản lý người dùng, cấu hình key hoặc thao tác realm theo phạm vi được cấp.
-- **Quyền nghiệp vụ**: đọc hóa đơn, duyệt đơn hàng, quản lý sản phẩm trong ứng dụng.
+- **Keycloak administrative permissions**: creating clients, modifying flows, managing users, configuring keys, or operating on realms within the granted scope.
+- **Business permissions**: reading invoices, approving orders, managing products inside applications.
 
-Người duyệt hóa đơn không cần quyền quản trị Keycloak. Ngược lại, quản trị viên có thể thay đổi cấu hình có ảnh hưởng lớn đến bảo mật dù họ không có role nghiệp vụ trong một token gọi API cụ thể.
+An invoice approver does not need Keycloak administrative permissions. Conversely, an administrator can change configurations with major security impact even if they do not hold a business role inside a particular API call token.
 
-Một ranh giới realm chỉ có giá trị khi đường quản trị của nó cũng được kiểm soát: tài khoản quản trị, credential tự động hóa, quyền trên hạ tầng và khả năng truy cập database đều nằm trong mô hình tin cậy.
+A realm boundary is only meaningful when its administrative path is also controlled: administrator accounts, automation credentials, infrastructure access, and database access all belong to the trust model.
 
-## 7. Tách biệt logic không đồng nghĩa độc lập hoàn toàn về hạ tầng
+## 7. Logical separation does not mean complete infrastructure independence
 
-Có thể dùng realm để tách cấu hình danh tính và nhiều chính sách, nhưng phải kiểm tra yêu cầu cách ly ở lớp nào:
+You can use realms to separate identity configurations and many policies, but you must check at which layer isolation is required:
 
-| Yêu cầu | Realm riêng có ý nghĩa gì? | Vẫn cần thiết kế thêm |
+| Requirement | What does a separate realm provide? | Still needs additional design |
 | --- | --- | --- |
-| Người dùng và client riêng | Tạo không gian quản lý riêng | Quyền quản trị và luồng liên kết |
-| Chính sách đăng nhập khác | Cho phép cấu hình trong phạm vi realm | Kiểm chứng tác động và quy trình thay đổi |
-| Chứng minh API chỉ tin đúng miền danh tính | Realm có issuer riêng trong OIDC | API phải kiểm tra issuer và audience |
-| Khả năng chịu tải độc lập | Chưa bảo đảm tài nguyên độc lập | Capacity, giới hạn tải hoặc triển khai riêng |
-| Nâng cấp độc lập | Realm cùng server thường cùng phiên bản phần mềm | Tách đơn vị triển khai khi cần |
-| Phục hồi độc lập | Phải đánh giá theo dữ liệu và công cụ thực tế | Backup, khôi phục và phụ thuộc được thử |
-| Cách ly database hoặc miền lỗi | Realm riêng không tự tạo database riêng | Kiến trúc triển khai và lưu trữ riêng |
+| Separate users and clients | Creates a dedicated management space | Administrative permissions and linking flows |
+| Different login policies | Allows realm-scoped configuration | Impact verification and change management process |
+| Proving an API trusts only the right identity domain | Realm has a distinct issuer in OIDC | API must validate issuer and audience |
+| Independent load capacity | Does not guarantee isolated resources | Capacity, load limits, or separate deployments |
+| Independent upgrades | Realms on the same server usually share the software version | Separate deployment units when needed |
+| Independent recovery | Must be evaluated against actual data and tooling | Tested backups, restores, and dependencies |
+| Database or fault-domain isolation | Separate realms do not automatically create separate databases | Separate deployment and storage architecture |
 
-Một lỗi cấu hình proxy hoặc database không sẵn sàng có thể ảnh hưởng nhiều realm cùng triển khai. Không dùng số lượng realm làm thước đo duy nhất cho mức độ cách ly.
+A proxy misconfiguration or an unavailable database can affect multiple realms on the same deployment. Do not use the number of realms as the sole measure of isolation.
 
-## 8. Khi nào cân nhắc một realm, khi nào cân nhắc nhiều realm?
+## 8. When to consider one realm, when to consider multiple realms?
 
-Bắt đầu từ yêu cầu rồi đánh giá đánh đổi:
+Start from requirements and then evaluate trade-offs:
 
-| Tình huống | Hướng cân nhắc | Điều cần kiểm chứng |
+| Scenario | Direction to consider | What must be verified |
 | --- | --- | --- |
-| Nhiều ứng dụng cho cùng tập nhân viên | Một realm với nhiều client | Quyền từng ứng dụng và nhu cầu SSO |
-| Nhân viên và khách hàng có chính sách/quản trị khác | Có thể tách realm | Liên kết danh tính, luồng hỗ trợ và chi phí vận hành |
-| SaaS có nhiều tenant | Đánh giá realm theo tenant hoặc mô hình chung | Cách ly, quản trị, SSO, quy mô và quyền dữ liệu |
-| Môi trường phát triển và sản xuất | Cần ranh giới môi trường rõ | Hạ tầng, secret, dữ liệu, quản trị; chỉ đổi tên realm có đủ không? |
-| Yêu cầu độc lập phiên bản hoặc miền lỗi | Cân nhắc triển khai riêng | Vận hành, dữ liệu và khả năng phục hồi độc lập |
+| Multiple applications for the same employee population | One realm with multiple clients | Per-application permissions and SSO needs |
+| Employees and customers with different policies/administration | May split into separate realms | Identity linking, support workflows, and operational cost |
+| Multi-tenant SaaS | Evaluate realm-per-tenant or shared model | Isolation, administration, SSO, scale, and data permissions |
+| Development and production environments | Need clear environment boundaries | Infrastructure, secrets, data, administration; is renaming a realm enough? |
+| Requirements for version or fault-domain independence | Consider separate deployments | Operations, data, and independent recovery capability |
 
-Tạo nhiều realm có lợi khi cần chính sách hoặc ranh giới quản trị riêng, đồng thời tăng số lượng đối tượng cần tự động hóa: client, mapper, flow, IdP, role, khóa và cấu hình môi trường. Thiết kế phải tính cả thao tác cập nhật hàng loạt và phát hiện cấu hình lệch.
+Creating multiple realms helps when separate policies or administrative boundaries are needed, while increasing the number of objects to automate: clients, mappers, flows, IdPs, roles, keys, and environment configurations. The design must account for bulk updates and configuration drift detection.
 
-Một realm chung có thể giảm trùng lặp và thuận tiện SSO, nhưng không tự tạo cách ly tenant trong API. Nếu tài nguyên có `tenant_id`, API vẫn cần kiểm tra người gọi được thao tác với tenant đó. Group hoặc thuộc tính người dùng có thể hỗ trợ mô hình, nhưng không thay thế việc thực thi quyền trên dữ liệu.
+A shared realm can reduce duplication and simplify SSO, but it does not automatically provide tenant isolation in APIs. If a resource has `tenant_id`, the API still needs to verify that the caller is allowed to operate on that tenant. Groups or user attributes can support the model, but they do not replace data-level authorization enforcement.
 
-## 9. Tình huống thiết kế: nhân viên và khách hàng
+## 9. Design scenario: employees and customers
 
-Một công ty có cổng nhân viên, ứng dụng kế toán và cửa hàng cho khách hàng.
+A company has an employee portal, an accounting application, and a customer storefront.
 
-### Bước đầu: xác định phạm vi
+### Initial step: define the scope
 
-- Cổng nhân viên và kế toán dùng cùng tập nhân sự, có nhu cầu SSO nội bộ.
-- Khách hàng tự đăng ký và có quy trình phục hồi tài khoản khác.
-- Quản trị nhân sự không cần quản lý tài khoản khách hàng.
+- The employee portal and accounting application share the same workforce population and need internal SSO.
+- Customers self-register and have a different account recovery workflow.
+- HR administrators do not need to manage customer accounts.
 
-Một thiết kế để đánh giá là realm `workforce` cho hai ứng dụng nội bộ và realm `customers` cho cửa hàng. Đây là lựa chọn dựa trên yêu cầu cụ thể, không phải quy tắc mọi công ty đều phải có đúng hai realm.
+One design to evaluate is a `workforce` realm for the two internal applications and a `customers` realm for the storefront. This is a choice based on concrete requirements, not a rule that every company must have exactly two realms.
 
-### Kiểm tra các hệ quả
+### Check the consequences
 
-1. Nhân viên mua hàng tại cửa hàng bằng danh tính nào? Có cần liên kết hai tài khoản không?
-2. Hệ thống hỗ trợ cần nhận diện khách hàng bằng định danh nào ngoài email?
-3. API nào tin issuer nào? Có API dùng cho cả hai loại chủ thể không?
-4. Ai quản lý cấu hình của từng realm và ai có quyền ở cấp triển khai?
-5. Khi database chung gián đoạn, phạm vi ảnh hưởng có được chấp nhận không?
-6. Nếu sau này đổi ranh giới realm, sẽ di chuyển tài khoản và liên kết dữ liệu ứng dụng thế nào?
+1. Which identity does an employee use when purchasing from the storefront? Do the two accounts need to be linked?
+2. Which identifier besides email does the support system need to identify customers?
+3. Which API trusts which issuer? Is any API used by both kinds of subjects?
+4. Who manages each realm's configuration, and who has deployment-level access?
+5. When the shared database suffers an outage, is the blast radius acceptable?
+6. If realm boundaries change later, how will accounts and application data links be migrated?
 
-Những câu hỏi này nên được trả lời trước khi onboarding số lượng lớn người dùng. Chuyển một ứng dụng sang issuer khác là thay đổi hợp đồng tin cậy và có thể ảnh hưởng liên kết danh tính trong dữ liệu nghiệp vụ.
+These questions should be answered before onboarding large numbers of users. Switching an application to a different issuer changes the trust contract and can affect identity links in business data.
 
-## 10. Thực hành tối thiểu để hiểu ranh giới realm
+## 10. Minimal hands-on exercise to understand realm boundaries
 
-Thực hiện trong môi trường lab với dữ liệu giả:
+Perform this in a lab environment using dummy data:
 
-1. Tạo hai realm có tên riêng, chẳng hạn `lab-staff` và `lab-customers`.
-2. Tạo một người dùng giả ở mỗi realm; có thể dùng cùng email để quan sát rằng tài khoản vẫn độc lập.
-3. Đăng ký client thích hợp trong từng realm và ghi lại issuer dự kiến của từng ứng dụng.
-4. Đăng nhập ứng dụng của realm thứ nhất; quan sát giao dịch đăng nhập của ứng dụng thuộc realm thứ hai.
-5. Với một API lab chỉ tin realm thứ nhất, thử token của realm thứ hai và yêu cầu kết quả bị từ chối.
-6. Kiểm tra role trùng tên ở hai realm có được API xử lý đúng theo issuer đã tin cậy hay không.
-7. Ghi rõ trạng thái phiên ứng dụng, phiên Keycloak và token khi logout.
+1. Create two distinctly named realms, such as `lab-staff` and `lab-customers`.
+2. Create a dummy user in each realm; you can use the same email to observe that the accounts remain independent.
+3. Register appropriate clients in each realm and record the expected issuer for each application.
+4. Log in to the first realm's application; observe the login transaction of the application belonging to the second realm.
+5. With a lab API that trusts only the first realm, test a token from the second realm and verify that it is rejected.
+6. Verify whether identically named roles across the two realms are handled by the API strictly according to the trusted issuer.
+7. Explicitly record the state of the application session, Keycloak session, and tokens upon logout.
 
-Không đưa token thật vào báo cáo thực hành. Có thể ghi thời điểm, issuer đã che thông tin môi trường nhạy cảm, mã giao dịch và kết quả kiểm tra thay cho credential hoặc token thô.
+Do not include real tokens in lab reports. You can record timestamps, issuers with sensitive environment details redacted, transaction IDs, and check results instead of raw credentials or tokens.
 
-## 11. Dấu hiệu một mô hình realm chưa rõ ràng
+## 11. Signs of an unclear realm model
 
-- Tài liệu chỉ ghi tên client mà không ghi realm/issuer.
-- Ứng dụng lấy email làm khóa duy nhất để gộp tài khoản từ nhiều issuer mà không có quy trình liên kết.
-- API chấp nhận mọi token từ một hostname mà không kiểm tra realm dự kiến.
-- Người dùng được đưa vào `master` để tiện dùng chung tài khoản với quản trị viên.
-- Mỗi client được tạo một realm dù không có yêu cầu cách ly tương ứng.
-- Group được coi là bằng chứng đầy đủ về cách ly dữ liệu tenant.
-- Nhiều realm cùng database được mô tả là độc lập hoàn toàn về sự cố hoặc phục hồi.
+- Documentation lists only client names without specifying the realm/issuer.
+- Applications treat email as a unique key to merge accounts from multiple issuers without a linking procedure.
+- APIs accept any token from a hostname without validating the expected realm.
+- Regular users are placed in `master` for convenience to share accounts with administrators.
+- A separate realm is created for every client even when there is no corresponding isolation requirement.
+- Groups are treated as sufficient proof of tenant data isolation.
+- Multiple realms sharing a database are described as completely independent for incidents or recovery.
 
-Để mô tả realm trong một thiết kế, hãy ghi tối thiểu tập người dùng, client, issuer, chính sách chính, nguồn danh tính, chủ thể quản trị và các phụ thuộc hạ tầng. Khi những thông tin này rõ, quyết định một hay nhiều realm trở thành lựa chọn có thể đánh giá, kiểm thử và vận hành.
+To document a realm in a design, record at minimum the user population, clients, issuer, key policies, identity sources, administrative principals, and infrastructure dependencies. Once this information is clear, choosing one or multiple realms becomes a decision that can be evaluated, tested, and operated.

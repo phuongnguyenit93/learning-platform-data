@@ -1,192 +1,192 @@
-# Localized legal notices — Bản địa hóa thông báo pháp lý trong khôi phục tài khoản
+# Localized legal notices — Localizing legal notices in account recovery
 
-## 1. Thông báo pháp lý cần giúp người dùng hiểu điều gì?
+## 1. What must a legal notice help users understand?
 
-Localized legal notices là các thông báo có nội dung pháp lý được trình bày bằng ngôn ngữ và cách diễn đạt phù hợp với người nhận, đồng thời giữ đúng phạm vi áp dụng, quyền, nghĩa vụ và thông tin thực tế của dịch vụ.
+Localized legal notices are notices with legal content presented in a language and phrasing appropriate for the recipient, while preserving the applicable scope, rights, obligations, and actual service facts.
 
-Trong khôi phục tài khoản, người dùng có thể đang mất mật khẩu, điện thoại, MFA hoặc passkey. Họ phải quyết định có gửi giấy tờ xác minh, cung cấp thông tin liên hệ khác hoặc tiếp tục một quy trình hỗ trợ hay không. Một thông báo khó hiểu có thể khiến họ cung cấp dữ liệu không cần thiết, hiểu sai thời hạn hoặc tưởng rằng phải từ bỏ quyền riêng tư để lấy lại tài khoản.
+During account recovery, users may have lost a password, phone, MFA, or passkey. They must decide whether to submit identity documents, provide alternate contact details, or proceed with a support workflow. A confusing notice can cause them to share unnecessary data, misunderstand retention periods, or assume they must surrender privacy to regain access.
 
-Bản địa hóa tốt cần giải quyết đồng thời ba việc:
+Good localization must solve three things simultaneously:
 
-1. **Đúng nội dung:** mô tả đúng hoạt động xử lý dữ liệu và điều kiện của quy trình.
-2. **Đúng người nhận:** chọn ngôn ngữ có thể hiểu được và hồ sơ pháp lý phù hợp.
-3. **Đúng thời điểm:** cho người dùng xem trước khi thực hiện hành động mà thông báo liên quan.
+1. **Accurate content:** accurately describes data processing activities and workflow conditions.
+2. **Right recipient:** selects an understandable language and the applicable legal profile.
+3. **Right timing:** lets the user review it before taking the action to which the notice relates.
 
-Việc dịch đủ từng câu chưa chứng minh rằng cả ba việc đã được đáp ứng. Một bản dịch trôi chảy vẫn có thể sai nếu nó nói về pháp nhân khác, dùng điều khoản hết hiệu lực hoặc biến việc cung cấp thông tin thành sự đồng ý.
+Translating every sentence completely does not prove all three requirements are met. A fluent translation can still be wrong if it refers to another legal entity, cites expired terms, or turns providing information into consent.
 
-**Ví dụ:** Màn hình xác minh danh tính ghi bằng tiếng Việt nhưng liên kết tới chính sách của một pháp nhân không cung cấp dịch vụ cho tài khoản đó. Đây là lỗi chọn nội dung pháp lý, dù bản dịch tiếng Việt không sai ngữ pháp.
+**Example:** An identity verification screen is written in Vietnamese but links to the policy of a legal entity that does not provide service for that account. This is a legal content selection error, even though the Vietnamese translation is grammatically correct.
 
-## 2. Phân biệt các loại nội dung trong recovery
+## 2. Distinguish content types in recovery
 
-Không nên gom mọi đoạn chữ dưới tên “điều khoản”. Mỗi loại thông báo có mục đích và cách xử lý khác nhau.
+Do not lump every block of text under the label "terms". Each notice type has a distinct purpose and handling requirement.
 
-| Loại nội dung | Ví dụ trong khôi phục tài khoản | Điều không được suy diễn |
+| Content type | Example in account recovery | What must not be inferred |
 | --- | --- | --- |
-| Hướng dẫn thao tác | “Nhập mã đã được gửi tới kênh đã đăng ký.” | Đây không phải thông báo đầy đủ về xử lý dữ liệu |
-| Cảnh báo bảo mật | “Một phương thức xác thực đã được thay đổi.” | Không mặc nhiên là thông báo vi phạm dữ liệu theo luật |
-| Thông báo quyền riêng tư | Mục đích xử lý tài liệu xác minh, bên xử lý, thời hạn lưu, cách liên hệ | Việc hiển thị không tự tạo căn cứ pháp lý cho mọi hoạt động |
-| Điều kiện của quy trình | Điều kiện dùng hỗ trợ thủ công, giới hạn phương thức được chấp nhận | Không được dịch thành việc người dùng từ bỏ quyền |
-| Yêu cầu đồng ý, nếu có áp dụng | Một hoạt động cần sự đồng ý riêng theo hồ sơ pháp lý đã xác định | Không được gộp thành một nút chung với mọi bước recovery |
-| Thông báo pháp lý về sự cố | Nội dung được lựa chọn sau khi xác định nghĩa vụ thông báo | Không thay bằng email bảo mật thông thường một cách tự động |
+| Operational instruction | "Enter the code sent to your registered channel." | This is not a complete notice about data processing |
+| Security alert | "An authentication method has been changed." | Does not automatically constitute a statutory data breach notification |
+| Privacy notice | Purpose of processing verification documents, processors, retention period, contact method | Display alone does not create a legal basis for every activity |
+| Workflow conditions | Conditions for manual support, limits on accepted methods | Must not be translated as the user waiving rights |
+| Consent request, if applicable | An activity requiring separate consent under a determined legal profile | Must not be merged into one generic button across all recovery steps |
+| Legal incident notification | Content selected after determining notification obligations | Not automatically replaced by a routine security email |
 
-Tên gọi “thông báo” không quyết định hiệu lực pháp lý. Nội dung, hoàn cảnh cung cấp, loại dữ liệu và quy định áp dụng mới là những yếu tố cần được xác định.
+Calling something a "notice" does not determine its legal effect. The content, circumstances of provision, data categories, and applicable regulations are what must be identified.
 
-Ví dụ về một khung pháp luật cụ thể: Điều 12 GDPR yêu cầu một số thông tin và trao đổi thuộc phạm vi điều này được cung cấp ngắn gọn, minh bạch, dễ hiểu, dễ tiếp cận, bằng ngôn ngữ rõ ràng. Điều 34 quy định việc thông báo cho cá nhân trong những trường hợp vi phạm dữ liệu có khả năng dẫn tới rủi ro cao, cùng các điều kiện và ngoại lệ. Không thể suy từ một yêu cầu recovery thành nghĩa vụ thông báo theo Điều 34. Xem [GDPR, Điều 12 và Điều 34 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/).
+Example of a specific legal framework: Article 12 of the GDPR requires certain information and communications under that article to be provided in a concise, transparent, intelligible, and easily accessible form, using clear and plain language. Article 34 governs notifying individuals in cases of personal data breaches likely to result in a high risk, along with conditions and exceptions. One cannot infer an Article 34 notification obligation merely from a recovery request. See [GDPR, Articles 12 and 34 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/).
 
-Các cấu trúc và ví dụ tiếp theo là phương án thiết kế hệ thống. Chúng không phải bộ điều khoản dùng chung cho mọi quốc gia hoặc mọi loại tài khoản.
+The structures and examples below are system design approaches. They are not universal terms for every country or every account type.
 
-## 3. Ngôn ngữ giao diện không phải phạm vi pháp luật áp dụng
+## 3. UI language is not applicable legal scope
 
-Một hệ thống cần tách ít nhất bốn khái niệm:
+A system must separate at least four concepts:
 
-| Khái niệm | Câu hỏi được giải quyết | Ví dụ |
+| Concept | Question addressed | Example |
 | --- | --- | --- |
-| Ngôn ngữ người dùng lựa chọn | Người dùng muốn đọc bằng ngôn ngữ nào? | Tiếng Việt |
-| Locale hiển thị | Cách trình bày ngày, giờ, số và nội dung theo vùng nào? | vi-VN |
-| Múi giờ hiển thị | Thời điểm được biểu diễn theo múi giờ nào? | Asia/Ho_Chi_Minh |
-| Hồ sơ pháp lý | Bộ nội dung nào phù hợp với dịch vụ và trường hợp này? | Một hồ sơ đã được xác định từ dữ liệu phía máy chủ |
+| User-selected language | Which language does the user want to read in? | Vietnamese |
+| Display locale | Which regional conventions govern dates, times, numbers, and content? | vi-VN |
+| Display time zone | In which time zone are timestamps represented? | Asia/Ho_Chi_Minh |
+| Legal profile | Which content set fits the service and this case? | A profile determined from server-side data |
 
-Một người đọc tiếng Việt có thể sử dụng dịch vụ do một pháp nhân ở khu vực khác cung cấp. Ngược lại, dùng trình duyệt tiếng Anh không làm tài khoản tự chuyển sang một bộ điều khoản khác.
+Someone reading Vietnamese may be using a service provided by a legal entity in another region. Conversely, using an English browser does not automatically move an account to a different set of terms.
 
-Địa chỉ IP hiện tại, quốc gia của SIM hoặc ngôn ngữ trình duyệt có thể thiếu chính xác hoặc thay đổi khi đi du lịch. Không dùng riêng một tín hiệu đó để quyết định bộ quyền, nghĩa vụ hay điều khoản.
+Current IP address, SIM country, or browser language can be inaccurate or change while traveling. Never rely on a single such signal alone to decide rights, obligations, or terms.
 
-W3C lưu ý rằng Accept-Language biểu thị sở thích ngôn ngữ và không đủ để xác định mọi thuộc tính locale; người dùng cũng cần có cách thay đổi lựa chọn. Trong thiết kế recovery, header này chỉ nên là một gợi ý hiển thị, không phải chứng cứ về nơi cư trú hoặc phạm vi luật áp dụng. Xem [Accept-Language used for locale setting](https://www.w3.org/International/questions/qa-accept-lang-locales).
+W3C notes that Accept-Language expresses language preferences and is insufficient to determine all locale attributes; users must also have a way to change their selection. In recovery design, this header should be only a display hint, not evidence of residency or applicable jurisdiction. See [Accept-Language used for locale setting](https://www.w3.org/International/questions/qa-accept-lang-locales).
 
-Một cách tổ chức phù hợp là:
+An appropriate organizational model is:
 
-- Bộ phận phụ trách chính sách xác định các hồ sơ pháp lý và điều kiện lựa chọn.
-- Máy chủ chọn hồ sơ từ dữ liệu được phép sử dụng, có nguồn gốc và độ tin cậy phù hợp.
-- Bộ bản địa hóa chọn bản dịch tương ứng với hồ sơ đó.
-- Người dùng đổi ngôn ngữ mà không làm thay đổi quyền recovery hoặc chính sách xác minh.
+- The policy team defines legal profiles and selection criteria.
+- The server selects the profile from authorized data with appropriate provenance and reliability.
+- The localization system selects translations corresponding to that profile.
+- Users can switch languages without altering recovery permissions or verification policies.
 
-Tham số ngôn ngữ trên URL không được phép chọn một hồ sơ pháp lý dễ dãi hơn hoặc bỏ qua thông báo bắt buộc.
+A URL language parameter must never be allowed to select a more lenient legal profile or bypass mandatory notices.
 
-## 4. Xác định nội dung gốc theo hành động thực tế
+## 4. Base source content on actual processing actions
 
-Thông báo phải được viết từ hoạt động xử lý dữ liệu thật, không từ một mẫu chung được gắn vào cuối trang.
+Notices must be written from real data-processing activities, not from a generic template pasted at the bottom of a page.
 
-Trước bước tải tài liệu xác minh, nội dung cần làm rõ các thông tin có liên quan theo hồ sơ pháp lý, chẳng hạn:
+Before an identity document upload step, content must clarify relevant details per the legal profile, such as:
 
-- Đơn vị chịu trách nhiệm và cách liên hệ.
-- Mục đích sử dụng thông tin được yêu cầu.
-- Loại thông tin cần cung cấp và phần nào thực sự bắt buộc.
-- Hệ quả thực tế nếu người dùng không cung cấp thông tin bắt buộc.
-- Những bên tham gia xử lý hoặc tiếp nhận dữ liệu, nếu cần nêu.
-- Thời hạn lưu hoặc cách xác định thời hạn theo chính sách áp dụng.
-- Cách tìm hiểu và thực hiện các quyền liên quan.
-- Liên kết tới nội dung đầy đủ có đúng phạm vi áp dụng.
+- The responsible entity and how to contact it.
+- Purposes for using the requested information.
+- Types of information to provide and which parts are actually mandatory.
+- Practical consequences if the user does not provide mandatory information.
+- Parties involved in processing or receiving data, if disclosure is required.
+- Retention period or how the period is determined under applicable policy.
+- How to learn about and exercise relevant rights.
+- Link to the full notice with the exact applicable scope.
 
-Danh sách này là khung soạn nội dung, không phải danh sách nghĩa vụ pháp lý đầy đủ cho mọi trường hợp. Những nội dung như dữ liệu sinh trắc học, trẻ em hoặc chuyển dữ liệu qua biên giới cần được xác định riêng khi có liên quan.
+This list is a content-authoring framework, not an exhaustive list of legal obligations for every scenario. Matters such as biometric data, children, or cross-border data transfers must be addressed specifically when relevant.
 
-Nếu dịch vụ không sử dụng nhận diện khuôn mặt, bản dịch không được tự thêm “chúng tôi phân tích sinh trắc học”. Nếu một nhà cung cấp thực tế có tham gia xác minh, cũng không được xóa thông tin cần thiết về bên đó chỉ để đoạn thông báo ngắn hơn.
+If the service does not use facial recognition, translations must not insert "we analyze biometrics". Likewise, if a vendor actually participates in verification, required details about that party must not be deleted just to make a paragraph shorter.
 
-Không công bố một thời hạn lưu cố định chỉ vì nó thường xuất hiện trong mẫu. Ví dụ, “xóa ngay sau xác minh” là lời khẳng định sai nếu tài liệu còn được giữ trong thời gian xử lý khiếu nại theo chính sách thực tế.
+Do not state a fixed retention period merely because it commonly appears in templates. For example, "deleted immediately after verification" is false if documents are retained during appeal handling under actual policy.
 
-Nên tách nội dung thành lớp ngắn tại điểm cần đọc và lớp đầy đủ có thể mở ngay. Lớp ngắn giúp hiểu hành động sắp làm; nó không được dùng để giấu thông tin quan trọng phía sau một liên kết khó thấy.
+Separate content into a short layer at the point of action and a full layer that can be opened immediately. The short layer clarifies the upcoming action; it must never be used to hide critical information behind a hard-to-find link.
 
-## 5. Giữ nguyên ý nghĩa pháp lý khi chuyển ngữ
+## 5. Preserving legal meaning during translation
 
-Bản dịch cần bảo toàn chủ thể, phạm vi, điều kiện, quyền lựa chọn, thời hạn và mức độ cam kết. Không chỉ bảo toàn từ vựng.
+Translations must preserve the actor, scope, conditions, choices, timeframes, and level of commitment—not merely vocabulary.
 
-| Ý nghĩa cần bảo toàn | Sai lệch có thể xảy ra | Hệ quả |
+| Meaning to preserve | Possible translation distortion | Consequence |
 | --- | --- | --- |
-| Có thể yêu cầu thêm thông tin trong trường hợp cụ thể | Dịch thành luôn phải gửi giấy tờ | Thu thập quá mức hoặc cản trở người dùng |
-| Dữ liệu dùng cho xác minh recovery | Dịch thành có thể dùng cho mọi mục đích | Mở rộng sai phạm vi xử lý |
-| Có những phương thức thay thế nếu đủ điều kiện | Dịch thành luôn có phương thức thay thế | Hứa một lựa chọn hệ thống không cung cấp |
-| Thời hạn tính từ khi đóng hồ sơ | Dịch thành tính từ lúc tải tài liệu | Hiểu sai thời gian lưu |
-| Thông tin chỉ được chia sẻ với bên được nêu theo phạm vi xác định | Dịch thành không bao giờ chia sẻ | Mâu thuẫn với hoạt động thực tế |
-| Người dùng được hướng dẫn cách gửi yêu cầu về dữ liệu | Dịch thành mọi yêu cầu đều được chấp thuận ngay | Biến quyền yêu cầu thành một kết quả được bảo đảm |
+| Additional information may be requested in specific cases | Translated as documents are always required | Over-collection or blocking users |
+| Data used for recovery verification | Translated as usable for any purpose | Improperly expands processing scope |
+| Alternative methods are available if eligible | Translated as alternatives are always available | Promises an option the system does not provide |
+| Period measured from case closure | Translated as measured from document upload | Misunderstands retention duration |
+| Information shared only with named parties within defined scope | Translated as never shared | Contradicts actual operations |
+| Users are guided on submitting data requests | Translated as all requests are immediately approved | Turns a right to request into a guaranteed outcome |
 
-Cần thống nhất thuật ngữ trong cả hành trình. Ví dụ, “mã khôi phục” không nên ở trang sau trở thành “mã hỗ trợ” nếu hai thuật ngữ đang chỉ cùng một bí mật dùng để xác minh.
+Keep terminology consistent across the entire journey. For example, "recovery code" should not become "support code" on the next page if both terms refer to the same verification secret.
 
-Tên pháp nhân, địa chỉ liên hệ và tên tài liệu nên có quy tắc riêng: phần nào giữ nguyên tên đăng ký, phần nào có bản dịch chính thức, phần nào chỉ là nhãn giao diện. Người dịch không tự đổi tên đơn vị chịu trách nhiệm.
+Legal entity names, contact addresses, and document titles need explicit rules: which parts keep their registered name, which have official translations, and which are purely UI labels. Translators must not invent or alter the responsible entity's name.
 
-Tránh ghép một câu pháp lý từ nhiều mảnh chuỗi. Trật tự từ, cách phủ định và số nhiều có thể khác giữa các ngôn ngữ. Nên dịch cả đơn vị ý nghĩa với các tham số có kiểu rõ ràng.
+Avoid assembling a legal sentence from multiple string fragments. Word order, negation, and pluralization can differ across languages. Translate complete units of meaning with explicitly typed parameters.
 
-Đối với tên người hoặc dữ liệu do người dùng cung cấp, hãy xử lý như dữ liệu không đáng tin. Việc chèn tên vào thông báo không được tạo thêm HTML, liên kết hoặc câu có vẻ là một điều khoản mới.
+Treat personal names or user-supplied data as untrusted data. Inserting a name into a notice must never introduce extra HTML, links, or text that appears to be a new term.
 
-## 6. Chọn ngôn ngữ khi người dùng đã mất quyền đăng nhập
+## 6. Choosing a language when the user has lost sign-in access
 
-Recovery thường diễn ra trước khi có session đầy đủ. Người dùng vẫn cần chọn được ngôn ngữ của thông báo ngay tại màn hình khôi phục.
+Recovery usually occurs before a full session exists. Users still need to select the notice language directly on the recovery screen.
 
-Một thứ tự lựa chọn minh họa:
+An illustrative selection order:
 
-1. Lựa chọn trực tiếp của người dùng trong phiên recovery hiện tại.
-2. Sở thích thông báo đã được lưu, nếu hệ thống đã xác định tài khoản và được phép dùng dữ liệu đó.
-3. Ngôn ngữ trình duyệt làm gợi ý khi chưa có lựa chọn rõ ràng.
-4. Một phương án thay thế đã được quy định cho loại thông báo và hồ sơ tương ứng.
+1. Direct user selection in the current recovery session.
+2. Saved notification preference, if the system has identified the account and is permitted to use that data.
+3. Browser language as a hint when no explicit choice exists.
+4. A defined fallback option for that notice type and profile.
 
-Không dùng việc chọn ngôn ngữ để trả thêm dữ liệu về tài khoản trên màn hình chưa xác thực. Ví dụ, thay email nhập vào rồi thấy giao diện đổi sang “ngôn ngữ ưu tiên của tài khoản” có thể làm lộ rằng tài khoản đó tồn tại. Lựa chọn của chủ tài khoản cho thư gửi ra và lựa chọn trên trang công khai có thể cần được xử lý riêng.
+Do not use language selection to leak additional account data on an unauthenticated screen. For example, entering an email and seeing the UI switch to "the account's preferred language" can reveal that the account exists. Account-owner preferences for outbound messages and selections on public pages may need separate handling.
 
-Đổi ngôn ngữ là thay đổi cách hiển thị. Thao tác đó không được tiêu thụ mã dùng một lần, gia hạn token, thay đổi phương thức xác minh hoặc đánh dấu người dùng đã chấp thuận điều khoản.
+Switching languages is a display change. That action must not consume one-time codes, extend tokens, alter verification methods, or record the user as having accepted terms.
 
-Với email và SMS, cần có quy tắc rõ về ngôn ngữ tại lúc tạo thông báo và lúc gửi lại. Không tự đổi ngôn ngữ của thư gửi tới chủ tài khoản chỉ vì người yêu cầu recovery đặt một header khác.
+For email and SMS, define clear rules for language at creation time and resend time. Do not automatically change the language of emails sent to the account owner solely because the recovery requester sent a different header.
 
-## 7. Fallback cho thông báo pháp lý phải có chính sách riêng
+## 7. Fallbacks for legal notices require dedicated policy
 
-Fallback là chọn nội dung thay thế khi không có đúng bản dịch được yêu cầu. Với thông báo pháp lý, không nên áp dụng máy móc cùng chuỗi fallback của mọi nhãn giao diện.
+Fallback means selecting replacement content when the exact requested translation is unavailable. For legal notices, do not mechanically apply the same fallback chain used for ordinary UI labels.
 
-Ví dụ, việc không có vi-VN có thể dẫn tới bản vi nếu bản đó đã được xác định phù hợp. Nhưng việc không có bản tiếng Việt của hồ sơ A không cho phép dùng bản tiếng Việt thuộc hồ sơ B chỉ vì chúng cùng ngôn ngữ.
+For example, missing `vi-VN` may fall back to `vi` if that version has been approved as appropriate. However, missing a Vietnamese version for profile A does not permit substituting the Vietnamese version for profile B just because they share a language.
 
-| Tình huống | Hướng xử lý minh họa |
+| Situation | Illustrative handling |
 | --- | --- |
-| Có đúng bản dịch, đúng hồ sơ và đúng phiên bản áp dụng | Hiển thị bản đó |
-| Thiếu biến thể vùng nhưng có bản ngôn ngữ chung tương thích | Chỉ chọn nếu chính sách của thông báo cho phép |
-| Chỉ có bản dịch cho hồ sơ pháp lý khác | Không dùng thay |
-| Bản dịch còn tham chiếu tới nội dung gốc đã hết hiệu lực | Xử lý như thiếu bản phù hợp |
-| Có bản thay thế đã được quy định | Nêu rõ ngôn ngữ và cung cấp lựa chọn phù hợp |
-| Không có phương án thay thế được phép | Đi theo nhánh xử lý đã định nghĩa cho hành động đó |
+| Exact translation, profile, and active version exist | Display that version |
+| Regional variant missing but compatible general language exists | Select only if permitted by the notice's policy |
+| Only a translation for a different legal profile exists | Do not substitute |
+| Translation still references outdated source content | Treat as missing an appropriate version |
+| A designated replacement exists | State the language clearly and offer appropriate choices |
+| No permitted replacement exists | Follow the defined fallback branch for that action |
 
-Nhánh xử lý cuối cùng có thể là tạm dừng việc thu thập thêm tài liệu và cung cấp kênh hỗ trợ. Không được tự động bỏ bước cung cấp thông tin rồi vẫn tiếp tục thu thập như bình thường.
+The final branch may pause further document collection and provide a support channel. Never silently skip providing the notice and continue collecting data as normal.
 
-Cũng không nên khóa toàn bộ khả năng báo mất tài khoản chỉ vì một bản dịch của thông báo tải tài liệu đang thiếu. Cần phân biệt bước tiếp nhận báo cáo tối thiểu, hành động bảo vệ khẩn cấp và bước xử lý dữ liệu cần thông báo cụ thể. Quyết định cho phép từng bước phải đến từ chính sách đã xác định, không từ một giá trị mặc định “cho qua” hoặc “chặn hết”.
+Nor should the entire ability to report a compromised account be blocked solely because one translation of a document-upload notice is missing. Distinguish minimal report intake, urgent protective actions, and data-processing steps requiring specific notices. Decisions allowing each step must come from defined policy, not from a blanket "allow all" or "block all" default.
 
-Đối với sự cố có nghĩa vụ thông báo theo thời hạn áp dụng, thiếu bản dịch cần được xử lý bằng phương án dự phòng được quy định trước. Hàng đợi dịch không được trở thành lý do để hệ thống tự trì hoãn vô hạn. Cách dùng ngôn ngữ thay thế, hỗ trợ bổ sung hay gửi cập nhật phải được quyết định cho trường hợp đó.
+For incidents carrying statutory notification deadlines, missing translations must be handled using pre-defined contingency plans. Translation queues must not become an excuse for indefinite delay. How alternative languages, supplemental support, or updated notices are used must be decided for that case.
 
-Không dùng dịch máy trực tiếp tại thời điểm hiển thị làm phương án mặc định cho nội dung có hiệu lực pháp lý. Nếu dịch máy tham gia quy trình tạo bản dịch, kết quả vẫn cần đi qua cơ chế quản lý nội dung tương ứng trước khi trở thành một bản được phép sử dụng.
+Do not use live machine translation at render time as the default fallback for legally operative content. If machine translation participates in authoring workflows, its output must still pass through appropriate content governance before becoming approved for use.
 
-## 8. Hiển thị, ghi nhận đã đọc và đồng ý là ba việc khác nhau
+## 8. Displaying, acknowledging receipt, and consenting are three distinct acts
 
-Một thông báo quyền riêng tư có thể cần được cung cấp mà không phải là một yêu cầu đồng ý. Một nút “Tiếp tục” cũng không tự chứng minh người dùng đã đồng ý với mọi hoạt động xử lý.
+A privacy notice may need to be provided without being a consent request. A "Continue" button also does not automatically prove the user consented to every processing activity.
 
-Cần phân biệt:
+Distinguish:
 
-- **Đã cung cấp:** hệ thống đã hiển thị hoặc gửi một phiên bản thông báo qua kênh cụ thể.
-- **Đã xác nhận:** người dùng thực hiện hành động xác nhận được thiết kế cho mục đích đã nêu.
-- **Đã đồng ý:** có một hành động và ngữ cảnh đáp ứng yêu cầu của cơ chế đồng ý đang áp dụng.
+- **Provided:** the system displayed or delivered a specific notice version over a specific channel.
+- **Acknowledged:** the user performed a confirmation action designed for the stated purpose.
+- **Consented:** an action and context exist that satisfy the requirements of the applicable consent mechanism.
 
-Không tạo checkbox chung kiểu “Tôi đồng ý với mọi việc xử lý dữ liệu và nhận quảng cáo để lấy lại tài khoản”. Mục đích khôi phục và mục đích tiếp thị cần được xử lý riêng; nội dung hiển thị không có quyền mở rộng phạm vi xử lý.
+Never create a bundled checkbox such as "I agree to all data processing and marketing communications to recover my account". Recovery purposes and marketing purposes must be handled separately; displayed text has no authority to broaden processing scope.
 
-Nếu có bước yêu cầu đồng ý, cấu trúc phải gắn với hoạt động cụ thể, phiên bản nội dung và lựa chọn thật của người dùng. Việc người dùng từ chối cần dẫn tới hành vi đã được xác định cho hoạt động đó, thay vì một thông báo lỗi kỹ thuật không giải thích được.
+If a consent step exists, its structure must bind to a specific activity, content version, and genuine user choice. Declining must lead to defined behavior for that activity rather than an unexplained technical error.
 
-Những câu như “bản tiếng Anh luôn có giá trị ưu tiên” không phải một thuộc tính kỹ thuật của hệ thống dịch. Không tự thêm chúng vào mọi bản dịch; nếu có quy tắc ưu tiên ngôn ngữ trong một tài liệu, quy tắc đó phải được xác định cho chính tài liệu và trường hợp áp dụng.
+Statements like "the English version always prevails" are not a technical property of a translation system. Do not automatically inject them into every translation; if a language-precedence rule exists in a document, it must be determined specifically for that document and applicable context.
 
-## 9. Trình bày dễ đọc mà vẫn giữ nguyên định danh
+## 9. Readable presentation while preserving identifiers
 
-Đọc được ngôn ngữ chưa đủ nếu nội dung bị cắt, đường liên kết không sử dụng được hoặc thời gian bị hiểu sai.
+Readable language is insufficient if content is truncated, links are unusable, or timestamps are misunderstood.
 
-Các lựa chọn trình bày hữu ích gồm:
+Helpful presentation choices include:
 
-- Có tên ngôn ngữ dễ nhận biết trong bộ chọn, không chỉ dùng cờ quốc gia.
-- Cho phép mở toàn bộ nội dung bằng bàn phím và công nghệ hỗ trợ.
-- Dùng nhãn liên kết có nghĩa, chẳng hạn “Thông báo quyền riêng tư về khôi phục tài khoản”.
-- Hiển thị ngày và thời điểm hết hạn không mơ hồ, với múi giờ khi cần.
-- Đảm bảo nội dung dài không bị che bởi nút cố định hoặc bị cắt trên màn hình nhỏ.
-- Giữ đường báo sự cố và cách liên hệ truy cập được khi chưa đăng nhập.
+- Recognizable language names in selectors rather than country flags alone.
+- Full keyboard and assistive-technology access to all content.
+- Descriptive link labels, such as "Account Recovery Privacy Notice".
+- Unambiguous dates and expiration timestamps, with time zones when needed.
+- Ensuring long content is not obscured by sticky buttons or clipped on small screens.
+- Keeping incident reporting paths and contact methods accessible while signed out.
 
-W3C phân biệt thuộc tính lang dùng khai báo ngôn ngữ với dir dùng khai báo hướng văn bản. Với ngôn ngữ viết từ phải sang trái, cần xử lý cả hướng trang và các đoạn dữ liệu chèn vào. Xem [Structural markup and right-to-left text in HTML](https://www.w3.org/International/questions/qa-html-dir).
+W3C distinguishes the `lang` attribute for declaring language from `dir` for declaring text direction. For right-to-left languages, handle both page direction and embedded segments. See [Structural markup and right-to-left text in HTML](https://www.w3.org/International/questions/qa-html-dir).
 
-Tên miền, địa chỉ email và mã hồ sơ cần hiển thị rõ trong văn bản có nhiều hệ chữ. Không dịch hoặc thay ký tự trong token, địa chỉ liên hệ, hostname hay định danh được dùng để tra cứu. Ngày giờ có thể được bản địa hóa về cách trình bày nhưng không được thay đổi thời điểm thực tế.
+Domain names, email addresses, and case IDs must display clearly in multi-script text. Never translate or alter characters inside tokens, contact addresses, hostnames, or lookup identifiers. Dates and times may be localized in formatting, but the underlying instant must not change.
 
-Nội dung đầy đủ phải tồn tại tại URL do hệ thống kiểm soát, với liên kết được chọn từ cấu hình tin cậy. Tham số locale không được trở thành một URL tùy ý, đường dẫn tệp hoặc open redirect. Nếu liên kết tới một trang bên ngoài, cần xác định rõ đó có phải nơi người dùng sẽ được yêu cầu nhập dữ liệu hay không.
+Full notices must live at system-controlled URLs, with links selected from trusted configuration. Locale parameters must never become arbitrary URLs, file paths, or open redirects. If linking to an external page, clarify whether that is where the user will be asked to enter data.
 
-Không đưa email người dùng, token recovery hoặc chi tiết tài liệu xác minh vào query string của liên kết chính sách hay hệ thống phân tích lượt xem. Người dùng cần đọc thông báo mà không làm lộ thêm dữ liệu recovery.
+Never place user emails, recovery tokens, or verification document details in query strings of policy links or view-analytics requests. Users must be able to read notices without exposing additional recovery data.
 
-## 10. Ví dụ lớp thông báo ngắn bằng hai ngôn ngữ
+## 10. Bilingual short-layer notice example
 
-Giả sử dịch vụ có một bước hỗ trợ xác minh danh tính và đã có tài liệu đầy đủ phù hợp. Hai bản dưới đây chỉ minh họa lớp giải thích ngắn trước bước gửi thông tin; chúng không thay cho toàn bộ thông báo bắt buộc của dịch vụ.
+Assume the service has an identity verification support step and already maintains an appropriate full notice. The two versions below illustrate only the short explanatory layer prior to data submission; they do not replace all mandatory notices of a service.
 
-### Bản tiếng Việt
+### Vietnamese version
 
 ~~~text
 Xác minh danh tính để khôi phục tài khoản
@@ -205,7 +205,7 @@ Nếu không thể sử dụng phương thức này, hãy chọn Trợ giúp kh�
 [Nút] Tiếp tục xác minh
 ~~~
 
-### Bản tiếng Anh
+### English version
 
 ~~~text
 Verify your identity to recover your account
@@ -224,15 +224,15 @@ available for your account.
 [Button] Continue verification
 ~~~
 
-Hai bản giữ cùng mục đích, không biến nút tiếp tục thành một lời đồng ý bao quát và không hứa luôn có phương thức thay thế. Đường Trợ giúp cũng cần phản ánh các lựa chọn thật, không dẫn vòng về chính bước mà người dùng không thể hoàn thành.
+Both versions preserve the same purpose, do not turn the continue button into blanket consent, and do not promise that alternative methods always exist. The Recovery Help path must also reflect real options rather than looping back to the very step the user cannot complete.
 
-Nếu lớp thông báo đầy đủ đang nói tới một bên xác minh cụ thể, dữ liệu được thu thập và thời hạn lưu cụ thể, các bản dịch của lớp đầy đủ cần giữ những thông tin đó. Một đoạn ngắn như ví dụ không được dùng để thay thế chúng.
+If the full notice specifies a particular verification vendor, specific data collected, and specific retention durations, translations of the full layer must preserve those facts. A short summary like this example must never be used to replace them.
 
-## 11. Quản lý phiên bản và bản ghi cung cấp thông báo
+## 11. Versioning and notice delivery records
 
-Cần biết người dùng đã được cung cấp **nội dung nào**, không chỉ **ngôn ngữ nào**. Một khóa “privacy.vi” có thể trỏ tới nội dung khác nhau ở hai thời điểm.
+It is necessary to know **which content** the user was provided, not merely **which language**. A key like `privacy.vi` may point to different content at two points in time.
 
-Một mô hình metadata minh họa cho kho nội dung:
+Illustrative metadata model for a content repository:
 
 ~~~yaml
 noticeKey: RECOVERY_IDENTITY_NOTICE
@@ -246,31 +246,31 @@ contentDigest: "<digest-of-immutable-content>"
 fallbackPolicyId: PROFILE_A_IDENTITY_NOTICE
 ~~~
 
-Các tên trường và giá trị trên chỉ để minh họa. Chúng không phải YAML bài học hay cấu hình đang được ghi vào module.
+The field names and values above are illustrative only. They are not lesson YAML or configuration written into the module.
 
-Những thuộc tính có vai trò khác nhau:
+These attributes serve distinct roles:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| noticeKey | Xác định loại thông báo |
-| legalProfileId | Xác định phạm vi nội dung áp dụng |
-| sourceVersion | Xác định phiên bản ý nghĩa của nội dung gốc |
-| translationRevision | Xác định lần sửa bản dịch của cùng phiên bản gốc |
-| effectiveFrom | Thời điểm được phép áp dụng theo chính sách |
-| contentDigest | Hỗ trợ đối chiếu nội dung bất biến |
-| fallbackPolicyId | Xác định cách xử lý khi thiếu ngôn ngữ phù hợp |
+| noticeKey | Identifies the notice type |
+| legalProfileId | Identifies the applicable content scope |
+| sourceVersion | Identifies the semantic version of the source content |
+| translationRevision | Identifies a translation edit for the same source version |
+| effectiveFrom | Time from which policy permits applying this version |
+| contentDigest | Supports verifying immutable content |
+| fallbackPolicyId | Defines handling when an appropriate language is missing |
 
-Sửa lỗi dấu câu có thể chỉ tạo revision bản dịch mới. Thay mục đích xử lý dữ liệu hoặc thời hạn lưu là thay đổi nội dung có ý nghĩa, không được che dưới nhãn “chỉ cập nhật ngôn ngữ”.
+Fixing punctuation may create only a new translation revision. Changing data processing purposes or retention periods is a substantive content change and must never be disguised under a "language update only" label.
 
-Bản ghi cung cấp thông báo có thể liên kết mã giao dịch recovery nội bộ, mã thông báo, hồ sơ pháp lý, phiên bản nội dung, ngôn ngữ thực tế, kênh và thời điểm. Nếu đã dùng fallback, ghi cả ngôn ngữ được yêu cầu và ngôn ngữ đã cung cấp.
+A notice delivery record can link the internal recovery transaction ID, notice ID, legal profile, content version, actual language, channel, and timestamp. If a fallback was used, record both the requested language and the provided language.
 
-Cần phân biệt các mức bằng chứng. Render thành công chứng minh hệ thống tạo được nội dung; nhà cung cấp thư chấp nhận không chứng minh chủ tài khoản đã đọc; một mã băm không tự chứng minh người dùng đã đồng ý.
+Evidence levels must be distinguished. Successful rendering proves the system generated the content; mail provider acceptance does not prove the account owner read it; a hash alone does not prove the user consented.
 
-Nội dung gốc, bản dịch và các giá trị tham số có ý nghĩa cần có cách đối chiếu theo chính sách lưu bằng chứng. Chỉ lưu mã băm mà mất toàn bộ bản nội dung liên quan có thể không đủ để tái dựng điều đã cung cấp.
+Source content, translations, and meaningful parameter values need a reconciliation mechanism per evidence retention policy. Storing only a hash while losing the corresponding content body may be insufficient to reconstruct what was provided.
 
-Bản ghi này cũng là dữ liệu cần bảo vệ. Không nhân bản tài liệu định danh, OTP hoặc token vào log chỉ để làm bằng chứng về thông báo. Giới hạn quyền truy cập và thời hạn lưu theo mục đích thực tế; không mặc định giữ mãi mọi chi tiết.
+These records are also data that require protection. Never duplicate identity documents, OTPs, or tokens into logs merely as notice evidence. Restrict access permissions and retention durations according to actual need; do not keep all details forever by default.
 
-## 12. Luồng lựa chọn và render minh họa
+## 12. Illustrative selection and rendering flow
 
 ~~~text
 handleRecoveryNotice(context):
@@ -302,34 +302,34 @@ handleRecoveryNotice(context):
     return rendered
 ~~~
 
-Giả mã này không cấp quyền khôi phục. Máy chủ vẫn phải xác minh token, kiểm tra giới hạn sử dụng và quyết định quyền thực hiện hành động bằng cơ chế riêng. Việc render một thông báo thành công không làm yêu cầu recovery trở nên hợp lệ.
+This pseudocode does not grant recovery authorization. The server must still verify tokens, enforce usage limits, and decide action permissions through dedicated mechanisms. Successfully rendering a notice does not make a recovery request valid.
 
-Nếu ứng dụng có cache, khóa cache phải phân biệt đủ hồ sơ pháp lý, ngôn ngữ, phiên bản và thời điểm hiệu lực liên quan. Tránh để tài khoản thuộc hồ sơ A nhận nội dung của hồ sơ B chỉ vì dùng chung đường dẫn trang.
+If the application uses caching, cache keys must sufficiently distinguish legal profile, language, version, and relevant effective timestamps. Avoid serving profile B content to an account under profile A simply because they share a page route.
 
-Thông báo có dữ liệu cá nhân chèn vào cũng không được đưa vào cache dùng chung cho người khác. Trong nhiều trường hợp, có thể cache phần nội dung bất biến và render các dữ liệu được phép dùng riêng cho từng giao dịch.
+Notices containing interpolated personal data must also not be placed into a cache shared with other users. In many cases, the immutable content can be cached while rendering per-transaction permitted data individually.
 
-## 13. Ví dụ xuyên suốt và các lỗi cần tránh
+## 13. End-to-end example and mistakes to avoid
 
-Lan dùng giao diện tiếng Việt nhưng đang mượn một máy tính có trình duyệt đặt tiếng Anh. Cô mất thiết bị MFA và mở quy trình hỗ trợ recovery.
+Lan uses a Vietnamese interface while borrowing a computer whose browser is set to English. She lost her MFA device and opens the recovery support workflow.
 
-**Đầu hành trình:** Trang công khai cho Lan chọn tiếng Việt mà không tiết lộ tài khoản đã được tìm thấy hay chưa. Header của máy tính không ghi đè lựa chọn trực tiếp đó.
+**Start of journey:** The public page lets Lan choose Vietnamese without revealing whether an account was found. The computer's header does not override that explicit choice.
 
-**Trước bước gửi tài liệu:** Máy chủ đã xác định hồ sơ pháp lý của giao dịch từ nguồn phù hợp. Nó chọn bản tiếng Việt thuộc đúng hồ sơ và phiên bản đang áp dụng. Nếu thiếu biến thể vi-VN, nó chỉ chọn bản vi khi chính sách cho phép.
+**Before document submission:** The server has determined the transaction's legal profile from an appropriate source. It selects the Vietnamese version belonging to the exact applicable profile and version. If `vi-VN` is missing, it falls back to `vi` only when policy permits.
 
-**Khi chuyển ngôn ngữ:** Lan có thể xem bản tiếng Anh tương ứng. Việc này không thay hồ sơ pháp lý, không làm token hết hạn muộn hơn và không bỏ qua bước xác minh.
+**When switching languages:** Lan can view the corresponding English version. Doing so does not change the legal profile, delay token expiration, or skip verification steps.
 
-**Khi bản dịch chưa sẵn sàng:** Nếu không có phương án thay thế phù hợp, hệ thống xử lý theo nhánh đã quy định, chẳng hạn dừng việc tải thêm tài liệu và cung cấp trợ giúp. Nó vẫn xử lý các bước bảo vệ hoặc tiếp nhận tối thiểu theo chính sách riêng.
+**When a translation is unavailable:** If no permitted replacement exists, the system follows the defined branch, such as pausing further document uploads and offering help. It still handles minimal intake or protective actions under separate policy.
 
-**Sau khi cung cấp thông báo:** Hệ thống ghi nhận đúng bản đã hiển thị. Nó không ghi “Lan đã đồng ý” chỉ vì trang được mở hoặc nút tiếp tục được dùng.
+**After providing the notice:** The system records the exact version displayed. It does not record "Lan consented" simply because the page was opened or the continue button was clicked.
 
-| Lỗi thiết kế | Điều nên thực hiện |
+| Design mistake | Recommended practice |
 | --- | --- |
-| Suy phạm vi pháp lý từ ngôn ngữ hoặc IP hiện tại | Tách lựa chọn hồ sơ pháp lý khỏi lựa chọn ngôn ngữ |
-| Có bản dịch cùng ngôn ngữ thì dùng, bất kể hồ sơ | Chọn đúng loại thông báo, hồ sơ và phiên bản |
-| Thiếu bản dịch thì âm thầm bỏ thông báo | Thực hiện chính sách fallback hoặc nhánh hỗ trợ cụ thể |
-| Dịch “có thể” thành “bắt buộc” để câu ngắn | Giữ điều kiện và mức độ nghĩa vụ của nội dung gốc |
-| Gộp quyền riêng tư, đồng ý và quảng cáo vào một nút | Xác định rõ mục đích và hành động của từng thành phần |
-| Ghi mọi lần mở trang là bằng chứng đồng ý | Ghi đúng loại sự kiện và giới hạn của bằng chứng |
-| Dùng đường dẫn chính sách nhận từ tham số tùy ý | Chọn tài nguyên từ danh mục do hệ thống kiểm soát |
+| Inferring legal scope from current language or IP | Separate legal profile selection from language selection |
+| Using any translation in the same language regardless of profile | Match exact notice type, profile, and version |
+| Silently omitting a notice when a translation is missing | Execute fallback policy or a specific support branch |
+| Translating "may" as "must" for brevity | Preserve conditions and obligation levels of the source content |
+| Bundling privacy, consent, and marketing into one button | Clearly define the purpose and action of each control |
+| Logging every page view as proof of consent | Record accurate event types and evidence limits |
+| Using policy paths received from arbitrary parameters | Select resources from a system-controlled catalog |
 
-Một thông báo được bản địa hóa đúng cần đi cùng đúng nội dung pháp lý, đúng hành động thực tế và một đường hỗ trợ sử dụng được. Người dùng phải hiểu thông tin trước khi quyết định, kể cả khi họ đang mất quyền truy cập tài khoản.
+A properly localized notice must pair accurate legal content, accurate actual actions, and a usable support path. Users must understand the information before deciding, even when locked out of their account.

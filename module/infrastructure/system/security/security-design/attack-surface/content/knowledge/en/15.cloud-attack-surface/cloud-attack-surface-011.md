@@ -1,32 +1,32 @@
-# Security group
+# Security Group
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích security group trong môi trường cloud và vai trò của nó trong việc giới hạn luồng mạng đến và đi; đọc, phân loại và đánh giá ingress/egress rule; nhận diện các cấu hình mở rộng quá mức như `0.0.0.0/0`, `::/0`, port quản trị công khai hoặc quyền outbound không cần thiết; đồng thời thiết kế phân đoạn theo workload, danh tính và luồng nghiệp vụ. Bạn cũng sẽ biết cách quản lý quyền thay đổi security group, kiểm tra đường mạng thực tế, phát hiện drift, theo dõi flow log và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to explain security groups in cloud environments and their role in constraining inbound and outbound network flows; read, classify, and evaluate ingress/egress rules; identify overly permissive configurations such as `0.0.0.0/0`, `::/0`, public management ports, or unnecessary outbound permissions; and design segmentation aligned with workloads, identities, and business flows. You will also learn how to manage permissions to modify security groups, inspect actual network paths, detect drift, monitor flow logs, and conduct testing within approved scope.
 
-## 1. Security group là gì?
+## 1. What is a security group?
 
-**Security group** là một cơ chế kiểm soát lưu lượng mạng ở lớp cloud, được gắn với tài nguyên hoặc giao diện mạng để xác định loại kết nối nào được phép đi vào hoặc đi ra. Tùy nhà cung cấp, cơ chế này có thể được gọi là security group, network security group hoặc cloud firewall policy; cách gắn, thứ tự rule và semantics có thể khác nhau.
+A **security group** is a cloud-layer network traffic control mechanism attached to resources or network interfaces to specify which connection types are allowed in or out. Depending on the provider, this mechanism may be called a security group, network security group, or cloud firewall policy; attachment models, rule ordering, and semantics can vary.
 
-Security group thường được dùng để:
+Security groups are commonly used to:
 
-- Giới hạn nguồn được phép kết nối đến máy ảo, load balancer, database hoặc workload.
-- Giới hạn đích mà workload được phép kết nối ra ngoài.
-- Tách luồng giữa các lớp web, application, data và management.
-- Cho phép giao tiếp giữa các nhóm workload đã được xác định.
-- Giảm khả năng di chuyển ngang nếu một tài nguyên bị xâm nhập.
-- Thực thi baseline mạng cho môi trường production, staging và development.
+- Restrict allowed sources connecting to virtual machines, load balancers, databases, or workloads.
+- Restrict allowed destinations to which workloads can initiate outbound connections.
+- Separate traffic across web, application, data, and management tiers.
+- Permit communication between defined workload groups.
+- Reduce lateral movement capability if a resource is compromised.
+- Enforce network baselines for production, staging, and development environments.
 
-Một security group không thay thế toàn bộ network security. Nó thường hoạt động cùng route table, subnet, network ACL, host firewall, load balancer, WAF, proxy, private endpoint và identity policy. Một rule cho phép traffic chỉ là một điều kiện trong đường đi; route, listener, DNS, firewall khác và chính sách ở ứng dụng vẫn quyết định kết nối có thành công và được phép thực hiện hành động hay không.
+A security group does not replace overall network security. It typically operates alongside route tables, subnets, network ACLs, host firewalls, load balancers, WAFs, proxies, private endpoints, and identity policies. A rule allowing traffic is merely one condition along the path; routes, listeners, DNS, other firewalls, and application policies still determine whether a connection succeeds and an action is permitted.
 
-## 2. Ingress và egress rule
+## 2. Ingress and egress rules
 
-Security group thường mô tả hai hướng lưu lượng:
+Security groups typically describe two traffic directions:
 
-- **Ingress:** kết nối đi vào tài nguyên được bảo vệ. Rule xác định nguồn, protocol và port được phép đến.
-- **Egress:** kết nối do tài nguyên khởi tạo đi ra ngoài. Rule xác định đích, protocol và port được phép.
+- **Ingress:** connections entering the protected resource. Rules define permitted sources, protocols, and ports.
+- **Egress:** connections initiated by the resource going outbound. Rules define permitted destinations, protocols, and ports.
 
-Ví dụ một kiến trúc ba lớp:
+Example of a three-tier architecture:
 
 ```mermaid
 flowchart LR
@@ -36,89 +36,89 @@ flowchart LR
     APP -->|HTTPS allowlist| EXT[Approved external APIs]
 ```
 
-Các rule có thể được mô tả ở mức ý tưởng như sau:
+Rules can be described conceptually as follows:
 
-| Security group | Hướng | Nguồn/đích | Protocol/port | Mục đích |
+| Security group | Direction | Source/destination | Protocol/port | Purpose |
 |---|---|---|---|---|
-| `sg-public-lb` | Ingress | Internet theo yêu cầu sản phẩm | TCP 443 | Nhận HTTPS từ client |
-| `sg-app` | Ingress | `sg-public-lb` | TCP 8080 | Chỉ nhận traffic từ load balancer |
-| `sg-db` | Ingress | `sg-app` | TCP 5432 | Chỉ cho phép app truy cập database |
-| `sg-app` | Egress | API provider được phê duyệt | TCP 443 | Gọi dịch vụ bên ngoài |
+| `sg-public-lb` | Ingress | Internet per product requirement | TCP 443 | Receive HTTPS from clients |
+| `sg-app` | Ingress | `sg-public-lb` | TCP 8080 | Accept traffic solely from load balancer |
+| `sg-db` | Ingress | `sg-app` | TCP 5432 | Allow only app to access database |
+| `sg-app` | Egress | Approved API providers | TCP 443 | Call external services |
 
-Đây là mô hình minh họa. Port, source, destination và cách tham chiếu security group phải khớp kiến trúc thực tế. Không mở database ra Internet chỉ để ứng dụng có thể kết nối thuận tiện.
+This is an illustrative model. Ports, sources, destinations, and security group references must match the actual architecture. Never open databases to the Internet merely so applications can connect conveniently.
 
-## 3. Stateful filtering và semantics theo nhà cung cấp
+## 3. Stateful filtering and provider semantics
 
-Nhiều security group cloud phổ biến có tính chất **stateful**: khi một kết nối được cho phép, traffic phản hồi của kết nối đó được chấp nhận tự động theo trạng thái kết nối. Điều này khác với một số network ACL stateless, nơi cần cấu hình rule cho cả chiều đi và chiều về.
+Many popular cloud security groups are **stateful**: when a connection is permitted, return traffic for that connection is accepted automatically based on connection state. This differs from certain stateless network ACLs, where rules must be configured for both outbound and return directions.
 
-Ví dụ, nếu app instance khởi tạo kết nối đến database trên TCP 5432 và rule egress/ingress cho phép kết nối đó, traffic phản hồi của kết nối đã thiết lập thường được xử lý theo connection state. Không cần mở một rule ingress rộng từ database về app chỉ để cho phép phản hồi.
+For example, if an app instance initiates a connection to a database on TCP 5432 and egress/ingress rules allow that connection, return traffic for the established connection is typically handled via connection state. You do not need to open a broad ingress rule from the database back to the app just to permit responses.
 
-Tuy nhiên, cần kiểm tra semantics của nền tảng đang dùng:
+However, verify the semantics of the platform in use:
 
-- AWS Security Groups là stateful và rule theo mô hình allow; không có rule deny riêng trong security group.
-- Azure Network Security Groups có rule allow/deny theo priority và theo dõi trạng thái kết nối.
-- Google Cloud VPC firewall rules có semantics và phạm vi áp dụng riêng, gồm hierarchical firewall policy.
-- Network ACL hoặc firewall ở subnet/host có thể có semantics khác security group.
+- AWS Security Groups are stateful and follow an allow-only model; there are no separate deny rules inside security groups.
+- Azure Network Security Groups have prioritized allow/deny rules and track connection state.
+- Google Cloud VPC firewall rules have their own semantics and scopes, including hierarchical firewall policies.
+- Network ACLs or subnet/host firewalls may have different semantics from security groups.
 
-Không sao chép cấu hình giữa các nhà cung cấp mà không kiểm tra cách xử lý state, rule priority, implicit deny, explicit deny và phạm vi áp dụng. Một policy trông giống nhau trên giao diện có thể có hiệu lực khác nhau trong dataplane.
+Do not copy configurations across providers without checking state handling, rule priority, implicit deny, explicit deny, and scope of application. Policies that look identical in a UI can behave differently in the data plane.
 
-### 3.1. Allow và deny
+### 3.1. Allow and deny
 
-Một số security group kiểu AWS chỉ có rule allow; traffic không khớp rule được phép sẽ bị từ chối ngầm. Với nền tảng có rule deny và priority, thứ tự rule có thể quyết định kết quả. Cần hiểu rõ:
+Some security groups like AWS use allow-only rules; traffic matching no allowed rule is implicitly denied. On platforms with deny rules and priorities, rule order can determine the outcome. Understand clearly:
 
-- Có implicit deny hay không?
-- Có explicit deny không và deny có ưu tiên hơn allow không?
-- Rule nào được kế thừa từ cấp tổ chức, project, subnet hoặc NIC?
-- Có rule mặc định được nền tảng thêm tự động không?
-- Khi nhiều security group cùng gắn vào một interface, quyền được hợp nhất theo cách nào?
+- Is there an implicit deny?
+- Is there an explicit deny and does deny override allow?
+- Which rules are inherited from organization, project, subnet, or NIC levels?
+- Are default rules added automatically by the platform?
+- When multiple security groups attach to one interface, how are permissions combined?
 
-Đối với AWS, nhiều security group gắn cùng một network interface thường tạo tập hợp các rule allow; một rule allow ở bất kỳ group nào có thể mở luồng. Không nên giả định group thứ hai sẽ phủ định rule của group thứ nhất. Với nhà cung cấp khác, hãy kiểm tra semantics và effective rule thực tế.
+In AWS, multiple security groups attached to the same network interface generally form the union of allow rules; an allow rule in any group can open a flow. Never assume a second group negates a rule in the first group. On other providers, check actual semantics and effective rules.
 
-## 4. Phân biệt security group với các lớp kiểm soát mạng khác
+## 4. Distinguishing security groups from other network control layers
 
-| Thành phần | Phạm vi thường gặp | Vai trò |
+| Component | Common scope | Role |
 |---|---|---|
-| Security group | Network interface, resource hoặc workload | Kiểm soát traffic đến/đi theo rule gắn với tài nguyên |
-| Network ACL | Subnet hoặc ranh giới mạng | Kiểm soát traffic ở lớp subnet; có thể stateless và có thứ tự rule |
-| Route table | Subnet/network | Quyết định next hop và đường đi của traffic |
-| Host firewall | Hệ điều hành hoặc workload | Kiểm soát traffic ở bên trong máy/host |
-| WAF | HTTP(S) application layer | Phân tích request web và chặn mẫu tấn công ở lớp ứng dụng |
-| Load balancer policy | Listener/backend | Điều khiển listener, TLS, backend pool và health check |
-| Proxy/egress gateway | Luồng outbound | Kiểm soát destination, identity, protocol và logging |
-| IAM/resource policy | Control plane hoặc dịch vụ | Quyết định principal nào được phép thay đổi hoặc truy cập tài nguyên |
+| Security group | Network interface, resource, or workload | Controls inbound/outbound traffic via resource-attached rules |
+| Network ACL | Subnet or network boundary | Controls traffic at the subnet layer; may be stateless with ordered rules |
+| Route table | Subnet/network | Determines next hops and traffic paths |
+| Host firewall | Operating system or workload | Controls traffic inside the machine/host |
+| WAF | HTTP(S) application layer | Inspects web requests and blocks application-layer attack patterns |
+| Load balancer policy | Listener/backend | Controls listeners, TLS, backend pools, and health checks |
+| Proxy/egress gateway | Outbound flows | Controls destinations, identities, protocols, and logging |
+| IAM/resource policy | Control plane or service | Determines which principals can alter or access resources |
 
-Security group không hiểu đầy đủ ý nghĩa HTTP path, user identity hoặc nội dung request. Cho phép TCP 443 chỉ cho phép một kết nối mạng đến port đó; ứng dụng vẫn cần xác thực, authorization, WAF hoặc policy phù hợp.
+Security groups do not understand HTTP paths, user identities, or request contents. Allowing TCP 443 merely permits network connections to that port; applications still require authentication, authorization, WAFs, or appropriate policies.
 
-## 5. Security group gắn với tài nguyên nào?
+## 5. What resources do security groups attach to?
 
-Tùy dịch vụ cloud, security group có thể gắn trực tiếp vào network interface (ENI/NIC), máy ảo, load balancer, database, function có network attachment hoặc endpoint dịch vụ. Một số dịch vụ quản lý trừu tượng hóa interface và áp dụng security group ở lớp khác.
+Depending on the cloud service, security groups can attach directly to network interfaces (ENI/NIC), virtual machines, load balancers, databases, network-attached functions, or service endpoints. Some managed services abstract interfaces and apply security groups at a different layer.
 
-Khi kiểm kê, cần biết:
+When inventorying, know:
 
-- Security group ID và tên hiển thị.
-- Account/subscription/project và region.
-- VPC/VNet/network và subnet liên quan.
-- Resource hoặc network interface đang gắn group.
-- Có bao nhiêu tài nguyên dùng chung group?
-- Group có được gắn cùng lúc với group khác không?
-- Có attachment do service-managed hoặc controller tự tạo không?
-- Owner, môi trường và mục đích nghiệp vụ.
+- Security group ID and display name.
+- Account/subscription/project and region.
+- Associated VPC/VNet/network and subnets.
+- Resources or network interfaces currently attached to the group.
+- How many resources share the group?
+- Is the group attached alongside other groups?
+- Are there service-managed or controller-created attachments?
+- Owner, environment, and business purpose.
 
-Không nên chỉ dựa vào tên group như `web-prod` để hiểu phạm vi. Tên có thể cũ hoặc sai; phải đối chiếu attachment thực tế và rule hiệu lực. Một group được dùng chung cho nhiều loại tài nguyên có thể khiến việc mở một rule để phục vụ một service vô tình mở đường cho các service khác.
+Do not rely solely on group names such as `web-prod` to understand scope. Names can be outdated or misleading; verify actual attachments and effective rules. A group shared across multiple resource types can cause opening a rule for one service to inadvertently expose other services.
 
-## 6. Đọc và phân tích một rule
+## 6. Reading and analyzing a rule
 
-Một rule thường có các thành phần:
+A rule typically contains:
 
-- Direction: ingress hoặc egress.
-- Protocol: TCP, UDP, ICMP hoặc all/any theo nền tảng.
-- Port hoặc port range: cổng đích hoặc dải cổng được phép.
-- Source/destination: CIDR, prefix list, service tag, security group reference hoặc network object.
-- Description/comment: lý do và mục đích.
-- Priority hoặc rule ID nếu nền tảng hỗ trợ.
-- Owner, ticket, thời hạn và môi trường.
+- Direction: ingress or egress.
+- Protocol: TCP, UDP, ICMP, or all/any depending on platform.
+- Port or port range: permitted destination port or range.
+- Source/destination: CIDR, prefix list, service tag, security group reference, or network object.
+- Description/comment: rationale and purpose.
+- Priority or rule ID if supported by the platform.
+- Owner, ticket, expiration, and environment.
 
-Ví dụ rule cần review:
+Example rule for review:
 
 ```yaml
 security_group: sg-app-prod
@@ -132,343 +132,343 @@ owner: platform-team
 environment: production
 ```
 
-Ví dụ này dùng security group reference thay vì cho phép cả subnet hoặc Internet. Tham chiếu group chỉ hoạt động theo phạm vi và điều kiện mà nhà cung cấp hỗ trợ; cần xác minh VPC/VNet, peering, account, region và loại attachment.
+This example uses a security group reference instead of permitting an entire subnet or the Internet. Group references operate only within provider-supported scopes and conditions; verify VPC/VNet, peering, account, region, and attachment types.
 
-### 6.1. CIDR source/destination
+### 6.1. Source/destination CIDRs
 
-CIDR xác định một dải địa chỉ IP. Các dải rộng như `0.0.0.0/0` và `::/0` thường có nghĩa là mọi địa chỉ IPv4 hoặc IPv6 tương ứng. Nếu gắn với port quản trị hoặc database, chúng có thể làm tài nguyên có thể tiếp cận từ Internet nếu các lớp mạng khác cho phép.
+CIDR notation defines an IP address range. Broad ranges such as `0.0.0.0/0` and `::/0` generally mean all IPv4 or IPv6 addresses respectively. Attached to management or database ports, they can make resources reachable from the Internet if other network layers permit.
 
-Khi review CIDR:
+When reviewing CIDRs:
 
-- Kiểm tra cả IPv4 và IPv6.
-- Xác định địa chỉ có thực sự thuộc mạng quản trị hoặc partner không.
-- Tránh dùng dải lớn hơn nhu cầu.
-- Kiểm tra dải có thay đổi theo VPN, NAT hoặc nhà cung cấp không.
-- Ghi owner và thời hạn cho ngoại lệ tạm thời.
-- Không coi private CIDR là đáng tin tuyệt đối; mạng nội bộ cũng có thể bị xâm nhập.
+- Check both IPv4 and IPv6.
+- Confirm addresses genuinely belong to management or partner networks.
+- Avoid using ranges wider than necessary.
+- Check whether ranges shift across VPNs, NATs, or providers.
+- Record owners and expirations for temporary exceptions.
+- Never treat private CIDRs as unconditionally trusted; internal networks can also be compromised.
 
-### 6.2. Security group reference
+### 6.2. Security group references
 
-Một số cloud cho phép dùng security group khác làm source hoặc destination. Cách này giúp mô tả quan hệ workload-to-workload rõ hơn CIDR tĩnh. Ví dụ database chỉ nhận TCP 5432 từ group của ứng dụng.
+Some clouds allow using another security group as a source or destination. This expresses workload-to-workload relationships more cleanly than static CIDRs. For example, a database accepts TCP 5432 only from the application's group.
 
-Nhưng group reference không tự chứng minh workload được phép ở tầng ứng dụng. Nếu một interface không liên quan được gắn cùng group app, nó có thể thừa hưởng quyền mạng. Vì vậy, cần bảo vệ quyền attach/detach group và review tài nguyên thực tế đang sử dụng group đó.
+However, a group reference does not guarantee a workload is authorized at the application layer. If an unrelated interface is attached to that same app group, it inherits the network permissions. Protect attach/detach permissions and review actual resources using that group.
 
-### 6.3. Prefix list và service tag
+### 6.3. Prefix lists and service tags
 
-Prefix list hoặc service tag có thể đại diện dải IP của dịch vụ cloud hoặc nhà cung cấp. Chúng giảm công việc cập nhật CIDR thủ công nhưng có thể mở rộng theo danh sách do provider quản lý. Cần biết danh sách bao gồm dịch vụ/vùng nào, có thay đổi tự động không và workload có thực sự cần toàn bộ phạm vi đó không.
+Prefix lists or service tags can represent IP ranges of cloud services or providers. They reduce manual CIDR updates but can expand per provider-managed lists. Know which services/regions the list covers, whether it updates automatically, and whether the workload genuinely needs that entire scope.
 
-### 6.4. Port và protocol
+### 6.4. Ports and protocols
 
-Không dùng `all traffic` nếu chỉ cần một port. Kiểm tra port range, protocol number, ICMP type/code và các giao thức không dùng TCP/UDP. Với một số dịch vụ, port động hoặc ephemeral port cần được hiểu theo chiều kết nối và stateful behavior; không mở một dải rộng ở cả hai hướng chỉ để xử lý lỗi kết nối.
+Never use `all traffic` when only a single port is needed. Inspect port ranges, protocol numbers, ICMP types/codes, and non-TCP/UDP protocols. For certain services, dynamic or ephemeral ports must be understood by connection direction and stateful behavior; never open wide ranges bidirectionally just to work around connection errors.
 
-## 7. Ingress exposure và cổng nhạy cảm
+## 7. Ingress exposure and sensitive ports
 
-Ingress rule quyết định tài nguyên nào có thể được tiếp cận từ bên ngoài hoặc từ mạng khác. Các cổng cần được xem xét kỹ gồm:
+Ingress rules determine which resources are reachable from outside or other networks. Ports requiring careful review include:
 
-- SSH (thường TCP 22) và RDP (thường TCP 3389).
-- Database như PostgreSQL, MySQL, SQL Server, Redis hoặc cổng quản trị tương ứng.
-- Kubernetes API server, control plane hoặc dashboard quản trị.
-- Monitoring, metrics, debug, profiler và admin console.
-- Remote management agent, file sharing và service discovery.
-- Port ứng dụng nội bộ không được thiết kế để public.
+- SSH (commonly TCP 22) and RDP (commonly TCP 3389).
+- Databases such as PostgreSQL, MySQL, SQL Server, Redis, or corresponding management ports.
+- Kubernetes API servers, control planes, or management dashboards.
+- Monitoring, metrics, debug, profilers, and admin consoles.
+- Remote management agents, file sharing, and service discovery.
+- Internal application ports not designed to be public.
 
-Không có một danh sách port cố định bao quát mọi hệ thống. Hãy lập inventory listener thực tế và so sánh với ingress rule. Một port không phổ biến vẫn có thể là cổng quản trị hoặc service nhạy cảm.
+No fixed port list covers every system. Inventory actual listening services and compare them against ingress rules. An uncommon port can still be an administration port or sensitive service.
 
-### 7.1. Quản trị từ xa
+### 7.1. Remote administration
 
-Tránh mở SSH/RDP trực tiếp cho toàn Internet. Ưu tiên VPN, bastion, zero-trust access gateway, cloud-native session management hoặc private management network. Nếu có ngoại lệ, giới hạn nguồn, yêu cầu MFA/identity mạnh, ghi audit, giới hạn thời gian và có owner.
+Avoid opening SSH/RDP directly to the entire Internet. Prefer VPNs, bastions, zero-trust access gateways, cloud-native session management, or private management networks. If exceptions exist, restrict sources, require MFA/strong identities, log audits, bound duration, and assign owners.
 
-### 7.2. Database và data plane
+### 7.2. Databases and the data plane
 
-Database thường không cần public ingress. Chỉ cho phép application tier hoặc data processing workload đã xác định. Cần kết hợp security group với database authentication, TLS, database grants và network segmentation. Rule cho phép app-to-db không thay thế kiểm tra user/tenant trong ứng dụng.
+Databases generally do not need public ingress. Allow only defined application tiers or data processing workloads. Combine security groups with database authentication, TLS, database grants, and network segmentation. An app-to-db allow rule does not replace user/tenant checks inside the application.
 
-### 7.3. Load balancer và backend
+### 7.3. Load balancers and backends
 
-Với kiến trúc có public load balancer, backend instance nên nhận traffic từ security group của load balancer hoặc nguồn tương đương được kiểm soát. Không nên giữ thêm rule cho phép toàn bộ Internet vào backend chỉ vì trước đây instance được truy cập trực tiếp.
+In architectures with public load balancers, backend instances should accept traffic from the load balancer's security group or equivalent controlled source. Do not retain rules allowing the entire Internet into backends just because instances were once accessed directly.
 
-Health check, management endpoint và traffic từ service khác có thể cần rule riêng. Ghi rõ mục đích và nguồn để tránh mở cả subnet khi chỉ cần một luồng cụ thể.
+Health checks, management endpoints, and traffic from other services may require dedicated rules. Document purpose and source to avoid opening an entire subnet when only one specific flow is needed.
 
-## 8. Egress rule và giới hạn kết nối đi ra
+## 8. Egress rules and restricting outbound connections
 
-Nhiều môi trường có egress mặc định rộng. Điều này tiện cho cài package, gọi API và cập nhật hệ thống nhưng làm tăng khả năng workload bị xâm nhập có thể gửi dữ liệu ra ngoài hoặc kết nối đến dịch vụ không cần thiết.
+Many environments start with permissive default egress. This is convenient for installing packages, calling APIs, and updating systems, yet increases the ability of a compromised workload to exfiltrate data or connect to unneeded services.
 
-Review egress theo các câu hỏi:
+Review egress using these questions:
 
-- Workload cần gọi destination nào để thực hiện chức năng?
-- Có thể dùng private endpoint hoặc service endpoint không?
-- Có cần đi qua egress proxy hoặc firewall tập trung không?
-- Có destination cố định, prefix list hoặc service tag phù hợp không?
-- Có kết nối đến metadata service, control plane hoặc management network không?
-- Có thể giới hạn theo workload identity và purpose không?
-- Có log và owner cho từng luồng không?
+- Which destinations does the workload need to call to perform its function?
+- Can private endpoints or service endpoints be used?
+- Should traffic transit a centralized egress proxy or firewall?
+- Are fixed destinations, prefix lists, or service tags available?
+- Are there connections to metadata services, control planes, or management networks?
+- Can egress be restricted by workload identity and purpose?
+- Are logs and owners assigned for each flow?
 
-Không nên áp dụng một egress allowlist quá chặt mà không hiểu dependency; điều đó có thể làm hệ thống lỗi và dẫn đến ngoại lệ mở rộng không được quản lý. Bắt đầu bằng inventory, quan sát traffic, phân loại destination, triển khai theo môi trường và có rollback.
+Do not enforce an overly tight egress allowlist without understanding dependencies; doing so can break systems and spawn unmanaged broad exceptions. Start with an inventory, observe traffic, classify destinations, roll out by environment, and maintain a rollback path.
 
-## 9. Phân đoạn workload bằng security group
+## 9. Segmenting workloads with security groups
 
-Phân đoạn tốt thể hiện luồng nghiệp vụ thay vì chỉ chia theo subnet hoặc môi trường. Ví dụ:
+Good segmentation reflects business flows rather than merely splitting by subnet or environment. For example:
 
-- Public load balancer chỉ nhận HTTPS từ client.
-- Application tier chỉ nhận port ứng dụng từ load balancer.
-- Worker chỉ nhận traffic từ queue/service cần thiết.
-- Database chỉ nhận kết nối từ application identity.
-- Management plane chỉ nhận kết nối từ VPN hoặc access gateway.
-- Monitoring agent chỉ gửi telemetry đến collector được phê duyệt.
+- Public load balancers accept only HTTPS from clients.
+- Application tier accepts only application ports from load balancers.
+- Workers accept traffic only from required queues/services.
+- Databases accept connections only from application identities.
+- Management plane accepts connections only from VPNs or access gateways.
+- Monitoring agents send telemetry only to approved collectors.
 
-### 9.1. Tránh group dùng chung quá rộng
+### 9.1. Avoiding overly broad shared groups
 
-Một security group tên `internal` được gắn cho nhiều VM, database và worker có thể làm mất ranh giới giữa các lớp. Khi thêm rule để phục vụ một workload, các tài nguyên còn lại cũng có thể nhận quyền đó.
+A security group named `internal` attached to many VMs, databases, and workers erases boundaries between tiers. Adding a rule for one workload grants that access to every other attached resource as well.
 
-Tách group theo chức năng, mức nhạy cảm, môi trường và luồng cần thiết. Tránh tạo một group cho mỗi tài nguyên nếu điều đó làm policy khó vận hành; chọn ranh giới đủ nhỏ để quyền có thể giải thích và review.
+Separate groups by function, sensitivity, environment, and required flow. Avoid creating one group per individual resource if that makes policies unmanageable; pick boundaries small enough for permissions to be explainable and reviewable.
 
-### 9.2. Kiểm soát cả hai chiều
+### 9.2. Controlling both directions
 
-Mô hình stateful giúp traffic phản hồi của kết nối đã thiết lập hoạt động mà không cần mở rộng rule ngược chiều. Tuy nhiên, kết nối mới do workload khác khởi tạo vẫn cần được cho phép. Hãy mô hình hóa ai khởi tạo kết nối, ai nhận và port đích; đừng suy luận rằng một rule ingress đã cho phép toàn bộ giao tiếp hai chiều.
+Stateful filtering lets return traffic of established connections work without broad reverse rules. However, new connections initiated by another workload still require explicit permission. Model who initiates connections, who receives them, and destination ports; never assume an ingress rule authorizes all bidirectional communication.
 
-### 9.3. Môi trường và tenant
+### 9.3. Environments and tenants
 
-Production, staging, development và tenant có mức tin cậy khác nhau. Không dùng chung group có quyền production cho workload thử nghiệm. Với multi-tenant, security group thường là lớp phân đoạn hạ tầng; authorization theo tenant vẫn cần ở ứng dụng, database và storage.
+Production, staging, development, and tenants have different trust levels. Never share a group carrying production permissions with test workloads. In multi-tenant setups, security groups typically provide infrastructure segmentation; tenant-level authorization is still needed in applications, databases, and storage.
 
-## 10. IPv4, IPv6 và đường mạng thay thế
+## 10. IPv4, IPv6, and alternative network paths
 
-Một policy chỉ kiểm soát IPv4 có thể bỏ sót IPv6. Nếu tài nguyên có địa chỉ IPv6 hoặc route IPv6, cần review rule `::/0`, subnet IPv6, route table, firewall và log tương ứng.
+A policy governing only IPv4 can miss IPv6. If resources have IPv6 addresses or IPv6 routes, review `::/0` rules, IPv6 subnets, route tables, firewalls, and corresponding logs.
 
-Kiểm tra:
+Check:
 
-- Security group có rule IPv4 và IPv6 riêng không?
-- Resource có public IPv6 address hoặc global unicast address không?
-- Có route IPv6 đến Internet gateway hoặc egress-only gateway không?
-- Host firewall và monitoring có áp dụng cho cả hai họ địa chỉ không?
-- DNS có trả bản ghi AAAA và client ưu tiên IPv6 không?
-- Có đường peering, transit gateway hoặc VPN khác bỏ qua policy dự kiến không?
+- Do security groups maintain separate IPv4 and IPv6 rules?
+- Do resources hold public IPv6 addresses or global unicast addresses?
+- Are there IPv6 routes to Internet gateways or egress-only gateways?
+- Do host firewalls and monitoring cover both address families?
+- Does DNS return AAAA records and do clients prefer IPv6?
+- Do peering, transit gateways, or other VPNs bypass intended policies?
 
-Không giả định xóa public IPv4 là tài nguyên đã private. Cần kiểm tra mọi interface, address family và route thực tế.
+Do not assume removing public IPv4 makes a resource private. Inspect every interface, address family, and actual route.
 
-## 11. Security group và các đường truy cập dịch vụ cloud
+## 11. Security groups and cloud service access paths
 
-Cloud service có thể được truy cập qua public endpoint, private endpoint, service endpoint, peering hoặc network gateway. Security group có thể kiểm soát một phần đường đi nhưng resource policy, IAM và DNS cũng có vai trò.
+Cloud services may be accessed via public endpoints, private endpoints, service endpoints, peering, or network gateways. Security groups control part of the path, while resource policies, IAM, and DNS also play a role.
 
-Ví dụ, một workload được phép kết nối đến object storage qua private endpoint vẫn cần IAM policy giới hạn bucket/container và object. Ngược lại, resource policy cho phép principal truy cập không có nghĩa network path đang được giới hạn đúng.
+For example, a workload permitted to connect to object storage via a private endpoint still needs an IAM policy restricting buckets/containers and objects. Conversely, a resource policy permitting principal access does not mean the network path is properly constrained.
 
-Khi review:
+When reviewing:
 
-- Kiểm tra public access setting và private endpoint.
-- Đối chiếu security group với route, endpoint policy và resource policy.
-- Xác định DNS name phân giải sang public hay private address.
-- Kiểm tra peering/transit route có mở rộng phạm vi không.
-- Xác minh service-managed interface hoặc endpoint có security group riêng không.
-- Không coi private IP là bằng chứng duy nhất về quyền truy cập an toàn.
+- Inspect public access settings and private endpoints.
+- Reconcile security groups against routes, endpoint policies, and resource policies.
+- Determine whether DNS names resolve to public or private addresses.
+- Check whether peering/transit routes widen reachability.
+- Verify whether service-managed interfaces or endpoints have their own security groups.
+- Never treat private IPs as sole proof of safe access.
 
-## 12. Quyền quản trị security group trong control plane
+## 12. Security group admin privileges in the control plane
 
-Security group là cấu hình mạng, nhưng việc ai được tạo, sửa, xóa hoặc gắn group cũng là một phần của attack surface. Một principal có quyền thay đổi rule có thể mở cổng quản trị, cho phép outbound đến destination bất kỳ hoặc gắn group quyền cao vào interface khác.
+Security groups are network configurations, yet who can create, edit, delete, or attach groups is also part of the attack surface. A principal able to alter rules can open management ports, allow outbound traffic to arbitrary destinations, or attach high-privilege groups to other interfaces.
 
-Các quyền cần kiểm kê:
+Permissions to inventory:
 
-- Tạo, sửa và xóa security group hoặc rule.
-- Gắn/tháo group khỏi network interface hoặc resource.
-- Thay đổi subnet, route table, network ACL hoặc public IP.
-- Tạo peering, transit gateway, VPN hoặc private endpoint.
-- Thay đổi policy tổ chức, tag, permission boundary hoặc role.
-- Chạy automation/pipeline có quyền cập nhật network policy.
+- Creating, modifying, and deleting security groups or rules.
+- Attaching/detaching groups from network interfaces or resources.
+- Modifying subnets, route tables, network ACLs, or public IPs.
+- Creating peering, transit gateways, VPNs, or private endpoints.
+- Altering organization policies, tags, permission boundaries, or roles.
+- Running automation/pipelines with permissions to update network policies.
 
-Áp dụng least privilege theo account/project, region, môi trường và tài nguyên. Tách quyền yêu cầu thay đổi, review/phê duyệt và triển khai khi mức rủi ro yêu cầu. Bảo vệ pipeline và service account; không cấp quyền sửa mọi security group cho một bot chỉ vì nó cần cập nhật một nhóm cụ thể.
+Apply least privilege by account/project, region, environment, and resource. Separate permissions to request changes, review/approve, and deploy when risk warrants. Protect pipelines and service accounts; never give a bot permission to modify all security groups just because it updates one specific group.
 
-### 12.1. Tag và ownership
+### 12.1. Tags and ownership
 
-Tag như `Environment`, `Owner`, `Application`, `DataClassification` và `ManagedBy` giúp inventory và policy automation. Nhưng tag chỉ đáng tin khi quyền sửa được kiểm soát và quy tắc được xác minh. Không dùng tag do người dùng tùy ý sửa làm căn cứ duy nhất để cấp quyền network.
+Tags like `Environment`, `Owner`, `Application`, `DataClassification`, and `ManagedBy` aid inventorying and policy automation. Yet tags are trustworthy only when modification rights are controlled and rules are verified. Never use user-editable tags as the sole basis for granting network permissions.
 
-### 12.2. Audit control-plane changes
+### 12.2. Auditing control-plane changes
 
-Ghi nhận principal, action, security group ID, rule ID, resource attachment, giá trị trước/sau, thời gian, source IP, request ID và ticket/change reference. Cảnh báo khi có rule mở rộng phạm vi, thay đổi group production hoặc gắn group nhạy cảm vào resource mới.
+Record principal, action, security group ID, rule ID, resource attachment, before/after values, timestamp, source IP, request ID, and ticket/change reference. Alert when rules widen scope, production groups change, or sensitive groups attach to new resources.
 
-## 13. IaC, policy as code và configuration drift
+## 13. IaC, policy as code, and configuration drift
 
-Security group nên được quản lý qua IaC hoặc một quy trình thay đổi có thể review, version và audit. Điều này giúp so sánh trạng thái mong muốn với trạng thái thực tế và phát hiện thay đổi thủ công.
+Security groups should be managed via IaC or a change process that can be reviewed, versioned, and audited. This enables comparing desired state with actual state and detecting manual modifications.
 
-Các kiểm soát:
+Controls:
 
-- Định nghĩa rule trong module/template có owner.
-- Review pull request cho thay đổi mở port, CIDR hoặc destination.
-- Dùng policy-as-code để chặn rule nguy hiểm như port quản trị mở toàn Internet.
-- Kiểm tra cả IPv4 và IPv6.
-- Tách module và state theo môi trường/account khi phù hợp.
-- Không lưu secret trong IaC state hoặc plan artifact ngoài cơ chế bảo vệ.
-- Đối chiếu cloud state định kỳ với source of truth.
-- Ghi nhận ngoại lệ có owner, lý do và expiry date.
-- Phát hiện resource hoặc rule được tạo ngoài IaC.
+- Define rules in modules/templates with owners.
+- Review pull requests for changes opening ports, CIDRs, or destinations.
+- Use policy-as-code to block dangerous rules such as management ports open to the entire Internet.
+- Inspect both IPv4 and IPv6.
+- Separate modules and state by environment/account where appropriate.
+- Never store secrets in IaC state or plan artifacts outside protective controls.
+- Periodically reconcile cloud state against the source of truth.
+- Record exceptions with owners, rationale, and expiry dates.
+- Detect resources or rules created outside IaC.
 
 ### 13.1. Drift
 
-Drift xảy ra khi cấu hình thực tế khác baseline đã phê duyệt. Nguyên nhân có thể là thao tác console, automation khác, incident response, tài khoản bị xâm nhập hoặc lỗi pipeline.
+Drift occurs when actual configuration diverges from the approved baseline. Causes include console edits, external automation, incident response, compromised accounts, or pipeline bugs.
 
-Không tự động xóa mọi rule khác baseline khi chưa hiểu tác động. Phân loại drift, xác định owner, kiểm tra change record và quyết định hoàn nguyên hoặc cập nhật source of truth. Với rule nguy hiểm đang phơi lộ tài nguyên, có thể cần xử lý khẩn cấp theo quy trình incident/change management.
+Do not automatically delete every rule diverging from baseline without understanding impact. Classify drift, identify owners, inspect change records, and decide whether to revert or update the source of truth. For dangerous rules actively exposing resources, emergency remediation under incident/change management may be necessary.
 
-### 13.2. Default security group
+### 13.2. Default security groups
 
-Security group mặc định của VPC/VNet/project có thể được tự động gắn vào tài nguyên hoặc được tham chiếu bởi cấu hình cũ. Cần kiểm tra rule mặc định và việc tài nguyên có đang sử dụng group đó không. Không giả định default group luôn an toàn hoặc luôn bị cấm; thiết lập phù hợp tùy provider và kiến trúc. Nên có baseline rõ ràng và hạn chế sử dụng ngoài mục đích đã định.
+The default security group of a VPC/VNet/project may attach automatically to resources or be referenced by legacy configs. Inspect default rules and whether resources actively use that group. Do not assume default groups are always safe or always prohibited; define appropriate settings per provider and architecture. Maintain an explicit baseline and restrict unintended usage.
 
-## 14. Các lỗi cấu hình và kịch bản rủi ro
+## 14. Common misconfigurations and risk scenarios
 
-| Vấn đề | Tác động có thể có | Hướng xử lý |
+| Issue | Potential impact | Remediation |
 |---|---|---|
-| SSH/RDP mở `0.0.0.0/0` hoặc `::/0` | Dò quét và tấn công dịch vụ quản trị | VPN/bastion/access gateway, allowlist nguồn và MFA |
-| Database port mở công khai | Lộ dữ liệu hoặc tấn công database | Chỉ cho phép application tier hoặc private workload |
-| Egress cho phép mọi destination | SSRF, exfiltration hoặc command channel | Default-deny/allowlist theo workload và proxy |
-| Group dùng chung cho nhiều lớp | Mất phân đoạn, mở rộng blast radius | Tách group theo chức năng và luồng |
-| Rule source CIDR quá rộng | Nhiều hệ thống ngoài nhu cầu có thể truy cập | Thu hẹp CIDR hoặc dùng group reference |
-| IPv6 không được kiểm soát | Bypass rule IPv4 | Inventory và áp dụng rule/route tương đương |
-| Group quyền cao gắn nhầm interface | Tài nguyên mới thừa hưởng quyền không cần thiết | Kiểm soát attach permission và audit |
-| Rule không có owner/description | Không biết lý do và khó dọn dẹp | Gán owner, purpose, ticket và expiry |
-| Admin API có quyền sửa mọi group | Thay đổi mạng diện rộng khi bị chiếm | Least privilege và separation of duties |
-| IaC và cloud state lệch nhau | Rule ngoài baseline tồn tại lâu | Drift detection và remediation có owner |
-| Mở toàn bộ protocol/port | Tăng khả năng khai thác và lateral movement | Chỉ định protocol/port cần thiết |
-| Rule tạm thời không hết hạn | Ngoại lệ trở thành cấu hình vĩnh viễn | TTL, expiry alert và review định kỳ |
+| SSH/RDP open to `0.0.0.0/0` or `::/0` | Scanning and attacks against management services | VPN/bastion/access gateway, source allowlists, and MFA |
+| Database ports publicly open | Data exposure or database attacks | Allow only application tiers or private workloads |
+| Egress permitting all destinations | SSRF, exfiltration, or C2 channels | Default-deny/allowlists per workload and proxies |
+| Shared group across multiple tiers | Loss of segmentation, expanded blast radius | Split groups by function and flow |
+| Overly broad rule source CIDRs | Unneeded systems can reach target | Narrow CIDRs or use group references |
+| Uncontrolled IPv6 | Bypasses IPv4 rules | Inventory and enforce equivalent rules/routes |
+| High-privilege group wrongly attached to interface | New resources inherit unneeded access | Control attach permissions and audit |
+| Rules lacking owners/descriptions | Unknown purpose and hard to clean up | Assign owners, purposes, tickets, and expirations |
+| Admin APIs able to edit all groups | Broad network changes if compromised | Least privilege and separation of duties |
+| IaC and cloud state out of sync | Out-of-baseline rules persist | Drift detection and owner-driven remediation |
+| Opening all protocols/ports | Increases exploitation and lateral movement risk | Specify required protocols/ports |
+| Temporary rules never expiring | Exceptions become permanent configurations | TTLs, expiry alerts, and periodic reviews |
 
-## 15. Kiểm thử security group có kiểm soát
+## 15. Controlled security group testing
 
-Kiểm thử cần có scope rõ ràng: cloud account/subscription/project, region, VPC/VNet, resource, security group, môi trường, source test và destination test. Không sửa rule production, mở cổng Internet hoặc quét địa chỉ không thuộc phạm vi nếu chưa có phê duyệt cụ thể.
+Testing requires explicit scope: cloud account/subscription/project, region, VPC/VNet, resource, security group, environment, test source, and test destination. Never alter production rules, open Internet ports, or scan out-of-scope addresses without explicit approval.
 
-Quy trình tham khảo:
+Reference process:
 
-1. **Xác nhận scope:** ghi tài khoản cloud, region, network, group ID, resource attachment và owner.
-2. **Thu thập cấu hình:** đọc ingress/egress rule, rule ID, source/destination, protocol, port và tag.
-3. **Kiểm tra attachment:** xác định mọi interface/resource đang dùng group và các group khác được gắn cùng lúc.
-4. **Kiểm tra effective path:** đối chiếu route, subnet, NACL, firewall, load balancer, host firewall và listener thực tế.
-5. **Đánh giá exposure:** tìm CIDR rộng, port nhạy cảm, all traffic, IPv6 và rule không có owner.
-6. **Kiểm tra segmentation:** xác minh app-to-db hoặc service-to-service chỉ cho phép nguồn cần thiết.
-7. **Kiểm tra egress:** đối chiếu destination thực tế với dependency inventory và policy.
-8. **Kiểm tra control plane:** review IAM permission, automation và audit log cho thay đổi group.
-9. **Xác minh allow/deny:** dùng tài nguyên thử nghiệm và source/destination do tổ chức kiểm soát; không tạo kết nối ngoài scope.
-10. **Kiểm tra drift:** so sánh IaC với cloud state và phân loại khác biệt.
-11. **Retest:** xác minh rule mới, attachment và effective path sau khắc phục.
+1. **Confirm scope:** record cloud account, region, network, group ID, resource attachments, and owner.
+2. **Gather configurations:** read ingress/egress rules, rule IDs, sources/destinations, protocols, ports, and tags.
+3. **Inspect attachments:** identify every interface/resource using the group and other groups attached alongside it.
+4. **Inspect effective paths:** cross-check routes, subnets, NACLs, firewalls, load balancers, host firewalls, and actual listeners.
+5. **Assess exposure:** locate broad CIDRs, sensitive ports, all-traffic rules, IPv6, and unowned rules.
+6. **Verify segmentation:** confirm app-to-db or service-to-service allows only needed sources.
+7. **Inspect egress:** reconcile actual destinations with dependency inventories and policies.
+8. **Inspect control plane:** review IAM permissions, automation, and audit logs for group modifications.
+9. **Verify allow/deny:** use test resources and organization-controlled sources/destinations; never generate out-of-scope connections.
+10. **Check drift:** compare IaC against cloud state and classify discrepancies.
+11. **Retest:** verify updated rules, attachments, and effective paths post-remediation.
 
-Có thể dùng cloud configuration export, policy scanner, flow log và test workload trong staging. Không cần mở cổng công khai để chứng minh một rule có rủi ro; có thể xác minh CIDR, attachment và đường route bằng dữ liệu cấu hình. Nếu cần connectivity test, dùng hai tài nguyên thử nghiệm do tổ chức sở hữu.
+Use cloud configuration exports, policy scanners, flow logs, and staging test workloads. You do not need to open public ports to prove a rule is risky; CIDRs, attachments, and routes can be verified from configuration data. When connectivity tests are needed, use two organization-owned test resources.
 
-## 16. Monitoring và network telemetry
+## 16. Monitoring and network telemetry
 
-Security group review không chỉ là kiểm tra cấu hình tại một thời điểm. Cần quan sát traffic thực tế và thay đổi control plane.
+Security group reviews are not one-time config checks. Observe actual traffic and control-plane changes.
 
-Nguồn telemetry có thể gồm:
+Telemetry sources may include:
 
-- Cloud audit trail cho create/modify/delete/associate/disassociate rule.
-- VPC/VNet flow logs hoặc network flow records.
-- Firewall, NAT, proxy và load balancer logs.
-- Cloud configuration history hoặc resource change feed.
-- IaC plan/state diff và policy-as-code result.
-- Host firewall và endpoint detection telemetry.
-- Kubernetes/CNI network policy logs nếu group áp dụng cho node/pod.
+- Cloud audit trails for rule creation/modification/deletion/association/disassociation.
+- VPC/VNet flow logs or network flow records.
+- Firewall, NAT, proxy, and load balancer logs.
+- Cloud configuration history or resource change feeds.
+- IaC plan/state diffs and policy-as-code results.
+- Host firewall and endpoint detection telemetry.
+- Kubernetes/CNI network policy logs if groups apply to nodes/pods.
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-- Rule mới mở port nhạy cảm ra CIDR rộng.
-- Egress mới đến Internet hoặc destination không có owner.
-- Security group quyền cao được gắn vào interface mới.
-- Rule bị xóa khiến network segmentation thay đổi.
-- Default group hoặc shared group được dùng ngoài baseline.
-- Traffic thực tế không khớp dependency inventory.
-- Một resource nhận traffic từ source không dự kiến.
-- Rule tạm thời quá hạn hoặc không có owner.
-- Thay đổi security group ngoài pipeline hoặc change window.
+- New rules opening sensitive ports to broad CIDRs.
+- New egress to the Internet or unowned destinations.
+- High-privilege security groups attached to new interfaces.
+- Deleted rules altering network segmentation.
+- Default groups or shared groups used outside baseline.
+- Actual traffic diverging from dependency inventories.
+- A resource receiving traffic from unexpected sources.
+- Temporary rules overdue or lacking owners.
+- Security group edits outside pipelines or change windows.
 
-Flow log cho biết metadata kết nối được quan sát tại điểm ghi log; nó không nhất thiết chứng minh ứng dụng đã xử lý request thành công hoặc request được authorization. Kết hợp flow log với application log, identity và control-plane audit để điều tra.
+Flow logs show connection metadata observed at the logging point; they do not necessarily prove an application processed a request successfully or authorized it. Combine flow logs with application logs, identities, and control-plane audits when investigating.
 
-## 17. Ứng phó sự cố liên quan security group
+## 17. Security group incident response
 
-Khi phát hiện rule bị mở rộng trái phép hoặc tài nguyên bị truy cập bất thường:
+When unauthorized rule widening or anomalous resource access is discovered:
 
-1. Xác định group, rule, resource attachment, principal thay đổi và thời điểm.
-2. Đối chiếu change record, IaC, audit trail và owner.
-3. Xác định tài nguyên, port, source/destination và dữ liệu có thể bị ảnh hưởng.
-4. Cân nhắc thu hẹp hoặc thu hồi rule theo quy trình ứng phó, tránh làm gián đoạn luồng thiết yếu ngoài dự kiến.
-5. Kiểm tra group khác được gắn vào cùng interface và đường mạng thay thế.
-6. Thu hồi credential hoặc session nếu có dấu hiệu truy cập trái phép.
-7. Bảo toàn flow log, application log và cloud audit evidence.
-8. Xác minh rule đã được áp dụng ở dataplane và không còn đường bypass qua IPv6, peering hoặc public endpoint khác.
-9. Sửa IaC/source of truth và thêm detection để ngăn tái diễn.
-10. Ghi nhận owner, tác động, thời gian phơi lộ và kết quả retest.
+1. Identify the group, rule, resource attachments, modifying principal, and timestamp.
+2. Reconcile change records, IaC, audit trails, and owners.
+3. Determine resources, ports, sources/destinations, and data potentially impacted.
+4. Consider narrowing or revoking the rule per response procedures, avoiding unintended disruption to essential flows.
+5. Inspect other groups attached to the same interface and alternative network paths.
+6. Revoke credentials or sessions if signs of unauthorized access exist.
+7. Preserve flow logs, application logs, and cloud audit evidence.
+8. Verify rules are enforced in the data plane with no remaining bypass paths via IPv6, peering, or other public endpoints.
+9. Update IaC/source of truth and add detections to prevent recurrence.
+10. Record owner, impact, exposure duration, and retest outcomes.
 
-Không chỉ xóa rule trên console rồi kết luận sự cố đã kết thúc. Automation có thể tạo lại rule; một group khác có thể tiếp tục cho phép traffic; hoặc tài nguyên có thể còn public qua route khác.
+Do not merely delete a rule in the console and declare the incident closed. Automation may recreate the rule; another group may still permit traffic; or the resource may remain public via another route.
 
-## 18. Ví dụ: security group cho ứng dụng ba lớp
+## 18. Example: security groups for a three-tier application
 
-Một ứng dụng SaaS chạy trên cloud có public load balancer, application instances và database private. Đội ngũ thiết kế ba nhóm:
+A cloud-hosted SaaS app uses a public load balancer, application instances, and a private database. The team designs three groups:
 
-| Group | Ingress | Egress | Mục đích |
+| Group | Ingress | Egress | Purpose |
 |---|---|---|---|
-| `sg-edge-prod` | TCP 443 từ client theo yêu cầu | Backend app port và dịch vụ health/telemetry cần thiết | Public entry point |
-| `sg-app-prod` | App port từ `sg-edge-prod` | Database port đến `sg-data-prod`, API được duyệt và telemetry | Xử lý nghiệp vụ |
-| `sg-data-prod` | Database port từ `sg-app-prod` | Luồng quản trị/backup được phê duyệt | Lưu trữ dữ liệu |
+| `sg-edge-prod` | TCP 443 from clients per requirement | Backend app port and needed health/telemetry services | Public entry point |
+| `sg-app-prod` | App port from `sg-edge-prod` | Database port to `sg-data-prod`, approved APIs, and telemetry | Business processing |
+| `sg-data-prod` | Database port from `sg-app-prod` | Approved management/backup flows | Data storage |
 
-SSH/RDP không được mở trực tiếp. Quản trị sử dụng access gateway hoặc session management qua mạng quản trị riêng. Database không có public IP và không nhận ingress từ Internet. App egress được kiểm kê theo API provider và private service cần thiết.
+SSH/RDP are not directly exposed. Administration uses an access gateway or session management via a separate management network. The database has no public IP and accepts no ingress from the Internet. App egress is inventoried against required API providers and private services.
 
-Trong review, nhóm phát hiện một group cũ `sg-internal` vẫn gắn vào database và cho phép port rộng từ cả VPC. Họ xác minh attachment, dependency và flow log, sau đó tách rule database theo application group và loại bỏ group cũ theo change plan. Họ cũng phát hiện rule IPv6 chưa được kiểm soát trên một interface dual-stack và bổ sung policy tương đương.
+During review, the team discovers an old group `sg-internal` still attached to the database permitting broad ports from the entire VPC. They verify attachments, dependencies, and flow logs, then split database rules by application group and retire the old group under a change plan. They also uncover uncontrolled IPv6 rules on a dual-stack interface and add equivalent policies.
 
-Sau thay đổi, nhóm xác minh từ test workload rằng load balancer truy cập app được, app truy cập database được, workload ngoài scope bị chặn và quản trị chỉ hoạt động qua access gateway. IaC, audit log và flow log được đối chiếu để xác nhận trạng thái thực tế.
+Post-change, the team verifies from test workloads that the load balancer reaches the app, the app reaches the database, out-of-scope workloads are blocked, and administration works only via the access gateway. IaC, audit logs, and flow logs are reconciled to confirm actual state.
 
-## 19. Theo dõi thay đổi security group
+## 19. Monitoring security group changes
 
-Security group thay đổi khi tạo service, thêm subnet, thay load balancer, mở integration, triển khai container hoặc cập nhật kiến trúc. Mọi thay đổi nên có lý do, owner, môi trường và thời hạn nếu là ngoại lệ.
+Security groups evolve when creating services, adding subnets, changing load balancers, opening integrations, deploying containers, or updating architectures. Every change needs a rationale, owner, environment, and expiration if it is an exception.
 
-Nên theo dõi:
+Track:
 
-- Ingress/egress rule mới hoặc thay đổi source/destination.
-- Port range hoặc protocol mở rộng.
-- CIDR `0.0.0.0/0`, `::/0` hoặc prefix list thay đổi.
-- Security group được gắn/tháo khỏi interface hoặc resource.
-- Group dùng chung được mở thêm rule.
-- Public IP, route, peering, NAT hoặc private endpoint thay đổi.
-- IAM principal được cấp quyền sửa hoặc attach security group.
-- IaC drift và resource được tạo ngoài pipeline.
-- Ngoại lệ tạm thời hết hạn nhưng chưa được thu hồi.
-- Traffic flow mới không khớp inventory.
+- New or modified ingress/egress rules or source/destination changes.
+- Expanded port ranges or protocols.
+- Changes to `0.0.0.0/0`, `::/0`, or prefix lists.
+- Security groups attached to/detached from interfaces or resources.
+- Rules added to shared groups.
+- Changes to public IPs, routes, peering, NAT, or private endpoints.
+- IAM principals granted permissions to edit or attach security groups.
+- IaC drift and resources created outside pipelines.
+- Expired temporary exceptions not yet revoked.
+- New traffic flows not matching the inventory.
 
-Chỉ số có thể gồm:
+Metrics may include:
 
-- Tỷ lệ security group có owner, purpose và environment tag.
-- Số ingress rule nhạy cảm mở cho CIDR công khai.
-- Số egress rule `all traffic` chưa có justification.
-- Số resource dùng chung group ngoài baseline.
-- Số group/rule không còn attachment hoặc owner.
-- Số drift chưa được xác minh.
-- Số thay đổi control plane ngoài IaC/change process.
-- Thời gian trung bình xử lý rule rủi ro cao.
-- Tỷ lệ luồng mạng quan trọng có flow log và owner.
+- Percentage of security groups with owner, purpose, and environment tags.
+- Count of sensitive ingress rules open to public CIDRs.
+- Count of `all traffic` egress rules lacking justification.
+- Count of resources sharing groups outside baseline.
+- Count of groups/rules lacking attachments or owners.
+- Count of unverified drifts.
+- Count of control-plane changes outside IaC/change processes.
+- Mean time to remediate high-risk rules.
+- Percentage of critical network flows with flow logs and owners.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common misconceptions
 
-- **“Security group thay thế firewall và WAF.”** Nó thường kiểm soát network flow; WAF và application authorization xử lý lớp khác.
-- **“Private IP nghĩa là không thể truy cập từ bên ngoài.”** Peering, VPN, transit route hoặc proxy có thể tạo đường truy cập.
-- **“Một group có tên internal luôn an toàn.”** Cần xem rule và mọi tài nguyên đang gắn group.
-- **“Rule ingress mở thì traffic phản hồi cần rule ngược.”** Với security group stateful, response của kết nối đã thiết lập thường được xử lý theo connection state; semantics cần xác minh theo provider.
-- **“Một rule deny ở group này sẽ chặn allow ở group khác.”** Với mô hình allow-only như AWS SG, không có deny rule để phủ định; nhiều group có thể hợp nhất quyền allow.
-- **“Chỉ cần kiểm tra IPv4.”** IPv6 có thể tạo đường truy cập riêng.
-- **“Security group reference đảm bảo danh tính ứng dụng.”** Nó thể hiện network membership; authorization vẫn cần ở service.
-- **“NAT gateway chặn outbound không mong muốn.”** NAT không tự thực thi allowlist theo ứng dụng hoặc hostname.
-- **“Rule tồn tại trong IaC nghĩa là runtime đúng.”** Console, automation và drift có thể làm cloud state khác source of truth.
-- **“Xóa rule là đã đóng đường tấn công.”** Group khác, route khác hoặc public endpoint khác có thể tiếp tục cho phép traffic.
+- **"Security groups replace firewalls and WAFs."** They generally govern network flows; WAFs and application authorization handle different layers.
+- **"Private IP means unreachable from outside."** Peering, VPNs, transit routes, or proxies can create access paths.
+- **"A group named internal is always safe."** Inspect rules and every resource attached to the group.
+- **"An open ingress rule means return traffic needs a reverse rule."** With stateful security groups, return traffic for established connections is typically handled via connection state; verify exact semantics per provider.
+- **"A deny rule in one group blocks an allow in another."** In allow-only models like AWS SGs, there are no deny rules to override; multiple groups combine allow permissions.
+- **"Only IPv4 needs checking."** IPv6 can create independent access paths.
+- **"Security group references guarantee application identity."** They represent network membership; services still need authorization.
+- **"NAT gateways block unwanted outbound traffic."** NATs do not automatically enforce application- or hostname-level allowlists.
+- **"Rules existing in IaC mean runtime is accurate."** Console edits, automation, and drift can cause cloud state to diverge from source of truth.
+- **"Deleting a rule closes the attack path."** Other groups, other routes, or other public endpoints may continue allowing traffic.
 
-## 21. Checklist security group review
+## 21. Security group review checklist
 
-- [ ] Đã kiểm kê security group, account/project, region, network và owner chưa?
-- [ ] Đã xác định mọi resource/network interface đang gắn từng group chưa?
-- [ ] Đã kiểm tra group được gắn cùng lúc và semantics hợp nhất rule chưa?
-- [ ] Ingress chỉ cho phép source, protocol và port cần thiết chưa?
-- [ ] Egress có được giới hạn theo destination và purpose phù hợp không?
-- [ ] Có rule quản trị hoặc database mở cho `0.0.0.0/0` hay `::/0` không?
-- [ ] IPv4 và IPv6 đã được kiểm tra đồng thời chưa?
-- [ ] CIDR, wildcard, prefix list và service tag có owner/phạm vi rõ ràng không?
-- [ ] Security group reference có dựa trên group được kiểm soát và attachment đúng không?
-- [ ] Có group dùng chung quá rộng giữa web, app, database hoặc môi trường không?
-- [ ] Đường đi thực tế đã được đối chiếu với route, NACL, firewall, proxy và listener chưa?
-- [ ] Public/private endpoint, peering, VPN và NAT có được xem xét không?
-- [ ] IAM permission tạo/sửa/attach group có least privilege và audit không?
-- [ ] IaC, policy-as-code và drift detection có được áp dụng không?
-- [ ] Rule tạm thời có owner, lý do và expiry date không?
-- [ ] Flow log và control-plane audit có đủ để điều tra không?
-- [ ] Kiểm thử allow/deny dùng resource và endpoint thuộc scope được phê duyệt chưa?
-- [ ] Sau remediation đã kiểm tra dataplane, attachment, IPv6 và đường bypass chưa?
+- [ ] Inventoried security groups, accounts/projects, regions, networks, and owners?
+- [ ] Identified all resources/network interfaces attached to each group?
+- [ ] Checked co-attached groups and rule combination semantics?
+- [ ] Does ingress allow only necessary sources, protocols, and ports?
+- [ ] Is egress constrained by appropriate destinations and purposes?
+- [ ] Are any management or database rules open to `0.0.0.0/0` or `::/0`?
+- [ ] Have IPv4 and IPv6 been reviewed concurrently?
+- [ ] Do CIDRs, wildcards, prefix lists, and service tags have clear owners/scopes?
+- [ ] Are security group references grounded in controlled groups and valid attachments?
+- [ ] Are any groups overly shared across web, app, database, or environments?
+- [ ] Have actual paths been reconciled against routes, NACLs, firewalls, proxies, and listeners?
+- [ ] Have public/private endpoints, peering, VPNs, and NAT been reviewed?
+- [ ] Do IAM permissions to create/edit/attach groups enforce least privilege and auditing?
+- [ ] Are IaC, policy-as-code, and drift detection enforced?
+- [ ] Do temporary rules have owners, rationale, and expiry dates?
+- [ ] Are flow logs and control-plane audits sufficient for investigation?
+- [ ] Do allow/deny tests use resources and endpoints within approved scope?
+- [ ] Post-remediation, have data plane, attachments, IPv6, and bypass paths been verified?
 
-## Kết luận
+## Conclusion
 
-Security group giúp giới hạn đường mạng đến và đi của tài nguyên cloud, nhưng hiệu quả phụ thuộc vào rule, attachment, route và quyền quản trị thực tế. Khi kiểm kê theo workload, phân tích ingress/egress, thu hẹp CIDR và port, tách nhóm theo luồng nghiệp vụ, kiểm soát IPv4/IPv6, bảo vệ quyền thay đổi, quản lý bằng IaC và đối chiếu flow log, đội ngũ có thể giảm phơi lộ dịch vụ, hạn chế di chuyển ngang và kiểm soát tốt hơn tác động khi một tài nguyên cloud bị xâm nhập.
+Security groups constrain inbound and outbound network paths for cloud resources, yet effectiveness depends on actual rules, attachments, routes, and administrative permissions. By inventorying by workload, analyzing ingress/egress, narrowing CIDRs and ports, separating groups by business flow, controlling IPv4/IPv6, protecting modification rights, managing via IaC, and reconciling flow logs, teams reduce service exposure, curb lateral movement, and better contain the impact when a cloud resource is compromised.

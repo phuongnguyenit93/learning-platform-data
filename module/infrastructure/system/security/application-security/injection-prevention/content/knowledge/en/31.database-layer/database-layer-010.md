@@ -1,44 +1,44 @@
-# Injection không bypass authorization
+# Injection does not bypass authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **injection prevention** và **authorization**: tham số hóa giúp dữ liệu không bị diễn giải như câu lệnh; kiểm quyền quyết định người gọi được đọc/sửa/xóa **tài nguyên nào**.
-- Giải thích vì sao **một câu SQL sử dụng prepared statement vẫn có thể làm lộ dữ liệu** nếu bỏ điều kiện tenant/owner hoặc truy cập object mà người gọi không được phép.
-- Nhận biết các lỗi **BOLA/IDOR**, **broken function-level authorization**, field-level access control, mass assignment và cross-tenant data exposure tại database layer.
-- Thiết kế **authorization invariant** theo principal, tenant, resource và action; gắn điều kiện quyền vào repository query mà không lấy `tenantId` hay `ownerId` từ request làm authority.
-- Hiểu injection có thể phá một điều kiện quyền khi SQL/NoSQL query được tạo không an toàn, nhưng **ngăn injection không tự tạo ra điều kiện quyền còn thiếu**.
-- Kết hợp parameter binding, explicit SQL identifiers, row/column scoping, database grants, row-level security (RLS), transaction và audit phù hợp.
-- Review các ví dụ Node.js, Python, ORM, GraphQL, MongoDB; phát hiện bẫy về `findUnique`, `UPDATE`/`DELETE`, nested relation, query builder, stored procedure và cache.
-- Viết test matrix về cùng tenant/khác tenant, cùng role/khác role, read/write/delete, pagination, export, search, bulk operations và lỗi quyền.
+- Distinguish **injection prevention** from **authorization**: parameterization prevents data from being interpreted as commands; authorization decides **which resources** the caller may read/modify/delete.
+- Explain why **a SQL query using prepared statements can still leak data** if tenant/owner conditions are omitted or an unauthorized object is accessed.
+- Recognize **BOLA/IDOR**, **broken function-level authorization**, field-level access control flaws, mass assignment, and cross-tenant data exposure at the database layer.
+- Design **authorization invariants** across principal, tenant, resource, and action; embed permission conditions into repository queries without taking `tenantId` or `ownerId` from requests as authority.
+- Understand how injection can subvert a permission check when SQL/NoSQL queries are built unsafely, while **preventing injection does not automatically supply missing authorization conditions**.
+- Combine parameter binding, explicit SQL identifiers, row/column scoping, database grants, Row-Level Security (RLS), transactions, and auditing appropriately.
+- Review Node.js, Python, ORM, GraphQL, and MongoDB examples; spot traps around `findUnique`, `UPDATE`/`DELETE`, nested relations, query builders, stored procedures, and caches.
+- Write a test matrix covering same-tenant/cross-tenant, same-role/cross-role, read/write/delete, pagination, exports, searches, bulk operations, and permission errors.
 
-Bài thuộc chương **Database layer** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như câu lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây, **database query là sink** và **phân quyền dữ liệu là bất biến nghiệp vụ** cần bảo vệ ngay cả khi truy vấn không có injection. Không có ghi chú bổ sung từ `SPECIAL_NOTE`.
+This lesson belongs to the **Database layer** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defenses. Here, **database queries are sinks** and **data authorization is a business invariant** that must be upheld even when queries have zero injection. No additional notes from `SPECIAL_NOTE`.
 
-## 1. Hiểu đúng tên bài: hai ranh giới không được nhầm
+## 1. Understanding the title accurately: two boundaries not to confuse
 
-**“Injection không bypass authorization”** là mục tiêu thiết kế: dữ liệu không tin cậy không được làm thay đổi logic truy vấn để vượt rào phân quyền. Tuy nhiên, câu này **không có nghĩa** một ứng dụng đã chặn SQL injection thì mặc nhiên có authorization đúng, hoặc rằng injection không bao giờ có thể vượt qua điều kiện quyền.
+**"Injection does not bypass authorization"** is a design goal: untrusted data must never alter query logic to circumvent authorization barriers. However, that phrase **does not mean** an application that prevents SQL injection automatically has proper authorization, nor that injection can never bypass permission checks.
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-1. **Injection safety:** Dữ liệu người dùng có bị diễn giải thành SQL/NoSQL syntax, operator, identifier hoặc lệnh ngoài ý định không?
-2. **Authorization:** Sau khi dựng một truy vấn hợp lệ, người gọi có được phép truy cập **từng hàng, từng trường và hành động** mà truy vấn ảnh hưởng không?
+1. **Injection safety:** Can user data be interpreted as unintended SQL/NoSQL syntax, operators, identifiers, or commands?
+2. **Authorization:** Even after building a valid query, is the caller permitted to access **each row, field, and action** the query touches?
 
-Một hệ thống an toàn cần đạt **cả hai**. Thiếu một trong hai vẫn có thể dẫn đến rò rỉ hoặc sửa dữ liệu sai quyền.
+A secure system must achieve **both**. Failing either one can still lead to unauthorized data exposure or modification.
 
-## 2. Ví dụ đầu tiên: SQL hoàn toàn có parameter binding nhưng vẫn sai quyền
+## 2. First example: fully parameterized SQL with broken authorization
 
-Một API:
+An API:
 
 ~~~http
 GET /api/orders/o_200
-Authorization: Bearer [token-cua-user-A]
+Authorization: Bearer [user-A-token]
 ~~~
 
 Repository:
 
 ~~~js
-// Tham số hóa đúng, NHƯNG chưa kiểm owner/tenant.
+// Properly parameterized, YET missing owner/tenant check.
 async function loadOrder(db, orderId) {
   const result = await db.query(
     "SELECT id, customer_id, total_cents FROM orders WHERE id = $1",
@@ -49,15 +49,15 @@ async function loadOrder(db, orderId) {
 }
 ~~~
 
-Client không thể đưa chuỗi SQL tùy ý qua `$1`, nhưng nếu ID `o_200` thuộc user B, user A vẫn có thể đọc order B khi database không có chính sách quyền bổ sung.
+The client cannot inject arbitrary SQL strings through `$1`, yet if ID `o_200` belongs to user B, user A can still read B's order unless the database enforces an additional policy.
 
-Đây là **Broken Object Level Authorization (BOLA)**, thường được gọi là **IDOR** khi object ID do người gọi chỉ định. Không cần có SQL injection để lỗi xảy ra.
+This is **Broken Object Level Authorization (BOLA)**, often called **IDOR** when object IDs are caller-specified. No SQL injection is needed for the flaw to occur.
 
-Điều kiện quyền bị thiếu: **order phải nằm trong tập orders người gọi có quyền xem**.
+Missing permission condition: **the order must lie within the set of orders the caller is permitted to view**.
 
-## 3. Một phép sửa: scope được lấy từ trusted context
+## 3. A fix: deriving scope from trusted context
 
-Một hướng an toàn hơn:
+A safer approach:
 
 ~~~js
 async function loadVisibleOrder(db, orderId, principal) {
@@ -80,61 +80,61 @@ async function loadVisibleOrder(db, orderId, principal) {
 }
 ~~~
 
-Trong ví dụ này, cả ba giá trị vẫn được bind dưới dạng data:
+Here, all three values are bound as data:
 
-- `orderId`: định danh tài nguyên muốn xem, từ request.
-- `principal.tenantId`: tenant đã xác thực/được backend cấp, không lấy từ query/body như một quyền tự khai.
-- `principal.userId`: principal đã xác thực, có quyền sở hữu theo mô hình nghiệp vụ giả định.
+- `orderId`: target resource identifier from the request.
+- `principal.tenantId`: backend-authenticated/issued tenant, never taken from query/body as a self-declared authority.
+- `principal.userId`: authenticated principal holding ownership under the assumed business model.
 
-Đây chỉ là **một mô hình quyền ví dụ**: nhân viên hỗ trợ, quản trị viên hoặc người dùng được chia sẻ order có thể cần quy tắc khác. Thay vì cho mọi role bỏ điều kiện một cách tùy ý, hãy mô hình hóa permissions rõ ràng trong service/repository hoặc policy engine.
+This is only **one example permission model**: support staff, administrators, or shared-order collaborators may need different rules. Instead of letting arbitrary roles drop conditions carelessly, model permissions explicitly in the service/repository or policy engine.
 
-## 4. Sơ đồ: injection control và authorization control độc lập
+## 4. Diagram: injection control and authorization control are independent
 
 ~~~mermaid
 flowchart TD
-  C["Client gửi ID, filter, sort, payload"] --> P["Parser + schema validation"]
-  P --> S["Authenticated principal từ trusted context"]
-  S --> A{"Principal được phép làm action với resource?"}
-  A -->|"Không"| X["Reject / no data"]
-  A -->|"Có"| Q["Repository với tenant/owner scope"]
+  C["Client sends ID, filter, sort, payload"] --> P["Parser + schema validation"]
+  P --> S["Authenticated principal from trusted context"]
+  S --> A{"Is principal allowed action on resource?"}
+  A -->|"No"| X["Reject / no data"]
+  A -->|"Yes"| Q["Repository with tenant/owner scope"]
   Q --> B["Parameterized values + allowlisted SQL structure"]
-  B --> DB["Database; RLS/grants nếu có"]
-  DB --> O["Chỉ trả approved rows/fields"]
-  C -. "Không được tự chọn" .-> T["tenant/owner/role authority"]
-  C -. "Không được thành cú pháp" .-> Y["Raw SQL/NoSQL source"]
+  B --> DB["Database; RLS/grants if present"]
+  DB --> O["Return only approved rows/fields"]
+  C -. "Never chooses" .-> T["tenant/owner/role authority"]
+  C -. "Never becomes syntax" .-> Y["Raw SQL/NoSQL source"]
 ~~~
 
-Trong triển khai thực, **authorization** có thể được kiểm **trước query** (permission đối với action/tenant), **trong query** (row scoping), và **sau khi resolve record** (chính sách trên record cụ thể). Điều quan trọng không phải vị trí duy nhất, mà là **không có đường truy cập nào bỏ qua những điều kiện cần thiết**.
+In practice, **authorization** may be evaluated **before the query** (action/tenant permissions), **inside the query** (row scoping), and **after resolving the record** (record-specific policies). What matters is not a single location, but ensuring **no access path skips required checks**.
 
-## 5. Bốn câu hỏi khi đánh giá một data access path
+## 5. Four questions when evaluating any data access path
 
-| Câu hỏi | Ví dụ | Biện pháp |
+| Question | Example | Control |
 | --- | --- | --- |
-| **Who?** | Principal nào, tenant nào? | Xác thực identity và scope server-side |
-| **What?** | Order, invoice, customer nào? | Resolve resource và kiểm tenant/owner/ACL |
-| **Action?** | Read, update, delete, export, approve? | RBAC/ABAC/capability theo hành động |
-| **How?** | SQL/NoSQL được xây thế nào? | Parameters, identifier allowlist, safe query APIs |
+| **Who?** | Which principal, which tenant? | Verify identity and scope server-side |
+| **What?** | Which order, invoice, customer? | Resolve resource and check tenant/owner/ACL |
+| **Action?** | Read, update, delete, export, approve? | RBAC/ABAC/capabilities per action |
+| **How?** | How is SQL/NoSQL constructed? | Parameters, identifier allowlists, safe query APIs |
 
-Ngay cả nếu tất cả giá trị trong query đều bind an toàn, một người gọi chưa chắc được phép sử dụng hành động `approveInvoice` hoặc xem field `supplierCost`.
+Even when every query value is safely bound, a caller is not automatically allowed to invoke `approveInvoice` or read `supplierCost`.
 
-**Permission là quan hệ giữa principal, action và resource**, không phải một dấu tick chung trên request.
+**Permission is a relation among principal, action, and resource**, not a blanket checkbox on a request.
 
-## 6. SQL injection có thể phá điều kiện quyền khi query unsafe
+## 6. SQL injection can subvert permission checks when queries are unsafe
 
-So sánh một câu SQL được ghép từ input:
+Compare a SQL statement concatenated from input:
 
 ~~~js
-// CỐ Ý SAI: id từ client trở thành cú pháp SQL.
+// INTENTIONALLY FLAWED: client id becomes SQL syntax.
 const sql =
   "SELECT * FROM orders WHERE tenant_id = '" +
   trustedTenantId + "' AND id = '" + rawId + "'";
 ~~~
 
-Đoạn này dễ bị phá ngữ pháp truy vấn nếu `rawId` có ký tự được SQL parser hiểu là syntax. Trong bối cảnh như vậy, một injection có thể làm thay đổi biểu thức boolean và **vượt qua một phần điều kiện lọc quyền**.
+This can break query grammar if `rawId` contains characters parsed as SQL syntax. In such cases, injection can alter boolean expressions and **bypass part of the permission filter**.
 
-Không cần viết payload khai thác thực tế để thấy lỗ hổng: bất kỳ input nào có thể thoát khỏi **data literal context** đều là dấu hiệu đang trao quyền thay đổi câu SQL cho caller.
+No exploit payload is needed to spot the flaw: any input capable of escaping the **data literal context** signals that SQL modification power has been handed to the caller.
 
-Hướng đúng:
+Proper approach:
 
 ~~~js
 const sql =
@@ -146,26 +146,26 @@ const result = await db.query(sql, [
 ]);
 ~~~
 
-Parameter binding ngăn raw `id` trở thành SQL operators. Nhưng nếu bỏ `tenant_id = $1` thì **prepared statement vẫn có thể truy cập sai hàng**.
+Parameter binding stops raw `id` from becoming SQL operators. Yet removing `tenant_id = $1` leaves the **prepared statement still capable of accessing wrong rows**.
 
-## 7. So sánh hai loại lỗi qua cùng một truy vấn
+## 7. Comparing both flaw classes on the same query
 
-| Tình trạng | Injection safety | Authorization | Kết quả |
+| State | Injection safety | Authorization | Outcome |
 | --- | --- | --- | --- |
-| Nối raw SQL, không kiểm tenant | Sai | Sai | Rủi ro ở cả hai ranh giới |
-| Prepared query, không kiểm tenant | Đúng ở value context | Sai | Có thể BOLA/IDOR |
-| Nối raw SQL, có `WHERE tenant_id = ...` | Sai | Có ý định kiểm nhưng dễ bị phá | Không đủ an toàn |
-| Prepared query + đúng row scope | Đúng cho values | Đúng theo policy đã xét | Hướng cần hướng tới |
-| Prepared + row scope, nhưng public đọc field bí mật | Đúng | Sai ở field level | Vẫn lộ dữ liệu |
-| Prepared + đúng read scope, mutation không kiểm action | Đúng | Sai ở function level | Vẫn sửa dữ liệu trái quyền |
+| Concatenated raw SQL, no tenant check | Broken | Broken | Exposed on both boundaries |
+| Prepared query, no tenant check | Sound in value context | Broken | Vulnerable to BOLA/IDOR |
+| Concatenated raw SQL with `WHERE tenant_id = ...` | Broken | Intended yet bypassable | Insufficiently safe |
+| Prepared query + right row scope | Sound for values | Sound per evaluated policy | Desired direction |
+| Prepared + row scope, yet public reads secret field | Sound | Broken at field level | Still leaks data |
+| Prepared + right read scope, mutation skips action check | Sound | Broken at function level | Still modifies unauthorized data |
 
-Bảng mô tả **nguyên tắc**, không phải xác nhận toàn bộ hệ thống đã an toàn. Còn phải xét NoSQL operators, dynamic identifiers, relation authorization, DB privileges và concurrency.
+This table illustrates **principles**, not proof that an entire system is safe. NoSQL operators, dynamic identifiers, relational authorization, DB privileges, and concurrency also require review.
 
-## 8. BOLA/IDOR trong database layer
+## 8. BOLA/IDOR at the database layer
 
-**Broken Object Level Authorization** xảy ra khi API nhận object identifier nhưng không xác minh người gọi có quyền trên object được chỉ định.
+**Broken Object Level Authorization** happens when an API accepts an object identifier without verifying the caller is permitted to access the specified object.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/customers/c_100
@@ -173,28 +173,28 @@ GET /api/customers/c_101
 GET /api/customers/c_102
 ~~~
 
-Nếu API chỉ kiểm “đã đăng nhập” rồi query `WHERE id = $1`, người dùng có thể truy cập ID của khách hàng khác. ID **ngẫu nhiên, UUID hoặc khó đoán không thay authorization**.
+If the API checks only "is logged in" and runs `WHERE id = $1`, a user can access other customers' IDs. **Random, UUID, or hard-to-guess IDs do not replace authorization.**
 
-Các điểm kiểm:
+Checkpoints:
 
-- Mỗi record có owner/tenant/ACL quan hệ thế nào?
-- Nếu customer thuộc nhiều organization, scope theo membership nào?
-- List/detail/download routes có kiểm cùng policy không?
-- Nested relation có thể expose customer qua order hoặc report khác không?
-- Cache và export có làm mất tenant scope không?
+- How does each record relate to owner/tenant/ACL?
+- If a customer belongs to multiple organizations, which membership scopes access?
+- Do list/detail/download routes enforce matching policies?
+- Can nested relations expose a customer via another order or report?
+- Do caches and exports strip tenant scope?
 
-**Không dựa vào việc ID là bí mật**: UI, logs, links, browser history hoặc notifications có thể làm lộ các ID hoàn toàn hợp lệ.
+**Never rely on ID secrecy**: UIs, logs, links, browser histories, or notifications can disclose completely valid IDs.
 
-## 9. RBAC, ABAC và row-level permissions
+## 9. RBAC, ABAC, and row-level permissions
 
-Một số mô hình:
+Common models:
 
-- **RBAC:** Role `viewer`, `editor`, `admin` cho phép các hành động theo nhóm quyền.
-- **ABAC:** Quyết định dựa trên attributes như tenant, department, owner, object status, resource region.
-- **ACL/relationship-based:** Ai được chia sẻ quyền trên resource cụ thể, ví dụ member của project.
-- **Capability-based:** Một quyền cụ thể gắn với token/định danh có scope và thời hạn; phải được xác minh.
+- **RBAC:** Roles `viewer`, `editor`, `admin` allow actions by role group.
+- **ABAC:** Decisions based on attributes like tenant, department, owner, object status, resource region.
+- **ACL/relationship-based:** Who has shared rights on a specific resource, e.g., project members.
+- **Capability-based:** Specific scoped, time-bound rights attached to a token/identifier; must be verified.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 CanReadOrder(principal, order):
@@ -202,16 +202,16 @@ CanReadOrder(principal, order):
   AND principal.tenantId == order.tenantId
   AND (
     order.customerId == principal.userId
-    OR principal có vai trò SUPPORT đối với order thuộc tenant đó
-    OR có explicit share permission
+    OR principal holds SUPPORT role for orders in that tenant
+    OR has explicit share permission
   )
 ~~~
 
-**Không chuyển role hoặc ownerId từ client thành principal attributes**. Những attributes này phải đến từ authentication/session/authorization service do backend kiểm soát.
+**Never promote client-supplied roles or ownerIds into principal attributes.** Those attributes must come from server-controlled authentication/session/authorization services.
 
-## 10. Authentication là bước trước, không phải điều kiện đủ
+## 10. Authentication is a prerequisite, not a sufficient condition
 
-Đoạn code:
+Code like:
 
 ~~~js
 if (!req.user) {
@@ -221,26 +221,26 @@ if (!req.user) {
 return repository.getById(req.params.id);
 ~~~
 
-chỉ xác minh user đã đăng nhập; nó **không chứng minh** `req.user` có quyền với `req.params.id`.
+only confirms the user logged in; it **does not prove** `req.user` is authorized for `req.params.id`.
 
-Khác biệt:
+Distinction:
 
 ~~~text
 Authentication:
-  Bạn là ai?
+  Who are you?
 
 Authorization:
-  Bạn có quyền làm thao tác này trên đối tượng này không?
+  Are you allowed to perform this action on this object?
 
 Injection prevention:
-  Dữ liệu bạn cung cấp có bị hiểu như query syntax không?
+  Can the data you supply be interpreted as query syntax?
 ~~~
 
-Không nên ghi trong review “endpoint có JWT middleware nên đã an toàn” nếu repository query còn thiếu tenant/owner scopes.
+Never write in a review "the endpoint has JWT middleware so it's safe" when repository queries omit tenant/owner scoping.
 
-## 11. Tenant scope không được lấy từ body hoặc query param như authority
+## 11. Tenant scope must not come from body or query params as authority
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -249,7 +249,7 @@ Ví dụ request:
 }
 ~~~
 
-Sai:
+Wrong:
 
 ~~~js
 const result = await db.query(
@@ -258,9 +258,9 @@ const result = await db.query(
 );
 ~~~
 
-SQL đã được bind an toàn nhưng **tenant scope do attacker tự khai**. Nếu caller được quyền chuyển đổi giữa nhiều tenants, backend phải xác định tập tenant hợp lệ của principal rồi chọn tenant hiện hành sau khi kiểm membership.
+The SQL is safely bound, yet **the tenant scope is self-declared by the attacker**. If callers are allowed to switch between tenants, the backend must determine the principal's valid tenant set and select the active tenant only after verifying membership.
 
-Hướng:
+Proper pattern:
 
 ~~~js
 const tenantId = await authorization.resolveAllowedTenant({
@@ -268,26 +268,26 @@ const tenantId = await authorization.resolveAllowedTenant({
   requestedTenantId: req.body.tenantId
 });
 
-// tenantId đã được kiểm qua membership/permission.
+// tenantId has passed membership/permission checks.
 const result = await repository.findVisible({
   tenantId,
   orderId: req.body.orderId
 });
 ~~~
 
-Nếu sản phẩm chỉ có một tenant/session, lấy tenant từ trusted context. **Không xem `tenantId` client gửi là quyền chỉ vì nó được parameterize.**
+If the product uses one tenant per session, take the tenant from trusted context. **Never treat a client-sent `tenantId` as authority merely because it is parameterized.**
 
-## 12. Field-level authorization độc lập với row-level scope
+## 12. Field-level authorization is independent of row-level scope
 
-Giả sử bảng `customers` có:
+Suppose table `customers` contains:
 
 ~~~text
 id | tenant_id | display_name | email | internal_note | risk_score
 ~~~
 
-Một member có thể được đọc `display_name`, còn `internal_note` và `risk_score` chỉ dành cho nhóm hạn chế.
+A member may read `display_name`, while `internal_note` and `risk_score` belong exclusively to a restricted group.
 
-Ngay cả query đã scope đúng tenant:
+Even a tenant-scoped query:
 
 ~~~sql
 SELECT *
@@ -295,9 +295,9 @@ FROM customers
 WHERE tenant_id = $1 AND id = $2;
 ~~~
 
-vẫn có nguy cơ lộ dữ liệu nếu response serializer gửi **toàn bộ columns**.
+still risks leaking data if the response serializer forwards **all columns**.
 
-Ưu tiên:
+Prefer:
 
 ~~~sql
 SELECT id, display_name
@@ -305,13 +305,13 @@ FROM customers
 WHERE tenant_id = $1 AND id = $2;
 ~~~
 
-Và tạo DTO response chỉ gồm fields được phép. Với nhiều roles, dùng explicit projections hoặc field resolvers có authorization. **Không coi một row hợp lệ là quyền xem tất cả columns của row**.
+and build a response DTO containing only allowed fields. With multiple roles, use explicit projections or authorized field resolvers. **Never equate permission to read a row with permission to view every column in that row.**
 
-**Kết luận nền tảng:** Không thể thay kiểm quyền bằng câu query đúng cú pháp. Cần đảm bảo cả lựa chọn hàng, lựa chọn cột, hành động và quyền của chủ thể.
+**Foundational takeaway:** Syntactically valid queries cannot replace authorization checks. Row selection, column selection, action, and subject permissions must all hold.
 
-## 13. UPDATE cũng phải scope tài nguyên và hành động
+## 13. UPDATE must also scope resource and action
 
-Một lệnh tham số hóa nhưng thiếu điều kiện owner:
+A parameterized update missing an owner predicate:
 
 ~~~sql
 UPDATE orders
@@ -319,9 +319,9 @@ SET shipping_note = $1
 WHERE id = $2;
 ~~~
 
-Không có injection qua `$1`/`$2`, nhưng bất kỳ caller có quyền gọi endpoint cũng có thể sửa một order theo ID nếu không có lớp kiểm quyền khác.
+Has no injection via `$1`/`$2`, yet any caller permitted to reach the endpoint can edit any order by ID unless another check blocks it.
 
-Một mô hình cụ thể cho customer được sửa ghi chú của **đơn hàng mình** ở trạng thái draft:
+A concrete model allowing a customer to edit the shipping note on **their own draft order**:
 
 ~~~sql
 UPDATE orders
@@ -334,13 +334,13 @@ WHERE id = $2
 RETURNING id, shipping_note;
 ~~~
 
-Điều kiện `status = 'DRAFT'` là **quy tắc nghiệp vụ do server quy định**, không phải cờ client tự chọn để vượt workflow. `tenant_id`/`customer_id` đến từ trusted context.
+`status = 'DRAFT'` is a **server-enforced business rule**, not a client-selectable flag to skip workflows. `tenant_id`/`customer_id` come from trusted context.
 
-**Quan trọng:** Với hành động `approve`, `refund` hoặc `delete`, policy hoàn toàn khác. Không thể tái dùng cùng một `WHERE` rồi kết luận mọi mutation an toàn.
+**Important:** For `approve`, `refund`, or `delete` actions, policies differ completely. Never reuse one `WHERE` clause and assume all mutations are safe.
 
-## 14. DELETE và số hàng bị ảnh hưởng
+## 14. DELETE and affected row counts
 
-Một đoạn Node.js sử dụng `pg`:
+A Node.js snippet using `pg`:
 
 ~~~js
 async function deleteOwnDraftOrder(db, principal, orderId) {
@@ -359,7 +359,7 @@ async function deleteOwnDraftOrder(db, principal, orderId) {
   );
 
   if (result.rowCount === 0) {
-    // Không tiết lộ ID không tồn tại hay thuộc người khác.
+    // Avoid disclosing whether ID is nonexistent or belongs to another user.
     return {deleted: false};
   }
 
@@ -367,16 +367,16 @@ async function deleteOwnDraftOrder(db, principal, orderId) {
 }
 ~~~
 
-Tùy API contract, có thể trả `404`, `403` hoặc một kết quả idempotent không tiết lộ sự tồn tại của tài nguyên ngoài quyền. **Không trả nguyên SQL/params hoặc nội dung row không thuộc quyền** trong error response.
+Depending on the API contract, return `404`, `403`, or an idempotent outcome without revealing whether unauthorized resources exist. **Never return raw SQL/params or unauthorized row contents** in error responses.
 
-Nếu hệ thống dùng soft-delete, thay bằng `UPDATE ... SET deleted_at = ...` nhưng vẫn giữ **điều kiện quyền trong WHERE** và xử lý trạng thái nhất quán.
+When using soft delete, substitute `UPDATE ... SET deleted_at = ...` while preserving **permission conditions in WHERE** and consistent state checks.
 
-## 15. Đừng kiểm quyền sau khi đã UPDATE
+## 15. Never check permissions after an UPDATE has already run
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~js
-// SAI: đã thay đổi dữ liệu trước khi kiểm quyền.
+// WRONG: data was already modified before checking permissions.
 await db.query(
   "UPDATE invoices SET status = $1 WHERE id = $2",
   ["APPROVED", invoiceId]
@@ -389,19 +389,19 @@ const authorized = await authz.canApprove(
 if (!authorized) throw new Error("Forbidden");
 ~~~
 
-Nếu không dùng transaction, side effect đã xảy ra. Ngay cả khi trong transaction, thiết kế check-then-action không đúng chỗ còn có race và thiếu enforcement ở các code paths khác.
+Without a transaction, the side effect already happened. Even inside a transaction, misplaced check-after-action patterns invite races and gaps along other code paths.
 
-Hướng thiết kế:
+Proper design:
 
-1. Kiểm người gọi có **quyền hành động** ở service layer.
-2. Thực hiện mutation **được scope theo tenant/resource/state** trong cùng transaction khi cần.
-3. Nếu có quyền phụ thuộc record status/ownership, kiểm lại trong transaction hoặc áp điều kiện ngay trong `WHERE`.
-4. Kiểm `rowCount`/`RETURNING` và không coi zero affected rows là thành công.
-5. Không để side effects gửi email/webhook xảy ra trước khi transaction commit; cân nhắc transactional outbox khi phù hợp.
+1. Verify the caller holds **action permission** at the service layer.
+2. Execute the **tenant/resource/state-scoped** mutation inside a transaction where needed.
+3. If permission depends on record status/ownership, reverify inside the transaction or embed conditions straight into `WHERE`.
+4. Check `rowCount`/`RETURNING` and never treat zero affected rows as silent success.
+5. Never emit external side effects (email/webhooks) before transaction commit; consider a transactional outbox where fitting.
 
-## 16. Bulk operations phải tính đến mọi ID
+## 16. Bulk operations must account for every ID
 
-Một API:
+An API:
 
 ~~~json
 {
@@ -410,7 +410,7 @@ Một API:
 }
 ~~~
 
-Sai dù được bind:
+Wrong despite parameter binding:
 
 ~~~sql
 UPDATE orders
@@ -418,7 +418,7 @@ SET archived_at = CURRENT_TIMESTAMP
 WHERE id = ANY($1);
 ~~~
 
-Nếu `ids` chứa order ngoài tenant, database có thể sửa chúng. Cần ràng buộc **tenant, role, trạng thái và owner** cho toàn bộ tập:
+If `ids` includes an out-of-tenant order, the database can modify it. Constrain **tenant, role, state, and owner** across the entire set:
 
 ~~~sql
 UPDATE orders
@@ -430,29 +430,29 @@ WHERE id = ANY($1)
 RETURNING id;
 ~~~
 
-Các quyết định nghiệp vụ bắt buộc:
+Mandatory business decisions:
 
-- Có chấp nhận **partial success** không, hay phải fail toàn bộ nếu một ID không được phép?
-- Có cần reject duplicate IDs?
-- Có giới hạn số IDs, bytes và thời gian thao tác không?
-- Response có làm lộ ID nào tồn tại nhưng không có quyền không?
-- Nếu cần all-or-nothing, phải dùng transaction và cơ chế kiểm số rows/scoping phù hợp, tránh race.
-- Audit ghi caller, action, số lượng tài nguyên hợp lệ mà không lộ nội dung ngoài quyền.
+- Is **partial success** acceptable, or must the whole batch fail if one ID is unauthorized?
+- Should duplicate IDs be rejected?
+- Are ID counts, byte sizes, and execution duration capped?
+- Does the response reveal which unauthorized IDs exist?
+- If all-or-nothing is required, use a transaction and verify matched row counts/scoping properly to prevent races.
+- Audits log caller, action, and valid resource counts without leaking unauthorized details.
 
-**Parameter hóa danh sách IDs không thay permission trên từng ID.**
+**Parameterizing a list of IDs does not replace per-ID permission checks.**
 
-## 17. ORM không tự giải quyết object authorization
+## 17. ORMs do not automatically solve object authorization
 
-Ví dụ Prisma-style TypeScript:
+Prisma-style TypeScript example:
 
 ~~~ts
-// Không đủ: ID là input, có thể thuộc tenant khác.
+// Insufficient: ID is input and can belong to another tenant.
 const order = await prisma.order.findUnique({
   where: {id: input.id}
 });
 ~~~
 
-Một truy vấn được scope rõ:
+An explicitly scoped query:
 
 ~~~ts
 const order = await prisma.order.findFirst({
@@ -470,44 +470,44 @@ const order = await prisma.order.findFirst({
 });
 ~~~
 
-Lưu ý:
+Notes:
 
-- `principal.tenantId` và `principal.userId` **đã xác thực**; không lấy nguyên request.
-- `findFirst`/`findUnique` phụ thuộc schema/version ORM và unique constraints; mục tiêu là **điều kiện scope** có hiệu lực.
-- `select` hạn chế fields được trả; không coi object entity nguyên bản là response DTO.
-- ORM ngăn nhiều kiểu SQL injection khi dùng APIs đúng, nhưng `rawQuery`, dynamic sort/fields và unsafe interpolation vẫn cần review.
-- Nếu có **admin scope**, xác định rõ tác vụ và tenant được phép; không đơn giản truyền `undefined` để bỏ mọi filter.
+- `principal.tenantId` and `principal.userId` are **already authenticated**; never take them raw from requests.
+- `findFirst`/`findUnique` depend on ORM schema/version and unique constraints; the goal is ensuring **scope predicates** take effect.
+- `select` restricts returned fields; never treat a raw entity object as a response DTO.
+- ORMs prevent many SQL injection classes when their APIs are used right, yet `rawQuery`, dynamic sorts/fields, and unsafe interpolation still require review.
+- When supporting **admin scope**, define permitted tasks and tenants explicitly; never casually pass `undefined` to drop every filter.
 
-## 18. ORM scopes, global filters và soft-delete
+## 18. ORM scopes, global filters, and soft deletes
 
-Một số ORM có global query filters hoặc scopes giúp mặc định thêm:
+Some ORMs offer global query filters or scopes adding defaults like:
 
 ~~~text
 tenant_id = trustedTenant
 deleted_at IS NULL
 ~~~
 
-Chúng hữu ích như **defense in depth**, nhưng cần kiểm:
+These help as **defense in depth**, yet inspect:
 
-- Query raw SQL có bypass filter không?
-- Eager-loaded relations có dùng cùng tenant scope không?
-- Bulk update/delete có áp filter không?
-- Background jobs/migrations có chạy dưới scope rộng hơn không?
-- Admin `unscoped()` hoặc `ignoreQueryFilters()` có bị sử dụng tùy tiện không?
-- Cache và DataLoader có hiểu tenant scope không?
-- Soft-deleted record còn bị expose ở search/export/count APIs không?
+- Do raw SQL queries bypass the filter?
+- Do eager-loaded relations apply the same tenant scope?
+- Do bulk updates/deletes apply the filter?
+- Do background jobs/migrations run under broader scopes?
+- Are admin `unscoped()` or `ignoreQueryFilters()` escapes called carelessly?
+- Do caches and DataLoaders respect tenant scope?
+- Are soft-deleted records still exposed in search/export/count APIs?
 
-Không được có quy tắc “đã dùng ORM thì mọi repository đều được phân quyền”. Test những đường **cố tình bỏ scope** và đảm bảo chỉ code có quyền, có audit mới dùng chúng.
+Never assume "because we use an ORM, every repository enforces authorization." Test paths that **intentionally bypass scopes** and ensure only authorized, audited code can use them.
 
-## 19. Relation access: phải kiểm cả quan hệ cha–con
+## 19. Relation access: parent–child ownership must be verified
 
-Giả sử `order_lines` lưu `order_id`, còn `orders` lưu tenant/owner. Một endpoint:
+Suppose `order_lines` stores `order_id`, while `orders` stores tenant/owner. An endpoint:
 
 ~~~http
 GET /api/order-lines/line_123
 ~~~
 
-Sai nếu chỉ:
+Wrong if running only:
 
 ~~~sql
 SELECT *
@@ -515,7 +515,7 @@ FROM order_lines
 WHERE id = $1;
 ~~~
 
-Một cách gắn scope qua parent:
+One way to bind scope via the parent:
 
 ~~~sql
 SELECT l.id, l.sku, l.quantity
@@ -526,23 +526,23 @@ WHERE l.id = $1
   AND o.customer_id = $3;
 ~~~
 
-Điều kiện quyền phụ thuộc **order parent**, không nhất thiết có `tenant_id` trực tiếp trên line. Nếu một line có thể được chia sẻ theo group/project ACL, thay bằng join đến bảng membership/permissions tương ứng.
+Permissions depend on **the parent order**, as lines need not carry `tenant_id` directly. If lines can be shared via group/project ACLs, join against the matching membership/permissions table.
 
-**Đừng assume quyền trên parent chỉ vì URL có parent ID.** Endpoint `GET /orders/:orderId/lines/:lineId` phải xác minh `lineId` **thực sự thuộc orderId được kiểm quyền**.
+**Never assume parent ownership just because the URL contains a parent ID.** Endpoint `GET /orders/:orderId/lines/:lineId` must verify `lineId` **genuinely belongs to the authorized `orderId`**.
 
-## 20. Pagination, search, count và export cũng cần scope
+## 20. Pagination, search, counts, and exports also need scope
 
-Một application có thể bảo vệ detail view nhưng quên list/export:
+An app might guard detail views yet overlook lists/exports:
 
 ~~~sql
--- Sai với multi-tenant nếu không có rào quyền ở tầng khác.
+-- Wrong for multi-tenant unless guarded at another layer.
 SELECT id, status
 FROM invoices
 ORDER BY created_at DESC
 LIMIT $1;
 ~~~
 
-Phải có scope:
+Must be scoped:
 
 ~~~sql
 SELECT id, status
@@ -553,23 +553,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT $3;
 ~~~
 
-Đừng bỏ qua:
+Never overlook:
 
-- Search autocomplete và full-text search.
-- `COUNT(*)`, aggregate sum, dashboard metrics.
-- Export CSV/XLSX, scheduled report và email attachment.
-- Pagination cursor có thể chứa ID thuộc tenant khác.
+- Search autocomplete and full-text search.
+- `COUNT(*)`, aggregate sums, dashboard metrics.
+- CSV/XLSX exports, scheduled reports, and email attachments.
+- Pagination cursors potentially holding IDs from another tenant.
 - GraphQL list fields, nested connections, DataLoader fetches.
-- Archive/history endpoints và audit events.
-- Số rows/errors/status có thể tiết lộ sự tồn tại của dữ liệu ngoài quyền.
+- Archive/history endpoints and audit events.
+- Row counts/errors/statuses potentially revealing existence of unauthorized data.
 
-Ngay cả khi response không chứa item details, aggregate hoặc total count vẫn có thể tiết lộ hoạt động của tenant khác.
+Even when responses omit item details, aggregates or total counts can still expose another tenant's activity.
 
-## 21. Dynamic sort, projection và query structure
+## 21. Dynamic sorting, projections, and query structure
 
-Binding data values là cần thiết nhưng không thể trực tiếp dùng bind placeholders cho mọi **SQL identifier** hoặc keyword.
+Binding data values is mandatory, yet bind placeholders cannot directly replace **SQL identifiers** or keywords.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~js
 const sql =
@@ -577,7 +577,7 @@ const sql =
   " FROM invoices ORDER BY " + req.query.sort;
 ~~~
 
-Một allowlist mapping:
+An allowlist mapping:
 
 ~~~js
 const SORT_SQL = Object.freeze({
@@ -612,26 +612,26 @@ async function listInvoices(db, principal, {sort, limit}) {
 }
 ~~~
 
-Ở đây interpolation chỉ chèn một trong **ba hằng SQL literal có kiểm soát**, không chèn raw user string. `limit` và identifiers tài nguyên là bound values.
+Here interpolation inserts only one of **three controlled constant SQL literals**, never raw user strings. `limit` and resource identifiers remain bound values.
 
-**Sort allowlist không đồng nghĩa quyền đọc field nhạy cảm**: một trường có thể không được hiển thị nhưng nếu cho sort/filter theo nó, caller vẫn có thể suy luận dữ liệu. Review **search/sort/filter permission** riêng.
+**A sort allowlist does not grant permission to read sensitive fields**: a field might be omitted from output, yet letting callers sort/filter by it still lets them infer data. Review **search/sort/filter permissions** separately.
 
-## 22. Data integrity: INSERT phải gán owner từ server
+## 22. Data integrity: INSERT must assign owner from server
 
-Một INSERT có thể parameterized nhưng sai quyền:
+A parameterized INSERT can still violate permissions:
 
 ~~~sql
 INSERT INTO invoices (tenant_id, owner_id, amount_cents)
 VALUES ($1, $2, $3);
 ~~~
 
-Nếu `$1` và `$2` do client tự gửi, người dùng có thể tạo record dưới tenant hoặc owner khác. Điều đó không phải SQL injection, mà là **mass assignment/authorization failure**.
+If `$1` and `$2` come from the client, a user can create records under another tenant or owner. That is not SQL injection; it is **mass assignment / broken authorization**.
 
-Đúng hướng:
+Proper direction:
 
 ~~~js
 async function createInvoice(db, principal, input) {
-  // principal được xác thực; amount được validate theo schema.
+  // principal is authenticated; amount is schema-validated.
   if (!Number.isSafeInteger(input.amountCents) ||
       input.amountCents <= 0 ||
       input.amountCents > 10_000_000) {
@@ -648,50 +648,50 @@ async function createInvoice(db, principal, input) {
 }
 ~~~
 
-**Không đưa `tenantId`, `ownerId`, `approved`, `role`, `isAdmin` trong generic create DTO** nếu chúng là server-managed fields. Nếu nghiệp vụ cho phép tạo thay người khác, đây phải là một action có permission check riêng.
+**Never include `tenantId`, `ownerId`, `approved`, `role`, or `isAdmin` in generic create DTOs** when they are server-managed fields. If business rules allow creating on someone else's behalf, make that a separate action with dedicated permission checks.
 
-## 23. Transaction và TOCTOU: quyền có thể thay giữa check và write
+## 23. Transactions and TOCTOU: permissions can change between check and write
 
-Một flow:
+A flow:
 
 ~~~text
-T0: đọc order và xác định user có quyền sửa
-T1: người khác đổi owner/status/permission
-T2: UPDATE theo id đơn thuần
+T0: read order and verify user has permission to edit
+T1: someone else changes owner/status/permission
+T2: UPDATE by id alone
 ~~~
 
-Khoảng T0–T2 tạo race khi permission dựa trên trạng thái có thể thay đổi.
+The T0–T2 window creates a race when permission relies on mutable state.
 
-Giảm rủi ro:
+Mitigations:
 
-- Gắn scope và trạng thái vào **câu UPDATE/DELETE thực sự**.
-- Dùng transaction khi có nhiều thao tác cần tính nhất quán.
-- Cân nhắc row lock (`SELECT ... FOR UPDATE`) khi nghiệp vụ cần, sau đó update trong cùng transaction.
-- Dùng optimistic concurrency với `version` khi phù hợp.
-- Kiểm affected rows; không dựa vào check cũ ngoài transaction.
-- Tránh gọi side effect (email/payment) trước commit; dùng outbox/idempotency khi cần.
+- Embed scope and state checks straight into the **actual UPDATE/DELETE statement**.
+- Use transactions when multiple operations require consistency.
+- Consider row locks (`SELECT ... FOR UPDATE`) when business logic requires it, then update inside the same transaction.
+- Use optimistic concurrency with `version` where appropriate.
+- Check affected rows; never rely solely on stale pre-transaction checks.
+- Avoid external side effects (email/payments) before commit; use outbox/idempotency where needed.
 
-Không phải mọi route đều cần locking, nhưng nếu ownership hoặc state thay đổi có thể cấp/thu quyền trong khi mutation chạy, **authorization là điều kiện phải giữ tại thời điểm side effect**.
+Not every route needs locking, yet whenever ownership or state changes can grant/revoke permissions mid-mutation, **authorization must still hold at the moment of the side effect**.
 
-## 24. Database least privilege như lớp phòng vệ bổ sung
+## 24. Database least privilege as a complementary defense layer
 
-Ứng dụng không nên kết nối database bằng superuser/owner có quyền rộng mặc định.
+Applications should never connect to the database as superuser/owner with broad rights by default.
 
-Có thể tách:
+Separate into:
 
-- Read-only reporting service: chỉ `SELECT` các views/tables cần thiết.
-- Application service: `SELECT/INSERT/UPDATE` phạm vi cần thiết, giới hạn `DELETE` nếu không cần.
-- Migration/admin jobs: DB role riêng, không dùng credentials trong API runtime.
-- Service cho public queries: không có quyền truy cập bảng secrets hoặc hệ thống audit nhạy cảm.
-- Database function/procedure: kiểm `EXECUTE` grants, owner/definer rights.
+- Read-only reporting service: `SELECT` on needed views/tables only.
+- Application service: `SELECT/INSERT/UPDATE` within required scope; restrict `DELETE` if unneeded.
+- Migration/admin jobs: separate DB role, credentials kept out of API runtime.
+- Public query services: no access to secrets tables or sensitive audit internals.
+- Database functions/procedures: audit `EXECUTE` grants and owner/definer rights.
 
-Hạn quyền DB giúp giảm tác động nếu có injection hoặc lỗi authorization ở application layer. Nhưng **GRANT SELECT ON orders** không tự kiểm owner từng row; cần row-level policy hoặc WHERE/auth logic tương ứng.
+Restricting DB rights shrinks impact if injection or an app-layer authorization bug occurs. Yet **`GRANT SELECT ON orders` does not verify per-row ownership**; row-level policies or matching WHERE/auth logic are still needed.
 
-## 25. PostgreSQL RLS: chặn cross-tenant ở một lớp sâu hơn
+## 25. PostgreSQL RLS: blocking cross-tenant access at a deeper layer
 
-PostgreSQL **Row-Level Security (RLS)** cho phép database tự thêm điều kiện row access theo policies. Đây là lựa chọn hữu ích cho multi-tenant systems nếu được triển khai đúng.
+PostgreSQL **Row-Level Security (RLS)** lets the database automatically append row access conditions per policy. It is a strong option for multi-tenant systems when deployed properly.
 
-Ví dụ giả định `orders.tenant_id` là UUID và application đặt trusted tenant context trong transaction:
+Example assuming `orders.tenant_id` is a UUID and the application sets trusted tenant context inside a transaction:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -711,23 +711,23 @@ WITH CHECK (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `USING`: những rows mà một role có thể nhìn/sửa/xóa theo policy.
-- `WITH CHECK`: những **giá trị rows mới** do `INSERT`/`UPDATE` tạo ra phải thỏa điều kiện.
-- Nếu context không được set, biểu thức so sánh với `NULL` không true nên policy ở ví dụ có xu hướng **fail closed** đối với role bị RLS cưỡng chế.
-- RLS được áp theo **database role thực thi**, có ngoại lệ với table owner/privileged roles như phần tiếp theo.
-- Đây là **minh họa cấu trúc policy**, chưa đủ cho mô hình role/customer/share và chưa chứng minh tất cả DB objects đều được RLS bảo vệ.
+- `USING`: rows a role can see/modify/delete under policy.
+- `WITH CHECK`: **new row values** produced by `INSERT`/`UPDATE` must satisfy the condition.
+- If context is unset, comparing against `NULL` is not true, so the example policy tends to **fail closed** for RLS-enforced roles.
+- RLS applies per **executing database role**, with exemptions for table owners/privileged roles as noted next.
+- This is an **illustrative policy skeleton**, insufficient alone for role/customer/sharing models and not proof all DB objects are RLS-protected.
 
-Cần test từng action `SELECT`, `INSERT`, `UPDATE`, `DELETE` và nested views/functions, không chỉ một truy vấn đọc.
+Test every action — `SELECT`, `INSERT`, `UPDATE`, `DELETE` — plus nested views/functions, not just one read query.
 
-## 26. PostgreSQL: đặt tenant context trong đúng transaction
+## 26. PostgreSQL: setting tenant context inside the right transaction
 
-Nếu connection pool dùng lại database connections, một context theo **session** rất dễ bị sai nếu không reset. Một cách quản lý trong PostgreSQL là đặt custom setting có phạm vi **transaction-local**:
+When a connection pool reuses database connections, **session-scoped** context easily corrupts unless reset. One PostgreSQL pattern sets a **transaction-local** custom setting:
 
 ~~~python
 def load_order_in_tenant(conn, trusted_tenant_id, order_id):
-    # trusted_tenant_id lấy từ authz context, không lấy raw request.
+    # trusted_tenant_id comes from authz context, never raw request data.
     with conn.transaction():
         conn.execute(
             "SELECT set_config('app.tenant_id', %s, true)",
@@ -740,70 +740,70 @@ def load_order_in_tenant(conn, trusted_tenant_id, order_id):
         return row
 ~~~
 
-Đoạn code minh họa cú pháp **psycopg 3** và PostgreSQL:
+This snippet illustrates **psycopg 3** and PostgreSQL syntax:
 
-- Tham số thứ ba `true` yêu cầu `set_config` ở phạm vi local transaction.
-- Câu `SELECT` phải chạy **trong cùng transaction/connection** để context còn hiệu lực.
-- Không cho caller tự chọn `trusted_tenant_id` ngoài membership/permission.
-- Tránh giữ custom tenant context cũ trên pooled connection.
-- Nếu một request cần nhiều DB calls, toàn bộ những thao tác cần cùng policy phải chạy dưới context hợp lệ.
-- Kiểm lỗi/missing tenant và rollback theo transaction wrapper.
+- Third argument `true` requests transaction-local `set_config`.
+- The `SELECT` must run **in the same transaction/connection** for context to apply.
+- Never let callers pick `trusted_tenant_id` outside verified membership/permissions.
+- Avoid leaving stale custom tenant contexts on pooled connections.
+- If a request makes multiple DB calls, every operation needing that policy must run under valid context.
+- Catch errors/missing tenants and roll back via the transaction wrapper.
 
-**RLS dựa trên biến application đặt không tự xác thực danh tính**: nếu một DB connection/role được phép tự set tenant tùy ý và attacker có thể điều khiển context hoặc SQL, policy có thể bị vượt. Đây là lớp phòng vệ bổ sung, không phải thay identity boundary.
+**RLS relying on app-set variables does not authenticate identity by itself**: if a DB connection/role can arbitrarily set tenant and an attacker controls context or SQL, the policy can be bypassed. It is a supplementary layer, not a replacement for the identity boundary.
 
-## 27. Những trường hợp RLS dễ bị đánh giá quá mức
+## 27. Cases where RLS is easily overestimated
 
-Các điều kiện cần kiểm trước khi nói “database đã tự phân quyền”:
+Check these conditions before claiming "the database handles authorization automatically":
 
-1. DB superuser hoặc role có thuộc tính **`BYPASSRLS`** có thể bypass RLS.
-2. Table owner thông thường có thể bypass nếu không dùng `FORCE ROW LEVEL SECURITY` khi phù hợp.
-3. `SECURITY DEFINER` functions có thể chạy với quyền của definer; cần review hiệu lực RLS và data access.
-4. Views có semantics quyền/owner khác nhau theo PostgreSQL version/config.
-5. Một policy quá rộng như `USING (true)` cho role ứng dụng sẽ không cách ly tenant.
-6. Chỉ có `USING` mà không kiểm đúng **write semantics** có thể dẫn đến lỗi cập nhật/insert khi policy nhiều nhánh.
-7. Migration jobs, reporting roles, background workers có thể dùng DB credentials quyền cao.
-8. RLS không tự che **sensitive columns** trong một row được phép.
-9. RLS không kiểm **function-level permission** như duyệt hoàn tiền, trừ khi có policy bổ sung.
-10. SQL injection vào một role quá quyền vẫn nguy hiểm ngay cả khi bảng khác bật RLS.
+1. DB superusers or roles with **`BYPASSRLS`** bypass RLS.
+2. Ordinary table owners can bypass without `FORCE ROW LEVEL SECURITY` where applicable.
+3. `SECURITY DEFINER` functions can run with definer rights; review RLS effectiveness and data access.
+4. Views carry differing owner/permission semantics across PostgreSQL versions/configs.
+5. An overly broad policy like `USING (true)` for the app role fails to isolate tenants.
+6. Having `USING` without verifying **write semantics** can break or open inserts/updates in multi-branch policies.
+7. Migration jobs, reporting roles, and background workers may run with high-privilege DB credentials.
+8. RLS does not hide **sensitive columns** within an authorized row.
+9. RLS does not check **function-level permissions** like approving refunds unless additional policies exist.
+10. SQL injection under an overly privileged role remains dangerous even when other tables enable RLS.
 
-Nếu cần table-owner role chịu RLS, có thể dùng:
+To subject the table-owner role to RLS, you can use:
 
 ~~~sql
 ALTER TABLE orders FORCE ROW LEVEL SECURITY;
 ~~~
 
-Nhưng không thể thay việc **dùng restricted application role** bằng một tùy chọn trên bảng; superuser và roles có đặc quyền đặc biệt vẫn cần phân tách. Hãy test bằng **đúng credentials/roles** production app dùng, không bằng migration admin.
+Yet a table option cannot replace **using a restricted application role**; superusers and special-privilege roles still require separation. Test with the **exact production credentials/roles**, not migration admin.
 
-## 28. Stored procedures, SECURITY DEFINER và dynamic SQL
+## 28. Stored procedures, SECURITY DEFINER, and dynamic SQL
 
-Stored procedures/functions có thể giúp đóng gói access logic, nhưng không tự bảo đảm authorization nếu:
+Stored procedures/functions help encapsulate access logic, yet fail to guarantee authorization if:
 
-- API caller có thể gọi mọi procedure bằng quyền quá rộng.
-- Procedure không kiểm principal/tenant.
-- Procedure tạo dynamic SQL bằng string concatenation.
-- `SECURITY DEFINER` chạy với quyền cao hơn caller và không kiểm hành động.
-- Quyền `EXECUTE` được cấp quá rộng.
-- Function dùng `search_path` không kiểm soát và dynamic object resolution.
-- Trigger/side effect diễn ra dù dữ liệu đầu vào chưa được phép.
+- API callers can invoke any procedure under overly broad privileges.
+- Procedures omit principal/tenant checks.
+- Procedures build dynamic SQL via string concatenation.
+- `SECURITY DEFINER` runs with higher privileges than the caller without checking actions.
+- `EXECUTE` privileges are granted too broadly.
+- Functions use uncontrolled `search_path` and dynamic object resolution.
+- Triggers/side effects fire even when input data is unauthorized.
 
-Một stored procedure **an toàn về injection** vẫn có thể xóa record trái quyền nếu logic quyền thiếu. Ngược lại, một procedure kiểm owner nhưng dựng query dynamic không an toàn vẫn có rủi ro injection.
+An **injection-safe** stored procedure can still delete an unauthorized record if authorization logic is missing. Conversely, a procedure checking ownership yet building unsafe dynamic SQL still has injection risks.
 
-Với PostgreSQL, các function nhạy cảm cần chú ý `SECURITY INVOKER` vs `SECURITY DEFINER`, `search_path`, role/grants, row policies và parameterized dynamic SQL phù hợp. Không gửi untrusted SQL identifiers mà không có allowlist/quoting theo đúng grammar.
+In PostgreSQL, sensitive functions need careful review of `SECURITY INVOKER` vs. `SECURITY DEFINER`, `search_path`, roles/grants, row policies, and proper parameterized dynamic SQL. Never pass untrusted SQL identifiers without allowlists/grammar-appropriate quoting.
 
-**Rào quyền mạnh nhất là không trao capability thực thi chức năng nhạy cảm nếu caller không được phép**, cộng thêm scoped data conditions ngay ở thao tác database.
+**The strongest barrier is withholding the capability to execute sensitive actions from unauthorized callers**, paired with scoped data predicates right on database operations.
 
-## 29. NoSQL: structured API không có nghĩa tự có authorization
+## 29. NoSQL: structured APIs do not mean automatic authorization
 
-Một MongoDB query có thể an toàn về cú pháp nhưng sai quyền:
+A MongoDB query can be syntactically safe yet unauthorized:
 
 ~~~js
-// Sai quyền: biết object ID là có thể đọc.
+// Broken authorization: knowing an object ID lets anyone read it.
 const invoice = await invoices.findOne({
   _id: new ObjectId(rawId)
 });
 ~~~
 
-Scope đúng:
+Proper scope:
 
 ~~~js
 function requireObjectId(raw) {
@@ -836,21 +836,21 @@ async function findVisibleInvoice(collection, principal, rawId) {
 }
 ~~~
 
-Đây là ví dụ cho MongoDB driver với `ObjectId` được import từ thư viện. Việc kiểm 24 ký tự hex là một policy định danh ví dụ; trong thực tế schema ID có thể khác.
+This illustrates MongoDB's driver with `ObjectId` imported from the library. Checking 24 hex characters is an example ID policy; real schemas may differ.
 
-**Hai lớp tách biệt:**
+**Two separate layers:**
 
-- Query chỉ dùng **operators và fields do code định nghĩa**, không để raw input trở thành `$where`, `$or`, aggregation stage hoặc arbitrary filter object.
-- Query có `tenantId`/`ownerId` đến từ **trusted principal**, không phải body/query của client.
+- Queries use only **code-defined operators and fields**, never letting raw inputs become `$where`, `$or`, aggregation stages, or arbitrary filter objects.
+- Queries take `tenantId`/`ownerId` from a **trusted principal**, never client bodies/queries.
 
-Một query document `{tenantId: ...}` được build bằng object literal cũng không tự phân quyền nếu giá trị tenant do client tự khai.
+A query document `{tenantId: ...}` built as an object literal still provides zero authorization if the tenant value is self-declared by the client.
 
-## 30. NoSQL object spread có thể xóa hoặc ghi đè scope
+## 30. NoSQL object spread can erase or overwrite scope
 
 Anti-pattern:
 
 ~~~js
-// Sai: key của client có thể ghi đè tenantId hoặc thêm operators.
+// Wrong: client keys can overwrite tenantId or inject operators.
 const filter = {
   tenantId: principal.tenantId,
   ...request.body.filter
@@ -859,9 +859,9 @@ const filter = {
 const results = await collection.find(filter).toArray();
 ~~~
 
-Tùy dữ liệu và driver, một raw filter object còn có thể chứa operators thay đổi ý nghĩa truy vấn. **Không dùng object spread của dữ liệu chưa kiểm để xây query security-sensitive.**
+Depending on data and driver, a raw filter object can also inject operators altering query semantics. **Never spread unvalidated data into security-sensitive queries.**
 
-Hướng đúng:
+Proper direction:
 
 ~~~js
 function buildSearchFilter(principal, input) {
@@ -889,13 +889,13 @@ function buildSearchFilter(principal, input) {
 }
 ~~~
 
-`$gte` là operator **do code tạo**, không phải raw key client đưa vào. Nhưng còn phải kiểm quyền của caller đối với hành động search và collection này, cũng như limits/pagination.
+`$gte` is a **code-constructed operator**, not a raw client-supplied key. Still verify caller permissions for search and this collection, plus limits/pagination.
 
-## 31. GraphQL resolver: một field hợp lệ có thể đọc sai record
+## 31. GraphQL resolvers: a valid field can still read the wrong record
 
-GraphQL schema validation xác nhận field có tồn tại trên type, nhưng **không xác minh user có quyền với mọi record**.
+GraphQL schema validation confirms fields exist on a type, yet **never verifies whether a user is permitted to access every record**.
 
-Ví dụ:
+Example:
 
 ~~~graphql
 type Query {
@@ -910,7 +910,7 @@ type Invoice {
 }
 ~~~
 
-Resolver không đủ:
+Insufficient resolver:
 
 ~~~js
 const resolvers = {
@@ -921,7 +921,7 @@ const resolvers = {
 };
 ~~~
 
-Với multi-tenant app, dùng data service có scope rõ:
+For multi-tenant apps, call an explicitly scoped data service:
 
 ~~~js
 const resolvers = {
@@ -942,35 +942,35 @@ const resolvers = {
 };
 ~~~
 
-Trong production, field resolver có thể cần async authorization và GraphQL nullability/error contract; đây là **mô hình logic**. Nếu `internalNote` không nên xuất hiện cho public users, cân nhắc loại khỏi public schema thay vì để null.
+In production, field resolvers may need async authorization and GraphQL nullability/error contracts; this illustrates the **logic model**. If `internalNote` should never exist for public users, consider removing it from the public schema instead of returning null.
 
-**GraphQL variables, query validation và alias/fragments không thay quyền trong nested resolvers.**
+**GraphQL variables, query validation, and aliases/fragments do not replace authorization inside nested resolvers.**
 
-## 32. Cache hoặc DataLoader có thể phá tenant isolation
+## 32. Caches or DataLoaders can break tenant isolation
 
-Ví dụ dùng một shared cache chỉ có key:
+Example of a shared cache keyed solely by:
 
 ~~~text
 cache key: invoice:i_123
 cached value: Invoice owner=tenant-A, internal fields...
 ~~~
 
-Nếu tenant B có thể gọi lookup cùng ID và nhận cached result, repository query có thể đã scope đúng nhưng **cache layer bỏ qua scope**.
+If tenant B can look up that same ID and receive the cached result, the repository query may be properly scoped while **the cache layer bypassed scope**.
 
-Nguyên tắc:
+Principles:
 
-1. Cache keys hoặc cache namespaces bao gồm tenant/permission scope **nếu kết quả phụ thuộc scope**.
-2. Prefer request-scoped DataLoader đối với dữ liệu authorization-sensitive.
-3. Không coi `invoiceId` duy nhất là bằng chứng caller có quyền xem.
-4. Khi authorization thay đổi, kiểm cache invalidation và revocation behavior.
-5. Nếu cache giữ domain object có internal fields, response serializers/field resolvers vẫn kiểm quyền.
-6. Test A xem trước, B xem sau và ngược lại; làm ấm cache bằng admin rồi gọi như user thường.
+1. Include tenant/permission scope in cache keys or namespaces **whenever results depend on scope**.
+2. Prefer request-scoped DataLoaders for authorization-sensitive data.
+3. Never treat `invoiceId` alone as proof the caller may view it.
+4. When authorization changes, verify cache invalidation and revocation behavior.
+5. If caches hold domain objects with internal fields, response serializers/field resolvers must still enforce permissions.
+6. Test A reading first, B reading second, and vice versa; warm caches as admin then call as an ordinary user.
 
-Một **safe SQL query** hoàn toàn không bảo vệ dữ liệu nếu response đã bị thay bằng entry sai tenant từ cache.
+A **completely safe SQL query** provides zero protection if responses are served from a cross-tenant cache entry.
 
-## 33. Background job và export không tự kế thừa quyền của request
+## 33. Background jobs and exports do not inherit request permissions automatically
 
-Một workflow:
+A workflow:
 
 ~~~text
 HTTP request "export invoices"
@@ -984,28 +984,28 @@ SELECT / CSV / upload object storage
 Download link / email attachment
 ~~~
 
-Những lỗi hay gặp:
+Common flaws:
 
-- Worker lấy `tenantId` từ message mà không xác minh nguồn hoặc ownership.
-- Worker chạy dưới service DB role quá rộng và quên scope.
-- Export dùng ORM query khác so với API list.
-- Link download không kiểm principal/resource.
-- Job được tạo khi user còn quyền nhưng chạy sau khi quyền đã bị thu hồi.
-- Một report aggregate tính toàn tenant khác do thiếu `WHERE`.
-- Tên file/CSV fields tạo thêm injection ở downstream spreadsheet.
+- Worker accepts `tenantId` from the message without verifying origin or ownership.
+- Worker runs under an overly broad DB service role and omits scope.
+- Export runs a different ORM query from the list API.
+- Download links omit principal/resource checks.
+- Job was created while the user held rights, yet executes after rights were revoked.
+- Aggregate report computes across all tenants due to missing `WHERE`.
+- Filenames/CSV fields introduce downstream spreadsheet injection.
 
-Thiết kế:
+Design:
 
-- Xác thực người yêu cầu **tại lúc tạo job**.
-- Job message mang server-issued resource IDs/scope và provenance, không tin raw client claim.
-- Nếu policy yêu cầu quyền còn hiệu lực lúc thực thi hoặc lúc download, **re-check** ở các thời điểm đó.
-- Worker query phải có tenant/owner scope, dù credential có quyền đọc rộng hơn.
-- Cơ chế download kiểm quyền/expiry hoặc signed URL phù hợp.
-- Audit actor, action, data scope và thời gian.
+- Authenticate and authorize the requester **at job creation time**.
+- Job messages carry server-issued resource IDs/scope and provenance, never trusting raw client claims.
+- Where policy requires active permissions at execution or download time, **recheck** at those moments.
+- Worker queries must enforce tenant/owner scope, even if credentials can read more broadly.
+- Download mechanisms enforce authorization/expiry or appropriate signed URLs.
+- Audit actor, action, data scope, and time.
 
-## 34. Security context qua microservices
+## 34. Security context across microservices
 
-Một API có thể gọi nhiều dịch vụ:
+An API may call multiple services:
 
 ~~~mermaid
 flowchart LR
@@ -1016,20 +1016,20 @@ flowchart LR
   C --> DB["Customer DB"]
 ~~~
 
-Mỗi service có thể cần:
+Each service may require:
 
-- User/tenant identity đã được xác thực hoặc propagated qua trusted mechanism.
-- Service-to-service authentication cho caller.
-- Authorization theo **resource** ở dịch vụ nắm dữ liệu.
-- Bound parameters/structured queries tại repository địa phương.
-- Scope hạn chế cho retries, async jobs và shared caches.
-- Không tin raw `X-Tenant-ID` hoặc `X-User-ID` forwarded từ internet nếu gateway không xác minh và kiểm soát header.
+- Authenticated user/tenant identity, or propagation through a trusted mechanism.
+- Service-to-service authentication for callers.
+- **Resource** authorization at the data-owning service.
+- Bound parameters/structured queries in local repositories.
+- Bounded scope across retries, async jobs, and shared caches.
+- Never trusting raw `X-Tenant-ID` or `X-User-ID` forwarded from the Internet unless the gateway authenticates and strips/controls headers.
 
-Một service khác được gọi từ “bên trong VPC” không tự có quyền đọc mọi tenant. Trong mô hình zero-trust hoặc multi-tenant, **identity và quyền phải được xét tại data-owning boundary**.
+A service called from "inside the VPC" is not automatically entitled to read every tenant. In zero-trust or multi-tenant models, **identity and permissions must be evaluated at the data-owning boundary**.
 
-## 35. Authorization trong database views và materialized views
+## 35. Authorization in database views and materialized views
 
-Một view có thể giúp chỉ expose các cột:
+A view can expose only selected columns:
 
 ~~~sql
 CREATE VIEW public_invoice_summary AS
@@ -1037,98 +1037,98 @@ SELECT id, tenant_id, owner_id, total_cents, status
 FROM invoices;
 ~~~
 
-Nhưng view này **không tự giới hạn tenant**. Một role có quyền `SELECT` view có thể nhìn nhiều tenants nếu không có RLS/policy hoặc filter thêm.
+Yet this view **does not restrict tenants automatically**. A role with `SELECT` on the view can see multiple tenants unless RLS/policies or extra filters apply.
 
-Lưu ý:
+Notes:
 
-- Quyền trên view, base table và execution context tùy DB/version.
-- Materialized view có thể lưu dữ liệu đã tổng hợp không còn row policies của base table ở thời điểm đọc.
-- Reporting roles với quyền rộng có thể tạo leak qua dashboard/export.
-- Aggregates có thể gây side-channel dù raw rows bị ẩn.
-- Views/CTEs không thay chính sách tenant/role nếu thiếu điều kiện.
+- Permissions on views, base tables, and execution contexts vary by DB/version.
+- Materialized views may store aggregated snapshots no longer enforcing base-table row policies at read time.
+- Broad reporting roles can cause leaks via dashboards/exports.
+- Aggregates can leak via side channels even when raw rows are hidden.
+- Views/CTEs do not replace tenant/role policies when conditions are omitted.
 
-**Tên view có chữ `public` hay `secure` không chứng minh truy vấn có quyền**. Review GRANT, owner, RLS/view semantics và caller identity thực.
+**A view named `public` or `secure` proves nothing about query authorization.** Review GRANTs, owners, RLS/view semantics, and real caller identities.
 
-## 36. Multi-tenant auth khác với tách database/schema
+## 36. Multi-tenant auth differs from database/schema separation
 
-Các mô hình:
+Models:
 
-| Kiểu multi-tenancy | Điểm mạnh | Rủi ro cần xét |
+| Multi-tenancy style | Strengths | Risks to evaluate |
 | --- | --- | --- |
-| Chung bảng, `tenant_id` | Vận hành dễ, truy vấn linh hoạt | Quên scope/ORM filter, leaked aggregate |
-| Chung DB, schema riêng | Giảm vài rủi ro data mixing | Dynamic `search_path`/schema selection và grants |
-| Database riêng theo tenant | Ranh giới vận hành tốt hơn | Chọn DB connection theo tenant client khai, credential routing |
-| Hệ thống lai | Tùy sản phẩm và quy mô | Cache, export, migrations, cross-tenant admin |
+| Shared tables, `tenant_id` | Easy ops, flexible queries | Omitted scope/ORM filters, leaked aggregates |
+| Shared DB, separate schemas | Reduces some data-mixing risks | Dynamic `search_path`/schema selection and grants |
+| Database per tenant | Better operational boundaries | Picking DB connections from client-declared tenant, credential routing |
+| Hybrid systems | Tailored to product and scale | Caches, exports, migrations, cross-tenant admin |
 
-**Tách database/schema không tự chứng minh authorization.** Nếu router chọn connection bằng raw `tenantId` của request, caller vẫn có thể chuyển sang dữ liệu tenant khác.
+**Separating databases/schemas does not prove authorization.** If a router selects connections using raw `tenantId` from requests, callers can still hop to another tenant's data.
 
-Nguyên tắc: quyết định tenant được phép tại trusted authentication/authorization boundary, sau đó chỉ chọn connection/schema theo mapping server quản lý. Với dynamic schema/table names, dùng allowlist/identifier APIs; data parameter binding không tự bảo vệ SQL identifiers.
+Principle: determine authorized tenants at the trusted authentication/authorization boundary, then select connections/schemas only via server-managed mappings. For dynamic schema/table names, use allowlists/identifier APIs; data parameter binding does not protect SQL identifiers.
 
-## 37. Authorization errors không nên làm lộ dữ liệu ngoài quyền
+## 37. Authorization errors must not leak out-of-scope data
 
-Khi query scope đúng và không tìm thấy row, backend có thể chọn một public response:
+When a properly scoped query finds no matching row, the backend may choose a public response:
 
 ~~~json
 {
   "code": "NOT_FOUND",
-  "message": "Không tìm thấy tài nguyên."
+  "message": "Resource not found."
 }
 ~~~
 
-Tùy nghiệp vụ, không phân biệt “ID không tồn tại” và “ID thuộc tenant khác” giúp giảm enumeration. Với tài nguyên mà caller **được phép biết là tồn tại**, API có thể trả `403` hợp lý; lựa chọn phải được xác định trong error policy.
+Depending on business rules, not distinguishing "ID nonexistent" from "ID in another tenant" mitigates enumeration. For resources the caller **is permitted to know exist**, returning `403` can make sense; specify the choice in your error policy.
 
-Không nên trả:
+Never return:
 
 ~~~json
 {
-  "message": "Order o_999 thuộc tenant-B, bạn là tenant-A",
+  "message": "Order o_999 belongs to tenant-B, you are tenant-A",
   "sql": "SELECT * FROM orders WHERE id='o_999'",
   "debugUserId": "u_456"
 }
 ~~~
 
-Lỗi authorization không được lộ raw DB query, record owner khác, internal columns hoặc secrets. **Che error text không thay quyền**; trước hết truy vấn phải không trả unauthorized rows, sau đó error output mới được giảm thông tin theo context.
+Authorization errors must never expose raw DB queries, other owners, internal columns, or secrets. **Hiding error text does not replace permissions**; queries must first refuse unauthorized rows, and error outputs are then minimized per context.
 
-## 38. Test matrix: một ID, nhiều principal, nhiều hành động
+## 38. Test matrix: one ID, multiple principals, multiple actions
 
-Một fixture nên có ít nhất:
+Fixtures should contain at least:
 
 ~~~text
 tenant-A:
   user-A1 → order-A1 (owner)
-  user-A2 → order-A2 (non-owner đối với user-A1)
-  manager-A → quản lý một tập orders được phân công
+  user-A2 → order-A2 (non-owner relative to user-A1)
+  manager-A → manages an assigned set of orders
 
 tenant-B:
   user-B1 → order-B1
-  manager-B → chỉ quản lý tenant-B
+  manager-B → manages tenant-B only
 ~~~
 
-Sau đó kiểm:
+Then test:
 
-| Principal | Tài nguyên | Read | Update | Delete | Yêu cầu |
+| Principal | Resource | Read | Update | Delete | Requirement |
 | --- | --- | --- | --- | --- | --- |
-| User A1 | Order A1 của chính mình | Có | Theo trạng thái | Theo chính sách | Không lộ field internal |
-| User A1 | Order A2 cùng tenant | Không mặc định | Không | Không | Không chỉ kiểm tenant |
-| User A1 | Order B1 khác tenant | Không | Không | Không | Không cross-tenant |
-| Manager A | Order A trong phạm vi được giao | Theo role/ACL | Theo action | Theo action | Không thành global admin |
-| Manager A | Order B | Không | Không | Không | Không cross-tenant |
-| User B1 | Order A1 | Không | Không | Không | Thứ tự test không ảnh hưởng |
-| Anonymous | Mọi order private | Không | Không | Không | Authentication required |
+| User A1 | Own Order A1 | Yes | Per state | Per policy | No internal fields leaked |
+| User A1 | Same-tenant Order A2 | Not by default | No | No | Check beyond tenant alone |
+| User A1 | Cross-tenant Order B1 | No | No | No | No cross-tenant access |
+| Manager A | Assigned Order A | Per role/ACL | Per action | Per action | Not global admin |
+| Manager A | Order B | No | No | No | No cross-tenant access |
+| User B1 | Order A1 | No | No | No | Test order irrelevant |
+| Anonymous | Any private order | No | No | No | Authentication required |
 
-Khi phân quyền thực tế khác (ví dụ cùng tenant members được xem toàn bộ orders), điều chỉnh ô kỳ vọng theo **policy đã xác nhận**. Bảng không áp một mô hình owner cứng cho mọi ứng dụng.
+When real business rules differ (e.g., all tenant members may view all tenant orders), adapt expected cells to the **confirmed policy**. The table does not force a single rigid owner model on every app.
 
-## 39. Integration test: prepared query vẫn cần tenant và owner
+## 39. Integration test: prepared queries still need tenant and owner
 
-Ví dụ test minh họa với `node:test` và `supertest`, giả định application factory có kiểm principal, repository và database fixture:
+Illustrative test with `node:test` and `supertest`, assuming an application factory configuring principals, repositories, and database fixtures:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
 
-// createTestApp()/loginAs() là các helper test cần có trong dự án.
-test("user A không đọc order tenant B", async () => {
+// createTestApp()/loginAs() are project-supplied test helpers.
+test("user A cannot read tenant B order", async () => {
   const app = await createTestApp();
   const tokenA = await loginAs("user-A");
 
@@ -1141,7 +1141,7 @@ test("user A không đọc order tenant B", async () => {
   assert.equal(response.body?.internalNote, undefined);
 });
 
-test("owner đọc đúng projection được phép", async () => {
+test("owner reads exact permitted projection", async () => {
   const app = await createTestApp();
   const tokenA = await loginAs("user-A");
 
@@ -1154,7 +1154,7 @@ test("owner đọc đúng projection được phép", async () => {
   assert.equal(response.body.internalNote, undefined);
 });
 
-test("cùng tenant nhưng khác owner không tự có quyền", async () => {
+test("same tenant but different owner gets no automatic access", async () => {
   const app = await createTestApp();
   const tokenA = await loginAs("user-A");
 
@@ -1166,26 +1166,26 @@ test("cùng tenant nhưng khác owner không tự có quyền", async () => {
 });
 ~~~
 
-Đây là **bộ khung test**, không phải mã chạy độc lập vì application factory, test DB, identities và routes phải được dự án cung cấp. Cần chạy qua đúng HTTP/auth middleware/ORM/database integration để kiểm invariant thực, không chỉ mock một hàm trả true/false.
+This is a **test skeleton**, not standalone runnable code, as the project must supply the app factory, test DB, identities, and routes. Run through full HTTP/auth middleware/ORM/database integration to verify real invariants rather than mocking functions returning true/false.
 
-## 40. Test UPDATE/DELETE: quyền và trạng thái ở thời điểm ghi
+## 40. Testing UPDATE/DELETE: permissions and state at write time
 
-Một bộ test mutation nên kiểm:
+A mutation test suite should verify:
 
 ~~~text
-1. Owner sửa order DRAFT của chính mình → thành công.
-2. Owner sửa order đã LOCKED/PAID → từ chối theo workflow.
-3. User A sửa order user B cùng tenant → không đổi dữ liệu.
-4. User A sửa order tenant B → không đổi dữ liệu.
-5. User A xóa ID ngoài quyền → không xóa bất cứ hàng nào.
-6. Manager A thử approve order tenant B → từ chối.
-7. Client gửi ownerId/tenantId khác trong body → không đổi authority.
-8. Hai concurrent updates với version sai → conflict, không ghi đè.
-9. Bulk request trộn authorized và unauthorized IDs → xử lý đúng all-or-nothing/partial policy.
-10. Error messages không tiết lộ owner/tenant khác hoặc raw SQL.
+1. Owner edits own DRAFT order → succeeds.
+2. Owner edits LOCKED/PAID order → rejected per workflow.
+3. User A edits user B's same-tenant order → data unchanged.
+4. User A edits tenant B's order → data unchanged.
+5. User A deletes unauthorized ID → zero rows deleted.
+6. Manager A attempts to approve tenant B order → rejected.
+7. Client sends different ownerId/tenantId in body → authority unchanged.
+8. Two concurrent updates with stale version → conflict, no overwrite.
+9. Bulk request mixing authorized and unauthorized IDs → matches all-or-nothing/partial policy.
+10. Error messages disclose neither other owners/tenants nor raw SQL.
 ~~~
 
-Dùng **read-after-write từ một trusted test connection** để chứng minh không có thay đổi trái phép:
+Use **read-after-write from a trusted test connection** to prove zero unauthorized modifications:
 
 ~~~js
 const before = await testDb.getOrder("order-B1");
@@ -1199,190 +1199,190 @@ const after = await testDb.getOrder("order-B1");
 assert.equal(after.shippingNote, before.shippingNote);
 ~~~
 
-Không chỉ kiểm API trả `403`: code có thể đã ghi dữ liệu rồi mới ném lỗi. Kiểm actual database state, audit events và external side effects.
+Do not check only that the API returned `403`: code might have written data before throwing. Verify actual database state, audit events, and external side effects.
 
-## 41. Test injection prevention và authorization riêng biệt
+## 41. Testing injection prevention and authorization separately
 
-Hai loại test có mục tiêu khác nhau:
+Both test groups target distinct goals:
 
-**Nhóm A — Injection safety:**
+**Group A — Injection safety:**
 
-- Một ID chứa dấu nháy hoặc ký tự đặc biệt vẫn được bind thành **giá trị dữ liệu**, không thay SQL AST.
-- Sort/filter/column names ngoài allowlist bị từ chối.
-- NoSQL operator-like input không được spread thành query operators.
-- ORM raw SQL/custom query builders không ghép untrusted content.
-- SQL error không trả raw query/bind parameters trong response.
+- An ID containing quotes or special characters binds as a **data value**, never altering the SQL AST.
+- Sort/filter/column names outside allowlists are rejected.
+- NoSQL operator-like inputs are never spread into query operators.
+- ORM raw SQL/custom query builders never concatenate untrusted content.
+- SQL errors never return raw queries/bind parameters in responses.
 
-**Nhóm B — Authorization:**
+**Group B — Authorization:**
 
-- User đã xác thực nhưng không phải owner không được xem/sửa.
-- User có cùng role nhưng tenant khác không được phép.
-- Field internal không đi vào response ngay cả khi row hợp lệ.
-- Nested relations, counts, search, export, download không vượt quyền.
-- Service/worker/cache không bỏ qua scope.
-- Role admin/support chỉ có quyền trong phạm vi được chỉ định.
+- Authenticated non-owners cannot view/edit.
+- Users with the same role in another tenant are denied.
+- Internal fields never enter responses even for authorized rows.
+- Nested relations, counts, searches, exports, and downloads never bypass scope.
+- Services/workers/caches never drop scope.
+- Admin/support roles hold access strictly within assigned bounds.
 
-Có thể viết thêm test kết hợp: input đặc biệt từ tenant A không được tác động tenant B; tuy nhiên **một test “không khai thác được injection” không tự chứng minh phân quyền đầy đủ**, và ngược lại.
+Combined tests can also confirm special characters from tenant A never touch tenant B; however, **"cannot exploit injection" does not prove full authorization**, and vice versa.
 
-## 42. PostgreSQL RLS: test bằng restricted application role
+## 42. PostgreSQL RLS: testing with the restricted application role
 
-Kiểm thử RLS phải dùng connection/credentials thực tế của application role, không dùng role migration/owner có khả năng bypass.
+RLS tests must use the application role's real connection/credentials, never a migration/owner role with bypass rights.
 
-Một kịch bản test:
+A test scenario:
 
 ~~~text
 BEGIN
   Set trusted tenant context = tenant-A
-  SELECT orders              → chỉ rows tenant-A
-  UPDATE order tenant-B      → 0 rows hoặc policy reject
-  INSERT tenant-B row        → WITH CHECK reject
+  SELECT orders              → only tenant-A rows
+  UPDATE tenant-B order      → 0 rows or policy rejection
+  INSERT tenant-B row        → WITH CHECK rejection
 ROLLBACK
 
 BEGIN
-  Không set tenant context
-  SELECT orders              → không có rows theo fail-closed policy
+  Unset tenant context
+  SELECT orders              → zero rows per fail-closed policy
 ROLLBACK
 
 BEGIN
   Set trusted tenant context = tenant-B
-  SELECT orders              → chỉ rows tenant-B
+  SELECT orders              → only tenant-B rows
 ROLLBACK
 ~~~
 
-Tùy chính sách thực, `UPDATE` không khớp row có thể trả 0 thay vì exception, còn `INSERT` không thỏa `WITH CHECK` thường bị policy từ chối. **Đừng viết test chỉ dựa vào một thông báo lỗi cụ thể**; xác minh không có dữ liệu ngoài quyền được đọc hoặc thay đổi.
+Depending on the actual policy, a non-matching `UPDATE` may return 0 instead of raising an exception, while an `INSERT` failing `WITH CHECK` is rejected by policy. **Never base tests solely on one exact error message**; verify zero unauthorized data is read or modified.
 
-Test thêm:
+Additional tests:
 
-- Pooled connection A rồi B không rò tenant context.
-- Background worker/transaction không đặt context phải fail theo policy.
-- `FORCE ROW LEVEL SECURITY`, table owner, `BYPASSRLS`/privileged roles được hiểu đúng.
-- Views/functions với execution context khác không vô tình bỏ qua RLS.
-- Một table mới được tạo trong migration không bị thiếu policy.
-- Quyền GRANT/REVOKE có đúng với least-privileged runtime role không.
+- Pooled connection A then B leaks no tenant context.
+- Background workers/transactions lacking context fail per policy.
+- `FORCE ROW LEVEL SECURITY`, table owner, `BYPASSRLS`/privileged roles behave as intended.
+- Views/functions with different execution contexts do not accidentally bypass RLS.
+- New tables added in migrations do not lack policies.
+- GRANT/REVOKE privileges match the least-privileged runtime role.
 
-## 43. Các tình huống cần tự phân tích
+## 43. Scenarios to analyze yourself
 
-**A — Câu SQL có `$1` nhưng chỉ lọc `WHERE id = $1`.** User A đọc record B.
+**A — SQL query uses `$1` yet filters only `WHERE id = $1`.** User A reads B's record.
 
-*Phân tích:* Injection prevention có tác dụng, nhưng thiếu object-level authorization. Thêm owner/tenant/ACL scope từ trusted principal.
+*Analysis:* Injection prevention works, yet object-level authorization is missing. Add owner/tenant/ACL scope from the trusted principal.
 
-**B — Query có `tenant_id = $1` nhưng `$1` lấy từ request JSON.**
+**B — Query has `tenant_id = $1` yet `$1` comes from request JSON.**
 
-*Phân tích:* Điều kiện SQL đúng cú pháp nhưng tenant là self-declared authority. Xác minh tenant membership và lấy scope từ backend.
+*Analysis:* SQL condition is syntactically sound, yet tenant is a self-declared authority. Verify tenant membership and derive scope from the backend.
 
-**C — API dùng ORM `findUnique({id})`.** Team kết luận ORM bảo vệ SQL injection nên endpoint an toàn.
+**C — API uses ORM `findUnique({id})`.** The team concludes the ORM prevents SQL injection so the endpoint is safe.
 
-*Phân tích:* ORM safe API không tự kiểm object ownership; dùng scope và giới hạn fields.
+*Analysis:* Safe ORM APIs do not check object ownership automatically; add scope and restrict fields.
 
-**D — `UPDATE` theo ID rồi kiểm quyền ở bước sau.**
+**D — `UPDATE` by ID followed by permission check afterward.**
 
-*Phân tích:* Mutation có thể đã thực hiện. Kiểm quyền trước và trong mutation/transaction; kiểm affected rows.
+*Analysis:* The mutation may already have happened. Check permissions before and inside the mutation/transaction; verify affected rows.
 
-**E — Owner order được xem cột `internal_note`.**
+**E — Order owner can view the `internal_note` column.**
 
-*Phân tích:* Row-level authorization đúng nhưng field-level authorization sai. Dùng explicit projection và response DTO.
+*Analysis:* Row-level authorization is right yet field-level authorization is broken. Use explicit projections and response DTOs.
 
-**F — Sort key lấy trực tiếp từ request.**
+**F — Sort key comes straight from request.**
 
-*Phân tích:* Dù WHERE values được parameterize, dynamic `ORDER BY` vẫn là cấu trúc SQL. Dùng enum → literal mapping.
+*Analysis:* Even with parameterized WHERE values, dynamic `ORDER BY` remains SQL structure. Use enum → literal mappings.
 
-**G — NoSQL filter dùng `{tenantId, ...userFilter}`.**
+**G — NoSQL filter uses `{tenantId, ...userFilter}`.**
 
-*Phân tích:* Input có thể ghi đè scope hoặc thêm operators. Tạo query object từ allowed keys/values, không spread raw input.
+*Analysis:* Input can overwrite scope or inject operators. Build query objects from allowed keys/values, never spreading raw input.
 
-**H — GraphQL `invoice(id)` được expose ở nhiều paths.**
+**H — GraphQL `invoice(id)` is exposed along multiple paths.**
 
-*Phân tích:* Mỗi resolver/nested path cần bảo đảm tenant/resource quyền; schema validation không tự làm điều đó.
+*Analysis:* Every resolver/nested path must enforce tenant/resource rights; schema validation does not do that.
 
-**I — RLS bật nhưng API dùng DB table owner.**
+**I — RLS is enabled yet API uses the DB table owner.**
 
-*Phân tích:* Có thể bypass RLS tùy vai trò/config. Test với restricted runtime role và đánh giá FORCE RLS/privileges.
+*Analysis:* May bypass RLS depending on role/config. Test with a restricted runtime role and review FORCE RLS/privileges.
 
-**J — Manager chỉ được xem orders của nhóm mình.** Query chỉ lọc tenant.
+**J — Managers may view only their own team's orders.** The query filters only by tenant.
 
-*Phân tích:* Tenant membership không tự cấp mọi resource. Cần ACL/team relation hoặc ABAC phù hợp.
+*Analysis:* Tenant membership does not grant all resources. Enforce ACL/team relations or fitting ABAC.
 
-**K — CSV export chạy bởi job có quyền DB rộng.**
+**K — CSV export runs in a job with broad DB rights.**
 
-*Phân tích:* Worker phải giữ original principal/scope, xác minh khi phù hợp, không chỉ vì job được enqueue hợp lệ mà xuất toàn bộ dữ liệu.
+*Analysis:* Workers must carry original principal/scope, reverify where fitting, and never dump all data simply because the job was enqueued validly.
 
-**L — Cache global chỉ key theo `invoiceId`.** A xem trước, B nhận cached entity.
+**L — Global cache keyed only by `invoiceId`.** A reads first, B receives the cached entity.
 
-*Phân tích:* Dù SQL ở đường gốc scope đúng, cache có thể bỏ quyền. Isolate keys/request scope và validate response authorization.
+*Analysis:* Even when the origin SQL is properly scoped, caches can drop permissions. Isolate keys/request scopes and verify response authorization.
 
-**M — Một query count trả tổng records của tất cả tenants.**
+**M — A count query returns total records across all tenants.**
 
-*Phân tích:* Aggregate là thông tin; cũng cần row scope. Không coi counts là an toàn vì không trả từng row.
+*Analysis:* Aggregates are information and also need row scope. Never treat counts as harmless just because individual rows are omitted.
 
-**N — Stored procedure có `SECURITY DEFINER` và quyền `EXECUTE` rộng.**
+**N — Stored procedure has `SECURITY DEFINER` and broad `EXECUTE` grants.**
 
-*Phân tích:* Cần xem definer capabilities, search_path, permission checks và query construction; không mặc định procedure là safe.
+*Analysis:* Inspect definer capabilities, search_path, permission checks, and query construction; never assume procedures are safe by default.
 
-## 44. Những anti-pattern phổ biến
+## 44. Common anti-patterns
 
-| Anti-pattern | Vì sao không đủ |
+| Anti-pattern | Why it is insufficient |
 | --- | --- |
-| “Có prepared statements là không cần auth” | Không chặn BOLA/IDOR |
-| “Có JWT middleware là được xem mọi ID” | Authentication không phải object authorization |
-| “ID là UUID khó đoán nên an toàn” | ID không là quyền |
-| “WHERE tenant_id nhưng lấy từ client” | Client tự khai scope |
-| “Chỉ kiểm tenant, không kiểm owner/ACL” | Sai nếu model quyền chặt hơn tenant |
-| “SELECT * rồi trả ORM entity” | Có thể lộ sensitive columns |
-| “Check auth sau UPDATE” | Side effect đã xảy ra |
-| “Bulk IDs đã parameterize” | Chưa kiểm quyền từng row |
-| “ORM tự thêm global filter mọi nơi” | Raw/bulk/admin/unscoped có thể bypass |
-| “Sort field đã được bind” | SQL identifier/ORDER BY cần allowlist |
-| “Dùng RLS thì không cần app authorization” | RLS không tự kiểm action/field nghiệp vụ |
-| “RLS test bằng superuser” | Test sai execution role |
-| “Admin role bỏ tenant scope ở mọi action” | Role thường vẫn có giới hạn |
-| “Shared cache chỉ cần key object ID” | Có thể rò dữ liệu khác principal |
-| “Queue worker nội bộ tự đáng tin” | Stored request/producer có thể không đáng tin |
-| “Ẩn lỗi 403 là đã an toàn” | Database có thể đã bị thay đổi |
-| “Stored procedure luôn chống injection” | Có dynamic SQL và definer privilege |
-| “Database view có chữ secure nên đã kiểm quyền” | Phải kiểm grants/RLS/view semantics |
-| “Một test đọc order hợp lệ đã đủ” | Thiếu negative cross-tenant tests |
+| "Prepared statements mean no auth needed" | Does not prevent BOLA/IDOR |
+| "JWT middleware means any ID can be viewed" | Authentication is not object authorization |
+| "IDs are unguessable UUIDs so it's safe" | IDs are not permissions |
+| "WHERE tenant_id, yet taken from client" | Client self-declares scope |
+| "Check tenant only, skip owner/ACL" | Broken when permissions are tighter than tenant |
+| "SELECT * and return ORM entity" | Can expose sensitive columns |
+| "Check auth after UPDATE" | Side effect already occurred |
+| "Bulk IDs are parameterized" | Per-row permissions unchecked |
+| "ORM automatically adds global filter everywhere" | Raw/bulk/admin/unscoped can bypass |
+| "Sort field was bound" | SQL identifiers/ORDER BY need allowlists |
+| "With RLS, app authorization isn't needed" | RLS does not check business actions/fields |
+| "Test RLS as superuser" | Tests the wrong execution role |
+| "Admin role skips tenant scope on all actions" | Roles still normally have boundaries |
+| "Shared cache needs object ID key only" | Can leak data across principals/tenants |
+| "Internal queue workers are inherently trusted" | Stored requests/producers may be untrusted |
+| "Hiding 403 errors makes it safe" | The database may already have changed |
+| "Stored procedures always stop injection" | Dynamic SQL and definer rights still exist |
+| "Database view named secure checks permissions" | Must verify grants/RLS/view semantics |
+| "One test reading a valid order is enough" | Missing negative cross-tenant tests |
 
-## 45. Checklist thiết kế và code review
+## 45. Design and code review checklist
 
-- [ ] Đã xác định rõ principal, tenant, resource, action và scope cho mỗi endpoint.
-- [ ] Principal attributes đến từ trusted authentication/authorization, không từ raw client body.
-- [ ] Có phân biệt authentication, authorization và injection prevention trong design/test.
-- [ ] BOLA/IDOR được kiểm cho detail/list/nested endpoints.
-- [ ] SQL values dùng parameterized queries, không string concatenation.
-- [ ] SQL identifiers/sort/projection lấy từ allowlisted literal mappings.
-- [ ] NoSQL filter/operator keys không lấy trực tiếp arbitrary client objects.
-- [ ] `WHERE`/repository scope phù hợp tenant/owner/ACL và loại tài nguyên.
-- [ ] Quyền đọc, tạo, sửa, xóa, duyệt và export được kiểm theo action.
-- [ ] Không dùng `SELECT *` khi response chỉ cần vài public fields.
-- [ ] Field-level authorization và response DTO không lộ internal fields.
-- [ ] `INSERT` tạo owner/tenant bằng server context theo policy.
-- [ ] `UPDATE`/`DELETE` có scoped predicates và state constraints.
-- [ ] Affected rows/RETURNING được kiểm; zero rows không là silent success.
-- [ ] Bulk mutations xác định all-or-nothing/partial semantics và quyền từng ID.
-- [ ] Transactions/locks/version checks xử lý quyền phụ thuộc trạng thái và race.
-- [ ] Nested relations và parent-child ownership được kiểm đầy đủ.
-- [ ] Search/count/aggregates/pagination/report/export đều giữ row scope.
-- [ ] Cache/DataLoader không trả dữ liệu từ principal/tenant khác.
-- [ ] Background jobs/retries/downstream services giữ hoặc re-check scope theo policy.
-- [ ] Database runtime role chỉ có GRANT tối thiểu, khác migration/admin role.
-- [ ] Nếu dùng PostgreSQL RLS, có `USING`/`WITH CHECK`, fail closed và tests thực.
-- [ ] RLS tests chạy với restricted application role, không chỉ superuser.
-- [ ] Có đánh giá `SECURITY DEFINER`, `search_path`, views và stored procedure grants.
-- [ ] Pool connection không rò tenant/session context giữa requests.
-- [ ] API errors không lộ raw SQL, parameters, owner/tenant khác hoặc stack.
-- [ ] Có audit/logging theo actor/action/resource mà không ghi dữ liệu riêng quá mức.
-- [ ] Có negative tests cross-user, cross-tenant, cross-role và action denial.
-- [ ] Có kiểm tra database state sau unauthorized mutations, không chỉ HTTP status.
-- [ ] Có tests concurrent update, cached data, raw SQL/ORM bypass và bulk operations.
-- [ ] Mọi thay đổi schema, permission policy, ORM hoặc DB role đều chạy regression tests.
+- [ ] Principal, tenant, resource, action, and scope are explicitly defined for every endpoint.
+- [ ] Principal attributes come from trusted authentication/authorization, never raw client bodies.
+- [ ] Authentication, authorization, and injection prevention are distinguished in design/tests.
+- [ ] BOLA/IDOR is checked across detail/list/nested endpoints.
+- [ ] SQL values use parameterized queries, never string concatenation.
+- [ ] SQL identifiers/sorts/projections come from allowlisted literal mappings.
+- [ ] NoSQL filter/operator keys never take arbitrary client objects directly.
+- [ ] `WHERE`/repository scope matches tenant/owner/ACL and resource type.
+- [ ] Read, create, edit, delete, approve, and export rights are checked per action.
+- [ ] `SELECT *` is avoided when responses need only specific public fields.
+- [ ] Field-level authorization and response DTOs expose no internal fields.
+- [ ] `INSERT` sets owner/tenant via server context per policy.
+- [ ] `UPDATE`/`DELETE` enforce scoped predicates and state constraints.
+- [ ] Affected rows/RETURNING are verified; zero rows is not silent success.
+- [ ] Bulk mutations define all-or-nothing/partial semantics and per-ID permissions.
+- [ ] Transactions/locks/version checks handle state-dependent permissions and races.
+- [ ] Nested relations and parent-child ownership are thoroughly verified.
+- [ ] Searches/counts/aggregates/pagination/reports/exports all preserve row scope.
+- [ ] Caches/DataLoaders never serve data from another principal/tenant.
+- [ ] Background jobs/retries/downstream services preserve or recheck scope per policy.
+- [ ] Database runtime roles hold minimal GRANTs, separate from migration/admin roles.
+- [ ] If PostgreSQL RLS is used, `USING`/`WITH CHECK`, fail-closed defaults, and real tests exist.
+- [ ] RLS tests run under the restricted application role, not superuser alone.
+- [ ] `SECURITY DEFINER`, `search_path`, views, and stored procedure grants are evaluated.
+- [ ] Pool connections never leak tenant/session context across requests.
+- [ ] API errors expose no raw SQL, parameters, other owners/tenants, or stack traces.
+- [ ] Audits/logs record actor/action/resource without over-logging private data.
+- [ ] Negative tests cover cross-user, cross-tenant, cross-role, and action denials.
+- [ ] Database state is verified after unauthorized mutations, not just HTTP statuses.
+- [ ] Tests cover concurrent updates, cached data, raw SQL/ORM bypasses, and bulk operations.
+- [ ] Every schema, permission policy, ORM, or DB role change runs regression tests.
 
-## 46. Ghi nhớ
+## 46. Takeaways
 
-- **Injection prevention không đồng nghĩa authorization.** Parameterized SQL giúp dữ liệu không bị biến thành cú pháp SQL, nhưng câu query vẫn có thể thiếu owner/tenant/ACL predicates.
-- **Injection có thể làm lệch điều kiện quyền nếu query unsafe.** Muốn không bypass, phải vừa tách data khỏi syntax vừa duy trì permission invariants ở mọi truy vấn.
-- **Object-level, function-level và field-level authorization là ba phạm vi khác nhau.** Một user được xem order của mình chưa chắc được duyệt/hoàn tiền hoặc xem internal notes.
-- **Scope phải đến từ principal/tenant đã được backend xác minh**, không đến từ `tenantId`, `ownerId` hoặc role người dùng tự khai trong JSON.
-- **Đọc và ghi đều cần scope:** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, bulk, relations, search, counts, exports và background jobs.
-- **ORM, RLS, DB GRANT và caching** là các lớp có thể hỗ trợ nhau; không lớp nào thay được policy nghiệp vụ toàn diện.
-- **Kiểm thử âm tính là bắt buộc:** một request an toàn phải ngăn người không có quyền đọc hoặc thay đổi dữ liệu, kể cả khi ID hợp lệ và SQL đã parameterize.
-- Thiết kế vững chắc kết hợp **trusted identity + explicit authorization + scoped repositories + parameterized/allowlisted queries + least privilege + negative end-to-end tests**.
+- **Injection prevention does not equal authorization.** Parameterized SQL stops data from turning into SQL syntax, yet queries can still lack owner/tenant/ACL predicates.
+- **Injection can warp permission checks if queries are unsafe.** Preventing bypass requires both separating data from syntax and upholding permission invariants in every query.
+- **Object-level, function-level, and field-level authorization are three distinct scopes.** Being allowed to view one's own order does not mean being allowed to approve/refund it or read internal notes.
+- **Scope must come from a backend-verified principal/tenant**, never from self-declared `tenantId`, `ownerId`, or roles in JSON.
+- **Both reads and writes need scope:** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, bulk, relations, search, counts, exports, and background jobs.
+- **ORMs, RLS, DB GRANTs, and caching** are layers that reinforce one another; none replaces comprehensive business policy.
+- **Negative testing is mandatory:** a secure request must block unauthorized users from reading or modifying data, even when IDs are valid and SQL is parameterized.
+- Robust design combines **trusted identity + explicit authorization + scoped repositories + parameterized/allowlisted queries + least privilege + negative end-to-end tests**.

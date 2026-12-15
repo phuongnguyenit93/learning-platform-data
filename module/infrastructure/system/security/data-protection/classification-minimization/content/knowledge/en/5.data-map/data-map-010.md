@@ -1,86 +1,86 @@
-# Data lineage
+# Data Lineage
 
-## 1. Data lineage giải quyết vấn đề gì?
+## 1. What Problem Does Data Lineage Solve?
 
-Một nền tảng học tập tạo báo cáo “số học viên hoàn thành khóa học theo tháng”. Người phân tích nhìn thấy cột `completed_learners` trong dashboard nhưng không biết nó đến từ bảng nào, có loại trừ tài khoản thử nghiệm không, cách xử lý khi người học hoàn thành nhiều lần ra sao và dữ liệu gốc có chứa email hoặc lịch sử học chi tiết không. Khi cần thay công thức, khắc phục sai số hoặc xử lý yêu cầu xóa dữ liệu cá nhân, đội ngũ phải lần tìm qua mã nguồn, truy vấn SQL, job ETL, hàng đợi và các bản xuất.
+A learning platform generates a report of "learners completing courses per month." An analyst sees the `completed_learners` column in the dashboard but does not know which table it comes from, whether test accounts are excluded, how multiple completions by a learner are handled, and whether the source data contains emails or detailed study histories. When needing to change formulas, fix discrepancies, or process a personal data deletion request, the team must hunt through source code, SQL queries, ETL jobs, queues, and exports.
 
-**Data lineage** là thông tin mô tả **nguồn gốc, đường biến đổi, sự phụ thuộc và các đích được tạo ra từ dữ liệu** theo thời gian. Lineage giúp trả lời không chỉ “dữ liệu đang ở đâu?” mà cả “giá trị này được tạo từ nguồn nào, qua phép biến đổi gì, bởi job/phiên bản nào, và những tài sản nào phụ thuộc vào nó?”.
+**Data lineage** is information describing the **origin, transformation path, dependencies, and outputs generated from data** over time. Lineage answers not only "where is data located?" but also "which source created this value, through what transformations, by which job/version, and which assets depend on it?".
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, lineage là cầu nối quan trọng giữa **data map, kiểm kê, gắn nhãn nhạy cảm và tối thiểu hóa dữ liệu**. Truy vết chính xác giúp:
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, lineage is the critical bridge among **data maps, inventory, sensitivity labeling, and data minimization**. Accurate tracing helps:
 
-- Xác định các tập dữ liệu và bản sao nhận dữ liệu cá nhân hoặc bí mật từ nguồn.
-- Lan truyền và đánh giá lại nhãn phân loại sau phép nối, lọc, masking hoặc tổng hợp.
-- Chứng minh một báo cáo có thật sự chỉ cần dữ liệu tối thiểu hay vẫn nhận trường thừa.
-- Đánh giá tác động khi thay đổi schema, chính sách chia sẻ, retention hay quyền truy cập.
-- Xác định nơi phải kiểm tra việc xóa hoặc hạn chế xử lý dữ liệu, gồm analytics, log, bản xuất và môi trường kiểm thử.
-- Điều tra sai lệch chỉ số, nguồn dữ liệu không tin cậy và các trường hợp sử dụng ngoài mục đích.
+- Identify datasets and copies receiving personal data or secrets from sources.
+- Propagate and re-assess classification labels after joins, filters, masking, or aggregations.
+- Prove whether a report truly needs only minimal data or still receives excess fields.
+- Assess impact when changing schemas, sharing policies, retention, or access permissions.
+- Identify where to check data deletion or processing restriction, including analytics, logs, exports, and test environments.
+- Investigate metric discrepancies, untrusted data sources, and out-of-purpose usages.
 
-**Kết quả học tập:** sau bài này, người học có thể mô hình hóa lineage ở cấp hệ thống, bảng, cột và khi cần ở cấp bản ghi; thiết kế metadata có bằng chứng; kết hợp lineage với classification, minimization và retention; xây dựng ví dụ truy vết cho pipeline phân tích; nhận biết giới hạn của tự động phát hiện lineage.
+**Learning outcomes:** after this lesson, learners can model lineage at system, table, column, and when needed record levels; design evidence-backed metadata; combine lineage with classification, minimization, and retention; build tracing examples for analytics pipelines; and recognize limits of automated lineage discovery.
 
-## 2. Phân biệt lineage với inventory, data flow và provenance
+## 2. Distinguishing Lineage from Inventory, Data Flow, and Provenance
 
-Các khái niệm liên quan nhưng phục vụ câu hỏi khác nhau:
+Related concepts serving different questions:
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Data inventory / catalog** | Những tài sản dữ liệu nào tồn tại, ai sở hữu, nhãn và vị trí là gì? | Bảng `enrollments`, topic `learning-events`, dashboard `monthly_completion` |
-| **Data map / data flow** | Dữ liệu di chuyển qua những điểm xử lý, nơi lưu hoặc bên nhận nào? | Ứng dụng → API → database → job tổng hợp → BI |
-| **Data lineage** | Tập/cột/kết quả này *bắt nguồn từ đâu* và *được tạo như thế nào*, ai phụ thuộc vào nó? | `completed_learners` lấy từ `enrollments.learner_id` và `completed_at`, sau lọc và khử trùng lặp |
-| **Data provenance** | Nguồn gốc và bằng chứng lịch sử cụ thể của một đối tượng/kết quả là gì? | Dữ liệu nhập từ batch nào, chạy lúc nào, bằng phiên bản mã nào |
-| **Impact analysis** | Nếu nguồn, phép biến đổi hoặc chính sách thay đổi thì đầu ra nào bị ảnh hưởng? | Đổi nghĩa `completed_at` sẽ tác động ba bảng tổng hợp và hai dashboard |
+| **Data inventory / catalog** | Which data assets exist, who owns them, what are their labels and locations? | Table `enrollments`, topic `learning-events`, dashboard `monthly_completion` |
+| **Data map / data flow** | Which processing points, storage locations, or recipients does data move through? | App → API → database → aggregation job → BI |
+| **Data lineage** | Where did this dataset/column/result *originate* and *how was it created*, and who depends on it? | `completed_learners` comes from `enrollments.learner_id` and `completed_at`, after filtering and deduplicating |
+| **Data provenance** | What are the specific origin and historical evidence of an object/result? | Which batch imported the data, when it ran, with which code version |
+| **Impact analysis** | If a source, transformation, or policy changes, which outputs are affected? | Changing the meaning of `completed_at` impacts three summary tables and two dashboards |
 
-Trong thực tế, provenance thường được xem là phần thông tin nguồn gốc và lịch sử liên quan chặt chẽ với lineage. Không cần ép hai khái niệm thành những hệ thống hoàn toàn tách biệt. **Lineage hữu ích khi quan hệ phụ thuộc và phép biến đổi có thể kiểm chứng**, không chỉ có danh sách tên hệ thống.
+In practice, provenance is often viewed as origin and historical info tightly tied to lineage. There is no need to force the two concepts into completely separate systems. **Lineage is useful when dependencies and transformations are verifiable**, not just a list of system names.
 
-### 2.1. Lineage như đồ thị có hướng
+### 2.1. Lineage as a Directed Graph
 
-Có thể biểu diễn lineage bằng đồ thị:
+Lineage can be represented as a graph:
 
-- **Node:** tập dữ liệu, bảng, cột, tệp, message, job xử lý, phiên bản hoặc sản phẩm dữ liệu.
-- **Edge:** quan hệ `reads_from`, `writes_to`, `derived_from` hoặc `depends_on`.
-- **Transformation:** phép lọc, nối, chuẩn hóa, masking, ánh xạ, tổng hợp, giải mã, pseudonymization...
-- **Metadata:** owner, mục đích, phân loại, phiên bản, thời gian, độ tin cậy và nguồn bằng chứng.
+- **Nodes:** datasets, tables, columns, files, messages, processing jobs, versions, or data products.
+- **Edges:** `reads_from`, `writes_to`, `derived_from`, or `depends_on` relationships.
+- **Transformations:** filtering, joining, normalizing, masking, mapping, aggregating, decrypting, pseudonymizing...
+- **Metadata:** owner, purpose, classification, version, timestamp, confidence, and evidence source.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
     A[("enrollments<br/>learner_id, course_id, completed_at")]
-    B["Job chuẩn hóa và lọc<br/>bỏ bản ghi thử nghiệm"]
+    B["Normalize and filter job<br/>exclude test records"]
     C[("eligible_completions")]
-    D["Job nhóm theo tháng<br/>COUNT DISTINCT"]
+    D["Monthly grouping job<br/>COUNT DISTINCT"]
     E[("monthly_completion_metrics")]
-    F["Dashboard hoàn thành"]
-    A -->|"đọc các cột nguồn"| B
-    B -->|"ghi kết quả"| C
+    F["Completion dashboard"]
+    A -->|"reads source columns"| B
+    B -->|"writes results"| C
     C --> D
     D --> E
     E --> F
 ```
 
-Sơ đồ này cho phép trả lời cả hai chiều:
+This diagram allows answering in both directions:
 
-- **Upstream lineage:** từ dashboard lần ngược về phép tính và dữ liệu nguồn.
-- **Downstream lineage:** từ cột `completed_at` lần tới các bảng, báo cáo và dịch vụ chịu tác động nếu cột thay đổi.
+- **Upstream lineage:** tracing backward from the dashboard to calculations and source data.
+- **Downstream lineage:** tracing forward from the `completed_at` column to tables, reports, and services impacted if the column changes.
 
-Không phải mọi cạnh đều là luồng truyền mạng. Một phép biến đổi SQL trong cùng database cũng tạo ra quan hệ lineage. Ngược lại, một service gọi API nhưng không sử dụng dữ liệu trả về cho tài sản nào có thể là data flow cần kiểm soát mà chưa tạo quan hệ dẫn xuất đáng kể.
+Not every edge is a network transfer flow. A SQL transformation inside the same database also creates a lineage relationship. Conversely, a service calling an API without using returned data for any asset may be a data flow needing control without creating significant derived lineage.
 
-## 3. Các mức độ chi tiết của lineage
+## 3. Granularity Levels of Lineage
 
-Không có một độ hạt duy nhất phù hợp mọi bài toán. Cần chọn mức thấp nhất đủ phục vụ kiểm soát và câu hỏi cần trả lời.
+No single granularity fits every problem. Choose the lowest level sufficient to support controls and questions to answer.
 
-### 3.1. Cấp hệ thống hoặc pipeline
+### 3.1. System or Pipeline Level
 
-Biểu diễn hệ thống phát và nhận dữ liệu:
+Represents systems emitting and receiving data:
 
 ```text
 Learning API → Operational DB → Data pipeline → Warehouse → Dashboard
 ```
 
-Mức này phù hợp để xác định đội phụ trách, ranh giới tin cậy và phụ thuộc lớn, nhưng chưa thể chỉ ra email có bị chép vào warehouse hoặc cột dashboard được tính ra sao.
+This level suits identifying responsible teams, trust boundaries, and major dependencies, yet cannot show whether emails were copied into the warehouse or how a dashboard column was calculated.
 
-### 3.2. Cấp dataset, bảng hoặc tệp
+### 3.2. Dataset, Table, or File Level
 
-Biểu diễn bảng nguồn, bảng trung gian, bảng đích và job:
+Represents source tables, intermediate tables, target tables, and jobs:
 
 ```text
 learning.enrollments
@@ -90,26 +90,26 @@ learning.enrollments
                       └── analytics.monthly_course_completion
 ```
 
-Mức này hỗ trợ phân tích tác động schema, phát hiện bản sao và xác định retention theo dataset. Tuy nhiên, nếu bảng nguồn có cả `email` và `course_id`, cạnh dataset không chứng minh email thực sự được dùng trong output.
+This level supports schema impact analysis, copy discovery, and dataset-level retention. However, if a source table holds both `email` and `course_id`, dataset edges do not prove whether `email` is actually used in the output.
 
-### 3.3. Cấp cột (column-level lineage)
+### 3.3. Column-Level Lineage
 
-Mô tả đầu vào của từng cột đích. Ví dụ:
+Describes the inputs of each target column. Example:
 
-| Cột đích | Cột nguồn liên quan | Phép biến đổi | Mức độ trực tiếp |
+| Target Column | Related Source Columns | Transformation | Directness |
 | --- | --- | --- | --- |
-| `course_id` | `enrollments.course_id` | Giữ nguyên sau lọc điều kiện | Trực tiếp |
-| `month` | `enrollments.completed_at` | Quy đổi thời điểm thành tháng theo múi giờ báo cáo | Dẫn xuất |
-| `completed_learners` | `enrollments.learner_id`, `completed_at`, `status` | Lọc hoàn thành; đếm người học duy nhất theo khóa/tháng | Dẫn xuất/tổng hợp |
-| `completion_rate` | `completed_learners`, `started_learners` | Chia tử số cho mẫu số theo quy tắc rõ ràng | Dẫn xuất |
+| `course_id` | `enrollments.course_id` | Kept verbatim after condition filter | Direct |
+| `month` | `enrollments.completed_at` | Converted timestamp to month in report timezone | Derived |
+| `completed_learners` | `enrollments.learner_id`, `completed_at`, `status` | Filter completed; count distinct learners per course/month | Derived/aggregated |
+| `completion_rate` | `completed_learners`, `started_learners` | Divide numerator by denominator per clear rule | Derived |
 
-**Cẩn thận:** cột nguồn có thể ảnh hưởng một kết quả mà không được đưa trực tiếp vào giá trị đích. Ví dụ, `is_test_account` chỉ dùng trong điều kiện `WHERE`. Một số hệ thống lineage phân biệt **phụ thuộc giá trị** với **phụ thuộc do điều kiện lọc hoặc join**; nếu công cụ bỏ qua cột điều kiện, phân tích tác động có thể thiếu. Vì vậy, khi cần giải thích kết quả, lưu cả các cột ảnh hưởng phép lọc, nối và khử trùng lặp.
+**Caution:** a source column can influence an output without appearing directly in the target value. For instance, `is_test_account` is used only in a `WHERE` condition. Some lineage systems distinguish **value dependencies** from **filter or join condition dependencies**; if tooling omits condition columns, impact analysis can be incomplete. Therefore, when results must be explainable, record columns affecting filtering, joining, and deduplication as well.
 
-### 3.4. Cấp bản ghi hoặc thực thể
+### 3.4. Record or Entity Level
 
-Đôi khi cần biết **bản ghi đích nào được tạo từ bản ghi nguồn nào**, ví dụ đối soát thanh toán, truy vết lỗi hoặc xử lý dữ liệu của một khách hàng.
+Sometimes you need to know **which target record was created from which source record**, such as payment reconciliation, bug tracing, or handling one customer's data.
 
-Một quan hệ có thể được biểu diễn như:
+A relationship can be represented as:
 
 ```text
 source: enrollment_id=E-102
@@ -117,23 +117,23 @@ transformation: completion-validation-v3
 target: certificate_id=CERT-81
 ```
 
-Lineage cấp bản ghi có thể tốn dung lượng và tăng rủi ro privacy vì chính bản đồ trở thành tập dữ liệu định danh. Chỉ thu khi có mục đích rõ ràng; sử dụng ID kỹ thuật, quyền truy cập, hạn lưu giữ và kiểm soát liên kết phù hợp. Với phép tổng hợp hàng triệu bản ghi thành một chỉ số, có thể lưu nguồn dataset, khoảng dữ liệu, phiên bản job và bằng chứng đối soát thay vì tạo vô hạn cạnh cho từng bản ghi.
+Record-level lineage can consume storage and increase privacy risk because the map itself becomes an identifying dataset. Collect it only with a clear purpose; use technical IDs, access control, retention limits, and linkability controls. For aggregations turning millions of records into one metric, store source dataset, data range, job version, and reconciliation evidence instead of creating infinite per-record edges.
 
-### 3.5. Cấp lần chạy (run-level lineage)
+### 3.5. Run-Level Lineage
 
-Để tái hiện một kết quả lịch sử, cần biết **job nào, phiên bản nào, thời điểm nào** đã chạy:
+To reproduce a historical result, know **which job, which version, and when** it ran:
 
-- `job_id`, `run_id`, phiên bản logic hoặc commit tham chiếu.
-- Input dataset và partition/snapshot thực sự đọc.
-- Output dataset/partition và thời điểm ghi.
-- Trạng thái chạy (thành công, lỗi, chạy lại), số bản ghi và các tham số ảnh hưởng phép tính.
-- Múi giờ, ngưỡng lọc, phiên bản schema và nguồn cấu hình.
+- `job_id`, `run_id`, logic version, or commit reference.
+- Input datasets and partitions/snapshots actually read.
+- Output datasets/partitions and write timestamp.
+- Run status (success, failure, rerun), record counts, and parameters affecting calculations.
+- Timezone, filter thresholds, schema version, and configuration source.
 
-Thiết kế phải phân biệt một **quan hệ thiết kế tĩnh** (“job thường đọc bảng A”) với **sự kiện runtime** (“run 527 thực sự đọc partition tháng 11 và ghi partition báo cáo tháng 11”). Cả hai hữu ích nhưng có mức bằng chứng khác nhau.
+Designs must distinguish a **static design relationship** ("job normally reads table A") from a **runtime event** ("run 527 actually read November partition and wrote November report partition"). Both are useful yet carry different evidentiary weight.
 
-## 4. Thiết kế metadata cho một quan hệ lineage
+## 4. Designing Metadata for a Lineage Relationship
 
-Một quan hệ tối thiểu cần đủ thông tin để truy ngược và kiểm chứng. Mẫu sau chỉ mang tính minh họa:
+A minimal relationship needs enough information to trace back and verify. The template below is illustrative only:
 
 ```yaml
 lineage_record:
@@ -161,40 +161,40 @@ lineage_record:
     review_trigger: schema_or_policy_change
 ```
 
-Để sử dụng trong tổ chức, cần bổ sung schema ID và phiên bản, môi trường, phân loại, thời gian ghi nhận, retention, sự kiện chạy và liên kết bằng chứng theo công cụ hiện có. **Không đưa giá trị email, khóa bí mật, token hoặc payload nhạy cảm vào metadata lineage**. Ngay cả tên bảng và quan hệ luồng cũng có thể tiết lộ cấu trúc dữ liệu, nên catalog lineage cần được phân quyền.
+For organizational use, add schema ID and version, environment, classification, recording timestamp, retention, run events, and evidence links per existing tools. **Do not place email values, secret keys, tokens, or sensitive payloads into lineage metadata**. Even table names and flow relationships can reveal data structures, so lineage catalogs need authorization controls.
 
-### 4.1. Các nhóm metadata nên có
+### 4.1. Recommended Metadata Groups
 
-| Nhóm | Thuộc tính đề xuất | Vì sao cần |
+| Group | Proposed Attributes | Why Needed |
 | --- | --- | --- |
-| Định danh | `asset_id`, `edge_id`, `job_id`, namespace, environment | Tránh nhầm nguồn production với test |
-| Phạm vi | Dataset, cột, partition hoặc thực thể | Trả lời đúng cấp chi tiết |
-| Quan hệ | Source → target, loại phụ thuộc, phép biến đổi | Giải thích cách tạo kết quả |
-| Thời gian/phiên bản | Schema version, code version, run ID, timestamp | Kiểm tra dữ liệu lịch sử |
-| Chủ sở hữu | Source owner, transform owner, target owner | Phê duyệt và xử lý sự cố |
-| Chính sách | Nhãn, loại dữ liệu, mục đích, người nhận, retention | Áp kiểm soát tại điểm dẫn xuất |
-| Chất lượng | Kiểm tra số bản ghi, đối soát, trạng thái xác minh | Phân biệt sơ đồ dự kiến với thực tế |
-| Bằng chứng | SQL, pipeline manifest, run metadata, hợp đồng API | Cho phép kiểm chứng độc lập |
+| Identification | `asset_id`, `edge_id`, `job_id`, namespace, environment | Avoid confusing production and test sources |
+| Scope | Dataset, column, partition, or entity | Answer at the right granularity |
+| Relationship | Source → target, dependency type, transformation | Explain how results are produced |
+| Time/version | Schema version, code version, run ID, timestamp | Inspect historical data |
+| Accountability | Source owner, transform owner, target owner | Approvals and incident handling |
+| Policy | Labels, data categories, purpose, recipients, retention | Enforce controls at derived points |
+| Quality | Record count checks, reconciliation, verification status | Distinguish intended diagrams from reality |
+| Evidence | SQL, pipeline manifest, run metadata, API contracts | Allow independent verification |
 
-### 4.2. Không trộn lẫn quan sát và suy đoán
+### 4.2. Do Not Mix Observation and Speculation
 
-Một bảng tổng hợp có thể được ghi trong tài liệu thiết kế là phụ thuộc vào `enrollments`; sau đó một job bổ sung nguồn `legacy_completion.csv` mà không cập nhật catalog. Lineage dựa trên thiết kế khi ấy thiếu thực tế.
+A summary table may be documented in design docs as depending on `enrollments`; later a job adds a `legacy_completion.csv` source without updating the catalog. Design-based lineage then misses reality.
 
-Nên gắn trạng thái:
+Attach statuses:
 
-- `proposed`: mới được thiết kế.
-- `observed`: tìm thấy quan hệ kỹ thuật từ chạy thực tế hoặc cấu hình.
-- `verified`: đã đối chiếu nguồn, biến đổi và đích với owner/bằng chứng phù hợp.
-- `needs_review`: nguồn, phiên bản hoặc phép biến đổi còn thiếu/chưa nhất quán.
-- `retired`: không còn tạo output mới; vẫn phải kiểm tra dữ liệu dẫn xuất tồn dư.
+- `proposed`: newly designed.
+- `observed`: technical relationship found from actual runs or configs.
+- `verified`: source, transformation, and destination reconciled with owner/suitable evidence.
+- `needs_review`: source, version, or transformation is missing/inconsistent.
+- `retired`: no longer generates new outputs; residual derived data must still be checked.
 
-Một cạnh `observed` chưa chắc phản ánh đầy đủ mục đích sử dụng hoặc retention. Các trường đó thường cần xác nhận của chủ sở hữu nghiệp vụ, bảo mật hoặc nhóm dữ liệu.
+An `observed` edge does not necessarily capture full usage purpose or retention. Those fields usually require confirmation from business, security, or data owners.
 
-## 5. Ghi nhận lineage qua các kiểu biến đổi
+## 5. Recording Lineage Across Transformation Types
 
-### 5.1. Sao chép và đồng bộ nguyên trạng
+### 5.1. Verbatim Copy and Sync
 
-Ví dụ bảng `customers` được đồng bộ tới warehouse bằng Change Data Capture (CDC). Nếu các cột được chuyển nguyên trạng, quan hệ lineage khá trực tiếp:
+For example, a `customers` table is synced to a warehouse via Change Data Capture (CDC). If columns pass through verbatim, lineage is fairly direct:
 
 ```text
 operational.customers.email
@@ -202,11 +202,11 @@ operational.customers.email
     → warehouse.customer_snapshot.email
 ```
 
-Nhãn nhạy cảm và nghĩa vụ bảo vệ không tự biến mất chỉ vì đổi kho lưu trữ. Cần ghi cả các nơi chứa sự kiện trung gian, offset, retry, dead-letter queue, bản snapshot và retention của chúng.
+Sensitivity labels and protection obligations do not vanish merely by changing stores. Record intermediate event stores, offsets, retries, dead-letter queues, snapshots, and their retention too.
 
-### 5.2. Lọc, ánh xạ và chuẩn hóa
+### 5.2. Filtering, Mapping, and Normalization
 
-Đối với một phép chuyển dữ liệu:
+For a data transformation:
 
 ```sql
 SELECT
@@ -218,13 +218,13 @@ WHERE status = 'COMPLETED'
   AND is_test_account = FALSE;
 ```
 
-Các cột có mặt trong `SELECT` là đầu vào trực tiếp của output. Nhưng `status` và `is_test_account` cũng tham gia quyết định **bản ghi nào có mặt**, nên là phụ thuộc có ảnh hưởng. Nếu thay đổi ý nghĩa của `is_test_account`, số bản ghi trong tập kết quả có thể đổi dù cột đó không được xuất.
+Columns in `SELECT` are direct inputs to the output. Yet `status` and `is_test_account` also participate in deciding **which records appear**, making them influential dependencies. If the meaning of `is_test_account` changes, the number of records in the result set can change even though that column is not emitted.
 
-Với phép chuẩn hóa như chuyển định dạng thời gian, cần ghi timezone và quy tắc tính ngày. Hai pipeline cùng dùng `DATE(completed_at)` có thể cho tháng khác nhau nếu timezone khác nhau.
+For normalizations like date-format conversion, record timezone and date calculation rules. Two pipelines both using `DATE(completed_at)` can produce different months under different timezones.
 
-### 5.3. Join nhiều nguồn
+### 5.3. Joining Multiple Sources
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT
@@ -237,46 +237,46 @@ WHERE e.status = 'COMPLETED'
 GROUP BY e.course_id, c.category;
 ```
 
-Output phụ thuộc cả `enrollments` và `courses`. Ngoài giá trị cột đích, loại join và điều kiện join có thể ảnh hưởng số lượng bản ghi. Ghép nguồn cũng có thể **tăng khả năng định danh hoặc suy luận thông tin nhạy cảm**, vì vậy không được kết luận dữ liệu dẫn xuất ít nhạy cảm hơn chỉ vì từng bảng nguồn có nhãn thấp.
+Output depends on both `enrollments` and `courses`. Besides target column values, join type and join conditions affect record counts. Combining sources can also **increase identifiability or inference of sensitive info**, so never conclude derived data is less sensitive solely because individual source tables carry low labels.
 
-### 5.4. Tổng hợp
+### 5.4. Aggregation
 
-Một báo cáo chỉ chứa `course_id`, `month`, `count` có thể không cần email của người học. Nhưng muốn kiểm chứng độ riêng tư cần hỏi:
+A report containing only `course_id`, `month`, `count` might not need learner emails. Yet verifying privacy requires asking:
 
-1. Có cột định danh nào thực sự đi vào nơi nhận không?
-2. Có thể lọc nhóm đến một hoặc hai người rồi suy luận hành vi không?
-3. Có các chỉ số hoặc truy vấn khác giúp trừ số đếm để lộ dữ liệu cá nhân không?
-4. Có dữ liệu phụ trợ cho phép ghép nối với kết quả không?
-5. Tập gốc còn tồn tại ở đâu và được lưu trong bao lâu?
+1. Do any identifying columns actually enter the destination?
+2. Can groups be filtered down to one or two individuals to infer behavior?
+3. Can other metrics or queries subtract counts to expose personal data?
+4. Do auxiliary datasets allow linking back to the results?
+5. Where does the source dataset still exist and how long is it retained?
 
-Lineage giúp giải thích nguồn và phép tổng hợp; **đánh giá rủi ro tái nhận diện vẫn là bước riêng**. Tổng hợp không tự động đồng nghĩa ẩn danh.
+Lineage helps explain sources and aggregations; **re-identification risk assessment remains a separate step**. Aggregation does not automatically equal anonymization.
 
-### 5.5. Masking, tokenization và pseudonymization
+### 5.5. Masking, Tokenization, and Pseudonymization
 
-Ví dụ một bảng dùng cho hỗ trợ khách hàng có trường `phone_masked` được tạo từ `customer_phone`. Lineage cần ghi phép masking và nguồn của nó. Quyền truy cập giá trị đã che có thể khác quyền truy cập số điện thoại gốc; tuy nhiên bảng gốc vẫn chứa thông tin liên hệ.
+For example, a table for customer support has `phone_masked` derived from `customer_phone`. Lineage must record the masking operation and its source. Access rights to masked values may differ from original phone numbers; however, the source table still holds contact info.
 
-Với tokenization hoặc pseudonymization, lineage cần biết có kho ánh xạ hoặc khả năng liên kết lại, nhưng **không đưa khóa giải mã, khóa ánh xạ hoặc bí mật vào catalog**. Trạng thái dữ liệu đã được xử lý cần được đánh giá theo khả năng khôi phục/nhận diện thực tế.
+With tokenization or pseudonymization, lineage must know whether a mapping store or re-linking capability exists, yet **do not put decryption keys, mapping keys, or secrets into the catalog**. Processed data status must be assessed by actual recovery/identification capability.
 
-### 5.6. Mã hóa và giải mã
+### 5.6. Encryption and Decryption
 
-Mã hóa bảo vệ tính bí mật khi lưu hoặc truyền, nhưng giá trị sau giải mã vẫn có nghĩa và mức nhạy cảm ban đầu. Không tự hạ nhãn phân loại chỉ vì trường được lưu bằng ciphertext. Lineage có thể ghi loại biến đổi và chính sách khóa liên quan, không ghi nguyên khóa.
+Encryption protects confidentiality at rest or in transit, yet decrypted values retain their original meaning and sensitivity. Do not auto-downgrade classification labels just because a field is stored as ciphertext. Lineage can record transformation type and related key policies, not raw keys.
 
-## 6. Lineage qua batch, event, API và xử lý thời gian thực
+## 6. Lineage Across Batch, Events, APIs, and Real-Time Processing
 
 ### 6.1. Batch ETL/ELT
 
-Với job theo lịch, lineage có thể thu từ metadata orchestrator, câu SQL, bảng đọc/ghi và kết quả run. Cần phân biệt:
+For scheduled jobs, lineage can be gathered from orchestrator metadata, SQL queries, read/write tables, and run results. Distinguish:
 
-- **Định nghĩa job:** có thể đọc những dataset nào?
-- **Lần chạy:** thực sự đọc partition nào và tạo output nào?
-- **Backfill/replay:** chạy lại dữ liệu lịch sử có cập nhật các bảng phụ thuộc không?
-- **Lỗi một phần:** output có thể đã được ghi trước khi job lỗi; đánh dấu run/partition chính xác.
+- **Job definition:** which datasets can it read?
+- **Run instance:** which partitions did it actually read and which outputs did it create?
+- **Backfill/replay:** did re-running historical data update dependent tables?
+- **Partial failure:** outputs may have been written before the job failed; tag exact runs/partitions.
 
-Ví dụ job báo cáo tháng 11 chạy ngày 1/12 và chạy lại ngày 3/12 do sửa quy tắc timezone. Hai lần chạy có thể tạo kết quả khác nhau; để kiểm toán phải biết bản báo cáo nào đến từ run nào.
+For instance, a November report job runs on Dec 1 and reruns on Dec 3 due to a timezone rule fix. The two runs may yield different numbers; for audits, know which report copy came from which run.
 
-### 6.2. Event stream và message broker
+### 6.2. Event Streams and Message Brokers
 
-Trong hệ thống event-driven:
+In an event-driven system:
 
 ```mermaid
 flowchart LR
@@ -285,103 +285,103 @@ flowchart LR
     T --> AGG["Aggregation Consumer"]
     AGG --> M[("Monthly Metrics")]
     CERT --> C[("Certificates")]
-    T -.->|"retry / lỗi"| DLQ[("Dead-letter Queue")]
+    T -.->|"retry / error"| DLQ[("Dead-letter Queue")]
 ```
 
-Một sự kiện có thể tạo hai sản phẩm dữ liệu với hai mục đích. Lineage cần ghi quan hệ giữa topic, consumer, phép biến đổi và đích. Data inventory phải tính cả retry, DLQ, retention và log nơi payload có thể tồn tại.
+One event can produce two data products for two purposes. Lineage must record relationships among topics, consumers, transformations, and destinations. Data inventory must account for retries, DLQs, retention, and logs where payloads may persist.
 
-Không nên mặc định consumer analytics cần toàn bộ event nếu chỉ sử dụng `course_id` và số đếm. Có thể tách event/sản phẩm dữ liệu theo mục đích và chỉ cung cấp trường cần thiết. Việc thay schema phải có lộ trình tương thích cho consumer thực tế.
+Do not assume an analytics consumer needs the full event if it only uses `course_id` and counts. Events/data products can be separated by purpose, supplying only required fields. Schema changes must have a compatibility path for real consumers.
 
-### 6.3. API đồng bộ
+### 6.3. Synchronous APIs
 
-Một endpoint trả dữ liệu trực tiếp cho người dùng có thể không tạo bảng dẫn xuất, nhưng vẫn cần **data flow** và kiểm soát lộ dữ liệu. Nếu output của API được lưu vào cache, hệ thống downstream, file hoặc browser, những node mới trở thành tài sản có lineage/luồng cần xem xét.
+An endpoint returning data directly to users may not create a derived table, yet still needs **data flow** and data-leakage controls. If API outputs are stored in caches, downstream systems, files, or browsers, those new nodes become assets with lineage/flows to examine.
 
-Ở cấp API, cần ghi:
+At the API level, record:
 
-- Các trường phản hồi được lấy từ đâu và có biến đổi như masking/projection không?
-- Các trường nào chỉ tham gia điều kiện phân quyền hoặc lọc bản ghi?
-- Có response cache, access log, tracing hoặc export không?
-- Client hoặc bên nhận có quyền sử dụng dữ liệu cho mục đích nào?
+- Where response fields are pulled from and whether transformations like masking/projection occur?
+- Which fields participate only in authorization conditions or record filtering?
+- Are there response caches, access logs, tracing, or exports?
+- For which purposes are clients or recipients permitted to use the data?
 
-Lineage thường dễ được tự động hóa trong SQL hơn ở logic Java, JavaScript hoặc các hàm tùy ý. Với mã nghiệp vụ phức tạp, có thể cần khai báo metadata, instrument ở runtime hoặc rà soát thủ công có bằng chứng.
+Lineage is usually easier to automate in SQL than in Java, JavaScript, or arbitrary functions. For complex business code, metadata declarations, runtime instrumentation, or evidence-backed manual reviews may be needed.
 
-### 6.4. Job ML và dữ liệu kiểm thử
+### 6.4. ML Jobs and Test Data
 
-Dataset huấn luyện, tập đánh giá và bảng đặc trưng cũng là sản phẩm dẫn xuất. Cần ghi nguồn, phiên bản tập dữ liệu, phép trích xuất/tính feature và bên nhận; các mô hình có thể ghi nhớ hoặc suy luận thông tin về dữ liệu huấn luyện trong một số điều kiện.
+Training datasets, evaluation sets, and feature tables are also derived products. Record sources, dataset versions, feature extraction/computation operations, and recipients; models can memorize or leak info about training data under certain conditions.
 
-Đối với dữ liệu kiểm thử, ưu tiên dữ liệu tổng hợp giả lập. Khi buộc phải tạo bản trích từ production, lineage giúp xác định trường nào đã được rút gọn hoặc xử lý bảo vệ, bản trích đang ở đâu và thời hạn phải loại bỏ. **Dữ liệu đã giả danh không mặc nhiên được coi là vô danh**.
+For test data, prefer artificial synthetic data. When forced to extract from production, lineage helps locate which fields were reduced or safeguard-processed, where the extract resides, and when it must be removed. **Pseudonymized data is not inherently considered anonymous**.
 
-## 7. Mối liên hệ giữa lineage và phân loại dữ liệu
+## 7. Relationship Between Lineage and Data Classification
 
-### 7.1. Lan truyền nhãn (label propagation)
+### 7.1. Label Propagation
 
-Nhãn ở nguồn chỉ hữu ích nếu việc phân loại và kiểm soát tiếp tục được đánh giá ở dữ liệu dẫn xuất. Một chính sách tổ chức có thể định nghĩa:
+Labels at the source are useful only if classification and controls continue being evaluated on derived data. An organizational policy can define:
 
-1. **Sao chép nguyên trạng:** bản sao mang nhãn/loại dữ liệu và nghĩa vụ tương ứng.
-2. **Ghép dữ liệu:** kiểm tra rủi ro mới; nhãn đích có thể cần mức cao hơn các thành phần ban đầu.
-3. **Masking/pseudonymization:** không tự động hạ nhãn; cần kiểm tra khả năng liên kết hoặc khôi phục.
-4. **Tổng hợp:** xem xét khả năng suy luận nhóm nhỏ, truy vấn phân rã và dữ liệu bổ trợ trước khi đánh giá lại.
-5. **Hạ mức phân loại:** yêu cầu bằng chứng, chính sách và người có thẩm quyền phê duyệt; không cho job tiêu thụ dữ liệu tự hạ nhãn tùy tiện.
+1. **Verbatim copy:** the copy carries corresponding labels/data categories and obligations.
+2. **Joining data:** check new risks; destination labels may need a higher tier than initial components.
+3. **Masking/pseudonymization:** do not auto-downgrade labels; check linkability or reversibility.
+4. **Aggregation:** examine small-group inference, differencing queries, and auxiliary data before re-assessing.
+5. **Downgrading classification:** requires evidence, policy, and authorized approver; do not let consuming jobs arbitrarily downgrade labels.
 
-Một tổ chức có thể dùng các mức `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` và các tag bổ sung `personal_data`, `credential`, `payment`, `regulated`. Đây chỉ là taxonomy minh họa: cách phân loại thực tế phụ thuộc chính sách và nghĩa vụ áp dụng.
+An organization might use tiers `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` and additional tags `personal_data`, `credential`, `payment`, `regulated`. This is only an illustrative taxonomy: actual classification depends on policy and applicable obligations.
 
-### 7.2. Ví dụ propagation
+### 7.2. Propagation Examples
 
-| Nguồn → phép biến đổi → đích | Nhãn nguồn minh họa | Đánh giá tại đích |
+| Source → Transformation → Target | Illustrative Source Label | Assessment at Target |
 | --- | --- | --- |
-| `customers.email` → copy → `warehouse.customers.email` | `CONFIDENTIAL` | Tiếp tục bảo vệ cùng mức và mục đích |
-| `customers.phone` → masking → `support.phone_masked` | `CONFIDENTIAL` | Đánh giá mức độ che và khả năng liên kết; không tự mặc định `PUBLIC` |
-| `transactions` + `profiles` → join → `customer_risk_profile` | Có dữ liệu cá nhân, có thể có trường nhạy cảm | Đánh giá rủi ro suy luận, quyền truy cập và mức bảo vệ mới |
-| `enrollments` → aggregate → `course_counts` | Có định danh người học | Đánh giá nguy cơ nhóm nhỏ trước khi hạ mức |
-| `verification_document` → lấy kết quả xác minh → `eligibility_status` | `RESTRICTED` | Xem kết quả tối thiểu có đủ và có thể nhận diện lại hay không; đánh giá retention riêng |
+| `customers.email` → copy → `warehouse.customers.email` | `CONFIDENTIAL` | Continue protecting at same tier and purpose |
+| `customers.phone` → masking → `support.phone_masked` | `CONFIDENTIAL` | Assess masking depth and linkability; do not default to `PUBLIC` |
+| `transactions` + `profiles` → join → `customer_risk_profile` | Has personal data, possibly sensitive fields | Assess inference risk, access permissions, and new protection tier |
+| `enrollments` → aggregate → `course_counts` | Has learner identifiers | Assess small-group risk before downgrading |
+| `verification_document` → extract verification outcome → `eligibility_status` | `RESTRICTED` | Check whether minimal outcome suffices and is re-identifiable; assess separate retention |
 
-Trong mọi trường hợp, lineage mô tả **quan hệ và bằng chứng**; bản thân nó không phải bộ máy quyết định nhãn cuối cùng. Nhãn được quy định bởi chính sách và đánh giá dữ liệu thực tế.
+In every case, lineage describes **relationships and evidence**; it is not itself the final label-decision engine. Labels are governed by policy and actual data assessment.
 
-### 7.3. Lineage và kiểm soát truy cập
+### 7.3. Lineage and Access Control
 
-Lineage có thể cung cấp cho quản trị dữ liệu biết đích nào mang dữ liệu cá nhân hoặc bí mật, từ đó rà soát quyền theo vai trò, thuộc tính và mục đích. Ví dụ, nếu dashboard được tạo từ dữ liệu xác minh danh tính, chủ sở hữu phải chứng minh phép biến đổi có loại bỏ thông tin không cần thiết và rủi ro suy luận phù hợp trước khi cấp quyền rộng.
+Lineage can inform data governance which destinations carry personal data or secrets, enabling permission reviews by role, attribute, and purpose. For example, if a dashboard is built from identity verification data, the owner must prove transformations stripped unnecessary info and inference risk is acceptable before granting broad access.
 
-Việc một người có quyền xem bảng nguồn không có nghĩa họ được phép tải mọi bảng đích, và ngược lại. **Quyền truy cập phải được đánh giá tại từng tài sản và thao tác**, kết hợp nhãn, mục đích, danh tính và bối cảnh.
+A person having permission to view a source table does not imply they are permitted to download every target table, and vice versa. **Access permissions must be evaluated per asset and operation**, combining label, purpose, identity, and context.
 
-## 8. Lineage hỗ trợ minimization như thế nào?
+## 8. How Does Lineage Support Minimization?
 
-Data minimization yêu cầu chỉ thu, dùng, chia sẻ và lưu lượng dữ liệu đủ cho mục đích. Lineage giúp biến yêu cầu đó thành câu hỏi có thể kiểm tra:
+Data minimization requires collecting, using, sharing, and retaining only enough data for the purpose. Lineage turns that requirement into testable questions:
 
-- Cột `phone_number` có thực sự được dùng để tính dashboard, hay chỉ được sao chép trong một bước `SELECT *`?
-- Những consumer nào còn nhận `identity_document`, dù chỉ một consumer xác minh cần nó?
-- Có bảng trung gian nào giữ dữ liệu thô lâu sau khi job chỉ cần kết quả tổng hợp?
-- Có thể rút gọn dữ liệu tại nguồn để downstream chỉ nhận `count`, `eligibility_status` hoặc mã tham chiếu?
-- Bản sao nào được tạo bởi pipeline mới và có chính sách retention riêng không?
+- Is the `phone_number` column actually used to compute the dashboard, or merely copied in a `SELECT *` step?
+- Which consumers still receive `identity_document`, even though only one verification consumer needs it?
+- Are intermediate tables holding raw data long after jobs need only aggregated results?
+- Can data be pared down at source so downstream receives only `count`, `eligibility_status`, or reference codes?
+- Which copies are created by new pipelines, and do they have separate retention policies?
 
-### 8.1. “Cần cho phép tính” và “cần chuyển cho bên nhận” là hai việc khác nhau
+### 8.1. "Needed for Computation" and "Needed to Transfer to Recipient" Are Different
 
-Muốn đếm **số người hoàn thành duy nhất**, job có thể cần `learner_id` tại vùng xử lý đủ quyền để loại trùng. Nhưng dashboard chỉ cần `course_id`, `month` và `completed_learners`. Lineage phải thể hiện điểm chuyển đổi để người rà soát biết định danh dừng lại ở đâu.
+To count **unique completers**, a job may need `learner_id` inside a sufficiently privileged processing zone to deduplicate. Yet the dashboard only needs `course_id`, `month`, and `completed_learners`. Lineage must show the transformation point so reviewers see where identifiers stop.
 
 ```mermaid
 flowchart LR
-    RAW[("Dữ liệu tiến độ có learner_id")]
-    PROC["Khử trùng lặp trong vùng tin cậy"]
-    AGG[("Chỉ số theo khóa/tháng")]
+    RAW[("Progress data with learner_id")]
+    PROC["Deduplicate in trusted zone"]
+    AGG[("Metrics by course/month")]
     BI["Dashboard"]
-    RAW -->|"learner_id, course_id, trạng thái"| PROC
+    RAW -->|"learner_id, course_id, status"| PROC
     PROC -->|"course_id, month, count"| AGG
-    AGG -->|"chỉ số đã đánh giá"| BI
+    AGG -->|"assessed metrics"| BI
 ```
 
-Một “edge” lineage có thể nói output phụ thuộc `learner_id`, nhưng **không đồng nghĩa cột này có mặt trong output**. Khi rà soát privacy, cần phân biệt **phụ thuộc tính toán** với **dữ liệu thô thực sự được chuyển/lưu tại đích**.
+A lineage "edge" may state the output depends on `learner_id`, yet **does not mean that column is present in the output**. During privacy reviews, distinguish **computational dependency** from **raw data actually transferred/stored at destination**.
 
-### 8.2. Phát hiện sao chép quá mức
+### 8.2. Detecting Over-Copying
 
-Một mẫu ETL dễ tạo dư thừa:
+An ETL pattern prone to redundancy:
 
 ```sql
 CREATE TABLE analytics.enrollments_copy AS
 SELECT * FROM operational.enrollments;
 ```
 
-Nếu mục đích downstream chỉ cần báo cáo hoàn thành theo khóa, bảng copy có thể chứa email, địa chỉ hoặc dữ liệu tiến độ chi tiết không cần thiết. Thay vì đưa nguyên bảng sang analytics, có thể tạo projection hoặc kết quả tổng hợp tại vùng nguồn.
+If the downstream purpose needs only completion reports by course, the copy table might carry unnecessary emails, addresses, or detailed progress data. Instead of moving the entire table to analytics, create projections or aggregated results in the source zone.
 
-Ví dụ đơn giản hóa:
+Simplified example:
 
 ```sql
 SELECT
@@ -393,296 +393,296 @@ WHERE status = 'COMPLETED'
 GROUP BY course_id, DATE_TRUNC('month', completed_at);
 ```
 
-`DATE_TRUNC` và cú pháp có thể khác nhau theo hệ quản trị cơ sở dữ liệu; hệ thống còn phải quy định múi giờ báo cáo, trạng thái hoàn thành và cách tính mẫu số nếu muốn tỷ lệ hoàn thành. Query chỉ minh họa phép rút gọn dữ liệu. **Kết quả tổng hợp vẫn cần đánh giá nguy cơ suy luận từ nhóm nhỏ**.
+`DATE_TRUNC` and syntax may vary by DBMS; the system must also specify report timezone, completion status, and denominator calculation if completion rate is desired. The query only illustrates data reduction. **Aggregated results still require evaluating small-group inference risk**.
 
-### 8.3. Không dùng lineage để biện minh cho giữ mọi dữ liệu
+### 8.3. Do Not Use Lineage to Justify Keeping All Data
 
-Tự động thu lineage cấp từng bản ghi quá chi tiết có thể phát sinh một tập dữ liệu cá nhân mới. Cần tối thiểu hóa **chính metadata lineage**:
+Automatically collecting overly granular per-record lineage can spawn a new personal dataset. Minimize **lineage metadata itself**:
 
-- Chỉ lưu định danh kỹ thuật nếu đủ truy vết; tránh lưu payload và thông tin xác thực.
-- Giới hạn độ hạt theo nhu cầu: cấp dataset/cột cho impact analysis; cấp bản ghi cho nghiệp vụ có căn cứ.
-- Có phân quyền catalog, log truy cập và thời hạn lưu giữ phù hợp.
-- Xem xét rủi ro ghép nối khi nhiều ID nguồn/đích có thể tiết lộ hành vi của cá nhân.
+- Store only technical identifiers if sufficient for tracing; avoid storing payloads and credentials.
+- Limit granularity by need: dataset/column level for impact analysis; record level for grounded business needs.
+- Enforce catalog permissions, access logs, and appropriate retention periods.
+- Consider linking risks when multiple source/target IDs can reveal individual behavior.
 
-## 9. Lineage, retention và xóa dữ liệu
+## 9. Lineage, Retention, and Data Deletion
 
-Một yêu cầu xóa dữ liệu hợp lệ không chỉ tác động database gốc. Lineage hỗ trợ tìm các **bảng dẫn xuất, chỉ mục, bản xuất và sản phẩm dữ liệu phụ thuộc**, nhưng phải kết hợp với data inventory, bản đồ luồng, metadata backup và hệ thống bên thứ ba.
+A valid data deletion request does not impact only the origin database. Lineage helps find **derived tables, indices, exports, and dependent data products**, yet must combine with data inventory, flow maps, backup metadata, and third-party systems.
 
-### 9.1. Phân tích ảnh hưởng hai chiều
+### 9.1. Bidirectional Impact Analysis
 
-Giả sử `users.email` cần được xử lý theo yêu cầu hợp lệ. Từ lineage có thể tìm:
+Suppose `users.email` must be processed under a valid request. From lineage you may find:
 
 ```text
 users.email
  ├─ notification_queue.recipient_email
  ├─ support_search.email_index
  ├─ analytics.user_snapshot.email
- └─ marketing_export.email   (nếu có)
+ └─ marketing_export.email   (if present)
 ```
 
-Danh sách này **chỉ là ví dụ**, không phải bằng chứng hệ thống nào cũng có các bản sao đó. Các nơi như log, file tải xuống, provider email hoặc backup có thể không được công cụ lineage SQL phát hiện; phải dùng inventory, data flow và thông tin vận hành để hoàn thiện.
+This list is **only an example**, not evidence every system holds those copies. Places like logs, downloaded files, email providers, or backups may not be detected by SQL lineage tools; use inventory, data flows, and operational info to complete the picture.
 
-### 9.2. Xử lý dữ liệu dẫn xuất theo loại
+### 9.2. Handling Derived Data by Type
 
-| Loại đích | Câu hỏi khi xóa/hết retention | Hành động cần đánh giá |
+| Target Type | Questions on Deletion/Retention Expiry | Action to Evaluate |
 | --- | --- | --- |
-| Bản sao nguyên trạng chứa ID/PII | Còn dữ liệu cần xử lý không? | Xóa/cập nhật theo yêu cầu hợp lệ và quy trình áp dụng |
-| Chỉ mục/cache | Còn khóa hoặc giá trị cũ không? | Vô hiệu hóa, xóa key, làm mới index |
-| Bảng tổng hợp | Kết quả còn khả năng nhận diện hoặc bị suy luận từ nhóm nhỏ không? | Đánh giá lại; có thể cần tính lại hoặc điều chỉnh nếu chính sách yêu cầu |
-| Báo cáo/CSV xuất | Ai sở hữu bản sao, thời hạn và nơi lưu? | Thu hồi, xóa/giảm dữ liệu và lưu bằng chứng xử lý phù hợp |
-| Event/queue/DLQ | Payload và thời hạn tồn tại? | Hết hạn, xử lý tồn đọng, kiểm tra quyền |
-| Backup | Dữ liệu còn trong bản phục hồi không? | Quản lý vòng đời backup và cơ chế xử lý sau phục hồi |
-| Dữ liệu thử nghiệm | Có mang dữ liệu production không? | Xóa hoặc thay bằng dữ liệu tổng hợp phù hợp |
+| Verbatim copies containing ID/PII | Does data needing handling remain? | Delete/update per valid request and applicable process |
+| Indices/caches | Do old keys or values remain? | Invalidate, delete keys, refresh index |
+| Summary tables | Do results remain identifiable or inferable from small groups? | Re-evaluate; may need recomputing or adjusting if policy requires |
+| Reports/exported CSVs | Who owns the copy, duration, and storage location? | Revoke, delete/minimize data, and store suitable handling evidence |
+| Events/queues/DLQs | Payloads and lifespan? | Expire, clear backlogs, check permissions |
+| Backups | Does data remain in recovery copies? | Manage backup lifecycle and post-restore handling mechanisms |
+| Test data | Does it carry production data? | Delete or replace with suitable synthetic data |
 
-**Không phải mọi bảng tổng hợp đều cần xóa một hàng khi nguồn bị xóa**; quyết định phụ thuộc khả năng nhận diện, mục đích, căn cứ và nghĩa vụ cụ thể. Không nên xem tổng hợp mặc nhiên vô danh, cũng không suy đoán mọi chỉ số đều chứa dữ liệu cá nhân. Lineage cung cấp cơ sở để đánh giá đúng.
+**Not every summary table needs a row deleted when the source is deleted**; decisions depend on identifiability, purpose, basis, and specific obligations. Neither assume aggregates are inherently anonymous, nor assume every metric contains personal data. Lineage provides the basis for accurate assessment.
 
-### 9.3. Quy trình truy vết xóa
+### 9.3. Deletion Tracing Workflow
 
 ```mermaid
 flowchart TD
-    REQ["Yêu cầu xóa / hết retention"] --> CHECK["Xác minh phạm vi và căn cứ"]
-    CHECK --> SOURCE["Xác định nguồn và định danh dữ liệu"]
-    SOURCE --> GRAPH["Truy vấn lineage downstream"]
-    GRAPH --> INV["Bổ sung inventory, flow, backup, bên nhận"]
-    INV --> REVIEW{"Phải xử lý tại từng nơi?"}
-    REVIEW -->|"Có"| APPLY["Xóa, hạn chế hoặc tính lại theo chính sách"]
-    REVIEW -->|"Có ngoại lệ hợp lệ"| EXC["Giới hạn sử dụng, ghi nhận căn cứ và hạn"]
-    APPLY --> VERIFY["Kiểm chứng và lưu trạng thái xử lý"]
+    REQ["Deletion request / retention expiry"] --> CHECK["Verify scope and basis"]
+    CHECK --> SOURCE["Identify source and data identifiers"]
+    SOURCE --> GRAPH["Query downstream lineage"]
+    GRAPH --> INV["Supplement inventory, flows, backups, recipients"]
+    INV --> REVIEW{"Must handle at each place?"}
+    REVIEW -->|"Yes"| APPLY["Delete, restrict, or recompute per policy"]
+    REVIEW -->|"Valid exception exists"| EXC["Restrict usage, record basis and duration"]
+    APPLY --> VERIFY["Verify and store handling status"]
     EXC --> VERIFY
 ```
 
-Đối với backup, không được tuyên bố đã xóa hoàn toàn nếu bản còn tồn tại và có thể phục hồi. Cần quy trình quản lý thời hạn backup, hạn chế truy cập và xử lý dữ liệu hết hạn khi khôi phục. Data lineage cũng phải được cập nhật khi luồng bị ngừng hoặc một dataset mới được tạo từ bản sao lịch sử.
+For backups, never claim complete deletion while recoverable copies still exist. Procedures are needed to manage backup duration, restrict access, and handle expired data upon restore. Data lineage must also be updated when flows are retired or a new dataset is created from historical copies.
 
-### 9.4. Lineage khi có thay đổi chính sách
+### 9.4. Lineage When Policies Change
 
-Nếu tập dữ liệu nguồn được gắn nhãn `RESTRICTED` hoặc được bổ sung tag `personal_data` sau đánh giá, truy vấn downstream giúp liệt kê những đầu ra có thể bị ảnh hưởng. Tuy vậy, không nên tự động gán nhãn cao nhất cho mọi bảng tổng hợp mà không xem phép biến đổi; cần chính sách đánh giá tương xứng và bằng chứng.
+If a source dataset is labeled `RESTRICTED` or tagged `personal_data` after assessment, downstream queries help list outputs potentially affected. Still, do not auto-assign the highest label to every summary table without examining transformations; commensurate assessment policies and evidence are needed.
 
-Khi retention của nguồn ngắn hơn trước, kiểm tra xem các bản copy downstream có còn giữ dữ liệu thô quá hạn hay không. Cập nhật policy ở database nguồn **không tự động thay đổi** thời hạn của warehouse, log, queue hoặc provider.
+When source retention shortens, check whether downstream copies still hold raw data past expiration. Updating a policy in the source database **does not automatically change** retention in warehouses, logs, queues, or providers.
 
-## 10. Khai thác lineage để phân tích tác động
+## 10. Exploiting Lineage for Impact Analysis
 
-Một quy trình thay đổi schema có thể dùng lineage theo các bước:
+A schema-change workflow can use lineage in these steps:
 
-1. Xác định cột nguồn thay đổi, loại thay đổi và thời điểm dự kiến.
-2. Truy vấn **downstream** để tìm job, bảng, API, báo cáo hoặc sản phẩm dữ liệu phụ thuộc.
-3. Kiểm tra loại phụ thuộc: đọc trực tiếp, chỉ dùng để lọc, join, tổng hợp hoặc kiểm soát.
-4. Thông báo owner liên quan; thay đổi mapping và version khi cần.
-5. Chạy kiểm tra kết quả trên dữ liệu thử nghiệm thích hợp; đối soát số lượng và chất lượng.
-6. Cập nhật metadata, nhãn, mục đích, retention và bằng chứng sau phát hành.
+1. Identify the changing source column, change type, and planned timing.
+2. Query **downstream** to find dependent jobs, tables, APIs, reports, or data products.
+3. Check dependency type: direct read, filter-only, join, aggregation, or control.
+4. Notify relevant owners; update mappings and versions when needed.
+5. Run output checks on suitable test data; reconcile counts and quality.
+6. Update metadata, labels, purposes, retention, and evidence post-release.
 
-Ví dụ: thay `completed_at` từ UTC timestamp sang local date. Các bảng được nhóm theo tháng có thể thay đổi kết quả ở ranh giới ngày/tháng. Một dashboard không có cột `completed_at` vẫn chịu tác động thông qua phép biến đổi dẫn xuất. Lineage cấp cột và metadata timezone giúp nhận diện vấn đề trước khi đổi schema.
+Example: changing `completed_at` from UTC timestamp to local date. Monthly grouped tables may change results at day/month boundaries. A dashboard lacking the `completed_at` column is still impacted through derived transformations. Column-level lineage and timezone metadata help catch issues before altering schemas.
 
-### 10.1. Ảnh hưởng của việc thay đổi dữ liệu nguồn
+### 10.1. Impact of Changing Source Data
 
-Nếu phát hiện dữ liệu đầu vào không chính xác, lineage có thể giúp xác định partition output phải tính lại. Tuy nhiên, không được mặc định mọi phiên bản job cũ có thể chạy lại: cần biết phiên bản code, schema, tham số và snapshot nguồn. Nếu những điều này không còn, phải mô tả rõ giới hạn khả năng tái lập.
+If input data is found inaccurate, lineage helps identify output partitions to recompute. However, never assume every old job version can be rerun: you need code version, schema, parameters, and source snapshot. If these no longer exist, clearly document limits on reproducibility.
 
-### 10.2. Ảnh hưởng của thay đổi mục đích
+### 10.2. Impact of Changing Purpose
 
-Nếu nhóm sản phẩm muốn dùng dữ liệu tiến độ học để phát triển một chức năng marketing mới, lineage giúp liệt kê nguồn và người nhận liên quan. Nhưng **quan hệ nguồn–đích không phải sự cho phép dùng lại dữ liệu**. Mục đích mới phải được đánh giá về căn cứ xử lý, phạm vi cần thiết, quyền truy cập, minh bạch và retention theo quy định áp dụng.
+If the product team wants to use learning-progress data to build a new marketing feature, lineage helps list relevant sources and recipients. Yet **a source–target relationship is not permission to reuse data**. New purposes must be evaluated for processing basis, necessary scope, access rights, transparency, and retention under applicable rules.
 
-## 11. Xây dựng lineage trong thực tế
+## 11. Building Lineage in Practice
 
-### 11.1. Bắt đầu từ câu hỏi ưu tiên
+### 11.1. Start from Priority Questions
 
-Đừng cố lập bản đồ chi tiết toàn bộ hệ thống cùng lúc. Chọn một luồng có giá trị:
+Do not attempt to map the entire system in detail at once. Pick one high-value flow:
 
-- Chỉ số quan trọng thường bị tranh cãi nguồn hoặc công thức.
-- Một tài sản chứa dữ liệu cá nhân nhạy cảm đang có nhiều consumer.
-- Pipeline xuất hoặc chia sẻ dữ liệu ra vùng khác.
-- Luồng cần thực hiện yêu cầu xóa/retention xuyên nhiều hệ thống.
-- Bảng có nhiều thay đổi schema và phụ thuộc khó nhận diện.
+- Key metrics frequently disputed over source or formula.
+- An asset holding sensitive personal data with many consumers.
+- A pipeline exporting or sharing data to another zone.
+- A flow needing deletion/retention execution across multiple systems.
+- A table with frequent schema changes and hard-to-spot dependencies.
 
-Xác định **đầu vào–đầu ra–phép biến đổi–owner–bằng chứng** cho luồng đó trước rồi mở rộng qua downstream/upstream có liên quan.
+Define **inputs–outputs–transformations–owners–evidence** for that flow first, then expand across relevant downstream/upstream paths.
 
-### 11.2. Thu thập lineage bằng nhiều cách
+### 11.2. Collecting Lineage via Multiple Methods
 
-| Phương pháp | Thu được gì | Giới hạn cần biết |
+| Method | What Is Obtained | Limitations to Know |
 | --- | --- | --- |
-| Phân tích SQL, view definition | Quan hệ bảng/cột, phép lọc, join, aggregate | SQL động, UDF phức tạp hoặc mã ngoài SQL khó phân tích |
-| Metadata job/orchestrator | Job chạy khi nào, đọc/ghi dataset nào, trạng thái run | Không tự giải thích mục đích hoặc biến đổi chi tiết |
-| Schema registry/event contract | Schema event, producer và consumer dự kiến | Consumer runtime, DLQ, bản sao thực tế có thể khác |
-| Instrumentation ứng dụng | Luồng API, sự kiện và output được tạo | Phụ thuộc mức độ gắn metadata vào mã |
-| Audit/query logs đã giới hạn dữ liệu | Những truy vấn/đường đọc được quan sát | Không đủ giải thích logic toàn bộ; log cũng cần privacy |
-| Phỏng vấn/đối chiếu với owner | Mục đích, policy, nghiệp vụ và ngoại lệ | Có thể sai lệch nếu không đối chứng với hệ thống chạy |
-| Rà soát mã và cấu hình | Quy tắc xử lý, masking, retention, đường lỗi | Cần cập nhật khi code thay đổi |
+| SQL analysis, view definitions | Table/column relationships, filters, joins, aggregates | Dynamic SQL, complex UDFs, or non-SQL code is hard to parse |
+| Job/orchestrator metadata | When jobs run, datasets read/written, run status | Does not inherently explain purpose or detailed transformations |
+| Schema registry/event contracts | Event schemas, intended producers and consumers | Runtime consumers, DLQs, actual copies may differ |
+| Application instrumentation | API flows, events, and generated outputs | Depends on extent of metadata instrumentation in code |
+| Data-minimized audit/query logs | Observed queries/read paths | Insufficient to explain full logic; logs also need privacy |
+| Owner interviews/reconciliation | Purpose, policies, business logic, and exceptions | May diverge if unverified against live running systems |
+| Code and config review | Processing rules, masking, retention, error paths | Needs updating when code changes |
 
-Một công cụ tự động có thể tìm được mũi tên kỹ thuật nhưng **không tự biết mục đích xử lý và căn cứ giữ dữ liệu**. Cần phối hợp với product owner, data owner, kỹ thuật, bảo mật và nhóm phụ trách privacy.
+An automated tool can find technical arrows yet **cannot inherently know processing purposes and retention grounds**. Coordinate with product owners, data owners, engineering, security, and privacy teams.
 
-### 11.3. Lưu lineage ở nơi có thể truy vấn
+### 11.3. Storing Lineage Where It Is Queryable
 
-Với đồ thị lineage, các thao tác thường gặp:
+For a lineage graph, common operations:
 
-- `upstream(asset_id)`: tìm tất cả nguồn có thể ảnh hưởng một tài sản.
-- `downstream(asset_id)`: tìm mọi tài sản phụ thuộc.
-- `impact(column_id)`: tìm đích có phụ thuộc trực tiếp hoặc qua điều kiện.
-- `paths(source, target)`: giải thích đường biến đổi giữa hai tài sản.
-- `consumers_with_tag("personal_data")`: tìm consumer cần rà soát quyền và mục đích.
-- `outputs_by_run(run_id)`: xác định bản nào được tạo từ lần chạy cụ thể.
+- `upstream(asset_id)`: find all sources that can affect an asset.
+- `downstream(asset_id)`: find all dependent assets.
+- `impact(column_id)`: find destinations having direct or conditional dependencies.
+- `paths(source, target)`: explain transformation paths between two assets.
+- `consumers_with_tag("personal_data")`: find consumers needing permission and purpose reviews.
+- `outputs_by_run(run_id)`: identify which copies were produced by a specific run.
 
-Khi triển khai, truy vấn đồ thị cần có **chống vòng lặp, giới hạn độ sâu và phân quyền**. Một pipeline có thể có vòng lặp cập nhật hoặc quan hệ chạy lại; việc giả định mọi lineage là DAG đơn giản có thể làm thiếu các mối quan hệ thực tế. Định danh, môi trường và phiên bản phải đủ rõ để không trộn các dataset cùng tên.
+In implementation, graph queries need **cycle protection, depth limits, and authorization**. A pipeline may have update loops or rerun relationships; assuming every lineage is a simple DAG can omit real relationships. Identifiers, environments, and versions must be clear enough not to mix same-named datasets.
 
-### 11.4. Data contract và thay đổi có kiểm soát
+### 11.4. Data Contracts and Controlled Change
 
-Lineage được duy trì tốt khi gắn với vòng đời phát triển:
+Lineage stays well-maintained when tied to the development lifecycle:
 
-1. Producer khai báo schema và mục đích của dữ liệu đầu ra.
-2. Consumer khai báo trường thực sự dùng và output tạo ra.
-3. CI hoặc quy trình review kiểm tra thay đổi schema tác động đến consumer.
-4. Lần chạy phát metadata thực tế về input/output.
-5. Data owner rà soát nhãn, quyền và retention khi xuất hiện cạnh hoặc bên nhận mới.
-6. Luồng ngừng hoạt động được đánh dấu, sau đó kiểm tra dữ liệu tồn dư.
+1. Producers declare schema and purpose of output data.
+2. Consumers declare fields actually used and outputs generated.
+3. CI or review workflows check schema changes impacting consumers.
+4. Runs emit actual metadata about inputs/outputs.
+5. Data owners review labels, permissions, and retention when new edges or recipients appear.
+6. Retired flows are marked, followed by checking residual data.
 
-Đừng ghi nhận “đã kiểm chứng” chỉ vì bảng có tên tồn tại. Cần bằng chứng về **quan hệ phụ thuộc và phép biến đổi**.
+Do not mark "verified" merely because named tables exist. Evidence of **dependencies and transformations** is required.
 
-## 12. Tình huống thực hành: truy vết chỉ số hoàn thành khóa học
+## 12. Practice Scenario: Tracing Course Completion Metrics
 
-### 12.1. Đề bài
+### 12.1. Problem Statement
 
-Nền tảng học tập lưu:
+A learning platform stores:
 
 - `learners`: `learner_id`, `email`, `display_name`.
 - `enrollments`: `enrollment_id`, `learner_id`, `course_id`, `status`, `completed_at`, `is_test_account`.
 - `courses`: `course_id`, `course_title`, `category`.
 - `monthly_course_metrics`: `course_id`, `month`, `completed_learners`, `started_learners`.
 
-Dashboard sản phẩm hiển thị tỷ lệ hoàn thành theo khóa và tháng. Dịch vụ cấp chứng chỉ dùng danh tính người học và trạng thái hoàn thành; dịch vụ analytics chỉ cần chỉ số nhóm. Một job ETL đã từng sao chép nguyên bảng `learners` sang warehouse, nhưng hiện không ai chứng minh được bảng đó còn cần.
+The product dashboard displays completion rate by course and month. The certificate service uses learner identity and completion status; the analytics service needs only group metrics. An ETL job once copied the entire `learners` table to the warehouse, yet currently no one can prove that table is still needed.
 
-### 12.2. Bước 1 — Vẽ upstream và downstream
+### 12.2. Step 1 — Draw Upstream and Downstream
 
 ```mermaid
 flowchart LR
     L[("learners")]
     E[("enrollments")]
     C[("courses")]
-    P["Job chọn dữ liệu hoàn thành"]
+    P["Job selecting completion data"]
     A[("monthly_course_metrics")]
     D["Dashboard"]
-    CERT["Dịch vụ cấp chứng chỉ"]
-    W[("warehouse.learners_copy<br/>cần rà soát")]
+    CERT["Certificate Service"]
+    W[("warehouse.learners_copy<br/>needs review")]
     E --> P
     C --> P
     P --> A
     A --> D
     E --> CERT
     L --> CERT
-    L -.->|"đường copy cần xác minh"| W
+    L -.->|"copy path to verify"| W
 ```
 
-Đường nét đứt thể hiện **luồng cần điều tra**, không coi như kết luận rằng mọi bảng `learners` đều phải chuyển sang warehouse.
+Dashed lines represent **flows needing investigation**, not concluding that the entire `learners` table must go to the warehouse.
 
-### 12.3. Bước 2 — Xác định lineage cấp cột
+### 12.3. Step 2 — Identify Column-Level Lineage
 
-| Output | Input và quan hệ | Kiểm tra |
+| Output | Input and Relationship | Check |
 | --- | --- | --- |
-| `monthly_course_metrics.course_id` | `enrollments.course_id` | Có giữ mã khóa đúng? |
-| `monthly_course_metrics.month` | `enrollments.completed_at` và quy tắc timezone | Tháng theo UTC hay múi giờ sản phẩm? |
-| `monthly_course_metrics.completed_learners` | `learner_id`, `status`, `is_test_account`, `completed_at` | Đếm distinct, lọc test và trạng thái đúng? |
-| `monthly_course_metrics.started_learners` | Tập đăng ký hợp lệ cùng phạm vi khóa/tháng | Định nghĩa “bắt đầu” có nhất quán với tử số? |
-| `completion_rate` ở dashboard | `completed_learners` / `started_learners` | Xử lý mẫu số 0, thời điểm chốt dữ liệu |
-| `certificate.learner_id` | `enrollments.learner_id` kết hợp `learners` | Có quyền xác minh danh tính và cấp chứng chỉ? |
+| `monthly_course_metrics.course_id` | `enrollments.course_id` | Are course IDs preserved accurately? |
+| `monthly_course_metrics.month` | `enrollments.completed_at` and timezone rules | Month in UTC or product timezone? |
+| `monthly_course_metrics.completed_learners` | `learner_id`, `status`, `is_test_account`, `completed_at` | Distinct count, test filter, and status accurate? |
+| `monthly_course_metrics.started_learners` | Valid enrollment set for same course/month scope | Is "started" definition consistent with numerator? |
+| `completion_rate` on dashboard | `completed_learners` / `started_learners` | Zero-denominator handling, data cutoff timing |
+| `certificate.learner_id` | `enrollments.learner_id` joined with `learners` | Authorized to verify identity and issue certificates? |
 
-Điểm đáng chú ý: dashboard có thể phụ thuộc gián tiếp vào `learner_id` để đếm người học duy nhất, nhưng **không cần chứa email**. Dịch vụ cấp chứng chỉ có nhu cầu khác và phải được kiểm soát theo chính sách riêng.
+Notable point: the dashboard may indirectly depend on `learner_id` to count distinct learners, yet **does not need to contain email**. The certificate service has different needs and must be controlled under separate policy.
 
-### 12.4. Bước 3 — Đề xuất dữ liệu tối thiểu theo consumer
+### 12.4. Step 3 — Propose Minimal Data per Consumer
 
-| Consumer | Dữ liệu phù hợp với mục đích | Dữ liệu cần tránh truyền mặc định |
+| Consumer | Data Matching Purpose | Data to Avoid Sending by Default |
 | --- | --- | --- |
-| Dashboard | `course_id`, `month`, `completed_learners`, `started_learners` | Email, số điện thoại, nội dung bài làm |
-| Dịch vụ chứng chỉ | `learner_id`, `course_id`, bằng chứng hoàn thành cần thiết | Toàn bộ lịch sử học hoặc địa chỉ cá nhân nếu không cần |
-| Dịch vụ gửi thư | Địa chỉ nhận và nội dung thư cần gửi | Bảng tiến độ đầy đủ, giấy tờ |
-| Log ETL | `job_id`, `run_id`, số bản ghi, mã lỗi an toàn | Payload từng học viên, bí mật truy cập |
-| Test environment | Dữ liệu tổng hợp giả lập cho các trường hợp cần thử | Bản sao production không có đánh giá và kiểm soát |
+| Dashboard | `course_id`, `month`, `completed_learners`, `started_learners` | Email, phone number, assignment content |
+| Certificate service | `learner_id`, `course_id`, needed completion evidence | Full study history or personal address if unneeded |
+| Mailer service | Recipient address and message content to send | Full progress table, documents |
+| ETL logs | `job_id`, `run_id`, record count, safe error codes | Individual learner payloads, access secrets |
+| Test environment | Synthetic dummy data for test cases | Unassessed, uncontrolled production copies |
 
-### 12.5. Bước 4 — Điều tra warehouse copy
+### 12.5. Step 4 — Investigate the Warehouse Copy
 
-Để xác định có thể loại `warehouse.learners_copy`:
+To determine whether `warehouse.learners_copy` can be eliminated:
 
-1. Xác định tất cả job, dashboard, notebook và người dùng có quyền đọc bảng.
-2. Kiểm tra lịch sử sử dụng phù hợp chính sách và hợp đồng dữ liệu hiện tại.
-3. Phân loại trường, xác định mục đích, owner, retention và downstream phát sinh.
-4. Nếu có consumer hợp lệ, thiết kế thay thế ít dữ liệu hơn và kiểm chứng đầu ra.
-5. Khi ngừng luồng copy, xử lý bản chính, bản xuất, snapshot và backup theo quy trình tương ứng.
-6. Cập nhật lineage và lưu bằng chứng rằng consumer đã chuyển sang nguồn mới.
+1. Identify all jobs, dashboards, notebooks, and users with read access to the table.
+2. Inspect usage history against current policies and data contracts.
+3. Classify fields, determine purpose, owner, retention, and generated downstream.
+4. If valid consumers exist, design a lower-data replacement and verify outputs.
+5. When stopping the copy flow, handle primary copy, exports, snapshots, and backups per corresponding procedures.
+6. Update lineage and store evidence that consumers switched to the new source.
 
-Tránh xóa đột ngột khi chưa phân tích tác động; cũng không giữ một bản copy chứa PII vô thời hạn chỉ vì “đề phòng”.
+Avoid abrupt deletion before impact analysis; also do not keep a PII-containing copy indefinitely just "in case."
 
-### 12.6. Bước 5 — Mô phỏng yêu cầu thay đổi
+### 12.6. Step 5 — Simulate Change Requests
 
-**Tình huống A:** thay quy tắc hoàn thành khóa từ `status='COMPLETED'` sang điều kiện bổ sung. Dùng downstream lineage để xác định dashboard, chứng chỉ và báo cáo nào bị ảnh hưởng, rồi đối soát output theo phiên bản.
+**Scenario A:** change course completion rule from `status='COMPLETED'` to additional conditions. Use downstream lineage to identify which dashboards, certificates, and reports are affected, then reconcile outputs by version.
 
-**Tình huống B:** người học yêu cầu xử lý dữ liệu cá nhân theo căn cứ áp dụng. Dùng lineage cùng inventory để tìm bảng nhận định danh, bảng copy và chỉ mục, xác minh có dữ liệu trong queue/log/backup/provider; phân biệt bản ghi cá nhân và kết quả tổng hợp đã đánh giá rủi ro.
+**Scenario B:** a learner requests handling of personal data under applicable grounds. Use lineage alongside inventory to find tables receiving identifiers, copy tables, and indices, verify whether data exists in queues/logs/backups/providers; distinguish personal records from risk-assessed aggregated results.
 
-**Tình huống C:** analytics cần thêm email để gửi chiến dịch mới. Đây là **mục đích và bên nhận mới**; không phải hệ quả mặc nhiên từ việc có upstream lineage. Cần đánh giá căn cứ, dữ liệu cần thiết, quyền truy cập và phạm vi chia sẻ trước khi tạo luồng mới.
+**Scenario C:** analytics needs to add email to send a new campaign. This is a **new purpose and recipient**; not an automatic consequence of having upstream lineage. Assess basis, necessary data, access permissions, and sharing scope before creating a new flow.
 
-## 13. Kiểm chứng chất lượng lineage
+## 13. Verifying Lineage Quality
 
-Một bộ lineage nhiều node nhưng thiếu phép biến đổi, owner hoặc phiên bản có thể gây tự tin sai. Một số chỉ số hữu ích:
+A lineage graph with many nodes yet missing transformations, owners, or versions can create false confidence. Useful metrics:
 
-| Chỉ số | Đánh giá điều gì |
+| Metric | What It Assesses |
 | --- | --- |
-| Tỷ lệ dataset quan trọng có owner và upstream/downstream | Mức bao phủ của bản đồ |
-| Tỷ lệ cột nhạy cảm có lineage tới điểm sử dụng | Khả năng truy nguồn và phát hiện bản sao |
-| Tỷ lệ edge có transform, bằng chứng và trạng thái xác minh | Chất lượng quan hệ |
-| Tỷ lệ run quan trọng gắn input/output version | Khả năng tái lập và đối soát |
-| Số consumer dùng dữ liệu thô vượt mục đích | Cơ hội minimization |
-| Thời gian tìm đích bị ảnh hưởng khi đổi cột | Hiệu quả phân tích tác động |
-| Số bản sao hết hạn/không có retention | Lỗ hổng vòng đời |
-| Tỷ lệ thay đổi schema có cập nhật lineage | Khả năng duy trì bản đồ |
+| % of critical datasets with owner and upstream/downstream | Map coverage |
+| % of sensitive columns with lineage to usage points | Traceability and copy detection |
+| % of edges with transforms, evidence, and verification status | Relationship quality |
+| % of critical runs tagged with input/output versions | Reproducibility and reconciliation |
+| Count of consumers using raw data beyond purpose | Minimization opportunities |
+| Time to find affected destinations on column change | Impact analysis efficiency |
+| Count of expired copies / copies lacking retention | Lifecycle gaps |
+| % of schema changes with updated lineage | Map maintainability |
 
-**Kiểm tra kỹ thuật có thể làm:** chọn mẫu một dashboard, đối chiếu SQL/job thực tế với đường upstream; chọn một trường nhạy cảm và lần theo các nơi đích; thay một schema trong môi trường thử nghiệm để xem hệ thống phát hiện các consumer phụ thuộc; kiểm tra lineage của run thành công và run thất bại; đối chiếu số lượng bản ghi ở từng bước.
+**Technical checks to perform:** sample a dashboard and reconcile actual SQL/jobs against upstream paths; pick a sensitive field and trace to destination locations; alter a schema in a test environment to see if the system detects dependent consumers; check lineage of successful and failed runs; reconcile record counts at each step.
 
-Không chạy các phép kiểm chứng này trên dữ liệu nhạy cảm thực tế nếu không có mục đích và quyền phù hợp. Có thể kiểm thử cấu trúc bằng dữ liệu tổng hợp và rà soát metadata đã kiểm soát.
+Do not run these verification checks on real sensitive data without appropriate purpose and authorization. Structural testing can use synthetic data and controlled metadata reviews.
 
-### 13.1. Những lỗi phổ biến
+### 13.1. Common Errors
 
-| Sai lầm | Tác động | Cách xử lý |
+| Mistake | Impact | How to Handle |
 | --- | --- | --- |
-| Chỉ lưu pipeline-level lineage | Không biết cột nhạy cảm có đến output hay không | Bổ sung column lineage ở các luồng rủi ro |
-| Chỉ ghi cột trong `SELECT` | Bỏ sót ảnh hưởng qua `WHERE`/`JOIN` | Ghi phụ thuộc điều kiện và phép lọc |
-| Coi dự kiến thiết kế là runtime thực tế | Bỏ sót đường backfill, lỗi và consumer mới | Đối chiếu với run metadata và owner |
-| Không ghi phiên bản phép tính | Không giải thích sai số giữa các kỳ | Lưu job version, tham số và snapshot |
-| Nhầm lineage với quyền sử dụng dữ liệu | Dùng nguồn cho mục đích mới không được đánh giá | Kiểm soát mục đích và quyền riêng biệt |
-| Hạ nhãn tự động sau masking hoặc aggregate | Có thể mất bảo vệ khi vẫn tái nhận diện được | Đánh giá rủi ro và phê duyệt theo policy |
-| Thu lineage cấp bản ghi vô hạn | Bản đồ lineage trở thành kho dữ liệu nhạy cảm mới | Tối thiểu metadata, phân quyền, retention |
-| Xóa nguồn rồi coi downstream đã xóa | Bản copy, index, export và backup còn tồn tại | Kết hợp lineage với inventory, flow và quy trình xóa |
-| Bỏ qua môi trường test và DLQ | Dữ liệu thô tồn tại ngoài pipeline chính | Kiểm kê đường lỗi, test, cache và backup |
-| Không rà soát cạnh `retired` | Dữ liệu cũ tồn tại không rõ lý do | Xác minh retention và xử lý dữ liệu tồn dư |
+| Storing only pipeline-level lineage | Cannot tell if sensitive columns reach outputs | Add column lineage on risky flows |
+| Recording only columns in `SELECT` | Misses impacts through `WHERE`/`JOIN` | Record condition and filter dependencies |
+| Treating design intent as live runtime | Misses backfills, error paths, and new consumers | Reconcile against run metadata and owners |
+| Omitting calculation versions | Cannot explain discrepancies across periods | Store job versions, parameters, and snapshots |
+| Confusing lineage with permission to use data | Using sources for unassessed new purposes | Control purpose and permissions separately |
+| Auto-downgrading labels after masking or aggregation | May lose protection while still re-identifiable | Assess risk and approve per policy |
+| Collecting record-level lineage indefinitely | Lineage map becomes a new sensitive data store | Minimize metadata, authorize access, retain appropriately |
+| Deleting source and assuming downstream is deleted | Copies, indices, exports, and backups still exist | Combine lineage with inventory, flows, and deletion workflows |
+| Ignoring test environments and DLQs | Raw data exists outside primary pipelines | Inventory error paths, test, caches, and backups |
+| Not reviewing `retired` edges | Old data persists for unclear reasons | Verify retention and handle residual data |
 
-## 14. Bài tập tự thực hành
+## 14. Self-Practice Exercise
 
-Một dịch vụ hỗ trợ khách hàng có các bảng `tickets`, `customers`, `ticket_messages` và một dashboard `support_resolution_report`. Báo cáo hiện tại tính thời gian xử lý trung bình theo đội hỗ trợ. Một data pipeline sao chép cả email, số điện thoại và nội dung tin nhắn vào kho báo cáo để “phân tích sau”. Kho dữ liệu có bản export CSV và snapshot phục vụ test.
+A customer support service has tables `tickets`, `customers`, `ticket_messages`, and a dashboard `support_resolution_report`. The current report calculates average resolution time by support team. A data pipeline copies email, phone number, and message contents too into the reporting warehouse "to analyze later." The data store has CSV exports and snapshots serving test.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. Vẽ lineage cấp dataset từ ba bảng nguồn tới báo cáo, có node job/transform.
-2. Liệt kê column lineage tối thiểu để tính thời gian xử lý theo đội: thời điểm tạo/đóng ticket, đội phụ trách và điều kiện loại các phiếu không hợp lệ.
-3. Phân biệt các trường cần để lọc/nhóm với các trường thực sự phải xuất trong báo cáo.
-4. Xác định đích nào đang nhận PII vượt mục đích, có thể cắt trường ở điểm nào và cần bằng chứng gì từ consumer.
-5. Giả sử đổi định nghĩa “thời gian đóng ticket”; tìm các bảng/dashboard bị ảnh hưởng theo chiều downstream.
-6. Thiết kế cách truy dấu khi một hồ sơ khách hàng phải được xóa/hạn chế xử lý, gồm bản sao BI, CSV, log, test và backup.
-7. Đề xuất metadata `run_id`, `job_version`, `schema_version`, `purpose`, `classification` và `retention_policy` cho một cạnh quan trọng.
+1. Draw dataset-level lineage from the three source tables to the report, with job/transform nodes.
+2. List minimal column lineage to calculate resolution time by team: ticket creation/close times, responsible team, and condition excluding invalid tickets.
+3. Distinguish fields needed for filtering/grouping from fields that must actually be emitted in the report.
+4. Identify which destinations receive PII beyond purpose, at which points fields can be cut, and what evidence is needed from consumers.
+5. Suppose the definition of "ticket close time" changes; trace affected tables/dashboards downstream.
+6. Design how to trace when a customer profile must be deleted/restricted, including BI copies, CSVs, logs, test, and backups.
+7. Propose metadata `run_id`, `job_version`, `schema_version`, `purpose`, `classification`, and `retention_policy` for one critical edge.
 
-**Hướng đối chiếu:** báo cáo thời gian xử lý trung bình có thể tính từ dữ liệu thời gian, nhóm hỗ trợ và trạng thái cần thiết; thông thường không cần bản sao email, số điện thoại hay toàn bộ nội dung chat ở kho báo cáo. Tuy nhiên, nếu mục tiêu phân tích chuyển sang phân loại nội dung khiếu nại thì đó là luồng và mục đích mới cần đánh giá độc lập. Phương án xóa cần dựa vào quan hệ lineage có thật, không giả định mọi bản tổng hợp đều chứa định danh hoặc mọi bản sao được xóa cùng lúc.
+**Reference check:** the average resolution time report can be calculated from timestamps, support group, and necessary status; normally copies of email, phone number, or full chat content are unnecessary in the reporting warehouse. However, if the analysis goal shifts to classifying complaint content, that is a new flow and purpose needing independent assessment. Deletion plans must rely on real lineage relationships, not assuming every aggregate contains identifiers or every copy deletes simultaneously.
 
-### Checklist hoàn thiện lineage
+### Lineage Completion Checklist
 
-- [ ] Đã xác định mục đích truy vết và phạm vi tài sản.
-- [ ] Mỗi node/edge có định danh, owner và môi trường rõ ràng.
-- [ ] Có upstream, downstream và loại quan hệ phụ thuộc.
-- [ ] Có biến đổi, phụ thuộc điều kiện lọc/join và mức chi tiết phù hợp.
-- [ ] Có schema, phiên bản code/run và bằng chứng đối chiếu.
-- [ ] Phân biệt lineage dự kiến với lineage thực sự quan sát.
-- [ ] Cột nhạy cảm và các phép biến đổi ảnh hưởng nhãn được xác định.
-- [ ] Các consumer có mục đích, quyền và dữ liệu nhận tương ứng.
-- [ ] Đã phát hiện khả năng giảm trường, giảm bản sao và giới hạn retention.
-- [ ] Các đường log, event, retry/DLQ, backup, export và test được kiểm kê bổ sung.
-- [ ] Có quy trình impact analysis, xóa dữ liệu và rà soát thay đổi.
-- [ ] Metadata lineage không chứa payload nhạy cảm không cần thiết và có quyền truy cập phù hợp.
+- [ ] Tracing purpose and asset scope have been defined.
+- [ ] Each node/edge has clear identifier, owner, and environment.
+- [ ] Upstream, downstream, and dependency relationship types exist.
+- [ ] Transformations, filter/join condition dependencies, and suitable granularity exist.
+- [ ] Schemas, code/run versions, and reconciliation evidence exist.
+- [ ] Intended lineage is distinguished from actually observed lineage.
+- [ ] Sensitive columns and transformations affecting labels are identified.
+- [ ] Consumers have matching purposes, permissions, and received data.
+- [ ] Opportunities to cut fields, reduce copies, and limit retention have been identified.
+- [ ] Paths for logs, events, retries/DLQs, backups, exports, and test are additionally inventoried.
+- [ ] Processes exist for impact analysis, data deletion, and change reviews.
+- [ ] Lineage metadata contains no unneeded sensitive payloads and has appropriate access control.
 
-## 15. Ghi nhớ
+## 15. Key Takeaway
 
-**Data lineage mô tả nguồn gốc, phép biến đổi và quan hệ phụ thuộc của dữ liệu dẫn xuất.** Cần đọc bản đồ lineage theo cả hai chiều: truy ngược để giải thích một kết quả và truy xuôi để biết nguồn hoặc chính sách thay đổi sẽ ảnh hưởng những đích nào. Data lineage chỉ có giá trị quản trị khi nguồn, biến đổi, phiên bản, owner và bằng chứng đủ chính xác để kiểm tra.
+**Data lineage describes the origin, transformations, and dependencies of derived data.** Read lineage maps in both directions: backward to explain an outcome and forward to see which destinations a source or policy change affects. Data lineage has governance value only when sources, transformations, versions, owners, and evidence are accurate enough to inspect.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, lineage giúp nối **kiểm kê → data map → phân loại → xác định mục đích → giới hạn thu thập/chia sẻ → masking → retention/xóa → kiểm soát log, bản sao và dữ liệu kiểm thử**. Nó cho biết cần đánh giá ở đâu và tác động của một thay đổi lan đến đâu; chính sách truy cập, nghĩa vụ privacy và quyết định xóa vẫn phải được thực thi bởi các hệ thống và người có trách nhiệm.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, lineage helps connect **inventory → data map → classification → purpose definition → collection/sharing limits → masking → retention/deletion → controlling logs, copies, and test data**. It tells you where to assess and how far a change's impact reaches; access policies, privacy obligations, and deletion decisions must still be enforced by accountable systems and people.
 
-**Tài liệu tham khảo định hướng:** thực hành quản trị metadata và data lineage trong hệ thống dữ liệu; NIST Privacy Framework về quản trị rủi ro quyền riêng tư; các nguyên tắc data minimization, purpose limitation và storage limitation phù hợp với phạm vi pháp lý; OWASP Logging Cheat Sheet cho kiểm soát dữ liệu trong log. Mẫu schema và chính sách trong bài là minh họa, cần được điều chỉnh theo kiến trúc và yêu cầu áp dụng của tổ chức.
+**Guiding reference materials:** metadata and data lineage governance practices in data systems; NIST Privacy Framework on privacy risk governance; data minimization, purpose limitation, and storage limitation principles aligned with legal scope; OWASP Logging Cheat Sheet for controlling data in logs. Schema and policy templates in this lesson are illustrative and must be adapted to organizational architecture and applicable requirements.

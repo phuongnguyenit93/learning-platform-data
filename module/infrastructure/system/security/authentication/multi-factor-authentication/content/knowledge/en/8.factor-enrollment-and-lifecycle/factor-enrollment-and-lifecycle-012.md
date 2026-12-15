@@ -1,330 +1,330 @@
-# Chuyển ứng dụng OTP, đổi số điện thoại và thay thiết bị
+# Switching OTP Apps, Changing Phone Numbers, and Replacing Devices
 
-> **Chương:** Đăng ký và vòng đời yếu tố  
-> **Module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố (MFA), các yếu tố và cách duy trì độ tin cậy của chúng trong suốt vòng đời tài khoản. Đây là kiến thức **bảo mật nói chung**, không gắn với ngôn ngữ lập trình hoặc một hệ sinh thái thiết bị cụ thể.
+> **Chapter:** Factor Enrollment and Lifecycle  
+> **Module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the nature of multi-factor authentication (MFA), its factors, and how to preserve their trustworthiness throughout the account lifecycle. This is **general security knowledge**, unbound to any specific programming language or device ecosystem.
 
-## 1. Tình huống: đổi điện thoại không chỉ là chuyển dữ liệu
+## 1. Scenario: Changing Phones Is Not Just Transferring Data
 
-Một người dùng mua điện thoại mới. Họ sao chép ứng dụng tạo mã TOTP sang máy mới rồi xóa ứng dụng trên máy cũ. Một người khác chuyển nhà mạng và đổi số nhận SMS OTP. Cả hai tưởng rằng “MFA đã được chuyển xong”. Tuy nhiên:
+A user buys a new phone. They copy their TOTP authenticator app to the new phone and delete the app on the old phone. Another user switches mobile carriers and changes the phone number receiving SMS OTPs. Both assume "MFA has been migrated." However:
 
-- Trong trường hợp TOTP, **cùng seed có thể đang tồn tại ở cả hai máy**, hoặc đã được lưu trong bản sao lưu/sync. Xóa biểu tượng ứng dụng không tự thu hồi seed từng được sao chép.
-- Trong trường hợp SMS, **số mới là một điểm nhận mã khác**. Chứng minh người yêu cầu đọc được SMS tại số mới không chứng minh họ có quyền thay authenticator đã bảo vệ tài khoản.
-- Nếu mất điện thoại cũ, người dùng không còn cách xác thực đủ mạnh để tự thay đổi yếu tố. Đây là **khôi phục tài khoản**, không phải đường tắt “tắt MFA rồi đăng ký lại”.
+- In the TOTP case, **the same seed may still exist on both phones**, or remain stored in a backup/sync. Deleting the app icon does not automatically revoke a copied seed.
+- In the SMS case, **the new number is a different delivery endpoint**. Proving the requester can read SMS at the new number does not prove they are authorized to replace the authenticator protecting the account.
+- If the old phone is lost, the user no longer has a sufficiently strong authentication method to change factors themselves. This is **account recovery**, not a shortcut to "disable MFA and re-enroll."
 
-Hành động nhỏ trên giao diện — *Change authenticator*, *Change phone number*, *Replace device* — thực tế là **thay đổi chuỗi kiểm soát tài khoản**. Nếu một kẻ tấn công có mật khẩu bị lộ hoặc cookie phiên đánh cắp được phép tự thay MFA, lớp bảo vệ vốn được thiết kế chống chiếm tài khoản sẽ bị vô hiệu hóa từ chính chức năng quản lý nó.
+Small UI actions—*Change authenticator*, *Change phone number*, *Replace device*—are actually **altering the account's chain of control**. If an attacker holding a leaked password or stolen session cookie is allowed to replace MFA themselves, the defense designed against account takeover gets dismantled from within its own management feature.
 
-**Nguyên tắc xuyên suốt bài học:**
+**Guiding principle throughout this lesson:**
 
-> **Xác thực đủ mạnh trước khi thay đổi → liên kết và kiểm chứng phương thức mới → chỉ sau đó thu hồi phương thức cũ → thông báo và lưu bằng chứng.**  
-> Nếu phương thức cũ đã mất hoặc bị nghi xâm phạm, đi qua **quy trình recovery riêng có kiểm soát**, không mặc định bỏ qua MFA.
+> **Authenticate strongly enough before changing -> bind and verify the new method -> only then revoke the old method -> notify and record evidence.**  
+> If the old method is lost or suspected compromised, go through a **dedicated, controlled recovery workflow**, never bypassing MFA by default.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt *chuyển dữ liệu/seed*, *liên kết authenticator mới*, *thay thiết bị* và *khôi phục tài khoản*.
-2. Giải thích cách TOTP/HOTP được liên kết với tài khoản và nguy cơ seed còn tồn tại sau khi chuyển ứng dụng.
-3. Thiết kế trình tự chuyển ứng dụng OTP an toàn khi **còn** và khi **không còn** thiết bị cũ.
-4. Giải thích vì sao đổi số nhận SMS/voice là thay đổi authenticator theo NIST SP 800-63B-4.
-5. Xử lý các tình huống SIM swap, chuyển mạng giữ số, tái cấp số, điện thoại bị mất và passkey đồng bộ.
-6. Xác định kiểm soát cần thiết cho người dùng, bộ phận hỗ trợ và hệ thống xác thực.
-7. Viết yêu cầu nghiệm thu, audit và phản ứng sự cố mà không tạo đường vòng password-only.
-8. Đánh giá tính khả dụng và phương án dự phòng tương xứng với mức bảo đảm cần duy trì.
+1. Distinguish *transferring data/seed*, *binding a new authenticator*, *replacing a device*, and *account recovery*.
+2. Explain how TOTP/HOTP binds to an account and the risk of lingering seeds after app migration.
+3. Design safe OTP app migration sequences both **with** and **without** the old device.
+4. Explain why changing SMS/voice OTP phone numbers constitutes changing an authenticator under NIST SP 800-63B-4.
+5. Handle SIM swap, number porting, number recycling, lost phones, and synced passkeys.
+6. Define controls needed for users, support teams, and authentication systems.
+7. Write acceptance, audit, and incident response requirements without creating password-only bypasses.
+8. Evaluate usability and backup options commensurate with required assurance levels.
 
-## 2. Hiểu đúng “authenticator” trong vòng đời MFA
+## 2. Understanding "Authenticator" Properly in the MFA Lifecycle
 
-**Authenticator** là phương tiện hoặc bí mật được liên kết với tài khoản để chứng minh quyền kiểm soát một yếu tố khi xác thực. Việc liên kết được gọi là **binding/enrollment**; việc ngừng chấp nhận gọi là **revocation/unbinding**.
+An **authenticator** is a mechanism or secret bound to an account to prove control of a factor during authentication. Linking it is called **binding/enrollment**; stopping acceptance is called **revocation/unbinding**.
 
-| Phương thức | Đối tượng cần quản lý | Khi chuyển sang nơi khác, rủi ro chủ yếu |
+| Method | Object to Manage | Primary Risk When Moving Elsewhere |
 |---|---|---|
-| **TOTP trong ứng dụng** | Shared secret (*seed*), cấu hình thời gian/thuật toán, trạng thái đăng ký | Seed bị sao chép; máy cũ vẫn có thể tạo mã |
-| **HOTP trên token/ứng dụng** | Shared secret và bộ đếm đã đồng bộ | Bản sao seed/counter lệch; mã cũ còn hiệu lực ngoài dự kiến |
-| **SMS/voice OTP** | Số đã đăng ký và quyền kiểm soát thiết bị/kênh PSTN | SIM swap, porting, chuyển tiếp cuộc gọi, số tái cấp |
-| **Push authentication** | Credential/khóa và thiết bị ứng dụng đã liên kết với verifier | Push token hoặc thiết bị cũ vẫn được phép phê duyệt |
-| **Passkey/WebAuthn** | Credential ID, public key tại dịch vụ, private key ở authenticator | Không hiểu khác biệt giữa credential gắn thiết bị và đồng bộ |
-| **Khóa bảo mật rời** | Credential gắn với khóa cụ thể và cơ chế kích hoạt | Mất token, cấp lại mà không thu hồi credential cũ |
-| **Recovery code** | Bí mật dự phòng dùng một lần, trạng thái đã sử dụng | Sao chép mã hoặc dùng recovery để vượt quy trình binding |
+| **TOTP in app** | Shared secret (*seed*), time/algorithm config, enrollment state | Seed copied; old phone can still generate codes |
+| **HOTP on token/app** | Shared secret and synchronized counter | Copied seed / counter drift; old codes remain valid unexpectedly |
+| **SMS/voice OTP** | Registered number and control of device/PSTN channel | SIM swap, porting, call forwarding, recycled numbers |
+| **Push authentication** | Credential/key and app device bound to verifier | Old push token or device remains permitted to approve |
+| **Passkey/WebAuthn** | Credential ID, public key at service, private key in authenticator | Misunderstanding difference between device-bound and synced credentials |
+| **Standalone security key** | Credential tied to specific key and activation mechanism | Lost token; re-issuing without revoking old credential |
+| **Recovery codes** | Single-use backup secrets, consumed state | Copied codes or using recovery to bypass binding workflows |
 
-**Không đồng nhất số điện thoại, thiết bị và authenticator.** Một điện thoại có thể chứa nhiều TOTP seed, passkey và ứng dụng push; một số điện thoại có thể được chuyển sang SIM/thiết bị khác; một passkey có thể được đồng bộ qua nhiều thiết bị. Mỗi loại có chính sách đăng ký và thu hồi khác nhau.
+**Do not conflate phone numbers, devices, and authenticators.** One phone can hold multiple TOTP seeds, passkeys, and push apps; one phone number can move to another SIM/device; one passkey can sync across multiple devices. Each type carries distinct enrollment and revocation policies.
 
-### 2.1. Sơ đồ vòng đời
+### 2.1. Lifecycle Diagram
 
 ~~~mermaid
 flowchart LR
-    A["Đăng ký ban đầu"] --> B["Liên kết và xác minh authenticator"]
-    B --> C["Sử dụng thường ngày"]
-    C --> D{"Thay đổi xảy ra?"}
-    D -->|"Đổi app/thiết bị/số"| E["Xác thực đủ mức + kiểm tra rủi ro"]
-    E --> F["Liên kết phương thức mới"]
-    F --> G["Kiểm tra đăng nhập mới thành công"]
-    G --> H["Thu hồi phương thức cũ"]
-    H --> I["Thông báo + audit + rà soát phiên"]
+    A["Initial enrollment"] --> B["Bind and verify authenticator"]
+    B --> C["Routine use"]
+    C --> D{"Change occurs?"}
+    D -->|"Switch app/device/number"| E["Sufficient authentication + risk check"]
+    E --> F["Bind new method"]
+    F --> G["Verify new login succeeds"]
+    G --> H["Revoke old method"]
+    H --> I["Notify + audit + review sessions"]
     I --> C
-    D -->|"Mất hoặc bị chiếm"| R["Recovery / incident response riêng"]
+    D -->|"Lost or compromised"| R["Dedicated recovery / incident response"]
     R --> F
 ~~~
 
-Sơ đồ là trình tự tham chiếu. **Không cố dùng thiết bị cũ để xác nhận khi thiết bị đã bị đánh cắp hoặc bị xâm phạm**; trong tình huống ấy, quy trình recovery và thu hồi khẩn cấp có thể được kích hoạt trước khi người dùng đăng ký lại.
+This diagram is a reference sequence. **Do not try to use the old device for confirmation once it has been stolen or compromised**; in that case, emergency recovery and revocation workflows may trigger before the user re-enrolls.
 
-### 2.2. Khác biệt giữa các hành động
+### 2.2. Differences Between Actions
 
-- **Migration:** đưa phương thức đang dùng sang app hoặc thiết bị khác. Có thể là *sao chép cùng secret* hoặc *đăng ký một secret/credential mới*.
-- **Replacement:** thay authenticator đang liên kết bằng một authenticator khác; cần chứng minh quyền thay và quản lý thời điểm thu hồi.
-- **Additional binding:** đăng ký thêm authenticator độc lập làm dự phòng, không nhất thiết xóa cái cũ.
-- **Account recovery:** khôi phục khi người dùng không còn kiểm soát đủ authenticator để đạt mức xác thực mong muốn.
-- **Compromise response:** xử lý nghi lộ seed, mất SIM, khóa bị đánh cắp hoặc liên kết trái phép; cần ưu tiên bảo vệ tài khoản và điều tra.
+- **Migration:** moving an active method to another app or device. May mean *copying the same secret* or *enrolling a new secret/credential*.
+- **Replacement:** replacing a bound authenticator with another; requires proving authority to change and managing revocation timing.
+- **Additional binding:** enrolling another independent authenticator as backup, without necessarily deleting the old one.
+- **Account recovery:** recovering when the user no longer controls enough authenticators to meet the desired assurance level.
+- **Compromise response:** handling suspected seed exposure, lost SIM, stolen key, or unauthorized binding; prioritizes protecting the account and investigating.
 
-Đổi điện thoại **không tự là recovery** nếu người dùng còn authenticator đủ mạnh khác để xác thực và liên kết thiết bị mới một cách bình thường.
+Changing phones **is not automatically recovery** if the user still holds another sufficiently strong authenticator to authenticate and bind the new device normally.
 
-## 3. Chuyển ứng dụng TOTP: ba con đường với mức rủi ro khác nhau
+## 3. Migrating TOTP Apps: Three Paths with Different Risk Levels
 
-TOTP (RFC 6238) tính mã ngắn hạn từ **shared secret** và thời gian. Ứng dụng tạo mã có thể làm việc offline; máy chủ giữ thông tin cho phép xác minh mã đó. Có ba kiểu “chuyển app” thường gặp:
+TOTP (RFC 6238) computes short-lived codes from a **shared secret** and time. Authenticator apps can operate offline; the server holds information enabling code verification. Three common "app migration" styles exist:
 
-| Cách chuyển | Điều gì được chuyển? | Máy cũ còn tạo mã không? | Kết luận bảo mật |
+| Migration Method | What Is Transferred? | Can Old Phone Still Generate Codes? | Security Conclusion |
 |---|---|---|---|
-| **Export/import hoặc quét mã chuyển ứng dụng** | Thường là **cùng seed TOTP** | **Có thể có** nếu bản sao vẫn tồn tại | Không phải rotate secret; cần quản lý tất cả bản sao |
-| **Khôi phục từ cloud backup/sync của ứng dụng OTP** | Secret hoặc credential trong hệ thống đồng bộ | **Có thể**, tùy đồng bộ và thu hồi | Phải đánh giá bảo vệ tài khoản sync và điểm khôi phục |
-| **Đăng ký lại TOTP từ từng dịch vụ** | **Seed mới** do từng dịch vụ cấp qua binding mới | Seed cũ phải bị vô hiệu hóa sau chuyển | Có thể thu hồi thực sự nếu verifier không còn chấp nhận seed cũ |
+| **Export/import or scanning app transfer code** | Usually **the same TOTP seed** | **Possibly yes** if copies persist | Not secret rotation; must manage all copies |
+| **Restoring from OTP app cloud backup/sync** | Secrets or credentials in sync system | **Possibly**, depending on sync and revocation | Must assess sync account protection and recovery points |
+| **Re-enrolling TOTP at each service** | **New seed** issued by each service via new binding | Old seed must be invalidated post-switch | True revocation possible once verifier stops accepting old seed |
 
-**Điểm then chốt:** app OTP không nhất thiết là nơi dịch vụ quyết định đã thu hồi yếu tố. **Verifier của từng dịch vụ** mới biết seed/credential nào đang được phép sử dụng.
+**Crucial point:** the OTP app is not where a service decides a factor has been revoked. **Each service's verifier** knows which seed/credential is permitted for use.
 
-### 3.1. Phương án A — Giữ cùng seed qua chuyển ứng dụng
+### 3.1. Option A — Keeping the Same Seed via App Transfer
 
-Một số ứng dụng hỗ trợ xuất dữ liệu OTP hoặc đồng bộ được bảo vệ. Người dùng chuyển dữ liệu sang máy mới, rồi cả máy mới và máy cũ có thể hiển thị **cùng mã TOTP** ở cùng thời điểm.
+Some apps support OTP data export or protected sync. Users move data to the new phone, after which both new and old phones may display **the exact same TOTP codes** simultaneously.
 
-Ưu điểm: đỡ phải đăng ký lại tại từng dịch vụ, hữu ích khi thay máy mà vẫn kiểm soát được thiết bị cũ.
+Pros: avoids re-enrolling at every service; handy when upgrading devices while still controlling the old device.
 
-Rủi ro và điều kiện:
+Risks and conditions:
 
-- Tệp/QR xuất có thể chứa **nhiều seed dài hạn**, không chỉ một mã sáu chữ số.
-- Bản sao QR hoặc ảnh chụp màn hình có thể tạo thêm một thiết bị thứ ba mà người dùng không biết.
-- Bản sao trong cloud backup hoặc kho mật khẩu vẫn tồn tại sau khi xóa app trên điện thoại.
-- Nếu nghi seed đã lộ, **không được coi thao tác import là khôi phục an toàn**; cần rotate/đăng ký lại tại dịch vụ.
-- Sau khi chuyển, phải kiểm tra ứng dụng mới có tạo mã hợp lệ, đồng hồ chính xác và các mục đã xuất đầy đủ.
+- Export files/QRs can contain **multiple long-term seeds**, not just one six-digit code.
+- QR copies or screenshots can create an unknown third device.
+- Copies in cloud backups or password vaults persist after uninstalling the phone app.
+- If seed exposure is suspected, **never treat importing as safe recovery**; rotate/re-enroll at each service.
+- Post-transfer, verify the new app generates valid codes, its clock is accurate, and all entries transferred completely.
 
-**Không đưa QR export hoặc seed vào email, ticket, chat, ổ đĩa chia sẻ hay ảnh chụp tài liệu học tập.** Mã sáu số hết hạn nhanh; còn QR provisioning/seed có thể cho phép tạo các mã trong tương lai.
+**Never place export QRs or seeds into emails, tickets, chats, shared drives, or study screenshots.** Six-digit codes expire fast; provisioning/export QRs can generate future codes.
 
-### 3.2. Phương án B — Liên kết lại TOTP bằng seed mới tại dịch vụ
+### 3.2. Option B — Re-Binding TOTP with a New Seed at the Service
 
-Khi dịch vụ hỗ trợ **thay authenticator TOTP**, lựa chọn an toàn hơn về thu hồi là tạo seed mới:
+When a service supports **replacing a TOTP authenticator**, the safer option regarding revocation is generating a new seed:
 
-1. Vào đúng địa chỉ/ứng dụng chính thức; xác thực lại bằng phương thức đã đăng ký và đáp ứng chính sách.
-2. Chọn thao tác đổi hoặc thêm authenticator; dịch vụ kiểm tra quyền, rủi ro và thời hạn xác thực.
-3. Dịch vụ tạo **seed mới ngẫu nhiên**, chỉ cấp qua quy trình bảo vệ.
-4. Người dùng quét QR **trên thiết bị mới**, kiểm tra tên tài khoản/dịch vụ.
-5. Dịch vụ yêu cầu nhập **mã xác minh tạo từ seed mới** để chứng minh provisioning thành công.
-6. Dịch vụ ghi nhận binding mới, gửi thông báo qua kênh độc lập.
-7. Sau khi cách đăng nhập mới được kiểm chứng, seed/credential cũ được **thu hồi tại verifier**.
-8. Kiểm tra phương thức cũ không còn được chấp nhận; cập nhật danh sách thiết bị và mã khôi phục nếu chính sách yêu cầu.
+1. Navigate to the exact official address/app; reauthenticate with an enrolled method meeting policy.
+2. Select replace or add authenticator; service checks authorization, risk, and auth recency.
+3. Service generates a **random new seed**, delivered only through a protected workflow.
+4. User scans the QR **on the new device**, checking account/service names.
+5. Service requires entering a **verification code generated from the new seed** to prove provisioning succeeded.
+6. Service records the new binding and sends an alert via an independent channel.
+7. Once the new sign-in path is verified, the old seed/credential is **revoked at the verifier**.
+8. Verify the old method is rejected; update device inventory and recovery codes if policy requires.
 
-Nếu dịch vụ chỉ cho **một** TOTP authenticator, giao diện có thể thay seed cũ ngay khi thiết lập seed mới. Trong trường hợp đó, hệ thống cần **quy trình chuyển trạng thái nguyên tử, có xử lý lỗi**: không để tài khoản mất cả hai phương thức khi người dùng chưa xác minh seed mới, đồng thời không giữ seed cũ hoạt động vô hạn.
+If a service allows only **one** TOTP authenticator, the UI may replace the old seed right when configuring the new seed. In that case, the system needs an **atomic state-transition workflow with error handling**: never leave the account missing both methods before the user verifies the new seed, nor leave the old seed active indefinitely.
 
-**Không có một nút “chuyển toàn bộ TOTP” ở cấp hệ điều hành có thể buộc tất cả dịch vụ từ xa thu hồi secret cũ**. Mỗi dịch vụ có mô hình binding riêng.
+**No OS-level "transfer all TOTP" button can remotely force every service to revoke old secrets.** Each service has its own binding model.
 
-### 3.3. Phương án C — Chuyển sang một loại authenticator khác
+### 3.3. Option C — Switching to Another Authenticator Type
 
-Người dùng có thể muốn thay TOTP bằng passkey, khóa FIDO2 hoặc một phương thức chống phishing. Đây là **đăng ký yếu tố khác**, không phải sao chép seed TOTP.
+Users may wish to replace TOTP with passkeys, FIDO2 keys, or a phishing-resistant method. This is **enrolling a different factor**, not copying a TOTP seed.
 
-Đối với tài khoản nhạy cảm, đây có thể là dịp nâng bảo vệ khỏi phishing relay. Tuy vậy, cần:
+For sensitive accounts, this can be an opportunity to upgrade protection against phishing relays. Still, ensure:
 
-- Đảm bảo phương thức mới đáp ứng mức AAL và chính sách của tài nguyên.
-- Xác minh rằng verifier đã nhận credential mới và đăng nhập được.
-- Chỉ thu hồi TOTP cũ khi không làm mất khả năng recovery cần thiết.
-- Kiểm tra không còn đường đăng nhập cũ yếu hơn nhưng vẫn có quyền truy cập tương đương trái với chính sách.
+- The new method meets the resource's AAL and policy.
+- Verify the verifier accepted the new credential and sign-in works.
+- Revoke the old TOTP only without losing necessary recovery capability.
+- Verify no weaker old login path remains with equivalent privileges against policy.
 
-### 3.4. Một checklist ngắn dành cho người dùng còn máy cũ
+### 3.4. Short Checklist for Users Who Still Have the Old Phone
 
 ~~~text
-[ ] Đăng nhập dịch vụ thật bằng phương thức đang hợp lệ.
-[ ] Kiểm tra phương án thêm hoặc thay OTP được dịch vụ hỗ trợ.
-[ ] Cài và bảo vệ thiết bị/ứng dụng mới trước khi thao tác.
-[ ] Không chụp/chia sẻ QR hoặc seed xuất từ ứng dụng.
-[ ] Xác nhận mã trên thiết bị mới hoạt động qua verifier.
-[ ] Kiểm tra tài khoản có authenticator dự phòng phù hợp.
-[ ] Thu hồi seed/thiết bị cũ tại từng dịch vụ khi cần.
-[ ] Thử đăng nhập mới và xác minh phương thức cũ bị từ chối.
-[ ] Kiểm tra thông báo thay đổi và danh sách thiết bị.
-[ ] Chỉ sau đó mới xóa an toàn dữ liệu khỏi máy cũ.
+[ ] Sign into the real service using a currently valid method.
+[ ] Check OTP add or replace options supported by the service.
+[ ] Install and secure the new device/app before acting.
+[ ] Never screenshot/share QRs or seeds exported from the app.
+[ ] Confirm codes on the new device validate via the verifier.
+[ ] Verify the account has an appropriate backup authenticator.
+[ ] Revoke old seeds/devices at each service as needed.
+[ ] Test signing in with the new method and verify the old method is rejected.
+[ ] Check change notifications and device inventory.
+[ ] Only then securely wipe data from the old phone.
 ~~~
 
-Đối với thiết bị **đã bị mất hoặc bị đánh cắp**, bỏ bước dùng máy cũ; chuyển sang phần recovery/incident ở mục 7 và 8.
+For **lost or stolen** devices, skip steps using the old phone; proceed to recovery/incident handling in Sections 7 and 8.
 
-## 4. HOTP và các ứng dụng OTP không chỉ dùng thời gian
+## 4. HOTP and Non-Time-Based OTP Apps
 
-HOTP (RFC 4226) khác TOTP ở **bộ đếm sự kiện**. Nếu hai bản sao ứng dụng HOTP cùng giữ seed nhưng có bộ đếm tách biệt, mỗi bản có thể đi trước hoặc đi sau verifier, gây lỗi đồng bộ và tăng cửa sổ chấp nhận.
+HOTP (RFC 4226) differs from TOTP via an **event counter**. If two copies of an HOTP app hold the same seed with diverging counters, each can drift ahead or behind the verifier, causing sync errors and widening acceptance windows.
 
-Do đó, khi chuyển một authenticator HOTP:
+Therefore, when migrating an HOTP authenticator:
 
-- Không mặc định copy seed là đủ; còn phải quản lý **trạng thái counter**.
-- Dùng cơ chế resynchronization chính thức, có giới hạn và bảo vệ chống đoán thử.
-- Nếu hỗ trợ, **cấp authenticator mới có secret độc lập** sẽ dễ kiểm toán hơn sao chép token.
-- Verifier phải bảo đảm mã/counter đã chấp nhận không được dùng lại và cập nhật trạng thái nguyên tử.
+- Never assume copying the seed suffices; **counter state** must also be managed.
+- Use official resynchronization mechanisms with bounds and brute-force defenses.
+- Where supported, **issuing a new authenticator with an independent secret** is more auditable than cloning tokens.
+- The verifier must ensure accepted codes/counters cannot be reused and update state atomically.
 
-**TOTP và HOTP khác thuật toán vận hành**, nhưng đều có rủi ro chung: bản sao secret ở máy cũ có thể tiếp tục tạo mã đúng nếu verifier vẫn tin secret đó.
+**TOTP and HOTP differ in operational algorithms**, yet share one risk: secret copies on an old device can keep producing valid codes if the verifier still trusts that secret.
 
-## 5. Đổi số điện thoại nhận SMS/voice là binding mới
+## 5. Changing SMS/Voice Phone Numbers Is a New Binding
 
-Một người dùng có thể đổi số vì chuyển nơi ở, đổi thuê bao, mất SIM hoặc muốn dùng số công việc. Theo **NIST SP 800-63B-4**, việc đặt hoặc thay **số điện thoại đã đăng ký** dùng xác thực ngoài băng qua PSTN được xem là **liên kết một authenticator mới**, không chỉ là cập nhật trường liên hệ.
+A user may change numbers due to moving, switching carriers, losing a SIM, or adopting a work number. Under **NIST SP 800-63B-4**, setting or changing a **registered phone number** used for PSTN out-of-band authentication counts as **binding a new authenticator**, not merely updating a contact field.
 
-**Nhận được OTP tại số mới chỉ chứng minh ai đó kiểm soát kênh mới ở thời điểm đó**; không chứng minh người đó được quyền thay yếu tố đang bảo vệ tài khoản.
+**Receiving an OTP at the new number proves only that someone controls the new channel at that moment**; it does not prove they have authority to replace the factor protecting the account.
 
-### 5.1. Trình tự thay số khi người dùng còn authenticator hợp lệ
+### 5.1. Number-Change Sequence When User Still Has a Valid Authenticator
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant S as Dịch vụ / CSP
-    participant N as Số mới
-    participant O as Kênh thông báo độc lập
-    U->>S: Yêu cầu thay số nhận OTP
-    S->>U: Yêu cầu tái xác thực đủ mức
-    U-->>S: Bằng chứng authenticator đang liên kết
-    S->>S: Kiểm tra quyền + tín hiệu rủi ro
-    S->>N: Gửi mã xác nhận số mới
-    N-->>U: Mã qua SMS/voice
-    U->>S: Nhập mã còn hạn
-    S->>S: Xác minh + tiêu thụ mã, bind số mới
-    S->>O: Thông báo thay authenticator
-    S->>S: Thu hồi số cũ theo chính sách
+    participant U as User
+    participant S as Service / CSP
+    participant N as New Number
+    participant O as Independent Notification Channel
+    U->>S: Request to change OTP phone number
+    S->>U: Require sufficient reauthentication
+    U-->>S: Proof from bound authenticator
+    S->>S: Check permissions + risk signals
+    S->>N: Send verification code to new number
+    N-->>U: Code via SMS/voice
+    U->>S: Enter unexpired code
+    S->>S: Verify + consume code, bind new number
+    S->>O: Notify authenticator change
+    S->>S: Revoke old number per policy
 ~~~
 
-Các bước quản trị cần bảo vệ:
+Governance steps to protect:
 
-1. **Phân biệt số liên hệ với số nhận OTP.** Người dùng có thể cập nhật số để nhận thông báo mà không được tự thay số dùng xác thực, nếu chính sách tách hai trường.
-2. **Tái xác thực trước thay đổi** bằng authenticator đã liên kết ở mức yêu cầu; không chỉ dựa vào cookie phiên cũ.
-3. **Kiểm tra rủi ro:** thiết bị lạ, hành vi bất thường, SIM swap, number porting, thay số mới liên tục, dấu hiệu chiếm session.
-4. **Xác minh điểm nhận mới:** gửi mã có thời hạn, giới hạn thử, chỉ chấp nhận một lần.
-5. **Thông báo qua kênh độc lập** đã có trước đó, không chỉ gửi tới số mới mà người yêu cầu vừa nhập.
-6. **Quản lý chuyển trạng thái:** tránh chấp nhận cả số cũ và số mới vô thời hạn; xác minh cấu hình cuối cùng, ghi audit.
-7. **Áp kiểm soát bổ sung** cho giao dịch rủi ro cao sau khi đổi số theo chính sách, chẳng hạn step-up bằng khóa bảo mật hoặc đánh giá lại giao dịch.
+1. **Distinguish contact numbers from OTP numbers.** Users may update a notification number without automatically altering their authentication number if policy separates the two fields.
+2. **Reauthenticate before changing** using a bound authenticator at the required level; never rely solely on an old session cookie.
+3. **Run risk checks:** unfamiliar device, anomalous behavior, SIM swap, number porting, rapid number changes, session hijacking signs.
+4. **Verify new endpoint:** send time-limited, attempt-limited, single-use codes.
+5. **Notify via an independent channel** registered beforehand, not solely to the new number just entered by the requester.
+6. **Manage state transition:** avoid accepting both old and new numbers indefinitely; verify final config and record audit.
+7. **Apply extra controls** to high-risk transactions post-number-change per policy, such as hardware-key step-up or transaction re-evaluation.
 
-Việc trì hoãn một số thao tác nhạy cảm sau đổi số có thể là **biện pháp quản trị rủi ro nội bộ**, không phải một thời hạn bắt buộc chung áp dụng cho mọi dịch vụ theo NIST.
+Delaying certain sensitive actions after a number change can be an **internal risk management measure**, not a universal mandatory waiting period imposed by NIST across all services.
 
-### 5.2. Các tình huống dễ nhầm
+### 5.2. Easily Confused Scenarios
 
-| Tình huống | Bản chất thay đổi | Cách đánh giá |
+| Scenario | Nature of Change | How to Evaluate |
 |---|---|---|
-| **Đổi điện thoại nhưng giữ nguyên SIM và số** | Điểm cuối/thiết bị nhận có thể thay đổi, số vẫn như cũ | Kiểm tra quyền sở hữu thiết bị, trạng thái binding và rủi ro |
-| **Chuyển nhà mạng nhưng giữ số** | Định tuyến và quan hệ nhà mạng thay đổi | Xem tín hiệu *number porting*; không tự cho rằng luôn an toàn |
-| **Đổi sang số mới hoàn toàn** | **Binding số nhận OTP mới** | Cần xác thực đủ mức và xác minh số mới |
-| **eSIM bị chuyển sang thiết bị khác** | Quyền kiểm soát số có thể chuyển sang điểm cuối mới | Theo dõi SIM/device change; đánh giá chiếm tài khoản |
-| **Mất số cũ** | Không còn phương thức SMS/voice đã đăng ký | Dùng authenticator khác hoặc recovery; không chỉ OTP tới số mới |
-| **Số cũ bị nhà mạng cấp lại** | Người khác có thể nhận mã của tài khoản cũ | Thu hồi binding cũ và điều tra nguy cơ truy cập trái phép |
-| **Số tổng đài/VoIP chuyển tiếp** | Nhiều người/điểm cuối có thể nhận cuộc gọi | Đánh giá tính phù hợp làm authenticator sở hữu cá nhân |
+| **New phone keeping same SIM and number** | Receiving endpoint/device may change; number stays same | Check device ownership, binding state, and risk |
+| **Carrier switch keeping same number** | Routing and carrier relationship change | Inspect *number porting* signals; never assume always safe |
+| **Switching to a brand-new number** | **Binding a new OTP-receiving number** | Requires sufficient authentication and verifying new number |
+| **eSIM transferred to another device** | Control of number may shift to new endpoint | Monitor SIM/device changes; assess account takeover |
+| **Lost old number** | Registered SMS/voice method gone | Use another authenticator or recovery; never just OTP to new number |
+| **Old number recycled by carrier** | Someone else can receive old account's codes | Revoke old binding and investigate unauthorized access risk |
+| **PBX / VoIP forwarding numbers** | Multiple people/endpoints can answer calls | Assess suitability as a personal possession authenticator |
 
-**SMS/voice qua PSTN là phương thức bị hạn chế (*restricted authenticator*)** trong NIST SP 800-63B-4; nhà cung cấp phải đáp ứng các điều khoản liên quan và cung cấp loại authenticator thay thế. Trước khi gửi OOB qua PSTN, verifier **nên** xét tín hiệu đổi SIM, đổi thiết bị, chuyển số hoặc hành vi bất thường.
+**SMS/voice over PSTN is a restricted authenticator** under NIST SP 800-63B-4; providers must meet applicable conditions and offer an alternative authenticator type. Before sending PSTN OOB, verifiers **should** evaluate SIM swap, device change, number porting, or anomalous behavior signals.
 
-### 5.3. Vì sao không dùng SMS gửi số mới để xác nhận việc đổi số?
+### 5.3. Why Not Use SMS Sent to the New Number to Confirm Changing Numbers?
 
-Nếu chỉ cần mật khẩu và OTP ở **số mới do người yêu cầu tự nhập**, kẻ biết mật khẩu đã lộ có thể nhập **số của chính mình**, nhận mã và chiếm tài khoản. Việc chứng minh số mới hoạt động là **bước cần nhưng không đủ**.
+If only a password and an OTP at **a new number entered by the requester** were required, anyone holding a leaked password could enter **their own number**, receive the code, and hijack the account. Proving the new number works is a **necessary yet insufficient step**.
 
-Nếu người dùng không còn authenticator cũ, phải chuyển sang **quy trình account recovery đã thiết kế trước**, với mức bằng chứng phù hợp chứ không thay thế bằng OTP của số lạ.
+If the user no longer holds an old authenticator, route to a **pre-designed account recovery workflow** with appropriate proof rather than substituting an OTP at an unfamiliar number.
 
-## 6. Thay thiết bị: cùng điện thoại nhưng nhiều loại khóa khác nhau
+## 6. Device Replacement: Same Phone, Multiple Different Key Types
 
-Đổi máy ảnh hưởng từng phương thức theo cách riêng:
+Switching devices impacts each method differently:
 
-| Authenticator trên máy cũ | Trên máy mới thường cần gì? | Cần làm với máy cũ |
+| Authenticator on Old Device | Usually Needed on New Device | What to Do with Old Device |
 |---|---|---|
-| **App TOTP** | Chuyển seed có bảo vệ **hoặc** đăng ký secret mới ở từng dịch vụ | Xóa bản sao sau khi xác minh; thu hồi seed cũ tại verifier nếu đã rotate |
-| **Push MFA** | Liên kết lại thiết bị/app và credential nhận push với verifier | Gỡ đăng ký thiết bị cũ; kiểm tra push token/registration cũ không còn được chấp nhận |
-| **SMS/voice** | Chuyển SIM/eSIM/số, nhưng đánh giá nguy cơ quyền kiểm soát | Vô hiệu hóa SIM cũ khi cần; theo dõi porting/SIM swap |
-| **Passkey đồng bộ** | Có thể khôi phục qua hệ sinh thái passkey đã được phép | Quản lý thiết bị tin cậy, thu hồi thiết bị cũ và kiểm tra phiên |
-| **Passkey gắn thiết bị** | Đăng ký credential mới với dịch vụ | Thu hồi credential của thiết bị cũ khi không còn dùng |
-| **Khóa bảo mật vật lý** | Dùng khóa đã đăng ký trên thiết bị mới hoặc đăng ký khóa mới | Nếu khóa mất/bị đánh cắp, thu hồi credential liên quan |
-| **Recovery codes** | Truy cập bản lưu an toàn đã được cung cấp trước | Không lưu chung với toàn bộ credential bị mất |
+| **TOTP app** | Transfer seed securely **or** enroll new secret per service | Delete copy after verifying; revoke old seed at verifier if rotated |
+| **Push MFA** | Re-bind device/app and push credential with verifier | Unregister old device; verify old push token/registration is rejected |
+| **SMS/voice** | Transfer SIM/eSIM/number, yet evaluate control risks | Deactivate old SIM when needed; monitor porting/SIM swap |
+| **Synced passkey** | Recoverable via authorized passkey ecosystem | Manage trusted devices, revoke old device, check sessions |
+| **Device-bound passkey** | Enroll new credential with service | Revoke old device's credential when no longer used |
+| **Physical security key** | Use enrolled key on new device or enroll a new key | If key is lost/stolen, revoke related credentials |
+| **Recovery codes** | Access previously supplied secure backup | Never store alongside all lost credentials |
 
-### 6.1. Passkey đồng bộ không phải chuyển TOTP seed
+### 6.1. Synced Passkeys Are Not Copying TOTP Seeds
 
-Passkey/WebAuthn dùng **khóa công khai**; dịch vụ giữ public key và credential ID, authenticator hoặc hệ sinh thái passkey quản lý private key. Khi passkey được đồng bộ, việc đổi máy có thể không cần tạo một credential mới ở từng dịch vụ, tùy cơ chế của nhà cung cấp.
+Passkeys/WebAuthn use **public-key cryptography**; the service keeps the public key and credential ID while the authenticator or passkey ecosystem manages the private key. When passkeys sync, switching devices may not require creating a new credential at each service, depending on the provider's mechanism.
 
-Nhưng **khôi phục qua cloud là một ranh giới tin cậy riêng**. Cần đánh giá tài khoản nhà cung cấp sync, các bước khôi phục, danh sách thiết bị và khả năng thu hồi. NIST SP 800-63B-4 có điều kiện cho **syncable authenticators tại AAL2**, nhưng AAL3 yêu cầu khóa không thể xuất theo những điều khoản liên quan. Không coi “passkey hoạt động trên máy mới” là bằng chứng khóa luôn gắn phần cứng.
+However, **cloud recovery is a separate trust boundary**. Evaluate the sync provider account, recovery steps, device list, and revocability. NIST SP 800-63B-4 permits **syncable authenticators at AAL2** under conditions, whereas AAL3 requires non-exportable keys per applicable clauses. Never treat "passkey works on new device" as proof the key is always hardware-bound.
 
-### 6.2. Phương thức push thường phụ thuộc đăng ký thiết bị
+### 6.2. Push Methods Often Depend on Device Enrollment
 
-Không tự suy luận rằng đăng nhập cùng tài khoản ứng dụng trên điện thoại mới sẽ chuyển luôn binding của push MFA. Tùy kiến trúc, verifier có thể gắn một credential thiết bị, khóa mật mã hoặc đăng ký riêng. Cần kiểm tra **danh sách authenticator được liên kết tại dịch vụ**, không chỉ tên ứng dụng đã cài.
+Do not assume signing into the same app account on a new phone automatically transfers push MFA bindings. Depending on architecture, the verifier may bind a device credential, cryptographic key, or separate enrollment. Check **the authenticator list bound at the service**, not merely installed app names.
 
-Một thiết bị cũ có thể còn được phép **duyệt push** dù người dùng không giữ máy. Khi nghi ngờ đã mất quyền kiểm soát, phải thu hồi binding cũ; chỉ tắt thông báo trên thiết bị không đủ.
+An old device might still be permitted to **approve pushes** even though the user no longer holds it. When loss of control is suspected, revoke the old binding; merely turning off notifications on the device is insufficient.
 
-## 7. Khi mất điện thoại hoặc không còn yếu tố cũ: dùng account recovery
+## 7. When Losing a Phone or All Old Factors: Use Account Recovery
 
-Khi người dùng **không còn kiểm soát những authenticator cần thiết** để đạt AAL mong muốn, cần **account recovery**. NIST SP 800-63B-4 tách recovery khỏi xác thực thông thường vì bằng chứng, quy trình và rủi ro khác nhau.
+When users **no longer control the authenticators needed** to meet the desired AAL, **account recovery** is required. NIST SP 800-63B-4 separates recovery from normal authentication because evidence, workflows, and risks differ.
 
-### 7.1. Recovery không phải nút “Skip MFA”
+### 7.1. Recovery Is Not a "Skip MFA" Button
 
-Các nhóm phương thức recovery được NIST nhận diện gồm:
+Recovery method categories recognized by NIST include:
 
-- **Saved recovery codes:** mã đã cấp để người dùng cất giữ an toàn từ trước.
-- **Issued recovery codes:** mã được phát hành theo quy trình xác minh và chuyển phát được quy định.
-- **Recovery contacts:** bên liên hệ được liên kết theo quy trình phục hồi.
-- **Lặp lại identity proofing:** thực hiện lại bước kiểm chứng danh tính đã áp dụng, khi thích hợp.
-- Những phương thức đặc thù khác có thể được tổ chức chấp nhận **theo đánh giá rủi ro và tài liệu hóa**.
+- **Saved recovery codes:** pre-issued codes stored safely by the user beforehand.
+- **Issued recovery codes:** codes issued under defined verification and delivery workflows.
+- **Recovery contacts:** trusted contacts linked under a recovery workflow.
+- **Repeated identity proofing:** re-performing applicable identity vetting when appropriate.
+- Other bespoke methods acceptable to an organization **based on risk assessment and documentation**.
 
-Không suy luận rằng **một email hoặc một mã SMS gửi tới số mới** luôn đủ để khôi phục mọi tài khoản. Yêu cầu kết hợp bằng chứng recovery **phụ thuộc AAL và lịch sử proofing**, phải đối chiếu điều khoản cụ thể của tiêu chuẩn và chính sách hệ thống.
+Never infer that **one email or one SMS code sent to a new number** always suffices to recover every account. Required combinations of recovery evidence **depend on AAL and proofing history** and must align with specific standard clauses and system policies.
 
-### 7.2. Quy trình recovery có thể quản trị
+### 7.2. Governable Recovery Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng không còn authenticator đủ mức"] --> B["Khởi tạo recovery qua kênh chính thức"]
-    B --> C["Áp chính sách recovery của tài khoản / AAL"]
-    C --> D{"Bằng chứng hợp lệ và đánh giá rủi ro đạt?"}
-    D -->|Không| E["Từ chối hoặc chuyển kiểm tra có giám sát"]
-    D -->|Có| F["Cho phép bind authenticator mới theo phạm vi"]
-    F --> G["Xác minh phương thức mới + thu hồi phương thức mất"]
-    G --> H["Thông báo độc lập, audit, rà soát phiên"]
+    A["User lacks sufficient-level authenticators"] --> B["Initiate recovery via official channel"]
+    B --> C["Apply account / AAL recovery policy"]
+    C --> D{"Valid evidence and risk check pass?"}
+    D -->|No| E["Reject or escalate to supervised review"]
+    D -->|Yes| F["Allow scoped binding of new authenticator"]
+    F --> G["Verify new method + revoke lost method"]
+    G --> H["Independent alert, audit, session review"]
 ~~~
 
-Khi recovery thành công, hệ thống cần xem đó là **sự kiện có rủi ro**, ghi nhận và thông báo. Không tự động nâng mọi phiên cũ lên mức bảo đảm cao chỉ vì tài khoản vừa vượt recovery.
+Upon successful recovery, the system must treat it as a **risky event**, log it, and notify. Never automatically elevate old sessions to high assurance just because the account completed recovery.
 
-### 7.3. Nhân viên hỗ trợ không được “cấp lại MFA” bằng thông tin dễ biết
+### 7.3. Support Staff Must Not "Re-Issue MFA" from Easily Known Details
 
-Tên, ngày sinh, địa chỉ, số nhân viên hoặc câu hỏi bí mật có thể bị lộ hoặc suy đoán. Một nhân viên hỗ trợ có thể bị **social engineering** để gỡ MFA rồi cho kẻ tấn công đăng ký TOTP của họ.
+Names, birth dates, addresses, employee IDs, or security questions can leak or be guessed. Support agents can fall victim to **social engineering** to strip MFA and let attackers enroll their own TOTP.
 
-Biện pháp cần có:
+Necessary measures:
 
-- Quy trình recovery được phê duyệt, không tùy nghi theo cảm tính.
-- Phân quyền nhân viên và phê duyệt bổ sung khi tài khoản nhạy cảm.
-- Kênh kiểm chứng đủ tin cậy, không dựa duy nhất vào kênh đã bị chiếm.
-- Thông báo thay authenticator, audit và khả năng điều tra/hủy liên kết sai.
-- Giới hạn thời gian và phạm vi credential/phiên được cấp trong recovery.
-- Không cung cấp secret OTP cũ hoặc QR provisioning cho nhân viên hỗ trợ.
+- Approved recovery workflows rather than ad-hoc discretion.
+- Staff authorization tiers and extra approval for sensitive accounts.
+- Sufficiently trustworthy verification channels, never relying solely on an already-compromised channel.
+- Alerts on authenticator changes, auditing, and ability to investigate/undo wrong bindings.
+- Time and scope limits on credentials/sessions issued during recovery.
+- Never expose old OTP secrets or provisioning QRs to support staff.
 
-## 8. Mất, đánh cắp hoặc nghi lộ thiết bị: thứ tự ứng phó khác chuyển máy bình thường
+## 8. Lost, Stolen, or Suspected-Exposed Devices: Different Order from Normal Migration
 
-**Nếu thiết bị vẫn do người dùng kiểm soát**, có thể thêm và thử authenticator mới trước khi thu hồi cái cũ. **Nếu thiết bị đã bị đánh cắp hoặc seed lộ**, ưu tiên giảm nguy cơ kẻ tấn công sử dụng nó.
+**If the device remains under user control**, add and test the new authenticator before revoking the old one. **If the device is stolen or the seed exposed**, prioritize cutting off attacker usage.
 
-### 8.1. Các bước ứng phó
+### 8.1. Response Steps
 
-1. **Báo sự cố qua kênh chính thức**, đánh giá thiết bị nào và dịch vụ nào có thể bị ảnh hưởng.
-2. **Bảo vệ tài khoản/phiên:** thu hồi những phiên đáng nghi, rà soát đổi mật khẩu nếu có nguy cơ bị lộ, kiểm tra thay đổi email/số/recovery.
-3. **Thu hồi authenticator mất/compromised tại các verifier liên quan.** Xóa từ xa thiết bị có thể hữu ích nhưng **không thay thế revocation phía dịch vụ**.
-4. **Kiểm tra nhà mạng** nếu là SIM/eSIM hoặc số nhận SMS/voice; xử lý SIM swap/number porting.
-5. **Dùng authenticator dự phòng hoặc recovery hợp lệ** để liên kết phương thức mới.
-6. **Rà soát audit:** đăng nhập lạ, lần đổi yếu tố, thêm recovery contact, thiết bị và giao dịch.
-7. **Thông báo và theo dõi** theo quy trình sự cố; cập nhật phương án dự phòng để tránh lặp lại.
+1. **Report incident via official channel**, assessing which devices and services may be affected.
+2. **Protect account/sessions:** revoke suspicious sessions, review password changes if exposure is possible, check email/phone/recovery changes.
+3. **Revoke lost/compromised authenticators at relevant verifiers.** Remote device wipes can help yet **never replace service-side revocation**.
+4. **Contact carrier** for SIM/eSIM or SMS/voice numbers; handle SIM swap / number porting.
+5. **Use backup authenticators or valid recovery** to bind a new method.
+6. **Audit review:** unfamiliar sign-ins, factor changes, added recovery contacts, devices, and transactions.
+7. **Notify and monitor** per incident workflow; update backup plans to prevent recurrence.
 
-Nếu nghi **seed TOTP đã bị sao chép**, chỉ đổi thiết bị hoặc xóa ứng dụng cũ **không đủ**. Phải tạo seed/credential mới tại dịch vụ và bảo đảm seed cũ không còn được verifier chấp nhận.
+If **TOTP seed cloning** is suspected, merely switching devices or deleting the old app **is insufficient**. Generate a new seed/credential at the service and ensure the old seed is rejected by the verifier.
 
-### 8.2. Sự khác biệt giữa hai kiểu mất mát
+### 8.2. Difference Between Two Types of Loss
 
-| Tình huống | Hướng ưu tiên |
+| Scenario | Priority Direction |
 |---|---|
-| Máy cũ bị hỏng nhưng không có dấu hiệu lộ secret | Dùng backup/recovery, bind mới, thu hồi cái cũ khi xác minh được |
-| Máy cũ bị đánh cắp, có nguy cơ mở khóa | Thu hồi thiết bị/credential và phiên đáng nghi sớm; điều tra |
-| QR export TOTP bị chụp | Coi seed có thể đã bị sao chép, rotate tại từng dịch vụ |
-| SIM swap chưa được giải quyết | Không gửi thêm OTP tới số có thể bị chiếm; dùng kênh độc lập |
-| Passkey sync account bị chiếm | Bảo vệ tài khoản sync, các thiết bị được tin cậy và credential tại RP; không chỉ thay PIN điện thoại |
-| Khóa bảo mật phần cứng bị mất | Thu hồi credential của khóa ở các RP; đăng ký khóa thay thế theo policy |
+| Old phone broken with no sign of secret exposure | Use backup/recovery, bind new, revoke old once verified |
+| Old phone stolen with risk of being unlocked | Revoke device/credentials and suspicious sessions early; investigate |
+| TOTP export QR photographed | Treat seed as potentially copied; rotate at each service |
+| Unresolved SIM swap | Stop sending OTPs to potentially hijacked number; use independent channel |
+| Passkey sync account compromised | Secure sync account, trusted devices, and RP credentials; not just phone PIN |
+| Hardware security key lost | Revoke key's credentials at RPs; enroll replacement key per policy |
 
-## 9. Yêu cầu cho hệ thống và đội vận hành
+## 9. Requirements for Systems and Operations Teams
 
-Một UI thân thiện không đủ; dịch vụ cần bảo vệ **đặc quyền thay authenticator** và khả năng kiểm toán.
+A friendly UI is not enough; services must protect **authenticator-modification privileges** and auditability.
 
-### 9.1. Mẫu quy tắc chính sách
+### 9.1. Sample Policy Rules
 
 ~~~text
-ĐẦU VÀO:
+INPUTS:
   account
   requested_change_type
   authentication_evidence
@@ -332,201 +332,200 @@ Một UI thân thiện không đủ; dịch vụ cần bảo vệ **đặc quy�
   device_and_session_risk
   recovery_state
 
-QUY TẮC:
-  1. Xác định tác vụ: thêm, thay, thu hồi, đổi số, phục hồi.
-  2. Yêu cầu xác thực đủ mức trước binding mới.
-  3. Kiểm tra rủi ro của phiên, thiết bị, SIM/porting và lịch sử thay đổi.
-  4. Chỉ cấp seed/credential mới qua kênh được bảo vệ.
-  5. Xác minh rằng authenticator mới thực sự dùng được.
-  6. Ghi nhận binding mới; thu hồi cái cũ theo trạng thái chuyển đổi.
-  7. Gửi thông báo độc lập và lưu audit.
-  8. Nếu không có authenticator đủ mức:
-       DÙNG recovery theo chính sách, KHÔNG tự bỏ MFA.
+RULES:
+  1. Identify operation: add, replace, revoke, change number, recover.
+  2. Require sufficient authentication before new binding.
+  3. Check session, device, SIM/porting, and change-history risks.
+  4. Issue new seed/credential only over a protected channel.
+  5. Verify the new authenticator actually works.
+  6. Record new binding; revoke old per transition state.
+  7. Send independent alert and save audit.
+  8. If no sufficient-level authenticator remains:
+       USE policy recovery, NEVER drop MFA automatically.
 ~~~
 
-Theo NIST SP 800-63B-4, khi **liên kết authenticator bổ sung sau enrollment**, CSP phải yêu cầu xác thực ở mức **thấp hơn giữa AAL cao nhất tài khoản hiện có và AAL cao nhất mà authenticator mới sẽ được dùng**. Cách diễn đạt này tránh trường hợp tài khoản mới chỉ có AAL1 bị yêu cầu thực hiện AAL2 vốn chưa khả thi để thêm phương thức AAL2 đầu tiên. Chính sách tổ chức có thể thêm kiểm soát theo rủi ro; không biến một phiên AAL1 thành bằng chứng AAL2.
+Under NIST SP 800-63B-4, when **binding an additional authenticator post-enrollment**, the CSP shall require authentication at **the lesser of the account's highest current AAL and the highest AAL at which the new authenticator will be used**. This avoids demanding AAL2 from an account currently capable only of AAL1 when adding its first AAL2 method. Organizational policies may add risk-based controls; never turn an AAL1 session into AAL2 evidence.
 
-### 9.2. Đảm bảo tính nhất quán khi thay đổi
+### 9.2. Ensuring Consistency During Changes
 
-Một lần thay MFA có nhiều bước và có thể lỗi giữa chừng. Ví dụ:
+An MFA change involves multiple steps and can fail midway. Examples:
 
-- Dịch vụ phát seed mới nhưng ứng dụng chưa quét được.
-- Người dùng xác minh mã mới nhưng backend chưa lưu binding.
-- Số mới xác minh được nhưng thông báo bảo mật không gửi được.
-- Seed cũ đã bị xóa trong lúc session đăng ký mới hết hạn.
-- Hai request đổi MFA chạy đồng thời, một request ghi đè request kia.
+- Service issues new seed yet app fails to scan.
+- User verifies new code yet backend fails to persist binding.
+- New number verifies yet security notification fails to send.
+- Old seed deleted while new enrollment session expired.
+- Two concurrent MFA-change requests overwrite each other.
 
-Thiết kế cần **quản lý trạng thái chuyển đổi rõ ràng**: pending → verified → active → revoked, có timeout, giới hạn thử, bảo vệ race condition, xử lý rollback hoặc hỗ trợ an toàn khi chuyển đổi thất bại. Đừng để hai phiên song song đều thay đổi credential mà không phát hiện xung đột.
+Design must **manage state transitions clearly**: pending -> verified -> active -> revoked, with timeouts, attempt limits, race protection, rollback handling, or safe assistance on failure. Never let two parallel sessions modify credentials without conflict detection.
 
-### 9.3. Bằng chứng và giám sát
+### 9.3. Evidence and Monitoring
 
-| Sự kiện | Nội dung tối thiểu cần theo dõi | Không nên lưu |
+| Event | Minimum Content to Track | Never Store |
 |---|---|---|
-| Khởi tạo đổi yếu tố | Tài khoản, thời điểm, loại thao tác, mức xác thực đã có | Mật khẩu/PIN/seed thô |
-| Binding mới | ID authenticator, phương thức, kết quả xác minh | QR provisioning, private key |
-| Đổi số | Trạng thái xác minh, tín hiệu SIM/porting, kết quả chính sách | OTP SMS/voice và số đầy đủ ở log công khai |
-| Thu hồi | Authenticator nào bị vô hiệu, ai thực hiện, lý do | Bí mật đủ để tái tạo authenticator |
-| Recovery | Phương thức recovery, trạng thái duyệt, thông báo | Recovery code nguyên văn |
-| Cảnh báo bất thường | Thiết bị lạ, nhiều lần thay liên tiếp, thay bằng kênh đáng ngờ | Dữ liệu nhận diện không cần thiết |
+| Change initiated | Account, timestamp, operation type, existing auth level | Passwords/PINs/raw seeds |
+| New binding | Authenticator ID, method, verification result | Provisioning QRs, private keys |
+| Number change | Verification status, SIM/porting signals, policy outcome | SMS/voice OTPs and full numbers in public logs |
+| Revocation | Which authenticator disabled, actor, reason | Secrets sufficient to recreate authenticator |
+| Recovery | Recovery method, approval status, notification | Plaintext recovery codes |
+| Anomaly alerts | Unfamiliar device, rapid sequential changes, suspicious channel | Unnecessary identifying PII |
 
-Cần giới hạn người xem log, chính sách retention và cơ chế phản ứng khi phát hiện binding trái phép. **Mã mới và seed dài hạn là bí mật**, không phải dữ liệu “debug” được phép đưa vào ticket.
+Restrict log viewers, apply retention policies, and maintain incident workflows when unauthorized binding is detected. **New codes and long-term seeds are secrets**, not "debug" data permitted in tickets.
 
-## 10. Những lỗi thiết kế phổ biến
+## 10. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why Dangerous | Fix |
 |---|---|---|
-| **Cho đổi MFA bằng session đang đăng nhập** | Cookie bị chiếm có thể đủ để chiếm luôn authenticator | Reauthentication/step-up đủ mức và kiểm soát rủi ro |
-| **Chỉ gửi mã tới số mới để xác minh quyền đổi số** | Kẻ biết mật khẩu có thể nhập số của chính mình | Xác thực chủ tài khoản trước, rồi xác minh điểm nhận mới |
-| **Xóa app cũ là xong migration** | Seed có thể vẫn ở backup, máy khác, ảnh QR | Rotate/revoke ở verifier nếu cần loại bỏ quyền cũ |
-| **Quét QR export qua email/chat** | Lộ secret dài hạn của nhiều tài khoản | Chuyển qua cơ chế được bảo vệ, không lưu bản sao tùy tiện |
-| **Đăng ký mới trước rồi bỏ qua bước thử** | Người dùng bị khóa nếu seed/credential mới không hoạt động | Xác minh authenticator mới qua verifier |
-| **Giữ số cũ và số mới cùng hoạt động vô hạn** | Mở thêm kênh chiếm mã không được quản lý | Chuyển trạng thái có giới hạn, thu hồi theo policy |
-| **Cho helpdesk xóa MFA khi biết ngày sinh** | Social engineering và dữ liệu cá nhân bị lộ | Recovery có kiểm chứng/phê duyệt, audit |
-| **Dùng email OTP như MFA thay thế mặc định** | Không phải OOB authenticator đăng nhập theo NIST | Phân biệt xác minh liên hệ/recovery với MFA |
-| **Không thông báo khi thêm authenticator** | Chủ tài khoản khó nhận ra chiếm đoạt | Thông báo độc lập với transaction binding |
-| **Đồng bộ app OTP nhưng không kiểm tra recovery cloud** | Tài khoản sync có thể là đường chiếm seed | Đánh giá mã hóa, bảo vệ sync/recovery, thiết bị tin cậy |
-| **Coi push trên máy mới là tự động liên kết** | Credential máy cũ có thể vẫn được tin | Kiểm tra danh sách binding, revoke cái cũ |
-| **Một phương thức dự phòng nằm cùng máy mất** | Mất cả primary và backup trong một sự cố | Đăng ký backup có sự độc lập phù hợp |
+| **Allowing MFA change via current logged-in session** | Stolen cookie suffices to hijack authenticators | Sufficient reauthentication/step-up and risk checks |
+| **Sending code only to new number to prove number change** | Attacker with password enters their own number | Authenticate account owner first, then verify new endpoint |
+| **Deleting old app completes migration** | Seed may remain in backups, other devices, QR photos | Rotate/revoke at verifier to cut off old access |
+| **Scanning export QR over email/chat** | Exposes long-term secrets across multiple accounts | Transfer via protected mechanism without arbitrary copies |
+| **Enrolling new first yet skipping test step** | Users locked out if new seed/credential fails | Verify new authenticator via verifier |
+| **Keeping old and new numbers active indefinitely** | Leaves an unmanaged code-interception channel | Time-bound state transition; revoke per policy |
+| **Letting helpdesk remove MFA upon knowing birth date** | Social engineering and exposed personal info | Verified/approved recovery, auditing |
+| **Using email OTP as default replacement MFA** | Not an NIST sign-in OOB authenticator | Distinguish contact/recovery verification from MFA |
+| **Not notifying when adding authenticators** | Account owner misses hijacks | Independent notification outside binding transaction |
+| **Syncing OTP app without checking cloud recovery** | Sync account becomes seed-takeover path | Evaluate encryption, sync/recovery security, trusted devices |
+| **Assuming push on new phone auto-binds** | Old device credential may still be trusted | Inspect binding list, revoke old one |
+| **Placing backup method on the same lost device** | Both primary and backup lost in one incident | Enroll backup with genuine independence |
 
-## 11. Hướng dẫn cho người dùng và helpdesk theo từng tình huống
+## 11. Guidance for Users and Helpdesk by Scenario
 
-### 11.1. Người dùng còn thiết bị cũ, muốn đổi app OTP
+### 11.1. User Still Has Old Device, Wants to Switch OTP App
 
-- Xác minh mình đang thao tác **trong dịch vụ chính thức**.
-- Kiểm tra app mới hỗ trợ chuyển dữ liệu nào và nguy cơ seed được sao chép.
-- Nếu dịch vụ hỗ trợ rotate TOTP, chọn đăng ký seed mới và kiểm tra mã từ máy mới.
-- Xác nhận đã có phương thức dự phòng không cùng điểm lỗi.
-- Thu hồi authenticator cũ ở dịch vụ khi cần, rồi mới xóa dữ liệu trên máy cũ.
+- Confirm operating **inside the official service**.
+- Check what data transfer the new app supports and risks of seed copying.
+- If the service supports TOTP rotation, enroll a new seed and verify codes from the new phone.
+- Confirm an independent backup method exists without the same single point of failure.
+- Revoke the old authenticator at the service when needed, then wipe data on the old phone.
 
-**Helpdesk nên hỏi:** “Bạn còn thiết bị cũ và có thể xác thực đủ mức không?”; không yêu cầu người dùng gửi ảnh QR, mã OTP còn hiệu lực hoặc seed.
+**Helpdesk should ask:** "Do you still have your old device and can you authenticate sufficiently?" Never ask users to send QR images, live OTPs, or seeds.
 
-### 11.2. Người dùng đổi số, còn authenticator khác
+### 11.2. User Changes Phone Number While Holding Another Authenticator
 
-- Dùng authenticator đã liên kết để tái xác thực.
-- Yêu cầu thay số qua chức năng chính thức; kiểm tra số mới và các cảnh báo rủi ro.
-- Nhận thông báo thay số ở kênh độc lập.
-- Kiểm tra số cũ đã ngừng nhận mã cho tài khoản và các thiết bị lạ.
-- Nếu hệ thống thông báo dấu hiệu SIM swap/porting đáng ngờ, giải quyết trước khi giao dịch giá trị cao.
+- Use the bound authenticator to reauthenticate.
+- Request number change via the official feature; verify new number and risk alerts.
+- Receive number-change notice on an independent channel.
+- Confirm the old number stopped receiving codes for the account and unfamiliar devices.
+- If suspicious SIM swap/porting signals appear, resolve prior to high-value transactions.
 
-**Helpdesk không nên** chấp nhận chỉ mã tới số mới hoặc thông tin cá nhân công khai làm bằng chứng đủ quyền đổi MFA.
+**Helpdesk must never** accept solely a code at the new number or public personal info as proof of authority to change MFA.
 
-### 11.3. Người dùng mất máy hoặc mất số
+### 11.3. User Loses Device or Number
 
-- Chặn việc dùng phương thức bị mất khi có nguy cơ chiếm đoạt.
-- Sử dụng authenticator dự phòng đã liên kết hoặc quy trình recovery do dịch vụ cung cấp.
-- Sau khi được xác minh, đăng ký phương thức mới và thu hồi phương thức cũ.
-- Xem lại những phiên, thay đổi quyền và thông tin liên hệ gần thời điểm mất.
-- Cấp lại/đánh giá mã recovery theo chính sách khi chúng có thể đã bị lộ.
+- Block usage of the lost method when takeover risk exists.
+- Use a bound backup authenticator or service-provided recovery workflow.
+- Once verified, enroll a new method and revoke the old one.
+- Review sessions, permission changes, and contact details around loss time.
+- Reissue/evaluate recovery codes per policy if possibly exposed.
 
-### 11.4. Người dùng đang chuyển nhiều tài khoản
+### 11.4. User Migrating Multiple Accounts
 
-**Không coi việc mã của một dịch vụ hoạt động là bằng chứng mọi dịch vụ khác đã chuyển.** Mỗi nhà cung cấp duy trì seed/credential độc lập. Tạo **danh sách tên dịch vụ, trạng thái chuyển và kết quả thử đăng nhập**, tuyệt đối không ghi seed, mã QR hay recovery codes vào bảng theo dõi.
+**Never treat one service's working code as proof every other service has migrated.** Each provider maintains independent seeds/credentials. Keep a **tracking list of service names, migration status, and sign-in test results**, never writing seeds, QR codes, or recovery codes into the tracking sheet.
 
-## 12. Khả năng tiếp cận và quyền riêng tư
+## 12. Accessibility and Privacy
 
-Một quy trình thay thiết bị an toàn phải hữu dụng trong đời thực:
+A secure device-replacement workflow must work in real life:
 
-- Người dùng không còn điện thoại hoặc không có sóng cần **đường khôi phục thích hợp**, không bị bắt buộc nhận SMS ở số đã mất.
-- Người dùng khuyết tật cần giao diện hỗ trợ screen reader, chữ rõ, thao tác đủ thời gian và phương thức không phụ thuộc duy nhất sinh trắc.
-- Người dùng không sở hữu smartphone cần lựa chọn phù hợp như khóa bảo mật, token tương thích hoặc phương thức khác đạt mức bảo đảm được yêu cầu.
-- Số điện thoại, lịch sử thiết bị và hành vi đổi authenticator là **dữ liệu cá nhân**; cần giới hạn thu thập, quyền truy cập và retention.
-- Thông báo thay đổi phải dễ nhận biết nhưng **không tiết lộ seed, mã recovery hoặc toàn bộ thông tin nhạy cảm** qua kênh không bảo vệ.
-- Người dùng có quyền kiểm tra và quản lý các authenticator đã liên kết trong phạm vi chính sách; không được đặt cơ chế xóa tài khoản/thu hồi quá khó khiến họ bỏ mặc thiết bị cũ.
+- Users without a phone or cellular signal need **suitable recovery paths**, never forced to receive SMS on a lost number.
+- Users with disabilities need screen-reader-friendly UIs, clear text, adequate time, and methods not dependent solely on biometrics.
+- Users without smartphones need fitting options such as security keys, compatible tokens, or other methods meeting required assurance.
+- Phone numbers, device history, and authenticator-change behavior are **personal data**; limit collection, access rights, and retention.
+- Change notifications must be recognizable yet **never expose seeds, recovery codes, or full sensitive details** over unprotected channels.
+- Users have the right to inspect and manage bound authenticators within policy; never make account deletion/revocation so hard that users abandon old devices unmanaged.
 
-**Tính khả dụng và bảo mật không phải lựa chọn loại trừ nhau.** Cơ chế dự phòng tốt nên giúp người dùng hợp lệ không mất tài khoản mà không tạo một đường thay yếu tố quá dễ cho kẻ tấn công.
+**Usability and security are not mutually exclusive.** Good backup mechanisms help legitimate users keep accounts without creating easy factor-swap paths for attackers.
 
-## 13. Ma trận kiểm thử nghiệm thu vòng đời MFA
+## 13. MFA Lifecycle Acceptance Test Matrix
 
-| Mã | Tình huống kiểm thử | Kết quả cần |
+| Code | Test Scenario | Required Result |
 |---|---|---|
-| T01 | Người dùng có TOTP cũ hợp lệ, đăng ký seed mới | Yêu cầu xác thực đủ mức; seed mới phải được chứng minh hoạt động |
-| T02 | Đăng ký TOTP mới nhưng chưa xác minh mã | Không kích hoạt hoàn tất hoặc thu hồi seed cũ quá sớm |
-| T03 | Seed cũ đã được revoke sau chuyển | Mã từ seed cũ bị từ chối |
-| T04 | Export/import cùng TOTP seed sang hai máy | Hiểu đó là **hai bản sao cùng secret**, không phải hai yếu tố độc lập |
-| T05 | Ảnh QR export bị lộ trong lab | Xử lý như nguy cơ lộ seed, rotate/revoke phù hợp |
-| T06 | Chuyển HOTP nhưng counter bị lệch | Không chấp nhận cửa sổ vô hạn; xử lý resync có kiểm soát |
-| T07 | Người dùng đổi số nhận SMS khi còn phương thức đủ mạnh | Tái xác thực trước binding; xác minh số mới |
-| T08 | Chỉ biết mật khẩu và số mới muốn đổi MFA | Không mặc định được quyền thay authenticator bảo vệ tài khoản |
-| T09 | Thay số có tín hiệu SIM swap hoặc number porting bất thường | Kiểm soát rủi ro tăng cường hoặc dừng theo policy |
-| T10 | Số cũ bị thu hồi, hệ thống gửi mã thử tới số cũ | Không coi số cũ là authenticator còn hợp lệ |
-| T11 | User đổi máy, push app mới cài nhưng chưa liên kết | Không nhận phê duyệt từ thiết bị mới khi chưa bind |
-| T12 | Thiết bị push cũ đã bị revoke | Không thể tiếp tục duyệt yêu cầu |
-| T13 | Passkey đồng bộ được dùng trên máy mới | Đánh giá trạng thái credential/UV và chính sách AAL, không mặc nhiên AAL3 |
-| T14 | Passkey device-bound cũ bị mất | Credential cũ bị revoke tại RP, credential mới qua binding/recovery |
-| T15 | Người dùng mất toàn bộ authenticator | Chỉ có recovery theo chính sách; không có password-only bypass mặc định |
-| T16 | Helpdesk cố gỡ MFA bằng thông tin dễ đoán | Từ chối và ghi nhận thao tác |
-| T17 | Một phiên bị đánh cắp yêu cầu thêm TOTP của attacker | Reauthentication/risk controls chặn đường chiếm tài khoản |
-| T18 | Hai request đổi authenticator chạy đồng thời | Trạng thái không bị ghi đè trái phép; audit rõ lần thay đổi |
-| T19 | Thay authenticator thành công | Chủ tài khoản nhận **thông báo độc lập** với transaction |
-| T20 | Mất thiết bị đã có bằng chứng compromise | Thu hồi credential, rà soát phiên và điều tra trước khi coi hoàn tất |
-| T21 | User không có smartphone hoặc không dùng được sinh trắc | Có quy trình thay thế phù hợp và đủ mức bảo đảm |
-| T22 | Nhân viên hỗ trợ xem log thao tác chuyển OTP | Không tìm thấy seed, QR, OTP hay recovery code nguyên văn |
+| T01 | User with valid old TOTP enrolls new seed | Requires sufficient authentication; new seed must be proven functional |
+| T02 | New TOTP enrolled yet code unverified | Does not finish activation or revoke old seed prematurely |
+| T03 | Old seed revoked post-switch | Codes from old seed rejected |
+| T04 | Export/import same TOTP seed across two devices | Recognized as **two copies of one secret**, not two independent factors |
+| T05 | Export QR screenshot leaked in lab | Handled as seed-exposure risk; rotated/revoked appropriately |
+| T06 | Migrated HOTP with counter drift | Rejects unbounded windows; handles resync cleanly |
+| T07 | User changes SMS number while holding strong method | Reauthenticates prior to binding; verifies new number |
+| T08 | Knows only password and new number, tries changing MFA | Denied automatic authority to replace protecting authenticator |
+| T09 | Number change shows SIM swap or unusual porting signal | Escalates risk controls or halts per policy |
+| T10 | Old number revoked; test code triggered toward old number | Old number no longer treated as valid authenticator |
+| T11 | User switches phone, installs push app unlinked | New device cannot approve before binding |
+| T12 | Old push device revoked | Cannot continue approving requests |
+| T13 | Synced passkey used on new device | Evaluates credential/UV state and AAL policy; never assumes AAL3 |
+| T14 | Old device-bound passkey lost | Old credential revoked at RP; new credential via binding/recovery |
+| T15 | User loses all authenticators | Routed strictly via policy recovery; no default password-only bypass |
+| T16 | Helpdesk tries removing MFA using guessable info | Denied and logged |
+| T17 | Stolen session attempts adding attacker's TOTP | Reauthentication/risk controls block takeover path |
+| T18 | Two concurrent authenticator-change requests | State not illegally overwritten; changes cleanly audited |
+| T19 | Authenticator replaced successfully | Account owner receives **notification independent** of transaction |
+| T20 | Lost device with evidence of compromise | Revoke credentials, audit sessions, investigate before marking resolved |
+| T21 | User lacks smartphone or cannot use biometrics | Suitable alternative workflow exists meeting required assurance |
+| T22 | Support staff views OTP migration logs | Zero plaintext seeds, QRs, OTPs, or recovery codes found |
 
-**Chỉ kiểm thử trong môi trường được ủy quyền**, sử dụng tài khoản, số thử và secret giả. Không gửi mã thật hoặc bản sao dữ liệu xác thực của người khác vào hệ thống báo lỗi/ticket.
+**Test only in authorized environments**, using dummy accounts, test numbers, and fake secrets. Never submit real codes or others' authentication data into bug trackers/tickets.
 
-### 13.1. Bằng chứng phải có khi nghiệm thu
+### 13.1. Evidence Required at Acceptance
 
-1. Chính sách yêu cầu AAL khi **thêm/thay/gỡ authenticator**.
-2. Sơ đồ và state machine cho pending/verified/active/revoked.
-3. Bằng chứng xác thực lại, đánh giá rủi ro và kết quả xác minh phương thức mới.
-4. Bằng chứng thiết bị/seed cũ không còn được phép khi đã thu hồi.
-5. Log thông báo độc lập, phản hồi khi người dùng báo thay đổi trái phép.
-6. Trường hợp recovery, người phê duyệt và bằng chứng đủ theo chính sách.
-7. Ràng buộc privacy, quyền xem log, thời hạn lưu dữ liệu và xử lý sự cố.
-8. Kiểm thử accessibility và phương thức dự phòng thực tế.
+1. Policy specifying required AAL when **adding/replacing/removing authenticators**.
+2. Diagrams and state machine for pending/verified/active/revoked.
+3. Proof of reauthentication, risk evaluation, and new-method verification results.
+4. Proof old devices/seeds are disallowed once revoked.
+5. Independent notification logs and responses when users report unauthorized changes.
+6. Recovery cases, approvers, and evidence meeting policy.
+7. Privacy constraints, log viewing permissions, data retention, and incident handling.
+8. Usability testing of accessibility and actual backup methods.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-### Tình huống A — “Tôi xóa ứng dụng trên máy cũ rồi”
+### Scenario A — "I Deleted the App on My Old Phone"
 
-Người dùng chuyển TOTP sang điện thoại mới bằng chức năng export/import. Mã tạo trên máy mới hoạt động. Người dùng xóa app trên máy cũ, sau đó bán điện thoại.
+A user moves TOTP to a new phone via export/import. Codes on the new phone work. The user deletes the app on the old phone, then sells the phone.
 
-**Phân tích:** nếu cùng seed đã được sao chép, verifier vẫn chấp nhận mã từ secret đó. Xóa app trên máy cũ có thể giảm rủi ro nếu xóa an toàn, nhưng không chứng minh seed không còn trong backup/ảnh QR. Nếu cần thu hồi quyền máy cũ hoặc nghi dữ liệu đã lộ, phải **rotate secret tại từng dịch vụ**, xác minh seed mới và revoke seed cũ.
+**Analysis:** if the same seed was copied, the verifier still accepts codes from that secret. Deleting the app on the old phone reduces risk if wiped safely, yet does not prove the seed is absent from backups/QR photos. To revoke the old phone's capability or if exposure is suspected, **rotate secrets at each service**, verify the new seed, and revoke the old seed.
 
-### Tình huống B — “Tôi đổi số, gửi mã tới số mới cho tôi”
+### Scenario B — "I Changed Numbers, Send the Code to My New Number"
 
-Người yêu cầu cung cấp mật khẩu tài khoản và số điện thoại mới, đề nghị hệ thống gửi một mã tới số mới để “xác minh danh tính”, trong khi số cũ đã mất.
+A requester supplies the account password and a new phone number, asking to send a code to the new number to "verify identity," claiming the old number is lost.
 
-**Phân tích:** mã gửi số mới chỉ xác minh quyền nhận tại điểm mới; chưa chứng minh được quyền thay authenticator của tài khoản. Cần **recovery đúng chính sách** hoặc xác thực bằng authenticator khác đã liên kết. Không tự chuyển thành password + SMS mới.
+**Analysis:** a code sent to the new number proves receipt only at the new endpoint; it does not prove authority to change the account's authenticator. Require **policy recovery** or authentication with another bound authenticator. Never automatically turn into password + new SMS.
 
-### Tình huống C — Mất điện thoại có app push và TOTP
+### Scenario C — Losing a Phone Holding Both Push App and TOTP
 
-Cùng một điện thoại chứa push MFA và app TOTP; người dùng không có backup authenticator.
+The same phone holds push MFA and a TOTP app; the user has no backup authenticator.
 
-**Phân tích:** dù có hai ứng dụng, **điểm lỗi chung là một thiết bị**. Cần recovery hợp lệ, rà soát nguy cơ chiếm tài khoản và cấp lại cả hai binding. Phòng ngừa: đăng ký phương thức dự phòng không phụ thuộc cùng thiết bị trước khi mất.
+**Analysis:** despite two apps, **the single point of failure is one device**. Valid recovery, account takeover review, and re-enrolling both bindings are needed. Prevention: enroll a backup method independent of the same device before loss occurs.
 
-### Tình huống D — Thay SIM không đổi số nhưng tài khoản đăng nhập lạ
+### Scenario D — SIM Swap Without Number Change Yet Unfamiliar Login
 
-Người dùng đang dùng SMS OTP, phát hiện mất sóng bất ngờ và phiên đăng nhập lạ. Nhà mạng xác nhận SIM vừa được cấp lại.
+An SMS OTP user notices sudden signal loss and an unfamiliar login session. The carrier confirms a SIM was just reissued.
 
-**Phân tích:** đây có thể là **SIM swap**; không chỉ là “gửi lại OTP” hay chờ mã cũ hết hạn. Cần xử lý tài khoản/phiên, liên hệ nhà mạng, thu hồi hoặc tạm dừng kênh SMS có nguy cơ và chuyển sang authenticator độc lập, kiểm tra số và giao dịch thay đổi.
+**Analysis:** this may be a **SIM swap**; do not merely "resend OTP" or wait for the old code to expire. Handle account/sessions, contact carrier, revoke or suspend the at-risk SMS channel, switch to an independent authenticator, and audit number/transaction changes.
 
-### Tình huống E — Nhân viên hỗ trợ đổi MFA để “giúp nhanh”
+### Scenario E — Support Staff Swaps MFA as a "Quick Favor"
 
-Một người tự xưng là quản lý gọi helpdesk yêu cầu gỡ MFA của nhân viên, cung cấp mã nhân viên, địa chỉ và tên phòng ban.
+Someone claiming to be a manager calls helpdesk asking to remove an employee's MFA, supplying employee ID, address, and department name.
 
-**Phân tích:** thông tin có thể bị lộ; chức vụ được tuyên bố không phải bằng chứng xác thực. Support phải dùng **quy trình phê duyệt/recovery có kiểm chứng**, lưu audit và thông báo cho tài khoản liên quan. Không mở ngoại lệ bằng cảm tính.
+**Analysis:** details can be leaked; claimed job titles are not authentication proof. Support must use **verified approval/recovery workflows**, save audit trails, and alert the relevant account. Never grant ad-hoc exceptions.
 
-## 15. Tổng kết và tài liệu chính thức
+## 15. Summary and Official References
 
-**Thay thiết bị không đồng nghĩa thay authenticator; chuyển ứng dụng TOTP có thể chỉ sao chép seed; đổi số nhận OTP thực chất là binding một điểm nhận mới.** Điều quan trọng nhất là dịch vụ có thể trả lời:
+**Replacing a device does not equal replacing an authenticator; transferring a TOTP app may only copy the seed; changing an OTP phone number is actually binding a new receiving endpoint.** Above all, the service must answer:
 
-- Ai đã chứng minh quyền thay đổi?
-- Authenticator mới đã được kiểm chứng hoạt động chưa?
-- Authenticator cũ còn được verifier chấp nhận hay đã thu hồi?
-- Có bản sao seed/credential nào nằm ngoài kiểm soát?
-- Nếu mất phương thức cũ, recovery có đủ bảo đảm?
-- Người dùng có nhận được thông báo độc lập và có thể phản hồi sự cố không?
+- Who proved authority to change?
+- Has the new authenticator been verified to work?
+- Is the old authenticator still accepted by the verifier or revoked?
+- Are any copies of seeds/credentials outside control?
+- If the old method is lost, does recovery provide sufficient assurance?
+- Did the user receive an independent alert and can they report incidents?
 
-Một quy trình tốt **xác thực trước, bind mới an toàn, thử hoạt động, thu hồi đúng thời điểm, thông báo và audit**. Khi nghi bị xâm phạm, ưu tiên thu hồi và điều tra thay vì cố hoàn tất một cuộc chuyển đổi thông thường.
+A sound workflow **authenticates first, binds new safely, tests operation, revokes on time, notifies, and audits**. When compromise is suspected, prioritize revocation and investigation over forcing a normal migration to finish.
 
-**Nguồn tham khảo chính thức:**
+**Official references:**
 
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): binding, renewal, compromise, loss, revocation và account recovery.
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP, OOB và quy định PSTN về thay số nhận mã.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): yêu cầu AAL và phương pháp xác thực phù hợp.
-- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): credential đồng bộ, bảo vệ khóa và các giới hạn AAL.
-- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): cơ chế TOTP theo thời gian và secret dùng chung.
-- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): cơ chế HOTP theo bộ đếm, đồng bộ và chống đoán thử.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): khuyến nghị thay MFA factors, recovery và thông báo.
-
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): binding, renewal, compromise, loss, revocation, and account recovery.
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP, OOB, and PSTN rules for changing code-receiving numbers.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL requirements and suitable authentication methods.
+- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): synced credentials, key protection, and AAL limitations.
+- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): time-based TOTP mechanism and shared secrets.
+- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): counter-based HOTP mechanism, synchronization, and anti-guessing.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): recommendations on replacing MFA factors, recovery, and notifications.

@@ -1,97 +1,97 @@
-# Credential trong memory
+# Credentials in memory
 
-**Credential trong memory** là bí mật hoặc bằng chứng xác thực đang được nạp vào bộ nhớ của một tiến trình để ứng dụng có thể xử lý, xác minh, ký, giải mã hoặc gửi request. Chúng có thể gồm password vừa nhập, access token, refresh token, session cookie, API key, client secret, TOTP seed, private key, recovery code hoặc khóa dẫn xuất. Dữ liệu có thể chỉ tồn tại trong thời gian ngắn, nhưng trong khoảng đó nó có thể xuất hiện ở heap, stack, native buffer, thư viện TLS, runtime, log hoặc bản sao do hệ điều hành tạo ra.
+**Credentials in memory** are secrets or authentication proofs loaded into a process's memory so the application can process, verify, sign, decrypt, or send requests. They can include freshly entered passwords, access tokens, refresh tokens, session cookies, API keys, client secrets, TOTP seeds, private keys, recovery codes, or derived keys. Data may live only briefly, yet during that window it can appear in the heap, stack, native buffers, TLS libraries, runtimes, logs, or OS-created copies.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu nguyên lý xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity linking và account recovery. Quản lý credential trong memory là một phần của vòng đời xác thực: ứng dụng cần đưa bí mật vào đúng thành phần, dùng đúng mục đích, giới hạn thời gian tồn tại, tránh sao chép không cần thiết và loại bỏ dữ liệu nhạy cảm ở nơi ứng dụng kiểm soát được.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Managing credentials in memory is part of the authentication lifecycle: applications must route secrets into the right components, use them only for intended purposes, bound their lifetimes, avoid unnecessary copies, and clear sensitive data wherever controlled by the app.
 
-Điểm cốt lõi: **mã hóa khi lưu trữ không bảo vệ bí mật khỏi một tiến trình đã được phép giải mã và đang sử dụng nó**. Keychain, Keystore, secret manager hoặc KMS giúp bảo vệ credential khi nghỉ và kiểm soát việc sử dụng; khi secret được nạp vào process, vẫn cần sandbox, least privilege, bảo vệ memory, kiểm soát debugger/dump, redaction và thiết kế giảm thời gian phơi lộ.
+Core takeaway: **encryption at rest does not protect a secret from a process authorized to decrypt and actively use it**. Keychain, Keystore, secret managers, or KMS protect credentials at rest and gate access; once a secret enters a process, you still need sandboxing, least privilege, memory protections, debugger/dump controls, redaction, and designs that shrink exposure windows.
 
-## 1. Credential trong memory là gì?
+## 1. What are credentials in memory?
 
-Credential là dữ liệu hoặc vật thể mật mã dùng để chứng minh danh tính hay quyền kiểm soát. Khi ứng dụng thực hiện authentication, credential thường phải đi qua một số vùng memory để được đọc, biến đổi hoặc gửi tới thành phần khác.
+A credential is data or a cryptographic artifact used to prove identity or control. When an application performs authentication, credentials typically pass through several memory regions to be read, transformed, or transmitted to another component.
 
-Ví dụ:
-- Người dùng nhập password vào form; UI framework và ứng dụng giữ nội dung trong memory trước khi gửi qua TLS.
-- API client đọc access token từ secure storage rồi đặt vào Authorization header.
-- Backend lấy client secret để xác thực với token endpoint.
-- Service dùng private key để ký client assertion hoặc ký request.
-- Authenticator đọc TOTP seed để tạo mã một lần.
-- TLS library dùng traffic key trong quá trình mã hóa dữ liệu.
-- Ứng dụng giải mã refresh token hoặc khóa dữ liệu local để thực hiện thao tác.
+Examples:
+- A user types a password into a form; the UI framework and app hold the contents in memory before sending over TLS.
+- An API client reads an access token from secure storage and places it in an `Authorization` header.
+- A backend retrieves a client secret to authenticate at a token endpoint.
+- A service uses a private key to sign a client assertion or HTTP request.
+- An authenticator reads a TOTP seed to generate a one-time code.
+- A TLS library uses traffic keys while encrypting data.
+- An application decrypts a refresh token or local data key to perform an operation.
 
-Credential có thể là plaintext, ciphertext, key handle hoặc reference. Certificate công khai thường không cần bí mật; private key tương ứng thì phải được bảo vệ.
+Credentials may take the form of plaintext, ciphertext, key handles, or references. Public certificates generally do not require secrecy; corresponding private keys must be protected.
 
-### 1.1. Phân biệt secret, identifier và key handle
+### 1.1. Distinguishing secrets, identifiers, and key handles
 
-| Loại dữ liệu | Ví dụ | Có cần giữ bí mật? |
+| Data type | Examples | Needs secrecy? |
 | --- | --- | --- |
-| **Secret credential** | Password, API key, client secret, TOTP seed, bearer token. | Có. Ai lấy được có thể xác thực hoặc truy cập. |
-| **Private key** | Khóa ký client assertion, khóa mTLS. | Có. Cần bảo vệ quyền sử dụng và khả năng export. |
-| **Public key/certificate** | Public key, certificate chain. | Thường không cần bí mật; cần bảo vệ tính toàn vẹn và nguồn gốc. |
-| **Identifier** | Client ID, key ID, certificate serial, account ID. | Thường không phải secret; vẫn có thể nhạy cảm về quyền riêng tư. |
-| **Key handle/reference** | Handle của Keychain, Keystore, HSM hoặc KMS. | Không nhất thiết là secret độc lập; phải kiểm soát quyền truy cập. |
-| **Derived key** | Khóa dẫn xuất từ password hoặc master key. | Có. Cần giới hạn scope, thời gian và nơi sử dụng. |
+| **Secret credential** | Password, API key, client secret, TOTP seed, bearer token. | Yes. Anyone obtaining it can authenticate or gain access. |
+| **Private key** | Client assertion signing key, mTLS key. | Yes. Usage permissions and exportability must be protected. |
+| **Public key/certificate** | Public key, certificate chain. | Usually no secrecy needed; integrity and provenance must be protected. |
+| **Identifier** | Client ID, key ID, certificate serial, account ID. | Usually not a secret; may still carry privacy sensitivity. |
+| **Key handle/reference** | Handle from Keychain, Keystore, HSM, or KMS. | Not necessarily an independent secret; access rights must be controlled. |
+| **Derived key** | Key derived from a password or master key. | Yes. Scope, lifetime, and usage location must be restricted. |
 
-Key handle không làm lộ private key nếu hệ thống bảo đảm thao tác diễn ra trong keystore. Tuy nhiên, tiến trình có handle vẫn có thể yêu cầu ký hoặc giải mã nếu policy cho phép. Cần kiểm tra quyền sử dụng, caller identity và user-presence requirement, không chỉ kiểm tra key có export được hay không.
+A key handle does not reveal the private key if the system keeps operations inside the keystore. Still, a process holding the handle can request signing or decryption if policy permits. You must enforce usage permissions, caller identity, and user-presence requirements—not merely whether the key is exportable.
 
 ### 1.2. Memory exposure window
 
-Khoảng thời gian secret tồn tại trong memory được gọi là exposure window. Càng nhiều bản sao và càng lâu tồn tại, cơ hội bị lộ càng lớn.
+The duration a secret resides in memory is called the exposure window. The more copies made and the longer they persist, the higher the chance of exposure.
 
-Một luồng password có thể đi qua:
-1. Keyboard/IME hoặc password manager.
-2. UI component và application object.
-3. Serialization/request buffer.
-4. TLS library và socket buffer.
+A password flow may pass through:
+1. Keyboard/IME or password manager.
+2. UI components and application objects.
+3. Serialization/request buffers.
+4. TLS library and socket buffers.
 5. Server request parser.
-6. Authentication service và password verifier.
-7. Log/error/telemetry nếu xử lý sai.
+6. Authentication service and password verifier.
+7. Logs/errors/telemetry if mishandled.
 
-Không phải mọi tầng đều giữ một bản sao rõ ràng; chi tiết phụ thuộc platform và runtime. Mục tiêu là giảm các lần copy, tránh lưu trữ ngoài ý muốn và xóa dữ liệu ở nơi ứng dụng kiểm soát được.
+Not every layer holds an obvious copy; specifics depend on platform and runtime. The objective is to reduce copies, prevent unintended persistence, and clear data in regions controlled by the application.
 
-## 2. Vì sao memory là ranh giới bảo mật?
+## 2. Why is memory a security boundary?
 
-Khi credential được nạp vào memory, biện pháp at-rest không còn là lớp duy nhất. Attacker có thể nhắm vào process, runtime, thiết bị hoặc quyền quản trị hệ điều hành.
+Once a credential is loaded into memory, at-rest controls are no longer the sole defense. Attackers may target the process, runtime, device, or OS administrative privileges.
 
-Các đường phơi lộ thường gặp:
-- Process memory read bởi debugger, malware hoặc process có quyền cao.
-- Core dump, crash dump, heap dump hoặc diagnostic snapshot.
-- Log, trace, exception, analytics và telemetry.
-- Swap, hibernation image hoặc pagefile không được bảo vệ.
-- Memory disclosure do buffer overflow, use-after-free hoặc out-of-bounds read.
-- Runtime instrumentation, dynamic hooking hoặc code injection.
-- Plugin hoặc thư viện bên thứ ba có quyền chạy trong cùng process.
-- Backup hoặc snapshot máy ảo chứa memory state.
-- Side-channel hoặc timing behavior tiết lộ thông tin gián tiếp.
+Common exposure vectors:
+- Process memory read by debuggers, malware, or privileged processes.
+- Core dumps, crash dumps, heap dumps, or diagnostic snapshots.
+- Logs, traces, exceptions, analytics, and telemetry.
+- Unprotected swap, hibernation images, or pagefiles.
+- Memory disclosure bugs such as buffer overflows, use-after-free, or out-of-bounds reads.
+- Runtime instrumentation, dynamic hooking, or code injection.
+- Third-party plugins or libraries executing inside the same process.
+- VM backups or snapshots capturing memory state.
+- Side-channel or timing behaviors leaking indirect information.
 
-Không phải mọi threat model đều cần chống attacker có quyền root/kernel hoặc hypervisor. Hãy xác định attacker, quyền họ có, dữ liệu cần bảo vệ và thời gian credential có giá trị trước khi chọn biện pháp.
+Not every threat model must defeat root/kernel or hypervisor attackers. Identify who the attacker is, what privileges they hold, what data needs protection, and how long the credential stays valuable before picking controls.
 
-## 3. Các vùng memory có thể chứa credential
+## 3. Memory regions that can hold credentials
 
-Một ứng dụng không chỉ có một vùng nhớ duy nhất. Secret có thể đi qua nhiều loại storage trong process và hệ thống.
+An application does not use a single flat memory area. Secrets can traverse multiple storage layers within a process and OS.
 
-### 3.1. Stack và heap
+### 3.1. Stack and heap
 
-- **Stack** thường chứa biến cục bộ, tham số, địa chỉ trả về và dữ liệu tạm của lời gọi hàm. Secret được truyền qua nhiều hàm có thể xuất hiện trong stack frame hoặc register.
-- **Heap** thường chứa object có vòng đời động như String, byte array, request object, token model hoặc buffer. Runtime có thể di chuyển hoặc thu gom object theo cơ chế riêng.
+- **Stack** typically holds local variables, parameters, return addresses, and temporary call data. Secrets passed across many functions can appear in stack frames or registers.
+- **Heap** typically holds dynamically allocated objects like `String`, byte arrays, request objects, token models, or buffers. Runtimes move or reclaim objects using their own mechanisms.
 
-Đặt secret trên stack không tự động an toàn hơn heap. Cả hai đều có thể xuất hiện trong dump hoặc bị đọc bởi attacker đủ quyền.
+Placing a secret on the stack is not automatically safer than the heap. Both can show up in dumps or be read by attackers with sufficient privileges.
 
-### 3.2. Native memory và thư viện hệ thống
+### 3.2. Native memory and system libraries
 
-Ứng dụng Java, Kotlin, Swift hoặc JavaScript có thể gọi native code. TLS, compression, crypto provider, database driver và hệ điều hành có thể cấp buffer riêng. Xóa object cấp ứng dụng không bảo đảm bản sao trong native library đã bị xóa.
+Java, Kotlin, Swift, or JavaScript apps often call native code. TLS stacks, compression libraries, crypto providers, database drivers, and OS layers allocate their own buffers. Clearing an application-level object does not guarantee copies inside native libraries are wiped.
 
-Khi đánh giá đường đi của credential, cần xem cả managed object, runtime heap, JNI/FFI bridge, native allocation, TLS/socket buffer, crypto provider và IPC message.
+When tracing a credential's path, examine managed objects, runtime heaps, JNI/FFI bridges, native allocations, TLS/socket buffers, crypto providers, and IPC messages.
 
-### 3.3. Register, cache và bản sao tạm
+### 3.3. Registers, caches, and temporary copies
 
-Compiler và CPU có thể giữ giá trị trong register hoặc cache. Runtime có thể tạo bản sao khi chuyển kiểu, concatenate, encode/decode, serialize hoặc tối ưu hóa. Ứng dụng thường không kiểm soát trực tiếp mọi bản sao này.
+Compilers and CPUs may hold values in registers or caches. Runtimes create copies during type conversions, concatenation, encoding/decoding, serialization, or optimization. Applications rarely control all of these copies directly.
 
-Zeroization chỉ có thể nhắm tới vùng memory cụ thể mà ứng dụng kiểm soát. Không nên hứa rằng một lệnh xóa mảng sẽ xóa mọi dấu vết secret khỏi toàn bộ máy.
+Zeroization can only target specific memory regions under application control. Never promise that zeroing one array erases every trace of a secret across the entire machine.
 
-## 4. Vòng đời credential trong memory
+## 4. Credential lifecycle in memory
 
-Một vòng đời an toàn thường có các bước rõ ràng:
+A safe lifecycle follows explicit steps:
 
     Receive
        |
@@ -112,62 +112,62 @@ Một vòng đời an toàn thường có các bước rõ ràng:
 
 ### 4.1. Receive
 
-Chỉ nhận credential qua kênh và thành phần phù hợp. Password đi qua form bảo vệ bằng TLS; API token lấy từ secure storage hoặc token provider; private key nên được gọi qua handle nếu có thể.
+Accept credentials only through approved channels and components. Passwords enter through TLS-protected forms; API tokens come from secure storage or token providers; private keys should be invoked via handles whenever possible.
 
-Không nhận secret từ URL query/fragment, command-line argument, log/ticket/chat, analytics hoặc file tạm không có kiểm soát.
+Never accept secrets via URL query/fragment parameters, command-line arguments, logs/tickets/chat, analytics, or uncontrolled temporary files.
 
 ### 4.2. Validate
 
-Kiểm tra format, kích thước, audience, scope, expiry hoặc transaction context theo loại credential. Tránh parse không giới hạn vì input lớn có thể làm cạn memory. Không copy secret vào exception message để giúp debug.
+Check format, length, audience, scope, expiry, or transaction context according to credential type. Avoid unbounded parsing because huge inputs can exhaust memory. Never copy secrets into exception messages to aid debugging.
 
 ### 4.3. Use
 
-Chỉ dùng credential cho mục đích cần thiết. Access token chỉ được gửi tới resource server có audience phù hợp; private key chỉ ký đúng assertion/challenge; TOTP seed chỉ tạo mã cho account đã gắn.
+Use the credential only for its intended purpose. Send access tokens only to resource servers with matching audiences; sign only valid assertions/challenges with private keys; generate TOTP codes only for the bound account.
 
-Giới hạn phạm vi hàm, module và thread được phép truy cập secret. Tránh đưa secret vào global singleton hoặc object sống suốt vòng đời ứng dụng nếu thao tác chỉ cần dùng trong một request.
+Restrict which functions, modules, and threads may access the secret. Avoid placing request-scoped secrets into global singletons or application-lifetime objects.
 
 ### 4.4. Clear and release
 
-Sau khi dùng:
-- Xóa hoặc ghi đè buffer có thể sửa được khi có API phù hợp.
-- Giải phóng native buffer theo thư viện đã được đánh giá.
-- Xóa field hoặc reference không cần thiết.
-- Không đưa secret vào cache, closure, retry queue hoặc background task ngoài ý muốn.
-- Không tái sử dụng buffer đã chứa secret cho dữ liệu ít tin cậy nếu chưa xử lý an toàn.
-- Kiểm tra mọi nhánh lỗi và cancellation để cleanup vẫn diễn ra.
+After use:
+- Clear or overwrite mutable buffers when appropriate APIs exist.
+- Free native buffers using vetted library primitives.
+- Clear unnecessary fields or references.
+- Never leak secrets into caches, closures, retry queues, or background tasks unintentionally.
+- Do not reuse buffers that held secrets for less trusted data without safely clearing them first.
+- Check all error and cancellation paths to ensure cleanup still executes.
 
-Đặt reference thành null chỉ giảm khả năng truy cập qua reference đó; nó không ghi đè nội dung memory và không bảo đảm garbage collector thu hồi ngay.
+Setting a reference to `null` only drops reachability through that reference; it does not overwrite memory contents and does not guarantee immediate garbage collection.
 
-## 5. Managed runtime và giới hạn của garbage collector
+## 5. Managed runtimes and garbage collector limitations
 
-Java, Kotlin/JVM, C#, Swift và JavaScript có runtime quản lý memory theo những mô hình khác nhau. Garbage collector hoặc ARC giúp quản lý vòng đời object, nhưng không bảo đảm secret biến mất ngay khi ứng dụng không còn dùng.
+Java, Kotlin/JVM, C#, Swift, and JavaScript manage memory under different models. Garbage collectors or ARC manage object lifetimes, yet do not ensure secrets vanish the moment an app stops using them.
 
-### 5.1. Immutable string
+### 5.1. Immutable strings
 
-Trong Java, String là immutable. Sau khi tạo, ứng dụng không thể ghi đè nội dung String qua API thông thường. Nếu password được tạo thành String, nó có thể tồn tại cho tới khi object được thu gom và vùng memory được tái sử dụng. Việc gán biến sang null không xóa nội dung.
+In Java, `String` is immutable. Once created, an app cannot overwrite a `String`'s contents via normal APIs. A password stored as a `String` may linger until collected and its memory reused. Assigning a variable to `null` does not erase the contents.
 
-String cũng có thể được copy hoặc giữ bởi UI framework, data binding, logging/formatting, exception message, serialization, debugger và heap dump.
+Strings can also be copied or retained by UI frameworks, data binding, logging/formatting, exception messages, serialization, debuggers, and heap dumps.
 
-Với secret có thể xử lý bằng buffer mutable, cân nhắc byte array hoặc char array và giảm chuyển đổi sang String. Điều này không loại bỏ mọi bản sao do framework, provider hoặc runtime tạo ra.
+For secrets handleable via mutable buffers, consider byte arrays or char arrays and minimize `String` conversions. This does not eliminate all copies created by frameworks, providers, or runtimes.
 
-### 5.2. Garbage collection không phải secure erase
+### 5.2. Garbage collection is not secure erase
 
-Garbage collector có thể thu gom object ở thời điểm không xác định, di chuyển object trong compacting GC, giữ object lâu hơn dự kiến do reference còn tồn tại hoặc tạo bản sao trong quá trình resize/copy.
+A garbage collector may collect objects at non-deterministic times, relocate objects during compaction, retain objects longer than expected via lingering references, or copy buffers during resizing.
 
-Không dùng “object đã hết scope” làm cam kết secret đã bị xóa. Hãy thiết kế để secret ít được tạo, ít được copy và có thời gian sử dụng ngắn.
+Never treat "object went out of scope" as a guarantee that a secret was erased. Design so secrets are rarely created, minimally copied, and briefly used.
 
-### 5.3. Java và Kotlin/JVM
+### 5.3. Java and Kotlin/JVM
 
-Một số thực hành:
-- Tránh chuyển password/token sang String nếu API có thể nhận byte[] hoặc char[].
-- Dùng buffer mutable và xóa trong finally khi thao tác kết thúc.
-- Tránh giữ credential trong data class, immutable collection, UI state hoặc global cache.
-- Không đưa secret vào toString(), exception hoặc structured log.
-- Hạn chế heap dump production và bảo vệ dump như dữ liệu nhạy cảm.
-- Ưu tiên key handle của Android Keystore/HSM thay vì export private key.
-- Xem xét các bản sao do provider/JCA, JNI và HTTP client tạo.
+Recommended practices:
+- Avoid converting passwords/tokens to `String` if APIs accept `byte[]` or `char[]`.
+- Use mutable buffers and zero them in `finally` blocks once finished.
+- Avoid holding credentials in data classes, immutable collections, UI state, or global caches.
+- Exclude secrets from `toString()`, exceptions, and structured logs.
+- Restrict production heap dumps and classify dumps as sensitive data.
+- Prefer Android Keystore/HSM key handles rather than exporting private keys.
+- Account for copies created by JCA providers, JNI, and HTTP clients.
 
-Ví dụ minh họa:
+Illustrative example:
 
     char[] password = readPasswordIntoMutableBuffer();
     try {
@@ -176,307 +176,307 @@ Ví dụ minh họa:
         Arrays.fill(password, '\0');
     }
 
-Đây là biện pháp giảm thời gian lộ của buffer mà ứng dụng sở hữu. Nó không chứng minh UI framework, encoder, network stack hoặc authentication library không còn bản sao.
+This shortens the exposure window of an app-owned buffer. It does not prove UI frameworks, encoders, network stacks, or authentication libraries lack remaining copies.
 
 ### 5.4. Native code
 
-Trong C/C++, compiler có thể loại bỏ một thao tác memset nếu thấy nội dung không còn được sử dụng. Dùng primitive secure-zero của platform hoặc thư viện mật mã được kiểm chứng, chẳng hạn explicit_bzero, SecureZeroMemory hoặc hàm tương đương phù hợp môi trường.
+In C/C++, compilers may optimize away a `memset` if they see the buffer is never read afterward. Use platform or vetted crypto-library secure-zero primitives, such as `explicit_bzero`, `SecureZeroMemory`, or equivalent environment-appropriate functions.
 
-Nguyên tắc:
-- Xóa đúng length của vùng đã cấp phát.
-- Không dùng pointer sau khi free.
-- Không giả định xóa một struct sẽ xóa các bản sao ở nơi khác.
-- Kiểm tra ownership và lifetime của buffer.
-- Dùng RAII/cleanup path để xử lý cả exception/error.
-- Tránh trả pointer tới secret ra ngoài phạm vi cần thiết.
+Principles:
+- Clear the exact allocated length.
+- Never dereference pointers after freeing.
+- Do not assume zeroing one struct clears copies elsewhere.
+- Track buffer ownership and lifetimes carefully.
+- Use RAII/cleanup paths covering exceptions and error exits.
+- Avoid returning secret pointers beyond the minimal required scope.
 
-Ngay cả secure-zero primitive cũng chỉ xử lý vùng memory được chỉ định. Nó không xóa register, bản sao của thư viện hoặc dump đã được tạo trước đó.
+Even secure-zero primitives only clear the specified memory region. They do not wipe registers, library copies, or previously captured dumps.
 
-## 6. Password trong memory
+## 6. Passwords in memory
 
-Password là credential có giá trị cao và thường được người dùng tái sử dụng. Khi người dùng nhập password, ứng dụng cần giảm thời gian nó tồn tại và tránh biến password thành dữ liệu lâu dài.
+Passwords are high-value credentials often reused by users. Once a user enters a password, minimize how long it persists and avoid turning it into long-lived data.
 
-### 6.1. Phía client
+### 6.1. Client side
 
-- Dùng password field phù hợp và TLS.
-- Không log giá trị input hoặc request body chứa password.
-- Không đưa password vào URL, analytics, crash report hoặc clipboard ngoài ý muốn.
-- Tránh lưu password trong local database hoặc preference.
-- Xóa UI field và buffer theo khả năng của framework sau khi submit.
-- Không giữ password trong state toàn cục để retry tự động.
-- Khi retry, yêu cầu nhập lại hoặc dùng flow token/session an toàn theo policy.
+- Use proper password fields and TLS.
+- Never log input values or request bodies containing passwords.
+- Keep passwords out of URLs, analytics, crash reports, and unintentional clipboard entries.
+- Avoid storing passwords in local databases or preferences.
+- Clear UI fields and buffers after submission where supported by the framework.
+- Never keep passwords in global state for automatic retries.
+- On retry, prompt the user again or use a secure session/flow token per policy.
 
-Password manager/autofill có thể tương tác với UI framework. Không cố chặn password manager tùy tiện; hãy thiết kế field đúng semantics và tránh tạo bản sao không cần thiết.
+Password managers/autofill interact with UI frameworks. Do not break password managers arbitrarily; configure field semantics properly and avoid making redundant copies.
 
-### 6.2. Phía server
+### 6.2. Server side
 
-Server nhận password qua TLS termination point và xử lý để so sánh với password verifier đã lưu. Password phải được xử lý trong memory ngắn nhất có thể và không được ghi plaintext vào database/log.
+The server receives the password at TLS termination and processes it to verify against the stored password verifier. Keep the password in memory as briefly as possible and never write plaintext to databases or logs.
 
-Verifier nên được tạo bằng password hashing scheme phù hợp như Argon2id, scrypt hoặc bcrypt với tham số được quản lý. Hashing không làm plaintext biến mất ngay khỏi memory; server vẫn cần cleanup buffer, hạn chế dump và tránh ghi request body.
+Verifiers should use an appropriate password hashing scheme like Argon2id, scrypt, or bcrypt with managed parameters. Hashing does not make plaintext vanish immediately from memory; the server still needs buffer cleanup, dump restrictions, and avoidance of request-body logging.
 
-Không dùng SHA-256 đơn thuần làm password hash. Không tự thiết kế password hashing algorithm.
+Never use plain SHA-256 as a password hash. Never invent custom password hashing algorithms.
 
-### 6.3. Password reset và change
+### 6.3. Password resets and changes
 
-Password mới cũng là secret. Nếu hệ thống dùng one-time reset token, token đó phải được bảo vệ trong memory, có expiry và consume một lần. Sau khi reset, policy cần quyết định có revoke session/token cũ hay không.
+New passwords are also secrets. If the system uses one-time reset tokens, protect those tokens in memory, enforce expiration, and consume them once. Post-reset, policy must dictate whether old sessions/tokens are revoked.
 
-## 7. Access token, refresh token và session credential
+## 7. Access tokens, refresh tokens, and session credentials
 
-Token thường là bearer credential. Một khi token xuất hiện trong memory của app, process có thể sử dụng token đó theo quyền của nó.
+Tokens are typically bearer credentials. Once a token sits in app memory, the process can wield it with all its granted privileges.
 
-### 7.1. Access token
+### 7.1. Access tokens
 
-- Chỉ giữ trong memory khi request cần dùng nếu kiến trúc cho phép.
-- Gửi tới đúng API/audience.
-- Không log Authorization header hoặc token body.
-- Không copy token qua nhiều module nếu có thể truyền qua interface hẹp.
-- Xóa reference và buffer tạm sau request theo khả năng.
-- Dùng lifetime phù hợp và cơ chế revoke/validation ở resource server.
+- Hold in memory only while requests need them if architecture permits.
+- Send only to matching APIs/audiences.
+- Never log `Authorization` headers or token bodies.
+- Avoid copying tokens across many modules when narrow interfaces suffice.
+- Clear references and temporary buffers post-request where feasible.
+- Pair with appropriate lifetimes and server-side revocation/validation.
 
-### 7.2. Refresh token
+### 7.2. Refresh tokens
 
-Refresh token thường có quyền cấp access token mới nên cần bảo vệ nghiêm ngặt hơn:
-- Chỉ load từ secure storage khi cần refresh.
-- Tránh giữ trong global state hoặc background queue.
-- Dùng rotation/reuse detection nếu authorization server hỗ trợ.
-- Revoke khi logout, device loss hoặc compromise.
-- Không đưa vào crash report, analytics hay notification.
-- Không gửi tới resource API.
+Refresh tokens typically grant power to mint new access tokens and demand stricter protection:
+- Load from secure storage only when refreshing.
+- Avoid holding in global state or background queues.
+- Use rotation/reuse detection if supported by the authorization server.
+- Revoke upon logout, device loss, or compromise.
+- Exclude from crash reports, analytics, and notifications.
+- Never send to resource APIs.
 
-### 7.3. Session cookie
+### 7.3. Session cookies
 
-Browser tự gửi cookie theo cookie policy. JavaScript có thể không đọc được cookie HttpOnly, nhưng ứng dụng server và browser vẫn xử lý cookie trong memory. XSS có thể thực hiện request dưới session hiện tại dù không đọc cookie. Vì vậy cần bảo vệ origin, chống CSRF và thu hồi server-side.
+Browsers attach cookies automatically per cookie policy. JavaScript may be blocked from reading `HttpOnly` cookies, yet servers and browsers still process cookies in memory. XSS can execute requests under the active session without reading the cookie. Protect the origin, prevent CSRF, and maintain server-side revocation.
 
-### 7.4. Memory-only storage không chống XSS
+### 7.4. Memory-only storage does not defeat XSS
 
-Lưu access token trong memory thay localStorage có thể giảm persistence sau khi đóng app/tab, nhưng XSS đang chạy trong cùng origin vẫn có thể đọc hoặc sử dụng token tùy kiến trúc. BFF với HttpOnly session cookie có thể giảm việc JavaScript trực tiếp nắm bearer token, nhưng vẫn cần CSRF và XSS defenses.
+Keeping access tokens in memory instead of `localStorage` reduces persistence after closing an app/tab, but XSS running in the same origin can still read or use the token depending on architecture. A BFF with `HttpOnly` session cookies reduces direct JavaScript exposure to bearer tokens, though CSRF and XSS defenses remain mandatory.
 
-## 8. Private key và cryptographic key material
+## 8. Private keys and cryptographic key material
 
-Private key là tài sản có giá trị cao. Nếu có thể, ứng dụng nên dùng key handle và yêu cầu keystore/HSM thực hiện thao tác ký hoặc giải mã thay vì export key material vào process.
+Private keys are high-value assets. Whenever possible, applications should use key handles and ask a keystore/HSM to perform signing or decryption rather than exporting key material into process memory.
 
-### 8.1. Non-exportable key
+### 8.1. Non-exportable keys
 
-Keychain, Android Keystore, Secure Enclave, TPM, HSM hoặc KMS có thể cho phép:
-- Tạo key trong boundary được bảo vệ.
-- Không export private key.
-- Giới hạn thuật toán và mục đích sử dụng.
-- Yêu cầu user presence hoặc device state.
-- Audit thao tác ký/giải mã.
-- Revoke hoặc retire key theo lifecycle.
+Keychain, Android Keystore, Secure Enclave, TPM, HSM, or KMS can support:
+- Generating keys inside a protected boundary.
+- Disallowing private key export.
+- Restricting algorithms and allowed purposes.
+- Requiring user presence or specific device states.
+- Auditing signing/decryption operations.
+- Revoking or retiring keys across their lifecycle.
 
-Non-exportable không đồng nghĩa không thể bị lạm dụng. Nếu process được phép gọi sign(), malware trong process có thể yêu cầu ký dữ liệu tùy ý trừ khi protocol ràng buộc challenge, audience, transaction và policy.
+Non-exportable does not mean unabusable. If a process is allowed to call `sign()`, in-process malware can ask it to sign arbitrary payloads unless the protocol binds challenges, audiences, transactions, and policies.
 
-### 8.2. Derived key và key schedule
+### 8.2. Derived keys and key schedules
 
-Nếu ứng dụng cần dẫn xuất key:
-- Dùng KDF chuẩn và salt/context phù hợp.
-- Phân tách key theo mục đích (encryption, signing, MAC).
-- Không dùng cùng một key cho nhiều protocol không tương thích.
-- Giới hạn key trong phạm vi operation.
-- Xóa buffer dẫn xuất khi có thể.
-- Không ghi key hoặc intermediate secret vào log.
+If the app must derive keys:
+- Use standard KDFs with appropriate salts/contexts.
+- Separate keys by purpose (encryption, signing, MAC).
+- Never reuse the same key across incompatible protocols.
+- Scope keys tightly to the operation.
+- Clear derived buffers when possible.
+- Never write keys or intermediate secrets to logs.
 
-Không dùng password trực tiếp làm encryption key. Dùng KDF được thiết kế cho mục đích tương ứng và tham số đã được đánh giá.
+Never use a password directly as an encryption key. Use a KDF designed for that purpose with vetted parameters.
 
 ### 8.3. TLS session keys
 
-TLS library giữ traffic keys trong memory để mã hóa/giải mã record. Ứng dụng thường không cần truy cập các key này. Dùng TLS stack được duy trì, tránh debug mode dump key log trong production và bảo vệ process/host. TLS bảo vệ dữ liệu trên đường truyền; nó không che plaintext khỏi endpoint sau khi TLS kết thúc.
+TLS libraries hold traffic keys in memory to encrypt/decrypt records. Applications rarely need access to these keys. Use maintained TLS stacks, prevent debug-mode key-log dumping in production, and harden the process/host. TLS protects data in transit; it does not hide plaintext from the endpoint after TLS termination.
 
-## 9. Secret trong biến môi trường và cấu hình runtime
+## 9. Secrets in environment variables and runtime configs
 
-Biến môi trường thường được dùng để truyền cấu hình cho process, nhưng secret trong environment có thể bị lộ qua process inspection, diagnostic tooling, child process hoặc dump tùy OS và quyền.
+Environment variables are commonly used to pass configuration to processes, yet secrets in the environment can leak via process inspection, diagnostic tooling, child processes, or dumps depending on OS and permissions.
 
-Tránh:
-- Đặt private key hoặc production client secret vào command-line argument.
-- In toàn bộ environment khi debug.
-- Truyền secret qua shell history hoặc script log.
-- Kế thừa secret không cần thiết sang child process.
-- Đưa secret vào crash metadata hoặc support bundle.
+Avoid:
+- Putting private keys or production client secrets in command-line arguments.
+- Printing the entire environment while debugging.
+- Passing secrets through shell history or script logs.
+- Inheriting unnecessary secrets into child processes.
+- Embedding secrets into crash metadata or support bundles.
 
-Ưu tiên secret manager, workload identity hoặc file descriptor/handle có quyền hẹp nếu nền tảng hỗ trợ. Nếu buộc phải dùng environment variable, giới hạn process access, tránh dump/log và không để secret tồn tại trong nhiều tiến trình con.
+Prefer secret managers, workload identities, or tightly scoped file descriptors/handles where supported. If environment variables are unavoidable, restrict process access, prevent dumps/logs, and stop secrets from propagating across child processes.
 
-File cấu hình mã hóa cũng cần key giải mã. Khi ứng dụng giải mã file, plaintext lại xuất hiện trong memory; at-rest encryption không thay thế memory controls.
+Encrypted config files still require a decryption key. Once the app decrypts the file, plaintext enters memory; at-rest encryption does not replace memory controls.
 
-## 10. Core dump, heap dump, crash report và debugger
+## 10. Core dumps, heap dumps, crash reports, and debuggers
 
-Dump có thể chứa snapshot memory hoặc một phần trạng thái process tại thời điểm lỗi. Nếu credential đang nằm trong memory, dump có thể lưu lại bản sao sau khi request kết thúc.
+Dumps can capture a memory snapshot or partial process state at failure time. If credentials were in memory, a dump can preserve copies long after the request ends.
 
-### 10.1. Các dạng dump
+### 10.1. Types of dumps
 
-- **Core dump:** snapshot process khi crash hoặc theo yêu cầu.
-- **Heap dump:** mô tả object trong managed heap.
-- **Crash report:** stack trace, register, metadata và đôi khi memory fragment.
-- **Diagnostic bundle:** log, configuration, environment và file tạm.
-- **Debugger snapshot:** dữ liệu process khi attach debugger.
-- **VM/container snapshot:** có thể chứa memory state tùy cách snapshot.
+- **Core dump:** process snapshot on crash or explicit request.
+- **Heap dump:** description of objects in a managed heap.
+- **Crash report:** stack traces, registers, metadata, and sometimes memory fragments.
+- **Diagnostic bundle:** logs, configuration, environment, and temporary files.
+- **Debugger snapshot:** process data captured when attaching a debugger.
+- **VM/container snapshot:** may include memory state depending on snapshot mode.
 
-Dump hữu ích để điều tra lỗi, nhưng cần được phân loại như dữ liệu nhạy cảm. Không tải dump production lên dịch vụ bên thứ ba nếu chưa có kiểm soát và phê duyệt.
+Dumps are useful for debugging, yet must be classified as sensitive data. Never upload production dumps to third-party services without controls and approval.
 
-### 10.2. Kiểm soát dump
+### 10.2. Controlling dumps
 
-- Tắt hoặc hạn chế core/heap dump production theo risk policy.
-- Nếu bắt buộc giữ, lưu trong vùng mã hóa, access-controlled và retention ngắn.
-- Chỉ cho phép nhóm điều tra được phê duyệt truy cập.
-- Audit mọi lần xem, tải xuống hoặc export.
-- Redact secret trước khi gửi crash report nếu công cụ hỗ trợ.
-- Tránh bật verbose HTTP/TLS logging trong production.
-- Không giữ dump trong thư mục tạm hoặc artifact CI lâu hơn cần thiết.
+- Disable or restrict production core/heap dumps per risk policy.
+- If retention is mandatory, store in encrypted, access-controlled storage with short retention.
+- Allow access only to approved investigators.
+- Audit every view, download, or export.
+- Redact secrets before sending crash reports when supported by tooling.
+- Avoid enabling verbose HTTP/TLS logging in production.
+- Never leave dumps in temp directories or CI artifacts longer than necessary.
 
-### 10.3. Debugger và production
+### 10.3. Debuggers and production
 
-Debugger có thể đọc memory, sửa state hoặc gọi hàm trong process. Production process cần chạy với quyền tối thiểu và hạn chế attach/debug theo chính sách hệ điều hành. Quyền admin/root có thể vượt nhiều kiểm soát; hãy xem đó là một phần threat model.
+Debuggers can inspect memory, mutate state, and invoke functions inside a process. Production processes should run with least privilege and restrict attach/debug capabilities via OS policies. Admin/root privileges can bypass many controls; factor that into your threat model.
 
-## 11. Swap, hibernation và memory encryption
+## 11. Swap, hibernation, and memory encryption
 
-Memory có thể được ghi ra thiết bị lưu trữ bởi swap/pagefile, hibernation hoặc snapshot. Nếu vùng đó không được bảo vệ, credential có thể tồn tại ngoài RAM.
+Memory pages may be written to disk via swap/pagefiles, hibernation, or snapshots. If unprotected, credentials can persist outside RAM.
 
-### 11.1. Swap và pagefile
+### 11.1. Swap and pagefiles
 
-Tùy hệ điều hành, trang memory ít dùng có thể được ghi xuống swap/pagefile. Các biện pháp:
-- Bật mã hóa ổ đĩa và swap theo khả năng platform.
-- Hạn chế dump các process nhạy cảm.
-- Dùng memory locking cho vùng rất nhạy cảm khi phù hợp và được OS hỗ trợ.
-- Kiểm tra quyền đọc pagefile/swap và backup.
-- Không giả định mọi runtime buffer đều được lock chỉ vì một vùng memory được lock.
+Depending on the OS, infrequently used memory pages may be paged out to swap/pagefiles. Mitigations:
+- Enable disk and swap encryption where supported by the platform.
+- Restrict dumps of sensitive processes.
+- Use memory locking for highly sensitive regions when appropriate and supported by the OS.
+- Check read permissions on pagefiles/swap and backups.
+- Do not assume all runtime buffers are locked merely because one region is locked.
 
-Memory locking như mlock hoặc VirtualLock có giới hạn về quota, quyền và hành vi OS; không phải giải pháp phổ quát.
+Memory locking like `mlock` or `VirtualLock` carries quota, privilege, and OS behavior limits; it is not a universal fix.
 
-### 11.2. Hibernation và snapshot
+### 11.2. Hibernation and snapshots
 
-Hibernation có thể ghi memory state xuống disk. VM snapshot và host snapshot cũng có thể lưu memory. Quản lý chúng như backup nhạy cảm: mã hóa storage, hạn chế operator/export, giới hạn retention, có quy trình xóa và không tạo snapshot production chứa secret nếu không cần.
+Hibernation writes memory state to disk. VM and host snapshots can also capture memory. Treat them like sensitive backups: encrypt storage, restrict operator/export access, limit retention, enforce deletion, and avoid taking production memory snapshots containing secrets unless required.
 
-### 11.3. Memory encryption và confidential computing
+### 11.3. Memory encryption and confidential computing
 
-Một số CPU/cloud platform hỗ trợ mã hóa memory hoặc confidential VM/TEE. Công nghệ này có thể giảm khả năng host hoặc hypervisor đọc plaintext trong một số threat model. Chúng không tự bảo vệ khỏi malware chạy bên trong guest/process, application log, credential bị sử dụng sai bởi process được phép, side-channel ngoài phạm vi hoặc lỗi authorization.
+Some CPUs/cloud platforms support memory encryption or confidential VMs/TEEs. These technologies can reduce a host's or hypervisor's ability to read plaintext under certain threat models. They do not automatically protect against malware inside the guest/process, application logging, credential misuse by authorized processes, out-of-scope side channels, or authorization flaws.
 
-Chọn confidential computing khi threat model yêu cầu bảo vệ data-in-use trước operator/hypervisor cụ thể; không dùng nó thay secure coding và least privilege.
+Choose confidential computing when your threat model requires data-in-use protection against specific host/hypervisor operators; never use it as a substitute for secure coding and least privilege.
 
-## 12. Process isolation và least privilege
+## 12. Process isolation and least privilege
 
-Giảm số thành phần có thể đọc credential là một trong những biện pháp hiệu quả nhất.
+Reducing how many components can read a credential is one of the strongest defenses.
 
-### 12.1. Tách secret broker
+### 12.1. Separating a secret broker
 
-Có thể tách thành phần giữ secret khỏi thành phần xử lý request:
-- API gateway xác minh client nhưng không lưu secret dài hạn.
-- Secret broker lấy credential từ vault và chỉ thực hiện thao tác cần thiết.
-- Signing service giữ private key và nhận request ký có policy.
-- Application process nhận kết quả hoặc token ngắn hạn thay vì master secret.
+You can isolate secret-holding components from request-handling components:
+- An API gateway authenticates clients without storing long-lived secrets.
+- A secret broker fetches credentials from a vault and performs only required operations.
+- A signing service holds private keys and accepts policy-checked signing requests.
+- Application processes receive results or short-lived tokens rather than master secrets.
 
-Mô hình này giảm phạm vi lộ nếu một process bị compromise, nhưng IPC/API giữa các thành phần phải được xác thực, giới hạn quyền và audit.
+This limits exposure if a process is compromised, provided IPC/APIs between components are authenticated, permission-scoped, and audited.
 
 ### 12.2. Least privilege
 
-- Chạy process dưới service account riêng.
-- Không cấp quyền đọc memory/process của service khác.
-- Tắt capability/debug interface không cần.
-- Hạn chế child process và plugin.
-- Giới hạn quyền filesystem, socket và network egress.
-- Tách production/test secret.
-- Xoay credential theo owner và workload.
-- Hạn chế người vận hành truy cập host và dump.
+- Run processes under dedicated service accounts.
+- Deny permissions to read memory/processes of other services.
+- Disable unnecessary capabilities/debug interfaces.
+- Restrict child processes and plugins.
+- Restrict filesystem, socket, and network egress rights.
+- Separate production and test secrets.
+- Rotate credentials by owner and workload.
+- Restrict operator access to hosts and dumps.
 
-Container giúp tổ chức process và filesystem, nhưng không phải ranh giới tuyệt đối trước host/kernel compromise. Các container trên cùng host thường chia sẻ kernel; cần đánh giá runtime, namespace, capability và host trust.
+Containers help organize processes and filesystems, yet are not an absolute boundary against host/kernel compromises. Containers on the same host typically share a kernel; evaluate runtimes, namespaces, capabilities, and host trust.
 
-## 13. Logging, tracing và telemetry
+## 13. Logging, tracing, and telemetry
 
-Nhiều vụ lộ credential xảy ra không phải do memory exploit mà do ứng dụng tự ghi secret vào hệ thống quan sát.
+Many credential leaks happen not from memory exploits, but from applications writing secrets into observability systems.
 
-Không log password, password reset token, Authorization header, bearer/refresh token, session cookie, client secret, API key, TOTP seed, recovery code, private key, HMAC secret, derived key hoặc request/response body chứa credential.
+Never log passwords, password reset tokens, `Authorization` headers, bearer/refresh tokens, session cookies, client secrets, API keys, TOTP seeds, recovery codes, private keys, HMAC secrets, derived keys, or request/response bodies containing credentials.
 
-Có thể log credential reference, key ID, issuer, audience, token type, authentication method/outcome, reason code, request/trace ID, certificate fingerprint và policy version nếu cần.
+You may safely log credential references, key IDs, issuers, audiences, token types, authentication methods/outcomes, reason codes, request/trace IDs, certificate fingerprints, and policy versions as needed.
 
-Redaction nên diễn ra trước khi log được ghi vào queue, file hoặc collector. Nếu chỉ mask trong dashboard, secret có thể vẫn nằm trong raw event, archive và backup.
+Redaction must happen before logs enter queues, files, or collectors. Masking only in dashboards leaves secrets sitting in raw events, archives, and backups.
 
-### 13.1. Exception và object serialization
+### 13.1. Exceptions and object serialization
 
-Một object AuthenticationRequest có thể chứa password hoặc token. Nếu logger tự gọi toString() hoặc serializer phản chiếu field, secret có thể xuất hiện ngoài ý muốn.
+An `AuthenticationRequest` object may hold a password or token. If a logger calls `toString()` or a serializer reflects over fields, secrets can leak unintentionally.
 
-Thiết kế:
-- Không đưa secret vào toString().
-- Dùng DTO log riêng chỉ chứa metadata an toàn.
-- Đánh dấu field nhạy cảm trong logging framework nếu hỗ trợ.
-- Kiểm thử exception path và debug mode.
-- Tránh dump toàn bộ HTTP headers hoặc environment.
+Design guidelines:
+- Exclude secrets from `toString()`.
+- Use dedicated log DTOs carrying only safe metadata.
+- Mark sensitive fields in logging frameworks where supported.
+- Test exception paths and debug modes.
+- Avoid dumping entire HTTP headers or environments.
 
-## 14. Credential trong memory ở browser và mobile
+## 14. Credentials in memory on browsers and mobile
 
-Browser và mobile app có những đặc điểm riêng.
+Browser and mobile environments present distinct characteristics.
 
-### 14.1. Browser
+### 14.1. Browsers
 
-JavaScript runtime có thể giữ access token, password hoặc dữ liệu form trong heap. XSS có thể đọc dữ liệu trong origin hoặc thực hiện request bằng quyền hiện tại. HttpOnly cookie giảm khả năng JavaScript đọc cookie, nhưng không chặn request abuse. Browser extension, devtools, crash report và autofill có thể tác động tới dữ liệu.
+JavaScript runtimes can hold access tokens, passwords, or form data in the heap. XSS can read in-origin data or issue requests under active privileges. `HttpOnly` cookies hinder JavaScript cookie reads, but do not prevent request abuse. Browser extensions, DevTools, crash reports, and autofill can also interact with data.
 
-BFF giúp giữ access/refresh token phía server, browser chỉ giữ session cookie. Không coi memory-only token là an toàn trước XSS; bảo vệ origin, CSP, output encoding, dependency và session policy vẫn cần thiết.
+A BFF keeps access/refresh tokens server-side while the browser holds only a session cookie. Never consider memory-only tokens immune to XSS; origin protections, CSP, output encoding, dependency hygiene, and session policies remain essential.
 
 ### 14.2. Mobile
 
-Keychain/Keystore bảo vệ key/secret khi lưu và có thể kiểm soát quyền sử dụng. Khi app đọc token để gửi request, token xuất hiện trong process memory. Root/jailbreak, debugger, instrumentation hoặc backup có thể làm tăng rủi ro. Biometric prompt có thể mở quyền dùng key; không nhất thiết trả biometric template cho app.
+Keychain/Keystore protects keys/secrets at rest and can enforce usage controls. Once an app loads a token to make a request, the token enters process memory. Root/jailbreak, debuggers, instrumentation, or backups heighten risk. Biometric prompts unlock key usage; they do not necessarily hand biometric templates to the app.
 
-Secure storage không thay thế revoke server-side khi mất thiết bị. Giữ token trong memory trong thời gian cần thiết, tránh log/clipboard/notification và dùng refresh rotation/revocation.
+Secure storage does not replace server-side revocation when a device is lost. Keep tokens in memory only as long as necessary, avoid logs/clipboards/notifications, and enforce refresh rotation/revocation.
 
-## 15. Memory safety và lỗi phần mềm
+## 15. Memory safety and software bugs
 
-Credential có thể bị lộ qua lỗi memory safety trong native component hoặc thư viện bên thứ ba.
+Credentials can leak through memory-safety bugs in native components or third-party libraries.
 
-### 15.1. Lỗi phổ biến
+### 15.1. Common bugs
 
-- Buffer overflow/underflow.
+- Buffer overflows/underflows.
 - Use-after-free.
 - Double free.
-- Out-of-bounds read.
+- Out-of-bounds reads.
 - Uninitialized memory disclosure.
-- Race condition khi buffer được chia sẻ.
-- Integer overflow dẫn tới allocation sai kích thước.
+- Race conditions on shared buffers.
+- Integer overflows causing mis-sized allocations.
 - Unsafe serialization/deserialization.
 
-Một lỗi out-of-bounds read có thể làm lộ byte nằm cạnh buffer chứa token hoặc key. Use-after-free có thể khiến attacker đọc lại dữ liệu cũ sau khi object đã được giải phóng.
+An out-of-bounds read can expose bytes adjacent to a buffer holding a token or key. Use-after-free can let attackers read stale secrets after an object is freed.
 
-### 15.2. Phòng ngừa
+### 15.2. Prevention
 
-- Ưu tiên ngôn ngữ và API memory-safe khi phù hợp.
-- Dùng thư viện crypto/TLS được duy trì.
-- Kiểm tra kích thước và giới hạn input.
-- Dùng ownership/borrowing hoặc RAII rõ.
-- Tránh tự quản lý raw pointer khi không cần.
-- Bật compiler hardening và sanitizer trong môi trường kiểm thử.
-- Cập nhật dependency và theo dõi security advisory.
-- Fuzz parser, token handling và native bridge.
-- Không tự viết primitive mật mã.
+- Prefer memory-safe languages and APIs where suitable.
+- Use maintained crypto/TLS libraries.
+- Validate input sizes and bounds.
+- Use clear ownership/borrowing or RAII.
+- Avoid manual raw pointer management unless necessary.
+- Enable compiler hardening and sanitizers in test builds.
+- Patch dependencies and monitor security advisories.
+- Fuzz parsers, token handlers, and native bridges.
+- Never write custom cryptographic primitives.
 
-Memory-safe language giảm một số lớp lỗi, nhưng không ngăn secret logging, quyền process quá rộng, XSS hoặc logic authorization sai.
+Memory-safe languages prevent certain bug classes, but do not prevent secret logging, overprivileged processes, XSS, or broken authorization logic.
 
-## 16. Quy trình thiết kế credential handling an toàn
+## 16. Secure credential-handling workflow
 
-Một quy trình thực tế có thể áp dụng cho API client, backend service và ứng dụng mobile.
+A practical workflow applicable to API clients, backend services, and mobile apps.
 
-### 16.1. Trước khi nạp secret
+### 16.1. Before loading a secret
 
-1. Xác định loại credential và owner.
-2. Xác định process nào thật sự cần sử dụng.
-3. Ưu tiên key handle hoặc workload identity thay secret dài hạn.
-4. Lấy credential từ nguồn tin cậy qua kênh xác thực.
-5. Đặt giới hạn size, lifetime và purpose.
-6. Không truyền qua command line, URL hoặc log.
+1. Identify the credential type and owner.
+2. Determine which processes genuinely need access.
+3. Prefer key handles or workload identities over long-lived secrets.
+4. Retrieve credentials from trusted sources over authenticated channels.
+5. Enforce limits on size, lifetime, and purpose.
+6. Never pass via command lines, URLs, or logs.
 
-### 16.2. Trong khi sử dụng
+### 16.2. During use
 
-1. Giữ secret trong buffer có phạm vi hẹp.
-2. Tránh String conversion, formatting và unnecessary copy.
-3. Không chia sẻ qua global state hoặc thread không cần.
-4. Không ghi request/response body chứa secret.
-5. Dùng credential đúng issuer, audience, endpoint và operation.
-6. Áp dụng timeout và cancellation có cleanup.
+1. Hold secrets in tightly scoped buffers.
+2. Avoid `String` conversions, formatting, and unnecessary copies.
+3. Never share across global state or unnecessary threads.
+4. Never log request/response bodies containing secrets.
+5. Use credentials only for matching issuers, audiences, endpoints, and operations.
+6. Apply timeouts and cancellation handlers with cleanup.
 
-### 16.3. Sau khi sử dụng
+### 16.3. After use
 
-1. Xóa buffer mutable trong phạm vi kiểm soát.
-2. Giải phóng resource và handle theo API.
-3. Xóa reference/cache không cần.
-4. Không để retry queue hoặc background task giữ secret.
-5. Ghi audit bằng reference/reason code, không ghi secret.
-6. Nếu có dấu hiệu lộ, revoke/rotate credential ở issuer và verifier.
+1. Zero mutable buffers within application control.
+2. Release resources and handles per API semantics.
+3. Drop unnecessary references/caches.
+4. Never let retry queues or background tasks hold secrets.
+5. Record audits using references/reason codes, never secrets.
+6. If exposure is suspected, revoke/rotate credentials at issuers and verifiers.
 
 ### 16.4. Pseudocode
 
@@ -493,126 +493,126 @@ Một quy trình thực tế có thể áp dụng cho API client, backend servic
             credentialHandle.close()
             clearReferences()
 
-Đây là pseudocode minh họa. Trong hệ thống có non-exportable key, không cần đọc key material vào secretBuffer; gọi thao tác sign/decrypt trực tiếp qua handle sẽ tốt hơn. Cleanup chỉ bảo đảm với resource do ứng dụng kiểm soát, không xóa được mọi bản sao do runtime hoặc provider tạo.
+This is illustrative pseudocode. In systems with non-exportable keys, avoid loading key material into `secretBuffer` altogether; invoke signing/decryption directly through the handle. Cleanup only covers resources owned by the app and cannot erase every copy made by runtimes or providers.
 
-## 17. Threat model cho credential trong memory
+## 17. Threat model for credentials in memory
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it occurs | Impact | Controls |
 | --- | --- | --- | --- |
-| **Heap/core dump exposure** | Dump chứa password, token hoặc key đang nằm trong process. | Credential bị lấy và replay. | Hạn chế dump, mã hóa/lưu dump có kiểm soát, giảm secret lifetime. |
-| **Debugger/process inspection** | Attacker có quyền attach hoặc đọc memory. | Lộ credential đang dùng. | Least privilege, OS hardening, production debug controls. |
-| **Runtime copy leakage** | String conversion, serialization hoặc buffer copy tạo bản sao. | Secret tồn tại lâu hơn dự kiến. | Mutable buffer, hạn chế copy, không log/format. |
-| **GC lifetime uncertainty** | Object nhạy cảm chưa được thu gom hoặc bị di chuyển. | Không thể bảo đảm xóa đúng lúc. | Giảm object creation, clear vùng kiểm soát được, dùng key handle. |
-| **Secret in logs** | Exception/logger ghi request hoặc header. | Log trở thành kho bearer credential. | Redaction trước ingestion, safe DTO và log tests. |
-| **Swap/hibernation exposure** | Memory page được ghi xuống storage. | Secret còn lại ngoài RAM. | Disk/swap encryption, dump policy và memory locking phù hợp. |
-| **Environment/argument leakage** | Secret truyền qua env hoặc command line. | Process inspection hoặc diagnostic lộ secret. | Secret manager, handle/file descriptor và hạn chế inheritance. |
-| **Native memory bug** | Buffer overflow/use-after-free/out-of-bounds. | Đọc hoặc sửa memory chứa credential. | Memory-safe code, sanitizer, fuzzing và dependency updates. |
-| **XSS/runtime injection** | Script hoặc instrumentation chạy trong process/origin. | Đọc hoặc sử dụng token/session. | CSP, output encoding, process isolation và server-side controls. |
-| **Shared process/plugin** | Plugin hoặc thư viện cùng process có thể đọc dữ liệu. | Secret vượt boundary dự kiến. | Tách process, giảm plugin, API hẹp và code review. |
-| **Overprivileged service** | Process có quyền đọc dump hoặc memory process khác. | Compromise lan rộng. | Service account riêng, capability hạn chế và host hardening. |
-| **Stale credential reference** | Buffer/cache/closure giữ token sau logout hoặc revoke. | Secret cũ vẫn được sử dụng. | Explicit lifecycle, cache invalidation, generation/version và revoke. |
+| **Heap/core dump exposure** | Dumps capture passwords, tokens, or keys active in a process. | Credentials extracted and replayed. | Restrict dumps, encrypt/control stored dumps, shrink secret lifetimes. |
+| **Debugger/process inspection** | Attackers with permissions attach or read memory. | Active credentials exposed. | Least privilege, OS hardening, production debug controls. |
+| **Runtime copy leakage** | String conversions, serialization, or buffer copies linger. | Secrets persist longer than intended. | Mutable buffers, minimize copies, avoid logging/formatting. |
+| **GC lifetime uncertainty** | Sensitive objects await collection or get relocated. | Timely erasure cannot be guaranteed. | Reduce object creation, clear controlled regions, use key handles. |
+| **Secrets in logs** | Exceptions/loggers record requests or headers. | Logs become a bearer credential store. | Pre-ingestion redaction, safe DTOs, and log tests. |
+| **Swap/hibernation exposure** | Memory pages paged out to disk. | Secrets persist outside RAM. | Disk/swap encryption, dump policies, appropriate memory locking. |
+| **Environment/argument leakage** | Secrets passed via env vars or command lines. | Process inspection or diagnostics leak secrets. | Secret managers, handles/file descriptors, limit inheritance. |
+| **Native memory bugs** | Buffer overflow/use-after-free/out-of-bounds. | Memory holding credentials read or corrupted. | Memory-safe code, sanitizers, fuzzing, and dependency patching. |
+| **XSS/runtime injection** | Scripts or instrumentation run inside process/origin. | Tokens/sessions read or abused. | CSP, output encoding, process isolation, and server-side controls. |
+| **Shared process/plugins** | Co-located plugins or libraries read memory. | Secrets cross intended boundaries. | Process isolation, minimize plugins, narrow APIs, code review. |
+| **Overprivileged services** | Processes allowed to read dumps or other processes' memory. | Compromise spreads laterally. | Separate service accounts, restricted capabilities, host hardening. |
+| **Stale credential references** | Buffers/caches/closures hold tokens after logout or revocation. | Old secrets remain usable. | Explicit lifecycles, cache invalidation, generations/versions, revocation. |
 
-## 18. Tình huống thực hành: access token xuất hiện trong heap dump
+## 18. Practical scenario: access token appears in a heap dump
 
-**Bối cảnh:** Một ứng dụng backend dùng Java để gọi API thanh toán. Khi debug lỗi production, nhóm vận hành tạo heap dump. Sau đó một bản dump được đưa vào hệ thống phân tích tập trung. Trong dump có object chứa Authorization header và access token còn hạn. Một số log cũng ghi toàn bộ request khi HTTP client gặp lỗi.
+**Context:** A Java backend service calls a payment API. While debugging a production error, operations captures a heap dump. The dump is uploaded to a centralized analysis platform. Inside the dump sits an object containing an `Authorization` header and an unexpired access token. Several logs also print full requests whenever the HTTP client errors out.
 
-**Phân tích:**
+**Analysis:**
 
-1. Token được giữ trong memory để request interceptor thêm vào header.
-2. Request object và exception giữ reference tới header/token.
-3. Heap dump lưu object trước khi garbage collector thu gom.
-4. Log request/header tạo thêm bản sao bên ngoài process.
-5. Người có quyền đọc dump/log có thể dùng token trong thời hạn nếu audience và policy cho phép.
+1. The token was held in memory so a request interceptor could attach it to headers.
+2. Request objects and exceptions retained references to the header/token.
+3. The heap dump captured objects before garbage collection reclaimed them.
+4. Request/header logging created additional copies outside the process.
+5. Anyone able to read the dump/logs could replay the token within its validity window if audience and policy allow.
 
-**Xử lý:**
+**Remediation:**
 
-- Hạn chế quyền truy cập dump và log; bảo toàn evidence theo incident process.
-- Xác định token reference, issuer, audience, expiry và request bị ảnh hưởng mà không phát tán token trong ticket.
-- Revoke grant/session hoặc token theo khả năng của authorization server; đánh giá access token offline còn hiệu lực tới khi nào.
-- Xóa/rotate artifact chứa token theo retention và incident policy.
-- Tắt header/body logging nhạy cảm và thêm redaction trước ingestion.
-- Sửa interceptor/exception serialization để không giữ hoặc in Authorization header.
-- Giảm thời gian token trong object, tránh cache không cần và kiểm soát heap dump production.
-- Kiểm thử bằng synthetic token để xác nhận dump/log pipeline không chứa secret thật.
+- Restrict access to the dump and logs; preserve evidence per incident process.
+- Identify token reference, issuer, audience, expiry, and affected requests without spreading the token inside tickets.
+- Revoke the grant/session or token as supported by the authorization server; assess how long an offline access token remains valid.
+- Purge/rotate artifacts containing the token per retention and incident policies.
+- Disable sensitive header/body logging and add pre-ingestion redaction.
+- Fix the interceptor/exception serialization so `Authorization` headers are never retained or printed.
+- Reduce token lifetime in objects, avoid unnecessary caching, and restrict production heap dumps.
+- Test with synthetic tokens to confirm dump/log pipelines contain no real secrets.
 
-**Câu hỏi:** Nếu ứng dụng gọi clear() hoặc gán biến token thành null sau request, heap dump đã tạo trước đó có tự mất token không? Không. Dump là bản sao độc lập; cần xử lý artifact đã lưu và thu hồi credential ở issuer/verifier.
+**Question:** If the app called `clear()` or set the token variable to `null` after the request, would the previously captured heap dump lose the token? No. A dump is an independent copy; stored artifacts must be remediated and credentials revoked at issuers/verifiers.
 
-## 19. Kiểm thử và xác minh credential memory handling
+## 19. Testing and verifying credential memory handling
 
-Kiểm thử không thể chứng minh tuyệt đối rằng không có bản sao nào trong mọi runtime layer, nhưng có thể tìm ra các đường phơi lộ phổ biến.
+Testing cannot prove zero copies exist across every runtime layer, yet it can uncover common exposure paths.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected outcome |
 | --- | --- |
-| Tìm password trong application log | Không có plaintext hoặc encoded form có thể dùng. |
-| Tìm Authorization header trong trace | Không có bearer token. |
-| Tạo exception từ HTTP client | Exception không serialize credential. |
-| Kiểm tra toString()/JSON serializer | Object auth không in secret field. |
-| Heap dump trong test với synthetic credential | Xác định object/reference ngoài dự kiến; dump được bảo vệ. |
-| Logout khi background refresh đang chạy | Không giữ hoặc lưu lại token state sau revoke. |
-| Hủy request giữa chừng | Cleanup chạy trên cancellation/error path. |
-| Rotation secret/key | Process dùng version mới và ngừng dùng version cũ theo policy. |
-| Native buffer cleanup | Buffer thuộc quyền sở hữu được xóa bằng primitive phù hợp. |
-| Environment inspection | Secret không bị in hoặc kế thừa sang child process không cần. |
-| Crash report | Không chứa request header, body hoặc memory fragment nhạy cảm ngoài policy. |
-| Backup/snapshot review | Artifact không lưu credential plaintext ngoài thiết kế. |
-| Plugin/dependency review | Không có thành phần không cần thiết truy cập credential. |
-| Memory-safety testing | Sanitizer/fuzzer không phát hiện lỗi đọc/ghi vượt vùng trong đường xử lý credential. |
+| Search application logs for passwords | No plaintext or usable encoded forms appear. |
+| Search traces for `Authorization` headers | No bearer tokens appear. |
+| Trigger HTTP client exceptions | Exceptions never serialize credentials. |
+| Inspect `toString()`/JSON serializers | Auth objects never print secret fields. |
+| Test heap dump with synthetic credentials | Identify unexpected object/reference retention; dumps protected. |
+| Logout during background refresh | No token state retained or re-persisted post-revocation. |
+| Mid-flight request cancellation | Cleanup executes along cancellation/error paths. |
+| Secret/key rotation | Process adopts new version and stops using old version per policy. |
+| Native buffer cleanup | Owned buffers cleared using appropriate primitives. |
+| Environment inspection | Secrets never printed or inherited into unnecessary child processes. |
+| Crash reports | Contain no sensitive headers, bodies, or memory fragments outside policy. |
+| Backup/snapshot review | Artifacts contain no unintended plaintext credentials. |
+| Plugin/dependency review | No unnecessary component accesses credentials. |
+| Memory-safety testing | Sanitizers/fuzzers detect no out-of-bounds reads/writes in credential paths. |
 
-Dùng synthetic credential trong kiểm thử. Không đưa production password, private key hoặc bearer token thật vào test dump rồi gửi qua hệ thống bên ngoài.
+Use synthetic credentials in testing. Never put real production passwords, private keys, or bearer tokens into test dumps sent to external systems.
 
-## 20. Checklist thiết kế credential trong memory
+## 20. Checklist for credentials in memory
 
-- [ ] Inventory password, token, cookie, API key, TOTP seed, private key và derived key.
-- [ ] Xác định process, runtime, library và owner cần truy cập từng credential.
-- [ ] Ưu tiên non-exportable key handle, workload identity hoặc KMS/HSM khi phù hợp.
-- [ ] Giảm số lần copy và thời gian tồn tại trong memory.
-- [ ] Tránh immutable String cho secret nếu runtime/API có lựa chọn buffer phù hợp.
-- [ ] Hiểu giới hạn của GC, ARC, JIT, native provider và memory allocator.
-- [ ] Clear buffer mutable thuộc quyền sở hữu; không tuyên bố xóa sạch mọi bản sao.
-- [ ] Dùng secure-zero primitive đã được platform/thư viện hỗ trợ cho native memory.
-- [ ] Không log, format, serialize hoặc đưa secret vào exception/toString.
-- [ ] Redact trước khi ghi vào queue, file, trace hoặc SIEM.
-- [ ] Hạn chế heap/core dump, debugger và production diagnostics.
-- [ ] Mã hóa swap/pagefile/hibernation và kiểm soát snapshot theo threat model.
-- [ ] Tránh truyền secret qua URL, command line hoặc environment nếu có lựa chọn tốt hơn.
-- [ ] Dùng process isolation, service account riêng và least privilege.
-- [ ] Bảo vệ browser origin và chống XSS; memory-only token không chặn script độc hại.
-- [ ] Quản lý refresh token, session cookie và key lifecycle với revoke/rotation.
-- [ ] Kiểm thử cancellation, exception, retry, logout và background task.
-- [ ] Kiểm thử log, trace, crash report, heap dump và backup bằng synthetic credential.
-- [ ] Theo dõi dependency, native bridge, sanitizer và memory-safety issue.
-- [ ] Có incident runbook để revoke credential và xử lý dump/log đã bị lộ.
+- [ ] Inventory passwords, tokens, cookies, API keys, TOTP seeds, private keys, and derived keys.
+- [ ] Identify which processes, runtimes, libraries, and owners require access to each credential.
+- [ ] Prefer non-exportable key handles, workload identities, or KMS/HSM where appropriate.
+- [ ] Minimize copies and memory lifetime.
+- [ ] Avoid immutable `String` for secrets where runtimes/APIs support mutable buffer alternatives.
+- [ ] Understand limitations of GC, ARC, JIT, native providers, and memory allocators.
+- [ ] Clear owned mutable buffers; do not claim every copy is wiped.
+- [ ] Use platform/library-supported secure-zero primitives for native memory.
+- [ ] Never log, format, serialize, or embed secrets in exceptions/`toString()`.
+- [ ] Redact before writing to queues, files, traces, or SIEM.
+- [ ] Restrict heap/core dumps, debuggers, and production diagnostics.
+- [ ] Encrypt swap/pagefiles/hibernation and control snapshots per threat model.
+- [ ] Avoid passing secrets via URLs, command lines, or environment variables when better options exist.
+- [ ] Enforce process isolation, dedicated service accounts, and least privilege.
+- [ ] Protect browser origins and prevent XSS; memory-only tokens do not stop malicious scripts.
+- [ ] Manage refresh token, session cookie, and key lifecycles with revocation/rotation.
+- [ ] Test cancellations, exceptions, retries, logouts, and background tasks.
+- [ ] Test logs, traces, crash reports, heap dumps, and backups using synthetic credentials.
+- [ ] Monitor dependencies, native bridges, sanitizers, and memory-safety issues.
+- [ ] Maintain an incident runbook to revoke credentials and handle exposed dumps/logs.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Credential trong memory là gì?**  
-Là secret hoặc vật thể mật mã đang được nạp vào memory để ứng dụng xác thực, ký, giải mã hoặc gửi request.
+**1. What are credentials in memory?**  
+Secrets or cryptographic artifacts loaded into memory so an application can authenticate, sign, decrypt, or send requests.
 
-**2. Vì sao mã hóa at-rest không đủ?**  
-Vì process cần giải mã hoặc sử dụng credential; khi đó secret xuất hiện trong memory và có thể bị đọc qua dump, debugger, malware hoặc lỗi phần mềm.
+**2. Why is encryption at rest not enough?**  
+Because a process must decrypt or use the credential; at that point the secret appears in memory and can be exposed via dumps, debuggers, malware, or software bugs.
 
-**3. Vì sao String trong Java không phù hợp để giữ password lâu?**  
-String immutable nên ứng dụng không thể ghi đè nội dung qua API thông thường; object có thể tồn tại tới khi GC thu gom và có thể xuất hiện trong heap dump.
+**3. Why is Java `String` ill-suited for holding passwords long-term?**  
+`String` is immutable, so apps cannot overwrite its contents via normal APIs; objects may linger until GC collection and can appear in heap dumps.
 
-**4. Gán biến secret thành null có xóa dữ liệu memory không?**  
-Không. Nó chỉ bỏ một reference; nội dung có thể còn trong heap hoặc bản sao khác.
+**4. Does setting a secret variable to `null` erase memory?**  
+No. It only drops one reference; contents can remain on the heap or in other copies.
 
-**5. Zeroization có bảo đảm mọi bản sao secret biến mất không?**  
-Không. Nó chỉ xử lý vùng memory được chỉ định; runtime, compiler, library, register hoặc dump có thể chứa bản sao khác.
+**5. Does zeroization guarantee every secret copy disappears?**  
+No. It clears only the specified memory region; runtimes, compilers, libraries, registers, or dumps may retain other copies.
 
-**6. Vì sao nên dùng non-exportable key?**  
-Để private key được sử dụng bên trong keystore/HSM mà không cần export raw key material vào process. Tuy vậy, quyền gọi thao tác ký vẫn phải được kiểm soát.
+**6. Why use non-exportable keys?**  
+So private keys are used inside a keystore/HSM without exporting raw key material into process memory. Signing invocation rights still require access control.
 
-**7. Memory-only access token có chống XSS không?**  
-Không. Script độc hại cùng origin có thể đọc hoặc sử dụng token tùy kiến trúc. Memory-only chủ yếu giảm persistence ở một số trường hợp.
+**7. Do memory-only access tokens prevent XSS?**  
+No. Same-origin malicious scripts can read or use tokens depending on architecture. Memory-only storage mainly reduces persistence in certain scenarios.
 
-**8. Heap dump có thể làm lộ gì?**  
-Password, token, cookie, client secret, object request, key buffer và dữ liệu nhạy cảm còn được tham chiếu trong heap.
+**8. What can a heap dump expose?**  
+Passwords, tokens, cookies, client secrets, request objects, key buffers, and sensitive data still referenced on the heap.
 
-**9. Có nên đặt secret trong command-line argument hoặc environment variable không?**  
-Tránh nếu có lựa chọn tốt hơn vì chúng có thể bị lộ qua process inspection, diagnostic tooling, child process hoặc dump.
+**9. Should secrets be placed in command-line arguments or environment variables?**  
+Avoid when better options exist, as they can leak through process inspection, diagnostic tools, child processes, or dumps.
 
-**10. Khi phát hiện token trong dump đã lưu, cần làm gì?**  
-Hạn chế quyền và bảo toàn evidence, xác định phạm vi, revoke token/grant/session theo khả năng, xử lý artifact chứa secret và sửa đường logging/dump gây lộ.
+**10. What must be done when a token is discovered in a stored dump?**  
+Restrict access and preserve evidence, scope exposure, revoke tokens/grants/sessions where possible, remediate artifacts containing secrets, and fix the logging/dump path that caused the leak.
 
-**Ghi nhớ:** Credential trong memory là một phần tất yếu của nhiều thao tác xác thực, nhưng exposure window và phạm vi truy cập có thể được giảm đáng kể. Hãy nạp secret từ nguồn tin cậy, dùng trong phạm vi hẹp, ưu tiên key handle, hạn chế bản sao, bảo vệ dump/log/process và cleanup buffer mà ứng dụng kiểm soát. Không có một lệnh xóa đơn lẻ nào thay thế được threat model, least privilege, credential revocation và kiểm soát toàn bộ đường đi của dữ liệu.
+**Takeaway:** Credentials in memory are an unavoidable part of many authentication operations, yet exposure windows and access scopes can be sharply reduced. Load secrets from trusted sources, scope usage narrowly, prefer key handles, limit copies, guard dumps/logs/processes, and clean up application-controlled buffers. No single erase call replaces a threat model, least privilege, credential revocation, and end-to-end data path control.

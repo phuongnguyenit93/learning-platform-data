@@ -1,42 +1,42 @@
-# Wrong secret test: kiểm thử HMAC khi client dùng sai shared secret
+# Wrong secret test: testing HMAC when the client uses the wrong shared secret
 
-## 1. Mục tiêu của bài kiểm thử
+## 1. Objective of the test
 
-Trong mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client gửi HTTP request được ký bằng HMAC từ **shared secret** và **canonical request**. Canonical request có thể bao gồm HTTP method, URI/query, signed headers và SHA-256 digest của body theo hợp đồng. Phía server dùng key ID để tìm đúng secret và trạng thái credential, dựng lại canonical bytes, so sánh MAC, kiểm tra timestamp/nonce chống replay, rồi mới thiết lập danh tính được xác thực. Phân quyền với tenant, action và resource là bước riêng.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client sends an HTTP request signed with an HMAC derived from a **shared secret** and a **canonical request**. The canonical request may include the HTTP method, URI/query, signed headers, and a SHA-256 digest of the body according to the contract. On the server side, the key ID is used to look up the right secret and credential status, rebuild the canonical bytes, compare the MAC, check timestamp/nonce for replay protection, and only then establish the authenticated identity. Authorization over tenant, action, and resource is a separate step.
 
-**Wrong secret test** là một kiểm thử âm tính (*negative test*) nhằm chứng minh:
+A **Wrong secret test** is a *negative test* designed to prove:
 
-> Khi client ký một request hoàn toàn đúng về cấu trúc bằng **secret khác với secret server lưu cho đúng key ID**, server phải từ chối xác thực, không gọi nghiệp vụ và không sử dụng nhầm secret của key/version khác.
+> When a client signs a structurally valid request using a **secret different from the one the server stores for that exact key ID**, the server must reject authentication, not invoke business logic, and not mistakenly fall back to the secret of another key or version.
 
-Điều tưởng đơn giản này dễ kiểm thử sai. Nếu request đồng thời thiếu timestamp, nonce đã bị dùng, body bị thay đổi hoặc key ID không tồn tại, nhận được HTTP 401 **không chứng minh** hệ thống đã phát hiện *wrong secret*. Nó chỉ chứng minh một nhánh khác đã từ chối.
+This seemingly simple property is easy to test poorly. If the request simultaneously lacks a timestamp, uses an already-consumed nonce, alters the body, or provides a non-existent key ID, receiving an HTTP 401 **does not prove** the system detected a *wrong secret*. It only proves some other branch rejected the request.
 
-Bài thuộc chương **Testing HMAC** và tập trung vào cách tách biến kiểm thử, xây dữ liệu ký đáng tin cậy, kiểm tra hành vi của Spring Security 6 (Servlet/Reactive), đo các hiệu ứng phụ, kiểm thử proxy/gateway, key rotation và những lỗi triển khai nguy hiểm như fallback secret, cache xác thực hay ghi nonce trước khi kiểm tra MAC.
+This lesson belongs to the **Testing HMAC** chapter and focuses on isolating test variables, constructing reliable signed inputs, verifying Spring Security 6 (Servlet/Reactive) behavior, measuring side effects, testing proxies/gateways, key rotation, and dangerous implementation bugs such as secret fallback, authentication caching, or recording nonces before MAC verification.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế một ca `wrong secret` có đủ **positive control** và **negative control**.
-2. Giữ nguyên key ID, client ID, timestamp, nonce, method, URI, header và body trong hai nhánh so sánh.
-3. Chứng minh HMAC fail vì **secret sai**, chứ không vì request bị ký/parse sai.
-4. Kiểm tra HTTP response, `SecurityContext`/Reactor Context, nonce store và không có side effect nghiệp vụ.
-5. Kiểm thử nhiều key version, client/tenant, proxy rewrite, gateway và secret manager.
-6. Không để lỗi dependency hoặc cấu hình bảo mật biến thành kết luận test sai.
+1. Design a `wrong secret` test case with complete **positive controls** and **negative controls**.
+2. Keep key ID, client ID, timestamp, nonce, method, URI, headers, and body identical across both comparison branches.
+3. Prove HMAC fails due to the **wrong secret**, rather than malformed request signing or parsing.
+4. Inspect HTTP responses, `SecurityContext`/Reactor Context, the nonce store, and verify zero business side effects.
+5. Test across multiple key versions, clients/tenants, proxy rewrites, gateways, and secret managers.
+6. Prevent dependency errors or security misconfigurations from producing misleading test conclusions.
 
-## 2. Threat model: người gửi biết request nhưng không có đúng secret
+## 2. Threat model: the sender knows the request but lacks the right secret
 
-Giả sử credential registry lưu:
+Suppose the credential registry stores:
 
-| Trường | Giá trị test |
+| Field | Test value |
 | --- | --- |
 | `clientId` | `partner-a` |
 | `keyId` | `partner-a-k4` |
-| `serverSecret` | `test-secret-A-2026` (chỉ dùng trong test) |
+| `serverSecret` | `test-secret-A-2026` (for testing only) |
 | `status` | `ACTIVE` |
 | `ownerTenant` | `tenant-a` |
 | `allowedAction` | `CREATE_PAYMENT` |
 
-Người gửi có thể biết đường API, cấu trúc canonical request, key ID, timestamp, nonce và body. Tất cả các giá trị đó **không phải shared secret**. Với secret `test-secret-B-2026`, người gửi tính ra một MAC đúng **với B**, nhưng server đang cấu hình **A** cho key ID đó. Bản MAC phải bị từ chối.
+The sender may know the API path, canonical request structure, key ID, timestamp, nonce, and body. None of those values **is the shared secret**. Using secret `test-secret-B-2026`, the sender computes a MAC that is valid **under B**, whereas the server is configured with **A** for that key ID. That MAC must be rejected.
 
 ~~~mermaid
 sequenceDiagram
@@ -48,44 +48,44 @@ sequenceDiagram
     C->>C: Canonical request bytes = C1
     C->>C: Signature = HMAC(secret B, C1)
     C->>A: keyId=partner-a-k4 + signature B
-    A->>R: Lookup đúng partner-a-k4
+    A->>R: Lookup exact partner-a-k4
     R-->>A: ACTIVE + secret A
     A->>A: expected = HMAC(secret A, C1)
-    A->>A: So sánh expected != signature B
+    A->>A: Compare expected != signature B
     A-->>C: 401 AUTHENTICATION_FAILED
-    Note over N: Không claim nonce khi MAC sai
-    Note over B: Không gọi nghiệp vụ
+    Note over N: Do not claim nonce when MAC is invalid
+    Note over B: Do not invoke business logic
 ~~~
 
-Đây không phải brute force test và không cần thử hàng triệu secret. Mục đích là **khẳng định hệ thống luôn dùng đúng secret được đăng ký cho key ID** và không bỏ qua bước so sánh MAC.
+This is not a brute-force test and does not need to try millions of secrets. The goal is to **confirm the system always uses the exact secret registered for the key ID** and never skips the MAC comparison step.
 
-## 3. Điều gì phải được giữ cố định?
+## 3. What must be held constant?
 
-Nếu thay đổi nhiều biến cùng lúc, kết quả âm tính mất khả năng quy nguyên nhân.
+If multiple variables change at once, a negative result loses root-cause attribution.
 
-| Thuộc tính | Ca dùng secret đúng | Ca dùng secret sai | Phải như nhau? |
+| Property | Correct-secret case | Wrong-secret case | Must match? |
 | --- | --- | --- | --- |
-| HTTP method | `POST` | `POST` | Có |
-| Raw target | `/api/hmac/payments?currency=VND` | Y hệt | Có |
-| `X-Client-Id` | `partner-a` | `partner-a` | Có |
-| `X-Key-Id` | `partner-a-k4` | `partner-a-k4` | Có |
-| `X-Tenant-Id` | `tenant-a` | `tenant-a` | Có |
-| `X-Timestamp` | Hợp lệ theo fixed Clock | Cùng timestamp | Có |
-| `X-Nonce` | Giá trị mới, chưa claim | Cùng giá trị trong **fixture độc lập** | Có |
-| `Content-Type` | `application/json` | Y hệt | Có |
-| Raw body | Cùng mảng bytes | Cùng mảng bytes | Có |
-| Secret để ký | Secret A | **Secret B** | **Không** |
-| Signature | HMAC(A, canonical) | HMAC(B, canonical) | Khác |
-| Registry key/secret server | Key K4 → A | Key K4 → A | Có |
-| Expected authentication | Thành công | **Thất bại** | Khác |
+| HTTP method | `POST` | `POST` | Yes |
+| Raw target | `/api/hmac/payments?currency=VND` | Identical | Yes |
+| `X-Client-Id` | `partner-a` | `partner-a` | Yes |
+| `X-Key-Id` | `partner-a-k4` | `partner-a-k4` | Yes |
+| `X-Tenant-Id` | `tenant-a` | `tenant-a` | Yes |
+| `X-Timestamp` | Valid per fixed Clock | Same timestamp | Yes |
+| `X-Nonce` | Fresh value, unclaimed | Same value in an **independent fixture** | Yes |
+| `Content-Type` | `application/json` | Identical | Yes |
+| Raw body | Same byte array | Same byte array | Yes |
+| Signing secret | Secret A | **Secret B** | **No** |
+| Signature | HMAC(A, canonical) | HMAC(B, canonical) | Different |
+| Server key/secret registry | Key K4 → A | Key K4 → A | Yes |
+| Expected authentication | Succeeds | **Fails** | Different |
 
-**Chú ý nonce ở positive control:** nếu chạy ca thành công trước và dùng **cùng replay store**, nonce đã bị claim; ca wrong-secret chạy sau có thể bị từ chối do replay dù implementation kiểm tra sai thứ tự. Để cô lập biến, cần **reset replay store giữa hai test**, tạo store mới cho mỗi test hoặc giữ wrong-secret làm lần đầu với nonce N rồi mới chạy positive test của **chính N** để chứng minh request sai MAC không chiếm nonce.
+**Watch out for nonce in the positive control:** if you run the success case first against the **same replay store**, the nonce is already claimed; the subsequent wrong-secret case might be rejected due to replay even if the implementation checks steps in the wrong order. To isolate variables, **reset the replay store between the two tests**, create a fresh store per test, or run wrong-secret first with nonce N and then run the positive test with **that same N** to prove the invalid-MAC request did not consume the nonce.
 
-Không thay đổi `X-Key-Id` sang một key không có trong registry: đó là **unknown key test**, không phải wrong secret test.
+Do not change `X-Key-Id` to a key absent from the registry: that is an **unknown key test**, not a wrong secret test.
 
-## 4. Canonical request và bytes dùng để ký
+## 4. Canonical request and bytes used for signing
 
-Một hợp đồng ký minh họa có thể dùng các dòng UTF-8, ngăn cách bằng `LF`, không có newline cuối:
+An illustrative signing contract can use UTF-8 lines separated by `LF` with no trailing newline:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -97,49 +97,49 @@ partner-a-k4
 tenant-a
 2026-11-28T04:00:00Z
 2e0fabf6-0e06-4bbc-a3bd-d3f31cb4ee5a
-<sha256-hex-cua-raw-body>
+<sha256-hex-of-raw-body>
 ~~~
 
-Dòng hash cuối chỉ là placeholder; không phải một test vector đã tính. Hợp đồng thực tế cần chốt chính xác:
+The final hash line is only a placeholder, not a precomputed test vector. A real contract must pin down:
 
-- Phương thức HTTP và cách chuẩn hóa.
-- Raw path/query, thứ tự hoặc quy tắc chuẩn hóa query, percent-encoding.
-- Signed headers, cách xử lý duplicate/case/whitespace.
-- Key ID, client ID, tenant, timestamp, nonce có nằm trong chữ ký không.
-- Body bytes hoặc body digest, định dạng hex/Base64 và charset.
-- Dấu phân cách `LF`/`CRLF`, newline cuối, version.
-- Encode chữ ký: raw bytes, hex hay Base64/Base64url.
+- HTTP method and normalization rules.
+- Raw path/query, parameter ordering or normalization rules, and percent-encoding.
+- Signed headers, duplicate/case/whitespace handling.
+- Whether key ID, client ID, tenant, timestamp, and nonce are included in the signature.
+- Body bytes or body digest, hex/Base64 format, and charset.
+- Line separator `LF`/`CRLF`, trailing newline, and version.
+- Signature encoding: raw bytes, hex, or Base64/Base64url.
 
-Một thay đổi nhỏ trong canonical bytes sẽ làm MAC khác. Vì vậy một test trả 401 sau khi gửi URI đã bị rewrite hoặc JSON đã bị serialize lại **không quy được nguyên nhân cho secret sai**.
+Any small change in canonical bytes produces a different MAC. Therefore, a test returning 401 after sending a rewritten URI or re-serialized JSON **cannot attribute the failure to a wrong secret**.
 
-### Hai lớp test bổ sung nhau
+### Two complementary test layers
 
-**Lớp 1 — Unit test verifier:** inject canonical bytes cụ thể và kiểm tra đúng/sai HMAC theo secret. Giảm biến phụ thuộc HTTP/proxy.
+**Layer 1 — Verifier unit tests:** inject concrete canonical bytes and verify HMAC acceptance/rejection by secret. Reduces dependencies on HTTP/proxies.
 
-**Lớp 2 — Integration/E2E:** dùng một signer **độc lập** hoặc test vector đã chốt để ký HTTP request thực; kiểm tra filter/manager, body buffering, proxy và nonce. Không để cả signer lẫn verifier dùng chung một bug canonicalization rồi tưởng rằng hệ thống đúng vì positive test vẫn pass.
+**Layer 2 — Integration/E2E:** use an **independent** signer or fixed test vectors to sign real HTTP requests; test filter/manager, body buffering, proxy, and nonce. Never let both signer and verifier share the same canonicalization bug and mistake a passing positive test for correctness.
 
-## 5. Điều kiện để một wrong-secret test thực sự có giá trị
+## 5. Conditions for a wrong-secret test to be genuinely meaningful
 
-Một ca negative test đáng tin nên chứng minh các mệnh đề sau:
+A credible negative test should demonstrate the following:
 
-1. **Credential tồn tại:** registry trả secret A cho đúng key ID K4.
-2. **Credential được phép:** K4 ACTIVE, client enabled, chưa hết hạn.
-3. **Request còn mới:** timestamp nằm trong time window; Clock được cố định ở unit test.
-4. **Nonce chưa dùng:** không có bản ghi replay cho N.
-5. **Canonical input được kiểm soát:** phương thức, URI, signed headers và body trùng hoàn toàn giữa hai nhánh.
-6. **Chữ ký wrong-secret thật sự hợp lệ dưới B:** signer tạo MAC từ secret B, không gửi chuỗi ký ngẫu nhiên hoặc Base64 lỗi.
-7. **Chữ ký wrong-secret khác MAC dưới A:** test có assert độc lập nếu cần.
-8. **Server từ chối vì authentication:** không tạo principal tin cậy, không gọi controller/service.
-9. **Nonce không bị claim trước MAC:** request sai secret không gây nonce poisoning.
-10. **Positive control dùng A đi qua chính đường verify:** xác nhận route không bị cấu hình “luôn trả 401” hoặc sai contract.
-11. **Không có fallback:** server không thử secret K3/K5 hay default secret khi K4 mismatch.
-12. **HTTP response không tiết lộ:** không công khai secret, expected MAC, key existence/state hoặc nội dung canonical request.
+1. **Credential exists:** the registry returns secret A for the exact key ID K4.
+2. **Credential is allowed:** K4 is ACTIVE, client is enabled, not expired.
+3. **Request is fresh:** timestamp falls within the time window; Clock is fixed in unit tests.
+4. **Nonce is unused:** no replay record exists for N.
+5. **Canonical inputs are controlled:** method, URI, signed headers, and body match identically between both branches.
+6. **Wrong-secret signature is genuinely valid under B:** the signer computes the MAC from secret B, rather than sending random bytes or invalid Base64.
+7. **Wrong-secret signature differs from MAC under A:** the test asserts this independently if needed.
+8. **Server rejects at authentication:** no trusted principal is created, no controller/service is invoked.
+9. **Nonce is not claimed before MAC verification:** a wrong-secret request does not cause nonce poisoning.
+10. **Positive control using A traverses the exact same verification path:** confirms the route is not misconfigured to "always return 401" or following a mismatched contract.
+11. **No fallback:** the server does not try secret K3/K5 or a default secret when K4 mismatches.
+12. **HTTP response leaks nothing:** does not expose the secret, expected MAC, key existence/state, or canonical request contents.
 
-Với test có gateway, thêm điều kiện **gateway và backend thống nhất điểm xác minh**, không đếm nhầm việc backend từ chối internal assertion thành lỗi wrong-secret của client.
+For tests involving a gateway, add the condition that **gateway and backend agree on the verification point**, without miscounting the backend rejecting an internal assertion as a client wrong-secret failure.
 
-## 6. HMAC-SHA256 ở Java 17: signer cho test
+## 6. HMAC-SHA256 in Java 17: signer for tests
 
-Trong Java, `javax.crypto.Mac` tính HMAC. Mỗi lần gọi nên tạo một `Mac` instance riêng hoặc quản lý instance thread-safety đúng; không chia sẻ một instance mutable giữa nhiều request/thread mà chưa đồng bộ.
+In Java, `javax.crypto.Mac` computes HMAC. Each invocation should instantiate its own `Mac` or manage thread-safety properly; never share a mutable instance across concurrent requests/threads without synchronization.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -171,19 +171,19 @@ final class HmacTestCrypto {
 
     static boolean matches(
             byte[] expected, byte[] received) {
-        // Validate length/encoding trước khi gọi hàm này.
+        // Validate length/encoding before calling this method.
         return MessageDigest.isEqual(expected, received);
     }
 }
 ~~~
 
-Trong API thật, chữ ký nhận từ HTTP cần được decode bằng encoding đã quy định, giới hạn chiều dài và từ chối dạng không chuẩn. Không gọi `String.equals` trên chuỗi HMAC rồi cho rằng đã so sánh an toàn về timing.
+In a real API, the signature received over HTTP must be decoded using the specified encoding, bounded in length, and rejected if non-canonical. Never call `String.equals` on HMAC strings and assume timing-safe comparison.
 
-**Lưu ý test fixture:** secret A/B trong bài là **secret giả, chỉ dùng trong test**. Không copy key production vào source code, snapshot test, CI output hoặc log lỗi. Kể cả trong test, avoid in secret in assertions/logs; chỉ so sánh kết quả boolean hoặc byte arrays trong memory.
+**Test fixture note:** secrets A/B in this lesson are **dummy secrets for tests only**. Never copy production keys into source code, snapshot tests, CI output, or error logs. Even in tests, avoid printing secrets in assertions/logs; compare only boolean results or in-memory byte arrays.
 
-## 7. Unit test trọng tâm: chỉ đổi secret, giữ canonical bytes
+## 7. Core unit test: change only the secret, keep canonical bytes fixed
 
-Đây là một ví dụ **JUnit Jupiter hoàn chỉnh ở mức kiểm tra mật mã và nonce**. Để giảm biến, nó sử dụng canonical bytes đã được cố định. Trong production, canonical builder và credential registry sẽ được triển khai trong các component riêng.
+Here is a **complete JUnit Jupiter example focused on cryptographic and nonce checks**. To reduce variables, it uses fixed canonical bytes. In production, the canonical builder and credential registry live in separate components.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -216,8 +216,8 @@ class WrongSecretCoreTest {
         "4c9b5e10f15d5b851780e64c4735225b87fef2ea5f4b60ab0d76f6bf9ef7b5ca"
     ).getBytes(StandardCharsets.UTF_8);
 
-    // Đây là một fixture canonical cố định để kiểm tra
-    // riêng cơ chế chọn secret/so sánh HMAC.
+    // Fixed canonical fixture to test secret selection
+    // and HMAC comparison in isolation.
     private static final String KEY_ID = "partner-a-k4";
 
     static final class CountingNonceStore {
@@ -244,13 +244,13 @@ class WrongSecretCoreTest {
                 byte[] canonicalBytes,
                 byte[] clientSignature) {
 
-            // Server registry được fake ở đây:
-            // chỉ K4 tồn tại và luôn lưu SECRET A.
+            // Server registry is faked here:
+            // only K4 exists and always holds SECRET A.
             if (!KEY_ID.equals(keyId)) return false;
             byte[] expected =
                 HmacTestCrypto.sign(A, canonicalBytes);
 
-            // Nonce KHÔNG được claim trước signature check.
+            // Nonce must NOT be claimed before signature check.
             if (!MessageDigest.isEqual(
                     expected, clientSignature)) {
                 return false;
@@ -267,20 +267,20 @@ class WrongSecretCoreTest {
         byte[] wrongMac = HmacTestCrypto.sign(B, CANONICAL);
         byte[] correctMac = HmacTestCrypto.sign(A, CANONICAL);
 
-        // Cùng key ID, cùng canonical bytes, chỉ đổi secret.
+        // Same key ID, same canonical bytes, only secret differs.
         assertFalse(Arrays.equals(wrongMac, correctMac));
         assertFalse(verifier.verify(
             KEY_ID, CANONICAL, wrongMac));
 
-        // HMAC sai không được chạm replay store.
+        // Invalid HMAC must not touch the replay store.
         assertEquals(0, nonce.calls.get());
 
-        // Positive control: N chưa bị chiếm bởi wrong-secret.
+        // Positive control: N was not consumed by wrong-secret.
         assertTrue(verifier.verify(
             KEY_ID, CANONICAL, correctMac));
         assertEquals(1, nonce.calls.get());
 
-        // Replay của cùng evidence đúng vẫn bị chặn.
+        // Replaying the same valid evidence is still blocked.
         assertFalse(verifier.verify(
             KEY_ID, CANONICAL, correctMac));
         assertEquals(2, nonce.calls.get());
@@ -297,48 +297,48 @@ class WrongSecretCoreTest {
 }
 ~~~
 
-**Phạm vi chính xác:** fixture này kiểm tra secret selection, MAC comparison và thứ tự claim nonce bằng một fake store. Nó **chưa** tự kiểm tra body SHA-256, timestamp window, credential ACTIVE/REVOKED, Redis atomicity giữa node, Spring Security hay HTTP. String SHA-256 ở fixture là một giá trị canonical cố định cho unit test, không nên coi là digest đã được chứng minh khớp body thực. Dùng integration test và vector chuẩn để kiểm tra các lớp còn thiếu.
+**Exact scope:** this fixture tests secret selection, MAC comparison, and nonce claim ordering with a fake store. It **does not yet** verify body SHA-256, timestamp window, ACTIVE/REVOKED credentials, Redis atomicity across nodes, Spring Security, or HTTP. The SHA-256 string in the fixture is a fixed canonical value for unit testing and should not be treated as a digest proven to match a real body. Use integration tests and reference vectors to cover the remaining layers.
 
-Không cần dùng `Clock` trong test MAC-only ở trên vì timestamp đã nằm trong canonical fixture; nếu code verifier thực kiểm tra timestamp, hãy inject `Clock.fixed(...)` và giữ request trong cửa sổ. Không hardcode timestamp 2026 vào một test integration chạy về sau với đồng hồ hệ thống thực.
+No `Clock` is needed in the MAC-only test above because the timestamp is already embedded in the canonical fixture; if the real verifier validates timestamps, inject `Clock.fixed(...)` and keep the request within the window. Do not hardcode a 2026 timestamp into an integration test that later runs against the real system clock.
 
-## 8. Negative control: wrong secret khác malformed signature
+## 8. Negative controls: wrong secret vs. malformed signature
 
-Có nhiều cách tạo một request không hợp lệ, nhưng chúng kiểm thử **những nhánh khác nhau**:
+There are many ways to craft an invalid request, and they exercise **different code paths**:
 
-| Dữ liệu đưa vào | Điều cần kết luận | Thuộc wrong secret test chính? |
+| Input supplied | Conclusion to draw | Primary wrong-secret test? |
 | --- | --- | --- |
-| HMAC hợp lệ dưới secret B, key ID K4 → A | Server dùng đúng A và từ chối MAC của B | **Có** |
-| Chữ ký ngẫu nhiên dài 32 bytes | MAC mismatch nói chung | Bổ sung, không thay thế |
-| Chữ ký Base64 sai | Parser từ chối input | Không |
-| Chữ ký thiếu | Missing credentials | Không |
-| Key ID không tồn tại | Unknown credential | Không |
-| Timestamp quá cũ | Freshness failure | Không |
-| Nonce đã dùng | Replay failure | Không |
-| Body khác so với body được ký | Integrity mismatch | Test khác |
-| Proxy rewrite URI ngoài hợp đồng | Canonicalization mismatch | Test khác |
-| K4 bị REVOKED | Credential state failure | Test khác |
-| Secret manager timeout | Dependency unavailable | Test khác |
+| Valid HMAC under secret B, key ID K4 → A | Server uses A and rejects B's MAC | **Yes** |
+| Random 32-byte signature | General MAC mismatch | Supplementary, not a replacement |
+| Malformed Base64 signature | Parser rejects input | No |
+| Missing signature | Missing credentials | No |
+| Non-existent key ID | Unknown credential | No |
+| Expired timestamp | Freshness failure | No |
+| Already-used nonce | Replay failure | No |
+| Body differs from signed body | Integrity mismatch | Separate test |
+| Proxy rewrites URI outside contract | Canonicalization mismatch | Separate test |
+| K4 is REVOKED | Credential state failure | Separate test |
+| Secret manager timeout | Dependency unavailable | Separate test |
 
-Kết quả HTTP `401` giống nhau **không** có nghĩa các nhánh trên tương đương. Dùng test fixtures có tên rõ, ví dụ `wrongSecretButCorrectKeyId`, `malformedBase64`, `wrongKeyId`, `signatureForDifferentBody`.
+An identical HTTP `401` status **does not** mean these branches are equivalent. Use descriptive fixture names, such as `wrongSecretButCorrectKeyId`, `malformedBase64`, `wrongKeyId`, `signatureForDifferentBody`.
 
-Khi server trả public response giống nhau để tránh enumeration oracle, dùng **test spy/counter hoặc internal outcome enum** trong môi trường test để phân biệt lý do, không làm lộ mã nội bộ trong response production.
+When the server returns identical public responses to prevent enumeration oracles, use a **test spy/counter or internal outcome enum** in the test environment to distinguish causes, without exposing internal codes in production responses.
 
-## 9. Kiểm thử secret lookup: không fallback sang key khác
+## 9. Testing secret lookup: no fallback to another key
 
-Trong key rotation, hệ thống có thể có:
+During key rotation, the system may contain:
 
-| Credential | Secret trong registry | Status |
+| Credential | Secret in registry | Status |
 | --- | --- | --- |
-| `partner-a-k3` | Secret K3 | ACTIVE tạm trong overlap |
+| `partner-a-k3` | Secret K3 | Temporarily ACTIVE during overlap |
 | `partner-a-k4` | Secret K4 | ACTIVE |
 | `partner-a-k2` | Secret K2 | REVOKED |
 
-Khi request khai `X-Key-Id: partner-a-k4`, verifier phải chọn **chính xác K4**. Nếu client ký bằng secret K3 hoặc K2 mà vẫn khai K4, request phải bị từ chối. Verifier không nên “thử mọi secret của partner-a đến khi cái nào khớp”, vì điều đó có thể vô tình cho secret cũ hoặc revoked tiếp tục có hiệu lực.
+When a request declares `X-Key-Id: partner-a-k4`, the verifier must select **specifically K4**. If the client signs with secret K3 or K2 while still claiming K4, the request must be rejected. The verifier must never "try every secret belonging to partner-a until one matches," as doing so can inadvertently keep old or revoked secrets valid.
 
-Mã nguy hiểm:
+Dangerous code:
 
 ~~~java
-// SAI: cho phép request khai K4 nhưng ký bằng K3.
+// WRONG: allows a request claiming K4 to be signed with K3.
 for (Credential candidate : registry.getAllForClient(clientId)) {
     if (verifyHmac(candidate.secret(), canonical, signature)) {
         return authenticated(clientId);
@@ -346,7 +346,7 @@ for (Credential candidate : registry.getAllForClient(clientId)) {
 }
 ~~~
 
-Mã đúng về nguyên tắc:
+Principled code:
 
 ~~~java
 Credential credential = registry.findExact(keyId);
@@ -360,27 +360,27 @@ if (!MessageDigest.isEqual(expected, signatureBytes)) {
     throw new BadCredentialsException("authentication_failed");
 }
 
-// Chỉ sau đó mới kiểm tra timestamp/nonce và tạo principal.
+// Only then check timestamp/nonce and build the principal.
 ~~~
 
-Trong code production, xử lý secret phải tránh log và không chia sẻ `Mac` mutable giữa threads; credential state phải đủ mới theo yêu cầu revocation.
+In production code, secret handling must avoid logging and never share mutable `Mac` instances across threads; credential state must be fresh enough to satisfy revocation requirements.
 
-### Test ma trận key selection
+### Key selection test matrix
 
-1. K4 + signature do K4 tạo → thành công khi nonce mới.
-2. K4 + signature do K3 tạo → **401**, dù K3 vẫn ACTIVE.
-3. K4 + signature do K2 REVOKED tạo → **401**, không fallback.
-4. K2 + signature do K2 tạo → **401** vì key REVOKED.
-5. K4 + signature do một client khác tạo → **401**.
-6. K4 + signature do K4 tạo nhưng client trong signed header bị sửa → **401**.
-7. K4 + secret bị rotate sau khi client ký → kết quả theo chính sách overlap/expiry được định nghĩa, không đoán.
-8. K4 + revoked state trong registry vừa commit → xác minh từ mọi node phải tuân thủ cam kết freshness.
+1. K4 + signature generated by K4 → succeeds with a fresh nonce.
+2. K4 + signature generated by K3 → **401**, even though K3 is still ACTIVE.
+3. K4 + signature generated by REVOKED K2 → **401**, no fallback.
+4. K2 + signature generated by K2 → **401** because key is REVOKED.
+5. K4 + signature generated by another client → **401**.
+6. K4 + signature generated by K4, but client in signed header tampered → **401**.
+7. K4 + secret rotated after client signed → outcome per defined overlap/expiry policy, no guessing.
+8. K4 + revoked state newly committed in registry → verification across all nodes must honor freshness guarantees.
 
-**Quan trọng:** test `wrong secret` và `revoked key` phải độc lập. Nếu K4 bị REVOKED, dù signature do K3 tạo cũng bị từ chối ngay ở bước state; test đó không chứng minh secret mismatch check.
+**Important:** `wrong secret` and `revoked key` tests must be independent. If K4 is REVOKED, even a signature from K3 is rejected at the state check; that test does not prove secret mismatch checking.
 
-## 10. JUnit test cho key rotation và client isolation
+## 10. JUnit tests for key rotation and client isolation
 
-Một ca unit có thể inject registry fake trả đúng secret theo key ID và spy việc lookup:
+A unit test can inject a fake registry returning the right secret for the key ID and spy on lookups:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -434,31 +434,31 @@ class WrongSecretLookupTest {
 }
 ~~~
 
-Đây là test minh họa **lookup theo đúng key ID**, không thay thế test repository thực, trạng thái ACTIVE/REVOKED hay logic Spring Security. Test secret K3/K4 chỉ được sử dụng cho fixture; không hiển thị secret thực tế khi assertion fail.
+This test illustrates **lookup by exact key ID**, and does not replace tests for the real repository, ACTIVE/REVOKED states, or Spring Security logic. Test secrets K3/K4 are for fixtures only; never expose real secrets upon assertion failure.
 
-Một phép thử khác cần đặt cùng signature B dưới `clientId` khác và giữ `keyId` không đổi; nếu MAC sai nhưng server vẫn tạo principal của client B, có nguy cơ **identity confusion**. Key ID phải gắn với client/tenant đã biết trong registry, không lấy owner identity từ header tự khai.
+Another test should place the same signature B under a different `clientId` while keeping `keyId` unchanged; if the MAC is invalid yet the server creates a principal for client B, there is a risk of **identity confusion**. Key IDs must map to known clients/tenants in the registry rather than taking the owner identity from a self-declared header.
 
-## 11. Wrong secret test qua Spring Security 6 Servlet
+## 11. Wrong secret test via Spring Security 6 Servlet
 
-Trong Spring MVC, một integration test nên chạy qua **SecurityFilterChain thật**:
+In Spring MVC, an integration test should execute through the **real `SecurityFilterChain`**:
 
 ~~~mermaid
 flowchart TD
-    A["MockMvc HTTP request với keyId=K4"] --> B["HmacAuthenticationFilter"]
+    A["MockMvc HTTP request with keyId=K4"] --> B["HmacAuthenticationFilter"]
     B --> C["Parser + canonical request"]
     C --> D["AuthenticationManager"]
     D --> E["HmacAuthenticationProvider"]
-    E --> F["Registry K4 trả secret A"]
-    F --> G{"Signature do secret B tạo?"}
+    E --> F["Registry K4 returns secret A"]
+    F --> G{"Signature created with secret B?"}
     G -->|Mismatch| H["AuthenticationException"]
     H --> I["AuthenticationEntryPoint"]
     I --> J["401 generic problem response"]
-    J --> K["Không controller, không claim nonce"]
+    J --> K["No controller, no nonce claim"]
 ~~~
 
-Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` hoặc một integration fixture có Spring Security filter registration thực. Không chỉ gọi controller trực tiếp hoặc dùng `MockMvcBuilders.standaloneSetup` không gắn security chain rồi kết luận HMAC filter hoạt động.
+Use `@SpringBootTest` + `@AutoConfigureMockMvc` or an integration fixture with real Spring Security filter registration. Do not call controllers directly or use `MockMvcBuilders.standaloneSetup` without the security chain and then conclude the HMAC filter works.
 
-### Một test khung MockMvc
+### A MockMvc test skeleton
 
 ~~~java
 import static org.springframework.test.web.servlet.request
@@ -488,8 +488,8 @@ class HmacWrongSecretMvcIT {
         String timestamp = "2026-11-28T04:00:00Z";
         String nonce = "nonce-mvc-wrong-secret-001";
 
-        // signer tạo chữ ký theo contract trên chính bytes
-        // của request, nhưng cố ý dùng secret B.
+        // signer generates signature per contract on the exact
+        // request bytes, intentionally using secret B.
         String signature = signer.signWithWrongSecret(
             "POST", "/api/hmac/payments?currency=VND",
             "application/json",
@@ -516,68 +516,68 @@ class HmacWrongSecretMvcIT {
 }
 ~~~
 
-`IndependentTestSigner` là fixture dự án phải hiện thực; không phải class có sẵn của Spring. Test dùng timestamp cố định **chỉ chạy đúng khi inject `Clock.fixed` tại verifier** hoặc chuyển timestamp sang thời điểm hợp lệ khi chạy. Dự án cần cài registry K4 → secret A, client/tenant ACTIVE và nonce store sạch. Nếu app trả response format khác, assertion phải theo **hợp đồng API đã chốt**, không ép cứng JSON example.
+`IndependentTestSigner` is a project-implemented fixture, not a built-in Spring class. A test using a fixed timestamp **works reliably only when `Clock.fixed` is injected into the verifier** or when the timestamp is shifted to a valid time at execution. The project must seed the registry with K4 → secret A, ACTIVE client/tenant, and a clean nonce store. If the app uses a different response format, assertions must follow the **agreed API contract**, not rigid JSON examples.
 
-Một test thành công tương ứng phải dùng **cùng test signer** với secret A và dữ liệu cùng cấu trúc. Sau test wrong secret, cần assert nonce store **chưa có N**, mock/spied `PaymentService` **không được gọi**, không có DB write và không có authenticated principal.
+A matching positive test must use the **same test signer** with secret A and identically structured data. After the wrong-secret test, assert that the nonce store **does not contain N**, the mocked/spied `PaymentService` **was never called**, no DB writes occurred, and no authenticated principal exists.
 
-**Không** chỉ assert `401`: request có thể bị trả 401 do timestamp hết hạn, filter thiếu cấu hình, nonce trùng, hoặc signer ký sai URI.
+**Do not** assert only `401`: a request may return 401 due to an expired timestamp, unconfigured filter, duplicate nonce, or a signer signing the wrong URI.
 
-## 12. Khi nào và bằng cách nào kiểm tra side effect?
+## 12. When and how to verify side effects?
 
-HMAC wrong secret là thất bại ở **authentication**. Nó phải bị chặn **trước** các hành động nghiệp vụ:
+An HMAC wrong secret is an **authentication** failure. It must be blocked **before** any business actions:
 
-- Không gọi controller handler cần authentication.
-- Không ghi vào DB, không phát event qua queue, không gửi email/thanh toán.
-- Không mở truy vấn dữ liệu thuộc tenant được bảo vệ.
-- Không tạo `SecurityContext` authenticated hoặc reactive principal cho request đó.
-- Không claim nonce khi MAC không hợp lệ.
-- Không ghi secret hoặc expected HMAC vào log/audit.
+- Do not invoke controller handlers requiring authentication.
+- Do not write to the DB, emit queue events, or send emails/payments.
+- Do not open queries on protected tenant data.
+- Do not populate an authenticated `SecurityContext` or reactive principal for that request.
+- Do not claim the nonce when the MAC is invalid.
+- Do not write the secret or expected HMAC into logs/audits.
 
-Test có thể dùng một spy service:
+Tests can use a service spy:
 
 ~~~java
-// Ví dụ assertion với Mockito, trong test đã inject spy
-// vào service thật hoặc test configuration:
+// Mockito assertion example, in a test where a spy is injected
+// over the real service or test configuration:
 verify(paymentService, never()).createPayment(any());
 verifyNoInteractions(paymentEventPublisher);
 
-// Với test DB: assert row count hoặc trạng thái giao dịch
-// không thay đổi trước/sau request sai secret.
+// For DB tests: assert row count or transaction state
+// is unchanged before/after the wrong-secret request.
 ~~~
 
-Một điểm cần cẩn trọng: authentication filter có thể **tra credential registry** để lấy secret, nên `verifyNoInteractions(registry)` là assertion sai. Thứ không được gọi là **business path và replay claim** trước khi MAC đúng. Nếu hệ thống cần đọc tenant policy ở authentication stage, phân biệt read-only lookup bắt buộc với side effect trái phép.
+One nuance: the authentication filter may **query the credential registry** to retrieve the secret, so `verifyNoInteractions(registry)` is an incorrect assertion. What must not execute are the **business path and replay claim** prior to a valid MAC. If the system must read tenant policy during the authentication stage, distinguish mandatory read-only lookups from unauthorized side effects.
 
-Không chỉ dựa trên HTTP status để chứng minh không có side effect; phải kiểm chứng bằng mock/spy, storage fixture hoặc audit/event capture.
+Do not rely solely on HTTP status codes to prove the absence of side effects; verify via mocks/spies, storage fixtures, or audit/event capture.
 
-## 13. Thứ tự nonce: test chống nonce poisoning
+## 13. Nonce ordering: testing against nonce poisoning
 
-Nonce nên được claim **sau khi MAC hợp lệ**. Nếu server claim nonce trước phép so sánh chữ ký, attacker có thể đưa một nonce dự đoán/quan sát được với signature sai để chiếm slot, làm request hợp lệ sau đó bị từ chối replay.
+The nonce should be claimed **after the MAC is valid**. If the server claims the nonce before signature comparison, an attacker can submit a predictable or observed nonce with an invalid signature to occupy the slot, causing the legitimate request arriving later to be rejected as a replay.
 
-Kiểm thử quan trọng:
+Critical test flow:
 
 ~~~text
-Bước 1: Replay store chưa có nonce N.
-Bước 2: Gửi request R có key K4, timestamp hợp lệ,
+Step 1: Replay store does not yet contain nonce N.
+Step 2: Send request R with key K4, valid timestamp,
         nonce N, canonical bytes C, signature = HMAC(B,C).
-Kỳ vọng: authentication FAIL, replay store chưa ghi N.
-Bước 3: Gửi request cũng có K4, N, C nhưng signature
-        = HMAC(A,C) (server secret đúng).
-Kỳ vọng: authentication PASS, atomic claim N thành công.
-Bước 4: Gửi lại request đã PASS ở bước 3.
-Kỳ vọng: authentication FAIL do replay.
+Expect: authentication FAILS, replay store has NOT recorded N.
+Step 3: Send request also with K4, N, C, but signature
+        = HMAC(A,C) (correct server secret).
+Expect: authentication PASSES, atomic claim of N succeeds.
+Step 4: Resend the request that PASSED in Step 3.
+Expect: authentication FAILS due to replay.
 ~~~
 
-**Đừng chạy bước 3 trước bước 2 trên cùng replay store** rồi suy luận server chặn wrong secret. Nếu nonce đã được dùng trước, một verifier kiểm tra replay sớm cũng có thể trả 401 trong cả hai trường hợp và che lỗi thứ tự.
+**Do not run Step 3 before Step 2 against the same replay store** and conclude the server blocked the wrong secret. If the nonce was already consumed earlier, a verifier that checks replay early can still return 401 in both cases and mask the ordering bug.
 
-### Ngữ nghĩa HTTP khi nonce đã dùng
+### HTTP semantics when a nonce is already used
 
-Wrong secret và replay có thể đều trả public `401 AUTHENTICATION_FAILED`, nhưng nên có **mã nguyên nhân nội bộ** khác nhau: `SIGNATURE_MISMATCH` và `REPLAY_DETECTED`. Không công khai các mã này cho người chưa xác thực nếu tạo credential enumeration oracle.
+Wrong secret and replay may both return a public `401 AUTHENTICATION_FAILED`, yet should record distinct **internal reason codes**: `SIGNATURE_MISMATCH` and `REPLAY_DETECTED`. Do not expose these codes to unauthenticated callers if doing so creates a credential enumeration oracle.
 
-Với backend phân tán, mock replay store chỉ kiểm tra thứ tự; cần E2E với kho nguyên tử dùng chung để chứng minh một nonce không được nhận hai lần qua nhiều gateway/instance.
+With distributed backends, mocking the replay store tests only ordering; run E2E tests against a shared atomic store to prove a nonce cannot be accepted twice across multiple gateways/instances.
 
-## 14. Error semantics và tránh tiết lộ secret
+## 14. Error semantics and preventing secret disclosure
 
-Một hợp đồng API HMAC có thể trả response:
+An HMAC API contract may return:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -595,49 +595,49 @@ WWW-Authenticate: HMAC realm="api"
 }
 ~~~
 
-Đây là ví dụ Problem Details với trường `code`, `requestId` mở rộng. Header `WWW-Authenticate: HMAC realm="api"` chỉ được dùng khi hệ thống đã **định nghĩa và công bố scheme HMAC/challenge này**; không phải challenge do Spring Security tự cung cấp.
+This is an example of Problem Details extended with `code` and `requestId`. The `WWW-Authenticate: HMAC realm="api"` header should only be used when the system has **defined and published this HMAC scheme/challenge**; it is not a challenge provided automatically by Spring Security.
 
-### Những gì không được lộ
+### What must never be leaked
 
-Không trả trong HTTP response hoặc log có thể truy cập công khai:
+Never return in HTTP responses or publicly accessible logs:
 
-- Secret A/B hay secret version đang ACTIVE.
-- Expected MAC, calculated HMAC, full signature.
-- Full canonical request nếu chứa query/body nhạy cảm.
-- “Key K4 exists, but secret mismatched” hoặc “key revoked” nếu cần giảm enumeration.
-- Stack trace, credential store path, Redis connection string.
-- Target tenant hay resource identity nhạy cảm khi chưa có quyền.
+- Secret A/B or which secret version is ACTIVE.
+- Expected MAC, calculated HMAC, or full signature.
+- Full canonical request if it contains sensitive query/body data.
+- "Key K4 exists, but secret mismatched" or "key revoked" if enumeration must be minimized.
+- Stack traces, credential store paths, or Redis connection strings.
+- Target tenant or sensitive resource identity before authorization.
 
-Nên dùng cùng public code `AUTHENTICATION_FAILED` cho signature mismatch, key không tồn tại/revoked và replay, trong khi hệ thống giám sát/audit nội bộ ghi một `reason` enum giới hạn.
+Use the same public code `AUTHENTICATION_FAILED` for signature mismatch, non-existent/revoked key, and replay, while internal monitoring/auditing records a bounded `reason` enum.
 
-### 401 không giống 403 hay 503
+### 401 is not the same as 403 or 503
 
-| Trường hợp | Bản chất | HTTP gợi ý |
+| Case | Nature | Suggested HTTP status |
 | --- | --- | --- |
-| K4 tồn tại ACTIVE nhưng ký bằng B thay A | Authentication failed | 401 |
-| K4 không tồn tại | Authentication failed | 401 công khai tương tự |
-| HMAC đúng nhưng nonce đã dùng | Authentication failed (replay) | 401 |
-| HMAC đúng nhưng thiếu quyền tenant B | Authorization denied | 403/404 theo policy |
-| Secret manager timeout, không xác định secret | Dependency unavailable | 503 theo policy, fail closed |
-| Body vượt giới hạn capture | Chưa hoàn tất authentication | 413 |
-| Header/base64 malformed | Input/authentication failed | 400 hoặc 401 theo contract |
+| K4 exists ACTIVE, signed with B instead of A | Authentication failed | 401 |
+| K4 does not exist | Authentication failed | Similar public 401 |
+| Valid HMAC, nonce already used | Authentication failed (replay) | 401 |
+| Valid HMAC, lacks permission for tenant B | Authorization denied | 403/404 per policy |
+| Secret manager timeout, secret unknown | Dependency unavailable | 503 per policy, fail closed |
+| Body exceeds capture limit | Authentication incomplete | 413 |
+| Malformed header/base64 | Input/authentication failed | 400 or 401 per contract |
 
-Không biến secret manager unavailable thành “wrong secret”: hai trường hợp có hành động vận hành khác nhau. Đặc biệt, khi registry/vault lỗi, hệ thống **không được fail open** bằng default secret hoặc bypass signature.
+Do not turn "secret manager unavailable" into "wrong secret": the two cases require different operational responses. In particular, when the registry/vault fails, the system **must never fail open** with a default secret or bypass signature checking.
 
-## 15. Spring WebFlux: wrong secret test qua reactive chain
+## 15. Spring WebFlux: wrong secret test through the reactive chain
 
-Với Spring WebFlux, request body là `Flux<DataBuffer>`; authentication dùng `ReactiveAuthenticationManager`, `AuthenticationWebFilter` hoặc custom `WebFilter` trong `SecurityWebFilterChain`. Principal đi qua **Reactor Context** chứ không gắn bằng thread-local Servlet.
+In Spring WebFlux, the request body is a `Flux<DataBuffer>`; authentication uses `ReactiveAuthenticationManager`, `AuthenticationWebFilter`, or a custom `WebFilter` inside `SecurityWebFilterChain`. The principal travels via the **Reactor Context** rather than a Servlet thread-local.
 
-Khi test wrong secret:
+When testing wrong secret:
 
-1. Dùng `WebTestClient` chạy cùng reactive filter chain thật.
-2. Signer tạo MAC bằng B cho key K4 trong registry đang giữ A.
-3. Nếu body được ký, capture và verify trên đúng raw bytes, giới hạn byte.
-4. Đảm bảo body có thể replay cho handler **chỉ sau** khi authentication thành công.
-5. Kỳ vọng 401, không gọi controller và **không claim nonce**.
-6. Chạy thêm positive control bằng A, nonce mới và cùng contract.
+1. Use `WebTestClient` running through the real reactive filter chain.
+2. Signer computes MAC with B for key K4 whose registry entry holds A.
+3. If the body is signed, capture and verify over the exact raw bytes, enforcing a byte limit.
+4. Ensure the body can be replayed to the handler **only after** authentication succeeds.
+5. Expect 401, no controller invocation, and **no nonce claim**.
+6. Also run a positive control using A, a fresh nonce, and the same contract.
 
-Khung kiểm thử:
+Test skeleton:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -684,155 +684,155 @@ class WrongSecretWebFluxIT {
 }
 ~~~
 
-Như ví dụ MVC, cần fixture signer do dự án xây, injected Clock/registry/nonce và assertions **no side effects**. Không gọi `block()` trên event loop của request. Nếu reactive filter bắt `AuthenticationException`, phải phân loại chính xác mà không bắt lỗi controller downstream rồi đổi thành 401.
+As in the MVC example, this requires a project-built signer fixture, injected Clock/registry/nonce, and **no side effects** assertions. Never call `block()` on the request event loop. If the reactive filter catches `AuthenticationException`, classify it accurately without catching downstream controller errors and converting them into 401.
 
-Đặc biệt, `DataBuffer` có thể dùng pooled/direct memory; test error/cancel cần đảm bảo release đúng. Một wrong-secret request lớn vẫn phải chịu **body-size/concurrency limits**; không giữ body không giới hạn chỉ để xác minh thất bại.
+Specifically, `DataBuffer` may use pooled/direct memory; error/cancel tests must verify proper release. A large wrong-secret request must still obey **body-size/concurrency limits**; never buffer unbounded bodies just to fail verification.
 
-## 16. Gateway và proxy: phân biệt wrong secret với canonical mismatch
+## 16. Gateway and proxy: separating wrong secret from canonical mismatch
 
-Một request do client ký ở đường:
+A request signed by the client on route:
 
 ~~~text
 External: POST /public/v1/payments?currency=VND
 Internal: POST /internal/payments?currency=VND
 ~~~
 
-Nếu backend ký/verify theo internal target nhưng signer dùng external target, MAC sai **dù client dùng secret đúng**. Khi thử wrong secret, kiểu sai lệch này gây **false confidence**: cả A và B đều fail nên không thể biết có thực sự bảo vệ secret không.
+If the backend signs/verifies against the internal target while the signer uses the external target, the MAC fails **even when the client uses the right secret**. When testing wrong secret, this mismatch produces **false confidence**: both A and B fail, making it impossible to tell whether secrets are actually being enforced.
 
-### Quy trình kiểm tra qua proxy
+### Testing workflow through a proxy
 
-1. Xác định **điểm verify HMAC**: gateway hay backend.
-2. Chốt canonical target: external path/query hay internal path/query theo contract.
-3. Với secret A, request hợp lệ phải **thành công trước qua cùng tuyến proxy**.
-4. Với cùng request nhưng ký B, phải **bị từ chối** tại đúng verifier.
-5. Test cả duplicate signed headers, header normalization, `X-Original-URI` spoofing và gzip/body transformation.
-6. Kiểm chứng backend không bị gọi nếu gateway đã từ chối và không có đường direct access bypass gateway.
-7. Không tin `X-Authenticated-Client` thuần văn bản hoặc forwarded header tự khai như bằng chứng HMAC hợp lệ.
+1. Identify the **HMAC verification point**: gateway or backend.
+2. Lock down the canonical target: external path/query or internal path/query per contract.
+3. With secret A, a valid request must **succeed first through the exact same proxy path**.
+4. With the same request signed by B, it must **be rejected** at the designated verifier.
+5. Test duplicate signed headers, header normalization, `X-Original-URI` spoofing, and gzip/body transformation.
+6. Verify the backend is not called if the gateway already rejected the request, and no direct access path bypasses the gateway.
+7. Never trust plaintext `X-Authenticated-Client` or self-declared forwarded headers as proof of valid HMAC.
 
-### Hai kiến trúc kiểm thử khác nhau
+### Two distinct testing architectures
 
-**Gateway verify HMAC:** wrong-secret response phải được quyết định ở gateway. Backend nhận identity qua mTLS/signed assertion đã kiểm tra issuer, audience, expiry, method/target/body binding. Test cần khẳng định gateway **không mint assertion** khi chữ ký dùng secret B.
+**Gateway verifies HMAC:** the wrong-secret response must be decided at the gateway. The backend receives identity via mTLS/signed assertion verified for issuer, audience, expiry, and method/target/body binding. Tests must verify the gateway **does not mint an assertion** when the signature uses secret B.
 
-**Backend verify HMAC:** gateway chỉ forward theo hợp đồng; wrong-secret phải bị backend từ chối. Test cần bảo toàn các signed bytes qua proxy và kiểm tra request không bị rewrite ngoài contract.
+**Backend verifies HMAC:** the gateway forwards strictly per contract; wrong secret must be rejected by the backend. Tests must preserve signed bytes across the proxy and ensure the request is not rewritten outside the contract.
 
-Nếu một proxy trước verifier có request body buffering, measurement latency sẽ thay đổi, nhưng kết luận bảo mật không được thay. Header `X-Original-URI` từ client không phải chứng cứ đáng tin nếu chưa được gateway làm sạch.
+If a proxy ahead of the verifier buffers request bodies, latency measurements will change, but security conclusions must not. A client-supplied `X-Original-URI` header is untrusted unless sanitized by the gateway.
 
-## 17. Multi-tenant: wrong secret không được tạo quyền
+## 17. Multi-tenant: wrong secret must not create permissions
 
-HMAC xác thực **credential/client**. Một client có thể ký request hợp lệ nhưng không được phép truy cập mọi tenant. Hai lớp kiểm thử cần độc lập:
+HMAC authenticates a **credential/client**. A client may sign a valid request yet still lack permission to access every tenant. Two test layers must remain independent:
 
-**Authentication negative:** K4 thuộc `partner-a`, server secret A; signature tạo từ B. Request phải bị 401 **trước** authorization, không tạo principal hay truy vấn dữ liệu tenant.
+**Authentication negative:** K4 belongs to `partner-a`, server holds secret A; signature is created from B. The request must fail with 401 **before** authorization, without creating a principal or querying tenant data.
 
-**Authorization negative:** K4 với secret A và nonce mới, nhưng target tenant B không có delegated grant. HMAC có thể **hợp lệ**, song policy phải từ chối 403/404 và không rò dữ liệu B.
+**Authorization negative:** K4 with secret A and a fresh nonce, targeting tenant B without a delegated grant. HMAC may be **valid**, yet policy must deny with 403/404 and leak zero data from B.
 
-Không dùng wrong-secret test để chứng minh tenant isolation; nó chưa chạy tới policy. Một hệ thống có thể từ chối MAC sai đúng cách nhưng vẫn có lỗi IDOR cho client được xác thực.
+Do not use wrong-secret tests to prove tenant isolation; they never reach policy evaluation. A system might reject invalid MACs properly while still harboring IDOR vulnerabilities for authenticated clients.
 
-### Bảo vệ client identity
+### Protecting client identity
 
-Key ID/credential record phải được registry ánh xạ đến principal và owner tenant. Đừng lấy `X-Client-Id` hoặc `X-Tenant-Id` từ request làm danh tính đã xác thực trước khi HMAC đúng. Ngay cả khi header tenant đã được HMAC ký, điều đó chỉ bảo vệ **tính toàn vẹn claim**, không cấp quyền tenant.
+The key ID/credential record must be mapped by the registry to a principal and owner tenant. Do not treat `X-Client-Id` or `X-Tenant-Id` from the request as authenticated identity before HMAC passes. Even if the tenant header is HMAC-signed, that only protects **claim integrity**, not tenant authorization.
 
-Trong test, sai secret **không được** tạo `Authentication` có authorities như `ROLE_USER` hay `CREATE_PAYMENT` cho principal giả. Kiểm tra nguyên nhân bằng spy security context trong test harness, không cấp quyền mặc định trên thất bại.
+In tests, wrong secret **must not** produce an `Authentication` carrying authorities like `ROLE_USER` or `CREATE_PAYMENT` on a dummy principal. Verify via a security context spy in the test harness, and never assign default permissions on failure.
 
-## 18. Test secret manager và lỗi hạ tầng riêng
+## 18. Testing secret manager and infrastructure failures separately
 
-Nếu secret manager, credential registry hoặc replay store không khả dụng, verifier không thể kết luận chữ ký đã dùng secret sai. Đó là **lỗi hạ tầng xác thực** hoặc kết quả không xác định, không phải wrong-secret evidence.
+If the secret manager, credential registry, or replay store is unavailable, the verifier cannot conclude the signature used the wrong secret. That is an **authentication infrastructure failure** or indeterminate result, not wrong-secret evidence.
 
-| Tình huống | Phản hồi hợp lý | Kiểm tra |
+| Scenario | Reasonable response | Verification |
 | --- | --- | --- |
-| Registry trả đúng K4→A; signature dưới B | 401 | Wrong secret confirmed |
-| Registry trả K4 không tồn tại | 401 | Unknown key |
-| Registry timeout không trả key | 503 theo hợp đồng | Fail closed, không fallback |
-| Secret manager trả lỗi 5xx | 503 theo hợp đồng | Không dùng secret mặc định |
-| Replay store lỗi **sau MAC đúng** | 503 theo hợp đồng | Không chấp nhận khi thiếu anti-replay |
-| Replay store không được gọi vì MAC sai | 401 | No nonce poisoning |
-| Cache ACTIVE nhưng key đã REVOKED | Phải từ chối theo freshness contract | Không suy từ cache cũ |
-| Key K4 lookup nhầm secret K3 | 401 với MAC K4 đúng hoặc fail test positive | Phát hiện lookup bug |
+| Registry returns exact K4→A; signature under B | 401 | Wrong secret confirmed |
+| Registry reports K4 does not exist | 401 | Unknown key |
+| Registry times out returning key | 503 per contract | Fail closed, no fallback |
+| Secret manager returns 5xx error | 503 per contract | No default secret used |
+| Replay store fails **after valid MAC** | 503 per contract | Never accept without anti-replay |
+| Replay store not called because MAC failed | 401 | No nonce poisoning |
+| Cache shows ACTIVE but key is REVOKED | Must reject per freshness contract | Do not trust stale cache |
+| K4 lookup mistakenly returns secret K3 | 401 on valid K4 MAC or positive test fails | Lookup bug caught |
 
-Không cài một test fixture khiến `registry.getSecret()` luôn ném exception rồi xem `401` là pass. Điều đó kiểm tra failure mapping chứ không kiểm tra secret mismatch.
+Do not configure a test fixture where `registry.getSecret()` always throws an exception and then treat `401` as passing. That tests failure mapping, not secret mismatch checking.
 
-Test có thể sử dụng fault injection để khiến vault/Redis chậm hoặc lỗi; khi đó phải assert fail closed và alert, **không** cho request đi tiếp vì thiếu thông tin.
+Tests may use fault injection to make vault/Redis slow or fail; in that case assert fail closed and alerting, **never** letting the request proceed due to missing data.
 
-## 19. Property-based và mutation testing cho wrong secret
+## 19. Property-based and mutation testing for wrong secret
 
-Ngoài hai secret A/B cố định, có thể tạo nhiều cặp secret khác nhau **trong môi trường test**:
+Beyond two fixed secrets A/B, multiple distinct secret pairs can be generated **in the test environment**:
 
-- Với một canonical bytes cố định, `HMAC(secretA, canonical)` phải verify khi registry giữ A.
-- Với secret B khác A, HMAC của B gần như chắc chắn khác HMAC của A (khả năng collision cực nhỏ), nên phải bị từ chối.
-- Thay từng bit của secret A để tạo secret B, giữ mọi dữ liệu khác cố định.
-- Thay chiều dài secret 16/32/64 bytes trong test; server không được giả định một độ dài cứng không đúng contract.
-- Với các bytes chứa `0x00` hoặc giá trị ngoài UTF-8, đảm bảo secret được xử lý như bytes, không qua `String.trim()`.
-- Thử Base64url vs Base64 standard theo đúng phiên bản contract; sai encoding phải bị parser từ chối, không fallback thuật toán tùy tiện.
+- For fixed canonical bytes, `HMAC(secretA, canonical)` must verify when the registry holds A.
+- For secret B different from A, B's HMAC is virtually guaranteed to differ from A's HMAC (negligible collision probability), so it must be rejected.
+- Flip individual bits of secret A to derive secret B, keeping all other data fixed.
+- Vary secret lengths across 16/32/64 bytes in tests; the server must not assume a hardcoded length incompatible with the contract.
+- With bytes containing `0x00` or non-UTF-8 byte values, ensure secrets are handled as raw bytes, never passed through `String.trim()`.
+- Test Base64url vs. standard Base64 strictly per the contract version; invalid encoding must be rejected by the parser without arbitrary fallback algorithms.
 
-Những test sau **không** nên tạo secret từ môi trường production hoặc in raw key vào console. Có thể dùng `SecureRandom` cho dữ liệu test nhưng để tái hiện lỗi, nên lưu seed test trong CI artifact hoặc dùng vector cố định **không nhạy cảm**.
+Such tests **must not** pull secrets from production environments or print raw keys to the console. `SecureRandom` can generate test data, and to reproduce failures, store the test seed in CI artifacts or use fixed **non-sensitive** vectors.
 
-### Mutation testing đáng giá
+### Valuable mutation testing
 
-Nếu cố ý sửa verifier thành:
+If you intentionally mutate the verifier to:
 
 ~~~java
-// Mutation lỗi: bỏ qua signature verification.
+// Faulty mutation: bypass signature verification.
 boolean matches = true;
 ~~~
 
-thì wrong-secret test phải **FAIL**, vì request dùng B bị chấp nhận. Nếu sửa thứ tự thành:
+the wrong-secret test must **FAIL**, because the request using B is accepted. If you mutate the order to:
 
 ~~~java
-// Mutation lỗi: claim nonce trước MAC compare.
+// Faulty mutation: claim nonce before MAC comparison.
 replayStore.claim(keyId, nonce);
 boolean matches =
     MessageDigest.isEqual(expectedMac, providedMac);
 ~~~
 
-thì test `wrong secret must not consume nonce` phải **FAIL**. Đây là cách kiểm tra test thực sự bắt được lỗi nguy hiểm chứ không chỉ assert status.
+then the `wrong secret must not consume nonce` test must **FAIL**. This verifies that tests actually catch dangerous bugs rather than just asserting status codes.
 
-Các mutation khác cần bị test phát hiện: luôn chọn “default secret”, thử toàn bộ old key, bỏ qua credential status, bỏ qua nonce/timestamp hoặc tạo authenticated principal dù signature mismatch.
+Other mutations tests should catch: always picking a "default secret," trying all old keys, ignoring credential status, skipping nonce/timestamp checks, or creating an authenticated principal despite signature mismatch.
 
-## 20. Ma trận kiểm thử Wrong secret mở rộng
+## 20. Extended Wrong secret test matrix
 
-| Test ID | Thiết lập | Kết quả và assertion quan trọng |
+| Test ID | Setup | Key outcome and assertions |
 | --- | --- | --- |
-| WS-01 | K4 ACTIVE, ký bằng A | Positive: authentication pass |
-| WS-02 | K4 ACTIVE, ký bằng B | **401; MAC mismatch; không nghiệp vụ** |
-| WS-03 | K4 ACTIVE, ký B, N chưa dùng | Không claim nonce |
-| WS-04 | Sau WS-03, ký A dùng chính N | Pass; chứng minh không nonce poisoning |
-| WS-05 | Gửi lại request ký A cùng N | Replay rejected |
-| WS-06 | K4 nhưng ký bằng secret K3 ACTIVE | Fail; không fallback old key |
-| WS-07 | K4 nhưng ký bằng secret K2 REVOKED | Fail; không fallback revoked |
-| WS-08 | K2 REVOKED và ký đúng K2 | Fail vì credential state |
-| WS-09 | Sai secret nhưng key ID không tồn tại | Test riêng unknown key; public response chung |
-| WS-10 | Sai secret, timestamp ngoài window | Test bị nhiễu; phải sửa fixture trước |
-| WS-11 | Sai secret, signed body đúng raw bytes | MAC mismatch được cô lập |
-| WS-12 | Secret đúng nhưng body thay một byte | Integrity mismatch riêng |
-| WS-13 | Secret đúng nhưng JSON whitespace khác | Raw-body contract test |
-| WS-14 | Secret đúng nhưng URI path rewrite | Canonicalization contract test |
-| WS-15 | Secret sai với duplicate key/signature headers | Header parser từ chối ambiguity |
-| WS-16 | Secret sai và signature malformed Base64 | Parser failure, không gán nhầm MAC mismatch |
-| WS-17 | Sai secret trong MVC SecurityFilterChain | 401 via entry point; controller không chạy |
-| WS-18 | Sai secret trong WebFlux SecurityWebFilterChain | 401; no principal, no side effect |
-| WS-19 | Sai secret qua public API gateway | Gateway/backend reject tại đúng điểm verify |
-| WS-20 | Ký A qua chính tuyến gateway | Positive control đi qua proxy |
-| WS-21 | Gateway strip client-supplied auth assertion | Không được bypass HMAC |
-| WS-22 | Call trực tiếp backend có header giả | Từ chối theo trust policy |
-| WS-23 | Wrong secret khi registry timeout | Phân biệt dependency unavailable, không pass nhầm |
-| WS-24 | Wrong secret sau cache key rotation | Chọn secret K4 đúng version |
-| WS-25 | Wrong secret trên 2 instance | Từ chối nhất quán |
-| WS-26 | Nhiều concurrent requests sai secret | Không ghi nonce; không tạo principal |
-| WS-27 | Sai secret + target tenant B | Không được đi đến authorization/data B |
-| WS-28 | Đúng secret + target tenant B thiếu grant | 403/404 riêng; authentication pass |
-| WS-29 | Response sai secret chứa expected HMAC | Test **FAIL**, rò thông tin |
-| WS-30 | Security logs chứa raw secret/signature | Test **FAIL**, rò thông tin |
-| WS-31 | Filter được đăng ký hai lần | Phát hiện double authentication/nonce claim |
-| WS-32 | Request body vượt giới hạn | 413/not evaluated, không quy sai secret |
-| WS-33 | Bị disable HMAC filter | Positive/negative probes phải phát hiện bypass |
-| WS-34 | Secret B trùng A do fixture cấu hình lỗi | Precondition assert phải FAIL |
-| WS-35 | Mọi request đều trả 401 do routing lỗi | Positive control phải FAIL |
-| WS-36 | Auth service trả 503 khi secret store unavailable | Fail closed, không lộ secret |
+| WS-01 | K4 ACTIVE, signed with A | Positive: authentication passes |
+| WS-02 | K4 ACTIVE, signed with B | **401; MAC mismatch; no business logic** |
+| WS-03 | K4 ACTIVE, signed with B, unused N | Nonce not claimed |
+| WS-04 | After WS-03, signed with A using exact same N | Passes; proves no nonce poisoning |
+| WS-05 | Replay request signed with A and same N | Replay rejected |
+| WS-06 | K4, signed with ACTIVE K3 secret | Fails; no old-key fallback |
+| WS-07 | K4, signed with REVOKED K2 secret | Fails; no revoked fallback |
+| WS-08 | K2 REVOKED, signed validly with K2 | Fails due to credential state |
+| WS-09 | Wrong secret, non-existent key ID | Separate unknown-key test; generic public response |
+| WS-10 | Wrong secret, timestamp outside window | Polluted test; fix fixture first |
+| WS-11 | Wrong secret, signed body matches raw bytes | MAC mismatch isolated |
+| WS-12 | Correct secret, body changed by one byte | Separate integrity mismatch |
+| WS-13 | Correct secret, different JSON whitespace | Raw-body contract test |
+| WS-14 | Correct secret, URI path rewritten | Canonicalization contract test |
+| WS-15 | Wrong secret with duplicate key/signature headers | Header parser rejects ambiguity |
+| WS-16 | Wrong secret and malformed Base64 signature | Parser failure, do not misclassify as MAC mismatch |
+| WS-17 | Wrong secret in MVC SecurityFilterChain | 401 via entry point; controller never runs |
+| WS-18 | Wrong secret in WebFlux SecurityWebFilterChain | 401; no principal, no side effect |
+| WS-19 | Wrong secret through public API gateway | Gateway/backend rejects at exact verification point |
+| WS-20 | Signed with A through same gateway route | Positive control traverses proxy |
+| WS-21 | Gateway strips client-supplied auth assertion | Cannot bypass HMAC |
+| WS-22 | Direct backend call with forged headers | Rejected per trust policy |
+| WS-23 | Wrong secret during registry timeout | Distinguishes dependency unavailable, never passes mistakenly |
+| WS-24 | Wrong secret after key rotation cache update | Selects exact K4 version secret |
+| WS-25 | Wrong secret across 2 instances | Consistently rejected |
+| WS-26 | Multiple concurrent wrong-secret requests | No nonce recorded; no principal created |
+| WS-27 | Wrong secret + target tenant B | Never reaches tenant B authorization/data |
+| WS-28 | Correct secret + target tenant B lacking grant | Separate 403/404; authentication passes |
+| WS-29 | Wrong-secret response contains expected HMAC | Test **FAILS**, information leak |
+| WS-30 | Security logs contain raw secret/signature | Test **FAILS**, information leak |
+| WS-31 | Filter registered twice | Detects double authentication/nonce claim |
+| WS-32 | Request body exceeds limit | 413/not evaluated, not blamed on wrong secret |
+| WS-33 | HMAC filter disabled | Positive/negative probes detect bypass |
+| WS-34 | Secret B equals A due to fixture misconfiguration | Precondition assert must FAIL |
+| WS-35 | Every request returns 401 due to routing bug | Positive control must FAIL |
+| WS-36 | Auth service returns 503 when secret store unavailable | Fail closed, secret not leaked |
 
-Ma trận giúp tách **core wrong secret** (WS-01 đến WS-04) khỏi các nguyên nhân dễ nhầm (timestamp, replay, parser), triển khai framework (MVC/WebFlux), gateway và vận hành. Không cần chạy toàn bộ ma trận ở mọi unit test; phân bổ theo tầng unit, integration, contract và E2E.
+This matrix separates **core wrong secret** (WS-01 through WS-04) from easily confused causes (timestamp, replay, parser), framework setups (MVC/WebFlux), gateways, and operations. Not every test needs to run the entire matrix in every unit test; distribute across unit, integration, contract, and E2E tiers.
 
-## 21. Đo đạc, audit và tránh test tạo oracle
+## 21. Telemetry, auditing, and avoiding oracle-creating tests
 
-Metric nội bộ có thể phân loại:
+Internal metrics can be classified as:
 
 ~~~text
 hmac.authentication.attempts{result="valid",reason="none"}
@@ -842,19 +842,19 @@ hmac.authentication.attempts{result="invalid",reason="replay"}
 hmac.authentication.attempts{result="unavailable",reason="dependency"}
 ~~~
 
-Không đưa `key_id`, `client_id`, `tenant_id`, `nonce`, raw URI, full signature hoặc exception message thành **metric labels**: cardinality cao và có nguy cơ lộ dữ liệu. Trong audit nội bộ có quyền truy cập, có thể ghi correlation ID, verifier instance, contract version, key revision và internal reason được kiểm soát, nhưng không ghi shared secret, expected MAC hoặc raw body nhạy cảm.
+Do not place `key_id`, `client_id`, `tenant_id`, `nonce`, raw URI, full signature, or exception messages into **metric labels**: high cardinality and data exposure risk. Restricted internal audits may log correlation ID, verifier instance, contract version, key revision, and controlled internal reason, but never shared secrets, expected MACs, or sensitive raw bodies.
 
-### Timing là một phần của bề mặt thông tin
+### Timing is part of the information surface
 
-Dù trả cùng body 401, thời gian xử lý cho `KEY_NOT_FOUND` và `SIGNATURE_MISMATCH` có thể khác do registry lookup/crypto. Hãy kiểm tra theo threat model, đặt rate limiting, thống nhất các nhánh xử lý thích hợp và tránh đưa lý do chi tiết ra client. Không thể khẳng định toàn bộ đường HTTP/network/database “constant-time” chỉ vì dùng `MessageDigest.isEqual`.
+Even when returning the same 401 body, processing time for `KEY_NOT_FOUND` vs. `SIGNATURE_MISMATCH` may differ due to registry lookup/crypto. Evaluate against your threat model, apply rate limiting, harmonize handling branches where appropriate, and avoid exposing granular reasons to clients. You cannot claim the entire HTTP/network/database path is "constant-time" solely because `MessageDigest.isEqual` is used.
 
-### Không load test bằng secret thật
+### Do not load test with real secrets
 
-Dùng credential test với quyền tối thiểu, route sandbox và isolated test stores. Một bộ test HMAC sai không cần gửi request vào cổng payment production rồi kiểm chứng qua giao dịch thật. E2E security probes phải có phạm vi được cấp phép, rate limit phù hợp và không phá dữ liệu.
+Use least-privilege test credentials, sandbox routes, and isolated test stores. An invalid-HMAC test suite does not need to hit production payment gateways and verify against live transactions. E2E security probes must stay within authorized scope, apply appropriate rate limits, and avoid corrupting data.
 
-## 22. Bài tập thực hành: test PASS nhưng vẫn có lỗ hổng
+## 22. Practice exercise: a test PASSES yet leaves a vulnerability
 
-Nhóm phát triển viết:
+A development team wrote:
 
 ~~~java
 @Test
@@ -867,48 +867,48 @@ void wrongSecretIsRejected() throws Exception {
 }
 ~~~
 
-Test PASS, và nhóm kết luận “HMAC verifier đã từ chối wrong secret”. Nhưng thực tế có thể hệ thống chỉ phát hiện unknown key/malformed signature trước khi tính HMAC. Một bug bỏ qua MAC comparison vẫn có thể lọt qua.
+The test PASSES, and the team concludes "the HMAC verifier rejects wrong secrets." In reality, the system may only be catching unknown keys or malformed signatures before computing HMAC. A bug that skips MAC comparison could still slip through.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao test trên không kiểm tra wrong secret?
-2. Cần thay key ID và credential registry thành fixture nào?
-3. Cần tạo signature B như thế nào để nó hợp lệ về format nhưng sai secret?
-4. Timestamp, nonce, URI/body và signed headers phải kiểm soát ra sao?
-5. Positive control cần làm gì để tránh “always-401 false positive”?
-6. Làm sao assert wrong-secret không consume nonce?
-7. Nếu server thử K3 khi K4 sai, test nào phải phát hiện?
-8. 401, 403 và 503 trong những trường hợp nào?
-9. Cần test qua Spring Security filter chain và gateway thế nào?
-10. Những log/response nào không được tiết lộ cho client?
+1. Why does the test above fail to test wrong secret?
+2. What fixture should replace the key ID and credential registry?
+3. How should signature B be generated so it is format-valid yet uses the wrong secret?
+4. How must timestamp, nonce, URI/body, and signed headers be controlled?
+5. What must the positive control do to prevent an "always-401 false positive"?
+6. How do you assert that wrong-secret does not consume the nonce?
+7. If the server tries K3 when K4 fails, which test should catch it?
+8. Under what conditions do 401, 403, and 503 apply?
+9. How should testing across Spring Security filter chains and gateways be structured?
+10. What logs/responses must never be disclosed to clients?
 
-**Gợi ý:** đăng ký K4 → A ở registry, dùng B để ký **cùng canonical bytes** có timestamp hợp lệ/nonce mới, và kiểm tra 401 + no business + no nonce claim. Sau đó ký đúng A bằng chính nonce N trên state sạch để chứng minh secret mismatch thật sự là nguyên nhân. Bổ sung test key version, canonical proxy rewrite, masked errors và 503 fail-closed.
+**Hint:** Register K4 → A in the registry, use B to sign the **exact same canonical bytes** with a valid timestamp/fresh nonce, and check 401 + no business side effects + no nonce claim. Then sign validly with A using the exact same nonce N on clean state to prove secret mismatch was truly the cause. Add key-version tests, canonical proxy rewrite tests, masked errors, and 503 fail-closed checks.
 
-## 23. Checklist trước khi chấp nhận Wrong secret test
+## 23. Checklist before accepting a Wrong secret test
 
-- [ ] Đúng phạm vi `HMAC request authentication`; test gọi verifier thực chứ không chỉ controller standalone.
-- [ ] Có key ID tồn tại, ACTIVE và ánh xạ đến **secret A** từ registry test.
-- [ ] Wrong-secret signer dùng secret B **khác A**, test assert hai MAC khác nhau.
-- [ ] Key ID, client, tenant, method, URI/query, signed headers, raw body, timestamp và nonce được kiểm soát.
-- [ ] Timestamp nằm trong cửa sổ; unit test dùng `Clock.fixed`, integration test có clock/test fixture hợp lệ.
-- [ ] Nonce chưa được claim trước negative test; replay store độc lập hoặc reset đúng cách.
-- [ ] Chữ ký B có format/độ dài hợp lệ; không dùng random bytes hoặc malformed Base64 thay thế.
-- [ ] Negative request bị từ chối tại **bước MAC verification** và public status/code đúng hợp đồng.
-- [ ] Không có authenticated principal, business side effect hoặc cross-tenant access.
-- [ ] Nonce **không** bị ghi khi signature sai; positive request bằng A với cùng N đi tiếp được.
-- [ ] Positive control dùng đúng secret A chạy qua cùng verifier/route để tránh always-reject test.
-- [ ] Không fallback secret của K3/K2 hoặc secret mặc định khi K4 mismatch.
-- [ ] Key rotation, revoked key và client disabled có test riêng, không làm nhiễu wrong-secret core test.
-- [ ] Unknown key, malformed header, expired timestamp, replay và body tampering có test riêng.
-- [ ] Với MVC, `MockMvc` đi qua `SecurityFilterChain` và entry point; kiểm tra 401, no controller.
-- [ ] Với WebFlux, `WebTestClient` đi qua reactive security chain; kiểm tra context, pooled-body cleanup.
-- [ ] Với gateway, biết điểm verify và canonical external/internal URI; test positive A và negative B cùng tuyến.
-- [ ] Gateway không cấp internal assertion cho request dùng B; backend không tin header giả mạo.
-- [ ] Lỗi vault/registry/replay store là dependency failure, không tự coi là wrong secret hoặc fail open.
-- [ ] Public response/log không có shared secret, expected MAC, stack trace hay canonical bytes nhạy cảm.
-- [ ] Meter labels có danh sách hữu hạn; reason nội bộ không bị phơi qua HTTP.
-- [ ] Test vectors độc lập chứng minh canonicalization/encoding; không chỉ dùng một helper chung cho signer và verifier.
-- [ ] Có coverage concurrency, multi-instance, key rotation/revocation, nonce poisoning và tenant authorization riêng.
-- [ ] CI dùng credential thử nghiệm, không đọc secret production; mọi test có thể chạy lặp lại không làm bẩn nonce store.
+- [ ] Within `HMAC request authentication` scope; test invokes the real verifier rather than a standalone controller.
+- [ ] An existing, ACTIVE key ID maps to **secret A** in the test registry.
+- [ ] Wrong-secret signer uses secret B **different from A**, and the test asserts the two MACs differ.
+- [ ] Key ID, client, tenant, method, URI/query, signed headers, raw body, timestamp, and nonce are controlled.
+- [ ] Timestamp is inside the window; unit tests use `Clock.fixed`, integration tests use a valid clock/fixture.
+- [ ] Nonce is unclaimed prior to the negative test; replay store is isolated or properly reset.
+- [ ] Signature B has valid format and length; do not substitute random bytes or malformed Base64.
+- [ ] Negative request is rejected at the **MAC verification step** with public status/code matching the contract.
+- [ ] No authenticated principal, business side effects, or cross-tenant access occurs.
+- [ ] Nonce is **not** recorded when signature fails; a positive request with A and the same N succeeds.
+- [ ] Positive control using the right secret A runs through the same verifier/route to rule out always-reject bugs.
+- [ ] No fallback to secrets of K3/K2 or default secrets when K4 mismatches.
+- [ ] Key rotation, revoked key, and disabled client have dedicated tests so they do not pollute the core wrong-secret test.
+- [ ] Unknown key, malformed header, expired timestamp, replay, and body tampering have separate tests.
+- [ ] For MVC, `MockMvc` traverses `SecurityFilterChain` and entry point; verify 401 and no controller invocation.
+- [ ] For WebFlux, `WebTestClient` traverses the reactive security chain; verify context and pooled-body cleanup.
+- [ ] For gateways, know the verification point and canonical external/internal URI; test positive A and negative B along the same route.
+- [ ] Gateway issues no internal assertion for B-signed requests; backend rejects forged headers.
+- [ ] Vault/registry/replay store failures are dependency failures, never treated as wrong secret or fail-open.
+- [ ] Public responses/logs never contain shared secrets, expected MACs, stack traces, or sensitive canonical bytes.
+- [ ] Metric labels use a bounded allowlist; internal reasons are never exposed over HTTP.
+- [ ] Independent test vectors prove canonicalization/encoding; do not rely solely on a shared helper for signer and verifier.
+- [ ] Separate coverage exists for concurrency, multi-instance, key rotation/revocation, nonce poisoning, and tenant authorization.
+- [ ] CI uses test credentials without reading production secrets; all tests are repeatable without polluting the nonce store.
 
-**Wrong secret test tốt không chỉ cần một phản hồi 401.** Nó phải chứng minh server dùng **đúng secret gắn với đúng key ID**, từ chối chữ ký do secret khác tạo trên **chính xác cùng canonical bytes**, không claim nonce trước khi MAC hợp lệ, không tạo principal hay side effect và không âm thầm fallback qua key rotation/gateway. Khi thêm positive control, test vector độc lập và kiểm tra đầy đủ trust boundary, kết quả mới có giá trị bảo vệ hệ thống HMAC trong thực tế.
+**A good Wrong secret test requires more than a 401 response.** It must prove the server uses the **exact secret bound to the exact key ID**, rejects signatures created by another secret over the **exact same canonical bytes**, does not claim nonces before MAC validation, creates no principal or side effects, and does not silently fall back across key rotation or gateways. Combined with positive controls, independent test vectors, and full trust-boundary checks, the results provide real assurance for production HMAC systems.

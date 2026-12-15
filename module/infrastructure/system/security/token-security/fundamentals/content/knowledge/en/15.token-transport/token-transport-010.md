@@ -1,69 +1,69 @@
-# WebSocket hoặc SSE token
+# WebSocket or SSE tokens
 
-Một ứng dụng theo dõi đơn hàng dùng **WebSocket** để nhận thông báo tức thời, trong khi trang báo cáo dùng **Server-Sent Events (SSE)** để xem tiến độ xử lý. Cả hai đều duy trì kết nối lâu hơn một HTTP request thông thường. Khi cần xác thực, lập trình viên dễ thử gắn access token vào URL, bỏ qua thời hạn token sau khi kết nối mở, hoặc chỉ kiểm tra quyền lúc bắt đầu rồi phát sự kiện của mọi tenant. Đây đều là những điểm có thể khiến **token bị lộ, bị phát lại hoặc được sử dụng vượt quyền**.
+An order-tracking app uses **WebSockets** for instant notifications, while a reporting page uses **Server-Sent Events (SSE)** to display processing progress. Both maintain connections far longer than a typical HTTP request. When adding authentication, developers are easily tempted to put access tokens in URLs, ignore token expiration once the connection opens, or check permissions only at startup and then broadcast events across every tenant. Every one of these mistakes can cause **token exposure, replay, or cross-privilege data access**.
 
-Bài thuộc chương **Token transport** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Mục tiêu là hiểu cách vận chuyển và xác minh access token khi dùng WebSocket/SSE trong OAuth 2.0/OpenID Connect (OIDC): lựa chọn giữa cookie phiên, header `Authorization` và ticket ngắn hạn; kiểm tra JWT/opaque token, issuer, audience và scope; bảo vệ kênh truyền; xử lý kết nối sau khi token hết hạn/thu hồi; phân quyền từng subscription, room và event; phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token transport** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. The goal is to understand how to transport and verify access tokens over WebSockets and SSE in OAuth 2.0/OpenID Connect (OIDC): choosing among session cookies, `Authorization` headers, and short-lived tickets; validating JWT/opaque tokens, issuer, audience, and scope; securing the transport channel; handling connections after token expiration or revocation; authorizing every subscription, room, and event; and defending against token theft or replay.
 
-## 1. Vấn đề mới khi chuyển từ REST sang kết nối kéo dài
+## 1. New challenges when moving from REST to long-lived connections
 
-Với REST, mỗi request thường độc lập: client gửi `Authorization: Bearer ...`, resource server kiểm tra access token, kiểm tra quyền của endpoint và kết thúc response. WebSocket hoặc SSE có thêm **vòng đời kết nối**:
+In REST, each request is largely independent: the client sends `Authorization: Bearer ...`, the resource server verifies the access token, checks endpoint permissions, and closes the response. WebSockets and SSE introduce a **connection lifecycle**:
 
-- **WebSocket** bắt đầu bằng HTTP handshake rồi nâng cấp thành kết nối hai chiều. Sau handshake, dữ liệu đi theo **WebSocket frames/messages**, không phải một HTTP request mới cho mỗi thông điệp.
-- **SSE** sử dụng HTTP response streaming, thường là `GET` với `Content-Type: text/event-stream`. Server đẩy sự kiện một chiều; client muốn gửi lệnh vẫn dùng HTTP request riêng hoặc kênh khác.
-- Một kết nối có thể **sống lâu hơn access token** được dùng khi thiết lập kết nối.
-- Quyền subscription, room, tenant hoặc bản ghi có thể **thay đổi trong lúc kết nối đang mở**.
-- Tự động reconnect có thể phát sinh **yêu cầu xác thực mới**, cần xử lý nếu phiên đã hết hạn hoặc bị thu hồi.
+- **WebSockets** start with an HTTP handshake and upgrade into a bidirectional channel. After the handshake, traffic flows as **WebSocket frames/messages**, not a fresh HTTP request per message.
+- **SSE** uses a streaming HTTP response, typically a `GET` with `Content-Type: text/event-stream`. The server pushes events unidirectionally; clients still use separate HTTP requests or another channel to send commands.
+- A connection can **outlive the access token** used to establish it.
+- Permissions for a subscription, room, tenant, or record can **change while the connection remains open**.
+- Automatic reconnections can trigger **fresh authentication demands**, requiring proper handling when sessions expire or get revoked.
 
-**Câu hỏi trọng tâm:** token được dùng ở **handshake**, trong **message đầu tiên**, khi **reconnect** hay tại **mỗi hành động/event**? Câu trả lời phụ thuộc giao thức và thiết kế, nhưng mỗi điểm dùng thông tin xác thực phải có ranh giới tin cậy rõ ràng.
+**Central question:** is the token evaluated at the **handshake**, in the **first message**, on **reconnect**, or on **every action/event**? The answer depends on protocol and design, yet every point consuming credentials must enforce a clear trust boundary.
 
-## 2. Bảng so sánh WebSocket, SSE và HTTP API
+## 2. Comparing WebSocket, SSE, and HTTP APIs
 
-| Tiêu chí | HTTP REST | WebSocket | SSE |
+| Criterion | HTTP REST | WebSocket | SSE |
 |---|---|---|---|
-| Kênh giao tiếp | Request/response | Hai chiều, frames sau handshake | Một chiều server → client, HTTP streaming |
-| Giai đoạn khởi tạo | HTTP request | HTTP Upgrade/handshake hoặc cơ chế HTTP tương ứng | HTTP GET bắt đầu stream |
-| Browser gửi header `Authorization` tùy ý? | Có thể với `fetch` | **Không** qua WebSocket constructor chuẩn trong browser | **Không** qua `EventSource` constructor chuẩn |
-| Cookie theo phiên | Có, theo chính sách browser | Có thể được gửi trong handshake | Có thể được gửi theo quy tắc credentials/cookie |
-| Bên nhận token | API/RS | Endpoint handshake hoặc tầng xác thực thông điệp | HTTP endpoint tạo stream |
-| Kiểm tra quyền về sau | Mỗi request | Cần chính sách cho từng message/subscribe/room | Cần chính sách chọn/lọc từng event được phát |
-| Thời hạn token sau mở kết nối | Request mới xác minh mới | **Không tự đóng** khi `exp` đi qua | **Không tự ngừng** stream khi `exp` đi qua |
-| Reconnect | App chủ động request | App thường phải tự implement | `EventSource` có cơ chế reconnect |
-| Nguy cơ đặc biệt | CSRF/XSS/log headers | Cross-Site WebSocket Hijacking, lộ token tại handshake, room privilege | Token trong URL, stream sai tenant, `Last-Event-ID` và reconnect |
+| Communication channel | Request/response | Bidirectional frames after handshake | Unidirectional server → client HTTP streaming |
+| Initialization phase | HTTP request | HTTP Upgrade/handshake or equivalent HTTP mechanism | HTTP GET starting the stream |
+| Can browsers set custom `Authorization` header? | Yes via `fetch` | **No** via the standard browser WebSocket constructor | **No** via the standard `EventSource` constructor |
+| Session cookies | Yes, per browser policy | Can be sent on the handshake | Can be sent per credentials/cookie rules |
+| Token recipient | API/RS | Handshake endpoint or message authentication layer | HTTP endpoint serving the stream |
+| Ongoing authorization | Every request | Policy needed per message, subscription, and room | Policy needed to select/filter each emitted event |
+| Token expiration after connect | Next request re-validates | **Does not auto-close** when `exp` passes | **Does not auto-stop** stream when `exp` passes |
+| Reconnect | App initiates explicitly | App usually implements manually | `EventSource` has built-in reconnect |
+| Specific risks | CSRF/XSS/logged headers | Cross-Site WebSocket Hijacking, handshake token leaks, room privilege escalation | Tokens in URLs, cross-tenant streams, `Last-Event-ID` and reconnect |
 
-**Lưu ý:** Non-browser WebSocket clients có thể cấu hình header `Authorization` tùy theo thư viện. Giới hạn “không đặt header tùy ý” ở bảng áp dụng cho **WebSocket API trong browser**, không có nghĩa giao thức WebSocket cấm xác thực bằng header trong mọi loại client.
+**Note:** Non-browser WebSocket clients can configure `Authorization` headers depending on the library. The "cannot set custom headers" limitation in the table applies specifically to the **browser WebSocket API**, not to the WebSocket protocol across all client types.
 
-## 3. Trust model: token chỉ là một phần quyết định
+## 3. Trust model: the token is only part of the decision
 
-Trong mô hình OAuth 2.0:
+In OAuth 2.0:
 
-- **Authorization Server (AS)** phát hành access token cho client, giới hạn audience, scope, thời hạn và grant.
-- **Client** trình access token theo cách mà endpoint hỗ trợ.
-- **Resource Server (RS)** xác minh token và thực thi authorization trước khi tạo kết nối hoặc phát thông điệp.
-- **ID token OIDC** dành cho client xác nhận người dùng đã được xác thực; **refresh token** dành cho token endpoint của AS. Không gửi hai loại này vào WebSocket/SSE để thay access token.
+- The **Authorization Server (AS)** issues access tokens to clients, bounding audience, scope, lifetime, and grant.
+- The **Client** presents the access token using a method supported by the endpoint.
+- The **Resource Server (RS)** validates the token and enforces authorization before opening the connection or emitting messages.
+- **OIDC ID tokens** let clients verify user authentication; **refresh tokens** go to the AS token endpoint. Never send either to WebSocket/SSE endpoints in place of an access token.
 
 ```mermaid
 flowchart TD
-    C[Browser / Mobile / Service Client] -->|Token hoặc session| H[WebSocket handshake / SSE GET]
-    H --> V{Xác minh credential theo trust anchor}
-    V -- Không --> D[Không mở kết nối]
-    V -- Có --> A{Issuer, audience, type, time, scope}
-    A -- Không --> D
-    A -- Có --> S[Thiết lập principal và connection context]
-    S --> Q{Được subscribe room/tenant/resource?}
-    Q -- Không --> E[Từ chối subscription/event]
-    Q -- Có --> P[Nhận/gửi dữ liệu được phép]
-    P --> L{Còn phiên, grant và quyền trong vòng đời?}
-    L -- Không --> X[Đóng kết nối / dừng stream]
-    L -- Có --> P
+    C[Browser / Mobile / Service Client] -->|Token or session| H[WebSocket handshake / SSE GET]
+    H --> V{Verify credential against trust anchor}
+    V -- No --> D[Do not open connection]
+    V -- Yes --> A{Issuer, audience, type, time, scope}
+    A -- No --> D
+    A -- Yes --> S[Establish principal and connection context]
+    S --> Q{Authorized to subscribe to room/tenant/resource?}
+    Q -- No --> E[Reject subscription/event]
+    Q -- Yes --> P[Receive/send authorized data]
+    P --> L{Session, grant, and permissions still valid?}
+    L -- No --> X[Close connection / stop stream]
+    L -- Yes --> P
 ```
 
-**Không tin chuỗi token chỉ vì nó “giống JWT”.** Khi nhận JWT access token, RS phải xác minh chữ ký từ issuer được cấu hình tin cậy, thuật toán/key, `iss`, `aud`, `exp`/`nbf`, loại token và các claims theo profile. Khi nhận opaque token, RS dùng introspection/tra cứu trạng thái từ AS tin cậy rồi kiểm tra `active` và metadata cần thiết.
+**Never trust a token string merely because it "looks like a JWT."** When receiving a JWT access token, the RS must verify its signature against configured trusted issuer keys, algorithm/key policies, `iss`, `aud`, `exp`/`nbf`, token type, and profile claims. When receiving an opaque token, the RS uses introspection or trusted state lookup from the AS to check `active` and required metadata.
 
-**Không nhầm validation với authorization:** một token hợp lệ có `scope=orders.read` vẫn có thể bị từ chối đăng ký room đơn hàng của tenant khác.
+**Do not confuse validation with authorization:** a valid token with `scope=orders.read` must still be denied subscription to another tenant's order room.
 
-## 4. WebSocket browser: không thể tự đặt header Authorization trong constructor
+## 4. Browser WebSockets: cannot set Authorization headers in the constructor
 
-JavaScript WebSocket API chuẩn có dạng:
+The standard JavaScript WebSocket API looks like:
 
 ```javascript
 const socket = new WebSocket(
@@ -72,27 +72,27 @@ const socket = new WebSocket(
 );
 ```
 
-Tham số thứ hai là **danh sách subprotocols**, không phải object chứa HTTP headers. Browser không cung cấp giao diện thông dụng như `new WebSocket(url, { headers: ... })` để đặt `Authorization: Bearer ...`. Ví dụ sau **không phải API browser hợp lệ**:
+The second argument is a **list of subprotocols**, not an options object holding HTTP headers. Browsers offer no standard `new WebSocket(url, { headers: ... })` interface to set `Authorization: Bearer ...`. The following snippet **is not valid browser API usage**:
 
 ```javascript
-// KHÔNG phải cách dùng WebSocket browser chuẩn.
+// NOT valid standard browser WebSocket usage.
 new WebSocket("wss://realtime.example.test/ws", {
   headers: { Authorization: "Bearer SOME_ACCESS_TOKEN" }
 });
 ```
 
-Những phương án được sử dụng gồm:
+Used alternatives include:
 
-1. **Cookie phiên an toàn** cho handshake, đặc biệt khi có BFF/session backend.
-2. **Ticket riêng ngắn hạn, dùng một lần**, được cấp qua HTTP endpoint đã xác thực; handshake mang ticket thay vì access/refresh token lâu hơn.
-3. **Xác thực trong thông điệp WebSocket đầu tiên**, nhưng server phải giữ kết nối chưa xác thực ở trạng thái hạn chế và chặn mọi subscription/hành động trước khi xác minh.
-4. **Header Authorization** khi client là non-browser và thư viện/hạ tầng hỗ trợ.
+1. **Secure session cookies** on the handshake, especially with a BFF/session backend.
+2. **Short-lived, single-use dedicated tickets** issued over an authenticated HTTP endpoint; the handshake carries the ticket rather than longer-lived access/refresh tokens.
+3. **Authentication in the first WebSocket message**, provided the server keeps unauthenticated connections restricted and blocks all subscriptions/actions until verified.
+4. **`Authorization` headers** when the client is non-browser and the library/infrastructure supports them.
 
-**Không tự dùng `Sec-WebSocket-Protocol` làm nơi nhét access token.** Header này dành cho đàm phán subprotocol. Một số ứng dụng dùng cách đó như workaround, nhưng token có thể bị lộ trong handshake logs, bị trả lại như tên protocol, chịu ràng buộc cú pháp và gây nhầm lẫn với xử lý subprotocol thật. Nếu bắt buộc dùng một cơ chế riêng, cần thiết kế/đánh giá an ninh rõ ràng; nó không phải phương án mặc định an toàn.
+**Never abuse `Sec-WebSocket-Protocol` to smuggle an access token.** That header is meant for subprotocol negotiation. Some apps use it as a workaround, yet tokens can leak into handshake logs, be echoed back as the chosen protocol name, hit syntax constraints, and clash with real subprotocol handling. Any custom mechanism requires explicit security design and review; it is not a safe default.
 
-## 5. WebSocket qua cookie phiên: lợi ích và CSWSH
+## 5. WebSockets via session cookies: benefits and CSWSH
 
-Với ứng dụng có backend quản lý session, browser có thể gửi cookie phù hợp khi mở WebSocket. Backend xác thực **cookie/session đã được server cấp** rồi gắn principal vào kết nối.
+In apps with backend-managed sessions, browsers can send matching cookies when opening a WebSocket. The backend validates the **server-issued cookie/session** and binds the principal to the connection.
 
 ```mermaid
 sequenceDiagram
@@ -100,32 +100,32 @@ sequenceDiagram
     participant B as Browser
     participant APP as BFF / Session Backend
     participant WS as WebSocket Endpoint
-    B->>APP: Đăng nhập qua HTTPS
-    APP-->>B: Set-Cookie phiên HttpOnly, Secure, SameSite
-    B->>WS: WebSocket handshake + cookie được phép gửi
-    WS->>APP: Kiểm tra session đã xác thực
-    APP-->>WS: Principal / trạng thái phiên
-    WS->>WS: Kiểm tra Origin allowlist và chính sách kết nối
-    WS-->>B: Upgrade thành công nếu hợp lệ
+    B->>APP: Sign in over HTTPS
+    APP-->>B: Set-Cookie session HttpOnly, Secure, SameSite
+    B->>WS: WebSocket handshake + allowed cookie
+    WS->>APP: Verify authenticated session
+    APP-->>WS: Principal / session state
+    WS->>WS: Check Origin allowlist and connection policy
+    WS-->>B: Upgrade succeeds if valid
     B->>WS: Subscribe orders/42
-    WS->>WS: Kiểm tra quyền với orders/42
-    WS-->>B: Chỉ gửi events được phép
+    WS->>WS: Check permission on orders/42
+    WS-->>B: Emit authorized events only
 ```
 
-**Ưu điểm:** Browser JavaScript không cần đọc access token hoặc refresh token của OAuth nếu BFF giữ token phía server. Cookie `HttpOnly` giảm bề mặt JavaScript đọc credential.
+**Benefit:** browser JavaScript never needs to read OAuth access or refresh tokens when the BFF holds them server-side. `HttpOnly` cookies keep credentials out of direct JavaScript access.
 
-**Rủi ro đặc thù:** Cross-Site WebSocket Hijacking (**CSWSH**). Một website độc hại có thể tìm cách mở WebSocket tới ứng dụng đích từ browser của người dùng. Nếu browser tự gửi cookie phiên và server chỉ kiểm tra cookie, website độc hại có thể đọc hoặc gửi thông điệp qua WebSocket được nâng cấp.
+**Specific risk:** Cross-Site WebSocket Hijacking (**CSWSH**). A malicious website can open a WebSocket to the target app from the victim's browser. If the browser automatically attaches the session cookie and the server checks only the cookie, the malicious page can read or send messages over the upgraded WebSocket.
 
-### Các bước bảo vệ kết nối cookie-based
+### Steps to protect cookie-based connections
 
-- **Kiểm tra header `Origin` ở server** theo allowlist nguồn web mà ứng dụng chấp nhận. Browser gửi `Origin` trong handshake, nhưng **non-browser client có thể giả mạo hoặc không gửi Origin**; Origin là bảo vệ phía browser, không thay authentication.
-- **Xác minh session/cookie thực sự còn hiệu lực** trước khi nâng cấp, không chỉ kiểm tra cookie tồn tại.
-- **CSRF/CSWSH policy** phù hợp với mô hình ứng dụng, có thể dùng cơ chế token/handshake riêng khi cần; không dựa hoàn toàn vào `SameSite`.
-- **Giới hạn cookie scope** bằng `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` phù hợp, tránh chia sẻ session với subdomain không tin cậy.
-- **Không coi CORS như tường lửa WebSocket.** Handshake WebSocket không có cùng cơ chế CORS enforcement như `fetch`; server phải tự thực thi Origin policy.
-- **Sau handshake vẫn kiểm tra quyền từng message/subscription**, không suy rằng tất cả room của cùng user đều hợp lệ.
+- **Validate the `Origin` header on the server** against an allowlist of accepted web origins. Browsers send `Origin` on handshakes, yet **non-browser clients can spoof or omit `Origin`**; Origin checking protects browser flows and does not replace authentication.
+- **Verify the session/cookie is genuinely active** before upgrading, not merely that a cookie exists.
+- **Apply CSRF/CSWSH policies** suited to the application model, using dedicated handshake tokens where necessary rather than relying solely on `SameSite`.
+- **Scope cookies tightly** with appropriate `Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` attributes, avoiding session sharing with untrusted subdomains.
+- **Never treat CORS as a WebSocket firewall.** WebSocket handshakes do not enforce `fetch`-style CORS; the server must enforce `Origin` policy itself.
+- **Still authorize every message/subscription after the handshake**, never assuming every room belonging to the same user is permitted.
 
-Ví dụ request handshake rút gọn:
+Concise handshake request example:
 
 ```http
 GET /ws/orders HTTP/1.1
@@ -138,11 +138,11 @@ Sec-WebSocket-Key: PLACEHOLDER_BASE64_KEY
 Sec-WebSocket-Version: 13
 ```
 
-Đây là ví dụ minh họa HTTP/1.1 Upgrade, không phải handshake hoàn chỉnh dùng được nguyên văn. WebSocket có những cơ chế thiết lập trên HTTP/2 tương ứng tùy hạ tầng; mọi trường hợp vẫn cần bảo vệ phiên và Origin. Không ghi cookie, header Authorization hoặc ticket chưa được làm mờ vào access log.
+This illustrates an HTTP/1.1 Upgrade rather than a verbatim full handshake. WebSockets over HTTP/2 work slightly differently depending on infrastructure; session and Origin protections remain mandatory in every case. Never write raw cookies, `Authorization` headers, or unmasked tickets to access logs.
 
-## 6. WebSocket ticket ngắn hạn dùng một lần
+## 6. Short-lived, single-use WebSocket tickets
 
-Nếu client cần xác thực bằng Bearer access token nhưng browser WebSocket API không đặt được header `Authorization`, một mẫu phù hợp là **đổi access token lấy một ticket riêng cho WebSocket** qua một HTTP request đã xác thực.
+When a client must authenticate via a Bearer access token yet the browser WebSocket API cannot set `Authorization`, an effective pattern is **exchanging the access token for a WebSocket-specific ticket** over an authenticated HTTP call.
 
 ```mermaid
 sequenceDiagram
@@ -151,36 +151,36 @@ sequenceDiagram
     participant T as Ticket Service
     participant AS as Authorization Server
     participant WS as WebSocket Gateway
-    B->>T: POST /realtime/ws-ticket với session/có bearer auth
-    T->>AS: Xác minh access token nếu cần
-    AS-->>T: Trạng thái và claims đã xác minh
-    T->>T: Kiểm tra scope, tenant; cấp ticket ngẫu nhiên TTL ngắn
-    T-->>B: Ticket một lần
-    B->>WS: WSS handshake kèm ticket
-    WS->>T: Consume ticket nguyên tử
-    T-->>WS: Principal, audience, scope, tenant và hạn dùng
-    WS->>WS: Kiểm tra Origin, policy và dùng ticket chỉ một lần
-    WS-->>B: Kết nối được mở
+    B->>T: POST /realtime/ws-ticket with session/bearer auth
+    T->>AS: Verify access token if needed
+    AS-->>T: Verified state and claims
+    T->>T: Check scope, tenant; issue short-TTL random ticket
+    T-->>B: One-time ticket
+    B->>WS: WSS handshake with ticket
+    WS->>T: Atomically consume ticket
+    T-->>WS: Principal, audience, scope, tenant, and expiry
+    WS->>WS: Check Origin, policy, and enforce single-use
+    WS-->>B: Connection opened
 ```
 
-Ticket **không nên được coi là một access token OAuth thông thường**. Nó là capability/credential nội bộ được thiết kế cho một kênh cụ thể, với phạm vi chặt hơn:
+The ticket **must not be treated as a general OAuth access token**. It is an internal capability/credential scoped strictly for a specific channel:
 
-| Thuộc tính | Ví dụ | Tại sao cần? |
+| Attribute | Example | Why Is It Needed? |
 |---|---|---|
-| `ticket_digest` | Digest/HMAC của chuỗi ticket | Không lưu ticket gốc trong kho tra cứu khi không cần. |
-| `audience` | `realtime-ws` | Ticket không dùng tại HTTP API khác. |
-| `subject_ref` và `client_ref` | Principal đã được xác minh | Không dựa vào user ID do browser tự khai. |
-| `scope/permissions` | `orders.events.read` | Chỉ phục vụ use case realtime cụ thể. |
-| `tenant_id`, `resource_limits` | Tenant và loại subscription được phép | Giới hạn kết nối nhận dữ liệu. |
-| `issued_at`, `expires_at` | Ví dụ TTL 20 giây | Hạn chế cửa sổ lấy cắp ticket. |
-| `consumed_at` hoặc trạng thái CAS | Chưa dùng / đã dùng | Một ticket chỉ khởi tạo được một kết nối. |
-| `session_ref` hoặc `grant_ref` | Phiên/grant liên kết | Dễ vô hiệu khi logout hoặc revoke. |
+| `ticket_digest` | Digest/HMAC of the ticket string | Avoids storing plaintext tickets in lookup stores when unnecessary. |
+| `audience` | `realtime-ws` | Prevents using the ticket against other HTTP APIs. |
+| `subject_ref` and `client_ref` | Verified principal | Never rely on a browser-asserted user ID. |
+| `scope/permissions` | `orders.events.read` | Scoped solely to the specific realtime use case. |
+| `tenant_id`, `resource_limits` | Tenant and permitted subscription types | Bounds what data the connection can receive. |
+| `issued_at`, `expires_at` | E.g., 20-second TTL | Shrinks the ticket theft window. |
+| `consumed_at` or CAS state | Unused / consumed | Ensures one ticket initializes at most one connection. |
+| `session_ref` or `grant_ref` | Linked session/grant | Enables easy invalidation on logout or revocation. |
 
-**TTL 20 giây chỉ là ví dụ**, không phải chuẩn bắt buộc. Thời hạn phải đủ cho handshake hợp lệ nhưng ngắn theo mức rủi ro. Sinh ticket bằng CSPRNG với entropy cao, **consume atomically** để hai handshake dùng cùng ticket không cùng thành công, không cho đổi tenant/room sau cấp ticket nếu chính sách không cho phép.
+**A 20-second TTL is only an example**, not a mandatory standard. Lifetimes should be long enough for legitimate handshakes while remaining tight relative to risk. Generate tickets with a high-entropy CSPRNG, **consume atomically** so concurrent handshakes cannot both succeed on one ticket, and forbid changing tenant/room post-issuance unless policy allows it.
 
-### Ticket có thể nằm trong URL không?
+### Can the ticket go in the URL?
 
-Về mặt kỹ thuật, browser có thể tạo WebSocket với một ticket trong query:
+Technically, a browser can open a WebSocket with a ticket in the query string:
 
 ```javascript
 async function connectWithTicket() {
@@ -200,22 +200,22 @@ async function connectWithTicket() {
 }
 ```
 
-Hàm `getCsrfToken()` và API cấp ticket là thành phần **do ứng dụng triển khai**, ví dụ giả định browser dùng session cookie và CSRF token. Nếu client có access token, HTTP request cấp ticket có thể dùng header `Authorization` qua `fetch` theo hợp đồng. **Không đưa access/refresh token gốc vào URL WebSocket.**
+`getCsrfToken()` and the ticket endpoint are **application-implemented** components; the example assumes browser session cookies and CSRF tokens. If the client holds an access token, the HTTP call issuing the ticket can send `Authorization` via `fetch` per contract. **Never put raw access or refresh tokens into WebSocket URLs.**
 
-Ticket trong URL **vẫn có thể bị lộ** ở web server/gateway access logs, traces, observability, debugger hoặc công cụ giám sát. Vì vậy cần:
+A ticket in a URL **can still leak** into web server/gateway access logs, traces, observability, debuggers, and monitoring tools. Therefore:
 
-- Chặn hoặc redact query parameter chứa ticket trong logs, traces và metrics.
-- Truyền qua `wss://`; không dùng `ws://` cho kết nối bảo vệ qua Internet.
-- Chỉ cấp ticket cho principal/token đã xác minh, ràng buộc đúng mục đích, audience và quyền.
-- TTL ngắn, dùng một lần, **không chấp nhận replay** sau consume.
-- Không trả ticket qua link chia sẻ, email hoặc analytics; không gửi ticket sang API khác.
-- Nếu ticket không còn hợp lệ, xin ticket mới qua phiên/credential hợp lệ; không nới TTL hoặc tắt validation.
+- Block or redact ticket query parameters across logs, traces, and metrics.
+- Connect strictly over `wss://`; never use `ws://` for protected traffic over the Internet.
+- Issue tickets solely to verified principals/tokens, bound strictly to purpose, audience, and permissions.
+- Keep TTL short, enforce single-use, and **reject any replay** after consumption.
+- Never share tickets via links, emails, or analytics, and never accept them at other APIs.
+- When a ticket expires or fails, request a fresh ticket with valid credentials rather than extending TTLs or skipping validation.
 
-**Ticket giảm giá trị credential trong URL, không xóa rủi ro URL hoàn toàn.** Nếu cookie phiên đã phù hợp và an toàn, có thể dùng cookie trực tiếp thay ticket; lựa chọn dựa trên trust boundary và ứng dụng.
+**Tickets reduce the value of a URL-exposed credential without eliminating URL risk completely.** If session cookies already fit cleanly and securely, cookies can replace tickets depending on your trust boundaries and app architecture.
 
-## 7. WebSocket xác thực qua thông điệp đầu tiên
+## 7. WebSocket authentication via the first message
 
-Một số hệ thống mở handshake trước, rồi client gửi thông điệp ứng dụng kiểu `AUTH`:
+Some systems accept the handshake first, then have the client send an application-level `AUTH` message:
 
 ```json
 {
@@ -224,7 +224,7 @@ Một số hệ thống mở handshake trước, rồi client gửi thông đi�
 }
 ```
 
-Server chỉ nên chuyển trạng thái từ `UNAUTHENTICATED` sang `AUTHENTICATED` sau khi xác minh access token thành công; mọi `SUBSCRIBE`, `PUBLISH`, `JOIN_ROOM`, `SEND` trước đó đều bị từ chối.
+The server must transition from `UNAUTHENTICATED` to `AUTHENTICATED` only after validating the access token; all prior `SUBSCRIBE`, `PUBLISH`, `JOIN_ROOM`, or `SEND` messages must be rejected.
 
 ```mermaid
 stateDiagram-v2
@@ -238,13 +238,13 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-**Những rủi ro phải giải quyết:** handshake được chấp nhận trước khi biết danh tính nên có thể bị lạm dụng tài nguyên; token có thể bị ghi trong message tracing; phải đặt timeout xác thực, giới hạn số kết nối, kích thước thông điệp, tốc độ và backpressure. Không gửi dữ liệu nhạy cảm cho socket chưa xác thực.
+**Risks to mitigate:** handshakes are accepted before identity is known, exposing resource exhaustion vectors; tokens can appear in message tracing; enforce strict auth timeouts, connection caps, message size limits, rate limits, and backpressure. Never push sensitive data to an unauthenticated socket.
 
-Không nên sử dụng một trường token do client gửi trong **mỗi message** như danh tính tự khai rồi bỏ xác minh. Tốt hơn là giữ principal đã xác minh trong connection context và áp dụng authorization theo hành động; khi yêu cầu reauthentication, phải có protocol/state machine riêng và ngăn chuyển quyền trái phép.
+Do not rely on clients attaching a token field in **every message** as unverified self-asserted identity. Keep the verified principal in the connection context and enforce per-action authorization; when re-authentication is required, build a dedicated protocol/state machine preventing unauthorized privilege switches.
 
-## 8. SSE: EventSource gốc không tự đặt Authorization header
+## 8. SSE: native EventSource cannot set Authorization headers
 
-SSE thường được dùng để phát tiến độ xử lý, thông báo hoặc dòng trạng thái. Browser nhận sự kiện bằng:
+SSE is commonly used to stream processing progress, notifications, or status feeds. Browsers consume events via:
 
 ```javascript
 const source = new EventSource("/api/orders/events");
@@ -255,7 +255,7 @@ source.addEventListener("order-updated", (event) => {
 });
 ```
 
-Browser `EventSource` gốc không cho JavaScript thêm header `Authorization: Bearer ...` tùy ý. Đối với **same-origin**, cookie phù hợp có thể được gửi trong request theo chính sách browser. Với **cross-origin** và credential cookies, phải dùng `withCredentials: true` và server cấu hình CORS hợp lệ:
+The native browser `EventSource` does not let JavaScript attach custom `Authorization: Bearer ...` headers. For **same-origin** requests, matching cookies can be sent automatically per browser policy. For **cross-origin** requests with credential cookies, set `withCredentials: true` and configure valid CORS on the server:
 
 ```javascript
 const stream = new EventSource(
@@ -264,9 +264,9 @@ const stream = new EventSource(
 );
 ```
 
-Với cross-origin có credentials, server không thể dùng `Access-Control-Allow-Origin: *`; phải cho phép origin cụ thể và cấu hình `Access-Control-Allow-Credentials: true` theo CORS. Cookie còn bị chi phối bởi `SameSite`, `Secure` và chính sách cookie của browser. **`withCredentials: true` không tự cấp quyền truy cập** và không bảo đảm cookie sẽ được gửi trong mọi bối cảnh.
+For credentialed cross-origin requests, the server cannot respond with `Access-Control-Allow-Origin: *`; it must allow the specific origin and set `Access-Control-Allow-Credentials: true` per CORS. Cookies remain governed by `SameSite`, `Secure`, and browser cookie rules. **`withCredentials: true` does not grant access on its own** and does not guarantee cookies will be sent in every environment.
 
-### SSE server trả gì?
+### What does an SSE server return?
 
 ```http
 HTTP/1.1 200 OK
@@ -280,17 +280,17 @@ data: {"orderId":"42","status":"SHIPPED"}
 
 ```
 
-Đây là response minh họa; header điều khiển buffering như `X-Accel-Buffering` phụ thuộc proxy cụ thể, không phải một yêu cầu bắt buộc của SSE. Mỗi event kết thúc bằng dòng trống. Không đưa access/refresh token hoặc dữ liệu chưa được phép công bố vào `data:`, `id:` hay tên sự kiện.
+Illustrative response; buffering-control headers like `X-Accel-Buffering` depend on the specific proxy rather than being universal SSE requirements. Each event ends with a blank line. Never embed access/refresh tokens or unauthorized data inside `data:`, `id:`, or event names.
 
-SSE vẫn là một HTTP response kéo dài. **Sau khi trả HTTP 200 và bắt đầu stream, server không thể thay đổi status thành 401 cho chính response đó** khi token hết hạn; phải đóng stream/gián đoạn phát và quyết định lại khi client tạo request mới.
+SSE remains a long-lived HTTP response. **Once HTTP 200 is sent and streaming begins, the server cannot retroactively change that response's status to 401** when the token expires; it must close/stop the stream and re-evaluate when the client opens a new request.
 
-## 9. SSE với bearer access token: hai hướng triển khai
+## 9. SSE with bearer access tokens: two implementation paths
 
-Nếu ứng dụng dùng Bearer access token thay cho session cookie, có hai hướng phổ biến.
+When using Bearer access tokens instead of session cookies, two approaches are common.
 
-### Hướng A — dùng `fetch` streaming thay EventSource gốc
+### Approach A — using `fetch` streaming instead of native EventSource
 
-`fetch` có thể gửi header `Authorization` theo HTTP thông thường và đọc response body dưới dạng stream:
+`fetch` can send standard HTTP `Authorization` headers and read the response body as a stream:
 
 ```javascript
 async function startAuthorizedEventStream(accessToken, signal) {
@@ -313,7 +313,7 @@ async function startAuthorizedEventStream(accessToken, signal) {
     while (true) {
       const item = await reader.read();
       if (item.done) break;
-      // Chuyển bytes sang SSE parser đúng chuẩn trước khi xử lý events.
+      // Pass bytes to a spec-compliant SSE parser before handling events.
       processEventStreamChunk(item.value);
     }
   } finally {
@@ -322,11 +322,11 @@ async function startAuthorizedEventStream(accessToken, signal) {
 }
 ```
 
-`processEventStreamChunk` là hàm **do ứng dụng bổ sung**; ví dụ chỉ minh họa cách dùng Bearer header. Khi tự dùng `fetch`, ứng dụng phải tự đảm nhiệm **parse SSE đúng chuẩn, nối lại kết nối, retry, `Last-Event-ID`, refresh token, hủy stream và kiểm soát lỗi**. Không giả định mỗi chunk đọc được tương ứng đúng một event; event có thể bị chia qua nhiều chunk.
+`processEventStreamChunk` is **application-provided**; this example only shows sending the Bearer header. Using `fetch` manually means the app must handle **compliant SSE parsing, reconnection, retries, `Last-Event-ID`, token refresh, stream cancellation, and error handling**. Never assume each read chunk equals one complete event; events can span multiple chunks.
 
-### Hướng B — dùng cookie hoặc ticket ngắn hạn cho EventSource
+### Approach B — using cookies or short-lived tickets for EventSource
 
-Nếu dùng BFF/session backend, `EventSource` có thể xác thực bằng cookie phiên. Nếu bắt buộc dùng ticket, client có thể lấy ticket qua `POST` đã xác thực, sau đó mở EventSource URL chứa ticket ngắn hạn dùng một lần:
+Behind a BFF/session backend, `EventSource` can authenticate with session cookies. If tickets are required, the client obtains a ticket via an authenticated `POST`, then opens an `EventSource` URL carrying the short-lived, single-use ticket:
 
 ```javascript
 async function openTicketedSse() {
@@ -344,13 +344,13 @@ async function openTicketedSse() {
 }
 ```
 
-Tương tự WebSocket, **ticket trong query vẫn là secret** có thể bị ghi log. Cần redaction và one-time/short-lived semantics. Khó khăn riêng của SSE là **EventSource tự động reconnect** và có thể yêu cầu lại cùng URL/ticket đã dùng; nếu ticket là **one-time**, kết nối lại sẽ thất bại. Cần một thiết kế rõ ràng: ví dụ khi stream đứt, đóng EventSource và xin ticket mới qua endpoint được xác thực, hoặc dùng cookie phiên thay ticket. Không vô hiệu tính one-time để “sửa” lỗi reconnect mà không phân tích replay.
+Just like WebSockets, **a ticket in a query string remains a secret** subject to logging. Enforce redaction and one-time/short-lived semantics. An SSE-specific challenge is that **`EventSource` reconnects automatically** and may replay the same URL/ticket; if the ticket is truly **one-time**, automatic reconnect fails. Design explicitly: e.g., when a stream drops, close `EventSource` and fetch a fresh ticket over an authenticated endpoint, or use session cookies instead of tickets. Never disable single-use enforcement to "fix reconnect" without addressing replay risks.
 
-**Không đưa raw access token hoặc refresh token lâu hạn vào query SSE.** Token query sẽ dễ lọt vào URL logs, monitoring và công cụ gỡ lỗi; ticket không được phép trở thành “access token giả” có thể dùng ở mọi API.
+**Never place raw access tokens or long-lived refresh tokens in SSE queries.** Query tokens leak straight into URL logs, monitoring, and debugging tools; tickets must never become "pseudo-access-tokens" accepted across general APIs.
 
-## 10. SSE `Last-Event-ID` và quyền khi replay sự kiện
+## 10. SSE `Last-Event-ID` and authorization when replaying events
 
-SSE hỗ trợ trường `id:` cho sự kiện. Khi kết nối lại, browser `EventSource` có thể gửi `Last-Event-ID` để server tiếp tục từ vị trí đã biết.
+SSE supports an `id:` field on events. On reconnect, browser `EventSource` can send `Last-Event-ID` so the server resumes from a known point.
 
 ```text
 event: order-updated
@@ -363,20 +363,20 @@ data: {"orderId":"43","status":"PAID"}
 
 ```
 
-**Event ID không phải access token, session ID hay quyền truy cập.** Server không được trả mọi event sau `evt-941` chỉ vì client gửi `Last-Event-ID: evt-941`. Cần:
+**An Event ID is not an access token, session ID, or authorization grant.** The server must never blindly replay every event after `evt-941` merely because the client sent `Last-Event-ID: evt-941`. Always:
 
-- Xác minh **credential hiện tại** khi reconnect.
-- Kiểm tra quyền của principal với **tập event được replay**, kể cả tenant/owner/ACL từng event.
-- Ràng buộc event cursor với stream/tenant/channel thích hợp; không dùng cursor do client tự khai để nhảy sang luồng khác.
-- Giới hạn retention/replay window và số event trả lại; tránh truy vấn vô hạn hoặc tiết lộ lịch sử ngoài phạm vi.
-- Hỗ trợ duplicate/delayed events theo semantics ứng dụng; `Last-Event-ID` không bảo đảm business exactly-once.
-- Không đưa credential, dữ liệu nội bộ hay thông tin có thể dùng để truy cập trái phép vào giá trị `id`.
+- Verify the **current credential** on reconnect.
+- Check the principal's permissions across the **replayed event set**, including per-event tenant/owner/ACL rules.
+- Scope event cursors to the matching stream/tenant/channel; never let a client-supplied cursor jump to another stream.
+- Cap retention/replay windows and replayed event counts to avoid unbounded queries or leaking out-of-scope history.
+- Expect duplicates/delays per application semantics; `Last-Event-ID` does not guarantee business exactly-once delivery.
+- Never embed credentials, internal data, or exploitable identifiers inside `id` values.
 
-Nếu người dùng mất quyền xem đơn hàng sau khi stream bắt đầu, event cũ trong replay vẫn phải được lọc hoặc stream bị từ chối theo chính sách. Một event đã gửi đến client **không thể bị “rút lại”** chỉ bằng revoke token.
+If a user loses permission to view an order after the stream started, historical events during replay must still be filtered out or the stream denied per policy. Events already delivered to a client **cannot be "clawed back"** merely by revoking a token.
 
-## 11. WebSocket/SSE và phân quyền room, channel, tenant
+## 11. WebSocket/SSE authorization by room, channel, and tenant
 
-Một lỗi thường gặp là xác minh token đúng nhưng gắn principal vào một kết nối được phép đăng ký mọi room. Ví dụ WebSocket client gửi:
+A frequent mistake is validating the token properly yet binding the principal to a connection permitted to subscribe to any room. For instance, a WebSocket client sends:
 
 ```json
 {
@@ -386,26 +386,26 @@ Một lỗi thường gặp là xác minh token đúng nhưng gắn principal v�
 }
 ```
 
-Token đã được xác minh có `sub=user-a`, `scope=orders.read` và `tenant_id=tenant-a`. **Không được cho phép subscription tới `tenant-b`** nếu policy không cho phép truy cập liên tenant.
+The verified token carries `sub=user-a`, `scope=orders.read`, and `tenant_id=tenant-a`. **Never allow subscribing to `tenant-b`** unless policy explicitly authorizes cross-tenant access.
 
-Ma trận quyết định mẫu:
+Sample decision matrix:
 
-| Bước | Câu hỏi | Kết quả nếu không đạt |
+| Step | Question | On Failure |
 |---|---|---|
-| Token validation | JWT signature/introspection, issuer, audience, time, token type hợp lệ? | Không mở hoặc chấm dứt kết nối. |
-| Endpoint authorization | Token có `orders.events.read` hoặc scope được chính sách yêu cầu? | Không cho subscription/SSE stream. |
-| Room authorization | Chủ thể được tham gia channel/room theo tenant và role không? | Từ chối `SUBSCRIBE` hoặc stream tương ứng. |
-| Resource authorization | Có quyền xem đơn hàng `orderId=42` không? | Không phát sự kiện liên quan bản ghi đó. |
-| Ongoing policy | Quyền có thay đổi, session/grant bị revoke hoặc user logout không? | Loại subscription, ngừng phát hoặc đóng kết nối. |
-| Message action | Nếu WebSocket hỗ trợ `PUBLISH`/`SEND`, principal có quyền thao tác không? | Từ chối riêng từng hành động. |
+| Token validation | Are JWT signature/introspection, issuer, audience, timestamps, and token type valid? | Refuse to open or terminate connection. |
+| Endpoint authorization | Does the token hold `orders.events.read` or required policy scope? | Deny subscription or SSE stream. |
+| Room authorization | May the principal join this channel/room per tenant and role? | Reject `SUBSCRIBE` or matching stream. |
+| Resource authorization | Is the principal allowed to view `orderId=42`? | Do not emit events for that record. |
+| Ongoing policy | Did permissions change, session/grant get revoked, or user log out? | Evict subscription, stop emitting, or close connection. |
+| Message action | If WebSocket supports `PUBLISH`/`SEND`, is the principal authorized for that action? | Reject each unauthorized action individually. |
 
-**Không tin room ID, tenant ID hoặc user ID chỉ vì client đưa trong message.** Các giá trị đó là **đầu vào yêu cầu tài nguyên**, cần tra cứu và kiểm tra quyền dựa trên principal tin cậy.
+**Never trust room IDs, tenant IDs, or user IDs merely because a client included them in a message.** Those fields are **resource request inputs** requiring lookup and authorization against the trusted principal.
 
-Khi WebSocket dùng STOMP, server cần bảo vệ không chỉ `CONNECT` mà cả `SUBSCRIBE`, `SEND` và destination mapping. `StompHeaders`, `simpDestination` hoặc thông tin user tự khai trong frame không phải bằng chứng quyền. Trong Spring Messaging có thể dùng authorization manager/interceptor phù hợp; phải ràng buộc destinations với authenticated principal và policy nghiệp vụ.
+When WebSockets use STOMP, the server must protect not only `CONNECT` but also `SUBSCRIBE`, `SEND`, and destination mappings. `StompHeaders`, `simpDestination`, or self-asserted user fields in frames are not proof of authorization. In Spring Messaging, use appropriate authorization managers/interceptors binding destinations to the authenticated principal and business policy.
 
-## 12. Token hết hạn nhưng kết nối vẫn mở
+## 12. Token expires while the connection stays open
 
-**Đây là sai lầm nghiêm trọng nhất về vòng đời:** RS kiểm tra JWT `exp` khi WebSocket handshake lúc 09:00, nhưng kết nối vẫn mở đến 12:00. JWT hết hạn lúc 09:15; nếu server không áp dụng quy tắc sau handshake, kết nối có thể tiếp tục gửi dữ liệu nhạy cảm nhiều giờ.
+**This is the most serious lifecycle error:** the RS checks JWT `exp` during a WebSocket handshake at 09:00, yet the connection stays open until 12:00. The JWT expired at 09:15; if the server applies no post-handshake enforcement, the connection keeps streaming sensitive data for hours.
 
 ```mermaid
 sequenceDiagram
@@ -413,56 +413,56 @@ sequenceDiagram
     participant C as Client
     participant RS as WebSocket / SSE Server
     participant AS as Authorization Server
-    C->>RS: Handshake/GET với AT hết hạn lúc 09:15
-    RS->>RS: Xác minh AT lúc 09:00
-    RS-->>C: Kết nối được mở
-    Note over C,RS: 09:15 AT hết hạn
-    RS->>RS: Timer/policy phát hiện token expiry hoặc trạng thái
+    C->>RS: Handshake/GET with AT expiring at 09:15
+    RS->>RS: Verify AT at 09:00
+    RS-->>C: Connection opened
+    Note over C,RS: 09:15 AT expires
+    RS->>RS: Timer/policy detects token expiry or state change
     RS-->>C: Close connection / stop SSE stream
-    C->>AS: Refresh token qua token endpoint (nếu hợp lệ)
-    AS-->>C: Access token mới
-    C->>RS: Thiết lập kết nối mới bằng credential mới
-    RS->>RS: Validation và authorization lại
+    C->>AS: Refresh token via token endpoint (if valid)
+    AS-->>C: New access token
+    C->>RS: Open new connection with fresh credential
+    RS->>RS: Re-validate and re-authorize
 ```
 
-Các chiến lược có thể kết hợp:
+Strategies to combine:
 
-1. **Đóng tại `exp`:** khi phát hiện JWT hết hạn, server đóng WebSocket hoặc SSE stream; client kết nối lại bằng access token/phiên hợp lệ.
-2. **Reauthentication trong protocol:** thiết kế message/token-update riêng nếu ứng dụng cần giữ socket, nhưng phải xác minh token mới trước khi cấp quyền mới và ngăn downgrade/privilege confusion.
-3. **Giới hạn tuổi kết nối:** tự đóng sau một khoảng thời gian tối đa, kể cả khi session backend còn hiệu lực.
-4. **Kiểm tra trạng thái/grant định kỳ hoặc trước event nhạy cảm:** cần thiết nếu yêu cầu phát hiện revoke nhanh; lưu ý cache/introspection TTL.
-5. **Push revoke/disable events:** khi có tín hiệu đáng tin cậy từ AS/session store, loại principal khỏi room hoặc đóng kết nối ngay, phối hợp trên nhiều node.
+1. **Close at `exp`:** upon detecting JWT expiration, close the WebSocket or SSE stream; the client reconnects using a valid access token or session.
+2. **In-protocol re-authentication:** define dedicated token-update/reauth messages if the app must preserve the socket, verifying the new token before extending rights and preventing downgrades or privilege confusion.
+3. **Maximum connection lifetime:** close unconditionally after a max duration, even if the backend session remains active.
+4. **Periodic or pre-sensitive-event state/grant checks:** required for rapid revocation detection, keeping introspection/cache TTLs in mind.
+5. **Push revoke/disable events:** upon reliable signals from the AS or session store, evict principals from rooms or close connections immediately across all nodes.
 
-Không có một quy tắc chuẩn “mọi WebSocket bắt buộc close chính xác tại `exp`” áp dụng cho mọi kiến trúc. Nhưng ứng dụng phải **định nghĩa rõ** khi nào quyền tiếp tục phát sự kiện hết hiệu lực và kiểm thử được. Không được mặc định token validation tại handshake bao phủ toàn bộ đời kết nối.
+There is no single rigid rule stating "every WebSocket must drop at exact `exp`" across every architecture. However, an application must **explicitly define** when streaming privileges expire and test that enforcement. Never assume handshake-time validation covers the entire connection lifetime.
 
-## 13. Revoke, logout và kết nối trên nhiều node
+## 13. Revocation, logout, and multi-node connections
 
-Khi refresh token bị revoke hoặc người dùng logout, access JWT đã phát hành có thể vẫn còn hạn tại RS **nếu RS chỉ kiểm chữ ký**. Một opaque token có thể trả `active=false` khi introspection mới, nhưng cache `active=true` có thể trì hoãn phát hiện.
+When a refresh token is revoked or a user logs out, already-issued JWT access tokens may remain within `exp` at an RS **if the RS only verifies signatures**. An opaque token may return `active=false` on fresh introspection, though cached `active=true` entries can delay detection.
 
-Với kết nối kéo dài, hệ thống cần cơ chế bổ sung:
+For long-lived connections, systems need additional mechanisms:
 
-| Cơ chế | Lợi ích | Giới hạn |
+| Mechanism | Benefit | Limitation |
 |---|---|---|
-| **Timer đóng theo thời hạn token** | Không giữ kết nối sau thời điểm `exp` đã biết. | Không tự phát hiện revoke sớm. |
-| **Event thông báo revoke phiên/grant** | Nhanh chóng tìm kết nối liên quan để đóng. | Cần bus đáng tin và phân phối tới mọi node. |
-| **Periodic session/grant check** | Kiểm tra quyền còn tồn tại. | Tăng tải, có khoảng trễ theo chu kỳ. |
-| **Authorization per subscription/event** | Chặn phát dữ liệu sau khi quyền đối tượng thay đổi. | Chi phí kiểm tra, cần policy/cache đúng. |
-| **Connection registry phân tán** | Tìm và đóng kết nối trên nhiều gateway/pod. | Cần tính nhất quán, cleanup và xử lý node chết. |
-| **Short-lived connections** | Giới hạn cửa sổ quyền tồn tại. | Tăng số lần handshake/reconnect. |
+| **Token-expiry timer** | Prevents holding connections past known `exp`. | Does not detect early revocation by itself. |
+| **Session/grant revocation events** | Rapidly locates and closes affected connections. | Requires a reliable pub/sub bus reaching all nodes. |
+| **Periodic session/grant checks** | Confirms privileges still exist. | Adds load and leaves a polling delay window. |
+| **Per-subscription/event authorization** | Stops emitting data once object permissions change. | Evaluation overhead; requires accurate policy/caches. |
+| **Distributed connection registry** | Tracks and terminates connections across gateways/pods. | Requires consistency, cleanup, and dead-node handling. |
+| **Short-lived connections** | Bounds the active privilege window. | Increases handshake and reconnect frequency. |
 
-### WebSocket
+### WebSockets
 
-Khi không chấp nhận token ở **HTTP handshake**, trả mã HTTP thích hợp (thường `401` hoặc `403`) và **không upgrade**. Khi kết nối đã nâng cấp, không thể trả một HTTP `401` cho frame. Server có thể đóng WebSocket với close status phù hợp, ví dụ **1008 — Policy Violation** khi vi phạm chính sách. Mã close và thông điệp nên được thiết kế nhất quán, không tiết lộ token hay chi tiết quyền nhạy cảm.
+When rejecting a token during the **HTTP handshake**, return the appropriate HTTP status (typically `401` or `403`) and **do not upgrade**. Once upgraded, you cannot send an HTTP `401` for a frame. Close the WebSocket with an appropriate close status, such as **1008 — Policy Violation**, on policy breaches. Keep close codes and reasons consistent without leaking tokens or sensitive permission details.
 
 ### SSE
 
-Nếu chưa bắt đầu stream, trả HTTP `401/403` khi validation/authorization thất bại. Sau khi đã bắt đầu `200 text/event-stream`, server chỉ có thể **ngừng phát và đóng response**, hoặc dùng một sự kiện ứng dụng không nhạy cảm để báo trạng thái nếu protocol đã định nghĩa. Browser `EventSource` có thể tự reconnect; phải kiểm tra lại phiên/credential, không tiếp tục stream chỉ vì request có `Last-Event-ID`.
+Before streaming begins, return HTTP `401/403` on validation or authorization failure. Once `200 text/event-stream` has started, the server can only **stop emitting and close the response**, or send a non-sensitive application event signaling status if defined by protocol. Because browser `EventSource` auto-reconnects, re-verify credentials on reconnect rather than resuming simply because `Last-Event-ID` is present.
 
-**Lưu ý:** theo mô hình EventSource, server có thể dùng HTTP `204 No Content` ở một request kết nối mới để yêu cầu ngừng reconnect. Không dựa vào việc một event tên `logout` tự làm `EventSource` ngừng; client phải xử lý đóng hoặc thay đổi trạng thái thích hợp.
+**Note:** per the EventSource spec, a server can return HTTP `204 No Content` on a reconnect request to tell the client to stop reconnecting. Never assume an application event named `logout` automatically stops `EventSource`; client code must handle closing or state updates explicitly.
 
-## 14. Spring Boot: bảo vệ WebSocket handshake dùng session
+## 14. Spring Boot: securing WebSocket handshakes with sessions
 
-Giả sử browser dùng **BFF/session cookie**. Một cấu hình Spring Framework minh họa đăng ký WebSocket endpoint và giới hạn origin:
+Assume browsers use **BFF/session cookies**. An illustrative Spring Framework config registering a WebSocket endpoint and restricting origins:
 
 ```java
 @Configuration
@@ -488,7 +488,7 @@ public class OrdersWebSocketConfig implements WebSocketConfigurer {
 }
 ```
 
-Một `HandshakeInterceptor` rút gọn kiểm tra principal từ phiên đã được xác thực:
+A concise `HandshakeInterceptor` checking the principal from an authenticated session:
 
 ```java
 @Component
@@ -518,20 +518,20 @@ public class AuthenticatedHandshakeInterceptor
             ServerHttpResponse response,
             WebSocketHandler handler,
             Exception exception) {
-        // No-op trong ví dụ.
+        // No-op in example.
     }
 }
 ```
 
-Hai đoạn Java là **các cấu phần minh họa**, lược `import` và cấu hình `SecurityFilterChain`/session infrastructure. Không nên giả định `request.getPrincipal()` luôn có sẵn nếu chưa cấu hình session authentication hoặc bộ lọc bảo mật phù hợp. `setAllowedOrigins` là một lớp kiểm tra Origin; vẫn cần áp dụng session/CSRF/CSWSH policy và bảo vệ message authorization. Non-browser clients có thể không tuân quy tắc Origin của browser, nên chính sách dành cho chúng có thể khác.
+Both Java snippets are **illustrative components**, omitting imports and `SecurityFilterChain`/session setup. Never assume `request.getPrincipal()` is populated unless session authentication or security filters are properly configured. `setAllowedOrigins` checks `Origin`; you still need session/CSRF/CSWSH policies and message authorization. Non-browser clients do not obey browser Origin rules, so separate policies may apply to them.
 
-**Bảo vệ sau handshake là phần không thể thiếu.** `verifiedPrincipalName` không có nghĩa được subscribe bất kỳ room nào. Trong `WebSocketHandler` hoặc tầng messaging, mỗi message loại `SUBSCRIBE`/`SEND` phải được so với principal, tenant và resource hiện hành. Không xây dựng principal từ field `userId` client tự điền.
+**Post-handshake protection is indispensable.** `verifiedPrincipalName` does not authorize subscribing to arbitrary rooms. Inside `WebSocketHandler` or the messaging layer, check every `SUBSCRIBE`/`SEND` message against the principal, tenant, and live resource state. Never build a principal from a client-supplied `userId` field.
 
-Nếu endpoint dùng access token thay cookie, interceptor cần xác minh token/ticket bằng một service đã ràng buộc trust anchor, audience, type, expiry và scope; không tự decode Base64 JWT rồi tin payload.
+If an endpoint uses access tokens rather than cookies, the interceptor must validate the token/ticket via a service enforcing trust anchors, audience, type, expiry, and scope—never Base64-decode a JWT and trust its payload.
 
-## 15. Spring MVC SSE: mở stream sau khi kiểm tra quyền
+## 15. Spring MVC SSE: opening streams after authorization
 
-Với Spring MVC, có thể dùng `SseEmitter` để trả sự kiện. Ví dụ giả định endpoint nhận **principal đã được xác thực** bởi Spring Security và yêu cầu scope `orders.read`:
+In Spring MVC, `SseEmitter` can stream events. This example assumes the endpoint receives an **already authenticated principal** from Spring Security requiring scope `orders.read`:
 
 ```java
 @RestController
@@ -555,186 +555,186 @@ public class OrdersEventsController {
 }
 ```
 
-`AuthorizedEventsService` là service giả định. Nó phải giới hạn event theo **principal, issuer, tenant và quyền trên đơn hàng**; quản lý timeout, hoàn tất và lỗi emitter, dọn subscription khi client ngắt, đồng thời áp dụng chính sách khi quyền thay đổi. **Đoạn code không triển khai những kiểm tra sau khi stream đã mở**, nên không phải một mẫu triển khai bảo mật đầy đủ.
+`AuthorizedEventsService` is a hypothetical service. It must scope events by **principal, issuer, tenant, and order permissions**, handle timeouts, emitter completion and errors, clean up subscriptions on disconnect, and enforce policy updates when permissions change. **This snippet omits post-open checks**, so it is not a complete security implementation.
 
-Nếu sử dụng **session cookie** thay access token OAuth trực tiếp, ứng dụng có thể áp dụng policy phù hợp với session principal và role; không mặc định session authentication tạo sẵn authority `SCOPE_orders.read`. Nếu dùng **Bearer JWT/opaque**, Spring Security Resource Server cần validation issuer/audience/type/scope và quyền đối tượng trước khi đi vào controller.
+When using **session cookies** instead of OAuth access tokens directly, apply policies matching the session principal and roles; do not assume session auth automatically grants `SCOPE_orders.read`. When using **Bearer JWTs or opaque tokens**, Spring Security Resource Server must validate issuer, audience, type, scope, and object permissions before entering the controller.
 
-### Proxy và buffering cho SSE
+### Proxies and buffering for SSE
 
-Streaming cần được cấu hình ở reverse proxy/load balancer để tránh response bị buffer, idle timeout không mong muốn hoặc mất sự kiện. Cân nhắc:
+Configure reverse proxies and load balancers for streaming so responses are not buffered, dropped by idle timeouts, or delayed:
 
-- `Content-Type: text/event-stream` và policy `Cache-Control` không cho lưu dữ liệu nhạy cảm.
-- Disable buffering/compression theo hành vi proxy nếu chúng khiến event bị trì hoãn; kiểm tra end-to-end trên hạ tầng thực.
-- Heartbeat event/comment định kỳ khi cần, nhưng **heartbeat không thay token validation**.
-- Dọn event subscribers khi disconnect, giới hạn queue, backpressure và tổng số kết nối.
-- Không log nội dung event nhạy cảm hoặc URI query chứa ticket/credential.
+- `Content-Type: text/event-stream` and `Cache-Control` forbidding caching of sensitive streams.
+- Disable proxy buffering/compression where they delay events; test end-to-end on real infrastructure.
+- Send periodic heartbeat comments/events if needed, noting **heartbeats do not replace token validation**.
+- Unregister subscribers on disconnect, and enforce queue bounds, backpressure, and total connection limits.
+- Never log sensitive event contents or query URIs carrying tickets/credentials.
 
-## 16. HTTP status, close code và lỗi phía client
+## 16. HTTP statuses, close codes, and client error handling
 
-| Giai đoạn | Lỗi | Kết quả phù hợp |
+| Stage | Failure | Appropriate Outcome |
 |---|---|---|
-| HTTP request cấp ticket | Thiếu access/session credential | HTTP `401` trước khi cấp ticket. |
-| HTTP request cấp ticket | Credential hợp lệ nhưng thiếu quyền | HTTP `403`, không cấp ticket. |
-| WebSocket handshake | Cookie/session/ticket không hợp lệ | HTTP `401/403`, không nâng cấp. |
-| WebSocket đã mở | Token hết hạn, revoke hoặc không được subscribe | Từ chối message hoặc đóng socket, ví dụ status `1008` theo policy. |
-| SSE GET trước khi trả stream | Token sai `aud` hoặc hết hạn | HTTP `401`. |
-| SSE GET trước khi trả stream | Scope/tenant không cho phép | HTTP `403` hoặc `404` theo chính sách. |
-| SSE stream đã bắt đầu | Token/phiên hết hạn hoặc bị revoke | Ngừng phát và đóng stream; client reconnect qua credential hợp lệ. |
-| SSE reconnect | Ticket một lần đã dùng | Xin ticket mới qua request xác thực, không tái sử dụng ticket cũ. |
-| Bất kỳ kênh nào | Nguồn xác thực không khả dụng | Không tự `PERMIT` khi không thể xác minh token. |
+| HTTP ticket issuance request | Missing access/session credential | HTTP `401` before issuing ticket. |
+| HTTP ticket issuance request | Valid credential lacking permission | HTTP `403`, no ticket issued. |
+| WebSocket handshake | Invalid cookie/session/ticket | HTTP `401`/`403`, no upgrade. |
+| Open WebSocket | Expired/revoked token or unauthorized subscribe | Reject message or close socket, e.g., status `1008` per policy. |
+| SSE GET before streaming | Wrong `aud` or expired token | HTTP `401`. |
+| SSE GET before streaming | Disallowed scope/tenant | HTTP `403` or `404` per policy. |
+| Active SSE stream | Token/session expired or revoked | Stop emitting and close stream; client reconnects with valid credential. |
+| SSE reconnect | Already-consumed one-time ticket | Request a fresh ticket via authenticated call; never reuse old ticket. |
+| Any channel | Auth source unavailable | Never default to `PERMIT` when unable to verify tokens. |
 
-Đối với Bearer HTTP request thông thường, RFC 6750 có thể dùng `WWW-Authenticate: Bearer`, `invalid_token` hoặc `insufficient_scope` theo trường hợp. **Sau khi WebSocket đã nâng cấp hoặc SSE đã bắt đầu response, HTTP status không còn được dùng để báo từng lỗi ứng dụng.** Cần quy định protocol lỗi phía client, không trả token hoặc claims nhạy cảm qua messages.
+For regular Bearer HTTP requests, RFC 6750 defines `WWW-Authenticate: Bearer`, `invalid_token`, or `insufficient_scope` as appropriate. **Once a WebSocket upgrades or an SSE response begins streaming, HTTP status codes can no longer report per-message application errors.** Define a consistent client error protocol without returning raw tokens or sensitive claims in error messages.
 
-## 17. Nguy cơ thực tế khi vận chuyển token
+## 17. Real-world risks during token transport
 
-| Lỗi thiết kế | Vì sao nguy hiểm | Cách giảm thiểu |
+| Design Flaw | Why It Is Dangerous | Mitigation |
 |---|---|---|
-| Đưa raw access/refresh token vào `ws://...?...` hoặc SSE query | Dễ xuất hiện trong logs, telemetry, monitoring; `ws://` không bảo vệ kênh. | Dùng `wss://`/HTTPS, session hoặc ticket ngắn hạn, redact URL. |
-| Dùng `Sec-WebSocket-Protocol` như “header Authorization bí mật” | Subprotocol/handshake có thể bị log hoặc phản hồi; sai ngữ nghĩa protocol. | Dùng session/ticket hoặc xác thực ứng dụng thiết kế riêng. |
-| Cookie WebSocket nhưng không kiểm `Origin` | Website độc hại có thể thử CSWSH qua browser người dùng. | Origin allowlist, session check và policy CSRF/CSWSH. |
-| Chỉ kiểm token lúc handshake | Kết nối vẫn nhận dữ liệu sau khi `exp` hoặc revoke. | Connection lifetime, revalidation và đóng kết nối theo chính sách. |
-| WebSocket cho subscribe mọi room sau login | Người dùng có thể xem dữ liệu tenant khác. | Policy theo destination/room/resource, kiểm tra khi join và khi phát. |
-| SSE replay từ `Last-Event-ID` không lọc tenant | Lộ event lịch sử của người khác. | Kiểm tra principal và quyền trên event khi replay. |
-| Retry token/ticket đã dùng vô hạn | Tăng rủi ro replay, quá tải và lộ credential. | Retry có giới hạn, cấp ticket mới qua endpoint được bảo vệ. |
-| API chấp nhận ID token hoặc refresh token làm access token | Nhầm mục đích token, mở rộng quyền sai. | Token-type/profile validation và audience riêng. |
-| Hệ thống tin gateway mà service chấp nhận header user tự khai | Có thể bypass authentication khi gọi trực tiếp service. | Bảo vệ hop nội bộ, không tin header không được xác thực. |
-| Không quản lý queue/backpressure | Một client chậm hoặc độc hại giữ nhiều event trong RAM. | Limit connection/room/rate/queue, timeout và cleanup. |
-| Log `Authorization`, cookie hoặc ticket nguyên bản | Credential có thể bị sao chép và phát lại. | Redact, hạn chế quyền log, audit bằng tham chiếu an toàn. |
+| Raw access/refresh tokens in `ws://...?...` or SSE queries | Lands in logs, telemetry, and monitoring; `ws://` is unencrypted. | Use `wss://`/HTTPS, sessions, or short-lived tickets; redact URLs. |
+| Using `Sec-WebSocket-Protocol` as a "secret Authorization header" | Subprotocol/handshake may be logged or echoed; violates protocol semantics. | Use sessions/tickets or explicit app-level auth. |
+| Cookie-based WebSockets without `Origin` checks | Malicious sites can attempt CSWSH via victims' browsers. | Origin allowlist, session checks, and CSRF/CSWSH policy. |
+| Checking tokens only at handshake | Connections keep receiving data past `exp` or revocation. | Enforce connection lifetimes, revalidation, and policy-driven closing. |
+| Allowing WebSockets to subscribe to any room post-login | Users can read another tenant's data. | Destination/room/resource policies checked on join and emit. |
+| SSE replay via `Last-Event-ID` without tenant filtering | Leaks another tenant's historical events. | Verify principal and event permissions during replay. |
+| Infinite retries on used tokens/tickets | Increases replay risk, load, and credential exposure. | Bounded retries; fetch fresh tickets from protected endpoints. |
+| API accepts ID tokens or refresh tokens as access tokens | Token confusion and privilege misuse. | Enforce token-type/profile validation and exact audiences. |
+| Trusting gateway-forwarded self-asserted user headers | Direct service access bypasses authentication. | Protect internal hops; never trust unverified headers. |
+| Unbounded queues/missing backpressure | Slow or malicious clients exhaust server RAM. | Cap connections, rooms, rates, and queues; enforce timeouts and cleanup. |
+| Logging raw `Authorization`, cookies, or tickets | Credentials can be copied and replayed. | Redact, restrict log access, and audit via safe references. |
 
-**Dùng TLS là bắt buộc trong kênh chứa credential**, nhưng không giải quyết XSS, cookie hijacking, token replay sau khi lộ hoặc quyền truy cập sai tenant. Các ranh giới kiểm tra phải được giữ ở tầng ứng dụng.
+**TLS is mandatory on channels carrying credentials**, yet does not stop XSS, cookie hijacking, post-leak token replay, or cross-tenant access bugs. Enforcement boundaries belong at the application layer as well.
 
-## 18. Ma trận kiểm thử WebSocket và SSE
+## 18. WebSocket and SSE test matrix
 
-Giả sử ứng dụng có `orders-api`, `realtime-ws`, issuer `https://id.example.test`; endpoint đọc event yêu cầu `orders.events.read`, người dùng chỉ được xem đơn hàng thuộc tenant của mình.
+Assume `orders-api`, `realtime-ws`, issuer `https://id.example.test`; event streaming requires `orders.events.read`, and users may view only orders in their own tenant.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| W01 | Browser WebSocket mở bằng cookie phiên hợp lệ, Origin cho phép. | Qua handshake nếu session/CSWSH checks và policy đều đạt. |
-| W02 | Cookie hợp lệ nhưng `Origin` thuộc website lạ. | Từ chối handshake. |
-| W03 | Header cookie không có session hợp lệ. | HTTP `401/403` trước khi upgrade. |
-| W04 | Browser cố tự đặt header `Authorization` qua WebSocket constructor. | Test/tài liệu xác nhận API browser chuẩn không hỗ trợ. |
-| W05 | Non-browser gửi Bearer header đến WebSocket. | Server chỉ chấp nhận nếu route hỗ trợ và token validation đầy đủ. |
-| W06 | Token JWT đúng chữ ký nhưng `aud=payments-api`. | WebSocket/SSE cho `orders-api` từ chối. |
-| W07 | Token hợp lệ nhưng thiếu `orders.events.read`. | Từ chối subscription/stream. |
-| W08 | Token hợp lệ, đúng scope, nhưng subscribe room của tenant khác. | Từ chối room và không phát dữ liệu. |
-| W09 | Client WebSocket gửi `SUBSCRIBE` trước message `AUTH` trong mô hình auth-first-frame. | Không cho thao tác; giới hạn timeout/tài nguyên. |
-| W10 | Xác thực first-frame với JWT sai chữ ký. | Đóng socket/từ chối, không đặt principal. |
-| W11 | Ticket ngắn hạn hết hạn trước handshake. | Từ chối và yêu cầu ticket mới. |
-| W12 | Hai kết nối cùng consume một ticket. | Chỉ một kết nối được chấp nhận nhờ atomic consume. |
-| W13 | Access token gốc xuất hiện trong query URL hoặc logs. | Kiểm thử bảo mật thất bại; thay bằng session/ticket và redact. |
-| W14 | Token hết hạn khi WebSocket đã mở. | Đóng/reauth theo chính sách, không phát mãi. |
-| W15 | Người dùng bị revoke khi đang nhận event trên nhiều pod. | Mọi kết nối liên quan ngừng phát trong độ trễ cam kết. |
-| W16 | WebSocket đang mở, principal gửi message `PUBLISH` không được cấp quyền. | Từ chối message bất kể handshake hợp lệ. |
-| S01 | SSE `EventSource` same-origin có cookie phiên hợp lệ. | Stream mở nếu principal được phép. |
-| S02 | SSE cross-origin có credentials nhưng server trả `Access-Control-Allow-Origin: *`. | Browser không cấp quyền đọc stream; cấu hình phải bị phát hiện là sai. |
-| S03 | EventSource gốc yêu cầu đặt `Authorization` tùy ý. | Không được hỗ trợ trực tiếp; dùng cookie, ticket hoặc `fetch` streaming. |
-| S04 | SSE qua `fetch` với Bearer hợp lệ. | Server xác minh issuer/aud/scope; client phải parse/reconnect đúng. |
-| S05 | EventSource reconnect dùng lại one-time ticket. | Không replay ticket; client cần cấp ticket mới hoặc dùng session. |
-| S06 | `Last-Event-ID` chỉ đến event thuộc tenant khác. | Không trả dữ liệu tenant khác trong replay. |
-| S07 | Quyền xem đơn hàng bị thu hồi giữa stream. | Server ngừng phát event liên quan/đóng stream theo policy. |
-| S08 | SSE đã gửi `200`, token hết hạn sau đó. | Không cố trả HTTP `401` trên response đang stream; đóng và kiểm tra lại khi reconnect. |
-| S09 | Proxy buffer hàng trăm event rồi gửi muộn. | Test cấu hình streaming/latency phát hiện, không được tưởng stream realtime. |
-| S10 | Client đọc chậm, server queue vô hạn. | Kiểm thử giới hạn buffer/backpressure và cleanup. |
-| T01 | Opaque token introspection `active=false`. | Không mở WebSocket/SSE. |
-| T02 | Introspection timeout hoặc AS gián đoạn. | Không mặc định cho phép. |
-| T03 | ID token hoặc refresh token được gửi thay access token. | Từ chối vì sai loại/bên nhận. |
-| T04 | Logout trong lúc WS/SSE đang mở. | Ngừng phát theo cơ chế phiên/revocation; kết nối mới bị xác minh lại. |
+| W01 | Browser WebSocket opens with valid session cookie and allowed Origin. | Passes handshake if session/CSWSH checks and policy pass. |
+| W02 | Valid cookie yet `Origin` belongs to an unknown website. | Reject handshake. |
+| W03 | Cookie header lacks a valid session. | HTTP `401`/`403` before upgrade. |
+| W04 | Browser tries setting `Authorization` via WebSocket constructor. | Tests/docs confirm standard browser API does not support this. |
+| W05 | Non-browser sends Bearer header to WebSocket. | Server accepts only if route supports it and full token validation passes. |
+| W06 | Validly signed JWT with `aud=payments-api`. | `orders-api` WebSocket/SSE rejects. |
+| W07 | Valid token missing `orders.events.read`. | Reject subscription/stream. |
+| W08 | Valid token and scope attempting to subscribe to another tenant's room. | Reject room and emit zero data. |
+| W09 | WebSocket client sends `SUBSCRIBE` before `AUTH` in auth-first-frame model. | Action blocked; timeout and resource bounds enforced. |
+| W10 | First-frame auth with invalid JWT signature. | Close socket/reject; no principal set. |
+| W11 | Short-lived ticket expires before handshake. | Reject and require a new ticket. |
+| W12 | Two connections race to consume the same ticket. | At most one connection succeeds via atomic consume. |
+| W13 | Raw access token appears in query URL or logs. | Security test fails; switch to session/ticket and redact. |
+| W14 | Token expires while WebSocket is open. | Close or reauth per policy; never stream indefinitely. |
+| W15 | User revoked while receiving events across multiple pods. | All related connections stop emitting within SLA latency. |
+| W16 | Open WebSocket sends unauthorized `PUBLISH` message. | Message rejected regardless of valid handshake. |
+| S01 | Same-origin SSE `EventSource` with valid session cookie. | Stream opens if principal is authorized. |
+| S02 | Cross-origin credentialed SSE where server returns `Access-Control-Allow-Origin: *`. | Browser blocks reading stream; test flags misconfiguration. |
+| S03 | Native `EventSource` needs custom `Authorization` header. | Unsupported directly; use cookies, tickets, or `fetch` streaming. |
+| S04 | SSE via `fetch` with valid Bearer token. | Server validates issuer/aud/scope; client parses and reconnects properly. |
+| S05 | `EventSource` reconnect reuses a one-time ticket. | Reject ticket replay; client must fetch new ticket or use sessions. |
+| S06 | `Last-Event-ID` references another tenant's event. | Zero cross-tenant events returned during replay. |
+| S07 | Order read permission revoked mid-stream. | Server stops emitting related events or closes stream per policy. |
+| S08 | SSE sent `200`, then token expires. | Do not try returning HTTP `401` on active stream; close and recheck on reconnect. |
+| S09 | Proxy buffers hundreds of events before flushing late. | Streaming/latency test detects buffering instead of assuming realtime. |
+| S10 | Slow reader causes unbounded server queue growth. | Buffer/backpressure bounds and cleanup verified. |
+| T01 | Opaque token introspection returns `active=false`. | Refuse to open WebSocket/SSE. |
+| T02 | Introspection times out or AS is unreachable. | Fail closed; never permit by default. |
+| T03 | ID token or refresh token sent instead of access token. | Reject wrong token type/audience. |
+| T04 | User logs out while WS/SSE is active. | Stop emitting via session/revocation mechanism; new connections re-verify. |
 
-**Lưu ý về test:** một test `@WithMockUser` hoặc fake principal ở Spring chỉ chứng minh **authorization mapping**, không chứng minh JWT signature/introspection hoạt động. Cần integration test với AS/JWKS thử nghiệm hoặc mock introspection có hợp đồng rõ, test Origin/cookie thực qua browser và test kết nối sau `exp`/logout trên nhiều server node.
+**Testing note:** Spring `@WithMockUser` or fake principals prove **authorization mapping only**, not JWT signature validation or introspection. Run integration tests against a test AS/JWKS or strict mock introspection contract, test real browser Origin/cookie flows, and verify post-`exp`/logout behavior across multiple server nodes.
 
-## 19. Thiết kế audit và giám sát không lộ credential
+## 19. Audit and monitoring design without leaking credentials
 
-Các sự kiện quan trọng gồm `CONNECTION_ATTEMPT`, `AUTH_SUCCESS`, `AUTH_FAILURE`, `SUBSCRIBE_DENIED`, `STREAM_OPEN`, `STREAM_CLOSED`, `TOKEN_EXPIRED`, `GRANT_REVOKED` và `REPLAY_TICKET_DETECTED`.
+Key events include `CONNECTION_ATTEMPT`, `AUTH_SUCCESS`, `AUTH_FAILURE`, `SUBSCRIBE_DENIED`, `STREAM_OPEN`, `STREAM_CLOSED`, `TOKEN_EXPIRED`, `GRANT_REVOKED`, and `REPLAY_TICKET_DETECTED`.
 
-Có thể ghi:
+Safe fields to log:
 
-- `trace_id`, `connection_id`, `event_id` đã được sinh nội bộ;
-- issuer/subject/client/tenant tham chiếu **sau khi xác minh**, audience và loại scope được yêu cầu;
-- destination/room/resource ở mức cần thiết và không vượt quy định dữ liệu;
-- quyết định `PERMIT`/`DENY`, mã nguyên nhân, policy version, thời điểm UTC;
-- số kết nối, độ trễ xác thực, thời gian reconnect, lượng event, queue pressure, trạng thái revoke propagation.
+- Internally generated `trace_id`, `connection_id`, and `event_id`;
+- Verified issuer/subject/client/tenant references **after validation**, audience, and requested scope category;
+- Destination/room/resource at the minimum level permitted by data policies;
+- `PERMIT`/`DENY` decision, reason code, policy version, and UTC timestamp;
+- Connection counts, auth latency, reconnect rates, event volume, queue pressure, and revocation propagation status.
 
-**Không ghi** raw access token, refresh token, ID token, `Authorization` header, cookie phiên, ticket hoặc DPoP private key. Nếu cần tương quan ticket/token với sự kiện, dùng digest/HMAC hoặc reference an toàn theo chính sách khóa và retention, tránh biến audit thành kho credential.
+**Never log** raw access tokens, refresh tokens, ID tokens, `Authorization` headers, session cookies, tickets, or DPoP private keys. When correlating tickets or tokens across events, use digests/HMACs or safe references governed by key and retention policies, never turning audits into a credential store.
 
-Một `AUTH_SUCCESS` ở handshake cũng **không chứng minh** user đích thân đang sử dụng kết nối: Bearer token/cookie có thể đã bị đánh cắp. Điều tra phải phân biệt kết quả xác thực credential với danh tính bên thực sự điều khiển client.
+Nor does a handshake `AUTH_SUCCESS` **prove** the legitimate user is personally operating the connection: a Bearer token or cookie could have been stolen. Investigations must distinguish credential authentication from actual client control.
 
-## 20. Bài tập tình huống
+## 20. Hands-on scenarios
 
-### Tình huống A — access token trong URL WebSocket
+### Scenario A — access token in WebSocket URL
 
-SPA đặt `wss://realtime.example.test/ws?access_token=...`, gateway ghi đầy đủ request URI và nhóm hỗ trợ có quyền đọc logs.
+An SPA calls `wss://realtime.example.test/ws?access_token=...`, the gateway logs full request URIs, and support teams can read logs.
 
-**Câu hỏi:** WSS đã đủ an toàn chưa?
+**Question:** Is WSS secure enough?
 
-> **Chưa.** WSS bảo vệ truyền qua mạng nhưng không ngăn gateway/logging ghi query. Nên dùng BFF session hoặc ticket TTL ngắn dùng một lần, đồng thời redact URL logs và kiểm soát truy cập logs.
+> **Not yet.** WSS protects transit over the wire, yet does not stop gateways/loggers from recording query strings. Use BFF sessions or single-use short-TTL tickets while redacting URL logs and restricting log access.
 
-### Tình huống B — WebSocket với cookie nhưng thiếu Origin
+### Scenario B — cookie-based WebSocket without Origin validation
 
-Người dùng đăng nhập ứng dụng A; trang web X mở WebSocket đến A và browser có thể gửi cookie phiên.
+A user is signed into App A; Website X opens a WebSocket to A and the browser attaches the session cookie.
 
-**Câu hỏi:** Kiểm tra cookie có ngăn CSWSH không?
+**Question:** Does checking the cookie prevent CSWSH?
 
-> **Không đủ.** Server phải kiểm tra Origin cho browser, session còn hợp lệ và chính sách CSWSH/CSRF phù hợp. CORS của `fetch` không tự bảo vệ WebSocket.
+> **Insufficient.** The server must validate `Origin` for browser clients, verify the session is active, and apply proper CSWSH/CSRF policies. `fetch` CORS does not automatically protect WebSockets.
 
-### Tình huống C — token hết hạn, socket vẫn hoạt động
+### Scenario C — token expired while socket stays active
 
-JWT hết hạn lúc 09:15, WebSocket mở lúc 09:00 nhưng tiếp tục phát dữ liệu tới 11:00.
+The JWT expired at 09:15; the WebSocket opened at 09:00 and kept streaming data until 11:00.
 
-**Câu hỏi:** Chữ ký JWT sai hay chính sách kết nối sai?
+**Question:** Is the JWT signature wrong, or is the connection policy wrong?
 
-> Có thể chữ ký ban đầu hoàn toàn đúng. Lỗi nằm ở **vòng đời authorization của kết nối**: server không đóng hoặc kiểm tra lại quyền khi token hết hạn theo chính sách yêu cầu.
+> The initial signature may have been completely valid. The bug lies in **connection authorization lifecycle management**: the server failed to close or re-check authorization when the token expired per policy.
 
-### Tình huống D — SSE token ticket và reconnect
+### Scenario D — SSE token ticket and reconnect
 
-EventSource mở thành công bằng ticket dùng một lần. Mạng ngắt, browser tự reconnect tới cùng URL kèm ticket cũ.
+`EventSource` opens using a one-time ticket. The network blips, and the browser automatically reconnects to the exact same URL with the old ticket.
 
-**Câu hỏi:** Có nên cho ticket cũ dùng lại không?
+**Question:** Should the old ticket be allowed again?
 
-> Không nên tự mở rộng one-time ticket để xử lý reconnect. Cần protocol reconnect xin ticket mới bằng session/credential hợp lệ hoặc chuyển sang cookie-session, vẫn xác thực và phân quyền lại.
+> Never relax one-time ticket rules just to support reconnect. Build a reconnect flow that obtains a fresh ticket using valid session/credentials—or switch to cookie sessions—while re-authenticating and re-authorizing.
 
-### Tình huống E — đúng audience, sai room
+### Scenario E — right audience, wrong room
 
-Token có `aud=realtime-ws`, `scope=orders.events.read`, nhưng người dùng tenant A subscribe `tenant-b/orders`.
+A token has `aud=realtime-ws` and `scope=orders.events.read`, yet a Tenant A user subscribes to `tenant-b/orders`.
 
-**Câu hỏi:** Chỉ kiểm aud/scope có đủ không?
+**Question:** Is checking `aud` and `scope` enough?
 
-> **Không.** Server phải xác minh quyền cấp tenant/room/tài nguyên cho từng subscription và event. Token hợp lệ không cho phép đọc dữ liệu tenant B.
+> **No.** The server must enforce tenant/room/resource permissions on every subscription and event. A valid token never authorizes reading Tenant B's data.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao browser WebSocket API không được dùng theo cách giống `fetch` với header `Authorization`?
-2. WebSocket authentication bằng cookie cần thêm kiểm tra gì để giảm CSWSH?
-3. Ticket ngắn hạn dùng một lần giảm loại rủi ro nào, và vẫn có thể lộ ở đâu?
-4. Xác thực trong message đầu tiên cần chặn những hành động nào trước khi có principal?
-5. `EventSource` khác `fetch` streaming khi gửi Bearer header và xử lý reconnect thế nào?
-6. Tại sao `Last-Event-ID` không phải bằng chứng quyền truy cập event lịch sử?
-7. Tại sao kết nối không tự đóng khi JWT access token hết hạn?
-8. Khác biệt giữa `401/403` trước WebSocket upgrade và đóng socket sau upgrade là gì?
-9. Khi grant/token bị revoke trên AS, làm thế nào bảo đảm mọi pod đang giữ kết nối ngừng phát?
-10. Vì sao xác minh token thành công chưa đủ để subscribe mọi room của người dùng?
+1. Why cannot the browser WebSocket API be used like `fetch` with an `Authorization` header?
+2. What extra checks does cookie-based WebSocket authentication require to mitigate CSWSH?
+3. What risks do short-lived, single-use tickets reduce, and where can they still leak?
+4. Which actions must first-message authentication block before a principal is established?
+5. How does `EventSource` differ from `fetch` streaming regarding Bearer headers and reconnection?
+6. Why is `Last-Event-ID` not proof of authorization to replay historical events?
+7. Why does a connection not automatically close when a JWT access token expires?
+8. What is the difference between returning `401/403` before a WebSocket upgrade vs. closing the socket after upgrade?
+9. When a grant or token is revoked at the AS, how do you ensure every pod holding open connections stops emitting?
+10. Why is successful token validation insufficient to let a user subscribe to every room?
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **WebSocket** duy trì kênh hai chiều; **SSE** duy trì HTTP stream một chiều. Cả hai cần kế hoạch xác thực và ủy quyền **trong suốt vòng đời kết nối**, không chỉ tại lúc mở.
-- **Browser WebSocket và EventSource chuẩn không hỗ trợ đặt header Authorization tùy ý**. Chọn cookie phiên an toàn, ticket một lần hoặc cơ chế xác thực ứng dụng có ranh giới rõ; `fetch` streaming là lựa chọn nếu cần Bearer header cho SSE.
-- **Không đưa raw access/refresh token vào URL**. Ticket cũng là secret khi nằm trong query: TTL ngắn, one-time, audience/scope hẹp, atomic consume và redaction.
-- **Cookie WebSocket phải chống CSWSH**: xác thực session, kiểm tra Origin theo allowlist và bảo vệ phiên/CSRF; CORS không tự thay WebSocket Origin policy.
-- **JWT/opaque validation vẫn bắt buộc**: issuer, chữ ký hoặc introspection, token type, audience, expiry và scope. ID token/refresh token không thay access token của RS.
-- **Authorization theo room/tenant/event** là bắt buộc. Kết nối đã xác thực không cho phép subscribe hay phát dữ liệu ngoài phạm vi quyền.
-- **Expiry, revoke và logout** phải tác động tới những kết nối đang mở; có thể đóng theo `exp`, kiểm tra lại quyền, đẩy sự kiện revoke và tái xác thực khi reconnect.
-- **SSE `Last-Event-ID` chỉ là cursor**, không phải credential. Reconnect/replay vẫn cần validation và lọc event theo quyền hiện tại.
-- **WSS/HTTPS, redaction, rate limit, backpressure và audit an toàn** hỗ trợ phòng chống token bị đánh cắp/phát lại và bảo vệ hạ tầng realtime.
+- **WebSockets** maintain a bidirectional channel; **SSE** maintains a unidirectional HTTP stream. Both require authentication and authorization plans **across the entire connection lifecycle**, not just at connect time.
+- **Standard browser WebSockets and `EventSource` do not support arbitrary `Authorization` headers.** Choose secure session cookies, single-use tickets, or explicit application-layer auth with clear boundaries; `fetch` streaming is an option when SSE needs Bearer headers.
+- **Never put raw access/refresh tokens in URLs.** Even tickets in query strings remain secrets: keep TTL short, single-use, narrow in audience/scope, atomically consumed, and redacted.
+- **Cookie-based WebSockets must defend against CSWSH**: validate sessions, enforce `Origin` allowlists, and apply session/CSRF policies; CORS does not replace WebSocket Origin rules.
+- **JWT/opaque validation remains mandatory**: issuer, signature or introspection, token type, audience, expiration, and scope. ID/refresh tokens never replace RS access tokens.
+- **Room/tenant/event authorization is mandatory.** An authenticated connection must never permit subscribing to or emitting out-of-scope data.
+- **Expiration, revocation, and logout** must propagate to open connections via `exp`-based closing, periodic re-checks, pushed revocation events, and re-authentication on reconnect.
+- **SSE `Last-Event-ID` is merely a cursor**, not a credential. Reconnection/replay still requires validation and per-event authorization under current permissions.
+- **WSS/HTTPS, redaction, rate limits, backpressure, and safe auditing** mitigate token theft/replay and protect realtime infrastructure.
 
-### Tài liệu chuẩn và hướng dẫn tham khảo
+### Referenced standards and guides
 
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): HTTP handshake, subprotocol, Origin và close codes.
-- [WHATWG WebSockets Standard](https://websockets.spec.whatwg.org/): WebSocket API trong browser.
-- [WHATWG HTML — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): EventSource, event stream, reconnection và Last-Event-ID.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access/refresh token và token endpoint.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền Bearer token và các lỗi API.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái và metadata của opaque token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) và [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, audience, issuer và chống token confusion.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): giảm thiệt hại khi token lộ, bảo vệ grant và token.
-- [RFC 9449 — DPoP](https://www.rfc-editor.org/rfc/rfc9449) và [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens khi được kiến trúc hỗ trợ.
-- [OWASP WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html): chống CSWSH, xác thực, phân quyền và giới hạn tài nguyên.
-- [Spring Framework — WebSocket](https://docs.spring.io/spring-framework/reference/web/websocket.html), [Spring MVC Asynchronous Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) và [Spring Security WebSocket Security](https://docs.spring.io/spring-security/reference/servlet/integrations/websocket.html): cấu hình handshake, SseEmitter và bảo mật messaging trong Java.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): HTTP handshake, subprotocols, Origin, and close codes.
+- [WHATWG WebSockets Standard](https://websockets.spec.whatwg.org/): browser WebSocket API.
+- [WHATWG HTML — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): EventSource, event streams, reconnection, and Last-Event-ID.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access/refresh tokens and token endpoints.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token transport and API errors.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token state and metadata.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) and [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, audience, issuer, and preventing token confusion.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): minimizing token exposure and protecting grants/tokens.
+- [RFC 9449 — DPoP](https://www.rfc-editor.org/rfc/rfc9449) and [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens where supported by the architecture.
+- [OWASP WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html): preventing CSWSH, authentication, authorization, and resource bounds.
+- [Spring Framework — WebSocket](https://docs.spring.io/spring-framework/reference/web/websocket.html), [Spring MVC Asynchronous Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html), and [Spring Security WebSocket Security](https://docs.spring.io/spring-security/reference/servlet/integrations/websocket.html): handshake config, `SseEmitter`, and messaging security in Java.

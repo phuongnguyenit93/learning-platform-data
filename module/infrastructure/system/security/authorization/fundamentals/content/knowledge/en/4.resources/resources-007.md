@@ -1,20 +1,20 @@
-# Resource relationship — Quan hệ giữa các tài nguyên trong phân quyền
+# Resource relationship in authorization
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định phân quyền thường được biểu diễn qua bộ bốn **subject – action – resource – context**. Khi tài nguyên đứng độc lập, việc kiểm tra quyền có thể khá đơn giản. Nhưng hệ thống thực tế thường có **tài nguyên liên kết với tài nguyên khác**: tài liệu thuộc thư mục, thư mục thuộc dự án, dự án thuộc tenant; hóa đơn thuộc đơn hàng; một báo cáo tổng hợp dữ liệu từ nhiều nguồn.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions are typically represented by the four-tuple **subject – action – resource – context**. When a resource stands alone, permission checks can be fairly simple. However, real-world systems typically have **resources linked to other resources**: a document belongs to a folder, a folder belongs to a project, a project belongs to a tenant; an invoice belongs to an order; a report aggregates data from multiple sources.
 
-Những liên kết này được gọi là **resource relationships** (quan hệ giữa các tài nguyên). Hiểu và kiểm tra đúng các quan hệ là điều kiện thiết yếu để triển khai quyền theo từng đối tượng, RBAC có phạm vi, ABAC, Relationship-Based Access Control (ReBAC) và kiểm soát truy cập đa tenant. Một sai sót trong kiểm tra quan hệ có thể biến yêu cầu hợp lệ đối với tài nguyên A thành quyền truy cập trái phép tài nguyên B.
+These links are called **resource relationships**. Understanding and properly verifying relationships is essential for implementing object-level permissions, scoped RBAC, ABAC, Relationship-Based Access Control (ReBAC), and multi-tenant access control. A single flaw in relationship verification can turn a valid request for resource A into unauthorized access to resource B.
 
-## 1. Resource relationship là gì?
+## 1. What is a resource relationship?
 
-**Resource relationship** là một liên kết có kiểu và ý nghĩa xác định giữa hai hoặc nhiều tài nguyên. Ví dụ:
+A **resource relationship** is a typed, meaningful link between two or more resources. For example:
 
-- Tài liệu `doc_17` **nằm trong** thư mục `folder_7`.
-- Thư mục `folder_7` **thuộc** dự án `project_3`.
-- Dự án `project_3` **thuộc** tenant `org_a`.
-- Hóa đơn `invoice_8` **phát sinh từ** đơn hàng `order_12`.
-- Bảng điều khiển `dashboard_5` **tham chiếu** nguồn dữ liệu `dataset_2`.
+- Document `doc_17` **resides in** folder `folder_7`.
+- Folder `folder_7` **belongs to** project `project_3`.
+- Project `project_3` **belongs to** tenant `org_a`.
+- Invoice `invoice_8` is **derived from** order `order_12`.
+- Dashboard `dashboard_5` **references** data source `dataset_2`.
 
-Một quan hệ thường được mô hình hóa bằng bộ dữ liệu:
+A relationship is often modeled as a tuple:
 
 ```text
 (sourceResource, relation, targetResource)
@@ -24,35 +24,35 @@ Một quan hệ thường được mô hình hóa bằng bộ dữ liệu:
 (project:project_3, tenant, tenant:org_a)
 ```
 
-Từng quan hệ nói lên **một sự thật về cấu trúc tài nguyên**, nhưng không tự nói rằng chủ thể được đọc, sửa, xóa hoặc chia sẻ tài nguyên. **Chính sách phân quyền** mới quyết định quan hệ nào được sử dụng để suy ra quyền và với hành động nào.
+Each relationship states **a structural fact about resources**, but does not by itself state that a subject may read, edit, delete, or share a resource. The **authorization policy** decides which relationships are used to derive permissions and for which actions.
 
-Ví dụ: tài liệu có quan hệ `parent` với thư mục không có nghĩa là mọi người được đọc thư mục đều có quyền đọc tài liệu mật. Hệ thống phải quy định rõ tài liệu nào kế thừa quyền, quan hệ có được tin cậy hay không và các điều kiện ngoại lệ.
+For example, a document having a `parent` relationship with a folder does not mean everyone allowed to read the folder can read confidential documents. The system must explicitly specify which documents inherit permissions, whether the relationship is trusted, and any exception conditions.
 
-## 2. Những loại quan hệ tài nguyên thường gặp
+## 2. Common types of resource relationships
 
-| Quan hệ | Minh họa | Ý nghĩa nghiệp vụ | Lưu ý về phân quyền |
+| Relationship | Illustration | Business meaning | Authorization considerations |
 | --- | --- | --- | --- |
-| **Sở hữu theo cấu trúc** (`belongs_to`, `tenant`) | Dự án thuộc tenant | Phạm vi quản trị và cô lập dữ liệu | Không dùng role tenant A cho tài nguyên tenant B |
-| **Cha – con** (`parent`, `contains`) | Thư mục chứa tài liệu | Hình thành cây phân cấp | Quyền kế thừa chỉ tồn tại nếu policy định nghĩa |
-| **Tham chiếu** (`references`, `linked_to`) | Báo cáo dùng dataset | Phụ thuộc dữ liệu hoặc liên kết nghiệp vụ | Quyền xem báo cáo không mặc nhiên cấp quyền xem dataset nguồn |
-| **Nguồn gốc** (`derived_from`) | Hóa đơn phát sinh từ đơn hàng | Liên kết quy trình, kiểm tra tính nhất quán | Cần xem quyền thao tác trên cả hai nếu nghiệp vụ yêu cầu |
-| **Thành phần** (`part_of`) | Dòng chi tiết thuộc hóa đơn | Đối tượng con có vòng đời gắn đối tượng cha | Phải xác minh ID đối tượng con thực sự thuộc cha được yêu cầu |
-| **Liên kết chia sẻ** (`shared_with`) | Tài liệu chia sẻ cho dự án khác | Quyền truy cập qua cơ chế được phép | Phải có quy trình chia sẻ xuyên phạm vi được phê duyệt |
+| **Structural ownership** (`belongs_to`, `tenant`) | Project belongs to tenant | Administrative scope and data isolation | Do not apply tenant A roles to tenant B resources |
+| **Parent – child** (`parent`, `contains`) | Folder contains document | Forms a hierarchy tree | Inheritance exists only if defined by policy |
+| **Reference** (`references`, `linked_to`) | Report uses dataset | Data dependency or business link | Permission to view the report does not implicitly grant permission to view the source dataset |
+| **Provenance** (`derived_from`) | Invoice generated from order | Workflow link, consistency check | May require checking operation rights on both if business logic demands |
+| **Component** (`part_of`) | Line item belongs to invoice | Child object lifecycle bound to parent object | Must verify the child ID actually belongs to the requested parent |
+| **Share link** (`shared_with`) | Document shared with another project | Access through an authorized mechanism | Requires an approved cross-scope sharing workflow |
 
-Nên dùng **tên quan hệ rõ ý nghĩa** thay vì một thuộc tính chung như `relatedId`, bởi hai loại liên kết có thể dẫn đến hai chính sách hoàn toàn khác nhau. Quan hệ `references` thường chỉ biểu đạt phụ thuộc; quan hệ `parent` có thể phục vụ suy diễn quyền trong phạm vi được kiểm soát.
+Use **explicit, meaningful relationship names** rather than a generic attribute like `relatedId`, because two link types can lead to completely different policies. A `references` relationship typically expresses only dependency; a `parent` relationship may serve permission inference within a controlled scope.
 
-### Quan hệ resource–resource và subject–resource
+### Resource–resource vs. subject–resource relationships
 
-Trong hệ thống phân quyền theo quan hệ (**ReBAC**), hai nhóm liên kết cần được phân biệt:
+In relationship-based authorization systems (**ReBAC**), two groups of links must be distinguished:
 
-1. **Resource–resource:** `doc_17 parent folder_7`, `folder_7 project project_3`. Những liên kết này xác định cấu trúc hoặc phạm vi của tài nguyên.
-2. **Subject–resource:** `usr_42 owner doc_17`, `usr_51 viewer folder_7`, `group_finance editor project_3`. Những liên kết này biểu đạt vị trí của chủ thể đối với tài nguyên.
+1. **Resource–resource:** `doc_17 parent folder_7`, `folder_7 project project_3`. These links define the structure or scope of resources.
+2. **Subject–resource:** `usr_42 owner doc_17`, `usr_51 viewer folder_7`, `group_finance editor project_3`. These links express a subject's standing relative to a resource.
 
-Khi ghép các liên kết bằng **quy tắc policy**, hệ thống có thể suy ra quyền trên một đối tượng. Tuy vậy, việc có một đường đi trong đồ thị **không đủ** để kết luận được phép; chỉ các đường đi và phép suy diễn mà policy công nhận mới có hiệu lực.
+When combining links using **policy rules**, the system can infer permissions on an object. However, the mere existence of a path in the graph is **not enough** to conclude access is permitted; only paths and inferences recognized by policy take effect.
 
-## 3. Mô hình quan hệ dưới dạng cây và đồ thị
+## 3. Modeling relationships as trees and graphs
 
-Giả sử ứng dụng quản lý tài liệu có cấu trúc:
+Suppose a document management application has the following structure:
 
 ```mermaid
 flowchart TD
@@ -60,23 +60,23 @@ flowchart TD
     P --> F[Folder folder_7]
     F --> D1[Document doc_17 - internal]
     F --> D2[Document doc_18 - restricted]
-    U[User usr_51] -->|viewer tại folder_7| F
-    O[User usr_42] -->|owner của doc_18| D2
+    U[User usr_51] -->|viewer on folder_7| F
+    O[User usr_42] -->|owner of doc_18| D2
 ```
 
-Đồ thị thể hiện rằng cả hai tài liệu thuộc cùng một nhánh tài nguyên. Nếu policy cho phép người xem thư mục kế thừa quyền đọc tài liệu thông thường, `usr_51` có thể đọc `doc_17`. Nhưng nếu tài liệu `restricted` **không** kế thừa quyền xem từ thư mục, `usr_51` không thể đọc `doc_18` chỉ bằng quan hệ `viewer` trên `folder_7`.
+The graph shows that both documents belong to the same resource branch. If policy allows folder viewers to inherit read access for regular documents, `usr_51` can read `doc_17`. But if `restricted` documents **do not** inherit view permissions from folders, `usr_51` cannot read `doc_18` solely via the `viewer` relation on `folder_7`.
 
-Đối với dữ liệu cây, một đối tượng có thể có một cha trực tiếp. Trong dữ liệu đồ thị, tài nguyên có thể liên quan tới nhiều cha hoặc nhiều tập hợp. Khi có **nhiều đường liên kết**, policy phải quy định rõ quyền được hợp nhất theo cách nào, có cho phép nhiều cha không, xử lý quan hệ vòng lặp ra sao và liệu một liên kết yếu có thể vô tình mở rộng quyền không.
+In tree-structured data, an object can have a single direct parent. In graph-structured data, a resource may relate to multiple parents or multiple collections. When **multiple link paths** exist, policy must clearly define how permissions are combined, whether multiple parents are allowed, how cyclic relationships are handled, and whether a weak link could accidentally broaden permissions.
 
-### Đừng nhầm sự tồn tại của quan hệ với quyền kế thừa
+### Do not confuse relationship existence with inherited permission
 
-Ví dụ `dataset_2` thuộc tenant A, còn `dashboard_5` của tenant B tham chiếu kết quả tổng hợp đã được xuất bản từ dataset đó. Điều này **không có nghĩa** thành viên tenant B được gọi API đọc trực tiếp `dataset_2`. Quyền xem dashboard có thể chỉ áp dụng cho **dữ liệu đã được phép xuất bản**. Nếu policy muốn hỗ trợ chia sẻ nguồn gốc, phải có một quy trình được định nghĩa và kiểm tra rõ ràng.
+For example, `dataset_2` belongs to tenant A, while `dashboard_5` in tenant B references published aggregated outputs from that dataset. This **does not mean** tenant B members can call an API to read `dataset_2` directly. Dashboard view access may apply only to **approved published data**. If policy intends to support source sharing, an explicit, properly verified workflow is required.
 
-## 4. Quan hệ ảnh hưởng đến RBAC, ABAC và ReBAC thế nào?
+## 4. How relationships affect RBAC, ABAC, and ReBAC
 
-### RBAC: vai trò phải được gán đúng phạm vi tài nguyên
+### RBAC: roles must be assigned to the proper resource scope
 
-Trong RBAC, subject được gán role như `project_viewer`, `editor`, `tenant_admin`. Nếu role có phạm vi dự án, hệ thống phải tìm ra tài nguyên có thuộc dự án đó không:
+In RBAC, a subject is assigned roles such as `project_viewer`, `editor`, or `tenant_admin`. If a role is project-scoped, the system must determine whether the resource belongs to that project:
 
 ```text
 allow read(document) when
@@ -85,11 +85,11 @@ allow read(document) when
     AND document.tenantId == project_3.tenantId
 ```
 
-Role `project_viewer` tại `project_3` không tự động có quyền trên dự án khác. Một role ở cấp tenant có thể áp dụng cho nhiều tài nguyên con **nếu policy chủ động định nghĩa phạm vi đó**.
+The `project_viewer` role at `project_3` does not automatically grant permissions on other projects. A tenant-level role may apply to multiple child resources **if the policy explicitly defines that scope**.
 
-### ABAC: quan hệ là nguồn thuộc tính tài nguyên
+### ABAC: relationships as a source of resource attributes
 
-Trong ABAC, quan hệ có thể xác định thuộc tính dùng để so sánh:
+In ABAC, relationships can determine attributes used for comparison:
 
 ```text
 allow document:read when
@@ -98,11 +98,11 @@ allow document:read when
     AND resource.classification <= subject.clearance
 ```
 
-Nếu `projectId` được xác định qua thư mục cha, server phải đảm bảo liên kết thực sự tồn tại và thuộc tính không bị client sửa. Giá trị `tenantId` trong query parameter chỉ thể hiện tài nguyên **được yêu cầu**; không chứng minh quan hệ hay quyền.
+If `projectId` is resolved through a parent folder, the server must ensure the link genuinely exists and the attribute cannot be altered by the client. A `tenantId` value in a query parameter only indicates the **requested** resource; it does not prove relationship or permission.
 
-### ReBAC: quyền từ đường quan hệ đã được policy chấp nhận
+### ReBAC: permissions from policy-approved relationship paths
 
-Trong ReBAC, chính sách có thể định nghĩa quan hệ `viewer`, `editor`, `owner` và cách suy diễn quyền từ tài nguyên cha. Một dạng biểu diễn khái niệm:
+In ReBAC, policies can define `viewer`, `editor`, `owner` relations and how permissions are derived from parent resources. A conceptual representation:
 
 ```text
 document.can_read = document.owner
@@ -113,61 +113,61 @@ folder.can_read   = folder.direct_viewer
                   OR folder.direct_editor
 ```
 
-Đây là **giả mã**, không phải cú pháp một engine cụ thể. Quan hệ `document.parent` chỉ tạo quyền kế thừa khi tài liệu bật `inherit_read` và policy thừa nhận nhánh đó. Hệ thống vẫn cần kiểm tra phạm vi tenant, trạng thái chia sẻ và các điều kiện bắt buộc khác tại PEP.
+This is **pseudocode**, not syntax for a specific engine. The `document.parent` relationship yields inherited permission only when the document enables `inherit_read` and policy recognizes that branch. The system still needs to verify tenant scope, sharing status, and other mandatory conditions at the PEP.
 
-ReBAC có thể triển khai bằng bảng quan hệ trong cơ sở dữ liệu, bằng một engine quan hệ chuyên dụng hoặc qua code policy. Lựa chọn công cụ không thay thế nhiệm vụ xác định **ngữ nghĩa từng cạnh và đường đi được phép**.
+ReBAC can be implemented using database relationship tables, a dedicated relationship engine, or policy code. Tool choice does not replace the responsibility of defining **the semantics of each edge and allowed traversal paths**.
 
-## 5. Kế thừa quyền từ tài nguyên cha: khi nào an toàn?
+## 5. Inheriting permissions from a parent resource: when is it safe?
 
-Các hệ thống lưu trữ tệp thường cho phép thư mục cấp một phần quyền cho tài liệu con. Nhưng cách kế thừa cần có **quy tắc được mô tả tường minh**:
+File storage systems often allow folders to grant partial permissions to child documents. However, inheritance requires **explicitly documented rules**:
 
-| Tình huống | Quy tắc minh họa | Kết quả |
+| Scenario | Illustrative rule | Outcome |
 | --- | --- | --- |
-| Tài liệu `internal` có `inheritRead = true` | Người có `viewer` ở thư mục cha được đọc | Cho phép nếu mọi điều kiện khác hợp lệ |
-| Tài liệu `restricted` có `inheritRead = false` | Chỉ `owner` hoặc `direct_viewer` được đọc | Không suy ra quyền chỉ vì xem được thư mục |
-| Người có quyền `folder:read` | Quyền xem **metadata của thư mục** | Không nhất thiết có quyền xem từng tài liệu con |
-| Người có quyền `folder:manage` | Quản lý thư mục | Có được thay ACL của tài liệu con hay không phải do policy riêng quyết định |
-| Tài liệu được chuyển sang thư mục khác | Quan hệ cha thay đổi | Phải đánh giá lại quyền kế thừa và ranh giới tenant |
+| `internal` document with `inheritRead = true` | `viewer` on parent folder can read | Permitted if all other conditions are valid |
+| `restricted` document with `inheritRead = false` | Only `owner` or `direct_viewer` can read | Do not infer permission merely from viewing the folder |
+| User has `folder:read` permission | Permission to view **folder metadata** | Does not necessarily grant permission to view every child document |
+| User has `folder:manage` permission | Folder management | Whether child document ACLs can be modified must be decided by a separate policy |
+| Document moved to another folder | Parent relationship changes | Must re-evaluate inherited permissions and tenant boundaries |
 
-Nếu ứng dụng hỗ trợ **explicit deny**, phải định nghĩa độ ưu tiên giữa `deny` và `allow` khi quyền được kết hợp từ nhiều cấp. Ví dụ một tài liệu có `deny` trực tiếp đối với nhóm nhạy cảm thì policy có thể yêu cầu deny thắng quyền đọc kế thừa, nhưng không nên tự động giả định mọi hệ thống áp dụng cùng một thuật toán.
+If the application supports **explicit deny**, precedence between `deny` and `allow` must be defined when permissions combine across multiple levels. For instance, if a document has a direct `deny` for a sensitive group, policy may require deny to override inherited read permission, though one should never assume every system uses the same resolution algorithm.
 
-Với tài nguyên có nhiều cha, các quyết định như **allow nếu bất kỳ cha nào cho phép**, **deny nếu bất kỳ cha nào từ chối**, hoặc **phải có quyền tại tất cả các cha** tạo ra mức bảo mật rất khác nhau. Quy tắc gộp quyền phải nằm trong chính sách được kiểm soát và được kiểm thử bằng ca nhiều cha.
+For resources with multiple parents, choices such as **allow if any parent allows**, **deny if any parent denies**, or **require permission across all parents** produce very different security guarantees. Aggregation rules must reside in governed policies and be tested with multi-parent cases.
 
-## 6. Kiểm tra ranh giới tenant qua chuỗi quan hệ
+## 6. Verifying tenant boundaries across relationship chains
 
-Trong ứng dụng SaaS nhiều tenant, resource relationship thường xác định tenant sở hữu tài nguyên. Ví dụ:
+In multi-tenant SaaS applications, resource relationships often determine the tenant owning a resource. Example:
 
 ```text
 doc_17 --parent--> folder_7 --project--> project_3 --tenant--> org_a
 ```
 
-Server phải bảo đảm liên kết **liên tục và nhất quán**. Những điều kiện cần kiểm tra có thể gồm:
+The server must ensure the link chain is **continuous and consistent**. Checks may include:
 
 - `document.folderId === folder.id`.
 - `folder.projectId === project.id`.
-- `document.tenantId`, `folder.tenantId` và `project.tenantId` đồng nhất (nếu hệ thống lưu trữ các trường này).
-- Subject có membership hoặc quan hệ cấp quyền còn hiệu lực trong **tenant thực sự** sở hữu tài nguyên.
-- Không có thao tác chỉnh quan hệ/parent để chuyển tài nguyên sang tenant khác trái chính sách.
+- `document.tenantId`, `folder.tenantId`, and `project.tenantId` match (if the system stores these fields).
+- The subject has an active membership or granting relationship in the **actual tenant** owning the resource.
+- No relationship/parent mutation can move the resource to another tenant against policy.
 
-Tại sao cần đối chiếu nhiều trường? Vì quan hệ có thể bị ghi sai do lỗi ứng dụng, dữ liệu cũ hoặc tác nhân cố tình thay `folderId`/`projectId`. Nếu policy chỉ kiểm tra một tenant ID từ request, khả năng đọc hoặc cập nhật sai đối tượng sẽ tăng lên.
+Why compare multiple fields? Because relationships can be miswritten due to application bugs, legacy data, or actors deliberately altering `folderId`/`projectId`. If policy checks only a single tenant ID from the request, the risk of reading or updating the wrong object rises.
 
-Với liên kết chia sẻ xuyên tenant đã được thiết kế chủ động, hãy sử dụng một **cơ chế chia sẻ rõ ràng** có chủ thể cấp quyền, phạm vi, đối tượng nhận, thời hạn và khả năng thu hồi. Không coi một cạnh `linked_to` bất kỳ là bằng chứng chia sẻ dữ liệu.
+For intentionally designed cross-tenant sharing links, use an **explicit sharing mechanism** with a granting principal, scope, recipient, expiration, and revocation capability. Never treat an arbitrary `linked_to` edge as proof of data sharing.
 
-## 7. Ví dụ TypeScript: kiểm tra quan hệ folder – document – project
+## 7. TypeScript example: checking folder – document – project relationships
 
-Giả sử một API hỗ trợ `document:read`. Chính sách nghiệp vụ minh họa:
+Suppose an API supports `document:read`. Illustrative business policy:
 
-1. Chủ thể là user đã xác thực và có membership đang hoạt động tại tenant của tài liệu.
-2. Tài liệu phải thuộc thư mục và dự án có quan hệ **hợp lệ, cùng tenant**.
-3. `owner` hoặc người được thêm vào danh sách `directReaderIds` của tài liệu có thể đọc tài liệu.
-4. Với tài liệu `internal` được bật `inheritRead`, người có quan hệ `viewer` tại thư mục cha được đọc kế thừa.
-5. Với tài liệu `restricted`, ví dụ này **không cho phép kế thừa từ thư mục** dù `inheritRead` bị đặt sai; phải có quyền trực tiếp.
-6. Không thỏa bất kỳ điều kiện nào thì mặc định từ chối. Quy tắc trên là **giả định của ví dụ**, không phải quyền mặc định của mọi sản phẩm.
+1. The subject is an authenticated user with an active membership in the document's tenant.
+2. The document must belong to a folder and project with a **valid, same-tenant** relationship.
+3. The `owner` or users added to the document's `directReaderIds` list can read the document.
+4. For `internal` documents with `inheritRead` enabled, users with the `viewer` relation on the parent folder inherit read access.
+5. For `restricted` documents, this example **forbids folder inheritance** even if `inheritRead` were misconfigured; direct permission is required.
+6. If none of the conditions hold, deny by default. The rules above are **assumptions of the example**, not default permissions for every product.
 
 ```ts
 type UserSubject = {
   id: string;
-  activeTenantIds: readonly string[]; // nạp từ server, sau xác thực
+  activeTenantIds: readonly string[]; // loaded from server after authentication
 };
 
 type Project = {
@@ -179,7 +179,7 @@ type Folder = {
   id: string;
   projectId: string;
   tenantId: string;
-  viewerIds: readonly string[]; // nguồn ACL tin cậy
+  viewerIds: readonly string[]; // trusted ACL source
 };
 
 type Document = {
@@ -208,7 +208,7 @@ function canReadDocument(
   folder: Folder,
   project: Project
 ): Decision {
-  // Xác minh chuỗi liên kết trên dữ liệu do server tải.
+  // Verify link chain on server-loaded data.
   if (
     document.folderId !== folder.id ||
     folder.projectId !== project.id ||
@@ -229,7 +229,7 @@ function canReadDocument(
     return { allow: true, reason: "DIRECT_READER" };
   }
 
-  // Chỉ tài liệu internal được bật kế thừa mới dùng quyền của folder.
+  // Only internal documents with inheritance enabled use folder permissions.
   if (
     document.classification === "internal" &&
     document.inheritRead &&
@@ -242,11 +242,11 @@ function canReadDocument(
 }
 ```
 
-Ví dụ dùng ACL là mảng ID để dễ thấy đường kiểm tra. Trong hệ thống thật, quan hệ có thể được lưu tại bảng riêng hoặc dịch vụ quyền, hỗ trợ nhóm, ủy quyền, role theo phạm vi và kiểm tra thời hạn. Tài liệu cũng có thể có thêm trạng thái như `deleted`, `suspended`, `archived`; policy sản xuất phải xử lý các trạng thái đó khi chúng ảnh hưởng quyền truy cập.
+The example represents ACLs as ID arrays to make the check path clear. In a production system, relationships may be stored in dedicated tables or a permissions service supporting groups, delegation, scoped roles, and expiration checks. Documents may also have states like `deleted`, `suspended`, or `archived`; production policies must handle those states whenever they affect access rights.
 
-### Từ policy đến endpoint ở server
+### From policy to server endpoint
 
-Giả mã luồng `GET /documents/:documentId`:
+Pseudocode flow for `GET /documents/:documentId`:
 
 ```ts
 const subject = await requireAuthenticatedSubject(request);
@@ -278,103 +278,103 @@ if (!decision.allow) {
 return reply.status(200).send({ document: projectPublicDocument(document) });
 ```
 
-Các hàm `requireAuthenticatedSubject`, `db.*`, `recordInvalidResourceRelationship`, `auditAuthorization` và `projectPublicDocument` là **điểm tích hợp minh họa**, không phải hàm có sẵn. API thực tế nên có chiến lược phản hồi `403`/`404` nhất quán để tránh làm lộ tài nguyên hoặc tenant khác. Đặc biệt, không trả chi tiết tài nguyên hay quan hệ cho client **trước khi** quyết định cấp quyền hoàn tất.
+Functions `requireAuthenticatedSubject`, `db.*`, `recordInvalidResourceRelationship`, `auditAuthorization`, and `projectPublicDocument` are **illustrative integration points**, not built-in functions. Production APIs should maintain a consistent `403`/`404` response strategy to avoid leaking cross-tenant or private resource existence. In particular, never return resource or relationship details to the client **before** the authorization decision completes.
 
-Nếu thao tác **thay đổi dữ liệu** (di chuyển tài liệu, thay ACL, cập nhật tài nguyên con), phải tránh lỗi *time-of-check to time-of-use* (TOCTOU): quan hệ có thể thay đổi sau lúc đánh giá quyền nhưng trước lúc ghi. Hãy dùng giao dịch, điều kiện cập nhật có kiểm tra version/tenant hoặc cơ chế nhất quán phù hợp để bảo vệ bước thực thi.
+If an operation **mutates data** (moving a document, changing ACLs, updating child resources), guard against *time-of-check to time-of-use* (TOCTOU) errors: relationships may change after policy evaluation and before the write. Use transactions, conditional updates checking version/tenant, or appropriate consistency mechanisms to protect execution.
 
-## 8. Những thay đổi quan hệ cần xem là thao tác nhạy cảm
+## 8. Relationship mutations that must be treated as sensitive operations
 
-Resource relationship không chỉ được **đọc** trong lúc xét quyền; nhiều API còn cho phép **sửa liên kết**. Đây thường là vị trí phát sinh lỗ hổng truy cập:
+Resource relationships are not merely **read** during authorization; many APIs also allow **modifying links**. This is frequently where access vulnerabilities arise:
 
-| Thao tác | Nguy cơ | Kiểm tra cần thiết |
+| Operation | Risk | Required checks |
 | --- | --- | --- |
-| Chuyển tài liệu sang thư mục mới | Nhận quyền kế thừa ngoài dự kiến; vượt tenant | Quyền di chuyển, quyền vào thư mục đích, quy tắc tenant, tính nhất quán sau di chuyển |
-| Thêm quan hệ viewer/editor | Tự cấp quyền hoặc mở rộng quyền qua nhóm | Ai được chia sẻ, cấp quyền gì, cho ai, ở phạm vi nào |
-| Sửa `tenantId` hoặc `projectId` | Tài nguyên bị gán sai tenant, truy cập chéo | Chặn sửa trực tiếp nếu không có workflow chuyển tenant được phép |
-| Liên kết báo cáo với dataset khác | Dò hoặc sử dụng dataset ngoài phạm vi | Kiểm tra quyền đọc nguồn và quyền cấu hình đối tượng đích |
-| Xóa thư mục cha | Tài nguyên con mồ côi, quyền kế thừa không rõ | Chính sách cascade/reparent và vô hiệu hóa quyền kế thừa khi không xác định được cha |
-| Chia sẻ tài nguyên ra ngoài tenant | Rò rỉ metadata hoặc dữ liệu | Cơ chế cấp quyền rõ ràng, kiểm tra người cấp và người nhận, audit và thu hồi |
+| Moving a document to a new folder | Receiving unexpected inherited permissions; crossing tenants | Move permission, target folder access, tenant rules, post-move consistency |
+| Adding viewer/editor relationship | Self-granting or expanding rights via groups | Who can share, what permissions, to whom, in what scope |
+| Editing `tenantId` or `projectId` | Resource misassigned to another tenant, cross-tenant access | Block direct edits unless an authorized tenant-transfer workflow exists |
+| Linking a report to another dataset | Probing or using out-of-scope datasets | Check source read rights and target configuration rights |
+| Deleting a parent folder | Orphaned child resources, ambiguous inherited permissions | Cascade/reparent policy and disable inheritance when parent cannot be resolved |
+| Sharing a resource outside the tenant | Metadata or data leakage | Explicit grant mechanism, check grantor and recipient, audit and revocation |
 
-Đặc biệt với **reparenting** (đổi cha), cần có câu trả lời rõ: ACL trực tiếp của đối tượng có được giữ lại không? Quyền kế thừa từ cha cũ bị thu hồi khi nào? Tài liệu mật có được chuyển vào thư mục công khai không? Chính sách phải kiểm tra cả **trạng thái trước và sau** của quan hệ.
+Especially for **reparenting** (changing parent), clear answers are required: Are direct object ACLs preserved? When are permissions inherited from the old parent revoked? Can a confidential document be moved into a public folder? Policies must validate both the **before and after states** of the relationship.
 
-## 9. Bảo đảm tính nhất quán và hiệu năng của đồ thị quan hệ
+## 9. Ensuring consistency and performance of relationship graphs
 
-Đồ thị quyền có thể rất lớn. Việc đánh giá quyền bằng chuỗi quan hệ cần cân bằng tính đúng đắn và hiệu năng:
+Permission graphs can become very large. Evaluating permissions across relationship chains must balance correctness and performance:
 
-- **Ràng buộc dữ liệu:** Sử dụng khóa ngoại, chỉ mục, unique constraint hoặc kiểm tra miền dữ liệu để ngăn cạnh trỏ đến tài nguyên không tồn tại; thiết kế kiểm tra tenant tại bước ghi liên kết.
-- **Tránh chu trình:** Nếu policy kỳ vọng cấu trúc cây, không cho phép `folder_A parent folder_B` đồng thời `folder_B parent folder_A`. Nếu có phép duyệt đồ thị, cần tập visited, giới hạn độ sâu và xử lý chu trình để tránh lặp vô hạn.
-- **Quản lý nhiều cha:** Nếu tài nguyên có nhiều đường kế thừa, phải định nghĩa kết hợp kết quả. Không dùng thuật toán “gặp allow đầu tiên” khi policy yêu cầu xử lý deny ưu tiên.
-- **Cache có quy tắc thu hồi:** Quyết định `Permit` hoặc kết quả duyệt tổ tiên có thể lỗi thời sau khi di chuyển resource, đổi membership hoặc thu hồi chia sẻ. Cache cần khóa đúng principal, action, resource, context và thời gian/phiên bản liên quan, với cơ chế vô hiệu hóa phù hợp.
-- **Quan sát được:** Ghi mã lý do, policy version, các ID quan hệ đã xét khi cần và khi an toàn. Không ghi nội dung tài liệu hoặc token vào log chỉ để giải thích quyền.
-- **Mặc định từ chối:** Quan hệ bị thiếu, mâu thuẫn, không tải được hoặc không rõ quyền nên được xử lý an toàn; không suy diễn “cha không tồn tại thì ai cũng có thể đọc”.
+- **Data constraints:** use foreign keys, indexes, unique constraints, or domain checks to prevent edges pointing to non-existent resources; design tenant checks when writing links.
+- **Prevent cycles:** if policy expects a tree structure, disallow `folder_A parent folder_B` simultaneously with `folder_B parent folder_A`. If graph traversal is permitted, maintain a visited set, depth limits, and cycle handling to avoid infinite loops.
+- **Managing multiple parents:** if a resource has multiple inheritance paths, define how outcomes combine. Never use a “first allow wins” algorithm when policy requires deny precedence.
+- **Caching with revocation rules:** a `Permit` decision or ancestor traversal result can become stale after moving a resource, changing membership, or revoking a share. Caches must key properly on principal, action, resource, context, and relevant time/version, with appropriate invalidation mechanisms.
+- **Observability:** log reason codes, policy version, and evaluated relationship IDs when needed and safe. Never log document contents or tokens just to explain a permission decision.
+- **Deny by default:** missing, conflicting, unloadable, or ambiguous relationships must be handled safely; never infer “if the parent does not exist, anyone can read”.
 
-Với kiến trúc phân quyền tập trung, **PIP (Policy Information Point)** có thể cung cấp thông tin quan hệ từ kho dữ liệu; **PDP (Policy Decision Point)** áp dụng chính sách; **PEP (Policy Enforcement Point)** tại API thực thi kết quả. **PAP (Policy Administration Point)** quản lý thay đổi chính sách. Việc tách thành phần không làm giảm trách nhiệm kiểm chứng nguồn gốc dữ liệu quan hệ và xử lý thay đổi theo chính sách.
+In centralized authorization architectures, a **PIP (Policy Information Point)** can supply relationship data from data stores; a **PDP (Policy Decision Point)** applies the policy; a **PEP (Policy Enforcement Point)** at the API enforces the outcome. A **PAP (Policy Administration Point)** manages policy changes. Separating components does not reduce the obligation to verify the provenance of relationship data and handle mutations per policy.
 
-## 10. Lỗ hổng phổ biến liên quan đến resource relationship
+## 10. Common vulnerabilities related to resource relationships
 
 ### 10.1. Broken Object Level Authorization (BOLA/IDOR)
 
-API trả chi tiết tài liệu chỉ bằng `GET /documents/{id}`, dựa vào xác thực mà không kiểm tra resource thuộc tenant/dự án/chủ sở hữu nào. Kẻ tấn công đoán hoặc thay `id` để truy cập tài liệu của người khác. **Giải pháp:** đánh giá quyền với **chính resource được tải**, bao gồm quan hệ cha và tenant.
+An API returns document details simply via `GET /documents/{id}`, relying on authentication without checking which tenant/project/owner owns the resource. Attackers guess or swap `id` to access others' documents. **Mitigation:** evaluate permissions against the **actual loaded resource**, including parent relationships and tenant.
 
-### 10.2. Giả mạo quan hệ cha
+### 10.2. Spoofing parent relationships
 
-API nhận `documentId` và `folderId` từ request, chỉ kiểm tra người dùng có quyền tại `folderId` do họ tự khai, rồi đọc `documentId` bất kỳ. Người gọi có thể ghép tài liệu của tenant B với folder được phép ở tenant A. **Giải pháp:** nạp `folderId` thật từ document trong DB và xác minh `document.folderId === folder.id`.
+An API accepts `documentId` and `folderId` from the request, checks only that the user has permission on the client-supplied `folderId`, and then reads an arbitrary `documentId`. Callers can pair a tenant B document with an authorized folder in tenant A. **Mitigation:** load the real `folderId` from the document in the DB and verify `document.folderId === folder.id`.
 
-### 10.3. Kế thừa quyền quá rộng
+### 10.3. Overly broad permission inheritance
 
-Quy tắc “xem được folder thì xem được mọi con” làm lộ tài liệu có phân loại cao hoặc ngoại lệ chia sẻ. **Giải pháp:** mô hình `inheritRead`, phân loại tài liệu, explicit deny và policy về quyền kế thừa; kiểm thử từng trường hợp.
+A rule like “if you can view the folder, you can view every child” exposes higher-classification documents or sharing exceptions. **Mitigation:** model `inheritRead`, document classification, explicit deny, and inheritance policies; test every case.
 
-### 10.4. Rò rỉ dữ liệu qua quan hệ tham chiếu
+### 10.4. Data leakage via reference relationships
 
-Ứng dụng cho phép xem một dashboard công khai và vô tình trả cả ID, tên, đường dẫn hoặc nội dung dataset riêng tư được tham chiếu. **Giải pháp:** xác định dữ liệu xuất bản nào có thể lộ; kiểm tra quyền trên tài nguyên nguồn nếu API thực sự truy xuất nguồn.
+An application allows viewing a public dashboard and inadvertently returns IDs, names, paths, or contents of private referenced datasets. **Mitigation:** define which published data may be exposed; check permissions on source resources if the API actually accesses the source.
 
-### 10.5. Quyền cũ sau khi chuyển đối tượng
+### 10.5. Stale permissions after moving objects
 
-Một tài liệu được di chuyển khỏi thư mục A nhưng quyền đọc suy ra từ A vẫn tồn tại trong cache. **Giải pháp:** vô hiệu hóa quyền kế thừa cũ và cache quyết định theo các sự kiện thay đổi quan hệ, có nhất quán phù hợp độ nhạy dữ liệu.
+A document is moved out of folder A, yet read permissions derived from A linger in cache. **Mitigation:** invalidate old inherited permissions and decision caches upon relationship-change events, with consistency aligned to data sensitivity.
 
-## 11. Ma trận kiểm thử quan hệ tài nguyên
+## 11. Resource relationship test matrix
 
-Thử nghiệm cần kết hợp các trường hợp được phép, bị từ chối và **biến đổi quan hệ**:
+Testing should combine allowed cases, denied cases, and **relationship mutations**:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Chủ thể là owner của tài liệu thuộc tenant mình, chuỗi quan hệ hợp lệ | `Permit` với thao tác đọc theo policy ví dụ |
-| `viewer` ở folder, tài liệu `internal` bật kế thừa | `Permit` nếu membership tenant còn hiệu lực |
-| `viewer` ở folder, tài liệu `internal` tắt kế thừa | `Deny` nếu không có quyền trực tiếp |
-| `viewer` ở folder, tài liệu `restricted` | `Deny` nếu không có quyền trực tiếp |
-| `directReader` của tài liệu `restricted`, cùng tenant | `Permit` theo ví dụ, không cần kế thừa |
-| Chủ thể có quyền tại tenant A yêu cầu tài liệu tenant B | `Deny`, không rò rỉ metadata tenant B |
-| Gửi `folderId` giả mạo từ request | Server chỉ dùng quan hệ thật từ DB, không cấp quyền theo ID giả |
-| Tài liệu trỏ đến folder không tồn tại | Từ chối, ghi nhận bất thường dữ liệu phía server |
-| Folder trỏ đến project khác tenant | Từ chối do quan hệ không nhất quán |
-| Chuyển tài liệu từ folder A sang B | Quyền kế thừa từ A hết hiệu lực theo chính sách; đánh giá lại theo B |
-| Tạo vòng lặp hoặc chuỗi cha quá sâu | Bộ duyệt không lặp vô hạn; không cấp quyền khi đánh giá không chắc chắn |
-| Thu hồi membership/ACL sau khi có `Permit` được cache | Yêu cầu mới không tiếp tục dùng quyền cũ quá thời gian/điều kiện thu hồi đã thiết kế |
-| Liên kết dashboard với dataset riêng tư khác tenant | Không tự cấp quyền đọc trực tiếp dataset |
-| Thao tác cập nhật dữ liệu khi quan hệ thay đổi đồng thời | Có kiểm tra nhất quán, không ghi dựa trên quan hệ đã lỗi thời |
+| Subject is owner of document in own tenant, valid relationship chain | `Permit` for read under example policy |
+| `viewer` on folder, `internal` document with inheritance enabled | `Permit` if tenant membership is active |
+| `viewer` on folder, `internal` document with inheritance disabled | `Deny` if no direct permission exists |
+| `viewer` on folder, `restricted` document | `Deny` if no direct permission exists |
+| `directReader` of `restricted` document, same tenant | `Permit` per example, no inheritance needed |
+| Subject authorized in tenant A requests tenant B document | `Deny`, no leakage of tenant B metadata |
+| Client sends forged `folderId` in request | Server uses only real DB relationships, never grants via forged ID |
+| Document points to non-existent folder | Deny, log server-side data anomaly |
+| Folder points to project in a different tenant | Deny due to inconsistent relationship |
+| Move document from folder A to B | Inherited rights from A expire per policy; re-evaluated under B |
+| Create a cycle or excessively deep parent chain | Traversal does not loop infinitely; do not grant when evaluation is uncertain |
+| Revoke membership/ACL after a cached `Permit` | Subsequent requests do not keep using stale rights beyond designed revocation bounds |
+| Link dashboard to private dataset in another tenant | Does not automatically grant direct read access to dataset |
+| Data update operation while relationships change concurrently | Consistency check enforced; do not write based on stale relationships |
 
-Một kỹ thuật kiểm thử quan trọng là **giữ nguyên subject và action, chỉ thay ID resource hoặc một cạnh quan hệ**. Ví dụ thay `doc_17` bằng một tài liệu khác cùng thư mục, khác thư mục, khác dự án hoặc khác tenant. Nếu API chỉ kiểm tra role chung hay chỉ tin đường dẫn do client khai, các ca này thường bộc lộ lỗ hổng.
+A valuable testing technique is **keeping subject and action fixed while changing only the resource ID or a single relationship edge**. For instance, swap `doc_17` for another document in the same folder, a different folder, a different project, or a different tenant. If an API checks only a broad role or trusts a client-asserted path, these cases quickly expose flaws.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**Câu 1.** `usr_51` có quyền xem thư mục `folder_7`, trong đó chứa tài liệu `restricted` không cho kế thừa. `usr_51` có được đọc tài liệu không?
+**Question 1.** `usr_51` has permission to view folder `folder_7`, which contains a `restricted` document with inheritance disabled. Can `usr_51` read the document?
 
-**Trả lời:** Không, trừ khi người này có một quan hệ cấp quyền trực tiếp hoặc một nhánh chính sách khác cho phép. Quyền xem thư mục không tự vượt qua giới hạn phân loại của tài liệu.
+**Answer:** No, unless this person holds a direct granting relationship or another policy branch permits it. Folder view permission does not automatically override the document's classification restriction.
 
-**Câu 2.** Client truyền `folderId` thuộc tenant A và `documentId` thuộc tenant B. Nếu user có role editor tại A thì được phép đọc tài liệu ở B không?
+**Question 2.** The client passes a `folderId` belonging to tenant A and a `documentId` belonging to tenant B. If the user has the `editor` role in A, are they allowed to read the document in B?
 
-**Trả lời:** Không. Server phải tải quan hệ thực tế từ tài liệu, đối chiếu tenant của toàn chuỗi và đánh giá quyền của user trong tenant của chính tài liệu.
+**Answer:** No. The server must load the actual relationships from the document, verify tenant consistency across the entire chain, and evaluate the user's permissions within the document's own tenant.
 
-**Câu 3.** Dashboard công khai liên kết đến dataset riêng tư. Người xem dashboard có mặc định được xem trực tiếp dataset không?
+**Question 3.** A public dashboard links to a private dataset. Are dashboard viewers allowed by default to view the dataset directly?
 
-**Trả lời:** Không. Quan hệ tham chiếu mô tả nguồn dữ liệu, không tự cấp quyền đọc tài nguyên nguồn. API truy cập dataset cần một quyết định phân quyền riêng hoặc cơ chế chia sẻ được phê duyệt.
+**Answer:** No. A reference relationship describes data lineage, not an automatic grant to read the source resource. The dataset API requires an independent authorization decision or an approved sharing mechanism.
 
-**Câu 4.** Tài liệu được chuyển từ folder có ACL rộng sang folder hạn chế nhưng cache quyền chưa cập nhật. Điều gì phải được xem xét?
+**Question 4.** A document is moved from a folder with a broad ACL to a restricted folder, but the permission cache has not updated yet. What must be considered?
 
-**Trả lời:** Phải đánh giá thời điểm thu hồi kế thừa từ cha cũ, tính nhất quán của đổi cha và việc vô hiệu hóa cache/decision đã tính. Với thao tác nhạy cảm, cần kiểm soát khoảng thời gian mà quyền lỗi thời có thể còn được chấp nhận.
+**Answer:** The timing of revoking inheritance from the old parent, consistency of the reparenting operation, and invalidation of cached permissions/decisions must be evaluated. For sensitive operations, the window during which stale rights might still be accepted must be controlled.
 
-## 12. Nguyên tắc ghi nhớ
+## 12. Key principles to remember
 
-**Resource relationship mô tả mối liên hệ giữa các tài nguyên; quyền truy cập xuất hiện khi chính sách áp dụng ý nghĩa bảo mật cho những quan hệ đó.** Đừng đồng nhất `parent`, `references`, `belongs_to` hay `shared_with` với quyền đọc hoặc sửa nếu chưa có policy rõ ràng.
+**Resource relationships describe connections between resources; access rights arise when policies apply security semantics to those relationships.** Never equate `parent`, `references`, `belongs_to`, or `shared_with` with read or write permissions without an explicit policy.
 
-Trong hệ thống phân quyền an toàn, cần kiểm tra chuỗi quan hệ bằng dữ liệu **do server quản lý**, ràng buộc quyền vào **tenant và đối tượng thực tế**, xác định quy tắc kế thừa và ưu tiên deny, đồng thời bảo vệ thao tác thay đổi quan hệ khỏi leo thang quyền. Hãy mặc định từ chối khi quan hệ thiếu hoặc mâu thuẫn; kiểm toán các quyết định và kiểm thử những tình huống thay ID tài nguyên, chuyển cha, thu hồi quyền và truy cập chéo tenant.
+In a secure authorization system, verify relationship chains using **server-managed** data, bind permissions to the **actual tenant and object**, define inheritance rules and deny precedence, and protect relationship-mutation operations against privilege escalation. Default to deny when relationships are missing or inconsistent; audit decisions and test scenarios involving swapped resource IDs, reparenting, permission revocation, and cross-tenant access.

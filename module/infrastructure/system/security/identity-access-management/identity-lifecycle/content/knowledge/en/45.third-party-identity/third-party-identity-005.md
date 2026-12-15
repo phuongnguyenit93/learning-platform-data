@@ -1,75 +1,75 @@
-# Guest account: tài khoản khách trong quản lý vòng đời danh tính IAM
+# Guest Accounts in IAM Identity Lifecycle Management
 
-## 1. Guest account là gì và vì sao cần quản lý?
+## 1. What is a guest account and why must it be managed?
 
-Trong **Identity and Access Management (IAM)**, **guest account** (tài khoản khách) là bản ghi danh tính hoặc tài khoản được tổ chức **cung cấp tài nguyên** tạo ra để một chủ thể **bên ngoài phạm vi nhân sự nội bộ** có thể sử dụng ứng dụng, dữ liệu hoặc dịch vụ đã được cấp quyền. Người khách có thể là chuyên gia tư vấn, nhà cung cấp, nhân viên đối tác, kiểm toán viên hoặc người cộng tác theo dự án.
+In **Identity and Access Management (IAM)**, a **guest account** is an identity record or account created by a **resource-providing** organization so a principal **outside its internal workforce** can use approved applications, data, or services. A guest may be a consultant, vendor, partner employee, auditor, or project collaborator.
 
-Ví dụ: Công ty A mời kỹ sư của công ty B xem tài liệu dự án P42. A tạo một guest record, gắn với B, người bảo trợ phía A, dự án P42, quyền đọc tài liệu và hạn truy cập. Kỹ sư B có thể xác thực bằng IdP của B rồi sử dụng guest record tại A để nhận quyền được duyệt. Khi hợp đồng kết thúc, A thu hồi quyền cho guest, kể cả khi tài khoản gốc ở B vẫn còn hoạt động.
+Example: Company A invites an engineer from Company B to view documents for project P42. A creates a guest record bound to B, A's sponsor, project P42, document read rights, and an access expiry. B's engineer can authenticate via B's IdP and then use the guest record at A to receive approved permissions. When the contract ends, A revokes guest access even if the home account at B remains active.
 
-Vì vậy, một guest account thường biểu diễn hai khía cạnh khác nhau:
+Thus, a guest account typically represents two distinct aspects:
 
-- **Identity/authentication:** Ai đã đăng nhập, bằng nguồn danh tính nào và bằng chứng có hợp lệ không?
-- **Local authorization/lifecycle:** Tổ chức A có chấp nhận chủ thể đó làm khách không, gắn với sponsor/tenant/dự án nào, được thao tác gì và đến khi nào?
+- **Identity/authentication:** Who signed in, via which identity source, and is the evidence valid?
+- **Local authorization/lifecycle:** Does organization A accept that principal as a guest, bound to which sponsor/tenant/project, permitted what actions, and until when?
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, guest account là một trường hợp quan trọng của quản lý vòng đời **Joiner–Mover–Leaver**: xác minh, mời/tạo tài khoản, liên kết danh tính, cấp quyền; thay đổi quyền khi nhiệm vụ chuyển dịch; rà soát và thu hồi truy cập khi không còn nhu cầu. Chủ đề liên hệ trực tiếp tới **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, guest accounts are a key case of **Joiner–Mover–Leaver** lifecycle management: verifying, inviting/creating accounts, linking identities, granting access; adjusting permissions as assignments shift; reviewing and revoking access when no longer needed. The topic connects directly to **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**.
 
-### Phân biệt những thuật ngữ dễ nhầm
+### Distinguishing easily confused terms
 
-| Thuật ngữ | Ý nghĩa | Quan hệ với guest account |
+| Term | Meaning | Relation to guest accounts |
 |---|---|---|
-| External user | Con người bên ngoài cần truy cập | Có thể được đại diện bằng guest record tại hệ thống A |
-| Guest account / guest record | Bản ghi truy cập tại tổ chức nhận | Lưu định danh liên kết, trạng thái, owner, membership và quyền |
-| Home identity | Danh tính gốc do nơi khác quản lý | Người B đăng nhập qua IdP B |
-| Federated identity | Danh tính được chứng minh qua trust giữa IdP và ứng dụng | Guest có thể sử dụng OIDC/SAML để xác thực |
-| Partner/vendor identity | Danh tính và quan hệ cấp tổ chức bên ngoài | Một partner/vendor có thể có nhiều guest |
-| Member/internal account | Danh tính thuộc phạm vi quản trị nội bộ theo chính sách hệ thống | Có lifecycle và nguồn sự kiện khác |
-| Service account/workload identity | Danh tính của chương trình, agent hoặc tác vụ tự động | Cần quản lý riêng; không dùng guest của con người làm robot |
+| External user | External human needing access | May be represented by a guest record in system A |
+| Guest account / guest record | Access record at the receiving organization | Stores linked identifier, status, owner, memberships, and permissions |
+| Home identity | Origin identity managed elsewhere | Person B signs in via IdP B |
+| Federated identity | Identity proven via trust between IdP and application | A guest can use OIDC/SAML for authentication |
+| Partner/vendor identity | External org-level identity and relationship | One partner/vendor may have multiple guests |
+| Member/internal account | Identity within internal governance scope per system policy | Has a different lifecycle and event source |
+| Service account/workload identity | Identity of a program, agent, or automated job | Must be managed separately; never use human guests as robots |
 
-**“Guest” không nhất thiết có nghĩa là mật khẩu riêng tại tổ chức A.** Trong nhiều mô hình, A chỉ lưu bản ghi khách và ủy thác xác thực cho IdP B. Một số hệ thống khác dùng tài khoản được A quản lý hoặc phương thức đăng nhập một lần. Cần mô tả chính xác **ai xác thực**, **ai cấp quyền** và **ai thu hồi phiên** thay vì suy đoán chỉ từ nhãn guest.
+**"Guest" does not necessarily mean a separate password at organization A.** In many models, A only stores a guest record and delegates authentication to IdP B. Other systems use A-managed accounts or one-time login methods. Precisely specify **who authenticates**, **who authorizes**, and **who revokes sessions** rather than guessing from the "guest" label alone.
 
-## 2. Ba mô hình guest account thường gặp
+## 2. Three common guest account models
 
-### 2.1. Guest được liên kết với IdP bên ngoài
+### 2.1. Guest linked to an external IdP
 
-Người dùng xác thực bằng tài khoản đang có tại IdP của tổ chức họ. Ứng dụng hoặc hệ thống IAM của A kiểm tra token/assertion và ánh xạ danh tính ngoài sang guest record tại A.
+Users authenticate with existing accounts at their own organization's IdP. A's application or IAM validates the token/assertion and maps the external identity to a guest record at A.
 
-**Ưu điểm:** giảm tài khoản mật khẩu rời rạc, hỗ trợ trải nghiệm SSO, có thể tận dụng MFA của IdP đã được tin cậy. **Giới hạn:** A phụ thuộc vào cấu hình federation và độ kịp thời của tín hiệu Mover/Leaver từ đối tác; phiên và quyền tại A vẫn phải được kiểm soát riêng.
+**Pros:** reduces fragmented passwords, supports SSO, can leverage a trusted IdP's MFA. **Limits:** A depends on federation config and timeliness of Mover/Leaver signals from the partner; sessions and permissions at A still require separate control.
 
-### 2.2. Guest dùng danh tính do tổ chức A quản lý
+### 2.2. Guest using an identity managed by organization A
 
-A cấp một phương thức đăng nhập riêng cho người ngoài, ví dụ tài khoản được quản trị trực tiếp, mật khẩu kèm MFA hoặc phương thức không mật khẩu theo chính sách của A.
+A issues a dedicated login method for the outsider, such as a directly managed account, password plus MFA, or passwordless login per A's policy.
 
-**Ưu điểm:** A chủ động hơn về xác thực, khóa tài khoản và hỗ trợ người dùng. **Giới hạn:** phát sinh trách nhiệm bảo vệ credential, đặt lại phương thức xác thực, đồng bộ nghỉ việc và tránh tài khoản mồ côi.
+**Pros:** A has greater control over authentication, account locking, and user support. **Limits:** introduces responsibility for credential protection, auth method resets, departure synchronization, and preventing orphan accounts.
 
-### 2.3. Guest dùng lời mời hoặc đăng nhập xác minh qua email
+### 2.3. Guest using invitations or email-verified sign-in
 
-Một số ứng dụng hỗ trợ invitation kèm đường dẫn xác nhận và đăng nhập bằng mã/đường dẫn một lần. Phương thức này có thể phù hợp với hợp tác ngắn hạn, tùy loại dữ liệu và chính sách rủi ro.
+Some applications support invitations with confirmation links and one-time code/link logins. This can suit short-term collaboration depending on data types and risk policies.
 
-**Giới hạn:** Việc nhận được email hoặc nắm giữ một liên kết chưa tự chứng minh người nhận thuộc đúng tổ chức, đang có vai trò hợp lệ hoặc đã được cấp mọi quyền. Invitation cần hết hạn, chống dùng lại khi thích hợp, ràng buộc đúng người/ngữ cảnh và có phê duyệt riêng.
+**Limits:** Receiving an email or holding a link does not prove the recipient belongs to the right organization, holds a valid role, or has been granted full permissions. Invitations must expire, resist reuse where appropriate, bind to the right person/context, and have separate approvals.
 
-| Tiêu chí | Federation qua IdP ngoài | Tài khoản do A quản lý | Email-based invitation/login |
+| Criterion | Federation via external IdP | A-managed account | Email-based invitation/login |
 |---|---|---|---|
-| Nguồn xác thực | IdP của tổ chức ngoài | Hệ thống A | Cơ chế email và xác minh bổ sung |
-| Bảo trì credential | Chủ yếu bên ngoài | A | Phụ thuộc nhà cung cấp dịch vụ đăng nhập |
-| SSO | Thường phù hợp | Tùy thiết kế | Có thể không có |
-| Tín hiệu nghỉ việc | Cần tích hợp/đối soát | Chủ yếu từ sponsor hoặc HR/đối tác | Cần hạn truy cập và rà soát độc lập |
-| Trách nhiệm cấp quyền tài nguyên A | A | A | A |
+| Authentication source | External organization's IdP | System A | Email mechanism and additional checks |
+| Credential maintenance | Primarily external | A | Depends on login service provider |
+| SSO | Usually suitable | Design-dependent | May not apply |
+| Resignation signal | Needs integration/reconciliation | Primarily sponsor or HR/partner | Needs access expiry and independent review |
+| Responsibility for A's resources | A | A | A |
 
-Không có mô hình nào tự động an toàn trong mọi trường hợp. Quyết định phụ thuộc rủi ro, thời hạn hợp tác, yêu cầu MFA, độ nhạy dữ liệu, khả năng provisioning và trách nhiệm của đối tác.
+No model is automatically safe in every situation. Choice depends on risk, collaboration duration, MFA requirements, data sensitivity, provisioning capability, and partner accountability.
 
-## 3. Kiến trúc: IdP, guest record, membership và resource server
+## 3. Architecture: IdP, guest record, membership, and resource server
 
 ~~~mermaid
 flowchart LR
-    subgraph OUT["Bên ngoài: tổ chức B"]
-      USER["Người dùng B"] --> IDP["IdP B"]
+    subgraph OUT["External: organization B"]
+      USER["User B"] --> IDP["IdP B"]
     end
-    subgraph IN["Tổ chức A"]
-      APP["Ứng dụng / SSO entry"]
+    subgraph IN["Organization A"]
+      APP["Application / SSO entry"]
       GUEST["Guest directory / identity record"]
       MEM["Membership + grant + expiry"]
       POL["RBAC / ABAC policy"]
-      DATA["API và tài nguyên theo tenant"]
+      DATA["APIs and tenant-scoped resources"]
       AUD["Audit + access review"]
       APP --> POL
       POL --> GUEST
@@ -79,56 +79,56 @@ flowchart LR
       MEM --> AUD
       DATA --> AUD
     end
-    IDP <-->|"OIDC / SAML khi có federation"| APP
-    SP["Sponsor / resource owner A"] -->|"Mời, duyệt, rà soát"| MEM
-    PROV["Nguồn lifecycle có kiểm soát"] -->|"SCIM nếu được hỗ trợ"| GUEST
+    IDP <-->|"OIDC / SAML when federated"| APP
+    SP["Sponsor / resource owner A"] -->|"Invite, approve, review"| MEM
+    PROV["Controlled lifecycle source"] -->|"SCIM if supported"| GUEST
 ~~~
 
-Trong mô hình này, **IdP B** chịu trách nhiệm về bằng chứng xác thực từ nguồn đã được A tin cậy. **Guest directory** của A lưu danh tính bên ngoài được liên kết, trạng thái và dấu vết. **Membership/grant** xác định người khách được truy cập tenant, nhóm, dự án, tài nguyên và hành động nào. **Policy tại backend** kiểm tra tất cả điều kiện trước khi cho phép truy cập.
+In this model, **IdP B** is responsible for authentication evidence from an A-trusted source. A's **guest directory** stores linked external identities, states, and trails. **Memberships/grants** determine which tenants, groups, projects, resources, and actions the guest may access. **Backend policies** check all conditions before allowing access.
 
-### 3.1. Dữ liệu tối thiểu hữu ích cho một guest
+### 3.1. Useful minimum data for a guest
 
-| Trường | Tác dụng | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| guest_id | Khóa nội bộ ổn định | G-1084 |
-| external_subject | Định danh từ IdP đã xác thực | Cặp issuer + subject |
-| home_organization_id | Tổ chức nguồn đã xác minh | partner-B |
-| sponsor_id | Người nội bộ chịu trách nhiệm | employee-A-17 |
-| invitation_id / request_id | Nguồn gốc và phê duyệt | INV-2042 |
-| status | pending, active, suspended, revoked... | active |
-| membership | Tenant, dự án, nhóm/vai trò | tenant-B / P42 / viewer |
-| valid_from / expires_at | Thời điểm quyền có hiệu lực và hết hạn | 2026-12-31 |
-| last_reviewed_at | Bằng chứng rà soát gần nhất | Theo lịch nội bộ |
-| provisioning_source | Invitation, JIT, SCIM hoặc quy trình khác | invitation |
+| `guest_id` | Stable internal key | G-1084 |
+| `external_subject` | Verified IdP identifier | `(issuer, subject)` pair |
+| `home_organization_id` | Verified origin organization | `partner-B` |
+| `sponsor_id` | Accountable internal person | `employee-A-17` |
+| `invitation_id` / `request_id` | Origin and approval | INV-2042 |
+| `status` | `pending`, `active`, `suspended`, `revoked`... | active |
+| `membership` | Tenant, project, group/role | `tenant-B` / P42 / viewer |
+| `valid_from` / `expires_at` | Effective start and expiration times | 2026-12-31 |
+| `last_reviewed_at` | Most recent review evidence | Per internal schedule |
+| `provisioning_source` | Invitation, JIT, SCIM, or other process | invitation |
 
-**Guest record và entitlement là các thực thể có thể có vòng đời khác nhau.** Một người khách có thể được phép ở lại trong danh bạ để lưu lịch sử audit, nhưng không còn bất kỳ membership đang hoạt động nào. Ngược lại, không được xem một guest đang có trạng thái active là mặc nhiên có quyền truy cập mọi tài nguyên.
+**Guest record and entitlements are entities that can have different lifecycles.** A guest may remain in the directory to preserve audit history yet hold zero active memberships. Conversely, an `active` guest must never be assumed to automatically hold access to every resource.
 
-### 3.2. Không dùng email làm khóa ghép duy nhất
+### 3.2. Do not use email as the sole matching key
 
-Email có thể đổi sau sáp nhập, được cấp lại cho nhân viên mới hoặc dùng với nhiều danh tính. Với OIDC, hệ thống nên liên kết bằng **(iss, sub)** sau khi xác minh ID token. Với SAML, liên kết định danh ổn định từ issuer đã được đăng ký. Khi đổi IdP, cần quy trình chứng minh danh tính cũ–mới và chuyển liên kết có kiểm soát.
+Emails can change after mergers, be reissued to new hires, or serve multiple identities. With OIDC, systems should link by **(iss, sub)** after validating the ID token. With SAML, bind a stable identifier from a registered issuer. When changing IdPs, a controlled process proving old–new identity and migrating bindings is needed.
 
-Không tự động ghép một người mới với guest cũ chỉ vì email trùng. Điều đó có thể khiến người mới kế thừa quyền và lịch sử của người trước.
+Do not automatically merge a new person into an old guest solely because emails match. Doing so could allow the newcomer to inherit the predecessor's permissions and history.
 
-## 4. Guest Joiner: yêu cầu và mời truy cập
+## 4. Guest Joiner: requesting and inviting access
 
-**Joiner** với guest bắt đầu bằng **nhu cầu truy cập hợp lệ**, không đơn thuần là việc nhập một địa chỉ email vào danh sách mời.
+**Joiner** for a guest begins with a **valid access need**, not merely typing an email address into an invite list.
 
-### 4.1. Xác minh nhu cầu và người bảo trợ
+### 4.1. Verify need and sponsor
 
-Trước khi gửi lời mời, chủ tài nguyên hoặc sponsor cần xác nhận:
+Before sending an invitation, the resource owner or sponsor must confirm:
 
-1. Người được mời là ai, thuộc tổ chức nào, mục đích hợp tác có thực không?
-2. Ai phía A chịu trách nhiệm về nhu cầu và việc rà soát tài khoản?
-3. Những ứng dụng, tenant, dự án, đối tượng dữ liệu và hành động nào cần thiết?
-4. Quyền được cấp trong bao lâu, có hạn tự động và điều kiện gia hạn không?
-5. Dữ liệu có nhạy cảm hoặc yêu cầu đặc quyền, MFA, bước phê duyệt bổ sung không?
-6. Nguồn xác thực của người dùng và kênh xác minh danh tính có đủ tin cậy không?
+1. Who is the invitee, which organization do they belong to, and is the collaboration purpose genuine?
+2. Who at A is accountable for the business need and account reviews?
+3. Which applications, tenants, projects, data objects, and actions are required?
+4. For how long are permissions granted, with automatic expiry and renewal conditions?
+5. Is the data sensitive or requiring privileges, MFA, or extra approval steps?
+6. Are the user's authentication source and identity verification channel sufficiently trustworthy?
 
-Đối với nhà thầu làm việc trong hệ thống production, cấp quyền chỉ đọc vào dashboard và quyền quản trị máy chủ là hai yêu cầu khác nhau về rủi ro. Không lấy một lời mời cộng tác để cấp tất cả các quyền.
+For contractors working in production systems, read-only dashboard access and server admin privileges are two distinct requests in terms of risk. Never use one collaboration invitation to grant all permissions.
 
-### 4.2. Bản ghi yêu cầu mời
+### 4.2. Invitation request record
 
-Ví dụ mô hình dữ liệu minh họa:
+Illustrative data model example:
 
 ~~~yaml
 invitation:
@@ -146,79 +146,79 @@ invitation:
   approval_state: "approved"
 ~~~
 
-Đây là cấu trúc logic, không phải chuẩn API cụ thể. Trường **invitation_expires_at** chỉ giới hạn thời gian chấp nhận lời mời; **access_expires_at** giới hạn thời gian quyền tồn tại sau khi chấp nhận. Hai thời hạn cần được quản lý riêng.
+This is a logical structure, not a specific API standard. The **`invitation_expires_at`** field only bounds how long the invitation can be accepted; **`access_expires_at`** bounds how long access exists after acceptance. Both deadlines must be managed separately.
 
-### 4.3. Các trạng thái thường gặp
+### 4.3. Common states
 
-| Trạng thái minh họa | Ý nghĩa | Hành động an toàn |
+| Illustrative state | Meaning | Safe action |
 |---|---|---|
-| requested | Có đề nghị chưa được duyệt | Chưa cấp quyền tài nguyên |
-| invited / pending | Lời mời đã phát, chưa xác minh/chấp nhận đầy đủ | Chỉ cho các bước hoàn tất onboarding |
-| active | Đã liên kết danh tính, đáp ứng điều kiện và có grant hợp lệ | Kiểm tra quyền tại từng request |
-| suspended | Tạm khóa vì rủi ro, cần xác minh hoặc không rõ sponsor | Từ chối truy cập trong phạm vi bị đình chỉ |
-| expired | Thời hạn không còn hiệu lực | Không tự gia hạn quyền nếu thiếu phê duyệt |
-| revoked | Quyền hoặc guest bị thu hồi theo quyết định IAM | Chặn quyền/phiên liên quan, giữ audit theo chính sách |
+| requested | Proposal submitted, not yet approved | Do not grant resource permissions |
+| invited / pending | Invitation issued, not fully verified/accepted | Only allow steps to finish onboarding |
+| active | Identity linked, conditions met, valid grant exists | Check permissions on every request |
+| suspended | Temporarily locked due to risk, verification needed, or unclear sponsor | Deny access within suspended scope |
+| expired | Validity period no longer active | Do not auto-renew permissions without approval |
+| revoked | Permissions or guest revoked by IAM decision | Block related permissions/sessions, keep audit per policy |
 
-Tên trạng thái và mô hình chuyển trạng thái phụ thuộc hệ thống. **Chấp nhận invitation không đồng nghĩa có quyền vĩnh viễn**; trạng thái local principal, membership và grant đều phải đáp ứng policy hiện hành.
+State names and transition models depend on the system. **Accepting an invitation does not equate to permanent access**; local principal, membership, and grant statuses must all satisfy active policy.
 
-## 5. Invitation redemption: chấp nhận lời mời an toàn
+## 5. Invitation redemption: safely accepting invitations
 
-**Redemption** là quá trình người nhận sử dụng lời mời để chứng minh mình là chủ thể dự kiến và hoàn tất liên kết guest record với danh tính thực sự dùng để đăng nhập.
+**Redemption** is the process where the recipient uses an invitation to prove they are the intended principal and complete linking the guest record to the actual login identity.
 
 ~~~mermaid
 sequenceDiagram
     participant S as Sponsor A
     participant I as Invitation/IAM A
-    actor U as Người nhận B
+    actor U as Recipient B
     participant IDP as IdP B
-    participant APP as Ứng dụng A
-    S->>I: Yêu cầu + phê duyệt + scope/expiry
-    I-->>U: Lời mời có hạn
-    U->>I: Mở lời mời
-    I->>IDP: Chuyển tới nguồn xác thực đã tin cậy
-    U->>IDP: Xác thực / MFA theo chính sách
-    IDP-->>I: Assertion hoặc token hợp lệ
-    I->>I: Xác minh subject, issuer, invitation binding
-    I->>I: Liên kết guest và grant được duyệt
-    U->>APP: Truy cập tài nguyên
-    APP->>I: Kiểm tra status, scope, expiry
-    I-->>APP: Allow hoặc deny
+    participant APP as App A
+    S->>I: Request + approval + scope/expiry
+    I-->>U: Time-limited invitation
+    U->>I: Open invitation
+    I->>IDP: Redirect to trusted auth source
+    U->>IDP: Authenticate / MFA per policy
+    IDP-->>I: Valid assertion or token
+    I->>I: Verify subject, issuer, invitation binding
+    I->>I: Link guest and approved grants
+    U->>APP: Access resource
+    APP->>I: Check status, scope, expiry
+    I-->>APP: Allow or deny
 ~~~
 
-Quy trình chấp nhận cần quan tâm:
+Redemption concerns:
 
-1. **Lời mời có hạn và có ngữ cảnh:** gắn request, sponsor, đối tượng nhận và scope; không để invitation trở thành URL mở quyền vô thời hạn.
-2. **Xác thực thực sự:** xác minh người chấp nhận qua IdP hoặc cơ chế được chính sách chấp thuận, không chỉ tin tên hiển thị.
-3. **Ràng buộc identity:** kiểm tra issuer và subject hoặc định danh đáng tin cậy khác; yêu cầu xác nhận bổ sung nếu lời mời có thể chuyển tiếp hoặc danh tính không khớp.
-4. **Chống replay và lạm dụng:** giới hạn số lần, hạn token, cơ chế vô hiệu hóa invitation và theo dõi hành vi đáng ngờ khi hệ thống hỗ trợ.
-5. **Phê duyệt quyền độc lập:** việc bấm “Accept” xác nhận hoàn tất onboarding, không vượt qua bước duyệt role, tenant hoặc tài nguyên.
-6. **Ghi audit:** ai mời, ai duyệt, nguồn đăng nhập nào, lúc nào được liên kết, kết quả chấp nhận hay từ chối.
+1. **Bounded, contextual invitations:** attach request, sponsor, intended recipient, and scope; do not turn invitations into open-ended access URLs.
+2. **Genuine authentication:** verify the redeemer via an IdP or policy-approved mechanism, not by trusting a display name.
+3. **Identity binding:** verify issuer and subject or another trusted identifier; require extra confirmation if an invitation might be forwarded or identity mismatches.
+4. **Anti-replay and anti-abuse:** limit attempts, token TTL, invitation revocation, and suspicious behavior monitoring where supported.
+5. **Independent permission approval:** clicking "Accept" confirms onboarding completion, without bypassing role, tenant, or resource approval steps.
+6. **Audit logging:** who invited, who approved, which login source, when linked, accepted or rejected result.
 
-### Hai tình huống quan trọng
+### Two important scenarios
 
-**Lời mời bị chuyển tiếp:** A gửi lời mời cho người B nhưng email bị chuyển đến người khác. Nếu hệ thống chỉ kiểm tra ai đang giữ liên kết, người lạ có thể nhận quyền. Cần giới hạn danh tính hoặc dùng cơ chế xác minh ngữ cảnh và phê duyệt đủ mạnh cho tài nguyên cần bảo vệ.
+**Forwarded invitation:** A sends an invitation to person B, yet the email gets forwarded to someone else. If the system only checks who holds the link, an outsider could claim access. Restrict identity or apply context verification and approvals strong enough for the protected resource.
 
-**Email được tái sử dụng:** một người B rời công ty, email đó được cấp cho người mới. Không tự liên kết người mới với guest cũ và giữ nguyên role; nếu external subject đã thay đổi, phải xử lý như một sự kiện identity linking cần xác minh.
+**Recycled email:** someone at B leaves, and that email is reassigned to a newcomer. Never automatically link the newcomer to the old guest keeping previous roles; if the external subject changed, treat it as an identity linking event requiring verification.
 
-## 6. Guest provisioning: invitation, JIT và SCIM
+## 6. Guest provisioning: invitation, JIT, and SCIM
 
-Ba cách khởi tạo bản ghi có thể kết hợp tùy ứng dụng:
+Three record initialization methods can be combined depending on the application:
 
-| Cơ chế | Khi nào phù hợp | Điều cần kiểm soát |
+| Mechanism | When appropriate | What to control |
 |---|---|---|
-| Invitation/pre-provisioning | Cần sponsor duyệt trước, biết trước danh sách khách | Hạn mời, ngữ cảnh, trạng thái pending, quyền tối thiểu |
-| JIT provisioning | Người ngoài đăng nhập lần đầu mới tạo local guest | Chặn tự cấp quyền khi chưa có invitation/quan hệ hợp lệ |
-| SCIM provisioning | Có hệ thống nguồn và đích hỗ trợ đồng bộ user/group | Đúng source/partner, xử lý lỗi, mapping và deactivation |
+| Invitation/pre-provisioning | Need prior sponsor approval, guest list known ahead | Invite expiry, context, pending status, least privilege |
+| JIT provisioning | External user creates local guest only on first login | Block auto-granting permissions without valid invitation/relationship |
+| SCIM provisioning | Source and target systems support user/group sync | Correct source/partner, error handling, mapping, and deactivation |
 
-### 6.1. JIT không phải tự động cấp quyền
+### 6.1. JIT is not automatic permission granting
 
-**Just-in-time (JIT) provisioning** là tạo local guest tại lần đăng nhập đầu tiên. Ví dụ, sau OIDC login thành công, IAM có thể tạo user ở trạng thái pending/no-access. Chỉ khi tìm được invitation còn hiệu lực và grant được sponsor duyệt, guest mới có quyền cụ thể.
+**Just-in-time (JIT) provisioning** creates a local guest on first sign-in. For example, after a successful OIDC login, IAM may create the user in a pending/no-access state. Only when a valid invitation and sponsor-approved grant exist does the guest receive specific permissions.
 
-Nếu ứng dụng cấu hình “mọi tài khoản thuộc domain B được role editor”, nhân viên B không liên quan dự án cũng có thể nhận quyền. Điều này trái nguyên tắc **least privilege** và phá ranh giới tenant.
+If an app is configured so "every account in domain B gets editor role," unrelated B staff can obtain permissions. That violates **least privilege** and breaks tenant boundaries.
 
-### 6.2. SCIM quản lý trạng thái và group
+### 6.2. SCIM manages status and groups
 
-Khi dùng SCIM, một nguồn provisioning đã được ủy quyền có thể tạo, cập nhật hoặc vô hiệu hóa user/group tại hệ thống nhận. Ví dụ PATCH SCIM:
+With SCIM, an authorized provisioning source can create, update, or deactivate users/groups at the receiving system. Example SCIM PATCH:
 
 ~~~http
 PATCH /scim/v2/Users/guest-1084 HTTP/1.1
@@ -233,46 +233,46 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Ví dụ chỉ minh họa cú pháp, không có nghĩa mọi IdP/ứng dụng đều hỗ trợ SCIM hoặc thao tác trên. Hệ thống phải xác thực SCIM client, giới hạn quyền theo partner/tenant, đối soát response và xử lý retry nếu đồng bộ lỗi.
+This example illustrates syntax only; not all IdPs/apps support SCIM or this operation. Systems must authenticate SCIM clients, restrict rights per partner/tenant, reconcile responses, and handle retries on sync failures.
 
-**SCIM khác với SSO.** SCIM cập nhật bản ghi người dùng/nhóm; OIDC/SAML phục vụ xác thực; RBAC/ABAC quyết định quyền. SCIM đặt inactive không đảm bảo mọi phiên ứng dụng hoặc access token đã phát hành bị hủy tức thời.
+**SCIM differs from SSO.** SCIM updates user/group records; OIDC/SAML handles authentication; RBAC/ABAC decides permissions. SCIM setting `active=false` does not guarantee all app sessions or issued access tokens are killed instantaneously.
 
-### 6.3. Nguồn nào là nguồn sự thật?
+### 6.3. Which source is the source of truth?
 
-Nên xác định chủ sở hữu cho từng thuộc tính:
+Assign ownership for each attribute:
 
-| Thuộc tính | Chủ sở hữu thường phù hợp |
+| Attribute | Typically appropriate owner |
 |---|---|
-| Người B còn thuộc tổ chức B không | IdP/HR hoặc đầu mối quản trị được B ủy quyền |
-| Quan hệ/hợp đồng A–B còn hiệu lực không | Hệ thống quản lý đối tác/hợp đồng và owner A |
-| Người B được truy cập dự án nào tại A | Sponsor/resource owner và IAM A |
-| User đã sử dụng phiên nào trong ứng dụng A | Ứng dụng/session manager A |
-| Quyền thực tế tại một ứng dụng đích | Chính ứng dụng và hệ thống IAM có tích hợp |
+| Does person B still belong to organization B | B's IdP/HR or B-authorized admin contact |
+| Is the A–B relationship/contract still valid | Partner/contract management system and A's owner |
+| Which projects at A can person B access | Sponsor/resource owner and A's IAM |
+| Which sessions has user used in app A | Application/session manager A |
+| Actual permissions in a target application | The application itself and integrated IAM |
 
-Không nên cho một attribute do B tự sửa quyết định mọi quyền tại A. Khi tín hiệu từ B thiếu hoặc đến muộn, ngày hết hạn và access review tại A trở thành lớp bảo vệ quan trọng.
+Do not let a B-modifiable attribute decide all permissions at A. When signals from B are missing or delayed, access expirations and access reviews at A become vital safeguards.
 
-## 7. Cấp quyền cho guest: RBAC, ABAC và tenant isolation
+## 7. Authorizing guests: RBAC, ABAC, and tenant isolation
 
-**Có bản ghi guest không có nghĩa là đã được cấp quyền.** Sau khi xác thực và liên kết danh tính, A vẫn phải quyết định guest được làm gì trên đúng tài nguyên được yêu cầu.
+**Having a guest record does not mean permissions have been granted.** After authentication and identity linking, A must still determine what the guest can do on the exact requested resource.
 
-### 7.1. RBAC theo nhiệm vụ
+### 7.1. Task-based RBAC
 
-**Role-Based Access Control (RBAC)** giúp gom các quyền đã được thiết kế thành vai trò:
+**Role-Based Access Control (RBAC)** groups designed permissions into roles:
 
-| Role minh họa | Quyền chính | Giới hạn bắt buộc |
+| Illustrative role | Primary permissions | Mandatory limits |
 |---|---|---|
-| guest_document_reader | Đọc tài liệu được chia sẻ | Project và tài liệu cụ thể |
-| guest_project_commenter | Đọc và bình luận | Không đổi owner hoặc chia sẻ lại tùy ý |
-| guest_support_viewer | Xem ticket được gán | Tenant và ticket thuộc hợp đồng |
-| guest_auditor_readonly | Đọc bằng chứng phục vụ kiểm toán | Phạm vi thời gian và dữ liệu được duyệt |
-| guest_project_editor | Chỉnh nội dung dự án | Resource owner phê duyệt, hạn truy cập |
-| guest_privileged_support | Thao tác hỗ trợ nhạy cảm | Cấp tạm qua PAM/JIT khi cần |
+| `guest_document_reader` | Read shared documents | Specific project and documents |
+| `guest_project_commenter` | Read and comment | Cannot change owners or re-share arbitrarily |
+| `guest_support_viewer` | View assigned tickets | Contract-scoped tenant and tickets |
+| `guest_auditor_readonly` | Read audit evidence | Approved timeframe and data scope |
+| `guest_project_editor` | Edit project content | Resource owner approval, access expiry |
+| `guest_privileged_support` | Sensitive support actions | Temporary elevation via PAM/JIT when needed |
 
-Không nên tạo một role “guest” chung cho phép truy cập mọi hệ thống. Role mô tả khả năng hành động; **membership và grant** cần mô tả tổ chức, tenant, dự án, dữ liệu, thời gian và ngữ cảnh.
+Avoid creating a generic "guest" role allowing access across all systems. Roles describe action capabilities; **memberships and grants** must describe organization, tenant, project, data, time, and context.
 
-### 7.2. ABAC bổ sung điều kiện truy cập
+### 7.2. ABAC adds access conditions
 
-**Attribute-Based Access Control (ABAC)** có thể xét trạng thái guest, tổ chức ngoài, sponsor, dự án, mức độ phân loại dữ liệu, môi trường, giờ làm việc hoặc điều kiện xác thực mạnh. Một chính sách đơn giản:
+**Attribute-Based Access Control (ABAC)** can evaluate guest status, external org, sponsor, project, data classification level, environment, working hours, or strong auth requirements. A simple policy:
 
 ~~~text
 authorize(guest, action, resource, context):
@@ -297,165 +297,165 @@ authorize(guest, action, resource, context):
     ALLOW
 ~~~
 
-Đây là mã giả để làm rõ chính sách, không phải cú pháp của một engine cụ thể. Trong thực tế cần xác định nguồn thuộc tính tin cậy, cách cập nhật trạng thái và xử lý cache/quyền khi hệ thống IAM không khả dụng.
+This is pseudocode to clarify policy, not a specific engine's syntax. In practice, specify trusted attribute sources, status propagation, and cache/authorization fallback when IAM is unavailable.
 
-### 7.3. Ngăn truy cập chéo tenant
+### 7.3. Preventing cross-tenant access
 
-Giả sử guest U của B có vai trò document_reader cho dự án P42. Nếu backend chỉ kiểm tra vai trò rồi chấp nhận ID tài liệu từ URL, U có thể đổi ID để xem tài liệu của C. Đây là lỗi kiểm tra quyền ở cấp đối tượng (object-level authorization).
+Suppose guest U of B has `document_reader` role for project P42. If the backend only checks the role and accepts a document ID from the URL, U can swap IDs to view C's documents. This is an object-level authorization flaw.
 
-Để tránh lỗi, **backend phải kiểm tra tài liệu thực sự thuộc tenant/dự án đã cấp quyền cho U**. Việc ẩn menu hoặc chỉ lọc danh sách trên frontend không bảo vệ được API. Các bộ lọc truy vấn dữ liệu cũng nên gắn với tenant context đáng tin cậy từ phiên và authorization result, không dùng trực tiếp tenant_id do người gọi tự khai.
+To avoid this, **the backend must verify the document truly belongs to the tenant/project granted to U**. Hiding menus or filtering lists only on the frontend does not protect the API. Data query filters should bind to a trusted tenant context from the session and authorization result, rather than using a caller-supplied `tenant_id` directly.
 
-### 7.4. Guest trong nhiều nhóm và nhiều dự án
+### 7.4. Guests across multiple groups and projects
 
-Một guest có thể nằm trong nhiều nhóm tại A, hoặc dùng nhiều tài khoản liên kết. Nên xác định quyền có hiệu lực theo từng **membership và resource context**; không tự cộng dồn quyền giữa hai partner/tenant khác nhau. Khi gỡ guest khỏi P42, grant P42 phải hết hiệu lực dù người đó vẫn tham gia P51 hợp lệ.
+A guest may belong to multiple groups at A or use multiple linked accounts. Effective permissions should be determined per **membership and resource context**; never blindly sum permissions across two different partners/tenants. When removing a guest from P42, P42 grants must expire even while the person remains validly in P51.
 
-Một nhóm hoặc lời mời có thể cấp quyền gián tiếp qua nhiều ứng dụng. Để tránh quyền còn sót, hệ thống cần biết **grant được cấp từ nguồn nào** và các resource nào đã nhận quyền đó. Đặc biệt nên thận trọng với nhóm lớn chứa quyền truy cập dữ liệu nhạy cảm.
+One group or invitation can grant permissions indirectly across multiple applications. To avoid leftover permissions, the system must know **which source issued the grant** and which resources received it. Exercise particular caution with large groups holding sensitive data permissions.
 
-## 8. Mover: thay đổi vai trò và quan hệ của guest
+## 8. Mover: changing a guest's roles and relationships
 
-**Mover** xảy ra khi khách đổi dự án, được nâng quyền, đổi sponsor, chuyển tổ chức, đổi IdP hoặc thay đổi mục đích sử dụng dữ liệu. IAM phải so sánh quyền cũ với quyền mới và đánh giá lại toàn bộ điều kiện.
+**Mover** occurs when a guest changes projects, receives elevated permissions, switches sponsors, changes organizations, changes IdP, or alters data-usage purpose. IAM must compare old permissions against new ones and re-evaluate all conditions.
 
-| Sự kiện Mover | Câu hỏi cần trả lời | Xử lý phù hợp |
+| Mover event | Questions to answer | Appropriate handling |
 |---|---|---|
- Guest chuyển từ P42 sang P51 | Quyền P42 có còn cần không? | Gỡ grant P42, duyệt và cấp P51 |
- Guest được bổ sung quyền editor | Chủ tài nguyên có chấp thuận nâng quyền không? | Phê duyệt quyền mới, có hạn và log |
- Sponsor A chuyển công tác | Ai chịu trách nhiệm về guest? | Bàn giao sponsor và rà soát quyền |
- Đối tác B đổi IdP | Guest có còn là đúng người đã mời không? | Account linking qua thủ tục xác minh |
- Email người dùng thay đổi | Subject gốc có ổn định không? | Cập nhật thuộc tính qua nguồn đáng tin |
- Hợp đồng thu hẹp phạm vi | Tài nguyên nào không còn được phép? | Thu hồi grant ngoài phạm vi mới |
- Guest từ tư vấn chuyển sang nhân viên nội bộ | Có thể chuyển loại tài khoản, quyền và lifecycle không? | Đánh giá riêng theo HR/IAM, không tự kế thừa quyền |
- Guest được thêm vào một nhóm mới | Nhóm có cấp quyền vượt mục đích mời ban đầu không? | Kiểm soát group mapping và resource scope |
+| Guest moves from P42 to P51 | Are P42 permissions still needed? | Remove P42 grant, approve and grant P51 |
+| Guest receives editor permission | Does resource owner approve elevation? | Approve new permission, time-bound and logged |
+| Sponsor A transfers roles | Who assumes responsibility for the guest? | Hand over sponsor and review permissions |
+| Partner B changes IdP | Is the guest still the exact invited person? | Account linking via verification procedure |
+| User email changes | Is the original subject stable? | Update attribute via trusted source |
+| Contract narrows scope | Which resources are no longer permitted? | Revoke grants outside new scope |
+| Guest transitions from consultant to internal employee | Should account type, permissions, and lifecycle change? | Evaluate separately under HR/IAM, do not auto-inherit permissions |
+| Guest added to a new group | Does the group grant rights beyond initial invitation intent? | Control group mapping and resource scope |
 
-### 8.1. Tránh tích lũy quyền
+### 8.1. Avoiding permission accumulation
 
-Ví dụ: U của B ban đầu là viewer P42, sau đó được chuyển sang editor P51. Nếu hệ thống chỉ thêm role P51, U vẫn có thể đọc P42. Đó là **residual access** hình thành từ Mover chưa hoàn tất. Quy trình đúng:
+Example: U of B starts as P42 viewer, then moves to P51 editor. If the system only adds the P51 role, U can still read P42. That is **residual access** formed by an incomplete Mover. Proper workflow:
 
-1. Xác định vai trò và grant hiện tại của U ở tất cả hệ thống liên quan.
-2. Đánh giá nhiệm vụ mới và phê duyệt các quyền cần thiết ở P51.
-3. Thu hồi grant P42 không còn hợp lệ, kể cả group và chia sẻ trực tiếp.
-4. Áp dụng quyền P51 có hạn và kiểm tra phân quyền backend.
-5. Ghi lại quyền trước/sau, lý do, sponsor và kết quả thực thi.
+1. Identify U's current roles and grants across all relevant systems.
+2. Evaluate the new assignment and approve necessary permissions in P51.
+3. Revoke invalid P42 grants, including groups and direct shares.
+4. Apply time-bound P51 permissions and verify backend authorization.
+5. Record before/after permissions, reason, sponsor, and execution outcome.
 
-### 8.2. Đổi IdP hoặc đổi cách đăng nhập
+### 8.2. Changing IdP or login method
 
-Nếu U chuyển từ IdP B cũ sang IdP B mới, hệ thống có thể thấy một **issuer/subject khác**. Không tự gộp guest mới với guest cũ bằng email. Phải xác nhận thay đổi từ nguồn tin cậy, thẩm định liên kết danh tính, kiểm tra grant nào được tiếp tục và gỡ liên kết/nguồn xác thực cũ đúng kế hoạch.
+If U moves from old IdP B to new IdP B, the system may observe a **different issuer/subject**. Never automatically merge the new guest with the old guest by email. Confirm the change from a trusted source, vet identity linking, check which grants continue, and remove old bindings/auth sources on schedule.
 
-Việc đổi phương thức xác thực không nên tạo cơ hội **account takeover** hoặc vô tình phục hồi quyền đã bị thu hồi trong quá khứ.
+Changing authentication methods must not create opportunities for **account takeover** or accidentally restore previously revoked permissions.
 
-## 9. Leaver: vô hiệu hóa guest và thu hồi quyền thực tế
+## 9. Leaver: deactivating guests and revoking actual permissions
 
-Leaver có thể đến từ nhân viên B nghỉ việc, hợp đồng hết hạn, dự án kết thúc, sponsor thu hồi lời mời, quyền đã quá hạn review hoặc sự cố bảo mật. Nhiều nguồn này nằm ngoài HR nội bộ của A, vì vậy cần **expiry, owner review và sự kiện từ đối tác** phối hợp.
+Leaver can stem from B's employee resigning, contract expiry, project completion, sponsor revoking the invitation, overdue review, or security incident. Many of these signals originate outside A's internal HR, making coordination of **expiry, owner review, and partner events** necessary.
 
-### 9.1. Ba phạm vi thu hồi
+### 9.1. Three revocation scopes
 
-| Phạm vi | Kết quả mong muốn |
+| Scope | Desired outcome |
 |---|---|
- Thu hồi một membership của guest | Guest không vào được project/tenant đó nhưng vẫn giữ quyền hợp lệ khác |
- Thu hồi toàn bộ guest | Guest không còn được phép truy cập tài nguyên của A theo local account |
- Offboard toàn bộ partner/vendor | Tất cả guest, workload, nhóm, trust và grant phụ thuộc quan hệ đó bị xử lý |
+| Revoke a single guest membership | Guest loses access to that project/tenant while keeping other valid permissions |
+| Revoke the entire guest | Guest is no longer permitted to access A's resources via the local account |
+| Offboard an entire partner/vendor | All dependent guests, workloads, groups, trusts, and grants are processed |
 
-Khi chỉ kết thúc một dự án, không nhất thiết xóa danh tính khách nếu họ vẫn có quyền hợp lệ trong dự án khác. Khi toàn bộ quan hệ chấm dứt, phải tìm mọi quyền phát sinh từ quan hệ đó.
+When only one project ends, deleting the guest identity is unnecessary if they still hold valid rights in another project. When the entire relationship ends, every permission originating from that relationship must be located.
 
-### 9.2. Quy trình Leaver
+### 9.2. Leaver workflow
 
-1. **Xác minh tín hiệu:** nhận sự kiện từ sponsor, vendor/partner manager, hệ thống hợp đồng, IdP, SCIM, review hoặc incident response; xác nhận phạm vi và thời điểm hiệu lực.
-2. **Chặn truy cập mới:** đặt guest, membership hoặc partner relationship vào trạng thái revoked/suspended để các quyết định cấp quyền mới bị từ chối.
-3. **Gỡ grants và chia sẻ:** group, role, project membership, ACL ở ứng dụng, quyền xem tài liệu, chia sẻ trong SaaS và các ủy quyền liên quan.
-4. **Vô hiệu hóa phiên:** kết thúc ứng dụng session và refresh token nơi được hỗ trợ; kiểm tra khả năng thu hồi hoặc hiệu lực còn lại của access token.
-5. **Kiểm tra credential khác:** token/API key gắn người dùng, phiên PAM, credential phát sinh từ guest; tách tài khoản máy cần offboard riêng.
-6. **Ngăn tái tạo quyền:** bảo đảm JIT/SCIM/invitation cũ không tự kích hoạt lại tài khoản đã bị thu hồi; giới hạn quyền phục hồi.
-7. **Đối soát hệ thống đích:** xác nhận guest không còn quyền trong các tài nguyên liên quan; ghi lại hệ thống lỗi và biện pháp khắc phục.
-8. **Lưu dữ liệu và bằng chứng đúng chính sách:** tài khoản có thể được vô hiệu hóa trước rồi xóa hoặc ẩn danh sau; không loại bỏ audit trail cần thiết.
+1. **Verify signal:** receive event from sponsor, vendor/partner manager, contract system, IdP, SCIM, review, or incident response; confirm scope and effective timestamp.
+2. **Block new access:** place guest, membership, or partner relationship into revoked/suspended state so new authorization decisions deny.
+3. **Remove grants and shares:** groups, roles, project memberships, in-app ACLs, document view rights, SaaS shares, and related delegations.
+4. **Invalidate sessions:** end application sessions and refresh tokens where supported; check revocation capability or remaining lifetime of access tokens.
+5. **Check other credentials:** user-bound tokens/API keys, PAM sessions, guest-derived credentials; separate machine accounts requiring independent offboarding.
+6. **Prevent permission recreation:** ensure JIT/SCIM/old invitations cannot auto-reactivate revoked accounts; restrict restoration rights.
+7. **Reconcile target systems:** confirm the guest retains no permissions in relevant resources; record failed systems and remediation measures.
+8. **Preserve data and evidence per policy:** accounts may be disabled first and deleted/anonymized later; never strip required audit trails.
 
-### 9.3. Vì sao chỉ disable ở IdP chưa đủ?
+### 9.3. Why disabling at the IdP alone is not enough
 
-Nếu IdP B khóa U, ứng dụng A vẫn có thể có **phiên đăng nhập riêng**, refresh token, access token ngắn hoặc dài hạn, group tại ứng dụng và quyền chia sẻ tài liệu trực tiếp. Đặc biệt, JWT đã phát hành có thể còn được API chấp nhận đến khi hết hạn nếu resource server không kiểm tra trạng thái hoặc không có cơ chế revocation.
+If IdP B locks U, application A may still hold **its own login sessions**, refresh tokens, short- or long-lived access tokens, in-app groups, and direct document shares. In particular, already-issued JWTs may remain accepted by APIs until expiration if the resource server lacks status checks or revocation mechanisms.
 
-Do đó cần phân biệt:
+Therefore distinguish:
 
-| Lớp trạng thái | Câu hỏi cần kiểm tra |
+| State layer | Question to check |
 |---|---|
- Home IdP | B còn cho U xác thực mới không? |
- Guest principal tại A | A còn chấp nhận U là guest active không? |
- Membership và grants | U còn quyền trên project/object nào? |
- Phiên và token | Session/refresh token có bị thu hồi? Access token còn có hiệu lực bao lâu? |
- Downstream apps | SaaS, repository, API, file share có còn quyền riêng không? |
+| Home IdP | Does B still allow U to perform new authentications? |
+| Guest principal at A | Does A still accept U as an active guest? |
+| Memberships and grants | On which projects/objects does U still have rights? |
+| Sessions and tokens | Are sessions/refresh tokens revoked? How long are access tokens valid? |
+| Downstream apps | Do SaaS, repositories, APIs, or file shares still hold standalone rights? |
 
-Không có một nút “disable guest” bảo đảm mọi thành phần bên ngoài tự động thay đổi trạng thái nếu không có tích hợp và kiểm thử tương ứng.
+No single "disable guest" button guarantees every external component automatically updates state without corresponding integration and testing.
 
-### 9.4. Xử lý xóa tài khoản
+### 9.4. Handling account deletion
 
-**Disable, revoke access và delete là các thao tác khác nhau.** Disable có thể chặn đăng nhập, nhưng vẫn cần gỡ grants. Delete có thể xóa bản ghi local song vẫn không tác động được tất cả API keys hoặc chia sẻ bên ngoài. Việc xóa cũng phải xét yêu cầu lưu lịch sử kiểm toán, dữ liệu cá nhân và thời hạn lưu trữ.
+**Disable, revoke access, and delete are different operations.** Disabling can block logins, yet grants still need removal. Deleting can erase the local record yet still miss API keys or external shares. Deletion must also weigh audit history retention requirements, personal data, and retention windows.
 
-Sau khi guest đã offboard, yêu cầu mời lại phải có **quy trình phê duyệt mới**, đặc biệt không khôi phục tự động các grant cũ chỉ vì cùng địa chỉ email.
+Once a guest has been offboarded, a re-invite request requires a **new approval workflow**, especially avoiding automatically restoring old grants solely due to the same email address.
 
-## 10. MFA, Conditional Access và bảo vệ phiên guest
+## 10. MFA, Conditional Access, and protecting guest sessions
 
-Guest có thể đến từ thiết bị, mạng và IdP ngoài quyền quản trị của A. Chính sách truy cập nên dựa trên **rủi ro tài nguyên và mức đảm bảo xác thực**, không chỉ dựa vào việc tài khoản được đánh dấu guest.
+Guests may arrive from devices, networks, and IdPs outside A's administrative control. Access policies should rely on **resource risk and authentication assurance**, not merely whether an account is tagged as guest.
 
-### Các kiểm soát có thể áp dụng
+### Applicable controls
 
-- **MFA phù hợp:** đặc biệt đối với dữ liệu nhạy cảm và đặc quyền; ưu tiên phương thức chống phishing khi khả thi.
-- **Federation trust được xác minh:** issuer, chữ ký, audience, token lifetime và thuộc tính xác thực phải được kiểm tra đúng giao thức.
-- **Step-up authentication:** yêu cầu xác thực mạnh hơn khi truy cập tài nguyên nhạy cảm nếu hệ thống và IdP hỗ trợ.
-- **Device posture:** kiểm tra tín hiệu tuân thủ thiết bị khi có nguồn đáng tin; không mặc định mọi thiết bị của bên ngoài đều được A quản lý.
-- **Giới hạn phiên:** TTL, idle timeout, tái xác thực và khả năng kết thúc phiên theo rủi ro.
-- **Giám sát bất thường:** đăng nhập từ nguồn lạ, thay đổi thiết bị, số lần từ chối quyền tăng đột biến hoặc thao tác dữ liệu bất thường.
-- **Least privilege và deny by default:** thiếu trạng thái guest/membership tin cậy thì từ chối theo chính sách.
+- **Appropriate MFA:** especially for sensitive data and privileges; prioritize phishing-resistant methods where feasible.
+- **Verified federation trust:** issuer, signature, audience, token lifetime, and authentication claims must be validated per protocol.
+- **Step-up authentication:** require stronger authentication when accessing sensitive resources if the system and IdP support it.
+- **Device posture:** inspect device compliance signals when a trusted source exists; do not assume all external devices are managed by A.
+- **Session limits:** TTL, idle timeout, re-authentication, and risk-based session termination.
+- **Anomaly monitoring:** logins from unusual sources, device changes, spikes in authorization denials, or anomalous data operations.
+- **Least privilege and deny by default:** deny per policy when trusted guest/membership state is missing.
 
-Trong một số cấu hình B2B, tổ chức A có thể chọn tin cậy một số tuyên bố MFA của IdP đối tác. Đây phải là **quyết định trust có kiểm soát**, có thỏa thuận ý nghĩa claim và cách vận hành, thay vì tin mọi chuỗi tên nhóm hoặc thông tin do phía ngoài tự khai.
+In some B2B setups, organization A may choose to trust certain MFA claims from a partner IdP. This must be a **controlled trust decision** with agreed claim semantics and operations, rather than trusting arbitrary group names or externally asserted strings.
 
-### Thời hạn phiên và thời hạn quyền khác nhau
+### Session lifetime and permission lifetime differ
 
-Ví dụ: guest U được duyệt quyền đến hết ngày 31/12, nhưng một phiên đăng nhập có TTL 8 giờ. Nếu sponsor thu hồi quyền ngay ngày 20/12, **phiên còn hạn không phải lý do tiếp tục cho truy cập**. Backend cần đánh giá status/grant hiện hành theo thiết kế phù hợp; session cần có cách vô hiệu hóa khi quyền bị thu hồi.
+Example: guest U has approved access through Dec 31, while a login session has an 8-hour TTL. If the sponsor revokes access on Dec 20, **a still-valid session is no reason to continue allowing access**. The backend needs to evaluate current status/grants appropriately; sessions need a way to be invalidated when permissions are revoked.
 
-Tương tự, việc lời mời có hiệu lực 48 giờ không có nghĩa quyền sau khi chấp nhận chỉ tồn tại 48 giờ. Phân biệt **invitation validity**, **account validity**, **grant validity**, **session lifetime** và **access-token lifetime**.
+Similarly, a 48-hour invitation validity does not mean accepted access lasts only 48 hours. Distinguish **invitation validity**, **account validity**, **grant validity**, **session lifetime**, and **access-token lifetime**.
 
-## 11. Access review và xử lý guest mồ côi
+## 11. Access review and handling orphan guests
 
-Với guest, **access review** đặc biệt quan trọng vì không có hệ thống HR nội bộ nào chắc chắn nắm toàn bộ thay đổi nhân sự bên ngoài.
+For guests, **access reviews** are particularly critical because no internal HR system reliably tracks all external personnel changes.
 
-Reviewer phía A nên trả lời:
+Reviewers at A should answer:
 
-1. Người này còn thuộc tổ chức/dự án được phê duyệt không?
-2. Sponsor còn làm việc tại A và chịu trách nhiệm hợp lệ không?
-3. Guest còn nhu cầu xem tài nguyên cụ thể nào, role có quá rộng không?
-4. Hợp đồng, dự án và mục đích chia sẻ dữ liệu còn hiệu lực không?
-5. Có guest không sử dụng lâu ngày, hết hạn hoặc chưa chấp nhận invitation không?
-6. Có quyền đặc biệt, group chia sẻ, app permission hoặc quyền downstream chưa được đối soát không?
-7. Có token, service account hoặc robot từng được vận hành bằng tài khoản guest cá nhân không?
+1. Does this person still belong to the approved organization/project?
+2. Does the sponsor still work at A and hold valid accountability?
+3. Which specific resources does the guest still need to view, and is the role overly broad?
+4. Are the contract, project, and data-sharing purpose still valid?
+5. Are there long-unused, expired, or unredeemed-invitation guests?
+6. Are there special privileges, shared groups, app permissions, or unreconciled downstream rights?
+7. Are any tokens, service accounts, or robots being run under a personal guest account?
 
-### Khi sponsor rời tổ chức
+### When the sponsor leaves the organization
 
-Nếu sponsor của guest nghỉ việc, IAM không nên để bản ghi guest không có chủ sở hữu vô hạn. Có thể thực hiện:
+If a guest's sponsor resigns, IAM should not leave the guest record ownerless indefinitely. Options include:
 
-1. Chuyển ownership tới người phụ trách mới đã được xác nhận;
-2. Yêu cầu sponsor mới tái xác nhận nhu cầu và phạm vi quyền;
-3. Tạm đình chỉ những quyền nhạy cảm hoặc quyền không được tái duyệt đúng hạn;
-4. Thu hồi khi không còn người chịu trách nhiệm hoặc mục đích truy cập.
+1. Transferring ownership to a confirmed new accountable person;
+2. Requiring the new sponsor to reconfirm business need and permission scope;
+3. Suspending sensitive rights or rights not re-approved on time;
+4. Revoking when no accountable owner or access purpose remains.
 
-Tần suất review dựa trên rủi ro. Một guest được cấp quyền bảo trì production cần kiểm soát chặt hơn người chỉ được xem tài liệu công khai trong một đợt cộng tác ngắn. Ngoài review định kỳ, Mover và sự cố bảo mật cần kích hoạt review theo chính sách.
+Review cadence depends on risk. A guest granted production maintenance rights requires tighter control than someone merely reading public docs during a brief collaboration. Beyond periodic reviews, Movers and security incidents must trigger policy-based reviews.
 
-### Guest không hoạt động chưa chắc vô hại
+### An inactive guest is not necessarily harmless
 
-Tài khoản không đăng nhập sáu tháng có thể vẫn giữ group, token hoặc các chia sẻ nhạy cảm. **Last sign-in** chỉ là một tín hiệu; các quyết định thu hồi còn phải dựa trên hợp đồng, owner, permission, ứng dụng đích và khả năng truy cập hiện hữu.
+An account with no logins for six months may still hold groups, tokens, or sensitive shares. **Last sign-in** is only one signal; revocation decisions must also weigh contracts, owners, permissions, target apps, and existing access paths.
 
-## 12. Audit và reconciliation: chứng minh quyền đã được xử lý
+## 12. Audit and reconciliation: proving permissions were handled
 
-Audit của guest account phải ghi cả **vòng đời tài khoản** và **vòng đời quyền**. Chỉ có log đăng nhập không trả lời được vì sao một người ngoài có quyền hoặc quyền đã được thu hồi hoàn toàn chưa.
+Guest account auditing must record both **account lifecycle** and **permission lifecycle**. Login logs alone cannot answer why an outsider had rights or whether permissions were fully revoked.
 
-| Nhóm sự kiện | Dữ liệu cần có |
+| Event group | Data required |
 |---|---|
- Yêu cầu và phê duyệt mời | Invitation ID, requester, sponsor, resource owner, lý do, scope, expiry |
- Chấp nhận lời mời | Guest ID, nguồn xác thực, subject được liên kết, kết quả, thời điểm |
- Tạo/sửa guest | Trạng thái trước–sau, nguồn thao tác, correlation ID |
- Cấp/đổi/gỡ grant | Group/role, tenant, project, resource, người duyệt, thời điểm |
- Truy cập ứng dụng | Principal, resource, hành động, allow/deny, nguồn truy cập cần thiết |
- Review | Reviewer, quyết định giữ/gỡ quyền, bằng chứng, thời hạn review mới |
- Leaver | Sự kiện đầu vào, hệ thống đích, trạng thái revocation, lỗi còn mở |
- Federation/SCIM change | Issuer, nguồn provisioning, key/config thay đổi, người duyệt |
+| Invite request and approval | Invitation ID, requester, sponsor, resource owner, reason, scope, expiry |
+| Invitation redemption | Guest ID, authentication source, linked subject, outcome, timestamp |
+| Create/modify guest | Before–after state, operation source, correlation ID |
+| Grant/change/remove grant | Group/role, tenant, project, resource, approver, timestamp |
+| Application access | Principal, resource, action, allow/deny, needed access source |
+| Review | Reviewer, keep/remove decision, evidence, new review due date |
+| Leaver | Input event, target systems, revocation status, open errors |
+| Federation/SCIM change | Issuer, provisioning source, changed keys/config, approver |
 
-Ví dụ log minh họa cho một lần thu hồi:
+Illustrative log example for a revocation:
 
 ~~~json
 {
@@ -472,13 +472,13 @@ Ví dụ log minh họa cho một lần thu hồi:
 }
 ~~~
 
-Log nên dùng định danh nội bộ hoặc tham chiếu phù hợp, giới hạn dữ liệu cá nhân cần lưu, kiểm soát quyền xem, bảo đảm tính toàn vẹn và thực hiện retention theo chính sách. **Không lưu mật khẩu, private key, session cookie hoặc access token còn dùng được trong audit log.**
+Logs should use internal identifiers or appropriate references, minimize stored personal data, restrict viewers, guarantee integrity, and enforce policy retention. **Do not store passwords, private keys, session cookies, or usable access tokens in audit logs.**
 
-### 12.1. Desired state và actual state
+### 12.1. Desired state and actual state
 
-**Desired state**: Theo hợp đồng, sponsor và grants đã duyệt, guest U chỉ còn quyền xem P51. **Actual state**: Một ứng dụng tài liệu vẫn lưu quyền đọc P42 được cấp trực tiếp trước đó. Nếu chỉ kiểm tra IAM, tổ chức có thể kết luận sai rằng thu hồi đã hoàn tất.
+**Desired state**: Per contract, sponsor, and approved grants, guest U only retains view permissions on P51. **Actual state**: A document app still keeps previously directly granted P42 read access. Checking IAM alone could lead the organization to falsely conclude revocation is complete.
 
-Một quy trình đối soát:
+A reconciliation workflow:
 
 ~~~text
 for each guest in external_identity_registry:
@@ -495,181 +495,181 @@ for each guest in external_identity_registry:
         verify_revocation_or_approved_exception()
 ~~~
 
-Đây là mã giả, vì không phải ứng dụng nào cũng cung cấp API quản lý quyền. Với hệ thống không thể xuất quyền tự động, phải có cách kiểm tra khác phù hợp và nêu rõ phạm vi chưa được kiểm chứng.
+This is pseudocode, because not every application provides a permission management API. For systems unable to export permissions automatically, suitable alternative checks are required, explicitly noting unverified scope.
 
-### 12.2. Các chỉ số nên theo dõi
+### 12.2. Metrics to monitor
 
-- **Guest quá hạn nhưng còn active:** phát hiện quyền chưa bị đóng theo thời gian.
-- **Guest không có sponsor hợp lệ:** phát hiện account mồ côi.
-- **Invitation pending quá hạn:** lời mời không được dùng nhưng chưa được vô hiệu hóa.
-- **Grant không được review đúng lịch:** giảm nguy cơ đặc quyền tích lũy.
-- **Thời gian thu hồi quyền:** từ lúc nhận Leaver tới khi hệ thống đích xác nhận revoke.
-- **Lỗi SCIM/JIT và chênh lệch quyền downstream:** đánh giá độ tin cậy của tự động hóa.
-- **Guest có quyền nhạy cảm/đặc quyền:** đo nhóm rủi ro cần kiểm soát chặt.
+- **Expired guests still active:** detects permissions not closed on schedule.
+- **Guests without a valid sponsor:** detects orphan accounts.
+- **Overdue pending invitations:** unused invitations not yet invalidated.
+- **Grants not reviewed on schedule:** reduces privilege-accumulation risk.
+- **Time to revoke access:** from Leaver receipt until target systems confirm revocation.
+- **SCIM/JIT errors and downstream permission drift:** evaluates automation reliability.
+- **Guests with sensitive/privileged access:** measures high-risk group needing tight control.
 
-Không có ngưỡng thời gian chung đúng cho mọi guest. Hệ thống cần đặt SLA và tần suất review theo độ nhạy dữ liệu, mức độ đặc quyền, hợp đồng và yêu cầu vận hành.
+No single time threshold fits every guest. Systems must set SLAs and review cadences based on data sensitivity, privilege level, contracts, and operational requirements.
 
-## 13. Những trường hợp đặc biệt
+## 13. Special cases
 
-### 13.1. Một người có nhiều guest record
+### 13.1. One person with multiple guest records
 
-Cùng một người có thể được mời vào hai tenant, hai dự án hoặc qua hai phương thức xác thực. Không phải mọi bản ghi trùng email đều là bản ghi trùng danh tính. Cần xác minh issuer/subject, nguồn tạo, sponsor và quan hệ dự án trước khi hợp nhất. Nếu hợp nhất không đúng, người dùng có thể vô tình nhận **tổng quyền** từ hai tài khoản khác nhau.
+The same person may be invited to two tenants, two projects, or via two authentication methods. Not every pair of records with matching emails is a duplicate identity. Verify issuer/subject, creation source, sponsor, and project relationship before merging. Improper merging can accidentally give the user the **union of permissions** from two separate accounts.
 
-### 13.2. Guest được chia sẻ tài liệu trực tiếp
+### 13.2. Guests with directly shared documents
 
-Ngoài group/role chính thức, một hệ thống có thể cho người dùng chia sẻ riêng tài liệu với guest. Khi Leaver, phải đối soát cả **direct share**, ACL, external links và nhóm riêng của ứng dụng. Chỉ gỡ group IAM có thể không xóa những quyền được cấp trực tiếp.
+Beyond formal groups/roles, a system might allow users to share documents individually with a guest. On Leaver, reconcile **direct shares**, ACLs, external links, and app-specific groups too. Removing only IAM groups may leave directly granted rights intact.
 
-### 13.3. Khách làm việc cho nhiều đối tác
+### 13.3. Guests working for multiple partners
 
-Một chuyên gia tư vấn có thể cùng lúc làm việc cho B và C. Hệ thống phải biểu diễn rõ guest đang hành động trong ngữ cảnh nào, thuộc partner và tenant nào, đã có sponsor nào phê duyệt. Không tự chuyển quyền của B sang C chỉ vì principal là cùng người.
+A consultant may work simultaneously for B and C. The system must explicitly represent which context the guest acts in, which partner and tenant it belongs to, and which sponsor approved it. Never carry permissions from B over to C just because the principal is the same person.
 
-### 13.4. Guest cần quyền đặc biệt tạm thời
+### 13.4. Guests needing temporary special privileges
 
-Một kỹ sư bên ngoài cần bảo trì production theo ticket. Nên xem xét **Privileged Access Management (PAM)** hoặc **Just-in-Time elevation** theo phiên: xác thực mạnh, phê duyệt có thời hạn, scope cụ thể và ghi dấu vết. Guest vẫn có thể giữ quyền xem ticket bình thường sau khi đặc quyền production hết hạn.
+An external engineer needs to perform production maintenance per ticket. Consider **Privileged Access Management (PAM)** or session-based **Just-in-Time elevation**: strong authentication, time-bound approval, specific scope, and audit trail. The guest can retain normal ticket-viewing rights after the production privilege expires.
 
-### 13.5. Mất quyền đăng nhập ở IdP ngoài
+### 13.5. Loss of login access at external IdP
 
-Nếu IdP B tạm ngừng dịch vụ, không nên “chữa cháy” bằng cách tự gắn một tài khoản email chưa xác minh vào guest có quyền nhạy cảm. Phương án khôi phục phải có quy trình thẩm định, ràng buộc danh tính, giới hạn quyền và audit. Khi không thể xác minh yêu cầu truy cập nhạy cảm, policy nên từ chối theo nguyên tắc an toàn.
+If IdP B suffers an outage, do not "patch" it by attaching an unverified email account to a guest holding sensitive permissions. Recovery options require vetting, identity binding, permission limits, and auditing. When sensitive access requests cannot be verified, policy should deny safely.
 
-### 13.6. Chuyển từ guest thành nhân viên nội bộ
+### 13.6. Transitioning from guest to internal employee
 
-Khi một người ngoài được tuyển làm nhân viên, tổ chức cần áp dụng luồng Joiner của HR, xác minh nguồn danh tính mới và đánh giá quyền theo vai trò nội bộ. Việc chỉ đổi nhãn guest sang member có thể giữ lại quyền dự án cũ trái nguyên tắc tối thiểu. Nếu nền tảng hỗ trợ chuyển đổi, cần có mapping và thu hồi/cấp lại quyền có kiểm soát.
+When an outsider is hired as an employee, the organization must apply HR's Joiner flow, verify the new identity source, and evaluate permissions by internal role. Merely flipping a label from guest to member can leave old project permissions behind in violation of least privilege. If the platform supports conversion, controlled mapping and permission revocation/re-granting are required.
 
-### 13.7. Dùng guest như service account
+### 13.7. Using a guest as a service account
 
-Đôi khi một nhóm dùng tài khoản guest của người B để chạy script, cron job hoặc kết nối API. Đây là mô hình dễ lỗi: mật khẩu/MFA gắn với con người, quyền khó kiểm toán, khi người B nghỉ việc job sẽ hỏng hoặc bị giữ lại vô thời hạn.
+Occasionally a team uses person B's guest account to run scripts, cron jobs, or API integrations. This is error-prone: passwords/MFA belong to a human, permissions are hard to audit, and when B leaves, the job either breaks or gets retained indefinitely.
 
-Nên chuyển tác vụ máy sang **workload identity/service account riêng** với owner, credential quản lý trong secret manager, scope tối thiểu, rotation và vòng đời gắn với ứng dụng/hợp đồng. Con người vẫn giữ guest riêng cho tương tác.
+Move machine tasks to a **dedicated workload identity/service account** with an owner, credentials managed in a secret manager, least-privilege scope, rotation, and a lifecycle bound to the application/contract. The human keeps a separate guest for interactive work.
 
-## 14. Kịch bản thực tế: cộng tác với chuyên gia kiểm toán
+## 14. Practical scenario: collaborating with audit specialists
 
-Công ty A mời hai chuyên gia từ công ty B kiểm tra hồ sơ của dự án P42 trong 45 ngày. A có cổng tài liệu, dashboard trạng thái và một ứng dụng theo dõi ticket.
+Company A invites two specialists from Company B to examine records of project P42 for 45 days. A has a document portal, a status dashboard, and a ticket-tracking application.
 
-| Ngày | Diễn biến | Hành động IAM phù hợp |
+| Day | Event | Appropriate IAM action |
 |---|---|---|
- 1 | Sponsor A cần hai người xem hồ sơ P42 | Xác minh quan hệ B, lập yêu cầu, duyệt tài nguyên, scope và hạn 45 ngày |
- 2 | Hai invitation được gửi | Mời có hạn, liên kết với dự án và danh tính dự kiến |
- 3 | Người U chấp nhận lời mời | Xác thực qua IdP B, kiểm tra định danh và tạo guest record G-1084 |
- 3 | Người V chưa phản hồi | Giữ trạng thái pending, chưa cấp quyền tài nguyên |
- 10 | U cần bổ sung quyền xem dashboard P42 | Resource owner duyệt grant đúng dự án và ghi audit |
- 20 | B thông báo V không còn tham gia | Thu hồi invitation pending, không để lời mời cũ có thể kích hoạt quyền |
- 25 | U được chuyển sang dự án P51 | Gỡ quyền P42 không còn cần, duyệt P51 mới |
- 35 | Sponsor A đổi vị trí | Bàn giao guest ownership, review vai trò và hạn truy cập |
- 45 | Hợp đồng kiểm toán kết thúc | Thu hồi tất cả grants thuộc quan hệ đó, xử lý phiên và đối soát |
+| 1 | Sponsor A needs two people to view P42 records | Verify relationship B, submit request, approve resources, scope, and 45-day expiry |
+| 2 | Two invitations sent | Time-limited invite, bound to project and intended identity |
+| 3 | User U redeems invitation | Authenticate via IdP B, verify identifier, create guest record G-1084 |
+| 3 | User V has not responded | Keep pending state, grant no resource permissions yet |
+| 10 | U needs additional P42 dashboard view permission | Resource owner approves grant for the exact project and logs audit |
+| 20 | B reports V is no longer participating | Revoke pending invitation, prevent old link from activating access |
+| 25 | U transfers to project P51 | Remove unneeded P42 rights, approve new P51 rights |
+| 35 | Sponsor A changes role | Hand over guest ownership, review role and access expiry |
+| 45 | Audit contract ends | Revoke all grants under that relationship, handle sessions, and reconcile |
 
-### Kiểm thử sau khi chấp nhận lời mời
+### Testing after invitation redemption
 
-**Tình huống hợp lệ:** U đã được duyệt, có guest active, ID token xác minh hợp lệ, grant document_reader của P42 còn thời hạn, tài liệu thuộc P42. Resource server cho phép đọc.
+**Valid case:** U is approved, has an active guest, valid ID token verification, active P42 `document_reader` grant, document belongs to P42. Resource server allows reading.
 
-**Tình huống sai tenant:** U thay ID tài liệu sang P99 thuộc đối tác C. Dù đăng nhập SSO hợp lệ và có role document_reader, API từ chối do resource không thuộc grant.
+**Wrong-tenant case:** U swaps the document ID to P99 belonging to partner C. Despite valid SSO login and `document_reader` role, the API denies because the resource is outside the grant.
 
-**Tình huống Mover:** Sau khi U chuyển sang P51, một URL tài liệu P42 cũ vẫn còn trong email. Backend tiếp tục từ chối P42 vì grant đã bị gỡ, kể cả nếu URL cũ vẫn mở được giao diện.
+**Mover case:** After U moves to P51, an old P42 document URL remains in email. The backend continues denying P42 because the grant was removed, even if the old URL still renders the UI shell.
 
-**Tình huống Leaver chưa hoàn tất:** A vô hiệu hóa guest G-1084 nhưng trong một ứng dụng SaaS, U vẫn nằm trong ACL chia sẻ trực tiếp. Đợt reconciliation phát hiện ACL và yêu cầu app owner xử lý, xác minh lại.
+**Incomplete Leaver case:** A disables guest G-1084, yet in a SaaS application U remains in a direct-share ACL. Reconciliation catches the ACL and asks the app owner to remediate and re-verify.
 
-### Điều có thể học từ kịch bản
+### Takeaways from the scenario
 
-Sự tồn tại của invitation, guest record, quyền trên ứng dụng và phiên truy cập là các trạng thái khác nhau. Một quy trình có chất lượng cần nối chúng thành **chuỗi chứng cứ từ nhu cầu kinh doanh đến việc thu hồi quyền thực tế**.
+The existence of an invitation, a guest record, app permissions, and active sessions are separate states. A high-quality workflow connects them into an **evidence chain from business need to actual permission revocation**.
 
-## 15. Những sai lầm phổ biến và cách phòng tránh
+## 15. Common mistakes and how to avoid them
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Mitigation |
 |---|---|---|
- Mời bằng email rồi tự cấp toàn quyền | Bất kỳ người nhận lời mời có thể có quyền quá rộng | Xác minh danh tính, sponsor, approval và least privilege |
- Dùng email làm identity key | Đổi/reuse email khiến ghép sai người | Stable external subject + issuer |
- Không đặt hạn cho guest | Tài khoản mồ côi sau hợp đồng | Expiry, auto-review và recertification |
- Giữ invitation không bao giờ hết hạn | Đường dẫn mời cũ có thể bị lạm dụng | Hạn mời, cơ chế vô hiệu hóa, binding phù hợp |
- Cho mọi user cùng domain tự nhận quyền | Người ngoài dự án nhận quyền trái phép | Invitation/grant theo cá nhân và scope |
- Tin role/group từ IdP B không kiểm soát | Đối tác có thể tự nâng quyền tại A | Mapping do resource owner/IAM A quản lý |
- Role viewer không gắn tenant/object | Đọc chéo dữ liệu | Authorization tại backend theo resource |
- Quên cập nhật sponsor | Không ai chịu trách nhiệm review | Ownership transfer và tạm khóa khi cần |
- Chỉ disable home IdP | Session và grants tại A còn hoạt động | Session revocation và deprovision downstream |
- Xóa guest record trước khi thu hồi ACL | Mất liên kết để tìm quyền còn sót | Thu hồi, kiểm chứng và lưu dấu vết trước xử lý xóa |
- Dùng guest chung cho nhiều người | Không truy vết từng người | Account cá nhân, MFA, audit theo principal |
- Dùng guest của người cho API tự động | Credential và quyền máy không có lifecycle đúng | Workload/service identity riêng |
- Khôi phục guest cũ theo email | Hồi sinh quyền đã thu hồi | Onboarding và approval mới |
+| Invite by email and auto-grant full permissions | Anyone receiving the invite gets excessive access | Identity verification, sponsor, approval, and least privilege |
+| Using email as identity key | Email changes/reuse mis-link people | Stable external subject + issuer |
+| Setting no expiry for guests | Orphan accounts after contract | Expiry, auto-review, and recertification |
+| Keeping invitations never-expiring | Old invite links can be abused | Invite expiry, revocation mechanism, proper binding |
+| Letting all same-domain users claim rights | Outsiders outside project get unauthorized access | Per-individual, scoped invitations/grants |
+| Blindly trusting roles/groups from IdP B | Partner can self-elevate at A | Mapping managed by A's resource owner/IAM |
+| Viewer role without tenant/object binding | Cross-data reading | Backend authorization by resource |
+| Forgetting to update sponsor | Nobody accountable for reviews | Ownership transfer and suspension when needed |
+| Only disabling home IdP | Sessions and grants at A stay active | Session revocation and downstream deprovisioning |
+| Deleting guest record before revoking ACLs | Loses link to find leftover rights | Revoke, verify, and retain trail before deletion |
+| Sharing one guest across multiple people | Cannot attribute individuals | Individual accounts, MFA, per-principal audit |
+| Using human guest for automated APIs | Machine credentials and rights lack proper lifecycle | Dedicated workload/service identity |
+| Restoring old guest by email | Resurrects revoked permissions | New onboarding and approval |
 
-## 16. Khắc phục sự cố guest account
+## 16. Troubleshooting guest accounts
 
-Khi người dùng báo không truy cập được, cần xác định lỗi xảy ra ở **invitation, authentication, identity linking, provisioning, authorization** hay **session**.
+When a user reports being unable to access, determine whether the failure is in **invitation, authentication, identity linking, provisioning, authorization**, or **session**.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
- Không nhận được lời mời | Sai địa chỉ liên hệ, mail bị chặn, invitation chưa phát | Yêu cầu mời và trạng thái giao nhận |
- Lời mời báo hết hạn | Redemption quá muộn hoặc lời mời đã bị hủy | Validity, sponsor và yêu cầu mời lại |
- Chấp nhận lời mời nhưng tạo guest khác | Đổi issuer/subject hoặc sai account khi đăng nhập | Account linking và nguồn xác thực |
- Đăng nhập bị từ chối | Sai issuer/audience/chữ ký hoặc điều kiện MFA | Federation trust và security policy |
- Đăng nhập thành công nhưng không thấy ứng dụng | Chưa có membership/grant hoặc guest đang pending | Local principal, approval, role và scope |
- Vào được ứng dụng nhưng không đọc được tài liệu | Tài liệu ngoài tenant/project hoặc grant hết hạn | Resource ownership, role, expiry |
- Guest đã bị khóa nhưng còn phiên hoạt động | Session chưa bị hủy hoặc token chưa hết hạn | Session manager và resource-server validation |
- User đã nghỉ việc vẫn còn trong nhóm | SCIM/deprovision lỗi hoặc quyền tạo thủ công | Sync log, group mapping và reconciliation |
- Guest không còn sponsor | Sponsor rời công ty hoặc owner không được bàn giao | Ownership transfer và access review |
- Khách bị mời lại nhưng có quyền cũ | Quy trình restore tự mang grant cũ | Revocation history, reapproval và grant migration |
+| Invitation not received | Wrong contact address, mail blocked, invitation not issued | Invite request and delivery status |
+| Invitation reports expired | Redeemed too late or invitation was canceled | Validity, sponsor, and re-invite request |
+| Redeemed invite creates a different guest | Changed issuer/subject or wrong account during login | Account linking and authentication source |
+| Login denied | Wrong issuer/audience/signature or MFA conditions | Federation trust and security policy |
+| Login succeeds but app missing | Missing membership/grant or guest still pending | Local principal, approval, role, and scope |
+| Enters app yet cannot read documents | Document outside tenant/project or grant expired | Resource ownership, role, expiry |
+| Guest locked yet session still active | Session not invalidated or token not expired | Session manager and resource-server validation |
+| Resigned user still in groups | SCIM/deprovision error or manually created rights | Sync logs, group mapping, and reconciliation |
+| Guest has no sponsor | Sponsor left company or owner not handed over | Ownership transfer and access review |
+| Re-invited guest gets old permissions | Restore workflow auto-carries old grants | Revocation history, re-approval, and grant migration |
 
-**Không nên bỏ qua kiểm tra chữ ký/token hoặc cấp admin tạm thời chỉ để sửa lỗi đăng nhập.** Khi thiếu bằng chứng xác thực hoặc quyền, cần xác minh cấu hình và đưa hệ thống về trạng thái đáp ứng chính sách.
+**Do not bypass signature/token checks or grant temporary admin just to troubleshoot login errors.** When authentication evidence or authorization is missing, verify configuration and bring the system back into policy compliance.
 
-## 17. Checklist triển khai guest lifecycle
+## 17. Guest lifecycle implementation checklist
 
-### Identity và invitation
+### Identity and invitation
 
-- [ ] Guest có ID ổn định, nguồn danh tính đã xác minh và owner/sponsor rõ ràng.
-- [ ] Invitation có request, mục đích, scope, người duyệt và thời hạn.
-- [ ] Redemption ràng buộc người nhận với external subject đáng tin; có khả năng vô hiệu hóa lời mời.
-- [ ] IdP/SSO OIDC hoặc SAML được cấu hình và kiểm tra issuer, audience, chữ ký và các điều kiện giao thức.
-- [ ] Guest tạo qua JIT/SCIM không tự cấp quyền rộng khi chưa có approval.
+- [ ] Guest has a stable ID, verified identity source, and clear owner/sponsor.
+- [ ] Invitation includes request, justification, scope, approver, and expiration.
+- [ ] Redemption binds recipient to a trusted external subject; invitations can be revoked.
+- [ ] OIDC or SAML IdP/SSO is configured and validates issuer, audience, signature, and protocol conditions.
+- [ ] Guests created via JIT/SCIM do not auto-grant broad access without approval.
 
-### Authorization và vận hành
+### Authorization and operations
 
-- [ ] Role, group và grants được giới hạn theo tenant, dự án, tài nguyên, hành động và thời gian.
-- [ ] Backend thực thi RBAC/ABAC với object ownership; deny by default khi thiếu điều kiện.
-- [ ] Có MFA/điều kiện truy cập phù hợp rủi ro và quản lý phiên ứng dụng.
-- [ ] Có quy trình Mover gỡ quyền cũ, cấp quyền mới có phê duyệt.
-- [ ] Có quy trình bàn giao sponsor, xử lý guest inactive và access review.
-- [ ] Guest có quyền đặc biệt chỉ được cấp theo nhiệm vụ và thời hạn, cân nhắc PAM/JIT.
+- [ ] Roles, groups, and grants are bounded by tenant, project, resource, action, and time.
+- [ ] Backend enforces RBAC/ABAC with object ownership; deny by default when conditions are missing.
+- [ ] Risk-appropriate MFA/access conditions and application session management exist.
+- [ ] Mover workflow removes old permissions and approves new permissions.
+- [ ] Sponsor handover, inactive guest handling, and access review processes exist.
+- [ ] Privileged guest access is granted only per task and duration, considering PAM/JIT.
 
-### Leaver và kiểm chứng
+### Leaver and verification
 
-- [ ] Leaver có nguồn sự kiện tin cậy và SLA theo độ nhạy.
-- [ ] Thu hồi guest/membership/grant, session/token khi hỗ trợ và quyền downstream.
-- [ ] SCIM/JIT/invitation không vô tình kích hoạt lại quyền sau thu hồi.
-- [ ] Service account và workload liên quan được quản lý riêng có owner.
-- [ ] Audit log và reconciliation chứng minh quyền thực tế đã được xử lý.
-- [ ] Retention và xử lý dữ liệu cá nhân sau offboarding theo chính sách.
+- [ ] Leaver has trusted event sources and sensitivity-aligned SLAs.
+- [ ] Revokes guest/memberships/grants, sessions/tokens where supported, and downstream permissions.
+- [ ] SCIM/JIT/invitations do not accidentally reactivate permissions after revocation.
+- [ ] Related service accounts and workloads are managed separately with owners.
+- [ ] Audit logs and reconciliation prove actual permissions were handled.
+- [ ] Post-offboarding retention and personal data handling follow policy.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check
 
-**Câu 1.** Một người đã chấp nhận invitation, guest record ở trạng thái active. Người ấy có tự động quyền xem toàn bộ dữ liệu dự án không?
+**Question 1.** Someone accepted an invitation and the guest record is `active`. Do they automatically get permission to view all project data?
 
-**Đáp án:** Không. Guest active chỉ thể hiện trạng thái danh tính; quyền còn phụ thuộc grant, membership, tenant/project scope, hạn và policy ở resource server.
+**Answer:** No. Active guest only reflects identity status; access also depends on grants, memberships, tenant/project scope, expiry, and resource-server policy.
 
-**Câu 2.** Vì sao invitation có hạn và quyền truy cập có hạn phải được quản lý riêng?
+**Question 2.** Why must invitation expiry and access permission expiry be managed separately?
 
-**Đáp án:** Hạn invitation kiểm soát thời gian người nhận được phép hoàn tất bước mời; hạn grant kiểm soát thời gian người đó được phép dùng tài nguyên sau khi chấp nhận.
+**Answer:** Invitation expiry controls how long the recipient is allowed to complete the invite step; grant expiry controls how long they may use resources after acceptance.
 
-**Câu 3.** IdP B khóa user U, nhưng U vẫn dùng được ứng dụng A qua tab trình duyệt đã mở. Điều gì cần kiểm tra?
+**Question 3.** IdP B locked user U, yet U can still use application A via an already-open browser tab. What must be checked?
 
-**Đáp án:** Phiên và token do A/ứng dụng liên quan cấp, trạng thái guest và grants tại A, khả năng resource server kiểm tra revoke, cùng quyền trực tiếp ở ứng dụng đích.
+**Answer:** Sessions and tokens issued by A/related apps, guest and grant statuses at A, the resource server's ability to check revocation, and direct permissions at target applications.
 
-**Câu 4.** Guest U chuyển từ P42 sang P51. Chỉ thêm group P51 có đủ không?
+**Question 4.** Guest U moves from P42 to P51. Is adding the P51 group sufficient?
 
-**Đáp án:** Không. Cần đánh giá và thu hồi quyền P42 không còn phù hợp, duyệt P51, áp dụng chính sách mới và kiểm chứng tại backend.
+**Answer:** No. You must evaluate and revoke P42 permissions no longer appropriate, approve P51, apply the new policy, and verify at the backend.
 
-**Câu 5.** Email cũ của người B được cấp lại cho một người khác. IAM có nên gắn người mới vào guest cũ không?
+**Question 5.** Person B's old email is reissued to someone else. Should IAM attach the newcomer to the old guest?
 
-**Đáp án:** Không tự động. Email không phải định danh bất biến; cần xác minh external subject, issuer và thực hiện onboarding/linking có kiểm soát.
+**Answer:** Not automatically. Email is not an immutable identifier; verify the external subject and issuer, and perform controlled onboarding/linking.
 
-**Câu 6.** Guest thuộc role viewer nhưng cố xem tài liệu tenant C. Vì sao phải kiểm tra quyền ở API?
+**Question 6.** A guest holds the viewer role yet tries viewing a tenant C document. Why must permissions be checked at the API?
 
-**Đáp án:** Role viewer không chỉ rõ tài nguyên thuộc tenant nào. API phải kiểm tra object ownership và grant của đúng membership, kể cả khi giao diện đã ẩn link.
+**Answer:** The viewer role does not specify which tenant owns a resource. The API must verify object ownership and the grant of the right membership, even when the UI hides links.
 
-**Câu 7.** SCIM đã đặt user inactive, vậy access review có còn cần?
+**Question 7.** SCIM already set a user to inactive—is access review still needed?
 
-**Đáp án:** Có. SCIM có thể đồng bộ thiếu, thất bại hoặc không chạm tới session và quyền tại ứng dụng khác; access review và reconciliation phát hiện các quyền không còn lý do tồn tại.
+**Answer:** Yes. SCIM may sync incompletely, fail, or not reach sessions and rights in other apps; access reviews and reconciliation catch permissions that no longer have a justification.
 
-**Câu 8.** Có nên sử dụng guest account của kỹ sư để chạy tác vụ API định kỳ?
+**Question 8.** Should an engineer's guest account be used to run scheduled API jobs?
 
-**Đáp án:** Không nên. Tác vụ máy cần workload/service identity có owner, credential và phạm vi riêng, gắn vòng đời với tích hợp và hợp đồng.
+**Answer:** No. Machine tasks require workload/service identities with dedicated owners, credentials, and scopes, binding their lifecycle to integrations and contracts.
 
-## Kết luận
+## Conclusion
 
-**Guest account** là cầu nối giữa **danh tính bên ngoài** và **quyền truy cập tại hệ thống sở hữu tài nguyên**. Quản lý hiệu quả đòi hỏi xác minh nguồn định danh, lời mời có trách nhiệm, liên kết principal ổn định, cấp quyền **RBAC/ABAC** theo đúng tenant/tài nguyên và thời hạn, đồng thời phối hợp **IdP, SSO, SCIM, MFA, audit và access review**. Khi áp dụng đầy đủ mô hình **Joiner–Mover–Leaver**, tổ chức kiểm soát được ai đang được mời, ai thực sự có quyền, quyền nào cần thay đổi và quyền nào phải thu hồi có kiểm chứng để giảm truy cập tồn dư.
+**Guest accounts** bridge **external identities** and **access permissions at the resource-owning system**. Effective management requires verifying identity sources, accountable invitations, stable principal linking, **RBAC/ABAC** authorization scoped accurately by tenant/resource and time, while coordinating **IdP, SSO, SCIM, MFA, auditing, and access reviews**. By fully applying the **Joiner–Mover–Leaver** model, organizations control who is invited, who genuinely holds access, which permissions must change, and which must be verifiably revoked to reduce residual access.

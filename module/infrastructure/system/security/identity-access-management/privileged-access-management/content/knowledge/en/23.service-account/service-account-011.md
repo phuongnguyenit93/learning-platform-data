@@ -1,98 +1,98 @@
-# Giám sát atypical usage
+# Monitoring atypical usage
 
-## 1. Vì sao service account cần giám sát hành vi riêng?
+## 1. Why do service accounts need dedicated behavioral monitoring?
 
-Service account là danh tính phục vụ ứng dụng, tác vụ nền hoặc thành phần hạ tầng. Một tài khoản có thể đọc hàng triệu bản ghi mỗi ngày, kết nối từ nhiều bản sao của ứng dụng và hoạt động ngoài giờ làm việc mà vẫn hoàn toàn hợp lệ.
+A service account is an identity serving applications, background tasks, or infrastructure components. One account can legitimately read millions of records daily, connect from many application replicas, and operate outside business hours.
 
-Vì vậy, giám sát service account không thể chỉ dựa vào quy tắc dành cho người dùng như “đăng nhập ban đêm là đáng ngờ” hoặc “nhiều yêu cầu là bất thường”. Điều cần biết là **danh tính này đang làm gì khác với nhiệm vụ, quyền hạn và cách vận hành đã được xác định**.
+Therefore, service account monitoring cannot rely solely on human-oriented rules like “logging in at night is suspicious” or “high request volume is abnormal”. What matters is **what this identity is doing differently from its defined duty, privileges, and operating model**.
 
-Atypical usage là việc sử dụng không điển hình khi đối chiếu với chính sách hoặc ngữ cảnh hoạt động phù hợp. Nó có thể là:
+Atypical usage is usage that deviates when compared against policy or appropriate operational context. It can include:
 
-- Một service account chỉ dành cho ứng dụng lại được dùng để mở phiên quản trị tương tác.
-- Tài khoản chạy báo cáo truy cập dữ liệu của một môi trường khác.
-- Credential được dùng từ một workload chưa từng được phép.
-- Tài khoản runtime tự tạo credential mới hoặc thay đổi quyền quản trị.
-- Lưu lượng tăng mạnh không giải thích được bằng lịch xử lý hoặc số lượng bản sao.
-- Đường truy cập đi thẳng tới hệ thống đích thay vì qua cơ chế PAM đã quy định.
+- An app-only service account used to open an interactive administrative session.
+- A reporting account accessing data in a different environment.
+- Credentials used from a workload never permitted to use them.
+- A runtime account creating new credentials or altering administrative permissions.
+- Traffic surging sharply without explanation by processing schedules or replica counts.
+- Access paths going straight to target systems instead of through designated PAM mechanisms.
 
-Hành vi không điển hình là tín hiệu để đánh giá, không tự chứng minh có xâm nhập. Một lần triển khai hợp lệ, lỗi cấu hình hoặc thay đổi lịch kinh doanh cũng có thể tạo ra tín hiệu tương tự.
+Atypical behavior is a signal to evaluate, not automatic proof of compromise. A legitimate deployment, misconfiguration, or business schedule change can generate similar signals.
 
-Mục tiêu của giám sát trong PAM là phát hiện việc sử dụng vượt khỏi phạm vi đã phê duyệt, xác định mức rủi ro và cung cấp đủ bằng chứng để xử lý mà không gây gián đoạn dịch vụ một cách máy móc.
+The goal of monitoring in PAM is detecting usage beyond approved scope, assessing risk levels, and providing sufficient evidence to act without mechanically disrupting services.
 
-## 2. Xác định đúng đối tượng đang được quan sát
+## 2. Identifying the exact entity under observation
 
-### 2.1. Không chỉ nhìn tên tài khoản
+### 2.1. Look beyond account names
 
-Một tên hiển thị như order-service có thể tồn tại trong nhiều môi trường hoặc hệ thống khác nhau. Nếu gộp chúng thành một thực thể, giám sát dễ nhầm hoạt động production với thử nghiệm hoặc bỏ qua việc một danh tính đi sang miền khác.
+A display name like order-service may exist across multiple environments or systems. Merging them into one entity causes monitoring to confuse production with test activity or miss an identity crossing domains.
 
-Nên phân biệt ít nhất:
+At minimum, distinguish:
 
-| Thành phần | Ví dụ ngữ cảnh cần giữ |
+| Component | Example context to preserve |
 |---|---|
-| Danh tính | Mã principal ổn định, miền hoặc tenant, loại tài khoản |
-| Workload | Dịch vụ, job, bản sao, môi trường triển khai |
-| Credential | Loại credential và tham chiếu phiên bản hoặc lần cấp nếu có |
-| Nguồn truy cập | Máy, cụm, danh tính workload, đường mạng |
-| Đích | Hệ thống, tài nguyên, tập dữ liệu, môi trường |
-| Hành động | Xác thực, đọc dữ liệu, thay cấu hình, cấp quyền |
-| Phiên hoặc lần chạy | Mã session, mã job, correlation ID phù hợp |
+| Identity | Stable principal ID, domain or tenant, account type |
+| Workload | Service, job, replica, deployment environment |
+| Credential | Credential type and version or issuance reference if available |
+| Access source | Host, cluster, workload identity, network path |
+| Target | System, resource, dataset, environment |
+| Action | Authentication, data read, config change, permission grant |
+| Session or run | Session ID, job ID, appropriate correlation ID |
 
-Không phải sự kiện nào cũng có đủ các trường này. Khi thiếu, cần thể hiện độ tin cậy của việc liên kết thay vì tự điền bằng phỏng đoán.
+Not every event carries all these fields. When missing, express attribution confidence instead of guessing values.
 
-### 2.2. Phân biệt danh tính và credential
+### 2.2. Distinguish identity and credential
 
-Một service account có thể sử dụng nhiều credential theo thời gian. Sau rotation, các sự kiện mới của cùng danh tính không nhất thiết dùng credential cũ.
+A service account can use multiple credentials over time. After rotation, new events for the same identity do not necessarily use the old credential.
 
-Do đó, kết luận “credential cũ vẫn hoạt động sau thu hồi” chỉ hợp lý nếu có bằng chứng về phương thức xác thực, phiên bản hoặc phiên liên quan. Nếu log chỉ có mã tài khoản, kết luận đúng hơn là “danh tính tiếp tục có hoạt động, cần xác định đường xác thực”.
+Thus, concluding “the old credential still works after revocation” is valid only with evidence of authentication method, version, or related session. If logs show only account ID, a more accurate conclusion is “the identity continues showing activity; authentication path needs determination”.
 
-Với credential động, cần liên kết principal tạm thời hoặc token đã cấp với workload gốc. Nếu không có liên kết đó, hàng nghìn principal ngắn hạn có thể tạo ra nhiều sự kiện “tài khoản mới” nhưng không giúp hiểu ai thực sự đang sử dụng.
+With dynamic credentials, link temporary principals or issued tokens back to source workloads. Without that link, thousands of short-lived principals can flood logs with “new account” events without clarifying who is actually using them.
 
-### 2.3. Phân biệt xác thực, phiên và hành động
+### 2.3. Distinguish authentication, session, and action
 
-Đăng nhập thành công chưa cho biết tài khoản đã thực hiện thao tác gì. Ngược lại, một kết nối lâu dài có thể phát sinh nhiều hành động mà không tạo sự kiện đăng nhập mới.
+A successful login does not reveal which operations the account executed. Conversely, a long-lived connection can generate many actions without creating new login events.
 
-Ví dụ, một pool kết nối cơ sở dữ liệu chỉ xác thực khi tạo kết nối. Nếu ứng dụng đổi từ đọc bảng sản phẩm sang đọc một tập dữ liệu nhạy cảm, chỉ quan sát log đăng nhập có thể không phát hiện thay đổi.
+For example, a database connection pool authenticates only when opening connections. If an application switches from reading product tables to reading a sensitive dataset, watching login logs alone may miss the shift.
 
-Cần kết hợp các lớp:
+Combine layers:
 
-1. Ai hoặc workload nào đã được xác thực.
-2. Phiên hay credential nào được sử dụng.
-3. Tài nguyên và hành động nào thực sự xuất hiện ở hệ thống đích.
-4. Hoạt động đó có nằm trong nhiệm vụ được phê duyệt hay không.
+1. Who or which workload authenticated.
+2. Which session or credential was used.
+3. Which resources and actions actually appeared at the target system.
+4. Whether that activity falls within approved duties.
 
-## 3. Nguồn dữ liệu cần có
+## 3. Required data sources
 
-Giám sát tốt bắt đầu từ khả năng quan sát, không phải từ một thuật toán chấm điểm.
+Good monitoring starts with observability, not a scoring algorithm.
 
-| Nguồn dữ liệu | Câu hỏi có thể trả lời | Giới hạn cần hiểu |
+| Data source | Questions it can answer | Limitations to understand |
 |---|---|---|
-| Kiểm kê service account | Tài khoản phục vụ dịch vụ nào, ai sở hữu, quyền dự kiến là gì? | Thông tin có thể lỗi thời hoặc thiếu chủ sở hữu |
-| Log xác thực | Danh tính nào xác thực, từ đâu, bằng phương thức nào? | Có thể thiếu hành động sau xác thực |
-| Log vault và PAM | Ai hoặc workload nào lấy bí mật, mở phiên, xin quyền? | Không chứng minh mọi sử dụng ở đích đều đi qua PAM |
-| Log cấp và thu hồi credential | Credential nào được phát hành, hết hạn hoặc thu hồi? | Trạng thái quản lý có thể khác trạng thái thực thi ở đích |
-| Log tài nguyên đích | Tài khoản làm gì với tài nguyên nào? | Mức chi tiết phụ thuộc cấu hình và khả năng hệ thống |
-| Telemetry máy và tiến trình | Tiến trình nào khởi tạo kết nối, chạy trên máy nào? | Đường dẫn tiến trình không tự chứng minh tiến trình đáng tin |
-| Dữ liệu triển khai và job | Có rollout, scale hoặc tác vụ được phê duyệt không? | Một thay đổi hợp lệ không giải thích được mọi hành động |
-| Dữ liệu quyền và cấu hình | Có role, membership hoặc chính sách mới nào? | Cần so sánh trạng thái trước và sau, không chỉ một ảnh chụp |
-| Tín hiệu mạng | Luồng kết nối có đi tới đích hay đường mạng mới không? | NAT, proxy và cân bằng tải có thể che nguồn thực |
+| Service account inventory | Which service the account serves, who owns it, expected permissions? | Info may be stale or lack owners |
+| Authentication logs | Which identity authenticated, from where, by what method? | May lack post-auth actions |
+| Vault and PAM logs | Who or which workload fetched secrets, opened sessions, requested rights? | Does not prove all target usage went through PAM |
+| Credential issuance and revocation logs | Which credentials were issued, expired, or revoked? | Managed state may differ from target enforcement state |
+| Target resource logs | What did the account do on which resource? | Detail depends on config and system capability |
+| Host and process telemetry | Which process initiated connections, running on which host? | Process path alone does not prove process trustworthiness |
+| Deployment and job data | Was there an approved rollout, scaling, or task? | One valid change does not explain all actions |
+| Permission and config data | Are there new roles, memberships, or policies? | Must compare before and after, not just one snapshot |
+| Network signals | Are connections going to new targets or network paths? | NAT, proxies, and load balancers can mask true sources |
 
-Không cần thu thập toàn bộ nội dung dữ liệu nghiệp vụ chỉ để phát hiện bất thường. Có thể ưu tiên metadata như loại thao tác, tài nguyên, số lượng, kết quả và thời gian, sau đó mở rộng theo nhu cầu điều tra được kiểm soát.
+You do not need to collect full business payload data solely to detect anomalies. Prioritize metadata like operation type, resource, count, outcome, and timestamp, then expand under controlled investigation needs.
 
-Một bản ghi truy vấn hoặc URL có thể chứa dữ liệu nhạy cảm. Cấu hình ghi log cần tránh biến hệ thống giám sát thành một kho sao chép bí mật và dữ liệu cá nhân.
+Query logs or URLs can contain sensitive data. Logging configs must avoid turning monitoring systems into duplicate stores of secrets and personal data.
 
-## 4. Chuẩn hóa và đánh giá chất lượng dữ liệu
+## 4. Normalizing and evaluating data quality
 
-### 4.1. Chuẩn hóa danh tính và thời gian
+### 4.1. Normalize identities and timestamps
 
-Các nguồn có thể dùng username, mã principal, mã client hoặc một định dạng khác nhau. Cần có cách ánh xạ về thực thể ổn định nhưng vẫn giữ giá trị gốc để đối chiếu.
+Sources may use usernames, principal IDs, client IDs, or differing formats. Map them to stable entities while retaining original values for reconciliation.
 
-Một sự kiện chuẩn hóa có thể có:
+A normalized event may include:
 
 ```yaml
 event_reference: EVENT-DEMO-091
 source_type: target-audit
-event_time: "<thời điểm sự kiện có múi giờ>"
-ingest_time: "<thời điểm tiếp nhận có múi giờ>"
+event_time: "<event timestamp with timezone>"
+ingest_time: "<ingest timestamp with timezone>"
 
 principal:
   stable_id: principal-demo-order-runtime
@@ -115,74 +115,74 @@ correlation:
   credential_reference: protected-reference-if-available
 ```
 
-Ví dụ không phải schema của một sản phẩm cụ thể và không chứa credential thật.
+This example is not a specific product's schema and contains no real credentials.
 
-Giữ cả thời gian sự kiện và thời gian tiếp nhận giúp phân biệt hoạt động mới với log tới muộn. Một sự kiện xuất hiện sau rotation trong hệ thống giám sát có thể đã xảy ra trước rotation nhưng bị chậm chuyển tới.
+Keeping both event time and ingest time helps distinguish fresh activity from delayed logs. An event appearing in monitoring after rotation may have occurred before rotation and arrived late.
 
-### 4.2. Đánh giá độ tin cậy của việc quy nguồn
+### 4.2. Evaluate attribution confidence
 
-Một địa chỉ IP có thể đại diện cho nhiều workload sau NAT. Một máy chạy nhiều dịch vụ có thể tạo kết nối dưới nhiều danh tính. Vì vậy:
+One IP address can represent many workloads behind NAT. One host running multiple services can open connections under multiple identities. Therefore:
 
-- Không coi IP trùng là bằng chứng chắc chắn cùng một workload.
-- Không coi IP mới là bằng chứng chắc chắn có máy lạ.
-- Dùng thêm danh tính nền tảng, metadata triển khai hoặc telemetry tiến trình khi có.
-- Ghi rõ liên kết là trực tiếp hay suy ra.
+- Do not treat matching IPs as certain proof of the same workload.
+- Do not treat a new IP as certain proof of a rogue host.
+- Add platform identity, deployment metadata, or process telemetry when available.
+- Mark whether links are direct or inferred.
 
-Việc đặt mức độ tin cậy giúp người điều tra tránh đưa ra một hành động mạnh dựa trên một phép nối dữ liệu yếu.
+Setting confidence levels helps investigators avoid taking disruptive actions based on weak data joins.
 
-### 4.3. Giám sát cả khoảng trống quan sát
+### 4.3. Monitor observation gaps too
 
-Khi một nguồn log ngừng gửi, số cảnh báo có thể giảm dù rủi ro không giảm.
+When a log source stops sending, alert counts can drop even while risk has not dropped.
 
-Cần theo dõi:
+Track:
 
-- Độ trễ nhận log.
-- Nguồn đã mất tín hiệu.
-- Tỷ lệ sự kiện không ánh xạ được danh tính.
-- Tỷ lệ hành động không có mã tài nguyên hoặc môi trường.
-- Những đích nhạy cảm chưa bật audit phù hợp.
-- Sự thay đổi bất thường về số lượng sự kiện sau thay cấu hình.
+- Log ingestion latency.
+- Sources that went silent.
+- Rate of events failing identity mapping.
+- Rate of actions missing resource IDs or environments.
+- Sensitive targets lacking appropriate auditing.
+- Unusual shifts in event counts after config changes.
 
-“Không thấy sử dụng ngoài PAM” chỉ có ý nghĩa trong phạm vi những đích và đường truy cập mà hệ thống đang quan sát được.
+“No usage observed outside PAM” is meaningful only within the scope of targets and access paths the system actually observes.
 
-## 5. Xây dựng baseline đúng với nhiệm vụ
+## 5. Building baselines aligned with duties
 
-Baseline là mô hình hoạt động dự kiến dùng để so sánh. Nó có thể đến từ chính sách đã định nghĩa, lịch sử quan sát hoặc kết hợp cả hai.
+A baseline is the expected activity model used for comparison. It can come from defined policy, observed history, or both.
 
-### 5.1. Baseline theo chính sách
+### 5.1. Policy-based baselines
 
-Những đặc tính sau nên được xác định từ nhiệm vụ, không chỉ học từ quá khứ:
+These attributes should be derived from duty, not merely learned from the past:
 
-- Service account thuộc dịch vụ và môi trường nào.
-- Có được đăng nhập tương tác hay không.
-- Được phép truy cập tài nguyên và loại hành động nào.
-- Có được tạo credential hoặc thay đổi quyền hay không.
-- Cơ chế truy cập bắt buộc: broker, proxy, vault hoặc đường đã phê duyệt.
-- Ai là chủ sở hữu và người nhận cảnh báo.
-- Những ngoại lệ nào có thời hạn.
+- Which service and environment the service account belongs to.
+- Whether interactive login is permitted.
+- Permitted resources and action types.
+- Whether credential creation or permission changes are allowed.
+- Mandatory access mechanisms: broker, proxy, vault, or approved paths.
+- Who owns it and receives alerts.
+- Time-bound exceptions.
 
-Nếu một tài khoản runtime không được phép quản trị quyền, việc nó thay role là tín hiệu vi phạm chính sách ngay cả khi hành vi đã từng xuất hiện nhiều lần trong quá khứ.
+If a runtime account is not permitted to administer permissions, changing roles is a policy violation signal even if that behavior occurred repeatedly in the past.
 
-Không nên để thuật toán tự học biến một hành vi sai diễn ra thường xuyên thành hành vi được chấp nhận.
+Never let self-learning algorithms normalize recurring improper behavior into accepted behavior.
 
-### 5.2. Baseline từ lịch sử
+### 5.2. History-based baselines
 
-Lịch sử có thể giúp hiểu:
+History helps understand:
 
-- Tần suất truy cập theo giờ, ngày và chu kỳ nghiệp vụ.
-- Tập tài nguyên thường dùng.
-- Phân bố số lượng bản ghi hoặc dung lượng xử lý.
-- Nguồn workload và đường mạng thường gặp.
-- Số lượng lỗi xác thực bình thường.
-- Nhịp cấp mới, gia hạn và thu hồi credential.
+- Access frequency by hour, day, and business cycle.
+- Commonly used resource sets.
+- Distributions of record counts or processing volumes.
+- Common workload sources and network paths.
+- Normal authentication error counts.
+- Cadence of credential issuance, renewal, and revocation.
 
-Cần phân biệt ngày thường với ngày chốt sổ, batch cuối tuần hoặc giai đoạn triển khai. So sánh một tác vụ cuối tháng với một giờ giữa tuần có thể tạo cảnh báo không hữu ích.
+Distinguish weekdays from period-close days, weekend batches, or deployment phases. Comparing a month-end job against a midweek hour creates unhelpful alerts.
 
-Các khoảng quan sát như hai tuần hoặc một tháng chỉ là lựa chọn minh họa. Thời gian thực tế phải bao phủ được chu kỳ của dịch vụ và được đánh giá lại khi hành vi thay đổi.
+Observation windows like two weeks or a month are illustrative choices. Actual duration must cover service cycles and be re-evaluated when behavior shifts.
 
-### 5.3. Baseline phải có phiên bản và người chịu trách nhiệm
+### 5.3. Baselines must be versioned and owned
 
-Một bản mô tả ngữ cảnh có thể như sau:
+A context description could look like:
 
 ```yaml
 baseline_reference: BASELINE-DEMO-ORDER-03
@@ -207,97 +207,97 @@ review:
   next_review_reference: tracked-review-item
 ```
 
-Không đưa password, token hoặc nội dung bí mật vào baseline. Những danh sách cho phép cũng cần được rà soát: một host cũ không nên được giữ mãi chỉ vì nó từng hợp lệ.
+Never place passwords, tokens, or secret contents in baselines. Allowlists also need review: an old host should not stay forever simply because it was once valid.
 
-### 5.4. Workload mới và dữ liệu ít
+### 5.4. New workloads and sparse data
 
-Khi chưa có lịch sử, vẫn có thể phát hiện vi phạm chính sách: sai môi trường, hành động ngoài quyền dự kiến hoặc đăng nhập tương tác không được phép.
+When history is absent, policy violations can still be detected: wrong environment, out-of-scope actions, or unpermitted interactive logins.
 
-Với tín hiệu thống kê, nên ghi rõ trạng thái chưa đủ dữ liệu, dùng nhóm tương đương có kiểm soát nếu phù hợp và tránh kết luận mạnh chỉ từ một mức tăng tương đối lớn.
+For statistical signals, clearly mark insufficient data status, use controlled peer groups if appropriate, and avoid strong conclusions solely from large relative jumps.
 
-Ví dụ, từ một yêu cầu lên ba yêu cầu là tăng ba lần nhưng chưa chắc đáng kể. Cần kết hợp số lượng tuyệt đối, loại hành động và mức nhạy cảm của tài nguyên.
+For instance, going from one request to three requests is a threefold jump yet hardly significant. Combine absolute counts, action types, and resource sensitivity.
 
-## 6. Những nhóm hành vi không điển hình
+## 6. Categories of atypical behavior
 
-### 6.1. Sử dụng tương tác
+### 6.1. Interactive use
 
-Một tài khoản chỉ dành cho ứng dụng xuất hiện trong phiên shell, desktop, console hoặc cổng quản trị là tín hiệu cần kiểm tra.
+An app-only account appearing in a shell, desktop, console, or admin portal session is a signal to inspect.
 
-Câu hỏi điều tra:
+Investigation questions:
 
-- Chính sách có thực sự cấm hình thức truy cập này không?
-- Đây có phải công cụ vận hành hợp lệ hay hành vi con người mượn tài khoản dịch vụ?
-- Có phê duyệt, mã thay đổi hoặc phiên PAM liên quan không?
-- Tiến trình và nguồn tạo phiên là gì?
-- Tài khoản đã thực hiện thao tác gì sau khi vào phiên?
+- Does policy actually forbid this access form?
+- Is this a valid operational tool or a human borrowing the service account?
+- Is there an approval, change ID, or related PAM session?
+- What process and source initiated the session?
+- Which actions did the account perform after entering the session?
 
-Cách phân loại “interactive” phụ thuộc nguồn log và nền tảng. Không nên dùng một trường hoặc một mã sự kiện theo trí nhớ mà chưa xác nhận ý nghĩa của nó trong triển khai thực tế.
+How “interactive” is classified depends on log sources and platforms. Do not rely on a field or event code from memory without verifying its meaning in the actual deployment.
 
-### 6.2. Nguồn sử dụng mới hoặc không được phép
+### 6.2. New or unauthorized usage sources
 
-Một service account của production được dùng từ máy thử nghiệm, máy cá nhân hoặc workload khác có thể cho thấy credential bị sao chép hoặc chính sách danh tính quá rộng.
+A production service account used from a test machine, personal machine, or different workload may indicate copied credentials or overly broad identity policies.
 
-Tuy nhiên, địa chỉ IP mới cũng có thể đến từ một đợt mở rộng cụm, thay gateway hoặc thay vùng triển khai. Cần đối chiếu dữ liệu vận hành trước khi quy kết nguồn mới là độc hại.
+However, a new IP address can also come from cluster scaling, gateway swaps, or deployment region shifts. Reconcile operational data before attributing a new source as malicious.
 
-Mức tín hiệu mạnh hơn khi nguồn mới đi kèm bằng chứng danh tính workload không phù hợp hoặc một hình thức truy cập bị cấm.
+Signal strength increases when the new source accompanies mismatched workload identity proof or a forbidden access mode.
 
-### 6.3. Tài nguyên và hành động mới
+### 6.3. New resources and actions
 
-Ví dụ:
+Examples:
 
-- Tài khoản chỉ đọc báo cáo bắt đầu sửa dữ liệu.
-- Ứng dụng đặt hàng truy cập kho dữ liệu nhân sự.
-- Tài khoản runtime gọi API cấp quyền hoặc tạo credential mới.
-- Tác vụ sao lưu bắt đầu thay chính sách audit.
+- A report-read-only account starts modifying data.
+- An order application accesses HR data stores.
+- A runtime account calls permission-granting APIs or creates new credentials.
+- A backup task starts altering audit policies.
 
-Đây thường là tín hiệu quan trọng hơn chỉ riêng sự thay đổi về lưu lượng. Một thao tác duy nhất tác động đến quyền quản trị có thể đáng quan tâm hơn hàng triệu lần đọc hợp lệ.
+This is often a stronger signal than volume shifts alone. A single operation affecting administrative rights can matter far more than millions of legitimate reads.
 
-### 6.4. Khối lượng và tần suất khác thường
+### 6.4. Unusual volume and frequency
 
-Có thể theo dõi số yêu cầu, dung lượng, số tài nguyên được chạm tới hoặc tần suất xác thực.
+Monitor request counts, byte volumes, touched resource counts, or authentication frequency.
 
-Cần phân biệt:
+Distinguish:
 
-- Tăng tải nghiệp vụ hợp lệ.
-- Vòng lặp lỗi hoặc retry thiếu kiểm soát.
-- Cấu hình credential hết hạn gây nhiều lỗi.
-- Truy xuất dữ liệu ngoài dự kiến.
-- Hoạt động từ một nguồn chưa được nhận diện.
+- Legitimate business load growth.
+- Error loops or uncontrolled retries.
+- Expired credential configs causing repeated failures.
+- Unexpected data extraction.
+- Activity from an unrecognized source.
 
-Nếu số bản sao tăng gấp đôi, tổng số yêu cầu tăng chưa chắc là bất thường. Có thể cần chuẩn hóa theo số bản sao, số job hoặc lượng công việc thực tế, đồng thời vẫn giữ tổng lượng truy cập để phát hiện rủi ro ở mức toàn dịch vụ.
+If replica count doubles, total requests rising is not necessarily abnormal. Normalizing by replica count, job count, or actual work volume may be useful, while retaining total volume to detect service-wide risks.
 
-### 6.5. Hành vi liên quan vòng đời credential
+### 6.5. Credential lifecycle behaviors
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Tần suất xin credential tăng mạnh.
-- Workload xin một role chưa từng được phép.
-- Credential được cấp sau khi workload đã dừng.
-- Tài khoản còn hoạt động sau sự kiện vô hiệu hóa.
-- Principal tạm thời không gắn được với lần cấp hợp lệ.
-- Hoạt động vẫn tiếp diễn ngoài khoảng hiệu lực dự kiến.
+- Sharp spike in credential request frequency.
+- Workload requesting a role never previously allowed.
+- Credentials issued after a workload stopped.
+- Account remaining active after a disablement event.
+- Temporary principals unlinked to valid issuances.
+- Activity continuing past expected validity windows.
 
-Những tín hiệu này cần đối chiếu với thời gian sự kiện, session và khả năng thực thi thu hồi. Không đồng nhất việc lease hết hạn với việc mọi phiên đã mất quyền.
+Reconcile these signals against event timestamps, sessions, and revocation enforcement capabilities. Do not equate lease expiration with every session losing rights.
 
-### 6.6. Đi vòng cơ chế PAM
+### 6.6. Bypassing PAM mechanisms
 
-Một chính sách có thể yêu cầu truy cập tài nguyên nhạy cảm qua proxy hoặc chỉ nhận credential do broker cấp. Nếu đích ghi nhận một đường truy cập trực tiếp, cần xác định đó là ngoại lệ hay bypass.
+A policy may require accessing sensitive resources via a proxy or only using broker-issued credentials. If the target logs a direct access path, determine whether it is an exception or a bypass.
 
-Không có log checkout không đủ để kết luận bypass trong mọi trường hợp. Ứng dụng có thể dùng credential đã được cấp trước đó, kết nối dài hạn hoặc cơ chế khác được phê duyệt.
+Missing checkout logs alone are insufficient to conclude bypass in every case. An app might use previously issued credentials, long-lived connections, or another approved mechanism.
 
-Cần biết đường truy cập bắt buộc và phạm vi thời gian mà sự kiện cấp có thể giải thích cho việc sử dụng.
+Know mandatory access paths and the time horizon over which an issuance event explains usage.
 
-### 6.7. Thay đổi quyền và cơ chế duy trì truy cập
+### 6.7. Permission changes and persistence mechanisms
 
-Service account thực hiện các hành động như thêm credential, tạo danh tính mới, thay trust hoặc sửa chính sách cấp quyền có thể làm tăng khả năng duy trì truy cập.
+A service account adding credentials, creating new identities, altering trust, or editing authorization policies can increase persistence capability.
 
-Một số tài khoản tự động hóa có nhiệm vụ hợp lệ làm những việc này. Với chúng, baseline cần chi tiết hơn về loại tài nguyên, phạm vi thay đổi và pipeline được phép, thay vì bỏ qua toàn bộ nhóm hành vi.
+Some automation accounts have legitimate duties performing these actions. For them, baselines need finer detail on resource types, change scope, and permitted pipelines, rather than ignoring the entire action category.
 
-## 7. Thiết kế quy tắc phát hiện có thể giải thích
+## 7. Designing explainable detection rules
 
-### 7.1. Quy tắc dựa trên chính sách
+### 7.1. Policy-based rules
 
-Ví dụ ý tưởng, không phải cú pháp của công cụ cụ thể:
+Conceptual example, not syntax of a specific tool:
 
 ```text
 WHEN identity.type == service
@@ -311,9 +311,9 @@ THEN create_finding(
 )
 ```
 
-Quy tắc chỉ hữu ích khi trường xác định phiên tương tác đáng tin cậy. Nếu nguồn không phân biệt được, cần chuyển thành tín hiệu cần xác minh thay vì gán nhãn chắc chắn.
+The rule is useful only when the field identifying interactive sessions is trustworthy. If the source cannot distinguish reliably, turn it into a verification signal rather than asserting certainty.
 
-Một quy tắc khác:
+Another rule:
 
 ```text
 WHEN identity.type == service
@@ -322,11 +322,11 @@ WHEN identity.type == service
 THEN create_high_priority_finding_with_evidence()
 ```
 
-Danh sách hành động cần được xây từ hệ thống đang giám sát và có người quản lý phiên bản. Không lấy tên một API hoặc một từ khóa xuất hiện trong log làm bằng chứng quyền đã thay đổi thành công.
+Operation lists must be built from monitored systems and version-managed. Do not take an API name or keyword appearing in logs as proof permissions changed successfully.
 
-### 7.2. Quy tắc nguồn hoặc tài nguyên mới
+### 7.2. New source or resource rules
 
-Một phép phát hiện nguồn mới nên kết hợp chính sách và ngữ cảnh:
+New-source detection should combine policy and context:
 
 ```text
 IF source_is_not_in_approved_workload_scope:
@@ -341,13 +341,13 @@ ENRICH finding WITH
     source_attribution_confidence
 ```
 
-Nguồn mới nhưng nằm trong một đợt triển khai được kiểm chứng có thể cần mức ưu tiên khác với nguồn nằm ngoài miền workload.
+A new source inside a verified deployment rollout needs different prioritization from a source outside the workload domain.
 
-Sự kiện thay đổi hợp lệ không nên làm tự động bỏ qua những hành động nhạy cảm không liên quan. Một deployment không giải thích cho việc runtime tự cấp quyền quản trị.
+Valid change events should not automatically suppress unrelated sensitive actions. A deployment does not explain runtime self-granting admin permissions.
 
-### 7.3. Quy tắc theo tần suất
+### 7.3. Frequency-based rules
 
-Một ví dụ phương pháp:
+One methodological example:
 
 ```text
 current = count_successful_operations(identity, target, current_window)
@@ -359,60 +359,60 @@ IF baseline_has_enough_data
 THEN emit_volume_anomaly_with_context()
 ```
 
-“Materially above” cần được định nghĩa và hiệu chỉnh cho từng nhóm hoạt động. Có thể dùng phân vị hoặc thống kê bền vững nếu phù hợp, nhưng phải xử lý trường hợp baseline bằng không, dữ liệu ít và mùa vụ.
+“Materially above” must be defined and tuned per activity group. Percentiles or robust statistics can work if appropriate, yet must handle zero baselines, sparse data, and seasonality.
 
-Không nên đưa một ngưỡng như “gấp ba lần” vào mọi service account mà không xem phân bố. Các giá trị minh họa trong tài liệu không phải tiêu chuẩn áp dụng sẵn.
+Do not apply a blanket threshold like “three times normal” to every service account without inspecting distributions. Illustrative values in documentation are not ready-made standards.
 
-### 7.4. Tương quan nhiều tín hiệu
+### 7.4. Multi-signal correlation
 
-Một nguồn mới đơn lẻ có thể là rollout. Một nguồn mới, không có ngữ cảnh triển khai, dùng tài khoản runtime để thay quyền trên tài nguyên nhạy cảm là một tổ hợp đáng ưu tiên hơn.
+A single new source could be a rollout. A new source lacking deployment context using a runtime account to alter permissions on a sensitive resource is a higher-priority combination.
 
-Tương quan có thể dùng:
+Correlations can use:
 
-- Cùng danh tính và khoảng thời gian.
-- Cùng session hoặc lần cấp credential.
-- Cùng workload nguồn và tài nguyên đích.
-- Chuỗi thay đổi quyền rồi truy cập dữ liệu.
-- Sự kiện vô hiệu hóa rồi có sử dụng tiếp theo.
+- Same identity and time window.
+- Same session or credential issuance.
+- Same source workload and target resource.
+- Sequence of permission change followed by data access.
+- Disablement event followed by continued usage.
 
-Không ghép mọi sự kiện cùng username thành một câu chuyện chắc chắn. Các phép nối cần giữ được thực thể, miền, thời gian và độ tin cậy.
+Do not stitch every event sharing a username into a guaranteed narrative. Joins must preserve entities, domains, timestamps, and confidence levels.
 
-Một điểm rủi ro có thể giúp sắp thứ tự, nhưng điểm số không phải xác suất xâm nhập nếu hệ thống chưa được xây và hiệu chuẩn cho cách diễn giải đó.
+A risk score can help prioritize, yet a score is not a compromise probability unless the system was specifically built and calibrated for that interpretation.
 
-## 8. Từ sự kiện đến cảnh báo có thể xử lý
+## 8. From events to actionable alerts
 
-Một luồng vận hành tổng quát:
+A general operational flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận telemetry"] --> B["Chuẩn hóa danh tính, hành động, thời gian"]
-    B --> C["Bổ sung owner, quyền và ngữ cảnh triển khai"]
-    C --> D["Đối chiếu chính sách và baseline"]
-    D --> E["Tương quan các tín hiệu liên quan"]
-    E --> F["Tạo finding có bằng chứng và độ tin cậy"]
-    F --> G["Ưu tiên và phân công điều tra"]
-    G --> H["Xác minh và quyết định xử lý"]
-    H --> I["Ghi kết quả, điều chỉnh quy tắc có kiểm soát"]
+    A["Receive telemetry"] --> B["Normalize identity, action, time"]
+    B --> C["Enrich owner, permissions, deployment context"]
+    C --> D["Compare against policy and baseline"]
+    D --> E["Correlate related signals"]
+    E --> F["Create finding with evidence and confidence"]
+    F --> G["Prioritize and assign investigation"]
+    G --> H["Verify and decide remediation"]
+    H --> I["Record outcomes, tune rules under control"]
 ```
 
-### 8.1. Cảnh báo phải trả lời được câu hỏi đầu tiên
+### 8.1. Alerts must answer the first question
 
-Một cảnh báo chỉ ghi “service account anomaly, score 92” không giúp người trực biết bắt đầu từ đâu.
+An alert saying only “service account anomaly, score 92” gives responders nowhere to start.
 
-Nên có:
+Include:
 
-- Danh tính và môi trường.
-- Chủ sở hữu.
-- Hành vi quan sát được.
-- Vì sao khác chính sách hoặc baseline.
-- Nguồn và đích liên quan.
-- Thời gian sự kiện và khoảng thời gian được phân tích.
-- Độ tin cậy của việc quy nguồn.
-- Bằng chứng và dữ liệu còn thiếu.
-- Ngữ cảnh thay đổi được tìm thấy.
-- Hướng điều tra phù hợp.
+- Identity and environment.
+- Owner.
+- Observed behavior.
+- Why it differs from policy or baseline.
+- Involved source and target.
+- Event timestamps and analyzed time window.
+- Attribution confidence.
+- Evidence and missing data.
+- Found change context.
+- Appropriate investigation steps.
 
-Ví dụ:
+Example:
 
 ```yaml
 finding_reference: FINDING-DEMO-018
@@ -446,268 +446,268 @@ priority: high
 recommended_next_step: validate-policy-change-and-source-ownership
 ```
 
-“Không tìm thấy thay đổi” khác với “không có thay đổi”. Cách diễn đạt cần phản ánh phạm vi dữ liệu thực sự đã tra cứu.
+“No change found” differs from “no change occurred”. Phrasing must reflect the data scope actually searched.
 
-### 8.2. Gộp cảnh báo mà vẫn giữ chuỗi bằng chứng
+### 8.2. Group alerts while preserving evidence chains
 
-Một lỗi cấu hình có thể tạo hàng nghìn sự kiện. Có thể gộp theo danh tính, loại hành vi, tài nguyên và khoảng thời gian để giảm tải cho người trực.
+A misconfiguration can emit thousands of events. Group by identity, action type, resource, and time window to reduce responder load.
 
-Tuy nhiên:
+However:
 
-- Giữ số lượng sự kiện và thời điểm đầu, cuối.
-- Không làm mất sự kiện tác động lớn giữa nhiều sự kiện lỗi.
-- Giữ quan hệ tới từng bằng chứng cần thiết.
-- Cho phép mở lại khi hành vi lan sang tài nguyên hoặc quyền khác.
-- Không dùng việc gộp để che khoảng thời gian cảnh báo kéo dài.
+- Preserve event counts and first/last timestamps.
+- Do not bury high-impact events inside floods of error events.
+- Keep links to necessary individual evidence.
+- Allow reopening when behavior spreads to other resources or permissions.
+- Do not use grouping to conceal prolonged alert durations.
 
-Những thay đổi về mức nhạy cảm hoặc quyền cần có khả năng nâng mức ưu tiên, dù finding đã tồn tại.
+Shifts in sensitivity or privilege must be able to escalate priority even if a finding already exists.
 
-### 8.3. Ngoại lệ và maintenance window
+### 8.3. Exceptions and maintenance windows
 
-Ngoại lệ nên gắn với danh tính, hành động, đích, lý do, người chấp thuận và thời hạn. Không tắt mọi cảnh báo của một tài khoản chỉ vì đang triển khai.
+Exceptions should bind to identity, action, target, rationale, approver, and deadline. Do not mute all alerts for an account simply because a deployment is underway.
 
-Một cửa sổ bảo trì có thể giải thích việc tăng kết nối hoặc nguồn mới. Nó không mặc nhiên hợp thức hóa mọi thao tác cấp quyền, tắt audit hoặc truy cập môi trường ngoài phạm vi.
+A maintenance window may explain extra connections or new sources. It does not implicitly legitimize arbitrary permission grants, disabling audits, or accessing out-of-scope environments.
 
-Các ngoại lệ hết hạn cần được loại khỏi logic cho phép và được xem xét lại khi vẫn còn sử dụng.
+Expired exceptions must be removed from allow logic and reviewed if still used.
 
-## 9. Quy trình điều tra một finding
+## 9. Workflow for investigating a finding
 
-### Bước 1: Kiểm tra dữ liệu và danh tính
+### Step 1: Verify data and identity
 
-Xác nhận finding nói về đúng principal, miền và môi trường. Kiểm tra log tới muộn, đồng hồ, sự kiện trùng và chất lượng quy nguồn.
+Confirm the finding refers to the exact principal, domain, and environment. Check delayed logs, clocks, duplicate events, and attribution quality.
 
-Nếu finding gắn nhầm principal do username trùng, cần sửa cách ánh xạ. Không đóng bằng lý do “false positive” rồi để lỗi ánh xạ tiếp tục tồn tại.
+If a finding attached to the wrong principal due to duplicate usernames, fix the mapping. Do not close as “false positive” while leaving the mapping bug intact.
 
-### Bước 2: Đối chiếu nhiệm vụ và thay đổi hợp lệ
+### Step 2: Reconcile against duties and legitimate changes
 
-Tra cứu chủ sở hữu, baseline và quyền dự kiến. Đối chiếu với triển khai, lịch batch, yêu cầu vận hành hoặc thay đổi đã phê duyệt.
+Look up owner, baseline, and expected permissions. Reconcile against deployments, batch schedules, operational requests, or approved changes.
 
-Một xác nhận “đó là job của chúng tôi” cần được gắn với lần chạy, nguồn và hành động cụ thể. Không chỉ dựa vào việc tên tài khoản nghe quen.
+Confirmation saying “that's our job” must link to a specific run, source, and action. Do not rely solely on an account name sounding familiar.
 
-### Bước 3: Dựng chuỗi hoạt động
+### Step 3: Reconstruct the activity chain
 
-Khi có dữ liệu, liên kết:
+When data is available, link:
 
-1. Bằng chứng workload xác thực.
-2. Sự kiện lấy hoặc cấp credential.
-3. Phiên tại đích.
-4. Hành động đã thực hiện.
-5. Thay đổi quyền hoặc credential mới.
-6. Hoạt động tiếp theo từ cùng thực thể.
+1. Workload authentication proof.
+2. Credential retrieval or issuance events.
+3. Sessions at the target.
+4. Actions performed.
+5. Permission changes or new credentials.
+6. Subsequent activity from the same entity.
 
-Tách điều đã quan sát khỏi suy luận. Ví dụ, có log đọc dữ liệu chưa chứng minh dữ liệu đã rời khỏi hệ thống; cần thêm bằng chứng nếu muốn kết luận về việc đưa dữ liệu ra ngoài.
+Separate observed facts from inferences. For instance, a data read log does not prove data left the system; further evidence is needed to conclude data exfiltration.
 
-### Bước 4: Đánh giá tác động và khả năng tiếp diễn
+### Step 4: Assess impact and ongoing risk
 
-Xác định:
+Determine:
 
-- Tài nguyên và dữ liệu nào đã bị tác động.
-- Hành động thành công hay thất bại.
-- Quyền mới hoặc credential mới nào đã được tạo.
-- Phiên và token nào có thể còn hiệu lực.
-- Workload có thể tiếp tục xin credential mới hay không.
-- Những dịch vụ hợp lệ nào sẽ bị ảnh hưởng nếu chặn danh tính.
+- Which resources and data were impacted.
+- Whether actions succeeded or failed.
+- Whether new permissions or credentials were created.
+- Which sessions and tokens may remain valid.
+- Whether the workload can keep requesting new credentials.
+- Which legitimate services would be affected if the identity is blocked.
 
-Mức ưu tiên nên dựa cả vào khả năng tiếp tục gây tác động, không chỉ mức độ khác thường của sự kiện đầu tiên.
+Priority should factor in ongoing impact capability, not just how unusual the initial event looked.
 
-### Bước 5: Chọn containment theo thẩm quyền đã định nghĩa
+### Step 5: Select containment per defined authority
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Chặn workload bị nghi xâm nhập tiếp tục xin credential.
-- Thu hồi credential hoặc lease liên quan.
-- Xử lý session và token còn tồn tại theo khả năng nền tảng.
-- Cô lập nguồn cụ thể.
-- Hạn chế một quyền hoặc một đích.
-- Chuyển dịch vụ sang workload sạch theo kế hoạch.
-- Rotate bí mật khi phù hợp.
+- Blocking suspected compromised workloads from requesting credentials.
+- Revoking related credentials or leases.
+- Handling active sessions and tokens per platform capabilities.
+- Isolating specific sources.
+- Restricting a specific permission or target.
+- Shifting the service to clean workloads per plan.
+- Rotating secrets when appropriate.
 
-Không mặc định vô hiệu hóa toàn bộ service account với mọi cảnh báo. Một tài khoản có thể là phụ thuộc của dịch vụ quan trọng, trong khi finding chỉ có độ tin cậy thấp.
+Do not disable the entire service account by default for every alert. An account may be a critical service dependency while a finding has only low confidence.
 
-Ngược lại, yêu cầu duy trì dịch vụ không phải lý do để bỏ qua truy cập trái phép đang xảy ra. Cần có người chịu trách nhiệm cân nhắc tác động và quyết định trong phạm vi ứng phó sự cố.
+Conversely, uptime requirements are not a reason to ignore active unauthorized access. An accountable party must weigh impact and decide within incident response authority.
 
-### Bước 6: Bảo quản bằng chứng và kết luận
+### Step 6: Preserve evidence and conclude
 
-Giữ bằng chứng gốc cùng tham chiếu, thời gian, người xử lý và những thao tác đã thực hiện. Hạn chế truy cập nếu log chứa thông tin nhạy cảm.
+Retain original evidence with references, timestamps, handlers, and actions taken. Restrict access if logs contain sensitive info.
 
-Kết quả có thể là:
+Outcomes may be:
 
-- Hoạt động hợp lệ đã được giải thích.
-- Lỗi cấu hình hoặc vi phạm quy trình.
-- Nghi ngờ xâm nhập cần điều tra tiếp.
-- Sự cố đã được xác nhận.
-- Chưa đủ dữ liệu để kết luận.
+- Legitimate activity explained.
+- Misconfiguration or process violation.
+- Suspected compromise needing further investigation.
+- Confirmed incident.
+- Insufficient data to conclude.
 
-“Chưa đủ dữ liệu” không nên được ghi thành “an toàn”. Nó cần chỉ rõ khoảng trống quan sát và ai theo dõi việc bổ sung.
+“Insufficient data” should not be recorded as “safe”. It must highlight observation gaps and who tracks closing them.
 
-## 10. Ba tình huống minh họa
+## 10. Three illustrative scenarios
 
-### 10.1. Đợt triển khai làm xuất hiện nguồn mới
+### 10.1. Deployment rollout introduces a new source
 
-Một service account của dịch vụ thanh toán bắt đầu truy cập từ một nhóm địa chỉ mới. Tần suất xác thực cũng tăng.
+A payment service's service account starts accessing from a new address block. Authentication frequency also rises.
 
-Dữ liệu bổ sung cho thấy một đợt rollout đã tăng số bản sao trong cùng môi trường. Danh tính workload phù hợp, tài nguyên và hành động vẫn nằm trong phạm vi.
+Supplemental data shows a rollout scaled up replicas in the same environment. Workload identity matches, and resources and actions remain in scope.
 
-Cách xử lý:
+Handling:
 
-- Xác minh thời gian và danh sách workload của rollout.
-- Kiểm tra không có thay đổi quyền hoặc đích ngoài phạm vi.
-- Kết luận hoạt động hợp lệ nếu bằng chứng khớp.
-- Cập nhật cách bổ sung ngữ cảnh triển khai hoặc baseline, không tắt toàn bộ quy tắc nguồn mới.
+- Verify rollout timing and workload list.
+- Confirm no out-of-scope permission or target changes occurred.
+- Conclude legitimate activity if evidence matches.
+- Improve deployment context enrichment or baselines, rather than disabling the entire new-source rule.
 
-Điểm học được: nguồn mới là một tín hiệu cần ngữ cảnh, không phải bản án xâm nhập.
+Lesson learned: a new source is a signal needing context, not a verdict of compromise.
 
-### 10.2. Tài khoản báo cáo truy cập tương tác
+### 10.2. Reporting account accesses interactively
 
-Một service account chỉ đọc báo cáo xuất hiện trong một phiên quản trị tương tác từ máy không thuộc phạm vi workload. Sau đó có thao tác sửa quyền thành công.
+A report-read-only service account appears in an interactive admin session from a host outside workload scope. Afterward, a permission modification succeeds.
 
-Ngay cả khi lưu lượng thấp, tổ hợp này cần được ưu tiên vì vi phạm nhiệm vụ và có tác động tới quyền.
+Even at low volume, this combination warrants priority because it violates duty and impacts privileges.
 
-Điều tra cần xác định người hoặc tiến trình tạo phiên, nguồn credential, thay đổi đã áp dụng và những quyền còn tồn tại. Chỉ rotate password chưa đủ nếu quyền mới hoặc phiên cũ vẫn hoạt động.
+Investigation must determine the human or process creating the session, credential source, applied changes, and remaining permissions. Rotating passwords alone is insufficient if new permissions or old sessions remain active.
 
-Điểm học được: ý nghĩa hành động và mức nhạy cảm thường quan trọng hơn số lượng sự kiện.
+Lesson learned: action semantics and sensitivity usually outweigh raw event counts.
 
-### 10.3. Hoạt động xuất hiện sau rotation
+### 10.3. Activity appears after rotation
 
-Hệ thống nhận sự kiện truy cập của một danh tính sau khi credential đã được rotate.
+The system receives access events for an identity after credentials were rotated.
 
-Có ít nhất ba khả năng:
+At least three possibilities exist:
 
-1. Sự kiện cũ được gửi tới muộn.
-2. Credential mới đang được dùng hợp lệ.
-3. Credential cũ, token hoặc session liên quan vẫn có khả năng truy cập.
+1. Old events arrived late.
+2. The new credential is being used legitimately.
+3. The old credential, tokens, or related sessions still retain access.
 
-Cần so sánh thời gian sự kiện, loại xác thực, tham chiếu credential và session. Nếu log không phân biệt được, finding phải giữ trạng thái cần xác minh.
+Compare event timestamps, auth types, credential references, and sessions. If logs cannot distinguish them, the finding must stay in verification-needed status.
 
-Điểm học được: sự liên tục của danh tính không chứng minh sự liên tục của cùng một bí mật.
+Lesson learned: identity continuity does not prove continuity of the same secret.
 
-## 11. Tránh false positive và baseline bị sai lệch
+## 11. Avoiding false positives and skewed baselines
 
-### 11.1. Mùa vụ và thay đổi kiến trúc
+### 11.1. Seasonality and architectural shifts
 
-Chốt sổ, khuyến mại, backup, phục hồi dữ liệu hoặc thay số bản sao đều có thể thay đổi hành vi. Baseline cần tiếp nhận ngữ cảnh đó nhưng không tự học vô điều kiện mọi biến động.
+Period close, promotions, backups, data recovery, or replica scaling all alter behavior. Baselines must incorporate that context without unconditionally learning every fluctuation.
 
-Một thay đổi dài hạn nên có người sở hữu xác nhận và phiên bản baseline mới. Điều này giúp phân biệt “mô hình nghiệp vụ đã đổi” với “hành vi bất thường dần trở nên quen thuộc”.
+Long-term shifts should have owner confirmation and a new baseline version. This distinguishes “business model changed” from “anomalous behavior gradually normalized”.
 
-### 11.2. Hành vi độc hại diễn ra chậm
+### 11.2. Slow-moving malicious behavior
 
-Không phải mọi hoạt động xấu đều tạo đột biến. Một lượng truy cập nhỏ nhưng hướng tới tài nguyên không đúng nhiệm vụ vẫn có thể quan trọng.
+Not all malicious activity creates spikes. Small access volumes aimed at resources outside the account's duty can still be critical.
 
-Vì vậy, kết hợp phát hiện thống kê với quy tắc theo chính sách, quyền và phạm vi tài nguyên. Không để ngưỡng lưu lượng trở thành điều kiện bắt buộc cho mọi cảnh báo.
+Therefore, combine statistical detection with policy, permission, and resource-scope rules. Do not make volume thresholds a mandatory gate for all alerts.
 
-### 11.3. Phản hồi từ người điều tra
+### 11.3. Investigator feedback
 
-Khi đánh dấu một finding là hợp lệ, cần ghi lý do cụ thể:
+When marking a finding legitimate, record the exact reason:
 
-- Thay đổi triển khai đã được xác minh.
-- Sai ánh xạ danh tính.
-- Ngưỡng chưa xét mùa vụ.
-- Dữ liệu trùng hoặc tới muộn.
-- Ngoại lệ đã được phê duyệt.
-- Quy tắc hiểu sai hành động.
+- Verified deployment change.
+- Identity mapping error.
+- Threshold ignored seasonality.
+- Duplicate or late data.
+- Approved exception.
+- Rule misinterpreted action.
 
-Không dùng một nhãn “false positive” duy nhất để tự động mở rộng danh sách cho phép. Mỗi nguyên nhân cần một cách cải thiện khác nhau.
+Do not use a single “false positive” label to automatically widen allowlists. Each root cause requires a different improvement.
 
-### 11.4. Không để hành vi sai tự trở thành baseline
+### 11.4. Do not let improper behavior become the baseline
 
-Nếu tài khoản runtime đã bị cấp quyền quá rộng trong nhiều tháng, lịch sử “không có cảnh báo” không chứng minh cấu hình đó đúng.
+If a runtime account had overly broad permissions for months, a history of “zero alerts” does not prove that config is right.
 
-Kiểm kê quyền và chính sách nghiệp vụ cần là nguồn độc lập để đối chiếu. Baseline lịch sử mô tả điều đã xảy ra; chính sách xác định điều được phép.
+Permission inventories and business policies must serve as independent references. Historical baselines describe what happened; policy defines what is allowed.
 
-## 12. Đo hiệu quả và kiểm chứng phát hiện
+## 12. Measuring effectiveness and verifying detections
 
-Số lượng cảnh báo không phải thước đo duy nhất. Ít cảnh báo có thể do tuning tốt hoặc do nguồn log đã hỏng.
+Alert volume is not the sole metric. Few alerts may reflect good tuning or broken log sources.
 
-| Chỉ số | Ý nghĩa cần đánh giá |
+| Metric | Meaning to evaluate |
 |---|---|
-| Tỷ lệ service account có owner và baseline | Mức sẵn sàng để giải thích hành vi |
-| Phạm vi tài nguyên có audit phù hợp | Khả năng quan sát thực tế |
-| Độ trễ telemetry và phát hiện | Khoảng thời gian từ sự kiện đến finding |
-| Thời gian tới người xử lý | Khả năng điều phối |
-| Tỷ lệ finding có kết luận và bằng chứng | Chất lượng điều tra |
-| Tỷ lệ finding hợp lệ do thiếu ngữ cảnh | Cơ hội cải thiện enrichment |
-| Ngoại lệ quá hạn | Nguy cơ mở rộng phạm vi cho phép ngoài dự kiến |
-| Finding quan trọng được phát hiện qua kiểm thử | Khả năng bắt đúng tình huống cần quan tâm |
-| Các khoảng mất log hoặc sai quy nguồn | Mức tin cậy của kết quả giám sát |
+| % of service accounts with owners and baselines | Readiness to explain behavior |
+| Scope of resources with proper auditing | Actual observability |
+| Telemetry and detection latency | Delay from event to finding |
+| Time to responder | Coordination capability |
+| % of findings with conclusions and evidence | Investigation quality |
+| % of legitimate findings due to missing context | Opportunity to improve enrichment |
+| Overdue exceptions | Risk of unintended allowlist creep |
+| Critical findings caught via testing | Ability to catch scenarios of concern |
+| Log gaps or misattribution incidents | Trustworthiness of monitoring outcomes |
 
-Không thể tính đầy đủ tỷ lệ bỏ sót chỉ từ những cảnh báo đã nhìn thấy. Có thể dùng kiểm thử có kiểm soát, diễn tập hoặc đối chiếu sự cố đã biết để đánh giá thêm khả năng bao phủ.
+Miss rates cannot be computed solely from visible alerts. Controlled testing, drills, or comparing against known incidents can further assess coverage.
 
-### 12.1. Kiểm thử an toàn một quy tắc
+### 12.1. Safely testing a rule
 
-Một kế hoạch kiểm chứng có thể gồm:
+A verification plan may include:
 
-1. Chọn môi trường và identity thử nghiệm được phép.
-2. Xác định một hành vi không điển hình có tác động thấp.
-3. Ghi thời gian và tham chiếu lần thử.
-4. Kiểm tra nguồn tạo đúng sự kiện.
-5. Kiểm tra quy tắc tạo finding với đúng danh tính, đích và lý do.
-6. Kiểm tra người chịu trách nhiệm nhận được thông tin.
-7. Xác nhận bằng chứng không chứa bí mật.
-8. Thu dọn quyền và ngoại lệ của lần thử.
+1. Choose an authorized test environment and identity.
+2. Define a low-impact atypical behavior.
+3. Record timestamp and test reference.
+4. Check source generates the right event.
+5. Check rule creates a finding with the right identity, target, and reason.
+6. Check accountable parties receive notification.
+7. Confirm evidence contains no secrets.
+8. Clean up test permissions and exceptions.
 
-Không cần thực hiện một hành động quản trị nguy hiểm trên production chỉ để chứng minh một pipeline cảnh báo hoạt động. Có thể dùng một tình huống thử được thiết kế riêng hoặc phát lại dữ liệu kiểm thử theo khả năng công cụ.
+You do not need to run dangerous admin actions in production just to prove an alerting pipeline works. Use purposefully designed test cases or replay test data per tool capabilities.
 
-### 12.2. Kiểm chứng hành động tự động riêng biệt
+### 12.2. Verify automated actions separately
 
-Nếu finding có thể kích hoạt tự động thu hồi hoặc cô lập, cần kiểm tra cơ chế đó như một quyết định vận hành riêng:
+If findings can trigger automated revocation or isolation, verify that mechanism as a separate operational decision:
 
-- Điều kiện nào đủ mạnh để kích hoạt.
-- Phạm vi tác động được giới hạn ra sao.
-- Làm gì khi danh tính bị gắn nhầm.
-- Có cơ chế phục hồi và người chịu trách nhiệm không.
-- Bằng chứng nào chứng minh hành động đã được đích thực thi.
+- Which conditions are strong enough to trigger.
+- How blast radius is bounded.
+- What happens when an identity is misattributed.
+- Whether recovery mechanisms and accountable owners exist.
+- What evidence proves the target executed the action.
 
-Việc detector hoạt động đúng không tự chứng minh containment tự động an toàn hoặc đầy đủ.
+A working detector does not prove automated containment is safe or sufficient.
 
-## 13. Danh sách triển khai cho một service account
+## 13. Deployment checklist for a service account
 
-- [ ] Có mã danh tính ổn định, môi trường và chủ sở hữu.
-- [ ] Biết nhiệm vụ, quyền dự kiến và hình thức truy cập được phép.
-- [ ] Có ngữ cảnh workload hoặc job để quy nguồn.
-- [ ] Có log xác thực và hành động cần thiết ở đích nhạy cảm.
-- [ ] Liên kết được với sự kiện PAM hoặc cấp credential khi có.
-- [ ] Phân biệt thời gian sự kiện với thời gian tiếp nhận.
-- [ ] Có baseline theo chính sách và chu kỳ vận hành phù hợp.
-- [ ] Có phát hiện cho nguồn, tài nguyên, quyền và hành vi tương tác ngoài dự kiến.
-- [ ] Có theo dõi vòng đời credential và truy cập còn tồn tại.
-- [ ] Cảnh báo có lý do, bằng chứng, độ tin cậy và người xử lý.
-- [ ] Ngoại lệ có phạm vi, chủ sở hữu và thời hạn.
-- [ ] Có quy trình điều tra, containment và bảo quản bằng chứng.
-- [ ] Có kiểm tra chất lượng telemetry và thử nghiệm phát hiện.
-- [ ] Có cơ chế cập nhật baseline được kiểm soát.
+- [ ] Has stable identity ID, environment, and owner.
+- [ ] Duty, expected permissions, and allowed access modes are known.
+- [ ] Workload or job context exists for attribution.
+- [ ] Necessary auth and action logs exist on sensitive targets.
+- [ ] Linkable to PAM or credential issuance events when present.
+- [ ] Event time distinguished from ingest time.
+- [ ] Policy-aligned and operational-cycle baselines exist.
+- [ ] Detections cover unexpected sources, resources, permissions, and interactive behavior.
+- [ ] Credential lifecycle and residual access are tracked.
+- [ ] Alerts include reason, evidence, confidence, and handler.
+- [ ] Exceptions have scope, owner, and deadline.
+- [ ] Investigation, containment, and evidence-preservation procedures exist.
+- [ ] Telemetry quality checks and detection tests are in place.
+- [ ] Controlled baseline update mechanisms exist.
 
-## 14. Thực hành phân tích
+## 14. Analysis exercise
 
-Một service account chạy tác vụ tổng hợp dữ liệu mỗi đêm. Trong một ngày cuối tháng, số lần đọc tăng mạnh, xuất hiện một nguồn mạng mới và có một sự kiện tạo credential mới cho cùng danh tính.
+A service account runs a nightly data aggregation job. On a month-end day, read counts spike sharply, a new network source appears, and a new credential creation event occurs for the same identity.
 
-Thông tin hiện có:
+Available facts:
 
-- Có lịch chốt sổ đã được phê duyệt.
-- Một cụm xử lý mới vừa được đưa vào sử dụng.
-- Baseline lịch sử chưa bao phủ chốt sổ.
-- Tài khoản được phép đọc dữ liệu nhưng chưa được xác nhận có quyền tự quản trị credential.
-- Chưa có telemetry tiến trình tại nguồn mới.
+- An approved period-close schedule exists.
+- A new processing cluster was just placed into service.
+- Historical baselines do not yet cover period close.
+- The account is allowed to read data, yet is not confirmed to have self-service credential administration rights.
+- Process telemetry is missing on the new source.
 
-Hãy xác định:
+Determine:
 
-1. Tín hiệu nào có thể được giải thích bằng ngữ cảnh nghiệp vụ?
-2. Tín hiệu nào vẫn cần ưu tiên điều tra riêng?
-3. Dữ liệu nào cần bổ sung để quy nguồn?
-4. Có thể kết luận credential mới là hợp lệ chỉ vì có đợt triển khai không?
-5. Nếu cần containment, làm thế nào giới hạn tác động tới batch hợp lệ?
+1. Which signals can be explained by business context?
+2. Which signal still demands separate investigation priority?
+3. What data must be added for attribution?
+4. Can the new credential be concluded legitimate solely because a deployment occurred?
+5. If containment is needed, how do you limit impact on the legitimate batch?
 
-Hướng phân tích:
+Analysis guide:
 
-- Khối lượng tăng và nguồn mới có thể phù hợp chốt sổ cùng thay đổi cụm, nhưng cần đối chiếu lần chạy và danh tính workload thực tế.
-- Sự kiện tạo credential cần được đánh giá theo quyền và nhiệm vụ; lịch chốt sổ không tự giải thích được hành động này.
-- Cần tìm bằng chứng cấp phát, chủ sở hữu cụm, identity của workload, session và kết quả thay đổi.
-- Khi chưa có đủ dữ liệu, giữ rõ mức độ tin cậy và khoảng trống quan sát.
-- Containment có thể tập trung vào credential mới, quyền cấp mới hoặc nguồn cụ thể theo kết quả điều tra, thay vì mặc định dừng toàn bộ tác vụ.
+- Increased volume and new source may fit period close plus cluster changes, yet require reconciling exact run and actual workload identity.
+- Credential creation must be evaluated against permissions and duties; period-close schedules do not explain this action.
+- Seek issuance evidence, cluster owner, workload identity, sessions, and change outcomes.
+- When data is insufficient, state confidence levels and observation gaps clearly.
+- Containment can focus on the new credential, newly granted permissions, or specific sources per investigation outcomes, instead of halting the whole job by default.
 
-## 15. Những điểm cần nhớ
+## 15. Key points to remember
 
-Giám sát atypical usage của service account là quá trình đối chiếu hành vi với danh tính, nhiệm vụ, quyền và ngữ cảnh vận hành.
+Monitoring atypical usage of service accounts is the process of reconciling behavior against identity, duty, permissions, and operational context.
 
-Một mô hình hiệu quả kết hợp **kiểm kê chính xác, telemetry có thể liên kết, baseline theo chính sách và lịch sử, cùng quy trình điều tra có bằng chứng**. Nguồn mới hay lưu lượng tăng chỉ là tín hiệu; hành động vượt nhiệm vụ, thay đổi quyền và đường truy cập ngoài kiểm soát thường cần được xem xét sâu hơn.
+An effective model combines **accurate inventory, linkable telemetry, policy- and history-based baselines, and evidence-backed investigation workflows**. New sources or traffic spikes are only signals; out-of-duty actions, permission changes, and uncontrolled access paths usually warrant deeper scrutiny.
 
-Câu hỏi cuối cùng không chỉ là “tài khoản này có làm điều khác trước không”, mà còn là “điều đó có được phép, được giải thích bằng bằng chứng và đã được xử lý phù hợp với rủi ro hay chưa”.
+The final question is not only “did this account do something different than before”, but also “was it permitted, explained with evidence, and handled appropriately to the risk”.

@@ -1,8 +1,8 @@
-# Header forwarding giữa gateway và service
+# Header forwarding between gateway and service
 
-Trong hệ thống microservice, client thường không gọi thẳng từng API mà đi qua **API gateway** hoặc reverse proxy. Gateway nhận request từ Internet, có thể xác thực access token, chọn route rồi **forward** request cùng một số HTTP header tới service nội bộ. Cách làm này giảm trùng lặp ở lớp biên, nhưng cũng tạo ra một câu hỏi bảo mật: **service phía sau dựa vào đâu để biết header nhận được thực sự là thông tin do gateway đáng tin xác nhận, chứ không phải giá trị client tự khai?**
+In microservice architectures, clients rarely call individual APIs directly; instead, they go through an **API gateway** or reverse proxy. The gateway receives requests from the Internet, may authenticate access tokens, selects a route, and **forwards** the request along with certain HTTP headers to internal services. This reduces duplication at the edge, yet raises a critical security question: **how does the downstream service know that the headers it receives are genuinely attested by a trusted gateway rather than values forged by the client?**
 
-Giả sử frontend gửi:
+Suppose the frontend sends:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -12,72 +12,72 @@ X-User-Id: admin
 X-User-Roles: SUPER_ADMIN
 ```
 
-Hai header `X-User-Id` và `X-User-Roles` **không đáng tin chỉ vì chúng xuất hiện trong request**. Client có thể tự đặt chúng. Nếu gateway chuyển nguyên các header đó xuống `orders-service` và backend tin chúng để phân quyền, kẻ tấn công có thể cố nâng đặc quyền mà không cần giả mạo chữ ký JWT.
+`X-User-Id` and `X-User-Roles` **are not trustworthy merely because they appear in the request**. Any client can inject them. If the gateway forwards those raw headers down to `orders-service` and the backend relies on them for authorization, an attacker can attempt privilege escalation without ever forging a JWT signature.
 
-Trong chương **Token transport** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học nghiên cứu ranh giới tin cậy **client → gateway → service**, cách bảo vệ khi forward `Authorization` và các header identity/authorization, lựa chọn gateway validation hay backend validation, JWT và opaque access token, token exchange, audience/scope, OAuth 2.0/OIDC, refresh token, mTLS/DPoP, xử lý header giả mạo và phòng chống token bị đánh cắp hoặc phát lại.
+In the **Token transport** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson examines the **client → gateway → service** trust boundary, how to safeguard forwarding of `Authorization` and identity/authorization headers, choosing between gateway validation and backend validation, JWT vs. opaque access tokens, token exchange, audience/scope, OAuth 2.0/OIDC, refresh tokens, mTLS/DPoP, handling spoofed headers, and preventing token theft or replay.
 
-**Nguyên tắc xuyên suốt:** một HTTP header chỉ là dữ liệu trên đường truyền. **Danh tính và quyền** chỉ được tin khi bắt nguồn từ bằng chứng đã được xác minh và được chuyển qua một **kênh có bảo vệ, có xác định bên gửi và bên nhận**.
+**Overarching principle:** an HTTP header is merely data in transit. **Identity and permissions** are trusted only when derived from verified proof and transmitted over a **protected channel with authenticated sender and intended recipient**.
 
-## 1. Header forwarding là gì?
+## 1. What is header forwarding?
 
-**Header forwarding** là việc thành phần trung gian nhận HTTP request và đưa tiếp một số header tới upstream/backend. Một số header giữ chức năng của HTTP, một số mang thông tin truyền vết, và một số có thể chứa credential hay kết quả xác thực.
+**Header forwarding** is when an intermediary receives an HTTP request and passes selected headers along to an upstream/backend. Some headers carry HTTP protocol semantics, some carry distributed tracing, and others carry credentials or authentication outcomes.
 
-| Nhóm header | Ví dụ | Mục đích | Mức độ nhạy cảm |
+| Header Group | Examples | Purpose | Sensitivity |
 | --- | --- | --- | --- |
-| Credential | `Authorization: Bearer ...`, `Cookie` | Chứng minh phiên hoặc quyền truy cập | **Rất cao**; có thể dùng lại credential nếu bị lộ |
-| Identity context tự định nghĩa | `X-User-Id`, `X-User-Roles`, `X-Tenant-Id` | Truyền thông tin người dùng/tenant | **Không đáng tin** nếu do client gửi; chỉ có giá trị khi provenance đã được bảo đảm |
-| Internal identity assertion | `X-Internal-Auth` với assertion được ký | Gateway phát biểu ngữ cảnh đã xác minh cho backend | Cao; phải xác minh issuer, audience, expiry và kênh |
-| Proxy/network metadata | `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` | Địa chỉ IP, scheme, host ban đầu qua proxy | Có thể bị spoof nếu không xây dựng chuỗi proxy tin cậy |
-| Truy vết | `traceparent`, `X-Request-Id` | Correlation request giữa các service | Không phải bằng chứng xác thực; cần giới hạn kích thước/định dạng |
-| HTTP protocol | `Host`, `Content-Length`, `Connection`, `Transfer-Encoding` | Điều khiển định tuyến/khung thông điệp | Cần parser/proxy chuẩn; lỗi chuẩn hóa có thể dẫn tới request smuggling |
+| Credentials | `Authorization: Bearer ...`, `Cookie` | Proves session or access rights | **Very high**; leaked credentials can be reused |
+| Custom identity context | `X-User-Id`, `X-User-Roles`, `X-Tenant-Id` | Passes user/tenant metadata | **Untrusted** if client-supplied; valid only when provenance is guaranteed |
+| Internal identity assertion | `X-Internal-Auth` with signed assertion | Gateway attests verified context to backend | High; must verify issuer, audience, expiry, and channel |
+| Proxy/network metadata | `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` | Original client IP, scheme, and host across proxies | Can be spoofed unless a trusted proxy chain is enforced |
+| Tracing | `traceparent`, `X-Request-Id` | Request correlation across services | Not authentication proof; enforce size/format bounds |
+| HTTP protocol | `Host`, `Content-Length`, `Connection`, `Transfer-Encoding` | Controls routing and message framing | Requires compliant parsers/proxies; normalization bugs cause request smuggling |
 
-Không nên có một quy tắc duy nhất «forward tất cả headers». Gateway cần biết **header nào được client phép gửi**, **header nào phải loại bỏ**, **header nào gateway được phép tạo**, **header nào chỉ được chuyển tới một backend cụ thể**.
+Never adopt a blanket rule to "forward all headers." The gateway must define **which headers clients may send**, **which headers must be stripped**, **which headers only the gateway may mint**, and **which headers may reach only a specific backend**.
 
-### 1.1. Hai trạng thái khác nhau: "đã có header" và "đã xác minh danh tính"
+### 1.1. Two distinct states: "header present" vs. "identity verified"
 
-Ví dụ:
+Example:
 
 ```text
-Client gửi:       X-User-Id: alice
-Gateway thấy:     X-User-Id: alice
-Service nhận:     X-User-Id: alice
+Client sends:       X-User-Id: alice
+Gateway sees:       X-User-Id: alice
+Service receives:   X-User-Id: alice
 ```
 
-Không có bước nào trong chuỗi trên chứng minh **Alice** thật sự là chủ thể. Trái lại:
+Nothing in that chain proves **Alice** is actually the caller. By contrast:
 
 ```text
-Client gửi access token
+Client sends access token
     |
     v
-Gateway xác minh chữ ký/issuer/audience/type/expiry
+Gateway verifies signature/issuer/audience/type/expiry
     |
     v
-Gateway suy ra sub=user-123 từ claims đã xác minh
+Gateway derives sub=user-123 from verified claims
     |
     v
-Gateway gửi assertion được ký, dành cho orders-service
+Gateway sends signed assertion targeting orders-service
     |
     v
-Service xác minh assertion và kiểm quyền trên Order 42
+Service verifies assertion and checks permission on Order 42
 ```
 
-Trong mô hình thứ hai, giá trị `sub` có **nguồn gốc xác minh được**, và service biết assertion dành cho chính nó. Đây mới là nền tảng để cân nhắc giao trách nhiệm authentication cho gateway.
+In the second model, `sub` has **verifiable provenance**, and the service knows the assertion was issued specifically for it. Only then does delegating external authentication to the gateway have a solid foundation.
 
-## 2. Ba mô hình chuyển tiếp token và identity context
+## 2. Three models for forwarding tokens and identity context
 
-Không có một mô hình tốt nhất cho mọi hệ thống; phải chọn rõ cách gateway và backend chia sẻ trách nhiệm.
+No single model fits every system; clearly define how the gateway and backend divide responsibilities.
 
-| Mô hình | Gateway làm gì? | Service làm gì? | Điểm cần bảo vệ |
+| Model | What does the gateway do? | What does the service do? | What must be protected? |
 | --- | --- | --- | --- |
-| **A. Token pass-through** | Định tuyến, có thể pre-validate, forward access token gốc | **Tự xác minh access token** và phân quyền | Không chuyển token sai audience; bảo vệ bearer token trên từng hop |
-| **B. Gateway validation + internal assertion** | Xác minh token ngoài, phát assertion ngắn hạn dành cho backend | Xác minh assertion, trust gateway và kiểm quyền nghiệp vụ | Chống header spoofing, bảo vệ khóa/kênh, giới hạn audience/TTL |
-| **C. Token exchange / delegation** | Đổi token ngoài lấy token mới cho service đích qua AS | Xác minh **token mới** như resource server | AS kiểm soát audience, scope, actor/delegation và grant |
+| **A. Token pass-through** | Routes, optionally pre-validates, forwards original access token | **Independently validates access token** and authorizes | Never forward tokens to wrong audience; secure bearer tokens on every hop |
+| **B. Gateway validation + internal assertion** | Validates external token, issues short-lived assertion for backend | Verifies assertion, trusts gateway, checks business permissions | Block header spoofing, protect keys/channel, restrict audience/TTL |
+| **C. Token exchange / delegation** | Exchanges external token for a target-service token via AS | Validates **new token** as a resource server | AS governs audience, scope, actor/delegation, and grant |
 
-Một hệ thống có thể dùng nhiều mô hình theo từng route, nhưng **không nên trộn tùy tiện**. Ví dụ, cùng endpoint vừa chấp nhận `Authorization` gốc vừa tin `X-User-Roles` tự khai sẽ rất khó xác định nguồn quyền có thẩm quyền.
+A system may use different models per route, yet **never mix them haphazardly**. For example, an endpoint accepting both raw `Authorization` and unverified `X-User-Roles` makes it unclear which source is authoritative.
 
-### 2.1. Mô hình A: forward access token gốc
+### 2.1. Model A: forwarding the original access token
 
-Luồng:
+Flow:
 
 ```mermaid
 sequenceDiagram
@@ -87,25 +87,25 @@ sequenceDiagram
     participant S as orders-service
 
     U->>G: GET /orders/42 + Bearer access token
-    G->>G: Áp dụng route, filter headers, giới hạn request
-    Note over G: Có thể pre-validate theo policy
-    G->>S: GET /orders/42 + Bearer access token (đúng route)
-    S->>AS: Introspection nếu token opaque
-    AS-->>S: Trạng thái và metadata theo contract
-    S->>S: Xác minh token, aud, scope, tenant, owner
-    S-->>G: 200 hoặc lỗi xác thực/phân quyền
+    G->>G: Apply routing, header filtering, request limits
+    Note over G: Optional pre-validation per policy
+    G->>S: GET /orders/42 + Bearer access token (exact route)
+    S->>AS: Introspection if token is opaque
+    AS-->>S: Status and metadata per contract
+    S->>S: Verify token, aud, scope, tenant, owner
+    S-->>G: 200 or auth/authz error
     G-->>U: Response
 ```
 
-Với **JWT access token**, `orders-service` thường xác minh chữ ký/issuer/audience và các claim bằng khóa tin cậy mà không cần introspection trên mỗi request. Với **opaque access token**, nó có thể hỏi AS qua introspection và kiểm tra resource binding.
+For a **JWT access token**, `orders-service` typically verifies signature/issuer/audience and claims using trusted keys without per-request introspection. For an **opaque access token**, it queries the AS via introspection and verifies resource binding.
 
-**Chỉ forward token nếu nó đúng đối tượng nhận theo hợp đồng.** Nếu JWT có `aud=api-gateway` nhưng backend là `orders-service`, backend không được tự chấp nhận token chỉ vì gateway đã nhìn thấy nó. Cần quy định liệu gateway và backend là **một logical resource** có audience chung, hay phải sử dụng mô hình assertion/token exchange để chuyển tiếp qua ranh giới.
+**Forward a token only if it matches the intended recipient per contract.** If a JWT has `aud=api-gateway` while the backend is `orders-service`, the backend must not accept it merely because it arrived via the gateway. Decide explicitly whether gateway and backend share **one logical resource** audience, or whether boundary crossing requires assertions or token exchange.
 
-**Ưu điểm:** service chủ động kiểm tra token và ít phụ thuộc vào một header identity do gateway khai. **Đánh đổi:** bearer token gốc đi sâu hơn vào mạng nội bộ và có thêm nơi phải bảo vệ trước log, leak, replay.
+**Advantage:** services validate tokens independently without relying on gateway-emitted identity headers. **Trade-off:** the original bearer token travels deeper into the internal network, creating more hops to protect from logging, leakage, and replay.
 
-### 2.2. Mô hình B: gateway xác minh rồi gửi internal assertion
+### 2.2. Model B: gateway validates and sends an internal assertion
 
-Luồng:
+Flow:
 
 ```mermaid
 sequenceDiagram
@@ -114,19 +114,19 @@ sequenceDiagram
     participant S as orders-service
 
     C->>G: Authorization: Bearer <external-access-token>
-    G->>G: Xác minh issuer, audience, type, expiry, policy
-    G->>G: Bỏ headers identity do client gửi
-    G->>G: Phát signed assertion aud=orders-service, TTL ngắn
-    G->>S: X-Internal-Auth: <signed-assertion> qua kênh bảo vệ
-    S->>S: Xác thực gateway; kiểm chữ ký/iss/aud/exp của assertion
-    S->>S: Kiểm scope/tenant/owner và trạng thái Order
+    G->>G: Verify issuer, audience, type, expiry, policy
+    G->>G: Drop caller-supplied identity headers
+    G->>G: Mint signed assertion aud=orders-service, short TTL
+    G->>S: X-Internal-Auth: <signed-assertion> over protected channel
+    S->>S: Authenticate gateway; verify assertion sig/iss/aud/exp
+    S->>S: Check scope/tenant/owner and Order state
     S-->>G: Response
     G-->>C: Response
 ```
 
-Internal assertion có thể là JWT ký bởi gateway hoặc issuer nội bộ đáng tin, **nhưng không nên mặc nhiên coi nó là OAuth access token chuẩn**. Đó là một loại credential nội bộ có profile, bên nhận, mục đích và khóa tin cậy được định nghĩa riêng.
+An internal assertion may be a JWT signed by the gateway or a trusted internal issuer, **yet should not be conflated with a standard OAuth access token**. It is an internal credential with its own defined profile, audience, purpose, and trust keys.
 
-Ví dụ **payload minh họa** cho assertion nội bộ, chưa được ký:
+Illustrative **unsigned payload** for an internal assertion:
 
 ```json
 {
@@ -142,119 +142,119 @@ Ví dụ **payload minh họa** cho assertion nội bộ, chưa được ký:
 }
 ```
 
-Các claim `granted_scopes` và `tenant_id` ở đây là **claim nội bộ do hệ thống định nghĩa**. Service phải biết chính xác claim nào được phép tin, ý nghĩa và cách xác minh. `jti` có thể hỗ trợ truy vết hoặc chính sách chống replay **nếu được thực thi bằng cơ chế trạng thái**, không tự làm assertion one-time.
+Claims like `granted_scopes` and `tenant_id` here are **system-defined internal claims**. The service must know precisely which claims are trusted, their semantics, and how to validate them. `jti` can support tracing or replay prevention **only if backed by stateful tracking**; it does not make an assertion single-use on its own.
 
-Điều kiện tối thiểu:
+Minimum requirements:
 
-- Gateway **không** copy các header như `X-User-Id`, `X-User-Roles` từ request ngoài rồi coi đó là dữ liệu đáng tin.
-- Gateway phát assertion từ **claims/token/session đã kiểm chứng**, với audience **đúng service đích**, thời hạn ngắn và tập quyền giới hạn.
-- Service biết trước **issuer/khóa** được tin cậy, giới hạn loại assertion, kiểm `iss`, `aud`, `exp`/`nbf`, chữ ký và những ràng buộc khác.
-- Kết nối gateway → service được bảo vệ bằng TLS/mTLS hoặc cơ chế nhận dạng service-to-service có mức bảo đảm tương đương; **không có đường vào trực tiếp** cho client giả mạo gateway.
-- Backend vẫn kiểm tra **authorization trên đối tượng** và không chỉ tin một trường `is_admin=true` tổng quát.
+- The gateway **never** copies headers like `X-User-Id` or `X-User-Roles` from external requests as trusted data.
+- The gateway mints assertions strictly from **verified claims/tokens/sessions**, scoped to the **exact target service** audience, short lifetime, and minimal permissions.
+- The service pins trusted **issuers/keys**, restricts assertion types, and checks `iss`, `aud`, `exp`/`nbf`, signature, and remaining constraints.
+- The gateway → service connection is protected via TLS/mTLS or equivalent service-to-service authentication; **no direct path exists** for clients to impersonate the gateway.
+- The backend still enforces **object-level authorization** rather than trusting a generic `is_admin=true` flag alone.
 
-Nếu chỉ dùng header thuần `X-Authenticated-User: user-123` mà **không ký**, độ tin cậy phụ thuộc hoàn toàn vào việc đảm bảo request **chỉ có thể đến từ gateway đã xác thực** và tất cả proxy trung gian thực thi quy tắc lọc/sinh lại header. Đây là mô hình có thể tồn tại trong mạng quản lý chặt nhưng có rủi ro cấu hình cao; assertion được ký và audience-bound giúp thu hẹp rủi ro hơn.
+Using an unsigned header like `X-Authenticated-User: user-123` relies entirely on guaranteeing requests **can originate only from the authenticated gateway** and every intermediate proxy strips/regenerates headers cleanly. While viable in tightly controlled networks, it carries higher configuration risk; signed, audience-bound assertions narrow that exposure.
 
-### 2.3. Mô hình C: token exchange cho service đích
+### 2.3. Model C: token exchange for the target service
 
-Trong OAuth 2.0, cơ chế **Token Exchange** (RFC 8693) có thể cho phép một thành phần nhận token đầu vào và xin **token mới** phù hợp với resource server đích, theo chính sách AS.
+In OAuth 2.0, **Token Exchange** (RFC 8693) allows a component to present an input token and request a **new token** scoped for the target resource server under AS policy.
 
 ```text
-Token client → gateway:
+Client → gateway token:
     iss=https://auth.example.test
     aud=public-api
     scope=orders:read
 
-Gateway trao đổi token với AS theo grant/ủy quyền được phép.
+Gateway exchanges token with AS under permitted grant/delegation.
 
-Token gateway → orders-service:
+Gateway → orders-service token:
     iss=https://auth.example.test
     aud=orders-service
     scope=orders:read
-    actor/delegation: theo profile và chính sách AS
+    actor/delegation: per profile and AS policy
 ```
 
-**Không tự đổi claim `aud` hoặc `scope` bằng cách sửa payload JWT**. AS là bên quyết định client/gateway có được đổi token và được xin scope/resource nào. Token đầu ra không được mở rộng quyền trái grant/delegation. Nếu gateway chỉ hành động với quyền của chính service, `client_credentials` có thể phù hợp hơn on-behalf-of; khi đó **service principal không tự động là user**.
+**Never alter `aud` or `scope` by tampering with a JWT payload.** The AS decides whether the client/gateway may exchange tokens and which scopes/resources are granted. Output tokens must not escalate permissions beyond the grant/delegation. If the gateway acts solely under its own service authority, `client_credentials` may fit better than on-behalf-of; in that case, **the service principal does not automatically represent a user**.
 
-## 3. Quy tắc vàng: strip rồi mới set các header identity nội bộ
+## 3. Golden rule: strip first, then set internal identity headers
 
-Một lỗi rất phổ biến:
+A classic vulnerability:
 
 ```text
-Gateway nhận từ client:
+Gateway receives from client:
   X-User-Id: attacker
   X-User-Roles: ADMIN
 
-Gateway định thêm:
+Gateway appends:
   X-User-Id: user-123
   X-User-Roles: USER
 
-Service nhận header trùng tên và parser chọn bản đầu:
+Service sees duplicate headers and parser picks the first value:
   X-User-Id: attacker
   X-User-Roles: ADMIN
 ```
 
-Ngay cả khi gateway «có ghi đè», hành vi của thư viện HTTP khi thấy **duplicate header**, gộp bằng dấu phẩy hoặc chọn giá trị đầu/cuối có thể khác nhau. **Không để giá trị không đáng tin cùng tồn tại** với giá trị do gateway xác nhận.
+Even when a gateway "overwrites" headers, HTTP libraries vary in how they handle **duplicate headers**, comma-joining, or first-vs-last selection. **Never let untrusted values coexist** alongside gateway-attested values.
 
-### 3.1. Quy trình an toàn cho request inbound
+### 3.1. Safe inbound request pipeline
 
-1. **Từ chối request mơ hồ**: header credential trùng, cú pháp không hợp lệ, kích thước quá lớn, conflict parser hoặc framing HTTP đáng ngờ.
-2. **Chuẩn hóa tên header theo HTTP** (tên header không phân biệt chữ hoa/chữ thường), xử lý biến thể/gạch dưới theo proxy/framework và chặn alias có thể bị diễn giải cùng nghĩa.
-3. **Loại bỏ toàn bộ header identity/authorization nội bộ do client gửi**, kể cả các biến thể như `X-Authenticated-User`, `X-Internal-Auth`, `X-User-Id`, `X-User-Roles`, `X-Tenant-Id`.
-4. **Xác thực request/token bên ngoài** theo route và cơ chế đã chọn.
-5. **Tạo mới** assertion hoặc metadata nội bộ từ nguồn được xác minh; đưa vào request outbound theo **allowlist**.
-6. **Gửi qua kênh gateway → service được bảo vệ**, chỉ tới backend đã cấu hình tương ứng.
-7. Backend **xác minh nguồn** của identity context (assertion đã ký hoặc gateway identity được chứng thực) và thực thi quyền nghiệp vụ.
+1. **Reject ambiguous requests**: duplicate credential headers, invalid syntax, oversized headers, parser conflicts, or suspicious HTTP framing.
+2. **Normalize header names per HTTP** (header names are case-insensitive), handle underscore/dash quirks across proxies/frameworks, and block aliases that could be interpreted equivalently.
+3. **Strip all client-supplied internal identity/authorization headers**, including variants such as `X-Authenticated-User`, `X-Internal-Auth`, `X-User-Id`, `X-User-Roles`, and `X-Tenant-Id`.
+4. **Authenticate the external request/token** according to route and chosen model.
+5. **Create fresh** internal assertions or metadata solely from verified context; populate outbound requests strictly via an **allowlist**.
+6. **Transmit over a protected gateway → service channel**, targeting only configured backends.
+7. The backend **verifies the provenance** of the identity context (signed assertion or authenticated gateway identity) and enforces business authorization.
 
 ```mermaid
 flowchart TD
-    A["Client gửi request tới gateway"] --> B{"Header có duplicate/ambiguous/invalid?"}
-    B -->|Có| REJECT["Từ chối request"]
-    B -->|Không| C["Strip X-Internal-*, X-User-*, header identity client tự khai"]
-    C --> D{"External token/session hợp lệ?"}
-    D -->|Không| REJECT
-    D -->|Có| E{"Route và audience/resource được phép?"}
-    E -->|Không| REJECT
-    E -->|Có| F["Tạo outbound headers từ verified context"]
-    F --> G["Gateway xác thực tới service qua mTLS/mesh"]
-    G --> H{"Backend xác minh assertion/gateway identity?"}
-    H -->|Không| REJECT
-    H -->|Có| I["Backend kiểm action, scope, tenant, owner"]
-    I --> J{"Policy đạt?"}
-    J -->|Không| DENY["403/deny"]
-    J -->|Có| OK["Xử lý request"]
+    A["Client sends request to gateway"] --> B{"Duplicate/ambiguous/invalid headers?"}
+    B -->|Yes| REJECT["Reject request"]
+    B -->|No| C["Strip X-Internal-*, X-User-*, client-supplied identity headers"]
+    C --> D{"External token/session valid?"}
+    D -->|No| REJECT
+    D -->|Yes| E{"Route and audience/resource allowed?"}
+    E -->|No| REJECT
+    E -->|Yes| F["Build outbound headers from verified context"]
+    F --> G["Gateway authenticates to service via mTLS/mesh"]
+    G --> H{"Backend verifies assertion/gateway identity?"}
+    H -->|No| REJECT
+    H -->|Yes| I["Backend checks action, scope, tenant, owner"]
+    I --> J{"Policy satisfied?"}
+    J -->|No| DENY["403/deny"]
+    J -->|Yes| OK["Process request"]
 ```
 
-**Bẫy cấu hình:** nếu gateway chỉ strip `X-Internal-Auth` nhưng service lại tin `X-Auth-User` hoặc `X-Forwarded-User`, attacker có thể đổi sang tên header còn sót. Cần có một **schema duy nhất và documented** cho mọi metadata nội bộ; tránh sinh nhiều tên đồng nghĩa không được lọc đồng nhất.
+**Configuration trap:** if the gateway strips `X-Internal-Auth` while the service trusts `X-Auth-User` or `X-Forwarded-User`, an attacker simply switches to the unstripped header name. Maintain a **single documented schema** for all internal metadata; avoid proliferating synonyms that are filtered inconsistently.
 
-### 3.2. Không dùng `append` khi cần `replace`
+### 3.2. Never use `append` where `replace` is required
 
-Khi tạo header đã được xác minh, gateway nên dùng thao tác kiểu **set/replace** sau khi loại bỏ giá trị inbound, không phải append:
+When emitting verified headers, the gateway must **set/replace** after stripping inbound values, never append:
 
 ```java
-// Pseudocode: outbound chỉ chứa headers đã được allowlist.
+// Pseudocode: outbound request contains only allowlisted headers.
 outboundHeaders.remove("X-Internal-Auth");
 outboundHeaders.set("X-Internal-Auth", signedInternalAssertion);
 ```
 
-Không giả định request HTTP không phân biệt hoa/thường nhưng framework map lại giữ nhiều bản sao thành các key khác nhau; hãy dùng thư viện header chuẩn và kiểm tra test với `x-internal-auth`, `X-INTERNAL-AUTH`, nhiều giá trị cùng tên, dấu phẩy và biến thể proxy normalization.
+Although HTTP header names are case-insensitive, never assume framework header maps won't store different-cased keys as separate entries; use standard header abstractions and test with `x-internal-auth`, `X-INTERNAL-AUTH`, multi-valued headers, commas, and proxy normalization variants.
 
-## 4. Forward `Authorization`: giữ nguyên hay bỏ?
+## 4. Forwarding `Authorization`: keep or strip?
 
-`Authorization` là credential quan trọng. Không có quy tắc «luôn forward» hoặc «luôn strip» phù hợp mọi kiến trúc. **Phải chọn theo route và mô hình trust**.
+`Authorization` is a high-value credential. Neither "always forward" nor "always strip" fits every architecture. **Choose explicitly per route and trust model.**
 
-| Mục đích route | Xử lý header `Authorization` bên ngoài | Backend dựa vào điều gì? |
+| Route Purpose | Handling of External `Authorization` Header | What Does the Backend Rely On? |
 | --- | --- | --- |
-| **Token pass-through tới đúng RS** | Forward access token nếu RS là audience được phép và không có leak qua route khác | Backend tự validate access token đầy đủ |
-| **Gateway authentication, internal assertion** | **Không forward bearer token gốc** trừ khi có nhu cầu được xét duyệt riêng | Backend xác minh internal assertion/kênh trusted gateway |
-| **Token exchange** | Thay bằng **token mới đúng audience**, không đưa token ngoài xuống backend | Backend validate token do AS phát cho chính nó |
-| **Public/anonymous endpoint** | Thường bỏ credential nếu endpoint không cần, tránh chuyển tiếp vô ích | Backend áp dụng policy anonymous, không tự tin header ngoài |
-| **OAuth token endpoint ở AS** | Chỉ chuyển request tới đúng AS theo contract; bảo vệ client authentication | AS xác thực client và kiểm grant; không leak credential sang service khác |
+| **Token pass-through to intended RS** | Forward access token if RS is an allowed audience and no other routes leak it | Backend validates access token in full |
+| **Gateway authentication, internal assertion** | **Do not forward original bearer token** unless explicitly justified and reviewed | Backend verifies internal assertion / trusted gateway channel |
+| **Token exchange** | Replace with **new audience-scoped token**, never pass external token downstream | Backend validates AS-issued token targeting itself |
+| **Public/anonymous endpoint** | Typically strip credential if unnecessary, avoiding pointless exposure | Backend enforces anonymous policy without trusting external headers |
+| **OAuth token endpoint at AS** | Route strictly to the AS per contract; protect client authentication | AS authenticates client and checks grant; never leak credentials to other services |
 
-Không forward refresh token của người dùng tới API nghiệp vụ. Refresh token được gửi tới **AS/token endpoint**, không tới resource server để đọc/ghi dữ liệu. Tương tự, **ID token OIDC** dùng tại client/Relying Party; gateway hoặc backend không nên chấp nhận ID token như OAuth access token chỉ vì chữ ký và issuer hợp lệ.
+Never forward user refresh tokens to business APIs. Refresh tokens go to the **AS/token endpoint**, never to resource servers for reading/writing data. Likewise, **OIDC ID tokens** are for the client/Relying Party; neither gateways nor backends should accept ID tokens as OAuth access tokens merely because signature and issuer are valid.
 
-### 4.1. Audience và issuer không được bỏ qua khi qua gateway
+### 4.1. Audience and issuer cannot be skipped behind a gateway
 
-Nếu token ngoài chứa:
+If an external token contains:
 
 ```json
 {
@@ -266,21 +266,21 @@ Nếu token ngoài chứa:
 }
 ```
 
-thì route tới `orders-service` **không được phép chấp nhận token này** chỉ vì `iss` cùng AS. Gateway cần route policy phù hợp, và RS nào tự validate cũng phải kiểm audience của **chính mình**. Một gateway nhận request bằng token hợp lệ cho thanh toán **không thể tự biến** nó thành token gọi quản lý đơn hàng.
+a route to `orders-service` **must not accept this token** merely because `iss` is the same AS. The gateway needs matching route policies, and any self-validating RS must enforce **its own** audience. A gateway accepting a valid payment token **cannot silently turn it** into a token for managing orders.
 
-Ngay cả khi `scope` có chuỗi `orders:read`, cũng không thay được `aud`. **Issuer** trả lời *ai phát hành*, **audience** trả lời *token dành cho ai*, **scope** trả lời *phạm vi thao tác nào*; backend còn phải kiểm quyền chủ sở hữu/tenant.
+Even if `scope` included `orders:read`, it cannot override `aud`. **Issuer** answers *who issued it*, **audience** answers *who it is intended for*, and **scope** answers *what operations are permitted*; the backend must still verify ownership and tenant.
 
-### 4.2. Redirect, retry và chuyển route có thể làm lộ bearer token
+### 4.2. Redirects, retries, and rerouting can leak bearer tokens
 
-Gateway/proxy phải tránh chuyển `Authorization` hoặc `Cookie` sang một host khác do redirect/upstream tự chỉ định. Nếu backend trả `302 Location: https://evil.example.net`, gateway **không nên tự theo redirect rồi forward credential** ngoài cấu hình tin cậy.
+Gateways and proxies must avoid forwarding `Authorization` or `Cookie` to another host specified dynamically by a redirect or upstream. If a backend responds `302 Location: https://evil.example.net`, the gateway **must not follow the redirect and send credentials** outside trusted configuration.
 
-Với retry, token có thể xuất hiện trên nhiều lần gọi upstream; cần đảm bảo **idempotency** của thao tác, giới hạn retry và bảo vệ credential mỗi lần. Request retry tới route khác hoặc service fallback không được vô tình mang bearer token của audience ban đầu.
+With retries, tokens may be transmitted across multiple upstream attempts; ensure operation **idempotency**, bound retries, and protect credentials on each attempt. Retrying onto a fallback route or alternate service must never leak a bearer token intended for the original audience.
 
-Không đặt raw access token trong URL, query string, log, error message, trace/span attribute hoặc diagnostic dump. Nếu cần correlation, dùng định danh request và fingerprint không đảo ngược theo chính sách thay vì in token.
+Never place raw access tokens in URLs, query strings, logs, error messages, trace/span attributes, or diagnostic dumps. For correlation, use request IDs and policy-compliant one-way fingerprints instead of logging tokens.
 
-## 5. Proxy metadata: `Forwarded` và `X-Forwarded-*` không phải bằng chứng identity
+## 5. Proxy metadata: `Forwarded` and `X-Forwarded-*` are not identity proof
 
-Ví dụ ingress thường nhận:
+Ingresses commonly receive:
 
 ```http
 Forwarded: for=203.0.113.10;proto=https;host=api.example.test
@@ -289,106 +289,106 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.test
 ```
 
-Các giá trị này phục vụ **xác định địa chỉ client, scheme/host gốc** khi request đi qua proxy, nhưng client ở Internet có thể **tự gửi header cùng tên**. Chúng **không chứng minh** request xuất phát từ một IP đáng tin, sử dụng HTTPS bên ngoài hay là người dùng được xác thực.
+These fields help determine the **client IP and original scheme/host** across proxies, yet internet clients can **send the exact same headers**. They **do not prove** the request came from a trusted IP, arrived over external HTTPS, or represents an authenticated user.
 
-### 5.1. Thiết lập trust chain cho proxy
+### 5.1. Establishing a proxy trust chain
 
-Các bước khuyến nghị:
+Recommended steps:
 
-1. Xác định ingress/reverse proxy nào được phép nhận traffic từ Internet.
-2. Tại trust boundary ngoài cùng, **xóa hoặc chuẩn hóa header forwarding do client tự gửi** theo policy.
-3. Proxy đáng tin tạo/thêm thông tin dựa trên **kết nối thực sự nhìn thấy**, không dựa vào giá trị client khai.
-4. Backend chỉ đọc `Forwarded`/`X-Forwarded-*` khi request đến từ **proxy chain được định danh và cho phép**.
-5. Giới hạn số hop và thiết lập quy tắc parser đáng tin cho danh sách IP; không đơn giản lấy IP đầu tiên trong `X-Forwarded-For` do request khai.
+1. Identify which ingresses/reverse proxies are permitted to receive external internet traffic.
+2. At the outermost trust boundary, **strip or normalize client-supplied forwarding headers** per policy.
+3. Trusted proxies append/set metadata based on the **actual observed network connection**, never client claims.
+4. Backends read `Forwarded`/`X-Forwarded-*` only when traffic arrives from an **identified, permitted proxy chain**.
+5. Bound hop counts and use strict IP-list parsing rules; never naively trust the first IP in a client-supplied `X-Forwarded-For` header.
 
-Nếu ứng dụng sử dụng `X-Forwarded-Proto` để xác định cookie `Secure` hay tạo redirect URI OAuth, sai cấu hình có thể gây cookie không an toàn, redirect sai hoặc lỗi callback. **X-Forwarded-Host/Proto không phải nguồn cấu hình issuer/audience được tin**: expected issuer và expected audience vẫn nên tới từ cấu hình backend/AS–RS.
+If an app uses `X-Forwarded-Proto` to set `Secure` cookies or build OAuth redirect URIs, misconfiguration causes insecure cookies, wrong redirects, or callback failures. **`X-Forwarded-Host`/`Proto` are never trusted sources for issuer/audience config**: expected issuer and audience must come from backend/AS–RS configuration.
 
-### 5.2. Header mang IP không phải authorization
+### 5.2. Client IP headers are not authorization
 
-Ngay cả một IP client được xác định đúng cũng không tự chứng minh người dùng có quyền đọc hóa đơn. NAT, VPN, proxy và mạng nội bộ thay đổi ý nghĩa IP theo thời gian. Có thể sử dụng IP làm một **tín hiệu rủi ro** trong chính sách, nhưng không thay token validation, scope và quyền tài nguyên.
+Even a reliably determined client IP does not prove a user may read an invoice. NAT, VPNs, proxies, and corporate networks shift IP meanings over time. IP can serve as a **risk signal** in policy, never a substitute for token validation, scope, and resource permissions.
 
-## 6. TLS termination, mTLS và "tin gateway" nghĩa là gì?
+## 6. TLS termination, mTLS, and what "trusting the gateway" means
 
-**TLS termination** thường xảy ra tại gateway: client kết nối HTTPS tới gateway, gateway giải mã request rồi mở một kết nối mới tới backend. Tại đó có **hai trust boundaries**:
+**TLS termination** typically happens at the gateway: clients connect via HTTPS to the gateway, which decrypts traffic and opens a new connection to the backend. This creates **two trust boundaries**:
 
 ```text
 Client --HTTPS--> Gateway --TLS/mTLS/mesh--> Service
                    ^                          ^
                    |                          |
-            xác minh external token    xác minh gateway/service
+         verifies external token    verifies gateway/service
 ```
 
-HTTPS ở kết nối đầu **không tự đảm bảo** kết nối gateway → service an toàn, và không ngăn một ứng dụng khác trong mạng nội bộ gọi trực tiếp tới service nếu firewall/mesh cho phép.
+HTTPS on the first leg **does not secure** the gateway → service leg, nor does it block another internal workload from calling the service directly if firewalls/mesh allow it.
 
-### 6.1. Chỉ dùng "mạng nội bộ" đã đủ chưa?
+### 6.1. Is "internal network" alone enough?
 
-**Chưa đủ** như một giả định chung. Mạng riêng có thể chứa workload bị chiếm, service không được quản lý, hoặc cổng backend vô tình bị public. Nếu backend chỉ kiểm `X-User-Roles: ADMIN` và giả định «request nội bộ chắc chắn từ gateway», một service nội bộ bị compromise có thể gửi header giả.
+**Not as a general assumption.** Private networks can harbor compromised workloads, unmanaged services, or accidentally exposed backend ports. If a backend trusts `X-User-Roles: ADMIN` assuming "internal requests must come from the gateway," any compromised internal service can forge admin headers.
 
-Cần biện pháp nhận dạng bên gọi như **mTLS service identity**, service mesh authentication/authorization, network policy, firewall, cùng giới hạn service nào được gọi route nào. Một kênh mTLS chỉ chứng minh danh tính peer theo PKI đã cấu hình; backend vẫn phải biết **peer nào được phép phát identity assertion**.
+Enforce caller authentication such as **mTLS service identity**, service mesh authentication/authorization, network policies, and firewalls restricting which services may call which routes. An mTLS channel only proves peer identity per configured PKI; the backend must still verify **which peers are authorized to issue identity assertions**.
 
-### 6.2. Header chứa chứng chỉ client có tin được không?
+### 6.2. Can certificate headers be trusted?
 
-Khi mTLS từ client bên ngoài kết thúc tại gateway, backend **không trực tiếp nhìn thấy** certificate gốc. Header như `X-Client-Cert` hoặc `X-Forwarded-Client-Cert` có thể truyền metadata, nhưng **không tự là chứng cứ TLS**. Nếu client hoặc workload khác được phép tự gửi header này, backend có thể bị giả mạo danh tính.
+When external client mTLS terminates at the gateway, the backend **does not directly see** the original certificate. Headers like `X-Client-Cert` or `X-Forwarded-Client-Cert` carry metadata, yet **are not TLS proof on their own**. If clients or other workloads can inject those headers, backends can be impersonated.
 
-Nếu cần truyền identity của mTLS client, gateway phải:
+If mTLS client identity must be passed downstream, the gateway must:
 
-- Xác minh chứng chỉ trên kết nối ngoài.
-- Loại bỏ header certificate do client tự đặt và chỉ tạo lại từ TLS state đáng tin.
-- Chuyển qua kết nối gateway → service đã xác thực, hoặc gói kết quả vào **signed assertion** có audience và thời hạn.
-- Service xác thực gateway/nguồn assertion và chỉ chấp nhận định dạng đã thỏa thuận.
+- Verify the certificate on the external connection.
+- Strip client-supplied certificate headers and regenerate metadata solely from trusted TLS state.
+- Transmit over an authenticated gateway → service channel, or wrap the result in a **signed assertion** with explicit audience and short lifetime.
+- Require the service to authenticate the gateway/assertion source and accept only the agreed format.
 
-**Chép nguyên PEM certificate** vào header không chứng minh người gửi **đang sở hữu private key** của certificate đó tại hop backend.
+**Copying a raw PEM certificate** into a header does not prove at the backend hop that the sender **possesses the matching private key**.
 
-## 7. DPoP và sender-constrained token có forward được không?
+## 7. Can DPoP and sender-constrained tokens be forwarded?
 
-OAuth 2.0 **DPoP** (RFC 9449) và **mTLS-bound access token** (RFC 8705) giảm rủi ro bearer token bị đánh cắp bằng cách ràng buộc quyền sử dụng token với khóa/chứng chỉ của sender.
+OAuth 2.0 **DPoP** (RFC 9449) and **mTLS-bound access tokens** (RFC 8705) mitigate bearer token theft by binding token usage to a sender's key or certificate.
 
-### 7.1. DPoP proof gắn với HTTP request cụ thể
+### 7.1. DPoP proofs bind to a specific HTTP request
 
-DPoP proof JWT chứa các trường như:
+A DPoP proof JWT includes claims such as:
 
-| Claim | Vai trò |
+| Claim | Role |
 | --- | --- |
-| `htm` | HTTP method mà proof được phát cho |
-| `htu` | HTTP URI đích theo quy tắc profile |
-| `iat` | Thời điểm proof được phát |
-| `jti` | Định danh proof phục vụ kiểm soát replay |
-| `ath` | Hash của access token trong trường hợp request trình access token |
+| `htm` | HTTP method for which the proof was generated |
+| `htu` | Target HTTP URI per profile rules |
+| `iat` | Timestamp when the proof was issued |
+| `jti` | Proof identifier for replay prevention |
+| `ath` | Hash of the access token when presenting an access token |
 
-Nếu client tạo proof cho:
+If the client signs a proof for:
 
 ```text
 POST https://api.example.test/orders
 ```
 
-nhưng gateway forward request vào:
+while the gateway forwards the request to:
 
 ```text
 POST https://orders-service.internal/orders
 ```
 
-backend **không thể mặc định dùng nguyên DPoP proof** như bằng chứng cho URL nội bộ. Ngữ cảnh method/URI, khóa sender, audience token và nơi thực hiện proof validation phải được thiết kế theo trust boundary.
+the backend **cannot simply validate the raw DPoP proof** against its internal URL. Method/URI context, sender keys, token audience, and proof-validation location must align with the trust boundary.
 
-Một phương án là **gateway xác minh DPoP proof tại ingress** theo URL bên ngoài, sau đó phát internal assertion/token mới cho backend, kèm thông tin assurance đã kiểm chứng theo hợp đồng. Backend xác minh assertion **dành cho nó**. Nếu backend tự kiểm DPoP, phải bảo đảm nó nhận đúng ngữ cảnh URL bên ngoài **từ proxy đáng tin** và profile đó hỗ trợ kiến trúc đã chọn.
+One option is for the **gateway to verify the DPoP proof at ingress** against the external URL, then issue a fresh internal assertion/token to the backend carrying attested assurance per contract. The backend validates the assertion **meant for it**. If the backend verifies DPoP itself, it must receive the exact external URL context **from a trusted proxy** and ensure the profile supports that architecture.
 
-**Không cache "DPoP hợp lệ" theo access token rồi bỏ qua proof trên request tiếp theo.** Cần kiểm `htm`/`htu`, signature, key binding, thời gian và chống dùng lại `jti` theo chính sách ở đúng nơi proof được xác minh.
+**Never cache "valid DPoP" per access token and skip proof checks on subsequent requests.** Verify `htm`/`htu`, signature, key binding, timestamps, and `jti` anti-replay per policy wherever proofs are validated.
 
-### 7.2. mTLS-bound token sau TLS termination
+### 7.2. mTLS-bound tokens after TLS termination
 
-Một access token có thể được ràng buộc với chứng chỉ client qua `cnf`/thumbprint. Nếu mTLS bị terminate ở gateway, service ở hop sau **không có cùng kết nối client–gateway**. Service phải dựa vào một kết quả sender validation đáng tin, được gateway attest với ràng buộc rõ, hoặc dùng token nội bộ mới được cấp theo kiến trúc.
+An access token may bind to a client certificate via `cnf`/thumbprint. If mTLS terminates at the gateway, downstream services **do not share the client–gateway TLS session**. Downstream services must rely on trusted sender-validation results attested by the gateway with strict binding, or use newly issued internal tokens per architecture.
 
-Chỉ forward `Authorization` và `X-Client-Cert` không đủ để kết luận sender constraint đã được đáp ứng. Gateway phải thực sự **kiểm tra quyền sở hữu khóa trên kết nối ngoài**, và backend phải biết **ai chịu trách nhiệm** về bước đó.
+Simply forwarding `Authorization` and `X-Client-Cert` does not establish that sender constraints were satisfied. The gateway must genuinely **verify key possession on the external connection**, and the backend must know **who owns that verification step**.
 
-### 7.3. Sender constraint không thay audience
+### 7.3. Sender constraints do not replace audience
 
-Một proof DPoP hoặc mTLS hợp lệ không làm token `aud=orders-api` trở thành token được chấp nhận bởi `payments-api`. Trước khi cho phép, backend hoặc gateway/AS theo mô hình đã chọn vẫn phải kiểm **issuer, audience, type, scope và lifetime**.
+A valid DPoP proof or mTLS check never turns an `aud=orders-api` token into a valid token for `payments-api`. Before granting access, the backend or gateway/AS (per chosen model) must still verify **issuer, audience, type, scope, and lifetime**.
 
-## 8. Ví dụ cấu hình chính sách route: header nào được đi tiếp?
+## 8. Example route policy config: which headers pass through?
 
-Pseudo-YAML dưới đây minh họa policy khai báo, **không phải cú pháp mặc định của một gateway cụ thể**:
+The pseudo-YAML below illustrates declarative policy, **not the literal syntax of any specific gateway**:
 
 ```yaml
-# Pseudoconfiguration dành cho thảo luận kiến trúc
+# Pseudoconfiguration for architectural discussion
 routes:
   - path: /api/orders/**
     backend: orders-service
@@ -416,21 +416,21 @@ routes:
         allowed_service_identity: spiffe://example.test/ns/orders/sa/orders-service
 ```
 
-**Giải thích:** Gateway chỉ cấp assertion sau khi xác minh external token theo policy. `expected_resource: public-api` là giá trị ví dụ cho **resource mà gateway được ủy quyền đại diện**, không mặc nhiên thỏa điều kiện audience của service phía sau; service phía sau nhận một **assertion mới** có `aud=orders-service`.
+**Explanation:** The gateway issues an assertion only after validating the external token per policy. `expected_resource: public-api` illustrates the **resource the gateway is authorized to represent**, which does not satisfy downstream service audiences by itself; the downstream service receives a **new assertion** with `aud=orders-service`.
 
-Không coi `X-Request-Id`, `traceparent` hoặc `Accept` là identity. Các giá trị từ client có thể được chấp nhận như dữ liệu tracing sau giới hạn kích thước/cú pháp, hoặc gateway có thể sinh một correlation ID mới. Không cho request ID do client gửi quyết định quyền, tenant hoặc khóa truy cập.
+Do not treat `X-Request-Id`, `traceparent`, or `Accept` as identity. Client-supplied tracing headers may pass after size/syntax validation, or the gateway may mint a fresh correlation ID. Never let a client-supplied request ID influence permissions, tenant, or access keys.
 
-Trong sản xuất, phải xác minh **routing**, allowlist outbound, handling của nhiều giá trị header, TLS/mTLS và sự phù hợp với mesh/framework; cấu hình giả lập không tự có chức năng bảo mật.
+In production, verify **routing**, outbound allowlists, multi-valued header handling, TLS/mTLS, and mesh/framework alignment; pseudo-config alone provides no security.
 
-## 9. Java pseudocode: xây dựng outbound header an toàn ở gateway
+## 9. Java pseudocode: building safe outbound headers at a gateway
 
-Đoạn Java sau dùng interface khái niệm, **không phải API chuẩn của Spring Cloud Gateway**. Mục đích minh họa thứ tự trách nhiệm: loại bỏ header không đáng tin, xác minh credential, tạo assertion **từ verified context**, xây request outbound tối thiểu.
+The Java below uses conceptual interfaces, **not standard Spring Cloud Gateway APIs**. It illustrates the proper order of responsibilities: reject untrusted/ambiguous input, verify credentials, mint assertions **from verified context**, and construct minimal outbound headers.
 
 ```java
 HttpRequest forwardToOrders(HttpRequest inbound) {
     RoutePolicy route = routeRegistry.requireKnownRoute(inbound.path());
 
-    // Không chấp nhận Authorization hoặc identity header mơ hồ.
+    // Reject ambiguous Authorization or identity headers.
     headerPolicy.rejectDuplicateCredentialsAndAmbiguousNames(
         inbound.headers()
     );
@@ -438,16 +438,16 @@ HttpRequest forwardToOrders(HttpRequest inbound) {
         inbound.headers()
     );
 
-    // Xác minh access token với issuer, expected resource, type,
-    // expiry, sender proof và những điều kiện profile tương ứng.
+    // Verify access token against issuer, expected resource, type,
+    // expiry, sender proof, and applicable profile checks.
     VerifiedExternalIdentity identity = externalVerifier.verify(
         inbound,
         route.expectedIssuer(),
         route.expectedResource()
     );
 
-    // Không dùng bất kỳ X-User-Id/X-Roles/X-Internal-* từ client.
-    // Xây mới headers theo allowlist thay vì copy rồi cố patch.
+    // Never reuse any X-User-Id/X-Roles/X-Internal-* from client.
+    // Build fresh headers from an allowlist rather than copying and patching.
     HttpHeaders outbound = new HttpHeaders();
     outbound.set("Accept", safeHeader(inbound, "Accept"));
     outbound.set("Content-Type", safeHeader(inbound, "Content-Type"));
@@ -460,12 +460,12 @@ HttpRequest forwardToOrders(HttpRequest inbound) {
         identity.clientId(),
         identity.grantedScopesFor(route),
         identity.tenantClaimsAllowedFor(route),
-        "orders-service",    // Audience cố định theo route
+        "orders-service",    // Fixed audience per route
         Duration.ofSeconds(30)
     );
 
     outbound.set("X-Internal-Auth", assertion.serialized());
-    // Không copy header Authorization ngoài trong mode này.
+    // Do not copy external Authorization header in this mode.
 
     return backendTransport.send(
         route.backend(),
@@ -478,21 +478,21 @@ HttpRequest forwardToOrders(HttpRequest inbound) {
 }
 ```
 
-**Các lưu ý bắt buộc:**
+**Mandatory notes:**
 
-1. `externalVerifier.verify` là một **validator token thực sự**, không phải decoder JWT; nó phải kiểm chữ ký/introspection, issuer, audience/resource, token type, thời hạn, ràng buộc sender proof nếu có và chính sách cần thiết.
-2. `safeHeader` phải xử lý header thiếu đúng cách; ví dụ pseudocode không định nghĩa hành vi chi tiết của thư viện. **Không chuyển `Content-Type: null` hoặc dữ liệu không hợp lệ** sang upstream.
-3. `InternalAssertionIssuer.sign` dùng khóa được quản lý riêng và profile rõ ràng; không đưa nguyên raw external token vào assertion hoặc log.
-4. `route.backend()` đến từ **route registry tin cậy**, không phải một URL do client tự gửi để tránh SSRF/token forwarding ngoài ý muốn.
-5. `requireMutualTlsIdentity` biểu diễn kiểm tra **đích mTLS đáng tin**; client gateway cũng phải được service xác thực ở đầu nhận.
-6. Mã minh họa không xử lý streaming body, timeout, retry, error mapping, cancellation hoặc kiểm soát HTTP/2→HTTP/1 framing; các việc này phải được framework/proxy tin cậy thực hiện.
+1. `externalVerifier.verify` must be a **full token validator**, not just a JWT decoder; it must enforce signature/introspection, issuer, audience/resource, token type, expiry, sender proofs where applicable, and policy checks.
+2. `safeHeader` must handle absent headers safely; pseudocode omits library details. **Never emit `Content-Type: null` or malformed values** upstream.
+3. `InternalAssertionIssuer.sign` uses separately managed keys and an explicit profile; never embed raw external tokens inside assertions or logs.
+4. `route.backend()` comes from a **trusted route registry**, never from a client-supplied URL, preventing SSRF and unintended token forwarding.
+5. `requireMutualTlsIdentity` enforces **trusted mTLS target identity**; the gateway client must also be authenticated by the receiving service.
+6. The snippet omits streaming bodies, timeouts, retries, error mapping, cancellation, and HTTP/2→HTTP/1 framing controls; rely on trusted frameworks/proxies for these.
 
-### 9.1. Phía service phải làm gì?
+### 9.1. What must the receiving service do?
 
-Service **không nên** viết:
+The service **must not** write:
 
 ```java
-// SAI: mọi client nội bộ đều có thể gửi header này nếu route lộ.
+// WRONG: any internal caller can forge these headers if the route is exposed.
 String userId = request.header("X-User-Id");
 String role = request.header("X-User-Roles");
 if ("ADMIN".equals(role)) {
@@ -500,17 +500,17 @@ if ("ADMIN".equals(role)) {
 }
 ```
 
-Thay vào đó:
+Instead:
 
 ```java
 Response readOrder(InternalRequest request, String orderId) {
-    // Peer phải là gateway/service đã được cho phép trên mTLS/mesh.
+    // Peer must be an authorized gateway/service over mTLS/mesh.
     serviceAuth.requireAllowedCaller(
         request.peerIdentity(), "gateway-service"
     );
 
-    // Assertion có chữ ký hợp lệ từ issuer nội bộ tin cậy,
-    // đúng audience=orders-service, profile, exp, nbf nếu có.
+    // Assertion has valid signature from trusted internal issuer,
+    // matching audience=orders-service, profile, exp, and nbf if present.
     VerifiedInternalIdentity identity = assertionVerifier.verify(
         request.singleHeader("X-Internal-Auth"),
         "https://gateway.internal.example.test",
@@ -533,15 +533,15 @@ Response readOrder(InternalRequest request, String orderId) {
 }
 ```
 
-**Điểm mấu chốt:** dù assertion hợp lệ, `orders-service` vẫn kiểm **scope và quyền đối tượng**. Nếu đơn hàng thuộc tenant khác hoặc đã bị thu hồi quyền, header "user-123" đáng tin **không đủ** để đọc tài nguyên đó.
+**Key takeaway:** even with a valid assertion, `orders-service` still verifies **scope and object permissions**. If the order belongs to another tenant or access was revoked, a trusted `"user-123"` header **is not enough** to read that resource.
 
-## 10. Header spoofing, duplicate header và HTTP request smuggling
+## 10. Header spoofing, duplicate headers, and HTTP request smuggling
 
-Lớp transport có nhiều vấn đề khác ngoài JWT:
+The transport layer introduces hazards beyond JWTs:
 
-### 10.1. Header case-insensitive và duplicate value
+### 10.1. Case-insensitive headers and duplicate values
 
-Tên field của HTTP **không phân biệt chữ hoa/chữ thường**. Request có thể chứa:
+HTTP field names are **case-insensitive**. A request may contain:
 
 ```http
 X-Internal-Auth: fake
@@ -550,59 +550,59 @@ X-User-Id: attacker
 X-USER-ID: admin
 ```
 
-Một số proxy và framework có thể gộp, giữ danh sách, lấy giá trị đầu hoặc cuối. Vì vậy:
+Different proxies and frameworks may join values, keep lists, take the first value, or take the last value. Therefore:
 
-- Reject duplicate **credential** hoặc identity header khi trường đó theo contract chỉ được xuất hiện một lần.
-- Loại bỏ mọi biến thể case-insensitive trước khi tạo header nội bộ.
-- Không parse `Authorization` hoặc `X-Internal-Auth` bằng `String.contains()`.
-- Không nhận header có tên khác nhau nhưng bị proxy chuẩn hóa thành một tên (ví dụ underscore/dash trong một số stack) mà không có quy tắc rõ.
-- Xây outbound request từ **allowlist** sẽ dễ kiểm soát hơn copy toàn bộ và sửa vài field.
+- Reject duplicate **credential** or identity headers whenever the contract allows only a single occurrence.
+- Strip all case-insensitive variants before setting internal headers.
+- Never parse `Authorization` or `X-Internal-Auth` with `String.contains()`.
+- Never accept differing header names collapsed by proxy normalization (such as underscores/dashes in certain stacks) without explicit rules.
+- Constructing outbound requests from an **allowlist** is safer than copying everything and trying to patch a few fields.
 
-### 10.2. HTTP framing và request smuggling
+### 10.2. HTTP framing and request smuggling
 
-Lỗi xử lý khác nhau giữa proxy và backend với `Content-Length`, `Transfer-Encoding`, `Connection` hoặc chuyển đổi HTTP/2 ↔ HTTP/1 có thể khiến hai thành phần **hiểu ranh giới request khác nhau**. Một request độc hại có thể bị gắn phần dữ liệu sau thành request kế tiếp, dẫn tới đi vòng xác thực/route.
+Discrepancies between proxies and backends in handling `Content-Length`, `Transfer-Encoding`, `Connection`, or HTTP/2 ↔ HTTP/1 translation can cause two components to **disagree on request boundaries**. A malicious request can smuggle trailing bytes into the next request, bypassing authentication and routing.
 
-Đây là vấn đề thuộc **HTTP parsing và proxy hardening**:
+This requires **HTTP parsing and proxy hardening**:
 
-- Sử dụng gateway/reverse proxy và HTTP libraries được cập nhật, xử lý đúng các RFC hiện hành.
-- Từ chối request framing mơ hồ, header bất hợp lệ và giới hạn kích thước.
-- Không tự forward tùy tiện các **hop-by-hop fields**, kể cả tên field được liệt kê trong `Connection`.
-- Kiểm thử đường HTTP/1.1, HTTP/2 và các proxy trung gian theo kiến trúc.
-- Không viết parser header thủ công để làm «giải pháp bảo mật» nếu có thư viện/proxy đáng tin.
+- Use up-to-date gateways, reverse proxies, and HTTP libraries compliant with current RFCs.
+- Reject ambiguous framing, invalid headers, and oversized payloads.
+- Never arbitrarily forward **hop-by-hop fields**, including field names listed in `Connection`.
+- Test HTTP/1.1, HTTP/2, and intermediate proxy paths across your actual architecture.
+- Never write custom header parsers as a "security control" when trusted proxies/libraries exist.
 
-**`Authorization` không phải hop-by-hop field theo mặc định**, vì thế cách giữ/bỏ nó phải dựa trên **policy route**, không phải sao chép danh sách hop-by-hop mà không hiểu mục đích.
+**`Authorization` is not a hop-by-hop field by default**, so keeping or stripping it must be driven by **route policy**, not by blindly copying hop-by-hop lists without understanding their purpose.
 
-### 10.3. Header injection/CRLF và giới hạn tài nguyên
+### 10.3. Header injection/CRLF and resource limits
 
-Giới hạn độ dài header và số lượng header tránh **DoS**. Không lấy giá trị header chưa kiểm soát ghép thẳng vào log, audit, redirect hoặc response header. Middleware/proxy nên từ chối ký tự điều khiển và định dạng sai theo HTTP stack được hỗ trợ.
+Enforce header length and header count limits to prevent **DoS**. Never interpolate unvalidated header values directly into logs, audits, redirects, or response headers. Middleware and proxies must reject control characters and malformed syntax per the supported HTTP stack.
 
-Nếu một header identity đi qua nhiều lớp CDN → ingress → gateway → mesh → service, phải mô tả **thành phần nào được thêm/xóa/sửa** và điểm nào được xem là trust boundary. Một lớp proxy chưa được kiểm soát có thể phá mọi giả định của service.
+When an identity header traverses CDN → ingress → gateway → mesh → service, document **which component adds, strips, or modifies it** and where trust boundaries lie. A single unhardened proxy layer can invalidate every assumption made by downstream services.
 
-## 11. OAuth 2.0/OIDC và ranh giới token khi forward
+## 11. OAuth 2.0/OIDC and token boundaries when forwarding
 
-### 11.1. Access token JWT hoặc opaque
+### 11.1. JWT or opaque access tokens
 
-Với **JWT access token**, bên chịu trách nhiệm validation phải kiểm chữ ký, algorithm/key allowlist, `iss`, `aud`, `exp`/`nbf`, token type/profile và những claim bắt buộc. Không chỉ Base64URL decode rồi forward `sub` hoặc `roles`.
+For a **JWT access token**, the validating component must check signature, algorithm/key allowlist, `iss`, `aud`, `exp`/`nbf`, token type/profile, and mandatory claims. Never simply Base64URL-decode and forward `sub` or `roles`.
 
-Với **opaque access token**, gateway hoặc RS dùng introspection từ AS theo RFC 7662 với kênh và client authentication được phép. Phản hồi `active=true` **không tự chứng minh token dành cho mọi service**; phải có `aud`/resource binding hoặc cam kết introspection theo RS đủ mạnh.
+For an **opaque access token**, the gateway or RS uses AS introspection per RFC 7662 over an authenticated channel. An `active=true` response **does not prove the token is valid for every service**; enforce `aud`/resource binding or strong RS-scoped introspection contracts.
 
-Nếu gateway cache kết quả introspection, có cửa sổ **stale** sau khi AS revoke. Một assertion nội bộ phát từ kết quả cache quá cũ có thể tiếp tục mang quyền đã bị rút; TTL, invalidation và kiểm quyền động cần theo mức độ rủi ro.
+If the gateway caches introspection results, a **stale window** opens after AS revocation. An internal assertion minted from stale cache entries can preserve revoked privileges; align TTLs, invalidation, and dynamic permission checks with risk.
 
-### 11.2. ID token khác access token
+### 11.2. ID tokens differ from access tokens
 
-**OIDC ID token** thường có `aud=client_id` và dành cho client/Relying Party. Nó có thể chứa `auth_time`, `acr`, `amr` để mô tả sự kiện xác thực, nhưng **không phải bearer access token gọi API**.
+An **OIDC ID token** typically has `aud=client_id` and targets the client/Relying Party. It may carry `auth_time`, `acr`, and `amr` describing the authentication event, yet **it is not a bearer access token for calling APIs**.
 
-Không được để gateway nhận ID token rồi tạo `X-User-Id` cho mọi service chỉ vì issuer/chữ ký hợp lệ. Muốn sử dụng bằng chứng identity từ OIDC, gateway/BFF phải có **luồng đăng nhập/session đã được xác minh** và mô hình ủy quyền API rõ ràng. ID token không tự cung cấp `orders:read` hay quyền trên Order 42.
+Never let a gateway accept an ID token and emit `X-User-Id` to services solely because the signature and issuer are valid. To use identity evidence from OIDC, the gateway/BFF needs a **verified login/session flow** and an explicit API authorization model. An ID token does not grant `orders:read` or access to Order 42.
 
-### 11.3. Refresh token không được đi qua các route tài nguyên
+### 11.3. Refresh tokens must never traverse resource routes
 
-Refresh token dùng tại **AS token endpoint** để xin access token mới. Nó có thể bị rotate, thu hồi hoặc hết absolute/idle expiry. Forward refresh token từ gateway xuống `orders-service`, `payments-service` hoặc mọi API nghiệp vụ là **mở rộng nơi có credential dài hạn** không cần thiết.
+Refresh tokens are used at the **AS token endpoint** to obtain new access tokens. They can be rotated, revoked, or expire under absolute/idle limits. Forwarding refresh tokens from a gateway to `orders-service`, `payments-service`, or any business API **unnecessarily widens the exposure of long-lived credentials**.
 
-Nếu gateway/BFF giữ refresh token server-side, nó chỉ gửi tới AS theo flow và client binding được phép. Nếu browser dùng session/refresh cookie tại BFF, **CSRF protection** còn cần tại boundary browser → BFF; `HttpOnly` và `SameSite` không thay việc kiểm Origin/CSRF token khi endpoint có side effect.
+If a gateway/BFF holds refresh tokens server-side, it sends them solely to the AS per permitted flows and client bindings. When browsers use session/refresh cookies with a BFF, **CSRF protection** is also required at the browser → BFF boundary; `HttpOnly` and `SameSite` do not replace Origin/CSRF token checks on state-changing endpoints.
 
-### 11.4. Claim không thay được resource authorization
+### 11.4. Claims do not replace resource authorization
 
-Giả sử assertion có:
+Suppose an assertion carries:
 
 ```json
 {
@@ -613,52 +613,52 @@ Giả sử assertion có:
 }
 ```
 
-Đây là payload minh họa. Nếu `Order 42` thuộc `tenant-b`, service phải **từ chối**, dù gateway đã xác minh danh tính và assertion có scope đúng. Forward claim không biến việc kiểm **owner, tenant, resource state, hạn mức, role hiện hành** thành nhiệm vụ tùy chọn.
+This is an illustrative payload. If `Order 42` belongs to `tenant-b`, the service must **deny access**, even though the gateway verified identity and the assertion includes the right scope. Forwarding claims never makes checking **owner, tenant, resource state, quotas, and current roles** optional.
 
-## 12. Dữ liệu nhận từ gateway được dùng ở đâu?
+## 12. Where is gateway-supplied data used?
 
-Một mẫu thiết kế rõ trách nhiệm:
+A clean division of responsibilities:
 
-| Thông tin | Ai cung cấp nguồn tin? | Ai kiểm tra cuối? | Lưu ý |
+| Data | Authoritative Source | Final Enforcer | Notes |
 | --- | --- | --- | --- |
-| `sub` / user identity | AS hoặc OIDC session được xác minh; gateway attest lại nếu có | Gateway + service theo trust model | Không tin `X-User-Id` do client gửi |
-| `client_id` | AS/verified token/grant | Gateway và service khi client policy cần | Public client ID không tự chứng minh sở hữu secret |
-| `scope` | AS trong access token/introspection | Service thực thi endpoint/action | Không lấy từ `X-Scope` tự khai |
-| `aud` | AS cho access token; gateway/AS cho assertion mới | Bên nhận tương ứng | Mỗi hop dùng audience đúng |
-| `tenant_id` | Nguồn identity/authorization đáng tin | Service kiểm tenant của tài nguyên | Không mặc định user được truy cập mọi object của tenant |
-| Client IP | Chuỗi proxy được nhận diện, kết nối thực tế | Gateway/risk policy | Tín hiệu phụ, không là quyền |
-| Request ID/tracing | Gateway hoặc caller theo policy | Observability pipeline | Không dùng làm authentication evidence |
-| Device/certificate binding | Kết nối TLS hoặc DPoP proof được xác minh | Thành phần nhận trách nhiệm proof validation | Header chứa cert không tự là bằng chứng |
+| `sub` / user identity | AS or verified OIDC session; re-attested by gateway if applicable | Gateway + service per trust model | Never trust client-sent `X-User-Id` |
+| `client_id` | AS / verified token / grant | Gateway and service when client policy applies | Public client ID does not prove secret possession |
+| `scope` | AS in access token / introspection | Service enforcing endpoint/action | Never take from client-supplied `X-Scope` |
+| `aud` | AS for access token; gateway/AS for new assertion | Corresponding recipient | Each hop enforces its own audience |
+| `tenant_id` | Trusted identity/authorization source | Service checking resource's tenant | Never assume user can access all objects in tenant |
+| Client IP | Identified proxy chain, actual connection | Gateway / risk policy | Auxiliary signal, not authorization |
+| Request ID / tracing | Gateway or caller per policy | Observability pipeline | Never use as authentication evidence |
+| Device / certificate binding | Verified TLS session or DPoP proof | Component owning proof validation | A header containing a cert is not proof |
 
-Nếu service cần kiểm quyền động, gateway không nên đóng băng role vào assertion dài hạn rồi cho phép nó thay thế dữ liệu mới nhất. Assertion ngắn hạn có thể chuyển **identity context**, nhưng quyết định quyền cho một hóa đơn, đơn hàng hoặc giao dịch có thể thay đổi giữa thời điểm gateway tạo assertion và lúc service xử lý.
+When services require dynamic authorization, the gateway must not freeze roles inside long-lived assertions and treat them as fresher than source-of-truth state. Short-lived assertions carry **identity context**, yet permissions on an invoice, order, or transaction can change between assertion issuance and service execution.
 
-## 13. Các anti-pattern thường gặp
+## 13. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Remediation |
 | --- | --- | --- |
-| Gateway forward toàn bộ headers từ Internet | Attacker tự khai user/role/tenant | Strip identity headers; tạo outbound allowlist |
-| Gateway dùng `add` thay vì `set` | Duplicate header có thể được backend diễn giải sai | Xóa inbound và set một giá trị duy nhất; reject ambiguity |
-| Service tin `X-User-Id` từ bất kỳ kết nối nội bộ | Workload bị chiếm giả mạo user | Authenticated gateway/service identity và assertion được xác minh |
-| Service public route trực tiếp không qua gateway | Bỏ qua lớp kiểm tra biên | Network policy, private listeners, service auth và zero-trust policy |
-| Dùng `X-Forwarded-For` làm bằng chứng quyền admin | IP bị spoof hoặc NAT/proxy sai | Dùng token + authorization; IP chỉ làm risk signal |
-| `X-Forwarded-Proto` từ client được coi là sự thật TLS | Cấu hình cookie/redirect/security bị thao túng | Chỉ tin proxy headers từ proxy được cấu hình |
-| JWT chỉ decode rồi chuyển `sub` | Claims có thể giả | Verify chữ ký, issuer, audience, type, lifetime |
-| Gateway xác minh access token rồi service B nhận dù `aud` chỉ dành cho A | Token substitution/cross-resource confusion | Token exchange hoặc assertion đúng audience |
-| Chuyển raw external bearer token cho mọi microservice | Credential lộ ở nhiều hop, nguy cơ replay | Least exposure, token đích riêng, BFF/assertion theo kiến trúc |
-| Forward OIDC ID token như OAuth access token | Sai mục đích và audience | Phân biệt validators và loại token |
-| Forward refresh token cho resource server | Rò credential dài hạn | Chỉ gửi refresh token đến AS token endpoint |
-| Chỉ có TLS client→gateway, hop nội bộ dùng HTTP không tin cậy | Lộ token/headers, giả mạo hoặc MITM trong mạng | TLS/mTLS hoặc service mesh identity + network policy |
-| Tin `X-Client-Cert` mà không xác minh | Client giả thông tin certificate | Gateway kiểm TLS, attest kết quả và backend kiểm nguồn |
-| DPoP proof dùng lại trên URL nội bộ khác | Sai htm/htu hoặc bỏ chống replay | Verify tại boundary đúng; dùng token/assertion mới nếu cần |
-| Header role đúng nhưng không kiểm tenant/object | BOLA/IDOR | Authorization trong service theo object hiện tại |
-| Retry/redirect forward Authorization sang host ngoài | Rò bearer token | Route pinning, chặn cross-host credential forwarding |
-| JWKS/introspection cache dùng chung thiếu issuer/audience | Cache poisoning hoặc token sai resource | Key namespace theo issuer/audience/profile, TTL/invalidation |
-| Gateway down nên cho service trực tiếp public access | Bypass toàn bộ kiểm soát | Fail closed; backend luôn cần principal được xác thực |
-| Tin traceparent/request ID là identity | Attacker kiểm soát correlation | Chỉ dùng observability; sanitize/generate |
+| Gateway forwards all headers from the Internet | Attackers spoof user/role/tenant | Strip identity headers; build outbound allowlist |
+| Gateway uses `add` instead of `set` | Duplicate headers misinterpreted by backend | Remove inbound and set single value; reject ambiguity |
+| Service trusts `X-User-Id` from any internal connection | Compromised workload impersonates users | Authenticated gateway/service identity and verified assertions |
+| Service exposed publicly bypassing gateway | Bypasses all perimeter checks | Network policies, private listeners, service auth, zero-trust policy |
+| Using `X-Forwarded-For` as proof of admin access | Spoofed IPs or NAT/proxy ambiguity | Tokens + authorization; IP is only a risk signal |
+| Treating client-supplied `X-Forwarded-Proto` as TLS truth | Cookies, redirects, and security logic manipulated | Trust proxy headers only from configured proxies |
+| Decoding JWT without verification and forwarding `sub` | Claims can be forged | Verify signature, issuer, audience, type, lifetime |
+| Gateway verifies access token and Service B accepts it despite `aud=A` | Token substitution / cross-resource confusion | Token exchange or audience-scoped assertions |
+| Forwarding raw external bearer tokens to every microservice | Credential exposed across hops, replay risk | Least exposure, target-scoped tokens, BFF/assertions per architecture |
+| Forwarding OIDC ID tokens as OAuth access tokens | Wrong purpose and audience | Distinct validators and token types |
+| Forwarding refresh tokens to resource servers | Long-lived credential leakage | Send refresh tokens only to the AS token endpoint |
+| TLS only on client→gateway, untrusted internal HTTP | Exposes tokens/headers, spoofing or MITM | TLS/mTLS or service mesh identity + network policy |
+| Trusting `X-Client-Cert` without verification | Clients spoof certificate metadata | Gateway verifies TLS, attests result; backend verifies source |
+| Reusing DPoP proofs across different internal URLs | Mismatched `htm`/`htu` or skipped anti-replay | Verify at proper boundary; mint new token/assertion if needed |
+| Valid role header without tenant/object checks | BOLA/IDOR | Object-level authorization inside service |
+| Retries/redirects forwarding Authorization to external hosts | Bearer token leakage | Route pinning; block cross-host credential forwarding |
+| Shared JWKS/introspection cache missing issuer/audience keys | Cache poisoning or cross-resource token acceptance | Namespace cache keys by issuer/audience/profile; enforce TTL/invalidation |
+| Gateway outage triggers direct public backend access | Complete control bypass | Fail closed; backend always requires authenticated principal |
+| Treating `traceparent`/request ID as identity | Attackers control correlation headers | Observability only; sanitize or regenerate |
 
-## 14. Case study: marketplace có gateway, orders và payments
+## 14. Case study: marketplace with gateway, orders, and payments
 
-Hệ thống:
+Architecture:
 
 ```text
 Client (web/mobile)
@@ -671,7 +671,7 @@ Client (web/mobile)
 orders-svc   payments-svc
 ```
 
-Gateway ban đầu forward nguyên request gồm:
+Initially, the gateway forwards the raw request containing:
 
 ```http
 Authorization: Bearer <access-token-for-orders>
@@ -680,83 +680,83 @@ X-User-Roles: ADMIN
 X-Tenant-Id: tenant-a
 ```
 
-`orders-svc` lấy `X-User-Id` và `X-Tenant-Id` để cho phép đọc đơn mà không xác thực các trường đó. Một kẻ tấn công thay `X-Tenant-Id` thành `tenant-b` và backend có nguy cơ đọc dữ liệu sai tenant. Dù gateway xác minh bearer token, việc nó **không strip header identity** khiến backend bị lừa về ngữ cảnh quyền.
+`orders-svc` reads `X-User-Id` and `X-Tenant-Id` to allow reading orders without validating them. An attacker changes `X-Tenant-Id` to `tenant-b`, risking cross-tenant data access. Even though the gateway verified the bearer token, **failing to strip identity headers** tricked the backend about authorization context.
 
-Sau khi sửa:
+After remediation:
 
-1. Gateway reject request header credential mơ hồ; bỏ mọi `X-User-*`/`X-Tenant-*`/`X-Internal-*` từ client.
-2. Gateway xác minh token ngoài: issuer đúng, `aud` tương ứng resource được phép, lifetime, type, scope và sender proof nếu có.
-3. Gateway phát `X-Internal-Auth` đã ký cho `orders-svc`, `aud=orders-service`, TTL rất ngắn; không forward raw token ngoài theo mode này.
-4. `orders-svc` xác thực gateway bằng service identity và xác minh assertion có chữ ký, đúng issuer và audience.
-5. `orders-svc` kiểm `orders:read`, tenant thực tế của Order 42, owner, trạng thái và chính sách.
-6. Khi client cần `payments-svc`, gateway có **route policy riêng** và phát assertion/token đích riêng; không tái sử dụng assertion dành cho orders.
+1. Gateway rejects ambiguous credential headers and strips all client-supplied `X-User-*`/`X-Tenant-*`/`X-Internal-*`.
+2. Gateway validates the external token: valid issuer, `aud` matching allowed resource, lifetime, type, scope, and sender proof if applicable.
+3. Gateway mints a signed `X-Internal-Auth` for `orders-svc` with `aud=orders-service` and a very short TTL; raw external tokens are not forwarded in this mode.
+4. `orders-svc` authenticates the gateway via service identity and validates the signed assertion, issuer, and audience.
+5. `orders-svc` enforces `orders:read`, actual tenant of Order 42, owner, state, and policy.
+6. When the client calls `payments-svc`, the gateway applies a **separate route policy** and mints a dedicated target assertion/token; orders assertions are never reused.
 
-**Kết quả bảo mật mong muốn:** kẻ tấn công không thể nâng quyền bằng cách tự thêm header identity, không thể dùng token sai audience giữa services và không thể đọc đối tượng chỉ nhờ một scope tổng quát.
+**Desired security outcome:** attackers cannot escalate privileges by injecting identity headers, cannot reuse tokens across wrong service audiences, and cannot read objects solely on a broad scope.
 
-## 15. Ma trận kiểm thử header forwarding
+## 15. Header forwarding test matrix
 
-| Ca kiểm thử | Đầu vào / tình huống | Kỳ vọng |
+| Test Case | Input / Scenario | Expected Outcome |
 | --- | --- | --- |
-| Request hợp lệ | Bearer token đúng audience, scope; không có header giả | Gateway và service xác minh thành công; xét quyền object |
-| Client giả `X-User-Id` | Header user ID khác `sub` token | Header bị strip; service chỉ tin verified context |
-| Client giả `X-User-Roles: ADMIN` | Token user bình thường | Không nâng quyền |
-| Client giả `X-Internal-Auth` | Assertion do client tự cung cấp | Gateway bỏ; không forward nguyên giá trị |
-| Header trùng khác case | `X-Internal-Auth` và `x-internal-auth` | Reject ambiguity hoặc loại trước khi tạo mới |
-| Duplicate Authorization | Hai header bearer khác nhau | Từ chối/không chọn tùy ý token đầu hoặc cuối |
-| Header chứa nhiều giá trị bằng dấu phẩy | `X-User-Id: alice,bob` | Không parse thành identity hợp lệ nếu schema đòi một giá trị |
-| Underscore/dash normalization | `X_User_Id` và `X-User-Id` | Không tạo bypass qua proxy normalization |
-| Header quá dài / ký tự điều khiển | Payload vượt giới hạn hoặc CRLF bất hợp lệ | Từ chối trước khi forward |
-| `X-Forwarded-For` giả | Client tự gửi IP admin | Không dùng làm bằng chứng admin, proxy xử lý đúng trust chain |
-| `X-Forwarded-Proto` giả | Client tự khai https khi request không như vậy | Chỉ tin ingress/proxy được cấu hình |
-| Truy cập service trực tiếp | Bỏ qua gateway, tự gửi headers | Service từ chối do peer/credential không hợp lệ |
-| Workload nội bộ giả gateway | Peer identity không có quyền phát assertion | Service từ chối |
-| Assertion chữ ký sai | Payload role bị sửa | Service từ chối |
-| Assertion `aud` sai | Assertion dành `payments-service` vào orders | Service từ chối |
-| Assertion hết hạn | `now >= exp` | Service từ chối |
-| Assertion issuer không tin | `iss=attacker-service` | Service từ chối |
-| Token ngoài sai audience | Access token của payments gửi vào orders route | Gateway/RS từ chối, không đổi audience bằng header |
-| OIDC ID token vào API | Token có `aud=client_id` | Không bị chấp nhận như access token |
-| Refresh token đưa vào route API | Credential refresh bị trình như bearer | Từ chối; không forward đến RS |
-| Token exchange xin scope rộng hơn | Scope/resource ngoài grant | AS không cấp quyền vượt chính sách |
-| Token đa audience ngoài policy | `aud` chứa nhiều services không cho phép | Service từ chối theo policy |
-| Opaque token introspection inactive | `active=false` | Gateway/RS từ chối |
-| Opaque introspection active nhưng sai resource | Đúng issuer, sai audience | Từ chối |
-| DPoP proof URL ngoài bị forward sai đích | `htu` không khớp nơi xác minh | Không tự coi proof là hợp lệ ở backend |
-| DPoP `jti` bị dùng lại | Proof cũ gửi lần thứ hai | Chặn replay theo profile |
-| mTLS client certificate bị giả trong header | Không có TLS proof nhưng có `X-Client-Cert` | Từ chối claim certificate tự khai |
-| Gateway→backend mất mTLS | Kết nối/peer không được xác thực | Fail closed |
-| Gateway retry sang backend khác | Route fallback khác audience | Không leak bearer/assertion sai audience |
-| Backend redirect sang host lạ | Có `Location` ngoài allowlist | Không forward credentials sang host đó |
-| Token hợp lệ, scope sai | Thiếu `orders:read` | 403/insufficient_scope theo policy |
-| Token và scope đúng, tenant sai | Order thuộc tenant khác | Từ chối quyền đối tượng |
-| Policy role bị rút | Cached identity/authorization cũ | Phản ánh thay đổi quyền theo freshness policy |
-| Gateway không sẵn sàng | Service có thể bị gọi trực tiếp | Không chuyển sang fail-open |
-| CORS/CSRF với cookie session | Browser tự gửi session cookie qua gateway | Kiểm CSRF/Origin theo kiến trúc cookie-auth |
+| Valid request | Bearer token with valid audience, scope; no spoofed headers | Gateway and service validate successfully; object check runs |
+| Client spoofs `X-User-Id` | User ID header differs from token `sub` | Header stripped; service trusts verified context only |
+| Client spoofs `X-User-Roles: ADMIN` | Regular user token | No privilege escalation |
+| Client spoofs `X-Internal-Auth` | Caller-supplied assertion | Gateway drops; raw value not forwarded |
+| Duplicate headers differing in case | `X-Internal-Auth` and `x-internal-auth` | Reject ambiguity or strip before minting |
+| Duplicate Authorization | Two different bearer headers | Reject / never arbitrarily pick first or last |
+| Multi-value comma-separated header | `X-User-Id: alice,bob` | Not parsed as valid identity when schema expects single value |
+| Underscore/dash normalization | `X_User_Id` and `X-User-Id` | No bypass through proxy normalization |
+| Oversized header / control chars | Payload exceeds limit or contains invalid CRLF | Rejected prior to forwarding |
+| Spoofed `X-Forwarded-For` | Client sends admin IP | Not used as admin proof; proxy enforces trust chain |
+| Spoofed `X-Forwarded-Proto` | Client claims https on non-HTTPS request | Only configured ingress/proxy trusted |
+| Direct service access | Bypass gateway with forged headers | Service rejects due to invalid peer/credential |
+| Internal workload spoofs gateway | Peer identity lacks assertion issuance authority | Service rejects |
+| Assertion bad signature | Tampered role payload | Service rejects |
+| Assertion wrong `aud` | Assertion for `payments-service` sent to orders | Service rejects |
+| Expired assertion | `now >= exp` | Service rejects |
+| Untrusted assertion issuer | `iss=attacker-service` | Service rejects |
+| External token wrong audience | Payments access token sent to orders route | Gateway/RS rejects; never rewritten via header |
+| OIDC ID token sent to API | Token has `aud=client_id` | Not accepted as access token |
+| Refresh token sent to API route | Refresh credential presented as bearer | Rejected; not forwarded to RS |
+| Token exchange requesting broader scope | Scope/resource outside grant | AS refuses out-of-policy escalation |
+| Out-of-policy multi-audience token | `aud` lists unpermitted services | Service rejects per policy |
+| Opaque token introspection inactive | `active=false` | Gateway/RS rejects |
+| Opaque introspection active, wrong resource | Valid issuer, wrong audience | Rejected |
+| DPoP external URL forwarded to wrong target | `htu` mismatches validation point | Not blindly treated as valid at backend |
+| Reused DPoP `jti` | Previously used proof sent again | Blocked per profile replay protection |
+| Spoofed mTLS client cert in header | No TLS proof, yet `X-Client-Cert` present | Self-asserted certificate claim rejected |
+| Lost gateway→backend mTLS | Unauthenticated connection/peer | Fail closed |
+| Gateway retries to alternate backend | Fallback route has different audience | Never leak wrong-audience bearer/assertion |
+| Backend redirects to unknown host | `Location` outside allowlist | Never forward credentials to that host |
+| Valid token, missing scope | Lacks `orders:read` | `403`/`insufficient_scope` per policy |
+| Valid token and scope, wrong tenant | Order belongs to another tenant | Denied by object authorization |
+| Role policy revoked | Stale cached identity/authorization | Reflects revocation per freshness policy |
+| Gateway unavailable | Service exposed directly | Never fail open |
+| CORS/CSRF with cookie session | Browser auto-sends session cookie via gateway | Enforce CSRF/Origin per cookie-auth architecture |
 
-Đối với test tích hợp, hãy thực sự chạy request qua **chuỗi proxy thực tế**, kể cả chuyển HTTP/2 → HTTP/1.1 nếu sử dụng, và qua service mesh khi áp dụng. Unit test chỉ kiểm mapper header chưa chứng minh cấu hình ingress đã loại mọi đường bypass.
+For integration testing, send requests through the **real proxy chain**, including HTTP/2 → HTTP/1.1 translation if used, and through the service mesh where applicable. Unit tests covering only a header mapper do not prove ingress configuration blocks all bypass paths.
 
-## 16. Checklist triển khai production
+## 16. Production deployment checklist
 
-1. **Chọn mô hình rõ ràng:** mỗi route là token pass-through, internal assertion hay token exchange? Ai validate token ở từng hop?
-2. **Xác minh token đúng vai trò:** JWT/opaque access token có issuer, audience, type, expiry và scope phù hợp? ID token/refresh token có bị từ chối ở RS?
-3. **Header allowlist:** gateway có strip toàn bộ client-supplied identity/authorization context rồi **tạo mới** từ verified principal? Có xử lý duplicate/case/alias không?
-4. **`Authorization` theo route:** có forward đúng nơi được phép và không leak qua redirect, retry, fallback hoặc logs? Có bỏ bearer gốc khi dùng assertion/token exchange?
-5. **Gateway identity:** service có xác thực peer bằng mTLS/mesh hoặc nguồn có mức bảo vệ tương ứng? Có chặn truy cập trực tiếp ngoài gateway không?
-6. **Internal assertion:** có chữ ký, issuer tin cậy, audience riêng của service, TTL ngắn, claim schema nghiêm ngặt và quy tắc replay khi cần?
-7. **Proxy metadata:** `Forwarded`/`X-Forwarded-*` được sanitize bởi ingress đáng tin, backend chỉ tin proxy chain cho phép, không dùng IP làm quyền?
-8. **TLS termination:** nếu dùng mTLS-bound token hoặc client certificate, hệ thống có kiểm và attest proof tại đúng boundary thay vì tin header certificate?
-9. **DPoP:** proof có được kiểm theo method/URI bên ngoài, token binding, `jti`/nonce và được xử lý đúng khi đổi hop?
-10. **HTTP parser:** hệ thống reject duplicate credential, request framing mơ hồ, oversized/invalid headers và xử lý hop-by-hop đúng chuẩn?
-11. **Authorization động:** service còn kiểm tenant, owner, role/resource state, scope theo thời điểm thực thi, không dùng forwarded claims như quyền tuyệt đối?
-12. **Cache và thu hồi:** JWKS/introspection/assertion cache có TTL và invalidation hợp lý, không chấp nhận quyền cũ quá thời hạn/rủi ro cam kết?
-13. **Trace và logging:** request ID được tạo/kiểm soát; raw token, cookie, signature assertion và bí mật client không xuất hiện trong access log/tracing?
-14. **Fail closed:** gateway, mesh hoặc AS lỗi không làm service bỏ qua identity checks hay cho phép đường truy cập trực tiếp?
-15. **Kiểm thử end-to-end:** đã có negative tests cho spoofing, duplicate/case, direct-to-service, wrong audience, ID token confusion, DPoP/mTLS, retry/redirect và cross-tenant?
+1. **Choose an explicit model:** is each route token pass-through, internal assertion, or token exchange? Who validates tokens at each hop?
+2. **Validate tokens per role:** do JWT/opaque access tokens match issuer, audience, type, expiry, and scope? Are ID/refresh tokens rejected at RSs?
+3. **Header allowlist:** does the gateway strip all client-supplied identity/authorization context and **re-mint** from verified principals? Are duplicates, casing, and aliases handled?
+4. **Per-route `Authorization`:** is it forwarded only where permitted without leaking via redirects, retries, fallbacks, or logs? Is the original bearer dropped when using assertions/token exchange?
+5. **Gateway identity:** does the service authenticate peers via mTLS/mesh or equivalent protection? Is direct access bypassing the gateway blocked?
+6. **Internal assertions:** are they signed, from a trusted issuer, scoped to the service's audience, short-lived, schema-enforced, and replay-protected when required?
+7. **Proxy metadata:** are `Forwarded`/`X-Forwarded-*` sanitized by trusted ingresses, do backends trust only allowed proxy chains, and are IPs excluded from authorization?
+8. **TLS termination:** when using mTLS-bound tokens or client certs, does the right boundary validate and attest proof instead of trusting certificate headers?
+9. **DPoP:** are proofs validated against external method/URI, token binding, and `jti`/nonce, and handled cleanly across hops?
+10. **HTTP parsing:** do components reject duplicate credentials, ambiguous framing, oversized/invalid headers, and handle hop-by-hop fields properly?
+11. **Dynamic authorization:** do services still check tenant, owner, current role/resource state, and scope at execution time rather than treating forwarded claims as absolute authority?
+12. **Caching and revocation:** do JWKS/introspection/assertion caches enforce bounded TTLs and invalidation rather than honoring stale permissions beyond risk tolerance?
+13. **Tracing and logging:** are request IDs generated/validated, and are raw tokens, cookies, signed assertions, and client secrets excluded from access logs and traces?
+14. **Fail closed:** do gateway, mesh, or AS outages avoid skipping service identity checks or opening direct access?
+15. **End-to-end testing:** do negative tests cover spoofing, duplicates/casing, direct-to-service access, wrong audiences, ID token confusion, DPoP/mTLS, retries/redirects, and cross-tenant attempts?
 
-## Tổng kết
+## Summary
 
-**Header forwarding giữa gateway và service là một phần của ranh giới tin cậy, không chỉ là thao tác sao chép HTTP fields.** Nếu backend tin `X-User-Id`, `X-User-Roles` hoặc `X-Tenant-Id` mà client có thể tự gửi, hệ thống có thể bị **header spoofing và privilege escalation** dù JWT ngoài có chữ ký hợp lệ. Gateway cần **loại bỏ header identity không đáng tin**, xác minh token ngoài theo issuer/audience/type/expiry/scope, rồi chuyển ngữ cảnh qua mô hình được định nghĩa rõ: **pass-through để RS tự validate**, **signed internal assertion** hoặc **token exchange** cho đúng service.
+**Header forwarding between gateway and service is part of the trust boundary, not merely copying HTTP fields.** If a backend trusts `X-User-Id`, `X-User-Roles`, or `X-Tenant-Id` that a client can inject, the system is vulnerable to **header spoofing and privilege escalation**, even when external JWTs carry valid signatures. The gateway must **strip untrusted identity headers**, validate external tokens by issuer/audience/type/expiry/scope, and propagate context through a clearly defined model: **pass-through for independent RS validation**, **signed internal assertions**, or **token exchange** targeting the specific service.
 
-Trên mỗi hop, cần bảo vệ kênh và xác thực peer, tách client IP/proxy metadata khỏi identity, kiểm soát duplicate header và HTTP parsing, không forward raw token/refresh token tới sai đích, và không dùng lại DPoP/mTLS proof ngoài ngữ cảnh đã được xác minh. Sau tất cả, **service vẫn chịu trách nhiệm phân quyền cho tài nguyên cụ thể**. Một gateway đáng tin giúp truyền tải bằng chứng, nhưng không tự biến mọi request đi qua gateway thành request có quyền.
+On every hop, secure the channel and authenticate peers, separate client IP/proxy metadata from identity, control duplicate headers and HTTP parsing, avoid forwarding raw tokens or refresh tokens to wrong targets, and never reuse DPoP/mTLS proofs outside their verified context. Ultimately, **the receiving service remains responsible for resource-specific authorization**. A trusted gateway transports verified evidence, yet never turns every request crossing it into an authorized one.
 
-**Tài liệu tham khảo:** RFC 9110 (HTTP Semantics và header fields); RFC 9112 (HTTP/1.1 message framing); RFC 7239 (Forwarded HTTP Extension); RFC 6750 (OAuth 2.0 Bearer Token Usage); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 8693 (OAuth 2.0 Token Exchange); RFC 8705 (OAuth mTLS); RFC 9449 (DPoP); RFC 9700 (OAuth 2.0 Security Best Current Practice); OpenID Connect Core 1.0.
+**References:** RFC 9110 (HTTP Semantics and header fields); RFC 9112 (HTTP/1.1 message framing); RFC 7239 (Forwarded HTTP Extension); RFC 6750 (OAuth 2.0 Bearer Token Usage); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 8693 (OAuth 2.0 Token Exchange); RFC 8705 (OAuth mTLS); RFC 9449 (DPoP); RFC 9700 (OAuth 2.0 Security Best Current Practice); OpenID Connect Core 1.0.

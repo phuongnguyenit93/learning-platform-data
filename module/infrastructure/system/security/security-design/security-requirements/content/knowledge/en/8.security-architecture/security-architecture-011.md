@@ -1,725 +1,725 @@
 # Architecture decision record
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson objectives and scope
 
-**Architecture decision record**, viết tắt **ADR**, là bản ghi một quyết định kiến trúc quan trọng cùng bối cảnh, các phương án đã cân nhắc, lý do lựa chọn và hệ quả.
+An **Architecture decision record (ADR)** is a record of a significant architectural decision together with its context, considered options, rationale for selection, and consequences.
 
-Đối với bảo mật, ADR giúp trả lời:
+For security, ADRs help answer:
 
-- Vì sao đặt kiểm tra quyền ở thành phần này?
-- Vì sao chọn nguồn danh tính hoặc cách quản lý bí mật này?
-- Phương án nào đã bị loại và do ràng buộc nào?
-- Quyết định giảm rủi ro nào, tạo thêm phụ thuộc nào?
-- Dựa vào yêu cầu và bằng chứng nào để xác nhận cách triển khai phù hợp?
-- Khi điều kiện thay đổi, cần xem lại quyết định ở đâu?
+- Why place permission checks in this component?
+- Why choose this identity source or secret management approach?
+- Which options were rejected and due to which constraints?
+- Which risks does the decision reduce, and which new dependencies does it create?
+- Based on which requirements and evidence is implementation verified as suitable?
+- When conditions change, where must the decision be revisited?
 
-Trong chương **Security architecture** của module yêu cầu bảo mật, ADR là cầu nối giữa mục tiêu an toàn thông tin, mô hình đe dọa, yêu cầu đo được và cách tổ chức hệ thống.
+In the **Security architecture** chapter of the security requirements module, ADRs bridge information security objectives, threat models, measurable requirements, and system organization.
 
-Sau bài học, bạn có thể viết một ADR tự chứa, so sánh phương án có căn cứ, quản lý trạng thái và liên kết quyết định với xác thực, phân quyền, dữ liệu, logging cùng phục hồi.
+After this lesson, you can write a self-contained ADR, compare options with substantiation, manage decision status, and link decisions to authentication, authorization, data, logging, and recovery.
 
-Các mã, vai trò, ngày và ngưỡng trong ví dụ là **dữ liệu minh họa**, không phải quyết định hoặc kết quả kiểm thử của một hệ thống thực tế.
+The IDs, roles, dates, and thresholds in examples are **illustrative data**, not real system decisions or test results.
 
-## 2. ADR ghi lại điều gì?
+## 2. What does an ADR record?
 
-### 2.1. Quyết định và lý do, không chỉ tên giải pháp
+### 2.1. Decision and rationale, not just a solution name
 
-Một câu như:
+A sentence such as:
 
-> Dùng dịch vụ kiểm tra quyền tập trung.
+> Use a centralized authorization service.
 
-chưa đủ làm một ADR có ích. Người đọc còn cần biết:
+is insufficient as a useful ADR. Readers also need to know:
 
-- Chức năng và dữ liệu nào đang được bảo vệ.
-- Quy tắc quyền và điều kiện thay đổi quyền.
-- Vì sao cơ chế hiện tại chưa đủ.
-- Các cách khác có thể đáp ứng mục tiêu.
-- Giới hạn độ trễ, tính sẵn sàng và khả năng vận hành.
-- Điều gì xảy ra khi dịch vụ kiểm tra quyền không hoạt động.
-- Cần kiểm chứng và theo dõi phần nào.
+- Which functions and data are being protected.
+- Permission rules and permission-change conditions.
+- Why current mechanisms fall short.
+- Alternative ways to meet the objective.
+- Latency, availability, and operational constraints.
+- What happens when the authorization service fails.
+- Which parts require verification and monitoring.
 
-ADR không cần chứa mọi chi tiết của hệ thống, nhưng cần đủ bối cảnh để người không tham gia cuộc thảo luận hiểu lựa chọn.
+An ADR need not contain every system detail, yet needs enough context for someone absent from the discussion to understand the choice.
 
-### 2.2. Phân biệt với các tài liệu khác
+### 2.2. Distinguishing from other documents
 
-| Tài liệu | Câu hỏi chính | Quan hệ với ADR |
-| --- | --- | --- |
-| Yêu cầu bảo mật | Hệ thống phải bảo đảm điều gì, trong điều kiện nào? | Là căn cứ và điều kiện mà quyết định phải đáp ứng |
-| Threat model | Điều gì có thể gây hại, qua đường nào, hậu quả gì? | Giải thích rủi ro và mục tiêu xử lý |
-| Sơ đồ kiến trúc | Thành phần và quan hệ được tổ chức ra sao? | Minh họa kết quả hoặc phạm vi của quyết định |
-| Đặc tả giao diện | Dữ liệu, hành động và lỗi được trao đổi thế nào? | Triển khai hợp đồng liên quan |
-| Runbook | Người vận hành thực hiện việc gì khi có tình huống? | Hiện thực hóa hệ quả vận hành |
-| Báo cáo kiểm thử | Đã kiểm tra gì và kết quả ra sao? | Cung cấp bằng chứng, không thay lý do lựa chọn |
-| Hồ sơ chấp nhận rủi ro hoặc ngoại lệ | Ai cho phép tiếp tục với phần chưa xử lý, trong điều kiện nào? | Liên kết với giới hạn của quyết định khi cần |
+| Document | Primary question | Relationship to ADR |
+|---|---|---|
+| Security requirements | What must the system guarantee, under what conditions? | Basis and conditions the decision must satisfy |
+| Threat model | What can cause harm, via which paths, with what consequences? | Explains risks and treatment goals |
+| Architecture diagram | How are components and relationships organized? | Illustrates results or scope of the decision |
+| Interface specification | How are data, actions, and errors exchanged? | Implements relevant contracts |
+| Runbook | What do operators do when situations occur? | Realizes operational consequences |
+| Test report | What was tested and what were the outcomes? | Provides evidence, not selection rationale |
+| Risk acceptance or exception record | Who permits proceeding with untreated parts, under what conditions? | Links to decision limits when needed |
 
-ADR không tự sửa một yêu cầu hoặc tạo quyền miễn yêu cầu. Nếu phương án cần sai lệch, phải ghi rõ và liên kết với quyết định đúng thẩm quyền theo cơ chế của dự án.
+An ADR does not by itself alter a requirement or grant waivers. If an option requires deviation, record it clearly and link to proper-authority decisions per project governance.
 
-### 2.3. Quyết định được chấp nhận khác với triển khai đã được xác minh
+### 2.3. An accepted decision differs from verified implementation
 
-Có thể có trạng thái:
+States may look like:
 
-- Quyết định: đã được chấp nhận.
-- Triển khai: chưa hoàn tất.
-- Kiểm chứng: chưa có bằng chứng.
-- Rủi ro hiện tại: chưa được giảm bởi phần còn ở kế hoạch.
+- Decision: accepted.
+- Implementation: incomplete.
+- Verification: no evidence yet.
+- Current risk: not yet reduced by parts still in planning.
 
-Không được dùng trạng thái “Accepted” của ADR như bằng chứng một cơ chế đã được triển khai hoặc yêu cầu đã đạt.
+Never use an ADR's "Accepted" status as proof a mechanism is deployed or requirements are met.
 
-Tương tự, một cấu hình đã chạy chưa chứng minh nó đáp ứng đúng mục tiêu của quyết định. Cần liên kết cả trạng thái thiết kế, thực hiện và xác minh.
+Similarly, a running configuration does not prove it meets the decision's exact goal. Link design, implementation, and verification statuses together.
 
-## 3. Khi nào nên lập ADR?
+## 3. When should an ADR be created?
 
-### 3.1. Những quyết định đáng ghi nhận
+### 3.1. Decisions worth recording
 
-Một quyết định thường đáng có ADR khi:
+A decision usually warrants an ADR when it:
 
-- Tạo hoặc thay đổi ranh giới tin cậy.
-- Xác định nguồn danh tính, quyền hoặc bí mật.
-- Có nhiều phương án với hệ quả khác nhau.
-- Khó thay đổi hoặc ảnh hưởng nhiều thành phần.
-- Có tác động đáng kể đến bí mật, toàn vẹn, sẵn sàng.
-- Tạo phụ thuộc mới cho phát hiện, ứng phó hoặc phục hồi.
-- Cần lưu lý do để tránh lặp lại tranh luận hoặc vô tình đảo ngược lựa chọn.
+- Creates or alters trust boundaries.
+- Defines identity, permission, or secret sources.
+- Has multiple options with differing consequences.
+- Is hard to change or affects many components.
+- Significantly affects confidentiality, integrity, or availability.
+- Creates new dependencies for detection, response, or recovery.
+- Needs rationale preserved to avoid repeating debates or accidentally reversing choices.
 
-Ví dụ:
+For example:
 
-- Quyền theo tài nguyên được kiểm tra tại gateway hay dịch vụ nghiệp vụ.
-- Tác vụ nền giữ ngữ cảnh người khởi tạo bằng cách nào.
-- Kho nào giữ khóa và ai được dùng hoặc xuất khóa.
-- Dữ liệu audit nào được ghi, qua luồng nào và được bảo vệ ra sao.
-- Backup được tách khỏi quyền vận hành thường ngày ở mức nào.
-- Cơ chế nào bảo đảm quyết định phê duyệt gắn với đúng phiên bản.
+- Whether resource permissions are checked at the gateway or business service.
+- How background jobs retain initiator context.
+- Which store holds keys and who may use or export them.
+- Which audit data is logged, through which flow, and how it is protected.
+- How strictly backups are separated from routine operational permissions.
+- Which mechanism ensures approval decisions bind to the exact version.
 
-### 3.2. Không ghi mọi thao tác thành một quyết định kiến trúc
+### 3.2. Do not turn every change into an architectural decision
 
-Đổi tên biến hoặc thực hiện cấu hình đã được quy định rõ có thể không cần ADR riêng. Nếu thao tác đó làm thay đổi giả định, quyền hoặc phạm vi, cần đánh giá lại.
+Renaming variables or applying already-specified configs may not need separate ADRs. If an action changes assumptions, permissions, or scope, re-evaluate.
 
-Độ dài ADR nên theo độ phức tạp. Một quyết định nhỏ có thể ngắn, nhưng không nên thiếu lý do hoặc hệ quả chỉ để đủ một trang.
+ADR length should match complexity. A small decision can be brief, yet must not omit rationale or consequences merely to fit one page.
 
-Một ADR nên tập trung vào một quyết định đủ thống nhất. Nếu trộn danh tính, logging, backup và giao diện thành nhiều lựa chọn không cùng lý do, nên tách hoặc tạo quan hệ giữa các bản ghi.
+One ADR should focus on one cohesive decision. Mixing identity, logging, backups, and UI into unrelated choices warrants splitting or cross-linking records.
 
-## 4. Các phần của một ADR hữu ích
+## 4. Sections of a useful ADR
 
-| Phần | Nội dung cần có | Câu hỏi kiểm tra |
-| --- | --- | --- |
-| Định danh và tiêu đề | Mã ổn định, tên nêu quyết định | Có biết đang quyết định điều gì không? |
-| Trạng thái và phiên bản | Đề xuất, chấp nhận, bị thay thế hoặc trạng thái do nhóm quy định | Trạng thái quyết định có bị nhầm với trạng thái triển khai không? |
-| Phạm vi | Chức năng, dữ liệu, môi trường và phần không áp dụng | Kết luận được dùng tới đâu? |
-| Bối cảnh | Vấn đề, hiện trạng, tác nhân, ràng buộc và thay đổi | Vì sao phải quyết định? |
-| Động lực và yêu cầu | Mục tiêu, rủi ro, tiêu chí bắt buộc | Lựa chọn phải bảo đảm điều gì? |
-| Phương án | Các lựa chọn khả thi và điều kiện của chúng | Có so sánh công bằng theo cùng giả định không? |
-| Quyết định | Lựa chọn, phạm vi và điều kiện cụ thể | Nhóm triển khai hiểu phải làm gì không? |
-| Lý do | Vì sao lựa chọn phù hợp hơn trong bối cảnh này | Có dựa vào bằng chứng hoặc lập luận kiểm tra được không? |
-| Hệ quả | Lợi ích, chi phí vận hành, phụ thuộc và rủi ro mới | Điều gì trở nên khó hơn hoặc phải làm thêm? |
-| Kiểm chứng | Yêu cầu, phép thử, bằng chứng và người chịu trách nhiệm | Làm sao biết triển khai đã đạt? |
-| Rủi ro còn lại | Phần chưa xử lý, điều chưa biết và nơi quyết định | Có che giấu giới hạn không? |
-| Điều kiện xem lại | Thay đổi hoặc ngưỡng làm quyết định không còn phù hợp | Khi nào phải đánh giá lại? |
-| Liên kết | Threat model, yêu cầu, bản ghi liên quan, bằng chứng | Truy ngược và truy xuôi được không? |
+| Section | Required content | Check question |
+|---|---|---|
+| ID and title | Stable ID, name stating the decision | Is it clear what is being decided? |
+| Status and version | Proposed, accepted, superseded, or team-defined status | Can decision status be confused with deployment status? |
+| Scope | Functions, data, environments, and exclusions | Where does the conclusion apply? |
+| Context | Problem, current state, actors, constraints, and changes | Why decide now? |
+| Drivers and requirements | Objectives, risks, mandatory criteria | What must the choice guarantee? |
+| Options | Feasible choices and their conditions | Are comparisons fair under identical assumptions? |
+| Decision | Specific choice, scope, and conditions | Do implementers know what to build? |
+| Rationale | Why this option fits better in this context | Is it backed by verifiable evidence or reasoning? |
+| Consequences | Benefits, ops costs, dependencies, and new risks | What becomes harder or requires extra work? |
+| Verification | Requirements, tests, evidence, and accountable owners | How will implementation pass? |
+| Residual risk | Unhandled parts, unknowns, and decision authority | Are limits hidden? |
+| Review triggers | Changes or thresholds invalidating the decision | When must it be re-evaluated? |
+| Links | Threat models, requirements, related records, evidence | Is bidirectional tracing possible? |
 
-Cần ghi người đề xuất, các vai trò tham gia và người quyết định theo cơ chế dự án. Không mặc định một cá nhân có thẩm quyền cho mọi hậu quả nghiệp vụ.
+Record proposers, participating roles, and decision-makers per project governance. Do not assume one individual holds authority for all business consequences.
 
-### 4.1. Mẫu Markdown tối giản
+### 4.1. Minimal Markdown template
 
-Mẫu sau là nội dung minh họa trong bài:
+The template below is illustrative lesson content:
 
 ```markdown
-# ADR-XXX: Quyết định cụ thể
+# ADR-XXX: Concrete decision
 
-- Ngày và phiên bản:
-- Trạng thái quyết định:
-- Phạm vi:
-- Người hoặc vai trò quyết định:
+- Date and version:
+- Decision status:
+- Scope:
+- Decision-maker or role:
 
-## Bối cảnh
-Vấn đề, tài sản, rủi ro, giả định và ràng buộc.
+## Context
+Problem, assets, risks, assumptions, and constraints.
 
-## Yêu cầu và tiêu chí
-Mã yêu cầu, điều kiện bắt buộc, mục tiêu có thể kiểm chứng.
+## Requirements and criteria
+Requirement IDs, mandatory conditions, verifiable targets.
 
-## Phương án
-Các lựa chọn, ưu điểm, giới hạn và điều kiện.
+## Options
+Choices, advantages, limits, and conditions.
 
-## Quyết định và lý do
-Chọn gì, áp dụng ở đâu, vì sao phù hợp.
+## Decision and rationale
+What is chosen, where applied, why suitable.
 
-## Hệ quả
-Việc phải làm thêm, phụ thuộc, rủi ro và tác động vận hành.
+## Consequences
+Extra work, dependencies, risks, and operational impacts.
 
-## Kiểm chứng
-Nơi thực hiện, phép thử, bằng chứng và trách nhiệm.
+## Verification
+Enforcement points, tests, evidence, and responsibilities.
 
-## Điều kiện xem lại
-Thay đổi hoặc tín hiệu cần rà soát.
+## Review triggers
+Changes or signals requiring review.
 
-## Liên kết
-Mô hình đe dọa, yêu cầu, bằng chứng và quyết định liên quan.
+## Links
+Threat model, requirements, evidence, and related decisions.
 ```
 
-Có thể thêm phần triển khai và xác minh, nhưng nên giữ chúng tách khỏi trạng thái của quyết định.
+Implementation and verification sections can be added, yet kept separate from the decision's status.
 
-### 4.2. Ghi điều chưa biết một cách rõ ràng
+### 4.2. Recording unknowns explicitly
 
-Nếu chưa đo tải hoặc chưa diễn tập phục hồi, ghi đó là việc cần xác minh. Không biến “dự kiến đáp ứng” thành “đã đáp ứng”.
+If load has not been measured or recovery not drilled, record that as work needing verification. Do not turn "expected to meet" into "met".
 
-Một giả định nên có nguồn, mức ảnh hưởng và người xử lý. Ví dụ:
+An assumption should have provenance, impact level, and owner. For example:
 
-> Giả định dịch vụ quyền có thể cung cấp trạng thái đủ mới để đạt giới hạn thu hồi. Cần kiểm chứng toàn chuỗi trước khi coi yêu cầu đạt.
+> Assumes the permission service can supply state fresh enough to meet revocation bounds. End-to-end chain verification is needed before marking the requirement met.
 
-## 5. Từ rủi ro và yêu cầu đến phương án
+## 5. From risks and requirements to options
 
-### 5.1. Bắt đầu bằng vấn đề, không bắt đầu bằng sản phẩm
+### 5.1. Start with the problem, not the product
 
-Một bối cảnh hữu ích:
+A useful context statement:
 
-> Người dùng có thể mất quyền trong khi tác vụ xuất đang chờ hoặc chạy. Chỉ kiểm tra lúc tạo công việc chưa bảo đảm người nhận còn quyền khi tải tệp.
+> Users can lose permissions while export jobs are queued or running. Checking only at job creation does not guarantee recipients still hold permissions when downloading files.
 
-Bối cảnh này dẫn tới yêu cầu và phương án. Câu “cần dùng một công nghệ mới” chưa giải thích mục tiêu cần bảo vệ.
+This context leads to requirements and options. Saying "need to use a new technology" does not explain the protection goal.
 
-### 5.2. Phân biệt ràng buộc bắt buộc và tiêu chí lựa chọn
+### 5.2. Distinguishing mandatory constraints from selection criteria
 
-**Ràng buộc bắt buộc** là điều phương án phải đáp ứng trong phạm vi quyết định, chẳng hạn:
+**Mandatory constraints** are conditions options must meet within decision scope, such as:
 
-- Không cung cấp dữ liệu ngoài phân công.
-- Thu hồi có hiệu lực ở mọi đường giao kết quả trong giới hạn xác nhận.
-- Không đưa token hoặc toàn bộ dữ liệu cá nhân vào log.
-- Không khôi phục lại quyền đã bị thu hồi.
+- Never serve data outside assigned scope.
+- Revocation takes effect across all result-delivery paths within confirmed limits.
+- Never log tokens or full personal data.
+- Never restore revoked permissions.
 
-**Tiêu chí lựa chọn** giúp so sánh các phương án đáp ứng ràng buộc: độ phức tạp, hiệu năng, khả năng quan sát, phục hồi, vận hành và thay đổi.
+**Selection criteria** compare options meeting mandatory constraints: complexity, performance, observability, recoverability, operations, and changeability.
 
-Không để điểm tiện lợi hoặc chi phí thấp làm một phương án vi phạm ràng buộc tự trở thành đạt. Nếu cần đổi ràng buộc, đó là quyết định riêng theo thẩm quyền, không phải một phép cộng điểm.
+Never let convenience or low cost let an option violating mandatory constraints pass. Changing a constraint is a separate decision under proper authority, not a weighted-score trade-off.
 
-### 5.3. So sánh theo cùng giả định
+### 5.3. Comparing under identical assumptions
 
-Cần dùng cùng phạm vi dữ liệu, tải, thời hạn, nguồn quyền và điều kiện lỗi khi so sánh.
+Use the same data scope, load, timeframes, permission sources, and failure conditions when comparing.
 
-Không nên mô tả phương án được chọn ở trạng thái hoàn hảo, còn phương án khác ở một cấu hình yếu không cần thiết. Nếu một phương án chỉ đáp ứng khi có thêm cơ chế thu hồi, phải ghi cơ chế đó và hệ quả.
+Do not describe the preferred option in an idealized state while framing alternatives in an unnecessarily weak config. If an option works only with an added revocation mechanism, include that mechanism and its consequences.
 
-Nếu dùng bảng điểm, giải thích tiêu chí và ý nghĩa. Điểm thứ bậc không phải xác suất hoặc mức giảm rủi ro chính xác.
+If scoring tables are used, explain criteria and meaning. Ordinal scores are not exact probabilities or risk-reduction percentages.
 
-## 6. Quản lý trạng thái và lịch sử quyết định
+## 6. Managing status and decision history
 
-### 6.1. Một vòng đời minh họa
+### 6.1. Illustrative lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Accepted: Chọn theo thẩm quyền của dự án
-    Proposed --> Rejected: Không chọn phương án đề xuất
-    Accepted --> Superseded: Có quyết định thay thế được liên kết
-    Accepted --> Deprecated: Không còn khuyến nghị áp dụng mới
+    Proposed --> Accepted: Selected per project authority
+    Proposed --> Rejected: Proposed option not selected
+    Accepted --> Superseded: Linked superseding decision exists
+    Accepted --> Deprecated: No longer recommended for new adoption
 ```
 
-Tên trạng thái có thể khác giữa các nhóm. Cần giải thích quy ước, đặc biệt sự khác nhau giữa:
+Status names may differ across teams. Explain conventions, especially differences among:
 
-- **Proposed:** đang xem xét.
-- **Accepted:** quyết định đã được chọn cho phạm vi.
-- **Rejected:** đề xuất không được chọn.
-- **Superseded:** có quyết định khác thay thế.
-- **Deprecated:** không còn được khuyến nghị dùng mới theo điều kiện đã nêu, nhưng có thể còn triển khai cần xử lý.
+- **Proposed:** under review.
+- **Accepted:** decision chosen for scope.
+- **Rejected:** proposal not chosen.
+- **Superseded:** another decision replaces it.
+- **Deprecated:** no longer recommended for new use under stated conditions, though existing deployments may still need handling.
 
-Vòng đời triển khai và kiểm chứng cần được theo dõi riêng. Một ADR Accepted có thể còn công việc chưa hoàn thành.
+Implementation and verification lifecycles must be tracked separately. An Accepted ADR may still have unfinished work.
 
-### 6.2. Giữ lý do lịch sử khi thay quyết định
+### 6.2. Preserving historical rationale when decisions change
 
-Không sửa lý do của quyết định cũ như thể nhóm luôn chọn phương án mới. Khi thay đổi đáng kể, tạo quyết định thay thế và liên kết hai chiều:
+Never rewrite old decisions' rationale as if the team always chose the new option. For significant changes, create a superseding decision with bidirectional links:
 
-- Quyết định mới thay thế quyết định nào.
-- Vì sao điều kiện đã đổi hoặc giả định cũ sai.
-- Phạm vi chuyển đổi.
-- Trạng thái của các triển khai còn dùng phương án cũ.
-- Điều kiện và bằng chứng kết thúc chuyển đổi.
+- Which decision the new one supersedes.
+- Why conditions changed or old assumptions failed.
+- Migration scope.
+- Status of deployments still using the old option.
+- Exit conditions and evidence for completing migration.
 
-Sửa lỗi chính tả, bổ sung liên kết hoặc ghi bằng chứng mới có thể được thực hiện theo quản lý phiên bản của nhóm. Không phải mọi chỉnh sửa đều cần một ADR mới, nhưng phải giữ tính trung thực của lịch sử.
+Typos, added links, or new evidence can follow team version control. Not every edit needs a new ADR, yet historical honesty must remain intact.
 
-### 6.3. ADR được ghi sau khi quyết định đã xảy ra
+### 6.3. ADRs written after decisions occurred
 
-Có thể cần ghi nhận lại một quyết định chưa có tài liệu. Khi đó, nêu đây là bản ghi hồi cứu, căn cứ hiện có và điều chưa xác định được.
+Sometimes an undocumented past decision needs recording. In that case, state it is a retrospective record, list available basis, and note unknowns.
 
-Không tạo ngày phê duyệt hoặc người quyết định giả để làm hồ sơ có vẻ đầy đủ. Nếu chưa rõ thẩm quyền hoặc lý do, ghi câu hỏi cần xác minh.
+Never invent fake approval dates or decision-makers to make records look complete. If authority or rationale is unclear, record questions needing verification.
 
-## 7. Ví dụ: quyền của tác vụ xuất báo cáo
+## 7. Example: permissions for report export jobs
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Một nền tảng học tập xuất báo cáo có kết quả và dữ liệu nhận diện học viên. Trước đây API tạo báo cáo trực tiếp. Thiết kế mới dùng hàng đợi và worker để xử lý công việc dài.
+A learning platform exports reports containing learner results and identifiers. Previously the API built reports synchronously. The new design uses queues and workers for long-running jobs.
 
-Người dùng chỉ được xuất dữ liệu trong phân công. Quyền có thể thay đổi khi:
+Users may export only data within their assignments. Permissions can change while:
 
-- Công việc đang chờ.
-- Worker đang đọc dữ liệu.
-- Tệp đã tạo nhưng chưa tải.
-- Người dùng vẫn giữ phiên hoặc tham chiếu tải cũ.
+- The job is queued.
+- The worker is reading data.
+- The file is created yet undownloaded.
+- The user still holds an old session or download reference.
 
-Một kiểm tra duy nhất lúc tạo công việc không giải thích được quyền ở các thời điểm sau.
+A single check at job creation does not establish permissions at those later moments.
 
-### 7.2. Các tài sản và đường đe dọa
+### 7.2. Assets and threat paths
 
-| Mã | Kịch bản | Hậu quả |
-| --- | --- | --- |
-| R-ADR-01 | Người khởi tạo hoặc phạm vi trong công việc bị tin từ dữ liệu tự khai | Worker đọc dữ liệu ngoài quyền người yêu cầu |
-| R-ADR-02 | Người mất quyền vẫn tải được kết quả tạo trước đó | Lộ dữ liệu sau thu hồi |
-| R-ADR-03 | Token hoặc nội dung báo cáo bị sao chép vào hàng đợi, log hoặc công cụ lỗi ngoài nhu cầu | Mở thêm nơi rò rỉ |
-| R-ADR-04 | Nguồn quyền không sẵn sàng nhưng hệ thống tự cho qua | Lỗi phụ thuộc biến thành quyền truy cập |
-| R-ADR-05 | Phục hồi bản sao cũ làm sống lại phiên hoặc quyền | Mở lại truy cập đã bị đóng |
+| ID | Scenario | Consequence |
+|---|---|---|
+| R-ADR-01 | Job initiator or scope trusted from self-asserted data | Worker reads data beyond requester's rights |
+| R-ADR-02 | Revoked user still downloads previously generated results | Data exposure post-revocation |
+| R-ADR-03 | Tokens or report contents copied into queues, logs, or error tools unnecessarily | Opens additional leak paths |
+| R-ADR-04 | Permission source unavailable yet system allows pass-through | Dependency failure turns into access right |
+| R-ADR-05 | Restoring old backup revives sessions or permissions | Reopens closed access |
 
-Đây là kịch bản của ví dụ, không phải phát hiện đã xác nhận trong một hệ thống thật.
+These are example scenarios, not confirmed findings in a real system.
 
-### 7.3. Phạm vi quyết định
+### 7.3. Decision scope
 
-Quyết định cần giải thích:
+The decision must explain:
 
-> Ngữ cảnh người khởi tạo và quyền được duy trì, kiểm tra qua API, hàng đợi, worker và API tải như thế nào?
+> How are initiator context and permissions maintained and checked across the API, queue, worker, and download API?
 
-Nó không chọn toàn bộ giao thức đăng nhập, thuật toán mã hóa hay mọi chính sách lưu giữ. Những phần đó có thể là yêu cầu nền hoặc quyết định liên quan.
+It does not select every login protocol, encryption algorithm, or retention policy. Those may be foundational requirements or related decisions.
 
-Tuy nhiên, ADR phải nêu phụ thuộc quan trọng. Không thể bỏ nguồn quyền, cache hoặc đường tải nếu chúng quyết định khả năng đáp ứng mục tiêu thu hồi.
+However, the ADR must state critical dependencies. Do not omit permission sources, caches, or download paths if they determine revocation-target compliance.
 
-## 8. Yêu cầu và tiêu chí cho ví dụ
+## 8. Requirements and criteria for the example
 
-Các yêu cầu được đặt mã để liên kết; đây là phạm vi minh họa, chưa phải đặc tả đầy đủ cho mọi chức năng.
+Requirements carry IDs for linking; this is illustrative scope, not a complete spec for all functions.
 
-| Mã | Yêu cầu quan trọng | Tiêu chí kiểm chứng |
-| --- | --- | --- |
-| REQ-ADR-01 | Chủ thể của công việc phải lấy từ danh tính đã kiểm chứng; không tin mã người dùng tự khai | Sửa trường người khởi tạo không tạo được công việc dưới danh tính khác |
-| REQ-ADR-02 | Dữ liệu và trường báo cáo phải nằm trong quyền hiện hành của người khởi tạo và người nhận | Yêu cầu ngoài phân công hoặc sau thu hồi không được giao dữ liệu trái quyền |
-| REQ-ADR-03 | Sau thu hồi tại nguồn có thẩm quyền, mọi điểm giao kết quả phải thực thi trong tối đa 5 phút | Đo qua phiên, tham chiếu tải và cache tại các thời điểm của công việc |
-| REQ-ADR-04 | Bản xuất phải được bảo vệ khi lưu, truyền và truy cập theo chính sách; không công khai | Kiểm tra nơi lưu, đường tải và truy cập trực tiếp ngoài quyền |
-| REQ-ADR-05 | Audit tạo, xử lý, tải và thu hồi phải đủ chủ thể, tài nguyên, thời điểm, kết quả; không chứa bí mật hoặc toàn bộ báo cáo | Kiểm tra trường, thử đường lỗi và độ trễ chuyển sự kiện tối đa 5 phút |
-| REQ-ADR-06 | Phục hồi không kích hoạt lại quyền hoặc phiên chưa xác minh | Diễn tập với thay đổi sau điểm backup; thử các đường cũ |
+| ID | Critical requirement | Verification criteria |
+|---|---|---|
+| REQ-ADR-01 | Job subject must come from verified identity; do not trust self-asserted user IDs | Modifying initiator field cannot create jobs under another identity |
+| REQ-ADR-02 | Report data and fields must match current permissions of initiator and recipient | Out-of-assignment or post-revocation requests deliver no out-of-scope data |
+| REQ-ADR-03 | After revocation at authoritative source, all result-delivery points enforce within at most 5 minutes | Measure across sessions, download refs, and caches at job stages |
+| REQ-ADR-04 | Exports must be protected at rest, in transit, and on access per policy; never public | Inspect storage locations, download paths, and direct unauthorized access |
+| REQ-ADR-05 | Audits for creation, processing, download, and revocation include subject, resource, time, and outcome; omit secrets or full reports | Inspect fields, error paths, and event-delivery latency within 5 minutes |
+| REQ-ADR-06 | Recovery does not reactivate unverified rights or sessions | Drills with post-backup changes; test old paths |
 
-Nguồn quyền và mốc thu hồi phải được xác định. Giới hạn 5 phút không bao gồm thời gian trước khi một vụ chiếm tài khoản được phát hiện nếu chưa có yêu cầu riêng cho việc đó.
+Permission sources and revocation timestamps must be defined. The 5-minute bound excludes time before an account compromise is detected unless a separate requirement covers that.
 
-Mục tiêu phục hồi dữ liệu nghiệp vụ trong ví dụ là RPO không quá 15 phút và RTO không quá 60 phút cho kịch bản mất kho chính đã thống nhất.
+Business data recovery targets in the example are RPO at most 15 minutes and RTO at most 60 minutes for the agreed primary-store loss scenario.
 
-- **RPO:** mục tiêu về khoảng dữ liệu có thể mất trước sự cố.
-- **RTO:** mục tiêu về thời gian khôi phục; ở đây đo từ lúc công bố sự cố tới khi chức năng hợp lệ hoạt động với dữ liệu và quyền đã kiểm tra.
+- **RPO:** target acceptable data-loss window prior to the incident.
+- **RTO:** target recovery duration; measured here from incident declaration until valid flows operate with verified data and permissions.
 
-Các yêu cầu là điều kiện phải kiểm chứng. Chọn một kiến trúc có khả năng đáp ứng chưa phải bằng chứng đã đạt.
+Requirements are conditions needing verification. Picking an architecture capable of complying is not yet evidence of compliance.
 
-## 9. So sánh phương án
+## 9. Comparing options
 
-### 9.1. PA-1 — Chỉ kiểm tra lúc tạo công việc
+### 9.1. PA-1 — Check only at job creation
 
-API kiểm tra quyền rồi ghi phạm vi vào công việc. Worker xử lý theo thông tin đó; đường tải dùng tham chiếu có thời hạn 30 phút, không kiểm tra lại quyền.
+API checks permissions and writes scope into the job. Worker processes using that info; download path uses a 30-minute reference without re-checking rights.
 
-Ưu điểm trong thiết kế giả định:
+Advantages in the hypothetical design:
 
-- Luồng xử lý đơn giản.
-- Ít truy vấn quyền ở giai đoạn sau.
-- Công việc ít phụ thuộc vào nguồn quyền khi chạy.
+- Simpler flow.
+- Fewer permission queries later.
+- Jobs depend less on permission source at runtime.
 
-Giới hạn:
+Limits:
 
-- Quyền có thể thay đổi sau khi công việc được tạo.
-- Tham chiếu còn hiệu lực không phản ánh quyền hiện hành.
-- Cấu hình nêu trên không có cơ chế bảo đảm thu hồi trong 5 phút.
-- Dữ liệu cũ trong công việc có thể bị nhầm là thẩm quyền hiện tại.
+- Permissions can change after job creation.
+- Valid references do not reflect current rights.
+- This configuration lacks mechanisms guaranteeing 5-minute revocation.
+- Stale data inside jobs can be mistaken for current authority.
 
-Trong cấu hình này, phương án không đáp ứng REQ-ADR-03 nên không được chọn chỉ vì tiện triển khai.
+In this configuration, the option fails REQ-ADR-03 and must not be chosen merely for implementation convenience.
 
-Nếu bổ sung cơ chế thu hồi và kiểm tra khác, đó là một phương án đã thay đổi, cần được mô tả lại thay vì giữ kết luận cũ.
+If different revocation and re-check mechanisms are added, that becomes a modified option needing fresh description rather than keeping old conclusions.
 
-### 9.2. PA-2 — Giữ ngữ cảnh có thẩm quyền và kiểm tra lại
+### 9.2. PA-2 — Keep authoritative context and re-check
 
-API lấy chủ thể từ xác thực, tạo công việc có phạm vi được quản lý. Worker đối chiếu quyền theo nguồn có thẩm quyền trước các thao tác cần thiết. API tải kiểm tra người nhận và quyền với kết quả trước khi giao.
+API extracts subject from authn, creating scoped jobs. Worker reconciles permissions against authoritative source before needed operations. Download API checks recipient and permissions on results before delivery.
 
-Khi không xác minh được điều kiện bắt buộc, giữ chờ hoặc từ chối theo chính sách, không tự cho phép. Cache và độ trễ đồng bộ nếu có phải nằm trong giới hạn thu hồi đầu cuối.
+When mandatory conditions cannot be verified, hold or deny per policy without auto-allowing. Caches and sync delays, if any, must stay within end-to-end revocation bounds.
 
-Ưu điểm:
+Advantages:
 
-- Quyền tại thời điểm sử dụng được giải thích rõ.
-- Đường tải có điểm thực thi thu hồi.
-- Không cần mặc định đưa token người dùng đầy đủ vào hàng đợi.
-- Có thể truy vết quyết định theo công việc và nguồn quyền.
+- Permissions at time of use are explicitly established.
+- Download path has a revocation enforcement point.
+- Avoids pushing full user tokens into queues by default.
+- Decisions trace clearly by job and permission source.
 
-Hệ quả:
+Consequences:
 
-- Tạo phụ thuộc vào nguồn quyền.
-- Cần đặc tả hành vi lỗi, thử lại, cache và tính nhất quán.
-- Cần đo tải truy vấn và khả năng vận hành.
-- Cần kiểm tra nhiều giai đoạn thay vì chỉ điểm tạo.
+- Increases dependency on the permission source.
+- Needs specs for failure handling, retries, caching, and consistency.
+- Needs query-load measurement and operational capacity checks.
+- Needs multi-stage testing rather than checking only at creation.
 
-Khả năng đáp ứng là lập luận thiết kế, vẫn cần bằng chứng.
+Compliance capability is a design argument, still requiring evidence.
 
-### 9.3. PA-3 — Quyền ủy nhiệm có phạm vi và thời hạn
+### 9.3. PA-3 — Scoped, time-bounded delegated permissions
 
-Công việc mang một cơ chế quyền ủy nhiệm được giới hạn theo hành động, tài nguyên và đối tượng nhận, có thời hạn cùng cách xử lý thu hồi phù hợp. Đường giao kết quả vẫn phải đáp ứng quyền người nhận và mục tiêu đầu cuối.
+Jobs carry a delegated permission mechanism bounded by action, resource, and audience, with expiration and suitable revocation handling. Result delivery must still satisfy recipient permissions and end-to-end goals.
 
-Ưu điểm có thể có:
+Potential advantages:
 
-- Phạm vi được biểu diễn rõ trong thông tin ủy nhiệm.
-- Một số điểm xử lý có thể kiểm chứng theo cơ chế đã chọn.
-- Có khả năng giới hạn tác động nếu được thiết kế đúng.
+- Scope is explicitly represented in delegation material.
+- Some processing points can verify per chosen mechanism.
+- Can limit blast radius if designed properly.
 
-Hệ quả cần giải quyết:
+Consequences to resolve:
 
-- Quản lý phát hành, khóa hoặc nguồn kiểm chứng.
-- Đúng mục đích và đối tượng nhận.
-- Chống dùng lại hoặc mở rộng quyền ngoài thiết kế.
-- Hết hạn, thu hồi, độ trễ và vòng đời công việc.
-- Bảo vệ dữ liệu nếu thông tin ủy nhiệm là bí mật có thể sử dụng.
+- Managing issuance, keys, or verification sources.
+- Exact purpose and audience binding.
+- Preventing reuse or privilege expansion beyond design.
+- Expiration, revocation, latency, and job lifecycle.
+- Protecting material if delegation tokens are usable secrets.
 
-Một thông tin có chữ ký không tự bảo đảm thu hồi hoặc bí mật nội dung. Phương án này có thể phù hợp, nhưng cần thêm thiết kế và bằng chứng riêng.
+Signed material does not automatically guarantee revocation or payload confidentiality. This option can work, yet requires additional dedicated design and evidence.
 
-### 9.4. Bảng quyết định định tính
+### 9.4. Qualitative decision matrix
 
-| Tiêu chí | PA-1 như đã mô tả | PA-2 | PA-3 |
-| --- | --- | --- | --- |
-| Quyền thay đổi trong lúc chờ | Không xử lý đầy đủ | Có điểm kiểm tra lại | Phụ thuộc cơ chế ủy nhiệm và thu hồi |
-| Thu hồi tối đa 5 phút | Không có cơ chế đáp ứng | Có thể đáp ứng nếu toàn chuỗi được thiết kế và thử đạt | Có thể đáp ứng nếu vòng đời và thu hồi được thiết kế và thử đạt |
-| Phụ thuộc khi thực hiện | Ít hơn ở nguồn quyền | Nguồn quyền và quy tắc cache | Nguồn phát hành, kiểm chứng và trạng thái liên quan |
-| Công việc vận hành mới | Ít trong mô tả ban đầu nhưng để lại khoảng trống | Giám sát nguồn quyền, độ trễ và hành vi lỗi | Quản trị quyền ủy nhiệm và các thành phần kiểm chứng |
-| Cơ sở chọn trong ví dụ | Loại do không đáp ứng ràng buộc | Chọn để phù hợp cơ chế quyền đã được giả định có trong hệ thống | Chưa chọn; cần thiết kế thêm nếu bối cảnh đòi hỏi |
+| Criterion | PA-1 as described | PA-2 | PA-3 |
+|---|---|---|---|
+| Permission changes while queued | Not handled completely | Has re-check points | Depends on delegation and revocation mechanisms |
+| Revocation max 5 minutes | No compliant mechanism | Can meet if whole chain is designed and tested to pass | Can meet if lifecycle and revocation are designed and tested to pass |
+| Runtime dependencies | Fewer on permission source | Permission source and cache rules | Issuer, verification, and related state |
+| New operational work | Less initially yet leaves gaps | Monitoring permission source, latency, and failures | Managing delegated rights and verification components |
+| Selection basis in example | Rejected for failing constraints | Selected to fit permission mechanism assumed already in system | Not selected; needs extra design if context demands |
 
-Bảng không chứa số đo hiệu năng hoặc chi phí thực tế. Không được trình bày lập luận định tính như một benchmark đã thực hiện.
+The table contains no real performance measurements or costs. Never present qualitative reasoning as a completed benchmark.
 
-## 10. ADR minh họa hoàn chỉnh
+## 10. Complete illustrative ADR
 
-Phần dưới là một bản ghi giả định để minh họa cấu trúc và lập luận. Nó không tạo quyết định cho một hệ thống thực tế.
+The section below is a hypothetical record illustrating structure and reasoning. It makes no decision for any real system.
 
-### 10.1. Định danh và trạng thái
+### 10.1. Identification and status
 
-**ADR-014: Kiểm tra quyền theo thời điểm sử dụng cho tác vụ xuất bất đồng bộ**
+**ADR-014: Time-of-use permission checks for asynchronous export jobs**
 
-- Ngày: 2026-01-15, ngày minh họa.
-- Trạng thái quyết định: **Accepted**, giả định đã được chọn theo quy chế của tình huống.
-- Phạm vi: tạo công việc, worker, kho xuất và mọi đường giao báo cáo của chức năng đang xét.
-- Vai trò quyết định: nhóm kiến trúc và chủ sở hữu dữ liệu trong dự án giả định, trong thẩm quyền đã xác định.
-- Trạng thái triển khai: chưa được xác nhận trong bản ghi minh họa.
-- Trạng thái kiểm chứng: cần bằng chứng cho từng yêu cầu trước khi kết luận đạt.
+- Date: 2026-01-15, illustrative date.
+- Decision status: **Accepted**, assumed chosen per scenario governance.
+- Scope: job creation, worker, export store, and all report-delivery paths of the examined feature.
+- Decision roles: architecture team and data owner in the hypothetical project, within defined authority.
+- Implementation status: unconfirmed in illustrative record.
+- Verification status: requires evidence per requirement before concluding met.
 
-Việc chấp nhận lựa chọn kiến trúc không thay cho quyết định phát hành hoặc xác minh các yêu cầu.
+Accepting an architectural choice does not replace release decisions or requirement verification.
 
-### 10.2. Bối cảnh
+### 10.2. Context
 
-Báo cáo được tạo qua hàng đợi để hỗ trợ công việc dài. Người dùng có thể mất quyền sau khi tạo yêu cầu. Worker có danh tính kỹ thuật để phục vụ nhiều phạm vi, còn dữ liệu báo cáo có thông tin nhận diện học viên.
+Reports are generated via queues to support long-running jobs. Users may lose permissions after creating requests. Workers hold a technical identity serving multiple scopes, while report data contains learner identifiers.
 
-Các đường gây hại chính là:
+Primary harm paths are:
 
-- Công việc chứa chủ thể hoặc phạm vi không có thẩm quyền.
-- Quyền cũ trong công việc được dùng như quyền hiện hành.
-- Đường tải hoặc cache tiếp tục giao dữ liệu sau thu hồi.
-- Dữ liệu xác thực và báo cáo bị sao chép vào hệ thống quan sát.
-- Phục hồi bản sao cũ tái mở quyền.
+- Jobs carrying unauthorized subjects or scopes.
+- Stale rights inside jobs treated as current rights.
+- Download paths or caches continuing to serve data post-revocation.
+- Authn and report data copied unnecessarily into observability systems.
+- Restoring old backups reopens permissions.
 
-Nguồn quản trị quyền đã được giả định là một thành phần có thể dùng trong thiết kế. Khả năng đáp ứng tải, độ mới và phục hồi của nguồn đó vẫn cần kiểm chứng.
+An entitlement management source is assumed available as a usable component in design. Its load capacity, freshness, and recovery still need verification.
 
-### 10.3. Yêu cầu chi phối
+### 10.3. Governing requirements
 
-REQ-ADR-01 đến REQ-ADR-06 là căn cứ. Các điều kiện đặc biệt quan trọng:
+REQ-ADR-01 through REQ-ADR-06 are the basis. Especially critical conditions:
 
-- Chủ thể được lấy từ cơ chế xác thực, không từ trường tự khai.
-- Người khởi tạo và người nhận chỉ tiếp cận đúng phạm vi được phép.
-- Thu hồi được thực thi ở mọi đường giao kết quả trong tối đa 5 phút.
-- Không công khai bản xuất hoặc sao chép bí mật vào audit.
-- Không dùng phục hồi để tái kích hoạt quyền chưa xác minh.
+- Subjects come from authn mechanisms, not self-asserted fields.
+- Initiators and recipients access only permitted scopes.
+- Revocation enforces across all result-delivery paths within at most 5 minutes.
+- Never make exports public or copy secrets into audits.
+- Never use recovery to reactivate unverified permissions.
 
-Không dùng tiêu chí tiện triển khai để bỏ một điều kiện này.
+Never use implementation convenience to drop any of these conditions.
 
-### 10.4. Quyết định
+### 10.4. Decision
 
-Chọn PA-2 với các nội dung:
+Select PA-2 with the following terms:
 
-1. **API tạo ngữ cảnh có thẩm quyền.** Chủ thể được lấy từ kết quả xác thực. Hành động và phạm vi được kiểm tra trước khi tạo công việc.
-2. **Công việc giữ tham chiếu và dữ liệu cần thiết.** Hàng đợi chỉ nhận từ danh tính được phép. Worker kiểm tra hợp đồng và nguồn công việc; không dùng trường tự khai như bằng chứng quyền.
-3. **Worker kiểm tra phạm vi ở thời điểm sử dụng.** Quyền kỹ thuật của worker không mở rộng quyền người yêu cầu. Dữ liệu được truy vấn theo phạm vi đã được xác định hợp lệ.
-4. **API tải kiểm tra quyền người nhận.** Có tệp hoặc biết tham chiếu không đồng nghĩa được tải. Mọi đường cũ, mới và cache phải cùng đáp ứng mục tiêu thu hồi.
-5. **Lỗi nguồn quyền không tạo quyền mới.** Công việc có thể giữ chờ, thử lại có kiểm soát hoặc bị từ chối theo chính sách cụ thể; không giao dữ liệu khi chưa xác minh điều kiện bắt buộc.
-6. **Bảo vệ bản sao và bằng chứng.** Tệp, dữ liệu tạm, sự kiện và tham chiếu có vòng đời, quyền truy cập và chính sách bảo vệ phù hợp.
-7. **Phục hồi phải áp dụng trạng thái hiện hành.** Không tự sử dụng quyền hoặc phiên cũ chỉ vì chúng xuất hiện trong backup.
-8. **Các giới hạn thời gian phải được kiểm chứng đầu cuối.** Nếu có cache hoặc đồng bộ, phải có ngân sách độ trễ và bằng chứng đáp ứng giới hạn 5 phút.
+1. **API creates authoritative context.** Subject derives from authn results. Action and scope are checked before creating the job.
+2. **Jobs retain needed references and data.** Queues accept only from allowed identities. Workers check contract and job provenance; never treat self-asserted fields as permission proof.
+3. **Worker checks scope at time of use.** Worker technical permissions do not expand requester permissions. Data queries follow validly determined scope.
+4. **Download API checks recipient permissions.** Having a file or knowing a reference does not mean download permission. Legacy, new, and cached paths must all meet revocation goals.
+5. **Permission-source failures create no new permissions.** Jobs may wait, retry under control, or be denied per concrete policy; never deliver data when mandatory conditions are unverified.
+6. **Protect copies and evidence.** Files, temp data, events, and references have matching lifecycles, access rights, and protection policies.
+7. **Recovery must apply current state.** Never automatically use old permissions or sessions merely because they appear in backups.
+8. **Time bounds must be verified end-to-end.** If caching or sync exists, latency budgets and evidence must prove the 5-minute bound holds.
 
-ADR chọn chiến lược và ranh giới trách nhiệm. Hợp đồng công việc, giao diện quyền, cách xử lý lỗi và cấu hình cụ thể được đặc tả ở tài liệu liên quan, với liên kết đúng phiên bản.
+The ADR selects strategy and responsibility boundaries. Job contracts, permission interfaces, error handling, and specific configs are detailed in linked versioned docs.
 
-### 10.5. Lý do
+### 10.5. Rationale
 
-PA-1 như mô tả không có cơ chế đáp ứng thu hồi trong 5 phút. PA-3 có thể đáp ứng nhưng cần thêm thiết kế về quyền ủy nhiệm, nguồn kiểm chứng và vòng đời.
+PA-1 as described lacks mechanisms meeting 5-minute revocation. PA-3 could comply yet needs extra design for delegated rights, verification sources, and lifecycles.
 
-PA-2 phù hợp với giả định của tình huống là đã có nguồn quản trị quyền dùng chung và các điểm nghiệp vụ có thể gọi hoặc kiểm tra qua cơ chế đó. Nó làm rõ quyền tại thời điểm xử lý và giao kết quả, đồng thời giảm nhu cầu phân phối token người dùng vào hàng đợi.
+PA-2 fits the scenario's assumption of an existing shared entitlement source that business points can call or check against. It clarifies permissions at processing and delivery time while reducing the need to distribute user tokens into queues.
 
-Lựa chọn này không dựa trên tuyên bố đã đo hiệu năng tốt hơn. Tải, độ trễ và hành vi lỗi là công việc kiểm chứng.
+This choice does not rest on claims of measured superior performance. Load, latency, and failure behavior are verification work.
 
-### 10.6. Hệ quả tích cực
+### 10.6. Positive consequences
 
-- Có nơi thực thi quyền rõ ở các giai đoạn.
-- Có thể kiểm tra thu hồi theo toàn chuỗi.
-- Dễ liên kết chủ thể, phạm vi và kết quả với audit.
-- Quyền dịch vụ được phân biệt với quyền nghiệp vụ.
-- Các đường dữ liệu cũ cần được kiểm kê rõ thay vì tồn tại ngoài mô hình.
+- Clear permission enforcement points across stages.
+- Revocation testable across the entire chain.
+- Easy correlation among subjects, scopes, and outcomes in audits.
+- Service permissions clearly separated from business permissions.
+- Legacy data paths must be inventoried explicitly instead of lingering outside the model.
 
-### 10.7. Hệ quả và công việc phát sinh
+### 10.7. Consequences and follow-on work
 
-- Tăng phụ thuộc vào tính đúng đắn và sẵn sàng của nguồn quyền.
-- Cần xử lý lỗi, timeout, thử lại và trạng thái công việc chờ.
-- Cần đo tải và độ trễ truy vấn theo mức sử dụng được duyệt.
-- Cần cấu hình cache cùng độ trễ đồng bộ trong ngân sách đầu cuối.
-- Cần kiểm soát người nhận và vòng đời tệp xuất.
-- Cần nguồn trạng thái hoặc phương án xác nhận lại sau phục hồi.
-- Cần kiểm tra nguồn công việc để worker không tin dữ liệu ngoài thẩm quyền.
+- Increases dependency on permission-source correctness and availability.
+- Requires handling failures, timeouts, retries, and queued job states.
+- Requires measuring query load and latency under approved usage levels.
+- Requires configuring caches and sync delays within end-to-end budgets.
+- Requires controlling recipients and export file lifecycles.
+- Requires current-state sources or re-confirmation plans post-recovery.
+- Requires verifying job sources so workers do not trust unauthorized data.
 
-Nếu nguồn quyền không hoạt động, một số thao tác được bảo vệ có thể không tiếp tục. Đây là hệ quả sẵn sàng phải được nghiệp vụ và vận hành xem xét, không che giấu bằng nhánh cho phép truy cập.
+If the permission source is down, some protected operations may pause. This is an availability consequence for business and ops to review, never hidden behind an allow-access branch.
 
-### 10.8. Chuyển đổi và quay lui
+### 10.8. Transition and rollback
 
-Kế hoạch cần bao gồm:
+Plans must cover:
 
-1. Xác định hợp đồng chủ thể, phạm vi và trạng thái.
-2. Thực hiện kiểm tra ở API, worker và điểm tải.
-3. Kiểm kê đường tải, liên kết và cache còn dùng cơ chế cũ.
-4. Xác minh thu hồi trên mọi đường trước khi kết luận phạm vi đạt.
-5. Chuyển đổi với phạm vi được quản lý và theo dõi điều kiện.
-6. Loại bỏ đường cũ khi không còn cần, giữ bằng chứng và dữ liệu theo chính sách.
+1. Define subject, scope, and state contracts.
+2. Implement checks at API, worker, and download points.
+3. Inventory legacy download paths, links, and caches using old mechanisms.
+4. Verify revocation across all paths before concluding scope met.
+5. Migrate with managed scope and monitor conditions.
+6. Retire legacy paths when unneeded, retaining evidence and data per policy.
 
-Quay lui về một đường không đáp ứng giới hạn thu hồi không tự là phương án hợp lệ. Phương án quay lui phải giữ ràng buộc bảo mật, chẳng hạn giữ công việc chờ hoặc tạm không giao kết quả chưa xác minh, theo kế hoạch được xác nhận.
+Rolling back to a path failing revocation limits is not automatically valid. Rollback plans must keep security constraints, such as holding jobs or pausing unverified deliveries per confirmed plan.
 
-Không chỉ ghi “rollback về bản trước” mà bỏ qua việc bản trước có đường tải 30 phút không kiểm tra lại.
+Never merely write "rollback to previous version" while ignoring that the prior version had an unchecked 30-minute download path.
 
-### 10.9. Kiểm chứng và theo dõi
+### 10.9. Verification and monitoring
 
-Bằng chứng cần có:
+Required evidence:
 
-- Kiểm thử chủ thể không bị giả mạo trong công việc.
-- Ma trận phạm vi và trường dữ liệu theo vai trò.
-- Thu hồi khi công việc chờ, chạy và sau khi tạo tệp.
-- Thử các đường tải, tham chiếu và cache cũ.
-- Mất nguồn quyền và hành vi giữ chờ, từ chối hoặc thử lại.
-- Kiểm tra bản xuất không công khai, dữ liệu được bảo vệ theo chính sách.
-- Kiểm tra audit đủ trường, đúng độ trễ, không chứa bí mật.
-- Diễn tập phục hồi với quyền đã thay sau điểm backup.
+- Testing subjects cannot be spoofed inside jobs.
+- Role-based scope and data-field matrices.
+- Revocation while queued, running, and post-file creation.
+- Testing legacy download paths, references, and caches.
+- Losing permission source and observing hold, deny, or retry behavior.
+- Verifying exports are non-public and data protected per policy.
+- Checking audits for complete fields, latency, and absence of secrets.
+- Recovery drills with permissions changed after backup points.
 
-Chỉ báo vận hành cần gắn với điều kiện: lỗi nguồn quyền, độ trễ thực thi thu hồi, công việc tồn đọng, sai phạm vi, lỗi chuyển audit và sai lệch cấu hình. Mỗi chỉ báo dùng để hành động phải có nguồn đo, người nhận và cách xử lý.
+Operational indicators must tie to conditions: permission-source errors, revocation enforcement latency, job backlogs, scope errors, audit-forwarding errors, and config drift. Each actionable indicator needs a measurement source, recipient, and handling path.
 
-### 10.10. Rủi ro còn lại và điều kiện xem lại
+### 10.10. Residual risks and review triggers
 
-Rủi ro còn lại gồm:
+Residual risks include:
 
-- Phiên bị sử dụng trước khi sự kiện thu hồi được ghi nhận.
-- Dữ liệu đã tải hợp lệ bị chia sẻ ngoài hệ thống.
-- Nguồn quyền hoặc danh tính dịch vụ bị chiếm.
-- Lỗi ở trường hợp chưa nằm trong kiểm thử.
-- Phụ thuộc chung ảnh hưởng đồng thời ứng dụng và phục hồi.
+- Sessions used before revocation events are recorded.
+- Legitimately downloaded data shared outside the system.
+- Compromised permission sources or service identities.
+- Edge cases absent from tests.
+- Shared dependencies affecting applications and recovery simultaneously.
 
-Cần xem lại quyết định khi:
+Revisit the decision when:
 
-- Không thể chứng minh giới hạn 5 phút ở tải hoặc kiến trúc thực tế.
-- Nguồn quyền không đáp ứng nhu cầu sẵn sàng đã xác nhận.
-- Thêm đường tải, cơ chế cache hoặc nhà cung cấp mới.
-- Mở rộng dữ liệu, nhóm người dùng hoặc phạm vi tổ chức.
-- Cần xử lý công việc trong điều kiện không tiếp cận được nguồn quyền.
-- Có sự cố hoặc bằng chứng làm giả định quan trọng không còn đúng.
+- The 5-minute limit cannot be proven under real load or architecture.
+- The permission source fails confirmed availability needs.
+- Adding new download paths, caches, or providers.
+- Expanding data, user groups, or organizational scope.
+- Jobs must process while unable to reach the permission source.
+- Incidents or evidence invalidate critical assumptions.
 
-Việc xem lại có thể dẫn tới điều chỉnh triển khai trong cùng quyết định hoặc một ADR thay thế, tùy mức thay đổi.
+Reviewing may lead to implementation adjustments under the same decision or a superseding ADR, depending on change scale.
 
-## 11. Truy vết quyết định tới bằng chứng
+## 11. Tracing decisions to evidence
 
-### 11.1. Chuỗi liên kết
+### 11.1. Link chain
 
 ```mermaid
 flowchart LR
-    R["Rủi ro và mục tiêu"] --> Q["Yêu cầu bảo mật"]
-    Q --> A["ADR và phương án được chọn"]
-    A --> C["Thành phần và cấu hình"]
-    C --> T["Phép kiểm chứng"]
-    T --> E["Bằng chứng và giới hạn"]
-    E --> V["Rủi ro còn lại và điều kiện xem lại"]
+    R["Risks and objectives"] --> Q["Security requirements"]
+    Q --> A["ADR and chosen option"]
+    A --> C["Components and configs"]
+    C --> T["Verification tests"]
+    T --> E["Evidence and limits"]
+    E --> V["Residual risks and review triggers"]
     V --> A
 ```
 
-Chuỗi giúp tìm lý do và trạng thái. Nó không có nghĩa một tài liệu ở sau tự chứng minh mọi phần ở trước đã đầy đủ.
+The chain helps find rationale and status. A downstream artifact does not automatically prove upstream artifacts are complete.
 
-### 11.2. Bảng liên kết minh họa
+### 11.2. Illustrative link table
 
-| Rủi ro | Yêu cầu | Nội dung quyết định | Bằng chứng cần |
-| --- | --- | --- | --- |
-| R-ADR-01 | REQ-ADR-01, REQ-ADR-02 | API tạo chủ thể, worker kiểm tra nguồn và phạm vi | Thử giả chủ thể, phạm vi và quyền dịch vụ |
-| R-ADR-02 | REQ-ADR-03, REQ-ADR-04 | Kiểm tra người nhận và quyền ở điểm giao kết quả | Đo thu hồi trên mọi đường tải, liên kết, cache |
-| R-ADR-03 | REQ-ADR-04, REQ-ADR-05 | Giới hạn dữ liệu trong công việc, tệp và audit | Kiểm tra lưu trữ, trường sự kiện và đường lỗi |
-| R-ADR-04 | REQ-ADR-02, REQ-ADR-03 | Lỗi không tự cho phép, thử lại có kiểm soát | Thử mất nguồn quyền và trạng thái công việc |
-| R-ADR-05 | REQ-ADR-06 | Xác minh quyền hiện hành sau phục hồi | Diễn tập từ bản sao cũ và thử quyền đã thu hồi |
+| Risk | Requirements | Decision content | Required evidence |
+|---|---|---|---|
+| R-ADR-01 | REQ-ADR-01, REQ-ADR-02 | API sets subject; worker checks provenance and scope | Test spoofing subjects, scopes, and service rights |
+| R-ADR-02 | REQ-ADR-03, REQ-ADR-04 | Check recipient and permissions at result delivery | Measure revocation across all download paths, links, caches |
+| R-ADR-03 | REQ-ADR-04, REQ-ADR-05 | Limit data in jobs, files, and audits | Inspect storage, event fields, and failure paths |
+| R-ADR-04 | REQ-ADR-02, REQ-ADR-03 | Failures do not auto-allow; controlled retries | Test permission-source loss and job states |
+| R-ADR-05 | REQ-ADR-06 | Verify current permissions post-recovery | Drills from old backups testing revoked rights |
 
-Mã yêu cầu và bằng chứng cần gắn đúng phiên bản. Không dùng một liên kết chung “đã kiểm thử bảo mật” thay cho kết quả ở phạm vi liên quan.
+Requirement IDs and evidence must bind to exact versions. Never use a generic link like "security tested" in place of scope-specific results.
 
-## 12. Đọc trạng thái triển khai và kiểm chứng
+## 12. Reading implementation and verification status
 
-### 12.1. Một bộ kết quả giả định
+### 12.1. A hypothetical set of results
 
-Các kết quả dưới đây chỉ để học cách diễn giải:
+Results below only teach how to interpret:
 
-| Mã | Quan sát giả định | Kết luận đúng phạm vi |
-| --- | --- | --- |
-| E-ADR-01 | Sửa trường người khởi tạo không làm đổi chủ thể; phạm vi ngoài quyền bị từ chối trong trường hợp thử | Hỗ trợ một phần REQ-ADR-01 và REQ-ADR-02 |
-| E-ADR-02 | API tải mới thực thi thu hồi sau 3 phút | Đường mới đạt giới hạn trong điều kiện thử |
-| E-ADR-03 | Một đường tải cũ còn cung cấp tới phút thứ 8 | REQ-ADR-03 chưa đạt cho toàn phạm vi |
-| E-ADR-04 | Audit tới trung tâm trong 3 phút và không chứa chuỗi bí mật thử | Hỗ trợ phần đã thử của REQ-ADR-05 |
-| E-ADR-05 | Chưa có diễn tập phục hồi quyền | Chưa đủ bằng chứng cho REQ-ADR-06 |
+| ID | Hypothetical observation | Properly scoped conclusion |
+|---|---|---|
+| E-ADR-01 | Editing initiator field does not change subject; out-of-scope access denied in tested cases | Partially supports REQ-ADR-01 and REQ-ADR-02 |
+| E-ADR-02 | New download API enforces revocation in 3 minutes | New path meets bound under test conditions |
+| E-ADR-03 | One legacy download path still serves at minute 8 | REQ-ADR-03 not yet met across full scope |
+| E-ADR-04 | Audits reach central store in 3 minutes without test secret strings | Supports tested part of REQ-ADR-05 |
+| E-ADR-05 | No permission-recovery drill yet | Insufficient evidence for REQ-ADR-06 |
 
-ADR có thể vẫn là Accepted vì chiến lược chưa bị thay thế. Nhưng triển khai chưa đáp ứng đầy đủ và không thể tuyên bố mọi yêu cầu đạt.
+The ADR can remain Accepted because the strategy is not replaced. Yet implementation is non-compliant overall and all requirements cannot be declared met.
 
-### 12.2. Không dùng nhãn tài liệu để đóng khoảng trống
+### 12.2. Do not use document labels to close gaps
 
-Cách kết luận phù hợp:
+Appropriate conclusion:
 
-> Quyết định chọn kiểm tra quyền theo thời điểm sử dụng còn có hiệu lực. Tuy nhiên, một đường tải cũ chưa đáp ứng thu hồi và phục hồi quyền chưa được xác minh. Cần xử lý các mục đó trước khi kết luận phạm vi triển khai đáp ứng điều kiện liên quan.
+> The decision to check permissions at time of use remains in effect. However, a legacy download path fails revocation and permission recovery is unverified. Resolve those items before concluding deployment scope satisfies relevant conditions.
 
-Cách kết luận không đủ:
+Insufficient conclusion:
 
-> ADR đã Accepted nên thiết kế bảo mật đã hoàn tất và có thể phát hành.
+> ADR is Accepted so security design is complete and ready to release.
 
-Nếu kết quả mới cho thấy chính chiến lược không đáp ứng được yêu cầu trong bối cảnh thực tế, cần xem lại ADR, không chỉ tiếp tục sửa nhỏ vô thời hạn.
+If new findings show the strategy itself cannot meet requirements in real context, revisit the ADR rather than patching minor issues endlessly.
 
-### 12.3. Độ tin cậy và giới hạn
+### 12.3. Credibility and limits
 
-Bằng chứng phải nêu:
+Evidence must state:
 
-- Phiên bản và môi trường.
-- Đường, dữ liệu và nhóm quyền đã thử.
-- Tải, thời gian và phụ thuộc.
-- Phần chưa thử hoặc chưa quan sát được.
-- Cách kết quả liên quan đến yêu cầu.
+- Version and environment.
+- Tested paths, data, and permission groups.
+- Load, timing, and dependencies.
+- Untested or unobserved areas.
+- How results relate to requirements.
 
-Một lần đạt không chứng minh mọi điều kiện đều đạt. Một lần không đạt cũng cần được phân tích đúng nguyên nhân: triển khai thiếu, cấu hình sai, giả định sai hoặc chiến lược chưa phù hợp.
+One pass does not prove all conditions pass. One failure also needs root-cause analysis: incomplete implementation, misconfiguration, false assumption, or unsuitable strategy.
 
-## 13. Duy trì ADR khi hệ thống thay đổi
+## 13. Maintaining ADRs as systems change
 
-### 13.1. Xác định thay đổi thuộc loại nào
+### 13.1. Identifying the type of change
 
-| Tình huống | Cách xử lý phù hợp |
-| --- | --- |
-| Sửa cách diễn đạt mà không đổi quyết định | Cập nhật có lịch sử theo quy ước nhóm |
-| Thêm kết quả kiểm chứng | Liên kết bằng chứng và trạng thái, giữ rõ phạm vi |
-| Triển khai khác quyết định ngoài chủ đích | Ghi sai lệch, đánh giá rủi ro và xử lý |
-| Một giả định quan trọng không còn đúng | Rà soát lại lựa chọn và điều kiện |
-| Chọn chiến lược khác | Lập ADR thay thế và liên kết quyết định cũ |
-| Phương án cũ còn ở một số môi trường | Theo dõi chuyển đổi theo phạm vi, không coi tất cả đã đổi |
-| Không còn chức năng hoặc tài sản liên quan | Ghi việc kết thúc và xử lý phần còn lại |
+| Situation | Appropriate handling |
+|---|---|
+| Wording edits without changing decision | Update with history per team convention |
+| Adding verification results | Link evidence and status, preserving scope |
+| Implementation diverges unintentionally | Log deviation, assess risk, and remediate |
+| A key assumption no longer holds | Re-examine choice and conditions |
+| Choosing a different strategy | Create superseding ADR and link old decision |
+| Old option remains in some environments | Track migration by scope; do not treat all as changed |
+| Related function or asset retired | Record closure and handle remaining items |
 
-Một đề xuất thay thế chưa được chấp nhận không tự làm quyết định đang có hiệu lực thành Superseded.
+An unaccepted superseding proposal does not make an active decision Superseded.
 
-Khi quyết định mới được chấp nhận, việc thay thế về mặt hồ sơ vẫn cần đi cùng kế hoạch triển khai. Trạng thái ADR không tự di chuyển dữ liệu, đổi quyền hoặc gỡ đường truy cập cũ.
+Once a new decision is accepted, documentary supersession still needs an execution plan. ADR status does not automatically migrate data, change permissions, or remove legacy paths.
 
-### 13.2. Liên kết với thay đổi mã và cấu hình
+### 13.2. Linking to code and config changes
 
-Một thay đổi nên dẫn người đọc đến:
+A change should point readers to:
 
-- ADR nào giải thích lựa chọn.
-- Yêu cầu nào cần được giữ.
-- Luồng và thành phần nào bị tác động.
-- Bằng chứng nào cần cập nhật.
-- Rủi ro hoặc giả định nào cần xem lại.
+- Which ADR explains the choice.
+- Which requirements must be preserved.
+- Which flows and components are impacted.
+- Which evidence needs updating.
+- Which risks or assumptions need review.
 
-Không cần chép toàn bộ nội dung ADR vào từng thay đổi. Cũng không cần viết lại ADR cho mọi chỉnh sửa nếu quyết định, phạm vi và giả định vẫn đúng.
+No need to copy entire ADRs into every change. Nor rewrite ADRs for minor edits when decisions, scopes, and assumptions stay intact.
 
-Nếu thay một tham số cache làm giới hạn thu hồi không còn có căn cứ, đó không còn là chi tiết vô hại. Nó cần được đánh giá theo yêu cầu và lập luận của quyết định.
+If changing a cache parameter strips revocation bounds of basis, it is no longer a harmless detail. Evaluate it against the decision's requirements and rationale.
 
-### 13.3. Duy trì điều kiện xem lại
+### 13.3. Maintaining review triggers
 
-Điều kiện xem lại nên đủ cụ thể để có người nhận biết:
+Review triggers should be specific enough to recognize:
 
-- Phạm vi dữ liệu hoặc người dùng vượt giả định.
-- Thêm đường giao dữ liệu.
-- Độ trễ hoặc lỗi phụ thuộc vượt điều kiện đã xác nhận.
-- Kết quả diễn tập không còn đáp ứng mục tiêu.
-- Bằng chứng mới cho thấy kiểm soát không có tác dụng như mong đợi.
-- Nhà cung cấp hoặc mô hình quản trị thay đổi.
+- Data or user scope exceeds assumptions.
+- New data-delivery paths added.
+- Dependency latency or failures exceed confirmed bounds.
+- Drill outcomes fail targets.
+- New evidence shows controls do not work as expected.
+- Providers or governance models change.
 
-Chỉ báo cần có chủ sở hữu. Một mục “xem lại khi cần” không cho biết ai hoặc điều gì kích hoạt công việc.
+Triggers need owners. An item saying "review as needed" tells neither who nor what initiates work.
 
-## 14. Bảo vệ và đánh giá chất lượng bản ghi
+## 14. Protecting and assessing record quality
 
-### 14.1. ADR có thể chứa thông tin nhạy cảm
+### 14.1. ADRs can contain sensitive information
 
-Các nội dung như ranh giới quyền, đường phục hồi, giới hạn kiểm soát và giả định chưa xác minh có giá trị đối với người không có quyền.
+Details like permission boundaries, recovery paths, control limits, and unverified assumptions carry value for unauthorized parties.
 
-Cần xác định:
+Define:
 
-- Ai được đọc, sửa và quyết định.
-- Cách giữ lịch sử và phát hiện thay đổi ngoài quy trình.
-- Thông tin nào được chia sẻ cho bên khác.
-- Cách tạo bản đã giảm thông tin nhạy cảm nếu cần công bố.
-- Vòng đời của bản ghi và bằng chứng liên quan.
+- Who can read, edit, and decide.
+- How history is preserved and out-of-process edits detected.
+- What information is shared externally.
+- How redacted copies are produced if publication is needed.
+- Lifecycle of records and related evidence.
 
-Không đưa mật khẩu, token, khóa riêng hoặc dữ liệu người thật không cần thiết vào ADR. Một tham chiếu tới nguồn được quản lý thường phù hợp hơn giá trị bí mật.
+Never put passwords, tokens, private keys, or unnecessary real personal data into ADRs. References to managed sources usually fit better than secret values.
 
-Nếu người sửa cơ chế bảo mật cũng có thể sửa lịch sử quyết định và bằng chứng mà không để lại dấu vết, chất lượng trách nhiệm giải trình bị suy yếu. Cần quản lý quyền và lịch sử phù hợp với hậu quả.
+If someone modifying security controls can also alter decision history and evidence tracelessly, accountability weakens. Manage permissions and history matching impact.
 
-### 14.2. Câu hỏi đánh giá chất lượng
+### 14.2. Quality assessment questions
 
-- Tiêu đề có nói rõ quyết định thay vì chỉ tên công nghệ?
-- Người đọc có hiểu vì sao cần quyết định không?
-- Phạm vi và phần không được kết luận đã rõ chưa?
-- Yêu cầu bắt buộc có mã hoặc nội dung đủ để kiểm tra không?
-- Các phương án có được so sánh trên cùng điều kiện không?
-- Lý do có tách số đo, giả định và ý kiến không?
-- Hệ quả có bao gồm lỗi, vận hành, phục hồi và rủi ro mới không?
-- Có đường kiểm chứng và người chịu trách nhiệm không?
-- Điều kiện xem lại có thể được nhận biết không?
-- Trạng thái quyết định có tách khỏi triển khai và kiểm thử không?
+- Does the title clearly state the decision instead of just naming a technology?
+- Can readers understand why a decision was needed?
+- Are scope and uncovered areas clear?
+- Do mandatory requirements have IDs or content clear enough to verify?
+- Are options compared under identical conditions?
+- Does rationale separate measurements, assumptions, and opinions?
+- Do consequences include failures, operations, recovery, and new risks?
+- Are verification paths and accountable owners stated?
+- Are review triggers recognizable?
+- Is decision status separated from implementation and testing?
 
-Chất lượng không nằm ở độ dài hoặc số phương án. Một bản ghi ngắn có căn cứ tốt có thể hữu ích hơn bản dài nhưng không giải thích được lựa chọn.
+Quality does not lie in length or option count. A short, well-substantiated record helps more than a long one failing to explain the choice.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
-| --- | --- | --- |
-| ADR chỉ ghi tên giải pháp | Không biết vì sao chọn hoặc khi nào cần đổi | Ghi vấn đề, yêu cầu, lựa chọn và hệ quả |
-| Không có phạm vi | Quyết định bị áp dụng rộng hơn căn cứ | Nêu chức năng, dữ liệu, môi trường |
-| Phương án được chọn luôn được mô tả lý tưởng | So sánh thiếu công bằng | Dùng cùng giả định và điều kiện |
-| Điểm tiện lợi lấn ràng buộc bảo mật | Phương án không đáp ứng vẫn được coi là đạt | Kiểm tra điều kiện bắt buộc trước khi so sánh |
-| Dùng dự kiến như bằng chứng | Hạ rủi ro khi chưa triển khai hoặc kiểm tra | Tách kế hoạch, thực hiện và xác minh |
-| Accepted được coi là mọi yêu cầu đạt | Che khoảng trống kỹ thuật | Theo dõi trạng thái riêng và liên kết kết quả |
-| Chỉ ghi lợi ích | Người vận hành không biết phụ thuộc hoặc lỗi mới | Ghi hệ quả, hành vi lỗi và phục hồi |
-| Không mô tả quay lui | Quay về đường cũ làm mất bảo vệ | Giữ ràng buộc bảo mật trong phương án chuyển tiếp |
-| Sửa lý do cũ thành lựa chọn mới | Mất lịch sử và căn cứ của triển khai còn tồn tại | Tạo quyết định thay thế có liên kết |
-| Mọi thay đổi nhỏ đều sinh ADR mới | Nhiễu, khó thấy quyết định quan trọng | Phân biệt chi tiết thực hiện và thay đổi chiến lược |
-| Không ai theo dõi giả định | Quyết định tiếp tục dựa trên điều đã sai | Giao trách nhiệm và tín hiệu xem lại |
-| Đưa bí mật vào hồ sơ | Tạo thêm nơi rò rỉ | Dùng dữ liệu tổng hợp và tham chiếu |
+| Mistake | Consequence | Improvement |
+|---|---|---|
+| ADR states only a solution name | Unclear why chosen or when to change | Record problem, requirements, choice, and consequences |
+| Missing scope | Decision applied beyond basis | State functions, data, environments |
+| Chosen option always described ideally | Unfair comparison | Use identical assumptions and conditions |
+| Convenience outweighs security constraints | Non-compliant option treated as passing | Check mandatory conditions before comparing |
+| Using planned work as evidence | Downplays risk before implementation or testing | Separate plans, execution, and verification |
+| Accepted means all requirements met | Masks technical gaps | Track separate statuses and link outcomes |
+| Listing only benefits | Operators miss new dependencies or failures | Record consequences, failure behavior, and recovery |
+| Omitting rollback description | Reverting to old path loses protection | Keep security constraints in transition plans |
+| Rewriting old rationale into new choice | Loses history and rationale for remaining deployments | Create linked superseding decisions |
+| Every tiny tweak spawns a new ADR | Noise obscures major decisions | Separate implementation details from strategy shifts |
+| Nobody monitors assumptions | Decisions rest on invalidated facts | Assign ownership and review signals |
+| Putting secrets into records | Creates new leak vectors | Use synthetic data and references |
 
-## 16. Bài tập thực hành
+## 16. Practice exercise
 
-Một cổng tài liệu có gateway và API nghiệp vụ. Gateway biết danh tính và vai trò chung. API biết tài liệu thuộc nhóm nào. Người dùng có thể chuyển nhóm, và quyền cần được thu hồi trong tối đa 5 phút.
+A document portal has a gateway and a business API. The gateway knows identity and general roles. The API knows which group each document belongs to. Users can switch groups, and permissions must revoke within at most 5 minutes.
 
-Nhóm đang cân nhắc:
+The team is considering:
 
-- Chỉ kiểm tra vai trò ở gateway.
-- Kiểm tra danh tính ở điểm vào và quyền tài liệu ở API.
-- Phát quyền truy cập có phạm vi để các điểm cung cấp tài liệu kiểm chứng.
+- Checking roles only at the gateway.
+- Checking identity at entry and document permissions at the API.
+- Issuing scoped access grants for document-serving points to verify.
 
-Hãy thực hiện:
+Tasks:
 
-1. Viết vấn đề và phạm vi quyết định.
-2. Nêu tài sản, quy tắc và hai kịch bản đe dọa.
-3. Tách ràng buộc bắt buộc khỏi tiêu chí so sánh.
-4. Mô tả ba phương án theo cùng giả định.
-5. Chọn một phương án và giải thích bằng lý do có thể kiểm tra.
-6. Ghi ít nhất một hệ quả sẵn sàng và một hệ quả vận hành.
-7. Viết yêu cầu về nguồn quyền, dữ liệu đầu ra và audit.
-8. Xác định phép thử thu hồi qua cache hoặc đường tải.
-9. Đặt điều kiện xem lại và người theo dõi.
-10. Mô tả cách thay thế ADR nếu phương án không đáp ứng tải thực tế.
+1. Write the problem statement and decision scope.
+2. State assets, rules, and two threat scenarios.
+3. Separate mandatory constraints from comparison criteria.
+4. Describe all three options under identical assumptions.
+5. Select one option and explain with verifiable rationale.
+6. Record at least one availability consequence and one operational consequence.
+7. Write requirements for permission source, output data, and audits.
+8. Define revocation tests across caches or download paths.
+9. Set review triggers and owners.
+10. Describe how to supersede the ADR if the option fails real load targets.
 
-Sau đó, giả định có kết quả:
+Then, suppose results show:
 
-- API chính thực thi thu hồi trong 3 phút.
-- Một đường tải phụ còn chấp nhận sau 12 phút.
-- Chưa có kết quả phục hồi quyền.
+- Primary API enforces revocation in 3 minutes.
+- A secondary download path still accepts after 12 minutes.
+- No permission-recovery result exists yet.
 
-Hãy ghi riêng trạng thái quyết định, trạng thái triển khai và kết luận kiểm chứng. Giải thích vì sao không được dùng trạng thái Accepted để bỏ kết quả chưa đạt.
+Record decision status, implementation status, and verification conclusion separately. Explain why Accepted status cannot dismiss failing results.
 
-Một đoạn bối cảnh phù hợp có thể là:
+A suitable context paragraph might read:
 
-> Vai trò chung tại gateway không chứa đầy đủ quan hệ tài liệu–nhóm. Hệ thống cần quyết định nơi kiểm tra quyền tài nguyên, cách giữ độ mới của quyền và hành vi khi nguồn quyền không hoạt động. Mọi phương án phải đáp ứng mục tiêu thu hồi ở toàn bộ đường cung cấp dữ liệu.
+> General roles at the gateway lack full document–group relationships. The system must decide where resource permissions are checked, how permission freshness is kept, and behavior when the permission source fails. All options must meet revocation goals across every data-delivery path.
 
-Tự kiểm tra:
+Self-check:
 
-- Người khác có hiểu lựa chọn mà không cần nghe lại cuộc họp không?
-- Có phương án nào bị loại do cấu hình yếu mà chưa được đánh giá công bằng không?
-- Có số đo nào thực chất chỉ là giả định không?
-- Kế hoạch quay lui có giữ yêu cầu bảo mật không?
-- Bằng chứng có đúng phiên bản và đường truy cập không?
-- Phần rủi ro còn lại có trách nhiệm theo dõi không?
-- Quyết định mới có giữ được lịch sử và phạm vi chuyển đổi không?
+- Can someone else understand the choice without hearing the meeting?
+- Was any option rejected via a weak config without fair evaluation?
+- Are any stated numbers actually just assumptions?
+- Do rollback plans preserve security requirements?
+- Does evidence match exact versions and access paths?
+- Do residual risks have assigned monitoring responsibility?
+- Do new decisions preserve history and migration scope?
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key takeaways
 
-ADR ghi lại quyết định kiến trúc cùng bối cảnh, phương án, lý do và hệ quả. Trong thiết kế bảo mật, nó phải liên kết với tài sản, đe dọa, yêu cầu đo được và bằng chứng phù hợp.
+ADRs capture architectural decisions alongside context, options, rationale, and consequences. In security design, they must connect to assets, threats, measurable requirements, and suitable evidence.
 
-Trạng thái quyết định không thay cho trạng thái triển khai hoặc kiểm chứng. Một ADR có ích giúp nhóm giữ rõ giới hạn, phụ thuộc, rủi ro còn lại và điều kiện xem lại, đồng thời bảo toàn lý do lịch sử khi hệ thống thay đổi.
+Decision status does not substitute for implementation or verification status. A useful ADR keeps limits, dependencies, residual risks, and review triggers clear while preserving historical rationale as systems evolve.

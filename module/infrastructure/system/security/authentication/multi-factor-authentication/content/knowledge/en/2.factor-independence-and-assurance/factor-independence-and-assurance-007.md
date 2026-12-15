@@ -1,568 +1,568 @@
-# Giới hạn thử sinh trắc học, chống giả mạo và phương án thay thế
+# Biometric Retry Limits, Anti-Spoofing, and Fallback Alternatives
 
-Một người dùng mở khóa điện thoại bằng khuôn mặt, nhưng camera không nhận ra họ khi đeo khẩu trang. Người khác dùng vân tay để đăng nhập, nhưng cảm biến liên tục báo lỗi vì tay ướt. Trong khi đó, kẻ tấn công có thể thử dùng ảnh, mặt nạ, dấu vân tay nhân tạo hoặc luồng hình ảnh giả để đánh lừa hệ thống. Nếu cho phép thử vô hạn, khả năng lạm dụng tăng lên; nếu khóa tài khoản quá nhanh, người dùng hợp lệ lại không thể truy cập.
+A user unlocks their phone with facial recognition, yet the camera fails to recognize them while wearing a mask. Another user signs in with a fingerprint, yet the sensor repeatedly fails because their hands are wet. Meanwhile, an attacker may try using printed photos, masks, artificial fingerprints, or spoofed video streams to fool the system. Allowing unlimited attempts raises abuse risk; locking out the account too quickly prevents legitimate users from signing in.
 
-Đó là ba bài toán phải giải quyết **cùng nhau** khi triển khai sinh trắc học: **giới hạn số lần thử**, **chống giả mạo** và **phương án xác thực thay thế an toàn**. Mục tiêu không chỉ là “nhận đúng người” mà còn là duy trì mức bảo đảm xác thực trong điều kiện thực tế, khi cảm biến lỗi, người dùng mất khả năng sử dụng một phương thức hoặc kẻ tấn công cố đi vòng qua quy trình.
+Those are three problems that must be solved **together** when deploying biometrics: **attempt limiting**, **anti-spoofing**, and **secure fallback authentication**. The goal is not merely "matching the right person" but sustaining authentication assurance under real-world conditions, when sensors fail, users cannot use a modality, or attackers try to bypass the process.
 
-Bài học nằm trong chương **Tính độc lập và mức bảo đảm xác thực** của mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, với mục tiêu hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan. Nội dung áp dụng cho bảo mật nói chung, **không phụ thuộc ngôn ngữ lập trình, nền tảng hay nhà cung cấp**.
+This lesson sits in the **Factor Independence and Assurance** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aimed at understanding the nature of multi-factor authentication and related factors. The content applies to general security, **independent of any programming language, platform, or vendor**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích tại sao đối sánh sinh trắc học có xác suất sai và tại sao phải giới hạn thử.
-- Phân biệt lỗi nhận nhầm, lỗi từ chối người hợp lệ, chất lượng mẫu và phát hiện giả mạo.
-- Xác định các lớp tấn công lên cảm biến, đường thu nhận tín hiệu, thiết bị và quy trình đăng ký.
-- Xây dựng chính sách đếm lần thử, trì hoãn, khóa tạm thời, cảnh báo và mở khóa không gây tác dụng ngược.
-- Chọn phương án thay thế khi sinh trắc học không sử dụng được, mà không vô tình hạ mức bảo vệ của tài khoản.
-- Liên hệ sinh trắc học với tính độc lập của các yếu tố, passkey/WebAuthn và quyền riêng tư.
-- Đọc các chỉ số đánh giá thử nghiệm và lập checklist vận hành, tiếp cận và phục hồi.
+- Explain why biometric matching has probabilistic error rates and why attempts must be limited.
+- Distinguish false accept errors, false reject errors, sample quality issues, and spoofing detection.
+- Identify attack surfaces targeting sensors, signal-capture paths, devices, and enrollment workflows.
+- Design retry-counting, backoff delay, temporary lockout, alerting, and unlock policies without counterproductive side effects.
+- Select alternative methods when biometrics are unavailable without inadvertently lowering account protection.
+- Connect biometrics to factor independence, passkeys/WebAuthn, and privacy.
+- Read evaluation metrics and build operational, accessibility, and recovery checklists.
 
-## 1. Sinh trắc học xác minh điều gì?
+## 1. What Does Biometrics Verify?
 
-Sinh trắc học dùng đặc điểm thể chất hoặc hành vi để so sánh một mẫu thu nhận được với dữ liệu tham chiếu đã đăng ký. Các phương thức phổ biến gồm vân tay, khuôn mặt, mống mắt; nhận diện giọng nói hoặc đặc điểm hành vi có mô hình và độ tin cậy khác nhau.
+Biometrics uses physical or behavioral characteristics to compare a captured sample against enrolled reference data. Common modalities include fingerprint, face, and iris; voice recognition or behavioral biometrics carry different models and reliability levels.
 
-Trong xác thực, thường có hai giai đoạn:
+Authentication typically involves two phases:
 
-1. **Đăng ký (*enrollment*):** hệ thống thu nhận mẫu đủ chất lượng, thiết lập dữ liệu tham chiếu và ràng buộc nó với đúng người/tài khoản/trình xác thực.
-2. **Xác minh (*verification*):** hệ thống thu mẫu mới và quyết định mẫu ấy có đủ gần với dữ liệu tham chiếu theo tiêu chí đã đặt hay không.
+1. **Enrollment:** the system captures sufficiently high-quality samples, establishes reference data, and binds it to the right person/account/authenticator.
+2. **Verification:** the system captures a new sample and decides whether it is close enough to the reference data under configured criteria.
 
-Một hình ảnh giống người dùng **không tự chứng minh người thật đang hiện diện**. Vì vậy thường cần thêm lớp phát hiện tấn công trình diện (*Presentation Attack Detection — PAD*), kiểm tra nguồn tín hiệu và chính sách xác thực.
+An image resembling the user **does not prove a live authorized person is present**. That is why systems often add **Presentation Attack Detection (PAD)**, signal-source verification, and authentication policies.
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu xác thực"] --> B["Thu mẫu từ cảm biến"]
-    B --> C{"Chất lượng mẫu đủ?"}
-    C -->|Không| Q["Hướng dẫn lấy lại mẫu hoặc đổi phương thức"]
-    C -->|Có| D["Kiểm tra dấu hiệu giả mạo / PAD"]
-    D -->|Nghi giả mạo| X["Từ chối, ghi nhận sự kiện rủi ro"]
-    D -->|Đạt| E["Đối sánh với tham chiếu đã đăng ký"]
-    E --> F{"Vượt ngưỡng chấp nhận?"}
-    F -->|Không| R["Từ chối, áp dụng chính sách thử lại"]
-    F -->|Có| G["Kết hợp các điều kiện xác thực khác"]
-    G --> H["Chỉ tạo phiên khi chính sách toàn bộ đạt"]
+    A["User requests authentication"] --> B["Capture sample from sensor"]
+    B --> C{"Sample quality sufficient?"}
+    C -->|No| Q["Guide re-capture or switch method"]
+    C -->|Yes| D["Check spoofing indicators / PAD"]
+    D -->|Suspected spoof| X["Reject, record risk event"]
+    D -->|Pass| E["Match against enrolled reference"]
+    E --> F{"Exceeds acceptance threshold?"}
+    F -->|No| R["Reject, apply retry policy"]
+    F -->|Yes| G["Combine other authentication conditions"]
+    G --> H["Create session only when full policy passes"]
 ```
 
-Sơ đồ là mô hình khái niệm, **không khẳng định mọi thiết bị triển khai PAD và đối sánh theo đúng thứ tự này**. Một số trình xác thực kết hợp nhiều tín hiệu trong cùng bộ xử lý bảo mật; ứng dụng bên ngoài chỉ nhận kết quả xác thực được hệ điều hành hoặc trình xác thực cung cấp.
+This diagram is a conceptual model, **not asserting that every device runs PAD and matching in this exact sequence**. Some authenticators combine multiple signals within a security processor; external apps only receive the authentication outcome provided by the OS or authenticator.
 
-### Xác minh khác nhận dạng
+### Verification vs. Identification
 
-| Hoạt động | Câu hỏi | Lưu ý |
+| Activity | Question | Notes |
 | --- | --- | --- |
-| **Xác minh 1:1** | “Mẫu hiện tại có khớp tham chiếu đã gắn với tài khoản/trình xác thực này không?” | Phù hợp nhiều luồng mở khóa, đăng nhập |
-| **Nhận dạng 1:N** | “Mẫu này giống người nào trong tập tham chiếu?” | Tập ứng viên lớn có thể tạo rủi ro nhận nhầm và quyền riêng tư khác |
-| **Phát hiện trình diện giả (PAD)** | “Tín hiệu có dấu hiệu một phương tiện giả mạo hoặc trình diện không hợp lệ không?” | Không thay thế đối sánh danh tính |
-| **Xác minh danh tính ban đầu** | “Tài khoản này đã được đăng ký cho đúng người ngoài đời chưa?” | Khác với việc xác thực lại người đã đăng ký |
+| **1:1 Verification** | "Does this sample match the reference bound to this account/authenticator?" | Fits most unlock and login flows |
+| **1:N Identification** | "Who in the reference gallery does this sample resemble?" | Large candidate sets introduce different false-match and privacy risks |
+| **Presentation Attack Detection (PAD)** | "Does the signal show signs of a spoof artifact or invalid presentation?" | Does not replace identity matching |
+| **Initial Identity Proofing** | "Was this account registered to the genuine real-world person?" | Distinct from re-authenticating an already-registered user |
 
-Một ảnh selfie khi mở tài khoản có thể nằm trong **xác minh danh tính ban đầu**, còn mở khóa ứng dụng bằng khuôn mặt là **xác thực**. Không nên áp dụng cùng kết luận bảo đảm cho hai quy trình khác mục đích.
+A selfie taken when opening an account may belong to **initial identity proofing**, whereas unlocking an app with facial recognition is **authentication**. Do not apply the same assurance conclusions across processes with different purposes.
 
-## 2. Vì sao không thể cho thử sinh trắc học vô hạn?
+## 2. Why Can't Biometrics Allow Unlimited Attempts?
 
-Đối sánh sinh trắc học thường dựa trên điểm tương đồng và ngưỡng chấp nhận, thay vì so sánh hai chuỗi bí mật giống hệt nhau. Do nhiễu cảm biến, ánh sáng, tư thế, lão hóa hoặc các biến đổi khác, một người hợp lệ đôi khi bị từ chối. Ngược lại, cũng tồn tại khả năng mẫu không đúng người được chấp nhận.
+Biometric matching relies on similarity scores and acceptance thresholds rather than exact comparisons between identical secret strings. Because of sensor noise, lighting, pose, aging, or other variations, a legitimate user is sometimes rejected. Conversely, a sample from the wrong person can also occasionally be accepted.
 
-Nếu một kẻ tấn công được phép gửi rất nhiều mẫu khác nhau mà không có hạn chế, họ có thêm cơ hội tìm được mẫu vượt ngưỡng, dò hành vi hệ thống hoặc khai thác điểm yếu của cảm biến/PAD. Nhưng một người hợp lệ cũng có thể cần thử lại vì tay ướt, camera bẩn hoặc điều kiện môi trường.
+If an attacker is allowed to submit huge numbers of varied samples unrestricted, they gain more opportunities to find a sample crossing the threshold, probe system behavior, or exploit sensor/PAD weaknesses. Yet a legitimate user may also need retries due to wet hands, smudged cameras, or environmental conditions.
 
-Vì thế chính sách tốt phải cân bằng:
+Therefore, sound policy must balance:
 
-- **Chống thử lặp có chủ đích:** giới hạn tốc độ, số lần và điều kiện tạo yêu cầu.
-- **Tránh từ chối dịch vụ cho người hợp lệ:** phân biệt mẫu lỗi chất lượng, sai đối sánh và dấu hiệu tấn công.
-- **Duy trì đường truy cập dự phòng:** cho phép xác thực thay thế có bảo đảm phù hợp.
-- **Chống lách qua kênh khác:** không để đăng nhập qua phương thức dự phòng quá yếu hoặc đếm riêng từng thiết bị mà bỏ qua tấn công phân tán.
+- **Preventing deliberate repeated attempts:** limiting rate, count, and conditions for generating requests.
+- **Avoiding denial of service to legitimate users:** separating poor-quality captures, match failures, and attack indicators.
+- **Maintaining backup access paths:** permitting fallback authentication with appropriate assurance.
+- **Preventing cross-channel bypass:** never leaving a weak backup path or counting only per-device while ignoring distributed attacks.
 
-Giới hạn thử chỉ là một lớp phòng vệ. Nếu kẻ tấn công **thay thế được kết quả cảm biến** hoặc sửa phần mềm quyết định “đã xác minh”, một bộ đếm ở giao diện không phải hàng rào đủ mạnh.
+Attempt limiting is only one defensive layer. If an attacker can **replace sensor outputs** or tamper with the software reporting "verified," a UI-level counter is not a sufficient barrier.
 
-## 3. Hiểu đúng các chỉ số nhận nhầm và từ chối nhầm
+## 3. Reading False Match and False Rejection Metrics Correctly
 
-Các thuật ngữ gần nhau thường bị dùng lẫn, dẫn tới tuyên bố sai về độ an toàn.
+Similar-sounding terms are often mixed up, leading to inaccurate security claims.
 
-| Chỉ số | Nó đo điều gì? | Hệ quả nếu cao |
+| Metric | What Does It Measure? | Impact If High |
 | --- | --- | --- |
-| **FMR — False Match Rate** | Tỷ lệ so sánh hai mẫu **không cùng nguồn** nhưng thuật toán đối sánh chấp nhận nhầm, theo điều kiện thử nghiệm | Nguy cơ nhận nhầm ở tầng thuật toán |
-| **FNMR — False Non-Match Rate** | Tỷ lệ so sánh hai mẫu **cùng nguồn** nhưng thuật toán từ chối, theo điều kiện thử nghiệm | Người dùng hợp lệ có thể phải thử lại |
-| **FAR — False Acceptance Rate** | Tỷ lệ các lần thử của đối tượng không hợp lệ được cả hệ thống xác thực chấp nhận theo giao thức đo xác định | Hệ thống có thể cho qua yêu cầu không đúng người |
-| **FRR — False Rejection Rate** | Tỷ lệ các lần thử hợp lệ bị cả hệ thống từ chối theo giao thức đo xác định | Khóa nhầm hoặc tăng hỗ trợ người dùng |
-| **FTA/FTX — Failure to Acquire/Extract** | Không thu được mẫu hoặc đặc trưng đủ dùng để so sánh | Người dùng phải đặt lại ngón tay, đổi ánh sáng hoặc phương thức |
+| **FMR — False Match Rate** | Proportion of comparisons of **non-mated** samples erroneously accepted by the matching algorithm under test conditions | Risk of false acceptance at the algorithm layer |
+| **FNMR — False Non-Match Rate** | Proportion of comparisons of **mated** samples erroneously rejected by the matching algorithm under test conditions | Legitimate users forced to retry |
+| **FAR — False Acceptance Rate** | Proportion of unauthorized attempts accepted by the complete authentication system under a defined measurement protocol | System may admit wrong subjects |
+| **FRR — False Rejection Rate** | Proportion of legitimate attempts rejected by the complete system under a defined measurement protocol | Erroneous lockouts or higher support volume |
+| **FTA/FTX — Failure to Acquire/Extract** | Failure to capture a usable sample or extract features for comparison | Users must reposition finger, adjust lighting, or switch methods |
 
-**FMR/FNMR** thường nói tới tầng so sánh mẫu. **FAR/FRR** có thể nói tới kết quả xác thực *từ đầu đến cuối*, tùy cách tổ chức thử nghiệm. Tài liệu sản phẩm có thể dùng các tên khác nhau; trước khi so sánh số liệu, phải đọc rõ **định nghĩa phép đo, tập mẫu, điều kiện và số lần thử được tính**.
+**FMR/FNMR** usually refer to the sample-comparison layer. **FAR/FRR** may refer to *end-to-end* authentication outcomes depending on test design. Product documentation may use varying terms; before comparing numbers, read the **exact metric definitions, datasets, test conditions, and counted attempt rules**.
 
-Ví dụ chỉ để minh họa cách đọc: nếu trong **10.000 lượt so sánh hợp lệ** có 100 lượt bị từ chối, tỷ lệ từ chối ở phép đo đó là 1%. Điều này **không** đồng nghĩa 1% người dùng vĩnh viễn không thể đăng nhập: một người có thể thử lại, và các điều kiện mẫu không giống nhau. Tương tự, FMR thấp trong phòng thí nghiệm **không** có nghĩa xác suất một vụ chiếm tài khoản bằng mặt nạ, ảnh hoặc tín hiệu giả cũng thấp đúng bằng con số ấy.
+Illustrative example of how to read numbers: if out of **10,000 legitimate comparisons** 100 are rejected, the rejection rate in that test is 1%. This does **not** mean 1% of users can never log in permanently: a user can retry, and capture conditions vary. Likewise, a low laboratory FMR does **not** mean the probability of account takeover using masks, photos, or spoofed feeds equals that exact figure.
 
-### Ngưỡng đối sánh có thể tạo đánh đổi
+### Matching Thresholds Create Trade-Offs
 
-Đặt ngưỡng khắt khe hơn thường giúp hạn chế nhận nhầm nhưng có thể từ chối thêm người hợp lệ. Nới ngưỡng có thể cải thiện trải nghiệm trong một số điều kiện nhưng tăng rủi ro chấp nhận nhầm. Không có một ngưỡng phù hợp cho mọi thiết bị, mọi nhóm người và mọi mức rủi ro.
+Raising threshold strictness usually reduces false matches yet can reject more legitimate users. Loosening thresholds may improve convenience under certain conditions yet increases false-accept risk. No single threshold fits every device, user population, and risk level.
 
-Các câu hỏi cần hỏi nhà cung cấp hoặc nhóm đánh giá:
+Questions to ask vendors or evaluation teams:
 
-1. Chỉ số được đo trên thuật toán hay trên thiết bị/quy trình hoàn chỉnh?
-2. Mẫu có đại diện cho cảm biến, ánh sáng, độ tuổi và điều kiện vận hành thực tế không?
-3. Có phân tích sai số theo nhóm người dùng để phát hiện ảnh hưởng không đồng đều không?
-4. Có ghi số lần thử, retry và chính sách timeout trong giao thức đo không?
-5. PAD, chất lượng mẫu và kênh khôi phục có nằm trong đánh giá không?
+1. Were metrics measured on the isolated algorithm or on the complete device/workflow?
+2. Do test samples represent real-world sensors, lighting, age ranges, and operating conditions?
+3. Was error performance analyzed across demographic groups to catch uneven impact?
+4. Are attempt counts, retries, and timeouts documented in the measurement protocol?
+5. Were PAD, sample quality, and recovery channels included in the evaluation?
 
-## 4. Chống giả mạo: PAD, liveness và bảo vệ luồng tín hiệu
+## 4. Anti-Spoofing: PAD, Liveness, and Signal-Path Protection
 
-Tấn công sinh trắc học không chỉ là “tìm một người trông giống”. Nó có thể nhắm vào **vật được đưa trước cảm biến**, **đường truyền dữ liệu cảm biến**, **bộ xử lý đối sánh** hoặc **quy trình đăng ký và recovery**.
+Biometric attacks are not limited to "finding someone who looks similar." They can target the **artifact presented to the sensor**, the **sensor data pipeline**, the **matching processor**, or **enrollment and recovery workflows**.
 
-### 4.1. Presentation attack — tấn công trình diện
+### 4.1. Presentation Attack
 
-Đây là trường hợp một đối tượng hoặc phương tiện được đưa trước cảm biến nhằm tạo ra một phản hồi không được phép. Ví dụ:
+This occurs when an object or medium is presented to a sensor to elicit an unauthorized response. Examples:
 
-- Ảnh in, ảnh hiển thị trên màn hình hoặc video trước camera nhận diện mặt.
-- Mặt nạ hoặc vật liệu mô phỏng cấu trúc khuôn mặt.
-- Vật liệu tạo vân tay nhân tạo đưa vào đầu đọc vân tay.
-- Bản ghi giọng nói phát lại qua loa trước hệ thống nhận diện tiếng nói.
+- Printed photos, screen displays, or videos held before a facial-recognition camera.
+- Masks or materials mimicking facial geometry.
+- Artificial fingerprint molds applied to a fingerprint reader.
+- Voice recordings played through a speaker to voice recognition.
 
-Phương tiện dùng trong tấn công trình diện thường được gọi là **PAI — Presentation Attack Instrument**. Cách PAI hoạt động và tỷ lệ thành công phụ thuộc cảm biến, môi trường và cơ chế phòng vệ; không phải mọi ảnh hay mọi mặt nạ đều qua được hệ thống.
+The artifact used in a presentation attack is commonly called a **PAI — Presentation Attack Instrument**. How a PAI works and its success rate depend on sensor, environment, and defenses; not every photo or mask defeats a system.
 
-**PAD** cố gắng phân biệt trình diện hợp lệ với một số kiểu tấn công. Nó có thể dựa trên tín hiệu chiều sâu, hồng ngoại, đặc điểm vật lý, phản hồi thử thách, tính nhất quán theo thời gian hoặc nhiều đặc trưng khác. Chi tiết thay đổi theo công nghệ và thường không công khai.
+**PAD** attempts to distinguish bona fide presentations from certain attack types. It may rely on depth sensing, infrared, physical material properties, challenge–response cues, temporal consistency, or other features. Implementation details vary by technology and are often proprietary.
 
-### 4.2. “Liveness” không đồng nghĩa chống mọi dạng giả mạo
+### 4.2. "Liveness" Does Not Mean Immune to All Spoofing
 
-*Liveness detection* thường được hiểu là kiểm tra dấu hiệu của một chủ thể sống hoặc một sự trình diện thật. Một hệ thống có thể yêu cầu chớp mắt, xoay mặt hoặc phát âm cụm từ; một hệ khác dùng cảm biến chiều sâu hoặc tín hiệu vật lý mà không cần người dùng tương tác.
+*Liveness detection* is commonly understood as checking signs of a living subject or genuine presentation. One system may prompt users to blink, turn their head, or speak a phrase; another uses depth sensors or passive physical cues requiring no user interaction.
 
-Nhưng **chớp mắt không phải bảo đảm chống deepfake**, và “có chứng nhận PAD” không có nghĩa mọi loại tấn công mới hoặc mọi đường đưa tín hiệu giả đều bị loại trừ. Hiệu quả phải xét từng lớp tấn công, năng lực kẻ tấn công và điều kiện đo.
+Yet **blinking is not a guarantee against deepfakes**, and having "PAD certification" does not eliminate every novel attack or spoofed signal-injection path. Effectiveness must be evaluated per attack class, adversary capability, and test conditions.
 
-### 4.3. Injection attack — đưa tín hiệu giả sau cảm biến
+### 4.3. Injection Attack — Feeding Fake Signals After the Sensor
 
-Kẻ tấn công có thể nhắm vào điểm sau khi tín hiệu đã được cảm biến thu nhận, ví dụ cố thay một luồng hình ảnh/âm thanh, can thiệp vào kênh truyền dữ liệu hoặc giả mạo kết quả xác minh. Đây là rủi ro **khác** với việc giơ ảnh trước camera.
+Attackers may target points after sensor capture—for instance, replacing a video/audio stream, intercepting the data pipeline, or forging verification results. This is a **different** risk from holding a photo before a camera.
 
-Một phép kiểm chỉ phân tích nội dung hình ảnh chưa chắc biết ảnh đó đến từ **camera thật hay nguồn phát ảo**. Vì vậy ngoài PAD còn cần:
+Checks analyzing only image pixels often cannot tell whether an image came from a **real camera or a virtual feed**. Therefore, beyond PAD you also need:
 
-- Bảo vệ đường truyền từ cảm biến đến thành phần xác minh khi kiến trúc hỗ trợ.
-- Cơ chế bảo đảm tính toàn vẹn của ứng dụng, trình xác thực và kết quả xác minh.
-- Challenge/nonce mới, chống dùng lại phản hồi cũ và ràng buộc phiên theo giao thức.
-- Kiểm tra danh tính thiết bị/trình xác thực nếu chính sách bảo đảm yêu cầu.
-- Cập nhật và theo dõi các kiểu tấn công mà cơ chế phòng vệ đã được đánh giá.
+- Protecting the transmission path from sensor to verifier where architecture supports it.
+- Mechanisms ensuring integrity of the app, authenticator, and verification output.
+- Fresh challenges/nonces, replay protection, and protocol-level session binding.
+- Verifying device/authenticator identity if assurance policy requires it.
+- Tracking and updating against attack patterns for which defenses were evaluated.
 
-**Không trộn hai khái niệm:** một chữ ký WebAuthn hợp lệ có thể chống giả mạo phản hồi đăng nhập hoặc phishing theo giao thức, nhưng **không tự chứng minh một cảm biến sinh trắc cụ thể chống được mọi ảnh, mặt nạ hoặc thao tác trên thiết bị**.
+**Do not conflate two concepts:** a valid WebAuthn signature resists protocol-level phishing and login replay, yet **does not automatically prove a specific biometric sensor stops every photo, mask, or device-level tampering**.
 
-### 4.4. Deepfake và nhận diện giọng nói
+### 4.4. Deepfakes and Voice Recognition
 
-Ảnh/video tổng hợp, giả lập khuôn mặt hoặc giọng nói tạo bởi AI làm tăng sự đa dạng của đầu vào giả mạo. Với hệ thống xác minh từ xa nhận **file ảnh, video hoặc âm thanh qua thiết bị không kiểm soát**, cần đặc biệt chú ý nguồn tín hiệu và tính toàn vẹn của phiên.
+Synthetic photos/videos, face swaps, or AI-generated speech expand the variety of spoof inputs. For remote verification systems accepting **image, video, or audio files from uncontrolled devices**, pay special attention to signal provenance and session integrity.
 
-Không thể đánh đồng “phân tích được deepfake bằng mô hình AI” với “đã giải quyết xong xác thực”. Những phương thức chống giả mạo này cũng có sai số, bị thích nghi theo thời gian và có thể gây bất tiện cho người dùng hợp lệ.
+Do not equate "analyzed deepfakes with an AI model" with "authentication solved." Anti-spoofing models also have error rates, face adaptive adversaries over time, and can burden legitimate users.
 
-## 5. Đánh giá PAD bằng chỉ số riêng
+## 5. Evaluating PAD with Dedicated Metrics
 
-Tỷ lệ đối sánh đúng người không cho biết riêng khả năng phát hiện tấn công trình diện. Trong ngữ cảnh đánh giá PAD, có thể gặp:
+Genuine-user match accuracy alone does not reveal presentation-attack detection performance. In PAD evaluation, you may encounter:
 
-| Chỉ số | Ý nghĩa trong giao thức PAD |
+| Metric | Meaning in PAD Testing |
 | --- | --- |
-| **APCER — Attack Presentation Classification Error Rate** | Tỷ lệ trình diện tấn công bị bộ PAD phân loại nhầm là không phải tấn công, theo loại PAI và điều kiện thử nghiệm |
-| **BPCER — Bona Fide Presentation Classification Error Rate** | Tỷ lệ trình diện thật bị bộ PAD phân loại nhầm là tấn công |
-| **FMR/FNMR** | Chỉ số đối sánh sinh trắc, không thay thế chỉ số PAD |
+| **APCER — Attack Presentation Classification Error Rate** | Proportion of attack presentations misclassified by the PAD component as non-attack, per PAI type and test condition |
+| **BPCER — Bona Fide Presentation Classification Error Rate** | Proportion of genuine presentations misclassified by the PAD component as attacks |
+| **FMR/FNMR** | Biometric matching metrics; do not replace PAD metrics |
 
-Ví dụ một bộ PAD có thể chặn tốt ảnh in nhưng yếu hơn đối với loại mặt nạ khác, hoặc tỷ lệ từ chối người thật tăng khi ánh sáng kém. Do đó chỉ có một nhãn “liveness 99,9%” **không đủ cơ sở** để suy ra mức bảo vệ toàn diện.
+For example, a PAD module might block printed photos well while being weaker against certain masks, or reject genuine users more often in poor lighting. Therefore, a single marketing badge like "99.9% liveness" **is insufficient grounds** to infer comprehensive protection.
 
-Khi xem báo cáo PAD, cần biết:
+When reviewing PAD reports, check:
 
-1. Những **loại PAI** nào đã được thử, với số lượng và cách chuẩn bị ra sao.
-2. Bộ kiểm tra có dùng chính cảm biến và phiên bản phần mềm được triển khai không.
-3. Mẫu thật có bao gồm các điều kiện người dùng thực tế không.
-4. APCER/BPCER được tính ở ngưỡng nào và báo cáo theo từng nhóm thử nghiệm ra sao.
-5. Có thử **injection/bypass** sau cảm biến hay báo cáo chỉ đánh giá trình diện vật lý.
-6. Có đánh giá lại sau khi cập nhật model, firmware, camera hoặc thay nhà cung cấp không.
+1. Which **PAI species** were tested, in what quantities, and how they were fabricated.
+2. Whether tests used the exact deployed sensor and software version.
+3. Whether genuine samples covered realistic user environments.
+4. At which threshold APCER/BPCER were computed and how results broke down per test group.
+5. Whether **post-sensor injection/bypass** was tested or only physical presentations.
+6. Whether re-evaluation happens after model, firmware, camera, or vendor updates.
 
-Các tiêu chuẩn thuộc họ **ISO/IEC 30107** cung cấp thuật ngữ và khuôn khổ về phát hiện tấn công trình diện. Cần đối chiếu phiên bản và phạm vi chứng nhận cụ thể; tên tiêu chuẩn đơn lẻ không phải lời bảo đảm chống mọi kiểu tấn công.
+The **ISO/IEC 30107** standard family provides terminology and frameworks for presentation attack detection. Check the exact standard edition and certification scope; a standard name alone is not a blanket guarantee against every attack.
 
-## 6. Thiết kế giới hạn số lần thử
+## 6. Designing Retry Limits
 
-Giới hạn thử (*attempt limiting/rate limiting*) cần áp dụng tại thành phần có **quyền quyết định xác thực**, không chỉ ở nút “Thử lại” trên giao diện. Nếu người dùng có thể mở một trình duyệt khác, đổi API hoặc xóa dữ liệu ứng dụng để đặt lại bộ đếm, chính sách đó không đủ hiệu lực.
+Attempt limiting (*attempt limiting / rate limiting*) must be enforced at the component holding **authentication decision authority**, not merely on a UI "Try again" button. If someone can open another browser, switch API endpoints, or clear app storage to reset the counter, the policy is ineffective.
 
-### 6.1. Xác định “một lần thử” trước khi đếm
+### 6.1. Define "One Attempt" Before Counting
 
-Không phải mọi lần đặt ngón tay hoặc hướng camera đều là một yêu cầu xác thực hoàn chỉnh. Hãy phân biệt:
+Not every finger placement or camera glimpse is a full authentication request. Distinguish:
 
-| Sự kiện | Ý nghĩa | Gợi ý xử lý |
+| Event | Meaning | Handling Guidance |
 | --- | --- | --- |
-| Chất lượng mẫu kém, chưa có đối sánh | Cảm biến không lấy đủ dữ liệu | Hướng dẫn thao tác; có thể áp dụng chống lạm dụng nếu xảy ra liên tục |
-| Đối sánh không đạt | Đã so sánh và từ chối | Tính vào bộ đếm thất bại theo chính sách |
-| PAD phát hiện dấu hiệu tấn công | Có nghi vấn trình diện giả | Từ chối, đánh dấu rủi ro; có thể áp dụng chính sách chặt hơn |
-| Hết thời gian/challenge lỗi | Phiên chưa hoàn thành | Hủy challenge; tránh cho dùng lại và xem xét bất thường |
-| Xác minh thành công | Bằng chứng hợp lệ theo chính sách | Đặt lại/giảm bộ đếm theo quy định và hoàn tất những yếu tố còn thiếu |
+| Poor sample quality, no match run | Sensor failed to gather sufficient data | Guide user positioning; apply anti-abuse throttling if repeated incessantly |
+| Match failed | Comparison ran and rejected | Count toward failure counter per policy |
+| PAD detected attack indicators | Suspected fake presentation | Reject, flag risk; may apply stricter policy |
+| Timeout / challenge error | Session incomplete | Invalidate challenge; prevent reuse and inspect anomalies |
+| Verification succeeded | Valid evidence per policy | Reset/decrement counter per rules and complete any remaining factors |
 
-Nếu hệ thống **miễn toàn bộ mẫu chất lượng thấp khỏi bộ đếm**, kẻ tấn công có thể khai thác cơ chế phân loại để gửi rất nhiều mẫu. Ngược lại, tính mọi lần camera không lấy nét là “đối sánh thất bại” dễ khiến người hợp lệ bị khóa. Nên có chính sách riêng cho chất lượng mẫu nhưng vẫn chống hành vi gửi yêu cầu bất thường.
+If a system **exempts all low-quality samples from counting**, an attacker can exploit that classification to submit vast numbers of probes. Conversely, counting every out-of-focus camera frame as a "match failure" easily locks out genuine users. Maintain separate handling for sample quality while still curbing anomalous request floods.
 
-### 6.2. Bộ đếm nên gắn với phạm vi nào?
+### 6.2. Which Scope Should Counters Bind To?
 
-Tùy mô hình xác thực, có thể cần kết hợp:
+Depending on the authentication model, combine:
 
-- **Bộ đếm tại trình xác thực/thiết bị:** kiểm soát số lần dùng cảm biến hoặc PIN ngay nơi khóa được bảo vệ.
-- **Bộ đếm tại tài khoản:** chống thử lặp vào cùng tài khoản từ nhiều thiết bị/kênh.
-- **Giới hạn theo phiên hoặc challenge:** không tái sử dụng một challenge cũ cho nhiều lần thử.
-- **Giám sát theo tín hiệu rủi ro:** lưu lượng phân tán, thiết bị mới, thay đổi bất thường hoặc dấu hiệu tự động hóa.
+- **Authenticator/device-level counter:** controls sensor or PIN attempts right where keys are protected.
+- **Account-level counter:** blocks repeated attempts against the same account across devices/channels.
+- **Session- or challenge-level limit:** never reuse an old challenge across multiple attempts.
+- **Risk-signal monitoring:** distributed traffic, new devices, unusual spikes, or automation indicators.
 
-Một bộ đếm tại máy chủ không luôn nhìn thấy mọi lần so khớp sinh trắc **cục bộ** trong trình xác thực. Ngược lại, một bộ đếm cục bộ không thay thế việc theo dõi nhiều yêu cầu đăng nhập tới cùng tài khoản từ các trình xác thực khác nhau. Thiết kế phải xác định **nơi nào biết sự kiện nào và nơi nào có quyền chặn**.
+A server counter may not see every **local** biometric comparison inside an authenticator. Conversely, a local counter does not replace tracking repeated login attempts against the same account from different authenticators. Design must specify **which component sees which event and which has enforcement authority**.
 
-### 6.3. Chọn chính sách chặn: trì hoãn, khóa tạm và chuyển phương thức
+### 6.3. Choosing Blocking Policies: Delays, Temporary Locks, and Method Switching
 
-Các phản ứng có thể gồm:
+Responses may include:
 
-1. Hướng dẫn sửa lỗi lấy mẫu sau lần lỗi đầu tiên.
-2. Tăng thời gian chờ hoặc hạn chế tần suất nếu liên tục đối sánh thất bại.
-3. Tạm ngừng sử dụng **phương thức sinh trắc đang lỗi** trên thiết bị đó.
-4. Yêu cầu một phương thức thay thế đủ mức bảo đảm, chẳng hạn PIN của thiết bị hoặc khóa bảo mật đã đăng ký.
-5. Gắn cờ sự kiện rủi ro và yêu cầu xác minh bổ sung khi dấu hiệu tấn công tăng.
+1. Guidance to correct sample capture after an initial failure.
+2. Increasing wait delays or throttling frequency on consecutive match failures.
+3. Temporarily suspending **the failing biometric method** on that device.
+4. Requiring a fallback method with sufficient assurance, such as a device PIN or registered security key.
+5. Flagging risk events and requiring extra verification as attack indicators rise.
 
-**Không có một con số “đúng cho mọi hệ thống” về số lần thử.** Ngưỡng cần được chọn theo loại trình xác thực, mức bảo đảm, đặc điểm sai số, khả năng chặn ở phần cứng và chính sách áp dụng. Nếu một tiêu chuẩn hoặc hệ điều hành yêu cầu ngưỡng cụ thể, hãy dùng chính yêu cầu của phiên bản/thiết bị đó.
+**No single number of attempts is "right for every system."** Thresholds must match authenticator type, assurance level, error characteristics, hardware lockout capabilities, and applicable policy. Where a standard or OS mandates specific limits, follow that version/device's exact requirements.
 
-Ví dụ **chỉ để diễn tập chính sách**, không phải ngưỡng chuẩn:
+Example **for policy-drill illustration only**, not normative thresholds:
 
-| Sự kiện trong một phiên lab | Phản ứng minh họa |
+| Event in a Lab Session | Illustrative Response |
 | --- | --- |
-| Một đến hai lần mẫu không đạt chất lượng | Hiển thị hướng dẫn và cho lấy mẫu lại |
-| Nhiều lần đối sánh không đạt liên tiếp | Tăng thời gian chờ ngắn, tiếp tục giám sát |
-| Vượt ngưỡng thử đã cấu hình | Ngừng thử sinh trắc tạm thời, đề nghị dùng trình xác thực thay thế đã đăng ký |
-| Có chỉ báo PAD/injection nghiêm trọng | Chặn luồng nghi vấn, tăng giám sát và yêu cầu quy trình xác thực phù hợp |
+| One to two poor-quality samples | Show guidance and permit recapture |
+| Several consecutive match failures | Apply short increasing delay, continue monitoring |
+| Configured attempt threshold reached | Pause biometrics temporarily; offer registered alternative authenticator |
+| Severe PAD/injection indicators | Block suspicious flow, escalate monitoring, require appropriate verification workflow |
 
-Bảng minh họa **cấu trúc quyết định**, cố ý không đưa một con số khóa cứng. Việc mở lại sinh trắc hoặc xóa bộ đếm phải tuân theo bảo vệ của trình xác thực và chính sách xác thực; không để một request từ client tự đặt lại mọi thất bại.
+The table illustrates **decision structure**, intentionally omitting hardcoded numbers. Re-enabling biometrics or clearing counters must obey authenticator protections and authentication policy; never allow an untrusted client request to reset all failure counts.
 
-### 6.4. Khóa tài khoản và nguy cơ từ chối dịch vụ
+### 6.4. Account Lockouts and Denial-of-Service Risk
 
-Khóa toàn bộ tài khoản ngay sau vài lần thất bại có thể cho kẻ tấn công khả năng gây **denial of service**: họ cố tình nhập sai để người dùng thật không đăng nhập được. Một hệ thống có thể giảm rủi ro bằng cách khóa **phương thức rủi ro** trước, yêu cầu yếu tố thay thế đủ mạnh và cho phép kênh khôi phục có kiểm soát.
+Locking an entire account after just a few failures can hand attackers a **denial-of-service** capability: they deliberately submit wrong inputs so legitimate users cannot log in. Systems can reduce this risk by suspending the **at-risk method** first, requiring a sufficiently strong alternative factor, and providing controlled recovery paths.
 
-Nhưng không nên cho phép thử vô hạn chỉ để tránh DoS. Cần cân bằng khóa theo tài khoản, thiết bị, phương thức, ngữ cảnh và tín hiệu lạm dụng; có cảnh báo, hỗ trợ và khả năng phục hồi hợp lệ.
+Still, do not allow unlimited tries merely to avoid DoS. Balance locks across account, device, method, context, and abuse signals, paired with alerts, support, and legitimate recovery.
 
-## 7. Giới hạn thử không thay thế bảo vệ cảm biến và kết quả
+## 7. Attempt Limits Do Not Replace Protecting Sensors and Verification Results
 
-Ví dụ một ứng dụng tự xây giao diện quét mặt, lưu bộ đếm thất bại trong bộ nhớ của chính ứng dụng. Nếu quyết định “thành công” do phần mềm không đáng tin cậy tự gửi về máy chủ, kẻ tấn công có thể cố chỉnh sửa kết quả hoặc gọi thẳng endpoint đăng nhập.
+Suppose an app builds a custom face-scan UI and stores failure counters in app memory. If an untrusted client sends the "success" decision to the server, an attacker can try tampering with the result or calling the login endpoint directly.
 
-Một thiết kế mạnh hơn cần xác định **chuỗi tin cậy**:
+A stronger design establishes a **chain of trust**:
 
 ```mermaid
 flowchart LR
-    A["Cảm biến / phần cứng"] --> B["Xử lý mẫu + PAD"]
-    B --> C["Quyết định user verification có bảo vệ"]
-    C --> D["Trình xác thực sử dụng khóa riêng"]
-    D --> E["Chữ ký gắn challenge và dịch vụ"]
-    E --> F["Bên xác thực kiểm tra chữ ký, chính sách và phiên"]
+    A["Sensor / hardware"] --> B["Sample processing + PAD"]
+    B --> C["Protected user verification decision"]
+    C --> D["Authenticator uses private key"]
+    D --> E["Signature bound to challenge and service"]
+    E --> F["Verifier checks signature, policy, and session"]
 ```
 
-Đây là sơ đồ cho **một kiểu thiết kế trình xác thực mật mã có xác minh người dùng**, không phải mô tả bắt buộc của mọi sản phẩm sinh trắc học. Điểm quan trọng là máy chủ dựa vào bằng chứng từ **thành phần đáng tin theo mô hình triển khai**, không tự tin tưởng một cờ `face_ok=true` do client có thể sửa.
+This diagram shows **one design pattern for a cryptographic authenticator with user verification**, not a mandatory blueprint for every biometric product. The key point is that the server relies on evidence from a **trusted component under the deployment model**, never blindly trusting a client-modifiable `face_ok=true` flag.
 
-Với WebAuthn/passkey, máy chủ có thể yêu cầu và kiểm tra **user verification (UV)** qua kết quả giao thức. Việc thiết bị dùng PIN, sinh trắc hay cơ chế cục bộ nào còn tùy trình xác thực. Một cờ UV hợp lệ không tiết lộ trực tiếp khuôn mặt/vân tay nào đã được dùng và không chứng minh mức PAD cụ thể của cảm biến.
+With WebAuthn/passkeys, the server can request and check **user verification (UV)** via protocol outputs. Whether the device used a PIN, biometrics, or another local mechanism depends on the authenticator. A valid UV flag neither directly reveals which face/fingerprint was used nor proves a specific sensor PAD rating.
 
-### Độc lập yếu tố nằm ở đâu?
+### Where Does Factor Independence Lie?
 
-- **Sinh trắc riêng lẻ** là một loại yếu tố *inherence*, không tự biến thành MFA.
-- **Mật khẩu + sinh trắc được xác minh độc lập** có thể tạo hai loại yếu tố (kiến thức + inherence), nếu hệ thống thực sự kiểm tra cả hai.
-- **Thiết bị giữ khóa riêng + xác minh người dùng cục bộ** có thể là trình xác thực mật mã đa yếu tố nếu các điều kiện bảo vệ và xác minh được đáp ứng.
-- **Vân tay chỉ mở trình quản lý mật khẩu** không tự chứng minh máy chủ đã xác minh hai yếu tố; có thể máy chủ vẫn chỉ nhận mật khẩu.
+- **Biometrics alone** is one *inherence* factor category; it does not turn into MFA by itself.
+- **Password + independently verified biometrics** can form two factor categories (knowledge + inherence) if the system genuinely verifies both.
+- **Device holding a private key + local user verification** can function as a multi-factor cryptographic authenticator when protection and verification conditions are met.
+- **Fingerprint merely unlocking a password manager** does not prove the server verified two factors; the server may still only receive a password.
 
-Để đánh giá mức bảo đảm, cần hỏi: **bằng chứng nào đến được bên xác thực, cơ chế nào bảo vệ nó và một sự cố đơn lẻ có thể làm mất những yếu tố nào?**
+To evaluate assurance, ask: **what evidence reaches the verifier, what protects it, and which factors can a single incident defeat?**
 
-## 8. Phương án thay thế khi không thể dùng sinh trắc
+## 8. Fallback Alternatives When Biometrics Cannot Be Used
 
-Không nên ép người dùng **phải** dùng vân tay hoặc khuôn mặt để được truy cập một dịch vụ, nhất là khi có những trường hợp phương thức ấy không khả dụng hoặc không phù hợp.
+Do not force users to **only** use fingerprints or facial recognition to access a service, especially when practical situations make those methods unavailable or unsuitable.
 
-Các nguyên nhân thực tế gồm:
+Real-world causes include:
 
-- Tay ướt, bẩn, bị thương, mòn vân tay hoặc cảm biến không nhận.
-- Khẩu trang, kính, ánh sáng kém, thay đổi ngoại hình hoặc camera hỏng.
-- Người dùng không thể thực hiện động tác được hệ thống yêu cầu.
-- Thiết bị mất, hết pin hoặc bị thay thế.
-- Người dùng có lo ngại quyền riêng tư hoặc chính sách không cho thu mẫu sinh trắc.
-- Một trình xác thực chưa hỗ trợ phương thức sinh trắc trong môi trường truy cập hiện tại.
+- Wet, dirty, or injured hands, worn fingerprints, or unrecognized sensors.
+- Masks, glasses, poor lighting, appearance changes, or broken cameras.
+- Users unable to perform required physical motions.
+- Lost devices, dead batteries, or device replacement.
+- Privacy concerns or policies barring biometric sample capture.
+- An authenticator lacking biometric support in the current access environment.
 
-**Phương án thay thế (*fallback*)** là cách xác thực hợp lệ khác được hệ thống chấp nhận khi sinh trắc không dùng được. **Khôi phục (*recovery*)** là quy trình thiết lập lại quyền truy cập khi không còn dùng được những trình xác thực đã đăng ký. Hai việc liên quan nhưng khác mức rủi ro.
+**Fallback** is another valid authentication method accepted by the system when biometrics cannot be used. **Recovery** is the process of restoring access when registered authenticators are no longer usable. The two are related yet carry different risk profiles.
 
-### 8.1. Những lựa chọn dự phòng phổ biến
+### 8.1. Common Fallback Options
 
-| Phương án | Ưu điểm | Điều kiện/rủi ro cần kiểm soát |
+| Option | Strengths | Conditions / Risks to Control |
 | --- | --- | --- |
-| **PIN cục bộ của thiết bị** | Dễ dùng khi vân tay/khuôn mặt thất bại | Chỉ đủ mạnh khi gắn với trình xác thực/khóa được bảo vệ và có giới hạn thử; PIN đơn lẻ gửi tới dịch vụ không tự thay possession factor |
-| **Khóa bảo mật dự phòng đã đăng ký** | Có thể cung cấp xác thực mật mã chống phishing | Cần chuẩn bị trước, bảo quản an toàn và chính sách thu hồi khi mất |
-| **Passkey trên thiết bị khác đã đăng ký** | Tiếp tục đăng nhập khi thiết bị chính không khả dụng | Cần xác định quyền kiểm soát thiết bị, UV và rủi ro đồng bộ/khôi phục |
-| **Ứng dụng TOTP đã đăng ký** | Phổ biến, không phụ thuộc cảm biến sinh trắc | Mã có thể bị phishing; cần giữ secret và thiết bị an toàn |
-| **Mã khôi phục dùng một lần** | Hữu ích khi mất các phương thức thường dùng | Là đường dự phòng nhạy cảm; phải phát hành, lưu trữ, giới hạn và thu hồi cẩn thận |
-| **Hỗ trợ khôi phục có kiểm chứng** | Giúp xử lý mất mọi thiết bị | Nguy cơ social engineering; cần quy trình chứng minh quyền sở hữu tài khoản, phê duyệt/audit phù hợp |
+| **On-device local PIN** | Easy to use when fingerprint/face fails | Strong enough only when bound to a protected authenticator/key with retry limits; a bare PIN sent to the server does not replace a possession factor |
+| **Pre-registered backup security key** | Can provide phishing-resistant cryptographic authentication | Needs advance setup, safekeeping, and loss-revocation policy |
+| **Passkey on another registered device** | Continue logging in when primary device is unavailable | Must define device control, UV, and sync/recovery risks |
+| **Registered TOTP app** | Widely supported, independent of biometric sensors | Codes are phishable; keep seed and device secure |
+| **Single-use recovery codes** | Helpful when routine methods are lost | Sensitive fallback path; issue, store, limit, and revoke carefully |
+| **Verified recovery support** | Handles loss of all devices | Social engineering risk; needs account-ownership proof, approvals, and auditing |
 
-Không nên coi mọi fallback là **tương đương** về mức bảo đảm. Khi hệ thống bắt buộc xác thực chống phishing, fallback chỉ bằng câu hỏi bí mật hoặc email link có thể mở một đường đi vòng yếu hơn rất nhiều.
+Do not assume all fallbacks are **equivalent** in assurance. When a system requires phishing-resistant authentication, falling back to secret questions or an email link opens a vastly weaker bypass path.
 
-### 8.2. Fallback không được trở thành lối đi dễ hơn cho kẻ tấn công
+### 8.2. Fallbacks Must Never Become an Easier Path for Attackers
 
-Giả sử một hệ thống yêu cầu khuôn mặt trên thiết bị quản lý nhưng cho phép chọn “Không nhận diện được” rồi đăng nhập bằng ngày sinh và tên mẹ. Kẻ tấn công không cần qua cảm biến; họ chỉ dùng thông tin dễ tìm để bỏ qua phương thức mạnh.
+Suppose a system requires facial recognition on a managed device yet lets users click "Face not recognized" and sign in using date of birth and mother's name. Attackers never need to defeat the sensor; they simply use easily gathered info to bypass the strong method.
 
-Cơ chế thay thế nên được đánh giá theo các tiêu chí:
+Alternative mechanisms should be evaluated against these criteria:
 
-1. **Có quyền kiểm soát yếu tố thực sự?** Không chỉ biết dữ liệu cá nhân công khai.
-2. **Được đăng ký an toàn từ trước hay đang được thêm mới?**
-3. **Có giới hạn thử và chống phishing tương xứng với mức rủi ro không?**
-4. **Một kẻ tấn công chiếm yếu tố chính có tự kích hoạt fallback không?**
-5. **Quy trình đổi yếu tố và khôi phục có cảnh báo, thời gian chờ, kiểm tra độc lập và audit khi cần không?**
+1. **Does it prove real factor control?** Not merely knowing public personal data.
+2. **Was it securely pre-enrolled or is it being newly added?**
+3. **Does it have retry limits and phishing resistance commensurate with risk?**
+4. **Can an attacker holding the primary factor trigger the fallback by themselves?**
+5. **Do factor-change and recovery flows feature alerts, delays, independent checks, and audits where needed?**
 
-Một hệ thống có thể áp dụng **chính sách step-up** khác nhau tùy loại tác vụ. Ví dụ phương thức dự phòng rủi ro cao hơn chỉ được dùng để truy cập chức năng hạn chế hoặc thực hiện khôi phục có giám sát, thay vì cấp ngay toàn bộ quyền quản trị.
+A system can enforce varying **step-up policies** by action type. For example, a higher-risk fallback method might permit only restricted features or supervised recovery rather than immediately granting full administrative control.
 
-## 9. Đăng ký và thay đổi sinh trắc là điểm rủi ro cao
+## 9. Biometric Enrollment and Changes Are High-Risk Points
 
-Nếu một hệ thống đối sánh rất chính xác nhưng cho phép người không đúng chủ tài khoản thêm mẫu vân tay hoặc khuôn mặt mới, độ chính xác ấy không còn giúp bảo vệ tài khoản.
+If a matching engine is highly accurate yet lets an unauthorized person add a new fingerprint or face template, matching accuracy no longer protects the account.
 
-### Đăng ký ban đầu
+### Initial Enrollment
 
-Cần xác minh rằng người đăng ký mẫu có quyền liên kết mẫu hoặc trình xác thực với tài khoản tương ứng. Cơ chế xác minh danh tính lúc mở tài khoản (*identity proofing*) khác với việc kiểm tra lại sinh trắc sau này. Với dữ liệu sinh trắc dùng cho đăng nhập, quy trình đăng ký nên được thiết kế để không chấp nhận mẫu được gửi qua một kênh không đáng tin mà thiếu kiểm tra cần thiết.
+Verify that the person enrolling a template or authenticator is authorized to link it to the corresponding account. Identity verification at account opening (*identity proofing*) differs from subsequent biometric re-verification. For biometrics used at sign-in, enrollment must be designed not to accept templates submitted over an untrusted channel without required checks.
 
-### Thêm hoặc thay trình xác thực
+### Adding or Replacing Authenticators
 
-Khi đăng ký khuôn mặt mới, thêm vân tay, đổi thiết bị hoặc thêm passkey:
+When enrolling a new face, adding a fingerprint, switching devices, or adding a passkey:
 
-- Yêu cầu xác thực lại bằng phương thức có mức bảo đảm phù hợp.
-- Kiểm tra phiên hiện tại, thiết bị và dấu hiệu rủi ro.
-- Gửi thông báo thay đổi đến kênh đã đăng ký và có quy trình phản hồi nếu không phải chủ tài khoản.
-- Giới hạn quyền thêm/xóa yếu tố, ghi audit và hỗ trợ thu hồi.
-- Không cho phép người chỉ biết dữ liệu hồ sơ cơ bản tự ghi đè yếu tố hiện có.
+- Require re-authentication using a method of appropriate assurance.
+- Inspect the current session, device, and risk signals.
+- Send change alerts to registered channels with a dispute workflow if unauthorized.
+- Restrict add/remove factor privileges, log audit trails, and support revocation.
+- Never allow someone knowing only basic profile data to overwrite existing factors.
 
-Một số điện thoại mới hoặc địa chỉ email dự phòng **không tự động** là bằng chứng đủ tin cậy để cấp lại một trình xác thực mạnh.
+A new phone number or backup email address **is not automatically** trustworthy proof to re-issue a strong authenticator.
 
-## 10. Quyền riêng tư và an toàn dữ liệu sinh trắc
+## 10. Privacy and Biometric Data Security
 
-Mật khẩu lộ có thể đổi; đặc điểm sinh trắc không dễ thay thế theo cách tương tự. Vì vậy cần giới hạn thu thập, lưu trữ và chia sẻ mẫu.
+Leaked passwords can be rotated; biometric traits cannot be easily replaced in the same way. Therefore, limit sample collection, retention, and sharing.
 
-### Một số nguyên tắc
+### Key Principles
 
-1. **Thu thập tối thiểu:** chỉ yêu cầu phương thức và dữ liệu cần cho mục đích xác thực đã công bố.
-2. **Ưu tiên xử lý cục bộ khi phù hợp:** giữ mẫu/tham chiếu trên thiết bị hoặc trình xác thực có bảo vệ, tránh chuyển dữ liệu thô về máy chủ nếu không cần thiết.
-3. **Bảo vệ mẫu tham chiếu:** mã hóa, kiểm soát quyền truy cập, ngăn thay thế và giới hạn xuất dữ liệu; “biometric template” không đồng nghĩa dữ liệu vô hại.
-4. **Tách mục đích:** không tự dùng dữ liệu đã thu để xác thực cho mục đích giám sát hoặc phân tích khác.
-5. **Minh bạch vòng đời:** thông báo cách đăng ký, lưu, thay, thu hồi và xóa theo chính sách/quy định áp dụng.
-6. **Không lưu dư thừa ảnh/giọng nói thô, file debug hoặc log chứa thông tin nhạy cảm** chỉ để tiện điều tra.
-7. **Có lựa chọn phù hợp cho người không muốn hoặc không thể dùng sinh trắc**, khi chính sách dịch vụ cho phép.
+1. **Data minimization:** request only the modalities and data needed for stated authentication purposes.
+2. **Prefer local processing when appropriate:** keep templates/references on the device or protected authenticator, avoiding transmitting raw samples to servers unnecessarily.
+3. **Protect reference templates:** encrypt, enforce access control, prevent tampering, and limit exports; "biometric template" does not mean harmless data.
+4. **Purpose limitation:** do not repurpose authentication-collected data for surveillance or unrelated analytics.
+5. **Lifecycle transparency:** communicate enrollment, storage, updates, revocation, and deletion per applicable policies/laws.
+6. **Avoid retaining unnecessary raw images/voice clips, debug files, or logs containing sensitive details** solely for debugging convenience.
+7. **Provide suitable options for users unable or unwilling to use biometrics**, where service policy permits.
 
-Trong mô hình WebAuthn/passkey điển hình, vân tay hoặc khuôn mặt được xác minh **cục bộ**, bên xác thực từ xa nhận bằng chứng mật mã và dữ liệu giao thức cần thiết, không cần nhận ảnh vân tay/khuôn mặt. Nhưng cách lưu mẫu và chính sách riêng tư **phụ thuộc trình xác thực cụ thể**, không thể áp dụng kết luận này cho mọi dịch vụ “đăng nhập bằng nhận diện khuôn mặt”, nhất là dịch vụ tự thu selfie trên máy chủ.
+In a typical WebAuthn/passkey model, fingerprint or face checks happen **locally**, and the remote verifier receives cryptographic proof and necessary protocol data without receiving fingerprint/face images. Still, template storage and privacy rules **depend on the specific authenticator**; do not extend this conclusion to every "face login" service—especially services uploading selfies to servers.
 
-## 11. Khả năng tiếp cận và sai số không đồng đều
+## 11. Accessibility and Uneven Error Rates
 
-Chính sách giới hạn thử có thể tạo ra gánh nặng không cân xứng nếu một nhóm người dùng có nhiều lần lấy mẫu thất bại hơn:
+Attempt-limiting policies can create disproportionate burdens if certain user groups experience higher capture failure rates:
 
-- Người có hạn chế vận động khó giữ tay hoặc khuôn mặt ở tư thế yêu cầu.
-- Người có biến đổi khuôn mặt, tay bị thương hoặc bệnh lý ảnh hưởng chất lượng mẫu.
-- Người dùng thiết bị cũ, camera kém hoặc điều kiện ánh sáng không ổn định.
-- Người phải làm việc với găng tay, khẩu trang, trang phục bảo hộ.
-- Những nhóm nhân khẩu học khác nhau có thể có mức sai số khác nhau tùy dữ liệu và thuật toán đã thử nghiệm.
+- Users with motor impairments having difficulty holding hands or faces in a required pose.
+- Users with facial changes, injured hands, or medical conditions affecting sample quality.
+- Users with older devices, lower-quality cameras, or unstable lighting.
+- Workers wearing gloves, masks, or protective gear.
+- Different demographic groups experiencing varying error rates depending on training/test data and algorithms.
 
-Khi đặt ngưỡng chặt, **FRR/BPCER có thể tăng**, dẫn tới nhiều người hợp lệ bị từ chối hoặc buộc dùng helpdesk. Vì vậy hiệu quả chống tấn công cần được đo cùng khả năng tiếp cận và tỷ lệ dùng fallback.
+When thresholds are tightened, **FRR/BPCER can rise**, causing more legitimate users to be rejected or forced to contact helpdesk. Anti-attack effectiveness should therefore be measured alongside accessibility and fallback usage rates.
 
-Thiết kế tốt bao gồm:
+Sound design includes:
 
-- Hướng dẫn thu mẫu rõ ràng, không đổ lỗi cho người dùng.
-- Phương thức thay thế đã được chuẩn bị từ đầu.
-- Không buộc người dùng công khai tình trạng sức khỏe để xin bypass không an toàn.
-- Có thể đo tỷ lệ lỗi theo thiết bị, điều kiện và nhóm người dùng theo cách tôn trọng quyền riêng tư.
-- Kiểm tra định kỳ khi thay cảm biến, thuật toán, firmware hoặc chính sách.
+- Clear sample-capture guidance that does not blame the user.
+- Pre-arranged alternative methods ready from the outset.
+- Not forcing users to disclose health conditions to obtain an insecure bypass.
+- Measuring failure rates across devices, conditions, and user groups in privacy-respecting ways.
+- Periodic re-testing whenever sensors, algorithms, firmware, or policies change.
 
-**Khả năng tiếp cận không đối lập với bảo mật:** fallback có thể được thiết kế là một trình xác thực mạnh khác, thay vì một “cửa hậu” yếu.
+**Accessibility does not oppose security:** fallbacks can be designed as another strong authenticator rather than a weak "backdoor."
 
-## 12. Ma trận mối đe dọa và biện pháp phòng vệ
+## 12. Threat and Defense Matrix
 
-| Tình huống | Ranh giới bị tấn công | Kiểm soát chính | Giới hạn còn lại |
+| Scenario | Boundary Attacked | Primary Controls | Remaining Limitations |
 | --- | --- | --- | --- |
-| Liên tục đưa mẫu khác nhau vào đầu đọc | Số lần thử đối sánh | Bộ đếm được bảo vệ, trì hoãn, khóa tạm và giám sát | Không chống được việc sửa thẳng kết quả xác minh |
-| Giơ ảnh/video trước camera | Đầu vào vật lý | PAD/kiểm tra độ sống phù hợp | Không bảo đảm chống mọi PAI, nhất là mẫu chưa từng thử |
-| Dùng vân tay nhân tạo | Cảm biến vân tay | PAD theo công nghệ cảm biến, bảo vệ phần cứng | Phụ thuộc vật liệu và thiết bị cụ thể |
-| Phát lại giọng nói tổng hợp | Cảm biến/nguồn âm thanh | Chống phát lại, kiểm tra nguồn tín hiệu, thử thách phù hợp | Deepfake và tấn công thích nghi vẫn tồn tại |
-| Thay luồng camera bằng dữ liệu giả | Đường dữ liệu sau cảm biến | Bảo đảm tính toàn vẹn thiết bị/tín hiệu và kết quả | PAD chỉ kiểm tra ảnh có thể bị vượt qua |
-| Đánh cắp phiên sau khi xác thực | Session/token | Quản lý phiên, giới hạn thời gian, thu hồi/phát hiện | Đối sánh sinh trắc lúc đăng nhập không ngăn mọi sự cố phiên |
-| Đăng ký yếu tố mới trái phép | Enrollment và lifecycle | Xác thực lại, phê duyệt/cảnh báo, audit | Khôi phục tài khoản yếu vẫn có thể bị lợi dụng |
-| Kẻ tấn công cố khóa tài khoản người khác | Chính sách retry | Khóa phương thức phù hợp, step-up an toàn, chống DoS | Cần cân bằng usability và lạm dụng |
-| Mất cảm biến hoặc người dùng không thể dùng sinh trắc | Availability | Fallback mạnh đã đăng ký, recovery có kiểm soát | Fallback yếu có thể làm giảm bảo đảm toàn hệ thống |
+| Repeatedly presenting different samples to reader | Matching attempt rate | Protected counters, backoff delays, temporary locks, monitoring | Does not stop direct tampering with verification output |
+| Holding photo/video before camera | Physical input | Appropriate PAD / liveness checks | Cannot guarantee stopping all PAIs, especially untested ones |
+| Using artificial fingerprint | Fingerprint sensor | Sensor-specific PAD, hardware protection | Depends on materials and specific device |
+| Replaying synthesized speech | Audio sensor/source | Replay prevention, signal-source checks, suitable challenges | Deepfakes and adaptive attacks persist |
+| Replacing camera feed with fake stream | Post-sensor data path | Device/signal integrity and output binding | Image-only PAD can be bypassed |
+| Session theft after authentication | Session/token | Session management, lifetimes, revocation/detection | Login-time biometric matching does not stop all session incidents |
+| Unauthorized enrollment of new factor | Enrollment and lifecycle | Re-authentication, approvals/alerts, auditing | Weak account recovery can still be exploited |
+| Attacker tries to lock out victim's account | Retry policy | Method-specific locks, safe step-up, anti-DoS | Must balance usability and abuse |
+| Lost sensor or user unable to use biometrics | Availability | Registered strong fallback, controlled recovery | Weak fallback lowers overall system assurance |
 
-Sự kết hợp này quan trọng hơn một bộ lọc PAD đơn lẻ. Một sản phẩm có thể chống ảnh in tốt nhưng vẫn có quy trình đăng ký mẫu mới hoặc khôi phục tài khoản yếu.
+This combined defense matters more than a standalone PAD filter. A product might block printed photos effectively yet still suffer weak new-template enrollment or weak account recovery.
 
-## 13. Ví dụ chính sách vận hành tổng quát
+## 13. Example General Operational Policy
 
-Giả sử một tổ chức muốn dùng trình xác thực mật mã có xác minh người dùng cục bộ để bảo vệ tài khoản truy cập hệ thống nhạy cảm. Thay vì lập trình cụ thể, tổ chức định nghĩa **hợp đồng chính sách**:
+Suppose an organization wants to use a cryptographic authenticator with local user verification to protect accounts accessing sensitive systems. Without writing product-specific code, it defines a **policy contract**:
 
-| Thành phần | Quy tắc đề xuất |
+| Component | Recommended Rule |
 | --- | --- |
-| Xác minh thường lệ | Trình xác thực đã đăng ký, kiểm tra phản hồi mật mã và user verification theo chính sách |
-| Sinh trắc lỗi do chất lượng | Hướng dẫn thử lại, theo dõi thất bại chất lượng và giới hạn lạm dụng |
-| Đối sánh sinh trắc thất bại | Trình xác thực áp dụng giới hạn thử được bảo vệ; không tin bộ đếm của giao diện |
-| Nghi ngờ PAD/injection | Từ chối challenge, tăng kiểm tra rủi ro, không tiết lộ ngưỡng phát hiện |
-| Đạt ngưỡng thử | Ngừng sinh trắc theo chính sách trình xác thực; cho phương thức thay thế đủ bảo đảm |
-| Fallback tại thiết bị | PIN/passcode cục bộ có cơ chế chống đoán và bảo vệ khóa, nếu được chính sách cho phép |
-| Mất cả thiết bị | Quy trình recovery riêng, có bước chứng minh quyền sở hữu và audit |
-| Quản trị đặc quyền | Không cho fallback yếu cấp quyền tương đương trình xác thực chống phishing nếu chưa có kiểm soát bù |
-| Phiên đăng nhập | Giới hạn thời gian, bảo vệ token, xác thực lại khi thực hiện thao tác nhạy cảm |
-| Đánh giá định kỳ | Đo sai số, PAD, tỷ lệ fallback, trợ giúp người dùng và sự cố mới |
+| Routine verification | Registered authenticator; check cryptographic response and user verification per policy |
+| Quality-related biometric failure | Guide retry, track quality failures, and curb abuse |
+| Biometric match failure | Authenticator enforces protected attempt limits; never trust UI-side counters |
+| Suspected PAD/injection | Reject challenge, raise risk scrutiny, do not leak detection thresholds |
+| Attempt limit reached | Pause biometrics per authenticator policy; offer sufficiently assured alternative method |
+| On-device fallback | Local PIN/passcode with anti-guessing and key protection, if permitted by policy |
+| Total device loss | Dedicated recovery workflow with ownership-proof steps and auditing |
+| Privileged administration | Do not allow weak fallbacks to grant privileges equal to phishing-resistant authenticators without compensating controls |
+| Login sessions | Timeouts, token protection, re-authentication for sensitive actions |
+| Periodic review | Measure error rates, PAD, fallback rates, user support, and emerging incidents |
 
-Đây là **mẫu yêu cầu thiết kế**, không phải một tiêu chuẩn bắt buộc hoặc một giải pháp đã được đánh giá. Chính sách cụ thể cần căn cứ mức bảo đảm mục tiêu, mô hình đe dọa và các phiên bản tiêu chuẩn/thiết bị thực tế.
+This is a **design-requirements template**, not a mandatory standard or an evaluated solution. Specific policies must match target assurance, threat models, and actual standard/device versions.
 
-### Quy trình ra quyết định khi thử thất bại
+### Decision Flow on Failed Attempts
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xác thực"] --> B{"Cảm biến cho mẫu có thể sử dụng?"}
-    B -->|Không| C["Hướng dẫn lấy lại mẫu, giới hạn lạm dụng"]
-    C --> D{"Vẫn không thể dùng?"}
-    D -->|Có| F["Đề nghị yếu tố thay thế đã đăng ký"]
-    D -->|Không| E["Tiếp tục theo giới hạn thử"]
-    B -->|Có| G{"PAD và đối sánh đạt?"}
-    G -->|Có| H["Kiểm tra toàn bộ điều kiện xác thực"]
-    G -->|Không| I{"Đã chạm giới hạn hoặc dấu hiệu tấn công?"}
-    I -->|Không| E
-    I -->|Có| F
+    A["Authentication request"] --> B{"Did sensor capture usable sample?"}
+    B -->|No| C["Guide recapture, limit abuse"]
+    C --> D{"Still unusable?"}
+    D -->|Yes| F["Offer registered alternative factor"]
+    D -->|No| E["Continue within attempt limits"]
+    B -->|Yes| G{"PAD and match passed?"}
+    G -->|Yes| H["Verify all authentication conditions"]
+    G -->|No| I{"Limit reached or attack signal?"}
+    I -->|No| E
+    I -->|Yes| F
     E --> B
-    F --> J{"Phương thức thay thế đạt mức bảo đảm yêu cầu?"}
-    J -->|Có| H
-    J -->|Không| K["Quy trình recovery có kiểm soát / từ chối"]
+    F --> J{"Does alternative meet required assurance?"}
+    J -->|Yes| H
+    J -->|No| K["Controlled recovery workflow / reject"]
 ```
 
-Vòng lặp trong sơ đồ chỉ biểu thị **thử lại trong giới hạn cho phép**, không phải cho phép thử vô hạn. Hệ thống thật phải áp dụng timeout, giới hạn kết nối và kiểm tra phía có quyền quyết định.
+The loop in the diagram denotes **retrying within permitted bounds**, not unlimited tries. Real systems must enforce timeouts, connection limits, and checks on the authoritative decision component.
 
-## 14. Kiểm thử trước khi đưa vào sử dụng
+## 14. Pre-Production Testing
 
-Cần kiểm tra **cả bảo mật lẫn khả dụng**, trên các điều kiện mà hệ thống thực sự sẽ gặp:
+Verify **both security and usability** under conditions the system will genuinely face:
 
-### Kiểm thử chức năng và giới hạn thử
+### Functional and Attempt-Limit Testing
 
-- Mẫu hợp lệ được chấp nhận khi đáp ứng chính sách; mẫu không hợp lệ bị từ chối.
-- Các lần không đạt chất lượng được phân loại và xử lý rõ ràng.
-- Bộ đếm không bị xóa chỉ bằng đóng/mở ứng dụng, đổi giao diện hay tạo lại request.
-- Khi đạt ngưỡng, hệ thống áp dụng đúng hình thức trì hoãn/khóa/chuyển phương thức.
-- Không để quá nhiều phiên hoặc thiết bị song song làm vô hiệu giới hạn dự kiến.
-- Các lỗi hệ thống (mất mạng, máy chủ timeout) không vô cớ bị xem như xác thực gian lận, nhưng cũng không cho phép dùng lại challenge cũ.
+- Valid samples succeed when meeting policy; invalid samples are rejected.
+- Quality failures are clearly classified and handled.
+- Counters are not reset merely by closing/reopening the app, switching UI, or re-issuing requests.
+- Upon reaching thresholds, the system enforces expected delays/locks/method switches.
+- Parallel sessions or devices cannot nullify intended limits.
+- System errors (network loss, server timeout) are not blindly treated as fraud, yet never permit reusing stale challenges.
 
-### Kiểm thử PAD và đường tín hiệu
+### PAD and Signal-Path Testing
 
-- Thử các nhóm PAI đại diện theo chương trình kiểm thử được phép.
-- Đánh giá sai số trên người thật trong các điều kiện ánh sáng, tư thế và thiết bị khác nhau.
-- Thử tình huống tín hiệu bị giả mạo **theo kế hoạch kiểm thử an toàn**, không chỉ dựa vào ảnh trình diện.
-- Ghi rõ mẫu tấn công nào đã kiểm thử và loại nào còn ngoài phạm vi.
-- Kiểm tra hành vi sau cập nhật firmware, thuật toán và trình xác thực.
+- Test representative PAI categories under an authorized test program.
+- Evaluate error rates across real users under varied lighting, poses, and devices.
+- Test spoofed-signal scenarios **under a safe test plan**, not only physical presentation photos.
+- Document which attack samples were tested and what remains out of scope.
+- Re-verify behavior after firmware, algorithm, and authenticator updates.
 
-### Kiểm thử fallback/recovery
+### Fallback / Recovery Testing
 
-- Người dùng không thể dùng vân tay vẫn xác thực được bằng phương thức thay thế đã đăng ký.
-- Kẻ tấn công không thể chỉ nhấn “Không dùng sinh trắc” để bỏ qua mức bảo đảm bắt buộc.
-- Mã khôi phục được dùng một lần theo thiết kế và có thể thu hồi/cấp lại an toàn.
-- Thay đổi thiết bị hoặc mẫu đăng ký yêu cầu xác thực lại và có log/cảnh báo phù hợp.
-- Helpdesk không thể gỡ yếu tố chỉ bằng dữ liệu hồ sơ dễ tìm.
-- Phương án thay thế sử dụng được với người có hạn chế thiết bị hoặc khả năng tiếp cận.
+- Users unable to use fingerprints can still authenticate via registered alternative methods.
+- Attackers cannot click "Skip biometrics" to bypass mandatory assurance levels.
+- Recovery codes work once per design and can be safely revoked/re-issued.
+- Device or template changes require re-authentication and generate proper logs/alerts.
+- Helpdesk cannot strip factors using easily found profile data.
+- Alternatives work for users with device constraints or accessibility needs.
 
-### Chỉ số nên theo dõi
+### Metrics to Monitor
 
-| Nhóm | Ví dụ chỉ số | Cách diễn giải |
+| Category | Example Metrics | How to Interpret |
 | --- | --- | --- |
-| **Độ chính xác** | FMR, FNMR, tỷ lệ mẫu không đạt chất lượng | Luôn xem điều kiện đo và ngưỡng |
-| **Chống giả mạo** | APCER/BPCER theo loại PAI đã thử | Không coi một con số tổng hợp là bảo đảm tuyệt đối |
-| **Trải nghiệm** | Số retry, thời gian xác thực, tỷ lệ chọn fallback | Tìm nhóm bị ảnh hưởng hoặc thiết bị thường lỗi |
-| **Bảo mật** | Số lần bị chặn, bất thường về tốc độ thử, yêu cầu thêm/yếu tố mới | Phân biệt tấn công với lỗi cảm biến hàng loạt |
-| **Recovery** | Tỷ lệ yêu cầu recovery, thời gian xử lý, sự kiện gian lận | Đánh giá đường dự phòng có đang thành điểm yếu không |
+| **Accuracy** | FMR, FNMR, poor-quality sample rate | Always inspect test conditions and thresholds |
+| **Anti-spoofing** | APCER/BPCER across tested PAI types | Never treat one aggregate number as an absolute guarantee |
+| **Experience** | Retry count, auth duration, fallback selection rate | Identify affected groups or error-prone devices |
+| **Security** | Block counts, attempt-rate anomalies, requests to add/change factors | Separate attacks from widespread sensor failures |
+| **Recovery** | Recovery request rate, handling time, fraud events | Assess whether backup paths are becoming weak points |
 
-Không cần thu thập hay lưu mẫu sinh trắc thô để thống kê mọi chỉ số. Có thể dùng số liệu tổng hợp đã được bảo vệ và chính sách retention phù hợp.
+You do not need to collect or store raw biometric samples to compute these metrics. Use protected aggregate figures and appropriate retention policies.
 
-## 15. Ba tình huống điển hình
+## 15. Three Typical Scenarios
 
-### Tình huống A: điện thoại nhận diện khuôn mặt thất bại nhiều lần
+### Scenario A: Phone Facial Recognition Fails Repeatedly
 
-Một người dùng đeo khẩu trang và camera không nhận diện được. Thiết bị chuyển sang yêu cầu PIN/passcode cục bộ; khóa xác thực được bảo vệ trong phần cứng và chỉ được phép sử dụng khi đáp ứng chính sách thiết bị.
+A user wears a mask and the camera fails to recognize them. The device falls back to prompting for a local PIN/passcode; the authentication key is hardware-protected and permitted only when device policy is met.
 
-**Đánh giá:** phương án thay thế có thể hợp lý nếu PIN cũng bị giới hạn thử và gắn với trình xác thực đang giữ khóa, thay vì đơn thuần gửi một PIN ngắn không có cơ chế phòng vệ lên máy chủ. Không thể suy từ việc “đã nhập PIN thay Face ID” rằng toàn bộ quá trình mất ngay yếu tố sở hữu.
+**Assessment:** the fallback can be sound if the PIN is also retry-limited and bound to the key-holding authenticator, rather than simply sending an unprotected short PIN to the server. You cannot infer from "entered PIN instead of Face ID" that the process immediately lost its possession factor.
 
-### Tình huống B: dịch vụ onboarding từ xa yêu cầu selfie
+### Scenario B: Remote Onboarding Service Requires a Selfie
 
-Người đăng ký tải lên video khuôn mặt để chứng minh danh tính lần đầu. Dịch vụ có PAD nhận diện một số dấu hiệu giả mạo nhưng không bảo đảm thiết bị gửi video là đáng tin.
+An applicant uploads a face video for initial identity proofing. The service uses PAD detecting some spoof cues, yet cannot guarantee the video-sending device is trustworthy.
 
-**Đánh giá:** đây trước hết là bài toán **xác minh danh tính và bảo vệ kênh thu nhận**. PAD chỉ là một phần; cần xét nguồn video, dữ liệu tham chiếu, khả năng giả mạo tài liệu, quy trình xét duyệt và quyền riêng tư. Không thể gọi kết quả selfie là MFA chỉ vì người dùng cũng điền tên và số điện thoại.
+**Assessment:** this is primarily an **identity proofing and capture-channel protection** problem. PAD is only one piece; inspect video provenance, reference data, document-spoofing potential, review workflows, and privacy. You cannot call the selfie result MFA just because the user also typed their name and phone number.
 
-### Tình huống C: nhân viên làm việc với găng tay phải mở khóa thiết bị
+### Scenario C: Employees Wearing Gloves Must Unlock Devices
 
-Đầu đọc vân tay thường lỗi vì yêu cầu an toàn lao động. Tổ chức buộc người dùng tháo găng tay nhiều lần; sau đó họ tìm cách dùng chung một tài khoản đã mở sẵn.
+A fingerprint reader frequently fails due to workplace safety rules. The organization forces staff to remove gloves repeatedly; eventually staff share a single pre-unlocked account.
 
-**Đánh giá:** chính sách sinh trắc thiếu phương án thay thế có thể gây **hành vi đi vòng nguy hiểm hơn**. Tổ chức nên cung cấp trình xác thực thay thế mạnh, phù hợp môi trường làm việc, cùng session timeout và quyền truy cập cần thiết. Không hạ bảo mật bằng cách chia sẻ PIN hoặc để mọi người dùng một phiên quản trị chung.
+**Assessment:** a biometric policy lacking alternatives causes **riskier workaround behaviors**. The organization should provide strong, work-appropriate alternative authenticators alongside needed session timeouts and access controls—never lowering security via shared PINs or shared admin sessions.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Chỉ xem độ chính xác khớp khuôn mặt | Bỏ qua giả mạo và injection | Đánh giá PAD, bảo vệ đường tín hiệu và lifecycle |
-| Nhầm FMR với xác suất bị chiếm tài khoản | Đánh giá sai mối đe dọa | Đọc điều kiện đo, retry, PAD và giao thức tổng thể |
-| Cho thử vô hạn để giảm phiền | Tăng khả năng dò, lạm dụng và khai thác | Giới hạn tại thành phần có quyền quyết định |
-| Khóa toàn tài khoản quá dễ | Tạo cơ hội DoS với người hợp lệ | Khóa theo phạm vi phù hợp, có fallback an toàn |
-| Đếm mọi lỗi lấy nét là một lần sai danh tính | Tăng FRR trong vận hành | Phân loại lỗi chất lượng và chống lạm dụng riêng |
-| Tin có “liveness” là chống mọi deepfake | Bỏ sót PAI mới và injection | Đánh giá phạm vi PAD và nguồn tín hiệu |
-| Để client gửi `biometric_ok` không được bảo vệ | Có thể bị giả mạo quyết định | Dùng kết quả trình xác thực đáng tin và giao thức thích hợp |
-| Fallback bằng câu hỏi bí mật | Có thể đi vòng yếu tố mạnh | Chọn trình xác thực dự phòng đủ bảo đảm |
-| Đổi thiết bị mà không xác thực lại | Cho phép chiếm enrollment/recovery | Bảo vệ thay đổi yếu tố và gửi cảnh báo |
-| Bắt buộc sinh trắc không có thay thế | Khóa nhầm, loại trừ người dùng | Thiết kế phương thức tiếp cận khác an toàn |
-| Lưu ảnh hoặc dữ liệu thô để debug | Tăng rủi ro rò rỉ dữ liệu nhạy cảm | Thu thập tối thiểu, giới hạn retention và quyền |
-| Coi hoàn thành MFA là bảo vệ mọi phiên | Vẫn có thể bị chiếm session | Bảo vệ token, session và thao tác nhạy cảm |
+| Looking only at face-match accuracy | Misses spoofing and injection | Evaluate PAD, signal-path protection, and lifecycle |
+| Confusing FMR with account-takeover probability | Misjudges threats | Read test conditions, retries, PAD, and full protocol |
+| Allowing unlimited tries to reduce annoyance | Raises guessing, probing, and exploitation risk | Enforce limits at the authoritative decision component |
+| Locking entire accounts too easily | Enables DoS against legitimate users | Lock at appropriate scope with secure fallbacks |
+| Counting every autofocus glitch as identity mismatch | Inflates operational FRR | Separate quality errors and curb abuse independently |
+| Assuming "liveness" stops every deepfake | Misses novel PAIs and injection | Evaluate PAD scope and signal provenance |
+| Letting client send unprotected `biometric_ok` | Decision can be spoofed | Rely on trusted authenticator output and proper protocol |
+| Fallback via security questions | Enables bypassing strong factors | Choose sufficiently assured backup authenticators |
+| Replacing devices without re-authentication | Allows enrollment/recovery hijacking | Protect factor changes and send alerts |
+| Mandating biometrics with no alternative | Erroneous lockouts, user exclusion | Design accessible, secure alternatives |
+| Saving raw images/data for debugging | Increases sensitive leak risk | Minimize collection, enforce retention and access limits |
+| Treating completed MFA as protecting all sessions | Sessions can still be hijacked | Protect tokens, sessions, and sensitive actions |
 
-## 17. Bài tập tình huống
+## 17. Case Exercises
 
-**Câu 1.** Một bộ nhận diện mặt có FMR rất thấp. Có thể bỏ giới hạn thử và PAD không?
+**Question 1.** A facial-recognition engine has a very low FMR. Can attempt limits and PAD be omitted?
 
-**Đáp án gợi ý:** Không. FMR là chỉ số so sánh trong điều kiện đo xác định; nó không chứng minh chống giả mạo, injection hay lạm dụng thử lặp. Cần đánh giá và kiểm soát riêng từng lớp.
+**Suggested answer:** No. FMR measures matching under defined test conditions; it does not prove anti-spoofing, injection resistance, or immunity to repeated probing. Each layer must be evaluated and controlled separately.
 
-**Câu 2.** Sau ba lần camera không lấy được mẫu do ánh sáng yếu, hệ thống khóa toàn bộ tài khoản một ngày. Vấn đề nằm ở đâu?
+**Question 2.** After three failures when a camera cannot capture a sample in dim light, the system locks the entire account for a day. Where is the flaw?
 
-**Đáp án gợi ý:** Hệ thống có thể đang coi lỗi chất lượng là lỗi đối sánh hoặc tấn công mà không phân loại. Cần chống lạm dụng nhưng vẫn hỗ trợ lấy mẫu lại, chuyển phương thức và tránh khóa toàn tài khoản không cần thiết.
+**Suggested answer:** The system may be treating quality failures as match failures or attacks without distinguishing them. Curb abuse while still supporting re-capture, method switching, and avoiding unnecessary whole-account locks.
 
-**Câu 3.** Một ứng dụng gọi API với `face_ok=true` sau khi tự kiểm tra khuôn mặt. Máy chủ tin giá trị đó và cấp quyền. Đã bảo vệ kết quả xác minh chưa?
+**Question 3.** An app calls an API with `face_ok=true` after checking the face itself. The server trusts that value and grants access. Is the verification outcome protected?
 
-**Đáp án gợi ý:** Chưa đủ nếu phía client có thể bị chỉnh sửa hoặc giả mạo request. Cần một chuỗi tin cậy và bằng chứng xác thực mà máy chủ có thể kiểm tra theo giao thức, không chỉ một cờ từ ứng dụng.
+**Suggested answer:** Insufficient if the client can be modified or requests forged. You need a chain of trust and protocol-verifiable authentication evidence on the server, not a bare flag from the app.
 
-**Câu 4.** Một camera chống được ảnh in nhưng không thử với tín hiệu video bị thay sau cảm biến. Có thể tuyên bố chống mọi hình thức giả mạo không?
+**Question 4.** A camera blocks printed photos yet was never tested against post-sensor video injection. Can it claim resistance to all spoofing?
 
-**Đáp án gợi ý:** Không. PAD trình diện và injection là các lớp khác nhau; phạm vi chứng minh chỉ gồm những kiểu PAI và điều kiện đã thử.
+**Suggested answer:** No. Physical presentation PAD and injection are distinct layers; proven scope covers only tested PAI types and conditions.
 
-**Câu 5.** Người dùng không thể quét vân tay, nhưng có một khóa FIDO2 dự phòng đã đăng ký. Cho dùng khóa có nhất thiết làm giảm bảo đảm không?
+**Question 5.** A user cannot scan their fingerprint, yet holds a pre-registered backup FIDO2 key. Does allowing the key necessarily lower assurance?
 
-**Đáp án gợi ý:** Không. Một trình xác thực thay thế đã đăng ký, có bảo đảm phù hợp hoặc cao hơn, có thể duy trì mức bảo vệ mà vẫn hỗ trợ khả năng tiếp cận.
+**Suggested answer:** No. A pre-registered alternative authenticator with commensurate or higher assurance preserves protection while supporting accessibility.
 
-**Câu 6.** Một tài khoản quản trị dùng passkey nhưng có thể gỡ hết các phương thức MFA bằng cách trả lời ngày sinh. Bảo vệ tổng thể có mạnh không?
+**Question 6.** An admin account uses passkeys, yet allows stripping all MFA methods by answering date of birth. Is overall protection strong?
 
-**Đáp án gợi ý:** Đường recovery quá yếu có thể bỏ qua xác thực chính. Cần yêu cầu bằng chứng mạnh hơn, kiểm soát hỗ trợ, cảnh báo và audit.
+**Suggested answer:** An overly weak recovery path lets attackers bypass primary authentication. Stronger evidence, support controls, alerts, and auditing are needed.
 
-**Câu 7.** Một thiết bị dùng PIN cục bộ thay vân tay để cho phép khóa mật mã ký challenge. PIN này có phải lúc nào cũng chỉ là đăng nhập một yếu tố?
+**Question 7.** A device uses a local PIN instead of a fingerprint to let a cryptographic key sign a challenge. Is this PIN always just single-factor login?
 
-**Đáp án gợi ý:** Không thể kết luận vậy. Nếu trình xác thực giữ khóa riêng và yêu cầu PIN có giới hạn thử để cho phép sử dụng khóa, luồng có thể kết hợp yếu tố sở hữu với kiến thức. Phải xét cơ chế và chính sách kiểm tra user verification.
+**Suggested answer:** Not necessarily. If the authenticator protects the private key and requires a retry-limited PIN to authorize key usage, the flow can combine possession and knowledge. Examine the mechanism and user-verification checking policy.
 
-**Câu 8.** Hệ thống PAD từ chối nhiều người thật có màu da, độ tuổi hoặc điều kiện thiết bị khác nhau. Chỉ nên tăng ngưỡng cho tất cả người dùng?
+**Question 8.** A PAD system rejects more genuine users across certain skin tones, ages, or device conditions. Should thresholds simply be raised for everyone?
 
-**Đáp án gợi ý:** Không nên đổi ngưỡng tùy tiện vì có thể tăng chấp nhận giả mạo. Cần kiểm tra BPCER/FNMR theo điều kiện phù hợp, dữ liệu thử nghiệm, phần cứng, thiết kế tiếp cận và fallback.
+**Suggested answer:** Never alter thresholds arbitrarily, as that can raise spoof acceptance. Audit BPCER/FNMR under appropriate conditions, test datasets, hardware, accessible design, and fallbacks.
 
-**Câu 9.** Hai điện thoại độc lập cho phép một người thử vào cùng tài khoản nhưng bộ đếm mỗi thiết bị đều thấp. Vì sao vẫn cần chính sách phía tài khoản?
+**Question 9.** Two independent phones let someone attempt logins against the same account while each device's local counter stays low. Why is an account-side policy still needed?
 
-**Đáp án gợi ý:** Giới hạn cục bộ có thể không phát hiện tấn công phân tán. Bên xác thực cần theo dõi các yêu cầu đến tài khoản, thiết bị và phiên theo dữ liệu nó nhìn thấy, đồng thời không gây khóa tài khoản dễ bị lạm dụng.
+**Suggested answer:** Local limits may miss distributed attacks. Verifiers must monitor account-, device-, and session-level requests using observable data while avoiding easily abused account lockouts.
 
-**Câu 10.** Một công ty lưu tất cả video selfie thô trong log để điều tra các lần PAD thất bại. Đâu là rủi ro?
+**Question 10.** A company saves all raw selfie videos in logs to investigate failed PAD events. What is the risk?
 
-**Đáp án gợi ý:** Thu thập dư thừa dữ liệu sinh trắc nhạy cảm và tạo điểm rò rỉ mới. Cần mục đích, quyền, thời hạn lưu, kiểm soát truy cập và dữ liệu tổng hợp tối thiểu; không mặc định log thô là phương án đúng.
+**Suggested answer:** Excessive collection of sensitive biometric data and creating a new leak surface. Enforce defined purpose, permissions, retention limits, access controls, and minimal aggregate data; never default to logging raw captures.
 
-## 18. Checklist đánh giá một hệ thống sinh trắc học
+## 18. Biometric System Evaluation Checklist
 
-| Nhóm kiểm tra | Câu hỏi phải trả lời |
+| Audit Group | Questions to Answer |
 | --- | --- |
-| **Mục đích** | Là xác minh 1:1, nhận dạng 1:N hay identity proofing? |
-| **Bảo đảm yếu tố** | Sinh trắc có là yếu tố độc lập được xác minh, hay chỉ mở khóa một ứng dụng cục bộ? |
-| **Độ chính xác** | FMR/FNMR/FAR/FRR được định nghĩa và đo thế nào? |
-| **Chất lượng mẫu** | Có xử lý khác nhau giữa lỗi lấy mẫu và không khớp không? |
-| **PAD** | Loại PAI đã thử, APCER/BPCER và giới hạn công bố ra sao? |
-| **Bảo vệ tín hiệu** | Có chống replay, injection và thay thế kết quả sau cảm biến không? |
-| **Giới hạn thử** | Ai sở hữu bộ đếm? Có bị reset bằng thao tác client không? |
-| **Khóa và DoS** | Có thể bị người ngoài cố tình khóa tài khoản không? |
-| **Fallback** | Có phương thức thay thế đã đăng ký và đủ mức bảo đảm không? |
-| **Recovery** | Ai được thay yếu tố, phải chứng minh gì, có cảnh báo/audit không? |
-| **Khả năng tiếp cận** | Người không dùng được sinh trắc có đường truy cập an toàn không? |
-| **Riêng tư** | Mẫu tham chiếu và dữ liệu thô được giữ ở đâu, bao lâu, ai có quyền? |
-| **Bảo vệ phiên** | Có kiểm soát token, đăng xuất/thu hồi và xác thực lại không? |
-| **Vận hành** | Có thử nghiệm sau cập nhật, số liệu lỗi và quy trình xử lý sự cố không? |
+| **Purpose** | Is it 1:1 verification, 1:N identification, or identity proofing? |
+| **Factor assurance** | Is biometrics a verified independent factor, or merely unlocking a local app? |
+| **Accuracy** | How are FMR/FNMR/FAR/FRR defined and measured? |
+| **Sample quality** | Are capture errors and mismatches handled differently? |
+| **PAD** | Which PAI species were tested, and what are published APCER/BPCER and limits? |
+| **Signal protection** | Are replay, injection, and post-sensor output tampering blocked? |
+| **Retry limits** | Who owns the counter? Can client actions reset it? |
+| **Lockouts & DoS** | Can outsiders deliberately lock out accounts? |
+| **Fallback** | Are pre-registered, sufficiently assured alternative methods available? |
+| **Recovery** | Who may replace factors, what must they prove, and are alerts/audits in place? |
+| **Accessibility** | Do users unable to use biometrics have a secure access path? |
+| **Privacy** | Where are templates and raw data stored, for how long, and who has access? |
+| **Session protection** | Are tokens, logout/revocation, and re-authentication controlled? |
+| **Operations** | Are there post-update tests, error metrics, and incident-response workflows? |
 
-## 19. Tổng kết
+## 19. Summary
 
-1. **Sinh trắc học là phép đối sánh có xác suất sai**, không phải mật khẩu bí mật có thể thay đổi dễ dàng. Cần hiểu FMR/FNMR và cả tỷ lệ lỗi trong vận hành.
-2. **Giới hạn thử bảo vệ trước lạm dụng lặp lại**, nhưng phải được cưỡng chế tại thành phần đáng tin; không nên khóa nhầm toàn bộ tài khoản vì vài lần lấy mẫu kém chất lượng.
-3. **PAD chống một số kiểu tấn công trình diện**; phải đánh giá riêng tấn công thay luồng tín hiệu, giả mạo kết quả và điểm yếu của thiết bị.
-4. **“Liveness” hoặc một chỉ số rất đẹp không đồng nghĩa chống mọi deepfake, mặt nạ hay injection.** Luôn đọc điều kiện thử và những gì còn ngoài phạm vi.
-5. **Fallback phải đủ mạnh và tiếp cận được.** PIN cục bộ có bảo vệ, khóa bảo mật dự phòng hoặc phương thức đã đăng ký có thể an toàn hơn một cửa hậu bằng câu hỏi bí mật.
-6. **Enrollment và recovery thường quyết định mức bảo đảm thực tế.** Cách thêm, xóa hoặc thay yếu tố phải được bảo vệ không kém bước đăng nhập.
-7. **Tính độc lập của yếu tố và chuỗi tin cậy quan trọng hơn số thao tác.** Sinh trắc cục bộ có thể là một phần của trình xác thực đa yếu tố mà không gửi mẫu cho máy chủ.
-8. **Bảo mật và khả năng tiếp cận phải cùng được kiểm thử.** Một hệ thống liên tục từ chối người hợp lệ hoặc thu thập dữ liệu quá mức chưa phải là giải pháp xác thực tốt.
+1. **Biometrics is probabilistic matching with error rates**, not a secret password easily rotated. Understand both FMR/FNMR and operational failure rates.
+2. **Attempt limits defend against repeated probing**, yet must be enforced at a trusted component; avoid locking whole accounts over a few low-quality captures.
+3. **PAD defends against specific presentation attacks**; separately evaluate signal injection, output forgery, and device weaknesses.
+4. **"Liveness" or impressive headline numbers do not mean immune to all deepfakes, masks, or injection.** Always read test conditions and out-of-scope vectors.
+5. **Fallbacks must be both strong and accessible.** Protected local PINs, backup security keys, or registered methods are far safer than a secret-question backdoor.
+6. **Enrollment and recovery often dictate actual assurance.** Adding, removing, or replacing factors needs protection equal to sign-in.
+7. **Factor independence and the chain of trust matter more than interaction count.** Local biometrics can participate in a multi-factor authenticator without uploading samples to servers.
+8. **Security and accessibility must be tested together.** A system that continually locks out valid users or hoards excess data is not a sound authentication solution.
 
-### Tài liệu tham khảo để học sâu
+### References for Deeper Study
 
-- [NIST Digital Identity Guidelines — SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): xác thực, giới hạn thử, trình xác thực nhiều yếu tố và yêu cầu về sinh trắc học theo phiên bản tiêu chuẩn.
-- [ISO/IEC 30107 — Biometric presentation attack detection](https://www.iso.org/standard/67381.html): họ tiêu chuẩn về tấn công trình diện và đánh giá phát hiện tấn công; cần tra phiên bản chính xác trước khi dùng làm tiêu chí chứng nhận.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkey và cách sử dụng trình xác thực mật mã.
-- [W3C Web Authentication](https://www.w3.org/TR/webauthn-3/): challenge, ràng buộc origin/RP ID và user verification.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): cách triển khai MFA, lựa chọn phương thức và quản lý recovery.
+- [NIST Digital Identity Guidelines — SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication, retry limiting, multi-factor authenticators, and biometric requirements per standard edition.
+- [ISO/IEC 30107 — Biometric presentation attack detection](https://www.iso.org/standard/67381.html): standard family on presentation attacks and attack detection evaluation; verify exact edition before citing as certification criteria.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkeys and cryptographic authenticator usage.
+- [W3C Web Authentication](https://www.w3.org/TR/webauthn-3/): challenges, origin/RP ID binding, and user verification.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA deployment, method selection, and recovery management.
 
-Các thông số ngưỡng, cách đếm lần thử và yêu cầu chứng nhận phải được đối chiếu với **thiết bị, phiên bản chuẩn, chính sách tổ chức và mô hình rủi ro cụ thể**; bài học không khẳng định một cấu hình mẫu sẽ bảo đảm an toàn cho mọi hệ thống.
+Threshold parameters, attempt-counting logic, and certification requirements must be verified against **specific devices, standard versions, organizational policies, and risk models**; this lesson does not claim one template configuration secures every system.

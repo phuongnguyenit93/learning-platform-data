@@ -1,125 +1,125 @@
-# Resilience boundary: thiết kế ranh giới cô lập sự cố và giới hạn phạm vi ảnh hưởng
+# Resilience Boundary: Designing Failure Isolation Boundaries and Limiting Blast Radius
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **resilience boundary** và phân biệt nó với trust boundary, network boundary, service boundary và failure domain.
-2. Xác định các miền lỗi trong kiến trúc: process, host, zone, region, tenant, service, control plane, data plane và nhà cung cấp phụ thuộc.
-3. Thiết kế ranh giới cô lập để hạn chế **blast radius**, tránh một lỗi hoặc cuộc tấn công lan qua toàn hệ thống.
-4. Áp dụng bulkhead, timeout, retry có giới hạn, circuit breaker, rate limit, backpressure, load shedding và graceful degradation đúng ngữ cảnh.
-5. Đánh giá các quyết định **fail-open/fail-closed**, fallback và cache theo mục tiêu bảo mật, tính toàn vẹn nghiệp vụ và khả năng sẵn sàng.
-6. Thiết kế khôi phục, failover, backup, RTO/RPO, SLO và khả năng vận hành khi một dependency quan trọng không hoạt động.
-7. Chuyển threat model và kiến trúc thành **security requirements, controls, fault-injection tests, audit evidence và remediation**.
+1. Explain a **resilience boundary** and distinguish it from a trust boundary, network boundary, service boundary, and failure domain.
+2. Identify failure domains across architectures: processes, hosts, zones, regions, tenants, services, control planes, data planes, and external providers.
+3. Design isolation boundaries to limit **blast radius**, preventing a fault or attack from cascading across the whole system.
+4. Apply bulkheads, timeouts, bounded retries, circuit breakers, rate limits, backpressure, load shedding, and graceful degradation in the proper context.
+5. Evaluate **fail-open/fail-closed** decisions, fallbacks, and caches against security objectives, business integrity, and availability.
+6. Design recovery, failover, backups, RTO/RPO, SLOs, and operability when a critical dependency fails.
+7. Translate threat models and architectures into **security requirements, controls, fault-injection tests, audit evidence, and remediation**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, kiến trúc an toàn cần được chứng minh bằng hành vi của hệ thống khi có sự cố. Một dịch vụ có thể hoạt động đúng khi mọi dependency khỏe mạnh nhưng trở nên nguy hiểm khi IdP, KMS, database, audit pipeline hoặc mạng gặp lỗi. **Resilience boundary** xác định nơi hệ thống có thể cô lập lỗi, giới hạn quyền và tài nguyên bị ảnh hưởng, duy trì những chức năng cần thiết và phục hồi có kiểm soát.
+In the **SECURITY_SECURITY_ASSURANCE** module, secure architecture must be proven through system behavior under failure. A service may behave properly while every dependency is healthy, yet turn dangerous when the IdP, KMS, database, audit pipeline, or network malfunctions. A **resilience boundary** defines where the system isolates faults, limits affected privileges and resources, preserves essential functions, and recovers under control.
 
-## 1. Resilience boundary là gì?
+## 1. What is a Resilience Boundary?
 
-**Resilience boundary** là ranh giới kiến trúc được thiết kế để một lỗi, quá tải, sự cố bảo mật hoặc mất dependency **không lan rộng ngoài phạm vi đã dự kiến**. Bên trong ranh giới, hệ thống có cơ chế phát hiện, cô lập, suy giảm chức năng an toàn và phục hồi. Giữa các ranh giới, giao tiếp được kiểm soát để tránh tạo đường lan truyền không giới hạn.
+A **resilience boundary** is an architectural boundary designed so a fault, overload, security incident, or lost dependency **does not spread beyond an anticipated scope**. Inside the boundary, the system detects faults, isolates impact, degrades safely, and recovers. Across boundaries, communication is governed to avoid unconstrained propagation paths.
 
-Ví dụ, một dịch vụ xử lý thanh toán dùng một pool kết nối riêng và quota riêng cho mỗi nhóm workload. Khi một tenant gửi quá nhiều yêu cầu, hệ thống có thể giới hạn tenant đó mà không làm cạn connection pool của mọi tenant. Đây là một resilience boundary ở cấp tài nguyên/tenant.
+For example, a payment service uses dedicated connection pools and quotas per workload group. When one tenant sends excessive traffic, the system throttles that tenant without exhausting database connections for every other tenant. That is a resilience boundary at the resource/tenant level.
 
-Resilience boundary không phải một đường kẻ trên sơ đồ. Nó cần được thể hiện bằng **cơ chế kỹ thuật, giới hạn tài nguyên, quyền truy cập, chính sách lỗi, quy trình vận hành và kết quả kiểm thử**.
+A resilience boundary is not just a line on a diagram. It must be realized through **technical mechanisms, resource caps, access privileges, failure policies, operational procedures, and test results**.
 
-### 1.1. Phân biệt các loại boundary
+### 1.1. Distinguishing boundary types
 
-| Loại boundary | Câu hỏi chính | Ví dụ |
+| Boundary type | Core question | Example |
 |---|---|---|
-| **Trust boundary** | Tại đâu giả định tin cậy thay đổi và cần xác thực/kiểm tra? | Internet → API gateway; service → vendor |
-| **Resilience boundary** | Tại đâu lỗi được phát hiện và ngăn lan sang phần khác? | Bulkhead riêng cho payment worker |
-| **Failure domain** | Một sự cố chung có thể làm hỏng những thành phần nào? | Một availability zone, cluster, region hoặc cloud account |
-| **Network boundary** | Lưu lượng nào được phép đi qua ranh giới mạng? | Subnet, firewall, security group, service mesh |
-| **Service boundary** | Thành phần nào sở hữu API, dữ liệu và trách nhiệm nghiệp vụ? | Payment service và notification service |
-| **Tenant boundary** | Tài nguyên và dữ liệu của khách hàng được tách ra sao? | Tenant-scoped storage, quota và authorization |
-| **Administrative boundary** | Ai có thể thay đổi cấu hình/quyền của hệ thống? | Production account tách khỏi development account |
+| **Trust boundary** | Where do trust assumptions shift and require auth/validation? | Internet → API gateway; service → vendor |
+| **Resilience boundary** | Where are faults detected and stopped from spreading? | Dedicated bulkhead for payment worker |
+| **Failure domain** | Which components can one common fault break? | One availability zone, cluster, region, or cloud account |
+| **Network boundary** | Which traffic may cross network borders? | Subnets, firewalls, security groups, service mesh |
+| **Service boundary** | Which component owns APIs, data, and business duties? | Payment service vs. notification service |
+| **Tenant boundary** | How are customer resources and data separated? | Tenant-scoped storage, quotas, and authorization |
+| **Administrative boundary** | Who can alter system configs/privileges? | Production account separated from development account |
 
-Các boundary có thể trùng nhau nhưng không đồng nghĩa. Một subnet riêng có thể là network boundary nhưng không tạo resilience boundary nếu các service vẫn dùng chung database, queue và thread pool. Một service có API riêng có thể có service boundary nhưng vẫn chịu chung failure domain với mọi service khác nếu tất cả chạy trên một node hoặc phụ thuộc một control plane duy nhất.
+Boundaries can overlap without being identical. A separate subnet is a network boundary, yet creates no resilience boundary if services still share one database, queue, and thread pool. A service with its own API has a service boundary, yet shares a failure domain with every peer if all run on one node or rely on one control plane.
 
-### 1.2. Resilience không chỉ là availability
+### 1.2. Resilience is not just availability
 
-Resilience bao gồm khả năng **chịu lỗi, giới hạn tác động, duy trì chức năng quan trọng, phục hồi và thích nghi**. Tính sẵn sàng là một phần, nhưng một hệ thống vẫn có thể “available” trong khi:
+Resilience spans **fault tolerance, impact containment, preserving critical functions, recovery, and adaptation**. Availability is part of it, yet a system can remain “available” while:
 
-- Trả dữ liệu sai hoặc dữ liệu cũ không phù hợp.
-- Bỏ qua authorization vì policy service không phản hồi.
-- Ghi nhận giao dịch trùng do retry.
-- Mất audit evidence trong lúc failover.
-- Cho phép một tenant tiêu thụ tài nguyên của tenant khác.
-- Tắt kiểm tra chứng thư để “khắc phục nhanh” lỗi kết nối.
+- Returning wrong or inappropriately stale data.
+- Skipping authorization because the policy service timed out.
+- Recording duplicate transactions during retries.
+- Dropping audit evidence during failover.
+- Letting one tenant consume other tenants’ capacity.
+- Disabling certificate checks to “quickly fix” connection errors.
 
-Vì vậy, resilience assurance phải đánh giá **availability, confidentiality, integrity, accountability và safety của nghiệp vụ** cùng lúc.
+Resilience assurance must therefore assess **availability, confidentiality, integrity, accountability, and business safety** together.
 
-### 1.3. Một resilience boundary tốt cần chứng minh điều gì?
+### 1.3. What must a sound resilience boundary prove?
 
-- Có **failure domain** và phạm vi ảnh hưởng được mô tả rõ.
-- Có giới hạn tài nguyên và quyền giữa các workload/tenant.
-- Có phát hiện dependency lỗi, quá tải hoặc hành vi bất thường.
-- Có timeout, retry, queue và fallback với điều kiện xác định.
-- Có quyết định rõ chức năng nào tiếp tục, chức năng nào bị hạn chế.
-- Có bảo vệ authorization, integrity và audit trong trạng thái suy giảm.
-- Có phương án phục hồi và đối soát sau khi dependency hoạt động trở lại.
-- Có test chứng minh lỗi không vượt ranh giới và không tạo side effect sai.
+- Clear **failure domains** and documented blast radius.
+- Resource and privilege caps across workloads and tenants.
+- Detection of failing dependencies, overloads, or anomalous behavior.
+- Defined timeouts, retries, queues, and conditional fallbacks.
+- Explicit rules for which functions continue and which are restricted.
+- Preservation of authorization, integrity, and auditing during degradation.
+- Recovery and reconciliation procedures once dependencies return.
+- Tests proving faults neither cross boundaries nor leave bad side effects.
 
-## 2. Xác định failure domain và blast radius
+## 2. Identifying Failure Domains and Blast Radius
 
-**Failure domain** là phạm vi thành phần có thể cùng bị ảnh hưởng bởi một nguyên nhân lỗi. **Blast radius** là phạm vi tác động thực tế hoặc tiềm năng của sự cố. Thiết kế resilience boundary nhằm giảm khả năng một lỗi cục bộ biến thành sự cố toàn hệ thống.
+A **failure domain** is the set of components that can fail together from a single root cause. **Blast radius** is the actual or potential scope of an incident’s impact. Designing resilience boundaries shrinks the chance of a local fault turning into a platform-wide outage.
 
-### 2.1. Các lớp failure domain
+### 2.1. Failure domain tiers
 
-| Lớp | Ví dụ lỗi | Câu hỏi cô lập |
+| Tier | Example fault | Isolation question |
 |---|---|---|
-| **Process** | Memory leak, deadlock, crash | Process có thể restart mà không làm mất toàn bộ service? |
-| **Container/VM/host** | Node hỏng, disk full, kernel issue | Replica có nằm trên host khác? |
-| **Cluster** | Scheduler, control plane hoặc shared storage lỗi | Cluster có thể cô lập workload hoặc chuyển sang cluster khác? |
-| **Availability zone** | Mất nguồn, mạng hoặc dịch vụ trong một zone | Có capacity và data replication ở zone khác? |
-| **Region** | Region outage, control-plane dependency | Có disaster recovery ở region khác và dữ liệu nhất quán? |
-| **Service/dependency** | IdP, KMS, DNS, database, queue không phản hồi | Consumer có timeout, isolation và safe fallback? |
-| **Tenant** | Noisy neighbor, tenant abuse, dữ liệu bị lẫn | Quota, partition và authorization có giới hạn tenant? |
-| **Identity/privilege** | Service account hoặc admin bị compromise | Quyền có giới hạn theo workload và môi trường? |
-| **Control plane** | Policy/config/deployment service lỗi | Data plane có tiếp tục an toàn theo trạng thái đã xác minh? |
-| **Vendor/provider** | SaaS, cloud hoặc payment provider gián đoạn | Có dependency map, contract, fallback và exit/recovery plan? |
+| **Process** | Memory leak, deadlock, crash | Can a process restart without losing the whole service? |
+| **Container/VM/host** | Node hardware fault, full disk, kernel panic | Are replicas placed on separate hosts? |
+| **Cluster** | Scheduler, control plane, or shared storage failure | Can workloads isolate or shift to another cluster? |
+| **Availability zone** | Power, network, or service loss in one zone | Do capacity and data replication exist in other zones? |
+| **Region** | Regional outage, control-plane dependency | Does disaster recovery exist in another region with consistent data? |
+| **Service/dependency** | IdP, KMS, DNS, DB, queue unresponsive | Do consumers have timeouts, isolation, and safe fallbacks? |
+| **Tenant** | Noisy neighbor, tenant abuse, data mix-up | Do quotas, partitions, and authz contain the tenant? |
+| **Identity/privilege** | Service account or admin compromised | Are rights scoped by workload and environment? |
+| **Control plane** | Policy/config/deploy service fails | Can the data plane keep running safely on verified state? |
+| **Vendor/provider** | SaaS, cloud, or payment provider outage | Are dependency maps, contracts, fallbacks, and exit/recovery plans ready? |
 
-Một hệ thống có nhiều replica vẫn có thể có failure domain chung nếu tất cả replica:
+Multiple replicas can still share one failure domain if every replica:
 
-- Dùng cùng một KMS key hoặc identity provider.
-- Được deploy bởi cùng một pipeline lỗi.
-- Chia sẻ một database hoặc DNS resolver.
-- Dùng chung quota, connection pool hoặc network gateway.
-- Phụ thuộc cùng một tài khoản quản trị có thể thay policy của tất cả.
+- Relies on the same KMS key or identity provider.
+- Is deployed by the same buggy pipeline.
+- Shares one database or DNS resolver.
+- Shares quotas, connection pools, or network gateways.
+- Depends on one admin account capable of altering policies for all.
 
-**Số lượng replica không tự nói lên mức độc lập.** Cần tìm common-mode failures: một nguyên nhân duy nhất có thể làm hỏng nhiều bản sao cùng lúc.
+**Replica count alone does not indicate independence.** Hunt for common-mode failures where one single cause breaks all copies at once.
 
-### 2.2. Ví dụ blast radius
+### 2.2. Blast-radius example
 
-Một ứng dụng có 100 tenant. Mỗi tenant gửi yêu cầu báo cáo. Nếu tất cả request dùng một thread pool và một connection pool:
+An application serves 100 tenants requesting reports. If all requests share one thread pool and one connection pool:
 
-1. Tenant A tạo hàng nghìn báo cáo nặng.
-2. Các request giữ connection lâu.
-3. Pool cạn; request của tenant B, C và cả admin cũng bị chặn.
-4. Notification worker và payment API có thể dùng chung tài nguyên, gây ảnh hưởng tiếp.
+1. Tenant A triggers thousands of heavy reports.
+2. Requests hold connections long-term.
+3. The pool exhausts; requests from tenants B, C, and even admins stall.
+4. Notification workers and payment APIs sharing those pools suffer cascading impact.
 
-Nếu có **per-tenant quota, worker pool riêng, giới hạn concurrency và load shedding**, tenant A có thể bị giới hạn trong phạm vi nhỏ hơn. Tuy nhiên, nếu mọi tenant vẫn dùng chung database không có query/resource controls, blast radius vẫn có thể lan tới database.
+With **per-tenant quotas, separate worker pools, concurrency limits, and load shedding**, tenant A is capped inside a smaller scope. Still, if every tenant hits one shared database lacking query/resource guards, blast radius can still spread through the DB.
 
-### 2.3. Common-mode failure
+### 2.3. Common-mode failures
 
-Các nguyên nhân cần tìm trong threat modeling:
+Causes to check during threat modeling:
 
-- Một cấu hình sai được rollout đồng thời tới tất cả replicas.
-- Một chứng thư hoặc khóa chung hết hạn.
-- Một policy IAM bị sửa làm mất quyền hoặc mở rộng quyền trên toàn account.
-- Một DNS zone/resolver lỗi ảnh hưởng nhiều service.
-- Một pipeline deploy phát hành cùng artifact lỗi tới mọi region.
-- Một schema migration không tương thích làm mọi consumer ngừng xử lý.
-- Một vendor outage ảnh hưởng tất cả chức năng phụ thuộc.
-- Một account admin hoặc secret chung bị compromise.
+- A bad configuration rolled out simultaneously to all replicas.
+- A shared certificate or key expiring.
+- An IAM policy edit breaking or widening permissions account-wide.
+- A failing DNS zone/resolver impacting multiple services.
+- A deployment pipeline shipping the same defective artifact to every region.
+- An incompatible schema migration halting all consumers.
+- A vendor outage taking down all dependent features.
+- A compromised admin account or shared secret.
 
-**Đa vùng (multi-region) không đồng nghĩa độc lập hoàn toàn** nếu các vùng vẫn chia sẻ control plane, danh tính, khóa, cấu hình hoặc dữ liệu phụ thuộc không có phương án thay thế.
+**Multi-region does not mean total independence** if regions still share a control plane, identities, keys, configs, or critical data without alternatives.
 
-## 3. Vẽ ranh giới resilience trong kiến trúc
+## 3. Mapping Resilience Boundaries in Architecture
 
-### 3.1. Bản đồ dependency và failure propagation
+### 3.1. Dependency and failure-propagation map
 
-Sơ đồ dưới đây mô tả một nền tảng giao dịch. Các mũi tên thể hiện phụ thuộc cần đánh giá; một dependency lỗi có thể tác động nhiều service nếu không có boundary.
+The diagram below depicts a transaction platform. Arrows indicate dependencies to evaluate; one failing dependency can cascade across multiple services without proper boundaries.
 
 ~~~mermaid
 flowchart TD
@@ -141,33 +141,33 @@ flowchart TD
     C --> N
 ~~~
 
-Các câu hỏi:
+Questions:
 
-- IdP lỗi có làm **mọi request** dừng hay chỉ request cần xác thực mới?
-- KMS lỗi có ảnh hưởng đọc dữ liệu đã giải mã trong memory, tạo dữ liệu mới, hay tất cả?
-- Queue lỗi có làm payment API chờ vô hạn?
-- Notification provider lỗi có ngăn hoàn tất thanh toán?
-- Audit pipeline lỗi có làm mất evidence hoặc buộc dừng hành động nhạy cảm?
-- Config control plane lỗi có làm data plane không thể phục vụ request hiện tại?
-- Một admin có thể thay cấu hình đồng thời ở tất cả region không?
+- Does an IdP failure halt **all requests**, or only those needing fresh authentication?
+- Does a KMS outage break reading in-memory decrypted data, creating new records, or everything?
+- Does a queue failure leave the Payment API hanging indefinitely?
+- Does a notification provider failure block completing payments?
+- Does an audit pipeline failure lose evidence or require pausing sensitive actions?
+- Does a config control plane outage stop the data plane from serving current traffic?
+- Can one admin push simultaneous config changes to every region?
 
-### 3.2. Resilience boundary nên có owner và hợp đồng
+### 3.2. Resilience boundaries need owners and contracts
 
-Với mỗi boundary, ghi:
+For each boundary, record:
 
-1. **Boundary ID và mục đích:** giới hạn lỗi hoặc quyền gì?
-2. **Phạm vi:** service, process, tenant, queue, node, zone, region hay account?
-3. **Failure assumptions:** lỗi nào được dự kiến, lỗi nào ngoài khả năng bảo vệ?
-4. **Allowed dependencies:** thành phần nào được gọi qua boundary và với quyền nào?
-5. **Resource limits:** timeout, concurrency, queue size, memory/CPU quota, rate limit.
-6. **Degraded behavior:** chức năng nào tiếp tục, chức năng nào bị từ chối hoặc trì hoãn?
-7. **Recovery:** điều kiện phục hồi, retry/replay, reconciliation và owner.
-8. **Security invariants:** authorization, tenant isolation, audit và integrity phải còn đúng.
-9. **Evidence:** test, telemetry, configuration snapshot và incident record.
+1. **Boundary ID and purpose:** which fault or privilege is bounded?
+2. **Scope:** service, process, tenant, queue, node, zone, region, or account?
+3. **Failure assumptions:** expected faults vs. faults out of protection scope.
+4. **Allowed dependencies:** which components may be called across the boundary and with what privileges?
+5. **Resource limits:** timeouts, concurrency, queue depth, memory/CPU quotas, rate limits.
+6. **Degraded behavior:** which functions proceed vs. deny or defer?
+7. **Recovery:** restoration conditions, retry/replay, reconciliation, and owner.
+8. **Security invariants:** authorization, tenant isolation, auditing, and integrity that must hold.
+9. **Evidence:** tests, telemetry, configuration snapshots, and incident records.
 
-### 3.3. Trust boundary và resilience boundary phối hợp
+### 3.3. Trust boundaries and resilience boundaries working together
 
-Một request đi qua service boundary cần **xác thực và authorization**; đồng thời phải chịu **timeout, quota và circuit breaker** để lỗi ở service đích không làm cạn tài nguyên nguồn.
+A request crossing a service boundary needs **authentication and authorization** alongside **timeouts, quotas, and circuit breakers** so target failures cannot exhaust caller resources.
 
 ~~~mermaid
 flowchart LR
@@ -186,72 +186,72 @@ flowchart LR
     S --> O["Bounded response / error"]
 ~~~
 
-**Xác thực thành công không có nghĩa request được phép tiêu thụ tài nguyên vô hạn.** Ngược lại, một circuit breaker mở không được dẫn tới việc bỏ qua authorization hoặc trả dữ liệu nhạy cảm từ cache không còn hợp lệ.
+**Successful authentication does not entitle a request to unlimited resources.** Conversely, an open circuit breaker must never lead to skipping authorization or serving invalid cached sensitive data.
 
-## 4. Các mẫu thiết kế cô lập lỗi
+## 4. Fault-Isolation Design Patterns
 
-### 4.1. Bulkhead — phân khoang tài nguyên
+### 4.1. Bulkhead — resource compartmentalization
 
-**Bulkhead** tách tài nguyên để sự cố của một workload không làm cạn tài nguyên của workload khác.
+**Bulkheads** separate resource pools so trouble in one workload cannot starve others.
 
-Ví dụ:
+Examples:
 
-- Connection pool riêng cho payment và reporting.
-- Thread/executor pool riêng cho tác vụ tương tác và batch.
-- Quota CPU/memory theo tenant hoặc service.
-- Queue riêng cho các loại công việc có mức quan trọng khác nhau.
-- Giới hạn concurrency theo downstream provider.
+- Separate connection pools for payments and reporting.
+- Separate thread/executor pools for interactive requests vs. batch jobs.
+- Per-tenant or per-service CPU/memory quotas.
+- Separate queues for different criticality classes.
+- Concurrency limits per downstream provider.
 
-| Không có bulkhead | Có bulkhead |
+| Without bulkheads | With bulkheads |
 |---|---|
-| Batch report giữ hết thread | Report có pool và concurrency riêng |
-| Một tenant làm cạn connection | Per-tenant quota và giới hạn connection |
-| Một provider chậm giữ request thread | Pool riêng, timeout và circuit breaker |
-| Admin action bị ảnh hưởng bởi background job | Tài nguyên cho control/administrative path được bảo vệ |
+| Batch reports consume all threads | Reports have dedicated pools and concurrency caps |
+| One tenant drains connections | Per-tenant quotas and connection caps |
+| Slow provider stalls request threads | Dedicated pool, timeouts, and circuit breakers |
+| Background jobs starve admin actions | Control/administrative paths hold protected capacity |
 
-Bulkhead cần thiết kế cẩn thận: chia quá nhỏ có thể làm lãng phí capacity; chia quá lớn vẫn để lại shared bottleneck. Phải đo tải và kiểm thử ở mức thực tế.
+Size bulkheads carefully: too granular wastes capacity; too coarse leaves shared bottlenecks. Measure under realistic load and test.
 
-### 4.2. Timeout — giới hạn thời gian chờ
+### 4.2. Timeout — bounding wait duration
 
-Mỗi lời gọi dependency cần có **timeout hữu hạn** phù hợp với ngân sách thời gian của request.
+Every dependency call needs a **finite timeout** aligned with the request’s overall latency budget.
 
-Ví dụ một API có tổng latency budget 2 giây. Nếu API gọi lần lượt IdP, database và vendor, không thể cấp timeout 2 giây cho từng dependency mà vẫn kỳ vọng tổng request hoàn thành trong 2 giây.
+Suppose an API has a 2-second total latency budget. If it calls IdP, database, and vendor sequentially, you cannot give each call a 2-second timeout and expect the whole request to finish in 2 seconds.
 
-Nguyên tắc:
+Rules:
 
-- Truyền **deadline/budget** qua các service, tránh mỗi lớp chờ tối đa riêng biệt.
-- Chọn timeout theo latency distribution, mục tiêu SLO và loại thao tác.
-- Phân biệt timeout kết nối, timeout đọc và timeout xử lý.
-- Khi timeout, không giả định thao tác ở phía server chắc chắn chưa xảy ra.
-- Với write operation, dùng idempotency key và kiểm tra trạng thái trước khi retry.
+- Propagate **deadlines/budgets** across services instead of letting each layer wait its full maximum independently.
+- Pick timeouts from latency distributions, SLO targets, and operation types.
+- Distinguish connect timeouts, read timeouts, and processing timeouts.
+- On timeout, never assume the server did not execute the operation.
+- For write operations, use idempotency keys and check state before retrying.
 
-### 4.3. Retry có giới hạn
+### 4.3. Bounded retries
 
-Retry có thể xử lý lỗi tạm thời nhưng cũng có thể tạo **retry storm**:
+Retries handle transient faults, yet can trigger **retry storms**:
 
-1. Dependency chậm.
-2. Consumer timeout và retry.
-3. Số request tăng khi dependency đang quá tải.
-4. Dependency càng chậm, nhiều consumer tiếp tục retry.
-5. Lỗi lan rộng thành outage.
+1. Dependency slows down.
+2. Consumers time out and retry.
+3. Request volume climbs while the dependency is already overloaded.
+4. Dependency slows further as more consumers retry.
+5. Local slowdown cascades into a full outage.
 
-Một chính sách retry nên xác định:
+A retry policy should specify:
 
-- Chỉ retry lỗi tạm thời đã phân loại.
-- Giới hạn số lần và tổng thời gian.
-- **Exponential backoff + jitter** để phân tán thời điểm retry.
-- Không retry vô hạn hoặc ở mọi lớp cùng lúc.
-- Chỉ retry write khi có idempotency hoặc cơ chế bảo vệ duplicate.
-- Tôn trọng retry-after/rate limit của dependency khi phù hợp.
-- Có metric để phát hiện retry amplification.
+- Retry only classified transient errors.
+- Cap attempt count and total retry duration.
+- **Exponential backoff + jitter** to spread retry spikes.
+- Never retry indefinitely or stack retries across every layer simultaneously.
+- Retry writes only with idempotency or duplicate guards.
+- Respect downstream `Retry-After` / rate limits where applicable.
+- Track metrics to catch retry amplification.
 
-### 4.4. Circuit breaker — ngắt mạch dependency
+### 4.4. Circuit breaker — tripping dependency paths
 
-Circuit breaker theo dõi lỗi/timeout và tạm ngừng gọi dependency khi ngưỡng được cấu hình đạt. Mô hình phổ biến:
+Circuit breakers monitor failures/timeouts and temporarily halt calls once thresholds trip. Common states:
 
-- **Closed:** cho request đi qua, theo dõi kết quả.
-- **Open:** từ chối nhanh hoặc chuyển sang degraded behavior.
-- **Half-open:** cho một số probe có giới hạn để kiểm tra phục hồi.
+- **Closed:** requests pass through while tracking outcomes.
+- **Open:** fail fast or route to degraded behavior.
+- **Half-open:** allow limited probes to test recovery.
 
 ~~~mermaid
 stateDiagram-v2
@@ -262,41 +262,41 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-Circuit breaker **không phải cơ chế authorization** và không tự xác định fallback an toàn. Khi mở circuit:
+A circuit breaker **is not an authorization mechanism** and does not automatically define a safe fallback. When open:
 
-- Không được trả dữ liệu từ tenant khác hoặc cache vượt thời hạn.
-- Không được biến lỗi policy check thành mặc định allow.
-- Không được coi một write request bị timeout là chắc chắn thất bại.
-- Cần log trạng thái circuit và theo dõi khi circuit mở quá lâu.
+- Never return another tenant’s data or expired cache entries.
+- Never convert policy check errors into default allow.
+- Never treat a timed-out write as guaranteed failed.
+- Log circuit transitions and alert if circuits stay open too long.
 
-### 4.5. Backpressure và bounded queue
+### 4.5. Backpressure and bounded queues
 
-**Backpressure** giúp nguồn gửi điều chỉnh tốc độ khi consumer không xử lý kịp. Queue phải có giới hạn:
+**Backpressure** lets consumers signal senders to slow down when overloaded. Queues must be bounded:
 
-- Giới hạn số message, byte, tuổi message và concurrency.
-- Định nghĩa hành vi khi queue đầy: reject, defer, shed low-priority work hoặc route sang DLQ.
-- Kiểm soát quyền publish/consume và bảo vệ payload.
-- Định nghĩa retention và replay để message cũ không tạo side effect ngoài ý muốn.
-- Giám sát queue age, consumer lag và DLQ growth.
+- Limit message count, byte size, message age, and concurrency.
+- Define full-queue behavior: reject, defer, shed low-priority work, or route to DLQ.
+- Restrict publish/consume permissions and protect payloads.
+- Define retention and replay rules so stale messages do not cause unwanted side effects.
+- Monitor queue age, consumer lag, and DLQ growth.
 
-Queue không phải kho vô hạn. Một queue không có quota có thể biến một dependency outage ngắn thành **sự cố storage hoặc chi phí kéo dài**.
+Queues are not infinite buffers. Unbounded queues turn brief downstream outages into **prolonged storage exhaustion or runaway costs**.
 
-### 4.6. Rate limiting và load shedding
+### 4.6. Rate limiting and load shedding
 
-Rate limiting bảo vệ tài nguyên trước lưu lượng vượt ngưỡng; load shedding chủ động bỏ hoặc từ chối công việc ít quan trọng khi hệ thống quá tải.
+Rate limiting protects resources from traffic exceeding thresholds; load shedding actively drops or rejects low-priority work under overload.
 
-Có thể áp theo:
+Apply limits by:
 
-- Principal/user, tenant, API key hoặc workload identity.
-- Endpoint, operation, resource hoặc downstream dependency.
-- Tổng lưu lượng, concurrency, cost units hoặc request weight.
-- Mức ưu tiên nghiệp vụ và ngân sách tài nguyên.
+- Principal/user, tenant, API key, or workload identity.
+- Endpoint, operation, resource, or downstream dependency.
+- Total throughput, concurrency, cost units, or request weight.
+- Business priority and resource budgets.
 
-**Rate limit phải có ranh giới tenant và identity đáng tin.** Không dùng một header do client tự khai làm định danh duy nhất nếu attacker có thể đổi header để né quota. Admin bypass cũng cần policy, audit và giới hạn, không phải miễn trừ vô hạn.
+**Rate limits require trusted tenant and identity boundaries.** Never rely solely on a client-supplied header if attackers can rotate it to evade quotas. Admin bypasses also need policies, audits, and caps rather than unlimited exemptions.
 
-### 4.7. Isolation theo tenant và cell-based architecture
+### 4.7. Tenant isolation and cell-based architecture
 
-**Cell-based architecture** chia hệ thống thành các cell tương đối độc lập; mỗi cell phục vụ một nhóm tenant hoặc workload và có tài nguyên/data plane riêng. Mục tiêu là giới hạn sự cố ở một cell.
+**Cell-based architecture** partitions the system into largely independent cells; each cell serves a subset of tenants or workloads with isolated compute and data planes, confining failures to a single cell.
 
 ~~~mermaid
 flowchart TD
@@ -315,350 +315,350 @@ flowchart TD
     end
 ~~~
 
-Cell isolation có thể bao gồm:
+Cell isolation can include:
 
-- Data partition hoặc database riêng.
-- Queue, worker pool, quota và cache riêng.
-- Key/policy scope phù hợp với tenant group.
-- Giới hạn quyền admin và deployment.
-- Health/routing riêng, có khả năng cô lập cell lỗi.
+- Separate data partitions or databases.
+- Separate queues, worker pools, quotas, and caches.
+- Keys/policies scoped to each tenant cohort.
+- Constrained admin and deployment blast radius.
+- Independent health/routing capable of isolating an unhealthy cell.
 
-Nhưng cell vẫn có thể có common-mode dependency: **global IdP, shared KMS, global DNS, shared config plane hoặc central routing**. Cần ghi rõ dependency chung và cách xử lý khi chúng lỗi.
+Cells may still share common-mode dependencies: **global IdP, shared KMS, global DNS, shared config plane, or central routing**. Document shared dependencies and failure behavior explicitly.
 
-## 5. Graceful degradation và quyết định fail-open/fail-closed
+## 5. Graceful Degradation and Fail-Open/Fail-Closed Decisions
 
-### 5.1. Graceful degradation là gì?
+### 5.1. What is graceful degradation?
 
-**Graceful degradation** là khả năng duy trì chức năng cốt lõi khi một phần hệ thống không hoạt động, bằng cách **giảm chức năng có kiểm soát** thay vì sụp đổ toàn bộ hoặc bỏ qua yêu cầu bảo mật.
+**Graceful degradation** is the ability to sustain core functionality when part of the system fails by **stepping down features in a controlled way** rather than crashing completely or waiving security rules.
 
-Ví dụ:
+Examples:
 
-- Payment vẫn xử lý trạng thái đã xác minh nhưng tạm dừng xuất báo cáo.
-- User có thể xem dữ liệu công khai đã cache, nhưng không thực hiện thay đổi nhạy cảm khi authorization không xác minh được.
-- Notification bị trì hoãn trong queue, không làm giao dịch chính thất bại nếu nghiệp vụ cho phép.
-- Dashboard analytics hiển thị dữ liệu cũ kèm timestamp, không giả vờ là dữ liệu real-time.
+- Payments keep processing verified transactions while pausing report exports.
+- Users can read cached public data while sensitive mutations pause when authorization is unverifiable.
+- Notifications queue up without failing the primary transaction if business rules allow.
+- Analytics dashboards show stale data with explicit timestamps rather than pretending to be live.
 
-### 5.2. Fail-open và fail-closed
+### 5.2. Fail-open and fail-closed
 
-- **Fail-closed:** Khi không thể kiểm tra một điều kiện quan trọng, từ chối hoặc dừng hành động liên quan.
-- **Fail-open:** Khi dependency lỗi, tiếp tục một số hoạt động theo chính sách fallback.
+- **Fail-closed:** deny or halt an action when a critical condition cannot be verified.
+- **Fail-open:** continue selected operations under fallback policy when a dependency fails.
 
-Không có lựa chọn nào đúng cho mọi dependency. Quyết định phải dựa trên **tác động bảo mật, toàn vẹn, khả dụng và khả năng phục hồi**.
+Neither choice fits every dependency. Decisions must weigh **security, integrity, availability, and recoverability impacts**.
 
-| Dependency/operation | Hướng xử lý thường cần cân nhắc | Lý do và giới hạn |
+| Dependency/operation | Handling typically considered | Rationale and limits |
 |---|---|---|
-| Authorization cho thay người nhận thanh toán | Fail-closed cho thao tác nhạy cảm | Không thể xác minh quyền thì không thay đổi trạng thái tài chính |
-| Public content đã cache | Có thể tiếp tục đọc theo cache policy | Không được dùng cache để trả nội dung riêng tư vượt quyền |
-| MFA/IdP cho admin action | Thường fail-closed hoặc dùng emergency workflow có kiểm soát | Không tự hạ mức xác thực khi IdP lỗi |
-| KMS decrypt cho dữ liệu mới | Có thể từ chối/queue theo nghiệp vụ | Không lưu plaintext hoặc bỏ mã hóa để tiếp tục |
-| Notification provider | Có thể queue và retry có giới hạn | Thông báo chậm có thể chấp nhận nếu không làm sai giao dịch |
-| Fraud/risk scoring | Phụ thuộc mức rủi ro; có thể hold/review hoặc áp policy hạn chế | Không mặc định approve mọi giao dịch khi scorer down |
-| Audit pipeline | Ghi vào durable local buffer hoặc dừng thao tác trọng yếu nếu không thể đảm bảo accountability | Không âm thầm bỏ audit evidence |
-| DNS/service discovery | Dùng cache/secondary resolver theo policy | Phải kiểm tra TTL, authenticity và stale endpoint risk |
+| Authorization for changing payment beneficiary | Fail-closed for sensitive actions | Cannot change financial state without verified authority |
+| Cached public content | May continue reading per cache policy | Never use caches to serve private data beyond permissions |
+| MFA/IdP for admin actions | Typically fail-closed or controlled emergency workflow | Never silently downgrade authentication strength on IdP error |
+| KMS decrypt for new data | Deny or queue per business workflow | Never drop encryption or store plaintext to keep running |
+| Notification provider | Queue and retry within bounds | Delayed alerts may be acceptable if transactions remain accurate |
+| Fraud/risk scoring | Risk-dependent: hold/review or apply tighter caps | Never auto-approve risky transactions when scorer is down |
+| Audit pipeline | Durable local buffer or pause critical ops if accountability cannot hold | Never silently drop audit evidence |
+| DNS/service discovery | Cache/secondary resolvers per policy | Check TTLs, authenticity, and stale-endpoint risk |
 
-### 5.3. Quyết định fallback theo ma trận
+### 5.3. Matrix-driven fallback decisions
 
-Với mỗi chức năng, ghi:
+For each function, record:
 
-1. **Business criticality:** Nếu không hoạt động thì tác động gì?
-2. **Security impact:** Fallback có làm giảm authentication, authorization, confidentiality hoặc audit không?
-3. **Integrity impact:** Có thể tạo giao dịch trùng, sai trạng thái hoặc mất dữ liệu không?
-4. **Freshness:** Dữ liệu cache hoặc policy cũ được phép dùng tới khi nào?
-5. **Scope:** Fallback ảnh hưởng một tenant hay toàn hệ thống?
-6. **Approval:** Ai có quyền kích hoạt và trong điều kiện nào?
-7. **Expiry:** Fallback kết thúc khi nào, tự động hay thủ công?
-8. **Evidence:** Có log, alert, review và hậu kiểm không?
+1. **Business criticality:** what breaks if unavailable?
+2. **Security impact:** does fallback weaken authn, authz, confidentiality, or audit?
+3. **Integrity impact:** can it cause duplicate transactions, bad state, or lost data?
+4. **Freshness:** how old may cached data or policies be?
+5. **Scope:** does fallback affect one tenant or the whole platform?
+6. **Approval:** who may activate it and under what conditions?
+7. **Expiry:** when does fallback terminate—automatically or manually?
+8. **Evidence:** are logs, alerts, reviews, and post-incident audits in place?
 
-### 5.4. Không để fallback trở thành đường bypass
+### 5.4. Never let fallbacks become bypasses
 
-Các mẫu fallback nguy hiểm:
+Dangerous fallback patterns:
 
-- IdP timeout → bỏ qua authentication.
-- Policy engine timeout → mặc định allow.
-- KMS lỗi → ghi plaintext vào database hoặc file tạm không bảo vệ.
-- Certificate validation lỗi → tắt kiểm tra TLS.
-- Audit service down → bỏ ghi log vô thời hạn.
-- Fraud scorer down → tự động approve giao dịch rủi ro cao.
-- Tenant routing lỗi → gửi request vào partition mặc định.
+- IdP timeout → skip authentication.
+- Policy engine timeout → default allow.
+- KMS error → write plaintext to DB or unprotected temp files.
+- Certificate check failure → disable TLS validation.
+- Audit service down → drop logs indefinitely.
+- Fraud scorer down → auto-approve high-risk transactions.
+- Tenant routing error → route request to a default partition.
 
-Nếu cần emergency path, hãy thiết kế **break-glass identity, quyền tối thiểu, điều kiện kích hoạt, thời hạn, independent approval, audit độc lập và hậu kiểm**. Emergency path cần được test như một control riêng.
+When emergency paths are unavoidable, design **break-glass identities, minimal privileges, activation rules, expiry, independent approval, independent auditing, and post-use reviews**. Test emergency paths as distinct controls.
 
-## 6. Resilience của identity, authorization và policy
+## 6. Resilience of Identity, Authorization, and Policy
 
-### 6.1. Identity provider outage
+### 6.1. Identity provider outages
 
-Khi IdP không truy cập được, hệ thống cần phân biệt:
+When the IdP is unreachable, distinguish:
 
-- Session đã được xác thực và còn hiệu lực theo policy.
-- Session hết hạn hoặc cần reauthentication.
-- Đăng nhập mới.
-- Thay đổi quyền hoặc thao tác privileged.
-- Tài khoản emergency đã được phê duyệt.
+- Active, policy-valid authenticated sessions.
+- Expired sessions or actions needing reauthentication.
+- Fresh logins.
+- Privilege changes or privileged operations.
+- Approved emergency accounts.
 
-Một số ứng dụng có thể tiếp tục phục vụ **session đã được xác minh** trong giới hạn thời gian/chính sách, trong khi chặn login mới hoặc thao tác nhạy cảm cần reauth. Điều này phải được thiết kế theo risk, không dùng một cache token không giới hạn.
+Some apps can keep serving **already-verified sessions** within policy/time bounds while blocking new logins or sensitive reauth operations. Design this per risk rather than caching tokens indefinitely.
 
-### 6.2. Authorization policy engine unavailable
+### 6.2. Authorization policy engine unavailability
 
-Nếu policy engine lỗi:
+If the policy engine fails:
 
-- Xác định quyết định nào có thể dùng **policy snapshot đã xác minh** và trong thời hạn nào.
-- Xác định thao tác nào phải dừng vì cần policy mới hoặc kiểm tra quyền động.
-- Không lấy một kết quả allow cũ để cấp quyền mới ngoài scope.
-- Ghi nhận policy version, cache age và lý do fallback.
-- Khi policy engine trở lại, đối chiếu quyết định trong thời gian degraded và kiểm tra quyền đã bị thu hồi.
+- Specify which decisions may rely on **verified policy snapshots** and for how long.
+- Specify which operations must halt because they demand live policies or dynamic checks.
+- Never stretch an old allow decision to cover new scopes.
+- Record policy version, cache age, and fallback reason.
+- When the engine returns, reconcile decisions made during degradation and verify revoked rights.
 
-**Stale authorization** là rủi ro thực tế: quyền có thể đã bị thu hồi trong lúc hệ thống dùng cache. Với privileged actions, data export hoặc thay đổi tài chính, freshness cần nghiêm ngặt hơn.
+**Stale authorization** is a real risk: rights may have been revoked while cached. Privileged actions, data exports, and financial changes demand stricter freshness.
 
-### 6.3. Session, token và revocation
+### 6.3. Sessions, tokens, and revocation
 
-Resilience design phải xét:
+Resilience design must examine:
 
-- Token expiry, refresh và key rotation.
-- Session revocation khi tài khoản bị khóa hoặc credential compromise.
-- Cache introspection/authorization và thời hạn chấp nhận.
-- Hành vi khi identity provider hoặc signing-key metadata endpoint không truy cập được.
-- Không chấp nhận token không xác minh được chữ ký hoặc issuer chỉ để tăng availability.
+- Token expiry, refresh, and signing-key rotation.
+- Session revocation on account lock or credential compromise.
+- Introspection/authorization caching and acceptable TTLs.
+- Behavior when the IdP or JWKS/metadata endpoint is unreachable.
+- Never accepting tokens with unverified signatures or issuers merely for uptime.
 
-Có thể cần một chiến lược **degraded access** cho chức năng ít rủi ro, nhưng phải ghi rõ phạm vi, freshness, người duyệt và cách thu hồi khi hệ thống phục hồi.
+Low-risk features may use a **degraded access** strategy, provided scope, freshness, approvers, and post-recovery revocation are documented.
 
-## 7. Resilience của KMS, secrets và cryptographic operations
+## 7. Resilience of KMS, Secrets, and Cryptographic Operations
 
-### 7.1. KMS unavailable
+### 7.1. KMS unavailability
 
-KMS lỗi có thể ảnh hưởng:
+KMS faults can impact:
 
-- Encrypt/decrypt dữ liệu mới hoặc dữ liệu đang đọc.
-- Unwrap DEK trong envelope encryption.
-- Ký token/artifact hoặc xác minh trust chain tùy kiến trúc.
-- Khởi động workload cần lấy secret/credential.
-- Restore backup cần key version cũ.
+- Encrypting/decrypting new or read data.
+- Unwrapping DEKs in envelope encryption.
+- Signing tokens/artifacts or verifying trust chains depending on architecture.
+- Starting workloads needing secrets/credentials.
+- Restoring backups tied to older key versions.
 
-Thiết kế cần xác định **operation nào thực sự phụ thuộc KMS đồng bộ**, operation nào có thể dùng state đã được kiểm chứng và operation nào phải chờ. Không nên tự động cache raw key lâu dài để che outage nếu chưa đánh giá boundary, memory exposure và revocation.
+Design must separate **which operations synchronously depend on KMS**, which can use verified state, and which must wait. Avoid caching raw keys long-term solely to mask outages without analyzing boundaries, memory exposure, and revocation.
 
-### 7.2. Tách control plane và data plane
+### 7.2. Separating control plane and data plane
 
-Một dịch vụ quản lý khóa có thể có các đường quản trị và sử dụng khác nhau. Cần kiểm tra:
+Key management services often split admin and usage paths. Check:
 
-- KMS management API lỗi có ảnh hưởng cryptographic operation hiện tại không?
-- Key đã được cấp phát có thể tiếp tục dùng theo policy/cache nào?
-- Policy change hoặc key rotation có bị trì hoãn không?
-- Audit events có được buffer và gửi lại đầy đủ không?
-- Failover sang region khác có cùng key version và trust policy không?
+- Does a KMS management API outage break existing cryptographic usage?
+- Under what policies/caches can provisioned keys continue operating?
+- Are policy updates or key rotations delayed?
+- Are audit events buffered and delivered completely?
+- Does regional failover preserve matching key versions and trust policies?
 
-Không giả định mọi provider có cùng behavior. Phải dựa vào **tài liệu dịch vụ, cấu hình đang dùng, SLA và test thực tế**.
+Never assume all providers behave identically. Verify against **service docs, live configuration, SLAs, and real tests**.
 
-### 7.3. Khi key unavailable
+### 7.3. When keys are unavailable
 
-- Không chuyển sang plaintext hoặc key mặc định yếu hơn.
-- Giữ request có thể retry trong queue có giới hạn nếu nghiệp vụ cho phép.
-- Chặn thao tác nhạy cảm khi không thể đáp ứng yêu cầu bảo vệ.
-- Có runbook khôi phục KMS/key access và kiểm tra quyền.
-- Sau phục hồi, đối chiếu request chưa xử lý, tránh duplicate và xác minh integrity.
+- Never drop to plaintext or weaker default keys.
+- Hold retryable requests in bounded queues if business rules allow.
+- Block sensitive actions when protection requirements cannot be met.
+- Maintain runbooks to restore KMS/key access and verify permissions.
+- Post-recovery, reconcile pending requests, prevent duplicates, and verify integrity.
 
-## 8. Resilience của dữ liệu và giao dịch phân tán
+## 8. Resilience of Data and Distributed Transactions
 
-### 8.1. Timeout không có nghĩa write thất bại
+### 8.1. Timeouts do not mean writes failed
 
-Ví dụ Payment API gửi yêu cầu sang provider. Request timeout có thể xảy ra **sau khi provider đã thực hiện giao dịch** nhưng trước khi response quay lại. Nếu API retry không có idempotency, có thể tạo thanh toán trùng.
+Suppose the Payment API calls a provider. A timeout may occur **after the provider executed the charge** but before the response returned. Retrying without idempotency creates duplicate charges.
 
-Các control:
+Controls:
 
-- Idempotency key gắn với một ý định nghiệp vụ ổn định.
-- Lưu request state và provider reference.
-- Retry có giới hạn, phân biệt lỗi chắc chắn thất bại với trạng thái chưa rõ.
-- Reconciliation với provider sau timeout.
-- Không báo thành công/thất bại khi trạng thái thực tế chưa được xác minh.
+- Idempotency keys bound to a stable business intent.
+- Persisting request state and provider references.
+- Bounded retries separating confirmed failures from unknown states.
+- Reconciling with the provider after timeouts.
+- Never reporting final success/failure until actual state is confirmed.
 
-### 8.2. Outbox/inbox và event processing
+### 8.2. Outbox/inbox and event processing
 
-Với giao dịch cần phát event:
+For event-emitting transactions:
 
-- **Transactional outbox** giúp ghi thay đổi nghiệp vụ và event cần phát trong cùng transaction logic.
-- Consumer dùng **inbox/deduplication** hoặc idempotent handler để xử lý event lặp.
-- Event có ID, version, timestamp và schema version.
-- Dead-letter queue có owner, retention, access control và quy trình replay.
-- Replay không được bỏ qua authorization hoặc làm hồi sinh trạng thái đã bị hủy/xóa theo policy.
+- **Transactional outbox** commits business changes and outbound events in one local transaction.
+- Consumers use **inbox/deduplication** or idempotent handlers for duplicate deliveries.
+- Events carry IDs, versions, timestamps, and schema versions.
+- Dead-letter queues have owners, retention, access controls, and replay procedures.
+- Replays must never skip authorization or resurrect canceled/deleted state against policy.
 
-### 8.3. Saga và compensation
+### 8.3. Sagas and compensation
 
-Trong workflow nhiều service, không phải lúc nào cũng có một transaction phân tán duy nhất. **Saga** chia quy trình thành các bước và có compensation khi bước sau thất bại.
+Multi-service workflows rarely rely on a single distributed transaction. **Sagas** split workflows into steps with compensating actions when later steps fail.
 
-Ví dụ đặt hàng:
+Order example:
 
-1. Tạo order ở trạng thái pending.
+1. Create order in `pending`.
 2. Reserve inventory.
 3. Authorize payment.
 4. Confirm order.
-5. Nếu payment thất bại, release inventory theo quy tắc.
+5. If payment fails, release inventory per rule.
 
-Compensation không phải lúc nào cũng đảo ngược hoàn toàn một hành động đã xảy ra. Với giao dịch tài chính, cần **reversal/refund workflow**, audit và approval; không xóa lịch sử để giả vờ hành động chưa từng xảy ra.
+Compensation does not always undo an action cleanly. Financial workflows require **reversal/refund workflows**, auditing, and approvals—never erasing history as if the action never happened.
 
-### 8.4. Consistency và degraded mode
+### 8.4. Consistency and degraded modes
 
-Nếu một replica chậm hoặc region bị partition:
+If a replica lags or a region partitions:
 
-- Không dùng dữ liệu stale để cho phép hành động cần trạng thái mới nhất.
-- Hiển thị thời điểm dữ liệu được cập nhật nếu chỉ có thể cung cấp snapshot.
-- Giới hạn thao tác ghi khi không thể bảo đảm consistency cần thiết.
-- Định nghĩa conflict resolution và reconciliation.
-- Test split-brain, duplicate events và out-of-order messages.
+- Never rely on stale data to authorize actions demanding current state.
+- Surface data freshness timestamps if serving snapshots.
+- Restrict writes when required consistency cannot hold.
+- Define conflict resolution and reconciliation.
+- Test split-brain, duplicate events, and out-of-order messages.
 
-## 9. Resilience của network, DNS, TLS và service discovery
+## 9. Resilience of Networking, DNS, TLS, and Service Discovery
 
-### 9.1. Network partition
+### 9.1. Network partitions
 
-Network partition có thể khiến hai thành phần không biết trạng thái của nhau. Hệ thống cần:
+Partitions prevent components from knowing each other’s state. Systems need:
 
-- Timeout và retry có giới hạn.
-- Health check không nhầm **process alive** với **service ready**.
-- Routing loại bỏ endpoint không khỏe theo tiêu chí đã định.
-- Giữ authorization và service identity khi failover.
-- Tránh fallback tới endpoint không xác minh được danh tính.
-- Có phương án phục hồi dữ liệu/event sau khi kết nối trở lại.
+- Bounded timeouts and retries.
+- Health checks distinguishing **process alive** from **service ready**.
+- Routing that ejects unhealthy endpoints per defined criteria.
+- Preserving authorization and service identity across failover.
+- Avoiding fallbacks to endpoints whose identity cannot be verified.
+- Post-partition data/event reconciliation.
 
-### 9.2. DNS và service discovery
+### 9.2. DNS and service discovery
 
-DNS lỗi có thể làm service không tìm thấy dependency; DNS bị giả mạo hoặc cấu hình sai có thể định tuyến tới endpoint không tin cậy.
+DNS failures break dependency discovery; spoofed or misconfigured DNS can route traffic to untrusted endpoints.
 
-Kiểm tra:
+Verify:
 
-- Resolver dự phòng và cache TTL có phù hợp không?
-- DNSSEC hoặc cơ chế xác minh tương ứng có áp dụng khi cần?
-- Service identity/TLS certificate vẫn được kiểm tra sau khi đổi endpoint?
-- Endpoint cache cũ có thể trỏ tới IP đã được tái sử dụng?
-- Admin có thể sửa record ảnh hưởng nhiều service mà không có review?
+- Backup resolvers and suitable cache TTLs.
+- DNSSEC or equivalent verification where needed.
+- Service identity/TLS certificates remain verified after endpoint switches.
+- Stale endpoint caches cannot route to recycled IPs.
+- Admins cannot alter multi-service records without review.
 
-Không dùng IP fallback cố định nếu không có quy trình cập nhật, xác minh identity và quản lý certificate.
+Never fall back to hardcoded static IPs without update workflows, identity checks, and certificate management.
 
 ### 9.3. TLS/certificate expiry
 
-Certificate hết hạn có thể gây outage; tắt certificate validation để khôi phục kết nối có thể tạo MITM vulnerability.
+Expired certificates cause outages; disabling validation to restore connectivity opens MITM exposure.
 
 Resilience controls:
 
-- Theo dõi certificate inventory, expiry và renewal status.
-- Tự động gia hạn với monitoring và cảnh báo lỗi.
-- Kiểm thử renewal trên staging và xác minh endpoint thực sự dùng cert mới.
-- Có overlap window/rollout theo thiết kế để tránh downtime.
-- Giữ certificate validation; nếu trust chain lỗi, xử lý nguyên nhân và dùng quy trình khẩn cấp có kiểm soát.
+- Track certificate inventory, expiry, and renewal status.
+- Automate renewal with monitoring and failure alerts.
+- Test renewals in staging and confirm endpoints serve new certificates.
+- Design overlap windows/rollouts to prevent downtime.
+- Preserve certificate validation; if trust chains fail, fix root causes via controlled emergency procedures.
 
-## 10. Multi-zone, multi-region và disaster recovery
+## 10. Multi-Zone, Multi-Region, and Disaster Recovery
 
-### 10.1. High availability khác disaster recovery
+### 10.1. High availability vs. disaster recovery
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Objective | Example |
 |---|---|---|
-| **High availability (HA)** | Duy trì dịch vụ khi một thành phần/zone lỗi | Nhiều replica qua các zone |
-| **Disaster recovery (DR)** | Khôi phục sau sự cố lớn làm mất môi trường chính | Backup/replication sang region khác |
-| **Backup** | Có bản dữ liệu có thể dùng để khôi phục | Snapshot, point-in-time backup |
-| **Failover** | Chuyển hoạt động sang thành phần/vùng thay thế | Route sang standby region |
-| **Failback** | Chuyển lại môi trường chính sau khắc phục | Đồng bộ và chuyển traffic có kiểm soát |
+| **High availability (HA)** | Sustain service when a component/zone fails | Multi-zone replicas |
+| **Disaster recovery (DR)** | Recover after major loss of primary environment | Cross-region backups/replication |
+| **Backup** | Retain restorable copies of data | Snapshots, point-in-time backups |
+| **Failover** | Shift operations to alternate component/region | Route traffic to standby region |
+| **Failback** | Return to primary environment post-recovery | Controlled sync and traffic shift |
 
-HA không thay backup; replication có thể sao chép cả lỗi hoặc thao tác xóa nhầm. Backup không tự chứng minh restore thành công.
+HA does not replace backups; replication copies bugs and accidental deletions too. Backups do not prove restores succeed.
 
-### 10.2. RTO và RPO
+### 10.2. RTO and RPO
 
-- **RTO (Recovery Time Objective):** mục tiêu thời gian khôi phục dịch vụ sau gián đoạn.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa theo thời gian mà tổ chức chấp nhận trong kịch bản đã định.
+- **RTO (Recovery Time Objective):** target duration to restore service after disruption.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss measured in time for a defined scenario.
 
-Các mục tiêu này cần xuất phát từ **business impact analysis và risk appetite**, không chọn tùy tiện vì nền tảng có một con số mặc định.
+Derive these targets from **business impact analysis and risk appetite**, never arbitrarily from platform defaults.
 
-Ví dụ giả định:
+Hypothetical examples:
 
-| Workload | RTO minh họa | RPO minh họa | Ghi chú |
+| Workload | Illustrative RTO | Illustrative RPO | Notes |
 |---|---:|---:|---|
-| Payment authorization | 30 phút | 1 phút | Mức ưu tiên cao; cần kiểm tra provider state và duplicate |
-| Customer reporting | 8 giờ | 4 giờ | Có thể chấp nhận dữ liệu chậm hơn |
-| Internal analytics | 24 giờ | 12 giờ | Có thể tái tạo một phần từ nguồn |
+| Payment authorization | 30 minutes | 1 minute | High priority; verify provider state and duplicates |
+| Customer reporting | 8 hours | 4 hours | Can tolerate greater data lag |
+| Internal analytics | 24 hours | 12 hours | Partially rebuildable from sources |
 
-Đây chỉ là ví dụ học tập. Giá trị thật cần được business owner phê duyệt và kiểm chứng bằng recovery exercise.
+These are learning examples only. Real targets require business owner sign-off and recovery-exercise verification.
 
-### 10.3. Active-active và active-passive
+### 10.3. Active-active and active-passive
 
-| Mô hình | Ưu điểm | Rủi ro/điều kiện |
+| Model | Pros | Risks/conditions |
 |---|---|---|
-| **Active-passive** | Mô hình chính/phụ rõ, có thể đơn giản hóa write ownership | Standby có thể lỗi thời, failover chậm hoặc chưa từng được thử |
-| **Active-active** | Nhiều vùng cùng phục vụ, có thể giảm thời gian chuyển đổi | Conflict, split-brain, consistency, duplicate và global dependency phức tạp |
+| **Active-passive** | Clear primary/standby roles; simpler write ownership | Standby may drift stale, fail over slowly, or go untested |
+| **Active-active** | Multiple regions serve live traffic; faster cutover | Conflicts, split-brain, consistency, duplicates, complex global dependencies |
 
-Không chọn active-active chỉ vì nghe có vẻ resilient. Phải xác định **data consistency, write ownership, idempotency, routing, key availability, identity và audit** trên cả hai vùng.
+Never pick active-active solely because it sounds more resilient. Specify **data consistency, write ownership, idempotency, routing, key availability, identity, and auditing** across both regions.
 
-### 10.4. Failover có kiểm soát
+### 10.4. Controlled failover
 
-Một quy trình failover nên:
+A failover procedure should:
 
-1. Xác minh sự cố và phạm vi, không kích hoạt chỉ vì một health check đơn lẻ.
-2. Kiểm tra trạng thái dữ liệu, replication lag, key availability và dependency health.
-3. Đánh giá quyền, routing, certificates, secrets và policy của vùng thay thế.
-4. Ngăn hai vùng cùng nhận write trái thiết kế.
-5. Chuyển traffic theo kế hoạch, theo dõi error rate và business invariants.
-6. Đối soát giao dịch/event, xử lý duplicate hoặc incomplete states.
-7. Lưu approval, timestamps, metrics, test results và quyết định failback.
+1. Confirm incident and scope rather than tripping on one isolated health check.
+2. Check data state, replication lag, key availability, and dependency health.
+3. Verify permissions, routing, certificates, secrets, and policies in the target region.
+4. Prevent dual-region split-brain writes against design.
+5. Shift traffic per plan, watching error rates and business invariants.
+6. Reconcile transactions/events for duplicates or incomplete states.
+7. Record approvals, timestamps, metrics, test outcomes, and failback criteria.
 
-### 10.5. Recovery không được bỏ qua security controls
+### 10.5. Recovery must never drop security controls
 
-Sau restore/failover, kiểm tra:
+After restore/failover, verify:
 
-- IAM/authorization policies và tenant boundaries.
-- KMS keys, key versions, certificate trust và secrets.
-- Audit log integrity, retention và pipeline.
-- Security agents, monitoring, alert routing.
-- Data classification, deletion/restriction state và legal holds.
-- Patch/config version, artifact integrity và deployment provenance.
-- Backup access, emergency identities và quyền tạm thời.
+- IAM/authorization policies and tenant boundaries.
+- KMS keys, key versions, certificate trust, and secrets.
+- Audit log integrity, retention, and pipelines.
+- Security agents, monitoring, and alert routing.
+- Data classification, deletion/restriction states, and legal holds.
+- Patch/config versions, artifact integrity, and deployment provenance.
+- Backup access, emergency identities, and temporary privileges.
 
-Một region đã phục hồi nhưng **chưa có audit, policy hoặc access controls** không được coi là môi trường production an toàn.
+A recovered region **lacking auditing, policies, or access controls** is not a secure production environment.
 
-## 11. Resilience boundary trong cloud và container platforms
+## 11. Resilience Boundaries in Cloud and Container Platforms
 
 ### 11.1. Kubernetes/container orchestration
 
-Những cơ chế như pod replicas, readiness/liveness probes, resource requests/limits, node affinity, topology spread và disruption budgets có thể hỗ trợ resilience. Nhưng cấu hình phải được kiểm tra theo failure domain thực:
+Pod replicas, readiness/liveness probes, resource requests/limits, node affinity, topology spread, and disruption budgets aid resilience, yet must be checked against real failure domains:
 
-- Replica có thực sự phân bố qua node/zone khác nhau?
-- Một workload có thể tiêu thụ hết CPU/memory hoặc ephemeral storage?
-- Readiness probe có loại instance lỗi khỏi traffic đúng cách?
-- Liveness probe có restart hàng loạt khi dependency ngoài cluster chậm?
-- Pod disruption budget có làm cản trở maintenance hoặc tạo false confidence?
-- Secret mount, service account và network policy có nhất quán khi reschedule?
+- Are replicas actually spread across distinct nodes/zones?
+- Can one workload exhaust CPU, memory, or ephemeral storage?
+- Do readiness probes cleanly remove unhealthy instances from traffic?
+- Do liveness probes trigger mass restarts when external dependencies slow down?
+- Do Pod Disruption Budgets block maintenance or create false confidence?
+- Do secret mounts, service accounts, and network policies stay consistent on rescheduling?
 
-**Liveness probe không nên phụ thuộc mọi downstream service** nếu một dependency outage sẽ khiến toàn bộ pod restart liên tục. Phân biệt process liveness với readiness của chức năng cụ thể.
+**Liveness probes must not depend on downstream services** if a dependency outage causes continuous cluster-wide pod restarts. Separate process liveness from feature readiness.
 
 ### 11.2. Resource isolation
 
-| Tài nguyên | Boundary/guardrail | Failure cần tránh |
+| Resource | Boundary/guardrail | Failure to prevent |
 |---|---|---|
-| CPU/memory | Requests/limits, quota, autoscaling | Noisy neighbor và OOM cascade |
-| Disk/ephemeral storage | Quota, retention, log rotation | Disk full làm chết node/service |
-| Network | Egress rules, connection limits | Một workload mở quá nhiều kết nối |
-| Threads/connections | Pool riêng, concurrency limit | Pool exhaustion lan sang service khác |
-| Queue | Max depth/age, DLQ policy | Message backlog vô hạn |
-| API calls | Per-tenant/per-principal rate limit | Abuse và resource exhaustion |
-| Secrets/KMS operations | Operation quota và principal scope | Một workload gọi KMS quá mức hoặc quá rộng |
+| CPU/memory | Requests/limits, quotas, autoscaling | Noisy neighbors and OOM cascades |
+| Disk/ephemeral storage | Quotas, retention, log rotation | Full disks crashing nodes/services |
+| Network | Egress rules, connection caps | One workload opening excessive connections |
+| Threads/connections | Dedicated pools, concurrency caps | Pool exhaustion spilling across services |
+| Queues | Max depth/age, DLQ policies | Unbounded message backlogs |
+| API calls | Per-tenant/per-principal rate limits | Abuse and resource exhaustion |
+| Secrets/KMS ops | Operation quotas and principal scope | Workload over-calling or broadly calling KMS |
 
-### 11.3. Cloud account/project boundary
+### 11.3. Cloud account/project boundaries
 
-Tách account/project cho production, staging và development có thể giảm blast radius của:
+Separating accounts/projects for production, staging, and development limits blast radius for:
 
-- IAM policy mistakes.
-- Resource deletion hoặc quota exhaustion.
+- IAM policy errors.
+- Resource deletions or quota exhaustion.
 - Secret/key exposure.
-- Deployment automation compromise.
-- Logging/configuration changes.
+- Compromised deployment automation.
+- Logging/config changes.
 
-Nhưng shared organization-level admin, identity provider, billing/quota hoặc central network vẫn có thể là common-mode dependency. Inventory phải ghi rõ **shared control plane** và quyền ảnh hưởng nhiều account.
+Still, shared organization admins, identity providers, billing/quotas, or central networks remain common-mode dependencies. Inventories must record **shared control planes** and cross-account privileges.
 
-## 12. Kiến trúc tham chiếu và policy mẫu
+## 12. Reference Architecture and Sample Policy
 
-### 12.1. Ví dụ phân vùng hệ thống thanh toán
+### 12.1. Payment system partitioning example
 
-Một thiết kế tham chiếu có thể tách:
+A reference design may separate:
 
-- **Edge/API boundary:** xác thực, rate limit, request size limit và routing.
-- **Payment critical cell:** payment API, queue/worker, database và key policy theo scope.
-- **Reporting cell:** worker/DB/cache riêng, không chiếm tài nguyên payment.
-- **Notification cell:** retry/queue riêng; lỗi nhà cung cấp thông báo không làm giao dịch thất bại nếu nghiệp vụ cho phép.
-- **Control plane:** deployment, config và administrative access được tách quyền.
-- **Audit plane:** log được gửi tới nơi có quyền sửa/xóa độc lập với workload cần giám sát.
+- **Edge/API boundary:** authentication, rate limits, payload size caps, and routing.
+- **Payment critical cell:** payment API, scoped queues/workers, database, and key policies.
+- **Reporting cell:** dedicated workers/DB/cache unable to starve payments.
+- **Notification cell:** separate queues/retries; provider errors do not fail payments when business rules permit.
+- **Control plane:** separated deployment, config, and admin privileges.
+- **Audit plane:** logs shipped to storage whose edit/delete rights are independent from monitored workloads.
 
 ~~~mermaid
 flowchart TD
@@ -681,11 +681,11 @@ flowchart TD
     N --> AL
 ~~~
 
-Điểm quan trọng không phải số lượng cell, mà là **tài nguyên, quyền, data path, failure handling và audit** có được cô lập đủ theo mục tiêu không.
+What matters is not cell count, but whether **resources, privileges, data paths, failure handling, and auditing** are sufficiently isolated for objectives.
 
-### 12.2. YAML minh họa resilience policy
+### 12.2. Illustrative resilience policy YAML
 
-Đây là **mẫu giáo dục**, không phải schema cấu hình chuẩn của cloud provider hay service mesh:
+This is an **educational sample**, not a standard schema for any cloud provider or service mesh:
 
 ~~~yaml
 resiliencePolicy:
@@ -758,94 +758,94 @@ resiliencePolicy:
       - vendor-region-recovery-not-yet-verified
 ~~~
 
-Các giá trị tham chiếu như TEST-PAYMENT-DEPENDENCY-TIMEOUT là **đầu mối evidence**, chưa chứng minh bài test đã chạy. Cần kết quả thực tế, môi trường, release, expected/actual, người kiểm tra và giới hạn.
+References like `TEST-PAYMENT-DEPENDENCY-TIMEOUT` are **evidence pointers**, not proof tests ran. Attach actual results, environments, releases, expected/actual outcomes, testers, and limitations.
 
-### 12.3. Hợp đồng dependency
+### 12.3. Dependency contracts
 
-Mỗi dependency nên có một contract vận hành:
+Each dependency should carry an operational contract:
 
-| Thuộc tính | Nội dung |
+| Attribute | Contents |
 |---|---|
-| Owner | Team chịu trách nhiệm dependency và consumer |
-| Criticality | Mức quan trọng với chức năng nghiệp vụ |
-| Timeout/deadline | Giới hạn thời gian và ngân sách tổng |
-| Retry | Loại lỗi, số lần, backoff, idempotency |
-| Circuit breaker | Điều kiện mở/đóng và half-open probes |
-| Capacity | Quota, concurrency, queue limit |
-| Fallback | Chức năng tiếp tục/dừng và security invariants |
+| Owner | Teams accountable for dependency and consumer |
+| Criticality | Business importance |
+| Timeout/deadline | Time caps and overall budget |
+| Retry | Error classes, counts, backoff, idempotency |
+| Circuit breaker | Open/close criteria and half-open probes |
+| Capacity | Quotas, concurrency, queue limits |
+| Fallback | Continuing/halting functions and security invariants |
 | Observability | Metrics, logs, traces, alerts |
-| Recovery | Runbook, RTO/RPO, reconciliation |
+| Recovery | Runbooks, RTO/RPO, reconciliation |
 | Security | AuthN/AuthZ, TLS, data classification, audit |
 
-## 13. Threat modeling: attacker có thể khai thác trạng thái lỗi
+## 13. Threat Modeling: Attackers Exploiting Failure States
 
-### 13.1. Kịch bản tấn công
+### 13.1. Attack scenarios
 
-| Attack path | Ý đồ | Resilience control cần có |
+| Attack path | Intent | Required resilience control |
 |---|---|---|
-| **Resource exhaustion** | Làm cạn thread, CPU, memory, DB pool | Quota, rate limit, bulkhead, load shedding |
-| **Retry amplification** | Khuếch đại request vào dependency yếu | Retry budget, backoff/jitter, circuit breaker |
-| **Tenant noisy neighbor** | Làm tenant khác không truy cập được | Tenant isolation, fair scheduling, per-tenant limits |
-| **Dependency outage → fail-open** | Tận dụng fallback để vượt authorization | Explicit fallback policy, deny sensitive actions |
-| **Stale policy/session** | Dùng quyền cũ sau khi bị thu hồi | Freshness limits, revocation handling, step-up |
-| **Queue poisoning/replay** | Đưa message sai hoặc lặp để gây side effects | Authenticated producers, schema validation, idempotency |
-| **Failover abuse** | Ép chuyển vùng hoặc chiếm endpoint fallback | Approved routing, endpoint identity, failover audit |
-| **Control-plane compromise** | Thay cấu hình nhiều cell/region | Admin isolation, SoD, signed deployment, independent logs |
-| **Audit pipeline disruption** | Làm hành động trái phép không để lại dấu vết | Durable buffer, health alert, protected audit plane |
-| **Certificate expiry/validation bypass** | Tạo outage rồi dụ operator tắt TLS validation | Renewal monitoring, safe runbook, negative tests |
+| **Resource exhaustion** | Drain threads, CPU, memory, DB pools | Quotas, rate limits, bulkheads, load shedding |
+| **Retry amplification** | Multiply requests against a weak dependency | Retry budgets, backoff/jitter, circuit breakers |
+| **Tenant noisy neighbor** | Starve other tenants of access | Tenant isolation, fair scheduling, per-tenant limits |
+| **Dependency outage → fail-open** | Exploit fallback to bypass authorization | Explicit fallback policies, deny sensitive actions |
+| **Stale policy/session** | Abuse rights after revocation | Freshness caps, revocation handling, step-up |
+| **Queue poisoning/replay** | Inject bad or repeated messages for side effects | Authenticated producers, schema validation, idempotency |
+| **Failover abuse** | Force region shift or hijack fallback endpoints | Approved routing, endpoint identity, failover audits |
+| **Control-plane compromise** | Alter configs across multiple cells/regions | Admin isolation, SoD, signed deployments, independent logs |
+| **Audit pipeline disruption** | Hide unauthorized actions | Durable buffers, health alerts, protected audit plane |
+| **Certificate expiry/validation bypass** | Trigger outage then coax operators into dropping TLS checks | Renewal monitoring, safe runbooks, negative tests |
 
-### 13.2. Security invariants khi degraded
+### 13.2. Security invariants while degraded
 
-Trong mọi trạng thái degraded, phải xác định những thuộc tính **không được vi phạm**:
+Across every degraded state, define properties that **must never break**:
 
-- Không truy cập chéo tenant.
-- Không cấp quyền khi không thể xác minh điều kiện cần thiết.
-- Không ghi dữ liệu nhạy cảm plaintext vào nơi fallback không được bảo vệ.
-- Không tạo giao dịch trùng hoặc mất dấu trạng thái chưa xác định.
-- Không bỏ qua audit đối với hành động nhạy cảm.
-- Không dùng certificate/endpoint không xác minh được danh tính.
-- Không cho quyền emergency tồn tại vô thời hạn.
+- No cross-tenant access.
+- No granting privileges when required checks cannot complete.
+- No writing sensitive plaintext to unprotected fallback locations.
+- No duplicate transactions or losing track of uncertain states.
+- No skipping audits on sensitive actions.
+- No accepting certificates/endpoints whose identity is unverified.
+- No perpetual emergency privileges.
 
-Một chức năng có thể tạm dừng nhưng vẫn giữ các invariants này. **Degraded mode không phải vùng miễn trừ security policy.**
+A feature may pause while preserving these invariants. **Degraded mode is not a security-policy exemption zone.**
 
-## 14. Kiểm thử resilience và fault injection
+## 14. Testing Resilience and Fault Injection
 
-### 14.1. Từ giả định tới testable requirement
+### 14.1. From assumptions to testable requirements
 
-Không viết chung chung “hệ thống phải resilient”. Hãy chuyển thành yêu cầu:
+Avoid vague statements like “the system must be resilient.” Convert them into requirements:
 
-| Requirement ID | Yêu cầu mẫu | Tiêu chí đo/kiểm tra |
+| Requirement ID | Sample requirement | Measurement/test criteria |
 |---|---|---|
-| RES-01 | Lỗi reporting không làm cạn tài nguyên payment | Khi report pool đầy, payment workload vẫn đạt giới hạn đã duyệt |
-| RES-02 | Dependency timeout không tạo request chờ vô hạn | Request kết thúc theo deadline và có trạng thái kiểm tra được |
-| RES-03 | Retry không tạo duplicate payment | Cùng idempotency key chỉ tạo một hiệu ứng nghiệp vụ |
-| RES-04 | Authorization outage không cho phép state change nhạy cảm | Sensitive action bị từ chối hoặc giữ theo policy |
-| RES-05 | Notification outage không làm mất payment result | Event được lưu/queue có giới hạn và xử lý lại an toàn |
-| RES-06 | Một tenant không tiêu thụ tài nguyên vô hạn | Quota/rate limit được enforce và tenant khác vẫn có capacity |
-| RES-07 | Audit outage được phát hiện và xử lý theo policy | Buffer/alert hoặc controlled stop, không silent drop |
-| RES-08 | Region failover bảo toàn tenant/authz/integrity | Post-failover tests và reconciliation đạt |
-| RES-09 | KMS outage không dẫn đến plaintext fallback | Không có path ghi plaintext trái policy |
-| RES-10 | Recovery không khôi phục trạng thái bị thu hồi/xóa trái quy định | Restore reconciliation áp dụng các quyết định còn hiệu lực |
+| RES-01 | Reporting saturation does not exhaust payment resources | When reporting pool fills, payment workloads keep approved limits |
+| RES-02 | Dependency timeouts do not leave requests hanging indefinitely | Requests terminate within budget with inspectable state |
+| RES-03 | Retries never duplicate payments | Repeated idempotency keys yield at most one business effect |
+| RES-04 | Authorization outages never permit sensitive state changes | Sensitive actions deny or hold per policy |
+| RES-05 | Notification outages never lose payment results | Events persist/queue within bounds and safely retry |
+| RES-06 | One tenant cannot consume unlimited resources | Quotas/rate limits enforce while other tenants keep capacity |
+| RES-07 | Audit outages are detected and handled per policy | Buffers/alerts or controlled halts, zero silent drops |
+| RES-08 | Region failover preserves tenant/authz/integrity | Post-failover tests and reconciliation pass |
+| RES-09 | KMS outages never fall back to plaintext | Zero out-of-policy plaintext write paths |
+| RES-10 | Recovery never restores revoked/deleted state unlawfully | Restore reconciliation enforces active decisions |
 
-### 14.2. Fault injection và chaos engineering
+### 14.2. Fault injection and chaos engineering
 
-**Fault injection** chủ động tạo lỗi có kiểm soát để kiểm tra phản ứng. **Chaos engineering** xây dựng giả thuyết, thử nghiệm trong phạm vi được quản lý và học từ kết quả để tăng độ tin cậy.
+**Fault injection** deliberately introduces controlled errors to test system reactions. **Chaos engineering** formulates hypotheses, runs bounded experiments, and learns from results to strengthen reliability.
 
-Các loại thử nghiệm:
+Experiment types:
 
-- Tăng latency hoặc trả timeout từ một dependency.
-- Dừng một replica, node hoặc zone trong môi trường kiểm thử phù hợp.
-- Giới hạn CPU/memory/connection để xem bulkhead hoạt động.
-- Làm queue consumer chậm hoặc queue đầy.
-- Mô phỏng KMS, IdP, DNS hoặc audit pipeline unavailable.
-- Thử certificate gần hết hạn/rotation failure trong môi trường an toàn.
-- Mô phỏng region failover và failback.
-- Gửi event lặp, out-of-order hoặc retry sau timeout.
-- Thử tenant vượt quota và kiểm tra tác động tới tenant khác.
+- Inject latency or timeouts into a dependency.
+- Stop a replica, node, or zone in an appropriate test environment.
+- Constrain CPU/memory/connections to verify bulkheads.
+- Slow down queue consumers or fill queues.
+- Simulate KMS, IdP, DNS, or audit pipeline unavailability.
+- Test near-expiry certificates or rotation failures safely.
+- Simulate region failover and failback.
+- Inject duplicate, out-of-order, or post-timeout retried events.
+- Exceed tenant quotas and measure impact on peer tenants.
 
-Không chạy chaos experiment vượt quá phạm vi được phép hoặc có thể gây mất dữ liệu/gián đoạn nghiêm trọng. Với production, cần **scope, approval, blast-radius guardrails, stop conditions, rollback và người giám sát**. Một bài test có phép phải có giả thuyết và tiêu chí dừng rõ ràng.
+Never run chaos experiments beyond authorized scope or risking severe data loss/disruption. Production tests require **scope, approval, blast-radius guardrails, stop conditions, rollback plans, and active observers**. Every authorized test needs an explicit hypothesis and abort criteria.
 
-### 14.3. Gherkin minh họa
+### 14.3. Illustrative Gherkin
 
 ~~~gherkin
 Feature: Resilience boundary assurance for payments
@@ -900,275 +900,275 @@ Feature: Resilience boundary assurance for payments
     And audit collection and data reconciliation must be verified
 ~~~
 
-### 14.4. Bằng chứng của một fault-injection test
+### 14.4. Evidence of a fault-injection test
 
-Một báo cáo test cần:
+A test report needs:
 
-1. **Hypothesis:** điều gì được kỳ vọng khi dependency/zone/tenant gặp lỗi?
-2. **Scope:** service, tenant, environment, version, data và failure domain.
-3. **Preconditions:** health baseline, traffic, monitoring và rollback.
-4. **Fault:** lỗi nào được tạo, thời điểm, mức độ và thời gian kéo dài.
-5. **Expected behavior:** chức năng tiếp tục/dừng, security invariants, RTO/RPO/SLO.
-6. **Actual behavior:** metrics, logs, traces, business state, error rate và user impact.
-7. **Safety controls:** stop condition, người giám sát, rollback và kết quả.
-8. **Findings:** propagation ngoài dự kiến, control failure, owner và remediation.
-9. **Retest:** bằng chứng lỗi đã được khắc phục và boundary giữ đúng phạm vi.
+1. **Hypothesis:** what is expected when the dependency/zone/tenant fails?
+2. **Scope:** service, tenant, environment, version, data, and failure domain.
+3. **Preconditions:** health baseline, traffic, monitoring, and rollback.
+4. **Fault:** injected error, timing, intensity, and duration.
+5. **Expected behavior:** continuing/halted functions, security invariants, RTO/RPO/SLOs.
+6. **Actual behavior:** metrics, logs, traces, business state, error rates, and user impact.
+7. **Safety controls:** stop conditions, observers, rollbacks, and results.
+8. **Findings:** unexpected propagation, control failures, owners, and remediation.
+9. **Retest:** evidence the bug is fixed and the boundary holds scope.
 
-Không kết luận “pass” chỉ vì pod tự restart. Cần xác minh **người dùng có bị lộ dữ liệu, giao dịch có bị trùng, tenant khác có bị ảnh hưởng và audit có còn đủ không**.
+Never mark “pass” simply because a pod restarted. Verify **whether users suffered data leaks, transactions duplicated, peer tenants degraded, or audits stayed intact**.
 
-## 15. Observability, SLO và recovery evidence
+## 15. Observability, SLOs, and Recovery Evidence
 
-### 15.1. Metrics theo dõi resilience
+### 15.1. Metrics tracking resilience
 
-| Metric | Điều cần quan sát | Ý nghĩa assurance |
+| Metric | What to observe | Assurance meaning |
 |---|---|---|
-| **Dependency latency/error rate** | p95/p99, timeout, error class | Phát hiện degradation trước khi lan rộng |
-| **Retry amplification** | Số request retry so với request gốc | Nhận biết retry storm |
-| **Circuit breaker state** | Open/half-open duration và số lần chuyển trạng thái | Kiểm tra dependency isolation |
-| **Pool saturation** | Thread, connection, CPU, memory, disk | Chứng minh bulkhead/quota |
-| **Queue depth/age/lag** | Message tồn, tuổi, DLQ | Phát hiện backlog và replay risk |
-| **Tenant fairness** | Tỷ lệ resource/request theo tenant | Kiểm tra noisy-neighbor containment |
-| **Fail-open events** | Số lần fallback giảm kiểm tra | Theo dõi security exposure |
-| **Authorization stale-cache age** | Tuổi policy/session cache | Đánh giá quyền cũ |
-| **Audit event completeness** | Expected vs received events | Phát hiện mất accountability |
-| **Failover/recovery duration** | Thời gian phát hiện, quyết định, chuyển vùng, xác minh | So với RTO |
-| **Data loss/reconciliation gaps** | Số giao dịch/event cần đối soát | So với RPO và integrity objective |
-| **Isolation violations** | Sự cố vượt tenant/cell/resource boundary | Chỉ báo trực tiếp của containment failure |
+| **Dependency latency/error rate** | p95/p99, timeouts, error classes | Spot degradation before cascade |
+| **Retry amplification** | Retried requests vs. originals | Catch retry storms |
+| **Circuit breaker state** | Open/half-open durations and transitions | Verify dependency isolation |
+| **Pool saturation** | Threads, connections, CPU, memory, disk | Prove bulkheads/quotas |
+| **Queue depth/age/lag** | Backlogged messages, age, DLQ | Spot backlogs and replay risks |
+| **Tenant fairness** | Resource/request shares per tenant | Check noisy-neighbor containment |
+| **Fail-open events** | Fallback triggers lowering checks | Monitor security exposure |
+| **Authorization stale-cache age** | Age of policy/session caches | Assess stale-permission window |
+| **Audit event completeness** | Expected vs. received events | Catch accountability loss |
+| **Failover/recovery duration** | Time to detect, decide, switch, verify | Measure against RTO |
+| **Data loss/reconciliation gaps** | Transactions/events needing reconciliation | Measure against RPO and integrity goals |
+| **Isolation violations** | Breaches across tenant/cell/resource boundaries | Direct indicator of containment failure |
 
-### 15.2. SLO và error budget
+### 15.2. SLOs and error budgets
 
-**Service Level Indicator (SLI)** là chỉ số đo một thuộc tính dịch vụ; **Service Level Objective (SLO)** là mục tiêu được chọn cho SLI trong một khoảng thời gian. Error budget mô tả mức lỗi/gián đoạn có thể chấp nhận theo SLO.
+A **Service Level Indicator (SLI)** measures a service attribute; a **Service Level Objective (SLO)** is the chosen target for an SLI over a time window. An error budget captures the acceptable rate of faults/disruption under the SLO.
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ request payment thành công trong điều kiện hợp lệ.
-- Latency của API dưới ngưỡng đã duyệt.
-- Tỷ lệ notification được giao trong thời gian mục tiêu.
-- Tỷ lệ audit events được ghi nhận đầy đủ.
-- Tỷ lệ recovery drill đạt RTO/RPO.
+- Share of valid payment requests succeeding.
+- API latency below approved threshold.
+- Share of notifications delivered within target window.
+- Share of audit events durably captured.
+- Share of recovery drills meeting RTO/RPO.
 
-Không nên dùng một SLO availability duy nhất để đại diện resilience. Có thể có API vẫn trả 200 nhưng **authorization bị bỏ qua hoặc dữ liệu sai**; cần các SLI về correctness, security control và evidence completeness.
+Do not let one availability SLO stand in for total resilience. An API can return 200s while **authorization is skipped or data is corrupted**; track SLIs for correctness, security controls, and evidence completeness too.
 
-### 15.3. Incident và post-incident review
+### 15.3. Incidents and post-incident reviews
 
-Sau sự cố, cần đánh giá:
+After an incident, assess:
 
-- Boundary nào giữ được lỗi và boundary nào bị vượt?
-- Dependency chung nào tạo common-mode failure?
-- Có fallback nào làm suy giảm security control?
-- Retry, queue hoặc failover có tạo duplicate/loss?
-- Tenant hoặc dữ liệu nào bị ảnh hưởng?
-- Audit, identity, key và monitoring có hoạt động trong suốt sự cố?
-- RTO/RPO thực tế so với mục tiêu?
-- Runbook, ownership và communication có phù hợp?
-- Finding nào cần remediation, deadline và retest?
+- Which boundaries held and which broke?
+- Which shared dependencies created common-mode failures?
+- Did any fallback weaken security controls?
+- Did retries, queues, or failover cause duplicates or data loss?
+- Which tenants or datasets were affected?
+- Did auditing, identity, keys, and monitoring keep working throughout?
+- How did actual RTO/RPO compare to targets?
+- Were runbooks, ownership, and communication adequate?
+- Which findings need remediation, deadlines, and retests?
 
-Post-incident review nên tập trung vào **nguyên nhân hệ thống và thay đổi kiểm soát**, không chỉ xác định một thao tác cá nhân.
+Post-incident reviews should focus on **systemic causes and control improvements**, not blaming an individual operator action.
 
-## 16. Governance, RACI và quyết định kiến trúc
+## 16. Governance, RACI, and Architectural Decisions
 
-### 16.1. Vai trò
+### 16.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **System/architecture owner** | Xác định boundary, dependency, failure domains và kiến trúc mục tiêu |
-| **Service owner** | Vận hành timeout, retry, bulkhead, circuit breaker và fallback |
-| **Platform/SRE** | Hạ tầng, capacity, observability, failover và recovery drills |
-| **Security architect** | Threat model, trust boundaries, access policy và security invariants |
-| **Data owner** | Integrity, retention, RPO/RTO và reconciliation dữ liệu |
-| **Identity/KMS owner** | Resilience của IdP, policy, key access và recovery |
-| **Incident commander** | Điều phối response, containment, escalation và quyết định khẩn cấp |
-| **Risk owner** | Đánh giá residual risk và chấp nhận rủi ro theo thẩm quyền |
-| **Security assurance/QA** | Kiểm tra thiết kế, test, evidence, findings và retest |
-| **Internal audit** | Đánh giá độc lập trong phạm vi được giao |
+| **System/architecture owner** | Define boundaries, dependencies, failure domains, and target architecture |
+| **Service owner** | Operate timeouts, retries, bulkheads, circuit breakers, and fallbacks |
+| **Platform/SRE** | Infrastructure, capacity, observability, failover, and recovery drills |
+| **Security architect** | Threat models, trust boundaries, access policies, and security invariants |
+| **Data owner** | Integrity, retention, RPO/RTO, and data reconciliation |
+| **Identity/KMS owner** | Resilience of IdP, policies, key access, and recovery |
+| **Incident commander** | Coordinate response, containment, escalation, and emergency decisions |
+| **Risk owner** | Assess residual risk and accept risks within authority |
+| **Security assurance/QA** | Inspect design, tests, evidence, findings, and retests |
+| **Internal audit** | Independent assessment within assigned scope |
 
-### 16.2. RACI minh họa
+### 16.2. Illustrative RACI
 
-RACI: **R** thực hiện; **A** chịu trách nhiệm cuối cùng; **C** tham vấn; **I** được thông báo.
+RACI: **R** Responsible; **A** Accountable; **C** Consulted; **I** Informed.
 
-| Hoạt động | Architecture owner | Service/SRE | Security | Data owner | Assurance |
+| Activity | Architecture owner | Service/SRE | Security | Data owner | Assurance |
 |---|---|---|---|---|---|
-| Phân tích failure domains và boundary | **A/R** | R | C | C | C |
-| Định nghĩa degraded behavior | A | **R** | **C** | C | C |
-| Phê duyệt security invariants | C | C | **A/R** | C | C |
-| Đặt RTO/RPO | C | R | C | **A** | C |
-| Chạy fault-injection/recovery test | A | **R** | R | C | C |
-| Đánh giá evidence và finding | C | C | C | C | **A/R** |
-| Chấp nhận residual risk | I | C | C | C | I |
+| Failure domain & boundary analysis | **A/R** | R | C | C | C |
+| Define degraded behavior | A | **R** | **C** | C | C |
+| Approve security invariants | C | C | **A/R** | C | C |
+| Set RTO/RPO | C | R | C | **A** | C |
+| Run fault-injection/recovery tests | A | **R** | R | C | C |
+| Evaluate evidence and findings | C | C | C | C | **A/R** |
+| Accept residual risk | I | C | C | C | I |
 
-Người có quyền chấp nhận rủi ro phải theo **risk governance thực tế**. Người vận hành không mặc nhiên có quyền chấp nhận việc bỏ authorization, mất audit hoặc fail-open cho thao tác nhạy cảm.
+Risk acceptance authority must match **actual risk governance**. Operators do not automatically hold authority to waive authorization, drop auditing, or fail-open on sensitive actions.
 
 ### 16.3. Architecture Decision Record (ADR)
 
-Mỗi quyết định quan trọng về resilience nên ghi:
+Document major resilience decisions with:
 
-- Context và business requirement.
-- Failure scenarios và threat assumptions.
-- Boundary options đã cân nhắc.
-- Phương án chọn và lý do.
-- Security invariants và degraded behavior.
-- Dependency, common-mode risk và residual risk.
-- RTO/RPO/SLO và capacity assumptions.
-- Test/monitoring/evidence cần có.
-- Owner, approval, version và trigger xem xét lại.
+- Context and business requirements.
+- Failure scenarios and threat assumptions.
+- Boundary options evaluated.
+- Chosen option and rationale.
+- Security invariants and degraded behavior.
+- Dependencies, common-mode risks, and residual risks.
+- RTO/RPO/SLO and capacity assumptions.
+- Required tests, monitoring, and evidence.
+- Owner, approval, version, and review triggers.
 
-ADR giúp reviewer hiểu **vì sao hệ thống fail-closed ở thao tác này nhưng vẫn queue thao tác khác**, hoặc vì sao một shared dependency được chấp nhận cùng biện pháp giảm thiểu.
+ADRs explain to reviewers **why the system fails closed on one operation yet queues another**, or why a shared dependency was accepted alongside mitigations.
 
-## 17. Case study: Notification outage làm gián đoạn thanh toán
+## 17. Case Study: Notification Outage Disrupting Payments
 
-Một nền tảng thanh toán gồm Payment API, Payment DB, Notification Service và một nhà cung cấp SMS/email. Sau một đợt tăng lưu lượng, nhà cung cấp notification phản hồi rất chậm.
+A payment platform includes Payment API, Payment DB, Notification Service, and an SMS/email provider. During a traffic surge, the notification provider turns sluggish.
 
-Kiến trúc ban đầu có:
+The initial architecture had:
 
-1. Payment API gọi Notification Service đồng bộ trong cùng request thread.
-2. Hai service dùng chung connection pool và worker executor.
-3. Retry không giới hạn khi timeout.
-4. Notification Service giữ connection chờ provider.
-5. Payment API chỉ commit trạng thái thanh toán sau khi gửi notification thành công.
-6. Dashboard chỉ đo HTTP availability, không theo dõi duplicate, queue age hay payment state.
+1. Payment API calling Notification Service synchronously on the request thread.
+2. Both services sharing one connection pool and worker executor.
+3. Unbounded retries on timeouts.
+4. Notification Service holding connections waiting on the provider.
+5. Payment API committing payment state only after notification succeeded.
+6. Dashboards measuring only HTTP availability, ignoring duplicates, queue age, and payment states.
 
-Kết quả: provider chậm khiến pool cạn, payment API timeout, client retry và một số request tạo trạng thái không nhất quán. Một số thông báo đã được gửi nhưng client nhận lỗi; nhân viên vận hành không biết giao dịch nào đã thực hiện.
+Outcome: the slow provider drained shared pools, Payment API timed out, clients retried, and requests ended in inconsistent states. Some alerts were sent while clients got errors; ops staff could not tell which charges actually settled.
 
-### 17.1. Phân tích failure propagation
+### 17.1. Failure propagation analysis
 
-| Thành phần | Lỗi trực tiếp | Tác động lan |
+| Component | Direct fault | Cascading impact |
 |---|---|---|
-| Messaging provider | Latency/timeout | Notification workers giữ tài nguyên |
-| Notification Service | Retry không giới hạn | Connection/thread pool bị chiếm |
-| Payment API | Dùng chung pool và chờ đồng bộ | Payment request timeout |
-| Client | Retry request không idempotent | Nguy cơ duplicate |
-| Payment DB | State transition phụ thuộc notification | Trạng thái nghiệp vụ không rõ |
-| Audit/monitoring | Không có correlation/queue metrics | Khó xác định actual outcome |
+| Messaging provider | Latency/timeouts | Notification workers hold resources |
+| Notification Service | Unbounded retries | Connection/thread pools saturate |
+| Payment API | Shared pools and sync wait | Payment requests time out |
+| Client | Non-idempotent retries | Risk of duplicate payments |
+| Payment DB | State transition coupled to alerts | Ambiguous business state |
+| Audit/monitoring | Missing correlation/queue metrics | Hard to determine true outcome |
 
-### 17.2. Thiết kế lại resilience boundary
+### 17.2. Redesigning the resilience boundary
 
-**Tách luồng nghiệp vụ:** Payment API ghi nhận giao dịch và notification event theo transaction/outbox; notification được xử lý bất đồng bộ khi nghiệp vụ cho phép.
+**Decouple business flows:** Payment API persists the transaction and notification event via transactional outbox; notifications process asynchronously when business rules allow.
 
-**Tách tài nguyên:** Notification có worker pool, connection pool, queue và quota riêng. Provider chậm không làm cạn tài nguyên payment.
+**Isolate resources:** Notification gets dedicated worker pools, connection pools, queues, and quotas. Provider slowdowns cannot exhaust payment resources.
 
-**Giới hạn retry:** Retry bounded với exponential backoff/jitter; circuit breaker mở khi provider lỗi; message quá hạn chuyển DLQ theo policy.
+**Cap retries:** Bounded retries with exponential backoff/jitter; circuit breakers trip on provider faults; expired messages route to DLQ per policy.
 
-**Bảo vệ integrity:** Payment request dùng idempotency key; trạng thái giao dịch có thể đối soát; notification không được tạo lại payment.
+**Protect integrity:** Payment requests use idempotency keys; transaction states are reconcilable; notifications can never recreate payments.
 
-**Degraded behavior:** Payment có thể hoàn tất nếu điều kiện nghiệp vụ không phụ thuộc notification; thông báo được queue và hiển thị trạng thái chờ. Nếu notification là điều kiện pháp lý/nghiệp vụ bắt buộc trước một bước cụ thể, workflow phải giữ đúng điều kiện đó thay vì mặc định bỏ qua.
+**Degraded behavior:** Payments complete when notifications are non-blocking; alerts queue and show pending status. If a notification is a mandatory legal/business precondition before a step, the workflow enforces that condition instead of skipping it silently.
 
-**Observability:** Theo dõi provider latency, retry amplification, queue age, DLQ, payment state và notification delivery correlation.
+**Observability:** Track provider latency, retry amplification, queue age, DLQ, payment states, and notification delivery correlation.
 
-**Recovery:** Khi provider trở lại, drain queue theo rate limit, chống duplicate, đối soát event và ghi nhận lỗi không thể giao.
+**Recovery:** When the provider returns, drain queues under rate limits, guard against duplicates, reconcile events, and flag undeliverable items.
 
-### 17.3. Kết luận assurance
+### 17.3. Assurance conclusion
 
-> **Claim:** Sự cố của nhà cung cấp notification không làm cạn tài nguyên payment hoặc tạo giao dịch trùng trong phạm vi hệ thống và kịch bản đã kiểm thử.
+> **Claim:** Outages of the notification provider neither exhaust payment resources nor create duplicate transactions within the tested system and scenario scope.
 >
-> **Argument:** Notification được tách resource pool và queue; payment state được commit độc lập theo business rule; retry có giới hạn; idempotency và reconciliation bảo vệ integrity.
+> **Argument:** Notifications run in separate resource pools and queues; payment state commits independently per business rules; retries are bounded; idempotency and reconciliation guard integrity.
 >
-> **Evidence:** Architecture/ADR, resource configuration, fault-injection test, payment state assertions, duplicate checks, queue/DLQ metrics và recovery exercise.
+> **Evidence:** Architecture/ADR, resource configs, fault-injection tests, payment state assertions, duplicate checks, queue/DLQ metrics, and recovery exercises.
 >
-> **Limitations:** Chưa bao phủ outage đồng thời của database và KMS; vùng DR của notification provider chưa có test độc lập. Những dependency này cần ghi trong risk register và kế hoạch test tiếp theo.
+> **Limitations:** Simultaneous database and KMS outages were not covered; the notification provider’s DR region was not independently tested. These dependencies are recorded in the risk register and next test plan.
 
-### 17.4. Bài học
+### 17.4. Lessons learned
 
-- Dependency phụ trợ không nên chiếm tài nguyên của luồng cốt lõi nếu nghiệp vụ cho phép tách.
-- Timeout và retry cần được thiết kế cùng idempotency và state reconciliation.
-- Graceful degradation phải tuân theo business rule; không phải mọi notification đều có thể trì hoãn.
-- Dashboard availability không đủ; phải đo correctness và evidence.
-- Resilience boundary chỉ được chứng minh khi test thực tế cho thấy lỗi được giới hạn.
+- Secondary dependencies must not consume core flow resources when business rules permit decoupling.
+- Timeouts and retries must pair with idempotency and state reconciliation.
+- Graceful degradation must respect business rules; not every notification can be deferred.
+- Availability dashboards alone are insufficient; measure correctness and evidence.
+- Resilience boundaries are proven only when live tests show faults remain contained.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao chưa đủ? | Cách cải thiện |
+| Mistake | Why it falls short | Improvement |
 |---|---|---|
-| Coi nhiều replica là resilience | Replica có thể cùng failure domain/dependency | Đối chiếu zone, account, control plane và common-mode failures |
-| Chỉ dùng network segmentation | Không giới hạn thread, queue, DB pool hoặc tenant resource | Kết hợp network, resource và service isolation |
-| Retry mọi lỗi | Tạo retry storm và duplicate writes | Retry classification, budget, jitter và idempotency |
-| Timeout giống nhau cho mọi dependency | Không phản ánh latency budget và criticality | Deadline propagation và per-operation policy |
-| Circuit breaker tự động giải quyết fallback | Có thể trả stale data hoặc bỏ authorization | Định nghĩa degraded behavior và security invariants |
-| Fail-open khi IdP/policy lỗi | Có thể cấp quyền không được xác minh | Fail-closed cho hành động nhạy cảm hoặc emergency path có kiểm soát |
-| Fail-closed cho mọi chức năng | Có thể làm gián đoạn chức năng ít rủi ro không cần thiết | Phân loại theo business/security impact |
-| Queue không giới hạn | Backlog làm đầy storage và tăng thời gian phục hồi | Bounded queue, backpressure, DLQ và retention |
-| Multi-region được coi là độc lập | Shared IdP/KMS/DNS/config có thể lỗi chung | Dependency mapping và common-mode test |
-| Backup job thành công được coi là DR đạt | Không chứng minh restore, key và integrity | Recovery drills với actual workloads |
-| RTO/RPO đặt theo mong muốn kỹ thuật | Không phản ánh business impact | BIA, risk owner và phê duyệt |
-| Bỏ audit khi hệ thống quá tải | Mất accountability trong sự cố | Durable buffer/controlled stop/alert theo policy |
-| Tắt TLS validation để khôi phục kết nối | Tạo MITM exposure | Sửa trust/certificate, dùng runbook an toàn |
-| Dùng stale authorization vô thời hạn | Quyền đã thu hồi vẫn có thể được dùng | Cache freshness, revocation và step-up |
-| Test pod restart rồi kết luận pass | Không kiểm tra data, tenant, payment hoặc audit | Test end-to-end business/security invariants |
-| Chaos test không có stop condition | Có thể biến thử nghiệm thành outage thật | Scope, approval, guardrails và rollback |
-| Chỉ đo availability | Không thấy data corruption, bypass hoặc lost audit | SLI cho correctness, security và evidence |
-| Không kiểm thử failback | Có thể gây split-brain hoặc mất dữ liệu khi quay lại | Failback exercise và reconciliation |
+| Treating multiple replicas as resilience | Replicas can share failure domains/dependencies | Check zones, accounts, control planes, and common-mode failures |
+| Using network segmentation alone | Does not cap threads, queues, DB pools, or tenant capacity | Combine network, resource, and service isolation |
+| Retrying every error | Triggers retry storms and duplicate writes | Error classification, budgets, jitter, and idempotency |
+| Identical timeouts for all dependencies | Ignores latency budgets and criticality | Deadline propagation and per-operation policies |
+| Assuming circuit breakers solve fallbacks | Can serve stale data or drop authorization | Define degraded behaviors and security invariants |
+| Failing open on IdP/policy errors | Grants unverified access | Fail-closed on sensitive actions or controlled emergency paths |
+| Failing closed on every feature | Unnecessarily breaks low-risk functionality | Classify by business/security impact |
+| Unbounded queues | Backlogs fill storage and prolong recovery | Bounded queues, backpressure, DLQs, and retention |
+| Assuming multi-region is independent | Shared IdP/KMS/DNS/config can fail together | Dependency mapping and common-mode testing |
+| Treating successful backup jobs as DR | Does not prove restores, keys, or integrity | Recovery drills on actual workloads |
+| Setting RTO/RPO from engineering wishes | Ignores business impact | BIA, risk owner, and formal approval |
+| Dropping audits under overload | Loses accountability during incidents | Durable buffers, controlled stops, policy-driven alerts |
+| Disabling TLS checks to restore links | Opens MITM exposure | Fix trust/certs via safe runbooks |
+| Using stale authorization indefinitely | Revoked rights remain usable | Cache freshness, revocation, and step-up |
+| Passing pod restart tests alone | Fails to check data, tenants, payments, or audits | End-to-end business/security invariant tests |
+| Chaos tests lacking stop conditions | Can turn tests into real outages | Scope, approval, guardrails, and rollbacks |
+| Measuring only availability | Misses data corruption, bypasses, and lost audits | SLIs for correctness, security, and evidence |
+| Never testing failback | Can cause split-brain or data loss on return | Failback exercises and reconciliation |
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài tập 1 — Vẽ failure domains
+### Exercise 1 — Mapping failure domains
 
-Một hệ thống gồm API Gateway, Identity Provider, Order Service, Payment Service, Redis, PostgreSQL, Kafka, KMS và Notification Provider. Các service chạy trên ba availability zones nhưng dùng một KMS và một DNS resolver chung.
+A system comprises API Gateway, Identity Provider, Order Service, Payment Service, Redis, PostgreSQL, Kafka, KMS, and Notification Provider. Services span three availability zones yet share one KMS and one DNS resolver.
 
-**Yêu cầu:** Vẽ dependency map; đánh dấu trust boundary, resilience boundary và common-mode failure. Xác định tối thiểu **năm blast-radius risks** và đề xuất boundary có thể kiểm chứng.
+**Task:** Draw a dependency map marking trust boundaries, resilience boundaries, and common-mode failures. Identify at least **five blast-radius risks** and propose testable boundaries.
 
-### Bài tập 2 — Thiết kế bulkhead cho noisy tenant
+### Exercise 2 — Designing bulkheads for a noisy tenant
 
-Tenant A chạy báo cáo nặng làm cạn connection pool và khiến tenant B không truy cập được API.
+Tenant A runs heavy reports that exhaust the connection pool, locking tenant B out of the API.
 
-**Yêu cầu:** Đề xuất per-tenant quota, pool, concurrency, queue và load shedding. Viết acceptance criteria chứng minh tenant A bị giới hạn mà tenant B vẫn có capacity. Nêu giới hạn nếu database vẫn là shared bottleneck.
+**Task:** Propose per-tenant quotas, pools, concurrency caps, queues, and load shedding. Write acceptance criteria proving tenant A is bounded while tenant B retains capacity. Note limitations if the database remains a shared bottleneck.
 
-### Bài tập 3 — Retry, timeout và idempotency
+### Exercise 3 — Retries, timeouts, and idempotency
 
-Payment Provider có thể hoàn tất giao dịch nhưng response bị timeout. Client gửi lại cùng request; worker cũng retry ở tầng dưới.
+A Payment Provider may finish a charge right before its response times out. The client retries the request; the underlying worker also retries.
 
-**Yêu cầu:** Thiết kế deadline budget, retry policy, idempotency key, provider reconciliation và trạng thái giao dịch chưa xác định. Viết ba test âm/dương để chứng minh không tạo duplicate.
+**Task:** Design deadline budgets, retry policies, idempotency keys, provider reconciliation, and uncertain transaction states. Write three positive/negative tests proving zero duplicate charges.
 
-### Bài tập 4 — Quyết định fail-open/fail-closed
+### Exercise 4 — Fail-open/fail-closed decisions
 
-Các dependency gồm IdP, authorization engine, KMS, fraud scorer, notification provider và audit pipeline.
+Dependencies include IdP, authorization engine, KMS, fraud scorer, notification provider, and audit pipeline.
 
-**Yêu cầu:** Lập ma trận fallback theo operation (read, export, beneficiary change, payment commit, notification). Giải thích security invariants, freshness, approval, expiry và evidence cho mỗi quyết định. Không dùng một quy tắc chung cho mọi dependency.
+**Task:** Build a fallback matrix by operation (read, export, beneficiary change, payment commit, notification). Explain security invariants, freshness, approval, expiry, and evidence for each decision without applying one blanket rule.
 
-### Bài tập 5 — KMS và audit outage
+### Exercise 5 — KMS and audit outage
 
-KMS unavailable trong 20 phút, đồng thời audit pipeline không nhận event. Ứng dụng cần ghi một giao dịch mới.
+KMS is unavailable for 20 minutes while the audit pipeline stops receiving events. The app needs to record a new transaction.
 
-**Yêu cầu:** Phân biệt thao tác nào cần KMS đồng bộ; xác định safe behavior, durable audit buffering hoặc controlled stop theo policy; thiết kế recovery/reconciliation và test chứng minh không ghi plaintext, không mất audit và không tạo giao dịch sai.
+**Task:** Distinguish operations requiring synchronous KMS; define safe behavior, durable audit buffering, or controlled halts per policy; design recovery/reconciliation and tests proving no plaintext writes, no lost audits, and no bad transactions.
 
-### Bài tập 6 — Multi-region failover
+### Exercise 6 — Multi-region failover
 
-Primary region bị mất kết nối. Secondary region có database replica lag, key version khác và chưa nhận policy mới nhất.
+The primary region loses connectivity. The secondary region has DB replica lag, different key versions, and has not received the latest policies.
 
-**Yêu cầu:** Viết runbook decision gates: data consistency, key availability, IAM/authz, tenant routing, audit, RTO/RPO, split-brain prevention và failback. Đề xuất evidence trước khi tuyên bố recovery hoàn tất.
+**Task:** Write runbook decision gates covering data consistency, key availability, IAM/authz, tenant routing, auditing, RTO/RPO, split-brain prevention, and failback. List evidence required before declaring recovery complete.
 
-### Bài tập 7 — Fault injection và assurance report
+### Exercise 7 — Fault injection and assurance report
 
-Nhóm SRE muốn làm thử nghiệm gây latency cho Payment Provider và dừng một notification worker.
+The SRE team wants to inject latency against the Payment Provider and stop one notification worker.
 
-**Yêu cầu:** Xây dựng hypothesis, scope, preconditions, stop conditions, expected/actual metrics, business invariants, evidence và remediation. Viết một Claim–Argument–Evidence–Limitations sau khi giả định thử nghiệm đạt.
+**Task:** Define hypothesis, scope, preconditions, stop conditions, expected/actual metrics, business invariants, evidence, and remediation. Write a Claim–Argument–Evidence–Limitations statement assuming the test succeeds.
 
-### Bài tập 8 — Tìm common-mode dependencies
+### Exercise 8 — Identifying common-mode dependencies
 
-Một nền tảng có 12 cells nhưng tất cả dùng chung global IdP, KMS, DNS, deployment pipeline và central audit service.
+A platform runs 12 cells, all sharing a global IdP, KMS, DNS, deployment pipeline, and central audit service.
 
-**Yêu cầu:** Xác định các shared failure domains, đánh giá blast radius và đề xuất cách phân vùng/quorum/failover/telemetry phù hợp. Giải thích những dependency nào nên dùng chung và điều kiện nào phải có để giảm rủi ro.
+**Task:** Identify shared failure domains, assess blast radius, and propose suitable partitioning, quorums, failover, and telemetry. Explain which dependencies make sense to share and what conditions reduce risk.
 
-## 20. Checklist đánh giá Resilience boundary
+## 20. Resilience Boundary Evaluation Checklist
 
-- **Scope:** Có xác định service, tenant, environment, zone, region, account và business-critical flows không?
-- **Boundaries:** Trust boundary, service boundary, failure domain và resilience boundary có được phân biệt rõ?
-- **Dependencies:** Có inventory IdP, KMS, DNS, database, queue, audit, config plane và vendor không?
-- **Common-mode failure:** Có thành phần hoặc quyền quản trị chung ảnh hưởng nhiều cell/region không?
-- **Isolation:** Có bulkhead, quota, pool, queue, tenant partition và resource limits phù hợp không?
-- **Timeout:** Có deadline budget và timeout hữu hạn theo dependency/operation không?
-- **Retry:** Có phân loại lỗi, bounded retries, backoff/jitter và idempotency không?
-- **Circuit breaker:** Có điều kiện open/half-open/close, fallback và telemetry rõ không?
-- **Backpressure:** Queue có giới hạn depth/age, DLQ, retention và replay control không?
-- **Graceful degradation:** Chức năng nào tiếp tục/dừng; security invariants có được giữ?
-- **Fail-open/closed:** Quyết định có căn cứ theo operation, risk, freshness, approval và expiry?
-- **Identity/authorization:** Khi IdP/policy lỗi, có ngăn quyền stale hoặc bypass không?
-- **Cryptography:** KMS/key unavailable không dẫn tới plaintext fallback hoặc bỏ xác minh?
-- **Data integrity:** Có idempotency, reconciliation, duplicate protection và xử lý out-of-order?
-- **HA/DR:** Có RTO/RPO, backup, restore, failover/failback và test thực tế?
-- **Recovery security:** IAM, keys, audit, monitoring, tenant isolation và retention có được kiểm tra sau restore?
-- **Testing:** Có fault injection, dependency outage, tenant saturation, region failover và failure-path tests?
-- **Observability:** Có metrics cho latency, retry, circuit, queue, fail-open, audit completeness và isolation violation?
-- **Evidence:** Có architecture/ADR, config, release, expected/actual, logs, test reports và limitations?
-- **Governance:** Owner, risk owner, incident commander và assurance reviewer có trách nhiệm rõ?
-- **Continuous assurance:** Thay đổi dependency, cell, policy, vendor hoặc incident có kích hoạt review/retest?
+- **Scope:** Are services, tenants, environments, zones, regions, accounts, and business-critical flows defined?
+- **Boundaries:** Are trust boundaries, service boundaries, failure domains, and resilience boundaries clearly distinguished?
+- **Dependencies:** Are IdP, KMS, DNS, databases, queues, audits, config planes, and vendors inventoried?
+- **Common-mode failures:** Do shared components or admin rights span multiple cells/regions?
+- **Isolation:** Are bulkheads, quotas, pools, queues, tenant partitions, and resource limits properly sized?
+- **Timeouts:** Are deadline budgets and finite timeouts set per dependency/operation?
+- **Retries:** Are error classes, bounded retries, backoff/jitter, and idempotency enforced?
+- **Circuit breakers:** Are open/half-open/close criteria, fallbacks, and telemetry explicit?
+- **Backpressure:** Do queues cap depth/age and enforce DLQ, retention, and replay controls?
+- **Graceful degradation:** Are continuing/halted features explicit while preserving security invariants?
+- **Fail-open/closed:** Are decisions justified by operation, risk, freshness, approval, and expiry?
+- **Identity/authorization:** When IdP/policy fails, are stale rights and bypasses prevented?
+- **Cryptography:** Do KMS/key outages never fall back to plaintext or skip verification?
+- **Data integrity:** Are idempotency, reconciliation, duplicate guards, and out-of-order handling in place?
+- **HA/DR:** Are RTO/RPO, backups, restores, failover/failback defined and tested?
+- **Recovery security:** Are IAM, keys, auditing, monitoring, tenant isolation, and retention verified post-restore?
+- **Testing:** Are fault injection, dependency outages, tenant saturation, region failovers, and failure-path tests run?
+- **Observability:** Are metrics tracked for latency, retries, circuits, queues, fail-open events, audit completeness, and isolation violations?
+- **Evidence:** Are architectures/ADRs, configs, releases, expected/actual outcomes, logs, test reports, and limitations captured?
+- **Governance:** Are owners, risk owners, incident commanders, and assurance reviewers clearly accountable?
+- **Continuous assurance:** Do changes to dependencies, cells, policies, vendors, or incidents trigger reviews/retests?
 
-**Điều cần ghi nhớ:** Resilience boundary là cách kiến trúc **giới hạn nơi một lỗi có thể lan tới và bảo vệ các thuộc tính quan trọng khi hệ thống suy giảm**. Nó chỉ có giá trị khi được triển khai bằng resource isolation, dependency policies, safe fallback, data integrity và recovery có kiểm soát. Trong **security assurance**, hãy chứng minh ranh giới bằng **threat model, dependency inventory, fault-injection tests, telemetry, recovery drills và evidence về những security invariants vẫn được giữ**, đồng thời nêu rõ common-mode risks và phần chưa được kiểm chứng.
+**Takeaway:** A resilience boundary is how an architecture **caps how far a fault can spread and protects critical properties under degradation**. It has value only when backed by resource isolation, dependency policies, safe fallbacks, data integrity, and controlled recovery. In **security assurance**, prove boundaries through **threat models, dependency inventories, fault-injection tests, telemetry, recovery drills, and evidence of preserved security invariants**, while stating common-mode risks and unverified gaps clearly.

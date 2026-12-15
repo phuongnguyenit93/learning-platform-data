@@ -1,67 +1,67 @@
 # Test provider compatibility
 
-Test provider compatibility là quá trình kiểm tra một ứng dụng Java có thể sử dụng đúng các dịch vụ mật mã trên những Java Security Provider và môi trường triển khai được hỗ trợ hay không. Kiểm thử cần xác minh thuật toán, transformation, tham số, key type, định dạng dữ liệu, hành vi lỗi và kết quả mật mã thực tế. Việc một provider liệt kê tên thuật toán chưa đủ chứng minh rằng ứng dụng có thể dùng thuật toán đó với mọi key size, mode, parameter spec hoặc loại khóa.
+Test provider compatibility is the process of verifying whether a Java application can properly use cryptographic services across supported Java Security Providers and deployment environments. Testing must verify algorithms, transformations, parameters, key types, data formats, error behaviors, and actual cryptographic results. A provider merely listing an algorithm name does not prove the application can use that algorithm across every key size, mode, parameter spec, or key type.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, tương thích provider ảnh hưởng trực tiếp tới khả năng tạo, lưu, ký, mã hóa, giải mã và khôi phục khóa. Thay JDK, nâng cấp provider, đổi thứ tự provider hoặc thay HSM/PKCS#11 library đều có thể làm thay đổi hành vi. Vì vậy, cần kiểm thử theo đúng cấu hình runtime và lưu lại bằng chứng về provider thực sự đã thực hiện thao tác.
+In the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, provider compatibility directly impacts key generation, storage, signing, encryption, decryption, and recovery. Changing JDKs, upgrading providers, altering provider ordering, or swapping HSM/PKCS#11 libraries can all alter behavior. Therefore, tests must run under the target runtime configuration and retain evidence of which provider actually executed each operation.
 
-## 1. Vì sao cần kiểm thử provider compatibility?
+## 1. Why test provider compatibility?
 
-Java Cryptography Architecture (JCA) và Java Cryptography Extension (JCE) cung cấp API chuẩn để ứng dụng gọi dịch vụ mật mã. Provider là thành phần cung cấp implementation cho các service như MessageDigest, Signature, Cipher, Mac, KeyAgreement, KeyPairGenerator, KeyGenerator, KeyFactory, SecretKeyFactory và KeyStore.
+Java Cryptography Architecture (JCA) and Java Cryptography Extension (JCE) provide standard APIs for applications to invoke cryptographic services. Providers supply implementations for services such as MessageDigest, Signature, Cipher, Mac, KeyAgreement, KeyPairGenerator, KeyGenerator, KeyFactory, SecretKeyFactory, and KeyStore.
 
-Một ứng dụng có thể chạy ổn định trên máy phát triển nhưng thất bại ở production vì:
+An application may run smoothly on a developer machine yet fail in production because:
 
-- JDK hoặc vendor JDK khác nhau.
-- Provider không được cài đặt, chưa đăng ký hoặc có thứ tự ưu tiên khác.
-- Provider version mới bỏ alias cũ hoặc thay đổi cách xử lý tham số.
-- Thuật toán có mặt nhưng transformation cụ thể không được hỗ trợ.
-- Key size, curve, padding, digest hoặc tag length không được chấp nhận.
-- Khóa được tạo bởi provider này nhưng provider khác không đọc được key format hoặc không hỗ trợ key object.
-- PKCS#11 library, HSM firmware, token policy hoặc FIPS mode khác môi trường thử nghiệm.
-- Chính sách mật mã của JDK giới hạn key size hoặc cấm thuật toán.
+- JDK vendors or versions differ.
+- The provider is missing, unregistered, or ordered with different priority.
+- A newer provider version drops legacy aliases or alters parameter handling.
+- The algorithm is present, but a specific transformation is unsupported.
+- Key sizes, curves, padding, digests, or tag lengths are rejected.
+- Keys created by one provider cannot be parsed or used as key objects by another provider.
+- PKCS#11 libraries, HSM firmware, token policies, or FIPS modes differ from test environments.
+- JDK cryptographic policies restrict key sizes or disable algorithms.
 
-Kiểm thử compatibility giúp phát hiện sớm lỗi triển khai, tránh fallback ngoài ý muốn và bảo đảm các thao tác liên quan đến key material tiếp tục hoạt động sau khi nâng cấp hạ tầng.
+Compatibility testing catches deployment issues early, prevents unintended fallbacks, and ensures key material operations continue working after infrastructure upgrades.
 
-## 2. Các chiều tương thích cần kiểm tra
+## 2. Dimensions of compatibility to test
 
-Không nên ghi nhận compatibility chỉ bằng một giá trị như “AES được hỗ trợ”. Cần xác định chính xác tổ hợp môi trường và thao tác:
+Compatibility should not be recorded merely as "AES is supported." Specify the exact combination of environment and operation:
 
-| Chiều kiểm tra | Ví dụ giá trị | Câu hỏi cần trả lời |
+| Test dimension | Example values | Question to answer |
 |---|---|---|
-| JDK | Vendor, version, build, security properties | API và policy runtime có giống môi trường mục tiêu không? |
-| Provider | Name, version, thứ tự đăng ký | Provider nào thực sự được chọn? |
-| Service/algorithm | Cipher AES, Signature SHA256withRSA | Service và thuật toán có được triển khai không? |
-| Transformation | AES/GCM/NoPadding | Mode và padding có hoạt động không? |
-| Parameters | GCM tag length, OAEP digest/MGF, EC curve | Tham số cụ thể có được chấp nhận không? |
-| Key | Key size, key class, key format, extractability | Provider có dùng được loại khóa thật không? |
-| Storage | PKCS12, JKS, PKCS11 | Có load/store hoặc truy cập đúng entry không? |
-| Platform | OS, architecture, container image | Native library và provider có tương thích không? |
-| Hardware | HSM model, firmware, partition, PKCS#11 library | Thiết bị có hỗ trợ thao tác và policy cần thiết không? |
-| Security policy | Approved mode, disabled algorithms, key-size limits | Cấu hình có cho phép thuật toán và tham số không? |
-| Interoperability | Dữ liệu hoặc chữ ký giữa provider | Dữ liệu tạo ở môi trường này có được môi trường kia xử lý đúng không? |
+| JDK | Vendor, version, build, security properties | Do runtime APIs and policies match the target environment? |
+| Provider | Name, version, registration order | Which provider is actually selected? |
+| Service/algorithm | Cipher AES, Signature SHA256withRSA | Are the service and algorithm implemented? |
+| Transformation | AES/GCM/NoPadding | Do the mode and padding work? |
+| Parameters | GCM tag length, OAEP digest/MGF, EC curve | Are the specific parameters accepted? |
+| Key | Key size, key class, key format, extractability | Can the provider operate on the real key type? |
+| Storage | PKCS12, JKS, PKCS11 | Can entries be loaded/stored or accessed properly? |
+| Platform | OS, architecture, container image | Are native libraries and providers compatible? |
+| Hardware | HSM model, firmware, partition, PKCS#11 library | Does the device support the required operations and policies? |
+| Security policy | Approved mode, disabled algorithms, key-size limits | Does configuration permit the algorithms and parameters? |
+| Interoperability | Data or signatures across providers | Can data produced in one environment be processed in the other? |
 
-Ma trận tương thích cần giới hạn vào các tổ hợp thực sự được triển khai. Không cần kiểm thử mọi JDK/provider trên thị trường, nhưng phải bao phủ các tổ hợp production, disaster recovery và môi trường nâng cấp dự kiến.
+Scope the compatibility matrix to combinations actually deployed. You do not need to test every JDK/provider on the market, but you must cover production, disaster recovery, and planned upgrade combinations.
 
-## 3. Phân biệt service, algorithm và transformation
+## 3. Distinguishing service, algorithm, and transformation
 
-JCA chọn implementation theo service type và thuật toán. Với Cipher, tên transformation còn xác định mode và padding. Đây là điểm dễ gây nhầm khi khám phá provider:
+JCA selects implementations by service type and algorithm. For Cipher, transformation names also specify mode and padding. This is a common source of confusion during provider discovery:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Service type | Cipher | Loại dịch vụ JCA |
-| Algorithm | AES | Thuật toán cơ sở mà provider đăng ký |
-| Transformation | AES/GCM/NoPadding | Thuật toán kết hợp mode và padding |
-| Parameter spec | GCMParameterSpec | Tham số cụ thể khi khởi tạo engine |
-| Key type | SecretKey/AES | Loại khóa đưa vào thao tác |
+| Service type | Cipher | JCA service category |
+| Algorithm | AES | Base algorithm registered by the provider |
+| Transformation | AES/GCM/NoPadding | Algorithm combined with mode and padding |
+| Parameter spec | GCMParameterSpec | Specific parameters passed when initializing the engine |
+| Key type | SecretKey/AES | Key class supplied to the operation |
 
-Provider thường đăng ký service Cipher theo thuật toán cơ sở như AES. Việc thấy Cipher.AES trong danh sách provider không chứng minh rằng AES/GCM/NoPadding, AES/CCM/NoPadding hoặc mọi transformation khác đều hoạt động. Phải gọi Cipher.getInstance với transformation đầy đủ rồi thực hiện thao tác bằng key và parameter spec thực tế.
+Providers often register Cipher services under base algorithms like AES. Seeing Cipher.AES in a provider's service list does not prove AES/GCM/NoPadding, AES/CCM/NoPadding, or every other transformation works. Invoke Cipher.getInstance with the full transformation and execute operations using real keys and parameter specs.
 
-Tương tự, provider có thể hỗ trợ Signature với RSA nhưng không hỗ trợ mọi biến thể như RSASSA-PSS với digest/MGF cụ thể. Tên thuật toán cần được kiểm tra cùng tham số và key type.
+Similarly, a provider may support Signature with RSA without supporting every variant such as RSASSA-PSS with specific digests/MGFs. Algorithm names must be tested alongside parameters and key types.
 
-## 4. Xác định provider thực sự được sử dụng
+## 4. Identifying the provider actually used
 
-Nếu gọi getInstance mà không chỉ định provider, JCA tìm implementation theo danh sách provider đã đăng ký và thứ tự ưu tiên trong runtime. Cấu hình JDK, ứng dụng hoặc thư viện có thể làm thay đổi thứ tự này.
+When calling getInstance without specifying a provider, JCA searches registered providers by runtime priority order. JDK configuration, application code, or third-party libraries can alter this order.
 
-Có thể kiểm tra provider đã đăng ký:
+You can inspect registered providers:
 
 ~~~java
 import java.security.Provider;
@@ -77,16 +77,16 @@ public class ProviderInventory {
 }
 ~~~
 
-Provider.getVersionStr() có từ Java 9. Nếu ứng dụng phải chạy trên Java 8, dùng API phiên bản provider tương ứng của runtime đó và chuẩn hóa cách ghi version trong báo cáo.
+Provider.getVersionStr() has been available since Java 9. If applications must run on Java 8, use that runtime's provider version API and standardize version formatting in reports.
 
-Để biết provider đã thực hiện một thao tác cụ thể, kiểm tra provider trên engine sau khi tạo:
+To determine which provider executed a specific operation, check the provider on the engine after instantiation:
 
 ~~~java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 System.out.println("Selected provider: " + cipher.getProvider().getName());
 ~~~
 
-Trong production, nếu yêu cầu bảo mật phụ thuộc vào một provider cụ thể, nên chỉ định provider rõ ràng hoặc kiểm tra provider được chọn khi khởi động. Ví dụ:
+In production, if security requirements depend on a specific provider, specify the provider explicitly or verify the selected provider at startup. For example:
 
 ~~~java
 Provider required = Security.getProvider("RequiredProvider");
@@ -97,11 +97,11 @@ if (required == null) {
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", required);
 ~~~
 
-Tên provider trong ví dụ là placeholder. Ứng dụng cần cấu hình đúng tên provider đã được phê duyệt và kiểm tra version. Không tự thêm provider không xác thực hoặc tự đổi thứ tự provider chỉ để làm một test thất bại trở thành thành công.
+Provider names in examples are placeholders. Applications must configure exact approved provider names and verify versions. Never add unauthenticated providers or alter provider priority merely to turn a failing test into a passing one.
 
-## 5. Kiểm tra danh sách service và algorithm
+## 5. Inspecting service and algorithm lists
 
-Có thể liệt kê các service mà provider công bố:
+You can list services advertised by providers:
 
 ~~~java
 import java.security.Provider;
@@ -124,37 +124,37 @@ public class ProviderServices {
 }
 ~~~
 
-Danh sách này hữu ích cho inventory và chẩn đoán, nhưng chỉ là metadata được provider công bố. Alias, cách viết hoa/thường và tên canonical có thể khác nhau. Không nên xây dựng logic production bằng cách so khớp chuỗi danh sách một cách cứng nhắc rồi kết luận thuật toán hoạt động.
+This listing is useful for inventory and diagnostics, but reflects only metadata advertised by providers. Aliases, casing, and canonical names can vary. Do not build production logic by rigidly string-matching list outputs and concluding an algorithm works.
 
-Có thể kiểm tra một service cụ thể bằng Provider.getService(type, algorithm). Tuy nhiên, service lookup cũng không xác minh được transformation đầy đủ, key size, parameter spec hoặc thao tác thực tế. Phải kết hợp discovery với functional test.
+You can look up a specific service via Provider.getService(type, algorithm). However, service lookup also fails to verify full transformations, key sizes, parameter specs, or actual operations. Combine discovery with functional tests.
 
-## 6. Kiểm tra key size và parameter constraints
+## 6. Testing key size and parameter constraints
 
-Provider compatibility phụ thuộc key size và tham số:
+Provider compatibility depends on key sizes and parameters:
 
-- AES có thể hỗ trợ key 128 bit nhưng bị giới hạn hoặc không hỗ trợ 192/256 bit trong một cấu hình.
-- RSA có thể hỗ trợ ký nhưng giới hạn kích thước modulus hoặc padding.
-- EC có thể hỗ trợ một số named curve nhưng không hỗ trợ curve khác.
-- AES-GCM có thể chấp nhận một số IV length và authentication tag length.
-- RSA-OAEP cần thống nhất digest, MGF algorithm, MGF digest và label.
-- RSA-PSS cần thống nhất digest, MGF, salt length và trailer field.
+- AES may support 128-bit keys while restricting or omitting 192/256-bit keys in some configurations.
+- RSA may support signing while restricting modulus sizes or padding modes.
+- EC may support certain named curves while rejecting others.
+- AES-GCM may accept specific IV lengths and authentication tag lengths.
+- RSA-OAEP requires agreeing on digest, MGF algorithm, MGF digest, and label.
+- RSA-PSS requires agreeing on digest, MGF, salt length, and trailer field.
 
-Cipher.getMaxAllowedKeyLength(transformation) cho biết giới hạn key size tối đa theo chính sách mật mã của runtime đối với transformation được hỏi. Giá trị này không chứng minh provider hoặc HSM cụ thể hỗ trợ key size đó. Cần thử với key đúng loại và kiểm tra tài liệu provider.
+Cipher.getMaxAllowedKeyLength(transformation) reports the maximum key size permitted by runtime cryptographic policy for the queried transformation. That value does not prove a specific provider or HSM supports that key size. Test with keys of the exact type and verify provider documentation.
 
-Đối với thuật toán có parameter spec, test nên khởi tạo engine với đúng cấu hình production. Không chỉ kiểm tra getInstance thành công rồi kết luận tương thích.
+For algorithms taking parameter specs, tests should initialize engines with exact production configurations. Never stop at verifying getInstance succeeds and conclude compatibility.
 
-## 7. Functional test và known-answer test
+## 7. Functional tests and known-answer tests
 
-Functional test kiểm tra một thao tác có chạy được và kết quả có đúng. Known-answer test (KAT) so sánh kết quả với một vector đã biết, giúp phát hiện implementation trả kết quả sai dù thao tác không ném exception.
+Functional tests check whether an operation executes and succeeds. Known-answer tests (KATs) compare outputs against known vectors, catching implementations that return wrong results without throwing exceptions.
 
-Ví dụ SHA-256 với chuỗi abc có digest chuẩn:
+For example, SHA-256 over the string abc has the standard digest:
 
 ~~~text
 ba7816bf8f01cfea414140de5dae2223
 b00361a396177a9cb410ff61f20015ad
 ~~~
 
-Ví dụ Java kiểm tra digest trên từng provider:
+Java example testing digests across providers:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -176,31 +176,31 @@ public static void testSha256(Provider provider) throws Exception {
 }
 ~~~
 
-HexFormat có từ Java 17. Với Java version cũ hơn, dùng hàm chuyển byte array sang hexadecimal của test utility. Nếu provider không hỗ trợ SHA-256, test phải ghi nhận là unsupported thay vì bỏ qua âm thầm.
+HexFormat requires Java 17+. On older Java versions, use a test utility byte-to-hex converter. If a provider does not support SHA-256, tests must record unsupported explicitly rather than skipping silently.
 
-Với Cipher, cần dùng vector chuẩn phù hợp với transformation và tham số. Ví dụ AES-128-GCM với key 16 byte toàn số 0, IV 12 byte toàn số 0 và plaintext rỗng tạo ra ciphertext rỗng cùng authentication tag:
+For Cipher, use standard vectors matching the transformation and parameters. For instance, AES-128-GCM with an all-zero 16-byte key, all-zero 12-byte IV, and empty plaintext yields empty ciphertext and the authentication tag:
 
 ~~~text
 58e2fccefa7e3061367f1d57a4e7455a
 ~~~
 
-Vector này có thể dùng để kiểm tra implementation AES-GCM trong test độc lập. Khi xây dựng test, cần phân biệt ciphertext và tag theo API của provider; nhiều Java Cipher implementation trả ciphertext nối tiếp tag từ doFinal. Không sử dụng vector test làm key hoặc nonce trong dữ liệu production.
+This vector can test AES-GCM implementations in isolated tests. When writing tests, distinguish ciphertext and tag per provider API conventions; many Java Cipher implementations return ciphertext concatenated with the tag from doFinal. Never use test vectors as keys or nonces for production data.
 
-KAT không thay thế test với dữ liệu thực tế, tham số production, key object từ KMS/HSM và kiểm thử interoperability.
+KATs do not replace tests with realistic data, production parameters, KMS/HSM key objects, and interoperability checks.
 
-## 8. Kiểm thử Cipher transformation và AEAD
+## 8. Testing Cipher transformations and AEAD
 
-Với mỗi transformation quan trọng, cần kiểm tra:
+For each critical transformation, verify:
 
-1. Engine được tạo bởi đúng provider.
-2. Key size và key class phù hợp.
-3. Parameter spec được chấp nhận.
-4. Encrypt và decrypt tạo ra plaintext ban đầu.
-5. Thay đổi ciphertext, nonce hoặc AAD làm xác minh tag thất bại.
-6. Nonce được tạo và quản lý theo quy tắc của mode.
-7. Provider không tự chuyển sang transformation khác khi cấu hình yêu cầu không được hỗ trợ.
+1. Engine is instantiated from the right provider.
+2. Key size and key class match requirements.
+3. Parameter specs are accepted.
+4. Encrypt and decrypt recover the original plaintext.
+5. Modifying ciphertext, nonce, or AAD fails tag verification.
+6. Nonces are generated and managed per mode rules.
+7. The provider does not silently switch to another transformation when requested config is unsupported.
 
-Ví dụ test round-trip AES-GCM:
+Example AES-GCM round-trip test:
 
 ~~~java
 import java.security.SecureRandom;
@@ -233,7 +233,7 @@ public static void testAesGcm(
 }
 ~~~
 
-Đây là test Cipher trong môi trường cô lập; key cần được tạo bằng fixture phù hợp với provider hoặc bằng KeyGenerator nếu provider đó có hỗ trợ service này. Có thể kiểm tra KeyGenerator riêng:
+This tests Cipher in an isolated environment; keys must come from fixtures compatible with the provider or via KeyGenerator if that provider supports the service. KeyGenerator can be tested separately:
 
 ~~~java
 KeyGenerator generator = KeyGenerator.getInstance("AES", provider);
@@ -241,151 +241,151 @@ generator.init(128);
 SecretKey testKey = generator.generateKey();
 ~~~
 
-Tách hai phép thử giúp xác định lỗi nằm ở service KeyGenerator hay Cipher. Với HSM, phải dùng key object được tạo trên đúng token/partition nếu muốn kiểm tra đường thực thi phần cứng. Không tái sử dụng nonce dưới cùng một key trong ứng dụng thực tế. Nên bổ sung negative test: thay một byte ciphertext hoặc AAD rồi xác minh doFinal thất bại với lỗi xác thực phù hợp.
+Separating both checks pinpoints whether failures occur in KeyGenerator or Cipher. For HSMs, use key objects created on the right token/partition to exercise hardware execution paths. Never reuse nonces under the same key in real applications. Add negative tests: flip a byte in ciphertext or AAD and verify doFinal fails with the right authentication error.
 
-## 9. Kiểm thử Signature và khả năng tương tác giữa provider
+## 9. Testing Signatures and cross-provider interoperability
 
-Một provider có thể tạo chữ ký nhưng provider khác không xác minh được do khác thuật toán, encoding, parameter hoặc format. Kiểm thử interoperability nên tạo key pair và chữ ký bằng provider A, sau đó xác minh bằng provider B.
+One provider may generate signatures that another provider fails to verify due to differing algorithms, encodings, parameters, or formats. Interoperability tests should generate key pairs and signatures with provider A, then verify with provider B.
 
-Với RSA/ECDSA:
+For RSA/ECDSA:
 
-- Thống nhất thuật toán chữ ký và digest.
-- Kiểm tra key size hoặc EC named curve.
-- Xác nhận public key format có thể chuyển giữa hai provider nếu được phép export.
-- Kiểm tra chữ ký tạo bởi A xác minh thành công ở B.
-- Thay đổi message hoặc signature và xác minh phải thất bại.
+- Agree on signature algorithm and digest.
+- Verify key size or EC named curve.
+- Confirm public key formats transfer between providers if export is allowed.
+- Verify signatures created by A validate successfully on B.
+- Modify message or signature and verify validation fails.
 
-Với ECDSA, Java Signature thường sử dụng biểu diễn chữ ký ASN.1 DER. Một số giao thức hoặc thiết bị yêu cầu biểu diễn fixed-width r||s; test interoperability phải kiểm tra định dạng và thực hiện chuyển đổi theo chuẩn giao thức nếu cần.
+For ECDSA, Java Signature typically uses ASN.1 DER signature encoding. Some protocols or devices require fixed-width r||s encoding; interoperability tests must verify format and convert per protocol specs when needed.
 
-Với RSA-PSS, không dựa vào default parameter của provider. Cần đặt rõ digest, MGF algorithm, MGF digest, salt length và trailer field bằng parameter spec thống nhất. Hai provider có thể cùng hỗ trợ RSASSA-PSS nhưng không tương thích nếu tham số mặc định khác nhau.
+For RSA-PSS, never rely on provider defaults. Explicitly configure digest, MGF algorithm, MGF digest, salt length, and trailer field via unified parameter specs. Two providers may both support RSASSA-PSS yet fail interoperability if their defaults differ.
 
-Với HSM private key không export được, không cần chuyển private key sang provider B. Có thể ký trong HSM rồi đưa chữ ký và public key/certificate tới provider B để xác minh. Đây là cách kiểm thử ranh giới phần cứng thực tế hơn.
+For non-exportable HSM private keys, there is no need to transfer the private key to provider B. Sign inside the HSM, then pass the signature and public key/certificate to provider B to verify. This tests hardware boundaries more realistically.
 
-## 10. Kiểm thử KeyStore và key format interoperability
+## 10. Testing KeyStore and key format interoperability
 
-KeyStore compatibility không chỉ là định dạng file. Cần kiểm tra:
+KeyStore compatibility goes beyond file format. Test:
 
-- Loại keystore như PKCS12, JKS hoặc PKCS11.
-- Provider tạo và provider đọc.
-- PrivateKeyEntry, SecretKeyEntry và TrustedCertificateEntry.
-- Key format như PKCS#8, X.509 SubjectPublicKeyInfo và RAW nếu được hỗ trợ.
-- Certificate chain và thuật toán/chữ ký của certificate.
-- Password protection và cách provider xử lý entry protection.
-- Alias, metadata và thuộc tính key sau khi load.
+- Keystore types such as PKCS12, JKS, or PKCS11.
+- Creating provider and reading provider.
+- PrivateKeyEntry, SecretKeyEntry, and TrustedCertificateEntry.
+- Key formats such as PKCS#8, X.509 SubjectPublicKeyInfo, and RAW if supported.
+- Certificate chains and certificate signature algorithms.
+- Password protection and how providers handle entry protection.
+- Aliases, metadata, and key attributes after loading.
 
-Test interoperability nên tạo một keystore bằng tổ hợp JDK/provider thứ nhất, sau đó load bằng tổ hợp thứ hai trong môi trường test. Kiểm tra cả certificate chain, alias và thao tác sử dụng key. Không giả định mọi provider PKCS12 hỗ trợ giống nhau đối với secret key entry hoặc thuật toán bảo vệ entry.
+Interoperability tests should create a keystore using one JDK/provider combination and load it using the second combination in a test environment. Inspect certificate chains, aliases, and key usage operations. Never assume all PKCS12 providers behave identically regarding secret key entries or entry protection algorithms.
 
-Với PKCS11, dữ liệu key có thể nằm trong token/HSM thay vì file. Khi đó, cần kiểm thử cấu hình provider, token login, slot/partition, object attributes và quyền truy cập. Không áp dụng kỳ vọng của file-backed KeyStore cho token-backed KeyStore.
+With PKCS11, key data may reside inside a token/HSM rather than a file. Test provider configuration, token login, slots/partitions, object attributes, and access permissions. Never apply file-backed KeyStore expectations to token-backed KeyStores.
 
-## 11. Kiểm thử PKCS#11 và HSM compatibility
+## 11. Testing PKCS#11 and HSM compatibility
 
-Provider PKCS#11 tạo cầu nối giữa Java và token/HSM. Compatibility phụ thuộc đồng thời vào:
+The PKCS#11 provider bridges Java and tokens/HSMs. Compatibility depends simultaneously on:
 
-- JDK và phiên bản provider Java.
-- PKCS#11 library và phiên bản native library.
-- HSM model, firmware, partition và token configuration.
-- Algorithm mechanism mà thiết bị công bố.
-- Key object attributes và quyền của client.
-- Cấu hình login, PIN, session và slot.
-- Hệ điều hành, kiến trúc CPU và cách nạp native library.
+- JDK and Java provider version.
+- PKCS#11 library and native library version.
+- HSM model, firmware, partition, and token configuration.
+- Algorithm mechanisms advertised by the device.
+- Key object attributes and client permissions.
+- Login, PIN, session, and slot configuration.
+- Operating system, CPU architecture, and native library loading.
 
-Test cần thực hiện trên đúng thiết bị hoặc partition kiểm thử:
+Tests must run against the exact target test device or partition:
 
-1. Khởi tạo provider và xác nhận token/slot mong đợi.
-2. Login bằng danh tính test có quyền giới hạn.
-3. Tạo hoặc truy cập key object theo policy.
-4. Thực hiện Sign/Verify, Encrypt/Decrypt hoặc KeyAgreement cần thiết.
-5. Xác nhận thao tác nhạy cảm chạy trên HSM theo audit/device evidence.
-6. Kiểm tra key không export được nếu policy yêu cầu non-extractability.
-7. Logout, reconnect và kiểm tra session/key handle.
-8. Thử token unavailable, sai PIN, session exhausted và lỗi native library.
+1. Initialize the provider and confirm the expected token/slot.
+2. Log in with a restricted test identity.
+3. Create or access key objects per policy.
+4. Execute required Sign/Verify, Encrypt/Decrypt, or KeyAgreement operations.
+5. Confirm sensitive operations execute on the HSM via audit/device evidence.
+6. Verify keys are non-exportable when policy requires non-extractability.
+7. Log out, reconnect, and verify sessions/key handles.
+8. Test token unavailable, wrong PIN, session exhaustion, and native library errors.
 
-Không kết luận HSM compatibility chỉ vì Cipher hoặc Signature getInstance thành công. Engine có thể được tạo nhưng thiết bị từ chối mechanism hoặc key object khi init/doFinal/sign.
+Do not conclude HSM compatibility merely because Cipher or Signature getInstance succeeded. An engine can instantiate yet fail on init/doFinal/sign when the device rejects the mechanism or key object.
 
-## 12. Provider selection, fallback và fail-safe
+## 12. Provider selection, fallbacks, and fail-safe behavior
 
-Fallback có thể giúp ứng dụng tương thích nhiều môi trường, nhưng cũng có thể làm thay đổi ranh giới bảo mật. Ví dụ, nếu ứng dụng yêu cầu thao tác Sign trong HSM mà HSM provider lỗi, chuyển sang provider phần mềm có thể khiến private key được xử lý ngoài thiết bị.
+Fallbacks can broaden environment compatibility, but can also shift security boundaries. For instance, if an application requires HSM signing and the HSM provider fails, falling back to a software provider could process private keys outside hardware.
 
-Quy tắc triển khai:
+Implementation rules:
 
-- Định nghĩa danh sách provider được phép cho từng service/algorithm.
-- Ghi nhận provider name/version thực tế trong startup diagnostics.
-- Không tự động fallback sang thuật toán yếu hơn hoặc provider không được phê duyệt.
-- Nếu provider bắt buộc không khả dụng, fail closed đối với thao tác nhạy cảm.
-- Nếu có fallback được phê duyệt, kiểm tra rõ điều kiện, key source và audit.
-- Không thay đổi provider order giữa các request.
-- Kiểm thử hành vi khi provider bị gỡ, native library mất hoặc HSM offline.
+- Define an allowlist of approved providers for each service/algorithm.
+- Record actual provider names/versions in startup diagnostics.
+- Never auto-fallback to weaker algorithms or unapproved providers.
+- If a mandatory provider is unavailable, fail closed for sensitive operations.
+- If an approved fallback exists, strictly validate conditions, key sources, and audits.
+- Never alter provider ordering mid-flight between requests.
+- Test behavior when providers are removed, native libraries are missing, or HSMs are offline.
 
-Lỗi tương thích phải được báo với thông tin đủ chẩn đoán nhưng không chứa password, token hoặc key material.
+Compatibility errors must report enough diagnostic detail without exposing passwords, tokens, or key material.
 
-## 13. Kiểm thử FIPS và security policy
+## 13. Testing FIPS and security policies
 
-Một số môi trường yêu cầu provider hoặc module mật mã hoạt động trong chế độ được đánh giá/chứng nhận, chẳng hạn FIPS 140. Compatibility test cần xác minh đúng phiên bản module, cấu hình approved mode và thuật toán nằm trong phạm vi được phép.
+Some environments require cryptographic providers or modules to run in an evaluated/certified mode, such as FIPS 140. Compatibility tests must verify the exact module version, approved mode configuration, and permitted algorithms.
 
-Không kết luận môi trường tuân thủ chỉ vì provider có tên chứa FIPS hoặc một API gọi thành công. Cần kiểm tra:
+Never conclude an environment is compliant merely because a provider's name contains FIPS or an API call succeeds. Check:
 
-- Phiên bản module/provider và phạm vi chứng nhận áp dụng.
-- Cấu hình approved mode theo tài liệu nhà cung cấp.
-- Thuật toán, key size, mode và tham số được phép.
-- Nguồn tạo và nơi thực thi key operation.
-- Không có fallback ngoài module được đánh giá.
-- Security properties và disabledAlgorithms của JDK.
+- Module/provider version and applicable certification scope.
+- Approved mode configuration per vendor documentation.
+- Permitted algorithms, key sizes, modes, and parameters.
+- Key generation source and key operation execution boundary.
+- Absence of fallbacks outside the evaluated module.
+- JDK security properties and disabledAlgorithms.
 
-Một thuật toán có thể vẫn được provider công bố để tương thích nhưng bị policy cấm trong môi trường cụ thể. Test cần phân biệt unsupported, disabled by policy và provider failure để báo cáo chính xác.
+An algorithm may still be advertised by a provider for legacy compatibility while disabled by policy in a specific environment. Tests must distinguish unsupported, disabled by policy, and provider failures for accurate reporting.
 
-## 14. Ma trận tương thích và báo cáo kiểm thử
+## 14. Compatibility matrix and test reporting
 
-Nên lưu kết quả theo từng tổ hợp môi trường:
+Store results per environment combination:
 
-| JDK | Provider/version | Platform/HSM | Transformation/service | Key/parameters | Kết quả |
+| JDK | Provider/version | Platform/HSM | Transformation/service | Key/parameters | Outcome |
 |---|---|---|---|---|---|
 | JDK build A | Provider X version 1 | Linux x86_64 | AES/GCM/NoPadding | AES-128, tag 128, IV 12 bytes | PASS/FAIL |
 | JDK build A | Provider Y version 3 | HSM partition test | SHA256withRSA | RSA-3072, non-extractable private key | PASS/FAIL |
 | JDK build B | Provider X version 2 | Windows x64 | PKCS12 KeyStore | PrivateKeyEntry + chain | PASS/FAIL |
 
-Báo cáo cần ghi:
+Reports should record:
 
-- JDK vendor/version/build và OS/architecture.
-- Provider name/version và thứ tự đăng ký.
-- Service, algorithm, transformation và parameter spec.
-- Key class, key size, key format hoặc nguồn key object.
-- HSM model/firmware/PKCS#11 library nếu có.
-- Kết quả KAT, round-trip, negative test và interoperability.
-- Exception type, provider error code và request ID đã loại bỏ dữ liệu nhạy cảm.
-- Policy/FIPS mode và security property liên quan.
+- JDK vendor/version/build and OS/architecture.
+- Provider names/versions and registration order.
+- Service, algorithm, transformation, and parameter specs.
+- Key class, key size, key format, or key object source.
+- HSM model/firmware/PKCS#11 library if applicable.
+- KAT, round-trip, negative test, and interoperability outcomes.
+- Sanitized exception types, provider error codes, and request IDs.
+- Policy/FIPS mode and relevant security properties.
 
-Không ghi key bytes, password, PIN, token hoặc private key trong report. Có thể ghi key ID/alias nếu chính sách phân loại dữ liệu cho phép.
+Do not record key bytes, passwords, PINs, tokens, or private keys in reports. Key IDs/aliases may be recorded if permitted by data classification policies.
 
-## 15. Lỗi thường gặp và cách chẩn đoán
+## 15. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Diagnostic steps |
 |---|---|---|
-| NoSuchAlgorithmException | Service/algorithm/transformation không có trong provider khả dụng | Kiểm tra tên, provider, JDK và alias |
-| NoSuchProviderException | Provider chưa cài hoặc tên provider sai | Kiểm tra Security.getProvider và cấu hình khởi động |
-| InvalidKeyException | Key class, key size, key usage hoặc token policy không phù hợp | Kiểm tra nguồn key, attributes và hỗ trợ key type |
-| InvalidAlgorithmParameterException | Parameter spec, curve, IV, tag hoặc padding không được hỗ trợ | Kiểm tra tham số chính xác và tài liệu provider |
-| SignatureException hoặc BadPaddingException | Sai key, sai tham số, dữ liệu hỏng hoặc không tương thích | Kiểm tra key version, format, digest, MGF và dữ liệu đầu vào |
-| ProviderException | Lỗi implementation, native library, token hoặc HSM | Kiểm tra provider/HSM log, firmware, session và kết nối |
-| Chạy được ở dev nhưng lỗi production | JDK, provider order, policy hoặc phần cứng khác nhau | So sánh compatibility matrix |
-| Engine tạo được nhưng thao tác thất bại | Metadata có nhưng capability thực tế thiếu | Thử init và operation với key/parameters thật |
-| Ký được nhưng provider khác không verify | Signature encoding hoặc parameters khác nhau | Kiểm tra DER/raw, digest, curve, PSS/MGF |
+| NoSuchAlgorithmException | Service/algorithm/transformation missing in available providers | Check exact name, provider, JDK, and aliases |
+| NoSuchProviderException | Provider not installed or wrong provider name | Check Security.getProvider and startup configuration |
+| InvalidKeyException | Incompatible key class, key size, key usage, or token policy | Check key source, attributes, and key type support |
+| InvalidAlgorithmParameterException | Unsupported parameter spec, curve, IV, tag, or padding | Verify exact parameters and provider documentation |
+| SignatureException or BadPaddingException | Wrong key, wrong parameters, corrupted data, or incompatibility | Check key version, format, digest, MGF, and inputs |
+| ProviderException | Implementation, native library, token, or HSM error | Check provider/HSM logs, firmware, sessions, and connectivity |
+| Passes in dev, fails in production | Differing JDK, provider order, policies, or hardware | Compare against compatibility matrix |
+| Engine instantiates but operation fails | Metadata present yet actual capability missing | Test init and execution with real keys/parameters |
+| Signs cleanly yet other provider fails verify | Differing signature encoding or parameters | Check DER/raw, digest, curve, PSS/MGF |
 
-Không bắt mọi exception rồi tiếp tục bằng provider mặc định. Hãy phân loại lỗi và dừng thao tác nhạy cảm khi không đáp ứng yêu cầu bảo mật.
+Never catch all exceptions and continue using a default provider. Classify errors and halt sensitive operations when security requirements are unmet.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Liệt kê JDK vendor/version/build và hệ điều hành được hỗ trợ.
-- [ ] Ghi provider name/version và thứ tự provider trong runtime.
-- [ ] Xác định service, algorithm và transformation chính xác.
-- [ ] Kiểm thử key size, parameter spec, curve, mode, padding và tag length.
-- [ ] Kiểm thử với đúng key class, key format và nguồn key production dự kiến.
-- [ ] Chạy known-answer test cho các thuật toán cốt lõi.
-- [ ] Chạy round-trip và negative test cho Cipher/AEAD.
-- [ ] Kiểm thử ký-xác minh giữa provider hoặc giữa provider và hệ thống ngoài.
-- [ ] Kiểm thử KeyStore format và PKCS#11/HSM trên môi trường tương ứng.
-- [ ] Xác minh provider thực sự thực hiện thao tác và không fallback ngoài policy.
-- [ ] Kiểm tra FIPS/approved mode và disabled algorithm policy nếu áp dụng.
-- [ ] Kiểm thử sau khi nâng cấp JDK, provider, SDK, native library hoặc firmware.
-- [ ] Lưu compatibility matrix và report không chứa bí mật.
+- [ ] List supported JDK vendors/versions/builds and operating systems.
+- [ ] Record provider names/versions and runtime provider ordering.
+- [ ] Specify exact services, algorithms, and transformations.
+- [ ] Test key sizes, parameter specs, curves, modes, padding, and tag lengths.
+- [ ] Test with the exact key classes, key formats, and production-like key sources.
+- [ ] Run known-answer tests for core algorithms.
+- [ ] Run round-trip and negative tests for Cipher/AEAD.
+- [ ] Test sign-verify across providers or between providers and external systems.
+- [ ] Test KeyStore formats and PKCS#11/HSM in target environments.
+- [ ] Verify the right provider executes operations with no out-of-policy fallback.
+- [ ] Verify FIPS/approved mode and disabled algorithm policies where applicable.
+- [ ] Re-test after upgrading JDKs, providers, SDKs, native libraries, or firmware.
+- [ ] Store compatibility matrices and secret-free reports.
 
-Test provider compatibility phải chứng minh ứng dụng thực hiện đúng thao tác mật mã với provider, key và tham số thực tế trong từng môi trường được hỗ trợ. Kết hợp discovery, known-answer test, round-trip, negative test và interoperability giúp phát hiện khác biệt trước khi triển khai, đồng thời bảo đảm việc chọn provider không làm suy yếu ranh giới bảo vệ khóa.
+Test provider compatibility must prove the application executes cryptographic operations accurately with real providers, keys, and parameters across every supported environment. Combining discovery, known-answer tests, round-trip tests, negative tests, and interoperability checks surfaces discrepancies prior to deployment while ensuring provider selection never weakens key protection boundaries.

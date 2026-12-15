@@ -1,69 +1,69 @@
-# Không dùng refresh token để gọi resource API
+# Do Not Use Refresh Tokens to Call Resource APIs
 
-Giả sử một ứng dụng thương mại điện tử lưu hai giá trị: **access token** và **refresh token**. Khi access token hết hạn, lập trình viên thay nó bằng refresh token trong header **Authorization: Bearer** rồi gọi lại Orders API. Cách làm này **sai mục đích sử dụng token và vi phạm ranh giới tin cậy**: refresh token là credential để client xin cấp access token mới tại **Authorization Server**, không phải credential để gọi **Resource Server**.
+Suppose an e-commerce app stores two values: an **access token** and a **refresh token**. When the access token expires, a developer swaps it for the refresh token in the **Authorization: Bearer** header and calls the Orders API again. This practice **misuses token purpose and violates trust boundaries**: a refresh token is a credential for the client to request a new access token from the **Authorization Server**, not a credential to call a **Resource Server**.
 
-Lỗi này còn nguy hiểm hơn một request thất bại. Refresh token thường có giá trị duy trì quyền truy cập lâu hơn access token. Nếu gửi nó đến API nghiệp vụ, gateway, proxy và các thành phần không cần biết có thể nhận được bản sao credential dài hạn. Nếu Resource Server lại chấp nhận nhầm refresh token như access token, hệ thống có thể tạo lỗ hổng **token-type confusion/token substitution**, bỏ qua kiểm soát scope, audience và vòng đời làm mới.
+This mistake is worse than a failed request. Refresh tokens normally have longer validity to sustain access than access tokens. Sending one to business APIs means gateways, proxies, and unaware components can receive copies of a long-lived credential. If a Resource Server mistakenly accepts a refresh token as an access token, the system can suffer a **token-type confusion/token substitution** vulnerability, bypassing scope, audience, and refresh-lifecycle controls.
 
-Bài học thuộc chương **Refresh token** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung làm rõ sự khác nhau giữa access token, refresh token, JWT, opaque token và OIDC ID token; cách kiểm tra claims, audience, scope, trạng thái thu hồi, lưu trữ, cùng biện pháp giảm nguy cơ credential bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Refresh token** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It clarifies differences among access tokens, refresh tokens, JWTs, opaque tokens, and OIDC ID tokens; checking claims, audience, scope, revocation state, and storage; and measures to reduce credential theft or replay.
 
-Sau bài học, bạn sẽ biết **gửi token nào đến endpoint nào**, thiết kế client làm mới token đúng quy trình, cấu hình Resource Server chỉ nhận access token phù hợp, xử lý lỗi an toàn và kiểm thử để refresh token không bị sử dụng như chìa khóa gọi API.
+After this lesson, you will know **which token goes to which endpoint**, how to design clients that refresh tokens properly, how to configure Resource Servers to accept only appropriate access tokens, how to handle errors safely, and how to test that refresh tokens cannot be used as API keys.
 
-## 1. Quy tắc cơ bản: Hai credential, hai nơi nhận
+## 1. Fundamental rule: Two credentials, two destinations
 
-Trong OAuth 2.0, các thành phần có trách nhiệm tách biệt:
+In OAuth 2.0, components have separated responsibilities:
 
-| Thành phần | Nhận gì? | Làm gì? |
+| Component | What it receives | What it does |
 |---|---|---|
-| **Client** | Access token và có thể refresh token do Authorization Server cấp | Dùng access token gọi API; khi cần, dùng refresh token xin access token mới |
-| **Authorization Server (AS)** | Yêu cầu ủy quyền, đổi code, refresh token, credential của client theo flow | Xác minh grant/client và quyết định có phát token mới hay không |
-| **Resource Server (RS)** | **Access token** phù hợp với API đang bảo vệ | Xác minh access token và quyết định quyền trên tài nguyên |
-| **OpenID Connect client/Relying Party** | Có thể nhận **ID token** theo OIDC | Xác minh kết quả đăng nhập; không biến ID token thành access token |
+| **Client** | Access token and possibly refresh token issued by Authorization Server | Uses access token to call APIs; when needed, uses refresh token to request a new access token |
+| **Authorization Server (AS)** | Authorization requests, code exchanges, refresh tokens, client credentials per flow | Validates grant/client and decides whether to issue new tokens |
+| **Resource Server (RS)** | **Access token** intended for the protected API | Validates access token and decides permissions on resources |
+| **OpenID Connect client/Relying Party** | May receive an **ID token** per OIDC | Verifies login outcome; never turns an ID token into an access token |
 
-Nhớ cặp phân biệt quan trọng:
+Remember this key pair:
 
 ~~~text
 Client -- access token --> Resource Server / API
 Client -- refresh token --> Authorization Server / token endpoint
 ~~~
 
-Refresh token **không phải access token dự phòng**. Khi access token không còn hợp lệ, client phải làm mới qua Authorization Server hoặc thực hiện lại flow ủy quyền phù hợp, chứ không tự đổi loại credential trong request tới API.
+A refresh token is **not a backup access token**. When an access token is no longer valid, the client must refresh through the Authorization Server or restart an appropriate authorization flow, never swap credential types inside an API request.
 
-### Mục đích, định dạng và phương thức dùng không giống nhau
+### Purpose, format, and usage method are not the same thing
 
-- **Access token** nói về *mục đích*: truy cập tài nguyên được bảo vệ. Access token có thể là **JWT** hoặc **opaque token**.
-- **Refresh token** nói về *mục đích*: xin token mới từ Authorization Server. Client không cần hiểu cấu trúc nội bộ của nó; thường được xử lý như một bí mật opaque.
-- **Bearer** nói về *cách sử dụng credential*: bên giữ một bearer token có thể dùng nó trong phạm vi và thời hạn hợp lệ, nếu không có sender-constraining hoặc hạn chế bổ sung.
-- **JWT/JWS/JWE** nói về *định dạng và lớp bảo vệ*: JWT ký có thể đọc payload, còn JWE có thể mã hóa; **cấu trúc JWT không cho phép tự suy mục đích sử dụng**.
-- **OIDC ID token** là bằng chứng xác thực danh tính dành cho client, không thay access token tại Resource Server.
+- **Access token** describes *purpose*: accessing protected resources. An access token can be a **JWT** or an **opaque token**.
+- **Refresh token** describes *purpose*: requesting new tokens from the Authorization Server. Clients need not understand its internal structure; it is typically handled as an opaque secret.
+- **Bearer** describes *how a credential is used*: whoever holds a bearer token can use it within its valid scope and lifetime, absent sender-constraining or extra restrictions.
+- **JWT/JWS/JWE** describes *format and protection layer*: signed JWTs have readable payloads while JWEs encrypt them; **JWT structure does not allow inferring intended purpose**.
+- **OIDC ID token** is identity authentication evidence intended for the client, not a substitute for an access token at a Resource Server.
 
-Một refresh token tình cờ có định dạng JWT vẫn phải được dùng ở **token endpoint**. Một access token có định dạng opaque vẫn dùng ở **Resource Server**. Không quyết định token dùng ở đâu dựa trên việc chuỗi có hai dấu chấm hay nhìn giống ký tự ngẫu nhiên.
+A refresh token that happens to be formatted as a JWT must still be used only at the **token endpoint**. An opaque access token is still used at the **Resource Server**. Never decide where to send a token based on whether the string contains two dots or looks like random characters.
 
-## 2. Luồng đúng: Refresh tại Authorization Server rồi dùng access token mới
+## 2. Proper flow: Refresh at Authorization Server, then use the new access token
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant AS as Authorization Server
     participant API as Orders API / Resource Server
-    U->>C: Sử dụng ứng dụng
-    C->>AS: Flow ủy quyền phù hợp
-    AS-->>C: Access token AT1, có thể Refresh token RT1
+    U->>C: Use application
+    C->>AS: Appropriate authorization flow
+    AS-->>C: Access token AT1, possibly Refresh token RT1
     C->>API: Bearer AT1
-    API->>API: Validate AT1 + policy tài nguyên
-    API-->>C: Dữ liệu được phép
-    Note over C: AT1 hết hạn hoặc cần làm mới
+    API->>API: Validate AT1 + resource policy
+    API-->>C: Authorized data
+    Note over C: AT1 expires or needs renewal
     C->>AS: POST /token, grant_type=refresh_token, RT1
-    AS->>AS: Kiểm RT1, client, grant, scope, trạng thái
-    AS-->>C: Access token AT2 và có thể RT2
+    AS->>AS: Validate RT1, client, grant, scope, state
+    AS-->>C: Access token AT2 and possibly RT2
     C->>API: Bearer AT2
-    API->>API: Validate AT2 + policy tài nguyên
-    API-->>C: Kết quả được phép
+    API->>API: Validate AT2 + resource policy
+    API-->>C: Authorized result
 ~~~
 
-Luồng trên giả định Authorization Server **đã cấp refresh token hợp lệ** cho client. Không phải mọi flow và mọi loại client đều được cấp refresh token.
+The flow above assumes the Authorization Server **issued a valid refresh token** to the client. Not every flow and client type receives a refresh token.
 
-### Request đúng đến Resource Server
+### Proper request to a Resource Server
 
 ~~~http
 GET /orders/ord-17 HTTP/1.1
@@ -71,9 +71,9 @@ Host: orders.example.org
 Authorization: Bearer <access-token-for-orders-api>
 ~~~
 
-Resource Server chỉ chấp nhận token được thiết kế cho nó. Nếu dùng JWT access token, API xác minh chữ ký và các claims theo profile; nếu dùng opaque access token, API kiểm tra qua nguồn introspection hoặc cơ chế được cấu hình tin cậy. Sau đó API mới đánh giá scope và quyền với đơn hàng cụ thể.
+The Resource Server accepts only tokens designed for it. With JWT access tokens, the API verifies signature and claims per profile; with opaque access tokens, it checks via an introspection source or trusted configured mechanism. Only then does the API evaluate scopes and permissions on the specific order.
 
-### Request đúng đến token endpoint để làm mới
+### Proper request to the token endpoint to refresh
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -83,9 +83,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token-value>&client_id=shop-public-client
 ~~~
 
-Ví dụ chỉ minh họa **public client**. Một **confidential client** phải xác thực với token endpoint theo phương thức đã đăng ký; việc khai báo **client_id** tự nó không phải chứng cứ xác thực client. Các cơ chế như refresh token rotation hoặc sender-constraining có thể được yêu cầu tùy loại client và profile bảo mật.
+This example illustrates a **public client** only. A **confidential client** must authenticate to the token endpoint via its registered method; declaring `client_id` alone is not proof of client authentication. Mechanisms such as refresh token rotation or sender-constraining may be required depending on client type and security profile.
 
-Authorization Server kiểm tra refresh token có còn hợp lệ, có đúng client và grant không, quyền được phép có thay đổi không, có dấu hiệu reuse không, rồi mới có thể trả:
+The Authorization Server verifies that the refresh token is valid, matches the client and grant, whether permitted rights changed, and whether reuse signs exist before it may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -102,9 +102,9 @@ Pragma: no-cache
 }
 ~~~
 
-Đây là response minh họa. **Refresh token mới không nhất thiết được cấp ở mọi lần làm mới**; khi có rotation, client phải thay thế token cũ một cách an toàn. Giá trị **expires_in=900** là thời hạn access token minh họa bằng giây, không phải thời hạn chuẩn cho mọi triển khai hoặc thời hạn của refresh token.
+This is an illustrative response. **A new refresh token is not necessarily issued on every refresh**; when rotation applies, the client must safely replace the old token. `expires_in=900` is an illustrative access token lifetime in seconds, not a universal standard or the refresh token's lifetime.
 
-### Request sai cần tránh
+### Wrong request to avoid
 
 ~~~http
 GET /orders/ord-17 HTTP/1.1
@@ -112,70 +112,70 @@ Host: orders.example.org
 Authorization: Bearer <refresh-token-value>
 ~~~
 
-Resource Server đúng phải **từ chối**. Request sai còn làm lộ refresh token cho một điểm nhận không có nhu cầu giữ nó. Đừng “sửa” bằng cách cho Orders API gửi tiếp refresh token đến Authorization Server thay client; đó sẽ làm phân tán quyền giữ credential và phá thiết kế ranh giới. Nếu ứng dụng cần kiến trúc **Backend for Frontend (BFF)** thì BFF là bên được thiết kế và bảo vệ riêng để giữ token, không phải mọi API nghiệp vụ mặc nhiên trở thành token broker.
+A proper Resource Server must **reject** this. This bad request also leaks the refresh token to a recipient that has no need to hold it. Never "fix" this by having Orders API forward the refresh token to the Authorization Server on the client's behalf; that scatters credential-holding privileges and breaks boundary design. If the app needs a **Backend for Frontend (BFF)** architecture, the BFF is specifically designed and hardened to hold tokens—not every business API acting as an impromptu token broker.
 
-## 3. Vì sao gửi refresh token tới API nguy hiểm?
+## 3. Why is sending refresh tokens to APIs dangerous?
 
-### 3.1. Lộ một bí mật có khả năng xin token mới
+### 3.1. Exposing a secret capable of requesting new tokens
 
-Access token thường có hạn dùng tương đối ngắn. Refresh token có thể tồn tại lâu hơn vì mục tiêu của nó là duy trì ủy quyền giữa các lần cấp access token. Nếu kẻ tấn công lấy được refresh token, họ có thể cố đổi lấy access token mới qua Authorization Server khi credential còn hợp lệ, nếu các biện pháp client binding hoặc sender-constraining không ngăn được.
+Access tokens typically have relatively short lifetimes. Refresh tokens can live longer because their goal is maintaining authorization between access token issuances. If an attacker captures a refresh token, they can attempt to exchange it for new access tokens via the Authorization Server while valid, unless client binding or sender-constraining stops them.
 
-Gửi refresh token đến Resource Server mở rộng các nơi nhìn thấy nó:
+Sending refresh tokens to Resource Servers multiplies the places that see them:
 
-- **API gateway và reverse proxy** nhận header hoặc có thể ghi log request.
-- **APM, tracing, crash report** có thể thu thập dữ liệu HTTP nếu chưa redaction.
-- **Resource Server, middleware, các dịch vụ chuyển tiếp** có thể lưu tạm credential trong bộ nhớ hoặc telemetry.
-- **Nhân sự vận hành, hệ thống phân tích, support tools** có thể thấy bản sao do cấu hình log sai.
+- **API gateways and reverse proxies** receive headers or may log requests.
+- **APM, tracing, and crash reports** may capture HTTP payloads if unredacted.
+- **Resource Servers, middleware, and forwarding services** may buffer credentials in memory or telemetry.
+- **Operations staff, analytics systems, and support tools** may see copies due to log misconfigurations.
 
-Với refresh token, hậu quả có thể vượt một access token đã hết hạn vì credential bị lộ có thể được dùng để **duy trì** truy cập. Không nên trao bí mật đó cho mọi thành phần chỉ cần xác minh access token.
+With a refresh token, damage can outlast an expired access token because the exposed credential can be used to **sustain** access. Never hand that secret to components that only need to validate access tokens.
 
-### 3.2. Nhầm quyền cấp token với quyền truy cập tài nguyên
+### 3.2. Confusing token-issuance rights with resource-access rights
 
-Refresh token là chứng cứ để Authorization Server xem xét **cấp token mới**. Nó không tự chứng minh:
+A refresh token is evidence for the Authorization Server to consider **issuing a new token**. It does not by itself prove:
 
-- Người giữ token được đọc tất cả đơn hàng.
-- Token có audience hợp lệ cho **orders-api**.
-- Token có scope **orders:read** cần thiết.
-- Token đang đại diện cho một người dùng hiện còn membership trong tenant.
-- Resource Server được phép nhận loại credential ấy.
+- The token holder may read all orders.
+- The token has a valid audience for **`orders-api`**.
+- The token carries the necessary **`orders:read`** scope.
+- The token represents a user with current tenant membership.
+- The Resource Server is permitted to accept that credential type.
 
-Quyền làm mới và quyền thao tác tài nguyên là **hai quyết định khác nhau**. Authorization Server đánh giá refresh grant; Resource Server đánh giá access token và policy nghiệp vụ.
+The right to refresh and the right to act on resources are **two distinct decisions**. The Authorization Server evaluates refresh grants; the Resource Server evaluates access tokens and business policies.
 
-### 3.3. Token-type confusion: Nhận nhầm refresh token như access token
+### 3.3. Token-type confusion: Mistaking a refresh token for an access token
 
-Nếu Authorization Server dùng cùng hệ thống ký hoặc định dạng JWT cho nhiều loại token, một validator chỉ kiểm **chữ ký đúng + iss đúng + chưa hết hạn** có thể nhận nhầm refresh token. Đây là lỗi **token substitution**: một credential được tạo cho mục đích A bị chấp nhận trong ngữ cảnh B.
+If an Authorization Server uses the same signing infrastructure or JWT format for multiple token types, a validator checking only **valid signature + valid `iss` + unexpired** can mistakenly accept a refresh token. This is a **token substitution** flaw: a credential minted for purpose A is accepted in context B.
 
-Nguy cơ đặc biệt nghiêm trọng khi Resource Server:
+Risk is especially severe when a Resource Server:
 
-1. Chấp nhận JWT bất kỳ từ một issuer, không xác minh **token type/profile** và **audience**.
-2. Tự giải mã Base64url rồi tin claims **sub**, **roles**, **scope** chưa xác minh.
-3. Suy một chuỗi có cấu trúc hoặc claim do token tự đặt là access token hợp lệ.
-4. Cho phép JWT refresh token không có audience của API đi qua vì “cùng chữ ký”.
-5. Sử dụng chung kho khóa và validation rules cho token có mục đích khác nhau mà không có cơ chế phân biệt đáng tin.
+1. Accepts any JWT from an issuer without checking **token type/profile** and **audience**.
+2. Base64url-decodes and trusts unverified **`sub`**, **`roles`**, or **`scope`** claims.
+3. Treats a structured string or self-asserted claim as a valid access token.
+4. Lets a JWT refresh token lacking the API's audience pass because it has the "same signature."
+5. Shares key stores and validation rules across distinct token purposes without reliable differentiation.
 
-**Đúng chữ ký không đồng nghĩa đúng mục đích.** Resource Server phải áp dụng bộ quy tắc dành riêng cho **access token**, độc lập với bộ quy tắc Authorization Server dùng để kiểm refresh token.
+**A valid signature does not mean valid purpose.** Resource Servers must enforce a ruleset dedicated to **access tokens**, independent of the ruleset the Authorization Server uses to validate refresh tokens.
 
-## 4. Resource Server phải nhận diện access token đúng cách
+## 4. Resource Servers must identify access tokens properly
 
-Một API dùng OAuth Bearer access token cần xây dựng chuỗi xác minh với **trust configuration** từ phía server, không để request tự chỉ nguồn tin cậy. Các điều kiện điển hình:
+An API using OAuth Bearer access tokens must build its validation pipeline with server-side **trust configuration**, never letting the request dictate the trusted source. Typical conditions:
 
-| Điều kiện | JWT access token | Opaque access token |
+| Condition | JWT access token | Opaque access token |
 |---|---|---|
-| **Nguồn được tin** | Issuer trong allowlist, key/JWKS gắn đúng issuer | Endpoint introspection hoặc nguồn trạng thái của issuer được cấu hình |
-| **Chứng cứ hợp lệ** | Chữ ký/MAC đúng thuật toán và key được cho phép | Introspection có bảo vệ, trả token còn hoạt động |
-| **Loại token** | JWT access token đúng profile, không phải ID/refresh token | Nguồn xác minh ràng buộc handle với access token, không phải refresh token |
-| **Audience** | **aud** chứa Resource Server dự kiến, theo hợp đồng | Có bằng chứng ràng buộc token với API từ introspection hoặc cơ chế tương đương |
-| **Thời gian** | **exp**, **nbf** (nếu có), các điều kiện của profile | Trạng thái active, thời hạn và độ mới metadata theo hợp đồng |
-| **Quyền cấp** | Scope/entitlement được xác minh | Scope/entitlement từ nguồn introspection tin cậy |
-| **Quyền đối tượng** | Membership, ownership, role, trạng thái tài nguyên hiện hành | Chính các điều kiện nghiệp vụ tương tự |
+| **Trusted source** | Issuer in allowlist, keys/JWKS bound to exact issuer | Configured issuer introspection endpoint or state source |
+| **Valid proof** | Signature/MAC with allowed algorithm and key | Protected introspection reporting token still active |
+| **Token type** | Access token JWT matching profile, not ID/refresh token | Source verifies handle binding is an access token, not a refresh token |
+| **Audience** | **`aud`** contains expected Resource Server per contract | Evidence binding token to the API from introspection or equivalent |
+| **Time** | **`exp`**, **`nbf`** (if any), profile rules | Active status, lifetime, and metadata freshness per contract |
+| **Granted rights** | Verified scope/entitlements | Scope/entitlements from trusted introspection source |
+| **Object permissions** | Current membership, ownership, role, resource state | Same business conditions |
 
-Với **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, profile có các quy định về JOSE **typ** (ví dụ **at+jwt**) và claims bắt buộc như **iss, sub, aud, exp, iat, jti, client_id**. Nếu hệ thống chọn profile đó, Resource Server cần thực thi toàn bộ các điều kiện phù hợp, không chỉ so sánh chuỗi **typ**. Một JWT refresh token tự đặt **typ=at+jwt** nhưng không được ký/kiểm chứng đúng như access token cũng không trở thành access token hợp lệ.
+With **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, the profile specifies JOSE **`typ`** (such as **`at+jwt`**) and required claims including **`iss, sub, aud, exp, iat, jti, client_id`**. If a system adopts that profile, the Resource Server must enforce all appropriate checks—not just compare the **`typ`** string. A JWT refresh token declaring **`typ=at+jwt`** without being properly signed/validated as an access token never becomes a valid access token.
 
-Với **opaque token**, việc chuỗi “không đọc được” không cung cấp bằng chứng nó là access token. API phải dựa trên nguồn đáng tin xác nhận **đúng loại và ngữ cảnh**.
+With **opaque tokens**, the fact that a string is "unreadable" provides no proof it is an access token. The API must rely on a trusted source confirming **exact type and context**.
 
-### Introspection active=true chưa đủ
+### Introspection `active=true` is not enough
 
-Ví dụ Resource Server nhận:
+Suppose a Resource Server receives:
 
 ~~~json
 {
@@ -188,37 +188,37 @@ Ví dụ Resource Server nhận:
 }
 ~~~
 
-Đây là metadata minh họa từ **OAuth 2.0 Token Introspection (RFC 7662)**. **active** là trường cốt lõi; các trường khác tùy chính sách của Authorization Server. Resource Server phải có **hợp đồng xác minh** để biết đây là **access token có hiệu lực cho API này**. Không coi **active=true** là quyền truy cập nếu endpoint introspection cũng có thể xác nhận trạng thái của **refresh token** mà không phân biệt rõ loại.
+This is illustrative metadata from **OAuth 2.0 Token Introspection (RFC 7662)**. **`active`** is the core field; other fields depend on Authorization Server policy. The Resource Server needs a **validation contract** to know this is a **valid access token for this API**. Never treat **`active=true`** as permission to proceed if the introspection endpoint can also report **`active=true`** for **refresh tokens** without clearly distinguishing token type.
 
-Tham số **token_type_hint=access_token** trong request introspection chỉ là **gợi ý** giúp server tìm kiếm; caller tự điền giá trị này không chứng minh token là access token. Tương tự, một trường **token_type=Bearer** thể hiện kiểu sử dụng bearer theo hợp đồng, **không thay thế mọi kiểm tra mục đích/access-token profile**.
+The **`token_type_hint=access_token`** parameter in an introspection request is only a **lookup hint** for the server; a caller supplying that value does not prove the token is an access token. Similarly, a **`token_type=Bearer`** field indicates bearer usage style per contract, **not a substitute for purpose/access-token profile validation**.
 
-Nếu introspection không cung cấp đủ thông tin để phân biệt token loại nào hoặc chứng minh audience, Resource Server phải dùng cơ chế ràng buộc an toàn đã thống nhất với issuer, hoặc **từ chối**. Không mặc định cho phép chỉ vì kết quả HTTP là **200 OK** hoặc **active=true**.
+If introspection lacks sufficient information to distinguish token type or prove audience, the Resource Server must use an agreed-upon safe binding mechanism with the issuer, or **reject**. Never default to allowing simply because HTTP status was **200 OK** or **`active=true`**.
 
-### Issuer và audience là ranh giới khác nhau
+### Issuer and audience are distinct boundaries
 
-Một issuer có thể phát hành token cho nhiều API. Access token đúng issuer nhưng có **aud=payments-api** không dùng cho **orders-api**. Refresh token không tự thừa hưởng “audience của mọi API” chỉ vì được tạo từ cùng một grant. **Scope** cũng không thay audience: **orders:read** không chứng minh token được cấp cho Orders API nếu không có ràng buộc người nhận hợp lệ.
+One issuer can mint tokens for multiple APIs. An access token from the right issuer with **`aud=payments-api`** is unusable at **`orders-api`**. Refresh tokens do not automatically inherit "audience for every API" merely from sharing a grant. **Scope** does not replace audience either: **`orders:read`** does not prove a token was issued for the Orders API without valid recipient binding.
 
-## 5. Quy trình bảo vệ API khỏi refresh token
+## 5. Workflow protecting APIs from refresh tokens
 
 ~~~mermaid
 flowchart TD
-    A["Resource Server nhận Bearer token"] --> B{"Có credential đúng cú pháp?"}
-    B -->|Không| X["401: không có access token hợp lệ"]
-    B -->|Có| C["Validator được cấu hình chỉ nhận access token"]
-    C --> D{"Nguồn/chữ ký hoặc introspection đáng tin?"}
-    D -->|Không| X
-    D -->|Có| E{"Đúng loại token/profile access token?"}
-    E -->|Không: refresh/ID token| X
-    E -->|Có| F{"Issuer, audience, thời gian và trạng thái đạt?"}
-    F -->|Không| X
-    F -->|Có| G{"Scope đủ cho endpoint?"}
-    G -->|Không| Y["403: thiếu quyền được cấp"]
-    G -->|Có| H{"Quyền trên đối tượng/tenant đạt?"}
-    H -->|Không| Y
-    H -->|Có| I["Cho phép thao tác được yêu cầu"]
+    A["Resource Server receives Bearer token"] --> B{"Syntactically valid credential?"}
+    B -->|No| X["401: no valid access token"]
+    B -->|Yes| C["Validator configured to accept access tokens only"]
+    C --> D{"Trusted source/signature or introspection?"}
+    D -->|No| X
+    D -->|Yes| E{"Right access token type/profile?"}
+    E -->|No: refresh/ID token| X
+    E -->|Yes| F{"Issuer, audience, time, and status pass?"}
+    F -->|No| X
+    F -->|Yes| G{"Scope sufficient for endpoint?"}
+    G -->|No| Y["403: missing granted permission"]
+    G -->|Yes| H{"Object/tenant permissions pass?"}
+    H -->|No| Y
+    H -->|Yes| I["Permit requested operation"]
 ~~~
 
-Pseudocode kiểm tra tại Orders API:
+Validation pseudocode at Orders API:
 
 ~~~text
 getOrder(request):
@@ -226,7 +226,7 @@ getOrder(request):
     if token missing:
         return 401
 
-    # Cấu hình này phải đến từ phía server, không từ token/request.
+    # This configuration must come from the server side, never from token/request.
     validation = trustedAccessTokenValidator.validate(
         token,
         trustedIssuer = "https://auth.example.org",
@@ -251,23 +251,23 @@ getOrder(request):
     return 200, allowedOrderFields(order)
 ~~~
 
-Đây là **pseudocode thiết kế**, không phải thư viện bảo mật có thể dùng trực tiếp. Với JWT, validator phải xác minh chữ ký, issuer, audience, thời gian, header/profile, thuật toán và trust/key state; với opaque token, validator phải dùng introspection an toàn và cơ chế phân biệt loại token. Không chỉ đọc claim **token_kind** do client khai rồi cho phép.
+This is **design pseudocode**, not a ready-to-use security library. For JWTs, the validator must check signature, issuer, audience, timestamps, header/profile, algorithm, and trust/key state; for opaque tokens, it must use secure introspection and a token-type distinction mechanism. Never merely read a client-asserted **`token_kind`** claim and permit.
 
-Các bước quan trọng khi triển khai:
+Key implementation steps:
 
-1. **Phân biệt token tại điểm vào:** API không chấp nhận refresh token, ID token, authorization code hay client secret như bearer access token.
-2. **Gắn keys và issuer:** JWT phải được xác minh với key của nguồn đã tin; không tự tải key theo URL do token cung cấp.
-3. **Kiểm audience:** API nhận token dành cho chính nó, không nhận token của API khác.
-4. **Kiểm quyền tối thiểu:** scope đúng hành động, rồi policy theo tài nguyên/tenant.
-5. **Fail closed:** khi verifier không thể xác minh token, không tự chuyển sang nhánh decode-only hoặc mặc định cho phép.
+1. **Separate tokens at ingress:** APIs accept no refresh tokens, ID tokens, authorization codes, or client secrets as bearer access tokens.
+2. **Pin keys and issuers:** JWTs must be verified with keys from a trusted source; never fetch keys from a URL inside the token.
+3. **Check audience:** APIs accept tokens meant for themselves, never tokens for other APIs.
+4. **Check least privilege:** exact scope for the action, then resource/tenant policies.
+5. **Fail closed:** when the verifier cannot verify a token, never fall back to decode-only or default-allow.
 
-Không phải mọi hệ thống có thể phân biệt access/refresh token chỉ bằng một claim công khai. Kiến trúc đúng cần phối hợp **Authorization Server và Resource Server** để có profile riêng, token namespace/format phù hợp, hoặc introspection contract không thể khiến refresh token được diễn giải thành access token.
+Not every system can separate access/refresh tokens via a single public claim. Proper architecture coordinates the **Authorization Server and Resource Server** to enforce distinct profiles, appropriate token namespaces/formats, or introspection contracts that prevent refresh tokens from being interpreted as access tokens.
 
-## 6. Tránh lỗi khi cả access token và refresh token đều là JWT
+## 6. Avoiding pitfalls when both access and refresh tokens are JWTs
 
-Một hệ thống có thể ký access token và refresh token bằng những khóa, issuer hoặc cơ chế chung. Cùng kiểu chữ ký không làm hai token được phép hoán đổi.
+A system might sign access tokens and refresh tokens using shared keys, issuers, or mechanisms. Sharing a signature style does not make two tokens interchangeable.
 
-Ví dụ giả định (payload chỉ để học):
+Hypothetical example (learning-only payload):
 
 ~~~json
 {
@@ -279,63 +279,63 @@ Ví dụ giả định (payload chỉ để học):
 }
 ~~~
 
-Claim **purpose** ở đây là **trường tùy biến để minh họa**, không phải claim tiêu chuẩn tự bảo đảm phân biệt refresh token. Nếu Orders API chỉ kiểm chữ ký và **sub** rồi bỏ qua purpose/audience/token profile, refresh token có thể bị chấp nhận nhầm. Nếu attacker có khả năng sửa token nhưng không thể tạo chữ ký hợp lệ thì chữ ký vẫn chống sửa; nhưng **một refresh token hợp lệ do chính issuer tạo** sẽ nguy hiểm nếu validator sai mục đích.
+The **`purpose`** claim here is a **custom illustrative field**, not a standard claim automatically guaranteeing refresh token separation. If Orders API verifies only signature and **`sub`** while ignoring purpose/audience/token profile, a refresh token can pass by mistake. Signatures still prevent tampering when attackers cannot forge signatures; however, **a valid refresh token genuinely signed by the issuer itself** is dangerous against a purpose-blind validator.
 
-**Cách phòng tránh**:
+**Mitigations**:
 
-- Dùng **access-token validator** chỉ chấp nhận cấu trúc, claims, header và audience phù hợp profile API. Với JWT access token chuẩn hóa theo RFC 9068, xác minh cả **typ** và required claims.
-- Giữ **refresh token validation** trong Authorization Server/token endpoint, với trạng thái, client binding, thời hạn, rotation và revocation riêng.
-- Tránh chia sẻ một validator tổng quát giữa ID token, access token và refresh token mà thiếu các quy tắc loại trừ chéo.
-- Nếu dùng token có chung issuer/key, cần quy tắc **mutually exclusive** đủ mạnh giữa các loại token, kèm negative tests: mỗi loại bị từ chối tại nơi nhận của loại kia.
-- Không cho API tự xác minh “refresh token JWT” rồi tạo access token mới. **Phát token là quyền của Authorization Server** và phải đi qua flow/kiểm soát của nó.
+- Use an **access-token validator** accepting only structures, claims, headers, and audiences matching the API profile. For RFC 9068 standardized JWT access tokens, verify both **`typ`** and required claims.
+- Keep **refresh token validation** inside the Authorization Server/token endpoint with dedicated state, client binding, lifetimes, rotation, and revocation.
+- Avoid sharing one generic validator across ID tokens, access tokens, and refresh tokens without strict cross-exclusion rules.
+- If tokens share an issuer/key, enforce strong **mutually exclusive** rules across token types with negative tests: every type is rejected at the other type's endpoints.
+- Never let an API verify a "refresh token JWT" itself and mint a new access token. **Token issuance belongs exclusively to the Authorization Server** and must go through its flows/controls.
 
-### Không chỉ dựa vào chuỗi typ hoặc purpose
+### Do not rely solely on `typ` or `purpose` strings
 
-Một header **typ=at+jwt** từ token chưa xác minh cũng là dữ liệu chưa đáng tin cho đến khi mật mã được kiểm. Sau xác minh, nó vẫn phải khớp profile và audience. Tương tự, claim tùy biến **purpose=access** không thay thế audience, signature verification hoặc chính sách của Authorization Server. **Phân biệt loại token phải được thực thi bằng hợp đồng hoàn chỉnh**, không một phép so chuỗi lẻ.
+A **`typ=at+jwt`** header from an unverified token is untrusted data until cryptographically verified. Post-verification, it must still match profile and audience. Likewise, a custom **`purpose=access`** claim does not replace audience, signature verification, or Authorization Server policies. **Token-type separation must be enforced by a complete contract**, not a standalone string check.
 
-## 7. Refresh token bị gửi nhầm: API và client nên làm gì?
+## 7. Refresh token sent by mistake: what should APIs and clients do?
 
-Nếu client lỡ đưa refresh token tới Resource Server, mục tiêu là **ngăn sử dụng token sai mục đích và giảm hậu quả lộ credential**.
+If a client accidentally sends a refresh token to a Resource Server, the goal is to **prevent misuse and minimize credential exposure impact**.
 
 ### 7.1. Resource Server
 
-Resource Server nên:
+The Resource Server should:
 
-- **Từ chối** yêu cầu vì không có access token hợp lệ, thường bằng **401 Unauthorized** theo quy tắc Bearer token áp dụng.
-- **Không** gọi endpoint refresh thay client và không trả về access token mới thay cho Authorization Server.
-- **Không** đưa nguyên refresh token vào response, log, tracing, exception, analytics hoặc thông báo gửi support.
-- Ghi mã lỗi an toàn như **WRONG_TOKEN_TYPE** (khi hệ thống có thể xác định chính xác), request ID và dữ liệu quan sát tối thiểu; không cần ghi credential thật.
-- Cân nhắc cơ chế phát hiện sự kiện credential có giá trị cao bị gửi sai đích để đội vận hành đánh giá rủi ro rò rỉ, tránh công bố thông tin chi tiết cho caller.
+- **Reject** the request for lacking a valid access token, typically with **401 Unauthorized** per applicable Bearer token rules.
+- **Never** call the refresh endpoint on the client's behalf and never return new access tokens in place of the Authorization Server.
+- **Never** include the raw refresh token in responses, logs, tracing, exceptions, analytics, or support alerts.
+- Log a safe error code such as **`WRONG_TOKEN_TYPE`** (when determinable safely), request ID, and minimal telemetry; never log actual credentials.
+- Consider detecting high-value credentials sent to wrong destinations so ops can assess leak risk, without exposing internal details to the caller.
 
-Ví dụ một Bearer challenge dành cho token không chấp nhận được:
+Example Bearer challenge for an unacceptable token:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 ~~~
 
-HTTP 401 là phản hồi thường gặp khi credential không hợp lệ với API; API cần tuân thủ cách sử dụng **WWW-Authenticate** theo RFC 6750. Nếu mạng/JWKS/introspection không thể xác minh do sự cố hệ thống, có thể dùng lỗi **503** hoặc từ chối theo chính sách; nhưng **không tự chấp nhận token** chỉ vì dịch vụ xác minh lỗi.
+HTTP 401 is a standard response when credentials are invalid for an API; APIs must follow **`WWW-Authenticate`** usage per RFC 6750. If network/JWKS/introspection outages block verification, return **503** or reject per policy—never **accept tokens** just because verification failed.
 
 ### 7.2. Client
 
-Client cần sửa luồng xử lý:
+The client must fix its handling flow:
 
-1. Lưu rõ **accessToken** và **refreshToken** ở hai vị trí logic khác nhau; API client chỉ đọc accessToken.
-2. Khi access token hết hạn, gọi **token endpoint** bằng refresh token theo grant được cấp.
-3. Chỉ khi refresh thành công mới thay access token trong các request API.
-4. Nếu Authorization Server trả refresh token mới do **rotation**, lưu thay thế một cách an toàn và ngừng dùng token cũ.
-5. Nếu refresh thất bại vì token bị thu hồi/hết hạn, xóa credential không hợp lệ và chuyển sang flow đăng nhập/ủy quyền phù hợp.
-6. Không retry vô hạn request API bằng refresh token và không tự tăng scope/audience khi làm mới.
+1. Store **`accessToken`** and **`refreshToken`** in two distinct logical slots; the API client reads only `accessToken`.
+2. When the access token expires, call the **token endpoint** with the refresh token per granted authorization.
+3. Only after refresh succeeds should API requests swap to the new access token.
+4. If the Authorization Server returns a new refresh token due to **rotation**, store the replacement securely and stop using the old token.
+5. If refresh fails due to revocation/expiration, delete invalid credentials and switch to an appropriate login/authorization flow.
+6. Never infinitely retry API requests with a refresh token and never escalate scope/audience when refreshing.
 
-Nếu nghi refresh token đã bị sao chép vào log hoặc gửi tới endpoint ngoài kiểm soát, cần xem là **sự cố có thể lộ credential**, đánh giá phạm vi phát tán và dùng quy trình thu hồi/đăng nhập lại khi cần. Không đủ để chỉ thay một dòng code rồi giữ nguyên token có khả năng bị lộ.
+If a refresh token may have entered logs or been sent to an untrusted endpoint, treat it as a **potential credential leak**, assess exposure scope, and revoke/re-login when needed. Fixing one line of code while keeping a potentially exposed token alive is not enough.
 
-## 8. Luồng client an toàn: Refresh có kiểm soát
+## 8. Safe client flow: Controlled refresh
 
-Client có thể làm mới token **trước khi access token hết hạn** hoặc khi API trả lỗi access token không hợp lệ, tùy cơ chế. Phải phân biệt lỗi **401** do không có access token hợp lệ với lỗi **403** do token hợp lệ nhưng không đủ quyền.
+Clients can refresh **before access token expiration** or when an API rejects an invalid access token, depending on mechanism. Distinguish **401** due to missing/invalid access token from **403** due to valid token lacking permissions.
 
-### 8.1. Tránh dùng refresh token như phương án fallback trong interceptor
+### 8.1. Avoid using refresh tokens as a fallback inside interceptors
 
-Sai:
+Wrong:
 
 ~~~text
 onApi401(request):
@@ -343,7 +343,7 @@ onApi401(request):
     retry(request)
 ~~~
 
-Đúng về mặt luồng trách nhiệm:
+Proper separation of responsibilities:
 
 ~~~text
 onApi401(request):
@@ -361,214 +361,214 @@ onApi401(request):
     retryOriginalApiRequestAtMostOnceWith(tokens.accessToken)
 ~~~
 
-Mã là **pseudocode**, không phải khuyến nghị retry tự động mọi request. Ví dụ thanh toán hoặc hoàn tiền có side effect phải xử lý **idempotency và trạng thái server** trước khi retry; nếu không, việc refresh thành công có thể dẫn đến giao dịch bị thực hiện nhiều lần.
+This is **pseudocode**, not a recommendation to automatically retry every request. Operations with side effects like payments or refunds must verify **idempotency and server state** before retrying; otherwise a successful refresh could trigger duplicate transactions.
 
-### 8.2. Nhiều request cùng hết hạn access token
+### 8.2. Multiple requests hitting access token expiration together
 
-Giả sử trình duyệt có ba request API đồng thời phát hiện access token đã hết hạn. Nếu mỗi request đều gửi cùng **RT1** để refresh trong khi Authorization Server dùng **refresh token rotation**, một request có thể thành công, còn hai request khác bị xem là reuse. Điều này có thể dẫn đến thu hồi cả token family theo chính sách.
+Suppose a browser has three concurrent API requests detecting an expired access token. If each sends the same **RT1** to refresh while the Authorization Server uses **refresh token rotation**, one request can succeed while the other two look like reuse. That can trigger revocation of the entire token family per policy.
 
-**Single-flight refresh** nghĩa là các request cùng chờ **một tác vụ refresh**, rồi dùng cùng access token mới. Nếu có nhiều tab, nhiều worker hoặc nhiều phiên xử lý backend, cần thêm cơ chế đồng bộ phù hợp. Không giải quyết bằng cách cho refresh token cũ được sử dụng vô hạn.
+**Single-flight refresh** means requests wait on **one refresh task**, then all use the new access token. Across tabs, workers, or multi-instance backends, add appropriate synchronization. Never solve this by letting old refresh tokens remain infinitely reusable.
 
-### 8.3. Không làm mới token khi thiếu quyền
+### 8.3. Do not refresh tokens when lacking permissions
 
-| Phản hồi | Ý nghĩa thường gặp | Hành vi phù hợp |
+| Response | Common meaning | Appropriate behavior |
 |---|---|---|
-| **401 invalid_token** do access token hết hạn | Chưa có access token hợp lệ | Có thể refresh qua Authorization Server nếu được phép, sau đó retry có kiểm soát |
-| **403 insufficient_scope** | Access token hợp lệ nhưng thiếu scope | Không refresh lặp vô hạn để tìm quyền chưa được cấp; xử lý thiếu quyền/ủy quyền lại theo flow |
-| **403** do role, tenant, ownership | Phân quyền nghiệp vụ từ chối | Không đổi refresh token thành access token rồi mong có quyền |
-| **invalid_grant** từ token endpoint | Refresh token/grant không được chấp nhận | Ngừng dùng credential, yêu cầu xác thực/ủy quyền lại khi thích hợp |
-| Token endpoint tạm lỗi mạng | Chưa biết refresh đã được xử lý chưa | Retry có kiểm soát; nếu rotation đã xảy ra, gửi lại RT cũ có thể bị đánh dấu reuse |
+| **401 invalid_token** from expired access token | No valid access token | May refresh via Authorization Server if permitted, then controlled retry |
+| **403 insufficient_scope** | Access token is valid yet lacks scope | Do not loop refreshes looking for ungranted rights; handle missing permissions / re-authorize via flow |
+| **403** from role, tenant, ownership | Business authorization denied | Do not exchange refresh token for access token expecting new permissions |
+| **`invalid_grant`** from token endpoint | Refresh token/grant rejected | Stop using credential; prompt re-authentication/re-authorization as needed |
+| Transient token endpoint network error | Unknown whether refresh processed | Controlled retry; if rotation already occurred, resending old RT may trigger reuse detection |
 
-Không phải mọi lỗi 401 nhất thiết có thể sửa bằng refresh (ví dụ sai audience/issuer, token bị thu hồi hoặc client dùng sai loại token). Cần tránh vòng lặp vô hạn và có giới hạn retry rõ.
+Not every 401 is fixable by refreshing (e.g., wrong audience/issuer, revoked token, or client sending wrong token type). Avoid infinite loops and enforce clear retry caps.
 
-## 9. Token rotation, thu hồi và cửa sổ rủi ro
+## 9. Token rotation, revocation, and risk windows
 
-Refresh token có thể được cấp cùng **rotation**: RT1 được dùng một lần để nhận AT2 và RT2, rồi RT1 bị vô hiệu hóa. Nếu RT1 được dùng lại, Authorization Server có thể phát hiện dấu hiệu bị sao chép.
+Refresh tokens may be issued with **rotation**: RT1 is used once to receive AT2 and RT2, then RT1 is invalidated. If RT1 is reused, the Authorization Server can detect suspected duplication.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant API as Orders API
-    C->>AS: Refresh RT1 hợp lệ
-    AS->>AS: Kiểm client/grant và tiêu thụ RT1
+    C->>AS: Valid refresh RT1
+    AS->>AS: Check client/grant and consume RT1
     AS-->>C: AT2 + RT2
     C->>API: Bearer AT2
-    API-->>C: Kết quả theo quyền
-    C->>AS: RT1 cũ bị dùng lại
-    AS->>AS: Phát hiện reuse, áp dụng chính sách
-    AS-->>C: Từ chối và có thể thu hồi token family
+    API-->>C: Result per permissions
+    C->>AS: Old RT1 reused
+    AS->>AS: Detect reuse, apply policy
+    AS-->>C: Reject and potentially revoke token family
 ~~~
 
-Rotation và kiểm soát đồng thời cần được thiết kế **atomic**, tránh RT1 tạo ra nhiều nhánh refresh token hợp lệ. Sự kiện reuse không mặc nhiên cho biết bên nào là client hợp pháp và bên nào là kẻ tấn công. AS cần có chính sách phát hiện, thu hồi family, cảnh báo và yêu cầu đăng nhập lại khi thích hợp.
+Rotation and concurrency control must be **atomic**, preventing RT1 from spawning multiple valid refresh token branches. A reuse event does not inherently tell which side is the legitimate client and which is the attacker. The AS needs policies for detection, family revocation, alerting, and forcing re-login when appropriate.
 
-### Thu hồi refresh token không tự vô hiệu hóa mọi access token đã cấp
+### Revoking a refresh token does not invalidate all issued access tokens
 
-Giả sử AS vô hiệu hóa RT2 lúc 10:05 nhưng JWT access token AT2 đã phát hành còn hạn tới 10:15. Nếu Resource Server chỉ kiểm chữ ký và thời hạn, AT2 có thể vẫn được chấp nhận tới lúc hết hạn. Nếu API còn sử dụng **opaque access token** qua introspection, có thể biết trạng thái token mới hơn, nhưng cache introspection vẫn tạo độ trễ.
+Suppose the AS invalidates RT2 at 10:05 while already-issued JWT access token AT2 expires at 10:15. If the Resource Server validates only signature and expiration, AT2 may still be accepted until expiration. If the API uses **opaque access tokens** via introspection, it can see fresher state, though introspection caches still introduce latency.
 
-Vì vậy cần phân biệt:
+Therefore distinguish:
 
-- **Thu hồi refresh token**: ngăn khả năng xin access token mới.
-- **Thu hồi access token**: ngăn credential đã cấp tiếp tục dùng ở Resource Server, theo kiến trúc introspection/denylist/epoch hoặc phương án tương đương.
-- **Thu hồi key/issuer**: ngừng tin nguồn phát hành khi khóa ký hoặc Authorization Server bị xâm phạm.
+- **Revoking refresh tokens**: stops the ability to obtain new access tokens.
+- **Revoking access tokens**: stops issued credentials from working at Resource Servers, via introspection/denylist/epoch or equivalent architecture.
+- **Revoking keys/issuers**: stops trusting the issuing source when signing keys or the Authorization Server are compromised.
 
-Chỉ “đăng xuất ở UI” hoặc xóa token khỏi một tab trình duyệt không đảm bảo bản sao credential bị lộ ngoài hệ thống không còn dùng được. Khi cần thu hồi, hãy gọi cơ chế do Authorization Server cung cấp, ví dụ **OAuth 2.0 Token Revocation (RFC 7009)** theo quyền và flow cho phép, và xử lý các access token còn hiệu lực theo chính sách hệ thống.
+Simply "logging out in the UI" or clearing tokens from one browser tab does not ensure copies leaked outside the system stop working. When revocation is needed, invoke the AS's mechanism—such as **OAuth 2.0 Token Revocation (RFC 7009)** per permitted authorization/flow—and manage still-valid access tokens per system policy.
 
-## 10. Bảo vệ refresh token để không xuất hiện ở Resource Server
+## 10. Protecting refresh tokens so they never appear at Resource Servers
 
-Một thiết kế tốt hạn chế số thành phần **có thể chạm vào refresh token**:
+A good design minimizes how many components **can ever touch refresh tokens**:
 
-| Nơi lưu/luồng | Chiến lược giảm rủi ro | Điều cần hiểu |
+| Storage/flow | Risk-reduction strategy | Key understanding |
 |---|---|---|
-| **Backend/confidential client** | Giữ RT ở server, secret manager/kho dữ liệu có phân quyền, mã hóa và log redaction phù hợp | Bản sao trong backup, tracing, lỗi vận hành vẫn phải bảo vệ |
-| **Web app với BFF** | BFF giữ RT; browser chủ yếu giữ session cookie được bảo vệ | Cookie **HttpOnly; Secure; SameSite** hỗ trợ giảm lộ RT cho JS, nhưng vẫn cần phòng XSS/CSRF |
-| **SPA/public client** | Hạn chế token JS-accessible, bảo vệ chống XSS, rotation hoặc sender-constraining theo profile | localStorage dài hạn có thể làm tăng hậu quả khi script độc hại chạy |
-| **Native/mobile** | Keychain/Keystore hoặc secure storage phù hợp, bảo vệ redirect flow và backup | Thiết bị bị xâm nhập vẫn là rủi ro |
-| **Authorization Server** | RT dạng tham chiếu có entropy cao, trạng thái/rotation/revoke, kiểm client binding | Có thể lưu token handle dạng dẫn xuất một chiều khi kiến trúc cho phép |
-| **Resource Server** | Chỉ nhận access token, không lưu/cấp/chuyển tiếp refresh token | Chặn log raw Authorization và xử lý credential gửi sai đích |
+| **Backend/confidential client** | Keep RT server-side, access-controlled secret manager/store, encryption, and log redaction | Copies in backups, tracing, and operational errors still need protection |
+| **Web app with BFF** | BFF holds RT; browser mostly holds a protected session cookie | **`HttpOnly; Secure; SameSite`** cookies help keep RT out of JS, yet XSS/CSRF defenses remain necessary |
+| **SPA/public client** | Limit JS-accessible tokens, prevent XSS, rotation or sender-constraining per profile | Long-lived localStorage raises impact when malicious scripts run |
+| **Native/mobile** | Keychain/Keystore or appropriate secure storage, protect redirect flows and backups | Compromised devices remain a risk |
+| **Authorization Server** | High-entropy reference RT, state/rotation/revocation, check client binding | Can store one-way derived token handles if architecture permits |
+| **Resource Server** | Accept access tokens only; never store/issue/forward refresh tokens | Prevent logging raw Authorization headers and handle misrouted credentials |
 
-**Không đưa refresh token vào payload JWT access token hoặc ID token.** JWT ký thông thường **đọc được payload** bằng Base64url-decoding, nên mọi thành phần có access token sẽ dễ lấy được refresh token bị nhúng. Kể cả nếu mã hóa bằng JWE, việc trộn hai credential với những nơi nhận khác nhau vẫn làm tăng rủi ro và phức tạp hóa vòng đời.
+**Never place refresh tokens inside JWT access token or ID token payloads.** Standard signed JWTs have **Base64url-decodable payloads**, so every component seeing the access token can extract an embedded refresh token. Even when encrypted with JWE, mixing two credentials with different intended recipients raises risk and complicates lifecycles.
 
-### Các vị trí thường vô tình làm rò token
+### Places where tokens accidentally leak
 
-- Header Authorization được đưa nguyên vào access log của reverse proxy.
-- HTTP tracing hoặc APM ghi lại request body của token endpoint.
-- Error handler gửi toàn bộ request khi báo lỗi cho hệ thống giám sát.
-- Công cụ hỗ trợ khách hàng yêu cầu người dùng dán token thật để debug.
-- Client đưa token vào URL query string, history hoặc analytics.
-- API client library tái sử dụng một biến **token** chung cho cả access/refresh và gắn nhầm vào mọi request.
+- Authorization headers logged verbatim in reverse proxy access logs.
+- HTTP tracing or APM capturing token endpoint request bodies.
+- Error handlers shipping full requests to monitoring tools.
+- Customer support tools asking users to paste real tokens for debugging.
+- Clients putting tokens into URL query strings, history, or analytics.
+- API client libraries reusing a single generic **`token`** variable for both access/refresh and attaching it blindly to every request.
 
-Nên có **kiểm thử và cấu hình redaction** để ngăn mọi credential xuất hiện trong log, không chỉ mã hóa phương tiện lưu log. Nếu cần audit, ghi request ID, client ID phù hợp, mã lỗi và policy version mà **không thể tái sử dụng các giá trị đó làm credential**.
+Include **tests and redaction rules** to stop credentials from entering logs—not merely encrypting log storage. For audits, log request ID, appropriate client ID, error code, and policy version that **cannot be replayed as credentials**.
 
-## 11. Khi API gọi API khác, refresh token cũng không phải lời giải
+## 11. When one API calls another API, a refresh token is not the answer either
 
-Giả sử client gọi Orders API bằng access token có **aud=orders-api**, sau đó Orders API cần lấy thông tin thanh toán từ Payments API.
+Suppose a client calls Orders API with an access token having **`aud=orders-api`**, and Orders API then needs payment info from Payments API.
 
-Không nên:
+Avoid:
 
-- Dùng refresh token của client làm **Bearer** cho Payments API.
-- Chuyển nguyên access token dành cho orders-api sang Payments API rồi bỏ qua audience.
-- Cho mọi Resource Server giữ refresh token để tự phát hành token phục vụ gọi dịch vụ khác.
+- Using the client's refresh token as **`Bearer`** for Payments API.
+- Forwarding the `orders-api` access token directly to Payments API and skipping audience checks.
+- Letting every Resource Server hold refresh tokens to mint tokens for calling downstream services.
 
-Có thể chọn một trong các phương án theo chính sách:
+Choose an appropriate policy-backed option:
 
-1. **Client Credentials / service identity:** Orders API lấy access token dành cho Payments API theo quyền của chính dịch vụ, nếu công việc không yêu cầu đại diện người dùng.
-2. **Delegation hoặc OAuth 2.0 Token Exchange (RFC 8693):** khi cần hành động thay mặt người dùng và hạ tầng hỗ trợ, đổi chứng cứ ủy quyền theo chính sách để nhận **access token mới có audience=payments-api** và scope giới hạn.
-3. **BFF/token broker được thiết kế rõ:** chỉ thành phần được ủy quyền giữ refresh token và tương tác với Authorization Server; các Resource Server nghiệp vụ vẫn không tự nhận refresh token làm API credential.
+1. **Client Credentials / service identity:** Orders API acquires an access token for Payments API using its own service identity, if the task does not require acting on behalf of the user.
+2. **Delegation or OAuth 2.0 Token Exchange (RFC 8693):** when acting on the user's behalf is required and infrastructure supports it, exchange verified authorization evidence per policy for a **new access token with `audience=payments-api`** and bounded scope.
+3. **Explicitly designed BFF/token broker:** only an authorized component holds refresh tokens and interacts with the Authorization Server; business Resource Servers never accept refresh tokens as API credentials.
 
-**Token Exchange không giống refresh grant.** Token Exchange xử lý việc nhận token phù hợp audience/chủ thể/actor theo ủy quyền được kiểm tra; refresh grant duy trì một grant để xin access token mới. Không được chuyển một token bất kỳ giữa các dịch vụ rồi tự đổi tên nó thành access token.
+**Token Exchange is not the same as the refresh grant.** Token Exchange obtains tokens scoped to an intended audience/subject/actor per validated authorization; the refresh grant sustains an existing grant to issue new access tokens. Never pass an arbitrary token across services and rename it an access token.
 
-## 12. Ví dụ toàn bộ: Ứng dụng mua sắm và Orders API
+## 12. End-to-end example: Shopping app and Orders API
 
-Giả sử hệ thống có:
+Suppose the system has:
 
-- Authorization Server: **https://auth.example.org**.
-- Client ứng dụng web: **shop-web**.
-- Resource Server: **orders-api**.
-- Access token AT1 có audience **orders-api**, scope **orders:read**, sống 15 phút theo ví dụ.
-- Refresh token RT1 chỉ được lưu tại thành phần client/BFF đủ quyền, do AS phát hành khi chính sách cho phép.
+- Authorization Server: **`https://auth.example.org`**.
+- Web app client: **`shop-web`**.
+- Resource Server: **`orders-api`**.
+- Access token AT1 with audience **`orders-api`**, scope **`orders:read`**, illustrative 15-minute lifetime.
+- Refresh token RT1 stored strictly in an authorized client/BFF component, issued by the AS when policy permits.
 
-| Mốc giả định | Sự kiện | Cách xử lý đúng |
+| Illustrative time | Event | Proper handling |
 |---|---|---|
-| 09:00 | AS phát AT1 và RT1 | Lưu riêng hai credential, không đưa RT1 vào API client |
-| 09:06 | Client xem đơn hàng | Gửi **AT1** đến Orders API; API kiểm issuer, audience, scope và quyền |
-| 09:16 | AT1 hết hạn | Client gửi **RT1** đến token endpoint của AS |
-| 09:16 | AS xác minh và rotation | Trả **AT2** và **RT2**; RT1 không còn dùng |
-| 09:17 | Client tiếp tục xem đơn hàng | Gửi **AT2** đến Orders API, không bao giờ gửi RT2 |
-| 09:30 | Quản trị viên thu hồi grant | AS từ chối refresh tiếp theo; RS xử lý AT2 theo chính sách hiệu lực/thu hồi |
+| 09:00 | AS issues AT1 and RT1 | Store both credentials separately; never pass RT1 to API client |
+| 09:06 | Client views orders | Send **AT1** to Orders API; API checks issuer, audience, scope, and permissions |
+| 09:16 | AT1 expires | Client sends **RT1** to AS token endpoint |
+| 09:16 | AS validates and rotates | Returns **AT2** and **RT2**; RT1 is no longer usable |
+| 09:17 | Client keeps viewing orders | Sends **AT2** to Orders API; never sends RT2 |
+| 09:30 | Admin revokes grant | AS rejects further refreshes; RS handles AT2 per validity/revocation policy |
 
-Đây là **mốc thời gian minh họa**, không phải TTL hoặc lịch phát hành tiêu chuẩn. Các khoảng thời gian/độ trễ thực tế phụ thuộc issuer, Resource Server, cache và chính sách rủi ro.
+These are **illustrative timestamps**, not standard TTLs or issuance schedules. Real intervals and latencies depend on issuer, Resource Server, caches, and risk policies.
 
-### Bốn tình huống dễ nhầm
+### Four easily confused scenarios
 
-**Tình huống A: API trả 401 do AT1 hết hạn.** Client không gắn RT1 vào request Orders API. Client refresh với AS, lưu token mới rồi chỉ dùng access token mới.
+**Scenario A: API returns 401 because AT1 expired.** Client never attaches RT1 to the Orders API request. Client refreshes with the AS, saves new tokens, and uses only the new access token.
 
-**Tình huống B: API trả 403 vì thiếu orders:write.** Refresh cùng grant **không tự tạo quyền viết**; client không nên gọi refresh liên tục để dò quyền. Cần ủy quyền phù hợp hoặc từ chối thao tác.
+**Scenario B: API returns 403 due to missing `orders:write`.** Refreshing the same grant **never creates write permissions**; the client should not loop refreshes probing permissions. Obtain appropriate authorization or deny the action.
 
-**Tình huống C: RT1 bị gửi nhầm cho Orders API.** API phải từ chối và không log credential; vận hành đánh giá nguy cơ lộ RT1 nếu đường ghi log hoặc các thành phần trung gian có thể đã sao chép nó.
+**Scenario C: RT1 is sent to Orders API by mistake.** API must reject and not log the credential; ops evaluates RT1 exposure risk if logging pipelines or intermediaries could have copied it.
 
-**Tình huống D: RT1 bị đánh cắp và người dùng đã đổi thành RT2.** Kẻ tấn công thử dùng RT1; AS phát hiện reuse và có thể thu hồi toàn bộ token family, yêu cầu xác thực lại. Orders API không xử lý reuse đó: **đây là trách nhiệm của AS**.
+**Scenario D: RT1 is stolen after user already rotated to RT2.** Attacker attempts to use RT1; AS detects reuse and can revoke the entire token family, requiring re-authentication. Orders API does not handle that reuse: **that is the AS's responsibility**.
 
-## 13. Ma trận kiểm thử: Resource Server không được nhận refresh token
+## 13. Test matrix: Resource Servers must never accept refresh tokens
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Access token đúng issuer/audience, chưa hết hạn, đủ scope và quyền tài nguyên | **Permit** hành động cụ thể |
-| Refresh token opaque gửi đến Orders API dưới dạng Bearer | **Reject**, không dùng nó gọi token endpoint thay client |
-| Refresh token nội bộ dùng JWT, chữ ký cùng issuer với access token | **Reject** vì sai profile/loại token hoặc không đạt access-token contract |
-| JWT refresh token có sub hợp lệ nhưng không có audience orders-api | **Reject** |
-| OIDC ID token có chữ ký hợp lệ và aud=shop-web gửi tới API | **Reject** vì sai mục đích/audience |
-| Opaque token được introspect active=true nhưng không chứng minh đây là access token cho Orders API | **Reject** hoặc áp dụng ràng buộc tin cậy bổ sung đã được thiết kế; không Permit mặc định |
-| JWT access token sai issuer hoặc audience | **Reject** |
-| JWT access token hết hạn | **Reject**, client có thể refresh qua AS nếu được phép |
-| Access token hợp lệ nhưng thiếu scope | **Deny authorization**; không tự chuyển sang RT |
-| Access token đủ scope nhưng sai tenant/owner | **Deny authorization** |
-| Token endpoint nhận RT đã revoke hoặc hết hạn | **Reject refresh grant** |
-| Token endpoint nhận RT1 đã dùng sau rotation | **Reject**, kích hoạt reuse policy |
-| Nhiều request refresh cùng RT1 | Không phát nhiều nhánh hợp lệ trái policy; client và AS xử lý đồng thời |
-| API nhận RT và có tracing enabled | Log/traces **không chứa RT thô** |
-| Introspection/JWKS không xác minh được do sự cố | **Không fail open** |
-| Sau khi revoke RT, JWT access token cũ vẫn còn hạn | Kết quả ở RS đúng với chính sách thu hồi/token TTL, không giả định vô hiệu hóa tức thì |
+| Access token with valid issuer/audience, unexpired, sufficient scope and resource rights | **Permit** the specific action |
+| Opaque refresh token sent to Orders API as Bearer | **Reject**; never use it to call token endpoint for client |
+| Internal JWT-formatted refresh token signed by same issuer as access token | **Reject** for wrong profile/token type or failing access-token contract |
+| JWT refresh token with valid `sub` yet missing `orders-api` audience | **Reject** |
+| Validly signed OIDC ID token with `aud=shop-web` sent to API | **Reject** for wrong purpose/audience |
+| Opaque token introspected `active=true` without proving it is an access token for Orders API | **Reject** or apply designed trust bindings; never Permit by default |
+| JWT access token with wrong issuer or audience | **Reject** |
+| Expired JWT access token | **Reject**; client may refresh via AS if allowed |
+| Valid access token lacking scope | **Deny authorization**; never swap to RT |
+| Access token with sufficient scope yet wrong tenant/owner | **Deny authorization** |
+| Token endpoint receives revoked or expired RT | **Reject refresh grant** |
+| Token endpoint receives already-used RT1 post-rotation | **Reject**, trigger reuse policy |
+| Multiple concurrent refresh requests with same RT1 | Must not issue multiple valid branches against policy; client and AS handle concurrency |
+| API receives RT with tracing enabled | Logs/traces **contain no raw RT** |
+| Introspection/JWKS cannot verify due to outage | **Do not fail open** |
+| After revoking RT, old JWT access token stays unexpired | RS outcome matches published revocation/TTL policy, never assuming instant invalidation |
 
-Test phải kiểm **không có dữ liệu bảo vệ được trả ra và không có side effect** khi API nhận sai loại token. Không chỉ kiểm rằng endpoint trả 401; cần bảo đảm credential không bị log, gửi tiếp hoặc dùng làm bằng chứng phân quyền tại các đường gọi nội bộ, background jobs và message consumers.
+Tests must verify **no protected data is returned and no side effects occur** when an API receives the wrong token type. Never check only that the endpoint returns 401; confirm credentials are not logged, forwarded, or treated as authorization proof in internal calls, background jobs, and message consumers.
 
-### Gợi ý kiểm thử ở tầng tích hợp
+### Integration-level test suggestion
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
 ~~~text
 Given:
-  - Authorization Server test cấp AT(access) và RT(refresh)
-  - Orders API chỉ chấp nhận access token có aud=orders-api
+  - Test Authorization Server issues AT(access) and RT(refresh)
+  - Orders API accepts only access tokens with aud=orders-api
 
 When:
-  - GET /orders/ord-17 dùng AT -> kiểm quyền tài nguyên
-  - GET /orders/ord-17 dùng RT -> bị từ chối
-  - POST /oauth2/token dùng RT hợp lệ -> có thể cấp AT mới
-  - POST /oauth2/token dùng RT đã rotation -> bị từ chối
+  - GET /orders/ord-17 with AT -> verify resource permissions
+  - GET /orders/ord-17 with RT -> rejected
+  - POST /oauth2/token with valid RT -> may issue new AT
+  - POST /oauth2/token with rotated RT -> rejected
 
 Then:
-  - Không có request API nào dùng RT nhận dữ liệu bảo vệ
-  - Không bản ghi log/tracing nào chứa credential thô
-  - Token mới chỉ do AS cấp theo grant/client/policy
+  - No API request using RT returns protected data
+  - No log/tracing record contains raw credentials
+  - New tokens are issued solely by AS per grant/client/policy
 ~~~
 
-Không sử dụng refresh token production trong các bài test. Dùng credential giả trong môi trường được phép, đồng thời kiểm tra cấu hình **separate validators** của Resource Server và Authorization Server.
+Never use production refresh tokens in tests. Use dummy credentials in authorized environments while testing the **separate validators** of Resource Servers and Authorization Servers.
 
-## 14. Checklist trước khi triển khai
+## 14. Pre-deployment checklist
 
-1. **Đúng nơi nhận:** API chỉ nhận access token; refresh token chỉ đến token endpoint của AS?
-2. **Đúng biến/kiểu dữ liệu:** client có tách accessToken và refreshToken, không dùng biến chung dễ gắn nhầm header?
-3. **Đúng profile:** Resource Server có kiểm chữ ký hoặc introspection cùng token type, issuer, audience và thời gian, không nhận ID/refresh token?
-4. **Đúng scope:** API có kiểm scope chính xác theo action và quyền trên tài nguyên không?
-5. **Đúng grant:** AS có kiểm refresh token còn hạn, đúng client, đúng quyền gốc, không mở rộng scope/audience tùy ý?
-6. **Chống replay:** refresh token rotation hoặc sender-constraining có được thiết kế theo loại client và yêu cầu profile?
-7. **Đồng thời:** client có single-flight refresh; AS có kiểm soát atomic khi rotation?
-8. **Lưu trữ:** refresh token có được giữ tại thành phần tối thiểu và an toàn, tránh JS-accessible storage khi rủi ro không chấp nhận được?
-9. **Logging:** API gateway, proxy, token endpoint, APM, tracing và exception handlers có redaction cho credential?
-10. **Lỗi:** 401 access token không hợp lệ có luồng refresh riêng, còn 403 thiếu quyền không gây refresh vô hạn?
-11. **Thu hồi:** đã phân biệt revoke refresh token, access token, key/issuer và độ trễ cache?
-12. **Dịch vụ trung gian:** API-to-API dùng service token/delegation có audience đúng, không chuyển tiếp refresh token?
-13. **Kiểm thử:** có negative tests trực tiếp thử gửi RT tới API, thử RT dạng JWT/opaque và xác minh không có side effect?
+1. **Right destination:** Do APIs accept only access tokens; do refresh tokens go only to the AS token endpoint?
+2. **Right variables/types:** Does the client keep `accessToken` and `refreshToken` separate without a shared variable easily misattached to headers?
+3. **Right profile:** Does the Resource Server verify signature or introspection along with token type, issuer, audience, and timestamps, rejecting ID/refresh tokens?
+4. **Right scope:** Does the API enforce exact scope per action and resource-level permissions?
+5. **Right grant:** Does the AS verify refresh token expiration, exact client, original permissions, and block arbitrary scope/audience expansion?
+6. **Anti-replay:** Are refresh token rotation or sender-constraining designed per client type and profile requirements?
+7. **Concurrency:** Does the client perform single-flight refresh; does the AS enforce atomic rotation?
+8. **Storage:** Are refresh tokens held in the minimal safe component, avoiding JS-accessible storage when risk is unacceptable?
+9. **Logging:** Do API gateways, proxies, token endpoints, APM, tracing, and exception handlers redact credentials?
+10. **Errors:** Does 401 invalid access token have a separate refresh flow while 403 insufficient permission avoids infinite refreshes?
+11. **Revocation:** Are refresh token revocation, access token revocation, key/issuer revocation, and cache latencies clearly distinguished?
+12. **Intermediary services:** Do API-to-API calls use appropriately scoped service/delegation tokens rather than forwarding refresh tokens?
+13. **Testing:** Are there negative tests directly sending RTs to APIs, testing JWT/opaque RTs, and verifying zero side effects?
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**1. Access token hết hạn thì có thể gửi refresh token thay thế đến API không?** Không. Client phải dùng refresh token tại token endpoint của Authorization Server để xin access token mới, nếu grant vẫn được phép.
+**1. When an access token expires, can the refresh token be sent to the API instead?** No. The client must present the refresh token at the Authorization Server's token endpoint to request a new access token, if the grant remains permitted.
 
-**2. Tại sao refresh token gửi tới Resource Server làm tăng rủi ro?** Vì refresh token có thể duy trì khả năng cấp access token mới và có thể bị lộ qua gateway, log, tracing hoặc API không cần biết credential này.
+**2. Why does sending a refresh token to a Resource Server increase risk?** Because refresh tokens can sustain issuance of new access tokens and can be leaked via gateways, logs, tracing, or APIs that have no need for that credential.
 
-**3. Refresh token có định dạng JWT và ký đúng thì Resource Server được nhận không?** Không. Chữ ký đúng không biến refresh token thành access token. Resource Server phải kiểm **đúng loại/profile, audience và các điều kiện access token**.
+**3. If a refresh token is JWT-formatted and validly signed, can a Resource Server accept it?** No. A valid signature does not turn a refresh token into an access token. Resource Servers must verify **exact type/profile, audience, and access-token conditions**.
 
-**4. Introspection active=true có đủ chứng minh token là access token không?** Không mặc nhiên. Resource Server cần hợp đồng tin cậy phân biệt loại token và ràng buộc audience; có thể phải từ chối nếu không đủ bằng chứng.
+**4. Is introspection `active=true` enough to prove a token is an access token?** Not by default. Resource Servers need a trusted contract distinguishing token types and binding audience; they may need to reject if proof is insufficient.
 
-**5. Lỗi 403 thiếu scope có thể sửa bằng cách refresh token liên tục không?** Không. Refresh không được tự nâng scope ngoài grant; cần xử lý phân quyền hoặc thực hiện flow xin quyền mới hợp lệ.
+**5. Can a 403 insufficient-scope error be fixed by continuously refreshing tokens?** No. Refreshing cannot elevate scopes beyond the grant; fix authorization or execute a valid flow requesting new permissions.
 
-**6. Ai xử lý refresh token rotation và phát hiện reuse?** Authorization Server. Client phải lưu thay token mới an toàn và tránh refresh đồng thời; Resource Server không tự đổi refresh token.
+**6. Who handles refresh token rotation and reuse detection?** The Authorization Server. Clients must safely store replacement tokens and prevent concurrent refreshes; Resource Servers never rotate refresh tokens.
 
-**7. Thu hồi refresh token có làm access token đã cấp hết hạn ngay không?** Không mặc định. JWT access token có thể còn hợp lệ tới exp nếu Resource Server không có cơ chế thu hồi bổ sung; opaque access token cũng có thể bị ảnh hưởng bởi cache introspection.
+**7. Does revoking a refresh token immediately expire already-issued access tokens?** Not by default. JWT access tokens can remain valid until `exp` without extra Resource Server revocation mechanisms; opaque access tokens can also be affected by introspection caches.
 
-**8. Orders API cần gọi Payments API thay mặt người dùng thì có nên mượn refresh token của user không?** Không. Nên dùng access token phù hợp audience và ủy quyền theo service identity/delegation hoặc Token Exchange được AS cho phép.
+**8. If Orders API needs to call Payments API on a user's behalf, should it borrow the user's refresh token?** No. Use an appropriately audience-scoped access token via AS-approved service identity/delegation or Token Exchange.
 
-**9. Client nhận lại refresh token mới khi rotation thì phải làm gì?** Thay refresh token cũ trong bộ lưu trữ an toàn; không gửi refresh token mới đến API và không sử dụng lại token cũ.
+**9. When a client receives a new refresh token via rotation, what must it do?** Replace the old refresh token in secure storage; never send the new refresh token to APIs and never reuse the old token.
 
-**Ghi nhớ:** **Refresh token dùng để xin cấp access token mới tại Authorization Server; access token mới dùng để truy cập Resource Server.** Không đưa refresh token vào header Bearer khi gọi API, không chuyển tiếp nó qua các service và không coi một JWT ký đúng là bằng chứng token đúng mục đích. Client phải tách credential, bảo vệ refresh token và xử lý refresh/rotation an toàn; Resource Server phải từ chối token sai loại, kiểm issuer, audience, scope và quyền trên từng tài nguyên.
+**Remember:** **Refresh tokens exist to obtain new access tokens at the Authorization Server; new access tokens exist to access Resource Servers.** Never put refresh tokens in Bearer headers when calling APIs, never forward them across services, and never treat a validly signed JWT as proof of valid token purpose. Clients must isolate credentials, protect refresh tokens, and handle refresh/rotation safely; Resource Servers must reject wrong token types and check issuer, audience, scope, and per-resource permissions.

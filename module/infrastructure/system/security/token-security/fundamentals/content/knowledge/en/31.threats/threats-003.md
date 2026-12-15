@@ -1,35 +1,35 @@
-# Token leakage qua URL
+# Token Leakage via URLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** giúp hiểu mô hình tin cậy và vòng đời token bảo mật: phân biệt JWT, opaque token, access token và refresh token trong xác thực, phân quyền, OAuth 2.0/OIDC; phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại. Trong chương **Threats**, bài **“Token leakage qua URL”** tập trung vào một đường rò rỉ rất thực tế: **đặt credential vào URL khiến nó đi qua nhiều nơi vốn không được thiết kế để giữ bí mật**.
+The **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module covers the trust model and secure token lifecycle: distinguishing JWTs, opaque tokens, access tokens, and refresh tokens in authentication, authorization, and OAuth 2.0/OIDC; issuing, validating claims, scopes, and audiences; storage, revocation, and preventing token theft or replay. Within the **Threats** chapter, the **"Token Leakage via URLs"** lesson focuses on a very practical leakage vector: **placing credentials in a URL sends them through many components never designed to keep secrets**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **query**, **fragment**, **path**, **redirect Location**, **Referer** và body/header HTTP trong đường đi của một URL.
-- Giải thích vì sao **Bearer access token, refresh token, ID Token, authorization code** có mức nhạy cảm và quy tắc vận chuyển khác nhau; không đánh đồng chúng vì đều là “chuỗi giống JWT”.
-- Mô tả cách token lộ qua browser history, copy/share link, gateway/CDN/access logs, APM, analytics, referrer, extension, screenshot và link preview.
-- Hiểu **RFC 6750** ưu tiên gửi OAuth Bearer access token qua `Authorization` header, không dùng URI query; hạn chế của fragment và giải pháp cũ OIDC implicit flow.
-- Áp dụng **Authorization Code + PKCE (`S256`)**, `state`, redirect URI validation, kiểm soát open redirect và xử lý callback an toàn theo OAuth Security BCP.
-- Thiết kế **BFF/HttpOnly session cookie** hoặc JavaScript client gọi API bằng header; dùng `Referrer-Policy`, `Cache-Control`, CSP và log redaction đúng giới hạn.
-- Phân biệt **link có token đặc thù** (reset password/invitation/magic link) với OAuth AT/RT; khi link-token là bắt buộc cần TTL ngắn, một lần, giới hạn phạm vi và biện pháp chống scanner/pre-fetcher.
-- Xây dựng mô hình tấn công, kịch bản ứng cứu, ma trận kiểm thử và checklist để tránh **biến URL thành kho chứa credential**.
+- Distinguish **query**, **fragment**, **path**, **redirect Location**, **Referer**, and HTTP body/headers along a URL's journey.
+- Explain why **Bearer access tokens, refresh tokens, ID Tokens, and authorization codes** have different sensitivity levels and transport rules, rather than treating them all alike because they are "JWT-like strings."
+- Describe how tokens leak via browser history, link copying/sharing, gateway/CDN/access logs, APM, analytics, referrer headers, extensions, screenshots, and link previews.
+- Understand why **RFC 6750** prefers sending OAuth Bearer access tokens in the `Authorization` header rather than URI queries, the limitations of fragments, and the legacy OIDC implicit flow.
+- Apply **Authorization Code + PKCE (`S256`)**, `state`, redirect URI validation, open redirect controls, and safe callback handling per OAuth Security BCP.
+- Design **BFF/HttpOnly session cookies** or JavaScript clients calling APIs with headers, using `Referrer-Policy`, `Cache-Control`, CSP, and log redaction within their actual limits.
+- Distinguish **purpose-specific link tokens** (password reset/invitation/magic link) from OAuth ATs/RTs; when a link-token is unavoidable, apply short TTLs, single use, narrow scope, and anti-scanner/pre-fetcher protections.
+- Build a threat model, incident response playbook, test matrix, and checklist to avoid **turning URLs into credential storage**.
 
-> **Nguyên tắc cốt lõi:** **Không đặt OAuth access token hoặc refresh token vào URL query, path, fragment hay redirect Location** khi có cách vận chuyển được chuẩn hóa và an toàn hơn. Với Bearer API request, dùng **`Authorization: Bearer <token>` trên HTTPS**. Một URL có chứa bí mật có thể bị ghi lại và chia sẻ qua những hệ thống không thuộc ranh giới tin cậy của Authorization Server/Resource Server.
+> **Core principle:** **Never place an OAuth access token or refresh token in a URL query, path, fragment, or redirect Location** when a standardized, safer transport exists. For Bearer API requests, use **`Authorization: Bearer <token>` over HTTPS**. A URL containing a secret can be recorded and shared across systems outside the trust boundary of the Authorization Server/Resource Server.
 
-## 1. “Token leakage qua URL” là vấn đề gì?
+## 1. What Is "Token Leakage via URLs"?
 
-**Token leakage** xảy ra khi một token hoặc credential liên quan được sao chép ra khỏi thành phần vốn được phép giữ nó. **Leakage qua URL** là trường hợp token nằm trong request target, URL hiển thị ở browser, URL dùng cho redirect hoặc liên kết được chia sẻ, khiến credential đi qua các thành phần quan sát URL:
+**Token leakage** occurs when a token or related credential is copied out of the components authorized to hold it. **Leakage via URL** happens when a token appears in the request target, the URL displayed in the browser, a redirect URL, or a shared link, causing the credential to pass through components that observe URLs:
 
 ```text
 https://api.example.com/orders?access_token=eyJ...
                               └──────────────┘
-                              Bearer credential trong query
+                              Bearer credential in query
 ```
 
-Một người có được Bearer AT và còn đáp ứng các điều kiện của RS có thể thử gọi API như chủ thể được token đại diện. **Mối nguy không nằm ở việc JWT có thể đọc được payload** — kể cả opaque AT cũng có thể bị lợi dụng nếu attacker giữ được chuỗi. Bản chất rủi ro là **credential xuất hiện ở nơi dễ bị ghi lại/quan sát hơn**.
+Anyone who obtains a Bearer AT that still satisfies the RS's conditions can attempt to call APIs as the subject the token represents. **The danger is not that a JWT's payload can be read**—even an opaque AT can be abused if an attacker obtains the string. The root risk is that **the credential appears in places where it is far easier to record or observe**.
 
-### 1.1. URL đi qua những thành phần nào?
+### 1.1. Which Components Does a URL Pass Through?
 
 ```mermaid
 flowchart LR
@@ -41,29 +41,29 @@ flowchart LR
     RS -.-> LG
     U -.-> BH["Browser history / Clipboard<br/>extensions / screenshots"]
     U -.-> R["Navigation / Referer<br/>analytics / link preview"]
-    LG -.-> X["Nhân sự, công cụ,<br/>bên thứ ba vượt trust boundary"]
+    LG -.-> X["Personnel, tools,<br/>third parties outside trust boundary"]
     BH -.-> X
     R -.-> X
 ```
 
-Sơ đồ liệt kê **các nơi có thể quan sát URL**, không khẳng định mọi request đều bị phát tán tới tất cả các nơi. Ví dụ, browser `Referer` phụ thuộc chính sách referrer, HTTPS, loại điều hướng và các bảo vệ khác; **không phải mọi cross-origin navigation đều gửi đầy đủ query**.
+The diagram lists **places where a URL can be observed**; it does not claim every request leaks to all of them. For instance, the browser `Referer` depends on the referrer policy, HTTPS, navigation type, and other protections; **not every cross-origin navigation sends the full query**.
 
-### 1.2. Trường hợp minh họa
+### 1.2. Illustrative Case
 
 ```http
 GET /api/orders?access_token=<bearer-access-token> HTTP/1.1
 Host: api.example.com
 ```
 
-Nếu reverse proxy log cả request target:
+If a reverse proxy logs the full request target:
 
 ```text
 2027-03-10T10:01:00Z GET /api/orders?access_token=<bearer-access-token> 200
 ```
 
-Người đọc log, công cụ phân tích tập trung hoặc attacker chiếm quyền truy cập log có thể lấy chuỗi đó. Việc server xử lý được request không biến cách vận chuyển này thành an toàn.
+Log readers, centralized analytics tools, or an attacker who gains log access can extract that string. The fact that the server successfully handles the request does not make this transport method safe.
 
-**Cách đúng với Bearer access token:**
+**The right way with a Bearer access token:**
 
 ```http
 GET /api/orders HTTP/1.1
@@ -72,30 +72,30 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-`Authorization` header cũng **là credential cần bảo vệ**: TLS, log redaction, proxy header handling và endpoint authorization vẫn bắt buộc. Ưu điểm là token không nằm trong URL — nơi thường xuất hiện ở browser history, navigation, access log và công cụ link sharing.
+The `Authorization` header is also **a credential that must be protected**: TLS, log redaction, proxy header handling, and endpoint authorization are still mandatory. The advantage is that the token stays out of the URL—which routinely shows up in browser history, navigation, access logs, and link-sharing tools.
 
-## 2. Các phần của URL và mức độ lộ khác nhau
+## 2. Parts of a URL and Their Different Exposure Levels
 
-Một URL minh họa:
+An illustrative URL:
 
 ```text
 https://portal.example.com/callback/path?code=K&state=S#id_token=J
 │────── scheme/host ─────────││─── path ──││─ query ──││─ fragment ─│
 ```
 
-| Phần | Có đi trong HTTP request target tới server? | Rủi ro khi chứa credential |
+| Part | Sent in the HTTP request target to the server? | Risk when containing a credential |
 | --- | --- | --- |
-| **Path** (`/token/<secret>`) | Có. | Proxy/CDN logs, route metrics, tracing, server logs, redirect, browser history. |
-| **Query** (`?access_token=...`) | Có. | Tương tự path, và có thể trở thành dữ liệu trong referrer/navigation, analytics, cache keys. |
-| **Fragment** (`#access_token=...`) | **Thông thường không gửi tới server HTTP** trong request target. | Vẫn xuất hiện ở địa chỉ browser; JS trên trang có thể đọc, XSS/extension/browser history/copy-link có thể lấy. |
-| **Redirect `Location` header** | Là URL server hướng browser đi tới. | Browser/history/log response headers, redirect chain, điểm đến ngoài dự kiến. |
-| **`Referer` request header** | Browser có thể gửi khi navigation/fetch tùy policy. | Có thể truyền URL nguồn (có hoặc không có query) sang endpoint nhận referrer. |
-| **`Authorization` request header** | Đi tới endpoint trên kết nối HTTP được thiết lập. | Là vị trí chuẩn cho Bearer; vẫn cần TLS, header redaction, không forwarding tùy tiện. |
-| **HTTPS POST body** | Đi trong body tới endpoint đích. | Dùng cho token endpoint và revocation theo giao thức; vẫn cần bảo vệ logs/tracing/body capture. |
+| **Path** (`/token/<secret>`) | Yes. | Proxy/CDN logs, route metrics, tracing, server logs, redirects, browser history. |
+| **Query** (`?access_token=...`) | Yes. | Similar to path, plus it can appear in referrer/navigation, analytics, and cache keys. |
+| **Fragment** (`#access_token=...`) | **Normally not sent to the HTTP server** in the request target. | Still appears in the browser address bar; same-page JS, XSS, extensions, browser history, and link copying can capture it. |
+| **Redirect `Location` header** | It is the URL the server directs the browser to visit. | Browser/history/response header logs, redirect chains, unintended destinations. |
+| **`Referer` request header** | Browser may send on navigation/fetch depending on policy. | Can leak the source URL (with or without query) to the endpoint receiving the referrer. |
+| **`Authorization` request header** | Sent to the endpoint over the established HTTP connection. | Standard location for Bearer; still requires TLS, header redaction, and no arbitrary forwarding. |
+| **HTTPS POST body** | Sent in the body to the target endpoint. | Used for token endpoint and revocation per protocol; still needs protection against logs/tracing/body capture. |
 
-**Chú ý về `Referer`:** fragment **không được đưa vào `Referer`** theo hành vi browser chuẩn. Query/path có thể được đưa vào **tùy Referrer-Policy và bối cảnh**. Không nên dựa vào “fragment không đi trên wire” để kết luận fragment là kho bí mật an toàn.
+**Note on `Referer`:** fragments are **not included in `Referer`** under standard browser behavior. Query/path may be included **depending on `Referrer-Policy` and context**. Do not rely on "fragments do not go over the wire" to conclude that fragments are safe secret storage.
 
-### 2.1. Query string
+### 2.1. Query String
 
 ```text
 https://api.example.com/orders?access_token=<AT>
@@ -103,57 +103,57 @@ https://portal.example.com/open?refresh_token=<RT>
 https://files.example.com/download?jwt=<JWT>
 ```
 
-Các URL trên là **phản ví dụ** đối với OAuth bearer credential. Dù bên lập trình đặt tên `jwt` hoặc `session_key` thay vì `access_token`, rủi ro không đổi nếu tham số là token có quyền truy cập.
+These URLs are **anti-patterns** for OAuth bearer credentials. Even if a developer names the parameter `jwt` or `session_key` instead of `access_token`, the risk does not change if the parameter is a token granting access.
 
-### 2.2. Path parameter và route parameter
+### 2.2. Path Parameters and Route Parameters
 
 ```text
 https://api.example.com/session/<bearer-secret>/orders
 ```
 
-Chuyển secret từ query sang path **không giải quyết leakage**: path vẫn được server/proxy nhận, có thể thành route tag, xuất hiện ở access log, trace và URL share.
+Moving a secret from the query string into the path **does not solve leakage**: the path is still received by servers/proxies, can become a route tag, and appears in access logs, traces, and shared URLs.
 
-### 2.3. Fragment và sự ngộ nhận về bảo mật
+### 2.3. Fragments and the Security Misconception
 
 ```text
 https://app.example.com/callback#access_token=<AT>&token_type=Bearer
 ```
 
-Fragment không được gửi như một phần request target tới web server. Tuy nhiên trang `app.example.com` có thể truy cập `location.hash`; JavaScript bị XSS, script bên thứ ba chạy cùng origin, extension hoặc người nhận URL được copy có thể lấy token.
+The fragment is not sent as part of the request target to the web server. However, the page at `app.example.com` can access `location.hash`; XSS JavaScript, third-party scripts running in the same origin, extensions, or anyone receiving a copied URL can extract the token.
 
-**Phần client-side cleanup bằng `history.replaceState` giảm dấu vết ở thanh địa chỉ/history sau khi trang đã tải, nhưng không cứu được token đã bị lấy trước đó**. Không dùng fragment để né yêu cầu bảo vệ token.
+**Client-side cleanup via `history.replaceState` reduces traces in the address bar/history after page load, but cannot rescue a token already captured beforehand.** Do not use fragments to evade token-protection requirements.
 
-### 2.4. HTTPS bảo vệ đoạn nào?
+### 2.4. What Does HTTPS Protect?
 
-HTTPS bảo vệ request/response **trên đường truyền TLS giữa các điểm kết nối**. Nó **không ngăn**:
+HTTPS protects requests/responses **in transit over TLS between connection endpoints**. It **does not prevent**:
 
-- Proxy/gateway/CDN tại điểm TLS termination thấy URL đầy đủ.
-- Server hoặc APM ghi request target vào logs.
-- Browser/extension thấy URL trong thanh địa chỉ hoặc history.
-- Người dùng copy link, gửi ảnh chụp màn hình hoặc chia sẻ với link preview service.
-- Script cùng origin bị XSS đọc URL trước khi token được xóa.
+- Proxies/gateways/CDNs at TLS termination from seeing the full URL.
+- Servers or APMs from writing the request target into logs.
+- Browsers/extensions from seeing the URL in the address bar or history.
+- Users from copying links, sending screenshots, or sharing URLs with link preview services.
+- Same-origin scripts via XSS from reading the URL before the token is cleared.
 
-Vì vậy **`https://...?...token=...` không tự an toàn chỉ vì URL dùng HTTPS**.
+Therefore, **`https://...?...token=...` is not automatically safe just because the URL uses HTTPS**.
 
-## 3. Phân loại credential: AT, RT, ID Token và authorization code
+## 3. Credential Classification: AT, RT, ID Token, and Authorization Code
 
-| Credential | Mục đích và nơi được phép dùng | Nếu bị đưa vào URL? |
+| Credential | Purpose and Permitted Usage | If Placed in a URL? |
 | --- | --- | --- |
-| **OAuth access token (AT)** | Client gửi tới **Resource Server đúng audience** qua Bearer header hoặc sender-constrained scheme phù hợp. | Có thể bị dùng trực tiếp tại RS trong cửa sổ hiệu lực. Không nên nằm trong URL. |
-| **OAuth refresh token (RT)** | Client gửi **tới AS token endpoint** theo grant `refresh_token` để xin AT mới. | Rủi ro nghiêm trọng: mở đường mint AT mới; không đưa vào URL, referrer, analytics. |
-| **OIDC ID Token** | OIDC RP xác minh user authentication, issuer, audience chính là client, signature, nonce/time. | Rò claim danh tính/PII và có thể gây replay/token confusion ở client yếu; không dùng như API AT. |
-| **Authorization code** | OP/AS trả qua front-channel trong Code Flow, RP đổi code ở token endpoint **một lần** với PKCE/client binding. | Vẫn nhạy cảm; có thể lộ qua callback query/log/referrer; **khác AT** và hạn chế khai thác bởi code binding/PKCE/TTL. |
-| **`state` / `nonce`** | Liên kết giao dịch/callback và ID Token với request. | Không phải Bearer AT, nhưng vẫn là giá trị anti-CSRF/replay nhạy cảm; không log tự do hoặc chứa PII. |
-| **Session cookie** | Browser gửi tới RP/BFF theo cookie scope và policy. | Không nhét session ID vào URL; dùng cookie `Secure`/`HttpOnly`/`SameSite` và session store. |
-| **Link-specific one-time token** | Ví dụ reset password, invitation, email verification do dịch vụ phát hành cho tác vụ cụ thể. | Có thể phải tồn tại trong link; cần threat model riêng (mục 11), **không coi đó là OAuth access token**. |
+| **OAuth access token (AT)** | Client sends to a **Resource Server matching the audience** via Bearer header or an appropriate sender-constrained scheme. | Can be used directly at the RS within its validity window. Should not be in a URL. |
+| **OAuth refresh token (RT)** | Client sends **to the AS token endpoint** under the `refresh_token` grant to obtain a new AT. | Severe risk: enables minting new ATs; never place in URLs, referrers, or analytics. |
+| **OIDC ID Token** | OIDC RP verifies user authentication, issuer, audience matching the client, signature, and nonce/timestamps. | Leaks identity claims/PII and can cause replay/token confusion in weak clients; do not use as an API AT. |
+| **Authorization code** | Returned by OP/AS over the front-channel in Code Flow; RP exchanges the code at the token endpoint **once** with PKCE/client binding. | Still sensitive; can leak via callback query/logs/referrer; **distinct from an AT**, with exploitation constrained by code binding/PKCE/TTL. |
+| **`state` / `nonce`** | Binds transactions/callbacks and ID Tokens to requests. | Not a Bearer AT, but still sensitive anti-CSRF/replay values; do not log freely or embed PII. |
+| **Session cookie** | Browser sends to RP/BFF per cookie scope and policy. | Never put a session ID in a URL; use `Secure`/`HttpOnly`/`SameSite` cookies and a session store. |
+| **Link-specific one-time token** | E.g., password reset, invitation, or email verification issued by a service for a specific task. | May have to exist in a link; requires its own threat model (Section 11), **do not treat it as an OAuth access token**. |
 
-### 3.1. JWT chỉ là format
+### 3.1. JWT Is Only a Format
 
-Một chuỗi ba phần `header.payload.signature` trông giống JWT không đủ để quyết định nó là loại token nào hoặc có thể dùng ở API nào. OAuth AT có thể là JWT hoặc opaque; ID Token thường là JWT. RS phải xác minh **token purpose/type, `iss`, `aud`, `exp`/`nbf`, chữ ký hoặc introspection, scope và quyền đối tượng**, không dùng “chuỗi decode được” làm bằng chứng quyền.
+A three-part `header.payload.signature` string that looks like a JWT is not enough to determine what kind of token it is or which APIs it can access. An OAuth AT can be a JWT or opaque; an ID Token is typically a JWT. The RS must verify **token purpose/type, `iss`, `aud`, `exp`/`nbf`, signature or introspection, scope, and object permissions**, rather than treating "decodable string" as proof of authorization.
 
-**Leakage phụ thuộc khả năng sử dụng credential**, không phụ thuộc tên file hay độ dễ đọc của nó. Một opaque AT không đọc được payload vẫn có thể bị phát lại nếu là Bearer token và còn hiệu lực.
+**Leakage depends on the usability of the credential**, not its filename or readability. An opaque AT whose payload cannot be read can still be replayed if it is a Bearer token and remains valid.
 
-### 3.2. Access token và refresh token không hoán đổi
+### 3.2. Access Tokens and Refresh Tokens Are Not Interchangeable
 
 ```text
 Client -> Orders API:
@@ -164,73 +164,73 @@ Client -> AS /token:
   grant_type=refresh_token&refresh_token=<refresh_token>
 ```
 
-**Không gửi RT tới Resource Server**, không cho RS chấp nhận ID Token như AT và không cho client dùng AT như RT tại token endpoint. Khi thiết kế loại bỏ URL leakage, trước hết phải xác định **token type** và **trust boundary**.
+**Never send an RT to a Resource Server**, never allow an RS to accept an ID Token as an AT, and never allow a client to use an AT as an RT at the token endpoint. When designing away URL leakage, first identify the **token type** and **trust boundary**.
 
-## 4. Threat model: ai có thể lấy token từ URL?
+## 4. Threat Model: Who Can Capture a Token from a URL?
 
-### 4.1. Các bề mặt quan sát
+### 4.1. Observation Surfaces
 
-| Bề mặt | Đường lộ | Ai có thể thấy tùy cấu hình? |
+| Surface | Leakage Path | Who Can See It Depending on Configuration? |
 | --- | --- | --- |
-| **Browser history/bookmark** | URL có token được lưu hoặc đồng bộ history. | Người dùng khác trên máy, browser profile/sync, phần mềm hỗ trợ/hạ tầng có quyền. |
-| **Reverse proxy/CDN/WAF logs** | Request target gồm path/query. | SRE/support/security tooling, vendor log storage hoặc attacker có quyền logs. |
-| **APM/tracing/errors** | URL được đưa vào trace span, exception, telemetry. | Nhóm vận hành và hệ thống observability bên thứ ba. |
-| **Referrer khi navigation** | URL nguồn có query được gửi theo `Referrer-Policy`/ngữ cảnh. | Đích navigation, same-origin service hoặc bên thứ ba nếu policy cho phép. |
-| **Analytics/SDK/3rd-party scripts** | Script đọc `location.href` rồi gửi event. | Nhà cung cấp SDK/analytics và bất kỳ actor có quyền truy cập dữ liệu ấy. |
-| **Copy/paste/screenshots/QR** | Con người vô tình gửi URL đầy đủ. | Chat/mail/support/ticket, dịch vụ preview URL và người nhận. |
-| **Browser extension/XSS** | Script quan sát `location`, history, callback state. | Extension có quyền phù hợp, script bị chèn hoặc dependency độc hại. |
-| **Cache** | Query/path nằm trong cache key/log hoặc response chứa token bị cache. | Edge cache/operator; không phải cache nào cũng chứa query hoặc payload. |
-| **Open redirect** | Client/AS đưa URL chứa credential qua destination do attacker điều khiển. | Đích redirect, server và logging pipeline của attacker. |
+| **Browser history/bookmarks** | URLs containing tokens are saved or synced to history. | Other users on the machine, synced browser profiles, authorized support/infrastructure software. |
+| **Reverse proxy/CDN/WAF logs** | Request target includes path/query. | SRE/support/security tooling, vendor log storage, or attackers with log access. |
+| **APM/tracing/errors** | URL is attached to trace spans, exceptions, and telemetry. | Operations teams and third-party observability platforms. |
+| **Referrer during navigation** | Source URL with query is sent depending on `Referrer-Policy`/context. | Navigation destination, same-origin services, or third parties if policy permits. |
+| **Analytics/SDK/3rd-party scripts** | Scripts read `location.href` and emit events. | SDK/analytics vendors and any actor with access to that data. |
+| **Copy/paste/screenshots/QR** | Humans inadvertently send the full URL. | Chat/email/support/tickets, URL preview services, and recipients. |
+| **Browser extensions/XSS** | Scripts observe `location`, history, or callback state. | Extensions with sufficient permissions, injected scripts, or malicious dependencies. |
+| **Caches** | Query/path appears in cache keys/logs or token-bearing responses are cached. | Edge caches/operators; not all caches include queries or payloads. |
+| **Open redirects** | Client/AS passes a credential-bearing URL through an attacker-controlled destination. | Redirect target, attacker's servers, and logging pipelines. |
 
-**Không có một cơ chế phòng thủ duy nhất chặn mọi đường trên.** Ví dụ `Referrer-Policy` không loại được edge logs; `Cache-Control` không xóa URL khỏi history; `history.replaceState` không thay OAuth AT query thành phương thức chuẩn.
+**No single defense blocks all of the above paths.** For example, `Referrer-Policy` does not remove edge logs; `Cache-Control` does not erase browser history; `history.replaceState` does not turn an OAuth AT query into a standard transport method.
 
-### 4.2. Ranh giới tin cậy
+### 4.2. Trust Boundaries
 
 ```mermaid
 flowchart TB
-    C["OAuth Client / Browser"] -->|"Bearer header qua HTTPS"| RS["Resource Server"]
-    C -->|"RT trong /token body qua HTTPS"| AS["Authorization Server"]
-    C -.->|"Anti-pattern: token trong URL"| URL["URL có credential"]
+    C["OAuth Client / Browser"] -->|"Bearer header over HTTPS"| RS["Resource Server"]
+    C -->|"RT in /token body over HTTPS"| AS["Authorization Server"]
+    C -.->|"Anti-pattern: token in URL"| URL["URL containing credential"]
     URL --> EDGE["CDN, proxy, gateway"]
     URL --> BROWSER["History, bookmark, share"]
     URL --> SCRIPTS["Analytics / XSS / extensions"]
     URL --> REDIR["Redirect / Referrer"]
-    EDGE --> LEAK["Vùng lưu / bên nhận ngoài trust boundary"]
+    EDGE --> LEAK["Storage / recipients outside trust boundary"]
     BROWSER --> LEAK
     SCRIPTS --> LEAK
     REDIR --> LEAK
-    LEAK --> ATK["Attacker thử replay token<br/>ở đúng RS hoặc AS"]
+    LEAK --> ATK["Attacker attempts token replay<br/>at matching RS or AS"]
 ```
 
-Khi token bị lộ, attacker **không mặc định luôn thành công**: token có thể đã hết hạn/revoked, sai audience, thiếu scope hoặc bị ràng buộc DPoP/mTLS. Tuy nhiên hệ thống không được dựa vào các điều kiện may mắn đó để hợp thức hóa việc đặt credential vào URL.
+When a token is exposed, an attacker **is not guaranteed to succeed**: the token may have expired or been revoked, have the wrong audience, lack scopes, or be bound by DPoP/mTLS. However, a system must never rely on such fortunate conditions to justify putting credentials in URLs.
 
-### 4.3. Phân tích “khả năng khai thác”
+### 4.3. Analyzing "Exploitability"
 
-Hỏi theo thứ tự:
+Ask in order:
 
-1. **Token gì?** AT, RT, ID Token, code, session token hay one-time link token?
-2. **Ai được phép giữ nó?** Browser JS, backend BFF, AS, RS, hoặc người dùng nhận link?
-3. **Nó được đưa vào URL nào?** Query/path/fragment, redirect chain, OAuth callback hay link chia sẻ?
-4. **URL được ai quan sát?** Gateway, logs, analytics, cross-origin navigation, extension hoặc ticket?
-5. **Có thể đổi sang credential khác không?** RT có thể mint AT; code cần PKCE/client binding; AT Bearer có thể gọi API.
-6. **Giới hạn sử dụng?** Issuer/audience/scope/TTL, sender constraint, rate limit, revoke, session?
-7. **Phát hiện và giảm thiểu?** Traces/correlation, revocation/rotation, cache invalidation, log purge, incident response.
+1. **What token is it?** AT, RT, ID Token, code, session token, or one-time link token?
+2. **Who is authorized to hold it?** Browser JS, backend BFF, AS, RS, or the user receiving a link?
+3. **Which URL was it placed in?** Query/path/fragment, redirect chain, OAuth callback, or shared link?
+4. **Who observed the URL?** Gateway, logs, analytics, cross-origin navigation, extensions, or tickets?
+5. **Can it be exchanged for another credential?** An RT can mint ATs; a code requires PKCE/client binding; a Bearer AT can call APIs.
+6. **What limits its use?** Issuer/audience/scope/TTL, sender constraints, rate limits, revocation, or session state?
+7. **Detection and mitigation?** Traces/correlation, revocation/rotation, cache invalidation, log purging, incident response.
 
-Mức nghiêm trọng được quyết định bởi **quyền thực tế và cửa sổ sử dụng**, không chỉ bởi việc URL có chứa tên tham số `token`.
+Severity is determined by **actual permissions and usability window**, not merely whether a URL contains a parameter named `token`.
 
-## 5. Rò rỉ qua `Referer` và điều hướng
+## 5. Leakage via `Referer` and Navigation
 
-`Referer` (tên header lịch sử chỉ có một chữ `r` trong `Referer`) có thể thông báo cho đích nhận request trang nguồn mà browser đang điều hướng/nhúng tài nguyên từ đó.
+`Referer` (the historical header spelled with a single `r`) can inform the request destination of the source page from which the browser is navigating or embedding resources.
 
-### 5.1. Mô phỏng trong chính origin
+### 5.1. Same-Origin Simulation
 
-Giả sử ứng dụng vô tình hiển thị:
+Suppose an application accidentally exposes:
 
 ```text
 https://portal.example.com/dashboard?access_token=<AT>
 ```
 
-Người dùng bấm liên kết đến một trang khác **cùng origin**:
+The user clicks a link to another **same-origin** page:
 
 ```http
 GET /help HTTP/1.1
@@ -238,20 +238,20 @@ Host: portal.example.com
 Referer: https://portal.example.com/dashboard?access_token=<AT>
 ```
 
-Với những chính sách referrer thường dùng, browser có thể gửi **URL nguồn đầy đủ trên request cùng origin** (không có fragment). Như vậy AT có thể đi vào access log của `/help`, một ứng dụng con khác cùng origin, APM hay pipeline phân tích request không thuộc trust boundary của API token.
+Under commonly used referrer policies, the browser can send the **full source URL on same-origin requests** (excluding the fragment). Thus, the AT can enter the access logs of `/help`, another sub-application on the same origin, APM, or a request analytics pipeline outside the API token's trust boundary.
 
-### 5.2. Điều hướng sang bên thứ ba
+### 5.2. Navigating to Third Parties
 
-Nếu user mở `https://analytics.example.net/` từ trang nguồn chứa token, việc browser có gửi full URL nguồn hay chỉ gửi origin phụ thuộc **Referrer-Policy**, bối cảnh HTTPS và browser. Ví dụ:
+If a user opens `https://analytics.example.net/` from a source page containing a token, whether the browser sends the full source URL or only the origin depends on **`Referrer-Policy`**, HTTPS context, and browser behavior. For example:
 
-- Với chính sách mặc định hiện đại **`strict-origin-when-cross-origin`**, cross-origin HTTPS→HTTPS thường gửi **origin** thay vì path/query; HTTPS→HTTP downgrade thường **không gửi referrer**.
-- Với chính sách nới lỏng như **`unsafe-url`**, browser có thể gửi path/query trên cross-origin request, làm lộ token (fragment vẫn không đi trong Referer).
-- Với **`no-referrer`**, browser không gửi `Referer` từ response/page được áp chính sách ấy.
-- Với **`same-origin`**, browser có thể gửi referrer trên cùng origin nhưng không gửi tới origin khác.
+- Under the modern default **`strict-origin-when-cross-origin`**, cross-origin HTTPS→HTTPS typically sends only the **origin** rather than path/query; an HTTPS→HTTP downgrade normally **sends no referrer**.
+- Under permissive policies such as **`unsafe-url`**, the browser can send path/query on cross-origin requests, leaking the token (fragments still do not travel in `Referer`).
+- Under **`no-referrer`**, the browser sends no `Referer` from the response/page applying that policy.
+- Under **`same-origin`**, the browser may send a referrer on the same origin but not to different origins.
 
-**Vì vậy không đúng khi nói mọi cross-origin request đều làm lộ toàn bộ query**, nhưng cũng **không an toàn khi dựa vào browser default** để cho phép giữ Bearer token trong URL. URL có thể lọt vào nhiều kênh không phải Referer.
+**Therefore, it is inaccurate to claim every cross-origin request leaks the entire query string**, yet it is **unsafe to rely on browser defaults** to justify keeping Bearer tokens in URLs. URLs leak through many non-Referer channels.
 
-### 5.3. Chính sách khuyến nghị ở callback/entrypoints nhạy cảm
+### 5.3. Recommended Policy on Sensitive Callbacks/Entrypoints
 
 ```http
 Referrer-Policy: no-referrer
@@ -259,53 +259,53 @@ Cache-Control: no-store
 Pragma: no-cache
 ```
 
-`Referrer-Policy: no-referrer` giảm truyền URL nguồn qua `Referer` từ tài liệu/response đó. `Cache-Control: no-store` giảm khả năng lưu **response** ở cache có hỗ trợ; nó không xóa URL khỏi browser history, server logs hoặc analytics đã nhận trước đó. `Pragma` là header tương thích lịch sử, không nên coi là thay thế cho các cache directives hiện đại.
+`Referrer-Policy: no-referrer` reduces transmission of the source URL via `Referer` from that document/response. `Cache-Control: no-store` reduces **response** storage in compliant caches; it does not remove URLs from browser history, server logs, or analytics already received earlier. `Pragma` is a historical compatibility header and should not be treated as a substitute for modern cache directives.
 
-**Phòng vệ căn bản vẫn là không đặt credential vào URL từ đầu.** Dù dùng `no-referrer`, URL chứa AT vẫn có thể nằm trong browser history, proxy logs, link đã share hoặc script đang chạy.
+**The fundamental defense remains never putting credentials into URLs in the first place.** Even with `no-referrer`, a URL containing an AT can still sit in browser history, proxy logs, shared links, or running scripts.
 
-### 5.4. HTML và DOM còn tạo đường lộ khác
+### 5.4. HTML and DOM Create Other Leakage Paths
 
-Ngoài `Referer`, mã JavaScript có thể tự gửi `location.href` vào telemetry:
+Beyond `Referer`, JavaScript code may explicitly send `location.href` into telemetry:
 
 ```javascript
-// PHẢN VÍ DỤ: đẩy URL hiện tại — có thể chứa credential — vào analytics.
+// ANTI-PATTERN: pushes the current URL — which may contain credentials — into analytics.
 analytics.track("page_view", {
   page_url: window.location.href
 });
 ```
 
-Nếu URL có `access_token`/`code`/`state`, việc này có thể biến sự kiện analytics thành kho chứa credential hoặc transaction values. **Redact trước khi gọi analytics**, và tốt hơn là chỉ gửi route template/path không chứa bí mật. Không chỉ cài một regex ở dashboard analytics vì token có thể đã bị ghi ở tầng thu thập/truyền/backup.
+If the URL has `access_token`/`code`/`state`, this can turn analytics events into storage for credentials or transaction values. **Redact before calling analytics**, and better yet, send only a route template/path containing no secrets. Do not just put a regex filter on the analytics dashboard, because the token may already have been recorded in ingestion, transit, or backups.
 
-## 6. Rò rỉ qua logs, proxy, APM và cache
+## 6. Leakage via Logs, Proxies, APM, and Caches
 
-### 6.1. Access log là nơi rò rỉ thường bị bỏ qua
+### 6.1. Access Logs Are an Often-Overlooked Leak Vector
 
-Nhiều web server/proxy có cấu hình log request line hoặc URL đầy đủ:
+Many web servers/proxies are configured to log the full request line or URL:
 
 ```text
 "GET /orders?access_token=<AT> HTTP/1.1" 200
 "GET /callback?code=<authorization-code>&state=<state> HTTP/1.1" 302
 ```
 
-Hai URL mang giá trị **nhạy cảm nhưng khác nhau**. AT có thể gọi API trực tiếp; code là credential một lần cần đổi ở token endpoint với PKCE/client binding. Cả hai không nên nằm trong log toàn quyền.
+Both URLs carry **sensitive yet distinct** values. The AT can call APIs directly; the code is a one-time credential to be exchanged at the token endpoint with PKCE/client binding. Neither belongs in broadly accessible logs.
 
-### 6.2. Những điểm cần redaction
+### 6.2. Where Redaction Is Needed
 
-| Hệ thống | Trường cần kiểm tra | Phương án |
+| System | Fields to Inspect | Mitigation |
 | --- | --- | --- |
-| **CDN/Edge/WAF** | Request URI, query, response `Location`, blocked request samples. | Không chấp nhận AT query; query allowlist/redaction trước khi log/export. |
-| **Load balancer/reverse proxy** | `$request_uri` hoặc request line, HTTP 3xx headers. | Log route template hoặc path được lọc, xóa token/code từ trường log. |
-| **API application** | HTTP request URL, exception messages, span attributes, structured logging. | Header redaction, query redaction, parameter allowlist, hạn chế body capture. |
-| **APM/tracing/error reporting** | `http.url`, `url.full` hoặc equivalent, links to failed requests. | Đưa URL đã sanitize, không chèn token vào span/event. |
-| **Analytics/browser SDK** | `location.href`, search/hash, click events. | Track route/template không có credential, kiểm tra third-party SDK. |
-| **Support/CI/testing** | Curl command, HAR files, screenshots, copied links. | Dùng fake tokens và redaction trước khi chia sẻ, TTL/retention phù hợp. |
-| **Caches** | Query/path cache keys, response headers/body. | Không dùng URL token; với response nhạy cảm dùng cache policy thích hợp, không dựa vào cache-key làm bảo mật. |
+| **CDN/Edge/WAF** | Request URI, query, response `Location`, blocked request samples. | Reject AT queries; query allowlist/redaction before logging/export. |
+| **Load balancer/reverse proxy** | `$request_uri` or request line, HTTP 3xx headers. | Log route template or filtered path; strip tokens/codes from log fields. |
+| **API application** | HTTP request URL, exception messages, span attributes, structured logging. | Header redaction, query redaction, parameter allowlist, restrict body capture. |
+| **APM/tracing/error reporting** | `http.url`, `url.full` or equivalent, links to failed requests. | Emit sanitized URLs; never insert tokens into spans/events. |
+| **Analytics/browser SDK** | `location.href`, search/hash, click events. | Track credential-free route/templates; audit third-party SDKs. |
+| **Support/CI/testing** | Curl commands, HAR files, screenshots, copied links. | Use dummy tokens and redact before sharing; enforce appropriate TTL/retention. |
+| **Caches** | Query/path cache keys, response headers/body. | Avoid URL tokens; apply proper cache policies for sensitive responses; do not rely on cache keys for security. |
 
-**Không chỉ lọc tên `access_token`.** Một hệ thống có thể dùng `token`, `jwt`, `credential`, `sid` hoặc một tham số tùy biến; cũng có thể nhét secret vào `/path/<secret>` hay `Location`. Nên kết hợp **chặn mẫu kiến trúc sai**, allowlist route/params, kiểm thử regex/masking và phân quyền logs.
+**Do not filter only on the name `access_token`.** A system may use `token`, `jwt`, `credential`, `sid`, or a custom parameter, or embed a secret in `/path/<secret>` or `Location`. Combine **blocking flawed architectural patterns**, route/parameter allowlists, regex/masking tests, and log access controls.
 
-### 6.3. Đừng ghi raw `Authorization` header như cách “sửa” query
+### 6.3. Do Not Log Raw `Authorization` Headers as a "Fix" for Query Leakage
 
-Chuyển token từ query sang header **đúng tiêu chuẩn**, nhưng nếu APM ghi toàn bộ header, token vẫn lộ. Cần:
+Moving a token from the query string to a header **follows the standard**, but if APM captures all headers, the token still leaks. You need:
 
 ```text
 Authorization: [REDACTED]
@@ -316,21 +316,21 @@ client_secret: [REDACTED]
 code_verifier: [REDACTED]
 ```
 
-Thực hiện redaction ở **nguồn tạo log**, hạn chế quyền truy cập/retention log, không chờ công cụ SIEM lọc ở cuối pipeline vì bản sao gốc có thể đã lưu ở nhiều nơi.
+Perform redaction at the **log generation source** and restrict log access/retention; do not wait for a SIEM tool to scrub at the end of the pipeline because raw copies may already reside in multiple places.
 
-### 6.4. CDN/cache key không làm query an toàn
+### 6.4. CDN/Cache Keys Do Not Make Query Tokens Safe
 
-Một CDN có thể bỏ qua hoặc giữ query trong cache key; cả hai đều có rủi ro riêng:
+A CDN may either ignore or include query strings in its cache key; both carry distinct risks:
 
-- **Bỏ qua query:** nếu API cá nhân hóa mà cache sai cấu hình, có thể trả response của một user cho user khác.
-- **Giữ query:** secret có thể tồn tại trong cache metadata, logs, metrics và dashboard.
-- **Cache response AT trong URL:** có thể làm lộ data và token với cấu hình header không đúng.
+- **Ignoring query:** if a personalized API is misconfigured for caching, one user's response can be served to another user.
+- **Including query:** secrets can persist in cache metadata, logs, metrics, and dashboards.
+- **Caching responses with ATs in URLs:** can expose data and tokens when header configurations are wrong.
 
-Đối với API Bearer có dữ liệu riêng tư, cần chính sách cache chặt phù hợp RFC 9111 và kiến trúc, thường **`Cache-Control: private, no-store`** hoặc `no-store` nơi cần; không dựa vào `Vary: Authorization` đơn lẻ nếu mô hình cache không được kiểm soát.
+For Bearer APIs serving private data, apply strict cache policies aligned with RFC 9111 and your architecture, typically **`Cache-Control: private, no-store`** or `no-store` where required; do not rely solely on `Vary: Authorization` if the caching layer is uncontrolled.
 
-## 7. RFC 6750: vì sao Bearer token không nên ở URI query?
+## 7. RFC 6750: Why Shouldn't Bearer Tokens Be in URI Queries?
 
-**RFC 6750 — OAuth 2.0 Bearer Token Usage** mô tả cách sử dụng Bearer token với Resource Server. Phương thức thường được ưu tiên là:
+**RFC 6750 — OAuth 2.0 Bearer Token Usage** describes how to present Bearer tokens to a Resource Server. The generally preferred method is:
 
 ```http
 GET /orders HTTP/1.1
@@ -338,29 +338,29 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-RFC 6750 cũng mô tả **form-encoded body parameter** trong những điều kiện hạn chế và **URI query parameter** để tương thích với trường hợp không thể dùng các phương thức khác. Tuy nhiên **URI query method không được khuyến nghị**, vì token có nhiều khả năng được log/ghi lại và chịu những đường leakage đã nêu.
+RFC 6750 also defines a **form-encoded body parameter** under restricted conditions and a **URI query parameter** for compatibility when other methods cannot be used. However, the **URI query method is not recommended**, because tokens are far more likely to be logged/recorded and exposed to the leakage paths described above.
 
-### 7.1. Vì sao không dùng `?access_token=`?
+### 7.1. Why Not Use `?access_token=`?
 
 ```http
 GET /orders?access_token=<AT> HTTP/1.1
 Host: api.example.com
 ```
 
-Các vấn đề:
+Problems:
 
-- Request target có token, tăng khả năng xuất hiện trong access logs và observability.
-- Có thể bị lưu trong history/bookmark hoặc copy/paste URL.
-- Dễ bị lan truyền qua referrer trong một số bối cảnh, redirect hoặc embedded resources khi cấu hình thiếu an toàn.
-- URL vốn thường là identifier để cache/analytics/trace, không phải vùng chứa bí mật.
-- Việc thay đổi chính sách log ở *một* proxy không bảo đảm tất cả proxy, browser, SDK và dịch vụ ngoài đều an toàn.
+- The request target contains the token, increasing the chance it appears in access logs and observability systems.
+- It can be saved in browser history/bookmarks or copied/pasted as a URL.
+- It can propagate via referrer in some contexts, redirects, or embedded resources when configurations are unsafe.
+- URLs are fundamentally identifiers for caching/analytics/tracing, not secret containers.
+- Changing logging policy on *one* proxy does not ensure all proxies, browsers, SDKs, and external services are safe.
 
-**Lưu ý về RFC:** không nên diễn đạt RFC 6750 “không hề định nghĩa URI-query” — nó **có định nghĩa `access_token` query method** nhưng **không khuyến nghị sử dụng**, và OAuth Security Best Current Practice hiện đại càng củng cố việc tránh token trong URL.
+**Note on the RFC:** do not state that RFC 6750 "never defines URI query"—it **does define the `access_token` query method** while **advising against its use**, and modern OAuth Security Best Current Practice further reinforces keeping tokens out of URLs.
 
-### 7.2. Cách gửi token từ JavaScript client
+### 7.2. Sending Tokens from a JavaScript Client
 
 ```javascript
-// Ví dụ minh họa. accessToken phải được cấp bởi flow OAuth hợp lệ.
+// Illustrative example. accessToken must be issued via a valid OAuth flow.
 async function loadOrders(accessToken) {
   const response = await fetch("https://api.example.com/orders", {
     method: "GET",
@@ -378,13 +378,13 @@ async function loadOrders(accessToken) {
 }
 ```
 
-**Không đặt** `?access_token=...` vào URL trong đoạn code trên. Đối với cross-origin requests, browser có thể cần CORS preflight do custom `Authorization` header; **CORS là quy tắc browser chia sẻ response, không thay thế kiểm chứng token/authorization trên API**. `credentials: "omit"` chỉ là ví dụ khi API dùng Bearer token và không cần cookie; không áp dụng máy móc cho mọi BFF/session architecture.
+**Never place** `?access_token=...` in the URL in the snippet above. For cross-origin requests, the browser may trigger a CORS preflight due to the custom `Authorization` header; **CORS is a browser response-sharing rule and does not replace token verification/authorization on the API**. `credentials: "omit"` is only an example when the API uses Bearer tokens and needs no cookies; do not apply it blindly to BFF/session architectures.
 
-### 7.3. HTTP POST body có tốt hơn query không?
+### 7.3. Is an HTTP POST Body Better Than Query?
 
-Đối với **API Bearer**, ưu tiên `Authorization` header. Dùng `access_token` làm form body parameter chỉ có phạm vi/điều kiện theo RFC 6750; không trộn nó với `Authorization` cho cùng request và không tự đổi từ header sang body tùy tiện.
+For **Bearer APIs**, prefer the `Authorization` header. Using `access_token` as a form body parameter has narrow scope/conditions under RFC 6750; do not mix it with `Authorization` on the same request and do not arbitrarily switch from header to body.
 
-Đối với **OAuth token endpoint**:
+For the **OAuth token endpoint**:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -394,12 +394,12 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token>
 ```
 
-RT thuộc **AS token endpoint request body**, không phải URL/GET. Body vẫn cần HTTPS và chống request-body capture trong proxy/APM. **Không gửi RT trong `Authorization: Bearer` tới Orders API**.
+An RT belongs in the **AS token endpoint request body**, not in a URL/GET request. The body still requires HTTPS and protection against request-body capture in proxies/APM. **Never send an RT in `Authorization: Bearer` to the Orders API.**
 
-### 7.4. Server-side Java client
+### 7.4. Server-Side Java Client
 
 ```java
-// Java 17+ HttpClient ví dụ minh họa: token tuyệt đối không ở query.
+// Illustrative Java 17+ HttpClient example: never put the token in the query.
 HttpRequest request = HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.com/orders"))
     .header("Authorization", "Bearer " + accessToken)
@@ -413,13 +413,13 @@ HttpResponse<String> response = client.send(
 );
 ```
 
-**Không log `request.headers()` trực tiếp** nếu nó chứa `Authorization`. `accessToken` phải đến từ token management đã xác minh issuer/audience/scope và được lưu đúng policy; câu lệnh HTTP trên không tự kiểm chứng token.
+**Never log `request.headers()` directly** when it contains `Authorization`. `accessToken` must come from token management that verifies issuer/audience/scope and adheres to storage policies; the HTTP call itself does not validate the token.
 
-## 8. OAuth/OIDC Authorization Code Flow: callback vẫn có `code` trong URL
+## 8. OAuth/OIDC Authorization Code Flow: Callbacks Still Have `code` in the URL
 
-Điểm dễ nhầm: bài học yêu cầu **không đặt access token/refresh token vào URL**, nhưng OAuth **Authorization Code Flow** thông thường lại có **`code`/`state` trong callback query**. Đây là **một credential khác**, được giao thức chủ ý thiết kế cho front-channel với các kiểm soát riêng.
+A common point of confusion: this lesson instructs **never putting access tokens/refresh tokens in URLs**, yet the standard OAuth **Authorization Code Flow** puts **`code`/`state` in the callback query**. This is **a different credential**, intentionally designed by the protocol for the front-channel with dedicated controls.
 
-### 8.1. Luồng được khuyến nghị với PKCE
+### 8.1. Recommended Flow with PKCE
 
 ```mermaid
 sequenceDiagram
@@ -429,117 +429,117 @@ sequenceDiagram
     participant RP as OIDC Client / BFF
     participant OP as Authorization Server / OP
     participant RS as Orders API
-    U->>RP: Chọn đăng nhập
-    RP->>RP: Tạo state, code_verifier,<br/>S256 challenge, nonce khi cần
-    RP-->>B: Redirect tới /authorize
+    U->>RP: Choose sign in
+    RP->>RP: Generate state, code_verifier,<br/>S256 challenge, nonce if needed
+    RP-->>B: Redirect to /authorize
     B->>OP: response_type=code, scope=openid,...
-    OP->>OP: Xác thực user và consent
+    OP->>OP: Authenticate user and consent
     OP-->>B: 302 /callback?code=K&state=S
-    B->>RP: GET callback code K và state S
+    B->>RP: GET callback code K and state S
     RP->>RP: Verify state/session, expected issuer
-    RP->>OP: POST /token code=K + PKCE verifier<br/>client auth nếu confidential
-    OP->>OP: Validate code one-time, redirect,<br/>client, PKCE, lifetime
-    OP-->>RP: ID Token + Access Token (+ RT nếu policy cấp)
-    RP->>RP: Verify ID Token, lập session<br/>giữ AT/RT ở token vault
-    RP-->>B: Set-Cookie HttpOnly session, redirect sạch
+    RP->>OP: POST /token code=K + PKCE verifier<br/>client auth if confidential
+    OP->>OP: Validate one-time code, redirect,<br/>client, PKCE, lifetime
+    OP-->>RP: ID Token + Access Token (+ RT per policy)
+    RP->>RP: Verify ID Token, establish session<br/>store AT/RT in token vault
+    RP-->>B: Set-Cookie HttpOnly session, clean redirect
     RP->>RS: Authorization: Bearer AT
 ```
 
-**Authorization code khác access token:**
+**An authorization code differs from an access token:**
 
-- Code chỉ có thể đổi một lần, thời hạn ngắn, bị ràng buộc đúng client/redirect URI và PKCE verifier.
-- Access token là credential dành cho Resource Server, có thể được chấp nhận trên nhiều API requests đến khi hết hiệu lực.
-- RT dùng để mint AT mới; nó **không xuất hiện ở callback** và không được đưa vào front-channel.
-- `state` giúp liên kết callback với đúng browser/transaction, giảm login CSRF; trong tích hợp nhiều AS cần issuer binding/mix-up defenses.
-- Ở OIDC, RP phải verify ID Token `iss`/`aud`/`exp`/`nonce` khi áp dụng, chữ ký/alg và policy trước khi coi user đã đăng nhập.
+- A code can only be exchanged once, is short-lived, and is bound to the exact client/redirect URI and PKCE verifier.
+- An access token is a credential for Resource Servers and can be accepted across many API requests until it expires or is revoked.
+- An RT is used to mint new ATs; it **never appears at the callback** and must not be placed on the front-channel.
+- `state` binds the callback to the right browser/transaction, mitigating login CSRF; in multi-AS integrations, issuer binding/mix-up defenses are also required.
+- In OIDC, the RP must verify ID Token `iss`/`aud`/`exp`/`nonce` (when applicable), signature/alg, and policy before treating the user as logged in.
 
-### 8.2. Callback query vẫn là dữ liệu nhạy cảm
+### 8.2. Callback Queries Are Still Sensitive Data
 
 ```text
 https://portal.example.com/callback?code=<authorization-code>&state=<state>
 ```
 
-Mặc dù đây là luồng chuẩn, **không có nghĩa được phép log `code` hoặc `state` tự do**:
+Even though this is the standard flow, **it does not mean `code` or `state` may be logged freely**:
 
-- Callback trả **`Referrer-Policy: no-referrer`** và cache policy phù hợp.
-- Tránh trang callback load **third-party analytics/scripts/images** trước khi xử lý code/transaction.
-- Redact code/state tại reverse proxy, APM, access log, crash report và support tools.
-- Sau khi callback được xử lý, **redirect tới URL sạch** không chứa code/state. Nếu là SPA, có thể dùng `history.replaceState` để làm sạch địa chỉ sớm, nhưng phải bảo đảm transaction đã được xử lý/lưu an toàn và không hiểu đó là giải pháp duy nhất.
-- Không cho open redirect làm browser đi tiếp tới `redirect_uri` do attacker điều khiển.
+- The callback returns **`Referrer-Policy: no-referrer`** and an appropriate cache policy.
+- Prevent callback pages from loading **third-party analytics/scripts/images** before processing the code/transaction.
+- Redact `code`/`state` at reverse proxies, APM, access logs, crash reports, and support tools.
+- After processing the callback, **redirect to a clean URL** without `code`/`state`. In an SPA, `history.replaceState` can clean the address bar early, provided the transaction is safely handled/stored and it is not treated as the sole defense.
+- Prevent open redirects from forwarding the browser to an attacker-controlled `redirect_uri`.
 
-### 8.3. PKCE giảm thiểu rủi ro gì?
+### 8.3. What Risk Does PKCE Mitigate?
 
-Nếu code K bị lộ từ callback URL, attacker chưa chắc đổi được K thành token vì token endpoint kiểm tra **`code_verifier` bí mật của transaction** phù hợp với `code_challenge=S256`. Nhưng:
+If code K leaks from the callback URL, an attacker cannot easily exchange K for tokens because the token endpoint checks the transaction's secret **`code_verifier`** against `code_challenge=S256`. However:
 
-- PKCE không giúp nếu attacker lấy được **cả code và verifier** từ cùng runtime/log.
-- PKCE không bảo vệ **AT/RT sau khi đã được cấp**.
-- PKCE không thay `state`, issuer binding, redirect URI validation hoặc chống XSS.
-- Không dùng `code_challenge_method=plain` như cách “tối ưu”; dùng `S256` theo best practice.
-- Một authorization code đã đổi một lần phải không đổi lại được; code interception/reuse cần được phát hiện và xử lý an toàn.
+- PKCE does not help if an attacker obtains **both the code and the verifier** from the same runtime or logs.
+- PKCE does not protect **ATs/RTs after they are issued**.
+- PKCE does not replace `state`, issuer binding, redirect URI validation, or XSS protection.
+- Do not use `code_challenge_method=plain` as an "optimization"; use `S256` per best practice.
+- Once exchanged, an authorization code must never be exchangeable again; code interception/reuse must be detected and handled safely.
 
-**Vì vậy Code + PKCE là thiết kế giảm thiểu nguy cơ front-channel credential leakage**, không phải lý do đưa Bearer AT trực tiếp vào URL.
+**Thus, Code + PKCE is designed to mitigate front-channel credential leakage**, not a justification for putting Bearer ATs directly into URLs.
 
-## 9. Redirect URI, open redirect và token/code substitution
+## 9. Redirect URIs, Open Redirects, and Token/Code Substitution
 
-Đặt token trong URL càng nguy hiểm khi ứng dụng có các tuyến **redirect**. Một tham số `next`/`returnUrl` tưởng như phục vụ UX có thể đưa người dùng hoặc authorization response tới miền attacker.
+Putting tokens in URLs becomes even more dangerous when applications expose **redirect** routes. A seemingly UX-oriented `next`/`returnUrl` parameter can send users or authorization responses to an attacker's domain.
 
-### 9.1. Phản ví dụ: redirect URL mang AT
+### 9.1. Anti-Pattern: Redirect URL Carrying an AT
 
 ```http
 HTTP/1.1 302 Found
 Location: https://tracker.attacker.example/collect?access_token=<AT>
 ```
 
-Khi browser làm theo redirect, URL đích được đưa đến hệ thống attacker. Không có `Referrer-Policy` nào làm AT trong **chính URL đích** biến mất: nó là request target của request mới.
+When the browser follows the redirect, the destination URL is sent to the attacker's system. No `Referrer-Policy` removes an AT from the **destination URL itself**: it is the request target of the new request.
 
-**Đừng gắn token vào redirect URI**, kể cả redirect cùng origin sang trang kế tiếp. Token có thể tiếp tục đi qua một chuỗi chuyển hướng, ghi vào log ở từng tầng.
+**Never attach tokens to redirect URIs**, even for same-origin redirects to the next page. The token can continue through a redirect chain and be logged at every hop.
 
-### 9.2. Open redirect có thể biến URL sạch thành nguy cơ
+### 9.2. Open Redirects Can Turn Clean URLs into Risks
 
-Ứng dụng có endpoint:
+Suppose an application has an endpoint:
 
 ```text
 GET https://portal.example.com/redirect?next=<user-controlled-url>
 ```
 
-Nếu server redirect tùy ý tới `next`, attacker có thể dùng domain của client làm **trạm trung chuyển** trong một cuộc tấn công hoặc social engineering. Đặc biệt nguy hiểm khi cấu hình AS chấp nhận redirect URI quá rộng, wildcard hoặc không so khớp URI đã đăng ký.
+If the server redirects arbitrarily to `next`, an attacker can use the client's domain as a **relay station** in an attack or social engineering campaign. This is especially dangerous when an AS accepts overly broad redirect URIs, wildcards, or fails to exact-match registered URIs.
 
-Biện pháp:
+Mitigations:
 
-- **AS phải kiểm tra chính xác redirect URI** theo registration/profile, không chấp nhận arbitrary query-provided external callback.
-- **Chặn open redirect** trên callback/return URL: chỉ cho relative path nội bộ đã được kiểm tra, không cho scheme-relative URL `//evil.example` hoặc URL có username/host tricks.
-- **Không dùng `redirect_uri`, `post_logout_redirect_uri` hoặc `returnUrl` chưa verify** làm nơi gửi `code`, AT hoặc ID Token.
-- Cấu hình `response_type=code` + PKCE thay vì implicit token front-channel; binding client/redirect/issuer vẫn cần.
-- Khi có nhiều OP, lưu expected issuer trong transaction và áp **AS mix-up defense** (ví dụ RFC 9207 khi hỗ trợ).
+- **The AS must validate exact redirect URIs** per registration/profile, rejecting arbitrary query-supplied external callbacks.
+- **Block open redirects** on callbacks/return URLs: allow only validated internal relative paths, rejecting scheme-relative URLs like `//evil.example` or URLs with username/host tricks.
+- **Never use unverified `redirect_uri`, `post_logout_redirect_uri`, or `returnUrl`** as destinations for `code`, ATs, or ID Tokens.
+- Configure `response_type=code` + PKCE instead of front-channel implicit tokens; client/redirect/issuer binding remains mandatory.
+- When multiple OPs exist, store the expected issuer in the transaction and apply **AS mix-up defenses** (such as RFC 9207 where supported).
 
-### 9.3. OAuth response không nên qua dịch vụ tracking
+### 9.3. OAuth Responses Should Not Pass Through Tracking Services
 
-Một chuỗi sai:
+A broken chain:
 
 ```text
 AS -> https://analytics.example.net/callback?code=K&state=S
    -> https://portal.example.com/callback?code=K&state=S
 ```
 
-Điểm tracking đã nhận authorization code và state. **PKCE giúp bảo vệ code khỏi đổi trái phép khi verifier không lộ**, nhưng authorization response vẫn đã vượt ranh giới client/AS dự kiến. Callback nên trỏ trực tiếp tới **đúng URI được đăng ký**, không đi qua redirect/tracking ngoài kiểm soát.
+The tracking endpoint has already received the authorization code and state. **PKCE protects the code from unauthorized exchange when the verifier is unexposed**, but the authorization response has still crossed outside the intended client/AS boundary. Callbacks must point directly to the **exact registered URI**, without passing through uncontrolled redirects or tracking.
 
-### 9.4. Response mode và các flow legacy
+### 9.4. Response Modes and Legacy Flows
 
-| OIDC/OAuth response | Dữ liệu trên front-channel | Lưu ý leakage |
+| OIDC/OAuth Response | Front-Channel Data | Leakage Notes |
 | --- | --- | --- |
-| **Authorization Code, `response_type=code`** | `code`, `state` hoặc lỗi trong query/form post theo profile. | Code vẫn nhạy cảm; PKCE, state, one-time, redirect URI validation và log redaction. |
-| **Implicit `response_type=token` / OIDC `id_token token` cũ** | Access token/ID Token có thể xuất hiện ở fragment. | Tránh cho ứng dụng mới; JS/XSS/history/extension có thể quan sát fragment. |
-| **OIDC hybrid** | Có thể có code/ID Token/AT ở front-channel tùy response type. | Phải dùng `nonce` và các hash binding `c_hash`/`at_hash` khi flow yêu cầu; không chọn chỉ để giảm token endpoint call. |
-| **`response_mode=form_post`** | OP trả form POST sang callback khi profile hỗ trợ. | Giảm URL query/fragment theo kiến trúc nhưng body có thể bị log; cần state/session binding và bảo vệ callback. |
-| **JARM (JWT Secured Authorization Response Mode)** | Authorization response được ký/bao gói theo profile. | Bảo vệ integrity/authenticity của response, **không thay** bảo vệ URL nếu response JWT chứa dữ liệu nhạy cảm trong URI. |
+| **Authorization Code, `response_type=code`** | `code`, `state`, or error in query/form post per profile. | Code is still sensitive; require PKCE, `state`, one-time use, redirect URI validation, and log redaction. |
+| **Legacy Implicit `response_type=token` / OIDC `id_token token`** | Access token/ID Token can appear in the fragment. | Avoid for new applications; JS/XSS/history/extensions can observe the fragment. |
+| **OIDC hybrid** | May expose code/ID Token/AT on the front-channel depending on response type. | Must validate `nonce` and hash bindings `c_hash`/`at_hash` when required; do not choose merely to save a token endpoint call. |
+| **`response_mode=form_post`** | OP returns a form POST to the callback when supported by profile. | Keeps credentials out of URL query/fragment architecturally, though bodies can still be logged; requires state/session binding and callback protection. |
+| **JARM (JWT Secured Authorization Response Mode)** | Authorization response is signed/packaged per profile. | Protects integrity/authenticity of the response; **does not replace** URL protection if the response JWT carries sensitive data inside a URI. |
 
-Các profile mở rộng phải được **AS/client cùng hỗ trợ và cấu hình đúng**; không đổi tùy tiện sang `form_post`/JARM nếu SDK/registration chưa hỗ trợ. Khuyến nghị mặc định cho thiết kế mới vẫn là **Authorization Code + PKCE**.
+Extended profiles must be **mutually supported and properly configured on both AS and client**; do not switch arbitrarily to `form_post`/JARM if SDKs/registrations do not support them. The default recommendation for new designs remains **Authorization Code + PKCE**.
 
-## 10. Kiến trúc BFF: không để browser quản lý AT/RT
+## 10. BFF Architecture: Keep AT/RT Out of Browser Management
 
-**Backend for Frontend (BFF)** là một lựa chọn giảm bề mặt lộ token ở browser: BFF quản lý OAuth AT/RT phía server; browser chỉ giữ một **session reference**.
+**Backend for Frontend (BFF)** is an architecture choice that shrinks token exposure in the browser: the BFF manages OAuth ATs/RTs server-side, while the browser holds only a **session reference**.
 
-### 10.1. Luồng BFF
+### 10.1. BFF Flow
 
 ```mermaid
 sequenceDiagram
@@ -549,37 +549,37 @@ sequenceDiagram
     participant BFF as Backend for Frontend
     participant AS as AS / OP
     participant RS as Resource Server
-    U->>BR: Đăng nhập
+    U->>BR: Sign in
     BR->>BFF: GET /login
-    BFF->>AS: OAuth Code + PKCE qua browser redirect
-    AS-->>BR: Callback code/state của RP
+    BFF->>AS: OAuth Code + PKCE via browser redirect
+    AS-->>BR: RP callback code/state
     BR->>BFF: GET /callback?code=...&state=...
     BFF->>AS: POST /token, code + verifier
-    AS-->>BFF: ID Token + AT (+ RT nếu policy)
-    BFF->>BFF: Verify ID Token, lưu token vault
-    BFF-->>BR: Session cookie HttpOnly<br/>redirect tới URL sạch
+    AS-->>BFF: ID Token + AT (+ RT per policy)
+    BFF->>BFF: Verify ID Token, store in token vault
+    BFF-->>BR: HttpOnly session cookie<br/>redirect to clean URL
     BR->>BFF: GET /api/orders + session cookie
     BFF->>RS: Authorization: Bearer AT
     RS-->>BFF: Orders data
-    BFF-->>BR: JSON không chứa AT/RT
+    BFF-->>BR: JSON without AT/RT
 ```
 
-**Một đặc điểm quan trọng:** OAuth callback `code`/`state` vẫn qua URL trong Code Flow và phải được bảo vệ. BFF **không loại bỏ mọi URL nhạy cảm**, nhưng giảm việc đưa **Bearer AT/RT** vào browser JavaScript, URL và các API requests do JS tự tạo.
+**An important nuance:** the OAuth callback `code`/`state` still passes through the URL in Code Flow and must be protected. A BFF **does not eliminate every sensitive URL**, but it removes **Bearer ATs/RTs** from browser JavaScript, URLs, and JS-initiated API requests.
 
-### 10.2. Cookie phiên BFF minh họa
+### 10.2. Illustrative BFF Session Cookie
 
 ```http
 Set-Cookie: __Host-portal-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-- `Secure`: dùng HTTPS theo yêu cầu của cookie.
-- `HttpOnly`: JS không đọc được giá trị cookie, giảm một đường đánh cắp session ID qua XSS; **không ngăn XSS dùng session để gửi request**.
-- `SameSite`: giảm một số CSRF; vẫn cần CSRF/Origin protection cho state-changing endpoints.
-- `__Host-`: cookie không có `Domain`, dùng `Path=/` và `Secure` ở browser hỗ trợ.
-- Session ID phải được **quản lý server-side**, rotate sau login/nâng quyền và invalid khi logout. Không thay AT/RT bằng một session token nhét vào URL.
+- `Secure`: enforces HTTPS as required by the cookie attribute.
+- `HttpOnly`: JS cannot read the cookie value, closing one XSS session-ID theft path; **does not prevent XSS from using the active session to send requests**.
+- `SameSite`: mitigates some CSRF; state-changing endpoints still need CSRF/Origin protection.
+- `__Host-`: cookie has no `Domain`, uses `Path=/`, and requires `Secure` in supporting browsers.
+- The session ID must be **managed server-side**, rotated after login/privilege elevation, and invalidated on logout. Never replace ATs/RTs with a session token stuffed into a URL.
 
-### 10.3. Browser gọi BFF không cần token ở query/header
+### 10.3. Browser Calls BFF Without Tokens in Query or Header
 
 ```javascript
 async function loadOrdersFromBff() {
@@ -593,100 +593,100 @@ async function loadOrdersFromBff() {
 }
 ```
 
-Request browser mang cookie phù hợp scope; BFF gọi RS với AT bằng `Authorization` header trên kết nối backend. **Không dùng cookie để tự gọi cross-origin RS trừ khi kiến trúc cố ý hỗ trợ** và đã có CORS/CSRF/session design phù hợp.
+Browser requests carry the cookie matching its scope; the BFF calls the RS with the AT in the `Authorization` header over backend connections. **Do not use cookies to call a cross-origin RS directly unless the architecture intentionally supports it** and has appropriate CORS/CSRF/session design.
 
-### 10.4. Những thứ BFF vẫn phải bảo vệ
+### 10.4. What a BFF Still Must Protect
 
-- XSS/session riding: script có thể dùng BFF API khi user còn đăng nhập.
-- CSRF ở endpoints thay đổi trạng thái, kể cả login/logout khi có rủi ro.
-- Token vault ở backend: secret manager, encryption/IAM, redaction và rotation.
-- API object-level authorization và tenant boundaries; BFF không tự thay RS authorization.
-- OAuth code callback logs, redirect URI validation và `Referrer-Policy`.
-- Logout RT family revocation và xử lý AT còn hạn, không chỉ xóa cookie.
+- XSS/session riding: injected scripts can call BFF APIs while the user is logged in.
+- CSRF on state-changing endpoints, including login/logout where risks exist.
+- Backend token vault: secret manager, encryption/IAM, redaction, and rotation.
+- API object-level authorization and tenant boundaries; a BFF does not replace RS authorization.
+- OAuth callback logs, redirect URI validation, and `Referrer-Policy`.
+- Logout RT family revocation and handling still-valid ATs—not merely clearing cookies.
 
-**BFF là một kiến trúc giảm phơi lộ token, không phải lá chắn tuyệt đối chống XSS hoặc compromise backend**.
+**A BFF reduces token exposure; it is not a silver bullet against XSS or backend compromise.**
 
-## 11. Khi URL **phải chứa một bí mật**: reset link và magic link
+## 11. When a URL **Must Contain a Secret**: Reset Links and Magic Links
 
-Một số tác vụ **không phải OAuth Bearer API access** cần sử dụng liên kết mang mã để người dùng có thể nhấp từ email/SMS: đặt lại mật khẩu, xác minh email, xác nhận lời mời, magic-link login. Đây là **bearer link token** có threat model riêng. Không suy từ sự tồn tại của chúng rằng **đưa OAuth access/refresh token vào URL cũng được**.
+Some workflows **other than OAuth Bearer API access** require clickable links carrying codes via email/SMS: password resets, email verification, invitations, or magic-link logins. These are **bearer link tokens** with their own threat model. Never infer from their existence that **putting OAuth access/refresh tokens into URLs is acceptable**.
 
-### 11.1. Mẫu link token được giới hạn tác vụ
+### 11.1. Task-Scoped Link Token Pattern
 
 ```text
 https://identity.example.com/reset-password?challenge=<short-lived-one-time-code>
 ```
 
-Token này nên:
+This token should:
 
-1. Chỉ có **một mục đích** (ví dụ xác nhận reset password), không phải AT có thể gọi `/orders`.
-2. Có **entropy cao** từ CSPRNG, không suy được từ user ID, timestamp hoặc email.
-3. **Thời hạn ngắn** phù hợp UX và rủi ro, có giới hạn số lần thử/rate limiting.
-4. **Chỉ dùng một lần**, được consume nguyên tử, có bảo vệ concurrent redemption.
-5. Ràng buộc đúng chủ thể/yêu cầu đã tạo, và **không tự đủ cho thao tác cực nhạy cảm** nếu cần bước xác minh bổ sung.
-6. Có `Referrer-Policy: no-referrer`, trang landing không tải third-party scripts/tracking trước khi redeem.
-7. Không log raw code và không cho link preview/scanner vô tình **kích hoạt tác vụ nhạy cảm** bằng GET.
+1. Have a **single purpose** (e.g., confirming a password reset), not an AT capable of calling `/orders`.
+2. Have **high entropy** from a CSPRNG, unpredictable from user ID, timestamp, or email.
+3. Have a **short lifetime** appropriate for UX and risk, with attempt limits/rate limiting.
+4. Be **single-use**, consumed atomically, with protection against concurrent redemption.
+5. Be bound to the exact subject/request that created it, and **not sufficient on its own for ultra-sensitive actions** if additional verification is needed.
+6. Return `Referrer-Policy: no-referrer`, with a landing page that loads no third-party scripts/tracking prior to redemption.
+7. Never log the raw code and never allow link previews/scanners to **trigger sensitive actions** via GET.
 
-### 11.2. Vì sao email security scanner gây vấn đề?
+### 11.2. Why Email Security Scanners Cause Problems
 
-Nhiều tổ chức có link scanners/preview bots tự động mở URL trong email. Nếu server chỉ cần một **GET tới URL** để tiêu thụ magic link hoặc đổi mật khẩu:
-
-```text
-Email chứa /reset?challenge=T
-Scanner gửi GET /reset?challenge=T
-Server tự consume T, thay đổi trạng thái / tạo session
-User bấm link sau -> token đã dùng, hoặc thao tác bị kích hoạt sớm
-```
-
-Thiết kế tốt thường tách **GET để hiển thị landing page** khỏi **POST sau tương tác có chủ đích** và kiểm tra context/CSRF/confirmation phù hợp. Tuy vậy scanner có thể phức tạp hơn chỉ GET, nên đây **không phải bảo đảm tuyệt đối**; cân nhắc additional authentication/MFA hay app/device binding theo mức rủi ro.
-
-### 11.3. Làm sạch URL sau khi nhận link
+Many organizations deploy link scanners/preview bots that automatically fetch URLs in emails. If the server consumes a magic link or resets a password on a bare **GET to the URL**:
 
 ```text
-1. Browser mở /reset-password?challenge=T qua HTTPS.
-2. Server/ứng dụng xác minh định dạng, TTL và chính sách; không tự thực hiện
-   hành động cuối cùng chỉ vì GET.
-3. Trả landing page với Referrer-Policy: no-referrer, no-store,
-   tránh third-party resources.
-4. Nếu phù hợp, chuyển code vào state tạm an toàn và redirect tới URL sạch.
-5. User xác thực/confirm theo policy rồi POST để redeem T đúng một lần.
-6. Thu hồi/expire code; không ghi T vào logs/analytics.
+Email contains /reset?challenge=T
+Scanner sends GET /reset?challenge=T
+Server consumes T, mutates state / creates session
+User clicks the link later -> token already used, or action triggered prematurely
 ```
 
-**Quan trọng:** redirect tới URL sạch ở bước 4 **không xóa bản sao token đã vào server/proxy logs hoặc scanner**. Đó là giảm thiểu thứ cấp; cần bảo vệ entrypoint và credential lifecycle.
+Good designs separate **GET to display a landing page** from **POST after intentional user interaction**, verifying context/CSRF/confirmation appropriately. However, scanners can be more sophisticated than simple GET requests, so this is **not an absolute guarantee**; consider additional authentication/MFA or app/device binding depending on risk level.
 
-### 11.4. Signed URL cho object storage có giống OAuth AT không?
+### 11.3. Cleaning the URL After Receiving the Link
 
-Một **pre-signed download URL** có thể chứa chữ ký/expiry cho một object cụ thể. Nó cũng là **bearer capability theo URL**, dù không phải OAuth access token:
+```text
+1. Browser opens /reset-password?challenge=T over HTTPS.
+2. Server/application validates format, TTL, and policy; does not execute
+   the final action solely on GET.
+3. Returns landing page with Referrer-Policy: no-referrer, no-store,
+   avoiding third-party resources.
+4. If appropriate, moves the code into secure temporary state and redirects to a clean URL.
+5. User authenticates/confirms per policy, then POSTs to redeem T exactly once.
+6. Revoke/expire code; never write T into logs/analytics.
+```
 
-- Giới hạn object, method, thời hạn và quyền truy cập đúng nhu cầu.
-- Không gắn URL trực tiếp vào public analytics, email không cần thiết hoặc shared logs.
-- Hiểu rằng **ai có URL** trong thời gian còn hạn có thể tải object theo policy của storage.
-- Nếu cần revoke sớm, phải biết khả năng của nền tảng: thay resource/credential signing, policy deny hoặc kiểm soát backend proxy; nhiều URL đã ký không có per-link revoke tức thời.
+**Important:** redirecting to a clean URL in step 4 **does not erase copies of the token already captured by server/proxy logs or scanners**. It is a secondary mitigation; you must protect the entrypoint and credential lifecycle.
 
-**Không dùng signed URL như phương pháp chung để chuyển OAuth access token qua query**; đây là hai loại credential khác, cần xử lý rò rỉ riêng.
+### 11.4. Are Object Storage Signed URLs Like OAuth ATs?
 
-## 12. Phòng vệ theo lớp: URL, HTTP headers, CSP, referrer và logs
+A **pre-signed download URL** may carry a signature/expiry for a specific object. It is also a **URL-based bearer capability**, though not an OAuth access token:
 
-Giải pháp chính là **thiết kế token flow không đặt Bearer AT/RT trong URL**. Các biện pháp sau là **defense in depth**, đặc biệt cho OAuth callback (vẫn có authorization code) và link-token đặc thù.
+- Restrict the object, method, lifetime, and access permissions strictly to what is needed.
+- Never put the URL into public analytics, unnecessary emails, or shared logs.
+- Recognize that **anyone holding the URL** during its validity window can download the object per storage policy.
+- If early revocation is required, understand the platform's capabilities: rotating signing resources/credentials, deny policies, or proxying via a backend; many signed URLs lack instantaneous per-link revocation.
 
-### 12.1. Ma trận kiểm soát và giới hạn
+**Never use signed URLs as a precedent for passing OAuth access tokens via query parameters**; they are different credential types requiring distinct leakage handling.
 
-| Kiểm soát | Giảm rủi ro nào? | **Không** giải quyết điều gì? |
+## 12. Layered Defenses: URLs, HTTP Headers, CSP, Referrer, and Logs
+
+The primary solution is **designing token flows so Bearer ATs/RTs never appear in URLs**. The following measures are **defense in depth**, especially for OAuth callbacks (which still carry authorization codes) and specialized link tokens.
+
+### 12.1. Control and Limitation Matrix
+
+| Control | Risk Reduced | What It Does **Not** Solve |
 | --- | --- | --- |
-| **`Authorization` header thay query AT** | AT không xuất hiện trong request URL/history/query logs. | Header vẫn có thể bị log; XSS trong SPA có thể lấy hoặc dùng AT. |
-| **BFF + `HttpOnly` cookie** | Hạn chế AT/RT hiện diện ở browser JS/URL. | XSS session riding, CSRF, backend token vault compromise. |
-| **`Referrer-Policy: no-referrer`** | Ngăn browser tự gửi URL nguồn qua `Referer` từ page được áp. | URL đích tự chứa token, reverse proxy logs, history, share, JS exfiltration. |
-| **`Cache-Control: no-store`** | Giảm lưu response ở cache hỗ trợ. | URL history/clipboard/log đã có; không thay token expiry. |
-| **CSP nonce/hash, hạn chế scripts** | Giảm một số lớp script injection và third-party execution. | CSP sai cấu hình hoặc script tin cậy bị compromise, server logs. |
-| **Trusted Types (khi hỗ trợ)** | Giảm DOM XSS qua các sink HTML/JS nguy hiểm. | Không ngăn proxy logs hay quyền của script hợp lệ có thể đọc URL. |
-| **Redirect URI exact matching** | Giảm code/token diversion qua callback không đăng ký. | XSS ngay trên callback hoặc token trong query của API khác. |
-| **PKCE `S256`** | Hạn chế đổi authorization code bị lấy đơn lẻ. | AT/RT bị lộ sau issuance; không bảo vệ nếu verifier cũng lộ. |
-| **AT TTL ngắn, scope/audience hẹp** | Giảm thời gian/quyền khi token đã bị lộ. | Không ngăn lộ ban đầu; không thu hồi tức thì JWT offline. |
-| **DPoP/mTLS sender constraint** | Giảm replay chỉ bằng chuỗi token khi attacker không có key/cert. | Client compromise hoặc XSS có thể dùng capability; không thay revocation. |
-| **Log redaction tại nguồn** | Giảm lưu/lan truyền credential qua observability. | Browser history hoặc attacker đã giữ link trước khi redaction. |
-| **Revoke/rotate token sau leak** | Hạn chế tiếp tục dùng credential bị lộ. | Dữ liệu đã bị đọc/xuất trước revoke, JWT RS offline chưa cập nhật. |
+| **`Authorization` header instead of query AT** | AT does not appear in request URLs/history/query logs. | Header can still be logged; XSS in an SPA can steal or use the AT. |
+| **BFF + `HttpOnly` cookie** | Keeps AT/RT out of browser JS/URLs. | XSS session riding, CSRF, backend token vault compromise. |
+| **`Referrer-Policy: no-referrer`** | Prevents the browser from sending the source URL via `Referer` from that page. | Destination URLs containing tokens, reverse proxy logs, history, sharing, JS exfiltration. |
+| **`Cache-Control: no-store`** | Reduces response storage in compliant caches. | Existing URL history/clipboard/logs; does not replace token expiry. |
+| **CSP nonce/hash, script restrictions** | Reduces certain classes of script injection and third-party execution. | Misconfigured CSP or compromised trusted scripts, server logs. |
+| **Trusted Types (where supported)** | Reduces DOM XSS via dangerous HTML/JS sinks. | Does not prevent proxy logs or legitimate scripts capable of reading URLs. |
+| **Redirect URI exact matching** | Reduces code/token diversion to unregistered callbacks. | XSS directly on the callback or tokens in another API's query string. |
+| **PKCE `S256`** | Prevents exchanging a solo-intercepted authorization code. | ATs/RTs leaked after issuance; does not protect if the verifier also leaks. |
+| **Short AT TTL, narrow scope/audience** | Limits window/permissions when a token is exposed. | Does not prevent initial leakage; does not immediately revoke offline JWTs. |
+| **DPoP/mTLS sender constraint** | Prevents replay using only the token string when the attacker lacks the key/cert. | Client compromise or XSS exercising the capability; does not replace revocation. |
+| **Log redaction at source** | Reduces credential storage/spread through observability. | Browser history or attackers who already captured links before redaction. |
+| **Post-leak token revocation/rotation** | Limits continued use of exposed credentials. | Data already read/exported before revocation, un-updated offline JWT RSs. |
 
-### 12.2. HTTP response headers mẫu cho callback
+### 12.2. Sample HTTP Response Headers for Callbacks
 
 ```http
 HTTP/1.1 303 See Other
@@ -697,85 +697,85 @@ Pragma: no-cache
 Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'
 ```
 
-Đây là **ví dụ một response redirect sau callback đã xử lý thành công**. CSP cụ thể của route thực tế phải được kiểm thử; header CSP không khiến secrets từng xuất hiện trong URL biến mất khỏi logs. Với một trang HTML callback có JS, CSP cần được thiết kế theo scripts thực tế, không sao chép `default-src 'none'` rồi kỳ vọng app vẫn chạy JS.
+This is an **example redirect response after a callback has been processed successfully**. The exact CSP for a real route must be tested; CSP headers do not erase secrets that previously appeared in URLs from logs. For an HTML callback page that runs JS, design the CSP around the actual scripts rather than copying `default-src 'none'` and expecting the app to run JS.
 
-**Redirect với đường dẫn tương đối sạch** như `/dashboard` không chứa `code`, `state` hoặc token. Dùng `303` sau POST khi phù hợp; không phải mọi OIDC callback đều dùng POST. Không sử dụng open redirect dựa trên tham số ngoài allowlist.
+**Redirect to a clean relative path** like `/dashboard` containing no `code`, `state`, or tokens. Use `303` after POST when appropriate; not all OIDC callbacks use POST. Never perform open redirects based on un-allowlisted parameters.
 
-### 12.3. CSP ở SPA
+### 12.3. CSP in SPAs
 
-Một SPA có thể bật CSP nonce/hashes, không dùng `unsafe-inline` không cần thiết, giảm third-party scripts và dùng Trusted Types ở nơi browser hỗ trợ:
+An SPA can enable CSP nonces/hashes, eliminate unnecessary `unsafe-inline`, minimize third-party scripts, and enable Trusted Types where supported by browsers:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<per-response-random>'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 Referrer-Policy: no-referrer
 ```
 
-**CSP nonce phải ngẫu nhiên theo response**, không phải hằng số; cấu hình phải phù hợp assets/SDK của app. CSP chỉ giảm nguy cơ XSS/exfiltration, **không biện minh** việc app đặt AT/RT trong URL.
+**CSP nonces must be random per response**, never static constants; configurations must align with app assets/SDKs. CSP only reduces XSS/exfiltration risk and **never justifies** placing ATs/RTs in URLs.
 
-### 12.4. JavaScript: làm sạch callback URL sau khi xử lý
+### 12.4. JavaScript: Cleaning Callback URLs After Processing
 
-Ví dụ minh họa cho một SPA callback đã bảo vệ state/PKCE/issuer theo SDK:
+Illustrative example for an SPA callback enforcing state/PKCE/issuer via an SDK:
 
 ```javascript
 async function handleOidcCallback(oidcClient) {
-  // SDK phải verify state, issuer, PKCE, ID Token/nonce nếu có.
+  // The SDK must verify state, issuer, PKCE, and ID Token/nonce if applicable.
   await oidcClient.processAuthorizationCodeCallback(window.location.href);
 
-  // Chỉ giảm thời gian query xuất hiện ở thanh URL/history hiện tại.
-  // Không xóa được các bản đã bị browser/proxy/analytics ghi trước đó.
+  // Only reduces how long the query appears in the current URL bar/history.
+  // Does not erase copies already recorded by browser/proxy/analytics earlier.
   window.history.replaceState(null, "", "/dashboard");
 
-  // Không gửi location.href cũ vào analytics.
+  // Never send the old location.href to analytics.
   showAuthenticatedUi();
 }
 ```
 
-**Chú ý:** `oidcClient.processAuthorizationCodeCallback` là **pseudocode**, không phải method chuẩn của mọi OIDC SDK. Nếu việc xử lý callback thất bại, không được tạo phiên hoặc ghi ID Token từ URL vào `localStorage` để “retry thủ công”.
+**Note:** `oidcClient.processAuthorizationCodeCallback` is **pseudocode**, not a standard method name across all OIDC SDKs. If callback handling fails, never establish a session or write an ID Token from the URL into `localStorage` for "manual retry."
 
-### 12.5. Đừng chỉ “xóa query” trên client sau khi token đã được tải
+### 12.5. Do Not Merely "Strip Query" on the Client After Token Load
 
-Một phản ví dụ:
+An anti-pattern:
 
 ```javascript
-// SAI: credential đã nằm trong URL, các hệ thống khác có thể đã ghi lại.
+// WRONG: the credential was already in the URL; other systems may have recorded it.
 const accessToken = new URL(location.href).searchParams.get("access_token");
 history.replaceState(null, "", "/dashboard");
 fetch("/orders", { headers: { Authorization: "Bearer " + accessToken } });
 ```
 
-Đoạn code có thể xóa **dấu vết hiển thị**, nhưng **không thay đổi thiết kế sai** phát AT qua URL. Script XSS, trình duyệt, proxy, analytics có thể đã nhìn thấy AT trước khi `replaceState` chạy.
+This snippet clears the **visible trace**, but **does not fix the flawed design** of issuing an AT via URL. XSS scripts, browsers, proxies, and analytics could have seen the AT before `replaceState` ran.
 
-## 13. Phát hiện và ngăn API chấp nhận token trong URL
+## 13. Detecting and Preventing APIs from Accepting URL Tokens
 
-Khi bảo vệ một OAuth Resource Server, phòng ngừa không chỉ nằm ở client. **API nên quy định một cách truyền credential được hỗ trợ và kiểm thử những cách khác bị từ chối**.
+When hardening an OAuth Resource Server, prevention does not belong only on the client. **The API should enforce a single supported credential transport and test that alternatives are rejected.**
 
-### 13.1. Quy tắc tại Resource Server
+### 13.1. Rules at the Resource Server
 
-Đối với API Bearer:
+For Bearer APIs:
 
-- Chấp nhận **`Authorization: Bearer`** hoặc sender-constrained scheme/profile được cấu hình, không tự tìm `access_token` trong query.
-- Nếu client gửi token trong query **và** header, không đoán token nào “ưu tiên”; nên từ chối ambiguity và log một sự kiện an toàn không chứa token.
-- Nếu request có query param `access_token` bất thường, **từ chối sớm** (400 hoặc lỗi theo API profile), không phản chiếu giá trị.
-- Không thêm fallback “nếu thiếu header thì lấy `request.getParameter("token")`”, vì nó làm mở lại đường leakage.
-- Không tin một `X-Authorization` header hoặc query token tự tạo bởi proxy không được xác thực.
-- Vẫn xác minh token ở đúng RS: issuer, audience, type, expiry, scope, revocation/sender-proof và quyền trên tài nguyên.
+- Accept **`Authorization: Bearer`** or the configured sender-constrained scheme/profile; never look for `access_token` in the query string.
+- If a client sends a token in **both the header and query**, never guess which one takes precedence; reject the ambiguity and log a safe token-free event.
+- If a request includes an unexpected `access_token` query parameter, **reject early** (`400` or error per API profile) without echoing the value.
+- Never add fallbacks like "if header is missing, read `request.getParameter("token")`," as that reopens the leakage path.
+- Never trust a self-asserted `X-Authorization` header or query token from an unauthenticated proxy.
+- Still validate the token at the RS: issuer, audience, type, expiry, scope, revocation/sender proof, and resource permissions.
 
-**RFC 6750 có mô tả query method**, nên đây là **chính sách siết chặt của hệ thống** phù hợp best practice, không nên viết “query không tồn tại trong RFC”.
+**RFC 6750 does describe the query method**, so rejecting it is a **system-level hardening policy** aligned with best practices—do not claim "query does not exist in the RFC."
 
-### 13.2. Spring Security: chỉ lấy Bearer từ header
+### 13.2. Spring Security: Extract Bearer Only from Header
 
-Spring Security Resource Server thường hỗ trợ cấu hình `BearerTokenResolver`. Ví dụ **Java/Spring Security pseudo-realistic**:
+Spring Security Resource Server generally supports configuring a `BearerTokenResolver`. **Pseudo-realistic Java/Spring Security** example:
 
 ```java
-// Các import/configuration class cần đối chiếu phiên bản Spring Security.
+// Imports/configuration classes must be checked against your Spring Security version.
 @Bean
 BearerTokenResolver bearerTokenResolver() {
     DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
 
-    // Không cho Bearer token trong URI query.
+    // Disallow Bearer tokens in URI query parameters.
     resolver.setAllowUriQueryParameter(false);
 
-    // Không cho Bearer trong form body.
+    // Disallow Bearer tokens in form-encoded bodies.
     resolver.setAllowFormEncodedBodyParameter(false);
 
     return resolver;
@@ -796,430 +796,430 @@ SecurityFilterChain apiSecurity(HttpSecurity http,
 }
 ```
 
-**Các API thực tế có thể thay đổi theo phiên bản Spring**, cần tham chiếu tài liệu của dependency đang dùng. Mục tiêu là **không chủ động đọc AT từ URL**. Khi API phục vụ nhiều token formats, có thể chọn JWT decoder/opaque introspector tương ứng, nhưng không thay chính sách transport.
+**Actual APIs may vary across Spring versions**; consult the documentation for the dependency in use. The goal is **never actively reading ATs from URLs**. When an API supports multiple token formats, select the corresponding JWT decoder/opaque introspector without relaxing transport policy.
 
-### 13.3. Kiểm thử reject query bearer
+### 13.3. Testing Query Bearer Rejection
 
 ```http
 GET /api/orders?access_token=<test-bearer-token> HTTP/1.1
 Host: api.example.com
 ```
 
-Expected: **request không được xác thực nhờ query bearer**, không trả dữ liệu chỉ dựa trên token trong URL. Tùy resolver/filter, endpoint có thể trả `400` vì credential ở vị trí không cho phép hoặc `401` vì không có header hợp lệ; test phải xác định contract. Quan trọng nhất: **không chấp nhận query token và không log nó**.
+Expected: **the request is not authenticated by the query bearer token** and returns no data based solely on a URL token. Depending on resolver/filter setup, the endpoint may return `400` for credential in a disallowed location or `401` for missing valid header; tests must assert the contract. Most importantly: **never accept the query token and never log it**.
 
-### 13.4. Gateway reject + redaction có đủ không?
+### 13.4. Are Gateway Reject + Redaction Enough?
 
-**Chưa đủ** nếu gateway có thể bị bypass hoặc upstream đã ghi query trước khi filter:
+**Not enough** if the gateway can be bypassed or upstream already logged the query before the filter ran:
 
-- Chặn tại edge sớm giúp giảm số bản sao credential, nhưng một vài access logs tại tầng edge có thể vẫn đã nhận URL.
-- RS phải có chính sách transport riêng hoặc tin gateway qua boundary được bảo vệ (mTLS/network ACL/verified identity headers) và không cho direct access bypass.
-- Filter response không thể thu hồi token từng nằm trong logs cũ; cần incident process.
-- Không trả raw query trong error message để “hướng dẫn dev”.
+- Early edge rejection reduces credential copies, though some edge access logs may still have received the URL.
+- The RS must enforce its own transport policy or trust the gateway across a protected boundary (mTLS/network ACL/verified identity headers) with no direct bypass access.
+- Filtering responses cannot revoke tokens already sitting in old logs; an incident process is required.
+- Never return the raw query in error messages to "help developers."
 
-### 13.5. Không ghi `request.getRequestURL()`/`getQueryString()` trực tiếp
+### 13.5. Never Log `request.getRequestURL()`/`getQueryString()` Directly
 
-Ví dụ logger an toàn hơn cho route được biết sẵn:
+Safer logging example for a known route:
 
 ```java
-// Chỉ log metadata không có raw query/path động.
+// Log only metadata without raw queries or dynamic paths.
 audit.info("api_request method={} route={} status={} correlation={}",
     request.getMethod(),
     "GET /api/orders",
     response.getStatus(),
     safeCorrelationId);
 
-// Phản ví dụ: có thể ghi bearer token trong query.
+// Anti-pattern: can log bearer tokens in the query string.
 // audit.info("URL: " + request.getRequestURL() + "?" + request.getQueryString());
 ```
 
-**Không dùng route tag hard-coded `GET /api/orders` cho mọi endpoint** trong ứng dụng thật; hãy lấy **route template đã được framework xác thực** hoặc một allowlist, tránh path parameter chứa token/PII. Logging cấu trúc nên không bao gồm `Authorization`, `Cookie` hoặc body token endpoint.
+**Do not hard-code the route tag `GET /api/orders` for every endpoint** in a real application; retrieve a **framework-verified route template** or allowlist, avoiding path parameters containing tokens or PII. Structured logging must exclude `Authorization`, `Cookie`, and token endpoint bodies.
 
-## 14. Ứng cứu khi phát hiện token đã rò qua URL
+## 14. Incident Response When URL Token Leakage Is Detected
 
-Không chỉ sửa dòng code sinh URL rồi coi như sự cố kết thúc. Cần đánh giá **token đã được phát hành, thời gian còn hiệu lực, nơi URL được ghi lại và khả năng attacker đã truy cập tài nguyên**.
+Do not simply fix the code generating the URL and consider the incident closed. Assess **what tokens were issued, their remaining lifetime, where the URL was recorded, and whether an attacker could have accessed resources**.
 
-### 14.1. Playbook theo bước
+### 14.1. Step-by-Step Playbook
 
 ```mermaid
 flowchart TD
-    D["Phát hiện token trong URL/logs"] --> T["Phân loại credential<br/>AT, RT, ID Token, code, link token"]
-    T --> B["Xác định issuer/client/audience/scope<br/>và thời hạn qua metadata tin cậy"]
-    B --> S["Ngăn leakage mới<br/>gỡ query, tắt log/analytics không an toàn"]
-    S --> R{"Credential còn có thể sử dụng?"}
-    R -- Có / không chắc --> X["Revoke/token family/grant phù hợp<br/>hoặc rotate/reissue theo policy"]
-    R -- Không --> C["Kiểm tra bản sao, thời điểm leak<br/>và dấu hiệu truy cập bất thường"]
-    X --> E["Xác minh RS enforcement<br/>và event/cache propagation"]
+    D["Token detected in URL/logs"] --> T["Classify credential<br/>AT, RT, ID Token, code, link token"]
+    T --> B["Identify issuer/client/audience/scope<br/>and expiry via trusted metadata"]
+    B --> S["Stop new leakage<br/>remove query, disable unsafe logging/analytics"]
+    S --> R{"Is credential still usable?"}
+    R -- Yes / uncertain --> X["Revoke token/family/grant as appropriate<br/>or rotate/reissue per policy"]
+    R -- No --> C["Audit copies, leak window<br/>and anomalous access signs"]
+    X --> E["Verify RS enforcement<br/>and event/cache propagation"]
     E --> C
-    C --> P["Quản lý logs, backups, tickets<br/>theo retention/incident policy"]
-    P --> F["Sửa nguyên nhân và regression tests"]
-    F --> A["Audit và lessons learned"]
+    C --> P["Handle logs, backups, tickets<br/>per retention/incident policy"]
+    P --> F["Fix root cause and add regression tests"]
+    F --> A["Audit and lessons learned"]
 ```
 
-**Không paste raw token** vào chat/ticket để hỏi “token này có hợp lệ không”; dùng reference/HMAC từ hệ thống đáng tin hoặc công cụ bảo mật giới hạn quyền. Việc “thử token” bằng API thật có thể làm phát sinh truy cập không cần thiết và tạo thêm dấu vết credential.
+**Never paste raw tokens** into chats/tickets to ask "is this token valid?"; use safe references/HMACs from a trusted system or restricted security tooling. "Testing the token" against production APIs can trigger unnecessary access and leave additional credential traces.
 
-### 14.2. Xử lý khác nhau theo loại token
+### 14.2. Differentiated Handling by Token Type
 
-| Credential đã lộ | Ưu tiên ứng cứu |
+| Exposed Credential | Response Priority |
 | --- | --- |
-| **Access token Bearer** | Revoke AT nếu AS/RS hỗ trợ; đánh giá denylist/introspection/cửa sổ JWT offline; kiểm tra audience, scope, client, các API requests khả nghi. |
-| **Refresh token** | Ưu tiên revoke RT **và rotation family/grant tương ứng** nếu có nguy cơ dùng successor; đánh giá AT mới đã được mint trước/đang sau sự cố. |
-| **OIDC ID Token** | Không dùng như AT; đánh giá PII, login/session replay hoặc token confusion tại RP, rotate/revoke phiên khi cần; không giả định revoke AT sẽ “thu hồi ID Token” theo nghĩa chung. |
-| **Authorization code** | Xác định code còn hạn/đã consumed, PKCE/redirect/client binding có đúng không; nếu đã đổi token trái phép cần xử lý AT/RT phát sinh. |
-| **Session token/cookie ID** | Invalid server-side session, rotate session ID và đánh giá CSRF/hijack; không chỉ xóa cookie ở browser. |
-| **Reset/magic link token** | Vô hiệu one-time challenge, phát link mới và xem có dấu hiệu scanner/attacker redeem. |
-| **Pre-signed object URL** | Giới hạn truy cập object, đánh giá invalidate/cutoff theo khả năng storage, rotate signing credentials nếu cần và xử lý dữ liệu đã tải. |
+| **Bearer access token** | Revoke AT if AS/RS supports it; assess denylist/introspection/offline JWT window; check audience, scope, client, and suspicious API requests. |
+| **Refresh token** | Prioritize revoking the RT **and its corresponding rotation family/grant** if successors may be used; assess new ATs minted before/during/after the incident. |
+| **OIDC ID Token** | Not used as an AT; assess PII exposure, login/session replay, or token confusion at the RP; rotate/revoke sessions as needed; do not assume revoking an AT "revokes the ID Token" generically. |
+| **Authorization code** | Determine if the code is expired/consumed and whether PKCE/redirect/client bindings held; if exchanged unauthorized, handle the resulting ATs/RTs. |
+| **Session token/cookie ID** | Invalidate server-side session, rotate session ID, and assess CSRF/hijacking; do not merely delete the browser cookie. |
+| **Reset/magic link token** | Invalidate the one-time challenge, issue a fresh link, and check for scanner/attacker redemption. |
+| **Pre-signed object URL** | Restrict object access, evaluate storage invalidation/cutoff capabilities, rotate signing credentials if needed, and handle downloaded data. |
 
-### 14.3. Trạng thái AT còn hạn: không được hứa revoke tức thì
+### 14.3. Unexpired AT Status: Never Promise Instant Revocation
 
-Ví dụ:
-
-```text
-10:00  Bearer AT lộ qua ?access_token=...
-10:01  AS commit revoke AT
-10:02  Orders API JWT-only validator vẫn verify signature, aud, exp PASS
-10:15  Token tới exp, RS cuối cùng từ chối (nếu không có revoke check)
-```
-
-Nếu RS chỉ verify offline, **AS database revoke chưa chặn AT ở API**. Muốn chặn trước `exp` cần denylist theo `jti`/token reference, grant/session version check, opaque introspection, revocation event + cache invalidation hoặc biện pháp tương đương. Với API rủi ro cao, xác minh trạng thái token **gần thời điểm thao tác** theo policy; khi backend trạng thái không khả dụng, fail-closed nếu đó là hợp đồng.
-
-### 14.4. Thu hồi RT và reuse detection
-
-Một RT từng đi vào URL có thể đã bị sao chép. Nếu AS hỗ trợ refresh token rotation:
+Example:
 
 ```text
-RT0 (ROTATED) -> RT1 (ACTIVE) -> RT2 (ACTIVE sau một lần refresh tiếp)
+10:00  Bearer AT leaks via ?access_token=...
+10:01  AS commits AT revocation
+10:02  Orders API JWT-only validator verifies signature, aud, exp -> PASS
+10:15  Token reaches exp, RS finally rejects (without revocation checks)
 ```
 
-**Đừng chỉ revoke RT0** nếu nó đã rotated trong khi successor RT1/RT2 còn dùng được. Revoke token family/grant đúng phạm vi theo capability AS, chặn new issuance, kiểm tra AT phát sinh và xử lý RT reuse theo chính sách. RFC 7009 response `200 OK` cho token unknown/rotated **không tự chứng minh family đã vô hiệu**.
+If the RS only verifies offline, **an AS database revocation does not block the AT at the API**. Blocking before `exp` requires a denylist by `jti`/token reference, grant/session version checks, opaque introspection, revocation events + cache invalidation, or equivalent controls. For high-risk APIs, verify token status **close to operation time** per policy; if the status backend is unavailable, fail closed if that is the contract.
 
-### 14.5. Truy vết mà không làm lộ thêm token
+### 14.4. RT Revocation and Reuse Detection
 
-- Gắn **correlation ID**, event ID và token/grant reference an toàn.
-- Không lưu raw bearer credential trong điều tra; hạn chế người và công cụ được xem logs có khả năng đã chứa token.
-- Kiểm tra thời gian log tạo/đồng bộ, retention, bản sao CDN/WAF/APM, backup và support tickets.
-- Tìm hành vi API phù hợp audience/scope/token reference **trong phạm vi được phép**, không tự suy không có truy cập nếu thiếu log.
-- Báo cho chủ thể chịu trách nhiệm và người dùng theo incident/security/privacy policy, tránh thông báo quá mức hoặc khẳng định đã xóa dữ liệu không có bằng chứng.
+An RT that ever appeared in a URL may have been copied. If the AS uses refresh token rotation:
 
-## 15. Case studies: ba sự cố và cách sửa tận gốc
+```text
+RT0 (ROTATED) -> RT1 (ACTIVE) -> RT2 (ACTIVE after a subsequent refresh)
+```
 
-### 15.1. SPA đẩy AT vào `window.location` để “chuyển trang”
+**Do not revoke only RT0** if it was already rotated while successors RT1/RT2 remain usable. Revoke the token family/grant at the appropriate scope per AS capability, block new issuance, audit issued ATs, and handle RT reuse per policy. An RFC 7009 `200 OK` response for an unknown/rotated token **does not itself prove the family is invalidated**.
 
-Code phản ví dụ:
+### 14.5. Tracing Without Leaking More Tokens
+
+- Attach **correlation IDs**, event IDs, and safe token/grant references.
+- Never store raw bearer credentials in investigations; restrict who and which tools can view logs likely containing tokens.
+- Check log creation/sync timestamps, retention, CDN/WAF/APM copies, backups, and support tickets.
+- Search for API activity matching audience/scope/token reference **within authorized scope**; do not assume zero access when logs are missing.
+- Notify responsible owners and users per incident/security/privacy policy, avoiding overstatement or claiming data was wiped without proof.
+
+## 15. Case Studies: Three Incidents and Root-Cause Fixes
+
+### 15.1. SPA Pushes AT into `window.location` for "Page Navigation"
+
+Anti-pattern code:
 
 ```javascript
-// KHÔNG AN TOÀN: khiến AT thành URL query.
+// UNSAFE: turns the AT into a URL query parameter.
 window.location.assign("/dashboard?access_token=" +
   encodeURIComponent(accessToken));
 ```
 
-**Vấn đề:**
+**Problems:**
 
-1. Browser có thể lưu URL trong history.
-2. Dashboard có thể tải analytics trước khi dọn query.
-3. Proxy, APM hoặc server log request target.
-4. Tab khác hoặc người dùng có thể copy link.
-5. Token dù là JWT hay opaque vẫn là Bearer credential nếu RS chấp nhận.
+1. The browser may store the URL in history.
+2. The dashboard may load analytics before clearing the query.
+3. Proxies, APM, or servers log the request target.
+4. Another tab or the user may copy the link.
+5. Whether JWT or opaque, the token remains a usable Bearer credential if the RS accepts it.
 
-**Thiết kế đúng:** SPA giữ token trong cơ chế storage/runtime theo threat model và gọi API bằng header; hoặc dùng BFF với session cookie. Thay vì truyền AT qua URL khi chuyển route, truyền **UI state không nhạy cảm** qua router/state manager. Nếu đã có leak, revoke/rotate token bị ảnh hưởng và kiểm tra nơi URL đã tồn tại.
+**Proper design:** The SPA keeps tokens in runtime/storage aligned with its threat model and calls APIs via headers, or uses a BFF with session cookies. Instead of passing ATs via URLs when navigating routes, pass **non-sensitive UI state** via a router/state manager. If a leak occurred, revoke/rotate affected tokens and audit where the URL persisted.
 
-### 15.2. OAuth callback load analytics trước khi xử lý `code`
+### 15.2. OAuth Callback Loads Analytics Before Processing `code`
 
-Ứng dụng nhận:
+The application receives:
 
 ```text
 https://portal.example.com/callback?code=K&state=S
 ```
 
-HTML callback tự tải third-party analytics SDK, SDK gửi `location.href` vào event. Authorization code K và state S đi tới vendor trước khi app đổi code.
+The callback HTML automatically loads a third-party analytics SDK, which sends `location.href` in an event. Authorization code K and state S reach the vendor before the app exchanges the code.
 
-**Phân tích đúng:**
+**Accurate analysis:**
 
-- Đây là **authorization code leakage**, không đồng nhất Bearer AT leakage.
-- PKCE `S256` và confidential client authentication giảm khả năng attacker đổi code đơn lẻ; nếu verifier/client credential bị lộ cùng lúc thì nguy cơ tăng.
-- State và redirect validation vẫn cần chống login CSRF/AS mix-up.
-- Sửa callback thành **server-side handler** xử lý code và redirect sạch, hoặc SPA callback tối giản không analytics cho đến khi code được xử lý/xóa URL.
-- Redact callback query tại log/observability, kiểm tra vendor retention và ảnh hưởng thực tế.
+- This is **authorization code leakage**, not identical to Bearer AT leakage.
+- PKCE `S256` and confidential client authentication reduce an attacker's ability to exchange the standalone code; if the verifier/client credential leaks alongside it, risk rises sharply.
+- State and redirect validation remain necessary against login CSRF/AS mix-up.
+- Fix by moving the callback to a **server-side handler** that exchanges the code and redirects cleanly, or a minimal SPA callback with zero analytics until the code is processed and cleared from the URL.
+- Redact callback queries in logs/observability, and check vendor retention and real impact.
 
-**Không chuyển code sang `access_token` query** để “giảm một round trip”. Điều đó làm mất lớp bảo vệ của Code + PKCE.
+**Never switch from `code` to an `access_token` query** to "save a round trip." That strips away the protection of Code + PKCE.
 
-### 15.3. Bearer token trong QR/deep link
+### 15.3. Bearer Token in a QR/Deep Link
 
-Một đội phát triển muốn cho user scan QR để đăng nhập TV:
+A development team wants users to scan a QR code to log into a TV:
 
 ```text
 myapp://login?access_token=<AT>
 ```
 
-QR có thể được chụp ảnh, browser/OS nhận deep link có thể log URL, và handler của ứng dụng khác có thể bị đăng ký nhầm tùy hệ điều hành. **AT trong deep link vẫn là URL/token leakage** dù không phải HTTPS web URL.
+QR codes can be photographed, browsers/OSes receiving deep links can log URLs, and another app's handler could be misregistered depending on the OS. **An AT in a deep link is still URL/token leakage** even if it is not an HTTPS web URL.
 
-**Thiết kế đúng:** dùng **OAuth 2.0 Device Authorization Grant (RFC 8628)** với `user_code`/`verification_uri` hoặc flow phù hợp platform, không copy AT của điện thoại sang TV qua QR. Với device flow:
+**Proper design:** Use **OAuth 2.0 Device Authorization Grant (RFC 8628)** with `user_code`/`verification_uri` or a platform-appropriate flow, rather than copying a phone's AT to a TV via QR. In device flow:
 
-- Thiết bị giữ kín **`device_code`**, user nhập `user_code` ở trang AS đáng tin.
-- User kiểm tra code/client/device trước khi consent, tránh attacker remote device phishing.
-- Client poll token endpoint theo `interval` và `expires_in`, chỉ nhận AT khi được phê duyệt.
-- Không đưa raw `device_code` hoặc AT/RT vào QR.
+- The device keeps **`device_code`** secret; the user enters `user_code` on a trusted AS page.
+- The user verifies the code/client/device before consenting, defending against remote-device phishing.
+- The client polls the token endpoint per `interval` and `expires_in`, receiving an AT only after approval.
+- Never embed raw `device_code` or AT/RT into QR codes.
 
-`verification_uri_complete` có thể mang **user code** theo RFC 8628 nhưng đó là một **mã xác minh ngắn hạn có kiểm soát**, không phải AT/RT.
+`verification_uri_complete` may carry the **user code** per RFC 8628, which is a **controlled short-lived verification code**, not an AT/RT.
 
-### 15.4. Java gateway dùng query fallback “cho dễ test”
+### 15.4. Java Gateway Uses Query Fallback "for Easier Testing"
 
 Middleware:
 
 ```java
-// PHẢN VÍ DỤ — đừng làm trong OAuth Resource Server mới.
+// ANTI-PATTERN — never do this in a modern OAuth Resource Server.
 String token = request.getHeader("Authorization");
 if (token == null) {
     token = request.getParameter("access_token");
 }
 ```
 
-Điều này khiến AT query trở thành interface chính thức khó gỡ: clients bắt đầu tạo bookmark, curl command, monitoring probe, integration tests đều chứa token ở URL.
+This turns the AT query into a de facto official interface that is hard to retire: clients start saving bookmarks, curl commands, monitoring probes, and integration tests with tokens in URLs.
 
-**Sửa tận gốc:**
+**Root-cause fix:**
 
-1. Tạo policy chỉ Bearer header hoặc sender-constrained auth scheme.
-2. Instrument **số request dùng query bearer** mà không log giá trị token.
-3. Migration clients có thời hạn rõ; không âm thầm duy trì fallback vô hạn.
-4. Bỏ query resolver; API reject truy vấn có credential và trả lỗi trung tính.
-5. Kiểm thử gateway, direct RS route, CDN logs và metrics.
+1. Enforce a policy allowing only Bearer headers or sender-constrained auth schemes.
+2. Instrument the **count of requests using query bearer** without logging token values.
+3. Give clients a firm migration deadline; never keep the fallback indefinitely.
+4. Remove the query resolver; have the API reject query credentials with neutral errors.
+5. Test the gateway, direct RS routes, CDN logs, and metrics.
 
-### 15.5. Link reset password bị prefetch
+### 15.5. Password Reset Link Prefetched
 
-Một service tạo link:
+A service generates a link:
 
 ```text
 https://identity.example.com/reset?challenge=T
 ```
 
-Email scanner tự gửi GET và token T bị consume. User nhận “link hết hạn” dù chưa bấm. Tệ hơn, hệ thống có thể tạo session hoặc thay đổi trạng thái ngay trên GET.
+An email scanner automatically sends a GET, consuming token T. The user sees "link expired" despite never clicking it. Worse, the system might create a session or mutate state directly on GET.
 
-**Sửa:** tách GET landing và POST xác nhận có chủ đích, code one-time, short TTL, rate limiting, link-specific policy, anti-CSRF và không tải third-party resources trên landing. Nếu hành động rất nhạy cảm, thêm user authentication/step-up thay vì chỉ dựa vào possession of link. **Không nên dùng OAuth AT/RT trong reset link**.
+**Fix:** Separate the GET landing page from an intentional POST confirmation, use one-time codes, short TTLs, rate limiting, link-specific policies, anti-CSRF, and load no third-party resources on the landing page. For highly sensitive actions, add user authentication/step-up rather than relying solely on possession of the link. **Never use OAuth ATs/RTs in reset links.**
 
-## 16. Ma trận kiểm thử chống token leakage qua URL
+## 16. Test Matrix Against URL Token Leakage
 
-Môi trường giả lập:
+Simulated environment:
 
 ```text
 Issuer/AS:        https://identity.example.com
 RP/BFF:           https://portal.example.com
 Resource Server:  https://api.example.com, aud=api://orders
-OAuth client:     portal-bff hoặc public SPA theo từng test
-Access token:     AT_TEST (dummy value, không dùng production)
+OAuth client:     portal-bff or public SPA per test
+Access token:     AT_TEST (dummy value, never production)
 Refresh token:    RT_TEST (dummy value)
 Auth code:        CODE_TEST (one-time, PKCE-bound)
-Policy API:       Bearer Authorization header only
+API Policy:       Bearer Authorization header only
 ```
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| `GET /orders?access_token=AT_TEST` không có Authorization header. | Không xác thực bằng query token; trả lỗi phù hợp API, không trả dữ liệu. |
-| `GET /orders` + `Authorization: Bearer AT_TEST` hợp lệ. | RS kiểm tra token/issuer/audience/scope/object đúng profile rồi mới cho phép. |
-| Request có token trong **cả header và query**. | Không chấp nhận ambiguity/fallback, không log raw value. |
-| Request có `?refresh_token=RT_TEST` đến Orders API. | RS không nhận RT là API credential; reject/log an toàn. |
-| Request có `?id_token=...` đến Resource Server. | Không coi ID Token là OAuth AT, reject token-purpose confusion. |
-| Request chứa token trong path `/orders/<AT_TEST>`. | Không sử dụng path làm credential, route/log/trace không ghi secret. |
-| URL query parameter có tên biến thể `jwt`/`auth`/`session_key`. | Security review phát hiện credential semantics, không chỉ regex tên `access_token`. |
-| OAuth callback nhận `code`/`state` hợp lệ. | RP verify transaction/PKCE, đổi code một lần rồi redirect sạch. |
-| OAuth callback `state` sai/thiếu. | RP từ chối; không đổi code hoặc tạo session. |
-| OAuth callback code đã được dùng. | AS từ chối code reuse; không cấp token lần hai. |
-| Authorization code bị lộ nhưng attacker không có PKCE verifier. | Token endpoint không cấp token cho code bị intercept đơn lẻ. |
-| Authorization code và PKCE verifier cùng bị lộ. | Test threat model xác định rủi ro cao, không tuyên bố PKCE tự bảo vệ được. |
-| OAuth redirect URI là external URL chưa đăng ký. | AS từ chối, không chuyển authorization response tới đích ngoài. |
-| `returnUrl` có open redirect tới attacker domain. | Client từ chối/allowlist, không forward code/token tới attacker. |
-| Callback page có external analytics script truy cập `location.href` trước cleanup. | Security test FAIL; third-party không nhận code/state. |
-| Callback `Referrer-Policy: no-referrer` và no-store. | Browser giảm gửi referrer/lưu response theo policy, không tuyên bố xoá logs đã có. |
-| Điều hướng cùng origin từ URL chứa query AT với referrer policy lỏng. | Test nhận diện khả năng full URL đến trang đích/log và loại bỏ AT query. |
-| Cross-origin navigation với `strict-origin-when-cross-origin`. | Browser thường chỉ gửi origin trên HTTPS→HTTPS; không suy mọi query đều bị lộ qua Referer. |
-| Cross-origin với `unsafe-url` khi URL nguồn có AT. | Test phát hiện nguy cơ path/query đi trong Referer; đổi policy và loại bỏ token URL. |
-| URL có fragment `#access_token=...`. | Server request target không có fragment; JS/XSS/extension vẫn có thể đọc; test không coi an toàn. |
-| SPA gọi `history.replaceState` sau khi token query đã được nhận. | URL hiển thị được làm sạch nhưng test xác định logs/history trước đó có thể còn bản sao. |
-| Gateway ghi `$request_uri` có AT query. | Security QA FAIL; phải redaction/chặn query ở nguồn. |
-| APM ghi `http.url`/`url.full` có AT query hoặc callback code. | QA FAIL; span attributes phải được sanitize. |
-| Logger ghi raw `Authorization` dù URL sạch. | QA FAIL; chuyển transport sang header không thay việc bảo vệ header. |
-| CDN cache bỏ qua query trên API cá nhân hóa. | Không cross-user response leak; cache policy authorization đúng. |
-| Browser copy URL chứa AT sang chat/link preview. | Incident process phát hiện leak, revoke/rotate phù hợp, không tiếp tục tạo token URL. |
-| AT bị lộ và AS revoke nhưng RS JWT offline. | Test chỉ ra AT có thể còn được chấp nhận tới `exp`; không hứa instant. |
-| AT revoked và RS có denylist/introspection đã cập nhật. | RS từ chối `401 invalid_token` theo profile. |
-| RT bị lộ, RT0 đã rotated sang RT1. | Revoke family/grant phù hợp, không coi `200` cho RT0 là xác nhận RT1 đã chết. |
-| DPoP-bound AT bị lộ mà private key/proof không lộ. | Test xác minh RS reject bearer-only replay; vẫn có revocation policy riêng. |
-| Magic/reset link được email scanner mở bằng GET. | Không tự đổi password/tạo session/consume challenge chỉ vì prefetch. |
-| Magic link được submit sau user confirmation. | Check TTL, one-time, rate limit, CSRF/context và subject binding. |
-| Pre-signed object URL bị chia sẻ. | Test giới hạn object/method/TTL, không coi nó là OAuth AT hoặc revoke được tức thì mặc định. |
-| API request có AT valid nhưng sai `aud`/scope/tenant. | RS từ chối, không chỉ kiểm tra Bearer transport. |
-| Server-side BFF token vault bị compromise. | Incident plan vẫn cần revoke/rotate AT/RT và session, dù browser không có token URL. |
+| `GET /orders?access_token=AT_TEST` with no Authorization header. | Does not authenticate via query token; returns API-appropriate error and no data. |
+| `GET /orders` + valid `Authorization: Bearer AT_TEST`. | RS validates token/issuer/audience/scope/object per profile before allowing access. |
+| Request with token in **both header and query**. | Rejects ambiguity/fallback; logs no raw value. |
+| Request with `?refresh_token=RT_TEST` to Orders API. | RS does not accept RT as an API credential; rejects/logs safely. |
+| Request with `?id_token=...` to Resource Server. | Does not treat ID Token as OAuth AT; rejects token-purpose confusion. |
+| Request with token in path `/orders/<AT_TEST>`. | Does not use path as credential; routes/logs/traces record no secret. |
+| URL query parameter with variant names `jwt`/`auth`/`session_key`. | Security review catches credential semantics, not only regex for `access_token`. |
+| OAuth callback receives valid `code`/`state`. | RP verifies transaction/PKCE, exchanges code once, then redirects cleanly. |
+| OAuth callback with invalid/missing `state`. | RP rejects; does not exchange code or create a session. |
+| OAuth callback with already-used code. | AS rejects code reuse; does not issue tokens a second time. |
+| Authorization code leaks, but attacker lacks PKCE verifier. | Token endpoint refuses to issue tokens for a solo-intercepted code. |
+| Both authorization code and PKCE verifier leak. | Threat-model test identifies high risk; does not claim PKCE protects on its own. |
+| OAuth redirect URI is an unregistered external URL. | AS rejects; does not deliver authorization response to external target. |
+| `returnUrl` contains an open redirect to an attacker domain. | Client rejects/allowlists; does not forward code/token to attacker. |
+| Callback page has external analytics script accessing `location.href` before cleanup. | Security test FAILS; third party must not receive `code`/`state`. |
+| Callback sets `Referrer-Policy: no-referrer` and `no-store`. | Browser suppresses referrer/response caching per policy; does not claim existing logs are erased. |
+| Same-origin navigation from URL containing AT query under permissive referrer policy. | Test detects potential full-URL exposure to destination/logs and removes the AT query. |
+| Cross-origin navigation with `strict-origin-when-cross-origin`. | Browser normally sends only origin over HTTPS→HTTPS; do not assume all queries leak via Referer. |
+| Cross-origin with `unsafe-url` when source URL has AT. | Test detects path/query leakage risk in Referer; updates policy and removes URL token. |
+| URL contains fragment `#access_token=...`. | Server request target lacks fragment; JS/XSS/extensions can still read it; test marks unsafe. |
+| SPA calls `history.replaceState` after receiving a token query. | Visible URL is cleaned, but test notes prior logs/history may still hold copies. |
+| Gateway logs `$request_uri` containing AT query. | Security QA FAILS; must redact/block query at source. |
+| APM logs `http.url`/`url.full` containing AT query or callback code. | QA FAILS; span attributes must be sanitized. |
+| Logger writes raw `Authorization` despite clean URL. | QA FAILS; moving transport to header does not replace header protection. |
+| CDN cache ignores query on personalized API. | No cross-user response leak; cache authorization policy is correct. |
+| Browser copies AT-bearing URL to chat/link preview. | Incident process detects leak, revokes/rotates appropriately, stops emitting token URLs. |
+| AT leaks and AS revokes, but RS uses offline JWT. | Test shows AT may still be accepted until `exp`; never promise instant revocation. |
+| AT revoked and RS has updated denylist/introspection. | RS rejects with `401 invalid_token` per profile. |
+| RT leaks; RT0 already rotated to RT1. | Revokes family/grant appropriately; does not treat `200` for RT0 as proof RT1 is dead. |
+| DPoP-bound AT leaks while private key/proof stays safe. | Test verifies RS rejects bearer-only replay; separate revocation policy still applies. |
+| Magic/reset link opened via GET by email scanner. | Does not change password/create session/consume challenge on prefetch alone. |
+| Magic link submitted after user confirmation. | Validates TTL, single-use, rate limit, CSRF/context, and subject binding. |
+| Pre-signed object URL shared. | Tests object/method/TTL limits; does not treat as OAuth AT or inherently instant-revocable. |
+| API request has valid AT but wrong `aud`/scope/tenant. | RS rejects rather than checking Bearer transport alone. |
+| Server-side BFF token vault compromised. | Incident plan still revokes/rotates AT/RT and sessions even without browser URL tokens. |
 
-### 16.1. Dùng test vectors giả thay vì credential thật
+### 16.1. Use Dummy Test Vectors Instead of Real Credentials
 
-Không cần phát hành token production để chứng minh API **không nhận `?access_token=`**. Dùng chuỗi `AT_TEST` giả rồi kiểm tra:
+You do not need production tokens to prove an API **rejects `?access_token=`**. Use a dummy `AT_TEST` string and verify:
 
 ```text
 Input:  /api/orders?access_token=AT_TEST
-Output: Không trả dữ liệu authenticated từ query.
-Log:    Không ghi "AT_TEST", raw query hoặc full URL chứa token.
+Output: Returns no authenticated data from the query parameter.
+Logs:   Do not record "AT_TEST", raw query, or full URL containing token.
 
 Input:  /oauth/callback?code=CODE_TEST&state=STATE_TEST
-Output: Callback chỉ pass nếu code/state/PKCE thuộc transaction test.
-Log:    Không ghi "CODE_TEST" hoặc "STATE_TEST".
+Output: Callback passes only if code/state/PKCE belong to the test transaction.
+Logs:   Do not record "CODE_TEST" or "STATE_TEST".
 ```
 
-Trong kiểm thử tích hợp, bảo đảm **gateway logs, APM/traces và application logs** đều được quan sát (trong phạm vi test có quyền), không chỉ kiểm tra response status.
+In integration tests, ensure **gateway logs, APM/traces, and application logs** are all inspected (within authorized test scope), not just HTTP response statuses.
 
-### 16.2. Kiểm thử thời điểm xử lý callback
+### 16.2. Testing Callback Timing
 
-Tạo callback page cố ý chậm và một third-party analytics test stub. Nếu stub nhận raw `location.href` chứa code, test phải FAIL. Sau khi bỏ SDK hoặc xử lý callback tại BFF và redirect sạch trước render, chạy lại và bảo đảm không có raw code trong telemetry.
+Build an intentionally slow callback page with a third-party analytics test stub. If the stub receives raw `location.href` containing the code, the test must FAIL. After removing the SDK or handling the callback at the BFF with a clean redirect before rendering, rerun and confirm no raw code appears in telemetry.
 
-**Lưu ý:** việc callback `302/303` cũng có thể bị reverse proxy log URL ở request trước khi redirect; phải kiểm thử **tầng edge** và redaction riêng.
+**Note:** `302/303` callbacks can also have their URLs logged by reverse proxies on the pre-redirect request; test the **edge tier** and redaction separately.
 
-## 17. Những hiểu nhầm và anti-pattern thường gặp
+## 17. Common Misconceptions and Anti-Patterns
 
-| Anti-pattern/nhầm lẫn | Vì sao sai? | Phương án đúng |
+| Anti-Pattern / Misconception | Why It Is Wrong | Proper Approach |
 | --- | --- | --- |
-| “Dùng HTTPS nên `?access_token=` an toàn.” | TLS không ngăn edge/server logs, browser history, copy link hoặc script cùng origin. | AT trong `Authorization` header, HTTPS và log redaction. |
-| “Fragment không gửi đến server nên có thể chứa RT.” | Fragment vẫn lộ qua JS/XSS/extension/history/share. | Không truyền RT bằng URL; dùng token endpoint body và storage phù hợp. |
-| “JWT payload đã mã hóa nên nếu lộ URL không sao.” | JWT JWS thường chỉ ký, không mã hóa; dù opaque thì bearer credential vẫn dùng được. | Bảo vệ cả JWT lẫn opaque token, audience/scope/TTL/revocation. |
-| “Chuyển `?access_token=` thành `/access_token/<AT>`.” | Path vẫn nằm trong request target/logs/history. | Header hoặc kiến trúc BFF. |
-| “Đổi tên tham số thành `session_key` là đủ.” | Attacker/log thấy giá trị; security dựa trên semantics, không tên. | Không truyền credential bằng URL. |
-| “Chỉ cần `Referrer-Policy: no-referrer`.” | Không ngăn logs, URL đích, JS, clipboard và extension. | Bỏ token URL; referrer policy chỉ defense in depth. |
-| “Đã `history.replaceState` thì token chưa từng lộ.” | URL có thể đã được ghi trước JS cleanup. | Không phát token vào URL; revoke nếu đã leak. |
-| “CORS bảo vệ Bearer token ở URL.” | CORS chỉ là browser response-sharing policy, không chặn logs/history hoặc các clients khác. | Transport/header/RS auth đúng chuẩn. |
-| “Cache-Control: no-store xóa token khỏi mọi nơi.” | Chỉ ảnh hưởng cách cache response, không xóa request logs/history. | Log redaction, TTL/revoke và thiết kế không có token URL. |
-| “PKCE làm access token trong URL an toàn.” | PKCE bảo vệ authorization code exchange, không bảo vệ AT/RT sau issuance. | Code Flow + PKCE, AT/RT ở back-channel/header/storage. |
-| “Mọi OAuth code xuất hiện trong callback query đều là lỗi.” | Code Flow được thiết kế cho `code` front-channel có ràng buộc riêng. | Đúng flow, redaction, state, PKCE, one-time, redirect sạch. |
-| “Bật implicit `response_type=token` để tránh backend.” | Bearer AT đi qua fragment/front-channel làm tăng lộ token. | Authorization Code + PKCE; cân nhắc BFF. |
-| “Authorization header không thể bị log.” | Reverse proxy/APM có thể thu headers. | Redact `Authorization`, `Cookie`, body token endpoint ở mọi tầng. |
-| “Chỉ xóa AT ở `localStorage` là đã revoke token.” | Bản sao attacker giữ vẫn có thể gọi RS. | AS-side revocation, kiểm tra RS enforcement và token rotation khi cần. |
-| “Revoke RT0 cũ là mọi RT successor chết.” | Refresh family có thể còn RT mới; RFC 7009 200 cho unknown. | Revoke family/grant đúng AS capability, xử lý rotation race. |
-| “Revoke AS database bảo đảm JWT AT bị RS chặn ngay.” | RS offline verifier không biết revoked state. | Denylist/grant check/introspection hoặc công bố until-expiry. |
-| “Đưa token vào URL của signed link vì signed link cũng là token.” | Signed object URL là bearer capability giới hạn tác vụ; không hợp thức OAuth AT/RT qua URL. | Chỉ dùng link-specific token khi thật sự cần và threat-model rõ. |
-| “One-time reset link có thể thực hiện tác vụ ngay trên GET.” | Link prefetch/scanner có thể kích hoạt trước user. | Landing GET và POST xác nhận/tương tác, one-time/TTL/rate limit. |
-| “Chỉ cần redaction ở SIEM.” | Proxy, APM và logs gốc đã có credential. | Redact tại nguồn và kiểm soát retention/permissions. |
-| “Một API có scope `orders:read` thì được đọc mọi order.” | Scope không thay owner/tenant/object authorization. | RS kiểm tra `iss`/`aud`/scope/expiry/revoke và quyền trên từng resource. |
+| "HTTPS makes `?access_token=` safe." | TLS does not stop edge/server logs, browser history, link sharing, or same-origin scripts. | AT in `Authorization` header, HTTPS, and log redaction. |
+| "Fragments aren't sent to the server, so RTs are safe there." | Fragments still leak via JS/XSS/extensions/history/sharing. | Never transport RTs in URLs; use token endpoint body and proper storage. |
+| "JWT payloads are encrypted, so URL leakage is harmless." | JWS JWTs are usually signed only, not encrypted; even opaque bearer credentials are usable. | Protect both JWTs and opaque tokens; enforce audience/scope/TTL/revocation. |
+| "Changing `?access_token=` to `/access_token/<AT>` fixes it." | The path still appears in request targets, logs, and history. | Use headers or BFF architecture. |
+| "Renaming the parameter to `session_key` is enough." | Attackers/logs still see the value; security depends on semantics, not parameter names. | Never pass credentials in URLs. |
+| "`Referrer-Policy: no-referrer` is all we need." | Does not stop logs, destination URLs, JS, clipboard, or extensions. | Remove URL tokens; referrer policy is only defense in depth. |
+| "We called `history.replaceState`, so the token never leaked." | The URL may have been recorded before JS cleanup ran. | Never put tokens in URLs; revoke if leaked. |
+| "CORS protects Bearer tokens in URLs." | CORS only governs browser response sharing; it does not block logs/history or non-browser clients. | Proper transport, headers, and RS authentication. |
+| "`Cache-Control: no-store` deletes tokens everywhere." | Affects response caching only; does not erase request logs/history. | Log redaction, TTL/revocation, and token-free URL design. |
+| "PKCE makes access tokens in URLs safe." | PKCE protects authorization code exchange, not ATs/RTs after issuance. | Code Flow + PKCE, with AT/RT in back-channel/headers/storage. |
+| "Any OAuth code in a callback query is a bug." | Code Flow intentionally sends `code` over the front-channel with dedicated bindings. | Proper flow, redaction, `state`, PKCE, single use, clean redirect. |
+| "Enable implicit `response_type=token` to avoid a backend." | Delivering Bearer ATs via fragment/front-channel increases token exposure. | Authorization Code + PKCE; consider BFF. |
+| "`Authorization` headers can't be logged." | Reverse proxies/APMs can capture headers. | Redact `Authorization`, `Cookie`, and token endpoint bodies at every layer. |
+| "Deleting AT from `localStorage` revokes the token." | Copies held by an attacker can still call the RS. | AS-side revocation, verify RS enforcement, and rotate tokens when needed. |
+| "Revoking old RT0 kills all successor RTs." | The refresh family may still hold newer RTs; RFC 7009 returns 200 for unknown tokens. | Revoke family/grant per AS capability; handle rotation races. |
+| "AS database revocation blocks JWT ATs at the RS instantly." | Offline RS verifiers are unaware of revoked state. | Denylist/grant check/introspection, or document valid-until-expiry window. |
+| "Put OAuth tokens in URLs because signed links are also tokens." | Signed object URLs are task-scoped bearer capabilities; they do not justify OAuth ATs/RTs in URLs. | Use link-specific tokens only when truly needed with a clear threat model. |
+| "One-time reset links can execute their action directly on GET." | Link prefetchers/scanners may trigger them before the user does. | GET landing + intentional POST confirmation, single-use/TTL/rate limit. |
+| "SIEM redaction alone is enough." | Proxies, APM, and origin logs already hold the credential. | Redact at the source and enforce retention/access controls. |
+| "A token with `orders:read` scope can read every order." | Scopes do not replace owner/tenant/object authorization. | RS checks `iss`/`aud`/scope/expiry/revocation and per-resource permissions. |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao đặt Bearer access token trong URL query gây nguy cơ dù kết nối dùng HTTPS?
-2. Query, path và fragment khác nhau thế nào về việc xuất hiện trong request target?
-3. Fragment có thể lọt vào `Referer` không? Nếu không, vì sao fragment vẫn không an toàn để giữ RT?
-4. Với mặc định `strict-origin-when-cross-origin`, HTTPS→HTTPS cross-origin thường gửi phần nào của referrer? Có phải mọi query đều bị gửi không?
-5. `Referrer-Policy: no-referrer` giải quyết được những đường leakage nào? Nó có xóa browser history hoặc server logs không?
-6. Vì sao RFC 6750 vẫn định nghĩa query transport nhưng không khuyến nghị dùng?
-7. API nên dùng header nào cho OAuth Bearer access token?
-8. HTTP body của token endpoint có được phép chứa refresh token không? Đâu là endpoint phù hợp?
-9. Authorization code trong callback query có đồng nghĩa access token bị đưa ra front-channel không?
-10. PKCE `S256` giảm rủi ro nào và không giảm rủi ro nào?
-11. Vì sao phải kiểm tra `state`, expected issuer và redirect URI ngoài PKCE?
-12. `history.replaceState` có đảm bảo token trong URL chưa từng bị log không?
-13. Tại sao analytics gọi `location.href` trong callback có thể làm rò code?
-14. Vì sao một reverse proxy có thể thấy path/query dù client–gateway dùng HTTPS?
-15. BFF giúp giảm phơi lộ AT/RT ở browser nhưng không giải quyết hoàn toàn XSS như thế nào?
-16. Một URL reset-password chứa one-time challenge khác OAuth AT ở đâu?
-17. Vì sao magic/reset link không nên thực hiện hành động cuối cùng chỉ qua GET?
-18. Khi token bị lộ vào log, việc sửa source code đã đủ đóng sự cố chưa?
-19. Nếu AS revoke JWT AT nhưng RS chỉ verify offline, token có thể tiếp tục hoạt động đến đâu?
-20. DPoP/mTLS có cho phép bỏ qua revocation khi token bị lộ không?
-21. Nếu ứng dụng chuyển `?access_token=` sang `/orders/<access-token>`, liệu đã an toàn hơn căn bản chưa?
-22. Vì sao server nên từ chối Bearer query nếu hệ thống đã chọn chỉ hỗ trợ header?
-23. Người dùng gửi URL signed download cho người khác: liệu đó có phải OAuth AT không và ai có thể tải file?
-24. Token có scope đúng và chưa bị revoke có được truy cập đối tượng của tenant khác không?
+1. Why does putting a Bearer access token in a URL query pose a risk even over HTTPS?
+2. How do query, path, and fragment differ regarding presence in the HTTP request target?
+3. Can fragments leak into `Referer`? If not, why are fragments still unsafe for holding RTs?
+4. Under the default `strict-origin-when-cross-origin`, what part of the referrer is typically sent on HTTPS→HTTPS cross-origin navigation? Is the full query always sent?
+5. Which leakage paths does `Referrer-Policy: no-referrer` address? Does it erase browser history or server logs?
+6. Why does RFC 6750 define the query transport method yet advise against using it?
+7. Which header should APIs use for OAuth Bearer access tokens?
+8. Is the HTTP body of the token endpoint allowed to carry a refresh token? Which endpoint is appropriate?
+9. Does having an authorization code in a callback query mean the access token was exposed on the front-channel?
+10. Which risks does PKCE `S256` mitigate, and which does it not?
+11. Why must `state`, expected issuer, and redirect URI be validated in addition to PKCE?
+12. Does `history.replaceState` guarantee a token in the URL was never logged?
+13. Why can analytics calling `location.href` on a callback leak the authorization code?
+14. Why can a reverse proxy see path/query even when client–gateway uses HTTPS?
+15. How does a BFF reduce AT/RT exposure in the browser without completely solving XSS?
+16. How does a password-reset URL carrying a one-time challenge differ from an OAuth AT?
+17. Why should magic/reset links not perform their final action solely on GET?
+18. When a token leaks into logs, is fixing the source code enough to close the incident?
+19. If the AS revokes a JWT AT but the RS only verifies offline, how long can the token keep working?
+20. Do DPoP/mTLS allow skipping revocation when a token is exposed?
+21. If an application moves `?access_token=` to `/orders/<access-token>`, is that fundamentally safer?
+22. Why should the server reject Bearer queries if the system chose to support headers only?
+23. A user sends a signed download URL to someone else: is that an OAuth AT, and who can download the file?
+24. Can a token with the right scope and unrevoked status access objects belonging to another tenant?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. HTTPS chỉ bảo vệ vận chuyển qua TLS; token vẫn có thể đi vào logs, history, copy/share, analytics và các điểm kết thúc TLS.
-2. Path/query đi tới HTTP server, fragment thường không; cả ba vẫn có thể thấy trong browser URL hoặc các bề mặt khác.
-3. Fragment không được gửi trong `Referer` chuẩn, nhưng JS/XSS/extension/history/share vẫn có thể nhìn thấy.
-4. Thường chỉ gửi **origin** trên cross-origin HTTPS→HTTPS; không thể khẳng định luôn lộ full query. Chính sách khác có thể làm thay đổi.
-5. Giảm `Referer`; không xóa URL khỏi logs/history/analytics hoặc URL đích có token.
-6. RFC 6750 có phương thức tương thích nhưng lưu ý nguy cơ lưu/ghi URL và không khuyến nghị dùng.
-7. `Authorization: Bearer <access_token>` trên HTTPS, theo profile RS được hỗ trợ.
-8. Có, trong `POST /token` của AS với `grant_type=refresh_token`; phải bảo vệ body/logs.
-9. Không. Code là credential một lần cần PKCE/client binding để đổi token; không phải Bearer AT trực tiếp gọi API.
-10. PKCE bảo vệ code interception/exchange, không bảo vệ AT/RT sau issuance hoặc XSS lấy code **và** verifier.
-11. State chống callback injection/login CSRF, issuer binding giảm mix-up, redirect URI giới hạn nơi nhận authorization response.
-12. Không. Nó làm sạch history entry/URL hiện tại sau khi JS chạy, không xóa request logs hoặc các bản sao đã tạo.
-13. Analytics có thể gửi code/state tới vendor trước khi RP xử lý callback.
-14. TLS thường kết thúc tại gateway/proxy; thành phần đó thấy request target, có thể log hoặc forward.
-15. BFF giữ token server-side nhưng XSS vẫn có thể dùng phiên còn hoạt động để gửi API request; backend vault cũng cần bảo vệ.
-16. Link challenge chỉ phục vụ một hành động, TTL ngắn/một lần, không phải AT/RT quyền truy cập nhiều API requests.
-17. Email scanner/prefetch có thể GET link, gây consume token hoặc thao tác ngoài ý user.
-18. Chưa. Cần revoke/rotate, xem RS enforcement, lịch sử truy cập, logs/backup/tickets và theo dõi incident.
-19. Đến `exp` (có xét clock-skew policy) nếu không có revocation-aware check.
-20. Không. Sender-constraining giảm replay khi attacker không giữ key/cert, nhưng không thay revoke.
-21. Chưa. Path vẫn hiện trong request target, logs/history và redirects.
-22. Để không duy trì transport không an toàn, tránh fallback/ambiguity và ngăn clients phụ thuộc query token.
-23. Không phải OAuth AT; đó là bearer capability được ký/giới hạn object/method/TTL, ai có URL còn hạn có thể truy cập theo policy.
-24. Không. RS còn kiểm tra audience, scope, owner/tenant/object authorization theo dữ liệu nghiệp vụ.
+1. HTTPS only protects TLS transport; tokens can still enter logs, history, copies/shares, analytics, and TLS termination points.
+2. Path/query travel to the HTTP server, while fragments normally do not; all three can still be visible in the browser URL or other client surfaces.
+3. Fragments are not sent in standard `Referer` headers, but JS/XSS/extensions/history/sharing can still observe them.
+4. Typically only the **origin** is sent on cross-origin HTTPS→HTTPS; you cannot claim the full query always leaks. Other policies can alter this.
+5. Reduces `Referer` leakage; does not remove URLs from logs/history/analytics or destination URLs containing tokens.
+6. RFC 6750 includes it for compatibility while noting URL logging/recording risks and recommending against it.
+7. `Authorization: Bearer <access_token>` over HTTPS, matching supported RS profiles.
+8. Yes, in `POST /token` at the AS with `grant_type=refresh_token`; bodies and logs must still be protected.
+9. No. A code is a one-time credential requiring PKCE/client binding to exchange for tokens; it is not a Bearer AT that directly calls APIs.
+10. PKCE protects code interception/exchange; it does not protect ATs/RTs after issuance or XSS stealing both code **and** verifier.
+11. `state` prevents callback injection/login CSRF, issuer binding mitigates mix-up, and redirect URI restricts where authorization responses can go.
+12. No. It cleans the current URL/history entry after JS runs, not request logs or previously created copies.
+13. Analytics may transmit `code`/`state` to the vendor before the RP processes the callback.
+14. TLS typically terminates at the gateway/proxy; that component sees the request target and can log or forward it.
+15. A BFF keeps tokens server-side, but XSS can still use the active session to send API requests; the backend vault also needs protection.
+16. A link challenge serves a single action, has short TTL/single use, and is not an AT/RT granting broad API access.
+17. Email scanners/prefetchers may GET the link, consuming the token or triggering unintended user actions.
+18. No. You must revoke/rotate, verify RS enforcement, review access history, handle logs/backups/tickets, and monitor the incident.
+19. Until `exp` (accounting for clock-skew policy) if no revocation-aware check exists.
+20. No. Sender-constraining reduces replay when an attacker lacks the key/cert, but does not replace revocation.
+21. No. The path still appears in request targets, logs/history, and redirects.
+22. To avoid maintaining an insecure transport, prevent fallback/ambiguity, and stop clients from depending on query tokens.
+23. It is not an OAuth AT; it is a signed bearer capability scoped by object/method/TTL, and anyone with the valid URL can access it per policy.
+24. No. The RS must also verify audience, scope, owner/tenant, and object-level authorization against business data.
 
-## 19. Checklist triển khai phòng chống URL token leakage
+## 19. Implementation Checklist for Preventing URL Token Leakage
 
-### 19.1. Token issuance và transport
+### 19.1. Token Issuance and Transport
 
-- [ ] OAuth Bearer AT tới RS qua **`Authorization` header**, không gửi `?access_token=` hay path/fragment.
-- [ ] Refresh token chỉ đến **AS token endpoint** qua grant/request body chuẩn, không đưa vào link/email/redirect.
-- [ ] OIDC ID Token không được dùng như API AT hoặc đưa tùy tiện vào URL.
-- [ ] Authorization Code Flow mới dùng **PKCE `S256`**, `state` và issuer/redirect binding theo profile.
-- [ ] Không triển khai implicit để phát Bearer AT trong fragment cho ứng dụng mới nếu Code + PKCE phù hợp.
-- [ ] AT có `aud`/scope hẹp, TTL phù hợp và revocation/sender-constraining theo threat model.
-- [ ] Không đưa raw OAuth AT/RT vào QR, custom URI/deep link hoặc post-logout redirect.
+- [ ] Send OAuth Bearer ATs to RSs via the **`Authorization` header**, never via `?access_token=`, path, or fragment.
+- [ ] Send refresh tokens only to the **AS token endpoint** in standard grant/request bodies, never in links, emails, or redirects.
+- [ ] Never use OIDC ID Tokens as API ATs or place them arbitrarily in URLs.
+- [ ] New Authorization Code Flows use **PKCE `S256`**, `state`, and issuer/redirect bindings per profile.
+- [ ] Do not deploy implicit flow to emit Bearer ATs in fragments for new applications when Code + PKCE fits.
+- [ ] ATs have narrow `aud`/scopes, appropriate TTLs, and revocation/sender-constraining per threat model.
+- [ ] Never put raw OAuth ATs/RTs into QR codes, custom URIs/deep links, or post-logout redirects.
 
-### 19.2. Browser, callback và BFF
+### 19.2. Browser, Callback, and BFF
 
-- [ ] Callback chỉ nhận `code`/`state` (hoặc response đúng profile), xử lý ở trusted RP/SDK trước khi lập session.
-- [ ] Callback có **`Referrer-Policy: no-referrer`**, cache policy phù hợp, hạn chế third-party resources trước xử lý.
-- [ ] Sau callback, chuyển về **URL sạch** không code/state/token; hiểu rằng cleanup không xóa logs cũ.
-- [ ] **`redirect_uri`** exact-match/allowlist theo AS registration; chặn open redirect/unsafe `returnUrl`.
-- [ ] SPA không gửi `location.href` đầy đủ đến analytics hoặc third-party trackers khi URL có transaction values.
-- [ ] Nếu dùng BFF, AT/RT giữ server-side trong token vault; browser dùng session cookie `Secure`/`HttpOnly`/`SameSite` phù hợp.
-- [ ] Browser session có CSRF/Origin protections, session rotation/logout và chống XSS (CSP/Trusted Types khi hỗ trợ).
-- [ ] Public SPA/native không nhúng shared client secret; dùng client profile/PKCE và bảo vệ RT replay theo RFC 9700.
+- [ ] Callbacks receive only `code`/`state` (or profile-valid responses), processed by a trusted RP/SDK before establishing a session.
+- [ ] Callbacks set **`Referrer-Policy: no-referrer`**, proper cache policies, and restrict third-party resources prior to processing.
+- [ ] After callback processing, redirect to a **clean URL** without code/state/tokens; recognize that cleanup does not erase older logs.
+- [ ] **`redirect_uri`** uses exact-match/allowlist per AS registration; block open redirects and unsafe `returnUrl` values.
+- [ ] SPAs never send full `location.href` to analytics or third-party trackers when URLs carry transaction values.
+- [ ] If using a BFF, keep ATs/RTs server-side in a token vault; browser uses `Secure`/`HttpOnly`/`SameSite` session cookies as appropriate.
+- [ ] Browser sessions have CSRF/Origin protections, session rotation/logout, and XSS defenses (CSP/Trusted Types where supported).
+- [ ] Public SPAs/native apps embed no shared client secrets; use public client profiles/PKCE and RT replay protections per RFC 9700.
 
-### 19.3. Proxy, Resource Server và observability
+### 19.3. Proxy, Resource Server, and Observability
 
-- [ ] API không hỗ trợ bearer token query/path fallback; resolver và routes reject credential ở vị trí sai.
-- [ ] Resource Server vẫn verify `iss`, `aud`, type, `exp`, scope, revocation/sender proof và object-level authorization.
-- [ ] Gateway/CDN/WAF/access logs **không ghi raw query chứa token/code**; sanitize sớm trước log/export.
-- [ ] Không log `Authorization`/`Cookie` headers, token endpoint body, client secret hoặc code verifier trong APM/errors.
-- [ ] Sử dụng route templates/structured metadata an toàn cho metrics; không dùng raw URL làm label.
-- [ ] Kiểm soát HTTP caching của API private/authenticated responses và callback/token-related responses.
-- [ ] Không tưởng `Referrer-Policy` hoặc `Cache-Control` giải quyết mọi đường lộ; bổ sung thiết kế token transport đúng.
-- [ ] Test cả gateway và direct RS route/gRPC/internal endpoints để không bypass bảo vệ.
+- [ ] APIs do not support bearer token query/path fallbacks; resolvers and routes reject credentials in disallowed locations.
+- [ ] Resource Servers still verify `iss`, `aud`, type, `exp`, scope, revocation/sender proof, and object-level authorization.
+- [ ] Gateway/CDN/WAF/access logs **never record raw queries containing tokens/codes**; sanitize early before logging/export.
+- [ ] Never log `Authorization`/`Cookie` headers, token endpoint bodies, client secrets, or code verifiers in APM/errors.
+- [ ] Use safe route templates/structured metadata for metrics; never use raw URLs as labels.
+- [ ] Control HTTP caching of private/authenticated API responses and callback/token-related responses.
+- [ ] Never assume `Referrer-Policy` or `Cache-Control` solves all leak vectors; pair with proper token transport design.
+- [ ] Test both gateway and direct RS routes/gRPC/internal endpoints so protections cannot be bypassed.
 
-### 19.4. Link-token và URL ngoại lệ
+### 19.4. Link-Tokens and URL Exceptions
 
-- [ ] Reset/magic/invite link dùng **token riêng đúng tác vụ**, entropy cao, TTL ngắn, one-time, rate limit.
-- [ ] Không thực hiện thao tác cuối cùng chỉ trên **GET** nếu scanner/link preview có thể kích hoạt.
-- [ ] Landing page không tải third-party analytics trước xác minh; bật referrer/cache policy phù hợp.
-- [ ] Nếu cần signed download URL, giới hạn object/method/TTL và kiểm tra khả năng revoke thực tế của storage.
-- [ ] Không sử dụng link-token ngoại lệ làm lý do truyền OAuth AT/RT qua URL.
+- [ ] Reset/magic/invite links use **dedicated task-specific tokens** with high entropy, short TTLs, single use, and rate limiting.
+- [ ] Never perform the final action on **GET** alone if scanners/link previews could trigger it.
+- [ ] Landing pages load no third-party analytics prior to verification; enable appropriate referrer/cache policies.
+- [ ] When signed download URLs are needed, restrict object/method/TTL and verify the storage platform's actual revocation capabilities.
+- [ ] Never use link-token exceptions as an excuse to pass OAuth ATs/RTs via URLs.
 
-### 19.5. Incident response và kiểm thử
+### 19.5. Incident Response and Testing
 
-- [ ] Có runbook phân loại credential leak: AT/RT/ID Token/code/session/link token.
-- [ ] Khi phát hiện leak, kiểm soát thêm bản sao trong logs/history/analytics/tickets/backup theo policy.
-- [ ] Revoke AT theo AS/RS capability, xử lý RT family/grant đúng phạm vi, không nhầm RFC 7009 200 là chứng cứ mọi successor đã chết.
-- [ ] Với JWT RS offline, ghi rõ **cửa sổ đến `exp`**; nếu cần chặn sớm phải bổ sung revocation-aware enforcement.
-- [ ] Test referrer behavior với cùng origin/cross-origin policy, không mặc định mọi browser gửi query ra bên ngoài.
-- [ ] Test query/path/fragment/redirect token exposure, URL analytics, proxy/A PM, HTTP error messages và link preview.
-- [ ] Test OAuth callback code/state/PKCE/redirect exact match, retry/replay, issuer mix-up và session/tenant isolation.
-- [ ] Test CORS không bị hiểu nhầm là authentication, sender-constrained AT không bị chấp nhận như Bearer thường.
-- [ ] Đo leak events/token exposure window, revocation propagation lag và log redaction coverage.
-- [ ] Chỉ dùng **dummy tokens** trong automated tests và documentation; không đưa credentials production vào mẫu log hoặc tài liệu.
+- [ ] Maintain a runbook classifying credential leaks: AT/RT/ID Token/code/session/link token.
+- [ ] Upon detecting a leak, contain additional copies in logs/history/analytics/tickets/backups per policy.
+- [ ] Revoke ATs per AS/RS capability and handle RT family/grant at the right scope; do not treat RFC 7009 `200` as proof all successors are dead.
+- [ ] For offline JWT RSs, document the **window until `exp`**; if early blocking is required, add revocation-aware enforcement.
+- [ ] Test referrer behavior under same-origin/cross-origin policies rather than assuming all browsers leak queries externally.
+- [ ] Test query/path/fragment/redirect token exposure, URL analytics, proxies/APM, HTTP error messages, and link previews.
+- [ ] Test OAuth callback code/state/PKCE/redirect exact matching, retry/replay, issuer mix-up, and session/tenant isolation.
+- [ ] Test that CORS is not mistaken for authentication and sender-constrained ATs are not accepted as plain Bearer tokens.
+- [ ] Measure leak events/token exposure windows, revocation propagation lag, and log redaction coverage.
+- [ ] Use only **dummy tokens** in automated tests and documentation; never put production credentials in log samples or docs.
 
-## 20. Tài liệu nền tảng
+## 20. Foundational References
 
-- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `2.1` Authorization header, `2.2` form body, `2.3` URI query parameter không được khuyến nghị; security considerations.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** Authorization Code + PKCE, bảo vệ redirect/callback và token leakage, giới hạn các flow cũ, refresh token replay protection.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** Authorization Code Grant, redirect_uri, authorization/token endpoints, access/refresh tokens và OAuth roles.
-- **RFC 7636 — Proof Key for Code Exchange:** `S256`, code verifier/challenge và giảm rủi ro code interception.
-- **RFC 9207 — Authorization Server Issuer Identification:** ràng buộc issuer trong authorization response khi hỗ trợ, giảm AS mix-up.
-- **RFC 9101 / RFC 9126 — JWT-Secured Authorization Request / Pushed Authorization Requests:** một số phương thức bảo vệ request parameters và giảm phơi lộ authorization request tùy profile AS/client hỗ trợ.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi AT/RT theo capability AS, token_type_hint, semantics `200 OK` với token unknown.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** RS kiểm tra `active` của opaque hoặc access token revocation-aware, chú ý cache staleness.
-- **RFC 7519 / RFC 9068:** JWT và JWT Profile for OAuth 2.0 Access Tokens; issuer, audience, token purpose, expiry và bảo vệ JWT.
-- **RFC 9449 / RFC 8705:** DPoP và mTLS sender-constrained access token; giảm replay khi chỉ lộ chuỗi token nhưng không thay revocation.
-- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** `user_code`/`device_code`, `verification_uri` và `expires_in` trong luồng thiết bị nhập liệu hạn chế.
-- **RFC 9111 — HTTP Caching:** cache directives và cơ chế lưu response, phân biệt với URL history/logs.
-- **OpenID Connect Core 1.0 / OAuth 2.0 Form Post Response Mode / JARM:** các OIDC response types/modes, ID Token front-channel và hash binding trong flow liên quan.
-- **MDN: Referrer-Policy, History API, URL fragments, Content Security Policy và Fetch API:** hành vi browser và giới hạn các biện pháp phòng vệ.
-- **OWASP OAuth 2.0 Cheat Sheet / Session Management / Forgot Password Cheat Sheet:** credential leakage, callback, URL token risks, session cookies, reset/magic link an toàn.
+- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** Section `2.1` Authorization header, `2.2` form body, `2.3` URI query parameter (not recommended); security considerations.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** Authorization Code + PKCE, redirect/callback and token leakage protections, legacy flow restrictions, refresh token replay protection.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** Authorization Code Grant, `redirect_uri`, authorization/token endpoints, access/refresh tokens, and OAuth roles.
+- **RFC 7636 — Proof Key for Code Exchange:** `S256`, code verifier/challenge, and mitigating code interception.
+- **RFC 9207 — Authorization Server Issuer Identification:** Binding issuer in authorization responses when supported to mitigate AS mix-up.
+- **RFC 9101 / RFC 9126 — JWT-Secured Authorization Request / Pushed Authorization Requests:** Methods to protect request parameters and reduce authorization request exposure depending on AS/client profile support.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** AT/RT revocation endpoint per AS capability, `token_type_hint`, `200 OK` semantics for unknown tokens.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** RS checking `active` state for opaque or revocation-aware access tokens, noting cache staleness.
+- **RFC 7519 / RFC 9068:** JWT and JWT Profile for OAuth 2.0 Access Tokens; issuer, audience, token purpose, expiry, and JWT protection.
+- **RFC 9449 / RFC 8705:** DPoP and mTLS sender-constrained access tokens; mitigating replay when only the token string leaks, without replacing revocation.
+- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** `user_code`/`device_code`, `verification_uri`, and `expires_in` for input-constrained devices.
+- **RFC 9111 — HTTP Caching:** Cache directives and response storage mechanics, distinct from URL history/logs.
+- **OpenID Connect Core 1.0 / OAuth 2.0 Form Post Response Mode / JARM:** OIDC response types/modes, front-channel ID Tokens, and hash bindings in relevant flows.
+- **MDN: Referrer-Policy, History API, URL fragments, Content Security Policy, and Fetch API:** Browser behavior and defense limitations.
+- **OWASP OAuth 2.0 Cheat Sheet / Session Management / Forgot Password Cheat Sheet:** Credential leakage, callbacks, URL token risks, session cookies, and secure reset/magic links.
 
-**Ghi nhớ:** **URL là địa chỉ thường được hiển thị, chuyển tiếp và ghi log — không phải kho bí mật cho OAuth token.** Đặt Bearer **access token hoặc refresh token** vào query/path/fragment/redirect có thể khiến credential rò qua browser history, proxy/CDN/APM, referrer tùy policy, analytics, link preview hoặc XSS. Với API, ưu tiên **`Authorization: Bearer` qua HTTPS**; với RT, dùng **AS token endpoint**; với đăng nhập, dùng **Authorization Code + PKCE**, quản lý callback `code`/`state` và redirect sạch. `Referrer-Policy`, CSP, cache headers, BFF và log redaction là **phòng vệ bổ sung**, không sửa được lỗi thiết kế token trong URL. Khi rò rỉ đã xảy ra, phải **xác định loại token, phạm vi, revoke/rotate phù hợp, kiểm tra RS enforcement và xử lý bản sao trong logs/history/analytics**, đồng thời bảo đảm **issuer, audience, scope, thời hạn và quyền trên từng tài nguyên** vẫn được kiểm chứng.
+**Key takeaway:** **A URL is an address meant to be displayed, forwarded, and logged—not a secret vault for OAuth tokens.** Placing Bearer **access tokens or refresh tokens** in queries, paths, fragments, or redirects can leak credentials through browser history, proxies/CDNs/APMs, referrers (depending on policy), analytics, link previews, or XSS. For APIs, prefer **`Authorization: Bearer` over HTTPS**; for RTs, use the **AS token endpoint**; for login, use **Authorization Code + PKCE**, protecting callback `code`/`state` and performing clean redirects. `Referrer-Policy`, CSP, cache headers, BFFs, and log redaction are **supplementary defenses** that cannot fix a flawed token-in-URL design. When leakage occurs, **identify token type and scope, revoke/rotate appropriately, verify RS enforcement, and remediate copies in logs/history/analytics**, while ensuring **issuer, audience, scope, lifetime, and per-resource permissions** are always enforced.

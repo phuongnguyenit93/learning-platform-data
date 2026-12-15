@@ -1,494 +1,494 @@
 # Cloud root account
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính gốc của tài khoản cloud với tài khoản quản trị thông thường và quyền root trong máy ảo.
-- Kiểm kê toàn bộ đường đăng nhập, khôi phục và sử dụng đặc quyền gốc.
-- Thiết kế bảo quản credential, MFA, phê duyệt và truy cập khẩn cấp phù hợp.
-- Giải thích khác biệt giữa bảo vệ credential gốc còn tồn tại và quản lý quyền gốc tập trung trên tài khoản thành viên.
-- Xác định bằng chứng cần có trước, trong và sau một lần sử dụng quyền gốc.
+- Distinguish a cloud account's root identity from regular administrative accounts and OS-level root privileges inside a virtual machine.
+- Inventory all sign-in, recovery, and usage paths for root privileges.
+- Design appropriate credential storage, MFA, approval, and emergency access controls.
+- Explain the difference between protecting standing root credentials and centrally managing root access on member accounts.
+- Identify the evidence required before, during, and after a use of root privilege.
 
-## 1. Cloud root account là gì?
+## 1. What Is a Cloud Root Account?
 
-Trong phạm vi bài này, **cloud root account** chỉ danh tính gốc có đặc quyền rất cao gắn với một tài khoản cloud. Tên gọi và mô hình quyền không giống nhau giữa các nhà cung cấp. Không nên mặc định mọi nền tảng đều có một tài khoản tên root với hành vi giống nhau.
+Within the scope of this lesson, a **cloud root account** refers to the very high-privilege root identity attached to a cloud account. Naming conventions and permission models differ across providers. You should not assume every platform has an account named root with identical behavior.
 
-Ví dụ cụ thể là **AWS account root user**: danh tính đăng nhập ban đầu của một AWS account, có phạm vi quyền rất rộng trong account. AWS khuyến nghị chỉ sử dụng danh tính này cho công việc thực sự cần quyền gốc, thay vì công việc hằng ngày. [Tài liệu AWS về account root user](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html).
+A concrete example is the **AWS account root user**: the initial sign-in identity of an AWS account, which holds very broad permissions within that account. AWS recommends using this identity only for tasks that genuinely require root privileges, rather than for day-to-day work. [AWS documentation on the account root user](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html).
 
-Trong PAM, quyền gốc cần được xem là một tài sản đặc quyền trọng yếu. Giá trị cần bảo vệ không chỉ là mật khẩu, mà còn là khả năng:
+In PAM, root privilege must be treated as a critical privileged asset. What needs protection is not only the password, but also the ability to:
 
-- Đăng nhập hoặc nhận credential có quyền gốc.
-- Khôi phục quyền truy cập khi mất mật khẩu hoặc MFA.
-- Thay đổi người kiểm soát kênh khôi phục.
-- Kích hoạt một luồng đặc quyền từ hệ thống quản lý tập trung.
-- Duy trì quyền truy cập sau khi một phiên được coi là đã kết thúc.
+- Sign in or obtain credentials with root privileges.
+- Recover access when the password or MFA is lost.
+- Change who controls the recovery channels.
+- Trigger a privileged workflow from a centralized management system.
+- Retain access after a session is considered to have ended.
 
-### 1.1. Ba khái niệm dễ bị nhầm
+### 1.1. Three Easily Confused Concepts
 
-| Khái niệm | Phạm vi | Ví dụ hậu quả |
+| Concept | Scope | Example Consequence |
 |---|---|---|
-| Danh tính gốc của account cloud | Quyền ở lớp tài khoản và quản lý dịch vụ | Thay đổi kiểm soát tài khoản hoặc tài nguyên cloud |
-| Danh tính quản trị được cấp quyền | Những quyền được chính sách và phạm vi cho phép | Quản lý một nhóm dịch vụ hoặc môi trường |
-| Root trong hệ điều hành máy ảo | Quyền bên trong hệ điều hành đó | Sửa tệp, tiến trình hoặc cấu hình máy ảo |
+| Cloud account root identity | Account-level and service management privileges | Altering account controls or cloud resources |
+| Delegated administrative identity | Permissions allowed by policies and scope | Managing a group of services or an environment |
+| Root inside a virtual machine OS | Privileges inside that operating system | Modifying files, processes, or VM configuration |
 
-Chiếm được root trong một máy ảo không tự động có nghĩa đã chiếm account root của cloud. Tuy nhiên, nếu máy ảo chứa credential cloud hoặc có danh tính workload mạnh, kẻ tấn công có thể dùng chúng để di chuyển sang lớp quản lý cloud.
+Compromising root inside a virtual machine does not automatically mean compromising the cloud account root. However, if the VM holds cloud credentials or has a powerful workload identity, an attacker can use them to pivot to the cloud management plane.
 
-Ngược lại, quyền ở lớp cloud có thể cho phép thay đổi hạ tầng hoặc các thành phần liên quan đến máy ảo, nhưng đường tác động cụ thể phụ thuộc dịch vụ, chính sách và cấu hình. Không đồng nhất hai lớp quyền để rồi bỏ sót một lớp khi kiểm kê.
+Conversely, cloud-layer privileges may allow changing infrastructure or components associated with a VM, though the specific impact path depends on the service, policy, and configuration. Do not equate the two privilege layers and end up missing one during inventory.
 
-### 1.2. Quản lý gốc khác với tài khoản quản trị hằng ngày
+### 1.2. Root Management Differs from Day-to-Day Admin Accounts
 
-Một người quản trị có thể thực hiện công việc thông thường bằng danh tính cá nhân và quyền có giới hạn. Danh tính gốc cần một quy trình khác vì hậu quả rộng, tần suất sử dụng thấp và khả năng quy trách nhiệm trực tiếp thường khó hơn khi nhiều người cùng có khả năng truy cập.
+An administrator can perform routine tasks using an individual identity with scoped permissions. The root identity requires a different workflow because its blast radius is broad, its usage frequency is low, and direct accountability is often harder when multiple people share the ability to access it.
 
-Thiết kế tốt làm giảm số công việc cần chạm tới quyền gốc. Việc dùng root thường xuyên vì “tiện hơn” thường phản ánh thiếu phân quyền, thiếu runbook hoặc công cụ vận hành chưa phù hợp.
+Good design reduces the number of tasks that ever touch root privilege. Frequently using root because it is "more convenient" usually reflects missing permission delegation, missing runbooks, or inadequate operational tooling.
 
-## 2. Vì sao quyền gốc là điểm rủi ro đặc biệt?
+## 2. Why Is Root Privilege a Special Risk Point?
 
-### 2.1. Phạm vi ảnh hưởng có thể rất rộng
+### 2.1. The Blast Radius Can Be Very Broad
 
-Một credential đặc quyền ở cấp account có thể tác động tới nhiều dịch vụ cùng lúc. Các hậu quả cần đánh giá gồm:
+An account-level privileged credential can affect many services at once. Consequences to evaluate include:
 
-- Tăng quyền cho danh tính khác.
-- Thay đổi cấu hình bảo vệ hoặc nguồn nhật ký.
-- Tạo credential hoặc đường truy cập mới.
-- Làm gián đoạn tài nguyên quan trọng.
-- Tác động tới chi phí, dữ liệu hoặc khả năng khôi phục.
-- Thay đổi thông tin tài khoản và kênh liên hệ.
+- Escalating permissions for other identities.
+- Modifying security controls or log sources.
+- Creating new credentials or access paths.
+- Disrupting critical resources.
+- Affecting billing, data, or recovery capabilities.
+- Changing account details and contact channels.
 
-Đây là các nhóm hậu quả cần khảo sát, không phải khẳng định rằng mọi nhà cung cấp đều cho root thực hiện mọi hành động. Quyền hiệu lực và ngoại lệ phải được kiểm tra theo nền tảng.
+These are categories of consequences to investigate, not a claim that every provider allows root to perform every action. Effective permissions and exceptions must be verified per platform.
 
-### 2.2. Khôi phục có thể trở thành một đường đăng nhập khác
+### 2.2. Recovery Can Become Another Sign-In Path
 
-Giả sử mật khẩu được bảo vệ trong vault và MFA do một người khác giữ. Nếu cùng một người vẫn có thể đọc email khôi phục, kiểm soát số điện thoại và thay người quản lý hộp thư, việc tách mật khẩu và MFA chưa giải quyết đầy đủ rủi ro.
+Suppose the password is protected in a vault and MFA is held by someone else. If the same person can still read the recovery email, control the phone number, and change who manages the mailbox, separating the password and MFA does not fully mitigate the risk.
 
-Cần xem chuỗi khôi phục như một phần của hệ thống đặc quyền:
+The recovery chain must be treated as part of the privileged system:
 
 ~~~text
-Người quản trị kênh liên hệ
+Contact channel administrator
         ↓
-Hộp thư / điện thoại / cơ chế xác minh
+Mailbox / phone / verification mechanism
         ↓
-Khôi phục khả năng đăng nhập
+Recovery of sign-in capability
         ↓
-Danh tính gốc của account cloud
+Cloud account root identity
         ↓
-Tài nguyên và kiểm soát cấp account
+Account-level resources and controls
 ~~~
 
-Sơ đồ mô tả mối phụ thuộc cần đánh giá. Không hàm ý nhà cung cấp nào cũng dùng cùng một chuỗi khôi phục.
+The diagram illustrates dependencies that must be assessed. It does not imply that every provider uses the exact same recovery chain.
 
-### 2.3. Danh tính chung làm giảm khả năng quy trách nhiệm
+### 2.3. Shared Identities Reduce Accountability
 
-Nhật ký có thể cho biết quyền gốc đã được dùng nhưng không tự giải thích người nào đã được phê duyệt, ai lấy credential và ai thực hiện từng bước.
+Logs may show that root privilege was used, without automatically explaining who was approved, who retrieved the credential, and who executed each step.
 
-PAM cần liên kết danh tính cá nhân, yêu cầu truy cập, lần cấp quyền, phiên và hành động cloud. Không dùng một tài khoản vault chung cho cả đội rồi kỳ vọng nhật ký cloud sẽ khôi phục được danh tính người thực hiện.
+PAM must correlate the individual identity, the access request, the grant, the session, and the cloud actions. Do not share a single vault account across an entire team and expect cloud logs to reconstruct the individual operator's identity.
 
-## 3. Kiểm kê quyền gốc trước khi chọn biện pháp
+## 3. Inventorying Root Access Before Selecting Controls
 
-Một bản kiểm kê nên tập trung vào metadata, không thu thập giá trị bí mật.
+An inventory should focus on metadata without collecting secret values.
 
-| Nhóm thông tin | Nội dung cần biết |
+| Information Group | What Needs to Be Known |
 |---|---|
-| Định danh tài khoản | Nhà cung cấp, account ID, môi trường và đơn vị sở hữu |
-| Vai trò trong tổ chức | Độc lập, quản lý trung tâm hoặc thành viên |
-| Trách nhiệm | Owner nghiệp vụ, owner bảo mật và người trực xử lý |
-| Mô hình truy cập gốc | Credential trực tiếp còn tồn tại hay quản lý tập trung |
-| Credential | Có mật khẩu, access key, chứng thư hoặc loại khác không |
-| MFA | Loại yếu tố, người giữ, nơi lưu và phương án dự phòng |
-| Khôi phục | Kênh liên hệ, người kiểm soát và phụ thuộc bên ngoài |
-| Sử dụng | Lần dùng gần nhất, mục đích và bằng chứng liên quan |
-| Giám sát | Nguồn audit, nơi lưu, người nhận cảnh báo và kiểm thử gần nhất |
-| Khẩn cấp | Runbook, phê duyệt thay thế và mục tiêu thời gian tiếp cận |
-| Ngoại lệ | Phạm vi, lý do, người chịu trách nhiệm và hạn xử lý |
+| Account identifier | Provider, account ID, environment, and owning unit |
+| Role in the organization | Standalone, central management, or member |
+| Accountability | Business owner, security owner, and on-call operator |
+| Root access model | Whether direct credentials still exist or are centrally managed |
+| Credentials | Whether password, access keys, certificates, or other types exist |
+| MFA | Factor type, custodian, storage location, and backup plan |
+| Recovery | Contact channels, who controls them, and external dependencies |
+| Usage | Last used timestamp, purpose, and related evidence |
+| Monitoring | Audit source, storage location, alert recipients, and latest test |
+| Emergency | Runbook, alternate approval, and target time to access |
+| Exceptions | Scope, justification, accountable owner, and remediation deadline |
 
-### 3.1. Ghi nhận trạng thái rõ ràng
+### 3.1. Recording Clear Statuses
 
-“Không có thông tin” khác với “đã xác minh không tồn tại credential”. Tương tự, “chưa thấy root được dùng” khác với “không có khả năng đăng nhập root”.
+"No information" is different from "verified that no credential exists." Similarly, "root usage not observed" is different from "no ability to sign in as root."
 
-Nên phân biệt các trạng thái như:
+You should distinguish statuses such as:
 
-- Chưa kiểm tra.
-- Có credential đang hoạt động.
-- Có credential nhưng trạng thái chưa xác minh.
-- Đã loại bỏ credential theo cơ chế được hỗ trợ.
-- Có khả năng khôi phục trực tiếp.
-- Khôi phục chỉ được mở thông qua quản lý tập trung.
+- Not yet inspected.
+- Active credential exists.
+- Credential exists but status is unverified.
+- Credential removed via a supported mechanism.
+- Direct recovery capability exists.
+- Recovery can only be enabled via central management.
 
-Tên trạng thái có thể khác trong triển khai thực tế; điều quan trọng là không biến thiếu dữ liệu thành kết luận an toàn.
+Status names may vary in real implementations; what matters is never turning missing data into a conclusion of safety.
 
-### 3.2. Account cũ, thử nghiệm và mua lại đều nằm trong phạm vi
+### 3.2. Legacy, Sandbox, and Acquired Accounts Are All in Scope
 
-Một account thử nghiệm vẫn có thể giữ dữ liệu, kết nối hoặc phương thức thanh toán. Một account do nhân viên cũ tạo có thể gắn với email cá nhân. Account từ một thương vụ mua lại có thể chưa có owner hoặc quy trình khôi phục thống nhất.
+A sandbox account may still hold data, connectivity, or a payment method. An account created by a former employee may be tied to a personal email. An account from an acquisition may lack a unified owner or recovery process.
 
-Không nên chỉ kiểm kê account đang chạy sản xuất. Cần bao phủ vòng đời từ lúc tạo đến khi ngừng sử dụng.
+Do not inventory only production accounts. Coverage must span the lifecycle from creation through decommissioning.
 
-## 4. Hai mô hình bảo vệ cần phân biệt
+## 4. Two Protection Models to Distinguish
 
-### 4.1. Mô hình A: credential gốc trực tiếp còn tồn tại
+### 4.1. Model A: Direct Root Credentials Still Exist
 
-Tổ chức vẫn duy trì khả năng đăng nhập trực tiếp bằng cơ chế gốc của nền tảng. Khi đó phải bảo vệ credential, yếu tố bổ sung và các kênh khôi phục, đồng thời giới hạn việc sử dụng qua quy trình PAM.
+The organization still maintains direct sign-in capability via the platform's native mechanism. In this case, credentials, additional factors, and recovery channels must be protected, while usage is constrained through PAM workflows.
 
-Mô hình này có thể áp dụng khi nền tảng hoặc loại account chưa hỗ trợ cách quản lý khác. Không vì mục tiêu “không có root thường trực” mà tự ý xóa thành phần đăng nhập khi chưa có đường khôi phục được kiểm tra.
+This model may apply when the platform or account type does not yet support another management approach. Do not delete sign-in components arbitrarily just to chase a "no standing root" goal before a verified recovery path exists.
 
-### 4.2. Mô hình B: quản lý quyền gốc tập trung cho account thành viên
+### 4.2. Model B: Centralized Root Access Management for Member Accounts
 
-AWS hỗ trợ tập trung quản lý root access cho member account trong AWS Organizations. Trong mô hình được cấu hình phù hợp, có thể loại bỏ credential gốc của member account và thực hiện một số công việc đặc quyền thông qua quản lý tập trung. Cơ chế bật lại khả năng khôi phục cũng cần được kiểm soát. [Tài liệu AWS về quản lý root access tập trung](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html).
+AWS supports centralizing root access management for member accounts in AWS Organizations. In an appropriately configured model, root credentials of member accounts can be removed and certain privileged tasks can be performed through centralized management. The mechanism to re-enable recovery must also be controlled. [AWS documentation on centralized root access management](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html).
 
-Điểm thiết kế PAM ở đây là chuyển trọng tâm kiểm soát: từ bảo quản nhiều bộ credential gốc sang bảo vệ danh tính, quyền và quy trình tại lớp quản lý tập trung.
+The PAM design takeaway here is a shift in control focus: from safeguarding many sets of root credentials to protecting the identities, permissions, and workflows at the centralized management layer.
 
-Không hiểu “đã xóa credential của member account” là “không còn đường đặc quyền”. Đường quản lý tập trung, người có thể thay đổi nó và khả năng mở lại khôi phục đều là tài sản đặc quyền cần kiểm kê.
+Do not interpret "member account credentials removed" as "no privileged path remains." The centralized management path, who can modify it, and the ability to re-enable recovery are all privileged assets that must be inventoried.
 
-### 4.3. Không áp dụng nhầm giữa các loại account
+### 4.3. Do Not Misapply Across Account Types
 
-Trước khi thay đổi, xác định rõ:
+Before making changes, clearly determine:
 
-1. Đây là account độc lập, account quản lý hay account thành viên?
-2. Cơ chế quản lý tập trung có áp dụng cho loại account này không?
-3. Những tác vụ cần thiết có được cơ chế đó hỗ trợ không?
-4. Nếu lớp quản lý trung tâm lỗi, đường xử lý được phép là gì?
-5. Ai có thể thay đổi tính năng hoặc quyền quản lý?
+1. Is this a standalone account, a management account, or a member account?
+2. Does the centralized management mechanism apply to this account type?
+3. Are the required tasks supported by that mechanism?
+4. If the central management layer fails, what fallback path is permitted?
+5. Who can change the feature or management permissions?
 
-Một cấu hình hợp lý cho account thành viên không tự động là cấu hình hợp lý cho account quản lý.
+A configuration that makes sense for a member account is not automatically appropriate for a management account.
 
-## 5. Bảo vệ credential trực tiếp khi vẫn cần duy trì
+## 5. Protecting Direct Credentials When Still Required
 
-Với AWS root user còn credential trực tiếp, tài liệu chính thức khuyến nghị bảo vệ mật khẩu, MFA, kênh khôi phục và tránh tạo root access key dài hạn. Tài liệu cũng nhấn mạnh khả năng phục hồi và phê duyệt nhiều người khi phù hợp. [Root user best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html).
+For an AWS root user that still has direct credentials, official documentation recommends protecting the password, MFA, and recovery channels, and avoiding long-term root access keys. It also emphasizes resilience and multi-person approval where appropriate. [Root user best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html).
 
-Các mục dưới đây là cách triển khai kiểm soát PAM để vận hành những mục tiêu đó, không phải tính năng tự động có sẵn của mọi cloud.
+The items below describe how to implement PAM controls to operationalize those goals, not automatic built-in features of every cloud.
 
-### 5.1. Mật khẩu: bảo vệ cả giá trị và đường lấy giá trị
+### 5.1. Passwords: Protect Both the Value and the Retrieval Path
 
-Mật khẩu cần đủ mạnh, riêng biệt và được lưu trong nơi quản lý bí mật đã được phê duyệt. Quan trọng không kém là:
+Passwords must be sufficiently strong, unique, and stored in an approved secrets store. Equally important are:
 
-- Ai được yêu cầu truy cập.
-- Ai được phê duyệt.
-- Ai có thể thay đổi chính sách của vault.
-- Ai có thể xuất hoặc khôi phục dữ liệu vault.
-- Hệ thống nào phụ thuộc vào credential đó để hoạt động.
-- Có bằng chứng cho mỗi lần lấy hoặc sử dụng không.
+- Who is allowed to request access.
+- Who is allowed to approve.
+- Who can modify vault policies.
+- Who can export or restore vault data.
+- Which systems depend on that credential to function.
+- Whether there is evidence for every retrieval or use.
 
-Nếu phải cung cấp mật khẩu cho người vận hành, cần coi đó là một lần tiết lộ có kiểm soát. Thời hạn checkout trong vault không làm người đã biết mật khẩu tự quên giá trị. Khi cần chấm dứt khả năng tái sử dụng, phải xử lý credential theo chính sách và xác minh ở hệ thống đích.
+If a password must be disclosed to an operator, treat it as a controlled disclosure. A checkout timeout in the vault does not make the person who saw the password forget its value. When reuse capability must be terminated, the credential must be rotated or handled per policy and verified on the target system.
 
-Không ghi mật khẩu vào ticket hoặc bằng chứng phiên.
+Do not record passwords in tickets or session evidence.
 
-### 5.2. MFA: yếu tố xác thực không thay thế phê duyệt
+### 5.2. MFA: An Authentication Factor Does Not Replace Approval
 
-MFA giúp chống việc đăng nhập chỉ bằng mật khẩu bị lộ. Nó không chứng minh thao tác được nghiệp vụ cho phép, không giới hạn đối tượng tác động và không xác định ai đã phê duyệt kế hoạch.
+MFA helps prevent sign-in using only a compromised password. It does not prove the action is authorized by the business, does not restrict target resources, and does not establish who approved the plan.
 
-Khi nền tảng hỗ trợ, đánh giá yếu tố có khả năng chống phishing và bảo vệ tốt khóa xác thực. Đồng thời kiểm tra cách đăng ký, thay thế và khôi phục yếu tố, vì những thao tác đó có thể thay đổi người kiểm soát tài khoản.
+Where supported by the platform, evaluate phishing-resistant factors and proper protection of the authenticator key. Also examine how factors are registered, replaced, and recovered, because those operations can change who controls the account.
 
-Một người có quyền quản trị toàn bộ yếu tố MFA và toàn bộ đường khôi phục có thể có khả năng kiểm soát lớn hơn vẻ ngoài của một mô hình “hai người giữ hai phần”.
+A single person with administrative rights over all MFA factors and all recovery paths can wield more control than a superficial "two people holding two parts" model suggests.
 
-### 5.3. Dự phòng mà không tạo bản sao ngoài kiểm soát
+### 5.3. Redundancy Without Creating Uncontrolled Copies
 
-Phương án dự phòng cần có chủ sở hữu, vị trí lưu, quyền tiếp cận và lịch kiểm tra. Nếu dùng nhiều thiết bị hoặc yếu tố dự phòng được nền tảng hỗ trợ, cần biết chính xác thiết bị nào còn hợp lệ và ai có thể sử dụng.
+Backup plans need an owner, storage location, access controls, and testing schedule. If multiple devices or backup factors supported by the platform are used, you must know exactly which devices remain valid and who can use them.
 
-Tránh để bản dự phòng trở thành bản sao không được ghi nhận trong ngăn kéo cá nhân. Khi thay đổi người giữ, kiểm tra cả yếu tố dự phòng và các quyền quản lý kênh khôi phục.
+Avoid letting backups turn into unrecorded copies sitting in a personal desk drawer. When custodians change, review both backup factors and permissions over recovery channels.
 
-### 5.4. Credential lập trình cần được xét riêng
+### 5.4. Programmatic Credentials Must Be Evaluated Separately
 
-Mật khẩu console, access key và credential tạm thời là các đường truy cập khác nhau. Bật MFA cho đăng nhập không tự chứng minh mọi yêu cầu API đều đòi xác nhận tương tác bằng MFA.
+Console passwords, access keys, and temporary credentials are distinct access paths. Enabling MFA for sign-in does not automatically prove that every API request requires interactive MFA confirmation.
 
-Không đưa credential root vào pipeline, mã nguồn, ảnh container hoặc cấu hình ứng dụng. Nếu một quy trình tự động đang dùng quyền gốc, cần xác định hành động thực sự cần thiết và chuyển sang danh tính workload có phạm vi phù hợp khi có thể.
+Never place root credentials in pipelines, source code, container images, or application configurations. If an automated workflow is using root privilege, identify the actual actions required and migrate to a scoped workload identity whenever possible.
 
-Nếu có root access key lịch sử, cần kiểm kê phụ thuộc, lập kế hoạch loại bỏ, xác minh thu hồi và xử lý bản sao. Không chỉ xóa giá trị khỏi vault rồi kết luận key mất hiệu lực tại cloud.
+If historical root access keys exist, inventory dependencies, plan removal, verify revocation, and clean up copies. Do not simply delete the value from the vault and conclude the key is invalidated in the cloud.
 
-## 6. Bảo vệ email, điện thoại và quyền sở hữu
+## 6. Protecting Email, Phone, and Ownership
 
-Thông tin liên hệ của account không phải dữ liệu hành chính phụ. Nó có thể tham gia nhận cảnh báo, xác minh chủ sở hữu hoặc khôi phục.
+Account contact information is not minor administrative metadata. It can participate in receiving alerts, verifying ownership, or performing recovery.
 
-### 6.1. Dùng trách nhiệm của tổ chức
+### 6.1. Use Organizationally Managed Ownership
 
-Kênh liên hệ cần được tổ chức quản lý và duy trì khi nhân sự thay đổi. Nếu nhiều người cần xử lý thông báo, nên sử dụng quyền truy cập cá nhân có thể quy trách nhiệm thay vì chia sẻ một mật khẩu hộp thư.
+Contact channels must be managed by the organization and maintained across personnel changes. If multiple people need to handle notifications, use individually accountable access rather than sharing a single mailbox password.
 
-Bản ghi owner cần nêu ai chịu trách nhiệm đảm bảo kênh còn hoạt động. Một địa chỉ email tồn tại nhưng không có người theo dõi không bảo đảm khả năng phản ứng.
+The owner record must specify who is responsible for ensuring the channel remains operational. An email address that exists with no one monitoring it does not guarantee response capability.
 
-### 6.2. Kiểm tra quyền thay đổi kênh
+### 6.2. Audit Channel Modification Permissions
 
-Cần khảo sát:
+Investigate:
 
-- Ai có thể đọc email nhận được?
-- Ai có thể đổi luật chuyển tiếp?
-- Ai có thể khôi phục hộp thư?
-- Ai có thể cấp quyền đại diện cho hộp thư?
-- Ai kiểm soát số điện thoại hoặc dịch vụ liên quan?
-- Ai có thể sửa thông tin tài khoản tại nhà cung cấp cloud?
+- Who can read incoming email?
+- Who can change forwarding rules?
+- Who can recover the mailbox?
+- Who can grant delegate access to the mailbox?
+- Who controls the phone number or related service?
+- Who can update account details at the cloud provider?
 
-Nếu cùng một nhóm có thể đổi mọi kênh và tự phê duyệt sử dụng root, cần đánh giá lại phân tách trách nhiệm.
+If the same group can alter all channels and self-approve root usage, re-evaluate separation of duties.
 
-### 6.3. Tránh vòng phụ thuộc khi khẩn cấp
+### 6.3. Avoid Circular Dependencies in Emergencies
 
-Ví dụ, credential gốc được lưu trong một vault mà việc mở khóa chỉ thực hiện được qua đúng account cloud đang bị khóa. Khi sự cố xảy ra, credential vẫn tồn tại nhưng không thể tiếp cận.
+For example, root credentials are stored in a vault that can only be unlocked via the very cloud account that is locked out. When an incident occurs, the credential exists but cannot be reached.
 
-Cần vẽ mối phụ thuộc giữa cloud, vault, hệ thống danh tính, email và thiết bị xác thực. Phương án khẩn cấp phải tiếp cận được trong những tình huống đã chọn, đồng thời vẫn bảo vệ bí mật và bằng chứng.
+Map dependencies across the cloud, vault, identity system, email, and authentication devices. The emergency path must remain accessible in the chosen failure scenarios while still protecting secrets and evidence.
 
-Không giải quyết vòng phụ thuộc bằng cách gửi một bản mật khẩu cho nhiều người. Hãy thiết kế một đường dự phòng được kiểm soát và kiểm thử.
+Do not solve circular dependencies by emailing a copy of the password to multiple people. Design a controlled and tested fallback path.
 
-## 7. Quyền tối thiểu, JIT và giới hạn thực tế
+## 7. Least Privilege, JIT, and Practical Limits
 
-### 7.1. Công việc thông thường nên có đường phân quyền riêng
+### 7.1. Routine Work Should Have Separate Delegated Paths
 
-Đội vận hành cần danh tính cá nhân hoặc danh tính workload tương ứng với nhiệm vụ. Quyền quản trị có thể được cấp tạm thời theo nhu cầu, giới hạn môi trường và hành động.
+Operations teams need individual or workload identities matched to their tasks. Administrative permissions can be granted temporarily as needed, scoped by environment and action.
 
-Một lỗi triển khai không nên tự động dẫn tới việc dùng root. Trước hết cần xác định quyền nào thiếu, chính sách nào từ chối và công việc có thực sự cần quyền gốc hay không.
+A deployment error should not automatically lead to using root. First determine which permission is missing, which policy is denying it, and whether the task genuinely requires root privilege.
 
-### 7.2. Cửa sổ truy cập ngắn không làm root thành quyền hẹp
+### 7.2. A Short Access Window Does Not Make Root Narrow
 
-Nếu một người được lấy mật khẩu root trong mười phút, cửa sổ tiếp cận ngắn hơn nhưng quyền của lần đăng nhập đó không tự trở thành “chỉ được sửa một cấu hình”.
+If someone retrieves the root password for ten minutes, the access window is shorter, but the permissions of that sign-in do not automatically become "modify only one configuration."
 
-Phải phân biệt:
+You must distinguish:
 
-- **Giới hạn quy trình:** chỉ được yêu cầu và sử dụng trong một khoảng thời gian.
-- **Giới hạn kỹ thuật:** hệ thống đích chỉ cho phép một tập hành động hoặc tài nguyên.
-- **Phát hiện và xử lý:** quan sát, cảnh báo và phản ứng khi có sai lệch.
+- **Procedural limits:** only requested and used during a time window.
+- **Technical limits:** the target system permits only a specific set of actions or resources.
+- **Detection and response:** observation, alerting, and reaction upon deviation.
 
-Một quy trình chỉ có phê duyệt và ghi hình vẫn có thể cho phép người thực hiện gây hậu quả trước khi bị phát hiện. Nên giảm phạm vi kỹ thuật ở nơi nền tảng hỗ trợ.
+A workflow with only approval and session recording can still allow the operator to cause damage before being detected. Reduce technical scope wherever the platform supports it.
 
-### 7.3. Phiên đặc quyền tập trung có phạm vi riêng
+### 7.3. Centralized Privileged Sessions Have Their Own Scope
 
-Trong AWS, một số tác vụ trên member account có thể dùng phiên đặc quyền ngắn hạn với phạm vi tác vụ. Tài liệu nêu việc gọi **sts:AssumeRoot** cần danh tính IAM được cấp quyền trong management account hoặc delegated administrator; không gọi bằng root credential. Đây không phải cơ chế thay thế mọi tác vụ root tùy ý. [Thực hiện privileged task trên member account](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user-privileged-task.html).
+In AWS, certain tasks on member accounts can use short-term, task-scoped privileged sessions. Documentation states that calling **sts:AssumeRoot** requires an authorized IAM identity in the management account or a delegated administrator; it is not called with root credentials. This is not a general replacement for arbitrary root tasks. [Perform privileged tasks on member accounts](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user-privileged-task.html).
 
-Về thiết kế PAM, người phê duyệt vẫn cần biết account đích, loại tác vụ, đối tượng và giới hạn. “Phiên ngắn hạn” không tự động giải quyết phê duyệt, quy trách nhiệm hoặc xác minh kết quả.
+From a PAM design perspective, approvers still need to know the target account, task type, target object, and constraints. "Short-lived session" does not automatically solve approval, accountability, or outcome verification.
 
-## 8. Không coi quyền gốc là vượt mọi kiểm soát
+## 8. Do Not Treat Root as Bypassing All Controls
 
-Hai phát biểu cực đoan đều dễ dẫn đến thiết kế sai:
+Two extreme statements both easily lead to flawed designs:
 
-- “Root làm được mọi thứ nên không có biện pháp hạn chế nào.”
-- “Đã có chính sách tổ chức nên root ở đâu cũng bị hạn chế giống nhau.”
+- "Root can do everything, so no restrictions exist."
+- "We have organization policies, so root is restricted the same way everywhere."
 
-Với AWS Organizations, SCP không cấp quyền; nó giới hạn phạm vi quyền trong các member account, bao gồm root user của member account, với các ngoại lệ được tài liệu nêu. SCP không tác động đến management account theo cùng cách đó. [Tài liệu AWS về SCP](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html).
+In AWS Organizations, SCPs do not grant permissions; they limit the scope of permissions in member accounts, including the member account's root user, subject to documented exceptions. SCPs do not affect the management account in the same way. [AWS documentation on SCPs](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html).
 
-Hệ quả thiết kế là phải kiểm tra đúng loại account và đúng cơ chế. Không lấy kết quả thử trên member account để khẳng định account quản lý có cùng hàng rào.
+The design consequence is that you must verify the exact account type and exact mechanism. Do not take test results from a member account and assert that the management account has the same guardrails.
 
-Cũng không nên kỳ vọng quyền gốc tự khôi phục được mọi thứ. Dữ liệu đã bị hủy không có bản phục hồi, khóa mật mã không còn khả dụng hoặc hậu quả đã xảy ra bên ngoài có thể không đảo ngược được bằng việc đăng nhập root.
+Nor should you expect root privilege to automatically recover everything. Destroyed data without backups, unavailable cryptographic keys, or consequences that already occurred externally may be irreversible even with a root sign-in.
 
-## 9. Runbook cho một lần sử dụng quyền gốc
+## 9. Runbook for a Root Privilege Use
 
-### Bước 1: Chứng minh nhu cầu
+### Step 1: Justify the Need
 
-Yêu cầu cần ghi rõ hành động, account, môi trường, tài nguyên và lý do không dùng quyền được ủy quyền thông thường.
+The request must specify the action, account, environment, resource, and why normal delegated permissions cannot be used.
 
-Nếu viện dẫn “root-only”, phải đối chiếu tài liệu của nhà cung cấp và loại account hiện tại. Không giữ một danh sách tác vụ bất biến trong nhiều năm mà bỏ qua khả năng ủy quyền mới.
+If citing "root-only," verify against the provider's documentation and current account type. Do not keep an unchanging task list for years while ignoring newer delegation capabilities.
 
-### Bước 2: Chọn đường thực hiện
+### Step 2: Choose the Execution Path
 
-Xác định có thể dùng phiên đặc quyền tập trung có phạm vi hay phải đăng nhập trực tiếp. Chọn đường đáp ứng nhiệm vụ với ít quyền và ít credential tồn tại hơn khi điều kiện cho phép.
+Determine whether a task-scoped centralized privileged session can be used or if direct sign-in is required. Choose the path that accomplishes the task with fewer permissions and fewer standing credentials whenever conditions permit.
 
-Không khôi phục credential dài hạn chỉ vì người vận hành quen với đăng nhập console.
+Do not restore long-term credentials merely because an operator is used to console sign-in.
 
-### Bước 3: Phê duyệt kế hoạch cụ thể
+### Step 3: Approve a Concrete Plan
 
-Kế hoạch cần nêu:
+The plan should specify:
 
-- Account ID và tài nguyên đích.
-- Các thao tác dự kiến.
-- Người thực hiện và người xác minh.
-- Cửa sổ sử dụng.
-- Điều kiện dừng.
-- Tác động và phương án phục hồi.
-- Bằng chứng cần thu thập.
-- Credential hoặc khả năng truy cập cần được xử lý sau đó.
+- Target account ID and resources.
+- Planned operations.
+- Executor and verifier.
+- Usage window.
+- Stop conditions.
+- Impact and rollback plan.
+- Evidence to be collected.
+- Credentials or access capabilities to be remediated afterward.
 
-Người phê duyệt phải có thẩm quyền và tính độc lập phù hợp. Quyền sửa quy trình phê duyệt cũng cần được kiểm soát.
+Approvers must have appropriate authority and independence. Permissions to modify the approval workflow itself must also be controlled.
 
-### Bước 4: Chuẩn bị môi trường và bằng chứng
+### Step 4: Prepare the Environment and Evidence
 
-Dùng thiết bị, đường truy cập và công cụ đã được tổ chức chấp nhận. Kiểm tra nguồn audit, nơi lưu bằng chứng và người nhận cảnh báo.
+Use organization-approved devices, access paths, and tools. Verify audit sources, evidence storage, and alert recipients.
 
-Nếu có ghi hình phiên, tránh làm lộ mật khẩu, mã MFA, token hoặc dữ liệu nhạy cảm. Ghi hình không bảo đảm mọi lệnh API hoặc tác vụ nền đều được quan sát.
+If session recording is used, avoid exposing passwords, MFA codes, tokens, or sensitive data. Recording does not guarantee that all API calls or background tasks are observed.
 
-### Bước 5: Cấp và sử dụng truy cập
+### Step 5: Grant and Use Access
 
-Liên kết lần cấp với danh tính cá nhân. Xác nhận lại account đích trước thao tác. Thực hiện đúng phạm vi đã duyệt và dừng khi điều kiện thay đổi.
+Tie the grant to an individual identity. Reconfirm the target account before acting. Execute strictly within the approved scope and stop if conditions change.
 
-Không dùng khoảng truy cập này để làm thêm các công việc “tiện tay”, kể cả khi chúng có vẻ hữu ích.
+Do not use this access window to perform extra "while I'm here" tasks, even if they seem helpful.
 
-### Bước 6: Xác minh kết quả và đóng truy cập
+### Step 6: Verify Results and Close Access
 
-Kiểm tra kết quả tại hệ thống đích, thay đổi quyền, credential mới và trạng thái các tác vụ nền. Thực hiện đóng phiên, thu hồi hoặc xử lý credential theo cơ chế phù hợp.
+Check outcomes on the target system, permission changes, new credentials, and background task status. Close sessions, revoke, or rotate/remediate credentials via the appropriate mechanism.
 
-Hết hạn yêu cầu trong PAM không tự chứng minh phiên cloud hoặc mọi credential phát sinh đã mất hiệu lực. Cần biết khả năng thu hồi thực tế và xử lý phần còn tồn tại.
+Expiration of a PAM request does not prove that the cloud session or any generated credentials have been invalidated. You must know actual revocation behavior and handle whatever remains.
 
-### Bước 7: Đóng hồ sơ sau khi đủ bằng chứng
+### Step 7: Close the Record Only After Sufficient Evidence
 
-Người xác minh đối chiếu thao tác thực tế với kế hoạch. Nếu còn điểm chưa rõ, giữ trạng thái chưa hoàn tất, nêu owner và thời hạn xử lý.
+The verifier compares actual actions against the plan. If anything remains unclear, keep the record open with an assigned owner and resolution deadline.
 
-## 10. Giám sát và bằng chứng
+## 10. Monitoring and Evidence
 
-### 10.1. Những sự kiện cần theo dõi
+### 10.1. Events to Monitor
 
-Thiết kế giám sát nên quan tâm:
+Monitoring design should cover:
 
-- Đăng nhập và sử dụng quyền gốc.
-- Cấp phiên đặc quyền từ hệ thống quản lý tập trung.
-- Tạo, thay đổi hoặc xóa credential gốc.
-- Thay đổi yếu tố xác thực và kênh khôi phục.
-- Bật lại khả năng khôi phục đã bị đóng.
-- Sửa chính sách, người phê duyệt hoặc quyền quản lý tập trung.
-- Thay đổi nguồn audit và cấu hình bảo vệ log.
-- Hành động đặc quyền không khớp một yêu cầu đã duyệt.
+- Root sign-ins and root privilege usage.
+- Privileged session issuance from centralized management.
+- Creation, modification, or deletion of root credentials.
+- Changes to authentication factors and recovery channels.
+- Re-enabling recovery capabilities that had been disabled.
+- Modifications to policies, approvers, or centralized management permissions.
+- Changes to audit sources and log protection settings.
+- Privileged actions that do not match an approved request.
 
-AWS có mô hình giám sát root activity bằng CloudTrail kết hợp xử lý sự kiện và thông báo tập trung. Đây là một ví dụ triển khai, cần kiểm tra cấu hình và độ bao phủ trong môi trường thực. [Mô hình AWS giám sát root user activity](https://docs.aws.amazon.com/prescriptive-guidance/latest/patterns/monitor-iam-root-user-activity.html).
+AWS provides a pattern for monitoring root activity using CloudTrail combined with centralized event processing and notification. This is an implementation example; configuration and coverage must be verified in the real environment. [AWS pattern for monitoring root user activity](https://docs.aws.amazon.com/prescriptive-guidance/latest/patterns/monitor-iam-root-user-activity.html).
 
-### 10.2. Phải kiểm thử cả đường trực tiếp lẫn đường tập trung
+### 10.2. Test Both Direct and Centralized Paths
 
-Một bộ lọc chỉ nhận dạng đăng nhập root trực tiếp có thể chưa bao phủ cách cấp phiên đặc quyền tập trung. Cần dùng sự kiện thực tế trong môi trường kiểm thử để xác nhận loại danh tính, account nguồn, account đích và cách liên kết phiên với hành động.
+A filter that only recognizes direct root sign-in may not cover centralized privileged session issuance. Use real events in a test environment to confirm identity types, source accounts, target accounts, and how sessions correlate with actions.
 
-Không coi tên một trường hoặc một mẫu sự kiện là vĩnh viễn đúng cho mọi đường truy cập. Nội dung rule phải đi cùng phiên bản triển khai và kết quả kiểm thử.
+Do not assume a single field name or event pattern remains permanently valid across all access paths. Rule definitions must be accompanied by deployment versions and test results.
 
-### 10.3. Hồ sơ tối thiểu cho một lần sử dụng
+### 10.3. Minimum Record for a Root Usage Event
 
-| Giai đoạn | Bằng chứng cần liên kết |
+| Phase | Evidence to Correlate |
 |---|---|
-| Yêu cầu | Người yêu cầu, lý do, account và phạm vi |
-| Phê duyệt | Người duyệt, thẩm quyền, thời điểm và phiên bản kế hoạch |
-| Cấp truy cập | Danh tính cá nhân, đường truy cập, thời hạn và mã liên kết |
-| Thực thi | Phiên, hành động, tài nguyên và kết quả |
-| Xác minh | Người kiểm tra, kết quả cuối và sai lệch |
-| Kết thúc | Trạng thái credential, phiên và ngoại lệ còn mở |
+| Request | Requester, justification, account, and scope |
+| Approval | Approver, authority, timestamp, and plan version |
+| Access grant | Individual identity, access path, duration, and correlation ID |
+| Execution | Session, actions, resources, and outcomes |
+| Verification | Verifier, final outcome, and deviations |
+| Closure | Status of credentials, sessions, and open exceptions |
 
-Audit không cần chứa giá trị secret. Dùng định danh, metadata và tham chiếu bằng chứng được bảo vệ.
+Audit records do not need to contain secret values. Use identifiers, metadata, and protected evidence references.
 
-### 10.4. Bảo vệ đường giám sát khỏi cùng một điểm lỗi
+### 10.4. Protect Monitoring Paths Against a Single Point of Failure
 
-Nếu người sử dụng root có thể thay đổi cả dữ liệu nguồn lẫn toàn bộ bản sao bằng chứng, việc quy trách nhiệm bị suy yếu. Cần thiết kế quyền nơi nhận log, lưu giữ và cảnh báo với mức độc lập phù hợp.
+If the root operator can modify both source data and all copies of evidence, accountability is weakened. Log destination permissions, retention, and alerting must be designed with appropriate independence.
 
-Không tuyên bố “không thể sửa log” chỉ vì log đã gửi sang một nơi khác. Cần kiểm tra ai quản trị nơi nhận, ai sửa thời hạn lưu và điều gì xảy ra khi việc gửi log dừng.
+Do not claim logs are "immutable" solely because they were shipped elsewhere. Verify who administers the destination, who can change retention, and what happens if log delivery stops.
 
-## 11. Tình huống: account thành viên và đường đặc quyền tập trung
+## 11. Scenario: Member Account and Centralized Privileged Path
 
-Một tổ chức có nhiều account thành viên. Một account bị cấu hình sai chính sách tài nguyên, khiến đội vận hành không thể sửa theo đường quản trị thông thường.
+An organization has many member accounts. One account has a misconfigured resource policy that prevents the operations team from fixing it through normal administrative paths.
 
-### 11.1. Phản ứng dễ gây mở rộng đặc quyền
+### 11.1. A Reaction That Easily Expands Privilege
 
-Đội vận hành đề nghị khôi phục mật khẩu root, gửi mật khẩu cho người trực rồi giữ lại để dùng cho các sự cố sau.
+The operations team proposes resetting the root password, sending it to the on-call engineer, and keeping it for future incidents.
 
-Cách xử lý này có thể tạo thêm credential dài hạn, mở lại đường khôi phục và làm việc quy trách nhiệm khó hơn. Nó cũng có thể không cần thiết nếu tác vụ đã có đường đặc quyền tập trung phù hợp.
+This approach can create additional long-term credentials, reopen recovery paths, and weaken accountability. It may also be unnecessary if the task already has an appropriate centralized privileged path.
 
-### 11.2. Quy trình đánh giá phù hợp
+### 11.2. Appropriate Evaluation Process
 
-1. Xác nhận account đích là member account và kiểm tra cơ chế quản lý đang bật.
-2. Xác định nguyên nhân từ chối; không mặc định mọi lỗi quyền đều cần root.
-3. Kiểm tra tác vụ có nằm trong tập được nền tảng hỗ trợ qua phiên đặc quyền tập trung không.
-4. Lập kế hoạch cho đúng tài nguyên và hậu quả của việc gỡ cấu hình sai.
-5. Phê duyệt, cấp phiên qua danh tính cá nhân được cho phép.
-6. Thực hiện đúng tác vụ, sau đó khôi phục cấu hình mong muốn bằng đường quản trị thích hợp.
-7. Xác minh quyền truy cập và mức công khai của tài nguyên sau thay đổi.
-8. Đối chiếu audit và đóng khả năng truy cập theo thiết kế.
+1. Confirm the target account is a member account and check which management mechanisms are enabled.
+2. Identify the cause of the denial; do not assume every permission error requires root.
+3. Check whether the task is within the set supported by the platform via a centralized privileged session.
+4. Plan for the exact resource and the consequences of removing the misconfiguration.
+5. Approve and issue the session through an authorized individual identity.
+6. Perform only the required task, then restore the desired configuration via the appropriate administrative path.
+7. Verify access permissions and public exposure of the resource after the change.
+8. Reconcile audit logs and close access capabilities as designed.
 
-Đây là quy trình quyết định, không phải chỉ dẫn rằng mọi lỗi chính sách đều có thể sửa bằng cùng một tác vụ. Phải kiểm tra giới hạn của cơ chế và tài nguyên cụ thể.
+This is a decision process, not a claim that every policy error can be fixed with the same task. Limits of the specific mechanism and resource must be checked.
 
-### 11.3. Nếu buộc phải mở lại credential
+### 11.3. If Credentials Must Be Re-enabled
 
-Khi nhiệm vụ thực sự cần đăng nhập trực tiếp, việc khôi phục phải là một thay đổi có chủ sở hữu, phê duyệt và kế hoạch kết thúc.
+When the task genuinely requires direct sign-in, recovery must be an owned change with approval and a closure plan.
 
-Sau khi xong, kiểm tra xem trạng thái mong muốn là duy trì credential được bảo vệ hay quay lại mô hình không có credential trực tiếp. Không chỉ đóng ticket mà để lại một đường đăng nhập mới ngoài kiểm kê.
+Afterward, verify whether the desired end state is to maintain protected credentials or return to a model without direct credentials. Do not merely close the ticket and leave an uninventoried sign-in path behind.
 
-## 12. Mất khả năng truy cập và ứng phó sự cố
+## 12. Loss of Access and Incident Response
 
-### 12.1. Mất một yếu tố xác thực
+### 12.1. Losing One Authentication Factor
 
-Dùng phương án dự phòng được hỗ trợ và đã kiểm thử. Ghi nhận yếu tố bị mất, đánh giá khả năng bị sử dụng trái phép và xử lý yếu tố đó theo runbook.
+Use the supported and tested backup plan. Record the lost factor, assess potential unauthorized use, and remediate the factor per the runbook.
 
-Không bỏ qua MFA vô thời hạn vì một lần mất thiết bị. Cũng không xóa toàn bộ yếu tố còn hoạt động trước khi xác nhận đường thay thế.
+Do not disable MFA indefinitely due to a single lost device. Nor should you delete all active factors before verifying the replacement path.
 
-### 12.2. Mất hộp thư hoặc kênh liên hệ
+### 12.2. Losing the Mailbox or Contact Channel
 
-Kiểm tra quyền sở hữu, các thay đổi gần đây và quy trình hỗ trợ chính thức của nhà cung cấp. Người xử lý cần đi qua kênh được xác minh; thông tin về sự cố tài khoản là mục tiêu hấp dẫn cho social engineering.
+Verify ownership, recent changes, and the cloud provider's official support process. Responders must go through verified channels; information about account lockouts is an attractive target for social engineering.
 
-Một runbook chỉ ghi “gọi hỗ trợ” nhưng không có người chịu trách nhiệm, kênh liên hệ và điều kiện xác minh chưa đủ cho vận hành khẩn cấp.
+A runbook that only says "call support" without naming an accountable owner, contact channel, and verification prerequisites is insufficient for emergency operations.
 
-### 12.3. Nghi credential gốc bị lộ
+### 12.3. Suspected Root Credential Compromise
 
-Không giới hạn xử lý ở việc đổi mật khẩu. Cần đánh giá:
+Do not limit response to changing the password. Assess:
 
-- Đường nào đã bị lộ: mật khẩu, key, token, MFA hay kênh khôi phục?
-- Có phiên đang hoạt động hoặc credential khác đã được tạo không?
-- Có danh tính mới, quyền mới hoặc thay đổi trust không?
-- Có thay đổi audit, bảo vệ dữ liệu hoặc cấu hình tài khoản không?
-- Những tài nguyên và dữ liệu nào bị tác động?
-- Có tài khoản hoặc hệ thống liên quan bị xâm nhập không?
+- Which path was exposed: password, keys, tokens, MFA, or recovery channel?
+- Are there active sessions or other credentials already created?
+- Are there new identities, new permissions, or trust changes?
+- Were audit, data protection, or account settings altered?
+- Which resources and data were affected?
+- Were related accounts or systems compromised?
 
-Thực hiện thu hồi, cô lập và phục hồi theo khả năng nền tảng và kế hoạch ứng phó. Nếu chưa xác minh được truy cập tồn dư, báo cáo phải thể hiện điều đó.
+Perform revocation, containment, and recovery according to platform capabilities and the response plan. If residual access cannot yet be ruled out, the report must state that clearly.
 
-### 12.4. Thay đổi credential không xóa hậu quả đã xảy ra
+### 12.4. Rotating Credentials Does Not Erase Prior Impact
 
-Credential mới có thể ngăn một số cách xác thực tiếp theo, nhưng không tự khôi phục dữ liệu đã bị lấy, gỡ quyền đã cấp cho danh tính khác hoặc đảo ngược tác vụ đã hoàn tất.
+New credentials can block certain subsequent authentications, but do not automatically restore exfiltrated data, remove permissions granted to other identities, or undo completed operations.
 
-Phục hồi cần dựa trên trạng thái thực tế và bằng chứng, không chỉ dựa trên việc một bước đổi mật khẩu thành công.
+Recovery must be based on actual state and evidence, not merely on a password change step succeeding.
 
-## 13. Vòng đời và bàn giao
+## 13. Lifecycle and Handover
 
-### 13.1. Khi tạo account
+### 13.1. At Account Creation
 
-Gắn owner, kênh liên hệ, mô hình root access và giám sát ngay từ đầu. Công việc bootstrap phải có điểm kết thúc: hoàn tất đường truy cập quản trị thông thường rồi đóng những khả năng tạm thời không còn cần thiết.
+Assign owner, contact channels, root access model, and monitoring from the start. Bootstrap work must have a defined end: complete normal administrative access paths and then close temporary capabilities that are no longer needed.
 
-### 13.2. Khi thay nhân sự
+### 13.2. On Personnel Changes
 
-Rà soát quyền vault, quyền đọc hoặc quản trị hộp thư, người giữ thiết bị, quyền phê duyệt và quyền quản lý tập trung.
+Review vault permissions, mailbox read or admin rights, device custodians, approval rights, and centralized management permissions.
 
-Nếu người rời đi từng biết secret, đánh giá việc thay secret. Nếu họ chỉ mất quyền vault nhưng vẫn biết mật khẩu và còn một đường đăng nhập khác, kiểm soát chưa hoàn tất.
+If a departing person knew a secret, evaluate rotating that secret. If they only lost vault access while still knowing the password and another sign-in path remains, the control is incomplete.
 
-### 13.3. Khi chuyển loại account hoặc thay tổ chức quản lý
+### 13.3. When Changing Account Type or Management Organization
 
-Đánh giá lại hàng rào, delegated administration, khôi phục và audit. Một thay đổi trong quan hệ tổ chức có thể làm giả định cũ về đường quản lý tập trung không còn đúng.
+Re-evaluate guardrails, delegated administration, recovery, and auditing. A change in organizational relationship can invalidate old assumptions about centralized management paths.
 
-### 13.4. Khi ngừng sử dụng
+### 13.4. At Decommissioning
 
-Xác minh dữ liệu, nghĩa vụ lưu giữ, billing và quy trình đóng theo nhà cung cấp. Giữ bằng chứng cần thiết; không để credential của account đã bỏ quên tiếp tục nằm trong kho bí mật không có owner.
+Verify data, retention obligations, billing, and the provider's closure process. Retain required evidence; do not leave credentials for forgotten accounts sitting in a secrets store without an owner.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng root cho triển khai hằng ngày | Mở rộng tác động của lỗi và credential bị lộ | Dùng danh tính có phạm vi theo nhiệm vụ |
-| Chỉ đưa mật khẩu vào vault | Bỏ sót MFA, recovery và quyền quản lý vault | Kiểm kê toàn bộ đường kiểm soát |
-| Gắn root với email cá nhân | Mất quyền sở hữu khi nhân sự rời đi | Dùng kênh do tổ chức quản lý |
-| Một người kiểm soát mọi yếu tố và phê duyệt | Phân tách trách nhiệm chỉ mang tính hình thức | Đánh giá quyền thực tế và đường khôi phục |
-| Đặt root key trong pipeline | Credential mạnh được sao chép rộng | Chuyển sang danh tính workload thích hợp |
-| Xóa credential khỏi kho nhưng chưa thu hồi tại cloud | Bí mật cũ vẫn có thể dùng | Xác minh trạng thái tại hệ thống đích |
-| Coi checkout hết hạn là phiên cloud đã đóng | Có thể còn truy cập tồn dư | Kiểm tra và xử lý theo cơ chế phiên |
-| Áp dụng mô hình member account cho management account | Bỏ sót khác biệt quyền và hàng rào | Phân loại account trước khi thiết kế |
-| Xóa MFA đơn lẻ với lý do “centralize” | Có thể làm yếu đường đăng nhập vẫn tồn tại | Chỉ thay đổi theo toàn bộ workflow được hỗ trợ |
-| Chỉ cảnh báo đăng nhập trực tiếp | Bỏ sót đường đặc quyền khác | Kiểm thử từng mô hình truy cập |
-| Khôi phục root rồi giữ lại ngoài kế hoạch | Tạo đặc quyền thường trực mới | Định nghĩa trạng thái kết thúc và xác minh |
-| Không kiểm thử khẩn cấp | Credential có nhưng không thể lấy đúng lúc | Diễn tập phụ thuộc và đường dự phòng |
+| Using root for routine deployments | Expands blast radius of errors and credential leaks | Use task-scoped identities |
+| Putting only the password in a vault | Misses MFA, recovery, and vault admin permissions | Inventory all control paths |
+| Tying root to a personal email | Loss of ownership when staff depart | Use organizationally managed channels |
+| One person controls all factors and approvals | Separation of duties becomes purely nominal | Evaluate effective permissions and recovery paths |
+| Placing root keys in pipelines | Powerful credentials are widely copied | Migrate to appropriate workload identities |
+| Deleting credentials from vault without revoking in cloud | Old secrets may remain usable | Verify state on the target system |
+| Treating checkout expiration as cloud session closure | Residual access may persist | Inspect and handle per session mechanisms |
+| Applying member account model to management account | Misses privilege and guardrail differences | Classify account before designing |
+| Removing standalone MFA under a "centralize" rationale | May weaken a sign-in path that still exists | Change only across the full supported workflow |
+| Alerting only on direct sign-in | Misses other privileged paths | Test every access model |
+| Recovering root and leaving it active outside plan | Creates new standing privilege | Define end state and verify |
+| Never testing emergency access | Credentials exist but cannot be retrieved in time | Rehearse dependencies and fallback paths |
 
-## 15. Thực hành
+## 15. Practice
 
-### Bài tập 1: Vẽ đồ thị khôi phục
+### Exercise 1: Draw the Recovery Graph
 
-Một account có mật khẩu trong vault, MFA do đội bảo mật giữ và email trong hệ thống doanh nghiệp. Đội hạ tầng có thể quản trị vault lẫn hệ thống email.
+An account has its password in a vault, MFA held by the security team, and email in the corporate mail system. The infrastructure team can administer both the vault and the mail system.
 
-Hãy vẽ ai kiểm soát từng thành phần, ai có thể cấp lại quyền và một người có thể đi qua những đường nào để lấy quyền gốc. Chỉ ra ít nhất hai thay đổi giúp tăng phân tách trách nhiệm mà vẫn đáp ứng khẩn cấp.
+Map who controls each component, who can re-grant access, and which paths a single person could take to obtain root privilege. Identify at least two changes that improve separation of duties while still meeting emergency needs.
 
-### Bài tập 2: Phân loại account
+### Exercise 2: Classify Accounts
 
-Bạn có một account độc lập, một account quản lý tổ chức và mười account thành viên.
+You have one standalone account, one organization management account, and ten member accounts.
 
-Hãy lập bảng mô hình root access mong muốn cho từng loại. Ghi rõ điều kiện phải xác minh trước khi loại bỏ credential và bằng chứng cho thấy đường đặc quyền tập trung đã hoạt động.
+Create a table showing the desired root access model for each type. Specify the prerequisites that must be verified before removing credentials and the evidence proving that the centralized privileged path works.
 
-### Bài tập 3: Phân tích bằng chứng đóng truy cập
+### Exercise 3: Analyze Access-Closure Evidence
 
-Báo cáo ghi:
+A report states:
 
-> Yêu cầu đã hết hạn trong PAM. Người dùng đã đăng xuất khỏi trang vault. Đã đóng quyền root.
+> The request expired in PAM. The user signed out of the vault page. Root access has been closed.
 
-Hãy chỉ ra các kết luận chưa được chứng minh. Cần kiểm tra gì về phiên cloud, credential đã lộ cho người dùng, token và thay đổi quyền được tạo trong lần sử dụng?
+Identify the unproven conclusions. What must be checked regarding cloud sessions, credentials exposed to the user, tokens, and permission changes created during the usage?
 
-### Bài tập 4: Diễn tập mất hệ thống danh tính
+### Exercise 4: Rehearse Identity System Outage
 
-Giả sử hệ thống danh tính doanh nghiệp lỗi, đồng thời cần thực hiện một tác vụ thực sự đòi quyền đặc biệt.
+Suppose the corporate identity system fails at the same time a task genuinely requiring elevated privilege must be executed.
 
-Hãy xác định đường tiếp cận đã được phê duyệt, người xác minh, nơi lấy bằng chứng và điều kiện dừng. Phương án không được phụ thuộc vào cùng thành phần đang lỗi mà không có giải pháp dự phòng.
+Identify the approved fallback access path, verifier, evidence collection location, and stop conditions. The plan must not depend on the same failing component without a fallback.
 
-### Bài tập 5: Đánh giá cảnh báo
+### Exercise 5: Evaluate Alerting
 
-Thiết kế một ca kiểm thử cho truy cập trực tiếp và một ca cho phiên đặc quyền tập trung. Nêu bằng chứng cần dùng để xác nhận sự kiện đến nơi nhận, được liên kết đúng account và có người phản hồi.
+Design one test case for direct access and one for a centralized privileged session. Specify the evidence needed to confirm events reach the destination, correlate to the right account, and receive a human response.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Cloud root account cần được quản lý như một chuỗi quyền sở hữu, xác thực, khôi phục và thực thi. Bảo vệ mật khẩu chỉ giải quyết một phần của chuỗi đó.
+A cloud root account must be managed as a chain of ownership, authentication, recovery, and execution. Protecting the password addresses only one link in that chain.
 
-Mục tiêu PAM là giảm nhu cầu sử dụng quyền gốc, bảo vệ mọi đường còn tồn tại, cấp truy cập có mục đích và kiểm tra kết quả đến khi đóng quyền. Mô hình credential trực tiếp và mô hình quản lý tập trung cần những kiểm soát khác nhau; cả hai đều phải quy trách nhiệm được cho con người và có bằng chứng đáng tin cậy.
+The PAM goal is to reduce the need to use root privilege, protect every remaining path, grant purposeful access, and verify outcomes until access is closed. Direct-credential and centrally managed models require different controls; both must be attributable to humans and backed by reliable evidence.

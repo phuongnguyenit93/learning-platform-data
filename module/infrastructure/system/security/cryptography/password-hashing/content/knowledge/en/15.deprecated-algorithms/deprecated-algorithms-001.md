@@ -1,43 +1,43 @@
-# Lưu mật khẩu bằng MD5
+# Storing Passwords with MD5
 
-**MD5** (*Message Digest Algorithm 5*) là hàm băm tổng quát cũ, tạo ra kết quả dài **128 bit** (thường biểu diễn bằng **32 ký tự thập lục phân**). Một số hệ thống lâu đời từng lưu mật khẩu dưới dạng `MD5(password)` vì dễ lập trình và không phải giữ mật khẩu bản rõ. Tuy nhiên, **không được sử dụng MD5 để lưu mật khẩu cho hệ thống mới** và phải có kế hoạch loại bỏ các bản ghi MD5 còn tồn tại.
+**MD5** (*Message Digest Algorithm 5*) is an older general-purpose hash function that produces a **128-bit** output (commonly represented as **32 hexadecimal characters**). Some legacy systems used to store passwords as `MD5(password)` because it was easy to implement and avoided storing plaintext passwords. However, **MD5 must not be used to store passwords in new systems**, and a plan must be put in place to phase out any remaining MD5 records.
 
-Bài **“Lưu mật khẩu bằng MD5”** thuộc chương **Thuật toán lỗi thời** trong module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Trọng tâm là lý giải vì sao MD5 không đáp ứng mô hình bảo vệ mật khẩu trước **dò đoán ngoại tuyến**, vì sao thêm salt hoặc băm MD5 nhiều lần không phải cách sửa đạt chuẩn, và cách **xác minh tương thích có giới hạn để di trú** sang Argon2id hoặc password hashing chuyên dụng khác mà không làm mất tài khoản của người dùng.
+The lesson **"Storing Passwords with MD5"** belongs to the **Deprecated Algorithms** chapter in the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Its focus is on explaining why MD5 does not meet the password protection model against **offline guessing**, why adding a salt or hashing with MD5 multiple times is not a compliant fix, and how to perform **scoped compatibility verification for migration** to Argon2id or another dedicated password hashing function without locking users out of their accounts.
 
-> **Nguyên tắc:** Mật khẩu cần được lưu bằng hàm password hashing chuyên dụng có **salt ngẫu nhiên riêng**, **chi phí tính toán phù hợp** và **cơ chế nâng cấp hash**. MD5 không cung cấp cơ chế work factor/memory hardness dành cho bài toán này.
+> **Principle:** Passwords must be stored using a dedicated password hashing function with a **unique random salt**, an **appropriate computational cost**, and a **hash upgrade mechanism**. MD5 does not provide a work factor or memory-hardness mechanism designed for this problem.
 
-## 1. MD5 làm gì, và không làm gì?
+## 1. What Does MD5 Do, and What Does It Not Do?
 
-MD5 nhận một thông điệp có độ dài bất kỳ và trả về một **digest 128 bit** xác định. Với cùng byte đầu vào, nó luôn tạo cùng kết quả:
+MD5 takes an input message of arbitrary length and returns a deterministic **128-bit digest**. Given the same input bytes, it always produces the same output:
 
 ```text
-password bytes ── MD5 ──> digest 128 bit
-                                  │
-                                  └── thường được hiển thị dưới dạng 32 ký tự hex
+password bytes ── MD5 ──> 128-bit digest
+                                   │
+                                   └── typically displayed as 32 hex characters
 
 MD5("same-input") == MD5("same-input")
 ```
 
-MD5 là **hàm băm**, không phải thuật toán mã hóa:
+MD5 is a **hash function**, not an encryption algorithm:
 
-- **Băm** là phép tính một chiều theo mục đích thiết kế; không có khóa giải mã hay API giải mã digest về mật khẩu gốc.
-- **Mã hóa** là phép biến đổi có thể khôi phục dữ liệu bằng khóa phù hợp; được sử dụng khi hệ thống thực sự cần đọc lại bí mật.
-- **Password hashing** còn cần làm phép thử ứng viên **đắt đỏ** và tách biệt từng lần băm bằng salt; hàm băm tổng quát như MD5 không được thiết kế cho yêu cầu đó.
+- **Hashing** is a one-way computation by design; there is no decryption key or API to decrypt a digest back into the original password.
+- **Encryption** is a transformation that can recover data using the appropriate key; it is used when the system genuinely needs to read the secret back.
+- **Password hashing** also needs to make testing each candidate **expensive** and isolate each hash computation with a salt; a general-purpose hash function like MD5 is not designed for that requirement.
 
-Không được xem việc “không thể giải mã trực tiếp” như bằng chứng mật khẩu đã an toàn. Kẻ tấn công thường **không cần đảo ngược MD5 bằng công thức**: họ thử các mật khẩu có khả năng xuất hiện, tính MD5 và so sánh digest.
+"Cannot be directly decrypted" must not be treated as proof that a password is secure. Attackers generally **do not need to invert MD5 mathematically**: they try likely passwords, compute MD5, and compare digests.
 
-### 1.1. MD5 đã lỗi thời theo những nghĩa nào?
+### 1.1. In What Ways Is MD5 Deprecated?
 
-MD5 có hai vấn đề khác nhau, cần phân biệt khi giải thích:
+MD5 has two distinct issues that should be distinguished when explaining it:
 
-1. **Khả năng chống va chạm (*collision resistance*) của MD5 đã bị phá vỡ.** Có kỹ thuật xây dựng các thông điệp khác nhau cùng MD5 digest. Điều này khiến MD5 không thích hợp cho chữ ký số, chứng nhận và những trường hợp cần tính toàn vẹn chống đối thủ chủ động.
-2. **MD5 quá nhanh và không có tham số làm chậm phù hợp với password storage.** Với mật khẩu con người thường có entropy thấp, đối thủ có thể tính MD5 cho rất nhiều ứng viên trên phần cứng song song. **Đây là rủi ro trọng yếu** khi dùng MD5 lưu mật khẩu.
+1. **MD5's *collision resistance* is broken.** Techniques exist to construct different messages with the same MD5 digest. This makes MD5 unsuitable for digital signatures, certificates, and cases requiring integrity against an active adversary.
+2. **MD5 is too fast and lacks a tunable slowdown parameter suitable for password storage.** Because human-chosen passwords typically have low entropy, an adversary can compute MD5 for massive numbers of candidates on parallel hardware. **This is the primary risk** when using MD5 to store passwords.
 
-Đừng nhầm tấn công va chạm với việc “từ bất kỳ digest MD5 nào có thể tức thì tìm ra mật khẩu gốc”. Việc tìm **va chạm tùy ý** không đồng nghĩa tìm **tiền ảnh (*preimage*)** của digest cho trước; trong thực tế kẻ tấn công mật khẩu tận dụng **từ điển ứng viên, thói quen chọn mật khẩu và tốc độ băm**.
+Do not confuse collision attacks with "being able to instantly recover the original password from any MD5 digest." Finding an **arbitrary collision** is not the same as finding a **preimage** for a given digest; in practice, password attackers exploit **candidate dictionaries, password selection habits, and hashing speed**.
 
-## 2. Điều gì xảy ra khi database chứa MD5 bị lộ?
+## 2. What Happens When a Database Containing MD5 Is Leaked?
 
-Xét một hệ thống cũ có bảng xác thực:
+Consider a legacy system with an authentication table:
 
 ```text
 users
@@ -48,142 +48,142 @@ bob          MD5(password_bob)     md5-unsalted
 carol        MD5(password_carol)   md5-unsalted
 ```
 
-Nếu đối thủ lấy được bảng, họ có thể làm việc trên máy của mình:
+If an adversary obtains the table, they can work on their own machines:
 
 ```mermaid
 flowchart TD
-    A[Đánh cắp bảng hash MD5] --> B[Chọn mật khẩu ứng viên]
-    B --> C[Tính MD5 của ứng viên]
-    C --> D{Digest có trùng hash bị lộ?}
-    D -->|Có| E[Tìm được ứng viên phù hợp với bản ghi]
-    D -->|Không| F[Thử ứng viên kế tiếp]
+    A[Steal MD5 hash table] --> B[Select candidate password]
+    B --> C[Compute MD5 of candidate]
+    C --> D{Does digest match leaked hash?}
+    D -->|Yes| E[Found matching candidate for record]
+    D -->|No| F[Try next candidate]
     F --> C
 ```
 
-Quá trình này là **dò đoán ngoại tuyến (*offline guessing*)**. Nó không gửi request tới API đăng nhập, nên các cơ chế CAPTCHA, rate limiting, khóa tạm tài khoản và thông báo lỗi của website **không giới hạn tốc độ tính MD5 trên thiết bị của đối thủ**.
+This process is **offline guessing**. It sends no requests to the login API, so website controls such as CAPTCHA, rate limiting, temporary account lockouts, and error responses **do not limit how fast the adversary computes MD5 on their own hardware**.
 
-Kẻ tấn công có thể ưu tiên mật khẩu đã lộ từ các sự cố khác, mật khẩu phổ biến, biến thể thêm năm/ký tự hoặc các mẫu lựa chọn thường gặp. Một mật khẩu ngắn hoặc dễ đoán có thể bị tìm thấy rất sớm dù MD5 vẫn là hàm một chiều.
+Attackers can prioritize passwords leaked from other incidents, common passwords, variations with appended years/characters, or typical selection patterns. A short or predictable password can be found very early even though MD5 remains a one-way function.
 
-### 2.1. MD5 không salt làm rủi ro lớn hơn
+### 2.1. Unsalted MD5 Magnifies the Risk
 
-Với công thức `H = MD5(P)`:
+With the formula `H = MD5(P)`:
 
-- Hai người dùng đặt cùng mật khẩu sẽ có **cùng hash**. Đối thủ nhìn thấy nhóm tài khoản trùng hash mà chưa cần biết mật khẩu.
-- Một bảng hash/danh sách ứng viên **đã tính trước** có thể áp dụng cho nhiều người dùng, nhiều bản ghi và nhiều hệ thống sử dụng cùng công thức.
-- Khi tìm được một mật khẩu ứng viên khớp, đối thủ có thể xác định ngay các bản ghi khác có cùng hash.
+- Two users with the same password will have the **same hash**. An adversary can spot groups of accounts sharing a hash without knowing the password yet.
+- A single **precomputed** hash table or candidate list can be applied across many users, many records, and many systems using the same formula.
+- Once a matching candidate password is found, the adversary can immediately identify other records with the same hash.
 
-**Rainbow table** là một cấu trúc đánh đổi thời gian tính trước với dung lượng lưu cho một tập mật khẩu/thuật toán đã chọn. Nó không phải cơ chế “giải mã” MD5. Với hash không salt, rainbow table hoặc tập tra cứu tính trước có thể dùng lại ở nhiều mục tiêu. Tuy nhiên, nhiều cuộc tấn công hiện đại dùng dò từ điển và quy tắc biến đổi trực tiếp; **không cần rainbow table** mới tấn công được MD5.
+A **rainbow table** is a time-memory trade-off structure for a chosen set of passwords and algorithm. It is not a mechanism for "decrypting" MD5. For unsalted hashes, rainbow tables or precomputed lookup sets can be reused across many targets. However, many modern attacks run dictionary searches and mangling rules directly; **a rainbow table is not required** to attack MD5.
 
-### 2.2. Đầu ra 128 bit không có nghĩa mật khẩu mạnh 128 bit
+### 2.2. A 128-Bit Output Does Not Mean a 128-Bit Strong Password
 
-Một digest MD5 dài 128 bit, nhưng độ khó đoán của **mật khẩu** không tự động thành 128 bit. Mật khẩu `123456` vẫn nằm trong số những ứng viên thường được thử sớm. Độ dài digest và entropy mật khẩu là hai khái niệm khác nhau.
+An MD5 digest is 128 bits long, but the unpredictability of the **password** does not automatically become 128 bits. The password `123456` remains among the candidates tried earliest. Digest length and password entropy are two different concepts.
 
-Nếu ứng viên đến từ tập `D` có kích thước `|D|`, kiểm tra hết tập bằng MD5 không salt có thể cần khoảng `|D|` phép băm cho một công thức chung; điều đó không có nghĩa sẽ tìm thấy mật khẩu nếu nó nằm ngoài tập, hoặc rằng phải kiểm tra hết tập theo thứ tự cố định.
+If candidates come from a set `D` of size `|D|`, checking the entire set with unsalted MD5 may take roughly `|D|` hash computations for a single shared formula; that does not mean the password will be found if it lies outside the set, nor that the set must be checked in a fixed order.
 
-## 3. Có thể “cứu” MD5 bằng cách thêm salt không?
+## 3. Can MD5 Be "Saved" by Adding a Salt?
 
-**Không đủ.** Salt là một giá trị ngẫu nhiên được tạo riêng cho mỗi lần tạo hash, thường lưu ngay cùng hash. Ví dụ:
+**Not enough.** A salt is a random value generated uniquely for each hash creation, usually stored right alongside the hash. For example:
 
 ```text
 record_A: salt_A | MD5(salt_A || password_A)
 record_B: salt_B | MD5(salt_B || password_B)
 ```
 
-Nếu `salt_A` và `salt_B` khác nhau, hai tài khoản cùng mật khẩu thường cho kết quả khác nhau. Điều này giảm khả năng dùng chung bảng tính trước và làm khó việc nhận biết mật khẩu trùng.
+If `salt_A` and `salt_B` differ, two accounts with the same password generally yield different outputs. This reduces the effectiveness of shared precomputed tables and makes identifying duplicate passwords harder.
 
-Nhưng MD5 vẫn **rất nhanh**. Khi database bị đánh cắp, salt thường cũng bị lấy theo; đối thủ có thể tính `MD5(salt_A || candidate)` cho từng ứng viên nhắm vào bản ghi A. Như vậy salt cản **tái sử dụng tính toán giữa các bản ghi**, nhưng không làm **mỗi phép thử** đủ đắt.
+Yet MD5 is still **very fast**. When a database is stolen, the salt is usually stolen with it; the adversary can compute `MD5(salt_A || candidate)` for each candidate targeting record A. Thus, a salt prevents **reusing computations across records**, but it does not make **each individual guess** sufficiently expensive.
 
-| Cách lưu | Lợi ích thực sự | Vấn đề còn lại |
+| Storage Method | Real Benefit | Remaining Problem |
 | --- | --- | --- |
-| `MD5(password)` | Không lưu bản rõ trong cột hash | Quá nhanh, không salt, dễ dùng lại bảng đã tính |
-| `MD5(randomSalt || password)` | Cô lập hash theo salt, chống bảng tính trước dùng chung | Mỗi phép thử MD5 vẫn quá nhanh |
-| `MD5(globalSalt || password)` | Làm bảng không salt tính sẵn không khớp trực tiếp | Salt chung cho phép tạo bảng mới dùng chung; hash trùng nếu cùng mật khẩu |
-| `MD5(MD5(password))` | Thêm một số phép tính | Không có work factor được thiết kế/điều chỉnh, không memory-hard |
-| Lặp MD5 bằng vòng `for` tự viết | Có thể tăng CPU time trên một cấu hình | Thiếu tiêu chuẩn password KDF và review mật mã, dễ lỗi trong encoding, salt, số vòng |
-| **Argon2id/scrypt/bcrypt/PBKDF2 với salt riêng và chi phí phù hợp** | Có thiết kế và tham số chuyên dụng cho password hashing | Vẫn cần mật khẩu khó đoán, vận hành đúng và nâng cấp định kỳ |
+| `MD5(password)` | Does not store plaintext in the hash column | Too fast, no salt, easy to reuse precomputed tables |
+| `MD5(randomSalt || password)` | Isolates hashes per salt, defeats shared precomputed tables | Each MD5 guess is still far too fast |
+| `MD5(globalSalt || password)` | Prevents direct match against standard unsalted tables | A global salt still allows building a shared table; identical passwords yield identical hashes |
+| `MD5(MD5(password))` | Adds one extra computation | No designed/tunable work factor, not memory-hard |
+| Iterating MD5 in a custom `for` loop | May increase CPU time on a given setup | Lacks a standard password KDF design and cryptographic review; error-prone in encoding, salt, and round count |
+| **Argon2id/scrypt/bcrypt/PBKDF2 with unique salt and appropriate cost** | Purpose-built design and parameters for password hashing | Still requires hard-to-guess passwords, proper operations, and periodic upgrades |
 
-Một thuật toán lỗi thời không trở thành phù hợp chỉ vì ứng dụng tự nối salt, thêm pepper hoặc gọi nhiều vòng tùy ý.
+A deprecated algorithm does not become suitable merely because an application manually concatenates a salt, adds a pepper, or runs an arbitrary number of iterations.
 
-### 3.1. Phân biệt salt và pepper
+### 3.1. Distinguishing Salt and Pepper
 
-| Thuộc tính | Salt | Pepper |
+| Property | Salt | Pepper |
 | --- | --- | --- |
-| Có cần bí mật? | **Không** | **Có**, nếu sử dụng |
-| Phạm vi | Gần như duy nhất cho mỗi lần tạo hash | Tùy thiết kế, có thể dùng chung cho một nhóm tài khoản |
-| Mục tiêu | Cô lập các hash, chống bảng tính trước | Bổ sung bí mật ngoài database trong mô hình đe dọa phù hợp |
-| Nơi lưu | Cùng hash hoặc trong chuỗi định dạng chuẩn | Kho bí mật/thiết bị quản lý khóa tách khỏi database |
-| Có thay thế password hashing chuyên dụng? | **Không** | **Không** |
+| Must it be secret? | **No** | **Yes**, if used |
+| Scope | Practically unique per hash generation | Design-dependent; may be shared across a group of accounts |
+| Purpose | Isolate hashes, defeat precomputed tables | Add an off-database secret under an appropriate threat model |
+| Storage location | Alongside the hash or in a standard formatted string | Secret vault / key management system separate from the database |
+| Replaces dedicated password hashing? | **No** | **No** |
 
-Pepper có thể giảm một phần rủi ro khi **chỉ có database bị lộ**, nhưng kéo theo bài toán lưu trữ bí mật, xử lý khi mất, phân phối và xoay vòng. Không nên tự thêm một “chuỗi bí mật” rồi kết luận MD5 đã đạt yêu cầu.
+A pepper can reduce part of the risk when **only the database is leaked**, but it introduces secret storage, loss handling, distribution, and rotation challenges. Do not simply append a "secret string" and conclude that MD5 is now compliant.
 
-## 4. So sánh MD5 với các lựa chọn password hashing hiện đại
+## 4. Comparing MD5 with Modern Password Hashing Options
 
-| Thuật toán | Cơ chế chi phí chính | Salt | Mức phù hợp cho lưu mật khẩu |
+| Algorithm | Primary Cost Mechanism | Salt | Suitability for Password Storage |
 | --- | --- | --- | --- |
-| **MD5** | Hàm băm tổng quát, tính nhanh, không có work factor chuẩn cho password storage | Phải tự tổ chức nếu dùng | **Không phù hợp** |
-| **SHA-1/SHA-256 thuần** | Hàm băm tổng quát, cũng tính nhanh | Thêm salt không tạo ra password KDF | **Không phù hợp nếu dùng trực tiếp** |
-| **Argon2id** | Điều chỉnh `m` (RAM), `t` (lượt xử lý), `p` (song song); memory-hard | Thư viện cấp cao thường sinh và lưu salt | Thường là lựa chọn tốt cho hệ thống mới khi thư viện và môi trường đáp ứng |
-| **scrypt** | Điều chỉnh `N`, `r`, `p`; memory-hard | Salt ngẫu nhiên riêng | Lựa chọn phù hợp khi triển khai được đánh giá và tham số đúng |
-| **bcrypt** | `cost` tăng chi phí theo thang gần hàm mũ | Thường mã hóa salt và cost trong chuỗi hash | Hợp lệ trong môi trường phù hợp; chú ý giới hạn mật khẩu theo byte của nhiều triển khai |
-| **PBKDF2-HMAC** | Số vòng lặp PRF như HMAC-SHA-256 | Salt riêng, lưu PRF/số vòng | Có thể cần cho tương thích/tuân thủ; không memory-hard như Argon2id/scrypt |
+| **MD5** | General-purpose hash, fast computation, no standard work factor for password storage | Must be managed manually if used | **Unsuitable** |
+| **Raw SHA-1/SHA-256** | General-purpose hash, also fast | Adding a salt does not turn it into a password KDF | **Unsuitable if used directly** |
+| **Argon2id** | Tunable `m` (RAM), `t` (iterations), `p` (parallelism); memory-hard | High-level libraries typically generate and store salt | Usually the preferred choice for new systems when libraries and environment support it |
+| **scrypt** | Tunable `N`, `r`, `p`; memory-hard | Unique random salt | Suitable option when the implementation is vetted and parameters are properly set |
+| **bcrypt** | `cost` scales work factor nearly exponentially | Typically encodes salt and cost in the hash string | Valid in appropriate environments; watch the byte-length limit of many implementations |
+| **PBKDF2-HMAC** | Iteration count of a PRF such as HMAC-SHA-256 | Unique salt, stores PRF/iterations | May be needed for compatibility/compliance; not memory-hard like Argon2id/scrypt |
 
-Không có một số vòng lặp chung để so trực tiếp mọi thuật toán. Ví dụ `time_cost=3` của Argon2id **không tương đương** `cost=12` của bcrypt hay số vòng lặp PBKDF2. Chọn chi phí cần dựa trên hướng dẫn bảo mật **hiện hành**, mô hình tải và benchmark hạ tầng thực.
+There is no universal iteration count to directly compare across all algorithms. For instance, Argon2id `time_cost=3` is **not equivalent** to bcrypt `cost=12` or a given PBKDF2 iteration count. Choosing cost parameters should be based on **current** security guidance, load modeling, and real infrastructure benchmarks.
 
-### 4.1. Vì sao memory hardness quan trọng?
+### 4.1. Why Does Memory Hardness Matter?
 
-Một phép thử MD5 chỉ cần lượng trạng thái nhỏ, phù hợp cho việc tính nhiều ứng viên song song. **Argon2id** và **scrypt** được thiết kế để yêu cầu vùng nhớ làm việc đáng kể và truy cập bộ nhớ theo cấu trúc thuật toán. Muốn chạy hàng loạt phép thử, đối thủ phải tính đến dung lượng/băng thông bộ nhớ, số thiết bị và chi phí phần cứng, thay vì chỉ nhân số lõi tính toán.
+A single MD5 guess requires only a tiny amount of state, making it ideal for evaluating many candidates in parallel. **Argon2id** and **scrypt** are designed to require a substantial working memory region and structured memory accesses. To run massive numbers of guesses, an adversary must contend with memory capacity/bandwidth, device count, and hardware cost, rather than simply multiplying compute cores.
 
-Memory-hard **không có nghĩa** không thể chạy bằng GPU hoặc ASIC. Nó làm thay đổi đánh đổi chi phí trong các mô hình phần cứng. Bất kể thuật toán, mật khẩu yếu vẫn có thể bị thử thành công với số lượng ứng viên nhỏ.
+Memory-hard **does not mean** it cannot run on GPUs or ASICs. It shifts the cost trade-offs in hardware models. Regardless of the algorithm, weak passwords can still be guessed with a small number of candidates.
 
-## 5. Làm sao biết hệ thống cũ đang lưu MD5?
+## 5. How to Identify Whether a Legacy System Stores MD5
 
-Trong hệ thống cũ, bạn có thể gặp một cột tên `password`, `passwd_hash`, `password_digest` hoặc các hàm `md5()` trong code. Tuy nhiên, **một chuỗi 32 ký tự hex không đủ để kết luận chắc chắn là MD5**. Những ứng dụng khác cũng có thể dùng định dạng 32 hex cho mục đích khác hoặc đã cắt ngắn digest của thuật toán khác.
+In a legacy system, you might find a column named `password`, `passwd_hash`, `password_digest`, or `md5()` calls in code. However, **a 32-character hex string is not enough to conclude with certainty that it is MD5**. Other applications may also use a 32-hex format for different purposes or have truncated the digest of another algorithm.
 
-Quy trình kiểm kê phù hợp:
+An appropriate inventory workflow:
 
-1. **Xác định luồng tạo hash cũ** từ phiên bản ứng dụng, cấu hình hoặc mô tả dữ liệu có căn cứ. Phân biệt MD5 không salt, MD5 có salt theo quy tắc cụ thể, MD5 nhiều vòng và các định dạng cũ khác.
-2. **Xác định encoding và chuẩn hóa mật khẩu** lúc tạo: UTF-8 hay bảng mã khác, có tự cắt khoảng trắng, có xử lý Unicode hay không, mã hóa digest dạng hex chữ thường/chữ hoa hay byte nhị phân.
-3. **Xác định nơi lưu salt và tham số** nếu có: cột riêng, chuỗi prefix hoặc metadata khác; không giả định salt là chuỗi có thể đọc hay đặt ở đầu/cạnh password theo thứ tự tùy ý.
-4. **Đánh giá phạm vi dữ liệu và quyền truy cập:** môi trường nào còn dùng MD5, hash nằm trong bản sao lưu/log nào, có nguy cơ DB từng bị lộ hay không.
-5. **Bổ sung metadata phiên bản định dạng rõ ràng** cho quá trình di trú: `md5-unsalted-v1`, `argon2id` hoặc định danh tương ứng với thuật toán được phép, tránh phỏng đoán thuật toán từ độ dài chuỗi.
+1. **Identify the legacy hash creation flow** from application versions, configuration, or authoritative data specifications. Distinguish unsalted MD5, MD5 with a specific salting rule, iterated MD5, and other legacy formats.
+2. **Identify password encoding and normalization** at creation time: UTF-8 or another character encoding, whether whitespace is trimmed, whether Unicode normalization is applied, and whether the digest is stored as lowercase/uppercase hex or raw binary bytes.
+3. **Identify where the salt and parameters are stored** if present: a separate column, a prefix string, or other metadata; do not assume the salt is human-readable or placed before/after the password in an arbitrary order.
+4. **Assess data scope and access:** which environments still use MD5, which backups/logs contain hashes, and whether the DB may have been exposed in the past.
+5. **Add explicit format version metadata** for migration: `md5-unsalted-v1`, `argon2id`, or an identifier corresponding to an approved algorithm, avoiding algorithm guessing from string length.
 
-Không nên “thử mọi công thức có thể” cho từng mật khẩu đầu vào rồi âm thầm chọn cách đầu tiên khớp. Logic như vậy khó kiểm soát, kéo dài tuổi thọ các cơ chế yếu và có thể tạo lỗi xác thực. Nếu chưa biết format cũ một cách đáng tin cậy, cần xác minh thiết kế hệ thống hoặc dùng **quy trình đặt lại mật khẩu**.
+Do not "try every possible formula" on each input password and silently pick the first one that matches. Such logic is hard to govern, prolongs the life of weak mechanisms, and can introduce authentication bugs. If the legacy format is not reliably known, verify the system design or use a **password reset flow**.
 
-## 6. Di trú khỏi MD5 mà không làm mất tài khoản
+## 6. Migrating Away from MD5 Without Losing Accounts
 
-Hệ thống **không thể khôi phục mật khẩu gốc từ hash để tự động tạo Argon2id đúng nghĩa**. Kỹ thuật thường dùng là **rehash khi đăng nhập thành công**: người dùng nhập mật khẩu; hệ thống xác minh bản ghi cũ trong thời gian chuyển đổi; nếu đúng, dùng chính mật khẩu vừa nhập để tạo hash mới an toàn.
+A system **cannot recover the original password from a hash to automatically generate a true Argon2id hash**. The standard technique is **rehash on successful login**: the user enters their password; the system verifies the legacy record during a transition period; if valid, it uses the just-entered password to generate a new secure hash.
 
-### 6.1. Luồng di trú khuyến nghị
+### 6.1. Recommended Migration Flow
 
 ```mermaid
 flowchart TD
-    A[Nhận thông tin đăng nhập] --> B[Rate limit, kiểm tra đầu vào, tra tài khoản]
-    B --> C{Định dạng hash đã được phép?}
-    C -->|Argon2id| D[Verify theo salt và tham số trong hash]
-    C -->|Legacy MD5 đã xác nhận| E[Xác minh bằng bộ kiểm tra tương thích có giới hạn]
-    C -->|Khác hoặc không rõ| F[Không xác thực; đưa vào quy trình khôi phục]
-    E --> G{Mật khẩu đúng?}
+    A[Receive login credentials] --> B[Rate limit, validate input, look up account]
+    B --> C{Is hash format allowed?}
+    C -->|Argon2id| D[Verify using stored salt and parameters]
+    C -->|Confirmed legacy MD5| E[Verify with scoped compatibility checker]
+    C -->|Other or unknown| F[Do not authenticate; route to recovery flow]
+    E --> G{Password correct?}
     D --> G
-    G -->|Không| H[Phản hồi thất bại chung]
-    G -->|Có| I{Hash cũ hoặc chi phí lỗi thời?}
-    I -->|Có| J[Argon2id hash mật khẩu vừa nhập với salt mới]
-    J --> K[Cập nhật DB có điều kiện]
-    K --> L[Kiểm tra MFA/trạng thái và cấp phiên]
-    I -->|Không| L
+    G -->|No| H[Generic failure response]
+    G -->|Yes| I{Legacy hash or outdated cost?}
+    I -->|Yes| J[Argon2id-hash the submitted password with a new salt]
+    J --> K[Conditional DB update]
+    K --> L[Check MFA/status and issue session]
+    I -->|No| L
 ```
 
-Những yêu cầu bắt buộc:
+Mandatory requirements:
 
-- **Chỉ chấp nhận những định dạng legacy đã được xác nhận.** Nếu MD5 có salt hoặc công thức nhiều vòng, phải dùng đúng cách tạo cũ để xác minh; không giả định mọi bản ghi 32 hex là `MD5(password)`.
-- **Chỉ rehash sau xác minh thành công.** Không bao giờ lấy mật khẩu sai hoặc chuỗi digest cũ làm đầu vào “mật khẩu” để tạo hash mới.
-- **Sinh salt mới khi tạo hash mới.** Dùng API của thư viện Argon2id hoặc thuật toán được duyệt; lưu toàn bộ chuỗi tự mô tả gồm thuật toán, tham số, salt, hash.
-- **Cập nhật DB có điều kiện.** Một yêu cầu rehash chậm không được ghi đè hash của lần đổi mật khẩu xảy ra đồng thời.
-- **Không duy trì MD5 mãi mãi.** Có thời hạn ngừng xác minh legacy, cách xử lý tài khoản không quay lại và luồng đặt lại mật khẩu an toàn.
-- **Nếu đã có sự cố lộ hash**, đánh giá nhu cầu bắt buộc reset và biện pháp ứng phó khác: việc rehash database hiện tại **không thu hồi được bản MD5 đã bị đánh cắp**.
+- **Accept only confirmed legacy formats.** If MD5 used a salt or a multi-round formula, you must verify using that exact legacy construction; do not assume every 32-hex record is `MD5(password)`.
+- **Only rehash after successful verification.** Never pass a wrong password or an old digest string as the "password" input to compute a new hash.
+- **Generate a fresh salt when creating the new hash.** Use the Argon2id library API or an approved algorithm; store the full self-describing string including algorithm, parameters, salt, and hash.
+- **Update the DB conditionally.** A slow rehash request must not overwrite the hash of a concurrent password change.
+- **Do not keep MD5 forever.** Set a sunset deadline for legacy verification, handle inactive accounts, and provide a secure password reset flow.
+- **If hashes have been exposed in an incident**, evaluate the need for mandatory resets and other incident response measures: rehashing the current database **does not revoke MD5 copies that were already stolen**.
 
-### 6.2. Ví dụ Python: bộ xác minh MD5 cũ chỉ dành cho di trú
+### 6.2. Python Example: Scoped Legacy MD5 Verifier Only for Migration
 
-Đoạn code minh họa **duy nhất** cho định dạng **`md5-unsalted-v1`**, trong đó lịch sử hệ thống đã được xác nhận dùng `MD5(password.encode("utf-8"))` rồi lưu digest **32 hex**. Nó **không** xử lý các công thức MD5 khác và **không được dùng để tạo mật khẩu mới**.
+The snippet below illustrates **exclusively** the **`md5-unsalted-v1`** format, where system history has been confirmed to use `MD5(password.encode("utf-8"))` and store a **32-hex** digest. It **does not** handle other MD5 formulas and **must not be used to create new passwords**.
 
 ```python
 import hashlib
@@ -198,28 +198,28 @@ def verify_legacy_md5_only(
     password: str, stored_hex: str
 ) -> bool:
     """
-    CHỈ dùng để đọc bản ghi MD5 cũ đã biết chính xác format.
-    Không sử dụng MD5 để tạo mới hoặc thay thế hash an toàn.
+    ONLY for reading legacy MD5 records with an exact known format.
+    Do not use MD5 to create new hashes or replace secure hashes.
     """
     if not isinstance(stored_hex, str):
         return False
     if LEGACY_MD5_HEX.fullmatch(stored_hex) is None:
         return False
 
-    # Quy tắc encode phải là quy tắc đã được xác minh của hệ thống cũ.
+    # The encoding rule must match the verified legacy system behavior.
     candidate_hex = hashlib.md5(
         password.encode("utf-8")
     ).hexdigest()
     return hmac.compare_digest(candidate_hex, stored_hex.lower())
 ```
 
-**Vì sao cần `hmac.compare_digest`?** Khi so sánh digest đã chuẩn hóa độ dài và định dạng, API so sánh chuyên dụng hạn chế rủi ro sai khác thời gian so với cách so sánh tự viết. Nó **không làm MD5 khó crack hơn**. Việc so sánh MD5 vẫn chỉ tồn tại để xác minh bản ghi cũ, sau đó phải tạo hash mới.
+**Why is `hmac.compare_digest` needed?** When comparing digests normalized for length and format, a dedicated comparison API reduces timing-difference risks compared to naive comparisons. It **does not make MD5 harder to crack**. MD5 comparison still exists solely to verify legacy records, after which a new hash must be generated.
 
-Trong môi trường kiểm soát tuân thủ mật mã, việc dùng MD5 có thể bị giới hạn hoặc cấm kể cả cho xác minh legacy; cần chính sách tổ chức và lộ trình reset thích hợp. Không tìm cách âm thầm vượt qua kiểm soát của runtime nếu thư viện từ chối MD5.
+In compliance-regulated cryptographic environments, using MD5 may be restricted or prohibited even for legacy verification; organizational policy and an appropriate reset roadmap are required. Do not attempt to silently bypass runtime controls if the library rejects MD5.
 
-### 6.3. Ví dụ Python: xác minh đúng định dạng và chuẩn bị rehash Argon2id
+### 6.3. Python Example: Format-Aware Verification and Preparing Argon2id Rehash
 
-Ví dụ tiếp theo dùng gói `argon2-cffi`; có thể cài trong môi trường học tập bằng `python -m pip install argon2-cffi`. Các tham số chỉ **minh họa**, chưa phải khuyến nghị cố định cho production.
+The next example uses the `argon2-cffi` package; in a learning environment it can be installed with `python -m pip install argon2-cffi`. The parameters are **illustrative only** and are not fixed production recommendations.
 
 ```python
 from argon2 import PasswordHasher
@@ -242,8 +242,8 @@ def verify_and_plan_upgrade(
     stored_hash: str,
 ) -> tuple[bool, str | None]:
     """
-    Trả (đã xác minh, hash thay thế nếu cần).
-    Không tự ghi DB và không tự cấp phiên.
+    Returns (verified, replacement_hash_if_needed).
+    Does not write to DB or issue sessions itself.
     """
     if scheme == "argon2id":
         try:
@@ -258,20 +258,20 @@ def verify_and_plan_upgrade(
     if scheme == "md5-unsalted-v1":
         if not verify_legacy_md5_only(password, stored_hash):
             return False, None
-        # Chỉ ở đây mới tạo hash mới từ mật khẩu VỪA NHẬP ĐÚNG.
+        # Only here create a new hash from the JUST-VERIFIED password.
         return True, current_hasher.hash(password)
 
-    # Không đoán thuật toán theo chiều dài của stored_hash.
+    # Do not guess the algorithm from the length of stored_hash.
     return False, None
 ```
 
-Ở production, cần thêm phân quyền, quản lý ngoại lệ tài nguyên, giới hạn độ dài đầu vào, chính sách Unicode nhất quán và giới hạn tham số Argon2 của hash được đọc. Nếu database chứa hash có tham số chi phí giả tạo quá lớn, việc gọi `verify` không có giới hạn có thể gây cạn RAM; phải bảo vệ tính toàn vẹn dữ liệu và chỉ cho phép các định dạng/chính sách đã phê duyệt.
+In production, you must also add authorization, resource exception handling, input length limits, consistent Unicode policy, and bounds on Argon2 parameters read from stored hashes. If the database contains a hash with forged excessive cost parameters, calling `verify` without bounds can exhaust RAM; data integrity must be protected and only approved formats/policies allowed.
 
-**Hàm này chưa phải endpoint đăng nhập đầy đủ.** Một lần xác minh đúng chưa đủ để cấp session nếu tài khoản bị vô hiệu, cần MFA hoặc đang chịu kiểm soát rủi ro. Ngược lại, lỗi định dạng/hash hỏng cần được giám sát nội bộ bằng **mã sự kiện không chứa bí mật**, còn phản hồi công khai nên đủ chung để tránh lộ sự tồn tại của tài khoản.
+**This function is not a complete login endpoint.** A single successful verification is not enough to issue a session if the account is disabled, requires MFA, or is under risk controls. Conversely, format errors or corrupted hashes should be monitored internally using **non-secret event codes**, while public responses should remain generic enough to avoid leaking account existence.
 
-### 6.4. Ghi hash mới bằng cập nhật có điều kiện
+### 6.4. Writing the New Hash with Conditional Updates
 
-Hệ thống cần bảo đảm một yêu cầu đăng nhập không làm mất lần đổi mật khẩu mới. Ví dụ pseudocode:
+The system must ensure a login request cannot clobber a newer password change. Pseudocode example:
 
 ```text
 record = database.find_account_by_login(login)
@@ -298,127 +298,127 @@ else:
         apply_account_policy_and_mfa_before_issuing_session()
 ```
 
-`update_password_if_unchanged` tương đương cập nhật **compare-and-swap**: chỉ ghi khi cả `hash_scheme` và `password_hash` vẫn đúng như lúc đọc. Nếu một thao tác khác đã đổi mật khẩu, không được ghi đè kết quả của thao tác mới. Đối với lỗi ghi DB, cần cơ chế xử lý rõ ràng và giám sát, không im lặng giả vờ đã di trú.
+`update_password_if_unchanged` corresponds to a **compare-and-swap** update: write only if both `hash_scheme` and `password_hash` still match what was read. If another operation has already changed the password, do not overwrite the result of the newer operation. DB write failures require explicit handling and monitoring rather than silently pretending migration succeeded.
 
-### 6.5. Trường hợp không thể di trú bằng login
+### 6.5. Cases Where Login-Time Migration Is Not Possible
 
-Không phải mọi người dùng đều đăng nhập đủ sớm để được rehash. Với những bản ghi MD5 cũ chưa chuyển đổi, có thể áp dụng **đặt lại mật khẩu** với kênh xác thực và token ngắn hạn phù hợp. Quy trình reset không được gửi lại mật khẩu cũ, vì hệ thống không nên có dữ liệu để khôi phục nó.
+Not every user logs in soon enough to be rehashed. For legacy MD5 records that have not been converted, a **password reset** via verified channels and short-lived tokens can be used. The reset process must not send back the old password, since the system should not have the data to recover it.
 
-Nếu cơ sở dữ liệu MD5 đã từng bị lộ, cần cân nhắc **bắt buộc reset**, thu hồi phiên/tokens liên quan tùy sự cố, đánh giá mật khẩu dùng lại và thông báo phù hợp. Đợi người dùng đăng nhập để rehash là chưa đủ: đối thủ có thể đã có bản sao MD5 và tiếp tục dò từ đó.
+If an MD5 database has ever been leaked, consider **mandatory resets**, revoking relevant sessions/tokens depending on the incident, assessing password reuse, and issuing appropriate notifications. Waiting for users to log in to rehash is not enough: an adversary may already hold an MD5 copy and continue guessing against it.
 
-## 7. Vì sao không “bọc” MD5 bằng Argon2id để di trú nhanh?
+## 7. Why Not "Wrap" MD5 in Argon2id for a Quick Migration?
 
-Một ý tưởng thường gặp là không có mật khẩu gốc thì lấy chuỗi MD5 đã lưu làm đầu vào cho Argon2id:
+A common idea when lacking original passwords is to feed the stored MD5 string into Argon2id:
 
 ```text
 old = MD5(password)
 new = Argon2id(old, newSalt, params)
 ```
 
-Cách làm này **không tương đương** với `Argon2id(password, newSalt, params)`. Nếu hash MD5 cũ từng bị lộ hoặc còn tồn tại trong backup, kẻ tấn công có thể tận dụng bản đó; công thức mới cũng đòi một quy trình xác minh lồng nhiều tầng và có thêm độ phức tạp khi di trú.
+This approach is **not equivalent** to `Argon2id(password, newSalt, params)`. If the old MD5 hash was ever leaked or still exists in backups, an attacker can exploit that copy; the new formula also forces a multi-layered verification path and adds migration complexity.
 
-Trong một số thiết kế đặc thù, có thể có những phương án nâng cấp nhiều tầng tạm thời được nghiên cứu riêng, nhưng **không nên quảng bá chúng là thay thế tương đương cho rehash từ mật khẩu đúng**. Đối với hệ thống ứng dụng phổ thông, hướng dễ kiểm toán là: xác minh legacy đã được phê duyệt, **rehash từ mật khẩu vừa nhập**, sau đó ngừng hỗ trợ định dạng cũ và reset cho tài khoản còn lại.
+In certain specialized designs, temporary multi-layered upgrade approaches may be studied on a case-by-case basis, but **they should not be promoted as an equivalent substitute for rehashing from the verified password**. For typical applications, the auditable path is: verify an approved legacy format, **rehash from the submitted password**, then sunset the legacy format and reset remaining accounts.
 
-**Tuyệt đối không** sửa tên thuật toán hoặc cost trong metadata rồi giữ nguyên digest MD5; kết quả không phải hash của thuật toán mới và sẽ khiến hệ thống xác minh sai hoặc tạo lỗ hổng.
+**Never** alter the algorithm name or cost in metadata while keeping the MD5 digest unchanged; the result is not a hash of the new algorithm and will cause verification failures or vulnerabilities.
 
-## 8. Bảo vệ luồng đăng nhập trong giai đoạn di trú
+## 8. Protecting the Login Flow During Migration
 
-Di trú là thời điểm dễ phát sinh lỗi xác thực và tình huống đặc biệt. Một thiết kế tốt cần xét đầy đủ:
+Migration is a period prone to authentication bugs and edge cases. A sound design must address all of these areas:
 
-| Khu vực | Kiểm soát cần có | Vì sao đặc biệt quan trọng với MD5 legacy? |
+| Area | Required Control | Why Especially Important for Legacy MD5? |
 | --- | --- | --- |
-| **Rate limiting** | Giới hạn theo nhiều tín hiệu như tài khoản, nguồn truy cập, thiết bị, hành vi; giám sát login lỗi | Giảm dò đoán **trực tuyến** trên nhánh tương thích |
-| **MFA/passkey** | Bảo vệ phiên đăng nhập khi mật khẩu có nguy cơ đã bị biết | MD5 cũ có thể đã bị dò từ bản sao lưu lộ trước đây |
-| **Thông báo lỗi** | Dùng phản hồi đủ chung; không tiết lộ “tài khoản MD5”, tài khoản tồn tại hay không | Tránh giúp đối thủ phân loại mục tiêu |
-| **Logging** | Không ghi mật khẩu, request body, hash, pepper, token; chỉ ghi chỉ số/sự kiện an toàn | Debug di trú có thể vô tình đưa bí mật vào log |
-| **Encoding** | Giữ đúng cách diễn giải mật khẩu của bản ghi cũ khi xác minh; quy định UTF-8/Unicode cho hash mới | Sai encoding hoặc normalize tùy tiện có thể khiến người dùng mất quyền đăng nhập |
-| **Giới hạn tài nguyên** | Giới hạn số phép Argon2id chạy đồng thời, kiểm soát RAM/CPU và hàng đợi | Nhánh rehash có thể tốn thêm chi phí sau verify MD5 |
-| **Cập nhật nguyên tử** | Compare-and-swap, lưu đúng thuật toán và hash cùng giao dịch | Tránh mất mật khẩu mới khi nhiều luồng ghi đồng thời |
-| **Giám sát rollout** | Đo tỷ lệ MD5 còn lại, tỉ lệ login/reset lỗi, độ trễ, RAM | Phát hiện sự cố chuyển đổi và mốc cần đóng nhánh legacy |
+| **Rate limiting** | Limit across multiple signals such as account, traffic source, device, and behavior; monitor failed logins | Reduces **online** guessing on the compatibility branch |
+| **MFA/passkey** | Protect login sessions when passwords may already be compromised | Legacy MD5 hashes may already have been cracked from a prior backup leak |
+| **Error messages** | Return generic responses; do not reveal "MD5 account" or whether an account exists | Prevents helping adversaries classify targets |
+| **Logging** | Never log passwords, request bodies, hashes, peppers, or tokens; log only safe metrics/events | Migration debugging can accidentally leak secrets into logs |
+| **Encoding** | Preserve the exact legacy password interpretation during verify; enforce UTF-8/Unicode policy for new hashes | Wrong encoding or arbitrary normalization can lock users out |
+| **Resource limits** | Cap concurrent Argon2id operations, control RAM/CPU and queues | The rehash branch incurs extra cost after MD5 verification |
+| **Atomic updates** | Compare-and-swap, saving the matching algorithm and hash in one transaction | Prevents losing a new password during concurrent writes |
+| **Rollout monitoring** | Track remaining MD5 percentage, login/reset error rates, latency, and RAM | Detects conversion issues and signals when to close the legacy branch |
 
-Sử dụng Argon2id với bộ nhớ làm việc lớn cần benchmark trên hạ tầng thực, nhất là khi có nhiều người đăng nhập cùng lúc. Giảm cấu hình hash xuống mức yếu **chỉ vì giờ cao điểm** không phải phương án an toàn; ưu tiên giới hạn tác vụ, admission control và thiết kế năng lực phục vụ.
+Using Argon2id with large working memory requires benchmarking on real infrastructure, especially under concurrent logins. Weakening hash parameters **just for peak hours** is not a safe option; prefer concurrency caps, admission control, and capacity planning.
 
-### 8.1. Bảo vệ khỏi dò đoán trực tuyến không sửa được hash yếu
+### 8.1. Protecting Against Online Guessing Does Not Fix Weak Hashes
 
-CAPTCHA, rate limiting, MFA và giám sát vẫn cần thiết để giảm đăng nhập trái phép. Tuy nhiên, nếu bảng MD5 đã lộ, đối thủ có thể thử mật khẩu **ngoại tuyến** mà không bị hạn chế bởi máy chủ. Phải cải thiện **định dạng lưu hash** và xử lý **dữ liệu đã bị lộ**, không chỉ tăng kiểm soát ở trang login.
+CAPTCHA, rate limiting, MFA, and monitoring remain necessary to curb unauthorized logins. However, if the MD5 table is leaked, adversaries can test passwords **offline** without server restrictions. Both the **hash storage format** and **exposed data risks** must be addressed, not just controls on the login page.
 
-### 8.2. Điều kiện cho một chính sách di trú kết thúc
+### 8.2. Exit Criteria for a Migration Policy
 
-Một chương trình di trú nên định nghĩa trước:
+A migration program should define up front:
 
-1. Ngày bắt đầu ghi toàn bộ hash mới bằng password KDF được duyệt.
-2. Các định dạng legacy còn được verify tạm thời, giới hạn đối tượng và thời hạn hỗ trợ.
-3. Các chỉ số đo tỷ lệ tài khoản đã di trú và trường hợp không thể xác minh.
-4. Kênh đặt lại mật khẩu an toàn cho tài khoản không hoạt động.
-5. Mốc ngừng nhánh MD5, kiểm tra bản sao lưu và chính sách lưu giữ.
-6. Cách phản ứng khi phát hiện đã lộ bảng MD5 trong quá khứ.
+1. Start date for writing all new hashes using the approved password KDF.
+2. Which legacy formats remain temporarily verifiable, with scope limits and an end date.
+3. Metrics tracking migrated account share and unverifiable cases.
+4. Secure password reset channel for inactive accounts.
+5. Cutoff milestone for retiring the MD5 branch, backup audits, and retention policies.
+6. Response plan if past exposure of the MD5 table is discovered.
 
-Chỉ bật một hàm `verify_legacy_md5` mà không có mốc loại bỏ sẽ khiến thuật toán yếu tồn tại vô hạn trong hệ thống.
+Turning on a `verify_legacy_md5` function without a deprecation milestone will keep the weak algorithm alive indefinitely in the system.
 
-## 9. Các hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-**“MD5 là mã hóa nên có thể giải mã nếu biết khóa.”** Sai. MD5 là hàm băm không dùng khóa giải mã. Vấn đề là dễ **kiểm tra mật khẩu đoán được**, không phải một thao tác giải mã MD5 chuẩn.
+**"MD5 is encryption, so it can be decrypted if you know the key."** False. MD5 is a hash function with no decryption key. The issue is how easily **guessable passwords can be checked**, not a standard MD5 decryption operation.
 
-**“MD5 có 128 bit đầu ra nên mật khẩu an toàn 128 bit.”** Sai. Entropy của mật khẩu phụ thuộc cách sinh/chọn mật khẩu; nhiều mật khẩu người dùng thuộc tập ứng viên rất nhỏ so với không gian 128 bit.
+**"MD5 has a 128-bit output, so passwords have 128-bit security."** False. Password entropy depends on how passwords are generated/chosen; many user passwords fall within a candidate space tiny compared to 128 bits.
 
-**“MD5 chỉ nguy hiểm vì có collision; với password thì collision không quan trọng.”** Thiếu. MD5 còn quá nhanh, không có cost/memory hardness dành cho mật khẩu; đây là lý do độc lập và quyết định để không dùng.
+**"MD5 is only dangerous because of collisions; collisions don't matter for passwords."** Incomplete. MD5 is also far too fast and lacks password-oriented cost/memory hardness; this is an independent and decisive reason not to use it.
 
-**“Chỉ cần thêm salt cho MD5 là đạt chuẩn.”** Sai. Salt có ích nhưng không làm mỗi phép thử MD5 tốn tài nguyên theo cách của một password KDF.
+**"Just adding a salt to MD5 makes it compliant."** False. Salt helps, but it does not make each MD5 guess resource-intensive the way a password KDF does.
 
-**“Băm MD5 1.000 lần tương đương PBKDF2 1.000 vòng.”** Sai. PBKDF2 có cấu trúc và PRF được định nghĩa; chuỗi MD5 tùy ý không có cùng đặc tính, định dạng và cơ sở đánh giá.
+**"Hashing with MD5 1,000 times equals 1,000 rounds of PBKDF2."** False. PBKDF2 has a defined structure and PRF; an ad-hoc MD5 loop does not share the same properties, format, or security evaluation basis.
 
-**“Cứ thấy 32 ký tự hex là MD5.”** Sai. Phải xác nhận từ metadata hoặc quy trình tạo hash đã biết; đoán theo độ dài có thể tạo lỗ hổng xác minh.
+**"Any 32-character hex string is MD5."** False. You must confirm from metadata or a known hash creation process; guessing by length can introduce verification flaws.
 
-**“Đổi tất cả MD5 sang Argon2id bằng cách băm chuỗi MD5 là xong.”** Sai. Cách đó không giống rehash từ mật khẩu gốc và không thu hồi được nguy cơ từ bản MD5 đã lộ.
+**"Convert all MD5 to Argon2id by hashing the MD5 string and you're done."** False. That is not equivalent to rehashing from the original password and does not mitigate risks from leaked MD5 hashes.
 
-**“Đã rehash thì cơ sở dữ liệu MD5 bị đánh cắp trong quá khứ hết nguy hiểm.”** Sai. Kẻ tấn công vẫn giữ bản cũ và có thể tiếp tục thử mật khẩu từ nó; cần ứng phó sự cố, reset và biện pháp tài khoản phù hợp.
+**"Once rehashed, a previously stolen MD5 database is no longer dangerous."** False. Attackers still hold the old copy and can keep cracking passwords from it; incident response, resets, and appropriate account actions are needed.
 
-**“MD5 có thể dùng làm checksum nên có thể dùng làm password hash.”** Sai. Mục tiêu **phát hiện lỗi ngẫu nhiên** của một tập tin và mục tiêu **chống tấn công chủ động vào mật khẩu** khác nhau; việc một hệ thống cũ dùng MD5 checksum không khiến MD5 phù hợp để bảo vệ mật khẩu.
+**"MD5 works for checksums, so it works for password hashes."** False. **Detecting accidental corruption** in a file and **resisting active attacks against passwords** are different goals; a legacy system using MD5 checksums does not make MD5 suitable for password protection.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercises
 
-### Tình huống A: “Chúng tôi đã salt MD5”
+### Scenario A: "We Salted MD5"
 
-Một hệ thống lưu `MD5(uniqueSalt || password)`, salt 16 byte riêng cho mỗi người dùng. Kỹ sư kết luận mọi rủi ro cracking đã được giải quyết.
+A system stores `MD5(uniqueSalt || password)` with a unique 16-byte salt per user. An engineer concludes that all cracking risks are solved.
 
-**Phân tích:** Salt riêng là cải tiến có ý nghĩa: khó dùng lại hash tính sẵn và nhóm tài khoản trùng. Nhưng mỗi phép MD5 vẫn rất nhanh; database bị lộ vẫn cho phép dò từ điển theo từng salt. Cần di trú sang KDF chuyên dụng và định nghĩa work factor thích hợp.
+**Analysis:** A unique salt is a meaningful improvement: it hinders reusing precomputed hashes and spotting duplicate accounts. However, each MD5 computation is still very fast; a leaked database still allows per-salt dictionary guessing. Migration to a dedicated KDF with an appropriate work factor is still required.
 
-### Tình huống B: nhận định từ digest 32 hex
+### Scenario B: Inferring from a 32-Hex Digest
 
-Một bản ghi có giá trị hash dạng 32 ký tự hex, nhưng tài liệu cũ không cho biết thuật toán và encoding. Có nên bật tự động kiểm tra MD5 cho mọi bản ghi như vậy?
+A record has a 32-character hex hash value, but legacy docs do not specify the algorithm or encoding. Should automatic MD5 verification be enabled for all such records?
 
-**Phân tích:** Không. Chuỗi 32 hex không chứng minh thuật toán, có thể làm ứng dụng chấp nhận các định dạng ngoài ý muốn. Cần truy vết cơ chế tạo hash đã được xác nhận hoặc yêu cầu reset nếu không thể xác định an toàn.
+**Analysis:** No. A 32-hex string does not prove the algorithm and may cause the application to accept unintended formats. Trace the confirmed hash generation mechanism, or require a password reset if it cannot be determined safely.
 
-### Tình huống C: rehash đua với đổi mật khẩu
+### Scenario C: Rehash Racing with Password Change
 
-Luồng 1 xác minh MD5 rồi đang tạo hash Argon2id. Luồng 2 đổi mật khẩu thành công và ghi hash mới. Luồng 1 ghi đè kết quả ngay sau đó.
+Thread 1 verifies MD5 and starts computing an Argon2id hash. Thread 2 successfully changes the password and writes the new hash. Thread 1 overwrites the record immediately afterward.
 
-**Phân tích:** Luồng 1 có thể phục hồi mật khẩu **cũ** như mật khẩu còn hiệu lực. Cần so khớp `expected_hash` và `expected_scheme` khi cập nhật, không ghi đè nếu bản ghi đã đổi.
+**Analysis:** Thread 1 can restore the **old** password as valid. Check `expected_hash` and `expected_scheme` on update, and do not overwrite if the record has changed.
 
-### Tình huống D: database MD5 đã bị công khai
+### Scenario D: MD5 Database Already Made Public
 
-Nhóm đã chuyển toàn bộ tài khoản sang Argon2id, nhưng bản sao bảng MD5 cũ từng bị rò rỉ và có thể còn lưu ngoài hệ thống.
+The team migrated all accounts to Argon2id, but a copy of the old MD5 table was leaked earlier and may still exist externally.
 
-**Phân tích:** Hash mới bảo vệ bản hiện tại, nhưng không thu hồi thông tin đã lộ trong bản cũ. Cần đánh giá khả năng mật khẩu bị giải đoán hoặc tái sử dụng, áp dụng reset/thu hồi phiên/giám sát theo mức độ sự cố và thông báo phù hợp.
+**Analysis:** The new hashes protect current storage, but do not revoke information exposed in the old copy. Assess whether passwords may have been cracked or reused, and apply resets/session revocation/monitoring and notifications appropriate to incident severity.
 
-### Tình huống E: vì sao bcrypt, PBKDF2 không phải “cũng lỗi như MD5”?
+### Scenario E: Why Aren't bcrypt and PBKDF2 "Just as Broken as MD5"?
 
-Một người lập trình thấy bcrypt hoặc PBKDF2 chủ yếu tiêu tốn CPU nên cho rằng chúng không khác MD5.
+A developer sees that bcrypt or PBKDF2 mainly consume CPU and claims they are no different from MD5.
 
-**Phân tích:** Cả bcrypt và PBKDF2 đều là **các cơ chế password hashing/KDF có tham số chi phí** và sử dụng salt, không thể đánh đồng với MD5 thuần. Argon2id/scrypt có lợi thế thiết kế memory-hard trong nhiều mô hình, nhưng lựa chọn cụ thể còn phụ thuộc yêu cầu và cấu hình triển khai.
+**Analysis:** Both bcrypt and PBKDF2 are **parameterized password hashing/KDF mechanisms** with work factors and salts, and cannot be equated with raw MD5. Argon2id/scrypt offer memory-hard design advantages in many models, though the exact choice also depends on requirements and deployment configuration.
 
-## 11. Checklist loại bỏ MD5 khỏi password storage
+## 11. Checklist for Removing MD5 from Password Storage
 
-- [ ] **Ngừng tạo hash MD5 mới** cho đăng ký, đổi mật khẩu và reset; dùng thuật toán password hashing được phê duyệt.
-- [ ] Kiểm kê chính xác format MD5 legacy: có/không salt, công thức kết hợp, encoding, cách lưu digest; không suy đoán từ 32 hex.
-- [ ] Giới hạn nhánh `verify` tương thích vào những định dạng cũ đã xác nhận và đặt mốc loại bỏ.
-- [ ] Tạo hash mới từ **mật khẩu vừa xác minh thành công**, không dùng chuỗi MD5 làm mật khẩu thay thế.
-- [ ] Salt ngẫu nhiên được tạo mới và các tham số chi phí được lưu đầy đủ trong định dạng hash mới.
-- [ ] Cập nhật thuật toán + hash bằng một thao tác có điều kiện, tránh ghi đè mật khẩu đổi đồng thời.
-- [ ] Có quy trình reset cho tài khoản không thể di trú; cân nhắc reset bắt buộc khi MD5 đã lộ.
-- [ ] Benchmark Argon2id/scrypt/bcrypt/PBKDF2 trên hạ tầng thật, tính độ trễ, CPU/RAM và số yêu cầu đồng thời.
-- [ ] Bảo vệ luồng đăng nhập bằng rate limiting, MFA/phương án xác thực mạnh, phản hồi chung và giám sát an toàn.
-- [ ] Không ghi mật khẩu, hash, pepper hay token vào log/debug/trace; bảo vệ quyền truy cập DB và bản sao lưu.
-- [ ] Theo dõi tỷ lệ hash cũ còn tồn tại và kiểm tra lịch sử bản sao/hash MD5 khi đóng giai đoạn di trú.
+- [ ] **Stop creating new MD5 hashes** for registration, password changes, and resets; use an approved password hashing algorithm.
+- [ ] Inventory the exact legacy MD5 format: salted/unsalted, concatenation order, encoding, digest representation; never infer from 32 hex chars alone.
+- [ ] Scope the compatibility `verify` branch strictly to confirmed legacy formats and set a retirement deadline.
+- [ ] Generate new hashes from the **successfully verified password**, never using the MD5 string as a substitute password.
+- [ ] Generate a fresh random salt and store full cost parameters in the new hash format.
+- [ ] Update algorithm + hash atomically with a conditional operation to avoid overwriting concurrent password changes.
+- [ ] Provide a reset flow for unmigrated accounts; consider mandatory resets if MD5 data was leaked.
+- [ ] Benchmark Argon2id/scrypt/bcrypt/PBKDF2 on real infrastructure, measuring latency, CPU/RAM, and concurrency.
+- [ ] Protect the login flow with rate limiting, MFA/strong authentication, generic responses, and security monitoring.
+- [ ] Never log passwords, hashes, peppers, or tokens in logs/debug/traces; protect DB and backup access.
+- [ ] Track remaining legacy hash share and audit backup/MD5 hash retention when closing the migration phase.
 
-**Kết luận:** Lưu mật khẩu bằng MD5 là một thiết kế lỗi thời vì MD5 vừa có những vấn đề mật mã đã biết, vừa **quá nhanh** để chống dò đoán mật khẩu ngoại tuyến. Salt riêng giảm việc dùng lại kết quả tính trước nhưng không sửa được tốc độ MD5; mã hóa thông thường cũng không phải thay thế phù hợp cho cơ chế xác minh mật khẩu. Hướng đúng là **Argon2id hoặc password hashing chuyên dụng với salt và work factor được cấu hình**, di trú có kiểm soát từ các bản ghi cũ, xử lý rủi ro của hash đã lộ và bảo vệ toàn bộ luồng đăng nhập.
+**Conclusion:** Storing passwords with MD5 is a deprecated design because MD5 has both known cryptographic weaknesses and is **far too fast** to resist offline password guessing. A unique salt reduces reuse of precomputed results but does not fix MD5's speed; standard encryption is likewise not a proper substitute for password verification. The right path is **Argon2id or dedicated password hashing with a unique salt and configured work factor**, controlled migration from legacy records, remediation of leaked-hash risks, and end-to-end protection of the login flow.

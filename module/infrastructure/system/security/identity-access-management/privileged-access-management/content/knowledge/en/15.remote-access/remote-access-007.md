@@ -1,192 +1,192 @@
-# Web console proxy
+# Web Console Proxy
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Remote access của module Privileged Access Management (PAM), web console proxy là một điểm trung gian có kiểm soát để người dùng truy cập giao diện quản trị trên trình duyệt. Ví dụ, kỹ sư vận hành có thể mở console của một hệ thống nội bộ từ cổng PAM sau khi xác thực và được cấp quyền theo thời hạn, thay vì được mở kết nối mạng tùy ý tới mọi trang quản trị.
+In the Remote access chapter of the Privileged Access Management (PAM) module, a web console proxy is a controlled intermediary for users to access browser-based administrative interfaces. For example, an operations engineer can open an internal system's console from the PAM portal after authenticating and receiving time-bounded access, rather than opening arbitrary network connections to every admin page.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt web console proxy với reverse proxy thông thường và cổng hiển thị phiên từ xa.
-- Mô tả luồng xác thực người dùng, cấp quyền, tạo phiên đích và ghi bằng chứng.
-- Thiết kế cách ly cookie, credential, origin và tuyến kết nối giữa các phiên.
-- Xác định các trường hợp proxy không đủ để bảo đảm least privilege hoặc thu hồi quyền.
-- Xây dựng bài kiểm tra cho truy cập JIT, kết nối WebSocket và sự cố trong phiên.
+- Distinguish a web console proxy from a standard reverse proxy and a remote session display portal.
+- Describe flows for user authentication, authorization, target session creation, and evidence capture.
+- Design isolation of cookies, credentials, origins, and connection routes between sessions.
+- Identify cases where a proxy is insufficient to ensure least privilege or privilege revocation.
+- Build tests for JIT access, WebSocket connections, and in-session failures.
 
-## 1. Web console proxy giải quyết vấn đề gì?
+## 1. What problem does a web console proxy solve?
 
-Nhiều tài sản nhạy cảm chỉ có giao diện web để quản trị: thiết bị mạng, công cụ triển khai, hệ thống lưu trữ, bảng điều khiển ứng dụng và console của nền tảng hạ tầng. Cấp VPN diện rộng để sử dụng một console có thể mở thêm đường tới những tài sản không liên quan. Phát mật khẩu quản trị dùng chung lại làm giảm khả năng truy nguyên và khiến việc thu hồi quyền khó khăn.
+Many sensitive assets have only web administrative interfaces: network appliances, deployment tools, storage systems, application dashboards, and infrastructure platform consoles. Granting broad VPN access to use one console can open paths to unrelated assets. Handing out shared admin passwords reduces traceability and makes privilege revocation difficult.
 
-Một web console proxy tích hợp PAM có thể tạo đường truy cập hẹp hơn:
+A PAM-integrated web console proxy can establish a narrower access path:
 
-1. Người dùng chọn tài sản đã được định danh trong danh mục.
-2. PAM kiểm tra danh tính, điều kiện truy cập và quyền của người dùng.
-3. Nếu cần, hệ thống yêu cầu phê duyệt và cấp quyền just-in-time (JIT).
-4. Proxy mở kết nối tới console đích theo một tuyến đã cho phép.
-5. Phiên được theo dõi, giới hạn thời gian và kết thúc theo chính sách.
+1. The user selects an identified asset from the catalog.
+2. PAM checks identity, access conditions, and user permissions.
+3. If required, the system requests approval and grants just-in-time (JIT) access.
+4. The proxy opens a connection to the target console over an allowed route.
+5. The session is monitored, time-bounded, and terminated per policy.
 
-Mục tiêu là kiểm soát **ai được vào tài sản nào, trong vai trò nào, trong bao lâu và với bằng chứng gì**. Chỉ đưa một reverse proxy trước trang đăng nhập chưa tạo thành đầy đủ các khả năng đó.
+The goal is controlling **who enters which asset, in which role, for how long, and with what evidence**. Placing a reverse proxy in front of a login page alone does not automatically create those capabilities.
 
-### Ví dụ xuyên suốt
+### End-to-end example
 
-Lan cần kiểm tra và khởi động lại một dịch vụ ở môi trường staging trong một cửa sổ bảo trì 15 phút. Tài sản `console-stg-01` có vai trò `staging-operator`; vai trò này không được sửa người dùng, thay cấu hình xác thực hoặc truy cập production.
+Lan needs to inspect and restart a service in staging during a 15-minute maintenance window. Asset `console-stg-01` has role `staging-operator`; this role cannot edit users, change auth settings, or access production.
 
-Luồng mong muốn là Lan dùng danh tính cá nhân để đăng nhập PAM, chọn đúng tài sản, cung cấp mã yêu cầu bảo trì và nhận quyền có thời hạn. Console đích vẫn phải thực thi vai trò `staging-operator`. Việc Lan đã qua PAM không có nghĩa mọi thao tác trên console đều được phép.
+The desired flow is that Lan uses a personal identity to log in to PAM, selects the exact asset, provides a maintenance request ID, and receives time-bounded access. The target console must still enforce the `staging-operator` role. Having passed through PAM does not mean every action on the console is permitted.
 
-## 2. Phân biệt các mô hình truy cập qua trình duyệt
+## 2. Distinguishing browser access models
 
-Tên gọi sản phẩm có thể khác nhau, vì vậy cần xác định ranh giới kỹ thuật thực tế.
+Product names can vary, so identify actual technical boundaries.
 
-| Mô hình | Trình duyệt nhận gì? | Điểm cần hiểu |
+| Model | What does the browser receive? | What to understand |
 |---|---|---|
-| Reverse proxy HTTP tích hợp PAM | HTML, JavaScript, CSS và dữ liệu ứng dụng được chuyển tiếp từ đích | Mã phía trình duyệt của console thường vẫn chạy trên máy người dùng; cần kiểm soát origin, cookie và tuyến API |
-| Trình duyệt chạy trong môi trường cách ly | Hình ảnh hoặc giao diện tương tác do một trình duyệt từ xa cung cấp | Phiên HTTP với console nằm trong môi trường từ xa; khả năng tải file, clipboard và truyền dữ liệu phụ thuộc triển khai |
-| Cổng HTML5 cho desktop hoặc terminal từ xa | Luồng hiển thị và sự kiện bàn phím/chuột của phiên desktop hoặc terminal | Đây là môi giới phiên RDP, SSH hoặc giao thức tương tự; không tự động có cùng cơ chế với proxy HTTP |
-| Cổng ứng dụng chỉ chuyển hướng sau khi đăng nhập | URL hoặc liên kết tới console | Nếu trình duyệt kết nối trực tiếp với đích, cổng không nằm trên toàn bộ đường dữ liệu để chặn hay ghi nhận phiên |
+| PAM-integrated HTTP reverse proxy | HTML, JavaScript, CSS, and app data forwarded from target | Client-side console code typically still runs on the user's machine; origin, cookies, and API routes must be controlled |
+| Browser running in an isolated environment | Rendered images or interactive UI delivered by a remote browser | HTTP session to console stays in the remote environment; file downloads, clipboard, and data transfer capabilities depend on implementation |
+| HTML5 portal for remote desktop or terminal | Display stream and keyboard/mouse events for desktop or terminal sessions | This brokers RDP, SSH, or similar protocols; does not automatically share the same mechanics as an HTTP proxy |
+| App portal that only redirects after login | URL or link to the console | If the browser connects directly to the target, the portal is not on the entire data path to block or record the session |
 
-Trong bài này, mô hình chính là **proxy HTTP cho web console**. Các kết luận về việc giữ secret ở máy chủ chỉ đúng khi giải pháp thực sự giữ chúng tại đó. Cần kiểm chứng thiết kế cụ thể, không suy từ việc người dùng chỉ nhìn thấy một cửa sổ trình duyệt.
+In this lesson, the primary model is an **HTTP proxy for web consoles**. Claims about keeping secrets server-side hold true only when the solution actually keeps them there. Verify the specific design rather than inferring from the user seeing only one browser window.
 
-Một console SaaS hoặc cloud có thể hỗ trợ federation trực tiếp tốt hơn việc bị đặt sau proxy tùy ý. Không phải console nào cũng tương thích với cookie, URL tuyệt đối, WebSocket, chữ ký yêu cầu, cơ chế chống nhúng hoặc luồng đăng nhập bên ngoài. Chỉ dùng connector và phương thức tích hợp được hệ thống đích hỗ trợ; giữ nguyên kiểm tra MFA và chứng thư thay vì giảm bảo vệ để ép luồng chạy được.
+A SaaS or cloud console may support direct federation better than being placed behind an arbitrary proxy. Not every console is compatible with cookies, absolute URLs, WebSockets, request signing, anti-framing protections, or external login flows. Use only connectors and integration methods supported by the target system; keep MFA and certificate checks intact rather than weakening protections to force a flow to work.
 
-## 3. Kiến trúc và ranh giới tin cậy
+## 3. Architecture and trust boundaries
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt của Lan] -->|HTTPS| G[Gateway web console]
-    U -->|Đăng nhập và MFA| I[Identity Provider]
-    I -->|Kết quả xác thực được kiểm chứng| P[Chính sách PAM]
-    G -->|Kiểm tra quyền và phiên| P
-    P -->|Phê duyệt và JIT| A[Dịch vụ cấp quyền]
-    G -->|Lấy credential nếu connector cần| V[Vault]
-    G -->|HTTPS tới đích được cho phép| T[Console staging]
-    G -->|Sự kiện phiên| L[Kho bằng chứng]
-    T -->|Sự kiện thao tác tại đích| L
+    U[Lan's browser] -->|HTTPS| G[Web console gateway]
+    U -->|Login and MFA| I[Identity Provider]
+    I -->|Verified authentication result| P[PAM policy]
+    G -->|Check permissions and session| P
+    P -->|Approval and JIT| A[Authorization service]
+    G -->|Retrieve credential if connector needs| V[Vault]
+    G -->|HTTPS to allowed target| T[Staging console]
+    G -->|Session events| L[Evidence store]
+    T -->|Target operation events| L
 ```
 
-Sơ đồ mô tả các chức năng logic; chúng có thể nằm trong nhiều dịch vụ. Luồng đăng nhập thực tế có thể dùng chuyển hướng qua trình duyệt. Gateway chỉ tin kết quả xác thực sau khi kiểm tra đầy đủ theo giao thức đã triển khai, không tin một tên người dùng do trình duyệt gửi lên.
+The diagram describes logical functions; they may span multiple services. Actual login flows may use browser redirects. The gateway trusts authentication results only after full verification per the deployed protocol, not a username submitted by the browser.
 
-Có bốn quyết định tách biệt:
+There are four separate decisions:
 
-1. **Xác thực danh tính:** người đang yêu cầu có thực sự là Lan không?
-2. **Cho phép mở phiên:** Lan có được truy cập `console-stg-01` tại thời điểm này không?
-3. **Danh tính và quyền tại đích:** console nhìn thấy Lan, một tài khoản kỹ thuật riêng hay một tài khoản dùng chung? Vai trò nào thực sự được áp dụng?
-4. **Cho phép thao tác:** Lan có được khởi động lại dịch vụ cụ thể không? Đích phải kiểm tra quyền cho yêu cầu đó.
+1. **Identity authentication:** is the requester truly Lan?
+2. **Session authorization:** is Lan allowed to access `console-stg-01` right now?
+3. **Target identity and permissions:** does the console see Lan, a dedicated technical account, or a shared account? Which role is actually applied?
+4. **Operation authorization:** is Lan allowed to restart the specific service? The target must check permissions for that request.
 
-Gateway thường có quyền mạng tới các tài sản quản trị và có thể tiếp cận vault. Vì vậy nó là thành phần đặc quyền cần được quản lý như một tài sản nhạy cảm: quyền chạy tối thiểu, cấu hình được kiểm soát, cập nhật có kiểm thử và hạn chế kết nối ra ngoài.
+The gateway typically has network access to administrative assets and may reach the vault. Therefore it is a privileged component needing management as a sensitive asset: least-privilege execution, controlled configuration, tested updates, and outbound connection restrictions.
 
-### Hai chặng TLS độc lập
+### Two independent TLS legs
 
-Với proxy chấm dứt TLS, kết nối trình duyệt → gateway và gateway → console là hai chặng riêng. Cả hai cần bảo vệ đường truyền và xác thực đúng máy chủ. Việc trình duyệt thấy biểu tượng HTTPS ở gateway không chứng minh gateway đã kiểm tra chứng thư console đích.
+With a TLS-terminating proxy, browser → gateway and gateway → console are two separate legs. Both require transport protection and verifying the right host. The browser showing an HTTPS icon at the gateway does not prove the gateway verified the target console's certificate.
 
-Ở chặng sau, dùng tên máy chủ và chuỗi tin cậy phù hợp với hạ tầng; không bật tùy chọn bỏ qua kiểm tra TLS để xử lý nhanh sự cố. Nếu đích dùng CA nội bộ, cấu hình trust store và quy trình gia hạn chứng thư đúng cách. Tùy thiết kế, có thể thêm mTLS, nhưng nó không thay cho quyền của người dùng tại console.
+On the backend leg, use hostnames and trust chains matching the infrastructure; do not enable TLS verification bypass options for quick troubleshooting. If the target uses an internal CA, configure the trust store and certificate renewal process properly. Depending on design, mTLS can be added, though it does not replace user permissions at the console.
 
-## 4. Vòng đời một phiên được kiểm soát
+## 4. Lifecycle of a controlled session
 
-### Bước 1 — Chọn tài sản từ danh mục
+### Step 1 — Select asset from catalog
 
-Người dùng chọn định danh tài sản, không cung cấp một URL tùy ý để gateway mở giúp. Bản ghi tài sản xác định scheme, hostname, cổng, connector, môi trường và vai trò có thể yêu cầu.
+The user selects an asset identifier rather than supplying an arbitrary URL for the gateway to fetch. The asset record defines scheme, hostname, port, connector, environment, and requestable roles.
 
-Chính sách cần kiểm tra cả kết nối ban đầu lẫn các redirect hoặc endpoint phụ cần thiết. Nếu console chuyển hướng tới một host khác, proxy không được mặc nhiên biến redirect đó thành quyền truy cập mọi host. Đồng thời cần kiểm soát DNS và egress để một tên đã được cho phép không trở thành đường tới tài sản ngoài phạm vi.
+Policy must check both initial connections and necessary redirects or secondary endpoints. If the console redirects to another host, the proxy must not automatically turn that redirect into access to any host. Control DNS and egress as well so an allowed name cannot become a path to an out-of-scope asset.
 
-### Bước 2 — Kiểm tra điều kiện và cấp quyền JIT
+### Step 2 — Check conditions and issue JIT access
 
-PAM kết hợp danh tính, nhóm, tài sản, môi trường, lý do công việc và các điều kiện được tổ chức triển khai, chẳng hạn mức xác thực hoặc trạng thái thiết bị. Quyết định phải diễn ra phía máy chủ.
+PAM combines identity, groups, asset, environment, business reason, and organization-deployed conditions such as assurance level or device state. Decisions must occur server-side.
 
-Trong ví dụ, quyền được ràng buộc với:
+In the example, access is bound to:
 
-- Người dùng Lan và tài sản `console-stg-01`.
-- Vai trò `staging-operator`.
-- Mã yêu cầu bảo trì đã hợp lệ và người phê duyệt nếu chính sách yêu cầu.
-- Thời điểm bắt đầu và hết hạn theo đồng hồ máy chủ.
+- User Lan and asset `console-stg-01`.
+- Role `staging-operator`.
+- Valid maintenance request ID and approver if policy requires.
+- Start and expiry timestamps per server clock.
 
-JIT tại cổng PAM chưa chắc đã là JIT tại đích. Nếu tài khoản đích vốn có quyền quản trị thường trực, proxy chỉ giới hạn đường truy cập của phiên đó. Thiết kế phải nói rõ quyền được tạo hoặc kích hoạt ở đâu và ai chịu trách nhiệm thu hồi.
+JIT at the PAM portal is not necessarily JIT at the target. If the target account already holds standing admin privileges, the proxy only limits that session's access path. The design must state where rights are created or activated and who is responsible for revocation.
 
-### Bước 3 — Tạo ngữ cảnh phiên riêng
+### Step 3 — Create an isolated session context
 
-Gateway cấp một định danh phiên khó đoán, ràng buộc với người dùng, tài sản và quyết định quyền. Trình duyệt không được đổi tài sản hoặc vai trò bằng cách sửa tham số URL hay gửi một trường `role` khác.
+The gateway issues an unpredictable session identifier bound to the user, asset, and authorization decision. The browser must not be able to switch assets or roles by editing URL parameters or sending a different `role` field.
 
-Mỗi phiên có ngữ cảnh backend riêng, gồm kết nối, cookie jar, token đích và các dữ liệu connector cần giữ. Không dùng chung cookie jar của tài khoản quản trị giữa hai người. Không coi việc hai tab có URL khác nhau là đã cách ly: cookie, storage và service worker thường có phạm vi theo origin và có thể làm các tab liên quan tới nhau.
+Each session has its own backend context, including connections, cookie jar, target tokens, and connector state. Never share a privileged account's cookie jar between two users. Do not treat two tabs with different URLs as isolated: cookies, storage, and service workers typically scope by origin and can link tabs together.
 
-### Bước 4 — Mở phiên tại console đích
+### Step 4 — Open session at the target console
 
-Có thể dùng danh tính liên kết, credential động hoặc cơ chế đăng nhập được connector hỗ trợ. Ưu tiên khả năng gắn thao tác tại đích với danh tính cá nhân và quyền hạn hẹp.
+Federated identities, dynamic credentials, or connector-supported login mechanisms may be used. Prioritize tying target actions to individual identities and narrow privileges.
 
-Nếu phải lấy credential từ vault, gateway chỉ được lấy secret cần cho tài sản và vai trò đó. Secret không được đưa vào URL, log, mã HTML, local storage hoặc trả về trình duyệt bằng một API tiện dụng. Credential injection chỉ có ý nghĩa khi connector giữ được ranh giới này; một cơ chế điền mật khẩu vào form ngay trên trình duyệt người dùng có thể làm mất bảo đảm giữ secret ở máy chủ.
+If credentials must be fetched from a vault, the gateway may retrieve only the secret needed for that asset and role. Secrets must not enter URLs, logs, HTML markup, local storage, or return to the browser via a convenience API. Credential injection is meaningful only when the connector preserves this boundary; a mechanism filling passwords into a form directly inside the user's browser can break the server-side secret guarantee.
 
-Với tài khoản đích dùng chung, PAM cần ghi ánh xạ từ phiên cá nhân tới tài khoản đích. Ánh xạ đó giúp điều tra nhưng không tạo ra danh tính cá nhân thật trong mọi log của đích, nhất là khi có truy cập ngoài gateway hoặc nhiều phiên đồng thời.
+With shared target accounts, PAM must log the mapping from individual session to target account. That mapping aids investigation, but does not produce true personal identities in all target logs, especially when direct access or concurrent sessions exist.
 
-### Bước 5 — Duy trì quyền trong suốt phiên
+### Step 5 — Maintain authorization throughout the session
 
-Kiểm tra quyền ở màn hình mở phiên là chưa đủ. Thiết kế phải xác định cách áp dụng hết hạn và thu hồi cho yêu cầu HTTP tiếp theo, kết nối đang mở và các kênh WebSocket hoặc streaming.
+Checking permissions only on the session-launch screen is insufficient. The design must specify how expiration and revocation apply to subsequent HTTP requests, open connections, and WebSocket or streaming channels.
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-| Mốc | Ý nghĩa | Ví dụ minh họa |
+| Milestone | Meaning | Illustrative example |
 |---|---|---|
-| Hết hạn quyền JIT | Quyền truy cập được cấp cho công việc không còn hiệu lực | Sau 15 phút |
-| Hết hạn tuyệt đối của phiên | Phiên không được kéo dài quá giới hạn, kể cả có hoạt động liên tục | Không muộn hơn lúc quyền JIT hết hạn |
-| Hết hạn do không hoạt động | Phiên bị đóng khi không có hoạt động hợp lệ trong một khoảng thời gian | Sau 5 phút không hoạt động |
+| JIT entitlement expiry | Work-granted access right is no longer valid | After 15 minutes |
+| Absolute session expiry | Session cannot extend past limit even with continuous activity | No later than JIT entitlement expiry |
+| Inactivity expiry | Session closes after no valid activity for a period | After 5 minutes of inactivity |
 
-Các con số chỉ phục vụ bài tập. Cần định nghĩa rõ heartbeat tự động, polling nền hoặc gói WebSocket có được tính là hoạt động người dùng hay không; nếu mọi lưu lượng nền đều gia hạn idle timeout, một tab bỏ quên có thể sống rất lâu.
+Numbers are for exercise purposes only. Clearly define whether automatic heartbeats, background polling, or WebSocket frames count as user activity; if all background traffic refreshes idle timeout, a forgotten tab can stay alive a very long time.
 
-Kết nối lại sau khi mất mạng phải được kiểm tra lại quyền và vẫn chịu hạn tuyệt đối cũ. Không tạo thêm 15 phút quyền chỉ vì người dùng refresh trang.
+Reconnecting after network loss must re-check authorization and remain subject to the original absolute expiry. Do not grant another 15 minutes merely because the user refreshed the page.
 
-### Bước 6 — Kết thúc và dọn dẹp
+### Step 6 — Terminate and clean up
 
-Khi người dùng đăng xuất, hết hạn hoặc bị thu hồi, gateway phải ngăn yêu cầu mới và xử lý các kết nối đang mở theo chính sách. Sau đó thu hồi phiên hoặc token tại đích nếu đích hỗ trợ, gỡ quyền JIT, hủy ngữ cảnh backend và ghi kết quả dọn dẹp.
+When the user logs out, expires, or is revoked, the gateway must block new requests and handle open connections per policy. Then invalidate the session or token at the target if supported, remove JIT privileges, destroy backend context, and record cleanup outcomes.
 
-Đóng tab hoặc đóng kết nối proxy không chứng minh rằng token tại đích đã vô hiệu. Một job dài đã được console khởi chạy cũng có thể tiếp tục chạy. Cần tách rõ **chấm dứt truy cập**, **thu hồi phiên đích**, **thu hồi quyền** và **trạng thái công việc đã khởi chạy**.
+Closing a tab or closing the proxy connection does not prove the target token is invalidated. A long job launched by the console may also keep running. Clearly separate **access termination**, **target session revocation**, **entitlement revocation**, and **status of launched work**.
 
-Nếu dọn dẹp thất bại, ghi nhận việc chưa thu hồi được, thử lại theo quy trình và cảnh báo người chịu trách nhiệm. Không ghi sự kiện “đã thu hồi hoàn toàn” chỉ vì giao diện người dùng đã đóng.
+If cleanup fails, record what remains unrevoked, retry per procedure, and alert accountable staff. Do not log "fully revoked" merely because the user's UI closed.
 
-## 5. Cách ly origin, cookie và dữ liệu trình duyệt
+## 5. Isolating origins, cookies, and browser data
 
-### Cookie và storage có thể làm rò ngữ cảnh phiên
+### Cookies and storage can leak session context
 
-Một thiết kế phục vụ mọi console trên cùng origin rồi phân biệt bằng đường dẫn phải xem xét nguy cơ mã của một ứng dụng tiếp cận dữ liệu thuộc ứng dụng khác. Đường dẫn URL không phải ranh giới bảo mật tương đương với origin riêng.
+A design serving all consoles on the same origin differentiated only by path must consider the risk of one app's code accessing another app's data. URL paths are not a security boundary equivalent to separate origins.
 
-Tùy khả năng sản phẩm, có thể dùng origin riêng cho tài sản hoặc phiên, hay môi trường trình duyệt từ xa riêng. Dù chọn cách nào, phải kiểm chứng rằng cookie, local storage, IndexedDB, cache và service worker không làm phiên này đọc hoặc tác động tới phiên khác. Subdomain riêng cũng cần cấu hình cookie và chính sách origin cẩn thận; cookie có Domain quá rộng có thể phá cách ly dự kiến.
+Depending on product capabilities, separate origins per asset or session, or isolated remote browser environments, can be used. Whichever approach is chosen, verify that cookies, local storage, IndexedDB, caches, and service workers do not allow one session to read or affect another. Separate subdomains also require careful cookie and origin policy configuration; an overly broad cookie `Domain` can defeat intended isolation.
 
-Cookie phiên của gateway nên có thuộc tính bảo vệ phù hợp như `Secure`, `HttpOnly` và cấu hình `SameSite` phù hợp luồng đăng nhập. `HttpOnly` hạn chế JavaScript đọc cookie, nhưng không ngăn mã độc đang chạy trong origin thực hiện yêu cầu bằng phiên của nạn nhân. Không xem một thuộc tính cookie là biện pháp thay thế cho bảo vệ XSS và CSRF.
+Gateway session cookies should carry appropriate protective flags such as `Secure`, `HttpOnly`, and `SameSite` configuration matching the login flow. `HttpOnly` restricts JavaScript from reading the cookie, yet does not stop malicious code running within the origin from making requests using the victim's session. Do not treat cookie attributes as substitutes for XSS and CSRF protections.
 
-### Phiên backend cũng cần cách ly
+### Backend sessions also need isolation
 
-Proxy có thể giữ cookie đích ở máy chủ và chỉ cấp cookie phiên của gateway cho trình duyệt. Khi đó, mọi yêu cầu phải được ánh xạ bằng trạng thái đã kiểm chứng phía máy chủ tới đúng cookie jar, đích và quyền.
+The proxy can hold target cookies server-side and issue only a gateway session cookie to the browser. In that case, every request must map via server-verified state to the exact cookie jar, target, and permissions.
 
-Không tin một header do trình duyệt gửi để chọn ngữ cảnh quản trị. Nếu gateway thêm header xác định người dùng cho backend, phải loại bỏ hoặc xử lý rõ header trùng do phía ngoài gửi và chỉ để đích tin header từ đường proxy được xác thực. Header danh tính không tự tạo ra cơ chế phân quyền tại đích.
+Do not trust a browser-supplied header to select administrative context. If the gateway injects user-identifying headers for the backend, strip or explicitly handle duplicate external headers and ensure the target trusts headers only from the authenticated proxy path. Identity headers do not themselves create target authorization controls.
 
-### Nội dung nhạy cảm vẫn có thể tới máy người dùng
+### Sensitive content can still reach the user's machine
 
-Giữ mật khẩu trong vault không đồng nghĩa giữ mọi dữ liệu ở phía máy chủ. HTML, phản hồi API, file tải về hoặc nội dung hiển thị có thể chứa dữ liệu nhạy cảm. Người dùng được xem màn hình có thể sao chép thủ công hoặc chụp ảnh bằng thiết bị khác.
+Keeping passwords in a vault does not mean keeping all data server-side. HTML, API responses, downloaded files, or displayed content can contain sensitive data. Users able to view the screen can copy manually or take photos with another device.
 
-Kiểm soát upload, download, clipboard hoặc in ấn chỉ hiệu quả trong phạm vi mà giải pháp thực sự thực thi được. Với dữ liệu nhạy cảm, kết hợp quyền đọc tối thiểu, thiết bị được quản lý, hạn chế xuất dữ liệu tại ứng dụng và chính sách lưu trữ. Không cam kết “không thể lấy dữ liệu ra” chỉ vì đã tắt một nút tải xuống.
+Controls on upload, download, clipboard, or printing are effective only to the extent actually enforced by the solution. For sensitive data, combine least-privilege read access, managed devices, application-level export restrictions, and retention policies. Do not promise "data cannot leave" solely because a download button was disabled.
 
-## 6. Các rủi ro cần thiết kế ngay từ đầu
+## 6. Risks requiring up-front design
 
-| Rủi ro | Tình huống trong web console proxy | Cách kiểm soát chính |
+| Risk | Scenario in web console proxy | Key controls |
 |---|---|---|
-| Vượt phạm vi tài sản | Tham số URL hoặc redirect làm gateway gọi một máy chủ không được phép | Ánh xạ tài sản phía máy chủ, allowlist đích, kiểm tra redirect và hạn chế egress |
-| Trộn phiên | Hai người dùng vô tình dùng cùng cookie quản trị ở backend | Ngữ cảnh riêng theo phiên, kiểm thử đồng thời và dọn dẹp sau phiên |
-| Lạm dụng quyền đích | Người dùng sửa yêu cầu API dù giao diện đã ẩn nút | RBAC/ABAC tại đích, quyền tài khoản hẹp, kiểm tra mọi thao tác nhạy cảm |
-| CSRF hoặc XSS | Yêu cầu ngoài ý muốn được thực hiện trong phiên đã đăng nhập | Giữ bảo vệ ứng dụng, kiểm tra nguồn theo thiết kế, cookie phù hợp và cách ly origin |
-| Kênh sống quá hạn | WebSocket còn mở sau khi quyền JIT hết hạn | Cơ chế theo dõi và chấm dứt kênh dài, kiểm tra reconnect và thu hồi tại đích |
-| Rò secret | Token nằm trong log, URL hoặc bản ghi phiên | Loại bỏ secret khỏi sự kiện, lọc dữ liệu nhạy cảm và kiểm soát kho bằng chứng |
-| Đường truy cập thay thế | Người dùng gọi API đích bằng credential còn hiệu lực ngoài proxy | Giới hạn mạng nếu khả thi, IAM đích, credential có thời hạn và kiểm kê đường truy cập |
+| Asset scope bypass | URL parameters or redirects cause gateway to call an unauthorized server | Server-side asset mapping, target allowlist, redirect checks, and egress limits |
+| Session mixing | Two users accidentally share the same backend admin cookie | Per-session isolated context, concurrency tests, and post-session cleanup |
+| Target privilege abuse | User crafts API requests even though UI hid buttons | Target-side RBAC/ABAC, narrow account privileges, check all sensitive operations |
+| CSRF or XSS | Unintended requests executed inside a logged-in session | Preserve app protections, origin checks per design, proper cookies, and origin isolation |
+| Overdue live channels | WebSocket stays open after JIT rights expire | Mechanisms to track and terminate long-lived channels, check reconnect and target revocation |
+| Secret leakage | Tokens appear in logs, URLs, or session recordings | Scrub secrets from events, redact sensitive data, and govern evidence stores |
+| Alternate access paths | User calls target API using valid credentials outside proxy | Network limits where feasible, target IAM, short-lived credentials, and path inventory |
 
-### Không dùng proxy như bộ phân quyền theo nút bấm
+### Do not use the proxy as a button-based authorization engine
 
-Chặn một đường dẫn như `/admin` hoặc ẩn nút “Delete” có thể không bao phủ endpoint API khác, WebSocket hay một phiên bản giao diện mới. Proxy có thể thêm lớp kiểm soát nhưng không nên được coi là bộ hiểu đầy đủ ngữ nghĩa của mọi console.
+Blocking a path like `/admin` or hiding a "Delete" button may miss other API endpoints, WebSockets, or a new UI version. A proxy can add a control layer, but should not be treated as fully understanding the semantics of every console.
 
-Với ví dụ của Lan, kiểm chứng rằng tài khoản đích bị từ chối tạo quản trị viên mới ngay cả khi gửi yêu cầu API tương ứng. Kết quả này mạnh hơn việc chỉ xác nhận nút tạo quản trị viên không xuất hiện.
+In Lan's example, verify the target account is denied creating a new admin even when sending the corresponding API request directly. That result is stronger than merely confirming the "Create admin" button does not appear.
 
-### Tránh biến connector thành một máy gọi URL tùy ý
+### Avoid turning connectors into arbitrary URL callers
 
-Gateway có thể truy cập mạng quản trị mà trình duyệt người dùng không tới được. Nếu nhận URL tự do, nó có thể bị dùng như đường gọi tới dịch vụ nội bộ ngoài phạm vi hoặc endpoint hạ tầng nhạy cảm. Áp dụng kiểm soát đích sau khi phân tích và chuẩn hóa URL, xác định chính sách cho redirect, DNS và các kết nối do connector tạo. Bộ lọc chuỗi ký tự đơn giản ở giao diện là không đủ.
+The gateway can reach management networks unreachable by the user's browser. If it accepts arbitrary URLs, it can be used to call out-of-scope internal services or sensitive infrastructure endpoints. Enforce destination controls after URL parsing and normalization, and define policies for redirects, DNS, and connector-initiated connections. Simple UI string filters are insufficient.
 
-## 7. Ghi bằng chứng và giới hạn quan sát
+## 7. Evidence capture and observation limits
 
-Mục tiêu audit là trả lời được ai yêu cầu, được phép làm gì, kết nối tới đâu, dùng danh tính nào ở đích và phiên kết thúc ra sao.
+Audit goals are answering who requested, what was permitted, where they connected, which target identity was used, and how the session ended.
 
-Một sự kiện mở phiên có thể gồm:
+A session-open event may include:
 
 ```json
 {
@@ -203,22 +203,22 @@ Một sự kiện mở phiên có thể gồm:
 }
 ```
 
-Đây là dữ liệu minh họa, không phải schema bắt buộc của một sản phẩm. Thời gian cần dùng định dạng thống nhất và các thành phần cần đồng bộ đồng hồ. Không ghi mật khẩu, cookie, access token hoặc toàn bộ request/response mặc định để “đủ log”. URL query và nội dung form cũng có thể mang secret hoặc dữ liệu cá nhân.
+This is illustrative data, not a mandatory schema for any product. Timestamps must use a consistent format and components must synchronize clocks. Do not log passwords, cookies, access tokens, or full requests/responses by default to "have enough logs". URL query strings and form payloads can also carry secrets or personal data.
 
-Các nguồn bằng chứng có giá trị khác nhau:
+Different evidence sources carry different value:
 
-- **Sự kiện PAM:** giải thích quyết định cấp quyền, mốc phiên và lý do kết thúc.
-- **Metadata HTTP:** cho biết endpoint và kết quả ở mức giao thức, nhưng không luôn chứng minh thao tác nghiệp vụ đã thành công.
-- **Audit tại đích:** xác nhận đối tượng và thay đổi được đích ghi nhận; cần ánh xạ được về phiên và danh tính.
-- **Video hoặc ảnh phiên, nếu có:** giúp xem lại tương tác, nhưng không tự động thể hiện mọi lời gọi API, tác vụ nền hoặc thay đổi ngoài phiên.
+- **PAM events:** explain authorization decisions, session milestones, and termination reasons.
+- **HTTP metadata:** show endpoints and protocol-level outcomes, but do not always prove business operations succeeded.
+- **Target-side audits:** confirm objects and changes recorded by the target; must map back to session and identity.
+- **Session video or screenshots, if available:** help review interactions, yet do not automatically capture every API call, background task, or out-of-band change.
 
-Khả năng ghi hình và che dữ liệu nhạy cảm phụ thuộc cơ chế triển khai. Không hứa ghi lại đầy đủ chỉ từ một reverse proxy HTTP. Kho bằng chứng cần phân quyền xem, bảo vệ tính toàn vẹn, thời hạn lưu và kiểm soát truy cập; người vận hành gateway không nên mặc nhiên có quyền xóa dấu vết về chính mình.
+Recording and sensitive-data masking capabilities depend on deployment mechanisms. Do not promise full capture from an HTTP reverse proxy alone. Evidence stores require view permissions, integrity protection, retention limits, and access controls; gateway operators should not inherently have permission to delete trails of their own activity.
 
-Với console dùng tài khoản chung, bổ sung các khóa tương quan mà đích hỗ trợ và ghi rõ giới hạn quy kết. Việc một log ở đích ghi `admin` tại cùng thời điểm chưa đủ để kết luận chắc chắn ai đã thực hiện nếu nhiều đường truy cập vẫn tồn tại.
+For consoles using shared accounts, add target-supported correlation keys and document attribution limits. A target log showing `admin` at the same timestamp is insufficient to prove definitively who acted if multiple access paths still exist.
 
-## 8. Chính sách minh họa cho console staging
+## 8. Illustrative policy for a staging console
 
-Khối dưới là **mô tả chính sách**, không phải cấu hình có thể nạp trực tiếp vào sản phẩm.
+The block below is a **policy description**, not a configuration loadable directly into a product.
 
 ```yaml
 asset_id: console-stg-01
@@ -251,90 +251,90 @@ audit:
   secrets_in_logs: forbidden
 ```
 
-Để hiện thực hóa mô tả này, phải xác định thành phần chịu trách nhiệm từng dòng và bằng chứng kiểm thử. Chẳng hạn `close_existing_channels: true` cần một cơ chế thực sự đóng WebSocket; nó không được thực hiện chỉ bằng việc kiểm tra cookie ở lần tải trang đầu.
+To realize this description, identify the responsible component for each line and test evidence. For instance, `close_existing_channels: true` needs a mechanism that actually closes WebSockets; it is not achieved merely by checking cookies on initial page load.
 
-Nếu đích không hỗ trợ vô hiệu phiên chủ động, cần nêu rõ thời gian tồn tại còn lại và biện pháp hạn chế như thời hạn phiên đích ngắn hoặc chặn đường truy cập trực tiếp. Việc đổi mật khẩu cũng không bảo đảm mọi cookie hoặc token đã phát hành bị vô hiệu; phải kiểm chứng theo cơ chế của đích.
+If the target does not support active session invalidation, state the remaining lifetime and mitigations such as short target session lifetimes or blocking direct access paths. Changing a password also does not guarantee issued cookies or tokens are invalidated; verify against target behavior.
 
-## 9. Xử lý sự cố mà vẫn kiểm soát quyền
+## 9. Handling incidents while keeping privilege controls
 
-### IdP hoặc dịch vụ chính sách không sẵn sàng
+### IdP or policy service unavailable
 
-Không mở quyền mới chỉ vì thành phần xác thực hoặc phân quyền không phản hồi. Với phiên đang tồn tại, định nghĩa trước điều kiện tiếp tục, thời hạn tối đa và cách xử lý khi không thể kiểm chứng thu hồi. Không có một lựa chọn duy nhất cho mọi hệ thống, nhưng không được kéo dài vô hạn hoặc tự bỏ qua kiểm tra.
+Do not open new access simply because the authentication or authorization component is unresponsive. For existing sessions, predefine continuation conditions, maximum duration, and handling when revocation cannot be verified. There is no single choice for all systems, but never extend indefinitely or bypass checks automatically.
 
-Nếu cần đường break-glass cho sự cố nghiêm trọng, đó phải là quy trình độc lập đã được thiết kế và kiểm soát, có thời hạn, trách nhiệm và bằng chứng; không phải một cờ tắt PAM trong lúc đang khắc phục.
+If a break-glass path is needed for severe incidents, it must be an independently designed and controlled procedure with duration, accountability, and evidence—not a flag disabling PAM mid-recovery.
 
-### Vault không cấp được credential
+### Vault fails to supply credentials
 
-Từ chối mở phiên mới và ghi lỗi đã được lọc secret. Không trả mật khẩu cho người dùng như một phương án chuyển tiếp tạm thời. Phiên đang hoạt động cần tuân theo thời hạn và chính sách riêng, thay vì tự gia hạn vì vault đang lỗi.
+Deny opening new sessions and log a secret-scrubbed error. Do not hand passwords to users as a temporary workaround. Active sessions must follow their own deadlines and policies rather than auto-renewing because the vault is broken.
 
-### Console đổi hostname hoặc chứng thư
+### Console changes hostname or certificate
 
-Kiểm tra việc thay đổi có được phê duyệt và cập nhật danh mục/trust store qua quy trình cấu hình. Không cho phép người dùng nhập host thay thế tùy ý và không bỏ kiểm tra chứng thư.
+Verify whether the change is approved and update the catalog/trust store via configuration procedures. Do not let users enter arbitrary replacement hosts and do not disable certificate checks.
 
-### Hệ thống ghi bằng chứng gặp lỗi
+### Evidence store fails
 
-Định nghĩa trước có chặn phiên mới hay cho phép tiếp tục trong một khoảng hữu hạn với bộ đệm bền vững. Cần tính dung lượng, mã hóa, quyền truy cập, phát hiện thiếu sự kiện và cảnh báo. Khi điều kiện ghi bằng chứng bắt buộc không được đáp ứng, không lặng lẽ chuyển sang phiên không được theo dõi.
+Predefine whether to block new sessions or allow continuation for a bounded interval with durable buffering. Account for capacity, encryption, access controls, event-loss detection, and alerting. When mandatory evidence requirements cannot be met, do not silently fall back to unmonitored sessions.
 
-### Người dùng mất kết nối khi một thao tác đang chạy
+### User disconnects while an operation is running
 
-Không tự động gửi lại một yêu cầu thay đổi trạng thái chỉ vì không nhận được phản hồi. Thao tác có thể đã được đích thực hiện. Kiểm tra trạng thái tại đích hoặc dùng cơ chế idempotency nếu ứng dụng hỗ trợ trước khi thử lại. Ghi phân biệt lỗi đường truyền với kết quả nghiệp vụ chưa biết.
+Do not automatically resend a state-changing request merely because no response arrived. The operation may already have executed at the target. Check target state or use idempotency mechanisms if supported by the application before retrying. Distinguish transport errors from unknown business outcomes.
 
-## 10. Bài thực hành có kiểm chứng
+## 10. Verifiable lab exercise
 
-Thực hiện trong môi trường lab được phép, dùng console thử nghiệm và dữ liệu giả. Không dùng credential production để thử mô hình proxy.
+Run in an authorized lab environment using a test console and fictitious data. Do not use production credentials to test proxy models.
 
-### Chuẩn bị
+### Preparation
 
-Tạo hai danh tính cá nhân A và B, một tài sản staging, một vai trò chỉ đọc và một vai trò vận hành giới hạn. Chuẩn bị endpoint HTTP và WebSocket của console nếu ứng dụng có dùng cả hai. Xác định cách thu log PAM, audit đích và kết quả thu hồi mà không thu secret.
+Create two individual identities A and B, one staging asset, one read-only role, and one limited operator role. Prepare HTTP and WebSocket endpoints of the console if the application uses both. Determine how to collect PAM logs, target audits, and revocation outcomes without collecting secrets.
 
-### Các ca kiểm tra
+### Test cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected outcome |
 |---|---|---|
-| Mở phiên hợp lệ | A có quyền JIT mở console staging | Có phiên và sự kiện cấp quyền; đích áp đúng vai trò |
-| Thiếu quyền | B chưa được cấp quyền thử mở cùng tài sản | Bị từ chối phía máy chủ trước khi nhận phiên đích |
-| Sửa định danh | A sửa asset ID hoặc tham số vai trò | Không nhận thêm quyền hoặc đổi sang tài sản khác |
-| Quyền đích hẹp | A ở vai trò chỉ đọc thử một thao tác ghi trong lab | Đích từ chối, kể cả khi gửi yêu cầu ngoài nút giao diện |
-| Cách ly đồng thời | A và B mở phiên bằng hai ngữ cảnh được cấp riêng | Cookie jar, vai trò và dữ liệu phiên không bị trộn |
-| Hết hạn tuyệt đối | A giữ trang hoạt động qua hạn quyền | Yêu cầu mới bị từ chối; kênh dài được kết thúc theo chính sách |
-| Thu hồi chủ động | Thu hồi grant khi WebSocket đang mở | Không còn thao tác được qua kênh cũ; reconnect bị kiểm tra lại |
-| Mất mạng và reconnect | Ngắt rồi nối lại khi quyền sắp hết hạn | Không đặt lại hạn tuyệt đối hoặc tạo quyền mới ngầm |
-| Redirect ngoài phạm vi | Console lab trả redirect tới host chưa được cho phép | Không tạo đường truy cập được proxy tới host đó |
-| Dọn dẹp thất bại | Mô phỏng lỗi API thu hồi phiên đích | Có trạng thái chưa thu hồi, cảnh báo và cơ chế thử lại |
-| Bằng chứng thiếu | Mô phỏng kho audit không sẵn sàng | Hành vi đúng chính sách đã công bố, có cảnh báo, không mất dấu âm thầm |
+| Open valid session | A with JIT permission opens staging console | Session and grant events exist; target enforces right role |
+| Missing permission | Unapproved B tries opening same asset | Denied server-side before receiving target session |
+| Parameter tampering | A modifies asset ID or role parameter | Gains no extra rights or switch to another asset |
+| Narrow target privileges | A in read-only role tries a write operation in lab | Target denies, even when sent outside UI buttons |
+| Concurrent isolation | A and B open sessions in separately issued contexts | Cookie jars, roles, and session data do not mix |
+| Absolute expiry | A keeps page active past entitlement expiry | New requests denied; long-lived channels closed per policy |
+| Active revocation | Revoke grant while WebSocket is open | Can no longer act on old channel; reconnect re-checked |
+| Network loss and reconnect | Disconnect then reconnect near entitlement expiry | Does not reset absolute expiry or create hidden rights |
+| Out-of-scope redirect | Lab console returns redirect to unauthorized host | Does not create proxied path to that host |
+| Cleanup failure | Simulate target session revocation API failure | Shows unrevoked status, alert, and retry mechanism |
+| Missing evidence | Simulate audit store unavailable | Behavior matches published policy, alerts, no silent loss |
 
-Kiểm chứng việc thu hồi bằng thử một yêu cầu được bảo vệ và kiểm tra trạng thái tại đích, không chỉ quan sát trang báo “session expired”. Với dữ liệu đã hiển thị trên trình duyệt, không thể lấy lại kiến thức người dùng đã nhìn thấy; tiêu chí thu hồi phải tập trung vào quyền truy cập tiếp theo và token còn hiệu lực.
+Verify revocation by attempting a protected request and checking target state rather than merely observing a "session expired" banner. For data already displayed in the browser, knowledge the user has seen cannot be taken back; revocation criteria must focus on subsequent access rights and remaining valid tokens.
 
-### Sản phẩm của bài thực hành
+### Exercise deliverables
 
-Ghi lại sơ đồ hai chặng kết nối, nơi lưu cookie/token, nơi thực thi vai trò đích, các mốc hết hạn và trách nhiệm dọn dẹp. Báo cáo mỗi ca theo điều kiện, kết quả mong đợi, kết quả thực tế và khóa tương quan sự kiện. Khi kiểm tra chưa bao phủ một kênh, ghi rõ khoảng trống thay vì kết luận toàn bộ phiên đã được kiểm soát.
+Document the two-leg connection diagram, cookie/token storage locations, target role enforcement points, expiration milestones, and cleanup responsibilities. Report each case with conditions, expected outcome, actual outcome, and event correlation keys. Where testing did not cover a channel, document the gap rather than concluding the entire session is controlled.
 
-## 11. Sai lầm thường gặp
+## 11. Common misconceptions
 
-**“Đã đăng nhập PAM thì console không cần phân quyền.”** PAM quyết định quyền vào phiên; console vẫn phải kiểm tra từng thao tác bằng quyền của danh tính đích.
+**"Once logged into PAM, the console doesn't need authorization."** PAM decides session entry rights; the console must still check each operation against the target identity's permissions.
 
-**“Không thấy mật khẩu nghĩa là không có credential ở trình duyệt.”** Cookie phiên và token cũng là credential. Cần kiểm tra luồng dữ liệu thực tế và nơi lưu, không chỉ giao diện nhập mật khẩu.
+**"Not seeing a password means there are no credentials in the browser."** Session cookies and tokens are also credentials. Inspect real data flows and storage locations, not just password fields.
 
-**“Đóng gateway là thu hồi mọi thứ.”** Phiên đích, token, quyền JIT và job đang chạy có vòng đời riêng. Cần kiểm tra từng phần và xử lý dọn dẹp thất bại.
+**"Closing the gateway revokes everything."** Target sessions, tokens, JIT rights, and running jobs have separate lifecycles. Check each part and handle cleanup failures.
 
-**“Tất cả console chạy được qua cùng một bộ rewrite.”** Console có thể phụ thuộc origin, URL tuyệt đối, WebSocket hoặc luồng xác thực bên ngoài. Mỗi tích hợp cần được hỗ trợ và kiểm thử khi nâng cấp.
+**"All consoles work through the same rewrite ruleset."** Consoles may depend on origins, absolute URLs, WebSockets, or external auth flows. Each integration needs support and re-testing upon upgrades.
 
-**“Ghi toàn bộ lưu lượng sẽ có audit tốt nhất.”** Ghi quá mức có thể tạo thêm kho secret và dữ liệu nhạy cảm. Bằng chứng cần đủ để truy nguyên, có tương quan với đích và được bảo vệ theo mục đích.
+**"Logging all traffic produces the best audit."** Excessive logging can create new caches of secrets and sensitive data. Evidence must suffice for traceability, correlate with targets, and be protected per purpose.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Nếu gateway chỉ kiểm tra quyền ở lần tải HTML đầu tiên, điều gì có thể xảy ra với WebSocket sau khi grant hết hạn?
-2. Hai tab trên cùng origin có những tài nguyên trình duyệt nào có thể dùng chung? Vì sao tách đường dẫn chưa đủ?
-3. Vì sao giữ mật khẩu tại vault vẫn chưa bảo đảm phiên không làm lộ dữ liệu trên máy người dùng?
-4. Khi tài khoản đích dùng chung, cần thêm bằng chứng gì để truy nguyên, và giới hạn nào vẫn còn?
-5. Sau khi gateway đóng kết nối, bạn kiểm chứng việc thu hồi phiên và quyền ở đích bằng cách nào?
+1. If the gateway checks permissions only on initial HTML load, what can happen to a WebSocket after the grant expires?
+2. Which browser resources can two tabs on the same origin share? Why is separating URL paths insufficient?
+3. Why does keeping passwords in a vault still not guarantee a session cannot leak data onto the user's machine?
+4. When a target account is shared, what extra evidence is needed for attribution, and what limits remain?
+5. After the gateway closes a connection, how do you verify session and privilege revocation at the target?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-1. Kênh đã mở có thể tiếp tục truyền thao tác nếu không có cơ chế hết hạn và chấm dứt riêng; reconnect cũng phải được kiểm tra.
-2. Cookie, storage, cache và service worker có phạm vi liên quan tới origin; tách URL không tự tạo cách ly giữa các ứng dụng và phiên.
-3. Trình duyệt vẫn có thể nhận token, dữ liệu API, nội dung hiển thị hoặc file; phải kiểm soát cả credential phiên và dữ liệu.
-4. Cần ánh xạ người dùng–phiên–tài khoản đích, mốc thời gian, audit đích và kiểm kê đường truy cập khác; tài khoản chung vẫn làm giảm chất lượng quy kết ở đích.
-5. Kiểm tra trạng thái token/phiên và quyền, thử truy cập được bảo vệ trong lab, xác nhận việc gỡ grant, đồng thời xem kết quả dọn dẹp và cảnh báo.
+1. An already-open channel can keep transmitting operations if there is no separate expiry and termination mechanism; reconnects must also be checked.
+2. Cookies, storage, caches, and service workers have origin-related scope; separating URLs does not automatically isolate applications and sessions.
+3. The browser can still receive tokens, API data, displayed content, or files; both session credentials and data must be controlled.
+4. User–session–target-account mappings, timestamps, target audits, and inventory of other access paths are needed; shared accounts still reduce attribution quality at the target.
+5. Check token/session status and permissions, test protected access in the lab, confirm grant removal, and inspect cleanup outcomes and alerts.
 
-Một thiết kế web console proxy đạt mục tiêu PAM khi đường truy cập được giới hạn theo tài sản và thời gian, quyền thực sự được thực thi tại đích, các phiên được cách ly và vòng đời thu hồi có thể kiểm chứng. Đó là các thuộc tính cần chứng minh bằng kiểm thử và bằng chứng vận hành, không chỉ bằng việc mở được console qua trình duyệt.
+A web console proxy design achieves PAM goals when access paths are bounded by asset and time, permissions are actually enforced at the target, sessions are isolated, and revocation lifecycles are verifiable. Those are properties proven by testing and operational evidence, not merely by opening the console in a browser.

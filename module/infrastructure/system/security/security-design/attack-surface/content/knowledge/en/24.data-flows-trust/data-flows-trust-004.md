@@ -1,60 +1,60 @@
 # Trusted service
 
-Trusted service là service được một hệ thống khác chấp nhận giao tiếp hoặc thực hiện một số hành động dựa trên danh tính, quyền và điều kiện bảo mật đã xác minh. Trong kiến trúc phân tán, service thường gọi service khác để đọc dữ liệu, xử lý giao dịch, phát sự kiện, truy cập storage hoặc điều khiển workload. Mỗi kết nối tạo ra một trust relationship: caller cần chứng minh danh tính; callee cần quyết định hành động nào được phép; cả hai cần bảo vệ dữ liệu và bằng chứng của request.
+A trusted service is a service that another system permits to communicate or perform specific actions based on verified identity, permissions, and security conditions. In distributed architectures, services routinely call other services to read data, process transactions, emit events, access storage, or control workloads. Every connection establishes a trust relationship: the caller must prove its identity; the callee must decide which actions are permitted; and both must protect the data and request evidence.
 
-Một service không trở nên đáng tin chỉ vì nó nằm trong cùng VPC, cluster, subnet hoặc organization. Mạng nội bộ có thể chứa workload bị compromise, misconfiguration, service account dùng chung hoặc endpoint bị giả mạo. Tương tự, việc một service có certificate hợp lệ chỉ chứng minh nó sở hữu private key tương ứng với identity được cấp; nó không tự động có quyền gọi mọi API hoặc đọc mọi dữ liệu.
+A service does not become trustworthy simply because it runs inside the same VPC, cluster, subnet, or organization. Internal networks can harbor compromised workloads, misconfigurations, shared service accounts, or spoofed endpoints. Similarly, holding a valid certificate only proves a service possesses the private key corresponding to an issued identity; it does not automatically authorize calling every API or reading all data.
 
-Trust cần được thiết lập theo từng quan hệ service-to-service, có phạm vi, mục đích, thời hạn và owner. Cần biết service nào gọi service nào, dùng identity nào, dữ liệu gì đi qua, action nào được phép, endpoint nào là nguồn chính thức và cách thu hồi trust khi workload bị compromise. Trust cũng không nên tự động lan truyền qua nhiều hop: service A được phép gọi B không có nghĩa B được phép chuyển nguyên quyền của A sang C.
+Trust must be established per service-to-service relationship with explicit scope, purpose, lifetime, and ownership. You need to know which service calls which, using what identity, what data traverses the link, which actions are allowed, which endpoints are authoritative, and how to revoke trust when a workload is compromised. Trust should also not propagate automatically across multiple hops: allowing service A to call B does not mean B should pass A's full privileges onward to C.
 
-Bài học này hướng dẫn cách lập service trust inventory và data flow; xác minh workload identity bằng mTLS, certificate hoặc token; giới hạn audience, scope và resource; thiết kế authorization tại service đích; kiểm soát service mesh, gateway, broker và third-party integration; bảo vệ credential, endpoint và egress; phát hiện trust abuse; đồng thời kiểm thử identity, authorization, replay và trust boundary trong phạm vi được phê duyệt.
+This lesson explains how to build a service trust inventory and data flow; verify workload identity using mTLS, certificates, or tokens; restrict audience, scope, and resources; design authorization at the target service; govern service meshes, gateways, brokers, and third-party integrations; protect credentials, endpoints, and egress; detect trust abuse; and test identity, authorization, replay, and trust boundaries within approved scope.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích trusted service và phân biệt network reachability với service identity.
-- Lập inventory service-to-service theo caller, callee, purpose, data và owner.
-- Vẽ data flow và xác định trust boundary qua nhiều service.
-- Thiết kế workload identity và xác minh service principal.
-- Sử dụng mTLS, certificate, token audience và scope đúng mục đích.
-- Phân biệt authentication, authorization và delegation giữa các service.
-- Giới hạn quyền của service account và workload identity.
-- Bảo vệ message broker, event bus, queue và asynchronous consumer.
-- Kiểm soát third-party service, webhook và external API.
-- Phát hiện confused deputy, token forwarding, identity spoofing và trust transitivity.
-- Quản lý certificate, token, secret rotation và revocation.
-- Kiểm thử service trust, direct access, replay và authorization trong môi trường được duyệt.
+- Explain what a trusted service is and distinguish network reachability from service identity.
+- Build a service-to-service inventory covering caller, callee, purpose, data, and owner.
+- Map data flows and identify trust boundaries across multiple services.
+- Design workload identities and verify service principals.
+- Use mTLS, certificates, token audiences, and scopes appropriately.
+- Distinguish authentication, authorization, and delegation between services.
+- Restrict privileges of service accounts and workload identities.
+- Protect message brokers, event buses, queues, and asynchronous consumers.
+- Control third-party services, webhooks, and external APIs.
+- Detect confused deputy, token forwarding, identity spoofing, and trust transitivity.
+- Manage certificate, token, and secret rotation and revocation.
+- Test service trust, direct access, replay, and authorization in approved environments.
 
-## 1. Service trust trong kiến trúc phân tán
+## 1. Service Trust in Distributed Architectures
 
-Service là thành phần phần mềm cung cấp chức năng qua API, RPC, message queue hoặc giao thức khác. Một service có thể chạy trong VM, container, Kubernetes, serverless platform, appliance hoặc môi trường của nhà cung cấp.
+A service is a software component exposing functionality via APIs, RPC, message queues, or other protocols. A service may run inside a VM, container, Kubernetes, serverless platform, appliance, or vendor-managed environment.
 
-Ví dụ về service relationship:
+Examples of service relationships:
 
-- Web frontend gọi backend API.
-- Order service gọi inventory và payment service.
-- Application gọi identity provider.
-- Worker nhận message từ broker rồi ghi dữ liệu.
-- Service gọi cloud storage hoặc managed database.
-- CI/CD deployment service gọi cloud control plane.
-- Internal application gọi SaaS hoặc external API.
+- Web frontend calling a backend API.
+- Order service calling inventory and payment services.
+- Application calling an identity provider.
+- Worker consuming messages from a broker and writing data.
+- Service calling cloud storage or a managed database.
+- CI/CD deployment service calling a cloud control plane.
+- Internal application calling a SaaS or external API.
 
-### 1.1. Trusted service không phải trusted network
+### 1.1. Trusted Service Is Not a Trusted Network
 
-Network policy quyết định đường kết nối có thể được thiết lập. Service identity xác định workload hoặc principal nào đang kết nối. Authorization quyết định principal đó được phép làm gì.
+Network policies determine whether a connection path can be established. Service identity determines which workload or principal is connecting. Authorization determines what that principal is allowed to do.
 
-| Lớp | Câu hỏi | Cơ chế ví dụ |
+| Layer | Question | Example Mechanisms |
 |---|---|---|
-| Network reachability | Có thể kết nối tới endpoint không? | Firewall, security group, NetworkPolicy |
-| Service identity | Caller là workload nào? | mTLS, workload identity, signed token |
-| Authentication | Bằng chứng identity có hợp lệ không? | Certificate/token verification |
-| Authorization | Caller được phép action/resource nào? | RBAC, ABAC, policy engine |
-| Data protection | Dữ liệu có được bảo vệ không? | TLS, encryption, minimization |
-| Audit | Ai gọi gì, khi nào và kết quả? | Structured logs, traces, audit events |
+| Network reachability | Can it connect to the endpoint? | Firewall, security group, NetworkPolicy |
+| Service identity | Which workload is the caller? | mTLS, workload identity, signed token |
+| Authentication | Is the identity proof valid? | Certificate/token verification |
+| Authorization | Which actions/resources is the caller allowed? | RBAC, ABAC, policy engine |
+| Data protection | Is the data protected? | TLS, encryption, minimization |
+| Audit | Who called what, when, and with what outcome? | Structured logs, traces, audit events |
 
-Một kết nối thành công chỉ chứng minh đường mạng hoạt động. Nó không chứng minh caller có identity hợp lệ hoặc có quyền truy cập resource.
+A successful connection proves only that the network path works. It does not prove the caller holds a valid identity or has permission to access resources.
 
-### 1.2. Service trust graph
+### 1.2. Service Trust Graph
 
 ~~~mermaid
 flowchart LR
@@ -77,37 +77,37 @@ flowchart LR
     L <-->|Events| W
 ~~~
 
-Mỗi mũi tên là một quan hệ cần được mô tả. Cần ghi protocol, identity, token/certificate, action, data classification, endpoint, owner và cách thu hồi quyền.
+Each arrow represents a relationship that must be documented. Record the protocol, identity, token/certificate, actions, data classification, endpoint, owner, and revocation method.
 
-### 1.3. Trust boundary
+### 1.3. Trust Boundaries
 
-Trust boundary là ranh giới nơi mức tin cậy, quyền hoặc trách nhiệm bảo vệ thay đổi. Ví dụ:
+A trust boundary is where trust levels, permissions, or protection responsibilities change. Examples:
 
-- Public client tới frontend.
-- Frontend tới internal API.
-- Application tới payment provider.
-- Service tới message broker.
-- Workload tới cloud metadata hoặc control plane.
-- Service account tới database.
-- Organization tới SaaS provider.
-- Production workload tới shared platform service.
+- Public client to frontend.
+- Frontend to internal API.
+- Application to payment provider.
+- Service to message broker.
+- Workload to cloud metadata or control plane.
+- Service account to database.
+- Organization to SaaS provider.
+- Production workload to shared platform service.
 
-Khi request vượt boundary, callee cần xác minh identity và authorization theo policy của chính nó. Không mặc định rằng request đã được một service trước đó kiểm tra đầy đủ.
+When a request crosses a boundary, the callee must verify identity and authorization according to its own policy. Never assume a request was adequately checked by an upstream service.
 
-## 2. Service inventory và trust contract
+## 2. Service Inventory and Trust Contracts
 
-Không thể kiểm soát trust nếu tổ chức không biết service nào đang giao tiếp và vì sao.
+Trust cannot be controlled if an organization does not know which services are communicating and why.
 
-### 2.1. Trường inventory
+### 2.1. Inventory Fields
 
-| Nhóm | Thông tin |
+| Category | Information |
 |---|---|
 | Service identity | Service ID, workload identity, namespace |
-| Ownership | Team owner, on-call, business owner |
+| Ownership | Owning team, on-call, business owner |
 | Runtime | VM, container, Kubernetes, serverless, SaaS |
 | Environment | Dev, test, staging, production |
-| Caller/callee | Source service và destination service |
-| Purpose | Business action và use case |
+| Caller/callee | Source service and destination service |
+| Purpose | Business action and use case |
 | Protocol | HTTPS, gRPC, AMQP, Kafka, database protocol |
 | Endpoint | DNS, service name, port, region |
 | Authentication | mTLS, OIDC token, signed request, API key |
@@ -120,73 +120,73 @@ Không thể kiểm soát trust nếu tổ chức không biết service nào đa
 | Observability | Trace, audit event, alert |
 | Lifecycle | Created, reviewed, deprecated, revoked |
 
-Không ghi raw secret, token hoặc private key vào inventory. Dùng reference tới secret manager, certificate identifier hoặc principal ID.
+Never store raw secrets, tokens, or private keys in the inventory. Use references to a secret manager, certificate identifier, or principal ID.
 
-### 2.2. Trust contract
+### 2.2. Trust Contract
 
-Trust contract là thỏa thuận kỹ thuật và vận hành giữa caller và callee. Nó nên trả lời:
+A trust contract is the technical and operational agreement between caller and callee. It should answer:
 
-- Caller identity nào được chấp nhận?
-- Identity được cấp bởi issuer hoặc authority nào?
-- Caller được phép gọi action nào?
-- Resource và tenant scope ra sao?
-- Data nào được gửi hoặc nhận?
-- Có cần user delegation hoặc approval không?
-- Token/certificate có thời hạn bao lâu?
-- Endpoint và protocol nào được phép?
-- Timeout, retry và idempotency được thiết kế thế nào?
-- Audit event và owner nào chịu trách nhiệm?
-- Cách revoke trust khi một service bị compromise?
+- Which caller identities are accepted?
+- Which issuer or authority issues those identities?
+- Which actions is the caller permitted to invoke?
+- What are the resource and tenant scopes?
+- What data is sent or received?
+- Is user delegation or approval required?
+- What is the lifetime of tokens/certificates?
+- Which endpoints and protocols are allowed?
+- How are timeouts, retries, and idempotency designed?
+- Which audit events and owners are accountable?
+- How is trust revoked if a service is compromised?
 
-Contract cần được version hóa và review khi service, API, data classification hoặc permission thay đổi.
+Contracts must be versioned and reviewed whenever services, APIs, data classifications, or permissions change.
 
-### 2.3. Service registry
+### 2.3. Service Registry
 
-Service registry hoặc catalog có thể lưu service ID, owner, endpoint và metadata. Cần bảo vệ quyền đăng ký và cập nhật để attacker không thể đăng ký service giả hoặc chiếm tên. DNS/service discovery cần xác thực nguồn cấu hình và giới hạn ai có thể thay đổi endpoint.
+A service registry or catalog can store service IDs, owners, endpoints, and metadata. Protect registration and update permissions so attackers cannot register rogue services or hijack names. DNS/service discovery must authenticate configuration sources and restrict who can modify endpoints.
 
-Không dùng tên DNS hoặc service label đơn lẻ làm bằng chứng identity. Tên chỉ giúp tìm endpoint; certificate/token mới cung cấp bằng chứng danh tính có thể xác minh.
+Never treat DNS names or service labels alone as proof of identity. Names locate endpoints; certificates or tokens provide verifiable identity proof.
 
-## 3. Workload identity
+## 3. Workload Identity
 
-Workload identity là danh tính gắn với service, process hoặc workload thay vì con người. Nó giúp service xác thực với service khác mà không cần dùng credential người thật hoặc shared password.
+A workload identity is an identity bound to a service, process, or workload rather than a human user. It enables services to authenticate to other services without human credentials or shared passwords.
 
-### 3.1. Identity attributes
+### 3.1. Identity Attributes
 
-Một workload identity có thể chứa:
+A workload identity may include:
 
 - Subject/service principal ID.
-- Issuer hoặc trust domain.
+- Issuer or trust domain.
 - Audience/destination.
-- Namespace, workload hoặc runtime identity.
-- Environment và deployment context.
-- Expiry và key/certificate version.
-- Scope hoặc role được policy liên kết.
-- Attestation hoặc device/workload attributes nếu có.
+- Namespace, workload, or runtime identity.
+- Environment and deployment context.
+- Expiry and key/certificate version.
+- Policy-bound scopes or roles.
+- Attestation or device/workload attributes where available.
 
-Identity cần ổn định đủ để quản lý policy nhưng không nên gắn chặt với IP hoặc hostname có thể thay đổi.
+Identities should be stable enough for policy management without being tightly coupled to mutable IPs or hostnames.
 
-### 3.2. Cấp phát identity
+### 3.2. Identity Issuance
 
-- Chỉ workload được xác minh mới được nhận identity.
-- Dùng control plane hoặc identity provider được bảo vệ.
-- Tách identity theo service và environment.
-- Không tái sử dụng private key giữa workload.
-- Dùng token/certificate ngắn hạn khi có thể.
-- Ghi owner và purpose.
-- Thu hồi identity khi workload bị xóa hoặc compromise.
-- Giám sát việc tạo principal và thay đổi trust relationship.
+- Issue identities only to verified workloads.
+- Use a hardened control plane or identity provider.
+- Separate identities per service and environment.
+- Never reuse private keys across workloads.
+- Prefer short-lived tokens/certificates whenever possible.
+- Record owner and purpose.
+- Revoke identity immediately when a workload is deleted or compromised.
+- Monitor principal creation and trust relationship changes.
 
-### 3.3. SPIFFE/SPIRE và các hệ thống tương đương
+### 3.3. SPIFFE/SPIRE and Equivalent Systems
 
-SPIFFE định nghĩa mô hình identity cho workload, thường biểu diễn bằng SPIFFE ID và SVID. SPIRE là một implementation có thể xác minh workload và cấp SVID. Những hệ thống tương tự có thể cung cấp workload identity qua certificate hoặc token.
+SPIFFE defines a workload identity model typically expressed using SPIFFE IDs and SVIDs. SPIRE is an implementation that attests workloads and issues SVIDs. Equivalent systems may provide workload identities via certificates or tokens.
 
-Khi dùng, cần quản lý trust domain, registration entry, selector, attestation, rotation và trust bundle. Không cấp identity rộng cho mọi workload trong một namespace nếu mỗi service có nhiệm vụ khác nhau.
+When adopting them, manage trust domains, registration entries, selectors, attestation, rotation, and trust bundles. Avoid issuing a broad shared identity to all workloads in a namespace when each service has distinct responsibilities.
 
-## 4. Mutual TLS và certificate trust
+## 4. Mutual TLS and Certificate Trust
 
-Mutual TLS (mTLS) cho phép cả client và server xác minh certificate của phía còn lại trong quá trình thiết lập TLS. Nó giúp bảo vệ kênh và xác minh identity ở mức transport.
+Mutual TLS (mTLS) allows both client and server to verify each other's certificates during the TLS handshake. It protects the transport channel and authenticates peer identity at the transport layer.
 
-### 4.1. mTLS flow
+### 4.1. mTLS Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -200,453 +200,453 @@ sequenceDiagram
     A->>B: TLS ClientHello
     B-->>A: Server certificate and proof
     A->>B: Client certificate and proof
-    Note over A,B: Hai bên xác minh certificate và identity của peer
+    Note over A,B: Both parties verify peer certificates and identity
     A->>B: Authenticated application request
     B->>B: Apply authorization policy
 ~~~
 
-mTLS bảo vệ kênh và xác minh peer identity. Service vẫn cần authorization ở application layer.
+mTLS secures the channel and verifies peer identity. The service still requires application-layer authorization.
 
-### 4.2. Certificate validation
+### 4.2. Certificate Validation
 
-Kiểm tra:
+Verify:
 
-- Certificate chain tới trust anchor được phê duyệt.
-- SAN/URI identity khớp service dự kiến.
-- Certificate còn hiệu lực.
-- Key usage và extended key usage phù hợp.
-- Revocation hoặc trust bundle update được xử lý.
-- Server/client không chấp nhận certificate từ CA không được tin cậy.
-- Rotation không làm gián đoạn service.
-- Private key được lưu trong secure storage hoặc HSM phù hợp.
+- Certificate chain up to an approved trust anchor.
+- SAN/URI identity matching the expected service.
+- Certificate validity period.
+- Appropriate Key Usage and Extended Key Usage.
+- Handling of revocations or trust bundle updates.
+- Rejection of certificates from untrusted CAs by both server and client.
+- Non-disruptive rotation across services.
+- Storage of private keys in appropriate secure storage or HSMs.
 
-Không chỉ kiểm tra certificate có chữ ký hợp lệ. Cần xác minh identity và mục đích certificate có phù hợp với service relationship không.
+Do not check only whether a certificate has a valid signature. Verify that the identity and intended usage match the service relationship.
 
-### 4.3. Trust bundle và CA lifecycle
+### 4.3. Trust Bundles and CA Lifecycle
 
-Tổ chức có thể có nhiều trust domain hoặc CA cho môi trường khác nhau. Tách trust bundle theo environment và purpose. Khi CA bị compromise, cần có quy trình thu hồi, phát hành lại certificate và cập nhật trust bundle. Tránh một root CA có quyền cấp mọi identity trên toàn hệ thống nếu không cần.
+Organizations may maintain separate trust domains or CAs for different environments. Segregate trust bundles by environment and purpose. If a CA is compromised, have a procedure to revoke, re-issue certificates, and distribute updated trust bundles. Avoid letting a single root CA issue every identity across the entire organization unnecessarily.
 
-## 5. Token-based service authentication
+## 5. Token-Based Service Authentication
 
-OAuth 2.0 client credentials hoặc workload identity federation thường được dùng để cấp access token cho service-to-service request. Token cần được giới hạn cho destination và action cụ thể.
+OAuth 2.0 client credentials or workload identity federation are commonly used to issue access tokens for service-to-service requests. Tokens must be scoped to specific destinations and actions.
 
-### 5.1. Token validation
+### 5.1. Token Validation
 
-Callee cần kiểm tra:
+The callee must verify:
 
-- Signature hoặc introspection result.
+- Signature or introspection result.
 - Issuer.
 - Audience.
-- Expiry và not-before.
+- Expiry and `not-before` claims.
 - Scope/role.
 - Subject/client identity.
-- Token type và intended use.
-- Tenant/resource binding nếu có.
-- Revocation hoặc policy version theo khả năng.
+- Token type and intended use.
+- Tenant/resource binding where applicable.
+- Revocation or policy version where supported.
 
-Không chỉ decode JWT rồi tin claim. Decode không xác minh chữ ký. Không chấp nhận token có audience dành cho service khác.
+Never decode a JWT and trust its claims without verifying the signature. Decoding does not verify authenticity. Never accept tokens whose audience targets another service.
 
-### 5.2. Audience restriction
+### 5.2. Audience Restriction
 
-Audience giúp giới hạn token tới resource server cụ thể. Nếu token dành cho inventory service được dùng tại payment service, có thể xảy ra token substitution hoặc confused deputy. Mỗi service nên yêu cầu audience của chính nó và không chấp nhận token được cấp cho API khác.
+Audience restricts a token to a specific resource server. If a token issued for the inventory service is accepted by the payment service, token substitution or confused deputy attacks can occur. Each service should require its own audience and reject tokens issued for other APIs.
 
-### 5.3. Scope và permission
+### 5.3. Scopes and Permissions
 
-Scope nên phản ánh action cụ thể, ví dụ:
+Scopes should reflect specific actions, such as:
 
-- inventory.read
-- order.status.update
-- payment.authorize
-- document.metadata.read
+- `inventory.read`
+- `order.status.update`
+- `payment.authorize`
+- `document.metadata.read`
 
-Scope cần gắn với resource và tenant policy. Một token có scope rộng như admin:* làm tăng blast radius. Không cấp quyền đọc và ghi toàn hệ thống cho service chỉ cần một action nhỏ.
+Scopes must align with resource and tenant policies. Broad scopes such as `admin:*` expand the blast radius. Never grant system-wide read and write permissions to a service that needs only a single narrow action.
 
-### 5.4. Token exchange và delegation
+### 5.4. Token Exchange and Delegation
 
-Nếu service A gọi B thay mặt user, cần phân biệt:
+When service A calls B on behalf of a user, distinguish:
 
-- A gọi B bằng identity của A.
-- A gọi B với delegated user context.
-- A truyền một user token nguyên bản.
-- A đổi token qua token exchange để tạo token dành cho B.
+- A calling B with A's own identity.
+- A calling B with delegated user context.
+- A forwarding an original user token.
+- A exchanging a token via token exchange to mint a token intended for B.
 
-Không chuyển token người dùng nguyên bản qua nhiều service nếu không cần. Token exchange cần giữ actor chain, subject, audience, scope và expiry. Callee phải biết cả service caller và user subject khi policy cần cả hai.
+Avoid forwarding raw user tokens across multiple services unnecessarily. Token exchange should preserve the actor chain, subject, audience, scope, and expiration. The callee must know both the calling service and the user subject when policies depend on both.
 
-## 6. Authentication khác authorization
+## 6. Authentication vs. Authorization
 
-Authentication xác minh caller là service nào. Authorization quyết định service đó được phép làm gì.
+Authentication verifies which service is calling. Authorization determines what that service is allowed to do.
 
-Ví dụ, inventory service có thể xác thực order service qua mTLS. Điều đó không tự động cho phép order service xóa mọi inventory item. Cần policy cụ thể như đọc trạng thái stock cho SKU thuộc order đang xử lý.
+For example, the inventory service may authenticate the order service via mTLS. That does not automatically authorize the order service to delete all inventory items. Policy should permit specific actions, such as reading stock status for SKUs belonging to an active order.
 
-### 6.1. Authorization dimensions
+### 6.1. Authorization Dimensions
 
-- Principal: service identity và delegated user nếu có.
+- Principal: service identity and delegated user if present.
 - Action: read, write, approve, publish, delete.
 - Resource: object, collection, tenant, topic, database.
 - Context: environment, request purpose, time, risk.
 - Relationship: service owner, workload group, tenant membership.
 - Data classification: public, internal, confidential, restricted.
 
-### 6.2. Policy enforcement point
+### 6.2. Policy Enforcement Point
 
-Enforce authorization ở service đích hoặc policy enforcement point được service đích tin cậy. Gateway có thể thực hiện coarse-grained check nhưng không nên thay object-level authorization ở callee.
+Enforce authorization at the destination service or a policy enforcement point trusted by it. A gateway may perform coarse-grained checks, but it should not replace object-level authorization at the callee.
 
-### 6.3. Default-deny
+### 6.3. Default-Deny
 
-Nếu identity không rõ, token invalid, policy lookup lỗi hoặc resource scope không khớp, từ chối. Không fallback sang anonymous/internal trust chỉ để request tiếp tục.
+If identity is unclear, the token is invalid, policy lookup fails, or resource scope mismatches, deny the request. Never fall back to anonymous or implicit internal trust just to keep traffic flowing.
 
-## 7. Service mesh
+## 7. Service Mesh
 
-Service mesh có thể cung cấp mTLS, service identity, traffic policy, telemetry và retry. Nó giảm nhu cầu tự triển khai một số control ở từng service nhưng không thay thế application authorization.
+A service mesh can provide mTLS, service identity, traffic policies, telemetry, and retries. It reduces the need to re-implement certain controls in every service, but it does not replace application authorization.
 
-### 7.1. Mesh controls
+### 7.1. Mesh Controls
 
-- mTLS strict mode khi phù hợp.
-- Service identity theo workload.
-- AuthorizationPolicy theo principal, namespace, method và path.
-- Egress gateway cho external traffic.
-- Certificate rotation tự động.
-- Telemetry và access log.
-- Policy rollout có kiểm thử.
-- Control plane được bảo vệ và audit.
+- Strict mTLS mode where appropriate.
+- Workload-based service identity.
+- AuthorizationPolicy by principal, namespace, method, and path.
+- Egress gateways for external traffic.
+- Automated certificate rotation.
+- Telemetry and access logs.
+- Tested policy rollouts.
+- Hardened and audited control plane.
 
-### 7.2. Mesh bypass
+### 7.2. Mesh Bypass
 
-Rà soát:
+Review:
 
-- Workload có thể truy cập trực tiếp port của application không?
-- Sidecar có bị bỏ qua bởi hostNetwork hoặc excluded port không?
-- Node hoặc host có thể gọi service mà không qua mesh không?
-- External load balancer có route thẳng tới pod không?
-- Policy có áp dụng cho mọi namespace và workload không?
-- Service có listener phụ không được mesh bảo vệ không?
+- Can workloads reach the application port directly?
+- Can sidecars be bypassed via `hostNetwork` or excluded ports?
+- Can nodes or hosts call the service without traversing the mesh?
+- Does an external load balancer route directly to pods?
+- Are policies applied across all namespaces and workloads?
+- Does the service expose secondary listeners unprotected by the mesh?
 
-Nếu service tin rằng mesh đã xác thực caller, cần bảo đảm mọi đường tới listener đều nằm trong trust model. Không giả định sidecar tồn tại là mọi traffic đã được bảo vệ.
+If a service relies on the mesh to authenticate callers, ensure every path to its listeners falls inside that trust model. Never assume the mere presence of a sidecar protects all traffic.
 
-### 7.3. Application authorization vẫn cần thiết
+### 7.3. Application Authorization Remains Necessary
 
-Mesh policy có thể cho phép order service gọi inventory service, nhưng application vẫn cần kiểm tra SKU, tenant và business action. Mesh thường không có đầy đủ ngữ cảnh object-level để quyết định mọi quyền.
+Mesh policies may allow the order service to call the inventory service, yet the application still must check SKUs, tenants, and business actions. A mesh rarely possesses full object-level context to make every authorization decision.
 
-## 8. Service trust qua message broker và event bus
+## 8. Service Trust Across Message Brokers and Event Buses
 
-Asynchronous communication có trust boundary khác request-response. Producer gửi message, broker lưu/chuyển tiếp và consumer xử lý sau đó. Identity của producer và message origin cần được bảo vệ.
+Asynchronous communication has different trust boundaries than synchronous request-response. A producer sends a message, the broker stores/forwards it, and a consumer processes it later. Both producer identity and message provenance must be protected.
 
-### 8.1. Producer và consumer identity
+### 8.1. Producer and Consumer Identity
 
-- Xác thực producer với broker.
-- Xác thực consumer và giới hạn topic/queue.
-- Tách quyền publish và consume.
-- Giới hạn topic theo business domain.
-- Dùng TLS/mTLS hoặc cơ chế identity của broker.
-- Không dùng shared broker admin credential trong ứng dụng.
-- Audit ACL và topic configuration.
+- Authenticate producers to the broker.
+- Authenticate consumers and restrict topics/queues.
+- Separate publish and consume permissions.
+- Scope topics by business domain.
+- Use TLS/mTLS or broker-native identity mechanisms.
+- Never embed shared broker admin credentials in applications.
+- Audit ACLs and topic configurations.
 
-### 8.2. Message integrity và provenance
+### 8.2. Message Integrity and Provenance
 
-Message nên có schema/version, event ID, producer identity hoặc provenance metadata phù hợp. Nếu message đi qua nhiều broker hoặc bridge, cần xác định trust boundary và giữ lại thông tin origin. Không tin header do producer không xác thực tự khai báo.
+Messages should carry schema/version, event ID, producer identity, or appropriate provenance metadata. If messages traverse multiple brokers or bridges, define trust boundaries and preserve origin metadata. Never trust headers self-asserted by unauthenticated producers.
 
-### 8.3. Replay và duplicate
+### 8.3. Replay and Duplicates
 
-Message có thể được giao lại, consumer có thể retry và event có thể bị replay. Dùng event ID, idempotency, timestamp/expiry hoặc sequence policy phù hợp. Không giả định broker delivery exactly-once cho mọi hệ thống.
+Messages can be redelivered, consumers can retry, and events can be replayed. Apply event IDs, idempotency, timestamps/expiry, or sequence policies as appropriate. Never assume broker delivery is strictly once end-to-end across all systems.
 
-### 8.4. Consumer authorization
+### 8.4. Consumer Authorization
 
-Consumer cần xác minh message thuộc topic và producer được phép. Không thực hiện side effect nhạy cảm chỉ dựa trên payload. Nếu event yêu cầu thay đổi quyền hoặc giao dịch, xác minh provenance, schema, signature nếu cần và business invariant.
+Consumers must verify that messages belong to authorized topics and producers. Never trigger sensitive side effects based solely on payload content. If an event alters permissions or transactions, verify provenance, schema, signatures if required, and business invariants.
 
-## 9. Third-party và external service
+## 9. Third-Party and External Services
 
-Service bên ngoài không nằm trong cùng trust domain. Một API key hợp lệ hoặc TLS connection không chứng minh vendor xử lý dữ liệu theo đúng purpose.
+External services do not reside within the same trust domain. A valid API key or TLS connection does not prove a vendor handles data according to your intended purpose.
 
-### 9.1. Vendor trust review
+### 9.1. Vendor Trust Review
 
-- Vendor identity và security contact.
-- API endpoint và domain ownership.
+- Vendor identity and security contact.
+- API endpoints and domain ownership.
 - Data processing purpose.
-- Data classification và residency.
-- Subprocessor và onward transfer.
-- Authentication và authorization model.
-- Credential rotation và revocation.
+- Data classification and residency.
+- Subprocessors and onward transfers.
+- Authentication and authorization model.
+- Credential rotation and revocation.
 - Incident notification.
-- Availability, retry và rate limit.
-- Logging, audit và support access.
-- Contract, retention và deletion.
+- Availability, retries, and rate limits.
+- Logging, audit, and support access.
+- Contract, retention, and deletion terms.
 
-### 9.2. External API controls
+### 9.2. External API Controls
 
-- Egress allowlist hoặc proxy.
+- Egress allowlist or proxy.
 - TLS certificate validation.
-- Token scope và quota.
-- Request signing nếu giao thức yêu cầu.
-- Timeout và response size limit.
-- Validate response schema.
-- Không tin redirect tới arbitrary host.
-- Không đưa secret hoặc PII vào URL.
-- Redact request/response log.
-- Circuit breaker và retry budget.
+- Token scopes and quotas.
+- Request signing if required by protocol.
+- Timeouts and response size limits.
+- Response schema validation.
+- Disabling redirects to arbitrary hosts.
+- Avoiding secrets or PII in URLs.
+- Redacting request/response logs.
+- Circuit breakers and retry budgets.
 
-### 9.3. Webhook trust
+### 9.3. Webhook Trust
 
-Webhook inbound cần xác minh signature theo raw body và thuật toán vendor công bố, timestamp và replay protection. Không chỉ tin source IP hoặc User-Agent. Webhook secret cần riêng theo endpoint/environment và được rotate.
+Inbound webhooks must verify signatures against the raw body using the vendor-specified algorithm, along with timestamps and replay protection. Never rely solely on source IP or `User-Agent`. Webhook secrets must be unique per endpoint/environment and rotated regularly.
 
-## 10. Trust transitivity và confused deputy
+## 10. Trust Transitivity and Confused Deputy
 
-Trust transitivity xảy ra khi service được tin bởi một service khác rồi quyền đó được truyền tiếp mà không có kiểm tra độc lập. Confused deputy xuất hiện khi service có quyền cao bị caller thuyết phục dùng quyền của chính nó cho mục đích caller không được phép.
+Trust transitivity occurs when a service trusted by another service passes that trust onward without independent verification. A confused deputy occurs when a privileged service is tricked by a caller into exercising its own authority for actions the caller is not permitted to perform.
 
-### 10.1. Ví dụ confused deputy
+### 10.1. Confused Deputy Example
 
-Một reporting service có quyền đọc dữ liệu của nhiều tenant. User gọi reporting API và truyền tenant ID trong request. Nếu service dùng credential rộng của chính nó mà không kiểm tra user có quyền với tenant đó, service trở thành confused deputy và trả dữ liệu vượt quyền.
+A reporting service holds permissions to read data across multiple tenants. A user calls the reporting API and supplies a tenant ID in the request. If the service uses its own broad credentials without checking whether the user has access to that tenant, it becomes a confused deputy and exposes unauthorized data.
 
-### 10.2. Kiểm soát delegation
+### 10.2. Delegation Controls
 
-- Phân biệt actor service và subject user.
-- Giới hạn token audience và scope.
-- Không dùng credential của service thay quyền user nếu chưa có policy.
-- Kiểm tra tenant/resource relationship tại callee.
-- Ghi delegation chain và approval.
-- Không tin tenant ID hoặc role do caller tự gửi.
-- Giới hạn service identity theo resource/action cần thiết.
-- Tránh token forwarding không có mục đích.
+- Distinguish between the actor service and the user subject.
+- Restrict token audience and scope.
+- Never substitute service credentials for user permissions without explicit policy.
+- Verify tenant/resource relationships at the callee.
+- Record delegation chains and approvals.
+- Never trust caller-supplied tenant IDs or roles.
+- Scope service identities to required resources and actions.
+- Avoid purposeless token forwarding.
 
-### 10.3. Trust chain
+### 10.3. Trust Chains
 
-Với chuỗi A → B → C, cần xác định:
+For a chain A → B → C, determine:
 
-- B gọi C bằng identity của B hay delegated identity của A?
-- C có cần biết actor ban đầu không?
-- Scope nào được giữ lại?
-- Token có audience cho C không?
-- B có thể mở rộng quyền của A không?
-- Audit có thể truy vết A → B → C không?
+- Does B call C using B's identity or A's delegated identity?
+- Does C need to know the original actor?
+- Which scopes are preserved?
+- Is the token's audience scoped to C?
+- Can B escalate A's permissions?
+- Can audits trace A → B → C?
 
-Không tự động truyền toàn bộ quyền của A sang C chỉ vì A được phép gọi B.
+Never automatically propagate all of A's permissions to C merely because A is permitted to call B.
 
-## 11. Endpoint discovery, DNS và network trust
+## 11. Endpoint Discovery, DNS, and Network Trust
 
-Service discovery tìm endpoint để kết nối. Endpoint có thể thay đổi do autoscaling, failover, DNS, load balancer hoặc deployment. Cần bảo vệ cả discovery và kết nối.
+Service discovery locates endpoints for connections. Endpoints may shift due to autoscaling, failover, DNS, load balancers, or deployments. Both discovery and connection establishment must be protected.
 
-### 11.1. DNS và service registry
+### 11.1. DNS and Service Registry
 
-- Giới hạn ai được đăng ký hoặc cập nhật service.
-- Xác minh registry source và authentication.
-- Kiểm tra DNS record change và ownership.
-- Không coi hostname là identity.
-- Dùng certificate identity khớp service name/trust domain.
-- Theo dõi endpoint thay đổi ngoài deployment.
-- Bảo vệ internal DNS và split-horizon configuration.
+- Restrict who can register or update services.
+- Verify registry sources and authentication.
+- Monitor DNS record changes and ownership.
+- Never treat hostnames as identity.
+- Match certificate identities to expected service names/trust domains.
+- Detect endpoint changes occurring outside deployments.
+- Protect internal DNS and split-horizon configurations.
 
-### 11.2. Egress control
+### 11.2. Egress Control
 
-Service chỉ nên kết nối tới dependency cần thiết. Giới hạn egress theo domain/service, port và protocol. Dùng egress gateway/proxy khi phù hợp. Theo dõi DNS lookup và outbound destination mới.
+Services should connect only to required dependencies. Restrict egress by domain/service, port, and protocol. Use egress gateways/proxies where appropriate. Monitor DNS lookups and new outbound destinations.
 
-### 11.3. SSRF và metadata service
+### 11.3. SSRF and Metadata Services
 
-Nếu service nhận URL từ user hoặc service khác, nó có thể bị lợi dụng để gọi internal service, metadata endpoint hoặc management API. Validate destination, chặn private/link-local/metadata ranges theo policy, xử lý redirect an toàn và áp egress restriction. Không để một service có quyền truy cập metadata credential rộng hơn use case.
+If a service accepts URLs from users or other services, it may be abused to call internal services, metadata endpoints, or management APIs. Validate destinations, block private/link-local/metadata ranges per policy, handle redirects safely, and enforce egress restrictions. Never give a service broader metadata credential permissions than its use case requires.
 
-### 11.4. Network segmentation
+### 11.4. Network Segmentation
 
-Tách management plane, data plane và public ingress. Network segmentation giảm khả năng kết nối nhưng không thay service authentication. Một workload trong cùng subnet vẫn phải chứng minh identity.
+Separate management planes, data planes, and public ingress. Network segmentation reduces reachability but does not replace service authentication. Workloads inside the same subnet must still prove their identity.
 
-## 12. Credential và key lifecycle
+## 12. Credential and Key Lifecycle
 
-Service trust dựa trên certificate, token, API key hoặc secret. Cần quản lý phát hành, lưu trữ, rotation và thu hồi.
+Service trust relies on certificates, tokens, API keys, or secrets. Issuance, storage, rotation, and revocation must all be managed.
 
-### 12.1. Key management
+### 12.1. Key Management
 
-- Dùng CA hoặc identity provider được phê duyệt.
-- Private key không được nhúng trong source/image.
-- Lưu key trong secure storage/HSM khi cần.
-- Tách key theo service và environment.
-- Dùng short-lived certificate/token.
-- Rotate theo policy và khi có compromise.
-- Revoke identity ngay khi workload bị xóa hoặc nghi ngờ bị xâm nhập.
-- Audit issuance, renewal và revocation.
+- Use approved CAs or identity providers.
+- Never embed private keys in source code or container images.
+- Store keys in secure storage/HSMs as required.
+- Segregate keys by service and environment.
+- Use short-lived certificates/tokens.
+- Rotate according to policy and upon compromise.
+- Revoke identities immediately when workloads are deleted or suspected of compromise.
+- Audit issuance, renewal, and revocation.
 
-### 12.2. Rotation không đồng bộ
+### 12.2. Asynchronous Rotation
 
-Khi rotate certificate, caller và callee có thể cập nhật ở thời điểm khác nhau. Hỗ trợ overlap window có kiểm soát, nhưng không duy trì certificate cũ quá lâu. Theo dõi phiên bản cert đang được dùng và thu hồi đúng thời điểm.
+During certificate rotation, callers and callees may update at different times. Support a controlled overlap window, but do not keep old certificates active too long. Track active certificate versions and revoke outdated ones promptly.
 
-### 12.3. Secret bootstrap
+### 12.3. Secret Bootstrapping
 
-Bootstrap secret cần dùng một lần hoặc có expiry. Sau khi workload nhận operational identity, thu hồi bootstrap secret. Không để bootstrap credential có quyền admin lâu dài.
+Bootstrap secrets should be single-use or time-limited. Once a workload acquires its operational identity, revoke the bootstrap secret. Never leave bootstrap credentials with long-lived administrative rights.
 
-## 13. Data flow và data protection
+## 13. Data Flows and Data Protection
 
-Trusted service thường trao đổi dữ liệu nhạy cảm. Trust relationship cần xác định loại dữ liệu và cách xử lý.
+Trusted services frequently exchange sensitive data. Each trust relationship must define data types and handling controls.
 
-Ghi nhận:
+Record:
 
-- Data source và destination.
+- Data source and destination.
 - Data category/classification.
-- Purpose và legal/business basis.
-- Fields cần thiết.
-- Encryption in transit và at rest.
-- Retention và deletion.
+- Purpose and legal/business basis.
+- Required fields.
+- Encryption in transit and at rest.
+- Retention and deletion.
 - Redaction/tokenization.
 - Region/residency.
-- Downstream service và subprocessor.
+- Downstream services and subprocessors.
 - Error/log/trace exposure.
 
-### 13.1. Data minimization
+### 13.1. Data Minimization
 
-Chỉ gửi field cần cho use case. Không truyền toàn bộ user object, credential hoặc internal metadata cho service không cần. Nếu service chỉ cần biết user đủ điều kiện hay không, có thể gửi decision hoặc minimal attribute thay vì toàn bộ hồ sơ.
+Transmit only fields required for the use case. Do not pass full user objects, credentials, or internal metadata to services that do not need them. If a service only needs to know whether a user is eligible, send a boolean decision or minimal attribute rather than the full profile.
 
-### 13.2. Response trust
+### 13.2. Response Trust
 
-Response từ service khác vẫn là input không tin cậy cho business logic. Validate schema, range, enum và invariant. Xử lý timeout, malformed response, duplicate, stale data và unexpected status. Không dùng response từ external service để trực tiếp thực thi privileged command nếu chưa có validation.
+Responses from other services remain untrusted inputs to business logic. Validate schemas, ranges, enums, and invariants. Handle timeouts, malformed responses, duplicates, stale data, and unexpected statuses. Never use an external service's response to directly execute privileged commands without validation.
 
-### 13.3. Logs và traces
+### 13.3. Logs and Traces
 
-Distributed tracing có thể đưa header, user ID, token hoặc payload vào span attribute. Redact secret, PII và request body nhạy cảm. Dùng correlation ID không chứa credential và kiểm soát ai có thể xem trace.
+Distributed tracing can capture headers, user IDs, tokens, or payloads inside span attributes. Redact secrets, PII, and sensitive request bodies. Use correlation IDs free of credentials and control who can view traces.
 
-## 14. Resilience và trust failure
+## 14. Resilience and Trust Failures
 
-Một service dependency không khả dụng có thể khiến ứng dụng chọn fallback không an toàn.
+An unavailable dependency can drive applications toward unsafe fallbacks.
 
-Cần xác định:
+Define:
 
-- Timeout và deadline.
-- Retry count, backoff và jitter.
-- Circuit breaker.
-- Idempotency key.
-- Queueing và dead-letter queue.
-- Stale data policy.
-- Fail-open/fail-closed decision.
-- Fallback identity và authorization.
-- Error response và sensitive detail.
-- Dependency health và alert.
+- Timeouts and deadlines.
+- Retry counts, backoff, and jitter.
+- Circuit breakers.
+- Idempotency keys.
+- Queueing and dead-letter queues.
+- Stale data policies.
+- Fail-open vs. fail-closed decisions.
+- Fallback identities and authorization behavior.
+- Error responses and sensitive detail suppression.
+- Dependency health checks and alerts.
 
-Với authorization, payment, identity hoặc secret service, không nên tự động fail-open khi policy service lỗi nếu hành động có thể gây vượt quyền. Xác định hành vi theo risk và business continuity, có emergency process riêng.
+For authorization, payment, identity, or secret services, never automatically fail-open when a policy service errors if doing so could permit privilege escalation. Define failure behavior based on risk and business continuity, backed by dedicated emergency procedures.
 
-## 15. Logging, audit và monitoring
+## 15. Logging, Audit, and Monitoring
 
-Service-to-service audit cần trả lời ai gọi ai, bằng identity nào, action nào, dữ liệu hoặc resource nào và kết quả ra sao.
+Service-to-service audits must answer who called whom, using which identity, for which action, touching which data or resource, and with what outcome.
 
-### 15.1. Event fields
+### 15.1. Event Fields
 
-- Timestamp và event ID.
+- Timestamp and event ID.
 - Caller service principal.
 - Callee service ID.
-- Issuer, audience và authentication method.
-- Action, scope và resource identifier đã giảm nhạy cảm.
+- Issuer, audience, and authentication method.
+- Action, scope, and minimized/redacted resource identifier.
 - Request/correlation/trace ID.
 - Source workload/namespace/environment.
-- Policy decision và reason.
-- Token/certificate key ID, không ghi secret.
-- Response status, latency và retry count.
-- Delegated user/actor chain nếu có.
-- Egress destination hoặc broker topic khi phù hợp.
+- Policy decision and reason.
+- Token/certificate key ID (never log secrets).
+- Response status, latency, and retry count.
+- Delegated user/actor chain if present.
+- Egress destination or broker topic where relevant.
 
-### 15.2. Detection signals
+### 15.2. Detection Signals
 
-| Tín hiệu | Ý nghĩa cần điều tra |
+| Signal | What to Investigate |
 |---|---|
-| Unknown workload identity | Service mới hoặc identity giả |
-| Certificate từ CA ngoài trust domain | Trust configuration sai |
-| Token audience mismatch | Token substitution hoặc client config lỗi |
-| Service gọi action ngoài scope | Privilege misuse |
-| Caller mới xuất hiện trong service graph | Dependency hoặc endpoint drift |
-| Direct backend traffic ngoài mesh/gateway | Trust boundary bypass |
-| Egress tới domain mới | Endpoint substitution hoặc exfiltration |
-| Service account dùng ngoài baseline | Credential compromise |
-| Message từ producer không được phép | Broker ACL hoặc provenance failure |
-| Tăng token exchange bất thường | Delegation abuse |
-| Certificate cũ tiếp tục được dùng | Rotation/revocation gap |
-| Authorization service fail-open | Policy enforcement weakness |
+| Unknown workload identity | New service or spoofed identity |
+| Certificate from CA outside trust domain | Misconfigured trust settings |
+| Token audience mismatch | Token substitution or client misconfiguration |
+| Service calling out-of-scope action | Privilege misuse |
+| New caller appearing in service graph | Dependency or endpoint drift |
+| Direct backend traffic bypassing mesh/gateway | Trust boundary bypass |
+| Egress to new domain | Endpoint substitution or exfiltration |
+| Service account used outside baseline | Credential compromise |
+| Message from unauthorized producer | Broker ACL or provenance failure |
+| Abnormal spike in token exchanges | Delegation abuse |
+| Old certificate still in use | Rotation/revocation gap |
+| Authorization service failing open | Policy enforcement weakness |
 
 ### 15.3. Metrics
 
-Theo dõi request volume theo service ID, action, environment và outcome. Không dùng token hoặc raw user identifier làm metric label. Dùng logs/traces có access control để điều tra.
+Track request volume by service ID, action, environment, and outcome. Never use tokens or raw user identifiers as metric labels. Use access-controlled logs/traces for investigation.
 
-## 16. Kiểm thử trusted service trong phạm vi được duyệt
+## 16. Testing Trusted Services Within Approved Scope
 
-Kiểm thử cần dùng test service, identity và resource được cấp. Không giả mạo service production, thử certificate của bên thứ ba hoặc dò endpoint ngoài scope.
+Testing must use designated test services, identities, and resources. Never spoof production services, test third-party certificates, or probe out-of-scope endpoints.
 
-### 16.1. Identity tests
+### 16.1. Identity Tests
 
-- Service không có certificate/token bị từ chối.
-- Certificate hết hạn hoặc bị revoke bị từ chối.
-- Certificate từ CA không tin cậy bị từ chối.
-- Token sai issuer, audience hoặc signature bị từ chối.
-- Workload identity thuộc service khác không được chấp nhận.
-- Identity bị thu hồi không thể tạo kết nối mới theo policy.
+- Services lacking certificates/tokens are rejected.
+- Expired or revoked certificates are rejected.
+- Certificates from untrusted CAs are rejected.
+- Tokens with wrong issuer, audience, or signature are rejected.
+- Workload identities belonging to other services are rejected.
+- Revoked identities cannot establish new connections per policy.
 
-### 16.2. Authorization tests
+### 16.2. Authorization Tests
 
-- Service chỉ gọi action được cấp.
-- Token scope hẹp không gọi được action khác.
-- Service không truy cập tenant/resource khác.
-- User delegation giữ actor chain và scope.
-- Caller không thể truyền role/tenant tùy ý.
-- Policy lookup failure có hành vi fail-safe đúng thiết kế.
+- Services can invoke only granted actions.
+- Narrowly scoped tokens cannot call other actions.
+- Services cannot access other tenants or resources.
+- User delegation preserves the actor chain and scope.
+- Callers cannot inject arbitrary roles or tenants.
+- Policy lookup failures enforce the designed fail-safe behavior.
 
-### 16.3. Network và endpoint tests
+### 16.3. Network and Endpoint Tests
 
-- Direct backend access ngoài entry point được phép bị chặn.
-- Egress chỉ tới endpoint được duyệt.
-- DNS/service registry update có audit.
-- TLS validation thất bại khi certificate không hợp lệ.
-- Redirect không dẫn tới host ngoài allowlist.
-- SSRF test dùng URL nội bộ mô phỏng trong môi trường cô lập.
+- Direct backend access bypassing approved entry points is blocked.
+- Egress reaches only approved endpoints.
+- DNS/service registry updates are audited.
+- TLS validation fails on invalid certificates.
+- Redirects cannot lead to hosts outside the allowlist.
+- SSRF tests use simulated internal URLs in an isolated environment.
 
-### 16.4. Broker tests
+### 16.4. Broker Tests
 
-- Producer không được phép publish bị từ chối.
-- Consumer chỉ đọc topic được cấp.
-- Message malformed hoặc schema version không hỗ trợ bị quarantine.
-- Duplicate/replay được xử lý theo idempotency policy.
-- Message provenance được giữ qua bridge theo thiết kế.
+- Unauthorized producers are denied publish access.
+- Consumers can read only granted topics.
+- Malformed messages or unsupported schema versions are quarantined.
+- Duplicates/replays are handled per idempotency policy.
+- Message provenance is preserved across bridges as designed.
 
-### 16.5. Rotation và incident tests
+### 16.5. Rotation and Incident Tests
 
-- Certificate/token mới được cấp và sử dụng.
-- Credential cũ bị revoke sau overlap window.
-- Workload bị xóa làm identity bị thu hồi.
-- Egress hoặc caller bất thường tạo alert.
-- Incident response xác định được caller, callee và downstream flow.
+- New certificates/tokens are issued and adopted.
+- Old credentials are revoked after the overlap window.
+- Deleting a workload revokes its identity.
+- Anomalous egress or callers trigger alerts.
+- Incident response can trace caller, callee, and downstream flows.
 
-### 16.6. Điều kiện dừng
+### 16.6. Stop Conditions
 
-Dừng kiểm thử nếu request chạm service hoặc tenant ngoài scope, gây side effect thật, truy cập dữ liệu nhạy cảm không được phép, thay đổi trust policy production hoặc làm gián đoạn broker/control plane. Ghi service ID, identity test, audience, action, endpoint, correlation ID và thời điểm; không lưu secret hoặc private key. Báo đầu mối theo Rules of Engagement.
+Halt testing if requests touch out-of-scope services or tenants, cause real side effects, expose unauthorized sensitive data, alter production trust policies, or disrupt brokers/control planes. Record service ID, test identity, audience, action, endpoint, correlation ID, and timestamp; never store secrets or private keys. Report to the designated contact per Rules of Engagement.
 
-## 17. Ứng phó khi trusted service bị compromise
+## 17. Responding to a Compromised Trusted Service
 
-Khi một service identity hoặc workload bị compromise, cần xác định trust relationships có thể bị lạm dụng.
+When a service identity or workload is compromised, identify all trust relationships that could be abused.
 
 ### 17.1. Containment
 
-1. Xác định service principal, workload, environment và credential.
-2. Cô lập workload hoặc chặn traffic theo incident policy.
-3. Revoke certificate, token, key hoặc service account.
-4. Chặn egress và các action nhạy cảm liên quan.
-5. Giữ audit, trace, broker và network evidence.
-6. Kiểm tra token exchange và delegated access.
-7. Không xóa workload/log trước khi bảo toàn evidence.
+1. Identify the service principal, workload, environment, and credentials.
+2. Isolate the workload or block traffic per incident policy.
+3. Revoke certificates, tokens, keys, or service accounts.
+4. Block related egress and sensitive actions.
+5. Preserve audit, trace, broker, and network evidence.
+6. Inspect token exchanges and delegated access.
+7. Do not delete workloads or logs before preserving evidence.
 
-### 17.2. Scope analysis
+### 17.2. Scope Analysis
 
-- Liệt kê service mà workload đã gọi.
-- Xác định action và resource được truy cập.
-- Tìm token/certificate đã phát hành hoặc exchange.
-- Xác định message đã publish và consumer đã xử lý.
-- Kiểm tra secret và data store có thể truy cập.
-- Tìm lateral movement hoặc privilege expansion.
-- Xác định tenant/customer bị ảnh hưởng.
-- Kiểm tra trust policy, service registry và DNS change.
+- List all services the workload called.
+- Identify accessed actions and resources.
+- Find issued or exchanged tokens/certificates.
+- Identify published messages and consumers that processed them.
+- Check accessible secrets and data stores.
+- Look for lateral movement or privilege expansion.
+- Identify affected tenants/customers.
+- Inspect trust policy, service registry, and DNS changes.
 
 ### 17.3. Recovery
 
-- Rebuild workload từ image sạch.
-- Cấp identity và credential mới.
-- Thu hồi mọi credential có thể bị lộ.
-- Thu hẹp scope và cập nhật authorization policy.
-- Revalidate trust relationship ở caller và callee.
-- Replay/reconcile message theo idempotency policy nếu cần.
-- Theo dõi egress, token usage và service graph.
-- Cập nhật inventory, threat model và incident record.
+- Rebuild workloads from clean images.
+- Issue fresh identities and credentials.
+- Revoke all potentially exposed credentials.
+- Tighten scopes and update authorization policies.
+- Revalidate trust relationships at both caller and callee.
+- Replay/reconcile messages per idempotency policy if needed.
+- Monitor egress, token usage, and the service graph.
+- Update inventories, threat models, and incident records.
 
-## 18. Ví dụ: service-to-service trust policy
+## 18. Example: Service-to-Service Trust Policy
 
-Một order service cần đọc inventory và yêu cầu payment authorization. Nó không cần quyền thay đổi inventory hoặc quản trị payment provider.
+An order service needs to read inventory and request payment authorization. It does not need permission to modify inventory or administer the payment provider.
 
 ~~~yaml
 service_trust:
@@ -689,70 +689,70 @@ service_trust:
   owner: commerce-platform
 ~~~
 
-Các field là metadata tham chiếu, không phải schema chuẩn của service mesh hoặc authorization engine. Cần ánh xạ sang workload identity provider, certificate authority, API policy, network controls và telemetry thực tế.
+These fields are reference metadata rather than a standard schema for a service mesh or authorization engine. Map them to actual workload identity providers, certificate authorities, API policies, network controls, and telemetry.
 
-### 18.1. Request flow
+### 18.1. Request Flow
 
-1. Order service nhận request đã được xác thực và kiểm tra quyền user.
-2. Workload identity cung cấp certificate/token cho inventory service.
-3. Inventory service xác minh issuer, audience, expiry và identity.
-4. Authorization kiểm tra action và resource scope.
-5. Inventory trả về các field cần thiết.
-6. Order service validate response và tiếp tục business flow.
-7. Audit/trace ghi caller, callee, action và kết quả.
-8. Payment call dùng identity và audience riêng, với permission khác.
+1. The order service receives an authenticated and user-authorized request.
+2. Workload identity supplies a certificate/token for the inventory service.
+3. The inventory service verifies issuer, audience, expiry, and identity.
+4. Authorization checks the action and resource scope.
+5. Inventory returns only the required fields.
+6. The order service validates the response and continues the business flow.
+7. Audit/trace logs record caller, callee, action, and outcome.
+8. Payment calls use a distinct identity and audience with different permissions.
 
-Order service không được dùng token dành cho inventory để gọi payment API. Nó cũng không được chuyển toàn bộ quyền của user sang inventory nếu use case chỉ cần kiểm tra availability.
+The order service must never reuse an inventory-scoped token to call the payment API. Nor should it forward full user privileges to inventory when the use case only requires checking availability.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-**Tin service vì nằm trong mạng nội bộ.** Internal workload có thể bị compromise. Xác minh identity và authorization ở từng service.
+**Trusting services because they sit on the internal network.** Internal workloads can be compromised. Verify identity and authorization at each service.
 
-**Chỉ dùng mTLS rồi bỏ authorization.** Certificate hợp lệ không có nghĩa caller được phép mọi action. Kiểm tra permission và resource.
+**Using mTLS alone and skipping authorization.** A valid certificate does not authorize every action. Enforce permissions and resource checks.
 
-**Dùng một service account cho nhiều workload.** Không thể cô lập hoặc thu hồi theo từng service. Tách identity theo workload/purpose.
+**Sharing one service account across multiple workloads.** Prevents per-service isolation or revocation. Separate identities per workload and purpose.
 
-**Không giới hạn token audience.** Token có thể bị dùng tại service khác. Mỗi resource server phải kiểm tra audience.
+**Not restricting token audiences.** Tokens may be replayed against other services. Every resource server must validate audience.
 
-**Chuyển token người dùng qua mọi hop.** Tăng nguy cơ lộ và mở rộng quyền. Dùng token exchange/delegation có scope khi cần.
+**Forwarding user tokens across every hop.** Increases exposure and privilege creep. Use scoped token exchange/delegation where needed.
 
-**Tin DNS/service name là identity.** Endpoint có thể bị thay đổi. Xác minh certificate hoặc token identity.
+**Trusting DNS/service names as identity.** Endpoints can be altered. Verify certificate or token identities.
 
-**Tin gateway là hàng rào duy nhất.** Direct backend path có thể bỏ qua. Enforce policy ở callee và giới hạn network.
+**Relying on the gateway as the sole barrier.** Direct backend paths can bypass it. Enforce policy at the callee and restrict network access.
 
-**Service mesh thay thế application authorization.** Mesh không hiểu đầy đủ object/business context. Kiểm tra quyền trong service đích.
+**Treating a service mesh as a replacement for application authorization.** Meshes lack full object and business context. Enforce permissions inside the target service.
 
-**Dùng shared API key cho toàn bộ môi trường.** Một key lộ ảnh hưởng nhiều workload. Tách credential theo service và environment.
+**Sharing API keys across environments.** One leaked key impacts multiple workloads. Separate credentials per service and environment.
 
-**Không bảo vệ message broker.** Producer giả có thể gửi event độc hại. Xác thực producer, ACL topic và kiểm tra provenance.
+**Leaving message brokers unprotected.** Rogue producers can inject malicious events. Authenticate producers, enforce topic ACLs, and check provenance.
 
-**Tin response từ service khác.** Service nội bộ hoặc vendor có thể trả dữ liệu lỗi/độc hại. Validate schema và business invariant.
+**Trusting responses from other services.** Internal or vendor services can return malformed or malicious data. Validate schemas and business invariants.
 
-**Retry vô hạn khi dependency lỗi.** Có thể tạo overload hoặc lặp side effect. Dùng timeout, retry budget, idempotency và circuit breaker.
+**Retrying infinitely on dependency failures.** Can cause overload or duplicate side effects. Use timeouts, retry budgets, idempotency, and circuit breakers.
 
-**Không thu hồi trust khi workload bị xóa.** Certificate hoặc token vẫn có thể hoạt động. Tự động revoke identity và dọn ACL.
+**Failing to revoke trust when workloads are deleted.** Certificates or tokens may remain valid. Automate identity revocation and ACL cleanup.
 
-## 20. Quy trình rà soát trusted service
+## 20. Trusted Service Review Process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Liệt kê service, workload, broker, external API và owner.
-2. Vẽ service graph và data flow theo caller/callee.
-3. Xác định trust boundary, data classification và business purpose.
-4. Ghi identity issuer, certificate/token, audience và expiry.
-5. Kiểm tra mTLS/TLS, trust bundle, DNS và service registry.
-6. Rà soát authorization theo action, resource, tenant và delegation.
-7. Kiểm tra service account, secret, JIT identity và rotation.
-8. Rà soát gateway, service mesh, direct backend, egress và SSRF.
-9. Kiểm tra broker producer/consumer ACL, provenance và replay handling.
-10. Đánh giá third-party service, webhook, data processing và subprocessor.
-11. Xác minh audit, trace, alert và incident containment.
-12. Kiểm thử invalid identity, wrong audience, scope mismatch, direct path và replay trong scope.
-13. Thu hẹp permission, rotate/revoke credential và cập nhật trust contract.
-14. Cập nhật service inventory khi endpoint, identity, data flow hoặc owner thay đổi.
+1. List services, workloads, brokers, external APIs, and owners.
+2. Draw the service graph and data flows by caller/callee.
+3. Identify trust boundaries, data classifications, and business purposes.
+4. Record identity issuers, certificates/tokens, audiences, and expirations.
+5. Inspect mTLS/TLS, trust bundles, DNS, and service registries.
+6. Review authorization across actions, resources, tenants, and delegation.
+7. Check service accounts, secrets, JIT identities, and rotation.
+8. Review gateways, service meshes, direct backend paths, egress, and SSRF controls.
+9. Check broker producer/consumer ACLs, provenance, and replay handling.
+10. Evaluate third-party services, webhooks, data processing, and subprocessors.
+11. Verify audit logging, tracing, alerting, and incident containment.
+12. Test invalid identities, wrong audiences, scope mismatches, direct paths, and replays in scope.
+13. Narrow permissions, rotate/revoke credentials, and update trust contracts.
+14. Update the service inventory whenever endpoints, identities, data flows, or owners change.
 
-Mỗi trust relationship cần có caller, callee, purpose, identity, action, resource scope, data, endpoint, owner và evidence. Khi service graph được liên kết với identity provider, policy, network telemetry và audit, tổ chức có thể phát hiện service mới, trust drift và đường đi vượt quyền trước khi sự cố lan qua nhiều hệ thống.
+Every trust relationship should document caller, callee, purpose, identity, action, resource scope, data, endpoint, owner, and evidence. When the service graph is linked to identity providers, policies, network telemetry, and audits, organizations can detect rogue services, trust drift, and privilege escalation paths before incidents spread across systems.
 
-## Kết luận
+## Conclusion
 
-Trusted service là quan hệ tin cậy có phạm vi giữa các workload, được thiết lập bằng identity có thể xác minh và authorization cụ thể. Network location, hostname hoặc certificate hợp lệ không tự cấp quyền truy cập mọi resource. Phòng vệ cần inventory đầy đủ, workload identity riêng, mTLS hoặc token có audience, permission theo action/resource, kiểm soát delegation, broker ACL, egress restriction, credential lifecycle và audit độc lập. Kiểm thử cần xác minh cả identity lẫn quyền, đường direct backend, replay và trust transitivity. Khi từng quan hệ service-to-service có owner, purpose và policy rõ ràng, tổ chức có thể giới hạn lateral movement và giảm tác động khi một workload bị compromise.
+A trusted service is a scoped trust relationship between workloads established through verifiable identity and explicit authorization. Network location, hostnames, or valid certificates do not implicitly grant access to all resources. Defense requires a complete inventory, dedicated workload identities, mTLS or audience-restricted tokens, action- and resource-level permissions, delegation controls, broker ACLs, egress restrictions, credential lifecycle management, and independent auditing. Testing must verify both identity and permissions, direct backend paths, replay resistance, and trust transitivity. When each service-to-service relationship has clear ownership, purpose, and policy, organizations can contain lateral movement and limit the blast radius when any workload is compromised.

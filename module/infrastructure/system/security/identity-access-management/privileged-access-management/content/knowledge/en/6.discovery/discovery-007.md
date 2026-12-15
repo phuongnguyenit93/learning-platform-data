@@ -1,181 +1,181 @@
-# Phát hiện credential dùng chung
+# Shared Credential Discovery
 
-Trong chương **Discovery** của quản lý truy cập đặc quyền (PAM), phát hiện credential dùng chung là việc xác định những nơi nhiều người, workload hoặc tài nguyên phụ thuộc vào cùng một thông tin xác thực, cùng một danh tính, hoặc các bản sao có cùng giá trị bí mật. Ba trường hợp này có liên quan nhưng cần bằng chứng và cách xử lý khác nhau.
+In the **Discovery** chapter of Privileged Access Management (PAM), shared credential discovery is the process of identifying where multiple people, workloads, or resources depend on the same authentication credential, the same identity, or copies sharing the same secret value. These three cases are related, yet require different evidence and remediation.
 
-Kết quả discovery giúp đánh giá phạm vi ảnh hưởng khi credential bị lộ, khả năng quy trách nhiệm và phụ thuộc cần biết trước khi luân chuyển. Nó là đầu vào để kiểm kê quyền, áp dụng đặc quyền tối thiểu, chuyển sang JIT/JEA, quản lý trong vault và điều tra sự cố. Discovery không tự đồng nghĩa với việc đổi secret, khóa tài khoản hoặc thử đăng nhập bằng credential tìm thấy.
+Discovery results help assess blast radius when a credential is exposed, accountability gaps, and dependencies that must be known before rotation. They provide input for privilege inventorying, least privilege, transitioning to JIT/JEA, vault management, and incident investigation. Discovery does not by itself mean rotating secrets, locking accounts, or attempting logins with discovered credentials.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dùng chung tài khoản, dùng chung credential và tái sử dụng giá trị secret.
-- Chọn nguồn bằng chứng phù hợp mà không biến kho kiểm kê thành nơi lưu secret.
-- Xây dựng quan hệ giữa credential, danh tính, người/workload sử dụng và tài nguyên đích.
-- Phân loại kết luận theo độ tin cậy, thời gian quan sát và phần chưa kiểm kê được.
-- Ưu tiên rủi ro dựa trên quyền, môi trường, số bên sử dụng và khả năng truy vết.
-- Chuẩn bị phương án quản trị tiếp theo có tính đến phụ thuộc và khả năng thu hồi thực tế.
+- Distinguish account sharing, credential sharing, and secret-value reuse.
+- Select appropriate evidence sources without turning the inventory store into a secret repository.
+- Build relationships among credentials, identities, human/workload consumers, and target resources.
+- Classify conclusions by confidence, observation time, and uninventoried gaps.
+- Prioritize risk based on privileges, environment, consumer count, and traceability.
+- Prepare follow-up governance plans accounting for dependencies and actual revocation capability.
 
-## 2. Làm rõ điều gì đang được dùng chung
+## 2. Clarifying What Is Being Shared
 
-Credential có thể gồm mật khẩu, API key, token hoặc private key cùng các thông tin cần để xác thực. Tên người dùng, tên secret, chứng thư công khai và mã đối tượng trong vault không tự chúng đều là bí mật, nhưng có thể giúp liên kết các bằng chứng về cách credential được sử dụng.
+Credentials can include passwords, API keys, tokens, or private keys along with information needed to authenticate. Usernames, secret names, public certificates, and vault object IDs are not secrets in themselves, yet help correlate evidence of how credentials are used.
 
-| Trường hợp | Ví dụ | Kết luận phù hợp |
+| Case | Example | Appropriate conclusion |
 |---|---|---|
-| Dùng chung tài khoản | Nhiều kỹ sư thao tác dưới danh tính `ops-admin` | Danh tính ở hệ thống đích không phân biệt từng người; cần bằng chứng bổ sung để quy trách nhiệm |
-| Dùng chung một credential được quản lý | Hai workload tham chiếu cùng đối tượng, phiên bản và trường secret trong vault | Có phụ thuộc dùng chung đã xác minh ở mức tham chiếu |
-| Tái sử dụng giá trị secret | Hai tài khoản khác nhau được đặt cùng một mật khẩu | Có rủi ro lan truyền qua các tài khoản, nhưng cần bằng chứng phù hợp về giá trị |
-| Dùng cùng danh tính với credential riêng | Mỗi phiên được cấp một token khác nhau cho cùng service principal | Có dùng chung danh tính; chưa chứng minh cùng token được dùng lại |
-| Dùng cùng public key | Nhiều đích tin cậy cùng một public key | Có quan hệ tin cậy chung; chưa chứng minh private key được sao chép tới các đích |
-| Tên giống nhau | Nhiều máy có tài khoản `local-maint` | Chưa chứng minh cùng danh tính hoặc cùng mật khẩu |
+| Shared account | Multiple engineers operate under identity `ops-admin` | Target identity does not distinguish individuals; additional evidence needed for attribution |
+| Shared managed credential | Two workloads reference the same vault object, version, and secret field | Verified shared dependency at the reference level |
+| Secret value reuse | Two different accounts set to the same password | Lateral exposure risk across accounts, requiring authorized value evidence |
+| Shared identity with separate credentials | Each session receives a distinct token for the same service principal | Shared identity present; reuse of the same token not proven |
+| Shared public key | Multiple targets trust the same public key | Shared trust relationship present; private key copying across targets not proven |
+| Matching names | Multiple hosts have account `local-maint` | Same identity or same password not proven |
 
-Một tài khoản dùng chung có thể nằm sau broker PAM, với quyền truy cập theo từng người và ghi nhận phiên đầy đủ. Cơ chế đó cải thiện kiểm soát và truy vết, nhưng danh tính đích vẫn là dùng chung. Báo cáo nên phản ánh đúng cả đặc điểm chia sẻ lẫn mức kiểm soát, thay vì coi credential đã vào vault là không còn rủi ro.
+A shared account may sit behind a PAM broker with per-user access control and full session recording. That control improves governance and traceability, yet the target identity remains shared. Reports should accurately reflect both sharing characteristics and control strength, rather than assuming vaulted credentials carry zero risk.
 
-Ngược lại, nhiều workload cùng đọc một secret có thể là thiết kế được tổ chức cho phép. Việc phát hiện quan hệ này chưa đủ để kết luận đã có xâm nhập hoặc vi phạm. Cần đối chiếu với chính sách, phạm vi quyền và chủ sở hữu có trách nhiệm.
+Conversely, multiple workloads reading one secret may be an organization-approved design. Observing that relationship alone is insufficient to conclude compromise or policy violation. Cross-check against policy, privilege scope, and accountable owners.
 
-## 3. Vì sao cần phát hiện trước khi xử lý credential?
+## 3. Why Discover Before Handling Credentials?
 
-### 3.1. Phạm vi ảnh hưởng khi bị lộ
+### 3.1. Blast Radius Upon Exposure
 
-Nếu một credential có thể truy cập nhiều máy hoặc dịch vụ, lộ ở một nơi có thể tạo khả năng truy cập sang nơi khác. Mức ảnh hưởng còn phụ thuộc vào việc các đích có chấp nhận credential đó, quyền được cấp và điều kiện truy cập. Không chỉ đếm số bản sao mà bỏ qua quyền thực tế.
+If a credential accesses multiple hosts or services, exposure in one location can enable access to others. Impact also depends on whether targets accept that credential, granted permissions, and access conditions. Do not merely count copies while ignoring effective privileges.
 
-Dùng chung giữa development và production đặc biệt cần rà soát: môi trường có mức kiểm soát thấp hơn có thể trở thành nơi làm lộ bí mật dùng ở môi trường nhạy cảm. Tuy nhiên, cùng tên secret ở hai môi trường chưa chứng minh giá trị bằng nhau.
+Sharing between development and production warrants special scrutiny: a less strictly controlled environment can expose secrets used in a sensitive environment. However, identical secret names across two environments do not prove identical secret values.
 
-### 3.2. Khó quy trách nhiệm
+### 3.2. Accountability Challenges
 
-Log đích ghi tài khoản `ops-admin` không tự cho biết kỹ sư nào đang thao tác. Cần nối với xác thực cá nhân, yêu cầu cấp quyền, checkout credential hoặc phiên broker. Nếu người dùng đã nhận giá trị secret và có thể dùng ngoài broker, chỉ có log checkout chưa đủ chứng minh mọi hành động đều được kiểm soát.
+Target logs recording `ops-admin` do not reveal which engineer acted. They must correlate with individual authentication, elevation requests, credential checkouts, or broker sessions. If users retrieve secret values and can use them outside the broker, checkout logs alone do not prove all actions are controlled.
 
-### 3.3. Luân chuyển có thể làm gián đoạn
+### 3.3. Unplanned Rotation Causes Disruption
 
-Đổi một secret có ba consumer nhưng chỉ biết hai sẽ làm consumer còn lại lỗi xác thực. Vì vậy, discovery phải xác định phụ thuộc, người chịu trách nhiệm và độ mới của dữ liệu trước khi lập kế hoạch luân chuyển.
+Rotating a secret with three consumers while knowing only two will break authentication for the third. Therefore, discovery must identify dependencies, accountable owners, and data freshness before scheduling rotation.
 
-Không thấy truy cập gần đây không đủ chứng minh secret không còn cần thiết. Một tác vụ có thể chỉ chạy cuối tháng hoặc chỉ dùng trong khôi phục sự cố. Thiếu log cũng khác với không có sử dụng.
+Absence of recent access does not prove a secret is no longer needed. A task may run only at month-end or only during incident recovery. Missing logs also differ from zero usage.
 
-## 4. Đặt phạm vi và thu thập từ nguồn phù hợp
+## 4. Setting Scope and Collecting From Appropriate Sources
 
-Xác định rõ miền quản lý, môi trường, loại credential, tài nguyên và consumer nằm trong đợt kiểm kê. Danh sách này là mẫu số để đo độ bao phủ, bao gồm cả các đối tượng không truy vấn được.
+Define management domains, environments, credential types, resources, and consumers inside the inventory run. This list forms the denominator for measuring coverage, including unqueryable items.
 
-| Nguồn | Bằng chứng có thể thu | Giới hạn cần ghi nhận |
+| Source | Collectible evidence | Limits to document |
 |---|---|---|
-| Metadata vault | Định danh đối tượng, phiên bản, trường credential, quyền truy cập, chủ sở hữu, lịch sử cấp phát | Quyền đọc không chứng minh đã đọc; đã đọc không chứng minh đã dùng thành công |
-| Cấu hình triển khai được phép kiểm kê | Consumer tham chiếu secret nào, môi trường nào, đích nào | Cấu hình có thể cũ hoặc khác trạng thái đang chạy |
-| Nền tảng quản lý workload | Danh tính workload, lần triển khai, nguồn credential được gắn | Không nhất thiết thấy mọi bản sao hoặc việc dùng ngoài nền tảng |
-| Broker/phiên PAM | Người được xác thực, request/grant, danh tính đích, thời điểm và phiên | Cần xác định có đường truy cập trực tiếp ngoài broker không |
-| Log xác thực tại đích | Danh tính, thời gian, kết quả, thông tin phiên hoặc credential ID nếu được hỗ trợ | Nhiều hệ thống không cho biết giá trị credential nào đã xác thực |
-| Danh mục tài sản và danh tính | Chủ sở hữu, quyền, môi trường, vòng đời | Phải kiểm tra độ mới và đối chiếu với trạng thái thực tế |
-| Công cụ phát hiện secret được tổ chức cho phép | Vị trí hoặc loại bí mật có thể tồn tại | Kết quả phát hiện chưa luôn chứng minh secret còn hiệu lực hay là bản sao giống nhau |
+| Vault metadata | Object IDs, versions, credential fields, access permissions, owners, issuance history | Read permission does not prove read; retrieval does not prove successful use |
+| Authorized deployment configs | Which secret, environment, and target a consumer references | Config may be stale or differ from running state |
+| Workload management platforms | Workload identity, deployments, attached credential sources | Does not necessarily see all copies or out-of-platform usage |
+| PAM broker/sessions | Authenticated user, request/grant, target identity, timestamps, and sessions | Must check for direct access paths bypassing the broker |
+| Target authentication logs | Identity, time, outcome, session or credential ID if supported | Many systems do not record which credential value authenticated |
+| Asset and identity catalogs | Owners, privileges, environment, lifecycle | Must check freshness and reconcile with actual state |
+| Organization-approved secret scanners | Locations or types of secrets that may exist | Findings do not always prove validity or identical copies |
 
-Ưu tiên dữ liệu tham chiếu và metadata đã đủ cho mục tiêu. Nếu phải dùng công cụ phát hiện secret, cần xác định phạm vi thu thập và cách che giấu nội dung ngay từ thiết kế. Không đưa giá trị secret vào ticket, bảng kiểm kê, log collector hoặc ví dụ báo cáo.
+Prefer reference metadata sufficient for the goal. If secret-scanning tools must be used, define collection scope and redaction rules by design. Never place secret values in tickets, inventory tables, collector logs, or report examples.
 
-Danh tính collector chỉ cần quyền đọc đủ cho nguồn được phép. Không tự dùng credential đặc quyền vừa phát hiện để mở rộng quét sang tài nguyên khác. Phát hiện một secret không tạo ra quyền sử dụng nó.
+Collector identities need only read permissions sufficient for authorized sources. Do not use newly discovered privileged credentials to expand scans onto other resources. Finding a secret does not grant authority to use it.
 
-## 5. Thu thập quan hệ thay vì gom một danh sách secret
+## 5. Collecting Relationships Instead of a Flat Secret List
 
-Một mô hình có ích cần phân biệt ít nhất năm loại đối tượng:
+A useful model distinguishes at least five object types:
 
 ```text
-Người/workload sử dụng
-        ↓ được phép lấy hoặc được cấp
-Credential / phiên bản / trường bí mật
-        ↓ xác thực cho
-Danh tính tại hệ thống đích
-        ↓ nhận quyền trên
-Tài nguyên và tập thao tác
+Consuming person/workload
+        ↓ permitted to fetch or issued
+Credential / version / secret field
+        ↓ authenticates as
+Target system identity
+        ↓ receives privileges on
+Resource and operation set
 ```
 
-Mỗi quan hệ nên có loại bằng chứng, nguồn, thời gian và trạng thái xác minh. Ví dụ:
+Each relationship should carry evidence type, source, timestamp, and verification state. For example:
 
-- `CAN_READ`: có quyền đọc secret, chưa chứng minh đã đọc.
-- `CONFIGURED_REFERENCE`: cấu hình đang tham chiếu tới credential.
-- `RETRIEVED`: đã có sự kiện cấp phát hoặc đọc.
-- `PRESENTED_TO_TARGET`: có bằng chứng credential được trình tới đích nếu cơ chế ghi nhận hỗ trợ.
-- `AUTHENTICATED_AS`: có sự kiện xác thực thành công dưới danh tính đích.
+- `CAN_READ`: has permission to read secret, does not prove read.
+- `CONFIGURED_REFERENCE`: configuration currently references credential.
+- `RETRIEVED`: issuance or read event observed.
+- `PRESENTED_TO_TARGET`: evidence the credential was presented to target if logging supports it.
+- `AUTHENTICATED_AS`: successful authentication event as target identity.
 
-Không tự biến `CAN_READ` thành `USED`. Cũng không nối `RETRIEVED` với một đăng nhập chỉ vì xảy ra gần nhau nếu không có định danh hoặc ngữ cảnh đủ đáng tin cậy.
+Never automatically turn `CAN_READ` into `USED`. Nor should `RETRIEVED` be linked to a login solely due to close timestamps without reliable identifiers or context.
 
-### 5.1. Định danh phải bao gồm nguồn và phiên bản
+### 5.1. Identifiers Must Include Source and Version
 
-Khóa tham chiếu có thể cần:
+Reference keys may need:
 
 ```text
 credential_authority + object_id + version_id + secret_field
 ```
 
-Hai vault có cùng đường dẫn không nhất thiết chứa cùng credential. Một đối tượng vault có thể chứa nhiều trường, chẳng hạn username, password và private key; tham chiếu cùng đối tượng nhưng khác trường chưa chứng minh cùng giá trị bí mật.
+Two vaults with matching paths do not necessarily hold the same credential. One vault object can contain multiple fields such as username, password, and private key; referencing the same object across different fields does not prove sharing the same secret value.
 
-Alias như `current` hoặc `latest` cần được phân giải tại thời điểm quan sát. Nếu consumer A lấy phiên bản 17 còn consumer B vẫn giữ phiên bản 16, việc cùng tham chiếu alias hiện tại chưa chứng minh cả hai đang dùng cùng phiên bản. Cần tách cấu hình mong muốn, lần cấp phát và trạng thái đã triển khai.
+Aliases like `current` or `latest` must be resolved at observation time. If consumer A pulled version 17 while consumer B still holds version 16, both referencing the `current` alias does not prove both use the same version. Separate desired configuration, issuance events, and deployed state.
 
-### 5.2. Không gộp danh tính chỉ bằng tên
+### 5.2. Never Merge Identities by Name Alone
 
-`svc-backup` trong hai tenant hoặc trên hai máy có thể là hai tài khoản khác nhau. Tương tự, một workload có nhiều replica có thể là nhiều instance của cùng consumer logic hoặc là nhiều consumer được quản trị riêng.
+`svc-backup` across two tenants or two hosts can be two distinct accounts. Similarly, a workload with multiple replicas can represent multiple instances of one logical consumer or separately governed consumers.
 
-Báo cáo nên nêu đơn vị đếm: người, tài khoản, workload logic, instance, credential hay phiên bản. Việc gộp replica để thống kê không được làm mất thông tin những instance chưa nhận phiên bản mới.
+Reports should state the counting unit: people, accounts, logical workloads, instances, credentials, or versions. Grouping replicas for statistics must not obscure instances still running an older version.
 
-## 6. Mức bằng chứng và độ tin cậy của kết luận
+## 6. Evidence Levels and Conclusion Confidence
 
-Nên đặt nhãn theo điều đã được chứng minh, tránh một nhãn chung “shared credential” cho mọi tín hiệu.
+Label findings by what was proven rather than applying a blanket "shared credential" label to every signal.
 
-| Mức kết luận | Ví dụ bằng chứng | Điều phải tránh suy rộng |
+| Conclusion level | Example evidence | Overreach to avoid |
 |---|---|---|
-| Đã xác minh dùng chung danh tính | Nhiều người được xác thực riêng có phiên được liên kết đáng tin cậy tới cùng tài khoản đích | Chưa chứng minh họ giữ cùng một bản sao secret |
-| Đã xác minh dùng chung tham chiếu | Hai consumer đang cấu hình cùng authority, object, version và field đã phân giải | Chưa chứng minh mọi consumer đã chạy hoặc secret được dùng thành công |
-| Đã xác minh dùng chung credential khi sử dụng | Hệ thống có credential ID/phiên bản và log sử dụng liên kết đáng tin cậy tới nhiều consumer | Không áp dụng kết luận đó cho đích khác chưa quan sát |
-| Có bằng chứng tái sử dụng giá trị | Kết quả so sánh được bảo vệ, từ cơ chế được cho phép, phù hợp với loại secret | Không coi mọi dữ liệu băm hoặc chuỗi che giấu giống nhau là bằng chứng |
-| Nghi ngờ | Tên, đường dẫn, lịch sử hoặc mẫu triển khai tương tự | Không gắn nhãn đã xác nhận hoặc tự động xử lý phá vỡ vận hành |
-| Chưa xác minh | Nguồn thiếu quyền đọc, lỗi hoặc dữ liệu quá cũ | Không kết luận không có chia sẻ |
+| Verified shared identity | Multiple separately authenticated users have sessions reliably linked to the same target account | Does not prove they hold the same secret copy |
+| Verified shared reference | Two consumers configured with identical authority, object, resolved version, and field | Does not prove all consumers ran or succeeded using the secret |
+| Verified shared credential in use | System provides credential ID/version and usage logs reliably link multiple consumers | Do not apply to other unobserved targets |
+| Evidence of value reuse | Protected comparison results from an authorized mechanism suited to the secret type | Do not treat identical hashes or masked strings as proof |
+| Suspected | Similar names, paths, history, or deployment patterns | Do not mark confirmed or execute disruptive automated actions |
+| Unverified | Source lacked read permission, errored, or data is stale | Do not conclude no sharing exists |
 
-Kết luận cần đi kèm phạm vi thời gian. Hai consumer dùng phiên bản 16 ở tháng trước không chứng minh chúng vẫn dùng chung phiên bản đó sau khi đã tách danh tính.
+Conclusions must carry a time scope. Two consumers using version 16 last month do not prove they still share that version after identity separation.
 
-### 6.1. Khi nào metadata đủ dùng?
+### 6.1. When Is Metadata Sufficient?
 
-Nếu hai cấu hình đã xác minh cùng trỏ đến đúng một trường của cùng phiên bản credential trong cùng vault, có thể kết luận quan hệ dùng chung tham chiếu mà không đọc giá trị secret. Đây thường là dữ liệu đã đủ để lên danh sách phụ thuộc cần xử lý khi luân chuyển.
+If two verified configurations point to the exact same field of the same credential version in the same vault, you can conclude shared-reference dependency without reading secret values. This is typically enough to list dependencies requiring handling during rotation.
 
-Tuy nhiên, hai object khác nhau có thể chứa cùng một giá trị. Chỉ kiểm kê tham chiếu sẽ chưa phát hiện mọi trường hợp tái sử dụng này. Báo cáo cần nêu giới hạn đó thay vì khẳng định không có secret trùng giá trị.
+However, two distinct objects can hold identical values. Reference-only inventorying will miss some value reuse. Reports must state that limitation rather than claiming zero duplicate secret values exist.
 
-### 6.2. So sánh giá trị bí mật cần một cơ chế riêng được kiểm soát
+### 6.2. Comparing Secret Values Requires a Dedicated Controlled Mechanism
 
-Không băm mật khẩu bằng một hàm băm nhanh thông thường rồi xuất kết quả vào kho discovery như thể đã loại bỏ rủi ro. Mật khẩu có thể đoán được; một giá trị băm có thể trở thành mục tiêu kiểm tra phỏng đoán ngoại tuyến.
+Do not hash passwords with an ordinary fast hash and export results to a discovery store as if risk were eliminated. Passwords can be guessable; exposed hashes become targets for offline guessing.
 
-Nếu mục tiêu yêu cầu xác định trùng giá trị, ưu tiên cơ chế được hệ thống quản lý credential hỗ trợ để so sánh bên trong ranh giới tin cậy và chỉ trả kết luận cần thiết. Một thiết kế có thể dùng cơ chế so sánh hoặc dấu so sánh có khóa được bảo vệ, nhưng phải kiểm soát quyền truy vấn, khóa, phạm vi so sánh, tốc độ và thời hạn lưu.
+If requirements call for detecting duplicate values, prefer mechanisms supported by the credential management system to compare inside a trusted boundary and return only needed conclusions. A design may use protected keyed comparison tokens, while controlling query permissions, keys, comparison scope, rate limits, and retention.
 
-Ngay cả dấu so sánh có khóa cũng không nên được coi là dữ liệu công khai. Lộ khóa hoặc có một dịch vụ cho phép thử giá trị tùy ý có thể làm suy yếu cơ chế. Việc so sánh giữa các miền còn cần quyết định rõ về quyền riêng tư và phạm vi quản trị.
+Even keyed comparison tags should not be treated as public data. Key exposure or an arbitrary value-testing oracle weakens the mechanism. Cross-domain comparison also requires clear privacy and governance decisions.
 
-Các password hash lấy từ hệ thống xác thực có thuật toán, salt hoặc tham số khác nhau không thể được so sánh đơn giản để kết luận mật khẩu có giống nhau hay không. Bài discovery này không yêu cầu trích xuất hash hoặc giải mã secret để tự xây một kho so sánh.
+Password hashes extracted from authentication systems using different algorithms, salts, or parameters cannot be simply compared to determine whether passwords match. This discovery lesson does not require extracting hashes or decrypting secrets to build a comparison store.
 
-### 6.3. Public key, private key và chứng thư
+### 6.3. Public Keys, Private Keys, and Certificates
 
-Với public key, fingerprint tính trên biểu diễn công khai được chuẩn hóa có thể giúp nhận diện cùng khóa công khai. Với chứng thư, fingerprint toàn bộ chứng thư và fingerprint khóa công khai trả lời hai câu hỏi khác nhau; hai chứng thư khác nhau vẫn có thể chứa cùng public key.
+For public keys, fingerprints computed over canonical public representations help identify identical public keys. For certificates, full-certificate fingerprints and public-key fingerprints answer different questions; two distinct certificates can share the same public key.
 
-Cùng public key xuất hiện trong cấu hình tin cậy của nhiều máy có thể cho thấy cùng chủ thể giữ private key có đường truy cập đến nhiều máy. Điều này không chứng minh private key đã được sao chép tới các máy đích. Phải phân biệt **nơi chấp nhận khóa** với **nơi giữ khóa bí mật**.
+The same public key appearing in trusted configs of multiple hosts can indicate the same private-key holder can reach multiple hosts. That does not prove the private key was copied onto target hosts. Distinguish **where a key is accepted** from **where the secret key is stored**.
 
-Không thu private key để tạo fingerprint trong kho discovery thông thường. Dùng metadata quản lý khóa hoặc dấu nhận diện công khai phù hợp khi có thể đáp ứng mục tiêu.
+Do not collect private keys to compute fingerprints in ordinary discovery stores. Use key-management metadata or appropriate public identifiers whenever sufficient.
 
-## 7. Quy trình discovery tham khảo
+## 7. Reference Discovery Workflow
 
-### Bước 1: Chốt phạm vi và định nghĩa kết luận
+### Step 1: Lock Scope and Conclusion Definitions
 
-Xác định loại chia sẻ cần phát hiện: tài khoản đích dùng chung, tham chiếu credential dùng chung hay tái sử dụng giá trị. Ghi rõ nguồn nào có thể chứng minh từng loại và những phần không thể xác minh trong đợt này.
+Define which sharing types to detect: shared target accounts, shared credential references, or secret-value reuse. Specify which sources prove each type and what cannot be verified in this run.
 
-### Bước 2: Thu metadata và liên kết consumer
+### Step 2: Collect Metadata and Link Consumers
 
-Thu định danh credential, phiên bản, trường, quyền cấp phát và các consumer từ nguồn đã cho phép. Phân giải alias theo thời điểm. Lưu trạng thái lỗi, consumer chưa truy vấn được và bản ghi đã cũ.
+Gather credential IDs, versions, fields, issuance permissions, and consumers from authorized sources. Resolve aliases per observation time. Record error states, unqueryable consumers, and stale records.
 
-### Bước 3: Liên kết danh tính và tài nguyên đích
+### Step 3: Link Target Identities and Resources
 
-Xác định credential xác thực cho tài khoản nào, ở đâu và với quyền gì. Một credential có cùng tên trong vault nhưng không còn được đích chấp nhận cần được phân loại khác với credential đang hoạt động. Không tự thử đăng nhập để bù cho thiếu bằng chứng.
+Identify which target account, where, and with what privileges a credential authenticates. A credential sharing a name in the vault that is no longer accepted at the target must be classified differently from an active credential. Do not attempt logins to compensate for missing evidence.
 
-### Bước 4: Tạo nhóm theo đúng loại bằng chứng
+### Step 4: Group by Exact Evidence Type
 
-Nhóm theo tham chiếu đã xác minh, danh tính đích hoặc kết quả so sánh được phép. Không trộn các nhóm này thành một nhóm “cùng giá trị secret”. Giữ cạnh quan hệ để biết vì sao các đối tượng được liên kết.
+Group by verified reference, target identity, or authorized comparison results. Never mix these groups into one "same secret value" bucket. Retain relationship edges to explain why objects are linked.
 
-### Bước 5: Xác nhận mục đích và phụ thuộc
+### Step 5: Confirm Purpose and Dependencies
 
-Tra chủ sở hữu, luồng cấp phát, tần suất công việc và lý do dùng chung. Với tài khoản dịch vụ, xác định nơi nạp credential, bộ nhớ đệm, tác vụ định kỳ và cơ chế cập nhật. Nếu một consumer chưa được kiểm kê, giữ nó là khoảng trống cần xử lý.
+Check owners, issuance flows, job frequencies, and reasons for sharing. For service accounts, identify where credentials are loaded, caches, scheduled jobs, and update mechanisms. If a consumer went uninventoried, retain it as a gap to resolve.
 
-### Bước 6: Đánh giá rủi ro và chuyển việc
+### Step 6: Assess Risk and Hand Off Work
 
-Lập phát hiện có phạm vi, bằng chứng, độ tin cậy, tác động và đề xuất. Chuyển sang luồng quản trị credential hoặc ứng phó sự cố phù hợp; không tự đổi secret hay xóa quyền trong discovery.
+Produce findings with scope, evidence, confidence, impact, and recommendations. Hand off to credential governance or incident response workflows as appropriate; never rotate secrets or remove permissions during discovery.
 
-Logic nhóm tham chiếu dưới đây là **mã giả**, không truy cập hoặc xử lý giá trị secret:
+The reference-grouping logic below is **pseudocode** and does not access or process secret values:
 
 ```text
 for observation in authorized_observations:
@@ -206,11 +206,11 @@ for credential_reference in grouped_references:
         )
 ```
 
-## 8. Ví dụ: ba workload cùng tham chiếu một mật khẩu dịch vụ
+## 8. Example: Three Workloads Referencing One Service Password
 
-Giả sử danh tính `svc-orders-db` có quyền trên cơ sở dữ liệu production. Hai workload của orders và một runner dùng chung trong môi trường phát triển đều có cấu hình tham chiếu phiên bản 17 của cùng trường mật khẩu trong vault.
+Suppose identity `svc-orders-db` holds privileges on the production database. Two orders workloads and one shared runner in development are configured to reference version 17 of the same password field in the vault.
 
-Bản ghi sau là **YAML minh họa mô hình phát hiện**, không phải cấu hình của một sản phẩm:
+The following record is **YAML illustrating a finding model**, not a product configuration:
 
 ```yaml
 finding_id: SHARED-007
@@ -243,135 +243,135 @@ limitations:
   - authentication_logs_do_not_expose_credential_version
 ```
 
-Có thể kết luận ba consumer đã quan sát cùng tham chiếu credential. Cần ưu tiên xác minh vì một consumer development liên quan đến credential của danh tính production. Chưa thể kết luận runner đã đăng nhập thành công hoặc credential đã bị đánh cắp.
+You can conclude three consumers observed sharing the credential reference. Prioritize verification because a development consumer involves a production identity's credential. You cannot yet conclude the runner logged in successfully or the credential was stolen.
 
-Giả sử vault còn có sự kiện một kỹ sư đọc phiên bản 17. Sự kiện này thêm bằng chứng credential đã được cấp phát cho người đó. Nó chưa chứng minh người đó lưu bản sao lâu dài, cũng không tự chứng minh mọi đăng nhập dưới `svc-orders-db` đều do người đó thực hiện.
+Suppose the vault also logged an engineer reading version 17. That event adds evidence the credential was issued to that person. It does not prove they kept a long-term copy, nor does it by itself prove every login as `svc-orders-db` was performed by them.
 
-### Câu hỏi cần giải quyết tiếp
+### Questions to Resolve Next
 
-1. Runner development có thực sự cần quyền này hay là cấu hình còn sót?
-2. Quyền cấp phát ở vault và quyền đăng nhập tại đích có được giới hạn theo consumer không?
-3. Có thể tách danh tính API, batch và hoạt động quản trị của con người không?
-4. Consumer nào đang giữ bản sao hoặc bộ nhớ đệm phiên bản 17?
-5. Có tác vụ ít chạy chưa xuất hiện trong cửa sổ quan sát không?
-6. Nếu đổi credential, cách cập nhật, xác minh và thu hồi credential cũ là gì?
+1. Does the development runner truly need this access or is it leftover configuration?
+2. Are vault issuance rights and target login permissions restricted by consumer?
+3. Can identities be separated across API, batch, and human administration?
+4. Which consumers hold copies or caches of version 17?
+5. Are there infrequent jobs absent from the observation window?
+6. If rotating the credential, how are updates, verification, and old-credential revocation handled?
 
-Các câu hỏi này tạo đầu vào cho việc tách danh tính và luân chuyển có kiểm soát. Không giải quyết bằng cách xóa quyền runner hoặc đổi ngay mật khẩu trong phạm vi một tác vụ chỉ được giao discovery.
+These questions feed into identity separation and controlled rotation. Do not resolve them by deleting runner permissions or immediately rotating passwords inside a discovery-only task.
 
-## 9. Đánh giá rủi ro và tránh kết luận sai
+## 9. Risk Assessment and Avoiding Wrong Conclusions
 
-| Yếu tố | Dấu hiệu cần ưu tiên | Bằng chứng bổ sung |
+| Factor | Priority signals | Additional evidence |
 |---|---|---|
-| Quyền của danh tính | Quản trị hệ thống, đọc secret khác hoặc sửa quyền | Quyền hiệu lực và tài nguyên đích |
-| Ranh giới môi trường | Dùng chung giữa production và môi trường ít kiểm soát hơn | Tham chiếu, cấp phát, quyền truy cập và cấu hình thực tế |
-| Số bên có thể lấy secret | Nhiều người hoặc workload, chủ sở hữu không rõ | Quyền vault, lịch sử cấp phát và danh tính gốc |
-| Khả năng quy trách nhiệm | Chỉ có tài khoản chung, thiếu liên kết tới phiên cá nhân | Log broker, grant, xác thực và đường truy cập ngoài PAM |
-| Khả năng thu hồi | Secret sống lâu, bản sao ngoài quản lý, không biết consumer | Phiên bản đang dùng, cache, token/phiên phát sinh |
-| Độ tin cậy dữ liệu | Dữ liệu cũ hoặc thiếu nguồn quan trọng | Thời gian thu, trạng thái lỗi và kế hoạch bổ sung |
+| Identity privileges | System administration, reading other secrets, or editing permissions | Effective privileges and target resources |
+| Environment boundaries | Sharing between production and less-controlled environments | References, issuance, access rights, and actual config |
+| Number of secret recipients | Multiple humans or workloads, unclear owner | Vault permissions, issuance history, and originating identities |
+| Accountability | Shared account only, missing links to individual sessions | Broker logs, grants, auth logs, and non-PAM access paths |
+| Revocability | Long-lived secrets, unmanaged copies, unknown consumers | Active versions, caches, derived tokens/sessions |
+| Data reliability | Stale data or missing key sources | Collection times, error states, and remediation plan |
 
-### Những tín hiệu không đủ để xác nhận dùng chung giá trị
+### Signals Insufficient to Confirm Shared Secret Values
 
-- Hai bản ghi cùng hiển thị `********`: đây có thể chỉ là chuỗi che giấu cố định.
-- Hai tài khoản cùng tên hoặc cùng mẫu đặt tên.
-- Hai secret có cùng mô tả, chủ sở hữu hoặc ngày tạo.
-- Nhiều đăng nhập từ cùng IP: có thể qua NAT, proxy hoặc broker.
-- Một tài khoản xuất hiện từ nhiều địa chỉ: có thể là nhiều instance hợp lệ.
-- Hai token cùng subject: chúng có thể là credential khác nhau, có phiên và thời hạn riêng.
-- Secret có quyền đọc rộng: đó là khả năng tiếp cận, chưa phải bằng chứng mọi người đã lấy secret.
+- Two records both displaying `********`: this may simply be a fixed masking string.
+- Two accounts sharing names or naming patterns.
+- Two secrets sharing descriptions, owners, or creation dates.
+- Multiple logins from one IP: may pass through NAT, proxy, or broker.
+- One account appearing from multiple addresses: may be legitimate multiple instances.
+- Two tokens sharing a `subject`: they can be distinct credentials with separate sessions and lifetimes.
+- Secret with broad read permissions: that is reachability, not proof everyone fetched the secret.
 
-Tương quan thời gian và địa chỉ có thể hỗ trợ điều tra nhưng không nên được trình bày như chứng minh trực tiếp về giá trị credential. Cần giữ nguyên mức kết luận phù hợp với bằng chứng.
+Timestamp and IP correlation can aid investigation yet should not be presented as direct proof of credential values. Keep conclusions strictly aligned with evidence.
 
-## 10. Từ phát hiện sang quản trị PAM
+## 10. From Discovery to PAM Governance
 
-Các hướng xử lý tùy trường hợp gồm tách danh tính theo người/workload, cấp credential ngắn hạn, thu hẹp thao tác và tài nguyên, dùng broker, hạn chế xuất secret, hoặc luân chuyển credential đang dùng chung. Quyết định cần tính đến khả năng của hệ thống đích và phụ thuộc đã kiểm kê.
+Remediation options depend on the case: separating identities per human/workload, issuing short-lived credentials, narrowing actions and resources, using brokers, restricting secret export, or rotating shared credentials. Decisions must account for target system capabilities and inventoried dependencies.
 
-### 10.1. Với tài khoản quản trị của con người
+### 10.1. For Human Admin Accounts
 
-Ưu tiên xác thực cá nhân và quyền theo công việc. Nếu vẫn phải dùng danh tính đích chung, cần ràng buộc từng lần sử dụng với cá nhân, yêu cầu, thời hạn và phiên; đồng thời kiểm soát đường truy cập trực tiếp. JIT/JEA chỉ có ý nghĩa thực tế khi grant có đúng phạm vi và quyền thường trực còn lại đã được đánh giá.
+Prefer individual authentication and task-scoped privileges. Where a shared target identity must still be used, bind every use to an individual, request, duration, and session while controlling direct access paths. JIT/JEA only carries practical meaning when grants are scoped properly and remaining standing privileges are evaluated.
 
-### 10.2. Với tài khoản dịch vụ và workload
+### 10.2. For Service Accounts and Workloads
 
-Tách danh tính khi cần phân biệt quyền, vòng đời hoặc trách nhiệm của từng consumer. Không chia sẻ secret quản trị cho con người chỉ vì workload đang dùng secret đó. Nơi có khả năng hỗ trợ, có thể sử dụng danh tính workload hoặc credential cấp động với phạm vi phù hợp.
+Separate identities whenever privileges, lifecycles, or consumer accountability must be isolated. Do not share an administrative secret with humans merely because a workload uses it. Where supported, use workload identities or dynamically issued credentials with appropriate scopes.
 
-Cần hiểu cách workload nạp lại credential. Có hệ thống đọc một lần lúc khởi động, có hệ thống dùng cache hoặc kết nối sống lâu. Cập nhật giá trị ở vault không tự bảo đảm mọi instance đã chuyển sang phiên bản mới.
+Understand how workloads reload credentials. Some systems read once at startup; others use caches or long-lived connections. Updating a vault value does not guarantee every instance switched to the new version.
 
-### 10.3. Với kế hoạch luân chuyển
+### 10.3. For Rotation Plans
 
-Trước khi thực hiện thay đổi được phép, cần biết danh sách consumer, chủ sở hữu, cách phân phối phiên bản mới, điều kiện xác minh và cách xử lý lỗi. Nếu hệ thống hỗ trợ giai đoạn chồng lấn, phải có thời hạn rõ ràng và theo dõi để phiên bản cũ không tồn tại vô hạn.
+Before executing authorized changes, confirm the consumer list, owners, new-version distribution method, verification criteria, and error handling. If the system supports an overlap period, enforce clear deadlines and track them so old versions do not persist indefinitely.
 
-Đổi mật khẩu hoặc thu hồi một API key không mặc nhiên vô hiệu hóa mọi token hay phiên đã tạo trước đó. Cần xác minh cơ chế của đích và xử lý những quyền còn hiệu lực. Nếu đã có dấu hiệu lộ credential, sử dụng luồng ứng phó sự cố để quyết định tốc độ, phạm vi thu hồi và bảo toàn bằng chứng.
+Changing a password or revoking an API key does not inherently invalidate all previously created tokens or sessions. Verify target mechanisms and address remaining active grants. If credential compromise is suspected, follow incident response workflows to decide speed, revocation scope, and evidence preservation.
 
-Đóng một phát hiện không chỉ bằng việc ghi “đã đổi secret”. Cần chứng minh mục tiêu đã đạt: các consumer đã tách hoặc được kiểm soát theo thiết kế, credential cũ được xử lý, quyền còn lại phù hợp và phạm vi chưa quan sát được đã được nêu rõ.
+Closing a finding requires more than writing "secret rotated." Prove the objective was met: consumers were separated or controlled as designed, old credentials were handled, remaining privileges are appropriate, and unobserved scopes are explicitly noted.
 
-## 11. Bằng chứng, độ bao phủ và chỉ số
+## 11. Evidence, Coverage, and Metrics
 
-Một phát hiện cần có ít nhất:
+A finding needs at least:
 
-- Định danh phát hiện và loại chia sẻ đã được chứng minh.
-- Credential reference hoặc dấu nhận diện được phép, không có giá trị secret.
-- Danh tính đích, tài nguyên, quyền và các consumer liên quan.
-- Loại quan hệ, nguồn, thời gian quan sát và cách liên kết bằng chứng.
-- Chủ sở hữu, mức độ tin cậy, giới hạn và khoảng trống thu thập.
-- Rủi ro, việc cần xử lý tiếp và tiêu chí xác minh sau thay đổi.
+- Finding identifier and the proven sharing type.
+- Authorized credential reference or identifier, without secret values.
+- Target identity, resources, privileges, and related consumers.
+- Relationship type, source, observation time, and evidence linking method.
+- Owner, confidence level, limitations, and collection gaps.
+- Risk, follow-up actions, and post-change verification criteria.
 
-Dữ liệu quan hệ này có thể tiết lộ đường truy cập nhạy cảm. Cần hạn chế người xem/sửa, bảo vệ tính toàn vẹn và có thời gian lưu phù hợp. Nếu đầu ra công cụ vô tình chứa secret, phải xử lý theo quy trình phù hợp thay vì sao chép nó sang báo cáo để minh họa.
+This relationship data can expose sensitive access paths. Restrict viewers/editors, protect integrity, and enforce appropriate retention. If tool output accidentally captures a secret, handle it via proper incident procedures rather than copying it into reports as illustration.
 
-### Chỉ số cần có mẫu số
+### Metrics Requiring Clear Denominators
 
 ```text
-Độ bao phủ consumer =
-    số consumer trong phạm vi có dữ liệu tham chiếu còn đủ mới
-    / tổng số consumer trong phạm vi
+Consumer coverage =
+    consumers in scope with sufficiently fresh reference data
+    / total consumers in scope
 
-Độ đầy đủ liên kết đích =
-    số credential reference có ánh xạ danh tính và tài nguyên đã xác minh
-    / tổng số credential reference cần xác minh trong phạm vi
+Target-linking completeness =
+    credential references with verified identity and resource mapping
+    / total credential references needing verification in scope
 ```
 
-Ví dụ, có sáu consumer trong phạm vi nhưng chỉ thu đủ dữ liệu mới của năm consumer thì độ bao phủ là `5/6`. Không loại consumer lỗi khỏi mẫu số. Nếu phát hiện nhóm ba consumer dùng chung tham chiếu, số đó là số đã quan sát; chưa chứng minh không có consumer thứ tư trong phần chưa thấy.
+For example, with six consumers in scope and fresh data collected for only five, coverage is `5/6`. Do not exclude errored consumers from the denominator. If discovery finds three consumers sharing a reference, that is the observed count; it does not prove a fourth consumer does not exist in unobserved areas.
 
-Có thể thống kê số danh tính dùng chung, nhóm tham chiếu dùng chung, credential bị xác nhận tái sử dụng giá trị và phát hiện chưa có chủ sở hữu. Cần tách các chỉ số này, tránh đếm chúng như một loại bằng chứng duy nhất hoặc cộng trùng một phát hiện theo nhiều đường liên kết.
+You can track counts of shared identities, shared reference groups, confirmed value-reuse credentials, and unowned findings. Keep these metrics separate rather than counting them as one evidence type or double-counting one finding across multiple edges.
 
-Số nhóm chia sẻ giảm sau một đợt thu thất bại không chứng minh rủi ro giảm. Đánh giá xu hướng phải đi cùng độ bao phủ, độ mới và thay đổi phương pháp.
+A drop in shared groups after a failed collection run does not prove risk decreased. Trend evaluation must accompany coverage, freshness, and method changes.
 
-## 12. Bài tập và kiểm thử chấp nhận
+## 12. Exercise and Acceptance Testing
 
-### Tình huống
+### Scenario
 
-Hai workload production tham chiếu cùng một phiên bản mật khẩu. Một runner development tham chiếu alias của đối tượng đó, nhưng chưa xác minh nó đã nhận phiên bản nào. Hai tài khoản quản trị cục bộ trên hai máy có cùng tên. Log cơ sở dữ liệu chỉ ghi username và địa chỉ nguồn, không ghi credential ID.
+Two production workloads reference the same password version. A development runner references an alias of that object, yet which version it received is unverified. Two local admin accounts on two hosts share the same name. Database logs record only username and source address, not credential ID.
 
-### Yêu cầu thực hành
+### Practice Tasks
 
-1. Vẽ các đối tượng và quan hệ, phân biệt cấu hình, cấp phát và xác thực thành công.
-2. Chỉ ra phần nào đủ để kết luận dùng chung tham chiếu, phần nào còn chưa xác minh.
-3. Giải thích vì sao hai tài khoản cục bộ cùng tên chưa chứng minh cùng mật khẩu.
-4. Liệt kê metadata tối thiểu cần thêm để đánh giá runner mà không đọc secret.
-5. Đề xuất việc cần làm trước khi lập kế hoạch luân chuyển cho hai workload production.
-6. Viết một phát hiện không chứa secret, có độ tin cậy và giới hạn quan sát rõ ràng.
+1. Diagram the objects and relationships, distinguishing configuration, issuance, and successful authentication.
+2. Indicate what suffices to conclude reference sharing and what remains unverified.
+3. Explain why two same-named local accounts do not prove identical passwords.
+4. List the minimum metadata needed to evaluate the runner without reading secrets.
+5. Propose steps required before scheduling rotation for the two production workloads.
+6. Write a secret-free finding with clear confidence and observation limits.
 
-### Hướng giải tham khảo
+### Reference Solution Approach
 
-Hai workload production có bằng chứng về cùng tham chiếu phiên bản đã xác minh. Runner cần phân giải alias và đối chiếu dữ liệu triển khai hoặc cấp phát trước khi gộp vào nhóm cùng phiên bản. Log username và IP hỗ trợ đánh giá hoạt động nhưng không đủ xác định giá trị mật khẩu đã dùng. Hai tài khoản cục bộ phải giữ định danh riêng; kết luận tái sử dụng mật khẩu vẫn chưa được chứng minh.
+The two production workloads have evidence of sharing the same verified version reference. The runner requires resolving the alias and checking deployment or issuance data before grouping into the same-version bucket. Username and IP logs support activity analysis but cannot determine which password value was used. The two local accounts must retain separate identifiers; password reuse remains unproven.
 
-Trước luân chuyển, xác nhận chủ sở hữu, consumer ít chạy, cách nạp credential, token/phiên liên quan và cơ chế thu hồi. Việc thu thập này tạo căn cứ cho một thay đổi riêng được quản lý, không tự thực hiện thay đổi trong discovery.
+Before rotation, confirm owners, infrequent consumers, credential loading behavior, related tokens/sessions, and revocation mechanisms. This gathering forms the basis for a separately managed change, rather than executing changes inside discovery.
 
-### Ma trận nghiệm thu
+### Acceptance Matrix
 
-Dùng dữ liệu tổng hợp hoặc môi trường thực hành được phép; không đưa credential thật vào bộ dữ liệu kiểm thử.
+Use synthetic data or authorized lab environments; never place real credentials into test datasets.
 
-| Ca kiểm tra | Kết quả cần đạt |
+| Test case | Expected result |
 |---|---|
-| Hai consumer cùng authority, object, version và field đã xác minh | Phát hiện dùng chung tham chiếu; không tự khẳng định đã dùng thành công |
-| Cùng đường dẫn nhưng khác vault hoặc tenant | Không tự gộp thành cùng credential |
-| Cùng object nhưng khác trường secret | Giữ các tham chiếu riêng, đánh giá theo nội dung trường được quản lý |
-| Cùng alias nhưng phiên bản ở consumer chưa rõ | Ghi chưa xác minh phiên bản, không gộp chắc chắn |
-| Hai tài khoản cùng tên trên hai máy | Không suy ra cùng danh tính hoặc cùng mật khẩu |
-| Đầu ra hai nơi đều là chuỗi che giấu | Không coi là bằng chứng giá trị bằng nhau |
-| Hai token khác nhau cho cùng chủ thể | Phân loại dùng chung danh tính nếu phù hợp, không kết luận cùng token |
-| Cùng public key được tin cậy ở nhiều đích | Phân biệt nơi chấp nhận khóa với nơi giữ private key |
-| Nhiều phiên cá nhân qua broker dùng cùng tài khoản đích | Ghi danh tính đích dùng chung và giữ liên kết cá nhân–phiên |
-| Nguồn thu thập lỗi hoặc dữ liệu quá cũ | Giữ khoảng trống, không trả kết luận không có chia sẻ |
-| Sau xử lý, credential cũ vẫn còn phiên hiệu lực | Chưa coi mục tiêu thu hồi đã hoàn tất |
-| Kiểm tra báo cáo và log collector | Không có mật khẩu, token, private key hoặc nội dung secret |
+| Two consumers with verified identical authority, object, version, and field | Shared reference detected; successful usage not assumed |
+| Same path across different vaults or tenants | Not auto-merged as the same credential |
+| Same object but different secret fields | References kept distinct; evaluated by managed field content |
+| Same alias but consumer version unknown | Version marked unverified; not merged with certainty |
+| Two same-named accounts on two hosts | Neither same identity nor same password inferred |
+| Outputs at two places both show masked strings | Not treated as proof of equal values |
+| Two different tokens for the same subject | Classified as shared identity if applicable; same token not concluded |
+| Same public key trusted across multiple targets | Distinguishes where key is accepted from where private key is stored |
+| Multiple individual broker sessions using one target account | Records shared target identity and preserves individual–session link |
+| Collection source errored or data stale | Gap retained; clean no-sharing conclusion not returned |
+| After remediation, old credential still has active sessions | Revocation goal not yet marked complete |
+| Inspecting reports and collector logs | Zero passwords, tokens, private keys, or secret contents |
 
-Một kết quả discovery có ích phải nói rõ điều gì được dùng chung, ai hoặc workload nào liên quan, tại tài nguyên nào và dựa trên loại bằng chứng nào. Những phần chưa xác minh cần trở thành công việc cụ thể để giảm rủi ro và chuẩn bị quản trị credential an toàn.
+A useful discovery result states clearly what is shared, which humans or workloads are involved, on which resources, and based on which evidence type. Unverified items must turn into concrete work items to reduce risk and prepare safe credential governance.

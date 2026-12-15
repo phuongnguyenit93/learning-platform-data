@@ -1,84 +1,84 @@
-# Mô phỏng exfiltration an toàn
+# Safe Exfiltration Simulation
 
-**Exfiltration** là hành vi chuyển dữ liệu từ phạm vi mà một tổ chức quản lý sang một vị trí, tài khoản hoặc hệ thống ngoài phạm vi cho phép. Trong tấn công mạng, dữ liệu có thể bị đưa ra ngoài thông qua HTTP(S), dịch vụ lưu trữ, email, DNS, kết nối điều khiển từ xa, công cụ đồng bộ hoặc thiết bị trung gian. Việc chuyển dữ liệu thành công có thể gây mất bí mật kinh doanh, dữ liệu cá nhân, thông tin xác thực và khả năng kiểm soát vận hành.
+**Exfiltration** is the act of transferring data from an organization-managed boundary to a location, account, or system outside authorized bounds. In cyberattacks, data may be moved out via HTTP(S), storage services, email, DNS, remote-control connections, sync tools, or intermediate devices. Successful data transfer can result in loss of trade secrets, personal data, credentials, and operational control.
 
-Trong hoạt động **red team và mô phỏng tấn công mạng**, mô phỏng exfiltration an toàn được dùng để kiểm tra liệu hệ thống bảo vệ có nhận biết, ngăn chặn, ghi nhận và ứng cứu khi xuất hiện hành vi truyền dữ liệu giống với một cuộc tấn công hay không. Bài học thuộc module **SECURITY_NETWORK_SECURITY**: kết hợp phân đoạn, firewall/VPN, DNS, giám sát IDS/IPS, chính sách truy cập cloud và phân tích lưu lượng để đánh giá khả năng bảo vệ dữ liệu ở lớp mạng.
+Within **red teaming and network attack simulation**, safe exfiltration simulation is used to verify whether defensive systems recognize, block, log, and respond when data-transfer behaviors resembling an attack occur. This lesson belongs to the **SECURITY_NETWORK_SECURITY** module: combining segmentation, firewalls/VPNs, DNS, IDS/IPS monitoring, cloud access policies, and traffic analysis to evaluate data protection at the network layer.
 
-**Nguyên tắc bắt buộc:** chỉ dùng dữ liệu tổng hợp không nhạy cảm và các điểm nhận do nhóm kiểm thử kiểm soát trong phạm vi được phê duyệt. Không thu thập dữ liệu thật, không gửi dữ liệu tới máy chủ ngoài phạm vi, không vô hiệu hóa biện pháp bảo vệ và không cố che giấu phép thử khỏi nhóm chịu trách nhiệm vận hành.
+**Mandatory principle:** use strictly non-sensitive synthetic data and receiving endpoints controlled by the testing team within the approved scope. Never collect real data, never send data to out-of-scope servers, never disable protective controls, and never attempt to hide tests from personnel responsible for operational safety.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Giải thích exfiltration trong chuỗi tấn công và phân biệt nó với trao đổi dữ liệu hợp lệ.
-2. Thiết kế một cuộc mô phỏng có phạm vi, dữ liệu giả lập, điểm nhận an toàn, ngân sách lưu lượng và điều kiện dừng.
-3. Đối chiếu một luồng thử nghiệm với kiểm soát mạng: egress firewall, DNS policy, proxy, VPN, DLP và phân đoạn.
-4. Xây dựng bằng chứng từ log nguồn, log đích, NetFlow, firewall, DNS và SIEM mà không lưu dữ liệu nhạy cảm.
-5. Đánh giá đồng thời khả năng **phát hiện**, **ngăn chặn**, **phân loại**, **điều tra** và **ứng cứu**.
-6. Đề xuất cách sửa và thực hiện retest để chứng minh kiểm soát đã cải thiện.
+1. Explain exfiltration in the attack chain and distinguish it from legitimate data exchange.
+2. Design a simulation with explicit scope, synthetic data, safe receiving points, traffic budgets, and stop conditions.
+3. Correlate a test flow against network controls: egress firewalls, DNS policies, proxies, VPNs, DLP, and segmentation.
+4. Build evidence from source logs, destination logs, NetFlow, firewalls, DNS, and SIEM without storing sensitive data.
+5. Simultaneously evaluate **detection**, **prevention**, **triage**, **investigation**, and **response** capabilities.
+6. Propose fixes and execute retests to prove controls improved.
 
-## 2. Đặt exfiltration trong mô hình đe dọa
+## 2. Placing Exfiltration in the Threat Model
 
-Một sự kiện exfiltration thường xuất hiện sau các giai đoạn khác của cuộc tấn công: đối tượng đã có đường truy cập, biết nơi lưu dữ liệu hoặc có khả năng sử dụng một tiến trình gửi mạng. Tuy nhiên, mô phỏng exfiltration **không cần tái hiện xâm nhập ban đầu**. Nhóm kiểm thử có thể tạo một tín hiệu mạng được gắn nhãn rõ ràng từ máy kiểm thử hợp lệ để đánh giá lớp phòng vệ phía sau.
+An exfiltration event typically follows other attack stages: an actor already has an access path, knows where data resides, or can invoke a network-sending process. However, exfiltration simulation **does not require re-enacting initial intrusion**. Testers can generate a clearly labeled network signal from an authorized test host to evaluate downstream defensive layers.
 
-Các mô hình đường đi thường gặp ở cấp độ nhận diện:
+Common observable path models:
 
-| Đường truyền | Bề mặt cần quan sát | Tín hiệu phòng vệ phù hợp |
+| Transfer Path | Surface to Observe | Appropriate Defensive Signals |
 | --- | --- | --- |
-| HTTP/HTTPS ra ngoài | Kết nối tới đích không nằm trong danh sách được phép, POST bất thường, dung lượng outbound | Egress firewall, proxy, DNS, DLP endpoint, SIEM |
-| Đồng bộ lên dịch vụ cloud | Tài khoản/tenant lạ, ứng dụng không được duyệt, lượng upload bất thường | CASB/SSE, IAM, audit log và chính sách ứng dụng |
-| DNS | Số lượng truy vấn, độ dài tên miền, tỷ lệ lỗi và đích truy vấn bất thường | DNS resolver log, DNS firewall, phân tích hành vi |
-| Email/attachment | Gửi ra người nhận bên ngoài, nhãn dữ liệu, loại và kích thước tệp | Email DLP, mail gateway, audit log |
-| Kết nối tới mạng đối tác/VPN | Đường liên miền hoặc subnet nguồn không được phép xuất dữ liệu | Segmentation, route policy, VPN log, NDR |
-| Lưu lượng mã hóa | Lượng byte, đích, TLS metadata và dữ liệu tại endpoint được bảo vệ | Flow telemetry, proxy, EDR và DLP hợp lệ |
+| Outbound HTTP/HTTPS | Connections to non-allowlisted targets, anomalous POSTs, outbound volume | Egress firewall, proxy, DNS, endpoint DLP, SIEM |
+| Cloud service sync | Unfamiliar accounts/tenants, unapproved apps, anomalous upload volume | CASB/SSE, IAM, audit logs, and app policies |
+| DNS | Query volume, domain length, error rates, and anomalous query targets | DNS resolver logs, DNS firewall, behavioral analytics |
+| Email/attachments | Sending to external recipients, data labels, file types and sizes | Email DLP, mail gateway, audit logs |
+| Partner/VPN connections | Cross-domain paths or source subnets unauthorized to export data | Segmentation, route policies, VPN logs, NDR |
+| Encrypted traffic | Byte volumes, destinations, TLS metadata, and endpoint data | Flow telemetry, proxy, authorized EDR and DLP |
 
-Bảng trên dùng để **lập giả thuyết phát hiện**. Nó không phải hướng dẫn né tránh biện pháp phòng thủ. Khi thiết kế bài kiểm thử, chọn tối đa một hoặc vài luồng đại diện với dữ liệu mẫu và đích kiểm soát được; không thử mọi đường một cách vô hạn.
+The table above is for **formulating detection hypotheses**. It is not a guide for evading defenses. When designing tests, pick at most one or a few representative flows with sample data and controlled destinations; never test every possible path unboundedly.
 
-## 3. Phân biệt các kết quả cần đo
+## 3. Distinguishing Outcomes to Measure
 
-Một gói tin thử nghiệm được gửi đi không đồng nghĩa dữ liệu đã thoát khỏi kiểm soát. Cần định nghĩa rõ bốn mốc:
+Sending a test packet does not mean data escaped control. Clearly define four milestones:
 
-- **Attempted:** máy kiểm thử đã tạo yêu cầu truyền dữ liệu giả lập.
-- **Reached boundary:** yêu cầu đã đi tới firewall, proxy, gateway hoặc policy enforcement point.
-- **Delivered:** điểm nhận trong phạm vi kiểm thử đã nhận đủ payload tổng hợp và đối chiếu được request ID.
-- **Observed/responded:** thiết bị bảo mật tạo log/alert, con người hoặc playbook xử lý theo mục tiêu đã thỏa thuận.
+- **Attempted:** the test host generated a synthetic transfer request.
+- **Reached boundary:** the request reached a firewall, proxy, gateway, or policy enforcement point.
+- **Delivered:** the in-scope receiver received the full synthetic payload and matched the request ID.
+- **Observed/responded:** security devices emitted logs/alerts, and people or playbooks responded per agreed targets.
 
-Một bài kiểm thử tốt có thể **đạt mục tiêu phòng thủ dù việc truyền bị chặn**: ví dụ, firewall từ chối đúng luồng, SIEM nhận sự kiện và SOC phân loại đúng là mô phỏng trong thời gian dự kiến. Ngược lại, việc đích lab nhận dữ liệu không tự chứng minh đã có sự cố bảo mật; phải so sánh kết quả với chính sách cho luồng đó.
+A well-designed test can **achieve defensive objectives even when transfer is blocked**: for instance, the firewall denies the flow properly, the SIEM ingests the event, and the SOC accurately classifies it as simulation within target time. Conversely, a lab receiver getting the data does not automatically prove a security failure; compare the outcome against the policy governing that flow.
 
-## 4. Điều kiện an toàn trước khi bắt đầu
+## 4. Safety Conditions Before Starting
 
-Thiết kế cuộc diễn tập bằng một bản **Rules of Engagement (RoE)** ngắn:
+Design the exercise with a concise **Rules of Engagement (RoE)**:
 
-| Quy tắc | Yêu cầu cụ thể |
+| Rule | Specific Requirement |
 | --- | --- |
-| Phạm vi | Danh sách host nguồn, subnet, điểm nhận, giao thức, khung giờ và môi trường được phép |
-| Phê duyệt | Chủ hệ thống, nhóm bảo mật và vận hành xác nhận mục tiêu và quyền kiểm thử |
-| Dữ liệu | Chỉ dữ liệu tổng hợp; không dùng hồ sơ khách hàng, token, khóa riêng, backup hay secret |
-| Điểm nhận | Loopback hoặc máy chủ thuộc lab; địa chỉ và người quản lý được ghi trong RoE |
-| Ngân sách | Số request, kích thước payload, băng thông và thời gian tối đa được giới hạn trước |
-| Quan sát | Có thời gian đồng bộ, ID thử nghiệm, log nguồn/đích và luồng SIEM/EDR/DLP thích hợp |
-| Dừng khẩn | Có người liên hệ và dấu hiệu dừng: lỗi dịch vụ, tăng tải bất thường, lệch phạm vi hoặc dữ liệu thật |
-| Dọn dẹp | Xóa dữ liệu mẫu, thu hồi quyền lab, xác nhận không còn tiến trình/phần mềm thử nghiệm |
-| Báo cáo | Ghi chính xác phát hiện, giới hạn kiểm thử và bằng chứng, không suy diễn khả năng của kẻ tấn công |
+| Scope | Permitted source hosts, subnets, receivers, protocols, time windows, and environments |
+| Approval | System owners, security, and operations confirm objectives and testing authority |
+| Data | Synthetic data only; never customer records, tokens, private keys, backups, or secrets |
+| Receiver | Loopback or lab-owned server; address and administrator documented in RoE |
+| Budget | Maximum requests, payload sizes, bandwidth, and duration capped upfront |
+| Observability | Synchronized time, test IDs, source/destination logs, and matching SIEM/EDR/DLP feeds |
+| Emergency stop | Contacts and stop triggers: service errors, load spikes, scope drift, or real data |
+| Cleanup | Purge sample data, revoke lab permissions, confirm zero lingering test processes/software |
+| Reporting | Record exact findings, test limits, and evidence without exaggerating attacker capability |
 
-Với các môi trường có hệ thống sản xuất, cân nhắc một buổi **purple-team exercise**: red team tạo tín hiệu đã phê duyệt, blue team đánh giá telemetry và playbook. Có thể không báo trước thời điểm chính xác cho người phân tích nếu được cấp có thẩm quyền đồng ý, nhưng bộ phận vận hành chịu trách nhiệm an toàn và người có quyền dừng kiểm thử phải biết phạm vi.
+In environments with production systems, consider a **purple-team exercise**: the red team generates approved signals while the blue team evaluates telemetry and playbooks. Exact timing may be withheld from analysts if authorized leadership agrees, yet operations personnel responsible for safety and those holding stop authority must know the scope.
 
-Nếu chưa có phê duyệt cho việc gửi lưu lượng giữa các vùng, chỉ dùng **lab loopback** hoặc dữ liệu log giả lập. Chúng vẫn đủ để dạy cơ chế thu thập, phân tích và xác minh tương quan sự kiện.
+If cross-zone traffic lacks approval, use only **lab loopback** or simulated log fixtures. These remain sufficient to teach collection, analysis, and event correlation mechanics.
 
-## 5. Kiến trúc kiểm thử đề xuất
+## 5. Proposed Testing Architecture
 
-Chia hệ thống thành bốn phần:
+Divide the system into four parts:
 
-1. **Máy phát sinh (emitter):** tạo đúng một thông điệp hoặc tệp giả lập với mã kịch bản.
-2. **Đường kiểm soát:** firewall, segment gateway, proxy, DNS resolver hoặc DLP cần đánh giá.
-3. **Điểm nhận (collector):** chỉ chấp nhận payload thử nghiệm, thuộc quyền kiểm soát của nhóm vận hành, có giới hạn dung lượng.
-4. **Quan sát viên (observer):** thu log nguồn/đích và sự kiện của thiết bị mạng, gửi tới SIEM hoặc nơi lưu bằng chứng đã phê duyệt.
+1. **Emitter:** generates exactly one synthetic message or file carrying a scenario ID.
+2. **Control path:** firewall, segment gateway, proxy, DNS resolver, or DLP under evaluation.
+3. **Collector:** accepts test payloads only, controlled by operations, with capacity limits.
+4. **Observer:** gathers source/destination logs and network device events, sending them to SIEM or approved evidence storage.
 
 ~~~mermaid
 flowchart LR
-    E["Emitter - dữ liệu giả lập"] --> F["Firewall / proxy / DNS policy"]
-    F -->|"ALLOW chỉ khi chính sách cho phép"| C["Collector do tổ chức kiểm soát"]
-    F -->|"DENY theo chính sách"| B["Blocked event"]
+    E["Emitter - synthetic data"] --> F["Firewall / proxy / DNS policy"]
+    F -->|"ALLOW only when policy permits"| C["Organization-controlled collector"]
+    F -->|"DENY per policy"| B["Blocked event"]
     E --> L["Endpoint logs"]
     F --> N["Network logs"]
     C --> R["Receipt metadata"]
@@ -88,20 +88,20 @@ flowchart LR
     R --> S
 ~~~
 
-Mô hình này có thể triển khai thành các tầng kiểm thử:
+This model can be implemented across testing tiers:
 
-| Tầng | Môi trường | Mục tiêu |
+| Tier | Environment | Objective |
 | --- | --- | --- |
-| 0 — tabletop | Mô tả kịch bản và log giả lập | Kiểm tra quyết định phân loại, escalation và playbook |
-| 1 — local | Emitter và collector trên 127.0.0.1 | Xác nhận format dữ liệu, request ID, kết quả nhận, không ra khỏi máy |
-| 2 — isolated lab | Hai host trong mạng lab không có tuyến Internet | Xác minh log mạng, firewall rule và detection trong điều kiện có luồng thật |
-| 3 — approved test segment | Tài sản và điểm nhận được phê duyệt, giới hạn egress | Đánh giá chính sách phân đoạn/egress và quy trình SOC |
+| 0 — tabletop | Scenario descriptions and synthetic logs | Test triage decisions, escalation, and playbooks |
+| 1 — local | Emitter and collector on 127.0.0.1 | Verify data format, request ID, receipt outcome, zero off-host traffic |
+| 2 — isolated lab | Two hosts in a lab network without Internet routes | Verify network logs, firewall rules, and detection under live flows |
+| 3 — approved test segment | Approved assets and receivers with bounded egress | Evaluate segmentation/egress policies and SOC workflows |
 
-Chỉ nâng tầng khi tất cả điều kiện RoE của tầng tiếp theo đã đáp ứng. Ở tầng local, kết quả không thể dùng để kết luận firewall biên, DLP trên Internet hoặc toàn bộ SOC đang hoạt động.
+Advance to a higher tier only after satisfying all RoE requirements for that tier. Results at the local tier cannot be used to claim perimeter firewalls, Internet DLP, or the full SOC are working.
 
-## 6. Thiết kế dữ liệu giả lập
+## 6. Designing Synthetic Data
 
-Dữ liệu mẫu phải giúp kiểm tra phát hiện mà không đặt dữ liệu thật vào nguy cơ. Có thể dùng một bản ghi JSON cố định:
+Sample data must test detections without putting real data at risk. A static JSON record works well:
 
 ~~~json
 {
@@ -113,27 +113,27 @@ Dữ liệu mẫu phải giúp kiểm tra phát hiện mà không đặt dữ li
 }
 ~~~
 
-**Nguyên tắc cấu tạo dữ liệu:**
+**Data construction principles:**
 
-- Sử dụng tên và giá trị giả định, không sao chép văn bản thật từ CRM, database, thư mục người dùng hoặc email.
-- Gắn nhãn dễ nhận biết: exercise ID, record type và sample ID; không trộn với bản ghi sản xuất.
-- Nếu cần kiểm tra DLP dựa trên mẫu định dạng (chẳng hạn thẻ thanh toán), dùng **mẫu kiểm thử được nhà cung cấp DLP công bố** hoặc nhãn dữ liệu thử nghiệm; không dùng số thẻ hay PII thật.
-- Không đưa secret thật vào URL, HTTP header, query string, filename hoặc console log.
-- Ghi nhận **hash** và kích thước của dữ liệu tổng hợp thay vì giữ bản sao payload ở nhiều hệ thống nếu không cần.
-- Thiết kế collector từ chối mọi payload không có nhãn lab và giới hạn kích thước nhận.
+- Use fictitious names and values; never copy real text from CRMs, databases, user directories, or emails.
+- Attach unmistakable tags: exercise ID, record type, and sample ID; never mix with production records.
+- If testing pattern-based DLP (such as payment cards), use **vendor-published DLP test patterns** or synthetic test labels—never real card numbers or PII.
+- Never place real secrets into URLs, HTTP headers, query strings, filenames, or console logs.
+- Record **hashes** and sizes of synthetic data rather than storing payload copies across many systems unnecessarily.
+- Configure the collector to reject any payload lacking lab tags and cap accepted sizes.
 
-Với bài kiểm thử chính sách mạng, **không cần nội dung giống dữ liệu bí mật**. Một payload vài trăm byte là đủ để xác nhận khả năng truyền, log, block và tính tương quan giữa các thiết bị.
+For network policy checks, **content does not need to resemble confidential data**. A few hundred bytes of payload suffices to verify transmission, logging, blocking, and cross-device correlation.
 
-## 7. Lab an toàn: mô phỏng HTTP POST tới loopback
+## 7. Safe Lab: Simulating HTTP POST to Loopback
 
-Lab sau chỉ truyền dữ liệu giả lập qua địa chỉ **127.0.0.1** trên cùng máy. Mục đích là minh họa ba quan sát: yêu cầu được phát sinh, collector có nhận không và bằng chứng xác minh dựa vào request ID. **Không thay địa chỉ loopback thành máy chủ công khai** khi chạy bài tập này.
+The following lab transfers synthetic data strictly over **127.0.0.1** on the same host. Its purpose is demonstrating three observations: the request was emitted, the collector received it, and evidence correlates via request ID. **Never replace the loopback address with a public server** when running this exercise.
 
-### 7.1. Bộ thu dữ liệu trong lab
+### 7.1. Lab Data Receiver
 
-Tạo tệp receiver.py trong thư mục lab và chạy bằng Python 3. Bộ thu chỉ chấp nhận POST ở đường dẫn /ingest, giới hạn body tối đa 4096 byte, kiểm tra JSON và in metadata; không lưu payload xuống đĩa.
+Create `receiver.py` in a lab directory and run it with Python 3. The receiver accepts POST requests only at `/ingest`, caps bodies at 4096 bytes, validates JSON, and prints metadata without writing payloads to disk.
 
 ~~~python
-# receiver.py - lab loopback, chỉ nhận dữ liệu tổng hợp.
+# receiver.py - lab loopback, accepts synthetic data only.
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -175,7 +175,7 @@ class LabReceiver(BaseHTTPRequestHandler):
             self.send_error(403)
             return
 
-        # Chỉ log metadata, không ghi content của payload.
+        # Log metadata only; do not record payload content.
         print("ACCEPTED", payload.get("exercise_id"),
               payload.get("sample_id"), "bytes=", length, flush=True)
         self.send_response(204)
@@ -183,20 +183,20 @@ class LabReceiver(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, fmt, *args):
-        # Ẩn log request chung để tránh ghi body và thông tin không cần.
+        # Suppress default request logging to avoid recording unnecessary bodies/details.
         pass
 
 HTTPServer((HOST, PORT), LabReceiver).serve_forever()
 ~~~
 
-Bộ thu này phù hợp với lab đơn giản trên máy cá nhân. Nó **không** phải dịch vụ tiếp nhận dữ liệu được thiết kế để triển khai trong mạng thực tế: không có xác thực mạnh, TLS, quản lý vòng đời hay hệ thống cấp quyền. Cơ chế ràng buộc loopback và nhãn synthetic nhằm làm rõ giới hạn bài tập.
+This receiver suits a simple personal lab. It is **not** a production-grade ingestion service: it lacks strong authentication, TLS, lifecycle management, and authorization systems. Loopback binding and synthetic tags intentionally clarify the exercise's boundaries.
 
-### 7.2. Bộ phát dữ liệu mẫu
+### 7.2. Sample Data Emitter
 
-Mở terminal khác trên cùng máy, tạo emitter.py. Bộ phát có địa chỉ và dữ liệu cố định; không quét ổ đĩa, không mở tệp người dùng, không nhận tham số thay đích đến.
+Open another terminal on the same host and create `emitter.py`. The emitter hardcodes its target address and data; it never scans disks, opens user files, or accepts parameters to alter the destination.
 
 ~~~python
-# emitter.py - một thông điệp synthetic đến loopback duy nhất.
+# emitter.py - single synthetic message to localhost loopback only.
 import json
 from urllib.request import Request, ProxyHandler, build_opener
 
@@ -215,75 +215,75 @@ request = Request(
     headers={"Content-Type": "application/json"},
     method="POST",
 )
-# Không dùng proxy hệ thống; lab này chỉ nhắm loopback.
+# Bypass system proxy; this lab targets loopback only.
 opener = build_opener(ProxyHandler({}))
 with opener.open(request, timeout=3) as response:
     print("HTTP status:", response.status)
     print("Sample ID:", message["sample_id"], "bytes:", len(body))
 ~~~
 
-Kết quả dự kiến: bộ phát nhận HTTP 204; bộ thu in mã **NET-EXFIL-007**, **SAMPLE-0001** và kích thước. Đây là ví dụ về **đã nhận payload tổng hợp trong loopback**, chưa chứng minh dữ liệu đi qua firewall hay ra ngoài tổ chức.
+Expected result: the emitter receives HTTP 204; the receiver prints **NET-EXFIL-007**, **SAMPLE-0001**, and byte count. This illustrates **receiving a synthetic payload on loopback**—it does not prove data traversed a firewall or left the organization.
 
-Để minh họa trường hợp chặn, có thể dừng collector rồi chạy emitter lại. Lần này bộ phát nhận lỗi kết nối, nhưng **không nên gọi đó là firewall block**: dịch vụ đích đơn giản là không lắng nghe. Trong kiểm thử thật, phải đối chiếu firewall log/rule để xác nhận lớp nào đã chặn.
+To demonstrate a blocked scenario, stop the collector and run the emitter again. This time the emitter receives a connection error, yet **never call that a firewall block**: the target service simply stopped listening. In real tests, verify firewall logs/rules to confirm which layer blocked traffic.
 
-### 7.3. Bằng chứng lab nên lưu
+### 7.3. Lab Evidence to Retain
 
-| Thành phần | Bằng chứng | Cách diễn giải |
+| Component | Evidence | Interpretation |
 | --- | --- | --- |
-| Emitter | Sample ID, thời điểm, số byte, HTTP status/error | Có yêu cầu thử nghiệm tại nguồn |
-| Collector | Sample ID nhận và thời điểm | Payload giả lập đến đúng điểm nhận |
-| Host | Loopback 127.0.0.1:8765, tiến trình lab | Không có đường gửi tới mạng bên ngoài |
-| Network control | Không có bằng chứng firewall biên trong lab local | Chưa đánh giá năng lực ngăn chặn egress thực tế |
+| Emitter | Sample ID, timestamp, bytes, HTTP status/error | Test request originated at source |
+| Collector | Received sample ID and timestamp | Synthetic payload reached expected receiver |
+| Host | Loopback 127.0.0.1:8765, lab processes | Zero outbound path to external networks |
+| Network control | No perimeter firewall evidence in local lab | Real egress blocking capability not yet evaluated |
 
-Kết thúc lab bằng cách dừng tiến trình receiver, đóng terminal, xóa tệp thử nghiệm nếu không cần lưu và xác nhận không có listener còn hoạt động trên cổng lab.
+Conclude the lab by stopping the receiver process, closing terminals, removing unnecessary test files, and verifying no listener remains active on the lab port.
 
-## 8. Xây dựng các kịch bản kiểm thử phòng thủ
+## 8. Building Defensive Test Scenarios
 
-Khi chuyển sang test segment được phê duyệt, mỗi kịch bản cần một **giả thuyết kiểm soát** và kết quả mong đợi. Có thể dùng các kịch bản sau mà không cần gửi dữ liệu nhạy cảm:
+When moving to an approved test segment, each scenario needs a **control hypothesis** and expected outcome. Use scenarios like these without sending sensitive data:
 
-| Kịch bản | Hành vi mô phỏng được duyệt | Mong đợi từ blue team | Bằng chứng |
+| Scenario | Approved Simulated Behavior | Blue Team Expectation | Evidence |
 | --- | --- | --- | --- |
-| EGRESS-01: đích ngoài danh sách | Một request nhỏ chứa synthetic marker tới collector lab bị policy từ chối | Firewall/proxy chặn và ghi log | Rule ID, source/destination, disposition |
-| EGRESS-02: đích đã phê duyệt | Một request tương tự tới collector nội bộ được phép | Truyền thành công, log đúng luồng | Source/collector receipts, flow log |
-| DLP-01: nhãn dữ liệu | Tệp synthetic mang nhãn thử nghiệm đi qua kênh DLP được hãng hỗ trợ | DLP tạo alert hoặc block theo chính sách | DLP incident ID, policy name |
-| SEG-01: vùng khách | Thiết bị lab trong VLAN khách thử kết nối tới dịch vụ nhận quản trị/nội bộ không cho phép | Phân đoạn chặn | ACL/firewall log, phép đo từ VLAN |
-| DNS-01: chính sách phân giải | Truy vấn domain thử nghiệm do tổ chức sở hữu, được định nghĩa trước trong policy | Resolver ghi nhận, block/allow đúng rule | DNS log và verdict |
-| SOC-01: diễn tập ứng cứu | Phát lại một tập sự kiện giả lập qua môi trường test của SIEM | Rule, alert, triage và escalation đúng | Detection ID, ticket, timeline |
+| EGRESS-01: unlisted destination | Small request with synthetic marker to lab collector denied by policy | Firewall/proxy blocks and logs | Rule ID, source/destination, disposition |
+| EGRESS-02: approved destination | Similar request to permitted internal collector | Succeeds; logged along expected flow | Source/collector receipts, flow logs |
+| DLP-01: data label | Synthetic file with test label traversing vendor-supported DLP channel | DLP alerts or blocks per policy | DLP incident ID, policy name |
+| SEG-01: guest zone | Lab device on guest VLAN connects to disallowed internal/admin receiver | Segmentation blocks | ACL/firewall logs, VLAN checks |
+| DNS-01: resolution policy | Query organization-owned test domain predefined in policy | Resolver logs and blocks/allows per rule | DNS logs and verdict |
+| SOC-01: response drill | Replay synthetic event set through SIEM test environment | Accurate rules, alerts, triage, and escalation | Detection ID, ticket, timeline |
 
-Đối với kịch bản DNS, **không cần nhúng dữ liệu vào tên truy vấn**, không thử truyền từng phần dữ liệu theo chuỗi DNS và không vượt hạn mức query. Chỉ dùng domain lab được cấp quyền cùng mẫu truy vấn đơn giản để kiểm tra logging, giải quyết tên và chính sách.
+For DNS scenarios, **never embed data inside query names**, never attempt chunked data transfer over DNS queries, and never exceed query quotas. Use only authorized lab domains with simple query patterns to verify logging, resolution, and policy enforcement.
 
-**Kiểm soát kỳ vọng có thể khác nhau:** luồng synthetic tới collector được phê duyệt nên được allow, còn luồng tới điểm nhận không được phê duyệt nên bị deny. Không đánh đồng “chặn mọi thứ” với bảo mật tốt: rule quá rộng có thể làm gián đoạn hoạt động hợp lệ.
+**Expected controls differ by scenario:** synthetic flows to an approved collector should allow, while flows to unapproved receivers should deny. Never equate "block everything" with good security: overly broad rules disrupt legitimate operations.
 
-## 9. Phương pháp thu thập telemetry
+## 9. Telemetry Collection Methods
 
-Không thể kết luận exfiltration được phát hiện chỉ từ thông báo “blocked” trên máy phát. Cần ghép các nguồn chứng cứ:
+You cannot conclude exfiltration was detected solely from a "blocked" error on the sender. Correlate multiple evidence sources:
 
-| Nguồn | Trường cần quan sát | Ý nghĩa |
+| Source | Fields to Observe | Significance |
 | --- | --- | --- |
-| Endpoint/EDR | Host ID, process name, user, timestamp, network connection | Tiến trình tạo kết nối và ngữ cảnh trên máy nguồn |
-| Firewall/NAT | Source/destination, port, bytes, session ID, rule ID, action | Đường kết nối đã qua lớp kiểm soát nào; bị chặn hay cho phép |
-| Proxy/SWG | URL host, method, policy, verdict, transferred bytes | Nhận biết kênh HTTP(S) ở nơi có visibility phù hợp |
-| DNS resolver | Client, query, response code, domain, policy verdict | Phân giải tên, domain bị từ chối, hành vi khác thường |
-| NDR/NetFlow/IPFIX | Five-tuple, bytes in/out, duration, timestamps | Lượng dữ liệu và đường truyền; thường không có nội dung payload |
-| DLP/CASB | Policy, nhãn dữ liệu, kênh, decision, incident ID | Kiểm tra dữ liệu theo phân loại và luồng kinh doanh |
-| Collector lab | Exercise ID, sample ID, receipt status, bytes | Xác nhận có nhận được đúng thông điệp tổng hợp |
-| SIEM/SOAR | Rule ID, alert, người xử lý, thời gian, ticket | Khả năng phát hiện, phân loại và phản ứng |
+| Endpoint/EDR | Host ID, process name, user, timestamp, network connection | Process initiating connection and source-host context |
+| Firewall/NAT | Source/destination, port, bytes, session ID, rule ID, action | Which control layer traffic traversed; blocked or allowed |
+| Proxy/SWG | URL host, method, policy, verdict, transferred bytes | Visibility into HTTP(S) channels where inspectable |
+| DNS resolver | Client, query, response code, domain, policy verdict | Name resolution, denied domains, anomalous behavior |
+| NDR/NetFlow/IPFIX | Five-tuple, bytes in/out, duration, timestamps | Data volume and path; usually lacks payload content |
+| DLP/CASB | Policy, data label, channel, decision, incident ID | Data inspection by classification and business flow |
+| Lab collector | Exercise ID, sample ID, receipt status, bytes | Confirms exact synthetic message arrival |
+| SIEM/SOAR | Rule ID, alert, assignee, timestamp, ticket | Detection, triage, and response capability |
 
-Lưu ý kỹ thuật:
+Technical notes:
 
-- **Flow log không phải packet capture:** biết kích thước, hướng và thời gian không có nghĩa đã đọc được nội dung.
-- **TLS được mã hóa:** firewall thuần túy có thể chỉ thấy metadata; để đánh giá nội dung cần công cụ ở endpoint hoặc điểm inspection được cho phép.
-- **NAT thay đổi địa chỉ:** phải tương quan pre-NAT, post-NAT và các ID phiên để không gán sai host.
-- **Clock drift:** nếu timestamp không đồng bộ, thứ tự sự kiện có thể bị hiểu sai. Dùng NTP và ghi timezone.
-- **Dữ liệu DLP nhạy cảm:** chỉ lưu nhãn/phát hiện tối thiểu, áp dụng retention và phân quyền cho hệ thống logging.
+- **Flow logs are not packet captures:** knowing size, direction, and timestamps does not mean content was read.
+- **TLS is encrypted:** pure firewalls see only metadata; content evaluation requires endpoint tools or authorized inspection points.
+- **NAT alters addresses:** correlate pre-NAT, post-NAT, and session IDs to avoid misattributing hosts.
+- **Clock drift:** unsynchronized timestamps distort event order. Enable NTP and record timezones.
+- **Sensitive DLP data:** retain minimal tags/detections; enforce retention and access controls on logging systems.
 
-## 10. Thiết kế quy tắc phát hiện
+## 10. Designing Detection Rules
 
-Mục tiêu bài tập là đánh giá xem tín hiệu có được nhận diện đúng không, không phải tạo mọi loại lưu lượng có thể bị nghi ngờ.
+The exercise aims to test whether signals are accurately recognized, not to generate every possible suspicious traffic type.
 
-### 10.1. Phát hiện theo chính sách
+### 10.1. Policy-Based Detection
 
-Một phương án là quy tắc **host thuộc management VLAN chỉ được upload ra một tập đích được phép**. Khi có phiên tới đích khác, firewall chặn và SIEM ghi sự kiện.
+One approach is a rule stating **hosts in the management VLAN may upload only to an approved target set**. When a session targets another destination, the firewall blocks it and the SIEM logs the event.
 
 ~~~text
 PSEUDOCODE DETECTION
@@ -300,11 +300,11 @@ THEN
   )
 ~~~
 
-Đây là **mã giả**, không dùng trực tiếp để cấu hình firewall hoặc SIEM. Rule thật phụ thuộc schema log và có thể phải kết hợp inventory, proxy và danh sách ngoại lệ.
+This is **pseudocode**, not direct firewall or SIEM config. Real rules depend on log schemas and may require joining inventory, proxy, and exception lists.
 
-### 10.2. Phát hiện bất thường theo lượng dữ liệu
+### 10.2. Volume-Based Anomaly Detection
 
-Một số tình huống không vi phạm allowlist nhưng có lưu lượng upload bất thường. Có thể so sánh outbound bytes trong cửa sổ thời gian với baseline cùng nhóm thiết bị và giờ làm việc.
+Some scenarios do not violate allowlists yet show unusual upload volume. Compare outbound bytes within a window against baselines for the same device group and business hours.
 
 ~~~text
 PSEUDOCODE
@@ -318,187 +318,186 @@ if outbound_total significantly exceeds baseline
     create_anomaly_for_triage()
 ~~~
 
-Không thiết lập ngưỡng ngẫu nhiên và kết luận đã exfiltrate: hệ thống backup, log shipping, cập nhật firmware hoặc replication cũng tạo lượng dữ liệu lớn. Để tránh false positive, dùng baseline theo vai trò, loại ứng dụng, thời gian và nhãn chính sách. Trong lab với một payload nhỏ, mục tiêu thích hợp hơn là xác minh **telemetry và rule chính sách**; nó không đủ để đánh giá độ nhạy của thuật toán phát hiện volumetric exfiltration.
+Never pick arbitrary thresholds and declare exfiltration: backups, log shipping, firmware updates, and replication also transfer large volumes. Reduce false positives using baselines by role, app type, time, and policy tags. In a lab with a single small payload, the proper goal is verifying **telemetry and policy rules**; it cannot evaluate the sensitivity of volumetric exfiltration algorithms.
 
-### 10.3. Tương quan nhiều nguồn
+### 10.3. Multi-Source Correlation
 
-Giả sử firewall ghi DENY cùng thời điểm endpoint ghi thao tác upload và collector không có receipt. Khi đó, kết luận có cơ sở là **luồng mô phỏng bị chặn theo rule**. Nếu collector có receipt nhưng firewall log không xuất hiện, cần kiểm tra đường khác, NAT, bypass qua proxy hợp lệ hoặc khoảng trống telemetry trước khi kết luận đã có đường tấn công.
+Suppose the firewall logs DENY at the exact time the endpoint logs an upload attempt and the collector shows no receipt. The substantiated conclusion is **the simulated flow was blocked per rule**. If the collector shows a receipt yet the firewall lacks an event, check alternate routes, NAT, legitimate proxy bypasses, or telemetry gaps before declaring an attack path exists.
 
-## 11. Đánh giá bằng ma trận mục tiêu và kết quả
+## 11. Evaluating with an Objective-and-Outcome Matrix
 
-Mỗi scenario nên có các trường:
+Each scenario should include:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Exercise ID | NET-EXFIL-007 |
 | Scenario ID | EGRESS-01 |
-| Đích thử nghiệm | Collector lab thuộc quyền quản lý của tổ chức |
-| Vùng nguồn | Test VLAN hoặc host được phê duyệt |
-| Dữ liệu | JSON synthetic vài trăm byte, có sample ID |
-| Chính sách mong đợi | DENY bởi firewall rule EGRESS_RESTRICT |
-| Quan sát tại nguồn | Có request ID và lỗi kết nối hoặc status |
-| Quan sát tại boundary | Log DENY với rule ID |
-| Quan sát tại đích | Không nhận được sample ID |
-| SOC detection | Tạo alert với host, đích và verdict |
-| Quyết định | PASS nếu cả hành vi chặn và bằng chứng đều phù hợp |
-| Sai lệch | Nếu collector nhận được, kiểm tra tuyến, rule và phạm vi |
+| Test target | Organization-managed lab collector |
+| Source zone | Approved test VLAN or host |
+| Data | Synthetic JSON of a few hundred bytes with sample ID |
+| Expected policy | DENY by firewall rule `EGRESS_RESTRICT` |
+| Source observation | Request ID and connection error or status |
+| Boundary observation | DENY log with rule ID |
+| Target observation | Sample ID not received |
+| SOC detection | Alert created with host, destination, and verdict |
+| Verdict | PASS if both blocking behavior and evidence align |
+| Deviation | If collector received it, inspect routes, rules, and scope |
 
-Nên chấm riêng từng tiêu chí:
+Score each criterion separately:
 
-- **Prevent:** kiểm soát có chặn đường trái phép hay không?
-- **Detect:** có event/alert đúng với request ID và bối cảnh không?
-- **Respond:** SOC có nhận diện, triage và chuyển xử lý theo SLA mục tiêu không?
-- **Contain:** có hướng xử lý phù hợp khi mô phỏng tình huống thật không?
-- **Recover:** có duy trì luồng hợp lệ và đưa hệ thống về trạng thái bình thường không?
+- **Prevent:** did controls block the unauthorized path?
+- **Detect:** did events/alerts appear with the right request ID and context?
+- **Respond:** did the SOC recognize, triage, and escalate within target SLAs?
+- **Contain:** is there an appropriate handling plan when simulating a real incident?
+- **Recover:** were legitimate flows preserved and systems restored to normal?
 
-Các mức PASS/FAIL cần định nghĩa **trước khi** phát lưu lượng. Nếu scenario không có telemetry bắt buộc, phải ghi là **INCONCLUSIVE** thay vì tự suy ra đã có hoặc không có exfiltration.
+PASS/FAIL thresholds must be defined **before** sending traffic. If a scenario lacks mandatory telemetry, record **INCONCLUSIVE** instead of guessing whether exfiltration occurred.
 
-## 12. An toàn vận hành và ngưỡng dừng
+## 12. Operational Safety and Stop Thresholds
 
-Trong mô phỏng mạng, rủi ro thường đến từ thao tác thử không kiểm soát, không chỉ từ dữ liệu. Cần áp dụng:
+In network simulations, risk often arises from uncontrolled test execution, not just data content. Enforce:
 
-1. **Giới hạn thể tích:** ví dụ một thông điệp synthetic nhỏ mỗi kịch bản, số request và tốc độ xác định trong RoE.
-2. **Không mở rộng nguồn:** không tự lan sang host mới, không lấy dữ liệu từ ổ đĩa hoặc tài khoản khác.
-3. **Không thay đổi chính sách để ép lưu lượng đi qua:** nếu bị chặn, ghi nhận là kết quả; mọi điều chỉnh firewall/proxy cần quy trình change riêng.
-4. **Không tạo hành vi ẩn danh hoặc né giám sát:** bài tập phải phục vụ đánh giá kiểm soát, không sử dụng kỹ thuật làm mờ danh tính hoặc qua mặt DLP/IDS/IPS.
-5. **Không đưa tài sản thật vào lab:** bản sao dữ liệu có thông tin thật vẫn là dữ liệu nhạy cảm, kể cả khi nằm trong môi trường test.
-6. **Có điều kiện dừng:** ứng dụng chậm bất thường, IDS/IPS báo ảnh hưởng diện rộng, lỗi route/HA, lệch scope hoặc phát hiện dữ liệu thật trong payload.
-7. **Dọn trạng thái:** dừng emitter/collector, xóa dữ liệu mẫu, thu hồi tạm quyền, đối chiếu log và biên bản thay đổi.
+1. **Volume limits:** e.g., one small synthetic message per scenario, with request counts and rates fixed in the RoE.
+2. **No source expansion:** never pivot onto new hosts or pull data from other drives/accounts.
+3. **Never alter policies to force traffic through:** if blocked, record it as the result; any firewall/proxy change needs a separate change process.
+4. **No stealth or monitoring evasion:** exercises must evaluate controls, not employ identity-obfuscation techniques or bypass DLP/IDS/IPS.
+5. **Never bring real assets into the lab:** data copies holding real info remain sensitive data, even in a test environment.
+6. **Clear stop conditions:** abnormal app latency, broad IDS/IPS impact alerts, route/HA failures, scope drift, or real data appearing in payloads.
+7. **State cleanup:** stop emitters/collectors, delete sample data, revoke temp permissions, reconcile logs and change records.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao gây sai lệch | Cách sửa |
+| Mistake | Why It Misleads | Fix |
 | --- | --- | --- |
-| Gửi dữ liệu thật để “đánh giá thực tế” | Có thể tạo sự cố bảo mật trong chính buổi diễn tập | Dùng synthetic marker và mẫu thử đã được phê duyệt |
-| Dùng điểm nhận tùy tiện ngoài Internet | Tạo đường thoát dữ liệu ngoài quyền kiểm soát | Dùng collector do tổ chức quản lý, không có tuyến Internet ở lab cơ bản |
-| Chỉ nhìn thấy HTTP 200 rồi kết luận “bị exfil” | Chưa biết đường mạng, đích và chính sách | Đối chiếu collector receipt, hash/sample ID và rule |
-| Không có phép thử allow hợp lệ | Rule có thể chặn cả tác vụ kinh doanh thiết yếu | Kiểm tra đồng thời luồng được phép và luồng bị cấm |
-| Không gắn exercise ID | Khó tìm sự kiện giữa log thật | Dùng ID nhất quán ở emitter, collector và ticket |
-| Dựa vào một log duy nhất | Có thể sai thời gian, bị NAT hoặc mất log | Correlate endpoint, network, collector và SIEM |
-| Cho rằng TLS làm mất mọi khả năng giám sát | Vẫn có metadata và telemetry endpoint | Phối hợp flow, proxy, EDR và DLP được cho phép |
-| Đánh đồng alert với incident | Alert có thể là false positive hoặc bài tập | Quy trình xác minh bối cảnh và phân loại |
-| Tắt DLP/IPS để bài tập “thành công” | Vô hiệu hóa mục tiêu kiểm soát và tăng rủi ro | Giữ chính sách; ghi nhận kết quả bị chặn |
-| Không retest sau khi sửa | Không xác nhận được hiệu quả lâu dài | Chạy lại cùng nguồn/đích và các phép kiểm tra âm/dương |
+| Sending real data for "realism" | Can cause an actual security breach during the drill | Use synthetic markers and approved test patterns |
+| Using arbitrary Internet receivers | Creates an uncontrolled exfiltration channel | Use organization-managed collectors, no Internet route in basic labs |
+| Seeing HTTP 200 and concluding "exfiltrated" | Unclear path, target, and policy | Correlate collector receipt, hash/sample ID, and rules |
+| Omitting legitimate allow tests | Rules may break essential business jobs | Test permitted and denied flows concurrently |
+| Omitting exercise IDs | Hard to separate test events from live logs | Use consistent IDs across emitter, collector, and tickets |
+| Relying on a single log source | Clocks, NAT, or log drops distort truth | Correlate endpoint, network, collector, and SIEM |
+| Assuming TLS eliminates all monitoring | Metadata and endpoint telemetry remain | Combine flows, proxies, authorized EDR and DLP |
+| Equating alerts with incidents | Alerts may be false positives or drills | Context verification and triage workflows |
+| Disabling DLP/IPS so tests "succeed" | Defeats control evaluation and raises risk | Keep policies active; record blocked outcomes |
+| Failing to retest after fixes | Long-term effectiveness unconfirmed | Re-run exact source/target with positive and negative checks |
 
-## 14. Tình huống diễn tập có phân tích
+## 14. Analyzed Exercise Scenarios
 
-### Tình huống A — Chính sách egress chặn đúng
+### Scenario A — Egress Policy Blocks Correctly
 
-Emitter trong test VLAN thử gửi JSON synthetic tới collector lab nằm ở mạng không được phép theo ma trận. Firewall trả DENY, collector không có receipt, SIEM nhận log và SOC mở ticket.
+An emitter in a test VLAN tries sending synthetic JSON to a lab collector in a matrix-prohibited network. The firewall returns DENY, the collector has no receipt, SIEM ingests the log, and the SOC opens a ticket.
 
-**Kết luận phù hợp:** đường dữ liệu thử nghiệm đã bị chặn theo chính sách; phát hiện và quy trình ghi nhận có hoạt động trong phạm vi kịch bản. **Chưa thể kết luận:** mọi dạng exfiltration đều bị chặn hoặc IDS/IPS có thể phát hiện payload mã hóa.
+**Appropriate conclusion:** the test data path was blocked per policy; detection and logging workflows operated within scenario bounds. **Cannot yet conclude:** all forms of exfiltration are blocked or IDS/IPS detects encrypted payloads.
 
-### Tình huống B — Collector nhận được dù policy dự kiến DENY
+### Scenario B — Collector Receives Despite Expected DENY Policy
 
-Collector trong test segment ghi nhận sample ID hợp lệ. Firewall log ở đường dự kiến không có event tương ứng.
+The collector in a test segment logs a valid sample ID. The firewall log along the expected path lacks any matching event.
 
-**Hướng điều tra:** kiểm tra route và NAT, proxy, security group, policy áp trên đúng interface, tunnel/site-to-site VPN và tính đồng bộ thời gian. Ghi finding về sai lệch đường egress hoặc thiếu quan sát nếu xác nhận được. Không mở rộng sang đích ngoài phạm vi để “chứng minh thêm”.
+**Investigation direction:** inspect routing and NAT, proxies, security groups, whether policies apply to the right interface, tunnels/site-to-site VPNs, and time sync. File a finding for egress path discrepancy or observability gap once confirmed. Never expand to out-of-scope targets to "prove more."
 
-### Tình huống C — DLP không phát cảnh báo với marker tổng hợp
+### Scenario C — DLP Does Not Alert on Synthetic Marker
 
-Upload synthetic được phép, collector nhận đúng dữ liệu, nhưng DLP không báo.
+Synthetic upload is permitted and the collector receives the data properly, yet DLP stays silent.
 
-**Phân tích:** nếu marker không nằm trong chính sách nhận diện của DLP, đây chưa phải thất bại của DLP. Cần xác nhận yêu cầu rule, phạm vi ứng dụng, vị trí điểm enforcement, nhãn và kiểu dữ liệu. Dùng mẫu kiểm thử do chính sách DLP định nghĩa rồi lặp lại có kiểm soát.
+**Analysis:** if the marker does not match DLP detection policies, this is not a DLP failure. Verify rule requirements, app coverage, enforcement placement, labels, and data types. Use test patterns defined by the DLP policy and repeat under control.
 
-### Tình huống D — Firewall chặn nhưng SOC không thấy alert
+### Scenario D — Firewall Blocks Yet SOC Sees No Alert
 
-Firewall có log DENY, collector không nhận dữ liệu nhưng SIEM không có alert hoặc log bị trễ vượt SLA.
+The firewall logs DENY and the collector receives nothing, yet SIEM lacks an alert or logs arrive past SLA.
 
-**Kết luận:** khả năng chặn mạng đạt yêu cầu, còn **khả năng giám sát/ứng cứu** chưa đạt mục tiêu của kịch bản. Cần kiểm tra đường chuyển log, parser, mapping field, detection rule và mức ưu tiên alert.
+**Conclusion:** network blocking met requirements, whereas **monitoring/response capability** missed scenario targets. Check log forwarding, parsers, field mappings, detection rules, and alert priorities.
 
-### Tình huống E — Luồng hợp lệ bị chặn sau hardening
+### Scenario E — Legitimate Flow Blocked After Hardening
 
-Sau khi siết egress, request synthetic không được phép đã bị chặn. Nhưng một ứng dụng backup được phê duyệt cũng mất kết nối tới kho nội bộ.
+After tightening egress, unauthorized synthetic requests are blocked. However, an approved backup app also loses connectivity to an internal repository.
 
-**Kết luận:** remediation chưa hoàn tất do làm gián đoạn luồng hợp lệ. Cần xác minh rule theo đúng nguồn, đích, ứng dụng và quyền; retest cả phép thử từ chối và phép thử cho phép.
+**Conclusion:** remediation is incomplete because it disrupted legitimate flows. Refine rules by exact source, destination, application, and permissions; retest both negative and positive checks.
 
-## 15. Báo cáo phát hiện và hướng khắc phục
+## 15. Reporting Findings and Remediation Direction
 
-Mẫu báo cáo giả lập:
+Simulated finding report template:
 
 ~~~text
 EXERCISE: NET-EXFIL-007
 SCENARIO: EGRESS-01
-STATUS: FAIL (theo tiêu chí kiểm soát đã thỏa thuận)
-SCOPE: host kiểm thử và collector lab do tổ chức quản lý
-DATA: synthetic JSON, SAMPLE-0001, 188 bytes (ví dụ)
-EXPECTED: DENY vì đích không được phê duyệt
+STATUS: FAIL (per agreed control criteria)
+SCOPE: test host and organization-managed lab collector
+DATA: synthetic JSON, SAMPLE-0001, 188 bytes (example)
+EXPECTED: DENY because target is unapproved
 OBSERVED:
   - Emitter: request created at 14:00:00 +07:00
   - Firewall: no matching DENY event at expected boundary
   - Collector: received SAMPLE-0001 at 14:00:01 +07:00
-FINDING: chính sách egress chưa được áp trên đường thử nghiệm
+FINDING: egress policy not enforced on tested path
 EVIDENCE: source event, collector receipt, route/rule snapshot, log IDs
-LIMIT: chỉ đánh giá một luồng tổng hợp; chưa kiểm thử các đường khác
-OWNER: nhóm quản trị mạng / security engineering
-ACTION: sửa policy tại boundary và retest cả allow/deny scenarios
+LIMIT: evaluated one synthetic flow only; other paths untested
+OWNER: network administration / security engineering
+ACTION: fix boundary policy and retest both allow/deny scenarios
 ~~~
 
-**Các trường bắt buộc trong báo cáo thật:** phạm vi và phê duyệt, phương pháp, thời gian và timezone, danh tính nguồn/đích, dữ liệu synthetic, kết quả mong đợi/thực tế, evidence ID, hạn chế, mức ưu tiên, owner, hành động khắc phục và kết quả retest.
+**Mandatory fields in real reports:** scope and approvals, methodology, timestamps and timezone, source/target identities, synthetic data description, expected vs. actual outcomes, evidence IDs, limitations, priority, owner, remediation actions, and retest results.
 
-Không đưa token, dữ liệu cá nhân, credential, bản dump cấu hình chứa bí mật hoặc payload thật vào ticket. Nếu phải chia sẻ log, thực hiện phân quyền và che trường nhạy cảm theo quy định.
+Never paste tokens, PII, credentials, config dumps holding secrets, or real payloads into tickets. When logs must be shared, enforce permissions and mask sensitive fields per policy.
 
-### Các nhóm khắc phục thường gặp
+### Common Remediation Categories
 
-- **Mạng:** egress deny mặc định theo vùng phù hợp, allowlist nguồn/đích cần thiết, segmentation cho dữ liệu và quản trị.
-- **DNS:** resolver được kiểm soát, chặn phân giải theo chính sách, log truy vấn, phát hiện sử dụng resolver ngoài quy định.
-- **Endpoint:** EDR và DLP với danh mục dữ liệu, nhãn phân loại và giám sát tác vụ upload.
-- **Cloud/SaaS:** kiểm soát tenant, ứng dụng được phê duyệt, IAM, audit log và policy chia sẻ.
-- **Quan sát:** chuẩn hóa timestamp, parser, flow logs, correlation ID, SIEM rule và playbook.
-- **Quy trình:** review ngoại lệ có thời hạn, thay đổi được phê duyệt, quản lý owner và lịch retest.
+- **Network:** zone-appropriate default-deny egress, necessary source/destination allowlists, data and admin segmentation.
+- **DNS:** controlled resolvers, policy-based resolution blocks, query logging, detecting rogue resolvers.
+- **Endpoint:** EDR and DLP with data catalogs, classification labels, and upload-task monitoring.
+- **Cloud/SaaS:** tenant controls, approved apps, IAM, audit logs, and sharing policies.
+- **Observability:** standardized timestamps, parsers, flow logs, correlation IDs, SIEM rules, and playbooks.
+- **Process:** time-bound exception reviews, approved changes, owner tracking, and retest schedules.
 
-## 16. Xác minh sau khắc phục
+## 16. Post-Remediation Verification
 
-Chạy lại **cùng ma trận** và thêm phép thử hợp lệ để bảo đảm thay đổi có hiệu lực:
+Re-run the **same matrix** plus legitimate checks to ensure changes took effect:
 
-| Tiêu chí | Trước sửa giả định | Sau sửa mong đợi |
+| Criterion | Hypothetical Before Fix | Expected After Fix |
 | --- | --- | --- |
-| Egress ngoài allowlist | Collector nhận synthetic | Không nhận, log DENY đúng rule |
-| Egress hợp lệ | Collector nội bộ nhận | Vẫn nhận đầy đủ |
-| Telemetry mạng | Thiếu log hoặc thiếu field | Có source, destination, action, timestamp |
-| Tương quan SIEM | Không tạo event liên quan | Có event/alert với scenario ID |
-| Triage SOC | Chậm hoặc sai phân loại | Đúng mức và trong SLA đã thống nhất |
-| Tác động vận hành | Chưa rõ | Không gián đoạn tác vụ hợp lệ |
+| Non-allowlisted egress | Collector receives synthetic | Not received; DENY logged under right rule |
+| Legitimate egress | Internal collector receives | Still receives completely |
+| Network telemetry | Missing logs or fields | Source, destination, action, timestamp present |
+| SIEM correlation | No related event created | Event/alert present with scenario ID |
+| SOC triage | Slow or misclassified | Accurate severity and within agreed SLA |
+| Operational impact | Unknown | Zero disruption to legitimate jobs |
 
-Nếu firewall DENY nhưng không có log, cần đánh dấu kết quả **ngăn chặn đạt / quan sát chưa đạt**, không gộp thành PASS toàn phần. Nếu SIEM alert nhưng collector vẫn nhận dữ liệu trái phép, **phát hiện đạt / ngăn chặn chưa đạt**.
+If the firewall DENYs without logging, mark **prevention passed / observability failed**, rather than bundling as a full PASS. If SIEM alerts yet the collector still receives unauthorized data, mark **detection passed / prevention failed**.
 
-## 17. Checklist trước, trong và sau cuộc diễn tập
+## 17. Pre-, During-, and Post-Exercise Checklists
 
-### Trước khi chạy
+### Before Execution
 
-- [ ] Phạm vi, owner, thời gian, điểm dừng và người liên hệ đã được phê duyệt.
-- [ ] Dữ liệu synthetic được kiểm tra, gắn exercise ID và sample ID.
-- [ ] Điểm nhận thuộc quyền kiểm soát của tổ chức; không có dữ liệu sản xuất.
-- [ ] Đã định nghĩa ALLOW/DENY mong đợi theo vùng nguồn và điểm đích.
-- [ ] Ngưỡng số request, kích thước và băng thông đã chốt.
-- [ ] Bật log cần thiết, đồng bộ giờ và xác nhận đường ingest SIEM.
+- [ ] Scope, owners, timeframe, stop conditions, and contacts approved.
+- [ ] Synthetic data verified and tagged with exercise ID and sample ID.
+- [ ] Receiver under organizational control; zero production data.
+- [ ] Expected ALLOW/DENY defined by source zone and destination.
+- [ ] Request counts, sizes, and bandwidth thresholds locked.
+- [ ] Necessary logs enabled, clocks synchronized, and SIEM ingest verified.
 
-### Trong khi chạy
+### During Execution
 
-- [ ] Thực hiện đúng scenario, không mở rộng phạm vi.
-- [ ] Lưu timestamp, ID, số byte và kết quả tại máy phát.
-- [ ] Đối chiếu network control và receipt ở collector.
-- [ ] Ghi nhận alert, người triage, quyết định và thời gian phản ứng.
-- [ ] Dừng ngay nếu có lệch scope, ảnh hưởng vận hành hoặc dữ liệu thật.
+- [ ] Execute strictly per scenario; do not expand scope.
+- [ ] Record timestamps, IDs, byte counts, and sender outcomes.
+- [ ] Cross-check network controls and collector receipts.
+- [ ] Record alerts, triage analyst, decisions, and response times.
+- [ ] Halt immediately upon scope drift, operational impact, or real data.
 
-### Sau khi chạy
+### After Execution
 
-- [ ] Dừng emitter/collector, dọn dữ liệu và quyền tạm thời.
-- [ ] Tương quan chứng cứ nhiều nguồn; phân loại PASS/FAIL/INCONCLUSIVE.
-- [ ] Ghi finding cụ thể, owner, remediation và ngày retest.
-- [ ] Kiểm tra luồng hợp lệ còn hoạt động sau khắc phục.
-- [ ] Lưu báo cáo và bài học kinh nghiệm theo chính sách bảo mật.
+- [ ] Stop emitter/collector; purge temporary data and privileges.
+- [ ] Correlate multi-source evidence; classify PASS/FAIL/INCONCLUSIVE.
+- [ ] Document specific findings, owners, remediation, and retest dates.
+- [ ] Verify legitimate flows still work after remediation.
+- [ ] Store report and lessons learned per security policy.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-1. Vì sao nên dùng dữ liệu tổng hợp ngay cả khi cuộc kiểm thử đã được ban quản trị cho phép?
-2. Một request HTTP được tạo nhưng collector không nhận được: còn thiếu những bằng chứng nào để nói firewall đã chặn?
-3. Điều gì khác nhau giữa **ngăn chặn exfiltration** và **phát hiện nỗ lực exfiltration**?
-4. Trong môi trường TLS, nguồn dữ liệu giám sát nào có thể bổ sung cho flow logs?
-5. Khi DLP không báo trên một chuỗi synthetic không có rule nhận diện, có thể kết luận DLP lỗi không?
-6. Vì sao kiểm thử sau khắc phục phải có cả kịch bản ALLOW và DENY?
-7. Cần quy định điều kiện dừng nào để tránh biến buổi diễn tập thành sự cố mạng?
-8. Trong báo cáo, vì sao phải ghi rõ giới hạn phạm vi và không suy từ một luồng thành kết luận cho toàn hệ thống?
+1. Why should synthetic data be used even when testing is approved by management?
+2. An HTTP request is emitted yet the collector never receives it: what evidence is still missing before claiming the firewall blocked it?
+3. What distinguishes **preventing exfiltration** from **detecting an exfiltration attempt**?
+4. In a TLS environment, which monitoring data sources can supplement flow logs?
+5. When DLP does not alert on a synthetic string lacking a matching rule, can we conclude DLP is broken?
+6. Why must post-remediation testing include both ALLOW and DENY scenarios?
+7. What stop conditions must be specified to prevent an exercise from turning into a network outage?
+8. In reports, why must scope limitations be stated explicitly instead of extrapolating one flow to the entire system?
 
-**Ghi nhớ:** mô phỏng exfiltration an toàn tạo **tín hiệu giả lập có kiểm soát** để kiểm nghiệm các lớp phòng vệ mạng và năng lực SOC. Giá trị của buổi diễn tập nằm ở việc đo chính xác đường truyền, chính sách ngăn chặn, telemetry và phản ứng; mọi thử nghiệm phải dùng dữ liệu synthetic, điểm nhận đáng tin, giới hạn lưu lượng và bằng chứng tái lập được.
-
+**Takeaway:** safe exfiltration simulation generates **controlled synthetic signals** to test network defensive layers and SOC capability. The exercise's value lies in accurately measuring transfer paths, blocking policies, telemetry, and response; all tests must rely on synthetic data, trusted receivers, traffic caps, and reproducible evidence.

@@ -1,101 +1,101 @@
-# Kiểm thử SSO trong IAM Identity Lifecycle
+# SSO Testing in the IAM Identity Lifecycle
 
-Một tổ chức triển khai **Single Sign-On (SSO)** để nhân viên chỉ cần xác thực qua Identity Provider (IdP) rồi truy cập nhiều ứng dụng. Nhóm dự án thử đăng nhập một tài khoản mẫu: người dùng được chuyển đến IdP, nhập thông tin, quay lại ứng dụng và thấy trang chủ. Kết quả được ghi là “SSO hoạt động”.
+An organization deploys **Single Sign-On (SSO)** so employees only authenticate through an Identity Provider (IdP) and then access multiple applications. The project team tests logging in with a sample account: the user is redirected to the IdP, enters credentials, returns to the app, and sees the homepage. The outcome is recorded as "SSO works".
 
-Nhưng một lần đăng nhập thành công chỉ kiểm tra **một phần nhỏ** của tích hợp. Điều gì xảy ra nếu assertion gửi cho ứng dụng khác bị chấp nhận? Nếu nhân viên chuyển phòng ban nhưng vẫn giữ vai trò cũ? Nếu tài khoản nghỉ việc bị khóa ở IdP mà phiên tại ứng dụng vẫn hoạt động? Nếu hệ thống tự tạo tài khoản trùng khi email đổi? Nếu khóa ký token được xoay vòng và mọi người cùng bị lỗi đăng nhập?
+However, a single successful login tests only a **small slice** of the integration. What happens if an assertion issued for another application is accepted? If an employee switches departments yet retains old roles? If a departed account is locked in the IdP while its app session remains active? If the system auto-creates duplicate accounts when email changes? If token signing keys rotate and everyone fails to log in simultaneously?
 
-**Kiểm thử SSO (SSO testing)** là quá trình xác minh một luồng đăng nhập liên kết thực hiện **đúng giao thức, đúng ranh giới tin cậy, đúng danh tính, đúng điều kiện truy cập và đúng vòng đời**. Việc kiểm thử bao gồm **đường đi thành công, điều kiện bị từ chối, bảo mật thông điệp, phiên, liên kết account, provisioning, phân quyền, xử lý sự cố và bằng chứng vận hành**.
+**SSO testing** is the process of verifying that a federated login flow enforces **the right protocol, the right trust boundaries, the right identity, the right access conditions, and the right lifecycle**. Testing encompasses **happy paths, denial conditions, message security, sessions, account linking, provisioning, authorization, incident handling, and operational evidence**.
 
-Bài này thuộc chương **SSO** của mô-đun **Identity Lifecycle** trong Identity and Access Management (IAM). Trọng tâm là thực hành kiểm thử SSO cho **SAML 2.0**, **OpenID Connect (OIDC)**, tích hợp **IdP/Service Provider (SP)/Relying Party (RP)** và ảnh hưởng của **Joiner–Mover–Leaver (JML)**. Nội dung liên kết **SCIM, RBAC/ABAC, tài khoản đặc quyền, tài khoản dịch vụ, audit và reconciliation** nhằm giảm **quyền truy cập tồn dư (residual access)**.
+This lesson belongs to the **SSO** chapter of the **Identity Lifecycle** module in Identity and Access Management (IAM). Its focus is practical SSO testing for **SAML 2.0**, **OpenID Connect (OIDC)**, **IdP/Service Provider (SP)/Relying Party (RP)** integrations, and the impact of **Joiner–Mover–Leaver (JML)**. Content links **SCIM, RBAC/ABAC, privileged accounts, service accounts, auditing, and reconciliation** to reduce **residual access**.
 
-> **Nguyên tắc xuyên suốt:** SSO được xem là đủ điều kiện đưa vào vận hành khi **truy cập đúng được cho phép, truy cập sai bị từ chối**, các trường hợp thay đổi vòng đời được xử lý đúng và mỗi kết luận có bằng chứng phù hợp. Không chỉ kiểm tra người dùng “vào được ứng dụng”.
+> **Core principle:** SSO is deemed ready for production when **valid access is permitted, invalid access is denied**, lifecycle transitions are handled properly, and every conclusion has appropriate evidence. Never merely test whether a user "can enter the application".
 
-## 1. Kiểm thử SSO cần trả lời những câu hỏi nào?
+## 1. What Questions Must SSO Testing Answer?
 
-Một kế hoạch kiểm thử đầy đủ nên trả lời:
+A comprehensive test plan should answer:
 
-1. **Authentication:** IdP có xác thực đúng người và SP/RP có chấp nhận đúng kết quả từ nguồn tin cậy không?
-2. **Protocol security:** Chữ ký, issuer, audience, thời hạn, request correlation và chống replay có được kiểm tra không?
-3. **Account linking:** Subject từ IdP được ánh xạ tới **đúng account và tenant** của ứng dụng không?
-4. **Authorization:** Account đã đăng nhập có **đúng role, nhóm, phạm vi dữ liệu và hành động** theo RBAC/ABAC không?
-5. **Session lifecycle:** Phiên được tạo, làm mới, hết hạn, logout và vô hiệu hóa như chính sách quy định không?
-6. **Identity lifecycle:** Joiner được tạo quyền đúng lúc; Mover mất quyền cũ; Leaver không còn đường truy cập ngoài chính sách không?
-7. **Provisioning:** SCIM/connector có tạo, cập nhật và deprovision tài khoản đúng ở hệ thống đích không?
-8. **Failure handling:** Khi IdP không sẵn sàng, certificate hết hạn hoặc cấu hình sai, hệ thống xử lý an toàn và có thể khôi phục không?
-9. **Audit:** Có đủ log để phân tích quyết định, thời điểm và kết quả mà không lộ token/secret không?
-10. **Operations:** Mức độ ổn định, độ trễ, khả năng đổi khóa, cảnh báo và phản ứng sự cố đã được kiểm chứng chưa?
+1. **Authentication:** Does the IdP authenticate the right person, and does the SP/RP accept only results from trusted sources?
+2. **Protocol security:** Are signatures, issuers, audiences, validity windows, request correlation, and anti-replay verified?
+3. **Account linking:** Is the IdP subject mapped to the **exact account and tenant** in the application?
+4. **Authorization:** Does the logged-in account hold the **right roles, groups, data scopes, and actions** per RBAC/ABAC?
+5. **Session lifecycle:** Are sessions created, refreshed, expired, logged out, and invalidated as policy dictates?
+6. **Identity lifecycle:** Do Joiners gain access on time; do Movers lose old permissions; do Leavers retain no out-of-policy access paths?
+7. **Provisioning:** Do SCIM/connectors accurately create, update, and deprovision accounts in target systems?
+8. **Failure handling:** When the IdP is unavailable, certificates expire, or configs are wrong, does the system fail safely and recover?
+9. **Auditing:** Are logs sufficient to analyze decisions, timestamps, and outcomes without leaking tokens/secrets?
+10. **Operations:** Are stability, latency, key rotation, alerting, and incident response verified?
 
-### 1.1. Phạm vi cần tách bạch
+### 1.1. Scopes to separate
 
-| Phạm vi | Điều được kiểm thử | Điều **không được mặc định** |
+| Scope | What is tested | What **must not be assumed** |
 |---|---|---|
-| **SSO authentication** | Luồng liên kết, xác minh assertion/ID Token, thiết lập phiên. | Không chứng minh user được phép làm mọi thao tác trong ứng dụng. |
-| **Provisioning** | Account/nhóm/thuộc tính được đồng bộ bằng SCIM hoặc connector. | Không tự chứng minh token hoặc session đã bị thu hồi. |
-| **Authorization** | RBAC/ABAC tại ứng dụng/API cho phép hoặc từ chối thao tác. | Không tự chứng minh danh tính đã được proofing đúng trước đó. |
-| **Account lifecycle** | Quyền thay đổi theo Joiner–Mover–Leaver. | Không kết thúc ở việc đổi một trường trong IdP. |
-| **Session management** | Cookie/phiên/token và logout/revocation. | Logout IdP không luôn làm mọi SP session biến mất. |
-| **Audit/reconciliation** | Bằng chứng desired vs actual, xử lý sai lệch. | HTTP thành công không nhất thiết bằng quyền hiệu lực đã đổi. |
+| **SSO authentication** | Federation flow, assertion/ID Token verification, session establishment. | Does not prove the user is permitted to perform every action in the app. |
+| **Provisioning** | Accounts/groups/attributes synced via SCIM or connectors. | Does not automatically prove tokens or sessions were revoked. |
+| **Authorization** | RBAC/ABAC at app/API allowing or denying operations. | Does not automatically prove identity was properly proofed beforehand. |
+| **Account lifecycle** | Permissions changing per Joiner–Mover–Leaver. | Does not finish upon changing a single field in the IdP. |
+| **Session management** | Cookies/sessions/tokens and logout/revocation. | IdP logout does not always make every SP session vanish. |
+| **Audit/reconciliation** | Desired vs. actual evidence, handling drift. | HTTP success does not necessarily equal changed effective permissions. |
 
-## 2. Hiểu kiến trúc trước khi thiết kế test
+## 2. Understand the Architecture Before Designing Tests
 
-### 2.1. SAML SP và OIDC RP
+### 2.1. SAML SP and OIDC RP
 
-Hai dạng tích hợp SSO phổ biến:
+Two prevalent SSO integration styles:
 
-| Thành phần | SAML 2.0 | OpenID Connect |
+| Component | SAML 2.0 | OpenID Connect |
 |---|---|---|
-| Hệ thống phát hành kết quả xác thực | **Identity Provider (IdP)** | **OpenID Provider (OP)** |
-| Ứng dụng sử dụng kết quả | **Service Provider (SP)** | **Relying Party (RP)** |
-| Dữ liệu xác thực liên kết | SAML Response/Assertion (XML). | ID Token và kết quả luồng OIDC; ID Token thường là JWT. |
-| Điểm nhận kết quả | Assertion Consumer Service (ACS). | Redirect URI/callback và token endpoint trong Authorization Code Flow. |
-| Ràng buộc ứng dụng | SP Entity ID, audience, recipient/destination. | Client ID, issuer, audience và redirect URI. |
-| Chống gắn nhầm phiên/phát lại | InResponseTo, request ID, điều kiện thời gian, replay detection. | state, PKCE, nonce khi áp dụng, code một lần và điều kiện token. |
-| Provisioning account | Cơ chế riêng như SCIM/JIT. | Cơ chế riêng như SCIM/JIT. |
+| System issuing auth outcomes | **Identity Provider (IdP)** | **OpenID Provider (OP)** |
+| App consuming outcomes | **Service Provider (SP)** | **Relying Party (RP)** |
+| Federated auth payload | SAML Response/Assertion (XML). | ID Token and OIDC flow outcomes; ID Token is typically JWT. |
+| Result-receiving point | Assertion Consumer Service (ACS). | Redirect URI/callback and token endpoint in Authorization Code Flow. |
+| App bindings | SP Entity ID, audience, recipient/destination. | Client ID, issuer, audience, and redirect URI. |
+| Anti-mixup/anti-replay | `InResponseTo`, request ID, time conditions, replay detection. | `state`, PKCE, `nonce` when applicable, single-use code, and token conditions. |
+| Account provisioning | Separate mechanism like SCIM/JIT. | Separate mechanism like SCIM/JIT. |
 
-**Không nhầm OAuth 2.0 access token với OIDC ID Token.** ID Token dùng để RP xác thực thông tin đăng nhập, còn API/Resource Server phải kiểm tra access token theo audience/scope và chính sách của chính API.
+**Do not confuse OAuth 2.0 access tokens with OIDC ID Tokens.** ID Tokens serve RPs to verify login info, while APIs/Resource Servers must verify access tokens against the API's own audience/scope and policies.
 
-### 2.2. Các luồng cần nằm trong bản đồ kiểm thử
+### 2.2. Flows that must appear on the test map
 
 ```mermaid
 flowchart LR
-    HR["HRIS / hợp đồng / service catalog<br/>Nguồn lifecycle"] --> IAM["IAM / IGA<br/>Identity + policy"]
+    HR["HRIS / contracts / service catalog<br/>Lifecycle source"] --> IAM["IAM / IGA<br/>Identity + policy"]
     IAM --> IDP["IdP / OpenID Provider"]
     IAM -->|"SCIM / connector"| APP["SP / RP / SaaS"]
-    B["Browser người dùng"] --> APP
+    B["User browser"] --> APP
     APP -->|"SAML/OIDC sign-in"| IDP
-    IDP -->|"Assertion / ID Token theo flow"| APP
-    APP -->|"Role, ABAC, account state"| RES["Tài nguyên / API"]
+    IDP -->|"Assertion / ID Token per flow"| APP
+    APP -->|"Role, ABAC, account state"| RES["Resources / APIs"]
     APP --> AUD["Audit / Reconciliation"]
     IAM --> AUD
 ```
 
-Sơ đồ thể hiện **hai đường độc lập nhưng phối hợp**: luồng xác thực liên kết và luồng quản lý account/entitlement. Một lỗi JML có thể nằm ở connector dù xác thực SAML/OIDC vẫn đúng; một lỗi kiểm chữ ký có thể nằm ở SP dù HRIS và SCIM đều hoạt động.
+The diagram depicts **two independent yet coordinated paths**: the federated authentication flow and the account/entitlement management flow. A JML bug can sit in a connector even while SAML/OIDC authentication passes; a signature-check flaw can sit in an SP even while HRIS and SCIM work cleanly.
 
-### 2.3. Xây dựng ma trận trách nhiệm
+### 2.3. Building a responsibility matrix
 
-| Câu hỏi kiểm thử | Thành phần chủ yếu | Bằng chứng |
+| Test question | Primary component | Evidence |
 |---|---|---|
-| Người dùng phải MFA trước khi vào ứng dụng nhạy cảm? | IdP/OP và chính sách SP/RP. | AuthnContext/acr/amr theo giao thức và policy thực thi. |
-| Token hướng tới đúng ứng dụng? | SP/RP. | Kết quả validation audience/recipient và issuer. |
-| Người chuyển phòng ban đã mất nhóm cũ? | IAM/IGA, connector và target. | Readback group/role/effective permission. |
-| Account Leaver không đăng nhập được? | IdP và SP/RP. | Thử truy cập mới; kết quả account/session tại target. |
-| API cũ còn chấp nhận token không? | Resource Server/API. | Kiểm thử authorization trong môi trường được phép. |
-| Role admin có còn eligible qua PAM không? | PAM/PIM và target. | Assignment và quyền hiệu lực sau Leaver/Mover. |
+| Must users MFA before entering sensitive apps? | IdP/OP and SP/RP policy. | `AuthnContext`/`acr`/`amr` per protocol and enforced policy. |
+| Does token target the right app? | SP/RP. | Audience/recipient and issuer validation outcomes. |
+| Did department transferee lose old groups? | IAM/IGA, connector, and target. | Group/role/effective permission readback. |
+| Can Leaver account log in? | IdP and SP/RP. | New access attempt; target account/session state. |
+| Do old APIs still accept tokens? | Resource Server/API. | Authorization testing in authorized environment. |
+| Does admin role stay eligible via PAM? | PAM/PIM and target. | Assignments and effective permissions post-Leaver/Mover. |
 
-## 3. Chuẩn bị môi trường kiểm thử an toàn
+## 3. Preparing a Safe Test Environment
 
-### 3.1. Tách môi trường và dữ liệu
+### 3.1. Environment and data isolation
 
-Một bài test tích cực về thất bại xác thực có thể tạo nhiều login hoặc yêu cầu khóa tài khoản. Vì vậy nên:
+Positive tests for auth failures may generate many logins or require locking accounts. Therefore:
 
-- Dùng **IdP và SP/RP ở sandbox/staging** tách khỏi sản xuất khi có thể.
-- Dùng **domain và account giả lập**, không lấy dữ liệu cá nhân thật nếu không cần.
-- Chuẩn bị tenant, role, nhóm và ứng dụng test đủ gần cấu hình production để có ý nghĩa.
-- Phân quyền cho nhóm kiểm thử thao tác trên tài khoản/chứng chỉ/khóa test.
-- Không đưa mật khẩu thật, private key, SAML Response, ID Token hay access token có thể dùng được vào báo cáo.
-- Nếu bắt buộc test tại production, dùng tài khoản và phạm vi được phê duyệt, có kế hoạch khôi phục và giám sát; không chủ động thử hành vi xâm nhập ngoài phạm vi.
+- Use **sandbox/staging IdPs and SPs/RPs** separated from production whenever possible.
+- Use **synthetic domains and test accounts**, avoiding real personal data unless necessary.
+- Prepare test tenants, roles, groups, and apps close enough to production config to be meaningful.
+- Authorize the test team to operate on test accounts/certificates/keys.
+- Never include real passwords, private keys, usable SAML Responses, ID Tokens, or access tokens in reports.
+- If testing in production is unavoidable, use approved accounts and scope, with rollback plans and monitoring; never proactively probe unauthorized intrusion behaviors.
 
-Ví dụ tất cả endpoint sau là **tên giả**:
+All endpoints below are **fictitious names**:
 
 ```text
 IdP SAML: https://login.example.invalid/idp
@@ -106,394 +106,394 @@ OIDC callback:   https://reports.example.invalid/auth/callback
 SCIM endpoint:   https://reports.example.invalid/scim/v2
 ```
 
-### 3.2. Tài khoản test nên có những trạng thái nào?
+### 3.2. Which states should test accounts cover?
 
-| Fixture | Trạng thái | Dùng để kiểm thử |
+| Fixture | State | Used to test |
 |---|---|---|
-| `joiner-pending` | Được tạo ở nguồn nhưng chưa tới ngày có hiệu lực. | Không cấp quyền/đăng nhập trước policy cho phép. |
-| `employee-active` | Nhân viên thường đang hoạt động. | Happy path, role cơ bản và MFA. |
-| `finance-reader` | Có quyền đọc dữ liệu phạm vi Finance. | RBAC/ABAC và scope. |
-| `support-mover` | Đổi từ Support sang Finance tại ngày được đặt lịch. | Thu hồi quyền cũ, cập nhật claims và session. |
-| `employee-leaver` | Trạng thái đã chấm dứt quan hệ. | Chặn đăng nhập, revoke quyền và phiên. |
-| `contractor-expired` | Nhà thầu hết hợp đồng. | Sponsor, expiration và deprovision. |
-| `admin-privileged` | Có quyền đặc biệt theo quy trình. | Step-up, PAM/JIT và SoD. |
-| `partner-tenant-b` | Người dùng từ IdP đối tác khác. | Federation B2B và cô lập tenant. |
-| `duplicate-email-test` | Trùng email với identity khác trong phạm vi test. | Chống account linking sai. |
-| `service-bot-test` | Workload có owner và credential riêng. | Phân biệt machine identity và SSO người dùng. |
+| `joiner-pending` | Created in source yet start date not reached. | No permissions/login before policy permits. |
+| `employee-active` | Normal active employee. | Happy path, baseline roles, and MFA. |
+| `finance-reader` | Read permissions scoped to Finance. | RBAC/ABAC and scoping. |
+| `support-mover` | Moves from Support to Finance on scheduled date. | Revoking old permissions, updating claims and sessions. |
+| `employee-leaver` | Terminated relationship state. | Blocking login, revoking permissions and sessions. |
+| `contractor-expired` | Contractor whose contract ended. | Sponsor, expiration, and deprovisioning. |
+| `admin-privileged` | Elevated rights per workflow. | Step-up, PAM/JIT, and SoD. |
+| `partner-tenant-b` | User from external partner IdP. | B2B federation and tenant isolation. |
+| `duplicate-email-test` | Shares email with another identity in test scope. | Preventing wrongful account linking. |
+| `service-bot-test` | Workload with separate owner and credentials. | Separating machine identity from human SSO. |
 
-Mỗi fixture cần **nguồn có thẩm quyền, subject ID, trạng thái lifecycle, expected account, expected entitlements và người chịu trách nhiệm**. Không nên tạo toàn bộ test account rồi quên dọn account và secret sau đợt kiểm thử.
+Each fixture needs an **authoritative source, subject ID, lifecycle state, expected account, expected entitlements, and responsible owner**. Never create test accounts and forget to clean up accounts and secrets afterward.
 
-### 3.3. Kiểm soát thời gian và đồng hồ
+### 3.3. Time and clock control
 
-Nhiều kiểm tra SAML/OIDC dựa trên `NotBefore`, `NotOnOrAfter`, `exp`, `iat`, `nbf` hoặc thời hạn session.
+Many SAML/OIDC checks depend on `NotBefore`, `NotOnOrAfter`, `exp`, `iat`, `nbf`, or session lifetimes.
 
-- Đồng bộ đồng hồ IdP/OP, SP/RP và hệ thống test.
-- Xác định **clock skew** tối đa được policy cho phép.
-- Dùng thời gian giả lập trong unit test ở lớp validation nếu thư viện hỗ trợ.
-- Không thay đồng hồ hệ thống production để thử token hết hạn.
-- Phân biệt thời điểm **sự kiện JML có hiệu lực**, thời điểm IdP cập nhật và thời điểm ứng dụng quan sát.
+- Synchronize clocks across IdP/OP, SP/RP, and test harnesses.
+- Define maximum policy-allowed **clock skew**.
+- Use mocked clocks in unit tests at the validation layer if libraries support it.
+- Never alter production system clocks to test expired tokens.
+- Distinguish **JML event effective time**, IdP update time, and application observation time.
 
-Nếu đồng hồ sai, hệ thống có thể từ chối assertion hợp lệ hoặc chấp nhận assertion đã hết hạn ngoài giới hạn cho phép.
+If clocks drift, systems can reject valid assertions or accept expired assertions past allowed bounds.
 
-## 4. Quy trình kiểm thử chuẩn và tiêu chí PASS/FAIL
+## 4. Standard Testing Workflow and PASS/FAIL Criteria
 
-Mỗi test case nên có các thành phần sau:
+Each test case should include:
 
-1. **ID và mục tiêu:** điều kiện bảo mật/khả năng nào đang được kiểm tra?
-2. **Precondition:** người dùng, role, tenant, phiên, IdP/SP config và nguồn lifecycle.
-3. **Input/action:** thao tác trình duyệt/API hoặc fixture giao thức được phép.
-4. **Expected authentication:** SP/RP tạo session, từ chối hay yêu cầu bước bổ sung?
-5. **Expected authorization:** quyền nào được phép và bị từ chối?
-6. **Observed state:** trạng thái đọc lại ở IdP, SP và target liên quan.
-7. **Evidence:** log correlation, request ID đã che dữ liệu, ảnh màn hình không chứa bí mật, audit reference.
-8. **Cleanup:** xóa tài khoản/nhóm/phiên test, thu hồi secret và trả lại cấu hình.
-9. **Result:** PASS, FAIL, BLOCKED hoặc NOT_RUN theo tiêu chí rõ.
+1. **ID and objective:** which security condition or capability is tested?
+2. **Preconditions:** user, roles, tenant, session, IdP/SP configs, and lifecycle source.
+3. **Input/action:** authorized browser/API actions or protocol fixtures.
+4. **Expected authentication:** does SP/RP create a session, deny, or demand supplemental steps?
+5. **Expected authorization:** which permissions are allowed vs. denied?
+6. **Observed state:** readback state at IdP, SP, and related targets.
+7. **Evidence:** correlation logs, redacted request IDs, secret-free screenshots, audit references.
+8. **Cleanup:** delete test accounts/groups/sessions, revoke secrets, restore configs.
+9. **Result:** `PASS`, `FAIL`, `BLOCKED`, or `NOT_RUN` per clear criteria.
 
-**PASS không chỉ là HTTP 200.** Ví dụ test “SAML assertion sai audience phải bị từ chối” PASS nếu SP **từ chối** an toàn, không tạo session và log lý do phù hợp.
+**PASS is not just HTTP 200.** For instance, "SAML assertion with wrong audience must be rejected" passes when the SP **rejects** safely, creates no session, and logs an appropriate reason.
 
-### 4.1. Phân biệt kết quả kỹ thuật
+### 4.1. Distinguishing technical outcomes
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| `PASS` | Đáp ứng đầy đủ điều kiện mong đợi và có bằng chứng hợp lệ. |
-| `FAIL` | Hệ thống cho phép/từ chối sai hoặc trạng thái không đúng chính sách. |
-| `BLOCKED` | Không thể thực thi do môi trường, kết nối hoặc phụ thuộc chưa sẵn sàng. |
-| `NOT_RUN` | Chưa thực thi bài test trong kỳ. |
-| `INCONCLUSIVE` | Đã thực thi nhưng bằng chứng chưa đủ để kết luận. |
+| `PASS` | Fully meets expected conditions with valid evidence. |
+| `FAIL` | System erroneously allows/denies or state violates policy. |
+| `BLOCKED` | Cannot execute due to unready environment, connectivity, or dependencies. |
+| `NOT_RUN` | Test not executed in this cycle. |
+| `INCONCLUSIVE` | Executed yet evidence is insufficient to conclude. |
 
-Không biến BLOCKED/INCONCLUSIVE thành PASS chỉ vì thiếu thời gian. Báo cáo cần thể hiện phạm vi **không được kiểm tra** và mức ảnh hưởng.
+Never turn `BLOCKED`/`INCONCLUSIVE` into `PASS` due to time pressure. Reports must reflect **untested scope** and impact.
 
-## 5. Kiểm thử SAML: luồng đăng nhập hợp lệ
+## 5. Testing SAML: Valid Login Flows
 
 ### 5.1. SP-initiated SSO
 
-Trong **SP-initiated SSO**, ứng dụng tạo AuthnRequest rồi điều hướng trình duyệt sang IdP. Kịch bản kiểm thử:
+In **SP-initiated SSO**, the app generates an `AuthnRequest` and directs the browser to the IdP. Test script:
 
-1. Truy cập một URL được bảo vệ ở SP khi chưa có session.
-2. Xác nhận SP tạo AuthnRequest với **Entity ID, request ID, ACS/binding** đã cấu hình.
-3. Trình duyệt tới đúng IdP/SSO endpoint tin cậy.
-4. IdP xác thực tài khoản test, áp dụng MFA theo policy.
-5. SAML Response được đưa đến đúng ACS.
-6. SP kiểm chữ ký và các điều kiện của assertion.
-7. SP ánh xạ subject tới đúng account và tenant.
-8. SP tạo session mới, điều hướng đến đường dẫn hợp lệ.
-9. Role/entitlement được kiểm tra trên một tài nguyên cho phép và một tài nguyên bị từ chối.
-10. Audit lưu kết quả mà không ghi raw SAML Response.
+1. Visit a protected SP URL without a session.
+2. Confirm SP generates `AuthnRequest` with configured **Entity ID, request ID, ACS/binding**.
+3. Browser arrives at the exact trusted IdP/SSO endpoint.
+4. IdP authenticates test account, applying MFA per policy.
+5. SAML Response reaches the right ACS.
+6. SP checks signature and assertion conditions.
+7. SP maps subject to exact account and tenant.
+8. SP creates a new session and navigates to a valid path.
+9. Roles/entitlements are tested against one permitted resource and one denied resource.
+10. Audit records the outcome without logging raw SAML Responses.
 
-### 5.2. Sơ đồ test đường đi
+### 5.2. Path test diagram
 
 ```mermaid
 sequenceDiagram
     participant U as Test Browser
     participant SP as SAML SP
     participant IDP as IdP
-    participant API as Tài nguyên ứng dụng
+    participant API as App Resources
     participant AUD as Audit
 
-    U->>SP: Mở /projects chưa có session
-    SP-->>U: Redirect cùng SAML AuthnRequest
-    U->>IDP: Gửi AuthnRequest
-    IDP->>IDP: Test user xác thực/MFA
+    U->>SP: Open /projects without session
+    SP-->>U: Redirect with SAML AuthnRequest
+    U->>IDP: Send AuthnRequest
+    IDP->>IDP: Test user auth/MFA
     IDP-->>U: SAML Response
-    U->>SP: POST Response đến ACS
-    SP->>SP: Xác minh issuer, signature, conditions, correlation
-    SP->>SP: Resolve subject + kiểm account
-    SP-->>U: Session cookie hợp lệ
-    U->>API: GET tài nguyên đúng phạm vi
+    U->>SP: POST Response to ACS
+    SP->>SP: Verify issuer, signature, conditions, correlation
+    SP->>SP: Resolve subject + check account
+    SP-->>U: Valid session cookie
+    U->>API: GET in-scope resource
     API-->>U: ALLOW
-    U->>API: Truy cập tài nguyên ngoài phạm vi
+    U->>API: Access out-of-scope resource
     API-->>U: DENY
-    SP->>AUD: Kết quả kèm correlation ID, không chứa token
+    SP->>AUD: Result with correlation ID, no tokens
 ```
 
-### 5.3. Các trường hợp đăng nhập thành công cần tách
+### 5.3. Positive login variations to separate
 
-- Người dùng **chưa có IdP session** và phải đăng nhập.
-- Người dùng **đã có IdP session**, được SSO không nhập lại mật khẩu nhưng vẫn tuân thủ policy step-up.
-- Người dùng truy cập **deep link** được phép và quay lại đúng tài nguyên sau xác thực.
-- Người dùng mở **nhiều tab**; request correlation không bị trộn.
-- Người dùng có **nhiều account/tenant**; SP ánh xạ đúng ngữ cảnh.
-- Người dùng thay đổi phương thức MFA hoặc IdP thực hiện step-up; SP xử lý ngữ cảnh xác thực đúng.
-- Người dùng quay lại sau khi phiên SP hết hạn; luồng xác thực lại theo policy.
+- User has **no IdP session yet** and must log in.
+- User **already has an IdP session**, achieves SSO without re-entering password while obeying step-up policy.
+- User visits an allowed **deep link** and returns to the right resource post-auth.
+- User opens **multiple tabs**; request correlation does not cross.
+- User holds **multiple accounts/tenants**; SP resolves the exact context.
+- User changes MFA methods or IdP triggers step-up; SP handles auth context properly.
+- User returns after SP session expires; re-authentication follows policy.
 
-## 6. Kiểm thử bảo mật SAML Response và Assertion
+## 6. Security Testing of SAML Responses and Assertions
 
-Đây là nhóm test phải có **điều kiện từ chối**. Sử dụng **fixture và môi trường kiểm soát** để thay đổi thông điệp; không lấy assertion production thật rồi đưa vào công cụ ngoài tổ chức.
+This group requires **denial conditions**. Use **fixtures and controlled environments** to mutate messages; never take real production assertions into external tools.
 
-| Test ID | Biến thể đầu vào trong sandbox | Kết quả mong đợi |
+| Test ID | Input variation in sandbox | Expected outcome |
 |---|---|---|
-| `SAM-01` | Response và assertion hợp lệ. | Đăng nhập đúng subject, đúng tenant. |
-| `SAM-02` | Signature bị thay đổi hoặc không kiểm chứng được. | Từ chối, không tạo session. |
-| `SAM-03` | Chữ ký hợp lệ nhưng khóa **không thuộc IdP tin cậy**. | Từ chối do trust mismatch. |
-| `SAM-04` | `Issuer` khác IdP được phép. | Từ chối, không chọn issuer tùy ý từ dữ liệu chưa tin. |
-| `SAM-05` | `AudienceRestriction` hướng đến SP khác. | Từ chối. |
-| `SAM-06` | `Recipient` hoặc `Destination` không hợp lệ. | Từ chối theo profile và cấu hình binding. |
-| `SAM-07` | Assertion ngoài khoảng `NotBefore`/`NotOnOrAfter`. | Từ chối trừ sai số thời gian được phép. |
-| `SAM-08` | `InResponseTo` không khớp request còn hiệu lực trong SP-initiated flow. | Từ chối, không ghép nhầm session. |
-| `SAM-09` | Assertion ID đã được sử dụng. | Replay bị chặn. |
-| `SAM-10` | SubjectConfirmation không phù hợp. | Từ chối. |
-| `SAM-11` | XML sai định dạng hoặc chứa cấu trúc không được hỗ trợ. | Từ chối an toàn, không lỗi parser làm lộ dữ liệu. |
-| `SAM-12` | Phần tử được ứng dụng dùng khác phần tử đã được xác minh chữ ký. | Thư viện/policy phải từ chối, chống signature wrapping. |
-| `SAM-13` | SAML Response hợp lệ từ IdP của tenant B cho tenant A. | Không tạo session tenant A. |
-| `SAM-14` | Group/role claim không được nguồn chính sách tin cậy. | Không tự cấp đặc quyền chỉ dựa vào claim đó. |
+| `SAM-01` | Valid response and assertion. | Logs into exact subject, exact tenant. |
+| `SAM-02` | Tampered or unverifiable signature. | Denied, no session created. |
+| `SAM-03` | Valid signature yet key **does not belong to trusted IdP**. | Denied due to trust mismatch. |
+| `SAM-04` | `Issuer` differs from permitted IdP. | Denied; never accept arbitrary issuer from untrusted input. |
+| `SAM-05` | `AudienceRestriction` targets another SP. | Denied. |
+| `SAM-06` | Invalid `Recipient` or `Destination`. | Denied per profile and binding config. |
+| `SAM-07` | Assertion outside `NotBefore`/`NotOnOrAfter`. | Denied beyond allowed clock skew. |
+| `SAM-08` | `InResponseTo` mismatches active request in SP-initiated flow. | Denied; never cross-bind sessions. |
+| `SAM-09` | Assertion ID already consumed. | Replay blocked. |
+| `SAM-10` | Inappropriate SubjectConfirmation. | Denied. |
+| `SAM-11` | Malformed XML or unsupported constructs. | Safely denied without parser error leaking data. |
+| `SAM-12` | Element consumed by app differs from signed element. | Library/policy must reject, preventing signature wrapping. |
+| `SAM-13` | Valid SAML Response from tenant B's IdP sent to tenant A. | No tenant A session created. |
+| `SAM-14` | Group/role claim not from trusted policy source. | Never auto-grant privileges from that claim alone. |
 
-**Quan trọng:** với SAML, vị trí chữ ký, điều kiện Recipient/Destination và các binding hợp lệ phụ thuộc profile cùng cấu hình hai bên. Bài test phải dựa trên **trust contract đã thống nhất**, không áp đặt một kiểm tra sai lên tất cả biến thể hợp lệ. Tuy nhiên không được “bỏ xác minh chữ ký” để làm test dương tính đi qua.
+**Important:** in SAML, signature placement, Recipient/Destination rules, and valid bindings depend on profiles and bilateral configs. Tests must reflect the **agreed trust contract**, never forcing an invalid check onto valid variants. Yet never "skip signature verification" to make positive tests pass.
 
-### 6.1. Phân biệt SP-initiated và IdP-initiated
+### 6.1. Distinguishing SP-initiated and IdP-initiated
 
-Trong **IdP-initiated SSO**, IdP có thể gửi unsolicited SAML Response mà SP chưa tạo AuthnRequest. Nếu ứng dụng hỗ trợ:
+In **IdP-initiated SSO**, the IdP can send an unsolicited SAML Response before the SP created an `AuthnRequest`. If the app supports it:
 
-- Cần xác nhận việc chấp nhận unsolicited response là **cấu hình được phê duyệt**.
-- Vẫn kiểm chữ ký, issuer, audience, recipient, time, replay và tenant mapping.
-- Kiểm soát login CSRF/session confusion, RelayState và redirect.
-- Không kỳ vọng `InResponseTo` phải tham chiếu request chưa từng tồn tại.
-- Từ chối unsolicited response nếu sản phẩm hoặc policy chỉ chấp nhận SP-initiated.
+- Confirm accepting unsolicited responses is an **approved configuration**.
+- Still check signature, issuer, audience, recipient, time, replay, and tenant mapping.
+- Control login CSRF/session confusion, `RelayState`, and redirects.
+- Do not expect `InResponseTo` to reference a nonexistent request.
+- Reject unsolicited responses if the product or policy accepts only SP-initiated.
 
-**Test PASS** trong cấu hình “không hỗ trợ IdP-initiated” là **từ chối an toàn** một unsolicited Response, không phải đăng nhập được.
+A **PASS test** under a "no IdP-initiated support" config is **safely rejecting** an unsolicited Response, not logging in.
 
-### 6.2. Kiểm thử metadata và xoay chứng chỉ
+### 6.2. Testing metadata and certificate rotation
 
-Ít nhất cần thử:
+Test at minimum:
 
-1. SP nhận metadata IdP từ **nguồn đã phê duyệt** và đọc đúng Entity ID/signing key.
-2. Certificate đang hoạt động xác minh thông điệp hợp lệ.
-3. Trong **cửa sổ rollover được duyệt**, key cũ và mới được xử lý theo cấu hình đúng.
-4. Sau khi chấm dứt giai đoạn rollover, key cũ không còn được chấp nhận khi policy yêu cầu.
-5. Metadata lỗi, sai issuer hoặc không xác thực **không** tự thay trust configuration.
-6. Thay đổi certificate không vô tình làm SP tin key của tenant khác.
-7. Cảnh báo xuất hiện trước hạn hoặc khi lỗi xác minh tăng.
+1. SP loads IdP metadata from an **approved source** and reads exact Entity ID/signing keys.
+2. Active certificate verifies valid messages.
+3. During an **approved rollover window**, old and new keys are handled per config.
+4. Once rollover ends, the old key is rejected when policy requires.
+5. Broken metadata, wrong issuer, or unauthenticated metadata **never** overwrites trust config.
+6. Certificate changes do not inadvertently make the SP trust another tenant's key.
+7. Alerts fire before expiry or upon verification error spikes.
 
-Không dùng cách “tin tất cả certificate” để giải quyết lỗi signing certificate hết hạn hoặc không khớp.
+Never "trust all certificates" to resolve expired or mismatched signing certificate errors.
 
-## 7. Kiểm thử OIDC Authorization Code Flow
+## 7. Testing OIDC Authorization Code Flow
 
-Trong **OIDC**, ứng dụng đóng vai trò **Relying Party (RP)**, thường sử dụng Authorization Code Flow và **PKCE** theo cấu hình phù hợp. Mỗi thành phần phải được kiểm thử đúng chức năng.
+In **OIDC**, the application acts as a **Relying Party (RP)**, commonly using Authorization Code Flow and **PKCE** per appropriate config. Each piece must be functionally tested.
 
-### 7.1. Happy path OIDC
+### 7.1. OIDC happy path
 
-1. RP tạo authorization request tới **issuer/authorization endpoint đúng cấu hình**.
-2. Request có `response_type=code`, `scope` bao gồm `openid`, `client_id` và `redirect_uri` đã đăng ký.
-3. RP tạo state ràng buộc với phiên bắt đầu login; dùng PKCE `code_challenge`/`code_verifier`; dùng nonce theo nhu cầu/điều kiện giao thức và chính sách.
-4. OP xác thực người dùng và trả authorization code về đúng callback.
-5. RP kiểm state và xử lý callback không bị gắn nhầm browser session.
-6. RP đổi code tại token endpoint với thông tin client và PKCE hợp lệ.
-7. RP xác minh **ID Token** theo issuer, audience, signature, time, nonce khi có và những điều kiện liên quan.
-8. RP dùng **`(iss, sub)`** cùng tenant/account mapping đã kiểm soát.
-9. RP kiểm trạng thái account và entitlement trước khi tạo session hoặc cho truy cập.
-10. Resource Server kiểm tra **access token** dành cho API khi người dùng gọi API.
+1. RP creates an authorization request to the **properly configured issuer/authorization endpoint**.
+2. Request contains `response_type=code`, `scope` including `openid`, registered `client_id` and `redirect_uri`.
+3. RP creates `state` bound to the login-starting session; uses PKCE `code_challenge`/`code_verifier`; uses `nonce` per protocol/policy needs.
+4. OP authenticates user and returns authorization code to the right callback.
+5. RP validates `state` and processes callback without binding to the wrong browser session.
+6. RP exchanges code at token endpoint with valid client info and PKCE.
+7. RP verifies **ID Token** for issuer, audience, signature, timestamps, `nonce` when present, and related conditions.
+8. RP uses **`(iss, sub)`** with controlled tenant/account mapping.
+9. RP checks account status and entitlements before creating a session or granting access.
+10. Resource Server checks the API's **access token** when the user calls APIs.
 
-### 7.2. Ma trận các lỗi OIDC nên thử
+### 7.2. OIDC failure matrix to test
 
-| Test ID | Biến thể | Kết quả mong đợi |
+| Test ID | Variation | Expected outcome |
 |---|---|---|
-| `OID-01` | Authorization Code Flow hợp lệ, PKCE hợp lệ. | Login đúng account. |
-| `OID-02` | Callback `state` khác giá trị đã tạo. | Từ chối; không tạo session. |
-| `OID-03` | Code đổi bằng `code_verifier` sai. | Token endpoint từ chối; không login. |
-| `OID-04` | Authorization code dùng lần thứ hai. | Từ chối replay theo giao thức. |
-| `OID-05` | `redirect_uri` không đăng ký. | OP/RP từ chối theo cấu hình. |
-| `OID-06` | ID Token có `iss` không khớp. | RP từ chối. |
-| `OID-07` | ID Token có `aud` không dành cho client. | RP từ chối. |
-| `OID-08` | Chữ ký sai, alg không được phép hoặc key không thuộc issuer. | RP từ chối. |
-| `OID-09` | Token hết hạn hoặc `nbf` chưa hiệu lực khi claim áp dụng. | RP từ chối ngoài clock skew policy. |
-| `OID-10` | Nonce không khớp trong luồng có nonce. | RP từ chối. |
-| `OID-11` | `sub` trùng nhưng `iss` khác. | Không ghép vào cùng account chỉ vì sub trùng. |
-| `OID-12` | Dùng ID Token để gọi API như access token. | API từ chối token sai loại/audience. |
-| `OID-13` | Access token cho API A được gửi tới API B. | API B từ chối theo audience/policy. |
-| `OID-14` | JWKS được xoay khóa theo lịch. | Token hợp lệ tiếp tục được kiểm tra với key đúng; không tin key tùy ý. |
-| `OID-15` | User đã disabled ở ứng dụng dù OP còn xác thực. | RP/resource từ chối truy cập theo policy. |
-| `OID-16` | Ứng dụng yêu cầu step-up nhưng context không đủ. | Từ chối hành động nhạy cảm hoặc yêu cầu xác thực bổ sung. |
+| `OID-01` | Valid Authorization Code Flow, valid PKCE. | Logs into exact account. |
+| `OID-02` | Callback `state` differs from generated value. | Rejected; no session created. |
+| `OID-03` | Code exchanged with wrong `code_verifier`. | Token endpoint rejects; no login. |
+| `OID-04` | Authorization code used a second time. | Replay rejected per protocol. |
+| `OID-05` | Unregistered `redirect_uri`. | OP/RP rejects per config. |
+| `OID-06` | ID Token has mismatched `iss`. | RP rejects. |
+| `OID-07` | ID Token has `aud` not meant for client. | RP rejects. |
+| `OID-08` | Bad signature, disallowed `alg`, or key not from issuer. | RP rejects. |
+| `OID-09` | Expired token or `nbf` not yet active when applicable. | RP rejects outside clock-skew policy. |
+| `OID-10` | Mismatched `nonce` in nonce-enabled flow. | RP rejects. |
+| `OID-11` | Same `sub` yet different `iss`. | Never merge into the same account merely for matching `sub`. |
+| `OID-12` | Using ID Token to call API like an access token. | API rejects wrong token type/audience. |
+| `OID-13` | Access token for API A sent to API B. | API B rejects per audience/policy. |
+| `OID-14` | JWKS rotated on schedule. | Valid tokens continue verifying with right key; never trust arbitrary keys. |
+| `OID-15` | User disabled in app while OP still authenticates. | RP/resource denies access per policy. |
+| `OID-16` | App requires step-up yet context insufficient. | Denies sensitive action or triggers supplemental auth. |
 
-Tùy client type, phương thức client authentication, profile OIDC và cách phát hành token, tập test phải được điều chỉnh. Không phải mọi RP đều có refresh token hoặc API access token; **chỉ test chức năng đã được triển khai** và ghi rõ phần không áp dụng.
+Depending on client type, client authentication method, OIDC profile, and token issuance, adjust the test suite. Not every RP uses refresh tokens or API access tokens; **test only implemented features** and mark non-applicable ones clearly.
 
-### 7.3. Thử sự khác nhau giữa ID Token và Access Token
+### 7.3. Testing the difference between ID Tokens and Access Tokens
 
-Một lỗi thiết kế thường gặp: RP dùng ID Token như access token và API chỉ kiểm “JWT có chữ ký đúng” mà bỏ qua audience.
+A common design flaw: RP uses the ID Token as an access token while the API checks only "JWT has valid signature" and skips audience.
 
-Test nên xác minh:
+Tests should verify:
 
-- ID Token chỉ được RP dùng theo chức năng của nó.
-- API chỉ chấp nhận access token **đúng issuer, audience, phạm vi và điều kiện**.
-- Token hết hạn hoặc bị từ chối theo policy không mở đường gọi API.
-- Token được cấp cho một client/resource khác không bị chấp nhận chỉ vì cùng OP.
-- Hành động nhạy cảm vẫn cần kiểm role/ABAC ở resource, ngay cả khi token hợp lệ.
+- ID Token is used by the RP solely for its intended role.
+- API accepts access tokens only with **exact issuer, audience, scope, and conditions**.
+- Expired or policy-rejected tokens open no API calls.
+- Tokens issued for another client/resource are rejected even from the same OP.
+- Sensitive actions still verify role/ABAC at the resource, even with valid tokens.
 
-### 7.4. Kiểm thử OIDC Discovery và JWKS
+### 7.4. Testing OIDC Discovery and JWKS
 
-- `issuer` trong metadata phải khớp cấu hình dự kiến.
-- RP lấy endpoint/JWKS từ nguồn tin cậy, không qua URL do token chưa xác thực tùy ý đưa vào.
-- Khi key rotation, `kid`/caching được xử lý theo lifecycle thực tế.
-- Không cho phép token không ký hoặc thuật toán ngoài danh sách policy.
-- Hệ thống xử lý OP/JWKS timeout an toàn; không tự bỏ qua signature verification.
-- Giám sát lỗi key rollover và tài khoản bị ảnh hưởng.
+- `issuer` in metadata must match expected config.
+- RP fetches endpoints/JWKS from a trusted source, never via URLs injected arbitrarily in unverified tokens.
+- During key rotation, `kid`/caching behaves per real lifecycle.
+- Disallow unsigned tokens or algorithms outside policy lists.
+- System handles OP/JWKS timeouts safely; never skips signature verification.
+- Monitor key-rollover errors and affected accounts.
 
-## 8. Kiểm thử account linking và JIT provisioning
+## 8. Testing Account Linking and JIT Provisioning
 
-Một assertion/ID Token hợp lệ **không tự trả lời** “đây là account nào tại ứng dụng”.
+A valid assertion/ID Token **does not automatically answer** "which account is this in the application".
 
-### 8.1. Dữ liệu mapping cần test
+### 8.1. Mapping data to test
 
-| Thuộc tính | SAML | OIDC | Rủi ro |
+| Attribute | SAML | OIDC | Risk |
 |---|---|---|---|
-| Nguồn phát hành | Entity ID của IdP/issuer theo trust. | `iss`. | Issuer confusion. |
-| Chủ thể | NameID/subject identifier đã thỏa thuận. | `sub`. | Dùng ID không ổn định hoặc ghép sai. |
-| Tenant | Theo endpoint/configuration hoặc mapping được duyệt. | Theo cấu hình RP/issuer/account mapping. | Cross-tenant access. |
-| Email | Thuộc tính có thể được phát hành. | Claim có thể có nếu scope/profile hỗ trợ. | Trùng/đổi email, chưa chứng minh ownership. |
-| Local account | Account ID tại SP. | Account ID tại RP. | Tạo trùng hoặc chiếm account. |
+| Issuer source | IdP/issuer Entity ID per trust. | `iss`. | Issuer confusion. |
+| Subject | Agreed NameID/subject identifier. | `sub`. | Unstable IDs or misbinding. |
+| Tenant | Per endpoint/configuration or approved mapping. | Per RP/issuer/account mapping config. | Cross-tenant access. |
+| Email | Attribute may be issued. | Claim may exist if scope/profile supports. | Duplicate/changed emails without ownership proof. |
+| Local account | Account ID at SP. | Account ID at RP. | Duplicate creation or account takeover. |
 
-**Không lấy email làm khóa liên kết duy nhất** khi chưa có quy trình và bằng chứng đủ tin cậy. Một người đổi email sau Mover hoặc tái tuyển dụng vẫn có thể cùng identity, nhưng không được tự khôi phục quyền cũ.
+**Never use email as the sole linking key** without trustworthy verification and process. Someone changing email post-Mover or rehire may keep the same identity, yet must not auto-restore old permissions.
 
-### 8.2. Test case account mapping
+### 8.2. Account mapping test cases
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Subject mới có mapping đáng tin, account đã provision. | Đăng nhập đúng account hiện hữu. |
-| Subject hợp lệ chưa có account, JIT được policy cho phép. | Tạo đúng tenant, quyền tối thiểu, ghi audit. |
-| Subject hợp lệ nhưng JIT bị cấm. | Từ chối hoặc chuyển enrollment; không tự tạo account. |
-| Người dùng đổi email, subject ID không đổi. | Không tạo account mới chỉ vì email đổi. |
-| Hai issuer khác nhau cùng phát email giống nhau. | Không merge tự động hai tài khoản. |
-| Subject từ tenant B truy cập tenant A. | Từ chối/không ánh xạ sai. |
-| Account đích bị disabled trong khi assertion hợp lệ. | Từ chối login theo trạng thái account. |
-| Subject có nhiều account với mapping mơ hồ. | Không tự chọn; yêu cầu xử lý có kiểm soát. |
-| Account được soft-delete rồi tái tuyển dụng. | Quy trình re-enrollment/rehire riêng, không tự phục hồi mọi quyền lịch sử. |
+| New subject with trusted mapping, pre-provisioned account. | Logs into exact existing account. |
+| Valid subject lacking account, JIT allowed by policy. | Creates right tenant, minimal permissions, logs audit. |
+| Valid subject yet JIT forbidden. | Denies or routes to enrollment; never auto-creates account. |
+| User changes email, subject ID unchanged. | Does not create a new account just for email change. |
+| Two different issuers emit identical email. | Never auto-merges the two accounts. |
+| Subject from tenant B accesses tenant A. | Denied/not mis-mapped. |
+| Target account disabled while assertion valid. | Denies login per account state. |
+| Subject has multiple accounts with ambiguous mapping. | Does not auto-pick; requires controlled handling. |
+| Account soft-deleted then rehired. | Dedicated re-enrollment/rehire flow; never auto-restores all historical rights. |
 
-### 8.3. JIT không đồng nghĩa đã phê duyệt quyền
+### 8.3. JIT does not mean permissions are approved
 
-**Just-in-Time provisioning** tạo account khi đăng nhập đầu tiên nếu đủ điều kiện. **Just-in-Time privileged access** là quyền nâng cấp tạm thời theo PAM; hai khái niệm khác nhau.
+**Just-in-Time provisioning** creates an account on first login if eligible. **Just-in-Time privileged access** is temporary elevated access under PAM; the two concepts differ.
 
-Test cần xác minh rằng account mới tạo không nhận role admin mặc định, không vượt phạm vi tenant và không được tạo bởi claim role tự khai. Quyền nhạy cảm vẫn cần kiểm tra **policy, approval và SoD**.
+Tests must verify newly created accounts receive no default admin roles, never cross tenant boundaries, and cannot be created via self-asserted role claims. Sensitive permissions still need **policy, approval, and SoD** checks.
 
-## 9. Kiểm thử MFA, authentication context và step-up
+## 9. Testing MFA, Authentication Context, and Step-Up
 
-SSO có thể dùng xác thực nhiều yếu tố tại IdP, nhưng **SP/RP phải biết liệu mức xác thực nhận được có đủ cho hành động cần thực hiện hay không**.
+SSO can use MFA at the IdP, yet **the SP/RP must know whether the received authentication level suffices for the action**.
 
-### 9.1. Trường hợp cần thử
+### 9.1. Cases to test
 
-1. Login cơ bản bằng tài khoản thường với MFA theo chính sách IdP.
-2. Login trên thiết bị chưa tin cậy hoặc ngữ cảnh rủi ro cao.
-3. Truy cập dữ liệu nhạy cảm yêu cầu step-up.
-4. Sử dụng phiên IdP cũ nhưng chính sách ứng dụng yêu cầu xác thực mới hơn.
-5. Thao tác thay đổi role hoặc tạo API key cần reauthentication.
-6. Đăng nhập sau khi người dùng reset mật khẩu hoặc đăng ký lại authenticator.
-7. Tài khoản đặc quyền có điều kiện PAM/PIM/JIT và thời hạn cụ thể.
+1. Baseline login with standard account using MFA per IdP policy.
+2. Login on untrusted device or high-risk context.
+3. Accessing sensitive data requiring step-up.
+4. Using an older IdP session when app policy demands fresher authentication.
+5. Actions modifying roles or creating API keys requiring reauthentication.
+6. Logging in after password reset or authenticator re-enrollment.
+7. Privileged accounts with PAM/PIM/JIT conditions and explicit expirations.
 
-### 9.2. Diễn giải claim phải nhất quán
+### 9.2. Claim interpretation must be consistent
 
-SAML có **AuthnContext** và OIDC có các thông tin như `acr`, `amr`, `auth_time` khi OP hỗ trợ và phát hành.
+SAML provides **AuthnContext** and OIDC provides fields like `acr`, `amr`, `auth_time` when supported and issued by the OP.
 
-Một claim `amr` là bằng chứng mà RP cần diễn giải theo chính sách và cam kết của OP; nó không nên được coi là “MFA mạnh” chỉ vì chứa chuỗi tùy ý. Test phải dựa trên **mapping đã thống nhất với IdP**, không tự suy diễn mức bảo đảm từ văn bản claim.
+An `amr` claim is evidence the RP must interpret per OP policy and commitments; it must not be treated as "strong MFA" merely for containing an arbitrary string. Tests must rest on the **mapping agreed with the IdP**, never inferring assurance levels from claim text alone.
 
-Với thao tác quan trọng, test cần chứng minh **không có step-up → bị từ chối hoặc được yêu cầu xác thực bổ sung**, còn **đã đáp ứng step-up và đủ quyền → được phép**. Step-up **không thay thế authorization**.
+For critical actions, tests must prove **without step-up → denied or supplemental auth requested**, while **step-up met and authorized → permitted**. Step-up **does not replace authorization**.
 
-## 10. Kiểm thử session, cookie và logout
+## 10. Testing Sessions, Cookies, and Logout
 
-### 10.1. Phân biệt ba lớp phiên
+### 10.1. Distinguishing three session layers
 
-- **IdP/OP session:** người dùng đã xác thực tại bên cung cấp danh tính.
-- **SP/RP session:** ứng dụng tạo sau khi chấp nhận kết quả SSO.
-- **API/token session:** resource hoặc client dùng access token và có cơ chế hết hạn/revoke riêng.
+- **IdP/OP session:** user authenticated at the identity provider.
+- **SP/RP session:** app creates after accepting SSO outcome.
+- **API/token session:** resource or client uses access tokens with separate expiry/revocation.
 
-Đóng một lớp **không mặc nhiên** đóng toàn bộ lớp còn lại.
+Closing one layer **does not automatically** close all remaining layers.
 
-### 10.2. Ma trận session test
+### 10.2. Session test matrix
 
-| ID | Hành động | Kết quả mong đợi |
+| ID | Action | Expected outcome |
 |---|---|---|
-| `SES-01` | Login thành công. | SP/RP tạo session mới gắn đúng account và tenant. |
-| `SES-02` | Dùng session ID được đặt trước login. | Session fixation bị ngăn; session được quản lý/rotate an toàn. |
-| `SES-03` | Không hoạt động quá idle timeout. | Phiên hết hiệu lực theo policy. |
-| `SES-04` | Vượt absolute session lifetime. | Phải xác thực lại theo policy. |
-| `SES-05` | Logout ứng dụng. | Session cục bộ bị vô hiệu hóa; không còn dùng lại được. |
-| `SES-06` | Logout IdP. | Hành vi SP phù hợp cam kết tích hợp, không suy luận SLO luôn thành công. |
-| `SES-07` | Account bị disabled trong khi còn session. | Quyền bị chặn trong khoảng thời gian mục tiêu theo policy. |
-| `SES-08` | Thay role/department khi còn session. | Hành động được đánh giá lại theo độ mới quy định. |
-| `SES-09` | Token cũ còn hạn sau Leaver. | Kiểm tra khả năng chặn/revoke hoặc ghi rõ giới hạn và TTL còn rủi ro. |
-| `SES-10` | Cookie thiếu/khác cài đặt bảo vệ trong môi trường phù hợp. | Kiểm tra `Secure`, `HttpOnly`, `SameSite` và CSRF policy. |
-| `SES-11` | Nhiều thiết bị đăng nhập. | Logout/revoke theo chính sách cho một hoặc nhiều thiết bị. |
-| `SES-12` | Người dùng chuyển tenant/ngữ cảnh. | Không dùng session tenant A để truy cập tenant B. |
+| `SES-01` | Successful login. | SP/RP creates new session bound to exact account and tenant. |
+| `SES-02` | Use session ID set before login. | Session fixation prevented; session safely managed/rotated. |
+| `SES-03` | Inactive past idle timeout. | Session expires per policy. |
+| `SES-04` | Exceeds absolute session lifetime. | Must reauthenticate per policy. |
+| `SES-05` | App logout. | Local session invalidated; unusable afterward. |
+| `SES-06` | IdP logout. | SP behavior matches integration commitment; never assume SLO always succeeds. |
+| `SES-07` | Account disabled while session alive. | Access blocked within policy target window. |
+| `SES-08` | Role/department changed mid-session. | Actions re-evaluated at required freshness. |
+| `SES-09` | Non-expired token post-Leaver. | Test blocking/revocation or document remaining TTL and risk bounds. |
+| `SES-10` | Cookie missing/differing protective flags in proper environment. | Verify `Secure`, `HttpOnly`, `SameSite`, and CSRF policies. |
+| `SES-11` | Multiple devices logged in. | Logout/revocation follows single- or multi-device policy. |
+| `SES-12` | User switches tenant/context. | Never use tenant A session to access tenant B. |
 
-### 10.3. Single Logout và back-channel logout
+### 10.3. Single Logout and back-channel logout
 
-Một số cấu hình SAML hỗ trợ **Single Logout (SLO)**; một số hệ thống OIDC hỗ trợ các cơ chế logout/notification khác tùy profile và sản phẩm. Cần kiểm thử:
+Some SAML setups support **Single Logout (SLO)**; some OIDC systems support various logout/notification mechanisms depending on profile and product. Test:
 
-- Ứng dụng có thực sự hỗ trợ hình thức logout đó không?
-- IdP gửi thông báo logout và SP/RP xử lý đúng không?
-- Nếu trình duyệt tắt giữa luồng logout, còn session nào chưa bị chặn?
-- Token ở API và login local có yêu cầu xử lý riêng không?
-- Hệ thống báo rõ **không hỗ trợ** hay **không xác minh được** lớp phiên nào?
+- Does the application actually support that logout form?
+- Does the IdP send logout notices and does the SP/RP handle them accurately?
+- If the browser closes mid-logout, which sessions remain unblocked?
+- Do API tokens and local logins require separate handling?
+- Does the system explicitly report which session layers are **unsupported** or **unverifiable**?
 
-**Không ghi PASS cho “global logout” chỉ vì trang IdP đã hiện màn hình đăng xuất**. Kết quả cần được kiểm tra tại từng ứng dụng thuộc phạm vi.
+**Never record PASS for "global logout" solely because the IdP page displayed a logged-out screen.** Results must be verified at each in-scope application.
 
-### 10.4. Session cookie và CSRF
+### 10.4. Session cookies and CSRF
 
-Khi ứng dụng dựa vào cookie, test cần xem:
+When apps rely on cookies, tests must verify:
 
-- Chỉ gửi cookie qua HTTPS khi được yêu cầu.
-- Script trình duyệt không đọc được session cookie nhạy cảm nếu dùng `HttpOnly`.
-- `SameSite` phù hợp với luồng SSO và nghiệp vụ; không chọn giá trị gây hỏng callback rồi bỏ bảo vệ khác.
-- Session ID không nằm trong URL, log, thông điệp hoặc referrer.
-- Các thao tác thay đổi trạng thái chống CSRF theo mô hình ứng dụng.
-- Callback login xử lý state/correlation chính xác.
+- Cookies sent only over HTTPS when required.
+- Browser scripts cannot read sensitive session cookies when using `HttpOnly`.
+- `SameSite` fits SSO and business flows; never pick settings that break callbacks and then strip other protections.
+- Session IDs never appear in URLs, logs, messages, or referrers.
+- State-changing operations resist CSRF per app model.
+- Login callbacks verify state/correlation accurately.
 
-## 11. Kiểm thử JML: Joiner, Mover và Leaver
+## 11. Testing JML: Joiner, Mover, and Leaver
 
-SSO phải được thử với **những thay đổi thực tế của danh tính** chứ không chỉ user cố định trong một ngày.
+SSO must be tested against **real identity changes**, not just static single-day users.
 
-### 11.1. Joiner — nhân viên mới
+### 11.1. Joiner — new hire
 
-Test nên gồm:
+Tests should cover:
 
-1. Nhân viên được HRIS xác nhận nhưng **chưa đến ngày hiệu lực**.
-2. Khi đến thời điểm hiệu lực, IdP có account và phương thức đăng nhập phù hợp.
-3. SP được pre-provision qua SCIM hoặc tạo JIT theo policy.
-4. Account không bị tạo trùng khi cùng event provisioning được gửi lại.
-5. Người dùng login đúng identity/tenant, được cấp **quyền cơ sở vừa đủ**.
-6. Role nhạy cảm không tự cấp chỉ dựa trên department hoặc email.
-7. Khi SCIM trễ, ứng dụng xử lý theo chính sách: chờ, từ chối hoặc enrollment có kiểm soát.
-8. Audit có thời điểm Joiner, account mapping và kết quả cấp quyền.
+1. Employee confirmed by HRIS yet **effective date not reached**.
+2. Once effective, IdP holds account and appropriate login method.
+3. SP pre-provisioned via SCIM or created via JIT per policy.
+4. Duplicate accounts are not created when the same provisioning event replays.
+5. User logs into exact identity/tenant and gets **just-enough baseline permissions**.
+6. Sensitive roles are never auto-granted solely from department or email.
+7. When SCIM lags, app behaves per policy: waits, denies, or controlled enrollment.
+8. Audit contains Joiner timestamp, account mapping, and grant outcomes.
 
-**Kỳ vọng an toàn:** trước khi thỏa điều kiện Joiner, một SAML/OIDC login hợp lệ từ một nguồn khác vẫn không được phép tự mở quyền ứng dụng nếu account không đủ điều kiện.
+**Security expectation:** before Joiner conditions are met, even a valid SAML/OIDC login from another source must not unlock app access if the account is ineligible.
 
-### 11.2. Mover — thay đổi phòng ban/role
+### 11.2. Mover — department/role change
 
-Tình huống nhân viên chuyển từ Support sang Finance:
+Scenario of an employee moving from Support to Finance:
 
-| Kiểm tra | Trước Mover | Sau Mover có hiệu lực |
+| Check | Before Mover | After effective Mover |
 |---|---|---|
-| Attribute `department` | `SUPPORT` | `FINANCE` theo nguồn chuẩn. |
-| Nhóm/role Support | Có theo nhiệm vụ cũ. | Bị thu hồi nếu không còn phù hợp. |
-| Nhóm/role Finance | Chưa có. | Chỉ cấp quyền mới được policy/phê duyệt cho phép. |
-| Direct grant ở SaaS | Có thể tồn tại. | Được đánh giá riêng, không bỏ sót. |
-| Phiên SP đã mở | Có thể mang quyền/claim cũ. | Thực thi theo session invalidation/reauthorization policy. |
-| SoD | Không có xung đột ban đầu. | Từ chối tổ hợp quyền mới và cũ gây xung đột nếu không được kiểm soát. |
-| Audit | Sự kiện Mover được ghi. | Có kết quả readback và ngoại lệ. |
+| `department` attribute | `SUPPORT` | `FINANCE` per authoritative source. |
+| Support groups/roles | Held per old duties. | Revoked if no longer justified. |
+| Finance groups/roles | Absent. | Granted only per policy/approval. |
+| Direct grants in SaaS | May exist. | Evaluated separately, never overlooked. |
+| Open SP session | May hold old permissions/claims. | Enforced per session invalidation/reauthorization policy. |
+| SoD | No initial conflict. | Denies conflicting old+new combinations unless governed. |
+| Audit | Mover event logged. | Includes readback outcomes and exceptions. |
 
-Cần test **quyền bị gỡ** bằng một thao tác **phải bị DENY**, không chỉ nhìn danh sách nhóm. Một phiên chưa hết hạn có thể vẫn giữ claim hoặc role cache cũ; phải biết hệ thống xử lý tới khi nào.
+Test **removed permissions** with an action that **must be DENIED**, not merely reading group lists. An unexpired session might still hold stale claims or role caches; know how far the system handles it.
 
-### 11.3. Leaver — ngừng truy cập đúng thời điểm
+### 11.3. Leaver — halting access on time
 
-Đây là nhóm test có mức ưu tiên cao:
+This is a high-priority test group:
 
-- Trước thời điểm Leaver được duyệt, account hoạt động theo policy.
-- Khi Leaver có hiệu lực, **đăng nhập mới** qua IdP bị chặn.
-- SCIM/connector cập nhật account, role và group của SP đúng theo policy.
-- Session SP đã mở bị thu hồi hoặc không thể tiếp tục hành động ngoài giới hạn rủi ro cho phép.
-- API access token, refresh token, local password và quyền quản trị được xử lý theo khả năng từng hệ thống.
-- Bật lại thử liên kết reset password **không kích hoạt lại account Leaver**.
-- Sự kiện Mover cũ đến sau Leaver **không khôi phục quyền**.
-- Account có thể được lưu ở trạng thái disabled theo retention; không cần xóa dữ liệu ngay để chứng minh ngăn truy cập.
-- Readback xác nhận trạng thái thực ở SP và hệ thống đích; các vùng không quan sát được phải ghi rõ.
+- Before approved Leaver time, account works per policy.
+- Once Leaver takes effect, **new logins** via IdP are blocked.
+- SCIM/connectors update SP account, roles, and groups per policy.
+- Open SP sessions are revoked or prevented from acting outside accepted risk bounds.
+- API access tokens, refresh tokens, local passwords, and admin rights are handled per each system's capability.
+- Triggering password-reset links **does not reactivate the Leaver account**.
+- Stale Mover events arriving post-Leaver **do not restore permissions**.
+- Accounts may stay disabled per retention; data deletion is not immediately required to prove access blocking.
+- Readback confirms true state at SP and target systems; unobservable areas must be explicitly recorded.
 
-Một kịch bản Leaver **không đạt** nếu IdP đã disabled nhưng SP vẫn cho thao tác nhạy cảm bằng session/credential cũ ngoài policy.
+A Leaver scenario **fails** if the IdP is disabled yet the SP still allows sensitive actions via stale sessions/credentials beyond policy.
 
-### 11.4. Nhà thầu hết hạn và tái tuyển dụng
+### 11.4. Contractor expiration and rehire
 
-- Contractor hết hợp đồng: account/role hết hạn và sponsor/owner được xử lý.
-- Hợp đồng được gia hạn hợp lệ: chính sách xác định cách duy trì/trả quyền; không tự giữ quyền quá hạn.
-- Người dùng tái tuyển dụng: xác minh identity mapping, không tự khôi phục mọi quyền từ lần làm việc trước.
-- Một job deprovision cũ chạy sau khi tái tuyển dụng: phải kiểm tra trạng thái nguồn mới nhất để không xóa nhầm.
-- Đổi manager/owner: yêu cầu phê duyệt mới không được gửi đến người không còn thẩm quyền.
+- Expired contractor: accounts/roles expire and sponsors/owners are handled.
+- Valid contract extension: policy dictates how permissions stay/return; never silently stay valid past expiry.
+- Rehired user: verify identity mapping; never auto-restore all prior-tenure permissions.
+- Old deprovision job running post-rehire: must check latest source state so it does not wrongly delete.
+- Manager/owner change: new approval requests must not route to someone no longer authorized.
 
-### 11.5. Sơ đồ kiểm chứng Leaver
+### 11.5. Leaver verification diagram
 
 ```mermaid
 sequenceDiagram
@@ -505,59 +505,59 @@ sequenceDiagram
     participant REC as Reconciliation
 
     HR->>IAM: Leaver(subjectId, effectiveAt)
-    IAM->>IDP: Chặn account / cấp token mới
+    IAM->>IDP: Block account / new token issuance
     IAM->>APP: Deprovision via SCIM / API
-    IAM->>API: Thu hồi quyền và credential liên quan
-    APP-->>IAM: Phản hồi áp dụng
-    IAM->>APP: Readback account/role/session
+    IAM->>API: Revoke related permissions and credentials
+    APP-->>IAM: Enforcement response
+    IAM->>APP: Readback account/roles/sessions
     APP-->>IAM: Observed state
-    IAM->>API: Kiểm tra quyền hiệu lực còn hay không
-    API-->>IAM: DENY theo policy
-    IAM->>REC: Ghi bằng chứng và ngoại lệ
+    IAM->>API: Test whether effective permissions remain
+    API-->>IAM: DENY per policy
+    IAM->>REC: Record evidence and exceptions
 ```
 
-Thứ tự và mức song song tùy kiến trúc. **Chặn truy cập rủi ro cao** có thể phải ưu tiên hơn bước dọn account/dữ liệu, nhưng kết quả vẫn cần được xác minh.
+Ordering and parallelism vary by architecture. **Blocking high-risk access** may take priority over data/account cleanup, yet outcomes still require verification.
 
-## 12. Kiểm thử SCIM và provisioning song song với SSO
+## 12. Testing SCIM and Provisioning Alongside SSO
 
-**SCIM (System for Cross-domain Identity Management)** giúp đồng bộ User và Group ở các sản phẩm hỗ trợ. Nó **không phải giao thức đăng nhập**, và không bảo đảm tự thu hồi session/token.
+**SCIM (System for Cross-domain Identity Management)** syncs Users and Groups in supporting products. It **is not a login protocol**, nor does it guarantee automatic session/token revocation.
 
-### 12.1. Những test cần có
+### 12.1. Required tests
 
-| ID | Hành vi provisioning | Kỳ vọng |
+| ID | Provisioning behavior | Expectation |
 |---|---|---|
-| `SCI-01` | Tạo User với account mapping đúng. | Không trùng account, đúng tenant. |
-| `SCI-02` | User được tạo trước lần SSO đầu. | SP liên kết đúng account đã provision. |
-| `SCI-03` | Cập nhật department/manager theo nguồn chuẩn. | Target nhận trường hỗ trợ, đúng giá trị. |
-| `SCI-04` | Thêm Group theo role hợp lệ. | Role/entitlement hiệu lực tương ứng, không vượt quyền. |
-| `SCI-05` | Gỡ Group sau Mover. | Quyền cũ bị gỡ, kể cả đường cấp gián tiếp được kiểm tra. |
-| `SCI-06` | Cập nhật `active=false` cho Leaver. | Trạng thái User và login theo hợp đồng target; test session riêng. |
-| `SCI-07` | DELETE User trong môi trường hợp lệ. | Kiểm trạng thái xóa và retention theo sản phẩm; không nhầm với disable. |
-| `SCI-08` | Event cập nhật gửi hai lần. | Idempotent, không tạo hai account hoặc hai membership sai. |
-| `SCI-09` | Event cũ đến sau Leaver. | Không tái kích hoạt quyền. |
-| `SCI-10` | Target API trả lỗi hoặc timeout. | Retry có kiểm soát, finding/owner, không báo hoàn tất giả. |
-| `SCI-11` | Connector thiếu quyền đọc role. | Báo UNKNOWN/coverage gap, không kết luận role đã gỡ. |
-| `SCI-12` | User bị xóa trực tiếp tại target trong khi nguồn vẫn active. | Phát hiện drift và xử lý theo desired state, không tự tạo lại trái policy. |
+| `SCI-01` | Create User with exact account mapping. | No duplicate accounts, exact tenant. |
+| `SCI-02` | User created before first SSO login. | SP links to exact pre-provisioned account. |
+| `SCI-03` | Update department/manager from authoritative source. | Target receives supported fields with exact values. |
+| `SCI-04` | Add Group per valid role. | Matching effective role/entitlement, no over-privilege. |
+| `SCI-05` | Remove Group post-Mover. | Old permissions removed, including checking indirect grant paths. |
+| `SCI-06` | Update `active=false` for Leaver. | User and login status per target contract; test sessions separately. |
+| `SCI-07` | DELETE User in valid environment. | Verify deletion vs. retention state per product; do not confuse with disable. |
+| `SCI-08` | Update event delivered twice. | Idempotent; no duplicate accounts or erroneous memberships. |
+| `SCI-09` | Stale event arrives post-Leaver. | Never reactivates permissions. |
+| `SCI-10` | Target API errors or times out. | Bounded retries, finding/owner, never false completion. |
+| `SCI-11` | Connector lacks permission to read roles. | Report `UNKNOWN`/coverage gap; never conclude roles were removed. |
+| `SCI-12` | User deleted directly at target while source active. | Detect drift and reconcile per desired state without violating policy. |
 
-### 12.2. Cần nhìn vào trạng thái thực tế
+### 12.2. Inspect actual state
 
-Ví dụ IAM gửi `active=false` và nhận HTTP thành công. Test phải hỏi:
+Suppose IAM sends `active=false` and receives HTTP success. Tests must ask:
 
-1. User ở target sau readback có trạng thái gì?
-2. User còn role trực tiếp hoặc group khác ngoài SCIM không?
-3. App còn local login hay API key riêng không?
-4. Session đang mở và token đã cấp có thể còn hiệu lực không?
-5. Nếu việc xóa/khóa bất đồng bộ, khi nào target thực sự từ chối quyền?
+1. What is the User's status at the target upon readback?
+2. Does the User retain direct roles or non-SCIM groups?
+3. Does the app retain local logins or separate API keys?
+4. Can open sessions and issued tokens stay valid?
+5. If deletion/locking is asynchronous, when does the target actually deny access?
 
-Không có API xem session không có nghĩa là phiên đã hết; báo cáo cần ghi **giới hạn kiểm chứng** và cơ chế giảm rủi ro.
+Lacking a session-inspection API does not mean sessions expired; reports must log **verification limitations** and risk mitigations.
 
-## 13. Kiểm thử authorization RBAC/ABAC sau SSO
+## 13. Testing RBAC/ABAC Authorization Post-SSO
 
-**Authentication** đúng nhưng **authorization** sai là một thất bại bảo mật độc lập.
+Right **authentication** with wrong **authorization** is an independent security failure.
 
 ### 13.1. RBAC
 
-Ví dụ role:
+Role example:
 
 ```text
 project-viewer:
@@ -572,173 +572,173 @@ project-admin:
   - projects.configure
 ```
 
-Test cần có:
+Tests must verify:
 
-- Viewer đọc được dự án hợp lệ nhưng **không sửa**.
-- Editor sửa được trong phạm vi cho phép nhưng **không quản lý quyền**.
-- Admin chỉ được quyền trong resource/tenant đã được cấp.
-- Group/role claim từ IdP được ánh xạ theo nguồn tin cậy.
-- Direct role trong ứng dụng được quản lý riêng, không bị quên sau Mover.
-- Role hết hạn hoặc quyền JIT kết thúc thì bị chặn.
+- Viewer reads valid projects yet **cannot modify**.
+- Editor modifies within permitted scope yet **cannot manage permissions**.
+- Admin holds rights only within granted resources/tenants.
+- Group/role claims from IdP map per trusted source.
+- Direct app roles are governed separately and not forgotten post-Mover.
+- Expired roles or ended JIT privileges are blocked.
 
 ### 13.2. ABAC
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ```text
-allow reports.read khi:
+allow reports.read when:
   subject.lifecycleStatus == ACTIVE
   AND subject.department == resource.ownerDepartment
   AND subject.allowedRegion contains resource.region
-  AND session.assurance đáp ứng yêu cầu
+  AND session.assurance meets requirement
 ```
 
-Kịch bản kiểm thử nên thay **một điều kiện mỗi lần**:
+Test scenarios should vary **one condition at a time**:
 
-1. Cùng role nhưng khác phòng ban: DENY.
-2. Cùng phòng ban nhưng account đã Leaver: DENY.
-3. Đúng phòng ban nhưng resource ở region không được phép: DENY.
-4. Đúng thuộc tính nhưng session không đạt assurance: DENY hoặc STEP_UP.
-5. Thiếu thuộc tính quan trọng: xử lý theo policy, thường không tự cấp quyền nhạy cảm.
-6. Đủ tất cả điều kiện và permission hợp lệ: ALLOW.
+1. Same role, different department: DENY.
+2. Same department, Leaver account: DENY.
+3. Right department, resource in disallowed region: DENY.
+4. Right attributes, session fails assurance: DENY or STEP_UP.
+5. Missing critical attribute: handle per policy, usually never auto-granting sensitive access.
+6. All conditions met and valid permission: ALLOW.
 
-### 13.3. SoD và quyền đặc biệt
+### 13.3. SoD and special privileges
 
-Một người vừa có quyền **tạo thanh toán** vừa có quyền **phê duyệt chính thanh toán đó** có thể vi phạm Separation of Duties (SoD).
+Holding both **payment creation** and **payment approval** rights on the same transaction can violate Separation of Duties (SoD).
 
-Test nên xác nhận:
+Tests should confirm:
 
-- Quyền từ phòng ban cũ + mới không âm thầm tạo tổ hợp xung đột.
-- Approval/exception có phạm vi, thời hạn và người duyệt độc lập khi chính sách cho phép.
-- Quyền PAM/PIM **eligible** và **active** được kiểm riêng.
-- Quyền admin trực tiếp trong ứng dụng không bị xem là quyền cơ sở.
-- Step-up MFA không tự thay thế phê duyệt nghiệp vụ.
+- Permissions from old + new departments do not silently form conflicting combinations.
+- Approvals/exceptions have scope, expiration, and independent approvers where policy permits.
+- PAM/PIM **eligible** and **active** roles are tested separately.
+- Direct app admin roles are not treated as baseline rights.
+- Step-up MFA does not substitute for business approvals.
 
-## 14. Kiểm thử đa tenant và Federation với đối tác
+## 14. Testing Multi-Tenancy and Partner Federation
 
-Một SaaS có thể tin IdP của nhiều tổ chức. Test cần bảo đảm **issuer của một tenant không thể đăng nhập vào account/tài nguyên tenant khác**.
+A SaaS app may trust IdPs from multiple organizations. Tests must ensure **one tenant's issuer cannot log into another tenant's accounts/resources**.
 
-### 14.1. Các trường hợp quan trọng
+### 14.1. Key cases
 
-- Tenant A và B cùng dùng email `shared@example.invalid` nhưng là **hai identity khác nhau**.
-- IdP A phát assertion/token hợp lệ, nhưng yêu cầu truy cập tenant B: DENY.
-- SP/RP dùng đúng **issuer + subject ID + tenant** để mapping.
-- Một tenant thay signing certificate/issuer và tenant khác không bị ảnh hưởng ngoài phạm vi.
-- Account linking giữa hai tổ chức yêu cầu quy trình rõ, không tự dựa vào email.
-- Contractor của đối tác hết hạn hợp đồng vẫn bị thu hồi quyền ở SP.
-- Người dùng chuyển tổ chức: không tự kế thừa permission của account cũ.
-- Error response không tiết lộ danh sách account hoặc cấu hình tenant khác.
+- Tenants A and B both use `shared@example.invalid`, yet are **two distinct identities**.
+- IdP A issues a valid assertion/token requesting access to tenant B: DENY.
+- SP/RP uses exact **issuer + subject ID + tenant** for mapping.
+- One tenant rotates signing certificate/issuer without impacting other tenants out of scope.
+- Cross-org account linking demands clear workflow, never relying on email alone.
+- Expired partner contractor still has permissions revoked at the SP.
+- User transferring organizations does not inherit old account permissions.
+- Error responses do not disclose other tenants' account lists or configs.
 
-### 14.2. Test trust configuration
+### 14.2. Testing trust configuration
 
-Một URL OIDC discovery hoặc SAML metadata được nhập vào trang quản trị **không tự tạo trust**. Kiểm tra:
+An OIDC discovery or SAML metadata URL entered on an admin page **must not automatically create trust**. Check:
 
-- Chỉ administrator có thẩm quyền cấu hình IdP mới.
-- Cấu hình issuer, key, redirect/ACS và tenant phải được xác minh.
-- SP/RP không nhận khóa ký tùy ý từ token/assertion chưa kiểm chứng.
-- Có lịch xoay khóa và thông báo chủ sở hữu.
-- Rollback cấu hình phải giữ lại **kiểm tra chữ ký và ranh giới tenant**.
+- Only authorized administrators can configure new IdPs.
+- Issuer, keys, redirect/ACS, and tenant configs must be verified.
+- SP/RP rejects arbitrary signing keys from unverified tokens/assertions.
+- Key rotation schedules and owner notifications exist.
+- Configuration rollbacks preserve **signature checks and tenant boundaries**.
 
-## 15. Kiểm thử negative, abuse và xử lý sự cố
+## 15. Negative, Abuse, and Incident Testing
 
-Ngoài happy path, một hệ thống SSO phải từ chối an toàn khi đầu vào hoặc môi trường không đúng.
+Beyond happy paths, an SSO system must fail safely on invalid inputs or environments.
 
-### 15.1. Bảng negative test tổng quát
+### 15.1. General negative test table
 
-| Nhóm | Kịch bản | Kỳ vọng |
+| Category | Scenario | Expectation |
 |---|---|---|
-| **Identity** | Account không tồn tại ở SP và JIT bị cấm. | Không tự tạo account. |
-| **Lifecycle** | Account đã terminated. | Không mở phiên/truy cập trái policy. |
-| **Mapping** | Subject mapping mơ hồ. | Từ chối hoặc đưa vào enrollment có kiểm soát. |
-| **Protocol** | Issuer/audience sai. | Từ chối. |
-| **Signature** | Chữ ký không hợp lệ. | Từ chối, không fallback bỏ xác minh. |
-| **Time** | Assertion/token hết hạn. | Từ chối ngoài clock skew được phép. |
-| **Replay** | Assertion/code đã dùng. | Từ chối. |
-| **Redirect** | Return URL/RelayState ngoài allowlist. | Không open redirect. |
-| **Cross-tenant** | Token tenant A tới B. | Từ chối. |
-| **Authorization** | User có login nhưng thiếu quyền resource. | 403/deny theo ứng dụng. |
-| **Session** | Session đã bị revoke. | Không tiếp tục truy cập. |
-| **SCIM** | Connector lỗi hoặc chậm. | Có cảnh báo/ngoại lệ, không báo success giả. |
-| **Recovery** | Password reset của Leaver. | Không hồi sinh account. |
-| **External IdP** | OP/IdP không sẵn sàng. | Không bypass authentication; xử lý lỗi phù hợp. |
+| **Identity** | Account absent at SP and JIT forbidden. | Do not auto-create account. |
+| **Lifecycle** | Terminated account. | Do not open sessions/access violating policy. |
+| **Mapping** | Ambiguous subject mapping. | Deny or route to controlled enrollment. |
+| **Protocol** | Wrong issuer/audience. | Deny. |
+| **Signature** | Invalid signature. | Deny; never fall back to skipping verification. |
+| **Time** | Expired assertion/token. | Deny beyond allowed clock skew. |
+| **Replay** | Previously spent assertion/code. | Deny. |
+| **Redirect** | Return URL/`RelayState` outside allowlist. | No open redirect. |
+| **Cross-tenant** | Tenant A token sent to B. | Deny. |
+| **Authorization** | User logged in yet lacks resource permission. | 403/deny per app. |
+| **Session** | Revoked session. | Do not continue access. |
+| **SCIM** | Connector error or lag. | Alert/exception raised; never fake success. |
+| **Recovery** | Password reset for Leaver. | Never resurrect account. |
+| **External IdP** | OP/IdP unavailable. | No auth bypass; appropriate error handling. |
 
-### 15.2. Hệ thống nên fail closed ở đâu?
+### 15.2. Where should systems fail closed?
 
-Với **điều kiện xác thực hoặc quyền nhạy cảm** chưa thể xác minh, ứng dụng không nên tự cấp quyền chỉ vì IdP đang lỗi. Ví dụ:
+When **sensitive authentication or permission conditions** cannot be verified, apps must not grant access merely because the IdP is failing. For example:
 
-- Không biết chữ ký có hợp lệ → **không tạo session mới**.
-- Không xác định được tenant của subject → **không ghép account tùy tiện**.
-- Không đọc được thuộc tính quyết định quyền quản trị → **không tự cấp quyền admin**.
-- Xác thực đã hợp lệ nhưng không đủ quyền dữ liệu → **DENY** cho thao tác đó.
+- Cannot verify signature validity → **create no new session**.
+- Cannot determine subject's tenant → **never link accounts arbitrarily**.
+- Cannot read attributes governing admin rights → **never auto-grant admin**.
+- Authentication valid yet insufficient data permission → **DENY** that action.
 
-Tuy nhiên fail closed không có nghĩa phải phá hủy toàn bộ các phiên hợp lệ đang hoạt động mỗi khi IdP tạm mất kết nối. **Chính sách thời hạn session, khả năng kiểm tra trạng thái và thời gian chấp nhận rủi ro** cần được thiết kế từ trước và kiểm thử tương ứng.
+However, failing closed does not mean destroying all valid active sessions whenever the IdP briefly drops connectivity. **Session lifetime policies, status-checking capability, and risk-acceptance windows** must be pre-designed and tested accordingly.
 
-### 15.3. Kiểm thử IdP outage
+### 15.3. Testing IdP outage
 
-Trường hợp IdP tạm không khả dụng:
+When the IdP is temporarily unavailable:
 
-1. Người dùng chưa đăng nhập: thử đăng nhập và xác nhận không có bypass.
-2. Người dùng đang có phiên SP: kiểm tra hành vi theo session policy công bố.
-3. Ứng dụng có cache key/JWKS: kiểm tra giới hạn và xử lý khi không tải được metadata mới.
-4. Chuyển sang IdP dự phòng nếu thiết kế hỗ trợ: kiểm trust và mapping, không cho fallback không được ủy quyền.
-5. Khôi phục dịch vụ: các request đang chờ/luồng login phải được xử lý an toàn, không replay sai.
-6. Logging và alert: phát hiện suy giảm và giúp vận hành điều tra.
+1. Unauthenticated users: attempt login and confirm no bypass exists.
+2. Users with active SP sessions: verify behavior matches published session policy.
+3. Apps caching keys/JWKS: check cache limits and behavior when fresh metadata fails to load.
+4. Failover to backup IdP if designed: verify trust and mapping; disallow unauthorized fallbacks.
+5. Service recovery: pending requests/login flows must be handled safely without erroneous replay.
+6. Logging and alerts: detect degradation and aid operational investigation.
 
-### 15.4. Kiểm thử hiệu năng và độ ổn định
+### 15.4. Performance and stability testing
 
-- Nhiều người dùng bắt đầu đăng nhập cùng thời điểm.
-- Nhiều tab của cùng một browser và nhiều session khác nhau.
-- Request cache của SAML và bộ nhớ state/nonce của OIDC khi scale nhiều instance.
-- Độ trễ qua IdP, mạng, callback và token endpoint.
-- Sự cố nhất thời ở SCIM/IGA và cách ảnh hưởng tới login.
-- Key rotation đồng thời với lưu lượng login bình thường.
-- Logout/revocation hàng loạt theo sự kiện Leaver hoặc sự cố bảo mật.
+- Concurrent logins from many users.
+- Multiple tabs in one browser and multiple distinct sessions.
+- SAML request caches and OIDC state/nonce stores under multi-instance scaling.
+- Latency across IdP, network, callbacks, and token endpoints.
+- Transient SCIM/IGA failures and login impact.
+- Key rotation concurrent with normal login traffic.
+- Bulk logout/revocation triggered by Leaver events or security incidents.
 
-Không dùng test chịu tải gây từ chối dịch vụ lên IdP production nếu chưa có phạm vi và phê duyệt cụ thể.
+Never run denial-of-service load tests against production IdPs without explicit scope and approval.
 
-## 16. Tự động hóa kiểm thử theo nhiều lớp
+## 16. Multi-Layer Test Automation
 
-Không phải test nào cũng nên dùng trình duyệt E2E. Nên chia lớp để chạy nhanh và tìm lỗi chính xác.
+Not every test belongs in browser E2E. Split layers for speed and precise fault isolation.
 
-| Lớp | Phù hợp kiểm gì? | Công cụ/phương pháp tổng quát |
+| Layer | Best suited to verify | General tools/methods |
 |---|---|---|
-| **Unit test** | Validation rules, mapping, authorization policy, expiry/time logic. | Test runner của ứng dụng với fixture, clock giả. |
-| **Component/integration** | Thư viện SAML/OIDC, token validation, session store, SCIM connector. | Mock issuer/SP hoặc test IdP được kiểm soát. |
-| **Contract test** | Metadata, claims, NameID/sub mapping, schema User/Group, role mapping. | Fixture phiên bản hóa và API test. |
-| **Browser E2E** | Redirect, cookie, callback, MFA, deep link, logout và user experience. | Trình duyệt automation với tài khoản sandbox. |
-| **Security negative** | Issuer/audience/signature/replay/correlation/tenant failures. | Fixture đặc thù trong môi trường được phép, không dùng token thật. |
-| **Lifecycle E2E** | Joiner/Mover/Leaver + provisioning + readback quyền. | Orchestrated events và target sandbox. |
-| **Resilience/operations** | IdP outage, key rollover, lỗi connector, độ trễ. | Fault injection có kiểm soát, monitoring. |
-| **Manual exploratory** | Hiển thị lỗi, accessibility, tương tác MFA phức tạp. | Kịch bản có phê duyệt và bằng chứng phù hợp. |
+| **Unit tests** | Validation rules, mapping, authorization policies, expiry/time logic. | App test runner with fixtures and mocked clocks. |
+| **Component/integration** | SAML/OIDC libraries, token validation, session store, SCIM connector. | Mock issuer/SP or controlled test IdP. |
+| **Contract tests** | Metadata, claims, NameID/`sub` mapping, User/Group schemas, role mapping. | Versioned fixtures and API tests. |
+| **Browser E2E** | Redirects, cookies, callbacks, MFA, deep links, logout, and UX. | Browser automation with sandbox accounts. |
+| **Security negative** | Issuer/audience/signature/replay/correlation/tenant failures. | Specialized fixtures in authorized environments, no real tokens. |
+| **Lifecycle E2E** | Joiner/Mover/Leaver + provisioning + permission readback. | Orchestrated events and target sandboxes. |
+| **Resilience/operations** | IdP outage, key rollover, connector failures, latency. | Controlled fault injection, monitoring. |
+| **Manual exploratory** | Error presentation, accessibility, complex MFA interactions. | Approved scripts and appropriate evidence. |
 
-### 16.1. Vì sao test bằng browser vẫn cần?
+### 16.1. Why browser tests are still needed
 
-Unit test xác minh audience đúng không chứng minh **cookie SameSite**, redirect chain hoặc MFA form hoạt động với trình duyệt thực. Browser E2E phát hiện những vấn đề như:
+Unit tests verifying right audience do not prove **SameSite cookies**, redirect chains, or MFA forms work in real browsers. Browser E2E catches issues like:
 
-- Callback bị chặn do cookie cấu hình sai.
-- Redirect loop trên nhiều miền.
-- Deep link không quay lại đúng tài nguyên.
-- Session bị trộn khi mở nhiều tab.
-- Trang lỗi hiển thị thông tin nhạy cảm.
-- Logout không chấm dứt session ở ứng dụng.
+- Callbacks blocked by misconfigured cookies.
+- Redirect loops across domains.
+- Deep links failing to return to the right resource.
+- Sessions crossing across multiple open tabs.
+- Error pages exposing sensitive details.
+- Logout failing to end app sessions.
 
-### 16.2. Vì sao không chỉ chạy browser E2E?
+### 16.2. Why not rely solely on browser E2E?
 
-Browser test thường khó tạo chính xác **assertion có issuer sai, token có chữ ký không hợp lệ hoặc timestamp hết hạn** một cách ổn định. Các negative test cấp giao thức nên dùng test harness/fixture dành cho thư viện xác minh trong môi trường được phép. Điều này cũng giảm khả năng làm rò rỉ token thật và làm kết quả E2E phụ thuộc quá nhiều vào nhà cung cấp IdP.
+Browser tests struggle to reliably craft **assertions with wrong issuers, invalid token signatures, or expired timestamps**. Protocol-level negative tests should use test harnesses/fixtures targeting verification libraries in authorized environments. This also reduces real-token exposure and prevents E2E results from over-depending on IdP vendor quirks.
 
-## 17. Bộ dữ liệu kiểm thử và file test case minh họa
+## 17. Sample Test Data and Illustrative Test Case Files
 
-### 17.1. Mẫu test case dạng YAML
+### 17.1. Sample YAML test case
 
 ```yaml
 testId: SSO-SAML-EXPIRED-001
-title: "SP phải từ chối assertion đã hết hạn"
+title: "SP must reject expired assertion"
 protocol: SAML2
 environment: staging
 systemUnderTest: project-portal-sp
 preconditions:
-  - "Trusted IdP và ACS đã cấu hình"
-  - "Tài khoản thử nghiệm tồn tại, trạng thái ACTIVE"
+  - "Trusted IdP and ACS configured"
+  - "Test account exists, status ACTIVE"
 inputFixture:
   type: "signed-saml-response-with-expired-conditions"
 action:
@@ -755,9 +755,9 @@ cleanup:
   - "clear-test-session-and-fixture"
 ```
 
-Đây là **schema tự minh họa**, không phải cú pháp bắt buộc của một framework. Fixture phải được tạo ở môi trường được phép, không sao chép chứng thực production để sửa thủ công.
+This is a **self-illustrative schema**, not mandatory syntax for any framework. Fixtures must be generated in authorized environments, never copying production credentials to edit manually.
 
-### 17.2. Mẫu dữ liệu expected vs observed cho Mover
+### 17.2. Sample expected vs. observed data for Mover
 
 ```json
 {
@@ -779,274 +779,274 @@ cleanup:
 }
 ```
 
-Mẫu chỉ có ý nghĩa khi hai hành động đã được thử ở **đúng tài nguyên/tenant**, bằng account được phép và với session/token phản ánh chính sách đang kiểm tra. Đọc được trường `department=FINANCE` đơn thuần **không đủ** để kết luận quyền Support đã bị gỡ.
+The sample is meaningful only when both actions were tested against the **exact resource/tenant**, using an authorized account and a session/token reflecting the policy under test. Reading `department=FINANCE` alone **is insufficient** to conclude Support permissions were removed.
 
-### 17.3. Mẫu ma trận coverage
+### 17.3. Sample coverage matrix
 
-| Nhóm | Test ID tiêu biểu | Kết quả cần đạt |
+| Group | Representative Test IDs | Required outcome |
 |---|---|---|
-| SAML positive | `SAM-01` | Login chính xác. |
-| SAML trust negative | `SAM-02..14` | Từ chối đầu vào sai. |
-| OIDC positive | `OID-01` | Code/PKCE và token hợp lệ. |
-| OIDC negative | `OID-02..16` | Từ chối lỗi correlation/trust/token. |
-| Session | `SES-01..12` | TTL, logout, revoke theo policy. |
-| SCIM | `SCI-01..12` | Provisioning + readback đúng. |
-| JML | Joiner/Mover/Leaver | Không dư quyền, không thiếu quyền hợp lệ. |
-| Authorization | RBAC/ABAC/SoD | ALLOW/DENY theo policy. |
-| Multi-tenant | Issuer/subject/tenant confusion | Không cross-tenant. |
-| Operations | Outage, rollover, latency | Không bypass, khôi phục có kiểm soát. |
+| SAML positive | `SAM-01` | Accurate login. |
+| SAML trust negative | `SAM-02..14` | Reject invalid inputs. |
+| OIDC positive | `OID-01` | Valid Code/PKCE and tokens. |
+| OIDC negative | `OID-02..16` | Reject correlation/trust/token errors. |
+| Session | `SES-01..12` | TTL, logout, revocation per policy. |
+| SCIM | `SCI-01..12` | Accurate provisioning + readback. |
+| JML | Joiner/Mover/Leaver | No excess privileges, no missing valid access. |
+| Authorization | RBAC/ABAC/SoD | ALLOW/DENY per policy. |
+| Multi-tenant | Issuer/subject/tenant confusion | No cross-tenant leaks. |
+| Operations | Outage, rollover, latency | No bypass, controlled recovery. |
 
-Một số bài test có thể không áp dụng với sản phẩm cụ thể; cần đánh dấu **NOT_APPLICABLE với lý do**, không xóa khỏi kế hoạch mà không giải thích.
+Some tests may not apply to a specific product; mark them **`NOT_APPLICABLE` with justification** rather than silently deleting them from the plan.
 
-## 18. Đo chất lượng SSO và thu thập bằng chứng
+## 18. Measuring SSO Quality and Collecting Evidence
 
-### 18.1. Một kết quả đăng nhập nên có log gì?
+### 18.1. What should a login outcome log contain?
 
-SP/RP có thể ghi:
+The SP/RP can record:
 
-- `eventId`, `testRunId` hoặc correlation ID theo nhu cầu.
-- Thời điểm bắt đầu/kết thúc của từng pha.
-- SP Entity ID/RP client ID và issuer đã xác minh.
-- Tenant và account/subject ID đã ánh xạ an toàn.
-- Loại luồng (SAML SP-/IdP-initiated, OIDC Authorization Code).
-- Kết quả xác minh: PASS hoặc reason category (signature, issuer, audience, expiry, correlation...).
-- Mức xác thực/step-up được chấp nhận nếu chính sách sử dụng.
-- Session được tạo/bị từ chối/bị vô hiệu hóa.
-- Quyết định authorization theo loại quyền và resource scope.
-- Kết quả deprovision/readback cho lifecycle test.
+- `eventId`, `testRunId`, or correlation ID as needed.
+- Start/end timestamps of each phase.
+- SP Entity ID/RP client ID and verified issuer.
+- Safely mapped tenant and account/subject ID.
+- Flow type (SAML SP-/IdP-initiated, OIDC Authorization Code).
+- Verification outcome: `PASS` or reason category (signature, issuer, audience, expiry, correlation...).
+- Accepted authentication/step-up level if used by policy.
+- Session created/rejected/invalidated.
+- Authorization decision by permission type and resource scope.
+- Deprovisioning/readback outcomes for lifecycle tests.
 
-**Không log raw assertion, ID Token, access token, password, refresh token, recovery code, cookie hoặc private key.** Dữ liệu identity và security policy cũng cần được phân quyền và giữ theo retention.
+**Never log raw assertions, ID Tokens, access tokens, passwords, refresh tokens, recovery codes, cookies, or private keys.** Identity and security-policy data also need access controls and retention bounds.
 
-### 18.2. Báo cáo test chạy một lần
+### 18.2. Single test-run report
 
-Một báo cáo chất lượng nên có:
+A quality report should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `runId` | Liên kết toàn bộ test và bằng chứng. |
-| `environment/configVersion` | Biết đang kiểm cấu hình nào. |
-| `issuer/tenant/application` | Xác định ranh giới trust trong phạm vi. |
-| `protocol/profile` | SAML SP, OIDC RP và các tính năng bật. |
-| `testCaseId` | Đối chiếu với ma trận coverage. |
-| `expectedResult` | Kết quả theo policy. |
-| `observedResult` | Kết quả quan sát được. |
-| `evidenceRef` | Đường dẫn an toàn đến log/snapshot đã che bí mật. |
-| `result` | PASS/FAIL/BLOCKED/INCONCLUSIVE/NOT_RUN. |
-| `owner/severity` | Người chịu trách nhiệm lỗi và độ ưu tiên. |
-| `retestStatus` | Đã sửa/kiểm lại và có tái diễn không. |
+| `runId` | Links all tests and evidence. |
+| `environment/configVersion` | Identifies which config was tested. |
+| `issuer/tenant/application` | Defines trust boundaries in scope. |
+| `protocol/profile` | SAML SP, OIDC RP, and enabled features. |
+| `testCaseId` | Cross-references coverage matrix. |
+| `expectedResult` | Policy-mandated outcome. |
+| `observedResult` | Observed outcome. |
+| `evidenceRef` | Secure path to redacted logs/snapshots. |
+| `result` | `PASS`/`FAIL`/`BLOCKED`/`INCONCLUSIVE`/`NOT_RUN`. |
+| `owner/severity` | Bug owner and priority. |
+| `retestStatus` | Fixed/retested and non-regression status. |
 
-### 18.3. KPI/SLO cần hiểu đúng
+### 18.3. KPIs/SLOs to interpret accurately
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **SSO login success rate** | Tỷ lệ login hợp lệ thành công, không tính âm tính được mong đợi là lỗi dịch vụ. |
-| **P95 login completion latency** | Độ trễ từ bắt đầu luồng đến có phiên hợp lệ, theo phạm vi đo. |
-| **Signature/issuer/audience rejection rate** | Phát hiện lỗi trust hoặc yêu cầu không hợp lệ; cần phân tích nguồn. |
-| **Session revocation latency** | Thời gian từ sự kiện yêu cầu chặn đến khi phiên không còn cho phép thao tác. |
-| **Leaver access-block latency** | Thời gian từ mốc Leaver đến khi quyền bị chặn tại SP/API theo policy. |
-| **Mover entitlement drift** | Số quyền cũ chưa thu hồi sau Mover. |
-| **JIT/SCIM correlation failures** | Số account chưa ánh xạ hoặc tạo trùng. |
-| **Coverage of negative tests** | Tỷ lệ kiểm thử các điều kiện từ chối quan trọng. |
-| **Key rollover reliability** | Mức ổn định khi metadata/certificate/JWKS thay đổi. |
-| **Unverified target coverage** | Số ứng dụng/phiên/quyền chưa có bằng chứng đủ. |
+| **SSO login success rate** | Rate of valid logins succeeding; excludes expected negative denials as service failures. |
+| **P95 login completion latency** | Latency from flow start to valid session within measurement scope. |
+| **Signature/issuer/audience rejection rate** | Detects trust errors or invalid requests; requires source analysis. |
+| **Session revocation latency** | Time from block request until session no longer permits actions. |
+| **Leaver access-block latency** | Time from Leaver milestone until access is blocked at SP/API per policy. |
+| **Mover entitlement drift** | Count of old permissions unrevoked post-Mover. |
+| **JIT/SCIM correlation failures** | Count of unmapped or duplicate accounts. |
+| **Coverage of negative tests** | Percentage of critical denial conditions tested. |
+| **Key rollover reliability** | Stability across metadata/certificate/JWKS changes. |
+| **Unverified target coverage** | Apps/sessions/permissions lacking sufficient evidence. |
 
-**Không gộp tất cả vào chỉ số “SSO hoạt động 99%”.** Một hệ thống đạt tỷ lệ login rất cao vẫn có thể thất bại ở Leaver, audience validation hoặc cross-tenant isolation.
+**Never lump everything into "SSO works 99%".** A system with high login rates can still fail on Leaver, audience validation, or cross-tenant isolation.
 
-## 19. Xử lý sự cố thường gặp sau kiểm thử
+## 19. Post-Test Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| Redirect loop sau login | Cookie/session không lưu, sai redirect/ACS, state mất. | Trace đã che dữ liệu, kiểm host/proxy/cookie/state. |
-| SAML signature error | Key/metadata không khớp, rollover chưa cập nhật. | Kiểm trust và đúng phần tử được ký, không bỏ validation. |
-| SAML audience mismatch | Entity ID cấu hình giữa SP/IdP sai. | Đối chiếu metadata và audience thực tế. |
-| Unknown `InResponseTo` | Request cache mất, response cũ hoặc IdP-initiated chưa bật. | Kiểm request ID, TTL, cluster session và flow. |
-| OIDC invalid state | Callback không khớp phiên bắt đầu. | Kiểm lưu state và cấu hình cookie. |
-| OIDC invalid nonce | Nonce không khớp ID Token/flow. | Kiểm correlation và client/OP config. |
-| OIDC invalid issuer | Discovery/config nhầm môi trường hoặc tenant. | Kiểm issuer chính xác và JWKS đáng tin. |
-| Login được nhưng ứng dụng báo thiếu account | SCIM chưa provision hoặc mapping sai. | Kiểm issuer + subject + tenant + target ID. |
-| Login được nhưng thiếu quyền | Role mapping/ABAC hoặc approval chưa hoàn tất. | So desired vs actual, kiểm quyền theo target. |
-| Mover vẫn dùng quyền cũ | Direct grant hoặc session/claim cache. | Đối soát quyền thực tế, invalidation. |
-| Leaver vẫn truy cập | SP session, local login, token hoặc grant chưa thu hồi. | Chặn theo policy tại target và đọc lại. |
-| Đăng nhập hàng loạt lỗi sau rotate cert | SP/RP chưa nhận key mới hoặc tin key sai. | Kiểm rollover, version/config và log trust. |
-| SCIM tạo lại account đã xóa | Nguồn provisioning vẫn xem user active. | Kiểm trạng thái nguồn, mapping và lịch deprovision. |
+| Redirect loop post-login | Cookie/session unsaved, wrong redirect/ACS, lost state. | Redacted trace; check host/proxy/cookies/state. |
+| SAML signature error | Key/metadata mismatch, un-updated rollover. | Check trust and exact signed element; never skip validation. |
+| SAML audience mismatch | Mismatched Entity ID between SP/IdP. | Compare metadata and actual audience. |
+| Unknown `InResponseTo` | Lost request cache, stale response, or IdP-initiated disabled. | Check request ID, TTL, cluster sessions, and flow. |
+| OIDC invalid state | Callback mismatches initiating session. | Check state storage and cookie configuration. |
+| OIDC invalid nonce | Nonce mismatches ID Token/flow. | Check correlation and client/OP config. |
+| OIDC invalid issuer | Discovery/config picked wrong env or tenant. | Verify exact issuer and trusted JWKS. |
+| Login succeeds yet app reports missing account | SCIM unprovisioned or wrong mapping. | Check issuer + subject + tenant + target ID. |
+| Login succeeds yet lacks permissions | Role mapping/ABAC or approval incomplete. | Compare desired vs. actual; check target permissions. |
+| Mover keeps old permissions | Direct grant or session/claim cache. | Reconcile actual permissions, invalidation. |
+| Leaver retains access | SP session, local login, token, or grant unrevoked. | Block per target policy and read back. |
+| Mass login errors post cert rotation | SP/RP lacks new key or trusts wrong key. | Check rollover, config version, and trust logs. |
+| SCIM recreates deleted account | Provisioning source still treats user active. | Check source state, mapping, and deprovision schedule. |
 
-**Không sửa bằng cách tắt chữ ký, bỏ kiểm audience, chấp nhận mọi issuer hoặc cấp role admin mặc định.** Phải khắc phục cấu hình và policy tại nguyên nhân.
+**Never fix by turning off signatures, skipping audience checks, accepting all issuers, or granting default admin roles.** Remediate config and policy at the root cause.
 
-## 20. Rủi ro kiểm thử và quản trị thay đổi
+## 20. Testing Risks and Change Governance
 
-### 20.1. Tránh biến test thành sự cố
+### 20.1. Avoid turning tests into incidents
 
-Một test liên quan Leaver, logout hay quyền đặc biệt có thể ảnh hưởng người dùng thật nếu chạy sai môi trường. Cần:
+Tests involving Leaver, logout, or special privileges can impact real users if run in the wrong environment. Always:
 
-- Phê duyệt phạm vi, account test, tenant và tác vụ được phép.
-- Có người chịu trách nhiệm khôi phục fixture.
-- Sao lưu cấu hình hợp lệ khi chuẩn bị test thay metadata/key.
-- Không phá bỏ mối quan hệ trust production để tạo negative test.
-- Không gửi assertion/token thật cho công cụ phân tích trực tuyến không được ủy quyền.
-- Có mốc dừng và escalation khi test gây lỗi bất thường.
-- Thực hiện cleanup role, account, credential, session và log test theo chính sách.
+- Approve scope, test accounts, tenants, and permitted actions.
+- Assign an owner for fixture recovery.
+- Back up valid configs before testing metadata/key changes.
+- Never break production trust relationships to stage negative tests.
+- Never paste real assertions/tokens into unauthorized online analyzers.
+- Define stop criteria and escalation if tests cause unexpected failures.
+- Clean up test roles, accounts, credentials, sessions, and logs per policy.
 
-### 20.2. Những thay đổi phải được kiểm lại trước phát hành
+### 20.2. Changes requiring retesting before release
 
-- Thay IdP, issuer, metadata hoặc signing certificate.
-- Thay SP Entity ID, ACS URL hoặc OIDC callback/redirect URI.
-- Thay client authentication, PKCE/state/nonce handling.
-- Thay account linking logic, JIT provisioning hoặc SCIM mapping.
-- Thay role/group claim mapping, RBAC/ABAC policy.
-- Thay thời hạn cookie, logout, session cache, token revocation.
-- Thay luồng Joiner/Mover/Leaver hoặc cách xác định account status.
-- Thay cấu hình multi-tenant hoặc tích hợp IdP đối tác.
+- Changing IdP, issuer, metadata, or signing certificates.
+- Changing SP Entity ID, ACS URL, or OIDC callback/redirect URI.
+- Changing client authentication, PKCE/state/nonce handling.
+- Changing account-linking logic, JIT provisioning, or SCIM mapping.
+- Changing role/group claim mapping or RBAC/ABAC policies.
+- Changing cookie lifetimes, logout, session caches, token revocation.
+- Changing Joiner/Mover/Leaver flows or how account status is determined.
+- Changing multi-tenant configs or partner IdP integrations.
 
-Một thay đổi nhỏ như đổi domain có thể ảnh hưởng cả **cookie, issuer, audience, redirect và account linking**; cần chạy test theo ranh giới bị ảnh hưởng thay vì chỉ kiểm trang chủ.
+A small domain change can affect **cookies, issuer, audience, redirects, and account linking** simultaneously; test across affected boundaries rather than merely checking the homepage.
 
-## 21. Ví dụ triển khai kế hoạch UAT cho ứng dụng báo cáo
+## 21. Example UAT Plan for a Reporting Application
 
-Giả sử tổ chức tích hợp ứng dụng báo cáo với IdP doanh nghiệp. Ứng dụng dùng **OIDC Authorization Code + PKCE** và account được pre-provision qua **SCIM**.
+Suppose an organization integrates a reporting app with its corporate IdP. The app uses **OIDC Authorization Code + PKCE** and pre-provisions accounts via **SCIM**.
 
-### 21.1. Tiêu chí đầu vào
+### 21.1. Entry criteria
 
-- Có một tenant staging và OP issuer chính xác.
-- Đã đăng ký client ID, redirect URI, scopes và phương thức client authentication phù hợp.
-- Người dùng test ACTIVE, MOVER, LEAVER, ADMIN đã được xác minh.
-- SCIM connector có quyền tạo/cập nhật/đọc User/Group trong sandbox.
-- Chính sách RBAC/ABAC và mapping role đã được phê duyệt.
-- Có cách readback session/role của ứng dụng hoặc giới hạn khả năng quan sát đã được ghi rõ.
-- Đội test có quyền xem audit đã redacted.
+- Staging tenant and accurate OP issuer available.
+- Client ID, redirect URI, scopes, and proper client authentication registered.
+- Test users `ACTIVE`, `MOVER`, `LEAVER`, `ADMIN` verified.
+- SCIM connector authorized to create/update/read Users/Groups in sandbox.
+- RBAC/ABAC policies and role mappings approved.
+- Ability to read back app sessions/roles or documented observability limits.
+- Test team authorized to inspect redacted audits.
 
-### 21.2. Kịch bản UAT theo thứ tự hợp lý
+### 21.2. UAT scenarios in logical sequence
 
-**Vòng 1 — Giao thức và đăng nhập**
+**Round 1 — Protocol and login**
 
-1. Login OIDC hợp lệ tạo đúng session.
-2. State/PKCE/nonce và ID Token được kiểm theo cấu hình.
-3. Issuer/audience sai hoặc token hết hạn bị từ chối.
-4. Deep link, cookie, nhiều tab và logout hoạt động đúng.
+1. Valid OIDC login creates proper session.
+2. State/PKCE/nonce and ID Token verified per config.
+3. Wrong issuer/audience or expired token rejected.
+4. Deep links, cookies, multi-tab, and logout work properly.
 
-**Vòng 2 — Mapping và quyền**
+**Round 2 — Mapping and permissions**
 
-5. Account SCIM đã provision ánh xạ đúng `(iss, sub)`.
-6. User không thuộc tenant bị từ chối.
-7. Role reader đọc được nhưng không sửa hoặc cấp quyền.
-8. Admin cần step-up/approval phù hợp.
-9. Thuộc tính thiếu hoặc quá cũ không dẫn tới quyền rộng hơn policy.
+5. SCIM-provisioned account maps exact `(iss, sub)`.
+6. Out-of-tenant user denied.
+7. Reader role can read yet cannot edit or grant permissions.
+8. Admin requires appropriate step-up/approval.
+9. Missing or stale attributes never yield broader privileges than policy.
 
-**Vòng 3 — JML**
+**Round 3 — JML**
 
-10. Joiner chỉ vào được sau thời điểm hiệu lực.
-11. Mover gỡ quyền phòng ban cũ, cấp quyền mới và xử lý session cũ.
-12. Leaver không tạo login mới, không còn quyền API/role/session ngoài policy.
-13. SCIM lỗi được ghi finding, không báo deprovision hoàn tất giả.
-14. Rehire hoặc event đến sai thứ tự không khôi phục quyền sai.
+10. Joiner enters only after effective time.
+11. Mover removes old department rights, grants new ones, handles old sessions.
+12. Leaver cannot create new logins and retains no API/role/session access outside policy.
+13. SCIM failures log findings instead of falsely marking deprovisioning done.
+14. Rehire or out-of-order events never restore wrong permissions.
 
-**Vòng 4 — Vận hành**
+**Round 4 — Operations**
 
-15. Key/JWKS rollover trong sandbox.
-16. OP outage được xử lý an toàn.
-17. Audit và alert có đủ bằng chứng.
-18. Cleanup các tài khoản và quyền test.
+15. Key/JWKS rollover in sandbox.
+16. OP outage handled safely.
+17. Audits and alerts hold sufficient evidence.
+18. Cleanup of test accounts and permissions.
 
-### 21.3. Tiêu chí hoàn tất UAT
+### 21.3. UAT exit criteria
 
-Một bộ tiêu chí thực tế có thể là:
+A practical set of criteria:
 
-- Không còn **FAIL chưa xử lý** ở nhóm trust validation, cross-tenant isolation hoặc Leaver privileged access.
-- Mọi kịch bản dương tính quan trọng PASS, kịch bản âm tính từ chối theo policy.
-- Kịch bản Mover/Leaver có **bằng chứng actual state** tại ứng dụng/API, không chỉ ở IdP.
-- Các test BLOCKED/INCONCLUSIVE được ghi với mức ảnh hưởng, owner và quyết định xử lý rủi ro.
-- Có kế hoạch rollback cấu hình, vận hành key rollover và cảnh báo.
-- Không còn account/quyền/credential test ngoài phạm vi hợp lệ sau cleanup.
+- Zero **unresolved FAILs** in trust validation, cross-tenant isolation, or Leaver privileged access.
+- All critical positive scenarios PASS; negative scenarios reject per policy.
+- Mover/Leaver scenarios carry **actual state evidence** at app/API, not just IdP.
+- `BLOCKED`/`INCONCLUSIVE` tests logged with impact, owner, and risk-treatment decision.
+- Config rollback, key-rollover runbook, and alerting in place.
+- No out-of-scope test accounts/permissions/credentials remain post-cleanup.
 
-Các điều kiện đó là **đề xuất cho ví dụ**, không phải một tiêu chuẩn cố định; tổ chức phải đặt tiêu chí release phù hợp mức độ nhạy cảm của hệ thống.
+These criteria are **illustrative proposals**, not a fixed standard; organizations must set release criteria matching system sensitivity.
 
-## 22. Bài tập tình huống
+## 22. Case Exercises
 
-### Tình huống A — “Login được” nhưng sai người dùng
+### Case A — "Login works" yet wrong user
 
-Ứng dụng liên kết account theo email. Một người đã rời công ty, email cũ được cấp cho người mới. Người mới đăng nhập qua IdP hợp lệ và được ghép vào account SaaS của người cũ.
+An app links accounts by email. Someone leaves the company, and their old email is reissued to a new hire. The new hire logs in cleanly via the IdP and gets mapped into the former employee's SaaS account.
 
-**Câu hỏi:** Kết quả kiểm thử SSO có được coi là PASS không?
+**Question:** Can the SSO test outcome be marked PASS?
 
-**Gợi ý:** không. Authentication từ IdP có thể đúng nhưng **account linking sai**. Cần ràng buộc issuer, subject ID ổn định và tenant; đồng thời kiểm tra quy trình xử lý email tái sử dụng.
+**Hint:** No. IdP authentication may be right, yet **account linking is broken**. Bind by issuer, durable subject ID, and tenant; also review recycled-email handling.
 
-### Tình huống B — Khóa IdP nhưng session SP còn
+### Case B — IdP locked yet SP session persists
 
-Nhân viên đã Leaver. Login SSO mới thất bại đúng như kỳ vọng, nhưng tab SaaS đã mở từ trước vẫn sửa được dữ liệu.
+An employee reached Leaver. New SSO logins fail as expected, yet an already-open SaaS tab can still edit data.
 
-**Câu hỏi:** Nhóm test nào bị bỏ sót và cần bằng chứng gì?
+**Question:** Which test group was missed, and what evidence is needed?
 
-**Gợi ý:** session lifecycle và authorization sau Leaver. Kiểm thử tại SP/API đối với session/token cũ, xác minh revocation hoặc thời hạn/ngưỡng rủi ro được chấp nhận theo policy.
+**Hint:** Post-Leaver session lifecycle and authorization. Test old sessions/tokens at SP/API, verify revocation or policy-accepted lifetime/risk limits.
 
-### Tình huống C — Assertion hợp lệ của ứng dụng khác
+### Case C — Valid assertion for another app
 
-Một SAML Response có chữ ký hợp lệ, issuer tin cậy, nhưng `AudienceRestriction` trỏ tới SP khác. Ứng dụng vẫn tạo session.
+A SAML Response has a valid signature and trusted issuer, yet `AudienceRestriction` points to another SP. The app still creates a session.
 
-**Câu hỏi:** Vì sao chữ ký đúng chưa đủ?
+**Question:** Why is a valid signature insufficient?
 
-**Gợi ý:** chữ ký xác nhận nguồn và tính toàn vẹn trong phạm vi được ký, nhưng thông điệp **không dành cho SP hiện tại**. Phải kiểm audience, recipient/destination và điều kiện liên quan.
+**Hint:** A signature proves origin and integrity of the signed scope, yet the message **is not intended for the current SP**. Verify audience, recipient/destination, and related conditions.
 
-### Tình huống D — Mover và quyền trực tiếp
+### Case D — Mover and direct permissions
 
-Nhân viên chuyển từ Support sang Finance. SCIM gỡ nhóm Support, nhưng trong ứng dụng còn direct role `support.export`. Test chỉ đọc membership SCIM nên báo hoàn tất.
+An employee transfers from Support to Finance. SCIM removes the Support group, yet a direct role `support.export` remains in the app. Tests read only SCIM membership and reported completion.
 
-**Câu hỏi:** Cần điều chỉnh kỳ vọng và kiểm chứng ra sao?
+**Question:** How should expectations and verification change?
 
-**Gợi ý:** so desired vs actual **effective permissions** ở ứng dụng, thử hành động export phải bị từ chối và ghi finding nếu role còn hiệu lực.
+**Hint:** Compare desired vs. actual **effective permissions** in the app, test that the export action is denied, and log a finding if the role remains active.
 
-### Tình huống E — Hai tenant cùng email
+### Case E — Two tenants sharing an email
 
-IdP A và IdP B cùng có người dùng `analyst@example.invalid`. Ứng dụng chỉ dùng email để chọn account nên user của B thấy dữ liệu A.
+IdP A and IdP B both contain `analyst@example.invalid`. The app picks accounts solely by email, letting B's user see A's data.
 
-**Câu hỏi:** Test nào phát hiện được và sửa ở đâu?
+**Question:** Which test catches this, and where to fix?
 
-**Gợi ý:** multi-tenant isolation và account mapping; sửa khóa liên kết theo issuer + subject + tenant, kiểm authorization boundary tại mọi request.
+**Hint:** Multi-tenant isolation and account mapping; fix linking keys to issuer + subject + tenant, and enforce authorization boundaries on every request.
 
-### Tình huống F — Báo cáo toàn PASS nhưng thiếu lớp token
+### Case F — All-PASS report lacking token layer
 
-Nhóm test ghi toàn bộ test Leaver PASS vì SCIM `active=false` thành công. Tuy nhiên ứng dụng không cung cấp cách kiểm tra token API và chưa có phương án chặn token còn hạn.
+A test team marked all Leaver tests PASS because SCIM `active=false` succeeded. However, the app provides no way to inspect API tokens and lacks a plan to block valid unexpired tokens.
 
-**Câu hỏi:** Báo cáo có vấn đề gì?
+**Question:** What is wrong with the report?
 
-**Gợi ý:** thiếu coverage và đánh đồng account state với effective access. Ghi INCONCLUSIVE/UNKNOWN cho lớp token, làm rõ TTL/biện pháp giảm rủi ro và owner.
+**Hint:** Coverage gap and equating account state with effective access. Record `INCONCLUSIVE`/`UNKNOWN` for the token layer, clarify TTL/mitigations, and assign an owner.
 
-### Tình huống G — SAML key rollover
+### Case G — SAML key rollover
 
-Sau khi IdP xoay signing certificate, một nửa tài khoản không đăng nhập được vì một số node SP vẫn dùng metadata cũ.
+After the IdP rotates its signing certificate, half of all accounts fail to log in because some SP nodes still use cached old metadata.
 
-**Câu hỏi:** Nên bổ sung kiểm thử nào?
+**Question:** What tests should be added?
 
-**Gợi ý:** key rollover giữa các instance, caching/refresh metadata, trust configuration version, cảnh báo và rollback an toàn; không bỏ signature verification.
+**Hint:** Multi-instance key rollover, metadata caching/refresh, trust config versioning, alerting, and safe rollback; never skip signature verification.
 
-## 23. Checklist kiểm thử SSO trước khi phát hành
+## 23. Pre-Release SSO Testing Checklist
 
-1. Đã ghi rõ **SAML SP hay OIDC RP**, issuer, tenant, endpoint và profile hỗ trợ?
-2. Có môi trường và tài khoản test được ủy quyền, không dùng secret production trong fixture?
-3. Có test **đường đăng nhập hợp lệ** bằng user chưa có và đã có IdP session?
-4. Có xác minh signature, issuer, audience, recipient/destination theo SAML hoặc ID Token OIDC?
-5. Có test token/assertion hết hạn, chưa hiệu lực và đồng hồ lệch theo giới hạn chính sách?
-6. Có test request correlation, replay, state, PKCE, nonce khi áp dụng?
-7. Có ngăn login CSRF/session fixation và open redirect?
-8. SP/RP có ánh xạ account bằng **issuer + subject ID ổn định + tenant**, không chỉ email?
-9. Có test account mới, account disabled, account mapping mơ hồ và JIT bị cấm?
-10. Có test multi-tenant/B2B federation tránh truy cập chéo?
-11. Có kiểm MFA/step-up và authentication context đúng policy?
-12. Có test RBAC/ABAC cho cả **ALLOW và DENY** theo tài nguyên?
-13. Có test session TTL, cookie, logout và giới hạn của SLO/global logout?
-14. Có xác minh quyền ở API/Resource Server thay vì chỉ xem UI?
-15. Có kiểm Joiner trước/sau ngày hiệu lực, tránh cấp quyền sớm?
-16. Có kiểm Mover gỡ nhóm/role/direct grant cũ, xử lý cache và SoD?
-17. Có kiểm Leaver chặn login mới, phiên cũ, token, local login và quyền quản trị theo policy?
-18. Có kiểm account/service identity, owner và credential ngoài luồng SSO người dùng?
-19. Có kiểm SCIM tạo/update/disable/delete và **readback**, không coi HTTP success là đủ?
-20. Có test idempotency và event đến sai thứ tự, đặc biệt Mover cũ sau Leaver?
-21. Có kiểm key/certificate/JWKS rollover và lỗi IdP/connector?
-22. Có ghi **PASS/FAIL/BLOCKED/INCONCLUSIVE/NOT_RUN** cùng coverage?
-23. Có lưu audit và bằng chứng không chứa raw assertion, token, password hoặc cookie?
-24. Mỗi lỗi có severity, owner, hạn xử lý và kết quả retest?
-25. Có cleanup fixture, thu hồi account/role/secret test và báo cáo ngoại lệ còn mở?
-26. Tiêu chí chấp nhận release có bao gồm **quyền truy cập thực tế** và không chỉ login success rate?
+1. Are **SAML SP vs. OIDC RP**, issuer, tenant, endpoints, and supported profiles explicitly documented?
+2. Are authorized test environments and accounts used, with no production secrets in fixtures?
+3. Are **valid login paths** tested both with and without an existing IdP session?
+4. Are signature, issuer, audience, recipient/destination verified per SAML or OIDC ID Token?
+5. Are expired, not-yet-valid tokens/assertions and clock skew tested within policy limits?
+6. Are request correlation, replay, state, PKCE, and nonce tested where applicable?
+7. Are login CSRF/session fixation and open redirects prevented?
+8. Does the SP/RP map accounts by **issuer + stable subject ID + tenant**, not email alone?
+9. Are new accounts, disabled accounts, ambiguous mappings, and forbidden JIT tested?
+10. Is multi-tenant/B2B federation tested against cross-tenant access?
+11. Are MFA/step-up and authentication contexts checked per policy?
+12. Are RBAC/ABAC tested for both **ALLOW and DENY** per resource?
+13. Are session TTL, cookies, logout, and SLO/global-logout limits tested?
+14. Are permissions verified at APIs/Resource Servers rather than UI alone?
+15. Is Joiner tested before/after effective date to avoid premature grants?
+16. Is Mover tested for removing old groups/roles/direct grants, handling caches, and SoD?
+17. Is Leaver tested for blocking new logins, old sessions, tokens, local logins, and admin rights per policy?
+18. Are service/machine identities, owners, and non-human credentials tested outside user SSO?
+19. Are SCIM create/update/disable/delete and **readback** tested, never treating HTTP success as enough?
+20. Are idempotency and out-of-order events tested, especially stale Mover after Leaver?
+21. Are key/certificate/JWKS rollovers and IdP/connector outages tested?
+22. Are **`PASS`/`FAIL`/`BLOCKED`/`INCONCLUSIVE`/`NOT_RUN`** and coverage recorded?
+23. Are audits and evidence stored without raw assertions, tokens, passwords, or cookies?
+24. Does each defect carry severity, owner, remediation deadline, and retest result?
+25. Are fixtures cleaned up, test accounts/roles/secrets revoked, and open exceptions reported?
+26. Do release acceptance criteria include **actual effective access**, not just login success rate?
 
-## Kết luận
+## Conclusion
 
-**Kiểm thử SSO** là kiểm thử **ranh giới tin cậy và vòng đời truy cập**, không đơn thuần là kiểm nút “Đăng nhập” dẫn tới trang chủ. Với **SAML**, SP cần xác minh chữ ký, issuer, audience, recipient, thời hạn, request correlation và replay. Với **OIDC**, RP cần xác minh Authorization Code Flow, state, PKCE, ID Token, issuer, audience và nonce khi áp dụng. Cả hai cần liên kết subject tới **đúng account/tenant**, quản lý phiên và áp dụng authorization độc lập với việc xác thực thành công.
+**SSO testing** tests **trust boundaries and access lifecycles**, not simply clicking a "Log in" button leading to a homepage. With **SAML**, SPs must verify signatures, issuers, audiences, recipients, validity windows, request correlation, and replay. With **OIDC**, RPs must verify Authorization Code Flow, state, PKCE, ID Tokens, issuers, audiences, and nonces when applicable. Both must link subjects to the **exact account/tenant**, manage sessions, and enforce authorization independently of login success.
 
-Trong **Joiner–Mover–Leaver**, kiểm thử phải kiểm tra **account được tạo đúng lúc, quyền cũ được gỡ khi nhiệm vụ thay đổi và các đường truy cập bị chặn khi quan hệ kết thúc**. **IdP/SSO** giúp đăng nhập liên kết, **SCIM/connector** giúp provisioning, **RBAC/ABAC** quyết định quyền còn hợp lệ, còn **audit/reconciliation** chứng minh trạng thái thực tế ở SP/API. Khi bài test có cả trường hợp **được phép** lẫn **phải từ chối**, bao phủ phiên/token và xác minh sau JML, tổ chức giảm được **quyền truy cập tồn dư** và nâng độ tin cậy của hệ thống IAM.
+In **Joiner–Mover–Leaver**, testing must verify **accounts are created on time, old permissions are removed when duties change, and access paths are blocked when relationships end**. **IdP/SSO** handles federated login, **SCIM/connectors** handle provisioning, **RBAC/ABAC** governs remaining valid rights, and **auditing/reconciliation** proves actual state at SPs/APIs. By testing both **permitted** and **must-deny** cases, covering sessions/tokens, and verifying post-JML outcomes, organizations curb **residual access** and raise IAM reliability.

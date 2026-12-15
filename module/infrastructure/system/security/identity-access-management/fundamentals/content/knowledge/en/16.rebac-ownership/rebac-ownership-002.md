@@ -1,58 +1,58 @@
-# Relationship giữa subject và resource
+# Relationship Between Subject and Resource
 
-## 1. Quan hệ là câu trả lời cho “người này liên quan thế nào đến tài nguyên này?”
+## 1. A Relationship Answers “How Is This Person Connected to This Resource?”
 
-Trong hệ thống quản lý yêu cầu hỗ trợ, Lan có thể là người gửi ticket T-482, Huy là nhân viên được phân công xử lý, còn An thuộc nhóm hỗ trợ phụ trách ticket. Cả ba đều có liên quan đến cùng một tài nguyên, nhưng không nhất thiết được thực hiện cùng hành động.
+In a support ticket management system, Lan may be the requester of ticket T-482, Huy is the staff member assigned to handle it, and An belongs to the support team responsible for the ticket. All three are connected to the same resource, yet they are not necessarily allowed to perform the same actions.
 
-Lan có thể xem phản hồi công khai và bổ sung thông tin. Huy có thể đọc ghi chú nội bộ. An có thể tiếp nhận xử lý theo quyền của nhóm. Một người đăng nhập thành công nhưng không có quan hệ phù hợp với ticket vẫn không được xem nội dung.
+Lan can view public replies and add information. Huy can read internal notes. An can pick up handling under the team's permissions. Someone who logs in successfully but has no qualifying relationship with the ticket still cannot view its contents.
 
-Trong Relationship-Based Access Control, gọi tắt là ReBAC, một **relationship** là sự tồn tại của một quan hệ cụ thể giữa các đối tượng trong hệ thống. Khi kiểm tra phân quyền, mô hình dùng những quan hệ đó để xác định một subject có được thực hiện hành động trên một resource hay không.
+In Relationship-Based Access Control, or ReBAC, a **relationship** is the existence of a specific relation between objects in the system. When checking authorization, the model uses those relationships to determine whether a subject is allowed to perform an action on a resource.
 
-Ba câu hỏi cần được tách rõ:
+Three questions must be clearly separated:
 
-1. Subject là danh tính nào đã được hệ thống xác thực?
-2. Resource là chính xác đối tượng nào đang được truy cập?
-3. Quan hệ nào, theo chính sách nào, làm cơ sở cho hành động được yêu cầu?
+1. Which identity authenticated by the system is the subject?
+2. Which exact object being accessed is the resource?
+3. Which relationship, under which policy, forms the basis for the requested action?
 
-Một quan hệ có ý nghĩa phân quyền chỉ khi mô hình định nghĩa ý nghĩa đó. “Từng bình luận trên ticket”, “được nhắc tên trong nội dung” hoặc “biết mã ticket” không tự tạo ra quyền đọc ticket.
+A relationship has authorization significance only when the model defines that meaning. “Previously commented on the ticket”, “mentioned in the body”, or “knows the ticket code” does not by itself create permission to read the ticket.
 
-## 2. Subject, resource, relation và permission
+## 2. Subject, Resource, Relation, and Permission
 
-| Khái niệm | Vai trò trong quyết định | Ví dụ |
+| Concept | Role in Decision | Example |
 | --- | --- | --- |
-| Subject | Chủ thể mà quyền đang được kiểm tra | `user:u-lan` |
-| Resource | Đối tượng được bảo vệ | `ticket:acme/T-482` |
-| Relation | Loại liên hệ được khai báo | `requester`, `assignee`, `observer` |
-| Relationship | Một liên hệ cụ thể thuộc loại relation | Lan là requester của T-482 |
-| Permission | Hành động được phép thực hiện | `view_public`, `view_internal`, `reassign` |
-| Policy hoặc model | Quy tắc biến quan hệ thành quyền | Assignee được đọc ghi chú nội bộ |
+| Subject | Entity whose permissions are being checked | `user:u-lan` |
+| Resource | Protected target object | `ticket:acme/T-482` |
+| Relation | Declared type of link | `requester`, `assignee`, `observer` |
+| Relationship | A concrete link of a given relation | Lan is the requester of T-482 |
+| Permission | Action allowed to be performed | `view_public`, `view_internal`, `reassign` |
+| Policy or model | Rules turning relationships into permissions | Assignee can read internal notes |
 
-Có thể viết một quan hệ bằng ký hiệu toán học đơn giản:
+A relationship can be written in simple mathematical notation:
 
 ```text
 requester(user:u-lan, ticket:acme/T-482) = true
 ```
 
-Ký hiệu này nói Lan là requester của ticket. Nó chưa tự trả lời Lan có được đọc ghi chú nội bộ hay không.
+This notation states that Lan is the requester of the ticket. It does not by itself answer whether Lan can read internal notes.
 
-Muốn trả lời một hành động, ta cần xét thêm mô hình:
+To answer an action request, we must also consider the model:
 
 ```text
 allow(subject, action, resource)
     = evaluate(model, relationships, subject, action, resource)
 ```
 
-Đây là biểu thức khái niệm, không phải API của một engine. Nếu quyết định còn phụ thuộc vào trạng thái tài khoản, thời gian hoặc trạng thái ticket, những điều kiện đó cũng phải tham gia vào quá trình đánh giá ở vị trí đã thiết kế.
+This is a conceptual expression, not an engine API. If the decision also depends on account status, time, or ticket state, those conditions must also participate in evaluation at their designed point.
 
-OpenFGA phân biệt relation được định nghĩa trong mô hình với relationship thể hiện quan hệ thực tế; mô hình cùng dữ liệu tuple quyết định quan hệ trực tiếp hoặc suy ra có tồn tại hay không. [Nguồn: OpenFGA — Concepts](https://openfga.dev/docs/concepts).
+OpenFGA distinguishes a relation defined in the model from a relationship representing an actual link; the model together with tuple data determines whether a direct or derived relationship exists. [Source: OpenFGA — Concepts](https://openfga.dev/docs/concepts).
 
-## 3. Subject cần có danh tính ổn định và nguồn đáng tin cậy
+## 3. Subject Needs a Stable Identity and a Trusted Source
 
-### 3.1. Subject trong yêu cầu phải đến từ lớp xác thực
+### 3.1. Subject in a Request Must Come from the Authentication Layer
 
-Backend cần lấy subject từ phiên hoặc thông tin xác thực đã được kiểm tra. Không được tin một trường `subjectId` tùy ý do trình duyệt gửi rồi kiểm tra quyền dưới danh tính đó.
+The backend must obtain the subject from a verified session or authentication credentials. It must not trust an arbitrary `subjectId` field sent by the browser and then check permissions under that identity.
 
-Ví dụ yêu cầu sau không chứng minh người gọi là Huy:
+For example, the following request does not prove the caller is Huy:
 
 ```json
 {
@@ -62,89 +62,89 @@ Ví dụ yêu cầu sau không chứng minh người gọi là Huy:
 }
 ```
 
-Client có thể lựa chọn ticket muốn truy cập, nhưng không được tự lựa chọn danh tính có quyền để backend hành động thay.
+The client may choose which ticket to access, but must not choose an authorized identity for the backend to act as.
 
-Trong một API thông thường, subject phải được backend suy ra từ principal đã xác thực. Nếu sản phẩm có chức năng “thực hiện thay người khác”, đó phải là một nghiệp vụ ủy quyền riêng, có điều kiện và ghi nhận người thực sự khởi tạo.
+In a typical API, the subject must be derived by the backend from the authenticated principal. If the product has an “act on behalf of someone else” feature, it must be a dedicated delegation workflow with conditions and recording of the true initiator.
 
-### 3.2. Không dùng tên hiển thị làm khóa quan hệ
+### 3.2. Do Not Use Display Names as Relationship Keys
 
-Tên “Lan Nguyễn” có thể trùng và có thể thay đổi. Email cũng có thể thay đổi hoặc được cấp lại. Các tuple gắn với khóa không ổn định dễ bị mất liên kết hoặc chuyển quyền sang người khác.
+The name “Lan Nguyễn” can collide and can change. Email addresses can also change or be reassigned. Tuples tied to unstable keys easily lose their link or shift permissions to someone else.
 
-Một cách tổ chức hợp lý là dùng ID nội bộ bền vững:
+A sound way to organize this is to use a durable internal ID:
 
 ```text
 user:u-7f31
 ```
 
-và duy trì ánh xạ từ danh tính bên ngoài sang ID đó.
+and maintain a mapping from external identities to that ID.
 
-Với OpenID Connect, đặc tả quy định `sub` là định danh ổn định trong phạm vi issuer; cặp `iss` và `sub` được dùng để nhận diện người dùng trong ngữ cảnh của RP. Không nên gộp hai người từ hai issuer khác nhau chỉ vì họ có cùng chuỗi `sub`. [Nguồn: OpenID Connect Core 1.0 — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OpenID Connect, the specification defines `sub` as a stable identifier within the scope of an issuer; the `(iss, sub)` pair is used to identify the user in the RP's context. Two users from two different issuers should not be merged just because they share the same `sub` string. [Source: OpenID Connect Core 1.0 — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ví dụ ánh xạ:
+Mapping example:
 
 ```text
 (issuer A, subject 123) → user:u-7f31
 (issuer B, subject 123) → user:u-9b02
 ```
 
-Nếu một người đăng nhập qua nhiều nhà cung cấp và cần dùng chung tài khoản nội bộ, quy trình liên kết danh tính phải xác minh quyền sở hữu phù hợp. Trùng email không tự đủ để chuyển các relationship của tài khoản này sang tài khoản khác.
+If a person signs in via multiple providers and needs to share an internal account, the identity-linking workflow must verify appropriate ownership. A matching email alone is not sufficient to transfer one account's relationships to another.
 
-### 3.3. Subject không chỉ là con người
+### 3.3. Subject Is Not Only Human
 
-Một workload cũng có thể cần quan hệ với tài nguyên:
+A workload may also need relationships with resources:
 
 ```text
 service_account:report-worker
-    có quan hệ exporter với
+    has relation exporter with
 report:acme/monthly-2026-10
 ```
 
-Cần phân biệt danh tính service đang gọi với người dùng mà service có thể đang đại diện. Một service có quyền kỹ thuật rộng không có nghĩa mọi yêu cầu của người dùng gửi qua service đều được phép.
+Distinguish the identity of the calling service from the user the service may be representing. A service having broad technical permissions does not mean every user request forwarded through the service is permitted.
 
-Loại subject nào được chấp nhận cho từng relation phải là một phần của mô hình. Không mặc nhiên dùng chung toàn bộ quyền của user cho service account chỉ vì cả hai đều có ID.
+Which subject types are accepted for each relation must be part of the model. Do not implicitly share all user permissions with a service account merely because both have IDs.
 
-## 4. Resource phải được xác định chính xác
+## 4. Resource Must Be Identified Precisely
 
-### 4.1. Resource là đối tượng cụ thể, không chỉ là loại dữ liệu
+### 4.1. Resource Is a Specific Object, Not Just a Data Type
 
-`ticket` là một loại tài nguyên. `ticket:acme/T-482` là một tài nguyên cụ thể. Quyền trên T-482 không tự áp dụng cho T-483.
+`ticket` is a resource type. `ticket:acme/T-482` is a specific resource. Permissions on T-482 do not automatically apply to T-483.
 
-Tương tự, “được gọi endpoint GET ticket” chưa đủ nếu endpoint đó có thể đọc ticket của mọi khách hàng. Quyết định cần gắn với đúng đối tượng mà request sẽ đọc hoặc thay đổi.
+Similarly, “allowed to call the GET ticket endpoint” is not enough if that endpoint can read any customer's tickets. The decision must be bound to the exact object the request will read or modify.
 
-Khóa resource thường cần thể hiện hoặc ánh xạ được những yếu tố như:
+A resource key typically needs to express or map to factors such as:
 
-- Loại đối tượng.
-- ID ổn định.
-- Phạm vi tenant khi ID chỉ duy nhất trong tenant.
-- Phiên bản hoặc phân vùng dữ liệu nếu nghiệp vụ thực sự cần phân biệt.
+- Object type.
+- Stable ID.
+- Tenant scope when the ID is unique only within a tenant.
+- Version or data partition if business logic genuinely needs to distinguish them.
 
-Không nhất thiết phải ghép tất cả vào một chuỗi hiển thị. Điều quan trọng là không để hai tài nguyên khác nhau bị ánh xạ thành cùng một đối tượng phân quyền.
+Everything does not have to be concatenated into a single display string. What matters is preventing two distinct resources from mapping to the same authorization object.
 
-### 4.2. Đường dẫn URL chưa chứng minh quan hệ
+### 4.2. URL Paths Do Not Prove Relationships
 
-Yêu cầu:
+A request:
 
 ```text
 GET /tenants/acme/tickets/T-482
 ```
 
-cho biết client đang yêu cầu một tài nguyên trong phạm vi Acme. Nó không chứng minh người gọi là thành viên Acme, cũng không chứng minh T-482 thực sự thuộc Acme.
+indicates the client is requesting a resource within Acme's scope. It does not prove the caller is a member of Acme, nor does it prove T-482 actually belongs to Acme.
 
-Backend cần đối chiếu với dữ liệu tài nguyên đáng tin cậy. Với URL lồng nhau như:
+The backend must verify against trusted resource data. With nested URLs such as:
 
 ```text
 /projects/P-10/tickets/T-482
 ```
 
-nếu kiểm tra quyền theo P-10 nhưng lấy T-482 bằng một truy vấn không ràng buộc project, kẻ gọi có thể thay ticket ID sang một ticket thuộc project khác.
+if authorization checks against P-10 while fetching T-482 via a query unconstrained by project, a caller can swap the ticket ID to one belonging to a different project.
 
-ID khó đoán chỉ làm việc dò tìm khó hơn, không thay thế kiểm tra quyền trên từng đối tượng. OWASP mô tả IDOR là tình huống tham chiếu đối tượng bị lợi dụng khi ứng dụng thiếu kiểm tra quyền tương ứng. [Nguồn: OWASP — Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
+Hard-to-guess IDs only make enumeration harder; they do not replace per-object authorization checks. OWASP describes IDOR as a situation where object references are exploited when an application lacks corresponding authorization checks. [Source: OWASP — Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
 
-### 4.3. Một resource có thể có nhiều phần được bảo vệ khác nhau
+### 4.3. One Resource May Have Multiple Differently Protected Parts
 
-Một ticket có thể gồm thông tin công khai, ghi chú nội bộ, file đính kèm và lịch sử quản trị. Có quan hệ requester với ticket không nhất thiết cho phép xem tất cả các phần này.
+A ticket may contain public information, internal notes, attachments, and administrative history. Having the requester relationship with the ticket does not necessarily allow viewing all of these parts.
 
-Ứng dụng có thể dùng nhiều permission trên cùng resource:
+The application can use multiple permissions on the same resource:
 
 ```text
 view_public(ticket)
@@ -153,63 +153,63 @@ download_attachment(ticket)
 manage_access(ticket)
 ```
 
-Hoặc dùng tài nguyên con như `attachment:A-17` nếu mỗi file có chính sách riêng. Cần chọn mức hạt phù hợp với nghiệp vụ và bảo đảm mọi kênh trả dữ liệu đều tuân theo lựa chọn đó.
+Or use child resources such as `attachment:A-17` if each file has its own policy. Choose granularity matching business needs and ensure every data-returning channel follows that choice.
 
-## 5. Quan hệ có hướng, có kiểu và có phạm vi
+## 5. Relationships Have Direction, Type, and Scope
 
-### 5.1. Quan hệ không mặc nhiên đối xứng
+### 5.1. Relationships Are Not Implicitly Symmetric
 
-Nếu Lan là requester của ticket, không có nghĩa ticket là requester của Lan.
+If Lan is the requester of the ticket, that does not mean the ticket is the requester of Lan.
 
-Nếu nhóm hỗ trợ là đơn vị phụ trách ticket, không có nghĩa ticket là thành viên nhóm theo cùng một relation.
+If the support team is the unit handling the ticket, that does not mean the ticket is a member of the team under the same relation.
 
-Tên quan hệ cần được đọc theo một quy ước rõ ràng, ví dụ:
-
-```text
-Lan là requester của ticket T-482.
-Ticket T-482 có support_team là nhóm Tier 1.
-An là member của nhóm Tier 1.
-```
-
-Một hệ thống có thể lưu cạnh theo hướng object → subject, trong khi sơ đồ học thuật vẽ subject → resource. Cần phân biệt hướng lưu với hướng diễn giải để không đảo nghĩa khi tạo tuple.
-
-### 5.2. Quan hệ không mặc nhiên bắc cầu
-
-Từ hai dữ kiện:
+Relation names must follow a clear reading convention, for example:
 
 ```text
-Lan là bạn của Minh.
-Minh là requester của ticket T-482.
+Lan is the requester of ticket T-482.
+Ticket T-482 has support_team set to group Tier 1.
+An is a member of group Tier 1.
 ```
 
-không thể kết luận Lan được xem ticket.
+A system may store edges in the direction object → subject, while educational diagrams draw subject → resource. Distinguish storage direction from reading direction so meaning is not inverted when creating tuples.
 
-Ngay cả với những quan hệ nghiệp vụ hợp lý hơn:
+### 5.2. Relationships Are Not Implicitly Transitive
+
+From two facts:
 
 ```text
-An là member của nhóm hỗ trợ.
-Nhóm hỗ trợ phụ trách ticket.
+Lan is a friend of Minh.
+Minh is the requester of ticket T-482.
 ```
 
-quyền đọc chỉ được suy ra nếu mô hình định nghĩa thành viên nhóm phụ trách có quyền đọc. Không được thay mọi quy tắc bằng “có đường nối trong đồ thị thì allow”.
+one cannot conclude Lan is allowed to view the ticket.
 
-### 5.3. Cùng tên relation nhưng phạm vi khác nhau
+Even with more reasonable business relationships:
 
-`member` trên một organization, một project và một team có thể mang ý nghĩa khác nhau.
+```text
+An is a member of the support team.
+The support team handles the ticket.
+```
 
-Một người là member của tổ chức chưa chắc là member của nhóm tài chính. Một người là member dự án chưa chắc được quản lý quyền của mọi tài nguyên thuộc dự án.
+read permission is derived only if the model defines that members of the responsible team have read permission. Never replace all rules with “if there is a path in the graph, allow”.
 
-Do đó, hợp đồng của relation cần đi cùng loại resource. Chỉ ghi “member có quyền đọc” mà không nói member của đối tượng nào sẽ gây mơ hồ.
+### 5.3. Same Relation Name with Different Scopes
 
-## 6. Biểu diễn relationship bằng tuple
+`member` on an organization, a project, and a team may carry different meanings.
 
-Bài này dùng ký hiệu:
+Being a member of the organization does not guarantee being a member of the finance group. Being a project member does not guarantee managing permissions on every resource within the project.
+
+Therefore, a relation's contract must accompany the resource type. Writing only “member has read permission” without saying member of which object creates ambiguity.
+
+## 6. Representing Relationships with Tuples
+
+This lesson uses the notation:
 
 ```text
 resource#relation@subject
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 ticket:acme/T-482#requester@user:u-lan
@@ -217,7 +217,7 @@ ticket:acme/T-482#assignee@user:u-huy
 team:acme/tier1#member@user:u-an
 ```
 
-Ở API nhận trường riêng, cùng một quan hệ assignee có thể biểu diễn như sau:
+In an API taking separate fields, the same assignee relationship can be represented as:
 
 ```json
 {
@@ -227,42 +227,42 @@ team:acme/tier1#member@user:u-an
 }
 ```
 
-Tên trường `user` ở đây theo cách gọi của OpenFGA. Khi sử dụng sản phẩm khác, cần tuân theo schema tương ứng; ký hiệu trình bày trong bài không phải chuẩn API chung.
+The field name `user` here follows OpenFGA's convention. When using another product, follow its schema; the presentation notation in this lesson is not a universal API standard.
 
-### 6.1. Phân biệt đối tượng nhóm với tập thành viên nhóm
+### 6.1. Distinguishing a Group Object from Its Member Set
 
-Hai giá trị sau mang nghĩa khác nhau:
+The following two values carry different meanings:
 
 ```text
 team:acme/tier1
 team:acme/tier1#member
 ```
 
-Giá trị đầu chỉ đối tượng nhóm. Giá trị sau chỉ userset gồm các chủ thể có quan hệ member với nhóm.
+The first value refers to the group object. The second refers to the userset of subjects holding the member relation with the group.
 
-Ví dụ:
+For example:
 
 ```text
 ticket:acme/T-482#support_team@team:acme/tier1
 ```
 
-biểu diễn nhóm phụ trách ticket.
+represents the team handling the ticket.
 
-Trong khi:
+Whereas:
 
 ```text
 ticket:acme/T-482#observer@team:acme/qa#member
 ```
 
-biểu diễn việc tập thành viên nhóm QA được nhận quan hệ observer với ticket, nếu mô hình cho phép kiểu gán này.
+represents the QA team's member set receiving the observer relation on the ticket, if the model allows this assignment type.
 
-Userset là cách tham chiếu một tập người theo quan hệ của họ với đối tượng khác; trong OpenFGA, nó có dạng `object#relation`. Không nên bỏ phần `#member` rồi giả định engine vẫn hiểu là toàn bộ thành viên nhóm. [Nguồn: OpenFGA — Usersets](https://openfga.dev/docs/modeling/building-blocks/usersets).
+A userset is a way to reference a set of people by their relationship with another object; in OpenFGA, it takes the form `object#relation`. One should not drop `#member` and assume the engine still interprets it as all team members. [Source: OpenFGA — Usersets](https://openfga.dev/docs/modeling/building-blocks/usersets).
 
-### 6.2. Chấp nhận một kiểu tuple là quyết định của mô hình
+### 6.2. Accepting a Tuple Type Is a Model Decision
 
-Một relation requester có thể chỉ chấp nhận user, còn observer có thể chấp nhận cả user và userset của team. Không phải cứ biểu diễn được thành một chuỗi là tuple hợp lệ.
+A requester relation might accept only user, whereas observer might accept both user and team usersets. Being able to express something as a string does not make it a valid tuple.
 
-Ví dụ một khai báo kiểu minh họa:
+Example of an illustrative type declaration:
 
 ```text
 ticket.requester    accepts user
@@ -273,28 +273,28 @@ team.member         accepts user
 team.lead           accepts user
 ```
 
-Đây là ký hiệu mô tả hợp đồng, không phải cú pháp cấu hình để đưa trực tiếp vào engine.
+This is notation describing a contract, not configuration syntax to paste directly into an engine.
 
-## 7. Ví dụ đầy đủ: các quan hệ trên một ticket hỗ trợ
+## 7. Complete Example: Relationships on a Support Ticket
 
-### 7.1. Bối cảnh và dữ liệu
+### 7.1. Context and Data
 
-Ticket T-482 thuộc tenant Acme. Ta giả định những dữ kiện sau:
+Ticket T-482 belongs to tenant Acme. Assume the following facts:
 
-| Object | Relation | Subject | Cách đọc |
+| Object | Relation | Subject | Reading |
 | --- | --- | --- | --- |
-| `ticket:acme/T-482` | requester | `user:u-lan` | Lan là người gửi ticket |
-| `ticket:acme/T-482` | assignee | `user:u-huy` | Huy được phân công trực tiếp |
-| `ticket:acme/T-482` | observer | `user:u-mai` | Mai được theo dõi phần công khai |
-| `ticket:acme/T-482` | support_team | `team:acme/tier1` | Tier 1 phụ trách ticket |
-| `team:acme/tier1` | member | `user:u-an` | An thuộc nhóm Tier 1 |
-| `team:acme/tier1` | lead | `user:u-thao` | Thảo là trưởng nhóm Tier 1 |
+| `ticket:acme/T-482` | requester | `user:u-lan` | Lan is the ticket requester |
+| `ticket:acme/T-482` | assignee | `user:u-huy` | Huy is directly assigned |
+| `ticket:acme/T-482` | observer | `user:u-mai` | Mai watches the public portion |
+| `ticket:acme/T-482` | support_team | `team:acme/tier1` | Tier 1 handles the ticket |
+| `team:acme/tier1` | member | `user:u-an` | An belongs to group Tier 1 |
+| `team:acme/tier1` | lead | `user:u-thao` | Thao is the lead of group Tier 1 |
 
-Để dễ hiểu, ví dụ coi tài khoản của những người này đang hoạt động và họ thỏa điều kiện tenant tương ứng. Các giới hạn đó vẫn cần được thực thi trong một ứng dụng thật.
+For clarity, the example assumes these people's accounts are active and they satisfy the corresponding tenant conditions. Those constraints still need to be enforced in a real application.
 
-### 7.2. Chính sách được chọn
+### 7.2. Chosen Policy
 
-Ta định nghĩa chính sách nghiệp vụ:
+We define the business policy:
 
 ```text
 team_participant(team)
@@ -326,220 +326,220 @@ manage_access(ticket)
     = lead(support_team(ticket))
 ```
 
-Các biểu thức trên mô tả tập chủ thể được phép thực hiện từng hành động. Chúng là ký hiệu khái niệm của ví dụ, không phải DSL của một sản phẩm.
+The expressions above describe the set of subjects permitted to perform each action. They are conceptual notation for the example, not a specific product's DSL.
 
-Trong chính sách này, lead cũng được xem là người tham gia nhóm. Đây là quy tắc được viết rõ bằng phép hợp; tên `lead` không tự khiến engine suy ra mọi quyền của member.
+In this policy, lead is also considered a team participant. This is an explicit rule written with union; the name `lead` does not automatically cause an engine to derive all member permissions.
 
-Người có observer chỉ được xem phần công khai. Họ không được phản hồi, đọc ghi chú nội bộ hoặc phân công lại ticket.
+An observer can only view the public part. They cannot reply, read internal notes, or reassign the ticket.
 
-### 7.3. Các đường giải thích quyền
+### 7.3. Permission Explanation Paths
 
 ```mermaid
 flowchart LR
     Lan["Lan"] -->|requester| Ticket["Ticket T-482"]
     Huy["Huy"] -->|assignee| Ticket
     Mai["Mai"] -->|observer| Ticket
-    An["An"] -->|member| Team["Nhóm Tier 1"]
-    Thao["Thảo"] -->|lead| Team
-    Team -->|"nhóm phụ trách"| Ticket
+    An["An"] -->|member| Team["Group Tier 1"]
+    Thao["Thao"] -->|lead| Team
+    Team -->|"support team"| Ticket
 ```
 
-Sơ đồ vẽ theo hướng diễn giải từ chủ thể đến ticket. Quyết định cụ thể vẫn phải áp dụng biểu thức của từng permission.
+The diagram is drawn in the reading direction from subject to ticket. Concrete decisions still must apply the expression of each permission.
 
-An được đọc ghi chú nội bộ vì An là member của nhóm phụ trách. Lan không được đọc phần đó vì requester không nằm trong tập `view_internal`. Thảo được phân công lại ticket vì Thảo là lead của nhóm phụ trách.
+An can read internal notes because An is a member of the responsible team. Lan cannot read that part because requester is not in the `view_internal` set. Thao can reassign the ticket because Thao is the lead of the responsible team.
 
-### 7.4. Ma trận kết quả
+### 7.4. Result Matrix
 
-| Subject | Xem công khai | Phản hồi công khai | Xem/ghi nội bộ | Phân công lại | Quản lý truy cập |
+| Subject | View Public | Reply Public | View/Write Internal | Reassign | Manage Access |
 | --- | --- | --- | --- | --- | --- |
-| Lan | Có | Có | Không | Không | Không |
-| Huy | Có | Có | Có | Không | Không |
-| Mai | Có | Không | Không | Không | Không |
-| An | Có | Có | Có | Không | Không |
-| Thảo | Có | Có | Có | Có | Có |
-| Bình, không có quan hệ phù hợp | Không | Không | Không | Không | Không |
+| Lan | Yes | Yes | No | No | No |
+| Huy | Yes | Yes | Yes | No | No |
+| Mai | Yes | No | No | No | No |
+| An | Yes | Yes | Yes | No | No |
+| Thao | Yes | Yes | Yes | Yes | Yes |
+| Binh, no qualifying relationship | No | No | No | No | No |
 
-Một kết quả chỉ áp dụng cho T-482 và chính sách đã nêu. An là member nhóm Tier 1 không có nghĩa An được đọc ticket của nhóm Tier 2.
+Each result applies strictly to T-482 and the stated policy. An being a member of Tier 1 does not mean An can read tickets belonging to Tier 2.
 
-## 8. Relationship khác với role, thuộc tính và sự kiện lịch sử
+## 8. Relationships Differ from Roles, Attributes, and Historical Events
 
-### 8.1. Quan hệ và vai trò
+### 8.1. Relationships and Roles
 
-`assignee` có thể được hiểu như một vai trò theo ticket. Điều quan trọng là phạm vi của nó:
-
-```text
-Huy là assignee của T-482.
-```
-
-khác với:
+`assignee` can be thought of as a ticket-scoped role. What matters is its scope:
 
 ```text
-Huy có vai trò SUPPORT_AGENT toàn hệ thống.
+Huy is the assignee of T-482.
 ```
 
-Vai trò chung có thể cho phép Huy sử dụng chức năng hỗ trợ, còn relation theo ticket xác định Huy được làm gì trên ticket cụ thể. Hai lớp có thể kết hợp nếu nghiệp vụ yêu cầu.
-
-### 8.2. Quan hệ và thuộc tính
-
-Một trường `assigned_user_id` trong database có thể là nguồn dữ liệu cho quan hệ assignee. Bản thân việc nó nằm trong một cột không làm nó mất bản chất quan hệ.
-
-Ngược lại, `priority=HIGH` mô tả thuộc tính của ticket. Nó không chỉ ra người dùng nào liên quan đến ticket. Nếu chỉ ticket ưu tiên cao mới cần trưởng nhóm duyệt một hành động, đó là điều kiện bổ sung trong chính sách.
-
-Nên chọn cách biểu diễn phù hợp với ý nghĩa nghiệp vụ và yêu cầu truy vấn. Không cần biến mọi giá trị trạng thái thành một node chỉ để có đồ thị.
-
-### 8.3. Quan hệ hiện hành và lịch sử
-
-“Người từng được phân công” và “người đang được phân công” là hai khái niệm khác nhau.
-
-Khi chuyển T-482 từ Huy sang An, lịch sử vẫn có thể ghi Huy từng xử lý. Nếu hệ thống không muốn Huy giữ quyền qua assignee, dữ liệu phân quyền hiện hành phải được cập nhật tương ứng.
-
-Không nên dùng truy vấn lịch sử như “bất kỳ ai từng xử lý ticket đều được đọc” nếu nghiệp vụ chưa chủ ý cấp quyền đó. Lưu vết kiểm toán và duy trì grant hiện hành phục vụ hai mục đích khác nhau.
-
-## 9. Hợp đồng của một relation cần rõ đến mức nào?
-
-Một định nghĩa tốt không chỉ có tên relation. Nó cần mô tả được nguồn dữ liệu, loại chủ thể, phạm vi và tác động đến quyền.
-
-Ví dụ hợp đồng cho `ticket.assignee`:
+differs from:
 
 ```text
-Ý nghĩa:
-  Người đang chịu trách nhiệm xử lý trực tiếp ticket.
-
-Kiểu subject:
-  User nội bộ được phép tham gia xử lý trong tenant tương ứng.
-
-Số lượng:
-  Tối đa một assignee hiện hành cho mỗi ticket trong nghiệp vụ này.
-
-Ai được thay đổi:
-  Lead của support_team hiện hành, qua API phân công.
-
-Quyền được suy ra:
-  Xem và phản hồi công khai; xem và ghi nội bộ.
-
-Không tự suy ra:
-  Quản lý truy cập, thay đổi nhóm phụ trách, quản trị tenant.
+Huy has the system-wide SUPPORT_AGENT role.
 ```
 
-Việc mô hình chấp nhận kiểu user không tự bảo đảm chỉ có một assignee. Nếu kho tuple cho phép nhiều giá trị cùng relation, tầng nghiệp vụ vẫn phải giữ giới hạn số lượng khi cần.
+A general role may allow Huy to use support features, while the ticket-scoped relation determines what Huy can do on a specific ticket. The two layers can be combined if business rules require it.
 
-Cũng cần quy định điều gì xảy ra khi user bị khóa, rời nhóm, rời tenant hoặc bị xóa. Một tuple có thể còn trong kho nhưng chủ thể không còn đủ điều kiện để dùng quyền.
+### 8.2. Relationships and Attributes
 
-Với `support_team`, cần xác định ticket thuộc đúng một nhóm hay nhiều nhóm. Nếu nhiều nhóm được liên kết và chính sách dùng phép hợp, tập người đọc có thể mở rộng hơn dự kiến.
+An `assigned_user_id` column in a database can serve as the data source for the assignee relationship. Being stored in a column does not strip it of its relational nature.
 
-## 10. Nguồn dữ liệu và quyền thay đổi relationship
+Conversely, `priority=HIGH` describes an attribute of the ticket. It does not indicate which user is connected to the ticket. If only high-priority tickets require team-lead approval for an action, that is an additional condition in the policy.
 
-### 10.1. Chọn nguồn chuẩn cho từng loại quan hệ
+Choose representations that match business semantics and query needs. There is no need to turn every status value into a node just to have a graph.
 
-Một thiết kế có thể chọn:
+### 8.3. Current Relationships vs. History
 
-| Relation | Nguồn chuẩn giả định |
+“Person who was once assigned” and “person currently assigned” are two different concepts.
+
+When reassigning T-482 from Huy to An, history can still record that Huy previously handled it. If the system does not want Huy to retain permissions via assignee, current authorization data must be updated accordingly.
+
+Historical queries such as “anyone who has ever handled the ticket can read it” should not be used unless business rules intentionally grant that permission. Keeping audit trails and maintaining active grants serve two different purposes.
+
+## 9. How Explicit Does a Relation's Contract Need to Be?
+
+A good definition does not stop at the relation name. It must describe the data source, subject types, scope, and permission impact.
+
+Example contract for `ticket.assignee`:
+
+```text
+Meaning:
+  Person currently responsible for directly handling the ticket.
+
+Subject type:
+  Internal user permitted to participate in handling within the corresponding tenant.
+
+Cardinality:
+  At most one current assignee per ticket in this business workflow.
+
+Who can change it:
+  Lead of the current support_team, via the assignment API.
+
+Derived permissions:
+  View and reply publicly; view and write internal notes.
+
+Not automatically derived:
+  Manage access, change support team, tenant administration.
+```
+
+The model accepting the user type does not automatically guarantee only one assignee. If the tuple store allows multiple values for the same relation, the business layer must still enforce cardinality when needed.
+
+Rules must also specify what happens when the user is locked, leaves the team, leaves the tenant, or is deleted. A tuple may remain in the store while the subject is no longer eligible to use the permission.
+
+For `support_team`, define whether a ticket belongs to exactly one team or multiple teams. If multiple teams can be linked and the policy uses union, the set of readers may expand beyond expectations.
+
+## 10. Data Sources and Permission to Modify Relationships
+
+### 10.1. Choosing the Authoritative Source for Each Relation Type
+
+A design might choose:
+
+| Relation | Assumed Authoritative Source |
 | --- | --- |
-| team.member | Hệ thống quản lý nhân sự hoặc quản trị nhóm |
-| team.lead | Quy trình bổ nhiệm trưởng nhóm |
-| ticket.requester | Luồng tạo ticket đã xác thực |
-| ticket.assignee | Dịch vụ điều phối ticket |
-| ticket.support_team | Quy trình phân tuyến hỗ trợ |
-| ticket.observer | API quản lý truy cập ticket |
+| team.member | HR system or group administration |
+| team.lead | Team lead appointment workflow |
+| ticket.requester | Authenticated ticket creation flow |
+| ticket.assignee | Ticket dispatch service |
+| ticket.support_team | Support routing workflow |
+| ticket.observer | Ticket access management API |
 
-Bảng này là một phương án cho ví dụ. Dự án thực tế có thể chọn nguồn khác, nhưng không nên để hai nguồn độc lập cùng ghi một relation mà không có quy tắc giải quyết xung đột.
+This table is one option for the example. Real projects may choose different sources, but should not let two independent sources write the same relation without conflict resolution rules.
 
-Nếu database nghiệp vụ là nguồn chuẩn còn engine giữ bản sao quan hệ, cần quy định cách đồng bộ và đối soát. Nếu engine là nguồn chuẩn cho một loại grant, giao diện quản trị phải đọc đúng nguồn để tránh hiển thị trạng thái sai.
+If the business database is the authoritative source and the engine holds a relationship replica, define synchronization and reconciliation rules. If the engine is the authoritative source for a grant type, the admin UI must read from the right source to avoid displaying stale state.
 
-### 10.2. Kiểm tra quyền ghi quan hệ quan trọng như kiểm tra quyền đọc
+### 10.2. Checking Relationship-Write Permission Is as Important as Read Permission
 
-Huy có quyền ghi nội dung ticket nhưng không có `manage_access`. Nếu API cập nhật ticket cho phép Huy gửi thêm:
+Huy has permission to write ticket content but does not have `manage_access`. If the ticket update API lets Huy also submit:
 
 ```json
 {
-  "content": "Đang xử lý",
+  "content": "In progress",
   "observerIds": ["u-binh"],
   "supportTeamId": "acme/tier2"
 }
 ```
 
-và backend áp dụng tất cả các trường mà không kiểm tra riêng, Huy đã thay đổi phạm vi truy cập thông qua một API sửa nội dung.
+and the backend applies all fields without separate checks, Huy has changed access scope through a content-editing API.
 
-Cần tách hoặc kiểm soát rõ các trường có ảnh hưởng đến quan hệ. Thay đổi nhóm phụ trách không chỉ là sửa metadata; nó có thể mở quyền nội bộ cho toàn bộ thành viên nhóm mới.
+Separate or explicitly guard fields that affect relationships. Changing the responsible team is not just editing metadata; it can open internal access to all members of the new team.
 
-Chính sách `manage_access` cũng chỉ cho biết ai có thể bắt đầu một thao tác. Nghiệp vụ vẫn cần kiểm tra người được thêm có hợp lệ không, phạm vi nào được cấp và có quy định nào cấm chia sẻ hay không.
+The `manage_access` policy also only tells who can initiate an operation. Business logic still needs to check whether the added person is valid, what scope is granted, and whether any rule forbids sharing.
 
-### 10.3. Ghi nhận nguyên nhân và người thực hiện
+### 10.3. Recording Cause and Actor
 
-Hai tuple có cùng object, relation và subject có thể đến từ những quy trình quản trị khác nhau. Một hệ thống có nhu cầu kiểm toán cần theo dõi nguồn và lý do của grant, kể cả khi dữ liệu audit được lưu ngoài bộ ba tuple.
+Two tuples with the same object, relation, and subject can originate from different administrative workflows. A system with audit requirements needs to track the source and reason of grants, even if audit data is stored outside the tuple triple.
 
-Nếu quyền đến từ nhiều nguồn độc lập, xóa grant của một nguồn không nên vô tình xóa quyền hợp lệ của nguồn khác. Cần thiết kế mô hình hoặc sổ theo dõi grant đủ để xử lý vòng đời từng nguồn.
+If permissions come from multiple independent sources, removing one source's grant should not accidentally remove a valid permission from another source. The model or grant ledger must be designed sufficiently to handle each source's lifecycle.
 
-## 11. Vòng đời quan hệ và thu hồi quyền
+## 11. Relationship Lifecycle and Permission Revocation
 
-### 11.1. Tạo mới
+### 11.1. Creation
 
-Khi Lan tạo ticket, backend xác thực Lan, xác định tenant và tạo quan hệ requester theo chính sách. Client không được tự khai người khác làm requester nếu chưa có một chức năng tạo thay được kiểm soát.
+When Lan creates a ticket, the backend authenticates Lan, determines the tenant, and creates the requester relationship according to policy. The client must not declare someone else as requester unless there is a controlled on-behalf-of creation feature.
 
-Trường hợp hệ thống cần ghi cả ticket và tuple ở hai nơi khác nhau, phải xử lý trạng thái một bên thành công còn bên kia thất bại. Ticket chưa hoàn tất khởi tạo không nên vô tình xuất hiện ở một luồng bỏ qua kiểm soát quyền.
+If the system needs to write both the ticket and the tuple in two different places, it must handle the state where one side succeeds and the other fails. An incompletely initialized ticket should not accidentally appear in a flow that bypasses access checks.
 
-### 11.2. Thay đổi
+### 11.2. Modification
 
-Khi phân công từ Huy sang An, hệ thống cần xét:
+When reassigning from Huy to An, the system must consider:
 
-- Quan hệ assignee cũ được thay khi nào?
-- Người cũ còn đường quyền nào khác không?
-- Người mới có đủ điều kiện trong tenant không?
-- Hai yêu cầu phân công đồng thời được xử lý thế nào?
-- Khi nào giao diện được báo thao tác đã hoàn tất?
+- When is the old assignee relationship replaced?
+- Does the old person still have another permission path?
+- Is the new person eligible within the tenant?
+- How are two concurrent assignment requests handled?
+- When is the UI notified that the operation is complete?
 
-Một thao tác “xóa cũ, thêm mới” trong hai request riêng có thể tạo khoảng trống hoặc trạng thái hai assignee. Nếu nghiệp vụ yêu cầu tính nguyên tử, cần dùng khả năng giao dịch phù hợp hoặc quy trình giữ bất biến tương đương.
+A “delete old, add new” operation across two separate requests can create a gap or a two-assignee state. If business rules require atomicity, use appropriate transactional capabilities or a workflow that maintains the equivalent invariant.
 
-### 11.3. Thu hồi một đường chưa chắc thu hồi mọi quyền
+### 11.3. Revoking One Path Does Not Guarantee Revoking All Permissions
 
-Giả sử Huy đồng thời là member của Tier 1. Khi xóa relation assignee của Huy, Huy vẫn đọc được ghi chú nội bộ qua nhóm.
+Suppose Huy is also a member of Tier 1. When Huy's assignee relation is deleted, Huy can still read internal notes via the team.
 
-Ngược lại, nếu Huy rời nhóm nhưng vẫn là assignee, Huy có thể giữ quyền qua phân công trực tiếp theo mô hình đang xét.
+Conversely, if Huy leaves the team while remaining assignee, Huy can keep permissions via direct assignment under the model being examined.
 
-Muốn trả lời “Huy còn được xem không?”, phải tính các đường hiện hành:
+To answer “Can Huy still view?”, evaluate all current paths:
 
 ```text
-Huy → assignee của ticket
-Huy → member nhóm phụ trách → quyền trên ticket
-Huy → một grant khác được chính sách cho phép
+Huy → assignee of ticket
+Huy → member of support team → permission on ticket
+Huy → another grant permitted by policy
 ```
 
-Thu hồi quyền là thay đổi kết quả của cả chính sách, không chỉ xóa một hàng dữ liệu được tìm thấy đầu tiên.
+Permission revocation is changing the outcome of the whole policy, not just deleting the first matching row of data found.
 
-### 11.4. Chủ thể hoặc tài nguyên bị vô hiệu hóa
+### 11.4. Deactivated Subject or Resource
 
-Khi khóa account, ứng dụng cần ngăn account đó tiếp tục sử dụng quyền, đồng thời xử lý phiên hoặc thông tin xác thực liên quan. Tuple còn tồn tại không được xem là bằng chứng rằng tài khoản vẫn hoạt động.
+When locking an account, the application must prevent that account from continuing to use permissions while also handling related sessions or credentials. A remaining tuple must not be treated as proof that the account is still active.
 
-Khi xóa resource, cần quy định dọn quan hệ hoặc bảo đảm ID không bị tái sử dụng làm tài nguyên mới thừa hưởng grant cũ. Tên hiển thị giống nhau không có nghĩa hai tài nguyên là một.
+When deleting a resource, define how relationships are cleaned up or ensure IDs are not reused such that a new resource inherits old grants. Having the same display name does not mean two resources are the same.
 
-Dữ liệu lịch sử có thể được giữ để kiểm toán theo chính sách lưu trữ, nhưng phải tách khỏi tập quan hệ đang cấp quyền.
+Historical data can be retained for auditing under a retention policy, but must be separated from the set of relationships currently granting permissions.
 
-## 12. Ranh giới tenant trong relationship
+## 12. Tenant Boundaries in Relationships
 
-Giả sử có hai ticket cùng mã nghiệp vụ:
+Suppose there are two tickets with the same business code:
 
 ```text
 ticket:acme/T-482
 ticket:beta/T-482
 ```
 
-Nếu mô hình chỉ dùng `ticket:T-482`, quyền có thể bị gắn nhầm sang tài nguyên của tenant khác.
+If the model uses only `ticket:T-482`, permissions can be mistakenly attached to another tenant's resource.
 
-Ngay cả khi ID đã chứa tenant, hệ thống vẫn cần ngăn tuple sai phạm vi:
+Even when IDs already include the tenant, the system still must prevent out-of-scope tuples:
 
 ```text
 ticket:acme/T-482#support_team@team:beta/tier1
 ```
 
-Nếu chính sách cho phép team member đọc ticket và không có ràng buộc bổ sung, tuple này có thể mở quyền cho nhóm của Beta. Chuỗi `acme/` không tự tạo một hàng rào kiểm soát.
+If the policy allows team members to read the ticket and there are no additional constraints, this tuple can open access to Beta's team. The string `acme/` does not create a control boundary on its own.
 
-Với hệ thống cấm chia sẻ xuyên tenant, quy trình ghi phải từ chối liên kết đó. Với hệ thống có cộng tác xuyên tenant, cần một chính sách khách mời hoặc chia sẻ được định nghĩa rõ, có phạm vi và vòng đời phù hợp.
+In systems forbidding cross-tenant sharing, the write workflow must reject that link. In systems with cross-tenant collaboration, an explicit guest or sharing policy with appropriate scope and lifecycle is needed.
 
-Cũng không nên kết luận “cùng tenant là đủ quyền”. Tenant là một ranh giới lớn; bên trong tenant vẫn có ticket riêng tư, nhóm phụ trách khác nhau và phần dữ liệu nội bộ cần hạn chế.
+Nor should one conclude “same tenant is sufficient permission”. Tenant is a coarse boundary; inside a tenant there are still private tickets, different support teams, and internal data parts that must be restricted.
 
-## 13. Kiểm tra relationship trong luồng backend
+## 13. Checking Relationships in the Backend Flow
 
-Mã giả sau minh họa việc đọc ghi chú nội bộ:
+The following pseudocode illustrates reading internal notes:
 
 ```text
 principal = authentication.requireVerifiedPrincipal()
@@ -564,101 +564,101 @@ if decision is not ALLOW:
 return ticketRepository.readInternalNotes(ticket.id)
 ```
 
-Đây là mô tả luồng xử lý, không phải mã SDK có thể chạy ngay.
+This is a processing flow description, not runnable SDK code.
 
-Những điểm cần giữ đúng khi hiện thực:
+Points to preserve in implementation:
 
-- Subject lấy từ principal đã xác thực.
-- Resource lấy từ đối tượng thực tế mà backend sẽ đọc.
-- Permission là hành động cụ thể, không do client tùy ý đổi thành quyền dễ hơn.
-- Chỉ trả ghi chú nội bộ sau khi nhận allow phù hợp.
-- Timeout hoặc lỗi engine không được dùng làm căn cứ trả dữ liệu được bảo vệ.
+- Subject comes from the authenticated principal.
+- Resource comes from the actual object the backend will read.
+- Permission is the specific action, not arbitrarily swapped by the client for an easier permission.
+- Return internal notes only after receiving an appropriate allow.
+- Timeouts or engine errors must not be used as grounds to return protected data.
 
-Endpoint đọc phần công khai cần một permission khác. Endpoint tải file hoặc xuất ticket cũng cần kiểm tra quyền phù hợp thay vì chỉ dựa vào việc người dùng đã mở trang trước đó.
+An endpoint reading the public portion needs a different permission. Endpoints downloading attachments or exporting tickets also need appropriate permission checks rather than relying on the user having previously opened the page.
 
-Nếu dùng cache, khóa và cơ chế cập nhật phải phản ánh đúng subject, resource, permission cùng những yếu tố ảnh hưởng đến quyết định. Kết quả allow cho Lan trên phần công khai không được tái sử dụng cho Huy hoặc cho phần nội bộ.
+If caching is used, keys and update mechanisms must accurately reflect subject, resource, permission, and any factors affecting the decision. An allow result for Lan on the public portion must not be reused for Huy or for the internal portion.
 
-Một quyết định cũng có thời điểm. Nếu quan hệ thay đổi giữa lúc check và lúc cập nhật dữ liệu quan trọng, ứng dụng cần cơ chế phiên bản, giao dịch hoặc kiểm tra lại phù hợp với bất biến nghiệp vụ; check trước đó không bảo đảm trạng thái sẽ đứng yên.
+A decision also applies at a point in time. If relationships change between check and critical data update, the application needs versioning, transactions, or re-checking matching business invariants; an earlier check does not guarantee state will stand still.
 
-## 14. Quan hệ lưu trực tiếp, quan hệ suy ra và dữ kiện theo request
+## 14. Stored Relationships, Derived Permissions, and Request-Time Facts
 
-### 14.1. Quan hệ lưu trực tiếp
+### 14.1. Directly Stored Relationships
 
 ```text
 ticket:acme/T-482#assignee@user:u-huy
 ```
 
-là dữ liệu phân công trực tiếp. Có thể cần giữ nó bền vững vì nó là một phần của trạng thái hiện hành.
+is direct assignment data. It may need to be persisted durably because it is part of current state.
 
-### 14.2. Quyền suy ra
+### 14.2. Derived Permissions
 
 ```text
-Huy có view_internal vì Huy là assignee.
+Huy has view_internal because Huy is assignee.
 ```
 
-là kết quả đánh giá mô hình. Không nhất thiết phải lưu thêm một tuple `view_internal` riêng cho Huy.
+is the result of model evaluation. It is not necessary to store an extra separate `view_internal` tuple for Huy.
 
-Nếu tự vật chất hóa mọi quyền suy ra mà không có cơ chế cập nhật tương ứng, quyền có thể tồn tại sau khi relation nguồn đã bị xóa. Cách tối ưu hóa này cần thiết kế riêng về đồng bộ và thu hồi.
+If all derived permissions are materialized without a corresponding update mechanism, permissions can linger after the source relation has been deleted. Such an optimization requires dedicated synchronization and revocation design.
 
-Một số engine cho phép quy định relation nào nhận gán trực tiếp và relation nào chỉ được suy ra. Đây là cách hữu ích để ngăn việc cấp trực tiếp một permission mà nghiệp vụ muốn kiểm soát qua quan hệ nguồn. [Nguồn: OpenFGA — Direct Relationships](https://openfga.dev/docs/modeling/building-blocks/direct-relationships).
+Some engines allow specifying which relations accept direct assignment and which are derived only. This is a useful way to prevent directly granting a permission that business logic wants controlled through source relations. [Source: OpenFGA — Direct Relationships](https://openfga.dev/docs/modeling/building-blocks/direct-relationships).
 
-### 14.3. Dữ kiện theo request
+### 14.3. Request-Time Facts
 
-Một số hệ thống cho phép đưa quan hệ tạm thời vào yêu cầu kiểm tra. Khi dùng khả năng đó, nguồn dữ kiện phải được kiểm soát giống dữ liệu đã lưu.
+Some systems allow passing temporary relationships into a check request. When using that capability, the source of facts must be controlled just like stored data.
 
-Không được chuyển nguyên một danh sách group do client gửi thành các relationship tin cậy. Nếu backend dùng group claim từ token, cần xác minh token đúng mục đích và đánh giá liệu claim có đủ mới để đáp ứng yêu cầu thu hồi hay không.
+Do not convert a raw group list sent by the client into trusted relationships. If the backend uses group claims from a token, validate the token for its intended purpose and evaluate whether the claim is fresh enough to meet revocation requirements.
 
-Dữ kiện tạm thời chỉ tồn tại trong một request không có nghĩa tác động của nó nhỏ. Trong chính request đó, nó vẫn có thể làm kết quả chuyển từ deny sang allow.
+The fact that temporary data exists only for a single request does not make its impact small. Within that very request, it can still flip the decision from deny to allow.
 
-## 15. Những sai lầm thường gặp khi mô hình hóa subject–resource
+## 15. Common Mistakes When Modeling Subject–Resource Relationships
 
-| Sai lầm | Hệ quả có thể xảy ra | Cách suy nghĩ đúng |
+| Mistake | Possible Consequence | Proper Mindset |
 | --- | --- | --- |
-| Subject lấy từ body request | Người gọi giả danh người có quyền | Dùng principal đã xác thực |
-| Dùng email hoặc tên làm ID bền vững | Quyền gắn sai người sau thay đổi | Dùng ánh xạ danh tính ổn định |
-| Cùng tenant thì cho xem mọi ticket | Mở quyền quá rộng trong tổ chức | Kiểm tra relation theo tài nguyên |
-| Có đường nối bất kỳ thì allow | Suy quyền qua liên hệ không liên quan | Chỉ chấp nhận đường được mô hình cho phép |
-| Observer được đọc toàn bộ payload | Lộ ghi chú nội bộ | Tách permission và kiểm soát dữ liệu trả về |
-| Quyền sửa nội dung bao gồm sửa grant | Người dùng tự mở rộng truy cập | Kiểm tra riêng thao tác đổi quan hệ |
-| Xóa assignee là đã mất mọi quyền | Còn quyền qua nhóm hoặc grant khác | Đánh giá tất cả đường cấp quyền |
-| Đổi nhóm phụ trách như sửa nhãn | Mở quyền cho tập người mới | Đánh giá tác động phân quyền của quan hệ cấu trúc |
-| Kho tuple tự bảo đảm mọi bất biến | Có nhiều assignee hoặc liên kết sai tenant | Giữ ràng buộc nghiệp vụ ở quy trình ghi |
-| Kết quả allow được lưu vô thời hạn | Quyền thu hồi không có hiệu lực kịp thời | Thiết kế độ mới và cập nhật quyết định |
+| Taking subject from request body | Caller impersonates an authorized user | Use authenticated principal |
+| Using email or name as durable ID | Permissions attach to wrong person after changes | Use stable identity mapping |
+| Same tenant grants view of all tickets | Overly broad access within the organization | Check resource-scoped relations |
+| Any connecting path yields allow | Deriving permissions via unrelated links | Accept only paths permitted by the model |
+| Observer can read full payload | Internal notes leaked | Separate permissions and control returned data |
+| Content edit permission includes grant edits | User expands their own access | Separately authorize relationship-modifying actions |
+| Removing assignee revokes all permissions | Permissions remain via team or other grants | Evaluate all granting paths |
+| Changing support team treated like label edit | Opens access to a new set of people | Assess authorization impact of structural relations |
+| Tuple store enforces all invariants alone | Multiple assignees or cross-tenant links | Enforce business constraints in write workflows |
+| Allow results cached indefinitely | Revoked permissions remain effective too long | Design freshness and decision updates |
 
-Những lỗi này thường đến từ việc đánh đồng quan hệ nghiệp vụ, grant trực tiếp và quyền hiệu lực. Khi điều tra, cần hỏi rõ đang nói về lớp nào.
+These mistakes often stem from conflating business relationships, direct grants, and effective permissions. When investigating, clarify which layer is being discussed.
 
-## 16. Bài tập suy luận và kết quả mong đợi
+## 16. Reasoning Exercises and Expected Results
 
-Các tình huống sau dùng đúng dữ liệu và chính sách ticket ở phần 7. Đây là bài tập học thuật, không phải kết quả đã chạy một hệ thống thực tế.
+The following scenarios use the exact ticket data and policy from section 7. These are academic exercises, not results from running a real system.
 
-### Tình huống A: Mai muốn đọc ghi chú nội bộ
+### Scenario A: Mai Wants to Read Internal Notes
 
-Mai là observer. Permission `view_internal` chỉ gồm assignee và người tham gia nhóm phụ trách. Với dữ liệu đã cho, Mai không thỏa nhánh nào nên không được đọc.
+Mai is an observer. The `view_internal` permission includes only assignee and participants of the support team. With the given data, Mai satisfies neither branch and cannot read.
 
-Việc Mai nhìn thấy phần công khai hoặc biết đúng ticket ID không làm thay đổi kết luận.
+That Mai can see the public portion or knows the exact ticket ID does not change the conclusion.
 
-### Tình huống B: Huy mất assignee nhưng được thêm làm member Tier 1
+### Scenario B: Huy Loses Assignee but Is Added as a Tier 1 Member
 
-Huy vẫn đọc và ghi nội bộ qua nhóm. Tuy nhiên, Huy chưa được phân công lại ticket vì permission `reassign` chỉ dành cho lead của nhóm phụ trách.
+Huy can still read and write internally via the team. However, Huy cannot reassign the ticket because the `reassign` permission is reserved for the lead of the support team.
 
-Muốn kết luận quyền hiệu lực phải xem cả dữ liệu mới, không chỉ sự kiện “đã xóa assignee”.
+To determine effective permissions, look at the full new data, not just the event “assignee removed”.
 
-### Tình huống C: Ticket chuyển từ Tier 1 sang Tier 2
+### Scenario C: Ticket Moves from Tier 1 to Tier 2
 
-Nếu An chỉ có quyền thông qua membership Tier 1, An sẽ mất đường quyền đó khi thay đổi có hiệu lực. Thành viên Tier 2 có thể nhận quyền theo mô hình.
+If An had access only through Tier 1 membership, An will lose that permission path when the change takes effect. Tier 2 members may gain access according to the model.
 
-Nhưng Huy vẫn có thể giữ quyền nếu assignee trực tiếp chưa đổi. Đây là lý do chuyển nhóm và chuyển người xử lý cần được quy định rõ trong nghiệp vụ.
+However, Huy can still keep permissions if direct assignee has not changed. This is why team transfer and handler reassignment must be clearly defined in business logic.
 
-### Tình huống D: Lan vừa là requester vừa trở thành nhân viên Tier 1
+### Scenario D: Lan Is Both Requester and Becomes a Tier 1 Staff Member
 
-Lan có thể nhận thêm quyền nội bộ qua membership nhóm, nếu hệ thống chủ ý áp dụng chính sách đó. Nếu nghiệp vụ yêu cầu người gửi ticket không được xử lý chính ticket của mình, mô hình hiện tại chưa biểu diễn yêu cầu tách nhiệm vụ này.
+Lan may gain internal permissions through team membership if the system intentionally applies that policy. If business rules forbid ticket requesters from handling their own tickets, the current model does not yet express this separation-of-duties requirement.
 
-Cần bổ sung quy tắc phù hợp và đánh giá ảnh hưởng, thay vì giả định quan hệ requester tự có tính chất deny.
+Appropriate rules must be added and their impact assessed, rather than assuming the requester relation carries an inherent deny property.
 
-### Tình huống E: Một group trong token đã bị thu hồi ở nguồn
+### Scenario E: A Group in a Token Was Revoked at the Source
 
-Nếu quyết định vẫn dùng membership cũ từ token, người dùng có thể giữ quyền trong thời gian dữ kiện còn được chấp nhận. Cần xác định nguồn hiện hành, thời hạn sử dụng và cơ chế thu hồi theo yêu cầu hệ thống.
+If decisions still use stale memberships from a token, the user may retain access for as long as those facts remain accepted. Define the authoritative source, validity window, and revocation mechanism according to system requirements.
 
-Câu hỏi đúng không chỉ là “token hợp lệ không?”, mà còn là “dữ kiện quan hệ này có đủ tin cậy và đủ mới cho quyết định hiện tại không?”.
+The right question is not only “is the token valid?”, but also “are these relationship facts sufficiently trusted and fresh for the current decision?”.
 
-Khi thiết kế một relationship, hãy diễn đạt nó thành câu đầy đủ: **chủ thể nào có quan hệ gì với tài nguyên nào, quan hệ đến từ đâu, ai được thay đổi nó và những hành động nào được suy ra**. Nếu trả lời rõ các phần đó, mô hình sẽ dễ giải thích và dễ duy trì hơn khi người dùng, nhóm và tài nguyên thay đổi.
+When designing a relationship, state it as a complete sentence: **which subject has what relation with which resource, where does the relationship come from, who can change it, and what actions are derived from it**. Clearly answering those parts makes the model easier to explain and maintain as users, groups, and resources change.

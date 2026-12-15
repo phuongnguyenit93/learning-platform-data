@@ -1,168 +1,168 @@
-# Bảo toàn sự kiện, cấu hình và dấu vết thay đổi
+# Preserving Events, Configurations, and Change Audit Trails
 
-## 1. Mục tiêu của bảo toàn bằng chứng
+## 1. Objectives of Evidence Preservation
 
-Trong một sự cố danh tính, nhóm vận hành cần trả lời những câu hỏi như: ai đã thay đổi client, quyền nào được cấp thêm, khóa nào được sử dụng, phiên nào có thể bị ảnh hưởng và thay đổi xảy ra trước hay sau khi khoanh vùng.
+During an identity incident, the operations team needs to answer questions such as: who modified the client, which privileges were added, which keys were used, which sessions may be affected, and whether changes occurred before or after containment.
 
-Nếu chỉ lưu một ảnh chụp màn hình lỗi, nhiều dữ kiện sẽ mất khi log xoay vòng, event hết thời gian lưu, cấu hình được sửa hoặc một nút được thay thế. Ngược lại, thu thập không kiểm soát có thể làm lộ thêm token, credential và dữ liệu người dùng.
+If you only save an error screenshot, critical facts disappear as logs rotate, events expire, configurations are edited, or nodes are replaced. Conversely, uncontrolled collection can further expose tokens, credentials, and user data.
 
-**Bảo toàn** là giữ dữ liệu liên quan cùng ngữ cảnh nguồn, thời điểm và dấu vết xử lý để có thể kiểm tra lại. Nó không đồng nghĩa phải thu thập toàn bộ dữ liệu của hệ thống.
+**Preservation** means keeping relevant data together with source context, timestamps, and handling provenance so it can be re-examined. It does not mean collecting every byte of data on the entire system.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định nguồn bằng chứng quan trọng trong hệ thống dùng Keycloak.
-- Giữ cấu hình hiện tại trước khi thay đổi và đối chiếu với baseline.
-- Phân biệt bản gốc được bảo vệ với bản đã che dùng để phân tích/chia sẻ.
-- Lập manifest, kiểm tra toàn vẹn và ghi chuỗi bàn giao.
-- Dựng timeline từ nhiều nguồn có độ tin cậy khác nhau.
-- Ghi rõ khoảng trống và giới hạn của kết luận.
+- Identify critical evidence sources in systems using Keycloak.
+- Capture current configurations before making changes and compare them against a baseline.
+- Distinguish protected originals from redacted working/sharing copies.
+- Create manifests, verify integrity, and record chain of custody.
+- Reconstruct timelines from multiple sources of varying reliability.
+- Explicitly document gaps and bounds on conclusions.
 
-Nội dung tập trung vào vận hành IAM chung, không phụ thuộc ngôn ngữ lập trình hoặc framework ứng dụng.
+The content focuses on general IAM operations, independent of application programming languages or frameworks.
 
-## 2. Ưu tiên giữa bảo toàn và khoanh vùng
+## 2. Prioritizing Between Preservation and Containment
 
-Một hệ thống đang bị lạm dụng cần được khoanh vùng. Không trì hoãn hành động cần thiết chỉ để chờ có bộ bằng chứng hoàn hảo.
+An actively abused system must be contained. Do not delay necessary actions just to wait for a perfect evidence package.
 
-Tuy nhiên, nhiều hành động khắc phục làm mất hoặc thay đổi dữ liệu quan trọng:
+However, many remediation actions destroy or alter important traces:
 
-| Hành động | Dấu vết có thể thay đổi hoặc mất |
+| Action | Traces That May Change or Be Lost |
 |---|---|
-| Chấm dứt phiên | Trạng thái phiên đang tồn tại và liên kết liên quan |
-| Xóa client/provider/tài khoản | Cấu hình, quyền và quan hệ cần điều tra |
-| Xoay hoặc loại khóa | Thông tin khóa đang hoạt động và trust trước thay đổi |
-| Redeploy hoặc thay container | Log cục bộ, trạng thái tạm và thông tin runtime |
-| Phục hồi cơ sở dữ liệu | Dữ liệu sau điểm khôi phục và thứ tự thay đổi |
-| Thay đổi logging | Nội dung, định dạng và điều kiện quan sát sau đó |
+| Terminating sessions | Active session state and related links |
+| Deleting clients/providers/accounts | Configurations, permissions, and relationships needed for investigation |
+| Rotating or removing keys | Active key details and pre-change trust state |
+| Redeploying or replacing containers | Local logs, ephemeral state, and runtime information |
+| Restoring a database | Post-restore-point data and change ordering |
+| Changing logging settings | Subsequent log contents, format, and observability conditions |
 
-Khi có thể thực hiện an toàn trong thời gian ngắn, ghi trạng thái cần thiết trước khi thay đổi. Nếu phải hành động ngay, ghi rõ thao tác, người thực hiện, thời điểm, lý do và dữ liệu chưa kịp giữ.
+When safe to do quickly, capture necessary state before making changes. If you must act immediately, record the operation, executor, timestamp, reason, and which data could not be captured in time.
 
-Timeline nên phân biệt thay đổi do người tấn công, thay đổi hợp lệ trước sự cố và thay đổi của đội ứng phó. Một lệnh quản trị khẩn cấp cũng có thể tạo audit event mới.
+Timelines should distinguish attacker changes, legitimate pre-incident changes, and response-team changes. An emergency admin command can also generate new audit events.
 
-## 3. Lập phạm vi thu thập
+## 3. Scoping Collection
 
-Bắt đầu từ một mã sự cố và phạm vi giả định:
+Start with an incident ID and working scope hypothesis:
 
 ```text
-Sự cố: thay redirect URI của một client ngoài quy trình
-Phạm vi ban đầu: realm đối tác, client portal, khoảng thời gian nghi ngờ
-Câu hỏi: ai thay đổi, thay đổi gì, token/phiên nào có thể liên quan?
-Nguồn ưu tiên: admin events, cấu hình client, log quản trị và triển khai
+Incident: out-of-process modification of a client's redirect URI
+Initial scope: partner realm, portal client, suspected timeframe
+Questions: who changed it, what changed, which tokens/sessions may be affected?
+Priority sources: admin events, client configuration, admin logs, and deployments
 ```
 
-Sau đó mở rộng theo bằng chứng. Nếu cùng tài khoản quản trị đã sửa provider hoặc role, cần đánh giá các đối tượng liên quan; không giới hạn điều tra vào client đầu tiên chỉ vì đó là nơi cảnh báo xuất hiện.
+Then expand based on evidence. If the same admin account altered providers or roles, evaluate related objects; do not confine investigation to the first client simply because that is where the alert appeared.
 
-Ghi:
+Record:
 
-- Realm, client, tenant và môi trường.
-- Phiên bản, bản phân phối và artifact đang chạy.
-- Khoảng thời gian nghi ngờ cùng độ không chắc chắn.
-- Các câu hỏi mà từng nguồn dữ liệu dự kiến trả lời.
-- Chủ sở hữu nguồn và thời gian lưu còn lại.
-- Giới hạn truy cập, độ nhạy cảm và dung lượng ước tính.
+- Realm, client, tenant, and environment.
+- Running version, distribution, and artifact.
+- Suspected timeframe along with uncertainty bounds.
+- Questions each data source is expected to answer.
+- Source owner and remaining retention window.
+- Access restrictions, sensitivity, and estimated size.
 
-Không mặc định mọi nguồn đều có dữ liệu từ trước. Bật admin events sau khi phát hiện không tái tạo các sự kiện chưa từng được lưu.
+Do not assume every source already holds historical data. Enabling admin events after discovery does not recreate events that were never stored.
 
-## 4. Kiểm kê các nguồn bằng chứng
+## 4. Inventorying Evidence Sources
 
-| Nguồn | Thông tin có thể cung cấp | Giới hạn cần nhớ |
+| Source | Information It Can Provide | Limitations to Remember |
 |---|---|---|
-| User events của Keycloak | Đăng nhập, lỗi và các sự kiện danh tính được cấu hình | Chỉ có loại sự kiện đã bật và còn trong thời gian lưu |
-| Admin events | Thao tác quản trị, tài nguyên và ngữ cảnh quản trị tùy cấu hình | Không mặc nhiên chứa đầy đủ trạng thái trước/sau |
-| Log server Keycloak | Lỗi, xử lý runtime, khởi động và thành phần liên quan | Có thể phân tán theo nút, bị xoay hoặc thiếu chi tiết |
-| Cấu hình qua Admin API/export phù hợp | Trạng thái cấu hình tại thời điểm thu thập | Không phải lịch sử; một số dữ liệu có thể bị ẩn hoặc không được xuất |
-| Cơ sở dữ liệu và backup nhất quán | Trạng thái và dữ liệu được lưu tại điểm chụp | Cần quy trình phù hợp để có snapshot sử dụng được |
-| Proxy/ingress/gateway | Request, tuyến, status và upstream | Có thể không biết quyết định IAM bên trong |
-| IdP/LDAP bên ngoài | Xác thực, thay đổi tài khoản/group hoặc quản trị nguồn | Có thể là chính nguồn bị xâm phạm hoặc không đủ retention |
-| Ứng dụng/API | Token được chấp nhận, quyết định quyền và hành vi nghiệp vụ | Không tự phản ánh mọi thay đổi tại Keycloak |
-| CI/CD, Git và registry | Cấu hình dự kiến, review, triển khai và image | Tác giả/commit time không tự chứng minh ai thực sự thực hiện |
-| Secret manager/KMS/HSM | Truy cập bí mật, phiên bản khóa và hoạt động quản lý | Phạm vi audit và mức chi tiết phụ thuộc dịch vụ/cấu hình |
+| Keycloak user events | Logins, errors, and configured identity events | Only includes enabled event types still within retention |
+| Admin events | Admin actions, resources, and admin context per config | Do not inherently contain full before/after state |
+| Keycloak server logs | Errors, runtime processing, startup, and components | May be distributed per node, rotated, or lack detail |
+| Configuration via Admin API/proper export | Configuration state at collection time | Not historical; some fields may be masked or omitted |
+| Database and consistent backups | State and data stored at snapshot time | Requires proper procedures for a usable snapshot |
+| Proxy/ingress/gateway | Requests, routes, statuses, and upstreams | May be unaware of internal IAM decisions |
+| External IdP/LDAP | Authentications, account/group changes, or source admin actions | May itself be the compromised source or lack retention |
+| Applications/APIs | Accepted tokens, permission decisions, and business actions | Do not automatically reflect all changes inside Keycloak |
+| CI/CD, Git, and registries | Intended config, reviews, deployments, and images | Author/commit times do not prove who actually executed |
+| Secret manager/KMS/HSM | Secret access, key versions, and management actions | Audit scope and granularity depend on service/config |
 
-Không coi một nguồn duy nhất là toàn bộ sự thật. Một tài khoản quản trị bị chiếm vẫn có thể tạo log mang tên tài khoản hợp lệ. Một hệ thống bị xâm phạm có thể bị xóa hoặc sửa log cục bộ.
+Do not treat a single source as the whole truth. A compromised admin account can still generate logs bearing a legitimate account name. A compromised host can have local logs deleted or tampered with.
 
-## 5. Hiểu user events và admin events
+## 5. Understanding User Events and Admin Events
 
-User events tập trung vào các hoạt động danh tính. Admin events tập trung vào thao tác quản trị. Các loại được lưu, trường dữ liệu, nơi lưu và chính sách hết hạn cần được xác nhận trên đúng phiên bản và cấu hình.
+User events focus on identity activities. Admin events focus on administrative operations. Stored event types, fields, storage location, and expiration policies must be verified on your exact version and configuration.
 
-Khi thu thập, giữ cả cấu hình ghi sự kiện:
+When collecting, also capture the event-recording configuration:
 
-- Những loại sự kiện nào đang bật?
-- Có lưu sự kiện hay chỉ chuyển tới listener ngoài?
-- Thời gian hết hạn và cơ chế xóa là gì?
-- Admin event có kèm representation không?
-- Những listener hoặc đích log nào đang hoạt động?
+- Which event types are enabled?
+- Are events stored, or only forwarded to external listeners?
+- What are the expiration time and purge mechanism?
+- Do admin events include representations?
+- Which listeners or log destinations are active?
 
-Nếu không lưu representation, một event vẫn có thể cho biết tài nguyên nào bị cập nhật nhưng không cho biết đầy đủ nội dung thay đổi. Nếu có representation, dữ liệu có thể nhạy cảm và vẫn không nhất thiết bao gồm toàn bộ trạng thái trước/sau.
+Without representations, an event may still show which resource was updated without revealing the full change content. With representations, data can be sensitive and still does not necessarily capture complete before/after state.
 
-Không dùng một admin event cập nhật làm bản diff hoàn chỉnh nếu chưa đối chiếu cách event được tạo. Cần kết hợp snapshot, baseline hoặc các nguồn khác.
+Do not use a single update admin event as a complete diff without verifying how the event is generated. Combine with snapshots, baselines, or other sources.
 
-## 6. Chụp cấu hình hiện tại trước khi sửa
+## 6. Capturing Current Configuration Before Modifying
 
-Một snapshot cấu hình có giá trị cần gắn với thời điểm, nguồn và phạm vi cụ thể.
+A valuable configuration snapshot must be tied to a specific timestamp, source, and scope.
 
-Những nhóm cấu hình thường liên quan:
+Commonly relevant configuration groups:
 
-- Realm, chính sách phiên, token và xác thực.
-- Client, loại giao thức, redirect URI, web origin và URL đăng xuất.
-- Client scope, protocol mapper và hợp đồng claim.
-- Realm/client role, composite role, group và các liên kết quyền.
-- Identity Provider, LDAP provider và mapper tương ứng.
-- Luồng xác thực, required action và chính sách credential.
-- Cấu hình quản trị, tài khoản/quyền quản trị liên quan.
-- Metadata khóa công khai, định danh provider khóa và trạng thái sử dụng.
-- Hostname, proxy, đường dẫn công khai và cấu hình triển khai.
-- Image digest, extension, theme và manifest vận hành liên quan.
+- Realms, session, token, and authentication policies.
+- Clients, protocol types, redirect URIs, web origins, and logout URLs.
+- Client scopes, protocol mappers, and claim contracts.
+- Realm/client roles, composite roles, groups, and permission links.
+- Identity Providers, LDAP providers, and corresponding mappers.
+- Authentication flows, required actions, and credential policies.
+- Admin configuration and relevant admin accounts/permissions.
+- Public key metadata, key provider IDs, and usage status.
+- Hostnames, proxies, public paths, and deployment config.
+- Image digests, extensions, themes, and operational manifests.
 
-Không xuất private key, mật khẩu hoặc mọi biến môi trường vào một file làm việc thông thường chỉ để có “snapshot đầy đủ”. Thu thập metadata và tham chiếu phiên bản khi đủ cho câu hỏi. Nếu bí mật thật sự cần được giữ làm bằng chứng, nó phải có chế độ bảo vệ riêng.
+Do not export private keys, passwords, or all environment variables into an ordinary working file just for a “complete snapshot.” Collect metadata and version references when sufficient for the question. If a secret truly must be preserved as evidence, it requires separate protection controls.
 
-### 6.1. Realm export không phải bản sao toàn hệ thống
+### 6.1. A Realm Export Is Not a Full-System Backup
 
-Một bản export realm không nên được coi là backup đầy đủ của cơ sở dữ liệu, phiên, sự kiện, khóa bên ngoài, extension và hạ tầng tích hợp. Nội dung phụ thuộc phương thức export, quyền truy cập và phiên bản.
+A realm export must not be treated as a full backup of the database, sessions, events, external keys, extensions, and integration infrastructure. Contents depend on export method, access permissions, and version.
 
-Admin API cũng có thể trả dữ liệu đã ẩn hoặc một phần. Ghi rõ phương thức thu thập và những gì nó không bao phủ.
+The Admin API may also return masked or partial data. Explicitly record the collection method and what it does not cover.
 
-Không import lại bản export vào môi trường đang điều tra chỉ để kiểm tra file. Thử nghiệm phục hồi hoặc phân tích sâu nên dùng môi trường cách ly phù hợp.
+Do not re-import an export into the environment under investigation just to inspect the file. Recovery tests or deep analysis should use an appropriately isolated environment.
 
-## 7. Giữ dữ liệu nhất quán và hạn chế thay đổi nguồn
+## 7. Maintaining Data Consistency and Limiting Source Changes
 
-Ưu tiên phương thức chỉ đọc với quyền tối thiểu đáp ứng nhiệm vụ. Ghi lại tài khoản/công cụ thu thập, vì chính các request thu thập có thể xuất hiện trong audit hoặc log truy cập.
+Prefer read-only methods with least-privilege permissions sufficient for the task. Log the collecting account/tool, since collection requests themselves may appear in audits or access logs.
 
-Với cơ sở dữ liệu, dùng quy trình snapshot/backup nhất quán được hệ quản trị và tổ chức hỗ trợ. Một bản sao file đang ghi hoặc các truy vấn rời rạc ở thời điểm khác nhau có thể không thể hiện cùng một trạng thái logic.
+For databases, use consistent snapshot/backup procedures supported by the DBMS and organization. Copying files actively being written or running disconnected queries at different timestamps may fail to reflect one coherent logical state.
 
-Với log nhiều nút, thu theo đúng phạm vi và xác định các khoảng thời gian chồng lấn. Giữ thông tin instance/pod, thời gian bắt đầu-kết thúc và quá trình thay thế nút.
+For multi-node logs, collect across the right scope and account for overlapping time ranges. Retain instance/pod info, start/end timestamps, and node replacement events.
 
-Không sửa trực tiếp database, xóa dữ liệu sự kiện hoặc khởi động lại hàng loạt chỉ để làm nguồn “dễ thu thập hơn”. Nếu cần thay đổi phục vụ ứng phó, tách rõ đó là hành động khắc phục và ghi vào timeline.
+Do not directly edit databases, delete event records, or perform mass restarts merely to make sources “easier to collect.” If changes are required for response, separate them clearly as remediation actions and record them in the timeline.
 
-Dữ liệu dễ mất cần được ưu tiên: log sắp xoay, sự kiện gần hết hạn và trạng thái tạm liên quan. Việc thu bộ nhớ hoặc dữ liệu đặc biệt nhạy cảm chỉ nên thực hiện khi có mục tiêu, năng lực và quy trình phù hợp; không phải bước bắt buộc cho mọi sự cố.
+Prioritize volatile data: logs about to rotate, expiring events, and relevant ephemeral state. Memory capture or ultra-sensitive data collection should be performed only with clear objectives, capability, and approved procedures; it is not mandatory for every incident.
 
-## 8. Bản gốc, bản làm việc và bản chia sẻ
+## 8. Originals, Working Copies, and Shared Copies
 
-Nên phân biệt ba loại artifact:
+Distinguish three artifact classes:
 
-| Loại | Mục đích | Quy tắc chính |
+| Class | Purpose | Core Rule |
 |---|---|---|
-| Bản gốc đã thu thập | Giữ nguyên dữ liệu tại thời điểm thu | Bảo vệ chặt, hạn chế sửa và truy cập |
-| Bản làm việc | Phân tích, chuẩn hóa hoặc đối chiếu | Có liên kết đến bản gốc và ghi phép biến đổi |
-| Bản chia sẻ | Báo cáo, hỗ trợ và phối hợp | Đã che dữ liệu phù hợp với người nhận |
+| Collected original | Preserve data exactly as collected | Strictly protect; restrict modification and access |
+| Working copy | Analysis, normalization, or correlation | Link back to original and log transformations |
+| Shared copy | Reporting, support, and coordination | Redact data appropriately for recipients |
 
-Một file đã che dữ liệu không còn giống byte với bản gốc. Nó cần hash riêng và hồ sơ cho biết được tạo từ artifact nào, bằng quy trình nào.
+A redacted file is no longer byte-identical to the original. It needs its own hash and metadata recording which original artifact it came from and by which process.
 
-Không ghi đè bản gốc bằng bản đã che. Ngược lại, không gửi bản gốc chứa credential chỉ vì người nhận cần hiểu một mã lỗi. Thường có thể trích xuất trường cần thiết hoặc tạo mẫu request với placeholder.
+Never overwrite an original with a redacted copy. Conversely, never send an original containing credentials simply because a recipient needs to understand an error code. Often you can extract needed fields or build a sample request with placeholders.
 
-Các dữ liệu cần xem xét gồm token, cookie, authorization code, mật khẩu, bind secret, khóa riêng, thuộc tính người dùng và dữ liệu tenant. Base64, URL encoding hoặc file nén không làm dữ liệu bớt nhạy cảm.
+Sensitive fields to check include tokens, cookies, authorization codes, passwords, bind secrets, private keys, user attributes, and tenant data. Base64, URL encoding, or archive compression do not make data non-sensitive.
 
-## 9. Hash và manifest bảo toàn
+## 9. Hashes and Preservation Manifests
 
-Hash mật mã giúp phát hiện thay đổi nội dung sau khi đã tạo giá trị đối chiếu. Nó không tự chứng minh dữ liệu do ai tạo, dữ liệu nguồn có đúng hay đã bị sửa trước lúc thu thập.
+Cryptographic hashes detect content modification after a reference value is generated. They do not prove who created the data, whether the source data was accurate, or whether it was tampered with before collection.
 
-Ví dụ tính SHA-256 cho một file bằng PowerShell:
+Example computing SHA-256 for a file in PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath 'X:\incident-042\originals\admin-events.json'
 ```
 
-Đây là đường dẫn minh họa, không phải thao tác cần chạy trên môi trường đang điều tra. Chỉ tính hash khi file đã được thu và đóng ổn định theo quy trình.
+This is an illustrative path, not a command to run directly on the environment under investigation. Compute hashes only once the file is collected and finalized per procedure.
 
-Một manifest có thể mô tả:
+A manifest may describe:
 
 ```json
 {
@@ -178,184 +178,184 @@ Một manifest có thể mô tả:
     "to": "2026-11-30T08:25:00Z"
   },
   "content_hash_algorithm": "SHA-256",
-  "content_hash": "<giá-trị-thực-tế>",
+  "content_hash": "<actual-value>",
   "classification": "restricted",
-  "limitations": ["<khoảng-trống-đã-xác-định>"]
+  "limitations": ["<identified-gaps>"]
 }
 ```
 
-Không coi hash đặt cạnh file trên cùng một máy bị xâm phạm là bảo đảm đầy đủ. Người có thể sửa cả file lẫn hash có thể thay cả hai. Manifest và giá trị đối chiếu cần được bảo vệ bằng cơ chế lưu trữ, quyền truy cập hoặc xác nhận độc lập phù hợp.
+Do not treat a hash stored beside a file on the same compromised host as sufficient assurance. Anyone who can alter the file can alter both. Manifests and reference hashes must be protected via appropriate storage, access control, or independent verification.
 
-Nếu dùng chữ ký cho manifest, quản lý khóa ký và trust của nó riêng. Chữ ký xác nhận theo mô hình khóa đã thiết lập, không biến một nguồn chưa đáng tin thành sự thật.
+If signing manifests, manage signing keys and trust separately. Signatures validate against the established key model; they do not turn an untrusted source into truth.
 
-## 10. Ghi chuỗi tiếp nhận, truy cập và bàn giao
+## 10. Recording Custody, Access, and Handoff Chains
 
-Để kiểm tra lại một artifact, cần biết ai thu, ai nhận, khi nào, bằng cách nào và artifact có bị biến đổi không.
+To re-examine an artifact later, you must know who collected it, who received it, when, how, and whether it was transformed.
 
-Một bản ghi bàn giao tối thiểu gồm:
+A minimal handoff record includes:
 
 ```text
 Artifact reference
-Người/nhóm giao và nhận
-Thời điểm UTC
-Mục đích truy cập hoặc bàn giao
-Kênh/kho được sử dụng
-Hash trước và sau khi nhận nếu áp dụng
-Phép biến đổi đã thực hiện
-Ghi chú về giới hạn hoặc lỗi
+Sending and receiving individuals/groups
+UTC timestamp
+Purpose of access or handoff
+Channel/repository used
+Pre- and post-receipt hashes if applicable
+Transformations performed
+Notes on limitations or errors
 ```
 
-Tránh dùng tên file như thông tin duy nhất. File có thể đổi tên hoặc hai file có cùng tên nhưng khác nội dung; artifact reference và hash giúp phân biệt.
+Avoid relying solely on filenames. Filenames can change, or two files can share a name with different contents; artifact references and hashes disambiguate them.
 
-Ghi hoạt động đọc/trích xuất theo mức cần thiết, hạn chế khả năng sửa và kiểm soát export. Một thư mục “chỉ dành cho điều tra” nhưng ai cũng có quyền ghi chưa bảo đảm bản gốc được giữ nguyên.
+Log read/extract activity as appropriate, restrict modification, and control exports. A folder labeled “investigation only” where everyone has write access does not guarantee originals remain intact.
 
-Cơ chế lưu bất biến hoặc versioning có thể hữu ích, nhưng vẫn cần xác định quyền quản trị, retention và khả năng xóa/ghi đè thực tế.
+Immutable storage or versioning can help, yet admin rights, retention, and actual delete/overwrite capabilities still must be verified.
 
-## 11. Dựng timeline với thời gian và độ không chắc chắn
+## 11. Building Timelines with Time and Uncertainty
 
-Một sự kiện có thể có nhiều thời điểm:
+A single event can carry multiple timestamps:
 
-- Thời gian được ghi trong message/claim.
-- Thời gian server xử lý và tạo event.
-- Thời gian proxy nhận request.
-- Thời gian collector tiếp nhận.
-- Thời gian người điều tra thu artifact.
+- Time recorded inside a message/claim.
+- Time the server processed and emitted the event.
+- Time the proxy received the request.
+- Time the collector ingested it.
+- Time the investigator collected the artifact.
 
-Không coi chúng giống nhau. Collector có thể nhận muộn do hàng đợi; đồng hồ giữa các nút có thể lệch; một claim trong token nghi ngờ có thể do người tấn công tự đặt.
+Do not treat them as identical. Collectors may ingest late due to queues; clocks across nodes may drift; claims inside a suspicious token may have been fabricated by the attacker.
 
-Khi chuẩn hóa:
+When normalizing:
 
-1. Giữ nguyên timestamp gốc và múi giờ/độ chính xác có sẵn.
-2. Tạo trường UTC để đối chiếu.
-3. Ghi sai lệch đồng hồ đã biết và cách xác định.
-4. Giữ event time và ingestion time riêng.
-5. Ghi khoảng không chắc chắn thay vì tạo độ chính xác giả.
+1. Preserve original timestamps and available timezone/precision.
+2. Add a UTC field for alignment.
+3. Document known clock skew and how it was determined.
+4. Keep event time and ingestion time separate.
+5. Record uncertainty intervals rather than inventing false precision.
 
-Không tự sửa timestamp trong bản gốc. Nếu cần điều chỉnh cho phân tích, làm trên bản làm việc và lưu quy tắc chuyển đổi.
+Do not alter timestamps inside originals. When adjusting for analysis, work on working copies and record the conversion rule.
 
-Ví dụ:
+Example:
 
-| Thời điểm chuẩn hóa | Quan sát | Nguồn | Giới hạn |
+| Normalized Time | Observation | Source | Limitation |
 |---|---|---|---|
-| 08:10:02Z | Client bị cập nhật | Admin event | Không có representation trước thay đổi |
-| 08:10:04Z | Request quản trị thành công | Proxy | Chỉ xác định tài khoản/kết nối quan sát được |
-| 08:12:00Z | Pipeline hợp lệ bắt đầu | CI/CD | Cần đối chiếu artifact và review |
-| 08:15:30Z | Token được API chấp nhận | API | Claim không tự chứng minh người thật thực hiện |
+| 08:10:02Z | Client updated | Admin event | No pre-change representation |
+| 08:10:04Z | Admin request succeeded | Proxy | Identifies only observed account/connection |
+| 08:12:00Z | Legitimate pipeline started | CI/CD | Must correlate artifact and review |
+| 08:15:30Z | Token accepted by API | API | Claims do not prove human actor identity |
 
-## 12. Dấu vết thay đổi cần đối chiếu với baseline
+## 12. Change Trails Must Be Compared Against a Baseline
 
-Một snapshot hiện tại cho biết “đang là gì”. Để hiểu “đã thay đổi gì”, cần baseline tin cậy hoặc nhiều snapshot theo thời gian.
+A current snapshot shows “what is.” To understand “what changed,” you need a trusted baseline or multiple snapshots over time.
 
-Nguồn baseline có thể là cấu hình đã review, artifact triển khai đã xác định, backup được xác nhận hoặc hồ sơ thay đổi được kiểm soát.
+Baseline sources may include reviewed configurations, verified deployment artifacts, confirmed backups, or controlled change records.
 
-Những thay đổi đáng chú ý trong IAM gồm:
+Notable IAM changes include:
 
-- Thêm tài khoản hoặc quyền quản trị.
-- Thêm client, mở grant hoặc thay phương thức xác thực client.
-- Mở rộng redirect URI/web origin.
-- Đổi mapper làm xuất hiện role hoặc claim mới.
-- Thay group/composite role hoặc membership có quyền cao.
-- Thêm IdP, LDAP provider hoặc thay quy tắc account linking.
-- Sửa luồng xác thực, MFA hoặc cơ chế phục hồi tài khoản.
-- Thay key provider, metadata, hostname hoặc proxy trust.
-- Tắt audit, giảm retention hoặc đổi nơi chuyển log.
+- Added admin accounts or permissions.
+- Added clients, enabled grants, or altered client authentication methods.
+- Expanded redirect URIs/web origins.
+- Modified mappers introducing new roles or claims.
+- Altered high-privilege groups/composite roles or memberships.
+- Added IdPs, LDAP providers, or modified account-linking rules.
+- Altered authentication flows, MFA, or account-recovery mechanisms.
+- Changed key providers, metadata, hostnames, or proxy trust.
+- Disabled auditing, shortened retention, or altered log destinations.
 
-Không phải mọi diff đều độc hại. Đối chiếu với thay đổi được phê duyệt, người thực hiện, thời gian triển khai và tác động thực tế.
+Not every diff is malicious. Cross-check against approved changes, actors, deployment times, and actual impact.
 
-Lịch sử Git cũng cần được hiểu đúng: commit author hoặc timestamp do client cung cấp không tự chứng minh danh tính người thao tác. Kết hợp dấu vết review, quyền truy cập, pipeline và artifact thực sự được triển khai.
+Git history must also be interpreted accurately: client-supplied commit authors or timestamps do not by themselves prove who executed an action. Combine review trails, access permissions, pipelines, and actually deployed artifacts.
 
-## 13. Đối chiếu nhiều nguồn để đánh giá độ tin cậy
+## 13. Correlating Multiple Sources to Assess Confidence
 
-Một chuỗi đối chiếu có thể là:
+A correlation chain might look like:
 
 ```text
-Admin event cho biết tài nguyên client bị cập nhật
+Admin event shows client resource was updated
         ↓
-Snapshot cho thấy redirect URI hiện tại
+Snapshot shows current redirect URI
         ↓
-Baseline cho thấy URI trước đó
+Baseline shows previous URI
         ↓
-Proxy cho thấy request quản trị ở cùng khoảng thời gian
+Proxy shows admin request in the same timeframe
         ↓
-CI/CD xác nhận có hoặc không có triển khai tương ứng
+CI/CD confirms presence or absence of corresponding deployment
         ↓
-Ứng dụng/API cho thấy việc thay đổi có bị sử dụng hay không
+Application/API shows whether the change was actually used
 ```
 
-Sự trùng khớp làm kết luận mạnh hơn, nhưng vẫn cần phân biệt:
+Agreement strengthens conclusions, yet still distinguish:
 
-- Tài khoản được dùng với người thật đang điều khiển tài khoản.
-- Request thành công với toàn bộ thay đổi đã có hiệu lực ở downstream.
-- Có token được cấp với token đã được sử dụng.
-- Không tìm thấy log với không xảy ra hành vi.
+- Account used vs. real human controlling the account.
+- Request succeeded vs. full change took effect downstream.
+- Token issued vs. token used.
+- Log not found vs. action did not happen.
 
-Nếu log bị thiếu hoặc có dấu hiệu bị can thiệp, ghi rõ. Nguồn độc lập như remote collector, gateway hoặc kho triển khai có thể giúp đối chiếu, nhưng cũng cần đánh giá quyền kiểm soát và khả năng sửa của từng nguồn.
+If logs are missing or show signs of tampering, state that explicitly. Independent sources like remote collectors, gateways, or deployment registries help cross-check, while still evaluating control and mutability of each source.
 
-## 14. Bảo vệ dữ liệu và quyền truy cập bằng chứng
+## 14. Protecting Evidence Data and Access Rights
 
-Kho bằng chứng có thể nhạy cảm hơn log thông thường vì tập trung cấu hình, định danh và dấu vết truy cập.
+Evidence stores can be more sensitive than ordinary logs because they concentrate configurations, identifiers, and access trails.
 
-Cần xác định:
+Define:
 
-- Nhóm nào được đọc bản gốc, bản làm việc và bản chia sẻ.
-- Dữ liệu được mã hóa và phân phối qua kênh nào.
-- Cách truy cập được audit.
-- Thời gian lưu và người quyết định kết thúc lưu.
-- Cơ chế tạo, quản lý và thu hồi quyền tải/export.
-- Cách xử lý bản sao ở máy trạm hoặc artifact hỗ trợ.
+- Which groups may read originals, working copies, and shared copies.
+- How data is encrypted and distributed.
+- How access is audited.
+- Retention duration and who authorizes disposal.
+- How download/export rights are granted, managed, and revoked.
+- How copies on workstations or support artifacts are handled.
 
-Không dùng hash hoặc tên đã rút gọn để mặc định dữ liệu không còn liên quan đến cá nhân. Một định danh ổn định vẫn có thể giúp liên kết hoạt động; mức chia sẻ phải dựa trên nội dung và mục đích.
+Do not assume hashes or shortened names make data non-personal. A stable identifier can still correlate activity; sharing levels must match content and purpose.
 
-Giữ retention phù hợp với nhu cầu xử lý và chính sách tổ chức. Nếu cần ngăn dữ liệu liên quan bị xóa tự động trong thời gian điều tra, phối hợp cơ chế lưu giữ được phép thay vì thay đổi retention toàn bộ hệ thống không có phạm vi.
+Keep retention aligned with handling needs and organizational policy. If relevant data must be prevented from auto-deletion during investigation, coordinate authorized retention holds rather than altering system-wide retention without scope.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Sửa cấu hình trước rồi mới chụp | Mất trạng thái cần so sánh |
-| Chỉ chụp màn hình | Thiếu dữ liệu có cấu trúc, nguồn và tính đầy đủ |
-| Coi bật audit bây giờ là có lịch sử | Bỏ qua khoảng trống trước thời điểm bật |
-| Ghi đè bản gốc bằng bản đã che | Mất khả năng kiểm tra lại nguồn |
-| Hash file nhưng không bảo vệ manifest | Người có quyền sửa có thể thay cả dữ liệu lẫn hash |
-| Tin timestamp mọi nguồn như nhau | Dựng sai thứ tự sự kiện |
-| Coi realm export là backup toàn hệ thống | Bỏ sót phiên, sự kiện, khóa hoặc hạ tầng ngoài phạm vi export |
-| Gửi raw token/assertion để hỗ trợ | Tạo thêm sự cố lộ credential/dữ liệu |
-| Chỉ tìm sự kiện thất bại | Bỏ sót thay đổi và truy cập trái phép thành công |
-| Coi tài khoản trong audit là người thực hiện chắc chắn | Bỏ qua khả năng credential hoặc phiên quản trị bị chiếm |
+| Editing config first, capturing later | Loses baseline state needed for comparison |
+| Taking only screenshots | Lacks structured data, provenance, and completeness |
+| Assuming turning on auditing now gives history | Misses the gap before enabling |
+| Overwriting originals with redacted copies | Loses ability to re-verify source data |
+| Hashing files without protecting the manifest | Anyone able to alter data can alter both data and hash |
+| Trusting timestamps from all sources equally | Produces incorrect event ordering |
+| Treating realm export as full-system backup | Misses sessions, events, keys, or infrastructure outside export scope |
+| Sending raw tokens/assertions for support | Creates an additional credential/data leak incident |
+| Searching only for failed events | Misses successful unauthorized changes and accesses |
+| Treating the account in audit as certain human actor | Overlooks compromised admin credentials or sessions |
 
-## 16. Quy trình thực hành rút gọn
+## 16. Condensed Practical Workflow
 
-1. Chọn mã sự cố, câu hỏi và phạm vi ban đầu.
-2. Xác định nguồn dễ mất và thời hạn lưu còn lại.
-3. Ghi phiên bản, topo, clock và cấu hình audit hiện tại.
-4. Thu cấu hình/sự kiện cần thiết bằng phương thức được kiểm soát.
-5. Bảo vệ bản gốc, tạo hash và manifest.
-6. Ghi mọi thao tác khoanh vùng làm thay đổi nguồn.
-7. Tạo bản làm việc đã chuẩn hóa hoặc che dữ liệu khi cần.
-8. Đối chiếu baseline, nhiều nguồn và timeline.
-9. Ghi kết luận cùng mức chắc chắn, khoảng trống và phạm vi chưa kiểm chứng.
-10. Kiểm tra artifact cuối, quyền truy cập và kế hoạch lưu giữ/bàn giao.
+1. Define incident ID, questions, and initial scope.
+2. Identify volatile sources and remaining retention windows.
+3. Record version, topology, clocks, and current audit configuration.
+4. Collect necessary configurations/events using controlled methods.
+5. Protect originals, generate hashes, and build manifests.
+6. Record every containment action that alters sources.
+7. Create normalized or redacted working copies as needed.
+8. Reconcile baselines, multiple sources, and timelines.
+9. Document conclusions with confidence levels, gaps, and unverified scope.
+10. Audit final artifacts, access rights, and retention/handoff plans.
 
-Không cần mở rộng thu thập vô hạn khi bằng chứng đã đủ trả lời câu hỏi. Khi phát hiện nhánh ảnh hưởng mới, bổ sung phạm vi có lý do và tiếp tục theo cùng nguyên tắc bảo toàn.
+Do not expand collection indefinitely once evidence suffices to answer the questions. When new impact branches emerge, expand scope with justification following the same preservation principles.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-Một cảnh báo cho biết client thanh toán có redirect URI lạ. Admin events đã bật nhưng không lưu representation. Keycloak chạy nhiều nút; một nút sắp bị thay bởi pipeline. Log proxy lưu theo ngày, còn cấu hình được quản lý một phần trong Git.
+An alert indicates a payment client has an unfamiliar redirect URI. Admin events are enabled without representation storage. Keycloak runs across multiple nodes; one node is about to be replaced by a pipeline. Proxy logs rotate daily, and configuration is partially managed in Git.
 
-Hãy lập kế hoạch trả lời:
+Build a plan answering:
 
-1. Cần giữ nguồn nào trước khi nút bị thay?
-2. Chụp những cấu hình nào trước khi loại redirect URI?
-3. Admin event không có representation cho phép kết luận gì và chưa cho phép kết luận gì?
-4. Baseline nào đủ tin cậy để xác định thay đổi?
-5. Làm sao phân biệt thao tác của đội ứng phó với thao tác nghi ngờ?
-6. Manifest và chuỗi bàn giao cần những thông tin nào?
-7. Gói bằng chứng chia sẻ có thể bỏ những dữ liệu nhạy cảm nào mà vẫn hữu ích?
+1. Which sources must be preserved before the node is replaced?
+2. Which configurations should be captured before removing the redirect URI?
+3. What do representation-less admin events allow concluding, and what do they not?
+4. Which baseline is trustworthy enough to identify the change?
+5. How do you distinguish response-team actions from suspicious actions?
+6. What information belongs in the manifest and custody chain?
+7. Which sensitive data can be stripped from the shared evidence package while keeping it useful?
 
-Một phương án phù hợp là giữ log liên quan trước khi thay nút, chụp cấu hình hiện tại và trạng thái audit, khoanh vùng thay đổi có ghi thời điểm, rồi đối chiếu admin event với baseline và pipeline. Kết luận phải nêu rõ phần lịch sử nội dung không được admin event lưu, thay vì suy đoán đó là diff đầy đủ.
+An appropriate plan preserves relevant logs prior to node replacement, captures current config and audit state, contains the change with timestamps, and reconciles admin events against baselines and pipelines. Conclusions must explicitly state the content history not stored by admin events rather than guessing it represents a full diff.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key Principles to Remember
 
-Bằng chứng hữu ích cần có nội dung, nguồn, thời điểm và lịch sử xử lý. Hash giúp kiểm tra toàn vẹn sau thu thập; đối chiếu nhiều nguồn giúp đánh giá những gì đã xảy ra.
+Useful evidence requires content, provenance, timestamps, and handling history. Hashes verify post-collection integrity; cross-referencing multiple sources evaluates what actually occurred.
 
-Hãy giữ bản gốc được bảo vệ, phân tích trên bản làm việc, chia sẻ bản đã che và ghi rõ giới hạn. Bảo toàn tốt giúp nhóm sửa sự cố mà vẫn còn đủ dấu vết để kiểm tra nguyên nhân, phạm vi và hiệu quả của các hành động ứng phó.
+Protect originals, analyze on working copies, share redacted copies, and state limitations explicitly. Sound preservation lets teams remediate incidents while retaining sufficient trails to verify root cause, scope, and response effectiveness.

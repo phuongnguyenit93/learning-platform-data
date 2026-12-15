@@ -1,91 +1,91 @@
-# Account lockout trong Authentication và vòng đời danh tính IAM
+# Account Lockout in Authentication and the IAM Identity Lifecycle
 
-**Account lockout** (khóa tài khoản do sự kiện xác thực) là một biện pháp kiểm soát nhằm tạm thời hoặc theo chính sách ngăn tài khoản tiếp tục thực hiện một số thao tác đăng nhập sau khi xuất hiện dấu hiệu rủi ro, thường là **nhiều lần xác thực thất bại**. Trong **Identity and Access Management (IAM)**, mục tiêu của account lockout là hạn chế thử đoán mật khẩu, thử credential tự động và các hành vi chiếm tài khoản, đồng thời bảo vệ người dùng hợp lệ khỏi bị khóa kéo dài do kẻ tấn công cố tình gây ra.
+**Account lockout** (locking an account due to authentication events) is a control designed to temporarily or per-policy prevent an account from continuing certain login attempts after risk indicators appear, typically **multiple failed authentication attempts**. In **Identity and Access Management (IAM)**, the goal of account lockout is to limit password guessing, automated credential testing, and account takeover attempts, while protecting legitimate users from prolonged lockouts intentionally triggered by attackers.
 
-Account lockout là một cơ chế thuộc **Authentication**, khác với quyết định cấp quyền theo **RBAC/ABAC** và khác với vô hiệu hóa tài khoản do sự kiện **Joiner–Mover–Leaver (JML)**. Khi thiết kế, tổ chức phải xác định rõ khóa điều gì, trong bao lâu, với căn cứ nào và phương thức khôi phục ra sao. Không có một ngưỡng khóa cố định phù hợp với mọi hệ thống, mọi loại tài khoản và mọi mức độ rủi ro.
+Account lockout is an **Authentication** mechanism, distinct from permission decisions under **RBAC/ABAC** and distinct from disabling an account due to **Joiner–Mover–Leaver (JML)** events. When designing it, an organization must explicitly define what gets locked, for how long, on what basis, and how recovery works. No single fixed lockout threshold fits every system, every account type, and every risk tier.
 
-## 1. Vì sao account lockout cần thiết?
+## 1. Why is Account Lockout Necessary?
 
-Giả sử một kẻ tấn công thu thập danh sách tên đăng nhập của nhân viên và thử nhiều mật khẩu đối với mỗi tài khoản. Nếu endpoint xác thực cho phép thử không giới hạn, kẻ tấn công có thể dùng công cụ tự động để thực hiện **password guessing**, **password spraying** hoặc **credential stuffing**.
+Suppose an attacker gathers a list of employee usernames and tries many passwords against each account. If the authentication endpoint permits unlimited attempts, the attacker can use automated tools for **password guessing**, **password spraying**, or **credential stuffing**.
 
-| Hình thức tấn công | Cách thực hiện | Vai trò của cơ chế chống thử lại |
+| Attack Form | How It Works | Role of Anti-Retry Controls |
 | --- | --- | --- |
-| **Brute-force/password guessing** | Thử nhiều mật khẩu cho một tài khoản | Giảm số lần thử trong một khoảng thời gian |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên nhiều tài khoản | Cần phát hiện theo IP, mạng, thiết bị và toàn hệ thống, không chỉ theo từng account |
-| **Credential stuffing** | Dùng cặp tài khoản/mật khẩu từ dữ liệu rò rỉ | Cần phát hiện lưu lượng, mật khẩu đã lộ và xác thực chống phishing |
-| **Distributed guessing** | Chia yêu cầu trên nhiều IP, thiết bị hoặc vùng mạng | Cần tín hiệu rủi ro kết hợp và giới hạn phân tán |
-| **Lockout abuse** | Cố tình nhập sai để khóa tài khoản của người khác | Cần giới hạn tác động từ chối dịch vụ và bảo vệ khôi phục |
+| **Brute-force/password guessing** | Trying many passwords against one account | Reduces attempts within a given time window |
+| **Password spraying** | Trying a few common passwords across many accounts | Requires detection by IP, network, device, and system-wide, not solely per account |
+| **Credential stuffing** | Using leaked username/password pairs from data breaches | Requires traffic anomaly detection, breached-password checks, and phishing-resistant auth |
+| **Distributed guessing** | Spreading requests across multiple IPs, devices, or networks | Requires combined risk signals and distributed rate limits |
+| **Lockout abuse** | Intentionally failing logins to lock out someone else's account | Requires limiting denial-of-service impact and securing recovery |
 
-**Khóa tài khoản không phải biện pháp duy nhất.** Nó cần được kết hợp với xác thực đa yếu tố (**MFA**), passkey/FIDO2 kháng phishing khi phù hợp, giới hạn tốc độ, phát hiện bất thường, bảo vệ phiên và giám sát. Đặc biệt, khóa dựa duy nhất vào số lần nhập sai có thể bị lợi dụng để gây **denial of service (DoS)** cho người dùng hợp lệ.
+**Account lockout is not the only defense.** It must be paired with multi-factor authentication (**MFA**), phishing-resistant passkeys/FIDO2 where appropriate, rate limiting, anomaly detection, session protection, and monitoring. In particular, locking solely on consecutive failure count can be abused to cause **denial of service (DoS)** for legitimate users.
 
-## 2. Phân biệt account lockout với các trạng thái khác
+## 2. Distinguishing Account Lockout from Other States
 
-| Trạng thái hoặc hành động | Nguyên nhân thường gặp | Hệ quả |
+| State or Action | Common Cause | Consequence |
 | --- | --- | --- |
-| **Temporary lockout** | Nhiều lần xác thực thất bại hoặc rủi ro tự động hóa | Từ chối hoặc trì hoãn lần thử tiếp theo trong khoảng thời gian nhất định |
-| **Rate limiting / throttling** | Lưu lượng hoặc tần suất thử quá cao | Làm chậm, giới hạn hoặc từ chối yêu cầu mà không nhất thiết đặt account vào trạng thái khóa |
-| **Suspension vì rủi ro** | Có tín hiệu chiếm tài khoản hoặc nghi vấn bảo mật | Có thể yêu cầu xác minh bổ sung hoặc xử lý của quản trị viên |
-| **Disable do Leaver** | Quan hệ nhân sự/hợp đồng đã chấm dứt | Ngăn sử dụng tài khoản theo chính sách vòng đời, không phải khóa do nhập sai |
-| **Revoke session/token** | Cần chấm dứt phiên đã cấp trước đó | Loại bỏ hoặc giảm khả năng dùng phiên/token còn hiệu lực |
-| **Authorization deny** | Người dùng đã xác thực nhưng thiếu quyền | Từ chối thao tác trên tài nguyên dù account không bị khóa |
+| **Temporary lockout** | Multiple failed authentications or automation risk | Denies or delays subsequent attempts for a defined period |
+| **Rate limiting / throttling** | Excessive request volume or attempt frequency | Slows, caps, or rejects requests without necessarily placing the account into locked state |
+| **Risk-based suspension** | Indicators of account takeover or security concern | May require additional verification or administrator handling |
+| **Disable due to Leaver** | Employment/contract relationship ended | Prevents account usage per lifecycle policy, not a failed-attempt lock |
+| **Revoke session/token** | Need to end previously issued sessions | Removes or reduces ability to use still-valid sessions/tokens |
+| **Authorization deny** | Authenticated user lacks permission | Denies resource operation even though account is not locked |
 
-Một tài khoản bị khóa tại **Identity Provider (IdP)** có thể bị ngăn đăng nhập mới, nhưng không nhất thiết làm các **session ứng dụng** đã tạo trước đó mất hiệu lực. Nếu phát hiện chiếm quyền thực sự, phải xem xét thu hồi session, refresh token hoặc credential theo quy trình ứng phó, thay vì chỉ tăng bộ đếm lần đăng nhập thất bại.
+An account locked at the **Identity Provider (IdP)** may be blocked from new logins, yet that does not necessarily invalidate previously created **application sessions**. When genuine takeover is detected, evaluate revoking sessions, refresh tokens, or credentials per incident response, rather than merely incrementing a failed-login counter.
 
-## 3. Thành phần của chính sách account lockout
+## 3. Components of an Account Lockout Policy
 
-Một chính sách cần nêu rõ các quyết định sau:
+A policy should clearly state the following decisions:
 
-1. **Phạm vi:** endpoint nào áp dụng, ví dụ đăng nhập mật khẩu, API xác thực cũ, thay đổi mật khẩu, đăng ký authenticator hoặc phục hồi tài khoản.
-2. **Đối tượng:** human identity, tài khoản đặc quyền, tài khoản đối tác, service account; không áp dụng máy móc một chính sách cho tất cả.
-3. **Sự kiện đếm:** xác thực thất bại nào tăng bộ đếm, sự kiện nào không tăng và khi nào đặt lại.
-4. **Cửa sổ tính:** số lần thử trong một khoảng thời gian, cùng cách xử lý các yêu cầu đồng thời.
-5. **Phản ứng:** trì hoãn tăng dần, từ chối tạm thời, kiểm tra rủi ro, yêu cầu bước xác thực khác hoặc khóa.
-6. **Điều kiện mở khóa:** hết thời hạn, xác minh bổ sung, tự phục vụ có bảo vệ hoặc xử lý theo quy trình hỗ trợ.
-7. **Theo dõi và kiểm toán:** cảnh báo, phát hiện tấn công phân tán và ghi nhận lý do thay đổi trạng thái.
+1. **Scope:** which endpoints apply, such as password login, legacy auth APIs, password changes, authenticator enrollment, or account recovery.
+2. **Targets:** human identities, privileged accounts, partner accounts, service accounts; do not mechanically apply one policy to all.
+3. **Counted events:** which authentication failures increment the counter, which do not, and when it resets.
+4. **Evaluation window:** attempt count over a time interval, plus how concurrent requests are handled.
+5. **Response:** progressive delays, temporary rejection, risk checks, requiring alternative authentication steps, or locking.
+6. **Unlock conditions:** time expiration, additional verification, protected self-service, or support workflow handling.
+7. **Monitoring and auditing:** alerts, distributed attack detection, and recording reasons for state transitions.
 
-Ví dụ một hệ thống **minh họa** có thể áp dụng độ trễ tăng dần sau nhiều lần nhập sai, rồi từ chối tạm thời yêu cầu mật khẩu khi vượt ngưỡng. Các giá trị số cần được xác định từ đánh giá rủi ro, đặc tính dịch vụ, yêu cầu truy cập và tiêu chuẩn áp dụng; **không nên coi một ví dụ ngưỡng là quy định chung**.
+As an **illustrative** example, a system might apply progressive delays after several wrong attempts, then temporarily reject password requests past a threshold. Numeric values must come from risk assessment, service traits, accessibility needs, and applicable standards; **never treat an illustrative threshold as a universal rule**.
 
-## 4. Account lockout được xử lý ở đâu?
+## 4. Where is Account Lockout Enforced?
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc client gửi yêu cầu đăng nhập] --> B[Kiểm tra trạng thái vòng đời account]
-    B --> C{Account đã disabled do chính sách JML?}
-    C -->|Có| X[Từ chối truy cập và ghi audit]
-    C -->|Không| D[Đánh giá rủi ro và giới hạn thử lại]
-    D --> E{Đang bị khóa hoặc throttled?}
-    E -->|Có| F[Từ chối hoặc trì hoãn theo chính sách]
-    E -->|Không| G[Thực hiện xác thực tại IdP]
-    G --> H{Chứng thực hợp lệ?}
-    H -->|Không| I[Cập nhật bộ đếm và tín hiệu rủi ro]
-    I --> J[Cảnh báo hoặc áp dụng biện pháp phù hợp]
-    H -->|Có| K[Áp dụng chính sách phiên và MFA cần thiết]
-    K --> L[Ứng dụng tiếp tục kiểm tra RBAC/ABAC]
+    A[User or client sends login request] --> B[Check account lifecycle state]
+    B --> C{Account disabled by JML policy?}
+    C -->|Yes| X[Deny access and log audit]
+    C -->|No| D[Evaluate risk and retry limits]
+    D --> E{Currently locked or throttled?}
+    E -->|Yes| F[Deny or delay per policy]
+    E -->|No| G[Execute authentication at IdP]
+    G --> H{Evidence valid?}
+    H -->|No| I[Update counter and risk signals]
+    I --> J[Alert or apply appropriate action]
+    H -->|Yes| K[Apply session policy and required MFA]
+    K --> L[App proceeds to check RBAC/ABAC]
 ```
 
-Trong kiến trúc có **SSO**, IdP thường là nơi phù hợp để kiểm soát những lần đăng nhập tập trung. Tuy nhiên, nếu một ứng dụng vẫn cho phép đăng nhập bằng mật khẩu cục bộ hoặc có endpoint API xác thực riêng, chính sách IdP không tự bảo vệ các đường đi đó. Cần kiểm kê và kiểm soát từng luồng xác thực có thể sử dụng.
+In architectures with **SSO**, the IdP is usually the right place to enforce centralized login controls. However, if an application still allows local password logins or exposes separate auth API endpoints, IdP policies do not automatically protect those paths. Inventory and control every usable authentication flow.
 
-**SCIM** thường phục vụ tạo, cập nhật và vô hiệu hóa tài khoản/nhóm; không phải giao thức chuẩn để truyền trạng thái lockout tức thời hoặc thu hồi mọi session. Không nên dựa vào cập nhật SCIM đơn thuần để kết luận các lần thử đăng nhập đều đã bị chặn.
+**SCIM** typically serves creating, updating, and disabling accounts/groups; it is not a standard protocol for propagating real-time lockout states or revoking all sessions. Do not rely solely on SCIM updates to conclude login attempts are blocked everywhere.
 
-## 5. Thiết kế bộ đếm và giới hạn thử lại
+## 5. Designing Counters and Retry Limits
 
-### 5.1 Bộ đếm theo account
+### 5.1 Per-account counters
 
-Hệ thống lưu thông tin thất bại tương ứng với một định danh account ổn định. Cách này hạn chế thử nhiều mật khẩu trên cùng một tài khoản nhưng dễ bị kẻ tấn công lạm dụng để khóa tài khoản nạn nhân.
+Systems record failure data tied to a stable account identifier. This limits guessing many passwords against one account, yet is easy for attackers to abuse to lock out victim accounts.
 
-Nên phân biệt rõ **tên đăng nhập người dùng nhập** với **account đã được giải quyết**. Nếu không tìm thấy account, hệ thống vẫn cần chống dò tên người dùng (*account enumeration*) và giới hạn lưu lượng phù hợp, nhưng không để lộ account có tồn tại hay đang khóa.
+Clearly distinguish the **user-entered login string** from the **resolved account**. If no account is found, systems still need defenses against **account enumeration** and appropriate traffic limits, without revealing whether an account exists or is currently locked.
 
-### 5.2 Bộ đếm theo nguồn và theo toàn hệ thống
+### 5.2 Per-source and system-wide counters
 
-Để phát hiện password spraying, cần bổ sung tín hiệu như IP, dải mạng, thiết bị, địa lý bất thường, user agent, tính liên tục phiên và số account bị thử. Đây là các tín hiệu không hoàn hảo: nhiều nhân viên có thể dùng cùng NAT/VPN; IP cũng có thể thay đổi hoặc bị phân tán qua botnet.
+To detect password spraying, add signals such as IP, network range, device, anomalous geography, user agent, session continuity, and count of distinct accounts targeted. These signals are imperfect: many employees share NAT/VPNs; IPs can also rotate or be distributed across botnets.
 
-Vì vậy không nên chặn vô thời hạn một mạng lớn chỉ dựa trên số lỗi thô. Cần đánh giá rủi ro và ảnh hưởng tới người dùng hợp lệ.
+Therefore, never indefinitely block a large corporate network based solely on raw failure counts. Assess risk and impact on legitimate users.
 
-### 5.3 Cửa sổ thời gian, đồng thời và lưu trữ phân tán
+### 5.3 Time windows, concurrency, and distributed storage
 
-Bộ đếm đặt riêng trên từng máy chủ có thể cho phép vượt giới hạn khi lưu lượng được phân phối qua nhiều instance. Cần cơ chế tính nhất quán và cập nhật an toàn trong môi trường phân tán, đồng thời xử lý hợp lý khi kho lưu trạng thái giới hạn thử lại gặp sự cố.
+Per-server local counters can let traffic bypass limits when load-balanced across instances. Use consistent atomic updates in distributed environments, and handle failure modes gracefully if the rate-limit state store becomes unavailable.
 
-Giả mã khái niệm:
+Conceptual pseudocode:
 
 ```text
 authenticate(request):
@@ -108,112 +108,112 @@ authenticate(request):
     establish_session_with_required_assurance(identity)
 ```
 
-Giả mã không đại diện cho API của sản phẩm cụ thể. Việc phân biệt thất bại do mật khẩu sai, lỗi hệ thống, timeout và MFA chưa hoàn tất cần thiết kế kỹ để không **tăng bộ đếm vì sự cố hạ tầng** hoặc giúp kẻ tấn công khai thác sự khác biệt phản hồi.
+Pseudocode does not represent any specific product API. Separating failures from wrong passwords, system errors, timeouts, and incomplete MFA must be designed carefully so we neither **increment counters on infrastructure outages** nor let attackers exploit response differences.
 
-## 6. Cân bằng bảo mật và khả năng phục vụ
+## 6. Balancing Security and Availability
 
-Account lockout tạo một đánh đổi: khóa quá dễ có thể làm gián đoạn công việc; khóa quá muộn có thể cho phép thử credential số lượng lớn.
+Account lockout creates a trade-off: locking too aggressively disrupts work; locking too late permits massive credential guessing.
 
-| Cách kiểm soát | Lợi ích | Rủi ro/giới hạn |
+| Control | Benefit | Risks/Limits |
 | --- | --- | --- |
-| Khóa cứng sau số lần sai | Giới hạn số lần thử vào account | Dễ bị dùng để khóa hàng loạt nhân viên |
-| Độ trễ tăng dần | Làm giảm tốc độ đoán mật khẩu | Có thể tạo độ trễ cho người dùng hợp lệ |
-| Giới hạn theo IP/nguồn | Hạn chế một nguồn phát sinh lưu lượng lớn | NAT/VPN và tấn công phân tán làm giảm độ chính xác |
-| Đánh giá rủi ro thích ứng | Xử lý khác nhau theo bối cảnh | Cần chất lượng tín hiệu, kiểm thử thiên lệch và giám sát |
-| Passkey/FIDO2 và MFA | Giảm rủi ro từ mật khẩu và phishing | Vẫn cần bảo vệ enrollment, recovery và phiên |
-| Phát hiện credential stuffing | Phản ứng theo mẫu hành vi trên nhiều account | Cần phối hợp telemetry, bảo vệ dữ liệu và chống cảnh báo giả |
+| Hard lock after N failures | Caps guessing attempts per account | Easily abused to lock out employees en masse |
+| Progressive backoff delay | Slows down password guessing | Can introduce delays for legitimate users |
+| IP/source rate limiting | Throttles high-volume single sources | NAT/VPN and distributed attacks reduce accuracy |
+| Adaptive risk evaluation | Handles requests differently by context | Requires signal quality, bias testing, and monitoring |
+| Passkey/FIDO2 and MFA | Reduces password and phishing risk | Still requires protecting enrollment, recovery, and sessions |
+| Credential stuffing detection | Responds to behavioral patterns across accounts | Needs telemetry coordination, data protection, and false-positive control |
 
-Khi áp dụng thông lệ hoặc tiêu chuẩn như **NIST SP 800-63**, cần đối chiếu đúng phiên bản và yêu cầu cụ thể với hệ thống, bao gồm các giới hạn thử xác thực; không tự suy ra rằng mọi sản phẩm phải khóa vĩnh viễn sau một số lỗi nhất định. **Throttling và kiểm soát số lần thử** có thể đáp ứng mục tiêu bảo vệ tốt hơn khóa cứng trong một số trường hợp.
+When applying practices or standards such as **NIST SP 800-63**, check the exact edition and specific system requirements, including authentication attempt limits; do not assume every product must lock permanently after a fixed error count. **Throttling and attempt controls** can satisfy protection goals better than hard locks in many cases.
 
-## 7. Mở khóa và phục hồi tài khoản an toàn
+## 7. Safe Account Unlocking and Recovery
 
-Một quy trình mở khóa quá dễ có thể trở thành **đường vòng của xác thực mạnh**. Kẻ tấn công có thể cố ý khóa account, sau đó lừa nhân viên hỗ trợ cấp lại quyền truy cập.
+An overly permissive unlock flow can become a **bypass around strong authentication**. An attacker can intentionally lock an account, then socially engineer support staff into restoring access.
 
-Quy trình phục hồi cần:
+Recovery workflows must:
 
-- Xác minh người yêu cầu theo mức rủi ro và trạng thái danh tính hiện tại; không chỉ dựa vào câu hỏi bảo mật dễ đoán.
-- Phân biệt **mở khóa do xác thực thất bại** với **kích hoạt lại account đã bị disabled vì Leaver**.
-- Không tự động mở khóa một account bị đình chỉ do nghi vấn chiếm quyền mà thiếu đánh giá theo quy trình.
-- Bảo vệ thay đổi authenticator, mật khẩu và phương thức MFA bằng kiểm soát phù hợp.
-- Ghi lại người mở khóa, căn cứ, thời điểm, thiết bị/phiên và kết quả.
-- Thông báo theo kênh đáng tin khi có thay đổi nhạy cảm, đồng thời không để thông báo lộ bí mật.
+- Verify the requester per risk level and current identity status; never rely solely on guessable security questions.
+- Distinguish **unlocking after failed authentication** from **reactivating an account disabled for Leaver**.
+- Never auto-unlock an account suspended on suspected takeover without procedural review.
+- Protect changes to authenticators, passwords, and MFA methods with appropriate controls.
+- Log who unlocked, justification, timestamp, device/session, and outcome.
+- Notify via trusted channels on sensitive changes, without leaking secrets in notifications.
 
-**Mở khóa không nhất thiết phải đặt lại mật khẩu.** Nếu không có dấu hiệu credential đã lộ, có thể chỉ cần kết thúc khóa tạm thời theo chính sách. Nhưng nếu phát hiện chiếm quyền, phải đánh giá việc đổi credential, thu hồi session và kiểm tra hành vi bất thường.
+**Unlocking does not necessarily require resetting the password.** If there is no sign of credential exposure, ending a temporary lock per policy may suffice. However, if takeover is detected, evaluate credential rotation, session revocation, and checking anomalous behavior.
 
-## 8. Account lockout trong Joiner–Mover–Leaver
+## 8. Account Lockout in Joiner–Mover–Leaver
 
-### Joiner: khởi tạo tài khoản nhưng không để khóa nhầm
+### Joiner: initializing accounts without accidental locks
 
-Người mới có thể đăng ký passkey/MFA, nhận lời mời kích hoạt hoặc đăng nhập lần đầu. IAM cần tách **trạng thái chưa đến ngày làm việc** với **khóa do xác thực thất bại**. Nếu một lời mời đã hết hạn, phải xử lý theo quy trình enrollment chứ không xem đó là sự kiện khóa do nhập sai mật khẩu.
+New hires may enroll passkeys/MFA, receive activation invites, or log in for the first time. IAM must separate **pre-start-date status** from **failed-authentication lockouts**. If an invite expires, handle it via enrollment workflows rather than treating it as a wrong-password lockout.
 
-Đồng thời, khi gửi hướng dẫn onboarding, cần tránh cho kẻ tấn công sử dụng tên tài khoản vừa tạo để gây khóa liên tục.
+Additionally, when sending onboarding instructions, avoid letting attackers use newly created account names to trigger continuous lockouts.
 
-### Mover: thay đổi quyền không đồng nghĩa khóa account
+### Mover: permission changes do not equal locking the account
 
-Nhân viên chuyển bộ phận thường giữ cùng identity và phương thức xác thực. Quy trình **Mover** cập nhật nhóm/thuộc tính tại IdP và quyền theo **RBAC/ABAC** tại ứng dụng; không nên dùng account lockout để thay thế việc thu hồi quyền cũ.
+Employees transferring departments normally keep the same identity and authenticators. **Mover** workflows update IdP groups/attributes and **RBAC/ABAC** permissions in applications; never use account lockout as a substitute for revoking old privileges.
 
-Nếu vai trò mới yêu cầu mức xác thực cao hơn, có thể yêu cầu authenticator mạnh hơn hoặc **step-up authentication**. Thay đổi role không phải bằng chứng rằng người dùng đang tấn công.
+If the new role requires stronger authentication, prompt a stronger authenticator or **step-up authentication**. A role change is not evidence of an attack.
 
-### Leaver: vô hiệu hóa theo sự kiện nguồn, không dựa vào bộ đếm lỗi
+### Leaver: disable on source event, never rely on failure counters
 
-Khi quan hệ lao động/hợp đồng chấm dứt, account cần được xử lý theo sự kiện **Leaver** và ngày hiệu lực có thẩm quyền. Khóa tạm thời do nhập sai có thể tự hết hạn; vì vậy **không được dùng temporary lockout làm biện pháp chấm dứt truy cập lâu dài**.
+When employment/contracts end, the account must be handled per **Leaver** events and authoritative effective timestamps. Temporary wrong-password locks expire automatically; thus **never use temporary lockout as a mechanism for long-term access termination**.
 
-Ngoài IdP, IAM phải deprovision ứng dụng đích, xử lý phiên SSO/ứng dụng, refresh token, quyền đặc biệt và các đường truy cập độc lập. Mục tiêu là chứng minh **không còn quyền truy cập tồn dư**, không chỉ hiển thị trạng thái “locked”.
+Beyond the IdP, IAM must deprovision target apps, handle SSO/app sessions, refresh tokens, privileged entitlements, and independent access paths. The goal is proving **no residual access remains**, not merely displaying a "locked" status.
 
-## 9. Trường hợp tài khoản dịch vụ và workload identity
+## 9. Service Accounts and Workload Identities
 
-Service account có thể được dùng bởi tiến trình tự động. Nếu sử dụng mật khẩu hoặc client secret và credential bị sai sau khi xoay vòng, một chính sách khóa cứng giống tài khoản người dùng có thể làm hàng loạt tác vụ ngừng hoạt động.
+Service accounts are used by automated processes. If using passwords or client secrets and a credential mismatches after rotation, a human-style hard lockout policy can take down critical batch jobs or production services.
 
-Các lưu ý gồm:
+Key considerations:
 
-1. Ưu tiên **workload identity federation**, chứng thư hoặc credential ngắn hạn theo khả năng nền tảng, tránh mật khẩu cố định lâu dài.
-2. Xác định owner, mục đích, môi trường, ứng dụng gọi và quyền API trước khi cấu hình giới hạn xác thực.
-3. Giám sát lỗi xác thực sau thay đổi secret; phân biệt deploy lỗi với tấn công cố ý.
-4. Cung cấp cảnh báo và quy trình phục hồi kỹ thuật có kiểm soát, không nới quyền quá rộng để ứng dụng chạy lại.
-5. Khi workload ngừng hoạt động hoặc owner thay đổi, thu hồi credential và entitlement theo vòng đời, không chỉ chờ account tự khóa vì lỗi.
+1. Prefer **workload identity federation**, certificates, or short-lived credentials where platform-supported, avoiding long-lived static passwords.
+2. Identify owner, purpose, environment, calling application, and API permissions before configuring attempt limits.
+3. Monitor auth failures right after secret changes; distinguish broken deployments from intentional attacks.
+4. Provide alerting and controlled technical recovery procedures without widening permissions just to get an app running again.
+5. When a workload decommissions or changes owners, revoke credentials and entitlements per lifecycle, rather than waiting for failure locks.
 
-Tài khoản đặc quyền của con người cũng có thể cần chính sách và quy trình phục hồi riêng. Tuy nhiên, **ngoại lệ khỏi khóa cứng không được biến thành ngoại lệ khỏi giới hạn thử lại, giám sát hoặc xác thực mạnh**.
+Human privileged accounts may also require custom policies and recovery workflows. However, **exemptions from hard locks must never become exemptions from rate limiting, monitoring, or strong authentication**.
 
-## 10. Quan hệ với IdP, SSO, SCIM, RBAC/ABAC và audit
+## 10. Relationship with IdP, SSO, SCIM, RBAC/ABAC, and Auditing
 
-| Thành phần | Vai trò với account lockout | Điều cần tránh hiểu nhầm |
+| Component | Role in Account Lockout | Misconceptions to Avoid |
 | --- | --- | --- |
-| **IdP** | Thực thi chính sách xác thực, chống thử lại và trạng thái account thuộc phạm vi quản lý | Khóa tại IdP không chắc vô hiệu hóa mọi session ứng dụng |
-| **SSO** | Cho phép đăng nhập liên kết sau khi IdP xác thực | Logout hoặc lockout không bảo đảm mọi app tự kết thúc phiên |
-| **SCIM/connector** | Đồng bộ user/group và trạng thái khi ứng dụng hỗ trợ | Không phải giao thức thu hồi phiên hay đồng bộ lockout tức thì phổ quát |
-| **RBAC/ABAC** | Quyết định hành động nào được phép khi chủ thể đã xác thực | Đăng nhập thất bại không có nghĩa role đã bị thu hồi |
-| **IGA/JML** | Quản lý nguồn HR, các sự kiện Joiner/Mover/Leaver và chính sách vòng đời | Temporary lockout không thay cho deprovisioning |
-| **Audit/SIEM** | Ghi nhận thất bại, khóa/mở khóa, tín hiệu tấn công và ngoại lệ | Không ghi mật khẩu hoặc token thô vào log |
+| **IdP** | Enforces auth policies, anti-retry limits, and managed account state | Locking at IdP does not necessarily kill all app sessions |
+| **SSO** | Enables federated login after IdP authentication | Logout or lockout does not guarantee every app clears sessions |
+| **SCIM/connector** | Syncs users/groups and status when supported | Not a universal real-time lockout sync or session revocation protocol |
+| **RBAC/ABAC** | Decides allowed actions once authenticated | Login failures do not mean roles were revoked |
+| **IGA/JML** | Manages HR sources, Joiner/Mover/Leaver events, lifecycle policy | Temporary lockout does not replace deprovisioning |
+| **Audit/SIEM** | Records failures, lock/unlock events, attack signals, exceptions | Never log raw passwords or tokens |
 
-Ví dụ một người đăng nhập thành công qua SSO nhưng thiếu role truy cập dữ liệu thì ứng dụng phải từ chối theo authorization. Ngược lại, một người bị khóa do mật khẩu sai nhưng có session hợp lệ từ trước có thể vẫn thực hiện một số thao tác tùy thiết kế; khi đây là dấu hiệu tấn công, phải đánh giá việc thu hồi session và token.
+For example, someone logging in via SSO who lacks data roles must still be denied by authorization. Conversely, someone locked for wrong passwords who holds a prior valid session may still perform certain actions depending on design; when this signals an attack, evaluate revoking sessions and tokens.
 
-## 11. Giám sát, kiểm toán và chỉ số vận hành
+## 11. Monitoring, Auditing, and Operational Metrics
 
-Log account lockout nên ghi **định danh account phù hợp chính sách riêng tư**, loại sự kiện, thời điểm, hệ thống, mức rủi ro, nguồn yêu cầu, quyết định throttling/lockout/unlock và liên kết với sự kiện liên quan. Không ghi mật khẩu người dùng nhập, mã OTP, cookie phiên, access token hoặc private key.
+Account lockout logs should capture **privacy-compliant account identifiers**, event type, timestamp, system, risk level, request source, throttling/lockout/unlock decision, and links to related events. Never log user-entered passwords, OTP codes, session cookies, access tokens, or private keys.
 
-Những chỉ số hữu ích:
+Useful metrics:
 
-- **Failed attempts rate:** tỷ lệ/thời điểm xảy ra thử xác thực thất bại theo account, nguồn và nhóm ứng dụng.
-- **Lockout frequency:** số account bị khóa theo giai đoạn, khu vực và loại chủ thể.
-- **False-lockout impact:** số người dùng hợp lệ bị gián đoạn, thời gian khôi phục và mức ảnh hưởng nghiệp vụ.
-- **Credential attack coverage:** mức phát hiện brute-force, password spraying và credential stuffing.
-- **Unlock security:** số lần mở khóa không đúng chính sách, khôi phục thất bại và trường hợp nghi lạm dụng help desk.
-- **Residual session risk:** số tình huống account bị khóa nhưng phiên cũ vẫn có thể truy cập tài nguyên nhạy cảm.
+- **Failed attempts rate:** rate/timing of failed auth attempts by account, source, and app group.
+- **Lockout frequency:** number of locked accounts by period, region, and subject type.
+- **False-lockout impact:** legitimate users disrupted, recovery time, and business impact.
+- **Credential attack coverage:** detection coverage for brute-force, password spraying, and credential stuffing.
+- **Unlock security:** non-compliant unlocks, failed recoveries, and suspected helpdesk abuse.
+- **Residual session risk:** cases where an account is locked yet old sessions can still access sensitive resources.
 
-Đặc biệt, các đợt khóa hàng loạt trong vài phút có thể biểu thị **password spraying** hoặc một thay đổi cấu hình khiến ứng dụng gửi credential sai liên tục. Cần kết hợp log với thông tin deploy, dịch vụ xác thực và nguồn lưu lượng trước khi kết luận.
+In particular, mass lockouts within minutes can indicate **password spraying** or a configuration change causing an app to repeatedly send wrong credentials. Correlate logs with deployment history, auth services, and traffic sources before concluding.
 
-## 12. Tình huống thực hành
+## 12. Practice Scenarios
 
-**Tình huống A:** Một kẻ tấn công thử mật khẩu sai trên hàng trăm account, mỗi account chỉ vài lần. Chỉ khóa sau nhiều lỗi trên một account có đủ không? **Không.** Cần phát hiện kiểu password spraying trên nhiều tài khoản và giới hạn nguồn/hành vi phân tán.
+**Scenario A:** An attacker tries wrong passwords across hundreds of accounts, only a few tries per account. Is locking after many failures on one account enough? **No.** Cross-account password spraying detection and distributed source/behavior throttling are needed.
 
-**Tình huống B:** Nhân viên vừa nghỉ việc bị khóa do nhập sai mật khẩu, nhưng khóa sẽ tự hết hạn sau một giờ. Có thể coi Leaver đã xử lý xong không? **Không.** Cần vô hiệu hóa theo chính sách vòng đời và thu hồi quyền/phiên ở các hệ thống liên quan.
+**Scenario B:** A departing employee is locked for wrong password attempts, with the lock auto-expiring in one hour. Can Leaver be considered complete? **No.** Must disable per lifecycle policy and revoke permissions/sessions across related systems.
 
-**Tình huống C:** IdP khóa tài khoản sau nhiều lần sai, nhưng CRM vẫn chấp nhận session cũ. Có mâu thuẫn không? **Không nhất thiết.** Lockout có thể chỉ chặn đăng nhập mới; nếu cần chặn truy cập vì rủi ro, phải xử lý session CRM riêng.
+**Scenario C:** The IdP locks an account after repeated failures, yet the CRM still accepts an old session. Is this a contradiction? **Not necessarily.** Lockout may block only new logins; if risk requires blocking active access, handle the CRM session separately.
 
-**Tình huống D:** Service account nhập sai secret sau một đợt deploy và bị khóa, khiến tác vụ vận hành ngừng chạy. Có nên tắt toàn bộ kiểm soát không? **Không.** Cần sửa secret/cấu hình, giám sát, quy trình phục hồi và cơ chế xác thực workload thích hợp thay vì bỏ biện pháp bảo vệ.
+**Scenario D:** A service account sends a wrong secret after a deployment and gets locked, halting operational jobs. Should all controls be turned off? **No.** Fix the secret/config, monitoring, recovery workflow, and adopt proper workload authentication rather than removing safeguards.
 
-**Tình huống E:** Người dùng gọi help desk và yêu cầu mở khóa chỉ bằng cách đọc tên, phòng ban. Có đủ an toàn không? **Không.** Phải xác minh theo chính sách phục hồi, đặc biệt với account có quyền nhạy cảm.
+**Scenario E:** A user calls the helpdesk asking to unlock solely by stating their name and department. Is that secure enough? **No.** Verify per recovery policy, especially for accounts holding sensitive access.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Account lockout** là cơ chế hạn chế các lần thử xác thực có rủi ro, không phải công cụ cấp quyền hay thu hồi tài khoản theo vòng đời. Chính sách hiệu quả cần cân bằng **chống brute-force, password spraying, credential stuffing** với nguy cơ **DoS do khóa hàng loạt**, kết hợp throttling, MFA/passkey, kiểm soát phiên và phục hồi an toàn. Trong **IAM Joiner–Mover–Leaver**, cần phân biệt khóa tạm thời với disable do Leaver, đồng thời phối hợp **IdP/SSO, SCIM, RBAC/ABAC, quản trị workload và audit** để hạn chế quyền truy cập tồn dư.
+**Account lockout** is a mechanism restricting risky authentication attempts, not an entitlement tool or lifecycle deprovisioning control. Effective policies balance **brute-force, password spraying, and credential stuffing defenses** against **mass-lockout DoS risks**, combining throttling, MFA/passkeys, session controls, and secure recovery. In **IAM Joiner–Mover–Leaver**, distinguish temporary locks from Leaver disables, and coordinate **IdP/SSO, SCIM, RBAC/ABAC, workload governance, and auditing** to minimize residual access.

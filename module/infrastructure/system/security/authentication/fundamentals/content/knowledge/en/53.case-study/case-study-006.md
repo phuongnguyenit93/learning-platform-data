@@ -1,77 +1,77 @@
-# API key cho tích hợp — Case study thiết kế xác thực giữa hai hệ thống
+# API Keys for Integrations — Case Study on Designing Authentication Between Two Systems
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Một nền tảng SaaS quản lý đơn hàng cần cho phép hệ thống ERP của khách hàng gửi đơn hàng mới và truy vấn trạng thái giao hàng qua REST API. Hai hệ thống không có người dùng tương tác trực tiếp ở mỗi request; ERP cần một credential dành cho workload để xác thực với API của SaaS.
+An order management SaaS platform needs to allow a customer's ERP system to submit new orders and query shipment status via a REST API. Neither system has an interactive human user on every request; the ERP needs a workload credential to authenticate to the SaaS API.
 
-Nhóm phát triển ban đầu định tạo một chuỗi API key cố định cho mỗi khách hàng, lưu trong cấu hình ứng dụng và kiểm tra bằng cách so sánh với một giá trị trong database. Sau vài tháng, số lượng tích hợp tăng, một key được dùng chung cho nhiều môi trường, log gateway ghi lại header xác thực và nhóm vận hành không thể biết key nào thuộc workload nào. Khi một nhân viên đối tác rời công ty, không có cách thu hồi quyền của riêng họ mà không làm gián đoạn các tích hợp còn lại.
+The development team initially planned to generate one static API key string per customer, store it in application configuration, and verify it by comparing against a database value. After several months, integrations grew, a single key was shared across multiple environments, gateway logs recorded authentication headers, and operations could not tell which key belonged to which workload. When a partner employee left the company, there was no way to revoke their access without disrupting remaining integrations.
 
-Case study này thiết kế lại cơ chế API key theo các nguyên tắc của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**: hiểu credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản; mô hình hóa ranh giới tin cậy; phòng chống phishing, replay và lạm dụng đăng nhập. Trọng tâm là xác thực workload-to-workload bằng API key, giới hạn quyền, quản lý vòng đời và ứng phó khi secret bị lộ.
+This case study redesigns the API key mechanism following the principles of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module: understanding credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery; modeling trust boundaries; and preventing phishing, replay, and login abuse. The focus is workload-to-workload authentication using API keys, privilege restriction, lifecycle management, and incident response when a secret leaks.
 
-## 2. Mục tiêu và yêu cầu nghiệp vụ
+## 2. Business Objectives and Requirements
 
-Nền tảng cần cho phép khách hàng tạo tích hợp mà không phải dùng tài khoản nhân viên hoặc mật khẩu cá nhân. Mỗi tích hợp cần có danh tính riêng, phạm vi quyền rõ ràng và khả năng thu hồi độc lập.
+The platform must let customers create integrations without relying on personal employee accounts or passwords. Every integration needs its own identity, clear permission scope, and independent revocation capability.
 
-Yêu cầu:
+Requirements:
 
-- Mỗi API key thuộc một tenant, một integration và một môi trường.
-- Một key chỉ có quyền cần thiết, ví dụ tạo đơn hàng và đọc trạng thái đơn hàng.
-- Secret chỉ hiển thị một lần khi cấp; server không lưu secret bản rõ.
-- Có thể đặt ngày hết hạn, rotate, suspend và revoke.
-- Có thể xác định key nào gọi API, vào thời điểm nào và kết quả ra sao.
-- Key bị lộ không được dùng để truy cập tenant khác.
-- Hệ thống hỗ trợ nhiều key cùng lúc trong giai đoạn rotation ngắn.
-- Request được bảo vệ bằng TLS và không để secret lọt vào URL, log hoặc telemetry.
-- Có rate limit, quota, audit trail và cảnh báo hoạt động bất thường.
-- Có quy trình khôi phục tích hợp khi key hết hạn, bị thu hồi hoặc bị lộ.
+- Each API key belongs to one tenant, one integration, and one environment.
+- A key holds only necessary permissions, e.g., creating orders and reading order status.
+- The secret is displayed only once upon issuance; the server never stores plaintext secrets.
+- Supports expiration dates, rotation, suspension, and revocation.
+- Identifiable which key called the API, when, and with what outcome.
+- A leaked key cannot be used to access another tenant.
+- The system supports multiple concurrent keys during short rotation windows.
+- Requests are protected by TLS and never leak secrets into URLs, logs, or telemetry.
+- Rate limits, quotas, audit trails, and anomaly alerts are in place.
+- Integration recovery process exists when a key expires, is revoked, or leaks.
 
-Phiên bản đầu không yêu cầu ký từng request bằng HMAC hoặc mutual TLS. Tuy nhiên, thiết kế cần chỉ ra giới hạn của bearer API key và đường nâng cấp cho tích hợp có rủi ro cao.
+Version one does not require per-request HMAC signing or mutual TLS. However, the design must note the limitations of bearer API keys and the upgrade path for high-risk integrations.
 
-## 3. API key là gì và nó chứng minh điều gì?
+## 3. What Is an API Key and What Does It Prove?
 
-API key là một credential thường được trình bày như một chuỗi bí mật mà client gửi cùng request để server nhận diện và xác thực một integration hoặc workload. Trong mô hình bearer, bên nào nắm được secret đều có thể sử dụng nó trong phạm vi key được cấp.
+An API key is a credential typically presented as a secret string sent by a client with requests so the server identifies and authenticates an integration or workload. In a bearer model, whoever possesses the secret can use it within the key's granted scope.
 
-API key có thể giúp server trả lời:
+An API key helps the server answer:
 
-- Credential nào đang được trình bày?
-- Credential đó thuộc tenant và integration nào?
-- Credential còn active, chưa hết hạn và chưa bị revoke không?
-- Credential được phép gọi những API/scope nào?
-- Request có vượt quota hoặc rate limit không?
+- Which credential is being presented?
+- Which tenant and integration does that credential belong to?
+- Is the credential active, unexpired, and unrevoked?
+- Which APIs/scopes is the credential allowed to call?
+- Does the request exceed quotas or rate limits?
 
-API key tự nó không chứng minh người vận hành đang là ai, thiết bị nào đang gửi request hoặc người dùng cuối đã xác thực bằng MFA. Nó cũng không tự ràng buộc request với một máy chủ cụ thể. Nếu secret bị sao chép, attacker có thể sử dụng nó như workload hợp lệ cho tới khi bị phát hiện và thu hồi.
+An API key by itself does not prove who the human operator is, which device is sending the request, or whether an end user authenticated with MFA. Nor does it bind requests to a specific host. If the secret is copied, an attacker can use it like a legitimate workload until detected and revoked.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| API key | Credential để xác thực integration/workload. |
-| Key ID/prefix | Giúp tìm record và quản lý key; không phải secret. |
-| Tenant/integration identity | Danh tính mà key đại diện. |
-| Scope/permission | Quyền mà key được phép thực hiện. |
-| TLS | Bảo vệ kênh truyền và xác minh server endpoint. |
-| Rate limit/quota | Giới hạn mức sử dụng và tác động khi bị lạm dụng. |
-| Audit trail | Ghi lại việc cấp, dùng, rotate và revoke key. |
+| API key | Credential authenticating an integration/workload. |
+| Key ID/prefix | Aids record lookup and key management; not a secret. |
+| Tenant/integration identity | The identity represented by the key. |
+| Scope/permission | Actions the key is authorized to perform. |
+| TLS | Protects the transport channel and authenticates the server endpoint. |
+| Rate limit/quota | Bounds usage volume and abuse impact. |
+| Audit trail | Records issuance, usage, rotation, and revocation of keys. |
 
-Xác thực thành công không có nghĩa request được phép thực hiện mọi hành động. Sau khi xác thực key, API vẫn phải kiểm tra scope, tenant, resource ownership và trạng thái nghiệp vụ.
+Successful authentication does not mean the request is allowed to perform any action. After authenticating the key, the API must still check scope, tenant, resource ownership, and business state.
 
-## 4. Phân biệt API key với password, access token và HMAC signing
+## 4. Distinguishing API Keys from Passwords, Access Tokens, and HMAC Signing
 
-| Cơ chế | Đặc điểm | Khi phù hợp |
+| Mechanism | Characteristics | When Appropriate |
 | --- | --- | --- |
-| Password | Bí mật do người dùng chọn, thường cần password hashing chậm và quy trình đăng nhập tương tác. | Xác thực người dùng; không dùng chung làm secret cho nhiều workload. |
-| API key | Secret ngẫu nhiên, thường đại diện cho integration và được gửi trong mỗi request. | Tích hợp server-to-server đơn giản, có scope và vòng đời quản lý rõ. |
-| OAuth access token | Token có issuer, audience, expiry và scope; thường được cấp từ authorization server. | Khi cần delegation, consent, token ngắn hạn hoặc nhiều resource server. |
-| HMAC request signing | Client ký request bằng shared secret; server kiểm tra chữ ký và các thành phần request đã ký. | Khi cần integrity, chống một số dạng replay và xác minh request gắn với nội dung cụ thể. |
-| mTLS/client certificate | Client chứng minh sở hữu private key trong TLS handshake. | Workload có PKI, yêu cầu danh tính máy và bảo vệ kênh mạnh hơn. |
+| Password | User-chosen secret, typically requiring slow password hashing and interactive login flows. | Human user authentication; never share as a secret across workloads. |
+| API key | Random secret, typically representing an integration and sent on every request. | Simple server-to-server integrations with clear scopes and managed lifecycles. |
+| OAuth access token | Token carrying issuer, audience, expiry, and scope; typically issued by an authorization server. | When delegation, consent, short-lived tokens, or multiple resource servers are needed. |
+| HMAC request signing | Client signs requests with a shared secret; server verifies signature and signed request components. | When integrity, certain replay protections, and request-content binding are needed. |
+| mTLS/client certificate | Client proves private key possession during the TLS handshake. | Workloads with PKI requiring machine identity and stronger channel protection. |
 
-API key có thể được dùng để đổi lấy access token, nhưng hai khái niệm không giống nhau. Nếu API key được gửi trực tiếp cho mọi service trong thời gian dài, phạm vi tác động khi lộ có thể lớn hơn token ngắn hạn.
+An API key may be exchanged for an access token, though the two concepts are distinct. If a long-lived API key is sent directly to every service, the blast radius upon leakage can exceed that of short-lived tokens.
 
-HMAC signing cũng không tự động an toàn nếu client và server không thống nhất canonicalization, timestamp, nonce, key rotation và replay handling. mTLS cũng cần quản lý certificate/private key, trust chain và revocation.
+HMAC signing is also not automatically safe unless client and server agree on canonicalization, timestamps, nonces, key rotation, and replay handling. mTLS likewise requires managing certificates/private keys, trust chains, and revocation.
 
-## 5. Kiến trúc đề xuất
+## 5. Proposed Architecture
 
-Thiết kế dùng một API credential service làm nguồn authoritative. API gateway hoặc resource API xác minh key thông qua credential verifier/cache, sau đó áp dụng authorization theo tenant và scope.
+The design uses an API credential service as the authoritative source. The API gateway or resource API verifies keys via a credential verifier/cache, then enforces authorization by tenant and scope.
 
 ~~~mermaid
 flowchart LR
@@ -95,98 +95,98 @@ flowchart LR
     AUTHZ --> AUDIT
 ~~~
 
-Customer ERP giữ secret trong secret manager của khách hàng. API gateway nhận request qua TLS, loại bỏ header identity do client tự khai, rồi chuyển credential tới verifier. Verifier tìm key record, kiểm tra trạng thái và xác minh secret. Authorization layer ràng buộc tenant, scope và resource. Audit service nhận event đã được chuẩn hóa.
+Customer ERP stores the secret in the customer's secret manager. The API gateway receives requests over TLS, strips self-asserted client identity headers, and forwards credentials to the verifier. The verifier looks up the key record, checks status, and verifies the secret. The authorization layer enforces tenant, scope, and resource rules. The audit service receives normalized events.
 
-Credential registry lưu metadata và verifier của secret, không lưu secret bản rõ. Cache có TTL và invalidation để giảm tải nhưng phải giới hạn cửa sổ stale khi revoke. Các resource API chỉ nhận identity context đã được gateway xác minh qua kênh nội bộ đáng tin cậy.
+The credential registry stores metadata and secret verifiers—never plaintext secrets. Caches use TTLs and invalidation to reduce load while bounding stale windows upon revocation. Resource APIs accept identity context only when verified by the gateway over a trusted internal channel.
 
-## 6. Mô hình dữ liệu và định danh key
+## 6. Data Model and Key Identification
 
-Mỗi API key có thể được mô hình hóa bằng hai phần:
+Each API key can be modeled in two parts:
 
-- **Key ID:** định danh công khai hoặc prefix để tìm bản ghi.
-- **Secret:** phần bí mật có entropy cao, chỉ được hiển thị một lần.
+- **Key ID:** public identifier or prefix for locating the record.
+- **Secret:** high-entropy secret portion displayed only once.
 
-Ví dụ định dạng minh họa:
+Illustrative format:
 
 ~~~text
 ak_live_7F3K9D2M.<random-secret>
 ~~~
 
-Prefix có thể cho biết loại key hoặc môi trường, nhưng không được chứa dữ liệu nhạy cảm. Key ID giúp tra cứu nhanh; secret mới là phần phải được bảo vệ như bearer credential.
+The prefix can indicate key type or environment, but must never contain sensitive data. The Key ID enables fast lookup; the secret is the bearer credential that must be protected.
 
-Record metadata có thể gồm:
+Metadata records may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| key_id | Định danh duy nhất, không bí mật. |
-| tenant_id | Tenant sở hữu integration. |
-| integration_id | Hệ thống tích hợp cụ thể. |
-| environment | Test, staging hoặc production. |
-| secret_verifier | Giá trị xác minh secret đã được bảo vệ. |
-| scopes | Danh sách quyền cho phép. |
-| status | Pending, active, suspended, revoked hoặc expired. |
-| created_at / expires_at | Vòng đời key. |
-| last_used_at | Thời điểm sử dụng gần nhất nếu được cập nhật đáng tin. |
-| created_by / approved_by | Actor và approver khi cấp key. |
-| rotation_group | Liên kết key cũ và mới trong một lần rotation. |
-| version | Version để kiểm soát update và cache invalidation. |
+| `key_id` | Unique, non-secret identifier. |
+| `tenant_id` | Tenant owning the integration. |
+| `integration_id` | Specific integrated system. |
+| `environment` | Test, staging, or production. |
+| `secret_verifier` | Protected verification value for the secret. |
+| `scopes` | List of allowed permissions. |
+| `status` | Pending, active, suspended, revoked, or expired. |
+| `created_at` / `expires_at` | Key lifecycle timestamps. |
+| `last_used_at` | Most recent usage timestamp if reliably updated. |
+| `created_by` / `approved_by` | Actor and approver upon issuance. |
+| `rotation_group` | Links old and new keys during a rotation. |
+| `version` | Version for update control and cache invalidation. |
 
-Không dùng email hoặc tên nhân viên làm key ID. Key đại diện cho integration; người quản lý integration là metadata ownership và có thể thay đổi mà không cần đổi danh tính workload.
+Never use employee emails or names as key IDs. Keys represent integrations; integration managers are ownership metadata that can change without changing workload identity.
 
-## 7. Sinh secret đủ entropy
+## 7. Generating High-Entropy Secrets
 
-Secret phải được sinh bằng cryptographically secure random number generator (CSPRNG), không dựa vào timestamp, counter, UUID không phù hợp hoặc chuỗi do người dùng chọn.
+Secrets must be generated using a cryptographically secure random number generator (CSPRNG)—not timestamps, counters, unsuitable UUIDs, or user-chosen strings.
 
-Một lựa chọn phổ biến là 32 byte ngẫu nhiên, tương đương 256 bit entropy trước khi mã hóa biểu diễn. Có thể encode bằng Base64url hoặc encoding an toàn khác. Độ dài và định dạng cần được kiểm thử với header size, proxy và client library.
+A common choice is 32 random bytes, yielding 256 bits of entropy prior to encoding. Base64url or another safe encoding can be used. Length and format should be tested against header size limits, proxies, and client libraries.
 
-Nguyên tắc:
+Principles:
 
-- Secret đủ dài và ngẫu nhiên.
-- Mỗi key có secret độc lập, không dùng chung giữa tenant hoặc môi trường.
-- Không tái sử dụng secret sau revoke.
-- Không đưa secret vào log khi tạo key.
-- Không dùng PRNG thông thường hoặc hash timestamp để sinh key.
-- Sinh secret phía server trong thành phần được tin cậy.
+- Secrets are sufficiently long and random.
+- Every key has an independent secret, never shared across tenants or environments.
+- Never reuse secrets after revocation.
+- Never emit secrets into logs during creation.
+- Never use regular PRNGs or timestamp hashes to generate keys.
+- Generate secrets server-side within a trusted component.
 
-Key ID có thể ngẫu nhiên riêng hoặc dùng định danh không thể đoán. Tuy nhiên, bảo mật không dựa vào việc giấu Key ID; server luôn cần xác minh secret.
+Key IDs may be independently random or use unpredictable identifiers. Still, security must never rely on hiding the Key ID; the server must always verify the secret.
 
-## 8. Cấp phát và hiển thị key một lần
+## 8. Provisioning and One-Time Secret Display
 
-Quy trình tạo key:
+Key creation flow:
 
-1. Người quản trị tenant đã xác thực mở trang quản lý integration.
-2. Hệ thống yêu cầu step-up nếu thao tác cấp credential có rủi ro cao.
-3. Người dùng chọn environment, scope, expiry và integration owner.
-4. Policy kiểm tra quyền cấp key và giới hạn số key.
-5. Server sinh key ID và secret bằng CSPRNG.
-6. Server lưu metadata cùng verifier của secret.
-7. Secret được trả về đúng một lần qua kết nối TLS.
-8. Giao diện yêu cầu người dùng lưu vào secret manager và xác nhận đã lưu.
-9. Audit trail ghi actor, scope, key reference và kết quả, không ghi secret.
+1. An authenticated tenant administrator opens the integration management page.
+2. System requires step-up if credential issuance is high risk.
+3. User selects environment, scopes, expiry, and integration owner.
+4. Policy checks key issuance permissions and key count limits.
+5. Server generates the key ID and secret via CSPRNG.
+6. Server stores metadata alongside the secret verifier.
+7. Secret is returned exactly once over a TLS connection.
+8. UI instructs the user to store it in a secret manager and confirm saved.
+9. Audit trail logs actor, scopes, key reference, and outcome—never the secret.
 
-Không có nút “hiển thị lại secret” sau khi đóng trang. Nếu người dùng làm mất secret, họ phải tạo key mới và revoke key cũ khi đã chuyển consumer.
+There is no "show secret again" button after closing the page. If a user loses the secret, they must create a new key and revoke the old one after migrating consumers.
 
-### Vì sao chỉ hiển thị một lần?
+### Why Display Only Once?
 
-Nếu server có thể hiển thị lại secret, server phải giữ bản có thể giải mã hoặc một bản sao bản rõ. Điều đó làm tăng hậu quả khi database, backup hoặc quyền quản trị bị chiếm. Với secret ngẫu nhiên đủ entropy, lưu verifier phù hợp thường tốt hơn lưu secret có thể giải mã.
+If the server can redisplay the secret, it must retain a decryptable copy or plaintext copy. That amplifies the impact if databases, backups, or administrative privileges are compromised. For high-entropy random secrets, storing a proper verifier is generally superior to storing decryptable secrets.
 
-## 9. Lưu trữ verifier an toàn
+## 9. Secure Verifier Storage
 
-Server cần xác minh secret nhưng không cần biết lại secret bản rõ sau khi tạo. Một thiết kế tham khảo:
+The server needs to verify the secret without ever needing to recover the plaintext secret after creation. A reference design:
 
-1. Tách key ID và secret từ credential trình bày.
-2. Dùng key ID để tìm record.
-3. Tính verifier từ secret bằng HMAC-SHA-256 với pepper/key riêng trong KMS, hoặc một cơ chế keyed verifier được thiết kế và review phù hợp.
-4. So sánh verifier theo cách constant-time.
-5. Không log input hoặc verifier.
+1. Split key ID and secret from the presented credential.
+2. Look up the record using key ID.
+3. Compute the verifier from the secret using HMAC-SHA-256 with a dedicated KMS pepper/key, or another properly designed and reviewed keyed verifier mechanism.
+4. Compare verifiers in constant time.
+5. Never log inputs or verifiers.
 
-Vì secret được sinh ngẫu nhiên với entropy cao, password hashing chậm như Argon2id thường không phải lựa chọn bắt buộc cho API key theo cùng lý do như password người dùng. Tuy nhiên, lưu verifier bằng HMAC cần bảo vệ pepper/key trong KMS/HSM và giới hạn quyền sử dụng. Nếu dùng hash không keyed, cần đánh giá khả năng database-only compromise và entropy thực tế.
+Because secrets are randomly generated with high entropy, slow password hashing like Argon2id is typically not required for API keys for the same reasons as human passwords. However, HMAC-based verifiers require protecting the pepper/key in KMS/HSM and restricting usage permissions. If using unkeyed hashes, evaluate database-only compromise risk and actual entropy.
 
-Không lưu secret bản rõ trong database, backup, analytics, support ticket hoặc application config. Không dùng mã hóa có thể giải mã nếu không có nhu cầu nghiệp vụ thực sự và threat model được phê duyệt.
+Never store plaintext secrets in databases, backups, analytics, support tickets, or application configs. Never use reversible encryption without a genuine business requirement and approved threat model.
 
-## 10. Gửi API key trong request
+## 10. Sending API Keys in Requests
 
-Client gửi key qua HTTPS trong header chuyên dụng. Ví dụ:
+Clients send keys over HTTPS in a dedicated header. Example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -203,21 +203,21 @@ Idempotency-Key: order-2026-000184
 }
 ~~~
 
-Ví dụ trên chỉ minh họa định dạng. API thực tế cần dùng hostname chính thức, TLS hợp lệ và secret do server cấp.
+This example illustrates format only. Real APIs must use official hostnames, valid TLS, and server-issued secrets.
 
-Không đặt API key trong:
+Never place API keys in:
 
-- Query string hoặc URL path.
-- HTML form, browser local storage hoặc mobile app binary.
-- Git repository, source code hoặc container image.
-- Error message, analytics event hoặc tracing baggage.
-- Screenshot, email, chat hoặc tài liệu hỗ trợ.
+- Query strings or URL paths.
+- HTML forms, browser local storage, or mobile app binaries.
+- Git repositories, source code, or container images.
+- Error messages, analytics events, or tracing baggage.
+- Screenshots, emails, chats, or support documents.
 
-Query string thường bị lưu trong access log, browser history, proxy và referrer. Header cũng có thể bị log nếu cấu hình sai; cần redact Authorization ở gateway, APM và log collector.
+Query strings frequently end up in access logs, browser histories, proxies, and referrers. Headers can also be logged if misconfigured; redact `Authorization` at gateways, APMs, and log collectors.
 
-## 11. Luồng xác thực request
+## 11. Request Authentication Flow
 
-Một request hợp lệ đi qua các bước:
+A valid request passes through these steps:
 
 ~~~mermaid
 sequenceDiagram
@@ -239,84 +239,84 @@ sequenceDiagram
     A-->>C: Response
 ~~~
 
-Thứ tự quan trọng:
+Order matters:
 
-1. Kiểm tra TLS và request size.
-2. Parse credential theo format được hỗ trợ.
-3. Tra cứu key ID và kiểm tra record tồn tại.
-4. Xác minh secret bằng constant-time comparison.
-5. Kiểm tra status active, thời hạn và environment.
-6. Tạo authenticated integration context từ record server-side.
-7. Kiểm tra tenant, scope, resource ownership và policy.
-8. Ghi audit metadata và thực thi request.
+1. Verify TLS and request size.
+2. Parse credential according to supported format.
+3. Look up key ID and verify record exists.
+4. Verify secret using constant-time comparison.
+5. Check active status, expiration, and environment.
+6. Build authenticated integration context from the server-side record.
+7. Check tenant, scope, resource ownership, and policy.
+8. Record audit metadata and execute request.
 
-Không tin tenant ID, role hoặc scope do client gửi trong body/header. Các giá trị này phải lấy từ record đã xác minh và policy authoritative.
+Never trust tenant IDs, roles, or scopes sent by the client in body/headers. These values must come from the verified record and authoritative policy.
 
-## 12. Authentication và authorization phải tách biệt
+## 12. Authentication and Authorization Must Stay Separate
 
-Sau khi key được xác minh, server biết request đại diện cho integration nào. Nó vẫn phải kiểm tra:
+Once the key is verified, the server knows which integration the request represents. It must still verify:
 
-- Key có scope phù hợp với endpoint/action không?
-- Resource có thuộc tenant mà key đại diện không?
-- Integration có được phép truy cập dữ liệu đó không?
-- Environment có khớp không?
-- Account/tenant có đang active không?
-- Quota, rate limit và business constraints có được đáp ứng không?
+- Does the key hold the right scope for the endpoint/action?
+- Does the resource belong to the tenant the key represents?
+- Is the integration permitted to access that data?
+- Does the environment match?
+- Is the account/tenant active?
+- Are quotas, rate limits, and business constraints satisfied?
 
-Ví dụ, key có scope orders:write chỉ được tạo đơn hàng. Nó không được đọc thông tin thanh toán, thay đổi tenant owner hoặc cấp API key mới.
+For instance, a key with `orders:write` may only create orders. It must not read payment info, change tenant owners, or issue new API keys.
 
-Áp dụng deny-by-default: scope không có trong allowlist thì từ chối. Không coi một key hợp lệ là quyền quản trị toàn hệ thống.
+Enforce deny-by-default: reject any scope not on the allowlist. Never treat a valid key as system-wide admin authority.
 
-## 13. Scope, tenant isolation và environment separation
+## 13. Scopes, Tenant Isolation, and Environment Separation
 
-Scope nên biểu diễn quyền nhỏ và rõ:
+Scopes should express small, clear permissions:
 
-| Scope ví dụ | Quyền |
+| Example Scope | Permission |
 | --- | --- |
-| orders:read | Đọc trạng thái đơn hàng. |
-| orders:write | Tạo hoặc cập nhật đơn hàng theo policy. |
-| shipments:read | Đọc trạng thái vận chuyển. |
-| webhooks:manage | Quản lý endpoint webhook nếu được phép. |
+| `orders:read` | Read order status. |
+| `orders:write` | Create or update orders per policy. |
+| `shipments:read` | Read shipment status. |
+| `webhooks:manage` | Manage webhook endpoints if permitted. |
 
-Không tạo scope chung chung như admin nếu integration chỉ cần một số thao tác. Tách key theo environment: test key không được truy cập production, production key không được dùng trong staging.
+Avoid broad catch-all scopes like `admin` when an integration only needs specific operations. Separate keys by environment: test keys must not access production, and production keys must not be used in staging.
 
-Mọi truy vấn dữ liệu cần gắn tenant từ authenticated context. Không lấy tenant từ body rồi tin trực tiếp. Nếu request chỉ định resource ID, server phải xác minh resource thuộc tenant của key để ngăn IDOR/cross-tenant access.
+All data queries must bind the tenant from the authenticated context. Never take a tenant from the request body and trust it directly. When a request specifies a resource ID, the server must verify the resource belongs to the key's tenant to prevent IDOR/cross-tenant access.
 
-## 14. Rate limit, quota và chống lạm dụng
+## 14. Rate Limiting, Quotas, and Abuse Defense
 
-API key bị lộ có thể được sử dụng tự động với tốc độ cao. Cần nhiều lớp giới hạn:
+A leaked API key can be exploited programmatically at high speed. Multiple limit layers are required:
 
-- Theo key ID.
-- Theo tenant/integration.
-- Theo endpoint và operation.
-- Theo IP/network signal khi phù hợp.
-- Theo toàn hệ thống để bảo vệ capacity.
-- Theo quota nghiệp vụ như số đơn hàng hoặc số lần export.
+- Per key ID.
+- Per tenant/integration.
+- Per endpoint and operation.
+- Per IP/network signal where appropriate.
+- System-wide to protect capacity.
+- Per business quota such as order count or export count.
 
-Trả status phù hợp và thông tin retry có giới hạn; không tiết lộ nội bộ về key record. Rate limit phải phân tán và nhất quán đủ mức, tránh mỗi gateway node áp dụng quota riêng khiến tổng mức vượt quá dự kiến.
+Return appropriate status codes and bounded retry hints; never disclose internal key record details. Rate limits must be distributed and sufficiently consistent, avoiding per-gateway-node independent counters that allow aggregate traffic to exceed intended limits.
 
-Không chỉ dựa vào IP allowlist. Đối tác có thể dùng NAT, cloud egress thay đổi hoặc nhiều region. IP restriction có thể là lớp bổ sung, nhưng không thay thế secret protection, scope và rotation.
+Never rely solely on IP allowlists. Partners may use NAT, dynamic cloud egress, or multiple regions. IP restrictions can serve as an additional layer, never a replacement for secret protection, scoping, and rotation.
 
-## 15. Chống replay và giới hạn của bearer API key
+## 15. Replay Defense and Limitations of Bearer API Keys
 
-TLS bảo vệ dữ liệu trên đường truyền tới endpoint đã xác minh, nhưng không ngăn attacker sử dụng lại secret đã lấy được từ log, endpoint, memory dump hoặc máy khách bị compromise. Với bearer key, request hợp lệ có thể bị phát lại nếu attacker có credential và request data.
+TLS protects data in transit to a verified endpoint, but cannot stop an attacker from replaying a secret stolen from logs, endpoints, memory dumps, or compromised client hosts. With bearer keys, valid requests can be replayed if an attacker obtains the credential and request data.
 
-Các biện pháp giảm rủi ro:
+Risk mitigations:
 
-- Dùng HTTPS bắt buộc và HSTS ở browser-facing endpoint khi phù hợp.
-- Không ghi Authorization header.
-- Dùng idempotency key cho thao tác tạo/cập nhật có thể retry.
-- Giới hạn key scope và expiry.
-- Rate limit, anomaly detection và revoke nhanh.
-- Với giao dịch nhạy cảm, ràng buộc challenge hoặc chữ ký với nội dung request.
+- Enforce HTTPS and HSTS on browser-facing endpoints where applicable.
+- Never log `Authorization` headers.
+- Use idempotency keys for retryable create/update operations.
+- Limit key scopes and expirations.
+- Rate limits, anomaly detection, and rapid revocation.
+- For sensitive transactions, bind challenges or signatures to request content.
 
-Idempotency key ngăn một số tác động lặp của thao tác nghiệp vụ nhưng không xác thực client. Nếu threat model cần request integrity và replay resistance mạnh hơn, cân nhắc HMAC signing với timestamp/nonce hoặc mTLS.
+Idempotency keys prevent duplicate business side effects but do not authenticate clients. If the threat model requires stronger request integrity and replay resistance, consider HMAC signing with timestamps/nonces or mTLS.
 
-## 16. Nâng cấp: HMAC request signing
+## 16. Upgrade Path: HMAC Request Signing
 
-Trong mô hình HMAC, client và server dùng shared secret để tính chữ ký trên canonical request. Server tính lại và so sánh chữ ký, từ đó xác minh request gắn với các thành phần đã ký.
+In an HMAC model, client and server use a shared secret to compute a signature over a canonical request. The server recomputes and compares the signature, verifying that the request is bound to the signed components.
 
-Một canonical message có thể bao gồm:
+A canonical message might include:
 
 ~~~text
 HTTP_METHOD
@@ -328,131 +328,131 @@ NONCE
 KEY_ID
 ~~~
 
-Client gửi key ID, timestamp, nonce và signature. Server kiểm tra:
+The client sends key ID, timestamp, nonce, and signature. The server checks:
 
-- Key còn active và đúng scope.
-- Timestamp nằm trong cửa sổ cho phép.
-- Nonce chưa từng được dùng trong phạm vi key/window.
-- Canonicalization giống hệt giữa client và server.
-- Content hash và signature hợp lệ.
-- Request được xử lý trong tenant/audience phù hợp.
+- Key is active with the right scope.
+- Timestamp falls within the allowed window.
+- Nonce has never been used within the key/window scope.
+- Canonicalization matches identically between client and server.
+- Content hash and signature are valid.
+- Request executes within the proper tenant/audience.
 
-HMAC không tự giải quyết mọi replay nếu server không lưu nonce hoặc không ràng buộc timestamp. Nó cũng tạo yêu cầu quản lý shared secret và canonicalization phức tạp hơn. Chỉ nâng cấp khi rủi ro và yêu cầu tích hợp xứng đáng với chi phí vận hành.
+HMAC does not automatically stop all replay unless the server stores nonces or enforces timestamps. It also introduces shared secret management and stricter canonicalization complexity. Upgrade only when risk and integration requirements justify the operational cost.
 
-## 17. Nâng cấp: mutual TLS và workload identity
+## 17. Upgrade Path: Mutual TLS and Workload Identity
 
-mTLS cho phép client trình bày certificate và chứng minh sở hữu private key trong TLS handshake. Server xác minh certificate chain, identity mapping, expiry và revocation theo trust policy.
+mTLS lets clients present certificates and prove private key possession during the TLS handshake. Servers verify certificate chains, identity mappings, expiration, and revocation per trust policy.
 
-Ưu điểm:
+Advantages:
 
-- Có thể ràng buộc kết nối với workload certificate.
-- Private key có thể được bảo vệ trong HSM/TPM hoặc workload platform.
-- Không phải gửi một bearer secret trong từng HTTP request.
-- Có thể kết hợp với API key hoặc authorization layer để phân biệt integration/scope.
+- Connections can be bound to workload certificates.
+- Private keys can be protected in HSM/TPM or workload platforms.
+- Eliminates sending a bearer secret in every HTTP request.
+- Can combine with API keys or authorization layers to distinguish integrations/scopes.
 
-Đổi lại, cần quản lý CA, issuance, renewal, trust bundle, certificate rotation, revocation và private key lifecycle. Certificate không tự quyết định quyền trên API; authorization vẫn cần tenant/scope policy.
+In return, it requires managing CA issuance, renewal, trust bundles, certificate rotation, revocation, and private key lifecycles. Certificates alone do not decide API permissions; authorization still requires tenant/scope policies.
 
-## 18. Rotation không gây gián đoạn
+## 18. Zero-Downtime Rotation
 
-Key cần được rotate định kỳ theo policy hoặc ngay khi nghi ngờ bị lộ. Một quy trình không gây downtime:
+Keys must rotate periodically per policy or immediately upon suspected exposure. A zero-downtime process:
 
-1. Owner tạo key mới với scope và expiry tương đương hoặc hẹp hơn.
-2. Server lưu key mới ở trạng thái active hoặc pending activation theo thiết kế.
-3. Secret hiển thị một lần và được lưu vào secret manager phía client.
-4. Consumer chuyển sang key mới.
-5. Monitoring xác nhận request hợp lệ đã dùng key mới.
-6. Owner revoke key cũ sau khi xác nhận không còn consumer cần nó.
-7. Cache invalidation lan truyền và verifier từ chối key cũ.
-8. Audit ghi liên kết rotation, actor, thời điểm và kết quả.
+1. Owner creates a new key with equivalent or narrower scope and expiry.
+2. Server stores the new key as active or pending activation per design.
+3. Secret is displayed once and saved into the client-side secret manager.
+4. Consumers switch to the new key.
+5. Monitoring confirms valid requests are using the new key.
+6. Owner revokes the old key once confirmed no consumer still requires it.
+7. Cache invalidation propagates and verifiers reject the old key.
+8. Audit logs rotation linkage, actor, timestamp, and outcome.
 
-Overlap chỉ nên kéo dài trong một cửa sổ ngắn, có deadline và monitoring. Không để hai key cùng active vô thời hạn vì làm tăng số secret có thể bị lộ.
+Overlap should span only a short window with a deadline and monitoring. Never leave both keys active indefinitely, as that increases the number of secrets exposed to leakage.
 
-Nếu key cũ đang bị attacker sử dụng tích cực, ưu tiên revoke ngay và chấp nhận gián đoạn có kiểm soát thay vì giữ overlap để tiện migration.
+If an old key is actively abused by an attacker, prioritize immediate revocation and accept controlled disruption rather than keeping an overlap for migration convenience.
 
-## 19. Expiry, suspend và revoke
+## 19. Expiry, Suspension, and Revocation
 
-Các trạng thái nên có semantics rõ:
+Statuses should carry clear semantics:
 
-| Trạng thái | Ý nghĩa | Request mới |
+| Status | Meaning | New Requests |
 | --- | --- | --- |
-| pending | Chưa được kích hoạt hoặc đang chờ approval. | Từ chối. |
-| active | Được phép sử dụng trong scope và thời hạn. | Xác minh secret rồi authorize. |
-| suspended | Tạm dừng do risk hoặc quản trị. | Từ chối. |
-| revoked | Thu hồi không thể dùng lại. | Từ chối. |
-| expired | Quá thời hạn. | Từ chối. |
+| `pending` | Not yet activated or awaiting approval. | Rejected. |
+| `active` | Permitted within scope and validity period. | Verify secret, then authorize. |
+| `suspended` | Temporarily paused due to risk or administration. | Rejected. |
+| `revoked` | Permanently revoked; cannot be reused. | Rejected. |
+| `expired` | Past expiration time. | Rejected. |
 
-Revoke phải có hiệu lực tại mọi verifier trong propagation SLA. Nếu verifier cache record active, cần TTL, event invalidation hoặc revalidation. Không cho phép cache stale làm sống lại key đã revoke.
+Revocation must take effect across all verifiers within the propagation SLA. If verifiers cache active records, enforce TTLs, event invalidation, or revalidation. Never let stale caches resurrect a revoked key.
 
-Suspension có thể được dùng khi cần điều tra và có khả năng khôi phục; revoked thường là trạng thái cuối. Không chuyển revoked trở lại active bằng cách đổi status thủ công; cấp key mới nếu cần tiếp tục tích hợp.
+Suspension can be used during investigation with potential restoration; `revoked` is typically terminal. Never flip `revoked` back to `active` by manually editing status; issue a new key if the integration must continue.
 
-## 20. Phát hiện key bị lộ hoặc bị lạm dụng
+## 20. Detecting Leaked or Abused Keys
 
-Các tín hiệu:
+Signals:
 
-- Request từ nguồn/region chưa từng thấy hoặc thay đổi đột ngột.
-- Tăng bất thường về volume, error rate hoặc endpoint được gọi.
-- Scope được sử dụng theo mẫu khác với baseline.
-- Key hoạt động ngoài giờ hoặc sau khi integration owner báo ngừng.
-- Nhiều lần xác thực thất bại với cùng key ID.
-- Key bị phát hiện trong repository, log, artifact hoặc paste site.
-- Một key được dùng đồng thời từ nhiều môi trường không phù hợp.
+- Requests from unseen sources/regions or sudden origin shifts.
+- Unusual spikes in volume, error rates, or invoked endpoints.
+- Scopes exercised in patterns deviating from baseline.
+- Key active off-hours or after integration owner reported decommissioning.
+- Repeated authentication failures with the same key ID.
+- Key discovered in repositories, logs, artifacts, or paste sites.
+- Same key used concurrently from incompatible environments.
 
-Không coi một IP mới là bằng chứng compromise duy nhất. Kết hợp key usage, tenant, endpoint, volume, thời gian và thông tin từ owner.
+Never treat a new IP as standalone proof of compromise. Combine key usage, tenant, endpoint, volume, timing, and owner context.
 
-Alert nên chứa key ID, integration, tenant reference, event time, signal và hướng xử lý; không chứa secret. Dashboard phải mask identifier khi người xem không cần biết đầy đủ.
+Alerts should include key ID, integration, tenant reference, event time, signal, and remediation steps—never the secret. Dashboards should mask identifiers when viewers do not need full details.
 
-## 21. Incident response khi API key bị lộ
+## 21. Incident Response for a Leaked API Key
 
-Quy trình xử lý:
+Response procedure:
 
-1. Tạo incident và xác định key ID, owner, tenant, scope, environment.
-2. Bảo toàn metadata, audit event và nguồn phát hiện; không sao chép secret vào ticket.
-3. Đánh giá key có quyền gì và có bằng chứng sử dụng trái phép không.
-4. Nếu risk cao, suspend/revoke tại credential authority.
-5. Kiểm tra propagation tới gateway, cache và downstream verifier.
-6. Điều tra request history, dữ liệu đã đọc/sửa và token/grant phát sinh.
-7. Cấp key mới sau khi xác minh owner và cập nhật secret manager.
-8. Xác nhận consumer hợp lệ đã chuyển; revoke key cũ nếu chưa làm.
-9. Quét Git history, CI logs, artifacts, container images, APM và backup.
-10. Theo dõi việc thử sử dụng key cũ và hoạt động sau containment.
+1. Open an incident and identify key ID, owner, tenant, scopes, and environment.
+2. Preserve metadata, audit events, and discovery source; never copy the secret into tickets.
+3. Assess the key's privileges and check for evidence of unauthorized use.
+4. If risk is high, suspend/revoke at the credential authority.
+5. Verify propagation to gateways, caches, and downstream verifiers.
+6. Investigate request history, read/modified data, and any derived tokens/grants.
+7. Issue a new key after verifying the owner and update the secret manager.
+8. Confirm legitimate consumers switched; revoke the old key if not already done.
+9. Scan Git history, CI logs, artifacts, container images, APM, and backups.
+10. Monitor attempts to use the old key and post-containment activity.
 
-Xóa key khỏi source không làm secret đã lộ mất hiệu lực. Cần revoke/rotate và xác minh server từ chối key cũ.
+Removing a key from source code does not invalidate a leaked secret. It must be revoked/rotated, and servers must be verified to reject the old key.
 
-## 22. Audit trail và khả năng truy vết
+## 22. Audit Trail and Traceability
 
-Ghi nhận các sự kiện:
+Record these events:
 
 - API key created, approved, activated.
-- Secret displayed once (chỉ ghi event, không ghi secret).
+- Secret displayed once (log only the event, never the secret).
 - Key used: key ID, integration, tenant, endpoint class, outcome.
-- Scope denied, rate limited hoặc quota exceeded.
-- Key rotated, suspended, revoked hoặc expired.
+- Scope denied, rate limited, or quota exceeded.
+- Key rotated, suspended, revoked, or expired.
 - Owner/integration changed.
-- Secret manager retrieval nếu có tích hợp và policy cho phép.
-- Admin access, export và thay đổi policy.
+- Secret manager retrieval if integrated and permitted by policy.
+- Admin access, exports, and policy changes.
 
-Audit record cần actor, subject, target reference, timestamp, outcome, reason code và correlation ID. Không ghi raw Authorization header, secret verifier, request body nhạy cảm hoặc token phát sinh.
+Audit records need actor, subject, target reference, timestamp, outcome, reason code, and correlation ID. Never log raw `Authorization` headers, secret verifiers, sensitive request bodies, or derived tokens.
 
-Log cần được bảo vệ integrity, phân quyền đọc, retention và export. Nếu một key bị nghi lộ, điều tra viên cần nối các request với session, grant hoặc credential khác được tạo sau đó.
+Logs require integrity protection, read access controls, retention, and export controls. If a key is suspected leaked, investigators must be able to link requests to subsequent sessions, grants, or credentials created afterward.
 
-## 23. Quy trình vận hành cho khách hàng tích hợp
+## 23. Operational Workflows for Integration Customers
 
-Trang quản lý integration nên cung cấp:
+The integration management UI should provide:
 
-- Danh sách key theo môi trường, trạng thái và ngày hết hạn.
-- Key ID/prefix, không hiển thị secret đã tạo.
-- Scope, owner, ngày tạo và last-used metadata.
-- Tạo key mới với xác nhận purpose và expiry.
-- Hướng dẫn lưu vào secret manager.
-- Rotation workflow và trạng thái consumer migration.
-- Suspend/revoke với xác nhận hậu quả.
-- Audit history và thông báo hoạt động bất thường.
+- Key listing by environment, status, and expiration date.
+- Key ID/prefix without displaying previously generated secrets.
+- Scopes, owner, creation date, and last-used metadata.
+- New key creation with purpose and expiry confirmation.
+- Instructions for storing in a secret manager.
+- Rotation workflows and consumer migration status.
+- Suspend/revoke actions with confirmation of consequences.
+- Audit history and anomaly notifications.
 
-Không hiển thị secret trong bảng danh sách hoặc email. Không cho support agent xem secret. Khi khách hàng làm mất key, tạo key mới thay vì khôi phục key cũ.
+Never display secrets in listing tables or emails. Never allow support agents to view secrets. When a customer loses a key, generate a new key rather than recovering the old one.
 
-## 24. Mã giả: cấp phát và xác minh API key
+## 24. Pseudocode: Issuing and Verifying API Keys
 
-Mã giả dưới đây thể hiện nguyên tắc, không phải thư viện triển khai hoàn chỉnh:
+The pseudocode below illustrates principles, not a complete production library:
 
 ~~~text
 createApiKey(actor, tenant, integration, scopes, expiry):
@@ -502,128 +502,128 @@ verifyApiKey(presentedCredential, request):
     return context
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Secret phải được sinh bằng CSPRNG và không xuất hiện trong log.
-- Verifier/pepper cần versioning và quyền KMS tối thiểu.
-- So sánh secret constant-time.
-- Tra cứu record và authorization phải chống cross-tenant access.
-- Cache cần TTL/invalidation và kiểm thử revoke propagation.
-- Cấp key, ghi audit và lưu record phải có transaction/idempotency phù hợp.
-- Error response không được tiết lộ key ID tồn tại hay không theo cách hỗ trợ enumeration.
+- Secrets must be generated by CSPRNG and never appear in logs.
+- Verifiers/peppers need versioning and least-privilege KMS access.
+- Secret comparison must be constant-time.
+- Record lookup and authorization must prevent cross-tenant access.
+- Caches need TTL/invalidation and tested revocation propagation.
+- Key issuance, auditing, and record persistence require appropriate transaction/idempotency semantics.
+- Error responses must not reveal whether a key ID exists in a way that aids enumeration.
 
-## 25. Tình huống thực tế: key bị lộ trong CI log
+## 25. Real-World Scenario: Key Leaked in CI Logs
 
-Một khách hàng tích hợp ERP với API đơn hàng. Pipeline CI chạy script kiểm thử và vô tình in toàn bộ environment variables khi một bước thất bại. API key production xuất hiện trong log build. Log có quyền đọc cho nhiều developer và nhà thầu.
+A customer integrates their ERP with the orders API. A CI pipeline runs a test script and accidentally prints all environment variables when a step fails. The production API key appears in build logs. Logs are readable by many developers and contractors.
 
-### Phân tích rủi ro
+### Risk Analysis
 
-- Secret đã vượt khỏi secret manager và xuất hiện trong log có quyền rộng.
-- Key có scope orders:read và orders:write.
-- Build log có thể được tải xuống hoặc lưu trong artifact retention.
-- Chưa có bằng chứng attacker dùng key, nhưng không thể chứng minh không ai đã sao chép.
+- The secret escaped the secret manager and appeared in broadly readable logs.
+- The key holds `orders:read` and `orders:write` scopes.
+- Build logs may have been downloaded or stored under artifact retention.
+- No evidence yet of attacker usage, but impossible to prove nobody copied it.
 
-### Hành động
+### Actions
 
-1. Ghi nhận build ID, log reference, thời điểm và key ID mà không sao chép secret.
-2. Owner xác định consumer và tạo key mới với scope tương đương.
-3. Cập nhật CI secret store và triển khai consumer.
-4. Xác minh request production dùng key mới.
-5. Revoke key cũ và xác nhận gateway từ chối.
-6. Rà soát API audit log từ thời điểm đầu tiên log có thể bị đọc.
-7. Giới hạn quyền truy cập build log, xử lý bản export và điều chỉnh retention theo policy.
-8. Tắt lệnh dump environment, thêm masking và secret scanning.
-9. Kiểm tra repository, cache, artifact và backup liên quan.
-10. Theo dõi mọi request dùng key cũ sau revoke.
+1. Record build ID, log reference, timestamp, and key ID without copying the secret.
+2. Owner identifies consumers and creates a new key with equivalent scopes.
+3. Update the CI secret store and deploy consumers.
+4. Verify production requests are using the new key.
+5. Revoke the old key and confirm the gateway rejects it.
+6. Review API audit logs from the earliest moment logs were readable.
+7. Restrict build log access, handle exported copies, and adjust retention per policy.
+8. Disable environment dump commands, add masking, and enable secret scanning.
+9. Check related repositories, caches, artifacts, and backups.
+10. Monitor for any requests using the old key post-revocation.
 
-### Bài học
+### Lesson Learned
 
-Secret manager chỉ bảo vệ secret tại nơi lưu trữ. Pipeline, shell tracing, debug output, crash dump và log cũng là ranh giới tin cậy. Cần kiểm soát nơi secret được đưa vào memory/process và nơi có thể vô tình ghi nó ra.
+A secret manager only protects secrets at rest. Pipelines, shell tracing, debug output, crash dumps, and logs are also trust boundaries. Control where secrets enter memory/processes and where they might inadvertently be emitted.
 
-## 26. Kiểm thử và tiêu chí chấp nhận
+## 26. Testing and Acceptance Criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Key hợp lệ, scope phù hợp | Request được xác thực và authorize đúng tenant. |
-| Secret sai | Từ chối với response chung, không lộ trạng thái record. |
-| Key ID không tồn tại | Từ chối tương tự secret sai; không hỗ trợ enumeration. |
-| Key pending/suspended/revoked | Từ chối. |
-| Key hết hạn | Từ chối theo trusted server time. |
-| Key test gọi production | Từ chối do environment mismatch. |
-| Key tenant A truy cập resource tenant B | Từ chối ở authorization/resource ownership check. |
-| Scope không đủ | Từ chối dù authentication thành công. |
-| Authorization header bị log | Test phải phát hiện redaction failure; release không đạt. |
-| Key đặt trong query string | Request bị từ chối hoặc cảnh báo theo policy; không ghi URL chứa secret. |
-| Rotation overlap | Key mới hoạt động, key cũ chỉ hoạt động trong cửa sổ đã định. |
-| Revoke trong lúc cache còn active | Verifier từ chối trong propagation SLA. |
-| Request burst | Rate limit/quota áp dụng theo key và tenant. |
-| Replay cùng idempotency key | Không tạo side effect trùng ngoài semantics đã công bố. |
-| Concurrent create/rotate | Không sinh record mồ côi hoặc key active ngoài ý muốn. |
-| KMS/pepper service lỗi | Không bỏ qua verifier; lỗi được xử lý an toàn. |
-| Secret trong CI log | Scanner phát hiện; key được rotate và log access được xử lý. |
-| Key bị dùng từ nguồn lạ | Alert có key reference, không chứa secret. |
-| Owner rời tổ chức | Owner được thay đổi; credential được review, rotate hoặc revoke theo policy. |
-| Backup restore | Key đã revoke không trở lại active do snapshot cũ. |
+| Valid key, matching scope | Request authenticates and authorizes for the exact tenant. |
+| Wrong secret | Rejected with generic response; no record state leaked. |
+| Non-existent key ID | Rejected identically to wrong secret; no enumeration. |
+| Pending/suspended/revoked key | Rejected. |
+| Expired key | Rejected per trusted server time. |
+| Test key calling production | Rejected due to environment mismatch. |
+| Tenant A key accessing tenant B resource | Rejected at authorization/resource ownership check. |
+| Insufficient scope | Rejected even though authentication succeeded. |
+| `Authorization` header logged | Test catches redaction failure; release fails gate. |
+| Key placed in query string | Request rejected or alerted per policy; URL with secret not logged. |
+| Rotation overlap | New key works; old key works only within defined window. |
+| Revoked while cache active | Verifier rejects within propagation SLA. |
+| Request burst | Rate limits/quotas enforced per key and tenant. |
+| Replay with same idempotency key | No duplicate side effects beyond published semantics. |
+| Concurrent create/rotate | No orphan records or unintended active keys. |
+| KMS/pepper service outage | Verifier never skipped; error handled safely. |
+| Secret in CI log | Scanner detects; key rotated and log access addressed. |
+| Key used from unfamiliar source | Alert includes key reference without secret. |
+| Owner leaves organization | Owner reassigned; credentials reviewed, rotated, or revoked per policy. |
+| Backup restore | Revoked keys do not return to active from old snapshots. |
 
-### Kiểm thử vận hành
+### Operational Testing
 
-- Đo latency xác minh key ở P50/P95/P99.
-- Kiểm tra verifier capacity, cache hit ratio và KMS quota.
-- Diễn tập rotation khi consumer có phiên bản cũ.
-- Diễn tập revoke và đo propagation qua mọi region.
-- Kiểm tra secret redaction trong gateway, APM, trace, CI và SIEM.
-- Kiểm tra audit trail cho create/use/deny/rotate/revoke.
-- Thử restore metadata và xác minh tombstone/revocation state.
+- Measure key verification latency at P50/P95/P99.
+- Test verifier capacity, cache hit ratio, and KMS quotas.
+- Drill rotation while consumers run older versions.
+- Drill revocation and measure propagation across all regions.
+- Verify secret redaction across gateway, APM, traces, CI, and SIEM.
+- Verify audit trails for create/use/deny/rotate/revoke.
+- Test metadata restores and verify tombstone/revocation state.
 
-## 27. Checklist thiết kế API key integration
+## 27. API Key Integration Design Checklist
 
-- [ ] Mỗi integration và environment có key riêng.
-- [ ] Key ID tách biệt secret; secret có entropy cao và được sinh bằng CSPRNG.
-- [ ] Secret chỉ hiển thị một lần và được lưu trong secret manager phía client.
-- [ ] Server chỉ lưu verifier được bảo vệ; không lưu secret bản rõ.
-- [ ] Gửi key qua HTTPS header, không qua URL hoặc query string.
-- [ ] Authorization header được redact khỏi log, trace, APM và error report.
-- [ ] Key gắn với tenant, integration, scope, expiry và owner.
-- [ ] Authentication tách biệt authorization; kiểm tra resource ownership và tenant boundary.
-- [ ] Có rate limit, quota, anomaly detection và audit trail.
-- [ ] Rotation có overlap ngắn, deadline và xác minh consumer migration.
-- [ ] Suspend/revoke có semantics rõ và propagation được đo.
-- [ ] Cache không làm sống lại key đã revoke.
-- [ ] Có incident playbook khi secret xuất hiện trong Git, CI log hoặc artifact.
-- [ ] Có phương án nâng cấp HMAC signing hoặc mTLS nếu threat model yêu cầu.
-- [ ] Kiểm thử replay, cross-tenant access, enumeration, concurrency và restore.
-- [ ] Owner, purpose và quy trình thay owner được quản lý.
+- [ ] Each integration and environment has its own key.
+- [ ] Key ID is separate from secret; secret has high entropy and is CSPRNG-generated.
+- [ ] Secret is displayed once and stored in a client-side secret manager.
+- [ ] Server stores only a protected verifier; never plaintext secrets.
+- [ ] Keys are sent via HTTPS headers, never URLs or query strings.
+- [ ] `Authorization` headers are redacted from logs, traces, APM, and error reports.
+- [ ] Keys bind to tenant, integration, scopes, expiry, and owner.
+- [ ] Authentication is separated from authorization; resource ownership and tenant boundaries are verified.
+- [ ] Rate limits, quotas, anomaly detection, and audit trails exist.
+- [ ] Rotation uses short overlap, deadlines, and consumer migration verification.
+- [ ] Suspension/revocation have clear semantics and measured propagation.
+- [ ] Caches cannot resurrect revoked keys.
+- [ ] An incident playbook exists when secrets appear in Git, CI logs, or artifacts.
+- [ ] Upgrade path to HMAC signing or mTLS exists if required by threat model.
+- [ ] Tests cover replay, cross-tenant access, enumeration, concurrency, and restores.
+- [ ] Owner, purpose, and owner-change workflows are managed.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Vì sao API key không nên được xem là quyền truy cập toàn hệ thống?
+**Question 1.** Why should an API key never be treated as system-wide access permission?
 
-**Gợi ý:** Key chỉ xác thực integration. Authorization vẫn phải kiểm tra scope, tenant, resource và action.
+**Hint:** A key only authenticates the integration. Authorization must still verify scope, tenant, resource, and action.
 
-**Câu 2.** Vì sao server nên hiển thị secret một lần và lưu verifier?
+**Question 2.** Why should the server display the secret once and store a verifier?
 
-**Gợi ý:** Giảm khả năng secret bản rõ xuất hiện trong database, backup hoặc giao diện quản trị; mất secret thì cấp key mới.
+**Hint:** Reduces the chance of plaintext secrets appearing in databases, backups, or admin UIs; lost secrets require issuing a new key.
 
-**Câu 3.** TLS có ngăn attacker replay API key đã bị đánh cắp không?
+**Question 3.** Does TLS stop an attacker from replaying a stolen API key?
 
-**Gợi ý:** Không. TLS bảo vệ kênh truyền; bearer key bị sao chép vẫn có thể được sử dụng. Cần revoke, scope, rate limit và có thể HMAC/mTLS.
+**Hint:** No. TLS protects the transport channel; a copied bearer key can still be used. Revocation, scoping, rate limits, and potentially HMAC/mTLS are needed.
 
-**Câu 4.** Vì sao key cần tách theo tenant và environment?
+**Question 4.** Why must keys be separated by tenant and environment?
 
-**Gợi ý:** Giảm blast radius, ngăn test credential truy cập production và giúp revoke/rotation độc lập.
+**Hint:** Reduces blast radius, prevents test credentials from hitting production, and enables independent revocation/rotation.
 
-**Câu 5.** Khi rotate, vì sao không nên để key cũ và mới cùng active vô thời hạn?
+**Question 5.** During rotation, why should old and new keys not remain active indefinitely?
 
-**Gợi ý:** Mỗi key active là một bí mật có thể bị lộ; overlap dài làm tăng bề mặt tấn công và khó biết consumer nào chưa chuyển.
+**Hint:** Every active key is a secret that could leak; long overlaps expand the attack surface and obscure which consumers have not migrated.
 
-**Câu 6.** Revoke key ở registry có đủ không?
+**Question 6.** Is revoking a key in the registry sufficient?
 
-**Gợi ý:** Chưa chắc. Cache, gateway và downstream verifier phải nhận trạng thái mới trong propagation SLA.
+**Hint:** Not necessarily. Caches, gateways, and downstream verifiers must receive the updated state within the propagation SLA.
 
-**Câu 7.** Khi API key xuất hiện trong CI log, xóa log có đủ không?
+**Question 7.** When an API key appears in a CI log, is deleting the log enough?
 
-**Gợi ý:** Không. Key có thể đã bị sao chép; cần revoke/rotate, điều tra access history và sửa pipeline/logging.
+**Hint:** No. The key may already have been copied; revoke/rotate it, investigate access history, and fix the pipeline/logging.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**API key cho tích hợp là credential của workload, thường mang tính bearer, vì vậy phải được cấp riêng theo tenant/integration/environment, giới hạn scope và quản lý như một bí mật có vòng đời.** Secret cần entropy cao, chỉ hiển thị một lần, lưu verifier được bảo vệ và chỉ gửi qua HTTPS header đã được redaction khỏi log. Authentication phải tách khỏi authorization; mọi request tiếp tục được kiểm tra tenant, resource, scope, quota và policy. Rotation, expiry, suspend, revoke và cache invalidation phải có semantics rõ cùng bằng chứng thực thi. Khi key bị lộ, xóa khỏi source chưa đủ: cần revoke/rotate, điều tra session hoặc quyền phát sinh, xác minh mọi verifier từ chối key cũ và sửa nguồn rò rỉ. Với yêu cầu chống replay hoặc xác minh workload mạnh hơn, cân nhắc HMAC signing hoặc mTLS thay vì mở rộng quyền cho một bearer key dài hạn.
+**An integration API key is a workload credential—typically bearer in nature—and therefore must be issued individually per tenant/integration/environment, strictly scoped, and managed as a lifecycle-controlled secret.** Secrets require high entropy, one-time display, protected verifier storage, and transmission only in HTTPS headers redacted from logs. Authentication must remain separate from authorization; every request is further checked against tenant, resource, scope, quota, and policy. Rotation, expiration, suspension, revocation, and cache invalidation must have clear semantics backed by enforcement evidence. When a key leaks, deleting it from source is insufficient: revoke/rotate it, investigate resulting sessions or grants, verify all verifiers reject the old key, and fix the leak source. For stronger replay protection or workload verification, consider HMAC signing or mTLS instead of widening permissions on a long-lived bearer key.

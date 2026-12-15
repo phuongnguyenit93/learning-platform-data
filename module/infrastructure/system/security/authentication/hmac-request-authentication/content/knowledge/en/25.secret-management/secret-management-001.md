@@ -1,68 +1,68 @@
-# Lưu shared secret
+# Storing Shared Secrets
 
-## 1. Vì sao cách lưu shared secret quyết định độ an toàn của HMAC?
+## 1. Why Does How You Store a Shared Secret Determine HMAC Security?
 
-Trong xác thực HTTP request bằng **HMAC**, client và server cùng biết một khóa bí mật — **shared secret**. Client dùng secret để tính HMAC trên **canonical request**; server lấy secret tương ứng với client và key ID, tính lại HMAC rồi so với chữ ký nhận được. Một chữ ký đúng là bằng chứng rằng bên tạo chữ ký **có khả năng dùng secret hợp lệ**, với điều kiện canonicalization và việc xác minh được triển khai đúng.
+In HTTP request authentication using **HMAC**, the client and server share a secret key — a **shared secret**. The client uses the secret to compute the HMAC over the **canonical request**; the server retrieves the secret corresponding to the client and key ID, recomputes the HMAC, and compares it against the received signature. A valid signature is proof that the signer **has the ability to use a valid secret**, provided canonicalization and verification are implemented correctly.
 
-Ví dụ:
+For example:
 
 ```text
 HTTP sender                             HMAC verifier
 -----------                            -------------
 shared secret K                         shared secret K
-canonical request C                    dựng lại C từ HTTP thực nhận
+canonical request C                    reconstruct C from actual received HTTP
 HMAC-SHA-256(K, C) = tag               HMAC-SHA-256(K, C) = expected
-gửi tag + metadata              --->   so tag/expected, chống replay
+send tag + metadata             --->   compare tag/expected, replay protection
 ```
 
-Nếu secret bị lộ, attacker không cần đánh cắp request cũ nữa: họ có thể **tạo request mới với timestamp/nonce mới, tính HMAC hợp lệ và giả mạo một client** trong phạm vi secret đó. Vì thế, lưu shared secret không chỉ là chọn một chỗ để đặt cấu hình; đó là thiết kế **ranh giới tin cậy, quyền truy cập, vòng đời khóa và khả năng thu hồi**.
+If the secret is leaked, an attacker no longer needs to steal an old request: they can **create a new request with a new timestamp/nonce, compute a valid HMAC, and impersonate a client** within the scope of that secret. Therefore, storing a shared secret is not merely choosing a place to put configuration; it is designing **trust boundaries, access permissions, key lifecycle, and revocation capability**.
 
-Bài **“Lưu shared secret”** thuộc chương **Secret management** của mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Mô-đun hướng đến thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request chứa method, URI, header hoặc body; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+The lesson **“Storing Shared Secrets”** belongs to the **Secret management** chapter of the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module. The module focuses on designing HTTP request authentication using HMAC with a shared secret and a canonical request containing method, URI, headers, or body; practicing signature verification, replay protection using timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing authentication from authorization.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Giải thích **khóa HMAC phải được giữ bí mật ở đâu và ai được phép truy cập**.
-- Phân biệt **random key bytes**, biểu diễn Base64/hex, mã hóa khi lưu và quyền gọi MAC của HSM/KMS.
-- So sánh secret manager, HSM/KMS, secret file, environment variable, Kubernetes Secret và database được mã hóa.
-- Thiết kế catalog **`(clientId, keyId) → key metadata + secret reference`** theo nguyên tắc least privilege.
-- Thực hiện **provisioning, rotation, revocation, cache invalidation, audit và incident response**.
-- Dùng Java 17 lấy secret từ nguồn tin cậy mà không hardcode, kiểm encoding và tạo `Mac` theo request.
-- Viết test vector, negative tests và checklist vận hành để phát hiện cấu hình key sai hoặc bị lộ.
+- Explain **where the HMAC key must be kept secret and who is allowed to access it**.
+- Distinguish **random key bytes**, Base64/hex representations, encryption at rest, and HSM/KMS MAC invocation permissions.
+- Compare secret managers, HSM/KMS, secret files, environment variables, Kubernetes Secrets, and encrypted databases.
+- Design a **`(clientId, keyId) → key metadata + secret reference`** catalog following the principle of least privilege.
+- Perform **provisioning, rotation, revocation, cache invalidation, auditing, and incident response**.
+- Use Java 17 to fetch a secret from a trusted source without hardcoding, check encoding, and create a `Mac` per request.
+- Write test vectors, negative tests, and operational checklists to detect misconfigured or leaked keys.
 
-**Thông điệp chính:** nơi lưu shared secret phải được thiết kế đồng bộ với **khả năng sử dụng secret**, chứ không chỉ với việc “có mã hóa hay không”. Một khóa mã hóa ở database nhưng mọi service account đều đọc/giải mã được vẫn là một thiết kế phân quyền kém.
+**Key takeaway:** where a shared secret is stored must be designed together with **the capability to use the secret**, not just with “whether it is encrypted or not.” A key encrypted in a database that every service account can read and decrypt is still a poor access-control design.
 
-## 2. Threat model khi lưu secret HMAC
+## 2. Threat Model When Storing HMAC Secrets
 
-Cần đặt câu hỏi: attacker muốn gì, có thể truy cập phần nào và hậu quả là gì?
+We must ask: what does the attacker want, what parts can they access, and what are the consequences?
 
-| Tình huống | Secret có thể lộ bằng cách nào? | Hậu quả |
+| Scenario | How can the secret be leaked? | Consequence |
 | --- | --- | --- |
-| Secret được hardcode trong repository | Source, Git history, package, decompile | Bất cứ ai có bản copy có thể ký request giả |
-| Secret trong file cấu hình commit vào Git | CI logs, code review, bản sao repo | Bí mật lan sang nhiều bản copy khó thu hồi |
-| Secret trong environment variable | Crash dump, debug endpoint, logs, process inspection theo quyền hệ điều hành | Key có thể bị sao chép dù không nằm trong code |
-| Container image chứa `.env` hoặc file secret | Image registry, layer cache, host node | Một image bị lộ làm lộ secret nhiều môi trường |
-| Shared secret gửi qua HTTP/plaintext | Network interceptor | Attacker ký request mới hoặc lấy bản sao request |
-| Một secret dùng chung cho tất cả client | Chỉ một client bị xâm nhập | Có thể giả mạo nhiều client, blast radius lớn |
-| Service account có quyền đọc mọi secret | Pod/service bị chiếm | Đọc secret của tenant không liên quan |
-| Log raw request/secret khi debug | Log/trace vendor, support artifact | Mở rộng phạm vi truy cập bí mật |
-| Sao lưu plaintext không mã hóa | Backup, snapshot, export DB | Secret có thể tồn tại lâu sau khi bị xóa ở bản chính |
-| Key cũ không bị thu hồi | Secret đã thôi dùng vẫn xác minh được | Attacker tiếp tục tạo HMAC bằng khóa cũ |
-| Multi-node cache không nhận revocation | Một node còn giữ key đã thu hồi | Policy thu hồi không có hiệu lực toàn cluster |
+| Secret hardcoded in repository | Source, Git history, package, decompilation | Anyone with a copy can sign forged requests |
+| Secret in config file committed to Git | CI logs, code review, repo clones | Secret spreads to many copies, hard to revoke |
+| Secret in environment variable | Crash dump, debug endpoint, logs, OS-level process inspection | Key can be copied even though it is not in code |
+| Container image contains `.env` or secret file | Image registry, layer cache, host node | One compromised image leaks secrets across environments |
+| Shared secret sent over HTTP/plaintext | Network interceptor | Attacker signs new requests or captures request copies |
+| One shared secret for all clients | Just one client compromised | Can impersonate many clients, large blast radius |
+| Service account has permission to read all secrets | Compromised pod/service | Reads secrets of unrelated tenants |
+| Logging raw request/secret during debugging | Log/trace vendor, support artifacts | Expands scope of secret exposure |
+| Unencrypted plaintext backups | Backup, snapshot, DB export | Secret can persist long after deletion from primary |
+| Old key not revoked | Retired secret still verifies | Attacker keeps forging HMACs using old key |
+| Multi-node cache does not receive revocation | One node still holds revoked key | Revocation policy does not take effect cluster-wide |
 
-**Bảo vệ mong muốn:** bí mật chỉ đến **đúng bên ký và đúng bên xác minh** theo phạm vi cần thiết, qua kênh được bảo vệ, trong thời gian cần dùng, với log/backup/incident controls thích hợp.
+**Desired protection:** the secret reaches **only the right signer and the right verifier** within the necessary scope, over a protected channel, for the required duration, with appropriate logging/backup/incident controls.
 
-### 2.1. Shared secret khác mật khẩu, token và public key
+### 2.1. How Shared Secrets Differ from Passwords, Tokens, and Public Keys
 
-- **HMAC shared secret**: cả bên ký và bên xác minh cần **khả năng sử dụng cùng key**. Không thể thay secret thật bằng hash một chiều trong database rồi dùng hash ấy để tính **HMAC với secret gốc**.
-- **Mật khẩu người dùng**: thường nên lưu kết quả của password hashing/KDF phù hợp, không lưu plaintext. Quy tắc password hashing **không trực tiếp thay thế** mô hình lưu HMAC key ngẫu nhiên.
-- **Bearer token**: ai sở hữu token thường có thể dùng nó để được xác thực; có thể lưu hash token tùy protocol. HMAC key lại dùng để tạo một MAC **gắn với từng request**.
-- **Cặp public/private key**: bên xác minh chữ ký bất đối xứng có thể chỉ giữ public key; HMAC là **đối xứng**, nên bên xác minh có khả năng tạo MAC hợp lệ nếu biết key.
+- **HMAC shared secret**: both the signer and verifier need **the ability to use the same key**. You cannot replace the actual secret with a one-way hash in the database and then use that hash to compute **HMAC with the original secret**.
+- **User passwords**: should generally store the result of appropriate password hashing/KDF rather than plaintext. Password hashing rules **do not directly replace** the storage model for random HMAC keys.
+- **Bearer tokens**: whoever possesses the token can typically use it to authenticate; a token hash may be stored depending on the protocol. An HMAC key is instead used to generate a MAC **bound to each individual request**.
+- **Public/private key pair**: an asymmetric signature verifier may hold only the public key; HMAC is **symmetric**, so the verifier has the ability to generate valid MACs if it knows the key.
 
-Nếu mục tiêu là **verifier tuyệt đối không có khả năng giả mạo client**, HMAC shared secret có thể không phù hợp với threat model đó; cân nhắc **chữ ký bất đối xứng** với private key chỉ ở phía sender.
+If the goal is that **the verifier is strictly incapable of impersonating the client**, an HMAC shared secret may not fit that threat model; consider **asymmetric signatures** with the private key kept only on the sender side.
 
-### 2.2. Shared secret có cần được truyền theo request không?
+### 2.2. Should a Shared Secret Be Transmitted with the Request?
 
-**Không.** Request chỉ nên mang các metadata như `clientId`, `keyId`, timestamp, nonce và MAC tag, **không bao giờ mang raw shared secret**. Ví dụ:
+**No.** Requests should only carry metadata such as `clientId`, `keyId`, timestamp, nonce, and the MAC tag — **never the raw shared secret**. For example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -73,11 +73,11 @@ X-Nonce: <fresh-random-nonce>
 X-Signature: <base64-hmac>
 ```
 
-Secret được **provision trước qua kênh tin cậy** đến cả hai bên. Nếu server tự nhận `X-Secret` từ request rồi dùng nó để xác minh HMAC, attacker có thể tự chọn khóa và chữ ký của mình; đó **không phải** xác thực caller bằng secret đã đăng ký.
+The secret is **pre-provisioned over a trusted channel** to both sides. If the server accepts an `X-Secret` from the request and uses it to verify the HMAC, an attacker can choose their own key and signature; that is **not** authenticating the caller with a registered secret.
 
-## 3. Tạo secret HMAC: entropy, độ dài và nguồn ngẫu nhiên
+## 3. Generating HMAC Secrets: Entropy, Length, and Randomness Source
 
-Khóa HMAC là **dãy byte**, không phải một chuỗi tiếng Anh dễ nhớ. Đối với `HmacSHA256`, một lựa chọn thực tế phổ biến là **32 byte được tạo từ CSPRNG**, tức **256 bit ngẫu nhiên**.
+An HMAC key is a **byte sequence**, not a memorable English string. For `HmacSHA256`, a common practical choice is **32 bytes generated from a CSPRNG**, i.e., **256 random bits**.
 
 ```text
 SecureRandom
@@ -85,78 +85,78 @@ SecureRandom
      v
 32 random bytes  ----------------->  HMAC-SHA-256 key bytes
      |
-     +-- optional Base64URL encoding --> chuỗi để provisioning/storage
+     +-- optional Base64URL encoding --> string for provisioning/storage
 ```
 
-Không tạo HMAC key bằng:
+Do not generate an HMAC key using:
 
 ```java
-String weakKey = "my-company-secret";            // đoán được
-String weakKey2 = "password123";                  // từ điển
-long weakKey3 = System.currentTimeMillis();       // entropy thấp
-double weakKey4 = Math.random();                  // không phải CSPRNG
+String weakKey = "my-company-secret";            // guessable
+String weakKey2 = "password123";                  // dictionary word
+long weakKey3 = System.currentTimeMillis();       // low entropy
+double weakKey4 = Math.random();                  // not a CSPRNG
 ```
 
-Không dùng key ID, client ID, mã merchant hoặc timestamp làm secret. Chúng là **định danh/metadata**, thường công khai và có thể đoán được.
+Do not use key ID, client ID, merchant code, or timestamp as the secret. They are **identifiers/metadata**, usually public and predictable.
 
-### 3.1. Độ dài tag không phải độ dài secret
+### 3.1. Tag Length Is Not Secret Length
 
-`HmacSHA256` tạo **tag đầy đủ 32 byte** dù secret là 20, 32 hay 64 byte. Không dùng `secret.length` làm độ dài expected MAC; thuật toán và chính sách truncation mới quyết định số byte tag.
+`HmacSHA256` produces a **full 32-byte tag** whether the secret is 20, 32, or 64 bytes. Do not use `secret.length` as the expected MAC length; the algorithm and truncation policy determine the tag byte count.
 
-Một secret **ngắn nhưng hoàn toàn ngẫu nhiên** không giống một password dài nhưng entropy thấp. Tuy nhiên, vì hệ thống mới có thể chọn key size, **32 byte CSPRNG** là một baseline đơn giản và phù hợp với SHA-256.
+A **short but truly random** secret is not the same as a long, low-entropy password. However, since new systems can choose the key size, **32 CSPRNG bytes** is a simple baseline well suited to SHA-256.
 
-### 3.2. Sinh khóa khi provisioning, không mỗi lần chạy service
+### 3.2. Generate Keys During Provisioning, Not on Every Service Startup
 
-Secret phải **ổn định giữa sender và verifier** trong một key version. Nếu API tự tạo secret ngẫu nhiên mỗi khi container start mà không provision đến client, chữ ký của client sẽ không còn khớp.
+The secret must be **consistent between sender and verifier** within a key version. If an API generates a new random secret every time a container starts without provisioning it to the client, the client's signatures will stop matching.
 
-Đúng:
+Correct:
 
 ```text
 Key provisioning:
-  sinh 32 byte ngẫu nhiên -> lưu vào secret manager
-  -> cấp cho client được đăng ký qua kênh bảo vệ
-  -> gắn với clientId + keyId
+  generate 32 random bytes -> store in secret manager
+  -> deliver to registered client over protected channel
+  -> bind to clientId + keyId
 
 Runtime:
-  verifier tra key material cho clientId + keyId
-  -> tính HMAC, không tự tạo secret khác
+  verifier looks up key material for clientId + keyId
+  -> compute HMAC, do not generate a different secret
 ```
 
-Khi cần thay khóa, thực hiện **key rotation có chủ đích** với key ID mới và trạng thái hiệu lực rõ ràng.
+When a key needs to be replaced, perform **deliberate key rotation** with a new key ID and clear validity states.
 
-## 4. Chọn nơi lưu: so sánh các cách phổ biến
+## 4. Choosing Storage: Comparing Common Approaches
 
-Không có một đáp án giống nhau cho mọi hệ thống; lựa chọn phụ thuộc kiến trúc và mức bảo đảm.
+There is no single answer for every system; the choice depends on architecture and assurance level.
 
-| Cách lưu | Phù hợp khi | Rủi ro và yêu cầu bổ sung |
+| Storage approach | Suitable when | Risks and additional requirements |
 | --- | --- | --- |
-| **Secret manager/Vault được quản lý** | Production có nhiều dịch vụ, cần IAM/audit/rotation | Least privilege, network policy, cache TTL/revocation, secret retrieval |
-| **KMS/HSM hỗ trợ HMAC** | Muốn bảo vệ material bằng ranh giới mật mã và API MAC | Phải xét khả năng provision shared key cho sender; quota/latency/algorithm, key lifecycle |
-| **Database có envelope encryption** | Cần secret riêng theo rất nhiều client/tenant | App phải có quyền giải mã; quản lý DEK/KEK, audit, migration |
-| **Secret file mount với quyền nghiêm ngặt** | Container/VM lấy secret qua agent/secret volume | Quyền file, tmpfs, refresh/atomic replacement, backup và host compromise |
-| **Environment variable** | Mô hình nhỏ, bootstrap secret hoặc dev | Có thể lộ qua process inspect/dumps/logging, kế thừa bởi child process; đổi key khó kiểm soát |
-| **Kubernetes Secret object** | Kubernetes deployment đã có RBAC và secret delivery | Base64 trong manifest **không phải mã hóa**; cần bảo vệ etcd, RBAC, mounts/secret sync |
-| **Plaintext config file trong repo** | **Không phù hợp production** | Lộ qua Git/history/artifact |
-| **Source code/hardcode** | Chỉ có thể chứa **test key công khai** | Không chứa production key |
+| **Managed secret manager/Vault** | Production with multiple services, needing IAM/audit/rotation | Least privilege, network policy, cache TTL/revocation, secret retrieval |
+| **KMS/HSM supporting HMAC** | Wanting to protect key material with a cryptographic boundary and MAC API | Must consider how to provision the shared key to the sender; quota/latency/algorithms, key lifecycle |
+| **Database with envelope encryption** | Needing per-client/tenant secrets across very many clients | App must have decrypt permission; DEK/KEK management, audit, migration |
+| **Mounted secret file with strict permissions** | Containers/VMs receiving secrets via agent/secret volume | File permissions, tmpfs, refresh/atomic replacement, backups, and host compromise |
+| **Environment variable** | Small setups, bootstrap secrets, or dev | Exposed via process inspect/dumps/logging, inherited by child processes; key rotation is hard to control |
+| **Kubernetes Secret object** | Kubernetes deployments that already have RBAC and secret delivery | Base64 in manifests **is not encryption**; must protect etcd, RBAC, mounts/secret sync |
+| **Plaintext config file in repo** | **Not suitable for production** | Leaked via Git/history/artifacts |
+| **Source code/hardcoded** | May only contain **public test keys** | Must not contain production keys |
 
-**Khuyến nghị thiết kế:** production nên ưu tiên secret manager hoặc một giải pháp bảo vệ khóa tương đương với IAM chi tiết, audit và rotation. File/env có thể là **phương tiện giao secret từ secret manager vào process**, không phải mặc nhiên một secret store có lifecycle và audit đầy đủ.
+**Design recommendation:** production should prefer a secret manager or an equivalent key protection solution with fine-grained IAM, auditing, and rotation. Files/env vars can act as a **delivery mechanism from the secret manager into the process**, not by default as a secret store with full lifecycle and audit capabilities.
 
-### 4.1. Vì sao `.env` không tự động an toàn?
+### 4.1. Why `.env` Is Not Automatically Safe
 
-Đặt secret trong `.env` giúp tránh hardcode vào code Java, nhưng **không tự giải quyết**:
+Putting a secret in `.env` avoids hardcoding it into Java code, but **does not by itself solve**:
 
-- File có bị commit vào Git, đưa vào image hoặc backup hay không?
-- Ai có quyền đọc file trên host?
-- CI có in environment variables vào logs hay artifact?
-- Process con có thừa kế secret trong environment?
-- Làm sao revoke và đổi version khi hàng trăm pods đang chạy?
-- Crash dump, diagnostic endpoint hoặc support package có chứa giá trị không?
+- Whether the file gets committed to Git, baked into an image, or included in backups.
+- Who has permission to read the file on the host.
+- Whether CI prints environment variables into logs or artifacts.
+- Whether child processes inherit the secret in their environment.
+- How to revoke and change versions when hundreds of pods are running.
+- Whether crash dumps, diagnostic endpoints, or support packages include the value.
 
-Trong dev, một file riêng không commit có thể chấp nhận theo policy. Production cần **quản lý nguồn gốc, truy cập và vòng đời** của bí mật.
+In dev, a separate uncommitted file may be acceptable per policy. Production requires **managing the provenance, access, and lifecycle** of secrets.
 
-### 4.2. Kubernetes Secret: Base64 không phải encryption
+### 4.2. Kubernetes Secret: Base64 Is Not Encryption
 
-Ví dụ nội dung Secret manifest có thể có:
+Example content of a Secret manifest:
 
 ```yaml
 apiVersion: v1
@@ -168,75 +168,75 @@ data:
   hmac-key: <base64-content>
 ```
 
-`data` trong Kubernetes Secret được Base64-encode để vận chuyển qua API YAML/JSON, **không tự đảm bảo mã hóa ở nơi lưu**. Cần kiểm:
+`data` in a Kubernetes Secret is Base64-encoded for transport over YAML/JSON APIs, which **does not guarantee encryption at rest**. You must verify:
 
-- Encryption at rest của Kubernetes storage/etcd theo cấu hình triển khai.
-- RBAC: service account nào đọc/mount được Secret.
+- Encryption at rest of Kubernetes storage/etcd according to the deployment configuration.
+- RBAC: which service accounts can read or mount the Secret.
 - Namespace isolation, admission/policy, node compromise.
-- Mount file vs env, update propagation và restart behavior.
-- Không commit manifest chứa raw encoded production key vào Git công khai.
+- File mount vs. env, update propagation, and restart behavior.
+- Never commit manifests containing raw encoded production keys to public Git.
 
-Nếu dùng external secrets operator, cần bảo vệ cả **quyền từ cluster đến secret manager** và tránh để secrets sync đến những namespace không cần thiết.
+If using an external secrets operator, you must also protect **permissions from the cluster to the secret manager** and avoid syncing secrets into unnecessary namespaces.
 
-## 5. Kiến trúc lưu trữ: key catalog tách khỏi secret material
+## 5. Storage Architecture: Separating the Key Catalog from Secret Material
 
-Một hệ thống nhiều đối tác cần tra **đúng secret theo client và key version**. Nên tách:
+A multi-partner system must look up **the right secret by client and key version**. You should separate:
 
-1. **Key metadata/catalog**: client ID, key ID, trạng thái, thời hạn, principal, secret locator.
-2. **Secret material store**: raw key bytes đã được bảo vệ, chỉ truy cập bằng service identity có quyền.
-3. **HMAC verifier**: lấy key đúng policy rồi tính MAC trên canonical request thực nhận.
+1. **Key metadata/catalog**: client ID, key ID, state, validity window, principal, secret locator.
+2. **Secret material store**: protected raw key bytes, accessed only by an authorized service identity.
+3. **HMAC verifier**: retrieves the key per policy and computes the MAC over the actual canonical request received.
 
 ```mermaid
 flowchart LR
     A[HTTP request clientId/keyId] --> B[Input validation]
     B --> C[Key catalog metadata lookup]
-    C --> D{Key thuộc client và đang verify-allowed?}
-    D -- Không --> X[Từ chối]
-    D -- Có --> E[Secret manager / HSM / KMS]
-    E --> F[Get secret bytes hoặc Compute/Verify MAC]
+    C --> D{Key belongs to client and is verify-allowed?}
+    D -- No --> X[Reject]
+    D -- Yes --> E[Secret manager / HSM / KMS]
+    E --> F[Get secret bytes or Compute/Verify MAC]
     F --> G[HMAC canonical request]
     G --> H[Compare full tag]
     H --> I[Timestamp + nonce + authorization]
 ```
 
-Catalog có thể lưu một record minh họa:
+The catalog can store an illustrative record:
 
-| Field | Giá trị ví dụ | Có phải secret? |
+| Field | Example value | Is it a secret? |
 | --- | --- | --- |
-| `principalId` | `partner-42` | Không phải secret nhưng là dữ liệu bảo mật cần quản lý |
-| `clientId` | `client-42` | Không |
-| `keyId` | `k-2026-11` | Không |
-| `state` | `SIGN_AND_VERIFY` | Không |
-| `verifyFrom` | `2026-11-01T00:00:00Z` | Không |
-| `verifyUntil` | `2026-12-15T00:00:00Z` | Không |
-| `secretLocator` | `secret://hmac/partner-42/k-2026-11` | Reference, không phải raw key |
-| `secretBytes` | **Chỉ ở kho bảo vệ** | **Có** |
+| `principalId` | `partner-42` | Not a secret, but security-sensitive data to manage |
+| `clientId` | `client-42` | No |
+| `keyId` | `k-2026-11` | No |
+| `state` | `SIGN_AND_VERIFY` | No |
+| `verifyFrom` | `2026-11-01T00:00:00Z` | No |
+| `verifyUntil` | `2026-12-15T00:00:00Z` | No |
+| `secretLocator` | `secret://hmac/partner-42/k-2026-11` | Reference, not the raw key |
+| `secretBytes` | **Only in protected store** | **Yes** |
 
-Đừng dựa hoàn toàn vào string `keyId` toàn cục nếu nhiều tenant có thể cùng dùng key ID; lookup nên được scope bằng **client/principal** và policy.
+Do not rely solely on a global `keyId` string if multiple tenants might use the same key ID; lookups should be scoped by **client/principal** and policy.
 
-### 5.1. Client ID và key ID chưa được xác thực trước HMAC
+### 5.1. Client ID and Key ID Are Unauthenticated Before HMAC
 
-Request có thể gửi:
+A request may send:
 
 ```http
 X-Client-Id: client-42
 X-Key-Id: k-2026-11
 ```
 
-Đây là **untrusted lookup hints** trước khi chữ ký khớp. Verifier phải:
+These are **untrusted lookup hints** before the signature matches. The verifier must:
 
-1. Validate cú pháp và giới hạn độ dài hai ID.
-2. Tra **key record thuộc đúng client** và đúng version.
-3. Kiểm key lifecycle (active/verify-only/revoked/expired).
-4. Lấy secret candidate từ nguồn tin cậy.
-5. Tính HMAC và so raw tag đúng 32 byte.
-6. **Chỉ sau MAC khớp** mới thiết lập authenticated principal từ metadata đã xác thực.
+1. Validate the syntax and length limits of both IDs.
+2. Look up **the key record belonging to the right client** and version.
+3. Check the key lifecycle (active/verify-only/revoked/expired).
+4. Fetch the candidate secret from a trusted source.
+5. Compute the HMAC and compare the exact 32-byte raw tag.
+6. **Only after the MAC matches**, establish the authenticated principal from verified metadata.
 
-Không tin một header `X-Authenticated-Client` do Internet tự khai, cũng không tạo principal dựa trên việc key ID “có tồn tại”.
+Do not trust a self-asserted `X-Authenticated-Client` header from the Internet, and do not establish a principal merely because a key ID “exists.”
 
-### 5.2. Tách key signing và key verification
+### 5.2. Separating Key Signing and Key Verification
 
-Một key có thể ở các trạng thái:
+A key can be in the following states:
 
 ```text
 CREATED / PENDING
@@ -244,49 +244,49 @@ CREATED / PENDING
       v
 SIGN_AND_VERIFY  -->  VERIFY_ONLY  -->  REVOKED / DISABLED
                          |
-                         +--> hết verifyUntil
+                         +--> verifyUntil expired
 ```
 
-- **PENDING**: đã provision nhưng chưa được client phép dùng (tùy policy).
-- **SIGN_AND_VERIFY**: client có thể dùng để ký request mới; server xác minh.
-- **VERIFY_ONLY**: dùng khi chuyển tiếp, server vẫn nhận request ký bằng key cũ trong giai đoạn grace nhưng sender không nên tiếp tục ký mới bằng key đó.
-- **REVOKED/DISABLED**: phải từ chối ngay theo chính sách, không căn cứ chỉ vào timestamp có vẻ còn hạn.
+- **PENDING**: provisioned, not yet permitted for client use (per policy).
+- **SIGN_AND_VERIFY**: the client may use it to sign new requests; the server verifies.
+- **VERIFY_ONLY**: used during transition; the server still accepts requests signed with the old key during a grace period, while the sender should stop signing new requests with that key.
+- **REVOKED/DISABLED**: must be rejected immediately per policy, not accepted solely because a timestamp appears within window.
 
-**VERIFY_ONLY không thể đảm bảo client ngừng ký bằng key cũ** về mặt kỹ thuật nếu client vẫn có secret; đây là một **policy/lifecycle**. Server chỉ có thể kiểm key đó còn trong phạm vi xác minh được phép hay không.
+**VERIFY_ONLY cannot technically prevent a client from signing with the old key** if the client still holds the secret; it is a **policy/lifecycle state**. The server can only enforce whether that key remains within the permitted verification scope.
 
-## 6. Lưu raw key bytes và hiểu rõ Base64/hex
+## 6. Storing Raw Key Bytes and Understanding Base64/Hex
 
-Secret của HMAC là **bytes**. Base64 hay hex chỉ là **cách viết bytes thành text** để vận chuyển/lưu trong hệ thống text-oriented; chúng **không mã hóa bí mật**.
+An HMAC secret is **bytes**. Base64 or hex is merely **a text representation of bytes** for transport/storage in text-oriented systems; they **do not encrypt the secret**.
 
-Ví dụ **test key công khai** 32 byte:
+Example **public test key** (32 bytes):
 
 ```text
 Raw hex:
 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 
-Base64URL, không padding:
+Base64URL, without padding:
 ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8
 ```
 
-Đây là **cùng một dãy byte** ở hai cách biểu diễn. Chuỗi Base64URL có **43 ký tự** cho 32 byte không padding. Nó không phải secret production, không được tái sử dụng trong request thật.
+These are **the exact same byte sequence** in two representations. The Base64URL string has **43 characters** for 32 unpadded bytes. It is not a production secret and must not be reused in real requests.
 
-**Bug nguy hiểm về interoperability:**
+**Dangerous interoperability bug:**
 
 ```java
 String encoded = "ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8";
 
-// SAI nếu profile nói secret là raw bytes đã được Base64URL-encode:
+// WRONG if the profile specifies the secret is Base64URL-encoded raw bytes:
 byte[] wrongKey = encoded.getBytes(StandardCharsets.UTF_8);
 
-// ĐÚNG: decode encoding về 32 bytes gốc:
+// CORRECT: decode the encoding back to the original 32 bytes:
 byte[] actualKey = Base64.getUrlDecoder().decode(encoded);
 ```
 
-Với `wrongKey`, HMAC dùng **43 byte ký tự ASCII** thay vì **32 byte khóa**. Client dùng raw key còn server dùng bytes của text Base64 sẽ tính **HMAC khác nhau** dù hiển thị cùng một chuỗi cấu hình.
+With `wrongKey`, HMAC uses **43 ASCII text bytes** instead of **32 key bytes**. A client using the raw key and a server using the Base64 text bytes will compute **different HMACs** despite displaying the same configuration string.
 
-### 6.1. Không dùng một hàm tự động đoán encoding
+### 6.1. Do Not Use an Auto-Guessing Encoding Function
 
-Tránh các fallback kiểu:
+Avoid fallbacks like:
 
 ```text
 try Base64 Basic
@@ -295,17 +295,17 @@ catch -> assume UTF-8 plaintext
 catch -> try hex
 ```
 
-Nó làm key format mơ hồ và khó kiểm soát. Định nghĩa rõ **`secretFormat=BASE64URL_NOPAD_256`** cho một key version hoặc nguồn provisioning, và **từ chối** chuỗi sai format.
+This makes the key format ambiguous and hard to control. Explicitly define **`secretFormat=BASE64URL_NOPAD_256`** for a key version or provisioning source, and **reject** malformed strings.
 
-### 6.2. UTF-8, Unicode và bí mật dạng mật khẩu
+### 6.2. UTF-8, Unicode, and Password-Like Secrets
 
-Nếu ai đó cấu hình `secret = "mật-khẩu-bí-mật"`, cần xác định cách encode text thành bytes, normalization và entropy. Nhưng **không nên dùng human-memorable password làm HMAC key**. Với API machine-to-machine, ưu tiên **random bytes** và transport encoding chính tắc.
+If someone configures `secret = "mật-khẩu-bí-mật"`, you would have to specify text-to-bytes encoding, normalization, and entropy. However, **you should not use a human-memorable password as an HMAC key**. For machine-to-machine APIs, prefer **random bytes** and canonical transport encoding.
 
-Nếu một hệ thống legacy buộc dùng passphrase, đó là **giao thức khác cần KDF/key-derivation và policy riêng**, không chỉ lấy `passphrase.getBytes` rồi coi là khóa 256 bit.
+If a legacy system forces a passphrase, that is **a different protocol requiring a KDF/key-derivation and separate policy**, not taking `passphrase.getBytes` and treating it as a 256-bit key.
 
-## 7. Generate, provision và lưu secret qua kênh bảo vệ
+## 7. Generating, Provisioning, and Storing Secrets Over a Protected Channel
 
-Một vòng đời key bắt đầu từ **generation**, rồi **registration, delivery, activation, rotation và revocation**. Không chỉ chọn một value trong config.
+A key lifecycle starts with **generation**, followed by **registration, delivery, activation, rotation, and revocation**. It is not just picking a value in config.
 
 ```mermaid
 sequenceDiagram
@@ -314,28 +314,28 @@ sequenceDiagram
     participant S as Secret manager
     participant C as Client/backend sender
     participant V as HMAC verifier
-    K->>K: Sinh 32 random bytes bằng CSPRNG
-    K->>S: Ghi secret bytes với keyId và ACL
-    K->>C: Cấp secret qua kênh onboarding bảo vệ
-    K->>V: Cập nhật metadata clientId/keyId + state
-    C->>C: Lưu secret trong secret manager của client
-    Note over C,V: Từ lúc active, client có thể tạo chữ ký HMAC
+    K->>K: Generate 32 random bytes via CSPRNG
+    K->>S: Write secret bytes with keyId and ACL
+    K->>C: Deliver secret via protected onboarding channel
+    K->>V: Update clientId/keyId metadata + state
+    C->>C: Store secret in client's secret manager
+    Note over C,V: Once active, client can create HMAC signatures
     C->>V: HTTP signed request + keyId
-    V->>S: Đọc đúng secret / gọi MAC API theo quyền
+    V->>S: Read authorized secret / call MAC API
     V->>V: Verify HMAC, timestamp, nonce
 ```
 
-**Provisioning channel** phải bảo vệ **bí mật và integrity**: xác thực danh tính hai bên, TLS, quyền đọc tối thiểu, không để secret trong chat/email công khai, URL query, bug report hoặc ticket logs.
+The **provisioning channel** must protect **confidentiality and integrity**: mutual identity authentication, TLS, minimal read access, and never placing secrets in public chat/email, URL queries, bug reports, or ticket logs.
 
-### 7.1. Ai được sinh key?
+### 7.1. Who Generates the Key?
 
-Có thể server-side onboarding service sinh key rồi bàn giao cho client một lần, hoặc hai bên thỏa thuận quy trình import/provision hợp lệ. HMAC yêu cầu hai bên có **khả năng dùng cùng key material**, nên quy trình phải chứng minh client thực sự đã nhận đúng key mà không vô tình tạo hai bản khác nhau.
+Either a server-side onboarding service generates the key and hands it off to the client once, or both parties agree on a valid import/provisioning process. HMAC requires both parties to have **the ability to use the same key material**, so the workflow must ensure the client actually received the exact key without accidentally creating two different copies.
 
-Nếu dùng HSM/KMS **non-exportable**, phải giải thích rõ **làm sao client có cùng secret**. Có thể import key đã provision cho client vào dịch vụ HSM server, hoặc dùng cơ chế khác theo nhà cung cấp; không thể vừa “server tự sinh key không bao giờ export” vừa kỳ vọng một client bên ngoài tự biết giá trị secret đó.
+If using a **non-exportable** HSM/KMS, you must clearly explain **how the client obtains the same secret**. You might import a key provisioned to the client into the server's HSM service, or use another provider-supported mechanism; you cannot both have “the server generates a key that is never exported” and expect an external client to know that secret value on its own.
 
-### 7.2. Một secret cho mỗi client hay dùng chung toàn hệ thống?
+### 7.2. One Secret Per Client or One Shared System-Wide?
 
-Thông thường nên **mỗi client một keyset**:
+Normally, **each client should have its own keyset**:
 
 ```text
 client-42: k-A, k-B
@@ -343,17 +343,17 @@ client-99: k-C
 client-100: k-D, k-E
 ```
 
-Khi secret của `client-42` lộ, server có thể revoke keyset đó mà không làm hỏng request của toàn bộ client khác. Dùng một secret toàn hệ thống làm tăng **blast radius**, khó audit và khó xoay khóa cho một đối tác riêng.
+When `client-42`'s secret is leaked, the server can revoke that keyset without breaking requests from all other clients. Using a single system-wide secret increases the **blast radius**, complicates auditing, and makes per-partner rotation difficult.
 
-Có thể có nhiều key theo **môi trường** (dev/staging/production), vùng hoặc use case, nhưng phải phân biệt key ID, phạm vi và policy; **không dùng chung production secret với test**.
+You can have distinct keys per **environment** (dev/staging/production), region, or use case, but key IDs, scopes, and policies must be kept distinct; **never share production secrets with test**.
 
-## 8. Encryption at rest, envelope encryption, KMS và HSM
+## 8. Encryption at Rest, Envelope Encryption, KMS, and HSM
 
-**Mã hóa secret khi lưu** là một lớp bảo vệ quan trọng, nhưng chỉ hiệu quả khi **key giải mã và quyền sử dụng** được quản lý tách biệt.
+**Encrypting secrets at rest** is an important layer of defense, but is only effective when **decryption keys and usage permissions** are managed separately.
 
-### 8.1. Envelope encryption trong database
+### 8.1. Envelope Encryption in a Database
 
-Một thiết kế có thể là:
+One possible design is:
 
 ```text
 32-byte HMAC secret
@@ -361,70 +361,70 @@ Một thiết kế có thể là:
        v
 Encrypt with per-record Data Encryption Key (DEK)
        |
-       +--> encrypted HMAC secret nằm trong DB
+       +--> encrypted HMAC secret stored in DB
        |
-       +--> DEK được wrap bởi Key Encryption Key (KEK) trong KMS
+       +--> DEK wrapped by Key Encryption Key (KEK) in KMS
 
 Runtime verifier:
   authenticate as workload identity
   -> load encrypted record / wrapped DEK
-  -> KMS unwrap/decrypt theo IAM policy
-  -> chỉ giữ HMAC key material trong memory cần thiết
+  -> KMS unwrap/decrypt per IAM policy
+  -> keep HMAC key material in memory only as needed
   -> compute/verify HMAC
 ```
 
-Ưu điểm: database snapshot chỉ có ciphertext nếu keystore được bảo vệ riêng. Nhưng nếu attacker có cả **database và quyền gọi KMS decrypt** của service, họ vẫn có thể lấy secret; cần IAM, audit, rate limit, network boundary, incident response và khả năng revoke.
+Advantage: a database snapshot only contains ciphertext if the keystore is protected separately. However, if an attacker obtains both **the database and the service's KMS decrypt permission**, they can still recover the secret; you need IAM, auditing, rate limiting, network boundaries, incident response, and revocation capability.
 
-### 8.2. Khi KMS/HSM trực tiếp làm HMAC
+### 8.2. When KMS/HSM Computes HMAC Directly
 
-Một số key service hỗ trợ **tính/xác minh MAC bên trong ranh giới bảo vệ khóa**, không trả raw key bytes cho JVM:
+Some key services support **computing/verifying MACs inside the key protection boundary** without returning raw key bytes to the JVM:
 
 ```text
 verifier -> KMS/HSM VerifyMac(keyId, canonicalBytes, suppliedTag)
-          hoặc GenerateMac(keyId, canonicalBytes) rồi kiểm tag
+          or GenerateMac(keyId, canonicalBytes) then compare tag
 ```
 
-**Lợi ích:** giảm secret material hiện diện trong memory của application. **Trade-off:** latency, quota, availability, chi phí, thuật toán hỗ trợ, payload size giới hạn và cách cấp phát cùng secret đến client.
+**Benefit:** reduces secret material present in application memory. **Trade-offs:** latency, quota, availability, cost, supported algorithms, payload size limits, and how the same secret is provisioned to the client.
 
-**Không phải mọi KMS đều hỗ trợ HMAC MAC operations với key tùy ý**, và API/provider có thể quy định cách import/provision đặc thù. Cần kiểm service contract trước khi thiết kế. Nếu KMS chỉ hỗ trợ encrypt/decrypt mà không hỗ trợ HMAC, ứng dụng vẫn phải **lấy plaintext key vào memory** để gọi `Mac` Java.
+**Not every KMS supports HMAC MAC operations with arbitrary keys**, and providers/APIs may dictate specific import/provisioning mechanisms. Check the service contract before designing. If the KMS only supports encrypt/decrypt and not HMAC, the application still must **load the plaintext key into memory** to call Java `Mac`.
 
-### 8.3. Key encryption key không phải HMAC shared secret
+### 8.3. A Key Encryption Key Is Not an HMAC Shared Secret
 
-**KEK** dùng để mã hóa/giải mã key material trong storage; **HMAC secret** dùng ký HTTP request. Không dùng KEK của KMS như HMAC secret gửi cho client, cũng không lưu bản sao raw KEK trong database.
+A **KEK** is used to encrypt/decrypt key material in storage; an **HMAC secret** is used to sign HTTP requests. Do not use a KMS KEK as the HMAC secret sent to clients, and do not store a raw KEK copy in the database.
 
-Phân tách mục đích (*key separation*) giúp giảm tác động khi một cơ chế bị lộ và làm rõ lifecycle/permissions.
+Purpose separation (*key separation*) limits the impact when one mechanism is compromised and clarifies lifecycles/permissions.
 
-## 9. Quản lý quyền đọc secret bằng workload identity
+## 9. Managing Secret Read Access with Workload Identity
 
-Một secret manager tốt chưa đủ nếu mọi service đều có quyền lấy tất cả key.
+A good secret manager is not enough if every service has permission to retrieve every key.
 
-### 9.1. Quy tắc least privilege
+### 9.1. Least-Privilege Rules
 
-- **Verifier service** chỉ có quyền **read/use** key cần xác minh theo tenant/namespace.
-- **Provisioning service** có quyền **create/rotate**, không nhất thiết phục vụ HTTP traffic.
-- **Client backend** chỉ nhận secret của chính client đã đăng ký.
-- **Support/UI/analytics** không có quyền export raw key material; cần thông tin metadata thì dùng API metadata.
-- **CI runner** không được dùng production key khi chạy unit tests; dùng test key công khai.
-- **Operator** có quyền xử lý sự cố theo cơ chế phân quyền và audit, tránh shared admin account.
-- Quyền truy cập phải được **audit**, và cần cảnh báo trên truy vấn key bất thường.
+- **Verifier service** only has permission to **read/use** keys needed for verification per tenant/namespace.
+- **Provisioning service** has permission to **create/rotate**, and does not necessarily serve HTTP traffic.
+- **Client backend** only receives the secret of the specific registered client.
+- **Support/UI/analytics** have no permission to export raw key material; if metadata is needed, use a metadata API.
+- **CI runner** must not use production keys when running unit tests; use public test keys.
+- **Operators** have incident-handling access under RBAC and auditing, avoiding shared admin accounts.
+- Access permissions must be **audited**, and alerts should trigger on anomalous key queries.
 
-Nếu ứng dụng gọi secret manager bằng **một credential cố định hardcode trong config**, ta chỉ đổi vị trí secret gốc sang một secret bootstrap khác. Ưu tiên **workload identity** hoặc token ngắn hạn được nền tảng cấp theo danh tính runtime.
+If an application calls the secret manager using **a static credential hardcoded in config**, you have merely shifted the root secret to another bootstrap secret. Prefer **workload identity** or short-lived tokens issued by the platform based on runtime identity.
 
-### 9.2. Workload identity khác key ID của đối tác
+### 9.2. Workload Identity Differs from Partner Key ID
 
-`X-Key-Id` trong HTTP request là key version do **client khai báo** để giúp server tra secret. Danh tính **service account/pod/instance** dùng để gọi secret manager được xác minh bởi hạ tầng, **không lấy từ request header**.
+`X-Key-Id` in an HTTP request is a key version **declared by the client** to help the server look up the secret. The **service account/pod/instance** identity used to call the secret manager is verified by the infrastructure, **not taken from a request header**.
 
 ```text
 Internet client header:
   clientId / keyId  -> untrusted lookup hints
 
 Server workload identity:
-  verifier-service -> quyền đọc/verify secret do IAM cấp
+  verifier-service -> permission to read/verify secret granted by IAM
 ```
 
-Không tự ghép user input vào một path secret manager mà bỏ qua allowlist, tenant boundary và canonicalization. Ví dụ `secret://clients/../../admin/root` không được coi là locator hợp lệ chỉ vì `keyId` có một chuỗi trùng.
+Never concatenate user input directly into a secret manager path while bypassing allowlists, tenant boundaries, and canonicalization. For instance, `secret://clients/../../admin/root` must not become a valid locator just because `keyId` contains a matching string.
 
-### 9.3. Tra secret theo allowlist metadata, không theo đường dẫn user tự nhập
+### 9.3. Looking Up Secrets via Allowlisted Metadata, Not User-Supplied Paths
 
 Pseudocode:
 
@@ -435,16 +435,16 @@ descriptor = catalog.findByClientAndKeyId(clientId, keyId)
 if descriptor missing / revoked / not yet valid / expired:
     deny
 
-locator = descriptor.secretLocator   // thuộc catalog tin cậy
-secret = secretManager.read(locator) // theo workload identity
+locator = descriptor.secretLocator   // from trusted catalog
+secret = secretManager.read(locator) // using workload identity
 verify full HMAC on actual canonical request
 ```
 
-Đừng cho header `X-Secret-Path` hoặc query parameter `secretPath` tự điều khiển secret manager read. Attacker có thể dùng ứng dụng làm một **confused deputy** để truy cập secret không liên quan.
+Do not let an `X-Secret-Path` header or `secretPath` query parameter control secret manager reads. An attacker could use the application as a **confused deputy** to access unrelated secrets.
 
-## 10. Java 17: encode/decode đúng 32-byte key material
+## 10. Java 17: Encoding/Decoding 32-Byte Key Material Properly
 
-Utility dưới đây minh họa **một định dạng secret storage/provisioning cố định**: 32 raw bytes mã hóa bằng **Base64URL không padding, 43 ASCII chars**. Nó không làm network I/O, không đọc file/env và không in key.
+The utility below illustrates **a fixed secret storage/provisioning format**: 32 raw bytes encoded in **Base64URL without padding, 43 ASCII chars**. It performs no network I/O, reads no files/env vars, and prints no keys.
 
 ```java
 import java.security.SecureRandom;
@@ -462,7 +462,7 @@ public final class SharedSecretCodecV1 {
 
     private SharedSecretCodecV1() {}
 
-    // Chỉ dùng trong bước provisioning với kênh bảo vệ.
+    // Use only during provisioning over a protected channel.
     public static String generateForProvisioning() {
         byte[] raw = new byte[RAW_BYTES];
         try {
@@ -503,21 +503,21 @@ public final class SharedSecretCodecV1 {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `SecureRandom` là CSPRNG trong Java; không dùng `Random`/`ThreadLocalRandom` cho HMAC secret.
-- `generateForProvisioning()` trả về **String chứa secret**, vì vậy caller phải chuyển nó trực tiếp vào **kênh lưu/cấp phát bảo vệ** và không log hoặc để trong exception. `String` trong JVM là immutable và không có bảo đảm zeroize.
-- `decode32` từ chối empty, sai alphabet, thiếu/thừa padding và noncanonical Base64URL. Base64 không bảo vệ tính bí mật.
-- `decode32` trả ra **raw bytes**; caller **sở hữu mảng byte** và nên giảm thời gian sống, dọn tạm thời khi thích hợp.
-- Zeroize bằng `Arrays.fill` chỉ là **best effort** trong JVM; việc sao chép nội bộ, provider/JIT, heap snapshot, swap hoặc crash dump vẫn có thể để lại bản khác.
-- 32-byte policy là baseline V1. Nếu key provider có quy định key size khác hoặc HMAC profile khác, thiết kế version riêng và kiểm thử interoperable.
+- `SecureRandom` is Java's CSPRNG; do not use `Random`/`ThreadLocalRandom` for HMAC secrets.
+- `generateForProvisioning()` returns a **String containing the secret**, so the caller must pass it directly to a **protected storage/provisioning channel** and never log it or include it in exceptions. `String` in the JVM is immutable and has no zeroization guarantee.
+- `decode32` rejects empty inputs, invalid alphabet characters, missing/extra padding, and noncanonical Base64URL. Base64 does not protect confidentiality.
+- `decode32` returns **raw bytes**; the caller **owns the byte array** and should minimize its lifetime and clear temporary arrays when appropriate.
+- Zeroizing with `Arrays.fill` is only **best effort** in the JVM; internal copies, provider/JIT behavior, heap snapshots, swap, or crash dumps may still retain copies.
+- The 32-byte policy is the V1 baseline. If a key provider specifies a different key size or HMAC profile, design a separate version and run interoperability tests.
 
-### 10.1. Hai lỗi key encoding thường gặp
+### 10.1. Two Common Key Encoding Bugs
 
 **Double encoding:**
 
 ```java
-// SAI nếu alreadyEncoded đã là Base64URL string của raw key.
+// WRONG if alreadyEncoded is already the Base64URL string of the raw key.
 String wrong = Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(
@@ -528,28 +528,28 @@ String wrong = Base64.getUrlEncoder()
 **Using literal Base64 text as key:**
 
 ```java
-// SAI theo profile BASE64URL_NOPAD_256:
+// WRONG under profile BASE64URL_NOPAD_256:
 SecretKeySpec wrongKey = new SecretKeySpec(
         storedBase64.getBytes(
             java.nio.charset.StandardCharsets.UTF_8),
         "HmacSHA256");
 
-// ĐÚNG:
+// CORRECT:
 byte[] keyBytes = SharedSecretCodecV1.decode32(storedBase64);
 try {
     SecretKeySpec key = new SecretKeySpec(
             keyBytes, "HmacSHA256");
-    // Mac.init(key) ...; không log secret/key.
+    // Mac.init(key) ...; do not log secret/key.
 } finally {
     java.util.Arrays.fill(keyBytes, (byte) 0);
 }
 ```
 
-JCA `SecretKeySpec` và crypto provider có thể giữ **bản sao key material** trong memory. Việc fill mảng ban đầu không chứng minh mọi bản sao trong JVM đã được xóa hoàn toàn.
+JCA `SecretKeySpec` and crypto providers may retain **copies of key material** in memory. Filling the initial array does not prove every copy in the JVM has been completely erased.
 
-## 11. Java 17: resolve secret theo client/key ID và key lifecycle
+## 11. Java 17: Resolving Secrets by Client/Key ID and Key Lifecycle
 
-Đây là một **ví dụ Java 17 dùng interfaces** cho catalog và secret backend. Nó minh họa các nguyên tắc bảo mật của storage: key lookup theo tuple, không tin header làm principal, chỉ lấy secret khi metadata hợp lệ, giữ bytes ngắn hạn và **không fail open** khi backend không đọc được.
+This is a **Java 17 example using interfaces** for a catalog and secret backend. It illustrates storage security principles: tuple-based key lookup, not trusting headers as principals, fetching the secret only when metadata is valid, keeping bytes short-lived, and **not failing open** when the backend cannot be read.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -594,15 +594,15 @@ public final class ManagedHmacKeysV1 {
 
     @FunctionalInterface
     public interface KeyCatalog {
-        // Không trả raw secret; chỉ trả metadata đáng tin.
+        // Does not return raw secret; returns only trusted metadata.
         Optional<KeyVersion> find(String clientId, String keyId);
     }
 
     @FunctionalInterface
     public interface SecretStore {
-        // Trả byte[32] MỚI mà caller sở hữu để có thể zeroize.
-        // Lỗi vault/KMS phải ném exception, không được trả
-        // một key mặc định.
+        // Returns a NEW byte[32] owned by caller so it can zeroize.
+        // Vault/KMS failures must throw an exception, never return
+        // a default key.
         byte[] readOwnedBytes(String trustedLocator);
     }
 
@@ -627,7 +627,7 @@ public final class ManagedHmacKeysV1 {
                         "Key lease is closed");
             }
 
-            // Mac local per call; không share Mac mutable.
+            // Local Mac per call; do not share mutable Mac.
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(
                     keyMaterial, "HmacSHA256"));
@@ -654,7 +654,7 @@ public final class ManagedHmacKeysV1 {
         Objects.requireNonNull(catalog);
         Objects.requireNonNull(store);
 
-        // Không cho input chưa xác thực điều khiển arbitrary paths.
+        // Do not let unauthenticated input control arbitrary paths.
         if (clientId == null || keyId == null
                 || !clientId.matches("[A-Za-z0-9._-]{1,80}")
                 || !keyId.matches("[A-Za-z0-9._-]{1,80}")) {
@@ -669,7 +669,7 @@ public final class ManagedHmacKeysV1 {
         var record = recordOpt.get();
         Instant now = Instant.now(clock);
 
-        // Defense in depth: metadata phải thuộc đúng lookup tuple.
+        // Defense in depth: metadata must belong to exact lookup tuple.
         if (!clientId.equals(record.clientId())
                 || !keyId.equals(record.keyId())
                 || record.principalId().isBlank()
@@ -679,7 +679,7 @@ public final class ManagedHmacKeysV1 {
             return Optional.empty();
         }
 
-        // Locator chỉ lấy từ catalog tin cậy, không từ raw header.
+        // Locator comes only from trusted catalog, never from raw header.
         byte[] raw = store.readOwnedBytes(
                 record.secretLocator());
 
@@ -696,17 +696,17 @@ public final class ManagedHmacKeysV1 {
             return Optional.of(
                     new KeyLease(record.principalId(), raw));
         } finally {
-            // Dọn bản copy do SecretStore giao. KeyLease giữ
-            // một bản riêng cho thời gian sống của operation.
+            // Wipe the copy handed over by SecretStore. KeyLease holds
+            // its own copy for the lifetime of the operation.
             Arrays.fill(raw, (byte) 0);
         }
     }
 }
 ```
 
-### 11.1. Cách sử dụng lease trong verifier
+### 11.1. Using the Lease in the Verifier
 
-Sau khi đã parse request, tạo canonical bytes từ **method, raw URI, signed headers, timestamp/nonce và body bytes thực nhận**, có thể dùng:
+After parsing the request and building canonical bytes from **method, raw URI, signed headers, timestamp/nonce, and actual received body bytes**, you can use:
 
 ```java
 var maybeLease = ManagedHmacKeysV1.resolveForVerification(
@@ -718,8 +718,8 @@ if (maybeLease.isEmpty()) {
     try (var lease = maybeLease.orElseThrow()) {
         byte[] expected = lease.hmacSha256(canonicalBytes);
 
-        // suppliedTag đã được decode/canonical-validated
-        // và bắt buộc đủ 32 bytes ở HTTP adapter.
+        // suppliedTag has been decoded/canonical-validated
+        // and required to be 32 bytes at the HTTP adapter.
         boolean validMac = expected.length == 32
                 && suppliedTag.length == 32
                 && java.security.MessageDigest.isEqual(
@@ -728,38 +728,38 @@ if (maybeLease.isEmpty()) {
         if (!validMac) {
             rejectAuthentication();
         } else {
-            // Chỉ SAU MAC đúng mới thực hiện:
-            // 1. kiểm timestamp window theo policy;
-            // 2. atomic reserve nonce trong replay store;
-            // 3. authorization theo lease.principalId().
+            // Only AFTER MAC matches:
+            // 1. check timestamp window per policy;
+            // 2. atomically reserve nonce in replay store;
+            // 3. authorize using lease.principalId().
             continueAfterAuthentication(lease.principalId());
         }
     }
 }
 ```
 
-**Pseudocode tích hợp** ở đây dùng các hàm `rejectAuthentication` và `continueAfterAuthentication` chưa định nghĩa; đó là logic adapter/framework, **không phải một class Java chạy độc lập**. Không tự return success khi `store.readOwnedBytes` timeout hoặc key metadata không tìm thấy.
+**Integration pseudocode** here uses undefined functions `rejectAuthentication` and `continueAfterAuthentication`; that is adapter/framework logic, **not a standalone runnable Java class**. Never return success when `store.readOwnedBytes` times out or key metadata is not found.
 
-Trong hệ thống thực, timestamp format có thể được **precheck trước MAC** để giảm chi phí, nhưng không được coi metadata header là principal đáng tin, ghi nonce hoặc làm business side effect **trước MAC hợp lệ**.
+In a real system, timestamp format may be **pre-checked before MAC** to reduce cost, but metadata headers must never be treated as a trusted principal, nor may a nonce be recorded or business side effects executed **before a valid MAC**.
 
-### 11.2. Trạng thái cache và KeyLease
+### 11.2. Cache State and KeyLease
 
-`KeyLease` chỉ minh họa việc **giữ secret trong phạm vi một verify operation**. Trong hệ thống có tải lớn, lấy secret manager trên **mọi HTTP request** có thể không phù hợp vì latency và quota.
+`KeyLease` only illustrates **holding the secret for the scope of a single verify operation**. In a high-load system, calling the secret manager on **every HTTP request** may be impractical due to latency and quotas.
 
-Có thể thiết kế cache key material theo chính sách chặt chẽ:
+You can design a key material cache under strict policies:
 
-- Tối đa bao nhiêu key và tồn tại bao lâu trong JVM.
-- Cache scope theo `(clientId, keyId, key version)`, không dùng raw user input làm path.
-- Revalidate trạng thái revoked/expired; cần **cache invalidation nhanh** khi khẩn cấp.
-- Giới hạn memory dump/diagnostic access và bảo vệ process.
-- Không lưu secret cache vào disk/log/snapshot ngoài policy.
-- Nếu cache miss khi secret manager unavailable, quyết định **fail closed** hoặc cơ chế dự phòng đã được phê duyệt, không tự tạo key mới.
+- Maximum number of keys and TTL in the JVM.
+- Cache scoped by `(clientId, keyId, key version)`, never using raw user input as a path.
+- Revalidate revoked/expired status; require **fast cache invalidation** in emergencies.
+- Restrict memory dump/diagnostic access and harden the process.
+- Never persist cached secrets to disk/logs/snapshots outside policy.
+- On a cache miss while the secret manager is unavailable, enforce **fail closed** or an approved fallback mechanism — never generate a new key on the fly.
 
-Một secret chỉ tồn tại trong memory trong vài mili-giây tốt hơn về giảm thời gian phơi nhiễm, nhưng **không loại trừ** việc ứng dụng bị compromise lúc đang sử dụng key. Cần kết hợp isolation và least privilege.
+A secret kept in memory for only a few milliseconds reduces the exposure window, but **does not eliminate** compromise if the application is compromised while using the key. Combine isolation with least privilege.
 
-## 12. Golden vector: cùng raw key, cùng bytes thì HMAC phải giống nhau
+## 12. Golden Vector: Same Raw Key and Same Bytes Must Produce the Same HMAC
 
-Để tránh lỗi lưu/giải mã secret, dùng test vector được tính từ **một raw key công khai dành riêng cho unit test**. Không dùng key đó trong production.
+To avoid secret storage/decoding bugs, use a test vector computed from **a public raw key dedicated to unit tests**. Never use that key in production.
 
 Key material:
 
@@ -771,7 +771,7 @@ Base64URL without padding:
 ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8
 ```
 
-Canonical message cho test storage — **không phải toàn bộ một HTTP request production** — chứa **5 dòng** LF-delimited, không có newline cuối:
+Canonical message for storage tests — **not a full production HTTP request** — contains **5 LF-delimited lines**, with no trailing newline:
 
 ```text
 HMAC-STORAGE-V1
@@ -781,7 +781,7 @@ GET
 /v1/status
 ```
 
-Message dài **64 byte UTF-8**. Với `HmacSHA256` và raw key trên:
+The message is **64 UTF-8 bytes** long. With `HmacSHA256` and the raw key above:
 
 ```text
 Expected tag, 32-byte lowercase HEX:
@@ -791,9 +791,9 @@ Expected tag, Base64 Basic padded:
 sm1dpNgdZaKIVSzJl1BDpJKA5J7e2en4qO1lrB+YTtY=
 ```
 
-Các giá trị này được **tính độc lập** để làm fixture. Nếu server vô tình dùng 43 byte của text Base64URL làm key thay vì decode thành 32 raw bytes, MAC sẽ **không** khớp expected tag.
+These values were **independently computed** as a fixture. If the server accidentally uses the 43 bytes of Base64URL text as the key instead of decoding to 32 raw bytes, the MAC will **not** match the expected tag.
 
-### 12.1. JUnit 5 kiểm Base64URL và HMAC key bytes
+### 12.1. JUnit 5 Verifying Base64URL and HMAC Key Bytes
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -855,9 +855,9 @@ class SharedSecretCodecV1Test {
 }
 ```
 
-**Lưu ý:** `Test key` trong source chỉ được phép vì nó là **dữ liệu thử nghiệm cố định, công khai**, không có quyền production. Không sao chép giá trị đó sang `application.yml`, secret manager thật hoặc CI production.
+**Note:** `TEST_KEY` in source is only permitted because it is **fixed, public test data** with no production privileges. Never copy that value into `application.yml`, a real secret manager, or production CI.
 
-### 12.2. Negative tests cho key encoding
+### 12.2. Negative Tests for Key Encoding
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -899,11 +899,11 @@ class SharedSecretCodecV1NegativeTest {
 }
 ```
 
-Test trên chỉ chứng minh **format và kích thước**, không thể chứng minh từ **một secret quan sát được** rằng entropy đúng 256 bit. Độ tin cậy của nguồn ngẫu nhiên được bảo đảm bằng việc lựa chọn `SecureRandom`, cấu hình nền tảng và quy trình provisioning.
+The test above only verifies **format and size**; it cannot prove from **a single observed secret** that entropy is truly 256 bits. Randomness source reliability is ensured by choosing `SecureRandom`, platform configuration, and provisioning procedures.
 
-## 13. JUnit 5: kiểm key resolver, trạng thái và tenant isolation
+## 13. JUnit 5: Testing the Key Resolver, State, and Tenant Isolation
 
-Để tránh việc một client tra nhầm secret của client khác, test resolver với **catalog/secret store giả**, không cần đưa production secret vào unit tests.
+To prevent one client from looking up another client's secret, test the resolver with a **mock catalog/secret store**, without putting production secrets into unit tests.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1004,387 +1004,386 @@ class ManagedHmacKeysV1Test {
 }
 ```
 
-Các test này kiểm **logic isolation và lifecycle**, không chứng minh production Vault/KMS/secret manager đã cấu hình IAM đúng. Để chứng minh quyền truy cập thật, cần integration tests với service identity và policy thực tế.
+These tests verify **isolation logic and lifecycle**, not that production Vault/KMS/secret manager IAM is configured properly. To prove real access controls, run integration tests against actual service identities and policies.
 
-### 13.1. Test hết hạn/thu hồi với Clock.fixed
+### 13.1. Testing Expiration/Revocation with `Clock.fixed`
 
-Với `verifyFrom=2026-11-01T00:00:00Z` và `verifyUntil=2026-12-15T00:00:00Z`, hợp đồng sử dụng **inclusive start / exclusive end**:
+With `verifyFrom=2026-11-01T00:00:00Z` and `verifyUntil=2026-12-15T00:00:00Z`, the contract uses **inclusive start / exclusive end**:
 
 ```text
-now < verifyFrom       -> từ chối
-now == verifyFrom      -> cho phép nếu state verify-allowed
-verifyFrom < now < end -> cho phép
-now == verifyUntil     -> từ chối
-state REVOKED          -> từ chối dù thời gian còn hiệu lực
+now < verifyFrom       -> reject
+now == verifyFrom      -> allow if state is verify-allowed
+verifyFrom < now < end -> allow
+now == verifyUntil     -> reject
+state REVOKED          -> reject even if time is within validity window
 ```
 
-Không dùng signed `X-Timestamp` của request để quyết định “key cũ vẫn hợp lệ”. Việc một client ký request trước thời điểm revoke **không tự cho phép** server xác minh nó sau revocation, nếu policy yêu cầu thu hồi có hiệu lực ngay.
+Do not use the request's signed `X-Timestamp` to decide whether “an old key is still valid.” A client signing a request before revocation **does not automatically allow** the server to verify it after revocation if policy requires revocation to take effect immediately.
 
-## 14. Rotation không gián đoạn: tạo mới, chuyển traffic, thu hồi cũ
+## 14. Zero-Downtime Rotation: Create New, Shift Traffic, Revoke Old
 
-Một kế hoạch **key rotation có kiểm soát** nên có timeline và cách quay lại khi gặp lỗi.
+A **controlled key rotation plan** should have a timeline and a rollback plan for failures.
 
 ```mermaid
 flowchart LR
-    A[Provision key B ở trạng thái PENDING] --> B[Đăng ký key B và phân phối an toàn]
-    B --> C[Cho verify A và B trong transition]
-    C --> D[Client chuyển signing từ A sang B]
-    D --> E[Theo dõi request còn dùng A]
-    E --> F[Đổi A sang VERIFY_ONLY với grace deadline]
-    F --> G[Revoke/expire A và xóa material theo retention]
+    A[Provision key B in PENDING state] --> B[Register key B and distribute securely]
+    B --> C[Allow verifying A and B during transition]
+    C --> D[Client switches signing from A to B]
+    D --> E[Monitor requests still using A]
+    E --> F[Change A to VERIFY_ONLY with grace deadline]
+    F --> G[Revoke/expire A and delete material per retention]
 ```
 
-Ví dụ timeline **giả định**:
+**Hypothetical** timeline example:
 
-| Giai đoạn | `k-old` | `k-new` | Định hướng |
+| Phase | `k-old` | `k-new` | Direction |
 | --- | --- | --- | --- |
-| Trước rotation | SIGN_AND_VERIFY | PENDING | Chỉ dùng key cũ |
-| Chuẩn bị | SIGN_AND_VERIFY | SIGN_AND_VERIFY | Server đã biết key mới, client được phép chuyển |
-| Di chuyển traffic | VERIFY_ONLY | SIGN_AND_VERIFY | Client ký request mới bằng key mới |
-| Kết thúc grace | REVOKED | SIGN_AND_VERIFY | Server không xác minh key cũ |
-| Emergency compromise | **REVOKED ngay** | SIGN_AND_VERIFY hoặc thay tiếp | Ưu tiên ngăn giả mạo hơn continuity |
+| Before rotation | SIGN_AND_VERIFY | PENDING | Use only old key |
+| Preparation | SIGN_AND_VERIFY | SIGN_AND_VERIFY | Server knows new key, client allowed to switch |
+| Traffic migration | VERIFY_ONLY | SIGN_AND_VERIFY | Client signs new requests with new key |
+| End of grace period | REVOKED | SIGN_AND_VERIFY | Server no longer verifies old key |
+| Emergency compromise | **REVOKED immediately** | SIGN_AND_VERIFY or replace again | Prioritize preventing forgery over continuity |
 
-### 14.1. Vì sao không đổi nội dung secret dưới cùng key ID?
+### 14.1. Why Not Overwrite Secret Contents Under the Same Key ID?
 
-Nếu thay `secret material` của `k-old` ngay trong kho mà **giữ nguyên key ID**, client chưa update sẽ ký bằng secret cũ trong khi server dùng secret mới. HMAC mismatch tăng đột biến và khó phân biệt với tấn công.
+If you replace the `secret material` of `k-old` in place while **keeping the same key ID**, un-updated clients will sign with the old secret while the server uses the new secret. HMAC mismatches will spike and become hard to distinguish from an attack.
 
-Dùng **key ID/version mới** để hai bên thỏa thuận rõ giai đoạn chuyển tiếp. Ghi metadata về trạng thái và thời điểm một cách có version, tránh key cache A bị hiểu là B.
+Use a **new key ID/version** so both sides clearly agree on the transition phase. Record versioned state and timestamp metadata so key cache A is never confused with B.
 
-### 14.2. Cửa sổ anti-replay và rotation
+### 14.2. Anti-Replay Window and Rotation
 
-Khi client chuyển từ key A sang B, **nonce đã dùng** nên vẫn bị chặn trong replay scope theo authenticated principal, không scope riêng theo key ID nếu policy yêu cầu nonce **dùng một lần cho cả client**.
+When a client switches from key A to B, **already-used nonces** should remain blocked within the replay scope of the authenticated principal, not scoped per key ID if policy requires a nonce to be **single-use across the entire client**.
 
-Tương tự, idempotency key của **cùng business intent** không được tự thay chỉ vì đổi HMAC key. Hai việc khác nhau:
+Similarly, an idempotency key for **the same business intent** must not change just because the HMAC key rotated. These are two different things:
 
 ```text
-HMAC key ID:       thay theo rotation
-HMAC signature:    tính lại bằng key mới
-Timestamp/nonce:   thay cho mỗi HTTP attempt
-Idempotency-Key:   giữ ổn định với cùng business intent
+HMAC key ID:       changes per rotation
+HMAC signature:    recomputed with new key
+Timestamp/nonce:   changes for every HTTP attempt
+Idempotency-Key:   kept stable for the same business intent
 ```
 
-### 14.3. Emergency revoke và cache invalidation
+### 14.3. Emergency Revoke and Cache Invalidation
 
-Nếu biết secret A đã lộ:
+If secret A is known to be leaked:
 
-1. Mark A **REVOKED** theo policy và phân phối revocation tới toàn verifier fleet.
-2. Vô hiệu hoặc giảm TTL cache chứa key A; tránh một node tiếp tục verify bằng metadata cũ.
-3. Giới hạn/analyze request ký bằng A, dấu hiệu lạm dụng và tác dụng phụ nghiệp vụ.
-4. Provision key mới qua kênh bảo vệ; điều phối client cập nhật.
-5. Kiểm tra lại audit logs, backup, CI, image artifact, secrets đã từng được nhân bản.
-6. Có kế hoạch phục hồi/rollback nhưng **không bật lại key đã xác nhận bị compromise** chỉ để sửa availability.
+1. Mark A **REVOKED** per policy and propagate the revocation across the entire verifier fleet.
+2. Invalidate or shrink cache TTLs holding key A; prevent any node from continuing to verify using stale metadata.
+3. Restrict/analyze requests signed with A, signs of abuse, and business side effects.
+4. Provision a new key over a protected channel; coordinate client update.
+5. Review audit logs, backups, CI, image artifacts, and anywhere secrets were replicated.
+6. Have a recovery/rollback plan, but **never re-enable a confirmed compromised key** just to restore availability.
 
-Một incident compromise cần phân biệt **key rotation thông thường** với **thu hồi khẩn cấp**; grace period phù hợp trong rotation thường **không phù hợp** cho khóa bị lộ.
+A compromise incident must be distinguished from **routine key rotation**; a grace period appropriate for normal rotation is **not appropriate** for a compromised key.
 
-## 15. Cache secret: hiệu năng phải đi cùng chính sách thu hồi
+## 15. Secret Caching: Performance Must Be Paired with Revocation Policy
 
-Nếu mỗi request đều gọi secret manager, QPS cao có thể làm tăng latency/quota. Cache là một giải pháp hợp lý, nhưng nó làm tăng **thời gian tồn tại key material trong memory** và có thể giữ trạng thái revoked lỗi thời.
+Calling the secret manager on every request at high QPS can increase latency and consume quota. Caching is reasonable, but it increases **the lifetime of key material in memory** and risks retaining stale revoked states.
 
-### 15.1. Các câu hỏi review cache
+### 15.1. Cache Review Questions
 
-| Quyết định | Câu hỏi cần trả lời |
+| Decision | Question to answer |
 | --- | --- |
-| Cache key | Có đủ `clientId`, `keyId` và version không? Có collision giữa tenants không? |
-| TTL | Bao lâu? Revocation được cập nhật nhanh nhất sau bao lâu? |
-| Max size | Có giới hạn số key, memory và khả năng tenant gây cache flooding không? |
-| Eviction | Khi evict có best-effort clear key bytes không? Có copy khác còn sống không? |
-| Concurrent loads | Hai threads lấy cùng secret có làm tăng tải Vault/KMS không? |
-| Rotation | Làm sao cập nhật key B mà không thay nhầm giá trị A dưới cùng ID? |
-| Key state | Có kiểm metadata state và verifyUntil **mỗi lần** hoặc qua cache policy được chứng minh không? |
-| Outage | Cache stale được cho phép đến khi nào? Có lộ policy khi secret store lỗi không? |
-| Revocation | Có tín hiệu push invalidation, short TTL hoặc path khẩn cấp để ngắt A không? |
-| Monitoring | Có metrics cache hit/miss/age, revoked-key attempts và secret-store failures không? |
+| Cache key | Does it include `clientId`, `keyId`, and version? Are cross-tenant collisions possible? |
+| TTL | How long? What is the fastest time revocation takes effect? |
+| Max size | Is there a bound on key count, memory, and tenant-driven cache flooding? |
+| Eviction | On eviction, are key bytes best-effort cleared? Do other copies remain alive? |
+| Concurrent loads | Do two threads fetching the same secret amplify Vault/KMS load? |
+| Rotation | How is key B updated without accidentally overwriting A's value under the same ID? |
+| Key state | Are metadata state and verifyUntil checked **every time** or via a proven cache policy? |
+| Outage | How long is stale cache allowed? Is policy leaked when the secret store fails? |
+| Revocation | Is there push invalidation, short TTL, or an emergency path to cut off A? |
+| Monitoring | Are there metrics for cache hit/miss/age, revoked-key attempts, and secret-store failures? |
 
-### 15.2. Khi secret store không hoạt động
+### 15.2. When the Secret Store Is Down
 
-Kết quả failure cần được định nghĩa:
+Failure outcomes must be defined:
 
-- **Không có key trong cache** và secret manager unavailable: **không tự chấp nhận request** hoặc tạo default key.
-- Cache đã có key đang active: được tiếp tục dùng hay không là **quyết định policy về availability vs revocation staleness**; với tác vụ nhạy cảm có thể cần fail closed khi không xác minh được key status còn mới.
-- Cache chứa key đã revoke: phải **loại bỏ**, không “fallback vì service outage”.
-- Nếu HSM/KMS là điểm tính MAC: outage có thể khiến verifier không tính được MAC; **không bỏ qua compare**.
+- **Key missing from cache** and secret manager unavailable: **do not accept the request** or generate a default key.
+- Cache holds an active key: whether to keep using it is a **policy decision trading availability vs. revocation staleness**; sensitive operations may require failing closed when fresh key status cannot be verified.
+- Cache holds a revoked key: must be **evicted/rejected**, never “fall back due to service outage.”
+- If HSM/KMS computes the MAC: an outage may prevent the verifier from computing the MAC; **do not skip comparison**.
 
-Viết rõ tối đa bao lâu một revocation được phép lan tới mỗi node. Không quảng bá “revoke ngay lập tức” nếu có cache 30 phút không hỗ trợ invalidation.
+Explicitly specify the maximum time a revocation is allowed to propagate to every node. Do not advertise “instant revocation” if there is a 30-minute cache without invalidation.
 
-## 16. Secrets trong build pipeline, container và runtime diagnostics
+## 16. Secrets in Build Pipelines, Containers, and Runtime Diagnostics
 
-Một secret production có thể bị lộ trước cả khi HTTP verifier chạy: CI/CD, logs hoặc image artifact.
+A production secret can leak before the HTTP verifier ever runs: via CI/CD, logs, or image artifacts.
 
-### 16.1. Không hardcode hoặc commit vào nguồn
+### 16.1. Do Not Hardcode or Commit to Source
 
-Ví dụ **sai**:
+**Wrong** examples:
 
 ```java
 public class HardcodedKeys {
-    // ĐỪNG làm thế trong production.
+    // DO NOT do this in production.
     private static final String SECRET =
             "actual-production-secret-here";
 }
 ```
 
 ```yaml
-# Sai: application.yml được commit cùng secret thật.
+# Wrong: application.yml committed with a real secret.
 hmac:
   shared-secret: actual-production-secret-here
 ```
 
-Ngay cả khi sau đó xóa secret khỏi file, **Git history, cache, package hoặc bản copy** có thể vẫn còn. Cần revoke/rotate secret đã lộ và xử lý bản ghi theo quy trình bảo mật; chỉ xóa dòng config **không đủ**.
+Even if the secret is later deleted from the file, **Git history, caches, packages, or clones** may still retain it. You must revoke/rotate the leaked secret and handle the record per security policy; simply deleting the config line **is not enough**.
 
-### 16.2. Không đưa secret vào command line hoặc URL
+### 16.2. Do Not Put Secrets on Command Lines or in URLs
 
-Những cách này thường làm lộ dữ liệu qua process list, history, shell logs hoặc proxy logs:
+These often leak data via process lists, shell history, shell logs, or proxy logs:
 
 ```text
-# KHÔNG dùng production secret theo cách này:
+# DO NOT use production secrets like this:
 java -Dhmac.secret=THE_REAL_SECRET -jar app.jar
 curl 'https://api.example.test/provision?secret=THE_REAL_SECRET'
 ```
 
-Nếu cần bootstrap một secret, ưu tiên **identity-based retrieval** qua secret manager, hoặc file mount được bảo vệ với quyền và cleanup rõ ràng. Nếu dùng environment variable, áp dụng chính sách bảo vệ process/diagnostics và tránh in toàn bộ môi trường.
+If bootstrapping a secret is needed, prefer **identity-based retrieval** via a secret manager, or a protected file mount with clear permissions and cleanup. If using environment variables, apply process/diagnostics protection policies and avoid printing the entire environment.
 
-### 16.3. CI/CD không được “test bằng production secret”
+### 16.3. CI/CD Must Not “Test with Production Secrets”
 
-Unit tests cần **test vector công khai**. Integration tests với secret manager có thể dùng **một namespace/tenant riêng** và credentials ngắn hạn. Không in secret dưới dạng build parameter, test failure messages, snapshots hoặc “debug dumps”.
+Unit tests need **public test vectors**. Integration tests against a secret manager can use **a separate namespace/tenant** and short-lived credentials. Never print secrets as build parameters, test failure messages, snapshots, or “debug dumps.”
 
-Kiểm soát:
+Controls:
 
-- Masking redaction ở logs **không phải bảo đảm duy nhất** vì secret có nhiều biểu diễn (raw/base64/hex).
-- Build agents có least privilege và isolation.
-- Artifacts, caches, heap dumps, support bundles không chứa key.
-- Secret scanning ở source, Git history và build output.
-- Credential có thời hạn và revoke khi phát hiện rò rỉ.
+- Log masking/redaction **is not the sole guarantee**, because a secret has multiple representations (raw/base64/hex).
+- Build agents have least privilege and isolation.
+- Artifacts, caches, heap dumps, and support bundles contain no keys.
+- Secret scanning on source, Git history, and build outputs.
+- Credentials have expiration and are revoked when leaks are detected.
 
-### 16.4. RAM, heap dumps, swap và crash reports
+### 16.4. RAM, Heap Dumps, Swap, and Crash Reports
 
-Java không cung cấp bảo đảm xóa mọi bản sao key material khỏi memory. `byte[]` có thể được best-effort zeroize nhưng:
+Java provides no guarantee of erasing every copy of key material from memory. `byte[]` can be best-effort zeroized, but:
 
-- `SecretKeySpec` hoặc crypto provider có thể copy bytes.
-- `String` chứa Base64 secret là immutable.
-- GC có thể di chuyển object trước khi dọn.
-- Heap dump/crash dump có thể snapshot key material.
-- Swap, core dump và debug agent có thể mở rộng bề mặt truy cập.
+- `SecretKeySpec` or crypto providers may copy bytes.
+- A `String` containing a Base64 secret is immutable.
+- GC may relocate objects before collection.
+- Heap dumps/crash dumps can snapshot key material.
+- Swap, core dumps, and debug agents can expand the access surface.
 
-Bảo vệ runtime qua **OS permissions, container isolation, hardened diagnostics, hạn chế heap dump, encrypted swap/storage khi phù hợp và kiểm soát quyền attach debugger**. Không tuyên bố `Arrays.fill` là “secure erase tuyệt đối” của secret trong Java.
+Protect the runtime via **OS permissions, container isolation, hardened diagnostics, restricted heap dumps, encrypted swap/storage where appropriate, and debugger-attach controls**. Do not claim `Arrays.fill` is “absolute secure erasure” of secrets in Java.
 
-## 17. Vận hành và quan sát mà không tiết lộ secret
+## 17. Operating and Observing Without Exposing Secrets
 
-Một hệ thống lưu secret cần chứng minh ai đã sử dụng key, nhưng **audit record không cần raw key**.
+A secret storage system must prove who used a key, yet **audit records never need the raw key**.
 
-### 17.1. Log/metrics nên chứa gì?
+### 17.1. What Should Logs/Metrics Contain?
 
-Ghi metadata ở mức phù hợp với chính sách privacy:
+Record metadata at a level aligned with privacy policy:
 
-- `key_id`, `client_id` hoặc mã hash/opaque identifier đã giảm rủi ro tiết lộ.
-- Kết quả `key_not_found`, `key_revoked`, `key_expired`, `secret_store_unavailable`.
-- Latency secret lookup/HSM MAC và cache hit/miss.
-- Số lượng key đang active, verify-only, revoked theo môi trường.
-- Tỷ lệ HMAC invalid, timestamp expired, nonce replay theo region.
-- Sự kiện provisioning, rotation, revoke, quyền truy cập và thay đổi IAM.
+- `key_id`, `client_id`, or hashed/opaque identifiers that reduce disclosure risk.
+- Outcomes: `key_not_found`, `key_revoked`, `key_expired`, `secret_store_unavailable`.
+- Secret lookup / HSM MAC latency and cache hit/miss.
+- Counts of active, verify-only, and revoked keys per environment.
+- Rates of invalid HMAC, expired timestamp, and nonce replay by region.
+- Provisioning, rotation, revocation, access, and IAM change events.
 
-**Không log:** raw shared secret, Base64/hex secret, decrypted bytes, access token tới secret manager, expected HMAC bytes, hoặc toàn bộ signed request còn khả năng bị replay.
+**Never log:** raw shared secret, Base64/hex secret, decrypted bytes, secret manager access tokens, expected HMAC bytes, or full signed requests that could still be replayed.
 
-### 17.2. Một chuỗi Base64 secret vẫn là secret
+### 17.2. A Base64 Secret String Is Still a Secret
 
-Nếu kho lưu 32 byte key dưới dạng:
+If the store holds a 32-byte key as:
 
 ```text
 ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8
 ```
 
-thì **người đọc được chuỗi này biết toàn bộ raw key bytes** sau khi decode. Giá trị ở đây chỉ là **test key công khai**. Với production value, không được coi việc Base64-encode là “đã bảo vệ” hoặc “đã hash”.
+then **anyone who reads this string knows the entire raw key bytes** after decoding. The value here is only a **public test key**. For production values, Base64 encoding must never be treated as “protected” or “hashed.”
 
-### 17.3. Backup và xóa key
+### 17.3. Backups and Key Deletion
 
-Kiểm:
+Check:
 
-- Backup/encrypted snapshots có giữ secret sau khi production đã rotate/revoke?
-- Ai có quyền restore backup và dùng key bị thu hồi?
-- Retention policy có tuân thủ nghĩa vụ sản phẩm/pháp lý không?
-- Test restore có vô tình đưa revoked key trở lại active key catalog không?
-- Có kế hoạch cryptographic erasure nếu sử dụng envelope encryption không?
+- Do backups/encrypted snapshots retain secrets after production has rotated/revoked them?
+- Who has permission to restore backups and use revoked keys?
+- Does the retention policy comply with product/legal obligations?
+- Could a restore test accidentally re-introduce a revoked key into the active key catalog?
+- Is there a cryptographic erasure plan if using envelope encryption?
 
-Thu hồi key trong verifier policy **phải có hiệu lực dù raw secret còn tồn tại trong backup**. Không dựa vào xóa vật lý bản key duy nhất để thay thế **revocation state**.
+Key revocation in verifier policy **must hold even if the raw secret still exists in backups**. Do not rely solely on physically deleting the single key copy in place of **revocation state**.
 
-## 18. Đánh giá an toàn khi key bị lộ
+## 18. Assessing Security When a Key Is Leaked
 
-Không phải mọi incident đều cần quy trình giống nhau. Hãy phân loại:
+Not every incident requires the exact same workflow. Classify them:
 
-| Sự kiện | Hành động ưu tiên |
+| Event | Priority action |
 | --- | --- |
-| Production key xuất hiện trong Git | Revoke/rotate, đánh giá người có quyền truy cập lịch sử, dọn bản sao |
-| Secret manager IAM cấp nhầm quyền | Thu hẹp policy, audit truy cập, đánh giá key đã bị đọc, rotate nếu cần |
-| Một pod verifier bị compromise | Cô lập pod, kiểm key cache, rotate key trong phạm vi có thể lộ, điều tra logs |
-| Client partner báo lộ secret | Revoke key của client, cấp mới theo onboarding, phân tích request giả |
-| Key old còn verify sau revoke | Kiểm cache invalidation/multi-node, đóng đường xác minh cũ |
-| HSM/KMS outage | Fail closed theo policy, xử lý availability; không cho qua HMAC |
-| Lộ backup chứa encrypted keys | Đánh giá quyền decrypt, KMS audit, khả năng thu hồi/rotate |
-| Truy vấn key quá nhiều bất thường | Rate limit, điều tra IAM, chống enumeration, kiểm alert thresholds |
+| Production key appears in Git | Revoke/rotate, assess who had history access, purge copies |
+| Secret manager IAM over-privileged | Narrow policy, audit access, assess read keys, rotate if needed |
+| A verifier pod is compromised | Isolate pod, check key cache, rotate potentially exposed keys, investigate logs |
+| Partner client reports secret leak | Revoke client's key, issue new one via onboarding, analyze forged requests |
+| Old key still verifies after revoke | Check multi-node cache invalidation, close old verification path |
+| HSM/KMS outage | Fail closed per policy, handle availability; never bypass HMAC |
+| Backup containing encrypted keys leaked | Assess decrypt permissions, KMS audit, revocation/rotation capability |
+| Abnormally high key lookup queries | Rate limit, investigate IAM, prevent enumeration, check alert thresholds |
 
-### 18.1. Có thể phát hiện tất cả hành vi giả mạo sau khi secret lộ không?
+### 18.1. Can All Forgeries Be Detected After a Secret Leak?
 
-**Không.** Attacker biết secret có thể tạo **HMAC hợp lệ** với timestamp mới và nonce chưa dùng. Replay store sẽ coi đó là lần gửi mới. Server không thể phân biệt chỉ bằng HMAC rằng người tính MAC là client thật hay attacker có secret.
+**No.** An attacker who knows the secret can create a **valid HMAC** with a fresh timestamp and unused nonce. The replay store will treat it as a new submission. The server cannot distinguish solely via HMAC whether the MAC was computed by the legitimate client or an attacker with the secret.
 
-Cần kết hợp **revoke/rotation, rate limits, authorization theo principal/scope, audit, anomaly detection, confirmation của business operations**. Có thể cân nhắc mTLS hoặc chữ ký bất đối xứng nếu threat model yêu cầu ràng buộc danh tính thiết bị/khóa riêng tư mạnh hơn.
+You must combine **revocation/rotation, rate limits, principal/scope authorization, auditing, anomaly detection, and business-operation confirmation**. Consider mTLS or asymmetric signatures if the threat model requires stronger binding to device identity/private keys.
 
-### 18.2. Key compromise khác replay attack
+### 18.2. Key Compromise Differs from Replay Attacks
 
-| Tình huống | Attacker có gì? | Nonce store giúp gì? |
+| Scenario | What does the attacker have? | How does the nonce store help? |
 | --- | --- | --- |
-| Replay một request có MAC hợp lệ | Bản sao cũ của request | Chặn nonce đã dùng sau lần đầu |
-| Key compromise | Raw shared secret hoặc quyền dùng key | Không chặn request **mới** với nonce mới |
-| Client bị thu hồi quyền | Có thể vẫn giữ key chưa revoke | Cần revoke key **và** cập nhật authorization policy |
+| Replay of a request with valid MAC | Old copy of request | Blocks already-used nonce after first time |
+| Key compromise | Raw shared secret or key usage permission | Cannot block **new** requests with fresh nonces |
+| Client permissions revoked | May still hold unrevoked key | Must revoke key **and** update authorization policy |
 
-Không ghi “có nonce nên secret lộ cũng an toàn” trong tài liệu hoặc PR.
+Never write “we have nonces so a leaked secret is still safe” in documentation or PRs.
 
-## 19. Ma trận kiểm thử cho lưu shared secret
+## 19. Test Matrix for Storing Shared Secrets
 
-Các kiểm thử cần nhiều mức: Java unit test, integration với secret manager, IAM policy test và chaos/incident drill.
+Testing is needed at multiple levels: Java unit tests, secret manager integration, IAM policy tests, and chaos/incident drills.
 
-### 19.1. Unit tests — representation và key resolution
+### 19.1. Unit Tests — Representation and Key Resolution
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| K01 | Secret Base64URL 43 char chuẩn | Decode thành đúng 32 raw bytes |
-| K02 | Base64URL có padding thừa | Từ chối theo V1 |
-| K03 | Basic `+`/`/` dùng thay URL-safe | Từ chối |
-| K04 | Unicode/whitespace/CRLF trong key text | Từ chối |
-| K05 | Key decode ra 16/31/33 byte | Từ chối |
-| K06 | Encode lại không bằng input | Từ chối noncanonical pad bits |
-| K07 | Cùng raw key và canonical bytes | HMAC khớp golden vector |
-| K08 | Dùng text Base64 làm raw key | HMAC không khớp golden vector |
-| K09 | Catalog lookup client-42/key-01 đúng | Trả metadata đúng principal |
-| K10 | Client khác thử key ID tương tự | Không trả key của tenant khác |
-| K11 | Key state REVOKED | Không đọc material/không xác minh |
-| K12 | Key chưa đến verifyFrom | Từ chối |
-| K13 | Key đúng verifyFrom | Theo inclusive start |
-| K14 | Key đúng verifyUntil | Từ chối theo exclusive end |
-| K15 | Metadata tuple không khớp lookup | Từ chối trước secret read |
-| K16 | Secret store trả 0/16 bytes | Lỗi cấu hình, fail closed |
-| K17 | Secret store timeout/throw | Fail closed; không có default key |
-| K18 | Cache lease đã close | Không cho dùng lại bytes qua lease |
-| K19 | Chọn key mới sau rotation | HMAC khác khi secret khác |
-| K20 | Tạo 32 byte bằng CSPRNG | Key encoding đúng 43 char; test chỉ kiểm format |
+| K01 | Valid 43-char Base64URL secret | Decodes to exact 32 raw bytes |
+| K02 | Base64URL with extra padding | Rejected per V1 |
+| K03 | Basic `+`/`/` used instead of URL-safe | Rejected |
+| K04 | Unicode/whitespace/CRLF in key text | Rejected |
+| K05 | Key decodes to 16/31/33 bytes | Rejected |
+| K06 | Re-encode does not equal input | Rejects noncanonical pad bits |
+| K07 | Same raw key and canonical bytes | HMAC matches golden vector |
+| K08 | Base64 text used directly as raw key | HMAC does not match golden vector |
+| K09 | Valid catalog lookup for client-42/key-01 | Returns metadata with correct principal |
+| K10 | Another client tries the same key ID | Does not return the other tenant's key |
+| K11 | Key state REVOKED | Does not read material/does not verify |
+| K12 | Key before verifyFrom | Rejected |
+| K13 | Key exactly at verifyFrom | Allowed per inclusive start |
+| K14 | Key exactly at verifyUntil | Rejected per exclusive end |
+| K15 | Metadata tuple mismatches lookup | Rejected before secret read |
+| K16 | Secret store returns 0/16 bytes | Configuration error, fail closed |
+| K17 | Secret store times out/throws | Fail closed; no default key |
+| K18 | Cached lease already closed | Disallows reusing bytes via lease |
+| K19 | Select new key after rotation | Different HMAC when secret differs |
+| K20 | Generate 32 bytes via CSPRNG | 43-char key encoding; test checks format only |
 
-### 19.2. Integration/security tests — quyền và lifecycle
+### 19.2. Integration/Security Tests — Permissions and Lifecycle
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| I01 | Verifier workload có quyền đọc key A | Đọc/use thành công theo IAM |
-| I02 | Analytics workload gọi đọc key A | IAM từ chối |
-| I03 | Một tenant yêu cầu secret locator của tenant khác | Không thể dùng user input bypass catalog |
-| I04 | Secret manager unavailable tại cache miss | Fail closed |
-| I05 | Cache chứa key bị revoke | Invalidated theo revocation SLA |
-| I06 | Rotation A→B trên nhiều API nodes | Đúng key theo key ID, không accidental downtime |
-| I07 | Key A hết grace period | Request ký bằng A bị từ chối |
-| I08 | Revoked key vẫn trong backup | Không thể được kích hoạt do restore policy |
-| I09 | Access log/trace lỗi lookup | Không chứa raw key/encoded key |
-| I10 | CI job thử đọc production key | Permission denied |
-| I11 | Production key vô tình xuất hiện trong repo | Secret scanner phát hiện, bắt buộc rotate |
-| I12 | Kubernetes Secret mount có quá rộng quyền | Test policy/RBAC báo lỗi |
-| I13 | Key lộ ở một client | Không cho dùng để giả mạo client khác |
-| I14 | HMAC đúng nhưng nonce replay | Replay store từ chối |
-| I15 | HMAC đúng, key revoked | Resolver từ chối |
-| I16 | HMAC đúng nhưng principal không có quyền | Authorization từ chối |
-| I17 | Proxy rewrite signed request | MAC mismatch nếu contract không cho rewrite |
-| I18 | Gateway đã verify, backend lại dùng header client khai | Trust boundary test từ chối spoofed principal |
-| I19 | Revocation lan chậm qua region | Đo và chặn vi phạm revocation SLA |
-| I20 | HSM/KMS quota/latency tăng | Hệ thống giới hạn tải và fail closed khi không verify được |
+| I01 | Verifier workload permitted to read key A | Read/use succeeds per IAM |
+| I02 | Analytics workload attempts to read key A | IAM denies |
+| I03 | One tenant requests another tenant's secret locator | User input cannot bypass catalog |
+| I04 | Secret manager unavailable on cache miss | Fail closed |
+| I05 | Cache contains revoked key | Invalidated within revocation SLA |
+| I06 | Rotation A→B across multiple API nodes | Correct key per key ID, no accidental downtime |
+| I07 | Key A past grace period | Requests signed with A rejected |
+| I08 | Revoked key still in backup | Cannot be re-activated due to restore policy |
+| I09 | Access log/trace on lookup failure | Contains no raw/encoded key |
+| I10 | CI job tries to read production key | Permission denied |
+| I11 | Production key accidentally committed to repo | Secret scanner detects, forces rotation |
+| I12 | Kubernetes Secret mount has overly broad permissions | Policy/RBAC test fails |
+| I13 | One client's key leaked | Cannot be used to impersonate other clients |
+| I14 | Valid HMAC but replayed nonce | Replay store rejects |
+| I15 | Valid HMAC, key revoked | Resolver rejects |
+| I16 | Valid HMAC but principal lacks permission | Authorization denies |
+| I17 | Proxy rewrites signed request | MAC mismatch if contract forbids rewrite |
+| I18 | Gateway verified, backend trusts client-claimed header | Trust boundary test rejects spoofed principal |
+| I19 | Revocation propagates slowly across regions | Measure and alert on revocation SLA violation |
+| I20 | HSM/KMS quota/latency spikes | System sheds load and fails closed when unable to verify |
 
-**Không chạy test trên production secret thật trong môi trường unit**. Test IAM/rotation/failover nên dùng **tenant và key riêng**, chính sách gần giống production, audit và kết quả không chứa raw key.
+**Never run unit tests against real production secrets**. IAM/rotation/failover tests should use **dedicated tenants and keys** with production-like policies, auditing, and outputs free of raw keys.
 
-## 20. Checklist code review và triển khai production
+## 20. Code Review and Production Deployment Checklist
 
-Reviewer có thể sử dụng checklist sau khi một PR thêm hoặc sửa quản lý HMAC shared secret.
+Reviewers can use this checklist whenever a PR adds or modifies HMAC shared secret management.
 
-- [ ] Key material là **random 32 bytes** từ CSPRNG hoặc profile được chứng minh phù hợp, không phải password hay client ID.
-- [ ] Secret **không** nằm trong source, Git, image, logs, URL, JVM command line hoặc test snapshots.
-- [ ] Base64/hex là **encoding, không phải encryption**; decoder chỉ nhận format chính tắc của version.
-- [ ] Sender và verifier dùng **cùng raw key bytes**, được kiểm bằng golden test vector.
-- [ ] Production key không được đưa vào unit test; test sử dụng public fixture riêng.
-- [ ] Mỗi client/tenant có keyset riêng hoặc có threat model giải thích việc chia sẻ key.
-- [ ] `clientId`/`keyId` chỉ là lookup hints trước HMAC; key resolver kiểm owner/principal.
-- [ ] Secret locator lấy từ **trusted catalog**, không trực tiếp từ request header.
-- [ ] Secret manager/HSM/KMS có IAM least privilege và audit, workload identity được bảo vệ.
-- [ ] Đã kiểm mô hình storage-at-rest, backup, encryption, network transport và quyền restore.
-- [ ] Có chính sách lifecycle `PENDING / SIGN_AND_VERIFY / VERIFY_ONLY / REVOKED` cùng hiệu lực rõ ràng.
-- [ ] Rotation dùng **key ID mới**, không ghi đè secret dưới cùng key ID.
-- [ ] Revocation có SLA và chiến lược cache invalidation cho mọi verifier nodes.
-- [ ] Khi secret backend/KMS không sẵn sàng, không bỏ qua MAC hoặc dùng default key.
-- [ ] Không chia sẻ `Mac` mutable giữa requests; compare raw HMAC tag bằng `MessageDigest.isEqual` trên đúng 32 bytes.
-- [ ] Timestamp/nonce **được ký**, nonce reserve nguyên tử sau MAC; key rotation không làm bypass replay scope.
-- [ ] Authorization phân tách với HMAC; principal thiếu quyền không được xử lý resource.
-- [ ] Gateway/proxy không làm hỏng canonical method/URI/header/body hoặc chuyển identity assertion không bảo vệ.
-- [ ] Có tests về wrong key, wrong tenant, revoked key, expired key, secret-store outage, rotation và replay.
-- [ ] Logging/metrics và incident playbook có thể điều tra sự cố **không cần tiết lộ raw secret**.
-- [ ] Có kế hoạch thu hồi production secret đã từng được lộ, kể cả bản sao Git/backup/CI artifacts.
+- [ ] Key material is **32 random bytes** from a CSPRNG or a proven appropriate profile, not a password or client ID.
+- [ ] Secrets are **not** in source, Git, images, logs, URLs, JVM command lines, or test snapshots.
+- [ ] Base64/hex is **encoding, not encryption**; decoders accept only the version's canonical format.
+- [ ] Sender and verifier use **the exact same raw key bytes**, verified by a golden test vector.
+- [ ] Production keys are never placed in unit tests; tests use separate public fixtures.
+- [ ] Each client/tenant has its own keyset, or a threat model justifies key sharing.
+- [ ] `clientId`/`keyId` are only lookup hints before HMAC; key resolver checks owner/principal.
+- [ ] Secret locator comes from a **trusted catalog**, never directly from a request header.
+- [ ] Secret manager/HSM/KMS enforces least-privilege IAM and auditing, and workload identity is protected.
+- [ ] Storage-at-rest, backups, encryption, network transport, and restore permissions are verified.
+- [ ] Lifecycle policies `PENDING / SIGN_AND_VERIFY / VERIFY_ONLY / REVOKED` and validity windows are clear.
+- [ ] Rotation uses a **new key ID**, never overwriting a secret under the same key ID.
+- [ ] Revocation has an SLA and cache invalidation strategy across all verifier nodes.
+- [ ] When secret backend/KMS is unavailable, never skip MAC checks or fall back to a default key.
+- [ ] Never share mutable `Mac` instances across requests; compare raw HMAC tags using `MessageDigest.isEqual` over exact 32 bytes.
+- [ ] Timestamp/nonce are **signed**, nonces reserved atomically after MAC; key rotation does not bypass replay scope.
+- [ ] Authorization is separate from HMAC; unauthorized principals cannot access resources.
+- [ ] Gateway/proxy does not corrupt canonical method/URI/headers/body or pass unprotected identity assertions.
+- [ ] Tests cover wrong key, wrong tenant, revoked key, expired key, secret-store outage, rotation, and replay.
+- [ ] Logging/metrics and incident playbooks enable investigating incidents **without exposing raw secrets**.
+- [ ] A plan exists to revoke any leaked production secret, including copies in Git/backups/CI artifacts.
 
-## 21. Bài tập thực hành: thiết kế storage cho 100 đối tác
+## 21. Hands-On Exercise: Designing Storage for 100 Partners
 
-Một API payment có **100 đối tác**, mỗi đối tác ký `POST /v1/payments` bằng `HmacSHA256`. Hệ thống chạy trên nhiều pods và hai region, dùng secret manager, key catalog và replay store dùng chung. Đối tác có thể đổi key khi rotation.
+A payments API has **100 partners**, each signing `POST /v1/payments` with `HmacSHA256`. The system runs across multiple pods and two regions, using a secret manager, key catalog, and shared replay store. Partners can rotate keys.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Shared secret HMAC khác password user như thế nào? Vì sao không chỉ lưu hash của secret trong database?
-2. Vì sao mỗi client nên có một keyset riêng thay vì một secret cho tất cả?
-3. Tạo secret 256 bit bằng Java 17 như thế nào? Vì sao không dùng `Math.random()`?
-4. Nếu secret lưu ở Base64URL no-padding, 32 raw bytes sẽ tạo bao nhiêu ký tự?
-5. Người lập trình dùng `storedBase64.getBytes(UTF_8)` làm `SecretKeySpec`. Sai ở điểm nào?
-6. `SecretKeySpec` nhận raw bytes; việc `Arrays.fill` có xóa mọi copy trong JVM không?
-7. Vì sao lưu secret dưới dạng Base64 trong Kubernetes Secret **không** tự động là mã hóa?
-8. Với một key catalog, metadata nào nên tách khỏi raw secret material?
-9. Vì sao `clientId`/`keyId` lấy từ HTTP header chưa đủ để thiết lập authenticated principal?
-10. Nếu attacker gửi `X-Secret-Path: secret://other-tenant`, server nên xử lý ra sao?
-11. Làm sao dùng workload identity/least privilege để verifier đọc key nhưng analytics service không đọc được?
-12. Một HSM lưu key không export, nhưng client bên ngoài cũng cần HMAC cùng secret. Cần xem xét gì ở provisioning?
-13. Đề xuất rotation A→B có giai đoạn verify-only như thế nào?
-14. Nếu A đã compromised, có nên giữ grace period dài để hỗ trợ client cũ không?
-15. HMAC key đã revoke nhưng còn được cache tại một node 20 phút. Điều gì có thể xảy ra?
-16. Secret manager outage: server có được mặc nhiên chấp nhận signature để tránh downtime không?
-17. Vì sao replay store không ngăn được attacker đã biết shared secret tạo request mới?
-18. Nếu key rotation làm thay key ID, replay nonce key nên gắn với key ID hay authenticated principal theo policy một nonce/client?
-19. Thiết kế test xác nhận `client-42` không thể dùng key record/secret của `client-99`.
-20. Sau khi secret production bị commit nhầm vào Git rồi xóa trong commit sau, còn phải làm gì?
-21. Làm sao kiểm một request HMAC đúng nhưng principal không có quyền merchant khác?
-22. Nếu một external KMS chỉ hỗ trợ encrypt/decrypt và không hỗ trợ HMAC, Java verifier có thể tránh raw key bytes trong process không?
-23. So sánh rủi ro của cache key material 1 phút và 30 phút với yêu cầu emergency revoke.
-24. Test nào thuộc unit; test nào phải chạy với IAM/secret manager/real deployment?
-25. Những trường nào **không bao giờ** nên xuất hiện trong logs/trace khi điều tra HMAC failure?
+1. How does an HMAC shared secret differ from a user password? Why not just store a hash of the secret in the database?
+2. Why should each client have its own keyset instead of one secret for all?
+3. How do you generate a 256-bit secret in Java 17? Why not use `Math.random()`?
+4. If a secret is stored as unpadded Base64URL, how many characters do 32 raw bytes produce?
+5. A developer uses `storedBase64.getBytes(UTF_8)` as `SecretKeySpec`. What is wrong with this?
+6. `SecretKeySpec` takes raw bytes; does `Arrays.fill` erase every copy in the JVM?
+7. Why is storing a secret as Base64 in a Kubernetes Secret **not** automatically encryption?
+8. In a key catalog, what metadata should be separated from the raw secret material?
+9. Why are `clientId`/`keyId` from HTTP headers insufficient to establish an authenticated principal?
+10. If an attacker sends `X-Secret-Path: secret://other-tenant`, how should the server handle it?
+11. How do you use workload identity/least privilege so the verifier reads keys while the analytics service cannot?
+12. An HSM stores non-exportable keys, yet external clients also need to HMAC with the same secret. What must be considered during provisioning?
+13. Propose a rotation A→B with a verify-only phase.
+14. If A is compromised, should you keep a long grace period to support legacy clients?
+15. An HMAC key is revoked, yet remains cached on one node for 20 minutes. What can happen?
+16. Secret manager outage: may the server accept signatures unconditionally to avoid downtime?
+17. Why doesn't a replay store stop an attacker who knows the shared secret from creating new requests?
+18. If key rotation changes the key ID, should the replay nonce key be bound to the key ID or the authenticated principal under a one-nonce-per-client policy?
+19. Design a test confirming `client-42` cannot use `client-99`'s key record/secret.
+20. After a production secret is accidentally committed to Git and removed in the next commit, what else must be done?
+21. How do you test a valid HMAC request where the principal lacks permission for another merchant?
+22. If an external KMS supports only encrypt/decrypt and not HMAC, can the Java verifier avoid having raw key bytes in its process?
+23. Compare the risks of a 1-minute vs. 30-minute key material cache against emergency revocation requirements.
+24. Which tests are unit tests; which must run against real IAM/secret manager/deployment?
+25. Which fields should **never** appear in logs/traces when investigating an HMAC failure?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Verifier cần **cùng key bytes** để tính HMAC; password hashing không thay thế secret.
-2. Giảm blast radius, dễ revoke và audit theo client.
-3. `SecureRandom.nextBytes(new byte[32])`; `Math.random` không phải CSPRNG.
-4. **43 ký tự** Base64URL không padding.
-5. Đã dùng bytes của **text encoding** thay vì decode raw key bytes.
-6. Không bảo đảm; JVM/provider có thể giữ nhiều bản copy.
-7. Base64 là encoding; phải kiểm encryption-at-rest/RBAC/etcd.
-8. Client, key ID, principal, status, verify windows, secret locator tách raw bytes.
-9. Chúng là lookup hints chưa chứng minh bên gửi có secret.
-10. Không cho user điều khiển locator; chỉ dùng catalog trusted.
-11. IAM identity-based policies theo role/scope, audit và tách môi trường.
-12. Cùng key phải được provision một cách hợp lệ tới sender; non-exportable server-generated key không tự xuất hiện ở client.
-13. Provision B, verify A+B, chuyển client ký B, A verify-only rồi revoke.
-14. Không nếu A đã lộ và policy yêu cầu chặn giả mạo ngay; cần emergency revoke.
-15. Node tiếp tục chấp nhận signature ký bằng key lộ, vi phạm revocation SLA.
-16. Không; **fail closed** nếu không thể xác minh.
-17. Attacker có key có thể ký request mới với timestamp/nonce mới.
-18. Theo **authenticated principal** nếu nonce single-use cho toàn client qua rotation.
+1. The verifier needs the **same key bytes** to compute the HMAC; password hashing cannot replace the secret.
+2. Reduces blast radius, simplifies per-client revocation and auditing.
+3. `SecureRandom.nextBytes(new byte[32])`; `Math.random` is not a CSPRNG.
+4. **43 characters** of unpadded Base64URL.
+5. Used the bytes of the **text encoding** instead of decoding the raw key bytes.
+6. Not guaranteed; the JVM/provider may retain multiple copies.
+7. Base64 is encoding; you must check encryption-at-rest/RBAC/etcd.
+8. Client, key ID, principal, status, verify windows, and secret locator separated from raw bytes.
+9. They are lookup hints that do not prove the sender possesses the secret.
+10. Do not let the user control the locator; use only the trusted catalog.
+11. Role/scope-scoped IAM identity-based policies, auditing, and environment isolation.
+12. The same key must be validly provisioned to the sender; a non-exportable server-generated key will not magically appear on the client.
+13. Provision B, verify A+B, switch client to sign with B, set A to verify-only, then revoke A.
+14. No if A is leaked and policy requires stopping forgery immediately; emergency revocation is required.
+15. That node keeps accepting signatures signed with the leaked key, violating the revocation SLA.
+16. No; **fail closed** if unable to verify.
+17. An attacker with the key can sign new requests with new timestamps/nonces.
+18. By **authenticated principal** if nonces are single-use per client across rotation.
 19. Unit test resolver tuple + integration test IAM/tenant isolation.
-20. Revoke/rotate, điều tra Git history/artifacts/CI/logs và phạm vi truy cập.
-21. Authorization độc lập theo principal/merchant, không chỉ HMAC.
-22. Nếu KMS chỉ decrypt, verifier cuối cùng có thể phải dùng plaintext key trong memory trừ khi có thiết kế service HMAC khác.
-23. Cache dài giảm backend calls nhưng kéo dài exposure và staleness khi revoke.
-24. Encoding, key resolution và golden HMAC là unit; IAM, rotation multi-node, cache revocation và failover là integration.
-25. Raw secret, encoded secret, access token secret manager, expected MAC đầy đủ, toàn bộ signed request nhạy cảm.
+20. Revoke/rotate, investigate Git history/artifacts/CI/logs and access scope.
+21. Independent authorization by principal/merchant, not just HMAC.
+22. If the KMS only decrypts, the verifier ultimately has to use the plaintext key in memory unless using another HMAC service design.
+23. Longer caches reduce backend calls but extend exposure and revocation staleness.
+24. Encoding, key resolution, and golden HMAC are unit tests; IAM, multi-node rotation, cache revocation, and failover are integration tests.
+25. Raw secret, encoded secret, secret manager access token, full expected MAC, full sensitive signed request.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Lưu shared secret là bảo vệ năng lực tạo chữ ký HMAC**, không chỉ đặt một chuỗi trong file cấu hình. Secret nên là **random key bytes** được tạo bằng CSPRNG, không phải password dễ đoán; Base64/hex chỉ là biểu diễn lưu/vận chuyển, không phải mã hóa. Với profile minh họa, **32 raw bytes** được Base64URL-encode thành **43 ký tự không padding** rồi decode lại về **đúng 32 bytes** trước khi tính HMAC.
+**Storing a shared secret means protecting the capability to create HMAC signatures**, not just putting a string in a config file. Secrets should be **random key bytes** generated by a CSPRNG, not guessable passwords; Base64/hex is only a storage/transport representation, not encryption. In the illustrative profile, **32 raw bytes** are Base64URL-encoded into **43 unpadded characters** and decoded back into **exactly 32 bytes** before computing the HMAC.
 
-Trong production, nên tách **key catalog metadata** khỏi **secret material**, dùng secret manager/HSM/KMS hoặc storage bảo vệ phù hợp, áp dụng **least-privilege workload identity**, audit, backup protection và kênh provisioning an toàn. Key ID trong HTTP chỉ là gợi ý tra cứu; xác thực principal chỉ hoàn tất sau khi HMAC được xác minh với một **key còn hiệu lực của đúng client**.
+In production, separate **key catalog metadata** from **secret material**, use an appropriate secret manager/HSM/KMS or protected storage, enforce **least-privilege workload identity**, auditing, backup protection, and secure provisioning channels. Key IDs in HTTP are only lookup hints; principal authentication completes only after HMAC verification succeeds with a **currently valid key belonging to the right client**.
 
-**Key rotation, revocation và cache invalidation** phải được thiết kế thành vòng đời có thể kiểm thử. Không dùng một key chung cho mọi đối tác khi có thể tách theo client, không fail open khi secret store lỗi, không giữ key revoked trong cache và không dựa vào `Arrays.fill` để hứa xóa sạch mọi bản sao key trong JVM.
+**Key rotation, revocation, and cache invalidation** must be designed as a testable lifecycle. Do not share one key across all partners when per-client isolation is possible, never fail open on secret-store errors, never keep revoked keys in cache, and never rely on `Arrays.fill` as a promise that every key copy in the JVM is erased.
 
-Cuối cùng, quản lý secret phải đi cùng **canonical request đúng byte, timestamp/nonce chống replay, key rotation, gateway trust boundary, authorization và idempotency**. Một HMAC hợp lệ chỉ có giá trị bảo mật khi cả **secret storage lẫn pipeline xác minh** đều được bảo vệ và kiểm chứng.
-
+Finally, secret management must go hand in hand with **byte-exact canonical requests, timestamp/nonce replay protection, key rotation, gateway trust boundaries, authorization, and idempotency**. A valid HMAC delivers security value only when both **secret storage and the verification pipeline** are protected and verified.

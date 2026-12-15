@@ -1,65 +1,65 @@
-# FIPS 140 boundary
+# FIPS 140 Boundary
 
-FIPS 140 boundary là ranh giới xác định những thành phần nào thuộc một cryptographic module được đánh giá và xác thực theo chuẩn FIPS 140. Ranh giới này cho biết phần cứng, firmware, phần mềm, giao diện, dịch vụ mật mã và cơ chế bảo vệ nào nằm trong phạm vi module; đồng thời làm rõ thành phần nào ở bên ngoài và chỉ tương tác với module qua các giao diện được định nghĩa.
+The FIPS 140 boundary defines which components belong to a cryptographic module evaluated and validated under the FIPS 140 standard. This boundary indicates which hardware, firmware, software, interfaces, cryptographic services, and protection mechanisms fall inside module scope, while clarifying which components lie outside and interact with the module only through defined interfaces.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, hiểu đúng FIPS 140 boundary giúp đánh giá nơi key material được tạo, lưu, sử dụng và bảo vệ. Một ứng dụng gọi KMS hoặc HSM không tự động có nghĩa toàn bộ ứng dụng, dữ liệu hay mọi thao tác mật mã đều nằm trong phạm vi FIPS validation. Phạm vi được xác định bởi certificate và Security Policy của đúng cryptographic module, phiên bản và cấu hình vận hành.
+Within module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, understanding the FIPS 140 boundary helps evaluate where key material is generated, stored, used, and protected. An application calling a KMS or HSM does not automatically place the entire application, data, or every cryptographic operation within FIPS validation scope. Scope is defined by the certificate and Security Policy of the exact cryptographic module, version, and operating configuration.
 
-## 1. FIPS 140 boundary là gì?
+## 1. What is the FIPS 140 Boundary?
 
-FIPS 140 là bộ yêu cầu bảo mật dành cho cryptographic module được sử dụng trong các hệ thống bảo vệ thông tin nhạy cảm. FIPS 140-3 dựa trên các yêu cầu của ISO/IEC 19790 và phương pháp kiểm thử liên quan trong ISO/IEC 24759, cùng tài liệu hướng dẫn của chương trình CMVP.
+FIPS 140 is the set of security requirements for cryptographic modules used in systems protecting sensitive information. FIPS 140-3 is based on the requirements of ISO/IEC 19790 and associated test methods in ISO/IEC 24759, alongside CMVP program guidance documents.
 
-Cryptographic module là tập hợp phần cứng, phần mềm, firmware hoặc tổ hợp của chúng thực hiện các chức năng mật mã và bảo vệ các tham số bảo mật liên quan. Boundary là ranh giới được định nghĩa để xác định chính xác tập hợp đó.
+A cryptographic module is the set of hardware, software, firmware, or combination thereof that implements cryptographic functions and protects related security parameters. The boundary is the defined perimeter precisely delimiting that set.
 
-Ranh giới trả lời các câu hỏi:
+The boundary answers:
 
-- Thành phần nào được tính là một phần của cryptographic module?
-- Key material và các tham số bảo mật được bảo vệ ở đâu?
-- Dữ liệu đi vào và đi ra qua giao diện nào?
-- Ai được phép gọi từng dịch vụ mật mã?
-- Những thuật toán và dịch vụ nào được phép trong approved mode?
-- Cấu hình phần cứng, firmware, phần mềm và môi trường vận hành nào đã được đánh giá?
+- Which components count as part of the cryptographic module?
+- Where are key material and security parameters protected?
+- Through which interfaces do data inputs and outputs pass?
+- Who is permitted to invoke each cryptographic service?
+- Which algorithms and services are permitted in approved mode?
+- Which hardware, firmware, software configurations, and operating environments were evaluated?
 
-Boundary không chỉ là đường viền trên sơ đồ kiến trúc. Nó xác định phạm vi mà certificate và Security Policy áp dụng. Khi một thành phần nằm ngoài boundary, không thể mặc nhiên dùng validation của module để khẳng định thành phần đó cũng được xác thực.
+The boundary is not merely a border on an architecture diagram. It defines the exact scope to which the certificate and Security Policy apply. When a component lies outside the boundary, module validation cannot be assumed to cover that external component.
 
-## 2. Physical boundary và logical boundary
+## 2. Physical Boundary and Logical Boundary
 
-Boundary được thể hiện khác nhau tùy loại module:
+Boundaries are represented differently depending on module type:
 
-| Loại boundary | Mô tả | Ví dụ |
+| Boundary Type | Description | Example |
 |---|---|---|
-| Physical boundary | Ranh giới vật lý bao quanh phần cứng mật mã | Vỏ thiết bị HSM hoặc thiết bị mật mã chuyên dụng |
-| Logical boundary | Ranh giới logic xác định thành phần phần mềm/firmware thuộc module | Thư viện mật mã, executable, firmware image hoặc tập hợp thành phần được mô tả trong Security Policy |
-| Hybrid boundary | Kết hợp thành phần phần cứng và phần mềm/firmware theo thiết kế module | Thiết bị có firmware thực hiện thuật toán và phần cứng bảo vệ key storage |
+| Physical boundary | Physical perimeter enclosing cryptographic hardware | Enclosure of an HSM appliance or dedicated cryptographic device |
+| Logical boundary | Logical perimeter defining software/firmware components belonging to the module | Cryptographic library, executable, firmware image, or component set described in the Security Policy |
+| Hybrid boundary | Combination of hardware and software/firmware components per module design | Device whose firmware executes algorithms while hardware protects key storage |
 
-Với hardware module, physical boundary có thể bao quanh bo mạch, bộ xử lý, bộ nhớ và các thành phần bảo vệ vật lý được mô tả trong tài liệu xác thực. Cổng mạng hoặc máy chủ kết nối với HSM thường ở ngoài boundary, trừ khi Security Policy xác định khác.
+For a hardware module, the physical boundary may enclose circuit boards, processors, memory, and physical protection elements described in validation documentation. Network ports or host servers connecting to the HSM usually lie outside the boundary unless specified otherwise in the Security Policy.
 
-Với software module, logical boundary có thể bao gồm thư viện hoặc tập hợp binary cụ thể chạy trên môi trường vận hành đã xác định. Hệ điều hành, JVM, ứng dụng gọi thư viện và phần mềm quản trị có thể nằm ngoài boundary. Không được tự suy luận rằng toàn bộ process hoặc máy chủ đều thuộc module chỉ vì nó nạp một thư viện đã được xác thực.
+For a software module, the logical boundary may encompass a specific library or binary set running on a defined operating environment. The operating system, JVM, calling application, and administrative software may reside outside the boundary. Never infer that an entire process or server belongs to the module merely because it loads a validated library.
 
-## 3. Thành phần nằm trong và ngoài boundary
+## 3. Components Inside and Outside the Boundary
 
-Một module có thể gồm các thành phần như:
+A module may include components such as:
 
-- Thuật toán mật mã và implementation tạo chữ ký, mã hóa, giải mã, hash hoặc derivation.
-- Cơ chế tạo, lưu, sử dụng, zeroize và quản lý key material.
-- Các giao diện nhận dữ liệu, trả kết quả, nhận lệnh điều khiển và cung cấp trạng thái.
-- Cơ chế xác thực người dùng hoặc operator và phân quyền dịch vụ.
-- Self-test, error state và cơ chế xử lý lỗi bảo mật.
-- Phần cứng, firmware, phần mềm và cấu hình được liệt kê trong Security Policy.
+- Cryptographic algorithms and implementations for signing, encryption, decryption, hashing, or derivation.
+- Mechanisms for generating, storing, using, zeroizing, and managing key material.
+- Interfaces receiving data, returning results, accepting control commands, and reporting status.
+- User or operator authentication mechanisms and service authorization.
+- Self-tests, error states, and secure error-handling mechanisms.
+- Hardware, firmware, software, and configurations listed in the Security Policy.
 
-Các thành phần thường nằm ngoài boundary, tùy module cụ thể:
+Components typically outside the boundary, depending on the specific module, include:
 
-- Ứng dụng nghiệp vụ gọi API mật mã.
-- API gateway, load balancer, service mesh hoặc network routing.
-- IAM/control plane quản lý danh tính và policy ở cấp dịch vụ.
-- Hệ thống audit, SIEM, monitoring và ticketing.
-- Cơ sở dữ liệu chứa ciphertext hoặc metadata do ứng dụng quản lý.
-- Hệ điều hành, JVM, container runtime hoặc host nếu không được đưa vào phạm vi module.
+- Business applications calling cryptographic APIs.
+- API gateways, load balancers, service meshes, or network routing.
+- IAM/control planes managing identities and service-level policies.
+- Audit, SIEM, monitoring, and ticketing systems.
+- Databases storing application-managed ciphertexts or metadata.
+- Operating systems, JVMs, container runtimes, or hosts if excluded from module scope.
 
-Không có danh sách chung áp dụng cho mọi sản phẩm. Security Policy của certificate cụ thể là nguồn xác định thành phần bên trong và bên ngoài.
+No universal list applies to every product. The specific certificate's Security Policy is the authoritative source defining internal and external components.
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng nghiệp vụ] --> B[API / Provider adapter]
+    A[Business application] --> B[API / Provider adapter]
     B --> C
     subgraph C[Cryptographic module boundary]
         D[Crypto services]
@@ -67,48 +67,48 @@ flowchart LR
         F[Self-tests and status]
         G[Protected key storage]
     end
-    C --> H[Ciphertext / kết quả]
-    I[Audit và SIEM] -. nhận event theo tích hợp .-> B
+    C --> H[Ciphertext / output]
+    I[Audit and SIEM] -. receives events via integration .-> B
 ~~~
 
-Sơ đồ chỉ minh họa một kiến trúc thường gặp. Adapter có thể nằm ngoài hoặc trong boundary tùy cách module được xác thực. Phải đối chiếu sơ đồ với Security Policy của đúng module, không dùng sơ đồ khái niệm này thay cho tài liệu chứng nhận.
+This diagram illustrates a common architecture. An adapter may sit outside or inside the boundary depending on how the module was validated. Always cross-reference diagrams against the exact module's Security Policy rather than substituting conceptual diagrams for certification documents.
 
-## 4. Security Policy là tài liệu xác định boundary
+## 4. The Security Policy Defines the Boundary
 
-Mỗi cryptographic module đã được xác thực có Security Policy tương ứng. Đây là tài liệu trọng yếu khi đánh giá sản phẩm hoặc thiết kế hệ thống có yêu cầu FIPS 140.
+Every validated cryptographic module has a corresponding Security Policy. It is the primary document when evaluating a product or designing a system with FIPS 140 requirements.
 
-Security Policy thường mô tả:
+A Security Policy typically describes:
 
-- Tên module, nhà cung cấp, phiên bản và loại module.
-- Certificate number, security level và các caveat/điều kiện áp dụng.
-- Sơ đồ physical/logical boundary và thành phần thuộc module.
-- Môi trường vận hành được xác thực, gồm cấu hình phần cứng/phần mềm liên quan.
-- Các giao diện, vai trò, dịch vụ và quyền truy cập.
-- Các thuật toán, key sizes, tham số và dịch vụ được chấp thuận.
-- Cách vào, kiểm tra và rời approved mode nếu module hỗ trợ nhiều chế độ.
-- Cách quản lý Critical Security Parameters (CSP), zeroization và self-test.
-- Cách cài đặt, cấu hình, cập nhật và vận hành module.
+- Module name, vendor, version, and module type.
+- Certificate number, security level, and applicable caveats/conditions.
+- Physical/logical boundary diagrams and included components.
+- Validated operational environments, including relevant hardware/software configurations.
+- Interfaces, roles, services, and access rights.
+- Approved algorithms, key sizes, parameters, and services.
+- How to enter, verify, and exit approved mode if the module supports multiple modes.
+- How Critical Security Parameters (CSPs), zeroization, and self-tests are managed.
+- How to install, configure, update, and operate the module.
 
-Khi xem một sản phẩm được quảng bá là FIPS validated, cần tìm certificate và Security Policy đúng phiên bản. Tên thương mại giống nhau không đủ: phiên bản phần mềm, firmware, phần cứng hoặc môi trường vận hành khác có thể nằm ngoài cấu hình đã được xác thực.
+When reviewing a product advertised as FIPS validated, locate the exact certificate and Security Policy for the deployed version. A matching commercial name is insufficient: different software, firmware, hardware versions, or operating environments may fall outside the validated configuration.
 
-## 5. Boundary và phạm vi của FIPS validation
+## 5. Boundary and the Scope of FIPS Validation
 
-FIPS validation áp dụng cho cryptographic module được xác định trong certificate, theo cấu hình và điều kiện được mô tả. Nó không tự động xác thực toàn bộ sản phẩm, ứng dụng hoặc hệ thống sử dụng module.
+FIPS validation applies to the cryptographic module defined in the certificate under its described configuration and conditions. It does not automatically validate an entire product, application, or system using the module.
 
-Ví dụ:
+Examples:
 
-- Một HSM có cryptographic module đã được CMVP xác thực. Máy chủ ứng dụng kết nối tới HSM thường nằm ngoài boundary.
-- Một thư viện mật mã được xác thực có thể là module, nhưng ứng dụng Java gọi thư viện đó không vì thế mà tự động trở thành module đã xác thực.
-- Một dịch vụ cloud có thể dùng module đã xác thực ở backend. API endpoint, IAM, logging, storage và mọi thành phần dịch vụ không mặc nhiên nằm trong cùng boundary.
-- Một thiết bị có thể có nhiều phiên bản firmware; certificate chỉ áp dụng cho các phiên bản/cấu hình được liệt kê.
+- An HSM contains a CMVP-validated cryptographic module. Application servers connecting to the HSM generally sit outside the boundary.
+- A validated cryptographic library may constitute a module, yet a Java application calling that library does not automatically become a validated module.
+- A cloud service may use a validated module on the backend. API endpoints, IAM, logging, storage, and all service components do not automatically share the same boundary.
+- An appliance may have multiple firmware releases; a certificate applies strictly to listed versions/configurations.
 
-Do đó, phát biểu “hệ thống này FIPS validated” thường quá rộng nếu không chỉ rõ module nào, certificate nào, phiên bản nào và thao tác nào được thực hiện bên trong boundary. Cách diễn đạt chính xác cần phân biệt module validation với việc thiết kế, cấu hình và vận hành toàn hệ thống theo yêu cầu FIPS.
+Consequently, claiming "this system is FIPS validated" is usually overly broad unless specifying which module, which certificate, which version, and which operations execute inside the boundary. Accurate wording separates module validation from system-wide design, configuration, and operation aligned with FIPS requirements.
 
-## 6. Boundary trong Java JCA/JCE
+## 6. Boundary in Java JCA/JCE
 
-Ứng dụng Java thường gọi mật mã qua JCA/JCE. Provider cung cấp implementation cho Cipher, Signature, MessageDigest, KeyStore và các service khác. Trong kiến trúc có FIPS module, provider có thể là một phần của module đã xác thực hoặc là adapter kết nối tới module bên ngoài.
+Java applications typically invoke cryptography via JCA/JCE. Providers supply implementations for `Cipher`, `Signature`, `MessageDigest`, `KeyStore`, and other services. In an architecture with a FIPS module, a provider may be part of the validated module or an adapter connecting to an external module.
 
-Ví dụ kiến trúc PKCS#11:
+Example PKCS#11 architecture:
 
 ~~~mermaid
 flowchart LR
@@ -121,210 +121,210 @@ flowchart LR
     end
 ~~~
 
-Không thể chỉ nhìn tên provider hoặc gọi Cipher.getInstance() thành công để kết luận thao tác nằm trong FIPS boundary. Cần kiểm tra:
+Seeing a provider name or succeeding on `Cipher.getInstance()` does not prove an operation stayed within a FIPS boundary. Check:
 
-1. Provider và phiên bản có đúng như Security Policy yêu cầu không.
-2. Adapter/provider có thuộc boundary hay chỉ là lớp kết nối bên ngoài.
-3. Key object thực sự được tạo và giữ ở đâu.
-4. Thao tác mật mã có được thực hiện bởi module đã xác thực hay bởi provider phần mềm khác.
-5. JDK, OS, native library, HSM firmware và cấu hình có nằm trong operational environment được xác thực không.
-6. Ứng dụng có vô tình fallback sang provider khác khi module không khả dụng không.
+1. Do the provider and version match Security Policy requirements?
+2. Is the adapter/provider inside the boundary or merely an external connection layer?
+3. Where is the key object actually generated and retained?
+4. Are cryptographic operations executed by the validated module or another software provider?
+5. Are the JDK, OS, native libraries, HSM firmware, and configuration within the validated operational environment?
+6. Can the application silently fall back to another provider if the module is unavailable?
 
-Nếu ứng dụng bắt buộc dùng module cụ thể, cần chỉ định provider/route theo tài liệu tích hợp và kiểm tra provider thực tế được chọn. Không tự động fallback sang implementation phần mềm nếu điều đó làm thao tác ra ngoài boundary đã yêu cầu.
+If an application must use a specific module, specify the provider/routing per integration documentation and verify the selected runtime provider. Never fall back automatically to software implementations if doing so moves operations outside the required boundary.
 
-## 7. Boundary và KMS/HSM trong cloud
+## 7. Boundary and Cloud KMS/HSM
 
-KMS thường cung cấp API để tạo key, mã hóa, giải mã, ký hoặc tạo data key. Tuy nhiên, API KMS và cryptographic module bên dưới là hai phạm vi có thể khác nhau.
+A KMS typically exposes APIs to create keys, encrypt, decrypt, sign, or generate data keys. However, the KMS API and the underlying cryptographic module can represent distinct scopes.
 
-Một dịch vụ KMS có thể gồm:
+A KMS service may comprise:
 
-- API endpoint và lớp xác thực request.
-- IAM, key policy và authorization engine.
-- Control plane quản lý key metadata, version và lifecycle.
-- Audit logging và monitoring.
-- Cryptographic module hoặc HSM thực hiện các thao tác mật mã.
-- Storage và replication cho metadata hoặc encrypted key material.
+- API endpoints and request authentication layers.
+- IAM, key policy, and authorization engines.
+- A control plane managing key metadata, versions, and lifecycle.
+- Audit logging and monitoring.
+- Cryptographic modules or HSMs executing cryptographic operations.
+- Storage and replication for metadata or encrypted key material.
 
-Cryptographic module được xác thực có thể chỉ là một thành phần của dịch vụ. Security documentation của nhà cung cấp cần chỉ rõ module/certificate nào thực hiện thao tác, cách request được đưa vào module và giới hạn vùng/endpoint/configuration.
+The validated cryptographic module may be just one component of the service. Vendor security documentation must clarify which module/certificate performs operations, how requests enter the module, and regional/endpoint/configuration limits.
 
-Một endpoint có tên hoặc nhãn “FIPS” không tự chứng minh mọi thao tác mật mã của ứng dụng diễn ra bên trong validated boundary. Cũng cần phân biệt TLS bảo vệ kết nối tới endpoint với module thực hiện Encrypt/Decrypt/Sign cho dữ liệu ứng dụng.
+An endpoint bearing a "FIPS" label or name does not prove all application cryptographic operations run inside a validated boundary. Also distinguish TLS protecting the endpoint connection from the module performing `Encrypt`/`Decrypt`/`Sign` on application data.
 
-Với HSM on-premises, boundary thường gắn với thiết bị hoặc partition theo Security Policy. Server, PKCS#11 client, network và ứng dụng thường là thành phần bên ngoài; HSM thực thi thao tác trên key object bên trong module theo cơ chế được xác thực.
+For on-premises HSMs, the boundary typically ties to the appliance or partition per Security Policy. Servers, PKCS#11 clients, networks, and applications are usually external components; the HSM executes operations on key objects inside the module via validated mechanisms.
 
-## 8. Key material và Critical Security Parameters (CSP)
+## 8. Key Material and Critical Security Parameters (CSPs)
 
-Boundary có ý nghĩa đặc biệt đối với việc bảo vệ CSP. CSP là các tham số bảo mật quan trọng cần được bảo vệ khỏi tiết lộ và sửa đổi trái phép. Ví dụ điển hình:
+The boundary carries special significance for protecting CSPs. CSPs are critical security parameters requiring protection from unauthorized disclosure and modification. Typical examples:
 
-- Secret key đối xứng.
-- Private key bất đối xứng.
-- Key-encryption key hoặc key derivation secret.
-- Authentication data hoặc tham số bí mật dùng để kiểm soát truy cập module.
+- Symmetric secret keys.
+- Asymmetric private keys.
+- Key-encryption keys or key derivation secrets.
+- Authentication data or secret parameters controlling module access.
 
-FIPS 140-3 cũng sử dụng khái niệm Sensitive Security Parameters (SSP), bao gồm CSP và các public security parameters theo định nghĩa của chuẩn. Public key, certificate và các tham số công khai vẫn có thể cần integrity/authenticity protection dù không cần giữ bí mật như private key.
+FIPS 140-3 also uses Sensitive Security Parameters (SSPs), encompassing both CSPs and public security parameters as defined by the standard. Public keys, certificates, and public parameters may still require integrity/authenticity protection even though they do not require secrecy like private keys.
 
-Khi kiểm tra boundary, cần xác định:
+When inspecting a boundary, determine:
 
-- CSP được tạo bên trong module hay được import từ bên ngoài.
-- CSP có được phép export không, và nếu có thì chỉ ở dạng nào.
-- Key wrapping hoặc transport protection được áp dụng ra sao.
-- CSP được lưu trong bộ nhớ, storage hoặc backup nào.
-- Khi kết thúc sử dụng hoặc có lỗi, zeroization được thực hiện thế nào.
-- Log, crash dump, telemetry và debug interface có thể làm lộ CSP không.
+- Are CSPs generated inside the module or imported from outside?
+- Are CSPs permitted to be exported, and if so, strictly in what form?
+- How are key wrapping or transport protections applied?
+- Which memory, storage, or backups hold CSPs?
+- Upon end of use or error, how is zeroization performed?
+- Can logs, crash dumps, telemetry, or debug interfaces expose CSPs?
 
-Không giả định mọi key đều phải không thể export. Một số module hỗ trợ export CSP ở dạng được bảo vệ; một số key object có thuộc tính non-extractable. Hành vi được phép phải khớp Security Policy và mục đích sử dụng.
+Do not assume every key must be non-exportable. Some modules allow exporting CSPs in protected form; some key objects carry non-extractable attributes. Permitted behavior must align with the Security Policy and intended purpose.
 
-## 9. Dữ liệu đi qua boundary
+## 9. Data Crossing the Boundary
 
-Boundary phân định nơi dữ liệu và key material đi vào, được xử lý và đi ra. Cần xem xét từng luồng:
+The boundary demarcates where data and key material enter, undergo processing, and exit. Inspect every flow:
 
-| Luồng | Câu hỏi kiểm soát |
+| Flow | Control Question |
 |---|---|
-| Plaintext input | Dữ liệu nhạy cảm đi vào module qua giao diện nào? |
-| Ciphertext output | Kết quả có được trả ra theo đúng service không? |
-| Key import | Ai được import key, theo định dạng và cơ chế bảo vệ nào? |
-| Key export | Có được phép export không, có bắt buộc wrap không? |
-| CSP internal storage | Key có được giữ trong vùng bảo vệ của module không? |
-| Authentication data | Credential xác thực module được bảo vệ và thay mới thế nào? |
-| Status/error output | Lỗi có làm lộ CSP hoặc trạng thái nội bộ nhạy cảm không? |
+| Plaintext input | Through which interface does sensitive data enter the module? |
+| Ciphertext output | Are results returned strictly per defined services? |
+| Key import | Who may import keys, using what format and protection mechanism? |
+| Key export | Is export permitted, and is wrapping mandatory? |
+| CSP internal storage | Are keys retained inside the module's protected area? |
+| Authentication data | How are module authentication credentials protected and rotated? |
+| Status/error output | Do errors leak CSPs or sensitive internal state? |
 
-Ví dụ, nếu module nhận plaintext và trả ciphertext, thao tác mã hóa có thể diễn ra bên trong boundary. Nếu module chỉ unwrap một DEK rồi trả plaintext DEK cho ứng dụng để ứng dụng tự mã hóa dữ liệu, thao tác mã hóa dữ liệu cuối cùng xảy ra ở ngoài boundary.
+For instance, if a module receives plaintext and returns ciphertext, encryption may occur inside the boundary. If a module only unwraps a DEK and returns the plaintext DEK to the application so the application encrypts data itself, the final data encryption occurs outside the boundary.
 
-Vì vậy, cần lập data-flow diagram và đánh dấu boundary trên từng luồng. Chỉ ghi “dùng KMS/HSM” trong kiến trúc không đủ để xác định nơi thuật toán được thực thi.
+Therefore, create data-flow diagrams marking the boundary across every flow. Merely writing "uses KMS/HSM" in an architecture diagram is insufficient to identify where algorithms execute.
 
-## 10. Approved mode và dịch vụ được phép
+## 10. Approved Mode and Permitted Services
 
-Một module đã được xác thực có thể có cách vận hành theo approved mode được Security Policy mô tả. Trong chế độ này, module chỉ cung cấp hoặc chỉ cho phép các thuật toán, dịch vụ, tham số và cấu hình được chấp thuận theo yêu cầu áp dụng.
+A validated module may support operating in an approved mode described by its Security Policy. In this mode, the module provides or permits only approved algorithms, services, parameters, and configurations per applicable requirements.
 
-Khi đánh giá approved mode:
+When evaluating approved mode:
 
-- Xác định cách bật hoặc cấu hình chế độ theo Security Policy.
-- Kiểm tra trạng thái mode bằng cơ chế/indicator mà module cung cấp.
-- Xác định dịch vụ nào được phép và dịch vụ nào không được phép.
-- Kiểm tra thuật toán, key size và tham số có nằm trong danh sách được chấp thuận không.
-- Xác minh module không chuyển sang mode khác hoặc provider khác khi có lỗi.
-- Ghi nhận trạng thái và cấu hình trong bằng chứng vận hành.
+- Identify how to enable or configure the mode per Security Policy.
+- Verify mode status using indicators/mechanisms provided by the module.
+- Determine which services are allowed and which are disallowed.
+- Verify algorithms, key sizes, and parameters appear on approved lists.
+- Confirm the module does not switch to another mode or provider upon error.
+- Record mode status and configuration in operational evidence.
 
-Không phải mọi module đều có cùng một lệnh bật approved mode hoặc cùng cách hiển thị trạng thái. Không tự suy luận từ tên thuật toán hoặc tên provider. Làm theo hướng dẫn của đúng module và certificate.
+Not every module uses the same command to enable approved mode or the same status indicator. Never infer mode from algorithm names or provider names. Follow guidance for the exact module and certificate.
 
-Một API có thể vẫn tồn tại trong provider nhưng bị giới hạn hoặc không được chấp thuận trong approved mode. Do đó, test cần kiểm tra cả thuật toán và service indicator/operation status theo tài liệu.
+An API may still exist in a provider yet be restricted or unapproved in approved mode. Thus, tests should check both algorithms and service indicators/operation status per documentation.
 
-## 11. Self-test, lỗi và zeroization tại boundary
+## 11. Self-Tests, Errors, and Zeroization at the Boundary
 
-FIPS 140 quy định các yêu cầu về self-test và xử lý trạng thái lỗi của module. Mục đích là phát hiện một số lỗi nghiêm trọng trong implementation hoặc quá trình vận hành trước khi tiếp tục cung cấp dịch vụ mật mã.
+FIPS 140 specifies requirements for module self-tests and error-state handling. The purpose is detecting critical implementation or operational faults before continuing to supply cryptographic services.
 
-Các điểm cần xem xét:
+Points to examine:
 
-- Self-test được thực hiện khi khởi tạo và theo điều kiện nào trong vận hành.
-- Known-answer test hoặc test tương ứng được áp dụng cho thuật toán nào.
-- Điều gì xảy ra khi self-test thất bại.
-- Module chuyển sang error state nào và dịch vụ nào bị chặn.
-- CSP được zeroize khi nào và bằng cơ chế nào.
-- Operator nhận được status/error indication nào.
-- Việc reset hoặc khôi phục sau lỗi có yêu cầu xác thực/phê duyệt không.
+- Self-tests executed at startup and under operational conditions.
+- Known-answer tests or equivalent tests applied to which algorithms.
+- What happens when a self-test fails.
+- Which error state the module enters and which services are blocked.
+- When and by what mechanism CSPs are zeroized.
+- What status/error indication operators receive.
+- Whether resetting or recovering from errors requires authentication/approval.
 
-Zeroization cần được hiểu trong phạm vi module và theo cơ chế được mô tả. Nó không tự xóa plaintext, key copy hoặc dữ liệu đã xuất khỏi boundary trước đó. Nếu ứng dụng nhận plaintext DEK, module không thể tự bảo đảm ứng dụng đã xóa mọi bản sao trong heap, dump hoặc log.
+Zeroization must be understood within module scope and its documented mechanism. It does not automatically wipe plaintext, key copies, or data exported across the boundary earlier. If an application receives a plaintext DEK, the module cannot guarantee the application erased all copies in heap, dumps, or logs.
 
-## 12. Security levels và ý nghĩa đối với boundary
+## 12. Security Levels and Their Meaning for the Boundary
 
-FIPS 140 xác định các security level khác nhau. Các level đặt ra mức yêu cầu bảo đảm khác nhau trên nhiều lĩnh vực, có thể gồm physical security, authentication, quản lý CSP, self-test, môi trường vận hành và các biện pháp bảo vệ khác.
+FIPS 140 defines distinct security levels. Levels establish differing assurance requirements across multiple areas, potentially covering physical security, authentication, CSP management, self-tests, operating environments, and other protections.
 
-Không nên hiểu level cao hơn đơn giản là thuật toán mạnh hơn hoặc mọi rủi ro đều thấp hơn. Security level mô tả mức yêu cầu của module theo chuẩn; nó không thay thế threat model của hệ thống, kiểm soát vận hành hoặc đánh giá kiến trúc.
+Do not interpret a higher level simply as stronger algorithms or lower risk across the board. Security level describes module requirements under the standard; it does not replace system threat models, operational controls, or architectural reviews.
 
-Khi so sánh hai module:
+When comparing two modules:
 
-- Xem certificate và Security Policy của từng module.
-- Xác định level áp dụng và caveat.
-- So sánh loại module, physical/logical boundary và operational environment.
-- Kiểm tra thuật toán/dịch vụ được phép và khả năng quản lý key.
-- Đánh giá module có phù hợp use case và yêu cầu hệ thống hay không.
+- Review each module's certificate and Security Policy.
+- Identify applicable levels and caveats.
+- Compare module types, physical/logical boundaries, and operational environments.
+- Check permitted algorithms/services and key management capabilities.
+- Evaluate whether the module fits the use case and system requirements.
 
-Không chọn module chỉ dựa vào một con số security level mà bỏ qua boundary, cấu hình, dịch vụ và cách tích hợp.
+Never select a module solely on a security level number while overlooking boundaries, configurations, services, and integration.
 
-## 13. Phân biệt module validation với algorithm validation
+## 13. Distinguishing Module Validation from Algorithm Validation
 
-Algorithm validation và cryptographic module validation là hai việc khác nhau:
+Algorithm validation and cryptographic module validation are two distinct validations:
 
-| Loại xác thực | Đánh giá điều gì? | Không tự chứng minh điều gì? |
+| Validation Type | What Does It Evaluate? | What Does It Not Prove Automatically? |
 |---|---|---|
-| Algorithm validation (ví dụ chương trình CAVP/ACVP phù hợp) | Implementation của thuật toán mật mã theo test vectors và yêu cầu tương ứng | Toàn bộ module, boundary, key management, interfaces hoặc operational environment đã được xác thực |
-| Cryptographic module validation (CMVP) | Module theo yêu cầu FIPS 140, gồm boundary và các lĩnh vực bảo mật liên quan | Toàn bộ ứng dụng hoặc hệ thống tích hợp module tự động tuân thủ |
+| Algorithm validation (e.g., applicable CAVP/ACVP program) | Cryptographic algorithm implementation against test vectors and respective rules | That the entire module, boundary, key management, interfaces, or operational environment are validated |
+| Cryptographic module validation (CMVP) | Module against FIPS 140 requirements, including boundary and relevant security areas | That the entire application or integrating system is automatically compliant |
 
-Một thuật toán có chứng nhận/validation riêng không có nghĩa bất kỳ thư viện nào triển khai thuật toán đó cũng là FIPS 140 validated. Tương tự, module có certificate không có nghĩa mọi thuật toán hoặc mọi service của module đều được phép trong approved mode.
+An independently validated algorithm does not mean any library implementing that algorithm is FIPS 140 validated. Likewise, a module holding a certificate does not mean every algorithm or service of the module is allowed in approved mode.
 
-Khi rà soát tài liệu, phải xác định certificate của module và các algorithm certificate liên quan, sau đó kiểm tra chúng có khớp phiên bản, cấu hình và dịch vụ đang sử dụng không.
+When reviewing documentation, identify the module certificate and associated algorithm certificates, then verify they match deployed versions, configurations, and services in use.
 
-## 14. Ví dụ: envelope encryption và boundary
+## 14. Example: Envelope Encryption and the Boundary
 
-Giả sử một ứng dụng Java sử dụng KMS/HSM để bảo vệ KEK và tạo DEK:
+Suppose a Java application uses KMS/HSM to protect a KEK and generate a DEK:
 
-1. Ứng dụng gửi yêu cầu GenerateDataKey tới KMS.
-2. Cryptographic module trong phạm vi được xác thực tạo DEK và tạo bản encrypted DEK theo cơ chế của dịch vụ.
-3. KMS trả plaintext DEK và encrypted DEK cho ứng dụng.
-4. Ứng dụng Java dùng plaintext DEK với AES-GCM để mã hóa dữ liệu.
-5. Ứng dụng lưu ciphertext và encrypted DEK.
+1. The application sends a `GenerateDataKey` request to KMS.
+2. The cryptographic module within validated scope generates a DEK and produces an encrypted DEK via service mechanisms.
+3. KMS returns the plaintext DEK and encrypted DEK to the application.
+4. The Java application uses the plaintext DEK with AES-GCM to encrypt data.
+5. The application stores ciphertext and encrypted DEK.
 
-Trong thiết kế này, thao tác tạo/bao bọc DEK có thể diễn ra trong module; nhưng thao tác AES-GCM trên dữ liệu nghiệp vụ diễn ra trong ứng dụng nếu ứng dụng tự gọi provider phần mềm bên ngoài boundary.
+In this design, DEK generation/wrapping may occur inside the module; however, AES-GCM encryption on business data occurs inside the application if the application invokes a software provider outside the boundary.
 
-Điều này có thể là thiết kế bảo vệ key hợp lý, nhưng nếu yêu cầu là thao tác mã hóa dữ liệu phải được thực hiện bên trong một validated cryptographic module, cần dùng một đường thực thi mà Security Policy bao phủ. Phải đánh giá cả nơi tạo DEK, nơi thực hiện AES-GCM, cách key được đưa vào và nơi plaintext tồn tại.
+This may be a sound key-protection design, yet if requirements mandate that data encryption execute inside a validated cryptographic module, an execution path covered by the Security Policy must be used. Evaluate where DEKs are generated, where AES-GCM executes, how keys are passed, and where plaintext resides.
 
-## 15. Cách đánh giá một FIPS boundary trong thực tế
+## 15. How to Evaluate a FIPS Boundary in Practice
 
-Khi đánh giá module hoặc kiến trúc, thực hiện lần lượt:
+When assessing a module or architecture, step through:
 
-1. **Xác định module:** lấy tên, nhà cung cấp, model/phiên bản và certificate number.
-2. **Đọc Security Policy:** xác định boundary, sơ đồ, thành phần bên trong và bên ngoài.
-3. **Xác minh cấu hình:** đối chiếu phần cứng, firmware, phần mềm, JDK, OS và operational environment với cấu hình được xác thực.
-4. **Xác định dịch vụ:** lập danh sách Encrypt, Decrypt, Sign, Verify, GenerateKey, Derive, Import/Export và key storage đang dùng.
-5. **Theo dõi luồng key:** xác định CSP được tạo, import, lưu, wrap, export, zeroize ở đâu.
-6. **Kiểm tra approved mode:** xác minh chế độ và thuật toán/tham số được phép.
-7. **Kiểm tra tích hợp:** xác định provider, adapter, API gateway, application và KMS control plane nằm ở đâu so với boundary.
-8. **Đối chiếu bằng chứng:** certificate, Security Policy, cấu hình triển khai, log và tài liệu nhà cung cấp.
-9. **Ghi caveat:** liệt kê khác biệt hoặc điều kiện chưa được chứng minh.
+1. **Identify the module:** collect name, vendor, model/version, and certificate number.
+2. **Read the Security Policy:** determine boundary, diagrams, internal components, and external components.
+3. **Verify configuration:** reconcile hardware, firmware, software, JDK, OS, and operational environment against validated settings.
+4. **Identify services:** list `Encrypt`, `Decrypt`, `Sign`, `Verify`, `GenerateKey`, `Derive`, `Import/Export`, and key storage in use.
+5. **Trace key flows:** locate where CSPs are generated, imported, stored, wrapped, exported, and zeroized.
+6. **Check approved mode:** verify mode and permitted algorithms/parameters.
+7. **Check integration:** identify where providers, adapters, API gateways, applications, and KMS control planes sit relative to the boundary.
+8. **Reconcile evidence:** certificate, Security Policy, deployment configurations, logs, and vendor docs.
+9. **Document caveats:** list discrepancies or unproven conditions.
 
-Kết quả nên là sơ đồ boundary có chú thích, bảng luồng dữ liệu/key, cấu hình thực tế và kết luận rõ thao tác nào được thực hiện bên trong module đã xác thực.
+Output should include an annotated boundary diagram, data/key flow table, actual configurations, and a clear conclusion stating which operations run inside the validated module.
 
-## 16. Kiểm thử và bằng chứng liên quan đến boundary
+## 16. Boundary-Related Testing and Evidence
 
-Đội triển khai có thể kiểm thử để xác minh hệ thống đang dùng đúng module và cấu hình. Những kiểm tra thường hữu ích:
+Implementation teams can test to verify the system uses the intended module and configuration. Useful checks include:
 
-- So sánh module name/version và certificate với inventory.
-- Xác nhận provider và module thực sự được chọn cho từng service.
-- Xác minh key object được tạo/lưu trong module theo policy.
-- Kiểm tra quyền export/non-extractability và đường đi của CSP.
-- Xác minh approved mode và các service được phép.
-- Thử lỗi provider/HSM unavailable để bảo đảm không fallback trái phép.
-- Kiểm tra audit event có principal, action, key reference và kết quả.
-- Kiểm tra self-test/error status theo hướng dẫn nhà cung cấp.
-- Xác minh thay đổi firmware, provider, JDK hoặc cấu hình có nằm trong phạm vi đã xác thực.
+- Comparing module name/version and certificate against inventory.
+- Confirming the provider and module actually selected for each service.
+- Verifying key objects are generated/stored inside the module per policy.
+- Checking export/non-extractability attributes and CSP paths.
+- Verifying approved mode and permitted services.
+- Simulating provider/HSM unavailability to confirm no unauthorized fallback occurs.
+- Checking audit events contain principal, action, key reference, and outcome.
+- Verifying self-test/error status per vendor guidance.
+- Confirming firmware, provider, JDK, or configuration changes remain within validated scope.
 
-Các kiểm tra nội bộ này giúp xác minh cấu hình triển khai. Chúng không thay thế kiểm thử của phòng lab được công nhận hoặc quy trình CMVP và không tự cấp FIPS validation cho một module mới.
+These internal tests verify deployment configuration. They do not replace accredited laboratory testing or CMVP processes and do not grant FIPS validation to a new module.
 
-## 17. Rủi ro và hiểu nhầm thường gặp
+## 17. Common Risks and Misconceptions
 
-| Hiểu nhầm/lỗi | Hệ quả | Cách xử lý |
+| Misconception/Error | Consequence | Mitigation |
 |---|---|---|
-| Toàn bộ ứng dụng gọi HSM được coi là nằm trong boundary | Mở rộng sai phạm vi validation | Vẽ boundary theo Security Policy và đánh dấu thành phần ngoài |
-| Dùng endpoint có chữ FIPS là đủ | Nhầm endpoint/TLS với module thực hiện crypto | Xác minh module backend, certificate và service path |
-| Provider có thuật toán được hỗ trợ nghĩa là FIPS approved | Có thể dùng service hoặc tham số không được chấp thuận | Kiểm tra approved mode và Security Policy |
-| Algorithm validation được coi là module validation | Bỏ qua boundary, CSP, interfaces và self-test | Kiểm tra certificate CMVP của module |
-| Certificate của một version áp dụng cho mọi version | Có thể triển khai ngoài validated configuration | Đối chiếu version, firmware, OS và caveat |
-| Plaintext DEK trả về app vẫn được coi là nằm trong HSM | Bỏ sót key/data exposure ngoài boundary | Theo dõi luồng DEK và thao tác mã hóa ở ứng dụng |
-| Module level được coi là thước đo duy nhất | Bỏ qua threat model và cách tích hợp | Đánh giá level cùng boundary, use case và vận hành |
-| Thay provider hoặc firmware không cần đánh giá lại | Có thể rời khỏi cấu hình đã xác thực | Kiểm tra certificate, Security Policy và hướng dẫn thay đổi |
+| Treating an entire HSM-calling app as inside the boundary | Improperly expands validation scope | Draw boundaries per Security Policy and mark external components |
+| Assuming an endpoint labeled FIPS suffices | Confuses endpoint/TLS with the crypto-executing module | Verify backend module, certificate, and service path |
+| Assuming a provider-supported algorithm is FIPS approved | May use unapproved services or parameters | Check approved mode and Security Policy |
+| Treating algorithm validation as module validation | Overlooks boundary, CSPs, interfaces, and self-tests | Verify the module's CMVP certificate |
+| Applying one version's certificate to all versions | Risks deploying outside validated configurations | Match exact version, firmware, OS, and caveats |
+| Treating a plaintext DEK returned to app as still in the HSM | Misses key/data exposure outside the boundary | Trace DEK flow and application encryption operations |
+| Treating module level as the sole metric | Ignores threat model and integration | Evaluate level alongside boundary, use case, and operations |
+| Changing providers or firmware without reassessment | May exit validated configuration | Check certificate, Security Policy, and change guidance |
 
-## 18. Checklist đánh giá FIPS 140 boundary
+## 18. FIPS 140 Boundary Assessment Checklist
 
-- [ ] Xác định cryptographic module và certificate CMVP cụ thể.
-- [ ] Đọc đúng Security Policy và sơ đồ boundary của phiên bản đang triển khai.
-- [ ] Phân biệt physical boundary, logical boundary và các thành phần bên ngoài.
-- [ ] Đối chiếu module version, firmware, software và operational environment.
-- [ ] Xác định JCA/JCE provider hoặc PKCS#11 adapter nằm trong hay ngoài boundary.
-- [ ] Liệt kê dịch vụ và thao tác mật mã thực tế được thực hiện.
-- [ ] Theo dõi CSP/SSP từ lúc tạo/import đến lưu, sử dụng, export và zeroize.
-- [ ] Xác minh approved mode và thuật toán/tham số được phép.
-- [ ] Đánh giá luồng plaintext, ciphertext và DEK qua boundary.
-- [ ] Kiểm tra hành vi fallback khi module không khả dụng.
-- [ ] Lưu certificate, Security Policy, cấu hình và bằng chứng audit.
-- [ ] Ghi rõ caveat và phần hệ thống nằm ngoài phạm vi validation.
+- [ ] Identify the exact cryptographic module and CMVP certificate.
+- [ ] Read the Security Policy and boundary diagram for the deployed version.
+- [ ] Distinguish physical boundary, logical boundary, and external components.
+- [ ] Reconcile module version, firmware, software, and operational environment.
+- [ ] Determine whether JCA/JCE providers or PKCS#11 adapters sit inside or outside the boundary.
+- [ ] List actual cryptographic services and operations performed.
+- [ ] Trace CSPs/SSPs from generation/import through storage, usage, export, and zeroization.
+- [ ] Verify approved mode and permitted algorithms/parameters.
+- [ ] Evaluate plaintext, ciphertext, and DEK flows across the boundary.
+- [ ] Test fallback behavior when the module is unavailable.
+- [ ] Retain certificate, Security Policy, configurations, and audit evidence.
+- [ ] Document caveats and system portions outside validation scope.
 
-FIPS 140 boundary xác định phạm vi chính xác của cryptographic module đã được xác thực. Muốn đưa ra kết luận đúng, phải đối chiếu certificate và Security Policy với module, phiên bản, cấu hình và luồng key thực tế; đồng thời phân biệt rõ phần xử lý bên trong module với ứng dụng, dịch vụ và hạ tầng nằm bên ngoài.
+The FIPS 140 boundary defines the exact perimeter of a validated cryptographic module. Reaching accurate conclusions requires reconciling certificates and Security Policies against actual modules, versions, configurations, and key flows—while clearly separating internal module processing from external applications, services, and infrastructure.

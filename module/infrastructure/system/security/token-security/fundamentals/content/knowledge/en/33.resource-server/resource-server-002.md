@@ -1,10 +1,10 @@
-# BearerTokenAuthenticationFilter trong Spring Security Resource Server
+# BearerTokenAuthenticationFilter in Spring Security Resource Server
 
-## 1. BearerTokenAuthenticationFilter giải quyết vấn đề gì?
+## 1. What Problem Does BearerTokenAuthenticationFilter Solve?
 
-Trong OAuth 2.0/OIDC, **authorization server (AS)** phát hành token, **client** mang **access token** tới API và **resource server (RS)** xác minh token trước khi cấp quyền truy cập. Với ứng dụng Java dùng **Spring Security Servlet**, lớp **BearerTokenAuthenticationFilter** là cầu nối giữa HTTP request chứa bearer token và hệ thống xác thực Spring Security.
+In OAuth 2.0/OIDC, the **authorization server (AS)** issues tokens, the **client** presents an **access token** to an API, and the **resource server (RS)** verifies the token before granting access. For Java applications using **Spring Security Servlet**, **`BearerTokenAuthenticationFilter`** is the bridge between an HTTP request carrying a bearer token and Spring Security's authentication system.
 
-Một request điển hình:
+A typical request:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
@@ -12,75 +12,75 @@ Host: orders.example.test
 Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
 ~~~
 
-**Bearer token** có nghĩa là bên nắm được giá trị token có thể sử dụng nó trong phạm vi hiệu lực và quyền đã cấp. Filter đọc credential từ request, giao cho **AuthenticationManager** xác thực rồi đặt kết quả vào **SecurityContext**. Các thành phần authorization phía sau quyết định principal đã xác thực có được truy cập endpoint hoặc đối tượng dữ liệu cụ thể hay không.
+A **bearer token** means that any party holding the token value can use it within its validity period and granted permissions. The filter extracts the credential from the request, delegates authentication to **`AuthenticationManager`**, and places the result into **`SecurityContext`**. Downstream authorization components decide whether the authenticated principal may access the specific endpoint or data object.
 
-Điểm cần nhớ ngay từ đầu:
+Key points to keep in mind from the start:
 
-- **Filter không phát hành token**, không xử lý login/password và không thực hiện refresh token grant.
-- **Filter không tự giải mã/kiểm tra chữ ký JWT**; việc này thuộc provider và decoder.
-- **Filter không tự quyết định quyền nghiệp vụ**; authorization rules và service kiểm tra điều đó.
-- **JWT, opaque token** là hai định dạng/kiểu kiểm tra access token khác nhau, nhưng đều có thể được đưa vào pipeline bearer.
-- **Refresh token** chỉ nên gửi đến token endpoint của AS; **OIDC ID token** không mặc nhiên là access token dành cho API.
-- **Bearer token bị đánh cắp có thể bị replay** nếu chưa hết hiệu lực và không có ràng buộc bổ sung.
+- **The filter does not issue tokens**, handle username/password logins, or execute refresh token grants.
+- **The filter does not decode or verify JWT signatures itself**; that belongs to the provider and decoder.
+- **The filter does not make business authorization decisions**; authorization rules and services handle those.
+- **JWT and opaque tokens** are two different access-token formats/verification mechanisms, yet both can enter the bearer pipeline.
+- **Refresh tokens** should only be sent to the AS token endpoint; an **OIDC ID token** is not automatically an API access token.
+- **A stolen bearer token can be replayed** if it has not expired and has no additional sender binding.
 
-Bài học thuộc chương **Resource server** trong module về mô hình tin cậy, JWT/opaque/access/refresh token, claims, scope, audience, lưu trữ, thu hồi và phòng chống token theft/replay. Phạm vi lớp được đề cập là **Spring Security Servlet**, không phải pipeline WebFlux reactive.
+This lesson belongs to the **Resource server** chapter in the module covering trust models, JWT/opaque/access/refresh tokens, claims, scope, audience, storage, revocation, and preventing token theft/replay. The scope of the classes discussed here is **Spring Security Servlet**, not the reactive WebFlux pipeline.
 
-## 2. Vị trí trong SecurityFilterChain
+## 2. Position in the SecurityFilterChain
 
-Spring Security sử dụng **FilterChainProxy** để chọn một **SecurityFilterChain** theo HTTP request. Khi cấu hình **oauth2ResourceServer**, Spring Security đưa khả năng xác thực bearer token vào chain thích hợp. Các filter khác vẫn xử lý SecurityContext, CORS, CSRF, exception và authorization tùy cấu hình.
+Spring Security uses **`FilterChainProxy`** to select a **`SecurityFilterChain`** for an incoming HTTP request. When **`oauth2ResourceServer`** is configured, Spring Security inserts bearer-token authentication into the appropriate chain. Other filters still handle `SecurityContext`, CORS, CSRF, exceptions, and authorization as configured.
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request vào API] --> B[FilterChainProxy]
-    B --> C[SecurityFilterChain áp dụng]
+    A[HTTP request arrives at API] --> B[FilterChainProxy]
+    B --> C[Matching SecurityFilterChain]
     C --> D[BearerTokenAuthenticationFilter]
-    D --> E{Có bearer token?}
-    E -- Không --> F[Đi tiếp với request chưa xác thực]
-    E -- Có --> G[BearerTokenAuthenticationToken]
+    D --> E{Bearer token present?}
+    E -- No --> F[Continue with unauthenticated request]
+    E -- Yes --> G[BearerTokenAuthenticationToken]
     G --> H[AuthenticationManager]
-    H --> I{Provider xác thực thành công?}
-    I -- Không --> J[Failure handler / AuthenticationEntryPoint]
-    I -- Có --> K[Đưa Authentication vào SecurityContext]
+    H --> I{Provider authenticates successfully?}
+    I -- No --> J[Failure handler / AuthenticationEntryPoint]
+    I -- Yes --> K[Store Authentication in SecurityContext]
     F --> L[AuthorizationFilter / Method Security]
     K --> L
-    L --> M{Có quyền truy cập?}
-    M -- Không --> N[401 hoặc 403 theo tình huống]
-    M -- Có --> O[Controller và business service]
+    L --> M{Authorized to access?}
+    M -- No --> N[401 or 403 depending on case]
+    M -- Yes --> O[Controller and business service]
 ~~~
 
-Sơ đồ thể hiện thứ tự logic cốt lõi, không phải liệt kê đầy đủ vị trí từng filter của mọi phiên bản.
+The diagram illustrates the core logical order rather than an exhaustive list of every filter position across all versions.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **BearerTokenAuthenticationFilter** | Nhận token, yêu cầu xác thực, công bố Authentication |
-| **BearerTokenResolver** | Trích bearer token từ HTTP request |
-| **BearerTokenAuthenticationToken** | Đóng gói raw token thành authentication request |
-| **AuthenticationManager** | Điều phối xác thực, thường qua provider |
-| **JwtAuthenticationProvider** | Xác thực access token JWT qua JwtDecoder |
-| **OpaqueTokenAuthenticationProvider** | Xác thực opaque token qua OpaqueTokenIntrospector |
-| **SecurityContextHolder** | Cung cấp Authentication cho phần còn lại của request |
-| **AuthorizationFilter / @PreAuthorize** | Kiểm tra quyền truy cập endpoint và phương thức |
-| **AuthenticationEntryPoint / AccessDeniedHandler** | Chuyển lỗi xác thực/phân quyền thành HTTP response |
+| **BearerTokenAuthenticationFilter** | Extracts token, requests authentication, publishes Authentication |
+| **BearerTokenResolver** | Extracts the bearer token from the HTTP request |
+| **BearerTokenAuthenticationToken** | Wraps the raw token into an authentication request |
+| **AuthenticationManager** | Coordinates authentication, usually via providers |
+| **JwtAuthenticationProvider** | Authenticates JWT access tokens via JwtDecoder |
+| **OpaqueTokenAuthenticationProvider** | Authenticates opaque tokens via OpaqueTokenIntrospector |
+| **SecurityContextHolder** | Supplies Authentication for the remainder of the request |
+| **AuthorizationFilter / @PreAuthorize** | Checks endpoint and method access permissions |
+| **AuthenticationEntryPoint / AccessDeniedHandler** | Converts authentication/authorization errors into HTTP responses |
 
-**Authentication** trả lời câu hỏi “credential này có hợp lệ và đại diện cho ai?”, còn **authorization** trả lời “người/ứng dụng đó được làm gì?”.
+**Authentication** answers "is this credential valid and whom does it represent?", while **authorization** answers "what is that user/application permitted to do?".
 
-## 3. Luồng xử lý chi tiết của BearerTokenAuthenticationFilter
+## 3. Detailed Processing Flow of BearerTokenAuthenticationFilter
 
-### 3.1. Trích bearer token từ request
+### 3.1. Extracting the Bearer Token from the Request
 
-Filter gọi một **BearerTokenResolver**. Cách chuẩn theo RFC 6750 là:
+The filter invokes a **`BearerTokenResolver`**. The standard RFC 6750 format is:
 
 ~~~http
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Nếu **không tìm thấy token**, filter thường cho request đi tiếp. Điều đó hợp lý vì một endpoint public có thể không yêu cầu đăng nhập. Nếu endpoint đòi authentication, lớp authorization phía sau sẽ từ chối.
+If **no token is found**, the filter normally passes the request along. That makes sense because a public endpoint may not require login. If the endpoint requires authentication, the downstream authorization layer will reject the request.
 
-Nếu header có bearer token **sai định dạng**, nhiều cách trình credential mâu thuẫn hoặc vi phạm quy tắc resolver, hệ thống có thể ném **OAuth2AuthenticationException**. Đây khác với tình huống đơn giản là không có token.
+If the header contains a **malformed** bearer token, conflicting credential presentations, or violates resolver rules, the system may throw **`OAuth2AuthenticationException`**. This differs from simply having no token present.
 
-### 3.2. Tạo và gửi authentication request
+### 3.2. Creating and Sending the Authentication Request
 
-Sau khi lấy raw token, filter tạo:
+After obtaining the raw token, the filter creates:
 
 ~~~text
 BearerTokenAuthenticationToken(rawAccessToken)
@@ -89,25 +89,25 @@ BearerTokenAuthenticationToken(rawAccessToken)
 AuthenticationManager.authenticate(authenticationRequest)
 ~~~
 
-Ban đầu đây là **Authentication chưa được xác thực**. Filter không đọc claims rồi tự đặt principal. Nó để provider được cấu hình quyết định liệu bearer credential có hợp lệ hay không.
+Initially this is an **unauthenticated `Authentication`**. The filter does not inspect claims and set a principal on its own. It lets the configured provider decide whether the bearer credential is valid.
 
-Trong hệ thống có nhiều issuer/tenant, có thể dùng **AuthenticationManagerResolver<HttpServletRequest>** để chọn manager. Cần bảo đảm chỉ lựa chọn giữa những issuer/provider đã được tin cậy; không tải khóa của issuer tùy ý lấy từ chuỗi token chưa xác thực.
+In systems with multiple issuers or tenants, **`AuthenticationManagerResolver<HttpServletRequest>`** can be used to select the manager. Ensure selection is restricted strictly to trusted issuers/providers; never fetch keys for an arbitrary issuer read from an unverified token string.
 
-### 3.3. Provider xác thực token
+### 3.3. Provider Validates the Token
 
-Với JWT, luồng đi qua **JwtAuthenticationProvider** và **JwtDecoder**; với opaque token, qua **OpaqueTokenAuthenticationProvider** và **OpaqueTokenIntrospector**. Provider trả về một Authentication đã xác thực cùng principal/authorities hoặc ném lỗi.
+For JWTs, processing flows through **`JwtAuthenticationProvider`** and **`JwtDecoder`**; for opaque tokens, through **`OpaqueTokenAuthenticationProvider`** and **`OpaqueTokenIntrospector`**. The provider returns an authenticated `Authentication` with principal and authorities, or throws an exception.
 
-### 3.4. Thiết lập SecurityContext
+### 3.4. Establishing the SecurityContext
 
-Khi thành công, filter tạo SecurityContext, đặt Authentication và cập nhật **SecurityContextHolderStrategy** cho request. Những lớp phía sau có thể truy cập danh tính, claims và authorities.
+On success, the filter creates a `SecurityContext`, sets the `Authentication`, and updates **`SecurityContextHolderStrategy`** for the request. Downstream layers can then access the identity, claims, and authorities.
 
-Với API **stateless**, việc Authentication có mặt trong SecurityContext **không có nghĩa** Spring Security tự tạo một HTTP session lâu dài. Request tiếp theo phải gửi token của riêng nó. Tùy phiên bản và cấu hình, filter có thể phối hợp với **SecurityContextRepository** để lưu context trong phạm vi request; điều này cần phân biệt với lưu session lâu dài.
+For **stateless** APIs, having `Authentication` in `SecurityContext` **does not mean** Spring Security creates a long-lived HTTP session. The next request must still send its own token. Depending on version and configuration, the filter may coordinate with **`SecurityContextRepository`** to retain context within request scope; distinguish this from long-lived session storage.
 
-Khi xác thực thất bại, cơ chế xử lý lỗi làm sạch context và trả response thích hợp, tránh để controller sử dụng một Authentication không hợp lệ.
+When authentication fails, the error-handling mechanism clears the context and returns an appropriate response, preventing controllers from consuming an invalid `Authentication`.
 
-### 3.5. Kiểm tra phân quyền
+### 3.5. Checking Authorization
 
-Ví dụ JWT đã được xác thực chứa:
+Suppose an authenticated JWT contains:
 
 ~~~json
 {
@@ -119,13 +119,13 @@ Ví dụ JWT đã được xác thực chứa:
 }
 ~~~
 
-Thông thường Spring Security chuyển scope thành authority **SCOPE_orders:read**. Rule cho phép GET với authority này, nhưng POST yêu cầu **SCOPE_orders:write** có thể nhận **403 Forbidden**.
+Spring Security typically converts the scope into authority **`SCOPE_orders:read`**. Rules allow `GET` with this authority, while a `POST` requiring **`SCOPE_orders:write`** will receive **403 Forbidden**.
 
-Quan trọng hơn, quyền **orders:read** không tự cho phép đọc mọi đơn hàng: service vẫn phải kiểm tra user-123 có được đọc order 42 hay không.
+More importantly, **`orders:read`** does not automatically allow reading every order: the service must still verify whether `user-123` is allowed to read order `42`.
 
-## 4. JWT access token và JwtAuthenticationProvider
+## 4. JWT Access Tokens and JwtAuthenticationProvider
 
-**JWT access token** có claims nằm trong token, thường được ký bằng JWS. Filter vẫn chỉ lấy bearer value; provider mới xác minh token.
+A **JWT access token** carries claims inside the token, usually signed with JWS. The filter still only extracts the bearer value; the provider verifies the token.
 
 ~~~text
 HTTP Authorization: Bearer JWT
@@ -137,11 +137,11 @@ BearerTokenAuthenticationFilter
 JwtAuthenticationProvider
            |
            v
-JwtDecoder (ví dụ NimbusJwtDecoder)
-  - kiểm tra chữ ký bằng khóa issuer tin cậy
-  - thuật toán ký được cho phép
-  - exp, nbf và thời gian
-  - issuer, audience, token profile theo chính sách
+JwtDecoder (e.g., NimbusJwtDecoder)
+  - verify signature using trusted issuer keys
+  - allowed signing algorithms
+  - exp, nbf, and time checks
+  - issuer, audience, token profile per policy
            |
            v
 JwtAuthenticationToken
@@ -150,43 +150,43 @@ JwtAuthenticationToken
 SecurityContext
 ~~~
 
-### 4.1. Những validator quan trọng
+### 4.1. Critical Validators
 
-| Kiểm tra | Câu hỏi cần trả lời | Hậu quả khi bỏ qua |
+| Check | Question to answer | Consequence if skipped |
 |---|---|---|
-| **Signature** | Chữ ký khớp khóa của issuer tin cậy? | Có thể nhận JWT giả |
-| **Algorithm/key** | Thuật toán và key type được cấu hình chấp nhận? | Algorithm/key confusion hoặc nhận khóa không tin cậy |
-| **iss** | Đúng nhà phát hành được phép cho API? | Issuer confusion, token từ IdP lạ được tin |
-| **aud** | Token được cấp cho resource server hiện tại? | Token dùng cho API khác được chấp nhận |
-| **exp / nbf** | Token còn hiệu lực về thời gian? | Chấp nhận token hết hạn/chưa có hiệu lực |
-| **token type** | Đây là access token phù hợp? | ID token hoặc refresh token bị dùng sai |
-| **scope/authorities** | Quyền có đủ cho hành động? | Cấp quyền quá rộng |
-| **tenant/resource ownership** | Principal được truy cập đúng dữ liệu? | Truy cập dữ liệu tenant/người dùng khác |
-| **revocation/binding nếu có** | Token đã bị thu hồi hoặc bị giới hạn bên gửi? | Token lộ có thể tiếp tục bị sử dụng |
+| **Signature** | Does the signature match a trusted issuer's key? | Forged JWTs may be accepted |
+| **Algorithm/key** | Are the algorithm and key type explicitly allowed? | Algorithm/key confusion or untrusted keys accepted |
+| **iss** | Is this the allowed issuer for the API? | Issuer confusion; tokens from unknown IdPs trusted |
+| **aud** | Was the token issued for the current resource server? | Tokens meant for other APIs are accepted |
+| **exp / nbf** | Is the token currently within its valid time window? | Expired or not-yet-valid tokens accepted |
+| **token type** | Is this an appropriate access token? | ID tokens or refresh tokens misused as access tokens |
+| **scope/authorities** | Are permissions sufficient for the action? | Overly broad privilege granted |
+| **tenant/resource ownership** | Is the principal authorized for that specific data? | Cross-tenant or cross-user data access |
+| **revocation/binding if applicable** | Has the token been revoked or sender-constrained? | Leaked tokens can continue to be used |
 
-Đặc biệt, **đừng giả định audience sẽ luôn được kiểm tra đúng chỉ vì đã cấu hình issuer-uri**. API phải định nghĩa audience đích và bảo đảm có validator thực thi.
+In particular, **do not assume audience will always be checked correctly just because `issuer-uri` is configured**. The API must define its target audience and ensure an enforcing validator is active.
 
-### 4.2. Chọn đúng khóa ký
+### 4.2. Selecting the Right Signing Key
 
-Header JWT có thể có **kid**. Giá trị đó chỉ gợi ý khóa trong một **JWKS thuộc issuer tin cậy**, không phải định danh khóa toàn cầu.
+The JWT header may contain **`kid`**. That value is only a hint to look up a key within a **JWKS belonging to a trusted issuer**, not a global key identifier.
 
 ~~~text
-Đúng:
-  trustedIssuer -> trustedJwksUri -> chọn key theo kid -> verify
+Right:
+  trustedIssuer -> trustedJwksUri -> select key by kid -> verify
 
-Sai:
-  đọc jku/x5u/iss chưa xác thực -> tải khóa tùy ý -> verify
+Wrong:
+  read unverified jku/x5u/iss -> fetch arbitrary key -> verify
 ~~~
 
-Không cho token tự lựa chọn endpoint xác minh nó. Khi có nhiều issuer, cache nên gắn với issuer và tập khóa tương ứng, tránh chỉ dùng kid.
+Do not let a token choose its own verification endpoint. With multiple issuers, caches should be keyed by issuer and its key set rather than `kid` alone.
 
-### 4.3. Thu hồi token JWT
+### 4.3. JWT Revocation
 
-Resource server có thể xác minh chữ ký JWT độc lập, không cần gọi AS mỗi request. Điều đó hiệu quả nhưng có nghĩa **token đã cấp vẫn có thể được chấp nhận tới exp** sau logout hoặc thu hồi phía AS nếu không có denylist, introspection hay cơ chế trạng thái bổ sung. Access token ngắn hạn và giới hạn audience/scope giúp thu hẹp tác động.
+A resource server can verify JWT signatures independently without calling the AS on every request. That is efficient, but it means **an already-issued token may remain accepted until `exp`** after logout or AS-side revocation unless a denylist, introspection, or additional stateful mechanism is used. Short-lived access tokens and tight audience/scope restrictions help limit the impact.
 
-## 5. Opaque token và OpaqueTokenAuthenticationProvider
+## 5. Opaque Tokens and OpaqueTokenAuthenticationProvider
 
-**Opaque access token** là chuỗi không chứa claims mà RS có thể tự giải mã theo định dạng chuẩn. Resource server thường xác thực bằng cách gọi **OAuth 2.0 Token Introspection (RFC 7662)** đến một endpoint AS được tin cậy.
+An **opaque access token** is a string that does not contain claims an RS can decode in a standard self-contained format. The resource server typically validates it by calling **OAuth 2.0 Token Introspection (RFC 7662)** on a trusted AS endpoint.
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -197,7 +197,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<OPAQUE_ACCESS_TOKEN>
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -210,7 +210,7 @@ Phản hồi minh họa:
 }
 ~~~
 
-Đây chỉ là ví dụ; **không phải AS nào cũng trả đầy đủ aud, iss, sub, exp** trong introspection response. Resource server phải xác định chính xác AS đáng tin cậy, scope và ràng buộc resource/tenant thích hợp theo giao thức và metadata thực tế.
+This is an example only; **not every AS returns all of `aud`, `iss`, `sub`, and `exp`** in an introspection response. The resource server must verify the trusted AS, scopes, and appropriate resource/tenant constraints according to the actual protocol and metadata contract.
 
 ~~~text
 BearerTokenAuthenticationToken
@@ -220,9 +220,9 @@ OpaqueTokenAuthenticationProvider
          |
          v
 OpaqueTokenIntrospector
-   - gọi endpoint của AS tin cậy
-   - xác minh phản hồi và active
-   - lấy metadata/authorities
+   - call trusted AS endpoint
+   - validate response and active flag
+   - extract metadata/authorities
          |
          v
 BearerTokenAuthentication
@@ -231,34 +231,34 @@ BearerTokenAuthentication
 SecurityContext
 ~~~
 
-**active=false** nghĩa token không được chấp nhận. **active=true** là điều kiện cần, nhưng chưa thay việc kiểm tra **audience/resource, scope, client/issuer/tenant** theo chính sách. Khi introspection endpoint lỗi, resource server không nên mặc định cho qua.
+**`active=false`** means the token is rejected. **`active=true`** is a necessary condition, not a substitute for checking **audience/resource, scope, client/issuer/tenant** per policy. When the introspection endpoint fails, the resource server must not default to letting requests pass.
 
-| Đặc tính | JWT access token | Opaque access token |
+| Property | JWT access token | Opaque access token |
 |---|---|---|
-| Xác minh điển hình | JwtDecoder và JWKS | OpaqueTokenIntrospector |
-| Claims | Nằm trong JWT | Do introspection hoặc nguồn tin cậy cung cấp |
-| Gọi AS mỗi request | Không bắt buộc nếu verify cục bộ | Thường có, trừ khi dùng cache/phương án khác |
-| Thu hồi gần tức thời | Cần cơ chế trạng thái bổ sung | Có thể phản ánh qua introspection; phụ thuộc cache |
-| Authentication mặc định | JwtAuthenticationToken | BearerTokenAuthentication |
-| Lỗi phổ biến | Sai iss/aud, khóa, thuật toán, token type | Sai endpoint, tin active=true mà bỏ kiểm tra resource/scope |
+| Typical verification | JwtDecoder and JWKS | OpaqueTokenIntrospector |
+| Claims | Embedded in the JWT | Provided by introspection or a trusted source |
+| Call AS on every request | Not required if verified locally | Usually yes, unless caching/another strategy is used |
+| Near-immediate revocation | Requires extra stateful mechanism | Can reflect via introspection; depends on caching |
+| Default Authentication | JwtAuthenticationToken | BearerTokenAuthentication |
+| Common pitfalls | Wrong `iss`/`aud`, keys, algorithms, token type | Wrong endpoint, trusting `active=true` while skipping resource/scope checks |
 
-Nếu cache introspection, chọn TTL phù hợp với yêu cầu thu hồi. Cache **active=true** quá lâu khiến token đã bị AS thu hồi vẫn có thể được RS chấp nhận cho đến khi cache hết hạn.
+If caching introspection responses, choose a TTL aligned with revocation requirements. Caching **`active=true`** too long allows a token revoked by the AS to remain accepted by the RS until the cache entry expires.
 
-## 6. BearerTokenResolver và nơi lấy credential
+## 6. BearerTokenResolver and Where Credentials Are Extracted
 
-**DefaultBearerTokenResolver** ưu tiên đường chuẩn **Authorization header**. Việc nhận bearer token qua **URI query parameter** hoặc **form body** thường không được bật trong cấu hình mặc định vì tăng nguy cơ lộ credential.
+**`DefaultBearerTokenResolver`** prefers the standard **`Authorization` header**. Accepting bearer tokens via **URI query parameters** or **form bodies** is typically disabled by default because it increases credential leakage risks.
 
 ~~~http
-# Được khuyến nghị
+# Recommended
 Authorization: Bearer <ACCESS_TOKEN>
 
-# Không nên dùng để truyền access token trong API thông thường
+# Discouraged for passing access tokens in normal APIs
 GET /api/orders?access_token=<ACCESS_TOKEN>
 ~~~
 
-Token trong URL có thể bị lộ qua browser history, reverse proxy, CDN, web server logs, analytics hoặc liên kết sao chép. Không nên tự viết resolver để đọc token từ bất cứ nơi nào client gợi ý.
+Tokens in URLs can leak through browser history, reverse proxies, CDNs, web server logs, analytics, or copied links. Never write a custom resolver that accepts tokens from anywhere the client suggests.
 
-Có thể biểu đạt chính sách bằng cấu hình:
+You can express this policy explicitly in configuration:
 
 ~~~java
 @Bean
@@ -270,7 +270,7 @@ BearerTokenResolver bearerTokenResolver() {
 }
 ~~~
 
-Để dùng resolver tùy chỉnh, gắn nó vào cấu hình:
+To use a custom resolver, attach it to the configuration:
 
 ~~~java
 .oauth2ResourceServer(oauth2 -> oauth2
@@ -279,21 +279,21 @@ BearerTokenResolver bearerTokenResolver() {
 )
 ~~~
 
-Các false thường là mặc định, ví dụ nhằm làm rõ chủ ý. Một resolver tự viết phải tránh request có **nhiều token mâu thuẫn**, header giả mạo và việc vô tình đọc token từ cookie.
+The `false` settings are typically the defaults; the example makes the intent explicit. A custom resolver must avoid requests with **conflicting multiple tokens**, spoofed headers, or accidentally reading tokens from cookies.
 
-### 6.1. Vì sao cookie thay đổi mô hình bảo mật?
+### 6.1. Why Do Cookies Change the Security Model?
 
-BearerTokenAuthenticationFilter mặc định **không coi cookie là Authorization: Bearer**. Nếu ứng dụng tự cấu hình lấy token từ cookie, browser có thể gửi cookie tự động theo chính sách cookie. Khi đó **CSRF** trở thành vấn đề phải đánh giá, ngoài XSS, SameSite, origin checks và session fixation.
+`BearerTokenAuthenticationFilter` by default **does not treat cookies as `Authorization: Bearer`**. If an application configures itself to read tokens from cookies, the browser can send cookies automatically according to cookie rules. Then **CSRF** becomes a concern to evaluate, alongside XSS, `SameSite`, origin checks, and session fixation.
 
-Không được suy luận “token là bearer nên luôn tắt CSRF”. Một API thuần Authorization header do client chủ động gửi khác với ứng dụng nhận credential tự động từ browser.
+Never conclude "the token is bearer, so CSRF can always be turned off." An API accepting an explicit `Authorization` header sent deliberately by a client differs from an application receiving credentials automatically attached by a browser.
 
-### 6.2. Gateway và reverse proxy
+### 6.2. Gateways and Reverse Proxies
 
-Xác minh gateway thực sự chuyển Authorization header đến đúng service. Không log header tại WAF, APM, CDN, proxy hoặc ứng dụng. Nếu gateway xác thực token rồi truyền principal qua header nội bộ, backend chỉ được tin thông tin ấy khi có **kênh tin cậy và cơ chế xác thực giữa service**. Client Internet không được tự đặt X-User-Id rồi được coi là authenticated.
+Verify that the gateway actually forwards the `Authorization` header to the right service. Never log the header in WAFs, APMs, CDNs, proxies, or the application. If a gateway validates the token and forwards the principal via internal headers, the backend may trust that information only over a **trusted channel with service-to-service authentication**. External clients on the internet must never be able to set `X-User-Id` and be treated as authenticated.
 
-## 7. Cấu hình Spring Security JWT Resource Server
+## 7. Configuring a Spring Security JWT Resource Server
 
-Ví dụ sau dùng cấu hình **Spring Boot 3 / Spring Security 6 style** cho **Servlet**. Ứng dụng thực tế cần dependency tương thích, ví dụ starter OAuth2 Resource Server và module xử lý JWT.
+The following example uses **Spring Boot 3 / Spring Security 6 style** for **Servlet**. A real application needs compatible dependencies, such as the OAuth2 Resource Server starter and JWT processing module.
 
 ~~~java
 package example.security;
@@ -318,8 +318,8 @@ public class ApiSecurityConfig {
 
         http
             .securityMatcher("/api/**")
-            // Chỉ hợp lý cho API thuần Bearer header, không dùng
-            // cookie/session tự gửi credential để xác thực.
+            // Appropriate ONLY for pure Bearer-header APIs that do NOT use
+            // auto-sent cookies/sessions for authentication.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
@@ -340,16 +340,16 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-**Lưu ý về phạm vi bảo vệ:**
+**Notes on protection scope:**
 
-1. **securityMatcher("/api/**")** chỉ áp dụng chain cho API. Hãy bảo đảm các endpoint khác có chain hoặc chính sách riêng, tránh để tài nguyên nhạy cảm không được bảo vệ.
-2. **csrf.disable()** chỉ minh họa cho API stateless thuần bearer trong Authorization header. Nếu ứng dụng sử dụng session cookie hoặc xác thực do browser tự gửi, cần thiết kế CSRF protection thích hợp.
-3. **SessionCreationPolicy.STATELESS** ngăn Spring Security dùng HTTP session làm chỗ lưu Authentication cho các request. Nó **không** làm bearer token không thể bị replay.
-4. Filter xử lý token, còn **authorizeHttpRequests** kiểm tra quyền. Nếu chỉ cấu hình JWT nhưng quên authorization rules, API có thể không có chính sách quyền mong muốn.
+1. **`securityMatcher("/api/**")`** applies this chain only to `/api/**`. Ensure other endpoints have their own chain or policy so sensitive resources are never left unprotected.
+2. **`csrf.disable()`** is illustrative only for stateless pure-bearer APIs using the `Authorization` header. If the application uses session cookies or browser-managed auto-sent credentials, design appropriate CSRF protection.
+3. **`SessionCreationPolicy.STATELESS`** prevents Spring Security from using HTTP sessions to store `Authentication` across requests. It does **not** make bearer tokens unreplayable.
+4. The filter handles token processing, while **`authorizeHttpRequests`** enforces permissions. Configuring JWT without authorization rules may leave the API without the intended access policy.
 
-### 7.1. Chỉ định issuer tin cậy
+### 7.1. Specifying a Trusted Issuer
 
-Một cách cấu hình phổ biến:
+A common configuration approach:
 
 ~~~yaml
 spring:
@@ -360,11 +360,11 @@ spring:
           issuer-uri: https://identity.example.test/realms/demo
 ~~~
 
-Framework có thể dùng metadata/JWKS của issuer này để tạo decoder phù hợp và xác minh issuer. Đây là URL minh họa, không phải endpoint có thật. Cần thiết lập danh sách issuer đáng tin cậy theo môi trường triển khai; không suy issuer từ query/header do caller cung cấp.
+The framework can use this issuer's metadata/JWKS to construct an appropriate decoder and verify the issuer. This is an illustrative URL, not a live endpoint. Define the list of trusted issuers per deployment environment; never infer the issuer from caller-supplied query parameters or headers.
 
-### 7.2. Kiểm tra audience tường minh
+### 7.2. Explicit Audience Validation
 
-Nếu cần kiểm soát issuer, audience và key source rõ ràng, có thể tự khai báo **JwtDecoder**. Đoạn dưới dùng JWKS URI đáng tin cậy đã cấu hình từ trước:
+If explicit control over issuer, audience, and key source is required, declare a **`JwtDecoder`** bean directly. The snippet below uses a preconfigured trusted JWKS URI:
 
 ~~~java
 package example.security;
@@ -417,11 +417,11 @@ public class JwtDecoderConfig {
 }
 ~~~
 
-Ví dụ minh họa **audience validator độc lập**; cần bổ sung token type, client binding, tenant hoặc claims khác theo policy. Cần kiểm tra chính sách thuật toán, key rotation và cấu hình môi trường thực tế. Không copy giá trị URL ví dụ sang production.
+This example illustrates a **standalone audience validator**; add token type, client binding, tenant, or other claim checks per policy. Verify algorithm policies, key rotation, and real environment configurations. Never copy example URLs into production.
 
-### 7.3. Ánh xạ scope thành authorities
+### 7.3. Mapping Scopes to Authorities
 
-Theo cấu hình JWT thông dụng, Spring Security có thể đọc **scope** (chuỗi các scope cách nhau bằng dấu cách) hoặc **scp** rồi tạo authorities với tiền tố **SCOPE_**:
+Under typical JWT configurations, Spring Security can read **`scope`** (a space-separated string of scopes) or **`scp`** and generate authorities prefixed with **`SCOPE_`**:
 
 ~~~text
 scope = "orders:read orders:write"
@@ -431,13 +431,13 @@ SCOPE_orders:read
 SCOPE_orders:write
 ~~~
 
-Ví dụ route dùng **hasAuthority("SCOPE_orders:read")**. **hasRole("orders:read")** không tương đương vì quy tắc ROLE_ prefix khác. Nếu AS lưu quyền ở claims tùy chỉnh, hãy dùng **JwtAuthenticationConverter/JwtGrantedAuthoritiesConverter** hoặc converter được thiết kế riêng, có kiểm soát nguồn claim và dạng authority.
+The route example uses **`hasAuthority("SCOPE_orders:read")`**. **`hasRole("orders:read")`** is not equivalent because `ROLE_` prefix rules differ. If the AS stores permissions in custom claims, use **`JwtAuthenticationConverter`/`JwtGrantedAuthoritiesConverter`** or a dedicated custom converter that tightly controls the claim source and authority format.
 
-**Business authorization** vẫn phải kiểm tra tài nguyên cụ thể: scope cho phép đọc danh sách đơn hàng không tự chứng minh user là chủ sở hữu mọi order.
+**Business authorization** must still check specific resources: a scope allowing listing orders does not prove the user owns every order.
 
-## 8. Cấu hình opaque token qua introspection
+## 8. Configuring Opaque Tokens via Introspection
 
-Nếu AS phát hành opaque token, resource server dùng:
+If the AS issues opaque tokens, the resource server uses:
 
 ~~~java
 @Bean
@@ -458,7 +458,7 @@ SecurityFilterChain apiSecurityFilterChain(HttpSecurity http)
 }
 ~~~
 
-Cấu hình introspection minh họa:
+Illustrative introspection configuration:
 
 ~~~yaml
 spring:
@@ -471,13 +471,13 @@ spring:
           client-secret: <SECRET_FROM_SECURE_CONFIGURATION>
 ~~~
 
-**Không commit client secret thật vào source code.** Hãy nạp bằng secret manager hoặc cấu hình triển khai an toàn; bảo vệ TLS và quyền introspection client. Nếu AS unavailable, không coi token là active chỉ vì cần duy trì API hoạt động.
+**Never commit real client secrets to source code.** Load them from a secret manager or secure deployment configuration, and protect TLS and introspection client permissions. If the AS is unavailable, never treat a token as active merely to keep the API running.
 
-Nếu introspection response không có aud/issuer, cần xác định cơ chế resource binding đáng tin cậy từ AS và ngữ cảnh endpoint. Không chấp nhận token do sai AS báo active=true.
+If the introspection response lacks `aud`/`issuer`, establish a reliable resource-binding mechanism from the AS and endpoint context. Never accept a token marked `active=true` by the wrong AS.
 
-## 9. Đọc Authentication ở controller và method security
+## 9. Reading Authentication in Controllers and Method Security
 
-Với JWT resource server, Authentication thường là **JwtAuthenticationToken**. Có thể nhận qua tham số controller:
+In a JWT resource server, `Authentication` is typically a **`JwtAuthenticationToken`**. You can inject it as a controller parameter:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -499,36 +499,36 @@ class ProfileController {
 }
 ~~~
 
-**Đây là ví dụ dành cho cấu hình JWT.** Với opaque token, Authentication thường là **BearerTokenAuthentication** với **OAuth2AuthenticatedPrincipal**; không cast sang JwtAuthenticationToken. Ở ứng dụng thực tế nên chuyển claims đã xác thực thành domain principal rõ ràng.
+**This example is specific to JWT configuration.** With opaque tokens, `Authentication` is typically **`BearerTokenAuthentication`** with an **`OAuth2AuthenticatedPrincipal`**; do not cast it to `JwtAuthenticationToken`. In real applications, convert verified claims into an explicit domain principal.
 
-Có thể dùng method authorization:
+You can also use method authorization:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
 public OrderDto findOrder(String orderId, Authentication principal) {
-    // Kiểm tra thêm quyền thực tế trên orderId trong service.
+    // Also verify actual permission on orderId inside the service.
     return orderService.findOrderAllowedFor(orderId, principal);
 }
 ~~~
 
-Muốn dùng **@PreAuthorize** cần bật method security, ví dụ **@EnableMethodSecurity** trong cấu hình Spring Security hiện đại. Chỉ scope là không đủ để thay business authorization đối với orderId.
+Using **`@PreAuthorize`** requires enabling method security, such as **`@EnableMethodSecurity`** in modern Spring Security configuration. Scope alone is not enough to replace business authorization for `orderId`.
 
-Ở hệ thống đa issuer, **sub** phải được hiểu trong phạm vi issuer: **(iss, sub)** là một định danh an toàn hơn khi ánh xạ danh tính ngoài hệ thống, thay vì chỉ dùng sub hoặc email.
+In multi-issuer systems, **`sub`** must be interpreted within the scope of its issuer: **`(iss, sub)`** is a safer identifier when mapping external identities than relying on `sub` or email alone.
 
-## 10. HTTP 401, 403 và WWW-Authenticate
+## 10. HTTP 401, 403, and WWW-Authenticate
 
-Theo RFC 6750, Bearer Authentication có các mã lỗi phù hợp với bối cảnh.
+Per RFC 6750, Bearer Authentication defines error codes matched to the failure context.
 
-| Trường hợp | Kết quả thường gặp | Lý do |
+| Situation | Typical outcome | Reason |
 |---|---|---|
-| Endpoint protected nhưng không có token | **401 Unauthorized** | Chưa có xác thực |
-| JWT hết hạn/sai chữ ký hoặc opaque inactive | **401**, thường **invalid_token** | Credential không hợp lệ |
-| Bearer request malformed/mâu thuẫn | Có thể **400 invalid_request** | Request xác thực sai cấu trúc |
-| Đã xác thực nhưng scope thiếu | **403**, có thể **insufficient_scope** | Thiếu quyền |
-| Resource thuộc user/tenant khác | **403** hoặc response theo chính sách che giấu tài nguyên | Business authorization từ chối |
-| Endpoint public và không có token | Có thể **200** | Không yêu cầu xác thực |
+| Protected endpoint, no token | **401 Unauthorized** | Not authenticated |
+| Expired/bad-signature JWT or inactive opaque token | **401**, typically **`invalid_token`** | Invalid credential |
+| Malformed/conflicting Bearer request | May be **400 `invalid_request`** | Malformed authentication request |
+| Authenticated, insufficient scope | **403**, optionally **`insufficient_scope`** | Insufficient permission |
+| Resource belongs to another user/tenant | **403** or resource-hiding response per policy | Business authorization denial |
+| Public endpoint, no token | May be **200** | Authentication not required |
 
-Ví dụ:
+Examples:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -548,123 +548,123 @@ WWW-Authenticate: Bearer error="insufficient_scope"
 Cache-Control: no-store
 ~~~
 
-Spring Security có **BearerTokenAuthenticationEntryPoint** và **BearerTokenAccessDeniedHandler** để hỗ trợ xử lý các đường lỗi tương ứng. Header cụ thể còn tùy error code, realm, cấu hình và phiên bản; không nên hardcode kiểm thử chỉ so chuỗi thông báo. Không trả raw access token, khóa, nội dung JWT nhạy cảm hoặc thông tin chi tiết về infrastructure cho caller.
+Spring Security provides **`BearerTokenAuthenticationEntryPoint`** and **`BearerTokenAccessDeniedHandler`** to handle the corresponding failure paths. Exact headers depend on error code, realm, configuration, and version; avoid brittle tests asserting exact message strings. Never return raw access tokens, keys, sensitive JWT contents, or infrastructure details to callers.
 
-**Phân biệt:** một token đã được xác thực nhưng thiếu scope không phải token giả. Ngược lại, một token không hợp lệ không nên được cấp principal chỉ để trả 403.
+**Distinction:** an authenticated token that lacks a scope is not a forged token. Conversely, an invalid token must never be assigned a principal just to return 403.
 
-## 11. Replay, refresh token và sender-constrained token
+## 11. Replay, Refresh Tokens, and Sender-Constrained Tokens
 
-BearerTokenAuthenticationFilter xử lý **bearer**. Nếu kẻ tấn công có bản sao access token hợp lệ, họ có thể gửi lại **Authorization: Bearer**. Filter nhìn thấy cùng credential; không thể tự suy ra người đang gửi là chủ sở hữu hợp pháp.
+`BearerTokenAuthenticationFilter` handles **bearer** tokens. If an attacker obtains a copy of a valid access token, they can replay **`Authorization: Bearer`**. The filter sees the exact same credential and cannot infer on its own whether the sender is the legitimate owner.
 
-Biện pháp giảm thiểu:
+Mitigations:
 
-1. Bắt buộc **HTTPS** ở mọi điểm sử dụng token; không truyền trong URL/log.
-2. Giới hạn **scope, audience và thời gian sống**.
-3. Dùng **denylist/introspection/thu hồi** khi cần vô hiệu hóa nhanh.
-4. Bảo vệ nơi lưu token ở browser, mobile và backend; hạn chế XSS và lộ qua analytics.
-5. Với refresh token của public client, áp dụng **rotation hoặc sender-constraining** theo OAuth 2.0 Security BCP (RFC 9700).
-6. Giám sát bất thường có ngữ cảnh; IP/user-agent chỉ là tín hiệu, không tự chứng minh đánh cắp.
-7. Khi cần, thiết kế **sender-constrained access token** qua DPoP hoặc mTLS.
+1. Enforce **HTTPS** everywhere tokens are used; never put them in URLs or logs.
+2. Restrict **scope, audience, and lifetime**.
+3. Use **denylists/introspection/revocation** when rapid invalidation is needed.
+4. Protect token storage in browsers, mobile apps, and backends; mitigate XSS and analytics leakage.
+5. For public client refresh tokens, apply **rotation or sender-constraining** per the OAuth 2.0 Security BCP (RFC 9700).
+6. Monitor contextual anomalies; IP/user-agent alone are signals, not proof of theft.
+7. When required, adopt **sender-constrained access tokens** via DPoP or mTLS.
 
-### 11.1. DPoP có phải Bearer không?
+### 11.1. Is DPoP a Bearer Token?
 
-**Không.** DPoP-bound token yêu cầu chứng minh quyền sở hữu khóa, thường có:
+**No.** DPoP-bound tokens require proof of key possession, typically using:
 
 ~~~http
 Authorization: DPoP <ACCESS_TOKEN>
 DPoP: <SIGNED_DPOP_PROOF>
 ~~~
 
-Resource server cần xác thực proof (chữ ký, htm/htu, iat, ath, nonce/jti khi áp dụng), so **cnf.jkt** của token với khóa ký proof và chống replay proof. **BearerTokenAuthenticationFilter mặc định nhận bearer header không tự thực hiện các bước này**. Không hạ cấp DPoP-bound access token thành bearer token chỉ vì chữ ký JWT hợp lệ.
+The resource server must validate the proof (signature, `htm`/`htu`, `iat`, `ath`, and `nonce`/`jti` where applicable), match **`cnf.jkt`** in the token against the proof signing key, and prevent proof replay. **The default `BearerTokenAuthenticationFilter` handling bearer headers does not perform these steps automatically.** Never downgrade a DPoP-bound access token to a plain bearer token just because its JWT signature is valid.
 
-Với **mTLS certificate-bound token**, RS phải kiểm tra chứng chỉ client tại kết nối TLS khớp binding **cnf.x5t#S256** trong token/metadata. Nếu gateway chấm dứt TLS, chứng cứ về chứng chỉ cần được truyền qua kênh nội bộ được bảo vệ; không tin header do người gọi bên ngoài tự đặt.
+With **mTLS certificate-bound tokens**, the RS must verify that the client certificate on the TLS connection matches the **`cnf.x5t#S256`** binding in the token/metadata. If a gateway terminates TLS, certificate evidence must be passed over a protected internal channel; never trust headers set by external callers.
 
-### 11.2. Tại sao refresh token không gửi tới resource server?
+### 11.2. Why Are Refresh Tokens Not Sent to Resource Servers?
 
-**Refresh token** dành cho token endpoint của AS để xin access token mới, có policy riêng về client binding, rotation, expiration và thu hồi. Nếu API nhận refresh token làm access token, ranh giới quyền bị phá vỡ, tạo cơ hội dùng credential dài hạn ở nhiều nơi không cần thiết. RS cần kiểm tra loại token/audience đúng để ngăn **token substitution**.
+**Refresh tokens** are meant for the AS token endpoint to obtain new access tokens, with dedicated policies for client binding, rotation, expiration, and revocation. If an API accepts refresh tokens as access tokens, privilege boundaries break down and long-lived credentials get exposed in unnecessary places. The RS must validate token type and audience properly to prevent **token substitution**.
 
-### 11.3. Logout và JWT tự chứa
+### 11.3. Logout and Self-Contained JWTs
 
-Logout hoặc xóa SecurityContext không tự thu hồi JWT access token đang ở client. Nếu RS chỉ xác minh chữ ký và exp, JWT vẫn có thể được chấp nhận tới lúc hết hạn. Cần thiết kế TTL ngắn, revoke token nơi có thể, hoặc tra trạng thái khi nghiệp vụ đòi immediate invalidation.
+Logging out or clearing `SecurityContext` does not automatically revoke a JWT access token held by a client. If the RS checks only signature and `exp`, the JWT can continue to be accepted until expiration. Design short TTLs, revoke tokens where supported, or query state when business requirements demand immediate invalidation.
 
-## 12. Nhiều issuer/tenant với AuthenticationManagerResolver
+## 12. Multiple Issuers/Tenants with AuthenticationManagerResolver
 
-Một resource server có thể phục vụ nhiều tổ chức hoặc nhiều AS:
+A resource server may serve multiple organizations or multiple AS instances:
 
 ~~~text
 Trusted issuers:
   https://login.corp.example.test    -> JWKS_CORP
   https://partner-id.example.test    -> JWKS_PARTNER
 
-Token iss=CORP    -> xác minh bằng keys/validator CORP
-Token iss=PARTNER -> xác minh bằng keys/validator PARTNER
-Issuer khác       -> từ chối
+Token iss=CORP    -> verify with CORP keys/validators
+Token iss=PARTNER -> verify with PARTNER keys/validators
+Other issuers     -> reject
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- **Tập issuer tin cậy phải được cấu hình/phê duyệt trước**; không tự thêm issuer dựa trên token chưa xác thực.
-- Nếu đọc iss chưa xác thực để chọn manager/decoder, chỉ cho phép chọn từ **allowlist đóng**, rồi xác minh chữ ký và so khớp iss đã xác thực.
-- Cache JWKS/khóa theo issuer; **kid không duy nhất toàn hệ thống**.
-- Mỗi API/tenant cần whitelist issuer/audience riêng theo chính sách.
-- Với opaque token, chọn introspection endpoint tin cậy từ cấu hình, không lấy URL tùy ý từ token.
-- Subject cần gắn với issuer và tenant. Authentication hợp lệ không mặc nhiên được phép xem dữ liệu của tenant khác.
+- **The trusted issuer set must be preconfigured/approved**; never add issuers based on an unverified token.
+- If reading an unverified `iss` to select a manager/decoder, select strictly from a **closed allowlist**, then verify the signature and match the verified `iss`.
+- Cache JWKS/keys per issuer; **`kid` is not globally unique**.
+- Each API/tenant needs its own issuer/audience allowlist per policy.
+- For opaque tokens, select the trusted introspection endpoint from configuration rather than an arbitrary URL from the token.
+- Subjects must be scoped to their issuer and tenant. Valid authentication does not automatically grant access to another tenant's data.
 
-Spring Security cung cấp **AuthenticationManagerResolver<HttpServletRequest>** để định tuyến authentication manager; các phiên bản Spring Security có tiện ích hỗ trợ nhiều JWT issuer. Khi triển khai phải xem tài liệu của đúng phiên bản đang dùng, tránh chuyển mọi token về một manager quá rộng.
+Spring Security provides **`AuthenticationManagerResolver<HttpServletRequest>`** to route authentication managers; newer Spring Security versions include utilities supporting multiple JWT issuers. Always consult the documentation for your exact version and avoid routing all tokens to an overly permissive manager.
 
-## 13. Bảng lỗi vận hành và cách chẩn đoán
+## 13. Operational Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Mọi request trả 401 | Proxy xóa header, chain sai, issuer/JWKS sai | Filter chain, Authorization forwarding, decoder config |
-| JWT ký đúng nhưng trả 401 | Sai iss/aud, hết hạn, nbf hoặc token type | Validators và claims từ token đã xác thực |
-| Chỉ một số instance trả 401 | Cấu hình issuer/JWKS cache, clock skew khác nhau | Đồng bộ cấu hình, đồng hồ, cache |
-| Đã login nhưng 403 | Thiếu authority, hasRole/hasAuthority mismatch | Scope mapping và authorization policy |
-| API trả 403 cho POST trên web | CSRF filter hoặc method authorization | Credential ở cookie hay header, CSRF rule |
-| Opaque token ngẫu nhiên mất hiệu lực | Introspection lỗi, token inactive, timeout hoặc cache | AS logs không chứa token, network, TTL |
-| Browser báo CORS error | Preflight OPTIONS hoặc Access-Control headers thiếu | CORS filter và gateway, không nới quyền nghiệp vụ |
-| Token từ staging dùng được ở production | Issuer/audience allowlist quá rộng | Environment isolation |
-| API nhận ID token thay access token | Không kiểm tra audience/token type | Token profile và issuer policy |
-| Người dùng xem đơn hàng người khác | Thiếu business authorization | Ràng buộc resource owner, tenant, permission |
+| Every request returns 401 | Proxy stripped header, wrong chain, wrong issuer/JWKS | Filter chain, `Authorization` forwarding, decoder config |
+| Correctly signed JWT returns 401 | Wrong `iss`/`aud`, expired, `nbf`, or wrong token type | Validators and claims from verified token |
+| Only some instances return 401 | Differing issuer/JWKS cache or clock skew | Sync configs, clocks, and caches |
+| Authenticated, yet returns 403 | Missing authority, `hasRole`/`hasAuthority` mismatch | Scope mapping and authorization policy |
+| Web POST to API returns 403 | CSRF filter or method authorization | Credential in cookie vs. header, CSRF rules |
+| Opaque token randomly becomes invalid | Introspection failure, inactive token, timeout, or cache | AS logs (without tokens), network, TTL |
+| Browser reports CORS error | Preflight `OPTIONS` or missing `Access-Control` headers | CORS filter and gateway; do not relax business permissions |
+| Staging token works in production | Overly broad issuer/audience allowlist | Environment isolation |
+| API accepts ID token as access token | Missing audience or token-type validation | Token profile and issuer policy |
+| User can view another user's order | Missing business authorization | Resource owner, tenant, and permission constraints |
 
-### 13.1. Không log raw bearer token
+### 13.1. Never Log Raw Bearer Tokens
 
-Nên ghi các event như **bearer_token_missing**, **token_invalid**, **issuer_mismatch**, **audience_mismatch**, **scope_denied**, **introspection_unavailable**. Dữ liệu phù hợp có thể là request ID, issuer đã xác minh, API, loại lỗi và fingerprint an toàn của token nếu cần điều tra. Tránh ghi **Authorization header**, raw token, client secret, private key hoặc toàn bộ JWT claims nhạy cảm vào log.
+Log events such as **`bearer_token_missing`**, **`token_invalid`**, **`issuer_mismatch`**, **`audience_mismatch`**, **`scope_denied`**, and **`introspection_unavailable`**. Useful fields include request ID, verified issuer, API, failure category, and a safe token fingerprint if needed for investigation. Avoid logging the **`Authorization` header**, raw tokens, client secrets, private keys, or full sensitive JWT claims.
 
-### 13.2. Stateless không thay session security của ứng dụng khác
+### 13.2. Stateless Does Not Replace Session Security Elsewhere in the App
 
-Một hệ thống có thể vừa có API stateless bearer vừa có trang web đăng nhập qua cookie. Hãy tách SecurityFilterChain và các chính sách tương ứng. Bật **STATELESS** cho API không có nghĩa cookie phiên ở giao diện web được bảo vệ khỏi CSRF/session fixation. Bảo vệ theo credential thực tế được dùng ở mỗi endpoint.
+A system can have both stateless bearer APIs and cookie-authenticated web pages. Separate their `SecurityFilterChain` beans and policies. Enabling **`STATELESS`** for the API does not protect web session cookies from CSRF or session fixation. Protect each endpoint according to the actual credentials it accepts.
 
-## 14. Kiểm thử BearerTokenAuthenticationFilter
+## 14. Testing BearerTokenAuthenticationFilter
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Ca | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| GET /api/orders/42, JWT hợp lệ, orders:read, đúng owner | Request được phép |
-| Không token, endpoint protected | 401 qua entry point |
-| Không token, endpoint public | Có thể được phép |
-| JWT sai chữ ký | 401 |
-| JWT sai issuer | 401 |
-| JWT thiếu audience orders-api | 401 khi validator được cấu hình |
-| JWT hết hạn hoặc nbf trong tương lai | 401 |
-| OIDC ID token gửi nhầm làm access token | Bị từ chối theo token profile/audience |
-| JWT hợp lệ chỉ có orders:read, gọi POST cần orders:write | 403 |
-| Có scope nhưng tài nguyên không thuộc principal | Business authorization từ chối |
-| Opaque token active=false | 401 |
-| Opaque active=true nhưng scope không đủ | 403 |
-| Introspection timeout hoặc AS không tin cậy | Không cấp quyền |
-| Token truyền trong query khi resolver không cho phép | Không được dùng làm credential |
-| Header chứa token sai định dạng | Bị xử lý lỗi theo RFC 6750 |
-| Token bị thu hồi | Bị từ chối theo denylist/introspection/TTL policy |
-| Hai issuer trùng kid nhưng khác khóa | Chọn khóa theo đúng issuer |
-| Request kế tiếp không gửi token | Không kế thừa Authentication request trước |
-| Preflight OPTIONS | CORS phù hợp; không cấp quyền nghiệp vụ ngoài ý muốn |
-| DPoP-bound JWT gửi như Bearer nhưng không có proof | Không được coi là sender-constrained authentication hợp lệ |
+| `GET /api/orders/42`, valid JWT, `orders:read`, right owner | Request allowed |
+| No token, protected endpoint | 401 via entry point |
+| No token, public endpoint | May be allowed |
+| JWT with invalid signature | 401 |
+| JWT with wrong issuer | 401 |
+| JWT missing `orders-api` audience | 401 when validator is configured |
+| Expired JWT or future `nbf` | 401 |
+| OIDC ID token sent mistakenly as access token | Rejected by token profile/audience |
+| Valid JWT with only `orders:read`, `POST` requiring `orders:write` | 403 |
+| Valid scope, but resource not owned by principal | Business authorization denies |
+| Opaque token with `active=false` | 401 |
+| Opaque `active=true` but insufficient scope | 403 |
+| Introspection timeout or untrusted AS | Access not granted |
+| Token passed in query string when resolver disallows it | Not accepted as credential |
+| Malformed token header | Error handled per RFC 6750 |
+| Revoked token | Rejected per denylist/introspection/TTL policy |
+| Two issuers sharing the same `kid` with different keys | Key selected per issuer |
+| Next request omits token | Does not inherit previous request's `Authentication` |
+| Preflight `OPTIONS` | Appropriate CORS; no unintended business access |
+| DPoP-bound JWT sent as Bearer without proof | Not treated as valid sender-constrained authentication |
 
-### 14.2. MockMvc kiểm tra authorization
+### 14.2. MockMvc for Testing Authorization
 
-Với **spring-security-test**, có thể giả lập JWT principal để kiểm tra scope:
+With **`spring-security-test`**, you can simulate a JWT principal to test scopes:
 
 ~~~java
 mockMvc.perform(get("/api/orders/42")
@@ -672,62 +672,61 @@ mockMvc.perform(get("/api/orders/42")
     .andExpect(status().isOk());
 ~~~
 
-Đoạn này cần import static phù hợp, controller và dữ liệu thử nghiệm. **Điểm rất quan trọng:** **jwt()** của Spring Security Test có thể đưa Authentication giả vào test context và **không chạy qua xác minh chữ ký/issuer/audience thật của JwtDecoder**. Vì vậy test này chỉ chứng minh phần authorization/mapping dự kiến.
+This snippet requires the appropriate static imports, controller, and test data. **Critical point:** Spring Security Test's **`jwt()`** injects a synthetic `Authentication` into the test context and **does not run real `JwtDecoder` signature/issuer/audience verification**. Therefore, this test proves only the expected authorization and mapping behavior.
 
-Cần thêm integration tests gửi **Authorization: Bearer <SIGNED_JWT>** qua filter chain thật, sử dụng JWKS test server và token có chữ ký sai, iss/aud sai, hết hạn, nbf, token type sai. Với opaque token, dùng introspection server thử nghiệm để kiểm tra active, scope, audience và lỗi network.
+Add integration tests that send **`Authorization: Bearer <SIGNED_JWT>`** through the real filter chain using a test JWKS server and tokens with bad signatures, wrong `iss`/`aud`, expiration, `nbf`, and wrong token types. For opaque tokens, use a test introspection server to verify `active`, scope, audience, and network error handling.
 
-Các kiểm thử concurrency hoặc nhiều instance nên xác minh rằng một request không bao giờ “thừa hưởng” Authentication của request trước đó khi không gửi token.
+Concurrency or multi-request tests should also verify that a request without a token never "inherits" the `Authentication` of an earlier request.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-**“BearerTokenAuthenticationFilter kiểm tra chữ ký JWT.”** Sai. Filter chuyển bearer token tới AuthenticationManager; JwtAuthenticationProvider/JwtDecoder chịu trách nhiệm xác minh JWT.
+**"BearerTokenAuthenticationFilter checks the JWT signature."** False. The filter passes the bearer token to `AuthenticationManager`; `JwtAuthenticationProvider`/`JwtDecoder` handles JWT verification.
 
-**“Token ký hợp lệ thì API phải chấp nhận.”** Sai. Phải kiểm tra đúng issuer, audience, token type, thời gian, scope và quyền trên tài nguyên.
+**"If a token has a valid signature, the API must accept it."** False. You must also check issuer, audience, token type, timestamps, scopes, and resource-level permissions.
 
-**“Không gửi token luôn bị filter trả 401.”** Không. Filter có thể cho request đi tiếp; endpoint public vẫn được truy cập, còn endpoint protected bị authorization/entry point từ chối.
+**"Sending no token always causes the filter to return 401."** No. The filter may let the request continue; public endpoints remain accessible, while protected endpoints are rejected by the authorization layer / entry point.
 
-**“JWT có scope orders:read là đọc được mọi order.”** Sai. Service phải kiểm tra chủ sở hữu hoặc policy theo đối tượng.
+**"A JWT with scope `orders:read` can read every order."** False. Services must verify ownership or object-level policies.
 
-**“Opaque token active=true là đủ.”** Không mặc nhiên. Cần đúng AS, resource, scope, tenant và hạn dùng theo metadata/chính sách.
+**"Opaque token `active=true` is enough."** Not by default. You still need the right AS, resource, scope, tenant, and lifetime per metadata and policy.
 
-**“Có bearer header thì CSRF không bao giờ quan trọng.”** Sai. Nếu credential được browser gửi tự động qua cookie, CSRF vẫn phải được xem xét.
+**"With bearer headers, CSRF never matters."** False. If credentials are sent automatically by browsers via cookies, CSRF still applies.
 
-**“STATELESS nghĩa là access token không thể bị replay.”** Sai. Stateless chỉ nói về cách lưu Authentication ở server; bearer token bị lộ vẫn có thể bị sử dụng lại.
+**"STATELESS means access tokens cannot be replayed."** False. Stateless describes how the server stores `Authentication`; a leaked bearer token can still be reused.
 
-**“Filter tự hỗ trợ mọi dạng DPoP/mTLS token.”** Sai. Token ràng buộc người gửi đòi kiểm tra key/proof/certificate riêng.
+**"The filter automatically supports all DPoP/mTLS token types."** False. Sender-constrained tokens require dedicated key/proof/certificate validation.
 
-**“MockMvc jwt() PASS chứng minh decoder production an toàn.”** Sai. Phải có integration test thực sự kiểm tra chữ ký, issuer, audience và lỗi.
+**"Passing a MockMvc `jwt()` test proves the production decoder is secure."** False. You need real integration tests checking signatures, issuers, audiences, and error cases.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. BearerTokenAuthenticationFilter có trách nhiệm gì, và JwtAuthenticationProvider xử lý phần nào?
-2. Vì sao không có Authorization header chưa chắc là lỗi ngay trong filter?
-3. JWT và opaque token khác nhau ở provider và cách lấy claims như thế nào?
-4. SecurityContextHolder được dùng ở các bước phía sau filter ra sao?
-5. Vì sao cần kiểm tra audience ngay cả khi JWT có chữ ký đúng?
-6. Khi scope = orders:read, Spring Security thường tạo authority nào?
-7. Phân biệt **401 invalid_token** và **403 insufficient_scope**.
-8. Vì sao OIDC ID token không mặc nhiên dùng như API access token?
-9. Caching introspection có thể ảnh hưởng việc thu hồi opaque token như thế nào?
-10. Vì sao không được tải JWKS tùy ý từ claim iss hoặc header jku chưa xác thực?
-11. Trong hệ thống đa tenant, tại sao subject cần gắn với issuer?
-12. Khi dùng token trong cookie, những biện pháp CSRF nào cần xem xét?
-13. Khi nào cần sender-constrained token, và vì sao Bearer-only chưa đủ?
-14. Vì sao mock JWT principal trong MockMvc chưa chứng minh JwtDecoder hoạt động đúng?
-15. Nếu API vẫn cho phép dùng token sau logout, nên kiểm tra những cơ chế nào?
+1. What is `BearerTokenAuthenticationFilter` responsible for, and which parts does `JwtAuthenticationProvider` handle?
+2. Why is a missing `Authorization` header not necessarily an error inside the filter itself?
+3. How do JWT and opaque tokens differ in their providers and how claims are obtained?
+4. How is `SecurityContextHolder` used by components downstream of the filter?
+5. Why must audience be checked even when a JWT has a valid signature?
+6. When `scope = orders:read`, which authority does Spring Security typically create?
+7. Distinguish between **401 `invalid_token`** and **403 `insufficient_scope`**.
+8. Why can't an OIDC ID token automatically be used as an API access token?
+9. How can caching introspection affect opaque token revocation?
+10. Why must JWKS never be loaded from an unverified `iss` claim or `jku` header?
+11. In a multi-tenant system, why must `sub` be qualified by its issuer?
+12. When storing tokens in cookies, which CSRF defenses must be considered?
+13. When are sender-constrained tokens needed, and why is Bearer-only insufficient?
+14. Why does mocking a JWT principal in MockMvc not prove `JwtDecoder` works properly?
+15. If an API still accepts a token after logout, which mechanisms should you inspect?
 
-**Ghi nhớ:** **BearerTokenAuthenticationFilter** là đầu vào của việc xác thực bearer credential trong **Spring Security Servlet Resource Server**. Nó trích token, giao cho authentication provider, đặt Authentication vào SecurityContext rồi chuyển quyền quyết định cho authorization layer. Hệ thống chỉ an toàn khi đồng thời bảo vệ **nguồn khóa/AS, issuer, audience, token type, thời hạn, scope, quyền nghiệp vụ, cơ chế thu hồi và chống token bị đánh cắp/phát lại**.
+**Key takeaway:** **`BearerTokenAuthenticationFilter`** is the entry point for bearer credential authentication in **Spring Security Servlet Resource Server**. It extracts the token, delegates to an authentication provider, places `Authentication` into `SecurityContext`, and hands control to the authorization layer. A system is secure only when it simultaneously protects **key/AS sources, issuer, audience, token type, expiration, scopes, business permissions, revocation mechanisms, and token theft/replay defenses**.
 
-## Tài liệu tham khảo
+## References
 
-- **Spring Security Reference — OAuth 2.0 Resource Server / Bearer Tokens:** luồng xác thực bearer, JWT và opaque token.
-- **Spring Security API — BearerTokenAuthenticationFilter, DefaultBearerTokenResolver, JwtAuthenticationProvider, OpaqueTokenAuthenticationProvider:** API và trách nhiệm thành phần.
-- **Spring Security Reference — Authorize HTTP Requests, Session Management, Method Security:** authorization, SecurityFilterChain và quản lý SecurityContext.
-- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** Authorization header, WWW-Authenticate và lỗi token.
-- **RFC 7519 — JSON Web Token (JWT):** claims JWT và mô hình xác minh JWT.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** active, metadata và xác minh opaque token.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** JWT access token, issuer, audience và token profile.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ access/refresh token và biện pháp chống replay.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** key binding và DPoP proof.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** token ràng buộc mTLS.
-
+- **Spring Security Reference — OAuth 2.0 Resource Server / Bearer Tokens:** bearer authentication flow, JWTs, and opaque tokens.
+- **Spring Security API — BearerTokenAuthenticationFilter, DefaultBearerTokenResolver, JwtAuthenticationProvider, OpaqueTokenAuthenticationProvider:** component APIs and responsibilities.
+- **Spring Security Reference — Authorize HTTP Requests, Session Management, Method Security:** authorization, `SecurityFilterChain`, and `SecurityContext` management.
+- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `Authorization` header, `WWW-Authenticate`, and token error responses.
+- **RFC 7519 — JSON Web Token (JWT):** JWT claims and JWT verification model.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, metadata, and opaque token verification.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** JWT access tokens, issuer, audience, and token profile.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting access/refresh tokens and replay mitigations.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** key binding and DPoP proofs.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS-bound tokens.

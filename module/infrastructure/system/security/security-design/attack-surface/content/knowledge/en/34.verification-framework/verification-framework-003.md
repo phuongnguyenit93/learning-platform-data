@@ -1,354 +1,354 @@
-# Domain và subdomain review
+# Domain and subdomain review
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích vai trò của domain và subdomain trong bề mặt tấn công của tổ chức.
-- Xác định phạm vi domain thuộc sở hữu, được quản lý hoặc được ủy quyền sử dụng.
-- Kết hợp nguồn DNS, registrar, certificate transparency, cloud inventory, service catalog và dữ liệu vận hành để khám phá hostname.
-- Phân tích record A, AAAA, CNAME, NS, MX, TXT, CAA và DNSSEC trong ngữ cảnh exposure.
-- Phân biệt subdomain đang hoạt động, không còn sử dụng, chưa xác minh, bên thứ ba quản lý và nằm ngoài phạm vi.
-- Phát hiện rủi ro dangling DNS, subdomain takeover, shadow domain và cấu hình công khai ngoài dự kiến.
-- Lập inventory domain/subdomain có owner, mục đích, bằng chứng, trạng thái và lịch sử thay đổi.
-- Đề xuất xử lý an toàn và theo dõi thay đổi theo vòng đời domain.
+- Explain the role of domains and subdomains in an organization's attack surface.
+- Define the scope of domains owned, managed, or authorized for use.
+- Combine DNS, registrar, Certificate Transparency, cloud inventory, service catalog, and operational data to discover hostnames.
+- Analyze A, AAAA, CNAME, NS, MX, TXT, CAA, and DNSSEC records in an exposure context.
+- Distinguish active, unused, unverified, third-party-managed, and out-of-scope subdomains.
+- Detect risks of dangling DNS, subdomain takeover, shadow domains, and unintended public configurations.
+- Build a domain/subdomain inventory with owner, purpose, evidence, status, and change history.
+- Propose safe remediation and track changes across the domain lifecycle.
 
-## 1. Domain và subdomain trong attack surface
+## 1. Domains and subdomains in the attack surface
 
-Domain là tên định danh trong hệ thống DNS, được sử dụng để định tuyến người dùng và hệ thống tới website, API, email, dịch vụ cloud hoặc các tài nguyên khác. Subdomain là tên nằm dưới một domain khác, ví dụ api.example.test hoặc admin.example.test. Một tổ chức có thể quản lý nhiều domain, nhiều zone và hàng trăm hoặc hàng nghìn subdomain phục vụ sản phẩm, môi trường, đối tác và vận hành.
+A domain is an identifier in the DNS system used to route users and systems to websites, APIs, email, cloud services, or other resources. A subdomain is a name beneath another domain, such as api.example.test or admin.example.test. An organization may manage many domains, zones, and hundreds or thousands of subdomains serving products, environments, partners, and operations.
 
-Domain và subdomain thường là điểm khám phá đầu tiên khi đánh giá bề mặt tấn công bên ngoài. Một hostname có thể công bố ứng dụng web, API, giao diện quản trị, VPN, hệ thống hỗ trợ, môi trường staging, dịch vụ thử nghiệm hoặc tài nguyên do vendor lưu trữ. Một tên miền không còn được sử dụng vẫn có thể trỏ tới dịch vụ bên ngoài đã bị gỡ, tạo nguy cơ dangling DNS và subdomain takeover.
+Domains and subdomains are often the first discovery point when assessing an external attack surface. A hostname may expose web applications, APIs, administrative interfaces, VPNs, support systems, staging environments, testing services, or vendor-hosted resources. A domain name no longer in use may still point to an external service that was deleted, creating dangling DNS and subdomain takeover risks.
 
-**Domain và subdomain review** là quá trình kiểm kê, xác minh quyền sở hữu, mục đích, trạng thái, DNS configuration, exposure, owner và dependency của domain cùng các hostname liên quan. Review giúp trả lời:
+**Domain and subdomain review** is the process of inventorying and verifying ownership, purpose, status, DNS configuration, exposure, owner, and dependencies of domains and associated hostnames. Review helps answer:
 
-- Domain thuộc sở hữu hoặc được tổ chức quản lý bởi ai?
-- Subdomain nào tồn tại và dịch vụ nào đang được công bố?
-- Hostname nào có thể truy cập từ Internet, partner hoặc mạng nội bộ?
-- Record DNS có trỏ tới tài nguyên còn được kiểm soát không?
-- Có subdomain thử nghiệm, legacy, shadow IT hoặc không rõ owner không?
-- Có domain hoặc record nào bị thay đổi ngoài quy trình không?
-- Có thể gỡ, giới hạn hoặc chuyển giao hostname như thế nào mà không làm gián đoạn dịch vụ hợp lệ?
+- Who owns or manages the domain within the organization?
+- Which subdomains exist and which services are exposed?
+- Which hostnames are reachable from the Internet, partners, or internal networks?
+- Do DNS records still point to controlled resources?
+- Are there testing, legacy, shadow IT, or ownerless subdomains?
+- Have any domains or records been modified outside the change process?
+- How can hostnames be removed, restricted, or transitioned without disrupting legitimate services?
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, domain inventory cần nối với asset inventory, điểm vào, luồng dữ liệu, ranh giới tin cậy và attack path. Tên miền chỉ là một phần của tài sản; cần biết endpoint đích, owner, service và dữ liệu liên quan để đánh giá rủi ro thực tế.
+Within the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, the domain inventory must connect to the asset inventory, entry points, data flows, trust boundaries, and attack paths. A domain name is only part of an asset; knowing the target endpoint, owner, service, and associated data is required to assess real risk.
 
-## 2. Phạm vi và quyền quản lý domain
+## 2. Scope and domain management authority
 
-Trước khi khám phá hoặc kiểm tra, xác định ranh giới quyền sở hữu và quyền sử dụng. Việc một hostname trỏ tới hạ tầng của tổ chức không tự chứng minh tổ chức có quyền kiểm thử toàn bộ tài nguyên đó. Ngược lại, một subdomain do vendor vận hành vẫn có thể là dependency quan trọng cần được ghi vào inventory.
+Before discovering or testing, establish boundaries of ownership and usage authority. A hostname pointing to organizational infrastructure does not automatically prove the organization has authority to test that entire resource. Conversely, a vendor-operated subdomain may still be a critical dependency that must be recorded in the inventory.
 
-### 2.1 Phân loại domain
+### 2.1 Domain classification
 
-- **Owned domain:** domain đã được tổ chức đăng ký và kiểm soát tại registrar.
-- **Managed zone:** zone DNS mà tổ chức có quyền quản trị record và delegation.
-- **Delegated subdomain:** subdomain được ủy quyền cho một team hoặc hệ thống khác quản lý.
-- **Vendor-managed hostname:** hostname hoặc target được nhà cung cấp quản lý theo hợp đồng.
-- **Partner domain:** domain thuộc đối tác nhưng có liên kết hoặc tích hợp với tổ chức.
-- **Observed domain:** tên được phát hiện qua certificate, DNS, redirect, tài liệu hoặc traffic nhưng chưa xác nhận quyền sở hữu.
-- **Out-of-scope domain:** domain không nằm trong quyền quản lý hoặc ủy quyền kiểm thử hiện tại.
+- **Owned domain:** domain registered and controlled by the organization at a registrar.
+- **Managed zone:** DNS zone in which the organization has administrative authority over records and delegation.
+- **Delegated subdomain:** subdomain delegated to another team or system for management.
+- **Vendor-managed hostname:** hostname or target managed by a vendor under contract.
+- **Partner domain:** domain belonging to a partner but linked or integrated with the organization.
+- **Observed domain:** name discovered via certificates, DNS, redirects, documentation, or traffic whose ownership is not yet confirmed.
+- **Out-of-scope domain:** domain outside current management authority or testing authorization.
 
-### 2.2 Bằng chứng quyền sở hữu và quản lý
+### 2.2 Evidence of ownership and management
 
-Đối chiếu:
+Cross-check:
 
-- Registrar account, registrant organization và hồ sơ gia hạn.
-- DNS provider account và zone ownership.
-- Nameserver authoritative và delegation tại parent zone.
-- Hợp đồng vendor, partner agreement hoặc tài liệu ủy quyền.
-- Service catalog, owner record và change management.
-- Cloud account, project hoặc tenant sở hữu tài nguyên đích.
+- Registrar account, registrant organization, and renewal records.
+- DNS provider account and zone ownership.
+- Authoritative nameservers and delegation at the parent zone.
+- Vendor contracts, partner agreements, or authorization documents.
+- Service catalog, owner records, and change management.
+- Cloud account, project, or tenant owning the target resource.
 
-WHOIS/RDAP, DNS record và certificate là nguồn tham khảo hữu ích nhưng không phải lúc nào cũng chứng minh được chủ thể kiểm soát hiện tại. Dữ liệu đăng ký có thể được ẩn qua privacy service; DNS có thể trỏ tới hạ tầng dùng chung; certificate có thể được cấp cho một tenant trên nền tảng vendor. Ghi rõ mức tin cậy và nguồn bằng chứng.
+WHOIS/RDAP, DNS records, and certificates are useful reference sources but do not always prove the current controlling entity. Registration data may be masked via privacy services; DNS may point to shared infrastructure; certificates may be issued to a tenant on a vendor platform. Record confidence levels and evidence sources clearly.
 
-### 2.3 Quy tắc phạm vi
+### 2.3 Scope rules
 
-1. Chỉ thực hiện truy vấn hoặc kiểm tra chủ động với domain đã được phê duyệt.
-2. Domain quan sát được nhưng chưa xác nhận ownership phải được ghi nhận để owner xác minh.
-3. Không scan IP hoặc dịch vụ của vendor chỉ vì domain thuộc tổ chức trỏ tới đó.
-4. Không đăng ký, claim hoặc chiếm tài nguyên cloud của bên thứ ba để chứng minh takeover nếu không có ủy quyền riêng.
-5. Nếu cần kiểm tra sâu, xác định rõ host, IP, phương pháp, cửa sổ và giới hạn request.
+1. Perform active queries or checks only on approved domains.
+2. Observed domains without confirmed ownership must be logged for owner verification.
+3. Do not scan vendor IPs or services merely because an organizational domain points to them.
+4. Do not register, claim, or seize third-party cloud resources to prove takeover without explicit authorization.
+5. If deep checks are needed, specify exact hosts, IPs, methods, windows, and request limits.
 
-## 3. Nguồn khám phá domain và subdomain
+## 3. Domain and subdomain discovery sources
 
-Không có nguồn đơn lẻ nào đảm bảo đầy đủ. Kết hợp dữ liệu authoritative, nguồn nội bộ và nguồn quan sát bên ngoài.
+No single source guarantees completeness. Combine authoritative data, internal sources, and external observational sources.
 
-### 3.1 Registrar và DNS provider
+### 3.1 Registrar and DNS provider
 
-Danh sách domain trong registrar và zone trong DNS provider là nền tảng để xác định domain đang được quản lý. Thu thập domain, zone, nameserver, owner, renewal date, DNSSEC state, account, quyền API và audit log. Kiểm tra cả domain phụ, domain marketing, domain cũ và zone được giao cho team khác.
+Domain lists in registrars and zones in DNS providers form the foundation for identifying managed domains. Collect domains, zones, nameservers, owners, renewal dates, DNSSEC states, accounts, API permissions, and audit logs. Check secondary domains, marketing domains, legacy domains, and zones delegated to other teams.
 
-### 3.2 DNS records và zone export
+### 3.2 DNS records and zone exports
 
-Zone export hoặc DNS API có thể liệt kê record hiện tại: A, AAAA, CNAME, NS, MX, TXT, CAA, SRV, PTR và các record liên quan DNSSEC. Ghi timestamp, provider và zone. Record hiện diện trong zone không chứng minh target đang hoạt động hoặc có owner hợp lệ.
+Zone exports or DNS APIs can list current records: A, AAAA, CNAME, NS, MX, TXT, CAA, SRV, PTR, and DNSSEC-related records. Record timestamps, providers, and zones. A record present in a zone does not prove the target is active or has a valid owner.
 
 ### 3.3 Certificate Transparency
 
-Certificate Transparency (CT) log có thể tiết lộ hostname xuất hiện trong certificate đã phát hành. Đây là nguồn khám phá hữu ích để phát hiện subdomain mới, host thử nghiệm hoặc tên chưa có trong service catalog.
+Certificate Transparency (CT) logs can reveal hostnames appearing in issued certificates. This is a useful discovery source for spotting new subdomains, test hosts, or names absent from the service catalog.
 
-CT log có giới hạn:
+CT logs have limitations:
 
-- Chỉ ghi nhận hostname xuất hiện trong certificate được log.
-- Không chứng minh hostname hiện còn hoạt động hoặc thuộc môi trường production.
-- Wildcard certificate có thể che khuất tên cụ thể.
-- Một hostname có thể được cấp certificate cho tenant hoặc dịch vụ do vendor quản lý.
+- They only record hostnames appearing in logged certificates.
+- They do not prove the hostname is currently active or belongs to production.
+- Wildcard certificates can obscure specific names.
+- A hostname may have a certificate issued for a tenant or vendor-managed service.
 
-Dùng CT như nguồn ứng viên, sau đó xác minh với DNS, owner và service catalog.
+Use CT as a candidate source, then verify against DNS, owners, and the service catalog.
 
-### 3.4 Cloud và nền tảng triển khai
+### 3.4 Cloud and deployment platforms
 
-Load balancer, API gateway, CDN, object storage website, ingress, Kubernetes Service, serverless endpoint và managed application có thể tạo hostname tự động. Đối chiếu cloud resource inventory, deployment manifest, IaC và provider configuration với DNS zone.
+Load balancers, API gateways, CDNs, object storage websites, ingresses, Kubernetes Services, serverless endpoints, and managed applications can generate hostnames automatically. Cross-reference cloud resource inventories, deployment manifests, IaC, and provider configurations against DNS zones.
 
-### 3.5 Source code, CI/CD và tài liệu
+### 3.5 Source code, CI/CD, and documentation
 
-Repository, configuration, deployment manifest, release note, API specification và tài liệu tích hợp có thể chứa hostname, callback URL, redirect URI hoặc endpoint môi trường. Chỉ phân tích repository và tài liệu được cấp quyền; không ghi secret hoặc token vào domain inventory.
+Repositories, configurations, deployment manifests, release notes, API specifications, and integration docs may contain hostnames, callback URLs, redirect URIs, or environment endpoints. Only inspect authorized repositories and documentation; never record secrets or tokens in the domain inventory.
 
-### 3.6 Telemetry và dữ liệu vận hành
+### 3.6 Telemetry and operational data
 
-Access log, DNS resolver log, WAF, proxy, service mesh và tracing có thể xác định hostname đang được sử dụng. Log phản ánh cửa sổ quan sát; hostname không xuất hiện trong log không nhất thiết đã ngừng hoạt động vì có thể được gọi theo lịch hoặc trong tình huống hiếm.
+Access logs, DNS resolver logs, WAFs, proxies, service meshes, and tracing can identify hostnames actually in use. Logs reflect an observation window; a hostname absent from logs is not necessarily retired because it may be invoked on a schedule or in rare scenarios.
 
-### 3.7 Passive DNS và nguồn quan sát bên ngoài
+### 3.7 Passive DNS and external observational sources
 
-Passive DNS có thể cung cấp lịch sử record được quan sát từ nhiều resolver. Dữ liệu giúp nhận diện IP hoặc target thay đổi, nhưng có thể trễ, thiếu và không authoritative. Dùng làm tín hiệu bổ sung, không dùng làm bằng chứng duy nhất về trạng thái hiện tại.
+Passive DNS can provide historical records observed from multiple resolvers. Data helps identify changing IPs or targets, though it may be delayed, incomplete, and non-authoritative. Use as a supplemental signal, not sole proof of current state.
 
-## 4. Quy trình khám phá và xác minh
+## 4. Discovery and verification workflow
 
-1. **Xác định scope:** lập danh sách domain, zone, registrar, provider và các ngoại lệ.
-2. **Thu thập nguồn nội bộ:** lấy zone, registrar, cloud inventory, service catalog và owner records.
-3. **Thu thập nguồn bổ sung:** đối chiếu CT, passive DNS, certificate inventory và tài liệu được phép.
-4. **Chuẩn hóa hostname:** chuẩn hóa chữ thường, dấu chấm cuối, IDN/punycode và wildcard.
-5. **Ghép bản ghi:** nối hostname với DNS record, certificate, cloud resource, service và owner.
-6. **Xác minh ownership:** phân biệt owned, delegated, vendor-managed, partner và observed.
-7. **Xác minh trạng thái:** kiểm tra DNS response, target ownership, runtime evidence và consumer.
-8. **Đánh giá exposure:** xác định public, partner, internal, management hoặc private-only.
-9. **Đánh giá rủi ro:** ưu tiên dangling record, unknown owner, admin exposure và target không còn được kiểm soát.
-10. **Ghi bằng chứng:** lưu source, timestamp, record value, owner, confidence và quyết định.
-11. **Xử lý và theo dõi:** gỡ hoặc sửa record theo change process; kiểm tra lại sau thay đổi.
-12. **Đối soát định kỳ:** cập nhật inventory theo domain lifecycle và thay đổi hạ tầng.
+1. **Define scope:** list domains, zones, registrars, providers, and exclusions.
+2. **Collect internal sources:** gather zones, registrars, cloud inventory, service catalog, and owner records.
+3. **Collect supplemental sources:** cross-check CT, passive DNS, certificate inventory, and authorized documentation.
+4. **Normalize hostnames:** normalize to lowercase, trailing dots, IDN/punycode, and wildcards.
+5. **Correlate records:** link hostnames with DNS records, certificates, cloud resources, services, and owners.
+6. **Verify ownership:** distinguish owned, delegated, vendor-managed, partner, and observed.
+7. **Verify status:** inspect DNS responses, target ownership, runtime evidence, and consumers.
+8. **Assess exposure:** classify as public, partner, internal, management, or private-only.
+9. **Assess risk:** prioritize dangling records, unknown owners, admin exposure, and uncontrolled targets.
+10. **Record evidence:** save source, timestamp, record value, owner, confidence, and decision.
+11. **Remediate and track:** remove or fix records per change process; re-verify after changes.
+12. **Reconcile periodically:** update the inventory across domain lifecycle and infrastructure changes.
 
 ~~~mermaid
 flowchart TD
-    A[Registrar / DNS / Cloud / CT / Catalog] --> B[Chuẩn hóa hostname]
-    B --> C[Ghép DNS record và target]
-    C --> D[Xác minh ownership và owner]
-    D --> E{Target còn được kiểm soát?}
-    E -- Có --> F[Đánh giá exposure và service]
-    E -- Chưa rõ --> G[Đánh dấu unknown và xác minh]
-    E -- Không --> H[Đánh giá dangling record / takeover risk]
-    F --> I[Inventory có evidence]
+    A[Registrar / DNS / Cloud / CT / Catalog] --> B[Normalize hostnames]
+    B --> C[Correlate DNS records and targets]
+    C --> D[Verify ownership and owner]
+    D --> E{Target still controlled?}
+    E -- Yes --> F[Assess exposure and service]
+    E -- Unclear --> G[Mark unknown and verify]
+    E -- No --> H[Assess dangling record / takeover risk]
+    F --> I[Inventory with evidence]
     G --> I
     H --> I
-    I --> J[Remediation và continuous review]
+    I --> J[Remediation and continuous review]
 ~~~
 
-## 5. Phân tích các DNS record quan trọng
+## 5. Analyzing key DNS records
 
-| Record | Chức năng | Điểm cần review |
+| Record | Function | Review points |
 |---|---|---|
-| A | Ánh xạ hostname sang IPv4. | IP có thuộc tổ chức hoặc provider được phê duyệt không? |
-| AAAA | Ánh xạ hostname sang IPv6. | IPv6 có được bảo vệ và giám sát tương đương IPv4 không? |
-| CNAME | Bí danh trỏ tới hostname khác. | Target còn tồn tại và còn được kiểm soát không? |
-| NS | Nameserver authoritative hoặc delegation. | Ai kiểm soát zone con và quyền thay đổi? |
-| MX | Mail exchanger. | Mail flow có đúng provider và policy không? |
-| TXT | Xác minh domain, SPF, DKIM, DMARC và cấu hình dịch vụ. | Có record cũ, quyền xác minh không cần thiết hoặc policy yếu không? |
-| CAA | Giới hạn CA được phép cấp certificate. | Danh sách CA có phù hợp và được review không? |
-| SRV | Công bố host/port của dịch vụ. | Dịch vụ có cần công khai và target có đúng owner không? |
-| PTR | Reverse DNS. | Reverse mapping có đúng mục đích và tài sản không? |
-| DS/DNSKEY | Thành phần của DNSSEC chain. | Delegation và key rollover có hợp lệ không? |
+| A | Maps hostname to IPv4. | Does the IP belong to the organization or an approved provider? |
+| AAAA | Maps hostname to IPv6. | Is IPv6 protected and monitored equivalently to IPv4? |
+| CNAME | Alias pointing to another hostname. | Does the target still exist and remain controlled? |
+| NS | Authoritative nameserver or delegation. | Who controls the child zone and modification rights? |
+| MX | Mail exchanger. | Does mail flow match the intended provider and policy? |
+| TXT | Domain verification, SPF, DKIM, DMARC, and service config. | Are there stale records, unneeded verification permissions, or weak policies? |
+| CAA | Restricts CAs permitted to issue certificates. | Is the CA list appropriate and reviewed? |
+| SRV | Publishes service host/port. | Should the service be public and does the target have the right owner? |
+| PTR | Reverse DNS. | Does reverse mapping match intended purpose and asset? |
+| DS/DNSKEY | Components of the DNSSEC chain. | Are delegation and key rollovers valid? |
 
-Không chỉ kiểm tra tên record. Cần xem giá trị, TTL, routing policy, health check, provider, lịch sử và quan hệ với service.
+Do not inspect only record names. Review values, TTLs, routing policies, health checks, providers, history, and relationships with services.
 
-## 6. Chuẩn hóa và quản lý hostname
+## 6. Normalizing and managing hostnames
 
-Một inventory hữu ích cần biểu diễn hostname nhất quán:
+A useful inventory needs consistent hostname representation:
 
-- Lưu FQDN ở dạng chuẩn, chữ thường và có quy tắc thống nhất về dấu chấm cuối.
-- Xử lý IDN bằng cách ghi cả dạng hiển thị và dạng ASCII/punycode khi cần.
-- Phân biệt wildcard record như *.example.test với từng hostname cụ thể.
-- Không tự mở rộng wildcard thành danh sách hostname chưa có bằng chứng.
-- Ghi alias/CNAME riêng và liên kết với canonical target.
-- Ghi thời gian quan sát, TTL và source để hiểu trạng thái theo thời điểm.
-- Giữ lịch sử khi hostname đổi target, owner, environment hoặc lifecycle.
+- Store FQDNs in canonical lowercase form with a consistent rule for trailing dots.
+- Handle IDNs by recording both display form and ASCII/punycode form when needed.
+- Distinguish wildcard records such as *.example.test from specific hostnames.
+- Do not automatically expand wildcards into a list of unverified hostnames.
+- Record aliases/CNAMEs separately and link to the canonical target.
+- Record observation timestamp, TTL, and source to understand point-in-time state.
+- Preserve history when a hostname changes target, owner, environment, or lifecycle.
 
-### Tránh gộp nhầm
+### Avoiding erroneous merges
 
-Hai hostname có thể trỏ tới cùng IP nhưng phục vụ hai ứng dụng khác nhau. Một hostname có thể resolve ra nhiều IP do load balancing hoặc CDN. Một CNAME có thể trỏ tới target dùng chung của vendor. Vì vậy, không gộp domain chỉ dựa trên IP hoặc tên gần giống; cần xác minh certificate, routing, application owner và provider mapping.
+Two hostnames may point to the same IP yet serve two different applications. One hostname may resolve to multiple IPs due to load balancing or CDNs. One CNAME may point to a shared vendor target. Therefore, do not merge domains based solely on IP or similar names; verify certificates, routing, application owners, and provider mappings.
 
-## 7. Phân loại subdomain theo mục đích
+## 7. Classifying subdomains by purpose
 
-Các nhóm phổ biến:
+Common categories:
 
-- **Production:** website, API, customer portal, authentication, payment và dịch vụ chính.
-- **Staging/UAT:** môi trường kiểm thử gần production.
-- **Development:** môi trường phát triển và tích hợp.
-- **Admin/management:** console, control plane, support và vận hành.
-- **Monitoring/observability:** metrics, tracing, dashboard, health và alert endpoint.
-- **Mail:** MX, SPF, DKIM, DMARC và mail gateway.
-- **Integration:** webhook, callback, SSO, partner và vendor.
-- **Static/content:** CDN, static asset, media và download.
-- **Legacy/temporary:** endpoint cũ, migration, campaign và tài nguyên tạm.
+- **Production:** websites, APIs, customer portals, authentication, payments, and core services.
+- **Staging/UAT:** pre-production testing environments.
+- **Development:** development and integration environments.
+- **Admin/management:** consoles, control planes, support, and operations.
+- **Monitoring/observability:** metrics, tracing, dashboards, health, and alert endpoints.
+- **Mail:** MX, SPF, DKIM, DMARC, and mail gateways.
+- **Integration:** webhooks, callbacks, SSO, partners, and vendors.
+- **Static/content:** CDN, static assets, media, and downloads.
+- **Legacy/temporary:** old endpoints, migrations, campaigns, and temporary resources.
 
-Tên hostname gợi ý mục đích nhưng không chứng minh môi trường. Một subdomain có chữ dev hoặc test vẫn có thể chứa dữ liệu thật, secret hoặc quyền production. Xác minh từ deployment, owner và cấu hình.
+A hostname suggests purpose but does not prove environment. A subdomain containing dev or test may still hold real data, secrets, or production permissions. Verify via deployment, owner, and configuration.
 
-## 8. Đánh giá exposure của domain và subdomain
+## 8. Assessing domain and subdomain exposure
 
-Phân loại theo khả năng tiếp cận:
+Classify by reachability:
 
-- **Public:** có thể truy cập từ Internet qua DNS và network path công khai.
-- **Partner:** giới hạn theo kết nối hoặc identity của đối tác.
-- **Internal:** chỉ truy cập từ mạng hoặc workload nội bộ được phép.
-- **Management:** dành cho quản trị, vận hành hoặc control plane.
-- **Private-only:** chỉ resolve trong private DNS hoặc network riêng.
-- **Unknown:** chưa xác định được đường truy cập hoặc phạm vi kiểm soát.
+- **Public:** reachable from the Internet via public DNS and network paths.
+- **Partner:** restricted to partner connectivity or partner identity.
+- **Internal:** reachable only from authorized internal networks or workloads.
+- **Management:** reserved for administration, operations, or control plane.
+- **Private-only:** resolves only within private DNS or private networks.
+- **Unknown:** access path or control scope undetermined.
 
-Để xác minh, đối chiếu:
+To verify, cross-reference:
 
-1. DNS public và private zone.
-2. A/AAAA/CNAME cùng target.
-3. Public IP, CDN, load balancer, ingress và gateway.
-4. Firewall, security group, route và IPv6 policy.
-5. Authentication, authorization và TLS.
-6. Log truy cập và owner của service.
+1. Public and private DNS zones.
+2. A/AAAA/CNAME records and targets.
+3. Public IPs, CDNs, load balancers, ingresses, and gateways.
+4. Firewalls, security groups, routes, and IPv6 policies.
+5. Authentication, authorization, and TLS.
+6. Access logs and service owners.
 
-Một domain resolve công khai chưa chắc service có thể truy cập; ngược lại, một hostname private có thể tiếp cận qua VPN, peering hoặc mạng đối tác. Cần phân biệt DNS visibility với network reachability.
+A publicly resolving domain does not guarantee the service is reachable; conversely, a private hostname may be reachable via VPN, peering, or partner networks. Distinguish DNS visibility from network reachability.
 
-## 9. Dangling DNS và subdomain takeover
+## 9. Dangling DNS and subdomain takeover
 
-### 9.1 Dangling DNS là gì?
+### 9.1 What is dangling DNS?
 
-Dangling DNS xảy ra khi record vẫn trỏ tới một hostname hoặc tài nguyên đích đã bị xóa, bỏ liên kết hoặc không còn được tổ chức kiểm soát. Ví dụ, một CNAME vẫn trỏ tới một ứng dụng trên nền tảng SaaS nhưng ứng dụng hoặc tenant đích đã bị gỡ.
+Dangling DNS occurs when a record still points to a target hostname or resource that has been deleted, unlinked, or is no longer controlled by the organization. For example, a CNAME still points to an application on a SaaS platform after the target application or tenant has been removed.
 
-Dangling record không phải lúc nào cũng có thể bị takeover. Khả năng khai thác phụ thuộc vào nhà cung cấp, cách định danh tài nguyên, trạng thái target và khả năng người khác đăng ký lại tài nguyên đó.
+A dangling record is not always exploitable for takeover. Exploitability depends on the provider, how resources are identified, target state, and whether another party can re-register that resource.
 
-### 9.2 Điều kiện tạo rủi ro takeover
+### 9.2 Conditions creating takeover risk
 
-- Subdomain của tổ chức vẫn trỏ tới target bên ngoài.
-- Target không còn tồn tại hoặc đã bỏ liên kết với tenant.
-- Provider cho phép người khác đăng ký hoặc claim tài nguyên tương ứng.
-- Domain validation, routing hoặc certificate behavior cho phép nội dung từ target mới được phục vụ dưới hostname của tổ chức.
+- An organizational subdomain still points to an external target.
+- The target no longer exists or has been detached from the tenant.
+- The provider permits others to register or claim the corresponding resource.
+- Domain validation, routing, or certificate behavior allows content from the new target to be served under the organization's hostname.
 
-Nếu các điều kiện phù hợp, một bên khác có thể kiểm soát nội dung được phân phối dưới subdomain của tổ chức, dẫn tới phishing, giả mạo thương hiệu, cookie/session risk tùy cấu hình và ảnh hưởng niềm tin.
+If these conditions align, another party could control content delivered under the organization's subdomain, leading to phishing, brand impersonation, cookie/session risks depending on configuration, and erosion of trust.
 
-### 9.3 Quy trình rà soát
+### 9.3 Review workflow
 
-1. Liệt kê CNAME, ALIAS và record trỏ tới dịch vụ bên ngoài.
-2. Xác định provider và tài nguyên đích.
-3. Đối chiếu cloud account, tenant, service catalog, hợp đồng và owner.
-4. Xác minh target còn được tổ chức hoặc vendor được ủy quyền kiểm soát.
-5. Ghi bằng chứng về trạng thái target, DNS response và thời điểm quan sát.
-6. Đánh giá khả năng đăng ký lại theo tài liệu hoặc xác nhận của provider.
-7. Nếu không còn sử dụng, gỡ record hoặc khôi phục tài nguyên theo change process.
-8. Kiểm tra lại authoritative DNS, resolver và certificate sau thay đổi.
+1. List CNAME, ALIAS, and records pointing to external services.
+2. Identify the provider and target resource.
+3. Cross-check cloud accounts, tenants, service catalog, contracts, and owners.
+4. Verify whether the target remains controlled by the organization or an authorized vendor.
+5. Record evidence of target status, DNS response, and observation timestamp.
+6. Assess re-registration feasibility per provider documentation or confirmation.
+7. If no longer needed, remove the record or restore the resource per change process.
+8. Re-verify authoritative DNS, resolvers, and certificates after the change.
 
-Không đăng ký lại, claim hoặc tạo tài nguyên trên provider để thử chiếm subdomain thật nếu chưa có ủy quyền rõ ràng. Có thể xác minh qua account ownership, trạng thái provider, tài liệu chính thức và môi trường test do tổ chức kiểm soát.
+Do not re-register, claim, or provision resources on a provider to attempt claiming a real subdomain without explicit authorization. Verification can use account ownership, provider status, official documentation, and organization-controlled test environments.
 
-### 9.4 Ưu tiên xử lý
+### 9.4 Remediation prioritization
 
-Dangling CNAME của domain production, login, admin, customer portal hoặc hostname có cookie scope rộng cần được ưu tiên. Record của campaign đã hết hạn nhưng không có dữ liệu nhạy cảm vẫn cần cleanup, song mức ưu tiên có thể khác nếu không có điều kiện takeover.
+Dangling CNAMEs on production domains, login portals, admin interfaces, customer portals, or hostnames with broad cookie scope require priority. Expired campaign records without sensitive data still require cleanup, though priority may differ if takeover conditions do not exist.
 
-## 10. Domain shadow IT và hostname không rõ owner
+## 10. Shadow IT domains and ownerless hostnames
 
-Shadow domain có thể phát sinh từ chiến dịch marketing, dự án thử nghiệm, đội phát triển, vendor, mua domain riêng hoặc migration chưa được quản lý tập trung.
+Shadow domains can emerge from marketing campaigns, pilot projects, development teams, vendors, independent domain purchases, or unmanaged migrations.
 
-Khi phát hiện hostname không có trong inventory:
+When discovering a hostname absent from the inventory:
 
-1. Ghi nguồn phát hiện và thời điểm.
-2. Kiểm tra registrar, DNS provider, certificate và target.
-3. Xác minh domain thuộc tổ chức, vendor hay bên khác.
-4. Tìm owner qua repository, deployment, service catalog, contract hoặc team vận hành.
-5. Xác định exposure, dữ liệu, authentication và dependency.
-6. Phân loại: legitimate, unknown owner, vendor-managed, temporary, legacy, out of scope hoặc suspicious.
-7. Giao owner xác minh và đặt thời hạn review.
-8. Nếu có exposure đáng kể, xử lý theo quy trình change/incident phù hợp.
+1. Record discovery source and timestamp.
+2. Check registrar, DNS provider, certificate, and target.
+3. Verify whether the domain belongs to the organization, a vendor, or another party.
+4. Locate the owner via repositories, deployments, service catalog, contracts, or operations teams.
+5. Determine exposure, data, authentication, and dependencies.
+6. Classify: legitimate, unknown owner, vendor-managed, temporary, legacy, out of scope, or suspicious.
+7. Assign to an owner for verification and set a review deadline.
+8. If significant exposure exists, handle under the appropriate change/incident process.
 
-Không gán nhãn rogue chỉ vì hostname không có trong CMDB. Nó có thể là tài sản mới chưa đồng bộ hoặc do vendor quản lý hợp lệ. Cần xác minh quyền sở hữu và mục đích trước khi containment.
+Do not label a hostname as rogue solely because it is absent from the CMDB. It may be a new asset not yet synchronized or legitimately vendor-managed. Verify ownership and purpose before containment.
 
-## 11. Đánh giá domain control plane
+## 11. Assessing the domain control plane
 
-Rủi ro không chỉ nằm ở record mà còn ở tài khoản quản lý domain:
+Risk lies not only in DNS records but also in domain management accounts:
 
-- Registrar account và recovery method.
-- MFA, phishing-resistant authentication và session.
-- Registrar lock, transfer lock và domain renewal.
-- DNS provider roles, API tokens và automation identity.
-- Nameserver và delegation change.
-- DNSSEC signing key, DS record và rollover.
-- Audit log, alert và quy trình khôi phục.
-- Owner, approver và quy trình thay đổi khẩn cấp.
+- Registrar accounts and recovery methods.
+- MFA, phishing-resistant authentication, and sessions.
+- Registrar locks, transfer locks, and domain renewals.
+- DNS provider roles, API tokens, and automation identities.
+- Nameserver and delegation changes.
+- DNSSEC signing keys, DS records, and rollovers.
+- Audit logs, alerts, and recovery procedures.
+- Owners, approvers, and emergency change procedures.
 
-Quyền sửa nameserver hoặc registrar có thể ảnh hưởng toàn bộ domain. Hạn chế quyền theo least privilege, dùng MFA, bảo vệ recovery channel và cảnh báo thay đổi nhạy cảm. API token của DNS automation cần scope theo zone và được luân chuyển theo policy.
+Permissions to alter nameservers or registrars can affect the entire domain. Restrict access via least privilege, enforce MFA, protect recovery channels, and alert on sensitive changes. API tokens for DNS automation must be scoped per zone and rotated per policy.
 
-## 12. Certificate, DNSSEC và email domain
+## 12. Certificates, DNSSEC, and email domains
 
 ### 12.1 Certificate inventory
 
-Đối chiếu hostname với certificate đang dùng, SAN, wildcard, issuer, expiry và owner. Certificate mới có thể là tín hiệu subdomain mới; certificate hết hạn hoặc không khớp hostname có thể gây gián đoạn hoặc làm suy giảm bảo vệ TLS.
+Cross-reference hostnames with active certificates, SANs, wildcards, issuers, expiries, and owners. New certificates can signal new subdomains; expired or mismatched certificates can cause outages or weaken TLS protection.
 
-Certificate Transparency giúp phát hiện chứng thư công khai, nhưng không chứng minh endpoint đang hoạt động. Xác minh với certificate inventory, deployment và service owner.
+Certificate Transparency helps detect public certificates, but does not prove an endpoint is active. Verify against the certificate inventory, deployments, and service owners.
 
 ### 12.2 DNSSEC
 
-DNSSEC giúp resolver xác thực tính toàn vẹn và nguồn gốc dữ liệu DNS qua chuỗi tin cậy. Review DS, DNSKEY, signing state, rollover và trạng thái validation. DS không khớp DNSKEY có thể làm resolver validating trả SERVFAIL; key rollover sai trình tự có thể gây mất phân giải.
+DNSSEC enables resolvers to verify the integrity and origin authenticity of DNS data through a chain of trust. Review DS, DNSKEY, signing state, rollovers, and validation status. DS-DNSKEY mismatches can cause validating resolvers to return SERVFAIL; improperly sequenced key rollovers can cause resolution failures.
 
-DNSSEC không thay thế bảo vệ registrar, DNS provider, quyền truy cập hoặc bảo mật ứng dụng đích. Một record được ký hợp lệ vẫn có thể trỏ tới endpoint không an toàn.
+DNSSEC does not replace protecting registrars, DNS providers, access controls, or target application security. A validly signed record can still point to an insecure endpoint.
 
 ### 12.3 Email security records
 
-Kiểm tra MX, SPF, DKIM và DMARC theo mục đích domain. Xác minh record còn phù hợp với mail provider, policy alignment và owner. TXT record cũ có thể giữ quyền xác minh dịch vụ hoặc làm policy email yếu đi.
+Check MX, SPF, DKIM, and DMARC according to domain purpose. Verify records remain aligned with mail providers, policy alignment, and owners. Old TXT records may retain verification permissions for services or weaken email policy.
 
-Không thay đổi record mail khi chưa có owner và kế hoạch kiểm tra gửi/nhận. Một thay đổi sai có thể làm gián đoạn email nghiệp vụ.
+Do not alter mail records without owner involvement and a send/receive test plan. An incorrect change can disrupt business email.
 
-## 13. Case study: rà soát subdomain của một doanh nghiệp
+## 13. Case study: reviewing an enterprise's subdomains
 
-### 13.1 Bối cảnh
+### 13.1 Context
 
-Một doanh nghiệp có domain chính example.test, sử dụng DNS provider tập trung, CDN và một số SaaS. Inventory hiện có website, API và mail nhưng chưa có danh sách subdomain đầy đủ. Đội bảo mật nhận được yêu cầu xác minh domain public và hostname không rõ owner.
+An enterprise has primary domain example.test, uses a centralized DNS provider, a CDN, and several SaaS services. Current inventory includes the website, API, and mail, but lacks a complete subdomain list. The security team is asked to verify public domains and ownerless hostnames.
 
-Phạm vi đã được phê duyệt:
+Approved scope:
 
-- Domain example.test và các zone do tổ chức quản lý.
-- DNS provider account của doanh nghiệp.
-- Cloud resource thuộc các account được chỉ định.
-- Certificate inventory và service catalog nội bộ.
-- Chỉ kiểm tra metadata và reachability nhẹ trên hostname được xác nhận thuộc scope.
-- Các hostname vendor chỉ được ghi nhận như dependency; không scan hoặc claim tài nguyên của provider.
+- Domain example.test and zones managed by the organization.
+- Corporate DNS provider account.
+- Cloud resources belonging to designated accounts.
+- Internal certificate inventory and service catalog.
+- Only metadata checks and lightweight reachability checks on confirmed in-scope hostnames.
+- Vendor hostnames are recorded solely as dependencies; do not scan or claim provider resources.
 
-### 13.2 Thu thập và đối chiếu
+### 13.2 Collection and reconciliation
 
-Nhóm review:
+The review team:
 
-1. Xuất danh sách domain từ registrar và zone từ DNS provider.
-2. Thu thập A, AAAA, CNAME, NS, MX, TXT, CAA và DNSSEC metadata.
-3. Đối chiếu CT hostname với service catalog.
-4. Ghép target cloud/CDN với resource inventory.
-5. Đối chiếu access log và deployment manifest trong cửa sổ quan sát.
-6. Xác nhận owner, purpose, environment và data classification.
+1. Exports domain lists from the registrar and zones from the DNS provider.
+2. Collects A, AAAA, CNAME, NS, MX, TXT, CAA, and DNSSEC metadata.
+3. Cross-references CT hostnames against the service catalog.
+4. Maps cloud/CDN targets to the resource inventory.
+5. Cross-references access logs and deployment manifests within the observation window.
+6. Confirms owners, purposes, environments, and data classification.
 
-### 13.3 Kết quả mẫu
+### 13.3 Sample results
 
-| Hostname | Record/target | Mục đích | Trạng thái | Hành động |
+| Hostname | Record/target | Purpose | Status | Action |
 |---|---|---|---|---|
-| www.example.test | A/AAAA tới CDN | Website public | Active, owner xác nhận | Giữ và giám sát |
-| api.example.test | CNAME tới API gateway | API khách hàng | Active, public | Review auth, WAF và API inventory |
-| admin.example.test | A tới public load balancer | Quản trị | Exposure cần xác minh | Xác minh source restriction và identity |
-| staging.example.test | CNAME tới staging platform | Kiểm thử | Active, chưa xác nhận dữ liệu | Xác minh owner, dữ liệu và access policy |
-| old-campaign.example.test | CNAME tới SaaS cũ | Campaign đã kết thúc | Target không còn owner | Xác minh dangling record, gỡ theo change |
-| mail.example.test | MX/TXT | Email | Active | Giữ, review SPF/DKIM/DMARC |
-| unknown.example.test | A tới cloud IP | Chưa rõ | Unknown owner | Tìm owner và xác minh exposure |
+| www.example.test | A/AAAA to CDN | Public website | Active, owner confirmed | Keep and monitor |
+| api.example.test | CNAME to API gateway | Customer API | Active, public | Review auth, WAF, and API inventory |
+| admin.example.test | A to public load balancer | Administration | Exposure needs verification | Verify source restriction and identity |
+| staging.example.test | CNAME to staging platform | Testing | Active, data unconfirmed | Verify owner, data, and access policy |
+| old-campaign.example.test | CNAME to legacy SaaS | Ended campaign | Target has no owner | Verify dangling record, remove per change |
+| mail.example.test | MX/TXT | Email | Active | Keep, review SPF/DKIM/DMARC |
+| unknown.example.test | A to cloud IP | Unknown | Unknown owner | Identify owner and verify exposure |
 
-Đây là dữ liệu giả lập để minh họa cách ghi inventory, không phải phát hiện từ một domain thật.
+This is simulated data illustrating how to record an inventory, not findings from a real domain.
 
-### 13.4 Quyết định xử lý
+### 13.4 Remediation decisions
 
-- www và api được giữ trong inventory, owner xác nhận và gắn lịch review.
-- admin được ưu tiên kiểm tra network path, authentication, MFA và logging.
-- staging được owner xác nhận có dữ liệu test; cần giới hạn nguồn và loại bỏ secret production.
-- old-campaign được xác nhận không còn consumer. Owner phê duyệt gỡ CNAME, sau đó kiểm tra authoritative DNS và resolver.
-- unknown được giao cho cloud team xác định resource ID và owner trước khi quyết định giữ hoặc decommission.
+- www and api are retained in inventory, owner-confirmed, and placed on a review schedule.
+- admin is prioritized for checking network paths, authentication, MFA, and logging.
+- staging is confirmed by the owner to contain test data; source restrictions and removal of production secrets are needed.
+- old-campaign is confirmed to have no consumers. The owner approves removing the CNAME, followed by verifying authoritative DNS and resolvers.
+- unknown is assigned to the cloud team to identify the resource ID and owner before deciding to retain or decommission.
 
-Không xóa đồng loạt các record chưa rõ mục đích. Mỗi thay đổi phải có owner, dependency review, change record và xác minh sau triển khai.
+Do not bulk-delete records of unclear purpose. Every change must have an owner, dependency review, change record, and post-deployment verification.
 
-## 14. Thiết kế schema inventory domain/subdomain
+## 14. Designing a domain/subdomain inventory schema
 
-Một bản ghi nên có các nhóm trường:
+A record should contain these field groups:
 
-| Nhóm | Trường gợi ý |
+| Group | Suggested fields |
 |---|---|
 | Identity | domain_id, fqdn, parent_domain, canonical_name |
 | Ownership | registrar, registrant, zone_owner, technical_owner, business_owner |
@@ -362,147 +362,147 @@ Một bản ghi nên có các nhóm trường:
 | Evidence | source, observed_at, last_seen, request/change_id, confidence |
 | Governance | approval, exception, review_date, expiry, remediation_owner |
 
-Không lưu API token, registrar password, private key hoặc secret vào inventory. Lưu tham chiếu tới hệ thống quản lý credential và kho evidence được kiểm soát.
+Do not store API tokens, registrar passwords, private keys, or secrets in the inventory. Store references to credential management systems and access-controlled evidence repositories.
 
-### Trạng thái lifecycle
+### Lifecycle statuses
 
-- **Active:** owner xác nhận và có bằng chứng dịch vụ đang được sử dụng.
-- **Temporary:** có mục đích và ngày hết hạn rõ ràng.
-- **Deprecated:** có kế hoạch ngừng nhưng cần xác minh consumer.
-- **Inactive candidate:** chưa quan sát thấy hoạt động trong cửa sổ dữ liệu.
-- **Unknown:** chưa rõ owner, purpose hoặc target ownership.
-- **Removed:** record và dependency đã được gỡ, có bằng chứng sau thay đổi.
-- **Out of scope:** không thuộc quyền quản lý hoặc phạm vi review hiện tại.
+- **Active:** owner-confirmed with evidence of the service being used.
+- **Temporary:** clear purpose and explicit expiration date.
+- **Deprecated:** scheduled for retirement, pending consumer verification.
+- **Inactive candidate:** no activity observed within the data window.
+- **Unknown:** unclear owner, purpose, or target ownership.
+- **Removed:** record and dependencies removed, with post-change evidence.
+- **Out of scope:** outside current management authority or review scope.
 
-Giữ lịch sử thay đổi. Không ghi đè record cũ khi target thay đổi; lịch sử có thể giúp điều tra takeover, drift hoặc sự cố định tuyến.
+Preserve change history. Do not overwrite old records when targets change; history helps investigate takeovers, drift, or routing incidents.
 
-## 15. Ưu tiên rủi ro domain/subdomain
+## 15. Prioritizing domain/subdomain risk
 
-Ưu tiên review dựa trên nhiều yếu tố:
+Prioritize reviews based on multiple factors:
 
-- Domain có vai trò authentication, customer portal, payment hoặc admin không?
-- Hostname có public exposure hoặc truy cập từ partner không?
-- Có xử lý dữ liệu nhạy cảm hoặc session cookie không?
-- Target có phải tài nguyên bên thứ ba và còn được kiểm soát không?
-- Có dangling CNAME, delegation không rõ hoặc owner gap không?
-- Registrar/DNS account có MFA, lock và audit không?
-- DNSSEC và certificate lifecycle có được quản lý không?
-- Có dependency tới nhiều ứng dụng hoặc nhiều tenant không?
-- Thay đổi có được phê duyệt và có bằng chứng không?
+- Does the domain serve authentication, customer portal, payment, or admin roles?
+- Does the hostname have public exposure or partner access?
+- Does it process sensitive data or session cookies?
+- Is the target a third-party resource and is it still controlled?
+- Are there dangling CNAMEs, unclear delegations, or owner gaps?
+- Do registrar/DNS accounts have MFA, locks, and auditing?
+- Are DNSSEC and certificate lifecycles managed?
+- Are there dependencies across multiple applications or tenants?
+- Are changes approved and backed by evidence?
 
-### Ma trận tham khảo
+### Reference matrix
 
-| Tình trạng | Mức ưu tiên gợi ý | Hướng xử lý |
+| Condition | Suggested priority | Handling direction |
 |---|---|---|
-| Registrar hoặc NS thay đổi không rõ lý do | Critical | Xác minh quyền kiểm soát domain và xử lý theo incident process. |
-| Dangling record có khả năng takeover trên host quan trọng | High | Xác minh target và gỡ/khôi phục theo change khẩn cấp. |
-| Admin hoặc auth subdomain public không đúng policy | High | Thu hẹp exposure và xác minh identity controls. |
-| Unknown public hostname có dữ liệu hoặc quyền cao | High | Xác minh owner, service và access path. |
-| Staging public, dữ liệu test và không có secret | Medium | Giới hạn truy cập, kiểm tra drift và owner. |
-| Temporary domain hết hạn nhưng không còn record | Low/cleanup | Đóng lifecycle và lưu lịch sử. |
+| Unexplained registrar or NS change | Critical | Verify domain control and handle per incident process. |
+| Dangling record with takeover potential on critical host | High | Verify target and remove/restore via emergency change. |
+| Public admin or auth subdomain violating policy | High | Narrow exposure and verify identity controls. |
+| Unknown public hostname with sensitive data or high privileges | High | Verify owner, service, and access path. |
+| Public staging, test data, and no secrets | Medium | Restrict access, check drift, and confirm owner. |
+| Expired temporary domain with no remaining records | Low/cleanup | Close lifecycle and preserve history. |
 
-Điều chỉnh theo bằng chứng, khả năng khai thác và business impact. Không dùng nhãn mức độ để thay thế việc xác minh target và owner.
+Adjust based on evidence, exploitability, and business impact. Do not use severity labels as a substitute for verifying targets and owners.
 
-## 16. Remediation và xác minh sau thay đổi
+## 16. Remediation and post-change verification
 
-Các hành động có thể gồm:
+Actions may include:
 
-- Xóa record không còn cần thiết sau khi owner xác nhận không có consumer.
-- Sửa target sai hoặc trỏ về tài nguyên đã được xác minh.
-- Khôi phục tài nguyên vendor nếu vẫn cần sử dụng và hợp đồng còn hiệu lực.
-- Thu hẹp exposure qua private DNS, firewall, gateway hoặc source restriction.
-- Chuyển quyền quản lý zone về account có kiểm soát.
-- Bảo vệ registrar bằng MFA, lock, least privilege và audit.
-- Sửa DNSSEC, CAA, SPF, DKIM hoặc DMARC theo change plan.
-- Cập nhật service catalog, owner, dependency và ngày review.
+- Deleting unneeded records after owner confirms no consumers remain.
+- Fixing incorrect targets or pointing to verified resources.
+- Restoring vendor resources if still required and contractually active.
+- Narrowing exposure via private DNS, firewalls, gateways, or source restrictions.
+- Transferring zone management authority to controlled accounts.
+- Protecting registrars with MFA, locks, least privilege, and auditing.
+- Fixing DNSSEC, CAA, SPF, DKIM, or DMARC per change plan.
+- Updating service catalog, owner, dependencies, and review dates.
 
-Sau thay đổi:
+After changes:
 
-1. Đọc lại authoritative zone và xác nhận record đúng.
-2. Kiểm tra NS/delegation và DNSSEC validation khi có thay đổi liên quan.
-3. Kiểm tra resolver đại diện, ghi TTL và propagation delay.
-4. Xác minh endpoint hoặc dịch vụ hợp lệ vẫn hoạt động.
-5. Xác nhận target cũ không còn được công bố ngoài dự kiến.
-6. Cập nhật inventory và lưu change ID, approver, timestamp cùng evidence.
+1. Re-read the authoritative zone and confirm records are accurate.
+2. Check NS/delegation and DNSSEC validation when related changes occur.
+3. Check representative resolvers, recording TTL and propagation delay.
+4. Verify legitimate endpoints or services continue working.
+5. Confirm the old target is no longer unintentionally exposed.
+6. Update inventory and save change ID, approver, timestamp, and evidence.
 
-Không kết luận propagation hoàn tất toàn cầu chỉ từ một resolver. Cache và TTL có thể khiến kết quả khác nhau trong một khoảng thời gian.
+Do not conclude global propagation is complete from a single resolver. Caching and TTLs can cause results to differ for a period of time.
 
-## 17. Theo dõi thay đổi liên tục
+## 17. Continuous change monitoring
 
-Đưa domain review vào quy trình vòng đời:
+Embed domain review into lifecycle processes:
 
-- Khi đăng ký hoặc gia hạn domain.
-- Khi tạo zone, subdomain, delegation hoặc nameserver.
-- Khi triển khai ứng dụng, API, CDN, load balancer hoặc SaaS.
-- Khi cấp hoặc thu hồi certificate.
-- Khi thay đổi registrar, DNS provider, API token hoặc owner.
-- Khi migration, đổi vendor hoặc kết thúc campaign.
-- Khi decommission service hoặc cloud resource.
-- Theo chu kỳ để tìm unknown owner, stale record và dangling target.
+- When registering or renewing domains.
+- When creating zones, subdomains, delegations, or nameservers.
+- When deploying applications, APIs, CDNs, load balancers, or SaaS.
+- When issuing or revoking certificates.
+- When changing registrars, DNS providers, API tokens, or owners.
+- During migrations, vendor changes, or campaign conclusions.
+- When decommissioning services or cloud resources.
+- Periodically to find unknown owners, stale records, and dangling targets.
 
-Kết hợp event-based monitoring từ registrar/DNS provider với snapshot/reconciliation định kỳ. Event giúp phát hiện thay đổi sớm; reconciliation phát hiện event bị mất hoặc nguồn dữ liệu chưa đồng bộ.
+Combine event-based monitoring from registrar/DNS providers with periodic snapshots/reconciliation. Events detect changes early; reconciliation catches missed events or unsynchronized data sources.
 
-### Chỉ số theo dõi
+### Monitoring metrics
 
-- Domain coverage: tỷ lệ domain trong scope có owner và registrar được xác nhận.
-- Subdomain owner coverage: tỷ lệ hostname có technical/business owner.
-- DNS freshness: tỷ lệ record được đối soát trong thời hạn mục tiêu.
-- Unknown hostname rate: tỷ lệ hostname chưa rõ mục đích hoặc owner.
-- Dangling record count: số record có target không còn được kiểm soát.
-- Public exposure review coverage: tỷ lệ hostname public đã được xác minh.
-- DNSSEC coverage: tỷ lệ zone áp dụng và kiểm tra validation theo policy.
-- Expired exception count: số ngoại lệ hoặc domain tạm thời đã quá hạn.
-- Change detection latency: thời gian từ thay đổi đến khi cảnh báo được phát.
+- Domain coverage: percentage of in-scope domains with confirmed owner and registrar.
+- Subdomain owner coverage: percentage of hostnames with technical/business owners.
+- DNS freshness: percentage of records reconciled within the target timeframe.
+- Unknown hostname rate: percentage of hostnames with unclear purpose or owner.
+- Dangling record count: number of records whose target is no longer controlled.
+- Public exposure review coverage: percentage of public hostnames verified.
+- DNSSEC coverage: percentage of zones with DNSSEC applied and validation checked per policy.
+- Expired exception count: number of expired exceptions or temporary domains.
+- Change detection latency: time from change to alert generation.
 
-Mỗi chỉ số phải nêu scope, mẫu số, nguồn và thời điểm. Không dùng số hostname đã thu thập làm bằng chứng rằng toàn bộ domain của tổ chức đã được khám phá.
+Each metric must specify scope, denominator, source, and timestamp. Do not use collected hostname counts as proof that all organizational domains have been discovered.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chỉ dùng CT log để lập inventory | Không bao phủ mọi hostname và không chứng minh trạng thái hiện tại. | Kết hợp registrar, DNS zone, cloud và service catalog. |
-| Coi mọi hostname phát hiện được là thuộc tổ chức | Có thể là vendor, partner hoặc domain ngoài scope. | Xác minh ownership và quyền quản lý. |
-| Chỉ kiểm tra A record | Bỏ sót CNAME, AAAA, NS, MX, TXT và DNSSEC. | Review toàn bộ record liên quan. |
-| Dựa vào IP để gộp hostname | CDN và hosting dùng chung IP cho nhiều dịch vụ. | Dùng FQDN, routing, certificate và owner. |
-| Coi không có traffic là đã ngừng | Endpoint có thể chỉ hoạt động theo lịch. | Xác minh owner, consumer và cửa sổ quan sát. |
-| Thử claim target để chứng minh takeover | Có thể chiếm tài nguyên của bên thứ ba. | Dùng bằng chứng provider, account ownership và môi trường test được phép. |
-| Xóa record không rõ mục đích ngay | Có thể làm hỏng dịch vụ hoặc tích hợp. | Xác minh owner/dependency và dùng change process. |
-| Bỏ qua registrar account | Kẻ tấn công có thể đổi nameserver hoặc recovery. | Bảo vệ account, MFA, lock, audit và cảnh báo. |
-| Không lưu lịch sử DNS | Mất bằng chứng điều tra và khó xác định thời điểm thay đổi. | Giữ snapshot, timestamp và provenance. |
+| Using only CT logs to build inventory | Does not cover all hostnames and does not prove current state. | Combine registrar, DNS zones, cloud, and service catalog. |
+| Treating every discovered hostname as organizational | May belong to a vendor, partner, or out-of-scope domain. | Verify ownership and management authority. |
+| Checking only A records | Misses CNAME, AAAA, NS, MX, TXT, and DNSSEC. | Review all relevant record types. |
+| Grouping hostnames by IP | CDNs and shared hosting share IPs across many services. | Use FQDN, routing, certificates, and owners. |
+| Treating zero traffic as retired | Endpoints may run only on a schedule. | Verify owners, consumers, and observation windows. |
+| Attempting to claim targets to prove takeover | May seize third-party resources. | Use provider evidence, account ownership, and authorized test environments. |
+| Deleting unclear records immediately | May break services or integrations. | Verify owners/dependencies and follow the change process. |
+| Neglecting registrar accounts | Attackers can alter nameservers or recovery settings. | Protect accounts, MFA, locks, auditing, and alerts. |
+| Failing to preserve DNS history | Loses forensic evidence and makes change timing hard to trace. | Keep snapshots, timestamps, and provenance. |
 
-## 19. Checklist domain và subdomain review
+## 19. Domain and subdomain review checklist
 
-- [ ] Scope domain, zone, registrar, provider và out of scope đã được xác định.
-- [ ] Ownership được xác minh bằng registrar, DNS provider, hợp đồng hoặc owner record.
-- [ ] Nguồn DNS, CT, cloud, service catalog và telemetry được đối chiếu.
-- [ ] Hostname được chuẩn hóa, phân biệt wildcard, alias và canonical target.
-- [ ] A, AAAA, CNAME, NS, MX, TXT, CAA, SRV và DNSSEC được review phù hợp.
-- [ ] Mỗi subdomain có purpose, environment, exposure và owner.
-- [ ] Vendor/partner hostname được ghi như dependency và tôn trọng phạm vi kiểm thử.
-- [ ] Dangling record và target không còn được kiểm soát được xác minh.
-- [ ] Admin, auth, staging và management hostname được review exposure.
-- [ ] Registrar, DNS provider, API token, MFA, lock và audit được bảo vệ.
-- [ ] Certificate, DNSSEC và email security record có owner và lifecycle.
-- [ ] Unknown, temporary và deprecated hostname có hạn xử lý.
-- [ ] Thay đổi DNS được phê duyệt, lưu lịch sử và xác minh sau triển khai.
-- [ ] Inventory có source, timestamp, confidence và review date.
+- [ ] Scope of domains, zones, registrars, providers, and out-of-scope items is defined.
+- [ ] Ownership is verified via registrar, DNS provider, contracts, or owner records.
+- [ ] DNS, CT, cloud, service catalog, and telemetry sources are reconciled.
+- [ ] Hostnames are normalized, distinguishing wildcards, aliases, and canonical targets.
+- [ ] A, AAAA, CNAME, NS, MX, TXT, CAA, SRV, and DNSSEC are reviewed as applicable.
+- [ ] Each subdomain has purpose, environment, exposure, and owner.
+- [ ] Vendor/partner hostnames are recorded as dependencies and testing scope is respected.
+- [ ] Dangling records and uncontrolled targets are verified.
+- [ ] Admin, auth, staging, and management hostnames are reviewed for exposure.
+- [ ] Registrars, DNS providers, API tokens, MFA, locks, and auditing are protected.
+- [ ] Certificates, DNSSEC, and email security records have owners and lifecycles.
+- [ ] Unknown, temporary, and deprecated hostnames have resolution deadlines.
+- [ ] DNS changes are approved, logged in history, and verified post-deployment.
+- [ ] Inventory includes source, timestamp, confidence, and review date.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-**Tình huống 1:** CT log cho thấy một subdomain mới nhưng hostname không có trong service catalog. Có thể kết luận đây là shadow IT không?
+**Scenario 1:** CT logs show a new subdomain, but the hostname is not in the service catalog. Can you conclude this is shadow IT?
 
-**Gợi ý trả lời:** Chưa. CT chỉ cho biết hostname xuất hiện trong certificate. Cần đối chiếu DNS, registrar, cloud resource, vendor, deployment và owner trước khi phân loại.
+**Suggested answer:** Not yet. CT only indicates the hostname appeared in a certificate. Cross-check DNS, registrar, cloud resources, vendors, deployments, and owners before classifying.
 
-**Tình huống 2:** Một CNAME trỏ tới SaaS đã ngừng sử dụng. Có thể kết luận subdomain takeover chắc chắn xảy ra không?
+**Scenario 2:** A CNAME points to a retired SaaS service. Can you conclude subdomain takeover is guaranteed?
 
-**Gợi ý trả lời:** Không. Đây là dangling record và cần đánh giá điều kiện takeover theo provider, trạng thái tenant và khả năng đăng ký lại. Không claim tài nguyên thật để thử; xác minh bằng account/provider evidence và gỡ record theo change process.
+**Suggested answer:** No. This is a dangling record and takeover conditions must be evaluated per provider, tenant status, and re-registration capability. Do not claim real resources to test; verify via account/provider evidence and remove the record per change process.
 
-**Tình huống 3:** Một hostname không có request trong access log 90 ngày. Có thể xóa record không?
+**Scenario 3:** A hostname has had no requests in access logs for 90 days. Can you delete the record?
 
-**Gợi ý trả lời:** Chưa. Xác minh cửa sổ quan sát, job theo lịch, consumer đối tác, owner và dependency. Đánh dấu inactive candidate cho tới khi có xác nhận decommission.
+**Suggested answer:** Not yet. Verify observation window, scheduled jobs, partner consumers, owners, and dependencies. Mark as an inactive candidate until decommissioning is confirmed.
 
-**Bài tập áp dụng:** Chọn một domain do tổ chức quản lý trong môi trường được phê duyệt. Kết hợp zone export, registrar record, certificate inventory và service catalog để lập danh sách hostname. Với mỗi subdomain, ghi record type/target, purpose, owner, environment, exposure, data/service dependency, lifecycle, evidence và confidence. Chọn một CNAME có target bên ngoài để thực hiện review ownership bằng metadata và tài liệu provider; đề xuất quyết định keep/restrict/remove cùng kế hoạch xác minh sau thay đổi. Không scan hoặc claim tài nguyên ngoài scope.
+**Applied exercise:** Select an organization-managed domain in an authorized environment. Combine zone exports, registrar records, certificate inventory, and service catalog to compile a hostname list. For each subdomain, record record type/target, purpose, owner, environment, exposure, data/service dependency, lifecycle, evidence, and confidence. Select one CNAME with an external target to conduct an ownership review using metadata and provider documentation; propose a keep/restrict/remove decision along with a post-change verification plan. Do not scan or claim out-of-scope resources.
 
-## Kết luận
+## Conclusion
 
-Domain và subdomain review giúp tổ chức biết những tên miền nào đang công bố dịch vụ, ai kiểm soát chúng và chúng dẫn tới tài sản nào. Cần kết hợp registrar, DNS, certificate, cloud inventory, service catalog và telemetry; xác minh ownership, target, exposure, lifecycle và dependency; đặc biệt rà soát dangling record cùng quyền quản trị domain. Inventory có bằng chứng, lịch sử và owner giúp phát hiện hostname bị bỏ sót, shadow IT, cấu hình sai và nguy cơ takeover. Review cần lặp lại theo thay đổi hạ tầng và luôn tuân thủ phạm vi được ủy quyền.
+Domain and subdomain review tells an organization which domains expose services, who controls them, and which assets they lead to. Combine registrar, DNS, certificates, cloud inventory, service catalog, and telemetry; verify ownership, targets, exposure, lifecycle, and dependencies; and pay particular attention to dangling records and domain administrative privileges. An inventory with evidence, history, and owners helps detect missed hostnames, shadow IT, misconfigurations, and takeover risks. Reviews must repeat alongside infrastructure changes and always abide by authorized scope.

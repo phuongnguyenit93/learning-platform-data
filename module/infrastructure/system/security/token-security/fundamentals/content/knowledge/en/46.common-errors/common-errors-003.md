@@ -1,52 +1,52 @@
-# Bỏ qua issuer hoặc audience
+# Ignoring Issuer or Audience
 
-> **Chương:** Lỗi thường gặp  
+> **Chapter:** Common Errors  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Mô hình tin cậy và vòng đời token bảo mật; phân biệt JWT, opaque token, access token, refresh token và OAuth 2.0/OIDC; kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+> **Context:** Trust models and secure token lifecycles; distinguishing JWTs, opaque tokens, access tokens, refresh tokens, and OAuth 2.0/OIDC; validating claims, scopes, audiences, storage, revocation, and preventing token theft or replay.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của **issuer (iss)** và **audience (aud)** trong việc xác định nguồn phát hành và nơi được phép nhận token.
-2. Phân tích rủi ro khi API chỉ kiểm tra chữ ký hoặc thời hạn mà bỏ qua issuer/audience.
-3. Phân biệt audience của access token với audience của OIDC ID token và client ID.
-4. Xây dựng kiểm tra issuer/audience cho JWT và opaque token theo cấu hình tin cậy.
-5. Thiết kế trust allowlist khi một resource server nhận token từ nhiều Authorization Server.
-6. Kiểm thử token sai issuer, sai audience, nhiều audience, token exchange, key rotation và lỗi cấu hình ở API gateway/Spring Security.
+1. Explain the role of **issuer (`iss`)** and **audience (`aud`)** in identifying the issuing origin and intended recipient of a token.
+2. Analyze the risks when an API checks only the signature or expiration while ignoring issuer/audience.
+3. Distinguish an access token's audience from an OIDC ID token's audience and a client ID.
+4. Implement issuer/audience validation for JWTs and opaque tokens based on trusted configuration.
+5. Design a trust allowlist when a resource server accepts tokens from multiple Authorization Servers.
+6. Test tokens with wrong issuer, wrong audience, multiple audiences, token exchange, key rotation, and misconfigurations in API gateways/Spring Security.
 
-## 1. Vì sao không được bỏ qua issuer hoặc audience?
+## 1. Why Must Issuer or Audience Never Be Ignored?
 
-Trong OAuth 2.0/OIDC, token là bằng chứng được phát hành trong một **ranh giới tin cậy** và cho một **ngữ cảnh sử dụng**. Hai claim quan trọng giúp resource server xác định ranh giới đó:
+In OAuth 2.0/OIDC, a token is proof issued within a **trust boundary** and for a **specific usage context**. Two crucial claims help a resource server define that boundary:
 
-- **Issuer (iss):** ai đã phát hành token.
-- **Audience (aud):** token được dự định gửi tới resource server hoặc đối tượng nhận nào.
+- **Issuer (`iss`):** who issued the token.
+- **Audience (`aud`):** which resource server or recipient the token is intended for.
 
-Một API có thể xác minh chữ ký JWT thành công nhưng vẫn chấp nhận nhầm token được phát hành bởi một issuer khác hoặc token vốn dành cho một API khác. Khi bỏ qua issuer hoặc audience, chữ ký hợp lệ không còn đủ để chứng minh token phù hợp với API đang xử lý request.
+An API can successfully verify a JWT signature yet still mistakenly accept a token issued by another issuer or a token originally intended for a different API. When issuer or audience is ignored, a valid signature is no longer sufficient to prove that the token fits the API handling the request.
 
-Ví dụ:
+Example:
 
-- Orders API tin cậy token do Authorization Server của doanh nghiệp phát hành và chỉ nhận token có audience là orders-api.
-- Inventory API cũng nằm trong cùng mạng nội bộ nhưng có audience riêng là inventory-api.
-- Một token hợp lệ dành cho Inventory API bị gửi sang Orders API.
-- Nếu Orders API chỉ kiểm tra chữ ký và exp, nó có thể chấp nhận token không được cấp cho mình.
+- The Orders API trusts tokens issued by the enterprise Authorization Server and only accepts tokens with audience `orders-api`.
+- The Inventory API is also on the same internal network, but has its own audience `inventory-api`.
+- A valid token intended for the Inventory API is sent to the Orders API.
+- If the Orders API only checks the signature and `exp`, it may accept a token that was never issued for it.
 
 ~~~mermaid
 flowchart TD
-    T["JWT có chữ ký hợp lệ"] --> I{"Issuer có nằm trong trust allowlist?"}
-    I -->|Không| D1["Từ chối"]
-    I -->|Có| A{"Audience có chứa API hiện tại?"}
-    A -->|Không| D2["Từ chối"]
-    A -->|Có| X["Kiểm tra exp, nbf, scope,<br/>token profile và authorization"]
-    X -->|Hợp lệ| P["Cho phép tiếp tục"]
-    X -->|Không hợp lệ| D3["Từ chối"]
+    T["JWT with valid signature"] --> I{"Is issuer in trust allowlist?"}
+    I -->|No| D1["Reject"]
+    I -->|Yes| A{"Does audience contain current API?"}
+    A -->|No| D2["Reject"]
+    A -->|Yes| X["Check exp, nbf, scope,<br/>token profile, and authorization"]
+    X -->|Valid| P["Allow to proceed"]
+    X -->|Invalid| D3["Reject"]
 ~~~
 
-**Chữ ký hợp lệ chỉ chứng minh token được ký bằng một khóa tương ứng.** Resource server vẫn phải xác minh issuer và audience để xác định khóa đó thuộc đúng nguồn tin cậy và token được phát hành cho đúng API.
+**A valid signature only proves the token was signed with a corresponding key.** The resource server must still verify the issuer and audience to confirm that the key belongs to the right trusted source and the token was issued for the right API.
 
-## 2. Issuer (iss) xác định nguồn tin cậy
+## 2. Issuer (`iss`) Identifies the Trusted Source
 
-Issuer là định danh của bên phát hành token, thường là Authorization Server hoặc OpenID Provider. Ví dụ:
+The issuer is the identifier of the party that issued the token, usually an Authorization Server or OpenID Provider. Example:
 
 ~~~json
 {
@@ -54,36 +54,36 @@ Issuer là định danh của bên phát hành token, thường là Authorizatio
 }
 ~~~
 
-Resource server cần biết chính xác issuer nào được phép phát hành token cho nó. Cấu hình issuer thường liên kết với metadata discovery hoặc cấu hình Authorization Server, JWKS URI, introspection endpoint, quy tắc mapping claim và chính sách token.
+The resource server needs to know exactly which issuers are allowed to issue tokens for it. Issuer configuration is typically tied to discovery metadata or Authorization Server configuration, JWKS URI, introspection endpoint, claim mapping rules, and token policies.
 
-### So sánh issuer chính xác
+### Exact Issuer Comparison
 
-Giá trị issuer là định danh có semantics chính xác theo token profile. Không tùy tiện biến đổi chuỗi trước khi so sánh. Ví dụ các giá trị sau phải được xem là khác nhau nếu cấu hình issuer không xác nhận chúng tương đương:
+The issuer value is an identifier with exact semantics per the token profile. Do not arbitrarily transform the string before comparing. For example, the following values must be treated as distinct if the issuer configuration does not confirm they are equivalent:
 
-- https://identity.example.com
-- https://identity.example.com/
-- https://identity.example.com/realms/workforce
-- https://identity.example.com/realms/partners
+- `https://identity.example.com`
+- `https://identity.example.com/`
+- `https://identity.example.com/realms/workforce`
+- `https://identity.example.com/realms/partners`
 
-Không tự bỏ dấu slash, đổi chữ hoa/thường, bỏ path hoặc chuẩn hóa URL theo ý muốn. JWT StringOrURI values được so sánh theo semantics phân biệt chữ hoa/thường; hãy dùng issuer identifier chính xác đã cấu hình.
+Do not strip trailing slashes, change case, strip paths, or normalize URLs arbitrarily. JWT StringOrURI values are compared with case-sensitive semantics; use the exact configured issuer identifier.
 
-### Không tin issuer chưa xác minh để tìm khóa tùy ý
+### Do Not Trust an Unverified Issuer to Fetch Arbitrary Keys
 
-Một lỗi nguy hiểm là đọc claim iss từ JWT chưa xác minh rồi tự động tải discovery metadata hoặc JWKS từ URL đó. Attacker có thể tạo token giả với iss trỏ đến server do họ kiểm soát, sau đó cung cấp key để ký token giả.
+A dangerous mistake is reading the `iss` claim from an unverified JWT and automatically downloading discovery metadata or JWKS from that URL. An attacker can craft a forged token with `iss` pointing to a server they control, and then supply keys to sign the forged token.
 
-Quy tắc an toàn:
+Security rules:
 
-1. Có danh sách issuer được phép từ cấu hình tin cậy.
-2. Ánh xạ issuer đã cấu hình tới metadata/JWKS hoặc introspection endpoint tương ứng.
-3. Chỉ dùng token iss như một giá trị cần so khớp với issuer đã chọn.
-4. Không theo jku, x5u hoặc URL do token tự khai để tải khóa nếu không có policy tin cậy rõ ràng.
-5. Nếu hỗ trợ nhiều issuer, mỗi issuer phải có trust configuration và validation policy riêng.
+1. Maintain a list of allowed issuers from trusted configuration.
+2. Map each configured issuer to its corresponding metadata/JWKS or introspection endpoint.
+3. Only use the token's `iss` as a value to match against the selected configured issuer.
+4. Do not follow `jku`, `x5u`, or URLs self-declared by the token to fetch keys unless an explicit trust policy exists.
+5. If multiple issuers are supported, each issuer must have its own trust configuration and validation policy.
 
-Issuer không phải tên hiển thị. Nó là một phần của ranh giới bảo mật.
+An issuer is not a display name. It is part of the security boundary.
 
-## 3. Audience (aud) xác định nơi được phép nhận token
+## 3. Audience (`aud`) Identifies Where the Token Is Allowed to Be Accepted
 
-Audience cho biết token được dự định sử dụng bởi resource server hoặc đối tượng nhận nào. Ví dụ access token dành cho Orders API:
+Audience indicates which resource server or recipient the token is intended for. Example access token for the Orders API:
 
 ~~~json
 {
@@ -95,11 +95,11 @@ Audience cho biết token được dự định sử dụng bởi resource serve
 }
 ~~~
 
-Orders API cần xác minh audience có chứa identifier được cấu hình cho chính nó. Inventory API không được chấp nhận token này chỉ vì cùng tin issuer đó.
+The Orders API must verify that the audience contains the identifier configured for itself. The Inventory API must not accept this token just because it trusts the same issuer.
 
-### Audience có thể là chuỗi hoặc mảng
+### Audience Can Be a String or an Array
 
-Theo JWT, aud có thể là một StringOrURI hoặc một mảng các giá trị StringOrURI. Ví dụ:
+According to JWT, `aud` can be a single StringOrURI or an array of StringOrURI values. Example:
 
 ~~~json
 {
@@ -107,7 +107,7 @@ Theo JWT, aud có thể là một StringOrURI hoặc một mảng các giá tr�
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~json
 {
@@ -115,69 +115,69 @@ Hoặc:
 }
 ~~~
 
-Resource server cần kiểm tra identifier của mình có nằm trong tập audience được phép hay không. Nếu token có nhiều audience, việc chấp nhận phải phù hợp với policy và token profile; không tự suy ra rằng mọi API trong hệ thống đều được phép nhận token đó.
+The resource server needs to check whether its own identifier is within the allowed audience set. If a token has multiple audiences, acceptance must align with policy and token profile; never infer that every API in the system is allowed to receive that token.
 
-### Audience không đồng nghĩa client_id
+### Audience Is Not Equivalent to `client_id`
 
-- **client_id** định danh OAuth client đang yêu cầu token hoặc đã được xác thực.
-- **aud** định danh resource server hoặc recipient được token hướng tới.
-- **sub** định danh subject mà token đại diện.
-- **azp** trong một số OIDC ID token biểu diễn authorized party.
+- **`client_id`** identifies the OAuth client requesting the token or already authenticated.
+- **`aud`** identifies the resource server or recipient the token is directed to.
+- **`sub`** identifies the subject the token represents.
+- **`azp`** in some OIDC ID tokens represents the authorized party.
 
-Ví dụ token do orders-service yêu cầu có thể có client_id là orders-service nhưng audience là inventory-api. API đích phải kiểm tra audience của chính nó, không so sánh aud với client_id một cách máy móc.
+For example, a token requested by `orders-service` might have `client_id` equal to `orders-service` while its audience is `inventory-api`. The target API must check its own audience, rather than mechanically comparing `aud` with `client_id`.
 
-## 4. Hậu quả khi bỏ qua issuer
+## 4. Consequences of Ignoring the Issuer
 
-Nếu API không kiểm tra issuer, các tình huống sau có thể xảy ra:
+If an API does not check the issuer, the following situations can occur:
 
-1. **Token từ issuer ngoài trust boundary:** API chấp nhận token do Authorization Server không được tổ chức tin cậy phát hành.
-2. **Issuer confusion:** hai hệ thống có cấu trúc claim giống nhau nhưng cấp quyền theo policy khác nhau.
-3. **Subject collision:** cùng chuỗi sub ở hai issuer có thể đại diện cho hai danh tính khác nhau; bỏ iss khiến hệ thống nhầm hai chủ thể.
-4. **Key confusion:** verifier chọn nhầm key hoặc cấu hình issuer không đúng với token.
-5. **Tenant/realm confusion:** token từ realm hoặc tenant identity khác được chấp nhận như token của realm hiện tại.
-6. **Federation bypass:** token từ một identity provider không được phê duyệt có thể đi vào API chỉ vì chữ ký hợp lệ.
+1. **Tokens from outside the trust boundary:** the API accepts tokens issued by an Authorization Server not trusted by the organization.
+2. **Issuer confusion:** two systems have similar claim structures but grant permissions under different policies.
+3. **Subject collision:** the same `sub` string across two issuers can represent two different identities; omitting `iss` causes the system to confuse two principals.
+4. **Key confusion:** the verifier selects the wrong key or an issuer configuration that does not match the token.
+5. **Tenant/realm confusion:** a token from another realm or identity tenant is accepted as a token of the current realm.
+6. **Federation bypass:** tokens from an unapproved identity provider can enter the API simply because the signature is valid.
 
-### Ví dụ subject collision
+### Subject Collision Example
 
-Issuer A và issuer B đều phát hành token có sub=alice. Nhưng Alice ở issuer A là nhân viên nội bộ, còn Alice ở issuer B là người dùng đối tác. Nếu hệ thống chỉ dùng sub để tìm tài khoản, hai danh tính có thể bị nhập nhằng.
+Issuer A and issuer B both issue tokens with `sub=alice`. However, Alice in issuer A is an internal employee, while Alice in issuer B is a partner user. If the system only uses `sub` to look up accounts, the two identities can be conflated.
 
-Một định danh subject thường phải được hiểu trong ngữ cảnh issuer. Khi lưu liên kết danh tính hoặc audit, dùng cặp issuer + subject, hoặc một internal principal ID đã được ánh xạ an toàn.
+A subject identifier should generally be interpreted within the context of its issuer. When storing identity links or audit records, use the `(issuer, subject)` pair or a safely mapped internal principal ID.
 
-## 5. Hậu quả khi bỏ qua audience
+## 5. Consequences of Ignoring the Audience
 
-Nếu API không kiểm tra audience, token dành cho một resource có thể bị sử dụng ở resource khác:
+If an API does not check the audience, a token intended for one resource can be used at another resource:
 
-- Token dành cho Inventory API được gửi sang Orders API.
-- Token dành cho API staging được gửi sang production API nếu issuer/key dùng chung và verifier không phân biệt audience.
-- Token có scope rộng ở một API được dùng làm bearer token ở API không nằm trong intended recipient.
-- Một token được cấp cho client frontend hoặc OIDC client bị nhầm là access token dành cho backend API.
+- A token intended for the Inventory API is sent to the Orders API.
+- A token intended for a staging API is sent to a production API if issuers/keys are shared and the verifier does not distinguish audiences.
+- A token with broad scopes on one API is used as a bearer token at an API outside its intended recipients.
+- A token issued for a frontend client or OIDC client is mistaken for an access token intended for a backend API.
 
-Điều này tạo điều kiện cho **cross-service token replay**, confused deputy và mở rộng phạm vi ảnh hưởng khi bearer token bị đánh cắp.
+This enables **cross-service token replay**, confused deputy attacks, and expanded blast radius when a bearer token is stolen.
 
-### Scope không thay thế audience
+### Scope Does Not Replace Audience
 
-Scope mô tả quyền được cấp, còn audience xác định nơi token được dự định sử dụng. Một token có scope orders.read vẫn không nên được chấp nhận ở API không nằm trong audience, dù tên scope có vẻ liên quan.
+Scope describes granted permissions, whereas audience specifies where the token is intended to be used. A token with scope `orders.read` still should not be accepted at an API not in its audience, even if the scope name looks relevant.
 
-Tương tự, audience đúng không chứng minh caller có đủ quyền. Sau khi kiểm tra issuer và audience, API vẫn phải kiểm tra scope, role, subject, actor, tenant và quyền trên tài nguyên.
+Similarly, a matching audience does not prove the caller has sufficient permissions. After checking issuer and audience, the API must still check scope, role, subject, actor, tenant, and resource permissions.
 
 ~~~mermaid
 flowchart LR
-    A["Issuer đúng"] --> B["Audience đúng"]
-    B --> C["Token còn hiệu lực"]
-    C --> D["Scope/authority đủ"]
+    A["Valid issuer"] --> B["Valid audience"]
+    B --> C["Token still valid in time"]
+    C --> D["Sufficient scope/authority"]
     D --> E["Object-level authorization"]
-    E --> F["Thực thi nghiệp vụ"]
+    E --> F["Execute operation"]
 ~~~
 
-Các bước này bổ sung cho nhau. Không bỏ qua một bước chỉ vì bước khác đã thành công.
+These steps complement each other. Never skip one step just because another succeeded.
 
-## 6. Phân biệt access token và OIDC ID token
+## 6. Distinguishing Access Tokens and OIDC ID Tokens
 
-Một lỗi phổ biến là gửi **ID token** đến API như thể đó là access token.
+A common error is sending an **ID token** to an API as if it were an access token.
 
-ID token được OpenID Connect phát hành cho OIDC client để cung cấp thông tin xác thực đăng nhập. Audience của ID token thường là client_id của ứng dụng đăng nhập. Access token được cấp để gọi resource server; audience của nó cần phù hợp API đích theo token profile.
+An ID token is issued by OpenID Connect to an OIDC client to provide login authentication details. The audience of an ID token is typically the `client_id` of the logging-in application. An access token is issued for calling a resource server; its audience should match the target API per the token profile.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -189,71 +189,71 @@ Ví dụ:
 }
 ~~~
 
-Nếu Orders API nhận ID token có aud=web-portal-client, API phải từ chối vì token không được cấp cho orders-api. Việc ID token có chữ ký hợp lệ và sub hợp lệ không biến nó thành access token.
+If the Orders API receives an ID token with `aud=web-portal-client`, the API must reject it because the token was not issued for `orders-api`. Having a valid signature and a valid `sub` does not turn an ID token into an access token.
 
-### Kiểm tra token type/profile
+### Checking Token Type/Profile
 
-- API chỉ chấp nhận access token theo profile được cấu hình.
-- Không chấp nhận ID token chỉ vì JWT decode thành công.
-- Nếu dùng JWT access token profile, tuân thủ profile đó, bao gồm các claim/headers bắt buộc và quy tắc validation.
-- Với opaque access token, xác minh qua introspection theo resource server context.
-- Không chỉ dựa vào typ header nếu token profile còn yêu cầu các kiểm tra khác.
+- The API accepts only access tokens conforming to the configured profile.
+- Do not accept an ID token just because JWT decoding succeeds.
+- If using the JWT access token profile, adhere to that profile, including mandatory claims/headers and validation rules.
+- For opaque access tokens, verify via introspection within the resource server context.
+- Do not rely solely on the `typ` header if the token profile requires additional checks.
 
-RFC 9068 định nghĩa JWT Profile for OAuth 2.0 Access Tokens. OpenID Connect Core định nghĩa ID token. Hai loại token phục vụ mục đích khác nhau và không thể thay thế nhau tùy tiện.
+RFC 9068 defines the JWT Profile for OAuth 2.0 Access Tokens. OpenID Connect Core defines ID tokens. The two token types serve different purposes and cannot be substituted arbitrarily.
 
-## 7. Những kiểm tra cần thực hiện cho JWT access token
+## 7. Checks Required for a JWT Access Token
 
-Một resource server nên thực hiện tối thiểu các bước sau, theo token profile và chính sách của tổ chức:
+A resource server should perform at least the following steps, per token profile and organizational policy:
 
-1. Nhận token từ vị trí giao thức hợp lệ, thường là Authorization: Bearer.
-2. Xác định issuer từ tập cấu hình tin cậy, không tải key từ nguồn tùy ý.
-3. Xác minh chữ ký bằng public key thuộc issuer đã chọn.
-4. Chỉ cho phép thuật toán ký đã cấu hình.
-5. So khớp iss với issuer mong đợi.
-6. Xác minh aud có chứa resource identifier của API hiện tại.
-7. Kiểm tra exp, nbf và các yêu cầu thời gian khác.
-8. Xác minh token đúng loại/profile access token.
-9. Kiểm tra scope/authority, tenant, actor và các claim cần cho authorization.
-10. Áp dụng quyền trên resource cụ thể và ghi audit event an toàn.
+1. Extract the token from a valid protocol location, typically `Authorization: Bearer`.
+2. Determine the issuer from a trusted configuration set; do not load keys from arbitrary sources.
+3. Verify the signature using a public key belonging to the selected issuer.
+4. Only allow configured signing algorithms.
+5. Match `iss` against the expected issuer.
+6. Verify `aud` contains the resource identifier of the current API.
+7. Check `exp`, `nbf`, and other time requirements.
+8. Verify the token matches the access token type/profile.
+9. Check scope/authority, tenant, actor, and claims required for authorization.
+10. Enforce permissions on the specific resource and record a safe audit event.
 
-### JWT validation không phải chỉ decode
+### JWT Validation Is Not Just Decoding
 
-JWT thường có dạng header.payload.signature. Base64URL decode header/payload chỉ giúp đọc dữ liệu; nó không xác minh tính toàn vẹn hay nguồn phát hành. Không dùng thư viện decode-only để quyết định authorization.
+A JWT typically has the form `header.payload.signature`. Base64URL-decoding the header/payload only reads the data; it does not verify integrity or origin. Do not use a decode-only library to make authorization decisions.
 
-### Kiểm tra thuật toán và key ID
+### Checking Algorithm and Key ID
 
-Không chấp nhận thuật toán do token tự chọn nếu không nằm trong allowlist. Cấu hình thuật toán phải phù hợp key type và token issuer. Không cho phép fallback sang none hoặc thuật toán yếu chỉ để token validation không báo lỗi.
+Do not accept an algorithm chosen by the token if it is not in the allowlist. Algorithm configuration must match the key type and token issuer. Never allow fallback to `none` or weak algorithms just to avoid token validation failures.
 
-kid giúp chọn key trong JWKS đã tin cậy của issuer. kid không chứng minh issuer, không chứng minh audience và không cho phép verifier tải key từ URL tùy ý. Nếu kid không tìm thấy, có thể refresh JWKS theo cơ chế an toàn rồi từ chối nếu vẫn không có key phù hợp.
+`kid` helps select a key from the issuer's trusted JWKS. `kid` does not prove the issuer, does not prove the audience, and does not permit the verifier to fetch keys from arbitrary URLs. If `kid` is not found, JWKS can be refreshed using a safe mechanism, then reject if no matching key exists.
 
-## 8. JWT có nhiều issuer: chọn đúng trust configuration
+## 8. Multi-Issuer JWTs: Selecting the Right Trust Configuration
 
-Một resource server có thể nhận token từ nhiều Authorization Server, ví dụ identity provider nội bộ, identity provider đối tác, authorization server riêng cho workload hoặc realm riêng cho từng nhóm người dùng.
+A resource server may accept tokens from multiple Authorization Servers—for example, an internal identity provider, a partner identity provider, a dedicated workload authorization server, or separate realms for different user groups.
 
-Không nên tạo một validator quá rộng chấp nhận mọi issuer cùng một bộ claim. Mỗi issuer có thể có JWKS URI, key rotation, audience/resource, subject mapping, scope naming, token profile và quy trình revoke khác nhau.
+Do not create a single overly broad validator that accepts every issuer with the same claim set. Each issuer can have a different JWKS URI, key rotation schedule, audience/resource, subject mapping, scope naming, token profile, and revocation process.
 
-### Quy trình multi-issuer an toàn
+### Safe Multi-Issuer Flow
 
 ~~~mermaid
 flowchart TD
     T["Incoming token"] --> R["Resolve candidate issuer<br/>from configured allowlist"]
-    R --> A{"Issuer đã đăng ký?"}
-    A -->|Không| D["Reject"]
-    A -->|Có| K["Load only that issuer's<br/>trusted metadata and keys"]
+    R --> A{"Is issuer registered?"}
+    A -->|No| D["Reject"]
+    A -->|Yes| K["Load only that issuer's<br/>trusted metadata and keys"]
     K --> V["Verify signature + exact iss"]
     V --> U["Validate audience and token profile"]
     U --> P["Apply issuer-specific<br/>scope and authorization policy"]
 ~~~
 
-Trong triển khai multi-issuer, issuer resolution có thể cần đọc claim iss trước khi xác minh để chọn candidate configuration. Giá trị đó chỉ được dùng để tra trong **allowlist tĩnh hoặc registry tin cậy**; sau đó verifier phải xác minh chữ ký và kiểm tra iss khớp chính xác với issuer của configuration đã chọn. Không dùng untrusted iss để tạo trust mới hoặc tải metadata từ host bất kỳ.
+In a multi-issuer implementation, issuer resolution may need to read the `iss` claim before verification to select a candidate configuration. That value must only be used to look up in a **static allowlist or trusted registry**; the verifier must then verify the signature and ensure `iss` matches the selected configuration's issuer exactly. Never use an untrusted `iss` to establish new trust or load metadata from an arbitrary host.
 
-Nếu hai issuer cùng phát hành sub=12345, không coi đó là cùng một principal trừ khi identity mapping có chủ đích. Khóa định danh có thể là issuer + subject hoặc internal user ID đã được xác minh.
+If two issuers both issue `sub=12345`, do not treat them as the same principal unless intentional identity mapping exists. The identifying key can be `issuer + subject` or a verified internal user ID.
 
-## 9. Kiểm tra issuer và audience với Spring Security Resource Server
+## 9. Checking Issuer and Audience With Spring Security Resource Server
 
-Khi cấu hình Spring Security bằng issuer-uri, framework có thể discovery metadata và thiết lập JWT decoder. Tuy nhiên, **không nên giả định việc cấu hình issuer-uri tự động kiểm tra audience của API**. Resource server cần thêm validator cho audience mong đợi.
+When configuring Spring Security with `issuer-uri`, the framework can discover metadata and set up a JWT decoder. However, **do not assume configuring `issuer-uri` automatically checks the API's audience**. The resource server needs to add a validator for the expected audience.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -264,9 +264,9 @@ spring:
           issuer-uri: https://identity.example.com/realms/workforce
 ~~~
 
-Đây là cấu hình issuer đã biết trước. Trong production, issuer URI phải đến từ cấu hình được quản lý và tin cậy, không lấy từ query/header hoặc URL trong JWT chưa xác minh.
+This configures a known issuer in advance. In production, the issuer URI must come from managed, trusted configuration, not from query/header parameters or an unverified JWT URL.
 
-### Audience validator
+### Audience Validator
 
 ~~~java
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -299,9 +299,9 @@ public final class RequiredAudienceValidator
 }
 ~~~
 
-Validator trên kiểm tra audience chính xác đã cấu hình. Nó không tự xác minh chữ ký hoặc issuer; các việc đó do decoder và validator khác đảm nhiệm.
+The validator above checks the exact configured audience. It does not verify the signature or issuer itself; those tasks are handled by the decoder and other validators.
 
-### Kết hợp issuer, thời gian và audience
+### Combining Issuer, Time, and Audience
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -343,23 +343,23 @@ public class JwtSecurityConfiguration {
 }
 ~~~
 
-Ví dụ này dùng issuer cố định đã cấu hình và kết hợp validator mặc định với audience validator. Tùy phiên bản Spring Security, cách khởi tạo decoder và các validator có thể khác; hãy kiểm tra API của phiên bản đang dùng.
+This example uses a fixed configured issuer and combines the default validator with an audience validator. Depending on your Spring Security version, decoder initialization and validators may differ; verify the API for the version in use.
 
-### Các điểm cần xác minh trong cấu hình thật
+### Points to Verify in Real Configuration
 
-- Issuer chính xác, bao gồm path và trailing slash theo metadata đã đăng ký.
-- JWKS URI chỉ đến nguồn thuộc issuer đã tin cậy.
-- Audience là identifier của resource server hiện tại.
-- Decoder không bỏ qua validator mặc định về thời gian.
-- Thuật toán được giới hạn theo policy.
-- Resource server không chấp nhận ID token.
-- Test xác nhận token sai issuer và sai audience đều bị từ chối.
+- Exact issuer, including path and trailing slash per registered metadata.
+- JWKS URI points to a source belonging to the trusted issuer.
+- Audience is the identifier of the current resource server.
+- Decoder does not bypass default time validators.
+- Algorithms are restricted per policy.
+- Resource server does not accept ID tokens.
+- Tests confirm tokens with wrong issuer and wrong audience are both rejected.
 
-## 10. Kiểm tra issuer/audience với opaque access token
+## 10. Checking Issuer/Audience With Opaque Access Tokens
 
-Opaque token không thể tự decode để đọc claims. Resource server thường dùng **introspection endpoint** theo RFC 7662 để hỏi Authorization Server về trạng thái và metadata.
+Opaque tokens cannot be decoded locally to read claims. Resource servers typically use an **introspection endpoint** per RFC 7662 to query the Authorization Server for status and metadata.
 
-Một introspection response có thể chứa các trường như:
+An introspection response may contain fields such as:
 
 ~~~json
 {
@@ -373,23 +373,23 @@ Một introspection response có thể chứa các trường như:
 }
 ~~~
 
-Các claim cụ thể được trả về phụ thuộc Authorization Server và profile triển khai. Resource server cần bảo đảm introspection endpoint trả metadata đủ để xác minh issuer/audience theo yêu cầu. Nếu profile không trả issuer hoặc audience, phải có ràng buộc tương đương được xác nhận trong cấu hình/resource registration; không tự suy đoán.
+The specific claims returned depend on the Authorization Server and deployment profile. The resource server must ensure the introspection endpoint returns enough metadata to verify issuer/audience as required. If the profile does not return issuer or audience, an equivalent constraint must be verified in configuration/resource registration; never guess.
 
-### Quy trình introspection
+### Introspection Flow
 
-1. Resource server gửi token tới introspection endpoint qua TLS.
-2. Resource server xác thực với endpoint bằng client authentication đã đăng ký.
-3. Authorization Server trả metadata.
-4. Resource server yêu cầu active=true.
-5. Resource server xác minh issuer và audience theo contract.
-6. Resource server kiểm tra scope, subject, client và authorization policy.
-7. Resource server áp dụng cache theo TTL phù hợp và xử lý revoke propagation.
+1. The resource server sends the token to the introspection endpoint over TLS.
+2. The resource server authenticates with the endpoint using its registered client authentication.
+3. The Authorization Server returns metadata.
+4. The resource server requires `active=true`.
+5. The resource server verifies issuer and audience per contract.
+6. The resource server checks scope, subject, client, and authorization policy.
+7. The resource server applies caching with an appropriate TTL and handles revocation propagation.
 
-Nếu active=false, introspection timeout hoặc metadata cần thiết không thể xác minh, API phải từ chối theo policy. Không fallback sang chấp nhận token chỉ vì trước đây token từng hợp lệ.
+If `active=false`, introspection times out, or required metadata cannot be verified, the API must reject per policy. Never fall back to accepting a token merely because it was previously valid.
 
-### Spring opaque token
+### Spring Opaque Tokens
 
-Cấu hình cơ bản có thể khai báo:
+Basic configuration can be declared as:
 
 ~~~yaml
 spring:
@@ -402,11 +402,11 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ~~~
 
-Client secret phải được inject từ secret manager hoặc cơ chế bảo mật phù hợp. Không commit secret vào repository hoặc ghi vào log. Nếu cần kiểm tra issuer/audience bổ sung, có thể bọc OpaqueTokenIntrospector để xác minh các attribute được Authorization Server trả về; cần fail closed nếu attribute bắt buộc bị thiếu.
+The client secret must be injected from a secret manager or secure mechanism. Never commit secrets to a repository or write them to logs. If additional issuer/audience checks are needed, wrap `OpaqueTokenIntrospector` to verify attributes returned by the Authorization Server; fail closed if mandatory attributes are missing.
 
-## 11. Audience trong token exchange và service-to-service
+## 11. Audience in Token Exchange and Service-to-Service Calls
 
-Trong chuỗi microservices, token được cấp cho service A không tự động dùng được ở service B.
+In a microservice chain, a token issued for service A is not automatically usable at service B.
 
 ~~~mermaid
 sequenceDiagram
@@ -416,91 +416,91 @@ sequenceDiagram
 
     O->>AS: Token exchange<br/>subject token + audience=inventory-api<br/>scope=inventory.read
     AS->>AS: Validate issuer, subject, actor<br/>and exchange policy
-    AS-->>O: Token mới aud=inventory-api
+    AS-->>O: New token aud=inventory-api
     O->>I: Request + exchanged access token
     I->>I: Verify iss + aud + exp + scope
     I-->>O: Inventory response
 ~~~
 
-Orders Service không nên chuyển nguyên token có audience orders-api sang Inventory API. Khi cần giữ ngữ cảnh người dùng, có thể dùng OAuth 2.0 Token Exchange (RFC 8693) để xin token mới với audience/resource và scope phù hợp.
+Orders Service should not forward a token with audience `orders-api` as-is to Inventory API. When user context needs to be preserved, OAuth 2.0 Token Exchange (RFC 8693) can be used to obtain a new token with the appropriate audience/resource and scope.
 
-Token exchange không bỏ qua validation ở downstream:
+Token exchange does not bypass downstream validation:
 
-- Authorization Server phải xác minh subject token và client/actor.
-- Token mới phải được giới hạn resource/audience và scope.
-- Inventory API vẫn phải kiểm tra issuer, audience, thời gian, token type và authorization.
-- Không tin header X-User-Id hoặc X-Tenant-Id do caller tự khai thay cho token đã xác minh.
-- Cache token exchange phải phân biệt subject, actor, audience, scope và tenant context.
+- The Authorization Server must verify the subject token and client/actor.
+- The new token must be restricted in resource/audience and scope.
+- Inventory API must still check issuer, audience, timestamps, token type, and authorization.
+- Do not trust `X-User-Id` or `X-Tenant-Id` headers self-declared by the caller instead of a verified token.
+- Token exchange caches must distinguish subject, actor, audience, scope, and tenant context.
 
-## 12. Gateway không được thay thế kiểm tra issuer/audience của API
+## 12. Gateways Must Not Replace API Issuer/Audience Checks
 
-API gateway có thể xác minh token trước khi chuyển request tới backend. Nhưng nếu backend có thể được gọi trực tiếp, backend vẫn cần kiểm tra token hoặc chỉ tin một identity assertion được bảo vệ bằng ranh giới kết nối đáng tin.
+An API gateway can verify tokens before forwarding requests to the backend. However, if the backend can be called directly, the backend still needs to verify the token or trust only an identity assertion protected by a trusted connection boundary.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Gateway chỉ xác minh chữ ký nhưng không kiểm tra iss/aud.
-- Gateway xác minh audience của chính gateway, sau đó chuyển token gốc sang backend có audience khác.
-- Backend bỏ validation vì cho rằng mọi request đều đi qua gateway.
-- Header danh tính do client gửi không bị xóa trước khi gateway ghi header nội bộ.
-- Đường mạng bypass gateway vẫn truy cập được backend.
+- The gateway verifies only the signature without checking `iss`/`aud`.
+- The gateway checks its own audience, then forwards the original token to a backend that has a different audience.
+- The backend skips validation assuming every request goes through the gateway.
+- Client-supplied identity headers are not stripped before the gateway writes internal headers.
+- Network paths bypassing the gateway can still reach the backend.
 
-Nếu gateway terminate token validation và chuyển identity assertion, phải bảo vệ gateway-to-backend hop, xác thực gateway, loại header inbound giả mạo và giới hạn backend chỉ nhận assertion từ nguồn tin cậy. Contract giữa gateway và backend cần quy định audience/service identity rõ ràng.
+If the gateway terminates token validation and passes an identity assertion, the gateway-to-backend hop must be protected, the gateway must be authenticated, forged inbound headers must be stripped, and the backend must restrict itself to accepting assertions only from trusted sources. The contract between gateway and backend must clearly specify audience/service identity.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Misconfigurations
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Error | Why it is dangerous | How to fix |
 |---|---|---|
-| Chỉ xác minh chữ ký JWT | Token có thể đến từ issuer khác | Kiểm tra iss với issuer allowlist |
-| Không kiểm tra aud | Token API A bị dùng ở API B | Kiểm tra audience của resource server hiện tại |
-| So sánh aud với client_id | Hai định danh có mục đích khác nhau | Cấu hình resource identifier riêng |
-| Tin iss chưa xác minh để tải JWKS | Có thể bị SSRF/key injection hoặc trust injection | Chỉ tra issuer trong allowlist |
-| Chấp nhận mọi issuer dùng chung một key | Không giữ được ranh giới giữa issuer | Trust config và validator theo từng issuer |
-| Bỏ qua trailing slash/path của issuer | Có thể gộp hoặc nhầm issuer | So khớp chính xác theo cấu hình |
-| Chấp nhận ID token tại API | Token dành cho OIDC client, không phải API | Chỉ nhận access token đúng profile |
-| Chỉ kiểm tra scope | Scope không xác định resource recipient | Kiểm tra cả audience |
-| Chỉ kiểm tra audience | Token vẫn có thể hết hạn hoặc thiếu quyền | Kiểm tra exp/nbf, scope và authorization |
-| Tin introspection active=true mà không xét resource | Token active nhưng không dành cho API này | Kiểm tra audience/resource metadata |
-| Gateway xác minh, backend bỏ qua mọi trust boundary | Có thể bypass gateway hoặc giả header | Bảo vệ hop và backend validation |
-| Cache kết quả validation quá lâu | Revoke/key/metadata thay đổi nhưng cache stale | TTL và invalidation phù hợp |
+| Verifying only JWT signature | Token could come from another issuer | Check `iss` against an issuer allowlist |
+| Not checking `aud` | Token for API A gets used at API B | Verify the current resource server's audience |
+| Comparing `aud` with `client_id` | The two identifiers serve different purposes | Configure a separate resource identifier |
+| Trusting unverified `iss` to load JWKS | Enables SSRF/key injection or trust injection | Look up issuers only in an allowlist |
+| Accepting any issuer sharing a key | Fails to preserve boundaries between issuers | Separate trust config and validators per issuer |
+| Ignoring issuer trailing slash/path | Can merge or confuse issuers | Match exact configured identifier |
+| Accepting ID tokens at an API | Token is meant for the OIDC client, not the API | Accept only access tokens matching the profile |
+| Checking only scope | Scope does not identify the resource recipient | Check audience as well |
+| Checking only audience | Token may still be expired or lack permissions | Check `exp`/`nbf`, scope, and authorization |
+| Trusting introspection `active=true` without checking resource | Token is active but not intended for this API | Verify audience/resource metadata |
+| Gateway validates, backend skips all trust boundaries | Gateway can be bypassed or headers forged | Protect the hop and maintain backend validation |
+| Caching validation results too long | Revocation/key/metadata changes leave cache stale | Use appropriate TTL and invalidation |
 
-## 14. Kiểm thử issuer và audience
+## 14. Testing Issuer and Audience
 
-Cần có test âm tính cho từng điều kiện độc lập. Nếu chỉ test token hợp lệ, một validator bị thiếu vẫn có thể làm test xanh.
+Negative tests are required for each condition independently. If only valid tokens are tested, a missing validator can still let tests pass.
 
-### Ma trận kiểm thử cơ bản
+### Basic Test Matrix
 
-| Issuer | Audience | Token còn hạn | Kết quả mong đợi |
+| Issuer | Audience | Token still valid? | Expected Result |
 |---|---|---|---|
-| Trusted issuer | orders-api | Có | Tiếp tục kiểm tra scope/authorization |
-| Untrusted issuer | orders-api | Có | Từ chối |
-| Trusted issuer | inventory-api | Có | Từ chối tại Orders API |
-| Trusted issuer | Không có aud | Có | Từ chối nếu profile/API yêu cầu aud |
-| Trusted issuer | orders-api + reporting-api | Có | Chấp nhận nếu policy cho phép nhiều audience |
-| Trusted issuer | orders-api | Hết hạn | Từ chối |
-| Trusted issuer | orders-api | Chưa tới nbf | Từ chối |
-| Issuer sai path/realm | orders-api | Có | Từ chối |
-| Trusted issuer | audience của web client | Có | Từ chối tại resource API |
-| Untrusted issuer | audience của API | Hết hạn | Từ chối |
+| Trusted issuer | `orders-api` | Yes | Proceed to scope/authorization checks |
+| Untrusted issuer | `orders-api` | Yes | Reject |
+| Trusted issuer | `inventory-api` | Yes | Reject at Orders API |
+| Trusted issuer | No `aud` | Yes | Reject if profile/API requires `aud` |
+| Trusted issuer | `orders-api` + `reporting-api` | Yes | Accept if policy allows multiple audiences |
+| Trusted issuer | `orders-api` | Expired | Reject |
+| Trusted issuer | `orders-api` | Before `nbf` | Reject |
+| Wrong issuer path/realm | `orders-api` | Yes | Reject |
+| Trusted issuer | Web client's audience | Yes | Reject at resource API |
+| Untrusted issuer | API's audience | Expired | Reject |
 
-### Những test nâng cao
+### Advanced Tests
 
-- JWT chữ ký hợp lệ từ issuer A nhưng gửi đến API chỉ tin issuer B.
-- Hai issuer dùng cùng sub để xác nhận không nhầm principal.
-- Token có nhiều audience và policy chỉ cho phép một số tập hợp nhất định.
-- Token có aud kiểu sai định dạng hoặc giá trị rỗng.
-- kid hợp lệ ở JWKS issuer A nhưng token khai issuer B.
-- JWT header chứa jku/x5u trỏ tới host không tin cậy.
-- ID token có aud là client_id bị gửi đến API.
-- Token exchange tạo token sai audience.
-- Opaque token active=true nhưng introspection audience không khớp.
-- Opaque introspection thiếu metadata bắt buộc.
-- Introspection timeout hoặc trả active=false.
-- JWKS rotation khiến key mới chưa được phân phối.
-- Gateway bỏ validation nhưng backend vẫn được gọi trực tiếp.
+- JWT with a valid signature from issuer A sent to an API that only trusts issuer B.
+- Two issuers using the same `sub` to confirm principals are not conflated.
+- Token with multiple audiences when policy allows only certain combinations.
+- Token with malformed `aud` type or empty value.
+- `kid` valid in issuer A's JWKS while the token declares issuer B.
+- JWT header containing `jku`/`x5u` pointing to an untrusted host.
+- ID token with `aud` set to `client_id` sent to the API.
+- Token exchange producing a token with the wrong audience.
+- Opaque token with `active=true` but mismatched introspection audience.
+- Opaque introspection missing mandatory metadata.
+- Introspection timeout or returning `active=false`.
+- JWKS rotation where a new key has not yet been distributed.
+- Gateway strips validation while the backend remains directly reachable.
 
-## 15. Kiểm thử validator trong Java
+## 15. Testing Validators in Java
 
-Có thể kiểm tra RequiredAudienceValidator trực tiếp bằng unit test:
+You can test `RequiredAudienceValidator` directly with a unit test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -567,11 +567,11 @@ class RequiredAudienceValidatorTest {
 }
 ~~~
 
-Unit test này chỉ kiểm tra audience validator. Nó không chứng minh chữ ký, issuer, thuật toán hoặc token profile được xác minh. Cần test riêng cho issuer/time validator và integration test đi qua decoder/filter chain.
+This unit test only tests the audience validator. It does not prove that the signature, issuer, algorithm, or token profile are verified. Separate tests are required for the issuer/time validator, as well as integration tests passing through the decoder/filter chain.
 
-### Kiểm tra issuer validator
+### Testing the Issuer Validator
 
-Có thể dùng validator do Spring Security cung cấp:
+You can use the validator provided by Spring Security:
 
 ~~~java
 OAuth2TokenValidator<Jwt> issuerValidator =
@@ -580,13 +580,13 @@ OAuth2TokenValidator<Jwt> issuerValidator =
     );
 ~~~
 
-Sau đó test token có issuer đúng, issuer sai, token hết hạn và token chưa tới nbf. Trong integration test, sử dụng JWT ký bằng key test và decoder cấu hình JWKS/issuer phù hợp; không dùng postprocessor giả Authentication để kết luận chữ ký đã được kiểm tra.
+Then test tokens with the right issuer, wrong issuer, expired tokens, and tokens not yet at `nbf`. In integration tests, use a JWT signed with a test key and a decoder configured with matching JWKS/issuer; do not use a mock `Authentication` postprocessor to conclude that signatures are being checked.
 
-## 16. Test qua MockMvc: hiểu đúng phạm vi
+## 16. Testing via MockMvc: Understanding the Scope
 
-Spring Security Test có request postprocessor jwt() để tạo JWT Authentication giả cho request. Nó hữu ích khi kiểm tra authorization/controller/method security, nhưng thường bỏ qua quá trình decoder xác minh chữ ký và các validator issuer/audience.
+Spring Security Test has a `jwt()` request postprocessor to synthesize a mock JWT `Authentication` for a request. It is useful for testing authorization/controller/method security, but it generally bypasses the decoder's signature verification and issuer/audience validators.
 
-Ví dụ:
+Example:
 
 ~~~java
 mvc.perform(get("/api/orders")
@@ -600,100 +600,100 @@ mvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ~~~
 
-Đây là test authorization với JWT Authentication được dựng sẵn. Để kiểm tra issuer/audience validation thực tế, cần gửi token ký thật qua filter chain và dùng JwtDecoder thật hoặc test decoder riêng.
+This is an authorization test using a pre-constructed JWT `Authentication`. To test actual issuer/audience validation, send a real signed token through the filter chain using a real `JwtDecoder` or test the decoder separately.
 
-Không viết test chỉ với jwt() rồi kết luận API đã xác minh chữ ký và issuer. Hãy ghi rõ test đang kiểm tra lớp nào.
+Do not write tests using only `jwt()` and conclude that the API verifies signatures and issuers. Explicitly note which layer each test exercises.
 
-## 17. Xử lý lỗi và phản hồi HTTP
+## 17. Error Handling and HTTP Responses
 
-Khi bearer token không hợp lệ, resource server thường trả 401 Unauthorized và có thể dùng challenge theo RFC 6750 với error invalid_token. Nếu token hợp lệ nhưng thiếu scope/quyền, API thường trả 403 Forbidden.
+When a bearer token is invalid, a resource server typically returns `401 Unauthorized` and may use an RFC 6750 challenge with error `invalid_token`. If the token is valid but lacks scope/permissions, the API typically returns `403 Forbidden`.
 
-Phân biệt:
+Distinction:
 
-- **401:** token thiếu, chữ ký sai, issuer không tin cậy, audience sai, hết hạn hoặc token không đúng profile.
-- **403:** token đã được xác thực và phù hợp resource nhưng caller không có scope/role/quyền nghiệp vụ.
-- **404:** một số API có thể dùng để tránh tiết lộ sự tồn tại của resource; đây là lựa chọn object-level policy, không thay cho token validation.
+- **401:** missing token, invalid signature, untrusted issuer, wrong audience, expired, or wrong token profile.
+- **403:** token is authenticated and fits the resource, but the caller lacks the scope/role/business permission.
+- **404:** some APIs may use this to avoid disclosing resource existence; this is an object-level policy choice, not a substitute for token validation.
 
-Không trả thông tin chi tiết như danh sách issuer nội bộ, JWKS URI, subject của người khác hoặc cấu hình realm trong error body công khai. Log nội bộ có thể ghi reason code chuẩn hóa như untrusted_issuer, audience_mismatch, expired hoặc insufficient_scope, không ghi raw token.
+Do not return sensitive details such as internal issuer lists, JWKS URIs, other users' subjects, or realm configurations in public error bodies. Internal logs can record standardized reason codes such as `untrusted_issuer`, `audience_mismatch`, `expired`, or `insufficient_scope`, without recording raw tokens.
 
-## 18. Quan sát và audit khi issuer/audience không hợp lệ
+## 18. Observability and Auditing for Invalid Issuer/Audience
 
-Các sự kiện hữu ích:
+Useful events:
 
-- Token validation failure theo reason code.
-- Issuer alias đã cấu hình và service nhận request.
-- Audience alias dự kiến của resource server.
-- Token format và validation stage.
-- Client alias đã xác minh nếu có.
-- Trace ID và request ID.
-- Số lần unknown issuer, audience mismatch hoặc invalid signature tăng bất thường.
+- Token validation failures by reason code.
+- Configured issuer alias and receiving service.
+- Expected audience alias of the resource server.
+- Token format and validation stage.
+- Verified client alias if present.
+- Trace ID and request ID.
+- Unusual spikes in `unknown_issuer`, `audience_mismatch`, or `invalid_signature`.
 
-Không log raw JWT, Authorization header, refresh token hoặc toàn bộ claims. Với issuer chưa xác minh, không ghi nó như trusted issuer. Nếu cần phân tích nguồn lạ, lưu một giá trị đã giới hạn/escape trong security event riêng theo policy.
+Do not log raw JWTs, Authorization headers, refresh tokens, or full claims. For unverified issuers, do not log them as trusted issuers. If unknown sources need analysis, store a bounded/escaped value in a separate security event per policy.
 
-Metrics nên dùng label có cardinality thấp như issuer alias đã allowlist, service, token format, outcome và reason code. Không đưa subject, raw client ID hoặc token ID vào metric labels.
+Metrics should use low-cardinality labels such as allowlisted issuer alias, service, token format, outcome, and reason code. Never put subject, raw client ID, or token ID into metric labels.
 
-### Cảnh báo gợi ý
+### Suggested Alerts
 
-- Tăng đột biến audience_mismatch trên một API.
-- Token từ untrusted issuer xuất hiện lặp lại.
-- Một client liên tục gửi token của resource khác.
-- Unknown kid tăng sau key rotation.
-- Tỷ lệ token validation failure thay đổi ngay sau khi sửa issuer/JWKS config.
-- Backend nhận request trực tiếp không qua gateway theo thiết kế.
+- Sudden spike in `audience_mismatch` on an API.
+- Repeated tokens from an untrusted issuer.
+- A client repeatedly sending tokens belonging to another resource.
+- Increase in unknown `kid` after key rotation.
+- Token validation failure rate changing immediately after an issuer/JWKS config update.
+- Backend receiving direct requests bypassing the gateway by design.
 
-## 19. Tình huống thực tế và cách xử lý
+## 19. Real-World Scenarios and Remediation
 
-### Tình huống A — Token từ realm khác được chấp nhận
+### Scenario A — Token From Another Realm Accepted
 
-Một công ty có hai realm workforce và partners. Orders API chỉ dành cho workforce nhưng decoder không kiểm tra issuer. Token partners có cùng claim scope và sub nên vẫn được chấp nhận.
+A company has two realms: `workforce` and `partners`. The Orders API is intended only for `workforce`, but the decoder does not check the issuer. A `partners` token has the same `scope` and `sub` claims and is accepted.
 
-**Phân tích:** Phải cấu hình issuer workforce chính xác, kiểm tra chữ ký bằng key tương ứng và so khớp iss. Nếu hỗ trợ cả hai realm, phải có policy riêng cho từng issuer và chỉ cho phép issuer phù hợp với API/client.
+**Analysis:** Configure the `workforce` issuer accurately, verify the signature with its corresponding key, and match `iss`. If both realms must be supported, define separate policies per issuer and allow only issuers appropriate to the API/client.
 
-### Tình huống B — Token Inventory được gửi tới Orders
+### Scenario B — Inventory Token Sent to Orders
 
-Inventory API phát hành token có audience inventory-api. Một service gửi token đó tới Orders API. Orders API chỉ kiểm tra chữ ký và exp nên request đi tiếp.
+The Inventory API uses tokens with audience `inventory-api`. A service sends that token to the Orders API. The Orders API only checks signature and `exp`, so the request proceeds.
 
-**Phân tích:** Thêm audience validator yêu cầu orders-api. Kiểm tra cả JWT và opaque token path; đảm bảo gateway và backend cùng hiểu resource identifier.
+**Analysis:** Add an audience validator requiring `orders-api`. Check both JWT and opaque token paths; ensure the gateway and backend agree on the resource identifier.
 
-### Tình huống C — ID token được dùng thay access token
+### Scenario C — ID Token Used Instead of Access Token
 
-Frontend gửi ID token có aud=web-portal-client tới Orders API. API chỉ xác minh issuer và chữ ký, sau đó đọc sub.
+The frontend sends an ID token with `aud=web-portal-client` to the Orders API. The API only verifies the issuer and signature, then reads `sub`.
 
-**Phân tích:** API đang thiếu audience và token type/profile validation. Phải từ chối ID token; frontend cần gửi access token được cấp cho Orders API.
+**Analysis:** The API is missing audience and token type/profile validation. Reject ID tokens; the frontend must send an access token issued for the Orders API.
 
-### Tình huống D — Multi-issuer discovery bị lợi dụng
+### Scenario D — Multi-Issuer Discovery Exploited
 
-Resource server đọc iss chưa xác minh rồi tải metadata từ URL trong token. Attacker tạo issuer trỏ tới host của họ và cung cấp JWKS để ký token giả.
+The resource server reads an unverified `iss` and fetches metadata from the URL in the token. An attacker crafts an issuer pointing to their own host and serves a JWKS to sign forged tokens.
 
-**Phân tích:** Dùng allowlist issuer được cấu hình trước. Chỉ tra metadata/key theo issuer đã đăng ký; không biến claim untrusted thành nguồn trust mới.
+**Analysis:** Use a pre-configured issuer allowlist. Look up metadata/keys only for registered issuers; never turn an untrusted claim into a new source of trust.
 
-### Tình huống E — Token đúng issuer/audience nhưng thiếu quyền
+### Scenario E — Token Has Valid Issuer/Audience but Lacks Permissions
 
-Token có issuer workforce và audience orders-api, nhưng chỉ có scope profile.read. Orders API trả 403 khi gọi chức năng đọc đơn hàng.
+A token has issuer `workforce` and audience `orders-api`, but only scope `profile.read`. The Orders API returns `403` when an order-reading operation is called.
 
-**Phân tích:** Đây là hành vi đúng. Issuer/audience chỉ xác nhận nguồn và recipient; scope/authorization vẫn phải được kiểm tra riêng.
+**Analysis:** This is the correct behavior. Issuer/audience only confirm source and recipient; scope/authorization must still be checked independently.
 
-## 20. Checklist trước production
+## 20. Pre-Production Checklist
 
-- Issuer được cấu hình chính xác và nằm trong trust allowlist?
-- Token được xác minh chữ ký bằng key thuộc issuer đã tin cậy?
-- Không dùng iss chưa xác minh để tải metadata/JWKS từ URL tùy ý?
-- Audience được kiểm tra với resource identifier của đúng API?
-- Có phân biệt client_id, sub, azp và aud?
-- Có từ chối ID token khi API yêu cầu access token?
-- Có kiểm tra exp, nbf, thuật toán và token profile?
-- Multi-issuer có validator, key set và policy riêng?
-- Opaque token introspection xác minh active, issuer/audience metadata hoặc ràng buộc tương đương?
-- Token exchange giữ audience/resource và scope phù hợp?
-- Gateway/backend có trust boundary rõ và không cho bypass?
-- Có test sai issuer, sai audience, nhiều audience, thiếu aud, ID token và opaque token?
-- Metrics/logs có reason code mà không lưu raw token?
-- Thay đổi issuer/JWKS/audience config có review và regression test?
+- Is the issuer configured accurately and present in the trust allowlist?
+- Are token signatures verified using keys belonging to a trusted issuer?
+- Is unverified `iss` prevented from loading metadata/JWKS from arbitrary URLs?
+- Is audience checked against the exact resource identifier of the API?
+- Are `client_id`, `sub`, `azp`, and `aud` properly distinguished?
+- Are ID tokens rejected when the API expects an access token?
+- Are `exp`, `nbf`, allowed algorithms, and token profile checked?
+- Does multi-issuer support isolate validators, key sets, and policies per issuer?
+- Does opaque token introspection verify `active` and issuer/audience metadata or equivalent constraints?
+- Does token exchange preserve appropriate audience/resource and scope?
+- Do gateway/backend layers have clear trust boundaries that cannot be bypassed?
+- Are there tests for wrong issuer, wrong audience, multiple audiences, missing `aud`, ID tokens, and opaque tokens?
+- Do metrics/logs include reason codes without storing raw tokens?
+- Do changes to issuer/JWKS/audience configuration undergo review and regression testing?
 
-## 21. Tổng kết
+## 21. Summary
 
-Bỏ qua **issuer** hoặc **audience** là lỗi validation nghiêm trọng. Issuer xác định Authorization Server mà resource server tin cậy; audience xác định token được dự định gửi tới API hoặc resource nào. Chữ ký hợp lệ không thay thế hai kiểm tra này.
+Ignoring **issuer** or **audience** is a severe validation flaw. The issuer identifies the Authorization Server trusted by the resource server; the audience specifies which API or resource the token is intended for. A valid signature does not replace these two checks.
 
-Với JWT, resource server phải xác minh chữ ký, issuer chính xác, audience, thời gian, token profile và các quyền cần thiết. Với opaque token, phải dùng introspection hoặc cơ chế trạng thái đáng tin cậy và xác minh metadata phù hợp với resource server. Khi nhận nhiều issuer, dùng allowlist và cấu hình riêng; không tải khóa từ issuer chưa xác minh. Không nhầm ID token với access token hoặc client_id với aud.
+For JWTs, the resource server must verify the signature, exact issuer, audience, timestamps, token profile, and required permissions. For opaque tokens, it must use introspection or a trusted state mechanism and verify metadata matching the resource server. When accepting multiple issuers, use an allowlist and separate configurations; never fetch keys from unverified issuers. Never confuse ID tokens with access tokens or `client_id` with `aud`.
 
-Sau khi issuer và audience hợp lệ, API vẫn phải kiểm tra scope, tenant, actor và quyền trên tài nguyên. **Một token chỉ được chấp nhận khi vừa đến từ nguồn tin cậy, vừa được cấp cho đúng API, còn hiệu lực và đáp ứng chính sách authorization của request hiện tại.**
+Even after issuer and audience are valid, the API must still verify scope, tenant, actor, and resource-level permissions. **A token should only be accepted when it comes from a trusted source, was issued for the right API, is still valid in time, and satisfies the authorization policy of the current request.**

@@ -1,100 +1,100 @@
-# Thu hồi key bị compromise
+# Revoking a Compromised Key
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Bài thực hành này mô phỏng một sự cố lộ khóa mã hóa trong dịch vụ lưu trữ tài liệu và yêu cầu người học thực hiện quy trình ứng phó từ phát hiện, khoanh vùng, containment, thay khóa, di trú dữ liệu đến xác minh và đóng sự cố. Người học sẽ thấy vì sao chỉ tạo một khóa mới hoặc đổi alias không đủ để xử lý một khóa đã bị lộ.
+This hands-on exercise simulates an encryption key exposure incident in a document storage service and requires the learner to execute an incident response workflow from detection, scoping, containment, key replacement, and data migration to validation and incident closure. Learners will see why simply creating a new key or switching an alias is insufficient to handle an exposed key.
 
-Sau bài thực hành, người học có thể:
+After this hands-on exercise, learners will be able to:
 
-- Phân biệt key material bị lộ với credential, workload identity hoặc quyền quản trị bị chiếm.
-- Xác định dữ liệu, key version, tenant, ứng dụng và backup phụ thuộc vào khóa bị ảnh hưởng.
-- Thu hồi quyền sử dụng khóa, session và grant của principal đáng ngờ.
-- Chọn đúng hành động: disable, revoke grant, rotate, rewrap, re-encrypt hoặc destroy.
-- Tạo khóa thay thế và chuyển workload sang khóa mới.
-- Di trú dữ liệu đã mã hóa bằng khóa bị compromise.
-- Xác minh dữ liệu mới bằng thao tác mật mã và negative test.
-- Lưu audit evidence và đánh giá tác động còn lại của sự cố.
+- Distinguish exposed key material from compromised credentials, workload identities, or administrative privileges.
+- Identify data, key versions, tenants, applications, and backups dependent on the affected key.
+- Revoke key-usage permissions, sessions, and grants of suspicious principals.
+- Choose the right action: disable, revoke grant, rotate, rewrap, re-encrypt, or destroy.
+- Create a replacement key and switch workloads to the new key.
+- Migrate data encrypted with the compromised key.
+- Verify the new data using cryptographic operations and negative tests.
+- Preserve audit evidence and assess the residual impact of the incident.
 
-## 2. Phạm vi và quy tắc an toàn
+## 2. Scope and Safety Rules
 
-Đây là bài lab trong môi trường local hoặc sandbox được phê duyệt. Chỉ dùng dữ liệu tổng hợp và khóa được tạo riêng cho bài thực hành. Không dùng private key, DEK, KEK, credential, certificate hoặc dữ liệu production. Không gửi key material lên chat, ticket, log hoặc kho mã nguồn.
+This is a lab exercise in a local or approved sandbox environment. Use only synthetic data and keys created specifically for this exercise. Do not use production private keys, DEKs, KEKs, credentials, certificates, or data. Do not post key material to chat, tickets, logs, or source code repositories.
 
-Trong lab, người học cố ý tạo một bản sao của khóa cũ để mô phỏng tình huống key material đã bị lộ. Hành động này chỉ nhằm chứng minh tác động của compromise trong môi trường thử nghiệm. Trong production, tuyệt đối không export khóa chỉ để tái hiện sự cố.
+In the lab, the learner intentionally creates a copy of the old key to simulate a scenario where key material has been exposed. This action is solely to demonstrate the impact of compromise in a test environment. In production, never export a key merely to reproduce an incident.
 
-Không thực hiện thao tác xóa khóa vĩnh viễn trong lab nếu chưa hoàn tất migration và kiểm tra. Với KMS/HSM thật, việc disable, schedule deletion, revoke grant và destroy có semantics khác nhau; chỉ thực hiện theo runbook và approval của tổ chức.
+Do not perform permanent key deletion in the lab until migration and verification are complete. With real KMS/HSMs, disable, schedule deletion, revoke grant, and destroy have distinct semantics; execute only according to organizational runbooks and approvals.
 
-## 3. Tình huống sự cố
+## 3. Incident Scenario
 
-Một dịch vụ Java lưu tài liệu của nhiều tenant bằng envelope encryption. Mỗi tài liệu được mã hóa bằng một Data Encryption Key (DEK) riêng; DEK được wrap bằng Key Encryption Key (KEK) trong KMS. Ciphertext và wrapped DEK được lưu trong object storage.
+A Java service stores multi-tenant documents using envelope encryption. Each document is encrypted with its own Data Encryption Key (DEK); the DEK is wrapped with a Key Encryption Key (KEK) in KMS. Ciphertext and wrapped DEK are stored in object storage.
 
-Monitoring phát hiện một bản debug dump trong môi trường lab chứa bản sao DEK của tài liệu thử nghiệm. Điều tra xác nhận một principal của ứng dụng đã có thể đọc key material trong bộ nhớ và bản sao đó có khả năng được truy cập trái phép.
+Monitoring detects a debug dump in the lab environment containing a copy of a test document's DEK. Investigation confirms that an application principal was able to read key material in memory and that copy may have been accessed without authorization.
 
-Thông tin tình huống:
+Scenario details:
 
-| Thuộc tính | Giá trị lab |
+| Attribute | Lab value |
 |---|---|
-| Tenant | tenant-lab-01 |
-| Application | document-service |
-| Object | doc-lab-1001 |
-| Key ID | dek-lab-v1 |
+| Tenant | `tenant-lab-01` |
+| Application | `document-service` |
+| Object | `doc-lab-1001` |
+| Key ID | `dek-lab-v1` |
 | Key type | AES-256 DEK |
 | Encryption mode | AES-256-GCM |
-| KMS key | kek-lab-v1 |
-| Detection | Bản sao DEK xuất hiện trong debug artifact |
-| Suspected exposure | DEK dạng rõ |
-| Data class | Dữ liệu tổng hợp, không nhạy cảm |
+| KMS key | `kek-lab-v1` |
+| Detection | Copy of DEK appeared in debug artifact |
+| Suspected exposure | Plaintext DEK |
+| Data class | Synthetic, non-sensitive data |
 
-Người học được giao xử lý sự cố như thể DEK đã bị lộ hoàn toàn. Giả định kẻ tấn công có thể giữ một bản sao khóa và ciphertext mà họ đã lấy được. Việc thu hồi quyền trong ứng dụng không thể xóa bản sao đã nằm ngoài quyền kiểm soát của tổ chức.
+Learners are assigned to handle the incident as if the DEK were completely compromised. Assume the attacker may retain a copy of both the key and the ciphertext they obtained. Revoking permissions in the application cannot delete a copy that is already outside organizational control.
 
-## 4. Phân biệt các kiểu compromise
+## 4. Distinguishing Types of Compromise
 
-Trước khi thao tác, phân loại chính xác thứ bị lộ:
+Before taking action, classify accurately what was exposed:
 
-| Tình huống | Điều gì bị xâm phạm? | Hướng xử lý chính |
+| Situation | What is compromised? | Primary remediation path |
 |---|---|---|
-| DEK hoặc private key dạng rõ bị lộ | Key material có thể được dùng độc lập để giải mã hoặc ký. | Coi key version bị compromise; thay khóa và re-encrypt/re-sign dữ liệu liên quan. |
-| Credential của workload bị lộ, KMS key không exportable | Kẻ tấn công có thể gọi API bằng principal bị chiếm quyền. | Thu hồi session/credential/grant, chặn principal, rà soát API use; đánh giá có cần rekey không. |
-| KMS/HSM administrator bị chiếm | Có thể thay policy, grant, disable, export hoặc phá hủy tài nguyên tùy quyền. | Cô lập danh tính quản trị, khôi phục policy tin cậy, kiểm tra audit và quyền đã thay đổi. |
-| KEK material bị lộ ngoài KMS | Kẻ tấn công có thể mở các wrapped DEK đã lấy được. | Thay KEK và đánh giá re-encrypt dữ liệu; rewrap đơn thuần không thu hồi bản sao DEK mà attacker đã mở. |
-| Certificate private key bị lộ | Có thể giả mạo danh tính hoặc ký bằng private key. | Tạo key pair mới, cấp certificate mới, revoke certificate cũ và cập nhật trust. |
-| HMAC key bị lộ | Có thể tạo MAC hợp lệ hoặc giả mạo thông điệp. | Thay HMAC key, giới hạn thời gian chấp nhận MAC cũ và xử lý token/message liên quan. |
+| Plaintext DEK or private key exposed | Key material can be used independently to decrypt or sign. | Treat the key version as compromised; replace the key and re-encrypt/re-sign affected data. |
+| Workload credential exposed, KMS key non-exportable | Attacker can call APIs using the hijacked principal. | Revoke sessions/credentials/grants, block principal, review API use; evaluate whether rekeying is needed. |
+| KMS/HSM administrator compromised | Can alter policies, grants, disable, export, or destroy resources depending on permissions. | Isolate admin identity, restore trusted policies, inspect audits and modified permissions. |
+| KEK material exposed outside KMS | Attacker can unwrap captured wrapped DEKs. | Replace KEK and evaluate re-encrypting data; rewrap alone does not revoke DEK copies the attacker already unwrapped. |
+| Certificate private key exposed | Can impersonate identity or sign with the private key. | Create new key pair, issue new certificate, revoke old certificate, and update trust. |
+| HMAC key exposed | Can forge valid MACs or tamper with messages. | Replace HMAC key, bound acceptance window for old MACs, and handle affected tokens/messages. |
 
-Một KMS key không exportable thường không thể bị lấy raw key material qua API thông thường. Việc một IAM principal bị lộ không tự động chứng minh KMS key material đã bị lộ. Tuy nhiên, nếu attacker có quyền Decrypt, họ có thể yêu cầu KMS unwrap DEK và lấy plaintext DEK; khi đó cần đánh giá như sự cố lộ DEK ở phạm vi dữ liệu đã truy cập.
+A non-exportable KMS key generally cannot have raw key material extracted via normal APIs. A compromised IAM principal does not automatically prove KMS key material was exposed. However, if the attacker held `Decrypt` permission, they could ask KMS to unwrap DEKs and obtain plaintext DEKs; in that case, assess it as a DEK exposure across the accessed data scope.
 
-## 5. Chuẩn bị lab
+## 5. Lab Preparation
 
-### Công cụ
+### Tools
 
-- JDK 17 trở lên.
-- IDE hoặc terminal có thể biên dịch/chạy một lớp Java.
-- Thư mục lab tạm thời, không đồng bộ lên cloud drive hoặc repository.
-- Dữ liệu giả lập, ví dụ nội dung văn bản không nhạy cảm.
+- JDK 17 or higher.
+- An IDE or terminal capable of compiling and running a Java class.
+- A temporary lab directory not synced to cloud drives or repositories.
+- Synthetic data, such as non-sensitive plain text content.
 
-Lab Java bên dưới dùng JCA và khóa sinh trong bộ nhớ. Không cần KMS account. Phần thao tác KMS/HSM ở các mục sau được mô tả dưới dạng runbook để áp dụng trong sandbox có quyền phù hợp.
+The Java lab below uses JCA and keys generated in memory. No KMS account is needed. KMS/HSM operations in later sections are described as a runbook to apply in an appropriately authorized sandbox.
 
-### Kết quả cần tạo
+### Artifacts to Produce
 
-Người học cần có:
+Learners need to produce:
 
-- Một ciphertext được tạo bằng DEK cũ.
-- Một bản sao khóa cũ mô phỏng key exposure.
-- Bằng chứng bản sao khóa cũ có thể giải mã ciphertext cũ.
-- Một ciphertext mới được tạo bằng DEK thay thế.
-- Bằng chứng khóa mới giải mã được ciphertext mới.
-- Bằng chứng khóa cũ không giải mã được ciphertext mới.
-- Biên bản containment, migration, validation và cleanup.
+- A ciphertext created with the old DEK.
+- A copy of the old key simulating key exposure.
+- Evidence that the copy of the old key can decrypt the old ciphertext.
+- A new ciphertext created with a replacement DEK.
+- Evidence that the new key decrypts the new ciphertext.
+- Evidence that the old key cannot decrypt the new ciphertext.
+- Containment, migration, validation, and cleanup records.
 
-## 6. Bước 1 — Tạo dữ liệu và khóa thử nghiệm
+## 6. Step 1 — Create Test Data and Keys
 
-Tạo một chương trình Java có các chức năng:
+Create a Java program with these capabilities:
 
-1. Sinh DEK AES-256 bằng KeyGenerator và SecureRandom.
-2. Mã hóa một tài liệu thử bằng AES/GCM/NoPadding.
-3. Lưu nonce và ciphertext kèm authentication tag.
-4. Gắn AAD gồm tenant ID, object ID và format version.
-5. Tạo bản sao DEK trong bộ nhớ để mô phỏng khóa bị lộ.
+1. Generate an AES-256 DEK using `KeyGenerator` and `SecureRandom`.
+2. Encrypt a test document using `AES/GCM/NoPadding`.
+3. Store the nonce and ciphertext along with the authentication tag.
+4. Attach AAD containing tenant ID, object ID, and format version.
+5. Create an in-memory copy of the DEK to simulate a leaked key.
 
-Đoạn mã nền tảng:
+Foundation code:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -164,21 +164,21 @@ public final class CompromisedKeyLab {
 }
 ~~~
 
-Đây là fixture đơn giản cho lab. Trong production, không gọi getEncoded() để lấy DEK từ KMS/HSM nếu khóa được thiết kế không exportable. Mảng byte trả về từ SecretKey và record trên cũng cần defensive copy trong ứng dụng thật.
+This is a simple fixture for the lab. In production, do not call `getEncoded()` to extract a DEK from KMS/HSM if the key is designed to be non-exportable. Byte arrays returned from `SecretKey` and the record above also require defensive copying in a real application.
 
-### Thực hiện
+### Execution
 
-- Sinh khóa với ID dek-lab-v1.
-- Tạo AAD cố định cho tài liệu thử: tenant-lab-01, doc-lab-1001, format version 1.
-- Mã hóa nội dung tổng hợp, ví dụ “Lab document for tenant-lab-01”.
-- Giữ envelope trong bộ nhớ hoặc thư mục lab tạm.
-- Tạo một bản sao DEK bằng hàm copyKeyForLabOnly để mô phỏng artifact bị lộ.
+- Generate a key with ID `dek-lab-v1`.
+- Create fixed AAD for the test document: `tenant-lab-01`, `doc-lab-1001`, format version 1.
+- Encrypt synthetic content, e.g., `"Lab document for tenant-lab-01"`.
+- Hold the envelope in memory or a temporary lab directory.
+- Create a copy of the DEK using `copyKeyForLabOnly` to simulate the leaked artifact.
 
-**Kết quả mong đợi:** chương trình tạo được envelope gồm nonce, ciphertext/tag và key ID. Không có plaintext key được ghi vào console.
+**Expected result:** the program creates an envelope containing nonce, ciphertext/tag, and key ID. No plaintext key is written to the console.
 
-## 7. Bước 2 — Xác nhận tác động của key exposure
+## 7. Step 2 — Confirm the Impact of Key Exposure
 
-Trong một test method, khởi tạo fixture và tạo SecretKeySpec từ bản sao DEK bị lộ rồi thử giải mã envelope cũ bằng đúng AAD:
+In a test method, initialize the fixture, construct a `SecretKeySpec` from the leaked DEK copy, and try decrypting the old envelope with the right AAD:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -211,99 +211,99 @@ System.out.println("Old ciphertext readable with leaked key: "
 Arrays.fill(attackerPlaintext, (byte) 0);
 ~~~
 
-**Kết quả mong đợi:** phép so sánh trả về true. Điều này chứng minh rằng khi attacker đã có cả ciphertext và bản sao DEK, việc xóa DEK khỏi ứng dụng hoặc thu hồi quyền KMS không thể làm bản sao đó mất khả năng giải mã.
+**Expected result:** the comparison returns `true`. This proves that once an attacker has both the ciphertext and a copy of the DEK, deleting the DEK from the application or revoking KMS permissions cannot revoke that copy's ability to decrypt.
 
-Các biến oldDek, originalPlaintext, aad và oldEnvelope sẽ được dùng tiếp ở bước migration. Đây là đoạn test chạy trong cùng tiến trình lab; không lưu leakedKeyBytes hoặc leakedDek ra file.
+Variables `oldDek`, `originalPlaintext`, `aad`, and `oldEnvelope` will be reused in the migration step. This test runs within the same lab process; do not write `leakedKeyBytes` or `leakedDek` to a file.
 
-SecretKeySpec giữ bản sao key bytes nội bộ nên việc xóa leakedKeyBytes không xóa bản sao trong leakedDek. Đây là chủ ý để mô phỏng attacker giữ khóa. Kết thúc lab bằng cách dừng tiến trình thử nghiệm và xóa thư mục tạm; không xem thao tác fill một mảng byte là bằng chứng zeroization tuyệt đối của JVM.
+`SecretKeySpec` keeps an internal copy of the key bytes, so clearing `leakedKeyBytes` does not erase the copy inside `leakedDek`. This is intentional to simulate the attacker retaining the key. End the lab by stopping the test process and deleting the temporary directory; do not treat filling a byte array as proof of absolute JVM zeroization.
 
-Ghi nhận finding:
+Record findings:
 
-- Key ID dek-lab-v1 bị đánh dấu COMPROMISED.
-- Object doc-lab-1001 có ciphertext được bảo vệ bởi key này.
-- Bản sao khóa đã ra khỏi ranh giới tin cậy trong giả định sự cố.
-- Các ciphertext khác dùng cùng DEK phải được tìm kiếm trong inventory.
+- Key ID `dek-lab-v1` is marked `COMPROMISED`.
+- Object `doc-lab-1001` has ciphertext protected by this key.
+- A copy of the key has left the trust boundary under incident assumptions.
+- Other ciphertexts using the same DEK must be searched in inventory.
 
-Không ghi giá trị leakedKeyBytes hoặc attackerPlaintext vào báo cáo.
+Do not include `leakedKeyBytes` or `attackerPlaintext` values in the report.
 
-## 8. Bước 3 — Triage và xác định blast radius
+## 8. Step 3 — Triage and Determine Blast Radius
 
-Trước khi thu hồi, lập danh sách phạm vi:
+Before revoking, compile a scope list:
 
-| Câu hỏi | Việc cần làm |
+| Question | Action required |
 |---|---|
-| Key ID/version nào bị ảnh hưởng? | Đối chiếu key registry, alias và metadata ciphertext. |
-| Khóa được dùng cho tenant nào? | Truy vấn mapping server-side theo key ID. |
-| Có bao nhiêu object/ciphertext phụ thuộc? | Quét database, object metadata, backup và archive. |
-| Khóa có từng được dùng cho nhiều mục đích? | Kiểm tra purpose, operation và key usage policy. |
-| Có bản sao ở đâu? | Kiểm tra debug artifact, heap dump, crash report, CI artifact và backup. |
-| Principal nào đã truy cập? | Rà soát IAM/KMS/HSM audit, application log và session history. |
-| Thời điểm exposure đầu tiên là khi nào? | Xác định timeline từ log và metadata. |
-| Có dữ liệu đã bị exfiltrate không? | Phối hợp incident response và data access monitoring. |
+| Which key ID/version is affected? | Cross-check key registry, aliases, and ciphertext metadata. |
+| Which tenants used the key? | Query server-side mapping by key ID. |
+| How many objects/ciphertexts depend on it? | Scan databases, object metadata, backups, and archives. |
+| Was the key ever used for multiple purposes? | Check purpose, operations, and key usage policy. |
+| Where do copies exist? | Inspect debug artifacts, heap dumps, crash reports, CI artifacts, and backups. |
+| Which principals accessed it? | Review IAM/KMS/HSM audits, application logs, and session history. |
+| When did the initial exposure occur? | Establish timeline from logs and metadata. |
+| Was any data exfiltrated? | Coordinate with incident response and data access monitoring. |
 
-Tìm cả bản sao ciphertext đã lưu trước khi phát hiện. Nếu attacker đã lấy ciphertext và DEK trong cùng một thời điểm, re-encrypt bản lưu hiện tại không thể thu hồi bản ciphertext cũ mà attacker đang giữ.
+Look for ciphertext copies saved prior to detection as well. If the attacker captured both ciphertext and DEK at the same time, re-encrypting the current stored copy cannot revoke the old ciphertext copy the attacker already holds.
 
-**Checkpoint:** chỉ chuyển sang containment khi đã ghi nhận key ID/version, owner, principal liên quan, dữ liệu phụ thuộc và evidence cần bảo toàn. Trong sự cố thực tế, containment khẩn cấp có thể bắt đầu song song với việc thu thập phạm vi.
+**Checkpoint:** proceed to containment only after recording key ID/version, owner, involved principals, dependent data, and evidence to preserve. In a real incident, emergency containment may start in parallel with scope collection.
 
-## 9. Bước 4 — Containment và thu hồi quyền
+## 9. Step 4 — Containment and Permission Revocation
 
-Chọn hành động theo loại compromise:
+Choose actions by compromise type:
 
-### Nếu credential hoặc workload identity bị lộ
+### If Credential or Workload Identity Is Exposed
 
-1. Disable hoặc rotate credential bị lộ theo IAM process.
-2. Thu hồi session/token đang hoạt động nếu nền tảng hỗ trợ.
-3. Revoke grant và quyền KMS của principal bị ảnh hưởng.
-4. Kiểm tra role assumption, trust policy và workload identity binding.
-5. Tìm principal thay thế hoặc credential mới đã được phê duyệt.
-6. Rà soát API event trong khoảng thời gian nghi ngờ.
+1. Disable or rotate the exposed credential per IAM process.
+2. Revoke active sessions/tokens if supported by the platform.
+3. Revoke KMS grants and permissions of the affected principal.
+4. Check role assumptions, trust policies, and workload identity bindings.
+5. Provision a replacement principal or newly approved credential.
+6. Review API events during the suspected timeframe.
 
-Nếu KMS key vẫn non-exportable và không có bằng chứng DEK/key material đã bị trả về hoặc sử dụng trái phép, có thể giữ key material và tiếp tục hoạt động qua principal mới sau khi kiểm tra. Quyết định này phải dựa trên audit evidence và threat assessment.
+If the KMS key remains non-exportable and there is no evidence that DEKs/key material were returned or abused, you may retain the key material and resume operations via the new principal after verification. This decision must rely on audit evidence and threat assessment.
 
-### Nếu DEK hoặc private key dạng rõ bị lộ
+### If Plaintext DEK or Private Key Is Exposed
 
-1. Đánh dấu key version COMPROMISED trong inventory.
-2. Ngăn ứng dụng dùng khóa đó để tạo ciphertext, chữ ký hoặc MAC mới.
-3. Thu hồi grant runtime thông thường.
-4. Cô lập nơi chứa bản sao bị lộ và bảo toàn forensic evidence.
-5. Nếu cần migration dữ liệu cũ, cấp quyền decrypt tạm thời cho migration identity riêng, chỉ trong môi trường cô lập và có approval.
-6. Chặn mọi principal khác khỏi decrypt/unwrap bằng key cũ.
-7. Tạo khóa mới và chuyển dữ liệu sang khóa mới.
+1. Mark the key version `COMPROMISED` in inventory.
+2. Prevent applications from using that key to generate new ciphertexts, signatures, or MACs.
+3. Revoke normal runtime grants.
+4. Isolate where the leaked copy resided and preserve forensic evidence.
+5. If legacy data migration is required, grant temporary decrypt permission to a dedicated migration identity, only in an isolated environment and with approval.
+6. Block all other principals from decrypting/unwrapping with the old key.
+7. Generate a new key and transition data to the new key.
 
-Không disable key trong KMS một cách máy móc nếu thao tác đó sẽ chặn cả migration decrypt cần thiết. Một phương án là giữ key enabled nhưng giới hạn policy chỉ cho incident migration principal dùng decrypt trong thời gian ngắn, đồng thời revoke mọi grant runtime khác. Nếu đang có hoạt động lạm dụng trực tiếp và cần dừng ngay, có thể phải disable key và chấp nhận dịch vụ tạm thời không đọc được cho đến khi có phương án phục hồi.
+Do not mechanically disable the key in KMS if doing so also blocks required migration decryption. One option is to keep the key enabled while restricting the policy exclusively to the incident migration principal for decrypting within a short window, while revoking all other runtime grants. If active abuse is ongoing and must stop immediately, you may have to disable the key and accept temporary service unreadability until a recovery path is established.
 
-Nếu key material đã được export, disable KMS key chỉ chặn thao tác qua KMS; nó không vô hiệu hóa bản sao key bytes mà attacker đang giữ.
+If key material has already been exported, disabling the KMS key only blocks operations through KMS; it does not invalidate the copy of key bytes the attacker already holds.
 
-### Nếu KMS/HSM administrator bị chiếm
+### If a KMS/HSM Administrator Is Compromised
 
-- Cô lập admin identity, session và credential.
-- Khôi phục key policy từ nguồn được kiểm soát nếu policy đã bị sửa.
-- Kiểm tra grant, alias, key state, deletion schedule, export/import và audit configuration.
-- Xác định liệu attacker chỉ có quyền quản trị hay đã có quyền decrypt/sign thực tế.
-- Yêu cầu phê duyệt độc lập trước khi cấp lại quyền quản trị.
+- Isolate the admin identity, sessions, and credentials.
+- Restore key policies from a controlled source if policies were altered.
+- Inspect grants, aliases, key states, deletion schedules, exports/imports, and audit configurations.
+- Determine whether the attacker only had administrative privileges or also obtained actual decrypt/sign permissions.
+- Require independent approval before re-granting administrative privileges.
 
-**Kết quả mong đợi:** principal hoặc đường truy cập bị xâm phạm không còn thực hiện được operation ngoài phạm vi containment. Audit ghi nhận actor, thời điểm, key ID, quyền bị thu hồi và approval.
+**Expected result:** the compromised principal or access path can no longer perform operations outside containment scope. Audits record actor, timestamp, key ID, revoked permissions, and approvals.
 
-## 10. Bước 5 — Tạo khóa thay thế
+## 10. Step 5 — Create a Replacement Key
 
-Với lab DEK:
+For the lab DEK:
 
-1. Sinh DEK mới có ID dek-lab-v2 bằng KeyGenerator.
-2. Dùng DEK mới cho dữ liệu ghi mới.
-3. Trong hệ thống KMS thật, tạo data key bằng KEK mới hoặc key version được phê duyệt.
-4. Lưu wrapped DEK mới và metadata version.
-5. Cấp quyền chỉ cho workload và migration identity cần thiết.
-6. Kiểm tra encrypt/decrypt bằng key mới trước khi chuyển traffic.
+1. Generate a new DEK with ID `dek-lab-v2` using `KeyGenerator`.
+2. Use the new DEK for newly written data.
+3. In a real KMS system, generate a data key using a new KEK or an approved key version.
+4. Store the new wrapped DEK and version metadata.
+5. Grant permissions only to necessary workloads and migration identities.
+6. Test encrypt/decrypt with the new key before shifting traffic.
 
-Không đổi alias để trỏ sang khóa mới rồi giả định ciphertext cũ sẽ tự giải mã. Ciphertext cũ phải giữ mapping tới đúng key version đã tạo nó.
+Do not repoint an alias to the new key and assume old ciphertexts will automatically decrypt. Old ciphertexts must retain mapping to the exact key version that created them.
 
-Với signing key, tạo key pair mới trong HSM/KMS, kiểm tra sign/verify, phát hành certificate mới nếu cần và cập nhật client/trust configuration. Với HMAC, tạo secret mới và triển khai versioning để hệ thống có thể xác minh dữ liệu trong thời gian chuyển tiếp.
+For signing keys, generate a new key pair in the HSM/KMS, test sign/verify, issue a new certificate if needed, and update client/trust configurations. For HMAC, generate a new secret and deploy versioning so the system can verify data during the transition window.
 
-## 11. Bước 6 — Re-encrypt dữ liệu đã bị ảnh hưởng
+## 11. Step 6 — Re-encrypt Affected Data
 
-Khi DEK bị lộ, rewrap DEK cũ bằng KEK mới không khắc phục được sự cố: attacker đã có DEK cũ. Cần tạo DEK mới và mã hóa lại plaintext bằng khóa mới.
+When a DEK is compromised, rewrapping the old DEK with a new KEK does not remediate the incident: the attacker already holds the old DEK. You must create a new DEK and re-encrypt the plaintext with the new key.
 
-Luồng migration:
+Migration flow:
 
 ~~~text
 Old ciphertext + old DEK
@@ -330,24 +330,24 @@ New ciphertext + new wrapped DEK
  Verify + atomic metadata switch
 ~~~
 
-Các bước:
+Steps:
 
-1. Migration worker chạy với identity riêng và quyền decrypt giới hạn trên key cũ.
-2. Đọc ciphertext và metadata theo key ID/version.
-3. Dựng lại AAD và context đúng; xác minh tenant/object mapping.
-4. Decrypt và xác minh AEAD tag. Nếu tag sai, dừng record và ghi nhận integrity failure.
-5. Sinh DEK mới cho object hoặc phạm vi được thiết kế.
-6. Encrypt plaintext bằng AES-GCM với nonce mới và AAD theo schema hiện hành.
-7. Wrap DEK mới bằng KEK mới qua KMS.
-8. Ghi ciphertext và metadata mới vào vùng staging.
-9. Đọc thử bản staging bằng đường decrypt bình thường và so sánh hash/expected result.
-10. Commit metadata pointer theo thao tác atomic hoặc optimistic locking.
-11. Đánh dấu object đã migration và lưu old/new key reference trong audit.
-12. Xóa buffer plaintext/DEK theo khả năng runtime; không log dữ liệu.
+1. The migration worker runs under a dedicated identity with restricted decrypt access on the old key.
+2. Read the ciphertext and metadata by key ID/version.
+3. Reconstruct the exact AAD and context; verify tenant/object mapping.
+4. Decrypt and verify the AEAD tag. If the tag fails, halt on that record and log an integrity failure.
+5. Generate a new DEK for the object or designed scope.
+6. Encrypt plaintext using AES-GCM with a new nonce and AAD per the current schema.
+7. Wrap the new DEK with the new KEK through KMS.
+8. Write the new ciphertext and metadata to a staging area.
+9. Test-read the staged copy through the normal decryption path and compare hash/expected result.
+10. Commit the metadata pointer via an atomic operation or optimistic locking.
+11. Mark the object migrated and record old/new key references in the audit trail.
+12. Clear plaintext/DEK buffers per runtime capability; do not log data.
 
-Migration phải idempotent. Dùng object ID, source version và migration ID để tránh xử lý lặp. Nếu worker crash sau khi ghi staging nhưng trước khi commit, lần chạy sau cần nhận diện staging record và tiếp tục hoặc dọn theo policy.
+Migration must be idempotent. Use object ID, source version, and migration ID to prevent duplicate processing. If a worker crashes after writing staging but before committing, the next run must recognize the staged record and resume or clean up per policy.
 
-### Ví dụ Java: mã hóa lại bằng DEK mới
+### Java Example: Re-encrypting with a New DEK
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -388,9 +388,9 @@ public static boolean oldKeyRejected(
 }
 ~~~
 
-Đoạn mã minh họa migration cho một object trong bộ nhớ. Production cần stream an toàn cho file lớn, transaction/staging, retry, versioned metadata, authorization, audit và quản lý bộ nhớ. Không dùng đoạn mã này để migrate dữ liệu production trực tiếp.
+This snippet illustrates migration for a single object in memory. Production requires safe streaming for large files, transactions/staging, retries, versioned metadata, authorization, auditing, and memory management. Do not use this code to migrate production data directly.
 
-Sau khi đặt hai helper reencrypt và oldKeyRejected vào test harness, chạy phần kiểm tra:
+After placing the `reencrypt` and `oldKeyRejected` helpers into the test harness, run the verification snippet:
 
 ~~~java
 SecretKey newDek = CompromisedKeyLab.newDek();
@@ -399,11 +399,11 @@ CompromisedKeyLab.Envelope newEnvelope =
 
 byte[] recovered = CompromisedKeyLab.decrypt(newEnvelope, newDek, aad);
 if (!Arrays.equals(originalPlaintext, recovered)) {
-    throw new AssertionError("Khóa mới không khôi phục đúng plaintext");
+    throw new AssertionError("New key failed to recover the right plaintext");
 }
 
 if (!oldKeyRejected(newEnvelope, oldDek, aad)) {
-    throw new AssertionError("Khóa cũ vẫn mở được ciphertext mới");
+    throw new AssertionError("Old key still opened the new ciphertext");
 }
 
 System.out.println("New key decrypts migrated data: true");
@@ -411,186 +411,186 @@ System.out.println("Old key rejected for new ciphertext: true");
 Arrays.fill(recovered, (byte) 0);
 ~~~
 
-Kết quả mong đợi: DEK v2 giải mã được envelope mới và DEK v1 bị GCM authentication tag từ chối. Phép thử này chỉ chứng minh ciphertext mới được bảo vệ bằng khóa mới; nó không chứng minh bản ciphertext cũ mà attacker đã sao chép trở nên an toàn.
+Expected result: DEK v2 decrypts the new envelope and DEK v1 is rejected by the GCM authentication tag. This test only proves that the new ciphertext is protected by the new key; it does not prove that the old ciphertext copy the attacker already extracted has become safe.
 
-## 12. Bước 7 — Kiểm chứng sau rotation
+## 12. Step 7 — Post-Rotation Validation
 
-Kiểm tra cả trường hợp được phép và bị từ chối:
+Verify both permitted and rejected cases:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected result |
 |---|---|
-| Decrypt ciphertext mới bằng DEK v2 | Thành công, plaintext khớp fixture gốc. |
-| Decrypt ciphertext mới bằng DEK v1 | Thất bại xác thực AEAD. |
-| Decrypt ciphertext cũ trong migration scope | Thành công trong cửa sổ migration đã phê duyệt. |
-| Runtime principal dùng DEK v1 | Bị từ chối theo policy. |
-| Runtime principal dùng DEK v2 | Thành công đúng tenant và operation. |
-| Tenant khác dùng context của tenant-lab-01 | Bị authorization/KMS policy từ chối. |
-| Sửa nonce, ciphertext, tag hoặc AAD | Decrypt thất bại, không trả plaintext. |
-| Principal không có quyền | KMS deny và audit event được tạo. |
-| Key v1 dùng để encrypt dữ liệu mới | Bị chặn sau cutover. |
+| Decrypt new ciphertext with DEK v2 | Succeeds; plaintext matches original fixture. |
+| Decrypt new ciphertext with DEK v1 | AEAD authentication fails. |
+| Decrypt old ciphertext within migration scope | Succeeds within approved migration window. |
+| Runtime principal uses DEK v1 | Rejected per policy. |
+| Runtime principal uses DEK v2 | Succeeds for right tenant and operation. |
+| Another tenant uses `tenant-lab-01` context | Rejected by authorization/KMS policy. |
+| Modify nonce, ciphertext, tag, or AAD | Decryption fails; no plaintext returned. |
+| Unauthorized principal | KMS denies and audit event is created. |
+| Key v1 used to encrypt new data | Blocked after cutover. |
 
-Kiểm tra thêm:
+Additional checks:
 
-- Số object trong inventory bằng số object migration thành công, thất bại và đang chờ.
-- Không còn bản ghi production nào ghi mới bằng key version bị compromise.
-- Backup, archive, replica và snapshot đã được đánh giá.
-- Dashboard hiển thị key v2 là current encryption version.
-- Alert phát hiện nếu key v1 tiếp tục được sử dụng ngoài migration scope.
+- Object count in inventory equals migrated succeeded, failed, and pending objects.
+- No production records are being newly written with the compromised key version.
+- Backups, archives, replicas, and snapshots have been assessed.
+- Dashboard displays key v2 as the current encryption version.
+- Alerts detect if key v1 continues to be used outside migration scope.
 
-Lưu ý: nếu attacker đã lấy ciphertext cũ và DEK cũ trước khi migration, họ vẫn có thể giải mã bản sao đã exfiltrate. Re-encrypt bảo vệ bản dữ liệu được tổ chức kiểm soát sau thời điểm chuyển đổi; nó không thể thu hồi bản plaintext/ciphertext mà attacker đã có.
+Note: if the attacker captured the old ciphertext and old DEK prior to migration, they can still decrypt the exfiltrated copy. Re-encryption protects data under organizational control from the point of transition onward; it cannot recall plaintext/ciphertext the attacker already possesses.
 
-## 13. Bước 8 — Xử lý khóa cũ và đóng quyền migration
+## 13. Step 8 — Handle the Old Key and Close Migration Permissions
 
-Chỉ retire/destroy key cũ sau khi:
+Retire/destroy the old key only after:
 
-- Tất cả dữ liệu online cần tiếp tục sử dụng đã migration hoặc có quyết định xử lý riêng.
-- Backup/archive đã được re-encrypt, rewrap phù hợp hoặc có retention/exception được phê duyệt.
-- Không còn workload hợp lệ cần key version cũ.
-- Quyền decrypt tạm thời của migration identity đã được thu hồi.
-- Inventory, metadata và audit phản ánh trạng thái COMPROMISED/RETIRED/DESTROYED đúng semantics.
-- Owner và security approver xác nhận phạm vi hoàn tất.
+- All online data requiring continued access has been migrated or has a separate handling decision.
+- Backups/archives have been appropriately re-encrypted, rewrapped, or have an approved retention/exception.
+- No valid workloads still need the old key version.
+- Temporary decrypt permissions of the migration identity have been revoked.
+- Inventory, metadata, and audits reflect `COMPROMISED`/`RETIRED`/`DESTROYED` states with proper semantics.
+- Owner and security approver confirm scope completion.
 
-Với KMS, disable ngăn các thao tác mật mã qua key theo semantics của dịch vụ; schedule deletion thường có recovery window; destroy/deletion có thể không đảo ngược. Không coi disable là zeroization. Nếu key material đã bị lộ ngoài KMS, deletion không xóa bản sao của attacker.
+In KMS, `disable` prevents cryptographic operations via the key per service semantics; `schedule deletion` typically enforces a recovery window; `destroy`/`deletion` may be irreversible. Do not treat `disable` as zeroization. If key material leaked outside KMS, deletion does not erase the attacker's copy.
 
-Không xóa bằng chứng incident, audit record, backup cần điều tra hoặc dữ liệu đang chịu legal hold. Việc hủy key phải tuân thủ retention và approval. Với key compromise, giữ key cũ trong kho cách ly chỉ khi cần điều tra hoặc migration và có kiểm soát truy cập chặt.
+Do not delete incident evidence, audit records, backups needed for investigation, or data under legal hold. Key destruction must comply with retention and approval. For key compromise, retain the old key in an isolated vault only if required for investigation or migration and under strict access controls.
 
-## 14. Nhánh xử lý cho certificate private key bị compromise
+## 14. Handling Branch for Compromised Certificate Private Key
 
-Nếu sự cố liên quan đến private key dùng cho TLS hoặc chữ ký:
+If the incident involves a private key used for TLS or signing:
 
-1. Xác định certificate serial, fingerprint, SAN, issuer và endpoint/client sử dụng.
-2. Tạo key pair mới trong HSM/KMS hoặc nơi bảo vệ được phê duyệt.
-3. Tạo CSR mới và yêu cầu CA cấp certificate mới.
-4. Triển khai certificate mới trên toàn bộ node, ingress, region và client liên quan.
-5. Revoke certificate cũ qua CA; kiểm tra CRL/OCSP hoặc cơ chế status được client sử dụng.
-6. Xác minh endpoint trả certificate mới và client xác thực chain/hostname thành công.
-7. Kiểm tra log ký, TLS handshake và truy cập private key trong thời gian nghi ngờ compromise.
-8. Thu hồi quyền và hủy private key cũ theo policy sau khi xử lý dependency.
+1. Identify certificate serial, fingerprint, SANs, issuer, and using endpoints/clients.
+2. Generate a new key pair in an HSM/KMS or approved protection boundary.
+3. Create a new CSR and request the CA to issue a new certificate.
+4. Deploy the new certificate across all relevant nodes, ingresses, regions, and clients.
+5. Revoke the old certificate via the CA; verify CRL/OCSP or the status mechanism used by clients.
+6. Verify endpoints serve the new certificate and clients validate the chain/hostname successfully.
+7. Inspect signing logs, TLS handshakes, and private key access during the suspected compromise period.
+8. Revoke permissions and destroy the old private key per policy after resolving dependencies.
 
-Revoke certificate không tự động làm mọi client ngừng tin ngay lập tức. Cần kiểm tra hành vi cache, CRL/OCSP và trust policy của client. Cấp certificate mới nhưng giữ private key cũ không giải quyết compromise của key material.
+Revoking a certificate does not automatically stop all clients from trusting it immediately. Check client caching behavior, CRL/OCSP checks, and trust policies. Issuing a new certificate while keeping the old private key does not resolve a key material compromise.
 
-## 15. Nhánh xử lý cho HMAC key bị compromise
+## 15. Handling Branch for Compromised HMAC Key
 
-Nếu HMAC key dùng để ký token hoặc message bị lộ:
+If an HMAC key used to sign tokens or messages is exposed:
 
-- Tạo HMAC key version mới và lưu trong secret manager/KMS/HSM theo policy.
-- Chuyển issuer sang tạo MAC bằng version mới.
-- Verifier chỉ chấp nhận version cũ trong cửa sổ chuyển tiếp ngắn đã xác định.
-- Token có thể thu hồi hoặc phát hành lại nếu attacker có thể tạo token giả bằng key cũ.
-- Theo dõi key ID/version trong token header hoặc metadata; không tiết lộ secret.
-- Kết thúc cửa sổ chuyển tiếp, từ chối MAC cũ và hủy key cũ theo retention.
+- Create a new HMAC key version and store it in a secret manager/KMS/HSM per policy.
+- Switch issuers to generate MACs using the new version.
+- Verifiers accept the old version only during a short, defined transition window.
+- Tokens may need revocation or re-issuance if the attacker could forge tokens with the old key.
+- Track key ID/version in token headers or metadata; do not expose the secret.
+- Close the transition window, reject old MACs, and destroy the old key per retention.
 
-Không giữ xác minh bằng key cũ vô thời hạn chỉ để tương thích ngược. Đặt deadline, kiểm soát replay và có phương án thu hồi token đã phát hành.
+Do not keep verifying with the old key indefinitely merely for backward compatibility. Set a deadline, control replay, and prepare a plan to revoke issued tokens.
 
-## 16. Audit và evidence
+## 16. Audit and Evidence
 
-Biên bản incident cần có:
+The incident record should include:
 
-- Incident ID, thời điểm phát hiện và thời điểm exposure ước tính.
-- Key ID/version, loại khóa, owner, purpose và tenant.
-- Dữ liệu, ciphertext, backup, replica và ứng dụng phụ thuộc.
-- Principal, credential, session hoặc thiết bị liên quan.
-- Bằng chứng key material đã bị lộ hay chỉ credential/quyền bị chiếm.
-- Containment action: revoke grant, disable principal, deny operation hoặc disable key.
-- New key ID/version và thời điểm cutover.
-- Số object migration thành công/thất bại/chưa xử lý.
-- Kết quả positive/negative test.
-- RTO, thời gian exposure và tác động còn lại.
-- Quyết định retire/destroy, approver và evidence reference.
+- Incident ID, detection timestamp, and estimated exposure timestamp.
+- Key ID/version, key type, owner, purpose, and tenant.
+- Dependent data, ciphertexts, backups, replicas, and applications.
+- Involved principals, credentials, sessions, or devices.
+- Evidence of whether key material was exposed or only credentials/permissions were hijacked.
+- Containment actions: revoked grants, disabled principals, denied operations, or disabled keys.
+- New key ID/version and cutover timestamp.
+- Counts of migrated succeeded/failed/unprocessed objects.
+- Positive/negative test results.
+- RTO, exposure duration, and residual impact.
+- Retire/destroy decision, approvers, and evidence references.
 
-Audit log không được chứa key bytes, plaintext DEK/KEK, private key, token hoặc nội dung tài liệu. Dùng fingerprint, key ID, request ID, principal ID và reference tới bằng chứng được bảo vệ.
+Audit logs must not contain key bytes, plaintext DEKs/KEKs, private keys, tokens, or document contents. Use fingerprints, key IDs, request IDs, principal IDs, and references to protected evidence.
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-Sau khi hoàn thành tình huống DEK bị lộ, thực hiện thêm các tình huống sau trong sandbox:
+After completing the compromised DEK scenario, practice the following scenarios in a sandbox:
 
-### Tình huống A — Workload credential bị lộ
+### Scenario A — Workload Credential Exposed
 
-KMS key không exportable, nhưng access token của document-service bị đưa vào log thử nghiệm.
+The KMS key is non-exportable, yet the access token of `document-service` was written into test logs.
 
-Yêu cầu:
+Requirements:
 
-- Thu hồi token/session và cấp credential mới.
-- Revoke grant hoặc role binding cũ.
-- Rà soát KMS Decrypt event trong thời gian nghi ngờ.
-- Xác định có DEK nào đã được trả về ngoài workload hợp lệ không.
-- Quyết định có cần re-encrypt dữ liệu hay không và giải thích bằng evidence.
+- Revoke tokens/sessions and issue new credentials.
+- Revoke old grants or role bindings.
+- Inspect KMS `Decrypt` events during the suspected period.
+- Determine whether any DEKs were returned outside legitimate workloads.
+- Decide whether data re-encryption is needed and justify using evidence.
 
-### Tình huống B — KEK bị lộ
+### Scenario B — KEK Exposed
 
-Giả định attacker có KEK material và một tập wrapped DEK.
+Assume an attacker obtained the KEK material and a set of wrapped DEKs.
 
-Yêu cầu:
+Requirements:
 
-- Xác định DEK và ciphertext phụ thuộc KEK.
-- Giải thích vì sao chỉ rewrap DEK bằng KEK mới không thu hồi bản DEK attacker đã mở.
-- Tạo DEK mới và re-encrypt dữ liệu có nguy cơ.
-- Kiểm tra backup và archive.
-- Đề xuất thứ tự retire KEK cũ.
+- Identify DEKs and ciphertexts dependent on the KEK.
+- Explain why merely rewrapping DEKs with a new KEK does not revoke DEKs the attacker already unwrapped.
+- Generate new DEKs and re-encrypt at-risk data.
+- Inspect backups and archives.
+- Propose a retirement sequence for the old KEK.
 
-### Tình huống C — Private signing key bị lộ
+### Scenario C — Private Signing Key Exposed
 
-Giả định private key ký artifact đã bị copy khỏi môi trường build.
+Assume an artifact-signing private key was copied out of the build environment.
 
-Yêu cầu:
+Requirements:
 
-- Tạo key pair và certificate mới.
-- Revoke certificate cũ.
-- Xác định artifact cần ký lại hoặc xác minh tăng cường.
-- Cập nhật trust policy và signer identity.
-- Lưu evidence về chữ ký mới và trạng thái revoke.
+- Generate a new key pair and certificate.
+- Revoke the old certificate.
+- Identify artifacts needing re-signing or heightened verification.
+- Update trust policies and signer identity.
+- Preserve evidence of new signatures and revocation status.
 
-## 18. Tiêu chí chấm bài
+## 18. Grading Rubric
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Phân loại đúng key material compromise và principal compromise | 15 |
-| Khoanh vùng key ID/version, tenant và dependency | 10 |
-| Containment và revoke quyền đúng thứ tự | 15 |
-| Tạo khóa mới và phân biệt rewrap với re-encrypt | 15 |
-| Migration an toàn, idempotent và có thể phục hồi | 15 |
+| Correctly classify key material compromise vs. principal compromise | 15 |
+| Scope key ID/version, tenants, and dependencies | 10 |
+| Containment and permission revocation in proper order | 15 |
+| Generate new key and distinguish rewrap from re-encrypt | 15 |
+| Safe, idempotent, and recoverable migration | 15 |
 | Positive/negative cryptographic validation | 10 |
-| Audit evidence và báo cáo tác động | 10 |
-| Cleanup, thu hồi quyền tạm thời và đóng sự cố | 10 |
-| **Tổng** | **100** |
+| Audit evidence and impact report | 10 |
+| Cleanup, revocation of temporary permissions, and incident closure | 10 |
+| **Total** | **100** |
 
-Điều kiện đạt:
+Passing conditions:
 
-- Tổng điểm từ 80/100.
-- Không ghi key material vào log hoặc báo cáo.
-- Không dùng khóa bị compromise để mã hóa dữ liệu mới.
-- Không đánh dấu migration hoàn tất khi còn object phụ thuộc chưa được xử lý.
-- Có bằng chứng key mới giải mã được dữ liệu mới và key cũ bị chặn khỏi luồng runtime.
+- Total score of 80/100 or higher.
+- No key material logged or included in reports.
+- Compromised key not used to encrypt new data.
+- Migration not marked complete while dependent objects remain unprocessed.
+- Evidence that the new key decrypts new data and the old key is blocked from the runtime path.
 
-## 19. Checklist đóng sự cố
+## 19. Incident Closure Checklist
 
-- [ ] Đã phân loại chính xác loại compromise.
-- [ ] Đã xác định key ID/version, owner, principal và blast radius.
-- [ ] Đã bảo toàn audit evidence và artifact liên quan.
-- [ ] Đã revoke credential, session, grant hoặc quyền bị xâm phạm.
-- [ ] Đã ngừng dùng key version cũ cho thao tác bảo vệ mới.
-- [ ] Đã tạo key version/key pair mới theo policy.
-- [ ] Đã re-encrypt dữ liệu nếu key material bị lộ.
-- [ ] Đã xác minh ciphertext mới và negative case.
-- [ ] Đã rà soát backup, archive, replica và snapshot.
-- [ ] Đã thu hồi quyền migration tạm thời.
-- [ ] Đã cập nhật inventory, alert, owner và audit.
-- [ ] Đã có approval trước khi disable/destroy key cũ.
-- [ ] Đã ghi nhận dữ liệu attacker có thể đã lấy trước khi containment.
-- [ ] Đã lên kế hoạch khắc phục nguyên nhân gốc và ngăn tái diễn.
+- [ ] Accurately classified the type of compromise.
+- [ ] Identified key ID/version, owner, principal, and blast radius.
+- [ ] Preserved audit evidence and related artifacts.
+- [ ] Revoked compromised credentials, sessions, grants, or permissions.
+- [ ] Stopped using the old key version for new protection operations.
+- [ ] Created a new key version/key pair per policy.
+- [ ] Re-encrypted data if key material was exposed.
+- [ ] Verified new ciphertexts and negative cases.
+- [ ] Reviewed backups, archives, replicas, and snapshots.
+- [ ] Revoked temporary migration permissions.
+- [ ] Updated inventory, alerts, owners, and audits.
+- [ ] Obtained approval before disabling/destroying the old key.
+- [ ] Documented data the attacker may have taken prior to containment.
+- [ ] Planned root-cause remediation and recurrence prevention.
 
-## 20. Kết quả cần nộp
+## 20. Deliverables to Submit
 
-Người học nộp một báo cáo ngắn gồm:
+Learners submit a short report containing:
 
-1. Incident summary và loại compromise.
-2. Danh sách key ID/version, tenant và object bị ảnh hưởng.
-3. Containment plan và các quyền đã thu hồi.
-4. Sơ đồ hoặc mô tả luồng migration sang key mới.
-5. Kết quả Java lab: attacker đọc được ciphertext cũ, key mới đọc được ciphertext mới, key cũ không đọc được ciphertext mới.
-6. Bảng positive/negative test và bằng chứng.
-7. Kế hoạch xử lý backup, archive, certificate/HMAC nếu liên quan.
-8. Audit evidence, cleanup và quyết định retire/destroy.
-9. Tác động còn lại, đặc biệt dữ liệu ciphertext attacker có thể đã exfiltrate trước khi rotation.
+1. Incident summary and compromise type.
+2. List of affected key IDs/versions, tenants, and objects.
+3. Containment plan and revoked permissions.
+4. Diagram or description of the migration flow to the new key.
+5. Java lab results: attacker reads old ciphertext, new key reads new ciphertext, old key fails to read new ciphertext.
+6. Table of positive/negative tests and evidence.
+7. Handling plan for backups, archives, certificates/HMAC if applicable.
+8. Audit evidence, cleanup, and retire/destroy decision.
+9. Residual impact, especially ciphertext data the attacker may have exfiltrated prior to rotation.
 
-Thu hồi key bị compromise là một quy trình ứng phó sự cố có kiểm soát. Thu hồi quyền ngăn principal tiếp tục sử dụng dịch vụ; thay khóa ngăn dữ liệu mới phụ thuộc vào key cũ; re-encrypt bảo vệ bản dữ liệu tổ chức còn kiểm soát; audit và xác minh chứng minh quá trình đã hoàn tất. Không thao tác nào có thể làm attacker quên key material hoặc plaintext mà họ đã lấy trước thời điểm containment, vì vậy phát hiện sớm và giới hạn blast radius vẫn là yếu tố quyết định.
+Revoking a compromised key is a controlled incident response process. Revoking permissions prevents principals from continuing to use the service; rotating the key stops new data from depending on the old key; re-encryption protects data still under organizational control; auditing and validation prove the process is complete. No operation can make an attacker forget key material or plaintext they captured before containment, so early detection and blast radius limitation remain decisive factors.

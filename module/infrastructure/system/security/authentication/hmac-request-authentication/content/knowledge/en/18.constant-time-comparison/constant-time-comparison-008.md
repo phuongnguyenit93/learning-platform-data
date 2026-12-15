@@ -1,12 +1,12 @@
-# Kiểm thử thời gian khi so sánh chữ ký HMAC
+# Timing Tests When Comparing HMAC Signatures
 
-> **Chương:** Constant-time comparison  
-> **Bài học:** Kiểm thử thời gian (*timing tests*) để phát hiện việc so sánh MAC/tag làm lộ thông tin qua thời lượng xử lý.  
-> **Ngữ cảnh:** Xác thực HTTP request bằng HMAC với shared secret và canonical request chứa method, URI, signed headers và body. Nội dung kết nối so sánh chữ ký với kiểm tra timestamp/nonce chống replay, quản lý key rotation, proxy/gateway và phân quyền.
+> **Chapter:** Constant-time comparison  
+> **Lesson:** *Timing tests* to detect whether MAC/tag comparisons leak information via processing duration.  
+> **Context:** HTTP request authentication with HMAC using a shared secret and a canonical request containing method, URI, signed headers, and body. This connects signature comparison with timestamp/nonce replay protection, key rotation management, proxies/gateways, and authorization.
 
-## 1. Vì sao cần kiểm thử thời gian?
+## 1. Why Are Timing Tests Needed?
 
-Một client gọi API được bảo vệ bằng HMAC:
+A client invokes an HMAC-protected API:
 
 ```http
 POST /v1/payments?mode=commit HTTP/1.1
@@ -21,7 +21,7 @@ X-Signature: <base64url-hmac-sha256>
 {"transactionId":"T-101","amount":100000}
 ```
 
-Server dựng lại canonical request từ HTTP request thật, chọn shared secret hợp lệ rồi tính:
+The server reconstructs the canonical request from the real HTTP request, selects the valid shared secret, and computes:
 
 ```text
 expectedTag = HMAC_SHA256(sharedSecret, canonicalRequestBytes)
@@ -29,10 +29,10 @@ receivedTag = BASE64URL_DECODE(X-Signature)
 acceptedMac = secureCompare(expectedTag, receivedTag)
 ```
 
-Giả sử triển khai so sánh tag bằng một vòng lặp **dừng ngay khi gặp byte sai đầu tiên**:
+Suppose the tag comparison is implemented with a loop that **stops immediately upon hitting the first differing byte**:
 
 ```java
-// VÍ DỤ KHÔNG NÊN DÙNG để kiểm tra MAC:
+// EXAMPLE NOT TO BE USED for verifying MACs:
 static boolean earlyExitEquals(byte[] expected, byte[] supplied) {
     if (expected.length != supplied.length) return false;
     for (int i = 0; i < expected.length; i++) {
@@ -42,133 +42,133 @@ static boolean earlyExitEquals(byte[] expected, byte[] supplied) {
 }
 ```
 
-Nếu hai tag sai ở byte đầu, hàm chỉ cần một lần so sánh byte. Nếu các byte đầu giống nhau và chỉ sai ở byte cuối, hàm có thể duyệt gần như toàn bộ tag. Tùy compiler, CPU và môi trường chạy, sự khác biệt này có thể ảnh hưởng thời gian quan sát được.
+If the two tags differ at the first byte, the function needs only one byte comparison. If leading bytes match and only the last byte differs, the function may scan nearly the entire tag. Depending on compiler, CPU, and runtime environment, this difference can affect observable timing.
 
-Đó là một dạng **timing side channel**: thời gian thực thi có liên hệ với vị trí byte đầu tiên không khớp. Trong một số mô hình đe dọa và điều kiện đo thuận lợi, sự khác biệt có thể góp phần tạo *timing oracle*, làm yếu tính bảo mật của phép kiểm tra MAC.
+That is a form of **timing side channel**: execution duration correlates with the position of the first mismatched byte. Under certain threat models and favorable measurement conditions, the difference can contribute to a *timing oracle*, weakening MAC verification security.
 
-Mục tiêu của bài học không phải đo một con số “nhanh nhất”, mà là:
+The goal of this lesson is not to chase the “fastest” number, but to:
 
-1. Phân biệt **đúng chức năng** với **không rò rỉ thông tin qua vị trí byte sai**.
-2. Chọn primitive so sánh MAC phù hợp trong Java 17.
-3. Tổ chức thử nghiệm *sai ở đầu / giữa / cuối* theo phương pháp đo có kiểm soát.
-4. Biết giới hạn của `System.nanoTime()`, benchmark vi mô và phép kiểm định thống kê.
-5. Kiểm tra cả pipeline HMAC thực tế, không chỉ một hàm so sánh độc lập.
-6. Không nhầm so sánh an toàn với chống replay, key rotation hoặc phân quyền.
+1. Distinguish **functional correctness** from **not leaking information via mismatch position**.
+2. Choose the right MAC comparison primitive in Java 17.
+3. Structure *first / middle / last byte mismatch* experiments using controlled measurement methodology.
+4. Understand the limits of `System.nanoTime()`, microbenchmarks, and statistical tests.
+5. Test the real HMAC pipeline, not just an isolated comparison function.
+6. Avoid confusing safe comparison with replay protection, key rotation, or authorization.
 
-**Lưu ý:** Kết quả chạy nhanh/chậm trên một laptop **không chứng minh** một chương trình “constant-time” về mặt mật mã. Kiểm thử thời gian là một lớp kiểm tra bổ sung cho code review, sử dụng API phù hợp, phân tích đường thực thi và kiểm thử ở môi trường mục tiêu.
+**Note:** Fast/slow runs on a laptop **do not prove** a program is cryptographically “constant-time.” Timing tests complement code review, proper API usage, execution-path analysis, and testing in target environments.
 
-## 2. Phạm vi của “constant-time” là gì?
+## 2. What Is the Scope of “Constant-Time”?
 
-Trong bối cảnh so sánh HMAC, “constant-time comparison” thường có nghĩa là **công việc so sánh không phụ thuộc vào nội dung bí mật hay vị trí byte khác nhau**, khi các đầu vào có độ dài cố định theo giao thức.
+In HMAC comparison, “constant-time comparison” typically means **comparison work does not depend on secret contents or mismatched byte positions**, given protocol-fixed input lengths.
 
-Nó **không có nghĩa** mỗi request HTTP sẽ có chính xác cùng thời lượng tính bằng nano giây. Tốc độ CPU, JIT, garbage collector, lịch chạy luồng, cache, tải mạng và I/O đều tạo dao động.
+It **does not mean** every HTTP request completes in the exact same number of nanoseconds. CPU clock scaling, JIT, garbage collector, thread scheduling, caches, network load, and I/O all introduce variance.
 
-### 2.1 Ba khái niệm cần phân biệt
+### 2.1 Three Concepts to Distinguish
 
-| Khái niệm | Câu hỏi cần trả lời | Công cụ/thực hành |
+| Concept | Question to Answer | Tools / Practice |
 | --- | --- | --- |
-| **Functionally correct** | Tag đúng được chấp nhận; tag sai bị từ chối? | Unit test, golden vectors |
-| **Content-independent comparison** | Thời gian so sánh có phụ thuộc byte sai đầu/giữa/cuối không? | Primitive phù hợp, code review, timing experiments |
-| **End-to-end timing behavior** | Verifier có lộ thông tin qua toàn bộ luồng xử lý không? | Integration test, phân tích key lookup, canonicalization, MAC, nonce, I/O |
+| **Functionally correct** | Are valid tags accepted and invalid tags rejected? | Unit tests, golden vectors |
+| **Content-independent comparison** | Does comparison time depend on mismatch at start/middle/end? | Proper primitive, code review, timing experiments |
+| **End-to-end timing behavior** | Does the verifier leak secrets across the full flow? | Integration tests, analysis of key lookup, canonicalization, MAC, nonce, I/O |
 
-Một hàm có thể **đúng chức năng nhưng không an toàn về timing**. Ngược lại, một hàm so sánh có chi phí ít phụ thuộc dữ liệu **không cứu được** quy trình ký sai canonical bytes hoặc bỏ qua nonce.
+A function can be **functionally correct yet unsafe in timing**. Conversely, a comparison whose cost barely depends on data **cannot rescue** a signing flow using wrong canonical bytes or omitting nonces.
 
-### 2.2 Nội dung nhạy cảm và dữ liệu có thể công khai
+### 2.2 Sensitive Content vs. Public Data
 
-Trong phép tính HMAC:
+In HMAC computation:
 
-- **Shared secret** là bí mật và không được lộ.
-- **Expected MAC** được server tính từ secret và canonical bytes đã dựng lại.
-- **Supplied MAC** là tag do client gửi, attacker có thể điều khiển khi gửi request giả.
-- **Chiều dài tag** thường là thuộc tính công khai của signing profile. Ví dụ HMAC-SHA256 tag đầy đủ dài **32 bytes**.
-- **Kết quả chấp nhận/từ chối** vốn có thể được quan sát từ HTTP status. Mục tiêu của so sánh ít rò rỉ là không cung cấp thêm tín hiệu liên quan đến **các byte đầu của expected MAC**.
+- **Shared secret** is confidential and must never be leaked.
+- **Expected MAC** is computed by the server from the secret and rebuilt canonical bytes.
+- **Supplied MAC** is the client-sent tag, which an attacker controls when sending forged requests.
+- **Tag length** is usually a public property of the signing profile. For instance, a full HMAC-SHA256 tag is **32 bytes**.
+- **Accept/reject outcome** is inherently observable via HTTP status. Minimizing leaks in comparison aims to avoid emitting extra signals about **leading bytes of the expected MAC**.
 
-Điều ta cần tránh là kiểu khác biệt:
+What we want to avoid is a pattern like:
 
 ```text
-Tag sai ngay byte 0   -> trả false sớm
-Tag sai tại byte 31   -> thực hiện nhiều phép so sánh hơn
+Tag wrong at byte 0   -> returns false early
+Tag wrong at byte 31  -> performs many more comparisons
 ```
 
-Đây là một quan hệ mà attacker có thể tìm cách suy luận khi có nhiều lần đo đủ chất lượng.
+This is a relationship an attacker may try to infer given enough high-quality measurements.
 
-### 2.3 Giữ cố định độ dài trong phạm vi kiểm thử
+### 2.3 Holding Length Fixed in Test Scope
 
-Hai tag HMAC-SHA256 đầy đủ luôn dài 32 bytes. Vì vậy, để kiểm thử rò rỉ theo **vị trí sai**, hãy dùng các candidate:
+Two full HMAC-SHA256 tags are always 32 bytes. Therefore, to test for leaks by **mismatch position**, use candidates that:
 
-- Đều dài 32 bytes.
-- Đều là **tag không hợp lệ**.
-- Chỉ khác nhau ở vị trí đầu, giữa hoặc cuối.
-- Đều đi qua cùng profile, key, canonical request và code path.
+- Are all 32 bytes long.
+- Are all **invalid tags**.
+- Differ only at the start, middle, or end.
+- Traverse the exact same profile, key, canonical request, and code path.
 
-Đừng so sánh một candidate 1 byte với một candidate 32 bytes rồi kết luận hàm không constant-time. Giao thức có quyền **từ chối sai độ dài trước so sánh** vì format/độ dài tag không phải bí mật.
+Do not compare a 1-byte candidate against a 32-byte candidate and conclude the function is not constant-time. Protocols are entitled to **reject wrong lengths before comparing** because tag format/length is not secret.
 
-Điều cần đặc biệt chú ý là **tính chất vị trí byte sai không được làm thay đổi thời lượng so sánh một cách có hệ thống**.
+What deserves particular focus is ensuring **the position of the wrong byte does not systematically shift comparison duration**.
 
-## 3. So sánh tag trong Java 17
+## 3. Comparing Tags in Java 17
 
-### 3.1 Tránh vòng lặp dừng sớm
+### 3.1 Avoid Early-Exit Loops
 
-Một lỗi điển hình:
+A classic mistake:
 
 ```java
 for (int i = 0; i < expected.length; i++) {
     if (expected[i] != supplied[i]) {
-        return false; // Early exit theo vị trí byte không khớp.
+        return false; // Early exit by mismatched byte position.
     }
 }
 return true;
 ```
 
-Vòng lặp có nhánh phụ thuộc dữ liệu tại mỗi byte và số vòng lặp phụ thuộc vị trí byte đầu tiên khác. Với phép xác minh MAC, không nên tự viết kiểu so sánh này.
+The loop contains a data-dependent branch at every byte, and iteration count depends on the first differing byte’s index. For MAC verification, avoid writing this style of comparison.
 
-### 3.2 Vì sao không mặc định dùng `String.equals`?
+### 3.2 Why Not Default to `String.equals`?
 
-Trong nhiều API, tag được gửi dạng Base64URL:
+In many APIs, tags arrive as Base64URL:
 
 ```text
-X-Signature: E... (43 ký tự Base64URL không padding)
+X-Signature: E... (43 unpadded Base64URL characters)
 ```
 
-Không nên kiểm tra bằng:
+Avoid checking with:
 
 ```java
-// Tránh so chuỗi biểu diễn MAC như phép so sánh bảo mật:
+// Avoid string comparison on MAC representations as a security check:
 return expectedBase64Url.equals(suppliedBase64Url);
 ```
 
-`String.equals` được thiết kế cho so sánh text thông thường; không nên mặc định nó có cam kết thời gian không phụ thuộc nội dung. Ngoài ra, xử lý padding, alphabet, Unicode hoặc nhiều biểu diễn Base64 có thể khiến logic format phân nhánh.
+`String.equals` is built for general text equality; never assume it promises content-independent timing. Moreover, padding, alphabet, Unicode, or alternate Base64 representations can cause format logic to branch.
 
-Cách tổ chức tốt hơn là:
+A better structure is:
 
-1. Kiểm tra header chữ ký có đúng một giá trị và đúng profile.
-2. Giới hạn **độ dài text** trước khi decode để tránh đầu vào khổng lồ.
-3. Kiểm tra định dạng Base64URL không padding, decode thành bytes.
-4. Kiểm tra kết quả dài đúng 32 bytes và biểu diễn canonical.
-5. Tính expected HMAC thành bytes từ request thật.
-6. So sánh **hai mảng tag bytes** bằng primitive phù hợp.
+1. Check that the signature header has a single value matching the profile.
+2. Cap **text length** before decoding to reject huge inputs.
+3. Validate unpadded Base64URL syntax and decode to bytes.
+4. Confirm the result is exactly 32 bytes and canonically encoded.
+5. Compute the expected HMAC as bytes from the real request.
+6. Compare **two byte tag arrays** using an appropriate primitive.
 
-### 3.3 Dùng `MessageDigest.isEqual`
+### 3.3 Use `MessageDigest.isEqual`
 
-Java/JCA có phương thức:
+Java/JCA offers:
 
 ```java
 import java.security.MessageDigest;
 
-// expectedTag là HMAC-SHA256 32 bytes do server tính.
+// expectedTag is the 32-byte HMAC-SHA256 computed by the server.
 boolean matched = MessageDigest.isEqual(expectedTag, suppliedTag);
 ```
 
-Trên các phiên bản JDK hiện đại, phương thức này được thiết kế để tránh quyết định kết quả dựa trên vị trí byte sai theo kiểu early exit; tài liệu JDK mô tả chi phí so sánh gắn với độ dài của đối số digest thứ nhất hơn là nội dung bytes. Để giới hạn đường đi một cách rõ ràng, đặt **expected tag có độ dài cố định làm đối số thứ nhất** và validate supplied tag có đúng độ dài của profile.
+In modern JDK versions, this method is designed to avoid deciding equality via early-exit mismatch position; JDK documentation describes comparison cost as tied to the length of the first digest argument rather than byte contents. To bound the code path clearly, pass the **fixed-length expected tag as the first argument** and validate that the supplied tag matches the profile’s exact length.
 
-**Không suy rộng:** Việc sử dụng `MessageDigest.isEqual` **không** phải bảo đảm mọi lệnh máy, JIT, CPU hoặc toàn bộ HTTP handler có thời gian tuyệt đối giống nhau. Bảo đảm hệ thống còn phụ thuộc phiên bản/runtime và tất cả thao tác trước/sau phép so sánh.
+**Do not overgeneralize:** Using `MessageDigest.isEqual` **does not** guarantee every machine instruction, JIT trace, CPU, or entire HTTP handler executes in identical wall-clock time. System guarantees also depend on runtime version and all operations before/after comparison.
 
-### 3.4 Không tự viết “constant time” rồi coi là đủ
+### 3.4 Do Not Hand-Roll “Constant Time” and Call It Done
 
-Có thể thấy công thức XOR/OR:
+You may see the XOR/OR pattern:
 
 ```java
-// Dành cho thảo luận; ưu tiên primitive thư viện phù hợp.
+// For discussion only; prefer an appropriate library primitive.
 static boolean accumulatorEquals(byte[] a, byte[] b) {
     if (a.length != b.length) return false;
     int diff = 0;
@@ -179,65 +179,65 @@ static boolean accumulatorEquals(byte[] a, byte[] b) {
 }
 ```
 
-Về ý tưởng, hàm không dừng ở vị trí sai đầu tiên. Nhưng source code Java không cho phép khẳng định chắc chắn machine code cuối cùng không có tối ưu hóa hay khác biệt vi kiến trúc. Không tự sáng tạo primitive bảo mật khi Java đã có API phù hợp.
+Conceptually, it does not stop at the first mismatch. Yet Java source code lets nobody assert with certainty that final machine code lacks compiler optimizations or microarchitectural differences. Do not invent cryptographic primitives when Java already supplies an appropriate API.
 
-Cũng cần chú ý nhánh `if (a.length != b.length)`: đây là **khác biệt theo độ dài công khai**, không phải theo vị trí byte bí mật. Với MAC profile, quy tắc tốt là chặn sai độ dài trước khi gọi phép so sánh tag.
+Note also `if (a.length != b.length)`: this is a **difference by public length**, not secret byte position. In a MAC profile, the right rule is rejecting wrong lengths before calling tag comparison.
 
-## 4. Đừng bỏ qua decode, format và key lookup
+## 4. Do Not Overlook Decoding, Format, and Key Lookup
 
-Một verifier thường làm nhiều việc trước khi gọi `MessageDigest.isEqual`:
+A verifier usually performs several steps before calling `MessageDigest.isEqual`:
 
 ```mermaid
 flowchart TD
-    A["HTTP request tại trust boundary"] --> B{"Format/size/duplicate headers hợp lệ?"}
-    B -->|Không| R["Từ chối"]
-    B -->|Có| C["Tra key theo client ID, key ID, audience"]
-    C --> D{"Key/profile đang được phép?"}
-    D -->|Không| R
-    D -->|Có| E["Dựng canonical bytes từ request thực"]
+    A["HTTP request at trust boundary"] --> B{"Format/size/duplicate headers valid?"}
+    B -->|No| R["Reject"]
+    B -->|Yes| C["Look up key by client ID, key ID, audience"]
+    C --> D{"Key/profile currently permitted?"}
+    D -->|No| R
+    D -->|Yes| E["Build canonical bytes from real request"]
     E --> F["HMAC-SHA256 -> expectedTag 32 bytes"]
     F --> G["Base64URL decode suppliedTag -> 32 bytes"]
     G --> H["MessageDigest.isEqual(expectedTag, suppliedTag)"]
-    H --> I{"MAC khớp?"}
-    I -->|Không| R
-    I -->|Có| J["Kiểm tra signed timestamp"]
-    J --> K["Claim nonce nguyên tử"]
-    K --> L["Phân quyền + idempotency nghiệp vụ"]
+    H --> I{"MAC matches?"}
+    I -->|No| R
+    I -->|Yes| J["Check signed timestamp"]
+    J --> K["Atomic nonce claim"]
+    K --> L["Authorization + business idempotency"]
 ```
 
-Thứ tự decode/tag trước hoặc sau tính MAC có thể được chọn khác trong một implementation; quan trọng là **mọi bước bắt buộc đều được thực hiện trước nghiệp vụ**, và các nhánh dựa vào dữ liệu bí mật không tạo oracle ngoài ý muốn.
+Whether tag decoding happens before or after HMAC computation may vary by implementation; what matters is **all mandatory checks run before business execution**, and secret-dependent branches do not create unintended oracles.
 
-Các dạng timing khác cũng cần xem xét:
+Other timing sources also deserve review:
 
-| Bước | Nguyên nhân thời gian khác nhau | Cần phân biệt |
+| Step | Reason Timing Varies | Distinction to Make |
 | --- | --- | --- |
-| Format/độ dài signature | Text thiếu, padding sai, Base64URL invalid | Thông tin định dạng công khai; vẫn phải giới hạn tài nguyên |
-| Key lookup | Client/key ID tồn tại hay không, cache hit/miss, vault latency | Có thể làm lộ thông tin account/key enumeration tùy threat model |
-| Canonicalization | URI/header/body dài hoặc phức tạp | Thời gian phụ thuộc kích thước request công khai, nhưng cần chống DoS |
-| HMAC | Payload bytes khác độ dài | HMAC có chi phí theo kích thước đầu vào; profile phải giới hạn |
-| Tag comparison | Candidate sai ở đầu/giữa/cuối | **Mục tiêu trực tiếp của bài này** |
-| Timestamp gate | Quá cũ hoặc quá xa tương lai | Thường xảy ra sau MAC; phân tích việc tiết lộ trạng thái |
-| Nonce store | Cache hit, miss, timeout, network | Dễ gây chênh lệch lớn, chưa chắc là rò rỉ MAC byte |
-| Authorization | Resource được/không được phép | Không thuộc constant-time MAC; cần chống enumeration theo chính sách |
+| Signature format/length | Missing text, bad padding, invalid Base64URL | Public format info; still bound resource usage |
+| Key lookup | Client/key ID existence, cache hit/miss, vault latency | May expose account/key enumeration depending on threat model |
+| Canonicalization | Long or complex URI/headers/body | Timing depends on public request size, but requires DoS caps |
+| HMAC | Differing payload byte lengths | HMAC cost scales with input size; profile must bound size |
+| Tag comparison | Candidate wrong at start/middle/end | **Direct focus of this lesson** |
+| Timestamp gate | Too old or too far in future | Typically runs after MAC; analyze state disclosure |
+| Nonce store | Cache hit, miss, timeout, network | Can cause large deltas, not necessarily MAC-byte leaks |
+| Authorization | Permitted vs. denied resource | Separate from constant-time MAC; curb enumeration per policy |
 
-Không nhất thiết mọi đường lỗi HTTP đều phải mất cùng thời gian. Ví dụ request thiếu header chữ ký có thể bị từ chối sớm. Tuy nhiên, không được để **vị trí byte khớp của tag do attacker cung cấp** ảnh hưởng đường thực thi của bước so sánh.
+Not every HTTP error path needs identical latency. For example, requests missing a signature header can fail early. However, **the matching prefix position of an attacker-supplied tag** must never alter the comparison’s execution path.
 
-### 4.1 Vì sao format check không làm hỏng mục tiêu của phép so sánh?
+### 4.1 Why Format Checks Do Not Undermine Comparison Goals
 
-Hợp đồng HMAC-SHA256 dùng Base64URL không padding cho tag 32 bytes:
+This HMAC-SHA256 contract uses unpadded Base64URL for 32-byte tags:
 
 ```text
-Supplied header text: 43 ký tự ASCII [A-Za-z0-9_-]
-Decoded bytes: đúng 32 bytes
+Supplied header text: 43 ASCII characters [A-Za-z0-9_-]
+Decoded bytes: strictly 32 bytes
 ```
 
-Client gửi chuỗi 3 ký tự có thể bị từ chối ngay. Vị trí byte sai trong expected MAC không liên quan đến việc chuỗi có đúng length hay alphabet. Đó là thông tin có thể quan sát và được đặc tả bởi giao thức.
+A client sending a 3-character string can be rejected immediately. The mismatched byte position in the expected MAC is unrelated to whether the string meets length or alphabet rules. Those are observable, protocol-specified constraints.
 
-**Phép đo timing nội dung** phải so sánh các candidate **đã qua cùng format validation**, không trộn đầu vào malformed với đầu vào sai MAC hợp lệ về cú pháp.
+**Content timing measurements** must compare candidates **that already passed identical format validation**, never mixing malformed inputs with syntactically valid wrong-MAC inputs.
 
-### 4.2 Tránh thử nhiều key hoặc nhiều cách decode
+### 4.2 Avoid Trying Multiple Keys or Multiple Decoding Schemes
 
-Một implementation như sau rất khó phân tích timing và có thể tạo downgrade:
+An implementation like this is hard to analyze for timing and invites downgrades:
 
 ```text
 for each availableKey:
@@ -247,79 +247,79 @@ for each availableKey:
                 accept
 ```
 
-Số vòng lặp có thể phụ thuộc key đang được phép, thứ tự key/variant, rồi thời lượng khác nhau. Quan trọng hơn, nó phá tính minh bạch của signing policy.
+Iteration count can depend on allowed keys, ordering, and variants, shifting duration. Worse, it undermines signing-policy clarity.
 
-Phải chọn đúng `clientId + keyId + audience + signingProfile` theo policy, từ chối key hết hạn/thu hồi, chỉ chấp nhận một format tag đã định và tính MAC trên một canonicalization được phép. Key rotation có thể chấp nhận hai key ID riêng trong một giai đoạn, **không có nghĩa** thử tất cả secret cho mỗi request.
+Select the exact `clientId + keyId + audience + signingProfile` per policy, reject expired/revoked keys, accept a single defined tag format, and compute MAC over one permitted canonicalization. Key rotation may permit two distinct key IDs during a transition, which **never means** trying every secret on every request.
 
-## 5. Thiết kế bài kiểm thử timing đúng câu hỏi
+## 5. Designing Timing Tests for the Right Question
 
-**Câu hỏi thử nghiệm:** Với cùng expected tag 32 bytes, phép so sánh sai ở byte 0 có nhanh hơn một cách có hệ thống so với sai ở byte 31 không?
+**Test question:** Given the same 32-byte expected tag, is a comparison wrong at byte 0 systematically faster than one wrong at byte 31?
 
-Ta cần giữ các yếu tố còn lại gần như không đổi.
+Keep all other factors as constant as possible.
 
-### 5.1 Bộ dữ liệu kiểm thử
+### 5.1 Test Dataset
 
-Tạo ngẫu nhiên một expected tag 32 bytes rồi ba candidate:
+Randomly generate one 32-byte expected tag and three candidates:
 
 ```text
 expected = [32 bytes]
 
 firstMismatch:
-  copy expected, XOR 1 bit ở index 0
+  copy expected, XOR 1 bit at index 0
 
 middleMismatch:
-  copy expected, XOR 1 bit ở index 15
+  copy expected, XOR 1 bit at index 15
 
 lastMismatch:
-  copy expected, XOR 1 bit ở index 31
+  copy expected, XOR 1 bit at index 31
 ```
 
-Mỗi candidate **cùng độ dài** và sai đúng một byte. Việc XOR một bit là cách tạo dữ liệu thử nghiệm đơn giản; không sử dụng một key production hoặc HMAC của request thật để xây bài benchmark.
+Each candidate has **equal length** and differs by a single bit. Flipping one bit is a simple test-data construction; never use a production key or real request HMAC to build a benchmark.
 
-Lưu ý candidate **không phải một signature hợp lệ** trong nghĩa “MAC khớp”, nhưng chúng hợp lệ **về độ dài byte** để kiểm tra phép so sánh.
+Note that candidates are **not valid signatures** in the sense of “MAC matches,” yet they are valid **in byte length** for testing comparison behavior.
 
-### 5.2 Các nhóm cần so sánh
+### 5.2 Groups to Compare
 
-| Nhóm | Comparator | Candidate | Kỳ vọng về logic | Mục đích |
+| Group | Comparator | Candidate | Logic Expectation | Purpose |
 | --- | --- | --- | --- | --- |
-| A | Early exit | Sai byte 0 | `false` | Mẫu có khả năng lộ thời gian |
-| B | Early exit | Sai byte 31 | `false` | So với A để thấy chi phí đi qua nhiều byte |
-| C | `MessageDigest.isEqual` | Sai byte 0 | `false` | Đường so sánh bảo mật |
-| D | `MessageDigest.isEqual` | Sai byte 31 | `false` | So với C để xem phụ thuộc vị trí sai |
-| E | Cả hai | Tag đúng | `true` | Kiểm thử chức năng; không phải nhóm timing oracle chính |
-| F | Cả hai | Sai length | `false` | Kiểm thử format; không trộn vào A–D |
+| A | Early exit | Wrong byte 0 | `false` | Pattern prone to timing leakage |
+| B | Early exit | Wrong byte 31 | `false` | Compare with A to observe extra byte scan cost |
+| C | `MessageDigest.isEqual` | Wrong byte 0 | `false` | Hardened comparison path |
+| D | `MessageDigest.isEqual` | Wrong byte 31 | `false` | Compare with C for mismatch-position dependence |
+| E | Both | Valid tag | `true` | Functional check; not the primary timing-oracle group |
+| F | Both | Wrong length | `false` | Format check; never mix into A–D |
 
-Khi chỉ cần đo rò rỉ theo nội dung, **A với B** và **C với D** là hai cặp quan trọng. Không nên so thời gian “valid MAC” với “invalid MAC” để kết luận rằng phép so sánh sai: request hợp lệ có thể tiếp tục qua nonce store và handler, tất nhiên mất thời gian khác request bị từ chối.
+When measuring only content-based leaks, **A vs. B** and **C vs. D** are the critical pairs. Do not compare “valid MAC” vs. “invalid MAC” and declare the comparator broken: valid requests proceed to the nonce store and handler, naturally taking different time than rejected requests.
 
-### 5.3 Những biến số cần kiểm soát
+### 5.3 Variables to Control
 
-- **Warm-up:** Cho JIT tối ưu code trước khi thu thập số liệu.
-- **Cùng input length:** Mọi expected/probe trong A–D dài 32 bytes.
-- **Độ dài batch:** Không đo mỗi phép so sánh chỉ bằng một lần `nanoTime()`; overhead clock có thể lớn hơn phần cần quan sát.
-- **Interleaving:** Không đo tất cả mẫu A trước rồi tới B, vì nhiệt độ CPU hoặc JIT có thể thay đổi theo thời gian.
-- **Random hóa thứ tự:** Xáo trộn nhóm mỗi vòng nhưng dùng seed có thể tái lập.
-- **Không có I/O trong vòng đo:** Không log từng phép so sánh.
-- **Kiểm soát garbage collection:** Không phân bổ nhiều object trong hot loop; xem GC log/JFR nếu phân tích sâu.
-- **Độc lập phiên chạy:** Lặp lại trên nhiều JVM processes, nhiều thời điểm và môi trường mục tiêu.
-- **Đảm bảo kết quả được dùng:** Không cho compiler dễ loại bỏ cả đoạn đo vì kết quả không có tác dụng.
-- **Không tiết lộ secret:** Dữ liệu đo là tag giả lập, không lấy shared secret production.
+- **Warm-up:** let JIT compile code before collecting metrics.
+- **Identical input length:** every expected/probe array in A–D is 32 bytes.
+- **Batch sizing:** do not time single comparisons with one `nanoTime()` call; timer overhead can exceed the signal under study.
+- **Interleaving:** do not measure all A samples followed by all B samples, because CPU temperature or JIT state can drift over time.
+- **Order randomization:** shuffle group order each round using a reproducible seed.
+- **No I/O inside the timed loop:** never log inside individual comparison calls.
+- **Garbage-collection control:** avoid allocating objects inside the hot loop; inspect GC logs/JFR for deep analysis.
+- **Session independence:** repeat across multiple JVM processes, times, and target environments.
+- **Ensure outputs are consumed:** keep the compiler from dead-code-eliminating the timed work.
+- **Protect secrets:** test data uses synthetic tags, never production shared secrets.
 
-**Kết luận quan trọng:** Những bước này cải thiện chất lượng thử nghiệm, nhưng vẫn **không biến một microbenchmark tự viết thành chứng minh constant-time**.
+**Key takeaway:** These steps improve experiment quality, yet still **do not turn a hand-written microbenchmark into a proof of constant-time**.
 
-## 6. Java 17: thí nghiệm đo sai byte đầu/cuối
+## 6. Java 17: Experiment Measuring First/Last Byte Mismatch
 
-Đây là chương trình Java 17 hoàn chỉnh, dùng duy nhất JDK. Nó cố tình đặt cạnh nhau một comparator dừng sớm và `MessageDigest.isEqual`.
+Below is a complete Java 17 program using only the JDK. It deliberately places an early-exit comparator alongside `MessageDigest.isEqual`.
 
-Chương trình:
+The program:
 
-1. Sinh expected tag thử nghiệm 32 bytes từ `SecureRandom`.
-2. Tạo candidate sai byte đầu, giữa và cuối.
-3. Kiểm tra logic trả về trước khi đo.
-4. Warm-up cả hai comparator.
-5. Đo theo batch với `System.nanoTime()`, thay đổi thứ tự nhóm qua các vòng.
-6. Báo median nanoseconds/call; **không gắn nhãn PASS/FAIL bảo mật dựa trên một ngưỡng thời gian tùy ý**.
+1. Generates a 32-byte test expected tag from `SecureRandom`.
+2. Builds candidates wrong at the first, middle, and last bytes.
+3. Verifies return-value logic before timing.
+4. Warms up both comparators.
+5. Measures in batches via `System.nanoTime()`, shuffling group order across rounds.
+6. Reports median nanoseconds/call; **never assigns PASS/FAIL security verdicts from an arbitrary latency threshold**.
 
-Lưu thành `TimingComparisonLab.java`:
+Save as `TimingComparisonLab.java`:
 
 ```java
 import java.security.MessageDigest;
@@ -338,8 +338,8 @@ public final class TimingComparisonLab {
     private static final int WARMUP_CALLS = 20_000;
     private static final int CALLS_PER_BATCH = 40_000;
 
-    // Giữ kết quả có thể quan sát được để hạn chế dead-code elimination.
-    // Điều này không loại bỏ hết mọi tối ưu hóa của JIT.
+    // Keep results observable to curb dead-code elimination.
+    // This does not prevent every possible JIT optimization.
     private static volatile int blackhole;
 
     private TimingComparisonLab() {}
@@ -354,14 +354,14 @@ public final class TimingComparisonLab {
             ByteComparator comparator,
             byte[] supplied) {}
 
-    // VÍ DỤ KHÔNG AN TOÀN để kiểm tra HMAC.
+    // UNSAFE EXAMPLE for verifying HMACs.
     static boolean earlyExitEquals(byte[] expected, byte[] supplied) {
         if (expected.length != supplied.length) {
             return false;
         }
         for (int i = 0; i < expected.length; i++) {
             if (expected[i] != supplied[i]) {
-                return false; // Số vòng lặp phụ thuộc vị trí mismatch.
+                return false; // Iteration count depends on mismatch position.
             }
         }
         return true;
@@ -390,8 +390,8 @@ public final class TimingComparisonLab {
         }
     }
 
-    // Cùng phép đo cho hai comparator và hai vị trí mismatch.
-    // Đo cả overhead gọi hàm; không phải đo chính xác từng lệnh máy.
+    // Identical measurement wrapper for both comparators and positions.
+    // Measures call overhead too; not exact single-instruction timing.
     static double measureNsPerCall(
             ByteComparator comparator,
             byte[] expected,
@@ -463,7 +463,7 @@ public final class TimingComparisonLab {
                         TimingComparisonLab::recommendedEquals,
                         last));
 
-        // Warm-up để giảm ảnh hưởng biên dịch JIT ban đầu.
+        // Warm-up to reduce initial JIT compilation effects.
         for (int round = 0; round < WARMUP_ROUNDS; round++) {
             for (Probe probe : probes) {
                 measureNsPerCall(
@@ -481,8 +481,8 @@ public final class TimingComparisonLab {
 
         for (int round = 0; round < MEASURE_ROUNDS; round++) {
             List<Probe> shuffled = new ArrayList<>(probes);
-            // Random ở đây chỉ đảo thứ tự nhóm của phép thử.
-            // Không dùng nó để sinh secret hoặc nonce.
+            // Random here only shuffles group order in the experiment.
+            // Never use java.util.Random to generate secrets or nonces.
             Collections.shuffle(
                     shuffled, new Random(2026L + round));
 
@@ -511,77 +511,77 @@ public final class TimingComparisonLab {
 }
 ```
 
-Chạy với JDK 17:
+Run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 TimingComparisonLab.java
 java TimingComparisonLab
 ```
 
-Kết quả đầu tiên dự kiến:
+Expected output format:
 
 ```text
 Comparator behavior: PASS
-early-first    median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-early-middle   median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-early-last     median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-digest-first   median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-digest-middle  median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-digest-last    median = <phụ thuộc máy/JIT> ns/op (31 rounds)
-blackhole=<giá trị phụ thuộc dữ liệu>
+early-first    median = <machine/JIT-dependent> ns/op (31 rounds)
+early-middle   median = <machine/JIT-dependent> ns/op (31 rounds)
+early-last     median = <machine/JIT-dependent> ns/op (31 rounds)
+digest-first   median = <machine/JIT-dependent> ns/op (31 rounds)
+digest-middle  median = <machine/JIT-dependent> ns/op (31 rounds)
+digest-last    median = <machine/JIT-dependent> ns/op (31 rounds)
+blackhole=<data-dependent value>
 Timing numbers are observations, NOT a proof.
 ```
 
-Đây là **mẫu hình đầu ra**, không phải một kết quả benchmark đã được đo. Không có số ns/op cố định đúng cho mọi CPU/JVM.
+This is an **output template**, not a measured benchmark result. There is no fixed ns/op number valid across all CPUs/JVMs.
 
-### 6.1 Diễn giải đúng
+### 6.1 Proper Interpretation
 
-Nếu thấy:
+If you observe:
 
 ```text
 early-first < early-middle < early-last
 ```
 
-trong nhiều vòng đo độc lập, đó là dấu hiệu phù hợp với cơ chế early exit: candidate sai muộn hơn đòi hỏi nhiều so sánh byte hơn.
+across multiple independent runs, that behavior aligns with early exit: later mismatches require more byte comparisons.
 
-Với `MessageDigest.isEqual`, kỳ vọng không tồn tại **cùng quan hệ tăng đều theo vị trí byte đầu tiên sai** trong nhóm candidate 32 bytes. Tuy vậy, giá trị trung bình hoặc median vẫn có thể chênh lệch do noise, JIT, đo một nhóm ít mẫu, hiệu ứng CPU hoặc trình biên dịch.
+For `MessageDigest.isEqual`, we expect no **consistent upward trend by first mismatched byte position** among 32-byte candidates. Nevertheless, means or medians can still differ due to noise, JIT, small sample counts, CPU effects, or compiler behavior.
 
-**Không được kết luận “đã constant-time” vì ba median bằng nhau**, và cũng không vội kết luận có lỗ hổng nếu một lần đo cho median nhóm cuối lớn hơn nhóm đầu.
+**Never conclude “it is constant-time” because three medians are equal**, and do not jump to claiming a vulnerability if a single run shows a slightly higher median for the last group than the first.
 
-### 6.2 Hạn chế của chương trình tự viết
+### 6.2 Limitations of the Hand-Written Program
 
-Bài demo cố tình không phụ thuộc thư viện benchmark ngoài JDK, nhưng cần hiểu:
+The demo intentionally avoids benchmark libraries outside the JDK, yet note:
 
-- `System.nanoTime()` phù hợp đo khoảng thời gian, không đảm bảo độ phân giải thực đủ để soi từng phép so sánh byte.
-- HotSpot có thể inline, tối ưu vòng lặp, loại bớt code hoặc thay đổi chiến lược biên dịch sau warm-up.
-- Cùng một `byte[]` được sử dụng nhiều lần làm cache behavior khác so với request HTTP thật.
-- Callback, cập nhật biến `blackhole` và overhead vòng lặp góp vào phép đo.
-- Nhiệt độ CPU, thay đổi tần số, GC, thread scheduling và hoạt động của hệ điều hành có thể lấn át tín hiệu.
-- Số phép đo không đại diện cho mọi JVM version, CPU architecture hoặc deployment configuration.
-- Việc ghép nhiều lời gọi vào batch cải thiện tín hiệu nhưng không giúp độc lập hoàn toàn các mẫu.
+- `System.nanoTime()` measures elapsed intervals and does not guarantee sub-nanosecond resolution capable of isolating individual byte comparisons.
+- HotSpot may inline, unroll loops, eliminate code, or recompile differently after warm-up.
+- Reusing the same `byte[]` alters cache behavior compared to live HTTP requests.
+- Callbacks, `blackhole` updates, and loop overhead contribute to measurements.
+- CPU thermals, frequency scaling, GC, thread scheduling, and OS activity can drown out the signal.
+- Measurements do not generalize across all JVM versions, CPU architectures, or deployment setups.
+- Batching calls improves signal-to-noise yet sacrifices strict per-call independence.
 
-Để benchmark hiệu năng nghiêm túc hơn, có thể dùng **JMH** với warm-up, fork, state và blackhole đúng cách. Tuy nhiên JMH vẫn là công cụ đo hiệu năng; **không tự chứng nhận** tính constant-time của primitive mật mã.
+For rigorous performance benchmarking, **JMH** handles warm-up, forks, state, and blackholes properly. Even so, JMH is a performance tool; it **does not certify** constant-time security of cryptographic primitives.
 
-## 7. Phân tích thống kê: có tín hiệu phụ thuộc dữ liệu không?
+## 7. Statistical Analysis: Is There a Data-Dependent Signal?
 
-Thay vì nhìn một con số, hãy xem **phân phối thời gian** của các nhóm thử nghiệm độc lập.
+Rather than staring at a single number, inspect **timing distributions** across independent test groups.
 
-### 7.1 So sánh median, spread và phân phối
+### 7.1 Comparing Medians, Spread, and Distributions
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Comparator | Sai byte đầu | Sai byte cuối | Kết luận tạm thời |
+| Comparator | Wrong First Byte | Wrong Last Byte | Tentative Conclusion |
 | --- | ---: | ---: | --- |
-| Early exit | 3 ns/op | 16 ns/op | Có dấu hiệu tương quan với vị trí sai |
-| `MessageDigest.isEqual` | 15 ns/op | 15,3 ns/op | Chưa thấy khác biệt rõ trong phép đo này |
+| Early exit | 3 ns/op | 16 ns/op | Signs of correlation with mismatch position |
+| `MessageDigest.isEqual` | 15 ns/op | 15.3 ns/op | No clear difference observed in this measurement |
 
-**Các giá trị trong bảng là minh họa giả định**, không phải số đo trên máy thật hay cam kết về tốc độ JDK.
+**Table values are hypothetical illustrations**, not real machine measurements or JDK speed promises.
 
-Không chỉ báo một giá trị trung bình. Nên lưu median, các phân vị như p10/p90, độ phân tán và kết quả theo từng vòng/fork. Những thống kê này giúp tìm outlier và giai đoạn môi trường thay đổi.
+Do not report only a mean. Record medians, percentiles like p10/p90, dispersion, and per-round/fork results. Those metrics expose outliers and shifting environment phases.
 
-### 7.2 Ý tưởng Welch's t-test / dudect-style testing
+### 7.2 Welch's t-Test / *dudect*-Style Testing Concept
 
-Một hướng kiểm thử rò rỉ thời gian là tạo **hai lớp input bí mật giả lập**, rồi đo xem hai phân phối thời gian có khác nhau một cách hệ thống không. Có thể dùng thống kê Welch:
+One leak-testing method builds **two simulated secret-input classes** and checks whether their timing distributions differ systematically. Welch’s statistic can be used:
 
 \[
 t = \frac{\bar{x}_A - \bar{x}_B}{
@@ -589,69 +589,69 @@ t = \frac{\bar{x}_A - \bar{x}_B}{
 }.
 \]
 
-Trong đó:
+Where:
 
-- \(\bar{x}_A\) và \(\bar{x}_B\) là trung bình thời gian của hai nhóm.
-- \(s_A^2\), \(s_B^2\) là phương sai mẫu.
-- \(n_A\), \(n_B\) là số mẫu độc lập tương ứng.
+- \(\bar{x}_A\) and \(\bar{x}_B\) are the group sample means.
+- \(s_A^2\), \(s_B^2\) are sample variances.
+- \(n_A\), \(n_B\) are respective independent sample counts.
 
-Một trị tuyệt đối lớn **có thể** cho thấy hai nhóm khác nhau, nhưng **không tự chứng minh khai thác được**, cũng không loại trừ rò rỉ khi trị nhỏ. Cần xem độc lập mẫu, multiple comparisons, môi trường, công suất thống kê và mô hình đe dọa.
+A large absolute value **may** show the groups differ, yet **does not prove exploitability**, nor does a small value rule out leaks. Consider sample independence, multiple comparisons, environment, statistical power, and the threat model.
 
-Phép thử kiểu *dudect* thường tìm phụ thuộc thời gian vào các lớp dữ liệu đầu vào; có thể hữu ích trong audit mật mã. Tuy nhiên, **trong Java/JIT**, bài test cần được thiết kế với trạng thái runtime được kiểm soát; việc copy một ngưỡng thống kê từ ví dụ khác không bảo đảm phát hiện đúng.
+*dudect*-style testing seeks timing dependencies across input classes and can help in cryptographic audits. However, **in Java/JIT**, tests require tightly controlled runtime state; blindly copying a statistical threshold from another example does not guarantee reliable detection.
 
-### 7.3 Vì sao mẫu đo phải xen kẽ?
+### 7.3 Why Samples Must Be Interleaved
 
-Không nên thu thập:
+Avoid collecting sequentially:
 
 ```text
-A A A A A ... (1 triệu lần)
-B B B B B ... (1 triệu lần)
+A A A A A ... (1 million times)
+B B B B B ... (1 million times)
 ```
 
-rồi so số trung bình, vì CPU có thể tăng/giảm tần số hoặc GC xảy ra giữa hai giai đoạn.
+and comparing averages, because CPU frequency may ramp or GC may fire between phases.
 
-Tốt hơn:
+Prefer:
 
 ```text
 A B B A A B B A ...
 ```
 
-với thứ tự được random hóa, dữ liệu cố định và số vòng đủ để thấy phân phối. Ghi lại JVM/CPU/version/config, số vòng, tình trạng GC và raw measurement results trong môi trường thử nghiệm có quyền truy cập.
+with randomized order, fixed fixtures, and enough rounds to reveal the distribution. Record JVM/CPU/version/config, round counts, GC activity, and raw results in an authorized test environment.
 
-### 7.4 Negative result không phải chứng minh an toàn
+### 7.4 A Negative Result Is Not Proof of Security
 
-“Không tìm thấy rò rỉ timing” có thể vì:
+“No timing leak found” can occur because:
 
-- Không có rò rỉ thực sự.
-- Tín hiệu quá nhỏ so với noise.
-- Chọn sai nhóm input.
-- JIT đã tối ưu code theo một đường khác so với production.
-- Không chạy đủ mẫu.
-- Môi trường local khác runtime production.
-- Thực tế rò rỉ xuất hiện ở **key lookup, format validation, replay store** thay vì phép so sánh.
+- No real leak exists.
+- The signal is smaller than the noise.
+- Wrong input classes were chosen.
+- JIT compiled the test path differently than production.
+- Too few samples were run.
+- Local setup differs from production runtime.
+- The actual leak resides in **key lookup, format validation, or replay store** rather than comparison.
 
-Vì vậy, kết quả kiểm thử phải được diễn đạt là **“chưa phát hiện timing dependency trong cấu hình đo này”**, không phải “chứng minh constant-time tuyệt đối”.
+Thus, phrase test results as **“no timing dependency detected under this test configuration”**, never “proven strictly constant-time.”
 
-## 8. Đặt phép so sánh an toàn trong verifier HTTP thật
+## 8. Placing Safe Comparison Inside a Real HTTP Verifier
 
-Để người học không dừng ở microbenchmark, ta minh họa lõi xác minh HMAC-SHA256 trong Java 17.
+So learners do not stop at microbenchmarks, let us illustrate a core HMAC-SHA256 verifier in Java 17.
 
-Hợp đồng ký minh họa:
+Illustrative signing contract:
 
-| Trường | Ví dụ | Ràng buộc |
+| Field | Example | Constraint |
 | --- | --- | --- |
-| Version | `request-hmac-v1` | Có trong canonical bytes |
-| Audience | `payments-api-prod` | Từ server policy |
-| Method | `POST` | Method thật tại điểm xác minh |
-| Raw target | `/v1/payments?mode=commit` | Cùng biểu diễn với backend |
-| Content-Type | `application/json` | Không chấp nhận biến thể chưa quy định |
-| Client ID | `billing-service` | Tra key phù hợp |
-| Key ID | `key-2026-11` | Key còn hiệu lực |
-| Timestamp | Unix epoch seconds | Được ký và kiểm tra sau MAC |
-| Nonce | Base64URL của 16 bytes | Được ký và claim một lần |
-| Body digest | SHA-256 hex của raw body bytes | Không parse/serialize JSON lại trước khi hash |
+| Version | `request-hmac-v1` | Included in canonical bytes |
+| Audience | `payments-api-prod` | From server policy |
+| Method | `POST` | Actual method at verification point |
+| Raw target | `/v1/payments?mode=commit` | Matches backend’s representation |
+| Content-Type | `application/json` | Unspecified variants rejected |
+| Client ID | `billing-service` | Used to look up matching key |
+| Key ID | `key-2026-11` | Key must still be valid |
+| Timestamp | Unix epoch seconds | Signed and checked after MAC |
+| Nonce | Base64URL of 16 bytes | Signed and claimed once |
+| Body digest | SHA-256 hex of raw body bytes | Never parse/reserialize JSON before hashing |
 
-Canonical request nối các trường bằng LF (byte `0x0A`), UTF-8, không có LF cuối:
+The canonical request joins fields with LF (`0x0A`), UTF-8, no trailing LF:
 
 ```text
 request-hmac-v1
@@ -674,13 +674,13 @@ received = BASE64URL_NO_PADDING_DECODE(signatureHeader)
 macValid = MessageDigest.isEqual(expected, received)
 ```
 
-**Nguyên tắc bắt buộc:** `received` chỉ được lấy từ header chữ ký duy nhất, được kiểm tra định dạng; `canonicalBytes` phải dựng từ **request mà backend thực sự xử lý**, không từ một chuỗi canonical do client gửi riêng.
+**Mandatory principle:** `received` comes solely from a single format-checked signature header; `canonicalBytes` must be built from **the request the backend actually executes**, never from a separate client-supplied canonical string.
 
-### 8.1 Java 17: code verifier có kiểm tra tag, time và nonce
+### 8.1 Java 17: Verifier Code Checking Tag, Time, and Nonce
 
-Đoạn dưới đây là ví dụ độc lập với một replay store giả lập trong JVM để tập trung vào **vị trí của phép so sánh** trong pipeline. Nó tạo chữ ký cho dữ liệu thử nghiệm, thử thay đổi byte đầu/cuối của tag và phân biệt lỗi format, MAC, replay.
+The snippet below is a standalone example using an in-JVM mock replay store to spotlight **where comparison fits** in the pipeline. It signs test data, flips the first/last byte of the tag, and distinguishes format, MAC, and replay errors.
 
-Lưu thành `HmacConstantTimeDemo.java`:
+Save as `HmacConstantTimeDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -723,7 +723,7 @@ public final class HmacConstantTimeDemo {
                 throws StoreUnavailableException;
     }
 
-    // Chỉ dùng trong ví dụ đơn JVM, không có TTL/durability.
+    // For single-JVM demo only, no TTL or durability.
     static final class InMemoryStore implements ReplayStore {
         private final Set<String> used =
                 ConcurrentHashMap.newKeySet();
@@ -852,10 +852,10 @@ public final class HmacConstantTimeDemo {
             return Result.BAD_FORMAT;
         }
 
-        // expected là tag 32 bytes CỐ ĐỊNH từ server.
+        // expected is a FIXED 32-byte tag from the server.
         byte[] expected = mac(resolvedSecret, canonicalBytes(request));
 
-        // Không so String hoặc dừng ngay khi sai byte đầu.
+        // Never compare Strings or exit early on first byte mismatch.
         if (!MessageDigest.isEqual(expected, provided)) {
             return Result.BAD_SIGNATURE;
         }
@@ -875,12 +875,12 @@ public final class HmacConstantTimeDemo {
             return Result.TOO_FAR_FUTURE;
         }
 
-        // Nonce được claim CHỈ SAU KHI MAC và timestamp hợp lệ.
+        // Nonce is claimed ONLY AFTER MAC and timestamp pass.
         String replayKey = AUDIENCE + ":" + request.clientId()
                 + ":" + request.nonce();
 
         try {
-            // 300 + 60 + 60 margin, minh họa không phải TTL chung.
+            // 300 + 60 + 60 margin; illustrative, not a universal TTL.
             boolean claimed = store.claimOnce(replayKey, 420L);
             return claimed ? Result.ACCEPTED : Result.REPLAY;
         } catch (StoreUnavailableException unavailable) {
@@ -937,7 +937,7 @@ public final class HmacConstantTimeDemo {
         Request valid =
                 withSignature(unsigned, validSignature);
 
-        // Dùng store mới cho mỗi nhóm ngoại trừ replay nguyên request.
+        // Use a fresh store per group except when replaying exact request.
         ReplayStore store = new InMemoryStore();
 
         System.out.println("First: "
@@ -988,14 +988,14 @@ public final class HmacConstantTimeDemo {
 }
 ```
 
-Chạy bằng JDK 17:
+Run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 HmacConstantTimeDemo.java
 java HmacConstantTimeDemo
 ```
 
-Kết quả về mặt **trạng thái** dự kiến:
+Expected **status** output:
 
 ```text
 First: ACCEPTED
@@ -1007,47 +1007,47 @@ Expired with valid MAC: TOO_OLD
 Store unavailable: STORE_UNAVAILABLE
 ```
 
-**Điểm rút ra:**
+**Takeaways:**
 
-- Tag sai tại byte 0 và byte 31 đều bị từ chối ở bước MAC, nhưng demo trạng thái **không tự chứng minh** thời gian hai trường hợp là giống nhau.
-- Request phát lại có MAC hợp lệ; nonce store mới chặn lần tiếp theo.
-- Request được ký thật với timestamp đã cũ vẫn bị time gate từ chối.
-- Replay store không sẵn sàng dẫn đến từ chối, không phải bypass vì MAC đã đúng.
-- `MessageDigest.isEqual(expected, provided)` nằm tại điểm quyết định của phép so sánh tag; chuỗi Base64URL chỉ dùng để truyền tải.
-- `InMemoryStore` là bản minh họa không TTL, không chia sẻ cluster, không bền vững và **không đủ cho production**.
+- Tags wrong at byte 0 and byte 31 are both rejected at the MAC step, yet status output **does not by itself prove** equal timing between the two cases.
+- Replayed requests have valid MACs; the nonce store blocks subsequent attempts.
+- Legitimately signed requests with stale timestamps are rejected by the time gate.
+- Replay store unavailability results in rejection, never bypassing checks because the MAC matched.
+- `MessageDigest.isEqual(expected, provided)` sits at the decision point of tag comparison; Base64URL strings serve transport only.
+- `InMemoryStore` is an illustration without TTL, cluster sharing, or durability and **is insufficient for production**.
 
-### 8.2 Giới hạn của ví dụ HTTP verifier
+### 8.2 Limitations of the HTTP Verifier Example
 
-Ví dụ cố định method, raw target, Content-Type, client ID, key ID và audience để tập trung vào timing của MAC. Trong server thật, các giá trị này phải được **đọc từ HTTP request tại trust boundary** và kiểm tra theo chính sách; không được tin một object `Request` do client tự gửi.
+The example fixes method, raw target, Content-Type, client ID, key ID, and audience to focus on MAC timing. On a real server, those values must be **read from the HTTP request at the trust boundary** and checked against policy; never trust a client-supplied `Request` object.
 
-Cũng cần:
+Also required:
 
-- Từ chối duplicate signed headers, CR/LF bất hợp lệ và request framing nhập nhằng.
-- Đảm bảo raw body bytes được hash chính là bytes backend xử lý, không parse rồi serialize lại JSON trước khi ký.
-- Ánh xạ client ID + key ID + audience + signing profile tới **secret đang active**, không hardcode như demo.
-- Kiểm tra timestamp bằng arithmetic phù hợp, bao gồm bảo vệ overflow khi chính sách/nguồn dữ liệu thay đổi.
-- Replay store nguyên tử và nhất quán theo phạm vi client/audience; fail closed khi không chắc kết quả.
-- Phân quyền và idempotency nghiệp vụ sau xác thực.
-- Giới hạn resource và logging để ngăn DoS/lộ dữ liệu.
+- Reject duplicate signed headers, illegal CR/LF, and ambiguous request framing.
+- Ensure hashed raw body bytes are the exact bytes processed by the backend, never parsing and re-serializing JSON before signing.
+- Map client ID + key ID + audience + signing profile to an **active secret**, never hardcoding as in the demo.
+- Check timestamps with safe arithmetic, including overflow guards when policies or inputs change.
+- Atomic, consistent replay stores scoped by client/audience; fail closed when outcomes are uncertain.
+- Authorization and business idempotency after authentication.
+- Resource limits and logging to prevent DoS and data leaks.
 
-## 9. Đo ở lớp so sánh và ở HTTP endpoint khác nhau thế nào?
+## 9. How Measuring at Comparison Layer vs. HTTP Endpoint Differs
 
-Đây là phân biệt quan trọng trong **kiểm thử thời gian**.
+This is a key distinction in **timing testing**.
 
-### 9.1 Microbenchmark: cô lập phép so sánh
+### 9.1 Microbenchmark: Isolating the Comparison
 
-Ở mức hàm, chúng ta đã biết:
+At the function level, we already ensure:
 
-- Mảng expected và candidate cùng dài 32 bytes.
-- Không có HTTP stack hay network.
-- Không có key manager, JSON parser, Redis hoặc database.
-- Hai candidate sai ở những vị trí khác nhau được đo lặp lại.
+- Expected and candidate arrays are both 32 bytes.
+- No HTTP stack or network is involved.
+- No key manager, JSON parser, Redis, or database is touched.
+- Candidates wrong at different positions are measured repeatedly.
 
-Phép thử này giúp phát hiện một số kiểu dữ liệu ảnh hưởng chi phí **ngay trong comparator**. Nó **không** đánh giá toàn bộ verifier.
+This test helps detect certain data-dependent costs **inside the comparator itself**. It **does not** evaluate the full verifier.
 
-### 9.2 Integration test: đường đi của request đã ký
+### 9.2 Integration Test: Path of a Signed Request
 
-Một request HMAC thật gồm:
+A real HMAC request traverses:
 
 ```mermaid
 sequenceDiagram
@@ -1057,159 +1057,159 @@ sequenceDiagram
     participant S as Replay store
     participant B as Business handler
     C->>G: HTTP request + signed headers + tag
-    G->>V: Request thực tại trust boundary
-    V->>V: Validate format và key lookup
-    V->>V: Dựng canonical bytes và tính expected HMAC
+    G->>V: Real request at trust boundary
+    V->>V: Validate format and key lookup
+    V->>V: Build canonical bytes and compute expected HMAC
     V->>V: Constant-time tag comparison
-    alt HMAC không hợp lệ
+    alt Invalid HMAC
         V-->>C: Authentication failure
-    else HMAC hợp lệ
-        V->>V: Kiểm tra signed timestamp
-        V->>S: Claim nonce nguyên tử
-        alt Store lỗi/nonce đã dùng
+    else Valid HMAC
+        V->>V: Check signed timestamp
+        V->>S: Atomic nonce claim
+        alt Store error / used nonce
             V-->>C: Reject
-        else Chưa dùng
-            V->>B: Identity + request đã xác thực
-            B->>B: Phân quyền và idempotency
+        else Unused
+            V->>B: Authenticated identity + request
+            B->>B: Authorization and idempotency
         end
     end
 ```
 
-Để kiểm thử timing của **tag sai ở byte đầu/cuối** ở lớp endpoint, phải giữ:
+To test timing of **first- vs. last-byte wrong tags** at the endpoint layer, hold constant:
 
-- Cùng HTTP method, URI, headers và body.
-- Cùng active key ID, client ID, signing profile.
-- Cùng timestamp/nonce có format hợp lệ (đường MAC sai sẽ từ chối trước khi claim).
-- Cùng chiều dài signature text và decoded bytes; cả hai đều qua Base64URL validation.
-- Cùng gateway route, backend instance và điều kiện tải nếu có thể.
-- Cùng loại response cho hai nhóm MAC sai, tránh lẫn tín hiệu do lỗi format.
+- Identical HTTP method, URI, headers, and body.
+- Identical active key ID, client ID, and signing profile.
+- Identical validly formatted timestamp/nonce (wrong-MAC paths reject before claiming).
+- Identical signature text length and decoded byte length; both pass Base64URL validation.
+- Identical gateway route, backend instance, and load conditions where possible.
+- Identical response class for both wrong-MAC groups, avoiding format-error signal mixing.
 
-Không so một request đúng toàn bộ với một request sai chữ ký rồi gọi chênh lệch đó là “timing leak của compare”. Request đúng tiếp tục qua timestamp/nonce, authorization, database; nó **phải** có đường đi khác.
+Never compare an entirely valid request against an invalid-signature request and label the delta a “comparison timing leak.” A valid request proceeds to timestamp/nonce, authorization, and databases; it **must** follow a different path.
 
-### 9.3 Độ nhiễu ở mạng thường lớn hơn phép so sánh
+### 9.3 Network Noise Usually Dwarfs Tag Comparison
 
-Thời lượng so sánh 32 bytes trong một process có thể rất nhỏ, trong khi round-trip HTTP chịu ảnh hưởng:
+Comparing 32 bytes in-process takes very little time, whereas an HTTP round-trip includes:
 
-- DNS, TLS handshake hoặc connection reuse.
-- HTTP/2 multiplexing, connection queue và thread scheduling.
-- CDN/gateway/load balancer, retry và rate limiting.
-- Redis latency, logging, instrumentation và GC.
-- Network jitter và lưu lượng nền.
+- DNS, TLS handshakes, or connection reuse.
+- HTTP/2 multiplexing, connection queues, and thread scheduling.
+- CDN/gateway/load balancer hops, retries, and rate limiting.
+- Redis latency, logging, instrumentation, and GC.
+- Network jitter and background traffic.
 
-Do đó, phép thử end-to-end khó chứng minh nguyên nhân ở comparator nếu không có phân tích/code review tương ứng. Có thể ưu tiên đo tại staging với tracing nội bộ đã kiểm soát trước khi đánh giá tác động remotely observable.
+Consequently, end-to-end tests struggle to isolate comparator behavior without matching code review and analysis. Prefer measuring in staging with controlled internal tracing before assessing remotely observable impact.
 
-**Chỉ thực hiện các phép thử trên hệ thống được phép kiểm thử.** Dùng dữ liệu, secret và tài khoản thử nghiệm; không tạo lượng traffic gây quá tải production chỉ để tìm tín hiệu rất nhỏ.
+**Only run probes against systems you are authorized to test.** Use test data, test secrets, and test accounts; never flood production just to hunt tiny timing signals.
 
-## 10. Kiểm thử timing theo lớp và môi trường
+## 10. Layered Timing Testing Across Environments
 
-Một quy trình hợp lý:
+A sensible workflow:
 
-| Cấp kiểm thử | Mục tiêu | Công cụ/gợi ý | Giới hạn |
+| Testing Tier | Goal | Tools / Hints | Limitations |
 | --- | --- | --- | --- |
-| Unit correctness | Tag đúng/sai, decode lỗi, wrong length | Java test/`main` | Không đo rò rỉ |
-| Comparator timing | Sai byte 0/15/31, cùng 32 bytes | `nanoTime` batches, JMH | Không mô tả cả HTTP handler |
-| Statistical leakage check | Hai nhóm input phân phối khác? | Welch-style analysis | Không tự chứng minh khai thác được |
-| Integration in-process | Key lookup + canonical + HMAC | Test service trong cùng JVM | Bị ảnh hưởng bởi runtime |
-| Gateway integration | HTTP/1.1, HTTP/2, proxy rewrite | Test environment có proxy thực | Network noise lớn |
-| Operational review | JIT, runtime version, rate limits, key rotation, logging | Review cấu hình và code | Không thay thế thử nghiệm bảo mật |
+| Unit correctness | Valid/wrong tag, decode errors, wrong length | Java tests / `main` | Measures no timing leaks |
+| Comparator timing | Wrong byte 0/15/31, fixed 32 bytes | `nanoTime` batches, JMH | Does not model full HTTP handler |
+| Statistical leakage check | Do two input distributions differ? | Welch-style analysis | Does not prove exploitability |
+| In-process integration | Key lookup + canonical + HMAC | Service tests in single JVM | Influenced by runtime |
+| Gateway integration | HTTP/1.1, HTTP/2, proxy rewrites | Test env with real proxy | High network noise |
+| Operational review | JIT, runtime version, rate limits, rotation, logging | Config and code review | Does not replace security tests |
 
-### 10.1 Không đặt ngưỡng PASS/FAIL tùy ý
+### 10.1 Do Not Set Arbitrary PASS/FAIL Thresholds
 
-Một rule như sau không đủ cơ sở:
+A rule like this lacks foundation:
 
 ```text
 if abs(medianFirst - medianLast) < 5ns:
     secure = true
 ```
 
-Ngưỡng `5 ns` không tự tương ứng với an toàn của ứng dụng. Cùng thuật toán chạy trên CPU khác hoặc JVM có các tối ưu hóa khác có thể tạo median khác. Phải kết hợp phân tích định tính:
+A `5 ns` threshold does not automatically correlate with application security. Running identical algorithms on another CPU or a differently optimizing JVM yields different medians. Combine quantitative data with qualitative checks:
 
-- Có early return theo byte sai không?
-- Có primitive thư viện được khuyến nghị không?
-- Chiều dài tag và format có cố định không?
-- Có đường riêng dựa trên phần prefix MAC đã khớp không?
-- Key lookup và canonicalization có xử lý theo policy minh bạch không?
-- Có rò rỉ khác trong response code/body/log không?
+- Are there early returns by mismatched byte?
+- Is a recommended library primitive used?
+- Are tag length and format pinned?
+- Are there separate branches driven by matched MAC prefixes?
+- Do key lookup and canonicalization follow explicit policies?
+- Are there leaks in status codes, bodies, or logs?
 
-### 10.2 JMH và chuyện phiên bản JDK
+### 10.2 JMH and JDK Version Matters
 
-Nếu dùng JMH, hãy cân nhắc:
+When using JMH, consider:
 
-- Fork JVM độc lập; kết quả một JVM sau warm-up có thể không đại diện các JVM khác.
-- Setup expected/probe bằng runtime data, tránh compiler constant folding.
-- State được thiết kế để không tạo allocation trong hot path.
-- `Blackhole` của JMH để giúp tiêu thụ kết quả.
-- Measurement mode, warm-up, sampling và JVM flags được ghi lại.
-- Chạy trên đúng dòng JDK/CPU mà production dùng.
-- Không kết luận “constant time” từ benchmark throughput/average latency.
+- Fork independent JVMs; results from one warmed JVM may not generalize to others.
+- Initialize expected/probe arrays with runtime data to defeat constant folding.
+- Structure `@State` to avoid hot-path allocations.
+- Feed results to JMH’s `Blackhole`.
+- Record measurement mode, warm-up, sampling, and JVM flags.
+- Run on the exact JDK/CPU line used in production.
+- Never claim “constant time” from throughput or average-latency benchmarks alone.
 
-JDK hoặc JIT có thể thay đổi implementation của các API ở các phiên bản. Hãy coi đây là lý do **ưu tiên primitive thư viện được bảo trì và kiểm thử lại trên runtime triển khai**, không phải lý do quay lại tự viết vòng lặp XOR và phỏng đoán machine code.
+JDKs or JITs can change API implementations across releases. Treat that as reason to **prefer maintained library primitives and re-test on the target runtime**—not to revert to hand-rolled XOR loops and guess at machine code.
 
-## 11. Kiểm thử âm tính và positive controls
+## 11. Negative Testing and Positive Controls
 
-Một phép kiểm thử timing có giá trị cần **positive control** — một implementation được biết là có khả năng lộ thông tin — để xác nhận hệ đo đủ nhạy trong môi trường đang dùng.
+A meaningful timing test needs a **positive control**—an implementation known to leak timing—to confirm the measurement rig is sensitive enough in the current environment.
 
-Trong bài này:
+In this lesson:
 
-- **Positive control:** `earlyExitEquals`, cố tình return ngay khi sai.
-- **Implementation cần kiểm tra:** `MessageDigest.isEqual` trên tag cố định 32 bytes.
-- **Input classes:** Sai byte đầu và sai byte cuối, cùng độ dài.
-- **Correctness guard:** Cả hai trả `false` cho mismatch, `true` cho tag bằng nhau.
+- **Positive control:** `earlyExitEquals`, intentionally returning immediately on mismatch.
+- **Implementation under test:** `MessageDigest.isEqual` on fixed 32-byte tags.
+- **Input classes:** First-byte wrong and last-byte wrong, equal length.
+- **Correctness guard:** Both return `false` on mismatches and `true` on matching tags.
 
-Nếu hệ đo không nhìn thấy khác biệt rõ với positive control khi chạy lặp lại, đó là dấu hiệu **độ nhạy của phép đo có thể chưa đủ**; không thể dùng kết quả đó để nói implementation còn lại an toàn.
+If the test rig fails to detect a clear gap on the positive control across repeated runs, **measurement sensitivity may be insufficient**; you cannot use that result to declare the target implementation safe.
 
-Ngược lại, nếu positive control cho thấy rõ early-exit effect, bạn có cơ sở mạnh hơn để tiếp tục phân tích implementation cần kiểm tra, nhưng **vẫn không có chứng minh tuyệt đối** rằng mọi rò rỉ đều bị loại bỏ.
+Conversely, if the positive control clearly reveals the early-exit effect, you have stronger grounds to evaluate the target implementation—yet **still no absolute proof** that all leaks are absent.
 
-### 11.1 Cần tránh tự tạo khác biệt giả
+### 11.1 Avoid Introducing Spurious Differences Yourself
 
-Một số lỗi thiết kế phép đo:
+Common measurement setup mistakes:
 
-- Mẫu A là tag 32 bytes, mẫu B là tag 31 bytes.
-- Mẫu A có header chữ ký hợp lệ, mẫu B là Base64 sai.
-- Mẫu A dùng active key cache hit, mẫu B dùng unknown key.
-- Mẫu A có timestamp đang hợp lệ, mẫu B có timestamp hết hạn.
-- Mẫu A được xử lý qua gateway 1, mẫu B qua gateway 2.
-- Mẫu A trả 401, mẫu B trả 400 cùng logic khác nhau.
-- Mẫu A có body vài byte, mẫu B có JSON lớn hàng MB.
-- Mẫu A được đo lúc JVM mới khởi động, mẫu B sau khi JIT warm-up.
+- Sample A is a 32-byte tag, sample B is a 31-byte tag.
+- Sample A has a valid signature header, sample B has broken Base64.
+- Sample A hits an active key cache, sample B hits an unknown key.
+- Sample A has a valid timestamp, sample B has an expired timestamp.
+- Sample A routes via gateway 1, sample B via gateway 2.
+- Sample A returns 401, sample B returns 400 along different logic.
+- Sample A carries a few-byte body, sample B carries a multi-MB JSON body.
+- Sample A runs at cold JVM startup, sample B after JIT warm-up.
 
-Những nhóm đó khác nhau quá nhiều biến, nên kết quả không thể quy cho **vị trí byte MAC sai**.
+Such pairs differ on too many confounding variables, making it impossible to attribute differences to **MAC byte mismatch position**.
 
-## 12. Liên hệ với replay protection, timestamp và key rotation
+## 12. Connection to Replay Protection, Timestamps, and Key Rotation
 
-Phép so sánh MAC an toàn là **một mắt xích**, không thay thế các yêu cầu còn lại của xác thực HMAC.
+Safe MAC comparison is **one link** and never replaces the rest of HMAC authentication.
 
-### 12.1 Timestamp và nonce
+### 12.1 Timestamp and Nonce
 
-Ngay cả khi `MessageDigest.isEqual` trả `true` cho một request, tag đúng chỉ cho biết canonical bytes khớp với secret. Nếu attacker phát lại nguyên request, tag vẫn có thể khớp.
+Even when `MessageDigest.isEqual` returns `true` for a request, a matching tag only means canonical bytes match the secret. If an attacker replays the exact request, the tag will match again.
 
-Server phải:
+The server must:
 
-1. Xác minh timestamp và nonce **đã được ký**.
-2. Kiểm tra timestamp trong cửa sổ server cho phép, ví dụ 300 giây quá khứ và 60 giây tương lai.
-3. Claim nonce một lần trong shared replay store bằng insert-if-absent nguyên tử.
-4. Lưu dấu nonce đủ lâu để ngăn replay trong toàn bộ khoảng timestamp còn hợp lệ.
-5. Fail closed nếu store timeout hoặc kết quả claim không chắc chắn.
+1. Verify **signed** timestamp and nonce.
+2. Check timestamp within the server’s window, e.g., 300 seconds past and 60 seconds future.
+3. Claim the nonce once in a shared replay store via atomic insert-if-absent.
+4. Retain the nonce long enough to block replays throughout the valid timestamp window.
+5. Fail closed if the store times out or the claim outcome is uncertain.
 
-Với cửa sổ `PAST=300` và `FUTURE=60`, khoảng tối đa từ lần claim sớm nhất đến hạn cuối là `PAST + FUTURE = 360 giây`; TTL cố định nên cộng margin phù hợp. Ví dụ `420 giây` chỉ đúng khi giả định vận hành và biên clock đã được kiểm chứng.
+With `PAST=300` and `FUTURE=60`, the maximum span from earliest claim to expiration is `PAST + FUTURE = 360 seconds`; fixed TTLs need appropriate safety margins. For example, `420 seconds` holds only if operational assumptions and clock bounds are verified.
 
-Một store mô phỏng trong JVM không phù hợp nhiều instance. Redis `SET key value NX EX ttl` là ví dụ atomic claim trên một primary, nhưng durability/multi-region failover vẫn cần được đánh giá.
+An in-JVM mock store fails across multiple instances. Redis `SET key value NX EX ttl` exemplifies atomic claiming on one primary, though durability and multi-region failover still require assessment.
 
-### 12.2 Key rotation
+### 12.2 Key Rotation
 
-Khi rotate shared secret:
+When rotating shared secrets:
 
-- Client gửi đúng key ID gắn với secret đang dùng.
-- Server chọn secret bằng policy cho client, audience và signing profile.
-- Key bị thu hồi/hết hiệu lực phải bị từ chối.
-- Không thử nhiều key cho đến khi một HMAC khớp.
-- Nonce vẫn cần được chặn xuyên khoảng key rotation theo phạm vi replay đã định, không mặc định tách namespace theo key ID.
+- Clients send the exact key ID matching the secret used.
+- Servers select secrets by policy for client, audience, and signing profile.
+- Revoked/expired keys must be rejected.
+- Never try multiple keys until an HMAC matches.
+- Nonces must still be blocked across key rotation within the defined replay scope, rather than silently namespacing per key ID by default.
 
-Việc dùng constant-time tag comparison **không ngăn** attacker có key bị lộ tạo request mới. Cần key revocation, quyền hạn tối thiểu, TLS, phát hiện bất thường và kiểm soát secrets.
+Using constant-time tag comparison **does not stop** an attacker with a compromised key from signing fresh requests. Key revocation, least privilege, TLS, anomaly detection, and secret hygiene are mandatory.
 
-### 12.3 Xác thực không phải phân quyền
+### 12.3 Authentication Is Not Authorization
 
-Một request HMAC hợp lệ có thể yêu cầu:
+A valid HMAC request might ask for:
 
 ```http
 DELETE /v1/accounts/another-tenant/resource HTTP/1.1
@@ -1217,132 +1217,132 @@ X-Client-Id: billing-service
 X-Signature: <valid-HMAC-for-signed-request>
 ```
 
-Nếu secret hợp lệ cho client đó, MAC có thể đúng. Nhưng backend vẫn phải kiểm tra client có quyền DELETE resource của tenant này hay không.
+If the secret is valid for that client, the MAC can pass. Yet the backend must verify whether the client is authorized to DELETE that tenant’s resource.
 
-Constant-time comparison không liên quan trực tiếp đến quyết định authorization, và cũng không bảo đảm **idempotency** khi client ký nhiều request mới có nonce khác nhau cho cùng hành động.
+Constant-time comparison has no direct bearing on authorization decisions, nor does it guarantee **idempotency** when a client signs multiple new requests with fresh nonces for the same action.
 
-## 13. Ma trận kiểm thử tổng hợp
+## 13. Comprehensive Test Matrix
 
-### 13.1 Kiểm thử so sánh byte
+### 13.1 Byte-Comparison Tests
 
-| Ca kiểm thử | Input | Kỳ vọng chức năng | Mục đích timing |
+| Test Case | Input | Functional Expectation | Timing Purpose |
 | --- | --- | --- | --- |
-| Tag đúng | Expected và supplied cùng 32 bytes | `true` | Đối chứng logic |
-| Sai byte đầu | Candidate sai ở index 0 | `false` | Nhóm timing A |
-| Sai byte giữa | Candidate sai ở index 15 | `false` | Nhóm timing trung gian |
-| Sai byte cuối | Candidate sai ở index 31 | `false` | Nhóm timing B |
-| Một bit sai | XOR một bit tại mỗi vị trí | `false` | Giữ số lỗi tương đương |
-| Sai độ dài | 31 hoặc 33 bytes | `false` | Format test riêng |
-| Chuỗi rỗng | Signature thiếu | Từ chối | Không trộn với timing A/B |
-| Base64URL không hợp lệ | Ký tự ngoài alphabet | Từ chối | Không trộn với timing A/B |
-| Padding không cho phép | Thêm `=` | Từ chối | Đúng format profile |
-| Tag uppercase/lowercase sai | Sửa text Base64URL | Không nhận nếu tag bytes khác | Không normalize text tùy tiện |
-| Cùng MAC, khác encoding format | Hex thay Base64URL | Từ chối | Không tự đoán encoding |
-| Compare via `String.equals` | So hai chuỗi Base64URL | Không dùng làm primitive MAC security | Code review |
-| Early-exit comparator | Sai byte 0 vs byte 31 | Cùng false nhưng có thể lệch thời gian | Positive control |
-| `MessageDigest.isEqual` | Sai byte 0 vs byte 31 | Cùng false | Không nên có early-exit theo vị trí |
+| Valid tag | Expected and supplied share 32 bytes | `true` | Logic control |
+| Wrong first byte | Candidate wrong at index 0 | `false` | Timing group A |
+| Wrong middle byte | Candidate wrong at index 15 | `false` | Intermediate timing group |
+| Wrong last byte | Candidate wrong at index 31 | `false` | Timing group B |
+| Single-bit flip | XOR one bit at each position | `false` | Equalize Hamming error count |
+| Wrong length | 31 or 33 bytes | `false` | Separate format test |
+| Empty string | Missing signature | Reject | Do not mix into timing A/B |
+| Invalid Base64URL | Out-of-alphabet characters | Reject | Do not mix into timing A/B |
+| Disallowed padding | Trailing `=` | Reject | Enforce profile format |
+| Wrong case in tag | Altered Base64URL casing | Reject if tag bytes differ | Never normalize text arbitrarily |
+| Same MAC, wrong encoding | Hex instead of Base64URL | Reject | Never guess encodings |
+| Compare via `String.equals` | Compare two Base64URL strings | Do not use as MAC security primitive | Code review |
+| Early-exit comparator | Wrong byte 0 vs. byte 31 | Both false, yet timing may diverge | Positive control |
+| `MessageDigest.isEqual` | Wrong byte 0 vs. byte 31 | Both false | Should not exhibit position-based early exit |
 
-### 13.2 Kiểm thử HTTP verifier
+### 13.2 HTTP Verifier Tests
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Method, path/query, headers, body và key đúng | MAC hợp lệ; tiếp tục anti-replay và quyền |
-| Đổi URI hoặc HTTP method, giữ tag cũ | MAC sai |
-| Thay body amount, giữ tag cũ | MAC sai |
-| Header signature trùng khác casing | Từ chối |
-| HTTP/2 chuyển sang HTTP/1.1 qua gateway | Cùng canonical semantics, hoặc từ chối rõ |
-| Proxy reformat JSON sau khi client ký raw body | MAC mismatch |
-| Key ID không thuộc client | Từ chối theo key policy |
-| Key đã thu hồi trong rotation | Từ chối |
-| Tag sai byte đầu/cuối với cùng format | Cùng trạng thái lỗi MAC; xem xét timing độc lập |
-| Signed timestamp quá cũ | Từ chối time gate |
-| Signed timestamp quá xa tương lai | Từ chối time gate |
-| Nonce đã claim | Từ chối replay |
-| Nonce claim đồng thời trên hai instances | Chỉ một request được claim |
+| Valid method, path/query, headers, body, and key | Valid MAC; proceed to anti-replay and permissions |
+| Altered URI or HTTP method, old tag kept | Wrong MAC |
+| Altered body amount, old tag kept | Wrong MAC |
+| Duplicate signature headers differing in case | Reject |
+| HTTP/2 converted to HTTP/1.1 by gateway | Same canonical semantics, or explicit rejection |
+| Proxy reformats JSON after client signed raw body | MAC mismatch |
+| Key ID does not belong to client | Reject per key policy |
+| Key revoked during rotation | Reject |
+| First/last-byte wrong tag with valid format | Same MAC error state; inspect timing independently |
+| Signed timestamp too old | Time-gate reject |
+| Signed timestamp too far in future | Time-gate reject |
+| Already-claimed nonce | Replay reject |
+| Concurrent nonce claim on two instances | At most one request claims successfully |
 | Replay store timeout | Fail closed |
-| MAC hợp lệ nhưng thiếu quyền | Authorization từ chối |
-| Retry cùng idempotency key và nonce mới | Không tạo side effect lặp |
+| Valid MAC, insufficient permissions | Authorization denies |
+| Retry with same idempotency key and fresh nonce | No duplicate side effects |
 
-## 14. Ghi log và phản hồi lỗi: có thể tạo kênh phụ khác
+## 14. Logging and Error Responses Can Create Other Side Channels
 
-Dù comparator đúng, HTTP response cũng có thể làm lộ thông tin khi code xử lý theo tiền tố chữ ký đã khớp:
+Even with a proper comparator, HTTP responses can leak details if code branches on matched signature prefixes:
 
 ```java
-// Không thiết kế các nhánh phản hồi theo byte đầu của tag.
+// Never branch responses on leading tag bytes.
 if (expectedTag[0] == suppliedTag[0]) {
     return "almost correct";
 }
 return "incorrect";
 ```
 
-Rõ ràng đây là lỗi bảo mật, ngay cả khi phép kiểm tra cuối cùng dùng `MessageDigest.isEqual`.
+This is clearly a security flaw, even when the final check uses `MessageDigest.isEqual`.
 
-Một lỗi tinh vi hơn là log hoặc trace nội bộ mỗi khi “đã khớp N bytes”. Việc ghi log này có thể tác động thời gian phản hồi và rò rỉ thông tin qua số lượng/độ dài log.
+A subtler flaw is logging or tracing internally whenever “N bytes matched.” Such logging can alter response times and leak information via log volume or length.
 
-**Khuyến nghị vận hành:**
+**Operational recommendations:**
 
-- Không log shared secret, expected MAC, raw bytes của tag hay “matching prefix length”.
-- Không phản hồi thông tin về byte nào khớp.
-- Tránh đưa MAC hoặc canonical request nhạy cảm vào tracing không có kiểm soát.
-- Gộp các lỗi chữ ký sai thành một loại lỗi xác thực phù hợp; vẫn có thể giữ thông tin nội bộ cần thiết nhưng không tiết lộ bí mật.
-- Thêm rate limiting, authentication boundary, TLS và giám sát lạm dụng; đây là phòng thủ bổ sung, **không thay thế** phép so sánh bảo mật.
-- Nếu khóa không tồn tại, có thể cần chính sách tránh enumeration khác biệt timing đáng kể; giải pháp cụ thể phụ thuộc hệ thống và threat model.
+- Never log shared secrets, expected MACs, raw tag bytes, or “matching prefix length.”
+- Never return hints about which bytes matched.
+- Keep MACs and sensitive canonical requests out of uncontrolled tracing.
+- Collapse invalid-signature failures into an appropriate authentication error class; keep necessary internal diagnostics without leaking secrets.
+- Add rate limiting, authentication boundaries, TLS, and abuse monitoring; these are complementary defenses, **never replacements** for secure comparison.
+- For nonexistent keys, policy may require preventing significant timing enumeration differences; exact mitigations depend on the system and threat model.
 
-## 15. Quy trình review một implementation thực tế
+## 15. Checklist for Reviewing a Real Implementation
 
-Khi review code Java/Spring/Servlet của bộ xác minh HMAC, hãy đi theo trình tự:
+When reviewing Java/Spring/Servlet HMAC verifier code, follow this sequence:
 
-1. **Hợp đồng ký:** xác nhận MAC algorithm, version, tag length/encoding, canonical bytes và signed fields.
-2. **HTTP parsing:** method/path/header/body lấy tại trust boundary nào? Có duplicate header hoặc proxy rewrite không?
-3. **Key lookup:** key được chọn duy nhất theo client ID + key ID + audience + profile? Có trạng thái active/revoked không?
-4. **Format tag:** decode Base64URL đúng một kiểu, giới hạn input length và reject malformed.
-5. **Expected MAC:** dùng `Mac.getInstance("HmacSHA256")`, `Mac.init(secretKey)` và bytes canonical do server tạo.
-6. **Compare:** expected 32 bytes là đối số thứ nhất; supplied đã kiểm tra 32 bytes; dùng `MessageDigest.isEqual`.
-7. **Không rẽ nhánh theo prefix:** tránh manual early exit, `String.equals` hoặc log prefix.
-8. **Timing experiment:** so sai ở byte đầu/giữa/cuối; có positive control, warm-up, random order và nhiều JVM runs.
-9. **Replay:** timestamp đã ký, nonce đã ký, shared atomic replay store và fail-closed.
-10. **Authorization:** identity gắn với key chưa đồng nghĩa có quyền resource; kiểm tra business rights.
-11. **Idempotency:** nhiều request mới có nonce khác nhau có thể cùng operation; cần transaction ID/idempotency store.
-12. **Deployment:** test HTTP/1.1, HTTP/2, proxy/gateway, key rotation và runtime JDK/CPU mục tiêu.
+1. **Signing contract:** verify MAC algorithm, version, tag length/encoding, canonical bytes, and signed fields.
+2. **HTTP parsing:** at which trust boundary are method/path/headers/body captured? Are duplicate headers or proxy rewrites possible?
+3. **Key lookup:** is the key uniquely selected by client ID + key ID + audience + profile? Are active/revoked states checked?
+4. **Tag format:** decode Base64URL in one exact way, cap input length, and reject malformed strings.
+5. **Expected MAC:** use `Mac.getInstance("HmacSHA256")`, `Mac.init(secretKey)`, and server-constructed canonical bytes.
+6. **Compare:** pass 32-byte expected as first argument, confirm supplied is 32 bytes, and use `MessageDigest.isEqual`.
+7. **No prefix branching:** avoid manual early exits, `String.equals`, or prefix logging.
+8. **Timing experiment:** test first/middle/last byte mismatches with a positive control, warm-up, randomized order, and multiple JVM runs.
+9. **Replay:** signed timestamp, signed nonce, shared atomic replay store, and fail-closed behavior.
+10. **Authorization:** a key-bound identity does not imply resource permission; verify business privileges.
+11. **Idempotency:** multiple fresh requests with different nonces may target the same operation; require transaction ID / idempotency storage.
+12. **Deployment:** test HTTP/1.1, HTTP/2, proxies/gateways, key rotation, and target JDK/CPU runtimes.
 
-**Đầu ra review** nên ghi rõ “đã kiểm thử loại rò rỉ nào, trên phiên bản runtime nào, với dữ liệu và môi trường nào”, thay vì chỉ đánh dấu checkbox “constant time: yes”.
+**Review output** should explicitly state “which leak classes were tested, on which runtime version, with which data and environment,” rather than ticking a “constant time: yes” checkbox.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Early-exit positive control:** Dùng `TimingComparisonLab` chạy trên JDK 17, ghi median cho `early-first`, `early-middle` và `early-last`. Lặp lại trong ít nhất vài JVM processes và giải thích những khác biệt do JIT/noise.
+**Exercise 1 — Early-exit positive control:** Run `TimingComparisonLab` on JDK 17 and record medians for `early-first`, `early-middle`, and `early-last`. Repeat across several JVM processes and explain variations caused by JIT/noise.
 
-**Bài 2 — `MessageDigest.isEqual`:** So thời gian `digest-first`, `digest-middle` và `digest-last`. Vì sao các median gần nhau không phải chứng minh constant-time tuyệt đối? Nếu lệch, bạn cần thêm kiểm tra gì?
+**Exercise 2 — `MessageDigest.isEqual`:** Compare timings of `digest-first`, `digest-middle`, and `digest-last`. Why do close medians not prove absolute constant-time? If they diverge, what extra checks are needed?
 
-**Bài 3 — Test design:** Tạo một thí nghiệm sai: nhóm A là tag có độ dài 5, nhóm B dài 32. Giải thích vì sao kết quả không cho thấy rò rỉ theo vị trí byte của expected MAC. Sửa lại các biến cần kiểm soát.
+**Exercise 3 — Test design:** Build a flawed experiment: group A uses 5-byte tags, group B uses 32-byte tags. Explain why the output fails to measure expected-MAC byte-position leakage. Fix the controlled variables.
 
-**Bài 4 — JMH:** Thiết kế benchmark JMH có fork, warm-up, state và blackhole, với candidate đầu/cuối khác đúng một byte. Viết báo cáo bao gồm JVM version, CPU, GC, số vòng, phân phối và giới hạn kết luận.
+**Exercise 4 — JMH:** Write a JMH benchmark with forks, warm-up, state, and blackholes for first/last candidates differing by one bit. Write a report covering JVM version, CPU, GC, iteration count, distribution, and conclusion limits.
 
-**Bài 5 — Base64URL:** Viết hàm kiểm tra header HMAC-SHA256 tag đầy đủ: đúng 43 ký tự Base64URL không padding, decode 32 bytes, re-encode canonical, rồi so sánh bằng `MessageDigest.isEqual`. Test invalid character, padding, truncated tag và wrong length.
+**Exercise 5 — Base64URL:** Write a function validating full HMAC-SHA256 headers: strictly 43 unpadded Base64URL chars, decoding to 32 bytes, canonical re-encode, then comparing via `MessageDigest.isEqual`. Test invalid chars, padding, truncated tags, and wrong lengths.
 
-**Bài 6 — HTTP integration:** Gửi request đã ký tới một mock HMAC verifier tại môi trường thử nghiệm. Tạo hai chữ ký có decoded bytes sai ở index 0 và index 31, giữ mọi HTTP field còn lại giống nhau. Xác minh cả hai đều trả lỗi MAC và thiết kế phép đo timing được phép.
+**Exercise 6 — HTTP integration:** Send signed requests to a mock HMAC verifier in a test environment. Craft two signatures whose decoded bytes differ at index 0 and index 31 while keeping all other HTTP fields identical. Verify both yield MAC errors and design an authorized timing check.
 
-**Bài 7 — Replay:** Ký một request đúng, gửi hai lần trong cửa sổ timestamp. HMAC của lần hai vẫn đúng nhưng nonce store phải từ chối. Vì sao thời lượng xử lý hai lần không thể dùng trực tiếp để đo độ an toàn của MAC compare?
+**Exercise 7 — Replay:** Sign a valid request and send it twice inside the timestamp window. The second run still has a valid HMAC, yet the nonce store must reject. Why cannot timings of those two calls directly measure MAC-comparison safety?
 
-**Bài 8 — Key rotation:** Tạo hai key ID active theo giai đoạn chuyển tiếp và một key revoked. Chứng minh verifier không thử hết mọi key để tìm MAC khớp; phân tích ảnh hưởng timing của key lookup.
+**Exercise 8 — Key rotation:** Provision two active key IDs for a transition window plus one revoked key. Prove the verifier does not try every key to find a matching MAC; analyze key-lookup timing impacts.
 
-**Bài 9 — Đường đi gateway:** So request đi trực tiếp backend và đi qua HTTP/2 gateway với body JSON, URI rewrite và signed headers. Vì sao timing khác nhau ở hai đường đi chưa chắc do `MessageDigest.isEqual`?
+**Exercise 9 — Gateway path:** Compare direct backend requests against HTTP/2 gateway requests with JSON bodies, URI rewrites, and signed headers. Why are timing differences between the two paths not necessarily caused by `MessageDigest.isEqual`?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vòng lặp dừng ngay ở byte sai đầu tiên có thể tiết lộ thông tin gì qua thời gian?
-2. “Constant-time comparison” có nghĩa mọi request HTTP luôn trả về trong cùng số nano giây không?
-3. Vì sao khi đo rò rỉ theo vị trí byte sai, candidate phải có cùng độ dài 32 bytes?
-4. Tại sao nên decode signature Base64URL trước khi so MAC thay vì dùng `String.equals`?
-5. `MessageDigest.isEqual` giải quyết mục tiêu gì, và không bảo đảm những gì về toàn bộ hệ thống?
-6. Warm-up JIT, random hóa thứ tự và đo theo batch giúp hạn chế sai lệch nào?
-7. Vì sao median của hai nhóm bằng nhau chưa chứng minh không có timing leak?
-8. “Positive control” trong bài là comparator nào và tại sao cần nó?
-9. Welch's t-test có thể hỗ trợ phát hiện tín hiệu gì, và giới hạn suy luận ra sao?
-10. Vì sao không so response time của một HMAC hợp lệ với HMAC sai để đo riêng constant-time compare?
-11. Một key resolver thử nhiều secret theo thứ tự có thể tạo những rủi ro nào?
-12. Nếu HMAC so sánh an toàn nhưng timestamp/nonce không được kiểm tra, có chặn replay không?
-13. Nếu replay store failover làm mất dấu nonce, `MessageDigest.isEqual` có cứu được replay protection không?
-14. Vì sao HMAC hợp lệ không đủ chứng minh client được phép thực hiện mọi hành động nghiệp vụ?
-15. Cần kiểm thử những gì khi thay JVM version, proxy/gateway hoặc signing profile?
+1. What information can an early-exit loop leak through execution timing?
+2. Does “constant-time comparison” mean every HTTP request returns in the exact same number of nanoseconds?
+3. Why must candidates all share a 32-byte length when testing for leaks by mismatched byte position?
+4. Why decode a Base64URL signature before comparing MACs instead of calling `String.equals`?
+5. What goal does `MessageDigest.isEqual` address, and what does it fail to guarantee for the whole system?
+6. Which biases do JIT warm-up, order randomization, and batch measurement mitigate?
+7. Why do equal group medians not prove there is no timing leak?
+8. Which comparator serves as the “positive control” in this lesson, and why is it needed?
+9. What signals can Welch’s t-test help uncover, and what are its inferential limits?
+10. Why should you not compare response times of a valid HMAC vs. an invalid HMAC to measure constant-time comparison?
+11. What risks arise if a key resolver tries multiple secrets sequentially?
+12. If HMAC comparison is safe yet timestamp/nonce are unchecked, are replays blocked?
+13. If a replay store fails over and loses nonces, can `MessageDigest.isEqual` preserve replay protection?
+14. Why does a valid HMAC not prove a client is permitted to perform every business operation?
+15. What must be re-tested when upgrading JVM versions, proxies/gateways, or signing profiles?
 
-**Ghi nhớ:** *Kiểm thử thời gian* trong so sánh HMAC là phép kiểm tra xem **vị trí byte sai trong tag có tạo khác biệt thời lượng xử lý có hệ thống hay không**. Trong Java 17, ưu tiên `MessageDigest.isEqual(expectedTag, suppliedTag)` trên tag bytes có độ dài cố định, tránh vòng lặp early exit và so `String` biểu diễn chữ ký. Đo với nhóm sai byte đầu/cuối, warm-up, random hóa thứ tự, nhiều mẫu và positive control; hiểu rằng microbenchmark hay kiểm định thống kê chỉ cung cấp bằng chứng trong cấu hình thử nghiệm, **không chứng minh constant-time tuyệt đối**. Sau bước so MAC, server vẫn phải kiểm tra signed timestamp, claim nonce nguyên tử, thực thi key policy, xác minh canonical HTTP request qua gateway và phân quyền/idempotency nghiệp vụ.
+**Key takeaway:** *Timing tests* in HMAC comparison check whether **mismatched tag byte positions create systematic differences in processing duration**. In Java 17, prefer `MessageDigest.isEqual(expectedTag, suppliedTag)` on fixed-length tag bytes, avoiding early-exit loops and `String` comparisons of encoded signatures. Measure across first/middle/last byte mismatches with warm-up, randomized ordering, ample samples, and a positive control—recognizing that microbenchmarks and statistical tests offer evidence only under the tested configuration and **never prove absolute constant-time**. Beyond MAC comparison, servers must still verify signed timestamps, claim nonces atomically, enforce key policies, validate canonical HTTP requests across gateways, and enforce authorization and business idempotency.

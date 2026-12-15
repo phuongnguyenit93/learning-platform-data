@@ -1,66 +1,66 @@
 # Step-up authentication
 
-## 1. Khi nào cần xác thực bổ sung?
+## 1. When is additional authentication required?
 
-**Step-up authentication** là việc yêu cầu người dùng đáp ứng điều kiện xác thực bổ sung khi ngữ cảnh hiện tại chưa đủ cho một tài nguyên hoặc thao tác. Yêu cầu có thể liên quan đến phương thức mạnh hơn, tính chống phishing, độ mới của lần xác thực hoặc một tổ hợp điều kiện.
+**Step-up authentication** is requiring a user to satisfy additional authentication conditions when the current context is insufficient for a resource or operation. The requirement may involve a stronger method, phishing resistance, recency of authentication, or a combination of conditions.
 
-Ví dụ, Lan đăng nhập cổng quản trị nhân sự để xem danh sách nhân viên. Khi Lan muốn gán role quản trị cho Minh, backend yêu cầu xác thực bổ sung bằng phương thức phù hợp trước khi tiếp tục. Lan đã đăng nhập, nhưng bằng chứng hiện có chưa đủ cho thao tác đó.
+For example, Lan logs in to the HR admin portal to view the employee directory. When Lan wants to assign an admin role to Minh, the backend requires additional authentication via an appropriate method before proceeding. Lan is already logged in, but the current evidence is insufficient for that operation.
 
-OWASP đề cập việc xác thực lại cho chức năng nhạy cảm và sau các sự kiện rủi ro như khôi phục tài khoản hoặc thay đổi thông tin quan trọng. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
+OWASP recommends reauthentication for sensitive functions and after risk events such as account recovery or important profile changes. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
 
-Lợi ích của step-up là diễn đạt yêu cầu theo ngữ cảnh sử dụng. Người dùng có thể hoàn thành công việc thông thường với chính sách cơ bản, còn các hành động cần bảo vệ thêm được đặt sau một điều kiện riêng. Cơ chế này phải được thực thi ở backend; một hộp thoại trên giao diện không tự bảo vệ API.
+The benefit of step-up is expressing requirements according to usage context. Users can perform routine work under a baseline policy, while actions needing extra protection sit behind a dedicated condition. This mechanism must be enforced at the backend; a UI dialog does not protect an API on its own.
 
-## 2. Phân biệt step-up với các khái niệm liên quan
+## 2. Distinguishing step-up from related concepts
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Đăng nhập ban đầu | Thiết lập danh tính và ngữ cảnh xác thực ban đầu. |
-| MFA | Sử dụng nhiều loại yếu tố xác thực khác nhau theo quá trình áp dụng. |
-| Reauthentication | Thực hiện xác thực lại để có bằng chứng phù hợp hoặc mới hơn. |
-| Step-up | Yêu cầu đáp ứng điều kiện xác thực bổ sung cho ngữ cảnh đang truy cập. |
-| Authorization | Quyết định người dùng có quyền thực hiện hành động trên tài nguyên hay không. |
-| Phê duyệt nghiệp vụ | Đáp ứng điều kiện như quản lý duyệt hoặc hai người cùng phê duyệt. |
+| Initial login | Establishes initial identity and authentication context. |
+| MFA | Uses multiple distinct authentication factor types per the applied process. |
+| Reauthentication | Performs authentication again to obtain appropriate or fresher evidence. |
+| Step-up | Requires meeting additional authentication conditions for the accessed context. |
+| Authorization | Decides whether the user has permission to perform an action on a resource. |
+| Business approval | Satisfies conditions like manager approval or dual-person approval. |
 
-Các cơ chế này có thể được kết hợp. Một lần đăng nhập ban đầu đã dùng MFA vẫn có thể cần xác thực lại vì bằng chứng quá cũ. Một yêu cầu step-up có thể được đáp ứng bằng một authenticator phù hợp mà không nhất thiết xuất hiện nhiều màn hình.
+These mechanisms can be combined. An initial login that already used MFA may still require reauthentication because the evidence is too old. A step-up requirement may be satisfied by an appropriate authenticator without necessarily showing multiple screens.
 
-Với ví dụ của Lan, hoàn thành step-up chỉ bổ sung bằng chứng xác thực. Backend vẫn phải kiểm tra Lan có quyền gán đúng role, cho đúng người, trong đúng tenant. Nếu Lan không có quyền đó, việc nhập thêm một mã không tạo ra quyền mới.
+In Lan's example, completing step-up only adds authentication evidence. The backend must still verify that Lan has permission to assign that exact role, to that target person, in that tenant. If Lan lacks that permission, entering another code creates no new privilege.
 
-Tương tự, xác thực lại không thay cho bước phê duyệt của quản lý nếu quy trình cấp đặc quyền yêu cầu phê duyệt. Hai điều kiện bảo vệ những ranh giới khác nhau.
+Similarly, reauthentication does not substitute for manager approval if a privilege-granting process requires approval. The two conditions protect different boundaries.
 
-## 3. Đánh giá độ mạnh, độ mới và phạm vi sử dụng
+## 3. Evaluating strength, freshness, and usage scope
 
-Một chính sách step-up cần trả lời ba nhóm câu hỏi:
+A step-up policy must answer three sets of questions:
 
-| Chiều đánh giá | Ví dụ câu hỏi |
+| Evaluation dimension | Example questions |
 | --- | --- |
-| Đặc tính xác thực | Phương thức đã dùng có đáp ứng lớp ngữ cảnh hoặc yêu cầu chống phishing không? |
-| Độ mới | Sự kiện xác thực phù hợp xảy ra cách đây bao lâu? |
-| Phạm vi sử dụng | Bằng chứng được chấp nhận cho phiên, hành động và tài nguyên nào? |
+| Authentication properties | Does the method used satisfy the context class or phishing-resistance requirement? |
+| Freshness | How long ago did the qualifying authentication event occur? |
+| Usage scope | For which session, action, and resource is the evidence accepted? |
 
-NIST xem AAL là yêu cầu đối với quá trình xác thực, đồng thời nêu rằng tín hiệu rủi ro không thay thế yếu tố xác thực hoặc tự làm thay đổi AAL. [NIST — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+NIST treats AAL as a requirement on the authentication process, while noting that risk signals do not replace an authentication factor or alter the AAL on their own. [NIST — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-Vì vậy, một điểm rủi ro thấp không phải bằng chứng Lan vừa sử dụng authenticator. Ngược lại, điểm rủi ro cao có thể khiến hệ thống yêu cầu thêm bằng chứng, hoặc từ chối theo chính sách nếu tình huống không thể xử lý an toàn chỉ bằng xác thực bổ sung.
+Therefore, a low risk score is not evidence that Lan just used an authenticator. Conversely, a high risk score may prompt the system to require more evidence, or deny according to policy if the situation cannot be safely handled by additional authentication alone.
 
-Hãy phân biệt yêu cầu “có MFA” với yêu cầu “dùng phương thức chống phishing”. Một mã được nhập vào trang giả có thể bị chuyển tiếp ngay sang phiên khác. Nhóm thiết kế phải chọn phương thức đáp ứng đúng đặc tính cần thiết thay vì chỉ đếm số bước người dùng thực hiện.
+Distinguish “has MFA” from “uses a phishing-resistant method”. A code typed into a spoofed page can be relayed immediately to another session. The design team must choose a method satisfying the required properties rather than merely counting user steps.
 
-## 4. Chọn đúng điểm kích hoạt
+## 4. Choosing the right trigger points
 
-Trong ứng dụng IAM, các thao tác sau có thể được đánh giá để đặt điều kiện bổ sung:
+In an IAM application, the following operations may be evaluated for placing additional conditions:
 
-- Thêm hoặc thay đổi authenticator, địa chỉ khôi phục hoặc phương thức MFA.
-- Gán role đặc quyền, thay đổi chính sách truy cập hoặc cấu hình federation.
-- Xuất dữ liệu nhạy cảm, tạo credential có phạm vi lớn hoặc thay đổi cấu hình bảo mật.
-- Tiếp tục thao tác quan trọng sau một lần khôi phục tài khoản.
+- Adding or changing authenticators, recovery addresses, or MFA methods.
+- Assigning privileged roles, modifying access policies, or changing federation configurations.
+- Exporting sensitive data, creating broad-scope credentials, or altering security settings.
+- Continuing important operations after an account recovery event.
 
-Đây là những tình huống minh họa; mỗi hệ thống phải xác định yêu cầu theo hậu quả của xác thực nhầm và nhu cầu sử dụng thực tế.
+These are illustrative situations; each system must define requirements based on the consequences of mistaken authentication and practical usability needs.
 
-Không phải mọi thao tác có tên “quản trị” đều cần cùng một điều kiện. Chẳng hạn, xem trạng thái đồng bộ danh tính có thể có hậu quả khác với thay đổi rule cấp quyền cho toàn tổ chức. Chính sách nên bám vào hành động, tài nguyên và phạm vi ảnh hưởng.
+Not every operation labeled “admin” requires the same condition. For example, viewing identity sync status has different consequences than changing organization-wide permission rules. Policy should align with the action, resource, and blast radius.
 
-Khi dùng tín hiệu hành vi, cần mô tả cách quyết định. Một thay đổi IP có thể do người dùng chuyển mạng; nó không tự chứng minh tài khoản bị chiếm. Hệ thống cần sử dụng tín hiệu trong ngữ cảnh và có kết quả rõ ràng cho từng mức rủi ro.
+When using behavioral signals, describe how decisions are made. An IP change can occur when a user switches networks; it does not prove account takeover by itself. The system must use signals in context and define clear outcomes for each risk level.
 
-## 5. Viết chính sách có thể kiểm tra
+## 5. Writing testable policies
 
-Ví dụ ứng dụng tự định nghĩa:
+An application-defined example:
 
 ```yaml
 policyId: grant-admin-role-v3
@@ -72,39 +72,39 @@ evidenceScope: SINGLE_OPERATION
 pendingOperationLifetimeSeconds: 120
 ```
 
-Đây là schema và giá trị của bài học, không phải cấu hình chuẩn bắt buộc của NIST hoặc OIDC. Nhóm triển khai giả định lớp `privileged-v1` đã có tài liệu quy định phương thức và đặc tính được chấp nhận.
+This is a lesson schema and set of example values, not a mandatory standard configuration from NIST or OIDC. The implementation assumes class `privileged-v1` has documented rules defining accepted methods and properties.
 
-Trong ví dụ:
+In the example:
 
-- Bằng chứng phải đáp ứng lớp ngữ cảnh mà backend chấp nhận.
-- Sự kiện xác thực tương ứng không được cũ hơn 300 giây khi đánh giá.
-- Lần cho phép tiếp tục được giới hạn vào thao tác đang chờ.
-- Thao tác đang chờ tự hết hạn sau 120 giây theo đồng hồ máy chủ.
+- Evidence must satisfy a context class accepted by the backend.
+- The corresponding authentication event must be no older than 300 seconds when evaluated.
+- Permission to proceed is restricted to the pending operation.
+- The pending operation expires after 120 seconds by the server clock.
 
-Hai thời hạn có ý nghĩa riêng. Bằng chứng xác thực có thể vẫn đủ mới nhưng một thao tác chờ đã hết hạn; ngược lại, thao tác còn hạn không có nghĩa bằng chứng hiện tại đã đáp ứng chính sách.
+The two lifetimes have distinct meanings. Authentication evidence may still be fresh enough while a pending operation has expired; conversely, an unexpired operation does not mean current evidence satisfies policy.
 
-Backend phải xác định chính sách từ cấu hình tin cậy. Người gọi không được tự giảm `maximumAuthenticationAgeSeconds`, đổi `policyId` sang loại dễ hơn hoặc khai báo kết quả đã đạt chỉ bằng một trường trong request.
+The backend must determine the policy from trusted configuration. Callers must not be able to lower `maximumAuthenticationAgeSeconds`, switch `policyId` to an easier one, or declare satisfaction via a request field.
 
-## 6. Luồng thực hiện từ request tới thay đổi nghiệp vụ
+## 6. Execution flow from request to business change
 
-Một luồng minh họa cho việc Lan gán role quản trị:
+An illustrative flow for Lan assigning an admin role:
 
-1. Backend nhận yêu cầu và xác minh phiên hoặc access token hiện tại.
-2. Backend kiểm tra quyền của Lan trên tenant, người nhận và role được yêu cầu.
-3. Backend xác định chính sách xác thực cho thao tác này.
-4. Nếu bằng chứng hiện có chưa đủ, backend chưa thay đổi role và tạo yêu cầu step-up.
-5. Lan hoàn thành quá trình xác thực phù hợp qua thành phần tin cậy.
-6. Backend xác minh kết quả, liên kết với đúng chủ thể và yêu cầu đang chờ.
-7. Backend kiểm tra lại chính sách, quyền và dữ liệu nghiệp vụ tại thời điểm thực hiện.
-8. Backend ghi thay đổi, đánh dấu kết quả của thao tác và phát sinh sự kiện kiểm toán thích hợp.
+1. The backend receives the request and validates the current session or access token.
+2. The backend checks Lan's permissions on the tenant, target recipient, and requested role.
+3. The backend determines the authentication policy for this operation.
+4. If current evidence is insufficient, the backend does not alter the role yet and creates a step-up requirement.
+5. Lan completes the appropriate authentication process through a trusted component.
+6. The backend verifies the result and links it to the right subject and pending request.
+7. The backend rechecks policy, permissions, and business data at execution time.
+8. The backend records the change, marks the operation outcome, and emits appropriate audit events.
 
-Nếu ngữ cảnh hiện tại đã đáp ứng chính sách, ứng dụng có thể tiếp tục theo điều kiện được thiết kế, không cần tạo một lời nhắc vô ích. Nếu người dùng hủy hoặc không hoàn thành xác thực bổ sung, thao tác nhạy cảm vẫn chưa được thực hiện.
+If the current context already satisfies policy, the application can proceed per design without generating an unnecessary prompt. If the user cancels or fails to complete additional authentication, the sensitive operation has not been executed.
 
-Mấu chốt là giữ ranh giới giữa **đang chờ bằng chứng** và **đã được thực hiện**. Không gán role trước rồi mới yêu cầu xác thực, vì lúc đó hậu quả cần ngăn chặn đã xảy ra.
+The key is maintaining the boundary between **pending evidence** and **already executed**. Do not assign the role first and prompt for authentication afterward, because by then the harm to prevent has already occurred.
 
-## 7. Liên kết kết quả với đúng người và đúng thao tác
+## 7. Binding results to the right person and operation
 
-Ví dụ backend lưu một yêu cầu chờ:
+Example of the backend storing a pending request:
 
 ```json
 {
@@ -120,126 +120,126 @@ Ví dụ backend lưu một yêu cầu chờ:
 }
 ```
 
-Đây là dữ liệu ứng dụng tự định nghĩa và được backend bảo vệ. Mã `pending_operation_id` chỉ giúp liên kết; biết mã đó không được coi là đã xác thực hoặc đã được cấp phép.
+This is application-defined data protected by the backend. The `pending_operation_id` only serves correlation; knowing that ID must not be treated as authenticated or authorized.
 
-Khi nhận kết quả, cần kiểm tra ít nhất:
+Upon receiving the result, verify at least:
 
-- Kết quả đến từ nguồn xác thực tin cậy và thuộc đúng luồng đã khởi tạo.
-- Chủ thể phù hợp với người đang thực hiện thao tác; với federation cần xác định chủ thể trong đúng miền issuer.
-- Liên kết phiên vẫn phù hợp với quy trình, kể cả khi định danh phiên được đổi trong lúc xác thực lại.
-- Thao tác chưa hết hạn, chưa bị hủy và chưa được sử dụng theo cách trái chính sách.
-- Tenant, người nhận và role vẫn trùng với nội dung được đánh giá.
+- The result comes from a trusted authentication source and belongs to the initiated flow.
+- The subject matches the actor performing the operation; with federation, identify the subject within the right issuer domain.
+- Session binding remains valid per workflow, even if the session identifier was rotated during reauthentication.
+- The operation has not expired, been canceled, or already been consumed against policy.
+- Tenant, target recipient, and role still match what was evaluated.
 
-Ví dụ, xác thực bổ sung cho thao tác cấp role `AUDITOR` không nên được dùng lại bằng cách thay request thành role `ADMIN`. Tương tự, kết quả của tài khoản Minh không được gắn vào thao tác đang chờ của Lan chỉ vì cả hai cùng đăng nhập trên trình duyệt đó.
+For example, additional authentication for granting role `AUDITOR` should not be reused by changing the request to role `ADMIN`. Similarly, a result from Minh's account must not be attached to Lan's pending operation merely because both are signed in on the same browser.
 
-OWASP Transaction Authorization nhấn mạnh kiểm soát phía máy chủ và liên kết việc cho phép với dữ liệu giao dịch. Việc chứng minh người dùng vừa xác thực và việc họ đã xác nhận chính nội dung giao dịch cần được thiết kế rõ ràng. [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP Transaction Authorization emphasizes server-side controls and binding authorization to transaction data. Proving that the user just authenticated and proving they confirmed the specific transaction content must be designed clearly. [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Một bước WebAuthn hoặc MFA chung không tự chứng minh người dùng đã đọc và đồng ý mọi tham số nghiệp vụ. Nếu hệ thống cần xác nhận giao dịch cụ thể, phải bổ sung quy trình tương ứng.
+A generic WebAuthn or MFA step does not by itself prove the user read and agreed to all business parameters. If the system requires confirming specific transaction details, a corresponding workflow must be added.
 
-## 8. Step-up trong OpenID Connect
+## 8. Step-up in OpenID Connect
 
-OIDC cung cấp những thông tin và tham số liên quan:
+OIDC provides relevant information and parameters:
 
-| Tên | Ý nghĩa |
+| Name | Meaning |
 | --- | --- |
-| `acr` | Lớp ngữ cảnh xác thực đã được đáp ứng. |
-| `amr` | Các phương thức xác thực đã sử dụng. |
-| `auth_time` | Thời điểm xác thực người dùng. |
-| `acr_values` | Các lớp ngữ cảnh được client yêu cầu theo thứ tự ưu tiên. |
-| `max_age` | Độ tuổi tối đa của lần xác thực chủ động, tính bằng giây. |
+| `acr` | Authentication context class satisfied. |
+| `amr` | Authentication methods used. |
+| `auth_time` | Time when the user authenticated. |
+| `acr_values` | Context classes requested by the client in order of preference. |
+| `max_age` | Maximum allowable age of active authentication, in seconds. |
 
-`acr_values` là yêu cầu, không phải kết quả bảo đảm. Trong OIDC Core, nó yêu cầu `acr` như một voluntary claim. Khi sử dụng `max_age`, ID Token trả về phải có `auth_time`. Các bên cần thống nhất ý nghĩa giá trị `acr`. [OpenID Connect Core — Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+`acr_values` is a request, not a guaranteed outcome. In OIDC Core, it requests `acr` as a voluntary claim. When `max_age` is used, the returned ID Token must contain `auth_time`. Parties must agree on the meaning of `acr` values. [OpenID Connect Core — Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Ví dụ client yêu cầu lớp `urn:example:acr:privileged-v1` và `max_age=300`. Sau khi người dùng quay lại, backend vẫn phải xác minh kết quả và đánh giá giá trị thực nhận được. Một response thành công nhưng thiếu bằng chứng cần thiết chưa đủ để thực hiện thao tác.
+For example, the client requests class `urn:example:acr:privileged-v1` and `max_age=300`. After the user returns, the backend must still verify the response and evaluate the actual values received. A successful response lacking the required evidence is insufficient to execute the operation.
 
-Không so sánh chuỗi `acr` theo thứ tự từ điển hoặc giả định mọi issuer có cùng thang mức. Ứng dụng cần ánh xạ các lớp đã thỏa thuận; nếu chưa biết ý nghĩa thì không tự diễn giải thành một mức cao.
+Do not compare `acr` strings lexicographically or assume every issuer shares the same scale. Applications must map agreed-upon classes; if a value's meaning is unknown, do not automatically interpret it as a high level.
 
-## 9. API OAuth có thể yêu cầu step-up như thế nào?
+## 9. How can OAuth APIs request step-up?
 
-RFC 9470 định nghĩa lỗi `insufficient_user_authentication` và các tham số `acr_values`, `max_age` trong Bearer challenge để resource server truyền yêu cầu về ngữ cảnh hoặc độ mới tới client. [RFC 9470 — Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
+RFC 9470 defines the `insufficient_user_authentication` error and `acr_values`, `max_age` parameters in a Bearer challenge so a resource server can communicate context or freshness requirements to a client. [RFC 9470 — Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
 
-Ví dụ minh họa, header được viết trên một dòng:
+Illustrative example (header written on a single line):
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="urn:example:acr:privileged-v1", max_age="300"
 ```
 
-Client tham gia luồng hỗ trợ có thể yêu cầu authorization server thực hiện xác thực phù hợp rồi lấy access token mới và gọi lại API. Resource server phải kiểm tra token mới có thực sự đáp ứng yêu cầu.
+A participating client supporting the flow can request the authorization server to perform appropriate authentication, obtain a new access token, and retry the API call. The resource server must check whether the new token actually satisfies the requirement.
 
-Đây là cơ chế của profile được triển khai, không có nghĩa mọi hệ thống OAuth tự hỗ trợ step-up chỉ vì biết tham số `acr_values`. Cần thống nhất khả năng của client, authorization server và resource server.
+This is a mechanism of the implemented profile, which does not mean every OAuth system automatically supports step-up merely by recognizing `acr_values`. Capabilities of the client, authorization server, and resource server must be aligned.
 
-API dùng thông tin xác thực từ access token đã được xác minh hoặc nguồn tương ứng đã thỏa thuận. RFC 9068 mô tả các claim như `auth_time`, `acr`, `amr` trong JWT access token và các quy tắc xác minh loại token này. [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068.html).
+APIs consume authentication info from verified access tokens or an agreed equivalent source. RFC 9068 describes claims such as `auth_time`, `acr`, and `amr` in JWT access tokens and validation rules for this token type. [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068.html).
 
-Không lấy ID Token được phát hành cho một client rồi mặc định dùng nó làm access token gọi mọi API. Cũng không tin các claim chỉ vì đã giải mã được payload JWT; nguồn phát hành, loại token, audience và những điều kiện xác minh liên quan phải phù hợp.
+Do not take an ID Token issued to a client and use it by default as an access token to call arbitrary APIs. Nor should you trust claims merely because a JWT payload decoded; issuer, token type, audience, and relevant verification conditions must match.
 
-Nếu không thể đáp ứng yêu cầu, luồng cần kết thúc với kết quả rõ ràng. Client không nên lặp vô hạn việc lấy token rồi gọi lại cùng API với bằng chứng không đổi.
+If the requirement cannot be met, the flow must end with a clear outcome. Clients must not loop endlessly acquiring tokens and retrying the same API with unchanged evidence.
 
-## 10. Độ mới phải dựa vào sự kiện xác thực
+## 10. Freshness must rely on the authentication event
 
-Giả sử Lan xác thực lúc 08:00, token mới được phát hành lúc 10:00 và Lan yêu cầu cấp role lúc 10:01. Tuổi token chỉ một phút, nhưng sự kiện xác thực có thể đã cũ hơn hai giờ.
+Suppose Lan authenticated at 08:00, a new token was issued at 10:00, and Lan requests a role grant at 10:01. The token is only one minute old, yet the authentication event may be over two hours old.
 
-OIDC quy định `auth_time` trong ID Token được trả qua refresh, nếu có, vẫn phản ánh lần xác thực ban đầu thay vì thời điểm phát hành mới. [OpenID Connect Core — Successful Refresh Response](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
+OIDC specifies that `auth_time` in an ID Token returned via refresh, if present, still reflects the initial authentication rather than the new issuance time. [OpenID Connect Core — Successful Refresh Response](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
 
-Với chính sách trong bài, backend đánh giá tuổi của **sự kiện xác thực đáp ứng lớp yêu cầu**. Không lấy thời điểm mở hộp thoại, thời điểm client nhận callback hoặc trường `iat` của token làm bằng chứng thay thế.
+Under this article's policy, the backend evaluates the age of **the authentication event satisfying the required class**. Do not substitute dialog open time, client callback receipt time, or the token's `iat` field as evidence.
 
-Nếu ngữ cảnh quản lý nhiều yếu tố xảy ra ở các thời điểm khác nhau, cần có quy ước rõ ràng về sự kiện nào đáp ứng chính sách và độ mới nào được sử dụng. Một trường `lastSeenAt` của phiên không đủ để mô tả những điều đó.
+If the context tracks multiple factors occurring at different times, establish clear rules on which event satisfies policy and which freshness timestamp applies. A session's `lastSeenAt` field is not enough to describe those details.
 
-NIST cũng phân biệt việc duy trì phiên với xác thực lại và không cho phép coi phiên có AAL cao hơn sự kiện xác thực tạo ra nó. [NIST — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+NIST also distinguishes session maintenance from reauthentication and does not permit treating a session as having a higher AAL than the authentication event that created it. [NIST — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Do đó, xoay cookie hoặc refresh token không tự biến thành một lần người dùng xác thực chủ động. Ứng dụng cần quản lý cả giới hạn phiên cơ bản và cửa sổ cho phép thao tác nhạy cảm.
+Therefore, rotating cookies or refreshing tokens does not automatically turn into an active user authentication. Applications must manage both baseline session limits and windows permitting sensitive operations.
 
-## 11. Hoàn tất thao tác và xử lý cạnh tranh
+## 11. Completing the operation and handling contention
 
-Trong lúc Lan đang xác thực bổ sung, các điều kiện có thể thay đổi:
+While Lan is performing additional authentication, conditions can change:
 
-- Tài khoản Lan bị vô hiệu hóa hoặc bị thu hồi quyền cấp role.
-- Tenant bị khóa theo quy trình vận hành.
-- Role yêu cầu đã bị xóa hoặc thay đổi điều kiện cấp.
-- Một tab khác đã thực hiện hoặc hủy thao tác đang chờ.
+- Lan's account is disabled or role-granting permissions are revoked.
+- The tenant is locked under an operational procedure.
+- The requested role is deleted or its grant conditions change.
+- Another tab already executed or canceled the pending operation.
 
-Vì vậy, việc thực hiện cuối cùng cần kiểm tra lại trạng thái và authorization. Kết quả step-up là một đầu vào trong quyết định, không phải bản chụp quyền được chấp nhận mãi về sau.
+Therefore, final execution must recheck state and authorization. The step-up outcome is one input into the decision, not a permission snapshot accepted indefinitely afterward.
 
-Với bằng chứng dùng một lần, thao tác đánh dấu đã sử dụng phải phối hợp an toàn với thay đổi nghiệp vụ. Nếu hai request đồng thời cùng đọc trạng thái `PENDING` và đều thực hiện, một cờ “đã xác thực” không ngăn được tác động lặp. Ứng dụng cần cơ chế giao dịch, chuyển trạng thái có điều kiện hoặc cách phối hợp bền vững phù hợp kiến trúc.
+For one-time evidence, marking it consumed must coordinate safely with the business mutation. If two concurrent requests both read status `PENDING` and both execute, an “authenticated” flag will not prevent duplicate effects. The application needs transactions, conditional state transitions, or durable coordination suited to its architecture.
 
-Khi mạng lỗi sau khi ghi thay đổi, client có thể gửi lại request. Hệ thống cần phân biệt tiếp tục hỏi kết quả của cùng thao tác với tạo một thao tác mới. Thiết kế idempotency giúp xử lý trường hợp này; nó có mục đích khác với việc xác minh authenticator.
+When a network failure occurs after writing the change, the client may retry the request. The system must distinguish querying the outcome of the same operation from creating a new operation. Idempotency design addresses this scenario; its purpose is distinct from verifying an authenticator.
 
-## 12. Thất bại, khôi phục và trải nghiệm người dùng
+## 12. Failures, recovery, and user experience
 
-Một thiết kế đầy đủ cần quy định kết quả khi:
+A complete design must define outcomes when:
 
-- Người dùng hủy yêu cầu hoặc quá thời gian.
-- Không có phương thức đáp ứng chính sách.
-- Dịch vụ xác thực không hoạt động hoặc trả về context không phù hợp.
-- Người dùng đăng nhập thành một tài khoản khác trong quá trình SSO.
-- Có dấu hiệu tấn công hoặc số lần thử vượt giới hạn.
+- The user cancels the request or times out.
+- No method satisfies the policy.
+- The authentication service is down or returns an unsuitable context.
+- The user logs in as a different account during SSO.
+- Signs of attack appear or attempt limits are exceeded.
 
-Trong các trường hợp đó, backend chưa thực hiện thao tác đang được bảo vệ. Không âm thầm thay yêu cầu mạnh bằng một phương thức dễ hơn chỉ để đi tiếp. Nếu chính sách có phương án thay thế, phải mô tả điều kiện và bảo vệ tương ứng.
+In those cases, the backend has not executed the protected operation. Do not silently substitute a stronger requirement with an easier method just to continue. If policy permits an alternative, document its conditions and corresponding protections.
 
-Mất authenticator là bài toán recovery. Quy trình recovery có thể cho phép người dùng lấy lại khả năng truy cập theo chính sách, nhưng không nên trở thành đường bỏ qua điều kiện của thao tác đặc quyền.
+Losing an authenticator is a recovery problem. Recovery workflows can let users regain access per policy, but should not become a bypass around conditions for privileged operations.
 
-Giao diện nên giải thích ngắn gọn thao tác nào đang cần xác thực thêm, cho phép hủy và giữ lại dữ liệu nhập không nhạy cảm khi phù hợp. Tránh hiển thị bí mật nội bộ của hệ thống đánh giá rủi ro hoặc hướng người dùng qua những vòng lặp không có lối thoát.
+The UI should briefly explain which operation needs extra verification, allow cancellation, and preserve non-sensitive input data where appropriate. Avoid exposing internal risk-scoring secrets or leading users through dead-end loops.
 
-Step-up của người dùng cũng cần được tách khỏi credential của workload. Một lời nhắc tương tác không phù hợp với mọi luồng dịch vụ tự động; các luồng đó cần chính sách xác thực và ủy quyền riêng.
+User step-up must also be separated from workload credentials. Interactive prompts do not fit automated service flows; those flows need dedicated authentication and authorization policies.
 
-## 13. Audit và tình huống kiểm tra
+## 13. Auditing and test scenarios
 
-Audit nên giúp giải thích thao tác nào yêu cầu step-up, vì chính sách nào, bằng chứng nào đã được xác nhận và quyết định cuối là gì. Loại trừ mật khẩu, OTP, access token và session ID nguyên dạng khỏi log theo hướng dẫn phù hợp. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Audits should explain which operation requested step-up, under which policy, what evidence was confirmed, and what the final decision was. Exclude raw passwords, OTPs, access tokens, and session IDs from logs per appropriate guidance. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Ví dụ các sự kiện ứng dụng tự định nghĩa gồm `step_up_requested`, `step_up_satisfied`, `step_up_cancelled`, `step_up_expired` và `protected_operation_completed`. Phân biệt “xác thực bổ sung thành công” với “thay đổi nghiệp vụ đã hoàn tất” giúp điều tra cả trường hợp bị từ chối sau bước xác thực.
+Application-defined example events include `step_up_requested`, `step_up_satisfied`, `step_up_cancelled`, `step_up_expired`, and `protected_operation_completed`. Separating “additional authentication succeeded” from “business change completed” helps investigate cases denied after authentication.
 
-| Tình huống kiểm tra | Kết quả mong đợi trong ví dụ |
+| Test scenario | Expected outcome in the example |
 | --- | --- |
-| Phiên cơ bản gọi thẳng API cấp role | API yêu cầu điều kiện bổ sung trước khi thay đổi. |
-| Frontend gửi `stepUpPassed=true` | Không dùng cờ tự khai làm bằng chứng. |
-| Xác thực đủ mạnh nhưng đã quá cũ | Yêu cầu bằng chứng mới theo chính sách. |
-| Token vừa refresh nhưng lần xác thực cũ | Không dùng tuổi token để vượt điều kiện độ mới. |
-| Callback thuộc tài khoản khác | Không gắn vào thao tác của chủ thể ban đầu. |
-| Đổi tenant, người nhận hoặc role sau step-up | Không sử dụng bằng chứng ngoài phạm vi đã đánh giá. |
-| `acr` không nhận biết hoặc context bị thiếu | Không mặc định coi là đáp ứng. |
-| Quyền bị thu hồi khi người dùng đang step-up | Kiểm tra lại và từ chối thay đổi nếu không còn quyền. |
-| Hai request cùng dùng kết quả một lần | Không tạo hai tác động ngoài thiết kế. |
-| Người dùng hủy hoặc yêu cầu chờ hết hạn | Không thực hiện thao tác được bảo vệ. |
-| Authorization server không đáp ứng lớp yêu cầu | Trả kết quả rõ ràng, không hạ chính sách hoặc lặp vô hạn. |
+| Baseline session calls role-grant API directly | API requires additional condition before modifying state. |
+| Frontend sends `stepUpPassed=true` | Does not accept self-declared flag as evidence. |
+| Authentication is strong enough but too old | Requests fresh evidence per policy. |
+| Token recently refreshed but authentication event is old | Does not use token age to bypass freshness condition. |
+| Callback belongs to another account | Does not attach to the original subject's operation. |
+| Tenant, recipient, or role changed after step-up | Does not use evidence outside evaluated scope. |
+| Unrecognized `acr` or missing context | Does not treat as satisfied by default. |
+| Permissions revoked while user is stepping up | Rechecks and denies mutation if permission is gone. |
+| Two requests concurrently use a one-time result | Does not produce two unintended effects. |
+| User cancels or pending request expires | Protected operation is not executed. |
+| Authorization server cannot meet requested class | Returns clear result without downgrading policy or looping infinitely. |
 
-Khi thiết kế step-up, cần mô tả được chuỗi quyết định từ yêu cầu ban đầu tới lần thay đổi cuối cùng: chính sách nào được áp dụng, bằng chứng nào được tin, nó gắn với ai và được sử dụng trong phạm vi nào. Cách mô tả đó giúp nối xác thực, MFA, phiên, SSO và kiểm soát đặc quyền thành một luồng IAM có thể kiểm tra.
+When designing step-up, you must be able to describe the decision chain from initial request to final mutation: which policy applied, what evidence was trusted, whom it bound to, and within what scope it was used. That framing connects authentication, MFA, sessions, SSO, and privilege control into an auditable IAM flow.

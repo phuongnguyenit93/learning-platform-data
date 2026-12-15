@@ -1,303 +1,303 @@
-# Key generation ceremony: nghi thức tạo khóa mật mã an toàn và có thể kiểm toán
+# Key Generation Ceremony: Secure and Auditable Cryptographic Key Creation
 
-> **Chương:** Key generation  
+> **Chapter:** Key generation  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Một tổ chức có thể sinh khóa AES bằng vài dòng code hoặc nhấn **Create key** trong dịch vụ KMS. Nhưng khi khóa đóng vai trò **root of trust**, bảo vệ hàng triệu data-encryption key (DEK), ký chứng thư CA, ký phát hành phần mềm hoặc quản lý bí mật cấp cao, câu hỏi không chỉ là *“đã tạo ra bytes ngẫu nhiên chưa?”*. Tổ chức còn phải chứng minh: **ai phê duyệt, ai tham gia, thiết bị nào tạo khóa, phương pháp tạo có đáng tin không, ai có thể sử dụng hay khôi phục, vật liệu khóa có rời môi trường được bảo vệ không, và bằng chứng nào tồn tại khi kiểm toán nhiều năm sau?**
+An organization can generate an AES key in a few lines of code or click **Create key** in a KMS console. Yet when a key serves as a **root of trust**—protecting millions of data-encryption keys (DEKs), signing CA certificates, signing software releases, or guarding high-value secrets—the question is not merely *"were random bytes created?"* The organization must also prove: **who approved it, who participated, which device created the key, whether the generation method is trustworthy, who can use or recover it, whether key material ever left the protected boundary, and what evidence will survive for audits years later?**
 
-Đó là mục tiêu của **key generation ceremony — nghi thức tạo khóa mật mã**: một **quy trình kỹ thuật và tổ chức được chuẩn bị, phê duyệt, thực hiện dưới kiểm soát và ghi nhận bằng chứng** để tạo một khóa hoặc một tập khóa quan trọng với những bảo đảm xác định về nguồn sinh, quyền kiểm soát, tính bảo mật, trách nhiệm và khả năng khôi phục.
+That is the goal of a **key generation ceremony**: a **planned, approved, controlled, and evidence-logged technical and organizational procedure** to create a critical key or key set with defined assurances of generation source, control rights, confidentiality, accountability, and recoverability.
 
-Một ceremony không tự làm thuật toán yếu trở nên mạnh. Nếu nguồn entropy kém, thiết bị bị chiếm hoặc quyền sau khi tạo khóa quá rộng, sự hiện diện của hai người chứng kiến không cứu được khóa. Ngược lại, các khóa tạm thời hoặc DEK per-object thường nên được sinh **tự động bằng CSPRNG/KMS/HSM** chứ không cần nghi thức thủ công cho từng khóa. **Mức độ ceremony phải tương xứng với hậu quả khi khóa bị lộ, mất hoặc sử dụng sai.**
+A ceremony cannot turn a weak algorithm into a strong one. If entropy is poor, the device is compromised, or post-creation permissions are overly broad, having two witnesses in the room will not save the key. Conversely, ephemeral keys or per-object DEKs should generally be generated **automatically via CSPRNG/KMS/HSM** rather than staging manual ceremonies for every key. **Ceremony rigor must match the impact of key compromise, loss, or misuse.**
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học kết nối nghi thức tạo khóa với vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, kiểm soát truy cập và kiểm toán.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson links key ceremonies to the lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction**, symmetric/asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, access control, and auditing.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **KeyGen tự động**, **key ceremony**, **key import/restore**, **backup** và **key activation**.
-- Lập **threat model, kế hoạch, RACI và danh sách điều kiện dừng** trước khi tạo một khóa quan trọng.
-- Hiểu đúng **least privilege, separation of duties, dual control, split knowledge và M-of-N**, không xem các khái niệm là đồng nghĩa.
-- Tổ chức kiểm soát **HSM/KMS, entropy/CSPRNG, key provenance, tamper evidence, key attributes, chain of custody và audit**.
-- Diễn giải khác biệt giữa ceremony tạo **CA signing key**, **KEK/master wrapping key**, **private signing key** và **recipient KEM key**.
-- Thiết kế **backup/restore drill, activation, rotation, destruction** có xem xét dữ liệu phụ thuộc và secret lifetime.
-- Xử lý các tình huống thất bại, bất đồng bằng chứng, nghi compromise và thay khóa theo runbook.
-- Đọc ví dụ Java 17 minh họa **điều kiện cho phép thực hiện ceremony**, biết rõ những phần không thể thay thế HSM và quy trình của tổ chức.
+- Distinguish **automated KeyGen**, **key ceremony**, **key import/restore**, **backup**, and **key activation**.
+- Build a **threat model, plan, RACI, and stop conditions** before generating a critical key.
+- Accurately apply **least privilege, separation of duties, dual control, split knowledge, and M-of-N** without treating them as synonyms.
+- Organize controls for **HSM/KMS, entropy/CSPRNG, key provenance, tamper evidence, key attributes, chain of custody, and auditing**.
+- Explain differences among ceremonies for **CA signing keys**, **KEKs/master wrapping keys**, **private signing keys**, and **recipient KEM keys**.
+- Design **backup/restore drills, activation, rotation, and destruction** accounting for dependent data and secret lifetimes.
+- Handle failures, evidence discrepancies, suspected compromise, and key replacement per runbooks.
+- Read a Java 17 example illustrating **ceremony authorization gates**, understanding clearly where software checks cannot replace HSMs and organizational processes.
 
-## 1. Key generation ceremony là gì?
+## 1. What Is a Key Generation Ceremony?
 
-Key generation ceremony là **một chuỗi hoạt động có kiểm soát** nhằm sinh key material mới trong hoàn cảnh cần bảo đảm cao hơn một lời gọi KeyGen thông thường. Một ceremony có thể bao gồm:
+A key generation ceremony is **a controlled sequence of activities** to generate new key material when assurance needs exceed an ordinary KeyGen call. A ceremony may include:
 
-1. Quyết định **purpose, thuật toán, cryptoperiod và phạm vi rủi ro**.
-2. Xác nhận thẩm quyền và **người tham gia độc lập**.
-3. Chuẩn bị **thiết bị, firmware, cấu hình và nơi diễn ra**.
-4. Kiểm tra phương pháp **ngẫu nhiên/entropy** và quyền thao tác.
-5. Sinh key bằng **CSPRNG/HSM** hoặc key generation process đã được đánh giá.
-6. Xác nhận **key ID, key attributes, algorithm, public key/fingerprint** và kết quả.
-7. Bảo vệ/backup key theo policy, không phát tán raw secret.
-8. Ghi **biên bản, logs, signatures/approvals và chain of custody**.
-9. Bàn giao key ở **PRE_ACTIVE** hoặc trạng thái được phê duyệt; kích hoạt để sử dụng là quyết định riêng.
+1. Deciding **purpose, algorithm, cryptoperiod, and risk scope**.
+2. Confirming authority and **independent participants**.
+3. Preparing **devices, firmware, configuration, and venue**.
+4. Verifying **randomness/entropy** methods and operation permissions.
+5. Generating the key via an evaluated **CSPRNG/HSM** or key-generation process.
+6. Confirming **key ID, key attributes, algorithm, public key/fingerprint**, and results.
+7. Protecting/backing up the key per policy without leaking raw secrets.
+8. Recording **minutes, logs, signatures/approvals, and chain of custody**.
+9. Handing off the key in **PRE_ACTIVE** or another approved state; activating it for live use is a separate decision.
 
-Điểm quan trọng: nghi thức là **quy trình** bao quanh phép toán mật mã. **KeyGen** là thao tác sinh key material; một ceremony có thể chỉ có một lần KeyGen, nhưng cần nhiều bước trước và sau để chứng minh sự kiện ấy hợp lệ.
+Crucial point: the ceremony is the **process** surrounding the cryptographic operation. **KeyGen** is the act of generating key material; one ceremony may run KeyGen only once, yet needs multiple pre- and post-steps to prove that event was valid.
 
-### 1.1. Ceremony khác KeyGen API thế nào?
+### 1.1. How Does a Ceremony Differ from a Normal KeyGen API Call?
 
-| Khía cạnh | KeyGen thông thường | Key generation ceremony |
+| Aspect | Ordinary KeyGen | Key Generation Ceremony |
 |---|---|---|
-| Mục tiêu chính | Sinh khóa đúng thuật toán từ nguồn ngẫu nhiên phù hợp | Sinh khóa **và có bằng chứng** về thẩm quyền, điều kiện, người tham gia, thiết bị và kiểm soát |
-| Người tham gia | Thường chỉ workload/automation | Có thể có operator, key custodian, security approver, witness, auditor |
-| Bằng chứng | Provider response và audit event | Runbook, approvals, event IDs, attestation/metadata, witness signatures, reconciliation |
-| Phạm vi | DEK per-object, session keys, service keys theo automation | Root CA, root KEK/HSM domain, signing key ảnh hưởng lớn, key có yêu cầu tuân thủ đặc biệt |
-| Quyền và bảo quản | KMS/HSM policies và IAM | Thường thêm SoD, dual control, custody, khôi phục có ngưỡng |
-| Trạng thái đầu ra | Tùy API/provider | Key material + metadata/record được bàn giao ở trạng thái định nghĩa rõ, có thể **chưa active** |
+| Primary goal | Generate a key with the right algorithm from a suitable random source | Generate a key **with verifiable evidence** of authority, conditions, participants, device, and controls |
+| Participants | Usually only workload/automation | May involve operator, key custodian, security approver, witness, auditor |
+| Evidence | Provider response and audit event | Runbook, approvals, event IDs, attestation/metadata, witness signatures, reconciliation |
+| Scope | Per-object DEKs, session keys, automated service keys | Root CA, root KEK/HSM domain, high-impact signing keys, compliance-mandated keys |
+| Permissions & custody | KMS/HSM policies and IAM | Often adds SoD, dual control, physical custody, threshold recovery |
+| Output state | Provider/API dependent | Key material + metadata/record handed off in a well-defined state, potentially **not yet active** |
 
-Không thể suy ra “khóa được tạo trong ceremony thì chắc chắn non-exportable, không bị lộ và đã đạt chứng nhận”. Những thuộc tính ấy chỉ được chấp nhận khi **thiết bị, chính sách, thao tác và bằng chứng** hỗ trợ đúng tuyên bố.
+Never infer "the key was created in a ceremony, so it is definitely non-exportable, uncompromised, and certified." Those claims hold only when **devices, policies, operations, and evidence** substantiate them.
 
-### 1.2. Hai loại ceremony thường gặp
+### 1.2. Two Common Ceremony Types
 
-**Ceremony sinh khóa gốc/độc lập:** một HSM tạo root CA private key, root wrapping key, signing key hoặc key material quan trọng mới. Trọng tâm là **nguồn sinh mới**, thuộc tính khóa và custody.
+**Root/independent key generation ceremony:** an HSM creates a root CA private key, root wrapping key, signing key, or other critical new key material. Focuses on **fresh generation source**, key attributes, and custody.
 
-**Ceremony triển khai/di chuyển/khôi phục khóa:** nhập key đã tồn tại, restore backup hoặc phân phối key material được bảo vệ. Quy trình có thể có mức kiểm soát tương tự nhưng **không được gọi đó là KeyGen mới** nếu chỉ chuyển cùng bytes sang môi trường khác. Việc tách loại ceremony giúp inventory không reset sai tuổi key material.
+**Key deployment/migration/recovery ceremony:** importing an existing key, restoring a backup, or distributing protected key material. It may apply similar controls, yet **must never be logged as a fresh KeyGen** if merely moving the same bytes to another environment. Separating ceremony types keeps inventory from wrongly resetting key-material age.
 
-## 2. Khi nào cần ceremony?
+## 2. When Is a Ceremony Necessary?
 
-Đừng tổ chức một nghi thức nhiều người cho mọi session key TLS. Quyết định nên dựa trên **mô hình đe dọa và tác động thực tế**.
+Do not stage a multi-person ceremony for every TLS session key. Decisions should follow **threat model and actual impact**.
 
-| Loại khóa | Có thể cần ceremony mức cao? | Lý do |
+| Key Type | High-Assurance Ceremony Likely Needed? | Rationale |
 |---|---|---|
-| **Offline root CA signing key** | Thường đáng cân nhắc rất kỹ | Sai sót/lộ khóa có thể ảnh hưởng toàn bộ chuỗi trust PKI |
-| **HSM root/master wrapping key, security-domain initialization** | Thường theo hướng dẫn HSM và policy | Bảo vệ nhiều key khác; cấu hình ban đầu có thể quyết định ranh giới an ninh |
-| **Code signing/release signing key có tác động lớn** | Tùy threat model và governance | Chữ ký giả có thể được hệ sinh thái tin cậy |
-| **Private key cấp cao cho ký chứng từ/tài chính** | Tùy chính sách, yêu cầu hợp đồng/tuân thủ | Rủi ro giả mạo giao dịch và tranh chấp trách nhiệm |
-| **KEK bảo vệ nhiều DEK hoặc nhiều tenant** | Có thể cần quy trình chặt hơn | Lộ/mất key có phạm vi ảnh hưởng lớn |
-| **Imported key/BYOK từ hệ thống cũ** | Có thể cần import ceremony | Phải chứng minh nguồn gốc, custody và không lộ raw key |
-| **AES DEK mới cho từng object** | Thường **không cần ceremony thủ công** | Nên KeyGen tự động đúng CSPRNG/KMS, metadata và policy |
-| **Ephemeral DH/TLS traffic keys** | Thường **không** | Tạo/dẫn xuất tự động theo giao thức, lifetime ngắn |
-| **KEM recipient key dài hạn cho kho dữ liệu quan trọng** | Có thể cần | Private key bị lộ có thể ảnh hưởng encapsulation/ciphertext cũ |
+| **Offline root CA signing key** | Often strongly warranted | Compromise/errors can undermine an entire PKI trust chain |
+| **HSM root/master wrapping key, security-domain init** | Often per HSM guidance and policy | Protects many downstream keys; initial setup can define security boundaries |
+| **High-impact code/release signing key** | Depends on threat model and governance | Forged signatures may be trusted ecosystem-wide |
+| **High-value document/financial signing private key** | Per policy, contractual, or compliance mandates | Fraudulent transaction and liability risks |
+| **KEK protecting many DEKs or multiple tenants** | May warrant stricter procedures | Compromise/loss has wide blast radius |
+| **Imported key/BYOK from legacy systems** | May require an import ceremony | Must prove provenance, custody, and zero raw-key exposure |
+| **Fresh per-object AES DEK** | Usually **no manual ceremony needed** | Should use automated KeyGen via proper CSPRNG/KMS, metadata, and policy |
+| **Ephemeral DH/TLS traffic keys** | Usually **no** | Automatically generated/derived per protocol, short-lived |
+| **Long-lived KEM recipient key for critical archives** | May be needed | Private key compromise can expose past encapsulations/ciphertexts |
 
-**Không có một ngưỡng duy nhất áp dụng cho mọi tổ chức.** Các lĩnh vực như PKI, tài chính/thanh toán, bảo vệ dữ liệu lớn hoặc yêu cầu tuân thủ có thể có quy trình/chuẩn riêng. Cần đối chiếu chính xác **phạm vi và phiên bản tiêu chuẩn áp dụng**, thay vì khẳng định mọi HSM key bắt buộc nghi thức giống nhau.
+**No single threshold applies to all organizations.** Domains like PKI, finance/payments, large-scale data protection, or regulatory regimes may mandate specific procedures/standards. Check the exact **scope and version of applicable standards** rather than claiming every HSM key needs an identical ceremony.
 
-### 2.1. Các câu hỏi chọn mức bảo đảm
+### 2.1. Questions for Selecting Assurance Levels
 
-- Nếu khóa bị **lộ**, ai có thể Sign/Decrypt/Unwrap hoặc giả mạo danh tính?
-- Nếu khóa bị **mất/hủy**, dữ liệu nào sẽ không thể khôi phục?
-- Có bao nhiêu **DEK/ciphertext/certificate/token** phụ thuộc khóa?
-- Khóa có cần **non-exportable**, dual control, backup dưới HSM hoặc nhiều custodian?
-- Có thể tạo tự động với **độ tin cậy và audit tương đương** không?
-- Cần bằng chứng nào cho kiểm toán, bên thứ ba hoặc điều tra sau nhiều năm?
+- If the key is **compromised**, who can Sign/Decrypt/Unwrap or spoof identities?
+- If the key is **lost/destroyed**, which data becomes permanently unrecoverable?
+- How many **DEKs/ciphertexts/certificates/tokens** depend on it?
+- Does the key require **non-exportability**, dual control, in-HSM backup, or multiple custodians?
+- Can it be generated automatically with **equivalent reliability and auditability**?
+- What evidence will audits, third parties, or investigations require years later?
 
-Một ceremony tốt xác định **mục tiêu kiểm soát cụ thể**, không chạy theo hình thức “đủ người chứng kiến” nhưng thiếu ranh giới bí mật.
+A good ceremony defines **concrete control objectives**, avoiding "witness theater" that lacks genuine secret boundaries.
 
-## 3. Đầu ra của ceremony: khóa và bằng chứng
+## 3. Ceremony Outputs: Keys and Evidence
 
-Một nghi thức thành công thường tạo ra **hai nhóm kết quả**:
+A successful ceremony typically produces **two sets of outputs**:
 
-**Kết quả mật mã:**
+**Cryptographic outputs:**
 
-- Key material hoặc key pair được tạo **trong ranh giới được phê duyệt**.
-- Key ID/handle/material version rõ ràng; thuật toán, key size/parameter set, purpose và export policy phù hợp.
-- Public key/certificate signing request/fingerprint khi là cặp bất đối xứng.
-- Trạng thái key sau tạo, ví dụ **PRE_ACTIVE**; quyền sử dụng mới có thể chưa cấp.
-- Backup/wrapped key record hoặc hướng khôi phục, nếu policy yêu cầu.
+- Key material or key pair created **within the approved boundary**.
+- Explicit key ID/handle/material version; compliant algorithm, key size/parameter set, purpose, and export policy.
+- Public key / certificate signing request / fingerprint for asymmetric pairs.
+- Post-creation key state, e.g., **PRE_ACTIVE**; usage grants may not be issued yet.
+- Backup/wrapped key record or recovery path, if policy requires.
 
-**Kết quả kiểm soát và audit:**
+**Control and audit outputs:**
 
-- Approved plan/runbook version và danh tính người duyệt.
-- Danh sách người tham gia, vai trò độc lập và phạm vi trách nhiệm.
-- Thiết bị/partition ID, cấu hình, attestation hoặc bằng chứng trạng thái phù hợp.
-- Timestamps, event IDs, operation IDs, trạng thái trước/sau và kết quả của mỗi bước.
-- Biên bản chênh lệch, dừng/khởi động lại, exception và phê duyệt bổ sung.
-- Kế hoạch activation, rotation, restore và hủy theo dependency inventory.
+- Approved plan/runbook version and approver identities.
+- Participant roster, independent roles, and scope of responsibilities.
+- Device/partition ID, configuration, attestation, or state evidence.
+- Timestamps, event IDs, operation IDs, before/after state, and per-step outcomes.
+- Log of deviations, pauses/restarts, exceptions, and supplemental approvals.
+- Plans for activation, rotation, restore, and destruction tied to dependency inventory.
 
-**Không có yêu cầu phải ghi raw key để chứng minh KeyGen đã diễn ra.** Trên thực tế, việc đưa secret vào biên bản hoặc ảnh chụp màn hình có thể phá hỏng toàn bộ mục tiêu bảo mật.
+**Never record raw keys to prove KeyGen happened.** Placing secrets into minutes or screenshots destroys the core security objective.
 
-### 3.1. Sơ đồ các ranh giới tin cậy
+### 3.1. Trust Boundary Diagram
 
 ```mermaid
 flowchart TD
-    OWNER["Key owner: purpose, cryptoperiod"] --> PLAN["Kế hoạch + change approval"]
-    SECURITY["Security approver độc lập"] --> PLAN
-    OP["Operator và custodian"] --> VERIFY["Preflight: identity, HSM, policy, entropy"]
+    OWNER["Key owner: purpose, cryptoperiod"] --> PLAN["Plan + change approval"]
+    SECURITY["Independent security approver"] --> PLAN
+    OP["Operator and custodian"] --> VERIFY["Preflight: identity, HSM, policy, entropy"]
     PLAN --> VERIFY
-    VERIFY --> GATE{"Điều kiện đạt?"}
-    GATE -->|"Không"| STOP["STOP + ghi lý do, không sinh key"]
-    GATE -->|"Có"| KEYGEN["HSM/CSPRNG đã phê duyệt: KeyGen"]
-    KEYGEN --> KEY["Key material trong ranh giới bảo vệ"]
+    VERIFY --> GATE{"Criteria met?"}
+    GATE -->|"No"| STOP["STOP + log reason, do not generate key"]
+    GATE -->|"Yes"| KEYGEN["Approved HSM/CSPRNG: KeyGen"]
+    KEYGEN --> KEY["Key material inside protected boundary"]
     KEYGEN --> META["Key ID, public key, attributes, event ID"]
-    KEY --> BACKUP["Backup/escrow an toàn nếu yêu cầu"]
-    META --> AUDIT["Biên bản + signatures + audit"]
+    KEY --> BACKUP["Secure backup/escrow if required"]
+    META --> AUDIT["Minutes + signatures + audit"]
     BACKUP --> AUDIT
     AUDIT --> REG["Key inventory: PRE_ACTIVE"]
-    REG --> USE["Activation riêng khi đã kiểm tra usage policy"]
+    REG --> USE["Separate activation after usage policy check"]
 ```
 
-Điều cần chú ý là **đường key material khác đường audit metadata**. Operator thường chỉ cần quan sát key ID và thuộc tính, không cần raw bytes. Việc backup secret, nếu có, phải diễn ra **bên trong đường được thiết kế riêng**, tránh chảy qua log, clipboard hoặc file tạm.
+Notice that the **key-material path differs from the audit-metadata path**. Operators usually need only key IDs and attributes, never raw bytes. Any secret backup must travel exclusively **within its dedicated protected path**, avoiding logs, clipboards, or temp files.
 
-## 4. Threat model: ceremony đang chống những rủi ro nào?
+## 4. Threat Model: Which Risks Does a Ceremony Counter?
 
-Nếu không có threat model, ceremony có thể tập trung vào bố trí phòng nhưng bỏ qua quyền root trong HSM hoặc nguồn key bị thay thế.
+Without a threat model, a ceremony can obsess over room layout while overlooking root privileges in the HSM or swapped key sources.
 
-| Mối đe dọa | Hậu quả | Kiểm soát cần thiết |
+| Threat | Consequence | Required Controls |
 |---|---|---|
-| **Insider tự tạo/xuất khóa trái phép** | Có bản sao secret ngoài hệ thống | Least privilege, SoD, dual control, non-exportable khi phù hợp |
-| **HSM sai thiết bị/partition** | Key được sinh vào nơi không được quản lý hoặc sai tenant | Xác minh device ID, partition, firmware/config từ nguồn tin cậy |
-| **Nguồn entropy yếu hoặc RNG bị lỗi** | Key có thể đoán được hoặc tương quan | CSPRNG/DRBG đã được đánh giá, health tests/bằng chứng theo nhà cung cấp |
-| **Firmware hoặc key attributes sai** | Key export được hoặc dùng sai purpose | Change control, verified state, key usage attributes |
-| **Thay tráo public key/CSR** | Chứng thư/kết quả trust hướng đến key attacker | Ràng buộc key ID, public key fingerprint, nguồn công bố được xác thực |
-| **Ghi secret vào màn hình/log/ảnh/video** | Lộ raw material hoặc shares | Cấm secret capture, audit metadata, kiểm soát camera/chứng kiến |
-| **Một người kiểm soát tất cả key shares** | Mất mục tiêu split knowledge/M-of-N | Custody độc lập, kiểm tra ngưỡng và đường recovery |
-| **Backup không thể restore** | Mất dữ liệu khi HSM hỏng | Restore drill với bản ghi thử và policy quyền |
-| **Key được dùng trước activation** | Ký/mã hóa trái phê duyệt | PRE_ACTIVE, IAM/grants kiểm thử deny và monitored cutover |
-| **Ceremony record bị sửa/xóa** | Không chứng minh được ai làm gì | Signed/append-only audit, nhiều nguồn log và custody |
-| **Rollback/restore về trạng thái nonce cũ** | Trùng (key, nonce) với AEAD | Quản lý nonce/counter sau restore, key rotation theo trường hợp |
-| **Hủy key trước migration** | Không mở được DEK/dữ liệu lịch sử | Dependency inventory, retention và dual approval destroy |
+| **Insider creates/exports keys without authorization** | Secret copies exist outside the system | Least privilege, SoD, dual control, non-exportable where appropriate |
+| **Wrong HSM device/partition** | Key generated in unmanaged location or wrong tenant | Verify device ID, partition, firmware/config from trusted source |
+| **Weak entropy or faulty RNG** | Predictable or correlated keys | Evaluated CSPRNG/DRBG, vendor health tests/evidence |
+| **Wrong firmware or key attributes** | Key becomes exportable or misused | Change control, verified state, key usage attributes |
+| **Public key/CSR substitution** | Certificates/trust bind to attacker's key | Bind key ID, public key fingerprint, authenticated publication source |
+| **Secrets captured on screen/logs/photos/video** | Raw material or shares leaked | Prohibit secret capture, audit metadata, camera/witness controls |
+| **One person controls all key shares** | Defeats split knowledge/M-of-N | Independent custody, quorum verification, recovery-path checks |
+| **Backup cannot be restored** | Data loss if HSM fails | Restore drills with test data and permission policies |
+| **Key used before activation** | Unapproved signing/encryption | PRE_ACTIVE, deny-tested IAM/grants, monitored cutover |
+| **Ceremony records altered/deleted** | Unable to prove who did what | Signed/append-only audit, multiple log sources and custody |
+| **Rollback/restore to stale nonce state** | AEAD (key, nonce) reuse | Post-restore nonce/counter management, key rotation as needed |
+| **Key destroyed before migration** | Unable to open legacy DEKs/data | Dependency inventory, retention, and dual-approval destruction |
 
-### 4.1. Những gì ceremony không tự bảo đảm
+### 4.1. What a Ceremony Does Not Guarantee by Itself
 
-- Không tự chứng minh implementation hoàn toàn **constant-time** hay không có side channel.
-- Không làm một thuật toán lạc hậu trở nên an toàn chỉ vì tạo trên HSM.
-- Không tự tạo **forward secrecy** cho static private key.
-- Không ngăn ứng dụng có quyền Sign tạo chữ ký gian lận nếu thiếu business approval.
-- Không sửa nguy cơ **AES-GCM nonce reuse** sau khi DEK bắt đầu dùng.
-- Không thu hồi được byte khóa đã bị export trước khi ceremony.
+- Does not prove an implementation is **constant-time** or free of side channels.
+- Does not make an obsolete algorithm secure merely because an HSM generated it.
+- Does not create **forward secrecy** for static private keys.
+- Does not stop an app holding `Sign` permission from signing fraudulent payloads without business approvals.
+- Does not fix **AES-GCM nonce reuse** once a DEK enters service.
+- Does not revoke key bytes already exported before the ceremony.
 
-Ceremony nên gắn với **key usage policy, IAM, cryptographic protocol, key inventory và incident response**, thay vì đứng tách rời khỏi hệ thống.
+Ceremonies must tie into **key usage policies, IAM, cryptographic protocols, key inventory, and incident response**, rather than standing isolated from the system.
 
-## 5. Vai trò và trách nhiệm trong ceremony
+## 5. Roles and Responsibilities in a Ceremony
 
-Một người có thể tham gia nhiều công việc, nhưng **các quyết định nhạy cảm phải có ranh giới thẩm quyền rõ ràng**.
+One person may handle multiple tasks, yet **sensitive decisions must have clear authority boundaries**.
 
-| Vai trò | Trách nhiệm điển hình | Điều không tự mặc định |
+| Role | Typical Responsibilities | Not Automatically Granted |
 |---|---|---|
-| **Key owner / system owner** | Xác định purpose, cryptoperiod, nhu cầu khôi phục và dữ liệu phụ thuộc | Quyền truy cập/export private key |
-| **Security approver / ceremony authority** | Phê duyệt thiết kế, mức bảo đảm, ngoại lệ, policy | Quyền tự chạy phép Sign/Decrypt nghiệp vụ |
-| **Ceremony operator** | Chuẩn bị, thực thi runbook, đối chiếu trạng thái và báo cáo | Tự phê duyệt/export/destroy bất cứ key nào |
-| **HSM security officer / custodian** | Kiểm soát partition, key shares, recovery access theo chính sách | Đọc mọi dữ liệu khách hàng |
-| **Independent witness / auditor** | Quan sát đúng trình tự, ghi chứng cứ và bất thường | Có key shares hoặc quyền admin không cần thiết |
-| **Application/PKI owner** | Xác minh public-key trust, interoperability và consumption | Thay đổi thuộc tính HSM ngoài phê duyệt |
-| **Incident responder** | Containment và xử lý nghi compromise theo runbook | Được hủy key vô điều kiện |
+| **Key owner / system owner** | Define purpose, cryptoperiod, recovery needs, and dependent data | Access/export of raw private key |
+| **Security approver / ceremony authority** | Approve design, assurance level, exceptions, policies | Running business Sign/Decrypt operations |
+| **Ceremony operator** | Prepare, execute runbook, reconcile states, and report | Self-approving, exporting, or destroying any key |
+| **HSM security officer / custodian** | Control partitions, key shares, recovery access per policy | Reading all customer data |
+| **Independent witness / auditor** | Observe exact sequence, log evidence and anomalies | Holding key shares or unnecessary admin rights |
+| **Application/PKI owner** | Verify public-key trust, interoperability, and consumption | Changing HSM attributes outside approval |
+| **Incident responder** | Containment and suspected compromise handling per runbook | Unconditional key destruction |
 
-### 5.1. RACI minh họa
+### 5.1. Illustrative RACI
 
-R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm cuối), C = Consulted (tham vấn), I = Informed (được thông báo).
+R = Responsible (executes), A = Accountable (ultimately owns), C = Consulted, I = Informed.
 
-| Hoạt động | Key owner | Security authority | Operator | Custodian | Witness |
+| Activity | Key Owner | Security Authority | Operator | Custodian | Witness |
 |---|---|---|---|---|---|
-| Chọn purpose/cryptoperiod | **A** | C | C | I | I |
-| Phê duyệt key ceremony plan | C | **A** | R soạn và trình | C | I |
-| Chuẩn bị HSM/partition | I | A cho policy | **R** | **R** custody | C |
-| Thực hiện KeyGen đã duyệt | A về mục tiêu | C | **R** | R theo HSM | **I/quan sát** |
-| Backup/escrow nếu yêu cầu | A | C | R điều phối | **R** custody | I |
-| Xác nhận biên bản và evidence | I | A về kiểm soát | R | C | **R** xác nhận quan sát |
-| Kích hoạt key cho production | **A** | C | **R** theo plan riêng | I | I |
+| Choose purpose/cryptoperiod | **A** | C | C | I | I |
+| Approve key ceremony plan | C | **A** | R drafts and submits | C | I |
+| Prepare HSM/partition | I | A for policy | **R** | **R** custody | C |
+| Execute approved KeyGen | A for objective | C | **R** | R per HSM | **I/observes** |
+| Backup/escrow if required | A | C | R coordinates | **R** custody | I |
+| Sign off minutes and evidence | I | A for controls | R | C | **R** attests observation |
+| Activate key for production | **A** | C | **R** per separate plan | I | I |
 
-Bảng này chỉ là **mẫu tổ chức**. Không nhất thiết mọi doanh nghiệp có đủ các chức danh; điểm quan trọng là có **một đầu mối A rõ ràng**, sự độc lập được yêu cầu và bằng chứng đúng quyền thực tế.
+This table is an **organizational template**. Not every company has these exact titles; what matters is **one clear Accountable owner**, required independence, and evidence of actual enforced permissions.
 
-### 5.2. Tách người đề nghị, phê duyệt, thực thi và chứng kiến
+### 5.2. Separating Requester, Approver, Executor, and Witness
 
-Nếu cùng một người:
+If the same person:
 
-1. Tạo request key có quyền `EXPORT`.
-2. Tự phê duyệt.
-3. Tự thực thi.
-4. Tự sửa log.
+1. Submits a key request with `EXPORT` rights.
+2. Approves it themselves.
+3. Executes it themselves.
+4. Edits the logs themselves.
 
-thì về cơ bản không có kiểm soát độc lập. Thậm chí hai tài khoản thuộc **cùng một con người** cũng không đạt mục tiêu SoD khi policy yêu cầu hai danh tính độc lập.
+then effectively no independent control exists. Even two separate accounts belonging to **the same human** fail SoD when policy requires two independent identities.
 
-Dual control có thể được **cưỡng chế kỹ thuật** bằng nhiều role/thiết bị, hoặc bằng workflow có approval/two-person execution; cần đánh giá mức độ bảo đảm của giải pháp cụ thể.
+Dual control can be **technically enforced** by distinct HSM roles/tokens or via approval/two-person execution workflows; evaluate the concrete assurance of your chosen mechanism.
 
-## 6. Dual control, split knowledge và M-of-N: không phải một khái niệm
+## 6. Dual Control, Split Knowledge, and M-of-N: Not One Concept
 
-Ba thuật ngữ thường được dùng lẫn nhau nhưng bảo vệ các thuộc tính khác nhau.
+These three terms are frequently conflated, yet protect different properties.
 
-| Cơ chế | Ý nghĩa | Không được suy ra |
+| Mechanism | Meaning | Must Not Infer |
 |---|---|---|
-| **Dual control** | Một thao tác nhạy cảm cần ít nhất hai chủ thể độc lập hoặc hai kiểm soát phối hợp | Dữ liệu secret đã được chia thành hai phần |
-| **Four-eyes / two-person approval** | Hai người rà soát/phê duyệt độc lập trước thao tác | Hai approvals tự ngăn được việc một người đã có full admin/root credential |
-| **Split knowledge** | Không một người nắm toàn bộ bí mật khi quy trình yêu cầu phân chia | Mọi cách “chia chuỗi thành hai nửa” là an toàn/đúng chuẩn |
-| **M-of-N / threshold** | Cần tối thiểu \(M\) trong \(N\) thành phần/participants để khôi phục hoặc cho phép một thao tác theo scheme | Hai người cùng biết full PIN là M-of-N |
-| **Separation of duties** | Tách công việc/quyền gây xung đột lợi ích | Một policy document tự cưỡng chế quyền trên HSM |
+| **Dual control** | Sensitive operation requires at least two independent subjects or coordinated controls | That the secret data itself was split into two halves |
+| **Four-eyes / two-person approval** | Two people independently review/approve before execution | That two approvals stop someone who already holds full admin/root credentials |
+| **Split knowledge** | No single person holds the entire secret when splitting is required | That any ad-hoc "cut string in half" is secure/compliant |
+| **M-of-N / threshold** | At least \(M\) of \(N\) shares/participants required to recover or authorize per scheme | That two people both knowing the full PIN equals M-of-N |
+| **Separation of duties** | Separates conflicting tasks/permissions | That a policy document automatically enforces HSM permissions |
 
-### 6.1. Ví dụ threshold 3-of-5
+### 6.1. Example: 3-of-5 Threshold
 
-Năm key custodians được cấp **năm phần bí mật/khả năng khôi phục độc lập** theo scheme đã được đánh giá. Quy trình restore cần ít nhất **ba** người tham gia, không một hoặc hai người nào có đủ thông tin để khôi phục theo giả định của cơ chế. Các phần phải được phân phối **an toàn, có chain of custody và tách môi trường**.
+Five key custodians receive **five independent recovery shares/capabilities** under an evaluated scheme. Recovery requires at least **three** participants; neither one nor two possess enough information to reconstruct under the scheme's assumptions. Shares must be distributed **securely with chain of custody and isolated environments**.
 
 ```text
-Phần khôi phục: S1, S2, S3, S4, S5
-Chính sách: cần ít nhất 3/5 phần theo scheme đã được thiết kế.
+Recovery shares: S1, S2, S3, S4, S5
+Policy: at least 3 of 5 shares required per designed scheme.
 
-S1 + S2                => Không đủ
-S1 + S3 + S5           => Đủ ngưỡng nếu các phần hợp lệ
-Một người chụp đủ S1-S5 => Mục tiêu split custody đã thất bại
+S1 + S2                => Insufficient
+S1 + S3 + S5           => Meets threshold if shares are valid
+One person photographs S1-S5 => Split custody objective defeated
 ```
 
-Đây là **mô tả khái niệm**, không phải hướng dẫn tự chia plaintext key bằng tay. Các sản phẩm HSM có thể dùng **smartcards/tokens, quorum authorization, recovery key shares, threshold cryptography hoặc cơ chế vendor-specific**; phải dùng giao thức và khả năng được đánh giá của thiết bị, không tự sáng tạo phép toán chia/ghép secret.
+This is a **conceptual illustration**, not an instruction to manually split plaintext keys by hand. HSMs may use **smartcards/tokens, quorum authorization, recovery key shares, threshold cryptography, or vendor-specific mechanisms**; always use evaluated device protocols and capabilities rather than inventing custom secret-splitting math.
 
-### 6.2. Approval quorum khác cryptographic quorum
+### 6.2. Approval Quorum Differs from Cryptographic Quorum
 
-Một workflow yêu cầu 2/3 phê duyệt ở ticketing chỉ xác nhận **quyết định**. Một HSM yêu cầu 2/3 card để mở một phân vùng có **cưỡng chế phần cứng** về hoạt động đó. Chúng có thể bổ trợ nhau nhưng **không tương đương**.
+A ticketing workflow requiring 2/3 approvals validates **human decision**. An HSM requiring 2/3 smartcards to unlock a partition enforces **hardware control** over that operation. They complement each other yet **are not equivalent**.
 
-Điều này cũng áp dụng cho key backup: hai bản sao của cùng full private key ở hai két sắt không phải secret sharing.
+The same holds for key backups: storing two copies of the same full private key in two safes is not secret sharing.
 
-## 7. Chuẩn bị ceremony: kế hoạch, phạm vi và điều kiện dừng
+## 7. Preparing a Ceremony: Plan, Scope, and Stop Conditions
 
-Một key ceremony cần **plan đã được phê duyệt trước**. Plan nên đủ chi tiết để operator và người chứng kiến biết *đang làm gì, ở đâu, điều kiện nào bắt buộc và khi nào phải dừng*.
+A key ceremony needs a **pre-approved plan**. The plan must be detailed enough that operators and witnesses know *what is being done, where, which conditions are mandatory, and when to stop*.
 
-### 7.1. Các thành phần tối thiểu của kế hoạch
+### 7.1. Minimum Plan Components
 
-| Nhóm | Nội dung xác định |
+| Group | Content Specified |
 |---|---|
-| **Purpose & scope** | Root CA, KEK, code-signing key, recipient KEM key; môi trường/tenant/region |
-| **Cryptographic spec** | Thuật toán, key size/curve/parameter set, key usage, intended cryptoperiod |
-| **Device & boundary** | HSM/partition ID, phiên bản, trạng thái, key generation path, exportability |
-| **Participants** | Operator, custodian, approver, witness; danh tính/điều kiện độc lập |
-| **Physical/logical security** | Phòng, quyền truy cập, remote session, máy quản trị được phép, camera/recording policy |
-| **Randomness** | Nguồn RNG/DRBG của thiết bị, health/entropy evidence phù hợp |
+| **Purpose & scope** | Root CA, KEK, code-signing key, recipient KEM key; environment/tenant/region |
+| **Cryptographic spec** | Algorithm, key size/curve/parameter set, key usage, intended cryptoperiod |
+| **Device & boundary** | HSM/partition ID, version, status, key generation path, exportability |
+| **Participants** | Operator, custodian, approver, witness; identities/independence criteria |
+| **Physical/logical security** | Room, access rights, remote sessions, permitted admin hosts, camera/recording rules |
+| **Randomness** | Device RNG/DRBG source, appropriate health/entropy evidence |
 | **Key attributes** | Purpose, allowed operations, non-exportability, sensitivity, backup/restore policy |
 | **Artifacts** | Key ID, public key, fingerprint/CSR, backup handle, signed audit record |
-| **Start/stop criteria** | Khi nào được bắt đầu; bất thường nào bắt buộc dừng |
-| **Recovery** | Xử lý thất bại, key bị tạo nửa chừng, cleanup, rollback hạn chế |
+| **Start/stop criteria** | When execution may start; which anomalies force an immediate halt |
+| **Recovery** | Failure handling, partial key creation, cleanup, bounded rollback |
 | **Post-ceremony** | Inventory, activation, owner handoff, cryptoperiod, review |
 
-### 7.2. Điều kiện dừng (stop conditions)
+### 7.2. Stop Conditions
 
-Các điều kiện cần cân nhắc:
+Conditions to include:
 
-- Không xác minh được **thiết bị/partition** hoặc trạng thái cấu hình phù hợp.
-- Thiếu người tham gia độc lập theo yêu cầu, người chứng kiến không thể xác nhận bước quan trọng.
-- Sai **algorithm, key size, usage attributes**, exportability hoặc mục đích.
-- Nguồn RNG/DRBG health check báo lỗi hoặc HSM báo **tamper/security alarm**.
-- Có dấu hiệu log/screenshare/clipboard sẽ làm lộ secret hoặc key share.
-- Phê duyệt không còn hiệu lực, plan bị sửa sau khi ký duyệt.
-- KeyGen hoặc backup không thể khẳng định kết quả/idempotency; không rõ đã tạo bao nhiêu key.
-- Xuất hiện lệnh không có trong runbook cần quyền đặc biệt hoặc bỏ qua sự độc lập.
+- Unable to verify the **device/partition** or compliant configuration state.
+- Missing required independent participant, or witness cannot observe critical steps.
+- Mismatched **algorithm, key size, usage attributes**, exportability, or purpose.
+- RNG/DRBG health check fails or HSM reports **tamper/security alarm**.
+- Signs that logs/screenshare/clipboard may expose secrets or key shares.
+- Approval expired or plan was modified after sign-off.
+- KeyGen or backup outcome/idempotency is uncertain; unclear how many keys were created.
+- Unlisted commands appear in execution needing special privileges or bypassing independence.
 
-Khi dừng, không cố “thử thêm vài lệnh” bằng tài khoản admin chung. Phải giữ **bằng chứng hiện trạng**, đánh giá key object nào đã hình thành và xin phê duyệt mới trước khi tiếp tục. Nếu key đã sinh nhưng không được chấp nhận, phải có kế hoạch xử lý **bỏ key, retire hoặc hủy theo chính sách**, không để key orphan active ngoài inventory.
+Upon stopping, do not "try a few more commands" under a shared admin account. Preserve **current-state evidence**, determine which key objects exist, and obtain fresh approval before proceeding. If a key was generated yet rejected, follow a policy plan to **retire, quarantine, or destroy it** rather than leaving active orphan keys outside inventory.
 
-### 7.3. Kiểm tra tính toàn vẹn của plan
+### 7.3. Verifying Plan Integrity
 
-Một approval lý tưởng phải gắn với **canonical plan version/digest**, key purpose, algorithm, environment, HSM boundary và điều kiện expected state. Nếu operator đổi từ `nonExportable=true` sang `false` sau phê duyệt, **approval cũ không còn áp dụng** cho plan mới.
+An approval should bind to the **canonical plan version/digest**, key purpose, algorithm, environment, HSM boundary, and expected state. If an operator flips `nonExportable=true` to `false` after approval, **the old approval no longer covers** the modified plan.
 
-Đừng tin chuỗi `approved=true` từ request do operator tự gửi. Cần có **workflow identity, role kiểm chứng và audit** từ hệ thống được bảo vệ.
+Never trust a raw `approved=true` flag sent by the operator. Rely on **verified workflow identities, role checks, and protected audit logs**.
 
-## 8. Môi trường vật lý, thiết bị và chain of custody
+## 8. Physical Environment, Devices, and Chain of Custody
 
-Một nghi thức có thể thực hiện tại **phòng bảo mật**, trong **HSM cluster** hoặc qua một **remote ceremony** với điều kiện bảo đảm và chứng cứ khác nhau. Bảo vệ vật lý quan trọng khi key shares/token/thiết bị có thể bị lấy hoặc bị ghi lại.
+Ceremonies may occur in a **secure room**, on an **HSM cluster**, or as a **remote ceremony** with differing assurances and evidence. Physical controls matter whenever key shares/tokens/devices can be stolen or recorded.
 
-### 8.1. Trước khi mở phiên
+### 8.1. Before Opening the Session
 
-- Kiểm tra danh tính người tham gia theo danh sách được phê duyệt; ghi **thời gian vào/ra** và vai trò.
-- Kiểm tra HSM serial/asset ID, partition/slot ID, trạng thái tamper, phần mềm quản trị và cấu hình được cho phép.
-- Sử dụng **admin workstation** được quản lý, tài khoản cá nhân hoặc kỹ thuật định danh được, không dùng shared root vô danh.
-- Kiểm tra chính sách **ghi hình, màn hình, điện thoại, thiết bị USB, clipboard, file tạm**; chỉ ghi evidence không bí mật.
-- Bảo đảm audit KMS/HSM và kho evidence **sẵn sàng, bảo vệ khỏi sửa/xóa** theo chính sách.
-- Nếu có key shares/card, xác nhận **mã nhận dạng, niêm phong, người giữ và biên bản giao nhận** mà không hiển thị secret.
+- Verify participant identities against the approved roster; log **entry/exit times** and roles.
+- Verify HSM serial/asset ID, partition/slot ID, tamper state, admin software, and permitted configuration.
+- Use managed **admin workstations** and identifiable personal/service accounts—never anonymous shared root.
+- Enforce policies on **cameras, screens, phones, USB drives, clipboards, temp files**; record only non-secret evidence.
+- Verify KMS/HSM audit sinks and evidence stores are **ready and protected against tampering/deletion** per policy.
+- If shares/cards are involved, verify **identifiers, tamper seals, custodians, and transfer logs** without displaying secrets.
 
-Không nên tự khẳng định mọi buổi ceremony bắt buộc dùng phòng kín không mạng. Một số mô hình cloud HSM hoặc dịch vụ KMS quản lý cần quy trình online dựa trên IAM, attestation/metadata và audits; phải chọn biện pháp bảo đảm phù hợp **threat model và khả năng của nhà cung cấp**.
+Do not insist every ceremony requires an air-gapped vault. Cloud HSMs or managed KMS services often require online ceremonies grounded in IAM, attestation/metadata, and audits; pick assurances fitting your **threat model and provider capabilities**.
 
-### 8.2. Chain of custody
+### 8.2. Chain of Custody
 
-**Chain of custody** là chuỗi bằng chứng cho biết một thiết bị, key share, smartcard, backup token hoặc vật mang khóa được **ai giữ, chuyển cho ai, lúc nào, còn niêm phong hay không**.
+**Chain of custody** is the evidence trail proving who held, transferred, when, and in what seal state a device, key share, smartcard, backup token, or key carrier remained.
 
-Ví dụ cho một recovery token:
+Example for a recovery token:
 
 ```text
 Token ID: recovery-card-04
@@ -309,107 +309,107 @@ Seal/device status: verified
 Evidence reference: ceremony-kg-2026-014/transfer-04
 ```
 
-**Không ghi PIN của smartcard, plaintext key share hoặc token secret** trong biên bản. Mã card/token là metadata, không phải nội dung key.
+**Never record smartcard PINs, plaintext key shares, or token secrets** in custody logs. Card/token IDs are metadata, not key content.
 
-### 8.3. Remote ceremony và cloud KMS
+### 8.3. Remote Ceremonies and Cloud KMS
 
-Nếu key được tạo trong cloud KMS, operator có thể không trực tiếp kiểm soát HSM vật lý. Bằng chứng thay thế có thể gồm:
+When keys are created inside cloud KMS, operators cannot directly inspect physical HSMs. Compensating evidence may include:
 
-- Tài khoản/project, region, key ID và key spec từ API provider.
-- Cloud audit events và tổ chức xác thực actor/phê duyệt.
-- Chính sách key usage, non-exportability theo tính năng được công bố và xác nhận.
-- Loại bảo vệ khóa (provider-managed/service-managed, HSM-backed nếu có).
-- Giới hạn về khả năng kiểm chứng RNG/firmware/physical custody của provider.
+- Account/project, region, key ID, and key spec from provider APIs.
+- Cloud audit events authenticating actors/approvals.
+- Key usage policies and published/verified non-exportability guarantees.
+- Protection tier (provider-managed/service-managed, HSM-backed where applicable).
+- Explicit limits on verifying provider RNG/firmware/physical custody.
 
-**Không ghi trong biên bản rằng mình đã tận mắt chứng kiến entropy generation trong HSM cloud** nếu thực tế chỉ nhìn thấy API response. Chứng cứ phải phân biệt **provider assertion** và điều operator trực tiếp quan sát được.
+**Never state in ceremony minutes that you personally witnessed physical entropy generation inside a cloud HSM** if you only observed an API response. Evidence must distinguish **provider assertions** from direct operator observations.
 
-## 9. HSM preflight: chuẩn bị ranh giới bảo vệ khóa
+## 9. HSM Preflight: Preparing the Key Protection Boundary
 
-**HSM (Hardware Security Module)** hỗ trợ thực hiện các phép toán mật mã và quản lý vật liệu khóa trong ranh giới được thiết kế. Nhưng một HSM có thể có nhiều partition, role, key attributes và khả năng khác nhau.
+An **HSM (Hardware Security Module)** executes cryptographic operations and manages key material inside a designed boundary. Yet a single HSM can hold multiple partitions, roles, key attributes, and capabilities.
 
-### 9.1. Những điều cần xác nhận
+### 9.1. Items to Confirm
 
-1. **Đúng thiết bị/partition:** asset ID, security domain và môi trường tương ứng với plan.
-2. **Trạng thái:** health và tamper indicators không bất thường; firmware/config/patch level phù hợp.
-3. **Nguồn key generation:** thuật toán và CSPRNG/DRBG có trong mô hình triển khai đã phê duyệt.
-4. **Role:** operator/key custodian chỉ có quyền cần thiết; quyền export/backdoor recovery bị giới hạn.
-5. **Key attributes:** `sensitive`, `extractable`, `sign`, `decrypt`, `derive` hoặc tương đương theo API.
-6. **Persistent storage:** khả năng giữ key handle, replica/backup, failure modes và policy deletion.
-7. **Audit:** yêu cầu KeyGen/import/backup/change được ghi lại cùng identity và result.
-8. **Key naming:** tránh collision, gắn key ID/version ổn định, không phụ thuộc timestamp làm ID duy nhất.
+1. **Exact device/partition:** asset ID, security domain, and environment match the plan.
+2. **Health/status:** healthy and tamper-free indicators; compliant firmware/config/patch levels.
+3. **Key generation source:** algorithm and CSPRNG/DRBG match approved deployment model.
+4. **Roles:** operators/custodians hold minimal necessary rights; export/backdoor recovery paths restricted.
+5. **Key attributes:** `sensitive`, `extractable`, `sign`, `decrypt`, `derive`, or API equivalents.
+6. **Persistent storage:** persistence of key handles, replicas/backups, failure modes, and deletion policies.
+7. **Auditing:** KeyGen/import/backup/change events logged with identity and outcome.
+8. **Key naming:** avoid collisions; assign stable key IDs/versions without relying on timestamps as unique IDs.
 
-Tên thuộc tính như `extractable` là **ví dụ theo một số giao diện kiểu PKCS#11**; không áp dụng nguyên văn cho mọi KMS/HSM. Điều cần đạt là **khả năng thực tế được cưỡng chế** sau tạo.
+Attribute names like `extractable` are **illustrative of PKCS#11-style interfaces**, not verbatim across every KMS/HSM. What matters is the **enforced post-creation capability**.
 
-### 9.2. Non-exportable là lựa chọn thiết kế, không phải nhãn trang trí
+### 9.2. Non-Exportable Is a Design Choice, Not a Cosmetic Label
 
-Nếu một key phải non-exportable, thuộc tính phải được áp dụng khi tạo key và kiểm tra bằng interface được hỗ trợ. Không thể lấy một AES key đã sinh trong ứng dụng, ghi nó vào file, sau đó import vào HSM rồi tuyên bố rằng **nó chưa từng rời HSM**.
+If a key must be non-exportable, enforce that attribute at generation time and verify it via supported interfaces. You cannot generate an AES key inside an app, write it to disk, import it into an HSM, and claim **it never left the HSM**.
 
-Non-exportable không đồng nghĩa **non-abusable**: principal được quyền `Sign` hoặc `Decrypt` có thể lạm dụng HSM mà không xuất bytes. Phải thiết kế quyền usage và phê duyệt nội dung riêng.
+Non-exportable does not mean **non-abusable**: a principal holding `Sign` or `Decrypt` can still abuse the HSM without extracting bytes. Design usage permissions and payload approvals separately.
 
-### 9.3. KMS key creation khác HSM ceremony tự quản
+### 9.3. Cloud KMS Key Creation Differs from Self-Managed HSM Ceremonies
 
-Khi dùng KMS cloud:
+In cloud KMS:
 
-- Provider có thể tự sinh material theo key spec và tự quản backup/rotation tùy dịch vụ.
-- API create có thể sinh **key object trước khi material import** đối với mô hình imported key.
-- Rotation tự động dưới một logical key ID có thể thay material mà không đổi object creation timestamp.
-- Không phải provider nào cũng cho xuất key, lấy RNG attestation ở mức chi tiết hoặc truy cập HSM partition.
+- The provider may generate material per key spec and handle backup/rotation depending on the service.
+- Key-creation APIs may allocate a **key object before material import** in external-key models.
+- Automatic rotation under a logical key ID can swap backing material without altering object creation timestamps.
+- Not every provider allows key export, granular RNG attestation, or direct HSM partition access.
 
-Operator nên ghi rõ **mức độ kiểm chứng mà provider cho phép**, không cố mô phỏng nghi thức vật lý trên một API không cung cấp thông tin đó.
+Operators should record **the exact verification depth the provider exposes** rather than simulating physical ceremony steps on an API that lacks those signals.
 
-## 10. Entropy, CSPRNG, DRBG và bằng chứng về randomness
+## 10. Entropy, CSPRNG, DRBG, and Randomness Evidence
 
-Sức mạnh của khóa không chỉ phụ thuộc key size; key phải được **sinh từ nguồn ngẫu nhiên mật mã thích hợp**.
+Key strength depends not just on key size; keys must be **generated from an appropriate cryptographic random source**.
 
-### 10.1. Vì sao không dùng thời gian, PID hoặc `Random`?
+### 10.1. Why Never Use Time, PID, or `Random`?
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ```java
-// KHÔNG DÙNG ĐỂ SINH KHÓA MẬT MÃ!
+// NEVER USE TO GENERATE CRYPTOGRAPHIC KEYS!
 long predictable = System.currentTimeMillis();
 java.util.Random weak = new java.util.Random(predictable);
 byte[] fakeKey = new byte[32];
 weak.nextBytes(fakeKey);
 ```
 
-Giá trị seed dự đoán được làm giảm không gian tìm kiếm của attacker; độ dài 32 byte của mảng **không tạo ra 256 bit entropy**. Khóa AES-256 chỉ có mức chống đoán tương ứng khi key material thực sự được sinh đúng cách.
+A predictable seed shrinks the attacker's search space; a 32-byte array length **does not create 256 bits of entropy**. An AES-256 key only resists guessing when its key material was properly generated.
 
-### 10.2. Nguồn sinh phù hợp
+### 10.2. Suitable Generation Sources
 
-- **HSM KeyGen:** để thiết bị sinh vật liệu bằng RNG/DRBG theo khả năng/đánh giá được phê duyệt; thường là lựa chọn hợp lý cho root/master key non-exportable.
-- **KMS managed key generation:** dùng API tạo key/data key của provider, hiểu rõ key origin, exportability và semantics.
-- **Java SecureRandom/CSPRNG:** phù hợp cho một số secret ứng dụng khi kiến trúc cho phép raw key tồn tại trong memory; **không thay HSM ceremony** cho key bắt buộc non-exportable.
-- **External/imported entropy:** chỉ khi kế hoạch và HSM/API hỗ trợ; cần kiểm soát provenance, tính toàn vẹn và custody của vật liệu.
+- **HSM KeyGen:** device generates material via approved/evaluated RNG/DRBG; usually the right choice for non-exportable root/master keys.
+- **KMS-managed key generation:** use provider key/data-key APIs while understanding key origin, exportability, and semantics.
+- **Java SecureRandom/CSPRNG:** suitable for certain application secrets when architecture permits raw keys in memory; **never substitutes for an HSM ceremony** for keys required to be non-exportable.
+- **External/imported entropy:** only when planned and supported by the HSM/API; control provenance, integrity, and custody.
 
-**CSPRNG** là cryptographically secure pseudorandom number generator; **DRBG** là deterministic random bit generator. Cả hai phụ thuộc entropy/seed ban đầu và cơ chế reseed/health theo thiết kế. Một DRBG có thể sinh lượng lớn output an toàn dưới giả định nhưng không tự tạo entropy mới ở mỗi byte.
+**CSPRNG** stands for cryptographically secure pseudorandom number generator; **DRBG** stands for deterministic random bit generator. Both depend on initial entropy/seeding and reseed/health mechanisms by design. A DRBG can safely produce large outputs under its assumptions, yet does not generate fresh physical entropy per byte.
 
-### 10.3. Ceremony cần chứng minh gì về RNG?
+### 10.3. What Should a Ceremony Prove About RNG?
 
-Không cần và không nên ghi **seed hoặc random internal state** để “chứng minh random”.
+Never record **seeds or internal random state** to "prove randomness."
 
-Bằng chứng phù hợp có thể gồm:
+Appropriate evidence includes:
 
-- Thông tin thiết bị/provider được chọn, key generation mode và cryptographic module status.
-- Tình trạng **self-test/RNG health** do thiết bị cung cấp.
-- Các chứng nhận/đánh giá liên quan của model/firmware khi policy yêu cầu.
-- KeyGen event ID, key spec/algorithm và kết quả đã được xác minh.
-- Quy trình xử lý khi RNG lỗi, thiết bị tamper hoặc nguồn entropy unavailable.
+- Selected device/provider details, key-generation mode, and cryptographic module status.
+- Device-reported **self-test/RNG health** status.
+- Relevant module/firmware certifications/evaluations where required by policy.
+- KeyGen event ID, verified key spec/algorithm, and outcome.
+- Escalation procedures for RNG faults, device tamper, or unavailable entropy.
 
-Một “test randomness” tự viết chạy trên 100 byte đầu ra **không chứng minh một HSM RNG an toàn**. Cần đánh giá kiến trúc nguồn entropy/DRBG và tài liệu đáng tin của vendor/chuyên gia; không thay kiểm chứng bằng một histogram đẹp.
+A homemade "randomness test" over 100 output bytes **does not prove an HSM RNG is secure**. Rely on evaluated entropy/DRBG architectures and credible vendor/expert evidence—never swap verification for a pretty histogram.
 
-### 10.4. Phân biệt seed và key material
+### 10.4. Distinguish Seeds from Key Material
 
-**Seed** có thể là đầu vào bí mật để một DRBG/KDF sinh key material. Nếu seed bị lộ, các key được sinh hoặc dẫn xuất từ đó có thể có nguy cơ tùy thiết kế. Vì vậy:
+A **seed** can be a secret input to a DRBG/KDF producing key material. If the seed leaks, keys generated or derived from it may be at risk depending on design. Therefore:
 
-- Không export/log seed để tăng auditability.
-- Không tái sử dụng seed tùy tiện giữa môi trường hoặc nghi thức.
-- Không coi tăng key size lên 256 bit sẽ bù được seed có entropy thấp.
-- Nếu có nhiều bên đóng góp entropy, phải dùng **combiner/construction đã được đánh giá**; không tự “trộn” bằng nối chuỗi và băm rồi khẳng định chống insider.
+- Never export/log seeds for "auditability."
+- Never arbitrarily reuse seeds across environments or ceremonies.
+- Never assume bumping key size to 256 bits compensates for a low-entropy seed.
+- When multiple parties contribute entropy, use an **evaluated combiner/construction**; never "mix" by concatenating and hashing and claim insider resistance.
 
-## 11. Thực thi KeyGen: trình tự chung
+## 11. Executing KeyGen: General Sequence
 
-Trong ceremony thực sự, lệnh KeyGen thường chỉ được chạy **sau khi các điều kiện đã được ghi nhận đạt**.
+In a real ceremony, KeyGen normally runs **only after prerequisites are recorded as met**.
 
 ```mermaid
 sequenceDiagram
@@ -419,140 +419,140 @@ sequenceDiagram
     participant H as HSM/KMS
     participant I as Inventory / audit
     O->>C: Approved canonical plan + scope
-    W->>C: Xác nhận danh tính, thiết bị và preflight
-    C->>H: Kiểm tra HSM state, algorithm, key attributes
-    H-->>C: Metadata/self-test trạng thái
-    W->>C: Ghi nhận preflight PASS
-    C->>H: KeyGen với đúng purpose, algorithm, attributes
-    H-->>C: Key ID + public key nếu bất đối xứng + event ID
+    W->>C: Confirm identities, device, and preflight
+    C->>H: Check HSM state, algorithm, key attributes
+    H-->>C: Metadata/self-test status
+    W->>C: Record preflight PASS
+    C->>H: KeyGen with exact purpose, algorithm, attributes
+    H-->>C: Key ID + public key if asymmetric + event ID
     C->>H: Readback key attributes/handle
-    H-->>C: Confirm metadata, key material không xuất
-    C->>I: Lưu key registry PRE_ACTIVE + provenance
-    W->>I: Ký/xác nhận evidence theo quy trình
-    I-->>O: Kết quả và danh sách bước hậu ceremony
+    H-->>C: Confirm metadata, key material not exported
+    C->>I: Store key registry PRE_ACTIVE + provenance
+    W->>I: Sign/confirm evidence per workflow
+    I-->>O: Results and post-ceremony checklist
 ```
 
-### 11.1. Từng bước cần làm rõ
+### 11.1. Clarifying Each Step
 
-**Bước 1 — Confirm scope.** Operator đọc lại key type, thuật toán, purpose, environment và state dự kiến. Nếu một người đề nghị tạo RSA signing key nhưng plan đã duyệt là AES KEK thì **dừng**, không tự đổi.
+**Step 1 — Confirm scope.** Operator reads aloud key type, algorithm, purpose, environment, and expected state. If someone proposes an RSA signing key when the approved plan specifies an AES KEK, **stop**—never improvise changes.
 
-**Bước 2 — Verify boundary.** Đúng HSM/partition/tenant; trạng thái và role đạt yêu cầu. Kiểm tra policy non-exportable hoặc backup/restore profile theo thiết kế.
+**Step 2 — Verify boundary.** Right HSM/partition/tenant; state and roles satisfy policy. Verify non-exportable or backup/restore profiles per design.
 
-**Bước 3 — Generate.** Gọi phép KeyGen phù hợp. Không in raw private/symmetric key bytes. Nếu API sinh key material bên ngoài HSM, phải ghi nhận **thay đổi mức bảo đảm** và xin phê duyệt tương ứng.
+**Step 3 — Generate.** Invoke the proper KeyGen operation. Never print raw private/symmetric key bytes. If an API generates key material outside the HSM, log the **assurance change** and obtain corresponding approval.
 
-**Bước 4 — Readback.** Đọc **key handle, algorithm, key usage attributes, exportability, created/generated timestamp và event ID** theo khả năng provider. Với key pair, có thể lấy **public key** và fingerprint để liên kết chứng thư/CSR.
+**Step 4 — Readback.** Read **key handle, algorithm, key usage attributes, exportability, created/generated timestamp, and event ID** as supported by the provider. For key pairs, retrieve **public key** and fingerprint to link certs/CSRs.
 
-**Bước 5 — Register.** Ghi key ID/version và provenance vào inventory; đánh dấu trạng thái sử dụng **PRE_ACTIVE** trừ khi đã có plan kích hoạt được phê duyệt riêng.
+**Step 5 — Register.** Record key ID/version and provenance in inventory; mark state **PRE_ACTIVE** unless a separate pre-approved activation plan exists.
 
-**Bước 6 — Protect/backup.** Nếu policy yêu cầu key backup/escrow, dùng cơ chế bảo vệ key của HSM/provider. Không copy secret sang môi trường ngoài ranh giới chỉ vì “cần backup”.
+**Step 6 — Protect/backup.** If policy demands key backup/escrow, use the HSM/provider's protected mechanism. Never copy secrets outside the boundary just because "we need a backup."
 
-**Bước 7 — Sign off.** Operator và witness xác nhận những gì họ thực sự quan sát được, ghi exception nếu có. Bàn giao owner và activation controller để triển khai ở bước khác.
+**Step 7 — Sign off.** Operator and witness attest strictly to what they actually observed, noting any deviations. Hand off to owner and activation controller for separate rollout.
 
-### 11.2. Nếu KeyGen trả timeout thì làm gì?
+### 11.2. What If KeyGen Returns a Timeout?
 
-**Không tự gọi lại ngay nhiều lần với cùng định danh** trước khi xác định thao tác đầu đã tạo key hay chưa. Có thể KeyGen đã thành công trong HSM nhưng client mất phản hồi; retry không idempotent có thể sinh thêm key mồ côi.
+**Never blindly retry immediately with the same identifier** before determining whether the first call already created a key. KeyGen may have succeeded inside the HSM while the response dropped; non-idempotent retries spawn orphan keys.
 
-Cần:
+Required actions:
 
-1. Truy vấn key registry/HSM audit bằng **operation ID, key label, request ID** nếu khả năng thiết bị hỗ trợ.
-2. Xác định đã có object nào được sinh; không tạo collision/hợp thức hóa vật liệu chưa kiểm chứng.
-3. Nếu không thể kết luận, ghi **INDETERMINATE** và tạm dừng để đối soát.
-4. Khi thực sự cần thử lại, dùng plan/correlation mới hoặc quy tắc idempotency được thiết kế; audit đầy đủ.
+1. Query key registry/HSM audits using **operation ID, key label, or request ID** if device supports it.
+2. Determine whether an object was created; avoid collisions or legitimizing unverified material.
+3. If inconclusive, mark **INDETERMINATE** and pause for reconciliation.
+4. When retry is truly needed, use a new plan/correlation ID or designed idempotency rules, fully audited.
 
-### 11.3. Không sử dụng key khi còn PRE_ACTIVE
+### 11.3. Never Use a Key While Still PRE_ACTIVE
 
-KeyGen hoàn tất **không đồng nghĩa** mọi workload được phép bắt đầu `Encrypt` hoặc `Sign`. Key usage phải chờ kiểm tra IAM, purpose, trusted public-key distribution và activation.
+Completing KeyGen **does not mean** workloads may start calling `Encrypt` or `Sign`. Key usage must wait for IAM, purpose, trusted public-key distribution, and activation checks.
 
-Nếu provider key đã Enabled nhưng registry đang PRE_ACTIVE, một workload có grant trực tiếp **có thể vẫn gọi KMS thành công**. Cần bảo đảm trạng thái ứng dụng và **effective IAM/HSM permissions** không tạo lối vòng.
+If a provider key is created Enabled while the registry says PRE_ACTIVE, a workload holding a direct grant **could still call KMS successfully**. Ensure application state and **effective IAM/HSM permissions** leave no bypass.
 
-## 12. Public key, fingerprint và certificate sau KeyGen
+## 12. Public Keys, Fingerprints, and Certificates After KeyGen
 
-Với cặp khóa bất đối xứng, private key phải nằm trong ranh giới bảo vệ theo plan, còn public key có thể được công bố. Nhưng **public key không tự mang danh tính**.
+For asymmetric pairs, the private key stays inside the planned protection boundary while the public key can be published. Yet **a public key does not carry identity on its own**.
 
-### 12.1. Những điều cần xác minh
+### 12.1. Items to Verify
 
-- Public key được lấy trực tiếp từ key object vừa tạo hoặc nguồn provider có bảo đảm phù hợp.
-- **Fingerprint** được tính trên encoding được định nghĩa rõ (ví dụ DER SubjectPublicKeyInfo theo giao thức) và gắn với đúng key ID/version.
-- Algorithm/curve/key length/parameter set khớp plan.
-- Nếu tạo **CSR**, xác minh CSR dùng đúng public key và chữ ký/proof-of-possession phù hợp với quy trình.
-- Certificate issuance/trust publication/activation là **các bước riêng** có thẩm quyền khác nhau.
-- Những verifier/recipient cần sử dụng key phải nhận public key qua **nguồn xác thực** (PKI, key registry, trust store, pinning…).
+- Public key came directly from the newly created key object or an appropriately assured provider source.
+- **Fingerprint** is computed over a clearly defined encoding (e.g., DER SubjectPublicKeyInfo per protocol) and bound to the right key ID/version.
+- Algorithm/curve/key length/parameter set matches the plan.
+- If generating a **CSR**, verify the CSR uses the exact public key and valid proof-of-possession signature per workflow.
+- Certificate issuance / trust publication / activation are **separate steps** with distinct authorities.
+- Verifiers/recipients obtain public keys via **authenticated sources** (PKI, key registry, trust store, pinning...).
 
-**Không lấy fingerprint của một public key từ email rồi mặc nhiên gắn với private key trong HSM** nếu không có bằng chứng đúng mapping.
+**Never grab a public key fingerprint from an unauthenticated email and assume it pairs with a private key in your HSM** without verifiable mapping evidence.
 
-### 12.2. Root CA và signing key khác KEM key
+### 12.2. Root CA and Signing Keys Differ from KEM Keys
 
-| Khóa | Phép toán mục tiêu | Điều cần kiểm tra sau KeyGen |
+| Key | Target Operation | Post-KeyGen Verification |
 |---|---|---|
-| **Root CA signing key** | Ký chứng thư CA theo policy | Key type/signing scheme, CA controls, CSR/certificate/trust-anchor plan |
-| **Code signing key** | Ký artifact/release theo approval | Purpose, release provenance, verifier trust và signing endpoint |
-| **KEM recipient key** | Recipient Decaps; sender Encaps bằng public key | KEM parameter set, public key authenticity, private key access, long-term exposure |
-| **ECDH/X25519 key** | Key agreement theo giao thức | Curve/key usage, ephemeral/static lifecycle và protocol authentication |
+| **Root CA signing key** | Sign CA certificates per policy | Key type/signing scheme, CA controls, CSR/certificate/trust-anchor plan |
+| **Code signing key** | Sign artifacts/releases per approval | Purpose, release provenance, verifier trust, and signing endpoint |
+| **KEM recipient key** | Recipient Decaps; sender Encaps with public key | KEM parameter set, public key authenticity, private key access, long-term exposure |
+| **ECDH/X25519 key** | Key agreement per protocol | Curve/key usage, ephemeral/static lifecycle, and protocol authentication |
 
-**ML-KEM** là cơ chế đóng gói khóa hậu lượng tử, không phải chữ ký số **ML-DSA**. Một ceremony cho ML-KEM recipient private key cần định nghĩa đúng **FIPS 203 parameter set, thuật toán/encoding và thư viện/HSM hỗ trợ**; không đổi tên X25519 key thành ML-KEM.
+**ML-KEM** is a post-quantum key-encapsulation mechanism, not **ML-DSA** digital signatures. A ceremony for an ML-KEM recipient private key must specify the exact **FIPS 203 parameter set, algorithm/encoding, and supporting library/HSM**; never relabel an X25519 key as ML-KEM.
 
-## 13. Mẫu ceremony A: sinh offline root CA signing key
+## 13. Ceremony Pattern A: Generating an Offline Root CA Signing Key
 
-**Root CA private key** có thể là gốc tin cậy của một hệ thống PKI. Rủi ro lớn là một chữ ký do private key bị lộ có thể khiến kẻ tấn công phát hành chứng thư được hệ sinh thái tin, tùy trust store/chính sách. Vì vậy root CA thường được xem xét sử dụng **offline HSM, tách nhiệm vụ, chứng kiến, bảo vệ vật lý và quyền ký hạn chế**.
+A **Root CA private key** can serve as the trust anchor of a PKI. High risk: a single signature from a leaked private key allows issuing trusted ecosystem certificates depending on trust stores/policies. Thus root CAs often consider **offline HSMs, separation of duties, witnesses, physical protections, and tightly gated signing**.
 
-Đây là **kịch bản minh họa**, không phải profile bắt buộc cho mọi CA hoặc chỉ dẫn vận hành một HSM cụ thể.
+This is an **illustrative scenario**, not a mandatory profile for every CA or vendor-specific HSM manual.
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
-1. **CA owner** xác định policy phát hành, cryptoperiod, thuật toán ký được duyệt, cơ chế chứng thư gốc và yêu cầu audit.
-2. **Security authority** duyệt HSM boundary, custodian/quorum, thời hạn, môi trường offline hoặc mức cách ly tương đương.
-3. **Operator** kiểm tra thiết bị, role, firmware/config, audit và phương thức giữ key handle.
-4. **Witness** xác minh danh sách participant và điểm dừng trước KeyGen.
-5. Nhóm có trách nhiệm xác nhận quy trình **backup/restore** và kế hoạch xử lý nếu root key bị compromise.
+1. **CA owner** defines issuance policy, cryptoperiod, approved signing algorithm, root certificate profile, and audit requirements.
+2. **Security authority** approves HSM boundary, custodians/quorum, lifetimes, and offline or equivalent isolation environment.
+3. **Operator** checks device, roles, firmware/config, auditing, and key-handle persistence.
+4. **Witness** verifies participant roster and stop conditions before KeyGen.
+5. Responsible teams confirm **backup/restore** procedures and root-key compromise response plans.
 
-### 13.2. Thực thi
+### 13.2. Execution
 
 ```text
 Ceremony plan ID: root-ca-gen-2026-01
 Expected key purpose: CA_CERTIFICATE_SIGNING
 Expected key boundary: offline CA HSM partition
-Export policy: non-exportable (nếu HSM/cơ chế recovery hỗ trợ)
+Export policy: non-exportable (if HSM/recovery mechanism supports)
 
-1) Xác thực HSM/partition và trạng thái thiết bị.
-2) Kiểm tra role và quorum theo plan.
-3) Gọi HSM KeyPairGenerate với algorithm được phê duyệt.
-4) Lưu key handle/key ID, kiểm tra key usage attributes.
-5) Trích xuất public key được phép và fingerprint.
-6) Tạo CSR/chứng thư theo quy trình CA riêng biệt.
-7) Ghi audit, key inventory và biên bản ký xác nhận.
-8) Trả HSM offline hoặc chế độ vận hành đã định.
+1) Authenticate HSM/partition and device status.
+2) Verify roles and quorum per plan.
+3) Invoke HSM KeyPairGenerate with approved algorithm.
+4) Save key handle/key ID; verify key usage attributes.
+5) Extract permitted public key and fingerprint.
+6) Generate CSR/certificate under separate CA workflow.
+7) Record audit, key inventory, and signed minutes.
+8) Return HSM to offline or defined operational state.
 ```
 
-**Không xuất private key để đối chiếu fingerprint.** Public key có thể được đọc; chứng cứ liên kết private key với public key thường đến từ HSM KeyGen event/handle, test signature hoặc proof-of-possession theo quy trình.
+**Never export the private key to compare fingerprints.** The public key can be read; evidence linking private key to public key comes from HSM KeyGen events/handles, test signatures, or proof-of-possession per workflow.
 
-### 13.3. Lưu ý về root certificate và key lifetime
+### 13.3. Notes on Root Certificates and Key Lifetime
 
-- **Key generation time**, **certificate issuance time**, **certificate notBefore/notAfter** và **activation time** không đồng nghĩa.
-- Root certificate có thể được tự ký theo chính sách PKI, nhưng hành động tạo certificate không chứng minh vật liệu khóa vừa sinh.
-- Public root certificate cần được đưa vào trust store đúng kênh, đúng policy; không tự tin chứng thư chỉ vì nó tự ký hợp lệ.
-- Việc chứng thư hết hạn hoặc bị thay thế không tự yêu cầu **hủy ngay private key** khi còn trách nhiệm legacy signature verification, rollback hoặc phục hồi theo chính sách. Tuy nhiên giữ private key quá lâu cũng mở rộng blast radius; phải có quyết định retention.
-- Nếu root key bị compromise, không chỉ rotate key object: cần **PKI incident response**, đánh giá chain, certificate đã phát hành, trust anchors và cách thông báo/revocation.
+- **Key generation time**, **certificate issuance time**, **certificate notBefore/notAfter**, and **activation time** are not identical.
+- A root certificate may be self-signed per PKI policy, yet certificate creation does not prove when the key material was generated.
+- Public root certificates must enter trust stores via proper channels and policies; never trust a cert solely because its self-signature verifies.
+- Certificate expiration or replacement does not automatically require **immediately destroying the private key** if legacy signature verification, rollback, or policy recovery needs remain. Conversely, holding private keys indefinitely widens blast radius; make an explicit retention decision.
+- On root key compromise, do not merely rotate the key object: execute **PKI incident response**, evaluating chains, issued certificates, trust anchors, and notifications/revocation.
 
-### 13.4. Kế hoạch audit cho offline key
+### 13.4. Audit Plan for Offline Keys
 
-Một offline root key có ít key usage events nhưng **mỗi lần sử dụng đều có tác động cao**. Có thể cần ceremony riêng cho những lần ký subordinate CA/CRL theo policy. Nhật ký phải ghi **operation ID, approval, identity, target certificate profile và fingerprint/digest không bí mật**, không in private key hoặc passphrase.
+An offline root key sees rare use, yet **every use carries high impact**. Subordinate CA/CRL signings may require dedicated ceremonies per policy. Logs must capture **operation ID, approvals, identities, target certificate profile, and non-secret fingerprints/digests**, never private keys or passphrases.
 
-## 14. Mẫu ceremony B: sinh KEK/master wrapping key
+## 14. Ceremony Pattern B: Generating a KEK / Master Wrapping Key
 
-**KEK (key-encryption key)** dùng để bảo vệ DEK. Một KEK root có thể bảo vệ nhiều nhánh key hierarchy; mất khả năng sử dụng nó có thể khiến dữ liệu lưu trữ không thể giải mã, còn lộ key/quyền Unwrap có thể ảnh hưởng diện rộng.
+A **KEK (key-encryption key)** protects DEKs. A root KEK can guard entire branches of a key hierarchy; losing it can render stored data unrecoverable, while leaking the key or Unwrap permissions causes wide exposure.
 
-### 14.1. Phạm vi bảo vệ
+### 14.1. Protection Scope
 
-Một thiết kế **envelope encryption** điển hình:
+A typical **envelope encryption** design:
 
 ```mermaid
 flowchart TD
-    CER["Ceremony: KeyGen KEK-v1 trong HSM/KMS"] --> KEK["KEK-v1: key ID/handle bảo vệ"]
-    APP["Ứng dụng đã được cấp quyền"] --> DEK["DEK mới từ CSPRNG/KMS"]
-    DATA["Plaintext được phép"] --> ENC["AES-GCM Encrypt"]
+    CER["Ceremony: KeyGen KEK-v1 inside HSM/KMS"] --> KEK["KEK-v1: protected key ID/handle"]
+    APP["Authorized application"] --> DEK["Fresh DEK from CSPRNG/KMS"]
+    DATA["Permitted plaintext"] --> ENC["AES-GCM Encrypt"]
     DEK --> ENC
-    N["Nonce không lặp dưới mỗi DEK"] --> ENC
-    KEK --> WRAP["Wrap DEK dưới KEK-v1"]
+    N["Non-repeating nonce per DEK"] --> ENC
+    KEK --> WRAP["Wrap DEK under KEK-v1"]
     DEK --> WRAP
     WRAP --> WRAPPED["Wrapped DEK + KEK key ID"]
     ENC --> CT["Data ciphertext + tag + nonce + AAD"]
@@ -560,227 +560,227 @@ flowchart TD
     WRAPPED --> REC
 ```
 
-Ceremony có thể tạo **KEK cấp cao** dưới quyền custodian. DEK per-object sinh tự động theo chính sách; không cần triệu tập bốn người mỗi khi mã hóa một object.
+A ceremony may create **top-level KEKs** under custodian control. Per-object DEKs generate automatically per policy; you do not convene four people every time an object is encrypted.
 
-### 14.2. Điều kiện KeyGen KEK
+### 14.2. KEK KeyGen Requirements
 
-- Key spec đối xứng/wrapping và **key usage attributes** đúng scheme/provider.
-- KEK **non-exportable** hoặc chỉ được backup/wrap qua cơ chế được phê duyệt.
-- Bản key ID/handle được đăng ký trong inventory, có owner, cryptoperiod và policy.
-- Workload **Wrap** và workload **Unwrap** được giới hạn quyền riêng khi thiết kế cho phép.
-- Mô hình retention quy định dữ liệu cũ cần KEK nào để **unwrap DEK lịch sử**.
-- Có kế hoạch **migrate/rewrap**, backup và restore để không tạo điểm mất dữ liệu vĩnh viễn.
+- Symmetric/wrapping key spec and **key usage attributes** match scheme/provider.
+- KEK is **non-exportable** or backed up/wrapped strictly via approved mechanisms.
+- Key ID/handle registered in inventory with owner, cryptoperiod, and policy.
+- **Wrap** workloads and **Unwrap** workloads hold separate permissions where design permits.
+- Retention model tracks which KEK each historical dataset needs to **unwrap legacy DEKs**.
+- **Migration/rewrap**, backup, and restore plans exist to prevent permanent data loss.
 
-### 14.3. Tại sao backup và khả năng khôi phục quan trọng?
+### 14.3. Why Backup and Recoverability Matter
 
-Giả sử KEK-v1 trong HSM bị hủy, nhưng 100 triệu encrypted records còn `wrappedDekKeyId=KEK-v1`. Nếu không còn vật liệu KEK hoặc đường khôi phục được phép, có thể không mở được DEK để giải mã dữ liệu.
+Suppose KEK-v1 inside the HSM is destroyed while 100 million encrypted records still reference `wrappedDekKeyId=KEK-v1`. Without remaining KEK material or an authorized recovery path, DEKs cannot be opened to decrypt data.
 
-Ngược lại, tạo nhiều plaintext backup KEK cũng nguy hiểm. Ceremony cần giải quyết **tính sẵn sàng và tính bí mật đồng thời**, chẳng hạn bằng backup/wrapping/recovery domain HSM được đánh giá, IAM/quorum và restore drill.
+Conversely, scattering plaintext KEK backups creates severe leakage risks. Ceremonies must resolve **availability and confidentiality simultaneously**, such as through evaluated HSM backup/wrapping/recovery domains, IAM/quorums, and restore drills.
 
-### 14.4. Key version sau rotation
+### 14.4. Key Versioning After Rotation
 
-Khi KEK-v2 được tạo sau này:
+When KEK-v2 is created later:
 
 ```text
 KEK-v1:
   generatedAt: t1
-  new-wrap use: RETIRED sau cutover
-  legacy-unwrap: còn cần cho wrapped DEK chưa migrate
+  new-wrap use: RETIRED after cutover
+  legacy-unwrap: still needed for unmigrated wrapped DEKs
 
 KEK-v2:
   generatedAt: t2
-  new-wrap use: ACTIVE sau approval
+  new-wrap use: ACTIVE after approval
 
-Rewrap DEK từ v1 sang v2:
-  thay wrapped DEK, KEK metadata;
-  không tự thay plaintext DEK hoặc ciphertext dữ liệu.
+Rewrap DEK from v1 to v2:
+  updates wrapped DEK and KEK metadata;
+  does not alter plaintext DEK or data ciphertext.
 ```
 
-**Không đặt creation time của KEK-v2 là creation time mới của DEK-v1**. Ceremony KeyGen và migration là hai sự kiện khác nhau.
+**Never overwrite DEK-v1's creation timestamp with KEK-v2's creation time.** KeyGen ceremonies and migrations are distinct events.
 
-## 15. Mẫu ceremony C: key ký phát hành phần mềm hoặc chứng từ
+## 15. Ceremony Pattern C: Software Release or Document Signing Keys
 
-Một code-signing key có thể cho phép phát hành artifact được hệ thống phân phối tin cậy; một invoice-signing key có thể tạo chữ ký hợp lệ trên chứng từ.
+A code-signing key authorizes publishing artifacts trusted by distribution pipelines; an invoice-signing key produces binding document signatures.
 
-### 15.1. Khác biệt so với root CA và KEK
+### 15.1. Differences from Root CA and KEK
 
-| Thuộc tính | Key ký số | KEK |
+| Property | Digital Signing Key | KEK |
 |---|---|---|
-| Material | Private/public key pair | Thường là symmetric key |
-| Phép toán chính | `Sign`, bên khác `Verify` | `Wrap/Unwrap` hoặc tương đương |
-| Rủi ro lạm dụng | Tạo chữ ký giả cho nội dung không được phê duyệt | Mở DEK và gián tiếp đọc dữ liệu |
-| Bằng chứng liên kết | Public key fingerprint, trust/CA/JWKS, proof-of-possession | Key ID, wrapped-key scheme, dependency inventory |
-| Sau rotation | Verifier vẫn có thể cần public key cũ | Dữ liệu cũ vẫn có thể cần KEK cũ để Unwrap |
+| Material | Private/public key pair | Usually symmetric key |
+| Primary operation | `Sign`; verifiers run `Verify` | `Wrap/Unwrap` or equivalent |
+| Misuse risk | Forging valid signatures for unapproved content | Opening DEKs and indirectly reading data |
+| Binding evidence | Public key fingerprint, trust/CA/JWKS, proof-of-possession | Key ID, wrapped-key scheme, dependency inventory |
+| Post-rotation | Verifiers may still need old public keys | Legacy data may still need old KEKs to Unwrap |
 
-### 15.2. Trước khi bàn giao key ký cho signer
+### 15.2. Before Handing Over a Signing Key to a Signer
 
-Ceremony tạo private key trong HSM không đủ để bảo đảm signer an toàn:
+Generating the private key in an HSM alone does not secure the signer:
 
-- Hệ thống phát hành phải chỉ ký **artifact, release manifest hoặc invoice canonicalized bytes** đã được phê duyệt.
-- Approval phải ràng buộc **digest và danh tính artifact**; không cho caller gửi digest tùy ý rồi yêu cầu Sign.
-- Public key/certificate được công bố đến verifier qua **nguồn tin cậy**.
-- Key ID, algorithm và certificate KU/EKU phù hợp mục đích.
-- Signer IAM chỉ có `Sign` trên key cần thiết, không có `Export/Destroy`.
-- Audit ghi requester, digest tham chiếu khi phù hợp, approval, key ID và result; không log private key.
+- Release systems must sign only approved **artifacts, release manifests, or canonicalized invoice bytes**.
+- Approvals must bind **exact digests and artifact identities**; never let callers submit arbitrary digests for blind signing.
+- Public keys/certificates reach verifiers via a **trusted source**.
+- Key ID, algorithm, and certificate KU/EKU match purpose.
+- Signer IAM grants only `Sign` on required keys, never `Export/Destroy`.
+- Audits record requester, digest reference where appropriate, approval, key ID, and result; never log private keys.
 
-Một HSM key **non-exportable** vẫn có thể bị lạm dụng như **signing oracle** nếu signing endpoint bị chiếm quyền. Đây là rủi ro sau ceremony, cần key usage policy tiếp tục cưỡng chế.
+A **non-exportable** HSM key can still be abused as a **signing oracle** if the signing endpoint is compromised. That is a post-ceremony risk requiring continuous key-usage policy enforcement.
 
-### 15.3. Không dùng chung một private key cho nhiều trust domain
+### 15.3. Never Share One Private Key Across Multiple Trust Domains
 
-Tách **code signing**, **JWT signing**, **invoice signing**, **CA signing** theo purpose. Một key có thể hỗ trợ thuật toán ký ở cấp primitive nhưng chưa được phép dùng cho mọi nghiệp vụ. Tái sử dụng làm tăng hậu quả khi key bị compromise và làm khó rotation/trust management.
+Separate **code signing**, **JWT signing**, **invoice signing**, and **CA signing** by purpose. A key supporting a signing algorithm at the primitive level is not automatically permitted across every business function. Reuse widens compromise impact and complicates rotation/trust management.
 
-## 16. Backup, recovery key shares và restore drill
+## 16. Backups, Recovery Key Shares, and Restore Drills
 
-Trong ceremony có thể cần **chuẩn bị khả năng khôi phục**; nhưng cần hiểu chính xác vật liệu được backup là gì:
+Ceremonies often establish **recovery readiness**; understand precisely what material is backed up:
 
-- Key object metadata và policy/config.
-- Key material ở dạng **wrapped/backup blob** được HSM/KMS hỗ trợ.
-- Các phần key-recovery theo scheme M-of-N có kiểm soát.
-- Public key/certificate/CSR và key inventory, không phải secret.
-- Những wrapped DEK và bản mã dữ liệu phụ thuộc key.
+- Key object metadata and policies/configs.
+- Key material as an HSM/KMS-supported **wrapped/backup blob**.
+- Controlled M-of-N key-recovery shares.
+- Public keys/certificates/CSRs and key inventory (non-secret).
+- Dependent wrapped DEKs and data ciphertexts.
 
-### 16.1. Backup thành công chưa chắc restore thành công
+### 16.1. Backup Success Does Not Guarantee Restore Success
 
-Một file backup có tồn tại không chứng minh có thể giải mã lại dữ liệu. Nghi thức cần quy định **restore drill** vào môi trường thử được bảo vệ:
+A backup file existing on disk does not prove data can be decrypted. Ceremonies should mandate a **restore drill** in a protected test environment:
 
-1. Xác minh backup provenance và chính sách cho phép restore.
-2. Khôi phục đúng material hoặc key handle/mapping tùy provider/HSM.
-3. Kiểm tra key algorithm, attributes và khả năng sử dụng đúng scope.
-4. Thử unwrap một **DEK kiểm thử** và giải mã **ciphertext kiểm thử** với nonce/AAD/tag đã lưu.
-5. Kiểm tra private signing key có thể tạo chữ ký test rồi Verify bằng public key tương ứng, nếu phù hợp.
-6. Xác minh quyền không được phép vẫn bị từ chối.
-7. Thu hồi quyền tạm thời, xóa dữ liệu thử theo chính sách và ghi evidence.
+1. Verify backup provenance and restore authorization policy.
+2. Restore exact material or key handle/mapping per provider/HSM.
+3. Verify key algorithm, attributes, and scope usability.
+4. Test unwrapping a **test DEK** and decrypting a **test ciphertext** with stored nonce/AAD/tag.
+5. Verify private signing keys can sign a test payload and Verify under the matching public key, if applicable.
+6. Confirm unauthorized principals remain denied.
+7. Revoke temporary privileges, purge test data per policy, and record evidence.
 
-Không thực hiện restore test bằng **plaintext production không có authorization**. Việc import secret sang một HSM khác cũng có thể thay đổi security boundary; phải được phê duyệt.
+Never run restore drills against **unauthorized production plaintext**. Importing secrets into a different HSM may also alter the security boundary and requires explicit approval.
 
-### 16.2. M-of-N và tính độc lập thực tế
+### 16.2. M-of-N and Real Independence
 
-Người giữ key shares có thể dùng **smartcard/tokens và PIN riêng**, kho lưu trữ vật lý cách biệt hoặc cơ chế tương đương tùy HSM.
+Shareholders may use **separate smartcards/tokens and individual PINs**, physically separated vaults, or HSM equivalents.
 
-Các lỗi cần tránh:
+Pitfalls to avoid:
 
-- Năm card do một người giữ trong cùng két → có thể mất independence dù scheme ghi 3-of-5.
-- Các shares được chụp ảnh trong buổi ceremony → quorum cryptographic bị vượt qua ngoài dự kiến.
-- Backup blob không có metadata phiên bản/provider → restore không chọn đúng key.
-- Recovery keys được bảo vệ bằng một password chung gửi qua chat → split knowledge chỉ còn hình thức.
-- Không biết backup có chứa **cùng material cũ** → reset nhầm tuổi khóa khi restore.
+- Five cards held by one person in one safe → destroys independence despite claiming 3-of-5.
+- Shares photographed during the ceremony → bypasses the cryptographic quorum unexpectedly.
+- Backup blobs lacking version/provider metadata → restore cannot identify the right key.
+- Recovery keys guarded by a shared password sent over chat → split knowledge becomes theater.
+- Not realizing a backup holds the **same old material** → wrongly resets key age on restore.
 
-### 16.3. Hủy key shares và bản backup
+### 16.3. Destroying Key Shares and Backups
 
-Khi retire/destroy key, phải kiểm tra **mọi bản sao và phương tiện khôi phục**. Xóa key object trong một HSM partition không chắc đã loại bỏ backup blob, replicated material hoặc card shares.
+When retiring/destroying keys, account for **all copies and recovery media**. Deleting a key object from one HSM partition does not necessarily purge backup blobs, replicated material, or smartcard shares.
 
-Ngược lại, **hủy recovery tokens quá sớm** có thể làm mất khả năng restore trong khi dữ liệu vẫn phải giữ. Quy trình destruction cần inventory đầy đủ và approval đúng thẩm quyền.
+Conversely, **destroying recovery tokens too early** can permanently block recovery while data must still be retained. Destruction workflows need complete inventories and authorized approvals.
 
-## 17. Activation, cryptoperiod và rotation sau ceremony
+## 17. Activation, Cryptoperiod, and Rotation After a Ceremony
 
-Ceremony được coi hoàn thành ở phạm vi **KeyGen + custody/evidence**; kích hoạt khóa cho Encrypt/Sign/Unwrap trong production có thể là **một change riêng**.
+A ceremony concludes within the scope of **KeyGen + custody/evidence**; activating the key for production Encrypt/Sign/Unwrap can be a **separate change**.
 
-### 17.1. Phân biệt các mốc thời gian
+### 17.1. Distinguishing Key Timestamps
 
-| Timestamp | Ý nghĩa | Không được nhầm với |
+| Timestamp | Meaning | Must Not Confuse With |
 |---|---|---|
-| `keyObjectCreatedAt` | Provider tạo object quản lý key | Luôn là lúc material sinh |
-| `materialGeneratedAt` | HSM/CSPRNG sinh material theo nguồn có bằng chứng | Ngày import/restore |
-| `inventoryRegisteredAt` | Inventory lần đầu ghi key | Bằng chứng KeyGen vừa xảy ra |
-| `ceremonyCompletedAt` | Các bước ceremony và sign-off hoàn tất | Ngày key được dùng production |
-| `activatedAt` | Key được phép dùng theo purpose/policy | Thời điểm tạo material |
-| `firstObservedUseAt` | Lần sử dụng đầu tiên có log chứng cứ | Lần sử dụng đầu tiên tuyệt đối khi audit thiếu |
-| `stopNewUseAt` | Ngừng tạo ciphertext/chữ ký/MAC mới | Ngày hủy key |
-| `destroyedAt` | Ghi nhận material đã hủy theo provider/procedure | Ngày thu hồi một IAM grant |
+| `keyObjectCreatedAt` | Provider allocates key management object | Always when material was generated |
+| `materialGeneratedAt` | HSM/CSPRNG generates material with evidence | Import/restore date |
+| `inventoryRegisteredAt` | Inventory first records key | Proof KeyGen just happened |
+| `ceremonyCompletedAt` | Ceremony steps and sign-off finish | Production activation date |
+| `activatedAt` | Key authorized for use per purpose/policy | Material creation timestamp |
+| `firstObservedUseAt` | First logged valid cryptographic operation | Absolute first use if audits had gaps |
+| `stopNewUseAt` | Halt creating new ciphertexts/signatures/MACs | Key destruction date |
+| `destroyedAt` | Material confirmed destroyed per provider/procedure | Date an IAM grant was revoked |
 
-### 17.2. Cryptoperiod không bắt đầu giống nhau cho mọi policy
+### 17.2. Cryptoperiods Do Not Start Identically for Every Policy
 
-Nếu policy quản lý **tuổi vật liệu**, có thể tính từ `materialGeneratedAt`. Nếu policy quản lý **thời gian dùng cho originator operations**, có thể dựa vào `activatedAt` và `stopNewUseAt`.
+If policy governs **material age**, it may count from `materialGeneratedAt`. If policy governs **originator usage duration**, it may rely on `activatedAt` and `stopNewUseAt`.
 
-**Originator-use period**: khoảng cho phép tạo ciphertext/chữ ký/MAC mới.
+**Originator-use period**: window permitting generation of new ciphertexts/signatures/MACs.
 
-**Recipient-use period**: khoảng cần xử lý/giải mã/xác minh output lịch sử.
+**Recipient-use period**: window needed to process/decrypt/verify historical outputs.
 
-Không được ghi “key hết hạn” rồi tự disable mọi phép toán khi dữ liệu còn retention mà chưa đánh giá. Provider key ở trạng thái Disabled có thể chặn cả legacy Decrypt.
+Never mark a key "expired" and disable all operations while data retention remains unassessed. Setting a provider key to Disabled can block legacy Decrypt calls.
 
-### 17.3. Quản lý version và rollback
+### 17.3. Version Management and Rollback
 
-Một ceremony tạo key-v2 không tự chuyển alias khỏi key-v1. Kế hoạch cutover nên có:
+A ceremony creating key-v2 does not automatically move aliases off key-v1. Cutover plans should include:
 
-- Active pointer/epoch được cập nhật có điều kiện và audit.
-- Các writer mới phải ghi **key ID/version thực tế** của ciphertext.
-- Các verifier đã tin public key/certificate mới khi chuyển key ký.
-- Legacy decrypt/verify duy trì theo policy.
-- Khi rollback, không đưa key đã compromise trở lại new-use.
+- Conditional, audited updates to active pointers/epochs.
+- New writers recording the **actual key ID/version** in ciphertexts.
+- Verifiers trusting new public keys/certificates prior to switching signing keys.
+- Legacy decrypt/verify kept operational per policy.
+- During rollbacks, never re-enable a compromised key for new use.
 
-**Rollback alias không đảo ciphertext đã tạo.** Nếu output đã được mã hóa bằng v2, nó vẫn cần v2 để giải mã cho tới khi được migrate.
+**Rolling back an alias does not undo already-written ciphertexts.** Any output encrypted under v2 still needs v2 to decrypt until migrated.
 
-## 18. Runbook ceremony từ chuẩn bị đến bàn giao
+## 18. Ceremony Runbook from Preparation to Handoff
 
-Runbook phải đủ cụ thể để mỗi người biết **điểm bắt đầu, hành động, kết quả kỳ vọng, điều kiện dừng và bằng chứng**, không chỉ một câu “tạo HSM root key”.
+A runbook must be specific enough that everyone knows the **start criteria, actions, expected outputs, stop conditions, and evidence**—never just "create HSM root key."
 
-### Phase A — Request và approval
+### Phase A — Request and Approval
 
-1. **Key owner** tạo yêu cầu với mục đích, threat model, phân loại dữ liệu, thuật toán/parameter set, lifetime và phạm vi ảnh hưởng.
-2. **Security authority** duyệt thiết kế, các yêu cầu HSM/KMS, custody, quorum và điều kiện export/backup.
-3. **Ceremony manager** chốt plan version/digest, cửa sổ thời gian, danh sách người tham gia, địa điểm hoặc remote setup được phép.
-4. Các approvers xác nhận **đúng plan**, không tự duyệt thay operator nếu policy quy định SoD.
-5. Xác định **expected device state/key inventory state**, stop conditions, recovery và emergency contacts.
+1. **Key owner** submits request detailing purpose, threat model, data classification, algorithm/parameter set, lifetime, and blast radius.
+2. **Security authority** approves design, HSM/KMS requirements, custody, quorum, and export/backup rules.
+3. **Ceremony manager** locks canonical plan version/digest, time window, participant roster, venue, or approved remote setup.
+4. Approvers sign off on the **exact plan**, without self-approval by operators where SoD applies.
+5. Define **expected device/inventory state**, stop conditions, recovery steps, and emergency contacts.
 
-### Phase B — Environment preflight
+### Phase B — Environment Preflight
 
-6. Kiểm tra danh tính operator/custodians/witness, quyền đã cấp và sự độc lập.
-7. Xác minh HSM/partition/slot, firmware/config, tamper/health state, nguồn RNG theo evidence được phê duyệt.
-8. Kiểm tra key type/usage/exportability, KeyGen API/scheme và policy cần áp dụng ngay khi tạo.
-9. Xác minh audit sink, log integrity, request IDs, time synchronization và danh mục evidence.
-10. Nếu có cards/tokens/shares, kiểm tra chain of custody và ngưỡng có đủ người tham gia.
-11. Người chứng kiến ghi **PRE-FLIGHT PASS** hoặc **STOP** có lý do.
+6. Verify operator/custodian/witness identities, granted roles, and independence.
+7. Verify HSM/partition/slot, firmware/config, tamper/health state, and RNG source per approved evidence.
+8. Verify key type/usage/exportability, KeyGen API/scheme, and policies enforced at creation time.
+9. Verify audit sinks, log integrity, request IDs, time synchronization, and evidence checklist.
+10. If cards/tokens/shares are used, verify chain of custody and quorum attendance.
+11. Witness records **PRE-FLIGHT PASS** or **STOP** with reason.
 
 ### Phase C — Execute KeyGen
 
-12. Operator nhắc lại key spec, target partition và hành động đang chuẩn bị; kiểm tra plan chưa thay đổi.
-13. Nếu preflight đạt, gọi **KeyGen đúng scheme** theo hướng dẫn thiết bị/thư viện được đánh giá.
-14. Ghi **operation ID/key handle**, tránh in private/symmetric key, seed hoặc shares.
-15. **Readback** metadata: algorithm, size/curve, key usage, sensitivity, exportability, key version và trạng thái.
-16. Với khóa bất đối xứng, nhận public key/fingerprint từ nguồn đáng tin và ràng buộc với handle.
-17. Nếu kết quả không xác định, **tạm dừng và đối soát**; không tự retry KeyGen mà không biết lần trước có thành công không.
+12. Operator restates key spec, target partition, and upcoming action; verifies plan remained unmodified.
+13. If preflight passed, execute **exact KeyGen scheme** per evaluated device/library docs.
+14. Record **operation ID/key handle** without printing private/symmetric keys, seeds, or shares.
+15. **Readback** metadata: algorithm, size/curve, key usage, sensitivity, exportability, key version, and state.
+16. For asymmetric keys, extract public key/fingerprint from a trusted source and bind to handle.
+17. If outcome is uncertain, **pause and reconcile**; never blindly retry KeyGen without confirming prior outcome.
 
-### Phase D — Protect và validate
+### Phase D — Protect and Validate
 
-18. Thực hiện backup/escrow theo quy tắc HSM/provider; nếu không thể backup, ghi nhận rõ chính sách recovery được chấp nhận.
-19. Kiểm thử khả năng dùng **khóa thử hoặc test operation có kiểm soát** theo purpose. Không lấy production plaintext để chứng minh.
-20. Xác nhận key không có grant trái phép và chưa được chọn dùng production khi vẫn PRE_ACTIVE.
-21. Đăng ký key/material version, provenance, creation time, provider handle và owner vào inventory.
-22. Kiểm tra fingerprint/CSR/trust publication plan cho key pair; kiểm tra DEK/KEK scheme nếu là key wrapping.
+18. Execute backup/escrow per HSM/provider rules; if unbackupable, explicitly record accepted recovery policy.
+19. Test usability via **test keys or controlled test operations** per purpose. Never use production plaintext as proof.
+20. Confirm the key lacks unauthorized grants and is not selected for production traffic while PRE_ACTIVE.
+21. Register key/material version, provenance, creation time, provider handle, and owner in inventory.
+22. Verify fingerprint/CSR/trust publication plan for key pairs; verify DEK/KEK scheme for wrapping keys.
 
-### Phase E — Sign-off và handoff
+### Phase E — Sign-Off and Handoff
 
-23. Operator ghi kết quả, deviations, event IDs, các quyền đã thu hồi và trạng thái key chính xác.
-24. Witness/auditor xác nhận những bước mình thực sự chứng kiến; participants ký xác nhận theo quy trình.
-25. Key owner nhận key inventory record, cryptoperiod, activation plan và recovery/rotation plan.
-26. Bảo quản evidence theo retention và access policy; đóng phiên đặc quyền/tạm thời.
-27. Nếu còn các bước khác (CSR issuance, certificate publication, alias cutover), **không ghi ceremony hoàn thành đồng nghĩa activation hoàn thành**.
+23. Operator records outcome, deviations, event IDs, revoked temporary grants, and exact key state.
+24. Witness/auditor confirms steps directly observed; participants sign off per workflow.
+25. Key owner receives key inventory record, cryptoperiod, activation plan, and recovery/rotation plan.
+26. Archive evidence per retention and access policy; close privileged/temporary sessions.
+27. If downstream steps remain (CSR issuance, cert publication, alias cutover), **never equate ceremony completion with production activation**.
 
-### 18.1. Decision gates
+### 18.1. Decision Gates
 
 ```mermaid
 flowchart TD
-    START["Request + approved canonical plan"] --> PPL{"Participants / approvals hợp lệ?"}
-    PPL -->|"Không"| STOP["STOP + audit + thông báo"]
-    PPL -->|"Có"| HSM{"HSM/entropy/attributes/audit đạt preflight?"}
-    HSM -->|"Không"| STOP
-    HSM -->|"Có"| GEN["KeyGen trong boundary được duyệt"]
-    GEN --> RESULT{"Kết quả xác định được?"}
-    RESULT -->|"Không"| RECON["INDETERMINATE: đối soát KeyGen events"]
+    START["Request + approved canonical plan"] --> PPL{"Participants / approvals valid?"}
+    PPL -->|"No"| STOP["STOP + audit + notify"]
+    PPL -->|"Yes"| HSM{"HSM/entropy/attributes/audit pass preflight?"}
+    HSM -->|"No"| STOP
+    HSM -->|"Yes"| GEN["KeyGen inside approved boundary"]
+    GEN --> RESULT{"Outcome determinable?"}
+    RESULT -->|"No"| RECON["INDETERMINATE: reconcile KeyGen events"]
     RECON --> STOP
-    RESULT -->|"Có"| READ["Readback metadata/key ID, kiểm tra purpose"]
-    READ --> MATCH{"Khớp plan?"}
-    MATCH -->|"Không"| STOP
-    MATCH -->|"Có"| BACK["Backup/restore/test theo policy"]
+    RESULT -->|"Yes"| READ["Readback metadata/key ID, check purpose"]
+    READ --> MATCH{"Matches plan?"}
+    MATCH -->|"No"| STOP
+    MATCH -->|"Yes"| BACK["Backup/restore/test per policy"]
     BACK --> LOG["Inventory + signed evidence"]
-    LOG --> PRE["PRE_ACTIVE / chờ activation riêng"]
+    LOG --> PRE["PRE_ACTIVE / await separate activation"]
 ```
 
-**Không đặt việc xóa/hủy key vừa tạo làm bước tự động trong mọi nhánh STOP**. Nếu key có thể đã sinh, phải điều tra xem key thuộc ai, trạng thái nào và cách xử lý orphaned material theo quyền/phê duyệt.
+**Never make deleting a newly created key an automatic step in every STOP branch.** If a key might have been created, investigate ownership, state, and handle orphaned material under proper authorization/approvals.
 
-## 19. Biểu mẫu ceremony plan, không chứa secret
+## 19. Secret-Free Ceremony Plan Template
 
-Ví dụ YAML **mang tính thiết kế**, không phải cú pháp của một HSM hay KMS cụ thể:
+**Design-level** YAML example, not vendor-specific HSM or KMS syntax:
 
 ```yaml
 schemaVersion: 1
@@ -837,27 +837,27 @@ postCeremony:
   nextChange: "separately-approved-activation"
 ```
 
-### 19.1. Cảnh báo với trường cấu hình
+### 19.1. Warnings on Configuration Fields
 
-Một file có `requireHealthyRngStatus: true` không tự chứng minh RNG đã khỏe. Hệ thống phải lấy **thiết bị/nguồn được tin** và đối chiếu trạng thái. Tương tự, `minIndependentApprovers: 2` chỉ có giá trị nếu approval được **xác thực theo danh tính thật** và liên kết với đúng plan.
+A file stating `requireHealthyRngStatus: true` does not prove the RNG is healthy. The system must query **trusted devices/sources** and reconcile status. Likewise, `minIndependentApprovers: 2` matters only if approvals are **authenticated to real identities** and bound to the exact plan.
 
-Trường `exportPolicy` phải chuyển thành key attributes và kiểm chứng được: không thể biến một key đã bị export trước đây thành “chưa từng rời HSM” bằng việc sửa YAML.
+`exportPolicy` must translate into enforceable, verifiable key attributes: editing a YAML file cannot turn a previously exported key into "never left the HSM."
 
-### 19.2. Trường riêng cho từng loại key
+### 19.2. Key-Type-Specific Plan Fields
 
-Nếu là **root CA**, plan cần thêm certificate profile, trusted public-key distribution và offline signing policy.
+For a **root CA**, include certificate profile, trusted public-key distribution, and offline signing policy.
 
-Nếu là **KEM key**, plan cần algorithm/parameter set, public key authentication và quyền Decapsulate.
+For a **KEM key**, include algorithm/parameter set, public key authentication, and Decapsulate permissions.
 
-Nếu là **KEK**, plan cần scheme Wrap/Unwrap, DEK inventory, backup/restore và migration.
+For a **KEK**, include Wrap/Unwrap scheme, DEK inventory, backup/restore, and migration.
 
-Nếu là **code signing**, plan cần approved artifact/manifest policy, supply-chain provenance, verifier trust và key separation.
+For **code signing**, include approved artifact/manifest policy, supply-chain provenance, verifier trust, and key separation.
 
-Không nên tái sử dụng một profile AES wrapping key để tạo ECDSA private signing key chỉ vì hai thao tác đều được gọi “KeyGen”.
+Never reuse an AES wrapping key profile to create an ECDSA private signing key simply because both operations are called "KeyGen."
 
-## 20. Biên bản ceremony và chứng cứ không làm lộ secret
+## 20. Ceremony Minutes and Secret-Free Evidence
 
-Một audit record có thể thể hiện:
+An audit record might look like:
 
 ```json
 {
@@ -886,37 +886,37 @@ Một audit record có thể thể hiện:
 }
 ```
 
-**Đây là mẫu JSON**, các chuỗi định danh/thời gian là ví dụ. Không nên chỉ tin cờ `secretMaterialLogged: false` nếu máy quản trị vẫn có terminal/session recorder chứa raw shares. Bảo đảm thực tế cần đến từ **kiểm soát output, DLP, role, môi trường và audit review**.
+**This is a sample JSON schema**; IDs and timestamps are illustrative. Never trust a `secretMaterialLogged: false` flag if the admin host ran a terminal/session recorder capturing raw shares. Real assurance comes from **output controls, DLP, role separation, environment hardening, and audit reviews**.
 
-### 20.1. Phân loại bằng chứng
+### 20.1. Classifying Evidence
 
-| Loại | Ví dụ | Có nên lưu? |
+| Category | Examples | Should It Be Retained? |
 |---|---|---|
-| **Public/non-secret** | Public key, key ID, algorithm, version | Có theo quy tắc kiểm kê |
-| **Restricted metadata** | Participant identity, HSM serial, device/tenant mapping, operation IDs | Có nhưng giới hạn quyền, retention |
-| **Sensitive governance** | Signed approvals, custodian handover, recovery locations | Có với quyền truy cập rất hẹp |
-| **Secret material** | Raw private key, AES KEK, RNG seed, HSM PIN, key shares | **Không** đưa vào biên bản/audit thông thường |
+| **Public/non-secret** | Public key, key ID, algorithm, version | Yes, per inventory rules |
+| **Restricted metadata** | Participant identities, HSM serial, device/tenant mapping, operation IDs | Yes, with access controls and retention |
+| **Sensitive governance** | Signed approvals, custodian handovers, recovery locations | Yes, with tightly restricted access |
+| **Secret material** | Raw private key, AES KEK, RNG seed, HSM PIN, key shares | **Never** place in minutes/ordinary audits |
 
-Một certificate/public key có thể công khai, nhưng thông tin custody, vị trí HSM hoặc recovery procedure có thể vẫn là **thông tin an ninh nhạy cảm**.
+A certificate/public key may be public, yet custody details, HSM locations, or recovery procedures can remain **security-sensitive information**.
 
-### 20.2. Sign-off không xóa các ngoại lệ
+### 20.2. Sign-Off Does Not Erase Exceptions
 
-Nếu một bước không diễn ra đúng plan, cần ghi **deviation** rõ: bước nào, lý do, ai phê duyệt ngoại lệ và tác động tới mức bảo đảm.
+If a step deviated from the plan, document the **deviation** explicitly: which step, why, who approved the exception, and assurance impact.
 
-Không sửa biên bản để làm như các preflight đã PASS nếu thực tế có lỗi. Một nghi thức **COMPLETED_WITH_EXCEPTION** cần được phân biệt với **COMPLETED** theo chuẩn tổ chức; nếu ngoại lệ làm mất điều kiện bắt buộc, phải báo **STOP/FAILED**, không đánh dấu thành công.
+Never alter minutes to claim preflight passed when failures actually occurred. Distinguish **COMPLETED_WITH_EXCEPTION** from **COMPLETED** per organizational standards; if a deviation broke mandatory prerequisites, record **STOP/FAILED** rather than marking success.
 
-## 21. Java 17: minh họa kiểm tra quyền trước khi cho phép KeyGen
+## 21. Java 17: Demonstrating Authorization Gates Before Permitting KeyGen
 
-Ví dụ dưới đây sử dụng **Java 17 records, `Instant`, `Clock` và một lớp HSM giả lập** để minh họa **luồng kiểm soát của ceremony**. Chương trình không thực hiện sinh khóa AES/RSA thật và không kết nối HSM; **không dùng làm mã vận hành production**.
+The example below uses **Java 17 records, `Instant`, `Clock`, and a mock HSM port** to illustrate **ceremony control gates**. It performs no real AES/RSA generation and connects to no HSM; **never use it as production operational code**.
 
-Mục tiêu kỹ thuật:
+Technical goals:
 
-- Chỉ chấp nhận **plan được định nghĩa trước**, đúng purpose/algorithm/device/partition.
-- Không cho **operator tự phê duyệt**; yêu cầu **hai approvers độc lập** và witness không phải operator.
-- Approval phải khớp **plan digest** và chưa hết hạn.
-- Các preflight về HSM, RNG, key attributes, audit và custody phải đạt trước khi gọi KeyGen port.
-- Kết quả HSM được kiểm tra **key handle/algorithm/attributes**, không xuất raw key material.
-- Mọi triển khai thật cần thêm **identity validation, durable audit, idempotency, device attestation, transaction và policy enforcement**.
+- Accept only a **pre-defined plan** matching purpose/algorithm/device/partition.
+- Prevent **operator self-approval**; require **two independent approvers** and a witness distinct from the operator.
+- Approvals must match the **plan digest** and remain unexpired.
+- Preflight checks for HSM, RNG, key attributes, auditing, and custody must pass before calling the KeyGen port.
+- HSM output is checked for **key handle/algorithm/attributes**, without exporting raw key material.
+- Real deployments must add **identity validation, durable auditing, idempotency, device attestation, transactions, and policy enforcement**.
 
 ```java
 import java.time.Clock;
@@ -936,8 +936,8 @@ public final class KeyCeremonyGateDemo {
             String algorithm,
             Instant validUntil) {}
 
-    // Approval trong demo là dữ liệu ĐÃ ĐƯỢC XÁC THỰC
-    // bởi hệ thống workflow tin cậy; caller không được tự tạo.
+    // Approvals in this demo represent data ALREADY AUTHENTICATED
+    // by a trusted workflow system; callers must never forge them.
     record Approval(
             String approverId,
             String planId,
@@ -959,13 +959,13 @@ public final class KeyCeremonyGateDemo {
             String purpose,
             boolean extractable) {}
 
-    // HSM port thật phải tự xử lý quyền, KeyGen API,
-    // attributes, lỗi và idempotency theo provider.
+    // A real HSM port must enforce permissions, KeyGen API,
+    // attributes, errors, and idempotency per provider.
     interface KeyGeneratorPort {
         KeyReference generateNonExportableKey(Plan plan);
     }
 
-    // FAKE: không tạo raw key, không mô phỏng bảo đảm HSM.
+    // FAKE: creates no raw key, simulates no HSM guarantees.
     static final class FakeHsmPort implements KeyGeneratorPort {
         @Override
         public KeyReference generateNonExportableKey(Plan plan) {
@@ -1034,7 +1034,7 @@ public final class KeyCeremonyGateDemo {
                     "Preflight did not pass");
         }
 
-        // Không gọi HSM trước khi gate PASS.
+        // Do not call HSM before gates PASS.
         KeyReference created = hsm.generateNonExportableKey(plan);
         if (created == null || created.keyId() == null
                 || created.keyId().isBlank()
@@ -1045,8 +1045,8 @@ public final class KeyCeremonyGateDemo {
                     "Readback conflicts with approved plan");
         }
 
-        // Production: phải lưu audit và registry PRE_ACTIVE,
-        // xử lý trạng thái KeyGen thành công nhưng ghi audit lỗi.
+        // Production: must persist audit and PRE_ACTIVE registry,
+        // handling the state where KeyGen succeeded yet audit failed.
         return created;
     }
 
@@ -1082,27 +1082,27 @@ public final class KeyCeremonyGateDemo {
         System.out.println("Key reference: " + reference.keyId());
         System.out.println("Algorithm: " + reference.algorithm());
         System.out.println("Extractable: " + reference.extractable());
-        // Không có raw secret nào để in.
+        // No raw secret exists to print.
     }
 }
 ```
 
-### 21.1. Vì sao demo không phải một ceremony thật?
+### 21.1. Why Is This Demo Not a Real Ceremony?
 
-| Thành phần trong demo | Yêu cầu ngoài thực tế |
+| Demo Component | Real-World Requirement |
 |---|---|
-| `Approval` records | Workflow đã xác thực danh tính, quyền, trạng thái revoke và canonical plan digest |
-| `independentWitnessId` dạng string | Xác minh nhân thân độc lập và bằng chứng witness đã quan sát thực |
-| `PreflightEvidence(true,...)` | Đối chiếu trạng thái HSM/audit/entropy/firmware từ nguồn tin cậy |
-| `FakeHsmPort` | Provider/HSM implementation thật với KeyGen và bảo vệ material |
-| `KeyReference.extractable()` | HSM cưỡng chế và cung cấp metadata đáng tin về key attributes |
-| Return từ `perform` | Workflow trạng thái bền vững, audit không thể sửa, inventory và xử lý lỗi phân tán |
+| `Approval` records | Workflow authenticating real identities, permissions, revocation status, and canonical plan digest |
+| String `independentWitnessId` | Independent identity verification and proof the witness actually observed |
+| `PreflightEvidence(true,...)` | Reconciling HSM/audit/entropy/firmware state from trusted sources |
+| `FakeHsmPort` | Real provider/HSM implementation executing KeyGen and protecting material |
+| `KeyReference.extractable()` | HSM enforcing and returning trustworthy metadata about key attributes |
+| Return from `perform` | Durable stateful workflow, tamper-evident auditing, inventory, and distributed error handling |
 
-Không một boolean nào trong app có thể buộc HSM vật lý trở thành non-exportable nếu key object được tạo sai. Tính đúng của **approval semantics, quorum và KeyGen device boundary** phải được bảo đảm từ hệ thống bên ngoài, không chỉ từ mã này.
+No boolean inside an app can force a physical HSM key to be non-exportable if the key object was created wrongly. Proper **approval semantics, quorums, and KeyGen device boundaries** must be enforced externally to this code.
 
-### 21.2. Java SecureRandom khác HSM KeyGen như thế nào?
+### 21.2. How Does Java SecureRandom Differ from HSM KeyGen?
 
-Để phân biệt, một ví dụ Java 17 sinh AES key trong bộ nhớ ứng dụng:
+To contrast, here is a Java 17 example generating an AES key in application memory:
 
 ```java
 import java.security.SecureRandom;
@@ -1115,279 +1115,279 @@ public final class LocalAesKeyGenExample {
         generator.init(256, new SecureRandom());
         SecretKey key = generator.generateKey();
 
-        // Không in getEncoded(), không lưu raw key trong log.
+        // Never print getEncoded(), never log raw keys.
         System.out.println("Algorithm: " + key.getAlgorithm());
-        // Ví dụ này KHÔNG thực hiện HSM ceremony,
-        // KHÔNG bảo đảm key non-exportable,
-        // KHÔNG phải phương án cho root KEK production.
+        // This example does NOT perform an HSM ceremony,
+        // does NOT guarantee the key is non-exportable,
+        // and is NOT an option for production root KEKs.
     }
 }
 ```
 
-Đây là **local KeyGen bằng JCA**, không phải API tạo key trong HSM. Ngay cả khi dùng `SecureRandom`, byte secret có thể hiện diện trong heap/provider và đòi hỏi kiểm soát memory/log/dump. Khi yêu cầu non-exportable HSM key, phải dùng phương thức HSM/KMS được duyệt, không sinh trước trong ứng dụng rồi gắn nhãn “đã tạo an toàn trong HSM”.
+This is **local KeyGen via JCA**, not an in-HSM key-creation API. Even with `SecureRandom`, secret bytes can appear in heap/provider memory and require memory/log/dump controls. When a non-exportable HSM key is required, use an approved HSM/KMS path rather than generating in the app first and labeling it "safely created in HSM."
 
-## 22. Sự cố trong ceremony: dừng, cô lập và xử lý chứng cứ
+## 22. Incidents During a Ceremony: Halt, Contain, and Handle Evidence
 
-Không phải sự cố nào cũng đồng nghĩa key material đã bị lộ. Nhưng khi **mức bảo đảm không chứng minh được**, nghi thức không nên tiếp tục như bình thường.
+Not every incident means key material leaked. Yet when **assurance cannot be proven**, the ceremony must not proceed normally.
 
-### 22.1. Tình huống A — HSM health/RNG check không đạt
+### 22.1. Scenario A — HSM Health/RNG Check Fails
 
-**Dấu hiệu:** thiết bị báo failure hoặc operator không lấy được trạng thái đủ tin cậy theo plan.
+**Signs:** device reports a failure or operator cannot obtain trustworthy health status per plan.
 
-**Hành động:**
+**Actions:**
 
-1. Không thực hiện KeyGen mới hoặc kích hoạt key chưa được chứng minh.
-2. Giữ event IDs, tình trạng thiết bị và danh tính participant, nhưng **không lấy seed/secret** để “debug”.
-3. Mời người có thẩm quyền vận hành HSM/vendor/security đánh giá theo procedure.
-4. Chỉ tiếp tục khi preflight đạt hoặc có **plan mới được phê duyệt**; không tắt health check để cố tạo key.
+1. Do not run new KeyGen or activate unverified keys.
+2. Preserve event IDs, device status, and participant identities—but **never extract seeds/secrets** to "debug."
+3. Engage authorized HSM/vendor/security personnel per procedure.
+4. Resume only once preflight passes or under a **newly approved plan**; never disable health checks to force key creation.
 
-### 22.2. Tình huống B — KeyGen timeout nhưng không rõ trạng thái
+### 22.2. Scenario B — KeyGen Times Out with Unknown State
 
-**Dấu hiệu:** client timeout sau khi gửi request tới HSM.
+**Signs:** client times out after sending a request to the HSM.
 
-**Hành động:** giữ operation ID, đối soát inventory/key handles/provider audit, đánh dấu **INDETERMINATE** nếu chưa xác định. Không lặp lại trên cùng label với giả định lần trước thất bại; có thể đã tồn tại một key chưa được inventory ghi nhận.
+**Actions:** keep the operation ID, reconcile inventory/key handles/provider audits, and mark **INDETERMINATE** until resolved. Never blindly retry under the same label assuming failure; an unrecorded key object may already exist.
 
-### 22.3. Tình huống C — Xuất hiện ảnh/video chứa key share
+### 22.3. Scenario C — Photo/Video Captures a Key Share
 
-**Dấu hiệu:** smartcard PIN, key share hoặc raw key xuất hiện trên màn hình bị quay, file tạm hoặc clipboard.
+**Signs:** smartcard PIN, key share, or raw key appears on a recorded screen, temp file, or clipboard.
 
-**Hành động:** chặn phân phối file/thiết bị, bảo toàn chứng cứ theo incident process, đánh giá **secret thực sự bị lộ**. Khi compromise có khả năng, phải xét thay key/recovery shares, trust và phạm vi dữ liệu đã ảnh hưởng. **Xóa ảnh không thu hồi được những bản sao đã rời phạm vi kiểm soát.**
+**Actions:** halt distribution of the file/device, preserve forensic evidence per incident process, and treat the **secret as potentially compromised**. Where compromise is plausible, replace affected shares/keys, trust bindings, and impacted data. **Deleting the photo does not revoke copies that left controlled custody.**
 
-### 22.4. Tình huống D — Key được tạo với sai exportability/purpose
+### 22.4. Scenario D — Key Created with Wrong Exportability/Purpose
 
-**Dấu hiệu:** readback cho thấy key có `extractable=true` dù plan yêu cầu non-exportable, hoặc key type không khớp.
+**Signs:** readback shows `extractable=true` despite the plan demanding non-exportable, or mismatched key type.
 
-**Hành động:** không active key, không tự sửa biên bản; ghi deviation và đánh giá key object đã tạo. Tùy thuộc tính HSM, có thể cần **tạo key mới** với đúng thuộc tính và retire/destroy key lỗi theo approval.
+**Actions:** do not activate the key and do not alter minutes; log the deviation and evaluate the created object. Depending on HSM mutability, you will likely **generate a new key** with proper attributes and retire/destroy the faulty key under approval.
 
-### 22.5. Tình huống E — Approval bị đổi hoặc thiếu người độc lập
+### 22.5. Scenario E — Plan Modified or Missing Independent Participant
 
-Nếu operator tự dùng một tài khoản phụ để tạo approval thứ hai, hoặc plan bị sửa sau khi phê duyệt, ceremony đã mất kiểm soát SoD. Dừng thực hiện, rà soát identity/workflow và cập nhật quyền. Không coi việc có “hai dòng approval” là bằng chứng hai người độc lập.
+If the operator uses a secondary account for a second approval, or modifies the plan post-approval, SoD has broken. Halt immediately, audit identity/workflow controls, and fix permissions. Never treat "two approval rows" as proof of two independent people.
 
-### 22.6. Tình huống F — Sau ceremony có dấu hiệu lạm dụng key
+### 22.6. Scenario F — Signs of Key Abuse After the Ceremony
 
-Một signing key tạo đúng trong HSM có thể bị dùng để Sign tài liệu gian lận khi service endpoint thiếu object/business authorization. Phải:
+A properly generated HSM signing key can still sign fraudulent payloads if the service endpoint lacks object/business authorization. Actions:
 
-- Rút quyền Sign/phiên bị chiếm, cô lập workload.
-- Thu thập key ID, action, thời gian, signing request IDs và approval history.
-- Đánh giá chữ ký đã phát hành và khả năng thay trust/key.
-- Sửa policy gate và negative tests, không chỉ chạy lại ceremony.
+- Revoke compromised Sign grants/sessions and isolate the workload.
+- Gather key ID, action, timestamps, signing request IDs, and approval history.
+- Assess issued signatures and potential trust/key replacement.
+- Fix policy gates and negative tests rather than merely re-running the ceremony.
 
-**Ceremony bảo đảm tốt hơn cho việc tạo và custody; usage policy vẫn phải bảo vệ giai đoạn vận hành.**
+**A ceremony provides stronger assurances for creation and custody; usage policies must still protect operations.**
 
-### 22.7. Luồng phản ứng tổng quát
+### 22.7. General Incident Flow
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện lỗi / nghi compromise"] --> HALT["Dừng bước ảnh hưởng + hạn chế quyền"]
-    HALT --> EVID["Bảo toàn plan, audit, key IDs, chain of custody"]
-    EVID --> CLASS{"Key đã sinh? Material có nguy cơ lộ?"}
-    CLASS -->|"Chưa rõ KeyGen"| RECON["Đối soát HSM/key inventory, không retry mù"]
-    CLASS -->|"Material/trust nguy cơ lộ"| CONTAIN["Incident response: thay key, trust và đánh giá output"]
-    CLASS -->|"Chỉ cấu hình sai"| PLAN["Điều chỉnh plan/attrs với approval mới"]
+    DETECT["Detect failure / suspected compromise"] --> HALT["Halt affected step + restrict permissions"]
+    HALT --> EVID["Preserve plan, audit, key IDs, chain of custody"]
+    EVID --> CLASS{"Key created? Material exposure risk?"}
+    CLASS -->|"KeyGen uncertain"| RECON["Reconcile HSM/key inventory, no blind retry"]
+    CLASS -->|"Material/trust exposure risk"| CONTAIN["Incident response: replace key, trust, assess outputs"]
+    CLASS -->|"Config mismatch only"| PLAN["Adjust plan/attrs with fresh approval"]
     RECON --> REVIEW["Security/key owner review"]
     CONTAIN --> REVIEW
     PLAN --> REVIEW
-    REVIEW --> NEXT{"Được tiếp tục?"}
-    NEXT -->|"Không"| RETIRE["Retire/cleanup theo policy, audit"]
-    NEXT -->|"Có"| NEW["Thực hiện kế hoạch đã phê duyệt, preflight lại"]
+    REVIEW --> NEXT{"Cleared to proceed?"}
+    NEXT -->|"No"| RETIRE["Retire/cleanup per policy, audit"]
+    NEXT -->|"Yes"| NEW["Execute approved plan, re-run preflight"]
 ```
 
-## 23. Case study: root KEK ceremony và rủi ro khi restore
+## 23. Case Study: Root KEK Ceremony and Restore Risks
 
-Một doanh nghiệp lưu nhiều năm dữ liệu khách hàng bằng envelope encryption. Một **root KEK** trong HSM bảo vệ các KEK nhánh, các KEK nhánh bảo vệ hàng triệu DEK. Đội bảo mật tổ chức ceremony sinh root KEK mới.
+An enterprise stores years of customer data with envelope encryption. One **root KEK** inside an HSM protects branch KEKs, which protect millions of DEKs. Security runs a ceremony to generate a new root KEK.
 
-### 23.1. Thiết kế ban đầu
+### 23.1. Initial Design
 
-- Key owner phê duyệt purpose **root wrapping**, cryptoperiod và dữ liệu phụ thuộc.
-- Security authority chọn HSM partition, quorum custodian và policy non-exportable.
-- Operator thực hiện KeyGen, chỉ nhận key handle, kiểm tra attributes.
-- Witness xác nhận preflight, KeyGen event và sign-off.
-- Backup/recovery policy dùng cơ chế được thiết kế của HSM, không ghi raw KEK vào tài liệu.
-- Root KEK mới vẫn **PRE_ACTIVE** cho đến khi kế hoạch migration/activation được chấp thuận.
+- Key owner approves **root wrapping** purpose, cryptoperiod, and dependent data.
+- Security authority selects HSM partition, custodian quorum, and non-exportable policy.
+- Operator executes KeyGen, receiving only the key handle, and verifies attributes.
+- Witness confirms preflight, KeyGen event, and sign-off.
+- Backup/recovery uses HSM-designed mechanisms without writing raw KEKs to documents.
+- New root KEK remains **PRE_ACTIVE** until migration/activation plans are approved.
 
-### 23.2. Sự cố tiềm ẩn
+### 23.2. Latent Incident
 
-Kế hoạch backup ghi “đã lưu recovery blob”, nhưng chưa từng **thử restore** trong môi trường có kiểm soát. Sau hai năm, một HSM bị mất. Recovery blob không thể dùng do thiếu một security-domain key hoặc một custodian card đã bị hủy. Root KEK không thể khôi phục, dù biên bản ceremony trước đó ghi “backup completed”.
+The backup plan stated "recovery blob saved," yet nobody ever **tested restoring** into a controlled environment. Two years later, an HSM fails. The recovery blob cannot be loaded because a security-domain key is missing or a custodian card was destroyed. The root KEK is unrecoverable despite previous ceremony minutes reading "backup completed."
 
-### 23.3. Bài học và cách khắc phục
+### 23.3. Lessons and Remediation
 
-Một ceremony thành công không nên chỉ có **backup file exists** mà cần **restore assurance**:
+A successful ceremony must deliver **restore assurance**, not merely **backup file exists**:
 
-1. Ghi **format/provider/version** và phụ thuộc của cơ chế recovery.
-2. Bảo vệ custodians, shares và chain of custody; có kế hoạch thay người/thu hồi card.
-3. Kiểm tra **restore drill** theo chu kỳ bằng dữ liệu thử, đúng quyền và không đưa raw key ra ngoài.
-4. Giữ key/version mapping và kiểm tra **unwrap/decrypt một DEK test** qua đường khôi phục.
-5. Khi thay HSM/firmware, đánh giá tính tương thích của recovery artifacts.
-6. Trước destroy root KEK cũ, xác minh không còn KEK nhánh/DEK/backup phụ thuộc.
+1. Record **format/provider/version** and dependencies of the recovery mechanism.
+2. Protect custodians, shares, and chain of custody; plan personnel turnover and card replacement.
+3. Run periodic **restore drills** with test data under proper permissions without exposing raw keys.
+4. Keep key/version mappings and verify **unwrapping/decrypting a test DEK** via the recovery path.
+5. On HSM/firmware upgrades, verify compatibility with recovery artifacts.
+6. Before destroying an old root KEK, verify zero dependent branch KEKs/DEKs/backups remain.
 
-Đây là cân bằng giữa **confidentiality** và **availability**: không thể giải quyết nguy cơ mất key bằng cách lưu raw root KEK khắp nơi, và cũng không thể giải quyết nguy cơ lộ key bằng cách hủy mọi khả năng khôi phục khi dữ liệu vẫn phải giữ.
+This balances **confidentiality** and **availability**: you cannot solve key loss by scattering raw root KEKs everywhere, nor eliminate leak risk by wiping every recovery path while data still requires retention.
 
-## 24. Anti-pattern: những ceremony tạo cảm giác an toàn giả
+## 24. Anti-Patterns: Ceremonies That Create False Security
 
-| Anti-pattern | Vì sao nguy hiểm | Thực hành phù hợp |
+| Anti-Pattern | Why Dangerous | Proper Practice |
 |---|---|---|
-| Gọi KeyGen API một lần rồi đặt tên “ceremony” | Không có bằng chứng thẩm quyền, nhân sự, thiết bị và custody | Approved plan, preflight, readback, evidence và sign-off |
-| Có hai người trong phòng nhưng một người giữ toàn bộ admin PIN/shares | Dual control/split knowledge có thể bị vô hiệu | Phân tách quyền thật và quorum được cưỡng chế |
-| Hai tài khoản phê duyệt thuộc cùng người | Không có sự độc lập | Danh tính/role từ identity provider đáng tin, SoD |
-| Tự chia private key thành hai đoạn text | Không phải secret sharing được đánh giá | HSM-supported recovery/threshold scheme |
-| Chụp hình private key hoặc key shares làm biên bản | Biên bản trở thành nguồn lộ secret | Lưu key ID, attributes, public fingerprint, event IDs |
-| Sinh root KEK bằng `Random`/time/PID | Key có thể đoán được | CSPRNG/HSM KeyGen theo policy |
-| Khẳng định một histogram đẹp chứng minh entropy tốt | Test sơ sài không chứng minh RNG | Dựa vào RNG architecture/health/đánh giá phù hợp |
-| Key bắt buộc non-exportable nhưng sinh ở application rồi import | Secret đã tồn tại ngoài HSM | Sinh ngay trong ranh giới HSM theo plan |
-| Xem HSM non-exportable là đủ chống signing oracle | Principal vẫn có thể gọi Sign trái phép | Usage policy, business approval, IAM và audit |
-| Không xác minh device/partition ID | Key sinh vào sai tenant/HSM | Preflight device identity và expected state |
-| Không có điều kiện dừng | Operator cố tiếp tục khi thiết bị báo tamper hoặc plan sai | STOP/INDETERMINATE branches và phê duyệt mới |
-| Retry KeyGen ngay sau timeout | Có thể tạo nhiều key orphan | Đối soát event/handle và idempotency plan |
-| Tạo chứng thư rồi suy ra key material vừa sinh | Certificate issuance khác KeyGen | Tách KeyGen, CSR/certificate, activation timestamps |
-| Dùng public key từ email không xác thực để ghép vào HSM key | Có thể ràng buộc sai private/public key | Fingerprint và evidence từ key handle/provider |
-| Biên bản ghi “mọi thứ PASS” dù bỏ preflight | Không có audit trung thực | Deviations, witnesses và signed evidence |
-| Backup blob tồn tại là đủ | Có thể không restore được khi DR | Restore drill và dependency inventory |
-| Đặt raw KEK vào CI/CD secret để dễ deploy | Bề mặt lộ key lớn | Key handle, HSM/KMS, protected operations |
-| Xóa key cũ ngay sau sinh key mới | Dữ liệu cũ có thể còn cần Decrypt/Unwrap | Migrate/rewrap/reencrypt, retention và kiểm chứng |
-| Rotate KEK rồi coi DEK đã đổi | DEK và data ciphertext không tự thay | Phân biệt key hierarchy và migration type |
-| Kích hoạt key ngay khi KeyGen trả success | IAM/trust/consumer có thể chưa sẵn sàng | PRE_ACTIVE + activation plan riêng |
-| Dùng cùng private key cho CA, JWT và code signing | Compromise lan nhiều trust domain | Key separation theo purpose |
-| Giữ đặc quyền ceremony vô thời hạn | Admin credential dễ bị lạm dụng sau sự kiện | JIT, timebound grants, revoke và audit |
-| Không lập key inventory/material version | Không biết key nào phụ thuộc vào dữ liệu nào | Provenance, key ID, owner, cryptoperiod và dependency graph |
-| Không xét snapshot/retry nonce sau DR | Có thể tái dùng (key,nonce) với AES-GCM | Restore-safe nonce/key strategy |
-| Không kiểm tra real KMS/HSM grants sau sign-off | Có thể bypass PRE_ACTIVE hoặc export ngoài ý định | Effective permissions + negative tests |
+| Calling a KeyGen API once and naming it a "ceremony" | Lacks evidence of authority, personnel, device, and custody | Approved plan, preflight, readback, evidence, and sign-off |
+| Two people in the room yet one holds all admin PINs/shares | Dual control/split knowledge can be bypassed | Genuine privilege separation and enforced quorums |
+| Two approval accounts belonging to the same human | Lacks independence | Identities/roles from trusted IdP, enforced SoD |
+| Manually splitting a private key into two text halves | Not evaluated secret sharing | HSM-supported recovery/threshold schemes |
+| Photographing private keys or key shares for the minutes | Minutes become a secret leakage vector | Record key ID, attributes, public fingerprint, event IDs |
+| Generating root KEK with `Random`/time/PID | Key is predictable | Policy-compliant CSPRNG/HSM KeyGen |
+| Claiming a clean histogram proves good entropy | Naive checks cannot prove RNG security | Rely on RNG architecture/health/proper evaluations |
+| Generating a mandatory non-exportable key in the app then importing it | Secret already existed outside HSM | Generate directly inside HSM boundary per plan |
+| Treating non-exportable HSM keys as immune to signing oracles | Principals can still call Sign without authorization | Usage policy, business approvals, IAM, and auditing |
+| Skipping device/partition ID verification | Key generated in wrong tenant/HSM | Preflight device identity and expected state |
+| Lacking stop conditions | Operator pushes forward despite tamper alarms or wrong plan | STOP/INDETERMINATE branches and fresh approvals |
+| Immediately retrying KeyGen after timeout | Can spawn duplicate orphan keys | Reconcile events/handles and idempotency plan |
+| Inferring material generation time from certificate issuance | Certificate issuance differs from KeyGen | Separate KeyGen, CSR/certificate, and activation timestamps |
+| Pairing an unauthenticated emailed public key with an HSM key | Can bind mismatched private/public keys | Fingerprints and evidence directly from key handle/provider |
+| Recording "everything PASS" despite skipping preflight | Falsifies audit integrity | Deviations, witnesses, and honest signed evidence |
+| Treating backup blob existence as sufficient | May fail restore in DR | Restore drills and dependency inventory |
+| Putting raw KEK into CI/CD secrets for easy deploy | Large key exposure surface | Key handles, HSM/KMS, protected operations |
+| Deleting old key right after generating new key | Legacy data may still need Decrypt/Unwrap | Migrate/rewrap/re-encrypt, retention, and verification |
+| Rotating KEK and assuming DEKs changed | DEKs and data ciphertexts do not change automatically | Distinguish key hierarchy and migration types |
+| Activating key immediately on KeyGen success | IAM/trust/consumers may not be ready | PRE_ACTIVE + separate activation plan |
+| Sharing one private key across CA, JWT, and code signing | Compromise spreads across trust domains | Key separation by purpose |
+| Keeping ceremony privileges indefinitely | Admin credentials are easy to abuse after event | JIT, timebound grants, revocation, and auditing |
+| Lacking key inventory/material versions | Unknown which key protects which data | Provenance, key ID, owner, cryptoperiod, and dependency graph |
+| Neglecting snapshot/nonce reuse after DR | May reuse (key,nonce) under AES-GCM | Restore-safe nonce/key strategy |
+| Not checking effective KMS/HSM grants after sign-off | Can bypass PRE_ACTIVE or export unintentionally | Effective permissions + negative tests |
 
-## 25. Checklist ceremony sẵn sàng dùng
+## 25. Ready-to-Use Ceremony Checklist
 
-**A. Kế hoạch và governance**
+**A. Planning and governance**
 
-- [ ] Đã xác định **purpose, key type, algorithm/parameter set, cryptoperiod, owner, môi trường và blast radius**.
-- [ ] Có approved plan version/digest, thời hạn và người duyệt có thẩm quyền.
-- [ ] Danh tính operator, custodian, witness độc lập đã được xác minh.
-- [ ] Có SoD, dual control hoặc M-of-N đúng mức rủi ro, không chỉ hai tài khoản của cùng người.
-- [ ] Có threat model và danh sách điều kiện dừng, cùng xử lý nhánh KeyGen kết quả không xác định.
-- [ ] Ceremony có cần theo yêu cầu hợp đồng/PKI/tuân thủ cụ thể không? Đã kiểm tra tiêu chuẩn và phạm vi áp dụng?
+- [ ] Defined **purpose, key type, algorithm/parameter set, cryptoperiod, owner, environment, and blast radius**.
+- [ ] Approved plan version/digest, expiration, and authorized approvers.
+- [ ] Operator, custodian, and independent witness identities verified.
+- [ ] SoD, dual control, or M-of-N matched to risk—not merely two accounts of the same person.
+- [ ] Threat model, stop conditions, and handling for indeterminate KeyGen results defined.
+- [ ] Checked whether ceremony must meet specific contractual/PKI/compliance standards and verified exact scope.
 
-**B. Thiết bị, nguồn ngẫu nhiên và custody**
+**B. Devices, randomness source, and custody**
 
-- [ ] Đúng HSM/device/partition/security domain, firmware/config và trạng thái tamper/health đạt yêu cầu.
-- [ ] RNG/CSPRNG/DRBG theo phương thức được phê duyệt; có evidence phù hợp mà không log seed.
-- [ ] Key export/sensitive/usage attributes được áp dụng đúng khi tạo và có thể readback.
-- [ ] Không có đường backup/export ngoài thiết kế; root secrets không được in màn hình hoặc ghi log.
-- [ ] Smartcard/shares/tokens được kiểm kê, niêm phong và chain of custody rõ.
-- [ ] Remote/cloud KMS ceremony ghi rõ **điều provider khẳng định** và **điều operator trực tiếp chứng kiến**.
+- [ ] Verified exact HSM/device/partition/security domain, firmware/config, and tamper/health status.
+- [ ] Approved RNG/CSPRNG/DRBG method with appropriate evidence without logging seeds.
+- [ ] Key export/sensitive/usage attributes applied at creation and readable via readback.
+- [ ] No out-of-design backup/export paths; root secrets never printed onscreen or logged.
+- [ ] Smartcards/shares/tokens inventoried, tamper-sealed, and chain of custody clear.
+- [ ] Remote/cloud KMS ceremonies clearly separate **what the provider asserts** from **what the operator directly witnessed**.
 
-**C. KeyGen và readback**
+**C. KeyGen and readback**
 
-- [ ] KeyGen chỉ diễn ra sau preflight PASS và approval hợp lệ.
-- [ ] Đã ghi operation/request ID, key ID/handle, algorithm, material origin, key attributes và timestamps.
-- [ ] Không lấy raw private/symmetric key chỉ để chứng minh tạo khóa.
-- [ ] Public key/fingerprint/CSR liên kết đúng với key handle khi là key pair.
-- [ ] KeyGen timeout/partial result đã được đối soát trước retry.
-- [ ] Key ở trạng thái **PRE_ACTIVE** hoặc trạng thái usage được phê duyệt, không tự dùng production.
+- [ ] KeyGen runs only after preflight PASS and valid approvals.
+- [ ] Recorded operation/request ID, key ID/handle, algorithm, material origin, key attributes, and timestamps.
+- [ ] Never exported raw private/symmetric keys merely to prove key creation.
+- [ ] Public key/fingerprint/CSR accurately bound to key handle for key pairs.
+- [ ] Any KeyGen timeout/partial result reconciled prior to retry.
+- [ ] Key placed in **PRE_ACTIVE** or approved usage state, never implicitly live for production.
 
-**D. Backup, khôi phục và vòng đời**
+**D. Backups, recovery, and lifecycle**
 
-- [ ] Backup/escrow (nếu cần) theo provider/HSM scheme được phê duyệt, không làm lộ raw secret.
-- [ ] Có restore drill với dữ liệu thử và kiểm tra đúng key/algorithm/attributes.
-- [ ] Có kế hoạch custodian turnover, DR region/backup compatibility và quota/availability.
-- [ ] Key inventory đã có owner, key ID/version, key generation time, provenance, policy và phụ thuộc.
-- [ ] Activation, cryptoperiod, key usage, trust publication và rotation có kế hoạch riêng.
-- [ ] Hủy/retire key cũ chỉ sau khi kiểm tra ciphertext, wrapped DEK, certificate và backup phụ thuộc.
+- [ ] Backup/escrow (if needed) uses approved provider/HSM schemes without exposing raw secrets.
+- [ ] Restore drill executed with test data verifying exact key/algorithm/attributes.
+- [ ] Plans for custodian turnover, DR region/backup compatibility, and quotas/availability.
+- [ ] Key inventory holds owner, key ID/version, key generation time, provenance, policy, and dependencies.
+- [ ] Separate plans for activation, cryptoperiod, key usage, trust publication, and rotation.
+- [ ] Old keys retired/destroyed only after checking dependent ciphertexts, wrapped DEKs, certificates, and backups.
 
-**E. Audit và sign-off**
+**E. Audit and sign-off**
 
-- [ ] Biên bản ghi role/identity, plan ID/digest, device ID, key handle, timestamps và kết quả.
-- [ ] Logs/evidence được bảo vệ khỏi sửa/xóa tùy tiện, có quyền truy cập và retention.
-- [ ] Không ghi raw DEK/KEK/private key, seed, HSM PIN hoặc key shares.
-- [ ] Witness xác nhận những bước thực tế đã quan sát; deviation/exception được nêu trung thực.
-- [ ] Quyền tạm thời đã được thu hồi; key được bàn giao cho owner/activation controller.
-- [ ] Mục nào chưa hoàn tất được báo **PENDING** thay vì gọi toàn bộ vòng đời là COMPLETED.
+- [ ] Minutes record roles/identities, plan ID/digest, device ID, key handle, timestamps, and outcomes.
+- [ ] Logs/evidence protected against tampering/deletion, with access control and retention.
+- [ ] Never recorded raw DEKs/KEKs, private keys, seeds, HSM PINs, or key shares.
+- [ ] Witness attested strictly to observed steps; deviations/exceptions stated honestly.
+- [ ] Temporary privileges revoked; key handed over to owner/activation controller.
+- [ ] Unfinished items marked **PENDING** rather than labeling the entire lifecycle COMPLETED.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1. Key generation ceremony có khác một lời gọi `KeyGenerator.generateKey()` không?**  
-Có. KeyGen tạo vật liệu; ceremony bổ sung **ủy quyền, ranh giới thiết bị, custody, kiểm tra, nhân sự độc lập và bằng chứng** cho trường hợp cần mức bảo đảm cao.
+**1. Does a key generation ceremony differ from calling `KeyGenerator.generateKey()`?**  
+Yes. KeyGen creates key material; a ceremony adds **authorization, device boundaries, custody, checks, independent personnel, and evidence** when higher assurance is required.
 
-**2. Có cần ceremony thủ công cho mỗi session key TLS hoặc DEK per-object không?**  
-Không thông thường. Nên sinh/dẫn xuất bằng **CSPRNG/KMS hoặc giao thức chuẩn** với policy và audit thích hợp. Ceremony thủ công dành cho key có tác động và yêu cầu bảo đảm cao hơn.
+**2. Is a manual ceremony needed for every TLS session key or per-object DEK?**  
+Not normally. Generate/derive them via **CSPRNG/KMS or standard protocols** with proper policies and audits. Manual ceremonies fit keys with high impact and higher assurance needs.
 
-**3. Vì sao HSM key non-exportable chưa đủ?**  
-Vì principal vẫn có thể lạm dụng phép **Sign, Decrypt hoặc Unwrap** nếu được cấp quyền quá rộng. Non-exportable bảo vệ vật liệu khỏi một loại export, không thay business authorization.
+**3. Why is a non-exportable HSM key insufficient on its own?**  
+Because a principal can still abuse **Sign, Decrypt, or Unwrap** permissions if granted too broadly. Non-exportable protects material from one class of export; it does not replace business authorization.
 
-**4. Hai người cùng giữ một bản full master key có nghĩa đã split knowledge chưa?**  
-Không. Mỗi người đã có full secret; cần cơ chế phân chia thực sự hoặc một quorum được HSM cưỡng chế theo thiết kế.
+**4. If two people both hold copies of the full master key, is that split knowledge?**  
+No. Each person holds the entire secret; true splitting requires a designed threshold scheme or HSM-enforced quorum.
 
-**5. Approval 2/3 trên ticketing có đồng nghĩa M-of-N cryptographic secret sharing không?**  
-Không. Approval kiểm soát quyết định; cryptographic threshold kiểm soát khả năng sử dụng/khôi phục key material theo scheme.
+**5. Does a 2/3 approval in ticketing equal M-of-N cryptographic secret sharing?**  
+No. Approvals govern human decisions; cryptographic thresholds govern key-material use/recovery per scheme.
 
-**6. Có nên ghi HSM PIN hoặc key share vào biên bản để audit dễ hơn không?**  
-Không. Audit cần metadata và chứng cứ về hành động, không cần raw secrets. Biên bản chứa secret sẽ trở thành một nơi cần bảo vệ như kho key và có thể phá mục tiêu ceremony.
+**6. Should HSM PINs or key shares be recorded in ceremony minutes for easier auditing?**  
+No. Audits need metadata and action evidence, not raw secrets. Minutes holding secrets become another critical key vault and can defeat the ceremony's purpose.
 
-**7. Một HSM KeyGen bị timeout, operator có nên gọi lại cùng lệnh ngay không?**  
-Không mặc định. Key có thể đã được tạo. Cần **đối soát key handles/audit/operation ID**, đánh dấu INDETERMINATE nếu chưa rõ để tránh orphan key.
+**7. When an HSM KeyGen times out, should the operator immediately rerun the same command?**  
+Not by default. The key may already exist. **Reconcile key handles/audits/operation IDs**, marking INDETERMINATE if unclear to avoid orphan keys.
 
-**8. Khi tạo private signing key, có thể công khai public key không?**  
-Có, nếu đúng use case và policy; nhưng phải **xác thực nguồn và ràng buộc** public key/fingerprint với private key HSM theo bằng chứng. Public key công khai không tự chứng minh danh tính issuer.
+**8. When creating a private signing key, can the public key be published?**  
+Yes, when aligned with use case and policy; yet you must **authenticate the source and bind** the public key/fingerprint to the HSM private key via evidence. A public key does not prove issuer identity by itself.
 
-**9. Chứng thư CA có `notBefore` hôm nay, vậy private key chắc vừa KeyGen hôm nay?**  
-Không. Key material generation time và certificate validity/issuance là hai sự kiện khác nhau. Có thể tái sử dụng key cũ khi cấp chứng thư mới nếu chính sách cho phép.
+**9. A CA certificate has `notBefore` today; does that guarantee the private key was generated today?**  
+No. Key material generation time and certificate issuance/validity are separate events. An existing key can be reused across new certificates if policy permits.
 
-**10. Tại sao không tạo root KEK bằng seed từ thời gian rồi dùng AES-256?**  
-Vì thời gian có thể đoán được, không cung cấp đủ entropy. **Độ dài AES key không bù được nguồn sinh yếu**.
+**10. Why is generating a root KEK with time-based seeding and AES-256 insufficient?**  
+Time is predictable and lacks sufficient entropy. **AES key length cannot cure a weak generation source.**
 
-**11. Một HSM đáp ứng API KeyGen có bảo đảm RNG luôn khỏe không?**  
-Không được kết luận chỉ từ API success. Cần health/operational evidence và đánh giá phương pháp sinh key phù hợp môi trường.
+**11. Does an HSM succeeding on KeyGen API prove the RNG is always healthy?**  
+Do not infer solely from API success. You need health/operational evidence and environment-appropriate generation evaluation.
 
-**12. Key ceremony thành công có nghĩa khóa đã Active trong production?**  
-Không. Key có thể là **PRE_ACTIVE**, chờ IAM grants, trust distribution, policy review và controlled cutover.
+**12. Does a completed key ceremony mean the key is already Active in production?**  
+No. The key may be **PRE_ACTIVE**, awaiting IAM grants, trust distribution, policy review, and controlled cutover.
 
-**13. Backup blob tồn tại có chứng minh key có thể restore không?**  
-Không. Có thể thiếu key shares, security-domain material, quyền hoặc tương thích provider. Cần **restore drill** với dữ liệu thử.
+**13. Does the existence of a backup blob prove a key can be restored?**  
+No. Key shares, security-domain material, permissions, or provider compatibility may be missing. Run a **restore drill** with test data.
 
-**14. Khi rotate KEK, DEK cũ có được sinh lại tự động không?**  
-Không. **Rewrap DEK** có thể đổi lớp bảo vệ mà không đổi raw DEK; muốn đổi DEK phải tạo material mới và xử lý reencrypt theo thiết kế.
+**14. When rotating a KEK, are old DEKs automatically regenerated?**  
+No. **Rewrapping DEKs** changes the wrapping layer without altering raw DEKs; changing DEKs requires generating fresh material and re-encrypting per design.
 
-**15. Có nên hủy root KEK cũ ngay khi đã có root KEK mới không?**  
-Không nếu còn KEK nhánh/DEK/ciphertext/backup phụ thuộc. Cần kiểm kê, migration, retention và kiểm tra khôi phục trước khi hủy.
+**15. Should an old root KEK be destroyed right after creating a new root KEK?**  
+Not while dependent branch KEKs/DEKs/ciphertexts/backups remain. Inventory, migrate, check retention, and test recovery before destruction.
 
-**16. Trong cloud KMS, operator có thể chứng minh mình đã quan sát physical entropy source của HSM không?**  
-Thường không nếu chỉ tương tác qua API. Phải trình bày đúng **provider assertions, metadata và giới hạn quan sát**, không bịa chứng cứ trực tiếp.
+**16. In cloud KMS, can an operator prove they directly observed the HSM's physical entropy source?**  
+Usually not when interacting solely via APIs. Report **provider assertions, metadata, and observation limits** accurately without fabricating direct evidence.
 
-**17. Nếu một key share bị quay phim, chỉ xóa video là đủ an toàn chưa?**  
-Không. Có thể có bản sao; phải đánh giá phạm vi compromise và xử lý shares/key theo incident response.
+**17. If a key share is caught on video, is deleting the video sufficient?**  
+No. Copies may exist; assess compromise scope and handle shares/keys per incident response.
 
-**18. Mục tiêu key ceremony có liên quan đến operator responsibility không?**  
-Có. Operator **thực thi** theo plan và ghi bằng chứng, còn key owner/security authority **quyết định/thẩm định** purpose, rủi ro và quyền; witness/custodian bổ sung kiểm soát độc lập.
+**18. Does a key ceremony's goal involve operator accountability?**  
+Yes. Operators **execute** per plan and record evidence, while key owners/security authorities **decide/approve** purpose, risk, and permissions; witnesses/custodians add independent checks.
 
-**19. Mất key-generation time gốc khi import có thể ghi materialGeneratedAt=importedAt không?**  
-Không. Chỉ có thể ghi import time chắc chắn; generation time phải là **UNKNOWN** nếu thiếu bằng chứng.
+**19. If original generation time is lost during an import, can you set `materialGeneratedAt=importedAt`?**  
+No. Only the import time is certain; generation time must remain **UNKNOWN** if evidence is missing.
 
-**20. Tại sao không đủ nếu chỉ đọc “KeyGen succeeded” trong log?**  
-Vì chưa xác minh key attributes, device/partition, usage permissions, backup/recovery, inventory, chứng cứ approvals và khả năng hoạt động end-to-end theo purpose.
+**20. Why is reading "KeyGen succeeded" in a log insufficient?**  
+Because you have not verified key attributes, device/partition, usage permissions, backup/recovery, inventory, approval evidence, and end-to-end functional operation per purpose.
 
-## 27. Thuật ngữ nhanh và kết luận
+## 27. Quick Glossary and Conclusion
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Key generation ceremony** | Quy trình tạo khóa có kiểm soát về người, thiết bị, quyền, chứng cứ và hậu kiểm |
-| **KeyGen** | Phép sinh key material/key pair theo một thuật toán |
-| **Entropy source** | Nguồn vật lý/hệ thống cung cấp độ bất định để khởi tạo RNG/DRBG |
-| **CSPRNG / DRBG** | Bộ sinh ngẫu nhiên mật mã / bộ sinh bit giả ngẫu nhiên tất định |
-| **HSM/KMS** | Thiết bị/dịch vụ bảo vệ và thực hiện phép toán quản lý khóa theo khả năng |
-| **Key custodian** | Người/cơ chế giữ phần thông tin hoặc quyền khôi phục khóa |
-| **Dual control / SoD** | Kiểm soát cần nhiều bên; tách nhiệm vụ để giảm xung đột/quyền quá rộng |
-| **Split knowledge / M-of-N** | Phân chia bí mật/quyền khôi phục theo thiết kế; có ngưỡng tối thiểu |
-| **Chain of custody** | Bằng chứng ai giữ/chuyển thiết bị, tokens, shares và tình trạng |
-| **Non-exportable** | Thuộc tính hạn chế export key material theo API/thiết kế; không loại bỏ nguy cơ lạm dụng quyền |
-| **Key provenance** | Nguồn gốc/vết lịch sử KeyGen, import, restore hoặc replication |
-| **Key inventory** | Danh mục key ID/version, owner, algorithm, lifecycle, phụ thuộc và evidence |
-| **PRE_ACTIVE** | Key đã tạo/nhập nhưng chưa được phép new-use theo policy |
-| **Originator-use period** | Giai đoạn key được phép tạo ciphertext/chữ ký/MAC mới |
-| **Recipient-use period** | Giai đoạn key còn cần để Decrypt/Verify output lịch sử |
-| **KEK/DEK** | Khóa bọc/bảo vệ DEK và khóa mã hóa dữ liệu thực tế |
-| **Rewrap / reencrypt** | Đổi lớp bọc DEK / đổi khóa và ciphertext dữ liệu |
-| **Readback** | Đọc lại key attributes, key handle, state và evidence sau thao tác |
-| **INDETERMINATE** | Không thể xác định KeyGen thành công hay chưa; phải đối soát |
-| **Restore drill** | Thử nghiệm có kiểm soát để chứng minh khôi phục key và dữ liệu |
+| **Key generation ceremony** | Controlled key-creation workflow governing people, devices, permissions, evidence, and post-checks |
+| **KeyGen** | Operation generating key material/key pair under an algorithm |
+| **Entropy source** | Physical/system source supplying unpredictability to seed an RNG/DRBG |
+| **CSPRNG / DRBG** | Cryptographic pseudorandom generator / deterministic random bit generator |
+| **HSM/KMS** | Device/service protecting keys and executing key-management operations per capability |
+| **Key custodian** | Person/mechanism holding key-recovery shares or recovery authority |
+| **Dual control / SoD** | Multi-party execution control; separation of duties reducing conflicts/excessive rights |
+| **Split knowledge / M-of-N** | Splitting secrets/recovery rights by design with a minimum threshold |
+| **Chain of custody** | Evidence trail showing who held/transferred devices, tokens, shares, and seal state |
+| **Non-exportable** | Attribute restricting key-material export per API/design; does not eliminate permission abuse |
+| **Key provenance** | Origin/history trail of KeyGen, import, restore, or replication |
+| **Key inventory** | Catalog of key IDs/versions, owners, algorithms, lifecycles, dependencies, and evidence |
+| **PRE_ACTIVE** | Key created/imported yet not yet permitted for new-use per policy |
+| **Originator-use period** | Window during which a key may create new ciphertexts/signatures/MACs |
+| **Recipient-use period** | Window during which a key remains needed to Decrypt/Verify historical outputs |
+| **KEK/DEK** | Key wrapping/protecting DEKs and key encrypting actual data |
+| **Rewrap / reencrypt** | Changing DEK wrapping layer / changing DEK and data ciphertext |
+| **Readback** | Reading back key attributes, handle, state, and evidence after an operation |
+| **INDETERMINATE** | Unable to determine whether KeyGen succeeded; must reconcile |
+| **Restore drill** | Controlled exercise proving keys and data can be recovered |
 
-**Key generation ceremony là một cơ chế quản trị có yếu tố mật mã, không phải nghi lễ hành chính.** Mục tiêu không chỉ tạo key đủ mạnh, mà còn tạo ra **bằng chứng đáng tin rằng key được sinh đúng nơi, đúng người, đúng thuật toán và đúng quyền**, không bị lộ do quy trình, có khả năng khôi phục khi chính sách yêu cầu và có lịch sử kiểm toán rõ.
+**A key generation ceremony is a governance mechanism with cryptographic elements, not administrative theater.** Its goal is not only creating a strong key, but producing **trustworthy evidence that the key was generated in the right place, by the right people, with the right algorithm and permissions**, uncompromised by the process, recoverable if policy requires, and backed by clear audit history.
 
-Một luồng tốt là **threat model → approved plan → độc lập vai trò/quorum → HSM/entropy preflight → KeyGen → readback attributes → custody/backup/restore assurance → inventory/sign-off → activation riêng → quản lý cryptoperiod và rotation**. Mỗi bước cần có **điều kiện dừng, actor chịu trách nhiệm, nguồn chứng cứ và cách xử lý bất thường**.
+A sound flow is **threat model → approved plan → independent roles/quorum → HSM/entropy preflight → KeyGen → attribute readback → custody/backup/restore assurance → inventory/sign-off → separate activation → cryptoperiod and rotation management**. Each step requires **stop conditions, accountable actors, evidence sources, and anomaly handling**.
 
-Trong **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, nghi thức tạo khóa chỉ là điểm khởi đầu của vòng đời. Sau KeyGen, hệ thống vẫn phải bảo vệ **quyền Encrypt/Decrypt/Wrap/Unwrap/Sign/Decapsulate**, quản lý DEK/KEK, nguồn tin cậy của public key, nonce/AEAD, usage policy, audit và khả năng đọc dữ liệu lịch sử. Một ceremony được xem là có giá trị khi **mức bảo đảm được mô tả chính xác, bằng chứng có thể kiểm chứng và vật liệu khóa vẫn được kiểm soát an toàn từ lúc sinh đến khi hủy**.
+In **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, a key generation ceremony is merely the lifecycle's starting point. Post-KeyGen, the system must still guard **Encrypt/Decrypt/Wrap/Unwrap/Sign/Decapsulate rights**, manage DEKs/KEKs, public-key trust sources, nonces/AEAD, usage policies, auditing, and historical readability. A ceremony proves valuable when **assurances are accurately scoped, evidence is verifiable, and key material remains safely controlled from creation through destruction**.

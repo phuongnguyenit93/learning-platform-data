@@ -1,10 +1,10 @@
-# Retry không làm lộ token trong giao tiếp service-to-service
+# Retrying Without Leaking Tokens in Service-to-Service Communication
 
-## 1. Vì sao retry có thể trở thành lỗ hổng bảo mật token?
+## 1. Why Can Retries Become a Token Security Vulnerability?
 
-Trong hệ thống **service-to-service**, một dịch vụ thường gọi dịch vụ khác bằng access token. Khi gặp timeout, mất kết nối, `429 Too Many Requests` hoặc `503 Service Unavailable`, client có thể tự động **retry** (gửi lại request). Retry có ích cho khả năng phục hồi nhưng cũng tạo thêm lần sử dụng credential, mở rộng thời gian xử lý và tăng nguy cơ token xuất hiện ở những nơi không được phép.
+In **service-to-service** systems, one service frequently calls another using an access token. When encountering timeouts, connection drops, `429 Too Many Requests`, or `503 Service Unavailable`, the client may automatically **retry** (resend the request). Retries improve resilience, yet also create extra credential transmissions, extend processing windows, and increase the risk of tokens appearing where they are not permitted.
 
-Ví dụ `order-service` gọi `inventory-service`:
+For example, `order-service` calls `inventory-service`:
 
 ```http
 POST /reservations HTTP/1.1
@@ -15,93 +15,93 @@ Content-Type: application/json
 {"orderId":"ORD-42","sku":"A-123","quantity":1}
 ```
 
-Nếu request bị timeout, hệ thống cần trả lời **hai câu hỏi độc lập**:
+If the request times out, the system must answer **two independent questions**:
 
-1. **Có nên retry thao tác không?** Có thể inventory đã giữ hàng thành công trước khi response bị mất. Gửi lại mà không có idempotency có thể giữ hàng hai lần.
-2. **Nếu retry thì token có còn được bảo vệ không?** Token không được lọt vào log, trace, retry queue, URL, exception, proxy không tin cậy hoặc một host khác do redirect.
+1. **Should the operation be retried?** Inventory might already have reserved the stock before the response was lost. Resending without idempotency could reserve stock twice.
+2. **If retried, is the token still protected?** The token must never leak into logs, traces, retry queues, URLs, exceptions, untrusted proxies, or a different host due to redirects.
 
-Trong module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, bài học này kết hợp **vòng đời access token**, JWT/opaque token, kiểm tra `iss`/`aud`/`scope`, OAuth 2.0/OIDC và nguy cơ token bị đánh cắp/phát lại. **Retry an toàn** là việc bảo toàn cả *tính đúng đắn của nghiệp vụ* lẫn *ranh giới sử dụng token*.
+In the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, this lesson brings together **access token lifecycles**, JWT/opaque tokens, `iss`/`aud`/`scope` validation, OAuth 2.0/OIDC, and token theft/replay risks. **Safe retrying** means preserving both *business correctness* and *token usage boundaries*.
 
-**Nguyên tắc cốt lõi:** Mỗi lần thử lại phải được coi là một lần gửi request có xác thực mới về mặt kiểm soát: đúng service đích, đúng token/audience, đúng quyền, đúng giới hạn retry, và không rò bí mật qua telemetry hoặc thành phần trung gian.
+**Core principle:** Every retry attempt must be treated as a new authenticated request from a control standpoint: exact target service, right token/audience, right permissions, strict retry bounds, and zero secret leaks via telemetry or intermediaries.
 
-## 2. Xác định ranh giới tin cậy trước khi thiết kế retry
+## 2. Defining Trust Boundaries Before Designing Retries
 
-Một đường gọi phổ biến:
+A typical call path:
 
 ```mermaid
 flowchart LR
-    A["Order Service"] -->|"Request có T_inventory"| C["HTTP client / retry filter"]
+    A["Order Service"] -->|"Request with T_inventory"| C["HTTP client / retry filter"]
     C -->|"TLS/mTLS"| G["Egress proxy / service mesh"]
     G -->|"TLS/mTLS"| I["Inventory API"]
-    C -.->|"Chỉ metadata an toàn"| O["Logs / Traces / Metrics"]
-    A -->|"Xin token có aud=inventory-api"| S["Authorization Server / STS"]
+    C -.->|"Safe metadata only"| O["Logs / Traces / Metrics"]
+    A -->|"Request token with aud=inventory-api"| S["Authorization Server / STS"]
 ```
 
-| Thành phần | Có thể cần gì? | Không nên được nhận gì? |
+| Component | What May It Need? | What Must It Never Receive? |
 |---|---|---|
-| `order-service` và credential provider | Access token hoặc bằng chứng để lấy token | Token dành cho service khác hoặc quyền rộng không cần thiết |
-| HTTP client | Token chính xác cho request đã kiểm soát | Token trong exception, retry history, query string |
-| Egress proxy / mesh | Thông tin kết nối và metadata định tuyến; credential chỉ nếu có hợp đồng rõ | Bản sao token trong access log, debug dump |
-| `inventory-api` | Token có `aud=inventory-api` và scope phù hợp | ID token hoặc token dành cho API khác |
-| Log / metric / trace | Route ID, attempt, status, latency, error code đã làm sạch | `Authorization`, `Cookie`, `access_token`, refresh token, DPoP proof và credential nguồn |
-| Retry queue / DLQ | Message ID và dữ liệu nghiệp vụ tối thiểu | Bearer token được lưu lại để phát lại sau nhiều giờ |
+| `order-service` and credential provider | Access token or proof to acquire tokens | Tokens meant for other services or unnecessary broad permissions |
+| HTTP client | Exact token for the controlled request | Tokens in exceptions, retry history, or query strings |
+| Egress proxy / mesh | Connection info and routing metadata; credentials only under explicit contract | Copies of tokens in access logs or debug dumps |
+| `inventory-api` | Token with `aud=inventory-api` and matching scope | ID tokens or tokens meant for other APIs |
+| Logs / metrics / traces | Sanitized route ID, attempt, status, latency, error code | `Authorization`, `Cookie`, `access_token`, refresh tokens, DPoP proofs, and source credentials |
+| Retry queue / DLQ | Message ID and minimal business payload | Bearer tokens stored for replay hours later |
 
-**Token chỉ nên đi qua những hop thực sự có nhiệm vụ xử lý nó.** Tầng proxy có thể phải chuyển tiếp `Authorization` để upstream xác thực, nhưng không vì thế mà được lưu token vào log hoặc chuyển sang upstream bất kỳ.
+**Tokens should only traverse hops genuinely responsible for handling them.** A proxy layer may need to forward `Authorization` so the upstream can authenticate, yet must never log the token or send it to arbitrary upstreams.
 
-Cả **JWT access token** và **opaque access token** đều là bí mật nếu chúng là bearer token. JWT chứa claims dễ đọc hơn không làm nó ít nhạy cảm. **Refresh token** không nên chuyển tới business API hoặc đặt trong một retry queue chung; nó phải được giữ ở thành phần có trách nhiệm xin access token mới. **OIDC ID token** không thay thế access token của resource server.
+Both **JWT access tokens** and **opaque access tokens** are secrets when used as bearer tokens. Having readable claims in a JWT does not make it less sensitive. **Refresh tokens** must never be sent to business APIs or placed in shared retry queues; they belong strictly in the component responsible for acquiring new access tokens. **OIDC ID tokens** never replace resource server access tokens.
 
-## 3. Phân loại lỗi: khi nào retry và khi nào dừng?
+## 3. Classifying Errors: When to Retry and When to Stop
 
-Chính sách retry phải dựa trên **lỗi thực tế, loại thao tác, khả năng lặp an toàn và deadline**. Không cấu hình `retry mọi status != 200`.
+Retry policies must depend on the **actual error, operation type, safe repeatability, and deadline**. Never configure `retry on any status != 200`.
 
-| Tình huống | Quy tắc gợi ý | Lý do |
+| Situation | Recommended Rule | Reason |
 |---|---|---|
-| `200–299` | Thành công, không retry | Upstream đã trả kết quả phù hợp |
-| `400 Bad Request`, `422` | Thường không retry | Input hoặc luật nghiệp vụ sai |
-| `401 Unauthorized` | Không retry mù; có thể làm mới token **tối đa một lần** theo quy tắc rõ ràng | Credential thiếu/sai/hết hạn; gửi lại cùng token thường vô ích |
-| `403 Forbidden` | Không tự xin token quyền cao hơn hoặc retry | Quyền không đủ; retry không thay đổi chính sách |
-| `404 Not Found` | Mặc định không retry | Resource không tồn tại; chỉ ngoại lệ khi hợp đồng eventual consistency định nghĩa rõ |
-| `408 Request Timeout` | Có thể cân nhắc với thao tác idempotent, deadline còn | Không chắc server đã xử lý hay chưa |
-| `429 Too Many Requests` | Retry có giới hạn nếu thao tác an toàn; tuân thủ `Retry-After` khi có và hợp lệ | Tránh tăng tải, tôn trọng throttling |
-| `500/502/503/504` | Retry có giới hạn cho thao tác đọc/idempotent | Có thể là lỗi tạm thời nhưng không chứng minh request chưa chạy |
-| Lỗi DNS/kết nối/timeout | Chỉ retry khi destination vẫn đáng tin và ngữ nghĩa thao tác cho phép | Timeout sau khi gửi không chứng minh backend chưa thực thi |
-| `3xx` redirect | Mặc định **không tự theo redirect** trên request có Bearer token | Tránh chuyển token qua origin hoặc host khác |
-| Lỗi OAuth `invalid_client`, `invalid_grant`, `invalid_scope` | Không retry liên tục | Lỗi xác thực/cấp quyền/cấu hình, dễ tạo vòng lặp |
-| STS trả `429` hoặc `503` | Retry có budget riêng và backoff, nếu grant và chính sách cho phép | Tránh làm cạn tài nguyên cấp token |
+| `200–299` | Success, do not retry | Upstream already returned a valid result |
+| `400 Bad Request`, `422` | Normally do not retry | Invalid input or business rule violation |
+| `401 Unauthorized` | Do not retry blindly; may refresh token **at most once** per explicit rules | Missing/invalid/expired credential; resending the exact same token is usually futile |
+| `403 Forbidden` | Never auto-request higher-privileged tokens or retry | Insufficient permissions; retrying does not change policy |
+| `404 Not Found` | Do not retry by default | Resource does not exist; exceptions only if eventual-consistency contracts explicitly define it |
+| `408 Request Timeout` | Consider for idempotent operations with remaining deadline | Uncertain whether server already processed it |
+| `429 Too Many Requests` | Bounded retry if operation is safe; honor valid `Retry-After` | Avoid amplifying load; respect throttling |
+| `500/502/503/504` | Bounded retry for read/idempotent operations | May be transient, though does not prove request failed to run |
+| DNS/connection/timeout errors | Retry only while destination remains trusted and operation semantics allow | Timeout after sending does not prove backend didn't execute |
+| `3xx` redirects | **Disable automatic redirects** by default on requests carrying Bearer tokens | Prevents forwarding tokens to another origin or host |
+| OAuth `invalid_client`, `invalid_grant`, `invalid_scope` | Do not retry continuously | Authentication/grant/config failure; easily creates loops |
+| STS returns `429` or `503` | Retry with dedicated budget and backoff if grant and policy allow | Prevents exhausting token-issuance capacity |
 
-`Retry-After` có thể là số giây hoặc HTTP-date; client cần parse đúng, giới hạn mức tối đa và tôn trọng **deadline tổng thể**. Không chờ vô hạn nếu upstream trả một giá trị rất lớn hoặc vô lý.
+`Retry-After` can be a number of seconds or an HTTP-date; clients must parse it properly, cap maximum wait times, and respect the **overall deadline**. Never wait indefinitely if an upstream returns an absurdly large or invalid value.
 
-Một lỗi transport không đồng nghĩa “chưa gửi request”. Ví dụ response `201 Created` có thể đã được server tạo ra nhưng mất trên đường về. Vì vậy **retry policy của HTTP và idempotency của nghiệp vụ phải được thiết kế cùng nhau**.
+A transport error does not mean “request never sent”. For example, a `201 Created` response may have been produced on the server and lost in transit. Therefore, **HTTP retry policy and business idempotency must be designed together**.
 
-## 4. Bảy điều kiện bất biến để retry không lộ token
+## 4. Seven Invariants So Retries Never Leak Tokens
 
-Áp dụng cho mọi lần thử `n = 1, 2, ...`:
+Apply across every attempt `n = 1, 2, ...`:
 
-1. **Destination cố định hoặc được kiểm tra:** request chỉ đến origin/host thuộc allowlist; không theo redirect tùy ý. Kiểm tra cả DNS/service discovery và cấu hình egress.
-2. **Token đúng audience và phạm vi:** `aud` phải phù hợp resource server; `scope` đủ cho hành động nhưng không thừa; `iss` và loại token đúng hợp đồng.
-3. **Credential được gắn tại điểm gửi:** access token lấy từ token provider an toàn cho lần thử hiện tại; không serialize cả request có token vào queue hay log.
-4. **Không đưa secret vào telemetry:** chỉ ghi thông tin không nhạy cảm như service ID, route, attempt, status, latency và error class.
-5. **Số lần thử, tổng thời gian và mức đồng thời bị giới hạn:** tránh retry storm; tôn trọng cancellation và deadline.
-6. **Ngữ nghĩa thao tác được bảo toàn:** chỉ tự retry thao tác idempotent hoặc request có cơ chế deduplication được server hỗ trợ.
-7. **Lỗi xác thực xử lý riêng:** `401`/`403` không được biến thành cơ hội lấy token quyền cao hơn, đổi audience sang một service khác hoặc “fail open”.
+1. **Fixed or verified destination:** requests go only to allowlisted origins/hosts; never follow arbitrary redirects. Verify DNS/service discovery and egress configs as well.
+2. **Right token audience and scope:** `aud` must match the resource server; `scope` suffices for the action without over-privileging; `iss` and token type match contract.
+3. **Credentials attached at send time:** fetch the access token from a secure token provider for the current attempt; never serialize full token-bearing requests into queues or logs.
+4. **No secrets in telemetry:** record only non-sensitive metadata such as service ID, route, attempt, status, latency, and error class.
+5. **Bounded attempts, total duration, and concurrency:** prevent retry storms; honor cancellation and deadlines.
+6. **Operation semantics preserved:** automatically retry only idempotent operations or requests backed by server-supported deduplication.
+7. **Authentication errors handled separately:** `401`/`403` must never become excuses to grab higher-privileged tokens, switch audience to another service, or “fail open”.
 
-Các điều kiện trên phải áp dụng cho **SDK, reverse proxy, API Gateway, service mesh và application code**. Nếu cả bốn tầng đều tự retry ba lần, một request có thể bị nhân lên thành hàng chục lần gọi upstream; token và tải hệ thống cũng bị nhân lên tương ứng.
+These invariants must hold across **SDKs, reverse proxies, API Gateways, service meshes, and application code**. If all four layers independently retry three times, one request can multiply into dozens of upstream calls; token exposure and system load multiply accordingly.
 
-## 5. Các đường rò rỉ token thường bị bỏ sót khi retry
+## 5. Often-Overlooked Token Leak Paths During Retries
 
-### 5.1. Log toàn bộ request và exception
+### 5.1. Logging Full Requests and Exceptions
 
-**Cách không an toàn:**
+**Unsafe approach:**
 
 ```java
-// CẤM trong code production:
+// FORBIDDEN in production code:
 log.warn("Retry request={}, exception={}", request, exception);
 log.debug("Headers: {}", request.headers());
 ```
 
-Tùy HTTP library và tracing filter, `request.toString()` hoặc debug dump có thể chứa header nhạy cảm; exception có thể mang URI, request metadata hoặc payload. Không giả định thư viện luôn che Bearer token.
+Depending on HTTP libraries and tracing filters, `request.toString()` or debug dumps can expose sensitive headers; exceptions can carry URIs, request metadata, or payloads. Never assume libraries automatically redact Bearer tokens.
 
-**Cách an toàn hơn:**
+**Safer approach:**
 
 ```java
 log.warn(
@@ -110,32 +110,32 @@ log.warn(
 );
 ```
 
-Ví dụ trên **không log token, URL kèm query, request body hoặc nguyên vẹn headers**. Trên production, dùng structured logging với allowlist trường và bộ lọc redact ở tầng logger/APM. Những giá trị có thể chứa PII như subject, tenant và user ID cũng cần chính sách riêng.
+This example **logs no tokens, query-bearing URLs, request bodies, or raw headers**. In production, use structured logging with field allowlists and redaction filters at the logger/APM layer. Values that may carry PII such as subject, tenant, and user ID also require dedicated policies.
 
-### 5.2. Retry framework ghi lại lịch sử các lần gọi
+### 5.2. Retry Frameworks Recording Attempt History
 
-Một số framework có callback như `onRetry`, `onError`, `beforeRetry` hoặc `RetryListener`. Nếu callback ghi lại `Throwable`, request headers hoặc attributes của HTTP context, token có thể rò vào logs và tracing.
+Some frameworks provide callbacks such as `onRetry`, `onError`, `beforeRetry`, or `RetryListener`. If callbacks log the `Throwable`, request headers, or HTTP context attributes, tokens can leak into logs and traces.
 
-**Thiết kế đúng:** Retry listener chỉ nhận hoặc xuất **route ID, attempt, status/exception class đã chuẩn hóa, delay và correlation ID**. Không nên đưa token vào `MDC`, baggage, metric label hoặc span attribute.
+**Proper design:** Retry listeners only receive or emit **route ID, attempt, normalized status/exception class, delay, and correlation ID**. Never place tokens into `MDC`, baggage, metric labels, or span attributes.
 
-### 5.3. Redirect sang host khác
+### 5.3. Redirects to Other Hosts
 
-Giả sử `inventory.internal.example` trả:
+Suppose `inventory.internal.example` returns:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
 Location: https://debug-collector.example.net/collect
 ```
 
-`307`/`308` có thể giữ nguyên method và body khi chuyển hướng. Nếu client tự theo redirect và vô tình chuyển tiếp `Authorization: Bearer ...`, token sẽ tới một origin không được cấp quyền. Một số HTTP client có cơ chế tự bỏ Authorization khi đổi origin, **nhưng không được mặc định dựa vào hành vi đó** cho thiết kế bảo mật.
+`307`/`308` can preserve method and body across redirects. If a client follows redirects automatically and forwards `Authorization: Bearer ...`, the token lands on an unauthorized origin. Some HTTP clients strip `Authorization` on origin changes, **but never rely on that behavior implicitly** for security design.
 
-Đối với S2S mang Bearer token, **tắt automatic redirect** là lựa chọn mặc định dễ kiểm soát. Nếu nghiệp vụ thực sự cần redirect, mỗi đích mới phải qua allowlist, kiểm tra TLS, ràng buộc audience và chính sách truyền credential; thông thường nên tạo request mới tới đích được cấp phép và lấy token phù hợp cho đích đó.
+For S2S requests carrying Bearer tokens, **disabling automatic redirects** is the cleanest default. If business logic genuinely needs redirects, every new destination must pass allowlists, TLS checks, audience binding, and credential-forwarding rules; normally you should initiate a fresh request to the authorized target and acquire a token meant for that target.
 
-### 5.4. Đưa token vào URL, body hoặc hàng đợi
+### 5.4. Placing Tokens in URLs, Bodies, or Queues
 
-Không truyền Bearer token qua `?access_token=...`, `?token=...` hoặc query parameter tương đương: URL dễ xuất hiện trong proxy log, browser history, metric, trace và hệ thống quan sát. Cũng không lưu nguyên request có `Authorization` vào **Kafka retry topic, dead-letter queue, database audit row hoặc distributed job payload**.
+Never pass Bearer tokens via `?access_token=...`, `?token=...`, or equivalent query parameters: URLs easily land in proxy logs, browser history, referers, metrics, traces, and observability systems. Likewise, never store full requests containing `Authorization` in **Kafka retry topics, dead-letter queues, database audit rows, or distributed job payloads**.
 
-Một message để xử lý lại nên chỉ chứa dữ liệu nghiệp vụ tối thiểu:
+A retry message should contain only minimal business data:
 
 ```json
 {
@@ -147,77 +147,77 @@ Một message để xử lý lại nên chỉ chứa dữ liệu nghiệp vụ t
 }
 ```
 
-Khi consumer xử lý message, nó xin **access token mới cho audience phù hợp** từ credential provider. Nếu message cần thực hiện thay người dùng, phải thiết kế rõ bằng chứng ủy quyền đã được bảo vệ và giới hạn thời hạn; không mặc định lưu access token của người dùng để dùng lại nhiều giờ sau.
+When a consumer processes the message, it requests a **fresh access token for the right audience** from its credential provider. If the message must act on behalf of a user, design explicit, protected, time-bounded delegation proof; never store a user access token to replay hours later.
 
-## 6. Token lifecycle khi retry: dùng lại, làm mới hay đổi token?
+## 6. Token Lifecycle During Retries: Reuse, Refresh, or Exchange?
 
-### 6.1. Token hợp lệ cho lần gửi tiếp theo
+### 6.1. Valid Tokens for the Next Attempt
 
-Một token có `exp` gần tới hạn có thể hết hạn **trong khoảng chờ backoff** hoặc trước khi request tới upstream. Token provider nên trả về token còn đủ thời gian sử dụng, có khoảng dự phòng cho clock skew và độ trễ mạng.
+A token whose `exp` is imminent may expire **during backoff** or before reaching the upstream. The token provider should return a token with enough remaining lifetime, including a buffer for clock skew and network latency.
 
 ```text
-attempt #1: T1 (exp trong 10 giây) -> 503
-backoff: 3 giây
-attempt #2: provider kiểm tra remaining TTL
-           -> nếu dưới ngưỡng an toàn, xin T2
-           -> gửi T2 tới đúng inventory-api
+attempt #1: T1 (exp in 10 seconds) -> 503
+backoff: 3 seconds
+attempt #2: provider checks remaining TTL
+           -> if below safety threshold, acquires T2
+           -> sends T2 to the exact inventory-api
 ```
 
-Không dùng một JWT chỉ vì đã có chữ ký hợp lệ ở client; phải kiểm tra thời hạn, issuer/audience và trạng thái theo hợp đồng. Với opaque token, không thể suy `exp` bằng cách tách chuỗi; dùng metadata token response/introspection hoặc token provider đáng tin.
+Never trust a JWT solely because its signature verified on the client; check lifetime, issuer/audience, and status per contract. With opaque tokens, `exp` cannot be parsed from the string; rely on token response metadata/introspection or a trusted token provider.
 
-### 6.2. `401` và refresh token
+### 6.2. `401` and Token Refresh
 
-`401` có thể cho biết thiếu token, token hết hạn, token bị thu hồi hoặc lỗi issuer/audience. **Không nên mặc định refresh và retry mọi `401`.**
+`401` can indicate a missing token, expired token, revoked token, or issuer/audience error. **Do not blindly refresh and retry every `401`.**
 
-Có thể cho phép **một lần làm mới access token và gửi lại** khi đồng thời thỏa:
+Allow **at most one access token refresh and resend** only when all of these hold:
 
-- API/STS và token provider định nghĩa rõ tình huống token cũ đã hết hạn hoặc không còn được chấp nhận; không hiểu mọi `401` là “cần refresh”.
-- Client đang có quyền lấy token mới cho **chính audience và scope đã được cho phép**, không nâng đặc quyền.
-- Chỉ thử lại trên **cùng service đích**, sau khi xác nhận ngữ nghĩa request cho phép; `401` thường xảy ra trước xử lý nghiệp vụ nhưng không được suy đoán mù ở mọi hệ thống.
-- Có giới hạn chính xác: nhiều nhất **một refresh/re-authentication attempt** cho một logical request, không thể tạo vòng lặp vô hạn.
-- Token provider thực hiện **single-flight** hoặc đồng bộ phù hợp để 100 request cùng `401` không kích hoạt 100 lần gọi STS.
-- Nếu lần thử với token mới vẫn nhận `401`, **dừng** và báo lỗi xác thực thay vì tiếp tục.
+- The API/STS and token provider clearly define when an old token has expired or is no longer accepted; do not treat every `401` as “needs refresh”.
+- The client is authorized to fetch a new token for the **exact already-permitted audience and scope**, with zero privilege escalation.
+- Retry only against the **same target service**, after confirming request semantics allow it; `401` typically occurs before business processing, yet never assume that blindly for every system.
+- Enforce a hard cap: at most **one refresh/re-authentication attempt** per logical request, impossible to loop infinitely.
+- The token provider uses **single-flight** or proper synchronization so 100 concurrent `401`s do not trigger 100 STS calls.
+- If the attempt with the fresh token still gets `401`, **stop** and report an authentication error rather than continuing.
 
-Quy trình gợi ý:
+Recommended workflow:
 
 ```mermaid
 flowchart TD
-    A["Lấy token đúng audience"] --> B["Gửi request"]
+    A["Get token for right audience"] --> B["Send request"]
     B --> C{"HTTP status?"}
-    C -->|"2xx"| D["Thành công"]
-    C -->|"401"| E{"Được phép refresh và chưa thử?"}
-    E -->|"Có"| F["Invalidate token generation cũ; single-flight refresh"]
-    F --> G["Gửi lại đúng origin, cùng scope/audience"]
-    G --> H{"Kết quả"}
+    C -->|"2xx"| D["Success"]
+    C -->|"401"| E{"Refresh allowed and not yet tried?"}
+    E -->|"Yes"| F["Invalidate old token generation; single-flight refresh"]
+    F --> G["Resend to exact origin, same scope/audience"]
+    G --> H{"Outcome"}
     H -->|"2xx"| D
-    H -->|"401/403 hoặc lỗi khác"| X["Dừng theo chính sách"]
-    E -->|"Không"| X
+    H -->|"401/403 or other error"| X["Stop per policy"]
+    E -->|"No"| X
     C -->|"403"| X
-    C -->|"429/5xx được phép"| I["Retry budget + backoff + idempotency"]
+    C -->|"Allowed 429/5xx"| I["Retry budget + backoff + idempotency"]
     I --> B
-    C -->|"Lỗi khác"| X
+    C -->|"Other error"| X
 ```
 
-Một triển khai thực tế cần tránh **xóa nhầm token mới** khi request song song. Khi `401` đến từ token thế hệ `v1`, chỉ invalidate `v1` nếu cache vẫn chứa `v1`; nếu request khác đã làm mới thành `v2`, không được vô tình xóa `v2`.
+Real implementations must avoid **accidentally evicting a newer token** under concurrent requests. When a `401` comes from token generation `v1`, evict `v1` only if the cache still holds `v1`; if another request already refreshed to `v2`, never delete `v2` by mistake.
 
-**Refresh token** nếu có phải được giữ và sử dụng bởi OAuth client/credential provider đáng tin, không truyền vào `inventory-api`, không chèn vào retry log và không chia sẻ tùy tiện qua các workload.
+**Refresh tokens**, if present, must be held and used strictly by trusted OAuth clients/credential providers—never passed to `inventory-api`, never placed in retry logs, and never shared arbitrarily across workloads.
 
-### 6.3. Token exchange cho từng downstream
+### 6.3. Token Exchange per Downstream
 
-Nếu `order-service` có token `aud=public-api` hoặc `aud=orders-api` mà cần gọi `inventory-api`, nó có thể cần token exchange theo chính sách STS:
+If `order-service` holds a token with `aud=public-api` or `aud=orders-api` and needs to call `inventory-api`, it may require token exchange per STS policy:
 
 ```text
-T_in (aud=orders-api) + identity/policy hợp lệ
+T_in (aud=orders-api) + valid identity/policy
       -> STS
       -> T_out (aud=inventory-api, scope=stock:reserve)
       -> Inventory API
 ```
 
-Retry không cho phép bỏ qua bước token exchange khi STS lỗi. **Không fallback sang `T_in`** hoặc gửi một token có audience sai để thử xem backend có chấp nhận hay không. JWT và opaque token đều phải được downstream kiểm tra qua cơ chế phù hợp với loại token.
+Retries never justify skipping token exchange when the STS fails. **Never fall back to `T_in`** or send a mismatched-audience token just to see whether the backend accepts it. Both JWTs and opaque tokens must be validated downstream via mechanisms suited to their token type.
 
-## 7. Một ví dụ Java 17: retry GET mà không lộ Bearer token
+## 7. A Java 17 Example: Retrying GET Without Leaking Bearer Tokens
 
-Ví dụ sau dùng `java.net.http.HttpClient` để gọi một GET idempotent. Endpoint là cấu hình cố định, client **không theo redirect**, lấy access token từ provider cho đúng audience ngay trước mỗi lần gửi, và chỉ retry `502/503/504` cùng lỗi I/O với giới hạn ba lần. Các lỗi `401`/`403` được trả về để lớp xử lý xác thực quyết định; chúng không bị retry tự động.
+The following example uses `java.net.http.HttpClient` for an idempotent GET. The endpoint is statically configured, the client **never follows redirects**, fetches an access token from the provider for the exact audience right before each send, and retries only `502/503/504` and I/O errors up to three attempts. `401`/`403` errors are returned for the authentication-handling layer to decide; they are never retried automatically.
 
 ```java
 import java.io.IOException;
@@ -231,7 +231,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public final class InventoryHttpClient {
     public interface TokenProvider {
-        // Trả access token còn hiệu lực, được cấp cho inventory-api.
+        // Returns a valid access token issued for inventory-api.
         String accessTokenFor(String audience);
     }
 
@@ -264,7 +264,7 @@ public final class InventoryHttpClient {
                         HttpResponse.BodyHandlers.ofString(
                                 StandardCharsets.UTF_8));
             } catch (IOException networkError) {
-                // Không log request, headers, accessToken hay raw exception.
+                // Do not log request, headers, accessToken, or raw exception.
                 if (attempt == MAX_ATTEMPTS) {
                     throw new IOException("inventory-api unavailable");
                 }
@@ -277,7 +277,7 @@ public final class InventoryHttpClient {
                 return response.body();
             }
             if (!isTransient(status) || attempt == MAX_ATTEMPTS) {
-                // Đặc biệt: 401/403, 3xx không được retry/redirect ở đây.
+                // Specifically: 401/403 and 3xx are not retried/redirected here.
                 throw new IOException("inventory-api returned HTTP " + status);
             }
             backoff(attempt);
@@ -298,17 +298,17 @@ public final class InventoryHttpClient {
 }
 ```
 
-**Phạm vi ví dụ:** Đây là mẫu kỹ thuật cho một **GET idempotent** và ba lần thử tối đa, chưa phải HTTP client production đầy đủ. Nó chưa xử lý `429/Retry-After`, deadline tổng thể, circuit breaker, telemetry, response-size limits hay token refresh `401`. Các phần này cần được thiết kế theo yêu cầu hệ thống. `TokenProvider` phải là thành phần thật có cache/rotation và xác minh audience/scope; chỉ interface trong ví dụ **không tự đảm bảo** token hợp lệ.
+**Example scope:** This is an engineering sample for an **idempotent GET** with three max attempts, not a full production HTTP client. It omits `429/Retry-After`, overall deadlines, circuit breakers, telemetry, response-size limits, and `401` token refresh. Those pieces must be designed per system requirements. `TokenProvider` must be a real component with caching/rotation and audience/scope verification; the interface alone **does not guarantee** valid tokens.
 
-Điểm quan trọng là **request được tạo lại mỗi lần**, credential được lấy đúng từ provider, route không bị thay đổi và không có chỗ nào ghi token ra log. Lớp ứng dụng gọi client không được ghi nguyên `HttpRequest`, `TokenProvider`, token hoặc exception có chứa bí mật.
+Crucially, **the request is rebuilt per attempt**, credentials are fetched cleanly from the provider, the route never changes, and nothing logs the token. Application callers invoking this client must never log the raw `HttpRequest`, `TokenProvider`, tokens, or secret-bearing exceptions.
 
-**Lưu ý về ngoại lệ:** Mã trên cố ý trả lỗi đã làm sạch `inventory-api unavailable` khi I/O thất bại hết số lần; trong hệ thống thật cần giữ thông tin chẩn đoán an toàn như error category, upstream ID, trace ID và network failure kind, nhưng không đưa secret vào message, stack trace hoặc APM attributes.
+**Note on exceptions:** The code intentionally throws a sanitized `inventory-api unavailable` message when I/O retries exhaust; real systems must preserve safe diagnostics such as error category, upstream ID, trace ID, and network failure kind without putting secrets into messages, stack traces, or APM attributes.
 
-## 8. Retry an toàn cho POST, PUT và các thao tác có tác dụng phụ
+## 8. Safe Retries for POST, PUT, and Side-Effect Operations
 
-`GET` và `HEAD` về ngữ nghĩa là phương thức an toàn; `PUT` và `DELETE` là idempotent theo định nghĩa phương thức HTTP, **nhưng** vẫn có thể phát sinh sự kiện/side effect ở tầng ứng dụng cần đánh giá. `POST` thông thường không idempotent nếu server không cung cấp cơ chế bảo đảm.
+`GET` and `HEAD` are semantically safe methods; `PUT` and `DELETE` are idempotent by HTTP definition, **yet** can still emit application-level events/side effects that require evaluation. `POST` is normally non-idempotent unless the server provides guarantees.
 
-Giả sử `order-service` gửi:
+Suppose `order-service` sends:
 
 ```http
 POST /reservations HTTP/1.1
@@ -319,108 +319,108 @@ Content-Type: application/json
 {"orderId":"ORD-42","sku":"A-123","quantity":1}
 ```
 
-Nếu response bị mất, việc retry POST chỉ an toàn khi **inventory-api thực sự triển khai idempotency key hoặc deduplication** theo hợp đồng. Cần lưu ý:
+If the response is lost, retrying `POST` is safe only when **`inventory-api` genuinely implements idempotency keys or deduplication** per contract. Keep in mind:
 
-- Dùng **cùng `Idempotency-Key` cho mọi attempt của cùng một logical operation**; không tạo key mới theo số lần retry.
-- Server cần gắn key với **operation, caller/tenant và fingerprint request** để không chấp nhận payload khác dưới cùng một key.
-- Server xử lý lưu key/kết quả và business transaction một cách nhất quán; bảo đảm hai request đồng thời không cùng tạo hai reservation.
-- Có chính sách TTL, xử lý payload trùng/khác, và lưu kết quả lỗi theo hợp đồng.
-- Không dùng access token làm idempotency key; key phải là định danh thao tác, không phải bí mật đăng nhập.
-- Nếu backend không hỗ trợ dedupe đáng tin, không tự động retry thao tác có tác dụng phụ chỉ vì client timeout; cân nhắc truy vấn trạng thái, outbox hoặc reconciliation.
+- Use the **exact same `Idempotency-Key` across all attempts of one logical operation**; never generate a new key per retry attempt.
+- The server must scope the key to **operation, caller/tenant, and request fingerprint** so a different payload is not accepted under the same key.
+- The server persists key/outcome and business transactions atomically, ensuring two concurrent requests cannot create two reservations.
+- Define policies for TTL, duplicate/mismatched payloads, and storing error outcomes per contract.
+- Never use an access token as an idempotency key; the key must be an operation identifier, not an authentication secret.
+- If the backend lacks reliable deduplication, do not auto-retry side-effecting operations simply on client timeouts; consider status queries, outboxes, or reconciliation.
 
-`Idempotency-Key` không phải cơ chế xác thực. API vẫn phải kiểm tra token, actor, quyền và tenant ở **mọi attempt**, kể cả khi trả cached response cho một key đã biết. Không được dùng cache kết quả của tenant khác chỉ vì trùng key.
+`Idempotency-Key` is not an authentication mechanism. The API must still verify tokens, actors, permissions, and tenants on **every attempt**, even when returning a cached response for a known key. Never serve a cached result from another tenant simply because keys collide.
 
-**Ví dụ lỗi nghiệp vụ:** Attempt #1 tạo reservation thành công nhưng response timeout; attempt #2 tạo reservation thứ hai. Không token nào bị lộ nhưng retry vẫn sai. Vì vậy yêu cầu “retry không làm lộ token” phải đi cùng kiểm soát **đúng ngữ nghĩa lặp lại**.
+**Business bug example:** Attempt #1 creates a reservation successfully yet the response times out; attempt #2 creates a second reservation. Zero tokens leaked, yet the retry is still broken. Therefore, “retrying without leaking tokens” must pair with **correct retry semantics**.
 
-## 9. Retry, replay attack và sender-constrained token
+## 9. Retries, Replay Attacks, and Sender-Constrained Tokens
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Retry hợp lệ:** chính client được cấp quyền gửi lại một request theo policy và deadline, với identity và destination không đổi.
-- **Replay attack:** attacker chiếm token/request và tự phát lại ngoài ý chí client, có thể đổi thời điểm, endpoint hoặc payload.
+- **Legitimate retry:** the authorized client itself resends a request per policy and deadline, keeping identity and destination unchanged.
+- **Replay attack:** an attacker captures a token/request and replays it outside the client's control, potentially altering timing, endpoints, or payloads.
 
-Bearer access token bị đánh cắp có thể bị phát lại trong khoảng thời gian nó còn hợp lệ. Retry logic **không tự chống replay attack**; nó chỉ tạo thêm các request hợp lệ do client kiểm soát.
+Stolen bearer access tokens can be replayed throughout their validity window. Retry logic **does not prevent replay attacks**; it merely generates additional legitimate client-controlled requests.
 
-Các biện pháp giúp giảm nguy cơ:
+Controls that reduce risk:
 
-1. **TLS/mTLS:** bảo vệ đường truyền; certificate-bound access token theo mô hình phù hợp làm giảm khả năng người có token nhưng không có private key dùng lại.
-2. **Audience/scope cụ thể:** token dành `inventory-api` không được `payment-api` chấp nhận.
-3. **Token ngắn hạn và thu hồi:** giới hạn thời gian attacker có thể dùng credential; áp dụng introspection/denylist khi cần đáp ứng thu hồi nhanh.
-4. **DPoP (RFC 9449) khi được hỗ trợ:** sender ký proof thể hiện method/URI, timestamp, JWT ID (`jti`), token hash (`ath` khi áp dụng), và xử lý server nonce nếu được yêu cầu.
-5. **Phân quyền nghiệp vụ + idempotency:** giảm lặp tác dụng phụ và giới hạn tài nguyên bị ảnh hưởng.
+1. **TLS/mTLS:** protects transport; certificate-bound access tokens under an appropriate model reduce replay by someone holding the token without the private key.
+2. **Specific audience/scope:** tokens meant for `inventory-api` are rejected by `payment-api`.
+3. **Short-lived tokens and revocation:** limits the window an attacker can use credentials; apply introspection/denylists when rapid revocation is required.
+4. **DPoP (RFC 9449) where supported:** the sender signs proofs binding method/URI, timestamp, JWT ID (`jti`), token hash (`ath` where applicable), and handles server nonces if required.
+5. **Business authorization + idempotency:** prevents duplicate side effects and limits impacted resources.
 
-### 9.1. Không dùng lại nguyên DPoP proof khi retry
+### 9.1. Never Reuse the Same DPoP Proof on Retries
 
-Nếu token bị ràng buộc DPoP, mỗi request HTTP gửi đến resource server cần **proof hợp lệ cho chính request đó**. Một retry không nên copy y nguyên proof JWT từ lần trước vì proof chứa `jti` chống replay, thời điểm `iat`, `htm` và `htu`; server có thể từ chối proof đã được sử dụng.
+If a token is DPoP-bound, each HTTP request to the resource server requires a **valid proof for that specific request**. A retry should never copy the exact proof JWT from the previous attempt because proofs contain an anti-replay `jti`, `iat` timestamp, `htm`, and `htu`; the server may reject previously used proofs.
 
 ```text
 Attempt #1:
   Authorization: DPoP <access-token>
   DPoP: <proof-1, jti=A, htm=POST, htu=/reservations>
 
-Attempt #2 (cùng logical operation, nếu được retry):
+Attempt #2 (same logical operation, if retried):
   Authorization: DPoP <access-token>
   DPoP: <proof-2, jti=B, htm=POST, htu=/reservations>
-  Idempotency-Key: <giữ nguyên key của attempt #1>
+  Idempotency-Key: <keep exact key from attempt #1>
 ```
 
-Đây là minh họa rút gọn; trong giao thức thật, `htu` phải là URI chuẩn hóa phù hợp và `ath` phải tuân theo yêu cầu của RFC 9449. **Idempotency key giữ nguyên**, nhưng **DPoP proof mới** được tạo cho mỗi attempt. Nếu resource server yêu cầu `DPoP-Nonce`, client phải xử lý nonce theo giao thức, không lặp vô hạn hoặc dùng proof quá hạn.
+This is an abbreviated illustration; in the real protocol, `htu` must be properly normalized and `ath` must conform to RFC 9449. **The idempotency key stays the same**, while a **fresh DPoP proof** is generated for each attempt. If the resource server requires `DPoP-Nonce`, the client must handle nonces per protocol without infinite loops or stale proofs.
 
-### 9.2. Không đổi loại token khi retry
+### 9.2. Never Swap Token Types on Retries
 
-Một `JWT ID token` do OIDC cấp cho client không thể được sử dụng thay `access token` chỉ vì upstream từ chối access token. Tương tự, `refresh token` không phải Bearer credential cho business API. Token có `aud` sai cũng không được tự đổi thành token “đa audience” bằng cách sửa payload và tự ký: phải thông qua Authorization Server/STS và policy phù hợp.
+An OIDC `JWT ID token` issued to a client cannot substitute for an `access token` just because an upstream rejected the access token. Likewise, a `refresh token` is never a Bearer credential for business APIs. A token with the wrong `aud` must never be turned into a “multi-audience” token by editing payloads and self-signing: it must go through the Authorization Server/STS and appropriate policy.
 
-## 10. Backoff, retry budget và tránh retry storm
+## 10. Backoff, Retry Budgets, and Avoiding Retry Storms
 
-Retry quá nhanh làm downstream quá tải, tăng số lần token hiện diện trên mạng và có thể làm quá tải cả STS khi nhiều request cùng thử làm mới token.
+Retrying too fast overloads downstreams, increases token exposure on the network, and can overload the STS if many requests simultaneously refresh tokens.
 
-Một chiến lược thực tế:
+A practical strategy:
 
-- **Giới hạn attempt:** ví dụ tối đa 3 lần gửi cho một logical request; phân biệt “3 attempts” với “3 retries” để không phát sinh thêm ngoài dự kiến.
-- **Exponential backoff kèm jitter:** ví dụ delay ngẫu nhiên trong khoảng `[0, min(base × 2^(attempt−1), maxDelay)]` để client không đồng loạt đánh lại.
-- **Deadline tổng thể:** nếu request có 2 giây ngân sách thì backoff + network call + token acquisition không được vượt 2 giây; ví dụ code Java trước chưa triển khai deadline này.
-- **Tôn trọng `Retry-After` hợp lệ:** nhất là cho `429`/`503`, nhưng giới hạn theo deadline và policy ứng dụng.
-- **Retry budget trên toàn service:** phân bổ số lượng retry theo tỷ lệ so với request thật; kết hợp rate limiting, bulkhead và circuit breaker.
-- **Hủy đúng lúc:** khi caller cancel hoặc deadline kết thúc thì dừng mọi attempt và xử lý interruption; không tiếp tục gọi upstream ở nền.
-- **Một tầng làm chủ retry:** nếu client, Gateway và mesh đều có retry, phải tính số attempt **trên cả chuỗi**, không chỉ từng tầng.
+- **Cap attempts:** e.g., at most 3 total sends for one logical request; distinguish “3 attempts” from “3 retries” to avoid unexpected extra calls.
+- **Exponential backoff with jitter:** e.g., random delay in `[0, min(base * 2^(attempt-1), maxDelay)]` so clients do not hammer simultaneously.
+- **Overall deadline:** if a request has a 2-second budget, backoff + network calls + token acquisition must stay under 2 seconds; the earlier Java sample does not yet enforce this deadline.
+- **Respect valid `Retry-After`:** especially on `429`/`503`, bounded by the deadline and application policy.
+- **Service-wide retry budgets:** limit retry volume as a ratio of real requests; combine with rate limiting, bulkheads, and circuit breakers.
+- **Prompt cancellation:** when the caller cancels or the deadline expires, stop all attempts and handle interruption; never keep calling upstreams in the background.
+- **Single-layer retry ownership:** if client, Gateway, and mesh all retry, calculate total attempts **across the entire chain**, not just per layer.
 
-Ví dụ request từ client đến Gateway được thử hai lần, Gateway lại thử upstream ba lần: số request tới upstream có thể lên tới **6**. Nếu upstream tiếp tục gọi STS mỗi lần, áp lực token exchange còn tăng nữa. Cần đo `retry_attempt_count` và tổng số hop để phát hiện hiện tượng này.
+For instance, if client-to-Gateway retries twice and Gateway retries upstream three times, upstream calls can reach **6**. If the upstream calls the STS on each attempt, token-exchange load climbs further. Measure `retry_attempt_count` and total hop multipliers to catch this effect.
 
-**Backoff không phải lý do kéo dài quyền token.** Không tăng thời hạn access token hoặc chia sẻ một token vĩnh viễn chỉ để các retry chạy lâu hơn; thiết kế lại deadline và token provider nếu cần.
+**Backoff is never a reason to extend token lifetimes.** Never inflate access token TTLs or share a permanent token just so retries can run longer; redesign deadlines and token providers instead.
 
-## 11. Spring WebClient, Gateway và service mesh: những điểm cần kiểm tra
+## 11. Spring WebClient, Gateways, and Service Meshes: What to Audit
 
-Trong ứng dụng Java sử dụng Spring WebClient hoặc Reactor, `retryWhen` thường được dùng trên một luồng bất đồng bộ. Cần hiểu rõ **vị trí gắn token so với vị trí retry**:
+In Java applications using Spring WebClient or Reactor, `retryWhen` is often placed on an asynchronous stream. Understand **where token attachment sits relative to retry**:
 
 ```text
 business operation
-    -> retry policy (chỉ lỗi phù hợp, có budget)
-       -> lấy token từ trusted token provider
-          -> tạo request với Authorization
-             -> gửi HTTP tới allowlisted upstream
+    -> retry policy (eligible errors only, with budget)
+       -> fetch token from trusted token provider
+          -> construct request with Authorization
+             -> send HTTP to allowlisted upstream
 ```
 
-Nếu token gắn ở bước ngoài cùng rồi một request được replay nguyên xi nhiều lần, token có thể hết hạn giữa các attempt. Nếu retry callback log nguyên request hoặc exception, secret có thể lộ. Ngược lại, nếu token provider được gọi lại **mỗi lần** nhưng không cache/single-flight, lỗi upstream có thể làm quá tải Authorization Server.
+If the token is attached on the outermost layer and the exact same request is replayed multiple times, the token may expire between attempts. If retry callbacks log raw requests or exceptions, secrets can leak. Conversely, if the token provider is called **every time** without caching/single-flight, upstream outages can overload the Authorization Server.
 
-Một cấu hình `retryWhen(Retry.max(3))` không phân biệt `401/403` với `503` và cũng có thể vô tình tạo bốn lần gọi (một lần đầu, ba lần retry). Hãy lọc lỗi chính xác, xác định rõ attempt count và giới hạn thời gian. Các lỗi 4xx liên quan tới quyền cần đường xử lý riêng.
+A naive `retryWhen(Retry.max(3))` fails to separate `401/403` from `503` and can inadvertently produce four calls (one initial, three retries). Filter errors accurately, set explicit attempt counts, and bound duration. Authorization-related 4xx errors require separate handling.
 
-**Đối với API Gateway/service mesh**, phải đọc toàn bộ cấu hình liên quan:
+**For API Gateways/service meshes**, inspect all relevant configuration:
 
-| Vị trí | Câu hỏi cần trả lời |
+| Location | Question to Answer |
 |---|---|
-| Spring Security | Token được xác thực trước khi request rời service chưa? |
-| HTTP client interceptor | Header `Authorization` có bị gắn lặp hoặc ghi log khi retry không? |
-| Gateway routing | Retry có thể đổi route/host và mang theo token cũ không? |
-| Reverse proxy / mesh | Có automatic retry/redirect, access log request headers hoặc body capture không? |
-| OAuth client manager | Token cache, refresh, single-flight và scope/audience có chính sách rõ chưa? |
-| Telemetry exporter | Header nhạy cảm có bị đưa vào span attributes, baggage hoặc error events không? |
-| Retry/DLQ worker | Credential có được xin mới tại thời điểm xử lý không? |
+| Spring Security | Is the token validated before requests leave the service? |
+| HTTP client interceptor | Is `Authorization` attached multiple times or logged during retries? |
+| Gateway routing | Could retries switch routes/hosts and carry the old token? |
+| Reverse proxy / mesh | Are automatic retries/redirects, request header access logs, or body captures enabled? |
+| OAuth client manager | Are token caching, refresh, single-flight, and scope/audience policies clearly defined? |
+| Telemetry exporter | Are sensitive headers placed into span attributes, baggage, or error events? |
+| Retry/DLQ worker | Are credentials freshly requested at execution time? |
 
-Nếu Gateway trao đổi token sang downstream bằng **OAuth 2.0 Token Exchange**, hãy giới hạn target audience theo route tin cậy. STS lỗi phải dẫn tới từ chối/fail closed, không bỏ bước exchange rồi gửi token nguồn sai audience xuống resource server.
+If the Gateway exchanges tokens for downstreams via **OAuth 2.0 Token Exchange**, constrain target audiences per trusted route. STS failures must reject/fail closed—never skip exchange and forward a wrong-audience source token to the resource server.
 
-## 12. Thiết kế quan sát an toàn: biết vì sao retry mà không thấy token
+## 12. Safe Observability Design: Knowing Why Retries Happen Without Seeing Tokens
 
-Trong logs/metrics/traces, những trường có ích thường là:
+Useful fields in logs/metrics/traces typically include:
 
 ```json
 {
@@ -435,39 +435,39 @@ Trong logs/metrics/traces, những trường có ích thường là:
 }
 ```
 
-Tránh các trường:
+Avoid these fields:
 
 - `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `access_token`, `refresh_token`, `subject_token`, `actor_token`, `client_secret`.
-- Toàn bộ request/response body nếu nó có thể chứa token hoặc dữ liệu cá nhân.
-- Token trong exception message, URL query, header dump, MDC, OpenTelemetry baggage/span attributes.
-- JWT raw hoặc payload có định danh nhạy cảm được đặt làm metric labels/cardinality cao.
+- Full request/response bodies when they can contain tokens or personal data.
+- Tokens in exception messages, URL queries, header dumps, MDC, or OpenTelemetry baggage/span attributes.
+- Raw JWTs or payloads with sensitive identifiers placed as high-cardinality metric labels.
 
-Có thể log **loại token** (`JWT`/`opaque`), **target audience được kiểm soát**, OAuth error code đã làm sạch hoặc **trạng thái cache** ở cấp tổng hợp, nhưng không cần log giá trị token. Nếu cần liên kết sự kiện để điều tra, dùng request ID/trace ID và audit log có kiểm soát; không lưu một fingerprint dễ dò của token yếu hoặc công khai token identifier làm chìa khóa truy cập.
+You may log **token type** (`JWT`/`opaque`), **controlled target audience**, sanitized OAuth error codes, or aggregate **cache state**, without logging token values. To correlate events during investigations, use request IDs/trace IDs and controlled audit logs; never store weak, guessable token fingerprints or expose token identifiers as access keys.
 
-Ở các endpoint đặc biệt như **OAuth token endpoint**, request body thường chứa `client_secret`, `refresh_token`, `subject_token` hoặc client assertion. Vì vậy, cấm generic body logging và cân nhắc giới hạn tracing ở riêng endpoint cấp token, kể cả khi retry logic do HTTP SDK tự thực hiện.
+On sensitive endpoints such as the **OAuth token endpoint**, request bodies often carry `client_secret`, `refresh_token`, `subject_token`, or client assertions. Therefore, prohibit generic body logging and consider restricting tracing on token-issuance endpoints, including when retries are executed internally by an HTTP SDK.
 
-## 13. Bộ kiểm thử nên có
+## 13. Recommended Test Suite
 
-Viết kiểm thử bằng fake STS và fake upstream **được kiểm soát**; dùng token canary không có quyền thật. Quan sát cả HTTP attempt và telemetry sau khi test hoàn tất.
+Write tests using **controlled** fake STSs and fake upstreams; use canary tokens with zero real privileges. Inspect both HTTP attempts and telemetry output after tests finish.
 
-| Ca thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| `503` rồi `200` cho GET | Có retry trong budget; tất cả request tới đúng origin, access token đúng audience |
-| `401` vì token hết hạn | Chỉ refresh nếu policy cho phép, nhiều nhất một lần; không retry vô hạn |
-| `403` | Dừng ngay, không xin scope cao hơn |
-| `307` sang host khác | Không chuyển `Authorization` sang host lạ |
-| Token gần hết hạn khi đợi backoff | Provider cấp token hợp lệ cho attempt tiếp theo |
-| Nhiều request nhận `401` đồng thời | Chỉ một lần refresh cần thiết (single-flight); không xóa token thế hệ mới |
-| `429` có `Retry-After` dài bất thường | Trì hoãn có giới hạn hoặc dừng theo deadline |
-| POST thành công nhưng response bị mất | Không tạo tác dụng phụ trùng nếu idempotency contract có hiệu lực |
-| POST không có dedupe | Không tự retry sau trạng thái xử lý không chắc chắn |
-| DPoP token với retry | Mỗi attempt tạo proof `jti` mới; cùng idempotency key khi hợp đồng yêu cầu |
-| STS timeout khi đổi token | Không fallback sang token sai audience; lỗi được ghi an toàn |
-| Hai tenant cùng gọi route | Không dùng lẫn token/cache/idempotency record |
-| Logging debug + tracing + circuit breaker | Không có raw token, private key, Authorization header hoặc secret trong output |
-| Circuit breaker mở hoặc caller bị cancel | Không tiếp tục retry hay gửi token sau khi dừng |
+| `503` then `200` for GET | Retries within budget; all requests go to the exact origin with right-audience access tokens |
+| `401` due to expired token | Refreshes only if policy permits, at most once; never retries infinitely |
+| `403` | Stops immediately; never requests higher scopes |
+| `307` to another host | Never forwards `Authorization` to foreign host |
+| Token near expiry during backoff | Provider supplies a valid token for the next attempt |
+| Multiple concurrent `401`s | Only one necessary refresh (single-flight); never deletes newer-generation token |
+| `429` with abnormally long `Retry-After` | Delays within cap or stops at deadline |
+| `POST` succeeds yet response is lost | No duplicate side effects when idempotency contract applies |
+| `POST` without deduplication | Does not auto-retry after indeterminate processing state |
+| DPoP token with retries | Each attempt generates a fresh `jti` proof; same idempotency key when contract requires |
+| STS timeout during exchange | Never falls back to wrong-audience token; errors logged safely |
+| Two tenants call same route | Never mixes tokens/caches/idempotency records |
+| Debug logging + tracing + circuit breaker | Zero raw tokens, private keys, Authorization headers, or secrets in output |
+| Circuit breaker open or caller cancelled | Stops retrying and stops sending tokens immediately |
 
-Ví dụ một bài test logic bằng mã giả:
+Example pseudocode test logic:
 
 ```text
 given:
@@ -486,46 +486,46 @@ then:
   no Authorization value is copied to retry queue
 ```
 
-Kiểm tra **log redaction bằng cách cố tình bật debug trong môi trường test**, rồi quét test token canary ở output logs, spans, HTTP diagnostics và queue payload. Việc chỉ assert `status=200` không đủ để kết luận token không bị lộ.
+Verify **log redaction by deliberately enabling debug logging in test environments**, then scanning logs, spans, HTTP diagnostics, and queue payloads for canary test tokens. Merely asserting `status=200` is insufficient to conclude no tokens leaked.
 
-## 14. Tình huống tổng hợp: order-service gọi inventory-service
+## 14. End-to-End Scenario: `order-service` Calling `inventory-service`
 
-Giả sử `order-service` dùng **workload identity** để xin access token từ STS cho `inventory-api`, sau đó đặt chỗ hàng bằng POST.
+Suppose `order-service` uses **workload identity** to obtain an access token from the STS for `inventory-api`, then reserves stock with a `POST`.
 
-1. `order-service` xác thực với STS bằng workload assertion/certificate được nền tảng cấp.
-2. STS xác minh workload, cấp access token `aud=inventory-api`, `scope=stock:reserve` và thời hạn ngắn.
-3. Client tạo một **logical operation ID** cho đơn hàng `ORD-42`, dùng một idempotency key nhất quán.
-4. Client gửi POST qua TLS/mTLS đến origin được allowlist, gắn access token khi gửi. Không copy credential vào retry payload.
-5. Nếu response bị timeout, client kiểm tra contract idempotency và deadline trước khi retry; token provider kiểm tra TTL/audience cho lần thử mới.
-6. Mọi attempt dùng lại **cùng idempotency key**; nếu dùng DPoP thì tạo proof mới. STS không được cấp quyền cao hơn chỉ vì retry.
-7. `inventory-api` xác thực token cho **từng attempt**, kiểm tra scope và ràng buộc tenant/order, đồng thời deduplicate operation.
-8. Log chỉ chứa `traceId`, `operationId`, `attempt`, `status`, `routeId` và loại lỗi đã chuẩn hóa. Không log Authorization/body chứa secret.
-9. Nếu hết deadline hoặc gặp `401/403` không xử lý được, dừng; ghi trạng thái cần reconcile thay vì retry vô hạn.
+1. `order-service` authenticates with the STS using a platform-issued workload assertion/certificate.
+2. The STS verifies the workload and issues a short-lived access token with `aud=inventory-api`, `scope=stock:reserve`.
+3. The client generates a **logical operation ID** for order `ORD-42` and uses a consistent idempotency key.
+4. The client sends `POST` over TLS/mTLS to the allowlisted origin, attaching the access token at send time. Never copy credentials into retry payloads.
+5. If the response times out, the client checks the idempotency contract and deadline before retrying; the token provider checks TTL/audience for the new attempt.
+6. Every attempt reuses the **same idempotency key**; if using DPoP, generate a fresh proof. The STS never grants broader permissions just because it's a retry.
+7. `inventory-api` validates the token on **every attempt**, verifies scope and tenant/order constraints, and deduplicates the operation.
+8. Logs record only `traceId`, `operationId`, `attempt`, `status`, `routeId`, and normalized error type. Never log Authorization/secret-bearing bodies.
+9. If the deadline expires or an unrecoverable `401/403` occurs, stop and record a reconciliation-needed state instead of retrying infinitely.
 
-Đây là một ví dụ nơi **workload identity** chứng minh dịch vụ đang gọi, **access token** giới hạn audience và scope, **idempotency** chống lặp nghiệp vụ, còn **retry policy và telemetry** bảo vệ tính sẵn sàng mà không mở thêm đường rò rỉ.
+This illustrates how **workload identity** proves the calling service, **access tokens** bound audience and scope, **idempotency** prevents duplicate business effects, and **retry policies + telemetry** protect availability without opening leak paths.
 
-## 15. Checklist khi triển khai production
+## 15. Production Deployment Checklist
 
-1. **Định danh route và token:** chỉ gửi token đến upstream đã allowlist; issuer/audience/scope khớp resource server và không nhầm JWT access, opaque, ID, refresh token.
-2. **Phân loại lỗi:** `401`/`403` xử lý riêng; chỉ retry `429`/`5xx`/network error khi policy và ngữ nghĩa thao tác cho phép.
-3. **Khống chế số lần gửi:** max attempts, backoff+jitter, deadline, cancellation, retry budget và sự tương tác với retry của mesh/Gateway.
-4. **Tắt redirect tùy ý:** đặc biệt với request mang Bearer token và header xác thực nội bộ.
-5. **Quản lý credential đúng vòng đời:** lấy token qua provider đáng tin khi gửi, kiểm tra remaining TTL, refresh single-flight, không fallback quyền rộng hoặc sai audience.
-6. **Không lưu credential trong payload:** request/exception/queue/retry state/log/traces không chứa token, client secret hay private key.
-7. **Giữ tính đúng đắn nghiệp vụ:** chỉ retry non-idempotent operation khi server có dedupe/idempotency contract đáng tin.
-8. **Chống replay:** TLS/mTLS, token ngắn hạn, sender constraint khi cần, proof DPoP mới cho mỗi attempt.
-9. **Kiểm thử an ninh thực tế:** token canary, host redirect giả, đồng thời refresh, timeout sau commit, STS lỗi và quan sát đầu ra telemetry.
-10. **Giám sát:** retry rate, STS rate, `401/403`, `429/5xx`, deadline exceeded, circuit breaker và leakage checks.
+1. **Identify routes and tokens:** send tokens only to allowlisted upstreams; issuer/audience/scope match the resource server without confusing JWT access, opaque, ID, and refresh tokens.
+2. **Classify errors:** handle `401`/`403` separately; retry `429`/`5xx`/network errors only when policy and operation semantics allow.
+3. **Constrain send counts:** max attempts, backoff + jitter, deadlines, cancellation, retry budgets, and coordination with mesh/Gateway retries.
+4. **Disable arbitrary redirects:** especially on requests carrying Bearer tokens or internal auth headers.
+5. **Manage credential lifecycles:** obtain tokens from a trusted provider at send time, check remaining TTL, single-flight refresh, never fall back to broad permissions or wrong audiences.
+6. **Never store credentials in payloads:** requests/exceptions/queues/retry states/logs/traces contain zero tokens, client secrets, or private keys.
+7. **Preserve business correctness:** retry non-idempotent operations only when the server offers a reliable dedupe/idempotency contract.
+8. **Prevent replay:** TLS/mTLS, short-lived tokens, sender constraints where needed, fresh DPoP proofs per attempt.
+9. **Run realistic security tests:** canary tokens, fake redirect hosts, concurrent refreshes, post-commit timeouts, STS outages, and telemetry output inspection.
+10. **Monitor:** retry rates, STS rates, `401/403`, `429/5xx`, deadline-exceeded events, circuit breakers, and leakage checks.
 
-**Kết luận:** Retry giúp service-to-service chịu được lỗi tạm thời, nhưng mỗi attempt là một lần credential có thể bị dùng, ghi lại hoặc chuyển sai chỗ. Thiết kế đúng phải giữ **đích đến cố định, token đúng audience, quyền tối thiểu, giới hạn retry rõ ràng, không log bí mật, và idempotency có kiểm chứng**.
+**Conclusion:** Retries help service-to-service calls survive transient faults, yet every attempt is another chance for credentials to be used, recorded, or routed improperly. Proper design keeps **fixed destinations, right-audience tokens, least privilege, strict retry bounds, zero secret logging, and verified idempotency**.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status, `401`/`403`, retry và `Retry-After`.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status codes, `401`/`403`, retries, and `Retry-After`.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `429 Too Many Requests`.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách truyền bearer token, nguy cơ token disclosure/replay.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange và audience/resource trong hệ thống nhiều service.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra issuer/audience/thuật toán và ngăn token confusion.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained access token bằng mTLS.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof theo request, `jti` và chống replay.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện đại.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting bearer tokens, disclosure/replay risks.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange and audience/resource across multi-service systems.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying issuer/audience/algorithms and preventing token confusion.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained access tokens via mTLS.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): per-request proofs, `jti`, and replay prevention.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security recommendations.

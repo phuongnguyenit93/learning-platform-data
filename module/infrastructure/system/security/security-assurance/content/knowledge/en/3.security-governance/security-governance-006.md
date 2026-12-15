@@ -1,141 +1,141 @@
-# Trách nhiệm nhóm phát triển trong quản trị security assurance
+# Development Team Responsibilities in Security Assurance Governance
 
-Một tính năng có thể chạy đúng nghiệp vụ, vượt qua hàng trăm bài unit test và được triển khai thành công nhưng vẫn tạo ra lỗ hổng bảo mật nghiêm trọng. Ví dụ, API `GET /api/orders/{id}` trả về đơn hàng theo mã mà không xác minh người gọi có quyền xem đơn đó. Nhóm phát triển nói “đã có đăng nhập”, nhóm vận hành nói “đã bật TLS”, trong khi nhóm bảo mật chỉ nhận được thông tin sau khi sự cố xảy ra. Không ai có thể chỉ ra **ai chịu trách nhiệm triển khai kiểm soát quyền, ai kiểm tra, bằng chứng nằm ở đâu và phát hiện sẽ được xử lý như thế nào**.
+A feature can pass business logic requirements, clear hundreds of unit tests, and deploy cleanly yet still introduce a severe security vulnerability. For example, the API `GET /api/orders/{id}` returns an order by ID without verifying whether the caller is authorized to view that order. The development team says "login is enforced," operations says "TLS is enabled," while the security team only learns about it after an incident occurs. No one can point to **who is accountable for implementing authorization controls, who verifies them, where the evidence resides, and how findings are handled**.
 
-Đây là một vấn đề **quản trị bảo mật (security governance)**. Trong chương trình `SECURITY_SECURITY_ASSURANCE`, nhóm phát triển chịu trách nhiệm trực tiếp biến rủi ro và mục tiêu bảo mật thành yêu cầu có thể kiểm tra, thiết kế và triển khai security controls, thu thập bằng chứng kiểm chứng và khắc phục phát hiện theo quy trình. Kết quả cần đạt không chỉ là “có code bảo mật”, mà là **có căn cứ đáng tin để đánh giá hệ thống đáp ứng mục tiêu bảo mật ở mức nào và với các giới hạn nào**.
+This is a **security governance** problem. Within the `SECURITY_SECURITY_ASSURANCE` program, the development team is directly responsible for translating risks and security objectives into testable requirements, designing and implementing security controls, collecting verification evidence, and remediating findings per process. The goal is not merely "writing secure code," but having a **credible basis to evaluate how well the system meets security objectives and under what limitations**.
 
-> **Nguyên tắc cốt lõi:** Nhóm phát triển sở hữu chất lượng bảo mật của phần mềm mà mình xây dựng và duy trì. Việc **chấp nhận rủi ro còn lại** và **đánh giá bảo đảm độc lập** phải có vai trò, thẩm quyền và bằng chứng được xác định rõ; không mặc định một lập trình viên vừa tự triển khai, tự phê duyệt ngoại lệ, vừa tuyên bố hệ thống đã an toàn.
+> **Core principle:** The development team owns the security quality of the software it builds and maintains. **Accepting residual risk** and **independent assurance evaluation** must have clearly defined roles, authority, and evidence; never assume a single developer can implement, self-approve exceptions, and declare the system safe.
 
-## 1. Phân định “chịu trách nhiệm” trong phát triển phần mềm
+## 1. Defining "responsibility" in software development
 
-Bảo mật là trách nhiệm phối hợp, nhưng phối hợp chỉ hiệu quả khi mỗi hoạt động có **người thực hiện**, **người chịu trách nhiệm cuối cùng**, **người tư vấn** và **người được thông báo**. Trong một tổ chức nhỏ, một người có thể kiêm nhiều vai trò; khi đó cần ghi rõ vai trò nào đang được thực hiện và áp dụng kiểm tra chéo phù hợp với mức rủi ro.
+Security is a collaborative responsibility, yet collaboration only works when each activity has a **doer**, an **accountable decision owner**, **consulted specialists**, and **informed stakeholders**. In a small organization, one person may hold multiple roles; when that happens, explicitly record which role is being exercised and apply peer checks commensurate with risk.
 
-| Vai trò | Trách nhiệm chính liên quan đến assurance |
+| Role | Key responsibilities related to assurance |
 |---|---|
-| **Nhóm phát triển / Tech Lead** | Hiểu rủi ro của chức năng; đề xuất và triển khai control; viết kiểm thử; review code; sửa lỗi; duy trì bằng chứng gắn với phiên bản |
-| **Product Owner / chủ sở hữu rủi ro** | Xác định tác động nghiệp vụ, ưu tiên yêu cầu, cân đối rủi ro với mục tiêu kinh doanh; phê duyệt hoặc trình phê duyệt chấp nhận rủi ro theo thẩm quyền |
-| **Security / AppSec** | Cung cấp chính sách và tiêu chí; hỗ trợ threat modeling, rà soát thiết kế, kiểm thử bảo mật chuyên sâu; tư vấn mức độ nghiêm trọng và đánh giá khoảng trống |
-| **Platform / DevOps / Operations** | Vận hành hạ tầng, secret management, CI/CD, phân quyền môi trường, giám sát và cơ chế triển khai; cung cấp bằng chứng vận hành |
-| **Security assurance / kiểm toán độc lập** | Xác minh tính đầy đủ, độ tin cậy của bằng chứng và sự tuân thủ tiêu chí trong phạm vi đánh giá; báo cáo điểm chưa được chứng minh |
-| **Incident Response / SOC** | Điều tra cảnh báo và sự cố, phối hợp khoanh vùng, lưu chứng cứ; nhóm phát triển hỗ trợ phân tích và xử lý nguyên nhân ở ứng dụng |
+| **Development team / Tech Lead** | Understand feature risks; propose and implement controls; write tests; review code; fix defects; maintain version-linked evidence |
+| **Product Owner / Risk Owner** | Define business impact, prioritize requirements, balance risks against business goals; approve or escalate risk acceptance within authority |
+| **Security / AppSec** | Supply policies and criteria; support threat modeling, design reviews, deep security testing; advise on severity and evaluate gaps |
+| **Platform / DevOps / Operations** | Operate infrastructure, secret management, CI/CD, environment permissions, monitoring, and deployment mechanisms; supply operational evidence |
+| **Security assurance / independent audit** | Verify completeness and reliability of evidence and compliance with criteria within assessment scope; report unproven areas |
+| **Incident Response / SOC** | Investigate alerts and incidents, coordinate containment, preserve evidence; development assists with root-cause analysis and application fixes |
 
-**Ownership không đồng nghĩa với quyền tự chấp nhận mọi rủi ro.** Nhóm phát triển có thể đề xuất ưu tiên xử lý, thời gian và biện pháp giảm thiểu, nhưng ngoại lệ ảnh hưởng đáng kể tới tổ chức phải được chủ sở hữu rủi ro hoặc người được ủy quyền phê duyệt theo chính sách.
+**Ownership does not mean authority to self-accept all risks.** The development team can propose remediation priorities, timelines, and mitigations, yet exceptions with significant organizational impact must be approved by the risk owner or delegated authority per policy.
 
-### Ma trận RACI tham khảo
+### Reference RACI matrix
 
-Trong ma trận dưới đây: **R (Responsible)** là người làm; **A (Accountable)** là người chịu trách nhiệm cuối cùng về quyết định/kết quả; **C (Consulted)** là người được tham vấn; **I (Informed)** là người được thông báo. Mỗi hoạt động có một vai trò A chính để tránh bỏ trống thẩm quyền.
+In the matrix below: **R (Responsible)** executes the work; **A (Accountable)** holds ultimate accountability for the decision/outcome; **C (Consulted)** provides input; **I (Informed)** is kept updated. Each activity has one primary A role to avoid authority gaps.
 
-| Hoạt động | Phát triển | Product / Risk Owner | AppSec / Assurance | Platform / Ops |
+| Activity | Development | Product / Risk Owner | AppSec / Assurance | Platform / Ops |
 |---|:---:|:---:|:---:|:---:|
-| Xác định tác động nghiệp vụ và ưu tiên rủi ro | R | **A** | C | C |
-| Đặc tả yêu cầu bảo mật cho một tính năng | **A/R** | C | C | C |
-| Thiết kế và triển khai control trong ứng dụng | **A/R** | I | C | C |
-| Code review và kiểm thử bảo mật của thay đổi | **A/R** | I | C | C |
-| Xây dựng chính sách/tiêu chí kiểm tra bảo mật chung | C | C | **A/R** | C |
-| Cấu hình và bảo vệ hạ tầng chạy ứng dụng | C | I | C | **A/R** |
-| Chuẩn bị bằng chứng về tính năng/bản phát hành | **A/R** | I | C | R |
-| Đánh giá độc lập sự phù hợp của bằng chứng | C | I | **A/R** | C |
-| Phê duyệt chấp nhận rủi ro còn lại theo thẩm quyền | R | **A** | C | C |
-| Sửa lỗi ứng dụng và chạy kiểm thử hồi quy | **A/R** | I | C | C |
-| Xử lý sự cố vận hành, phối hợp khắc phục | R | I | C | **A** |
+| Determine business impact and risk priority | R | **A** | C | C |
+| Specify security requirements for a feature | **A/R** | C | C | C |
+| Design and implement controls in the application | **A/R** | I | C | C |
+| Code review and security testing of changes | **A/R** | I | C | C |
+| Establish shared security policies/verification criteria | C | C | **A/R** | C |
+| Configure and protect application runtime infrastructure | C | I | C | **A/R** |
+| Prepare evidence for a feature/release | **A/R** | I | C | R |
+| Independently evaluate suitability of evidence | C | I | **A/R** | C |
+| Approve residual risk acceptance within authority | R | **A** | C | C |
+| Fix application defects and run regression tests | **A/R** | I | C | C |
+| Handle operational incidents, coordinate remediation | R | I | C | **A** |
 
-Đây là **ví dụ tổ chức trách nhiệm**, không phải sơ đồ bắt buộc cho mọi doanh nghiệp. Với trường hợp bảo mật nghiêm trọng, người đánh giá hoặc phê duyệt có thể cần độc lập với người trực tiếp tạo control; trách nhiệm xử lý sự cố thực tế cũng có thể thuộc Incident Response thay vì Ops.
+This is an **illustrative responsibility structure**, not a mandatory chart for every enterprise. For critical security cases, assessors or approvers may need independence from control builders; actual incident handling ownership may also rest with Incident Response rather than Ops.
 
-## 2. Trách nhiệm xuyên suốt vòng đời phát triển
+## 2. Responsibilities across the development lifecycle
 
-Nhóm phát triển góp phần tạo ra bằng chứng assurance ở **mọi giai đoạn**, không đợi đến đợt pentest hay audit cuối kỳ.
+The development team contributes to creating assurance evidence at **every stage**, rather than waiting for an end-of-cycle pentest or audit.
 
 ```mermaid
 flowchart TD
-    A["Hiểu tài sản, luồng dữ liệu và rủi ro"] --> B["Đặc tả yêu cầu và tiêu chí bảo mật"]
-    B --> C["Thiết kế control; review ranh giới tin cậy"]
-    C --> D["Code an toàn, review và kiểm thử"]
-    D --> E["Thu bằng chứng gắn với commit/bản build"]
-    E --> F{"Đạt tiêu chí release?"}
-    F -- "Không" --> G["Finding: phân loại, sửa hoặc xử lý rủi ro"]
+    A["Understand assets, data flows, and risks"] --> B["Specify security requirements and criteria"]
+    B --> C["Design controls; review trust boundaries"]
+    C --> D["Secure coding, review, and testing"]
+    D --> E["Collect evidence tied to commit/build"]
+    E --> F{"Meets release criteria?"}
+    F -- "No" --> G["Finding: triage, fix, or treat risk"]
     G --> D
-    F -- "Có, trong phạm vi đã kiểm chứng" --> H["Phát hành theo quy trình"]
-    H --> I["Giám sát, tiếp nhận lỗ hổng, sửa và kiểm chứng lại"]
+    F -- "Yes, within verified scope" --> H["Release per process"]
+    H --> I["Monitor, intake vulnerabilities, fix, and re-verify"]
     I --> A
 ```
 
-| Giai đoạn | Nhóm phát triển cần làm | Bằng chứng/đầu ra có thể truy xuất |
+| Stage | What development must do | Traceable evidence / outputs |
 |---|---|---|
-| **Khởi tạo yêu cầu** | Làm rõ tài sản nhạy cảm, luồng dữ liệu, người dùng, trường hợp lạm dụng; cùng Product và Security xác định rủi ro | User story, threat model, risk ID và quyết định ưu tiên |
-| **Thiết kế** | Làm rõ trust boundary, kiến trúc, các điểm kiểm tra authentication/authorization, chính sách logging và failure handling | Design review, sơ đồ luồng dữ liệu, danh sách security controls |
-| **Lập trình** | Code an toàn, quản trị dependency và secret, viết kiểm thử trường hợp tích cực/tiêu cực, cập nhật tài liệu cần thiết | Commit, pull request, review, test cases và bản ghi thay đổi |
-| **Tích hợp / CI** | Thiết lập hoặc duy trì SAST, dependency scanning, secret scanning và kiểm thử tự động phù hợp; triage kết quả | Kết quả scan và test gắn với build, danh sách finding và disposition |
-| **Trước phát hành** | Xác minh tiêu chí bảo mật của bản release; phối hợp kiểm tra cấu hình, quyền, rollback và rủi ro tồn đọng | Release checklist, test report, phê duyệt ngoại lệ nếu có |
-| **Vận hành** | Hỗ trợ quan sát hệ thống, phân tích sự cố ứng dụng, cập nhật threat model và sửa lỗ hổng được báo cáo | Bản vá, kết quả hồi quy, nhật ký xử lý sự cố, đánh giá lại claim |
+| **Requirements initiation** | Clarify sensitive assets, data flows, users, abuse cases; identify risks with Product and Security | User stories, threat model, risk IDs, and prioritization decisions |
+| **Design** | Clarify trust boundaries, architecture, authentication/authorization checkpoints, logging policies, and failure handling | Design review, data flow diagrams, list of security controls |
+| **Implementation** | Secure coding, dependency and secret management, positive/negative test suites, updating required docs | Commits, pull requests, reviews, test cases, and change records |
+| **Integration / CI** | Set up or maintain SAST, dependency scanning, secret scanning, and automated security tests; triage results | Build-linked scan and test results, finding list, and dispositions |
+| **Pre-release** | Verify release security criteria; coordinate checks on configs, permissions, rollback, and open risks | Release checklist, test report, approved exceptions if any |
+| **Operations** | Support observability, analyze application incidents, update threat models, and patch reported vulnerabilities | Patches, regression results, incident handling logs, claim reassessment |
 
-Nguyên tắc **shift left** đưa phân tích rủi ro và kiểm chứng vào sớm để giảm lỗi khi đã triển khai. Tuy nhiên, **shift left không loại bỏ kiểm chứng khi vận hành**: cấu hình, thành phần phụ thuộc, quyền truy cập và mô hình đe dọa có thể thay đổi sau release.
+The **shift left** principle brings risk analysis and verification earlier to reduce post-deployment defects. However, **shift left does not eliminate operational verification**: configurations, dependencies, access permissions, and threat models can shift after release.
 
-## 3. Biến rủi ro thành yêu cầu và security controls
+## 3. Turning risks into requirements and security controls
 
-Nếu chỉ giao ticket “bổ sung bảo mật”, người thực hiện khó biết thế nào là xong và người đánh giá không có tiêu chí khách quan để kết luận. Nhóm phát triển cần phối hợp xác định rõ:
+If a ticket merely says "add security," implementers struggle to know when it is done and assessors lack objective criteria to conclude. Development must collaborate to specify:
 
-1. **Tài sản cần bảo vệ:** dữ liệu người dùng, đơn hàng, token, hệ thống thanh toán, tính sẵn sàng của API.
-2. **Tác nhân và điểm vào:** người dùng thông thường, quản trị viên, tài khoản dịch vụ, Internet, queue, job, API nội bộ.
-3. **Kịch bản rủi ro:** truy cập dữ liệu tenant khác, giả mạo webhook, sửa giá, chèn câu lệnh, lộ secret.
-4. **Yêu cầu bảo mật có thể kiểm thử:** “Người dùng không thể đọc đơn hàng của người khác”, kèm tiêu chí rõ.
-5. **Control dự định giảm rủi ro:** kiểm tra quyền ở tầng nghiệp vụ, giới hạn quyền, xác minh chữ ký, validation, mã hóa, giám sát.
-6. **Phương pháp kiểm chứng:** test cases, code review, kiểm tra cấu hình triển khai, đánh giá độc lập.
-7. **Rủi ro còn lại và người sở hữu:** giới hạn kiểm thử, vấn đề chưa sửa, thời điểm đánh giá lại.
+1. **Assets to protect:** user data, orders, tokens, payment systems, API availability.
+2. **Actors and entry points:** standard users, administrators, service accounts, Internet, queues, jobs, internal APIs.
+3. **Risk scenarios:** cross-tenant data access, webhook spoofing, price tampering, injection, secret exposure.
+4. **Testable security requirements:** "Users cannot read orders belonging to others," with explicit criteria.
+5. **Planned risk-reducing controls:** business-layer authorization checks, least privilege, signature verification, validation, encryption, monitoring.
+6. **Verification methods:** test cases, code reviews, deployment configuration checks, independent evaluation.
+7. **Residual risk and owner:** test limitations, unfixed issues, reassessment timing.
 
-Ví dụ chuyển một rủi ro thành yêu cầu có thể đo:
+Example of turning a risk into a measurable requirement:
 
-| Thành phần | Minh họa |
+| Element | Illustration |
 |---|---|
-| **Risk ID** | `RISK-ORD-01`: người dùng xem đơn hàng của người khác bằng cách thay `orderId` |
-| **Security objective** | Bảo vệ bí mật dữ liệu và giới hạn quyền truy cập theo chủ sở hữu |
-| **Requirement** | `SEC-ORD-01`: mọi đường đọc đơn hàng chỉ trả thông tin của chủ thể có quyền |
-| **Control** | Xác minh danh tính từ cơ chế tin cậy; so khớp owner/tenant trong service hoặc policy; từ chối mặc định |
-| **Acceptance criteria** | Đúng chủ sở hữu được truy cập; sai chủ sở hữu bị từ chối, không lộ dữ liệu; không có đường truy cập phụ bypass |
-| **Assessment** | Unit test chính sách, API/integration test, rà soát tất cả endpoint đọc đơn, thử cross-tenant |
-| **Evidence** | PR review, kết quả test gắn commit, cấu hình IAM liên quan, báo cáo kiểm thử trên release |
-| **Residual risk** | Endpoint xuất báo cáo mới chưa nằm trong phạm vi; phải bổ sung trước khi mở rộng kết luận |
+| **Risk ID** | `RISK-ORD-01`: user reads another user's order by altering `orderId` |
+| **Security objective** | Protect data confidentiality and restrict access to the owner |
+| **Requirement** | `SEC-ORD-01`: every order-read path returns only data belonging to an authorized principal |
+| **Control** | Verify identity from a trusted mechanism; match owner/tenant in service or policy; deny by default |
+| **Acceptance criteria** | Legitimate owner can access; non-owners are denied without leaking data; no bypass paths exist |
+| **Assessment** | Policy unit tests, API/integration tests, audit of all order-read endpoints, cross-tenant testing |
+| **Evidence** | PR reviews, commit-linked test results, relevant IAM configs, release test reports |
+| **Residual risk** | New report-export endpoint is not yet in scope; must be added before broadening conclusion |
 
-Điều kiện đạt phải đi cùng **tác dụng của hệ thống**, không chỉ mã trạng thái HTTP. Một API trả `403` nhưng đã thực hiện thao tác cập nhật dữ liệu trước khi kiểm tra quyền vẫn không đáp ứng yêu cầu.
+Pass criteria must evaluate **system side effects**, not merely HTTP status codes. An API returning `403` after already mutating data prior to the permission check still fails the requirement.
 
-## 4. Trách nhiệm về thiết kế an toàn và ranh giới tin cậy
+## 4. Accountability for secure design and trust boundaries
 
-Trong thiết kế, nhóm phát triển cần chỉ ra **dữ liệu đi qua đâu, ai kiểm soát từng điểm, lớp nào có quyền quyết định** và những giả định được dùng để tin một danh tính.
+During design, development must identify **where data flows, who controls each point, which layer holds decision authority**, and what assumptions underpin trusting an identity.
 
-Các câu hỏi nên được review ngay khi thiết kế:
+Questions to review during design:
 
-- Danh tính người dùng/dịch vụ được xác minh ở đâu? Claims nào đến từ nguồn tin cậy, claims nào do client tự cung cấp?
-- Trước mỗi thao tác đọc/ghi, hệ thống có kiểm tra quyền với **đúng đối tượng dữ liệu và tenant** không?
-- Những luồng ít được chú ý như batch, cron job, queue consumer, export, cache hoặc admin endpoint có cùng chính sách không?
-- Tham số và dữ liệu từ bên ngoài có được validate, xử lý theo cấu trúc và mã hóa đầu ra đúng ngữ cảnh không?
-- Secret và khóa mã hóa nằm ở đâu; ai có quyền xem, thay, xoay vòng, thu hồi?
-- Lỗi xác thực, lỗi quyền, mất kết nối hoặc timeout sẽ **fail closed** ở ranh giới nào?
-- Khi lỗi xảy ra, log có đủ thông tin điều tra mà không tiết lộ token, mật khẩu hay dữ liệu nhạy cảm không?
-- Có điểm lỗi đơn lẻ ảnh hưởng tính sẵn sàng và có phương án degrade/rollback hợp lý không?
+- Where is user/service identity verified? Which claims come from trusted sources versus client-supplied input?
+- Before every read/write operation, does the system verify permissions for the **exact data object and tenant**?
+- Do less visible flows—batch jobs, cron jobs, queue consumers, exports, caches, or admin endpoints—enforce the same policy?
+- Are external parameters and inputs validated, structured safely, and output-encoded for context?
+- Where do secrets and encryption keys live; who can view, replace, rotate, or revoke them?
+- At which boundaries will authentication errors, authorization errors, connection losses, or timeouts **fail closed**?
+- When errors occur, do logs capture enough investigative detail without exposing tokens, passwords, or sensitive data?
+- Are there single points of failure affecting availability, and are reasonable degrade/rollback plans defined?
 
-**Nhóm phát triển phải làm rõ control thuộc về lớp nào**. Một quy tắc authorization đặt ở API gateway có thể cần kiểm tra thêm trong service nếu service cũng được gọi qua queue hoặc đường nội bộ; việc “đã có gateway” chỉ là một phần của luận cứ assurance.
+**Development must clarify which layer owns each control.** An authorization rule at the API gateway may also need enforcement inside the service if the service is reachable via queues or internal calls; saying "we have a gateway" is only part of an assurance argument.
 
-Ở các quyết định có tác động lớn (đổi mô hình xác thực, phân vùng tenant, cơ chế mã hóa, lưu dữ liệu nhạy cảm), nhóm nên mời AppSec hoặc người đánh giá tham gia sớm và lưu quyết định thiết kế cùng giả định còn mở.
+For high-impact decisions (changing auth models, tenant isolation, encryption schemes, sensitive data storage), invite AppSec or assessors early and document design decisions alongside open assumptions.
 
-## 5. Trách nhiệm khi viết code: mặc định an toàn và kiểm chứng được
+## 5. Coding responsibilities: secure defaults and verifiability
 
-Secure coding không chỉ là làm theo checklist. Mỗi lập trình viên phải hiểu **giả định tin cậy của đoạn code mình viết**, chọn API an toàn và chứng minh hành vi của các đường thành công lẫn đường thất bại.
+Secure coding is more than following a checklist. Every developer must understand the **trust assumptions of the code they write**, pick safe APIs, and prove behavior across both success and failure paths.
 
-Một số thực hành nền tảng:
+Foundational practices:
 
-| Nhóm vấn đề | Việc nhóm phát triển cần kiểm soát |
+| Concern area | What development must control |
 |---|---|
-| **Authentication / session** | Không tự tạo hệ xác thực khi có giải pháp đã được kiểm chứng; bảo vệ token, phiên, thời hạn và đăng xuất |
-| **Authorization** | Kiểm tra quyền tại đối tượng/tác vụ; áp dụng nguyên tắc quyền tối thiểu, từ chối mặc định, cách ly tenant |
-| **Input/output** | Validation đúng ranh giới; parameterized query chống SQL injection; output encoding đúng bối cảnh để chống XSS |
-| **Gọi dịch vụ ngoài** | Xác minh chứng chỉ/danh tính dịch vụ; kiểm soát URL đích, redirect, timeout và quyền để giảm SSRF |
-| **Secret / encryption** | Không hardcode hoặc commit secret; dùng kho bí mật, quy trình key rotation và thuật toán/thư viện phù hợp |
-| **Lỗi và log** | Không lộ stack trace hay dữ liệu nhạy cảm qua response; log đủ điều tra theo chính sách |
-| **Dependencies** | Chọn thư viện từ nguồn tin cậy; theo dõi lỗ hổng, bản vá và tác động của nâng cấp |
-| **Concurrency / data integrity** | Kiểm tra giao dịch, idempotency, xử lý race condition và cập nhật trạng thái nguyên tử khi cần |
+| **Authentication / session** | Do not roll custom auth when vetted solutions exist; protect tokens, sessions, lifetimes, and logout |
+| **Authorization** | Check permissions at the object/action level; apply least privilege, default deny, and tenant isolation |
+| **Input/output** | Validate at boundaries; use parameterized queries against SQL injection; context-aware output encoding against XSS |
+| **Outbound service calls** | Verify service certificates/identities; constrain target URLs, redirects, timeouts, and permissions to mitigate SSRF |
+| **Secrets / encryption** | Never hardcode or commit secrets; use a secrets manager, key rotation workflows, and vetted algorithms/libraries |
+| **Errors and logging** | Do not expose stack traces or sensitive data in responses; log sufficient investigative context per policy |
+| **Dependencies** | Source libraries from trusted repositories; track vulnerabilities, patches, and upgrade impact |
+| **Concurrency / data integrity** | Enforce transactions, idempotency, race-condition handling, and atomic state transitions where needed |
 
-### Ví dụ Java: quyền truy cập theo chủ sở hữu đơn hàng
+### Java example: order-owner access control
 
-Một chính sách nhỏ có thể được đặt ở tầng nghiệp vụ; danh tính `actor` phải đến từ **ngữ cảnh xác thực đáng tin**, tuyệt đối không tin `ownerId` do client tự gửi.
+A small policy can sit in the business layer; the `actor` identity must come from a **trusted authentication context**, never trusting a client-supplied `ownerId`.
 
 ```java
 import java.util.Objects;
@@ -156,7 +156,7 @@ final class OrderAccessPolicy {
 }
 ```
 
-Kiểm thử chính sách bằng JUnit 5:
+Testing the policy with JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -186,86 +186,86 @@ class OrderAccessPolicyTest {
 }
 ```
 
-Đây là **ví dụ minh họa chính sách**, chưa phải kết luận bảo mật cho ứng dụng thực tế. Nhóm phải tích hợp chính sách vào **mọi đường đọc dữ liệu**, xác minh mapping của principal, kiểm tra hành vi HTTP và kiểm tra kết quả khi có nhiều tenant. Unit test có thể xanh trong khi controller khác quên gọi `requireOwner`. Vì thế nhóm phát triển cần thêm integration test, kiểm tra đường truy cập gián tiếp và xem xét mã nguồn theo threat model.
+This is an **illustrative policy example**, not a security conclusion for a production app. The team must integrate the policy across **every data-read path**, verify principal mapping, test HTTP behavior, and test multi-tenant outcomes. Unit tests can pass while another controller forgets to call `requireOwner`. Therefore, development must add integration tests, inspect indirect access paths, and review source code against the threat model.
 
-Trong dự án thật, nên chọn cách biểu diễn quyền, status HTTP và xử lý lỗi nhất quán với hợp đồng API. Một API có thể trả `403` hoặc chủ đích dùng `404` để không tiết lộ tài nguyên; tiêu chí assurance phải quy định hành vi mong đợi.
+In a real project, align permission representations, HTTP statuses, and error handling with the API contract. An API may return `403` or intentionally return `404` to avoid disclosing resource existence; assurance criteria must specify expected behavior.
 
-## 6. Pull request và code review là một phần bằng chứng
+## 6. Pull requests and code review as evidence
 
-Người mở PR chịu trách nhiệm mô tả **vì sao thay đổi có liên quan tới bảo mật**, yêu cầu nào bị ảnh hưởng và kiểm thử nào bảo vệ yêu cầu đó. Reviewer cần đọc theo luồng dữ liệu và tác động thực tế, không chỉ tìm xem có hàm `checkPermission` hay không.
+The PR author is responsible for describing **why the change impacts security**, which requirements are affected, and which tests guard those requirements. Reviewers must trace data flows and real effects rather than just checking whether a `checkPermission` function appears.
 
-Một mẫu nội dung PR có thể tái sử dụng:
+A reusable PR template:
 
 ```markdown
-## Tác động bảo mật
+## Security impact
 - Risk/Requirement: RISK-ORD-01 / SEC-ORD-01
-- Thay đổi trust boundary: Bổ sung kiểm tra chủ sở hữu trong order service
-- Control liên quan: CTRL-AC-02
+- Trust boundary change: Added owner check in order service
+- Related control: CTRL-AC-02
 
-## Bằng chứng kiểm chứng
+## Verification evidence
 - Unit: OrderAccessPolicyTest (owner / cross-owner / anonymous)
-- Integration: GET /api/orders/{id} với hai danh tính khác nhau
-- Security checks: SAST, dependency, secret scan tại commit của PR
-- Kết quả gốc: <CI-run-link>
+- Integration: GET /api/orders/{id} with two distinct identities
+- Security checks: SAST, dependency, secret scan on PR commit
+- Raw results: <CI-run-link>
 
-## Rủi ro và giới hạn
-- Đã rà soát API đọc đơn hàng và export liên quan
-- Còn thiếu: <ghi rõ hoặc "không có vấn đề đã biết">
-- Finding cần theo dõi: <ticket-id hoặc "không có">
+## Risks and limitations
+- Reviewed order-read APIs and related exports
+- Remaining gaps: <specify or "no known issues">
+- Findings to track: <ticket-id or "none">
 
 ## Review
-- Người review: <reviewer>
-- Kết luận: <approved / request-changes>
+- Reviewer: <reviewer>
+- Decision: <approved / request-changes>
 ```
 
-Việc lưu **link đến CI run, commit hash, phiên bản cấu hình, kết quả test và quyết định review** khiến bằng chứng có thể truy xuất khi audit. Không nên dùng văn bản “đã test rồi” thay cho kết quả có thể kiểm tra; cũng không nên đưa secret, credential hoặc dữ liệu cá nhân chưa được xử lý thích hợp vào PR/log/báo cáo.
+Saving **links to CI runs, commit hashes, config versions, test results, and review decisions** keeps evidence traceable during audits. Never replace verifiable results with plain text saying "tested"; never place unredacted secrets, credentials, or personal data in PRs, logs, or reports.
 
-Review nên xét cả **các trường hợp âm tính**, như sai vai trò, tài nguyên của tenant khác, timeout, lỗi phụ thuộc, token hết hạn, input bị sửa, request lặp và cạnh tranh đồng thời. Đối với thay đổi rủi ro cao, có thể yêu cầu reviewer độc lập hoặc đánh giá chuyên sâu theo chính sách.
+Reviews should cover **negative cases** such as wrong roles, cross-tenant resources, timeouts, dependency failures, expired tokens, tampered inputs, replay requests, and concurrency races. High-risk changes may require an independent reviewer or deep assessment per policy.
 
-## 7. Tích hợp security assurance vào CI/CD
+## 7. Integrating security assurance into CI/CD
 
-Pipeline là nơi nhóm phát triển có thể làm cho nhiều tiêu chí bảo mật được kiểm tra **cùng cách, theo mỗi thay đổi**. Tuy nhiên, một pipeline đầy kiểm tra không hữu ích nếu kết quả không được triage hoặc không liên quan đến rủi ro cần bảo vệ.
+The pipeline enables development to verify many security criteria **consistently on every change**. Yet a pipeline packed with checks is unhelpful if results are untriaged or disconnected from protected risks.
 
-Các nhóm kiểm soát thường được cân nhắc:
+Check categories commonly considered:
 
-| Lớp kiểm tra | Mục đích | Đầu ra cần giữ |
+| Check layer | Purpose | Artifacts to retain |
 |---|---|---|
-| **Static analysis / SAST** | Phát hiện mẫu code rủi ro theo khả năng công cụ | Phiên bản rule/tool, kết quả, finding, quyết định triage |
-| **Dependency / SCA** | Xác định package và lỗ hổng đã biết có thể ảnh hưởng build | Lockfile/SBOM khi phù hợp, danh sách dependency, bản scan |
-| **Secret scanning** | Phát hiện secret lộ trong code hoặc artefact | Kết quả quét và hồ sơ thu hồi/rotation nếu lộ |
-| **Unit / integration security tests** | Kiểm tra chính sách bảo mật và đường đi thực tế của chức năng | Test report, phiên bản môi trường, log không chứa secret |
-| **DAST / API tests** | Khảo sát hành vi ứng dụng đang chạy trong phạm vi phù hợp | Phạm vi scan, kết quả, giới hạn và phát hiện |
-| **Build and artifact checks** | Kiểm soát provenance, integrity và quyền phát hành | Artefact ID/hash, build metadata, kết quả xác minh nếu có |
-| **Deployment configuration checks** | Kiểm tra policy, IAM, secret, cấu hình môi trường | Bản cấu hình được kiểm tra, thời điểm và kết quả |
+| **Static analysis / SAST** | Detect risky code patterns within tool capabilities | Rule/tool version, results, findings, triage decisions |
+| **Dependency / SCA** | Identify packages and known vulnerabilities affecting builds | Lockfile/SBOM as appropriate, dependency list, scan reports |
+| **Secret scanning** | Detect exposed secrets in code or artifacts | Scan results and revocation/rotation records if leaked |
+| **Unit / integration security tests** | Test security policies and real feature execution paths | Test reports, environment version, secret-free logs |
+| **DAST / API tests** | Probe running application behavior within suitable scope | Scan scope, results, limitations, and findings |
+| **Build and artifact checks** | Control provenance, integrity, and release permissions | Artifact ID/hash, build metadata, verification results if applicable |
+| **Deployment configuration checks** | Inspect policies, IAM, secrets, environment configs | Inspected config snapshot, timestamp, and results |
 
-Nhóm phát triển chịu trách nhiệm **sửa các phát hiện thuộc ứng dụng**, phản hồi false positive có bằng chứng và cập nhật test để lỗi không tái diễn. Security/AppSec thường cung cấp chuẩn, quy tắc và hỗ trợ đánh giá; Platform vận hành nền tảng pipeline, tài khoản và môi trường theo phân công.
+Development is responsible for **fixing application findings**, justifying false positives with evidence, and updating tests so defects do not recur. Security/AppSec typically supplies standards, rules, and review support; Platform operates pipeline infrastructure, accounts, and environments as assigned.
 
-**Chính sách chặn phát hành** cần dựa trên rủi ro và quyền phê duyệt đã định. Ví dụ: lỗi phân quyền có thể khai thác ở đường chính có thể cần được sửa trước release, trong khi một cảnh báo ở thư viện không được sử dụng có thể cần phân tích khả năng ảnh hưởng. Không nên biến mọi cảnh báo thành lỗi bắt buộc chặn, cũng không nên tắt scanner để pipeline chuyển xanh.
+**Release-blocking policies** must reflect risk and defined approval authority. For example, an exploitable authorization bug on a primary flow likely blocks release, whereas an alert in an unused library path requires reachability analysis. Never turn every warning into a hard block, nor disable scanners just to turn the pipeline green.
 
-Một số điều kiện hữu ích: reviewer có quyền phù hợp đã duyệt; test bảo mật quan trọng chạy và đạt; không có finding vượt ngưỡng chưa được xử lý/ngoại lệ hóa; release artefact có nguồn gốc truy vết; cấu hình production đã được đối chiếu trong phạm vi liên quan.
+Useful release gates include: authorized reviewer approval; critical security tests passing; no unaddressed or unexcepted above-threshold findings; traceable release artifact provenance; and reconciled production configuration within relevant scope.
 
-## 8. Cung cấp bằng chứng theo mô hình Claim – Argument – Evidence
+## 8. Supplying evidence via the Claim – Argument – Evidence model
 
-Trong security assurance, lập trình viên không chỉ triển khai control mà còn cung cấp bằng chứng về **control có đang hoạt động đúng trong phạm vi khẳng định không**.
+In security assurance, developers do not just implement controls—they supply evidence that **controls operate properly within the claimed scope**.
 
-- **Claim:** phát biểu mục tiêu có thể kiểm tra, ví dụ “người dùng không đọc được đơn hàng thuộc tài khoản khác”.
-- **Argument:** giải thích luồng request nào áp dụng kiểm tra quyền, trust boundary ở đâu, những giả định nào cần đúng.
-- **Evidence:** test report, review, cấu hình triển khai, log giám sát, kết quả pentest, hồ sơ sửa lỗi và bản release tương ứng.
+- **Claim:** a testable objective statement, e.g., "users cannot read orders belonging to other accounts."
+- **Argument:** explains which request paths enforce authorization, where trust boundaries lie, and which assumptions must hold.
+- **Evidence:** test reports, reviews, deployment configs, monitoring logs, pentest results, remediation records, and matching release builds.
 
 ```mermaid
 flowchart LR
-    R["Risk: BOLA / đọc đơn người khác"] --> Q["SEC-ORD-01: Yêu cầu"]
-    Q --> C["CTRL-AC-02: Kiểm tra chủ sở hữu"]
-    C --> T1["Unit test"]
-    C --> T2["API integration test"]
+    R["Risk: BOLA / cross-user order read"] --> Q["SEC-ORD-01: Requirement"]
+    Q --> C["CTRL-AC-02: Owner check"]
+    C --> T1["Unit tests"]
+    C --> T2["API integration tests"]
     C --> T3["Code review"]
-    T1 --> E["Evidence của commit/release"]
+    T1 --> E["Commit/release evidence"]
     T2 --> E
     T3 --> E
-    E --> A["Đánh giá claim và rủi ro còn lại"]
+    E --> A["Assess claim and residual risk"]
 ```
 
-Một bản ghi bằng chứng mẫu (giá trị là chỗ điền minh họa, **không phải kết quả đánh giá thật**):
+Sample evidence record (values are illustrative placeholders, **not real assessment results**):
 
 ```yaml
 claim_id: CLAIM-ORDER-AUTHZ-01
@@ -285,156 +285,156 @@ assessment:
 assessed_at: "<ISO-8601-date-time>"
 developer_owner: "<team-id>"
 known_limitations:
-  - "Chưa kiểm tra luồng export đơn hàng"
+  - "Order export flow not yet tested"
 reassessment_triggers:
-  - "Thay đổi phân quyền, principal, endpoint hoặc tenant mapping"
+  - "Changes to authorization, principal, endpoints, or tenant mapping"
 ```
 
-Nhóm phát triển nên chịu trách nhiệm **độ đúng của thông tin kỹ thuật và khả năng truy vết bằng chứng**, còn người đánh giá có trách nhiệm xem bằng chứng có đủ hỗ trợ kết luận hay không. Với bằng chứng rủi ro cao, nên có cơ chế xác minh độc lập phù hợp; không lấy kết quả tự đánh giá của nhóm làm bằng chứng duy nhất nếu chính sách yêu cầu mức đảm bảo cao hơn.
+Development is accountable for **technical accuracy and evidence traceability**, while assessors evaluate whether evidence suffices to support conclusions. High-risk claims require appropriate independent verification; never rely solely on team self-assessment when policy requires higher assurance.
 
-### Bằng chứng thế nào là có giá trị?
+### What makes evidence valid?
 
-Có thể đánh giá theo sáu tiêu chí:
+Evaluate against six criteria:
 
-1. **Phù hợp:** kiểm tra đúng claim, không thay một test không liên quan bằng kết luận rộng.
-2. **Có phạm vi:** nêu rõ API, code, cấu hình, môi trường và kịch bản đã kiểm tra.
-3. **Có nguồn gốc:** gắn với commit/build/release, thời gian, người/công cụ thực hiện.
-4. **Tái kiểm tra được:** có cách chạy lại hoặc đối chiếu hồ sơ gốc.
-5. **Đủ mới:** vẫn có hiệu lực sau thay đổi mã, dependency hoặc cấu hình.
-6. **Bảo vệ thông tin:** không làm lộ secret, token và dữ liệu cá nhân trong hồ sơ.
+1. **Relevant:** tests the exact claim rather than substituting an unrelated test for a broad conclusion.
+2. **Scoped:** specifies APIs, code, configs, environments, and scenarios examined.
+3. **Attributed:** tied to commit/build/release, timestamp, and executing person/tool.
+4. **Reproducible:** re-runnable or reconcilable against raw source records.
+5. **Current:** remains valid after code, dependency, or configuration changes.
+6. **Protected:** avoids leaking secrets, tokens, or personal data in records.
 
-Ví dụ, `100% unit tests passed` **không** chứng minh mọi API đã phân quyền đúng. Trái lại, một nhóm nhỏ các integration test được thiết kế từ threat model có thể hỗ trợ một claim cụ thể mạnh hơn, dù số lượng test ít hơn.
+For instance, `100% unit tests passed` **does not** prove every API enforces proper authorization. Conversely, a small set of threat-model-derived integration tests can support a specific claim far more strongly despite fewer total tests.
 
-## 9. Phát hiện lỗ hổng: trách nhiệm từ tiếp nhận đến kiểm chứng lại
+## 9. Vulnerability findings: accountability from intake to re-verification
 
-Khi nhận finding từ scanner, pentest, bug bounty, audit hoặc vận hành, nhóm phát triển nên thực hiện **vulnerability management** theo quy trình có chủ sở hữu rõ ràng.
+When receiving findings from scanners, pentests, bug bounties, audits, or operations, development should execute **vulnerability management** with clear ownership.
 
-| Bước | Việc cần làm | Kết quả kỳ vọng |
+| Step | Tasks to perform | Expected output |
 |---|---|---|
-| **Tiếp nhận** | Ghi mã finding, nguồn phát hiện, tài sản, phiên bản, cách tái hiện và ảnh hưởng | Không mất thông tin hoặc nhầm phạm vi |
-| **Triage** | Xác minh finding; đánh giá exploitability, mức ảnh hưởng, điều kiện khai thác, sự phơi lộ | Phân loại mức ưu tiên có căn cứ |
-| **Chỉ định owner** | Xác định nhóm sửa ứng dụng, người hỗ trợ hạ tầng và người chịu trách nhiệm tiến độ | Có người nhận việc và mốc xử lý theo chính sách |
-| **Khắc phục** | Sửa nguyên nhân gốc, áp dụng control bổ sung và hạn chế tác động nếu cần | Patch/PR với review và test phù hợp |
-| **Re-test** | Tái hiện tình huống ban đầu trên phiên bản đã sửa, kiểm tra hồi quy và đường bypass | Có bằng chứng lỗi đã được xử lý |
-| **Closure / Review** | Cập nhật hồ sơ, bằng chứng, nguyên nhân và rủi ro còn lại; theo dõi tái phát | Finding được đóng dựa trên tiêu chí, không chỉ dựa vào trạng thái ticket |
+| **Intake** | Record finding ID, source, asset, version, safe reproduction steps, and impact | No lost context or scope confusion |
+| **Triage** | Verify finding; evaluate exploitability, impact, prerequisites, and exposure | Well-founded priority classification |
+| **Assign owner** | Designate application fix team, infrastructure support, and timeline owner | Assigned owner and policy-aligned SLA |
+| **Remediate** | Fix root cause, add defense-in-depth controls, limit impact if needed | Patch/PR with appropriate review and tests |
+| **Re-test** | Re-run original scenario on fixed build, test regressions and bypass paths | Evidence the flaw is resolved |
+| **Closure / Review** | Update records, evidence, root cause, and residual risk; watch for recurrence | Finding closed by criteria, not merely ticket status |
 
-Lưu ý sự khác biệt:
+Note the distinctions:
 
-- `FIXED`: nhóm đã triển khai thay đổi, nhưng chưa nhất thiết được kiểm tra lại.
-- `VERIFIED`: đã có bằng chứng kiểm chứng theo tiêu chí được đặt ra trên phiên bản phù hợp.
-- `ACCEPTED RISK`: có thẩm quyền quyết định tạm chấp nhận rủi ro với phạm vi/điều kiện/thời hạn; **không có nghĩa control đã đạt**.
-- `FALSE POSITIVE`: không có vấn đề theo phương pháp và bằng chứng đã xem xét; cần nêu lý do thay vì xóa cảnh báo.
+- `FIXED`: team deployed a change, not necessarily verified yet.
+- `VERIFIED`: verification evidence meets criteria on the appropriate release version.
+- `ACCEPTED RISK`: authorized decision temporarily accepting risk with scope/conditions/expiration; **does not mean the control passed**.
+- `FALSE POSITIVE`: no issue under examined method and evidence; document rationale instead of deleting alerts.
 
-Với lỗ hổng nghiêm trọng đang bị khai thác, nhóm phát triển cần phối hợp Incident Response/Operations để cô lập tác động, rollback, tắt tính năng hoặc áp dụng biện pháp tạm thời tùy phương án đã phê duyệt. Không đợi release thường kỳ nếu mức rủi ro yêu cầu ứng phó khẩn cấp.
+For critical vulnerabilities under active exploitation, development must coordinate with Incident Response/Operations to contain impact, roll back, disable features, or deploy interim mitigations per approved playbooks. Never wait for a routine release if risk demands urgent action.
 
-### Ngoại lệ và rủi ro còn lại
+### Exceptions and residual risk
 
-Khi cần phát hành dù còn finding, nhóm phát triển có thể **đề xuất** ngoại lệ, nhưng hồ sơ phải có tối thiểu: finding/requirement, phạm vi và tác động, lý do chưa sửa được, biện pháp bù đắp, thời hạn, người chịu trách nhiệm, kế hoạch khắc phục và người phê duyệt có thẩm quyền. Quyết định ngoại lệ không thay thế việc thông báo và theo dõi cho đến khi xử lý hoặc đánh giá lại.
+When shipping with an open finding, development may **propose** an exception, but the record must include at minimum: finding/requirement, scope and impact, reason fix cannot ship now, compensating controls, expiration date, accountable owner, remediation plan, and authorized approver. An exception decision does not waive communication or tracking until remediated or reassessed.
 
-Đối với công cụ quét tạo false positive, nhóm phát triển có thể ghi luận cứ, bằng chứng không thể khai thác trong bối cảnh hiện tại và yêu cầu review thích hợp; không tắt toàn bộ rule hay gắn `ignore` vô hạn để che kết quả.
+For scanner false positives, development can document rationale and evidence of non-exploitability in current context and request proper review; never disable entire rules or apply permanent `ignore` annotations to hide results.
 
-## 10. Release readiness: nhóm phát triển phải bàn giao điều gì?
+## 10. Release readiness: what must development hand over?
 
-Trước khi phát hành, câu hỏi không chỉ là “build có thành công không?” mà là “có đủ bằng chứng cho các mục tiêu bảo mật quan trọng của phiên bản này không?”.
+Before release, the question is not just "did the build pass?" but "is there sufficient evidence for this version's critical security objectives?"
 
-Một bộ bàn giao phù hợp gồm:
+A solid handover package includes:
 
-- **Danh sách yêu cầu/claim bị ảnh hưởng:** nêu rõ thay đổi nào làm thay đổi ranh giới bảo mật.
-- **Mã nguồn và build có thể truy vết:** commit/release, artefact và phiên bản dependency.
-- **Kết quả kiểm chứng:** unit, integration, security tests, scan, review và đánh giá sâu khi cần.
-- **Trạng thái finding:** lỗi đã xác minh khắc phục, lỗi còn mở, ngoại lệ đã phê duyệt và hạn xem lại.
-- **Cấu hình cần phối hợp triển khai:** quyền service, secret, feature flag, network policy hoặc thay đổi dữ liệu.
-- **Kế hoạch vận hành:** log, metric, cảnh báo, rollback, người trực hỗ trợ và cách phản ứng khi hành vi bất thường xảy ra.
+- **Affected requirements/claims list:** detailing which changes alter security boundaries.
+- **Traceable source and build:** commit/release, artifacts, and dependency versions.
+- **Verification results:** unit, integration, security tests, scans, reviews, and deep assessments when needed.
+- **Finding status:** verified fixes, open defects, approved exceptions, and review deadlines.
+- **Configs requiring deployment coordination:** service permissions, secrets, feature flags, network policies, or data migrations.
+- **Operational plan:** logs, metrics, alerts, rollback, on-call contacts, and response procedures for anomalous behavior.
 
-Trách nhiệm của nhóm phát triển là **làm rõ cơ sở kỹ thuật, giới hạn và rủi ro**, hỗ trợ người có thẩm quyền đưa ra quyết định release. Nếu không đủ bằng chứng, trạng thái phù hợp có thể là `INCONCLUSIVE` hoặc `NOT VERIFIED`; không ghi `PASS` chỉ vì có deadline.
+Development is accountable for **clarifying technical basis, limits, and risks** to help authorized decision makers make release calls. Without sufficient evidence, the proper status is `INCONCLUSIVE` or `NOT VERIFIED`; never mark `PASS` simply to meet a deadline.
 
-Trong mô hình triển khai liên tục, các bước này có thể được tự động hóa và thực hiện theo chính sách thay đổi: bằng chứng gắn với pipeline, gate được cấu hình, người phê duyệt chỉ cần can thiệp khi phát hiện vượt ngưỡng hoặc yêu cầu ngoại lệ.
+In continuous deployment, these steps can be automated per change policy: evidence attaches to pipelines, gates are enforced, and approvers intervene only upon threshold breaches or exception requests.
 
-## 11. Sau release: trách nhiệm không kết thúc ở merge
+## 11. Post-release: accountability does not end at merge
 
-Bằng chứng trước release có thể lỗi thời nếu production đổi cấu hình, khóa bị lộ, dependency xuất hiện lỗ hổng mới hoặc một luồng API mới được thêm vào.
+Pre-release evidence can become stale if production configurations change, keys leak, new dependency CVEs emerge, or new API paths are added.
 
-Nhóm phát triển cần phối hợp vận hành để:
+Development must collaborate with operations to:
 
-1. **Hiểu hành vi production:** lỗi authorization, số request bị từ chối, bất thường API, lỗi downstream và chất lượng dữ liệu.
-2. **Hỗ trợ giám sát phù hợp:** log có correlation ID, audit event cho thao tác quan trọng, metric không để lộ dữ liệu nhạy cảm.
-3. **Tiếp nhận tín hiệu lỗ hổng:** alert, CVE liên quan dependency, báo cáo khách hàng, pentest hoặc incident.
-4. **Thực hiện thay đổi có kiểm soát:** hotfix, nâng cấp dependency, thay control, thay schema hoặc khóa.
-5. **Tái đánh giá claim bị ảnh hưởng:** chạy lại kiểm thử, xem xét trust boundary và bổ sung bằng chứng tương ứng bản đã triển khai.
-6. **Tham gia post-incident review:** phân tích nguyên nhân gốc, cập nhật tài liệu, test và quy trình để giảm nguy cơ lặp lại.
+1. **Understand production behavior:** authorization failures, denied requests, API anomalies, downstream errors, and data quality.
+2. **Support proper monitoring:** logs with correlation IDs, audit events for critical actions, metrics free of sensitive data.
+3. **Intake vulnerability signals:** alerts, dependency CVEs, customer reports, pentests, or incidents.
+4. **Execute controlled changes:** hotfixes, dependency upgrades, control adjustments, schema or key changes.
+5. **Reassess affected claims:** re-run tests, inspect trust boundaries, and attach evidence matching the deployed version.
+6. **Participate in post-incident reviews:** analyze root causes and update docs, tests, and processes to reduce recurrence.
 
-Một code change đơn giản có thể ảnh hưởng nhiều claim. Ví dụ, sửa cách lấy user ID từ token có thể tác động đồng thời authentication, authorization, kiểm toán, phân vùng tenant và quản lý phiên. Nhóm phát triển cần nhận diện **phạm vi ảnh hưởng**, tránh chỉ chạy lại những test gắn trực tiếp với dòng code đã sửa.
+A simple code change can impact multiple claims. For example, changing how user IDs are parsed from tokens simultaneously affects authentication, authorization, auditing, tenant isolation, and session management. Development must identify **impact scope** rather than re-running only tests tied directly to modified lines.
 
-## 12. Chỉ số đo lường trách nhiệm và chất lượng assurance
+## 12. Metrics for tracking accountability and assurance quality
 
-Chỉ số giúp đội ngũ nhìn được tiến độ cải thiện, nhưng rất dễ bị dùng sai nếu chỉ đếm số công cụ hay số test.
+Metrics help teams see improvement trends, yet are easily misused when counting tools or test volumes alone.
 
-| Chỉ số | Gợi ý cách đo | Điều không thể kết luận trực tiếp |
+| Metric | Suggested calculation | What cannot be directly concluded |
 |---|---|---|
-| **Tỷ lệ yêu cầu rủi ro cao có bằng chứng còn hiệu lực** | Số requirement rủi ro cao có evidence hợp lệ / tổng số requirement rủi ro cao trong phạm vi | Không suy ra tỷ lệ phần trăm “an toàn” |
-| **Thời gian xử lý finding** | Từ lúc ghi nhận/triage đến lúc đã kiểm chứng khắc phục, theo nhóm mức rủi ro | Thời gian ngắn không bảo đảm bản vá đúng |
-| **Tỷ lệ finding mở quá hạn** | Số finding quá hạn theo chính sách / số finding cần xử lý | Không thay thế đánh giá tác động thực |
-| **Tỷ lệ change có security review phù hợp** | Số thay đổi thuộc phạm vi chính sách đã review / tổng thay đổi thuộc phạm vi | Review có thể hình thức nếu thiếu tiêu chí |
-| **Coverage của negative tests theo claim** | Claim có test kiểm tra từ chối, nhầm tenant, input sai / claim cần các test đó | Không chứng minh bao phủ mọi kiểu tấn công |
-| **Tỷ lệ ngoại lệ quá hạn** | Số ngoại lệ hết hạn chưa đánh giá lại / tổng ngoại lệ đang quản lý | Ít ngoại lệ không bảo đảm ít rủi ro |
+| **Percentage of high-risk requirements with current evidence** | High-risk requirements with valid evidence / total in-scope high-risk requirements | Does not translate to a "% secure" score |
+| **Finding time-to-remediate** | From intake/triage to verified remediation, grouped by risk tier | Short duration does not guarantee a sound fix |
+| **Overdue open findings rate** | Findings past policy SLA / total open findings requiring treatment | Does not replace real impact evaluation |
+| **Changes with appropriate security review** | In-scope changes reviewed / total in-scope changes | Reviews can be rubber-stamped without criteria |
+| **Negative test coverage per claim** | Claims tested for denials, wrong tenants, bad input / claims needing them | Does not prove coverage of every attack technique |
+| **Overdue exception rate** | Expired exceptions not yet reassessed / total active exceptions | Few exceptions do not guarantee low risk |
 
-Ví dụ công thức:
+Example formula:
 
 ```text
 Assurance evidence coverage (%) =
-  Số yêu cầu rủi ro cao có bằng chứng được chấp nhận và còn hiệu lực
-  ---------------------------------------------------------------- x 100
-         Tổng số yêu cầu rủi ro cao trong phạm vi
+  High-risk requirements with accepted, current evidence
+  ------------------------------------------------------ x 100
+         Total in-scope high-risk requirements
 ```
 
-Chỉ số này cần đi cùng tiêu chí **chất lượng bằng chứng**, mức ảnh hưởng của finding và các trường hợp chưa được kiểm tra. Nếu nhóm chỉ tăng lượng test xanh bằng cách bỏ test thất bại hoặc bỏ vùng rủi ro cao khỏi phạm vi, chỉ số đẹp lên nhưng assurance kém đi.
+This metric must accompany **evidence quality** criteria, finding impact, and untested scenarios. If a team boosts green test counts by deleting failing tests or excluding high-risk modules from scope, the metric looks better while assurance gets worse.
 
-## 13. Tình huống xuyên suốt: từ phát hiện BOLA đến kết luận bảo mật
+## 13. End-to-end scenario: from BOLA finding to security conclusion
 
-Xét hệ thống bán hàng có API xem đơn hàng. Trong một đợt kiểm thử, tester dùng tài khoản A truy cập ID của đơn hàng B và nhận được dữ liệu. Đây là dạng **Broken Object Level Authorization (BOLA)**.
+Consider a sales system with an order-viewing API. During testing, a tester uses account A to access order B's ID and receives the data. This is **Broken Object Level Authorization (BOLA)**.
 
-**Bước 1 — Nhận diện và sở hữu.** Nhóm phát triển xác minh tình huống, xác định mọi endpoint cùng service đang sử dụng cách truy xuất dữ liệu theo ID. AppSec hỗ trợ đánh giá phạm vi lộ dữ liệu; Product/Risk Owner xác định tác động đến khách hàng và mức ưu tiên. Finding được lưu kèm môi trường, phiên bản và yêu cầu bảo mật bị ảnh hưởng.
+**Step 1 — Identification and ownership.** Development verifies the issue and inventories all endpoints in the service retrieving data by ID. AppSec helps scope data exposure; Product/Risk Owner determines customer impact and priority. The finding is logged with environment, version, and affected security requirement.
 
-**Bước 2 — Thiết kế khắc phục.** Nhóm bổ sung kiểm tra quyền của chủ thể đã xác thực đối với đơn hàng; kiểm tra cả quyền xuất hóa đơn và tra cứu lịch sử liên quan. Review kiến trúc xác định nơi áp dụng policy, cách xác định tenant và các bypass có thể có qua batch/API nội bộ.
+**Step 2 — Remediation design.** The team adds ownership checks for the authenticated principal on orders, and checks invoice-export and related history lookups. Architecture review identifies policy enforcement points, tenant resolution, and potential bypasses via batch jobs or internal APIs.
 
-**Bước 3 — Viết và kiểm thử.** Nhóm thêm unit test chính sách, API test cho chủ sở hữu/khác chủ sở hữu/chưa xác thực, test cho endpoint phụ, và xác minh response không chứa dữ liệu khi bị từ chối. Reviewer kiểm tra nguồn danh tính, cách xử lý lỗi và nguy cơ lặp lại.
+**Step 3 — Coding and testing.** The team adds policy unit tests, API tests for owner/non-owner/unauthenticated calls, tests for secondary endpoints, and checks that denied responses leak no data. Reviewers verify identity provenance, error handling, and recurrence risks.
 
-**Bước 4 — Đánh giá và bàn giao.** CI tạo báo cáo gắn commit. Nhóm cung cấp hồ sơ chứng minh control đã được triển khai và các test đã chạy; người đánh giá xác minh phạm vi bằng chứng. Quyết định release dựa trên tiêu chí và rủi ro còn lại, không chỉ trên việc PR đã merge.
+**Step 4 — Assessment and handover.** CI produces commit-linked reports. The team supplies records proving control implementation and executed tests; assessors verify evidence scope. Release decisions rely on criteria and residual risk, not merely on PR merge status.
 
-**Bước 5 — Theo dõi.** Sau release, nhóm kiểm tra việc triển khai đúng phiên bản, theo dõi các lỗi authorization phù hợp, xử lý sự cố nếu có và đánh giá lại khi thêm endpoint mới. Nếu phát hiện luồng export chưa được sửa, claim tổng quát “mọi đường đọc đơn hàng đều được bảo vệ” vẫn **không đạt** cho đến khi xử lý hoặc thu hẹp phạm vi kết luận minh bạch.
+**Step 5 — Monitoring.** Post-release, the team confirms the right build deployed, monitors relevant authorization errors, handles any incidents, and reassesses when new endpoints are added. If an export path remains unpatched, the overarching claim "all order-read paths are protected" remains **unmet** until fixed or scope is transparently narrowed.
 
-Ví dụ một kết luận assurance phù hợp:
+Example of a sound assurance conclusion:
 
-> Trong phạm vi `GET /api/orders/{id}` của phiên bản đã đánh giá, các kiểm thử trường hợp cùng chủ sở hữu, khác chủ sở hữu và chưa xác thực đều đạt; kiểm tra code và cấu hình xác nhận chính sách đang được áp dụng. Phạm vi kiểm chứng chưa bao gồm chức năng xuất báo cáo, nên không mở rộng kết luận sang chức năng đó.
+> Within the scope of `GET /api/orders/{id}` for the evaluated release, tests covering same-owner, cross-owner, and unauthenticated cases passed; code and configuration inspections confirmed policy enforcement. Verification scope did not yet include report export functionality, so the conclusion does not extend to that feature.
 
-Kết luận này hữu ích vì cho phép truy ngược về **rủi ro, yêu cầu, control, bằng chứng, thời điểm và phần chưa chứng minh**.
+This conclusion is valuable because it traces back to **risk, requirement, control, evidence, timestamp, and unproven gaps**.
 
-## 14. Sai lầm phổ biến và cách sửa
+## 14. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper practice |
 |---|---|---|
-| “Security team chịu trách nhiệm bảo mật, developer chỉ code theo ticket” | Thiếu ownership trong thiết kế và sửa lỗi | Developer sở hữu bảo mật của chức năng; Security hỗ trợ chuẩn và đánh giá |
-| Chỉ kiểm thử happy path | Thiếu bằng chứng về từ chối truy cập, nhập liệu sai, lỗi phụ thuộc | Test cả đường thất bại và trường hợp lạm dụng |
-| Chỉ chạy công cụ scan rồi coi như hoàn thành | Scan không bao phủ mọi lỗi logic/authorization | Liên kết scanner với threat model, test nghiệp vụ và review |
-| Đóng ticket ngay khi merge fix | Không rõ lỗi được sửa trên môi trường cần thiết chưa | Re-test, gắn commit/release và bằng chứng triển khai |
-| Dùng `ignore`/exception vô thời hạn | Rủi ro bị che khuất qua các bản phát hành | Ngoại lệ có lý do, owner, phê duyệt, thời hạn và xem xét lại |
-| Mất dấu bằng chứng | Khó chứng minh tính phù hợp khi audit hoặc điều tra | Lưu link gốc theo risk/requirement/commit/build |
-| Review thiếu người phù hợp cho thay đổi nhạy cảm | Những giả định kiến trúc quan trọng không được thách thức | Xác định thay đổi cần AppSec/independent review |
-| Cho rằng release xong là hết trách nhiệm | Bằng chứng lỗi thời khi đổi cấu hình, khóa, dependency | Theo dõi vận hành và trigger đánh giá lại |
+| "Security owns security; devs just code tickets" | Lack of ownership in design and remediation | Developers own feature security; Security provides standards and evaluations |
+| Testing only the happy path | No evidence on access denials, malformed input, dependency errors | Test failure paths and abuse cases |
+| Running scanners and calling it done | Scanners miss business logic and authorization flaws | Combine scanners with threat models, business tests, and reviews |
+| Closing tickets immediately on fix merge | Unclear if fix works in target environment | Re-test, link commit/release, and attach deployment evidence |
+| Using indefinite `ignore` / exceptions | Risks stay hidden across releases | Require rationale, owner, approval, expiration, and re-review |
+| Losing evidence trails | Hard to prove adequacy during audits or investigations | Store original links mapped to risk/requirement/commit/build |
+| Reviewing sensitive changes without qualified reviewers | Critical architectural assumptions go unchallenged | Define changes requiring AppSec/independent review |
+| Assuming release ends responsibility | Evidence goes stale as configs, keys, or dependencies change | Monitor operations and define reassessment triggers |
 
-## 15. Checklist để nhóm phát triển tự áp dụng
+## 15. Self-service checklist for development teams
 
-Trước khi hoàn thành một thay đổi có tác động bảo mật, nhóm có thể rà soát:
+Before completing a security-impacting change, the team can review:
 
-- [ ] Đã nhận diện tài sản, trust boundary, rủi ro và yêu cầu bảo mật liên quan.
-- [ ] Đã xác định rõ ai chịu trách nhiệm triển khai, review, vận hành và quyết định rủi ro còn lại.
-- [ ] Yêu cầu có tiêu chí kiểm chứng, kể cả hành vi khi người dùng không có quyền hoặc dữ liệu không hợp lệ.
-- [ ] Security controls được đặt ở vị trí thực sự bảo vệ **mọi đường xử lý trong phạm vi**.
-- [ ] Code review xem xét ngữ cảnh bảo mật, các giả định và đường có thể bypass.
-- [ ] Đã có test/scan phù hợp; kết quả được triage, không ẩn finding chỉ để đạt pipeline.
-- [ ] Evidence gắn với commit/build, môi trường, thời điểm, tiêu chí và người chịu trách nhiệm.
-- [ ] Finding và ngoại lệ có owner, thời hạn, quyết định có thẩm quyền và cách kiểm chứng lại.
-- [ ] Release có kế hoạch rollback, log/metric cần thiết và cách phối hợp xử lý sự cố.
-- [ ] Những thay đổi cần trigger đánh giá lại đã được ghi nhận.
+- [ ] Assets, trust boundaries, risks, and security requirements are identified.
+- [ ] Clear accountability is set for implementation, review, operations, and residual risk decisions.
+- [ ] Requirements include verifiable criteria, including unauthorized user and invalid input behavior.
+- [ ] Security controls sit where they genuinely protect **all in-scope processing paths**.
+- [ ] Code review evaluates security context, assumptions, and potential bypasses.
+- [ ] Appropriate tests/scans ran; results are triaged rather than suppressed to pass the pipeline.
+- [ ] Evidence is linked to commit/build, environment, timestamp, criteria, and accountable owners.
+- [ ] Findings and exceptions have owners, due dates, authorized decisions, and re-verification methods.
+- [ ] The release includes a rollback plan, required logs/metrics, and incident coordination procedures.
+- [ ] Changes that must trigger reassessment are documented.
 
-**Ghi nhớ:** Trong quản trị bảo mật, nhóm phát triển không phải là người duy nhất quyết định mức rủi ro tổ chức chấp nhận, nhưng là lực lượng trực tiếp biến yêu cầu bảo mật thành **hành vi hệ thống có thể kiểm chứng**. Trách nhiệm của nhóm kéo dài từ phân tích rủi ro, thiết kế security controls, coding, testing, review và evidence đến khắc phục finding và đánh giá lại trong vận hành. Một chương trình security assurance hiệu quả cần cả **ownership rõ ràng**, **bằng chứng truy vết được** và **cơ chế phê duyệt rủi ro đúng thẩm quyền**.
+**Key takeaway:** In security governance, the development team is not the sole decider of organizational risk appetite, yet is the primary force turning security requirements into **verifiable system behavior**. The team's accountability spans risk analysis, security control design, coding, testing, reviews, and evidence through finding remediation and operational reassessment. Effective security assurance requires **clear ownership**, **traceable evidence**, and **properly authorized risk approvals**.

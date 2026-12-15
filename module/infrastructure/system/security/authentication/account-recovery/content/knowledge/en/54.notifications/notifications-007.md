@@ -1,71 +1,71 @@
-# Notification delivery status — Trạng thái chuyển phát thông báo khôi phục tài khoản
+# Notification delivery status
 
-## 1. Trạng thái chuyển phát cho biết điều gì?
+## 1. What does delivery status tell us?
 
-Trong khôi phục tài khoản, hệ thống có thể gửi mã xác minh, đường dẫn khôi phục, cảnh báo thay đổi MFA, thông báo đăng ký passkey mới hoặc xác nhận thu hồi thiết bị bị mất. Mỗi loại thông báo có mục đích và thời hạn khác nhau.
+In account recovery, the system may send verification codes, recovery links, MFA change alerts, new passkey registration notices, or confirmations of lost-device revocation. Each notification type has a different purpose and deadline.
 
-Một lời gọi gửi email trả thành công chỉ cho biết một mốc trong quá trình chuyển phát. Nó chưa chứng minh rằng thư đã đến hộp thư người dùng, người dùng đã đọc hoặc chủ tài khoản đã chấp thuận hành động.
+An email-send call returning success indicates only one milestone in the delivery process. It does not prove the message reached the user's inbox, the user read it, or the account owner approved the action.
 
-**Notification delivery status** là tập hợp trạng thái và bằng chứng giúp hệ thống trả lời: đã tạo ý định gửi chưa, đã gửi cho nhà cung cấp chưa, nhà cung cấp đã nhận chưa, có bằng chứng chuyển phát nào và còn cần xử lý gì?
+**Notification delivery status** is the set of states and evidence helping the system answer: was a send intent created, was it submitted to the provider, did the provider accept it, what delivery evidence exists, and what handling remains?
 
-Đối với khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, cần giữ ba ranh giới:
+For recovery after losing a password, MFA, passkey, or authentication device, maintain three boundaries:
 
-- Trạng thái chuyển phát mô tả hành trình của thông báo.
-- Trạng thái xác minh mô tả bằng chứng danh tính hoặc quyền kiểm soát phương thức.
-- Trạng thái recovery mô tả quyền và tiến độ thay đổi bảo mật.
+- Delivery status describes the journey of the notification.
+- Verification status describes identity evidence or method control.
+- Recovery status describes security-change privileges and progress.
 
-Không được dùng một callback `DELIVERED` để tự chuyển recovery sang `VERIFIED` hoặc `COMPLETED`. Kênh nhận thông báo có thể bị chiếm đoạt, và một thông báo đã đến vẫn có thể chưa được người dùng nhận biết.
+Never use a `DELIVERED` callback to automatically transition recovery to `VERIFIED` or `COMPLETED`. Notification channels can be compromised, and a delivered message may still go unnoticed by the user.
 
-## 2. Các mức bằng chứng trong quá trình gửi
+## 2. Levels of evidence in the sending process
 
-Một từ như “đã gửi” thường bị dùng cho nhiều ý nghĩa. Cần định nghĩa chính xác trước khi thiết kế API và màn hình.
+A word like “sent” is often overloaded with multiple meanings. Define terms precisely before designing APIs and screens.
 
-| Mốc | Điều đã biết | Điều chưa thể kết luận |
+| Milestone | What is known | What cannot be concluded |
 | --- | --- | --- |
-| `CREATED` | Ý định gửi đã được lưu bền vững | Đã có worker xử lý |
-| `QUEUED` | Công việc đang chờ xử lý | Nhà cung cấp đã nhận |
-| `SUBMITTING` | Worker đang gọi dịch vụ gửi | Lời gọi đã tạo một thông báo bên ngoài |
-| `PROVIDER_ACCEPTED` | Nhà cung cấp xác nhận nhận yêu cầu | Đã chuyển phát tới đích |
-| `DELIVERY_REPORTED` | Có bằng chứng chuyển phát theo định nghĩa của kênh | Đúng chủ tài khoản đã đọc |
-| `DELIVERY_FAILED` | Có bằng chứng thất bại của lần gửi tương ứng | Mọi kênh khác đều thất bại |
-| `UNKNOWN` | Chưa xác định được kết quả | Chắc chắn chưa gửi hoặc chắc chắn đã gửi |
-| `EXPIRED` | Hết thời gian được phép tiếp tục gửi | Một bản đã giao cho nhà cung cấp không thể đến muộn |
-| `SUPPRESSED` | Việc gửi bị chặn theo chính sách hoặc hạn chế của nhà cung cấp | Có thể bỏ qua kiểm soát và gửi bằng kênh tùy ý |
+| `CREATED` | Send intent durably persisted | A worker has processed it |
+| `QUEUED` | Job waiting for processing | Provider received it |
+| `SUBMITTING` | Worker is calling the sending service | Call created an external notification |
+| `PROVIDER_ACCEPTED` | Provider confirmed request acceptance | Delivered to destination |
+| `DELIVERY_REPORTED` | Delivery evidence exists per channel definition | Rightful account owner read it |
+| `DELIVERY_FAILED` | Failure evidence exists for that send attempt | Every other channel failed |
+| `UNKNOWN` | Outcome undetermined | Definitely not sent or definitely sent |
+| `EXPIRED` | Time window to initiate sending elapsed | An already-submitted copy cannot arrive late |
+| `SUPPRESSED` | Sending blocked by policy or provider suppression | Controls can be bypassed to send via an arbitrary channel |
 
-Những tên trên là mô hình nội bộ minh họa, không phải bộ trạng thái dùng chung của mọi nhà cung cấp.
+The names above are an illustrative internal model, not a universal state set shared by all providers.
 
-Amazon SES định nghĩa sự kiện Delivery tại thời điểm email được chuyển đến mail server của người nhận. Do đó, một màn hình dựa trên bằng chứng này nên diễn đạt “máy chủ email đã nhận”, thay vì khẳng định người dùng đã xem thư. Xem [cấu trúc sự kiện Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html#event-publishing-retrieving-sns-contents-delivery).
+Amazon SES defines the Delivery event at the time the email is handed off to the recipient's mail server. Therefore, a UI based on this evidence should say “recipient mail server accepted it,” rather than claiming the user viewed the message. See [Amazon SES event structure](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html#event-publishing-retrieving-sns-contents-delivery).
 
-Twilio phân biệt các mốc gửi và chuyển phát; một số kênh còn hỗ trợ read receipt. Trạng thái khởi tạo cũng có thể nằm trong phản hồi API mà chưa tạo callback riêng. Adapter phải lưu phản hồi ban đầu và diễn giải callback theo đúng kênh. Xem [Outbound Message Status in Status Callbacks](https://www.twilio.com/docs/messaging/guides/outbound-message-status-in-status-callbacks).
+Twilio distinguishes submission and delivery milestones; some channels also support read receipts. Initial status may also appear in the API response without generating a separate callback. Adapters must store the initial response and interpret callbacks accurately per channel. See [Outbound Message Status in Status Callbacks](https://www.twilio.com/docs/messaging/guides/outbound-message-status-in-status-callbacks).
 
-## 3. Tách thông báo, đích nhận, lần gửi và sự kiện quan sát
+## 3. Separating notifications, targets, attempts, and observations
 
-Một cột `notification.status` thường không đủ khi một thông báo được gửi qua nhiều kênh hoặc được retry.
+A single `notification.status` column is usually insufficient when one notification goes out over multiple channels or undergoes retries.
 
-Nên phân biệt bốn đối tượng:
+Four objects should be distinguished:
 
-1. **Notification:** thông báo nghiệp vụ, chẳng hạn “MFA đã được thay đổi sau recovery R”.
-2. **Delivery target:** một đích nhận và một kênh đã được chính sách cho phép.
-3. **Delivery attempt:** một lần thử gửi có định danh riêng.
-4. **Delivery observation:** một sự kiện quan sát từ phản hồi API, callback hoặc tác vụ đối soát.
+1. **Notification:** business notification, e.g., “MFA was changed after recovery R.”
+2. **Delivery target:** a policy-permitted destination and channel.
+3. **Delivery attempt:** an individual send try with its own identifier.
+4. **Delivery observation:** an observed event from an API response, callback, or reconciliation job.
 
-Ví dụ:
+Example:
 
 ```text
-Notification N1: cảnh báo thay MFA
-  Target T1: email đã đăng ký
-    Attempt A1: nhà cung cấp nhận, sau đó báo chuyển phát
-  Target T2: push tới thiết bị tin cậy khác
-    Attempt A2: endpoint không còn hợp lệ
+Notification N1: MFA change alert
+  Target T1: registered email
+    Attempt A1: provider accepted, later reported delivered
+  Target T2: push to another trusted device
+    Attempt A2: endpoint no longer valid
 ```
 
-Thông báo N1 có kết quả một phần. Không được ghi đè toàn bộ thành `FAILED` chỉ vì push lỗi, hoặc thành “tất cả đã nhận” chỉ vì email có báo cáo chuyển phát.
+Notification N1 has a partial outcome. Do not overwrite the whole notification to `FAILED` just because push failed, or to “all received” just because email reported delivery.
 
-Đích nhận cần gắn với phiên bản thông tin liên hệ. Nếu người dùng thay email trong lúc một cảnh báo đang nằm trong hàng đợi, worker không nên tự lấy email mới nhất rồi vô tình gửi cảnh báo thay đổi cho chính địa chỉ vừa được kẻ tấn công thêm.
+Targets must be bound to contact info versions. If a user changes email while an alert sits in the queue, the worker should not blindly fetch the latest email and accidentally send the change alert to the very address added by an attacker.
 
-Một phương án là lưu tham chiếu tới snapshot đích nhận đã được quyết định khi tạo thông báo. Trước khi gửi vẫn kiểm tra xem đích đó có bị đánh dấu mất an toàn, bị thu hồi hoặc bị cấm sử dụng hay không. Không tự khôi phục một địa chỉ cũ đã bị xác định là bị chiếm đoạt.
+One approach is storing a reference to the destination snapshot decided when creating the notification. Before sending, still check whether that destination was marked unsafe, revoked, or suppressed. Never automatically restore an old address already determined to be compromised.
 
-## 4. Mô hình dữ liệu minh họa
+## 4. Illustrative data model
 
 ```json
 {
@@ -101,33 +101,33 @@ Một phương án là lưu tham chiếu tới snapshot đích nhận đã đư�
 }
 ```
 
-Các định danh và thời hạn trong ví dụ chỉ minh họa cấu trúc. Thời gian gửi thực tế phụ thuộc loại thông báo và chính sách rủi ro.
+Identifiers and deadlines in the example illustrate structure only. Actual send windows depend on notification type and risk policy.
 
-Một số field có ý nghĩa đặc biệt:
+Fields with special significance:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `securityEventId` | Liên kết thông báo với đúng sự kiện bảo mật đã được ghi nhận |
-| `contactVersion` | Biết đích nhận thuộc phiên bản thông tin liên hệ nào |
-| `attemptId` | Phân biệt retry và các lần gửi khác nhau |
-| `providerAccountRef` | Tránh nhầm message ID giữa tài khoản nhà cung cấp hoặc tenant |
-| `sendNotAfter` | Chặn khởi tạo lần gửi quá muộn |
-| `deliveryEvidence` | Diễn đạt bằng chứng chuyển phát đang có |
-| `attentionState` | Cho biết có cần đối soát, chuyển kênh hoặc xử lý vận hành |
+| `securityEventId` | Links the notification to the exact recorded security event |
+| `contactVersion` | Identifies which version of contact information the target belongs to |
+| `attemptId` | Distinguishes retries and separate send attempts |
+| `providerAccountRef` | Prevents colliding message IDs across provider accounts or tenants |
+| `sendNotAfter` | Blocks initiating a send too late |
+| `deliveryEvidence` | Expresses currently held delivery evidence |
+| `attentionState` | Indicates whether reconciliation, channel switching, or operational handling is needed |
 
-Không nhúng password, OTP rõ, recovery token, khóa bí mật TOTP hoặc toàn bộ URL chứa bearer token vào bảng trạng thái, log hay metadata chuyển cho nhà cung cấp. Dữ liệu bí mật phục vụ việc tạo nội dung cần được bảo vệ và lưu theo vòng đời riêng.
+Do not embed passwords, plaintext OTPs, recovery tokens, TOTP secret keys, or full URLs containing bearer tokens into status tables, logs, or metadata passed to providers. Secret data used to render content must be protected and retained under a separate lifecycle.
 
-## 5. Trạng thái xử lý và bằng chứng chuyển phát là hai trục khác nhau
+## 5. Processing state and delivery evidence are two different axes
 
-Một lần gửi có thể đã hết hạn xử lý nội bộ nhưng sau đó vẫn nhận callback chuyển phát thành công. Nếu mô hình chỉ cho một nhãn cuối duy nhất, hệ thống dễ đánh mất thông tin.
+A send job may have timed out for internal processing yet still receive a successful delivery callback afterward. If the model allows only a single final label, the system easily loses information.
 
-Có thể tách:
+Separate:
 
-- **Submission state:** công việc đã được gửi cho nhà cung cấp tới đâu.
-- **Delivery evidence:** nhà cung cấp đã báo điều gì về kết quả.
-- **Attention state:** hệ thống còn cần hành động gì.
+- **Submission state:** how far the job has progressed toward submitting to the provider.
+- **Delivery evidence:** what the provider has reported about the outcome.
+- **Attention state:** what action the system still needs to take.
 
-Ví dụ:
+Example:
 
 ```text
 submissionState = PROVIDER_ACCEPTED
@@ -135,106 +135,106 @@ deliveryEvidence = UNKNOWN
 attentionState = RECONCILE_REQUIRED
 ```
 
-Điều này có nghĩa là nhà cung cấp đã nhận nhưng hệ thống chưa có đủ thông tin về chuyển phát. Nó không đồng nghĩa với một lần gửi thất bại có thể retry ngay.
+This means the provider accepted it, but the system lacks sufficient delivery information. It does not equate to a failed send that can be immediately retried.
 
-Một luồng xử lý nội bộ đơn giản:
+A simple internal processing flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
     CREATED --> QUEUED
     QUEUED --> SUBMITTING
-    QUEUED --> EXPIRED: Quá hạn gửi
-    QUEUED --> CANCELLED: Hủy trước khi gửi
-    SUBMITTING --> PROVIDER_ACCEPTED: Có xác nhận
-    SUBMITTING --> REJECTED: Từ chối rõ ràng
-    SUBMITTING --> UNKNOWN: Timeout hoặc mất kết nối
-    UNKNOWN --> PROVIDER_ACCEPTED: Đối soát xác nhận
-    UNKNOWN --> REJECTED: Đối soát xác nhận chưa tạo
+    QUEUED --> EXPIRED: Past send deadline
+    QUEUED --> CANCELLED: Canceled before send
+    SUBMITTING --> PROVIDER_ACCEPTED: Confirmed accepted
+    SUBMITTING --> REJECTED: Explicit rejection
+    SUBMITTING --> UNKNOWN: Timeout or connection lost
+    UNKNOWN --> PROVIDER_ACCEPTED: Reconciliation confirms
+    UNKNOWN --> REJECTED: Reconciliation confirms not created
 ```
 
-Đây là máy trạng thái của bước nộp yêu cầu, chưa bao gồm mọi trạng thái vận chuyển của từng nhà cung cấp. Sau `PROVIDER_ACCEPTED`, một chuỗi sự kiện chuyển phát riêng sẽ được ghi nhận.
+This is the state machine of the submission step, not yet including every transport state of individual providers. After `PROVIDER_ACCEPTED`, a separate sequence of delivery events is recorded.
 
-Hủy một công việc còn trong hàng đợi có thể ngăn việc gửi. Hủy sau khi nhà cung cấp đã nhận không bảo đảm có thể thu hồi email hoặc SMS. Dù thông báo đến muộn, token hoặc quyền recovery bên trong vẫn phải được server kiểm tra bằng trạng thái hiện tại.
+Canceling a job still in the queue can prevent sending. Canceling after provider acceptance does not guarantee an email or SMS can be recalled. Even if a notification arrives late, any token or recovery privilege inside must still be checked by the server against current state.
 
-## 6. Lưu ý định gửi bền vững cùng sự kiện bảo mật
+## 6. Persisting send intent alongside security events
 
-Giả sử hệ thống đã thay MFA thành công nhưng tiến trình dừng trước lúc đưa cảnh báo vào hàng đợi. Nếu không có bản ghi bền vững, chủ tài khoản có thể không bao giờ được thông báo.
+Suppose the system successfully replaced MFA, but the process crashed before enqueueing the alert. Without a durable record, the account owner might never be notified.
 
-Một cách triển khai là ghi sự kiện và ý định gửi trong cùng transaction:
+One implementation saves the event and send intent in the same transaction:
 
 ```text
 BEGIN
-    áp dụng thay đổi bảo mật đã được xác minh
-    ghi security event
-    ghi notification intent với định danh ổn định
-    ghi outbox job
+    apply verified security change
+    write security event
+    write notification intent with stable identifier
+    write outbox job
 COMMIT
 
-Worker sau commit:
-    lấy job với lease phù hợp
-    kiểm tra purpose, đích nhận và hạn gửi
-    tạo hoặc lấy delivery attempt
-    gọi nhà cung cấp
-    lưu phản hồi và provider message ID
+Worker after commit:
+    claim job with appropriate lease
+    check purpose, destination, and send deadline
+    create or retrieve delivery attempt
+    call provider
+    persist response and provider message ID
 ```
 
-Outbox làm bền vững ý định gửi, nhưng không tự tạo ra bảo đảm gửi đúng một lần tới nhà cung cấp. Worker có thể chết sau khi bên ngoài nhận yêu cầu nhưng trước khi lưu phản hồi.
+The outbox makes the send intent durable, but does not automatically create an exactly-once delivery guarantee to the provider. A worker can crash after the external party accepts the request but before saving the response.
 
-Lease giúp tránh nhiều worker đồng thời xử lý cùng job trong điều kiện bình thường. Khi lease hết hạn, worker mới vẫn phải xét khả năng lần gọi trước đã tạo thông báo. Một lease mới không phải bằng chứng rằng chưa có email hoặc SMS nào được gửi.
+Leases prevent multiple workers from concurrently processing the same job under normal conditions. When a lease expires, the new worker must still account for the possibility that the prior call already created a notification. A new lease is not proof that no email or SMS was sent.
 
-Nếu provider có idempotency key phù hợp, dùng định danh ổn định cho cùng một lần gửi và kiểm tra phạm vi bảo đảm của API. Không mặc nhiên cho rằng mọi dịch vụ email hoặc SMS đều hỗ trợ idempotency.
+If the provider offers an appropriate idempotency key, use a stable identifier for the same send and check the API's guarantee scope. Do not assume every email or SMS service supports idempotency.
 
-## 7. Timeout và retry: không suy diễn “chưa gửi”
+## 7. Timeouts and retries: do not infer “not sent”
 
-Tình huống dễ gây gửi trùng:
+A scenario prone to duplicate sends:
 
 ```text
-1. Worker gọi API gửi SMS.
-2. Nhà cung cấp tạo message.
-3. Phản hồi bị mất.
-4. Worker ghi timeout.
-5. Worker tạo attempt khác và gửi thêm SMS.
+1. Worker calls SMS send API.
+2. Provider creates message.
+3. Response is lost.
+4. Worker records timeout.
+5. Worker creates another attempt and sends an extra SMS.
 ```
 
-Ở bước 4, kết quả đúng là `UNKNOWN`. Chuyển ngay sang “chắc chắn thất bại” sẽ che mất nguy cơ gửi trùng.
+At step 4, the accurate outcome is `UNKNOWN`. Jumping immediately to “definitely failed” masks the risk of duplicate sending.
 
-Các hướng xử lý phụ thuộc khả năng tích hợp:
+Handling depends on integration capabilities:
 
-| Điều kiện đã biết | Cách xử lý |
+| Known condition | Handling |
 | --- | --- |
-| Nhà cung cấp từ chối rõ ràng trước khi tạo message | Có thể xét retry theo loại lỗi |
-| Có message ID nhưng chưa có kết quả cuối | Truy vấn hoặc chờ sự kiện cho chính message đó |
-| Timeout nhưng API hỗ trợ idempotency | Retry cùng định danh theo hợp đồng của provider |
-| Timeout, không có message ID và không có idempotency | Đối soát bằng cơ chế được hỗ trợ; nếu vẫn mơ hồ thì giữ UNKNOWN và áp dụng chính sách có giới hạn |
-| Có bằng chứng lỗi vĩnh viễn của đích | Dừng gửi lại cùng đích cho đến khi có thay đổi hợp lệ |
-| Hết hạn token hoặc hạn gửi | Dừng gửi challenge cũ; không kéo dài quyền để phù hợp với hàng đợi |
+| Provider explicitly rejects before creating message | May consider retry depending on error type |
+| Message ID exists without final outcome | Query or wait for events for that exact message |
+| Timeout, but API supports idempotency | Retry with same identifier per provider contract |
+| Timeout, no message ID and no idempotency | Reconcile via supported mechanism; if still ambiguous, keep UNKNOWN and apply bounded policy |
+| Evidence of permanent destination failure | Stop resending to same target until a valid change occurs |
+| Token or send deadline expired | Stop sending stale challenge; do not extend privileges to match queue delays |
 
-Retry nên có backoff, jitter, giới hạn số lần và hạn chót tuyệt đối. Với lỗi có hướng dẫn `Retry-After`, cần diễn giải theo hợp đồng API.
+Retries should include backoff, jitter, an attempt cap, and an absolute deadline. For errors with a `Retry-After` directive, interpret per the API contract.
 
-Thông báo mã xác minh và cảnh báo bảo mật có hành vi khác nhau. Một challenge hết hạn không nên được gửi lại như còn hiệu lực. Một cảnh báo “MFA đã thay đổi” có thể vẫn cần chuyển phát muộn với thời điểm sự kiện chính xác, tùy chính sách. Không dùng cùng một TTL cho mọi loại nội dung.
+Verification code messages and security alerts behave differently. An expired challenge should not be re-sent as if still valid. An “MFA changed” alert may still need late delivery with the accurate event timestamp, depending on policy. Do not use the same TTL for every content type.
 
-Nếu người dùng yêu cầu gửi lại mã, việc tái sử dụng hay thay thế challenge là quyết định của giao thức recovery. Tạo thêm một lần gửi không được ngầm sinh một mã mới, kéo dài hạn dùng hoặc làm sống lại mã đã tiêu thụ.
+If the user requests resending a code, reusing or replacing the challenge is a recovery protocol decision. Creating an extra send attempt must never implicitly generate a new code, extend validity, or resurrect a consumed code.
 
-## 8. Callback là dữ liệu đầu vào cần được xác thực
+## 8. Callbacks are input data that must be authenticated
 
-Một endpoint callback công khai có thể bị gọi bởi kẻ tấn công. Nếu chỉ đọc JSON rồi cập nhật `DELIVERED`, hệ thống đang cho người ngoài sửa bằng chứng chuyển phát.
+A public callback endpoint can be invoked by an attacker. Simply parsing JSON and updating `DELIVERED` lets outsiders forge delivery evidence.
 
-Trình tự xử lý nên bao gồm:
+The processing sequence should include:
 
-1. Giới hạn kích thước và định dạng request.
-2. Xác minh tính xác thực theo đúng cơ chế của nhà cung cấp.
-3. Kiểm tra môi trường, tài khoản nhà cung cấp, subscription hoặc topic mong đợi.
-4. Chuẩn hóa sự kiện và xác định attempt qua message ID đã lưu.
-5. Ghi sự kiện bền vững theo cơ chế chống trùng.
-6. Cập nhật projection trạng thái trong transaction.
-7. Trả phản hồi theo hợp đồng callback sau khi đã bảo đảm lưu trữ.
+1. Limit request size and format.
+2. Verify authenticity using the provider's exact mechanism.
+3. Check expected environment, provider account, subscription, or topic.
+4. Normalize the event and resolve the attempt via stored message ID.
+5. Persist the event durably using deduplication.
+6. Update status projections inside a transaction.
+7. Return the callback-contract response only after persistence is assured.
 
-Với Amazon SNS, tài liệu yêu cầu xác minh chữ ký trước khi xử lý, kiểm tra nguồn chứng thư và từ chối `TopicArn` ngoài dự kiến. Không tự tải một URL chứng thư tùy ý từ payload rồi coi đó là nguồn tin cậy. Xem [Verifying the signatures of Amazon SNS messages](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html).
+For Amazon SNS, documentation requires verifying the signature before processing, checking the certificate source, and rejecting unexpected `TopicArn` values. Never fetch an arbitrary certificate URL from the payload and treat it as trusted. See [Verifying the signatures of Amazon SNS messages](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html).
 
-Không lấy `tenantId`, `accountId` hoặc quyền sửa trạng thái từ một field mà client có thể tùy ý đặt trong metadata gửi ban đầu. Phải ánh xạ callback tới attempt do server tạo, trong đúng phạm vi tài khoản nhà cung cấp và môi trường.
+Do not take `tenantId`, `accountId`, or state-modification authority from a field that a client could arbitrarily place in initial send metadata. Map callbacks to server-created attempts within the exact provider account and environment scope.
 
-Callback có thể đến trước khi worker lưu xong phản hồi API. Khi đó có thể lưu vào inbox sự kiện đã được xác thực rồi đối soát sau. Không bỏ sự kiện chỉ vì chưa tìm thấy attempt; đồng thời không tự tạo một tài khoản hoặc recovery request mới từ callback.
+Callbacks may arrive before the worker finishes saving the API response. In that case, save into a verified-event inbox and reconcile later. Do not drop events merely because the attempt is not yet found; equally, never create a new account or recovery request from a callback.
 
 ```text
 onCallback(httpRequest):
@@ -267,45 +267,45 @@ onCallback(httpRequest):
     return CALLBACK_ACCEPTED
 ```
 
-`CALLBACK_ACCEPTED` chỉ xác nhận đã nhận và lưu callback. Nó không có nghĩa thông báo đã được chuyển phát.
+`CALLBACK_ACCEPTED` only confirms the callback was received and stored. It does not mean the notification was delivered.
 
-## 9. Sự kiện trùng, đảo thứ tự và mâu thuẫn
+## 9. Duplicate, out-of-order, and conflicting events
 
-Không nên thiết kế reducer dựa trên giả định callback chỉ đến một lần và đúng thứ tự.
+Do not design reducers assuming callbacks arrive exactly once and in order.
 
-### Sự kiện trùng
+### Duplicate events
 
-Ưu tiên dùng event ID ổn định trong phạm vi được nhà cung cấp định nghĩa. Nếu không có ID, cần xây dựng khóa chống trùng từ những field có ý nghĩa theo hợp đồng provider. Chỉ dùng timestamp thường không đủ vì nhiều sự kiện hợp lệ có thể cùng thời điểm.
+Prefer stable event IDs within provider-defined scope. Without an ID, build a deduplication key from meaningful fields per provider contract. Timestamps alone are usually insufficient because multiple valid events can share a timestamp.
 
-Ngoài chống trùng inbox, các tác dụng phụ như tạo cảnh báo vận hành hoặc lên lịch fallback cũng cần định danh ổn định. Hai callback tương đương không được tạo hai chuỗi gửi mới.
+Beyond inbox deduplication, side effects such as raising operational alerts or scheduling fallbacks also need stable identifiers. Two equivalent callbacks must not spawn two new send chains.
 
-Amazon SES lưu ý rằng khi cấu hình nhiều cách nhận bounce hoặc complaint, cùng sự kiện có thể được nhận qua nhiều đường. Đây là một lý do thực tế để thiết kế tiếp nhận idempotent. Xem [Setting up event notifications for Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity-using-notifications.html).
+Amazon SES notes that when multiple methods are configured to receive bounces or complaints, the same event can arrive via multiple paths. This is a practical reason to design idempotent ingestion. See [Setting up event notifications for Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity-using-notifications.html).
 
-### Sự kiện đảo thứ tự
+### Out-of-order events
 
-Nếu đã có bằng chứng chuyển phát, một callback cũ chỉ báo `QUEUED` không được làm trạng thái lùi về “đang chờ gửi”.
+If delivery evidence already exists, an old callback reporting only `QUEUED` must not regress status to “pending send.”
 
-Cần lưu thời điểm provider ghi nhận sự kiện và thời điểm hệ thống tiếp nhận. Hai thời điểm này phục vụ các mục đích khác nhau; không chỉ sắp xếp theo thời gian callback đến server.
+Store both the time the provider recorded the event and the time the system ingested it. These two timestamps serve different purposes; do not sort solely by callback arrival time at the server.
 
-### Sự kiện mâu thuẫn
+### Conflicting events
 
-Không nên dùng một bảng thứ hạng toàn cục như:
+Do not use a global ranking table such as:
 
 ```text
 QUEUED < SENT < DELIVERED < FAILED
 ```
 
-`FAILED` không phải lúc nào cũng là “mức cao hơn” `DELIVERED`. Nó có thể thuộc attempt khác, recipient khác hoặc một ý nghĩa riêng của adapter.
+`FAILED` is not always “higher priority” than `DELIVERED`. It may belong to a different attempt, a different recipient, or an adapter-specific meaning.
 
-Giữ lịch sử quan sát và áp dụng quy tắc theo provider, kênh, recipient và attempt. Nếu hai bằng chứng không thể giải thích bằng hợp đồng tích hợp, đánh dấu cần đối soát thay vì âm thầm chọn nhãn đến sau.
+Keep the observation history and apply rules per provider, channel, recipient, and attempt. If two pieces of evidence cannot be reconciled under the integration contract, flag for reconciliation instead of silently picking whichever label arrived later.
 
-Complaint, open hoặc click cũng không nên bị ép thành một kết quả chuyển phát duy nhất. Đó là những loại quan sát khác nhau, có thể cần hành động riêng.
+Complaints, opens, or clicks should also not be forced into a single delivery outcome. They are distinct observation types that may require separate actions.
 
-## 10. Tổng hợp trạng thái và quyết định chuyển kênh
+## 10. Status aggregation and channel-switching decisions
 
-Trạng thái cấp notification là kết quả của một chính sách tổng hợp, không phải phép lấy nhãn của attempt cuối cùng.
+Notification-level status is the result of an aggregation policy, not simply picking the last attempt's label.
 
-Ví dụ:
+Example:
 
 ```text
 N1:
@@ -318,101 +318,101 @@ summary:
     attention = ALTERNATE_CHANNEL_REVIEW
 ```
 
-Chính sách có thể yêu cầu ít nhất một kênh tin cậy có bằng chứng chuyển phát, hoặc yêu cầu xử lý tất cả đích nhận được chỉ định. Điều kiện phải được lưu hoặc version hóa để kết quả có thể giải thích sau này.
+Policy may require at least one trusted channel with delivery evidence, or require handling all designated targets. Conditions should be stored or versioned so outcomes remain explainable later.
 
-Chuyển kênh cần giữ nguyên các giới hạn an toàn:
+Channel switching must preserve security limits:
 
-- Chỉ dùng đích nhận đã được thiết lập và đủ tin cậy cho mục đích đó.
-- Không gửi recovery code tới số điện thoại mới nhập chỉ vì email cũ bounce.
-- Không cho lỗi delivery tự làm giảm mức xác minh danh tính.
-- Không cho từng kênh lỗi kích hoạt lẫn nhau thành vòng lặp gửi.
-- Duy trì ngân sách gửi và thời hạn cho toàn bộ notification, không chỉ từng attempt.
-- Cân nhắc trạng thái đích bị mất an toàn, suppression và giới hạn của nhà cung cấp trước khi gửi.
+- Use only destinations established and sufficiently trusted for that purpose.
+- Do not send recovery codes to a newly entered phone number just because the old email bounced.
+- Do not let delivery failures automatically lower identity verification requirements.
+- Do not let failing channels trigger each other into a send loop.
+- Maintain send budgets and deadlines for the entire notification, not just individual attempts.
+- Consider compromised-target status, suppressions, and provider limits before sending.
 
-Nếu không còn kênh hợp lệ, hệ thống cần ghi nhận yêu cầu can thiệp hoặc đưa người dùng vào một nhánh recovery đã được phê duyệt. Một hệ thống gửi tin gặp sự cố không tạo ra quyền bỏ qua MFA.
+If no valid channels remain, record an intervention request or route the user into an approved recovery branch. A failing messaging system does not create permission to bypass MFA.
 
-Đối với cảnh báo sau một thay đổi bảo mật đã commit, lỗi delivery không tự động khôi phục credential cũ hoặc bật lại thiết bị đã bị thu hồi. Phản ứng phải được quy định trong chính sách xử lý sự cố, thay vì biến một lỗi gửi email thành một lần thay đổi bảo mật ngược.
+For alerts after a committed security change, delivery failure does not automatically restore old credentials or re-enable revoked devices. Responses must be defined in incident-handling policy rather than turning an email failure into a reverse security change.
 
-## 11. Thời hạn của thông báo và thời hạn của quyền khôi phục
+## 11. Notification deadlines vs. recovery-privilege deadlines
 
-Ít nhất ba loại thời gian có thể cùng tồn tại:
+At least three time dimensions can coexist:
 
-| Thời gian | Điều khiển |
+| Time | Controls |
 | --- | --- |
-| `sendNotAfter` | Hệ thống còn được khởi tạo việc gửi nội dung này hay không |
-| Thời hạn challenge hoặc recovery grant | Người nhận còn được sử dụng mã hoặc quyền đó hay không |
-| Thời hạn chờ bằng chứng delivery | Khi nào cần đối soát hoặc báo tình trạng chưa xác định |
+| `sendNotAfter` | Whether the system is still permitted to initiate sending this content |
+| Challenge or recovery grant expiration | Whether the recipient may still use that code or privilege |
+| Delivery-evidence wait deadline | When to reconcile or report undetermined status |
 
-Ví dụ, một token hết hạn lúc 10:10, provider nhận thư lúc 10:09 và chuyển phát lúc 10:12. Hệ thống có thể ghi nhận đúng bằng chứng chuyển phát lúc 10:12, nhưng token vẫn hết hạn từ 10:10.
+For example, a token expires at 10:10, the provider accepts the message at 10:09, and delivers at 10:12. The system can accurately record delivery evidence at 10:12, yet the token remains expired since 10:10.
 
-Không tăng hạn token vì thư đến muộn. Không tạo grant mới vì callback thành công. Không coi `DELIVERY_REPORTED` là bằng chứng rằng recovery đang ở đúng generation.
+Do not extend token expiration because an email arrived late. Do not create a new grant because a callback succeeded. Do not treat `DELIVERY_REPORTED` as proof that recovery is on the right generation.
 
-Khi một challenge mới thay thế challenge cũ, callback của lần gửi cũ vẫn hữu ích cho lịch sử delivery. Nó không được sửa trạng thái hiệu lực của challenge mới hoặc mở lại challenge cũ.
+When a new challenge supersedes an old challenge, callbacks for the old send remain useful for delivery history. They must not alter the validity of the new challenge or reopen the old challenge.
 
-Tương tự, khi recovery đã bị hủy, một email đã gửi trước đó vẫn có thể đến. Server phải kiểm tra trạng thái recovery khi người dùng thực sự thực hiện hành động.
+Similarly, when recovery has been canceled, a previously sent email may still arrive. The server must check recovery state when the user actually executes the action.
 
-## 12. Hiển thị trạng thái mà không làm lộ tài khoản
+## 12. Displaying status without leaking accounts
 
-Một API công khai cho bước “quên mật khẩu” cần tránh tiết lộ tài khoản có tồn tại hoặc đang dùng kênh nào. Trạng thái chi tiết của nhà cung cấp không nên được trả trực tiếp cho người chỉ biết một email hoặc username.
+A public API for “forgot password” must avoid disclosing whether an account exists or which channels it uses. Detailed provider status should not be returned directly to someone who knows only an email or username.
 
-Ví dụ thông điệp công khai:
+Example public message:
 
-> Nếu thông tin phù hợp với một tài khoản, hệ thống sẽ xử lý yêu cầu và gửi hướng dẫn qua phương thức đã đăng ký.
+> If the information matches an account, the system will process the request and send instructions via a registered method.
 
-Với một phiên đã có quyền xem tiến độ phù hợp, có thể hiển thị:
+For a session already authorized to view progress, the UI may display:
 
-- “Yêu cầu đang chờ gửi.”
-- “Nhà cung cấp đã nhận yêu cầu.”
-- “Chưa xác định được kết quả chuyển phát.”
-- “Không thể chuyển phát tới phương thức này. Hãy chọn phương thức khôi phục đã đăng ký khác.”
+- “Request is queued to send.”
+- “Provider accepted the request.”
+- “Delivery outcome not yet determined.”
+- “Unable to deliver to this method. Please select another registered recovery method.”
 
-Chỉ hiển thị đích đã che bớt thông tin và cần thiết cho thao tác. Không để polling endpoint trở thành công cụ kiểm tra hàng loạt email, số điện thoại hoặc trạng thái MFA của người khác.
+Display only masked destinations necessary for the action. Do not let polling endpoints become a tool for bulk-checking others' emails, phone numbers, or MFA status.
 
-Không diễn đạt “chủ tài khoản đã xác nhận” dựa trên read receipt, open hoặc click. Chỉ luồng xác minh đã được thiết kế mới được tạo bằng chứng tương ứng.
+Never state “account owner confirmed” based on read receipts, opens, or clicks. Only a designed verification flow may produce corresponding evidence.
 
-Màn hình vận hành cần phân quyền theo tenant, ghi audit truy cập và che thông tin nhạy cảm. Provider response hoặc callback thô có thể chứa địa chỉ nhận, thông tin thiết bị hay dữ liệu cá nhân; không đưa toàn bộ vào thông báo lỗi cho người dùng.
+Operations screens need tenant-scoped authorization, access auditing, and masking of sensitive information. Raw provider responses or callbacks may contain recipient addresses, device info, or personal data; do not expose them wholesale in user error messages.
 
-## 13. Theo dõi vận hành và lưu giữ dữ liệu
+## 13. Operational monitoring and data retention
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tuổi của notification còn trong hàng đợi.
-- Số attempt đang `UNKNOWN` quá thời gian đối soát.
-- Tỷ lệ từ chối ở bước nộp yêu cầu.
-- Tỷ lệ có bằng chứng chuyển phát theo từng kênh.
-- Tỷ lệ bounce, suppression và endpoint không hợp lệ.
-- Độ trễ callback và số sự kiện trùng.
-- Số notification chưa đạt điều kiện kênh nhận theo chính sách.
+- Age of notifications still in the queue.
+- Count of attempts in `UNKNOWN` beyond the reconciliation window.
+- Rejection rate at submission time.
+- Rate of delivery evidence per channel.
+- Bounce, suppression, and invalid-endpoint rates.
+- Callback latency and duplicate event counts.
+- Count of notifications failing policy channel requirements.
 
-Mỗi tỷ lệ cần mẫu số rõ ràng. “Tỷ lệ chuyển phát của các attempt đã được provider nhận” khác với “tỷ lệ thông báo nghiệp vụ đạt điều kiện trên mọi đích bắt buộc”. Gộp chúng dễ tạo một dashboard có vẻ tốt trong khi cảnh báo quan trọng vẫn bị bỏ sót.
+Each rate needs a clear denominator. “Delivery rate of provider-accepted attempts” differs from “rate of business notifications meeting requirements across all mandatory targets.” Combining them easily creates a healthy-looking dashboard while critical alerts are still missed.
 
-Phân tích theo cohort thời gian tạo thông báo giúp tránh so sánh một tập đã có đủ thời gian nhận callback với một tập vừa được gửi. Không biến các attempt chưa có kết quả thành thất bại chắc chắn chỉ để làm báo cáo đơn giản.
+Analyze by notification-creation cohort to avoid comparing a batch that had ample time to receive callbacks against one just sent. Do not convert unresolved attempts into definite failures just to simplify reporting.
 
-Log nên ưu tiên notification ID, attempt ID, provider scope, mã lỗi đã chuẩn hóa và mốc thời gian. Giới hạn thời gian lưu và quyền đọc dữ liệu địa chỉ nhận. Không dùng email đầy đủ hoặc recovery token làm label metric.
+Logs should favor notification ID, attempt ID, provider scope, normalized error codes, and timestamps. Limit retention periods and read permissions for recipient address data. Never use full emails or recovery tokens as metric labels.
 
-Thông báo vào dead-letter queue vẫn là công việc chưa được giải quyết. Cần có người hoặc quy trình đối soát phù hợp; việc chuyển hàng đợi không tạo ra kết quả delivery thành công.
+Notifications landing in a dead-letter queue remain unresolved work. A person or proper reconciliation workflow is required; moving queues does not produce a successful delivery outcome.
 
-## 14. Tình huống xuyên suốt
+## 14. End-to-end scenario
 
-Một người dùng mất thiết bị MFA và hoàn tất quy trình recovery hợp lệ. Hệ thống thay phương thức MFA rồi tạo cảnh báo N1 tới email đã đăng ký và một thiết bị tin cậy khác.
+A user loses an MFA device and completes a valid recovery workflow. The system replaces the MFA method and creates alert N1 to a registered email and another trusted device.
 
 ```text
-10:00:00  Thay MFA và lưu notification intent cùng commit.
-10:00:02  Attempt email A1 gọi provider, phản hồi bị mất.
-10:00:03  A1 được ghi UNKNOWN; chưa gửi trùng ngay.
-10:00:04  Push A2 báo endpoint không hợp lệ.
-10:00:06  Callback email đã xác thực báo chuyển phát.
-10:00:07  Inbox đối soát A1, lưu bằng chứng DELIVERY_REPORTED.
-10:00:08  Summary ghi PARTIAL; push cần xử lý theo chính sách.
+10:00:00  MFA replaced and notification intent persisted in the same commit.
+10:00:02  Email attempt A1 calls provider; response is lost.
+10:00:03  A1 recorded as UNKNOWN; no immediate duplicate send.
+10:00:04  Push A2 reports invalid endpoint.
+10:00:06  Authenticated email callback reports delivery.
+10:00:07  Inbox reconciles A1, stores DELIVERY_REPORTED evidence.
+10:00:08  Summary records PARTIAL; push requires policy handling.
 ```
 
-Những kết luận hợp lệ:
+Valid conclusions:
 
-1. Sự kiện thay MFA đã xảy ra theo giao dịch bảo mật ban đầu.
-2. A1 từng có kết quả nộp yêu cầu mơ hồ, sau đó có bằng chứng chuyển phát.
-3. A2 thất bại ở một đích riêng.
-4. Không cần thay MFA thêm một lần khi callback đến.
-5. Không thể khẳng định chủ tài khoản đã đọc hoặc đồng ý chỉ từ báo cáo delivery.
-6. Nếu người dùng báo thay đổi trái phép, cần quy trình xử lý sự cố với xác minh và kiểm soát session riêng.
+1. The MFA-change event occurred per the initial security transaction.
+2. A1 initially had an ambiguous submission outcome, then obtained delivery evidence.
+3. A2 failed on a separate target.
+4. No additional MFA change is needed when the callback arrives.
+5. It cannot be asserted that the account owner read or consented solely from the delivery report.
+6. If the user reports an unauthorized change, an incident-handling workflow with separate verification and session controls is required.
 
-Thiết kế trạng thái chuyển phát tốt giúp hệ thống biết chính xác đã có bằng chứng gì, còn điều gì chưa rõ và phải xử lý bước nào tiếp theo. Trong khôi phục tài khoản, sự chính xác đó bảo vệ cả tính sẵn sàng lẫn ranh giới cấp quyền.
+Good delivery-status design helps the system know precisely what evidence exists, what remains unknown, and what next step to take. In account recovery, that precision protects both availability and authorization boundaries.

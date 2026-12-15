@@ -1,212 +1,212 @@
-# Preventive control: Kiểm soát phòng ngừa trong security assurance
+# Preventive Controls: Proactive Risk Prevention in Security Assurance
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **preventive control** (kiểm soát phòng ngừa) là gì, tác động tới rủi ro ở đâu và khác gì với **detective**, **corrective** và **recovery controls**.
-2. Liên kết một kịch bản rủi ro với **mục tiêu kiểm soát**, các điểm thực thi, cơ chế phòng ngừa, hành vi khi thất bại và người chịu trách nhiệm.
-3. Lựa chọn và thiết kế các kiểm soát như **xác thực, phân quyền theo tài nguyên, quyền tối thiểu, xác thực đầu vào, bảo vệ dữ liệu, quản lý secrets, phân đoạn mạng và kiểm soát thay đổi**.
-4. Nhận diện trường hợp kiểm soát phòng ngừa bị vượt qua: đường gọi nội bộ, event/worker, quyền quản trị, thay đổi cấu hình, điều kiện race, cache hoặc phụ thuộc bên ngoài.
-5. Phân biệt **thiết kế hợp lý**, **triển khai hoàn tất** và **hiệu quả đã được kiểm chứng**; xác định bằng chứng cần cho mỗi cấp độ.
-6. Đánh giá ưu điểm, hạn chế và trade-off của phòng ngừa; phối hợp chúng với phát hiện, ứng phó, phục hồi theo tư duy *defense in depth*.
-7. Thực hành thiết kế, kiểm thử và báo cáo mức bảo đảm của các preventive controls cho ứng dụng Java/Spring Boot xử lý giao dịch.
+1. Explain what a **preventive control** is, where it acts on risk, and how it differs from **detective**, **corrective**, and **recovery controls**.
+2. Link a risk scenario to **control objectives**, enforcement points, preventive mechanisms, failure behaviors, and accountable owners.
+3. Select and design controls such as **authentication, resource-level authorization, least privilege, input validation, data protection, secrets management, network segmentation, and change control**.
+4. Identify ways preventive controls can be bypassed: internal call paths, events/workers, administrative privileges, configuration changes, race conditions, caches, or external dependencies.
+5. Distinguish **sound design**, **complete implementation**, and **verified effectiveness**; identify the evidence required at each level.
+6. Evaluate strengths, limitations, and trade-offs of prevention; combine preventive controls with detection, response, and recovery under a *defense in depth* mindset.
+7. Practice designing, testing, and reporting the assurance level of preventive controls for a Java/Spring Boot transaction-processing application.
 
-Bài thuộc chương **Security control** của module **SECURITY_SECURITY_ASSURANCE**. Module hướng tới việc đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật: từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện. Vì vậy, bài học không coi việc “đã bật một tính năng bảo mật” là thành công cuối cùng; mỗi preventive control phải được gắn với **rủi ro cần giảm, điều kiện hoạt động và cách xác minh hiệu lực trong phát triển lẫn vận hành**.
+This lesson belongs to the **Security control** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module focuses on **evidence-based evaluation** that a system meets its security objectives: from risk analysis, requirements, and security controls to testing, auditing, and finding remediation. Therefore, this lesson does not treat "turning on a security feature" as final success; every preventive control must be tied to **the risk to reduce, operating conditions, and methods to verify effectiveness across development and operations**.
 
-## 2. Preventive control là gì?
+## 2. What Is a Preventive Control?
 
-**Preventive control** là một biện pháp kiểm soát được thiết kế để **ngăn một sự kiện không mong muốn xảy ra, làm hành vi trái phép không thể hoàn thành trong những điều kiện xác định, hoặc giảm khả năng một đường tấn công/thất bại dẫn đến hậu quả**.
+A **preventive control** is a control designed to **stop an unwanted event from occurring, make an unauthorized action impossible to complete under defined conditions, or reduce the likelihood that an attack/failure path leads to consequences**.
 
-Ví dụ:
+Examples:
 
-- Kiểm tra quyền trên từng tài khoản trước khi cho phép chuyển tiền, ngăn người dùng thao tác tài sản không thuộc quyền.
-- Bắt buộc xác thực đa yếu tố cho các hành động đặc quyền theo chính sách, giảm khả năng kẻ sở hữu mật khẩu bị lộ chiếm tài khoản.
-- Giới hạn danh tính worker chỉ được truy cập đúng database và secrets cần thiết, giảm đường lạm dụng đặc quyền.
-- Kiểm tra dữ liệu theo ngữ cảnh và sử dụng câu lệnh tham số hóa, ngăn một nhóm hành vi chèn lệnh truy vấn.
-- Giới hạn khả năng triển khai production cho pipeline/role đã phê duyệt, giảm khả năng đưa bản build tùy ý vào hệ thống.
-- Áp dụng trạng thái chuyển tiền nhất quán và cơ chế idempotency phù hợp, ngăn xử lý lặp gây tác động tài chính trùng.
+- Checking permissions on each account before allowing a funds transfer, preventing users from acting on assets they do not own.
+- Requiring multi-factor authentication for privileged actions per policy, reducing the likelihood of account takeover using a leaked password.
+- Restricting a worker identity to access only the exact databases and secrets it needs, reducing privilege abuse paths.
+- Context-aware data validation and parameterized queries, preventing a class of query injection attacks.
+- Restricting production deployment capability to approved pipelines/roles, reducing the likelihood of pushing arbitrary builds into the system.
+- Enforcing consistent transfer state transitions and appropriate idempotency mechanisms, preventing duplicate processing from causing duplicate financial impact.
 
-Điểm then chốt là **control tác động trước hoặc tại điểm hành động có thể tạo hậu quả**, thay vì chỉ thông báo sau khi hậu quả đã xảy ra.
+The key point is that **the control acts before or at the point where an action can create consequences**, rather than only alerting after the damage has occurred.
 
-### 2.1. Phòng ngừa không đồng nghĩa loại bỏ hoàn toàn rủi ro
+### 2.1. Prevention Does Not Mean Complete Risk Elimination
 
-Một control thường chỉ chặn **một hoặc một số đường tấn công**. Ví dụ:
+A single control usually blocks only **one or a few attack paths**. For example:
 
-- MFA giảm rủi ro đăng nhập bằng mật khẩu bị lộ, nhưng không tự giải quyết mọi tình huống chiếm phiên, lừa đảo thời gian thực hoặc lạm dụng quyền nội bộ.
-- TLS bảo vệ một số thuộc tính của dữ liệu truyền trong kênh được thiết lập đúng, nhưng không thay thế phân quyền tài nguyên hoặc bảo vệ endpoint đã bị xâm nhập.
-- Network segmentation giới hạn đường kết nối, nhưng không mặc nhiên bảo đảm một service được phép gọi không thể lạm quyền.
-- Input validation giảm các đầu vào không hợp lệ, nhưng không bảo đảm mọi truy vấn, mẫu dữ liệu hay logic nghiệp vụ đã an toàn.
-- WAF có thể chặn một số request đáng ngờ, nhưng không đủ để thay thế kiểm tra quyền và tính đúng đắn nghiệp vụ trong backend.
+- MFA reduces the risk of logging in with a stolen password, but does not by itself resolve all session hijacking, real-time phishing, or internal privilege abuse scenarios.
+- TLS protects certain properties of data in transit over a properly established channel, but does not replace resource authorization or protect an already compromised endpoint.
+- Network segmentation limits connection paths, but does not automatically ensure a service allowed to connect cannot abuse privileges.
+- Input validation reduces invalid inputs, but does not guarantee all queries, data patterns, or business logic are safe.
+- A WAF can block certain suspicious requests, but is insufficient to replace authorization checks and business correctness in the backend.
 
-Một preventive control có thể làm **khả năng xảy ra** thấp hơn, đôi khi giới hạn **hậu quả**, nhưng **rủi ro còn lại phải được đánh giá dựa trên thực tế và bằng chứng**.
+A preventive control can lower **likelihood** and sometimes limit **impact**, but **residual risk must be evaluated based on reality and evidence**.
 
-## 3. Phân biệt các loại security controls
+## 3. Distinguishing Types of Security Controls
 
-Phân loại kiểm soát theo mục đích giúp tránh kỳ vọng sai vào một biện pháp.
+Classifying controls by purpose helps avoid misplaced expectations on any single measure.
 
-| Loại control | Mục tiêu trực tiếp | Ví dụ | Câu hỏi để kiểm chứng |
+| Control Type | Direct Objective | Examples | Verification Question |
 | --- | --- | --- | --- |
-| **Preventive — phòng ngừa** | Ngăn hành vi/sự kiện có hại thành công hoặc giảm khả năng xảy ra | Object-level authorization, MFA, least privilege, parameterized query | Hành vi trái quyền có bị chặn **trước tác động** không? |
-| **Detective — phát hiện** | Nhận biết hành vi hoặc trạng thái sai | Alert đăng nhập bất thường, integrity monitoring, SIEM rule | Sự kiện có được quan sát và nhận biết đúng thời điểm không? |
-| **Corrective — khắc phục** | Sửa nguyên nhân hoặc tình trạng sau khi phát hiện vấn đề | Vá lỗ hổng, chỉnh lại IAM, thay mã xử lý lỗi | Hành động có khôi phục control về trạng thái đạt không? |
-| **Responsive — ứng phó** | Cô lập hoặc xử lý sự cố đang diễn ra | Khóa tài khoản bị chiếm, thu hồi token, cô lập workload | Có hạn chế lan rộng và thực hiện được playbook không? |
-| **Recovery — phục hồi** | Đưa dữ liệu/dịch vụ về trạng thái chấp nhận được sau sự cố | Restore backup, failover, đối soát giao dịch | Có đáp ứng mục tiêu phục hồi và kiểm tra toàn vẹn không? |
-| **Compensating — bù trừ** | Giảm rủi ro khi control mong muốn chưa có hoặc không thể áp dụng | Giới hạn chức năng, phê duyệt bổ sung, tăng giám sát có điều kiện | Có giảm rủi ro cụ thể và được phê duyệt theo phạm vi không? |
+| **Preventive** | Prevent harmful behavior/events from succeeding or reduce likelihood | Object-level authorization, MFA, least privilege, parameterized queries | Is unauthorized behavior blocked **before impact**? |
+| **Detective** | Recognize anomalous behavior or erroneous state | Anomalous login alerts, integrity monitoring, SIEM rules | Is the event observed and recognized in a timely manner? |
+| **Corrective** | Fix the root cause or condition after a problem is found | Patch vulnerabilities, adjust IAM, fix faulty handlers | Does the action restore the control to a passing state? |
+| **Responsive** | Contain or handle an ongoing incident | Lock compromised accounts, revoke tokens, isolate workloads | Can spread be limited and the playbook executed? |
+| **Recovery** | Return data/services to an acceptable state after an incident | Backup restoration, failover, transaction reconciliation | Are recovery objectives and integrity checks met? |
+| **Compensating** | Reduce risk when the desired control is unavailable or unfeasible | Feature restrictions, extra approvals, conditional heightened monitoring | Does it reduce the specific risk and hold scoped approval? |
 
-Một biện pháp có thể đóng nhiều vai trò tùy mục đích và thời điểm. **Rate limiting** có thể phòng ngừa một số kiểu lạm dụng tài nguyên, đồng thời cung cấp sự kiện phục vụ phát hiện. **Key rotation** có thể là biện pháp phòng ngừa theo chu kỳ và cũng là biện pháp ứng phó sau lộ khóa.
+A single measure can serve multiple roles depending on purpose and timing. **Rate limiting** can prevent certain forms of resource abuse while also providing events for detection. **Key rotation** can be a periodic preventive measure as well as a responsive measure after key compromise.
 
-### 3.1. Ngăn chặn trước hay giảm thiệt hại sau?
+### 3.1. Block Upfront or Reduce Damage Afterward?
 
-Giả sử người dùng B cố sửa lịch chuyển tiền của người dùng A:
+Suppose user B attempts to modify user A's transfer schedule:
 
-1. **Preventive:** backend từ chối vì B không có quyền trên lịch của A; dữ liệu và event không bị thay đổi.
-2. **Detective:** ứng dụng ghi security event và cảnh báo nếu có dấu hiệu dò nhiều lịch.
-3. **Responsive:** nhóm ứng phó khóa tài khoản hoặc điều chỉnh chính sách khi có lạm dụng nghiêm trọng.
-4. **Corrective:** nhóm sửa endpoint khác bị thiếu authorization rồi retest.
-5. **Recovery:** nếu giao dịch đã bị sửa trái phép, thực hiện đối soát và phục hồi theo quy trình phù hợp.
+1. **Preventive:** the backend denies the request because B lacks permission on A's schedule; data and events remain unchanged.
+2. **Detective:** the application logs a security event and alerts if there are signs of probing multiple schedules.
+3. **Responsive:** the response team locks the account or adjusts policies upon severe abuse.
+4. **Corrective:** the team fixes another endpoint missing authorization and re-tests.
+5. **Recovery:** if transactions were modified without authorization, reconciliation and recovery follow approved procedures.
 
-Nếu bước 1 hoạt động, thiệt hại trực tiếp có thể được ngăn. Nhưng nếu B có một đường khác đi qua batch job, cần các lớp còn lại để hạn chế tác động và hỗ trợ khắc phục.
+If step 1 works, direct damage can be prevented. But if B has an alternate path through a batch job, the remaining layers are needed to limit impact and support remediation.
 
-## 4. Vai trò preventive controls trong quản lý rủi ro
+## 4. Role of Preventive Controls in Risk Management
 
-Một control phải có lý do tồn tại gắn với **tài sản và kịch bản rủi ro**. Chuỗi phân tích:
+A control must have a rationale tied to **assets and risk scenarios**. Analysis chain:
 
 ```mermaid
 flowchart TD
-    A["Tài sản và mục tiêu bảo mật"] --> B["Threat scenario + tác động"]
-    B --> C["Mức rủi ro và điểm kiểm soát"]
+    A["Assets and security objectives"] --> B["Threat scenario + impact"]
+    B --> C["Risk level and control points"]
     C --> D["Preventive control objective"]
-    D --> E["Thiết kế + chủ sở hữu"]
-    E --> F["Triển khai trên các entry points"]
-    F --> G["Kiểm thử + bằng chứng có phiên bản"]
-    G --> H["Đánh giá hiệu lực và rủi ro còn lại"]
-    H --> I["Giám sát, khắc phục, đánh giá lại"]
+    D --> E["Design + owner"]
+    E --> F["Implement across entry points"]
+    F --> G["Testing + versioned evidence"]
+    G --> H["Assess effectiveness and residual risk"]
+    H --> I["Monitor, remediate, reassess"]
     I --> B
 ```
 
-Ví dụ:
+Example:
 
-| Thành phần | Ví dụ cụ thể |
+| Component | Concrete Example |
 | --- | --- |
-| Tài sản | Tính toàn vẹn lệnh chuyển tiền |
-| Kịch bản rủi ro | Người dùng đã xác thực dùng `accountId` của người khác để tạo lệnh |
-| Hậu quả | Giao dịch trái quyền, tổn thất, khó đối soát |
-| Objective | Chỉ chủ thể được ủy quyền mới thực hiện lệnh trên tài khoản nguồn |
-| Preventive controls | Backend object-level AuthZ, deny by default, kiểm tra mọi đường thực thi |
-| Điểm thực thi | Trước thay đổi DB và trước phát event/call provider |
-| Failure behavior | Không thể xác minh quyền thì từ chối thao tác nhạy cảm |
-| Evidence | Negative tests đúng chủ thể/tài nguyên, review entry points và config theo build |
-| Rủi ro còn lại | Các đường chưa kiểm chứng, dữ liệu quyền không nhất quán hoặc lỗi thay đổi quyền đồng thời |
+| Asset | Integrity of funds transfer orders |
+| Risk scenario | An authenticated user uses someone else's `accountId` to create an order |
+| Consequence | Unauthorized transactions, financial loss, difficult reconciliation |
+| Objective | Only authorized subjects execute orders on the source account |
+| Preventive controls | Backend object-level AuthZ, deny by default, verify every execution path |
+| Enforcement point | Before DB changes and before emitting events / calling providers |
+| Failure behavior | If permissions cannot be verified, deny the sensitive operation |
+| Evidence | Negative tests across subjects/resources, entry-point and build-specific config reviews |
+| Residual risk | Unverified paths, inconsistent permission data, or concurrent permission-change bugs |
 
-Nếu một control được đề xuất nhưng chưa được triển khai hoặc kiểm thử, báo cáo chỉ nên nói **planned**, không được tự hạ mức rủi ro hiện tại như thể nó đã hoạt động.
+If a control is proposed but not yet implemented or tested, reporting should state **planned** only—never lower the current risk level as if it were already operating.
 
-## 5. Chọn kiểm soát theo kịch bản và điểm gây tác động
+## 5. Selecting Controls by Scenario and Point of Impact
 
-Muốn thiết kế kiểm soát phòng ngừa, không nên bắt đầu bằng danh sách sản phẩm. Hãy hỏi **“tại bước nào hành vi có hại trở thành hiện thực?”**
+To design preventive controls, do not start with a product list. Ask **"at which step does harmful behavior become reality?"**
 
-Quy trình gợi ý:
+Recommended process:
 
-1. **Xác định tài sản:** tiền, dữ liệu cá nhân, khóa, khả năng phục vụ hoặc tính toàn vẹn bản build.
-2. **Vẽ đường dẫn có hại:** actor → entry point → boundary → thành phần → hành động gây hậu quả.
-3. **Xác định điểm phải chặn:** nơi có đầy đủ thông tin để ra quyết định (ví dụ service layer có tài nguyên và danh tính).
-4. **Đặt điều kiện đạt:** chủ thể đúng quyền được phép; chủ thể trái quyền bị từ chối **không có side effect**.
-5. **Chọn control và các lớp hỗ trợ:** control chính, hạn chế bypass, quyền tối thiểu, xác thực đầu vào, bảo vệ dữ liệu.
-6. **Thiết kế hành vi khi lỗi:** timeout, identity source không hoạt động, broker gửi lặp, cache lỗi thời, hết khóa.
-7. **Kiểm chứng:** negative tests, boundary/failure tests, review cấu hình và runtime.
-8. **Đánh giá trade-off:** độ trễ, tính sẵn sàng, chi phí, vận hành, trải nghiệm người dùng, trường hợp khẩn cấp.
+1. **Identify the asset:** funds, personal data, keys, service availability, or build integrity.
+2. **Map the harmful path:** actor → entry point → boundary → component → impact-causing action.
+3. **Locate the must-block point:** where full information exists to make the decision (e.g., service layer with both resource and identity).
+4. **Define pass criteria:** authorized subjects are permitted; unauthorized subjects are denied **with no side effects**.
+5. **Select primary and supporting controls:** main control, bypass restriction, least privilege, input validation, data protection.
+6. **Design failure behavior:** timeouts, unavailable identity source, broker redelivery, stale cache, expired keys.
+7. **Verify:** negative tests, boundary/failure tests, config and runtime reviews.
+8. **Evaluate trade-offs:** latency, availability, cost, operations, user experience, emergency handling.
 
-Ví dụ, đặt rule “chỉ chủ tài khoản mới sửa lịch” ở frontend **không ngăn được request trực tiếp** đến backend. Đặt rule tại API Gateway có thể chưa đủ nếu gateway không biết quan hệ chủ tài khoản hoặc một worker gọi database trực tiếp. Control có giá trị khi **nằm tại ranh giới đáng tin và bao phủ mọi đường tạo tác động**.
+For example, placing a rule "only the account owner may edit schedules" in the frontend **does not stop direct requests** to the backend. Placing the rule at the API Gateway may be insufficient if the gateway does not know account ownership or a worker calls the database directly. A control has value when it **sits at a trusted boundary and covers all impact-generating paths**.
 
-### 5.1. Chọn control ưu tiên theo hậu quả
+### 5.1. Prioritizing Controls by Consequence
 
-| Kịch bản | Preventive control chính | Vì sao |
+| Scenario | Primary Preventive Control | Why |
 | --- | --- | --- |
-| Người dùng truy cập dữ liệu của tenant khác | Tenant isolation, object-level AuthZ ở backend | Quyết định quyền gắn vào tài nguyên thật, không tin ID client |
-| Token API bị giả mạo | Xác minh chữ ký/issuer/audience/expiry và policy phù hợp | Loại bỏ caller không chứng minh được danh tính tin cậy |
-| Giao dịch bị lặp do retry | Idempotency và trạng thái nhất quán xuyên hệ thống | Không cho một operation có nhiều tác động trái ý muốn |
-| Secret bị lộ từ repository | Quản lý bí mật ngoài code, giới hạn quyền truy cập và CI secret checks | Giảm khả năng bí mật được công bố hoặc dùng trái phép |
-| Pipeline bị lạm dụng deploy code giả | Branch protection, approvals, artifact provenance, deploy IAM | Chặn đường thay đổi hệ thống không được cho phép |
-| Database mở ra internet | Network controls, private access, identity và least privilege | Giảm bề mặt tiếp xúc và quyền có thể khai thác |
-| Dữ liệu nhạy cảm bị sao chép qua export | Data minimization, authorization, kiểm soát luồng xuất | Giảm truy cập và chia sẻ ngoài mục đích |
+| User accesses another tenant's data | Tenant isolation, backend object-level AuthZ | Decisions bind to real resources without trusting client IDs |
+| Forged API token | Verify signature/issuer/audience/expiry and applicable policy | Rejects callers unable to prove trusted identity |
+| Duplicate transaction from retry | Idempotency and cross-system state consistency | Prevents one operation from causing multiple unintended effects |
+| Secret leaked from repository | Externalized secrets management, scoped access, CI secret checks | Reduces likelihood of secrets being exposed or misused |
+| Pipeline abused to deploy forged code | Branch protection, approvals, artifact provenance, deploy IAM | Blocks unauthorized paths to modify the system |
+| Database exposed to the internet | Network controls, private access, identity, and least privilege | Reduces attack surface and exploitable permissions |
+| Sensitive data copied via export | Data minimization, authorization, export flow controls | Reduces out-of-purpose access and sharing |
 
-Mỗi hàng chỉ là **gợi ý thiết kế**, không thay thế đánh giá rủi ro và ngữ cảnh hệ thống thật.
+Each row is a **design suggestion**, not a substitute for risk assessment and real system context.
 
-## 6. Các nguyên tắc thiết kế preventive controls
+## 6. Design Principles for Preventive Controls
 
-### 6.1. Deny by default
+### 6.1. Deny by Default
 
-Khi chưa có quyền rõ ràng hoặc không xác minh được quyền cho thao tác nhạy cảm, hệ thống nên **từ chối theo chính sách an toàn đã thiết kế**. Không mặc định “cho phép để giữ trải nghiệm” khi authorization service lỗi.
+When explicit permission is absent or cannot be verified for a sensitive operation, the system should **deny according to its designed safe policy**. Do not default to "allow to preserve user experience" when the authorization service fails.
 
-Ví dụ: yêu cầu sửa lịch chuyển tiền phải bị từ chối nếu lookup quyền thất bại. Nhưng cần phân tích availability và đưa ra cơ chế phục hồi, thay vì lặng lẽ bypass kiểm tra.
+Example: a request to modify a transfer schedule must be denied if permission lookup fails. However, availability must be analyzed and recovery mechanisms designed rather than silently bypassing checks.
 
-### 6.2. Least privilege
+### 6.2. Least Privilege
 
-Danh tính người dùng, service, worker và tài khoản quản trị chỉ được cấp quyền cần thiết, đúng môi trường và thời hạn phù hợp. Một worker chỉ cần phát event không nên có quyền xóa toàn bộ audit logs.
+User identities, services, workers, and administrative accounts should be granted only the permissions needed, for the right environment and appropriate duration. A worker that only needs to emit events should not hold permission to delete all audit logs.
 
-### 6.3. Complete mediation
+### 6.3. Complete Mediation
 
-Mọi hành động nhạy cảm phải được kiểm tra quyền tại **điểm thực thi có thể bảo vệ được**, không chỉ ở một đường UI hoặc request ban đầu. Cần xem API, batch, event, CLI, admin và background jobs.
+Every sensitive action must undergo permission checks at a **defensible enforcement point**, not only at one UI path or initial request. APIs, batch jobs, events, CLIs, admin interfaces, and background jobs must all be examined.
 
-### 6.4. Separation of duties
+### 6.4. Separation of Duties
 
-Những hành động có tác động lớn có thể cần tách người tạo, kiểm tra, phê duyệt và triển khai; ví dụ thay IAM production hoặc phát hành artifact chứa logic giao dịch. Cách tách cần tương xứng năng lực và mức rủi ro.
+High-impact actions may require separating creator, reviewer, approver, and deployer; for example, modifying production IAM or releasing artifacts containing transaction logic. Separation should be proportional to capacity and risk level.
 
-### 6.5. Defense in depth
+### 6.5. Defense in Depth
 
-Không dựa toàn bộ vào một control ở một tầng. Identity validation, authorization, data-layer constraints, IAM và giám sát có thể phối hợp để giảm khả năng một lỗi đơn lẻ gây hậu quả.
+Do not rely entirely on a single control at a single layer. Identity validation, authorization, data-layer constraints, IAM, and monitoring can work together to reduce the likelihood that a single flaw causes consequences.
 
-### 6.6. Secure defaults và tối thiểu hóa bề mặt tấn công
+### 6.6. Secure Defaults and Attack Surface Minimization
 
-Không bật endpoint, service, quyền hoặc network exposure không cần thiết; các cấu hình mới nên mặc định an toàn và có cách kiểm tra drift.
+Do not enable unnecessary endpoints, services, permissions, or network exposure; new configurations should default to secure states and provide drift detection.
 
-### 6.7. Kiểm soát đơn giản và có thể kiểm chứng
+### 6.7. Simple and Verifiable Controls
 
-Cấu trúc quá phức tạp có thể tạo lỗi triển khai và khó vận hành. Ưu tiên điểm kiểm soát rõ ràng, chính sách nhất quán, tính quan sát được và cách kiểm chứng thực tế.
+Overly complex structures can introduce implementation bugs and operational difficulty. Prefer clear control points, consistent policies, observability, and practical verification methods.
 
-Các nguyên tắc là **định hướng thiết kế**. Chúng không tự nói mức rủi ro đã được giảm bao nhiêu khi chưa xét triển khai và bằng chứng.
+Principles are **design guidance**. They do not by themselves state how much risk has been reduced without examining implementation and evidence.
 
-## 7. Identity và authentication là lớp phòng ngừa nền tảng
+## 7. Identity and Authentication as the Foundational Preventive Layer
 
-**Authentication (AuthN)** xác minh danh tính chủ thể; **authorization (AuthZ)** xác định chủ thể đó được phép làm hành động nào trên tài nguyên nào. Một access token hợp lệ **không đồng nghĩa** có quyền thực hiện mọi giao dịch.
+**Authentication (AuthN)** verifies the subject's identity; **authorization (AuthZ)** determines which actions that subject may perform on which resources. A valid access token **does not equal** permission to execute every transaction.
 
-Preventive controls liên quan xác thực:
+Authentication-related preventive controls:
 
-- Xác thực đa yếu tố cho tài khoản hoặc hành động có rủi ro phù hợp với chính sách.
-- Kiểm tra thông tin xác thực từ nguồn đáng tin: token signatures, issuer, audience, thời hạn và các điều kiện được hệ thống chấp nhận.
-- Quy trình phát hành, thay đổi và thu hồi thông tin xác thực.
-- Giới hạn thời gian sống credential, chống tái sử dụng ngoài ngữ cảnh, kiểm soát session theo rủi ro.
-- Tách identity người dùng, service/workload và tài khoản quản trị.
-- Bảo vệ đặc quyền trên hệ thống nhận dạng và đường cập nhật policy.
+- Multi-factor authentication for accounts or actions carrying risk per policy.
+- Verifying credentials from trusted sources: token signatures, issuer, audience, expiration, and conditions accepted by the system.
+- Processes for issuing, rotating, and revoking credentials.
+- Limiting credential lifetimes, preventing out-of-context reuse, and risk-based session control.
+- Separating user identities, service/workload identities, and administrative accounts.
+- Protecting privileges over identity systems and policy update paths.
 
-### 7.1. Ví dụ lỗi: kiểm tra token nhưng bỏ qua audience
+### 7.1. Failure Example: Checking Token Signature but Skipping Audience
 
-Một API chỉ kiểm tra token được ký bởi tổ chức nhưng không xác minh **audience** phù hợp có thể chấp nhận token vốn được phát cho dịch vụ khác trong những điều kiện sai cấu hình. Control cần xác minh **các thuộc tính phù hợp với trust model**; không chỉ đọc được token hay chữ ký.
+An API that only verifies a token was signed by the organization without checking the matching **audience** may accept tokens issued for a different service under misconfigured conditions. The control must validate **the attributes required by the trust model**, not merely parse the token or check its signature.
 
-Bằng chứng có thể gồm review JWT validation config, negative tests với token sai issuer/audience/expiry và kiểm tra hoạt động của API trong môi trường mục tiêu. Không cần gọi Identity Provider qua mạng trên **mỗi request** nếu mô hình token cho phép xác minh chữ ký và các claims đáng tin, nhưng phải quản lý khóa và điều kiện thu hồi phù hợp.
+Evidence may include reviewing JWT validation config, negative tests with wrong issuer/audience/expiry tokens, and testing the API's behavior in the target environment. Calling the Identity Provider over the network on **every request** is unnecessary if the token model allows verifying signatures and trusted claims locally, provided keys and revocation conditions are properly managed.
 
-### 7.2. MFA là preventive control, nhưng không phải vạn năng
+### 7.2. MFA Is a Preventive Control, Not a Silver Bullet
 
-MFA phù hợp giảm rủi ro sử dụng một yếu tố bị đánh cắp. Với hành động đặc quyền hoặc nhạy cảm, có thể xem xét cơ chế chống phishing phù hợp, step-up authentication, chính sách thiết bị và giám sát phiên.
+MFA appropriately reduces the risk of using a stolen factor. For privileged or sensitive actions, phishing-resistant mechanisms, step-up authentication, device policies, and session monitoring may be considered.
 
-Không nên viết kết luận “đã có MFA nên không còn nguy cơ chiếm tài khoản”. Cần xem yếu tố được sử dụng, các đường recovery, session management, service accounts, exception và hành vi khi mất yếu tố.
+One should not conclude "we have MFA, so account takeover risk is gone." Factors used, recovery paths, session management, service accounts, exceptions, and behavior when a factor is lost must all be examined.
 
-## 8. Authorization theo tài nguyên: chặn trước side effect
+## 8. Resource-Level Authorization: Blocking Before Side Effects
 
-Lỗi phổ biến là **BOLA/IDOR**: một người dùng hợp lệ truyền ID của tài nguyên khác để thao tác. Control ở đây phải xét đầy đủ **caller, action, resource và context**.
+A common flaw is **BOLA/IDOR**: a valid user supplies another resource's ID to operate on it. The control here must evaluate **caller, action, resource, and context** completely.
 
-| Thành phần quyết định | Câu hỏi |
+| Decision Element | Question |
 | --- | --- |
-| Caller | Danh tính đã xác thực từ hệ thống tin cậy nào? |
-| Action | Đọc, tạo, sửa, duyệt, xóa, xuất dữ liệu hay thực thi giao dịch? |
-| Resource | Tài khoản/lịch/tenant nào, thuộc ai, ở trạng thái nào? |
-| Context | Role, quan hệ ủy quyền, giới hạn tiền, thời gian, trạng thái hoặc yêu cầu phê duyệt? |
-| Decision | Cho phép hay từ chối, do ai/policy nào đưa ra? |
-| Enforcement | Kiểm tra có diễn ra trước mọi thay đổi DB, event và lệnh gửi bên ngoài? |
+| Caller | What is the authenticated identity from a trusted system? |
+| Action | Read, create, update, approve, delete, export data, or execute a transaction? |
+| Resource | Which account/schedule/tenant, who owns it, and in what state? |
+| Context | Role, delegation relationship, monetary limit, time, status, or approval requirement? |
+| Decision | Allow or deny, made by whom/which policy? |
+| Enforcement | Does the check execute before any DB writes, events, and external calls? |
 
-### 8.1. Pseudocode Java/Spring Boot
+### 8.1. Java/Spring Boot Pseudocode
 
-Ví dụ sau là **pseudocode ở service layer**, cố ý lược bớt transaction management, exception mapping và các vấn đề đồng thời để làm rõ điểm enforcement:
+The following example is **service-layer pseudocode**, intentionally omitting transaction management, exception mapping, and concurrency handling to highlight the enforcement point:
 
 ```java
 public TransferResult createTransfer(
@@ -215,8 +215,8 @@ public TransferResult createTransfer(
 
     Account source = accountRepository.findRequired(command.sourceAccountId());
 
-    // principal đến từ authentication context đáng tin,
-    // không lấy subjectId do client tự khai trong request body.
+    // principal comes from a trusted authentication context,
+    // never from a client-supplied subjectId in the request body.
     boolean allowed = authorizationPolicy.canTransfer(
             principal.subjectId(),
             source.id(),
@@ -233,125 +233,125 @@ public TransferResult createTransfer(
 }
 ```
 
-Điều phải kiểm chứng **vượt ra ngoài đoạn mã**:
+Things that must be verified **beyond the code snippet**:
 
-1. Mọi entry point gây chuyển tiền có sử dụng kiểm tra quyền tương đương không?
-2. Phép kiểm tra quyền phụ thuộc dữ liệu quyền có thể bị chỉnh sửa hoặc lỗi thời không?
-3. Có race condition giữa lúc kiểm tra và lúc thực hiện khiến kết quả không còn hợp lệ?
-4. Worker, webhook, batch hoặc admin endpoint có thể bypass logic này không?
-5. Khi policy service không thể đáp ứng, hệ thống fail closed hay có phương án được thiết kế/duyệt?
-6. Khi bị từ chối, **không ghi dữ liệu và không phát event tác động** đúng theo yêu cầu chứ?
+1. Do all entry points that trigger transfers enforce equivalent authorization checks?
+2. Does the authorization check depend on permission data that could be tampered with or stale?
+3. Is there a race condition between check time and execution time that invalidates the result?
+4. Can workers, webhooks, batch jobs, or admin endpoints bypass this logic?
+5. When the policy service is unreachable, does the system fail closed or follow a designed/approved fallback?
+6. When denied, are **no data writes and no impact-bearing events emitted** as required?
 
-Một test trả HTTP `403` **không đủ** nếu request có token hết hạn hoặc transaction đã bị thay đổi trước khi trả lỗi.
+A test returning HTTP `403` **is not enough** if the request had an expired token or the transaction had already been modified before throwing the error.
 
-### 8.2. Multi-tenant isolation
+### 8.2. Multi-Tenant Isolation
 
-Với hệ thống nhiều tenant, preventive controls cần giữ ranh giới từ API đến query, cache, search, storage, event và background processing:
+In multi-tenant systems, preventive controls must maintain boundaries from API through query, cache, search, storage, events, and background processing:
 
-- Tenant identity phải đến từ nguồn tin cậy, không chỉ header tự khai.
-- Mọi truy vấn/tài nguyên nhạy cảm phải được ràng buộc với đúng tenant và quyền.
-- Service accounts có quyền liên tenant phải được xem xét và giám sát đặc biệt.
-- Cần test các đường export/bulk, cache keys, event topics và admin jobs.
-- Cần xác định phản ứng khi context tenant bị thiếu hoặc không xác minh được.
+- Tenant identity must come from a trusted source, not merely a self-asserted header.
+- Every sensitive query/resource must be bound to the right tenant and permissions.
+- Service accounts with cross-tenant privileges must receive special review and monitoring.
+- Export/bulk paths, cache keys, event topics, and admin jobs must be tested.
+- Behavior when tenant context is missing or unverifiable must be defined.
 
-Kiểm tra tenant ở frontend không chặn truy cập qua API trực tiếp; kiểm tra ở API không mặc nhiên bảo vệ worker đọc database bằng đặc quyền rộng.
+Tenant checks in the frontend do not block direct API access; API checks do not automatically protect workers reading the database with broad privileges.
 
-## 9. Input validation, parsing và an toàn xử lý dữ liệu
+## 9. Input Validation, Parsing, and Safe Data Processing
 
-Input validation là preventive control khi nó từ chối dữ liệu sai định dạng, ngoài miền giá trị hoặc vi phạm bất biến nghiệp vụ **trước khi được sử dụng**.
+Input validation is a preventive control when it rejects malformed, out-of-range, or business-invariant-violating data **before it is used**.
 
-Các lớp thường có:
+Typical layers include:
 
-- **Schema/type validation:** kiểu, chiều dài, encoding, format, số lượng phần tử.
-- **Semantic validation:** giá trị có hợp lệ với nghiệp vụ không, ví dụ số tiền dương, đơn vị tiền tệ được hỗ trợ.
-- **Authorization-aware validation:** caller được phép dùng tài khoản hoặc dữ liệu đó không.
-- **State validation:** giao dịch/lịch có ở trạng thái cho phép thao tác không.
-- **Boundary validation:** dữ liệu từ broker, webhook và nhà cung cấp cũng phải được xem là đầu vào cần kiểm tra.
-- **Safe processing:** parameterized queries, output encoding theo ngữ cảnh, parser phù hợp và tránh thực thi chuỗi làm lệnh.
+- **Schema/type validation:** type, length, encoding, format, item count.
+- **Semantic validation:** whether the value is valid for business logic, e.g., positive amount, supported currency.
+- **Authorization-aware validation:** whether the caller is allowed to use that account or data.
+- **State validation:** whether the transaction/schedule is in a state permitting the operation.
+- **Boundary validation:** data from brokers, webhooks, and vendors must also be treated as untrusted input requiring validation.
+- **Safe processing:** parameterized queries, context-appropriate output encoding, safe parsers, and avoiding executing strings as commands.
 
-### 9.1. Ví dụ SQL injection
+### 9.1. SQL Injection Example
 
-**Không an toàn:** ghép chuỗi từ input vào SQL khiến dữ liệu không đáng tin trở thành một phần cú pháp lệnh.
+**Unsafe:** concatenating input strings into SQL allows untrusted data to become part of command syntax.
 
-**Thiết kế phòng ngừa:** dùng prepared statements hoặc cơ chế binding của data-access layer cùng validation đúng mục đích; hạn chế quyền database của ứng dụng.
+**Preventive design:** use prepared statements or data-access layer binding mechanisms along with purpose-appropriate validation; restrict the application's database privileges.
 
 ```java
-// Minh họa binding tham số, không phải đầy đủ repository implementation.
+// Illustrates parameter binding, not a complete repository implementation.
 var accounts = jdbcTemplate.query(
         "SELECT id, owner_id FROM accounts WHERE id = ?",
         accountRowMapper,
         requestedAccountId);
 ```
 
-Parameterized query giúp bảo vệ **ranh giới cú pháp truy vấn** nhưng không tự quyết định caller có quyền đọc `requestedAccountId` hay không. Cần thêm authorization theo tài nguyên.
+Parameterized queries protect the **query syntax boundary** but do not determine whether the caller has permission to read `requestedAccountId`. Resource-level authorization is still required.
 
-### 9.2. Validation có thể được vượt qua khi chỉ ở client
+### 9.2. Validation Can Be Bypassed If Only on the Client
 
-Một form có thể giới hạn số tiền 1–1000 trên giao diện, nhưng API vẫn phải kiểm tra giới hạn nghiệp vụ ở server. Với hệ thống bất đồng bộ, consumer còn phải xác minh dữ liệu event, trạng thái và idempotency theo thiết kế. **Client-side validation chỉ hỗ trợ trải nghiệm**, không thay thế preventive controls ở boundary tin cậy.
+A form may restrict amounts to 1–1000 in the UI, but the API must still enforce business limits on the server. In asynchronous systems, consumers must also verify event data, state, and idempotency per design. **Client-side validation only aids UX**, and does not replace preventive controls at trusted boundaries.
 
-## 10. Bảo vệ dữ liệu và mật mã
+## 10. Data Protection and Cryptography
 
-Một số preventive controls tập trung vào việc ngăn **đọc, dùng hoặc thay đổi dữ liệu trái phép**:
+Some preventive controls focus on stopping **unauthorized reading, use, or modification of data**:
 
-| Nguy cơ | Kiểm soát phòng ngừa | Điều cần kiểm chứng |
+| Threat | Preventive Control | What to Verify |
 | --- | --- | --- |
-| Dữ liệu truyền bị đọc/sửa trên đường truyền | TLS được cấu hình đúng và kiểm tra peer theo trust model | TLS/cert config, endpoint behavior, kịch bản sai cert |
-| Dữ liệu lưu trữ bị truy cập trái phép | IAM, phân tách dữ liệu, mã hóa phù hợp, key management | Storage IAM, encryption/key config, truy cập mẫu |
-| Ứng dụng/worker đọc dữ liệu ngoài phạm vi | Object/tenant authorization, data minimization | Query/permission review, negative tests |
-| Secrets xuất hiện trong logs | Logging schema, masking, lọc trường nhạy cảm | Log inspection, test đường lỗi và debug |
-| Backup/snapshot bị truy cập ngoài quyền | Tách quyền, mã hóa, kiểm soát khôi phục và copy | Backup policy, access review, restoration procedure |
-| Dữ liệu được giữ quá mục đích | Retention/deletion controls theo yêu cầu dữ liệu | Data lifecycle rules, deletion verification |
-| Khóa giải mã bị truy cập rộng | Key IAM, key lifecycle, workload identity | KMS access review, rotation/revocation evidence |
+| Data in transit read/altered on the wire | Properly configured TLS and peer verification per trust model | TLS/cert config, endpoint behavior, invalid cert scenarios |
+| Data at rest accessed without authorization | IAM, data segregation, appropriate encryption, key management | Storage IAM, encryption/key config, sample access tests |
+| App/worker reads data outside scope | Object/tenant authorization, data minimization | Query/permission reviews, negative tests |
+| Secrets appear in logs | Logging schema, masking, filtering sensitive fields | Log inspection, testing error and debug paths |
+| Backups/snapshots accessed outside authority | Separation of privileges, encryption, restore and copy controls | Backup policy, access review, restoration procedure |
+| Data retained beyond purpose | Retention/deletion controls per data requirements | Data lifecycle rules, deletion verification |
+| Decryption keys broadly accessible | Key IAM, key lifecycle, workload identity | KMS access review, rotation/revocation evidence |
 
-**Mã hóa không thay thế phân quyền.** Nếu ứng dụng hợp lệ có quyền giải mã toàn bộ dữ liệu nhưng backend không kiểm tra quyền người dùng, kẻ tấn công vẫn có thể đọc dữ liệu thông qua ứng dụng.
+**Encryption does not replace authorization.** If a legitimate application has permission to decrypt all data but the backend fails to check user permissions, an attacker can still read the data through the application.
 
-### 10.1. Dùng mật mã đã được đánh giá và quản lý khóa đúng
+### 10.1. Using Vetted Cryptography and Proper Key Management
 
-Security architect cần xác định:
+Security architects should determine:
 
-- Mục đích: bí mật, toàn vẹn, xác thực nguồn hay chữ ký số?
-- Thuật toán và cấu hình có phù hợp chuẩn/tập thư viện được chấp nhận của tổ chức?
-- Ai tạo, dùng, lưu, rotate, revoke và recover khóa?
-- Workload nào được phép sử dụng khóa và trong điều kiện nào?
-- Dữ liệu ở logs, cache, backups hoặc export có được bảo vệ tương ứng không?
-- Khi mất khóa hoặc dịch vụ KMS lỗi, khả năng khôi phục và chế độ thất bại là gì?
+- Purpose: confidentiality, integrity, origin authentication, or digital signature?
+- Are algorithms and configurations aligned with standards/libraries approved by the organization?
+- Who creates, uses, stores, rotates, revokes, and recovers keys?
+- Which workloads are allowed to use the keys and under what conditions?
+- Is data in logs, caches, backups, or exports protected accordingly?
+- Upon key loss or KMS outage, what are the recovery capabilities and failure modes?
 
-Tránh tự xây thuật toán mật mã hoặc coi việc “gắn cờ encryption enabled” là bằng chứng đủ. Cần kiểm tra cả **khóa và đường truy cập plaintext**.
+Avoid rolling custom cryptography or treating an "encryption enabled" flag as sufficient evidence. Both **keys and plaintext access paths** must be inspected.
 
-## 11. Secrets management và workload identity
+## 11. Secrets Management and Workload Identity
 
-Mật khẩu database, API key, private key và token có thể mở đường truy cập lớn. Preventive controls nhằm giảm khả năng chúng bị lộ và giới hạn tác động nếu bị chiếm.
+Database passwords, API keys, private keys, and tokens can unlock broad access. Preventive controls aim to reduce the likelihood of leakage and limit impact if compromised.
 
-- Không đặt secrets trong source code, tài liệu công khai, build artifact, container image hoặc log.
-- Dùng secret manager/vault hoặc cơ chế nền tảng phù hợp, phân quyền theo workload và môi trường.
-- Ưu tiên credentials có vòng đời ngắn/định danh workload khi có thể áp dụng thay vì bí mật tĩnh dài hạn.
-- Giới hạn service account chỉ truy cập đúng secret và API cần sử dụng.
-- Có quy trình rotate/revoke khi nhân sự, quyền, hệ thống hoặc sự cố thay đổi.
-- Kiểm soát khả năng xem/sửa secret của pipeline, operator và tài khoản break-glass.
-- Gắn alert/audit cho việc truy cập hoặc thay đổi bí mật quan trọng.
+- Never place secrets in source code, public documentation, build artifacts, container images, or logs.
+- Use a secret manager/vault or appropriate platform mechanism with permissions scoped by workload and environment.
+- Prefer short-lived credentials / workload identities where applicable instead of long-lived static secrets.
+- Restrict service accounts to access only the exact secrets and APIs required.
+- Establish rotation/revocation procedures when personnel, permissions, systems, or incidents change.
+- Control who/what can view or modify secrets across pipelines, operators, and break-glass accounts.
+- Attach alerts/audits to access or modification of critical secrets.
 
-### 11.1. Một tình huống nguy hiểm
+### 11.1. A Dangerous Scenario
 
-Worker chuyển tiền chỉ cần secret kết nối payment provider nhưng được cấp quyền **đọc toàn bộ secret store**. Dù có TLS và auth token, một worker bị chiếm có thể đọc credentials của nhiều hệ thống khác.
+A funds transfer worker only needs a secret to connect to a payment provider, yet is granted permission to **read the entire secret store**. Even with TLS and auth tokens, a compromised worker can read credentials belonging to many other systems.
 
-**Control objective:** quyền truy cập secrets giới hạn theo chức năng, môi trường và workload.
+**Control objective:** secret access permissions are scoped by function, environment, and workload.
 
-**Kiểm chứng:** đọc IAM policy runtime, thử truy cập vào secret được phép/không được phép trong môi trường kiểm soát, xem lịch sử cấp quyền và quan sát việc thu hồi. Secret scanner trên repository chỉ hỗ trợ một phần, không chứng minh IAM runtime đã đúng.
+**Verification:** inspect runtime IAM policies, test access to allowed/disallowed secrets in a controlled environment, review grant history, and observe revocation. Repository secret scanners only help partially; they do not prove runtime IAM is right.
 
-## 12. Network, infrastructure và cloud preventive controls
+## 12. Network, Infrastructure, and Cloud Preventive Controls
 
-Các control ở hạ tầng tập trung **giảm bề mặt tấn công và hạn chế đường di chuyển ngang**:
+Infrastructure controls focus on **reducing the attack surface and limiting lateral movement paths**:
 
-- Private networking và ingress/egress rules phù hợp với luồng dữ liệu được duyệt.
-- Segmentation giữa môi trường, dịch vụ và vùng bảo mật.
-- Firewall/network policies dựa trên nhu cầu truy cập; không mở port mặc định.
-- Service/workload authentication và authorization tại boundary.
-- Cloud IAM roles, hạn chế quyền tạo/sửa tài nguyên có tác động rộng.
-- Cấu hình hạ tầng qua IaC, review, policy checks và phát hiện drift.
-- Bảo vệ đường quản trị, break-glass và truy cập từ nhà thầu.
-- Baseline cấu hình/hardening theo nền tảng và rủi ro thực tế.
+- Private networking and ingress/egress rules aligned with approved data flows.
+- Segmentation across environments, services, and security zones.
+- Firewall/network policies based on access need; no ports open by default.
+- Service/workload authentication and authorization at boundaries.
+- Cloud IAM roles restricting permissions to create/modify high-impact resources.
+- Managing infrastructure via IaC, reviews, policy checks, and drift detection.
+- Protecting administrative paths, break-glass access, and contractor access.
+- Configuration/hardening baselines tailored to the platform and actual risks.
 
-Một sơ đồ ví dụ:
+Example diagram:
 
 ```mermaid
 flowchart LR
@@ -367,324 +367,324 @@ flowchart LR
     CI -. "approved artifact" .-> WK
 ```
 
-**Không giả định “private network = trusted network”.** Một service được kết nối về mặt mạng vẫn có thể không được phép đọc một bảng dữ liệu hoặc gửi lệnh thanh toán. Cần xác thực, phân quyền và kiểm tra dữ liệu ở những boundary thích hợp.
+**Never assume "private network = trusted network."** A service with network connectivity may still lack permission to read a specific database table or send payment instructions. Authentication, authorization, and data validation are needed at appropriate boundaries.
 
-### 12.1. Phòng ngừa lạm dụng đường quản trị
+### 12.1. Preventing Abuse of Administrative Paths
 
-Quyền admin, CI/CD và cloud account thường có **blast radius** lớn. Preventive controls nên xem:
+Admin privileges, CI/CD, and cloud accounts often carry a large **blast radius**. Preventive controls should consider:
 
-1. Cấp quyền theo vai trò, thời hạn và nhiệm vụ.
-2. MFA hoặc bước xác minh tăng cường cho hành động nhạy cảm theo chính sách.
-3. Phê duyệt hoặc dual control khi thay đổi khả năng phát hành, xóa dữ liệu, tắt logging.
-4. Giới hạn khả năng tạo credential và role có quyền rộng.
-5. Kiểm soát đường emergency access và bảo đảm sự kiện được ghi nhận.
-6. Kiểm tra thay đổi cấu hình và quyền production có đúng baseline.
+1. Granting access by role, duration, and task.
+2. MFA or step-up verification for sensitive actions per policy.
+3. Approval or dual control when modifying release capabilities, deleting data, or disabling logging.
+4. Restricting permissions to create credentials and broad roles.
+5. Controlling emergency access paths and ensuring events are recorded.
+6. Verifying that production configuration and permission changes adhere to baselines.
 
-Đồng thời cần thiết kế lối xử lý khi control chặn thao tác khẩn cấp hợp lệ, tránh biến giải pháp bảo mật thành điểm gián đoạn không kiểm soát.
+At the same time, handling paths must be designed for when a control blocks a legitimate emergency operation, avoiding turning security measures into uncontrolled outage points.
 
-## 13. Preventive controls trong chuỗi cung ứng phần mềm và CI/CD
+## 13. Preventive Controls in the Software Supply Chain and CI/CD
 
-Một phần quan trọng của phòng ngừa là bảo đảm **mã và cấu hình không được kiểm soát không thể âm thầm trở thành bản production**.
+A key part of prevention is ensuring **uncontrolled code and configuration cannot silently become production**.
 
-| Điểm cần bảo vệ | Preventive control | Bằng chứng có giá trị |
+| Point to Protect | Preventive Control | Valuable Evidence |
 | --- | --- | --- |
-| Source repository | Quyền thay đổi nhánh quan trọng, review, bảo vệ nhánh | Repository policy, PR review records |
-| Dependencies | Nguồn dependency được quản lý, quy trình kiểm tra phù hợp | Dependency records, SCA results, exception review |
-| Build pipeline | Quyền thực thi/đổi pipeline, tách quyền giữa môi trường | Pipeline IAM, configuration review |
-| Secrets trong pipeline | Cấp theo job, giới hạn scope, không in log | Access policy, secret scanning, log inspection |
-| Artifacts | Gắn bản build với source và workflow đáng tin cậy | Build metadata, provenance hoặc kiểm tra chữ ký nếu áp dụng |
-| Deployment | Chỉ identity và artifact được phép đưa vào production | Deploy approvals, IAM, runtime artifact check |
-| IaC | Policy check và peer review trước áp dụng | IaC review, deployment drift comparison |
+| Source repository | Permissions on critical branches, reviews, branch protection | Repository policies, PR review records |
+| Dependencies | Managed dependency sources, appropriate verification workflows | Dependency records, SCA results, exception reviews |
+| Build pipeline | Permissions to execute/edit pipelines, separation across environments | Pipeline IAM, configuration reviews |
+| Secrets in pipeline | Job-scoped provisioning, limited scope, excluded from logs | Access policies, secret scanning, log inspection |
+| Artifacts | Bind builds to trusted sources and workflows | Build metadata, provenance, or signature checks where applicable |
+| Deployment | Only authorized identities and artifacts enter production | Deploy approvals, IAM, runtime artifact checks |
+| IaC | Policy checks and peer reviews prior to apply | IaC reviews, deployment drift comparisons |
 
-**Scanner là một phần của phòng ngừa khi dùng để chặn bản build không đạt policy trước khi deploy**, nhưng scan có thể đồng thời có vai trò phát hiện điểm yếu. Cần xác định khi scanner fail thì pipeline xử lý thế nào, có thể bypass bởi ai và ngoại lệ được quản trị ra sao.
+**A scanner is part of prevention when used to block non-compliant builds before deployment**, though scanning can also serve a weakness-detection role. It must be defined how the pipeline behaves when a scanner fails, who can bypass it, and how exceptions are governed.
 
-### 13.1. Ba tình huống thường bị bỏ sót
+### 13.1. Three Commonly Missed Scenarios
 
-- Một pipeline có SAST nhưng token deploy vẫn cho phép bất kỳ developer nào push artifact ngoài pipeline.
-- Một artifact được build đúng quy trình nhưng môi trường production kéo tag có thể bị thay đổi mà không kiểm tra digest/provenance phù hợp.
-- IaC review đã đạt nhưng quyền cloud được sửa trực tiếp sau release và không có cơ chế phát hiện hoặc chặn drift.
+- A pipeline runs SAST, yet a deploy token still lets any developer push artifacts outside the pipeline.
+- An artifact is built cleanly, but production pulls a mutable tag without verifying digests/provenance.
+- IaC reviews pass, yet cloud permissions are edited directly after release with no mechanism to detect or block drift.
 
-Preventive controls phải bao phủ **đường đi thật của bản triển khai**, không chỉ một bước ở repository.
+Preventive controls must cover **the actual deployment path**, not just one step in the repository.
 
-## 14. Kiểm soát phòng ngừa đối với tính toàn vẹn giao dịch
+## 14. Preventive Controls for Transaction Integrity
 
-Preventive control không giới hạn ở “ngăn hacker”. Trong nghiệp vụ quan trọng, lỗi đồng thời, retry hoặc failover có thể tạo hậu quả lớn dù không có tác nhân ác ý.
+Preventive controls are not limited to "stopping hackers." In critical business flows, concurrency bugs, retries, or failovers can cause severe consequences even without a malicious actor.
 
-Ví dụ: broker phát lại event vì chưa nhận acknowledgement; hai worker cùng thực thi một operation thanh toán. Nếu mỗi worker chỉ kiểm tra duplicate trong bộ nhớ cục bộ, có thể xảy ra **tác động tài chính trùng**.
+Example: a broker redelivers an event because it missed an acknowledgement; two workers execute the same payment operation concurrently. If each worker only checks duplicates in local memory, **duplicate financial impact** can occur.
 
-Mục tiêu kiểm soát ở đây là **duy trì tính đúng đắn nghiệp vụ**.
+The control objective here is **maintaining business correctness**.
 
-Các thành phần có thể cần kết hợp:
+Components that may need to be combined:
 
-1. Business operation ID/idempotency key được định nghĩa rõ nguồn và vòng đời.
-2. Bảo đảm thao tác chống duplicate là atomic hoặc có cơ chế nhất quán phù hợp.
-3. Thiết kế transaction state machine: pending, executing, confirmed, unknown, failed...
-4. Phân tích ranh giới transaction giữa database, broker và provider.
-5. Bounded retry, timeout, backoff và cơ chế không xử lý lặp trái ý muốn.
-6. Reconciliation khi trạng thái provider không xác định.
-7. Xác minh quyền khi tạo/chấp thuận operation và xác định chính sách quyền lúc worker thực thi.
-8. Audit trail liên kết request → event → worker → provider.
+1. Business operation ID / idempotency key with a clearly defined origin and lifecycle.
+2. Ensuring duplicate-prevention operations are atomic or use appropriate consistency mechanisms.
+3. Transaction state machine design: pending, executing, confirmed, unknown, failed, etc.
+4. Analyzing transaction boundaries across database, broker, and provider.
+5. Bounded retries, timeouts, backoff, and mechanisms preventing unintended reprocessing.
+6. Reconciliation when provider state is unknown.
+7. Verifying permissions when creating/approving the operation and defining authorization policy at worker execution time.
+8. Audit trail linking request → event → worker → provider.
 
-### 14.1. Điều control phải thực sự bảo đảm
+### 14.1. What the Control Must Actually Guarantee
 
-Không nên viết “queue hỗ trợ exactly once nên không chuyển trùng”. Phải xác định **side effect bên ngoài** có được bảo vệ hay không. Với nhà cung cấp thanh toán, trạng thái timeout có thể không chứng minh provider chưa xử lý lệnh.
+One should not write "the queue supports exactly-once delivery, so no duplicate transfers happen." It must be determined whether **external side effects** are protected. With a payment provider, a timeout status does not prove the provider did not process the command.
 
-Bằng chứng cần bao gồm **concurrency, duplicate delivery, crash/restart, timeout và reconciliation** theo phạm vi đã định nghĩa. Một test chỉ gửi event một lần chưa đủ.
+Evidence must cover **concurrency, duplicate delivery, crash/restart, timeouts, and reconciliation** within defined scope. A test that simply sends an event once is insufficient.
 
-### 14.2. Phân biệt preventive với detective/recovery
+### 14.2. Distinguishing Preventive from Detective/Recovery
 
-| Hành động | Vai trò chủ yếu |
+| Action | Primary Role |
 | --- | --- |
-| Chặn xử lý trùng trước khi tạo tác động | Preventive |
-| Phát hiện lệnh nghi ngờ trùng trong đối soát | Detective |
-| Khóa khả năng retry hoặc cô lập worker khi nghi sự cố | Responsive |
-| Khắc phục logic idempotency sai rồi retest | Corrective |
-| Phục hồi trạng thái dữ liệu và xử lý hậu quả sau sự cố | Recovery/Corrective |
+| Block duplicate processing before creating impact | Preventive |
+| Detect suspected duplicate orders during reconciliation | Detective |
+| Disable retry capability or isolate worker on suspected incident | Responsive |
+| Fix faulty idempotency logic and re-test | Corrective |
+| Restore data state and handle consequences post-incident | Recovery/Corrective |
 
-Phòng ngừa cần đi cùng đối soát và khả năng phục hồi vì không thể giả định mọi failure mode đều được chặn tuyệt đối.
+Prevention must pair with reconciliation and recovery because one cannot assume every failure mode is blocked absolutely.
 
-## 15. Các preventive controls thuộc con người và quy trình
+## 15. Human and Process Preventive Controls
 
-Security controls không chỉ là công nghệ. Một số rủi ro được giảm ở **quy trình phê duyệt, phân quyền và kiểm tra thay đổi**.
+Security controls are not solely technology. Some risks are reduced in **approval workflows, access provisioning, and change reviews**.
 
-Ví dụ:
+Examples:
 
-| Rủi ro | Biện pháp phòng ngừa | Điểm cần xác minh |
+| Risk | Preventive Measure | Points to Verify |
 | --- | --- | --- |
-| Nhân viên mới được cấp quyền quá rộng | Quy trình phê duyệt quyền theo nhu cầu, role baseline | Mẫu hồ sơ cấp quyền, IAM đối chiếu |
-| Nhân viên nghỉ nhưng còn truy cập | Offboarding, thu hồi tài khoản và credential | Hồ sơ nghỉ việc, quyền thực sau thu hồi |
-| Một cá nhân tự sửa rồi tự deploy thay đổi trọng yếu | Separation of duties, review và approval | PR/pipeline audit, đặc quyền ngoại lệ |
-| Nhà thầu truy cập dữ liệu không đúng mục đích | Hợp đồng, giới hạn account và thời hạn, review truy cập | Hợp đồng, IAM, review quyền |
-| Chọn nhà cung cấp có thiếu sót nghiêm trọng | Supplier security assessment trước tích hợp | Hồ sơ rủi ro, điều kiện hợp đồng, action plan |
-| Nhân sự vô tình chia sẻ bí mật | Đào tạo, chính sách xử lý dữ liệu, hạn chế xuất thông tin | Mẫu kiểm tra vận hành và controls kỹ thuật đi kèm |
+| New hire granted overly broad access | Need-based access approval workflow, role baselines | Sample access grant records, IAM reconciliation |
+| Departing employee retains access | Offboarding, revoking accounts and credentials | Termination records, actual access post-revocation |
+| One person writes and deploys critical change alone | Separation of duties, reviews, and approvals | PR/pipeline audits, exception privileges |
+| Contractor accesses data out of purpose | Contracts, scoped/time-bound accounts, access reviews | Contracts, IAM, access reviews |
+| Selecting a vendor with severe gaps | Supplier security assessment prior to integration | Risk records, contract terms, action plans |
+| Staff accidentally share secrets | Training, data-handling policies, export restrictions | Operational spot checks and accompanying technical controls |
 
-**Đào tạo nhận thức** có thể hỗ trợ phòng ngừa sai sót, nhưng không nên coi là biện pháp duy nhất trước đường tấn công có hậu quả rất cao. Đặc biệt, với quyền production, nên kết hợp chính sách với controls kỹ thuật có thể enforcement.
+**Awareness training** can help prevent mistakes, but should not be treated as the sole measure against very high-consequence attack paths. Specifically, for production access, policies should be paired with enforceable technical controls.
 
-### 15.1. Mẫu đánh giá control thủ công
+### 15.1. Manual Control Assessment Pattern
 
-Ví dụ objective: “Mọi thay đổi IAM đặc quyền phải được người có thẩm quyền xem xét trước khi áp dụng”.
+Example objective: "Every privileged IAM change must be reviewed by an authorized party before application."
 
-Cần kiểm tra cả:
+Must verify all of the following:
 
-- Policy mô tả khi nào cần duyệt và ai được duyệt.
-- Cơ chế kỹ thuật chặn thay đổi nếu thiếu approval trong đường chuẩn.
-- Hồ sơ của những thay đổi thực tế theo kỳ kiểm tra.
-- Khả năng bypass bằng cloud console, break-glass hoặc service account.
-- Điều kiện xử lý khẩn cấp và kiểm tra sau hành động.
+- Policy stating when approval is required and who may approve.
+- Technical mechanisms blocking changes lacking approval on standard paths.
+- Records of actual changes over the assessment period.
+- Potential bypasses via cloud console, break-glass, or service accounts.
+- Emergency handling conditions and post-action reviews.
 
-Chỉ có một bản policy PDF **chưa chứng minh control hoạt động trong vận hành**.
+Having only a PDF policy **does not prove the control operates in practice**.
 
-## 16. Phòng ngừa rủi ro sẵn sàng và resilience
+## 16. Preventing Availability and Resilience Risks
 
-Một số controls ngăn **sự kiện lỗi cục bộ gây gián đoạn lan rộng**:
+Some controls prevent **local failure events from causing widespread disruption**:
 
-- Input/request size bounds, concurrency limits và rate limits theo hệ thống.
-- Resource quotas, backpressure và queue capacity controls.
-- Timeout, bounded retry và circuit breakers để tránh cascade failures.
-- Cô lập tài nguyên và các phụ thuộc quan trọng.
-- Cơ chế xử lý thông điệp lỗi như dead-letter queue có quyền/retention phù hợp.
-- Kiểm tra sức khỏe và cấu hình failover an toàn khi cần.
+- System-wide input/request size bounds, concurrency limits, and rate limits.
+- Resource quotas, backpressure, and queue capacity controls.
+- Timeouts, bounded retries, and circuit breakers to avoid cascade failures.
+- Isolation of resources and critical dependencies.
+- Dead-letter queues for failed messages with appropriate permissions/retention.
+- Health checks and safe failover configurations where needed.
 
-Ví dụ, retry không giới hạn có thể làm payment provider càng quá tải. Bounded retry và backoff giúp **giảm nguy cơ tự gây khuếch đại lỗi**. Tuy nhiên, failover và restore có thể mang tính phục hồi hơn là phòng ngừa; cần nêu chính xác vai trò của từng control.
+For instance, unbounded retries can overload a payment provider even further. Bounded retries and backoff help **reduce the risk of self-inflicted failure amplification**. However, failover and restore are often more recovery-oriented than preventive; each control's exact role should be stated accurately.
 
-### 16.1. Bảo mật và sẵn sàng có thể xung đột
+### 16.1. Security and Availability Can Conflict
 
-Nếu dịch vụ authorization không hoạt động:
+If the authorization service goes down:
 
-- **Fail open** có thể tăng tính sẵn sàng nhưng cho phép thao tác trái quyền.
-- **Fail closed** chặn hành vi nguy hiểm nhưng có thể làm chức năng ngừng phục vụ.
+- **Fail open** can increase availability, but allows unauthorized operations.
+- **Fail closed** blocks dangerous actions, but may halt service functionality.
 
-Không nên chọn tùy tiện. Với lệnh chuyển tiền nhạy cảm, tổ chức thường cần bảo đảm không thực hiện thao tác khi chưa có quyết định quyền hợp lệ; đồng thời thiết kế cache policy, resilience hoặc chế độ vận hành phù hợp để giảm gián đoạn. **Phân tích rủi ro và yêu cầu nghiệp vụ phải định nghĩa hành vi lỗi trước triển khai**, cùng cách kiểm thử.
+Do not choose arbitrarily. For sensitive funds transfers, organizations typically need to guarantee operations do not proceed without a valid permission decision, while also designing cache policies, resilience, or operating modes to reduce disruption. **Risk analysis and business requirements must define failure behavior before implementation**, along with verification tests.
 
-## 17. Preventive controls với bên thứ ba và shared responsibility
+## 17. Preventive Controls with Third Parties and Shared Responsibility
 
-Một service có thể dựa vào cloud, Identity Provider, payment provider hoặc SaaS. Phòng ngừa phải xét cả **quyền và luồng dữ liệu xuyên ranh giới tổ chức**.
+A service may rely on cloud providers, Identity Providers, payment providers, or SaaS. Prevention must consider **permissions and data flows across organizational boundaries**.
 
-Các câu hỏi:
+Questions:
 
-1. Nhà cung cấp xử lý tài sản và dữ liệu nào? Quyền truy cập được giao ở mức nào?
-2. Controls nào thuộc nhà cung cấp, controls nào thuộc khách hàng trong mô hình dịch vụ/hợp đồng?
-3. Đường kết nối có xác thực, phân quyền, bảo vệ dữ liệu và giới hạn truy cập phù hợp không?
-4. Có yêu cầu với webhook, event integrity, replay, timeout hoặc side effects không?
-5. Có khả năng thu hồi credential, chấm dứt tích hợp và xóa/di chuyển dữ liệu đúng nghĩa vụ không?
-6. Bằng chứng nhà cung cấp cung cấp có **đúng phạm vi, kỳ, loại control và giới hạn** không?
+1. Which assets and data does the vendor process? What access level is granted?
+2. Which controls belong to the provider, and which belong to the customer under the service model/contract?
+3. Do connection paths have appropriate authentication, authorization, data protection, and access limits?
+4. Are there requirements for webhooks, event integrity, replay, timeouts, or side effects?
+5. Is it possible to revoke credentials, terminate integrations, and delete/migrate data per obligations?
+6. Does vendor-supplied evidence match **the exact scope, period, control type, and limitations**?
 
-Ví dụ, managed database có thể cung cấp năng lực mã hóa lưu trữ nhưng đội ứng dụng vẫn cần **cấu hình IAM, authorization và data lifecycle**. Sử dụng nhà cung cấp có chứng nhận không tự chứng minh mọi control phía khách hàng được cấu hình đúng.
+For example, a managed database may offer storage encryption capabilities, yet the application team must still **configure IAM, authorization, and data lifecycle**. Using a certified provider does not automatically prove all customer-side controls are properly configured.
 
-### 17.1. Kiểm soát đường tích hợp
+### 17.1. Controlling Integration Paths
 
-Với API thanh toán:
+For a payment API:
 
-- Phát và bảo vệ credential theo phạm vi tối thiểu.
-- Xác minh danh tính phía đối tác và các điều kiện chứng chỉ/token theo contract.
-- Giới hạn dữ liệu gửi đi theo mục đích.
-- Định nghĩa failure behavior và tính idempotent của request/response.
-- Bảo vệ dữ liệu nhật ký và cơ chế đối soát.
-- Xem xét kế hoạch fallback hoặc ngắt tích hợp khi bên thứ ba có sự cố.
+- Issue and protect credentials with minimal scope.
+- Verify counterparty identity and certificate/token conditions per contract.
+- Limit outbound data to purpose.
+- Define failure behavior and request/response idempotency.
+- Protect log data and reconciliation mechanisms.
+- Consider fallback plans or integration circuit-breaking when a third party suffers an outage.
 
-Bằng chứng gồm integration tests có kiểm soát, config review, hợp đồng/bản mô tả giao thức và các test về trạng thái lỗi mà hai bên được phép thực hiện.
+Evidence includes controlled integration tests, config reviews, contracts/protocol specs, and error-state tests permitted between both parties.
 
-## 18. Thiết kế cho tình huống control thất bại hoặc bị bypass
+## 18. Designing for Control Failure or Bypass
 
-Một preventive control chất lượng phải nêu rõ **giả định, điều kiện hoạt động, phụ thuộc và đường bypass**.
+A quality preventive control must state its **assumptions, operating conditions, dependencies, and bypass paths**.
 
-### 18.1. Bốn trường hợp cần phân tích
+### 18.1. Four Cases Requiring Analysis
 
-| Trường hợp | Ví dụ | Cần thiết kế/kiểm chứng |
+| Case | Example | Design/Verification Required |
 | --- | --- | --- |
-| **Control không tồn tại ở đường phụ** | HTTP API kiểm tra AuthZ, batch job ghi DB trực tiếp | Kiểm tra toàn bộ entry points; bảo vệ domain operation |
-| **Control có nhưng cấu hình sai** | JWT validator không kiểm tra audience; IAM quá rộng | Configuration review, negative tests, drift checks |
-| **Control hỏng khi dependency lỗi** | Policy service timeout, KMS mất kết nối | Failure behavior, fail closed phù hợp, khả năng phục hồi |
-| **Control bị suy yếu theo thời gian** | Role mới, cache quyền lỗi thời, provider thay cách retry | Change triggers, periodic review và regression tests |
+| **Control missing on secondary path** | HTTP API checks AuthZ, batch job writes DB directly | Inspect all entry points; protect domain operations |
+| **Control exists but misconfigured** | JWT validator skips audience; overly broad IAM | Configuration reviews, negative tests, drift checks |
+| **Control breaks on dependency failure** | Policy service times out, KMS loses connection | Failure behavior, appropriate fail closed, resilience |
+| **Control degrades over time** | New role added, stale permission cache, provider changes retry behavior | Change triggers, periodic reviews, and regression tests |
 
-Một control chỉ “đúng” khi test ở đường thuận lợi có thể chưa đủ để giảm rủi ro chính.
+A control that only "works" when tested on the happy path may be insufficient to reduce the primary risk.
 
-### 18.2. Trust boundary và thời điểm thực thi
+### 18.2. Trust Boundaries and Timing of Enforcement
 
-Một câu hỏi thiết kế quan trọng: **kiểm tra xảy ra trước hay sau tác động?**
+A crucial design question: **does the check happen before or after the impact?**
 
-Ví dụ, nếu code lưu giao dịch rồi mới kiểm tra quyền, việc ném exception chưa chắc hoàn tác tất cả side effects, đặc biệt event đã gửi hoặc provider đã nhận lệnh. Phải xét thứ tự enforcement, transaction boundaries và những hành động bên ngoài không thể rollback đơn giản.
+For example, if code saves the transaction and then checks permissions, throwing an exception may not undo all side effects—especially emitted events or orders already received by a provider. Enforcement order, transaction boundaries, and external actions that cannot be simply rolled back must be analyzed.
 
-### 18.3. Kiểm tra việc bypass không được phép
+### 18.3. Checking for Unauthorized Bypass
 
-Đối với objective “mọi lệnh đều phải qua authorization”:
+For the objective "every command must pass through authorization":
 
-- Liệt kê route, RPC, queue consumer, batch, admin CLI và thao tác nội bộ có thể tạo lệnh.
-- Xác định caller và context quyền ở mỗi đường.
-- Kiểm tra quyền service account trên DB và provider.
-- Thử hành vi trái quyền trên các đường hợp lệ trong môi trường cho phép.
-- Xác nhận mọi đường lỗi từ chối **trước khi có side effect**.
-- Lưu bằng chứng kiểm tra và những đường chưa thử.
+- List routes, RPCs, queue consumers, batch jobs, admin CLIs, and internal operations capable of creating orders.
+- Identify the caller and permission context on each path.
+- Inspect service account privileges on the DB and provider.
+- Test unauthorized behavior on valid paths within an authorized environment.
+- Confirm all error paths deny **before any side effects**.
+- Retain verification evidence and document untested paths.
 
-Điều này là **review kỹ thuật và negative testing trong phạm vi được phép**, không phải khuyến khích truy cập hệ thống của người khác.
+This constitutes **authorized technical review and negative testing**, not encouragement to access others' systems.
 
-## 19. Design effectiveness và operating effectiveness
+## 19. Design Effectiveness and Operating Effectiveness
 
-**Thiết kế kiểm soát hợp lý** và **kiểm soát vận hành hiệu quả** là hai kết luận khác nhau.
+**Sound control design** and **effective control operation** are two distinct conclusions.
 
-### 19.1. Design effectiveness
+### 19.1. Design Effectiveness
 
-Câu hỏi: nếu control được triển khai đúng như thiết kế, nó có làm giảm kịch bản rủi ro trong phạm vi cần bảo vệ không?
+Question: if the control is implemented exactly as designed, does it reduce the risk scenario within the scope to be protected?
 
-Dữ liệu có thể xem:
+Inputs to review:
 
-- Threat model và data-flow diagrams.
-- Control objective, requirements, acceptance criteria.
-- Security architecture, ADR và failure behavior.
-- Phân tích bypass, quyền tối thiểu và việc phối hợp các lớp.
-- Phương pháp test dự kiến có thể bác bỏ giả định quan trọng hay không.
+- Threat models and data-flow diagrams.
+- Control objectives, requirements, acceptance criteria.
+- Security architecture, ADRs, and failure behavior.
+- Bypass analysis, least privilege, and layer coordination.
+- Whether planned test methods can falsify critical assumptions.
 
-Ví dụ, thiết kế phân quyền chỉ ở frontend không thể đạt mục tiêu ngăn người dùng gửi request trực tiếp; đây là **lỗ hổng thiết kế** phát hiện được trước khi phát triển.
+For example, designing authorization only in the frontend cannot meet the objective of stopping direct user requests; this is a **design flaw** detectable before development.
 
-### 19.2. Operating effectiveness
+### 19.2. Operating Effectiveness
 
-Câu hỏi: control đã thực thi đúng trong phiên bản và kỳ đánh giá có liên quan hay chưa?
+Question: has the control actually executed properly within the relevant release and assessment period?
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Kết quả test chức năng và bảo mật trên build phù hợp.
-- Review code, IAM, network, policy và runtime config.
-- Mẫu change/approval records trong kỳ.
-- Log/telemetry cho biết control được gọi và hành vi từ chối.
-- Regression/failure tests và đánh giá drift.
-- Kết quả retest sau remediation.
+- Functional and security test results on the appropriate build.
+- Code, IAM, network, policy, and runtime config reviews.
+- Sample change/approval records within the period.
+- Logs/telemetry showing the control is invoked and denies as expected.
+- Regression/failure tests and drift assessments.
+- Retest results after remediation.
 
-Ví dụ, kiến trúc mô tả least privilege, nhưng policy của worker production vẫn có quyền toàn bộ secret store: **design có thể hợp lý, operating control không đạt**.
+For instance, the architecture describes least privilege, yet the production worker policy still has access to the entire secret store: **design may be sound, while the operating control fails**.
 
-### 19.3. Chất lượng evidence và điều kiện kết luận
+### 19.3. Evidence Quality and Conclusion Conditions
 
-| Trạng thái | Ý nghĩa | Cách báo cáo |
+| Status | Meaning | How to Report |
 | --- | --- | --- |
-| Planned | Đã xác định control cần có | Chưa coi là mitigation đã thực hiện |
-| Designed/reviewed | Đã đánh giá thiết kế | Không suy diễn runtime đạt |
-| Implemented | Mã/config/quy trình đã triển khai | Cần verification |
-| Verified in scope | Có evidence trên phiên bản/điều kiện đã kiểm tra | Kết luận kèm phạm vi, giới hạn |
-| Failed | Test/review cho thấy vi phạm tiêu chí | Finding, owner, action và retest |
-| Not assessed/insufficient evidence | Chưa có kiểm chứng đủ tin cậy | Không đánh dấu pass hoặc rủi ro thấp |
-| Accepted exception | Chưa đáp ứng đầy đủ nhưng được phê duyệt theo thẩm quyền | Giữ rõ residual risk, điều kiện và expiry |
+| Planned | Required control has been identified | Do not treat as an implemented mitigation |
+| Designed/reviewed | Design has been evaluated | Do not infer runtime compliance |
+| Implemented | Code/config/process has been deployed | Requires verification |
+| Verified in scope | Evidence exists on tested build/conditions | Conclude with scope and limitations |
+| Failed | Tests/reviews show criteria violation | Finding, owner, action, and retest |
+| Not assessed/insufficient evidence | No sufficiently reliable verification yet | Do not mark pass or low risk |
+| Accepted exception | Not fully met, but approved under authority | Keep residual risk, conditions, and expiry explicit |
 
-Một bảng trạng thái nên lưu cả **người phê duyệt, phương pháp, ngày và phiên bản**; không chỉ có nhãn xanh/vàng/đỏ.
+A status table should record **approver, method, date, and version**—not merely green/yellow/red labels.
 
-## 20. Thiết kế kiểm thử cho preventive control
+## 20. Designing Tests for Preventive Controls
 
-Để chứng minh tác động phòng ngừa, cần kiểm tra **điều gì không được phép xảy ra**, đồng thời bảo đảm chức năng hợp lệ vẫn hoạt động.
+To prove preventive impact, verify **what must not be allowed to happen**, while ensuring legitimate functionality continues to work.
 
-### 20.1. Positive và negative testing
+### 20.1. Positive and Negative Testing
 
-- **Positive test:** người có quyền được phép thực hiện; điều kiện chức năng hợp lệ vẫn đạt.
-- **Negative test:** người không có quyền, token không hợp lệ, dữ liệu sai, tài nguyên ngoài tenant, đường chưa được phép bị chặn.
-- **Failure test:** policy service lỗi, timeout, retry, state thay đổi hoặc input bị lặp.
-- **Boundary test:** vai trò và trạng thái sát ranh giới quyền/giới hạn.
-- **Cross-path test:** REST API, worker, batch và admin path nhất quán với objective.
-- **Concurrency test:** hai yêu cầu/worker đồng thời không phá bất biến nghiệp vụ.
-- **Configuration test:** deployment target thực sự sử dụng policy và artifact đã review.
+- **Positive test:** authorized users are permitted; valid functional conditions still succeed.
+- **Negative test:** unauthorized users, invalid tokens, bad data, cross-tenant resources, and unapproved paths are blocked.
+- **Failure test:** policy service failure, timeout, retry, state change, or duplicate input.
+- **Boundary test:** roles and states right at permission/limit boundaries.
+- **Cross-path test:** REST APIs, workers, batch jobs, and admin paths align consistently with the objective.
+- **Concurrency test:** two concurrent requests/workers do not break business invariants.
+- **Configuration test:** deployment target actually uses the reviewed policies and artifacts.
 
-### 20.2. Bảng kiểm thử minh họa
+### 20.2. Illustrative Testing Matrix
 
-| Control | Tình huống kiểm thử | Kết quả mong đợi | Evidence cần lưu |
+| Control | Test Scenario | Expected Result | Evidence to Retain |
 | --- | --- | --- | --- |
-| Object-level AuthZ | User A thao tác tài khoản A | Được cho phép theo nghiệp vụ | Test result, build, vai trò |
-| Object-level AuthZ | User B thao tác tài khoản A | Từ chối, không thay đổi DB/event | Negative integration test và kiểm tra side effects |
-| Token validation | Token sai issuer/audience/expiry | Bị từ chối ở boundary thích hợp | Test data, validator config |
-| Tenant isolation | Tenant X yêu cầu dữ liệu tenant Y | Không đọc hoặc sửa được dữ liệu của Y | Integration tests/DB verification |
-| Workload least privilege | Worker đọc secret không thuộc quyền | Bị từ chối | IAM policy/runtime permission test |
-| Controlled deploy | Identity không có quyền đưa artifact vào production | Deploy thất bại | Pipeline/IAM audit |
-| Idempotency | Hai worker nhận cùng operation | Không gây tác động tài chính trùng | Concurrent tests và đối soát |
-| Input constraints | Số tiền/định dạng/trạng thái không hợp lệ | Từ chối trước side effect | Validation tests, logs phù hợp |
-| Fail closed | Policy lookup timeout | Từ chối thao tác nhạy cảm, ghi event cần thiết | Fault injection và state inspection |
+| Object-level AuthZ | User A acts on account A | Permitted per business rules | Test result, build, role |
+| Object-level AuthZ | User B acts on account A | Denied, no DB/event changes | Negative integration test and side-effect check |
+| Token validation | Token with wrong issuer/audience/expiry | Denied at appropriate boundary | Test data, validator config |
+| Tenant isolation | Tenant X requests tenant Y's data | Cannot read or modify Y's data | Integration tests / DB verification |
+| Workload least privilege | Worker reads an unauthorized secret | Denied | IAM policy / runtime permission test |
+| Controlled deploy | Unauthorized identity deploys artifact to production | Deployment fails | Pipeline/IAM audit |
+| Idempotency | Two workers receive the same operation | No duplicate financial impact | Concurrent tests and reconciliation |
+| Input constraints | Invalid amount/format/state | Denied before side effects | Validation tests, appropriate logs |
+| Fail closed | Policy lookup times out | Sensitive operation denied, required event logged | Fault injection and state inspection |
 
-### 20.3. Một test 403 chưa đủ
+### 20.3. A 403 Test Is Not Enough
 
-Một kết quả `403 Forbidden` không chứng minh object-level AuthZ nếu request bị từ chối vì **token hết hạn**, route không tồn tại, CSRF rule khác hoặc hệ thống lỗi. Cần bảo đảm:
+A `403 Forbidden` result does not prove object-level AuthZ if the request was rejected due to an **expired token**, nonexistent route, another CSRF rule, or system error. Ensure that:
 
-1. Chủ thể đã được xác thực hợp lệ.
-2. Tài nguyên tồn tại và không thuộc quyền của chủ thể.
-3. Người có quyền với cùng loại tài nguyên có thể thực hiện thao tác.
-4. Quyết định từ chối xảy ra đúng logic quyền, trước mọi thay đổi.
-5. Những route/worker khác thuộc phạm vi cũng được kiểm tra.
+1. The subject was validly authenticated.
+2. The resource exists and does not belong to the subject.
+3. A user authorized for the same type of resource can perform the operation.
+4. The denial decision occurs in the exact permission logic, prior to any state change.
+5. Other in-scope routes/workers are also tested.
 
-### 20.4. Bằng chứng phải gắn với điều kiện thử
+### 20.4. Evidence Must Bind to Test Conditions
 
-Lưu ít nhất test ID, requirement/control ID, build/commit, cấu hình, môi trường, danh tính/role thử, dữ liệu thử, thời điểm, kết quả, người/công cụ thực hiện, phạm vi, giới hạn và link artifact có kiểm soát.
+Record at least test ID, requirement/control ID, build/commit, configuration, environment, test identity/role, test data, timestamp, outcome, executing person/tool, scope, limitations, and access-controlled artifact links.
 
-## 21. Đo hiệu quả mà không tạo “an toàn giả”
+## 21. Measuring Effectiveness Without Creating "False Safety"
 
-Preventive control nên được đo bằng **kết quả chặn hành vi nguy hiểm**, độ bao phủ và độ tin cậy.
+Preventive controls should be measured by **outcomes blocking dangerous behavior**, coverage, and reliability.
 
-| Chỉ số gợi ý | Giá trị | Nguy cơ diễn giải sai |
+| Suggested Metric | Value | Risk of Misinterpretation |
 | --- | --- | --- |
-| Tỷ lệ đường nhạy cảm có enforcement được kiểm chứng | Biết luồng quan trọng được bao phủ đến đâu | Danh sách đường đi có thể chưa đầy đủ |
-| Negative tests theo actor/resource/state | Độ bao phủ tình huống trái quyền | Nhiều test trùng lặp không bằng nhiều rủi ro được bảo vệ |
-| Drift IAM/config phát hiện và xử lý | Đo độ duy trì baseline | Không có drift được báo có thể do không kiểm tra |
-| Service identities có quyền quá rộng | Xác định đường leo thang/di chuyển ngang | Quyền “đang dùng” chưa chắc là quyền tối thiểu |
-| Thay đổi production không qua approval | Đo đường bypass quy trình phòng ngừa | Số ít có thể do không có audit/telemetry |
-| Tỷ lệ controls có evidence còn hiệu lực | Độ tin cậy kết luận assurance | Có file đính kèm không đồng nghĩa control đạt |
-| Các preventive findings mở/quá hạn | Ưu tiên remediation theo rủi ro | Số finding tăng có thể do kiểm thử tốt hơn |
-| Sự cố cho thấy preventive control thất bại | Học được giả định hoặc lớp bảo vệ yếu | Không có sự cố đã biết không chứng minh tuyệt đối |
+| % of sensitive paths with verified enforcement | Shows how well critical flows are covered | Path inventory may be incomplete |
+| Negative tests by actor/resource/state | Coverage of unauthorized scenarios | Many duplicate tests do not equal more risks protected |
+| IAM/config drift detected and remediated | Measures baseline maintenance | Zero reported drift may mean nobody is checking |
+| Service identities with overly broad permissions | Identifies escalation/lateral movement paths | Permissions "currently in use" are not necessarily least privilege |
+| Production changes bypassing approval | Measures preventive process bypasses | Low numbers may reflect lack of auditing/telemetry |
+| % of controls with valid current evidence | Confidence in assurance conclusions | Having an attachment does not mean the control passes |
+| Open/overdue preventive findings | Risk-based remediation prioritization | Rising finding counts may result from better testing |
+| Incidents revealing preventive control failure | Surfaces flawed assumptions or weak defense layers | Zero known incidents does not prove absolute security |
 
-**Không lấy tổng số controls hoặc kết quả scan pass làm chỉ số an toàn duy nhất.** Một đường quyền bị bỏ sót có thể gây hậu quả lớn dù phần lớn checklist đã đạt.
+**Do not use total control counts or passing scan results as the sole safety metric.** A single missed permission path can cause major harm even when most of a checklist passes.
 
-## 22. Case study: Preventive controls cho nền tảng chuyển tiền
+## 22. Case Study: Preventive Controls for a Funds Transfer Platform
 
-### 22.1. Hệ thống giả định
+### 22.1. Hypothetical System
 
-Một nền tảng thanh toán gồm:
+A payment platform comprises:
 
-- Mobile client và API Gateway.
+- Mobile client and API Gateway.
 - Java/Spring Boot Transfer API.
-- Identity Provider và cơ chế phân quyền tài khoản.
-- Database lưu tài khoản, giao dịch và lịch chuyển.
+- Identity Provider and account authorization mechanism.
+- Database storing accounts, transactions, and transfer schedules.
 - Message broker, scheduler, transfer worker.
-- Payment provider ngoài tổ chức.
-- Secret manager, IAM, CI/CD và hệ thống log.
+- External payment provider.
+- Secret manager, IAM, CI/CD, and logging system.
 
-Hệ thống hỗ trợ lệnh chuyển tiền tức thời và **chuyển tiền định kỳ**. Mục tiêu quan trọng là không cho giao dịch trái quyền, không xử lý tài chính trùng và bảo vệ dữ liệu/credentials.
+The system supports instant transfers and **recurring transfers**. Key objectives are preventing unauthorized transactions, preventing duplicate financial processing, and protecting data/credentials.
 
-### 22.2. Sơ đồ điểm phòng ngừa
+### 22.2. Diagram of Preventive Points
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> G["Gateway: authn + request controls"]
+    U["User"] --> G["Gateway: authn + request controls"]
     G --> A["Transfer API: object AuthZ + validation"]
     A --> D[("DB: state constraints + least privilege")]
     A --> Q["Broker: producer authorization"]
@@ -696,81 +696,81 @@ flowchart LR
     C -. "approved artifact" .-> W
 ```
 
-Sơ đồ phản ánh **ý định thiết kế**. Mọi nhãn control phải được chứng minh bằng code/config/tests trên phiên bản thật mới tạo được assurance.
+The diagram reflects **design intent**. Every control label must be backed by code/config/tests on the real version to yield assurance.
 
-### 22.3. Risk-to-control matrix
+### 22.3. Risk-to-Control Matrix
 
-| Risk ID | Tài sản/hậu quả | Preventive controls | Bằng chứng quan trọng |
+| Risk ID | Asset / Consequence | Preventive Controls | Key Evidence |
 | --- | --- | --- | --- |
-| R-01 | Người khác sửa lịch và chuyển tiền trái quyền | AuthN đáng tin, object-level AuthZ, deny before side effects | Positive/negative test A/B, review batch/API paths |
-| R-02 | Event lặp gây hai tác động tài chính | Operation ID, atomic duplicate handling, state transition và provider reconciliation | Retry/concurrency/failure tests, đối soát |
-| R-03 | Worker bị chiếm lộ credential hệ thống khác | Managed secrets, workload IAM least privilege, giới hạn egress | IAM/runtime access review, secret handling tests |
-| R-04 | Hành vi deploy không được phê duyệt | Protected branch, approval, artifact/deploy controls | Pipeline/IAM review, build–deployment trace |
-| R-05 | Client gây tải quá mức và làm cạn tài nguyên | Rate limits, resource quotas, backpressure, bounded retries | Load/failure tests, config/telemetry |
-| R-06 | API hoặc log làm lộ dữ liệu khách hàng | Resource AuthZ, data minimization, log masking, storage access policy | Data-flow review, log tests, permission review |
+| R-01 | Another user modifies schedule and executes unauthorized transfer | Trusted AuthN, object-level AuthZ, deny before side effects | Positive/negative A/B tests, review batch/API paths |
+| R-02 | Duplicate event causes two financial impacts | Operation ID, atomic duplicate handling, state transitions, and provider reconciliation | Retry/concurrency/failure tests, reconciliation |
+| R-03 | Compromised worker leaks credentials of other systems | Managed secrets, workload IAM least privilege, egress limits | IAM/runtime access reviews, secret handling tests |
+| R-04 | Unapproved deployment | Protected branches, approvals, artifact/deploy controls | Pipeline/IAM reviews, build–deployment trace |
+| R-05 | Client causes excessive load and exhausts resources | Rate limits, resource quotas, backpressure, bounded retries | Load/failure tests, config/telemetry |
+| R-06 | API or logs leak customer data | Resource AuthZ, data minimization, log masking, storage access policy | Data-flow reviews, log tests, permission reviews |
 
-### 22.4. Ưu tiên kiểm soát R-01: authorization
+### 22.4. Prioritizing Control R-01: Authorization
 
-Thiết kế:
+Design:
 
-1. Principal đến từ auth context đã xác minh.
-2. Mọi thao tác trên lịch/tài khoản được kiểm tra quyền tại service boundary.
-3. Quyền được đánh giá trên tài nguyên thật và ngữ cảnh nghiệp vụ.
-4. Nếu không xác minh được quyền, thao tác bị từ chối.
-5. Không được ghi DB, phát event hay gọi provider trước quyết định quyền.
-6. Worker thực thi operation dựa trên dữ liệu/lệnh đã được bảo vệ với policy phù hợp, không mặc nhiên tin một message có thể bị giả.
-7. IAM giới hạn service account, bảo vệ đường gọi nội bộ.
+1. Principal comes from a verified auth context.
+2. Every schedule/account operation checks permissions at the service boundary.
+3. Permissions are evaluated on the real resource and business context.
+4. If permissions cannot be verified, the operation is denied.
+5. No DB writes, events emitted, or provider calls occur before the permission decision.
+6. The worker executes the operation based on protected data/commands under appropriate policy, never blindly trusting a forgeable message.
+7. IAM restricts service accounts and protects internal call paths.
 
-**Bằng chứng:** test A sửa lịch A thành công; B sửa lịch A bị từ chối; B không thể xóa hoặc export lịch A; khi auth source lỗi không có state change; code/config review cho mọi entry point.
+**Evidence:** test A edits A's schedule successfully; B editing A's schedule is denied; B cannot delete or export A's schedule; no state change occurs when the auth source fails; code/config reviews across all entry points.
 
-### 22.5. Ưu tiên kiểm soát R-02: duplicate processing
+### 22.5. Prioritizing Control R-02: Duplicate Processing
 
-Control yêu cầu một *business operation* không thể tạo nhiều tác động tài chính ngoài ý định, kể cả khi broker redeliver, worker crash hoặc provider timeout.
+The control requires that a *business operation* cannot create multiple unintended financial impacts, even if the broker redelivers, a worker crashes, or the provider times out.
 
-Phân tích:
+Analysis:
 
-- Duplicate detection có tính nguyên tử trong phạm vi dữ liệu và transaction như thiết kế?
-- Operation ID có ổn định qua retry, restore và replay không?
-- Worker có thể thực thi side effect trước khi ghi trạng thái đáng tin không?
-- Provider có hỗ trợ idempotency key hoặc cơ chế xác nhận/đối soát tương đương không?
-- Timeout có khiến trạng thái **unknown** bị xử lý sai thành “chưa thực hiện” không?
-- Có test concurrency, race, restart và khôi phục không?
+- Is duplicate detection atomic within the data and transaction scope as designed?
+- Is the operation ID stable across retries, restores, and replays?
+- Can the worker execute a side effect before recording reliable state?
+- Does the provider support an idempotency key or equivalent confirmation/reconciliation mechanism?
+- Can a timeout cause an **unknown** state to be mistakenly treated as "not executed"?
+- Are there tests for concurrency, race conditions, restarts, and recovery?
 
-Đây là **kiểm soát phòng ngừa hậu quả mất toàn vẹn**, nhưng nó vẫn cần controls phát hiện/đối soát vì không thể mặc định mọi side effect với provider có thể rollback.
+This is a **control preventing integrity loss**, yet it still needs detective/reconciliation controls because one cannot assume every provider side effect can be rolled back.
 
-### 22.6. Finding trong kiểm thử
+### 22.6. Finding During Testing
 
-Giả sử test trên release candidate phát hiện user B có thể gọi endpoint bulk update lịch của A vì endpoint đó bỏ qua service authorization.
+Suppose testing on a release candidate reveals that user B can invoke a bulk schedule-update endpoint belonging to A because that endpoint bypasses service authorization.
 
-Đánh giá:
+Assessment:
 
-- **Objective:** chỉ người có quyền mới được sửa lịch.
-- **Finding:** endpoint bulk không enforcement đầy đủ.
-- **Risk:** có thể sửa lịch trái quyền, tạo lệnh thanh toán ngoài ý định.
-- **Nguyên nhân:** thiết kế/triển khai không bảo vệ mọi đường đi.
-- **Treatment:** đưa authorization về điểm domain operation đáng tin; review các đường khác.
-- **Verification:** retest endpoint bulk, API đơn lẻ và worker liên quan trên build sửa.
-- **Rủi ro còn lại:** đánh giá lại theo evidence; kịch bản ngoài phạm vi phải nêu rõ.
-- **Decision:** risk owner và release authority theo chính sách, không tự xóa finding.
+- **Objective:** only authorized users may modify schedules.
+- **Finding:** the bulk endpoint lacks full enforcement.
+- **Risk:** unauthorized schedule edits leading to unintended payment orders.
+- **Root cause:** design/implementation fails to protect every path.
+- **Treatment:** move authorization to the trusted domain operation point; review other paths.
+- **Verification:** re-test the bulk endpoint, single-item API, and related workers on the fixed build.
+- **Residual risk:** re-evaluate based on evidence; out-of-scope scenarios must be explicitly stated.
+- **Decision:** risk owner and release authority act per policy; never silently delete the finding.
 
-Một lần kiểm thử cho endpoint thông thường đạt **không bù đắp được** endpoint bulk thiếu enforcement.
+Passing tests on a standard endpoint **cannot compensate** for missing enforcement on a bulk endpoint.
 
-### 22.7. Cập nhật sau release
+### 22.7. Post-Release Updates
 
-Sau phát hành, Platform đổi IAM role của worker để phục vụ một tích hợp mới. Đây là trigger phải đánh giá lại:
+After release, Platform changes the worker's IAM role to support a new integration. This is a reassessment trigger:
 
-1. Inventory quyền/secret mới của worker.
-2. Phạm vi thay đổi tới tài sản và các service khác.
-3. Kiểm tra lại least privilege, egress, audit, rotation.
-4. Cập nhật threat model/control mapping và evidence.
-5. Đánh giá rủi ro còn lại; nếu quyền quá rộng, xử lý trước hoặc qua cơ chế ngoại lệ hợp lệ.
-6. Lưu history để không dùng bằng chứng IAM cũ cho cấu hình mới.
+1. Inventory the worker's new permissions/secrets.
+2. Scope the impact on assets and other services.
+3. Re-verify least privilege, egress, auditing, and rotation.
+4. Update the threat model / control mapping and evidence.
+5. Assess residual risk; if permissions are overly broad, remediate first or process through a valid exception mechanism.
+6. Preserve history so old IAM evidence is not reused for the new configuration.
 
-Đó là cách preventive controls tham gia **security assurance liên tục**, không chỉ trong một đợt kiểm thử trước release.
+That is how preventive controls participate in **continuous security assurance**, not just in one pre-release test pass.
 
-## 23. Mẫu kiểm soát phòng ngừa dạng dữ liệu có cấu trúc
+## 23. Structured Preventive Control Template
 
-Mẫu YAML dưới đây chỉ để minh họa hồ sơ một preventive control. Nó **không phải bằng chứng đã thực thi** và không yêu cầu dự án dùng cùng định dạng.
+The YAML template below merely illustrates a preventive control record. It is **not executed evidence** and does not require projects to use this exact format.
 
 ```yaml
 security_control:
@@ -838,139 +838,139 @@ security_control:
       - "New finding, incident, or config drift"
 ```
 
-Để tránh hiểu sai, `design_status: reviewed` không tự động làm `operating_effectiveness` thành *verified*. Các trường `result` và `residual_risk` chỉ được cập nhật khi có bằng chứng và đánh giá phù hợp.
+To avoid misinterpretation, `design_status: reviewed` does not automatically make `operating_effectiveness` *verified*. The `result` and `residual_risk` fields may only be updated when backed by appropriate evidence and assessment.
 
-## 24. Quyền sở hữu và phối hợp giữa các nhóm
+## 24. Ownership and Cross-Team Coordination
 
-Preventive controls thường cần nhiều nhóm tham gia, nhưng phải chỉ rõ **ai chịu trách nhiệm ra quyết định và ai kiểm chứng**.
+Preventive controls typically require multiple teams to participate, yet **who makes decisions and who verifies** must be stated clearly.
 
-| Vai trò | Công việc |
+| Role | Responsibilities |
 | --- | --- |
-| Business/Service Owner | Nêu kết quả nghiệp vụ và mức tác động nếu control thất bại |
-| Risk Owner | Quyết định phương án xử lý/chấp nhận rủi ro trong phạm vi thẩm quyền |
-| Security Architect | Thiết kế boundary và các lớp kiểm soát, đánh giá control objective và trade-off |
-| AppSec/Security Engineer | Tư vấn phương án, secure coding, review và kịch bản kiểm thử |
-| Engineering | Thực thi kiểm tra quyền, validation, idempotency và nghiệp vụ trong code |
-| Platform/SRE | Thực thi IAM, networking, secrets, CI/CD, quan sát và duy trì controls |
-| QA/Assessor | Kiểm tra control, cung cấp evidence và ghi giới hạn kết luận |
-| CISO/Security Leadership | Định hướng chính sách, ngưỡng rủi ro và giám sát ngoại lệ quan trọng |
-| Audit | Đánh giá độc lập hồ sơ, thiết kế hoặc hiệu quả vận hành theo phạm vi |
+| Business/Service Owner | Defines business outcomes and impact if the control fails |
+| Risk Owner | Decides risk treatment/acceptance within granted authority |
+| Security Architect | Designs boundaries and control layers; evaluates control objectives and trade-offs |
+| AppSec/Security Engineer | Advises on approaches, secure coding, reviews, and test scenarios |
+| Engineering | Implements permission checks, validation, idempotency, and business logic in code |
+| Platform/SRE | Implements IAM, networking, secrets, CI/CD, observability, and control maintenance |
+| QA/Assessor | Tests controls, supplies evidence, and records conclusion limitations |
+| CISO/Security Leadership | Sets policy direction, risk thresholds, and oversees significant exceptions |
+| Audit | Independently evaluates records, design, or operating effectiveness within scope |
 
-### 24.1. Ví dụ RACI ngắn
+### 24.1. Short RACI Example
 
-| Hoạt động | Service/Risk Owner | Security Architect | Engineering/Platform | Assessor/AppSec |
+| Activity | Service/Risk Owner | Security Architect | Engineering/Platform | Assessor/AppSec |
 | --- | --- | --- | --- | --- |
-| Chọn objective và mức bảo vệ | **A** | **R** | C | C |
-| Thiết kế controls và failure behavior | **A** | **R** | **R** | C |
-| Triển khai code/IAM/config | I | C | **A/R** | C |
-| Đánh giá hiệu lực và thu bằng chứng | I | C | C | **A/R** |
-| Sửa finding | **A** | C | **R** | C |
-| Retest và kết luận kỹ thuật | I | C | C | **A/R** |
-| Chấp nhận residual risk | **A/R** trong thẩm quyền | C | C | C |
+| Select objectives and protection levels | **A** | **R** | C | C |
+| Design controls and failure behavior | **A** | **R** | **R** | C |
+| Implement code/IAM/config | I | C | **A/R** | C |
+| Assess effectiveness and collect evidence | I | C | C | **A/R** |
+| Remediate findings | **A** | C | **R** | C |
+| Retest and issue technical conclusion | I | C | C | **A/R** |
+| Accept residual risk | **A/R** within authority | C | C | C |
 
-Bảng minh họa phải được điều chỉnh theo quyền phê duyệt và yêu cầu độc lập của tổ chức, đặc biệt với hệ thống rủi ro cao.
+This illustrative table must be tailored to the organization's approval authority and independence requirements, especially for high-risk systems.
 
-## 25. Từ preventive control đến quyết định release
+## 25. From Preventive Control to Release Decision
 
-Một control có thể ở trạng thái **designed**, **implemented**, **tested/verified**, **failed**, **exception** hoặc **not assessed**. Cổng release cần xem:
+A control can be in states **designed**, **implemented**, **tested/verified**, **failed**, **exception**, or **not assessed**. A release gate needs to examine:
 
-- Control objectives trọng yếu nào áp dụng cho release?
-- Risk scenarios có được gắn control và owner, kể cả đường đi mới?
-- Evidence có phù hợp build, môi trường, IAM/config và tình huống rủi ro không?
-- Findings trọng yếu có đang mở, đã sửa chờ retest hay đã verified?
-- Những phần ngoài scope, phụ thuộc bên thứ ba và điều kiện lỗi nào chưa kiểm chứng?
-- Rủi ro hiện tại/còn lại là gì so với ngưỡng chấp nhận?
-- Nếu có ngoại lệ, ai phê duyệt, trong bao lâu, có biện pháp bù trừ và trigger không?
+- Which critical control objectives apply to the release?
+- Are risk scenarios linked to controls and owners, including new paths?
+- Does evidence match the build, environment, IAM/config, and risk conditions?
+- Are critical findings open, fixed awaiting retest, or verified?
+- Which out-of-scope parts, third-party dependencies, and failure conditions remain unverified?
+- What is the current/residual risk compared to the acceptance threshold?
+- If an exception exists, who approved it, for how long, with what compensating measures and triggers?
 
-Ví dụ, **AuthZ pass** ở API đơn lẻ nhưng **bulk update fail** thì objective “mọi thao tác lịch đều được ủy quyền” chưa đạt. Không được lấy số lượng test pass cao để che trường hợp rủi ro trọng yếu chưa xử lý.
+For example, if **AuthZ passes** on the single-item API while **bulk update fails**, the objective "all schedule operations are authorized" is not met. High counts of passing tests must not mask an unresolved critical-risk failure.
 
-### 25.1. Hồ sơ quyết định tối thiểu
+### 25.1. Minimum Decision Record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Release ID/scope | Build, cấu hình và tính năng được xét |
-| Control objectives | Các kết quả bảo vệ bắt buộc |
-| Evidence summary | Test/review đã chạy, phạm vi, kết quả |
-| Findings/open risks | Những kịch bản chưa đạt, chưa thử |
-| Treatment plan | Owner, hạn, acceptance criteria, retest |
-| Residual risk | Đánh giá hiện tại và độ tin cậy |
-| Decision | Approve/block/conditional theo policy |
-| Authority | Người có quyền quyết định và căn cứ |
-| Reassessment | Các trigger làm quyết định cần mở lại |
+| Release ID/scope | Build, configuration, and features under review |
+| Control objectives | Mandatory protective outcomes |
+| Evidence summary | Tests/reviews executed, scope, results |
+| Findings/open risks | Failed or untested scenarios |
+| Treatment plan | Owner, due date, acceptance criteria, retest |
+| Residual risk | Current assessment and confidence |
+| Decision | Approve/block/conditional per policy |
+| Authority | Decision maker and rationale |
+| Reassessment | Triggers requiring reopening the decision |
 
-Người kiểm thử có thể đưa ra kết luận chuyên môn, nhưng không mặc nhiên được chấp nhận mọi rủi ro nghiệp vụ. **Phê duyệt ngoại lệ không có nghĩa preventive control đã hoạt động tốt**.
+Testers can provide technical conclusions, but do not automatically hold authority to accept every business risk. **Approving an exception does not mean the preventive control is working well**.
 
-## 26. Những sai lầm cần tránh
+## 26. Mistakes to Avoid
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Coi preventive control là tên công cụ | Không biết nó giảm kịch bản rủi ro nào | Gắn control với asset, threat, outcome và evidence |
-| Chỉ kiểm tra ở frontend | Request trực tiếp có thể vượt qua | Enforcement ở server/trust boundary phù hợp |
-| Có JWT là coi mọi thao tác có quyền | BOLA/IDOR và truy cập xuyên tenant | Object-level authorization và negative tests |
-| Chỉ kiểm tra một endpoint | Worker/batch/bulk/admin có thể bypass | Complete mediation và review mọi entry point |
-| Mặc định internal network đáng tin | Service bị chiếm có thể lạm quyền | Workload identity, least privilege, authz nội bộ |
-| Dùng TLS thay cho data authorization | Endpoint bị lạm dụng vẫn trả dữ liệu | Defense in depth và quyền theo tài nguyên |
-| Chặn dữ liệu trên client nhưng tin input ở backend | Dễ bị gửi request không theo giao diện | Server validation và state/policy checks |
-| Tự triển khai mật mã | Dễ mắc lỗi nghiêm trọng khó kiểm chứng | Dùng thư viện/cấu hình phù hợp và quản lý khóa |
-| Ghi secret trong CI logs hoặc image | Lộ credential và tăng blast radius | Secret manager, hạn quyền và scan/kiểm tra log |
-| Retry không giới hạn | Tự tạo DoS hoặc side effects trùng | Bounded retry, backoff, idempotency/reconciliation |
-| Kết luận “exactly once” từ queue | Không xét external side effects và concurrency | Thiết kế transaction boundary + kiểm thử |
-| Chỉ có policy là báo control đạt | Code/config/runtime có thể không đúng | Design và operating effectiveness riêng |
-| Đánh dấu pass khi chưa test failure behavior | Control có thể fail open | Fault injection và negative tests |
-| Dùng bằng chứng từ bản cũ | Kết luận không áp dụng release hiện tại | Versioned evidence, diff và retest |
-| Không phân biệt planned và verified | Rủi ro được báo giảm khi chưa khắc phục | Lifecycle status và evidence gates |
-| Đóng finding ngay khi merge code | Lỗi có thể còn tồn tại ở deployment | Retest, config check và residual-risk review |
-| Không gán owner, hạn và trigger | Control bị bỏ quên hoặc drift | RACI, metrics, periodic/event reviews |
-| Chỉ phòng ngừa mà không phát hiện/khôi phục | Không biết khi phòng ngừa thất bại | Kết hợp detective, response và recovery controls |
+| Treating a preventive control as a tool name | Unclear which risk scenario it reduces | Bind control to asset, threat, outcome, and evidence |
+| Checking only in the frontend | Direct requests can bypass it | Enforce at appropriate server/trust boundary |
+| Assuming a JWT grants permission for every action | BOLA/IDOR and cross-tenant access | Object-level authorization and negative tests |
+| Checking only one endpoint | Workers/batch/bulk/admin paths may bypass | Complete mediation and review all entry points |
+| Assuming internal network is trusted | Compromised service can abuse privileges | Workload identity, least privilege, internal authz |
+| Using TLS instead of data authorization | Abused endpoint still returns data | Defense in depth and resource-level permissions |
+| Blocking data on client while trusting input on backend | Easy to send requests outside the UI | Server validation and state/policy checks |
+| Rolling custom cryptography | Prone to severe flaws hard to verify | Use vetted libraries/configs and key management |
+| Logging secrets in CI logs or images | Credential exposure and larger blast radius | Secret manager, scoped access, and log scans/checks |
+| Unbounded retries | Self-inflicted DoS or duplicate side effects | Bounded retry, backoff, idempotency/reconciliation |
+| Claiming "exactly once" from queue | Ignores external side effects and concurrency | Design transaction boundaries + test thoroughly |
+| Reporting control pass based solely on policy | Code/config/runtime may diverge | Separate design and operating effectiveness |
+| Marking pass without testing failure behavior | Control may fail open | Fault injection and negative tests |
+| Using evidence from old releases | Conclusion does not apply to current release | Versioned evidence, diffs, and retests |
+| Conflating planned with verified | Risk reported as reduced before remediation | Lifecycle statuses and evidence gates |
+| Closing findings upon code merge | Flaw may remain in deployment | Retests, config checks, and residual-risk reviews |
+| Failing to assign owner, expiry, and triggers | Controls drift or get forgotten | RACI, metrics, periodic/event reviews |
+| Preventing without detecting/recovering | Blind when prevention fails | Combine detective, response, and recovery controls |
 
-## 27. Checklist kiểm tra preventive control
+## 27. Preventive Control Verification Checklist
 
-Trước khi báo một preventive control đã được triển khai và có hiệu lực, hãy kiểm tra:
+Before claiming a preventive control is implemented and effective, verify:
 
-- [ ] Đã xác định **mục tiêu bảo mật, tài sản và kịch bản rủi ro cụ thể**?
-- [ ] Đã chỉ rõ hành vi mà control phải ngăn và **điểm trước khi xảy ra side effect**?
-- [ ] Đã xác định actor, resource, action, trust boundary và quyền cần thiết?
-- [ ] Đã xem các đường HTTP, worker, event, batch, admin, CI/CD và tích hợp bên ngoài liên quan?
-- [ ] Đã thiết kế deny by default, least privilege và hành vi khi dependency lỗi?
-- [ ] Đã xem lại trạng thái đồng thời, retry, event replay và khả năng bypass?
-- [ ] Control có owner, requirements, acceptance criteria và phương án vận hành?
-- [ ] Đã đánh giá design effectiveness với threat model và architecture review?
-- [ ] Control thực tế có được cấu hình/triển khai trên phiên bản/môi trường mục tiêu?
-- [ ] Có positive/negative/failure tests và kiểm tra **không phát sinh side effects trái phép**?
-- [ ] Bằng chứng có build, config, môi trường, thời điểm, người kiểm tra và giới hạn?
-- [ ] Những findings đã được sửa có **retest** và đánh giá lại residual risk?
-- [ ] Không báo “verified” cho control đang ở planned, merged hoặc not assessed?
-- [ ] Có logging/detection và phương án khắc phục, phục hồi nếu lớp phòng ngừa thất bại?
-- [ ] Bên thứ ba và shared responsibility có được xác định rõ?
-- [ ] Có trigger xem lại control khi dữ liệu, quyền, kiến trúc, provider hoặc threat thay đổi?
-- [ ] Nếu còn ngoại lệ, có quyết định đúng thẩm quyền, thời hạn và kiểm soát bù trừ phù hợp?
+- [ ] Are the **security objective, asset, and specific risk scenario** defined?
+- [ ] Are the disallowed behavior and **point prior to side effects** clearly specified?
+- [ ] Are actor, resource, action, trust boundary, and required permissions identified?
+- [ ] Have relevant HTTP, worker, event, batch, admin, CI/CD, and external integration paths been examined?
+- [ ] Are deny by default, least privilege, and dependency-failure behavior designed?
+- [ ] Have concurrency states, retries, event replays, and bypass possibilities been reviewed?
+- [ ] Does the control have an owner, requirements, acceptance criteria, and operational plan?
+- [ ] Has design effectiveness been evaluated via threat model and architecture review?
+- [ ] Is the control actually configured/deployed in the target version/environment?
+- [ ] Are positive/negative/failure tests in place verifying **no unauthorized side effects occur**?
+- [ ] Does evidence include build, config, environment, timestamp, verifier, and limitations?
+- [ ] Have fixed findings been **re-tested** and residual risk reassessed?
+- [ ] Are controls in planned, merged, or not-assessed states prevented from being reported as "verified"?
+- [ ] Are logging/detection and corrective/recovery plans in place if prevention fails?
+- [ ] Are third-party boundaries and shared responsibilities clearly defined?
+- [ ] Are triggers set to review the control when data, permissions, architecture, providers, or threats change?
+- [ ] If exceptions remain, do they have authorized approval, expiration dates, and appropriate compensating controls?
 
-Checklist là công cụ hỗ trợ bảo đảm chất lượng, không thay thế phân tích rủi ro, kiểm thử thực tế hoặc quy định áp dụng cho hệ thống cụ thể.
+A checklist is a quality-assurance aid, not a substitute for risk analysis, actual testing, or regulations applicable to a specific system.
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-**Bài 1 — Phân loại control.** Phân biệt vai trò preventive/detective/corrective/recovery của: MFA, cảnh báo đăng nhập bất thường, khôi phục backup, thu hồi token sau sự cố, parameterized query và giới hạn số request. Có trường hợp một control có nhiều vai trò không?
+**Exercise 1 — Control classification.** Distinguish the preventive/detective/corrective/recovery roles of: MFA, anomalous login alerts, backup restoration, post-incident token revocation, parameterized queries, and request rate limiting. Can a single control hold multiple roles?
 
-**Bài 2 — Điểm chặn.** Một API cho phép sửa đơn hàng; backend ghi DB rồi mới kiểm tra quyền. Hãy nêu rủi ro, đề xuất vị trí enforcement mới, giải thích transaction/side-effect considerations và thiết kế test xác minh.
+**Exercise 2 — Blocking point.** An API allows modifying orders; the backend writes to the DB before checking permissions. Identify the risk, propose a new enforcement location, explain transaction/side-effect considerations, and design verification tests.
 
-**Bài 3 — Token hợp lệ nhưng trái quyền.** Alice và Bob có token hợp lệ. Bob dùng ID tài khoản Alice để gửi lệnh. Hãy thiết kế objective, primary control, support controls, negative tests, điều kiện lỗi và các bằng chứng cần có.
+**Exercise 3 — Valid token, unauthorized action.** Alice and Bob both have valid tokens. Bob submits an order using Alice's account ID. Design the objective, primary control, supporting controls, negative tests, failure conditions, and required evidence.
 
-**Bài 4 — Worker bị quá quyền.** Một worker chỉ cần đọc một secret nhưng có quyền đọc mọi secret và ghi tất cả audit logs. Hãy phân tích blast radius, thiết kế IAM controls, phương án thu hồi và test quyền runtime.
+**Exercise 4 — Overprivileged worker.** A worker only needs to read one secret yet holds permission to read all secrets and write all audit logs. Analyze the blast radius, design IAM controls, a revocation plan, and runtime permission tests.
 
-**Bài 5 — CI/CD bypass.** Pipeline có SAST pass nhưng production vẫn chấp nhận artifact deploy thủ công từ tài khoản cá nhân. Hãy xác định preventive control thiếu, rủi ro, yêu cầu, bằng chứng và cách khắc phục.
+**Exercise 5 — CI/CD bypass.** The pipeline passes SAST, yet production still accepts manual artifact deployments from personal accounts. Identify the missing preventive control, risk, requirements, evidence, and remediation steps.
 
-**Bài 6 — Retry và idempotency.** Hai worker xử lý cùng event; provider timeout sau khi nhận lệnh. Hãy xây thiết kế phòng ngừa tác động tài chính trùng, nêu các trường hợp không thể kết luận chắc chắn và cách đối soát.
+**Exercise 6 — Retries and idempotency.** Two workers process the same event; the provider times out after receiving the command. Design a preventive solution against duplicate financial impact, list states that cannot be conclusively determined, and outline reconciliation.
 
-**Bài 7 — Fail open/fail closed.** Dịch vụ authorization bị mất kết nối. Hãy đánh giá hai phương án đối với (a) đọc trang thông báo công khai và (b) sửa hạn mức chuyển tiền; nêu kết quả nghiệp vụ, security objective và kiểm chứng.
+**Exercise 7 — Fail open / fail closed.** The authorization service loses connectivity. Evaluate both options for (a) reading a public announcement page and (b) modifying transfer limits; state business impact, security objective, and verification.
 
-**Bài 8 — Evidence gap.** Nhóm nói “đã có secret manager nên credentials an toàn” nhưng chưa review IAM và quyền operator. Hãy viết phần nhận định assurance chính xác, giới hạn và danh sách bằng chứng bổ sung.
+**Exercise 8 — Evidence gap.** A team states "we have a secret manager so credentials are safe" without reviewing IAM or operator access. Write an accurate assurance statement, limitations, and the list of additional evidence needed.
 
-**Bài 9 — Phòng ngừa và giám sát.** Hệ thống có control ngăn đăng nhập mật khẩu sai nhiều lần. Hãy bổ sung detective/response controls cần thiết và giải thích vì sao không nên chỉ dựa vào việc khóa tài khoản tự động trong mọi tình huống.
+**Exercise 9 — Prevention and monitoring.** A system has a control blocking repeated wrong-password logins. Add necessary detective/response controls and explain why automatic account lockout alone should not be relied upon in every scenario.
 
-**Bài 10 — Release decision.** Trong bản phát hành mới, 20 security tests pass nhưng test cập nhật lịch của tenant khác fail. Hãy lập bảng risk–control–evidence, đề xuất remediation và viết tóm tắt cho risk owner về quyết định cần đưa ra.
+**Exercise 10 — Release decision.** In a new release, 20 security tests pass, but a test updating another tenant's schedule fails. Build a risk–control–evidence table, propose remediation, and draft a summary for the risk owner outlining the decision required.
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Preventive control** là biện pháp nhằm **ngăn hành vi trái phép hoặc sự kiện gây hại hoàn thành trong phạm vi được xác định**, đặc biệt trước khi dữ liệu, giao dịch, quyền hoặc cấu hình bị tác động. Control phòng ngừa có thể là cơ chế kỹ thuật, chính sách enforced bởi quy trình hoặc kết hợp nhiều lớp bảo vệ.
+A **preventive control** is a measure aimed at **stopping unauthorized behavior or harmful events from completing within a defined scope**, particularly before data, transactions, permissions, or configurations are impacted. Preventive controls can be technical mechanisms, process-enforced policies, or a combination of defense layers.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, một preventive control có giá trị khi có thể truy vết **tài sản → rủi ro → control objective → điểm enforcement → yêu cầu → triển khai → kiểm thử/audit → bằng chứng → đánh giá rủi ro còn lại**. Việc “đã bật” hoặc “đã thiết kế” một control chưa đủ; cần chứng minh nó hoạt động trên **đúng đường đi, đúng phiên bản và điều kiện rủi ro**, đồng thời nhận diện giới hạn và phối hợp với phát hiện, ứng phó, khắc phục và phục hồi để duy trì assurance liên tục.
+In **SECURITY_SECURITY_ASSURANCE**, a preventive control delivers value when it is traceable across **asset → risk → control objective → enforcement point → requirement → implementation → testing/audit → evidence → residual risk assessment**. Merely "enabling" or "designing" a control is insufficient; it must be proven to operate on **the right paths, the right version, and under risk conditions**, while recognizing limitations and coordinating with detection, response, correction, and recovery to sustain continuous assurance.

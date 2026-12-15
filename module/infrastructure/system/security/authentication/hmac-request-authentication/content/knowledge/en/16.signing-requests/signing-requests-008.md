@@ -1,25 +1,25 @@
-# Gửi request đã ký HMAC: Từ canonical bytes đến HTTP thực tế
+# Sending HMAC-Signed Requests: From Canonical Bytes to Real HTTP
 
-Khi nói “ký request”, người học thường tập trung vào phép tính `Mac.doFinal()`. Nhưng **chữ ký chỉ có ý nghĩa nếu client thực sự gửi đúng method, URI, header và body đã dùng để ký**. Một client có thể tính HMAC-SHA256 chính xác, rồi vô tình để HTTP library đổi cách encode query, JSON serializer thêm newline hoặc interceptor sửa header; server sẽ nhận **một request khác** và tính ra chữ ký không khớp.
+When discussing "request signing," learners often focus solely on calling `Mac.doFinal()`. Yet **a signature only has meaning if the client actually sends the exact method, URI, headers, and body used during signing**. A client can compute HMAC-SHA256 accurately and still accidentally let an HTTP library change query encoding, a JSON serializer append a newline, or an interceptor mutate a header; the server receives **a different request** and computes a mismatched signature.
 
-**Gửi request** là bước ghép **canonical request, shared secret, header chữ ký và HTTP client** thành một hành động mạng có thể kiểm chứng. Đây là chủ đề của chương **Ký request** trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bao gồm phương thức, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+**Sending the request** connects **canonical request, shared secret, signature header, and HTTP client** into a verifiable network action. This is part of the **Signing Requests** chapter in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication with HMAC using a shared secret and canonical request covering method, URI, headers, or body per signing contract; verifying signatures, preventing replay with timestamps/nonces, managing key rotation, testing proxies/gateways, and separating authentication from authorization.
 
-Bài này đi theo góc nhìn **bên gửi (client)**, rồi dùng một server thử nghiệm cục bộ để chứng minh server dựng lại cùng chuỗi ký. Mục tiêu không phải “gửi được một HTTP POST” mà là **gửi đúng từng byte có ảnh hưởng đến tính xác thực**, xử lý lỗi mạng an toàn và biết cách kiểm thử thực tế.
+This lesson takes the **sender (client)** perspective and uses a local test server to prove the server reconstructs the exact same signing string. The goal is not merely "sending an HTTP POST," but **sending the exact bytes that govern authenticity**, handling network failures safely, and knowing how to test realistically.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đúng trình tự **tạo nội dung → cố định byte → dựng canonical request → HMAC → Base64 signature → xây HTTP request → gửi**.
-2. Chọn nguồn method, raw URI/query, signed headers và raw body nhất quán giữa dữ liệu được ký và dữ liệu thực gửi.
-3. Gửi HTTP request đã ký bằng **Java 17 `HttpClient`**, dùng `BodyPublishers.ofByteArray(...)` để bảo toàn body bytes.
-4. Sinh timestamp UTC và nonce đủ ngẫu nhiên, xử lý retry với **nonce mới** nhưng không gây lặp nghiệp vụ ngoài ý muốn.
-5. Phân loại lỗi từ client encoding, gateway rewrite, credential/key rotation, replay, authorization và mạng.
-6. Xây test end-to-end với server Java cục bộ, kiểm chứng request thật và phản hồi; xác định giới hạn của demo so với hệ thống production.
+1. Describe the exact sequence **create payload → freeze bytes → build canonical request → HMAC → Base64 signature → build HTTP request → send**.
+2. Align sources for method, raw URI/query, signed headers, and raw body between signed data and transmitted data.
+3. Send signed HTTP requests using **Java 17 `HttpClient`**, using `BodyPublishers.ofByteArray(...)` to preserve body bytes.
+4. Generate UTC timestamps and sufficiently random nonces, handling retries with **fresh nonces** without causing unintended business duplication.
+5. Diagnose failures from client encoding, gateway rewrites, credential/key rotation, replay, authorization, and network errors.
+6. Build end-to-end tests with a local Java server verifying real requests and responses, and identify the demo's boundaries compared to production systems.
 
-## 2. Một request đã ký cần được gửi như thế nào?
+## 2. How must a signed request be sent?
 
-Ví dụ đối tác `partner-a` gửi thao tác tạo đơn:
+Suppose partner `partner-a` submits an order creation request:
 
 ```http
 POST /v1/orders?channel=partner HTTP/1.1
@@ -33,73 +33,73 @@ X-Signature: v1=<BASE64_FULL_HMAC_SHA256>
 {"sku":"BK-42","quantity":2}
 ```
 
-Các giá trị `<...>` là **placeholder**, chưa phải chữ ký thực. Các thành phần có vai trò khác nhau:
+Values in `<...>` are **placeholders**, not real signatures. Each component has a distinct role:
 
-| Thành phần | Client quyết định ở đâu? | Vì sao quan trọng khi gửi? |
+| Component | Where does the client decide it? | Why does it matter when sending? |
 | --- | --- | --- |
-| Method `POST` | API contract và `HttpRequest.Builder.POST`. | Đổi sang `PUT` hoặc `PATCH` làm thay đổi hành động và chuỗi ký. |
-| Raw target `/v1/orders?channel=partner` | URI được xây trước khi ký. | Query order, percent-encoding, path và dấu `?` phải nhất quán. |
-| `Content-Type` | Header được thiết lập trong HTTP builder. | Server cần diễn giải body đúng media type đã ký. |
-| `X-Key-Id` | Credential được client cấu hình. | Server tra **một** secret ACTIVE theo key ID; key ID không phải secret. |
-| `X-Timestamp` | Thời gian UTC tạo cho lần gửi. | Server kiểm tra cửa sổ; phải được đưa vào chữ ký. |
-| `X-Nonce` | Giá trị ngẫu nhiên mới cho lần gửi. | Chống replay khi server claim nonce một lần. |
-| Raw JSON body | Một `byte[]` UTF-8 đã serialize. | HTTP publisher phải gửi **chính bytes** đã băm. |
-| `X-Signature` | Base64 của HMAC trên canonical request. | Server decode và so sánh tag, **không** dùng nó làm danh tính trước khi xác minh. |
-| Transport | `https://...` và HTTP version được client chọn. | TLS bảo mật kênh, gateway có thể chuyển HTTP/1.1 ↔ HTTP/2. |
+| Method `POST` | API contract and `HttpRequest.Builder.POST`. | Switching to `PUT` or `PATCH` changes the action and signing string. |
+| Raw target `/v1/orders?channel=partner` | URI constructed before signing. | Query order, percent-encoding, path, and `?` must stay consistent. |
+| `Content-Type` | Header configured in the HTTP builder. | Server must parse the body under the exact signed media type. |
+| `X-Key-Id` | Client-configured credential. | Server looks up **one** ACTIVE secret by key ID; key ID is not the secret. |
+| `X-Timestamp` | UTC time generated for this transmission. | Server checks time window; must be included in the signature. |
+| `X-Nonce` | Fresh random value for this transmission. | Prevents replay when server claims nonces once. |
+| Raw JSON body | A single serialized UTF-8 `byte[]`. | HTTP publisher must send the **exact bytes** hashed. |
+| `X-Signature` | Base64 of HMAC over canonical request. | Server decodes and compares tags, **never** trusting it as identity before verification. |
+| Transport | `https://...` and HTTP version chosen by client. | TLS secures the channel; gateways may translate HTTP/1.1 ↔ HTTP/2. |
 
-**Cần phân biệt:** `Host` và scheme có thể ảnh hưởng định tuyến. Hợp đồng trong bài dùng **audience cố định** `orders-api-local` cho demo; sản phẩm nhiều virtual host/tenant cần ràng buộc authority đáng tin hoặc quy định host cụ thể. Không suy ra chỉ ký path là đủ cho mọi topology.
+**Important distinction:** `Host` and scheme can affect routing. This lesson's contract uses a **fixed audience** `orders-api-local` for the demo; multi-vhost or multi-tenant production services must bind trusted authority or pin specific hosts. Never assume signing path alone suffices for every topology.
 
-## 3. Quy trình gửi: chuẩn bị đủ dữ liệu rồi mới ký
+## 3. Sending workflow: prepare everything before signing
 
-Một quy trình nhất quán gồm tám bước:
+A consistent eight-step workflow:
 
-1. **Chọn credential:** lấy `keyId` và shared secret của đúng client, audience và môi trường. Secret phải đến từ secret manager/keystore; không ghi vào URL, log, source code production.
-2. **Chọn method và URI:** chốt token method `POST`, raw path và raw query. Không build lại URI sau khi ký.
-3. **Tạo body bytes một lần:** serialize dữ liệu thành UTF-8 `byte[]`. Đừng ký `object.toString()` rồi để HTTP library serialize object khác.
-4. **Chọn signed headers:** ví dụ `Content-Type: application/json`, `X-Key-Id`, timestamp và nonce; xác định thứ tự canonical.
-5. **Tạo freshness:** timestamp UTC ở độ chính xác giây và nonce mới từ `SecureRandom` (ví dụ 16 byte Base64URL không padding).
-6. **Dựng canonical UTF-8 bytes:** bao gồm version, audience, method, raw target, các header đã ký và SHA-256 của raw body bytes; dùng LF giữa dòng, không LF cuối.
-7. **Tính HMAC và encode:** `Mac.getInstance("HmacSHA256")` với secret; `doFinal(canonicalBytes)` cho 32 byte; Base64 chuẩn có padding thành 44 ký tự rồi gắn prefix `v1=`.
-8. **Gửi đúng request đã ký:** đặt các header trong `HttpRequest.Builder`, dùng `BodyPublishers.ofByteArray(body)`, gửi qua `HttpClient` và xử lý status/timeout. Không để một interceptor thay các trường đã ký ở giữa bước 7 và 8.
+1. **Select credential:** load `keyId` and shared secret for the target client, audience, and environment. Secrets must come from a secret manager/keystore; never put them in URLs, logs, or production source code.
+2. **Select method and URI:** lock `POST` method token, raw path, and raw query. Never rebuild the URI after signing.
+3. **Produce body bytes once:** serialize the payload into a UTF-8 `byte[]`. Never sign `object.toString()` and let the HTTP library serialize a different object.
+4. **Select signed headers:** e.g., `Content-Type: application/json`, `X-Key-Id`, timestamp, and nonce; define canonical ordering.
+5. **Generate freshness fields:** UTC timestamp at second precision and fresh nonce from `SecureRandom` (e.g., 16 bytes unpadded Base64URL).
+6. **Build canonical UTF-8 bytes:** include version, audience, method, raw target, signed headers, and SHA-256 of raw body bytes; use LF between lines with no trailing LF.
+7. **Compute HMAC and encode:** `Mac.getInstance("HmacSHA256")` with secret; `doFinal(canonicalBytes)` produces 32 bytes; encode as 44-char padded standard Base64 and prepend `v1=`.
+8. **Send exact signed request:** attach headers in `HttpRequest.Builder`, use `BodyPublishers.ofByteArray(body)`, send via `HttpClient`, and handle status/timeouts. Ensure no interceptor alters signed fields between steps 7 and 8.
 
 ```mermaid
 flowchart TD
-    A["Định danh client + secret của keyId"] --> B["Method, URI, Content-Type"]
-    B --> C["Serialize JSON một lần thành byte[]"]
-    C --> D["Timestamp UTC + nonce 128 bit mới"]
-    D --> E["Canonical request UTF-8: method + target + signed headers + SHA256(body)"]
+    A["Client identity + secret for keyId"] --> B["Method, URI, Content-Type"]
+    B --> C["Serialize JSON once into byte[]"]
+    C --> D["UTC timestamp + fresh 128-bit nonce"]
+    D --> E["UTF-8 canonical request: method + target + signed headers + SHA256(body)"]
     A --> F["HMAC-SHA256(secret, canonical bytes)"]
     E --> F
-    F --> G["Base64 chuẩn, full 32-byte tag → X-Signature v1=..."]
-    G --> H["Java HttpRequest: cùng URI, header, byte[]"]
-    H --> I["HttpClient.send qua HTTP/TLS"]
-    I --> J["Gateway/verifier dựng lại canonical request từ bytes nhận được"]
+    F --> G["Standard Base64, full 32-byte tag → X-Signature v1=..."]
+    G --> H["Java HttpRequest: exact same URI, headers, byte[]"]
+    H --> I["HttpClient.send over HTTP/TLS"]
+    I --> J["Gateway/verifier rebuilds canonical request from received bytes"]
     J --> K["MAC + timestamp + nonce + authz"]
 ```
 
-Điểm cốt lõi: **chữ ký không phải dữ liệu client “khai” để server tin**. Server tự tạo canonical bytes từ HTTP request thực nhận, chọn secret theo key ID đã đăng ký và tính MAC kỳ vọng. Do đó client phải bảo đảm **HTTP request được gửi đúng với bản đã ký**.
+Core insight: **the signature is not a client "claim" for the server to trust**. The server builds canonical bytes from the actually received HTTP request, selects the secret from the registered key ID, and computes the expected MAC. Thus, the client must guarantee **the transmitted HTTP request matches the signed snapshot**.
 
-## 4. Hợp đồng ký minh họa HMAC-SHA256-V1
+## 4. Illustrative signing contract HMAC-SHA256-V1
 
-Ví dụ dùng một giao thức **do ứng dụng tự định nghĩa**, không phải tiêu chuẩn chung cho mọi HMAC HTTP API:
+This example uses an **application-defined** protocol, not a universal standard for every HMAC HTTP API:
 
-| Quy tắc | HMAC-SHA256-V1 của bài |
+| Rule | Lesson HMAC-SHA256-V1 |
 | --- | --- |
-| Audience | `orders-api-local` cho demo loopback; production dùng audience riêng đúng dịch vụ/môi trường. |
-| Method | Chính xác `POST`, không tự đổi case. |
-| Raw target | Chính xác `/v1/orders?channel=partner`. |
-| HTTP body | UTF-8 JSON, **raw content bytes** được giữ nguyên; tối đa 8 KiB ở demo. |
-| `Content-Type` | Chính xác `application/json`, một giá trị, không có encoding phụ. |
-| `Content-Encoding` | Không được gửi trong V1; không nén body. |
-| `X-Key-Id` | Định danh credential, được đưa vào canonical request. |
-| `X-Timestamp` | UTC ISO-8601 có giây, ví dụ `2026-11-28T02:00:00Z`; cửa sổ ±300 giây. |
-| `X-Nonce` | 16 byte CSPRNG, Base64URL không padding (22 ký tự); dùng một lần. |
-| Hash body | SHA-256 trên **raw body bytes**, hex chữ thường. |
-| Ghép canonical | UTF-8, một dòng/mục, phân cách LF (`\n`), không LF cuối. |
-| Thuật toán | `HmacSHA256`, sử dụng full MAC tag **32 byte**. |
-| `X-Signature` | `v1=` + Base64 chuẩn có padding của 32 byte (44 ký tự Base64, 47 ký tự cả prefix). |
+| Audience | `orders-api-local` for loopback demo; production uses a service/environment-specific audience. |
+| Method | Exact `POST`, no automatic case folding. |
+| Raw target | Exact `/v1/orders?channel=partner`. |
+| HTTP body | UTF-8 JSON, **raw content bytes** preserved intact; max 8 KiB in demo. |
+| `Content-Type` | Exact `application/json`, single value, no extra encoding parameters. |
+| `Content-Encoding` | Forbidden in V1; no body compression. |
+| `X-Key-Id` | Credential identifier included in the canonical request. |
+| `X-Timestamp` | UTC ISO-8601 at second precision, e.g., `2026-11-28T02:00:00Z`; ±300-second window. |
+| `X-Nonce` | 16 CSPRNG bytes, unpadded Base64URL (22 chars); single-use. |
+| Body hash | SHA-256 over **raw body bytes**, lowercase hex. |
+| Canonical assembly | UTF-8, one line per item, LF (`\n`) separated, no trailing LF. |
+| Algorithm | `HmacSHA256`, using the full **32-byte** MAC tag. |
+| `X-Signature` | `v1=` + padded standard Base64 of 32 bytes (44 Base64 chars, 47 chars including prefix). |
 
-Canonical request tương ứng với ví dụ đầu bài:
+Canonical request for the opening example:
 
 ```text
 HMAC-SHA256-V1
@@ -113,7 +113,7 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_SHA256_OF_RAW_BODY>
 ```
 
-Client thay dòng cuối bằng digest thật, rồi thực hiện:
+The client replaces the last line with the real digest, then computes:
 
 \[
 \begin{aligned}
@@ -124,26 +124,26 @@ T &= \operatorname{HMAC}_{\mathrm{SHA256}}(K,C),\\
 \end{aligned}
 \]
 
-**SHA-256(body) không phải HMAC**: digest body không có khóa chỉ đại diện cho payload trong chuỗi canonical. HMAC trên toàn bộ chuỗi đó mới xác nhận bên gửi biết secret và ràng buộc **cả hành động, URI, header, payload và freshness**.
+**SHA-256(body) is not HMAC**: the unkeyed body digest merely represents the payload inside the canonical string. HMAC over that entire string proves the sender holds the secret and binds **action, URI, headers, payload, and freshness together**.
 
-### Vì sao không ký `Content-Length`?
+### Why not sign `Content-Length`?
 
-`Content-Length` và transfer framing có thể khác sau khi proxy chuyển HTTP/1.1 chunked sang HTTP/2 DATA frames dù **content bytes** giữ nguyên. V1 băm content bytes **sau khi HTTP parser loại transport framing**. Server vẫn phải kiểm tra framing an toàn, content length/truncation và request smuggling ở ingress; không phải cứ ký `Content-Length` là giải quyết được hai parser hiểu request khác nhau.
+`Content-Length` and transfer framing can change when a proxy converts HTTP/1.1 chunked encoding into HTTP/2 DATA frames even though **content bytes** stay identical. V1 hashes content bytes **after the HTTP parser strips transport framing**. The server must still validate framing safety, content length/truncation, and request smuggling at ingress; merely signing `Content-Length` does not solve parser discrepancies.
 
-### Vì sao không tự ký `Host` trong demo?
+### Why not sign `Host` directly in the demo?
 
-Demo chỉ chạy một origin loopback, một audience và một endpoint cố định nên dễ thấy tác dụng của canonical signing. Trong production có nhiều domain hoặc tenant dựa trên host, cần ràng buộc **authority/host tin cậy** theo hợp đồng ký phù hợp và kiểm thử sự khác biệt giữa host công khai với backend sau TLS termination. Không dùng `Host` do client tự khai để thay cho cấu hình audience hoặc lựa chọn secret.
+The demo runs on a single loopback origin, one audience, and one fixed endpoint to highlight canonical signing cleanly. In production with multiple domains or host-based tenants, bind **trusted authority/host** via an explicit signing contract and test discrepancies between public host and backend host behind TLS termination. Never trust client-supplied `Host` in place of audience configuration or secret selection.
 
-## 5. Java 17: chuẩn bị request với `HttpClient`
+## 5. Java 17: preparing requests with `HttpClient`
 
-Java 17 có `java.net.http.HttpClient` và `HttpRequest` chuẩn JDK. Với body cần giữ nguyên byte:
+Java 17 includes `java.net.http.HttpClient` and `HttpRequest` in the standard JDK. When body bytes must stay untouched:
 
 ```java
 byte[] body = "{\"sku\":\"BK-42\",\"quantity\":2}"
         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
-// Tạo body một lần và dùng đúng mảng này ở cả bước SHA-256 lẫn gửi mạng.
-// Trong ví dụ đầy đủ bên dưới, các giá trị này được đưa vào canonical.
+// Create body once and pass this exact array to both SHA-256 and network send.
+// In the full example below, these values enter the canonical string.
 java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(uri)
         .header("Content-Type", "application/json")
         .header("X-Key-Id", keyId)
@@ -154,39 +154,39 @@ java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là **mảnh tích hợp**, không phải chương trình độc lập: `uri`, `keyId`, `timestamp`, `nonce`, `signature` được xây từ **cùng request** trước khi gọi builder.
+This is an **integration snippet**, not a standalone program: `uri`, `keyId`, `timestamp`, `nonce`, and `signature` are built from the **same request** prior to invoking the builder.
 
-**Không dùng** `BodyPublishers.ofString(json)` với một chuỗi khác chuỗi đã ký, `ObjectMapper` serialization lần hai hoặc logic interceptor sửa URI/headers sau bước tính HMAC. `ofString(json, StandardCharsets.UTF_8)` có thể đúng nếu serialize và encode nhất quán, nhưng `ofByteArray(body)` làm mối liên hệ “ký byte nào, gửi byte ấy” tường minh hơn.
+**Never** use `BodyPublishers.ofString(json)` with a different string from what was signed, run a second `ObjectMapper` serialization, or let interceptors mutate URI/headers after computing HMAC. `ofString(json, StandardCharsets.UTF_8)` can work if serialization and encoding are consistent, yet `ofByteArray(body)` makes "sign these bytes, send these bytes" explicit.
 
-### URI và raw query
+### URI and raw query
 
-Một query có thứ tự:
+A query ordered as:
 
 ```text
 /v1/orders?channel=partner&currency=VND
 ```
 
-khác chuỗi:
+differs from:
 
 ```text
 /v1/orders?currency=VND&channel=partner
 ```
 
-ở cấp **raw bytes**. Nếu HTTP client xây URI từ `Map` không có thứ tự ổn định hoặc encode `%2F` khác bản client đã ký, server tính HMAC trên raw request target có thể thất bại. Nên **chốt một `URI` duy nhất**, dựng raw target từ URI đúng quy tắc, và đưa **chính URI đó** vào `HttpRequest`. Không ký một path do mapper normalize rồi gửi URI khác.
+at the **raw byte** level. If an HTTP client builds URIs from an unordered `Map` or encodes `%2F` differently from what was signed, the server's HMAC computation over the raw request target will fail. **Freeze a single `URI` instance**, extract the raw target from it per rules, and pass that **exact `URI`** to `HttpRequest`. Never sign a normalized mapper path and transmit a different URI.
 
-Với Java `URI`, `getRawPath()` và `getRawQuery()` giữ phần percent escape đang tồn tại trong **đối tượng URI**. Tuy nhiên, proxy/gateway hoặc HTTP stack có thể thay đổi URI **trước khi verifier nhận**; chỉ dùng tên phương thức “Raw” trong Java không chứng minh bytes giữ nguyên end-to-end.
+With Java `URI`, `getRawPath()` and `getRawQuery()` preserve percent escapes already present in the **`URI` object**. Still, proxies, gateways, or HTTP stacks can alter the URI **before the verifier sees it**; calling Java methods named "Raw" does not prove end-to-end byte preservation.
 
-### Header có ảnh hưởng đến body
+### Headers that affect body interpretation
 
-`Content-Type` thường cần được ký để ràng buộc parser backend. Nếu chọn hỗ trợ gzip, phải định nghĩa bytes băm nằm **trước hay sau giải nén** và ký `Content-Encoding`. Trong V1 của bài, **cấm Content-Encoding** để loại bỏ nhập nhằng. Client không được gửi `Content-Encoding: gzip` rồi băm body đã giải nén hoặc ngược lại.
+`Content-Type` normally must be signed to bind backend parsing. If gzip is supported, specify whether hashed bytes sit **before or after decompression** and sign `Content-Encoding`. In this lesson's V1, **Content-Encoding is forbidden** to eliminate ambiguity. A client must not send `Content-Encoding: gzip` while hashing decompressed bytes or vice versa.
 
-## 6. Java 17: demo gửi request thật tới server loopback
+## 6. Java 17: demo sending real requests to a loopback server
 
-Đoạn sau là **chương trình tự chạy** bằng JDK 17, không cần thư viện ngoài. Nó khởi động `HttpServer` của JDK trên **127.0.0.1**, tạo một HTTP request bằng `HttpClient`, ký HMAC-SHA256 và gửi tới server ngay trong cùng JVM. Server **không tin chữ ký được client đưa sẵn**: nó đọc method, URI, header và body nhận được, dựng lại canonical bytes, tính HMAC rồi kiểm tra timestamp và nonce.
+The program below is **self-contained** on JDK 17 with no external libraries. It starts the JDK `HttpServer` on **127.0.0.1**, builds an HTTP request with `HttpClient`, signs it with HMAC-SHA256, and sends it to the server in the same JVM. The server **never trusts a pre-baked client signature**: it reads the received method, URI, headers, and body, rebuilds canonical bytes, computes HMAC, and validates timestamp and nonce.
 
-**Chỉ để học/test:** Demo dùng **HTTP không TLS trên loopback**, shared secret nằm trong cùng quá trình và nonce store là bộ nhớ JVM. **Production phải sử dụng HTTPS**, registry/secret manager riêng, nonce store dùng chung nhiều instance và kiểm tra parser/gateway ở ingress. Không triển khai nguyên mẫu này nguyên trạng ra Internet.
+**For learning/testing only:** the demo uses **plaintext HTTP on loopback**, shares the secret within the same process, and keeps nonces in JVM memory. **Production must use HTTPS**, a dedicated registry/secret manager, a shared multi-instance nonce store, and hardened ingress parser/gateway checks. Never deploy this prototype verbatim on the Internet.
 
-Lưu file `SignedRequestSendDemo.java`, biên dịch/chạy bằng JDK 17 đầy đủ (có module `jdk.httpserver`). Tùy JDK image hoặc cấu hình module, có thể cần thêm `--add-modules jdk.httpserver`.
+Save as `SignedRequestSendDemo.java`, compile and run with full JDK 17 (including `jdk.httpserver`). Depending on the JDK image or module setup, `--add-modules jdk.httpserver` may be needed.
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -253,7 +253,7 @@ public final class SignedRequestSendDemo {
     }
 
     private static String singleHeader(Headers headers, String name) {
-        List<String> values = headers.get(name); // Tên header case-insensitive.
+        List<String> values = headers.get(name); // Header names are case-insensitive.
         if (values == null || values.size() != 1) {
             throw new IllegalArgumentException("Missing/duplicate: " + name);
         }
@@ -362,7 +362,7 @@ public final class SignedRequestSendDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Một secret cho cả hai đầu trong demo; production cấp qua registry.
+        // Single secret for both sides in demo; production provisions via registry.
         byte[] sharedSecret = new byte[32];
         SecureRandom random = new SecureRandom();
         random.nextBytes(sharedSecret);
@@ -379,8 +379,8 @@ public final class SignedRequestSendDemo {
                     return;
                 }
 
-                // HTTP adapter demo: chặn thiếu/duplicate value được ký.
-                // Production phải kiểm tra duplicate/merged header ở ingress.
+                // Demo HTTP adapter: block missing/duplicate signed values.
+                // Production must check duplicate/merged headers at ingress.
                 Headers headers = exchange.getRequestHeaders();
                 if (headers.containsKey("Content-Encoding")) {
                     reply(exchange, 400, "{\"error\":\"bad-request\"}");
@@ -411,14 +411,14 @@ public final class SignedRequestSendDemo {
                     reply(exchange, 401, "{\"error\":\"unauthorized\"}");
                     return;
                 }
-                // Trong demo, lưu nonce không có TTL; không dùng cho production.
+                // Demo stores nonces with no TTL; never use in production.
                 if (!seenNonces.add(keyId + ":" + nonce)) {
                     reply(exchange, 401, "{\"error\":\"unauthorized\"}");
                     return;
                 }
 
-                // Production: sau đó mới gắn principal, phân quyền,
-                // kiểm tra idempotency và transaction tạo đơn.
+                // Production: next bind principal, authorize,
+                // check idempotency, and execute order transaction.
                 reply(exchange, 201, "{\"orderId\":42}");
             } catch (IllegalArgumentException invalidInput) {
                 reply(exchange, 400, "{\"error\":\"bad-request\"}");
@@ -444,7 +444,7 @@ public final class SignedRequestSendDemo {
             String nonce = Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(nonceBytes);
 
-            // Ký dữ liệu sẽ gửi thật, trước khi tạo HttpRequest.
+            // Sign the exact data to send, before building HttpRequest.
             byte[] signedBytes = canonical(
                     "POST", target, CONTENT_TYPE, KEY_ID,
                     timestamp, nonce, body);
@@ -471,7 +471,7 @@ public final class SignedRequestSendDemo {
                         "Expected 201, got " + first.statusCode());
             }
 
-            // Phát lại nguyên request: MAC vẫn đúng nhưng nonce đã dùng.
+            // Replay exact request: MAC still matches yet nonce is already used.
             HttpResponse<String> replay = client.send(
                     request, HttpResponse.BodyHandlers.ofString(
                             StandardCharsets.UTF_8));
@@ -487,35 +487,35 @@ public final class SignedRequestSendDemo {
 }
 ```
 
-### Chương trình chứng minh điều gì?
+### What does this program prove?
 
-Chạy `main` sẽ gửi một **request HTTP thực** trên loopback. Lần đầu, server tính cùng canonical HMAC và trả `201`; lần thứ hai gửi lại đúng request có nonce cũ sẽ bị từ chối với `401`. Kết quả mong đợi:
+Running `main` sends a **real HTTP request** over loopback. On the first call, the server computes the same canonical HMAC and returns `201`; on the second call re-sending the exact request with the used nonce, it rejects with `401`. Expected output:
 
 ```text
 Signed request sent; replay rejected.
 ```
 
-Mã demo cố ý **không** dùng credential cố định trong source production: secret ngẫu nhiên chỉ sống trong JVM thử nghiệm, hai vai trò client/server chia sẻ nó thông qua biến nội bộ để minh họa. Nó không chứng minh TLS, key rotation, routing qua nhiều gateway hay hệ thống phân quyền đầy đủ.
+The demo deliberately avoids hardcoding credentials in production source: the random secret lives only inside the test JVM, shared between client and server roles via a local variable for illustration. It does not exercise TLS, key rotation, multi-gateway routing, or full authorization.
 
-**Giới hạn rất quan trọng:**
+**Crucial limitations:**
 
-- `HttpServer` chỉ được dùng cho demo cục bộ, không phải lớp ingress hardened. Header API có thể đã xử lý OWS/duplicate; `singleHeader` không thể tự khôi phục các duplicate đã bị parser merge.
-- Body bị giới hạn khi đọc; production cần giới hạn cả header, path, request time, truyền dữ liệu và xử lý lỗi I/O. Không dùng body đã verify xong rồi thay đổi nó trước khi handler xử lý.
-- `seenNonces` là set trong một JVM, không TTL, không phân tán, không lưu trạng thái khi restart. Production phải dùng **atomic insert-if-absent** trong store dùng chung với TTL chính xác.
-- Timestamp được parse và kiểm tra ±300 giây, nhưng đồng bộ đồng hồ giữa hệ thống thật và chính sách từ chối khi kho nonce lỗi vẫn phải được triển khai.
-- Demo trả `201` mà chưa ghi DB, chưa xét `orders:create`, chưa có idempotency key, quota/rate limit hay business validation.
-- Audience demo là `orders-api-local` chứ không phải production. HTTPS, credential registry/secret manager, kiểm tra host/authority đáng tin và policy thuật toán là bắt buộc khi triển khai thật.
-- Nếu `client.send` bị gián đoạn sau khi server xử lý nhưng trước khi response đến client, client không thể suy ra thao tác chưa xảy ra. Đây là lý do quản lý **retry và idempotency** là phần của thiết kế gửi request.
+- `HttpServer` is for local demos only, not a hardened ingress layer. Its header API may already process OWS/duplicates; `singleHeader` cannot recover duplicates already merged by the parser.
+- Body reading is bounded; production must also cap header size, path length, request duration, streaming, and handle I/O errors. Never verify a body and then mutate it before the handler reads it.
+- `seenNonces` is a single-JVM set with no TTL, no distribution, and no persistence across restarts. Production must use **atomic insert-if-absent** in a shared store with an accurate TTL.
+- Timestamp is parsed and checked within ±300 seconds, yet real-system clock synchronization and fail-closed policy when the nonce store errors must still be built.
+- The demo returns `201` without writing a DB, checking `orders:create`, enforcing an idempotency key, rate limiting, or running business validation.
+- Demo audience is `orders-api-local`, not production. HTTPS, credential registry/secret manager, trusted host/authority checks, and algorithm policies are mandatory in real deployments.
+- If `client.send` is interrupted after server processing yet before the response arrives, the client cannot infer the action did not run. That is why managing **retries and idempotency** is part of request-sending design.
 
-## 7. Luồng tích hợp với API HTTPS production
+## 7. Integration flow with a production HTTPS API
 
-Trong môi trường thực, client không tự khởi động server. Nó gọi một endpoint HTTPS đã được đăng ký:
+In real environments, the client does not launch its own server. It calls a registered HTTPS endpoint:
 
 ```java
 URI uri = URI.create(
         "https://api.example.test/v1/orders?channel=partner");
 
-// Credential lấy từ secret manager/keystore của client.
+// Credentials loaded from client's secret manager/keystore.
 // byte[] secret = ...; String keyId = ...;
 // byte[] body = serializeJsonOnce(...);
 // timestamp, nonce, signature = signRequestUsingSameData(...);
@@ -536,244 +536,244 @@ HttpResponse<String> response =
                         StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh tích hợp**: `secret`, `keyId`, `body`, `timestamp`, `nonce`, `signature` phải được xây cùng request bằng logic ký đã công bố. Đừng chép đoạn mà bỏ bước canonicalization.
+This is an **integration snippet**: `secret`, `keyId`, `body`, `timestamp`, `nonce`, and `signature` must be constructed from the exact same request using the published signing logic. Never copy the snippet while skipping canonicalization.
 
-**HTTPS không được thay bởi HMAC:** HMAC xác thực các byte được ký, nhưng không mã hóa nội dung. Nếu gửi qua HTTP công khai, body, key ID, nonce, chữ ký và dữ liệu khách hàng có thể bị quan sát; signature cũng có thể bị replay khi chưa hết cửa sổ và nonce chưa được claim. Dùng HTTPS/TLS, xác thực certificate của server và quản lý trust store đúng chính sách. Không vô hiệu hóa hostname verification để “sửa lỗi chứng chỉ”.
+**HMAC does not replace HTTPS:** HMAC authenticates signed bytes yet does not encrypt payloads. Over plaintext HTTP, body, key ID, nonce, signature, and customer data are exposed; signatures can also be replayed before the window expires and the nonce is claimed. Use HTTPS/TLS, validate server certificates, and manage trust stores per policy. Never disable hostname verification to "fix certificate errors."
 
-### `send` và `sendAsync`
+### `send` and `sendAsync`
 
-Java `HttpClient` hỗ trợ:
+Java `HttpClient` provides:
 
-- `send(request, handler)`: đợi phản hồi và trả `HttpResponse`; có thể ném `IOException` hoặc `InterruptedException`.
-- `sendAsync(request, handler)`: trả `CompletableFuture<HttpResponse<T>>`; lỗi thường được truyền trong future.
+- `send(request, handler)`: blocks for the response and returns `HttpResponse`; may throw `IOException` or `InterruptedException`.
+- `sendAsync(request, handler)`: returns `CompletableFuture<HttpResponse<T>>`; failures propagate through the future.
 
-Dù gửi đồng bộ hay bất đồng bộ, **ký request phải hoàn tất trước khi gửi**, body publisher phải gửi đúng bytes đã ký, và việc retry **không** được vô tình phát lại nonce cũ.
+Whether sending synchronously or asynchronously, **signing must finish before sending**, the body publisher must transmit the exact signed bytes, and retries must **never** accidentally replay an old nonce.
 
-Ví dụ callback bất đồng bộ:
+Async callback example:
 
 ```java
-// request và client đã được tạo; đây là mảnh tích hợp.
+// request and client are already built; integration snippet only.
 client.sendAsync(
         request,
         java.net.http.HttpResponse.BodyHandlers.ofString(
                 java.nio.charset.StandardCharsets.UTF_8))
     .whenComplete((response, failure) -> {
         if (failure != null) {
-            // Ghi metric/log an toàn và áp retry policy có kiểm soát.
+            // Record safe metrics/logs and apply controlled retry policy.
             return;
         }
-        // Kiểm tra statusCode, không in secret hay signature ra log.
+        // Check statusCode; never print secret or signature to logs.
         int status = response.statusCode();
     });
 ```
 
-Trong code thực tế, future phải được chờ, ghép hoặc quản lý vòng đời phù hợp; chỉ gọi `sendAsync` rồi kết thúc process không đảm bảo request đã được xử lý.
+In real code, futures must be awaited, composed, or lifecycle-managed properly; firing `sendAsync` right before process exit does not guarantee the request completes.
 
-## 8. Những sai lầm thường xảy ra ở phía client
+## 8. Common client-side mistakes
 
-### 8.1. Ký một body nhưng gửi body khác
+### 8.1. Signing one body yet sending another
 
 ```java
-// SAI: client ký chuỗi đầu...
+// WRONG: client signs the first string...
 byte[] signedBody = "{\"sku\":\"BK-42\",\"quantity\":2}"
         .getBytes(StandardCharsets.UTF_8);
 
-// ...nhưng khi gửi lại serialize và thêm newline:
+// ...but when sending, re-serializes and appends a newline:
 byte[] sentBody = "{\"sku\":\"BK-42\",\"quantity\":2}\n"
         .getBytes(StandardCharsets.UTF_8);
 ```
 
-Các byte cuối khác nhau, do đó SHA-256(body) trong canonical request khác, dẫn tới HMAC không khớp. **Serialize một lần rồi reuse cùng `byte[]`**.
+The trailing byte differs, so SHA-256(body) in the canonical request changes and HMAC mismatches. **Serialize once and reuse the exact same `byte[]`.**
 
-### 8.2. Ký một URL, gửi URL đã chuẩn hóa
+### 8.2. Signing one URL, sending a normalized URL
 
-Client ký `/v1/items?b=2&a=1` nhưng HTTP request builder hoặc SDK tự sắp xếp thành `?a=1&b=2`. Hai raw target khác byte nếu hợp đồng ký raw query. Với percent-encoding `%2f` và `%2F`, dấu `+` và `%20`, trailing slash hoặc duplicate query parameters, cùng vấn đề có thể xảy ra.
+The client signs `/v1/items?b=2&a=1`, yet the HTTP request builder or SDK reorders it to `?a=1&b=2`. Those two raw targets differ byte-for-byte under a raw-query contract. The same issue occurs with percent-encoding `%2f` vs `%2F`, `+` vs `%20`, trailing slashes, or duplicate query parameters.
 
-Không xử lý bằng cách để server thử cả hai URI. Hãy kiểm tra URI **sau khi dựng builder** và test qua gateway, hoặc thiết kế canonicalization contract có phiên bản nếu thật sự cần normalization.
+Never work around this by letting the server try both URIs. Inspect the URI **after building the request** and test through the gateway, or specify a versioned canonicalization contract if normalization is truly desired.
 
-### 8.3. Chữ ký dùng Base64 sai biến thể
+### 8.3. Signature uses the wrong Base64 variant
 
-Full HMAC-SHA256 trả 32 byte. `Base64.getEncoder()` tạo **44 ký tự chuẩn có một `=` cuối**; `Base64.getUrlEncoder().withoutPadding()` tạo chuỗi 43 ký tự với alphabet khác. V1 này **chỉ chấp nhận Base64 chuẩn padded** cho signature, trong khi nonce **dùng Base64URL unpadded**. Hai field có hợp đồng encoding riêng; không dùng nhầm helper.
+Full HMAC-SHA256 returns 32 bytes. `Base64.getEncoder()` produces **44 standard chars ending in `=`**; `Base64.getUrlEncoder().withoutPadding()` produces 43 chars with a different alphabet. This V1 **accepts only padded standard Base64** for the signature, whereas the nonce **uses unpadded Base64URL**. Each field has its own encoding contract; never mix up the helpers.
 
-### 8.4. Timestamp bị tạo lại sau khi ký
+### 8.4. Timestamp regenerated after signing
 
-Nếu ký timestamp `T1` nhưng interceptor tạo mới header `X-Timestamp: T2` ngay trước gửi, MAC không khớp. Tương tự, nếu mã nonce bị sinh lại sau khi ký thì chữ ký không còn khớp. Hãy tạo **một immutable request context**, chứa method, URI, body, key ID, timestamp, nonce và signed headers, rồi dựng HMAC và HTTP request từ **cùng context**.
+If you sign timestamp `T1` yet an interceptor injects a fresh `X-Timestamp: T2` header right before sending, the MAC fails. Likewise, regenerating the nonce post-signing breaks the signature. Build an **immutable request context** holding method, URI, body, key ID, timestamp, nonce, and signed headers, then build both the HMAC and HTTP request from **that exact context**.
 
-### 8.5. Lộ secret qua URL, log hoặc mã nguồn
+### 8.5. Leaking secrets in URLs, logs, or source code
 
-Không đưa shared secret vào query, body, request header, exception message hoặc log. `X-Key-Id` chỉ là định danh công khai, không phải key bytes. Trong development, có thể in **độ dài** của MAC hoặc test-vector hex từ dữ liệu giả; production tránh in secret, full signature và canonical request có dữ liệu nhạy cảm.
+Never put shared secrets into query strings, bodies, request headers, exception messages, or logs. `X-Key-Id` is only a public identifier, not key bytes. In development, you can print the MAC **length** or test-vector hex over dummy data; in production, avoid printing secrets, full signatures, and canonical requests containing sensitive data.
 
-## 9. Retry: ký lại không đồng nghĩa tránh xử lý trùng
+## 9. Retries: re-signing does not prevent duplicate processing
 
-Gửi request qua mạng luôn có trường hợp “**không nhận được response**” nhưng server **đã xử lý**. Đặc biệt với `POST` tạo đơn, retry mù có thể tạo hai đơn khác nhau.
+Sending over a network always carries the risk of "**no response received**" after the server **already processed the request**. Especially for order-creating `POST` calls, blind retries can create two separate orders.
 
-| Tình huống | Client biết gì? | Hướng xử lý |
+| Situation | What does the client know? | Proper handling |
 | --- | --- | --- |
-| Kết nối không thiết lập được trước khi request được gửi. | Có thể chưa có side effect, nhưng tầng client phải biết rõ điểm thất bại. | Có thể retry theo policy; ký lại với timestamp/nonce mới. |
-| Timeout khi chờ response. | **Không biết chắc** server đã xử lý hay chưa. | Không tự động tạo lại đơn nếu không có idempotency hoặc cơ chế đối chiếu trạng thái. |
-| Nhận `401` do timestamp hết hạn/nonce replay. | Request bị từ chối theo policy; **không** thể sửa bằng cách phát lại signature cũ. | Kiểm tra đồng hồ, nonce và credential; tạo request mới nếu đúng nguyên nhân và policy cho phép. |
-| Nhận `429` hoặc `503` và `Retry-After`. | Server yêu cầu giãn tốc độ/tạm ngừng. | Tôn trọng backoff và retry policy, với request mới được ký; vẫn cần idempotency cho mutation. |
-| Nhận `201` và request ID/business ID. | Server báo tạo thành công. | Ghi nhận trạng thái, không retry cùng nghiệp vụ. |
-| Lỗi gateway xảy ra sau khi backend commit. | Trạng thái cuối có thể đã thay đổi dù client nhận `5xx`. | Dùng idempotency/status lookup thay vì giả định “thất bại nghĩa là chưa tạo”. |
+| Connection failed before request bytes were sent. | Likely no side effects, though the client layer must know the failure point. | Safe to retry per policy; re-sign with fresh timestamp/nonce. |
+| Timeout while awaiting response. | **Uncertain** whether server processed it. | Do not automatically re-create orders without idempotency or status reconciliation. |
+| Received `401` due to expired timestamp or nonce replay. | Request rejected per policy; **cannot** fix by replaying old signature. | Check clocks, nonce generation, and credentials; build a new request if appropriate and permitted. |
+| Received `429` or `503` with `Retry-After`. | Server requests throttling/backoff. | Honor backoff and retry policy with a newly signed request; still need idempotency for mutations. |
+| Received `201` with request ID / business ID. | Server confirmed creation. | Record outcome; do not retry the same operation. |
+| Gateway error occurred after backend committed. | Final state may have changed despite client seeing `5xx`. | Use idempotency/status lookup instead of assuming "failure means not created." |
 
-### Nonce mỗi lần gửi và idempotency key
+### Per-attempt nonce and idempotency key
 
-Ví dụ client có nhu cầu retry một request tạo đơn:
+Suppose a client needs to retry an order-creation request:
 
-1. Sinh một **Idempotency-Key** ổn định cho **cùng ý định nghiệp vụ**, ví dụ UUID ngẫu nhiên.
-2. Với mỗi **lần truyền HTTP mới**, sinh timestamp và nonce mới, dựng lại canonical bytes, tính HMAC mới.
-3. Đưa **Idempotency-Key vào canonical request và signed headers** nếu API dùng nó để deduplicate. Hợp đồng **V1 ở ví dụ code chưa có idempotency key**; production cần mở rộng **protocol version hoặc endpoint contract** trước khi bổ sung.
-4. Server dùng idempotency key kết hợp principal/client, method, raw target và fingerprint payload; áp dụng **một giao dịch** cho một ý định nghiệp vụ, trả lại kết quả có kiểm soát cho các request lặp.
+1. Generate a stable **Idempotency-Key** for the **same business intent**, e.g., a random UUID.
+2. For every **new HTTP transmission**, generate a fresh timestamp and nonce, rebuild canonical bytes, and compute a new HMAC.
+3. Include **Idempotency-Key in the canonical request and signed headers** if the API uses it to deduplicate. The **V1 contract in the code example does not yet include an idempotency key**; production must extend the **protocol version or endpoint contract** before adding it.
+4. The server pairs the idempotency key with principal/client, method, raw target, and payload fingerprint; executes **one transaction** per business intent; and returns controlled cached results on repeats.
 
-**Nonce và idempotency key không được dùng thay nhau.** Nonce là giá trị **mới mỗi request** để chống replay cùng chữ ký; idempotency key **giữ nguyên giữa các retry của một giao dịch** để không lặp side effect. Nếu dùng lại nonce cũ, server có thể chặn ngay trước cả logic idempotency. Nếu tạo nonce mới mà không có idempotency, mỗi request có thể được xác thực và xử lý như nghiệp vụ mới.
+**Nonce and idempotency key are not interchangeable.** A nonce is **fresh per request** to block replaying an identical signature; an idempotency key **stays constant across retries of one transaction** to prevent duplicate side effects. Reusing an old nonce gets blocked before idempotency logic even runs. Generating a new nonce without idempotency causes every request to authenticate and execute as a brand-new operation.
 
-### Lưu nonce bao lâu?
+### How long should nonces be stored?
 
-Với timestamp chấp nhận trong cửa sổ ±300 giây, request được client ký **trước 5 phút trong tương lai** so với đồng hồ server ở lần nhận sớm có thể vẫn hợp lệ tới khoảng **600 giây sau lần nhận sớm nhất**. Vì vậy nonce store cần giữ đến khi timestamp hết khả năng được chấp nhận (cộng biên an toàn), không đơn giản xóa sau 5 phút kể từ khi lưu. Trong hệ thống nhiều node, claim `(keyId, nonce)` phải **nguyên tử và dùng chung**; store lỗi thì endpoint bắt buộc chống replay phải *fail closed*.
+With timestamps accepted across a ±300-second window, a request signed **5 minutes ahead** of the server clock and received early remains valid for roughly **600 seconds after earliest receipt**. Thus, the nonce store must retain nonces until the timestamp can no longer be accepted (plus a safety margin), not simply expire after 5 minutes from insertion. Across multiple nodes, claiming `(keyId, nonce)` must be **atomic and shared**; if the store fails, endpoints requiring replay protection must *fail closed*.
 
-## 10. Chuyển qua proxy/gateway: “đã ký” không có nghĩa “đã được giữ nguyên”
+## 10. Crossing proxies/gateways: "signed" does not mean "preserved"
 
-Đường đi thực tế có thể gồm client → CDN → API gateway → service mesh → backend. Mỗi tầng có khả năng thay đổi cách biểu diễn HTTP.
+A real path may span client → CDN → API gateway → service mesh → backend. Every hop can alter HTTP representation.
 
-| Thay đổi khi chuyển tiếp | Tác động đến chữ ký | Thiết kế/kiểm thử |
+| Transformation in transit | Impact on signature | Design / testing |
 | --- | --- | --- |
-| HTTP/1.1 ↔ HTTP/2/HTTP/3. | Framing khác nhưng method, raw target và content bytes có thể giữ nguyên. | Kiểm thử `:method`/`:path`, signed headers và raw body thực nhận. |
-| Gateway strip prefix `/public`. | Client ký path công khai, backend thấy path sau rewrite. | Xác minh tại edge trước rewrite hoặc chuyển metadata đã xác thực qua kênh tin cậy. |
-| Proxy đảo thứ tự query hay decode `%2F`. | Canonical target thay đổi; HMAC mismatch hoặc router hiểu resource khác. | Chặn path ambiguity; đặt điểm xác minh trước normalization nguy hiểm. |
-| Header name `X-Key-Id` chuyển thành `x-key-id`. | Theo HTTP, tên không phân biệt case, không nên đổi MAC. | Canonicalize **tên** header lowercase; giữ nguyên **value**. |
-| Proxy sửa `Content-Type` hoặc `X-Timestamp`. | Signed header value khác; MAC mismatch. | Không thay field có ký, trừ khi hợp đồng chuyển đổi được kiểm chứng. |
-| Middleware giải nén JSON gzip hoặc reserialize body. | Body digest thay đổi. | V1 từ chối content coding; xác minh raw content bytes trước parsing. |
-| Proxy gộp duplicate `X-Signature` hoặc `X-Key-Id`. | Verifier/backend có thể chọn khác occurrence. | Phát hiện duplicate tại ingress, không tin map đã bị merge. |
-| Gateway thêm `X-Authenticated-Client`. | Backend có thể tin nhầm client tự khai. | Xóa header do Internet gửi, tự tạo principal đã xác thực qua kênh nội bộ bảo vệ. |
+| HTTP/1.1 ↔ HTTP/2/HTTP/3. | Framing changes, yet method, raw target, and content bytes can stay intact. | Test received `:method`/`:path`, signed headers, and raw body. |
+| Gateway strips `/public` prefix. | Client signed public path; backend sees rewritten path. | Verify at edge before rewrite or pass verified metadata over trusted channel. |
+| Proxy reorders query or decodes `%2F`. | Canonical target changes; HMAC mismatch or router picks a different resource. | Block path ambiguity; place verification before dangerous normalizations. |
+| Header name `X-Key-Id` becomes `x-key-id`. | Per HTTP, names are case-insensitive; should not alter MAC. | Canonicalize header **names** to lowercase; preserve **values**. |
+| Proxy alters `Content-Type` or `X-Timestamp`. | Signed header value differs; MAC mismatch. | Never mutate signed fields unless contract defines verified mapping. |
+| Middleware gunzips JSON or re-serializes body. | Body digest changes. | V1 rejects content coding; verify raw content bytes before parsing. |
+| Proxy merges duplicate `X-Signature` or `X-Key-Id`. | Verifier and backend may pick different occurrences. | Detect duplicates at ingress; never trust merged maps. |
+| Gateway adds `X-Authenticated-Client`. | Backend might trust spoofed client headers. | Strip Internet-sent headers; assert authenticated principal over protected internal hop. |
 
-**Nguồn URI gốc:** Những header như `X-Original-URI` hoặc `X-Forwarded-*` không tự đáng tin chỉ vì có tên “original”. Client bên ngoài có thể tự đặt chúng. Nếu backend cần thông tin URI trước rewrite, gateway phải xóa giá trị do client gửi rồi cung cấp metadata **đã được bảo vệ** và bảo đảm router thực thi đúng resource đã xác thực.
+**Original URI provenance:** Headers like `X-Original-URI` or `X-Forwarded-*` are not trustworthy just because they say "original." External clients can forge them. If the backend needs pre-rewrite URI info, the gateway must strip client values, emit **protected** metadata, and ensure the router executes the exact authenticated resource.
 
-**Kiểm thử đúng thứ tự**: ngoài unit test canonical/HMAC, gửi request thật qua **đúng HTTP client, proxy, gateway, framework và backend**. Một unit test gọi `Mac.doFinal()` không chứng minh HTTP request thực tế không bị mutate sau khi ký.
+**Test in the right order:** beyond canonical/HMAC unit tests, send real requests through the **exact HTTP client, proxy, gateway, framework, and backend**. A unit test calling `Mac.doFinal()` does not prove HTTP requests survive transit unmutated after signing.
 
-## 11. Phản hồi HTTP, lỗi xác thực và phân quyền
+## 11. HTTP responses, authentication errors, and authorization
 
-Sau khi gửi, client không nên chỉ kiểm tra “có response” mà phải xử lý theo trạng thái:
+After sending, clients must handle outcomes by status code rather than merely checking "got a response":
 
-| Kết quả | Ý nghĩa thường gặp | Client nên làm gì? |
+| Outcome | Common meaning | What should the client do? |
 | --- | --- | --- |
-| `200 OK`, `201 Created`, `204 No Content` | Thành công theo API contract. | Lưu business ID/ETag/trạng thái; không retry nghiệp vụ vô cớ. |
-| `400 Bad Request` hoặc `415 Unsupported Media Type` | Sai method/headers/body/format hợp đồng hoặc media type. | Sửa request builder/serializer, **không** thử thuật toán khác. |
-| `401 Unauthorized` | Signature/credential/freshness/replay không hợp lệ. | Kiểm tra policy, key ID, đồng hồ, nonce và canonical bytes bằng test vector. |
-| `403 Forbidden` | **Đã xác thực** nhưng không đủ quyền theo principal/resource. | Không sửa chữ ký để vượt phân quyền; yêu cầu scope/quyền đúng. |
-| `404 Not Found` | Resource/route không tồn tại hoặc được che theo policy. | Kiểm tra raw path và môi trường, không thử nhiều path để qua MAC. |
-| `409 Conflict`, `412 Precondition Failed` | Xung đột nghiệp vụ hoặc phiên bản không còn phù hợp. | Lấy lại trạng thái rồi tạo request mới, không phát lại patch/đơn mù. |
-| `429 Too Many Requests` | Rate limit. | Backoff và tôn trọng `Retry-After` theo policy. |
-| `500`, `502`, `503`, `504` | Lỗi dịch vụ/hạ tầng. | Cân nhắc idempotency/status lookup trước retry mutation. |
+| `200 OK`, `201 Created`, `204 No Content` | Succeeded per API contract. | Store business ID/ETag/state; do not gratuitously retry business operations. |
+| `400 Bad Request` or `415 Unsupported Media Type` | Wrong method/headers/body/contract format or media type. | Fix request builder/serializer; **do not** try alternative algorithms. |
+| `401 Unauthorized` | Invalid signature, credential, freshness, or replay. | Check policy, key ID, clocks, nonce, and canonical bytes with test vectors. |
+| `403 Forbidden` | **Authenticated** yet lacks permission for principal/resource. | Never tweak signature to bypass permissions; request proper scope/roles. |
+| `404 Not Found` | Resource/route missing or hidden per policy. | Check raw path and environment; never probe multiple paths to bypass MAC. |
+| `409 Conflict`, `412 Precondition Failed` | Business conflict or stale precondition. | Fetch fresh state and build a new request; never blindly replay patches/orders. |
+| `429 Too Many Requests` | Rate limited. | Back off and honor `Retry-After` per policy. |
+| `500`, `502`, `503`, `504` | Service or infrastructure failure. | Check idempotency/status lookup before retrying mutations. |
 
-Các status trên là **ví dụ phổ biến**, không thay API contract. Lỗi `Mac.getInstance`/`Mac.init` do provider hoặc secret manager sai là lỗi **cấu hình phía server**, nên **fail closed** và báo vận hành thay vì luôn quy cho client. Phản hồi ngoài không được tiết lộ secret, tag bytes, cấu trúc registry hoặc chi tiết phép so MAC.
+These statuses are **common examples**, not a substitute for your API contract. Failures in `Mac.getInstance`/`Mac.init` due to provider or secret manager issues are **server configuration errors**—**fail closed** and alert operations rather than blaming the client. External responses must never reveal secrets, tag bytes, registry layout, or MAC comparison details.
 
-**Phân biệt ranh giới:** HMAC hợp lệ chỉ cho biết client sở hữu secret ứng với credential và request có các byte đã ký toàn vẹn. Nó **không** chứng minh client có quyền tạo đơn cho tenant A, sửa giá, hoàn tiền hoặc xóa tài nguyên. Sau authentication, backend còn phải kiểm tra **principal + method + resource/tenant + scope + business rules**. Một client gửi đúng `POST /v1/orders` vẫn có thể nhận `403` hoặc lỗi validation nghiệp vụ.
+**Boundary check:** a valid HMAC proves only that the client holds the credential's secret and the signed bytes stayed intact. It does **not** prove permission to create orders for tenant A, alter prices, refund, or delete resources. After authentication, the backend must still check **principal + method + resource/tenant + scope + business rules**. A client validly sending `POST /v1/orders` may still receive `403` or a business validation error.
 
-## 12. Key rotation khi đang gửi request
+## 12. Key rotation while sending requests
 
-Khi rotation, cùng một client có thể có hai credential ACTIVE trong khoảng chuyển:
+During rotation, a single client may hold two ACTIVE credentials across an overlap window:
 
-| Key ID | Secret | Trạng thái | Gửi/xác minh |
+| Key ID | Secret | Status | Sending / verification |
 | --- | --- | --- | --- |
-| `partner-a-202611` | Secret A | ACTIVE cũ trong overlap. | Client chọn A thì header dùng ID cũ, MAC tính bằng A. |
-| `partner-a-202702` | Secret B độc lập | ACTIVE mới. | Client chuyển sang ID mới và tính HMAC bằng B. |
-| `partner-a-202608` | Đã thu hồi | REVOKED. | Không gửi hoặc chấp nhận request mới bằng key này. |
+| `partner-a-202611` | Secret A | Old ACTIVE during overlap. | If client picks A, header uses old ID and MAC uses A. |
+| `partner-a-202702` | Independent Secret B | New ACTIVE. | Client switches to new ID and computes HMAC with B. |
+| `partner-a-202608` | Revoked | REVOKED. | Never send or accept new requests with this key. |
 
-Client phải chọn **một cặp `(keyId, secret)` nhất quán cho toàn bộ lần gửi**. Sai lầm thường gặp là thay header `X-Key-Id` thành ID mới nhưng vẫn ký bằng secret cũ. Vì key ID được đưa vào canonical request, ngay cả đổi ID mà giữ secret cũng làm canonical bytes khác; với key mới lại cần dùng **secret B**.
+Clients must select **one consistent `(keyId, secret)` pair for the entire transmission**. A common bug is updating `X-Key-Id` to the new ID while still signing with the old secret. Since the key ID enters the canonical request, even swapping the ID alone alters canonical bytes—and the new key requires **secret B**.
 
-Server tra đúng một credential theo key ID, kiểm tra ACTIVE/audience/expiry, không thử A rồi B khi signature sai. Các client SDK nên cấu hình rotation theo cặp khóa bất biến, tránh race khi một thread đọc key ID ở bản cấu hình mới nhưng secret ở bản cũ.
+The server looks up a single credential by key ID, checks ACTIVE/audience/expiry, and never tries A then B on signature mismatch. Client SDKs should load rotation pairs as immutable config objects, preventing races where one thread reads the new key ID and an old secret.
 
-Nếu secret đã lộ, phải revoke credential và provision secret mới; **đổi riêng key ID không đủ**. Nếu nâng từ HMAC-SHA256 lên thuật toán khác hoặc đổi cách canonical request, đó là **thay đổi version giao thức**, cần test vector/rollout riêng, không chỉ là rotation.
+If a secret leaks, revoke the credential and provision a new secret; **changing the key ID alone is insufficient**. Upgrading from HMAC-SHA256 to another algorithm or altering the canonical request is a **protocol version change**, requiring dedicated test vectors and rollout—not mere rotation.
 
-## 13. Ma trận kiểm thử client gửi request có HMAC
+## 13. Test matrix for sending HMAC-signed client requests
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Client tạo body UTF-8 một lần, ký rồi gửi đúng byte[]. | HMAC hợp lệ khi server dựng lại canonical bytes. |
-| Thêm một ký tự newline vào body sau khi ký. | Server từ chối MAC mismatch. |
-| Đổi method `POST` thành `PUT` trong HTTP builder. | Validation hoặc HMAC từ chối. |
-| Ký `?a=1&b=2` nhưng gửi `?b=2&a=1`. | MAC mismatch nếu ký raw target theo thứ tự. |
-| Đổi percent escape `%2f` → `%2F` sau khi ký. | HMAC mismatch nếu contract ký raw URI. |
-| Header name được proxy chuyển `X-Key-Id` → `x-key-id`, giữ value. | Canonical header name lowercase giúp MAC không đổi. |
-| `X-Key-Id` có hai occurrence khác case. | Ingress từ chối duplicate, không chọn first/last. |
-| Body được gzip hoặc JSON reserialize ở proxy. | Endpoint V1 từ chối content coding hoặc phát hiện digest không khớp. |
-| Client gửi Base64URL/no padding thay Base64 chuẩn padded. | Server từ chối signature encoding. |
-| Client ký timestamp T1 nhưng gửi header T2. | HMAC mismatch. |
-| Nonce trùng trong hai request gần đồng thời. | Nonce store nguyên tử chỉ chấp nhận tối đa một claim. |
-| Client phát lại nguyên request cũ khi nonce đã dùng. | MAC có thể đúng nhưng bị chặn replay. |
-| Timestamp quá cũ hoặc quá xa tương lai. | Từ chối dù MAC đúng. |
-| Key ID mới nhưng secret ký cũ. | MAC mismatch; không fallback secret khác. |
-| Key đã REVOKED hoặc sai audience. | Từ chối dù signature từng đúng với khóa đó. |
-| `send` timeout sau khi server commit tạo đơn. | Client không tự động retry mù; dùng idempotency/status lookup. |
-| Retry với timestamp/nonce mới và cùng idempotency key đã ký. | Auth mới hợp lệ; nghiệp vụ không lặp nếu server triển khai idempotency đúng. |
-| HTTP/1.1 request chuyển qua HTTP/2/3 và ngược lại. | Signed semantic fields/content bytes nhất quán; test trên proxy thật. |
-| HMAC hợp lệ nhưng client thiếu quyền `orders:create`. | Authentication có thể thành công; authorization từ chối. |
-| Lỗi secret manager/nonce store ở verifier. | Fail closed, cảnh báo vận hành, không tạo side effect. |
+| Client builds UTF-8 body once, signs, and sends exact `byte[]`. | Valid HMAC when server rebuilds canonical bytes. |
+| Append a newline to the body after signing. | Server rejects MAC mismatch. |
+| Change method `POST` to `PUT` in HTTP builder. | Rejected by validation or HMAC. |
+| Sign `?a=1&b=2` yet send `?b=2&a=1`. | MAC mismatch when signing ordered raw target. |
+| Change percent-escape `%2f` → `%2F` post-signing. | MAC mismatch when contract signs raw URI. |
+| Proxy lowercases header name `X-Key-Id` → `x-key-id`, keeping value. | Lowercase canonical header names keep MAC intact. |
+| `X-Key-Id` appears twice with different casing. | Ingress rejects duplicate; no first/last selection. |
+| Proxy gzips or re-serializes JSON body. | V1 endpoint rejects content coding or catches digest mismatch. |
+| Client sends unpadded Base64URL instead of padded standard Base64. | Server rejects signature encoding. |
+| Client signs timestamp T1 yet sends header T2. | HMAC mismatch. |
+| Identical nonce in two nearly simultaneous requests. | Atomic nonce store admits at most one claim. |
+| Client replays an old signed request whose nonce was already used. | MAC may match yet replay is blocked. |
+| Timestamp too old or too far in the future. | Rejected despite valid MAC. |
+| New key ID paired with old signing secret. | MAC mismatch; no fallback to other secrets. |
+| REVOKED key or wrong audience. | Rejected even if signature computed validly under that key. |
+| `send` times out after server commits order. | Client avoids blind retry; uses idempotency/status lookup. |
+| Retry with fresh timestamp/nonce and same signed idempotency key. | Fresh auth succeeds; business action not duplicated if server implements idempotency properly. |
+| HTTP/1.1 request translated to HTTP/2/3 and back. | Signed semantic fields/content bytes stay consistent; tested across real proxy. |
+| Valid HMAC yet client lacks `orders:create` permission. | Authentication passes; authorization denies. |
+| Secret manager or nonce store fails at verifier. | Fail closed, alert ops, zero side effects. |
 
-Nên có **test vector liên ngôn ngữ** dùng secret thử nghiệm và dữ liệu không nhạy cảm: method, raw target, signed-header names/values, timestamp, nonce, raw body bytes (hex hoặc Base64), SHA-256 body, canonical UTF-8 bytes, raw HMAC tag hex, Base64 wire signature. Khi kiểm thử qua gateway, so **dữ liệu mà client đã ký** với **dữ liệu thật ở điểm verifier nhận**, không chỉ đối chiếu hai JSON object sau parse.
+Maintain **cross-language test vectors** using test-only secrets and non-sensitive data: method, raw target, signed-header names/values, timestamp, nonce, raw body bytes (hex or Base64), body SHA-256, canonical UTF-8 bytes, raw HMAC tag hex, and Base64 wire signature. When testing across a gateway, compare the **exact data the client signed** against the **exact data received at the verifier**, not merely two parsed JSON objects.
 
-## 14. Bài tập áp dụng
+## 14. Practice exercises
 
-### Bài 1 — Gửi JSON khác JSON đã ký
+### Exercise 1 — Sending different JSON than signed
 
-Client ký bytes của `{"a":1,"b":2}`, nhưng SDK gửi `{"b":2,"a":1}`. Hai JSON có vẻ tương đương. HMAC còn hợp lệ không?
+A client signs the bytes of `{"a":1,"b":2}`, yet the SDK sends `{"b":2,"a":1}`. Both JSON payloads appear equivalent. Is the HMAC still valid?
 
-**Gợi ý:** Không theo hợp đồng ký raw body bytes. Thứ tự key khác tạo SHA-256 khác, canonical request khác. Serialize **một lần**, dùng cùng byte[] cho tính digest và HTTP publisher.
+**Hint:** No under a raw-body-byte signing contract. Different key ordering produces a different SHA-256 and different canonical request. Serialize **once**, using the exact same `byte[]` for digest calculation and the HTTP publisher.
 
-### Bài 2 — Retry một POST bị timeout
+### Exercise 2 — Retrying a timed-out POST
 
-Client tạo đơn bằng POST có HMAC hợp lệ. Server commit đơn, response bị mất. Client không biết điều đó và gửi lại với nonce mới. Có rủi ro gì?
+A client creates an order with a valid HMAC POST. The server commits the order, yet the response drops. Unaware, the client retries with a fresh nonce. What is the risk?
 
-**Gợi ý:** Nonce mới cho phép xác thực request mới, nhưng **có thể tạo đơn thứ hai**. Cần idempotency key được ký, hoặc cơ chế truy vấn/trạng thái để xác định kết quả trước khi retry mutation. Không được coi timeout nghĩa là server chưa xử lý.
+**Hint:** The fresh nonce authenticates the new request, yet **risks creating a second order**. You need a signed idempotency key, or a status-query mechanism to check the outcome before retrying mutations. Never equate a timeout with "server did not process."
 
-### Bài 3 — Nonce cũ nhưng chữ ký đúng
+### Exercise 3 — Reused nonce with a valid signature
 
-Client phát lại nguyên HTTP request đã ký. Vì method/URI/header/body không đổi, HMAC vẫn khớp. Server có nên chạy nghiệp vụ lần nữa?
+A client replays a verbatim signed HTTP request. Because method/URI/headers/body are unchanged, the HMAC still matches. Should the server run business logic again?
 
-**Gợi ý:** Không. Server phải kiểm tra timestamp và claim nonce nguyên tử. Cùng `(keyId, nonce)` đã tồn tại phải bị từ chối, bất kể HMAC đúng.
+**Hint:** No. The server must check timestamp and claim the nonce atomically. An already-seen `(keyId, nonce)` must be rejected regardless of a valid HMAC.
 
-### Bài 4 — Key ID chuyển sang phiên bản mới
+### Exercise 4 — Key ID switches to a new version
 
-Client đổi `X-Key-Id: partner-a-202702` nhưng vẫn giữ secret A của `partner-a-202611`. Vấn đề là gì?
+A client updates `X-Key-Id: partner-a-202702` while keeping secret A from `partner-a-202611`. What goes wrong?
 
-**Gợi ý:** Cặp key ID–secret không nhất quán. Server sẽ tra secret B theo ID mới và MAC mismatch. Khi rotation, lấy cả cặp credential mới một cách nguyên tử và ký lại đầy đủ request.
+**Hint:** The key ID–secret pair is inconsistent. The server looks up secret B for the new ID and HMAC mismatches. During rotation, swap the entire credential pair atomically and re-sign the full request.
 
-### Bài 5 — HTTPS có thể thay HMAC không?
+### Exercise 5 — Can HTTPS replace HMAC?
 
-API đã dùng HTTPS. Có cần HMAC ở tầng ứng dụng nữa không?
+An API already uses HTTPS. Is application-layer HMAC still needed?
 
-**Gợi ý:** Tùy mục tiêu/hợp đồng. TLS bảo mật kênh giữa các điểm kết nối, trong khi HMAC có thể dùng để xác thực client và ràng buộc các phần request qua các tầng tin cậy. HMAC không tự mã hóa nội dung; khi hệ thống yêu cầu HMAC request auth, dùng TLS **cùng** HMAC và kiểm tra nonce/quyền. Không mặc nhiên xem một cơ chế là thay thế hoàn toàn cho cơ chế kia.
+**Hint:** Depends on goals and contract. TLS secures the transport channel between endpoints, whereas HMAC authenticates the client and binds request components across trust hops. HMAC does not encrypt content; when HMAC request auth is required, combine TLS **with** HMAC, nonce checks, and authorization. Neither automatically replaces the other.
 
-### Bài 6 — Verify ở backend sau path rewrite
+### Exercise 6 — Backend verification after path rewrite
 
-Client ký `POST /public/v1/orders`, gateway rewrite thành `POST /v1/orders` rồi backend tính HMAC trên target sau rewrite. Cần làm gì?
+The client signs `POST /public/v1/orders`, the gateway rewrites to `POST /v1/orders`, and the backend computes HMAC over the rewritten target. What should be done?
 
-**Gợi ý:** Hai chuỗi ký khác nhau; không thử hàng loạt URI để chữ ký tình cờ khớp. Nên xác minh ở edge trước rewrite hoặc thiết kế cơ chế tin cậy để bảo toàn thông tin target gốc và bảo đảm resource thực thi khớp với request đã xác thực.
+**Hint:** The two signing strings differ; never try multiple URI variants hoping one matches. Verify at the edge before rewrites, or design a trusted mechanism preserving the original target while ensuring the executed resource matches the authenticated request.
 
-### Bài 7 — Chữ ký đúng có được sửa mọi đơn hàng?
+### Exercise 7 — Does a valid signature permit editing any order?
 
-Client có HMAC hợp lệ cho `PATCH /v1/orders/42` nhưng credential chỉ được cập nhật đơn hàng trong tenant B, còn đơn 42 thuộc tenant A. Server có được cho qua không?
+A client has a valid HMAC for `PATCH /v1/orders/42`, yet its credential may only update orders in tenant B while order 42 belongs to tenant A. May the server allow it?
 
-**Gợi ý:** Không. HMAC xác thực request đã ký và principal của credential; authorization phải kiểm tra resource/tenant và từ chối dù chữ ký đúng.
+**Hint:** No. HMAC authenticates only the signed request and credential principal; authorization must check resource/tenant ownership and deny despite a valid signature.
 
-## 15. Checklist triển khai và kết luận
+## 15. Implementation checklist and conclusion
 
-Trước khi phát hành một HTTP client ký request bằng HMAC:
+Before shipping an HTTP client that signs requests with HMAC:
 
-- [ ] Client có cấu hình `(keyId, secret, audience, protocolVersion)` nhất quán theo từng credential; secret không nằm trong log/URL/source code production.
-- [ ] HTTPS/TLS được bật, kiểm tra certificate và hostname; không coi HMAC là mã hóa dữ liệu.
-- [ ] URI và method được **chốt trước khi ký**; không thay URI/query/order/encoding sau bước canonicalization.
-- [ ] Body được serialize thành **byte[] một lần**, dùng cùng bytes cho SHA-256 và `BodyPublishers.ofByteArray`.
-- [ ] Signed headers được đặt đúng tên và **đúng value đã ký**; không có duplicate, không tự lowercase giá trị.
-- [ ] Timestamp UTC và nonce CSPRNG được tạo **một lần cho mỗi HTTP attempt**, đưa vào chuỗi ký và gửi nguyên vẹn.
-- [ ] Canonical request có version, audience, method, raw target, signed headers và body digest, ghép UTF-8/LF theo hợp đồng.
-- [ ] Signature là Base64 chuẩn padded của full HMAC-SHA256 32 byte (nếu dùng hợp đồng V1), không nhầm với Base64URL nonce.
-- [ ] HTTP client/gateway không sửa signed fields sau ký; chạy integration test qua proxy và HTTP/1.1, HTTP/2/3.
-- [ ] Client xử lý `send`/`sendAsync`, timeout, `401`, `403`, `429` và `5xx` theo nguyên nhân và retry policy phù hợp.
-- [ ] Retry mutation cần timestamp/nonce/signature **mới** và **idempotency** hoặc status lookup; không phát lại request cũ.
-- [ ] Key rotation thay cả `keyId` lẫn secret đúng cặp; backend chỉ dùng secret ứng với credential đã đăng ký.
-- [ ] Server giữ nonce trong store dùng chung, claim nguyên tử và fail closed; principal chỉ được tạo sau authentication/freshness.
-- [ ] Business layer kiểm tra **authorization theo principal, method, resource, tenant và scope**, không coi HMAC đúng là đủ quyền.
-- [ ] Log chỉ ghi request ID, mã lỗi/phân loại, các metadata đã lọc; không lưu secret, full signature production hoặc body nhạy cảm.
+- [ ] Client holds consistent `(keyId, secret, audience, protocolVersion)` per credential; secrets stay out of logs, URLs, and production source code.
+- [ ] HTTPS/TLS is enabled with certificate and hostname verification; never treat HMAC as data encryption.
+- [ ] URI and method are **frozen before signing**; never alter URI/query/order/encoding after canonicalization.
+- [ ] Body is serialized to **`byte[]` once**, using the exact same bytes for SHA-256 and `BodyPublishers.ofByteArray`.
+- [ ] Signed headers carry exact names and **exact signed values**; no duplicates, no blind value lowercasing.
+- [ ] UTC timestamp and CSPRNG nonce are generated **once per HTTP attempt**, included in the signing string, and transmitted unchanged.
+- [ ] Canonical request contains version, audience, method, raw target, signed headers, and body digest, joined as UTF-8/LF per contract.
+- [ ] Signature is standard padded Base64 of the full 32-byte HMAC-SHA256 tag (under the V1 contract), never confused with the Base64URL nonce.
+- [ ] HTTP client/gateway does not mutate signed fields after signing; run integration tests across proxies and HTTP/1.1, HTTP/2/3.
+- [ ] Client handles `send`/`sendAsync`, timeouts, `401`, `403`, `429`, and `5xx` according to root cause and retry policy.
+- [ ] Retrying mutations requires **fresh** timestamp/nonce/signature plus **idempotency** or status lookup; never replay old requests.
+- [ ] Key rotation swaps both `keyId` and secret as a matched pair; backend uses only the secret tied to the registered credential.
+- [ ] Server keeps nonces in a shared store, claims atomically, and fails closed; principal is assigned only after authentication/freshness.
+- [ ] Business layer enforces **authorization by principal, method, resource, tenant, and scope**, never equating valid HMAC with permission.
+- [ ] Logs capture only request ID, error code/category, and filtered metadata; never store secrets, full production signatures, or sensitive bodies.
 
-**Kết luận:** *Gửi request đã ký* là một **quy trình byte-level từ đầu đến cuối**, không phải một lời gọi `Mac.doFinal()` đứng riêng. Client phải ký **chính các method, raw URI, signed headers và raw body bytes mà HTTP library sẽ gửi**, đặt signature đúng encoding và tạo timestamp/nonce mới cho mỗi lần truyền. Server/gateway phải dựng lại cùng canonical request, kiểm tra MAC, freshness và vòng đời khóa; backend sau đó mới thực hiện **phân quyền và nghiệp vụ**. Một hệ thống chỉ an toàn khi **request được ký, request được nhận và request được thực thi có cùng ý nghĩa**.
+**Conclusion:** *Sending signed requests* is an **end-to-end byte-level pipeline**, not an isolated `Mac.doFinal()` call. The client must sign **the exact method, raw URI, signed headers, and raw body bytes the HTTP library transmits**, format the signature in the right encoding, and issue a fresh timestamp/nonce per transmission. Server and gateway must reconstruct the identical canonical request, validate MAC, freshness, and key lifecycle; only then does the backend enforce **authorization and business logic**. A system is secure only when **what was signed, what was received, and what gets executed mean the exact same thing**.

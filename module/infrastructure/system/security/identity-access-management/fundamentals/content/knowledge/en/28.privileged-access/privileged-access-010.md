@@ -1,199 +1,199 @@
-# Emergency access: truy cập khẩn cấp khi đường quản trị thông thường không sử dụng được
+# Emergency Access: Break-Glass Access When Normal Administrative Paths Fail
 
-## 1. Emergency access giải quyết vấn đề gì?
+## 1. What Problem Does Emergency Access Solve?
 
-**Emergency access** là khả năng truy cập được chuẩn bị trước để người có trách nhiệm xử lý một tình huống nghiêm trọng khi đường truy cập hoặc quy trình quản trị thông thường không đáp ứng được nhu cầu khôi phục. Trong quản lý truy cập đặc quyền, khái niệm này thường được gọi là **break-glass access**.
+**Emergency access** is pre-prepared access capability enabling responsible personnel to handle a severe situation when normal access paths or administrative workflows cannot meet recovery needs. In privileged access management, this concept is commonly called **break-glass access**.
 
-Ví dụ, tổ chức sử dụng SSO để quản trị hệ thống production. Một thay đổi chính sách đăng nhập khiến toàn bộ quản trị viên bị từ chối truy cập. Muốn sửa chính sách phải đăng nhập, nhưng chính sách đang lỗi lại chặn đăng nhập. Emergency access tạo ra một đường khôi phục đã được thiết kế để không mắc cùng vòng phụ thuộc đó.
+For example, an organization uses SSO to administer production systems. A login policy change causes all administrators to be denied access. Fixing the policy requires signing in, yet the broken policy blocks login. Emergency access establishes a recovery path designed not to share that same circular dependency.
 
-Mục tiêu không phải là mở một cổng quản trị không kiểm soát. Mục tiêu là duy trì khả năng khôi phục có chủ đích, với chủ thể được xác định, quyền phù hợp, phương tiện xác thực được bảo vệ, dấu vết sử dụng và quy trình đưa hệ thống trở lại trạng thái bình thường.
+The goal is not to open an uncontrolled administrative gate. The goal is to maintain intentional recovery capability, with identified principals, appropriate permissions, protected authentication mechanisms, usage trails, and a workflow to restore the system to normal state.
 
-Truy cập khẩn cấp cũng không đồng nghĩa mọi sự cố đều cần tài khoản đặc biệt. Nếu đường quản trị bình thường còn hoạt động và đáp ứng được công việc, sử dụng quyền thông thường hoặc quyền vừa đủ có thời hạn thường giữ được phạm vi kiểm soát rõ hơn.
+Emergency access also does not mean every incident requires a special account. If normal administrative paths still work and suffice for the task, using standard permissions or time-limited just-enough permissions usually preserves clearer control boundaries.
 
-## 2. Phân biệt với các hình thức truy cập đặc quyền khác
+## 2. Distinguishing from Other Forms of Privileged Access
 
-| Hình thức | Mục đích | Ví dụ |
-| --- | --- | --- |
-| Truy cập quản trị hằng ngày | Thực hiện nhiệm vụ vận hành theo quy trình thông thường | Kiểm tra cấu hình một dịch vụ được giao |
-| Just-in-time privilege | Kích hoạt quyền khi có nhu cầu, trong phạm vi và thời hạn cụ thể | Nhận quyền bảo trì production trong một cửa sổ xử lý |
-| Emergency access | Duy trì khả năng ứng cứu khi đường hoặc cơ chế thông thường không đáp ứng được tình huống nghiêm trọng | Khôi phục cấu hình xác thực đang làm quản trị viên bị khóa ngoài |
-| Tài khoản dùng chung không quản lý | Không có chủ thể và vòng đời sử dụng rõ ràng | Mật khẩu admin được truyền trong nhóm chat để ai cần cũng dùng |
+| Form | Purpose | Example |
+|---|---|---|
+| Daily administrative access | Perform operational duties via regular workflow | Checking configuration of an assigned service |
+| Just-in-time privilege | Activate permissions when needed, within specific scope and duration | Receiving production maintenance permissions for a handling window |
+| Emergency access | Maintain response capability when normal paths or mechanisms cannot handle a severe situation | Restoring authentication configuration locking administrators out |
+| Unmanaged shared account | Lacks clear principals and usage lifecycle | Admin password passed around in a chat group for anyone who needs it |
 
-Emergency access có thể dùng quyền tạm thời, credential chuyên dụng hoặc một tài khoản khôi phục đã được chuẩn bị. Tuy nhiên, nếu cơ chế kích hoạt khẩn cấp vẫn phụ thuộc hoàn toàn vào chính hệ thống đang hỏng, nó có thể không đáp ứng được mục tiêu khôi phục.
+Emergency access may use temporary permissions, dedicated credentials, or a prepared recovery account. However, if the emergency activation mechanism depends entirely on the very system that is down, it may fail to achieve recovery.
 
-Ví dụ, một quy trình yêu cầu phê duyệt trong cổng quản trị sử dụng cùng SSO bị lỗi có thể không kích hoạt được. Cần thiết kế các điều kiện sử dụng và đường chấp nhận phù hợp từ trước, thay vì đợi đến sự cố mới tìm cách bỏ qua từng bước.
+For instance, a workflow requiring approval in an admin portal using the broken SSO may fail to activate. Usage conditions and appropriate acceptance paths must be designed beforehand rather than waiting for an incident to improvise skipping steps.
 
-## 3. Xác định những tình huống cần hỗ trợ
+## 3. Identifying Scenarios to Support
 
-Một thiết kế emergency access phải bắt đầu từ tình huống lỗi cụ thể. Không thể khẳng định một tài khoản dự phòng giải quyết mọi loại sự cố.
+An emergency access design must start from concrete failure scenarios. One backup account cannot be claimed to resolve every type of incident.
 
-| Tình huống | Khả năng khôi phục cần có | Giới hạn cần xét |
-| --- | --- | --- |
-| Nhà cung cấp danh tính hoặc đường liên kết SSO không khả dụng | Xác thực qua một đường đã được chuẩn bị không phụ thuộc cùng điểm lỗi | Tài nguyên đích vẫn phải hoạt động và chấp nhận cơ chế đó |
-| Chính sách đăng nhập cấu hình sai | Một danh tính hoặc đường quản trị có thể sửa chính sách trong phạm vi đã xác định | Ngoại lệ quá rộng có thể trở thành đường truy cập ngoài kiểm soát |
-| Quản trị viên mất phương tiện xác thực | Khả năng sử dụng phương tiện dự phòng hoặc quy trình khôi phục được kiểm soát | Không để việc khôi phục chỉ dựa trên một lời tự nhận danh tính |
-| Hệ thống JIT hoặc phê duyệt đặc quyền gặp lỗi | Cách ứng cứu được chuẩn bị trước để thực hiện nhiệm vụ khẩn cấp | Không biến sự cố thành lý do cấp quyền rộng cho mọi người |
-| Có dấu hiệu tài khoản quản trị bị xâm nhập | Đường ứng cứu có cơ sở tin cậy không cùng bị kiểm soát | Một tài khoản khác trong cùng môi trường bị chiếm có thể chưa đủ an toàn |
-| Hạ tầng đích hoặc toàn bộ vùng dịch vụ không hoạt động | Phương án khôi phục hạ tầng phù hợp | Credential dự phòng không tự làm dịch vụ đang ngừng hoạt động chạy lại |
+| Scenario | Recovery capability needed | Limits to consider |
+|---|---|---|
+| Identity provider or SSO federation unavailable | Authenticate via a prepared path independent of the same point of failure | Target resource must still operate and accept that mechanism |
+| Misconfigured sign-in policy | An identity or admin path able to fix the policy within defined scope | Overly broad exceptions can become uncontrolled access paths |
+| Administrator loses authentication factor | Ability to use backup factors or controlled recovery workflow | Do not base recovery solely on unverified identity claims |
+| JIT or privilege approval system fails | Pre-prepared response method to carry out urgent duties | Do not turn outages into an excuse to grant broad rights to everyone |
+| Signs of administrative account compromise | Response path with a trust anchor not jointly compromised | Another account in the same compromised environment may be unsafe |
+| Target infrastructure or entire service region down | Appropriate infrastructure recovery plan | Backup credentials do not restart a halted service by themselves |
 
-Những trường hợp này giúp xác định đường truy cập nào phải độc lập, tài nguyên nào cần quản trị được và giới hạn nào phải được ghi nhận. Thiết kế cho lỗi SSO không tự động là thiết kế cho một tình huống toàn bộ môi trường quản trị đã bị xâm nhập.
+These cases help determine which access paths must be independent, which resources require administration, and which limits must be documented. Designing for an SSO outage is not automatically designing for a scenario where the entire administrative environment is compromised.
 
-## 4. Tránh vòng phụ thuộc trong đường khôi phục
+## 4. Avoiding Circular Dependencies in Recovery Paths
 
-### 4.1. Độc lập ở đúng điểm lỗi
+### 4.1. Independent at the Right Failure Point
 
-Giả sử quản trị viên phải lấy credential khẩn cấp từ một kho bí mật. Nếu đăng nhập vào kho đó cũng yêu cầu cùng SSO đang không hoạt động, credential có tồn tại nhưng không thể lấy được khi cần.
+Suppose administrators must fetch emergency credentials from a secrets vault. If logging into that vault also requires the same downed SSO, the credentials exist yet cannot be retrieved when needed.
 
-Một vòng phụ thuộc khác là tài liệu khôi phục chỉ nằm trong cổng nội bộ mà tài khoản quản trị không đăng nhập được. Tương tự, thiết bị xác thực dự phòng có thể không giúp ích nếu không ai được phân công có thể tiếp cận nó trong thời gian cần thiết.
+Another circular dependency is recovery documentation stored solely inside an internal portal that administrative accounts cannot reach. Similarly, backup authentication devices may not help if no assigned person can access them within the required timeframe.
 
 ```mermaid
 flowchart TD
-    A[Quản trị thông thường] --> B[SSO và chính sách thông thường]
-    B --> C[Hệ thống cần khôi phục]
-    D[Người ứng cứu được phân công] --> E[Phương tiện khẩn cấp được bảo vệ]
-    E --> F[Đường quản trị khẩn cấp đã kiểm thử]
+    A[Normal administration] --> B[SSO and standard policies]
+    B --> C[System needing recovery]
+    D[Assigned responder] --> E[Protected emergency factor]
+    E --> F[Tested emergency admin path]
     F --> C
-    F --> G[Ghi nhận và giám sát sử dụng]
-    C --> H[Xác minh khôi phục và đóng quyền tạm]
+    F --> G[Usage logging and monitoring]
+    C --> H[Verify recovery and close temporary rights]
 ```
 
-Sơ đồ thể hiện hai đường logic. Mức độc lập thực tế phải được kiểm tra ở từng phụ thuộc: xác thực, kho credential, thiết bị, mạng, DNS, tài nguyên đích và khả năng tiếp cận tài liệu.
+The diagram shows two logical paths. Real independence must be checked at each dependency: authentication, credential store, devices, network, DNS, target resources, and documentation accessibility.
 
-### 4.2. Độc lập không có nghĩa bỏ mọi kiểm soát
+### 4.2. Independence Does Not Mean Dropping All Controls
 
-Đường emergency có thể cần được xử lý khác một chính sách đang là điểm lỗi, nhưng không vì thế mà không cần xác thực hoặc phân quyền. Nếu phải tạo ngoại lệ, cần mô tả chính xác ngoại lệ cho điều kiện nào, principal nào, tài nguyên nào và vì sao vẫn đạt mục tiêu bảo vệ.
+An emergency path may need different handling from a policy that is currently the failure point, yet that does not eliminate authentication or authorization. If an exception must be made, document precisely which condition, which principal, which resource, and why protection goals remain met.
 
-Chẳng hạn, tránh phụ thuộc vào một cơ chế SSO không đồng nghĩa phải chấp nhận một mật khẩu yếu. Có thể dùng một cơ chế xác thực riêng phù hợp với đường khôi phục và có phương tiện dự phòng được quản lý. Mọi lựa chọn phải được kiểm thử trong tình huống lỗi mà nó được thiết kế để hỗ trợ.
+For example, avoiding dependence on an SSO mechanism does not mean accepting a weak password. A separate authentication mechanism suited to the recovery path with managed backup factors can be used. Every choice must be tested in the failure scenario it was designed to support.
 
-### 4.3. Ghi nhận các phụ thuộc không thể loại bỏ
+### 4.3. Document Unremovable Dependencies
 
-Một đường quản trị dự phòng vẫn có thể phụ thuộc cùng nhà cung cấp hạ tầng hoặc cùng tài nguyên đích. Điều này không nhất thiết khiến thiết kế vô ích, nhưng phải ghi rõ nó giải quyết sự cố nào và không giải quyết sự cố nào.
+A backup administrative path may still share the same infrastructure provider or target resource. This does not automatically make the design useless, yet you must document which incidents it resolves and which it does not.
 
-Không nên mô tả một tài khoản ở cùng hệ thống là “hoàn toàn độc lập” chỉ vì không dùng cùng màn hình đăng nhập.
+An account in the same system should not be described as "completely independent" merely because it uses a different login screen.
 
-## 5. Danh tính và phương tiện xác thực khẩn cấp
+## 5. Emergency Identities and Authentication Factors
 
-### 5.1. Danh tính phải có mục đích và chủ sở hữu
+### 5.1. Identities Must Have Purpose and Ownership
 
-Một danh tính emergency cần được đăng ký mục đích, tài nguyên quản lý, đội sở hữu và người có trách nhiệm sử dụng hoặc bảo quản. Không dùng danh tính này cho email, duyệt web hoặc công việc vận hành thường ngày nếu các hoạt động đó không thuộc thiết kế khôi phục.
+An emergency identity must register its purpose, managed resources, owning team, and individuals responsible for usage or custody. Do not use this identity for email, web browsing, or routine daily operations if those activities fall outside recovery design.
 
-Việc tách khỏi công việc thường ngày giúp các sự kiện sử dụng có ý nghĩa rõ hơn. Nếu tài khoản khẩn cấp xuất hiện trong hàng nghìn tác vụ định kỳ, một lần sử dụng bất thường sẽ khó được nhận diện.
+Separating from daily work gives usage events clear meaning. If an emergency account appears across thousands of routine tasks, an anomalous use becomes hard to spot.
 
-### 5.2. Bảo vệ credential và phương tiện dự phòng
+### 5.2. Protecting Credentials and Backup Factors
 
-Phương tiện xác thực có thể là khóa, chứng thư, thiết bị xác thực hoặc bí mật phù hợp với nền tảng. Cần bảo vệ cả khả năng chống sử dụng trái phép và khả năng lấy được khi cần.
+Authentication factors may be keys, certificates, hardware authenticators, or secrets appropriate to the platform. Protect both resistance to unauthorized use and retrievability when needed.
 
-Các câu hỏi phải trả lời là:
+Questions that must be answered are:
 
-- Ai được tiếp cận phương tiện khẩn cấp?
-- Họ chứng minh thẩm quyền và danh tính bằng cách nào trong tình huống lỗi?
-- Nếu người giữ chính không có mặt, ai có thể ứng cứu?
-- Nếu phương tiện chính bị mất hoặc hỏng, phương tiện dự phòng nằm ở đâu?
-- Việc lấy ra và hoàn trả hoặc thay thế được ghi nhận ra sao?
+- Who can access the emergency factors?
+- How do they prove authority and identity during a failure scenario?
+- If the primary custodian is unavailable, who can respond?
+- If the primary factor is lost or damaged, where is the backup factor?
+- How are checkout, return, or replacement recorded?
 
-Nếu dùng bản lưu ngoại tuyến, việc mã hóa chỉ có ích khi khóa giải mã cũng có thể được tiếp cận qua một quy trình an toàn khi sự cố xảy ra. Cất credential và phương tiện duy nhất để mở credential phía sau cùng hệ thống bị lỗi chỉ chuyển vòng phụ thuộc sang một vị trí khác.
+If using offline storage, encryption helps only if decryption keys can also be reached through a secure workflow when an incident strikes. Placing credentials and the sole mechanism to unlock them behind the very failed system merely moves the circular dependency elsewhere.
 
-### 5.3. Khả năng quy trách nhiệm cá nhân
+### 5.3. Individual Accountability
 
-Một tài khoản riêng cho từng người ứng cứu có thể giúp tách dấu vết sử dụng. Trong một số kiến trúc, credential khôi phục là tài sản được dùng theo cơ chế lấy ra có kiểm soát. Khi đó cần liên hệ được lần lấy credential, người sử dụng, phiên quản trị và sự kiện tại tài nguyên.
+Individual accounts per responder help separate usage trails. In some architectures, recovery credentials are assets retrieved via a controlled checkout mechanism. In those cases, link the credential retrieval, user, administrative session, and resource events.
 
-Log chỉ hiển thị tên tài khoản dùng chung không tự xác định được người thực hiện từng hành động. Cơ chế quản lý bên ngoài có thể bổ sung dấu vết, nhưng không nên tuyên bố có mức quy trách nhiệm mà dữ liệu thực tế không cung cấp.
+Logs showing only a shared account name do not by themselves identify who performed each action. External management mechanisms can supplement trails, yet never claim accountability precision that actual data does not provide.
 
-## 6. Cấp quyền đủ để khôi phục
+## 6. Granting Sufficient Permissions to Recover
 
-Đặc quyền emergency cần đủ để giải quyết tình huống đã xác định. Nếu tài khoản chỉ có quyền đọc cấu hình, nó không thể sửa một chính sách đang khóa toàn bộ quản trị viên. Ngược lại, quyền khôi phục đăng nhập không nhất thiết phải đi kèm khả năng đọc mọi dữ liệu nghiệp vụ.
+Emergency privileges must suffice to resolve the identified scenario. If an account only has read-config permissions, it cannot fix a policy locking out all administrators. Conversely, login-recovery permissions do not necessarily require ability to read all business data.
 
-Cần phân tích quyền theo các câu hỏi:
+Analyze permissions using these questions:
 
-1. Phải sửa được thành phần hoặc chính sách nào để khôi phục?
-2. Phải truy cập được tài nguyên quản trị nào trong tình huống lỗi?
-3. Quyền có thể giới hạn theo môi trường, tài nguyên hoặc thao tác không?
-4. Những quyền nào có thể tạo credential, danh tính hoặc đường truy cập lâu dài?
-5. Ai có thể thay đổi chính đường emergency và cơ chế giám sát nó?
+1. Which components or policies must be editable to recover?
+2. Which administrative resources must be reachable during the failure scenario?
+3. Can permissions be scoped by environment, resource, or operation?
+4. Which permissions can create credentials, identities, or long-lived access paths?
+5. Who can modify the emergency path itself and its monitoring mechanisms?
 
-Một số nền tảng có thể yêu cầu đặc quyền rộng để thực hiện khôi phục. Khi đó, cần thừa nhận phạm vi quyền và bảo vệ đường sử dụng tương xứng. Không nên gọi một vai trò là “recovery-only” nếu quyền thực tế của nó vẫn bao gồm quản trị toàn bộ hệ thống.
+Some platforms may require broad privileges to execute recovery. In those cases, acknowledge the permission scope and protect the usage path proportionately. Do not label a role "recovery-only" if its actual permissions still cover full system administration.
 
-Thời hạn của quyền và trạng thái sẵn sàng của đường khẩn cấp cũng cần được phân biệt. Tự động vô hiệu hóa mọi tài khoản emergency trước sự cố có thể làm mất đường khôi phục nếu không còn cách kích hoạt độc lập. Ngược lại, giữ một tài khoản sẵn sàng có quyền rộng tạo ra rủi ro cần được quản lý rõ. Cách cân bằng phụ thuộc mô hình lỗi và khả năng của nền tảng, không thể giải quyết chỉ bằng một quy tắc “luôn disable” hoặc “luôn cấp admin”.
+Permission duration and readiness of the emergency path must also be distinguished. Automatically disabling every emergency account before an incident can destroy the recovery path if no independent activation remains. Conversely, keeping an account standing by with broad permissions creates risk that must be explicitly governed. Balance depends on the failure model and platform capabilities, not a simplistic "always disable" or "always grant admin" rule.
 
-## 7. Điều kiện sử dụng và quyền quyết định
+## 7. Usage Conditions and Decision Authority
 
-Quy trình nên được chuẩn bị khi hệ thống còn hoạt động bình thường, với tiêu chí sử dụng đủ rõ để người trực có thể quyết định trong tình huống khẩn cấp.
+Procedures should be prepared while systems operate normally, with criteria clear enough for on-call staff to decide during emergencies.
 
-Ví dụ tiêu chí có thể là: sự cố nghiêm trọng ảnh hưởng khả năng quản trị hoặc dịch vụ quan trọng; đường thông thường không thể đáp ứng thời gian khôi phục; người sử dụng thuộc danh sách được phân công; hành động nằm trong phạm vi ứng cứu đã xác định.
+Example criteria may include: severe incident impacting administration or critical services; normal paths unable to meet recovery timelines; user on the designated roster; actions within defined response scope.
 
-Nếu quy trình cần một người thứ hai chấp nhận, phải biết cách liên hệ và cách ghi nhận quyết định khi hệ thống nhắn tin, ticket hoặc SSO có thể không hoạt động. Nếu chính sách cho phép người trực được ủy quyền kích hoạt ngay trong một số tình huống, điều kiện và nghĩa vụ ghi nhận sau đó phải được định nghĩa từ trước.
+If the workflow requires a second person's acceptance, define how to contact them and record the decision when messaging, ticketing, or SSO systems may be down. If policy lets authorized on-call personnel activate immediately in certain situations, conditions and post-event logging obligations must be defined beforehand.
 
-Không nên đặt một bước chấp nhận không thể thực hiện làm điều kiện bắt buộc rồi mặc định mọi người sẽ tự tìm cách bỏ qua nó. Cũng không nên để người dùng chỉ nhập một chuỗi `emergency=true` là được cấp quyền khẩn cấp.
+Do not place an unexecutable acceptance step as a hard prerequisite and assume everyone will figure out how to bypass it. Nor let users simply enter a string `emergency=true` to receive emergency privileges.
 
-Lý do sử dụng cần giải thích được tình huống và mục tiêu, nhưng không nhất thiết phải tạo ticket trực tuyến trước nếu chính hệ thống ticket là một phụ thuộc đang hỏng. Trong trường hợp đó, một cách ghi nhận thay thế đã được chấp nhận cần giữ thời điểm, người quyết định và phạm vi hành động để bổ sung khi hệ thống trở lại.
+Usage justification must explain the situation and objective, though it need not require creating an online ticket beforehand if the ticketing system itself is a broken dependency. In that case, an accepted alternative recording method must capture timestamp, decision maker, and action scope to backfill once systems return.
 
-## 8. Vòng đời một lần sử dụng emergency access
+## 8. Lifecycle of an Emergency Access Use
 
-| Giai đoạn | Mục tiêu | Kết quả cần có |
-| --- | --- | --- |
-| Nhận diện tình huống | Xác định vì sao đường thông thường không đáp ứng | Mô tả sự cố và mục tiêu khôi phục |
-| Kích hoạt hoặc lấy phương tiện | Trao khả năng truy cập cho đúng người có thẩm quyền | Dấu vết người sử dụng và phương tiện được cấp |
-| Xác thực | Chứng minh danh tính qua đường khẩn cấp | Sự kiện đăng nhập hoặc mở phiên có thể đối chiếu |
-| Thực hiện khôi phục | Chỉ làm những thay đổi cần thiết cho mục tiêu | Dấu vết thao tác và kết quả tại tài nguyên |
-| Xác minh | Kiểm tra đường thông thường và chức năng liên quan | Bằng chứng đã khôi phục, các giới hạn còn tồn tại |
-| Kết thúc lần sử dụng | Dừng quyền, phiên hoặc credential theo thiết kế | Không còn đường truy cập tạm ngoài ý định |
-| Rà soát sau sự cố | Giải thích hành động và cải thiện khả năng ứng cứu | Báo cáo, cập nhật phương tiện và quy trình khi cần |
+| Phase | Objective | Required output |
+|---|---|---|
+| Scenario identification | Determine why normal paths do not meet needs | Incident description and recovery goal |
+| Activation or factor retrieval | Deliver access capability to authorized responder | Trail of user and issued factor |
+| Authentication | Prove identity via emergency path | Reconcilable login or session-open event |
+| Recovery execution | Make only changes needed for the objective | Action trail and outcomes at resources |
+| Verification | Test normal path and related functions | Evidence of recovery and remaining limits |
+| End of usage | Stop permissions, sessions, or credentials per design | No unintended lingering temporary access paths |
+| Post-incident review | Account for actions and improve response capability | Report, factor updates, and workflow updates as needed |
 
-Các giai đoạn này là mô hình quản lý, không phải tên trạng thái trong một sản phẩm. Một lần sử dụng có thể cần nhiều người và nhiều hệ thống, nhưng cần giữ được quan hệ giữa quyết định kích hoạt, principal thực thi và các hành động đã thực hiện.
+These phases are a governance model, not state names in a product. One usage may involve multiple people and multiple systems, yet must preserve links among activation decision, executing principal, and performed actions.
 
-## 9. Ví dụ: chính sách đăng nhập khóa toàn bộ quản trị viên
+## 9. Example: Sign-In Policy Locks Out All Administrators
 
-### 9.1. Tình huống
+### 9.1. Scenario
 
-Sau một thay đổi cấu hình, mọi quản trị viên đều bị từ chối truy cập cổng quản lý production. Đội trực đã xác định tài nguyên đích vẫn hoạt động, nhưng đường đăng nhập thông thường không sử dụng được.
+After a configuration change, all administrators are denied access to the production management portal. The on-call team determines target resources still operate, yet normal login paths are unusable.
 
-Thiết kế dự phòng đã có một đường xác thực khẩn cấp được kiểm thử cho loại sự cố này. Người trực có phương tiện được bảo quản độc lập với đường SSO đang lỗi và có quyền sửa đúng cấu hình cần khôi phục theo khả năng của hệ thống.
+Backup design includes a tested emergency authentication path for this incident class. The on-call responder holds a factor stored independently of the downed SSO and holds permissions to fix the exact configuration needed for recovery per system capabilities.
 
-### 9.2. Kích hoạt
+### 9.2. Activation
 
-Người trực ghi nhận sự cố, sử dụng quyền ứng cứu theo chính sách và lấy phương tiện khẩn cấp qua cơ chế đã chuẩn bị. Việc sử dụng tạo sự kiện giám sát hoặc dấu vết thay thế nếu kênh giám sát trực tuyến đang gặp lỗi.
+The responder logs the incident, invokes response authority per policy, and retrieves the emergency factor via the prepared mechanism. Usage generates monitoring events or an alternative trail if online monitoring channels are impaired.
 
-Người trực xác thực qua đường emergency, kiểm tra lại đúng môi trường và cấu hình bị ảnh hưởng. Tài khoản có thể mang quyền rất cao, nên việc định vị tài nguyên và hiểu thay đổi cần thực hiện vẫn quan trọng trong lúc khẩn cấp.
+The responder authenticates via the emergency path, double-checking the exact affected environment and configuration. The account may carry very high privileges, so verifying resource targets and understanding needed changes remain vital during emergencies.
 
-### 9.3. Khôi phục và xác nhận
+### 9.3. Recovery and Confirmation
 
-Người trực thực hiện thay đổi cần thiết để khôi phục đường đăng nhập, rồi kiểm tra bằng một tài khoản quản trị thông thường phù hợp. Nếu nghi ngờ thay đổi ban đầu do kẻ tấn công tạo ra, việc khôi phục cần đồng thời xét căn nguyên và phạm vi xâm nhập; không chỉ hoàn tác một giá trị rồi coi sự cố đã kết thúc.
+The responder makes the necessary change to restore the login path, then tests with an appropriate standard administrative account. If the initial change is suspected to be attacker-induced, recovery must simultaneously investigate root cause and intrusion scope; never simply revert one value and declare the incident closed.
 
-Một lần đăng nhập thành công bằng tài khoản emergency chỉ chứng minh đường dự phòng dùng được. Nó chưa chứng minh đường thông thường đã được sửa. Tương tự, một màn hình thông báo cấu hình đã lưu chưa thay thế việc kiểm tra chính sách có hiệu lực như mong muốn.
+One successful login with the emergency account proves only that the backup path works. It does not prove the normal path is fixed. Likewise, a screen message stating settings were saved does not replace verifying the policy takes effect as intended.
 
-### 9.4. Kết thúc
+### 9.4. Termination
 
-Sau khi đường bình thường hoạt động, người trực kết thúc phiên khẩn cấp và xử lý credential hoặc quyền tạm theo thiết kế. Các thay đổi, thời điểm, người thực hiện và kết quả được đối chiếu trong báo cáo. Phương tiện dự phòng phải được đưa về trạng thái sẵn sàng phù hợp cho lần ứng cứu tiếp theo.
+Once normal paths function, the responder closes the emergency session and handles credentials or temporary permissions per design. Changes, timestamps, actors, and results are reconciled in the report. Backup factors must be restored to appropriate readiness for the next response.
 
-Ví dụ này chỉ minh họa quy trình, không phải hướng dẫn thao tác trên một nền tảng cụ thể và không thể hiện một sự cố thực tế đã được xử lý.
+This example illustrates a workflow, not operational instructions for a specific platform, nor does it represent a real handled incident.
 
-## 10. Kết thúc quyền và chuẩn bị lại khả năng ứng cứu
+## 10. Ending Permissions and Re-Preparing Response Capability
 
-Sau một lần sử dụng, cần tách ba đối tượng: quyền tạm đã cấp, phiên đang tồn tại và phương tiện xác thực khẩn cấp lâu dài.
+After use, separate three objects: granted temporary permissions, existing sessions, and long-term emergency authentication factors.
 
-### 10.1. Quyền hoặc grant tạm thời
+### 10.1. Temporary Permissions or Grants
 
-Nếu lần ứng cứu tạo role assignment hoặc grant tạm, cần kết thúc nó theo cơ chế đã định và kiểm tra hiệu lực ở các điểm liên quan. Việc bản ghi điều phối chuyển sang closed không tự chứng minh tài nguyên đã từ chối quyền.
+If the response created temporary role assignments or grants, terminate them per defined mechanism and verify effectiveness at relevant points. An orchestration record transitioning to closed does not by itself prove resources deny the permissions.
 
-### 10.2. Phiên, token và kết nối
+### 10.2. Sessions, Tokens, and Connections
 
-Đổi mật khẩu hoặc cất lại thiết bị xác thực không nhất thiết làm token đã phát hành hay phiên đã mở mất hiệu lực ngay. Hành vi phụ thuộc cơ chế xác thực, hạn dùng, thu hồi, cache và chính sách phiên của từng tài nguyên.
+Changing passwords or storing away authentication devices does not necessarily invalidate already-issued tokens or open sessions immediately. Behavior depends on authentication mechanisms, lifetimes, revocation, caches, and session policies of each resource.
 
-Nếu mục tiêu yêu cầu không còn phiên khẩn cấp hoạt động, cần một cách kết thúc hoặc xác minh phù hợp. Một công việc nền hoặc thay đổi đã được tạo trong phiên cũng có thể tiếp tục tồn tại sau khi phiên đóng; chúng cần được rà soát theo nội dung công việc.
+If goals require zero remaining active emergency sessions, an appropriate termination or verification method is needed. Background jobs or changes created during the session can also persist after the session closes; review them according to job content.
 
-### 10.3. Credential và phương tiện dự phòng
+### 10.3. Credentials and Backup Factors
 
-Credential đã được tiết lộ cho người dùng hoặc có khả năng bị sao chép cần được xử lý theo loại credential và chính sách: thay thế, xoay, thu hồi hoặc xác minh lại tình trạng bảo quản. Không phải mọi loại phương tiện đều cần cùng một thao tác sau sử dụng.
+Credentials disclosed to users or potentially copied must be handled per credential type and policy: replaced, rotated, revoked, or custody re-verified. Not every factor type needs the exact same post-use operation.
 
-Sau khi thay phương tiện, cần xác nhận phương tiện mới dùng được và nơi lưu trữ được cập nhật. Xóa mọi phương tiện cũ mà chưa xác nhận phương tiện mới có thể khiến tổ chức mất đường khôi phục cho sự cố tiếp theo.
+After replacing factors, confirm the new factor works and storage locations are updated. Deleting all old factors before confirming the new one can strip the organization of its recovery path for the next incident.
 
-Enable hoặc duy trì lại đường emergency cũng không nên phục hồi nguyên vẹn các quyền tạm đã phát sinh trong sự cố. Cần phân biệt cấu hình sẵn sàng lâu dài với quyền chỉ được cấp cho lần ứng cứu vừa kết thúc.
+Re-enabling or maintaining the emergency path must also not restore temporary permissions generated during the incident intact. Distinguish long-term readiness configuration from permissions granted solely for the concluded response.
 
-## 11. Giám sát và kiểm toán phải hoạt động trong điều kiện lỗi
+## 11. Monitoring and Auditing Must Function Under Failure Conditions
 
-Việc sử dụng danh tính emergency nên là sự kiện có thể được nhận biết rõ. Các sự kiện cần quan sát có thể gồm lấy credential, đăng nhập thành công hoặc thất bại, thay đổi phương tiện xác thực, thay đổi quyền và sửa chính sách của chính đường khẩn cấp.
+Usage of emergency identities should be clearly recognizable events. Observable events may include credential retrieval, successful or failed logins, authentication factor changes, permission changes, and edits to the emergency path's own policies.
 
-Thông tin kiểm toán hữu ích gồm:
+Useful audit info includes:
 
 ```text
 event: emergency_access_use
@@ -207,49 +207,49 @@ normal_access_verification: recorded_separately
 credential_recovery_actions: recorded_separately
 ```
 
-Đây là ví dụ khái niệm, không phải schema của một sản phẩm. Không cần ghi toàn bộ token, mật khẩu hay khóa riêng vào log. Dữ liệu nên đủ để liên hệ người sử dụng, quyết định, phiên và hành động mà không tạo thêm nguồn rò rỉ credential.
+This is a conceptual example, not a product schema. Full tokens, passwords, or private keys do not need to be logged. Data should suffice to correlate user, decision, session, and actions without creating another credential leak source.
 
-Kênh cảnh báo cũng có thể là một điểm lỗi. Nếu cảnh báo chỉ gửi đến một hệ thống cần cùng SSO để đọc, khả năng nhận biết khi SSO gặp sự cố bị hạn chế. Thiết kế cần xác định cách thông báo hoặc lưu bằng chứng thay thế phù hợp với các tình huống đã chọn.
+Alerting channels can also be a point of failure. If alerts go solely to a system requiring the same SSO to read, visibility during an SSO outage is impaired. Designs must define alternative notification or evidence-storage mechanisms suited to selected scenarios.
 
-Khi hệ thống ghi log trung tâm không khả dụng, không được âm thầm coi mọi yêu cầu là không cần ghi nhận. Chính sách cần nêu cách xử lý, bằng chứng có thể giữ ở đâu và cách đối chiếu sau đó. Những biện pháp này phải được chuẩn bị trước, vì trong sự cố có thể không còn điều kiện thiết kế lại luồng kiểm toán.
+When central logging systems are unavailable, never silently treat requests as not needing records. Policy must specify handling, where evidence can be kept, and how to reconcile afterward. These measures must be prepared ahead of time, because during an incident you may lack conditions to redesign audit pipelines.
 
-Người có thể sử dụng đặc quyền cũng có thể có khả năng tác động lên một số log. Vì vậy, nơi lưu bằng chứng, quyền đọc hoặc sửa và cách phát hiện thay đổi cần được thiết kế để phù hợp với mô hình tin cậy, thay vì chỉ dựa vào một file do chính người thao tác có toàn quyền quản lý.
+People able to exercise privileges may also be able to affect some logs. Therefore, evidence storage, read/write permissions, and tamper detection must fit the trust model rather than relying solely on a file fully managed by the operator themselves.
 
-## 12. Kiểm thử khả năng sẵn sàng
+## 12. Testing Readiness
 
-Một đường emergency chưa từng được kiểm thử có thể thất bại vì credential hết hạn, tài khoản bị vô hiệu hóa, thiết bị hỏng, người giữ không còn ở tổ chức hoặc đường mạng đã thay đổi.
+An untested emergency path can fail due to expired credentials, disabled accounts, broken devices, departed custodians, or network changes.
 
-Việc kiểm thử cần có phạm vi và cách thực hiện được quản lý để xác nhận khả năng ứng cứu mà không tạo ra sự cố thật ngoài ý định. Không cần cố tình làm hỏng SSO production để chứng minh mọi thành phần trong mọi lần kiểm tra.
+Testing needs managed scope and execution to confirm response readiness without causing unintended real outages. You do not need to deliberately break production SSO to test every component in every check.
 
-| Nội dung kiểm tra | Câu hỏi cần được giải đáp |
-| --- | --- |
-| Định danh và trạng thái | Tài khoản hoặc cơ chế khẩn cấp còn đúng mục đích và trạng thái sẵn sàng không? |
-| Khả năng tiếp cận phương tiện | Người được phân công có thể lấy và sử dụng phương tiện khi đường thường gặp lỗi không? |
-| Xác thực | Cơ chế dự phòng có thực sự được tài nguyên chấp nhận không? |
-| Quyền khôi phục | Có đủ quyền cho công việc cần thiết và có giới hạn nào chưa rõ không? |
-| Phụ thuộc | Có kho credential, tài liệu, thiết bị hoặc kênh chấp nhận nào phụ thuộc lại vào điểm lỗi không? |
-| Giám sát | Việc sử dụng và thay đổi có được phát hiện hoặc lưu bằng chứng như dự kiến không? |
-| Kết thúc | Phiên, grant và phương tiện sau sử dụng có được xử lý đúng không? |
-| Người và tài liệu | Đầu mối, phương án thay thế và hướng dẫn còn cập nhật không? |
+| Check area | Question needing an answer |
+|---|---|
+| Identity and status | Are the emergency account or mechanism still aligned with purpose and ready? |
+| Factor accessibility | Can assigned personnel retrieve and use factors when normal paths fail? |
+| Authentication | Is the backup mechanism actually accepted by target resources? |
+| Recovery permissions | Are permissions sufficient for needed work, and are any limits unclear? |
+| Dependencies | Do credential vaults, docs, devices, or approval channels loop back to the failure point? |
+| Monitoring | Is usage and modification detected or logged as expected? |
+| Termination | Are post-use sessions, grants, and factors handled properly? |
+| People and docs | Are contacts, alternatives, and runbooks up to date? |
 
-Thay đổi lớn về IdP, chính sách truy cập, phương tiện xác thực hoặc đội vận hành có thể làm giả định của thiết kế cũ không còn đúng. Cần kiểm tra lại những phần bị ảnh hưởng và lưu kết quả, thay vì mặc định một lần thử trước đây có giá trị mãi mãi.
+Major changes to IdP, access policies, authentication factors, or operations teams can invalidate old design assumptions. Retest affected portions and record results rather than assuming one past test remains valid forever.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tiếp cận phù hợp hơn |
-| --- | --- | --- |
-| Credential dự phòng chỉ lấy được qua SSO cần khôi phục | Không thể tiếp cận khi xảy ra sự cố mục tiêu | Kiểm tra và loại bỏ đúng vòng phụ thuộc |
-| Dùng tài khoản emergency cho công việc hằng ngày | Tăng bề mặt phơi lộ và khó nhận biết sử dụng bất thường | Tách mục đích và giám sát mọi lần dùng |
-| Cho ngoại lệ với mọi chính sách | Tạo một đường quản trị quá rộng ngoài kiểm soát | Xác định ngoại lệ hẹp theo tình huống lỗi |
-| Chỉ một người giữ phương tiện duy nhất | Không thể ứng cứu khi người hoặc phương tiện không sẵn sàng | Chuẩn bị người và phương tiện dự phòng được quản lý |
-| Quy trình bắt buộc đi qua hệ thống phê duyệt đang hỏng | Đường emergency bị chặn bởi cùng sự cố | Chuẩn bị điều kiện và cách chấp nhận thay thế từ trước |
-| Chỉ kiểm tra đăng nhập emergency thành công | Chưa chứng minh đủ quyền hoặc đường bình thường đã hồi phục | Kiểm tra mục tiêu khôi phục và hiệu lực thực tế |
-| Cất lại credential rồi coi mọi phiên đã đóng | Bỏ sót token, kết nối hoặc grant còn hoạt động | Xử lý riêng các lớp truy cập và xác minh |
-| Thay credential nhưng không kiểm tra khả năng lấy hoặc dùng bản mới | Mất đường khôi phục trong sự cố tiếp theo | Xác nhận và cập nhật trạng thái sẵn sàng sau thay đổi |
-| Xem mọi lỗi vận hành là lý do dùng break-glass | Đường khẩn cấp dần trở thành cách làm thường xuyên | Dùng tiêu chí rõ và rà soát nguyên nhân sử dụng |
+| Mistake | Consequence | Better approach |
+|---|---|---|
+| Backup credentials only retrievable via the SSO needing recovery | Unreachable during the target incident | Check and eliminate exact circular dependencies |
+| Using emergency accounts for daily work | Increases exposure surface and obscures unusual usage | Separate purpose and monitor every use |
+| Granting exemptions to every policy | Creates an overly broad uncontrolled admin path | Define narrow exemptions per failure scenario |
+| Single custodian holding sole factor | Unable to respond when person or factor is unavailable | Prepare managed backup custodians and factors |
+| Workflow mandates routing through broken approval system | Emergency path blocked by the same incident | Prepare alternative conditions and acceptance ahead of time |
+| Testing only that emergency login succeeds | Does not prove sufficient permissions or normal path recovery | Verify recovery objectives and actual effectiveness |
+| Locking away credentials and assuming all sessions closed | Misses still-active tokens, connections, or grants | Handle access layers separately and verify |
+| Rotating credentials without testing retrieval or new usage | Loses recovery path in next incident | Confirm and update readiness state after changes |
+| Treating every operational error as reason for break-glass | Emergency path gradually becomes routine practice | Use clear criteria and review usage causes |
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Emergency access duy trì khả năng khôi phục khi đường quản trị thông thường không đáp ứng được tình huống nghiêm trọng. Giá trị của nó nằm ở việc chuẩn bị đúng mô hình lỗi, tránh vòng phụ thuộc và giữ được quyền ứng cứu có kiểm soát.
+Emergency access maintains recovery capability when normal administrative paths fail to meet severe situations. Its value lies in preparing for the right failure model, avoiding circular dependencies, and keeping response permissions controlled.
 
-Một thiết kế đầy đủ phải kết nối danh tính người ứng cứu, phương tiện xác thực, phạm vi đặc quyền, điều kiện sử dụng, giám sát và kết thúc truy cập. Sau mỗi lần dùng hoặc thay đổi quan trọng, khả năng ứng cứu cần được xác nhận lại để đường khẩn cấp vừa sử dụng được khi cần, vừa không trở thành một đường truy cập đặc quyền bị bỏ quên.
+A complete design must connect responder identity, authentication factors, privilege scope, usage conditions, monitoring, and access termination. After each use or major change, reconfirm response readiness so the emergency path remains usable when needed without becoming a forgotten privileged backdoor.

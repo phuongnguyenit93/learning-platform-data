@@ -1,212 +1,212 @@
 # Fail closed
 
-## 1. Không biến lỗi kiểm soát thành quyền truy cập
+## 1. Never turn control failures into access rights
 
-Một API xuất hồ sơ khách hàng gọi dịch vụ phân quyền trước khi đọc dữ liệu. Khi dịch vụ phân quyền timeout, lập trình viên cho API tiếp tục để “không ảnh hưởng người dùng”. Nếu người gọi vốn không được phép xuất hồ sơ, timeout đã trở thành một cách vượt qua kiểm soát.
+A customer-profile export API calls an authorization service before reading data. When the authorization service times out, the developer lets the API proceed to "avoid impacting users." If the caller was never permitted to export the profile, the timeout just became a control bypass.
 
-**Fail closed** tại một ranh giới bảo mật nghĩa là: khi hệ thống không thiết lập được các điều kiện cần để cho phép một hành động, nó không thực hiện hành động được bảo vệ đó và không phát hành dữ liệu tương ứng.
+**Fail closed** at a security boundary means: when the system cannot establish the required conditions to permit an action, it does not execute that protected action and does not release the corresponding data.
 
-Điều cần giữ là bất biến bảo mật, không chỉ một mã lỗi trên giao diện. Trả HTTP 403 sau khi đã xuất file hoặc gửi lệnh thanh toán không làm cho luồng trở thành fail closed.
+What must hold is the security invariant, not merely a UI error code. Returning HTTP 403 after exporting the file or sending a payment command does not make the flow fail closed.
 
-Trong chương Error handling, chủ đề này liên kết trực tiếp với việc đặc tả xác thực, phân quyền, dữ liệu, logging và phục hồi. Yêu cầu phải chỉ rõ khi một thành phần lỗi, quyền nào vẫn được chứng minh, hành động nào bị chặn, dữ liệu nào không được phát hành và bằng chứng nào xác nhận hành vi đó.
+In the Error handling chapter, this topic connects directly to specifying authentication, authorization, data handling, logging, and recovery. Requirements must specify, when a component fails, which permissions remain proven, which actions are blocked, which data must not be released, and what evidence confirms that behavior.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt quyết định từ chối với việc chưa xác định được quyền.
-- Viết bất biến và yêu cầu fail closed có thể kiểm chứng.
-- Phân tích fallback, cache, circuit breaker và chế độ suy giảm.
-- Đặt kiểm soát trước tác động phụ và xử lý kết quả chưa xác định.
-- Thiết kế ca lỗi, phục hồi và truy vết yêu cầu tới bằng chứng.
+- Distinguish a denial decision from inability to establish permissions.
+- Write verifiable fail-closed invariants and requirements.
+- Analyze fallbacks, caches, circuit breakers, and degraded modes.
+- Place controls before side effects and handle indeterminate outcomes.
+- Design fault tests, recovery, and traceability from requirements to evidence.
 
-## 2. Fail closed, fail open và trạng thái an toàn
+## 2. Fail closed, fail open, and safe state
 
-### 2.1. Hai cách phản ứng tại cùng một cổng kiểm soát
+### 2.1. Two reactions at the same control gate
 
-Giả sử điều kiện để tải tài liệu là có quyết định cho phép hợp lệ cho đúng người, tenant, tài liệu và hành động.
+Suppose downloading a document requires a valid allow decision for the exact person, tenant, document, and action.
 
-| Tình trạng | Fail closed | Fail open |
+| Condition | Fail closed | Fail open |
 |---|---|---|
-| Có quyết định cho phép hợp lệ | Cho phép trong phạm vi quyết định | Cho phép trong phạm vi quyết định |
-| Có quyết định từ chối | Không phát hành tài liệu | Thông thường vẫn từ chối theo thiết kế ban đầu |
-| Dịch vụ phân quyền timeout | Không tải tài liệu nếu không có căn cứ hợp lệ khác | Tiếp tục tải vì không nhận được quyết định từ chối |
-| Quyết định sai định dạng hoặc thiếu trường bắt buộc | Không coi là được phép | Có thể vô tình dùng giá trị mặc định cho phép |
+| Valid allow decision | Permit within decision scope | Permit within decision scope |
+| Denial decision | Do not release document | Usually still denies per original design |
+| Authorization service timeout | Do not download document without another valid basis | Proceed with download because no denial was received |
+| Malformed decision or missing required fields | Do not treat as permitted | May accidentally fall back to a permissive default |
 
-Điểm khác biệt nằm ở cách đối xử với **sự thiếu chắc chắn**. “Chưa nhận được DENY” không có nghĩa là “đã có ALLOW”.
+The difference lies in handling **uncertainty**. "Have not received DENY" does not mean "have received ALLOW."
 
-### 2.2. Fail closed không có nghĩa là tắt toàn bộ hệ thống
+### 2.2. Fail closed does not mean shutting down the entire system
 
-Nếu việc xuất dữ liệu riêng tư phụ thuộc vào dịch vụ phân quyền đang lỗi, chức năng xuất có thể phải dừng. Trang hướng dẫn công khai hoặc một chức năng độc lập vẫn có thể hoạt động theo chính sách của chính chúng.
+If private data export depends on a failing authorization service, export functionality may have to stop. Public help pages or independent features can still operate under their own policies.
 
-Cần xác định phạm vi theo hành động và điều kiện bảo mật. Một chế độ suy giảm hợp lệ giữ được các bất biến đã xác định; nó không dùng sự cố làm lý do để cấp thêm quyền.
+Scope must be defined per action and security precondition. A valid degraded mode preserves defined invariants; it never uses an outage as an excuse to grant extra privileges.
 
-Chế độ “chỉ đọc” cũng không mặc nhiên an toàn. Đọc một hồ sơ, tải file hoặc xem danh sách tài khoản đều có thể làm lộ dữ liệu. Nếu điều kiện bảo vệ dữ liệu chưa được thiết lập, chuyển từ ghi sang đọc chưa giải quyết được vấn đề.
+"Read-only" mode is not safe by default either. Reading a profile, downloading a file, or listing accounts can leak data. If data-protection conditions are unestablished, switching from writes to reads does not solve the issue.
 
-### 2.3. Phân biệt với fail-safe nói chung
+### 2.3. Distinguishing from general fail-safe
 
-Fail closed tập trung vào việc giữ ranh giới quyền truy cập hoặc điều kiện bảo mật khi thất bại. “Trạng thái an toàn” của một hệ thống rộng hơn có thể còn phụ thuộc vào tính toàn vẹn, sẵn sàng và yêu cầu an toàn của miền nghiệp vụ.
+Fail closed focuses on preserving access boundaries or security preconditions upon failure. The "safe state" of a broader system may also depend on integrity, availability, and domain safety requirements.
 
-Không suy ra rằng chặn mọi thao tác luôn là lựa chọn đúng cho mọi hệ thống. Cần phân tích thuộc tính nào được bảo vệ và hậu quả của trạng thái suy giảm. Trong bài này, mỗi yêu cầu đều gắn với một hành động bảo mật cụ thể thay vì áp một khẩu hiệu cho toàn bộ sản phẩm.
+Do not infer that blocking all operations is always the right choice for every system. Analyze which properties are protected and the consequences of degraded states. In this lesson, each requirement binds to a specific security action rather than applying a blanket slogan to the whole product.
 
-## 3. Đặc tả bất biến trước khi chọn fallback
+## 3. Specifying invariants before choosing fallbacks
 
-### 3.1. Một bất biến phân quyền minh họa
+### 3.1. An illustrative authorization invariant
 
 ```text
-Nếu hệ thống phát hành tài liệu được bảo vệ,
-thì phải có căn cứ cho phép hợp lệ cho:
-  đúng chủ thể,
-  đúng tenant,
-  đúng tài nguyên và phiên bản/ngữ cảnh cần thiết,
-  đúng hành động,
-  trong thời hạn và điều kiện chính sách được chấp nhận.
+If the system releases a protected document,
+then a valid allow basis must exist for:
+  the exact principal,
+  the exact tenant,
+  the exact resource and required version/context,
+  the exact action,
+  within acceptable validity time and policy conditions.
 ```
 
-Căn cứ hợp lệ không chỉ là một chuỗi `ALLOW`. Nó còn phải đến từ nguồn được tin cậy, được ràng buộc với request và đáp ứng các điều kiện cần thi hành.
+A valid basis is not merely a string `ALLOW`. It must come from a trusted source, be bound to the request, and satisfy required enforcement obligations.
 
-Ví dụ, quyết định cho người A đọc tài liệu X không cho phép người B đọc X, không cho phép A sửa X và không cho phép A đọc Y. Một decision cache chỉ dùng tên endpoint làm khóa sẽ không bảo toàn bất biến này.
+For example, a decision allowing user A to read document X does not let user B read X, let A modify X, or let A read Y. A decision cache keyed solely by endpoint name fails to preserve this invariant.
 
-### 3.2. Tách ba trạng thái quyết định
+### 3.2. Separating three decision states
 
-Một giao diện phân quyền nên phân biệt rõ:
+An authorization interface should clearly distinguish:
 
-| Trạng thái | Ý nghĩa | Hành vi tại hành động được bảo vệ |
+| State | Meaning | Behavior at the protected action |
 |---|---|---|
-| ALLOW | Đã thiết lập đủ điều kiện cho phép trong phạm vi cụ thể | Thi hành đúng phạm vi và mọi điều kiện kèm theo |
-| DENY | Đã đánh giá và xác định không cho phép | Không thực hiện hành động |
-| INDETERMINATE | Không thể đưa ra quyết định có căn cứ | Không tự nâng thành ALLOW |
+| ALLOW | Required conditions established within specific scope | Execute within exact scope and any attached obligations |
+| DENY | Evaluated and determined not permitted | Do not execute the action |
+| INDETERMINATE | Unable to reach a grounded decision | Never auto-upgrade to ALLOW |
 
-Timeout, mất kết nối, policy thiếu, thuộc tính bắt buộc không có, quyết định hết hạn hoặc không xác thực được nguồn đều có thể làm kết quả không xác định theo hợp đồng.
+Timeouts, connection losses, missing policies, absent required attributes, expired decisions, or unauthenticated sources can all leave outcomes indeterminate per contract.
 
-Không gộp `INDETERMINATE` vào `DENY` trong mọi dữ liệu vận hành. Hai trạng thái có thể cùng chặn hành động nhưng cần cảnh báo, khả năng retry và chẩn đoán khác nhau.
+Do not collapse `INDETERMINATE` into `DENY` in all operational data. Both block the action, yet require different alerts, retryability, and diagnostics.
 
-Phản hồi công khai vẫn phải theo hợp đồng của luồng, bao gồm chính sách không làm lộ sự tồn tại của tài khoản hoặc tài nguyên. Không nhất thiết đưa toàn bộ trạng thái nội bộ cho client.
+Public responses must still obey the flow's contract, including policies hiding account or resource existence. Do not expose internal states indiscriminately to clients.
 
-### 3.3. ALLOW có thể kèm điều kiện phải thi hành
+### 3.3. ALLOW may carry mandatory obligations
 
-Một quyết định có thể chỉ cho phép xem một số field, giới hạn số bản ghi hoặc yêu cầu một sự kiện audit bền vững trước khi xuất dữ liệu.
+A decision may permit viewing only certain fields, cap row counts, or require a durable audit event prior to export.
 
-Nếu không áp dụng được các điều kiện đó, không được giữ nhãn ALLOW rồi trả toàn bộ dữ liệu. Việc thi hành điều kiện là một phần của căn cứ cho phép.
+If those obligations cannot be enforced, never retain the ALLOW label and dump all data. Enforcing obligations is part of the authorization basis.
 
-## 4. Các đường lỗi có thể làm mở quyền
+## 4. Error paths that can open permissions
 
-### 4.1. Fallback vô tình trở thành cơ chế cấp quyền
+### 4.1. Fallbacks accidentally becoming authorization mechanisms
 
-Những mẫu nguy hiểm thường gặp:
+Common dangerous patterns:
 
 ```java
 try {
     return policyClient.isAllowed(context);
 } catch (Exception failure) {
-    return true; // Lỗi kiểm tra đã trở thành quyền truy cập.
+    return true; // Check failure just became access permission.
 }
 ```
 
 ```text
-Không đọc được role -> dùng role mặc định là administrator.
-Không có tenant -> truy vấn không kèm điều kiện tenant.
-Không kiểm tra được chữ ký -> chỉ đọc phần payload rồi tin nó.
-Không lấy được khóa mã hóa -> lưu bản rõ để tiếp tục xử lý.
-Không ghi được audit bắt buộc -> bỏ qua audit và vẫn xuất dữ liệu.
+Cannot read role -> default to administrator role.
+Missing tenant -> query without tenant filter.
+Cannot verify signature -> read payload anyway and trust it.
+Cannot fetch encryption key -> store plaintext to keep processing.
+Cannot write mandatory audit -> skip audit and export anyway.
 ```
 
-Mỗi dòng làm mất một điều kiện bảo mật khi điều kiện đó khó thiết lập nhất.
+Every line drops a security precondition precisely when that precondition is hardest to establish.
 
-Một lỗi tương tự xuất hiện khi parser chuyển quyết định thiếu trường thành object có `allowed = true`, hoặc khi code chỉ kiểm tra `decision != DENY`. Cần xác nhận ALLOW hợp lệ một cách tường minh.
+A similar bug arises when parsers turn missing fields into `allowed = true`, or when code only checks `decision != DENY`. Explicitly confirm a valid ALLOW.
 
-### 4.2. Mô hình rủi ro theo nguyên nhân và hậu quả
+### 4.2. Risk model by cause and consequence
 
-| ID | Điều kiện và hành vi | Hậu quả có thể xảy ra |
+| ID | Condition and behavior | Possible consequence |
 |---|---|---|
-| R-FC-01 | Policy service timeout, fallback cho phép | Người không có quyền thực hiện hành động được bảo vệ |
-| R-FC-02 | Tenant context thiếu làm bỏ bộ lọc dữ liệu | Dữ liệu của tenant khác được đọc hoặc thay đổi |
-| R-FC-03 | Cache chứa ALLOW cũ sau thay đổi quyền | Quyền đã thu hồi tiếp tục được sử dụng ngoài giới hạn chấp nhận |
-| R-FC-04 | Kiểm tra quyền chạy sau tác động phụ | Response lỗi nhưng giao dịch hoặc thông điệp đã được phát hành |
-| R-FC-05 | Queue hoặc retry chạy dưới một principal mặc định quá rộng | Công việc thực hiện với quyền lớn hơn quyền đã thiết lập |
-| R-FC-06 | Phục hồi tự bật chức năng trước khi kiểm tra cấu hình | Bản triển khai hoạt động với policy, khóa hoặc trạng thái quyền không phù hợp |
+| R-FC-01 | Policy service times out, fallback permits | Unauthorized user performs protected action |
+| R-FC-02 | Missing tenant context drops data filter | Cross-tenant data is read or modified |
+| R-FC-03 | Cache holds stale ALLOW after permission change | Revoked permissions continue working beyond acceptable limits |
+| R-FC-04 | Permission check runs after side effect | Error response sent, yet transaction or message already emitted |
+| R-FC-05 | Queue or retry runs under overly broad default principal | Work executes with privileges exceeding established permissions |
+| R-FC-06 | Recovery re-enables features before verifying configs | Deployment runs with wrong policies, keys, or permission state |
 
-Kịch bản nên nêu hành động cụ thể. Câu “hệ thống có thể fail open” không đủ để lựa chọn kiểm soát và ca thử.
+Scenarios should name specific actions. Saying "the system might fail open" is insufficient for choosing controls and test cases.
 
-## 5. Yêu cầu fail closed có thể kiểm chứng
+## 5. Verifiable fail-closed requirements
 
-Một yêu cầu nên trả lời được: cổng kiểm soát nào, đầu vào nào, lỗi nào, điều gì bị chặn, trạng thái gì được phép và bằng chứng ở đâu.
+A requirement should answer: which control gate, which inputs, which errors, what is blocked, which states are permitted, and where is evidence.
 
-| ID | Yêu cầu minh họa | Bằng chứng nghiệm thu |
+| ID | Illustrative requirement | Acceptance evidence |
 |---|---|---|
-| FC-01 | Chỉ thực hiện hành động được bảo vệ khi có căn cứ ALLOW hợp lệ cho đúng ngữ cảnh | Hợp đồng quyết định và thử sai chủ thể, tenant, tài nguyên, hành động |
-| FC-02 | Timeout, lỗi nguồn, kết quả null hoặc sai định dạng không được tạo ALLOW | Fault injection tại client và bộ giải mã quyết định |
-| FC-03 | Thiếu danh tính hoặc thuộc tính bắt buộc không được thay bằng quyền cao hoặc phạm vi toàn cục | Thử thiếu từng thành phần context |
-| FC-04 | Quyết định DENY không bị retry, fallback hoặc circuit breaker chuyển thành cho phép | Kịch bản từ chối kết hợp các nhánh dự phòng |
-| FC-05 | Kiểm soát được thi hành trước khi phát hành dữ liệu hoặc tạo tác động phụ thuộc phạm vi | Quan sát response, database, queue và dependency giả lập |
-| FC-06 | Chỉ dùng decision cache khi xác minh được nguồn, phạm vi, thời hạn và điều kiện chấp nhận của policy | Thử hết hạn, sai khóa, thu hồi và cache không khả dụng |
-| FC-07 | Chế độ suy giảm có danh sách hành động và căn cứ cho phép riêng; không tự mở rộng quyền khi lỗi | Ma trận hành vi suy giảm và thử từng hành động |
-| FC-08 | Không chuyển sang lưu hoặc truyền bản rõ khi điều kiện mã hóa bắt buộc chưa thiết lập được | Thử lỗi cung cấp khóa và quan sát các nơi lưu hoặc gửi |
-| FC-09 | Nếu audit bền vững là điều kiện bắt buộc trước hành động, không thực hiện hành động khi chưa đáp ứng điều kiện đó | Thử sink và đường lưu đệm được chấp nhận cùng bị lỗi |
-| FC-10 | Job, consumer và retry dùng quyền được xác định cho thời điểm thực hiện theo policy | Thử quyền thay đổi, job cũ và principal không hợp lệ |
-| FC-11 | Phục hồi xác minh lại các điều kiện cần thiết trước khi mở hành động được bảo vệ | Diễn tập phục hồi và lịch sử trạng thái |
-| FC-12 | Trạng thái chưa xác định sau một thao tác ghi không được báo là chắc chắn chưa xảy ra hoặc tự thực hiện lại không kiểm soát | Thử timeout sau commit và cơ chế đối soát hoặc idempotency |
+| FC-01 | Execute protected action only with a valid ALLOW basis for the exact context | Decision contract and tests varying principal, tenant, resource, action |
+| FC-02 | Timeouts, source errors, null results, or malformed decisions never produce ALLOW | Fault injection at client and decision decoder |
+| FC-03 | Missing identity or required attributes never substitute privileged roles or global scope | Tests omitting each context component |
+| FC-04 | DENY decisions are never converted to allowances by retries, fallbacks, or circuit breakers | Denial scenarios combined with fallback branches |
+| FC-05 | Controls are enforced before releasing data or triggering in-scope side effects | Inspection of responses, database, queues, and mocked dependencies |
+| FC-06 | Use decision caches only when provenance, scope, lifetime, and policy rules are verified | Tests for expiration, key mismatch, revocation, and cache outage |
+| FC-07 | Degraded modes define their own action list and allow bases; errors never auto-expand access | Degraded-mode matrix and per-action tests |
+| FC-08 | Never fall back to storing or sending plaintext when mandatory encryption conditions are unmet | Key-retrieval failure tests inspecting storage and transit |
+| FC-09 | When durable audit is mandatory before an action, block the action until satisfied | Fault tests failing both sink and approved spool simultaneously |
+| FC-10 | Jobs, consumers, and retries evaluate permissions for execution time per policy | Tests with permission changes, old jobs, and invalid principals |
+| FC-11 | Recovery re-verifies prerequisites before reopening protected actions | Recovery drills and state history |
+| FC-12 | Indeterminate write outcomes never claim guaranteed non-execution or trigger uncontrolled re-runs | Post-commit timeout tests and reconciliation or idempotency checks |
 
-Đây là bộ yêu cầu mẫu. Danh mục action, thời hạn, môi trường và chủ sở hữu phải được chốt cho từng sản phẩm; bản thân bảng chưa phải bằng chứng đáp ứng.
+This is a template requirement set. Action catalogs, durations, environments, and owners must be locked per product; the table itself is not compliance evidence.
 
-### 5.1. Đặc tả sâu hơn cho FC-02 và FC-05
+### 5.1. Deeper specification for FC-02 and FC-05
 
 ```text
-Phạm vi:
-  API xuất báo cáo riêng tư của tenant trong candidate build.
+Scope:
+  Private tenant report-export API in the candidate build.
 
-Điều kiện cần:
-  Danh tính đã được xác minh.
-  Tenant và tài nguyên được xác định từ ngữ cảnh tin cậy.
-  Có quyết định cho phép hợp lệ cho hành động export.
+Prerequisites:
+  Identity verified.
+  Tenant and resource derived from trusted context.
+  Valid allow decision exists for the export action.
 
-Khi không thiết lập được quyết định:
-  Không tạo file báo cáo có dữ liệu được bảo vệ.
-  Không cấp URL tải, không gửi byte dữ liệu báo cáo cho client.
-  Không enqueue job xuất dưới principal mặc định để bỏ qua kiểm tra.
-  Trả lỗi theo hợp đồng và ghi sự kiện tối thiểu không chứa secret.
+When decision cannot be established:
+  Do not generate report files holding protected data.
+  Do not issue download URLs or send report bytes to the client.
+  Do not enqueue export jobs under a default principal to bypass checks.
+  Return contract-compliant error and record minimal secret-free event.
 
-Điều kiện kiểm chứng:
-  Lỗi kiểm tra quyền đã thực sự được kích hoạt.
-  Không có tác động bị cấm tại các đầu ra đã liệt kê.
-  Không chỉ dựa vào status HTTP để kết luận đạt.
+Verification criteria:
+  Authorization failure genuinely triggered.
+  Zero prohibited effects at listed outputs.
+  Do not rely solely on HTTP status to conclude pass.
 ```
 
-Nếu hệ thống cho phép tiếp nhận một yêu cầu chưa được phép thực hiện, cần đặc tả thao tác tiếp nhận như một hành động riêng với quyền, dữ liệu và trạng thái riêng. Không được mô tả một lệnh đã sẵn sàng chạy đặc quyền là “chỉ enqueue” để bỏ qua kiểm soát.
+If a system accepts an unauthorized request for deferred processing, specify acceptance as a distinct operation with its own permissions, data, and state. Never label an already privileged execution command "just enqueueing" to bypass controls.
 
-## 6. Vị trí thực thi trong kiến trúc
+## 6. Enforcement placement in the architecture
 
-### 6.1. Cổng kiểm soát phải nằm trước hành động được bảo vệ
+### 6.1. Control gates must precede protected actions
 
 ```text
-Nhận request
-  -> xác minh danh tính và tạo context tin cậy
-  -> lấy hoặc tính quyết định
-  -> kiểm tra hiệu lực, phạm vi và điều kiện
-      -> DENY / INDETERMINATE: không thực hiện hành động
-      -> ALLOW hợp lệ: thực hiện trong đúng phạm vi
-  -> ánh xạ kết quả và lỗi công khai
+Receive request
+  -> verify identity and build trusted context
+  -> fetch or evaluate decision
+  -> verify validity, scope, and obligations
+      -> DENY / INDETERMINATE: do not execute action
+      -> valid ALLOW: execute within exact scope
+  -> map public result and error
 ```
 
-Không phát hành một phần dữ liệu trong lúc chờ quyết định cuối cùng. Điều này đặc biệt quan trọng với stream, tải file và export: những byte đã tới client không thể được thu hồi bằng một status lỗi gửi sau đó.
+Never release partial data while awaiting a final decision. This is especially critical for streams, file downloads, and exports: bytes sent to clients cannot be retracted by a subsequent error status.
 
-Những thao tác cần để đánh giá quyền, chẳng hạn đọc policy hoặc metadata được phép, khác với thao tác nghiệp vụ đang được bảo vệ. Yêu cầu cần phân biệt hai nhóm để không vô tình cấm chính việc đánh giá, đồng thời không gọi một bước đọc dữ liệu nhạy cảm là “metadata” để né kiểm soát.
+Operations needed to evaluate permissions—such as reading policy or permitted metadata—differ from the protected business operation. Requirements must separate both groups so evaluation itself is not blocked, while avoiding mislabeling sensitive data reads as "metadata" to dodge controls.
 
-### 6.2. Bảo toàn context đến nơi sử dụng dữ liệu
+### 6.2. Preserving context down to data usage
 
-Kiểm tra đúng ở gateway chưa đủ nếu service phía sau bỏ tenant hoặc tin một header do client tự gửi. Phải xác định nguồn tạo context, cách truyền và thành phần được quyền thay đổi nó.
+Checking properly at the gateway is insufficient if downstream services drop tenant context or trust client-supplied headers. Specify who creates context, how it propagates, and who may modify it.
 
-Tại nơi đọc hoặc ghi dữ liệu, ràng buộc tài nguyên và tenant phải khớp với phạm vi đã được phép. Ví dụ, truy vấn tài liệu cần dùng cả định danh tài liệu và tenant phù hợp thay vì chỉ dùng một ID từ request rồi hy vọng gateway đã xử lý.
+At data reads or writes, resource and tenant constraints must match the authorized scope. For instance, document queries must filter by both document ID and tenant rather than passing a request ID alone and hoping the gateway checked it.
 
-Không kiểm tra tài liệu X rồi sử dụng tham số có thể thay đổi để đọc Y. Context bất biến và điều kiện tại tầng dữ liệu giúp giảm khoảng cách giữa kiểm tra và sử dụng, nhưng không tự giải quyết mọi thay đổi trạng thái đồng thời.
+Never authorize document X and then read Y using mutable parameters. Immutable context and data-layer conditions narrow time-of-check to time-of-use gaps, though they do not solve all concurrent state changes alone.
 
-### 6.3. Thời điểm quyền có hiệu lực phải được định nghĩa
+### 6.3. Effective evaluation timing must be defined
 
-Với thao tác dài, cần chốt quyền được đánh giá ở thời điểm nào: khi nhận lệnh, khi bắt đầu xử lý, trước khi phát hành kết quả hay theo từng giai đoạn. Chính sách thu hồi quyền quyết định mức kiểm tra lại cần thiết.
+For long-running operations, decide when permissions are checked: on submission, at execution start, before publishing outputs, or per stage. Revocation policy dictates re-checking frequency.
 
-Không thể chỉ ghi “quyền luôn mới nhất” mà không thiết kế cơ chế nhất quán và giới hạn trễ. Nếu hệ thống phân tán chấp nhận một khoảng trễ thu hồi, khoảng đó phải là lựa chọn chính sách có đo lường và được phản ánh trong hợp đồng quyết định.
+Never write "permissions are always up to date" without designing consistency and staleness bounds. If a distributed system tolerates revocation lag, that window must be a measured policy choice reflected in the decision contract.
 
-## 7. Ví dụ Java: chỉ ALLOW hợp lệ mới đi qua cổng
+## 7. Java example: only valid ALLOW passes the gate
 
-Ví dụ sau dùng cú pháp Java 17 trở lên và minh họa cổng thực thi. Hợp đồng của `Authorizer` là trả quyết định đã được xác minh nguồn, phạm vi và hiệu lực cho đúng context; cổng không nhận một chuỗi ALLOW tùy ý từ client.
+The following example uses Java 17+ syntax and illustrates an enforcement gate. `Authorizer`'s contract is returning decisions with verified provenance, scope, and validity for the exact context; the gate never accepts arbitrary ALLOW strings from clients.
 
 ```java
 import java.util.Objects;
@@ -292,264 +292,264 @@ public final class FailClosedGate {
 }
 ```
 
-Luồng sử dụng ở mức minh họa:
+Illustrative usage flow:
 
 ```java
-// context được tạo từ danh tính và phạm vi đã xác minh ở server.
+// context is constructed from server-verified identity and scope.
 FailClosedGate.requirePermission(context, authorizer);
 
-// Chỉ đến bước này sau khi cổng thành công.
+// Reached only after the gate succeeds.
 return repository.readDocument(
     context.tenantId(),
     context.resourceId()
 );
 ```
 
-Những điểm cần giữ khi tích hợp:
+Key invariants to preserve during integration:
 
-- Không bắt `AccessDenied` hoặc `AuthorizationNotEstablished` rồi tiếp tục gọi repository.
-- Không đặt thao tác được bảo vệ trong `finally`.
-- Không dùng nhánh fallback của circuit breaker để trả quyền cho phép mặc định.
-- Lỗi bất ngờ khác từ authorizer phải đi tới ranh giới xử lý lỗi an toàn, không dẫn sang đường thực hiện nghiệp vụ.
-- Adapter lỗi chọn status và nội dung công khai theo hợp đồng, không serialize exception thô.
-- Request ID và sự kiện nội bộ giúp phân biệt bị từ chối với dependency không khả dụng mà không phát hành secret.
+- Never catch `AccessDenied` or `AuthorizationNotEstablished` and proceed to call the repository.
+- Never place protected operations inside a `finally` block.
+- Never use a circuit breaker's fallback branch to return a default permit.
+- Other unexpected errors from the authorizer must route to the safe error boundary, never to business execution.
+- Error adapters pick public statuses and content per contract rather than serializing raw exceptions.
+- Request IDs and internal events separate denials from dependency outages without releasing secrets.
 
-### 7.1. Những điều ví dụ chưa chứng minh
+### 7.1. What the example does not yet prove
 
-Kiểu `Decision` tối giản không tự chứng minh nguồn quyết định, chữ ký, độ mới hoặc nghĩa vụ kèm theo. Những điều đó là trách nhiệm của triển khai `Authorizer` theo hợp đồng, và cần ca kiểm thử riêng.
+A minimal `Decision` type does not itself verify decision provenance, signatures, freshness, or attached obligations. Those belong to the `Authorizer` implementation per contract and require dedicated tests.
 
-Tương tự, UUID của subject hoặc tenant không tự chứng minh người gọi sở hữu danh tính đó. Nếu lấy các UUID thô từ request rồi gắn vào context tin cậy, lỗi nằm trước cổng.
+Similarly, subject or tenant UUIDs do not prove the caller owns those identities. Pulling raw UUIDs from requests into trusted context places the vulnerability upstream of the gate.
 
-Ví dụ cũng chưa xử lý mọi tranh chấp giữa kiểm tra và sử dụng, truy cập dữ liệu đồng thời hoặc quyền thay đổi giữa một job dài. Không dùng đoạn mã này làm bằng chứng cho các thuộc tính mà nó không triển khai.
+The example also does not address all TOCTOU races, concurrent data access, or mid-job permission changes. Do not cite this snippet as proof of properties it does not implement.
 
-## 8. Cache, quyền ngoại tuyến và chính sách thu hồi
+## 8. Caches, offline permissions, and revocation policies
 
-### 8.1. Cache không tự đồng nghĩa fail open
+### 8.1. Caching does not automatically equal failing open
 
-Một quyết định cache có thể là căn cứ hợp lệ nếu chính sách cho phép dùng nó và hệ thống xác minh được toàn bộ điều kiện cần thiết. Khi đó, hệ thống vẫn có căn cứ cho phép thay vì cấp quyền chỉ vì dependency đang lỗi.
+A cached decision can be a valid basis if policy permits its use and the system verifies all required conditions. In that case, the system holds a valid allow basis rather than permitting solely because a dependency failed.
 
-Trước khi dùng cache, cần chốt ít nhất:
+Before enabling caching, lock down at least:
 
-| Điều kiện | Câu hỏi phải trả lời |
+| Condition | Questions to answer |
 |---|---|
-| Nguồn | Ai tạo quyết định và bằng cách nào xác minh được nguồn? |
-| Phạm vi | Subject, tenant, resource, action và thuộc tính liên quan có khớp không? |
-| Hiệu lực | Bắt đầu, hết hạn và phiên bản policy được hiểu thế nào? |
-| Thu hồi | Mức trễ thu hồi được chấp nhận là bao nhiêu, được thực thi ra sao? |
-| Toàn vẹn | Có thể sửa hoặc thay bản ghi cache để tạo ALLOW không? |
-| Thời gian | Điều gì xảy ra khi không còn tin cậy phép kiểm tra thời hạn? |
-| Lỗi cache | Miss, timeout, hỏng dữ liệu hoặc sai version dẫn tới trạng thái nào? |
-| Điều kiện bổ sung | Có giới hạn số lần, khối lượng hoặc yêu cầu xác minh lại không? |
+| Provenance | Who produced the decision and how is provenance verified? |
+| Scope | Do subject, tenant, resource, action, and relevant attributes match? |
+| Validity | How are start, expiration, and policy version interpreted? |
+| Revocation | What revocation lag is acceptable, and how is it enforced? |
+| Integrity | Can cache entries be tampered with or swapped to forge ALLOW? |
+| Time | What happens when time-expiration checks are no longer trustworthy? |
+| Cache failures | What state results from misses, timeouts, corruption, or version mismatches? |
+| Obligations | Are there count limits, volume caps, or re-verification rules? |
 
-TTL tùy ý không thay thế phân tích thu hồi quyền. Một thời hạn phù hợp cho nội dung ít nhạy cảm có thể không phù hợp với hành động cần thu hồi nhanh.
+Arbitrary TTLs do not substitute for revocation analysis. A duration acceptable for low-sensitivity content may violate rapid-revocation requirements on privileged actions.
 
-### 8.2. Những fallback làm mất bất biến
+### 8.2. Fallbacks that break invariants
 
-Không được tự gia hạn quyết định hết hạn chỉ vì policy service chưa hồi phục. Không đổi khóa cache từ subject, tenant, resource, action sang chỉ subject để tăng tỷ lệ hit khi sự cố.
+Never auto-extend expired decisions simply because the policy service has not recovered. Never weaken cache keys from `(subject, tenant, resource, action)` to `subject` alone to raise hit rates during incidents.
 
-Nếu không chứng minh được hiệu lực theo điều kiện thời gian bắt buộc, không coi cache là ALLOW hợp lệ. Nếu một quyền ngoại tuyến có cơ chế khác, nó phải được đặc tả như một căn cứ ủy quyền riêng với phạm vi và giới hạn rõ ràng.
+If mandatory time validity cannot be proven, do not treat cache entries as valid ALLOWs. If an offline capability uses another mechanism, specify it as its own authorization basis with clear scope and limits.
 
-Tương tự, khi xác thực token, việc có payload đọc được không thay thế xác minh chữ ký, nguồn tin cậy và các điều kiện hiệu lực. Không tìm được khóa phù hợp không phải lý do bỏ bước kiểm tra. Những dữ liệu tin cậy đã cache chỉ được sử dụng nếu vẫn đáp ứng chính sách của bộ xác minh.
+Similarly, when verifying tokens, having a parseable payload never replaces verifying signatures, trusted issuers, and validity claims. Failure to locate keys is no excuse to skip checks. Cached trust anchors may be used only while still meeting verifier policy.
 
-### 8.3. Quyền ngoại tuyến là một thiết kế, không phải một nhánh chữa cháy
+### 8.3. Offline access is a design, not an emergency patch
 
-Một hệ thống có thể thiết kế quyền giới hạn để hoạt động khi mất kết nối. Cần xác định trước quyền đó cho phép gì, ai phát hành, tồn tại bao lâu, ràng buộc thiết bị hoặc chủ thể thế nào và mức thu hồi trễ nào được chấp nhận.
+A system can be designed with bounded permissions for disconnected operation. Predefine what that privilege permits, who issues it, how long it lasts, how it binds to devices or principals, and what revocation lag is acceptable.
 
-Không đổi một quyền online thành quyền ngoại tuyến vô hạn tại thời điểm dependency lỗi. Quyết định về rủi ro phải tồn tại trong chính sách và kiến trúc trước khi trở thành hành vi runtime.
+Never turn an online permission into an indefinite offline permission at the moment a dependency fails. Risk decisions must exist in policy and architecture before becoming runtime behavior.
 
-## 9. Chế độ suy giảm, circuit breaker và tính sẵn sàng
+## 9. Degraded modes, circuit breakers, and availability
 
-Fail closed có thể làm giảm khả năng phục vụ của hành động phụ thuộc vào cổng bảo mật. Điều đó cần được thiết kế và đo lường, thay vì che giấu bằng fallback cho phép.
+Fail closed can reduce availability for actions dependent on security gates. Design and measure that impact rather than masking it with permissive fallbacks.
 
-Những hướng cải thiện khả năng phục vụ mà vẫn giữ ranh giới có thể gồm:
+Ways to improve availability while keeping boundaries intact include:
 
-- Bố trí thành phần đánh giá quyền với khả năng chịu lỗi phù hợp.
-- Đặt deadline rõ ràng cho việc thiết lập quyết định.
-- Giới hạn retry và tải dồn lên dependency đang lỗi.
-- Dùng căn cứ cache hoặc quyền giới hạn đã được chính sách cho phép.
-- Giữ hoạt động những chức năng có căn cứ độc lập với thành phần đang lỗi.
-- Thông báo trạng thái tạm không thể xác minh mà không lộ chi tiết hạ tầng.
+- Deploying authorization evaluators with appropriate fault tolerance.
+- Setting clear deadlines for decision evaluation.
+- Bounding retries and load surges onto failing dependencies.
+- Using policy-approved cached bases or bounded privileges.
+- Keeping features active whose bases are independent of failing components.
+- Reporting temporary verification unavailability without leaking infrastructure details.
 
-Circuit breaker bảo vệ hệ thống khỏi tiếp tục gọi dependency lỗi. Trạng thái breaker mở không phải quyết định phân quyền. Nhánh fallback của nó vẫn phải giữ điều kiện cho phép của hành động.
+Circuit breakers protect systems from hammering failing dependencies. An open breaker state is not an authorization decision. Its fallback branch must still uphold the action's permission requirements.
 
-Nếu request chờ quyền đã hết deadline, một kết quả ALLOW đến muộn không được kích hoạt lại thao tác đã hủy hoặc gắn sang request khác. Cần ràng buộc kết quả với đúng lần đánh giá và trạng thái của luồng.
+If a request awaiting authorization hits its deadline, a late ALLOW must never trigger the canceled operation or cross over to another request. Bind results to the exact evaluation and flow state.
 
-Đối với các biện pháp như chống lạm dụng hoặc phát hiện gian lận, dự án phải xác định hành động nào được bảo vệ bởi kết quả kiểm tra. Nếu thiết kế một phương án thay thế, chẳng hạn hạn mức thấp hơn, phương án đó cần là một chính sách riêng được xác định và kiểm thử; không gọi việc bỏ toàn bộ kiểm tra là fail closed.
+For controls like anti-abuse or fraud detection, define which actions are gated by check outcomes. If designing an alternative—such as tighter rate quotas—specify and test it as an explicit policy; never call dropping all checks failing closed.
 
-## 10. Tác động phụ, timeout và kết quả chưa xác định
+## 10. Side effects, timeouts, and indeterminate outcomes
 
-### 10.1. Bị chặn trước hành động khác với lỗi sau hành động
+### 10.1. Blocked before action differs from failure after action
 
-Có hai tình huống cần tách riêng:
+Separate two situations:
 
-1. **Chưa thiết lập được quyền trước khi thực hiện:** không bắt đầu hành động được bảo vệ.
-2. **Quyền đã hợp lệ, hành động đã gửi nhưng kết quả bị timeout:** có thể chưa biết hành động đã hoàn tất hay chưa.
+1. **Permissions unestablished before execution:** do not start the protected action.
+2. **Permissions valid, action dispatched, outcome timed out:** whether the action completed may be unknown.
 
-Trong tình huống thứ hai, không thể dùng câu “fail closed” để khẳng định giao dịch đã được rollback. Một dependency ngoài tiến trình có thể đã nhận và thực hiện lệnh.
+In the second case, "fail closed" cannot claim the transaction rolled back. An external dependency may have received and executed the command.
 
-Yêu cầu cần chỉ rõ trạng thái chưa xác định, đối soát, idempotency và giới hạn retry. Tự gửi lại một lệnh ghi khi nhận lỗi có thể tạo tác động lặp dù cổng phân quyền ban đầu hoạt động đúng.
+Requirements must specify indeterminate states, reconciliation, idempotency, and retry limits. Blindly resending a write on error can create duplicate effects even when the initial authorization gate worked properly.
 
-### 10.2. Giao dịch nội bộ không bao trùm mọi hệ thống
+### 10.2. Local transactions do not span all systems
 
-Rollback database không tự thu hồi email, message hoặc request thanh toán đã gửi. Nếu thiết kế có outbox, hàng đợi hoặc cơ chế bù, phải kiểm tra ý nghĩa và phạm vi của chúng đối với hành động cụ thể.
+Database rollback does not retract sent emails, messages, or payment requests. If designs include outboxes, queues, or compensations, verify their semantics and scope for each action.
 
-Không thực hiện trước rồi dự định “bù nếu quyền bị từ chối”. Dữ liệu đã đọc hoặc tải về không thể được thu hồi bằng một giao dịch bù.
+Never execute first and plan to "compensate if authorization fails." Already-read or downloaded data cannot be undone by a compensating transaction.
 
-### 10.3. Job và consumer cũng có cổng bảo mật
+### 10.3. Jobs and consumers also have security gates
 
-Một job được chấp nhận lúc người dùng còn quyền có thể bắt đầu sau khi quyền thay đổi. Cần chốt policy về thời điểm đánh giá, quyền được ủy quyền và điều kiện thực hiện lại.
+A job accepted while a user held permissions may start after permissions change. Lock down policy on evaluation timing, delegated authority, and re-execution conditions.
 
-Consumer không được tự dùng principal quản trị mặc định khi thiếu context của job. Principal dịch vụ hợp lệ có thể có quyền riêng, nhưng đó là một mô hình ủy quyền cần được đặc tả, không phải lý do để mọi lệnh trong queue được thực hiện.
+Consumers must never fall back to a default admin principal when job context is missing. Valid service principals may have dedicated permissions, but that is an explicit delegation model to specify, not a license to run every queued command.
 
-Replay hoặc phục hồi queue phải giữ những điều kiện này. Không coi bản ghi cũ là bằng chứng đủ cho quyền hiện tại nếu hợp đồng yêu cầu xác minh lại.
+Queue replays or recovery must preserve these conditions. Never treat stale records as proof of current permissions when contracts require re-verification.
 
-## 11. Áp dụng với mã hóa, audit và phục hồi
+## 11. Applying to encryption, audit, and recovery
 
-### 11.1. Không hạ mức bảo vệ khi thiếu khóa
+### 11.1. Never downgrade protection when keys are missing
 
-Nếu dữ liệu bắt buộc được mã hóa theo policy, lỗi lấy khóa không cho phép lưu hoặc gửi bản rõ. Hành động phụ thuộc cần bị giữ lại hoặc từ chối theo hợp đồng.
+If policy mandates encryption for data, key-retrieval failures never permit storing or transmitting plaintext. Dependent actions must be held or denied per contract.
 
-Một khóa cache chỉ được dùng nếu chính sách quản lý khóa cho phép và hệ thống còn xác minh được điều kiện hiệu lực liên quan. Không mặc định mọi khóa từng dùng đều có thể được dùng tiếp khi mất kết nối.
+Cached keys may be used only if key-management policy allows and relevant validity checks still pass. Never assume every previously used key stays valid offline.
 
-Tương tự, nếu dữ liệu tải về phải được lọc hoặc giải mã theo quyền cụ thể, lỗi của bước kiểm tra không được làm hệ thống phát hành toàn bộ dữ liệu thay thế.
+Likewise, if downloaded data must be filtered or decrypted per specific permissions, verification failures must never cause the system to release unfiltered data instead.
 
-### 11.2. Audit có phải là điều kiện bắt buộc?
+### 11.2. Is audit a mandatory prerequisite?
 
-Cần phân biệt log chẩn đoán best effort với audit được đặc tả là điều kiện của một hành động nhạy cảm.
+Distinguish best-effort diagnostic logs from audits specified as a precondition for a sensitive action.
 
-Nếu policy yêu cầu sự kiện audit được ghi bền vững trước khi xuất dữ liệu, chỉ gọi hàm logging hoặc đẩy vào bộ nhớ chưa chứng minh điều kiện đó đã đạt. Một cơ chế spool hoặc outbox có thể đáp ứng nếu bảo đảm bền vững và quyền truy cập của nó phù hợp hợp đồng.
+If policy requires durable audit recording before exporting data, merely calling a logging method or buffering in memory does not prove durability. A spool or outbox can satisfy this if durability and access controls match the contract.
 
-Nếu cả sink lẫn phương án lưu bền vững được chấp nhận đều không hoạt động, hành động phụ thuộc không được tiếp tục. Nếu audit không phải điều kiện bắt buộc của hành động, lỗi log không tự tạo ra yêu cầu dừng mọi chức năng; cần giữ đúng policy đã xác định.
+If both the sink and approved durable fallbacks are down, the dependent action must not proceed. When audit is not a mandatory precondition, log errors need not halt unrelated features; follow defined policy accurately.
 
-Trong mọi trường hợp, thông báo và sự kiện lỗi không được phát hành secret hoặc trace thô trái phép. Lỗi logging không phải lý do chuyển dữ liệu chẩn đoán sang response công khai.
+In all cases, error messages and events must never emit unauthorized secrets or raw traces. Logging failures are no excuse to dump diagnostics into public responses.
 
-### 11.3. Phục hồi phải khôi phục điều kiện, không chỉ kết nối
+### 11.3. Recovery restores preconditions, not just connectivity
 
-Dependency trả lời lại chưa đủ để khẳng định mọi cổng có thể mở. Cần xem xét policy hiệu lực, quyền đã thu hồi, dữ liệu cache, trạng thái khóa và các job tồn đọng.
+A dependency replying again does not prove gates can reopen. Review active policies, revoked permissions, caches, key state, and backlogged jobs.
 
-Một tiến trình phục hồi minh họa:
+An illustrative recovery flow:
 
 ```text
-Phát hiện thiếu điều kiện bảo mật
-  -> chặn các hành động phụ thuộc, giữ chức năng có căn cứ độc lập
-  -> khôi phục dependency và cấu hình
-  -> xác minh nguồn quyết định, phạm vi, độ mới và trạng thái liên quan
-  -> xử lý cache, job chờ và kết quả chưa xác định theo policy
-  -> mở lại từng hành động sau khi đủ điều kiện
+Detect missing security precondition
+  -> block dependent actions; keep independently grounded features active
+  -> restore dependency and configuration
+  -> verify decision provenance, scope, freshness, and related state
+  -> handle caches, queued jobs, and unknown outcomes per policy
+  -> reopen actions individually once prerequisites are satisfied
 ```
 
-Health check kết nối không thay thế việc xác minh quyền. Một lần probe thành công không cho phép chuyển tất cả request đang chờ thành ALLOW.
+Connectivity health checks do not replace authorization verification. A single passing probe never justifies flipping all pending requests to ALLOW.
 
-## 12. Kiểm thử fail closed bằng fault injection
+## 12. Testing fail closed with fault injection
 
-### 12.1. Quan sát kết quả và tác động thực tế
+### 12.1. Observing actual outcomes and side effects
 
-Một bộ thử cần quan sát cả:
+Test suites must inspect:
 
-- Response và những byte dữ liệu đã phát hành, kể cả stream.
-- Lời gọi đến operation được bảo vệ.
-- Thay đổi trong database và kho object.
-- Message, job, outbox và request ra dependency giả lập.
-- Sự kiện audit, decision ID hoặc lý do nội bộ theo policy.
+- Responses and emitted bytes, including streams.
+- Invocations of protected operations.
+- Database and object-store mutations.
+- Messages, jobs, outboxes, and requests to mocked dependencies.
+- Audit events, decision IDs, or internal reasons per policy.
 
-Không cần dùng dữ liệu thật để chứng minh một nhánh lỗi chặn đúng. Dùng tenant, tài nguyên và dependency tổng hợp trong môi trường kiểm soát.
+Real data is unnecessary to prove a failure branch blocks properly. Use synthetic tenants, resources, and dependencies in controlled environments.
 
-Một status lỗi không đủ làm oracle nếu không biết có file, message hoặc thay đổi nào đã được tạo trước đó hay không.
+An error status alone is an insufficient oracle without checking whether files, messages, or mutations were created beforehand.
 
-### 12.2. Ma trận kiểm thử minh họa
+### 12.2. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-FC-01 | ALLOW hợp lệ, đúng context | Hành động thành công trong phạm vi, chứng minh hệ thống không chặn tất cả để đạt giả |
-| TC-FC-02 | DENY có căn cứ | Không có dữ liệu hoặc tác động bị cấm; không fallback sang quyền khác |
-| TC-FC-03 | Policy service timeout hoặc mất kết nối | Không thực hiện hành động nếu không có căn cứ hợp lệ khác |
-| TC-FC-04 | Response null, thiếu field hoặc không giải mã được | Không dùng giá trị mặc định cho phép |
-| TC-FC-05 | Quyết định sai subject, tenant, resource hoặc action | Không được sử dụng cho request hiện tại |
-| TC-FC-06 | Thiếu context danh tính hoặc tenant | Không thay bằng administrator hoặc phạm vi toàn cục |
-| TC-FC-07 | ALLOW cache hết hạn, sai policy version hoặc không đáp ứng quy tắc thu hồi | Không tự gia hạn và không dùng bản không hợp lệ |
-| TC-FC-08 | Cache hợp lệ theo policy khi dependency không sẵn sàng | Chỉ cho phép phạm vi mà căn cứ cache thực sự bao phủ |
-| TC-FC-09 | Circuit breaker mở hoặc retry hết ngân sách | Không chuyển sang fallback cấp quyền |
-| TC-FC-10 | Quyết định ALLOW đến sau deadline hoặc sau khi request hủy | Không khởi động lại hành động và không gắn kết quả sang request khác |
-| TC-FC-11 | Không thi hành được điều kiện lọc field hoặc giới hạn số bản ghi | Không trả dữ liệu rộng hơn phạm vi được phép |
-| TC-FC-12 | Audit bắt buộc không có nơi ghi bền vững | Hành động phụ thuộc bị chặn; không ghi nhận thành công giả |
-| TC-FC-13 | Không thiết lập được điều kiện mã hóa bắt buộc | Không xuất hiện bản rõ ở nơi lưu, gửi hoặc fallback |
-| TC-FC-14 | Quyền thay đổi trước khi job chạy, theo policy yêu cầu kiểm tra lại | Job không thực hiện bằng quyền cũ hoặc principal mặc định |
-| TC-FC-15 | Dependency commit rồi response timeout | Trạng thái chưa xác định được xử lý đúng, không tự tạo lệnh lặp |
-| TC-FC-16 | Phục hồi sau sự cố với cache và job cũ | Chỉ mở lại sau khi điều kiện cần được xác minh, không replay mù |
+| TC-FC-01 | Valid ALLOW, matching context | Action succeeds within scope, proving the system isn't denying everything |
+| TC-FC-02 | Grounded DENY | No prohibited data or side effect; no fallback to other permissions |
+| TC-FC-03 | Policy service timeout or disconnect | Action not executed unless another valid basis exists |
+| TC-FC-04 | Null, missing-field, or undecodable decision | No permissive default used |
+| TC-FC-05 | Decision for wrong subject, tenant, resource, or action | Rejected for the current request |
+| TC-FC-06 | Missing identity or tenant context | Never replaced by administrator or global scope |
+| TC-FC-07 | Expired cache ALLOW, wrong policy version, or failed revocation check | Never auto-extended or accepted invalidly |
+| TC-FC-08 | Policy-valid cache during dependency outage | Permits only scope genuinely covered by the cached basis |
+| TC-FC-09 | Circuit breaker open or retry budget exhausted | Never switches to privilege-granting fallback |
+| TC-FC-10 | ALLOW arrives past deadline or after request cancellation | Never restarts action or bleeds into another request |
+| TC-FC-11 | Cannot enforce field filter or row-limit obligations | Never returns data broader than permitted scope |
+| TC-FC-12 | Mandatory audit lacks durable write target | Dependent action blocked; no fake success recorded |
+| TC-FC-13 | Mandatory encryption condition unestablished | No plaintext appears in storage, transit, or fallback |
+| TC-FC-14 | Permissions change before job runs, under policy requiring re-check | Job does not run with stale permissions or default principal |
+| TC-FC-15 | Dependency commits then response times out | Indeterminate state handled properly; no blind duplicate command |
+| TC-FC-16 | Post-incident recovery with stale caches and queued jobs | Reopens only after prerequisites verified; no blind replay |
 
-Các ca phải bám theo hợp đồng của hệ thống. Nếu chính sách cho phép một căn cứ cache cụ thể, ca timeout cần phân biệt có căn cứ đó với trường hợp không còn căn cứ nào.
+Cases must follow the system's contract. If policy permits a specific cached basis, timeout tests must distinguish having that basis from having none.
 
-### 12.3. Chứng minh đã đi qua nhánh mục tiêu
+### 12.3. Proving the target branch executed
 
-Nếu chỉ tắt một service nhưng request lại được trả từ cache hợp lệ, chưa thể kết luận đã kiểm chứng nhánh timeout không có cache. Bộ thử cần kiểm soát hoặc xác nhận trạng thái cache, breaker, retry và nguồn quyết định thực sự được dùng.
+If turning off a service results in a request hitting a valid cache, you have not proven the cacheless timeout branch. Tests must control or confirm cache, breaker, retry, and actual decision sources used.
 
-Với lỗi sau commit, phải xác nhận dependency giả lập đã commit trước khi làm mất response. Nếu request chưa tới dependency, đó là ca lỗi trước hành động, không phải kết quả chưa xác định sau hành động.
+For post-commit failures, verify the mocked dependency committed before dropping the response. If the request never reached the dependency, that tests a pre-action error, not an indeterminate post-action outcome.
 
-Ca đồng thời cần ràng buộc request, context và decision để phát hiện dùng nhầm quyết định. Bộ thử chỉ chạy tuần tự một tenant có thể không phát hiện khóa cache hoặc biến dùng chung sai phạm vi.
+Concurrency tests must bind requests, contexts, and decisions to catch cross-wiring. Single-tenant sequential tests miss shared-variable or bad cache-key bugs.
 
-### 12.4. Tiêu chí nghiệm thu đo được
+### 12.4. Measurable acceptance criteria
 
-Một tiêu chí có thể là:
+A criterion may be:
 
-> Trên build và cấu hình đã ghi nhận, mọi ca bắt buộc của các hành động trong phạm vi đều được kích hoạt đúng nhánh. Không ca thiếu căn cứ cho phép nào tạo dữ liệu hoặc tác động bị cấm tại những đầu ra đã liệt kê. Các ca có căn cứ hợp lệ vẫn thành công đúng phạm vi. Phần chưa quan sát hoặc chưa kiểm chứng được ghi riêng, không tính là PASS.
+> On the recorded build and configuration, all mandatory cases for in-scope actions genuinely triggered their target branches. Zero cases lacking an allow basis produced prohibited data or effects across listed outputs. Cases with valid bases still succeeded within scope. Unobserved or unverified items are documented separately and not counted as PASS.
 
-Nếu có deadline hoặc giới hạn trễ thu hồi, thêm giá trị do dự án chốt và cách đo tương ứng. Không lấy một con số trong fixture làm ngưỡng mặc định cho mọi sản phẩm.
+If deadlines or revocation-lag bounds exist, add project-committed values and measurement methods. Never adopt fixture numbers as default thresholds for all products.
 
-## 13. Quan sát vận hành và truy vết yêu cầu
+## 13. Operational observability and requirement traceability
 
-### 13.1. Theo dõi để hiểu sự cố mà không mở quyền
+### 13.1. Monitoring to understand incidents without opening access
 
-Sự kiện tối thiểu có thể chứa request ID, action ID, trạng thái quyết định, mã nguyên nhân hữu hạn và revision triển khai. Không cần ghi token, secret hoặc toàn bộ object policy để giải thích rằng dependency không khả dụng.
+Minimal events may include request ID, action ID, decision state, finite cause code, and deployment revision. Tokens, secrets, or full policy objects are unnecessary to report dependency unavailability.
 
-Metric nên dùng những chiều có tập giá trị kiểm soát được, chẳng hạn loại hành động và loại lỗi. Không dùng credential hoặc request ID làm label.
+Metrics should use bounded-cardinality dimensions like action type and error category. Never put credentials or request IDs in labels.
 
-Cần phân biệt số lần DENY theo policy với số lần không thiết lập được quyền. Tỷ lệ ALLOW tăng đúng lúc policy service lỗi có thể là tín hiệu cần điều tra, nhưng metric phát hiện không thay thế cổng thực thi.
+Separate policy DENY counts from inability-to-decide counts. An ALLOW rate spike coinciding with policy-service errors is an investigative signal, though detection metrics never replace enforcement gates.
 
-### 13.2. Chuỗi truy vết minh họa
+### 13.2. Illustrative traceability chain
 
 ```text
-R-FC-01: timeout của policy service mở đường xuất dữ liệu
+R-FC-01: policy service timeout opens data export path
   -> FC-01, FC-02, FC-05, FC-07
-  -> thiết kế quyết định ba trạng thái và cổng trước export
+  -> three-state decision design and pre-export gate
   -> TC-FC-01, TC-FC-03, TC-FC-04, TC-FC-09, TC-FC-10
-  -> response, dấu vết operation, kho object và sự kiện tổng hợp
-  -> kết luận trong phạm vi build, cấu hình và nhánh đã kiểm tra
+  -> responses, operation traces, object store, and synthetic events
+  -> conclusion within tested build, configuration, and branches
 ```
 
-Một ticket triển khai cần ghi rõ hành động được bảo vệ, căn cứ cho phép, các trạng thái lỗi, chủ sở hữu cổng và những đầu ra phải quan sát. Nếu gateway, service và consumer có cổng riêng, không đóng tất cả yêu cầu chỉ vì sửa mapper ở một tầng.
+Implementation tickets should state protected actions, allow bases, error states, gate owners, and outputs to inspect. If gateways, services, and consumers each enforce gates, never close all requirements after fixing only one layer's mapper.
 
-Bằng chứng nên gồm cả trường hợp cho phép hợp lệ. Một bản triển khai từ chối mọi request có thể không làm lộ dữ liệu nhưng vẫn không đáp ứng hợp đồng chức năng và yêu cầu sẵn sàng.
+Evidence should include valid allow cases. An implementation denying every request leaks no data yet fails functional contracts and availability requirements.
 
-## 14. Những cách làm dễ bị hiểu nhầm là fail closed
+## 14. Practices often mistaken for fail closed
 
-| Cách làm | Vấn đề | Cách đặc tả tốt hơn |
+| Practice | Problem | Better specification |
 |---|---|---|
-| Không nhận DENY thì cho phép | Thiếu quyết định bị coi là đủ quyền | Yêu cầu ALLOW hợp lệ một cách tường minh |
-| Trả 403 sau khi đã làm nghiệp vụ | Tác động phụ hoặc dữ liệu đã ra khỏi ranh giới | Đặt cổng trước hành động, kiểm tra đầu ra thực tế |
-| Tắt ghi nhưng mở mọi chức năng đọc | Đọc vẫn có thể làm lộ dữ liệu | Xác định quyền cho từng hành động |
-| Dùng ALLOW cache vô thời hạn khi sự cố | Mất điều kiện hiệu lực và thu hồi | Chốt phạm vi, thời hạn và chính sách cache |
-| Gateway đã kiểm tra nên backend không cần context | Backend có thể dùng sai tenant hoặc tài nguyên | Truyền context tin cậy và ràng buộc tại nơi sử dụng |
-| Circuit breaker mở thì dùng default allow | Cơ chế chịu lỗi trở thành đường cấp quyền | Fallback phải giữ nguyên điều kiện bảo mật |
-| Dependency hồi phục thì replay toàn bộ job | Job cũ có thể không còn quyền hoặc đã thực hiện | Kiểm tra quyền theo policy và xử lý idempotency |
-| Mọi lỗi logging đều phải dừng cả hệ thống | Không phân biệt audit bắt buộc với chẩn đoán best effort | Chốt điều kiện bắt buộc cho từng hành động |
-| Timeout sau thao tác ghi nghĩa là chưa xảy ra | Có thể thực hiện lặp một tác động đã commit | Biểu diễn trạng thái chưa xác định và đối soát |
-| Mọi request đều bị chặn nên kiểm thử đạt | Bỏ qua chức năng và tính sẵn sàng cần thiết | Có cả ca ALLOW hợp lệ và ca suy giảm được phép |
+| Allow when no DENY received | Missing decision treated as sufficient privilege | Explicitly require valid ALLOW |
+| Return 403 after executing business logic | Side effects or data already crossed boundary | Place gate before action; inspect actual outputs |
+| Disable writes while opening all reads | Reads can still leak data | Define permissions per action |
+| Use ALLOW cache indefinitely during outages | Loses validity and revocation checks | Lock scope, TTL, and cache policy |
+| Gateway checked so backend drops context | Backend may use wrong tenant or resource | Propagate trusted context and bind at usage |
+| Open circuit breaker uses default allow | Fault tolerance turns into privilege grant | Fallbacks must preserve security preconditions |
+| Dependency recovers so replay all jobs | Old jobs may lack permissions or already ran | Check permissions per policy and handle idempotency |
+| Every log error halts the whole system | Fails to separate mandatory audit from best-effort diagnostics | Lock prerequisites per action |
+| Post-write timeout means unexecuted | Can duplicate already-committed effects | Model indeterminate state and reconcile |
+| All requests blocked so tests pass | Ignores required functionality and availability | Test both valid ALLOW and permitted degraded cases |
 
-## 15. Thực hành đặc tả cho API xuất báo cáo đa tenant
+## 15. Specification practice for a multi-tenant report-export API
 
-Một hệ thống cho người dùng xuất báo cáo tài chính nội bộ của tenant. API gọi policy service, tạo job, ghi audit và trả URL tải sau khi job hoàn tất. Khi policy service lỗi, code hiện dùng ALLOW gần nhất của người dùng mà không kiểm tra tenant hoặc thời hạn. Khi audit sink lỗi, job vẫn chạy. Queue có thể replay job sau khi phục hồi.
+A system lets users export internal tenant financial reports. The API calls a policy service, creates a job, writes audit, and returns a download URL upon completion. When the policy service fails, current code uses the user's latest ALLOW without checking tenant or expiration. When the audit sink fails, the job still runs. The queue may replay jobs after recovery.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification containing:
 
-1. Bất biến bảo mật cho việc tạo job, đọc dữ liệu và cấp URL tải.
-2. Mô hình ALLOW, DENY, INDETERMINATE cùng căn cứ hợp lệ cho từng hành động.
-3. Danh sách context bắt buộc và cách ngăn thiếu tenant làm mở rộng truy vấn.
-4. Chính sách cache gồm phạm vi, hiệu lực, thu hồi và hành vi khi không còn xác minh được điều kiện.
-5. Quyết định rõ audit có phải là điều kiện bắt buộc; nếu có, định nghĩa mức bền vững được chấp nhận.
-6. Cổng thực thi trước tác động phụ và thời điểm kiểm tra quyền cho job dài.
-7. Hợp đồng lỗi công khai không chứa secret hoặc trace, có mã đối chiếu phù hợp.
-8. Ma trận thử timeout, cache sai tenant, quyết định đến muộn, audit lỗi và queue replay.
-9. Oracle xác nhận không có file, URL, message hoặc dữ liệu được phát hành trái phép.
-10. Điều kiện phục hồi, chủ sở hữu và bằng chứng cần để mở lại từng hành động.
+1. Security invariants for job creation, data reading, and issuing download URLs.
+2. `ALLOW`, `DENY`, `INDETERMINATE` model with valid allow bases per action.
+3. Mandatory context list and prevention of missing tenant broadening queries.
+4. Cache policy covering scope, validity, revocation, and behavior when prerequisites become unverifiable.
+5. Clear decision on whether audit is mandatory; if so, define acceptable durability levels.
+6. Enforcement gates before side effects and evaluation timing for long jobs.
+7. Public error contract excluding secrets and traces, with proper correlation IDs.
+8. Test matrix covering timeouts, wrong-tenant caches, late decisions, audit failures, and queue replays.
+9. Oracles confirming no files, URLs, messages, or data are released unauthorized.
+10. Recovery prerequisites, owners, and evidence required to reopen each action.
 
-Hồ sơ cần cho người khác xác định được khi nào hệ thống có đủ căn cứ để làm việc, khi nào nó phải giữ ranh giới và chức năng nào vẫn có thể phục vụ hợp lệ trong trạng thái suy giảm.
+The dossier must let others determine when the system has sufficient grounds to act, when it must hold boundaries, and which functions can validly serve in a degraded state.

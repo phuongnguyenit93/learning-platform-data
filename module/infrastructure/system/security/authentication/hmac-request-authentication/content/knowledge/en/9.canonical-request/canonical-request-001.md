@@ -1,39 +1,39 @@
-# Canonical request là gì? Chuẩn hóa HTTP request để ký HMAC
+# What Is a Canonical Request? Normalizing an HTTP Request for HMAC Signing
 
-> **Chương:** Canonical request  
-> **Chủ đề:** Canonical request là gì  
-> **Ngữ cảnh:** Hệ thống xác thực HTTP request bằng HMAC và shared secret. Người gửi và người xác minh phải tạo cùng một biểu diễn byte của method, URI, các header và/hoặc body theo một **hợp đồng ký**. Bài này tập trung vào khái niệm canonical request, lý do cần chuẩn hóa, những quy tắc phải thỏa thuận và cách tránh lỗi giữa client, server, proxy/gateway.
+> **Chapter:** Canonical request  
+> **Topic:** What a canonical request is  
+> **Context:** HTTP request authentication systems using HMAC and a shared secret. The sender and verifier must produce the exact same byte representation of the method, URI, headers, and/or body under a **signing contract**. This lesson focuses on the canonical request concept, why canonicalization is needed, the rules that must be agreed upon, and how to avoid mismatches across the client, server, and proxy/gateway.
 
-## 1. Định nghĩa ngắn gọn
+## 1. Brief Definition
 
-**Canonical request** là **biểu diễn chuẩn tắc, có cấu trúc và xác định được** của những thành phần HTTP request mà hai phía đã thống nhất cần bảo vệ bằng chữ ký.
+A **canonical request** is a **canonical, structured, and deterministic representation** of the HTTP request components that both parties have agreed to protect with a signature.
 
-Thay vì ký một chuỗi tùy tiện như `POST /orders` hoặc toàn bộ request ở dạng text do thư viện HTTP tự in ra, client tạo một chuỗi byte theo quy tắc rõ ràng. Server **tự tạo lại đúng chuỗi byte đó từ request thực sự nhận được ở điểm xác minh**, rồi tính HMAC để so sánh với chữ ký client gửi.
+Instead of signing an arbitrary string like `POST /orders` or the full text representation printed by an HTTP library, the client constructs a byte sequence according to explicit rules. The server **reconstructs that exact byte sequence from the request actually received at the verification boundary**, then computes the HMAC to compare against the signature sent by the client.
 
 ```text
 HTTP request
     |
     v
-Chọn các trường được bảo vệ
+Select protected fields
 (method, authority, path, query, headers, body digest, ...)
     |
     v
-Chuẩn hóa theo hợp đồng ký (canonicalization)
+Normalize according to the signing contract (canonicalization)
     |
     v
 Canonical request bytes
     |
     v
-String-to-sign bytes (có thể thêm version / domain separator)
+String-to-sign bytes (optionally adding version / domain separator)
     |
     v
 HMAC-SHA256(shared secret, string-to-sign bytes)
     |
     v
-Signature tag -> encode -> truyền trong HTTP
+Signature tag -> encode -> transmit in HTTP
 ```
 
-Ví dụ, một hợp đồng tự định nghĩa có thể quy định:
+For example, a custom contract may specify:
 
 ```text
 canonicalRequest =
@@ -46,44 +46,44 @@ canonicalRequest =
     LOWERCASE_HEX_SHA256_RAW_BODY
 ```
 
-**Không tồn tại một canonical request format duy nhất cho mọi hệ thống HMAC.** Định dạng trên chỉ minh họa. Nếu triển khai theo một chuẩn cụ thể như HTTP Message Signatures (RFC 9421), phải tuân thủ **quy tắc signature base và covered components của chính chuẩn đó**, không tự áp một format khác rồi gọi là tương thích.
+**There is no single canonical request format for all HMAC systems.** The format above is illustrative only. If implementing a specific standard such as HTTP Message Signatures (RFC 9421), you must follow **that standard's own signature base and covered components rules**, rather than applying a different format and calling it compatible.
 
-Canonical request không phải chữ ký; nó là **đầu vào trước khi ký**. Bản thân nó thường chứa dữ liệu công khai, không phải shared secret.
+The canonical request is not the signature itself; it is the **pre-signing input**. It usually contains public request data rather than the shared secret.
 
-## 2. Vì sao không ký trực tiếp chuỗi HTTP “nhìn thấy được”?
+## 2. Why Not Sign the "Visible" HTTP String Directly?
 
-Cùng một HTTP request ở mức ứng dụng có thể có nhiều cách biểu diễn trên mạng:
+The same application-level HTTP request can have multiple representations on the wire:
 
-- Header name có thể là `Content-Type` hoặc `content-type`.
-- Query có thể xuất hiện theo thứ tự khác: `?a=1&b=2` so với `?b=2&a=1`.
-- Một byte trong URI có thể biểu diễn bằng ký tự trực tiếp hoặc percent-encoding theo quy tắc hợp lệ.
-- Proxy có thể đổi host, cắt path prefix, chuyển HTTP/1.1 sang HTTP/2, thêm `X-Forwarded-*`.
-- JSON có thể có hoặc không có khoảng trắng, newline, hoặc thứ tự thuộc tính khác nhau.
-- Một header có thể bị lặp hoặc gộp theo cách các framework xử lý khác nhau.
-- Request body có thể được truyền bằng chunking hoặc theo cơ chế HTTP/2 frame; các byte **framing** không phải nội dung ứng dụng cần ký.
+- A header name may be `Content-Type` or `content-type`.
+- Query parameters may appear in different orders: `?a=1&b=2` versus `?b=2&a=1`.
+- A byte in a URI may be represented as a literal character or via percent-encoding under valid rules.
+- A proxy may rewrite the host, strip a path prefix, translate HTTP/1.1 to HTTP/2, or add `X-Forwarded-*`.
+- JSON may or may not have whitespace, newlines, or different property ordering.
+- A header may be repeated or folded differently across frameworks.
+- The request body may be transmitted using chunking or HTTP/2 frames; **framing** bytes are not the application content to be signed.
 
-Nếu mỗi phía lấy `request.toString()` hoặc serialize một cấu trúc HTTP theo cách riêng để ký, dù dùng **cùng secret và HMAC-SHA256**, HMAC có thể khác chỉ vì **byte signing input khác**.
+If each side calls `request.toString()` or serializes an HTTP structure in its own way for signing, even with the **same secret and HMAC-SHA256**, the HMAC can differ simply because the **signing input bytes differ**.
 
-Tuy nhiên, canonicalization **không phải** “xóa mọi khác biệt” hoặc “cứ sort tất cả là an toàn”. Nếu tầng xác minh coi hai request là giống nhau nhưng backend thực thi chúng theo hai nghĩa khác nhau, attacker có thể lợi dụng chính phép chuẩn hóa đó.
+However, canonicalization is **not** "erasing every difference" or "sorting everything is always safe." If the verification layer treats two requests as identical while the backend executes them with two different meanings, an attacker can exploit that very normalization.
 
-### Hai yêu cầu đối với thiết kế canonicalization
+### Two Requirements for Canonicalization Design
 
-1. **Deterministic (xác định):** cùng một request theo ngữ nghĩa đã được hợp đồng định nghĩa phải tạo **cùng một chuỗi byte ký** ở client và server.
-2. **Unambiguous (không nhập nhằng):** hai request **có ý nghĩa bảo mật/nghiệp vụ khác nhau** không được vô tình bị gom thành cùng chuỗi byte ký. Trường mơ hồ nên bị từ chối, hoặc chỉ được chuẩn hóa khi mọi thành phần phía sau diễn giải giống nhau.
+1. **Deterministic:** the same request according to the semantics defined by the contract must produce the **exact same signing byte sequence** on both client and server.
+2. **Unambiguous:** two requests with **different security or business meanings** must not accidentally collapse into the same signing byte sequence. Ambiguous fields should be rejected, or normalized only when all downstream components interpret them identically.
 
-Ví dụ, nếu verifier đọc tham số đầu tiên của `?role=user&role=admin` nhưng backend lấy tham số cuối, hai tầng không cùng hiểu request. Giải pháp an toàn dễ kiểm chứng là **từ chối duplicate query key** nếu nghiệp vụ không cần chúng.
+For example, if the verifier reads the first parameter of `?role=user&role=admin` while the backend takes the last parameter, the two layers do not interpret the request the same way. A safe, verifiable solution is to **reject duplicate query keys** if the business logic does not need them.
 
-## 3. Canonical request, string-to-sign và HMAC tag khác nhau
+## 3. Differences Between Canonical Request, String-to-Sign, and HMAC Tag
 
-| Thuật ngữ | Là gì? | Có cần secret? |
+| Term | What is it? | Requires the secret? |
 | --- | --- | --- |
-| **HTTP request** | Method, target, headers, body được truyền từ client, có thể qua proxy. | Không. |
-| **Canonical request** | Biểu diễn chuẩn của các thành phần được hợp đồng lựa chọn và quy định chính xác cách ghép. | Không. |
-| **String-to-sign** | Dữ liệu cuối cùng được đưa vào HMAC, thường có version/domain separator và canonical request. | Không. |
-| **Shared secret** | Khóa đối xứng của một credential, được giữ kín và quản lý theo client. | Chính là bí mật. |
-| **HMAC tag/signature** | Kết quả `HMAC(secret, stringToSignBytes)`. | **Có**: cần khả năng dùng secret để tạo tag. |
-| **Signature transport** | Cách gửi key ID, version, timestamp, nonce và tag qua HTTP. | Không cần gửi secret. |
-| **Body digest** | Ví dụ SHA-256 trên raw body bytes, đưa vào canonical request để ràng buộc payload. | Không, nhưng digest phải nằm trong dữ liệu được HMAC bảo vệ. |
+| **HTTP request** | Method, target, headers, and body transmitted from the client, possibly through a proxy. | No. |
+| **Canonical request** | Canonical representation of the contract-selected components and exact concatenation rules. | No. |
+| **String-to-sign** | Final data passed into HMAC, typically containing a version/domain separator and the canonical request. | No. |
+| **Shared secret** | Symmetric key of a credential, kept confidential and managed per client. | It is the secret itself. |
+| **HMAC tag/signature** | Output of `HMAC(secret, stringToSignBytes)`. | **Yes**: requires access to the secret to compute the tag. |
+| **Signature transport** | How key ID, version, timestamp, nonce, and tag are sent over HTTP. | Does not send the secret. |
+| **Body digest** | For example, SHA-256 over raw body bytes, included in the canonical request to bind the payload. | No, but the digest must be inside the HMAC-protected data. |
 
 ```mermaid
 flowchart LR
@@ -91,39 +91,39 @@ flowchart LR
     A --> C["SHA-256(raw body bytes)"]
     C --> B
     B --> D["Canonical request"]
-    D --> E["String-to-sign với version"]
-    K["Shared secret theo keyId"] --> F["HMAC-SHA256"]
+    D --> E["String-to-sign with version"]
+    K["Shared secret by keyId"] --> F["HMAC-SHA256"]
     E --> F
-    F --> T["Tag 32 byte"]
+    F --> T["32-byte tag"]
     T --> H["Base64URL, X-Signature"]
 ```
 
-**Quan trọng:** SHA-256 của body **không tự xác thực client**, vì ai có body cũng tính lại được digest. Nó chỉ giúp đưa dấu vân tay payload vào dữ liệu được HMAC ký. HMAC cũng không mã hóa request và không tự chống replay; hệ thống vẫn cần TLS, timestamp/nonce và kiểm tra phân quyền.
+**Important:** The SHA-256 of the body **does not authenticate the client by itself**, because anyone who has the body can recompute the digest. It only binds a payload fingerprint into the data signed by HMAC. HMAC also does not encrypt the request and does not prevent replay on its own; the system still requires TLS, timestamp/nonce checks, and authorization enforcement.
 
-## 4. Thành phần nào của HTTP request nên đưa vào canonical request?
+## 4. Which HTTP Request Components Should Be Included in the Canonical Request?
 
-Câu trả lời phải xuất phát từ **những dữ liệu có ảnh hưởng đến routing, danh tính, quyền và nghiệp vụ**, không phải danh sách header chung cho mọi API.
+The answer must derive from **data that affects routing, identity, permissions, and business logic**, not a generic header list copied across every API.
 
-| Thành phần | Cách bảo vệ thường gặp | Điều có thể xảy ra nếu bỏ sót |
+| Component | Common protection approach | What can happen if omitted |
 | --- | --- | --- |
-| **HTTP method** | Dùng chính xác method theo quy tắc đã định nghĩa. | Chữ ký cho `GET` có thể bị dùng với `POST` nếu server không ràng buộc method. |
-| **Authority / host** | Ký authority chuẩn nếu nó quyết định domain/service/tenant. | Request có thể bị chuyển tới virtual host hoặc tenant khác. |
-| **Path** | Canonical path theo quy tắc URI/route rõ ràng. | Có thể đổi endpoint/tài nguyên mà tag vẫn được chấp nhận. |
-| **Query** | Canonical query bao gồm tên, giá trị và các trường ảnh hưởng nghiệp vụ. | Đổi `orderId`, `amount` hoặc tham số routing ngoài phần ký. |
-| **Signed headers** | Tập header bắt buộc, tên/value canonical và danh sách tên đã ký. | Đổi `Content-Type` hoặc metadata có tác động mà HMAC vẫn đúng. |
-| **Body** | Hash **raw body bytes** rồi đưa digest vào canonical request, hoặc ký body trực tiếp. | Có thể sửa payload mà không làm tag đổi. |
-| **Key ID** | Ràng buộc trong dữ liệu ký; đồng thời tra registry đáng tin. | Rủi ro nhầm credential nếu mapping/kiểm tra thiết kế yếu. |
-| **Timestamp** | Ký giá trị với đơn vị và grammar chính xác. | Attacker có thể sửa thời gian để né freshness window. |
-| **Nonce** | Ký nonce và kiểm tính dùng một lần. | Attacker có thể thay nonce để phát lại request cũ. |
-| **Protocol version** | Gắn trong string-to-sign hay metadata được ký theo hợp đồng. | Nguy cơ nhầm signing contract hoặc downgrade. |
+| **HTTP method** | Use the exact method according to defined rules. | A signature for `GET` could be reused with `POST` if the server does not bind the method. |
+| **Authority / host** | Sign canonical authority if it determines domain/service/tenant. | The request could be routed to a different virtual host or tenant. |
+| **Path** | Canonical path following clear URI/route rules. | The endpoint/resource could be changed while the tag is still accepted. |
+| **Query** | Canonical query covering names, values, and business-affecting parameters. | `orderId`, `amount`, or routing parameters could be altered outside the signed portion. |
+| **Signed headers** | Required header set, canonical names/values, and signed header name list. | `Content-Type` or impactful metadata could be altered while HMAC still passes. |
+| **Body** | Hash **raw body bytes** and include the digest in the canonical request, or sign the body directly. | Payload could be modified without changing the tag. |
+| **Key ID** | Bound inside the signed data; also looked up in a trusted registry. | Risk of credential confusion if mapping/verification is weakly designed. |
+| **Timestamp** | Sign the value with an exact unit and grammar. | An attacker could alter the timestamp to evade the freshness window. |
+| **Nonce** | Sign the nonce and enforce single use. | An attacker could replace the nonce to replay an old request. |
+| **Protocol version** | Embedded in string-to-sign or signed metadata per the contract. | Risk of signing contract confusion or downgrade. |
 
-Một số trường **thường không nên đưa trực tiếp** vào canonical request: chính header chứa **signature** đầu ra, hoặc các header hop-by-hop dễ bị proxy thay đổi như `Connection` và `Transfer-Encoding`. Nhưng quyết định cụ thể còn tùy hợp đồng và điểm xác minh.
+Some fields **should generally not be placed directly** in the canonical request: the output **signature** header itself, or hop-by-hop headers easily modified by proxies such as `Connection` and `Transfer-Encoding`. However, specific choices depend on the contract and verification point.
 
-**Nguyên tắc lựa chọn:** nếu thay đổi một trường có thể thay đổi **hành động, đối tượng, tenant, quyền hoặc cách parse body**, trường đó phải được ràng buộc mật mã **hoặc** được một lớp tin cậy khác cố định/bảo vệ rõ ràng.
+**Selection principle:** if changing a field can alter the **action, target object, tenant, permissions, or body parsing**, that field must be cryptographically bound **or** explicitly fixed/protected by another trust layer.
 
-## 5. Ví dụ một canonical request hoàn chỉnh về cấu trúc
+## 5. Example of a Structurally Complete Canonical Request
 
-Giả sử một merchant gọi API thanh toán:
+Suppose a merchant calls a payment API:
 
 ```http
 POST /v1/payments?orderId=42&currency=VND HTTP/1.1
@@ -137,22 +137,22 @@ X-Signature: v1=<BASE64URL_HMAC_TAG>
 {"amount":100000}
 ```
 
-Đây là **request minh họa**, với timestamp/nonce cố định cho mục đích giảng giải; không dùng lại chúng ở giao dịch thực. `<BASE64URL_HMAC_TAG>` không phải tag được tính sẵn.
+This is an **illustrative request**, with a fixed timestamp/nonce for teaching purposes; do not reuse them in real transactions. `<BASE64URL_HMAC_TAG>` is not a precomputed tag.
 
-### Hợp đồng ký minh họa `HMAC-SHA256/v1`
+### Illustrative Signing Contract `HMAC-SHA256/v1`
 
-Để client và server cùng tạo được kết quả, ví dụ này quy định:
+So that client and server produce the same result, this example specifies:
 
-1. Method chuyển sang chữ hoa ASCII; **chỉ chấp nhận danh sách method mà API hỗ trợ**.
-2. Authority dùng dạng canonical `api.example.test` được cấu hình cho API; nếu routing đa host/port, phải xác định cách biểu diễn authority theo hợp đồng.
-3. Path là `/v1/payments` và query được chuẩn hóa theo **tên tham số và giá trị**: `currency=VND&orderId=42`. Ví dụ chỉ dùng ASCII đơn giản; các ký tự percent-encoded cần quy tắc rõ hơn ở mục sau.
-4. Signed headers bắt buộc gồm `content-type`, `x-key-id`, `x-nonce`, `x-timestamp`, sắp xếp **theo tên đã được quy định**. Tên lower-case, giá trị chuẩn hóa theo quy tắc thống nhất, không có header trùng tên.
-5. Dòng cuối là `lowercaseHex(SHA256(rawBodyBytes))`, tính trên đúng các byte của body `{"amount":100000}`, **không thêm newline cuối**.
-6. Các dòng nối bằng **LF** (byte `0A`), không phải CRLF, và không có LF cuối chuỗi.
-7. `stringToSign = "HMAC-SHA256/v1\n" + canonicalRequest`; tag là `HMAC-SHA256(secretBytes, UTF8(stringToSign))`.
-8. Header `X-Signature` chỉ chở kết quả `v1=Base64URLNoPadding(tagBytes)`, **không nằm trong canonical request** của hợp đồng này.
+1. Method is converted to ASCII uppercase; **only the list of methods supported by the API is accepted**.
+2. Authority uses the canonical form `api.example.test` configured for the API; for multi-host/port routing, the contract must define how authority is represented.
+3. Path is `/v1/payments` and query is normalized by **parameter name and value**: `currency=VND&orderId=42`. The example uses simple ASCII only; percent-encoded characters require stricter rules covered in a later section.
+4. Required signed headers are `content-type`, `x-key-id`, `x-nonce`, `x-timestamp`, ordered **by the specified names**. Names are lowercase, values are normalized under a uniform rule, and duplicate header names are forbidden.
+5. The final line is `lowercaseHex(SHA256(rawBodyBytes))`, computed over the exact bytes of the body `{"amount":100000}` with **no trailing newline**.
+6. Lines are joined with **LF** (byte `0A`), not CRLF, with no trailing LF at the end of the string.
+7. `stringToSign = "HMAC-SHA256/v1\n" + canonicalRequest`; the tag is `HMAC-SHA256(secretBytes, UTF8(stringToSign))`.
+8. The `X-Signature` header only carries the result `v1=Base64URLNoPadding(tagBytes)` and **is not included in the canonical request** under this contract.
 
-Khi thực hiện chuẩn hóa, canonical request có **cấu trúc**:
+After canonicalization, the canonical request has the following **structure**:
 
 ```text
 POST
@@ -167,9 +167,9 @@ content-type;x-key-id;x-nonce;x-timestamp
 <SHA256_RAW_BODY_HEX_64_CHAR>
 ```
 
-Dòng `<SHA256_RAW_BODY_HEX_64_CHAR>` là **placeholder**, phải thay bằng digest hex thực được tính từ raw body trước khi ký; không được ký nguyên placeholder. Trong ví dụ, **giá trị của query đã được sắp xếp lại** so với request gốc theo chính sách `v1`. Điều này chỉ an toàn khi backend và verifier hiểu hai thứ tự là tương đương và không có duplicate/ordering-sensitive semantics.
+The line `<SHA256_RAW_BODY_HEX_64_CHAR>` is a **placeholder** and must be replaced with the actual hex digest computed from the raw body before signing; never sign the literal placeholder. In the example, **query parameters were reordered** compared to the original request per the `v1` policy. This is safe only when the backend and verifier treat both orderings as equivalent and there are no duplicate or ordering-sensitive semantics.
 
-Sau đó:
+Then:
 
 ```text
 canonicalBytes = UTF8(canonicalRequest)
@@ -178,124 +178,124 @@ tag = HMAC-SHA256(sharedSecretBytes, stringToSignBytes)
 X-Signature = "v1=" + BASE64URL_NO_PADDING(tag)
 ```
 
-**Kích thước:** HMAC-SHA256 tạo 32 byte tag; khi mã hóa Base64URL không padding sẽ dài 43 ký tự. Base64URL là **encoding để truyền**, không phải mã hóa bảo mật và không thay shared secret.
+**Size:** HMAC-SHA256 produces a 32-byte tag; when encoded with unpadded Base64URL it is 43 characters long. Base64URL is a **transport encoding**, not security encryption, and does not replace the shared secret.
 
-## 6. Chuẩn hóa từng thành phần: chính xác đến từng byte
+## 6. Canonicalizing Each Component: Exact Down to the Byte
 
 ### 6.1. Method
 
-Chỉ ký **HTTP method được hỗ trợ** theo biểu diễn thỏa thuận. Ví dụ `POST`, `GET`, `DELETE`. Hợp đồng ký dùng chữ hoa cho những method đã quy định; không tùy tiện coi method tùy biến là tương đương sau khi đổi case nếu hệ thống không chứng minh được.
+Sign only **supported HTTP methods** using the agreed representation, such as `POST`, `GET`, `DELETE`. The signing contract uses uppercase for specified methods; do not arbitrarily treat custom methods as equivalent after case folding unless the system proves it safe.
 
-**Bài kiểm tra:** lấy chữ ký `GET /v1/orders/42` thay vào `DELETE /v1/orders/42` phải làm tag không khớp nếu method nằm trong signing input.
+**Verification check:** substituting the signature from `GET /v1/orders/42` into `DELETE /v1/orders/42` must cause a tag mismatch when the method is in the signing input.
 
 ### 6.2. Authority / Host
 
-`Host` trên HTTP/1.1 và `:authority` trên HTTP/2/HTTP/3 có thể là các nguồn biểu diễn authority. Hợp đồng phải quy định:
+`Host` in HTTP/1.1 and `:authority` in HTTP/2/HTTP/3 can both represent authority. The contract must specify:
 
-- Có ký host/authority hay không, vì sao.
-- Lower-case tên DNS theo quy tắc nào; cách xử lý tên quốc tế hóa nếu hỗ trợ.
-- Có bỏ cổng mặc định không; có giữ cổng không mặc định không.
-- Cách biểu diễn địa chỉ IPv6 trong dấu ngoặc vuông.
-- Dữ liệu nào được tin khi reverse proxy thay `Host` hoặc truyền `X-Forwarded-Host`.
+- Whether host/authority is signed, and why.
+- Rules for lowercasing DNS names; how internationalized domain names are handled if supported.
+- Whether default ports are stripped and non-default ports are preserved.
+- How IPv6 addresses are represented in square brackets.
+- Which data is trusted when a reverse proxy rewrites `Host` or sends `X-Forwarded-Host`.
 
-Nếu service có nhiều tenant dựa trên hostname, **bỏ host khỏi phần ký thường nguy hiểm**. Nếu authority được cấu hình cố định ngoài request, verifier phải bảo đảm routing không thể bị thay bằng header attacker tự đặt.
+If a service is multi-tenant based on hostname, **omitting host from the signed portion is usually dangerous**. If authority is statically configured outside the request, the verifier must ensure routing cannot be altered by an attacker-supplied header.
 
-### 6.3. Path và percent-encoding
+### 6.3. Path and Percent-Encoding
 
-Hai request target có thể trông gần giống nhưng được router hiểu khác nhau:
+Two request targets can look nearly identical yet be interpreted differently by a router:
 
-| Biểu diễn | Câu hỏi phải trả lời |
+| Representation | Question to answer |
 | --- | --- |
-| `/a/b` so với `/a%2Fb` | Encoded slash có được decode thành dấu `/` phân tách segment không? |
-| `/a/../b` so với `/b` | Dot segments có bị collapse trước hay sau bước xác minh không? |
-| `/products/%41` so với `/products/A` | Unreserved character có được chuẩn hóa về cùng biểu diễn không? |
-| `/%2f` so với `/%2F` | Có chuẩn hóa hex digit trong percent-encoding thành chữ hoa không? |
-| `/café` so với chuỗi UTF-8 percent-encoded tương đương | Giao thức cho phép ký Unicode trực tiếp hay chỉ URI-encoded ASCII? |
+| `/a/b` vs `/a%2Fb` | Is an encoded slash decoded into a `/` segment separator? |
+| `/a/../b` vs `/b` | Are dot segments collapsed before or after verification? |
+| `/products/%41` vs `/products/A` | Are unreserved characters normalized to the same representation? |
+| `/%2f` vs `/%2F` | Are hex digits in percent-encoding normalized to uppercase? |
+| `/café` vs equivalent UTF-8 percent-encoded string | Does the protocol allow literal Unicode or only URI-encoded ASCII? |
 
-Không thể có quy tắc “decode toàn bộ rồi ký” an toàn cho mọi hệ thống. Encoded slash và dot segments có thể **thay routing** hoặc vượt qua các lớp kiểm tra khi verifier/backend khác quy tắc.
+There is no "decode everything then sign" rule that is safe for all systems. Encoded slashes and dot segments can **alter routing** or bypass checks when the verifier and backend follow different rules.
 
-**Cách tiếp cận:** định nghĩa chính xác cách chọn `raw path` hoặc `normalized path`; nếu có thể, **từ chối path mơ hồ** thay vì cố tự làm sạch. Phải kiểm thử cùng router/framework và gateway sẽ dùng trong production.
+**Approach:** define precisely how `raw path` or `normalized path` is chosen; where possible, **reject ambiguous paths** instead of trying to sanitize them yourself. Always test against the actual router/framework and gateway used in production.
 
-### 6.4. Query string
+### 6.4. Query String
 
-Với các tham số không nhạy thứ tự, có thể quy định sort theo **byte của tên và giá trị đã encode**; nhưng chỉ làm vậy nếu ứng dụng cũng coi các thứ tự là tương đương.
+For order-insensitive parameters, you can specify sorting by the **bytes of encoded names and values**, but only do so if the application also treats different orderings as equivalent.
 
-Những ca biên quan trọng:
+Important edge cases:
 
-| Trường hợp | Rủi ro nếu không định nghĩa |
+| Case | Risk if left undefined |
 | --- | --- |
-| `?a=1&b=2` so với `?b=2&a=1` | Client/server chọn thứ tự khác nhau. |
-| `?item=1&item=2` | Duplicate key có thể được parser lấy đầu, cuối hoặc thành list. |
-| `?flag` so với `?flag=` | Tham số thiếu dấu `=` có được coi như giá trị rỗng không? |
-| `?name=a+b` so với `?name=a%20b` | Trong ngữ cảnh khác nhau, `+` có thể là dấu cộng hoặc khoảng trắng. |
-| `?path=%2Fadmin` so với `?path=/admin` | Decode percent-encoding có đổi ngữ nghĩa của tham số? |
-| `?a=%61` so với `?a=a` | Có chuẩn hóa encoded unreserved chars không? |
-| `?x=1&x=2` sau proxy | Một hop có thể gộp/sắp lại tham số. |
+| `?a=1&b=2` vs `?b=2&a=1` | Client and server choose different orderings. |
+| `?item=1&item=2` | Duplicate keys may be parsed as first, last, or a list. |
+| `?flag` vs `?flag=` | Is a parameter without `=` treated as an empty value? |
+| `?name=a+b` vs `?name=a%20b` | Depending on context, `+` can mean a literal plus or a space. |
+| `?path=%2Fadmin` vs `?path=/admin` | Does percent-decoding alter the parameter's semantics? |
+| `?a=%61` vs `?a=a` | Are encoded unreserved characters normalized? |
+| `?x=1&x=2` behind a proxy | An intermediary hop may merge or reorder parameters. |
 
-**Không phải lúc nào sort query cũng đúng.** API có danh sách tham số trùng tên mà thứ tự có ý nghĩa phải **giữ thứ tự theo hợp đồng** hoặc thiết kế một biểu diễn nhiều giá trị được cả verifier/backend hiểu thống nhất. Với API không cần trùng key, **reject duplicate** thường dễ an toàn hơn.
+**Sorting the query is not always right.** APIs with repeated parameter names where order matters must **preserve order per the contract** or define a multi-value representation understood consistently by both verifier and backend. For APIs that do not need duplicate keys, **rejecting duplicates** is usually safer and simpler.
 
-Một lỗi nguy hiểm là verifier chỉ ký query sau khi parser lấy giá trị đầu tiên, nhưng service thực thi giá trị cuối cùng. Khi ấy chữ ký có thể hợp lệ cho **một thông điệp khác điều mà nghiệp vụ thực thi**.
+A dangerous bug occurs when the verifier signs the query after a parser picks the first value, while the service executes the last value. In that case, a signature can be valid for **a different message than what the business logic executes**.
 
 ### 6.5. Headers
 
-Trong HTTP, **tên header không phân biệt hoa/thường**. Tuy nhiên, **giá trị**, khoảng trắng, dấu phẩy và số lần xuất hiện có thể mang ý nghĩa.
+In HTTP, **header names are case-insensitive**. However, **values**, whitespace, commas, and occurrence counts can carry meaning.
 
-Hợp đồng ký cần quy định:
+The signing contract should specify:
 
-1. **Danh sách signed headers:** trường nào bắt buộc phải có; ví dụ `content-type`, `x-key-id`, `x-timestamp`, `x-nonce`.
-2. **Tên canonical:** lower-case và thứ tự sắp xếp được xác định rõ.
-3. **Giá trị canonical:** xử lý dấu cách đầu/cuối, horizontal tab, khoảng trắng liên tiếp ra sao; không tự thay đổi nội dung có ý nghĩa như quoted string.
-4. **Header trùng:** một hoặc nhiều giá trị có được phép không? Các header an ninh một giá trị nên **bị từ chối khi lặp**, thay vì cho verifier chọn một còn backend chọn giá trị khác.
-5. **Ký tự điều khiển:** từ chối CR/LF trong header value và mọi biểu diễn có nguy cơ tạo header injection hoặc canonical collision.
-6. **Header do proxy thêm:** có ý nghĩa nghiệp vụ hoặc security không? Nếu có thì phải xác minh nguồn và quy tắc ký, không tự tin `X-Forwarded-*` từ bên ngoài.
+1. **Signed headers list:** which fields are required, e.g., `content-type`, `x-key-id`, `x-timestamp`, `x-nonce`.
+2. **Canonical names:** lowercase and deterministic sort order.
+3. **Canonical values:** how leading/trailing spaces, horizontal tabs, and consecutive spaces are handled; never alter meaningful content inside quoted strings.
+4. **Duplicate headers:** are single or multiple values allowed? Single-valued security headers should be **rejected when duplicated**, rather than letting the verifier pick one value while the backend picks another.
+5. **Control characters:** reject CR/LF in header values and any representation that risks header injection or canonical collisions.
+6. **Proxy-added headers:** do they affect business logic or security? If so, verify their origin and signing rules rather than trusting external `X-Forwarded-*` headers.
 
-**Ví dụ:**
+**Example:**
 
 ```text
-Client gửi:       Content-Type: application/json
-Tên trong phần ký: content-type
-Dòng canonical:   content-type:application/json
+Client sends:         Content-Type: application/json
+Name in signed part:  content-type
+Canonical line:       content-type:application/json
 ```
 
-Nếu attacker thêm một `Content-Type: text/plain` thứ hai, verifier không nên đơn giản ký giá trị đầu tiên trong khi backend sử dụng giá trị thứ hai. Đầu vào **mơ hồ cần bị từ chối** theo hợp đồng minh họa.
+If an attacker adds a second `Content-Type: text/plain`, the verifier must not simply sign the first value while the backend uses the second. **Ambiguous input must be rejected** under the illustrative contract.
 
-**Không tự đưa header chứa chữ ký vào phần ký** nếu giao thức không quy định một cơ chế xử lý chữ ký vòng ngoài: `X-Signature` là đầu ra của HMAC. Metadata `x-key-id`, `x-timestamp`, `x-nonce` có thể và thường nên được ràng buộc trong signing input.
+**Do not include the output signature header in the signed input** unless the protocol defines an outer wrapping mechanism: `X-Signature` is the output of HMAC. Metadata `x-key-id`, `x-timestamp`, and `x-nonce` can and usually should be bound in the signing input.
 
-### 6.6. Body và body digest
+### 6.6. Body and Body Digest
 
-Có hai lựa chọn chính:
+There are two main options:
 
-- Ký trực tiếp **raw body bytes** đã được giao thức xác định.
-- Đưa `SHA-256(rawBodyBytes)` vào canonical request rồi ký canonical request bằng HMAC.
+- Directly sign the **raw body bytes** defined by the protocol.
+- Include `SHA-256(rawBodyBytes)` in the canonical request and sign the canonical request with HMAC.
 
-Cách thứ hai giúp độ dài canonical request cố định dù body lớn. Nhưng **body hash đứng riêng không xác thực** vì mọi bên đều tính được SHA-256 của body mới.
+The second approach keeps the canonical request length bounded even for large bodies. However, a **standalone body hash does not authenticate anything**, because any party can compute SHA-256 over a new body.
 
-Ví dụ hai JSON cùng ý nghĩa có thể khác raw bytes:
+For example, two semantically identical JSON payloads can have different raw bytes:
 
 ```json
 {"a":1,"b":2}
 ```
 
-và:
+and:
 
 ```json
 {"b":2,"a":1}
 ```
 
-Nếu ký raw body bytes thì hai digest khác nhau. **Không parse rồi serialize lại JSON trước khi hash**, trừ khi một quy tắc chuẩn hóa JSON đã được thống nhất đầy đủ. Cũng phải quy định body rỗng: SHA-256 của mảng byte rỗng có giá trị:
+When signing raw body bytes, the two digests differ. **Do not parse and re-serialize JSON before hashing**, unless a full JSON canonicalization rule has been agreed upon. An empty body must also be specified: SHA-256 of an empty byte array is:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb924
 27ae41e4649b934ca495991b7852b855
 ```
 
-Hai dòng chỉ dùng để hiển thị một digest hex 64 ký tự; **khi ký phải nối liền thành một dòng**.
+The two lines above are only for displaying a 64-character hex digest; **when signing, join them into a single line**.
 
-**Điểm xác minh byte:** body đi qua HTTP có thể được chunked, nén/gỡ nén hoặc biến đổi bởi gateway. Hợp đồng phải chỉ rõ ký **message content bytes tại đâu** (ví dụ sau khi loại transfer framing, trước bước giải mã `Content-Encoding`) và bảo đảm hai phía cùng dùng tập byte đó. Không giả định mọi framework đều trả đúng bản sao byte trước proxy.
+**Byte observation point:** an HTTP body may be chunked, compressed/decompressed, or transformed by a gateway. The contract must specify **where message content bytes are signed** (for example, after stripping transfer framing, before `Content-Encoding` decoding) and ensure both sides use that exact byte sequence. Do not assume every framework returns the exact pre-proxy byte copy.
 
-## 7. Java 17+: tạo canonical request từ các thành phần đã được chuẩn hóa
+## 7. Java 17+: Building a Canonical Request from Normalized Components
 
-Ví dụ này tập trung vào **ghép byte đúng hợp đồng ký**, không tự nhận rằng đã xử lý mọi URI và header của HTTP. Hàm yêu cầu caller cung cấp **authority, path, query và signed headers đã được validate/canonicalize** theo quy tắc của `v1`.
+This example focuses on **assembling bytes strictly according to the signing contract**, without claiming to handle all HTTP URI and header parsing. The caller is required to provide **validated/canonicalized authority, path, query, and signed headers** conforming to `v1` rules.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -309,12 +309,12 @@ import javax.crypto.spec.SecretKeySpec;
 public final class CanonicalRequestDemo {
     private CanonicalRequestDemo() {}
 
-    // Giả định các chuỗi đã được chuẩn hóa và kiểm tra ở lớp HTTP:
-    // - method: ASCII uppercase từ allowlist
-    // - authority: canonical host/port hợp lệ
-    // - path/query: canonical URI theo v1, reject ambiguity
-    // - signedHeaders: các dòng "name:value" đã sort/validate
-    // - signedHeaderNames: danh sách tên đồng nhất với signedHeaders
+    // Assumes strings are already normalized and validated at the HTTP layer:
+    // - method: ASCII uppercase from allowlist
+    // - authority: valid canonical host/port
+    // - path/query: canonical URI per v1, rejecting ambiguity
+    // - signedHeaders: sorted/validated "name:value" lines
+    // - signedHeaderNames: name list matching signedHeaders
     public static String canonicalRequest(
             String method,
             String authority,
@@ -332,21 +332,21 @@ public final class CanonicalRequestDemo {
         Objects.requireNonNull(signedHeaderNames);
         Objects.requireNonNull(rawBody);
 
-        // Demo: chống chèn dấu xuống dòng vào các field một dòng.
+        // Demo: prevent newline injection into single-line fields.
         for (String value : new String[] {
                 method, authority, path, query, signedHeaderNames }) {
             if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
                 throw new IllegalArgumentException("Unexpected CR/LF");
             }
         }
-        // signedHeaders có nhiều dòng LF có chủ đích; lớp HTTP phải kiểm
-        // từng tên/value, trùng lặp, control chars và thứ tự trước khi gọi.
+        // signedHeaders intentionally contains multiple LF-delimited lines; the HTTP
+        // layer must validate each name/value, duplicates, control chars, and order first.
 
         byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(rawBody);
         String bodyHash = HexFormat.of().formatHex(digest);
 
-        // Không thêm LF cuối chuỗi canonical.
+        // No trailing LF at the end of the canonical string.
         return String.join("\n",
                 method,
                 authority,
@@ -370,9 +370,9 @@ public final class CanonicalRequestDemo {
 }
 ```
 
-**Lưu ý phạm vi:** phương thức `canonicalRequest` ở trên **chỉ ghép các thành phần đã canonical**, không kiểm tra semantics của path/query, authority, danh sách signed headers, key ID, timestamp hoặc nonce. Trong production, **không lấy trực tiếp chuỗi do client cung cấp rồi truyền vào hàm như dữ liệu đã chuẩn hóa**; bộ canonicalizer phải đọc request tại điểm xác minh, kiểm tra/chuẩn hóa theo contract và reject trường mơ hồ.
+**Scope note:** the `canonicalRequest` method above **only concatenates already-canonicalized components**; it does not validate the semantics of path/query, authority, signed headers list, key ID, timestamp, or nonce. In production, **never take client-supplied strings directly and pass them in as normalized data**; the canonicalizer must read the request at the verification boundary, validate/normalize per contract, and reject ambiguous fields.
 
-### Ví dụ sử dụng
+### Usage Example
 
 ```java
 byte[] body = "{\"amount\":100000}"
@@ -394,23 +394,23 @@ String canonical = CanonicalRequestDemo.canonicalRequest(
         body
 );
 
-// secretBytes là key đã lấy từ kho bí mật qua key ID tương ứng.
-// Không log secret hoặc tag thực tế trong hệ thống production.
+// secretBytes is the key retrieved from the secret store for the corresponding key ID.
+// Never log actual secrets or tags in production.
 byte[] signature = CanonicalRequestDemo.hmacSha256(
         secretBytes, canonical);
 ```
 
-Trong đoạn trên, `secretBytes` là biến minh họa phải được cấp **bằng credential đúng** trước khi gọi; không lấy secret từ request. Mục tiêu là thấy được **biên giới giữa canonicalizer và JCA `Mac`**: JCA chỉ biết mảng byte, không biết URL hay headers của HTTP.
+In this snippet, `secretBytes` is an illustrative variable that must be provisioned **with the right credential** before calling; never extract the secret from the request. The goal is to show the **boundary between the canonicalizer and JCA `Mac`**: JCA only sees byte arrays, not HTTP URLs or headers.
 
-Server phải tự tạo `canonical` từ request nhận, lấy `secretBytes` qua registry và so sánh tag giải mã bằng `MessageDigest.isEqual(expected, supplied)` sau khi validate encoding/độ dài. Khi chữ ký hợp lệ mới tiến hành atomic claim nonce và kiểm tra authorization theo principal.
+The server must construct `canonical` from the received request, look up `secretBytes` via the registry, and compare the decoded tag using `MessageDigest.isEqual(expected, supplied)` after validating encoding and length. Only when the signature is valid should it proceed to atomically claim the nonce and check authorization for the principal.
 
-## 8. Canonical request qua proxy và API gateway
+## 8. Canonical Requests Through Proxies and API Gateways
 
-Một request có thể thay đổi giữa client và verifier:
+A request can change between the client and the verifier:
 
 ```mermaid
 flowchart LR
-    C["Client: ký canonical request"] --> G["Load balancer / gateway"]
+    C["Client: signs canonical request"] --> G["Load balancer / gateway"]
     G --> S["HMAC verifier"]
     S --> N["Nonce store"]
     S --> A["Authorization"]
@@ -418,177 +418,177 @@ flowchart LR
     R["Credential registry + secret store"] --> S
 ```
 
-Giả sử:
+Suppose:
 
 ```text
-Client ký:       POST https://api.example.test/public/v1/payments
-Gateway rewrite: POST http://payments.internal/v1/payments
-Server nhìn thấy: path=/v1/payments, host=payments.internal
+Client signs:     POST https://api.example.test/public/v1/payments
+Gateway rewrites: POST http://payments.internal/v1/payments
+Server sees:      path=/v1/payments, host=payments.internal
 ```
 
-Nếu client ký `/public/v1/payments` và `api.example.test` nhưng verifier ký `/v1/payments` và `payments.internal` thì HMAC có thể không khớp **dù cùng secret và body**.
+If the client signs `/public/v1/payments` and `api.example.test`, while the verifier uses `/v1/payments` and `payments.internal`, the HMAC will fail **even with the same secret and body**.
 
-Có hai kiến trúc thường gặp:
+There are two common architectures:
 
-| Kiến trúc | Điểm xác minh | Điều kiện an toàn |
+| Architecture | Verification point | Security conditions |
 | --- | --- | --- |
-| **Gateway xác minh** | Trước khi rewrite các phần HTTP được ký, hoặc tại điểm có đủ dữ liệu nguyên bản đáng tin. | Gateway strip header principal do client khai, xác thực HMAC và truyền danh tính qua kênh nội bộ được xác thực; backend không bị bypass. |
-| **Service xác minh** | Sau gateway. | Gateway bảo toàn dữ liệu ký hoặc truyền biểu diễn gốc qua kênh tin cậy theo hợp đồng; verifier không dựa vào `X-Forwarded-*` do attacker chèn. |
+| **Gateway verification** | Before rewriting signed HTTP parts, or at a point with trusted original data. | Gateway strips client-supplied principal headers, verifies HMAC, and forwards identity over an authenticated internal channel; backend cannot be bypassed. |
+| **Service verification** | Behind the gateway. | Gateway preserves signed data or forwards the original representation over a trusted channel per contract; verifier never relies on attacker-injected `X-Forwarded-*`. |
 
-Không phải mọi rewrite đều gây lỗi: một hợp đồng có thể chủ động ký một **logical request target chuẩn hóa** thay vì raw target, **nhưng phải** bảo đảm verifier và business layer hiểu cùng nội dung đã ký. Không được khắc phục mismatch bằng cách loại path, host hoặc query khỏi chữ ký khi chúng quyết định tenant hay quyền truy cập.
+Not every rewrite causes an error: a contract can intentionally sign a **normalized logical request target** instead of the raw target, **provided** the verifier and business layer interpret the exact same signed content. Never fix a mismatch by removing path, host, or query from the signature when they determine tenant or access rights.
 
-**Thử nghiệm bắt buộc:** gửi cùng các ca ký hợp lệ/sai signature qua HTTP/1.1, HTTP/2 nếu được hỗ trợ; qua ingress thực tế, qua load balancer, đến đúng nơi verifier; kiểm tra path prefix, query percent encoding, host/authority, header duplicate, body encoding và việc chuyển tiếp metadata.
+**Required testing:** send valid and invalid signature cases over HTTP/1.1 and HTTP/2 if supported; through the actual ingress and load balancer to the exact verifier; verify path prefixes, query percent-encoding, host/authority, duplicate headers, body encoding, and metadata forwarding.
 
-## 9. Canonical request còn liên quan gì đến replay, key rotation và phân quyền?
+## 9. How Canonical Requests Relate to Replay, Key Rotation, and Authorization
 
-Canonicalization **chỉ quyết định các byte được HMAC bảo vệ**. Những lớp an toàn khác cần làm đúng trách nhiệm riêng.
+Canonicalization **only determines the bytes protected by HMAC**. Other security layers must fulfill their own responsibilities.
 
-### 9.1. Timestamp và nonce phải được ràng buộc
+### 9.1. Timestamp and Nonce Must Be Bound
 
-Nếu server chỉ ký method, path, body mà để `X-Timestamp` và `X-Nonce` bên ngoài, attacker có thể sửa chúng trong request được chép lại mà HMAC không thay đổi.
+If the server only signs method, path, and body while leaving `X-Timestamp` and `X-Nonce` outside, an attacker can modify them in a captured request without changing the HMAC.
 
-Một luồng xác minh hợp lý:
+A sound verification flow:
 
-1. Kiểm cú pháp request và các trường bắt buộc, giới hạn độ dài và từ chối đầu vào mơ hồ.
-2. Tra `X-Key-Id` ở registry để lấy đúng secret, principal, trạng thái, version và môi trường.
-3. Kiểm timestamp trong cửa sổ hợp lệ, chẳng hạn `abs(serverNow - signedTimestamp) <= 300` giây.
-4. Canonicalize request, **bao gồm timestamp và nonce** như hợp đồng; tính HMAC và so sánh tag.
-5. Chỉ sau chữ ký hợp lệ, **atomic claim `(keyId, nonce)`** trong kho replay dùng chung mọi instance.
-6. Nếu nonce trùng hoặc store lỗi với endpoint nhạy cảm, **fail closed** theo chính sách.
-7. Gán authenticated principal từ credential đã xác minh và **kiểm authorization** trên tài nguyên/tenant.
+1. Validate request syntax and required fields, enforce length limits, and reject ambiguous input.
+2. Look up `X-Key-Id` in the registry to retrieve the matching secret, principal, status, version, and environment.
+3. Verify the timestamp is within the allowed window, e.g., `abs(serverNow - signedTimestamp) <= 300` seconds.
+4. Canonicalize the request, **including timestamp and nonce** per contract; compute HMAC and compare tags.
+5. Only after a valid signature, **atomically claim `(keyId, nonce)`** in a replay store shared across all instances.
+6. If the nonce is duplicated or the store errors on a sensitive endpoint, **fail closed** according to policy.
+7. Bind the authenticated principal from the verified credential and **check authorization** on the resource/tenant.
 
-Nonce TTL phải bao phủ **toàn bộ thời gian** timestamp có thể còn hợp lệ. Với cửa sổ đối xứng ±300 giây, timestamp tương lai có thể hợp lệ từ `T-300` đến `T+300`; TTL 300 giây tính từ lần nhận sớm nhất có thể không đủ.
+The nonce TTL must cover the **entire duration** for which the timestamp can remain valid. With a symmetric ±300-second window, a future-dated timestamp can remain valid from `T-300` to `T+300`; a 300-second TTL measured from earliest receipt may not be enough.
 
-### 9.2. Key rotation không được làm mơ hồ phiên bản
+### 9.2. Key Rotation Must Not Ambiguate Versions
 
-Khi client chuyển từ credential `merchant-42-k1` sang `merchant-42-k2`, server cần biết **khóa nào** tạo chữ ký:
+When a client rotates from credential `merchant-42-k1` to `merchant-42-k2`, the server needs to know **which key** created the signature:
 
-- Key ID phải ánh xạ tới secret, principal, trạng thái, thời hạn và môi trường trong registry đáng tin.
-- Trong giai đoạn overlap thông thường, verifier có thể chấp nhận k1 và k2 nếu cả hai còn hiệu lực; sau thời điểm thu hồi phải từ chối k1.
-- Key ID được **ràng buộc trong canonical request** theo hợp đồng; version ký được ràng buộc trong `stringToSign`.
-- Đổi khóa **không bắt buộc** đổi định dạng canonicalization; `v1` là version giao thức, còn `k2` là version credential.
-- Khi nghi secret bị lộ, cần revoke/rotate và điều tra; canonicalization không bảo vệ trước bên đã có secret.
+- Key ID must map to secret, principal, status, expiration, and environment in a trusted registry.
+- During a normal overlap period, the verifier may accept both k1 and k2 if both are valid; after revocation, k1 must be rejected.
+- Key ID is **bound in the canonical request** per contract; signing version is bound in `stringToSign`.
+- Rotating keys **does not require** changing the canonicalization format; `v1` is the protocol version, whereas `k2` is the credential version.
+- When a secret is suspected compromised, revoke/rotate and investigate; canonicalization does not protect against someone who already holds the secret.
 
-### 9.3. Authentication không phải authorization
+### 9.3. Authentication Is Not Authorization
 
-Một request có HMAC hợp lệ cho credential `merchant-42` chỉ giúp server **xác thực quyền sử dụng secret của merchant-42 đối với các byte đã ký**. Nó không có nghĩa merchant-42 được quyền sửa giao dịch của merchant-99.
+A request with a valid HMAC for credential `merchant-42` only proves to the server **authorization to use merchant-42's secret for the signed bytes**. It does not mean merchant-42 is allowed to modify merchant-99's transactions.
 
-Sau xác thực, ứng dụng phải kiểm chính sách access control trên endpoint, tenant, tài nguyên và hành động. Không lấy `merchantId` trong query/body làm **principal** chỉ vì nó có trong canonical request; principal phải đến từ credential đã được xác minh.
+After authentication, the application must check access control policies on the endpoint, tenant, resource, and action. Never treat `merchantId` in the query or body as the **principal** merely because it appears in the canonical request; the principal must come from the verified credential.
 
-## 10. Lỗi thiết kế canonical request thường gặp
+## 10. Common Canonical Request Design Mistakes
 
-| Lỗi | Vì sao sai hoặc nguy hiểm? | Cách khắc phục |
+| Mistake | Why is it wrong or dangerous? | How to fix |
 | --- | --- | --- |
-| Ký kết quả `request.toString()` | Mỗi framework/proxy biểu diễn HTTP khác nhau. | Định nghĩa canonical format byte-level độc lập serialization tùy ý. |
-| Chỉ ký body, bỏ method/path/query | Có thể thay hành động hoặc tài nguyên mà tag vẫn đúng. | Ký mọi trường có ảnh hưởng đến nghiệp vụ và security boundary. |
-| Đưa chính `X-Signature` vào signing input của custom scheme | Dẫn tới phụ thuộc vòng giữa input và tag. | Ký metadata cần thiết, không ký tag đầu ra của cùng phép tính. |
-| Sort query mà backend xử lý duplicate key theo thứ tự | Các request khác nghĩa có thể trở thành một canonical string. | Từ chối duplicate hoặc định nghĩa xử lý nhất quán end-to-end. |
-| Decode toàn bộ path trước ký | Có thể làm encoded slash/dot segments biến thành route khác. | Canonicalize theo router và contract; reject ambiguous representations. |
-| `SHA256(JsonObject.toString())` | Byte khác body thực và serialization thay đổi. | Hash raw bytes tại điểm xác minh đã định nghĩa. |
-| Không định nghĩa UTF-8 và LF/CRLF | Hai phía tạo byte khác nhau. | Ghi rõ encoding, separators, trailing newline. |
-| Header trùng nhưng verifier chỉ lấy giá trị đầu | Business layer có thể dùng giá trị khác. | Reject duplicate security-relevant headers; thống nhất parser. |
-| Sử dụng `X-Forwarded-Host` do client cung cấp | Attacker có thể thay nguồn authority đã ký. | Chỉ tin giá trị do trusted proxy loại bỏ/thiết lập lại. |
-| Ký timestamp/nonce sai đơn vị hoặc không đưa vào HMAC | Có thể lỗi verify hoặc replay metadata. | Contract định nghĩa epoch seconds, grammar, nonce và signed header. |
-| Một version contract thay đổi nhưng không gắn version vào signing input | Rủi ro nhầm lẫn cross-protocol/downgrade. | Domain separation và version binding; policy phía server. |
-| Tự bỏ qua xác minh khi đi qua gateway mà không khớp chữ ký | Mất authentication. | Xác định điểm ký/kiểm, bảo toàn byte, fail closed. |
-| Gọi `Mac.reset()` thay cho xây lại request/đổi key | Reset chỉ quản lý state của `Mac`, không sửa canonicalization hoặc credential. | Tạo bytesToSign đúng và `Mac.init(selectedKey)` tương ứng. |
-| HMAC hợp lệ nên cho truy cập mọi tài nguyên | Nhầm authentication với authorization. | Kiểm quyền riêng trên principal đã xác thực và resource đích. |
+| Signing `request.toString()` | Each framework/proxy represents HTTP differently. | Define a byte-level canonical format independent of arbitrary serialization. |
+| Signing only the body, omitting method/path/query | Action or target resource can be swapped while tag still passes. | Sign every field affecting business logic and security boundaries. |
+| Putting `X-Signature` itself in custom scheme signing input | Creates circular dependency between input and tag. | Sign required metadata, not the output tag of the same computation. |
+| Sorting query while backend processes duplicate keys by order | Requests with different meanings can collapse into one canonical string. | Reject duplicates or define consistent end-to-end handling. |
+| Decoding the entire path before signing | Can turn encoded slashes/dot segments into a different route. | Canonicalize aligned with router and contract; reject ambiguous representations. |
+| `SHA256(JsonObject.toString())` | Bytes differ from actual body and change across serializations. | Hash raw bytes at the defined verification point. |
+| Not defining UTF-8 and LF/CRLF | Both sides produce different bytes. | Specify encoding, separators, and trailing newline behavior explicitly. |
+| Duplicate headers where verifier picks only the first value | Business layer may use a different value. | Reject duplicate security-relevant headers; align parsers. |
+| Using client-supplied `X-Forwarded-Host` | Attacker can alter the signed authority source. | Trust only values stripped and reset by a trusted proxy. |
+| Signing timestamp/nonce with wrong unit or omitting from HMAC | Can fail verification or allow replay metadata tampering. | Contract specifies epoch seconds, grammar, nonce, and signed headers. |
+| Changing contract version without binding version in signing input | Risk of cross-protocol confusion or downgrade. | Domain separation and version binding; server-side policy. |
+| Skipping verification behind a gateway on signature mismatch | Breaks authentication. | Fix signing/verification point, preserve bytes, fail closed. |
+| Calling `Mac.reset()` instead of rebuilding request/switching key | Reset only manages `Mac` state, not canonicalization or credentials. | Construct proper `bytesToSign` and call `Mac.init(selectedKey)`. |
+| Granting access to all resources because HMAC is valid | Confuses authentication with authorization. | Enforce separate authorization on the authenticated principal and target resource. |
 
-## 11. Bộ kiểm thử canonical request
+## 11. Canonical Request Test Suite
 
-Chuẩn bị **một request hợp lệ**, client A/B có secret khác nhau, credential registry và nonce store chung, đi qua đường ingress giống môi trường production. Với các ca kiểm tra chữ ký, giữ nguyên secret và chỉ thay **một đặc tính** tại một thời điểm.
+Prepare **one valid request**, clients A/B with distinct secrets, a shared credential registry and nonce store, routing through a production-like ingress path. For signature checks, keep the secret constant and vary **one property** at a time.
 
-| # | Ca kiểm thử | Kết quả kỳ vọng |
+| # | Test case | Expected result |
 | --- | --- | --- |
-| 1 | Cùng canonical fields, cùng body bytes và same key. | Canonical bytes và HMAC tag giống nhau ở hai phía. |
-| 2 | Đổi method `POST` thành `GET`, giữ tag cũ. | Signature không khớp. |
-| 3 | Đổi path hoặc order ID có ảnh hưởng nghiệp vụ, giữ tag cũ. | Signature không khớp nếu path/query nằm trong dữ liệu ký. |
-| 4 | Đổi thứ tự hai query params không nhạy thứ tự. | Canonical query giống nhau **chỉ khi** hợp đồng và backend coi chúng tương đương. |
-| 5 | Thêm query key trùng `orderId` hoặc `role`. | Từ chối request mơ hồ theo contract minh họa. |
-| 6 | Gửi path có `%2F`, dot segments hoặc percent-encoding không canonical. | Từ chối hoặc canonicalize thống nhất theo contract/router; không ký khác điều backend thực thi. |
-| 7 | Đổi `Content-Type` trong tập signed headers. | HMAC mismatch. |
-| 8 | Gửi hai `X-Key-Id` hoặc hai `X-Timestamp` khác nhau. | Từ chối duplicate headers, không chọn tùy tiện. |
-| 9 | Đổi chữ hoa/thường của **tên** header. | Canonical tên giống nhau nếu header hợp lệ và value không đổi. |
-| 10 | Đổi header value/OWS ngoài những quy tắc đã được hợp đồng normalize. | Từ chối hoặc tag thay đổi; tránh parser mismatch. |
-| 11 | Đổi một byte raw body, giữ tag cũ. | Body SHA-256 đổi, HMAC không khớp. |
-| 12 | Hai JSON cùng ý nghĩa nhưng byte khác (thứ tự field/whitespace). | Digest khác nếu ký raw bytes; không tự serialize lại. |
-| 13 | Body rỗng, digest SHA-256 empty bytes. | Digest đúng `e3b0...b855`, không thay bằng chuỗi rỗng nếu contract yêu cầu digest. |
-| 14 | Thay `X-Timestamp` hoặc `X-Nonce` nhưng không ký lại. | Signature mismatch. |
-| 15 | Phát lại request đã ký với nonce trùng. | Bị từ chối replay dù tag còn đúng. |
-| 16 | Ký bằng secret B nhưng gửi key ID A. | Xác thực thất bại; không gán principal A. |
-| 17 | Dùng key đã revoke/expired. | Từ chối theo credential status dù HMAC đúng với khóa cũ. |
-| 18 | Proxy rewrite host/path prefix/query trước verifier. | Hợp đồng xác định dữ liệu gốc tin cậy; mismatch phải bị từ chối an toàn. |
-| 19 | Chuyển HTTP/1.1 sang HTTP/2, thay case header name. | Xác minh tương đương nếu contract chuẩn hóa đúng và dữ liệu được bảo toàn. |
-| 20 | Backend có thể bị gọi trực tiếp bỏ qua HMAC gateway. | Bị chặn qua mạng/xác thực nội bộ; không tin principal tự khai. |
-| 21 | Nonce store không khả dụng cho thao tác nhạy cảm. | Fail closed theo chính sách, không cho request vượt qua replay control. |
-| 22 | Client A có signature hợp lệ nhưng truy cập tài nguyên B. | Authentication có thể thành công; authorization từ chối. |
+| 1 | Same canonical fields, same body bytes, same key. | Canonical bytes and HMAC tag match on both sides. |
+| 2 | Change method `POST` to `GET`, keep old tag. | Signature mismatch. |
+| 3 | Change path or business-impacting order ID, keep old tag. | Signature mismatch when path/query are in signed data. |
+| 4 | Swap two order-insensitive query parameters. | Same canonical query **only if** contract and backend treat them as equivalent. |
+| 5 | Add duplicate query key `orderId` or `role`. | Reject ambiguous request per illustrative contract. |
+| 6 | Send path with `%2F`, dot segments, or non-canonical percent-encoding. | Reject or canonicalize consistently with contract/router; never sign differently from backend execution. |
+| 7 | Change `Content-Type` within signed headers. | HMAC mismatch. |
+| 8 | Send two different `X-Key-Id` or two `X-Timestamp` headers. | Reject duplicate headers; do not pick arbitrarily. |
+| 9 | Change case of header **names**. | Same canonical names if headers are valid and values unchanged. |
+| 10 | Change header value/OWS outside contract normalization rules. | Reject or tag changes; prevent parser mismatch. |
+| 11 | Flip one byte in raw body, keep old tag. | Body SHA-256 changes; HMAC mismatch. |
+| 12 | Two semantically identical JSONs with different bytes (field order/whitespace). | Digests differ if signing raw bytes; do not re-serialize. |
+| 13 | Empty body, SHA-256 digest of empty bytes. | Digest equals `e3b0...b855`; do not substitute empty string if contract requires digest. |
+| 14 | Change `X-Timestamp` or `X-Nonce` without re-signing. | Signature mismatch. |
+| 15 | Replay signed request with the same nonce. | Rejected as replay even though tag is still valid. |
+| 16 | Sign with secret B while sending key ID A. | Authentication fails; never assign principal A. |
+| 17 | Use revoked/expired key. | Rejected by credential status even if HMAC matches old key. |
+| 18 | Proxy rewrites host/path prefix/query before verifier. | Contract defines trusted original data; mismatches must be safely rejected. |
+| 19 | HTTP/1.1 to HTTP/2 translation, changing header name case. | Equivalent verification if contract normalizes properly and data is preserved. |
+| 20 | Backend callable directly bypassing HMAC gateway. | Blocked by network/internal auth; do not trust self-asserted principal. |
+| 21 | Nonce store unavailable for sensitive operation. | Fail closed per policy; do not bypass replay control. |
+| 22 | Client A has valid signature but accesses resource B. | Authentication may succeed; authorization denies. |
 
-### Cách điều tra khi chữ ký không khớp
+### How to Investigate a Signature Mismatch
 
-Sử dụng fixture **không chứa khóa production** và so sánh từng lớp:
+Use a fixture **containing no production keys** and compare layer by layer:
 
 ```text
 [1] Signing contract/version
-[2] Credential key bytes hoặc key reference
+[2] Credential key bytes or key reference
 [3] Method bytes
-[4] Authority/host canonical
-[5] Raw path và canonical path
-[6] Raw query và canonical query
-[7] Danh sách + giá trị signed headers
-[8] Raw body bytes và SHA-256 digest
-[9] Canonical request bytes: thứ tự dòng, dấu LF, trailing newline
-[10] String-to-sign bytes và version prefix
-[11] HMAC tag bytes (trước encode)
+[4] Canonical authority/host
+[5] Raw path and canonical path
+[6] Raw query and canonical query
+[7] Signed headers list and values
+[8] Raw body bytes and SHA-256 digest
+[9] Canonical request bytes: line order, LF separators, trailing newline
+[10] String-to-sign bytes and version prefix
+[11] HMAC tag bytes (before encoding)
 [12] Base64URL/hex transport format
 ```
 
-Nếu HMAC-SHA256 test vector của Java đều đúng nhưng chữ ký HTTP khác nhau, ưu tiên nghi ngờ **khác signing bytes hoặc secret**, không mặc định thuật toán provider bị lỗi.
+If Java's HMAC-SHA256 test vectors all pass yet HTTP signatures differ, suspect **differing signing bytes or secrets** first rather than assuming the JCA provider algorithm is broken.
 
-**Không log shared secret, full signature, canonical request chứa dữ liệu nhạy cảm hoặc raw body ở production** chỉ để debug. Dùng correlation ID, reason code, hash chẩn đoán không nhạy cảm và fixture vô hại trong môi trường thử nghiệm.
+**Never log shared secrets, full signatures, canonical requests containing sensitive data, or raw bodies in production** just for debugging. Use correlation IDs, reason codes, non-sensitive diagnostic hashes, and harmless fixtures in test environments.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Canonical request có phải chính HMAC signature không?
+**Question 1.** Is the canonical request itself the HMAC signature?
 
-*Đáp án:* Không. Canonical request là các byte đầu vào được chuẩn hóa. HMAC dùng shared secret và bytesToSign được tạo từ canonical request để tính tag.
+*Answer:* No. The canonical request consists of the normalized input bytes. HMAC uses the shared secret and `bytesToSign` derived from the canonical request to compute the tag.
 
-**Câu 2.** Tại sao không luôn sort mọi query param?
+**Question 2.** Why shouldn't you always sort all query parameters?
 
-*Đáp án:* Vì có API dùng duplicate keys hoặc thứ tự query mang ý nghĩa. Sort không phù hợp có thể khiến verifier ký điều khác với điều backend thực thi. Chỉ sort khi có hợp đồng và parser đồng nhất; nếu không, cần bảo toàn hoặc từ chối dạng mơ hồ.
+*Answer:* Because some APIs use duplicate keys or order-sensitive queries. Improper sorting can cause the verifier to sign something different from what the backend executes. Sort only with a matching contract and aligned parser; otherwise preserve or reject ambiguous forms.
 
-**Câu 3.** Hai JSON object có nội dung logic giống nhau có bắt buộc cùng body hash không?
+**Question 3.** Must two JSON objects with identical logical content have the same body hash?
 
-*Đáp án:* Không. Nếu ký raw body bytes, thứ tự thuộc tính, khoảng trắng và newline đều ảnh hưởng SHA-256. Cần chính sách byte rõ ràng.
+*Answer:* No. When signing raw body bytes, property order, whitespace, and newlines all affect SHA-256. An explicit byte policy is required.
 
-**Câu 4.** Nếu gateway thay `Host` và path, tại sao HMAC lại sai?
+**Question 4.** If a gateway changes `Host` and path, why does HMAC fail?
 
-*Đáp án:* Vì client và verifier có thể dựng canonical request khác nhau. Cần thống nhất điểm xác minh hoặc cung cấp các giá trị request gốc qua ranh giới tin cậy; không tùy tiện bỏ trường cần bảo vệ khỏi hợp đồng.
+*Answer:* Because the client and verifier may construct different canonical requests. You must align the verification point or pass original request values across a trusted boundary; never arbitrarily drop protected fields from the contract.
 
-**Câu 5.** Có cần ký timestamp và nonce không?
+**Question 5.** Must timestamp and nonce be signed?
 
-*Đáp án:* Có nếu hệ thống dùng chúng chống replay. Nếu không được ràng buộc vào HMAC, attacker có thể thay metadata mà tag không đổi.
+*Answer:* Yes, if the system relies on them for replay protection. If not bound into HMAC, an attacker can alter metadata without changing the tag.
 
-**Câu 6.** Một request HMAC đúng có đồng nghĩa được phép sửa tài nguyên của tenant khác không?
+**Question 6.** Does a valid HMAC request imply permission to modify another tenant's resources?
 
-*Đáp án:* Không. Authentication xác minh quyền sử dụng secret đối với dữ liệu đã ký; authorization vẫn phải kiểm tra quyền của principal trên tài nguyên.
+*Answer:* No. Authentication verifies possession/use of the secret for the signed data; authorization must still check the principal's permissions on the resource.
 
-**Câu 7.** Vì sao key ID nên xuất hiện trong signing input và registry vẫn cần gắn key ID với principal?
+**Question 7.** Why should key ID appear in the signing input while the registry still binds key ID to a principal?
 
-*Đáp án:* Signing input ràng buộc lựa chọn credential với nội dung ký; registry đáng tin quyết định secret nào và principal nào thực sự được xác thực. Key ID tự khai không phải bằng chứng danh tính.
+*Answer:* The signing input binds credential selection to the signed content; the trusted registry determines which secret and which principal are actually authenticated. A self-declared key ID is not proof of identity.
 
-**Câu 8.** Nếu ký trực tiếp JSON object sau khi server parse/serialize lại có an toàn không?
+**Question 8.** Is it safe to sign a JSON object directly after the server parses and re-serializes it?
 
-*Đáp án:* Chỉ khi cả hai phía dùng một đặc tả canonical JSON đầy đủ và nhất quán, và ứng dụng xử lý đúng ngữ nghĩa đã ký. Với HMAC HTTP phổ biến, hash raw body bytes tại điểm đã quy định sẽ dễ kiểm soát hơn.
+*Answer:* Only if both sides follow a complete, consistent canonical JSON specification and the application processes the exact signed semantics. For typical HTTP HMAC, hashing raw body bytes at a defined boundary is easier to control.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa method, field và content của HTTP.
-- [RFC 3986 – Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): percent-encoding, path, query và chuẩn hóa URI.
-- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn định nghĩa signature base và covered components cho HTTP.
-- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): trường biểu diễn digest nội dung HTTP.
-- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HMAC trên byte bằng JCA.
-- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): băm raw body và so sánh tag byte.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): semantics of HTTP methods, fields, and content.
+- [RFC 3986 – Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): percent-encoding, path, query, and URI normalization.
+- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standard defining signature base and covered components for HTTP.
+- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): HTTP content digest representation fields.
+- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): byte-level HMAC with JCA.
+- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): raw body hashing and byte tag comparison.
 
-**Ghi nhớ:** Canonical request là **hợp đồng về biểu diễn byte của request cần xác thực**, không phải thao tác xóa dấu cách hay sort query đơn thuần. Hai phía phải chọn và chuẩn hóa **cùng dữ liệu có ý nghĩa an ninh/nghiệp vụ**, từ method, authority, URI, signed headers đến body digest; từ chối những biểu diễn mơ hồ khi verifier/backend có thể hiểu khác nhau. HMAC bảo vệ các byte đó bằng shared secret, còn timestamp/nonce, key rotation, trust boundary ở gateway và authorization là những lớp bảo vệ riêng không được bỏ qua.
+**Takeaway:** A canonical request is a **contract over the byte representation of an authenticated request**, not merely stripping spaces or sorting query strings. Both parties must select and normalize the **same security- and business-relevant data**—from method, authority, URI, and signed headers to body digest—rejecting ambiguous representations where verifier and backend might disagree. HMAC protects those bytes with a shared secret, while timestamp/nonce, key rotation, gateway trust boundaries, and authorization remain distinct protective layers that must not be skipped.

@@ -1,266 +1,266 @@
-# Hiển thị tài khoản, thao tác và thiết bị yêu cầu khi phê duyệt qua push
+# Displaying Account, Action, and Requesting Device in Push Approvals
 
-Một người dùng đang đọc tài liệu thì điện thoại bất ngờ hiện thông báo **“Approve sign-in?”**. Nếu thông báo chỉ có hai nút **Chấp thuận** và **Từ chối**, người đó không biết yêu cầu đến từ tài khoản nào, có phải do mình vừa đăng nhập hay không, và thiết bị nào đang yêu cầu. Khi kẻ tấn công đã biết mật khẩu hoặc liên tục kích hoạt đăng nhập, sự mơ hồ này có thể dẫn tới **chấp thuận nhầm** (*accidental approval*) hoặc **mệt mỏi vì thông báo** (*push fatigue/MFA bombing*).
+A user is reading a document when their phone suddenly pops up **"Approve sign-in?"**. If the notification only has **Approve** and **Deny** buttons, they do not know which account the request comes from, whether they just signed in, or which device is requesting. When an attacker already knows the password or repeatedly triggers logins, this ambiguity can lead to **accidental approval** or **push fatigue / MFA bombing**.
 
-Thông báo đẩy (*push notification*) chỉ thực sự hữu ích cho xác thực khi người dùng có **ngữ cảnh đủ rõ để quyết định** và dịch vụ **xác minh được rằng sự chấp thuận thuộc đúng yêu cầu đang chờ**. Bài học tập trung vào ba thông tin cốt lõi khi phê duyệt qua push: **tài khoản nào, thao tác gì, thiết bị/phiên nào khởi tạo**, cùng các giới hạn về độ tin cậy, quyền riêng tư, khả năng chống phishing và kiểm soát kỹ thuật phía máy chủ.
+Push notifications are only truly useful for authentication when the user has **clear enough context to decide** and the service **verifies that the approval belongs to the exact pending request**. This lesson focuses on the three core pieces of information in push approvals: **which account, what action, which initiating device/session**, along with limits on trustworthiness, privacy, phishing resistance, and server-side technical controls.
 
-Đây là nội dung **an toàn thông tin chung** trong module xác thực đa yếu tố (MFA), không gắn với ngôn ngữ lập trình hay một sản phẩm cụ thể.
+This is **general information security** content in the multi-factor authentication (MFA) module, not tied to any programming language or specific product.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thông báo push**, **ứng dụng/bộ xác thực đã đăng ký** và **bằng chứng phê duyệt** mà bên xác minh (*verifier*) thực sự kiểm tra.
-2. Thiết kế thông tin phê duyệt để người dùng nhận biết **đúng tài khoản, đúng hành động, đúng yêu cầu/thiết bị khởi tạo**.
-3. Đánh giá mức độ đáng tin của tên thiết bị, trình duyệt, địa chỉ IP, vị trí địa lý và tín hiệu thiết bị đã quản lý.
-4. Giải thích vì sao **hiển thị chi tiết và number matching giúp giảm chấp thuận nhầm nhưng không mặc nhiên tạo khả năng chống phishing**.
-5. Mô tả cơ chế **ràng buộc yêu cầu – phê duyệt – phiên/giao dịch**, kiểm tra một lần, hết hạn, chống phát lại và xử lý nhiều yêu cầu đồng thời.
-6. Thiết kế lựa chọn **Từ chối/Báo cáo bất thường**, giới hạn spam thông báo, bảo vệ riêng tư và phục hồi tài khoản.
-7. Lập checklist kiểm thử bằng các tình huống thực tế và xác định khi nào cần phương thức xác thực mạnh hơn push thông thường.
+1. Distinguish between a **push notification**, a **registered authenticator/app**, and the **approval proof** the verifier actually checks.
+2. Design approval details so users identify the **exact account, exact action, and exact initiating request/device**.
+3. Evaluate the trustworthiness of device names, browsers, IP addresses, geolocation, and managed-device signals.
+4. Explain why **displaying details and number matching reduce accidental approvals yet do not automatically provide phishing resistance**.
+5. Describe **request – approval – session/transaction binding**, single-use enforcement, expiration, anti-replay, and concurrent request handling.
+6. Design **Deny/Report anomaly** options, notification spam limits, privacy protection, and account recovery.
+7. Build a test checklist using practical scenarios and determine when stronger authentication than ordinary push is required.
 
-## 2. Push là kênh báo tin; xác thực nằm ở bằng chứng phê duyệt
+## 2. Push is a notification channel; authentication lies in the approval proof
 
-Một hệ thống có thể dùng dịch vụ gửi thông báo để báo cho điện thoại biết có một yêu cầu mới. **Việc thông báo đã tới máy không tự chứng minh người dùng đã xác thực**.
+A system may use a notification service to tell a phone a new request exists. **The notification reaching the phone does not automatically prove the user authenticated**.
 
 ~~~text
-Thiết bị khởi tạo                  Verifier                Thiết bị phê duyệt
-(máy tính/trình duyệt)             (dịch vụ)              (authenticator)
+Initiating Device                  Verifier                Approving Device
+(computer/browser)                 (service)                (authenticator)
          |                            |                            |
-         |--- yêu cầu đăng nhập ----->|                            |
-         |                            |--- thông báo có yêu cầu --->|
+         |--- sign-in request ------->|                            |
+         |                            |--- notify new request ---->|
          |                            |                            |
-         |                            |<--- ứng dụng mở/yêu cầu ----|
-         |                            |     xem chi tiết an toàn    |
-         |                            |--- tài khoản/thao tác ----->|
-         |                            |     thiết bị/ngữ cảnh       |
+         |                            |<--- app opens / fetches ---|
+         |                            |     details securely       |
+         |                            |--- account/action -------->|
+         |                            |     device/context         |
          |                            |                            |
          |                            |<--- Approve/Deny + --------|
-         |                            |     bằng chứng ràng buộc    |
-         |<--- kết quả phiên ---------|                            |
+         |                            |     bound proof            |
+         |<--- session result --------|                            |
          |                            |                            |
 ~~~
 
-**Ba thành phần phải được tách bạch:**
+**Three components must be kept distinct:**
 
-- **Thiết bị yêu cầu:** nơi phiên đăng nhập hoặc hành động nhạy cảm được khởi tạo; có thể là máy tính đang dùng trình duyệt, ứng dụng trên điện thoại khác, hoặc chính thiết bị đang nhận thông báo.
-- **Thiết bị phê duyệt:** thiết bị/bộ xác thực đã được đăng ký với tài khoản để nhận và xử lý yêu cầu.
-- **Verifier:** dịch vụ tạo yêu cầu, xác định ngữ cảnh đáng tin, xác minh bằng chứng phê duyệt và quyết định có cấp quyền hay không.
+- **Requesting device:** where the login session or sensitive action is initiated; may be a computer running a browser, an app on another phone, or the very device receiving the alert.
+- **Approving device:** the device/authenticator registered with the account to receive and process requests.
+- **Verifier:** the service creating the request, determining trusted context, verifying approval proof, and deciding whether to grant access.
 
-Tùy thiết kế, phản hồi có thể dùng khóa mật mã gắn với authenticator, cơ chế xác thực của ứng dụng hoặc một phiên đã được bảo vệ. **Một cú chạm trên UI, một push token hay một thông báo đã được giao không tự là bằng chứng của yếu tố sở hữu đủ mạnh**. Muốn kết luận phương thức này đáp ứng MFA, phải xem cơ chế đăng ký thiết bị và xác minh quyền kiểm soát authenticator.
+Depending on design, the response may use a cryptographic key bound to the authenticator, an app authentication mechanism, or a protected session. **A UI tap, a push token, or a delivered notification is not on its own proof of a strong possession factor**. To conclude this method satisfies MFA, inspect device enrollment and verification of authenticator control.
 
-## 3. Ba câu hỏi bắt buộc trước khi chạm “Chấp thuận”
+## 3. Three mandatory questions before tapping "Approve"
 
-Người dùng cần trả lời được:
+The user must be able to answer:
 
-| Câu hỏi | Thông tin nên hiển thị | Điều cần đối chiếu |
-| --- | --- | --- |
-| **Tài khoản nào?** | Định danh tài khoản và, khi có, tổ chức/không gian làm việc | Đây có phải tài khoản mình đang đăng nhập không? |
-| **Đang làm gì?** | Loại hành động: đăng nhập, thêm yếu tố MFA, đổi mật khẩu, cấp quyền, duyệt giao dịch... | Có đúng hành động mình vừa chủ động thực hiện không? |
-| **Yêu cầu đến từ đâu?** | Thiết bị/ứng dụng/trình duyệt khởi tạo, trạng thái thiết bị, thời gian và tín hiệu vị trí nếu có | Thiết bị và ngữ cảnh có khớp với điều mình đang dùng không? |
+| Question | Information to display | What to compare against |
+|---|---|---|
+| **Which account?** | Account identifier and, when applicable, organization/workspace | Is this the account I am signing into? |
+| **What is happening?** | Action type: sign-in, add MFA factor, password change, grant permission, approve transaction... | Does this match the action I just initiated myself? |
+| **Where did the request come from?** | Initiating device/app/browser, device status, timestamp, and location signal if available | Do the device and context match what I am using? |
 
-Nếu **bất kỳ điều nào không khớp hoặc người dùng không chủ động tạo yêu cầu**, phản ứng mặc định phải là **không chấp thuận**, kiểm tra qua kênh đáng tin và báo cáo nếu có dấu hiệu bất thường.
+If **anything mismatches or the user did not actively create the request**, the default response must be **do not approve**, check via a trusted channel, and report if suspicious signs appear.
 
-Các trường này không thay thế bước xác minh kỹ thuật; chúng hỗ trợ **quyết định có nhận thức của người dùng**. Một UI hiển thị đúng thông tin nhưng phản hồi được phép xác nhận nhầm yêu cầu khác vẫn là thiết kế không an toàn.
+These fields do not replace technical verification; they support **informed user decision-making**. A UI showing accurate information whose response can still accidentally confirm another request remains an unsafe design.
 
-## 4. Hiển thị tài khoản: đúng danh tính và phạm vi
+## 4. Displaying the account: accurate identity and scope
 
-### 4.1. Những gì nên có
+### 4.1. What should be included
 
-- **Tên hoặc định danh tài khoản** mà người dùng nhận ra được, ví dụ `m***@example.invalid`.
-- **Tổ chức/tenant/workspace** khi một người dùng có nhiều tài khoản công việc hoặc nhiều tổ chức.
-- **Tên dịch vụ** yêu cầu phê duyệt; tránh nhầm một thông báo từ ứng dụng A với hoạt động trên dịch vụ B.
-- Định danh nội bộ của yêu cầu chỉ hiển thị khi hữu ích cho đối chiếu/hỗ trợ, **không thay thế tên tài khoản dễ hiểu**.
+- **Account name or identifier** recognizable to the user, e.g., `m***@example.invalid`.
+- **Organization/tenant/workspace** when a user holds multiple work accounts or tenants.
+- **Service name** requesting approval; avoid confusing a prompt from App A with activity on Service B.
+- Internal request ID shown only when helpful for matching/support, **never replacing a human-readable account name**.
 
-Ví dụ:
+Example:
 
-> **Yêu cầu đăng nhập vào Cổng công việc**  
-> Tài khoản: **m***@example.invalid**  
-> Tổ chức: **Nhóm vận hành A**
+> **Sign-in request for Workplace Portal**  
+> Account: **m***@example.invalid**  
+> Organization: **Operations Group A**
 
-Việc chỉ hiển thị “Hello, user!” hoặc “Authentication required” làm tăng nguy cơ chọn nhầm khi một authenticator quản lý nhiều tài khoản.
+Showing only "Hello, user!" or "Authentication required" raises the risk of choosing wrong when one authenticator manages multiple accounts.
 
-### 4.2. Không đánh đổi quyền riêng tư để lấy nhiều thông tin
+### 4.2. Do not trade privacy for excessive detail
 
-Thông báo ở **màn hình khóa** có thể bị người khác nhìn thấy. Do đó:
+**Lock-screen** notifications can be seen by bystanders. Therefore:
 
-1. Push của hệ điều hành nên có nội dung tối thiểu, ví dụ **“Có yêu cầu xác thực mới — mở ứng dụng để xem”**.
-2. Các chi tiết tài khoản, tổ chức và giao dịch nhạy cảm nên hiển thị **trong ứng dụng đã mở và được bảo vệ phù hợp**.
-3. Địa chỉ email/ID có thể được che một phần nhưng phải đủ phân biệt các tài khoản mà người dùng sử dụng.
-4. Không gửi mật khẩu, OTP đang có hiệu lực, session token, private key hoặc dữ liệu nhạy cảm vào payload thông báo.
+1. OS push notifications should carry minimal text, e.g., **"New authentication request — open app to view"**.
+2. Account details, organization, and sensitive transactions should appear **inside the opened and appropriately protected app**.
+3. Email addresses/IDs can be partially masked while staying distinct enough across accounts a user holds.
+4. Never send passwords, active OTPs, session tokens, private keys, or sensitive data in the notification payload.
 
-**Mục tiêu:** người dùng nhận diện đúng yêu cầu sau khi mở ứng dụng, nhưng người nhìn qua màn hình khóa không đọc được dữ liệu không cần thiết.
+**Goal:** the user identifies the exact request after opening the app, while someone glancing at the lock screen cannot read unnecessary data.
 
-## 5. Hiển thị thao tác: “đăng nhập” khác “thay đổi quyền”
+## 5. Displaying the action: "sign-in" differs from "changing permissions"
 
-Một lỗi UX nguy hiểm là mọi trường hợp đều hiển thị **“Approve sign-in?”** dù yêu cầu thực tế là thêm thiết bị xác thực, đổi email khôi phục hay cấp quyền quản trị.
+A dangerous UX bug is showing **"Approve sign-in?"** in every case even when the actual request is adding an authentication device, changing recovery email, or granting admin access.
 
-| Loại thao tác | Nội dung tối thiểu nên thấy | Lý do |
-| --- | --- | --- |
-| **Đăng nhập** | Dịch vụ/tài khoản, thiết bị hoặc trình duyệt khởi tạo, thời điểm | Đối chiếu với lần đăng nhập vừa bắt đầu |
-| **Đăng ký authenticator mới** | Thêm loại yếu tố nào, vào tài khoản nào, thiết bị mới nếu đã được xác định | Đây là thay đổi đường truy cập trong tương lai |
-| **Xóa/thay MFA** | Yếu tố nào bị xóa/thay và ý nghĩa bảo mật của thao tác | Kẻ tấn công có thể dùng đường này để vô hiệu hóa MFA |
-| **Đổi mật khẩu/email/số khôi phục** | Trường đang đổi và thông tin đích được che phù hợp | Tránh phê duyệt thay đổi không chủ ý |
-| **Cấp quyền/ủy quyền** | Quyền nào, cho ai, trong phạm vi nào | Tránh cấp đặc quyền ngoài ý muốn |
-| **Giao dịch có giá trị** | Số tiền, đơn vị, người nhận, hành động quan trọng | Người dùng cần xác nhận đúng nội dung giao dịch |
+| Action type | Minimum content to show | Reason |
+|---|---|---|
+| **Sign-in** | Service/account, initiating device or browser, timestamp | Match against the login just started |
+| **Enroll new authenticator** | Which factor type is added, to which account, new device if identified | Changes future access paths |
+| **Remove/replace MFA** | Which factor is removed/replaced and security implication | Attackers may use this path to disable MFA |
+| **Change password/email/recovery phone** | Field being changed and appropriately masked target info | Prevent approving unintended changes |
+| **Grant permissions/delegation** | Which permissions, to whom, and in what scope | Prevent unintended privilege escalation |
+| **High-value transaction** | Amount, currency/unit, recipient, critical action | User needs to confirm exact transaction contents |
 
-Đối với tác vụ có rủi ro cao, chỉ hiện **“Xác nhận hoạt động”** là không đủ. Bản thân hệ thống cũng cần phân biệt:
+For high-risk operations, showing only **"Confirm activity"** is insufficient. The system itself must also distinguish:
 
-- **Xác thực danh tính (*authentication*):** người đang thực hiện yêu cầu có quyền sử dụng authenticator không?
-- **Ủy quyền/phê duyệt tác vụ (*authorization/transaction approval*):** người đó có chủ động xác nhận **hành động cụ thể** không?
+- **Authentication:** does the requester have authority to use the authenticator?
+- **Authorization/transaction approval:** did that person actively confirm the **specific action**?
 
-Một lần push MFA lúc đăng nhập **không tự** là bằng chứng người dùng đã đồng ý với mọi thao tác trong phiên sau đó.
+A single MFA push at login **is not automatically** proof the user consented to every subsequent action in that session.
 
-### 5.1. Đối với giao dịch: hiển thị đúng dữ liệu được ràng buộc
+### 5.1. For transactions: display the exact bound data
 
-Nếu app phê duyệt hiển thị “Chuyển 100 đơn vị cho A” nhưng máy chủ thực thi “Chuyển 900 cho B”, màn hình có đầy đủ chi tiết vẫn vô nghĩa. Cần đảm bảo:
+If the approval app shows "Transfer 100 units to A" while the server executes "Transfer 900 to B," a detailed screen is meaningless. Ensure:
 
-1. Dịch vụ tạo **bản dữ liệu giao dịch chuẩn** cần phê duyệt.
-2. Ứng dụng phê duyệt nhận và hiển thị **chính dữ liệu đó từ nguồn xác thực**.
-3. Bằng chứng chấp thuận được **gắn với bản dữ liệu/giá trị băm của giao dịch**, mục đích và yêu cầu cụ thể.
-4. Máy chủ kiểm tra ràng buộc trước khi thực thi; **thay đổi dữ liệu sau phê duyệt phải yêu cầu phê duyệt lại**.
+1. The service creates the **canonical transaction record** to approve.
+2. The approval app receives and displays **that exact data from an authenticated source**.
+3. Approval consent proof is **bound to the transaction record/hash**, purpose, and specific request.
+4. The server checks the binding before execution; **modifying data after approval must require re-approval**.
 
-Đây là yêu cầu mạnh hơn “gửi thông báo push có tên người nhận”. Nếu threat model gồm thiết bị đăng nhập bị mã độc thay đổi giao diện, cần xem **kênh hiển thị độc lập và đáng tin** có đủ để người dùng kiểm tra giao dịch hay không.
+This is stronger than "sending a push notification with the recipient's name." If the threat model includes a malware-infected login device altering UI, evaluate whether an **independent, trusted display channel** is sufficient for the user to verify the transaction.
 
-## 6. Hiển thị thiết bị yêu cầu: đừng coi mọi nhãn là sự thật
+## 6. Displaying the requesting device: do not treat every label as truth
 
-Người dùng thường thấy các thông tin như:
+Users commonly see details such as:
 
-- “Windows · Chrome” hoặc “Android · ứng dụng X”.
-- Tên thiết bị đã đăng ký, ví dụ “Laptop công việc”.
-- Địa chỉ IP, vùng địa lý ước lượng và thời điểm.
-- Trạng thái “thiết bị đã biết” hoặc “thiết bị được quản lý”.
+- "Windows · Chrome" or "Android · App X."
+- Self-named devices, e.g., "Work Laptop."
+- IP address, estimated geographic region, and timestamp.
+- Status "known device" or "managed device."
 
-Các thông tin này có **mức tin cậy khác nhau**.
+These details carry **different levels of trustworthiness**.
 
-| Trường | Nguồn phổ biến | Mức tin cậy cần hiểu |
-| --- | --- | --- |
-| Trình duyệt/hệ điều hành | User-Agent hoặc dữ liệu client | **Có thể giả mạo**; chỉ là gợi ý |
-| Tên thiết bị tự đặt | Người dùng/client cung cấp | **Không tự chứng minh** đúng thiết bị |
-| IP kết nối | Quan sát phía máy chủ/edge | Là IP của kết nối, có thể qua VPN/proxy/NAT |
-| Vị trí ước lượng | Suy từ IP hoặc tín hiệu khác | **Không phải vị trí vật lý chính xác**, có thể sai |
-| Device ID/cookie thiết bị đã biết | Trạng thái đăng ký từ trước | Có ích nhưng có thể bị sao chép/chiếm tùy cách bảo vệ |
-| Thiết bị được quản lý có bằng chứng xác minh | Cơ chế quản lý, chứng nhận hoặc attestation phù hợp | Tin cậy hơn ở thuộc tính đã xác minh; **không bảo đảm không bị mã độc** |
+| Field | Common source | Trust level to understand |
+|---|---|---|
+| Browser/OS | User-Agent or client data | **Can be spoofed**; hint only |
+| User-assigned device name | Supplied by user/client | **Does not prove** the exact device |
+| Connection IP | Observed at server/edge | IP of the connection; may pass through VPN/proxy/NAT |
+| Estimated location | Inferred from IP or other signals | **Not exact physical location**, can be inaccurate |
+| Device ID/known-device cookie | Prior registration state | Useful, yet copyable/hijackable depending on protection |
+| Managed device with verification proof | Management mechanism, certificate, or attestation | More trustworthy on verified attributes; **does not guarantee malware-free** |
 
-### 6.1. Tránh thông điệp tạo cảm giác chắc chắn giả
+### 6.1. Avoid messages creating false certainty
 
-Không nên ghi **“Yêu cầu chắc chắn đến từ laptop của bạn tại Hà Nội”** chỉ dựa trên User-Agent và IP. Cách viết phù hợp hơn:
+Do not write **"Request definitely came from your laptop in Hanoi"** based solely on User-Agent and IP. Better wording:
 
-> **Thiết bị yêu cầu (theo thông tin kết nối):** Windows · Chrome  
-> **Vị trí ước lượng từ IP:** Hà Nội — có thể không chính xác  
-> **Trạng thái đăng ký:** Thiết bị chưa được nhận diện
+> **Requesting device (from connection info):** Windows · Chrome  
+> **Estimated IP location:** Hanoi — may be inaccurate  
+> **Enrollment status:** Unrecognized device
 
-Nếu có thiết bị đã được ràng buộc mật mã, có thể ghi rõ “thiết bị đã đăng ký” cùng ngữ cảnh phù hợp. Tuy nhiên vẫn phải phân biệt **đã đăng ký** với **đang an toàn** và **người dùng chủ động thao tác**.
+If a cryptographically bound device exists, clearly state "registered device" with appropriate context. Still distinguish **registered** from **currently secure** and **user actively operating**.
 
-### 6.2. Tại sao nguồn thiết bị vẫn có ích dù không tuyệt đối tin cậy?
+### 6.2. Why is device origin still useful if not 100% trustworthy?
 
-Thông tin “trình duyệt lạ”, “yêu cầu từ phiên mới” hoặc “từ thiết bị người dùng không nhận ra” giúp người dùng **quyết định từ chối**. Nó là tín hiệu giảm chấp thuận nhầm, không phải một nhân tố xác thực độc lập.
+Signals like "unfamiliar browser," "request from new session," or "from a device the user doesn't recognize" help the user **decide to deny**. They are signals reducing accidental approvals, not an independent authentication factor.
 
-**Nguyên tắc:** hiển thị thông tin nguồn kèm nhãn mức tin cậy, không để metadata dễ giả mạo tự quyết định cho phép đăng nhập.
+**Principle:** display origin details labeled with trust caveats, never letting easily spoofed metadata decide on its own to allow login.
 
-## 7. Mẫu màn hình phê duyệt có ngữ cảnh
+## 7. Contextual approval screen template
 
-Ví dụ cho **một yêu cầu đăng nhập hợp lệ**:
+Example for **a legitimate sign-in request**:
 
 ~~~text
-YÊU CẦU ĐĂNG NHẬP
+SIGN-IN REQUEST
 
-Dịch vụ:         Cổng công việc
-Tài khoản:       m***@example.invalid
-Tổ chức:         Nhóm vận hành A
-Thao tác:        Đăng nhập
+Service:         Workplace Portal
+Account:         m***@example.invalid
+Organization:    Operations Group A
+Action:          Sign in
 
-Thiết bị yêu cầu:
-  Trình duyệt:   Chrome trên Windows (tự khai)
-  Thiết bị:      Máy tính chưa được nhận diện
-  Vị trí IP:     Hà Nội, ước lượng
-  Thời điểm:     10:24
+Requesting device:
+  Browser:       Chrome on Windows (self-reported)
+  Device:        Unrecognized computer
+  IP location:   Hanoi, estimated
+  Time:          10:24
 
-Mã đối chiếu:    42
-Hết hạn sau:     00:40
+Matching code:   42
+Expires in:      00:40
 
-Bạn có vừa yêu cầu thao tác này không?
+Did you just request this action?
 
-[TỪ CHỐI]   [CHẤP THUẬN]
+[DENY]      [APPROVE]
 
-Không phải bạn? [BÁO CÁO YÊU CẦU LẠ]
+Not you? [REPORT UNFAMILIAR REQUEST]
 ~~~
 
-Các thông tin và con số chỉ là **minh họa**. Mã đối chiếu phải đến từ cơ chế xác minh của phiên thực; không cố định giá trị như ví dụ.
+Details and numbers are **illustrative**. The matching code must come from the real session's verification mechanism; never hardcode a value like the example.
 
-**Điểm thiết kế quan trọng:**
+**Key design points:**
 
-- **Loại thao tác** là dòng nổi bật, không chìm trong các trường metadata.
-- **Định danh tài khoản** đủ rõ cho trường hợp nhiều tài khoản/tenant.
-- **Thiết bị yêu cầu** được phân biệt với **điện thoại đang phê duyệt**.
-- **Thời gian và hạn dùng** giúp người dùng nhận ra yêu cầu cũ.
-- **Từ chối/Báo cáo** hiển thị rõ ràng, không bị thiết kế làm khó để khuyến khích chấp thuận.
-- Với hành động có giá trị cao, thêm **chi tiết giao dịch** và cơ chế ràng buộc tương ứng, không dùng cùng màn hình đăng nhập chung chung.
+- **Action type** is prominent, not buried in metadata fields.
+- **Account identifier** is clear enough for multi-account/tenant cases.
+- **Requesting device** is clearly distinguished from **approving phone**.
+- **Time and expiration** help users spot stale requests.
+- **Deny/Report** is clear and prominent, not visually sabotaged to nudge approvals.
+- For high-value actions, add **transaction details** and corresponding binding mechanisms rather than reusing a generic login screen.
 
-### 7.1. Không để “Chấp thuận” là đường đi mặc định
+### 7.1. Do not make "Approve" the default path
 
-Tránh:
+Avoid:
 
-- Đặt nút Chấp thuận quá nổi bật trong khi Từ chối gần như vô hình.
-- Để người dùng chấp thuận chỉ bằng **nhấn vào banner** trên màn hình khóa.
-- Tự xác nhận sau một khoảng thời gian hoặc khi thông báo đã được mở.
-- Đưa ra nhiều yêu cầu không gắn tên tài khoản, khiến người dùng chọn bừa.
-- Dùng câu ép buộc “Hãy bấm Accept để tiếp tục dùng tài khoản” cho yêu cầu mà người dùng không khởi tạo.
+- Making Approve oversized while Deny is nearly invisible.
+- Allowing approval simply by **tapping a lock-screen banner**.
+- Auto-confirming after a timeout or once the alert is opened.
+- Presenting multiple unlabeled requests, causing users to guess.
+- Using coercive wording like "Tap Accept to keep using your account" for requests the user did not initiate.
 
-Một giao diện tốt làm cho **từ chối yêu cầu lạ trở thành thao tác bình thường và an toàn**, không gây cảm giác người dùng làm sai.
+A good interface makes **denying unfamiliar requests normal and safe**, never making users feel they did something wrong.
 
-## 8. Luồng xác thực an toàn từ máy chủ đến thiết bị
+## 8. Secure authentication flow from server to device
 
-Một ví dụ luồng thiết kế:
+An example design flow:
 
 ~~~text
-1. Client gửi yêu cầu thực hiện hành động X trên tài khoản U
+1. Client submits request to perform action X on account U
                         |
                         v
-2. Verifier xác định:
-      U, tenant, action X, ngữ cảnh được xác minh,
-      challenge_id, nonce, hạn dùng, policy
+2. Verifier determines:
+      U, tenant, action X, verified context,
+      challenge_id, nonce, expiration, policy
                         |
                         v
-3. Gửi push: "Có yêu cầu mới" (không mang bí mật)
+3. Send push: "New request available" (carries no secrets)
                         |
                         v
-4. Ứng dụng xác thực đã đăng ký kết nối tới verifier
-   qua kênh được bảo vệ để lấy chi tiết yêu cầu
+4. Registered authenticator app connects to verifier
+   over protected channel to fetch request details
                         |
                         v
-5. App hiển thị đúng account, action và device context
-   + yêu cầu user presence/verification nếu policy cần
+5. App shows exact account, action, and device context
+   + requires user presence/verification if policy needs
                         |
                         v
-6. App gửi phản hồi phê duyệt/từ chối có xác thực
-   và ràng buộc với đúng challenge/account/action
+6. App sends authenticated approval/denial response
+   bound to exact challenge/account/action
                         |
                         v
-7. Verifier kiểm tra:
+7. Verifier checks:
       authenticator, challenge, action, freshness,
-      trạng thái chưa dùng và policy liên quan
+      unused state, and relevant policy
                         |
                         v
-8. Chỉ thực thi hành động hoặc cấp phiên đúng yêu cầu
-   khi mọi kiểm tra đạt; ghi audit phù hợp
+8. Execute action or issue session for exact request
+   only when all checks pass; write appropriate audit
 ~~~
 
-Trong thiết kế này, **dịch vụ gửi push chỉ báo có sự kiện**, còn ứng dụng được tin cậy lấy dữ liệu từ verifier qua một kênh riêng được xác thực. Điều này giảm việc phụ thuộc vào nội dung thông báo do hệ điều hành/nhà cung cấp push có thể hiển thị, trì hoãn hoặc cắt ngắn.
+In this design, **the push service only signals an event occurred**, while the trusted app fetches data from the verifier over a separate authenticated channel. This reduces dependence on OS/push-provider notification content that can be displayed, delayed, or truncated.
 
-### 8.1. Dữ liệu ngữ cảnh mẫu
+### 8.1. Sample context data
 
 ~~~json
 {
   "request_id": "req-example-1042",
   "account_hint": "m***@example.invalid",
-  "tenant": "Nhom van hanh A",
+  "tenant": "Operations Group A",
   "action": "sign_in",
-  "service": "Cong cong viec",
+  "service": "Workplace Portal",
   "initiating_device": {
     "os_hint": "Windows",
     "browser_hint": "Chrome",
     "recognized": false,
-    "ip_location_approximate": "Ha Noi"
+    "ip_location_approximate": "Hanoi"
   },
   "issued_at": "<server-timestamp>",
   "expires_at": "<server-timestamp>",
@@ -268,37 +268,37 @@ Trong thiết kế này, **dịch vụ gửi push chỉ báo có sự kiện**, 
 }
 ~~~
 
-Đây là **minh họa cấu trúc dữ liệu**, không phải schema chuẩn hay dữ liệu đủ để tự triển khai xác thực. Trường `os_hint`/`browser_hint` chỉ là gợi ý; verifier phải lưu bản ghi đáng tin của yêu cầu và **không chấp nhận đối tượng JSON client gửi lên như nguồn sự thật để ghi nhận hành động đã được duyệt**.
+This is a **data structure illustration**, not a standard schema or sufficient data to implement authentication alone. `os_hint`/`browser_hint` are only hints; the verifier must store the trusted request record and **never accept a client-submitted JSON object as the source of truth to mark an action approved**.
 
-### 8.2. Ràng buộc phê duyệt vào đúng yêu cầu
+### 8.2. Binding approval to the exact request
 
-Những thuộc tính phía verifier cần kiểm tra ở mức thích hợp với cơ chế:
+Verifier-side properties to check appropriately for the mechanism:
 
-| Thuộc tính | Vì sao quan trọng |
-| --- | --- |
-| **Tài khoản/tenant** | Không dùng phê duyệt của tài khoản A để cấp phiên cho B |
-| **Request/challenge ID và nonce** | Phản hồi chỉ hợp lệ cho yêu cầu mới, chống phát lại |
-| **Authenticator đã đăng ký** | Không tin một phản hồi không đến từ đúng credential |
-| **Thao tác/mục đích** | Phê duyệt đăng nhập không phải phê duyệt xóa MFA hay chuyển tiền |
-| **Nội dung giao dịch quan trọng** | Không đổi người nhận/số tiền/quyền sau khi người dùng chấp thuận |
-| **Hạn dùng/trạng thái** | Chỉ xử lý yêu cầu đang chờ, chưa hết hạn và chưa được dùng |
-| **Bằng chứng bảo mật** | Chữ ký/MAC/cơ chế xác thực và user verification khi chính sách yêu cầu |
+| Property | Why it matters |
+|---|---|
+| **Account/tenant** | Prevent Account A's approval from issuing a session for B |
+| **Request/challenge ID and nonce** | Response valid only for fresh request; anti-replay |
+| **Registered authenticator** | Never trust responses not coming from the exact credential |
+| **Action/purpose** | Approving login is not approving MFA removal or fund transfer |
+| **Critical transaction contents** | Do not alter recipient/amount/permissions after user approval |
+| **Expiration/state** | Only process pending, unexpired, unused requests |
+| **Security proof** | Signature/MAC/auth mechanism and user verification when policy requires |
 
-**Không đủ** nếu app hiển thị “Đăng nhập tài khoản A”, nhưng phản hồi gửi về chỉ là `approved: true` và máy chủ tự gắn nó với “yêu cầu mới nhất của user”. Khi có nhiều yêu cầu đồng thời, sai lầm này dễ dẫn đến **phê duyệt lệch phiên**.
+It is **insufficient** if the app displays "Sign in to Account A," while the response sent back is just `approved: true` and the server attaches it to "the user's latest request." Under concurrent requests, that mistake easily leads to **cross-session mis-approval**.
 
-## 9. Chống chọn nhầm khi nhiều yêu cầu xuất hiện
+## 9. Preventing mis-selection when multiple requests appear
 
-Một người có thể mở hai trình duyệt, hai máy hoặc một kẻ tấn công liên tục kích hoạt yêu cầu MFA. Nếu ứng dụng chỉ hiện danh sách **“Request 1 / Request 2”** mà không có ngữ cảnh, người dùng có thể chấp thuận yêu cầu sai.
+Someone might have two browsers or two computers open, or an attacker might repeatedly trigger MFA requests. If the app merely lists **"Request 1 / Request 2"** without context, the user can approve the wrong request.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-1. Mỗi yêu cầu có **mã định danh nội bộ duy nhất, không dự đoán dễ dàng** và được gắn với đúng phiên khởi tạo.
-2. Hiển thị riêng từng yêu cầu với **tài khoản, thao tác, thiết bị và thời điểm**.
-3. Có cơ chế **hủy và hết hạn** rõ ràng; thông báo đến chậm không mở lại yêu cầu cũ.
-4. Khi bấm Chấp thuận, hệ thống phải **xác minh chính request_id đó**, không suy đoán bằng timestamp hoặc “pending request gần nhất”.
-5. Xử lý **đồng thời** có kiểm soát: một yêu cầu chỉ chuyển trạng thái được chấp nhận một lần, không cho hai phản hồi trái ngược cùng tạo hiệu lực.
+1. Give each request a **unique, unpredictable internal ID** bound to the exact initiating session.
+2. Display each request separately with **account, action, device, and timestamp**.
+3. Have clear **cancellation and expiration**; late alerts never revive old requests.
+4. When Approve is tapped, the system must **verify that exact `request_id`**, never guessing by timestamp or "most recent pending request."
+5. Handle **concurrency** cleanly: one request transitions to accepted only once, never letting two conflicting replies both take effect.
 
-### 9.1. Vòng đời trạng thái
+### 9.1. State lifecycle
 
 ~~~text
      CREATED
@@ -314,307 +314,307 @@ APPROVED DENIED EXPIRED
 CONSUMED         |
     |            |
     +------------+
-        Kết thúc
+         End
 ~~~
 
-`APPROVED` chỉ nên dẫn đến cấp phiên/thực thi khi **toàn bộ policy và điều kiện ràng buộc vẫn hợp lệ**. Khi request đã `DENIED`, `EXPIRED`, `CANCELLED` hoặc `CONSUMED` thì phản hồi đến muộn phải bị từ chối. Các bước chuyển trạng thái cần nhất quán khi xử lý nhiều request song song.
+`APPROVED` should lead to session issuance/execution only when **all policy and binding conditions still hold**. Once a request is `DENIED`, `EXPIRED`, `CANCELLED`, or `CONSUMED`, late responses must be rejected. State transitions must stay consistent when processing parallel requests.
 
-## 10. Number matching: tăng đối chiếu, không phải lá chắn tuyệt đối
+## 10. Number matching: increases matching, not an absolute shield
 
-**Number matching** thường yêu cầu người dùng xem một số ngắn trên thiết bị khởi tạo rồi nhập/chọn số đó trong ứng dụng phê duyệt. Mục tiêu là khiến người dùng **chủ động đối chiếu một yêu cầu cụ thể**, thay vì chỉ bấm “Có” với thông báo đến bất ngờ.
+**Number matching** typically asks the user to read a short number on the initiating device and enter/select it in the approving app. The goal is making the user **actively match a specific request**, instead of blindly tapping "Yes" on unexpected prompts.
 
 ~~~text
-Thiết bị đang đăng nhập          Điện thoại phê duyệt
+Signing-in Device                Approving Phone
 
-Mã đối chiếu: 42           ->     Nhập/chọn mã: __
+Matching code: 42          ->    Enter/select code: __
 
-Người dùng so khớp và kiểm tra tài khoản,
-thao tác, nguồn thiết bị trước khi chấp thuận
+User matches code and verifies account,
+action, and source device before approving
 ~~~
 
-**Những gì number matching giúp giảm:**
+**What number matching helps reduce:**
 
-- Bấm đồng ý một cách tự động khi nhận thông báo lạ.
-- Chấp thuận nhầm giữa các yêu cầu gần nhau nếu cơ chế gắn đúng request.
-- Một số kiểu *MFA bombing/push fatigue* dựa vào phản xạ nhấn Approve.
+- Reflexive agreement when receiving strange notifications.
+- Accidental approval across nearby requests if bound to the exact request.
+- Certain *MFA bombing/push fatigue* styles relying on mindless Approve taps.
 
-**Những gì nó không tự giải quyết:**
+**What it does not solve on its own:**
 
-- Trang phishing đang chuyển tiếp yêu cầu thời gian thực có thể hiển thị số của phiên do kẻ tấn công khởi tạo.
-- Thiết bị đăng nhập bị mã độc có thể trình bày ngữ cảnh giả hoặc dùng phiên đã xác thực.
-- Nếu verifier không ràng buộc mã với đúng request/account/action, đối chiếu số trên UI có thể bị vô hiệu.
-- Number matching **không tự biến push thông thường thành FIDO/WebAuthn phishing-resistant**.
+- A phishing page relaying requests in real time can display the number of the attacker-initiated session.
+- A malware-infected login device can display fake context or hijack the authenticated session.
+- If the verifier fails to bind the number to the exact request/account/action, UI matching can be bypassed.
+- Number matching **does not turn ordinary push into phishing-resistant FIDO/WebAuthn**.
 
-Vì vậy cần kết hợp number matching với **chi tiết ngữ cảnh**, bảo vệ authenticator, kiểm tra phía verifier và phương thức xác thực mạnh hơn cho rủi ro cao.
+Therefore, combine number matching with **contextual details**, authenticator protection, verifier checks, and stronger methods for high risk.
 
-## 11. Push fatigue và yêu cầu không được người dùng khởi tạo
+## 11. Push fatigue and non-user-initiated requests
 
-Một người liên tục nhận thông báo phê duyệt có thể mệt mỏi, nhầm lẫn hoặc bị lừa tin rằng đây là sự cố cần “bấm đồng ý để dừng”. Hệ thống phải coi **yêu cầu bất thường là tín hiệu rủi ro**, không phải lý do thúc ép người dùng.
+Someone receiving continuous approval alerts may grow exhausted, confused, or tricked into thinking it is a glitch requiring them to "tap agree to stop." Systems must treat **anomalous requests as a risk signal**, not a reason to pressure users.
 
-| Rủi ro | Phòng vệ khả thi |
-| --- | --- |
-| Nhiều push trong thời gian ngắn | Giới hạn tốc độ và số yêu cầu đang chờ; có thể gộp cảnh báo |
-| Người dùng nhận yêu cầu không chủ động | Chỉ dẫn rõ **Từ chối/Báo cáo**; không chấp thuận |
-| Cố tình làm phiền/khóa tài khoản bằng yêu cầu giả | Phân biệt giới hạn phía nguồn và chính sách tài khoản để tránh bị lợi dụng gây từ chối dịch vụ |
-| Yêu cầu từ IP/thiết bị bất thường | Tăng yêu cầu xác minh, giám sát và điều tra phù hợp |
-| Gửi lại push nhiều lần cho một challenge | Không tạo thêm các yêu cầu phê duyệt độc lập; giữ binding và hạn dùng |
-| Hỗ trợ viên bảo người dùng “bấm Approve” | Quy trình hỗ trợ phải **không yêu cầu** phê duyệt một yêu cầu mà người dùng không chủ động khởi tạo |
+| Risk | Viable defense |
+|---|---|
+| Many pushes in a short time | Rate limits and cap pending requests; consider grouping alerts |
+| User receives uninitiated requests | Clear instructions to **Deny/Report**; do not approve |
+| Intentional harassment/account lockout via fake requests | Separate source-level limits from account policy to prevent DoS abuse |
+| Requests from unusual IP/device | Increase verification, monitoring, and appropriate investigation |
+| Resending push repeatedly for one challenge | Do not spawn extra independent approval requests; keep binding and expiry |
+| Support agent tells user to "tap Approve" | Support procedures must **never ask** to approve a request the user did not initiate |
 
-### 11.1. Cần làm gì khi thấy yêu cầu lạ?
+### 11.1. What to do when seeing an unfamiliar request?
 
-Hướng dẫn dễ nhớ dành cho người dùng:
+Easy-to-remember guidance for users:
 
-1. **Không chấp thuận** yêu cầu không phải do mình vừa tạo.
-2. Chọn **Từ chối** hoặc **Báo cáo yêu cầu lạ** nếu có.
-3. Mở dịch vụ bằng **đường truy cập đã biết** để kiểm tra hoạt động đăng nhập gần đây.
-4. Nếu có dấu hiệu bị lộ mật khẩu/chiếm tài khoản, thay đổi thông tin xác thực từ **thiết bị đáng tin** và làm theo hướng dẫn ứng cứu.
-5. Không đọc mã, số đối chiếu hoặc làm theo yêu cầu phê duyệt do người tự xưng là hỗ trợ viên gửi tới.
+1. **Do not approve** requests you did not just create yourself.
+2. Select **Deny** or **Report unfamiliar request** if available.
+3. Open the service via a **known trusted bookmark/URL** to check recent sign-in activity.
+4. If password exposure/account takeover is suspected, change credentials from a **trusted device** and follow incident guidance.
+5. Never read codes, matching numbers, or follow approval demands sent by someone claiming to be support.
 
-**Từ chối không phải lỗi của người dùng.** Hệ thống nên xác nhận việc từ chối và chỉ dẫn bước tiếp theo một cách rõ ràng.
+**Denying is not a user mistake.** The system should confirm the denial and clearly guide next steps.
 
-## 12. “Từ chối” và “Báo cáo” không nên là một hành động mơ hồ
+## 12. "Deny" and "Report" should not be one vague action
 
-Hai thao tác có tác dụng khác nhau:
+These two actions serve different purposes:
 
-- **Từ chối (Deny):** đánh dấu yêu cầu hiện tại không được chấp nhận, không cấp phiên/hành động tương ứng.
-- **Báo cáo đáng ngờ (Report suspicious):** từ chối yêu cầu và báo một sự kiện an ninh để có thể kích hoạt cảnh báo, giới hạn tạm thời, đánh giá thêm hoặc liên hệ người dùng qua kênh phù hợp.
+- **Deny:** marks the current request unapproved and does not issue the corresponding session/action.
+- **Report suspicious:** denies the request and emits a security event that can trigger alerts, temporary restrictions, further review, or user outreach via an appropriate channel.
 
-Không nhất thiết mọi cú bấm Từ chối đều đồng nghĩa tài khoản đã bị chiếm. Có thể người dùng mở nhầm tab hoặc tự hủy đăng nhập. Nhưng khi họ chủ động chọn **“Không phải tôi”**, tín hiệu đó cần được xử lý riêng thay vì chỉ lưu “status=denied”.
+Not every Deny tap means the account was compromised. A user might have opened the wrong tab or canceled their own login. Yet when they actively choose **"Not me,"** that signal needs dedicated handling rather than merely storing `status=denied`.
 
-**Tránh khóa vĩnh viễn tài khoản chỉ từ một yêu cầu giả**: kẻ tấn công có thể dùng việc gửi push để gây từ chối dịch vụ. Chính sách ứng phó nên cân bằng giữa bảo vệ và khả năng khôi phục, kèm bằng chứng đủ để phân biệt sự cố thật.
+**Avoid permanently locking accounts from one fake request**: attackers can abuse push sending to cause denial of service. Response policies should balance protection with recoverability, backed by evidence distinguishing real incidents.
 
-## 13. Bảo vệ ứng dụng phê duyệt và phiên sau xác thực
+## 13. Protecting the approval app and post-authentication sessions
 
-Hiển thị đúng thông tin là một lớp bảo vệ quan trọng, nhưng **chưa đủ** nếu ứng dụng phê duyệt bị chiếm hoặc phản hồi không được xác thực.
+Displaying accurate details is an important layer, yet **insufficient** if the approval app is compromised or responses are unauthenticated.
 
-Những điểm cần kiểm tra:
+Points to check:
 
-1. **Authenticator đã được đăng ký an toàn:** thiết bị/credential được gắn với đúng tài khoản, không thể thêm mới qua một quy trình recovery yếu.
-2. **Kênh giữa app và verifier được bảo vệ:** dữ liệu hiển thị phải từ nguồn có thể xác minh, không chỉ từ một payload push thiếu tin cậy.
-3. **Người dùng được xác minh khi cần:** yêu cầu mở khóa ứng dụng, PIN hoặc sinh trắc/UV theo thiết kế; không đồng nhất mở màn hình khóa với bằng chứng verifier nhận được.
-4. **Phản hồi gắn với yêu cầu thật:** bảo vệ chống giả mạo, dùng lại và chuyển sang tài khoản khác.
-5. **Không cấp thêm quyền ngoài phạm vi:** phê duyệt đăng nhập không tự cấp quyền quản trị hay cho đổi authenticator.
-6. **Phiên được bảo vệ sau MFA:** session cookie/token, thời hạn, thu hồi và xác thực lại cho tác vụ nhạy cảm vẫn cần kiểm soát riêng.
+1. **Authenticator securely enrolled:** device/credential bound to the right account, impossible to add via a weak recovery flow.
+2. **Channel between app and verifier protected:** displayed details come from a verifiable source, not solely an untrusted push payload.
+3. **User verified when required:** app unlock, PIN, or biometrics/UV per design; do not equate screen-lock unlock with verifier-received proof.
+4. **Responses bound to real requests:** protected against spoofing, reuse, and cross-account transfer.
+5. **No out-of-scope privilege grants:** login approval does not grant admin rights or allow swapping authenticators.
+6. **Sessions protected after MFA:** session cookies/tokens, expiration, revocation, and re-authentication for sensitive operations still require dedicated controls.
 
-### 13.1. Push có nhất thiết là yếu tố sở hữu không?
+### 13.1. Is push necessarily a possession factor?
 
-**Không phải mọi thông báo push đều là MFA.** Nếu ứng dụng phê duyệt chỉ gửi một API request không chứng minh quyền sử dụng authenticator đã đăng ký, hoặc một session đăng nhập cũ bị lạm dụng để bấm Approve mà không có bảo vệ thích hợp, mức bảo đảm có thể khác rất nhiều so với bộ xác thực mật mã có key binding và xác minh người dùng.
+**Not every push notification is MFA.** If an approval app merely sends an API request without proving authority to use a registered authenticator, or an old login session is abused to tap Approve without adequate protection, the assurance level can differ drastically from cryptographic authenticators with key binding and user verification.
 
-Số lượng màn hình, thông báo và nút bấm **không thay thế việc phân loại yếu tố và bằng chứng verifier thực sự kiểm tra**.
+The number of screens, alerts, and buttons **does not replace factor classification and what evidence the verifier actually checks**.
 
-## 14. Đánh giá ranh giới tin cậy của thông tin hiển thị
+## 14. Evaluating trust boundaries of displayed info
 
-Thông tin người dùng nhìn thấy có thể đến từ nhiều nơi. Thiết kế tốt cần phân biệt:
+Information users see can originate from many places. Good design distinguishes:
 
 ~~~text
-Client khởi tạo yêu cầu
+Request-initiating Client
   |
-  +-- User-Agent/tên máy/IP client ---> Dữ liệu quan sát, có thể sai
+  +-- User-Agent/host name/client IP ---> Observed data, can be wrong
   |
-  +-- Loại thao tác được yêu cầu ------> Verifier kiểm tra và chuẩn hóa
+  +-- Requested action type ------------> Verifier checks and normalizes
                                          |
                                          v
-                                Bản ghi yêu cầu đáng tin
+                                Trusted request record
                                          |
                                          v
-                                App phê duyệt đã đăng ký
+                                Registered approval app
                                          |
                                          v
-                                Người dùng đối chiếu
+                                User cross-checks
                                          |
                                          v
-                              Phản hồi có xác thực/binding
+                              Authenticated/bound response
                                          |
                                          v
-                                Verifier kiểm tra lại
+                                Verifier re-validates
 ~~~
 
-Ví dụ, client gửi `device_name = "Laptop cua toi"` không làm tên đó đáng tin. Dịch vụ nên dựa vào **danh tính thiết bị đã được đăng ký hoặc chứng minh** khi có, và chỉ dùng tên tự khai làm thông tin bổ sung. Tương tự, dịch vụ không nên tin chuỗi `action = "safe-login"` do client tự đặt để che một thay đổi quyền ở phía server.
-
-Với ngữ cảnh giao dịch, nguồn đáng tin phải phản ánh **giá trị cuối mà máy chủ sẽ thực thi**; không đủ nếu ứng dụng phê duyệt chỉ hiển thị bản mô tả do một trình duyệt có thể bị chiếm tự gửi.
-
-## 15. Khi nào cần cơ chế mạnh hơn push thông thường?
-
-| Mức rủi ro/tình huống | Hướng thiết kế |
-| --- | --- |
-| Đăng nhập vào tài khoản phổ thông | Push có ngữ cảnh, verifier binding, giới hạn spam, Deny/Report rõ ràng |
-| Đăng nhập vào dữ liệu nhạy cảm | Ưu tiên MFA mạnh, kiểm tra thiết bị và chính sách phiên phù hợp |
-| Tài khoản quản trị/đặc quyền cao | Cân nhắc **xác thực mật mã kháng phishing** và xác minh người dùng; hạn chế fallback yếu |
-| Đổi recovery email, xóa yếu tố MFA, thêm thiết bị | **Step-up authentication** và xác minh rõ hành động; audit và cảnh báo |
-| Cấp quyền quan trọng hoặc duyệt giao dịch giá trị cao | Phê duyệt **ràng buộc với đúng nội dung hành động**, kênh hiển thị đáng tin |
-| Thiết bị khởi tạo bị nghi xâm nhập | Không xem push như bảo đảm endpoint sạch; tăng kiểm soát, cô lập/điều tra theo chính sách |
+For example, a client sending `device_name = "My Laptop"` does not make that name trustworthy. Services should rely on **registered or proven device identity** when available, treating self-reported names only as supplemental info. Likewise, never trust a client-supplied `action = "safe-login"` string masking a server-side permission change.
+
+For transaction context, trusted sources must reflect **the final values the server will execute**; it is insufficient for the approval app to show a description submitted directly by a potentially compromised browser.
+
+## 15. When are mechanisms stronger than ordinary push needed?
+
+| Risk level/situation | Design direction |
+|---|---|
+| Standard account login | Contextual push, verifier binding, spam limits, clear Deny/Report |
+| Sensitive data login | Prioritize strong MFA, device checks, and suitable session policies |
+| Admin/high-privilege accounts | Consider **phishing-resistant cryptographic authentication** and user verification; limit weak fallbacks |
+| Changing recovery email, removing MFA factor, adding device | **Step-up authentication** and explicit action verification; auditing and alerts |
+| Granting major permissions or approving high-value transactions | Approval **bound to exact action contents**, trusted display channel |
+| Initiating device suspected compromised | Do not treat push as proof of a clean endpoint; tighten controls, isolate/investigate per policy |
 
-**Xác thực kháng phishing** như WebAuthn/FIDO2 được thiết kế với ràng buộc mật mã với dịch vụ/origin, khác với việc chỉ thêm số đối chiếu vào push. Đồng thời, xác thực mạnh ở login vẫn phải đi cùng bảo vệ phiên, recovery và các hành động sau đăng nhập.
+**Phishing-resistant authentication** like WebAuthn/FIDO2 is designed with cryptographic binding to service/origin, unlike merely adding matching numbers to push. Meanwhile, strong login auth must still pair with session, recovery, and post-login action protections.
 
-## 16. Hướng dẫn thiết kế UX: rõ ràng, bảo mật và tiếp cận được
+## 16. UX design guide: clear, secure, and accessible
 
-Mục tiêu không phải nhồi càng nhiều dữ liệu càng tốt; **đặt những dữ liệu quyết định lên trước**, giải thích mức tin cậy và bảo đảm người dùng có thể thao tác an toàn.
+The goal is not cramming in as much data as possible; **put decisive data first**, explain trust levels, and ensure users can act safely.
 
-### 16.1. Thứ tự ưu tiên hiển thị
+### 16.1. Display priority order
 
-1. **Loại hành động** (đăng nhập, cấp quyền, thay MFA, giao dịch...) — bằng ngôn ngữ dễ hiểu.
-2. **Tài khoản và dịch vụ/tổ chức** — đủ để phân biệt giữa các tài khoản.
-3. **Nguồn yêu cầu** — thiết bị/ứng dụng, thời điểm, thông tin vị trí với nhãn “ước lượng”.
-4. **Chi tiết tác vụ** — người nhận, phạm vi cấp quyền, số tiền... nếu là hành động cần phê duyệt nội dung.
-5. **Mã đối chiếu/hạn dùng** — khi giao thức có sử dụng.
-6. **Hành động an toàn** — Từ chối, Chấp thuận, Báo cáo yêu cầu lạ.
+1. **Action type** (sign-in, grant permission, change MFA, transaction...) — in plain language.
+2. **Account and service/organization** — clear enough to distinguish accounts.
+3. **Request origin** — device/app, timestamp, location labeled "estimated."
+4. **Operation details** — recipient, permission scope, amount... if content approval is required.
+5. **Matching code/expiration** — when used by the protocol.
+6. **Safe actions** — Deny, Approve, Report unfamiliar request.
 
-### 16.2. Khả năng tiếp cận
+### 16.2. Accessibility
 
-- Nhãn hành động phải đủ rõ cho **trình đọc màn hình**, không chỉ dựa vào màu sắc hoặc vị trí nút.
-- Văn bản quan trọng không bị cắt khi phóng to chữ, đổi ngôn ngữ hoặc thiết bị màn hình nhỏ.
-- Vị trí nút tránh gây bấm nhầm; có mô tả tác động khi phê duyệt.
-- Không yêu cầu nhớ quá nhiều số/ký tự nếu người dùng có thể đối chiếu thông qua một giao diện an toàn dễ đọc.
-- Hạn dùng cần hợp lý theo threat model, không tạo áp lực khiến người dùng **bấm vội**.
+- Action labels must be clear to **screen readers**, not relying solely on color or button placement.
+- Important text must not truncate under font zoom, language changes, or small screens.
+- Button spacing avoids mis-taps; describe the impact of approving.
+- Avoid forcing users to memorize too many digits/characters when they can compare through a safe, readable UI.
+- Expiration must suit the threat model without pressuring users to **tap hastily**.
 
-**Độ rõ ràng là kiểm soát bảo mật:** một cơ chế có đủ dữ liệu nhưng quá khó hiểu cũng có thể dẫn tới phê duyệt sai.
+**Clarity is a security control:** a mechanism with plenty of data that is too confusing can also cause wrong approvals.
 
-## 17. Ma trận kiểm thử chức năng và bảo mật
+## 17. Functional and security test matrix
 
-Mỗi ca kiểm thử cần kiểm tra **UI hiển thị gì** và **verifier thực sự chấp nhận điều gì**. Chỉ test màn hình push trông đẹp là chưa đủ.
+Every test case must check **what the UI displays** and **what the verifier actually accepts**. Testing only that the push screen looks nice is insufficient.
 
-| ID | Tình huống lab | Kỳ vọng |
-| --- | --- | --- |
-| **T1** | Một tài khoản, một yêu cầu đăng nhập hợp lệ | Hiện đúng tài khoản, hành động, thiết bị khởi tạo; chỉ cấp phiên sau phê duyệt hợp lệ |
-| **T2** | Hai tài khoản của một người dùng | Mỗi yêu cầu có định danh/tenant rõ; không phê duyệt chéo |
-| **T3** | Hai yêu cầu đến cùng lúc | Chọn yêu cầu nào chỉ duyệt yêu cầu đó; không chọn “mới nhất” tùy tiện |
-| **T4** | Metadata client khai tên máy gây hiểu nhầm | UI gắn nhãn nguồn dữ liệu hoặc dùng thuộc tính đã xác minh; không coi tên là bằng chứng tin cậy |
-| **T5** | Người dùng không khởi tạo yêu cầu | Deny/Report hiện rõ; không cấp phiên, ghi sự kiện rủi ro |
-| **T6** | Push đến chậm sau khi yêu cầu hết hạn | Không thể mở lại hoặc phê duyệt request cũ |
-| **T7** | Gửi lại phản hồi phê duyệt đã dùng | Verifier từ chối replay, không cấp thêm phiên |
-| **T8** | Phê duyệt đăng nhập rồi thử áp dụng cho yêu cầu đổi MFA | Verifier từ chối do khác action/request |
-| **T9** | Có mã đối chiếu nhưng chọn số không khớp | Không hoàn tất phê duyệt |
-| **T10** | Rất nhiều yêu cầu push trong thời gian ngắn | Có giới hạn tốc độ, kiểm soát spam, không khóa vô lý tài khoản |
-| **T11** | Màn hình khóa và thông báo hệ điều hành | Không lộ email đầy đủ hoặc chi tiết nhạy cảm khi chưa mở app |
-| **T12** | Bị từ chối hoặc hủy bởi thiết bị yêu cầu | Yêu cầu chuyển terminal state, thông báo cũ không còn hiệu lực |
-| **T13** | Giao dịch thay đổi sau lúc người dùng xem | Bằng chứng cũ không chấp nhận cho nội dung mới |
-| **T14** | Thu hồi thiết bị phê duyệt đã đăng ký | Thiết bị bị thu hồi không thể phê duyệt request mới |
-| **T15** | Thiết bị offline hoặc không nhận push | Có timeout và phương án khôi phục được bảo vệ; không âm thầm bỏ MFA |
-| **T16** | Trình đọc màn hình/phóng to/đa ngôn ngữ | Nội dung quan trọng và lựa chọn Deny/Approve dễ hiểu, không bị ẩn |
+| ID | Lab scenario | Expectation |
+|---|---|---|
+| **T1** | One account, one valid sign-in request | Displays right account, action, initiating device; issues session only after valid approval |
+| **T2** | Two accounts belonging to one user | Each request shows clear ID/tenant; no cross-approval |
+| **T3** | Two requests arrive simultaneously | Selecting one approves only that one; never arbitrarily picks "latest" |
+| **T4** | Client metadata reports misleading host name | UI labels data source or uses verified attributes; never treats name as trusted proof |
+| **T5** | User did not initiate request | Deny/Report clear; no session issued, risk event logged |
+| **T6** | Late push arrives after request expired | Cannot reopen or approve stale request |
+| **T7** | Resubmit an already-used approval response | Verifier rejects replay, issues no extra session |
+| **T8** | Login approval applied to MFA-change request | Verifier rejects due to action/request mismatch |
+| **T9** | Matching code enabled, mismatched number picked | Approval does not complete |
+| **T10** | Many push requests in a short window | Rate limits, spam controls engage without unreasonably locking account |
+| **T11** | Lock screen and OS notification | No full email or sensitive details exposed before opening app |
+| **T12** | Denied or canceled by requesting device | Request enters terminal state; old alert no longer valid |
+| **T13** | Transaction altered after user viewed it | Old proof rejected for modified contents |
+| **T14** | Revoke a registered approving device | Revoked device cannot approve new requests |
+| **T15** | Device offline or missing push | Timeout and protected recovery option exist; MFA not silently dropped |
+| **T16** | Screen reader/zoom/multilingual | Key content and Deny/Approve choices remain clear, not hidden |
 
-Thử nghiệm chỉ sử dụng **tài khoản, thiết bị, dữ liệu và hệ thống lab được cấp quyền**. Với các ca replay/đồng thời, đánh giá điều kiện trạng thái và bằng chứng hợp lệ trong môi trường thử nghiệm, không cần thử chiếm tài khoản thực.
+Testing uses only **authorized lab accounts, devices, data, and systems**. For replay/concurrency cases, evaluate state and valid-proof conditions in the test environment without attempting to compromise real accounts.
 
-### 17.1. Các bất biến cần giữ
+### 17.1. Invariants to preserve
 
-- Không có **bằng chứng phê duyệt đúng** → không cấp phiên/thực thi tác vụ.
-- Phê duyệt cho **request A** → không có hiệu lực cho **request B**.
-- Phê duyệt **đăng nhập** → không có hiệu lực cho **đổi MFA/chuyển tiền**.
-- Phê duyệt **giao dịch X** → không được đổi thành **giao dịch Y** sau đó.
-- Yêu cầu **hết hạn, bị từ chối, bị hủy hoặc đã dùng** → không thể hoàn tất lần nữa.
-- Thông tin **thiết bị/vị trí tự khai** → không được dùng như sự thật bảo mật không cần kiểm chứng.
-- Báo cáo yêu cầu lạ → có khả năng điều tra và phản hồi phù hợp; không làm lộ secret.
+- No **valid approval proof** → no session issued / action executed.
+- Approval for **request A** → invalid for **request B**.
+- Approval for **sign-in** → invalid for **changing MFA / transferring funds**.
+- Approval for **transaction X** → cannot be swapped to **transaction Y** afterward.
+- Request **expired, denied, canceled, or consumed** → cannot complete again.
+- Self-reported **device/location info** → never used as unverified security truth.
+- Reporting unfamiliar requests → investigable with appropriate response; never leaks secrets.
 
-## 18. Nhật ký, giám sát và ứng cứu
+## 18. Logging, monitoring, and incident response
 
-Để điều tra một yêu cầu push bị chấp thuận sai hoặc bị spam, nên ghi **sự kiện**, không ghi bí mật:
+To investigate an erroneously approved or spammed push, log **events**, never secrets:
 
-| Trường audit | Mục đích |
-| --- | --- |
-| Request ID, thời điểm tạo/hết hạn | Xác định yêu cầu cụ thể và cửa sổ hiệu lực |
-| Tài khoản/tenant, loại hành động | Tránh nhầm tài khoản và mục đích |
-| Thiết bị khởi tạo và mức tin cậy dữ liệu | Tái dựng ngữ cảnh mà người dùng đã thấy |
-| Authenticator đã xử lý (định danh nội bộ) | Kiểm tra đúng bộ xác thực được đăng ký |
-| Kết quả Approve/Deny/Report/Expired | Phân biệt phê duyệt hợp lệ và sự kiện đáng ngờ |
-| Phương thức xác minh, trạng thái binding/UV khi phù hợp | Đánh giá điều kiện chính sách thực sự đạt |
-| Số lượng yêu cầu theo cửa sổ thời gian | Phát hiện push fatigue hoặc hành vi bất thường |
-| Phiên/tác vụ phát sinh sau phê duyệt | Kiểm tra kết quả và truy vết sự cố |
+| Audit field | Purpose |
+|---|---|
+| Request ID, creation/expiration times | Identify specific request and validity window |
+| Account/tenant, action type | Avoid confusing accounts and purposes |
+| Initiating device and data trust level | Reconstruct context seen by user |
+| Handling authenticator (internal ID) | Verify right registered authenticator |
+| Outcome Approve/Deny/Report/Expired | Separate valid approvals from suspicious events |
+| Verification method, binding/UV state if relevant | Assess which policy conditions actually passed |
+| Request count per time window | Detect push fatigue or abnormal behavior |
+| Resulting session/action after approval | Audit outcomes and trace incidents |
 
-Không ghi raw private key, mã OTP đang hiệu lực, session token, dữ liệu giao dịch nhạy cảm không cần thiết hoặc payload xác thực ở dạng có thể tái sử dụng. Giới hạn quyền truy cập, thời hạn lưu và khả năng kết nối log với dữ liệu định danh theo chính sách riêng tư.
+Never log raw private keys, active OTPs, session tokens, unnecessary sensitive transaction data, or reusable authentication payloads. Restrict log access, retention periods, and linkage to identifying data per privacy policy.
 
-### 18.1. Runbook khi người dùng báo “Tôi không đăng nhập”
+### 18.1. Runbook when user reports "I wasn't signing in"
 
-1. Xác định **request ID, tài khoản và thời điểm** của push bị báo.
-2. Xác nhận yêu cầu bị từ chối/đã hết hạn hoặc dừng theo cơ chế của hệ thống; không gợi ý bấm Approve.
-3. Kiểm tra **có phiên mới nào được cấp** và có tác vụ nhạy cảm nào đã thực hiện không.
-4. Đối chiếu nhiều yêu cầu liên tiếp, nguồn kết nối và trạng thái authenticator.
-5. Nếu nghi lộ mật khẩu hoặc chiếm tài khoản, hướng dẫn đổi thông tin xác thực trên **thiết bị/kênh đáng tin**, thu hồi phiên cần thiết và kiểm tra thiết bị đã đăng ký.
-6. Nếu nghi thiết bị phê duyệt bị chiếm, đánh giá khả năng dùng credential trái phép, thu hồi/đăng ký lại theo chính sách.
-7. Ghi kết luận, thông báo cho chủ tài khoản và điều chỉnh kiểm soát để hạn chế tái diễn.
+1. Identify the reported push's **request ID, account, and timestamp**.
+2. Confirm the request was denied/expired or halted per system mechanism; never suggest tapping Approve.
+3. Check **whether any new session was issued** and whether sensitive actions ran.
+4. Review consecutive requests, connection origins, and authenticator status.
+5. If password leak or account takeover is suspected, guide credential rotation on a **trusted device/channel**, revoke needed sessions, and inspect enrolled devices.
+6. If the approving device is suspected compromised, assess unauthorized credential use and revoke/re-enroll per policy.
+7. Record conclusions, notify account owner, and tune controls to curb recurrence.
 
-Không đồng nhất một yêu cầu push lạ với việc tài khoản **chắc chắn đã bị xâm nhập**; đó là tín hiệu cần xác minh. Ngược lại, không coi việc người dùng bấm **Deny** là bằng chứng chắc chắn không có phiên nào khác bị lạm dụng.
+Do not equate a single strange push with the account **definitely being compromised**; it is a signal to verify. Conversely, do not treat the user tapping **Deny** as proof no other session is being abused.
 
-## 19. Ba tình huống vận dụng
+## 19. Three applied scenarios
 
-### Tình huống A — Thông báo thiếu tài khoản
+### Scenario A — Notification missing account info
 
-Một nhân viên có tài khoản cá nhân và công việc dùng cùng authenticator. Điện thoại hiển thị “Approve sign-in” mà không có định danh tài khoản; máy tính làm việc đang đăng nhập vào tài khoản công việc, còn một yêu cầu đăng nhập trái phép tới tài khoản cá nhân được gửi gần cùng lúc.
+An employee uses one authenticator for personal and work accounts. The phone shows "Approve sign-in" with no account ID; the work computer is signing into the work account while an unauthorized login hits the personal account almost simultaneously.
 
-**Phân tích:** hai yêu cầu dễ bị nhầm. Giao diện phải hiển thị **tài khoản/tenant, loại thao tác, thiết bị khởi tạo và thời điểm** cho từng request; backend không được gộp phê duyệt vào request gần nhất.
+**Analysis:** the two requests are easy to confuse. The UI must show **account/tenant, action type, initiating device, and timestamp** per request; the backend must never attach approvals to the latest request.
 
-### Tình huống B — Metadata thiết bị gây tin tưởng sai
+### Scenario B — Device metadata creates false trust
 
-Một push hiện “Yêu cầu từ Laptop của bạn — Hà Nội”. Nhưng tên máy do client tự khai và vị trí được ước lượng từ IP có thể sai. Người dùng nghĩ đây chắc chắn là thiết bị quen thuộc.
+A push displays "Request from Your Laptop — Hanoi." Yet host names are client-reported and IP geolocation can be wrong. The user assumes it is definitely their familiar device.
 
-**Phân tích:** UI phải ghi rõ **tín hiệu tự khai/ước lượng** và trạng thái thiết bị đã được xác minh nếu có. Không dùng những metadata này làm bằng chứng xác thực độc lập.
+**Analysis:** UI must explicitly mark **self-reported/estimated signals** alongside verified device status if present. Never use such metadata as independent authentication proof.
 
-### Tình huống C — Phê duyệt giao dịch sai nội dung
+### Scenario C — Approving a transaction with missing contents
 
-Một ứng dụng ngân hàng dùng push hiển thị “Xác nhận giao dịch” và chỉ cho chọn Approve. Người dùng không thấy số tiền hoặc người nhận.
+A banking app uses push showing "Confirm transaction" with only Approve. The user sees neither amount nor recipient.
 
-**Phân tích:** đây không phải phê duyệt giao dịch có ngữ cảnh đầy đủ. Với tác vụ có giá trị, cần hiển thị **những trường quan trọng nhất** và dùng bằng chứng được **ràng buộc với đúng nội dung cuối** mà máy chủ sẽ thực thi. Nếu nội dung thay đổi, phải xác nhận lại.
+**Analysis:** this is not full-context transaction approval. Valuable operations require showing **the most critical fields** and using proof **bound to the exact final contents** the server will execute. If contents change, re-confirmation is required.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-**Bài 1 — Thiết kế lại màn hình.** Một push chỉ có “Login attempt detected — Allow / Deny”. Hãy viết lại thành màn hình có tài khoản, dịch vụ, thao tác, thiết bị khởi tạo, thời gian, trạng thái tin cậy, mã đối chiếu (nếu có), Deny và Report.
+**Exercise 1 — Redesign the screen.** A push only says "Login attempt detected — Allow / Deny." Rewrite it into a screen with account, service, action, initiating device, timestamp, trust status, matching code (if any), Deny, and Report.
 
-**Bài 2 — Xếp mức tin cậy.** Phân loại các trường sau thành **được verifier kiểm chứng**, **quan sát được nhưng không xác định chắc nguồn vật lý** và **do client tự khai**: User-Agent, tên thiết bị, IP nguồn, tenant được xác thực, device credential đã ràng buộc, vị trí ước lượng.
+**Exercise 2 — Classify trust levels.** Categorize these fields into **verifier-verified**, **observable without certainty of physical source**, and **client-self-reported**: User-Agent, device name, source IP, authenticated tenant, bound device credential, estimated location.
 
-**Bài 3 — Phân tích race condition.** Hai yêu cầu đăng nhập vào cùng tài khoản diễn ra gần nhau. Người dùng chấp thuận yêu cầu từ thiết bị mình đang sử dụng. Hãy mô tả tại sao hệ thống không được lấy “request mới nhất” và những trạng thái/binding cần kiểm tra.
+**Exercise 3 — Race condition analysis.** Two login requests for the same account occur close together. The user approves the request from the device they are using. Describe why the system must not pick "the latest request" and which states/bindings must be checked.
 
-**Bài 4 — Phê duyệt hành động nhạy cảm.** Thiết kế nội dung push để thêm một khóa bảo mật mới hoặc cấp quyền quản trị. Nêu chính xác các trường UI phải hiển thị và các thuộc tính backend phải ràng buộc.
+**Exercise 4 — Approving sensitive actions.** Design push content for adding a new security key or granting admin privileges. List the exact UI fields to show and backend properties to bind.
 
-**Bài 5 — Tabletop chống push fatigue.** Người dùng nhận mười thông báo bất ngờ trong thời gian ngắn. Đề xuất trải nghiệm Deny/Report, rate limiting, log, cảnh báo và quy trình ứng cứu; giải thích vì sao không yêu cầu “bấm Accept để dừng”.
+**Exercise 5 — Push fatigue tabletop.** A user receives ten unexpected alerts in a short window. Propose Deny/Report UX, rate limiting, logging, alerts, and incident response; explain why users must not be told to "tap Accept to stop it."
 
-**Bài 6 — Phân tích giới hạn number matching.** Một trang giả chuyển tiếp yêu cầu xác thực thời gian thực. Hãy giải thích number matching giảm bấm nhầm ra sao nhưng vì sao không tự tạo phishing resistance.
+**Exercise 6 — Analyzing number-matching limits.** A fake site relays an authentication request in real time. Explain how number matching reduces mis-taps yet does not create phishing resistance on its own.
 
-**Bài 7 — Quyền riêng tư.** So sánh thông tin nên xuất hiện trên màn hình khóa với thông tin chỉ nên hiển thị sau khi mở ứng dụng phê duyệt.
+**Exercise 7 — Privacy.** Compare details appropriate on the lock screen versus details shown only after opening the approval app.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Hỏi:** Vì sao thông báo “Approve sign-in?” không đủ?
+**Q:** Why is an "Approve sign-in?" alert insufficient?
 
-**Đáp:** Người dùng chưa biết **tài khoản nào, thao tác nào và thiết bị/phiên nào** đang yêu cầu. Thiếu ngữ cảnh dễ dẫn đến chấp thuận nhầm, nhất là khi có nhiều tài khoản hoặc push fatigue.
+**A:** The user does not know **which account, which action, and which device/session** is requesting. Missing context easily causes accidental approvals, especially with multiple accounts or push fatigue.
 
-**Hỏi:** Thiết bị khởi tạo và thiết bị phê duyệt có luôn là một không?
+**Q:** Are the initiating device and approving device always the same?
 
-**Đáp:** Không. Thiết bị khởi tạo có thể là trình duyệt trên máy tính; thiết bị phê duyệt là điện thoại/authenticator đã đăng ký. Cũng có thiết kế cả hai bước trên cùng một thiết bị, cần đánh giá riêng.
+**A:** No. The initiating device may be a desktop browser; the approving device is a registered phone/authenticator. There are also designs where both steps occur on the same device, requiring separate evaluation.
 
-**Hỏi:** Có nên tin hoàn toàn vào nhãn “Chrome trên Windows tại Hà Nội” không?
+**Q:** Should "Chrome on Windows in Hanoi" be trusted completely?
 
-**Đáp:** Không. User-Agent có thể giả mạo, vị trí IP chỉ ước lượng và tên thiết bị có thể do client cung cấp. Đây là tín hiệu ngữ cảnh, không phải bằng chứng chắc chắn.
+**A:** No. User-Agent can be spoofed, IP location is only an estimate, and device names can be client-supplied. These are contextual hints, not hard proof.
 
-**Hỏi:** Number matching có làm push trở thành xác thực kháng phishing không?
+**Q:** Does number matching make push phishing-resistant authentication?
 
-**Đáp:** Không mặc nhiên. Nó giúp đối chiếu và giảm chấp thuận nhầm, nhưng có thể bị lừa trong một luồng phishing chuyển tiếp thời gian thực. Phương thức mật mã ràng buộc origin/RP như WebAuthn có mục tiêu bảo vệ khác.
+**A:** Not automatically. It helps matching and lowers accidental approvals, yet can be tricked in a real-time phishing relay flow. Origin/RP-bound cryptographic methods like WebAuthn serve a different defensive goal.
 
-**Hỏi:** Nếu hai yêu cầu đang chờ, có thể dùng một phê duyệt cho yêu cầu mới nhất không?
+**Q:** If two requests are pending, can one approval satisfy the newest request?
 
-**Đáp:** Không. Phản hồi phải gắn với **đúng request/challenge**, tài khoản, thao tác và trạng thái. Chọn theo “gần nhất” có thể cấp quyền cho phiên không được người dùng duyệt.
+**A:** No. Responses must bind to the **exact request/challenge**, account, action, and state. Picking "the latest" can authorize a session the user never approved.
 
-**Hỏi:** Push “Thêm thiết bị mới” có thể chỉ hiển thị “Đăng nhập” không?
+**Q:** Should a "Add new device" push display only "Sign in"?
 
-**Đáp:** Không nên. Đây là thao tác thay đổi cơ chế xác thực và quyền truy cập về sau, cần nói rõ loại thao tác và thông tin liên quan, đồng thời áp dụng step-up/binding phù hợp.
+**A:** No. That action modifies authentication mechanisms and future access, so it must state the exact action type and related info while applying appropriate step-up/binding.
 
-**Hỏi:** Chỉ gửi chi tiết đầy đủ trong payload push hệ điều hành có tốt không?
+**Q:** Is putting full details directly inside the OS push payload good?
 
-**Đáp:** Không nhất thiết. Màn hình khóa có thể làm lộ thông tin; ứng dụng nên mở kênh được bảo vệ để lấy chi tiết đáng tin và hiển thị sau kiểm soát truy cập phù hợp.
+**A:** Not necessarily. Lock screens can expose information; the app should open a protected channel to fetch trusted details and display them after appropriate access control.
 
-**Hỏi:** Phê duyệt đăng nhập thành công có chứng minh người dùng đã đồng ý chuyển tiền không?
+**Q:** Does a successful login approval prove the user agreed to transfer funds?
 
-**Đáp:** Không. Xác thực đăng nhập khác phê duyệt giao dịch. Với giao dịch nhạy cảm, cần hiển thị nội dung quan trọng và ràng buộc xác nhận với dữ liệu cuối được thực thi.
+**A:** No. Login authentication differs from transaction approval. Sensitive transactions require showing critical contents and binding confirmation to the final executed data.
 
-**Hỏi:** Có thể dùng thông báo push đã được gửi thành công làm bằng chứng xác thực không?
+**Q:** Can a successfully delivered push notification be used as authentication proof?
 
-**Đáp:** Không. Push delivery chỉ chứng minh hạ tầng báo tin đã xử lý thông báo. Verifier phải kiểm tra **phản hồi có xác thực từ authenticator đã đăng ký** và mọi điều kiện ràng buộc/chính sách liên quan.
+**A:** No. Push delivery only proves notification infrastructure processed the alert. The verifier must verify **an authenticated response from the registered authenticator** and all related binding/policy conditions.
 
-## 22. Tổng kết
+## 22. Summary
 
-Thiết kế phê duyệt qua push an toàn phải kết hợp **ngữ cảnh mà người dùng hiểu được** với **bằng chứng mà máy chủ kiểm tra được**:
+Secure push approval design must combine **context users understand** with **proof the server can verify**:
 
-1. **Tài khoản và tổ chức:** ai đang được xác thực?
-2. **Thao tác cụ thể:** đăng nhập, thay authenticator, đổi thông tin khôi phục, cấp quyền hay giao dịch gì?
-3. **Thiết bị/phiên khởi tạo:** nguồn nào, thông tin nào được xác minh và thông tin nào chỉ tự khai/ước lượng?
-4. **Ràng buộc phía verifier:** đúng request, đúng tài khoản, đúng hành động, đúng authenticator, chưa hết hạn và chưa sử dụng.
-5. **Quyết định an toàn:** từ chối, báo cáo, giới hạn spam, bảo vệ thông tin trên màn hình khóa và giữ khả năng ứng cứu.
+1. **Account and organization:** who is being authenticated?
+2. **Specific action:** sign-in, changing authenticators, updating recovery info, granting permissions, or which transaction?
+3. **Initiating device/session:** which source, what is verified, and what is merely self-reported/estimated?
+4. **Verifier-side binding:** right request, right account, right action, right authenticator, unexpired, and unused.
+5. **Safe decisions:** deny, report, spam limits, protecting lock-screen privacy, and maintaining response capability.
 
-**Ghi nhớ:** **Đừng yêu cầu người dùng “bấm Chấp thuận” mà không cho họ biết chính xác đang chấp thuận điều gì, cho tài khoản nào và từ thiết bị nào.** Nhưng cũng đừng nhầm một màn hình có nhiều chi tiết với xác thực mạnh: **thông tin hiển thị phải đúng nguồn, được ràng buộc với yêu cầu thực tế và được verifier xác minh**. Number matching và chi tiết ngữ cảnh giúp giảm sai sót; với tài khoản/giao dịch rủi ro cao, cần thêm các cơ chế mật mã, bảo vệ thiết bị, phiên và khôi phục phù hợp.
+**Remember:** **Never ask users to "tap Approve" without telling them exactly what they are approving, for which account, and from which device.** Equally, do not confuse a detailed screen with strong authentication: **displayed info must come from an accurate source, bind to the real request, and be verified by the verifier**. Number matching and contextual details cut errors; for high-risk accounts/transactions, add appropriate cryptographic mechanisms, device protection, session security, and recovery.

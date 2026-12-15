@@ -1,27 +1,27 @@
-# Role change propagation — Lan truyền thay đổi vai trò
+# Role change propagation
 
-## 1. Thay đổi vai trò chỉ hoàn tất khi quyền thực tế đã thay đổi
+## 1. A role change is complete only when effective permissions have changed
 
-Trong vòng đời danh tính, một nhân viên có thể chuyển phòng ban, nhận nhiệm vụ tạm thời, hết nhiệm kỳ phê duyệt hoặc được điều chỉnh phạm vi phụ trách. Danh tính của người đó vẫn tồn tại, nhưng tập quyền phù hợp với công việc đã thay đổi. Đây là tình huống **mover**: cần cấp quyền mới và thu hồi quyền cũ mà không mặc định xóa tài khoản.
+In the identity lifecycle, an employee may switch departments, take a temporary assignment, finish an approval term, or adjust their scope of responsibility. That person's identity persists, yet the permission set fitting their job has changed. This is a **mover** scenario: new permissions must be granted and old ones revoked without deleting the account by default.
 
-**Role change propagation** là quá trình đưa một thay đổi vai trò từ nguồn quản lý tới mọi nơi quyết định hoặc thực thi quyền truy cập. Những nơi này có thể gồm nhóm trong directory, ứng dụng SaaS, cơ sở dữ liệu phân quyền, bộ máy chính sách, bộ nhớ đệm, phiên đăng nhập và dịch vụ xử lý tác vụ nền.
+**Role change propagation** is the process of carrying a role change from the governing source to every place that decides or enforces access. Those places can include directory groups, SaaS applications, authorization databases, policy engines, caches, login sessions, and background job services.
 
-Một thông báo “đã đổi role thành công” trên trang quản trị chỉ chứng minh một bước ghi dữ liệu đã thành công. Nó chưa chứng minh ứng dụng đích đã thu hồi quyền, cũng chưa chứng minh access token hoặc phiên đang mở đã mất hiệu lực của quyền cũ.
+A "role updated successfully" banner on an admin page proves only that one data write succeeded. It does not prove target apps revoked access, nor that active access tokens or open sessions lost the old permissions.
 
-Ví dụ: Lan chuyển từ bộ phận duyệt hóa đơn sang bộ phận mua hàng. Hệ thống nhân sự đã ghi nhận phòng ban mới, nhưng ứng dụng thanh toán vẫn cho phép Lan duyệt hóa đơn bằng phiên đăng nhập từ buổi sáng. Thay đổi tổ chức đã được lưu; thay đổi quyền chưa được thực thi đầy đủ.
+Example: Lan moves from invoice approval to purchasing. HR already recorded the new department, yet the payment app still lets Lan approve invoices using a morning login session. The organizational change was saved; the access change was not yet fully enforced.
 
-Trong chương provisioning và deprovisioning, một lần đổi vai trò thường gồm cả hai hướng:
+In the provisioning and deprovisioning chapter, a role change usually runs in both directions:
 
-- **Provisioning:** tạo hoặc cập nhật những quyền mới đã được phê duyệt.
-- **Deprovisioning:** loại bỏ những quyền không còn căn cứ nghiệp vụ.
+- **Provisioning:** creating or updating newly approved permissions.
+- **Deprovisioning:** removing permissions that no longer have a business basis.
 
-Mục tiêu là đưa quyền thực tế về trạng thái mong muốn theo nguyên tắc ít quyền nhất, trong thời hạn xác định và có bằng chứng kiểm tra được.
+The goal is bringing effective access to the desired state under least privilege, within defined timeframes, with verifiable evidence.
 
-## 2. Vai trò, liên kết vai trò và quyền hiệu lực
+## 2. Roles, role bindings, and effective permissions
 
-### 2.1. Không chỉ có tên vai trò
+### 2.1. More than just a role name
 
-Một liên kết vai trò thường cần nhiều thông tin hơn chuỗi `approver`:
+A role binding typically needs more information than the string `approver`:
 
 ```text
 subjectId: person-1842
@@ -31,109 +31,109 @@ scope: business-unit-south
 validUntil: null
 ```
 
-Đổi phạm vi từ miền Nam sang miền Bắc cũng là thay đổi quyền, dù tên vai trò giữ nguyên. Quy trình chỉ so sánh tên role sẽ bỏ sót việc thu hồi quyền ở phạm vi cũ.
+Switching scope from South to North is also a permission change even if the role name stays identical. Processes comparing only role names will miss revoking access in the old scope.
 
-Các thay đổi liên quan gồm gán hoặc gỡ vai trò, đổi phạm vi, hết hạn liên kết và sửa định nghĩa vai trò. Sửa định nghĩa một vai trò dùng chung có thể ảnh hưởng nhiều người cùng lúc, nên cần theo dõi riêng phiên bản chính sách hoặc định nghĩa vai trò; một phiên bản liên kết của riêng người dùng không tự bao quát được trường hợp đó.
+Relevant changes include assigning or removing roles, changing scope, binding expiration, and editing role definitions. Modifying a shared role's definition can affect many people at once, so policy or role-definition versions must be tracked separately; a per-user binding version alone cannot cover that case.
 
-### 2.2. Phân biệt dữ liệu mong muốn và quyền đang được thực thi
+### 2.2. Distinguishing desired data from enforced permissions
 
-**Desired state** là tập liên kết vai trò và quyền mà hệ thống quản trị đã phê duyệt. **Observed state** là trạng thái đọc được từ các hệ thống đích. **Effective access** là kết quả quyền mà hệ thống đích thực sự cho phép ở một thời điểm, sau khi tính cả điều kiện, deny, scope và phiên đang dùng.
+**Desired state** is the set of role bindings and permissions approved by governance. **Observed state** is the state read back from target systems. **Effective access** is the actual permissions a target allows at a moment in time, accounting for conditions, denies, scopes, and active sessions.
 
-Ba trạng thái này có thể khác nhau trong thời gian lan truyền. Directory đã gỡ thành viên nhóm nhưng ứng dụng chưa đồng bộ là một ví dụ. Ứng dụng đã cập nhật bảng quyền nhưng cache vẫn cũ là ví dụ khác.
+These three states can diverge during propagation. Directory removed group membership while an app has not synced is one example. The app updated its permission table while caches remain stale is another.
 
-Với mô hình quyền cộng gộp đơn giản, có thể diễn đạt:
+In a simple additive model, this can be expressed as:
 
 ```text
-OldPermissions = quyền suy ra từ mọi liên kết cũ còn hợp lệ
-NewPermissions = quyền suy ra từ mọi liên kết mới đã được phê duyệt
+OldPermissions = permissions derived from all still-valid old bindings
+NewPermissions = permissions derived from all newly approved bindings
 
 ToRevoke = OldPermissions − NewPermissions
 ToGrant  = NewPermissions − OldPermissions
 ToKeep   = OldPermissions ∩ NewPermissions
 ```
 
-Đây là cách giải thích sự chênh lệch, không phải công thức đầy đủ cho mọi hệ thống. Với ABAC, deny ưu tiên, quyền kế thừa hoặc điều kiện theo tài nguyên, phải dùng quy tắc đánh giá chính sách tương ứng.
+This illustrates the delta, not a complete formula for all systems. With ABAC, deny-overrides, inherited permissions, or resource conditions, apply the corresponding policy evaluation rules.
 
-Đặc biệt, không nên gỡ một permission chỉ vì một role bị gỡ nếu permission đó vẫn được một liên kết hợp lệ khác cấp. Hệ thống đích quản lý role membership thì nên đồng bộ các membership có căn cứ; hệ thống chỉ quản lý entitlement trực tiếp cần tính lại tập entitlement mong muốn.
+In particular, do not remove a permission solely because one role was removed if another valid binding still grants it. Targets managing role memberships should sync justified memberships; targets managing direct entitlements must recompute the desired entitlement set.
 
-### 2.3. Ví dụ chuyển nhiệm vụ
+### 2.3. Duty-transfer example
 
-Giả sử mọi vai trò dưới đây đều giới hạn trong cùng một đơn vị kinh doanh:
+Assume all roles below are scoped to the same business unit:
 
-| Liên kết vai trò | Trước thay đổi | Sau thay đổi |
+| Role binding | Before change | After change |
 | --- | --- | --- |
-| `finance_reader` | Có | Có |
-| `invoice_approver` | Có | Không |
-| `procurement_editor` | Không | Có |
+| `finance_reader` | Yes | Yes |
+| `invoice_approver` | Yes | No |
+| `procurement_editor` | No | Yes |
 
-Giả sử `finance_reader` cho phép xem hóa đơn, `invoice_approver` cho phép xem và duyệt hóa đơn, còn `procurement_editor` cho phép xem và sửa đơn mua hàng. Kết quả cần đạt là:
+Assume `finance_reader` allows viewing invoices, `invoice_approver` allows viewing and approving invoices, and `procurement_editor` allows viewing and editing purchase orders. Required outcomes are:
 
-| Thao tác | Kết quả mong muốn |
+| Action | Expected outcome |
 | --- | --- |
-| Xem hóa đơn trong đơn vị được giao | Tiếp tục cho phép qua `finance_reader` |
-| Duyệt hóa đơn | Từ chối |
-| Xem và sửa đơn mua hàng trong đơn vị được giao | Cho phép sau phê duyệt và áp dụng |
-| Truy cập dữ liệu của đơn vị khác | Không tự phát sinh quyền |
+| View invoices in assigned unit | Continues permitted via `finance_reader` |
+| Approve invoices | Denied |
+| View and edit purchase orders in assigned unit | Permitted after approval and application |
+| Access data in another unit | No unintended access arises |
 
-Chỉ kiểm tra rằng role mới đã có là chưa đủ. Cần kiểm tra cả thao tác mất quyền và ranh giới phạm vi.
+Checking only that the new role exists is insufficient. Verify both lost capabilities and scope boundaries.
 
-## 3. Những điểm cần nhận thay đổi
+## 3. Places that must receive the change
 
 ```mermaid
 flowchart TD
-    A[Thay đổi nghiệp vụ] --> B[Phê duyệt và tính trạng thái mong muốn]
-    B --> C[Lưu phiên bản thay đổi và sự kiện]
-    C --> D[Directory và nhóm]
-    C --> E[Connector tới ứng dụng]
-    C --> F[Kho chính sách và cache phân quyền]
-    C --> G[Quản lý phiên và token]
-    D --> H[Điểm thực thi quyền]
+    A[Business change] --> B[Approval and desired-state calculation]
+    B --> C[Persist change version and event]
+    C --> D[Directory and groups]
+    C --> E[Connectors to applications]
+    C --> F[Policy store and authorization caches]
+    C --> G[Session and token management]
+    D --> H[Authorization enforcement points]
     E --> H
     F --> H
     G --> H
-    H --> I[Readback và kiểm tra cho phép hoặc từ chối]
-    I --> J[Đối soát và đóng thay đổi]
+    H --> I[Readback and allow/deny verification]
+    I --> J[Reconcile and close change]
 ```
 
-Mỗi nhánh có thể chạy ở tốc độ khác nhau. Directory dùng push, một SaaS nhận cập nhật qua connector, còn một ứng dụng cũ chỉ lấy dữ liệu định kỳ. Vì vậy cần biết cụ thể hệ thống nào giữ bản sao quyền và đường truy cập nào dùng bản sao đó.
+Each branch may run at a different speed. Directory uses push, a SaaS pulls updates via connector, and a legacy app syncs periodically. Thus, know specifically which systems hold permission copies and which access paths rely on each copy.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 | --- | --- |
-| Nguồn nghiệp vụ | Thay đổi nào là có thẩm quyền, có hiệu lực lúc nào? |
-| Directory hoặc IdP | Nhóm và thuộc tính mới đã được ghi chưa? |
-| Kho phân quyền của ứng dụng | Quyền cũ đã bị gỡ khỏi tài khoản đích chưa? |
-| Cache | Bản ghi quyền cũ còn được dùng trong bao lâu? |
-| Token và phiên | Yêu cầu đang dùng thông tin quyền nào để được chấp nhận? |
-| Tác vụ nền | Tác vụ dùng quyền người dùng được chụp lúc tạo hay kiểm tra lại khi chạy? |
-| Nhật ký và bộ đối soát | Có chứng cứ xác nhận từng đích đã thực thi trạng thái mới không? |
+| Business source | Which change is authoritative, and when does it take effect? |
+| Directory or IdP | Have new groups and attributes been written? |
+| Application permission store | Were old permissions removed from the target account? |
+| Cache | How long can stale permission entries still be served? |
+| Tokens and sessions | Which permission claims are requests relying on for acceptance? |
+| Background jobs | Do jobs use permissions captured at creation or re-check at run time? |
+| Logs and reconciliation | Is there evidence confirming each target enforces the new state? |
 
-SSO giúp đăng nhập giữa các ứng dụng, nhưng không tự đảm bảo mọi ứng dụng cập nhật quyền hoặc kết thúc phiên nội bộ khi role ở IdP thay đổi.
+SSO facilitates logging in across applications, but does not ensure every app updates permissions or terminates local sessions when roles change at the IdP.
 
-## 4. Quy trình lan truyền có kiểm soát
+## 4. Controlled propagation workflow
 
-### 4.1. Xác định danh tính và nguồn có thẩm quyền
+### 4.1. Identify stable identity and authoritative sources
 
-Thay đổi phải gắn với một định danh ổn định và đúng tenant. Email hoặc tên hiển thị có thể đổi; dùng chúng làm khóa duy nhất có thể dẫn tới cập nhật nhầm tài khoản.
+Changes must attach to a stable identifier and the right tenant. Emails or display names can change; using them as sole keys risks updating the wrong account.
 
-Cần xác định rõ nguồn nào có quyền quyết định thuộc tính và quyền nào. Hệ thống nhân sự có thể xác nhận phòng ban, nhưng quyền duyệt khoản chi lớn vẫn cần người sở hữu nghiệp vụ phê duyệt. Connector không nên coi mọi thay đổi phòng ban là đủ căn cứ để tự cấp đặc quyền.
+Clarify which source decides which attributes and permissions. HR can confirm department, while large disbursement approval still requires business-owner approval. Connectors must not treat every department change as sufficient basis to auto-grant privileges.
 
-Thông tin tối thiểu của yêu cầu thường gồm danh tính, vai trò hoặc scope cũ và mới, thời điểm có hiệu lực, lý do, người phê duyệt và mã thay đổi để truy vết.
+Minimum request fields typically include identity, old and new roles or scopes, effective time, justification, approvers, and a traceable change ID.
 
-### 4.2. Tính trạng thái đích và kiểm tra xung đột
+### 4.2. Compute target state and check conflicts
 
-Tính lại trạng thái mong muốn từ các liên kết còn hợp lệ, bao gồm quyền trực tiếp và các ngoại lệ được quản lý. Quyền tạm thời nên có thời hạn rõ ràng; không nên được giữ vô hạn chỉ vì người dùng chuyển phòng ban.
+Recompute desired state from still-valid bindings, including direct grants and governed exceptions. Temporary permissions should carry explicit expirations rather than persisting indefinitely across team transfers.
 
-Trước khi cấp quyền mới, kiểm tra phân tách nhiệm vụ. Ví dụ, người tạo đề nghị thanh toán và người duyệt đề nghị có thể không được là cùng một người. Nếu role mới kết hợp với role cũ tạo ra xung đột, việc “cấp trước rồi gỡ sau” có thể tạo một cửa sổ quyền không hợp lệ.
+Before granting new permissions, check separation of duties. For instance, purchase request creator and approver may not be the same person. If new and old roles conflict, "grant first, revoke later" can open an invalid permission window.
 
-Thời điểm hiệu lực cũng quan trọng. Thay đổi có hiệu lực ngày mai cần được lên lịch và tái kiểm tra tại thời điểm áp dụng; không nên phát sự kiện rồi vô tình cấp quyền ngay hôm nay.
+Effective timing matters too. A change effective tomorrow should be scheduled and re-checked at execution time; do not emit events today that inadvertently grant access early.
 
-### 4.3. Lưu thay đổi và phát sự kiện tin cậy
+### 4.3. Persist changes and emit events reliably
 
-Một rủi ro phổ biến là ghi trạng thái mới vào cơ sở dữ liệu thành công nhưng phát sự kiện thất bại. Khi đó giao diện quản trị hiển thị trạng thái mới, còn các đích không biết để cập nhật.
+A common risk is committing new state to the database while event publication fails. The admin UI shows the new state while targets remain unaware of the update.
 
-Một thiết kế thường dùng là **transactional outbox**: lưu trạng thái mong muốn và bản ghi sự kiện trong cùng giao dịch cơ sở dữ liệu. Một tiến trình khác đọc outbox và chuyển sự kiện đến các bên nhận. Cách này nối việc lưu dữ liệu với ý định phát sự kiện; nó không tự bảo đảm bên nhận chỉ nhận đúng một lần hoặc xử lý thành công.
+A common pattern is the **transactional outbox**: persist desired state and event records in the same database transaction. Another process reads the outbox and delivers events to consumers. This couples data persistence with emission intent; it does not by itself guarantee exactly-once delivery or successful consumer handling.
 
-Sự kiện có thể mang một snapshot quyền mong muốn hoặc yêu cầu bên nhận tải snapshot hiện hành. Ví dụ minh họa:
+Events may carry a desired-permission snapshot or instruct consumers to fetch the current snapshot. Illustrative example:
 
 ```json
 {
@@ -149,142 +149,142 @@ Sự kiện có thể mang một snapshot quyền mong muốn hoặc yêu cầu 
 }
 ```
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc của một giao thức. Danh sách role chỉ có ý nghĩa trong phạm vi quản lý đã thống nhất. Một connector quản lý hai nhóm không được dùng snapshot đó để xóa toàn bộ nhóm ngoài phạm vi sở hữu của nó.
+This is an illustrative structure, not a mandatory protocol schema. Role lists carry meaning only within the agreed management scope. A connector managing two groups must not use that snapshot to wipe groups outside its ownership.
 
-### 4.4. Áp dụng theo thứ tự phù hợp với rủi ro
+### 4.4. Apply in risk-appropriate order
 
-Không có một thứ tự duy nhất cho mọi trường hợp:
+No single order fits every scenario:
 
-- Với quyền nhạy cảm hoặc hai vai trò xung đột, ưu tiên chặn quyền cũ và xác nhận thu hồi trước khi cho phép quyền mới.
-- Với quyền không xung đột, tổ chức có thể cho phép khoảng chồng lấn ngắn nếu đã được phê duyệt và giới hạn thời gian.
-- Với ứng dụng hỗ trợ thay thế nguyên tử tập quyền, có thể cập nhật toàn bộ tập quyền trong một giao dịch tại chính ứng dụng đó.
+- For sensitive access or conflicting roles, prioritize blocking old permissions and verifying revocation before allowing new ones.
+- For non-conflicting roles, organizations may accept a brief approved, time-bounded overlap.
+- For apps supporting atomic permission-set replacement, update the full set in one transaction inside that app.
 
-Tính nguyên tử tại một ứng dụng không tạo ra giao dịch nguyên tử trên toàn bộ directory, SaaS và dịch vụ nội bộ. Nếu một đích lỗi, quy trình phải ghi nhận trạng thái hoàn tất một phần và tiếp tục xử lý phần còn thiếu.
+Atomicity inside one app does not create an atomic transaction across directories, SaaS, and internal services. If one target fails, record partial completion and continue resolving the remainder.
 
-Không nên tự khôi phục role cũ chỉ để làm cho mọi đích “đồng nhất” khi việc cấp role mới thất bại. Khôi phục quyền đã hết căn cứ có thể tạo thêm rủi ro; bước phục hồi cần dựa vào trạng thái mong muốn hiện hành và chính sách nghiệp vụ.
+Do not restore old roles just to make all targets "consistent" when adding a new role fails. Restoring baseless access introduces extra risk; recovery should follow current desired state and business policy.
 
-### 4.5. Đọc lại và xác nhận quyền đã có hiệu lực
+### 4.5. Read back and confirm effective access
 
-Phản hồi “đã nhận yêu cầu” từ connector chưa phải là bằng chứng quyền đã được thực thi. Sau khi cập nhật, cần đọc lại trạng thái đích và, khi phù hợp, kiểm tra quyết định phân quyền bằng danh tính thử nghiệm hoặc cơ chế kiểm tra không gây tác động nghiệp vụ.
+A connector response saying "request accepted" is not proof permissions are enforced. After updating, read back target state and, where appropriate, test authorization decisions via test identities or non-destructive checks.
 
-Một thay đổi chỉ được đóng khi các đích bắt buộc đã đạt điều kiện hoàn thành. Đích chưa xác minh được cần giữ trạng thái chờ hoặc lỗi, kèm người chịu trách nhiệm và thời hạn xử lý.
+Close a change only once mandatory targets meet completion criteria. Unverified targets stay in waiting or error states with an assigned owner and resolution deadline.
 
-## 5. Token, phiên và cache: nơi quyền cũ thường tồn tại
+## 5. Tokens, sessions, and caches: where old permissions linger
 
-### 5.1. Access token chứa quyền được chụp tại thời điểm cấp
+### 5.1. Access tokens hold permissions captured at issuance
 
-Nếu một access token chứa claim vai trò và dịch vụ chỉ xác minh chữ ký cùng hạn dùng, việc sửa role trong cơ sở dữ liệu không làm nội dung token đang lưu trên máy người dùng tự đổi theo. Token cũ có thể tiếp tục được chấp nhận cho đến khi hết hạn hoặc bị một cơ chế kiểm tra bổ sung từ chối.
+If an access token embeds role claims and services check only signature and expiry, updating roles in the database does not alter tokens sitting on user devices. Old tokens remain accepted until expiry or rejection by an extra check.
 
-Những lựa chọn thiết kế gồm token sống ngắn, tra cứu trạng thái hiện hành, kiểm tra phiên bản phân quyền, danh sách thu hồi hoặc xác thực lại trước thao tác nhạy cảm. Mỗi lựa chọn cần được thực hiện trên đường truy cập thực tế; chỉ ghi một trường phiên bản vào token chưa làm quyền cũ mất hiệu lực.
+Design options include short-lived tokens, live status lookups, authorization-version checks, revocation lists, or re-authentication before sensitive actions. Each choice must execute on actual access paths; merely embedding a version field in a token does not invalidate old access.
 
-Ví dụ, token có `authorizationVersion=27` trong khi trạng thái hiện hành là `28`. Dịch vụ chỉ phát hiện sự lệch này nếu nó lấy được phiên bản đủ mới và thực hiện so sánh trước khi quyết định. Nếu dịch vụ tiếp tục đọc một cache phiên bản cũ, độ trễ cache vẫn thuộc cửa sổ thu hồi.
+For instance, a token carries `authorizationVersion=27` while current state is `28`. A service spots the mismatch only if it fetches a sufficiently fresh version and compares before deciding. If it reads a stale version cache, cache TTL still sits inside the revocation window.
 
-Thu hồi refresh token giúp ngăn việc dùng refresh token đó lấy token tiếp theo trong cơ chế có hỗ trợ thu hồi. Điều này không tự vô hiệu hóa mọi access token đã cấp và cũng không tự đóng phiên riêng của mọi ứng dụng.
+Revoking refresh tokens blocks using that refresh token for subsequent tokens where revocation is supported. It does not automatically invalidate issued access tokens or terminate standalone sessions across every app.
 
-### 5.2. Phiên ứng dụng có thể giữ bản sao role
+### 5.2. Application sessions can cache copies of roles
 
-Một ứng dụng có thể sao chép role vào server session khi đăng nhập rồi dùng bản sao đó cho toàn bộ phiên. Khi đổi role, ứng dụng cần có cách cập nhật phiên, đánh dấu phiên cần đánh giá lại, hoặc kết thúc phiên theo mức rủi ro.
+An app may copy roles into a server session at login and reuse that copy throughout the session. When roles change, the app needs ways to refresh sessions, flag sessions for re-evaluation, or terminate sessions per risk level.
 
-Đăng xuất khỏi IdP chưa chắc đã kết thúc phiên nội bộ nếu ứng dụng không có cơ chế phối hợp tương ứng. Vì vậy, thiết kế thu hồi phải kiểm kê cả phiên tại IdP và phiên tại ứng dụng đích.
+Logging out of the IdP may not close local app sessions lacking corresponding coordination. Thus, revocation design must inventory both IdP sessions and target app sessions.
 
-### 5.3. Cache cần khóa đúng phạm vi và có giới hạn cũ hóa
+### 5.3. Caches require proper scope keys and staleness bounds
 
-Cache phân quyền nên phân biệt những chiều có thể ảnh hưởng quyết định như tenant, chủ thể, tài nguyên, hành động và phiên bản chính sách. Khóa chỉ theo `userId` có thể tái sử dụng quyết định sai giữa hai tenant hoặc hai scope.
+Authorization caches should key on every dimension affecting decisions: tenant, subject, resource, action, and policy version. Keying solely by `userId` risks reusing wrong decisions across tenants or scopes.
 
-Có thể phối hợp invalidation theo sự kiện với thời gian sống giới hạn. Sự kiện giúp cập nhật nhanh; giới hạn thời gian sống giúp giảm tác động nếu bỏ lỡ sự kiện. Cần tính cả cache kết quả “allow” và cache phiên bản mà cơ chế kiểm tra đang dựa vào.
+Combine event-driven invalidation with bounded TTLs. Events speed updates; TTLs cap exposure if events drop. Account for both "allow" decision caches and version caches relied upon by checks.
 
-Nếu yêu cầu thu hồi nghiêm ngặt hơn thời gian tồn tại của token hoặc cache, kiến trúc phải bổ sung một cơ chế kiểm tra hoặc chặn phù hợp. Không thể cam kết thu hồi tức thời chỉ bằng việc giảm thời gian đồng bộ directory.
+If revocation strictness exceeds token or cache lifetimes, architecture must add explicit checks or blocking controls. Instant revocation cannot be promised simply by shrinking directory sync intervals.
 
-### 5.4. Tác vụ đang chạy và tác vụ đã xếp hàng
+### 5.4. Running and queued jobs
 
-Một tác vụ xuất dữ liệu được tạo khi người dùng còn quyền có thể chạy sau khi role đã bị gỡ. Hệ thống cần quy định điểm nào phải kiểm tra lại quyền: lúc nhận yêu cầu, lúc bắt đầu xử lý, trước bước nhạy cảm hoặc trước khi cung cấp kết quả.
+An export job queued while the user held access might execute after the role was stripped. Systems must define where permissions re-check: intake, execution start, before sensitive steps, or before delivering results.
 
-Với luồng dài, việc kiểm tra ở một điểm không tự bảo vệ mọi bước tiếp theo. Ngược lại, quyền đã bị gỡ cũng không thể thu hồi dữ liệu người dùng đã tải xuống trước đó. Cần phân biệt ngăn truy cập tương lai với xử lý hậu quả của truy cập đã xảy ra.
+In long flows, checking at one point does not protect subsequent steps. Conversely, revoking access cannot reclaim data already downloaded. Distinguish blocking future access from handling consequences of past access.
 
-## 6. Xử lý sự kiện trùng, sai thứ tự và thất lạc
+## 6. Handling duplicate, out-of-order, and dropped events
 
 ### 6.1. Idempotency
 
-Hạ tầng có thể giao cùng một sự kiện nhiều lần. Áp dụng lại một phiên bản không được tạo membership trùng, gia hạn quyền tạm ngoài ý muốn hoặc phát sinh tác dụng phụ lặp lại.
+Infrastructure may deliver the same event multiple times. Re-applying a version must not duplicate memberships, accidentally extend temporary grants, or repeat side effects.
 
-`eventId` hỗ trợ nhận diện sự kiện trùng, nhưng cần thiết kế cả cách xử lý tình huống tiến trình bị dừng sau khi đã ghi vào đích mà chưa lưu kết quả cục bộ. Các thao tác “đưa trạng thái về tập mong muốn” thường dễ làm idempotent hơn một chuỗi lệnh thêm/bớt không có điều kiện.
+`eventId` helps deduplicate events, though designs must also cover crashes occurring after target writes before local result persistence. Desired-state "converge to set" operations are generally easier to make idempotent than unconditional add/remove commands.
 
-### 6.2. Phiên bản và thứ tự
+### 6.2. Versioning and ordering
 
-Giả sử phiên bản 28 gỡ quyền duyệt, nhưng sự kiện phiên bản 27 đến muộn và cấp lại quyền đó. Dedupe theo `eventId` không ngăn được vì đây là hai sự kiện khác nhau.
+Suppose version 28 removes approval rights, while version 27 arrives late and re-grants them. Deduplicating by `eventId` will not stop this because they are two distinct events.
 
-Với snapshot đầy đủ trong phạm vi quản lý, adapter có thể bỏ qua phiên bản cũ và hội tụ về phiên bản mới nhất. Với sự kiện chỉ chứa phần chênh lệch, không được tùy tiện bỏ qua các phiên bản trung gian: một phần thay đổi cần thiết có thể bị mất. Khi phát hiện khoảng trống, cần tải lại snapshot hoặc phát lại các thay đổi còn thiếu theo contract đã chọn.
+With full snapshots inside managed scope, adapters can discard older versions and converge on the latest. With delta-only events, intermediate versions must not be skipped indiscriminately: needed changes could be lost. When detecting gaps, reload the snapshot or replay missing changes per chosen contract.
 
-Điều kiện kiểm tra phiên bản và thao tác ghi phải được phối hợp. Nếu hai tiến trình cùng đọc “phiên bản hiện tại là 26” rồi lần lượt ghi 28 và 27, một lần so sánh ban đầu vẫn có thể để dữ liệu cũ ghi đè dữ liệu mới. Tùy khả năng đích, có thể dùng cập nhật có điều kiện, xử lý tuần tự theo danh tính và tenant, hoặc một adapter sở hữu duy nhất đường ghi đó. Cần kiểm soát cả những người ghi ngoài adapter; đối soát vẫn cần để phát hiện drift.
+Version checks and writes must coordinate. If two workers both read "current version 26" and write 28 then 27, an initial check alone lets stale data overwrite newer state. Depending on target support, use conditional updates, per-identity-and-tenant serialization, or a single writer adapter. Also guard against out-of-band writers; reconciliation remains necessary to detect drift.
 
-### 6.3. Retry và đối soát
+### 6.3. Retries and reconciliation
 
-Retry nên phân biệt lỗi tạm thời, như timeout hoặc giới hạn tốc độ, với lỗi cần xử lý cấu hình, như ánh xạ sai tài khoản hoặc thiếu quyền của connector. Retry có khoảng nghỉ và giới hạn giúp tránh làm quá tải hệ thống đích.
+Retries should distinguish transient failures, like timeouts or rate limits, from configuration issues, like bad account mappings or missing connector privileges. Backoff and caps prevent overloading targets.
 
-Timeout tạo ra trạng thái không chắc chắn: đích có thể đã áp dụng dù bên gửi không nhận được phản hồi. Đọc lại hoặc thử lại thao tác idempotent an toàn hơn việc giả định yêu cầu chưa từng chạy.
+Timeouts create uncertainty: the target may have applied the change despite the lost response. Reading back or retrying idempotent operations is safer than assuming the call never ran.
 
-Hàng đợi xử lý lỗi giúp giữ lại thay đổi chưa áp dụng, nhưng không thay thế cơ chế cảnh báo và người chịu trách nhiệm. Không nên đánh dấu toàn bộ quy trình thành công chỉ vì sự kiện lỗi đã được chuyển sang một hàng đợi khác.
+Error queues retain unapplied changes, but do not replace alerting and ownership. Never mark the entire workflow complete merely because a failed event moved to a dead-letter queue.
 
-Đối soát định kỳ so sánh trạng thái mong muốn với trạng thái quan sát được để phát hiện sự kiện thất lạc, quyền cấp trực tiếp ngoài luồng hoặc quyền cũ còn sót. Khi sửa drift, phải phân biệt quyền thuộc phạm vi connector quản lý với ngoại lệ đã được phê duyệt; không xóa quyền ngoài phạm vi một cách máy móc.
+Periodic reconciliation compares desired state against observed state to catch dropped events, direct out-of-band grants, or lingering old access. When remediating drift, separate connector-managed permissions from approved exceptions; never mechanically delete out-of-scope permissions.
 
-## 7. Thời hạn thu hồi và bằng chứng hoàn thành
+## 7. Revocation deadlines and completion evidence
 
-Một yêu cầu vận hành nên nói rõ “quyền nào phải mất hiệu lực ở đích nào trong bao lâu”. Chỉ đặt mục tiêu cho độ trễ phát sự kiện là chưa đủ.
+Operational requirements should specify "which permission must lose effectiveness at which target within how long." Setting targets only for event-emission latency is insufficient.
 
-Đặt các mốc:
+Define milestones:
 
 ```text
-t0 = thời điểm thay đổi phải có hiệu lực
-t1 = thời điểm trạng thái mong muốn có hiệu lực được lưu
-t2 = thời điểm đích xác nhận đã áp dụng
-t3 = thời điểm xác minh đường truy cập thực sự từ chối quyền cũ
+t0 = timestamp change must take effect
+t1 = timestamp effective desired state was saved
+t2 = timestamp target confirmed application
+t3 = timestamp verification confirmed access path denies old permission
 
-Độ trễ thu hồi được xác minh = t3 − t0
+Verified revocation latency = t3 − t0
 ```
 
-Với thay đổi lên lịch, bản kế hoạch có thể được lưu trước `t0`; cần tách thời điểm lập kế hoạch khỏi thời điểm chuyển trạng thái thực sự. Nếu không quan sát trực tiếp được `t3`, báo rõ giới hạn bằng chứng và giới hạn thời gian cũ hóa của cơ chế đang dùng.
+For scheduled changes, plans may be saved before `t0`; separate planning time from actual state-transition time. Where `t3` cannot be observed directly, report evidence limitations and staleness bounds of the mechanism used.
 
-Mức yêu cầu phụ thuộc rủi ro. Quyền quản trị hoặc duyệt thanh toán có thể cần biện pháp chặn nhanh trên các đường truy cập bắt buộc đi qua điểm thực thi đó, trong khi quyền đọc ít nhạy cảm có thể chấp nhận hội tụ chậm hơn. Một biện pháp chặn tập trung không bao phủ đường truy cập trực tiếp hoặc dịch vụ ngoại tuyến vốn không kiểm tra nó.
+Requirements scale with risk. Admin or payment-approval access may need fast blocking on mandatory paths routed through that enforcer, while low-sensitivity read access may tolerate slower convergence. Central blockers do not cover direct access paths or offline services that bypass them.
 
-Các số liệu hữu ích gồm độ trễ thu hồi theo đích, số thay đổi quá hạn, số quyền thừa qua đối soát, số lỗi connector chưa xử lý và tỷ lệ thay đổi đã xác minh đầy đủ. Theo dõi riêng chiều cấp quyền và chiều thu hồi để tránh tốc độ cấp quyền tốt che khuất việc gỡ quyền chậm.
+Useful metrics include per-target revocation latency, overdue changes, excess permissions caught by reconciliation, open connector errors, and fully verified change rates. Track grant and revocation directions separately so fast provisioning never masks slow revocation.
 
-Nhật ký thay đổi nên cho phép nối từ yêu cầu nghiệp vụ tới kết quả ở từng đích: ai yêu cầu và phê duyệt, danh tính và tenant nào, role/scope trước và sau, phiên bản nào, thời điểm có hiệu lực, các lần thử và kết quả readback. Không cần ghi token hoặc bí mật xác thực để chứng minh quy trình.
+Change logs should link business requests to per-target outcomes: requester and approver, identity and tenant, before/after role and scope, version, effective timestamp, attempts, and readback outcomes. Tokens or authentication secrets need not be logged to prove process integrity.
 
-## 8. Ví dụ một lần chuyển vai trò có lỗi một phần
+## 8. Example role transfer with a partial failure
 
-Lan được chuyển nhiệm vụ lúc 09:00. Trạng thái mong muốn mới giữ `finance_reader`, bỏ `invoice_approver` và thêm `procurement_editor`. Chính sách yêu cầu quyền duyệt hóa đơn phải được thu hồi trước khi role mới hoạt động.
+Lan transfers duties at 09:00. New desired state keeps `finance_reader`, drops `invoice_approver`, and adds `procurement_editor`. Policy mandates revoking invoice approval before enabling the new role.
 
-1. Hệ thống lưu phiên bản 28 và sự kiện cùng giao dịch. Trạng thái thay đổi là đang áp dụng.
-2. Ứng dụng hóa đơn gỡ liên kết duyệt; cơ chế phiên và cache tại ứng dụng được cập nhật theo thiết kế. Readback cùng kiểm tra thao tác xác nhận Lan không còn duyệt được.
-3. Connector cấp role mua hàng gọi đích nhưng gặp timeout. Thay đổi vẫn chưa hoàn tất; hệ thống chưa có bằng chứng role mới đã được áp dụng.
-4. Adapter đọc lại đích, xác định yêu cầu trước đã thành công và ghi nhận phiên bản đã áp dụng, thay vì cấp thêm một liên kết trùng.
-5. Kiểm tra cuối xác nhận Lan xem được hóa đơn, không duyệt được hóa đơn, sửa được đơn mua hàng trong đúng scope và bị từ chối ở đơn vị khác. Khi mọi đích bắt buộc đạt yêu cầu, thay đổi mới được đóng.
+1. System saves version 28 and event in one transaction. Change status becomes applying.
+2. Invoice app removes the approval binding; app sessions and caches update per design. Readback plus action checks confirm Lan can no longer approve.
+3. Connector granting the procurement role calls the target and times out. Change remains incomplete; system lacks evidence the new role applied.
+4. Adapter reads back the target, finds the earlier request actually succeeded, and records the applied version rather than creating a duplicate binding.
+5. Final checks confirm Lan can view invoices, cannot approve invoices, can edit purchase orders in the right scope, and is denied in other units. Only after all mandatory targets pass does the change close.
 
-Nếu bước 2 thất bại, không tiếp tục cấp một role tạo xung đột chỉ để hoàn thành nhanh. Cần giữ trạng thái lỗi, cảnh báo theo thời hạn thu hồi và áp dụng biện pháp hạn chế đã được thiết kế cho tình huống đó. Nếu bước 4 xác nhận role mới chưa có, retry theo trạng thái mong muốn hiện hành; không tự cấp lại role duyệt cũ.
+If step 2 fails, do not proceed with granting conflicting roles just to finish fast. Hold in error status, alert against revocation deadlines, and apply designed containment controls. If step 4 confirms the new role is absent, retry under current desired state; never re-grant the old approval role.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ thêm role mới | Người chuyển vị trí tích lũy quyền qua thời gian | Tính cả quyền cần gỡ và quyền cần giữ |
-| Chỉ sửa role tại IdP | Quyền trong SaaS, phiên hoặc cache còn cũ | Kiểm kê các bản sao quyền và điểm thực thi |
-| So sánh tên role, bỏ qua scope | Người dùng giữ quyền ở phạm vi cũ | Đồng bộ đầy đủ liên kết role và scope |
-| Cho rằng JWT tự cập nhật sau khi đổi role | Token cũ vẫn được chấp nhận | Thiết kế giới hạn thời gian hoặc kiểm tra trạng thái hiện hành |
-| Chỉ dedupe sự kiện, bỏ qua phiên bản | Sự kiện cũ có thể cấp lại quyền đã gỡ | Kiểm soát phiên bản và thứ tự áp dụng |
-| Đánh dấu thành công khi API trả “accepted” | Công việc phía đích có thể chưa chạy | Phân biệt nhận yêu cầu, áp dụng và xác minh |
-| Khôi phục role cũ khi một bước cấp quyền lỗi | Quyền hết căn cứ xuất hiện trở lại | Phục hồi dựa trên trạng thái mong muốn mới nhất |
-| Đối soát chỉ tìm thiếu quyền | Quyền thừa không bị phát hiện | Kiểm tra cả quyền thiếu và quyền vượt quá |
+| Only add new roles | Movers accumulate privileges over time | Compute both permissions to remove and to keep |
+| Only edit roles at IdP | SaaS permissions, sessions, or caches stay stale | Inventory permission copies and enforcement points |
+| Compare role names, ignore scope | Users keep access in old scope | Sync full role and scope bindings |
+| Assume JWTs auto-update after role changes | Old tokens remain accepted | Design lifetime bounds or live status checks |
+| Deduplicate events only, ignore versions | Stale events re-grant removed permissions | Enforce versioning and application ordering |
+| Mark success on API "accepted" | Target work may not have run yet | Distinguish acceptance, application, and verification |
+| Restore old roles when adding new role fails | Baseless access reappears | Recover toward latest desired state |
+| Reconcile only for missing permissions | Excess permissions go undetected | Check both missing and excessive access |
 
-## 10. Tự kiểm tra thiết kế
+## 10. Design self-check
 
-Khi xem xét một hệ thống lan truyền thay đổi vai trò, hãy thử các tình huống sau:
+When reviewing a role-change propagation system, test these scenarios:
 
-- Một quyền được cấp từ hai role, sau đó chỉ một role bị gỡ: quyền còn căn cứ có được giữ đúng không?
-- Tên role giữ nguyên nhưng scope chuyển sang đơn vị khác: scope cũ có bị thu hồi không?
-- Người dùng tiếp tục gọi API bằng token hoặc phiên được tạo trước thay đổi: thao tác nhạy cảm bị chặn vào thời điểm nào?
-- Một sự kiện bị gửi hai lần, hoặc phiên bản mới đến trước phiên bản cũ: trạng thái cuối có đúng không?
-- Connector đã ghi thành công nhưng mất phản hồi: lần xử lý tiếp theo có an toàn không?
-- Một đích ngừng hoạt động quá thời hạn thu hồi: ai nhận cảnh báo và biện pháp hạn chế nào có hiệu lực trên đường truy cập đó?
-- Quản trị viên cấp trực tiếp một quyền ngoài luồng: bộ đối soát phân biệt drift với ngoại lệ hợp lệ bằng căn cứ nào?
+- A permission comes from two roles, then only one role is removed: is the still-justified permission preserved accurately?
+- Role name stays the same while scope shifts to another unit: is the old scope revoked?
+- User keeps calling APIs with a token or session created before the change: at what point are sensitive actions blocked?
+- An event delivers twice, or a newer version arrives before an older one: is the final state right?
+- Connector wrote successfully but lost the response: is the next run safe?
+- A target stays down past the revocation deadline: who gets alerted and what containment applies on that access path?
+- Admin directly grants an out-of-band permission: on what basis does reconciliation distinguish drift from a valid exception?
 
-Một cơ chế role change propagation đáng tin cậy cần trả lời được cả hai câu hỏi: **người dùng đã nhận những quyền mới nào** và **từ lúc nào họ thực sự không còn dùng được những quyền cũ nào**. Bằng chứng nằm ở các điểm thực thi quyền, không chỉ ở bản ghi vai trò trung tâm.
+A reliable role change propagation mechanism must answer both: **which new permissions did the user receive** and **from what exact point can they no longer exercise old permissions**. Proof lives at authorization enforcement points, not solely in central role tables.

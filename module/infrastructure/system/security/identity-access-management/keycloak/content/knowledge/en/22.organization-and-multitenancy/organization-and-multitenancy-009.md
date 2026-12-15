@@ -1,128 +1,128 @@
-# Ủy quyền quản trị và ngăn truy cập chéo tenant
+# Delegated Administration and Preventing Cross-Tenant Access
 
-## 1. Quản trị tenant không đồng nghĩa quản trị realm
+## 1. Tenant Administration Is Not Equivalent to Realm Administration
 
-Một nền tảng B2B thường muốn khách hàng tự mời thành viên, gỡ quyền hoặc quản lý những vai trò trong tổ chức của mình. Nếu cấp cho người đó quyền quản trị người dùng toàn realm, họ có thể có năng lực rộng hơn nhu cầu của một tenant.
+A B2B platform often wants customers to invite members, remove permissions, or manage roles within their own organization. If you grant that person realm-wide user administration permissions, they may acquire capabilities far beyond the needs of a single tenant.
 
-Trong Keycloak, cần phân biệt:
+In Keycloak, distinguish:
 
-| Vai trò quản trị | Phạm vi dự kiến |
+| Administrative Role | Expected Scope |
 | --- | --- |
-| Quản trị hạ tầng hoặc nền tảng | Vận hành hệ thống Keycloak và những cấu hình được giao |
-| Quản trị realm | Quản lý các tài nguyên trong realm theo quyền được cấp |
-| Quản trị tenant | Thực hiện một tập nghiệp vụ quản trị trong tổ chức cụ thể |
-| Service account quản trị | Danh tính máy thực thi những lời gọi quản trị được cho phép |
+| Infrastructure or platform administration | Operate the Keycloak system and assigned configurations |
+| Realm administration | Manage resources within the realm per granted permissions |
+| Tenant administration | Perform a set of administrative operations within a specific organization |
+| Administrative service account | Machine identity executing permitted administrative calls |
 
-Tên role `tenant-admin` do ứng dụng tạo không tự làm Admin REST API của Keycloak giới hạn dữ liệu theo tenant. Ngược lại, việc một người là thành viên organization cũng không tự trao cho họ quyền quản lý organization đó.
+An application-created role named `tenant-admin` does not automatically cause Keycloak's Admin REST API to filter data by tenant. Conversely, being a member of an organization does not automatically grant someone permission to administer that organization.
 
-Mục tiêu của ủy quyền là để người quản trị Acme thực hiện đúng công việc tại Acme mà không xem, sửa hoặc gián tiếp chiếm quyền của Northwind hay nền tảng chung.
+The goal of delegation is for an Acme administrator to perform the right tasks in Acme without viewing, modifying, or indirectly taking over Northwind or the shared platform.
 
-## 2. Bắt đầu bằng hợp đồng hành động và phạm vi ảnh hưởng
+## 2. Start with a Contract of Actions and Blast Radius
 
-Không mô tả quyền bằng một câu chung như “quản lý người dùng”. Cần xác định từng thao tác và đối tượng bị ảnh hưởng.
+Do not describe permissions with a vague phrase like "manage users". Define each operation and the affected objects.
 
-| Thao tác | Có thể giao cho admin tenant? | Ràng buộc quan trọng |
+| Operation | Can Be Delegated to a Tenant Admin? | Critical Constraint |
 | --- | --- | --- |
-| Xem thành viên trong organization mình | Thường có | Không liệt kê người dùng ngoài phạm vi |
-| Mời người dùng vào organization | Theo chính sách | Giới hạn đích mời, role ban đầu và luồng chấp nhận |
-| Gỡ membership khỏi organization | Theo chính sách | Phải hiểu ảnh hưởng vòng đời tài khoản |
-| Gán role nghiệp vụ của tenant | Theo allowlist | Không gán role nền tảng hoặc role của tenant khác |
-| Chỉnh thuộc tính hồ sơ | Chỉ các trường và đối tượng được phép | Hồ sơ có thể là dữ liệu chung ở cấp realm |
-| Đặt lại thông tin xác thực | Nhạy cảm, không cấp mặc định | Có thể ảnh hưởng mọi organization dùng chung tài khoản |
-| Vô hiệu hóa hoặc xóa realm user | Không coi là thao tác tenant thông thường | Tác động có thể vượt organization hiện tại |
-| Sửa client, mapper, khóa hoặc flow realm | Không thuộc quyền tenant mặc định | Có thể thay đổi token và xác thực của nhiều bên |
-| Đổi domain hoặc IdP của organization | Cần chính sách riêng | Là thay đổi nguồn tin cậy đăng nhập |
+| View members within their own organization | Typically yes | Do not list users outside scope |
+| Invite users into the organization | Per policy | Restrict invitation target, initial roles, and acceptance flow |
+| Remove membership from the organization | Per policy | Must understand account lifecycle impact |
+| Assign tenant business roles | Per allowlist | Do not assign platform roles or another tenant's roles |
+| Edit profile attributes | Only permitted fields and targets | Profiles may be shared data at the realm level |
+| Reset credentials | Sensitive; do not grant by default | Can affect every organization sharing the account |
+| Disable or delete realm user | Not treated as a routine tenant operation | Impact can extend beyond the current organization |
+| Edit clients, mappers, keys, or realm flows | Not a default tenant permission | Can alter tokens and authentication for multiple parties |
+| Change organization domain or IdP | Requires dedicated policy | Alters a login trust source |
 
-Hợp đồng nên có cả các thao tác bị cấm. Những giới hạn như “chỉ Acme” phải được kiểm tra bằng hành vi API, không chỉ bằng tên menu hoặc màn hình quản trị.
+The contract should also state prohibited operations. Constraints like "Acme only" must be verified via API behavior, not merely via menu names or admin screen labels.
 
-## 3. Tài nguyên ở cấp realm có thể được nhiều tenant sử dụng
+## 3. Realm-Level Resources Can Be Used by Multiple Tenants
 
-Trong mô hình nhiều organization trong một realm, người dùng và nhiều loại cấu hình vẫn có phạm vi realm. Một tài khoản có thể liên quan tới nhiều tổ chức theo mô hình membership được triển khai.
+In a multi-organization-per-realm model, users and many configuration types remain realm-scoped. A single account may be associated with multiple organizations depending on the deployed membership model.
 
-Ví dụ:
+Example:
 
 ```text
 User: consultant-01
-Membership:
+Memberships:
   Acme
   Northwind
 ```
 
-Gỡ quyền làm việc tại Acme không nhất thiết có nghĩa phải khóa tài khoản đó tại Keycloak. Nếu đặt `enabled=false` cho realm user hoặc thay thông tin xác thực của tài khoản chung, người đó có thể bị ảnh hưởng ở Northwind.
+Removing permission to work at Acme does not necessarily mean locking that account in Keycloak. Setting `enabled=false` on the realm user or modifying the shared account's credentials can disrupt that person at Northwind.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Gỡ hoặc hạn chế quyền trong Acme
-        khác với
-Vô hiệu hóa, xóa hoặc thay thông tin xác thực của realm user
+Removing or restricting permissions in Acme
+        differs from
+Disabling, deleting, or altering credentials of the realm user
 ```
 
-Không chỉ kiểm tra “user này có là thành viên Acme không?” rồi cho phép mọi thao tác trên user. Điều kiện đó chưa chứng minh thao tác chỉ ảnh hưởng Acme.
+Do not merely check "is this user an Acme member?" and then permit all operations on the user. That condition does not prove the operation affects only Acme.
 
-Keycloak có thể phân biệt các loại user được organization quản lý và những membership khác; hành vi khi gỡ thành viên hoặc xóa organization có thể phụ thuộc loại user và phiên bản. Phải kiểm chứng vòng đời cụ thể. Không hứa rằng mọi thao tác remove member luôn chỉ xóa một liên kết, cũng không mặc định nó luôn phải xóa tài khoản.
+Keycloak may distinguish organization-managed users from other memberships; behavior on member removal or organization deletion can depend on user type and version. Verify the exact lifecycle behavior. Never promise that every remove-member operation only drops a link, nor assume it must always delete the account.
 
-Nếu cần một hành vi giới hạn tenant mà nền tảng không biểu diễn trực tiếp, thiết kế trạng thái quyền ở tầng ứng dụng hoặc chọn mô hình tài khoản phù hợp. Không dùng thao tác toàn realm để giả lập một thao tác tenant mà không đánh giá hậu quả.
+If a tenant-scoped behavior is needed that the platform does not express directly, design permission state at the application layer or choose an appropriate account model. Do not use realm-wide operations to simulate a tenant operation without evaluating the consequences.
 
-## 4. Các mô hình ủy quyền có thể lựa chọn
+## 4. Delegated Administration Models to Choose From
 
-### Mỗi tenant một realm
+### One Realm per Tenant
 
-Tenant có realm riêng sẽ có một ranh giới cấu hình và danh tính khác so với nhiều organization cùng realm. Việc giao quyền quản trị một realm cần được giới hạn đúng realm, không dùng danh tính quản trị xuyên realm nếu không cần.
+A tenant with its own realm has a different configuration and identity boundary than multiple organizations sharing a realm. Delegating administration of a realm should be restricted to that exact realm, avoiding cross-realm administrative identities unless required.
 
-Mô hình này có chi phí quản lý nhiều realm, client, cấu hình và tích hợp. Nó cũng không tự tách mọi tài nguyên hạ tầng hoặc dịch vụ bên ngoài dùng chung. Cần đánh giá yêu cầu vận hành cùng yêu cầu cách ly.
+This model carries the operational cost of managing multiple realms, clients, configurations, and integrations. It also does not automatically separate shared infrastructure resources or external services. Evaluate operational requirements alongside isolation requirements.
 
-### Dùng quyền quản trị chi tiết trong realm chung
+### Using Fine-Grained Admin Permissions in a Shared Realm
 
-Nếu phiên bản và cấu hình Keycloak hỗ trợ giới hạn phù hợp, có thể dùng cơ chế quản trị chi tiết để cấp quyền trên tài nguyên và thao tác được hỗ trợ.
+If the Keycloak version and configuration support appropriate scoping, fine-grained administration mechanisms can be used to grant permissions on supported resources and operations.
 
-Trước khi chọn, cần xác minh:
+Before selecting this, verify:
 
-- Organization, membership và các thao tác liên quan có được kiểm soát ở độ chi tiết cần thiết không?
-- Quyền có áp dụng cho người dùng, service account hoặc cả hai theo thiết kế không?
-- Endpoint danh sách có lọc dữ liệu đúng không?
-- Endpoint theo ID có chặn đối tượng ngoài phạm vi không?
-- Có kiểm soát được role mapping, group, thông tin xác thực và thuộc tính cần bảo vệ không?
+- Are organizations, memberships, and related operations controlled at the needed granularity?
+- Do permissions apply to users, service accounts, or both as designed?
+- Do list endpoints filter data properly?
+- Do by-ID endpoints block out-of-scope objects?
+- Are role mappings, groups, credentials, and protected attributes controlled?
 
-Không suy rằng mọi phiên bản hoặc mọi thế hệ tính năng quản trị chi tiết đều có cùng phạm vi hỗ trợ.
+Do not assume every version or every generation of fine-grained admin permissions has identical support coverage.
 
-### Portal quản trị và dịch vụ trung gian
+### Admin Portal and Intermediary Service
 
-Một lựa chọn khác là xây dựng portal quản trị tenant với API nghiệp vụ hẹp. Dịch vụ trung gian kiểm tra actor, tenant, hành động và dữ liệu trước khi gọi Admin REST API bằng service account được quản lý.
+Another option is building a tenant admin portal with a narrow business API. The intermediary service validates the actor, tenant, action, and data before calling the Admin REST API using a managed service account.
 
 ```mermaid
 flowchart LR
-    A[Admin tenant] --> P[Portal và API quản trị tenant]
-    P --> CHECK[Kiểm tra delegation, tenant, target và dữ liệu]
-    CHECK --> S[Service account quản trị]
+    A[Tenant admin] --> P[Tenant admin portal and API]
+    P --> CHECK[Verify delegation, tenant, target, and data]
+    CHECK --> S[Administrative service account]
     S --> KC[Keycloak Admin REST API]
-    P --> AUDIT[Audit actor và hành động]
+    P --> AUDIT[Audit actor and action]
 ```
 
-Dịch vụ trung gian trở thành một thành phần có đặc quyền. Nếu nó dùng token rộng nhưng kiểm tra request yếu, nó có thể bị lợi dụng để thực hiện quyền thay caller.
+The intermediary service becomes a privileged component. If it uses a broad token while performing weak request checks, it can be abused to exercise privileges on behalf of the caller.
 
-Có thể phối hợp các mô hình: vừa hạn chế quyền service account ở Keycloak, vừa kiểm tra nghiệp vụ tại portal. Hai lớp cần cùng phục vụ một hợp đồng rõ ràng.
+Models can be combined: both restricting the service account's permissions in Keycloak and enforcing business checks at the portal. Both layers must serve a single explicit contract.
 
-## 5. Các role quản trị rộng không tự mang chiều tenant
+## 5. Broad Admin Roles Do Not Automatically Carry a Tenant Dimension
 
-Những client role quản trị như `manage-users`, `manage-clients` hoặc composite `realm-admin` phục vụ các năng lực quản trị trong mô hình Keycloak. Không xem chúng là role quản trị riêng của một organization chỉ vì gán cho một người có claim organization.
+Administrative client roles such as `manage-users`, `manage-clients`, or the composite `realm-admin` serve realm administrative capabilities in Keycloak's model. Do not treat them as organization-scoped admin roles merely because they are assigned to someone carrying an organization claim.
 
-Một role rộng có thể tạo nhiều khả năng gián tiếp:
+A broad role can enable multiple indirect capabilities:
 
-- Sửa thông tin hoặc thông tin xác thực của tài khoản khác.
-- Thay membership, group hoặc role mapping theo các kiểm tra đang áp dụng.
-- Thay cấu hình client hoặc nội dung token.
-- Tác động tới nguồn đăng nhập hoặc những tài nguyên dùng chung.
+- Modifying another account's details or credentials.
+- Changing memberships, groups, or role mappings subject to active checks.
+- Modifying client configurations or token contents.
+- Impacting login sources or shared resources.
 
-Phải kiểm tra quyền thực tế, kể cả role qua composite hoặc kế thừa. “Không có `realm-admin`” chưa chứng minh một danh tính không thể gây ảnh hưởng lớn.
+Verify effective permissions, including roles acquired via composites or inheritance. "Does not have `realm-admin`" does not prove an identity cannot exert broad impact.
 
-Nếu dùng policy quản trị chi tiết, không cấp một role quản trị rộng song song rồi kỳ vọng policy hẹp tự tước mọi năng lực do role đó cấp. Đường đánh giá và phạm vi tác động phải được kiểm chứng trên hệ thống thực tế.
+If using fine-grained admin policies, do not grant a broad admin role in parallel and expect the narrow policy to strip all capabilities granted by that broad role. Evaluation paths and blast radius must be verified on the live system.
 
-Một client riêng cho Acme cũng chưa tự giới hạn Admin REST API theo Acme. Tách client giúp quản lý danh tính và secret; ràng buộc tenant vẫn phải được thực thi bằng quyền và logic phù hợp.
+A dedicated client for Acme also does not automatically scope the Admin REST API to Acme. Separating clients helps manage identity and secrets; tenant constraints must still be enforced through appropriate permissions and logic.
 
-## 6. Mô hình delegation ở tầng ứng dụng
+## 6. Application-Layer Delegation Model
 
-Có thể biểu diễn quyền quản trị tenant bằng những permission nghiệp vụ như:
+Tenant administrative permissions can be modeled as business permissions such as:
 
 ```text
 tenant.member.list
@@ -131,27 +131,27 @@ tenant.member.remove
 tenant.role.assign
 ```
 
-Đây là tên minh họa do ứng dụng thiết kế, không phải role quản trị dựng sẵn của Keycloak.
+These are illustrative application-designed names, not built-in Keycloak admin roles.
 
-Một bản ghi delegation cần giữ đủ ngữ cảnh:
+A delegation record must hold sufficient context:
 
 ```text
-Actor: người dùng hoặc workload đã xác thực
-Tenant: organization ID hoặc tenant ID đã ánh xạ
-Actions: những nghiệp vụ được phép
-Constraints: giới hạn role, target, trường dữ liệu và thời hạn
-Status: đang hoạt động hoặc đã thu hồi
+Actor: authenticated user or workload
+Tenant: mapped organization ID or tenant ID
+Actions: permitted business operations
+Constraints: allowed roles, targets, data fields, and expiration
+Status: active or revoked
 ```
 
-Không tự ghép mọi role với mọi membership. Nếu một người là admin Acme và reader Northwind, membership ở cả hai không làm họ thành admin cả hai.
+Do not automatically pair every role with every membership. If someone is an Acme admin and a Northwind reader, holding memberships in both does not make them an admin in both.
 
-Quyền cấp tiếp cũng phải có giới hạn. Một admin được gán role nghiệp vụ không tự có quyền tạo admin nền tảng, đổi nguồn cấp quyền hoặc sửa chính delegation của mình.
+Granting privileges onward must also have bounds. An admin allowed to assign business roles must not implicitly have rights to create platform admins, change permission sources, or modify their own delegation.
 
-Nếu mô hình có owner hoặc admin cuối cùng của tenant, định nghĩa hành vi khi họ tự gỡ quyền hoặc gỡ người cuối cùng. Không để một endpoint thông thường vô tình làm organization không còn người chịu trách nhiệm.
+If the model includes a tenant owner or last admin, define behavior when they remove their own permissions or remove the last admin. Do not allow an ordinary endpoint to accidentally leave an organization with no accountable administrator.
 
-## 7. Kiểm tra request quản trị bằng dữ liệu phía server
+## 7. Validating Admin Requests Against Server-Side Data
 
-Ví dụ một API nghiệp vụ:
+Business API example:
 
 ```http
 POST /tenants/tenant-acme/members/<user-id>/roles HTTP/1.1
@@ -164,9 +164,9 @@ Content-Type: application/json
 }
 ```
 
-Caller có thể sửa tenant, user ID và role trong request. Mọi giá trị đều cần được đối chiếu.
+The caller can tamper with tenant, user ID, and roles in the request. Every value must be verified.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```text
 function assignTenantRoles(request):
@@ -191,157 +191,157 @@ function assignTenantRoles(request):
     verify relevant result and record audit
 ```
 
-Không nhận một URL Admin REST hoặc một JSON quản trị tùy ý từ caller rồi chuyển nguyên trạng bằng token service account. API trung gian phải dịch một lệnh nghiệp vụ hẹp thành thao tác đã được phép.
+Do not accept an arbitrary Admin REST URL or arbitrary admin JSON from the caller and forward it verbatim using a service account token. The intermediary API must translate a narrow business command into an authorized operation.
 
-Kiểm tra target là thành viên tenant vẫn chưa đủ với những thao tác toàn cục như reset credential hoặc disable user. Phải kiểm tra phạm vi ảnh hưởng của chính loại hành động đó.
+Checking that the target is a tenant member is still insufficient for global operations like resetting credentials or disabling a user. Check the blast radius of the action type itself.
 
-## 8. Role, group và những đường nâng quyền gián tiếp
+## 8. Roles, Groups, and Indirect Privilege Escalation Paths
 
-Một danh sách role được phép phải kiểm tra hiệu lực thực tế, không chỉ tên hiển thị.
+An allowed-role list must check effective privileges, not merely display names.
 
-Ví dụ, `acme-basic` có thể được sửa thành composite chứa một role đặc quyền. Nếu portal chỉ allowlist tên `acme-basic`, quyền thực tế có thể đã thay đổi mà bộ lọc không nhận ra.
+For example, `acme-basic` could be edited into a composite containing a privileged role. If the portal only allowlists the name `acme-basic`, effective permissions may have changed without the filter noticing.
 
-Cần quản lý:
+Manage:
 
-| Đối tượng | Điều phải kiểm soát |
+| Object | What Must Be Controlled |
 | --- | --- |
-| Role nghiệp vụ | Danh sách được gán và phạm vi tenant |
-| Composite role | Toàn bộ role hiệu lực ở bên trong |
-| Group | Organization hoặc miền dữ liệu mà group thuộc về theo mô hình |
-| Group cha hoặc con | Ảnh hưởng kế thừa membership và role |
-| Role mapping | Actor được gán role nào cho target nào |
-| Attribute dùng trong mapper/policy | Ai được sửa và có thể tự tăng quyền không |
+| Business roles | Assignable list and tenant scope |
+| Composite roles | All effective roles contained inside |
+| Groups | Organization or data domain the group belongs to per model |
+| Parent or child groups | Membership and role inheritance effects |
+| Role mappings | Which actor can assign which roles to which targets |
+| Attributes used in mappers/policies | Who can edit them and whether self-escalation is possible |
 
-Tên group bắt đầu bằng `Acme-` không phải ranh giới bảo mật. Nếu dùng registry ánh xạ group hoặc role với tenant, phải tra theo ID và bảo vệ registry đó.
+A group name starting with `Acme-` is not a security boundary. If using a registry mapping groups or roles to tenants, look up by ID and protect that registry.
 
-Không cho admin tenant sửa một attribute người dùng rồi để mapper biến attribute đó thành role quản trị hoặc tenant mới. Chữ ký token không sửa được nguồn dữ liệu cấp quyền đã bị mở sai.
+Do not let a tenant admin modify a user attribute and allow a mapper to turn that attribute into an admin role or a new tenant. A token signature cannot fix an improperly exposed authorization data source.
 
-Kiểm thử cả việc thêm thành viên vào group có role đặc quyền, đổi composite và thao tác trên chính tài khoản admin. Đây là những đường nâng quyền có thể không xuất hiện trong màn hình “gán role” chính.
+Test adding members to groups with privileged roles, altering composites, and acting on the admin's own account. These are escalation paths that may not appear on the primary "assign role" screen.
 
-## 9. Bảo vệ những danh tính và cấu hình đặc biệt
+## 9. Protecting Special Identities and Configurations
 
-Cần xác định những target không thuộc phạm vi quản trị thông thường của tenant:
+Identify targets outside ordinary tenant administration scope:
 
-- Tài khoản quản trị nền tảng hoặc vận hành.
-- Service account và thông tin xác thực của tích hợp có đặc quyền.
-- Tài khoản dùng chung hoặc tài khoản có ảnh hưởng vượt tenant.
-- Client, mapper, flow, khóa và cấu hình realm.
-- IdP hoặc domain dùng chung nhiều organization.
+- Platform or operations administrator accounts.
+- Service accounts and credentials for privileged integrations.
+- Shared accounts or accounts with cross-tenant impact.
+- Clients, mappers, flows, keys, and realm configurations.
+- IdPs or domains shared across multiple organizations.
 
-Không dựa duy nhất vào username đặc biệt để bảo vệ chúng. Dùng định danh, phân loại và policy được quản trị phù hợp.
+Do not rely solely on special usernames to protect them. Use identifiers, classifications, and properly governed policies.
 
-Thay đổi domain hoặc IdP của một organization cũng là thay đổi nguồn tin cậy, không chỉ thay nhãn hiển thị. Nếu giao quyền đó cho khách hàng, cần quy trình xác minh và giới hạn rõ; không cho họ sửa một IdP đang được tenant khác sử dụng.
+Changing an organization's domain or IdP is also altering a trust source, not merely changing a display label. If delegating that capability to customers, require a verification workflow and clear boundaries; never allow them to alter an IdP actively used by another tenant.
 
-Reset thông tin xác thực, bỏ MFA hoặc gửi một hành động thay đổi tài khoản có thể ảnh hưởng toàn bộ danh tính. Chỉ cung cấp khi mô hình tài khoản, cơ chế bảo vệ và phạm vi quyền đã được kiểm chứng.
+Resetting credentials, removing MFA, or sending account-modification actions can affect the entire identity. Expose these only when the account model, protections, and permission scope have been verified.
 
-## 10. Danh sách và tìm kiếm không được thành công cụ dò tenant khác
+## 10. Lists and Search Must Not Become Cross-Tenant Enumeration Tools
 
-Một portal chỉ cho xem thành viên Acme không nên gọi danh sách toàn realm rồi trả nguyên dữ liệu về trình duyệt để lọc.
+A portal meant to show only Acme members should not query the realm-wide list and return raw data to the browser for filtering.
 
-Cần kiểm tra:
+Check:
 
-- API danh sách có đúng phạm vi organization không?
-- Search theo email hoặc username có tiết lộ người dùng ngoài tenant không?
-- Count, phân trang và thông báo lỗi có làm lộ dữ liệu không?
-- Endpoint theo ID có cùng giới hạn với endpoint danh sách không?
+- Is the list API properly scoped to the organization?
+- Does searching by email or username disclose users outside the tenant?
+- Do counts, pagination, and error messages leak data?
+- Do by-ID endpoints enforce the same restrictions as list endpoints?
 
-Khi mời một tài khoản có thể đã tồn tại, ứng dụng cần quy trình không tùy tiện công bố dữ liệu tài khoản toàn realm. Tìm kiếm chính xác một email cũng có thể là một kênh dò thông tin nếu phản hồi khác biệt quá chi tiết.
+When inviting an account that may already exist, the application needs a workflow that avoids arbitrarily disclosing realm-wide account data. Searching an exact email can also serve as an enumeration channel if responses differ in overly detailed ways.
 
-Nếu nền tảng không cung cấp truy vấn đã giới hạn phù hợp, dịch vụ trung gian phải thiết kế cách truy xuất và phản hồi đúng. Không xem việc lọc sau khi đã gửi dữ liệu xuống frontend là kiểm soát truy cập.
+If the platform does not provide an appropriately scoped query, the intermediary service must design retrieval and response shaping properly. Never treat client-side filtering after sending data to the frontend as access control.
 
-## 11. Bulk, import và job nền cũng phải giữ tenant
+## 11. Bulk Operations, Imports, and Background Jobs Must Also Preserve Tenant Scope
 
-Một endpoint import thành viên có thể chứa hàng trăm dòng. Kiểm tra dòng đầu hoặc chỉ kiểm tra tenant trong URL chưa đủ nếu mỗi dòng còn có role, group hoặc user ID riêng.
+A member import endpoint may contain hundreds of rows. Checking only the first row or only the tenant in the URL is insufficient if each row also specifies its own roles, groups, or user IDs.
 
-Với mỗi đối tượng cần xác minh:
+For every item, verify:
 
 ```text
-Actor có quyền thao tác trong tenant
-Target thuộc phạm vi được phép
-Role hoặc group nằm trong allowlist
-Trường thay đổi nằm trong hợp đồng
-Không có tác động toàn cục ngoài chính sách
+Actor has permission to act in the tenant
+Target belongs to the permitted scope
+Roles or groups are in the allowlist
+Modified fields conform to the contract
+No out-of-policy global impact
 ```
 
-Định nghĩa rõ xử lý toàn bộ hoặc từng phần khi một dòng không hợp lệ. Không để trạng thái nửa chừng bị báo như thành công hoàn toàn.
+Define all-or-nothing versus partial handling explicitly when one row is invalid. Never let a half-applied state be reported as complete success.
 
-Job nền cần giữ ngữ cảnh actor, tenant và hành động được yêu cầu. Khi job chạy hoặc khi tải kết quả, kiểm tra quyền theo chính sách thời điểm đánh giá đã thống nhất.
+Background jobs must carry actor context, tenant, and requested action. When the job executes or results are downloaded, verify permissions according to the agreed evaluation-time policy.
 
-Một worker có service account rộng không được thực thi mọi tenant ID do hàng đợi chứa. Nguồn tạo job và dữ liệu job phải nằm trong chuỗi tin cậy, và worker vẫn cần giới hạn nghiệp vụ phù hợp.
+A worker holding a broad service account must not execute any tenant ID found in a queue. Job origin and job payload must sit inside the trust chain, and the worker still needs appropriate business bounds.
 
-## 12. Thu hồi delegation, cache và thay đổi đồng thời
+## 12. Revoking Delegation, Caches, and Concurrent Changes
 
-Khi admin Acme bị gỡ quyền, token hoặc cache có thể vẫn phản ánh trạng thái trước đó. Cần xác định mức trễ thu hồi chấp nhận được và cơ chế áp dụng.
+When an Acme admin has permissions removed, tokens or caches may still reflect the prior state. Define acceptable revocation latency and enforcement mechanisms.
 
-Các lựa chọn thiết kế có thể gồm thời hạn token, thời hạn cache, kiểm tra delegation trực tuyến hoặc phiên bản quyền. Không mặc định xóa một role sẽ lập tức làm mọi JWT đã cấp mất hiệu lực tại API tự xác minh.
+Design options may include token lifetimes, cache TTLs, live delegation checks, or permission versioning. Do not assume removing a role immediately invalidates every issued JWT at APIs performing local validation.
 
-Cũng cần xét cuộc đua:
+Also consider race conditions:
 
 ```text
-1. Actor được kiểm tra có delegation
-2. Membership hoặc quyền actor thay đổi
-3. Request quản trị tiếp tục gọi Keycloak
+1. Actor is verified to hold delegation
+2. Actor's membership or permissions change
+3. Admin request proceeds to call Keycloak
 ```
 
-Nếu nghiệp vụ đòi hỏi trạng thái mới nhất tại lúc ghi, cần cơ chế điều phối hoặc kiểm tra bổ sung phù hợp. Đánh giá ở portal và lời gọi Admin REST không tự là một giao dịch nguyên tử xuyên hệ thống.
+If business logic requires fresh state at write time, add appropriate coordination or supplemental checks. Portal evaluation and the Admin REST call do not form an atomic cross-system transaction on their own.
 
-Nếu Admin REST xử lý thành công nhưng phản hồi bị mất, không retry mọi thao tác một cách mù quáng. Đối chiếu trạng thái hoặc dùng ngữ nghĩa idempotency phù hợp với loại thao tác. Không thực hiện bù trừ nguy hiểm mà chưa biết trạng thái cuối cùng.
+If Admin REST succeeds while the response is lost, do not blindly retry every operation. Reconcile state or use idempotency semantics suited to the operation type. Never run risky compensating actions without knowing the final state.
 
-## 13. Audit phải giữ cả actor lẫn danh tính thực thi
+## 13. Audits Must Preserve Both the Actor and the Execution Identity
 
-Khi portal dùng service account để gọi Keycloak, sự kiện quản trị phía Keycloak có thể chủ yếu nhận diện danh tính dịch vụ. Cần giữ thêm dấu vết người hoặc workload đã yêu cầu hành động.
+When a portal uses a service account to call Keycloak, Keycloak-side admin events may primarily identify the service identity. Maintain additional tracking of the human or workload that requested the action.
 
-Một bản ghi audit có thể gồm:
+An audit record might include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Actor đã xác thực | Ai khởi tạo thao tác |
-| Execution identity | Service account hoặc thành phần thực thi |
-| Tenant và organization ID | Phạm vi được yêu cầu và kiểm tra |
-| Target và action | Đối tượng, hành động cụ thể |
-| Kết quả và lý do | Cho phép, từ chối hoặc lỗi |
-| Dữ liệu thay đổi tối thiểu phù hợp | Điều tra trước/sau mà không lộ bí mật |
-| Correlation ID | Nối portal, job và sự kiện Keycloak |
+| Authenticated actor | Who initiated the operation |
+| Execution identity | Service account or executing component |
+| Tenant and organization ID | Requested and verified scope |
+| Target and action | Specific target object and operation |
+| Outcome and reason | Allowed, denied, or error |
+| Minimal appropriate change data | Before/after investigation without exposing secrets |
+| Correlation ID | Connects portal, job, and Keycloak events |
 
-Không lấy trường `actorId` do caller tự gửi làm nguồn audit đáng tin cậy. Gắn actor từ token đã xác minh và ngữ cảnh được kiểm soát.
+Do not take a caller-supplied `actorId` field as a trustworthy audit source. Bind the actor from the verified token and controlled context.
 
-Không ghi mật khẩu, token, secret, nội dung xác thực hoặc toàn bộ hồ sơ không cần thiết vào log. Phân quyền truy cập audit và quản lý thời hạn lưu theo yêu cầu của hệ thống.
+Do not log passwords, tokens, secrets, authentication payloads, or unnecessary full profiles. Control access to audits and manage retention periods per system requirements.
 
-## 14. Ma trận kiểm thử ngăn truy cập chéo tenant
+## 14. Cross-Tenant Access Prevention Test Matrix
 
-Chuẩn bị ít nhất admin Acme, admin Northwind, một người thường, một tài khoản chung và một danh tính được bảo vệ.
+Prepare at least an Acme admin, a Northwind admin, an ordinary user, a shared account, and a protected identity.
 
-| Ca thử | Kết quả mong muốn |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Admin Acme xem thành viên Acme | Thành công đúng phạm vi |
-| Admin Acme sửa tenant ID sang Northwind | Bị từ chối |
-| Admin Acme dùng user ID chỉ thuộc Northwind | Không xem hoặc thay đổi trái phép |
-| Target thuộc cả Acme và Northwind | Thao tác được giới hạn đúng phạm vi; không dùng membership Acme để mở hành động toàn cục |
-| Người thường tự gửi role `tenant-admin` trong body | Không làm tăng quyền |
-| Gán role nền tảng hoặc composite đặc quyền | Bị chặn ngoài allowlist |
-| Thêm target vào group của tenant khác | Bị từ chối |
-| Sửa attribute có thể tạo claim đặc quyền | Không tự nâng quyền |
-| Gọi endpoint credentials, disable hoặc delete user | Bị chặn nếu ngoài hợp đồng tenant |
-| Admin tenant tác động danh tính được bảo vệ | Bị từ chối theo chính sách |
-| Search, count và phân trang | Không lộ dữ liệu ngoài phạm vi |
-| Import có một dòng ngoài tenant | Xử lý đúng hợp đồng, không tạo thay đổi trái phép |
-| Delegation bị thu hồi | Hiệu lực thực tế đúng chính sách thời hạn |
-| Service account hoặc portal bị gọi trực tiếp | Không bỏ kiểm tra actor và tenant |
-| UI ẩn nút nhưng caller gọi HTTP trực tiếp | API vẫn từ chối |
-| Thao tác lỗi sau khi đã gửi tới Keycloak | Không báo sai trạng thái hoặc tạo tác dụng phụ lặp ngoài hợp đồng |
+| Acme admin views Acme members | Succeeds within scope |
+| Acme admin tampers with tenant ID to Northwind | Denied |
+| Acme admin passes a user ID belonging only to Northwind | Cannot view or modify unauthorizedly |
+| Target belongs to both Acme and Northwind | Action restricted to scope; Acme membership does not unlock global actions |
+| Ordinary user submits role `tenant-admin` in body | Does not escalate privileges |
+| Assign platform role or privileged composite | Blocked outside allowlist |
+| Add target to another tenant's group | Denied |
+| Edit attribute that can produce a privileged claim | Cannot self-escalate |
+| Call credentials, disable, or delete user endpoints | Blocked if outside tenant contract |
+| Tenant admin acts on a protected identity | Denied per policy |
+| Search, count, and pagination | Does not disclose out-of-scope data |
+| Import contains one out-of-tenant row | Handled per contract, no unauthorized changes applied |
+| Delegation revoked | Effective enforcement matches lifetime policy |
+| Service account or portal called directly | Does not bypass actor and tenant checks |
+| UI hides button while caller sends HTTP directly | API still denies |
+| Operation errors after sending to Keycloak | Does not misreport status or create duplicate side effects against contract |
 
-Kiểm tra dữ liệu và tác dụng phụ trước/sau, không chỉ mã HTTP. Sử dụng tài nguyên thử nghiệm riêng cho thao tác ghi và vòng đời tài khoản.
+Verify data and side effects before and after, not just HTTP codes. Use dedicated test fixtures for write and account-lifecycle operations.
 
-## 15. Tiêu chí hoàn thành thiết kế ủy quyền
+## 15. Completion Criteria for Delegation Design
 
-Một mô hình có cơ sở để vận hành khi:
+A model has a sound operational basis when:
 
-1. Quyền admin tenant được mô tả thành những hành động hẹp và có giới hạn dữ liệu.
-2. Các thao tác ảnh hưởng realm user hoặc cấu hình chung được nhận diện rõ.
-3. Cơ chế Keycloak được dùng thật sự hỗ trợ phạm vi cần thiết, hoặc có dịch vụ trung gian kiểm soát phần còn thiếu.
-4. Không tồn tại role rộng hoặc đường cấp quyền song song làm mất giới hạn tenant.
-5. Role, group, attribute, danh sách và job nền đều giữ cùng ranh giới.
-6. Thu hồi quyền, cache và audit có hành vi đã được kiểm chứng.
-7. Kiểm thử trực tiếp bằng HTTP chứng minh admin của một tenant không tác động ngoài phạm vi.
+1. Tenant admin rights are modeled as narrow, data-bounded actions.
+2. Operations affecting realm users or shared configurations are clearly identified.
+3. The Keycloak mechanisms used genuinely support the required scope, or an intermediary service enforces the missing parts.
+4. No broad roles or parallel granting paths undermine tenant boundaries.
+5. Roles, groups, attributes, lists, and background jobs all preserve the same boundary.
+6. Permission revocation, caches, and audits have verified behavior.
+7. Direct HTTP tests prove an admin of one tenant cannot affect anything out of scope.
 
-Ủy quyền quản trị an toàn là cấp đúng năng lực cho đúng phạm vi, đồng thời kiểm soát cả tác động gián tiếp. Organization cung cấp ngữ cảnh tổ chức; ranh giới quản trị chỉ hình thành khi từng thao tác và mọi đường gọi đều thực thi ngữ cảnh đó.
+Secure administrative delegation means granting the right capability for the right scope while also controlling indirect effects. Organizations provide organizational context; administrative boundaries are established only when every operation and every call path enforces that context.

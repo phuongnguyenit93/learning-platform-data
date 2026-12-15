@@ -1,35 +1,35 @@
 # Service
 
-Trong Kubernetes, Service là tài nguyên API cung cấp một điểm truy cập ổn định cho một nhóm Pod hoặc một đích dịch vụ bên ngoài. Pod có thể được tạo lại, đổi IP hoặc di chuyển giữa các node; Service cung cấp tên DNS và, với các loại phù hợp, một địa chỉ IP/port ổn định để client không phải theo dõi từng Pod. Service thường được dùng cho giao tiếp service-to-service, truy cập ứng dụng trong cluster và công bố ứng dụng ra mạng bên ngoài.
+In Kubernetes, a Service is an API resource that provides a stable access point for a group of Pods or an external service target. Pods can be recreated, change IPs, or move across nodes; a Service provides a DNS name and, for applicable types, a stable IP address/port so clients do not have to track individual Pods. Services are commonly used for service-to-service communication, in-cluster application access, and publishing applications to external networks.
 
-Service là một phần quan trọng của container và Kubernetes attack surface. Một Service type LoadBalancer hoặc NodePort có thể mở đường truy cập từ bên ngoài; selector quá rộng có thể đưa traffic tới Pod không dự kiến; quyền sửa Service, Pod label hoặc EndpointSlice có thể thay đổi đích của traffic; và một Service trông có vẻ nội bộ vẫn có thể cho phép workload khác trong cluster gọi tới nếu không có kiểm soát mạng và xác thực ở ứng dụng.
+A Service is a key part of the container and Kubernetes attack surface. A `LoadBalancer` or `NodePort` Service can open an external access path; an overly broad selector can send traffic to unintended Pods; permission to modify a Service, Pod labels, or `EndpointSlice` can alter the traffic destination; and an apparently internal Service can still allow other workloads in the cluster to call it if network controls and application authentication are absent.
 
-Service chủ yếu cung cấp discovery và phân phối traffic ở tầng mạng. Nó không tự xác thực người gọi, không quyết định người dùng nào được đọc dữ liệu và không thay thế NetworkPolicy, workload identity, TLS hay authorization trong ứng dụng. Cần đánh giá Service cùng Pod, namespace, DNS, Ingress/Gateway, load balancer cloud, network policy và quyền Kubernetes API.
+A Service primarily provides discovery and network-layer traffic distribution. It does not authenticate callers, decide which users may read data, or replace `NetworkPolicy`, workload identity, TLS, or application authorization. Evaluate Services together with Pods, namespaces, DNS, Ingress/Gateway, cloud load balancers, network policies, and Kubernetes API permissions.
 
-Bài học này hướng dẫn cách hiểu Service object, các loại ClusterIP/NodePort/LoadBalancer/ExternalName và headless Service, cách selector và EndpointSlice xác định backend, cách DNS service discovery hoạt động, cách kiểm soát exposure trong cluster và cloud, cách bảo vệ thay đổi cấu hình, đồng thời kiểm thử đường đi traffic trong phạm vi được phê duyệt.
+This lesson explains the Service object, the `ClusterIP`/`NodePort`/`LoadBalancer`/`ExternalName` types and headless Services, how selectors and `EndpointSlice` identify backends, how DNS service discovery works, how to control exposure in the cluster and cloud, how to protect configuration changes, and how to test traffic paths within approved scope.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Service trong Kubernetes networking và service discovery.
-- Phân biệt ClusterIP, NodePort, LoadBalancer, ExternalName và headless Service.
-- Hiểu các trường port, targetPort, nodePort, selector và appProtocol.
-- Giải thích cách EndpointSlice biểu diễn các backend endpoint.
-- Đánh giá tác động của readiness, publishNotReadyAddresses và session affinity.
-- Kiểm kê Service, DNS name, listener, endpoint và exposure path.
-- Hạn chế truy cập bằng NetworkPolicy, RBAC, cloud firewall và workload identity.
-- Bảo vệ Service public/private và tích hợp với Ingress hoặc Gateway API.
-- Nhận diện rủi ro selector sai, endpoint giả mạo, DNS và external target.
-- Kiểm thử traffic routing, policy và thay đổi Service trong môi trường được duyệt.
+- Explain the role of Services in Kubernetes networking and service discovery.
+- Distinguish `ClusterIP`, `NodePort`, `LoadBalancer`, `ExternalName`, and headless Services.
+- Understand `port`, `targetPort`, `nodePort`, `selector`, and `appProtocol` fields.
+- Explain how `EndpointSlice` represents backend endpoints.
+- Evaluate the impact of readiness, `publishNotReadyAddresses`, and session affinity.
+- Inventory Services, DNS names, listeners, endpoints, and exposure paths.
+- Restrict access using `NetworkPolicy`, RBAC, cloud firewalls, and workload identity.
+- Secure public/private Services and integrations with Ingress or Gateway API.
+- Identify risks from misconfigured selectors, spoofed endpoints, DNS, and external targets.
+- Test traffic routing, policies, and Service changes in an approved environment.
 
-## 1. Service trong kiến trúc Kubernetes
+## 1. Services in Kubernetes architecture
 
-Pod là đơn vị triển khai ứng dụng có địa chỉ IP riêng trong cluster. Pod có thể bị thay thế khi rollout, scale, reschedule hoặc node failure. Client không nên phụ thuộc vào IP của một Pod cụ thể.
+A Pod is an application deployment unit with its own IP address inside the cluster. Pods can be replaced during rollouts, scaling, rescheduling, or node failures. Clients should not depend on a specific Pod IP.
 
-Service tạo một abstraction ổn định cho tập endpoint. Với Service thông thường có ClusterIP, Kubernetes cấp một virtual IP trong phạm vi cluster. Cơ chế dataplane của cluster chuyển traffic gửi tới IP/port đó tới một endpoint phù hợp. Cơ chế thực thi có thể dùng kube-proxy với iptables, IPVS hoặc nftables, hoặc một dataplane khác như eBPF tùy nền tảng.
+A Service creates a stable abstraction over a set of endpoints. For a standard Service with a `ClusterIP`, Kubernetes allocates a cluster-scoped virtual IP. The cluster's dataplane forwards traffic sent to that IP/port to an eligible endpoint. The underlying mechanism may use kube-proxy with iptables, IPVS, or nftables, or another dataplane such as eBPF depending on the platform.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart LR
@@ -43,28 +43,28 @@ flowchart LR
     P3 --> APP
 ~~~
 
-Service và EndpointSlice là hai đối tượng khác nhau. Service mô tả cách client tiếp cận dịch vụ và cách chọn endpoint; EndpointSlice chứa các địa chỉ endpoint được liên kết với Service. Controller thường duy trì EndpointSlice dựa trên selector và trạng thái Pod. Với Service không có selector, endpoint có thể được quản lý riêng theo cơ chế phù hợp.
+`Service` and `EndpointSlice` are two distinct objects. The `Service` describes how clients reach the service and how endpoints are selected; `EndpointSlice` holds the endpoint addresses associated with the Service. Controllers usually maintain `EndpointSlice` based on selectors and Pod status. For selectorless Services, endpoints can be managed separately by an appropriate mechanism.
 
-### 1.1. Service không phải là lớp authorization
+### 1.1. A Service is not an authorization layer
 
-Một Service có thể làm cho Pod có thể được gọi qua địa chỉ ổn định, nhưng không tự xác định caller có quyền nghiệp vụ hay không. Nếu một Pod có thể kết nối tới ClusterIP, điều đó không chứng minh request hợp lệ.
+A Service makes Pods reachable via a stable address, but does not verify whether a caller is authorized for business actions. The fact that a Pod can connect to a `ClusterIP` does not prove a request is valid.
 
-Cần tách các câu hỏi:
+Separate these questions:
 
-- **Discovery:** Client tìm được dịch vụ bằng tên hoặc địa chỉ nào?
-- **Reachability:** Network path có cho phép client kết nối tới endpoint không?
-- **Authentication:** Backend xác minh caller là ai bằng cách nào?
-- **Authorization:** Caller được phép thực hiện thao tác nào trên resource nào?
-- **Confidentiality/integrity:** Traffic có được bảo vệ bằng TLS/mTLS không?
-- **Operations:** Ai được phép tạo, sửa, expose hoặc xóa Service?
+- **Discovery:** By which name or address does the client find the service?
+- **Reachability:** Does the network path allow the client to connect to the endpoint?
+- **Authentication:** How does the backend verify who the caller is?
+- **Authorization:** Which operations on which resources is the caller allowed to perform?
+- **Confidentiality/integrity:** Is traffic protected by TLS/mTLS?
+- **Operations:** Who is allowed to create, modify, expose, or delete the Service?
 
-Service giải quyết chủ yếu discovery và routing. Các lớp còn lại cần được thiết kế riêng và phối hợp.
+Services address primarily discovery and routing. The remaining layers must be explicitly designed and coordinated.
 
-## 2. Cấu trúc Kubernetes Service
+## 2. Structure of a Kubernetes Service
 
-Một Service manifest thường khai báo apiVersion, kind, metadata, spec, selector và ports. Tùy type, có thể có thêm trường liên quan tới external traffic, load balancer, session affinity hoặc address family.
+A Service manifest typically declares `apiVersion`, `kind`, `metadata`, `spec`, `selector`, and `ports`. Depending on type, it may include fields for external traffic, load balancers, session affinity, or address families.
 
-Ví dụ ClusterIP tối giản:
+Minimal `ClusterIP` example:
 
 ~~~yaml
 apiVersion: v1
@@ -84,19 +84,19 @@ spec:
       targetPort: http
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- port là cổng Service mà client sử dụng.
-- targetPort là cổng container/Pod endpoint mà traffic được chuyển tới.
-- targetPort có thể là số hoặc tên port được khai báo trong Pod.
-- selector chọn Pod có label khớp.
-- protocol thường là TCP; UDP hoặc SCTP có thể được dùng khi ứng dụng hỗ trợ và cluster cho phép.
+- `port` is the Service port used by clients.
+- `targetPort` is the container/Pod endpoint port to which traffic is forwarded.
+- `targetPort` can be a port number or a named port declared on the Pod.
+- `selector` picks Pods with matching labels.
+- `protocol` is typically `TCP`; `UDP` or `SCTP` can be used when supported by the application and allowed by the cluster.
 
-Không cần để Service port trùng với container port. Có thể công bố port 80 và chuyển tới port 8080 bên trong Pod. Cần đặt tên port rõ ràng để dễ kiểm kê và tránh nhầm lẫn khi nhiều port được khai báo.
+The Service port does not need to match the container port. You can publish port 80 and forward to port 8080 inside the Pod. Use clear port names for easier inventorying and to avoid confusion when multiple ports are declared.
 
-### 2.1. Service selector
+### 2.1. Service selectors
 
-Selector thường dùng equality-based label matching để chọn Pod. Ví dụ:
+Selectors usually use equality-based label matching to select Pods. Example:
 
 ~~~yaml
 selector:
@@ -104,13 +104,13 @@ selector:
   tier: backend
 ~~~
 
-Chỉ Pod có cả hai label với giá trị tương ứng mới khớp selector. Selector không phải cơ chế xác thực danh tính. Bất kỳ principal nào có quyền cập nhật Pod label hoặc Service selector có thể làm thay đổi tập backend được chọn.
+Only Pods having both labels with matching values match the selector. A selector is not an identity verification mechanism. Any principal permitted to update Pod labels or the Service selector can alter the selected backend set.
 
-Nên dùng label có namespace rõ ràng như `app.kubernetes.io/name`, `app.kubernetes.io/component` và quản lý chúng qua deployment template. Tránh selector chung chung như `app: api` nếu nhiều ứng dụng hoặc môi trường có thể dùng cùng label.
+Use namespaced labels such as `app.kubernetes.io/name` and `app.kubernetes.io/component`, managed through deployment templates. Avoid generic selectors like `app: api` if multiple applications or environments might share the same label.
 
 ### 2.2. Named targetPort
 
-Named targetPort cho phép Service tham chiếu tới container port bằng tên:
+Named `targetPort` allows a Service to reference a container port by name:
 
 ~~~yaml
 ports:
@@ -119,116 +119,116 @@ ports:
     targetPort: http
 ~~~
 
-Tên port cần nhất quán trong Pod template. Khi đổi container port, cần cập nhật Pod và Service theo một release có kiểm soát. Kiểm tra EndpointSlice sau rollout để xác minh port endpoint thực tế được công bố đúng.
+Port names must remain consistent in the Pod template. When changing a container port, update the Pod and Service in a controlled release. Inspect `EndpointSlice` after rollout to confirm actual published endpoint ports are correct.
 
 ### 2.3. appProtocol
 
-Trường appProtocol là gợi ý về giao thức ứng dụng cho một Service port. Nó không tự bật TLS, không xác thực peer và không bảo đảm ứng dụng thực sự tuân thủ giao thức đã khai báo. Cần dùng theo khả năng của cluster, proxy hoặc service mesh và kiểm thử behavior thực tế.
+The `appProtocol` field hints the application protocol for a Service port. It does not automatically enable TLS, authenticate peers, or guarantee the application actually follows the declared protocol. Use it according to the capabilities of the cluster, proxies, or service mesh, and test actual behavior.
 
-## 3. Các loại Service
+## 3. Service types
 
-Kubernetes định nghĩa các type chính: ClusterIP, NodePort, LoadBalancer và ExternalName. Headless Service là Service có `clusterIP: None`, không phải một type độc lập nhưng có semantics discovery khác.
+Kubernetes defines primary types: `ClusterIP`, `NodePort`, `LoadBalancer`, and `ExternalName`. A Headless Service is a Service with `clusterIP: None`—not a separate type, though it has different discovery semantics.
 
-| Type | Mục đích | Exposure điển hình |
+| Type | Purpose | Typical exposure |
 |---|---|---|
-| ClusterIP | Truy cập nội bộ trong cluster | Virtual IP nội bộ |
-| NodePort | Mở một port trên các node | Có thể truy cập qua node address và nodePort |
-| LoadBalancer | Tích hợp load balancer bên ngoài cluster | Thường có external hoặc internal cloud LB |
-| ExternalName | Cung cấp DNS alias tới hostname ngoài cluster | DNS CNAME, không proxy traffic |
-| Headless | Discovery trực tiếp các endpoint | DNS trả về địa chỉ endpoint thay vì ClusterIP |
+| ClusterIP | Internal access within the cluster | Internal virtual IP |
+| NodePort | Opens a port on cluster nodes | Reachable via node addresses and `nodePort` |
+| LoadBalancer | Integrates an external load balancer | Usually creates an external or internal cloud LB |
+| ExternalName | Provides a DNS alias to an external hostname | DNS CNAME; does not proxy traffic |
+| Headless | Direct endpoint discovery | DNS returns endpoint addresses rather than a `ClusterIP` |
 
-Type chỉ là một phần của exposure. Một ClusterIP vẫn có thể truy cập từ nhiều namespace nếu network policy cho phép; một LoadBalancer có thể được cấu hình internal theo provider; một NodePort có thể bị chặn ở firewall nhưng vẫn cần được kiểm kê.
+Type is only part of exposure. A `ClusterIP` can still be reachable across multiple namespaces if network policies permit; a `LoadBalancer` can be configured as internal depending on provider; a `NodePort` might be blocked by a firewall yet still requires inventorying.
 
 ## 4. ClusterIP
 
-ClusterIP là type mặc định. Kubernetes cấp một virtual IP nội bộ để các client trong cluster gọi Service. ClusterIP thường không được route trực tiếp từ Internet, nhưng điều đó không đồng nghĩa chỉ một workload được phép truy cập.
+`ClusterIP` is the default type. Kubernetes assigns an internal virtual IP for in-cluster clients to call the Service. A `ClusterIP` is typically not directly routable from the Internet, but that does not mean only one authorized workload can reach it.
 
-### 4.1. Khi nào dùng
+### 4.1. When to use
 
-- Giao tiếp giữa API và backend.
-- Truy cập database hoặc cache trong cluster.
-- Internal service endpoint cho worker.
-- Backend cho Ingress hoặc Gateway controller.
-- Service discovery cho ứng dụng chạy trong cluster.
+- Communication between APIs and backends.
+- Accessing in-cluster databases or caches.
+- Internal service endpoints for workers.
+- Backends for Ingress or Gateway controllers.
+- Service discovery for applications running in the cluster.
 
-### 4.2. Rủi ro
+### 4.2. Risks
 
-- Workload trong namespace khác có thể gọi Service nếu không có NetworkPolicy phù hợp.
-- Backend có thể tin mọi request đến từ cluster network.
-- Selector quá rộng có thể đưa traffic tới Pod ngoài dự kiến.
-- Port hoặc service name có thể bị dò qua DNS và kết nối nội bộ.
-- ClusterIP không ngăn workload bị compromise truy cập dịch vụ khác.
+- Workloads in other namespaces can call the Service without an appropriate `NetworkPolicy`.
+- Backends may implicitly trust all requests coming from the cluster network.
+- Overly broad selectors can route traffic to unintended Pods.
+- Ports or service names can be probed via DNS and internal connections.
+- `ClusterIP` does not prevent compromised workloads from reaching other services.
 
-### 4.3. Kiểm soát
+### 4.3. Controls
 
-- Áp dụng default-deny NetworkPolicy theo namespace hoặc workload rồi mở đúng luồng cần thiết.
-- Xác thực workload bằng mTLS hoặc identity-aware mechanism khi yêu cầu.
-- Backend kiểm tra authorization độc lập.
-- Giới hạn quyền list/watch Service, EndpointSlice và Pod.
-- Đặt selector cụ thể và quản lý label qua template.
-- Không expose management/debug port trong cùng Service với public application port nếu không cần.
-- Theo dõi traffic east-west và truy cập khác baseline.
+- Apply default-deny `NetworkPolicy` per namespace or workload, then open only required flows.
+- Authenticate workloads using mTLS or an identity-aware mechanism when required.
+- Enforce independent authorization on the backend.
+- Restrict `list`/`watch` permissions on `Service`, `EndpointSlice`, and `Pod`.
+- Use specific selectors and manage labels via templates.
+- Do not expose management/debug ports in the same Service as public application ports unless needed.
+- Monitor east-west traffic and deviations from baseline.
 
 ## 5. NodePort
 
-NodePort cấp một port trên các node trong cluster để chuyển traffic tới Service. Port thường được chọn từ dải NodePort do cluster cấu hình; dải mặc định phổ biến là 30000-32767 nhưng có thể thay đổi.
+`NodePort` allocates a port across cluster nodes to forward traffic to the Service. The port is typically chosen from the cluster-configured NodePort range; a common default range is `30000-32767`, though configurable.
 
-NodePort có thể được dùng bởi load balancer ngoài cluster hoặc trong một số kiến trúc truy cập trực tiếp. Nó làm tăng số điểm mạng cần bảo vệ vì node address và nodePort có thể trở thành đường truy cập.
+`NodePort` can be used by an external load balancer or in certain direct-access architectures. It increases the number of network points requiring protection because node addresses and `nodePort` can become entry paths.
 
-### 5.1. Rủi ro
+### 5.1. Risks
 
-- NodePort có thể mở trên nhiều node, không chỉ node đang chạy Pod.
-- Firewall hoặc security group cấu hình rộng có thể cho phép Internet truy cập trực tiếp.
-- NodePort có thể bypass một số policy ở edge nếu người dùng truy cập thẳng node.
-- Lộ node address và port tạo điều kiện dò dịch vụ.
-- Một Service nội bộ có thể bị công bố ngoài ý muốn do manifest hoặc chart mặc định.
+- `NodePort` may open on many nodes, not only nodes running the target Pod.
+- Broad firewalls or security groups can allow direct Internet access.
+- `NodePort` can bypass edge policies if callers hit nodes directly.
+- Exposing node addresses and ports facilitates service discovery/probing.
+- An internal Service can be unintentionally exposed by default manifests or charts.
 
-### 5.2. Kiểm soát
+### 5.2. Controls
 
-- Chỉ dùng NodePort khi kiến trúc cần.
-- Giới hạn inbound bằng cloud security group, firewall hoặc network ACL.
-- Không mở dải NodePort rộng ra Internet.
-- Rà soát node public IP và route table.
-- Kiểm tra external load balancer có phải đường truy cập duy nhất hay không.
-- Theo dõi thay đổi Service type và nodePort.
-- Ưu tiên private load balancer hoặc gateway đã được quản lý khi phù hợp.
+- Use `NodePort` only when architecturally required.
+- Restrict inbound traffic via cloud security groups, firewalls, or network ACLs.
+- Do not open the NodePort range broadly to the Internet.
+- Review node public IPs and route tables.
+- Verify whether the external load balancer is the sole access path.
+- Monitor changes to Service type and `nodePort`.
+- Prefer private load balancers or managed gateways when appropriate.
 
-### 5.3. NodePort address và externalIPs
+### 5.3. NodePort addresses and externalIPs
 
-NodePort có thể được bind trên các địa chỉ node theo cấu hình dataplane. Một số triển khai kube-proxy hỗ trợ giới hạn địa chỉ lắng nghe bằng cấu hình `nodePortAddresses`; các dataplane khác có cơ chế riêng. Kiểm tra interface thực tế và firewall thay vì giả định NodePort chỉ mở trên địa chỉ private.
+`NodePort` can bind across node addresses depending on dataplane configuration. Some kube-proxy implementations support limiting listening addresses via `nodePortAddresses`; other dataplanes have their own mechanisms. Inspect actual interfaces and firewalls instead of assuming `NodePort` binds only to private addresses.
 
-Trường `externalIPs` của Service cho phép khai báo các IP mà network bên ngoài đã định tuyến tới node. Kubernetes không tự cấp phát, sở hữu hoặc thiết lập route cho các IP này. Nếu người có quyền sửa Service khai báo IP không thuộc phạm vi được phép và mạng lại định tuyến IP đó tới cluster, traffic có thể bị nhận hoặc chuyển hướng ngoài dự kiến. Chỉ dùng `externalIPs` khi network owner đã cấp và quản lý địa chỉ; kiểm soát RBAC và đối chiếu route/firewall.
+The `externalIPs` field of a Service lets you declare IPs already routed by external networks to cluster nodes. Kubernetes does not allocate, own, or configure routes for these IPs. If someone permitted to edit a Service declares an unauthorized IP and the network routes that IP to the cluster, traffic may be received or redirected unexpectedly. Use `externalIPs` only when the network owner allocates and manages the addresses; restrict RBAC and reconcile routes/firewalls.
 
 ## 6. LoadBalancer
 
-Type LoadBalancer yêu cầu nền tảng cung cấp hoặc tích hợp một load balancer bên ngoài. Trong cloud, controller có thể tạo load balancer, listener, target group/backend pool và health check dựa trên Service manifest cùng annotation/class của provider.
+The `LoadBalancer` type asks the platform to provision or integrate an external load balancer. In cloud environments, a controller may create a load balancer, listeners, target groups/backend pools, and health checks from the Service manifest and provider annotations/classes.
 
-LoadBalancer có thể được tạo ở chế độ public hoặc internal tùy provider và cấu hình. Không giả định mọi Service type LoadBalancer đều public, cũng không giả định nó private chỉ vì backend nằm trong cluster.
+A `LoadBalancer` can be provisioned as public or internal depending on provider and configuration. Never assume every `LoadBalancer` Service is public, nor assume it is private merely because backends sit inside the cluster.
 
-### 6.1. Rủi ro
+### 6.1. Risks
 
-- Public load balancer được tạo ngoài ý muốn.
-- Security group hoặc firewall cho phép source quá rộng.
-- Listener mở port không cần thiết.
-- Health check hoặc backend target cấu hình sai.
-- Annotation provider-specific thay đổi scheme, subnet, target type hoặc access policy.
-- Load balancer tồn tại sau khi Service bị thay đổi hoặc xóa không đúng cách.
-- Client có thể truy cập node/backend trực tiếp ngoài load balancer.
-- Cross-zone hoặc cross-network routing làm rộng trust boundary.
+- Unintended creation of a public load balancer.
+- Security groups or firewalls allowing overly broad sources.
+- Listeners opening unnecessary ports.
+- Misconfigured health checks or backend targets.
+- Provider-specific annotations changing scheme, subnet, target type, or access policy.
+- Dangling load balancers left behind after improper Service updates or deletion.
+- Clients reaching nodes/backends directly outside the load balancer.
+- Cross-zone or cross-network routing expanding trust boundaries.
 
-### 6.2. Kiểm soát
+### 6.2. Controls
 
-- Xác định rõ public hay internal trước khi tạo Service.
-- Dùng `loadBalancerClass` và annotation theo chuẩn platform được phê duyệt.
-- Giới hạn source range nếu implementation hỗ trợ và xác minh policy cloud thực tế.
-- Rà soát listener, subnet, security group, target group và health check.
-- Dùng TLS tại edge và TLS/mTLS tới backend theo threat model.
-- Cấp quyền cloud controller/service account tối thiểu.
-- Đối chiếu tài nguyên cloud được tạo với Service object.
-- Audit thay đổi scheme, IP, DNS, certificate và firewall.
-- Kiểm tra `allocateLoadBalancerNodePorts` và NodePort liên quan nếu provider/controller sử dụng đường backend qua node; không giả định mọi implementation có cùng behavior.
+- Explicitly decide public vs. internal before creating the Service.
+- Use `loadBalancerClass` and annotations conforming to approved platform standards.
+- Restrict source ranges if supported by the implementation and verify live cloud policies.
+- Review listeners, subnets, security groups, target groups, and health checks.
+- Use TLS at the edge and TLS/mTLS to backends per threat model.
+- Grant least privilege to the cloud controller/service account.
+- Reconcile provisioned cloud resources against Service objects.
+- Audit changes to scheme, IPs, DNS, certificates, and firewalls.
+- Check `allocateLoadBalancerNodePorts` and related NodePorts if the provider/controller routes backend traffic through nodes; do not assume identical behavior across implementations.
 
-Ví dụ minh họa Service LoadBalancer nội bộ; annotation cụ thể phụ thuộc cloud provider:
+Illustrative internal `LoadBalancer` Service example; exact annotations depend on the cloud provider:
 
 ~~~yaml
 apiVersion: v1
@@ -248,19 +248,19 @@ spec:
       targetPort: https
 ~~~
 
-`service.example.com/scheme` chỉ là placeholder, không phải annotation chuẩn Kubernetes. Phải thay bằng cấu hình được nhà cung cấp hỗ trợ và xác minh load balancer thực tế có internal scheme.
+`service.example.com/scheme` is only a placeholder, not a standard Kubernetes annotation. Replace it with provider-supported configuration and verify the actual load balancer uses an internal scheme.
 
-### 6.3. Source ranges và external traffic policy
+### 6.3. Source ranges and external traffic policy
 
-Một số implementation hỗ trợ giới hạn source IP range qua `loadBalancerSourceRanges`. Không phải cloud controller nào cũng triển khai giống nhau; cần xác minh enforcement ở cloud firewall/security group thay vì chỉ dựa vào YAML.
+Some implementations support restricting source IP ranges via `loadBalancerSourceRanges`. Not all cloud controllers implement this identically; verify enforcement in cloud firewalls/security groups rather than relying solely on YAML.
 
-`externalTrafficPolicy: Local` có thể giữ source IP client trong một số dataplane và chỉ chuyển external traffic tới endpoint trên node nhận traffic. Điều này ảnh hưởng phân phối tải, health check và khả năng có node không có endpoint. `Cluster` có thể chuyển tiếp tới endpoint ở node khác và thường có thể làm thay đổi source IP tùy dataplane. Kiểm tra semantics của nền tảng trước khi chọn.
+`externalTrafficPolicy: Local` can preserve client source IPs in certain dataplanes and route external traffic only to endpoints on the receiving node. This affects load distribution, health checks, and nodes lacking local endpoints. `Cluster` can forward to endpoints on other nodes and often alters source IP depending on dataplane. Check platform semantics before selecting.
 
 ## 7. ExternalName
 
-ExternalName tạo DNS CNAME từ tên Service trong cluster tới một hostname bên ngoài. Nó không tạo ClusterIP, không tạo proxy và không tự chuyển tiếp kết nối.
+`ExternalName` creates a DNS CNAME from the in-cluster Service name to an external hostname. It does not allocate a `ClusterIP`, create a proxy, or forward connections.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -273,35 +273,35 @@ spec:
   externalName: api.partner.example
 ~~~
 
-Client tra cứu tên Service sẽ nhận alias DNS tới hostname được chỉ định. Kết nối thực tế từ client tới hostname đó phụ thuộc DNS, routing, egress policy và TLS.
+Clients resolving the Service name receive a DNS alias to the specified hostname. Actual connectivity from client to hostname depends on DNS, routing, egress policies, and TLS.
 
-### 7.1. Rủi ro
+### 7.1. Risks
 
-- Principal có quyền sửa ExternalName có thể đổi đích DNS của ứng dụng.
-- Workload có thể bị hướng tới hostname ngoài dự kiến.
-- TLS hostname/SNI có thể không khớp tên Service mà client sử dụng.
-- DNS resolution có thể thay đổi theo thời gian.
-- Egress tới đích bên ngoài có thể vượt policy nếu không giới hạn.
-- ExternalName có thể tạo kỳ vọng sai rằng traffic đang được proxy hoặc kiểm soát bởi Service.
+- Principals able to edit `ExternalName` can change the application's DNS destination.
+- Workloads can be directed to unintended hostnames.
+- TLS hostname/SNI may not match the Service name used by the client.
+- DNS resolution can change over time.
+- Egress to external targets may bypass policies if unrestricted.
+- `ExternalName` can create a false expectation that traffic is being proxied or controlled by the Service.
 
-ExternalName không phải proxy SSRF theo nghĩa tự fetch URL thay caller, nhưng có thể thay đổi kết quả discovery của ứng dụng. Nếu consumer dùng DNS name này để kết nối, cần kiểm soát đích egress và xác minh TLS hostname.
+`ExternalName` is not an SSRF proxy in the sense of fetching URLs on behalf of callers, but it can change application discovery results. If consumers use this DNS name to connect, control egress targets and verify TLS hostnames.
 
-### 7.2. Kiểm soát
+### 7.2. Controls
 
-- Chỉ cho phép ExternalName khi có use case rõ ràng.
-- Allowlist hostname đích và quản lý thay đổi qua review.
-- Dùng egress NetworkPolicy/firewall phù hợp.
-- Không dùng ExternalName để thay thế service mesh hoặc TLS validation.
-- Theo dõi DNS resolution và certificate.
-- Hạn chế RBAC sửa Service trong namespace tích hợp.
+- Permit `ExternalName` only for clear use cases.
+- Allowlist target hostnames and govern changes via review.
+- Apply appropriate egress `NetworkPolicy`/firewalls.
+- Do not use `ExternalName` to replace a service mesh or TLS validation.
+- Monitor DNS resolution and certificates.
+- Restrict RBAC for modifying Services in integration namespaces.
 
 ## 8. Headless Service
 
-Headless Service được tạo bằng `clusterIP: None`. Thay vì cung cấp virtual IP để proxy tới endpoint, DNS có thể trả về địa chỉ của các endpoint phù hợp. Client hoặc thư viện sẽ tự chọn địa chỉ và thực hiện kết nối trực tiếp tới Pod.
+A Headless Service is created with `clusterIP: None`. Instead of providing a virtual IP that proxies to endpoints, DNS can return the addresses of eligible endpoints. Clients or libraries pick an address and connect directly to the Pod.
 
-Headless Service thường được dùng với StatefulSet, database cluster hoặc workload cần discovery từng member.
+Headless Services are commonly used with StatefulSets, database clusters, or workloads requiring per-member discovery.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -319,197 +319,197 @@ spec:
       targetPort: peer
 ~~~
 
-### 8.1. Rủi ro và kiểm soát
+### 8.1. Risks and controls
 
-- DNS có thể trả nhiều Pod IP; client cần xử lý endpoint thay đổi.
-- Client kết nối trực tiếp tới Pod nên cần policy bảo vệ từng endpoint.
-- Không có ClusterIP proxy path như Service thông thường.
-- Cần xác minh TLS identity theo tên/identity của từng Pod.
-- Readiness và publishNotReadyAddresses ảnh hưởng endpoint được công bố.
-- NetworkPolicy vẫn cần kiểm soát traffic tới Pod.
-- Client không được xem địa chỉ Pod là bằng chứng identity.
+- DNS can return multiple Pod IPs; clients must handle changing endpoints.
+- Clients connect directly to Pods, so policies must protect individual endpoints.
+- No `ClusterIP` proxy path exists as in standard Services.
+- Verify TLS identity against each Pod's name/identity.
+- Readiness and `publishNotReadyAddresses` affect which endpoints are published.
+- `NetworkPolicy` is still needed to control traffic to Pods.
+- Clients must not treat a Pod IP address as proof of identity.
 
-Với StatefulSet, DNS record có thể gắn với từng Pod qua governing Service. Bảo đảm client xử lý đúng lifecycle khi Pod restart, scale hoặc thay đổi endpoint.
+With StatefulSets, DNS records can map to individual Pods via a governing Service. Ensure clients handle lifecycle events properly when Pods restart, scale, or change endpoints.
 
-## 9. Selector và EndpointSlice
+## 9. Selectors and EndpointSlices
 
-EndpointSlice là tài nguyên Kubernetes biểu diễn một nhóm endpoint thuộc Service. Kubernetes chia endpoint thành nhiều slice để hỗ trợ scale tốt hơn so với một danh sách endpoint lớn. EndpointSlice thường chứa địa chỉ, port, protocol, address type và điều kiện trạng thái của endpoint.
+`EndpointSlice` is a Kubernetes resource representing a subset of endpoints belonging to a Service. Kubernetes splits endpoints into multiple slices to scale better than one large endpoint list. An `EndpointSlice` typically contains addresses, ports, protocols, address types, and endpoint status conditions.
 
-Các condition có thể bao gồm:
+Conditions can include:
 
-- ready: endpoint có sẵn sàng nhận traffic theo semantics của controller/dataplane hay không.
-- serving: endpoint có đang phục vụ hay không, kể cả trong một số trạng thái termination.
-- terminating: endpoint đang kết thúc hay không.
+- `ready`: whether the endpoint is ready to receive normal traffic under controller/dataplane semantics.
+- `serving`: whether the endpoint is currently serving, including during certain termination states.
+- `terminating`: whether the endpoint is terminating.
 
-Cách sử dụng các condition và hành vi routing phụ thuộc phiên bản Kubernetes cùng dataplane. Không giả định mọi implementation xử lý endpoint terminating giống nhau.
+Exact usage of conditions and routing behavior depend on Kubernetes version and dataplane. Do not assume all implementations handle terminating endpoints identically.
 
-### 9.1. Service có selector
+### 9.1. Services with selectors
 
-Với Service có selector, controller theo dõi Pod label và trạng thái rồi cập nhật EndpointSlice tương ứng. Khi Pod không còn match hoặc không còn phù hợp, endpoint được cập nhật hoặc loại bỏ theo lifecycle.
+For a Service with a selector, the controller watches Pod labels and status and updates the corresponding `EndpointSlice`. When a Pod no longer matches or becomes ineligible, its endpoint is updated or removed per lifecycle.
 
-Rủi ro có thể xuất hiện nếu:
+Risks can arise if:
 
-- Selector khớp Pod ngoài dự kiến.
-- Người dùng có quyền sửa label của Pod.
-- Workload khác được tạo với label trùng.
-- Deployment template thay label mà Service không được cập nhật đúng.
-- Readiness probe báo healthy sai hoặc không phản ánh khả năng phục vụ.
+- The selector matches unintended Pods.
+- Users have permission to edit Pod labels.
+- Another workload is created with overlapping labels.
+- Deployment template labels change without updating the Service properly.
+- Readiness probes falsely report healthy or fail to reflect serving capability.
 
-### 9.2. Service không có selector
+### 9.2. Selectorless Services
 
-Service không có selector có thể được dùng để đại diện cho backend ngoài cluster hoặc endpoint được quản lý thủ công. Trong trường hợp này, EndpointSlice có thể được tạo và quản lý riêng. Cần kiểm soát quyền sửa EndpointSlice và xác minh địa chỉ đích.
+Selectorless Services can represent out-of-cluster backends or manually managed endpoints. In this case, `EndpointSlice` objects can be created and managed separately. Control permissions to edit `EndpointSlice` and verify destination addresses.
 
-Không cho workload không tin cậy tạo endpoint trỏ tới IP nội bộ nhạy cảm hoặc địa chỉ ngoài allowlist. Kiểm tra egress policy và phạm vi quản trị EndpointSlice.
+Do not allow untrusted workloads to create endpoints pointing to sensitive internal IPs or addresses outside allowlists. Inspect egress policies and `EndpointSlice` administration scope.
 
-### 9.3. RBAC và EndpointSlice
+### 9.3. RBAC and EndpointSlice
 
-EndpointSlice ảnh hưởng trực tiếp tới nơi traffic được gửi. Quyền create, update, patch hoặc delete EndpointSlice cần được giới hạn. Quyền sửa Service selector và Pod labels cũng có thể gián tiếp thay đổi routing.
+`EndpointSlice` directly determines where traffic is sent. Restrict `create`, `update`, `patch`, and `delete` permissions on `EndpointSlice`. Permissions to edit Service selectors and Pod labels can also indirectly alter routing.
 
-Cần audit các hành động trên:
+Audit actions on:
 
-- services
-- endpointslices
-- pods và pod labels
-- deployments/statefulsets/daemonsets
+- `services`
+- `endpointslices`
+- `pods` and pod labels
+- `deployments`/`statefulsets`/`daemonsets`
 - ingress/gateway resources
-- networkpolicies
+- `networkpolicies`
 - service-related cloud annotations
 
-Không cấp quyền edit toàn namespace chỉ để một developer đổi port hoặc debug. Dùng Role/RoleBinding với resource và verb tối thiểu.
+Do not grant namespace-wide `edit` just so a developer can change a port or debug. Use `Role`/`RoleBinding` with minimal resources and verbs.
 
 ## 10. DNS service discovery
 
-Kubernetes thường cung cấp DNS record cho Service qua DNS add-on như CoreDNS. Tên đầy đủ thường có dạng:
+Kubernetes typically provides DNS records for Services via a DNS add-on such as CoreDNS. The fully qualified name typically follows:
 
 ~~~text
 <service>.<namespace>.svc.<cluster-domain>
 ~~~
 
-Cluster domain thường là `cluster.local` nhưng có thể được cấu hình khác. Trong cùng namespace, client có thể gọi tên Service ngắn; ở namespace khác, cần thêm namespace hoặc FQDN phù hợp.
+The cluster domain is usually `cluster.local`, though configurable. Within the same namespace, clients can use the short Service name; across namespaces, include the namespace or full FQDN.
 
-### 10.1. DNS record
+### 10.1. DNS records
 
-Với Service có ClusterIP, DNS thường trả địa chỉ ClusterIP. Với headless Service, DNS có thể trả địa chỉ của các endpoint. ExternalName trả CNAME tới hostname được khai báo.
+For a `ClusterIP` Service, DNS typically returns the `ClusterIP` address. For a headless Service, DNS can return endpoint addresses. `ExternalName` returns a CNAME to the declared hostname.
 
-Một số Service có named port có thể có SRV record theo quy tắc DNS Kubernetes. Client cần sử dụng record phù hợp với thư viện và protocol.
+Some Services with named ports may receive SRV records under Kubernetes DNS conventions. Clients must use records compatible with their libraries and protocols.
 
-### 10.2. Rủi ro DNS
+### 10.2. DNS risks
 
-- DNS name có thể bị giả mạo hoặc thay đổi qua cấu hình Service.
-- ExternalName có thể chuyển client tới hostname khác.
-- Search path và short name có thể resolve khác dự kiến nếu client chạy ở namespace khác.
-- CoreDNS/configuration bị sửa có thể làm thay đổi service discovery.
-- DNS cache có thể giữ endpoint cũ trong một khoảng thời gian.
-- Client không kiểm tra TLS hostname có thể kết nối nhầm endpoint.
-- Pod có quyền truy cập DNS nội bộ có thể dò tên service và topology.
+- DNS names can be spoofed or redirected via Service configuration.
+- `ExternalName` can point clients to another hostname.
+- Search paths and short names can resolve differently than expected if a client runs in another namespace.
+- Modifying CoreDNS/configuration can alter service discovery.
+- DNS caches can retain stale endpoints for a period.
+- Clients not verifying TLS hostnames can connect to the wrong endpoint.
+- Pods with internal DNS access can enumerate service names and topology.
 
-### 10.3. Kiểm soát DNS
+### 10.3. DNS controls
 
-- Hạn chế RBAC sửa Service và CoreDNS configuration.
-- Dùng FQDN khi cần tránh ambiguity.
-- Không dùng DNS name như bằng chứng authentication.
-- Xác minh TLS certificate/SAN của backend.
-- Giới hạn DNS exposure và egress theo threat model.
-- Theo dõi thay đổi record và cấu hình DNS.
-- Cấu hình TTL/cache theo khả năng chịu endpoint change.
-- Không để ứng dụng xây hostname từ dữ liệu người dùng mà không allowlist.
+- Restrict RBAC for modifying Services and CoreDNS configuration.
+- Use FQDNs when needed to avoid ambiguity.
+- Never use DNS names as proof of authentication.
+- Verify backend TLS certificates/SANs.
+- Restrict DNS exposure and egress per threat model.
+- Monitor DNS record and configuration changes.
+- Configure TTL/caching according to endpoint change tolerance.
+- Do not let applications construct hostnames from user input without an allowlist.
 
-## 11. Service và readiness
+## 11. Services and readiness
 
-Endpoint của Service thường được cập nhật dựa trên trạng thái Pod và readiness. Pod chưa sẵn sàng thường không được coi là endpoint nhận traffic thông thường, trừ khi Service được cấu hình đặc biệt như `publishNotReadyAddresses: true`.
+Service endpoints are typically updated based on Pod state and readiness. Unready Pods are normally excluded from receiving regular traffic unless the Service configures special settings such as `publishNotReadyAddresses: true`.
 
-Readiness cần phản ánh khả năng nhận request nghiệp vụ. Nếu probe báo ready quá sớm, Service có thể chuyển traffic tới Pod chưa hoàn tất startup. Nếu readiness quá nghiêm ngặt, endpoint có thể bị loại liên tục và gây giảm capacity.
+Readiness must reflect business-request readiness. If a probe reports ready too early, the Service may send traffic to a Pod still initializing. If readiness is overly strict, endpoints may flap and reduce capacity.
 
 ### 11.1. publishNotReadyAddresses
 
-Trường này có thể được dùng trong một số mô hình peer discovery, nơi các Pod cần nhìn thấy nhau trước khi trở nên ready. Nó thay đổi semantics công bố endpoint và có thể làm client gửi traffic tới Pod chưa sẵn sàng.
+This field is used in certain peer-discovery models where Pods must see each other before becoming ready. It changes endpoint publication semantics and can cause clients to send traffic to unready Pods.
 
-Chỉ bật khi ứng dụng thực sự cần discovery trước readiness. Cần đánh giá client behavior, stateful bootstrap, authentication và khả năng một Pod chưa sẵn sàng nhận traffic ngoài dự kiến.
+Enable it only when the application genuinely requires discovery before readiness. Assess client behavior, stateful bootstrapping, authentication, and the risk of an unready Pod receiving unexpected traffic.
 
-### 11.2. Startup, liveness và readiness
+### 11.2. Startup, liveness, and readiness
 
-Service không thay thế probe. Liveness quyết định process có cần restart; readiness quyết định Pod có nên nhận traffic; startup bảo vệ ứng dụng khởi động chậm. Thiết kế probe sai có thể làm EndpointSlice thay đổi liên tục và tạo churn trong routing.
+A Service does not replace probes. Liveness decides if a process needs restarting; readiness decides if a Pod should receive traffic; startup protects slow-starting apps. Misdesigned probes can cause continuous `EndpointSlice` churn and routing instability.
 
-## 12. Session affinity và traffic policy
+## 12. Session affinity and traffic policy
 
-Service có thể cấu hình `sessionAffinity: ClientIP` để ưu tiên gửi request từ cùng client IP tới cùng endpoint trong một khoảng thời gian. Đây là cơ chế affinity ở tầng Service, không phải xác thực session hoặc bảo đảm người dùng luôn tới cùng Pod.
+A Service can configure `sessionAffinity: ClientIP` to prefer routing requests from the same client IP to the same endpoint for a period. This is a Service-layer affinity mechanism, not session authentication or a guarantee a user always hits the same Pod.
 
-Cần cân nhắc:
+Considerations:
 
-- Client IP có thể là địa chỉ NAT/proxy dùng chung.
-- Một người dùng có thể đổi IP.
-- Affinity có thể gây mất cân bằng tải.
-- Pod restart hoặc endpoint thay đổi có thể phá vỡ affinity.
-- Không lưu state session chỉ trong memory của một Pod nếu cần availability.
-- Không dùng ClientIP affinity thay cho session management.
+- Client IP may be a shared NAT/proxy address.
+- A single user may change IPs.
+- Affinity can cause load imbalance.
+- Pod restarts or endpoint changes break affinity.
+- Do not store session state solely in one Pod's memory if availability is required.
+- Never use `ClientIP` affinity instead of proper session management.
 
-`internalTrafficPolicy: Local` có thể giới hạn traffic nội bộ tới endpoint trên node nhận traffic khi implementation hỗ trợ. Điều này có thể ảnh hưởng phân phối tải và availability nếu node không có local endpoint. Kiểm tra behavior theo phiên bản và dataplane.
+`internalTrafficPolicy: Local` can restrict internal traffic to endpoints on the receiving node when supported by the implementation. This can impact load distribution and availability if a node has no local endpoint. Verify behavior by version and dataplane.
 
-## 13. External traffic và client IP
+## 13. External traffic and client IP
 
-Khi traffic từ ngoài cluster đi vào Service, source IP có thể được giữ hoặc bị thay đổi bởi load balancer, kube-proxy/dataplane và policy external traffic. Không tin X-Forwarded-For hoặc header client IP nếu không xác minh proxy đã thêm header đó.
+When external traffic enters a Service, the source IP may be preserved or modified by load balancers, kube-proxy/dataplane, and external traffic policies. Do not trust `X-Forwarded-For` or client IP headers unless you verify which trusted proxy added them.
 
-Các yếu tố cần inventory:
+Factors to inventory:
 
 - Load balancer source IP.
-- NodePort và node address.
-- externalTrafficPolicy.
-- Health check node port nếu được dùng.
-- Proxy protocol nếu provider hỗ trợ.
-- Forwarded header policy.
-- Firewall/security group.
-- Service mesh ingress gateway.
+- `NodePort` and node addresses.
+- `externalTrafficPolicy`.
+- Health check node port if used.
+- Proxy protocol if supported by the provider.
+- Forwarded header policies.
+- Firewalls/security groups.
+- Service mesh ingress gateways.
 
-Nếu ứng dụng dùng IP để rate limit hoặc audit, cần xác định chính xác hop nào được tin và cách xử lý header trùng lặp. IP address không nên là yếu tố duy nhất cho authorization.
+If an application uses IP for rate limiting or auditing, determine the exact trusted hop and how duplicate headers are handled. IP addresses should never be the sole factor for authorization.
 
-## 14. Ingress, Gateway API và Service
+## 14. Ingress, Gateway API, and Services
 
-Ingress và Gateway API cung cấp lớp routing HTTP/TLS tới backend Service. Service vẫn là đích backend trong nhiều kiến trúc, nhưng exposure được quyết định bởi listener, route, controller và cloud integration.
+Ingress and Gateway API provide HTTP/TLS routing to backend Services. A Service remains the backend target in many architectures, while exposure is governed by listeners, routes, controllers, and cloud integrations.
 
 ### 14.1. Ingress
 
-Ingress resource mô tả HTTP(S) routing theo host/path. Cần có Ingress controller để thực thi. Một Ingress object không tự tạo proxy nếu cluster không có controller phù hợp.
+The Ingress resource describes host/path HTTP(S) routing. An Ingress controller is required to implement it. An Ingress object alone creates no proxy unless a matching controller is active in the cluster.
 
-Rà soát:
+Review:
 
-- Hostname và path được expose.
-- TLS secret và certificate lifecycle.
+- Exposed hostnames and paths.
+- TLS secrets and certificate lifecycles.
 - Ingress class/controller.
-- Annotation provider/controller-specific.
-- Backend Service/port mapping.
-- Authentication, WAF và rate limit ở ingress layer.
-- Default backend và wildcard host.
-- Direct NodePort/LoadBalancer bypass.
+- Provider/controller-specific annotations.
+- Backend Service/port mappings.
+- Authentication, WAF, and rate limits at the ingress layer.
+- Default backends and wildcard hosts.
+- Direct `NodePort`/`LoadBalancer` bypasses.
 
 ### 14.2. Gateway API
 
-Gateway API tách listener, route và backend reference thành các resource như GatewayClass, Gateway, HTTPRoute và các loại route khác. Nó hỗ trợ mô hình phân quyền giữa platform owner và application team thông qua attachment policy và allowedRoutes.
+Gateway API separates listeners, routes, and backend references into resources such as `GatewayClass`, `Gateway`, `HTTPRoute`, and other route types. It supports role separation between platform owners and application teams via attachment policies and `allowedRoutes`.
 
-Cần kiểm tra:
+Check:
 
-- Ai được tạo GatewayClass/Gateway và ai được attach Route.
-- Listener hostname, protocol, port và TLS.
-- Route parentRefs và backendRefs.
-- Namespace/allowedRoutes policy.
-- ReferenceGrant nếu backend reference cross-namespace.
-- Controller implementation và extension.
-- Policy attachment và behavior khi policy không được áp dụng.
+- Who can create `GatewayClass`/`Gateway` and who can attach Routes.
+- Listener hostnames, protocols, ports, and TLS.
+- Route `parentRefs` and `backendRefs`.
+- Namespace/`allowedRoutes` policies.
+- `ReferenceGrant` for cross-namespace backend references.
+- Controller implementation and extensions.
+- Policy attachment and behavior when policies fail to apply.
 
-Không mặc định mọi controller hỗ trợ toàn bộ tính năng giống nhau. Kiểm tra trạng thái Accepted/Programmed/ResolvedRefs và test traffic thực tế.
+Do not assume every controller supports every feature identically. Check `Accepted`/`Programmed`/`ResolvedRefs` status conditions and test live traffic.
 
-### 14.3. Service vẫn cần authorization
+### 14.3. Services still require authorization
 
-Ingress/Gateway có thể áp dụng TLS, authentication hoặc route policy, nhưng backend Service/Pod vẫn có thể được truy cập qua ClusterIP, NodePort hoặc một đường nội bộ khác. Kiểm tra các path bypass và giữ authorization tại backend.
+Ingress/Gateway may enforce TLS, authentication, or route policies, yet backend Services/Pods may still be reachable via `ClusterIP`, `NodePort`, or another internal path. Check bypass paths and maintain authorization at the backend.
 
-## 15. NetworkPolicy và Service reachability
+## 15. NetworkPolicy and Service reachability
 
-NetworkPolicy Kubernetes chuẩn kiểm soát traffic L3/L4 tới Pod dựa trên namespace selector, pod selector, IP block và port. Policy chỉ có hiệu lực nếu network plugin/CNI hỗ trợ và thực thi. NetworkPolicy không trực tiếp gắn vào Service object.
+Standard Kubernetes `NetworkPolicy` controls L3/L4 traffic to Pods based on namespace selectors, pod selectors, IP blocks, and ports. Policies take effect only if supported and enforced by the network plugin/CNI. `NetworkPolicy` does not attach directly to the Service object.
 
 ### 15.1. Default deny
 
-Có thể áp dụng default-deny ingress và egress cho namespace hoặc workload, sau đó mở các luồng cần thiết. Cần bảo đảm vẫn cho phép DNS, health check, telemetry và dependency traffic cần thiết.
+Apply default-deny ingress and egress per namespace or workload, then open required flows. Ensure DNS, health checks, telemetry, and required dependency traffic remain permitted.
 
-Ví dụ minh họa policy chỉ cho phép Pod trong namespace `frontend` gọi cổng 8080 của Pod có label `app.kubernetes.io/name: orders-api`:
+Illustrative example policy allowing only Pods in namespace `frontend` to call port 8080 of Pods labeled `app.kubernetes.io/name: orders-api`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -533,189 +533,189 @@ spec:
           port: 8080
 ~~~
 
-Policy minh họa cần được kiểm tra với CNI thực tế, label namespace và các luồng khác như monitoring, ingress controller hoặc service mesh. Nếu namespace có default-deny, cần bổ sung các allow rule bắt buộc để tránh gián đoạn.
+Test this illustrative policy against the real CNI, namespace labels, and other flows such as monitoring, ingress controllers, or service mesh. If the namespace has default-deny, add mandatory allow rules to avoid outages.
 
-### 15.2. Service và policy enforcement
+### 15.2. Services and policy enforcement
 
-Traffic gửi tới ClusterIP cuối cùng được chuyển tới Pod endpoint. Policy thường được thực thi ở Pod/network layer, nhưng thứ tự NAT và enforcement phụ thuộc CNI/dataplane. Kiểm tra behavior của implementation, nhất là khi dùng hostNetwork, external traffic, service mesh hoặc eBPF dataplane.
+Traffic sent to a `ClusterIP` ultimately reaches a Pod endpoint. Policies are typically enforced at the Pod/network layer, though NAT ordering and enforcement depend on the CNI/dataplane. Verify implementation behavior, especially with `hostNetwork`, external traffic, service mesh, or an eBPF dataplane.
 
-### 15.3. NetworkPolicy không phải identity policy
+### 15.3. NetworkPolicy is not an identity policy
 
-NetworkPolicy thường dựa trên label và IP/port, không xác thực user hoặc service principal ở tầng ứng dụng. Một Pod được phép kết nối vẫn có thể gửi request trái phép. Dùng mTLS/workload identity và authorization cho các dịch vụ nhạy cảm.
+`NetworkPolicy` typically relies on labels and IPs/ports rather than authenticating users or service principals at the application layer. An allowed Pod can still send unauthorized requests. Use mTLS/workload identity and authorization for sensitive services.
 
-## 16. RBAC và quyền quản trị Service
+## 16. RBAC and Service administrative privileges
 
-Kubernetes RBAC kiểm soát ai có thể đọc hoặc thay đổi resource Service và các resource liên quan. Quyền create/update/patch Service có thể cho phép thay đổi type, selector, port, externalName hoặc annotation. Quyền quản lý EndpointSlice có thể thay đổi backend address.
+Kubernetes RBAC controls who can read or modify Service and related resources. `create`/`update`/`patch` on Services can alter `type`, `selector`, `port`, `externalName`, or annotations. Managing `EndpointSlice` can alter backend addresses.
 
-### 16.1. Quyền cần rà soát
+### 16.1. Permissions to review
 
-- get/list/watch Service.
-- create/update/patch/delete Service.
-- get/list/watch/create/update/patch/delete EndpointSlice.
-- Patch Pod labels hoặc workload template.
-- Quản lý Ingress/Gateway API route.
-- Quản lý NetworkPolicy.
-- Quản lý Secret chứa TLS certificate.
-- Quản lý namespace labels dùng trong policy.
-- Quyền cloud IAM của controller tạo load balancer.
+- `get`/`list`/`watch` `Service`.
+- `create`/`update`/`patch`/`delete` `Service`.
+- `get`/`list`/`watch`/`create`/`update`/`patch`/`delete` `EndpointSlice`.
+- Patching Pod labels or workload templates.
+- Managing Ingress/Gateway API routes.
+- Managing `NetworkPolicy`.
+- Managing Secrets holding TLS certificates.
+- Managing namespace labels used in policies.
+- Cloud IAM permissions of the load balancer provisioning controller.
 
-Không cấp cluster-admin cho developer chỉ để expose một ứng dụng. Dùng Role/RoleBinding theo namespace và resource/verb cần thiết. Tách quyền deploy application khỏi quyền thay đổi network boundary khi phù hợp.
+Do not grant `cluster-admin` to developers merely to expose an application. Use namespace-scoped `Role`/`RoleBinding` with minimal resources and verbs. Separate application deployment rights from network boundary modification rights when appropriate.
 
-### 16.2. Namespace và label governance
+### 16.2. Namespace and label governance
 
-NetworkPolicy và Service selector thường dựa vào label. Nếu principal có thể sửa namespace label hoặc Pod label quan trọng, họ có thể ảnh hưởng policy selection hoặc endpoint selection. Bảo vệ label nhạy cảm bằng admission policy, RBAC và quy trình deployment.
+`NetworkPolicy` and Service selectors typically rely on labels. If a principal can edit namespace labels or critical Pod labels, they can influence policy selection or endpoint selection. Protect sensitive labels via admission policies, RBAC, and deployment workflows.
 
 ## 17. Cloud load balancer integration
 
-Khi Service type LoadBalancer được tạo, cloud controller hoặc provider integration có thể tạo tài nguyên ngoài Kubernetes. Điều này mở rộng attack surface sang cloud account/project.
+When a `LoadBalancer` Service is created, the cloud controller or provider integration can provision resources outside Kubernetes. This extends the attack surface into the cloud account/project.
 
-Các tài nguyên liên quan có thể gồm:
+Associated resources may include:
 
-- Load balancer và listener.
-- Target group/backend pool.
-- Security group/firewall rule.
-- Subnet và route table.
-- Health check.
-- Public IP hoặc private IP.
-- DNS record.
-- Certificate và secret reference.
-- IAM role/service account của controller.
+- Load balancers and listeners.
+- Target groups/backend pools.
+- Security groups/firewall rules.
+- Subnets and route tables.
+- Health checks.
+- Public or private IPs.
+- DNS records.
+- Certificates and secret references.
+- Controller IAM roles/service accounts.
 
-Cần đối chiếu Service manifest với tài nguyên thực tế. Annotation sai hoặc controller role quá rộng có thể tạo public exposure, mở port hoặc thay đổi subnet.
+Reconcile Service manifests against actual cloud resources. Wrong annotations or overly broad controller roles can create public exposure, open ports, or alter subnets.
 
-### 17.1. Least privilege cho cloud controller
+### 17.1. Least privilege for the cloud controller
 
-Cloud controller cần quyền tạo và quản lý tài nguyên cần thiết. Hạn chế quyền theo account, region, tag, resource type hoặc scope nếu provider hỗ trợ. Không cấp quyền quản trị toàn account nếu chỉ cần quản lý load balancer của cluster.
+The cloud controller needs permissions to create and manage required resources. Scope permissions by account, region, tag, resource type, or scope if supported by the provider. Do not grant full account-admin privileges merely to manage cluster load balancers.
 
-### 17.2. Internal load balancer
+### 17.2. Internal load balancers
 
-Internal load balancer giúp giới hạn đường truy cập ở mạng private nhưng không tự xác thực caller. Cần security group, route table, network segmentation, identity và backend authorization. Kiểm tra peering, VPN, transit gateway và shared network có mở rộng caller set ngoài dự kiến không.
+Internal load balancers restrict access paths to private networks, but do not authenticate callers. Security groups, route tables, network segmentation, identity, and backend authorization remain necessary. Check whether peering, VPNs, transit gateways, or shared networks expand the caller set beyond expectations.
 
-## 18. TLS và service-to-service identity
+## 18. TLS and service-to-service identity
 
-Service object không tự mã hóa traffic. Traffic giữa Pod và Pod thường đi qua network overlay hoặc node network; nếu yêu cầu confidentiality/integrity, cần TLS ở ứng dụng hoặc service mesh.
+The Service object does not encrypt traffic. Pod-to-Pod traffic typically traverses a network overlay or node network; when confidentiality/integrity is required, implement TLS at the application or service mesh layer.
 
-### 18.1. TLS ở ứng dụng
+### 18.1. Application-layer TLS
 
-- Backend cung cấp HTTPS/gRPC TLS phù hợp.
-- Client xác minh certificate chain và hostname.
-- Private CA được quản lý và xoay vòng.
-- Không tắt xác minh certificate để sửa lỗi.
-- Secret chứa private key được giới hạn RBAC và mount.
-- Cấu hình TLS phù hợp với protocol và client.
+- Backends serve proper HTTPS/gRPC TLS.
+- Clients verify certificate chains and hostnames.
+- Private CAs are managed and rotated.
+- Never disable certificate verification to work around errors.
+- Secrets containing private keys have restricted RBAC and mounts.
+- TLS configuration matches protocol and client requirements.
 
-### 18.2. mTLS và workload identity
+### 18.2. mTLS and workload identity
 
-Service mesh hoặc framework có thể cấp identity cho workload và dùng mTLS giữa service. Cần:
+A service mesh or framework can issue identities to workloads and enforce mTLS between services. Requirements:
 
-- Identity gắn với service account/workload đã xác minh.
-- Policy allowlist caller/service.
-- Certificate rotation tự động và xử lý revoke.
-- Authorization policy theo namespace, service account và operation.
-- Kiểm soát bypass khi Pod có thể gọi trực tiếp ngoài mesh.
-- Audit thay đổi peer authentication và authorization policy.
+- Identities bound to verified service accounts/workloads.
+- Caller/service allowlist policies.
+- Automatic certificate rotation and revocation handling.
+- Authorization policies by namespace, service account, and operation.
+- Bypass controls when Pods can be called directly outside the mesh.
+- Audits of peer authentication and authorization policy changes.
 
-mTLS xác minh workload ở tầng kết nối; ứng dụng vẫn cần authorization theo user, tenant và resource.
+mTLS authenticates workloads at the connection layer; applications still need user-, tenant-, and resource-level authorization.
 
-## 19. DNS, ExternalName và egress control
+## 19. DNS, ExternalName, and egress control
 
-Service discovery có thể dẫn ứng dụng tới địa chỉ nội bộ hoặc hostname ngoài. Egress control giúp giới hạn workload chỉ kết nối tới đích cần thiết.
+Service discovery can direct applications to internal addresses or external hostnames. Egress controls restrict workloads to connecting only to required destinations.
 
-Cần:
+Requirements:
 
-- Allowlist egress destination theo workload.
-- Kiểm soát DNS resolver và cấu hình CoreDNS.
-- Giới hạn quyền tạo ExternalName.
-- Xác minh hostname và TLS certificate khi kết nối external.
-- Chặn metadata endpoint và dải IP nhạy cảm theo policy.
-- Theo dõi DNS query bất thường và thay đổi record.
-- Không xây dựng destination từ input người dùng.
-- Kiểm tra redirect và DNS resolution nếu ứng dụng fetch URL.
+- Per-workload egress destination allowlists.
+- Controlled DNS resolvers and CoreDNS configuration.
+- Restricted permission to create `ExternalName`.
+- Hostname and TLS certificate verification for external connections.
+- Blocking metadata endpoints and sensitive IP ranges per policy.
+- Monitoring anomalous DNS queries and record changes.
+- Never constructing destinations from user input.
+- Validating redirects and DNS resolution when applications fetch URLs.
 
-NetworkPolicy chuẩn có thể giới hạn egress theo namespace/pod selector, IP block và port; kiểm soát theo FQDN thường cần tính năng CNI hoặc egress gateway riêng. Không giả định NetworkPolicy chuẩn có thể allowlist hostname trực tiếp.
+Standard `NetworkPolicy` can restrict egress by namespace/pod selector, IP block, and port; FQDN-based controls usually require CNI features or a dedicated egress gateway. Do not assume standard `NetworkPolicy` can allowlist hostnames directly.
 
-## 20. Service mesh và proxy sidecar
+## 20. Service mesh and proxy sidecars
 
-Service mesh có thể thêm proxy sidecar hoặc ambient dataplane để xử lý mTLS, telemetry, retry, timeout và traffic policy. Service vẫn là discovery/routing abstraction; mesh thêm lớp identity và policy giữa workload.
+A service mesh can add proxy sidecars or an ambient dataplane for mTLS, telemetry, retries, timeouts, and traffic policies. The Service remains the discovery/routing abstraction; the mesh adds an identity and policy layer between workloads.
 
-Rủi ro cần xem xét:
+Risks to consider:
 
-- Sidecar injection bị tắt hoặc bypass.
-- Proxy policy không áp dụng cho workload mới.
-- mTLS permissive mode được giữ lâu hơn cần thiết.
-- Authorization policy quá rộng.
-- Retry/timeout làm nhân tải hoặc side effect.
-- Control plane mesh bị chiếm quyền.
-- Certificate hoặc trust root bị lộ.
-- HostNetwork hoặc excluded port bỏ qua proxy.
+- Sidecar injection disabled or bypassed.
+- Proxy policies not applied to new workloads.
+- mTLS permissive mode left enabled longer than needed.
+- Overly broad authorization policies.
+- Retries/timeouts amplifying load or side effects.
+- Mesh control plane compromised.
+- Certificates or trust roots exposed.
+- `hostNetwork` or excluded ports bypassing the proxy.
 
-Kiểm kê cả Service, workload, mesh enrollment, peer authentication, authorization policy, egress gateway và control plane. Kiểm thử cả đường traffic qua mesh và các đường có thể bypass mesh.
+Inventory Services, workloads, mesh enrollment, peer authentication, authorization policies, egress gateways, and control planes. Test both mesh-routed paths and paths capable of bypassing the mesh.
 
-## 21. Observability và audit Service
+## 21. Observability and Service auditing
 
-Service và EndpointSlice thay đổi có thể làm thay đổi đích traffic. Cần theo dõi cả resource state lẫn network behavior.
+Changes to `Service` and `EndpointSlice` can redirect traffic. Monitor both resource state and network behavior.
 
-Nên ghi nhận:
+Record:
 
-- Service create/update/delete.
-- Type, port, selector, externalName và annotation changes.
-- ClusterIP, nodePort, loadBalancer ingress change.
-- EndpointSlice create/update/delete và endpoint address changes.
-- Selector/Pod label changes ảnh hưởng backend.
+- `Service` create/update/delete.
+- Type, port, selector, `externalName`, and annotation changes.
+- `ClusterIP`, `nodePort`, and `loadBalancer` ingress changes.
+- `EndpointSlice` create/update/delete and endpoint address changes.
+- Selector/Pod label changes affecting backends.
 - Ingress/Gateway route attachment changes.
-- NetworkPolicy và namespace label changes.
-- Cloud load balancer, listener, security group và DNS changes.
-- RBAC/RoleBinding changes.
-- Deployment identity, actor, timestamp và change reference.
+- `NetworkPolicy` and namespace label changes.
+- Cloud load balancer, listener, security group, and DNS changes.
+- RBAC/`RoleBinding` changes.
+- Deployment identity, actor, timestamp, and change reference.
 
-Không ghi secret hoặc certificate private key. Audit log Kubernetes cần được cấu hình retention và quyền truy cập phù hợp. Correlate resource change với deployment ID, Git commit hoặc change ticket để xác định thay đổi hợp lệ.
+Do not log secrets or certificate private keys. Configure Kubernetes audit logs with proper retention and access controls. Correlate resource changes with deployment IDs, Git commits, or change tickets to distinguish legitimate updates.
 
-### 21.1. Metrics hữu ích
+### 21.1. Useful metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Service count by type | Theo dõi số Service public/private và thay đổi bất thường |
-| LoadBalancer/NodePort exposure | Phát hiện endpoint mở ngoài dự kiến |
-| EndpointSlice endpoint count | Phát hiện Service mất hoặc tăng backend đột ngột |
-| Ready endpoint ratio | Theo dõi khả năng phục vụ |
-| Service route errors | Phát hiện port/targetPort hoặc endpoint mismatch |
-| DNS failure/latency | Theo dõi service discovery |
-| NetworkPolicy denials | Phát hiện luồng bị chặn hoặc truy cập bất thường |
-| Cross-namespace traffic | Quan sát east-west communication |
-| ExternalName changes | Theo dõi thay đổi external target |
-| RBAC changes | Phát hiện quyền quản lý Service/EndpointSlice tăng |
-| Cloud LB config drift | Phát hiện listener/firewall/subnet lệch baseline |
-| TLS/mTLS failures | Theo dõi lỗi identity hoặc certificate |
+| Service count by type | Track public/private Service counts and anomalous changes |
+| `LoadBalancer`/`NodePort` exposure | Detect endpoints opened unexpectedly |
+| `EndpointSlice` endpoint count | Detect sudden drops or spikes in Service backends |
+| Ready endpoint ratio | Track service availability |
+| Service route errors | Detect `port`/`targetPort` or endpoint mismatches |
+| DNS failure/latency | Monitor service discovery health |
+| `NetworkPolicy` denials | Detect blocked flows or anomalous access attempts |
+| Cross-namespace traffic | Observe east-west communication |
+| `ExternalName` changes | Track changes to external targets |
+| RBAC changes | Detect expanded `Service`/`EndpointSlice` management privileges |
+| Cloud LB config drift | Detect listener/firewall/subnet drift from baseline |
+| TLS/mTLS failures | Track identity or certificate errors |
 
-## 22. Ví dụ: API nội bộ và public entry point
+## 22. Example: internal API and public entry point
 
-Một hệ thống thương mại điện tử có frontend, orders API và database trong Kubernetes. Chỉ frontend được gọi orders API qua Ingress/Gateway; database chỉ được orders API truy cập. Service database là ClusterIP; orders API là ClusterIP phía sau Gateway. Một Service LoadBalancer riêng chỉ được tạo cho ingress controller.
+An e-commerce system runs frontend, orders API, and database in Kubernetes. Only the frontend may call the orders API, via Ingress/Gateway; only the orders API may reach the database. The database Service is `ClusterIP`; the orders API is `ClusterIP` behind the Gateway. A dedicated `LoadBalancer` Service exists solely for the ingress controller.
 
-| Thành phần | Service/exposure | Kiểm soát |
+| Component | Service/exposure | Controls |
 |---|---|---|
-| Frontend | ClusterIP phía sau public ingress | Public entry chỉ ở gateway/ingress |
-| Orders API | ClusterIP | Chỉ frontend và worker được gọi qua NetworkPolicy |
-| Database | ClusterIP hoặc headless tùy kiến trúc | Chỉ orders API/database peer được phép |
-| Ingress/Gateway controller | LoadBalancer | Public listener, WAF, TLS và source controls |
-| Monitoring | ClusterIP nội bộ | Chỉ monitoring agent được truy cập |
-| Admin/debug | Không public Service | Restricted management path và strong identity |
+| Frontend | `ClusterIP` behind public ingress | Public entry only at gateway/ingress |
+| Orders API | `ClusterIP` | Only frontend and workers allowed via `NetworkPolicy` |
+| Database | `ClusterIP` or headless depending on architecture | Only orders API/database peers allowed |
+| Ingress/Gateway controller | `LoadBalancer` | Public listener, WAF, TLS, and source controls |
+| Monitoring | Internal `ClusterIP` | Accessible only to monitoring agents |
+| Admin/debug | No public Service | Restricted management path and strong identity |
 
-Luồng tham chiếu:
+Reference flow:
 
-1. Client Internet gọi hostname public.
-2. Cloud load balancer chuyển traffic tới ingress/gateway controller.
-3. Gateway xác thực request và định tuyến tới orders Service.
-4. Service chọn endpoint Pod có label chính xác và readiness phù hợp.
-5. Orders API xác minh user/tenant và quyền trên order.
-6. Orders API gọi database Service qua network path được NetworkPolicy cho phép.
-7. Database xác thực workload và chỉ cho phép thao tác cần thiết.
-8. Metrics và audit ghi nhận route, principal và kết quả mà không lộ secret.
+1. Internet client calls public hostname.
+2. Cloud load balancer forwards traffic to ingress/gateway controller.
+3. Gateway authenticates the request and routes to the orders Service.
+4. Service selects ready Pod endpoints with exact matching labels.
+5. Orders API verifies user/tenant and permissions on the order.
+6. Orders API calls the database Service over the network path permitted by `NetworkPolicy`.
+7. Database authenticates the workload and allows only required operations.
+8. Metrics and audits record route, principal, and outcome without exposing secrets.
 
-Nếu một Pod không liên quan trong namespace khác cố gọi orders Service, NetworkPolicy cần chặn luồng đó. Nếu Pod được phép kết nối nhưng gửi request không có quyền, application authorization vẫn phải từ chối.
+If an unrelated Pod in another namespace tries to call the orders Service, `NetworkPolicy` must block the flow. If an allowed Pod connects yet sends an unauthorized request, application authorization must still deny it.
 
-## 23. Mẫu hồ sơ kiểm soát Service
+## 23. Service control record template
 
-YAML sau minh họa cách ghi nhận một Service và các lớp liên quan. Các giá trị cần thay bằng cấu hình đã xác minh trong cluster.
+The following YAML illustrates how to document a Service and related layers. Replace values with verified cluster configuration.
 
 ~~~yaml
 kubernetes_service:
@@ -769,113 +769,113 @@ kubernetes_service:
     test_suite: kubernetes-service-security
 ~~~
 
-Các trường như `entry_point`, `ingress_allowlist` và `tls_or_mtls` là metadata kiểm soát tham chiếu, không phải field chuẩn của Kubernetes Service API. Cần map chúng sang NetworkPolicy, RBAC, Gateway/Ingress, mesh và cloud policy tương ứng.
+Fields such as `entry_point`, `ingress_allowlist`, and `tls_or_mtls` are reference control metadata, not standard Kubernetes Service API fields. Map them to corresponding `NetworkPolicy`, RBAC, Gateway/Ingress, mesh, and cloud policies.
 
-## 24. Kiểm thử Service trong phạm vi được duyệt
+## 24. Testing Services within approved scope
 
-Kiểm thử chỉ dùng namespace, Service, Pod, client identity và dữ liệu thử nghiệm đã được cấp. Không tạo LoadBalancer public, mở NodePort hoặc sửa EndpointSlice trong production nếu chưa có phê duyệt riêng.
+Testing uses only assigned namespaces, Services, Pods, client identities, and test data. Never create public `LoadBalancer`s, open `NodePort`s, or edit `EndpointSlice` in production without explicit approval.
 
-### 24.1. Inventory và routing
+### 24.1. Inventory and routing
 
-- Liệt kê Service theo namespace và type.
-- Đối chiếu selector với Pod label và EndpointSlice.
-- Xác minh port, targetPort, protocol và named port.
-- Kiểm tra ClusterIP DNS resolution.
-- Kiểm tra headless Service trả endpoint như dự kiến.
-- Kiểm tra ExternalName resolve đúng hostname được phê duyệt.
-- Xác minh không có Service public hoặc NodePort ngoài inventory.
+- List Services by namespace and type.
+- Reconcile selectors against Pod labels and `EndpointSlice`.
+- Verify `port`, `targetPort`, protocol, and named ports.
+- Verify `ClusterIP` DNS resolution.
+- Verify headless Services return expected endpoints.
+- Verify `ExternalName` resolves to the approved hostname.
+- Verify no public Services or `NodePort`s exist outside the inventory.
 
-### 24.2. Exposure và network policy
+### 24.2. Exposure and network policies
 
-- Kiểm tra NodePort chỉ mở từ source được phép.
-- Xác minh LoadBalancer là internal/public đúng thiết kế.
-- Kiểm tra security group, firewall, subnet và listener.
-- Thử truy cập Service từ namespace/workload không được phép và xác minh bị chặn.
-- Xác minh workload được phép vẫn truy cập đúng port.
-- Kiểm tra direct Pod IP và node address không tạo đường bypass ngoài dự kiến.
-- Xác minh egress tới ExternalName hoặc endpoint ngoài bị giới hạn.
+- Verify `NodePort` is open only from permitted sources.
+- Verify `LoadBalancer` uses the designed internal/public scheme.
+- Inspect security groups, firewalls, subnets, and listeners.
+- Attempt to access the Service from an unauthorized namespace/workload and verify it is blocked.
+- Verify authorized workloads can reach the right port.
+- Verify direct Pod IPs and node addresses do not create unintended bypasses.
+- Verify egress to `ExternalName` or external endpoints is restricted.
 
-### 24.3. Selector và EndpointSlice
+### 24.3. Selectors and EndpointSlice
 
-- Kiểm tra label trùng hoặc selector quá rộng trong namespace thử nghiệm.
-- Xác minh Pod không mong muốn không trở thành endpoint.
-- Kiểm tra readiness transition cập nhật endpoint theo policy.
-- Xác minh publishNotReadyAddresses chỉ bật khi có yêu cầu.
-- Kiểm tra quyền patch Service và EndpointSlice của role không được phép.
-- Kiểm tra manual endpoint không trỏ tới IP ngoài allowlist.
+- Check for duplicate labels or overly broad selectors in a test namespace.
+- Verify unintended Pods do not become endpoints.
+- Verify readiness transitions update endpoints per policy.
+- Verify `publishNotReadyAddresses` is enabled only when required.
+- Check patch permissions on `Service` and `EndpointSlice` for unauthorized roles.
+- Verify manual endpoints do not point to IPs outside the allowlist.
 
-### 24.4. Identity và TLS
+### 24.4. Identity and TLS
 
-- Xác minh Service không được coi là authentication.
-- Gọi backend không có token hoặc workload identity hợp lệ và kiểm tra bị từ chối.
-- Kiểm tra TLS hostname/SAN và certificate validation.
-- Kiểm tra mTLS peer identity và authorization policy nếu dùng service mesh.
-- Thay tenant/resource ID trong request thử nghiệm và xác minh backend không cấp quyền ngoài phạm vi.
+- Verify the Service is not treated as authentication.
+- Call the backend without a valid token or workload identity and verify rejection.
+- Verify TLS hostname/SAN and certificate validation.
+- Verify mTLS peer identity and authorization policies if using a service mesh.
+- Modify tenant/resource IDs in test requests and verify the backend denies out-of-scope access.
 
-### 24.5. Cloud integration và lifecycle
+### 24.5. Cloud integration and lifecycle
 
-- Thay đổi Service type trong môi trường test và xác minh cloud resource được tạo/xóa đúng.
-- Kiểm tra annotation không mở public listener ngoài dự kiến.
-- Xác minh load balancer health check và target endpoint.
-- Kiểm tra cleanup khi Service bị xóa hoặc đổi type.
-- Kiểm tra RBAC và audit ghi nhận actor cùng thay đổi.
-- Kiểm tra config drift giữa Service manifest và cloud resource.
+- Change Service type in a test environment and verify cloud resources are created/deleted cleanly.
+- Verify annotations do not open unintended public listeners.
+- Verify load balancer health checks and target endpoints.
+- Verify cleanup when a Service is deleted or changes type.
+- Verify RBAC and auditing record the actor and changes.
+- Check for configuration drift between Service manifests and cloud resources.
 
-### 24.6. Điều kiện dừng
+### 24.6. Stop conditions
 
-Dừng kiểm thử nếu traffic đi tới workload hoặc địa chỉ ngoài scope, public exposure xuất hiện ngoài kế hoạch, EndpointSlice trỏ tới tài nguyên thật không được phép, hoặc thay đổi gây gián đoạn dịch vụ. Ghi namespace, Service name, client identity, thời điểm và kết quả; không ghi secret hoặc dữ liệu nghiệp vụ. Báo đầu mối theo Rules of Engagement.
+Stop testing if traffic reaches out-of-scope workloads or addresses, unexpected public exposure appears, `EndpointSlice` points to unauthorized real resources, or changes cause service disruption. Record namespace, Service name, client identity, timestamp, and results; do not record secrets or business data. Report to the point of contact per Rules of Engagement.
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-**Cho rằng ClusterIP đồng nghĩa chỉ workload tin cậy truy cập được.** ClusterIP là địa chỉ nội bộ, không phải authorization. Dùng NetworkPolicy, identity và backend authorization.
+**Assuming ClusterIP means only trusted workloads can connect.** `ClusterIP` is an internal address, not authorization. Use `NetworkPolicy`, identity, and backend authorization.
 
-**Dùng selector quá chung.** Pod khác có label trùng có thể trở thành endpoint. Dùng label cụ thể và quản lý qua deployment template.
+**Using overly generic selectors.** Other Pods with matching labels can become endpoints. Use specific labels managed through deployment templates.
 
-**Cho rằng Service tự xác thực client.** Service chỉ cung cấp discovery/routing. Backend vẫn phải xác minh caller và quyền.
+**Assuming a Service authenticates clients.** Services only provide discovery/routing. Backends must still verify callers and permissions.
 
-**Tạo NodePort hoặc LoadBalancer mà không rà soát firewall.** Node và cloud listener có thể mở đường truy cập mới. Kiểm kê network path và source range.
+**Creating NodePort or LoadBalancer without reviewing firewalls.** Nodes and cloud listeners can open new access paths. Inventory network paths and source ranges.
 
-**Giả định LoadBalancer luôn public hoặc luôn private.** Scheme phụ thuộc provider/controller. Xác minh tài nguyên cloud thực tế.
+**Assuming LoadBalancer is always public or always private.** Scheme depends on provider/controller. Verify actual cloud resources.
 
-**Dùng ExternalName như proxy.** ExternalName chỉ tạo DNS alias. Client vẫn kết nối trực tiếp tới hostname đích và cần TLS/egress policy.
+**Treating ExternalName as a proxy.** `ExternalName` only creates a DNS alias. Clients still connect directly to the target hostname and require TLS/egress policies.
 
-**Bỏ qua EndpointSlice.** Backend thực tế có thể khác với dự kiến nếu selector, label hoặc endpoint bị sửa. Audit EndpointSlice và RBAC.
+**Ignoring EndpointSlice.** Actual backends can differ from expectations if selectors, labels, or endpoints are altered. Audit `EndpointSlice` and RBAC.
 
-**Dùng headless Service mà không kiểm tra client behavior.** Client phải xử lý nhiều địa chỉ và endpoint lifecycle. Kiểm thử DNS caching và failover.
+**Using headless Services without testing client behavior.** Clients must handle multiple addresses and endpoint lifecycles. Test DNS caching and failover.
 
-**Bật publishNotReadyAddresses tùy tiện.** Client có thể nhận địa chỉ Pod chưa sẵn sàng. Chỉ bật khi ứng dụng cần discovery trước readiness.
+**Enabling publishNotReadyAddresses casually.** Clients may receive addresses of unready Pods. Enable only when applications require pre-readiness discovery.
 
-**Dùng DNS name làm danh tính.** DNS chỉ cung cấp discovery, không chứng minh service peer. Dùng TLS/mTLS và workload identity.
+**Using DNS names as identity.** DNS provides discovery only, not proof of service peer identity. Use TLS/mTLS and workload identity.
 
-**Dựa vào NetworkPolicy mà không xác minh CNI.** Policy có thể không được thực thi nếu plugin không hỗ trợ hoặc cấu hình sai. Test traffic thực tế.
+**Relying on NetworkPolicy without verifying CNI.** Policies may not be enforced if the plugin lacks support or is misconfigured. Test actual traffic.
 
-**Cho developer quyền sửa EndpointSlice hoặc label rộng.** Họ có thể chuyển traffic tới backend khác. Giới hạn RBAC và admission policy.
+**Granting developers broad EndpointSlice or label edit permissions.** They can redirect traffic to different backends. Restrict RBAC and admission policies.
 
-**Bảo vệ ingress nhưng quên đường truy cập trực tiếp.** NodePort, public Pod/host path hoặc backend listener có thể bypass gateway. Rà soát mọi đường mạng.
+**Protecting ingress while forgetting direct access paths.** `NodePort`, public Pod/host paths, or backend listeners can bypass gateways. Review all network paths.
 
-**Không đối chiếu cloud resource sau deploy.** Annotation hoặc controller có thể tạo listener/security group ngoài dự kiến. Dùng drift detection và audit.
+**Not reconciling cloud resources post-deployment.** Annotations or controllers can create unintended listeners/security groups. Use drift detection and auditing.
 
-## 26. Quy trình rà soát Kubernetes Service
+## 26. Kubernetes Service review workflow
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can proceed in this sequence:
 
-1. Liệt kê mọi Service theo cluster, namespace, type, owner và environment.
-2. Ghi DNS name, ClusterIP, ports, nodePort, external IP, loadBalancer address và exposure path.
-3. Đối chiếu selector với Pod labels và EndpointSlice thực tế.
-4. Phân loại Service thành internal, public, partner, headless hoặc external alias.
-5. Kiểm tra NodePort, LoadBalancer, externalIPs, annotation và cloud firewall.
-6. Rà soát ExternalName, DNS, egress route và TLS hostname.
-7. Kiểm tra Ingress/Gateway backend reference và direct access bypass.
-8. Xác minh NetworkPolicy, CNI enforcement, namespace labels và workload identity.
-9. Rà soát RBAC trên Service, EndpointSlice, Pod labels, Gateway/Ingress và NetworkPolicy.
-10. Kiểm tra readiness, publishNotReadyAddresses, session affinity và traffic policy.
-11. Đối chiếu cloud load balancer, security group, subnet, listener và health check với manifest.
-12. Kiểm thử routing, isolation, authentication và lifecycle trong scope được duyệt.
-13. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục.
-14. Cập nhật attack surface inventory khi Service, endpoint, exposure hoặc cloud integration thay đổi.
+1. List all Services by cluster, namespace, type, owner, and environment.
+2. Record DNS name, `ClusterIP`, ports, `nodePort`, external IP, `loadBalancer` address, and exposure path.
+3. Reconcile selectors against Pod labels and live `EndpointSlice`s.
+4. Classify Services as internal, public, partner, headless, or external alias.
+5. Inspect `NodePort`, `LoadBalancer`, `externalIPs`, annotations, and cloud firewalls.
+6. Review `ExternalName`, DNS, egress routes, and TLS hostnames.
+7. Check Ingress/Gateway backend references and direct access bypasses.
+8. Verify `NetworkPolicy`, CNI enforcement, namespace labels, and workload identity.
+9. Review RBAC on `Service`, `EndpointSlice`, Pod labels, Gateway/Ingress, and `NetworkPolicy`.
+10. Inspect readiness, `publishNotReadyAddresses`, session affinity, and traffic policies.
+11. Reconcile cloud load balancers, security groups, subnets, listeners, and health checks against manifests.
+12. Test routing, isolation, authentication, and lifecycle within approved scope.
+13. Document findings, evidence, owners, priorities, and remediation deadlines.
+14. Update the attack surface inventory whenever Services, endpoints, exposure, or cloud integrations change.
 
-Mỗi Service cần có owner, namespace, type, selector, port mapping, endpoint source, DNS name, caller allowlist, exposure path, NetworkPolicy, backend authentication, RBAC owner, cloud resource reference và bằng chứng kiểm thử. Khi các thông tin này được duy trì, tổ chức có thể biết traffic đi qua đâu, endpoint nào đang nhận request và ai có quyền thay đổi đường đi đó.
+Every Service must have an owner, namespace, type, selector, port mapping, endpoint source, DNS name, caller allowlist, exposure path, `NetworkPolicy`, backend authentication, RBAC owner, cloud resource reference, and test evidence. Maintaining this information lets an organization know where traffic flows, which endpoints receive requests, and who has authority to alter those paths.
 
-## Kết luận
+## Conclusion
 
-Kubernetes Service cung cấp tên và điểm truy cập ổn định cho các Pod hoặc hostname bên ngoài, nhưng đồng thời tạo ra các đường mạng cần được kiểm kê và kiểm soát. Bảo vệ Service cần chọn đúng type và exposure; giữ selector, EndpointSlice và label trong quyền quản lý phù hợp; giới hạn NodePort/LoadBalancer và cloud firewall; kiểm soát ExternalName cùng DNS/egress; áp dụng NetworkPolicy có xác minh CNI; và bảo vệ Service bằng workload identity, TLS/mTLS cùng authorization ở backend. Cần rà soát cả Ingress/Gateway và đường truy cập trực tiếp để tránh bypass. Khi Service inventory được đối chiếu với EndpointSlice, RBAC, network policy và cloud resources, tổ chức có thể giảm truy cập east-west ngoài ý muốn, public exposure sai và thay đổi routing trái phép.
+Kubernetes Services provide stable names and access points for Pods or external hostnames, while also creating network paths that must be inventoried and controlled. Protecting Services requires choosing appropriate types and exposure; keeping selectors, `EndpointSlice`, and labels under proper administrative control; restricting `NodePort`/`LoadBalancer` and cloud firewalls; governing `ExternalName` and DNS/egress; enforcing CNI-verified `NetworkPolicy`; and protecting Services with workload identity, TLS/mTLS, and backend authorization. Review both Ingress/Gateway and direct access paths to prevent bypasses. Reconciling the Service inventory against `EndpointSlice`, RBAC, network policies, and cloud resources helps reduce unintended east-west access, misconfigured public exposure, and unauthorized routing changes.

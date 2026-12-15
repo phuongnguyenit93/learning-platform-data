@@ -1,115 +1,115 @@
 # Non-repudiation
 
-## 1. Chống chối bỏ là mục tiêu gì?
+## 1. What is the non-repudiation objective?
 
-Giả sử một người dùng phê duyệt lệnh thanh toán. Sau đó phát sinh tranh chấp: “Tôi chưa phê duyệt”, “Tôi phê duyệt số tiền khác” hoặc “Hệ thống đã sửa người nhận sau khi tôi xác nhận”.
+Suppose a user approves a payment order. Later a dispute arises: "I never approved it", "I approved a different amount", or "The system changed the beneficiary after I confirmed."
 
-Một bản ghi “thanh toán được duyệt” chưa đủ để giải quyết các câu hỏi này. Cần biết:
+A record stating "payment approved" is insufficient to resolve these questions. You need to know:
 
-- Chủ thể nào được gắn với hành động?
-- Hành động áp dụng cho nội dung chính xác nào?
-- Bằng chứng được tạo và bảo vệ như thế nào?
-- Có thể kiểm tra lại bằng chứng sau khi phiên đăng nhập đã hết hạn không?
-- Những giả định nào giới hạn kết luận?
+- Which principal is bound to the action?
+- Which exact content did the action apply to?
+- How was the evidence generated and protected?
+- Can the evidence still be verified after the login session has expired?
+- Which assumptions limit the conclusion?
 
-**Non-repudiation**, thường dịch là **tính chống chối bỏ** hoặc **khả năng chống chối bỏ**, là mục tiêu tạo và duy trì bằng chứng để một bên không thể phủ nhận một hành động hay thông điệp mà không bị đối chiếu với bằng chứng có thể kiểm chứng.
+**Non-repudiation** is the objective of creating and maintaining evidence so that a party cannot deny an action or message without being confronted by verifiable evidence.
 
-Trong thiết kế bảo mật, cần chuyển mục tiêu này thành yêu cầu về **quy kết chủ thể, ràng buộc nội dung, bảo vệ bằng chứng và khả năng kiểm chứng**. Không nên viết một yêu cầu tuyệt đối như “người dùng không bao giờ chối bỏ được”.
+In security design, this objective must be translated into requirements for **principal attribution, content binding, evidence protection, and verifiability**. Do not write an absolute requirement like "users can never repudiate."
 
-Bằng chứng kỹ thuật có thể hỗ trợ đánh giá một tranh chấp, nhưng không tự chứng minh mọi yếu tố về ý chí của con người hoặc quyết định cách một cơ quan có thẩm quyền sẽ đánh giá nó. Tài khoản bị chiếm, khóa bị lộ, thiết bị bị kiểm soát hoặc quy trình gắn danh tính không đáng tin đều có thể làm suy yếu kết luận.
+Technical evidence can support evaluating a dispute, but does not by itself prove every aspect of human intent or determine how a competent authority will judge it. Compromised accounts, leaked keys, controlled devices, or untrustworthy identity-binding processes can all weaken conclusions.
 
-Bài học thuộc chương **Mục tiêu bảo mật** và sử dụng tình huống giả định về phê duyệt thanh toán trong hệ thống nhiều tenant. Các yêu cầu và ngưỡng minh họa cần được điều chỉnh theo tài sản, mô hình đe dọa và nghĩa vụ thực tế.
+This lesson belongs to the **Security Objectives** chapter and uses a hypothetical scenario of payment approval in a multi-tenant system. Illustrative requirements and thresholds must be adjusted to real assets, threat models, and obligations.
 
-## 2. Phân biệt với các mục tiêu bảo mật liên quan
+## 2. Distinguishing from related security objectives
 
-| Khái niệm | Câu hỏi chính | Giới hạn khi dùng làm bằng chứng chống chối bỏ |
+| Concept | Key question | Limitations when used as non-repudiation evidence |
 | --- | --- | --- |
-| Xác thực | Chủ thể đang tương tác được xác định như thế nào? | Đăng nhập không tự chứng minh đã đồng ý với một nội dung giao dịch cụ thể |
-| Phân quyền | Chủ thể có được thực hiện hành động này trên đối tượng này không? | Có quyền phê duyệt không chứng minh đã thực sự phê duyệt |
-| Tính toàn vẹn | Nội dung có bị thay đổi ngoài điều kiện cho phép không? | Phát hiện thay đổi không tự xác định ai tạo nội dung |
-| Truy vết và trách nhiệm giải trình | Có thể lần theo hoạt động tới chủ thể và bối cảnh không? | Bản ghi có thể do một bên tự tạo, tự sửa hoặc thiếu nội dung quyết định |
-| Non-repudiation | Có bằng chứng nào để đối chiếu sự phủ nhận về chủ thể, nội dung hoặc hành động? | Giá trị phụ thuộc nguồn bằng chứng, quản lý khóa, danh tính và quy trình |
-| Tính bí mật | Người không có quyền có đọc được dữ liệu không? | Mã hóa dữ liệu không tự chứng minh ai đã đồng ý với dữ liệu đó |
+| Authentication | How is the interacting principal identified? | Logging in does not by itself prove agreement to specific transaction content |
+| Authorization | Is the principal permitted to perform this action on this object? | Having approval permission does not prove actual approval occurred |
+| Integrity | Was content altered outside permitted conditions? | Detecting changes does not by itself identify who created the content |
+| Traceability and accountability | Can activity be traced to a principal and context? | Records might be self-generated, editable by one party, or lack decision content |
+| Non-repudiation | What evidence exists to counter denial of principal, content, or action? | Value depends on evidence origin, key management, identity, and process |
+| Confidentiality | Can unauthorized parties read the data? | Encrypting data does not by itself prove who agreed to that data |
 
-Các mục tiêu bổ trợ nhau. Chữ ký có thể hỗ trợ toàn vẹn và quy kết nguồn, nhưng không thay thế phân quyền. Logging hỗ trợ điều tra, nhưng không tự đạt mọi mức bảo đảm chống chối bỏ.
+The objectives complement each other. Signatures can support integrity and origin attribution, but do not replace authorization. Logging supports investigation, but does not automatically achieve every level of non-repudiation assurance.
 
-### 2.1. Không phải mọi hệ thống đều cần cùng mức bảo đảm
+### 2.1. Not every system needs the same assurance level
 
-Một thao tác thay đổi màu giao diện có thể chỉ cần log vận hành. Một quyết định giải ngân, thay đổi người thụ hưởng hoặc phê duyệt tài liệu quan trọng có thể cần bằng chứng mạnh hơn.
+An operation changing UI colors may only need operational logs. A disbursement decision, changing a beneficiary, or approving critical documents may require stronger evidence.
 
-Cần quyết định:
+Decisions needed:
 
-- Tranh chấp nào phải giải quyết?
-- Bên nào có thể phủ nhận hoặc thao túng bằng chứng?
-- Ai sẽ kiểm tra bằng chứng?
-- Trong bao lâu và trong điều kiện nào phải kiểm tra được?
-- Tổn thất nếu không chứng minh được là gì?
+- Which disputes must be resolved?
+- Which parties might deny or manipulate evidence?
+- Who will verify the evidence?
+- For how long and under what conditions must it remain verifiable?
+- What is the loss if it cannot be proved?
 
-Mức bảo đảm cần thiết phải đến từ rủi ro và nghĩa vụ, không chỉ từ việc có sẵn một thư viện chữ ký.
+The required assurance level must come from risk and obligations, not merely from having a signature library available.
 
-### 2.2. Các dạng bằng chứng khác nhau
+### 2.2. Different types of evidence
 
-Có thể cần bằng chứng về:
+Evidence may be needed for:
 
-- **Nguồn gốc:** bên nào tạo hoặc gửi một thông điệp.
-- **Phê duyệt:** chủ thể nào xác nhận một nội dung và một hành động.
-- **Tiếp nhận:** bên nhận hoặc hệ thống nhận đã tiếp nhận nội dung nào.
-- **Giao nhận:** nội dung đã được chuyển tới một điểm hoặc một bên theo điều kiện giao nhận đã xác định.
+- **Origin:** which party created or sent a message.
+- **Approval:** which principal confirmed specific content and an action.
+- **Receipt:** what content the recipient or receiving system accepted.
+- **Delivery:** that content was delivered to a point or party under defined delivery conditions.
 
-Không nên dùng một chữ ký của bên gửi để kết luận bên nhận đã đọc nội dung. Một biên nhận của máy chủ có thể chứng minh máy chủ xác nhận tiếp nhận, nhưng chưa chứng minh một cá nhân đã xem hoặc hiểu thông điệp.
+Do not use a sender's signature to conclude the recipient read the content. A server receipt may prove the server acknowledged receipt, yet does not prove an individual viewed or understood the message.
 
-Mỗi loại bằng chứng cần mô tả đúng điều nó xác nhận.
+Each type of evidence must accurately describe what it confirms.
 
-## 3. Đặt mục tiêu theo mô hình đe dọa
+## 3. Setting objectives by threat model
 
-### 3.1. Bối cảnh minh họa
+### 3.1. Illustrative context
 
-Một tenant là một tổ chức khách hàng với dữ liệu và quyền riêng. Trong mỗi tenant:
+A tenant is a customer organization with its own data and permissions. Within each tenant:
 
-- Người lập tạo lệnh thanh toán.
-- Người phê duyệt có quyền duyệt theo chính sách.
-- Ứng dụng ghi nhận quyết định và có thể chuyển lệnh sang bước thực hiện.
-- Bộ phận kiểm tra cần xác minh quyết định sau này.
+- Requesters create payment orders.
+- Approvers have permission to approve per policy.
+- The application records the decision and may advance the order to execution.
+- Audit/reviewers need to verify the decision later.
 
-Những tài sản quan trọng gồm nội dung lệnh, quyền phê duyệt, danh tính, khóa ký, trạng thái quyết định và hồ sơ bằng chứng.
+Critical assets include order content, approval permissions, identities, signing keys, decision state, and evidence records.
 
-### 3.2. Các tình huống cần xét
+### 3.2. Scenarios to consider
 
-| Mã | Tình huống | Khoảng cần được bảo vệ |
+| ID | Scenario | Gap needing protection |
 | --- | --- | --- |
-| R-NR-01 | Người dùng phủ nhận đã phê duyệt | Liên kết giữa chủ thể và hành động |
-| R-NR-02 | Người dùng nói số tiền hoặc người nhận đã bị đổi | Liên kết giữa bằng chứng và nội dung chính xác |
-| R-NR-03 | Quản trị viên sửa log để quy trách nhiệm cho người khác | Tính toàn vẹn và khả năng kiểm tra độc lập của bằng chứng |
-| R-NR-04 | Kẻ tấn công gửi lại một phê duyệt cũ | Tính duy nhất, phiên bản và điều kiện sử dụng |
-| R-NR-05 | Khóa hoặc tài khoản bị chiếm | Giới hạn của việc quy kết và quy trình xử lý sự cố |
-| R-NR-06 | Sau phục hồi, chỉ còn trạng thái đã duyệt mà mất bằng chứng | Tính đầy đủ và nhất quán của hồ sơ |
-| R-NR-07 | Hết hạn chứng thư hoặc thay khóa làm không kiểm tra được hồ sơ cũ | Khả năng kiểm chứng trong thời gian lưu giữ |
+| R-NR-01 | User denies having approved | Binding between principal and action |
+| R-NR-02 | User claims amount or beneficiary was altered | Binding between evidence and exact content |
+| R-NR-03 | Administrator edits logs to blame someone else | Integrity and independent verifiability of evidence |
+| R-NR-04 | Attacker replays an old approval | Uniqueness, versioning, and usage conditions |
+| R-NR-05 | Key or account is compromised | Attribution limits and incident response procedures |
+| R-NR-06 | After restore, approved state remains while evidence is lost | Completeness and consistency of records |
+| R-NR-07 | Certificate expiration or key rotation breaks verification of old records | Verifiability throughout the retention period |
 
-Nếu mô hình đe dọa có quản trị viên độc hại, một bảng log mà cùng quản trị viên có thể sửa cả nội dung lẫn giá trị băm sẽ có giới hạn khác với bằng chứng được bảo vệ bởi một miền quản lý độc lập.
+If the threat model includes malicious administrators, a log table where the same administrator can alter both content and hash values has different limitations than evidence protected by an independent administrative domain.
 
-Không thể chọn biện pháp phù hợp khi chưa nói rõ ai được tin và ai có khả năng thao túng từng phần.
+Appropriate controls cannot be chosen without clearly stating who is trusted and who has the ability to manipulate each part.
 
-### 3.3. Các giả định cần ghi rõ
+### 3.3. Assumptions that must be documented
 
-Ví dụ:
+Examples:
 
-- Danh tính gắn với khóa hoặc tài khoản được thiết lập theo quy trình nào?
-- Khóa riêng do người dùng, thiết bị, tổ chức hay máy chủ quản lý?
-- Ai có quyền yêu cầu hệ thống ký?
-- Bên xác minh tin cậy nguồn khóa công khai nào?
-- Đồng hồ hoặc dịch vụ thời gian có vai trò gì?
-- Người dùng nhìn thấy nội dung nào trước khi xác nhận?
-- Bằng chứng có còn dùng được nếu tài khoản hoặc dịch vụ ban đầu không tồn tại nữa không?
+- By what process is an identity bound to a key or account?
+- Is the private key managed by the user, device, organization, or server?
+- Who is authorized to request that the system sign?
+- Which public key sources do verifiers trust?
+- What role do clocks or time services play?
+- Which content does the user see before confirming?
+- Can evidence still be used if the original account or service no longer exists?
 
-Các giả định chưa xác minh phải được ghi nhận. Không biến một giả định về người giữ khóa thành một sự thật đã được chứng minh.
+Unverified assumptions must be documented. Do not turn an assumption about who holds a key into a proven fact.
 
-## 4. Một hồ sơ bằng chứng cần ràng buộc những gì?
+## 4. What must an evidence record bind?
 
-Mục tiêu là ngăn bằng chứng của hành động A bị dùng để giải thích cho hành động B hoặc cho phiên bản nội dung khác.
+The objective is to prevent evidence of action A from being used to explain action B or a different content version.
 
-### 4.1. Nội dung phê duyệt cần đủ cụ thể
+### 4.1. Approval content must be sufficiently specific
 
-Một thông điệp minh họa:
+An illustrative message:
 
 ```json
 {
@@ -128,518 +128,518 @@ Một thông điệp minh họa:
 }
 ```
 
-Đây chỉ là mẫu nội dung, không phải định dạng chuẩn sẵn dùng.
+This is only a content sample, not a ready-to-use standard format.
 
-Các trường có vai trò:
+Roles of the fields:
 
-- `purpose` và `action` giới hạn ý nghĩa của thông điệp.
-- `tenantId`, `paymentId` và `paymentVersion` gắn đúng phạm vi, đối tượng và phiên bản.
-- Số tiền, đơn vị tiền tệ và người thụ hưởng ràng buộc nội dung nghiệp vụ.
-- Định danh yêu cầu và challenge hỗ trợ phân biệt lần xác nhận, chống dùng lại theo quy trình.
-- Phiên bản chính sách hỗ trợ giải thích điều kiện được áp dụng tại thời điểm đó.
+- `purpose` and `action` constrain the message's meaning.
+- `tenantId`, `paymentId`, and `paymentVersion` bind exact scope, object, and version.
+- Amount, currency, and beneficiary bind business content.
+- Request ID and challenge distinguish confirmation attempts and prevent workflow reuse.
+- Policy version supports explaining conditions applied at that time.
 
-Nếu `beneficiaryRef` trỏ tới một đối tượng có thể sửa, chỉ ký mã tham chiếu có thể chưa đủ. Cần ràng buộc tới phiên bản hoặc nội dung người thụ hưởng đã được hiển thị và phê duyệt.
+If `beneficiaryRef` points to a mutable object, signing only the reference ID may be insufficient. Bind to the beneficiary version or content that was displayed and approved.
 
-### 4.2. Phải xác định chính xác dữ liệu được ký
+### 4.2. The exact data being signed must be defined
 
-Hai biểu diễn nhìn giống nhau có thể khác byte. Một giá trị tiền cũng có thể bị hiểu khác nếu thiếu đơn vị hoặc quy tắc biểu diễn.
+Two visually identical representations can differ in bytes. A monetary value can also be interpreted differently without units or formatting rules.
 
-Cần đặc tả:
+Specify:
 
-- Dùng dữ liệu gốc nào và cách đóng gói xác định.
-- Quy tắc mã hóa ký tự, kiểu số và trường bắt buộc.
-- Cách xử lý trường thừa, thiếu, trùng hoặc không nhận diện.
-- Cách liên kết tới tệp đính kèm hay nội dung dài.
-- Thuật toán và tham số được phép theo cấu hình tin cậy.
+- Which source data is used and deterministic packaging rules.
+- Character encoding rules, numeric types, and mandatory fields.
+- Handling of extra, missing, duplicate, or unrecognized fields.
+- How attachments or long contents are linked.
+- Permitted algorithms and parameters per trust configuration.
 
-Nếu dùng JSON hoặc định dạng có nhiều biểu diễn tương đương, cần chọn cơ chế tuần tự hóa hoặc chuẩn hóa phù hợp. Không giả định mọi thư viện sẽ tự sinh ra cùng một chuỗi byte.
+If using JSON or a format with multiple equivalent representations, choose a suitable serialization or canonicalization mechanism. Do not assume every library automatically produces the same byte sequence.
 
-Không tự thiết kế thuật toán mật mã. Dùng cơ chế và thư viện phù hợp, rồi đặc tả rõ nội dung và chính sách xác minh mà hệ thống chịu trách nhiệm.
+Do not invent cryptographic algorithms. Use appropriate mechanisms and libraries, and clearly specify content and verification policies for which the system is accountable.
 
-### 4.3. Bằng chứng không chỉ có chữ ký
+### 4.3. Evidence is more than just a signature
 
-Tùy mức bảo đảm, hồ sơ có thể gồm:
+Depending on assurance level, a record may include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Nội dung chính xác được phê duyệt | Biết hành động áp dụng cho dữ liệu nào |
-| Chữ ký và thông tin định dạng | Kiểm tra ràng buộc mật mã |
-| Liên kết khóa với chủ thể | Giải thích khóa thuộc hoặc được sử dụng thay mặt cho ai |
-| Bối cảnh quyền và chính sách | Biết hành động có được cấp quyền trong điều kiện nào |
-| Định danh yêu cầu và đối tượng | Liên kết hồ sơ với trạng thái nghiệp vụ |
-| Biên nhận của hệ thống | Biết hệ thống xác nhận tiếp nhận hoặc hoàn tất bước nào |
-| Bằng chứng thời gian phù hợp | Hỗ trợ xác định dữ liệu đã tồn tại hoặc sự kiện được ghi nhận vào lúc nào |
-| Dữ liệu phục vụ kiểm tra lâu dài | Có thể kiểm tra theo chính sách sau khi đổi khóa hoặc kết thúc phiên |
+| Exact approved content | Know which data the action applies to |
+| Signature and formatting metadata | Verify cryptographic binding |
+| Key-to-principal binding | Explain whom the key belongs to or is used on behalf of |
+| Permission and policy context | Know under what conditions the action was authorized |
+| Request and object identifiers | Link the record to business state |
+| System receipt | Know what the system confirmed receiving or completing |
+| Suitable time evidence | Help establish when data existed or when the event was recorded |
+| Long-term verification data | Enable policy-compliant verification after key rotation or session end |
 
-Không cần thu thập mọi dữ liệu có thể có. Cần giữ đủ để kiểm chứng mục tiêu, đồng thời hạn chế dữ liệu cá nhân và bí mật không cần thiết.
+It is unnecessary to collect every conceivable piece of data. Retain enough to verify the objective while minimizing unnecessary personal data and secrets.
 
-## 5. Chọn cơ chế bằng chứng và hiểu giới hạn
+## 5. Selecting evidence mechanisms and understanding limits
 
-### 5.1. Giá trị băm không tự chứng minh người tạo
+### 5.1. Hash values do not by themselves prove who created them
 
-Giá trị băm giúp đối chiếu nội dung khi có một giá trị kỳ vọng đáng tin cậy. Nếu một người có thể sửa nội dung và sửa luôn giá trị băm lưu cùng nơi, phép băm riêng lẻ không phát hiện được sự thay đổi đó.
+Hash values help compare content when a trustworthy expected value exists. If someone can alter content and simultaneously alter the hash stored in the same place, hashing alone does not detect that alteration.
 
-Một giá trị băm cũng không tự gắn dữ liệu với người dùng. “Có hash” chưa phải bằng chứng chống chối bỏ về chủ thể.
+A hash value also does not automatically bind data to a user. "Having a hash" is not yet non-repudiation evidence regarding a principal.
 
-### 5.2. HMAC có giới hạn khi nhiều bên cùng giữ bí mật
+### 5.2. HMACs have limits when multiple parties share the secret
 
-HMAC có thể hỗ trợ xác thực thông điệp và toàn vẹn trong mô hình dùng khóa bí mật chung. Tuy nhiên, các bên có khả năng tạo cùng một HMAC không dễ chứng minh cho một bên độc lập rằng chỉ một bên cụ thể đã tạo thông điệp.
+HMACs can support message authentication and integrity in a shared-secret model. However, parties capable of computing the same HMAC cannot easily prove to an independent third party that only one specific party created the message.
 
-Vì vậy, không nên mặc định một HMAC giữa ứng dụng và đối tác tạo ra cùng khả năng quy kết như chữ ký dùng khóa riêng được quản lý tách biệt.
+Therefore, do not assume an HMAC between an application and a partner provides the same attribution capability as signatures using separately managed private keys.
 
-HMAC vẫn có thể phù hợp cho mục tiêu bảo vệ giao tiếp đã xác định. Điều cần tránh là kết luận vượt quá mô hình giữ khóa.
+HMACs can still suit defined communication-protection goals. What must be avoided is drawing conclusions exceeding the key-holding model.
 
-### 5.3. Chữ ký số hỗ trợ bằng chứng, không tự chứng minh mọi yếu tố
+### 5.3. Digital signatures support evidence, but do not prove everything alone
 
-Chữ ký số cho phép kiểm tra mối liên hệ giữa dữ liệu, chữ ký và khóa công khai theo thuật toán. Khả năng quy kết tới một chủ thể còn phụ thuộc:
+Digital signatures enable algorithmically verifying relationships among data, signature, and public key. Attributability to a principal further depends on:
 
-- Cách thiết lập danh tính và gắn với khóa.
-- Khả năng bảo vệ và giới hạn sử dụng khóa riêng.
-- Quy trình xác nhận nội dung.
-- Bằng chứng về thời điểm, trạng thái khóa và sự cố.
-- Cấu hình tin cậy của bên xác minh.
+- How identity is established and bound to the key.
+- Protection and usage restrictions on the private key.
+- Content confirmation workflows.
+- Evidence of timing, key status, and incidents.
+- Trust configuration of the verifier.
 
-Bất kỳ ai dùng được khóa riêng theo cách vượt kiểm soát đều có thể làm suy yếu lập luận về người thực hiện. Vì vậy, phát biểu “chữ ký hợp lệ chứng minh chắc chắn cá nhân đó đã tự nguyện thao tác” là quá mạnh.
+Anyone able to use the private key outside controls can weaken arguments about who acted. Thus, the statement "a valid signature definitively proves that individual acted voluntarily" is too strong.
 
-### 5.4. Chữ ký máy chủ xác nhận điều gì?
+### 5.4. What does a server signature confirm?
 
-Nếu ứng dụng ký một biên nhận bằng khóa máy chủ, biên nhận có thể chứng minh ứng dụng hoặc tổ chức vận hành đã đưa ra xác nhận tương ứng, trong các giả định về khóa và quy trình.
+If the application signs a receipt with a server key, the receipt can prove the application or operating organization issued that confirmation, under key and process assumptions.
 
-Nó không tự biến thành chữ ký riêng của người dùng. Nếu máy chủ có thể tự tạo cả dữ liệu yêu cầu lẫn chữ ký, mô hình vẫn dựa vào độ tin cậy của máy chủ về việc ai đã yêu cầu.
+It does not automatically turn into the user's personal signature. If the server can itself generate both request data and signature, the model still relies on trusting the server regarding who initiated the request.
 
-Cần phân biệt:
+Distinguish:
 
-- Người dùng ký nội dung bằng cơ chế gắn với khóa của họ.
-- Tổ chức ký thay mặt theo một quy trình được định nghĩa.
-- Máy chủ ký xác nhận rằng nó quan sát được một yêu cầu từ một phiên.
+- Users signing content using mechanisms bound to their own keys.
+- Organizations signing on behalf of users per a defined workflow.
+- Servers signing confirmations that they observed a request from a session.
 
-Ba mô hình có thể phục vụ các mức bảo đảm khác nhau và phải được mô tả đúng.
+These three models serve different assurance levels and must be described accurately.
 
-### 5.5. TLS và MFA không thay thế bằng chứng giao dịch
+### 5.5. TLS and MFA do not replace transaction evidence
 
-TLS bảo vệ một kênh truyền theo mô hình của nó. Nó không tự cung cấp hồ sơ bền vững, có thể đưa ra sau này để chứng minh người dùng đã phê duyệt chính xác nội dung nào.
+TLS protects a transport channel per its model. It does not automatically provide a durable record producible later to prove exactly which content a user approved.
 
-MFA tăng mức bảo vệ xác thực. Nếu người dùng hoàn tất MFA để đăng nhập rồi ứng dụng tự tạo một giao dịch khác, việc đăng nhập không tự chứng minh đồng ý với giao dịch đó.
+MFA strengthens authentication protection. If a user completes MFA to log in and the application then creates a different transaction itself, logging in does not automatically prove agreement to that transaction.
 
-Với hành động nhạy cảm, cần ràng buộc bước xác nhận với nội dung cụ thể và mô tả rõ cơ chế nào cung cấp bằng chứng.
+For sensitive actions, bind the confirmation step to specific content and clearly describe which mechanism provides the evidence.
 
-## 6. Thiết kế một luồng phê duyệt có bằng chứng
+## 6. Designing an approval flow with evidence
 
-Luồng dưới đây minh họa mô hình có bằng chứng ký cho nội dung phê duyệt. Cơ chế giữ khóa và ký phải được lựa chọn theo mức bảo đảm cần đạt.
+The flow below illustrates a model with signed evidence for approval content. Key storage and signing mechanisms must be selected according to required assurance levels.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người phê duyệt
-    participant A as Ứng dụng
-    participant S as Cơ chế ký
-    participant E as Kho bằng chứng
-    participant D as Trạng thái nghiệp vụ
+    actor U as Approver
+    participant A as Application
+    participant S as Signing mechanism
+    participant E as Evidence store
+    participant D as Business state
 
-    U->>A: Yêu cầu xem lệnh cần phê duyệt
-    A->>A: Kiểm tra danh tính, quyền và phiên bản
-    A-->>U: Nội dung phê duyệt và yêu cầu xác nhận
-    U->>S: Xác nhận nội dung theo quy trình
-    S-->>A: Nội dung được ràng buộc và bằng chứng ký
-    A->>A: Xác minh bằng chứng, quyền và trạng thái hiện tại
-    A->>E: Lưu hồ sơ theo cơ chế nhất quán đã thiết kế
-    A->>D: Ghi nhận quyết định gắn với hồ sơ
-    A-->>U: Biên nhận theo kết quả thực tế
+    U->>A: Request to view order pending approval
+    A->>A: Check identity, permissions, and version
+    A-->>U: Approval content and confirmation prompt
+    U->>S: Confirm content per workflow
+    S-->>A: Bound content and signed evidence
+    A->>A: Verify evidence, permissions, and current state
+    A->>E: Persist record via designed consistency mechanism
+    A->>D: Record decision linked to evidence record
+    A-->>U: Receipt reflecting actual outcome
 ```
 
-Sơ đồ là luồng logic. Nó chưa giả định hai kho có thể tham gia cùng một giao dịch kỹ thuật. Thiết kế thực tế phải giải quyết tính nhất quán và các điểm lỗi giữa các bước.
+The diagram is a logical flow. It does not assume two stores can participate in a single technical transaction. Practical design must address consistency and failure points between steps.
 
-### 6.1. Hiển thị và xác nhận đúng nội dung
+### 6.1. Displaying and confirming the exact content
 
-Người phê duyệt cần được hiển thị các yếu tố quyết định như hành động, số tiền, đơn vị tiền tệ, người nhận và đối tượng liên quan.
+Approvers must be shown decision factors such as action, amount, currency, beneficiary, and related objects.
 
-Nội dung hiển thị phải ràng buộc với nội dung được ký hoặc xác nhận. Nếu giao diện hiển thị một lệnh nhưng thành phần ký xử lý một lệnh khác, chữ ký hợp lệ về mật mã vẫn không giải quyết được tranh chấp về nội dung được trình bày.
+Displayed content must bind to signed or confirmed content. If the UI displays one order while the signing component processes another, a cryptographically valid signature still fails to resolve disputes over presented content.
 
-Độ tin cậy của thiết bị, giao diện và đường truyền tới thành phần ký là một phần của mô hình đe dọa. Một thông báo “xác nhận” chung chung không tự tạo ra bằng chứng về sự đồng ý với chi tiết giao dịch.
+Trustworthiness of the device, UI, and path to the signing component is part of the threat model. A generic "confirm" prompt does not by itself generate evidence of agreement to transaction details.
 
-### 6.2. Xác minh lại trước khi tạo tác động
+### 6.2. Re-verifying before creating side effects
 
-Giữa lúc xem và lúc gửi bằng chứng, nội dung hoặc quyền có thể đã thay đổi.
+Between viewing and submitting evidence, content or permissions may have changed.
 
-Máy chủ cần kiểm tra:
+The server must check:
 
-- Bằng chứng áp dụng cho đúng tenant, hành động, đối tượng và phiên bản.
-- Chủ thể gắn với bằng chứng đáp ứng yêu cầu danh tính.
-- Quyền phê duyệt hiện tại và trạng thái nghiệp vụ cho phép hành động.
-- Challenge hoặc yêu cầu xác nhận còn hợp lệ theo chính sách.
-- Bằng chứng chưa bị dùng để tạo một tác động không được phép lặp.
-- Không có thay đổi nội dung sau bước được ràng buộc.
+- Evidence applies to the exact tenant, action, object, and version.
+- The principal linked to the evidence meets identity requirements.
+- Current approval permissions and business state allow the action.
+- Challenge or confirmation request remains valid per policy.
+- Evidence has not already been used to create an impermissible duplicate side effect.
+- No content changes occurred after the bound step.
 
-Chữ ký không tự ngăn replay. Định danh duy nhất trong nội dung chỉ có ích khi hệ thống kiểm tra và lưu trạng thái sử dụng phù hợp, kể cả khi có yêu cầu đồng thời hoặc thử lại.
+Signatures do not inherently prevent replay. Unique identifiers in the payload are useful only when the system checks and persists usage state appropriately, including under concurrent requests or retries.
 
-### 6.3. Ràng buộc trạng thái nghiệp vụ với bằng chứng
+### 6.3. Binding business state to evidence
 
-Một trạng thái “đã duyệt” phải dẫn được tới hồ sơ tương ứng. Một hồ sơ phê duyệt cũng phải cho biết hệ thống đã tiếp nhận, đã áp dụng hay đã từ chối hành động.
+An "approved" state must trace to a corresponding evidence record. An approval record must also indicate whether the system received, applied, or rejected the action.
 
-Cần tránh:
+Avoid:
 
-- Nghiệp vụ đã được xác nhận thành công nhưng bằng chứng chưa được lưu bền vững.
-- Có chữ ký hợp lệ nhưng hệ thống chưa hề áp dụng quyết định, sau đó lại diễn giải chữ ký như bằng chứng giao dịch đã hoàn tất.
-- Gửi lại yêu cầu tạo thêm một lần phê duyệt hoặc thanh toán.
-- Phục hồi dữ liệu chỉ giữ một bên của liên kết.
+- Business confirmed successful while evidence has not yet been durably saved.
+- Holding a valid signature when the system never applied the decision, then later interpreting that signature as proof the transaction completed.
+- Resending a request creating another approval or payment.
+- Restoring data keeping only one side of the link.
 
-Có thể cần trạng thái trung gian như “đã nhận, đang xác minh” hoặc một cơ chế ghi nhất quán giữa thay đổi và hồ sơ. Biên nhận phải nói đúng trạng thái, không gọi bước tiếp nhận là giao dịch thanh toán đã hoàn tất.
+Intermediate states such as "received, verifying" or a consistent persistence mechanism between changes and records may be needed. Receipts must report accurate state, not calling an acceptance step a completed payment transaction.
 
-## 7. Chuyển mục tiêu thành yêu cầu cụ thể
+## 7. Translating objectives into concrete requirements
 
-Các yêu cầu dưới đây là mẫu cấu trúc để áp dụng cho ví dụ. Chúng cần được bổ sung nguồn nghĩa vụ, chủ sở hữu, môi trường và chính sách cụ thể trong dự án.
+The requirements below are structural templates to apply to the example. They need obligation sources, owners, environments, and concrete policies added in a real project.
 
-### 7.1. SR-NR-01 — Ràng buộc nội dung quyết định
+### 7.1. SR-NR-01 — Binding decision content
 
-Đối với phê duyệt thanh toán, bằng chứng phải ràng buộc tối thiểu hành động, tenant, mã và phiên bản lệnh, số tiền, đơn vị tiền tệ, người thụ hưởng theo phiên bản được xác định và định danh yêu cầu phê duyệt.
+For payment approvals, evidence must bind at minimum the action, tenant, order ID and version, amount, currency, version-identified beneficiary, and approval request ID.
 
-Nếu nội dung quyết định thay đổi, ứng dụng không được dùng bằng chứng của phiên bản cũ để phê duyệt phiên bản mới.
+If decision content changes, the application must not use evidence from an older version to approve a newer version.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Bằng chứng đúng nội dung được xử lý theo quyền và trạng thái hợp lệ.
-- Thay đổi từng trường quyết định làm bằng chứng không còn được chấp nhận cho nội dung mới.
-- Một bằng chứng không được sử dụng cho tenant, lệnh hoặc hành động khác.
-- Thiếu trường hoặc biểu diễn dữ liệu không đúng hợp đồng bị xử lý theo quy tắc đã xác định.
+- Evidence matching exact content is processed according to valid permissions and state.
+- Altering individual decision fields causes old evidence to no longer be accepted for new content.
+- One piece of evidence cannot be used for another tenant, order, or action.
+- Missing fields or non-conforming data representations are handled per defined rules.
 
-### 7.2. SR-NR-02 — Quy kết theo mô hình danh tính và khóa
+### 7.2. SR-NR-02 — Attribution under the identity and key model
 
-Ứng dụng chỉ được chấp nhận bằng chứng khi xác định được chủ thể hoặc vai trò ký theo mô hình đã chọn, xác minh bằng cơ chế và nguồn tin cậy được chấp thuận, đồng thời kiểm tra quyền nghiệp vụ độc lập.
+The application must only accept evidence when the signing principal or role is identified per the chosen model, verified via approved mechanisms and trust anchors, and business permissions are checked independently.
 
-Khóa công khai hoặc chứng thư kèm thông điệp không được tự trở thành đáng tin chỉ vì chữ ký khớp với chính khóa đó.
+Public keys or certificates attached to messages must not automatically become trustworthy merely because the signature matches that key itself.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Nguồn khóa không được tin cậy không được chấp nhận.
-- Không thể tự khai mã người ký khác để đổi người bị quy kết.
-- Khóa hợp lệ của chủ thể không có quyền không tạo được phê duyệt.
-- Mô hình ký thay mặt, nếu có, thể hiện đúng bên ủy quyền và phạm vi.
-- Hồ sơ cho phép giải thích vì sao khóa được gắn với chủ thể trong bối cảnh đó.
+- Untrusted key sources are rejected.
+- Self-asserting a different signer ID cannot change the attributed principal.
+- A valid key belonging to an unauthorized principal cannot create an approval.
+- Delegated signing models, if present, accurately reflect the authorizing party and scope.
+- Records allow explaining why the key was bound to the principal in that context.
 
-### 7.3. SR-NR-03 — Ngăn sử dụng lại sai mục đích
+### 7.3. SR-NR-03 — Preventing improper reuse
 
-Ứng dụng không được tạo thêm tác động nghiệp vụ từ việc gửi lại cùng yêu cầu hoặc bằng chứng phê duyệt. Bằng chứng cũ không được áp dụng cho phiên bản nội dung mới.
+The application must not create additional business side effects from resending the same request or approval evidence. Old evidence must not apply to new content versions.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Gửi lại cùng yêu cầu trả kết quả nhất quán hoặc bị từ chối theo hợp đồng.
-- Các yêu cầu đồng thời không tạo tác động trùng.
-- Bằng chứng của hành động xem không được dùng làm bằng chứng phê duyệt.
-- Challenge hết hiệu lực không được tạo quyết định mới theo chính sách áp dụng.
+- Resending the same request returns a consistent result or is rejected per contract.
+- Concurrent requests do not create duplicate side effects.
+- Evidence of a view action cannot be used as approval evidence.
+- Expired challenges cannot produce new decisions per applicable policy.
 
-Đây là phần bổ trợ để bằng chứng không bị đặt vào bối cảnh sai. Nó không thay thế việc kiểm tra chữ ký hoặc quyền.
+This is a supporting control so evidence is not placed in the wrong context. It does not replace checking signatures or permissions.
 
-### 7.4. SR-NR-04 — Lưu bền vững và liên kết nhất quán
+### 7.4. SR-NR-04 — Durable persistence and consistent linking
 
-Ứng dụng không được xác nhận phê duyệt hoàn tất nếu chưa đáp ứng điều kiện lưu bền vững hồ sơ và liên kết với trạng thái nghiệp vụ theo thiết kế đã phê duyệt.
+The application must not confirm approval completion unless durable persistence conditions for the evidence record and linkage to business state are satisfied per the approved design.
 
-Thiết kế phải nêu cách phục hồi khi lỗi xảy ra giữa lưu bằng chứng và ghi nhận quyết định.
+Design must state recovery methods when failures occur between persisting evidence and recording the decision.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Giả lập lỗi tại các điểm quan trọng để kiểm tra không có trạng thái thành công thiếu hồ sơ theo nghĩa vụ.
-- Hồ sơ tiếp nhận nhưng chưa áp dụng không bị diễn giải là quyết định hoàn tất.
-- Thử lại không tạo tác động trùng.
-- Có thể đối soát hồ sơ với dữ liệu nghiệp vụ và phát hiện bất nhất.
+- Inject faults at critical points to verify no success state exists lacking mandatory records.
+- Received-but-unapplied records are not interpreted as completed decisions.
+- Retries do not create duplicate side effects.
+- Records can be reconciled against business data and inconsistencies detected.
 
-### 7.5. SR-NR-05 — Bảo vệ và kiểm chứng trong thời gian lưu giữ
+### 7.5. SR-NR-05 — Protection and verification throughout retention
 
-Trong thời gian lưu theo chính sách, hồ sơ phải đủ để bên được cấp quyền kiểm tra nội dung, chủ thể theo mô hình tin cậy và kết quả xử lý. Thay đổi hoặc thiếu thành phần ảnh hưởng tới kết luận phải được phát hiện hoặc được báo là không đủ bằng chứng.
+During policy-defined retention periods, records must suffice for authorized parties to verify content, attributed principal per trust model, and processing outcome. Alterations or missing components affecting conclusions must be detected or reported as insufficient evidence.
 
-Nội dung đã ký không được âm thầm ghi đè. Nếu cần đính chính, phải tạo một hồ sơ liên kết mới và giữ lịch sử theo chính sách.
+Signed content must not be silently overwritten. If corrections are needed, a new linked record must be created while preserving history per policy.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Sửa nội dung, thay chữ ký, tráo hồ sơ hoặc bỏ thành phần bắt buộc không cho kết luận hợp lệ.
-- Sau thay khóa hoặc đóng tài khoản, hồ sơ cũ vẫn được kiểm tra theo chính sách đã nêu.
-- Kết quả phân biệt hợp lệ, không hợp lệ và chưa đủ bằng chứng.
-- Bằng chứng được phục hồi cùng dữ liệu liên quan theo yêu cầu phục hồi.
+- Modifying content, swapping signatures, swapping records, or omitting mandatory components never yields a valid conclusion.
+- After key rotation or account closure, old records remain verifiable per stated policy.
+- Results distinguish valid, invalid, and insufficient evidence.
+- Evidence is restored alongside related data per recovery requirements.
 
-Nếu cần thời hạn cụ thể, phải nêu nguồn và lý do chọn. Không mặc định mọi loại bằng chứng phải lưu vĩnh viễn.
+If specific durations are required, state the source and rationale for selection. Do not assume all evidence types must be retained indefinitely.
 
-### 7.6. Yêu cầu định lượng phải nói rõ điều đo được
+### 7.6. Quantitative requirements must state what is measured
 
-Có thể cần đặt giới hạn cho:
+Limits may be needed for:
 
-- Thời gian một yêu cầu xác nhận còn được sử dụng.
-- Thời gian phát hiện và ngừng chấp nhận khóa đã bị thu hồi.
-- Độ trễ lưu bền vững hoặc truy xuất hồ sơ.
-- Thời gian giữ bằng chứng.
-- RPO/RTO của kho hồ sơ và dữ liệu nghiệp vụ.
+- How long a confirmation request remains usable.
+- Time to detect and stop accepting revoked keys.
+- Latency to durably persist or retrieve records.
+- Evidence retention duration.
+- RPO/RTO of evidence stores and business data.
 
-Mỗi đại lượng cần mốc đo, phạm vi, điều kiện lỗi và cách kiểm chứng.
+Each quantity needs measurement boundaries, scope, failure conditions, and verification methods.
 
-Ví dụ, “truy xuất hồ sơ trong 30 giây” còn thiếu kích thước hồ sơ, tải, điểm bắt đầu/kết thúc và quy tắc xử lý lỗi. Các yêu cầu hiệu năng không được cho phép bỏ xác minh hoặc kết luận hợp lệ khi thiếu dữ liệu để đạt thời gian.
+For example, "retrieve records within 30 seconds" lacks record size, load, start/end checkpoints, and error-handling rules. Performance requirements must not allow skipping verification or concluding validity with missing data just to meet timing targets.
 
-## 8. Quản lý khóa và danh tính quyết định mức quy kết
+## 8. Key and identity management determines attribution strength
 
-### 8.1. Ai thực sự kiểm soát khóa?
+### 8.1. Who truly controls the key?
 
-Nếu khóa riêng của người dùng được máy chủ lưu dưới dạng mà quản trị viên ứng dụng có thể dùng tùy ý, cần đánh giá lại phát biểu “chỉ người dùng có thể ký”.
+If a user's private key is stored by the server in a form application administrators can use arbitrarily, the claim "only the user can sign" must be re-evaluated.
 
-Một thiết bị bảo vệ khóa hoặc dịch vụ quản lý khóa có thể giảm rủi ro xuất khóa, nhưng vẫn cần kiểm soát ai được yêu cầu ký và ký nội dung nào. Bảo vệ khóa khỏi sao chép không tự ngăn việc sử dụng khóa trái phép qua giao diện được cấp quyền.
+A hardware key-protection device or key management service can reduce key extraction risk, yet still requires controlling who may request signing and what content may be signed. Protecting keys from copying does not prevent unauthorized key use through an authorized interface.
 
-Cần đặc tả:
+Specify:
 
-- Cách tạo, cấp và liên kết khóa với danh tính.
-- Quyền kích hoạt thao tác ký.
-- Điều kiện xác nhận với nội dung cụ thể.
-- Tách nhiệm vụ quản trị và phê duyệt khi cần.
-- Thu hồi, thay khóa và phản ứng khi nghi lộ khóa.
-- Bằng chứng về ủy quyền khi một dịch vụ ký thay mặt.
+- How keys are generated, provisioned, and bound to identities.
+- Permission to trigger signing operations.
+- Confirmation conditions tied to specific content.
+- Separation of administrative and approval duties where required.
+- Revocation, key rotation, and response when key compromise is suspected.
+- Authorization evidence when a service signs on behalf of a party.
 
-Không đưa khóa riêng, mật khẩu hoặc mã xác thực vào hồ sơ bằng chứng hay log.
+Do not place private keys, passwords, or verification codes into evidence records or logs.
 
-### 8.2. Tài khoản dùng chung làm yếu khả năng quy trách nhiệm
+### 8.2. Shared accounts weaken accountability
 
-Nếu nhiều người cùng dùng một tài khoản và một khóa, hệ thống có thể chỉ gắn hành động với tài khoản hoặc tổ chức đó, không đủ căn cứ phân biệt cá nhân.
+If multiple people share one account and one key, the system can only bind actions to that account or organization, lacking grounds to distinguish individuals.
 
-Nếu mục tiêu là quy trách nhiệm tới từng người, yêu cầu phải bao gồm định danh phù hợp và quy trình sử dụng tương ứng. Không thể bù hoàn toàn khoảng trống này bằng cách thêm trường “tên người thao tác” do máy khách tự gửi.
+If the objective is individual attribution, requirements must include suitable identification and corresponding usage processes. This gap cannot be fully compensated by adding a client-asserted "operator name" field.
 
-### 8.3. Khóa bị lộ không làm mọi hồ sơ có cùng kết luận
+### 8.3. A compromised key does not give every record the same conclusion
 
-Khi phát hiện khóa bị xâm phạm, cần xác định phạm vi nghi ngờ và thu thập bằng chứng liên quan. Không tự kết luận tất cả chữ ký lịch sử đều giả, cũng không mặc định tất cả chữ ký trước lúc phát hiện đều đáng tin.
+When key compromise is detected, define the suspected scope and collect relevant evidence. Do not automatically conclude all historical signatures are forged, nor assume all signatures prior to discovery are trustworthy.
 
-Thời điểm phát hiện có thể muộn hơn thời điểm lộ khóa. Nếu không xác định được mốc xâm phạm, phải thể hiện độ không chắc chắn trong kết luận.
+Discovery time may lag compromise time. If the compromise point cannot be determined, uncertainty must be reflected in conclusions.
 
-Lưu trạng thái và dữ liệu cần thiết để đánh giá theo thời điểm là quan trọng, nhưng kết luận vẫn phụ thuộc mô hình tin cậy và chất lượng bằng chứng.
+Preserving state and data needed for point-in-time evaluation is important, yet conclusions still depend on the trust model and evidence quality.
 
-## 9. Thời gian, chứng thư và khả năng kiểm chứng lâu dài
+## 9. Time, certificates, and long-term verifiability
 
-### 9.1. Thời gian người ký tự khai có giới hạn
+### 9.1. Self-asserted signer time has limits
 
-Một trường `signedAt` nằm trong nội dung được ký chứng minh rằng khóa đã ký cả giá trị đó. Nó không tự chứng minh đồng hồ đúng hoặc chữ ký thực sự được tạo tại thời điểm được khai báo.
+A `signedAt` field inside signed content proves the key signed that value as well. It does not by itself prove the clock was accurate or that the signature was actually created at the declared time.
 
-Tương tự, thời gian trong log ứng dụng phụ thuộc nguồn đồng hồ và khả năng bảo vệ log.
+Similarly, timestamps in application logs depend on clock sources and log protection.
 
-Cần nói rõ đang dùng:
+Clarify whether using:
 
-- Thời gian do chủ thể khai.
-- Thời gian máy chủ tiếp nhận.
-- Thời gian do nguồn được tin cậy xác nhận.
-- Thứ tự hoặc điểm tiến triển của một sổ sự kiện.
+- Principal-asserted time.
+- Server-received time.
+- Time attested by a trusted source.
+- Ordering or progression points of an event log.
 
-Các loại thời gian không tự thay thế nhau.
+These time types do not automatically substitute for one another.
 
-### 9.2. Dấu thời gian hỗ trợ điều gì?
+### 9.2. What do timestamps support?
 
-Một dịch vụ dấu thời gian đáng tin cậy có thể cung cấp bằng chứng rằng dữ liệu hoặc dấu vết nội dung đã tồn tại không muộn hơn mốc do dịch vụ xác nhận, theo cơ chế và giả định áp dụng.
+A trusted timestamping service can provide evidence that data or a content digest existed no later than the time attested by the service, under applicable mechanisms and assumptions.
 
-Nó không tự chứng minh nội dung đúng về nghiệp vụ, người dùng đã đọc nội dung hay khóa chưa từng bị lộ trước mốc đó.
+It does not by itself prove content is business-valid, that the user read the content, or that the key was never compromised before that time.
 
-Bằng chứng thời gian cũng cần được xác minh bằng nguồn tin cậy và lưu các thành phần cần thiết cho thời gian đánh giá.
+Time evidence must also be verified via trusted sources and retain components needed for evaluation time.
 
-### 9.3. Hết hạn hiện tại không tự quyết định giá trị hồ sơ cũ
+### 9.3. Current expiration does not automatically decide old records' validity
 
-Một chứng thư hết hạn ở hiện tại không tự đồng nghĩa chữ ký lịch sử không còn kiểm tra được hoặc chắc chắn không hợp lệ.
+A certificate expired today does not automatically mean historical signatures are unverifiable or definitely invalid.
 
-Đánh giá lịch sử có thể cần:
+Historical evaluation may need:
 
-- Khóa công khai và chuỗi tin cậy phù hợp.
-- Chính sách xác minh áp dụng.
-- Bằng chứng thời gian đủ tin cậy.
-- Thông tin trạng thái hoặc thu hồi có liên quan.
-- Nội dung chính xác đã được ký.
-- Dữ liệu về sự cố và các giới hạn đã biết.
+- Public keys and suitable trust chains.
+- Applicable verification policies.
+- Sufficiently trustworthy time evidence.
+- Relevant status or revocation information.
+- Exact content that was signed.
+- Incident data and known limitations.
 
-Không được giả định một yêu cầu gọi trực tuyến tới nguồn trạng thái trong hiện tại luôn trả lời đủ câu hỏi về quá khứ.
+Do not assume an online check to a current status source will always adequately answer questions about the past.
 
-### 9.4. Lưu giữ dài hạn là một bài toán riêng
+### 9.4. Long-term retention is a separate engineering problem
 
-Nếu thời gian lưu dài, thuật toán, định dạng, thư viện, nguồn khóa hoặc dịch vụ có thể thay đổi. Cần có kế hoạch duy trì khả năng đọc và kiểm chứng, lưu căn cứ tin cậy và đánh giá lại khi cơ chế bảo vệ suy yếu.
+Over long retention periods, algorithms, formats, libraries, key sources, or services can change. A plan is needed to preserve readability and verifiability, retain trust anchors, and re-evaluate when protection mechanisms weaken.
 
-Không sửa nội dung gốc đã ký chỉ để chuyển định dạng. Có thể cần bảo quản bản gốc và tạo hồ sơ bổ sung hoặc cơ chế bảo vệ tiếp theo theo quy trình đã định.
+Do not alter original signed content merely to convert formats. Preserving originals and creating supplemental records or renewed protection mechanisms per defined procedures may be required.
 
-Một kế hoạch “giữ tệp chữ ký” nhưng không giữ nội dung và thông tin xác minh có thể không đủ cho mục tiêu lâu dài.
+A plan to "keep signature files" without keeping content and verification info may be insufficient for long-term goals.
 
-## 10. Logging, lưu trữ và phục hồi hỗ trợ chống chối bỏ
+## 10. Logging, storage, and recovery supporting non-repudiation
 
-### 10.1. Log vận hành và hồ sơ bằng chứng có vai trò khác nhau
+### 10.1. Operational logs and evidence records have different roles
 
-Log vận hành giúp chẩn đoán và tương quan sự kiện. Hồ sơ bằng chứng cần giữ được các thành phần đáp ứng mục tiêu kiểm chứng đã xác định.
+Operational logs help diagnose issues and correlate events. Evidence records must preserve components satisfying defined verification objectives.
 
-Có thể dùng mã hồ sơ để liên kết từ log tới nơi lưu bằng chứng, thay vì chép toàn bộ nội dung nhạy cảm vào mọi hệ thống quan sát.
+Record IDs can link from logs to evidence storage instead of copying all sensitive contents into every observability system.
 
-| Dữ liệu | Nơi lưu phù hợp theo thiết kế | Lưu ý |
+| Data | Appropriate storage location per design | Notes |
 | --- | --- | --- |
-| Mã yêu cầu và mã hồ sơ | Log và kho bằng chứng | Phải tương quan được nhưng không tự chứa quyền truy cập |
-| Nội dung được phê duyệt | Kho bằng chứng có quyền truy xuất phù hợp | Giữ đúng dữ liệu đã được ràng buộc |
-| Chữ ký và dữ liệu xác minh | Kho bằng chứng | Bảo đảm đủ ngữ cảnh kiểm tra |
-| Kết quả xử lý nghiệp vụ | Dữ liệu nghiệp vụ và hồ sơ liên kết | Phân biệt tiếp nhận, chấp nhận và hoàn tất |
-| Khóa riêng và bí mật xác thực | Hệ thống quản lý bí mật hoặc khóa phù hợp | Không đưa vào log hay bộ hồ sơ xuất cho kiểm tra |
+| Request ID and record ID | Logs and evidence store | Must be correlatable without themselves granting access |
+| Approved content | Evidence store with appropriate retrieval permissions | Preserves exact bound data |
+| Signature and verification data | Evidence store | Ensures sufficient verification context |
+| Business processing outcomes | Business data and linked records | Distinguish receipt, acceptance, and completion |
+| Private keys and auth secrets | Appropriate secret or key management system | Never place into logs or exported inspection bundles |
 
-Nếu chỉ giữ hash mà không thể cung cấp nội dung gốc hoặc một biểu diễn tương ứng đáng tin cậy, bên kiểm tra có thể không biết chính xác điều gì đã được phê duyệt. Ngược lại, giữ nội dung gốc ở mọi nơi làm tăng nguy cơ lộ dữ liệu. Cần thiết kế nơi lưu và quyền truy xuất có chủ đích.
+If only hashes are kept without being able to produce original content or a trustworthy equivalent representation, verifiers may not know exactly what was approved. Conversely, keeping original content everywhere increases exposure risk. Storage locations and retrieval permissions must be designed intentionally.
 
-### 10.2. Bảo vệ khỏi sửa và xóa theo mô hình đe dọa
+### 10.2. Protecting against alteration and deletion per threat model
 
-Biện pháp có thể gồm quyền ghi hạn chế, tách nhiệm vụ, lưu chỉ bổ sung, bảo vệ tính toàn vẹn bằng mật mã, đối soát và bản sao thuộc miền quản lý khác.
+Measures may include restricted write permissions, separation of duties, append-only storage, cryptographic integrity protection, reconciliation, and copies in a different administrative domain.
 
-Mỗi biện pháp có giới hạn:
+Each measure has limits:
 
-- Chế độ chỉ bổ sung phải được đánh giá cùng quyền quản trị có thể thay cấu hình hoặc xóa nơi lưu.
-- Chuỗi hash cần một điểm neo đáng tin cậy; nếu có thể thay toàn bộ chuỗi và điểm đối chiếu, khả năng phát hiện bị giảm.
-- Mã hóa hỗ trợ bí mật nhưng không tự bảo đảm không bị xóa.
-- Một chữ ký trên hồ sơ không tự bảo đảm hồ sơ luôn sẵn có.
+- Append-only modes must be evaluated alongside admin privileges capable of changing configs or deleting storage.
+- Hash chains require a trustworthy anchor; if the entire chain and reference points can be replaced, detection capability drops.
+- Encryption supports confidentiality but does not automatically prevent deletion.
+- A signature on a record does not automatically ensure the record remains available.
 
-Không cần mặc định dùng blockchain hoặc một công nghệ lưu trữ cụ thể. Chọn biện pháp theo bên có thể thao túng bằng chứng và mức kiểm chứng cần đạt.
+Do not default to blockchain or a specific storage technology. Choose measures according to who can manipulate evidence and the required verification level.
 
-### 10.3. Phục hồi phải giữ được quan hệ bằng chứng–nghiệp vụ
+### 10.3. Recovery must preserve evidence–business relationships
 
-Bản sao lưu cần bao phủ các thành phần cần thiết, không chỉ trạng thái “đã duyệt”.
+Backups must cover required components, not only the "approved" state.
 
-Diễn tập phục hồi nên kiểm tra:
+Recovery drills should check:
 
-1. Có đọc được hồ sơ và nội dung chính xác không?
-2. Có đủ dữ liệu xác minh và căn cứ tin cậy không?
-3. Có giải mã được dữ liệu theo quyền phù hợp không?
-4. Có phát hiện trạng thái nghiệp vụ thiếu hồ sơ hoặc hồ sơ chưa áp dụng không?
-5. Có khôi phục trạng thái ngăn sử dụng lại và thông tin thu hồi cần thiết không?
-6. Có tránh tạo tác động trùng khi tiếp tục xử lý không?
+1. Are records and exact contents readable?
+2. Are verification data and trust anchors sufficient?
+3. Can data be decrypted under appropriate permissions?
+4. Are business states lacking evidence or unapplied records detected?
+5. Are replay-prevention states and necessary revocation info restored?
+6. Are duplicate side effects avoided when resuming processing?
 
-Nếu kho nghiệp vụ và kho bằng chứng có điểm phục hồi khác nhau, cần quy tắc đối soát trước khi mở lại phần chức năng liên quan.
+If business stores and evidence stores have different recovery points, reconciliation rules are needed before reopening relevant functions.
 
-Thời gian phục hồi nhanh không bù được việc mất bằng chứng mà mục tiêu yêu cầu phải giữ.
+Fast recovery time does not compensate for losing evidence that objectives require retaining.
 
-### 10.4. Lưu giữ phải cân bằng bằng chứng và dữ liệu
+### 10.4. Retention must balance evidence and data obligations
 
-Nội dung phê duyệt có thể chứa dữ liệu cá nhân hoặc thông tin tài chính. Yêu cầu lưu giữ cần nêu mục đích, thời hạn theo nguồn áp dụng, người được truy xuất và cách xử lý khi hết hạn.
+Approval content may contain personal data or financial info. Retention requirements must state purpose, duration per applicable source, authorized retrievers, and end-of-retention handling.
 
-Không thể vừa xóa các thành phần bắt buộc cho phép kiểm chứng vừa tuyên bố mọi hồ sơ vẫn xác minh đầy đủ, trừ khi có thiết kế thay thế đã được đánh giá cho mục tiêu đó.
+You cannot both delete components mandatory for verification and claim all records still verify completely, unless an alternative design evaluated for that objective exists.
 
-Nếu có yêu cầu lưu giữ và xóa xung đột, cần làm rõ theo chủ sở hữu nghĩa vụ; không giải quyết bằng cách tự giữ vĩnh viễn hoặc tự xóa bằng chứng.
+If retention and deletion requirements conflict, clarify with obligation owners; do not resolve by arbitrarily retaining forever or arbitrarily deleting evidence.
 
-## 11. Kiểm chứng mục tiêu bằng nhiều loại bằng chứng
+## 11. Verifying objectives with multiple types of evidence
 
-### 11.1. Ma trận kiểm thử minh họa
+### 11.1. Illustrative test matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Nội dung, chủ thể, quyền và trạng thái đều hợp lệ | Quyết định được xử lý và liên kết đúng hồ sơ |
-| Đổi số tiền, đơn vị tiền tệ hoặc người nhận | Không chấp nhận bằng chứng cũ cho nội dung mới |
-| Đổi tenant, mã lệnh hoặc phiên bản | Không tạo tác động trên đối tượng khác |
-| Thay khóa công khai bằng khóa do bên gửi tự chọn | Không vượt được chính sách nguồn tin cậy |
-| Chữ ký khớp nhưng chủ thể không có quyền | Không phê duyệt nghiệp vụ |
-| Gửi lại hoặc gửi đồng thời cùng bằng chứng | Không tạo tác động lặp |
-| Kho bằng chứng lỗi tại điểm nhạy cảm | Không báo hoàn tất trái điều kiện lưu bền vững |
-| Thiếu nội dung gốc hoặc dữ liệu xác minh bắt buộc | Không kết luận hợp lệ đầy đủ; nêu thành phần thiếu |
-| Đổi khóa rồi kiểm tra hồ sơ cũ | Xử lý theo chính sách lịch sử, không mất liên kết danh tính |
-| Phục hồi từ bản sao lưu | Kiểm tra được hồ sơ và đối soát được trạng thái |
-| Dữ liệu hoặc chỉ mục bằng chứng bị sửa | Phát hiện bất nhất trong phạm vi kiểm soát đã thiết kế |
-| Dịch vụ thời gian hoặc trạng thái khóa không sẵn sàng | Phân loại theo yêu cầu, không tự bỏ bước bắt buộc |
+| Content, principal, permissions, and state all valid | Decision processed and linked to the right record |
+| Altering amount, currency, or beneficiary | Old evidence rejected for new content |
+| Altering tenant, order ID, or version | No side effect on other objects |
+| Replacing public key with sender-chosen key | Cannot bypass trust-source policy |
+| Signature matches, yet principal lacks permission | No business approval occurs |
+| Resending or concurrently sending same evidence | No duplicate side effect created |
+| Evidence store fails at sensitive point | Does not report completion contrary to durable persistence conditions |
+| Missing original content or mandatory verification data | Does not conclude full validity; states missing components |
+| Rotating keys then verifying old records | Handled per historical policy without losing identity linkage |
+| Restoring from backup | Records verifiable and states reconcilable |
+| Evidence data or index tampered with | Inconsistency detected within designed control scope |
+| Time service or key status unavailable | Classified per requirements, never skipping mandatory steps |
 
-Đây là các hướng kiểm chứng, không phải bằng chứng đã có cho một hệ thống thực tế.
+These are verification directions, not existing evidence for a real system.
 
-### 11.2. Tách ba câu hỏi kiểm tra
+### 11.2. Separating three verification questions
 
-Một quy trình xác minh nên phân biệt:
+A verification workflow should distinguish:
 
-1. **Kiểm tra mật mã:** nội dung có khớp chữ ký với khóa được dùng không?
-2. **Kiểm tra tin cậy và quy kết:** khóa được chấp nhận theo căn cứ nào, gắn với chủ thể nào và trong bối cảnh thời gian nào?
-3. **Kiểm tra nghiệp vụ:** bằng chứng có được áp dụng đúng quyền, đúng phiên bản và đúng trạng thái không?
+1. **Cryptographic check:** does content match the signature for the used key?
+2. **Trust and attribution check:** on what basis is the key accepted, which principal is it bound to, and in what time context?
+3. **Business check:** is the evidence applied with the right permissions, right version, and right state?
 
-Một chữ ký khớp về toán học vẫn có thể không được chấp nhận theo chính sách tin cậy. Một bằng chứng hợp lệ về nguồn vẫn có thể không đủ để thực hiện nghiệp vụ.
+A mathematically matching signature may still be rejected under trust policies. Valid origin evidence may still be insufficient to execute business actions.
 
-Kết quả kiểm tra nên nêu lý do và phân biệt ít nhất:
+Verification outcomes should state reasons and distinguish at least:
 
-- Đáp ứng các điều kiện xác minh trong phạm vi.
-- Không đáp ứng điều kiện xác minh.
-- Chưa đủ thông tin để kết luận.
+- Meets verification conditions within scope.
+- Does not meet verification conditions.
+- Insufficient information to conclude.
 
-Không gộp lỗi truy cập nguồn trạng thái với kết luận chữ ký giả. Cũng không coi việc chưa truy cập được dữ liệu cần thiết là lý do để tự cho qua.
+Do not conflate status-source access failures with concluding a forged signature. Nor treat inability to reach needed data as grounds to wave through.
 
-### 11.3. Không chỉ kiểm tra chữ ký
+### 11.3. Do not test only signatures
 
-Rà soát thiết kế cần xem quản lý khóa, ánh xạ danh tính, quyền kích hoạt ký, nội dung hiển thị và các đường quản trị.
+Design reviews must inspect key management, identity mapping, signing trigger permissions, displayed content, and administrative paths.
 
-Kiểm thử tích hợp cần xem hành vi khi lỗi, dùng lại và thay đổi nội dung. Diễn tập phục hồi cần xem tính đầy đủ và nhất quán của bằng chứng.
+Integration tests must inspect failure, reuse, and content-modification behaviors. Recovery drills must inspect completeness and consistency of evidence.
 
-Một phép thử “ký rồi verify thành công” chỉ kiểm tra một phần rất nhỏ. Nó không chứng minh người dùng đã thấy đúng nội dung, khóa được quản lý tốt hoặc quản trị viên không thể tạo hồ sơ giả theo mô hình đe dọa.
+A single "sign then verify succeeds" test checks only a tiny fraction. It does not prove users saw the right content, keys are well managed, or administrators cannot forge records under the threat model.
 
-### 11.4. Kiểm tra bởi bên khác có nghĩa gì?
+### 11.4. What does verification by another party mean?
 
-Nếu mục tiêu đòi hỏi một bên độc lập kiểm chứng, cần xác định bên đó nhận được gì và tin cậy những nguồn nào.
+If the objective demands verification by an independent party, specify what that party receives and which sources it trusts.
 
-Một bộ xuất hồ sơ có thể cần nội dung, chữ ký, thông tin xác minh, biên nhận, liên kết đối tượng và chính sách áp dụng. Công cụ xác minh không nên chỉ hỏi cùng máy chủ “hồ sơ này có hợp lệ không?” rồi lặp lại câu trả lời nếu mô hình đe dọa có chính máy chủ thao túng.
+An exported record bundle may need content, signature, verification metadata, receipts, object links, and applicable policies. Verification tools should not merely ask the same server "is this record valid?" and repeat its answer if the threat model includes that server manipulating evidence.
 
-Mức độc lập phải được mô tả cụ thể. Không phải mọi hệ thống đều cần cùng cách kiểm chứng, nhưng hệ thống phải đáp ứng đúng mức đã tuyên bố.
+The degree of independence must be concretely described. Not every system needs the same verification method, yet the system must satisfy the exact level it claims.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Phát biểu | Điểm thiếu hoặc sai | Cách làm rõ |
+| Statement | Gap or error | How to clarify |
 | --- | --- | --- |
-| “Có log là chống chối bỏ” | Chưa biết ai tạo/sửa được log và log ràng buộc nội dung nào | Đặc tả nguồn, toàn vẹn, nội dung và khả năng kiểm chứng |
-| “Có hash nên biết ai phê duyệt” | Hash không tự gắn chủ thể | Bổ sung mô hình quy kết và bằng chứng phù hợp |
-| “HMAC chứng minh bên gửi với mọi bên thứ ba” | Bên cùng giữ bí mật có thể tạo thông điệp | Nêu giới hạn mô hình khóa chung |
-| “Chữ ký hợp lệ thì chắc chắn đúng người tự nguyện ký” | Bỏ qua lộ khóa, thiết bị và quy trình xác nhận | Nêu giả định và giới hạn của kết luận |
-| “Máy chủ ký thay nên người dùng không thể phủ nhận” | Có thể chỉ chứng minh máy chủ đưa ra lời xác nhận | Mô tả đúng bên ký và điều được xác nhận |
-| “Đăng nhập MFA là đồng ý mọi giao dịch sau đó” | Không ràng buộc nội dung cụ thể | Thiết kế bước xác nhận gắn nội dung |
-| “Có timestamp trong JSON nên thời gian chắc đúng” | Thời gian tự khai có thể không đáng tin | Nêu nguồn thời gian và loại bằng chứng |
-| “Chứng thư hết hạn hôm nay thì mọi hồ sơ cũ vô hiệu” | Nhầm kiểm tra hiện tại với đánh giá lịch sử | Dùng chính sách và dữ liệu xác minh theo thời điểm |
-| “Chữ ký tự ngăn gửi lại” | Bằng chứng hợp lệ có thể bị dùng lại | Kiểm tra định danh, phiên bản và trạng thái sử dụng |
-| “Lưu bất biến là đủ” | Chưa giải quyết danh tính, nội dung và tính sẵn có | Liên kết toàn bộ chuỗi bằng chứng |
+| "Having logs means non-repudiation" | Unclear who can create/edit logs and what content logs bind | Specify origin, integrity, content, and verifiability |
+| "Having a hash proves who approved" | Hashes do not automatically bind principals | Add attribution model and appropriate evidence |
+| "HMAC proves sender to any third party" | Parties sharing the secret can create the message | State limits of shared-key models |
+| "Valid signature guarantees the right person signed voluntarily" | Ignores key compromise, devices, and confirmation workflows | State assumptions and limits of conclusions |
+| "Server signs on behalf so user cannot deny" | May only prove the server issued a confirmation | Accurately describe the signer and what is confirmed |
+| "MFA login equals consent to all subsequent transactions" | Does not bind specific content | Design content-bound confirmation steps |
+| "Timestamp in JSON guarantees accurate time" | Self-asserted time may be untrustworthy | State time sources and evidence types |
+| "Certificate expired today invalidates all old records" | Confuses current checks with historical evaluation | Use point-in-time verification policies and data |
+| "Signatures inherently prevent replay" | Valid evidence can be reused | Check identifiers, versions, and usage state |
+| "Immutable storage is enough" | Fails to solve identity, content, and availability | Connect the full chain of evidence |
 
-## 13. Chọn mức bảo đảm và quản lý rủi ro còn lại
+## 13. Choosing assurance levels and managing residual risk
 
-Non-repudiation có thể đòi hỏi thêm bước xác nhận, quản lý khóa, lưu giữ dữ liệu và công cụ kiểm chứng. Mức đầu tư phải phù hợp với tác động của tranh chấp.
+Non-repudiation can require extra confirmation steps, key management, data retention, and verification tools. Investment must match dispute impact.
 
-Có thể xem xét theo trình tự:
+It can be analyzed in sequence:
 
-1. Xác định hành động và tranh chấp cần giải quyết.
-2. Xác định bên có khả năng giả mạo hoặc sửa bằng chứng.
-3. Chọn mức quy kết: phiên, tài khoản, tổ chức hay cá nhân theo mô hình cụ thể.
-4. Chọn cơ chế ràng buộc nội dung và bảo vệ khóa.
-5. Xác định thời gian lưu và mức kiểm chứng độc lập.
-6. Kiểm tra tính khả thi, trải nghiệm xác nhận và hành vi khi lỗi.
-7. Ghi rõ rủi ro còn lại và người có thẩm quyền quyết định.
+1. Identify actions and disputes to resolve.
+2. Identify parties capable of forging or altering evidence.
+3. Choose attribution level: session, account, organization, or individual under a specific model.
+4. Choose content-binding and key-protection mechanisms.
+5. Define retention duration and degree of independent verification.
+6. Verify feasibility, confirmation experience, and failure behavior.
+7. Document residual risks and the authorized decision-maker.
 
-Ví dụ, nếu hệ thống chỉ giữ log do ứng dụng ký, nó có thể cung cấp bằng chứng tổ chức ghi nhận thao tác từ một tài khoản. Không được trình bày cùng bằng chứng đó như sự bảo đảm rằng chỉ cá nhân dùng khóa riêng độc lập mới tạo được phê duyệt.
+For example, if a system keeps only application-signed logs, it can provide organizational evidence recording operations from an account. Do not present that same evidence as a guarantee that only an individual using an independent private key could have created the approval.
 
-Một biện pháp được thiết kế tốt vẫn có giới hạn: thiết bị người dùng bị chiếm, quy trình cấp danh tính sai hoặc sự thông đồng giữa các vai trò có thể nằm ngoài phần bảo vệ đã đạt. Cần nêu giới hạn và quyết định xử lý, không biến chúng thành cam kết tuyệt đối.
+A well-designed control still has limits: compromised user devices, flawed identity-provisioning processes, or collusion among roles may lie outside achieved protection. State limits and handling decisions rather than turning them into absolute guarantees.
 
-Nếu yêu cầu bắt buộc chưa đáp ứng, ghi trạng thái chưa đạt hoặc chưa đủ bằng chứng. Một quyết định ngoại lệ không làm thay đổi kết quả kỹ thuật.
+If mandatory requirements are unmet, record status as failing or insufficient evidence. An exception decision does not alter technical outcomes.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Bài 1: Log nói được điều gì?
+### Exercise 1: What can logs say?
 
-Ứng dụng ghi: “Tài khoản U đã duyệt lệnh P lúc T”. Quản trị viên có quyền sửa bảng log và trạng thái thanh toán.
+The application logs: "Account U approved order P at T." Administrators have permission to edit the log table and payment state.
 
-Có thể kết luận đã đạt chống chối bỏ trước quản trị viên độc hại không?
+Can non-repudiation against a malicious administrator be concluded?
 
-**Gợi ý:** chưa đủ. Cần mô hình bằng chứng có khả năng phát hiện hoặc hạn chế thao túng tương ứng, ràng buộc nội dung và căn cứ quy kết. Chỉ có một dòng log do cùng bên kiểm soát chưa đáp ứng mức tuyên bố đó.
+**Hint:** insufficient. An evidence model capable of detecting or restricting corresponding manipulation, content binding, and attribution basis is needed. A single log line controlled by the same party does not meet that claim.
 
-### Bài 2: Chữ ký đúng nhưng nội dung bị thay
+### Exercise 2: Valid signature but altered content
 
-Người dùng ký số tiền 1.000.000 VND cho người nhận A. Sau đó hệ thống sửa người nhận trong đối tượng được tham chiếu nhưng vẫn dùng cùng mã giao dịch.
+A user signs amount 1,000,000 VND for beneficiary A. Later the system modifies the beneficiary in the referenced object while keeping the same transaction ID.
 
-Chữ ký còn đủ để chứng minh phê duyệt cho người nhận mới không?
+Does the signature still suffice to prove approval for the new beneficiary?
 
-**Gợi ý:** không. Phải ràng buộc nội dung hoặc phiên bản người nhận được phê duyệt. Một tham chiếu thay đổi được có thể làm thiếu liên kết tới nội dung chính xác.
+**Hint:** no. The approved beneficiary content or version must be bound. A mutable reference can break linkage to the exact content.
 
-### Bài 3: Bằng chứng ký và kết quả nghiệp vụ
+### Exercise 3: Signed evidence and business outcome
 
-Máy chủ nhận một chữ ký hợp lệ nhưng bị lỗi trước khi ghi nhận quyết định. Một bộ phận khác dùng chữ ký đó để kết luận thanh toán đã hoàn tất.
+The server receives a valid signature but fails before recording the decision. Another department uses that signature to conclude the payment completed.
 
-**Gợi ý:** kết luận vượt quá bằng chứng. Chữ ký phê duyệt, biên nhận tiếp nhận và bằng chứng hoàn tất thanh toán là các sự kiện khác nhau. Hồ sơ phải phân biệt và liên kết chúng.
+**Hint:** the conclusion exceeds the evidence. Approval signature, receipt acknowledgement, and payment completion evidence are distinct events. Records must distinguish and link them.
 
-### Bài 4: Chọn kết luận khi khóa bị lộ
+### Exercise 4: Choosing conclusions upon key compromise
 
-Khóa bị phát hiện lộ hôm nay. Một hồ sơ có thời gian tự khai từ tuần trước nhưng không có thêm căn cứ thời gian đáng tin cậy.
+A key is discovered compromised today. A record has a self-asserted timestamp from last week without additional trustworthy time basis.
 
-Có thể mặc định hồ sơ được tạo trước lúc lộ khóa không?
+Can it be assumed the record was created prior to key compromise?
 
-**Gợi ý:** không. Thời điểm phát hiện không chắc là thời điểm xâm phạm, còn thời gian tự khai không chứng minh thời điểm thực. Cần dữ liệu bổ sung và kết luận có thể là chưa đủ bằng chứng.
+**Hint:** no. Discovery time is not necessarily compromise time, and self-asserted time does not prove actual creation time. Additional data is needed and the conclusion may be insufficient evidence.
 
-## 15. Câu hỏi trước khi chốt yêu cầu chống chối bỏ
+## 15. Questions before finalizing non-repudiation requirements
 
-- Cần chứng minh nguồn gốc, phê duyệt, tiếp nhận hay hoàn tất?
-- Bằng chứng gắn với chủ thể ở mức nào và ai quản lý khóa?
-- Nội dung chính xác, phiên bản, hành động và tenant đã được ràng buộc chưa?
-- Người xác nhận có được trình bày đúng nội dung cần phê duyệt không?
-- Xác minh bằng chứng có tách khỏi kiểm tra quyền nghiệp vụ không?
-- Hệ thống có chống sử dụng lại sai mục đích và tác động trùng không?
-- Trạng thái nghiệp vụ có luôn liên kết với hồ sơ đúng nghĩa không?
-- Bằng chứng thời gian xác nhận điều gì và không xác nhận điều gì?
-- Sau đổi khóa, hết hạn, sự cố và phục hồi còn kiểm tra được gì?
-- Kết luận có phản ánh đúng dữ liệu thiếu và giới hạn mô hình tin cậy không?
+- Do we need to prove origin, approval, receipt, or completion?
+- At what level does evidence bind to principals, and who manages keys?
+- Are exact content, version, action, and tenant bound?
+- Is the confirmer shown the exact content requiring approval?
+- Is evidence verification separated from business permission checks?
+- Does the system prevent improper reuse and duplicate side effects?
+- Does business state always meaningfully link to evidence records?
+- What does time evidence confirm and what does it not confirm?
+- What remains verifiable after key rotation, expiration, incidents, and recovery?
+- Do conclusions accurately reflect missing data and trust-model limits?
 
-Mục tiêu chống chối bỏ trở nên có thể triển khai khi hệ thống xác định rõ điều cần chứng minh, tạo bằng chứng ràng buộc đúng chủ thể và nội dung, bảo vệ bằng chứng trong vòng đời lưu giữ, đồng thời cung cấp cách kiểm chứng cùng giới hạn của kết luận.
+The non-repudiation objective becomes implementable when the system clearly defines what must be proved, produces evidence binding the right principal and content, protects evidence throughout its retention lifecycle, and provides verification methods alongside conclusion limits.

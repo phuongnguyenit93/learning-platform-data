@@ -1,79 +1,79 @@
-# Phát hiện account thiếu trong Account reconciliation của IAM
+# Detecting Missing Accounts in IAM Account Reconciliation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **account thiếu (missing account)** trong quá trình **account reconciliation**, phân biệt với account mồ côi (orphan), account bị vô hiệu, account chưa liên kết và quyền/nhóm bị thiếu.
-2. Xác định **account mong muốn (expected/desired)** từ nguồn nhân sự, chính sách IAM và trạng thái Joiner–Mover–Leaver (JML) thay vì coi mọi người đều cần account ở mọi ứng dụng.
-3. Thu thập **account thực tế (observed/actual)** từ IdP, directory, SaaS, ứng dụng nội bộ và các đích SCIM/API với mốc thời gian và phạm vi rõ ràng.
-4. Liên kết identity–account bằng ID đáng tin cậy; xử lý email đổi tên, account trùng, nhiều tenant, provisioning bất đồng bộ và dữ liệu kiểm kê chưa đầy đủ.
-5. Thiết kế thuật toán phát hiện, phân loại, xác minh và khắc phục account thiếu có cơ chế chống cấp nhầm quyền và chống tạo account trùng.
-6. Xây dựng quy trình cảnh báo, kiểm toán, SLA, đối soát sau sửa lỗi và chỉ số đánh giá chất lượng.
-7. Giải thích sự khác nhau giữa việc khắc phục thiếu account ở Joiner, thay đổi account khi Mover và cố ý không còn account khi Leaver.
+1. Explain **missing accounts** in **account reconciliation**, distinguishing them from orphan accounts, disabled accounts, unlinked accounts, and missing permissions/groups.
+2. Determine **expected/desired accounts** from HR sources, IAM policies, and Joiner–Mover–Leaver (JML) states rather than assuming everyone needs an account in every application.
+3. Collect **observed/actual accounts** from IdP, directories, SaaS, internal apps, and SCIM/API targets with clear timestamps and scope.
+4. Link identities and accounts using reliable IDs; handle email/name changes, duplicate accounts, multiple tenants, asynchronous provisioning, and incomplete inventory data.
+5. Design detection, classification, verification, and remediation algorithms for missing accounts with guardrails against over-provisioning and duplicate account creation.
+6. Build alerting, auditing, SLA, post-remediation reconciliation workflows, and quality metrics.
+7. Explain differences between remediating missing accounts on Joiner, changing accounts on Mover, and intentionally having no account on Leaver.
 
-## 1. Account reconciliation là gì?
+## 1. What Is Account Reconciliation?
 
-Trong **Identity and Access Management (IAM)**, **account reconciliation** là quá trình thu thập trạng thái thực tế từ các hệ thống đích, so sánh với trạng thái tài khoản/quyền mà tổ chức mong muốn theo chính sách, rồi xác định sai lệch cần điều tra hoặc xử lý.
+In **Identity and Access Management (IAM)**, **account reconciliation** is the process of collecting actual state from target systems, comparing it with the account/permission state the organization desires per policy, and identifying discrepancies requiring investigation or action.
 
-Ví dụ nhân viên Lan bắt đầu làm việc, được phê duyệt sử dụng cổng nhân sự và hệ thống quản lý công việc. IAM đã tạo identity nội bộ, nhưng kiểm tra ứng dụng quản lý công việc không tìm thấy account tương ứng. Đây **có thể** là tình trạng account thiếu; cũng có thể là ứng dụng chưa đồng bộ, account đã tồn tại dưới ID khác hoặc quyền sử dụng chỉ được cấp khi người dùng đăng nhập lần đầu.
+For instance, employee Lan starts work and is approved to use the HR portal and task management system. IAM created an internal identity, yet checking the task management app finds no corresponding account. This **may** be a missing account; it could also be that the app has not synced yet, the account exists under another ID, or access is only provisioned upon first login.
 
-**Phát hiện account thiếu** là bài toán trả lời câu hỏi:
+**Detecting missing accounts** is the problem of answering:
 
-> **Một account có bắt buộc phải tồn tại cho identity này ở hệ thống đích, tại thời điểm này, nhưng hiện không tìm thấy account hợp lệ nào đáp ứng yêu cầu đó hay không?**
+> **Must an account exist for this identity in the target system at this time, yet no valid account satisfying that requirement is currently found?**
 
-Để trả lời đúng phải có hai phía độc lập:
+Answering accurately requires two independent sides:
 
-- **Desired state:** account nào cần có, ở tenant/hệ thống nào, cho identity nào, vào thời điểm nào và với điều kiện gì.
-- **Actual state:** account nào hiện được quan sát ở đích, trạng thái gì, ánh xạ với identity nào và dữ liệu kiểm kê có đáng tin cậy hay không.
+- **Desired state:** which account is needed, in which tenant/system, for which identity, at what time, and under what conditions.
+- **Actual state:** which account is currently observed at the target, in what status, mapped to which identity, and whether inventory data is reliable.
 
-Chỉ nhìn account inventory rồi đếm “những người chưa có tài khoản” sẽ tạo nhiều cảnh báo sai nếu bỏ qua chính sách đủ điều kiện và trạng thái JML.
+Merely inspecting an account inventory and counting "people without accounts" creates many false alerts if eligibility policies and JML states are ignored.
 
-### 1.1. Những đối tượng thường bị nhầm lẫn
+### 1.1. Commonly Confused Objects
 
-| Khái niệm | Dấu hiệu | Ý nghĩa | Cách xử lý ban đầu |
+| Concept | Signal | Meaning | Initial handling |
 |---|---|---|---|
-| **Missing account** | Chính sách yêu cầu account, nhưng không thấy account hợp lệ trong đích đã kiểm kê tin cậy | Khả năng provisioning bị thiếu hoặc sai | Xác minh nguồn, mapping, thời điểm và trạng thái đích |
-| **Unlinked account** | Account tồn tại ở đích nhưng không liên kết được với identity mong muốn | Thiếu hoặc sai account correlation | Điều tra ID và nguồn, không tạo account mới ngay |
-| **Orphan account** | Account ở đích không có identity/owner/nhu cầu hợp lệ liên kết | Có thể là truy cập tồn dư hoặc account ngoài quản trị | Xác minh owner, đánh giá disable/revoke theo policy |
-| **Disabled account** | Account có tồn tại nhưng bị vô hiệu | Không nhất thiết “thiếu” về mặt tồn tại; có thể thiếu khả năng sử dụng | So với desired lifecycle/access state |
-| **Missing entitlement** | Account có nhưng thiếu role, group hoặc permission | Sai lệch phân quyền, không phải thiếu account | Reconcile entitlement riêng |
-| **Pending account** | Yêu cầu provisioning đang chờ hoặc trong cửa sổ đồng bộ | Có thể chưa tới hạn | Theo dõi deadline, không tạo trùng |
-| **Dormant account** | Account tồn tại nhưng lâu không được sử dụng | Chưa chắc sai, có thể dùng định kỳ | Xác minh nhu cầu và owner |
-| **Unknown / incomplete snapshot** | Không lấy được inventory đầy đủ từ ứng dụng | Chưa thể kết luận có account thiếu | Khắc phục thu thập và đánh dấu UNKNOWN |
+| **Missing account** | Policy requires an account, yet no valid account is seen in a trusted target inventory | Provisioning likely missed or failed | Verify source, mapping, timing, and target state |
+| **Unlinked account** | Account exists at target but cannot be linked to desired identity | Missing or faulty account correlation | Investigate IDs and sources; do not create new account right away |
+| **Orphan account** | Account at target has no valid linked identity/owner/need | Potential residual access or unmanaged account | Verify owner, evaluate disable/revoke per policy |
+| **Disabled account** | Account exists yet is disabled | Not necessarily "missing" in existence; may lack usability | Compare against desired lifecycle/access state |
+| **Missing entitlement** | Account exists yet lacks roles, groups, or permissions | Authorization discrepancy, not a missing account | Reconcile entitlements separately |
+| **Pending account** | Provisioning request is queued or within sync window | May not be overdue yet | Track deadline, avoid creating duplicates |
+| **Dormant account** | Account exists yet unused for a long time | Not necessarily wrong; may be used periodically | Verify business need and owner |
+| **Unknown / incomplete snapshot** | Cannot retrieve complete inventory from app | Cannot conclude an account is missing | Fix collection and mark `UNKNOWN` |
 
-Một account bị disable sau Leaver có thể được giữ để phục vụ audit và retention. Không được xem account đó là “thiếu” rồi kích hoạt lại vì vẫn thấy hồ sơ HR lịch sử.
+An account disabled after Leaver may be retained for audit and retention. It must not be treated as "missing" and reactivated just because a historical HR record still appears.
 
-### 1.2. “Không tìm thấy” khác “chắc chắn không tồn tại”
+### 1.2. "Not Found" Differs from "Definitely Does Not Exist"
 
-Giả sử API ứng dụng timeout hoặc tài khoản tích hợp chỉ đọc được 100 user đầu tiên. Kết quả truy vấn không thấy Lan **không phải bằng chứng đáng tin rằng account của Lan không tồn tại**.
+Suppose an app API times out or the integration account can only read the first 100 users. A query failing to find Lan is **not reliable proof that Lan's account does not exist**.
 
-Để kết luận, hệ thống cần xác định phạm vi kiểm kê, trạng thái phân trang, thời điểm snapshot, quyền của connector, tenant đang truy vấn và cách xử lý lỗi. Một số ứng dụng chỉ cho tìm theo email hoặc trả dữ liệu trễ, nên cần đối chiếu thêm bằng ID và bằng chứng provisioning.
+To conclude, the system must verify inventory scope, pagination state, snapshot timestamp, connector permissions, queried tenant, and error handling. Some applications only allow searching by email or return delayed data, so cross-checking with IDs and provisioning evidence is needed.
 
-## 2. Phạm vi bài toán và nguồn dữ liệu
+## 2. Problem Scope and Data Sources
 
-Một identity có thể tương ứng nhiều account theo ứng dụng, môi trường hoặc cấp đặc quyền. Vì vậy, đối soát nên diễn ra ở mức **identity × target system × account purpose**, không giả định quan hệ một–một cho toàn tổ chức.
+One identity may correspond to multiple accounts across applications, environments, or privilege tiers. Therefore, reconciliation should occur at the **`identity × target system × account purpose`** level rather than assuming an organization-wide one-to-one mapping.
 
-| Thành phần | Vai trò trong reconciliation | Ví dụ |
+| Component | Role in reconciliation | Example |
 |---|---|---|
-| **HRIS / nguồn nhà thầu** | Xác nhận quan hệ nhân sự, loại đối tượng, ngày hiệu lực | `personId`, trạng thái active, ngày bắt đầu |
-| **IAM / identity registry** | Quản lý identity ID, correlation và vòng đời | `identityId`, `lifecycleState` |
-| **IGA / policy engine** | Tính account/role cần có, approval và exception | Quyền cơ sở, entitlement theo công việc |
-| **IdP / directory** | Cung cấp account xác thực, group và trạng thái thực tế | Object ID, enabled/disabled, groups |
-| **SCIM / provisioning connector** | Tạo, cập nhật, tìm account và đồng bộ dữ liệu ở đích | `User.id`, `externalId`, `active` |
-| **Ứng dụng SaaS/nội bộ** | Nguồn thực tế cuối cùng của account và quyền tại ứng dụng | Local account ID, app role |
-| **PAM / cloud IAM** | Quản lý account đặc quyền và một số principal chuyên dụng | Privileged account, service principal |
-| **Audit / observability** | Ghi bằng chứng, sai lệch, retry và tiến độ khắc phục | Correlation ID, trạng thái readback |
+| **HRIS / contractor source** | Confirms HR relationship, subject type, effective dates | `personId`, active status, start date |
+| **IAM / identity registry** | Manages identity ID, correlation, and lifecycle | `identityId`, `lifecycleState` |
+| **IGA / policy engine** | Computes required accounts/roles, approvals, and exceptions | Birthright access, job-based entitlements |
+| **IdP / directory** | Provides authentication accounts, groups, and actual status | Object ID, enabled/disabled, groups |
+| **SCIM / provisioning connector** | Creates, updates, searches accounts, and syncs target data | `User.id`, `externalId`, `active` |
+| **SaaS / internal apps** | Ultimate actual source of accounts and app permissions | Local account ID, app role |
+| **PAM / cloud IAM** | Manages privileged accounts and specialized principals | Privileged account, service principal |
+| **Audit / observability** | Records evidence, discrepancies, retries, and remediation progress | Correlation ID, readback status |
 
-Nguồn HR có thẩm quyền quyết định **người có quan hệ làm việc hợp lệ hay không**, nhưng không nhất thiết quyết định ID account ở từng ứng dụng. Ngược lại, ứng dụng đích có thẩm quyền cho biết **account thực sự có mặt và có thể sử dụng ở đó hay không**.
+HR sources have authority over **whether a person has a valid employment relationship**, not necessarily over account IDs in each app. Conversely, the target application has authority on **whether the account actually exists and is usable there**.
 
-### 2.1. Không được đồng nhất mong muốn với yêu cầu đã gửi
+### 2.1. Do Not Equate Desired State with Sent Requests
 
-Một hệ thống có thể lưu lệnh `CREATE_USER` đã gửi thành công nhưng account vẫn chưa tồn tại vì connector chỉ nhận request và xử lý bất đồng bộ. **Desired state**, **provisioning request state** và **observed state** cần lưu riêng.
+A system might record a `CREATE_USER` command sent successfully while the account still does not exist because the connector only accepts the request and processes asynchronously. **Desired state**, **provisioning request state**, and **observed state** must be stored separately.
 
 ```mermaid
 flowchart LR
-    HR["HRIS / nguồn nhân sự"]
+    HR["HRIS / HR source"]
     IAM["IAM / IGA<br/>policy + desired accounts"]
     JOB["Provisioning jobs<br/>requested / applied"]
     IDP["IdP / Directory"]
@@ -91,41 +91,41 @@ flowchart LR
     REC --> AUD
 ```
 
-Nếu chỉ so sánh dữ liệu trong IAM với dữ liệu do IAM tự ghi “provisioned”, hệ thống có thể bỏ sót lỗi thực thi ở đích. **Reconciliation cần quan sát hệ thống đích**, không chỉ tin trạng thái workflow.
+Comparing only data inside IAM against IAM's own `"provisioned"` flag can miss execution failures at the target. **Reconciliation must observe target systems**, not merely trust workflow status.
 
-## 3. Cách quyết định account “phải tồn tại”
+## 3. How to Decide Whether an Account "Must Exist"
 
-Không phải mọi người đều cần account trong mọi ứng dụng. Để tính **expected account**, policy phải xét ít nhất các yếu tố:
+Not everyone needs an account in every app. To compute **expected accounts**, policies must consider at least:
 
-1. **Identity hợp lệ:** ID được liên kết với nguồn nhân sự/nguồn bảo trợ đúng đối tượng.
-2. **Trạng thái vòng đời:** Joiner đã đủ điều kiện, Mover đang có vai trò phù hợp, hay Leaver đã hết quyền?
-3. **Thời điểm hiệu lực:** account có được yêu cầu tồn tại ngay, hay chỉ khi bắt đầu làm việc?
-4. **Loại identity:** nhân viên, nhà thầu, đối tác, account đặc quyền hay workload.
-5. **Nhu cầu ứng dụng:** ứng dụng có thuộc tập quyền cơ sở hoặc có yêu cầu/phê duyệt hợp lệ?
-6. **Identity proofing:** mức tin cậy đã đủ để tạo/kích hoạt account theo policy chưa?
-7. **Ràng buộc môi trường và tenant:** đúng pháp nhân, tổ chức, dự án, production/test.
-8. **Kiểu provisioning:** account được tạo trước, theo sự kiện, hay chỉ **JIT** khi đăng nhập?
-9. **Ngoại lệ có thời hạn:** quyền trì hoãn, suspension, hold hoặc cấp tạm đã được phê duyệt.
+1. **Valid identity:** ID linked to the proper HR/sponsor source for the subject.
+2. **Lifecycle state:** is the Joiner eligible, does the Mover have a fitting role, or has the Leaver lost access?
+3. **Effective time:** is the account required immediately, or only when work starts?
+4. **Identity type:** employee, contractor, partner, privileged account, or workload.
+5. **Application need:** is the app part of birthright access, or is there a valid request/approval?
+6. **Identity proofing:** has assurance reached the level required by policy to create/activate the account?
+7. **Environment and tenant constraints:** correct legal entity, organization, project, production/test.
+8. **Provisioning mode:** pre-provisioned, event-driven, or **JIT** upon sign-in?
+9. **Time-bound exceptions:** deferred access, suspension, hold, or approved temporary grants.
 
-### 3.1. Ma trận trạng thái mục tiêu
+### 3.1. Target State Matrix
 
-| Ngữ cảnh | Desired account | Lý do |
+| Context | Desired account | Reason |
 |---|---|---|
-| Joiner chưa đến ngày bắt đầu, ứng dụng không pre-provision | **Không bắt buộc tồn tại ngay** | Chưa tới mốc hiệu lực |
-| Joiner đủ điều kiện, app thuộc birthright đã phê duyệt | **Phải có** theo SLA | Cần sẵn sàng cho công việc |
-| Joiner chưa hoàn thành proofing bắt buộc | **PENDING/HOLD** theo policy | Không kích hoạt quyền khi mức tin cậy chưa đạt |
-| Mover không còn làm việc với ứng dụng A | **Không còn được phép có account active**, hoặc cần deprovision theo policy | Ngăn quyền tích lũy |
-| Mover được duyệt ứng dụng B | **Phải có** khi đến hiệu lực và sau approval | Nhu cầu công việc mới |
-| Leaver đã đến ngày hiệu lực | **Không còn account có quyền hoạt động** | Thu hồi truy cập; bản ghi disabled có thể được giữ |
-| Ứng dụng dùng JIT provisioning | **Không nhất thiết có trước lần đăng nhập đầu** | Cách thiết kế ứng dụng |
-| Nhà thầu hết hạn hợp đồng | **Không có account active** | Sponsor/hiệu lực không còn |
-| Hệ thống đang có sự cố kiểm kê | **UNKNOWN** | Chưa đủ bằng chứng xác nhận sai lệch |
+| Joiner before start date, non-pre-provisioned app | **Not required immediately** | Effective milestone not reached |
+| Eligible Joiner, approved birthright app | **Must exist** per SLA | Must be ready for work |
+| Joiner missing mandatory proofing | **PENDING/HOLD** per policy | Do not activate access before assurance is met |
+| Mover no longer working with app A | **Active account no longer allowed**, or deprovision per policy | Prevent privilege accumulation |
+| Mover approved for app B | **Must exist** once effective and approved | New job requirement |
+| Leaver past effective date | **No active-access account remaining** | Revoke access; disabled record may be kept |
+| App uses JIT provisioning | **Need not exist prior to first sign-in** | Application design |
+| Contractor with expired contract | **No active account** | Sponsor/validity expired |
+| System experiencing inventory outage | **UNKNOWN** | Insufficient evidence to confirm discrepancy |
 
-Đặc biệt, phải phân biệt **account hiện hữu** với **account hoạt động**. Một chính sách có thể yêu cầu account disabled được giữ để audit, nhưng không cho phép truy cập.
+Specifically, distinguish **account existence** from **active account**. A policy may require retaining a disabled account for audit without permitting access.
 
-### 3.2. Ví dụ desired account record
+### 3.2. Example Desired Account Record
 
-Schema sau **chỉ là mô hình dữ liệu nội bộ minh họa**, không phải chuẩn SCIM:
+The following schema is **only an illustrative internal data model**, not a SCIM standard:
 
 ```json
 {
@@ -144,24 +144,24 @@ Schema sau **chỉ là mô hình dữ liệu nội bộ minh họa**, không ph�
 }
 ```
 
-Trong ví dụ này, ``desiredExistence=PRESENT` là mục tiêu tạo account; ``desiredEnabled=true` là yêu cầu sử dụng được. Hai thuộc tính nên tách nhau để nhận diện trường hợp “đã tạo nhưng đang disabled”.
+In this example, `desiredExistence=PRESENT` represents the account creation target; `desiredEnabled=true` is the usability requirement. Both attributes should stay separate to catch "created yet disabled" cases.
 
-## 4. Thu thập account thực tế từ hệ thống đích
+## 4. Collecting Actual Accounts from Target Systems
 
-Đối soát cần lấy **actual state** theo phạm vi đã công bố, thay vì chỉ nhìn những account từng được IAM cấp phát.
+Reconciliation must retrieve **actual state** per declared scope instead of inspecting only accounts previously provisioned by IAM.
 
-Các phương pháp phổ biến:
+Common methods:
 
-- Gọi API liệt kê/tìm User của IdP hoặc ứng dụng.
-- Dùng SCIM API `/Users`, nếu hệ thống đích hỗ trợ.
-- Đọc trạng thái tài khoản và membership qua directory connector.
-- Đối chiếu account registry của ứng dụng không hỗ trợ SCIM.
-- Với hệ thống legacy, dùng bản xuất dữ liệu có kiểm soát, mốc thời gian rõ và phương thức chứng thực độ đầy đủ.
-- Đối với cloud/PAM, dùng API liệt kê principal, role và credential theo phạm vi quyền được cấp.
+- Call User list/search APIs of the IdP or application.
+- Use SCIM `/Users` API if supported by the target system.
+- Read account statuses and memberships via directory connectors.
+- Cross-check account registries of apps lacking SCIM support.
+- For legacy systems, use controlled data exports with clear timestamps and completeness verification.
+- For cloud/PAM, use APIs listing principals, roles, and credentials within granted permission scopes.
 
-### 4.1. Một snapshot phải có metadata chất lượng
+### 4.1. A Snapshot Must Include Quality Metadata
 
-Ví dụ bản ghi kiểm kê:
+Example inventory record:
 
 ```json
 {
@@ -186,91 +186,91 @@ Ví dụ bản ghi kiểm kê:
 }
 ```
 
-Đây là schema minh họa. Trong thực tế, inventory lớn nên được xử lý theo trang/stream hoặc kho trung gian thay vì nhúng toàn bộ vào JSON.
+This is an illustrative schema. In practice, large inventories should be processed via paging/streams or staging stores rather than embedded wholesale in JSON.
 
-Nếu `isComplete=false`, **không được tự động kết luận hàng loạt account thiếu** chỉ từ dữ liệu chưa đầy đủ. Nên tạo sự kiện `INVENTORY_INCOMPLETE` và khắc phục lỗi collector.
+If `isComplete=false`, **never auto-conclude mass missing accounts** solely from incomplete data. Generate an `INVENTORY_INCOMPLETE` event and fix the collector error.
 
-### 4.2. Tính tươi mới và độ trễ
+### 4.2. Freshness and Latency
 
-Phải đánh giá:
+Evaluate:
 
-- Snapshot được lấy **trước hay sau** mốc account cần sẵn sàng?
-- Ứng dụng có **eventual consistency** hoặc trì hoãn đồng bộ không?
-- Connector có đủ quyền đọc mọi account trong tenant phù hợp không?
-- Có snapshot hoặc API response bị cache không?
-- Trang cuối của kết quả đã được tải thành công chưa?
-- Có bộ lọc vô tình loại account disabled, guest hoặc account thuộc nhóm khác không?
+- Was the snapshot taken **before or after** the account needed to be ready?
+- Does the application have **eventual consistency** or sync delays?
+- Does the connector have sufficient permissions to read all accounts in the proper tenant?
+- Are snapshots or API responses cached?
+- Was the final page of results loaded successfully?
+- Did any filter accidentally exclude disabled, guest, or differently grouped accounts?
 
-Một sự cố mà API trả kết quả rỗng có thể là **lỗi kiểm kê**, không phải hàng nghìn account bị mất cùng lúc.
+An incident where an API returns an empty result may be an **inventory failure**, not thousands of accounts vanishing simultaneously.
 
-## 5. Identity–account correlation: bước dễ gây sai nhất
+## 5. Identity–Account Correlation: The Most Error-Prone Step
 
-Trước khi đánh dấu “thiếu”, phải biết account thực tế có thể thuộc về identity nào. Cần ưu tiên các khóa **ổn định và có nguồn tin cậy**, ví dụ:
+Before flagging "missing," you must know which identity an actual account could belong to. Prioritize **stable, trusted-source** keys, e.g.:
 
-| Khóa | Vai trò | Độ tin cậy và lưu ý |
+| Key | Role | Reliability and notes |
 |---|---|---|
-| `identityId` | Khóa quản trị nội bộ | Chỉ tin khi mapping với đích được thiết lập hợp lệ |
-| `sourcePersonId` | Khóa HR/hợp đồng | Dùng để liên kết nguồn identity, không mặc định là ID account đích |
-| `targetAccountId` | ID user ở ứng dụng/SCIM server | Ưu tiên cho truy vấn trạng thái account đã biết |
-| `externalId` (SCIM) | ID do provisioning client định nghĩa | Chỉ có ý nghĩa khi connector đảm bảo cách ghi và phạm vi duy nhất phù hợp |
-| `idpObjectId` | ID trong IdP | Không tự suy ra ID của ứng dụng khác |
-| `userName` hoặc email | Thuộc tính đăng nhập/hiển thị | Có thể đổi, tái sử dụng hoặc trùng; không nên là khóa correlation duy nhất |
-| `tenantId`/`realm` | Phạm vi hệ thống | Phải kết hợp với account ID để tránh nhầm tenant |
+| `identityId` | Internal governance key | Trusted only when target mapping is validly established |
+| `sourcePersonId` | HR/contract key | Used to link identity sources; not the target account ID by default |
+| `targetAccountId` | User ID at app/SCIM server | Preferred for querying known account status |
+| `externalId` (SCIM) | ID set by provisioning client | Meaningful only when connector guarantees proper write logic and uniqueness scope |
+| `idpObjectId` | ID inside IdP | Do not infer IDs of other apps from it |
+| `userName` or `email` | Login/display attribute | Can change, be reused, or collide; should not be the sole correlation key |
+| `tenantId`/`realm` | System scope | Must combine with account ID to avoid tenant mix-ups |
 
-### 5.1. Các trạng thái correlation
+### 5.1. Correlation States
 
-Cần phân biệt:
+Distinguish:
 
-1. **MATCHED:** có bằng chứng một account thực tế ánh xạ đúng identity và mục đích.
-2. **NO_MATCH:** chưa thấy account hợp lệ trong snapshot đáng tin.
-3. **AMBIGUOUS:** có nhiều ứng viên hoặc dữ liệu không thống nhất, chưa quyết định được.
-4. **UNTRUSTED_MATCH:** chỉ khớp tên/email, chưa đủ bằng chứng để gộp.
-5. **UNOBSERVABLE:** không thể xác minh vì collector/API lỗi hoặc thiếu quyền.
+1. **MATCHED:** evidence shows an actual account maps to the right identity and purpose.
+2. **NO_MATCH:** no valid account seen in a reliable snapshot.
+3. **AMBIGUOUS:** multiple candidates or inconsistent data; undecided.
+4. **UNTRUSTED_MATCH:** only name/email matched; insufficient evidence to merge.
+5. **UNOBSERVABLE:** cannot verify due to collector/API error or insufficient permissions.
 
-Chỉ trong một số trường hợp **NO_MATCH sau đầy đủ điều kiện** mới tạo kết luận missing account. Với `AMBIGUOUS`, tạo account mới ngay có thể sinh account trùng và liên kết nhầm dữ liệu của người khác.
+Only in **`NO_MATCH` after all conditions are met** should a missing account conclusion be formed. With `AMBIGUOUS`, creating a new account immediately risks spawning duplicates and mixing up another person's data.
 
-### 5.2. Ví dụ trùng email sau tái tuyển dụng
+### 5.2. Example of Email Collision After Rehire
 
-Nhân viên An nghỉ việc năm trước, ứng dụng giữ account disabled để lưu dữ liệu. Năm nay An quay lại với cùng email nhưng HR phát hợp đồng mới. Trước khi tạo account mới, IAM phải:
+Employee An left last year; the app retained the disabled account for data preservation. This year An returns with the same email, and HR issues a new contract. Before creating a new account, IAM must:
 
-- Xác định có phải cùng một identity theo chính sách tổ chức không.
-- Xem trạng thái account cũ và nguyên nhân disabled.
-- Kiểm tra role, dữ liệu sở hữu, session/token cũ và retention.
-- Xác minh điều kiện Joiner/rehire và proofing cần thiết.
-- Tính quyền mới theo chính sách hiện tại thay vì tự bật account với toàn bộ quyền cũ.
+- Determine whether it is the same identity per organizational policy.
+- Inspect the old account's state and why it was disabled.
+- Check roles, owned data, old sessions/tokens, and retention.
+- Verify Joiner/rehire eligibility and required proofing.
+- Compute new permissions per current policy instead of re-enabling the account with all old permissions.
 
-Một lần tìm theo email có thể đưa ra ứng viên, **không được thay thế quyết định correlation có kiểm chứng**.
+An email lookup can surface candidates, **never replace verified correlation decisions**.
 
-## 6. Thuật toán phát hiện account thiếu
+## 6. Missing Account Detection Algorithm
 
-Bài toán tập hợp có thể viết đơn giản:
+The set problem can be written simply:
 
 ```text
-ExpectedAccountKeys = tập account phải hiện hữu, đủ điều kiện, đã đến hạn
-ObservedAccountKeys = tập account kiểm kê được và match tin cậy
+ExpectedAccountKeys = accounts that must exist, are eligible, and are due
+ObservedAccountKeys = inventoried accounts with trusted matches
 MissingCandidates = ExpectedAccountKeys - ObservedAccountKeys
 ```
 
-Nhưng trong thực tế phải xử lý account disabled, account chưa đến hạn, mapping mơ hồ và snapshot không đầy đủ. Nên xây dựng **phân loại sai lệch**, không chỉ phép trừ hai tập.
+In practice, however, disabled accounts, accounts not yet due, ambiguous mappings, and incomplete snapshots must be handled. Build a **discrepancy classifier**, not merely set subtraction.
 
-### 6.1. Bảng quyết định
+### 6.1. Decision Table
 
-| Desired state | Actual state | Snapshot | Kết quả |
+| Desired state | Actual state | Snapshot | Result |
 |---|---|---|---|
-| Không yêu cầu account | Không thấy | Đầy đủ | Không có vấn đề |
-| Account bắt buộc, đã đến hạn | Không thấy match | Đầy đủ và mapping đáng tin | **MISSING_ACCOUNT_CANDIDATE** |
-| Account bắt buộc, đã đến hạn | Tồn tại đúng account, active đúng | Đầy đủ | **IN_SYNC** |
-| Account bắt buộc, đã đến hạn | Tồn tại nhưng disabled | Đầy đủ | **ACCOUNT_STATE_MISMATCH** |
-| Account bắt buộc, đã đến hạn | Account có nhưng chưa link | Đầy đủ | **UNLINKED_ACCOUNT_REVIEW** |
-| Account bắt buộc, đã đến hạn | Nhiều account khả nghi | Đầy đủ | **AMBIGUOUS_CORRELATION** |
-| Account bắt buộc nhưng chưa tới SLA | Chưa thấy | Đầy đủ | **PROVISIONING_PENDING** |
-| Account bắt buộc | Không thấy | Không đầy đủ/hết hạn | **INVENTORY_UNKNOWN** |
-| Leaver đã hiệu lực | Account active | Đầy đủ | **RESIDUAL_ACTIVE_ACCOUNT** |
-| Leaver đã hiệu lực | Account disabled được giữ | Đầy đủ | Theo policy retention, thường không phải missing |
+| Account not required | Not seen | Complete | No issue |
+| Account required, due | No match seen | Complete and reliable mapping | **MISSING_ACCOUNT_CANDIDATE** |
+| Account required, due | Right account exists, properly active | Complete | **IN_SYNC** |
+| Account required, due | Exists yet disabled | Complete | **ACCOUNT_STATE_MISMATCH** |
+| Account required, due | Account exists yet unlinked | Complete | **UNLINKED_ACCOUNT_REVIEW** |
+| Account required, due | Multiple suspect accounts | Complete | **AMBIGUOUS_CORRELATION** |
+| Account required yet SLA not reached | Not seen yet | Complete | **PROVISIONING_PENDING** |
+| Account required | Not seen | Incomplete/expired | **INVENTORY_UNKNOWN** |
+| Leaver effective | Active account | Complete | **RESIDUAL_ACTIVE_ACCOUNT** |
+| Leaver effective | Disabled account retained | Complete | Per retention policy, usually not missing |
 
-**MISSING_ACCOUNT_CANDIDATE** là tín hiệu cần xác minh lại, không phải chỉ thị tạo user ngay lập tức.
+**MISSING_ACCOUNT_CANDIDATE** is a signal requiring re-verification, not an immediate command to create a user.
 
-### 6.2. Pseudocode đối soát an toàn
+### 6.2. Safe Reconciliation Pseudocode
 
 ```text
 function reconcileAccount(identity, target, now):
@@ -316,30 +316,30 @@ function reconcileAccount(identity, target, now):
     return routeToSafeVerificationAndRemediation(candidate)
 ```
 
-Đây là pseudocode minh họa. Trong triển khai thật, cần thêm transaction/optimistic locking, giới hạn API, thứ tự sự kiện, nhiều account hợp lệ cho cùng identity và cơ chế tránh race condition. **Tuyệt đối không dùng “không có kết quả API” làm căn cứ tự động tạo account hàng loạt khi chưa biết API đã trả hết dữ liệu hay chưa.**
+This is illustrative pseudocode. Real implementations require transactions/optimistic locking, API limits, event ordering, multiple valid accounts per identity, and race-condition prevention. **Never use "empty API result" as a basis to bulk-create accounts without knowing whether the API returned complete data.**
 
-### 6.3. Phân biệt kết quả trạng thái tồn tại và khả năng sử dụng
+### 6.3. Separating Existence State from Usability
 
-Một account có thể:
+An account can be:
 
-- **Exists = true, active = false:** đã có bản ghi nhưng đăng nhập đang bị khóa.
-- **Exists = true, active = true, permission = missing:** account sẵn sàng nhưng quyền nhóm/role còn thiếu.
-- **Exists = true, active = true, login blocked:** policy MFA/conditional access hoặc trạng thái hợp đồng không cho truy cập.
-- **Exists = false:** không tìm thấy account trong phạm vi quan sát đáng tin.
-- **Exists = unknown:** chưa có bằng chứng inventory.
+- **Exists = true, active = false:** record exists, but login is locked.
+- **Exists = true, active = true, permission = missing:** account is ready, but group/role permissions are missing.
+- **Exists = true, active = true, login blocked:** MFA/conditional access policy or contract status denies access.
+- **Exists = false:** account not found within a reliable observation scope.
+- **Exists = unknown:** no inventory evidence available.
 
-Chỉ trường hợp thứ tư mới là **thiếu account về mặt tồn tại**, và chỉ khi desired state thực sự yêu cầu nó. Những trường hợp khác cần workflow sửa account state, entitlement hoặc xác thực riêng.
+Only the fourth case is a **missing account in terms of existence**, and only when desired state actually requires it. The other cases require separate account-state, entitlement, or authentication remediation workflows.
 
-## 7. SCIM hỗ trợ kiểm tra như thế nào?
+## 7. How Does SCIM Support Inspection?
 
-**SCIM 2.0 (System for Cross-domain Identity Management)** có thể cung cấp API quản trị user/group từ IdP/IAM đến ứng dụng. Trong SCIM:
+**SCIM 2.0 (System for Cross-domain Identity Management)** can provide user/group management APIs from IdP/IAM to applications. In SCIM:
 
-- `User.id` là ID do service provider cấp trong phạm vi đích.
-- `externalId` là giá trị do provisioning client cung cấp để hỗ trợ correlation.
-- `userName` là tên định danh người dùng ở service provider, không nên mặc định bất biến.
-- `active` phản ánh trạng thái active theo semantics của service provider.
+- `User.id` is the ID assigned by the service provider within the target scope.
+- `externalId` is the value supplied by the provisioning client to aid correlation.
+- `userName` is the user identifier at the service provider, which should not be assumed immutable.
+- `active` reflects the active status per the service provider's semantics.
 
-Ví dụ truy vấn account nếu đã có ID đích:
+Example account lookup if target ID is already known:
 
 ```http
 GET /scim/v2/Users/{targetUserId}
@@ -347,7 +347,7 @@ Authorization: Bearer <redacted>
 Accept: application/scim+json
 ```
 
-Nếu connector hỗ trợ filter, có thể tìm bằng khóa externalId đã được gán đáng tin cậy:
+If the connector supports filtering, you can search via a reliably assigned `externalId`:
 
 ```http
 GET /scim/v2/Users?filter=externalId%20eq%20%22IDN-2048%22
@@ -355,207 +355,207 @@ Authorization: Bearer <redacted>
 Accept: application/scim+json
 ```
 
-Phần query đã URL-encode để minh họa. SCIM server có thể giới hạn khả năng filter, các thuộc tính được phép tìm kiếm hoặc phạm vi tenant. Kết quả 0, lỗi 404, lỗi 403 và timeout cần xử lý **khác nhau**:
+The query part is URL-encoded for illustration. A SCIM server may restrict filter capabilities, searchable attributes, or tenant scope. Zero results, 404, 403, and timeouts must be handled **differently**:
 
-| Phản hồi | Diễn giải khả dĩ | Hành động |
+| Response | Possible interpretation | Action |
 |---|---|---|
-| `200` và tìm thấy một user đúng mapping | Account có tồn tại | Kiểm tra trạng thái/entitlement |
-| `200` và `totalResults=0` trong truy vấn đáng tin | Có thể không có match | Kiểm tra loại query, tenant và dữ liệu đồng bộ |
-| `404` cho ID đích đã biết | Account có thể không còn tại đích hoặc ID sai | Kiểm tra thời điểm, mapping, nguồn inventory |
-| `401/403` | Connector thiếu xác thực/quyền truy cập | Không kết luận account thiếu |
-| `429` | Bị giới hạn tốc độ | Backoff, retry có kiểm soát |
-| `5xx`, timeout | Lỗi dịch vụ/kết nối | Đánh dấu UNKNOWN, retry/alert |
-| Nhiều kết quả hoặc trùng correlation | Không rõ đúng account | Manual review, chặn tạo trùng |
+| `200` and one mapped user found | Account exists | Inspect status/entitlements |
+| `200` and `totalResults=0` on a reliable query | Potentially no match | Check query type, tenant, and sync data |
+| `404` for a known target ID | Account may no longer exist at target or ID is wrong | Check timing, mapping, inventory source |
+| `401/403` | Connector lacks authentication/access rights | Do not conclude account is missing |
+| `429` | Rate limited | Backoff, controlled retry |
+| `5xx`, timeout | Service/connection failure | Mark `UNKNOWN`, retry/alert |
+| Multiple results or correlation collision | Unclear which account is right | Manual review, block duplicate creation |
 
-### 7.1. SCIM active=false không phải missing account
+### 7.1. SCIM `active=false` Is Not a Missing Account
 
-Một `User` có `active=false` vẫn là resource tồn tại. Nếu identity đã Leaver, đây có thể là kết quả mong muốn. Nếu Joiner đã được duyệt account active, cần phân loại **ACCOUNT_DISABLED_UNEXPECTEDLY**, không tạo thêm account mới chỉ vì người dùng chưa đăng nhập được.
+A `User` with `active=false` is still an existing resource. If the identity is a Leaver, this may be the desired outcome. If a Joiner is approved for an active account, classify it as **`ACCOUNT_DISABLED_UNEXPECTEDLY`**; do not create a new account simply because the user cannot sign in.
 
-### 7.2. SCIM Group và quyền ứng dụng cũng là lớp riêng
+### 7.2. SCIM Groups and Application Permissions Are Also Separate Layers
 
-Ngay cả khi `User` tồn tại, ứng dụng có thể thiếu membership trong `Group`, app-local role hoặc entitlement. Đó là **missing access/entitlement**, không nhất thiết missing account. Có ứng dụng quản trị quyền qua group trong SCIM; có ứng dụng nhận role qua SSO token hoặc API riêng.
+Even when a `User` exists, the application may lack `Group` memberships, app-local roles, or entitlements. That is **missing access/entitlement**, not necessarily a missing account. Some apps manage access via SCIM groups; others receive roles via SSO tokens or separate APIs.
 
-Sự khác nhau quan trọng:
+Key distinctions:
 
 ```text
-Account existence   → User resource có tồn tại?
-Account activation  → User được phép xác thực?
-Group membership    → User thuộc nhóm nào?
-Entitlement         → App thực sự cho thao tác nào?
-Session/token       → Đường truy cập đã phát hành còn hiệu lực?
+Account existence   → Does the User resource exist?
+Account activation  → Is the User allowed to authenticate?
+Group membership    → Which groups does the User belong to?
+Entitlement         → Which actions does the App actually permit?
+Session/token       → Are issued access paths still valid?
 ```
 
-Mỗi lớp có chính sách và bằng chứng riêng; reconciliation account không nên tuyên bố đã xác minh toàn bộ authorization khi mới kiểm tra `User`.
+Each layer has its own policy and evidence; account reconciliation must not claim full authorization verification when only checking `User`.
 
-## 8. Account thiếu trong Joiner–Mover–Leaver
+## 8. Missing Accounts in Joiner–Mover–Leaver
 
-### 8.1. Joiner: tình huống điển hình
+### 8.1. Joiner: Typical Scenario
 
-Một nhân viên mới có identity hợp lệ và đã đủ điều kiện sử dụng ứng dụng cơ sở, nhưng provisioning connector lỗi. Sau SLA, target snapshot đáng tin không có account.
+A new hire has a valid identity and is eligible for baseline apps, yet the provisioning connector fails. Past SLA, a reliable target snapshot lacks the account.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Kiểm tra nguồn HR và identity proofing theo chính sách.
-2. Xác định target app là birthright hay quyền được phê duyệt.
-3. Xác minh mốc account phải sẵn sàng.
-4. Tìm account theo ID đáng tin; nếu có account ứng viên, review mapping.
-5. Xem job provisioning lỗi, pending hoặc bị duplicate request.
-6. Nếu thật sự thiếu và vẫn đủ điều kiện, kích hoạt **provisioning lại có kiểm soát**.
-7. Đọc lại account tại app, kiểm tra trạng thái active/role theo policy.
-8. Ghi audit và cảnh báo nếu chưa hoàn thành.
+1. Check HR source and identity proofing per policy.
+2. Determine whether the target app is birthright or approved access.
+3. Verify the deadline by which the account must be ready.
+4. Search for accounts via trusted IDs; if a candidate account exists, review the mapping.
+5. Inspect failed, pending, or duplicated provisioning jobs.
+6. If truly missing and still eligible, trigger **controlled re-provisioning**.
+7. Read back the account at the app, verify active status/roles per policy.
+8. Log audit and alert if incomplete.
 
-**Không cấp đặc quyền chỉ để bù cho việc account chưa được tạo.** Giai đoạn sửa lỗi vẫn phải dùng quyền tối thiểu và approval hợp lệ.
+**Do not grant elevated privileges just to compensate for an uncreated account.** Remediation still requires least privilege and valid approvals.
 
-### 8.2. Mover: có thể cần account mới ở ứng dụng khác
+### 8.2. Mover: May Need a New Account in Another Application
 
-Khi Lan chuyển từ Sales sang Finance, có thể phải mất quyền CRM và được cấp account ở ứng dụng tài chính.
+When Lan transfers from Sales to Finance, CRM access may need removal while an account in the financial app is granted.
 
-Nếu Finance app chưa có account sau mốc Mover được phê duyệt, đó có thể là **missing account** ở đích mới. Còn account CRM cũ vẫn active là **residual access**, không phải missing account. Cả hai sai lệch có thể tồn tại đồng thời.
+If the Finance app lacks an account after the approved Mover effective time, that may be a **missing account** at the new target. Meanwhile, the old CRM account remaining active is **residual access**, not a missing account. Both discrepancies can coexist simultaneously.
 
 ```text
-Desired sau Mover (minh họa):
-  CRM/Sales: không còn access active
-  Finance App: account active theo role được duyệt
-  HR Portal: account vẫn active
+Desired post-Mover (illustrative):
+  CRM/Sales: no active access remaining
+  Finance App: active account per approved role
+  HR Portal: account remains active
 
 Actual:
-  CRM/Sales: account vẫn active             → RESIDUAL_ACCESS
-  Finance App: chưa có account              → MISSING_ACCOUNT_CANDIDATE
-  HR Portal: account active, đúng mapping   → IN_SYNC
+  CRM/Sales: account still active             → RESIDUAL_ACCESS
+  Finance App: no account yet                 → MISSING_ACCOUNT_CANDIDATE
+  HR Portal: active account, valid mapping    → IN_SYNC
 ```
 
-Không nên xử lý “chuyển phòng ban” bằng cách sao chép tất cả nhóm Sales sang Finance. Cần tính lại desired accounts/roles và thu hồi quyền cũ.
+Do not handle department transfers by copying all Sales groups to Finance. Recompute desired accounts/roles and revoke old permissions.
 
-### 8.3. Leaver: vắng mặt là đúng, active là sai
+### 8.3. Leaver: Absence Is Right, Active Is Wrong
 
-Khi một nhân viên đã nghỉ việc, policy thường yêu cầu không còn account hoạt động. Nếu ứng dụng trả 0 account vì đã xóa theo lịch hợp lệ, đây **không phải missing account cần tạo lại**. Nếu app vẫn giữ account disabled để bảo toàn dữ liệu, điều đó có thể đúng.
+When an employee leaves, policy typically requires no active accounts remain. If an app returns 0 accounts because it was deleted on schedule, that is **not a missing account needing recreation**. If the app retains a disabled account for data preservation, that may be right.
 
-Ngược lại, account còn active sau mốc Leaver là bất thường nghiêm trọng. Sai lệch phải ưu tiên **thu hồi quyền**, không phải “khôi phục dữ liệu mong muốn” từ trạng thái trước đó.
+Conversely, an account remaining active after the Leaver cutoff is a serious anomaly. Remediation must prioritize **revoking access**, not "restoring desired data" from an earlier state.
 
-Cần chống event Joiner/Mover cũ được gửi lại sau Leaver rồi tự kích hoạt hoặc cấp mới account đã bị thu hồi.
+Prevent old Joiner/Mover events from being replayed after Leaver and automatically reactivating or re-creating revoked accounts.
 
-### 8.4. Rehire và account cũ
+### 8.4. Rehire and Old Accounts
 
-Với nhân viên tái tuyển dụng, IAM có thể chọn tái sử dụng account disabled hoặc tạo account mới tùy chính sách, khả năng ứng dụng và yêu cầu retention. Trước khi quyết định:
+For rehires, IAM may choose to reuse a disabled account or create a new one depending on policy, app capability, and retention needs. Before deciding:
 
-- Xác minh person–identity correlation, hợp đồng mới và proofing.
-- Kiểm tra account cũ, quyền trước đây và dữ liệu cần bảo toàn.
-- Thu hồi session/token cũ và kiểm soát cách kích hoạt lại.
-- Tính desired access từ chính sách hiện tại, **không tự khôi phục toàn bộ role cũ**.
+- Verify person–identity correlation, the new contract, and proofing.
+- Inspect the old account, prior permissions, and data to preserve.
+- Revoke old sessions/tokens and control how reactivation occurs.
+- Compute desired access from current policy; **do not auto-restore all old roles**.
 
-Nếu correlation chưa rõ, không nên xem đó là “missing account” để tạo thêm user trùng.
+If correlation is unclear, do not treat it as a "missing account" to spawn duplicate users.
 
-## 9. JIT provisioning và những ngoại lệ hợp lệ
+## 9. JIT Provisioning and Valid Exceptions
 
-Một số ứng dụng chỉ tạo account khi người dùng đăng nhập thành công lần đầu (**Just-in-Time / JIT provisioning**). Khi đó **không thấy account trước lần đăng nhập đầu** có thể là đúng theo thiết kế.
+Some applications create an account only upon the user's first successful sign-in (**Just-in-Time / JIT provisioning**). In that case, **not seeing an account before first login** may be right by design.
 
-Do vậy, expected state nên có thuộc tính `provisioningMode`:
+Thus, expected state should carry a `provisioningMode` attribute:
 
-| Mode | Ý nghĩa | Cách đánh giá account thiếu |
+| Mode | Meaning | How to evaluate missing account |
 |---|---|---|
-| `PREPROVISIONED` | Account phải sẵn sàng trước mốc bắt đầu | Có thể cảnh báo khi quá hạn |
-| `EVENT_DRIVEN` | Account được cấp bởi Joiner/Mover/approval event | Đối soát sau sự kiện và SLA |
-| `JIT_ON_FIRST_LOGIN` | Account được tạo khi đăng nhập đầu tiên | Không báo thiếu chỉ vì chưa đăng nhập |
-| `MANUAL_APPROVAL` | Có người duyệt trước khi tạo | Chỉ yêu cầu khi approval đã hợp lệ |
-| `NOT_APPLICABLE` | Identity không cần app này | Không tạo expectation |
-| `RETAIN_DISABLED` | Giữ account bị khóa phục vụ audit/retention | Không coi disabled là thiếu |
+| `PREPROVISIONED` | Account must be ready prior to start time | Can alert when overdue |
+| `EVENT_DRIVEN` | Account provisioned by Joiner/Mover/approval event | Reconcile after event and SLA |
+| `JIT_ON_FIRST_LOGIN` | Account created on first login | Do not flag missing solely for not having logged in yet |
+| `MANUAL_APPROVAL` | Human approval required prior to creation | Required only once approval is valid |
+| `NOT_APPLICABLE` | Identity does not need this app | Do not create expectation |
+| `RETAIN_DISABLED` | Keep locked account for audit/retention | Do not treat disabled as missing |
 
-Một vấn đề khác là **ứng dụng chỉ cho phép account có role được gán từ IdP**, nhưng không có API lấy inventory trước JIT. Trong trường hợp đó, reconciliation có thể kiểm tra **eligibility/assignment** thay vì khẳng định account tồn tại. Phải báo rõ giới hạn quan sát.
+Another issue is an **app allowing accounts with IdP-assigned roles**, yet lacking an inventory API prior to JIT. In such cases, reconciliation can check **eligibility/assignment** instead of asserting account existence. Observation limitations must be clearly reported.
 
-## 10. Phát hiện, xác minh và khắc phục an toàn
+## 10. Safe Detection, Verification, and Remediation
 
-Một workflow có thể chia thành:
+A workflow can be structured as:
 
 ```mermaid
 flowchart TD
-    A["Tính desired account từ HR, IAM, policy"]
-    B{"Identity đủ điều kiện<br/>và đã đến hạn?"}
-    C["Đọc actual inventory từ đích"]
-    D{"Snapshot đầy đủ,<br/>đúng tenant và tươi?"}
+    A["Compute desired account from HR, IAM, policy"]
+    B{"Identity eligible<br/>and due?"}
+    C["Read actual inventory from target"]
+    D{"Snapshot complete,<br/>right tenant, and fresh?"}
     E["Identity-account correlation"]
-    F{"Có account match<br/>đáng tin?"}
-    G["So trạng thái active, quyền"]
-    H["Kiểm tra job pending, SLA,<br/>source version mới nhất"]
-    I{"Xác nhận thiếu thật?"}
+    F{"Trusted account<br/>match found?"}
+    G["Compare active status, permissions"]
+    H["Check pending jobs, SLA,<br/>latest source version"]
+    I{"Confirmed truly missing?"}
     J["MISSING_ACCOUNT_CANDIDATE"]
-    K["Review hoặc reprovision<br/>theo policy có kiểm soát"]
-    L["Readback + audit + đóng exception"]
-    X["Không báo missing / chờ đủ điều kiện"]
+    K["Review or reprovision<br/>under controlled policy"]
+    L["Readback + audit + close exception"]
+    X["Do not report missing / wait for eligibility"]
     Y["Collector incident / UNKNOWN"]
     Z["Manual correlation review"]
     A --> B
-    B -->|"Không"| X
-    B -->|"Có"| C
+    B -->|"No"| X
+    B -->|"Yes"| C
     C --> D
-    D -->|"Không"| Y
-    D -->|"Có"| E
+    D -->|"No"| Y
+    D -->|"Yes"| E
     E --> F
-    F -->|"Có"| G
+    F -->|"Yes"| G
     G --> L
-    F -->|"Mơ hồ"| Z
-    F -->|"Không"| H
+    F -->|"Ambiguous"| Z
+    F -->|"No"| H
     H --> I
-    I -->|"Chưa"| X
-    I -->|"Có"| J
+    I -->|"Not yet"| X
+    I -->|"Yes"| J
     J --> K
     K --> L
 ```
 
-**Không phải mọi missing-account candidate đều được tự động tạo mới.** Chính sách tự sửa lỗi phải kiểm tra:
+**Not every missing-account candidate should be automatically created.** Auto-remediation policies must check:
 
-1. Account còn cần thiết và được phê duyệt đúng thời điểm không?
-2. Target system và tenant có đúng không?
-3. ID tài khoản cũ có đang bị soft-delete hoặc retained không?
-4. Có account chưa link hoặc account trùng username/email không?
-5. Có yêu cầu provisioning trước đó đang xử lý không?
-6. Connector có đủ quyền và việc tạo có thể rollback an toàn không?
-7. Khi tạo xong, có bị gán nhóm/role vượt policy hay không?
-8. Có giới hạn tạo hàng loạt và cảnh báo khi phát hiện tăng đột biến không?
+1. Is the account still needed and properly approved at this time?
+2. Are target system and tenant correct?
+3. Is an old account ID soft-deleted or retained?
+4. Are there unlinked accounts or colliding usernames/emails?
+5. Is a previous provisioning request still in progress?
+6. Does the connector have sufficient rights and can creation be safely rolled back?
+7. Upon creation, will groups/roles exceeding policy be assigned?
+8. Are there bulk-creation limits and alerts on sudden spikes?
 
-### 10.1. Cần checkpoint trước khi reprovision
+### 10.1. Pre-Reprovision Checkpoints
 
-Một lỗi phổ biến: API search timeout trả danh sách rỗng, hệ thống tự tạo hàng trăm account trùng. Để ngăn, chỉ cho phép **reprovision** khi:
+A common mistake: a search API times out returning an empty list, and the system auto-creates hundreds of duplicate accounts. To prevent this, allow **reprovision** only when:
 
-- Snapshot hoặc truy vấn được xác minh đáng tin.
-- Target ID và correlation được kiểm tra không mơ hồ.
-- Desired state chưa thay đổi sang Mover/Leaver/suspension.
-- Không có job tạo account đang chạy.
-- Phạm vi quyền tạo mới đúng policy và có approval nếu cần.
-- Có idempotency key hoặc cơ chế kiểm tra tồn tại trước/sau ghi.
-- Có giới hạn tốc độ/số lượng và kill switch cho đợt xử lý sai.
+- The snapshot or query is verified reliable.
+- Target ID and correlation are verified unambiguous.
+- Desired state has not changed to Mover/Leaver/suspension.
+- No account creation job is already running.
+- Newly created access scope complies with policy and approvals if needed.
+- An idempotency key or pre/post-write existence check is present.
+- Rate/volume limits and a kill switch exist for faulty batches.
 
-### 10.2. Trạng thái xử lý sai lệch
+### 10.2. Discrepancy Handling States
 
-| Trạng thái nội bộ | Ý nghĩa |
+| Internal status | Meaning |
 |---|---|
-| `DETECTED` | Phát hiện khác biệt ban đầu |
-| `VERIFYING` | Kiểm tra dữ liệu nguồn, inventory, correlation và job |
-| `WAITING_FOR_CONSISTENCY` | Trong cửa sổ đồng bộ cho phép |
-| `CORRELATION_REVIEW` | Mapping mơ hồ hoặc chỉ khớp không đáng tin |
-| `CONFIRMED_MISSING` | Đủ bằng chứng account cần có nhưng không tồn tại |
-| `REMEDIATION_REQUESTED` | Đã yêu cầu xử lý |
-| `REMEDIATION_APPLIED` | API/connector báo đã thao tác |
-| `VERIFIED` | Readback xác nhận account và trạng thái mong muốn |
-| `EXCEPTION_OPEN` | Chưa thể sửa, có owner và SLA |
-| `CLOSED_NOT_APPLICABLE` | Kết luận account không cần tạo theo policy |
+| `DETECTED` | Initial discrepancy spotted |
+| `VERIFYING` | Checking source data, inventory, correlation, and jobs |
+| `WAITING_FOR_CONSISTENCY` | Within allowed sync window |
+| `CORRELATION_REVIEW` | Mapping ambiguous or only untrusted matches exist |
+| `CONFIRMED_MISSING` | Sufficient evidence account should exist yet does not |
+| `REMEDIATION_REQUESTED` | Action requested |
+| `REMEDIATION_APPLIED` | API/connector reported operation executed |
+| `VERIFIED` | Readback confirms account and desired state |
+| `EXCEPTION_OPEN` | Cannot fix yet; has owner and SLA |
+| `CLOSED_NOT_APPLICABLE` | Concluded account need not be created per policy |
 
-Đây là **mô hình workflow tham khảo**, không phải trạng thái chuẩn SCIM.
+This is a **reference workflow model**, not standard SCIM statuses.
 
-## 11. Retry và sự kiện không đúng thứ tự
+## 11. Retries and Out-of-Order Events
 
-Trong tích hợp nhiều hệ thống, lỗi timeout không chứng minh yêu cầu chưa được xử lý. Nếu sau timeout, IAM gọi create user lần nữa mà không kiểm tra tồn tại, ứng dụng có thể sinh account trùng.
+In multi-system integrations, a timeout error does not prove the request was not processed. If IAM calls create user again after a timeout without checking existence, the application may spawn a duplicate account.
 
-### 11.1. Idempotency ở cấp identity–target
+### 11.1. Idempotency at the Identity–Target Level
 
-Nên lưu khóa logic từ:
+Store a logical key composed of:
 
 ```text
 (identityId, targetSystemId, targetTenantId, accountPurpose)
 ```
 
-Kết hợp `sourceEventId`, `sourceVersion`, `desiredStateVersion`, `provisioningJobId` và `targetAccountId` để kiểm soát retry. Nếu một identity có thể có nhiều account cùng purpose theo policy, khóa logic cần mở rộng bằng account slot/environment có quản lý.
+Combine `sourceEventId`, `sourceVersion`, `desiredStateVersion`, `provisioningJobId`, and `targetAccountId` to govern retries. If one identity can hold multiple accounts of the same purpose per policy, extend the logical key with a governed account slot/environment.
 
-### 11.2. Pseudocode xử lý reprovision
+### 11.2. Reprovision Handling Pseudocode
 
 ```text
 function remediateConfirmedMissing(caseId):
@@ -585,21 +585,21 @@ function remediateConfirmedMissing(caseId):
     return waitAndReadBackTarget(job)
 ```
 
-Pseudocode chỉ thể hiện ý tưởng. Triển khai thật cần transaction hoặc lock, quy tắc xử lý event đến muộn và kiểm soát quyền của connector. **Đừng tự động coi account missing là lý do bật lại identity đã Leaver.**
+Pseudocode only illustrates the idea. Real implementations require transactions or locks, late-event handling rules, and connector privilege controls. **Never automatically treat a missing account as a reason to reactivate a Leaver identity.**
 
-### 11.3. Cửa sổ eventual consistency
+### 11.3. Eventual Consistency Windows
 
-Giả sử hệ thống tạo account qua SCIM lúc 09:00, nhưng danh sách User chỉ cập nhật ở API đọc lúc 09:03. Nếu reconciliation chạy lúc 09:01, phát hiện “thiếu” là kết luận quá sớm.
+Suppose the system creates an account via SCIM at 09:00, yet the User list updates in the read API at 09:03. If reconciliation runs at 09:01, reporting "missing" is premature.
 
-Cần quy định **grace period theo hệ thống**, ví dụ vài phút nếu được chứng minh bởi SLA, không sử dụng một thời gian chờ cứng cho mọi ứng dụng. Sau cửa sổ cho phép, đối soát lại bằng truy vấn trực tiếp và inventory thích hợp.
+Define a **per-system grace period**, such as a few minutes if backed by SLA, rather than using one hardcoded wait time for all apps. After the allowed window, re-reconcile using direct queries and appropriate inventory.
 
-Grace period giúp tránh false positive nhưng không được sử dụng để trì hoãn **thu hồi account còn active sau Leaver**, vốn có rủi ro khác.
+Grace periods help avoid false positives, yet must not be used to delay **revoking accounts still active after Leaver**, which carries a different risk.
 
-## 12. Audit, ticket và quyền riêng tư
+## 12. Auditing, Ticketing, and Privacy
 
-Để điều tra một account thiếu, log cần trả lời: identity nào, đích nào, desired policy gì, ảnh chụp thực tế nào, correlation dựa vào ID nào, lỗi nằm ở đâu và kết luận ra sao.
+To investigate a missing account, logs must answer: which identity, which target, which desired policy, which actual snapshot, which IDs drove correlation, where the error occurred, and what the conclusion was.
 
-Ví dụ sự kiện kiểm toán minh họa:
+Illustrative audit event example:
 
 ```json
 {
@@ -622,140 +622,140 @@ Ví dụ sự kiện kiểm toán minh họa:
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Không ghi mật khẩu, access token, private key hoặc dữ liệu cá nhân không cần thiết.
-- Bảo vệ danh sách identity/account và bằng chứng inventory bằng quyền truy cập theo vai trò.
-- Ghi rõ thời điểm và phiên bản nguồn; không thay đổi im lặng lịch sử khi chính sách mới được áp dụng.
-- Nếu dùng bản xuất người dùng từ SaaS, cần cơ chế retention và xóa bản kiểm kê đúng quy định.
-- Một thao tác sửa được đánh dấu **VERIFIED** chỉ khi đọc lại trạng thái hợp lệ tại đích.
+- Do not log passwords, access tokens, private keys, or unnecessary personal data.
+- Protect identity/account lists and inventory evidence with role-based access control.
+- Record timestamps and source versions; do not silently alter history when new policies are applied.
+- If using SaaS user exports, apply retention and inventory deletion policies per regulations.
+- A remediation action is marked **`VERIFIED`** only when valid state is read back at the target.
 
-### 12.1. Ticket tự động cần những trường gì?
+### 12.1. What Fields Should Automated Tickets Contain?
 
-| Trường | Vì sao cần |
+| Field | Why needed |
 |---|---|
-| Identity và ID nguồn nhân sự đã xác minh | Đảm bảo sửa đúng người |
-| Target system/tenant và account purpose | Tránh tạo account sai hệ thống |
-| Loại sai lệch | Missing, unlinked, disabled, permission mismatch hay unknown |
-| Policy/approval và ngày hiệu lực | Chứng minh vì sao account phải có |
-| Snapshot ID/thời gian/chất lượng | Chứng minh dữ liệu actual đáng tin |
-| Provisioning job hoặc connector error | Truy ra nguyên nhân |
-| Owner, severity, deadline | Trách nhiệm và ưu tiên xử lý |
-| Hành động đã thực hiện và kết quả readback | Xác nhận hoàn tất hay còn ngoại lệ |
+| Verified identity and HR source ID | Ensures fixing the right person |
+| Target system/tenant and account purpose | Prevents creating accounts in the wrong system |
+| Discrepancy type | Missing, unlinked, disabled, permission mismatch, or unknown |
+| Policy/approval and effective date | Proves why the account must exist |
+| Snapshot ID/time/quality | Proves actual data is reliable |
+| Provisioning job or connector error | Traces root cause |
+| Owner, severity, deadline | Accountability and remediation priority |
+| Action taken and readback result | Confirms completion or remaining exception |
 
-Không đưa screenshot chứng minh danh tính, hồ sơ HR chi tiết hoặc log token vào ticket rộng rãi nếu không thực sự cần.
+Avoid placing identity verification screenshots, detailed HR profiles, or token logs broadly into tickets unless strictly necessary.
 
-## 13. Phân tích nguyên nhân gốc và cách phòng ngừa
+## 13. Root Cause Analysis and Prevention
 
-| Nguyên nhân | Triệu chứng | Biện pháp |
+| Root cause | Symptom | Preventive measure |
 |---|---|---|
-| **Joiner event không tới IAM** | HR active nhưng desired provisioning chưa được phát | Đồng bộ nguồn, phát hiện missing events, đối soát HR → IAM |
-| **Sai mapping identity–account** | Account hiện hữu nhưng báo thiếu | Stable IDs, mapping có bằng chứng, manual review |
-| **SCIM/API thất bại** | Job failed, app không có user | Retry idempotent, alert, kiểm tra connector |
-| **Quyền connector bị giảm** | API không trả đủ user hoặc 403 | Kiểm tra quyền, phân biệt UNKNOWN với NO_MATCH |
-| **Sai tenant/pháp nhân** | Search ở tenant A nhưng account ở B | Chuẩn hóa target ID và scope |
-| **Delay bất đồng bộ** | Đọc sớm sau khi create | SLA/grace period theo đích, readback |
-| **Trùng username/email** | Create bị conflict hoặc link nhầm | Kiểm tra identity mapping và cơ chế giải quyết conflict |
-| **Tài khoản bị xóa thủ công** | IAM mong có, app đột ngột mất | Audit app-local change, cấp lại theo policy đã xác minh |
-| **Account JIT chưa tạo** | Chưa có login đầu tiên | Chính sách `JIT_ON_FIRST_LOGIN`, không báo sai |
-| **Mất event Mover** | App mới chưa có account, app cũ còn active | Reconciliation JML hai chiều |
-| **Policy birthright sai** | Kỳ vọng account cho người không đủ điều kiện | Rà soát role/identity type, quy tắc effective date |
-| **Leaver event cũ/mới bị đảo** | Account đã khóa bỗng tạo lại | Version guard và tái kiểm tra lifecycle trước ghi |
+| **Joiner event never reached IAM** | HR active yet desired provisioning never emitted | Sync sources, detect missing events, HR → IAM reconciliation |
+| **Wrong identity–account mapping** | Account exists yet reported missing | Stable IDs, evidence-backed mappings, manual review |
+| **SCIM/API failure** | Job failed, app lacks user | Idempotent retries, alerts, connector inspection |
+| **Reduced connector permissions** | API returns incomplete users or 403 | Check permissions, distinguish `UNKNOWN` from `NO_MATCH` |
+| **Wrong tenant/legal entity** | Searched tenant A while account is in B | Normalize target IDs and scope |
+| **Async delay** | Read too soon after creation | Per-target SLA/grace period, readback |
+| **Duplicate username/email** | Create conflicted or mis-linked | Check identity mapping and conflict resolution |
+| **Account manually deleted** | IAM expects it, app suddenly loses it | Audit app-local changes, re-provision per verified policy |
+| **JIT account not yet created** | No first login yet | `JIT_ON_FIRST_LOGIN` policy, avoid false alerts |
+| **Dropped Mover event** | New app lacks account, old app stays active | Two-way JML reconciliation |
+| **Wrong birthright policy** | Expects account for ineligible user | Review role/identity type, effective-date rules |
+| **Out-of-order old/new Leaver events** | Locked account suddenly recreated | Version guard and lifecycle re-check before writes |
 
-### 13.1. Không dùng auto-remediation làm “vòng lặp sửa sai vô hạn”
+### 13.1. Do Not Use Auto-Remediation as an "Infinite Fix Loop"
 
-Nếu policy sai yêu cầu account cho người đã nghỉ, một hệ thống có thể liên tục tạo lại account mà deprovisioning vừa xóa. Cần đặt **guardrails**:
+If a flawed policy requires an account for a departed employee, a system may continuously recreate the account that deprovisioning just deleted. Set **guardrails**:
 
-- Bất kỳ lệnh tạo/re-enable nào cũng kiểm tra lifecycle state mới nhất.
-- Chính sách tạo account và chính sách Leaver phải thống nhất theo thứ tự ưu tiên.
-- Detect số lượng sai lệch tăng bất thường để dừng batch tự sửa.
-- Có owner phê duyệt thay đổi chính sách gán nhóm/ứng dụng diện rộng.
-- Mọi exception phải có giới hạn thời gian, không bị bỏ quên.
+- Any create/re-enable command checks the latest lifecycle state.
+- Account creation policies and Leaver policies must align by precedence.
+- Detect anomalous discrepancy spikes to halt batch auto-remediation.
+- Require owner approvals for broad group/app assignment policy changes.
+- Every exception must be time-bound, never forgotten.
 
-## 14. Chỉ số chất lượng reconciliation
+## 14. Reconciliation Quality Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Missing account candidate count** | Số nghi vấn phát hiện trước bước xác minh |
-| **Confirmed missing account count** | Số trường hợp đã loại bỏ lỗi snapshot/correlation |
-| **False-positive rate** | Tỷ lệ candidate hóa ra không thiếu thật |
-| **Inventory completeness coverage** | Tỷ lệ target có snapshot đúng tenant, đầy đủ và tươi |
-| **Account correlation coverage** | Tỷ lệ account có mapping identity đáng tin |
-| **Time to detect missing account** | Từ mốc account phải có đến khi phát hiện |
-| **Time to remediate and verify** | Từ khi xác nhận thiếu đến khi readback đạt desired state |
-| **Provisioning failure rate** | Tỷ lệ yêu cầu tạo account thất bại theo hệ thống |
-| **Duplicate-account incident count** | Account trùng xuất hiện do tạo lại sai |
-| **Residual access after Mover/Leaver** | Account còn hoạt động không phù hợp chính sách |
-| **Reconciliation exception age** | Thời gian case chưa giải quyết |
-| **Rehire conflict rate** | Trường hợp account cũ/identity mới gây mơ hồ |
+| **Missing account candidate count** | Suspected cases detected before verification |
+| **Confirmed missing account count** | Cases after ruling out snapshot/correlation errors |
+| **False-positive rate** | Percentage of candidates turning out not to be genuinely missing |
+| **Inventory completeness coverage** | Percentage of targets with right-tenant, complete, fresh snapshots |
+| **Account correlation coverage** | Percentage of accounts with reliable identity mapping |
+| **Time to detect missing account** | From when account should exist to detection |
+| **Time to remediate and verify** | From confirming missing to readback reaching desired state |
+| **Provisioning failure rate** | Percentage of account creation requests failing by system |
+| **Duplicate-account incident count** | Duplicate accounts caused by faulty re-creation |
+| **Residual access after Mover/Leaver** | Accounts remaining active contrary to policy |
+| **Reconciliation exception age** | Time cases remain unresolved |
+| **Rehire conflict rate** | Cases where old accounts/new identities cause ambiguity |
 
-Để so sánh giữa các đích, cần công bố **mẫu số, SLA, cadence, loại provisioning (JIT/batch/event), mức độ kiểm kê và tiêu chí VERIFIED**.
+To compare across targets, disclose **denominator, SLA, cadence, provisioning type (JIT/batch/event), inventory level, and `VERIFIED` criteria**.
 
-Không nên tối ưu chỉ số “tạo account càng nhiều càng tốt”. Mục tiêu là **tài khoản đúng đối tượng, đúng ứng dụng, đúng thời điểm và đúng quyền**.
+Do not optimize for "creating as many accounts as possible." The goal is **the right account, for the right person, in the right app, at the right time, with the right permissions**.
 
-## 15. Tình huống thực hành: account bị báo thiếu nhưng thực tế đã có
+## 15. Practice Scenario: Account Reported Missing Yet Actually Exists
 
-**Bối cảnh:** Nhân viên Bình bắt đầu làm việc lúc 09:00. IAM đã tạo account IdP và gửi SCIM provisioning tới ứng dụng quản lý công việc. Lúc 09:03 reconciliation chạy và báo account Bình thiếu, vì truy vấn qua email `binh@example.org` trả về 0 kết quả. Một nhân viên IT định bấm “Create User” thủ công ngay.
+**Context:** Employee Binh starts work at 09:00. IAM created the IdP account and sent SCIM provisioning to the task management app. At 09:03, reconciliation runs and reports Binh's account missing because querying email `binh@example.org` returned 0 results. An IT staffer plans to click "Create User" manually immediately.
 
-Khi điều tra, nhóm IAM phát hiện:
+Upon investigation, the IAM team discovers:
 
-- SCIM create lúc 09:01 đã được ứng dụng chấp nhận và trả `id=APP-2841`.
-- Tên đăng nhập tại ứng dụng là `binh.nguyen@example.org`, khác địa chỉ email tra cứu.
-- API list user cập nhật bất đồng bộ và có độ trễ vài phút.
-- Connector từng lưu `externalId=IDN-2048` nhưng reconciliation chỉ tìm bằng email.
-- Nhân viên Bình thuộc nhóm cần truy cập app sau 09:00, và approval đã hợp lệ.
+- The SCIM create at 09:01 was accepted by the app and returned `id=APP-2841`.
+- The login username in the app is `binh.nguyen@example.org`, differing from the queried email address.
+- The list-users API updates asynchronously with a lag of a few minutes.
+- The connector stored `externalId=IDN-2048`, yet reconciliation searched only by email.
+- Employee Binh belongs to a group needing app access after 09:00, and approval is valid.
 
-### 15.1. Câu hỏi
+### 15.1. Questions
 
-1. Vì sao việc tra cứu email không thấy account chưa đủ để kết luận thiếu?
-2. Cần dùng những khóa nào để tìm chính xác user đã provision?
-3. Hệ thống nên phân loại sự kiện lúc 09:03 thế nào?
-4. Nếu thử tạo user lần hai, rủi ro gì có thể xảy ra?
-5. Khi nào có thể đánh dấu account đã sẵn sàng?
-6. Nếu sau đó HR thông báo Bình không còn gia nhập, workflow phải thay đổi ra sao?
+1. Why is failing to find the account by email insufficient to conclude it is missing?
+2. Which keys should be used to accurately find the provisioned user?
+3. How should the system classify the event at 09:03?
+4. If creating the user a second time is attempted, what risks arise?
+5. When can the account be marked ready?
+6. If HR subsequently announces Binh is no longer joining, how must the workflow change?
 
-### 15.2. Gợi ý lời giải
+### 15.2. Suggested Solutions
 
-**Bước 1 – Không tạo account ngay.** Kết quả tìm theo email không đáng tin vì email có thể khác `userName`, trong khi lệnh tạo đã có target ID.
+**Step 1 – Do not create an account immediately.** Email search results are unreliable because email may differ from `userName`, while the create command already returned a target ID.
 
-**Bước 2 – Truy vấn bằng ID và mapping đáng tin.** Sử dụng `APP-2841`, `externalId=IDN-2048` và đúng tenant; kiểm tra account thực tế, trạng thái active và role.
+**Step 2 – Query by trusted IDs and mappings.** Use `APP-2841`, `externalId=IDN-2048`, and the right tenant; verify the actual account, active status, and roles.
 
-**Bước 3 – Xem cửa sổ đồng bộ.** Lúc 09:03, nếu app có eventual consistency nằm trong SLA, phân loại `PROVISIONING_PENDING` hoặc `WAITING_FOR_CONSISTENCY`, không kết luận missing.
+**Step 3 – Check the sync window.** At 09:03, if the app has eventual consistency within SLA, classify as `PROVISIONING_PENDING` or `WAITING_FOR_CONSISTENCY`, do not conclude missing.
 
-**Bước 4 – Ngăn duplicate.** Reprovision thiếu idempotency có thể tạo user trùng hoặc conflict, làm lẫn dữ liệu và quyền. Cần kiểm tra job tạo hiện hữu và ID target trước khi gọi lại.
+**Step 4 – Prevent duplicates.** Reprovisioning without idempotency can create duplicate users or conflicts, scrambling data and permissions. Check existing creation jobs and target IDs before calling again.
 
-**Bước 5 – Readback.** Khi API đích xác nhận account đúng identity, đúng trạng thái và quyền theo policy, đánh dấu `VERIFIED`. Nếu account đúng nhưng thiếu role, chuyển sang sai lệch entitlement.
+**Step 5 – Readback.** Once the target API confirms the account matches the right identity, status, and permissions per policy, mark `VERIFIED`. If the account is right yet lacks roles, route to entitlement discrepancy.
 
-**Bước 6 – JML mới nhất ưu tiên.** Nếu HR hủy Joiner hoặc phát Leaver có hiệu lực, desired state phải được tính lại. Không tiếp tục create/re-enable; IAM phải ngăn truy cập và thu hồi account/quyền đã cấp theo chính sách.
+**Step 6 – Latest JML takes precedence.** If HR cancels Joiner or emits an effective Leaver, desired state must be recomputed. Do not continue creating/re-enabling; IAM must block access and revoke provisioned accounts/permissions per policy.
 
-### 15.3. Bài tập đúng/sai
+### 15.3. True/False Exercise
 
-1. “Mọi người dùng active trong HR đều cần account ở tất cả ứng dụng doanh nghiệp.”
-2. “Snapshot không đầy đủ không đủ để khẳng định một account không tồn tại.”
-3. “Một account tồn tại nhưng bị disable phải luôn được phân loại là missing account.”
-4. “SCIM User.id và identityId nội bộ bắt buộc giống nhau.”
-5. “Email có thể dùng làm manh mối tra cứu nhưng không nên là khóa correlation duy nhất.”
-6. “Account dùng JIT không nhất thiết có trước lần đăng nhập đầu tiên.”
-7. “Sau timeout tạo user, nên thử tạo lại ngay mà không kiểm tra trạng thái cũ.”
-8. “Mover có thể phát sinh missing account ở app mới và residual access ở app cũ cùng lúc.”
-9. “Leaver đã hiệu lực mà account không còn tồn tại thì cần tạo lại để phục vụ reconciliation.”
-10. “Kết quả readback từ ứng dụng đích quan trọng hơn việc connector chỉ báo đã gửi request.”
-11. “Một ứng viên account trùng/mơ hồ nên được review thay vì tạo account mới ngay.”
-12. “Chỉ số false positive giúp phát hiện lỗi tương quan hoặc độ trễ đồng bộ.”
+1. "Every active user in HR needs an account in every enterprise application."
+2. "An incomplete snapshot is insufficient to assert an account does not exist."
+3. "An existing yet disabled account must always be classified as a missing account."
+4. "SCIM `User.id` and internal `identityId` must be identical."
+5. "Email can serve as a search clue but should not be the sole correlation key."
+6. "Accounts using JIT do not necessarily exist before first sign-in."
+7. "After a user creation timeout, retry creation immediately without checking prior state."
+8. "Mover can generate a missing account in a new app and residual access in an old app simultaneously."
+9. "If an effective Leaver's account no longer exists, it must be recreated for reconciliation."
+10. "Readback results from the target app matter more than the connector simply reporting the request was sent."
+11. "A duplicate/ambiguous account candidate should be reviewed rather than immediately creating a new account."
+12. "False-positive metrics help detect correlation bugs or sync delays."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Sai; 5 Đúng; 6 Đúng; 7 Sai; 8 Đúng; 9 Sai; 10 Đúng; 11 Đúng; 12 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 False; 5 True; 6 True; 7 False; 8 True; 9 False; 10 True; 11 True; 12 True.
 
-## 16. Các nguyên tắc cần nhớ
+## 16. Key Principles to Remember
 
-1. **Account thiếu là sai lệch giữa điều kiện account phải có và trạng thái thật ở hệ thống đích**, không phải đơn giản một truy vấn không trả kết quả.
-2. **Phân biệt missing, unlinked, orphan, disabled, entitlement missing và inventory unknown** để chọn biện pháp đúng.
-3. **Desired state phải xuất phát từ nguồn có thẩm quyền, JML, proofing, policy, approval và thời điểm hiệu lực**.
-4. **Đọc actual state trực tiếp từ hệ thống đích**, có kiểm tra completeness, tenant, freshness, quyền connector và phân trang.
-5. **Correlation dùng ID ổn định và bằng chứng**, không chỉ dựa tên hoặc email.
-6. **Cửa sổ đồng bộ, JIT và job đang chạy là tình huống bình thường** cần xét trước khi kết luận missing.
-7. **Sửa lỗi bằng provisioning có kiểm soát, idempotent và đúng quyền**, không tự tạo account trùng hoặc kích hoạt người đã Leaver.
-8. **Kiểm tra cả mặt thiếu và mặt thừa khi Mover/Leaver**, vì account cần có ở app mới có thể thiếu trong lúc account cũ vẫn còn quyền.
-9. **Readback, audit và theo dõi exception là điều kiện đóng việc**; kết quả API thành công không tương đương trạng thái đã xác minh.
-10. **Mục tiêu là đúng account, đúng người, đúng đích, đúng thời điểm, đúng quyền**, không phải tạo nhiều account nhất.
+1. **A missing account is a discrepancy between when an account must exist and actual target state**, not simply a query returning zero results.
+2. **Distinguish missing, unlinked, orphan, disabled, missing entitlement, and inventory unknown** to select the right remediation.
+3. **Desired state must come from authoritative sources, JML, proofing, policies, approvals, and effective dates.**
+4. **Read actual state directly from target systems**, verifying completeness, tenant, freshness, connector permissions, and pagination.
+5. **Correlation uses stable IDs and evidence**, not solely names or emails.
+6. **Sync windows, JIT, and running jobs are normal conditions** to check before concluding missing.
+7. **Remediate via controlled, idempotent, properly scoped provisioning**, without auto-creating duplicates or activating Leavers.
+8. **Check both missing and excess sides on Mover/Leaver**, as a needed account in a new app may be missing while the old account still holds access.
+9. **Readback, auditing, and exception tracking are closure prerequisites**; API success does not equal verified state.
+10. **The goal is the right account, right person, right target, right time, right permissions**—not creating the most accounts.
 
-Phát hiện account thiếu là một mắt xích quan trọng trong **Account reconciliation** của IAM. Khi kết nối HRIS, identity registry, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán vào một mô hình desired-versus-actual có kiểm chứng, tổ chức có thể khắc phục lỗi provisioning mà không tạo quyền vượt mức, giảm account trùng và hạn chế **quyền truy cập tồn dư** trong vòng đời Joiner–Mover–Leaver.
+Detecting missing accounts is a crucial link in IAM **Account reconciliation**. Connecting HRIS, identity registries, IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing into a verifiable desired-versus-actual model enables organizations to fix provisioning failures without over-provisioning, reduce duplicate accounts, and curb **residual access** across the Joiner–Mover–Leaver lifecycle.

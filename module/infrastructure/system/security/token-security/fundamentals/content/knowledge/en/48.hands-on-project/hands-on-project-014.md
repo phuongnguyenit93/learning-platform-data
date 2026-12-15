@@ -1,46 +1,46 @@
-# Viết tài liệu vận hành và giới hạn bảo mật
+# Write Operations Documentation and Security Limitations
 
-## Mục tiêu dự án
+## Project Objectives
 
-Trong dự án này, bạn sẽ xây dựng một bộ tài liệu vận hành cho hệ thống sử dụng token để xác thực và phân quyền. Bộ tài liệu phải giúp đội vận hành biết cách theo dõi, xử lý sự cố, thu hồi token, xoay vòng khóa và khôi phục dịch vụ. Đồng thời, tài liệu phải nói rõ hệ thống bảo vệ được điều gì, phụ thuộc vào giả định nào và còn giới hạn bảo mật nào cần được chấp nhận hoặc giảm thiểu.
+In this project, you will build a set of operational documentation for a system that uses tokens for authentication and authorization. The documentation must enable the operations team to monitor, handle incidents, revoke tokens, rotate keys, and recover services. At the same time, the documentation must state clearly what the system protects against, what assumptions it relies on, and which security limitations remain to be accepted or mitigated.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-- Lập bản đồ thành phần, luồng token và ranh giới trách nhiệm giữa Identity Provider, authorization server, gateway và resource server.
-- Viết runbook có điều kiện kích hoạt, người chịu trách nhiệm, các bước xử lý và tiêu chí xác minh hoàn tất.
-- Công bố rõ token policy, key policy, cache behavior, revocation latency và các giới hạn của JWT/opaque token.
-- Thiết kế cảnh báo và bằng chứng vận hành mà không ghi lộ token hoặc bí mật.
-- Ghi nhận rủi ro còn lại, biện pháp bù, người chấp nhận rủi ro và ngày rà soát.
-- Kiểm thử tài liệu bằng tabletop exercise và diễn tập trong môi trường test.
+- Map components, token flows, and responsibility boundaries across the Identity Provider, authorization server, gateway, and resource servers.
+- Write runbooks with trigger conditions, accountable owners, procedural steps, and completion verification criteria.
+- Explicitly publish token policies, key policies, cache behavior, revocation latency, and limitations of JWT/opaque tokens.
+- Design alerts and operational evidence without logging tokens or secrets.
+- Record residual risks, compensating controls, risk owners, and review dates.
+- Test the documentation through tabletop exercises and drills in a test environment.
 
-**Sản phẩm bàn giao** là một bộ tài liệu có thể dùng trong ca trực và khi xảy ra sự cố, không chỉ là mô tả kiến trúc. Người trực phải tìm được đúng quy trình, biết cần gọi ai, biết lệnh hoặc API nào được phép sử dụng, và có thể xác minh hệ thống đã trở lại trạng thái an toàn.
+**Deliverable:** an operational documentation suite usable on-call and during incidents, not just an architecture overview. On-call responders must be able to locate the exact procedure, know whom to escalate to, know which commands or APIs are authorized, and verify that the system has returned to a safe state.
 
-## 1. Phạm vi và người đọc
+## 1. Scope and Audience
 
-Tài liệu vận hành token security thường phục vụ nhiều nhóm:
+Token security operations documentation typically serves multiple groups:
 
-| Người đọc | Điều họ cần tìm |
+| Reader | What They Need to Find |
 | --- | --- |
-| On-call/SRE | Tình trạng dịch vụ, cảnh báo, bước chẩn đoán, rollback và escalation |
-| Identity platform team | Cấu hình issuer, client, token lifetime, key rotation và grant |
-| Application/API team | Cách xác minh token, audience, scope, tenant và xử lý lỗi |
-| Security operations | Điều tra token bị lộ, revoke, key compromise và bằng chứng |
-| Compliance/audit | Policy, owner, phê duyệt, lịch sử thay đổi và rủi ro còn lại |
-| Product/service owner | Ảnh hưởng tới người dùng, SLA và quyết định chấp nhận rủi ro |
+| On-call/SRE | Service status, alerts, diagnostic steps, rollback, and escalation |
+| Identity platform team | Issuer, client, token lifetime, key rotation, and grant configuration |
+| Application/API team | How to validate tokens, audience, scope, tenant, and handle errors |
+| Security operations | Investigating leaked tokens, revocation, key compromise, and evidence |
+| Compliance/audit | Policies, owners, approvals, change history, and residual risks |
+| Product/service owner | User impact, SLAs, and risk acceptance decisions |
 
-Trước khi viết, xác định:
+Before writing, define:
 
-- Hệ thống nào nằm trong phạm vi: issuer, authorization server, resource server, gateway, mobile/web client, workload identity hay dịch vụ federation.
-- Môi trường nào được mô tả: development, test, staging, production.
-- Token nào được sử dụng: access token, refresh token, ID Token, opaque token, JWT hoặc token exchange output.
-- Ai sở hữu từng thành phần và ai có quyền thực hiện thao tác nhạy cảm.
-- Những dịch vụ ngoài phạm vi nhưng hệ thống phụ thuộc vào, ví dụ KMS/HSM, DNS, time service, database, cache, SIEM và message broker.
+- Which systems are in scope: issuer, authorization server, resource server, gateway, mobile/web clients, workload identities, or federation services.
+- Which environments are covered: development, test, staging, production.
+- Which tokens are used: access tokens, refresh tokens, ID Tokens, opaque tokens, JWTs, or token exchange outputs.
+- Who owns each component and who has authority to perform sensitive actions.
+- Out-of-scope dependencies the system relies on, such as KMS/HSM, DNS, time services, databases, caches, SIEM, and message brokers.
 
-Không viết hướng dẫn chung chung kiểu “liên hệ quản trị viên” nếu có thể nêu rõ vai trò, kênh escalation và thông tin cần cung cấp. Không đưa secret, raw token, private key hoặc thông tin production nhạy cảm vào tài liệu.
+Do not write vague instructions like "contact an administrator" when you can name specific roles, escalation channels, and required details. Never put secrets, raw tokens, private keys, or sensitive production data into documentation.
 
-## 2. Mô tả hệ thống và ranh giới tin cậy
+## 2. System Description and Trust Boundaries
 
-Bắt đầu bằng một sơ đồ giúp người trực hiểu token đi qua những thành phần nào. Ví dụ:
+Start with a diagram that helps on-call engineers understand which components tokens traverse. Example:
 
 ~~~mermaid
 flowchart LR
@@ -57,54 +57,54 @@ flowchart LR
     AS --> OBS
 ~~~
 
-Sơ đồ phải được chỉnh theo kiến trúc thật. Đánh dấu trust boundary, luồng dữ liệu nhạy cảm và điểm thực thi quyền. Ghi rõ:
+The diagram must match the real architecture. Mark trust boundaries, sensitive data flows, and enforcement points. Explicitly state:
 
-- Ai xác thực người dùng hoặc workload?
-- Ai phát hành access token và refresh token?
-- Ai giữ private signing key?
-- Ai xác minh chữ ký, issuer, audience, expiration và scope?
-- Ai kiểm tra quyền trên object và tenant?
-- Ai lưu trạng thái refresh token, opaque token, session và revoke?
-- JWKS/introspection cache nằm ở đâu?
-- Khi một thành phần không khả dụng, thành phần còn lại xử lý theo chính sách nào?
+- Who authenticates users or workloads?
+- Who issues access tokens and refresh tokens?
+- Who holds private signing keys?
+- Who verifies signatures, issuers, audiences, expirations, and scopes?
+- Who checks object-level and tenant permissions?
+- Who stores refresh token, opaque token, session, and revocation state?
+- Where do JWKS/introspection caches reside?
+- When a component is unavailable, what policy do the remaining components follow?
 
-### Ma trận trách nhiệm
+### Responsibility Matrix
 
-| Thành phần | Trách nhiệm chính | Chủ sở hữu | Bằng chứng vận hành |
+| Component | Primary Responsibility | Owner | Operational Evidence |
 | --- | --- | --- | --- |
-| Authorization server | Phát hành token, quản lý grant, refresh và revoke | Identity team | Token issuance/revoke events |
-| KMS/HSM | Bảo vệ private key và kiểm soát thao tác ký | Platform/Security | Key audit log, key state |
-| JWKS endpoint | Công bố public key đã được tin cậy | Identity team | JWKS version, cache headers |
-| API gateway | Xác minh hoặc chuyển tiếp token theo thiết kế | API platform | Gateway metrics và policy version |
-| Resource server | Kiểm tra token và quyền trên tài nguyên | Application team | Auth decision logs |
-| Cache | Lưu trạng thái introspection/JWKS/authorization | Platform team | TTL, invalidation events |
-| SIEM | Tập hợp cảnh báo và audit evidence | SecOps | Alert history, incident ID |
+| Authorization server | Issues tokens, manages grants, refresh, and revocation | Identity team | Token issuance/revoke events |
+| KMS/HSM | Protects private keys and controls signing operations | Platform/Security | Key audit logs, key state |
+| JWKS endpoint | Publishes trusted public keys | Identity team | JWKS version, cache headers |
+| API gateway | Validates or forwards tokens per design | API platform | Gateway metrics and policy version |
+| Resource server | Validates tokens and resource-level permissions | Application team | Auth decision logs |
+| Cache | Stores introspection/JWKS/authorization state | Platform team | TTLs, invalidation events |
+| SIEM | Aggregates alerts and audit evidence | SecOps | Alert history, incident IDs |
 
-Nếu gateway xác minh token rồi resource server bỏ qua kiểm tra tenant/object-level authorization, tài liệu phải nêu rõ đây là ranh giới không an toàn và cần khắc phục. Không mặc định gateway có thể thay thế mọi kiểm soát ở ứng dụng.
+If the gateway validates tokens and the resource server skips tenant/object-level authorization checks, the documentation must state clearly that this is an unsafe boundary requiring remediation. Never assume a gateway can replace all application-layer controls.
 
-## 3. Lập inventory token và policy
+## 3. Build a Token Inventory and Policy
 
-Một tài liệu vận hành cần một bảng token inventory làm nguồn tham chiếu thống nhất:
+Operations documentation needs a token inventory table as a single source of truth:
 
-| Loại token | Mục đích | Ai phát hành/xác minh | Trạng thái và revoke |
+| Token Type | Purpose | Who Issues/Verifies | State and Revocation |
 | --- | --- | --- | --- |
-| JWT access token | Gọi API/resource server | Authorization server ký; resource server xác minh | Có thể stateless; revoke sớm cần denylist/introspection hoặc key-level block |
-| Opaque access token | Gọi API khi resource server tra trạng thái | Authorization server lưu; resource server introspect | Revoke tại token store; phải xử lý introspection cache |
-| Refresh token | Xin access token mới | Authorization server phát hành và quản lý | Revoke token/family/session; kiểm tra rotation và reuse |
-| ID Token | Truyền kết quả xác thực tới OIDC client | OpenID Provider phát hành; client xác minh | Không dùng làm access token cho API |
-| Service/workload token | Gọi service-to-service | Identity/workload platform phát hành | Revoke theo workload identity, client/grant và token policy |
+| JWT access token | Calls APIs/resource servers | Signed by authorization server; verified by resource server | Can be stateless; early revocation requires denylist/introspection or key-level block |
+| Opaque access token | Calls APIs when resource servers look up state | Stored by authorization server; introspected by resource server | Revoked in token store; must account for introspection cache |
+| Refresh token | Requests new access tokens | Issued and managed by authorization server | Revoke token/family/session; verify rotation and reuse |
+| ID Token | Conveys authentication result to OIDC client | Issued by OpenID Provider; verified by client | Never used as an access token for APIs |
+| Service/workload token | Service-to-service calls | Issued by identity/workload platform | Revoked per workload identity, client/grant, and token policy |
 
-Với mỗi loại, ghi:
+For each type, document:
 
-- Issuer, audience/resource và client/grant được phép.
-- Claims bắt buộc, scope, tenant context và loại principal.
-- Thuật toán ký và key ID policy.
-- Thời hạn tối đa, clock skew và thời điểm refresh.
-- Cơ chế revoke và thời gian lan truyền trạng thái.
-- Vị trí lưu trữ ở client/server và cách bảo vệ.
-- Các API/service phụ thuộc và người sở hữu.
+- Allowed issuers, audiences/resources, and clients/grants.
+- Required claims, scopes, tenant context, and principal type.
+- Signing algorithms and key ID policies.
+- Maximum lifetime, clock skew, and refresh timing.
+- Revocation mechanisms and state propagation delays.
+- Storage locations on clients/servers and protection controls.
+- Dependent APIs/services and their owners.
 
-### Ví dụ token policy
+### Token Policy Example
 
 ~~~yaml
 tokenPolicy:
@@ -130,305 +130,305 @@ tokenPolicy:
     targetPropagationSeconds: 30
 ~~~
 
-Đây là ví dụ cấu trúc tài liệu, không phải cấu hình production hoặc ngưỡng phù hợp cho mọi hệ thống. Các giá trị phải được thay bằng policy đã phê duyệt và số liệu đo thực tế. Nếu hệ thống không hỗ trợ một trường, ghi rõ “không hỗ trợ” và biện pháp bù.
+This is a structural documentation example, not a production configuration or universal threshold suitable for all systems. Values must be replaced with approved policies and measured figures. If a system does not support a field, explicitly write "not supported" and state compensating controls.
 
-## 4. Viết token validation contract
+## 4. Write the Token Validation Contract
 
-Tài liệu phải mô tả chính xác điều kiện một token được chấp nhận. Một contract phổ biến gồm:
+The documentation must describe the exact conditions under which a token is accepted. A common contract includes:
 
-1. Token được nhận qua đúng cơ chế đã quy định, thường là Authorization Bearer header đối với bearer access token.
-2. Cấu trúc token hợp lệ và thuật toán nằm trong allowlist cấu hình sẵn.
-3. Chữ ký được xác minh bằng key thuộc issuer đã cấu hình.
-4. Issuer (`iss`) đúng với trust configuration.
-5. Audience (`aud`) bao gồm resource server hiện tại.
-6. Token còn hạn (`exp`) và đã tới thời điểm bắt đầu hiệu lực (`nbf`) nếu claim này được dùng.
-7. Token type/use phù hợp với API; không dùng ID Token thay access token.
-8. Scope/permission đủ cho hành động.
-9. Tenant context được xác minh và tài nguyên thuộc tenant đó.
-10. Token/session/grant không bị revoke theo cơ chế trạng thái đang áp dụng.
+1. Token is received via the specified mechanism, typically the `Authorization: Bearer` header for bearer access tokens.
+2. Token structure is valid and the algorithm belongs to a preconfigured allowlist.
+3. Signature is verified using a key belonging to the configured issuer.
+4. Issuer (`iss`) matches the trust configuration.
+5. Audience (`aud`) includes the current resource server.
+6. Token is unexpired (`exp`) and has reached its valid-from timestamp (`nbf`) if that claim is used.
+7. Token type/use matches the API; never accept ID Tokens in place of access tokens.
+8. Scopes/permissions suffice for the operation.
+9. Tenant context is verified and the resource belongs to that tenant.
+10. Token/session/grant is not revoked under the active state-checking mechanism.
 
-Không lấy claim từ JWT chỉ mới decode để ra quyết định. Phải xác minh chữ ký và các điều kiện trust trước. Không tự tải key từ URL do token header cung cấp; `kid` chỉ dùng chọn key trong JWKS của issuer đã được tin cậy.
+Never extract claims from a merely decoded JWT to make decisions. Signature and trust checks must execute first. Never fetch keys dynamically from a URL provided in the token header; `kid` is used solely to select a key from the trusted issuer's JWKS.
 
-### Phân biệt authentication và authorization
+### Distinguish Authentication and Authorization
 
-Token hợp lệ có thể xác nhận một principal và một tập quyền được cấp. Nó không tự chứng minh principal có quyền truy cập mọi object. Mỗi request cần kết hợp:
+A valid token confirms a principal and a set of granted permissions. It does not prove the principal may access every object. Every request must combine:
 
 `principal + tenant context + action + resource`
 
-Ví dụ, token có `orders.read` và tenant `tenant-a` vẫn không cho phép đọc một order thuộc `tenant-b`. Resource server phải thực hiện tenant isolation và object-level authorization.
+For example, a token with `orders.read` and tenant `tenant-a` still does not permit reading an order belonging to `tenant-b`. Resource servers must enforce tenant isolation and object-level authorization.
 
-## 5. Runbook vận hành thường ngày
+## 5. Routine Operations Runbooks
 
-Mỗi runbook cần có cùng cấu trúc để người trực dễ tìm:
+Each runbook must share a consistent structure so on-call responders can scan it quickly:
 
-- **Mục đích:** sự cố hoặc thao tác nào được xử lý.
-- **Điều kiện kích hoạt:** alert, ticket, lịch bảo trì hoặc yêu cầu được phê duyệt.
-- **Mức độ ảnh hưởng:** người dùng, API, tenant, region và loại token liên quan.
-- **Quyền cần có:** role/approval bắt buộc.
-- **Bước thực hiện:** hành động theo thứ tự và công cụ/API được phép.
-- **Xác minh:** metric, trạng thái hoặc request test chứng minh kết quả.
-- **Rollback/escalation:** điều kiện dừng, cách quay lại và người cần gọi.
-- **Evidence:** incident/change ID và dữ liệu cần lưu.
+- **Purpose:** which incident or procedure is covered.
+- **Trigger:** alert, ticket, maintenance schedule, or approved request.
+- **Impact scope:** affected users, APIs, tenants, regions, and token types.
+- **Required permissions:** mandatory roles/approvals.
+- **Execution steps:** ordered actions and authorized tools/APIs.
+- **Verification:** metrics, state checks, or synthetic requests proving completion.
+- **Rollback/escalation:** stop conditions, reversal steps, and escalation contacts.
+- **Evidence:** incident/change ID and artifacts to retain.
 
-### 5.1 Theo dõi trạng thái token service
+### 5.1 Monitoring Token Service Health
 
-Đầu ca trực:
+Start of shift:
 
-1. Kiểm tra health của authorization server, token endpoint, discovery, JWKS và introspection nếu được sử dụng.
-2. Kiểm tra trạng thái KMS/HSM, key đang active và lỗi ký.
-3. Kiểm tra error rate của token issuance, validation, refresh và revoke.
-4. Kiểm tra thời gian hệ thống và độ lệch đồng hồ.
-5. Kiểm tra queue/event backlog dùng phân phối revocation hoặc key updates.
-6. Kiểm tra alert đang mở và thay đổi policy gần nhất.
+1. Check health of the authorization server, token endpoint, discovery, JWKS, and introspection if used.
+2. Check KMS/HSM status, active keys, and signing errors.
+3. Check error rates for token issuance, validation, refresh, and revocation.
+4. Check system time and clock drift.
+5. Check queues/event backlogs used to distribute revocations or key updates.
+6. Review open alerts and recent policy changes.
 
-Không chỉ dựa vào health endpoint. Thực hiện synthetic transaction bằng client test: lấy token, gọi API test, kiểm tra token hết hạn hoặc revoke theo kịch bản và xác nhận resource server phản hồi đúng.
+Do not rely solely on health endpoints. Run synthetic transactions using a test client: obtain a token, call a test API, test expired or revoked tokens per scenario, and confirm the resource server responds accurately.
 
-### 5.2 Xử lý lỗi xác minh token tăng đột biến
+### 5.2 Handling Spikes in Token Validation Failures
 
-**Kích hoạt:** tăng `invalid_signature`, `unknown_kid`, `invalid_issuer`, `invalid_audience` hoặc 401 bất thường.
+**Trigger:** spike in `invalid_signature`, `unknown_kid`, `invalid_issuer`, `invalid_audience`, or unusual 401s.
 
-**Chẩn đoán:**
+**Diagnosis:**
 
-- Phân nhóm theo issuer, `kid`, API, region và phiên bản ứng dụng.
-- Kiểm tra JWKS endpoint, cache age, ETag và lần refresh gần nhất.
-- Xác định issuer có vừa đổi key hoặc thay discovery metadata không.
-- Kiểm tra đồng hồ verifier và issuer.
-- So sánh cấu hình allowlist thuật toán/issuer giữa các replica.
+- Group by issuer, `kid`, API, region, and application version.
+- Inspect the JWKS endpoint, cache age, ETag, and last refresh timestamp.
+- Determine whether the issuer recently rotated keys or updated discovery metadata.
+- Check clocks on verifiers and issuers.
+- Compare algorithm/issuer allowlist configurations across replicas.
 
-**Xử lý:**
+**Remediation:**
 
-- Nếu key mới chưa được phân phối, tạm dừng chuyển signing theo change procedure.
-- Nếu một replica có cache cũ, thực hiện invalidation/refresh theo công cụ được phê duyệt.
-- Nếu token sai issuer/audience hoặc chữ ký không hợp lệ, giữ nguyên từ chối và điều tra nguồn phát hành.
-- Không tắt signature validation hoặc mở rộng issuer/algorithm allowlist chỉ để giảm 401.
+- If the new key has not propagated yet, pause signing cutover per the change procedure.
+- If a replica holds a stale cache, trigger invalidation/refresh using approved tooling.
+- If tokens have wrong issuer/audience or invalid signatures, keep rejecting them and investigate the issuing source.
+- Never disable signature validation or widen issuer/algorithm allowlists just to reduce 401s.
 
-**Hoàn tất khi:** mọi replica có trust configuration nhất quán, synthetic request hợp lệ thành công và token sai chữ ký/issuer/audience vẫn bị từ chối.
+**Resolved when:** all replicas share consistent trust configuration, valid synthetic requests succeed, and tokens with wrong signature/issuer/audience are still rejected.
 
-### 5.3 Xử lý refresh token thất bại
+### 5.3 Handling Refresh Token Failures
 
-Kiểm tra:
+Check:
 
-- Token đã hết hạn, bị revoke hay đã bị rotation thay thế?
-- Client có gửi đúng client authentication và redirect/client binding theo flow không?
-- Có reuse detection hoặc token family revocation không?
-- Authorization server có lỗi lưu trữ trạng thái hoặc clock drift không?
-- Có thay đổi policy hoặc consent/membership gần đây không?
+- Has the token expired, been revoked, or been replaced by rotation?
+- Did the client send the right client authentication and redirect/client binding per flow?
+- Was reuse detection or token family revocation triggered?
+- Is the authorization server experiencing state-store errors or clock drift?
+- Were there recent policy, consent, or membership changes?
 
-Không yêu cầu người dùng gửi raw refresh token vào ticket. Dùng request ID, client ID, subject reference và token fingerprint an toàn để điều tra. Nếu nghi refresh token bị đánh cắp, chuyển sang runbook incident thay vì chỉ yêu cầu đăng nhập lại.
+Never ask users to paste raw refresh tokens into tickets. Use request IDs, client IDs, subject references, and safe token fingerprints to investigate. If refresh token theft is suspected, switch to the incident runbook rather than simply asking the user to log in again.
 
-## 6. Runbook key rotation
+## 6. Key Rotation Runbook
 
-Planned key rotation phải có lịch, owner, change ID và thời gian quan sát. Tài liệu cần phân biệt ba khoảng:
+Planned key rotation must have a schedule, owner, change ID, and observation window. Documentation must distinguish three intervals:
 
-- **Publish lead:** public key mới được công bố đủ sớm để mọi verifier tải được trước khi issuer bắt đầu ký.
-- **Old-key verification window:** giữ public key cũ để xác minh token hợp lệ đã phát hành.
-- **Trust-cache convergence:** thời gian để mọi verifier nhận thay đổi khi key cũ bị gỡ.
+- **Publish lead:** how early the new public key is published so all verifiers fetch it before the issuer begins signing.
+- **Old-key verification window:** keeping the old public key to verify already-issued valid tokens.
+- **Trust-cache convergence:** time for all verifiers to observe the removal once the old key is retired.
 
-Quy trình:
+Procedure:
 
-1. Xác nhận key mới được tạo trong KMS/HSM và có owner, `kid`, thuật toán, mục đích.
-2. Publish public key mới lên JWKS cùng key hiện hành.
-3. Kiểm tra nhiều verifier/region đã nhận key mới.
-4. Chuyển issuer sang ký bằng key mới và theo dõi lỗi xác minh.
-5. Ghi thời điểm cuối cùng key cũ được dùng để ký.
-6. Giữ key cũ để verify tới khi token hợp lệ cuối cùng hết hạn, cộng clock skew và margin đã phê duyệt.
-7. Gỡ key cũ, refresh cache và xác minh token mới vẫn hoạt động, token cũ hết hạn bị từ chối.
-8. Disable/delete private key cũ theo policy; lưu metadata cần thiết cho audit.
+1. Confirm the new key is created in KMS/HSM with owner, `kid`, algorithm, and purpose.
+2. Publish the new public key to JWKS alongside the current key.
+3. Verify multiple verifiers/regions have received the new key.
+4. Switch the issuer to sign with the new key and monitor validation errors.
+5. Record the timestamp of the last token signed with the old key.
+6. Retain the old key for verification until the last valid token expires, plus approved clock skew and margin.
+7. Remove the old key, refresh caches, and verify new tokens continue working while expired old tokens are rejected.
+8. Disable/delete the old private key per policy; retain metadata needed for auditing.
 
-Nếu private key bị compromise, không dùng quy trình overlap thông thường. Chuyển sang emergency rotation: dừng ký, chặn `kid` bị ảnh hưởng, purge cache, đánh giá token giả mạo và xác minh từng verifier. Có thể phải từ chối token còn hạn ký bằng key cũ để containment.
+If a private key is compromised, do not use the normal overlap procedure. Switch to emergency rotation: halt signing, block the affected `kid`, purge caches, assess forged tokens, and verify every verifier. You may need to reject unexpired tokens signed with the old key for containment.
 
-### Điều kiện dừng/rollback
+### Stop/Rollback Conditions
 
-- Unknown key hoặc signature failure vượt ngưỡng đã định.
-- Một hay nhiều region chưa nhận public key mới.
-- KMS/HSM báo key state không xác định.
-- Issuer phát hành token bằng `kid` chưa được công bố.
-- Audit event hoặc approval không đầy đủ.
+- Unknown key or signature failures exceed defined thresholds.
+- One or more regions have not received the new public key.
+- KMS/HSM reports an unknown key state.
+- Issuer emits tokens with an unpublished `kid`.
+- Audit events or approvals are incomplete.
 
-Chỉ rollback về key cũ nếu key đó còn an toàn, chưa compromise và còn được policy cho phép. Không rollback về key đã bị xâm phạm.
+Roll back to the old key only if that key remains safe, uncompromised, and permitted by policy. Never roll back to a compromised key.
 
-## 7. Runbook revoke và token compromise
+## 7. Revocation and Token Compromise Runbook
 
-**Kích hoạt:** token xuất hiện trong log không đáng tin cậy, phát hiện replay, refresh reuse, client secret bị lộ, session bị chiếm hoặc signing key có dấu hiệu compromise.
+**Trigger:** token appears in untrusted logs, replay detected, refresh reuse, leaked client secret, hijacked session, or suspected signing key compromise.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện credential bị lộ"] --> B["Xác định loại token/key và phạm vi"]
-    B --> C["Ngăn phát hành mới"]
-    C --> D["Revoke token, family, session hoặc client"]
-    D --> E["Cập nhật denylist / JWKS / cache"]
-    E --> F["Kiểm tra mọi resource server"]
-    F --> G["Theo dõi replay và lưu evidence"]
-    G --> H["Recovery và đóng incident"]
+    A["Detect exposed credential"] --> B["Identify token/key type and scope"]
+    B --> C["Block new issuance"]
+    C --> D["Revoke token, family, session, or client"]
+    D --> E["Update denylist / JWKS / cache"]
+    E --> F["Verify every resource server"]
+    F --> G["Monitor replay and preserve evidence"]
+    G --> H["Recovery and close incident"]
 ~~~
 
-Các bước:
+Steps:
 
-1. Tạo incident ID; xác định issuer, subject/client, tenant, audience, token type, `jti`/fingerprint và thời điểm lộ.
-2. Không đưa raw token vào ticket hoặc chat; hạn chế người được xem evidence.
-3. Chặn khả năng cấp token mới từ credential bị lộ: disable client/grant, chặn refresh hoặc dừng ký bằng key compromise.
-4. Revoke opaque token tại token store; revoke refresh token family/session/grant liên quan.
-5. Với JWT, cập nhật denylist/stateful validation nếu có; nếu signing key bị lộ, emergency rotate và chặn key cũ.
-6. Invalidate introspection/JWKS/authorization cache và phân phối trạng thái tới gateway, resource server, worker và region.
-7. Thử lại bằng token bị revoke ở từng resource server và xác minh refresh không thể cấp token mới.
-8. Theo dõi replay, refresh reuse, request bị từ chối và node chưa nhận trạng thái mới.
+1. Create an incident ID; identify issuer, subject/client, tenant, audience, token type, `jti`/fingerprint, and exposure time.
+2. Never put raw tokens into tickets or chat; restrict access to evidence.
+3. Block new token issuance from the compromised credential: disable client/grant, block refresh, or stop signing with a compromised key.
+4. Revoke opaque tokens in the token store; revoke related refresh token families/sessions/grants.
+5. For JWTs, update denylists/stateful validation if present; if a signing key is compromised, execute emergency rotation and block the old key.
+6. Invalidate introspection/JWKS/authorization caches and propagate state to gateways, resource servers, workers, and regions.
+7. Retry the revoked token against each resource server and verify refresh cannot issue new tokens.
+8. Monitor replay attempts, refresh reuse, rejected requests, and nodes that have not received the updated state.
 
-**Không đóng incident chỉ vì revoke API trả thành công.** Chỉ đóng khi đã xác minh điểm thực thi quyền từ chối credential bị ảnh hưởng và revocation latency nằm trong SLA.
+**Do not close an incident simply because the revoke API returned success.** Close it only after verifying that enforcement points reject affected credentials and revocation latency is within SLA.
 
-## 8. Runbook khi Identity Provider hoặc dependency không khả dụng
+## 8. Runbook for Identity Provider or Dependency Outages
 
-Ghi rõ cách hệ thống hoạt động khi:
+Document how the system behaves when:
 
-| Dependency lỗi | Câu hỏi cần trả lời | Hướng dẫn cần có |
+| Failing Dependency | Questions to Answer | Required Guidance |
 | --- | --- | --- |
-| Authorization server | Có thể đăng nhập/refresh token mới không? | Thông báo ảnh hưởng, retry policy và recovery |
-| JWKS endpoint | Verifier có key trong cache không? | Cache lifetime, stale-if-error và điều kiện fail closed |
-| Introspection | Token status không tra được thì sao? | Fail closed hoặc fallback được phê duyệt theo loại tài nguyên |
-| KMS/HSM | Có ký token mới được không? | Dừng issuance hay dùng key dự phòng đã phê duyệt |
-| Revocation event bus | Revoke chưa lan tới verifier? | Queue, retry, reconciliation và SLA |
-| Time service | Clock drift vượt ngưỡng? | Cảnh báo, cách khôi phục đồng hồ và xử lý token |
-| Database/token store | Không đọc được grant/session? | Quy tắc từ chối, backup và khôi phục |
+| Authorization server | Can users log in or refresh tokens? | Impact notice, retry policy, and recovery |
+| JWKS endpoint | Do verifiers have keys cached? | Cache lifetime, stale-if-error, and fail-closed conditions |
+| Introspection | What if token status cannot be queried? | Fail closed or approved fallback per resource class |
+| KMS/HSM | Can new tokens still be signed? | Halt issuance or fail over to approved backup key |
+| Revocation event bus | Has revocation failed to reach verifiers? | Queuing, retries, reconciliation, and SLA |
+| Time service | Does clock drift exceed threshold? | Alerts, clock recovery, and token handling |
+| Database/token store | Can grants/sessions not be read? | Denial rules, backup, and recovery |
 
-Không dùng một chính sách fallback cho mọi API. Một endpoint đọc dữ liệu công khai và một endpoint chuyển tiền có mức rủi ro khác nhau. Nếu có degraded mode, phải nêu rõ tài nguyên nào được truy cập, thời gian tối đa, điều kiện kích hoạt và người phê duyệt.
+Never apply a single fallback policy to every API. A public-data read endpoint and a money-transfer endpoint carry different risk levels. If a degraded mode exists, specify which resources remain accessible, maximum duration, activation criteria, and approver.
 
-## 9. Ghi rõ giới hạn bảo mật
+## 9. Explicitly Document Security Limitations
 
-Phần này thường bị bỏ quên. Tài liệu vận hành phải nêu rõ các giới hạn đã biết để đội phát triển, vận hành và chủ sở hữu dịch vụ không hiểu nhầm khả năng bảo vệ của token.
+This section is often omitted. Operations documentation must clearly state known limitations so development, operations, and service owners do not misunderstand what tokens protect against.
 
-### 9.1 JWT tự chứa không tự revoke tức thì
+### 9.1 Self-Contained JWTs Do Not Revoke Instantly
 
-JWT có thể được xác minh cục bộ mà không gọi authorization server. Nếu verifier chỉ kiểm tra chữ ký và claims, nó không biết token vừa bị revoke. Token có thể tiếp tục được chấp nhận tới `exp`. Biện pháp bù gồm access token TTL ngắn, denylist, introspection hoặc kiểm tra trạng thái tập trung. Ghi rõ SLA revoke thực tế.
+JWTs can be verified locally without calling the authorization server. If a verifier checks only signatures and claims, it does not know a token was just revoked. The token may remain accepted until `exp`. Compensating controls include short access token TTLs, denylists, introspection, or centralized state checks. State the actual revocation SLA.
 
-### 9.2 Bearer token có thể bị replay
+### 9.2 Bearer Tokens Can Be Replayed
 
-Ai sở hữu bearer token có thể sử dụng nó trong thời gian token còn hợp lệ và trong phạm vi được cấp. TLS bảo vệ dữ liệu trên đường truyền nhưng không ngăn token bị lấy từ endpoint, browser storage, log, crash dump hoặc malware. Biện pháp bù gồm bảo vệ thiết bị, giảm nơi lưu token, tránh log secret, token TTL ngắn và sender-constrained token như mTLS/DPoP khi phù hợp.
+Anyone holding a bearer token can use it while valid and within its granted scope. TLS protects data in transit, but does not prevent tokens from being extracted from endpoints, browser storage, logs, crash dumps, or malware. Compensating controls include endpoint protection, minimizing token storage locations, avoiding secret logging, short token TTLs, and sender-constrained tokens such as mTLS/DPoP when appropriate.
 
-### 9.3 Scope không thay thế object authorization
+### 9.3 Scopes Do Not Replace Object Authorization
 
-Scope thường mô tả loại hành động hoặc quyền tương đối rộng. Token có `orders.read` không có nghĩa người dùng được đọc mọi order. Resource server vẫn phải kiểm tra tenant ownership, quan hệ với object và policy nghiệp vụ.
+Scopes typically describe action categories or relatively broad privileges. A token carrying `orders.read` does not mean the user may read every order. Resource servers must still check tenant ownership, object relationships, and business policies.
 
-### 9.4 Claims có thể cũ
+### 9.4 Claims Can Become Stale
 
-Role, group, tenant membership hoặc trạng thái tài khoản trong JWT phản ánh thời điểm token được phát hành. Nếu quyền bị thu hồi sau đó, claim trong token không tự thay đổi. Biện pháp bù gồm token lifetime phù hợp, online policy check, revocation event hoặc introspection tùy mức độ cần cập nhật.
+Roles, groups, tenant memberships, or account statuses inside a JWT reflect the moment the token was issued. If permissions are revoked afterward, claims inside the token do not update automatically. Compensating controls include appropriate token lifetimes, online policy checks, revocation events, or introspection depending on freshness needs.
 
-### 9.5 Clock skew tạo cửa sổ dung sai
+### 9.5 Clock Skew Creates a Tolerance Window
 
-Verifier có thể chấp nhận một khoảng clock skew để xử lý đồng hồ lệch. Dung sai lớn làm tăng khoảng thời gian token có thể được chấp nhận quanh ranh giới `exp`/`nbf`. Ghi giá trị được phép, owner và cách giám sát đồng hồ.
+Verifiers may allow a clock skew margin to handle drifted clocks. Large margins widen the window during which tokens remain accepted around `exp`/`nbf` boundaries. Document allowed values, owner, and clock monitoring.
 
-### 9.6 Opaque token phụ thuộc availability của trạng thái
+### 9.6 Opaque Tokens Depend on State Availability
 
-Opaque token thường cần introspection hoặc token store. Khi dependency lỗi, resource server phải áp dụng fallback đã xác định. Cache kết quả active có thể làm revoke chậm; ghi rõ TTL và propagation.
+Opaque tokens typically require introspection or a token store. When the dependency fails, resource servers must apply a defined fallback. Caching active results delays revocation; document TTLs and propagation.
 
-### 9.7 Key rotation không thu hồi mọi token cũ
+### 9.7 Key Rotation Does Not Revoke All Old Tokens
 
-Trong planned rotation, public key cũ thường cần được giữ để xác minh token hợp lệ đã phát hành. Xóa private key không khiến verifier quên public key. Khi private key bị compromise, cần emergency block và cache invalidation.
+During planned rotation, old public keys normally stay published to verify valid already-issued tokens. Deleting a private key does not make verifiers forget the public key. When a private key is compromised, emergency blocking and cache invalidation are required.
 
-### 9.8 Token không chứng minh consent hoặc ý định người dùng
+### 9.8 Tokens Do Not Prove Consent or User Intent
 
-Scope trong access token biểu diễn quyền được cấp theo policy, không thay thế consent record, nội dung thông báo hay bằng chứng pháp lý. Nếu hệ thống cần chứng minh consent, phải lưu record riêng và liên kết với authorization grant.
+Scopes in an access token represent permissions granted per policy; they do not replace consent records, user notices, or legal proof. If the system must prove consent, store separate consent records linked to authorization grants.
 
-### 9.9 Token không bảo vệ endpoint đã bị chiếm
+### 9.9 Tokens Do Not Protect Compromised Endpoints
 
-Nếu thiết bị hoặc server giữ token đã bị compromise, attacker có thể lấy token hoặc sử dụng ứng dụng như chính principal hợp lệ. Token validation không thay thế endpoint protection, secure storage, MFA, workload hardening và monitoring.
+If a device or server holding tokens is compromised, attackers can extract tokens or use the application as the legitimate principal. Token validation does not replace endpoint protection, secure storage, MFA, workload hardening, and monitoring.
 
-### 9.10 Phụ thuộc nhà cung cấp và giới hạn quan sát
+### 9.10 Vendor Dependencies and Observability Blind Spots
 
-Nếu issuer, KMS hoặc introspection do bên thứ ba vận hành, tổ chức phụ thuộc SLA, khả năng xuất log và thời gian xử lý sự cố của vendor. Nếu vendor không cung cấp đủ telemetry, ghi rõ điểm mù, bằng chứng thay thế và rủi ro còn lại.
+If the issuer, KMS, or introspection is operated by a third party, the organization depends on vendor SLAs, log export capabilities, and incident response times. If the vendor provides insufficient telemetry, document blind spots, alternative evidence, and residual risks.
 
-## 10. Sổ đăng ký giới hạn và rủi ro còn lại
+## 10. Limitations and Residual Risk Register
 
-Mỗi giới hạn cần có owner và hành động cụ thể. Không ghi “rủi ro thấp” mà không giải thích căn cứ.
+Every limitation needs an owner and concrete actions. Never write "low risk" without explaining the basis.
 
-| ID | Giới hạn/rủi ro | Tác động | Biện pháp bù | Rủi ro còn lại/owner |
+| ID | Limitation/Risk | Impact | Compensating Controls | Residual Risk / Owner |
 | --- | --- | --- | --- | --- |
-| LIM-01 | JWT không có revoke tức thì | Token bị lộ có thể dùng tới exp | TTL ngắn, denylist cho API nhạy cảm | Ghi SLA và owner Identity |
-| LIM-02 | Bearer token có thể replay | Attacker dùng token bị đánh cắp | TLS, secure storage, không log token, DPoP/mTLS nếu phù hợp | Owner Client Security |
-| LIM-03 | Role claim cũ | Quyền đã thu hồi vẫn nằm trong token | Online policy check hoặc TTL ngắn | Owner Authorization |
-| LIM-04 | JWKS cache chậm cập nhật | Token ký bằng key cũ vẫn được xác minh | Cache bound, purge và verifier telemetry | Owner Platform |
-| LIM-05 | Introspection dependency outage | Không xác định được trạng thái opaque token | Fail-closed cho API nhạy cảm, HA và alert | Owner Identity/SRE |
-| LIM-06 | Thiếu telemetry ở vendor | Chậm điều tra token misuse | Audit API, contract SLA, log correlation | Vendor owner |
+| LIM-01 | JWT lacks instant revocation | Exposed token usable until `exp` | Short TTL, denylist for sensitive APIs | Document SLA and Identity owner |
+| LIM-02 | Bearer tokens can be replayed | Attacker uses stolen token | TLS, secure storage, no token logging, DPoP/mTLS if appropriate | Client Security owner |
+| LIM-03 | Stale role claims | Revoked permissions persist in token | Online policy checks or short TTL | Authorization owner |
+| LIM-04 | Slow JWKS cache updates | Tokens signed with old key remain accepted | Bounded cache, purging, and verifier telemetry | Platform owner |
+| LIM-05 | Introspection dependency outage | Unable to verify opaque token status | Fail-closed for sensitive APIs, HA, and alerts | Identity/SRE owner |
+| LIM-06 | Missing vendor telemetry | Slows token misuse investigation | Audit APIs, SLA contracts, log correlation | Vendor owner |
 
-Các trường cần có trong risk register đầy đủ:
+Fields required in a full risk register:
 
-- ID và mô tả giới hạn.
-- Tài sản, luồng và tenant bị ảnh hưởng.
-- Threat scenario và điều kiện khai thác.
-- Likelihood/impact theo phương pháp đánh giá của tổ chức.
-- Biện pháp hiện có và biện pháp bổ sung.
-- Residual risk sau biện pháp.
-- Owner, approver và ngày chấp nhận rủi ro.
-- Ngày rà soát, trigger đánh giá lại và trạng thái remediation.
+- ID and description of the limitation.
+- Affected assets, flows, and tenants.
+- Threat scenario and exploitation conditions.
+- Likelihood/impact per the organization's risk methodology.
+- Existing controls and additional controls.
+- Residual risk after controls.
+- Owner, approver, and risk acceptance date.
+- Review date, re-evaluation triggers, and remediation status.
 
-Rủi ro chỉ được coi là chấp nhận khi người có thẩm quyền chấp thuận theo quy trình của tổ chức. Người viết tài liệu không tự thay mặt business owner chấp nhận rủi ro.
+A risk is considered accepted only when approved by an authorized person per organizational process. Documentation authors do not accept risks on behalf of business owners.
 
-## 11. Logging, metrics và alerting
+## 11. Logging, Metrics, and Alerting
 
-### Logging an toàn
+### Safe Logging
 
-Ghi sự kiện đủ để điều tra nhưng không ghi credential:
+Record sufficient events for investigation without logging credentials:
 
-- Timestamp UTC, request/correlation ID.
-- Issuer, client ID, subject reference đã được bảo vệ và audience.
-- `kid`, token type, decision và reason code.
-- Scope cần thiết để phân tích, theo nguyên tắc data minimization.
-- API/resource, tenant reference và region.
-- Event revoke, refresh reuse, key rotation và policy change.
+- UTC timestamp, request/correlation ID.
+- Issuer, client ID, protected subject reference, and audience.
+- `kid`, token type, decision, and reason code.
+- Minimal scopes needed for analysis, following data minimization.
+- API/resource, tenant reference, and region.
+- Revocation, refresh reuse, key rotation, and policy change events.
 
-Không ghi raw access token, refresh token, Authorization header, private key, client secret hoặc cookie session. Nếu cần liên kết token, dùng `jti` đã xác minh hoặc fingerprint/hash được tạo theo chuẩn nội bộ; kiểm soát quyền truy cập log và retention.
+Never log raw access tokens, refresh tokens, Authorization headers, private keys, client secrets, or session cookies. To correlate tokens, use a verified `jti` or an internally standardized fingerprint/hash; enforce log access controls and retention.
 
-### Metrics đề xuất
+### Suggested Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `token_issuance_total` | Theo dõi số token được cấp theo client/grant |
-| `token_validation_failure_total` | Phân loại lỗi chữ ký, issuer, audience, expiration |
-| `token_refresh_failure_total` | Theo dõi refresh lỗi và reuse detection |
-| `token_revocation_total` | Theo dõi số token/grant bị revoke |
-| `revocation_propagation_seconds` | Đo thời gian revoke tới verifier cuối cùng |
-| `jwks_cache_age_seconds` | Phát hiện verifier dùng JWKS quá cũ |
-| `unknown_kid_total` | Phát hiện rollout sai hoặc token giả |
-| `clock_offset_seconds` | Giám sát đồng hồ issuer/verifier |
-| `key_sign_operation_failure_total` | Theo dõi lỗi KMS/HSM |
-| `post_revoke_accept_total` | Phát hiện token bị revoke vẫn được chấp nhận |
+| `token_issuance_total` | Track issued tokens by client/grant |
+| `token_validation_failure_total` | Classify signature, issuer, audience, and expiration errors |
+| `token_refresh_failure_total` | Track refresh failures and reuse detection |
+| `token_revocation_total` | Track revoked tokens/grants |
+| `revocation_propagation_seconds` | Measure time for revocations to reach the last verifier |
+| `jwks_cache_age_seconds` | Detect verifiers using overly stale JWKS |
+| `unknown_kid_total` | Detect flawed rollouts or forged tokens |
+| `clock_offset_seconds` | Monitor clock sync across issuers/verifiers |
+| `key_sign_operation_failure_total` | Track KMS/HSM errors |
+| `post_revoke_accept_total` | Detect revoked tokens still being accepted |
 
-### Alert cần có
+### Required Alerts
 
-- Tăng đột biến token validation failure theo issuer hoặc `kid`.
-- Refresh token reuse hoặc refresh từ vị trí/client bất thường.
-- Key sign operation lỗi hoặc key state thay đổi ngoài change window.
-- JWKS cache vượt giới hạn.
-- Revocation propagation vượt SLA.
-- Có request thành công bằng token đã revoke.
-- Admin role, issuer, redirect URI, audience hoặc signing policy thay đổi bất thường.
+- Spikes in token validation failures by issuer or `kid`.
+- Refresh token reuse or refreshes from anomalous locations/clients.
+- Signing operation failures or key state changes outside change windows.
+- JWKS cache age exceeding limits.
+- Revocation propagation exceeding SLA.
+- Successful requests using revoked tokens.
+- Unexpected changes to admin roles, issuers, redirect URIs, audiences, or signing policies.
 
-Đặt ngưỡng theo baseline và mức độ quan trọng của API. Cảnh báo phải chỉ ra owner, runbook liên quan và mức độ nghiêm trọng; tránh alert không có người nhận xử lý.
+Set thresholds based on baselines and API criticality. Alerts must identify an owner, linked runbook, and severity; avoid unowned alerts.
 
-## 12. Change management và kiểm soát tài liệu
+## 12. Change Management and Documentation Governance
 
-Tài liệu vận hành cần được quản lý như một phần của hệ thống:
+Operations documentation must be governed as part of the system:
 
-- Mỗi trang có owner, reviewer, version, ngày cập nhật và ngày review tiếp theo.
-- Thay đổi token lifetime, issuer, audience, scope, key, JWKS cache hoặc revoke semantics phải cập nhật tài liệu cùng change record.
-- Runbook nhạy cảm cần phân quyền đọc; thao tác production cần phân quyền riêng và audit.
-- Không đưa secret hoặc giá trị cấu hình nhạy cảm trực tiếp vào tài liệu; tham chiếu secret manager/path có kiểm soát.
-- Link tới dashboard, alert, admin console và API docs phải được kiểm tra định kỳ.
-- Tài liệu cũ phải được đánh dấu deprecated và trỏ tới phiên bản hiện hành.
+- Every page has an owner, reviewer, version, last-updated date, and next review date.
+- Changes to token lifetimes, issuers, audiences, scopes, keys, JWKS caches, or revocation semantics must update docs alongside the change record.
+- Sensitive runbooks require read access control; production actions require separate permissions and auditing.
+- Never put secrets or sensitive config values directly in documentation; reference controlled secret manager paths.
+- Links to dashboards, alerts, admin consoles, and API docs must be checked periodically.
+- Outdated documents must be marked deprecated and point to the current version.
 
-### Trigger phải cập nhật tài liệu
+### Triggers Requiring Documentation Updates
 
-| Thay đổi | Tài liệu cần rà soát |
+| Change | Documentation to Review |
 | --- | --- |
-| Đổi issuer/JWKS | Trust configuration, validation, rotation runbook |
-| Đổi access token TTL/clock skew | Token policy, revocation latency, client behavior |
-| Bật refresh rotation | Refresh runbook, reuse detection, recovery |
-| Đổi introspection/cache TTL | Availability, revoke SLA, failure mode |
-| Thêm API/audience/scope | Resource inventory, authorization contract |
-| Thêm tenant hoặc IdP | Trust boundary, isolation, federation mapping |
-| Thay vendor/KMS/HSM | Shared responsibility, key lifecycle, incident contacts |
+| Change issuer/JWKS | Trust configuration, validation, rotation runbook |
+| Change access token TTL/clock skew | Token policy, revocation latency, client behavior |
+| Enable refresh rotation | Refresh runbook, reuse detection, recovery |
+| Change introspection/cache TTL | Availability, revocation SLA, failure modes |
+| Add API/audience/scope | Resource inventory, authorization contract |
+| Add tenant or IdP | Trust boundary, isolation, federation mapping |
+| Change vendor/KMS/HSM | Shared responsibility, key lifecycle, incident contacts |
 
-## 13. Template tài liệu vận hành
+## 13. Operations Documentation Template
 
-Có thể dùng cấu trúc sau làm trang gốc:
+Use the following structure as a root page:
 
 ~~~markdown
 # Token Security Operations
@@ -489,86 +489,86 @@ Có thể dùng cấu trúc sau làm trang gốc:
 - Escalation contacts:
 ~~~
 
-Template phải được điền bằng thông tin đã xác minh của hệ thống. Nếu chưa biết một thông số, ghi `TBD`, owner và hạn hoàn thành; không tự điền giá trị phỏng đoán.
+The template must be populated with verified system facts. If a value is not yet known, mark `TBD` with an owner and due date; never fill in guesses.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Hãy giả định bạn đang vận hành một hệ thống có:
+Assume you operate a system with:
 
-- Một authorization server phát hành JWT access token.
-- Refresh token rotation được bật.
-- Ba resource server: Orders, Billing và Files.
-- JWKS được cache tại từng resource server.
-- Một số API cần kiểm tra revoke qua denylist.
+- An authorization server issuing JWT access tokens.
+- Refresh token rotation enabled.
+- Three resource servers: Orders, Billing, and Files.
+- JWKS cached at each resource server.
+- Several APIs requiring revocation checks via a denylist.
 
-Hoàn thành các đầu việc:
+Complete the deliverables:
 
-1. Vẽ sơ đồ kiến trúc và đánh dấu trust boundary.
-2. Lập inventory token, issuer, audience, scope, lifetime và owner.
-3. Viết validation contract cho access token.
-4. Viết runbook planned key rotation và tính publish lead/old-key verification window từ cache TTL, token lifetime, clock skew.
-5. Viết emergency runbook khi private signing key bị lộ.
-6. Viết runbook refresh token bị đánh cắp và xác định cách xử lý access token descendant.
-7. Ghi ít nhất năm giới hạn bảo mật, mỗi giới hạn có biện pháp bù và owner.
-8. Định nghĩa metrics, alert và SLA revocation propagation.
-9. Tổ chức tabletop exercise cho một sự cố token bị replay.
-10. Cập nhật tài liệu sau khi ghi nhận kết quả diễn tập và các điểm chưa rõ.
+1. Draw the architecture diagram and mark trust boundaries.
+2. Build the inventory of tokens, issuers, audiences, scopes, lifetimes, and owners.
+3. Write the access token validation contract.
+4. Write the planned key rotation runbook and calculate publish lead and old-key verification window from cache TTL, token lifetime, and clock skew.
+5. Write an emergency runbook for private signing key compromise.
+6. Write a runbook for stolen refresh tokens and specify how to handle descendant access tokens.
+7. Document at least five security limitations, each with compensating controls and an owner.
+8. Define metrics, alerts, and the revocation propagation SLA.
+9. Run a tabletop exercise for a token replay incident.
+10. Update the documentation after recording exercise results and open ambiguities.
 
-### Kịch bản tabletop
+### Tabletop Scenario
 
-Lúc 09:15, SecOps phát hiện một access token của user thuộc Tenant A xuất hiện trong log của một hệ thống bên ngoài. Token còn hạn 8 phút, có scope `orders.read` và audience `orders-api`. Một request lạ đã được gửi thành công tới Orders API. Refresh token của user chưa rõ có bị lộ hay không.
+At 09:15, SecOps discovers an access token belonging to a Tenant A user appearing in logs of an external system. The token has 8 minutes remaining, carries scope `orders.read`, and has audience `orders-api`. One unfamiliar request succeeded against the Orders API. It is unknown whether the user's refresh token was also exposed.
 
-Đội vận hành phải trả lời:
+The operations team must answer:
 
-- Ai là incident commander và ai sở hữu authorization server/Orders API?
-- Dùng token ID/fingerprint nào để truy tìm mà không phát tán raw token?
-- Có thể revoke token cụ thể hay phải revoke session/refresh family?
-- JWT có denylist không? Nếu có, mọi replica nhận trạng thái trong bao lâu?
-- Làm sao xác minh request sau revoke bị từ chối và không có side effect?
-- Có cần kiểm tra Billing/Files API hay các token khác của subject không?
-- Bằng chứng nào được lưu, ai được truy cập và khi nào incident được đóng?
+- Who is the incident commander and who owns the authorization server and Orders API?
+- Which token ID/fingerprint should be used for tracing without spreading the raw token?
+- Can the specific token be revoked, or must the session/refresh family be revoked?
+- Do JWTs have a denylist? If so, how long until all replicas receive the updated state?
+- How do we verify post-revocation requests are rejected and no side effects occurred?
+- Should Billing/Files APIs or other tokens of the subject be checked?
+- What evidence is retained, who has access, and when can the incident be closed?
 
-Sau diễn tập, ghi lại quyết định, thời gian từng bước, điểm nghẽn, giả định chưa được kiểm chứng và action item có owner/deadline. Không biến kịch bản giả định thành sự cố production thật.
+After the drill, record decisions, step timings, bottlenecks, unverified assumptions, and action items with owners/deadlines. Never turn a simulated drill into a real production incident.
 
-## 15. Tiêu chí nghiệm thu
+## 15. Acceptance Criteria
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Condition |
 | --- | --- |
-| Kiến trúc | Sơ đồ thể hiện issuer, verifier, key store, cache và trust boundary |
-| Inventory | Mọi token type có purpose, issuer, audience, lifetime, revoke và owner |
-| Validation | Có contract cho chữ ký, issuer, audience, expiration, scope, tenant và trạng thái revoke |
-| Runbook | Mỗi thao tác có trigger, quyền, bước làm, verify, rollback/escalation |
-| Security limitations | Có giới hạn, tác động, biện pháp bù và owner chấp nhận residual risk |
-| Observability | Có metrics, alert, dashboard, log fields và cách không lộ secret |
-| Incident response | Có quy trình token theft, refresh compromise và signing-key compromise |
-| Review | Có owner, version, approval và lịch rà soát |
-| Exercise | Tabletop được thực hiện và action item được theo dõi |
+| Architecture | Diagram shows issuers, verifiers, key stores, caches, and trust boundaries |
+| Inventory | Every token type lists purpose, issuer, audience, lifetime, revocation, and owner |
+| Validation | Contract covers signature, issuer, audience, expiration, scope, tenant, and revocation state |
+| Runbooks | Every procedure lists triggers, permissions, execution steps, verification, rollback/escalation |
+| Security limitations | Lists limitations, impacts, compensating controls, and residual risk owners |
+| Observability | Defines metrics, alerts, dashboards, log fields, and secret-redaction rules |
+| Incident response | Covers token theft, refresh compromise, and signing-key compromise |
+| Review | Lists owner, version, approval, and review schedule |
+| Exercise | Tabletop executed and action items tracked |
 
-## 16. Checklist trước khi công bố
+## 16. Pre-Publication Checklist
 
-- [ ] Tài liệu xác định rõ phạm vi, người đọc và owner.
-- [ ] Sơ đồ thể hiện trust boundary và luồng token.
-- [ ] Token inventory có issuer, audience, scope, lifetime và revoke semantics.
-- [ ] Validation contract phân biệt authentication, scope và object-level authorization.
-- [ ] Runbook có điều kiện kích hoạt, quyền, bước thực hiện và tiêu chí hoàn tất.
-- [ ] Planned rotation và emergency rotation được mô tả riêng.
-- [ ] Có cách xử lý refresh token theft, token replay và key compromise.
-- [ ] Failure mode của authorization server, JWKS, introspection, KMS và time service đã được ghi.
-- [ ] Security limitations có tác động, biện pháp bù và owner.
-- [ ] Metrics/alerts có ngưỡng và người nhận xử lý.
-- [ ] Không có raw token, secret, private key hoặc dữ liệu production nhạy cảm.
-- [ ] Thao tác production có approval, audit và rollback/escalation.
-- [ ] Tabletop exercise đã được thực hiện và action item có người phụ trách.
-- [ ] Tài liệu có version, ngày review và trigger cập nhật.
+- [ ] Document clearly defines scope, audience, and owner.
+- [ ] Diagram illustrates trust boundaries and token flows.
+- [ ] Token inventory includes issuer, audience, scope, lifetime, and revocation semantics.
+- [ ] Validation contract separates authentication, scope, and object-level authorization.
+- [ ] Runbooks include trigger conditions, permissions, execution steps, and completion criteria.
+- [ ] Planned rotation and emergency rotation are documented separately.
+- [ ] Procedures cover refresh token theft, token replay, and key compromise.
+- [ ] Failure modes for authorization server, JWKS, introspection, KMS, and time service are documented.
+- [ ] Security limitations list impacts, compensating controls, and owners.
+- [ ] Metrics/alerts have thresholds and assigned responders.
+- [ ] No raw tokens, secrets, private keys, or sensitive production data appear.
+- [ ] Production actions have approvals, auditing, and rollback/escalation paths.
+- [ ] Tabletop exercise has been run with assigned action items.
+- [ ] Document has a version, review date, and update triggers.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tài liệu vận hành tốt phải biến policy bảo mật thành hành động có thể thực hiện và xác minh.** Hãy mô tả ai làm gì, trong điều kiện nào, qua công cụ nào và bằng chứng nào chứng minh thao tác hoàn tất. Phần giới hạn bảo mật cần nói thẳng những gì token không bảo đảm, ví dụ JWT không tự revoke tức thì, bearer token có thể replay và claims có thể cũ. Khi giới hạn được ghi cùng biện pháp bù, owner và residual risk, đội vận hành có thể xử lý sự cố nhất quán và chủ sở hữu dịch vụ có cơ sở để ra quyết định.
+**Good operations documentation turns security policy into executable and verifiable actions.** State who does what, under which conditions, using which tools, and what evidence proves completion. The security limitations section must candidly state what tokens do not guarantee—such as JWTs not revoking instantaneously, bearer tokens being replayable, and claims going stale. When limitations are documented alongside compensating controls, owners, and residual risks, operations teams can handle incidents consistently and service owners have a sound basis for decisions.
 
-### Tài liệu tham khảo
+### References
 
 - IETF RFC 7519 — JSON Web Token (JWT): https://www.rfc-editor.org/rfc/rfc7519
-- IETF RFC 7517 — JSON Web Key (JWK) và JWKS: https://www.rfc-editor.org/rfc/rfc7517
+- IETF RFC 7517 — JSON Web Key (JWK) and JWKS: https://www.rfc-editor.org/rfc/rfc7517
 - IETF RFC 6749 — The OAuth 2.0 Authorization Framework: https://www.rfc-editor.org/rfc/rfc6749
 - IETF RFC 7009 — OAuth 2.0 Token Revocation: https://www.rfc-editor.org/rfc/rfc7009
 - IETF RFC 7662 — OAuth 2.0 Token Introspection: https://www.rfc-editor.org/rfc/rfc7662

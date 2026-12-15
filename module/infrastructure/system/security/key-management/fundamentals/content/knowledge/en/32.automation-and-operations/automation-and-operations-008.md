@@ -1,124 +1,124 @@
 # Rotation scheduler
 
-**Rotation scheduler** là thành phần tự động xác định khi nào một khóa cần được xoay vòng, lập kế hoạch cho lần xoay, điều phối workflow đã được phê duyệt và theo dõi kết quả đến khi trạng thái mới được xác minh. Scheduler kết hợp lịch định kỳ với các sự kiện như khóa sắp hết cryptoperiod, thay đổi chính sách, credential bị lộ hoặc yêu cầu từ incident response.
+A **rotation scheduler** is the automated component that determines when a key needs rotation, plans the rotation run, coordinates the approved workflow, and tracks results until the new state is verified. The scheduler combines periodic schedules with events such as approaching cryptoperiod expiration, policy changes, credential exposure, or incident response requests.
 
-Trong quản lý khóa mật mã, rotation không chỉ là tạo một khóa mới. Hệ thống còn phải chuyển workload sang phiên bản mới, giữ khả năng đọc dữ liệu cũ, cập nhật wrapped DEK hoặc ciphertext khi cần, kiểm tra backup và replica, rồi mới giới hạn hoặc thu hồi khóa cũ. Một scheduler chỉ phát lệnh tạo key version mà không theo dõi các bước phụ thuộc có thể khiến ứng dụng ngừng hoạt động hoặc dữ liệu không thể giải mã.
+In cryptographic key management, rotation is more than creating a new key. The system must also transition workloads to the new version, preserve readability of legacy data, update wrapped DEKs or ciphertexts when necessary, verify backups and replicas, and only then restrict or revoke the old key. A scheduler that simply issues create-key-version commands without tracking downstream steps can cause application outages or undecryptable data.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, Rotation scheduler kết nối key lifecycle, cryptoperiod, KMS/HSM, envelope encryption, access control, backup/recovery, audit và automation. Scheduler nên điều phối các thao tác theo policy, còn việc thực thi phép toán mật mã và bảo vệ key material thuộc về KMS/HSM hoặc provider được phê duyệt.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, the rotation scheduler ties together key lifecycle, cryptoperiods, KMS/HSM, envelope encryption, access control, backup/recovery, auditing, and automation. The scheduler orchestrates operations per policy, while executing cryptographic primitives and protecting key material remain the responsibility of the KMS/HSM or approved provider.
 
-## 1. Vì sao cần rotation scheduler?
+## 1. Why is a rotation scheduler needed?
 
-Khóa có thể cần thay đổi vì nhiều lý do: cryptoperiod đã đến hạn, số lần sử dụng vượt ngưỡng, thuật toán hoặc provider bị loại khỏi policy, nhân sự/quyền quản trị thay đổi, khóa có dấu hiệu bị lộ hoặc một yêu cầu tuân thủ bắt buộc rotation. Nếu mỗi nhóm tự theo dõi ngày hết hạn bằng bảng tính và thao tác thủ công, tổ chức dễ bỏ sót khóa, xoay sai thứ tự hoặc không có bằng chứng rằng dữ liệu đã chuyển sang phiên bản mới.
+Keys may require replacement for many reasons: cryptoperiod expiration, usage count thresholds, algorithm or provider deprecation, personnel/admin access changes, signs of key exposure, or compliance mandates. If each team tracks expiration dates via spreadsheets and acts manually, organizations easily miss keys, rotate out of order, or lack proof that data migrated to the new version.
 
-Rotation scheduler giúp:
+A rotation scheduler helps:
 
-- Theo dõi inventory và xác định khóa đến hạn theo policy.
-- Kết hợp thời hạn, số lượng operation, trạng thái khóa và dependency.
-- Lập kế hoạch trước, phân tán tải và tránh xoay đồng loạt.
-- Điều phối approval, precheck, tạo version mới, rollout và verification.
-- Theo dõi workload chưa cập nhật hoặc dữ liệu còn phụ thuộc khóa cũ.
-- Retry an toàn khi lỗi tạm thời mà không tạo nhiều phiên bản ngoài ý muốn.
-- Phát cảnh báo khi rotation bị chặn, trễ hạn hoặc cần quyết định của con người.
-- Lưu audit trail và bằng chứng đóng workflow.
+- Monitor inventory and identify due keys per policy.
+- Combine lifetimes, operation counts, key state, and dependencies.
+- Plan ahead, spread load, and avoid simultaneous mass rotations.
+- Orchestrate approvals, prechecks, new version creation, rollout, and verification.
+- Track un-updated workloads or data still depending on the old key.
+- Retry safely on transient errors without creating unintended duplicate versions.
+- Alert when rotation is blocked, overdue, or requires human decisions.
+- Maintain audit trails and workflow closure evidence.
 
-Scheduler không tự bảo đảm khóa được bảo vệ tốt. Kết quả phụ thuộc vào inventory chính xác, policy đúng, provider semantics, quyền hạn tối thiểu, quy trình migration và khả năng phục hồi.
+The scheduler alone does not guarantee keys are well-protected. Outcomes rely on accurate inventory, sound policies, provider semantics, least privilege, migration procedures, and recoverability.
 
-## 2. Phân biệt rotation với các thao tác liên quan
+## 2. Distinguishing rotation from related operations
 
-Trong vận hành, từ “rotation” đôi khi được dùng cho nhiều công việc khác nhau. Cần phân biệt để scheduler chọn đúng workflow.
+In operations, the word "rotation" is sometimes used for different tasks. Distinguish them so the scheduler picks the right workflow.
 
-| Thao tác | Điều thay đổi | Dữ liệu đã mã hóa có cần xử lý lại không? |
+| Operation | What changes | Does encrypted data need reprocessing? |
 |---|---|---|
-| Key version rotation | Tạo phiên bản key mới dưới logical key hoặc key family | Tùy mục đích; dữ liệu mới dùng version mới, dữ liệu cũ có thể vẫn cần version cũ |
-| DEK rotation | Thay khóa mã hóa dữ liệu | Thường cần re-encrypt dữ liệu hoặc chuyển DEK theo một quy trình migration |
-| KEK rotation | Thay khóa bảo vệ DEK | Có thể rewrap DEK mà không cần re-encrypt payload |
-| Rewrapping | Bọc lại DEK bằng KEK mới | Ciphertext payload và DEK giữ nguyên |
-| Re-encryption | Giải mã rồi mã hóa lại dữ liệu bằng DEK/thuật toán mới | Có; cần migration dữ liệu |
-| Credential rotation | Thay password, API token hoặc credential truy cập | Không phải key rotation của dữ liệu, nhưng có thể thuộc cùng automation platform |
-| Certificate renewal/rekey | Gia hạn chứng thư hoặc tạo cặp khóa mới | Phụ thuộc quy trình PKI và việc private key có thay đổi hay không |
-| Revocation/disable | Ngăn sử dụng khóa hoặc credential theo semantics của provider | Không tự chuyển dữ liệu sang khóa mới |
+| Key version rotation | Creates a new key version under a logical key or key family | Depends on purpose; new data uses new version, old data may still need old version |
+| DEK rotation | Replaces the data encryption key | Usually requires re-encrypting data or migrating DEKs under a migration workflow |
+| KEK rotation | Replaces the key protecting DEKs | DEKs can be re-wrapped without re-encrypting payloads |
+| Rewrapping | Re-wraps a DEK with a new KEK | Payload ciphertext and DEK stay unchanged |
+| Re-encryption | Decrypts and re-encrypts data with a new DEK/algorithm | Yes; requires data migration |
+| Credential rotation | Replaces passwords, API tokens, or access credentials | Not data key rotation, though it may belong to the same automation platform |
+| Certificate renewal/rekey | Renews a certificate or generates a new key pair | Depends on PKI workflow and whether the private key changes |
+| Revocation/disable | Blocks use of a key or credential per provider semantics | Does not automatically migrate data to a new key |
 
-Scheduler cần định danh rõ `rotationType`, `keyPurpose` và `migrationStrategy`. Không gọi một workflow “rotate” chung cho cả rewrap, re-encrypt, credential replacement và certificate renewal.
+The scheduler must explicitly identify `rotationType`, `keyPurpose`, and `migrationStrategy`. Never route rewrapping, re-encryption, credential replacement, and certificate renewal through one generic "rotate" workflow.
 
-## 3. Các trigger của scheduler
+## 3. Scheduler triggers
 
-Một scheduler thường hỗ trợ trigger theo lịch và trigger theo sự kiện.
+A scheduler typically supports scheduled triggers and event-driven triggers.
 
-| Trigger | Ví dụ | Hành vi gợi ý |
+| Trigger | Example | Suggested behavior |
 |---|---|---|
-| Time-based | Đến ngày rotation theo cryptoperiod | Tạo rotation plan theo policy |
-| Usage-based | Số operation hoặc lượng dữ liệu đã vượt ngưỡng | Đánh giá rotation sớm và kiểm tra giới hạn provider |
-| Expiry-based | Key version hoặc certificate sắp hết hạn | Lập kế hoạch trước thời điểm hết hạn |
-| Policy change | Thuật toán/provider bị deprecate hoặc thay yêu cầu độ dài khóa | Xác định tập khóa bị ảnh hưởng và ưu tiên migration |
-| Security event | Nghi ngờ key compromise hoặc credential exposure | Chuyển sang emergency rotation/incident workflow |
-| Access change | Owner, workload, tenant hoặc trust boundary thay đổi | Đánh giá lại quyền và nhu cầu thay khóa |
-| Manual request | Key owner yêu cầu rotation có phê duyệt | Kiểm tra quyền, lý do, scope và change window |
-| Recovery event | Khôi phục backup hoặc failover sang region khác | Xác minh key version và trạng thái trước khi tiếp tục |
+| Time-based | Rotation date reached per cryptoperiod | Create rotation plan per policy |
+| Usage-based | Operation count or data volume crossed threshold | Evaluate early rotation and check provider limits |
+| Expiry-based | Key version or certificate nearing expiration | Plan ahead of expiration timestamp |
+| Policy change | Algorithm/provider deprecated or key length policy changed | Identify impacted keys and prioritize migration |
+| Security event | Suspected key compromise or credential exposure | Route to emergency rotation/incident workflow |
+| Access change | Owner, workload, tenant, or trust boundary changed | Re-evaluate permissions and need for key replacement |
+| Manual request | Key owner requests approved rotation | Validate permissions, justification, scope, and change window |
+| Recovery event | Backup restore or failover to another region | Verify key versions and states before resuming |
 
-Trigger không đồng nghĩa với lệnh thực thi ngay. Ví dụ, `rotationDueAt` có thể tạo một plan ở trạng thái `DUE`; workflow vẫn cần precheck và approval nếu policy yêu cầu. Trường hợp compromise cần ưu tiên incident response và containment, không nên xếp hàng như một rotation định kỳ thông thường.
+A trigger is not synonymous with immediate execution. For example, `rotationDueAt` may create a plan in `DUE` state; the workflow still needs prechecks and approvals if policy requires them. Compromise cases must prioritize incident response and containment rather than queuing as routine scheduled rotations.
 
-## 4. Nguồn dữ liệu và key inventory
+## 4. Data sources and key inventory
 
-Scheduler chỉ có thể lập kế hoạch đáng tin khi biết khóa nào đang tồn tại, ai sở hữu và dữ liệu nào phụ thuộc vào nó. Inventory nên là nguồn metadata có thẩm quyền hoặc được đồng bộ có kiểm soát từ KMS/HSM và các hệ thống liên quan.
+The scheduler can only plan reliably when it knows which keys exist, who owns them, and which data depends on them. The inventory should serve as an authoritative metadata source or sync cleanly from the KMS/HSM and related systems.
 
-Các trường quan trọng:
+Critical fields:
 
-| Nhóm | Thuộc tính gợi ý |
+| Group | Suggested attributes |
 |---|---|
-| Định danh | `keyId`, `keyVersion`, provider reference, account/project, region |
-| Phân loại | `keyType`, `algorithm`, `purpose`, `tenant`, `environment`, `classification` |
-| Vòng đời | `status`, `createdAt`, `enabledAt`, `rotationDueAt`, `expiresAt`, `retireAfter` |
+| Identification | `keyId`, `keyVersion`, provider reference, account/project, region |
+| Classification | `keyType`, `algorithm`, `purpose`, `tenant`, `environment`, `classification` |
+| Lifecycle | `status`, `createdAt`, `enabledAt`, `rotationDueAt`, `expiresAt`, `retireAfter` |
 | Policy | `rotationEnabled`, `rotationInterval`, usage threshold, algorithm policy, approval requirement |
 | Ownership | key owner, service owner, data owner, on-call contact |
-| Dependency | DEK/KEK relationship, encrypted dataset, wrapped DEK, backup, replica, archive, workload |
-| Trạng thái automation | `lastRotationRunId`, `lastSuccessfulRotationAt`, `nextAttemptAt`, failure reason |
+| Dependencies | DEK/KEK relationships, encrypted datasets, wrapped DEKs, backups, replicas, archives, workloads |
+| Automation status | `lastRotationRunId`, `lastSuccessfulRotationAt`, `nextAttemptAt`, failure reason |
 
-Không suy ra purpose hoặc owner chỉ từ alias hay tên thư mục. Metadata ảnh hưởng đến quyền và migration phải đến từ nguồn được quản trị. Nếu inventory thiếu owner, thiếu dependency hoặc không xác định được provider, scheduler nên tạo finding và chuyển sang `BLOCKED` để bổ sung thông tin.
+Do not infer purpose or owner solely from an alias or directory name. Metadata governing permissions and migration must come from governed sources. If inventory lacks an owner, dependencies, or a recognizable provider, the scheduler should raise a finding and transition to `BLOCKED` to supply the missing data.
 
-## 5. Xác định cryptoperiod và lịch rotation
+## 5. Defining cryptoperiods and rotation schedules
 
-Cryptoperiod là khoảng thời gian một khóa được phép hoặc dự kiến sử dụng cho một mục đích cụ thể. Độ dài phù hợp phụ thuộc thuật toán, key size, loại khóa, lượng dữ liệu/operation, threat model, thời gian cần bảo mật và yêu cầu của tổ chức.
+A cryptoperiod is the time span during which a key is permitted or expected to be used for a specific purpose. Appropriate duration depends on algorithm, key size, key type, volume of data/operations, threat model, confidentiality lifetime, and organizational requirements.
 
-Policy có thể dùng nhiều điều kiện:
+Policies may combine multiple conditions:
 
-- Thời gian từ khi key version được tạo hoặc đưa vào sử dụng.
-- Số lượng operation hoặc lượng dữ liệu đã xử lý.
-- Thời điểm hết hạn của certificate hoặc credential liên quan.
-- Trạng thái thuật toán/provider và lộ trình deprecation.
-- Mức phân loại dữ liệu và blast radius nếu khóa bị lộ.
-- Yêu cầu của hợp đồng, tiêu chuẩn hoặc quy định áp dụng.
+- Time elapsed since the key version was created or activated.
+- Operation count or volume of processed data.
+- Expiration timestamp of associated certificates or credentials.
+- Algorithm/provider status and deprecation roadmap.
+- Data classification and blast radius if compromised.
+- Contractual, standards, or regulatory requirements.
 
-Không nên hardcode một số ngày giống nhau cho mọi khóa. Khóa ký CA, KEK, DEK theo object, khóa TLS ngắn hạn và khóa dùng cho backup có threat model và quy trình khác nhau. Policy cần lưu `rotationInterval`, `rotationBasis`, `maxUsage` (nếu có), owner và nguồn phê duyệt.
+Do not hardcode the same number of days for every key. CA signing keys, KEKs, per-object DEKs, short-lived TLS keys, and backup keys have distinct threat models and workflows. Policies must store `rotationInterval`, `rotationBasis`, `maxUsage` (if applicable), owner, and approval source.
 
-### 5.1. Tính thời điểm đến hạn
+### 5.1. Computing due dates
 
-Một cách đơn giản là `rotationDueAt = activatedAt + rotationInterval`. Trong hệ thống thực tế, cần xác định rõ mốc bắt đầu: `createdAt`, `enabledAt`, `firstUseAt` hay thời điểm phát hành. Nếu key version được tạo trước nhưng chỉ được kích hoạt sau vài ngày, dùng sai mốc sẽ làm lịch rotation lệch.
+A simple formula is `rotationDueAt = activatedAt + rotationInterval`. In real systems, clarify the anchor timestamp: `createdAt`, `enabledAt`, `firstUseAt`, or issuance time. If a key version is created days before activation, using the wrong anchor skews the rotation schedule.
 
-Scheduler nên dùng thời gian UTC và clock được đồng bộ. Lịch theo ngày/tháng cần quy định cách xử lý ngày cuối tháng, daylight saving time nếu policy có timezone địa phương, và hành vi khi scheduler chạy trễ sau outage.
+Schedulers should use UTC and synchronized clocks. Calendar-based schedules must define month-end rules, daylight saving time if local timezones appear in policy, and behavior when the scheduler runs late after an outage.
 
 ### 5.2. Usage-based rotation
 
-Với khóa có giới hạn số lần dùng hoặc lượng dữ liệu, scheduler cần nhận counter từ nguồn đáng tin cậy. Counter phải xác định rõ phạm vi: theo key version, logical key, region hay toàn bộ account. Nếu dữ liệu đến trễ hoặc counter không nhất quán, không nên tự kết luận khóa chưa vượt ngưỡng; hãy đánh dấu trạng thái dữ liệu chưa đủ và áp dụng ngưỡng an toàn theo policy.
+For keys bounded by usage counts or data volume, the scheduler needs counters from a reliable source. Counters must clarify scope: per key version, logical key, region, or entire account. If metrics arrive late or counters are inconsistent, do not assume the key is below threshold; mark data completeness insufficient and apply safe policy thresholds.
 
-## 6. Lập lịch phân tán và tránh thundering herd
+## 6. Distributed scheduling and avoiding thundering herds
 
-Khi nhiều khóa cùng đến hạn, scheduler không nên tạo đồng thời hàng nghìn request tới KMS/HSM. Việc này có thể vượt quota, làm tăng latency, gây timeout dây chuyền hoặc ảnh hưởng workload đang mã hóa/giải mã.
+When many keys come due simultaneously, the scheduler must not fire thousands of concurrent requests at the KMS/HSM. Doing so can exhaust quotas, spike latency, cause cascading timeouts, or disrupt workloads encrypting/decrypting traffic.
 
-Các biện pháp:
+Countermeasures:
 
-- **Deterministic jitter:** phân tán thời điểm bắt đầu dựa trên key ID và cửa sổ được policy cho phép.
-- **Batching:** nhóm các rotation plan theo provider, region, tenant hoặc mức ưu tiên.
-- **Rate limit:** giới hạn operation đồng thời và request rate theo quota thực tế.
-- **Concurrency cap:** giới hạn số workflow đang ở giai đoạn tạo key hoặc rewrap/re-encrypt.
-- **Priority queue:** ưu tiên emergency/security event, sau đó đến khóa sắp hết hạn và rotation định kỳ.
-- **Maintenance window:** tránh rollout vào thời điểm hệ thống nghiệp vụ có tải cao nếu không có lý do khẩn cấp.
-- **Backpressure:** dừng nhận thêm công việc khi queue, provider hoặc downstream không đáp ứng.
+- **Deterministic jitter:** spread start times based on key ID within a policy-permitted window.
+- **Batching:** group rotation plans by provider, region, tenant, or priority.
+- **Rate limiting:** cap concurrent operations and request rates against actual quotas.
+- **Concurrency caps:** limit workflows actively creating keys or running rewrap/re-encryption.
+- **Priority queues:** prioritize emergency/security events, followed by expiring keys and routine rotations.
+- **Maintenance windows:** avoid rolling out during peak business traffic unless urgent.
+- **Backpressure:** stop accepting more work when queues, providers, or downstreams cannot keep up.
 
-Jitter chỉ được phân tán trong khoảng policy cho phép. Không dời rotation qua hạn cuối đã được phê duyệt hoặc làm giảm thời gian bảo vệ tối thiểu. Emergency rotation không nên bị trì hoãn bởi jitter của lịch định kỳ.
+Jitter must only distribute within the policy-permitted window. Never push rotation past an approved deadline or shrink minimum protection intervals. Emergency rotations must not be delayed by routine schedule jitter.
 
-## 7. Kiến trúc rotation scheduler
+## 7. Rotation scheduler architecture
 
-Một kiến trúc tham khảo gồm inventory, policy engine, scheduler, workflow orchestrator, adapter tới KMS/HSM và hệ thống audit/monitoring.
+A reference architecture comprises inventory, policy engine, scheduler, workflow orchestrator, KMS/HSM adapters, and audit/monitoring systems.
 
 ```mermaid
 flowchart TD
@@ -138,40 +138,40 @@ flowchart TD
     F --> M[Metrics / alerts / operations]
 ```
 
-Trách nhiệm cần tách rõ:
+Responsibilities must be cleanly separated:
 
-- **Inventory:** mô tả key, version, owner và dependency.
-- **Policy engine:** xác định khi nào và theo cách nào phải rotation.
-- **Scheduler:** phát hiện công việc đến hạn, ưu tiên và xếp hàng.
-- **Orchestrator:** quản lý state machine, retry, approval và checkpoint.
-- **Provider adapter:** gọi API cụ thể của KMS/HSM, xử lý semantics và error code.
-- **Migration worker:** cập nhật DEK, wrapped DEK, ciphertext hoặc workload theo kế hoạch.
-- **Verifier:** xác nhận version mới được dùng đúng và dữ liệu cũ vẫn đọc được.
-- **Audit/monitoring:** lưu bằng chứng, metric, cảnh báo và trạng thái vận hành.
+- **Inventory:** describes keys, versions, owners, and dependencies.
+- **Policy engine:** determines when and how to rotate.
+- **Scheduler:** detects due jobs, prioritizes, and enqueues.
+- **Orchestrator:** manages state machine, retries, approvals, and checkpoints.
+- **Provider adapter:** calls specific KMS/HSM APIs, handling semantics and error codes.
+- **Migration worker:** updates DEKs, wrapped DEKs, ciphertexts, or workloads as planned.
+- **Verifier:** confirms the new version works properly and legacy data remains readable.
+- **Audit/monitoring:** stores evidence, metrics, alerts, and operational state.
 
-Không để scheduler trực tiếp xử lý raw key material. Adapter nên dùng key ID/handle và API của provider; quyền của scheduler cần giới hạn vào các hành động điều phối cần thiết.
+Never let the scheduler handle raw key material directly. Adapters should use key IDs/handles and provider APIs; scheduler permissions must be restricted to necessary orchestration actions.
 
-## 8. State machine của một rotation run
+## 8. State machine of a rotation run
 
-Rotation là workflow nhiều bước, có thể kéo dài từ vài giây đến nhiều ngày. Cần lưu trạng thái bền vững để có thể tiếp tục sau restart hoặc outage.
+Rotation is a multi-step workflow that can span seconds to days. Persist durable state to resume after restarts or outages.
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `DISCOVERED` | Tìm thấy key đến hạn hoặc trigger mới |
-| `PLANNED` | Đã tạo plan, xác định scope, owner và strategy |
-| `AWAITING_APPROVAL` | Đang chờ phê duyệt theo policy |
-| `PRECHECKING` | Kiểm tra provider, quota, backup, dependency và workload |
-| `NEW_VERSION_CREATED` | Phiên bản mới đã được tạo hoặc import hợp lệ |
-| `CANARY` | Một nhóm workload/dữ liệu nhỏ đang chuyển sang version mới |
-| `ROLLING_OUT` | Mở rộng rollout theo batch |
-| `VERIFYING` | Kiểm tra thao tác mới, khả năng đọc dữ liệu cũ và audit |
-| `OLD_VERSION_READ_ONLY` | Chặn ghi/mã hóa mới bằng version cũ nhưng vẫn giữ quyền đọc cần thiết theo policy |
-| `RETIRED` | Version cũ không còn được dùng trong vận hành thường ngày |
-| `COMPLETED` | Workflow đã đạt điều kiện đóng và có bằng chứng |
-| `BLOCKED` | Thiếu điều kiện hoặc approval; cần con người xử lý |
-| `FAILED_RETRYABLE` | Lỗi tạm thời, có thể retry theo policy |
-| `FAILED_FINAL` | Lỗi không thể tự retry hoặc cần quyết định mới |
-| `CANCELLED` | Kế hoạch bị hủy hợp lệ trước khi có tác động không thể đảo ngược |
+| `DISCOVERED` | Due key or new trigger detected |
+| `PLANNED` | Plan created with defined scope, owner, and strategy |
+| `AWAITING_APPROVAL` | Waiting for policy-required approval |
+| `PRECHECKING` | Verifying provider, quota, backups, dependencies, and workloads |
+| `NEW_VERSION_CREATED` | New version validly created or imported |
+| `CANARY` | Small set of workloads/data transitioning to new version |
+| `ROLLING_OUT` | Expanding rollout in batches |
+| `VERIFYING` | Checking new operations, old-data readability, and audits |
+| `OLD_VERSION_READ_ONLY` | Blocking new writes/encryption with old version while keeping required read access per policy |
+| `RETIRED` | Old version no longer used in routine operations |
+| `COMPLETED` | Workflow met closure criteria with evidence |
+| `BLOCKED` | Missing precondition or approval; needs human intervention |
+| `FAILED_RETRYABLE` | Transient error, retryable per policy |
+| `FAILED_FINAL` | Non-retryable error or requires new decision |
+| `CANCELLED` | Plan validly cancelled before irreversible effects |
 
 ```mermaid
 stateDiagram-v2
@@ -197,207 +197,207 @@ stateDiagram-v2
     COMPLETED --> [*]
 ```
 
-Mỗi transition cần lưu actor/system, thời điểm, policy version, input reference, operation ID và kết quả. Không nhảy thẳng từ `NEW_VERSION_CREATED` sang `COMPLETED`; tạo key mới chưa chứng minh workload đã dùng nó hoặc dữ liệu cũ còn phục hồi được.
+Each transition must record actor/system, timestamp, policy version, input references, operation ID, and outcome. Never jump directly from `NEW_VERSION_CREATED` to `COMPLETED`; creating a new key does not prove workloads use it or that legacy data remains recoverable.
 
-## 9. Precheck trước khi rotation
+## 9. Prechecks before rotation
 
-Precheck ngăn scheduler bắt đầu workflow khi thiếu điều kiện cần thiết. Tùy loại khóa, precheck có thể bao gồm:
+Prechecks stop the scheduler from starting workflows when prerequisites are missing. Depending on key type, prechecks may include:
 
-- Key ID/version và provider state được xác minh.
-- Owner, purpose, tenant, environment và policy còn hợp lệ.
-- Dependency graph đã được cập nhật: ciphertext, wrapped DEK, backup, replica, archive, cache và consumer.
-- Có backup hoặc recovery path đã được kiểm thử khi policy yêu cầu.
-- KMS/HSM health, quota, latency và khả năng tạo version mới đủ tốt.
-- Workload hỗ trợ đọc version cũ và mới trong giai đoạn chuyển tiếp.
-- Có rollout plan, batch size, maintenance window và rollback/containment plan.
-- Có approval cho thao tác nhạy cảm và quyền cần thiết được cấp đúng thời hạn.
-- Audit pipeline hoạt động và có thể ghi lại workflow.
-- Không có incident/hold/rotation khác đang xung đột trên cùng key family.
+- Key ID/version and provider state verified.
+- Owner, purpose, tenant, environment, and policy still valid.
+- Dependency graph up-to-date: ciphertexts, wrapped DEKs, backups, replicas, archives, caches, and consumers.
+- Tested backup or recovery path exists when required by policy.
+- KMS/HSM health, quotas, latency, and capacity to create new versions are sufficient.
+- Workloads support reading both old and new versions during transition.
+- Rollout plan, batch size, maintenance window, and rollback/containment plan exist.
+- Sensitive-action approvals and necessary permissions granted for the right window.
+- Audit pipeline operational and able to record the workflow.
+- No conflicting incident/hold/rotation active on the same key family.
 
-Nếu precheck không đạt, chuyển `BLOCKED` với reason code cụ thể. Không bỏ qua dependency hoặc backup check chỉ để đạt KPI rotation đúng hạn.
+If a precheck fails, transition to `BLOCKED` with a specific reason code. Never skip dependency or backup checks just to hit on-time rotation KPIs.
 
-## 10. Chọn strategy theo loại khóa
+## 10. Selecting strategies by key type
 
-Rotation scheduler phải chọn strategy theo purpose và cách sử dụng khóa.
+The rotation scheduler must choose a strategy based on purpose and how the key is used.
 
-| Loại khóa | Strategy phổ biến | Điều cần xác minh |
+| Key type | Common strategy | What to verify |
 |---|---|---|
-| KEK trong envelope encryption | Tạo KEK version mới, sau đó rewrap DEK | Wrapped DEK đã cập nhật; DEK và ciphertext payload vẫn nhất quán |
-| DEK theo object/record | Tạo DEK mới và re-encrypt dữ liệu hoặc migrate object | Nonce, tag, AAD, transaction và tính toàn vẹn dữ liệu |
-| Signing key | Tạo key pair mới, publish public key/certificate, chuyển signer | Verifier chấp nhận key mới; lịch sử chữ ký vẫn xác minh được |
-| TLS private key | Tạo hoặc cấp key/certificate mới và rollout endpoint | Certificate chain, hostname, trust, reload và client compatibility |
-| HMAC key | Phát hành version mới và hỗ trợ verify overlap | Consumer phân biệt version; không dùng key cũ để tạo MAC mới sau cutover |
-| Backup encryption key | Tạo KEK mới, rewrap backup DEK hoặc thực hiện migration theo định dạng | Archive cũ vẫn restore được và key reference không mất |
-| KMS/HSM root/cluster key | Theo quy trình provider/device-specific | Quorum, backup/restore, replication và semantics được nhà cung cấp hỗ trợ |
+| KEK in envelope encryption | Create new KEK version, then re-wrap DEKs | Wrapped DEKs updated; DEKs and payload ciphertexts stay consistent |
+| Per-object/record DEK | Create new DEK and re-encrypt data or migrate objects | Nonce, tag, AAD, transactions, and data integrity |
+| Signing key | Create new key pair, publish public key/certificate, switch signer | Verifiers accept new key; historical signatures remain verifiable |
+| TLS private key | Generate or issue new key/certificate and roll out endpoints | Certificate chain, hostname, trust, reload, and client compatibility |
+| HMAC key | Issue new version and support verify overlap | Consumers distinguish versions; stop creating new MACs with old key post-cutover |
+| Backup encryption key | Create new KEK, re-wrap backup DEKs, or migrate per format | Old archives still restore and key references are preserved |
+| KMS/HSM root/cluster key | Follow provider/device-specific procedure | Quorum, backup/restore, replication, and vendor-supported semantics |
 
-Với public-key signing, không thể “rewrap” chữ ký cũ bằng private key mới. Cần giữ public key/certificate lịch sử và thông tin timestamp/revocation để xác minh chữ ký theo policy. Với TLS, rotation private key thường đi cùng certificate issuance và rollout endpoint; đây là workflow PKI có dependency riêng.
+For public-key signing, you cannot "re-wrap" old signatures with a new private key. Retain historical public keys/certificates along with timestamp/revocation info to verify signatures per policy. For TLS, private key rotation usually accompanies certificate issuance and endpoint rollout; this is a PKI workflow with distinct dependencies.
 
-## 11. Rotation KEK và rewrap DEK
+## 11. KEK rotation and DEK rewrapping
 
-Trong envelope encryption, dữ liệu được mã hóa bằng DEK; KEK bảo vệ DEK. Khi rotation KEK, scheduler thường tạo KEK version mới rồi yêu cầu KMS/HSM rewrap hoặc unwrap-wrap DEK theo API được phép.
+In envelope encryption, data is encrypted with DEKs; the KEK protects the DEKs. When rotating a KEK, the scheduler typically creates a new KEK version and asks the KMS/HSM to re-wrap or unwrap-wrap DEKs via permitted APIs.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Tạo KEK version mới và xác minh purpose, policy, region và trạng thái.
-2. Đưa version mới vào trạng thái có thể wrap DEK mới.
-3. Liệt kê wrapped DEK còn phụ thuộc KEK cũ, bao gồm backup, replica và archive.
-4. Rewrap theo batch, lưu nguyên tử wrapped DEK mới cùng key version/context.
-5. Đọc thử và xác minh một mẫu dữ liệu bằng wrapped DEK mới.
-6. Tiếp tục đến khi mọi dependency trong scope được xử lý hoặc có exception được phê duyệt.
-7. Chuyển KEK cũ sang trạng thái không wrap mới; vẫn cho unwrap nếu dữ liệu cũ còn phụ thuộc.
-8. Chỉ retire/disable/destroy theo điều kiện vòng đời và provider semantics.
+1. Create the new KEK version and verify purpose, policy, region, and state.
+2. Put the new version into a state able to wrap new DEKs.
+3. Enumerate wrapped DEKs still depending on the old KEK, including backups, replicas, and archives.
+4. Re-wrap in batches, atomically storing new wrapped DEKs with key version/context.
+5. Read and verify a data sample using the newly wrapped DEK.
+6. Continue until all in-scope dependencies are processed or have approved exceptions.
+7. Move the old KEK to a state disallowing new wraps while still allowing unwraps if legacy data depends on it.
+8. Retire/disable/destroy only according to lifecycle criteria and provider semantics.
 
-Rewrap không đổi DEK hoặc ciphertext payload. Tuy nhiên, wrapped DEK và metadata liên quan phải được cập nhật nhất quán. Nếu ứng dụng lưu wrapped DEK ở database, hãy dùng transaction hoặc compare-and-swap để tránh hai worker ghi đè kết quả của nhau.
+Rewrapping changes neither the DEK nor payload ciphertext. However, wrapped DEKs and related metadata must update consistently. If applications store wrapped DEKs in a database, use transactions or compare-and-swap to prevent two workers from overwriting each other's outputs.
 
-## 12. Rotation DEK và re-encryption
+## 12. DEK rotation and re-encryption
 
-Khi DEK bị compromise, thuật toán không còn được chấp nhận hoặc policy yêu cầu thay DEK, chỉ rewrap bằng KEK mới không đủ. Cần tạo DEK mới và mã hóa lại payload.
+When a DEK is compromised, its algorithm is disallowed, or policy mandates DEK replacement, rewrapping with a new KEK is insufficient. You must generate a new DEK and re-encrypt payloads.
 
-Workflow nên:
+The workflow should:
 
-- Xác định đầy đủ object, version, backup, replica, snapshot và bản sao dữ liệu.
-- Giữ ciphertext cũ cho đến khi ciphertext mới được xác minh và có thể phục hồi.
-- Ràng buộc AAD với tenant, record ID, purpose và format version theo schema đã chuẩn hóa.
-- Ghi atomically ciphertext mới, nonce, tag, wrapped DEK và key reference.
-- Dùng checkpoint, idempotency và CAS để tiếp tục sau lỗi.
-- Kiểm tra đọc lại, integrity và khả năng restore trước khi đánh dấu object đã migrate.
-- Lập kế hoạch cho dữ liệu offline hoặc archive chưa thể xử lý ngay.
+- Identify all objects, versions, backups, replicas, snapshots, and data copies.
+- Retain old ciphertexts until new ciphertexts are verified and recoverable.
+- Bind AAD to tenant, record ID, purpose, and format version per standardized schema.
+- Atomically write new ciphertext, nonce, tag, wrapped DEK, and key reference.
+- Use checkpoints, idempotency, and CAS to resume after errors.
+- Test reading back, integrity, and restorability before marking objects migrated.
+- Plan for offline data or archives that cannot be processed immediately.
 
-Re-encryption có thể tốn nhiều tài nguyên và kéo dài. Scheduler cần giới hạn throughput, theo dõi tiến độ và đảm bảo dữ liệu đang được ghi đồng thời không bị mất cập nhật.
+Re-encryption can be resource-intensive and long-running. The scheduler must cap throughput, track progress, and ensure concurrently updated data suffers no lost updates.
 
-## 13. Rollout nhiều giai đoạn và canary
+## 13. Multi-stage rollout and canary
 
-Không nên chuyển mọi workload cùng lúc nếu có thể chia nhỏ. Canary cho phép phát hiện lỗi provider, policy hoặc ứng dụng trước khi mở rộng.
+Do not switch all workloads at once if segmentation is possible. Canarying detects provider, policy, or application bugs before broad expansion.
 
-Một rollout có thể gồm:
+A rollout may include:
 
-1. **Shadow validation:** kiểm tra policy và metadata của key version mới mà chưa dùng cho dữ liệu thật.
-2. **Canary:** chuyển một workload hoặc một nhóm record nhỏ.
-3. **Observe:** theo dõi lỗi decrypt/sign, latency, retry, audit và metric nghiệp vụ.
-4. **Batch rollout:** mở rộng theo tenant, partition, region hoặc nhóm workload.
-5. **Cutover:** đặt version mới làm mặc định cho thao tác ghi/ký mới.
-6. **Old-version restriction:** ngừng tạo ciphertext/signature mới bằng version cũ, nhưng giữ khả năng đọc/xác minh cần thiết.
-7. **Dependency clearance:** xử lý backup, archive, offline client và dữ liệu lịch sử.
-8. **Retirement:** chỉ retire khi các điều kiện được đáp ứng và có approval.
+1. **Shadow validation:** check policy and metadata of the new key version before using it on real data.
+2. **Canary:** shift a small workload or subset of records.
+3. **Observe:** monitor decrypt/sign errors, latency, retries, audits, and business metrics.
+4. **Batch rollout:** expand by tenant, partition, region, or workload group.
+5. **Cutover:** set the new version as default for new write/sign operations.
+6. **Old-version restriction:** stop creating new ciphertexts/signatures with the old version while retaining required read/verify capabilities.
+7. **Dependency clearance:** address backups, archives, offline clients, and historical data.
+8. **Retirement:** retire only once criteria are satisfied and approved.
 
-Nếu canary thất bại, dừng rollout và giữ nguyên trạng thái có thể phục hồi. Không xóa key version mới ngay lập tức nếu đã có ciphertext được tạo bằng nó; cần xác định dependency trước.
+If the canary fails, halt rollout and maintain a recoverable state. Never immediately delete the new key version if ciphertexts were already created under it; verify dependencies first.
 
-## 14. Retry, idempotency và chống chạy trùng
+## 14. Retries, idempotency, and duplicate-run prevention
 
-Scheduler phân tán có thể gửi cùng một job nhiều lần do timeout, leader failover, queue redelivery hoặc worker restart. API tạo key cũng có thể thành công ở provider nhưng response bị mất. Nếu retry mù, hệ thống có thể tạo nhiều key version hoặc chạy migration hai lần.
+Distributed schedulers may dispatch the same job multiple times due to timeouts, leader failovers, queue redeliveries, or worker restarts. Key creation APIs can also succeed provider-side while the response is lost. Blind retries can produce extra key versions or run migration twice.
 
-Thiết kế cần:
+Design requirements:
 
-- `rotationRunId` ổn định cho một lần rotation logic.
-- Idempotency key cho mỗi operation/provider request nếu API hỗ trợ.
-- Persist checkpoint sau mỗi transition đã xác nhận.
-- Ghi provider operation ID để truy vấn trạng thái khi response không rõ.
-- Dùng lock/lease hoặc optimistic concurrency để một workflow điều khiển key family tại một thời điểm.
-- Dùng fencing token/version để worker cũ không ghi trạng thái sau khi lease đã hết hạn.
-- Phân biệt lỗi retryable như timeout/throttling với lỗi final như invalid policy/unsupported algorithm.
-- Backoff có jitter và giới hạn số lần retry; sau ngưỡng chuyển `BLOCKED` hoặc `FAILED_FINAL`.
+- A stable `rotationRunId` per logical rotation run.
+- Idempotency keys per operation/provider request if supported by the API.
+- Persist checkpoints after each confirmed transition.
+- Record provider operation IDs to query status on ambiguous responses.
+- Use locks/leases or optimistic concurrency so one workflow governs a key family at a time.
+- Use fencing tokens/versions so stale workers cannot write state after lease expiry.
+- Distinguish retryable errors like timeouts/throttling from final errors like invalid policy/unsupported algorithm.
+- Bounded backoff with jitter; transition to `BLOCKED` or `FAILED_FINAL` past threshold.
 
-Không giả định mọi KMS/HSM API hỗ trợ idempotency key. Nếu provider không hỗ trợ, cần lưu request intent và đối soát key inventory/provider operation trước khi gửi lại thao tác tạo key.
+Do not assume every KMS/HSM API supports idempotency keys. If unsupported, persist request intent and reconcile against key inventory/provider operations before resending key creation.
 
-## 15. Locking, lease và concurrency control
+## 15. Locking, leases, and concurrency control
 
-Hai scheduler instance có thể cùng phát hiện một key đến hạn. Dùng database lock hoặc distributed lease để giảm chạy trùng, nhưng lock hết hạn trong lúc worker vẫn chạy có thể gây split-brain.
+Two scheduler instances may detect the same due key simultaneously. Database locks or distributed leases reduce duplicate runs, yet an expiring lock while a worker still runs can cause split-brain.
 
-Các kiểm soát nên có:
+Controls to include:
 
-- Lock scope theo `keyId` hoặc key family, không khóa toàn hệ thống nếu không cần.
-- Lease có expiry và heartbeat.
-- Fencing token tăng đơn điệu để worker cũ không ghi được sau worker mới.
-- CAS trên `keyVersion`, `rotationRunId` hoặc state version khi commit.
-- Unique constraint cho một rotation run đang hoạt động trên cùng key family.
-- Reconciliation khi lease hết hạn hoặc workflow bị bỏ dở.
+- Scope locks by `keyId` or key family, not system-wide unless necessary.
+- Leases with expiry and heartbeats.
+- Monotonically increasing fencing tokens so stale workers cannot overwrite newer workers.
+- CAS on `keyVersion`, `rotationRunId`, or state version when committing.
+- Unique constraint allowing only one active rotation run per key family.
+- Reconciliation when leases expire or workflows stall.
 
-Lock của scheduler không thay thế concurrency control tại storage dữ liệu. Khi cập nhật wrapped DEK hoặc ciphertext, ứng dụng vẫn cần transaction/version check để tránh lost update.
+Scheduler locks do not replace concurrency control at the data storage layer. When updating wrapped DEKs or ciphertexts, applications still need transactions/version checks to prevent lost updates.
 
-## 16. Approval, IAM và separation of duties
+## 16. Approvals, IAM, and separation of duties
 
-Không phải rotation nào cũng cần phê duyệt thủ công. Policy có thể cho phép tự động hóa với khóa rủi ro thấp và yêu cầu dual control cho khóa gốc, CA signing key, HSM partition hoặc thao tác có nguy cơ làm mất khả năng giải mã.
+Not every rotation needs manual approval. Policy can permit automation for low-risk keys while requiring dual control for root keys, CA signing keys, HSM partitions, or operations risking data loss.
 
-| Thành phần | Quyền phù hợp | Quyền cần tránh cấp rộng |
+| Component | Appropriate permissions | Permissions to avoid granting broadly |
 |---|---|---|
-| Scheduler identity | Đọc metadata, tạo plan, enqueue workflow | Export key material, destroy key, sửa policy tùy ý |
-| Rotation worker | Gọi operation cụ thể qua provider adapter | Quyền quản trị toàn account hoặc mọi key |
-| Key administrator | Quản lý policy/version theo nhiệm vụ | Tự phê duyệt và tự thực hiện thao tác phá hủy |
-| Approver | Phê duyệt scope/action/change window | Trực tiếp dùng key cho nghiệp vụ không liên quan |
-| Auditor | Đọc audit/evidence | Sửa policy hoặc key material |
+| Scheduler identity | Read metadata, create plans, enqueue workflows | Export key material, destroy keys, arbitrarily alter policies |
+| Rotation worker | Call specific operations via provider adapter | Account-wide admin or access to all keys |
+| Key administrator | Manage policies/versions per duty | Self-approving and self-executing destructive actions |
+| Approver | Approve scope/actions/change windows | Directly using keys for unrelated business tasks |
+| Auditor | Read audits/evidence | Modify policies or key material |
 
-Policy có thể dựa trên key purpose, tenant, environment, risk level, change ticket và approval status. Workload identity phải riêng biệt, credential ngắn hạn và scope hẹp. Scheduler không nên lưu root token hoặc credential quản trị dài hạn trong cấu hình.
+Policies can evaluate key purpose, tenant, environment, risk level, change tickets, and approval status. Workload identities must be separate, short-lived, and tightly scoped. Never store root tokens or long-lived admin credentials in scheduler configuration.
 
-## 17. Backup, recovery và dependency management
+## 17. Backups, recovery, and dependency management
 
-Rotation có thể làm thay đổi key version mà backup hoặc archive cần để phục hồi. Trước khi retire key cũ, phải kiểm tra dependency graph:
+Rotation can alter which key version backups or archives require for recovery. Before retiring the old key, inspect the dependency graph:
 
-- Wrapped DEK còn dùng KEK cũ.
-- Ciphertext, object version, database snapshot và WAL/CDC.
-- Backup full/incremental và catalog restore.
-- Replica ở region khác hoặc môi trường DR.
-- Archive dài hạn và dữ liệu offline.
-- Consumer chưa cập nhật, batch job chạy định kỳ hoặc client ít hoạt động.
-- Chữ ký số lịch sử, certificate chain và timestamp evidence.
+- Wrapped DEKs still using the old KEK.
+- Ciphertexts, object versions, database snapshots, and WAL/CDC logs.
+- Full/incremental backups and restore catalogs.
+- Cross-region replicas or DR environments.
+- Long-term archives and offline data.
+- Un-updated consumers, periodic batch jobs, or rarely active clients.
+- Historical digital signatures, certificate chains, and timestamp evidence.
 
-Scheduler nên có trạng thái `DEPENDENCY_PENDING` hoặc tương đương nếu còn dữ liệu chưa chuyển. Có thể retire key khỏi đường ghi mới nhưng vẫn giữ quyền unwrap/decrypt/verify theo policy. Không được hiểu `rotation completed` là có thể destroy key cũ ngay.
+The scheduler should have a `DEPENDENCY_PENDING` state or equivalent while unconverted data remains. You can retire a key from the new-write path while keeping unwrap/decrypt/verify permissions per policy. Never interpret `rotation completed` as permission to destroy the old key immediately.
 
-Recovery test cần xác minh key version mới và cũ có thể phục hồi đúng theo thiết kế. Nếu provider hỗ trợ backup/replication với semantics riêng, adapter cần áp dụng quy trình đã được kiểm chứng thay vì tự sao chép vật liệu khóa.
+Recovery tests must verify both new and old key versions restore as designed. Where providers offer native backup/replication with dedicated semantics, adapters must use proven procedures instead of manually copying key material.
 
 ## 18. Provider-specific KMS/HSM behavior
 
-Các KMS/HSM không có cùng semantics cho trạng thái key, rotation và deletion. Một provider có thể tự động tạo version mới dưới một logical key; provider khác yêu cầu tạo key object mới và cập nhật alias. Một HSM có thể yêu cầu quorum cho backup hoặc không cho export key.
+KMS/HSM platforms do not share identical semantics for key states, rotation, and deletion. One provider may automatically create new versions under a logical key; another may require creating a new key object and updating an alias. An HSM may require quorum for backups or disallow key export.
 
-Adapter cần trừu tượng hóa các thao tác nhưng vẫn giữ khác biệt quan trọng:
+Adapters must abstract operations while preserving critical differences:
 
-- Tạo key/version và xác định immutable key reference.
-- Đọc trạng thái provider và khả năng dùng cho operation cụ thể.
-- Wrap/unwrap hoặc re-encrypt theo API được hỗ trợ.
-- Rotation schedule do provider quản lý hay do ứng dụng điều phối.
-- Replication, backup, restore và quorum.
-- Disable, pending deletion, cancellation và destroy semantics.
-- Quota, throttling, timeout, eventual consistency và operation status.
+- Creating keys/versions and resolving immutable key references.
+- Reading provider state and per-operation usability.
+- Wrapping/unwrapping or re-encrypting per supported APIs.
+- Whether rotation schedules are provider-managed or application-orchestrated.
+- Replication, backup, restore, and quorum.
+- Disable, pending deletion, cancellation, and destruction semantics.
+- Quotas, throttling, timeouts, eventual consistency, and operation status.
 
-Không giả định trạng thái `Enabled` có nghĩa key được phép mã hóa dữ liệu mới theo policy nghiệp vụ. Có thể provider vẫn bật để decrypt dữ liệu cũ trong khi policy ứng dụng chỉ cho phép unwrap. Ngược lại, không giả định provider tự giữ tất cả version cũ vô thời hạn.
+Never assume an `Enabled` state means a key is permitted by business policy to encrypt new data. A provider may keep a key enabled to decrypt old data while application policy restricts it to unwrapping. Conversely, never assume providers retain all old versions indefinitely.
 
-## 19. Emergency rotation và key compromise
+## 19. Emergency rotation and key compromise
 
-Emergency rotation phát sinh từ incident, không phải lịch định kỳ. Khi nghi ngờ compromise, mục tiêu đầu tiên là containment và xác định phạm vi; tạo key mới chỉ là một phần của response.
+Emergency rotation stems from an incident, not a routine schedule. When compromise is suspected, the first priority is containment and scoping; creating a new key is only one part of the response.
 
-Quy trình khái quát:
+High-level workflow:
 
-1. Nhận incident và xác minh key/credential bị ảnh hưởng.
-2. Hạn chế quyền, cô lập workload hoặc disable operation theo quyết định incident commander.
-3. Bảo toàn audit, memory/host evidence và dependency metadata cần điều tra.
-4. Tạo key mới qua quy trình khẩn cấp được phê duyệt.
-5. Chuyển workload và dữ liệu theo mức độ ảnh hưởng; ưu tiên dữ liệu đang hoạt động.
-6. Revoke credential/key cũ khi có thể và kiểm tra mọi replica/provider.
-7. Đánh giá ciphertext, plaintext cache, wrapped DEK, backup và chữ ký bị ảnh hưởng.
-8. Xác minh key cũ không còn được sử dụng trái phép và lưu evidence.
+1. Receive incident and verify affected keys/credentials.
+2. Restrict permissions, isolate workloads, or disable operations per incident commander decision.
+3. Preserve audits, memory/host evidence, and dependency metadata for investigation.
+4. Generate new keys through an approved emergency workflow.
+5. Migrate workloads and data by impact; prioritize active data.
+6. Revoke old credentials/keys where feasible and inspect all replicas/providers.
+7. Assess affected ciphertexts, plaintext caches, wrapped DEKs, backups, and signatures.
+8. Verify the old key sees no unauthorized continued use and archive evidence.
 
-Không dùng scheduler định kỳ để trì hoãn response. Emergency trigger phải có priority cao, bypass maintenance window chỉ khi policy incident cho phép và vẫn cần audit đầy đủ. Nếu raw key material bị lộ, chỉ rotate wrapping key có thể không đủ; strategy phải xét loại khóa bị lộ và dữ liệu có thể bị giải mã.
+Never use the routine scheduler to delay response. Emergency triggers must have high priority, bypass maintenance windows only when incident policy permits, and retain full auditing. If raw key material is exposed, rotating a wrapping key alone may not suffice; strategy must account for the exposed key type and potentially decrypted data.
 
-## 20. Failure handling và circuit breaker
+## 20. Failure handling and circuit breakers
 
-Rotation có thể thất bại vì provider outage, quota, policy denial, workload không tương thích, backup không hợp lệ hoặc dependency inventory không đầy đủ.
+Rotation can fail due to provider outages, quotas, policy denials, incompatible workloads, invalid backups, or incomplete dependency inventories.
 
-| Lỗi | Xử lý gợi ý |
+| Failure | Suggested handling |
 |---|---|
-| KMS/HSM timeout | Query operation status trước khi retry; dùng backoff và idempotency |
-| Throttling/quota | Giảm concurrency, giữ queue và retry sau khoảng chờ |
-| Permission denied | Dừng và chuyển `BLOCKED`; không tự xin quyền rộng hơn |
-| Unsupported algorithm/provider | `FAILED_FINAL` hoặc yêu cầu policy migration mới |
-| Backup/recovery check fail | Không retire key cũ; tạo incident/remediation |
-| Canary decrypt/sign failure | Dừng rollout, giữ version cũ và điều tra |
-| Inventory/dependency mismatch | Dừng bước destructive; reconcile nguồn dữ liệu |
-| Audit sink unavailable | Áp dụng policy fail-closed hoặc durable local buffer cho thao tác nhạy cảm |
-| Scheduler outage | Phục hồi từ persistent state; không phát lại mù các thao tác đã gửi |
+| KMS/HSM timeout | Query operation status before retrying; use backoff and idempotency |
+| Throttling/quota | Lower concurrency, keep queued, and retry after cooldown |
+| Permission denied | Stop and transition to `BLOCKED`; do not auto-request broader permissions |
+| Unsupported algorithm/provider | `FAILED_FINAL` or require a new migration policy |
+| Backup/recovery check fails | Do not retire old key; raise incident/remediation |
+| Canary decrypt/sign fails | Stop rollout, keep old version, and investigate |
+| Inventory/dependency mismatch | Stop destructive steps; reconcile data sources |
+| Audit sink unavailable | Apply fail-closed policy or durable local buffer for sensitive operations |
+| Scheduler outage | Recover from persistent state; do not blindly replay dispatched operations |
 
-Circuit breaker có thể tạm ngừng gọi provider khi tỷ lệ lỗi vượt ngưỡng. Khi mở circuit, workflow phải giữ trạng thái rõ ràng và không đánh dấu hoàn thành. Sau khi provider phục hồi, reconciliation xác định operation nào đã thành công trước outage.
+Circuit breakers can temporarily pause provider calls when error rates exceed thresholds. When a circuit opens, workflows must hold clear state and never mark completion. Once the provider recovers, reconciliation determines which operations succeeded before the outage.
 
-## 21. Java: lập rotation plan từ policy
+## 21. Java: building a rotation plan from policy
 
-Ví dụ sau minh họa planner xác định một key version đã đến hạn. Nó chỉ tạo plan trong bộ nhớ; không gọi KMS/HSM, không sinh key material và không tự thay đổi trạng thái provider.
+The example below illustrates a planner identifying a due key version. It creates a plan in memory only; it does not call KMS/HSM, generate key material, or alter provider state.
 
 ```java
 import java.time.Duration;
@@ -473,98 +473,98 @@ final class RotationPlanner {
 }
 ```
 
-Planner fail-fast khi metadata bắt buộc thiếu và không tạo plan cho key đã bị disable, compromised, đang pending deletion hoặc có emergency hold. `rotationInterval` và `activatedAt` được lưu để policy engine tính `rotationDueAt`; ví dụ nhận thời điểm đến hạn đã được tính sẵn nhằm tách policy calculation khỏi scheduler. Trong production cần xác minh `rotationDueAt` đến từ nguồn tin cậy, kiểm tra owner/purpose/tenant, tạo `rotationRunId` ổn định, persist plan và dùng lock/CAS để tránh chạy trùng.
+The planner fails fast when required metadata is missing and produces no plan for keys that are disabled, compromised, pending deletion, or under an emergency hold. `rotationInterval` and `activatedAt` are stored so the policy engine can compute `rotationDueAt`; this example takes the precomputed due date to separate policy calculation from scheduling. In production, verify `rotationDueAt` comes from a trusted source, validate owner/purpose/tenant, assign a stable `rotationRunId`, persist the plan, and use locks/CAS to prevent duplicate runs.
 
-Các `record` yêu cầu Java 16 trở lên. Với Java 8 hoặc 11, có thể thay bằng lớp bất biến thông thường. Không đưa key bytes vào `KeyRotationMetadata` hoặc `RotationPlan`; chỉ dùng key reference và metadata.
+Java `record` requires Java 16 or later. For Java 8 or 11, replace with standard immutable classes. Never put key bytes into `KeyRotationMetadata` or `RotationPlan`; use key references and metadata only.
 
-## 22. Audit, metrics và cảnh báo
+## 22. Auditing, metrics, and alerts
 
-Mỗi rotation run phải có thể tái dựng từ trigger đến kết quả. Audit event nên lưu:
+Every rotation run must be reconstructible from trigger to outcome. Audit events should store:
 
-- `rotationRunId`, key ID/version và purpose.
-- Trigger type, due time, policy version và rotation strategy.
-- Actor/system, approval reference và change/incident ID.
-- State transition, timestamp, operation ID của provider và result.
-- Batch/canary scope, số lượng object đã xử lý và checkpoint.
-- Verification result, dependency còn tồn đọng và exception.
-- Thời điểm key cũ chuyển read-only/retired và người phê duyệt.
+- `rotationRunId`, key ID/version, and purpose.
+- Trigger type, due time, policy version, and rotation strategy.
+- Actor/system, approval reference, and change/incident ID.
+- State transitions, timestamps, provider operation IDs, and results.
+- Batch/canary scope, processed object counts, and checkpoints.
+- Verification results, remaining dependencies, and exceptions.
+- Timestamp when old key moved to read-only/retired and approver.
 
-Không ghi raw key material, DEK, KEK, password, token hoặc plaintext vào audit. Dùng key reference và correlation ID.
+Never record raw key material, DEKs, KEKs, passwords, tokens, or plaintext in audits. Use key references and correlation IDs.
 
-Metrics nên theo dõi:
+Metrics to monitor:
 
-- Số key đến hạn, quá hạn, blocked và failed.
-- Rotation success rate và duration theo provider/purpose.
-- Queue depth, oldest due job và scheduler lag.
-- Retry, throttling, timeout, provider error và circuit breaker state.
-- Canary failure, rollout progress và số dependency còn trên key cũ.
-- Tỷ lệ key inventory có owner, purpose, due date và recovery path hợp lệ.
-- Số exception, tuổi exception và số lần gia hạn.
+- Counts of due, overdue, blocked, and failed keys.
+- Rotation success rate and duration by provider/purpose.
+- Queue depth, oldest due job, and scheduler lag.
+- Retries, throttling, timeouts, provider errors, and circuit breaker states.
+- Canary failures, rollout progress, and remaining dependencies on old keys.
+- Percentage of key inventory with valid owner, purpose, due date, and recovery path.
+- Exception counts, exception ages, and renewal count.
 
-Alert khi key quá hạn, rotation run bị treo, audit event thiếu, provider operation không rõ kết quả hoặc key cũ vẫn nhận write operation sau cutover.
+Alert when keys become overdue, rotation runs stall, audit events go missing, provider operations have ambiguous outcomes, or old keys still receive write operations post-cutover.
 
-## 23. Kiểm thử rotation scheduler
+## 23. Testing the rotation scheduler
 
-Kiểm thử cần bao gồm planner, state machine, concurrency, provider adapter, migration và recovery.
+Testing must cover planner, state machine, concurrency, provider adapters, migration, and recovery.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 |---|---|---|
-| Due calculation | Trước, đúng và sau `rotationDueAt` | Chỉ tạo plan khi đến hạn theo quy tắc |
-| Invalid metadata | Thiếu owner, purpose, key ID hoặc due time | Dừng fail-fast và tạo finding |
-| Disabled/compromised key | Key không ở trạng thái được phép | Không tạo scheduled rotation thông thường |
-| Duplicate trigger | Cùng event được gửi nhiều lần | Một rotation run logic, không tạo nhiều version |
-| Concurrent scheduler | Hai instance cùng phát hiện key | Lock/fencing/CAS ngăn chạy song song |
-| Provider timeout | Provider có thể đã hoàn tất nhưng response mất | Query operation status trước retry |
-| Throttling | Vượt quota KMS/HSM | Backoff, giảm concurrency và giữ job |
-| Approval missing | Key yêu cầu dual control | Chuyển `AWAITING_APPROVAL`, không gọi operation |
-| Canary failure | Decrypt/sign mới lỗi | Dừng rollout và giữ đường đọc an toàn |
-| Rewrap retry | Worker chạy lại cùng batch | Idempotent, không làm hỏng wrapped DEK |
-| Re-encryption race | Record bị cập nhật đồng thời | CAS/transaction ngăn lost update |
-| Old key dependency | Backup/archive vẫn cần version cũ | Không retire/destroy sớm |
-| Audit outage | Audit sink mất kết nối | Buffer bền vững hoặc fail-closed theo policy |
-| Scheduler restart | Worker chết giữa workflow | Resume từ checkpoint, reconcile provider state |
-| Emergency trigger | Key compromise trong lúc scheduled run | Incident priority và containment workflow được kích hoạt |
+| Due calculation | Before, at, and after `rotationDueAt` | Plan generated only when due per rules |
+| Invalid metadata | Missing owner, purpose, key ID, or due time | Fail-fast and raise finding |
+| Disabled/compromised key | Key not in an eligible state | No routine scheduled rotation generated |
+| Duplicate trigger | Same event delivered multiple times | Single logical rotation run, no duplicate versions |
+| Concurrent scheduler | Two instances discover same key | Lock/fencing/CAS prevents parallel execution |
+| Provider timeout | Provider may have completed but response lost | Query operation status before retrying |
+| Throttling | KMS/HSM quota exceeded | Backoff, reduce concurrency, and retain job |
+| Missing approval | Key requires dual control | Transition to `AWAITING_APPROVAL`, do not invoke operation |
+| Canary failure | New decrypt/sign errors | Halt rollout and maintain safe read path |
+| Re-wrap retry | Worker reruns same batch | Idempotent, wrapped DEKs remain uncorrupted |
+| Re-encryption race | Record updated concurrently | CAS/transaction prevents lost updates |
+| Old key dependency | Backups/archives still require old version | Do not retire/destroy prematurely |
+| Audit outage | Audit sink unreachable | Durable buffer or fail-closed per policy |
+| Scheduler restart | Worker crashes mid-workflow | Resume from checkpoint, reconcile provider state |
+| Emergency trigger | Key compromise during scheduled run | Incident priority and containment workflow triggered |
 
-Ngoài unit test, cần diễn tập rotation trên môi trường tích hợp với KMS/HSM sandbox, backup restore, multi-region và workload canary. Không dùng production key thật trong test tự động.
+Beyond unit tests, rehearse rotation in integration environments with KMS/HSM sandboxes, backup restores, multi-region setups, and canary workloads. Never use real production keys in automated tests.
 
-## 24. Lỗi thường gặp khi tự động hóa rotation
+## 24. Common mistakes when automating rotation
 
-| Lỗi | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Chỉ dựa vào cron, không có inventory | Bỏ sót key không nằm trong lịch | Đồng bộ inventory và reconcile provider |
-| Tạo key mới rồi đánh dấu hoàn tất | Workload vẫn dùng key cũ | Theo dõi rollout và verify operation thực tế |
-| Xóa key cũ ngay sau rotation | Mất khả năng đọc backup/dữ liệu cũ | Dependency clearance và retirement gate |
-| Retry tạo key không idempotent | Nhiều key version không được quản lý | Operation ID, reconciliation và stable run ID |
-| Xoay tất cả key cùng lúc | Quá tải KMS/HSM hoặc gián đoạn dịch vụ | Jitter, batching, rate limit và priority |
-| Dùng một strategy cho mọi key type | Rewrap nhầm trường hợp cần re-encrypt hoặc rekey | Strategy theo purpose và key type |
-| Bỏ qua backup/DR | Không phục hồi được dữ liệu sau cutover | Restore test và dependency inventory |
-| Dùng credential quản trị chung | Blast radius lớn khi scheduler bị chiếm quyền | Workload identity và least privilege |
-| Không có canary/verification | Lỗi chỉ xuất hiện sau rollout diện rộng | Staged rollout và negative test |
-| Nhầm provider Enabled với policy cho write | Key cũ tiếp tục mã hóa dữ liệu mới | Tách provider state và application policy |
-| Không xử lý emergency trigger | Compromise phải chờ lịch định kỳ | Incident workflow ưu tiên cao |
-| Không lưu audit/checkpoint | Không tái dựng được trạng thái khi lỗi | Durable state, audit và reconciliation |
+| Relying on cron without inventory | Keys outside the schedule get missed | Sync inventory and reconcile providers |
+| Creating a new key and marking complete | Workloads keep using old key | Monitor rollout and verify real operations |
+| Deleting old key right after rotation | Loss of ability to read backups/legacy data | Dependency clearance and retirement gates |
+| Non-idempotent key creation retries | Unmanaged multiple key versions | Operation IDs, reconciliation, and stable run IDs |
+| Rotating all keys simultaneously | KMS/HSM overload or service outages | Jitter, batching, rate limits, and priorities |
+| Using one strategy for all key types | Wrongly rewrapping where re-encrypt or rekey is needed | Strategy per purpose and key type |
+| Ignoring backup/DR | Unable to recover data after cutover | Restore tests and dependency inventory |
+| Sharing broad admin credentials | Huge blast radius if scheduler compromised | Workload identity and least privilege |
+| Lacking canary/verification | Bugs surface only after wide rollout | Staged rollout and negative tests |
+| Confusing provider Enabled with write policy | Old key keeps encrypting new data | Separate provider state from application policy |
+| Neglecting emergency triggers | Compromises wait on routine schedule | High-priority incident workflow |
+| Not persisting audits/checkpoints | Unable to reconstruct state on failure | Durable state, audits, and reconciliation |
 
-## 25. Checklist vận hành rotation scheduler
+## 25. Rotation scheduler operational checklist
 
-Trước khi đưa scheduler vào production, hãy xác nhận:
+Before deploying the scheduler to production, confirm:
 
-- [ ] Inventory có key ID/version, owner, purpose, provider và dependency.
-- [ ] Policy xác định cryptoperiod, usage threshold, rotation strategy và due-time basis.
-- [ ] Có trigger định kỳ, trigger theo sự kiện và emergency path riêng.
-- [ ] Scheduler dùng UTC, clock đồng bộ và quy tắc jitter không vượt hạn policy.
-- [ ] Queue có priority, rate limit, concurrency cap và backpressure.
-- [ ] Workflow có state machine bền vững và checkpoint sau transition.
-- [ ] Có precheck về provider health, quota, backup, dependency và approval.
-- [ ] Provider adapter giữ đúng semantics của KMS/HSM và không export raw key không cần thiết.
-- [ ] Có stable run ID, idempotency/reconciliation và concurrency control.
-- [ ] Có canary, staged rollout và verification cho workload/dữ liệu.
-- [ ] Phân biệt KEK rewrap, DEK re-encrypt, signing-key rekey và credential rotation.
-- [ ] Key cũ được giữ cho read/unwrap/verify khi còn dependency.
-- [ ] Retirement/destruction có dependency clearance, approval và recovery evidence.
-- [ ] Scheduler identity và worker identity có least privilege; có SoD cho thao tác nhạy cảm.
-- [ ] Audit ghi trigger, policy, transition, provider operation, approval và kết quả.
-- [ ] Metrics/cảnh báo phát hiện job trễ, blocked, retry loop và key cũ còn write.
-- [ ] Có runbook cho provider outage, scheduler restart, rollback và key compromise.
-- [ ] Đã diễn tập backup restore, multi-region failover và emergency rotation.
+- [ ] Inventory contains key ID/version, owner, purpose, provider, and dependencies.
+- [ ] Policy defines cryptoperiods, usage thresholds, rotation strategies, and due-time basis.
+- [ ] Separate paths exist for scheduled triggers, event triggers, and emergency triggers.
+- [ ] Scheduler uses UTC, synchronized clocks, and jitter rules respecting policy deadlines.
+- [ ] Queues enforce priorities, rate limits, concurrency caps, and backpressure.
+- [ ] Workflow has a durable state machine and checkpoints after transitions.
+- [ ] Prechecks cover provider health, quotas, backups, dependencies, and approvals.
+- [ ] Provider adapters respect KMS/HSM semantics and avoid unnecessary raw key exports.
+- [ ] Stable run IDs, idempotency/reconciliation, and concurrency controls are in place.
+- [ ] Canary, staged rollout, and workload/data verification exist.
+- [ ] KEK rewrap, DEK re-encrypt, signing-key rekey, and credential rotation are distinct.
+- [ ] Old keys remain available for read/unwrap/verify while dependencies exist.
+- [ ] Retirement/destruction enforces dependency clearance, approvals, and recovery evidence.
+- [ ] Scheduler and worker identities have least privilege; SoD covers sensitive actions.
+- [ ] Audit records trigger, policy, transitions, provider operations, approvals, and outcomes.
+- [ ] Metrics/alerts detect overdue jobs, blocked runs, retry loops, and stale-key writes.
+- [ ] Runbooks exist for provider outages, scheduler restarts, rollbacks, and key compromise.
+- [ ] Backup restores, multi-region failovers, and emergency rotations have been drilled.
 
-Rotation scheduler giúp biến cryptoperiod và policy thành quy trình có thể lặp lại, theo dõi và kiểm toán. Một workflow an toàn phải biết khóa nào đến hạn, vì sao cần xoay, dữ liệu nào phụ thuộc, ai phê duyệt, provider đã thực hiện gì và workload đã chuyển đổi thành công hay chưa. Khi kết hợp inventory chính xác, state machine bền vững, idempotency, rollout theo giai đoạn, dependency clearance và audit đầy đủ, tổ chức có thể tự động hóa rotation mà vẫn duy trì khả năng đọc dữ liệu lịch sử và phục hồi sau sự cố.
+A rotation scheduler turns cryptoperiods and policies into a repeatable, observable, and auditable workflow. A safe workflow knows which keys are due, why rotation is needed, which data depends on them, who approved, what the provider executed, and whether workloads transitioned cleanly. By combining accurate inventory, durable state machines, idempotency, phased rollouts, dependency clearance, and comprehensive auditing, organizations can automate rotation while preserving historical readability and incident recoverability.

@@ -1,352 +1,352 @@
-# Thông báo cho người dùng khi mật khẩu bị lộ: đúng sự thật, đúng lúc và có hành động an toàn
+# Notifying users when passwords are breached: accurate, timely, and actionable communication
 
-**Thông báo cho người dùng** là một phần quan trọng của quá trình phát hiện và ứng phó với rủi ro **mật khẩu bị lộ** (*breached passwords*). Khi mật khẩu của một tài khoản có thể đã xuất hiện trong dữ liệu rò rỉ, hoặc khi hệ thống bị xâm nhập làm lộ thông tin xác thực, tổ chức cần giúp người dùng hiểu **điều gì đã biết, điều gì chưa biết, tài khoản chịu rủi ro nào và họ phải làm gì tiếp theo**.
+**User notification** is an essential part of detecting and responding to **breached password** risks. When an account's password may have appeared in leaked data, or when a system breach exposes credentials, organizations must help users understand **what is known, what remains unknown, what risks the account faces, and what actions to take next**.
 
-Thông báo tốt không chỉ là một email có tiêu đề khẩn cấp. Nó phải gắn với **bằng chứng được xác minh ở mức phù hợp**, cơ chế thay mật khẩu và thu hồi phiên thực sự hoạt động, các kênh giao tiếp đáng tin, chống phishing, khả năng hỗ trợ người dùng và việc cập nhật thông tin khi kết quả điều tra thay đổi.
+Good notification is more than an urgent email subject line. It must be backed by **appropriately verified evidence**, working password-change and session-revocation mechanisms, trustworthy communication channels, phishing defenses, user support capabilities, and updates as investigations evolve.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chúng ta tìm hiểu cách lưu và xác minh mật khẩu bằng password KDF có salt riêng, phân biệt hash một chiều với mã hóa có thể giải mã, so sánh Argon2id, bcrypt, scrypt, PBKDF2, điều chỉnh work factor, nâng cấp hash và bảo vệ đường đăng nhập. Bài thuộc chương **Mật khẩu bị lộ**, tập trung vào **truyền thông với người dùng sau khi phát hiện hoặc nghi ngờ mật khẩu đã bị lộ**, chứ không chỉ việc tính password hash.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, we cover storing and verifying passwords with uniquely salted password KDFs, distinguishing one-way hashes from decryptable encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, tuning work factors, upgrading hashes, and securing login flows. This lesson in the **Breached Passwords** chapter focuses on **communicating with users after a confirmed or suspected password exposure**, rather than solely on computing password hashes.
 
-**Thông điệp cốt lõi:** phải phân biệt **“mật khẩu người dùng chọn trùng với một mật khẩu từng xuất hiện trong dữ liệu rò rỉ”**, **“thông tin đăng nhập của tài khoản cụ thể đã bị tiết lộ”** và **“hệ thống của chúng ta đã bị xâm nhập”**. Ba kết luận này khác nhau về độ chắc chắn, đối tượng chịu ảnh hưởng và hành động tiếp theo.
+**Core message:** distinguish **“the password a user chose matches an entry in leaked data”**, **“this specific account's login credentials were exposed”**, and **“our own system was compromised.”** These three conclusions differ in certainty, affected parties, and required actions.
 
-## 1. Tại sao thông báo là một biện pháp bảo mật?
+## 1. Why is notification a security control?
 
-Một password KDF tốt làm việc dò đoán **ngoại tuyến** tốn chi phí hơn khi đối thủ lấy được bản sao database chứa hash và salt. Tuy nhiên, KDF không ngăn người dùng **tái sử dụng mật khẩu đã lộ ở dịch vụ khác**, không thu hồi những phiên đã bị đánh cắp, và không tự động giúp chủ tài khoản nhận ra một sự kiện bất thường.
+A good password KDF makes **offline** guessing costlier when adversaries steal a database copy of hashes and salts. However, KDFs cannot stop users from **reusing a breached password across services**, cannot revoke stolen sessions, and do not automatically alert account owners to anomalous events.
 
-Ví dụ:
-
-~~~text
-T0: Người dùng đặt một mật khẩu giống mật khẩu từng có trong một vụ lộ dữ liệu.
-T1: Hệ thống phát hiện mật khẩu đó nằm trong tập giá trị đã bị lộ.
-T2: Hệ thống yêu cầu đổi mật khẩu, nhưng chỉ hiện một thông báo mơ hồ.
-T3: Người dùng bỏ qua vì không biết đây là rủi ro gì.
-~~~
-
-Nếu thông báo giải thích ngắn gọn lý do, dẫn người dùng đến luồng đổi mật khẩu an toàn và hướng dẫn tránh tái sử dụng, cơ hội giảm rủi ro sẽ lớn hơn. Ngược lại, một email mơ hồ với nút “xác minh mật khẩu” có thể khiến người dùng **quen với mẫu phishing** hoặc tự đưa mật khẩu cho trang giả mạo.
-
-Một thiết kế thông báo nên đạt bốn mục tiêu:
-
-1. **Chính xác:** nêu mức độ chắc chắn của phát hiện, không gán nguyên nhân khi thiếu bằng chứng.
-2. **Kịp thời:** hành động ngay đối với nguy cơ có thể bị khai thác, không chờ hoàn tất mọi kết luận phụ nếu việc chờ làm tăng thiệt hại.
-3. **Có thể thực hiện:** người dùng biết truy cập đâu, phải làm gì và cách kiểm tra thay đổi đã thành công.
-4. **Không tạo rủi ro mới:** email, SMS, thông báo đẩy, trang web và bộ phận hỗ trợ không được biến thành đường thu thập mật khẩu hoặc khôi phục tài khoản giả.
-
-## 2. Phân loại tín hiệu: “bị lộ” có thể mang nhiều nghĩa
-
-Trước khi soạn thông báo, phải xác định **nguồn thông tin và mức độ tin cậy**.
-
-| Tín hiệu | Có thể suy ra điều gì? | Không được tự kết luận |
-|---|---|---|
-| Mật khẩu người dùng định chọn nằm trong danh sách mật khẩu đã lộ | Mật khẩu này không nên dùng vì có khả năng nằm trong tập ứng viên của kẻ tấn công | Tài khoản hiện tại chắc chắn đã bị xâm nhập |
-| Công cụ đối chiếu báo mật khẩu hiện tại trùng tập mật khẩu từng lộ | Giá trị mật khẩu có rủi ro cao; cần thay theo policy | Dịch vụ của chúng ta chắc chắn là nguồn rò rỉ |
-| Phát hiện cặp email/mật khẩu xuất hiện trong nguồn rò rỉ có độ tin cậy được thẩm định | Có cơ sở lo ngại credential cụ thể bị tiết lộ | Mọi phiên của tài khoản đã bị chiếm quyền, nếu chưa có bằng chứng |
-| Thấy nhiều đăng nhập thất bại hoặc credential stuffing | Có thử đoán/tái sử dụng credential diễn ra | Mật khẩu đúng đã lộ hoặc đăng nhập thành công |
-| Có phiên đăng nhập không được chủ tài khoản thừa nhận | Có dấu hiệu chiếm quyền đáng điều tra | Mọi dữ liệu trong tài khoản đã bị truy cập nếu chưa xác minh |
-| Điều tra xác nhận database password hash bị truy cập trái phép | Có nguy cơ hash/salt bị sao chép, cần đánh giá khả năng dò đoán ngoại tuyến | Plaintext mật khẩu đã bị đọc, nếu chỉ có bằng chứng lộ hash |
-| Điều tra xác nhận plaintext password hoặc bí mật xác thực có thể bị đọc | Nguy cơ trực tiếp và nghiêm trọng, cần hành động tương ứng | Mọi người dùng bị ảnh hưởng giống nhau nếu phạm vi chưa rõ |
-| Chỉ nhận được tin đồn về một vụ lộ dữ liệu | Cần điều tra và xác minh nguồn | Một sự cố cụ thể đã được xác nhận |
-
-Trong bài này, “phát hiện mật khẩu đã lộ” là **tên nhóm rủi ro**, không phải khẳng định rằng mọi bản ghi trùng trong tập rò rỉ đã từng được dùng để chiếm tài khoản.
-
-### Phân biệt nguồn rò rỉ bên ngoài và sự cố nội bộ
-
-Giả sử người dùng dùng mật khẩu giống một giá trị trong tập mật khẩu bị lộ từ dịch vụ khác. Tài khoản tại hệ thống hiện tại có thể **chưa bị đăng nhập trái phép** và password hash tại đây vẫn được bảo vệ bằng Argon2id. Nhưng mật khẩu vẫn không còn là lựa chọn tốt.
-
-Trái lại, nếu **database password hash của chính hệ thống bị lấy cắp**, tổ chức phải đánh giá phạm vi bản ghi, thuật toán, salt, work factor, khả năng dò đoán ngoại tuyến và **nghĩa vụ thông báo sự cố**. Chỉ nói “hãy chọn mật khẩu mạnh hơn” là chưa đủ.
-
-## 3. Mô hình rủi ro trước khi quyết định thông báo
-
-Các yếu tố cần đánh giá bao gồm:
-
-- **Bằng chứng:** phát hiện được xác nhận hay mới là tín hiệu sơ bộ? Có biết nguồn, thời điểm và độ tin cậy không?
-- **Loại dữ liệu:** plaintext, cặp username/password, token phiên, password hash có salt hay chỉ email?
-- **Thuật toán bảo vệ:** hash nhanh trực tiếp, hash không salt, bcrypt cost cũ, Argon2id, scrypt, PBKDF2; có dùng pepper tách biệt hay không?
-- **Phạm vi ảnh hưởng:** một tài khoản, một nhóm tài khoản hay toàn bộ dịch vụ; tài khoản thường hay tài khoản có quyền cao?
-- **Bằng chứng khai thác:** có login bất thường, thiết bị lạ, hành vi đổi kênh khôi phục, giao dịch trái phép hay không?
-- **Thời gian phơi nhiễm:** dữ liệu có thể đã lộ từ lâu hay đang bị truy cập? Session/refresh token hiện còn tác dụng không?
-- **Khả năng hành động:** đã có luồng đổi/reset mật khẩu an toàn, hỗ trợ MFA và thu hồi phiên hay chưa?
-- **Yêu cầu pháp lý/hợp đồng:** luật áp dụng và các cam kết với đối tác có thể quy định thời hạn, nội dung và đối tượng thông báo.
-
-Những yếu tố này giúp tách **độ khẩn cấp của hành động bảo vệ** khỏi **mức chắc chắn của lời giải thích nguyên nhân**. Tổ chức có thể khóa hoặc yêu cầu đặt lại mật khẩu do rủi ro cao trước khi biết mọi chi tiết, nhưng phải diễn đạt cho người dùng biết đâu là **sự thật đã xác minh**, đâu là **biện pháp phòng ngừa**.
-
-### Ma trận phản ứng minh họa
-
-| Tình huống | Hành động với tài khoản | Hướng thông báo |
-|---|---|---|
-| Mật khẩu mới nằm trong tập mật khẩu phổ biến/đã lộ | Không chấp nhận mật khẩu tại bước tạo/đổi | Phản hồi ngay trong biểu mẫu, giải thích nên chọn mật khẩu khác |
-| Đối chiếu phát hiện mật khẩu hiện tại thuộc tập đã lộ | Yêu cầu hoặc khuyến nghị thay đổi theo policy, giám sát rủi ro | Thông báo rõ mật khẩu không còn phù hợp, không khẳng định đã bị chiếm quyền |
-| Có dấu hiệu credential stuffing nhưng chưa thấy đăng nhập thành công | Rate limit, tăng kiểm tra, cân nhắc bảo vệ theo rủi ro | Cảnh báo khi có ý nghĩa cho người dùng; tránh gây hoang mang hàng loạt |
-| Có căn cứ đáng tin một credential cụ thể bị lộ hoặc dùng trái phép | Đánh giá force reset, thu hồi phiên, MFA và điều tra | Thông báo ưu tiên, nêu hành động đã thực hiện và việc người dùng cần làm |
-| Xác nhận lộ database password hash | Ứng phó sự cố, đánh giá sức mạnh hash, áp dụng bảo vệ theo mức nguy hiểm | Thông báo theo phạm vi đã biết, cập nhật khi điều tra tiến triển |
-| Xác nhận plaintext mật khẩu có thể bị truy cập | Coi là nguy cơ cao, đặt lại, thu hồi phiên, giám sát chiếm quyền | Thông báo rõ nguy cơ và hành động khẩn cấp, không tiết lộ thêm bí mật |
-
-Đây không phải hệ thống phân loại pháp lý hoặc bảng quy tắc tự động. Quyết định cuối phải dựa trên sự cố, chính sách nội bộ và hướng dẫn pháp lý áp dụng.
-
-## 4. Thông báo phải phản ánh chính xác trạng thái xác minh
-
-Những cách diễn đạt dễ gây hiểu nhầm:
+Example:
 
 ~~~text
-SAI khi chỉ có kết quả đối chiếu mật khẩu phổ biến:
-"Tài khoản của bạn đã bị hacker xâm nhập."
-
-SAI khi chỉ biết database hash bị lấy cắp:
-"Mật khẩu gốc của tất cả người dùng đã bị đọc."
-
-SAI khi chưa xác minh sự cố:
-"Dữ liệu của chúng tôi tuyệt đối an toàn."
+T0: User sets a password identical to one from a prior data breach.
+T1: System detects that the password sits in a known-breached dataset.
+T2: System requires a password change, yet shows only a vague message.
+T3: User ignores it because they do not understand the risk.
 ~~~
 
-Các cách diễn đạt thận trọng hơn:
+If a notice concisely explains why, guides the user to a secure password-change flow, and warns against password reuse, risk reduction improves substantially. Conversely, a vague email featuring a “verify password” button can **condition users to fall for phishing** or surrender passwords to spoofed sites.
+
+Notification design should meet four objectives:
+
+1. **Accurate:** state the certainty level of findings without blaming causes lacking evidence.
+2. **Timely:** act promptly against exploitable risks without waiting for every secondary detail if delay increases harm.
+3. **Actionable:** tell users where to go, what to do, and how to confirm changes took effect.
+4. **Creates no new risks:** emails, SMS, push alerts, web pages, and support desks must never become vectors for password harvesting or fake account recovery.
+
+## 2. Classifying signals: “breached” can mean several things
+
+Before drafting a notice, determine the **information source and confidence level**.
+
+| Signal | What can be inferred? | What must not be assumed? |
+|---|---|---|
+| Proposed password is in a breached-password list | This password should not be used as it likely sits in attacker candidate sets | That the current account was definitely compromised |
+| Checker reports active password matches a breached set | High-risk password value; rotate per policy | That our service was necessarily the leak source |
+| Email/password pair found in a vetted breach source | Grounds for concern that that specific credential was exposed | That all account sessions were taken over, lacking evidence |
+| High volume of failed logins or credential stuffing | Guessing or credential replay is occurring | That the valid password leaked or logins succeeded |
+| Session active that the account owner does not recognize | Takeover indicator warranting investigation | That all account data was accessed before verification |
+| Investigation confirms unauthorized access to password hash DB | Hashes/salts may have been copied; assess offline guessing risk | That plaintext passwords were read, if only hash exposure is evidenced |
+| Investigation confirms plaintext passwords or auth secrets readable | Direct, severe risk requiring immediate action | That every user is affected identically if scope is unclear |
+| Only rumors of a data leak | Requires investigation and source validation | That a concrete incident has been confirmed |
+
+In this lesson, “breached password detection” is a **risk category name**, not an assertion that every match in leaked datasets was already used to hijack an account.
+
+### Separating external leaks from internal incidents
+
+Suppose a user sets a password matching a breached value from another service. Their account on our system may have **no unauthorized logins**, and their local password hash remains protected by Argon2id. Still, the password is no longer a sound choice.
+
+By contrast, if **our own system's password hash database is stolen**, the organization must evaluate record scope, algorithms, salts, work factors, offline cracking risk, and **incident notification obligations**. Saying only “please pick a stronger password” is inadequate.
+
+## 3. Risk modeling before deciding to notify
+
+Factors to evaluate include:
+
+- **Evidence:** is the finding confirmed or a preliminary signal? Are source, timing, and reliability known?
+- **Data type:** plaintext, username/password pairs, session tokens, salted password hashes, or emails only?
+- **Protective algorithms:** direct fast hashes, unsalted hashes, legacy-cost bcrypt, Argon2id, scrypt, PBKDF2; was a separate pepper used?
+- **Blast radius:** one account, a group, or the whole service; standard users or privileged accounts?
+- **Exploitation evidence:** anomalous logins, unrecognized devices, recovery-channel changes, or unauthorized transactions?
+- **Exposure window:** was data leaked long ago or actively accessed? Are existing sessions/refresh tokens still valid?
+- **Action readiness:** are secure password change/reset flows, MFA support, and session revocation already operational?
+- **Legal/contractual duties:** applicable laws and partner agreements may specify deadlines, contents, and recipients.
+
+These factors separate the **urgency of protective action** from the **certainty of root-cause claims**. Organizations may lock accounts or require resets proactively under high risk before every detail is settled, yet must clearly tell users which facts are **verified** versus **precautionary measures**.
+
+### Illustrative response matrix
+
+| Situation | Account action | Notification approach |
+|---|---|---|
+| New password in common/breached dataset | Reject at creation/change | Immediate inline form feedback explaining why to choose another |
+| Check reveals current password in breached dataset | Require or advise rotation per policy; monitor risk | Clearly state password is no longer suitable without claiming takeover |
+| Credential-stuffing activity without successful logins | Rate limit, heighten checks, consider risk-based defenses | Notify when meaningful to users; avoid sparking unnecessary mass panic |
+| Credible evidence a specific credential leaked or was misused | Evaluate forced reset, session revocation, MFA, and investigation | Priority alert detailing actions taken and steps user should take |
+| Confirmed password hash DB leak | Incident response, hash-strength assessment, risk-calibrated protections | Notify per known scope and update as investigation progresses |
+| Confirmed plaintext password readability | Treat as high risk; reset, revoke sessions, monitor takeover | Clearly state risk and urgent actions without exposing extra secrets |
+
+This is neither a legal classification framework nor an automated rulebook. Final decisions depend on the incident, internal policies, and applicable legal guidance.
+
+## 4. Notices must accurately reflect verification state
+
+Misleading phrasings:
 
 ~~~text
-"Mật khẩu bạn đang sử dụng xuất hiện trong một tập mật khẩu
-đã từng bị lộ. Chúng tôi đề nghị bạn chọn mật khẩu mới,
-duy nhất cho dịch vụ này."
+WRONG when only a common-password match occurred:
+"Your account has been hacked."
 
-"Chúng tôi phát hiện hoạt động đăng nhập bất thường liên quan
-đến tài khoản của bạn. Để phòng ngừa, một số phiên đã bị
-đăng xuất và chúng tôi yêu cầu bạn đặt lại mật khẩu."
+WRONG when only the hash database was stolen:
+"All users' plaintext passwords were read."
 
-"Điều tra xác nhận một phần dữ liệu xác thực của hệ thống
-đã bị truy cập trái phép. Phạm vi ảnh hưởng và nguy cơ
-đối với từng loại tài khoản đang được xác minh."
+WRONG before investigating an incident:
+"Our data is 100% secure."
 ~~~
 
-Không có câu mẫu nào phù hợp cho mọi sự cố. Nếu phạm vi còn chưa chắc chắn, thông báo **nêu rõ điều gì đang được xác minh** và cách người dùng nhận cập nhật mới.
+More measured phrasings:
 
-### Phân biệt “mật khẩu có trong danh sách bị lộ” với “mật khẩu đã bị khai thác”
+~~~text
+"The password you are using appears in a dataset of previously
+exposed passwords. We recommend choosing a new password unique
+to this service."
 
-Một mật khẩu được dùng phổ biến có thể xuất hiện trong nhiều tập lộ dữ liệu, nhưng kết quả đối chiếu không chứng minh đối thủ đã đăng nhập vào tài khoản hiện tại. Ngược lại, không tìm thấy mật khẩu trong một danh sách rò rỉ **không chứng minh mật khẩu đó chưa từng bị lộ ở bất cứ đâu**. Dữ liệu kiểm tra có thể thiếu, cũ hoặc không bao phủ một sự cố riêng.
+"We detected unusual login activity on your account. As a
+precaution, some sessions were signed out and we require you
+to reset your password."
 
-Vì vậy:
+"An investigation confirmed unauthorized access to part of our
+authentication data. Exact scope and per-account risks are
+currently being verified."
+~~~
 
-- Kết quả **trùng** là một tín hiệu rủi ro đủ quan trọng để thay mật khẩu theo policy.
-- Kết quả **không trùng** không phải giấy chứng nhận mật khẩu an toàn tuyệt đối.
-- Kết quả **không đủ tin cậy** cần có đường xử lý khác, không tự chuyển thành tuyên bố chắc chắn.
+No single template fits every incident. When scope remains uncertain, **state clearly what is under investigation** and where users can find verified updates.
 
-## 5. Khi nào nên thông báo?
+### Distinguishing “password in a breached list” from “password exploited”
 
-Không phải lúc nào cũng cần email hàng loạt. Có thể thông báo tại **đúng điểm người dùng đưa ra quyết định** hoặc thông qua kênh bảo mật độc lập.
+A popular password can appear in dozens of dumps without proving an adversary entered the current account. Conversely, absence from a breach list **does not prove a password was never breached anywhere**. Screening data can be incomplete, stale, or missing a specific leak.
 
-| Thời điểm | Kênh thích hợp | Mục tiêu |
+Therefore:
+
+- A **match** is a serious enough risk signal to trigger policy-driven password change.
+- A **non-match** is not a certificate of absolute password safety.
+- An **inconclusive** check needs separate handling rather than turning into a confident claim.
+
+## 5. When should you notify?
+
+Mass emails are not always appropriate. Notices can appear right **at the user's decision point** or through an independent security channel.
+
+| Timing | Appropriate channel | Goal |
 |---|---|---|
-| Người dùng đang chọn mật khẩu mới | Thông báo ngay trong form | Ngăn chọn mật khẩu đã lộ; không cần lưu/ gửi mật khẩu sang công cụ tùy tiện |
-| Người dùng đăng nhập thành công nhưng mật khẩu hiện tại bị đánh giá rủi ro | Bước bảo mật sau xác minh, trung tâm thông báo tài khoản | Dẫn tới thay mật khẩu và xem lại phiên |
-| Có nghi ngờ chiếm quyền đang diễn ra | Kênh an toàn đã đăng ký trước + ứng dụng | Giảm thời gian đối thủ tiếp tục sử dụng quyền |
-| Xác nhận một sự cố bảo mật ảnh hưởng dữ liệu xác thực | Thông báo sự cố có kiểm chứng theo phạm vi và yêu cầu áp dụng | Minh bạch, hỗ trợ hành động bảo vệ và cập nhật tiến độ |
-| Người dùng không đăng nhập lại nhiều ngày | Email/thông báo đẩy hoặc kênh đáng tin phù hợp | Không phụ thuộc hoàn toàn vào việc người dùng trở lại ứng dụng |
-| Sau reset, đổi password hoặc thu hồi phiên do nguy cơ | Thông báo sự kiện bảo mật trên kênh tin cậy | Giúp chủ tài khoản phát hiện thao tác trái phép hoặc nhầm lẫn |
+| User is picking a new password | Inline notice directly in form | Prevent picking breached password; no need to log/export passwords |
+| User logs in successfully yet current password is flagged risky | Post-auth security step, in-app security center | Guide to password change and session review |
+| Suspected active takeover | Pre-registered trusted channel + in-app | Shrink window for adversary abuse |
+| Confirmed security incident affecting auth data | Vetted incident notice matching scope and obligations | Transparency, protective guidance, and progress updates |
+| User hasn't logged in for days | Email/push or appropriate trusted channel | Avoid relying purely on the user revisiting the app |
+| After risk-driven reset, change, or session revocation | Security event notice on trusted channel | Help owner spot unauthorized actions or errors |
 
-Nếu sự cố có thể đang gây hại, **không nên trì hoãn hành động chặn rủi ro chỉ vì chưa có bản báo cáo nguyên nhân hoàn chỉnh**. Nhưng cũng không nên phát đi tuyên bố đầy đủ về phạm vi khi bằng chứng còn thiếu. Có thể dùng **thông báo ban đầu** và **cập nhật tiếp theo** khi điều tra có kết quả.
+If an incident may be causing active harm, **do not delay risk mitigation just to wait for a polished root-cause report**. Equally, avoid sweeping scope assertions while evidence is incomplete. Issue an **initial notice** followed by **subsequent updates** as findings solidify.
 
-### Không đưa ra thời hạn pháp lý chung khi chưa xác định phạm vi
+### Avoid quoting generic legal deadlines without scope
 
-Quy định thông báo vi phạm dữ liệu có thể khác theo quốc gia, ngành, loại dữ liệu, nơi người dùng cư trú và nghĩa vụ hợp đồng. Bài này không mặc định một con số giờ/ngày bắt buộc cho mọi hệ thống. Đội an toàn thông tin và pháp chế phải xác định **nghĩa vụ, người nhận, thời điểm bắt đầu tính và yêu cầu lưu bằng chứng thông báo** theo luật áp dụng.
+Breach-notification regulations vary by jurisdiction, sector, data type, user residence, and contracts. This lesson prescribes no universal hour/day deadline. Information security and legal teams must define **obligations, recipients, clock start times, and notification proof retention** under applicable law.
 
-## 6. Nội dung thông báo tốt cần có gì?
+## 6. What should a good notification contain?
 
-Một thông báo hữu ích nên trả lời các câu hỏi sau:
+A helpful notification answers:
 
-1. **Điều gì xảy ra?** Mật khẩu được chọn nằm trong danh sách đã lộ, có dấu hiệu sử dụng trái phép, hay dữ liệu hệ thống bị xâm nhập?
-2. **Độ chắc chắn tới đâu?** Đã xác nhận hay đang điều tra; những điểm nào chưa thể kết luận?
-3. **Dữ liệu/tài khoản nào có thể chịu ảnh hưởng?** Nêu phạm vi cụ thể khi biết, không mở rộng vô căn cứ.
-4. **Tổ chức đã làm gì?** Chặn phiên, đặt lại mật khẩu bắt buộc, nâng cấp KDF, tăng giám sát, sửa điểm yếu hoặc cô lập hệ thống.
-5. **Người dùng cần làm gì ngay?** Truy cập ứng dụng qua địa chỉ quen thuộc, đổi mật khẩu duy nhất, kiểm tra phiên/thiết bị, bật MFA và xem lại hoạt động nhạy cảm.
-6. **Có cần đổi mật khẩu ở nơi khác?** Nếu đã tái sử dụng cùng mật khẩu, người dùng nên thay nó ở các dịch vụ khác thông qua trang chính thức của từng dịch vụ.
-7. **Nếu không thực hiện được thì sao?** Hướng dẫn khôi phục tài khoản an toàn, kênh hỗ trợ và cách báo cáo hoạt động không phải do mình thực hiện.
-8. **Khi nào có cập nhật tiếp?** Thông báo trạng thái điều tra và nơi cập nhật chính thức nếu có.
+1. **What happened?** Was the chosen password on a breached list, was unauthorized use suspected, or was system data accessed?
+2. **How certain is it?** Confirmed or under investigation; what cannot yet be concluded?
+3. **Which data/accounts may be affected?** State known scope concretely without baseless overreach.
+4. **What has the organization done?** Blocked sessions, enforced password resets, upgraded KDFs, stepped up monitoring, patched vulnerabilities, or isolated systems.
+5. **What must the user do now?** Open the app via a familiar address, set a unique password, review sessions/devices, enable MFA, and inspect sensitive actions.
+6. **Should passwords change elsewhere?** If reused, recommend changing them directly on those services' official sites.
+7. **What if they cannot complete the steps?** Safe account-recovery instructions, support channels, and how to report unrecognized activity.
+8. **When is the next update?** Investigation status and official update channels if applicable.
 
-**Không bao giờ đưa mật khẩu gốc, recovery code, OTP, pepper, token phiên hoặc giá trị khôi phục có thể sử dụng vào nội dung thông báo.** Ngay cả khi một đội điều tra có khả năng biết mật khẩu đã lộ, không nên trích lại nó để “chứng minh” sự cố.
+**Never include original passwords, recovery codes, OTPs, peppers, session tokens, or usable recovery secrets inside notifications.** Even if investigators somehow encounter an exposed password, never quote it back to “prove” the incident.
 
-### Mẫu thông báo trong ứng dụng khi mật khẩu được chọn đã lộ
+### Sample in-app notice when a chosen password is breached
 
-> Mật khẩu này từng xuất hiện trong dữ liệu mật khẩu bị lộ và có thể dễ bị người khác thử đoán. Hãy chọn một mật khẩu dài, duy nhất cho tài khoản này. Bạn có thể sử dụng trình quản lý mật khẩu để tạo và lưu mật khẩu mới.
+> This password has appeared in breached-password data and can be easily guessed. Please choose a long, unique password for this account. You can use a password manager to create and save a new password.
 
-Thông báo như vậy nằm ở đúng bước chọn mật khẩu, không khẳng định tài khoản bị chiếm. Sản phẩm nên chặn mật khẩu không đạt policy **trước khi tạo hash để lưu** nếu đang tạo credential mới.
+Such messaging stays right at password selection without asserting account takeover. Products should block non-compliant passwords **before hashing for storage** when creating credentials.
 
-### Mẫu cảnh báo khi có bằng chứng rủi ro trên tài khoản
+### Sample alert for evidenced account risk
 
-> Chúng tôi phát hiện dấu hiệu hoạt động đăng nhập bất thường trên tài khoản của bạn. Để bảo vệ tài khoản, chúng tôi đã yêu cầu xác minh lại và có thể thu hồi các phiên liên quan. Vui lòng mở ứng dụng hoặc truy cập trang web chính thức theo địa chỉ bạn đã biết, kiểm tra hoạt động gần đây và đặt mật khẩu mới nếu được yêu cầu. Chúng tôi không bao giờ yêu cầu bạn gửi mật khẩu hoặc mã xác minh qua email hay cuộc gọi hỗ trợ.
+> We detected signs of unusual login activity on your account. To protect your account, we have required re-verification and may revoke affected sessions. Please open our app or visit our official website using your known address, review recent activity, and set a new password if prompted. We will never ask you to send passwords or verification codes via email or support calls.
 
-Từng mệnh đề về hành động đã thực hiện **chỉ được dùng khi hệ thống thực sự làm được việc đó**; không viết “đã thu hồi mọi phiên” nếu mới chỉ gửi yêu cầu thu hồi vào một hàng đợi chưa hoàn tất.
+Make statements about completed actions **only when the system has genuinely executed them**; never write “all sessions have been revoked” when a revocation job was merely pushed to an unprocessed queue.
 
-### Mẫu thông báo sự cố xác nhận lộ password hash
+### Sample notice for a confirmed password hash exposure
 
-> Điều tra bảo mật của chúng tôi đã xác nhận một số dữ liệu xác thực, bao gồm password hash, có thể đã bị truy cập trái phép. Password hash là giá trị dẫn xuất dùng để kiểm tra mật khẩu; nó không phải mật khẩu ở dạng dễ đọc, nhưng vẫn có nguy cơ bị dò đoán ngoại tuyến. Chúng tôi đang xác định phạm vi cụ thể và đã áp dụng các biện pháp bảo vệ tài khoản phù hợp. Vui lòng truy cập trung tâm bảo mật trong ứng dụng để xem trạng thái của bạn, thay mật khẩu nếu được yêu cầu và rà soát các phiên đăng nhập. Thông tin cập nhật sẽ được công bố qua kênh chính thức.
+> Our security investigation confirmed unauthorized access to certain authentication data, including password hashes. A password hash is a derived value used to check passwords; it is not a readable plaintext password, though it carries offline guessing risk. We are verifying the exact scope and have applied appropriate account protections. Please visit the in-app security center to view your status, change your password if prompted, and review active sessions. Updates will be published through our official channels.
 
-Thông báo này **chỉ là mẫu cấu trúc**. Phải sửa theo bằng chứng thật: nếu chắc chắn dữ liệu đã bị sao chép, không dùng ngôn ngữ mơ hồ “có thể”; nếu chưa biết ai bị ảnh hưởng, không tuyên bố tất cả đã bị ảnh hưởng. Có thể cần nêu thêm ngày sự cố, loại dữ liệu, nguy cơ và kênh hỗ trợ theo yêu cầu áp dụng.
+This notice is **only a structural example**. Tailor wording to confirmed facts: if exfiltration is certain, drop hedging words like “may”; if affected users are not yet delimited, do not state everyone was impacted. Include incident dates, data categories, risks, and support contacts as required.
 
-## 7. Kênh gửi: đáng tin và không tạo thói quen phishing
+## 7. Delivery channels: trustworthy without training phishing habits
 
-Kẻ tấn công thường lợi dụng tin “mật khẩu bị lộ” để gửi email giả chứa nút đổi mật khẩu dẫn tới trang lấy cắp credential. Vì thế **cách gửi thông báo là một phần của mô hình đe dọa**.
+Adversaries routinely exploit “password breached” news by sending spoofed emails with reset buttons leading to credential-harvesting sites. Therefore, **how notifications are delivered is part of the threat model**.
 
-### Nguyên tắc thông báo an toàn
+### Safe notification principles
 
-- Khuyến khích người dùng **tự mở ứng dụng hoặc gõ địa chỉ website quen thuộc**, không phụ thuộc vào đường link rút gọn hoặc tên miền lạ trong email.
-- Nếu dùng liên kết, chỉ dùng tên miền chính thức đã xác minh, đường dẫn rõ ràng, HTTPS và thiết kế chống chuyển hướng mở.
-- Tránh đính kèm file yêu cầu chạy chương trình, cài extension hoặc nhập mật khẩu vào biểu mẫu bên ngoài ứng dụng.
-- Email/SMS không yêu cầu người dùng **trả lời bằng mật khẩu, OTP, mã dự phòng, token reset hoặc ảnh chứa mã đăng nhập**.
-- Có trung tâm bảo mật/trung tâm thông báo trong ứng dụng để người dùng tự đối chiếu cảnh báo nhận qua email.
-- Bảo đảm địa chỉ gửi, hệ thống email và tên miền có cơ chế xác thực/chống giả mạo thích hợp, nhưng **không coi việc email “trông đúng” là bằng chứng tuyệt đối**.
-- Thông báo đẩy chỉ hiển thị nội dung cần thiết vì màn hình khóa có thể bị người khác nhìn thấy.
-- Tính đến người dùng sử dụng trình đọc màn hình, ngôn ngữ khác nhau hoặc không nhận được email kịp thời.
+- Encourage users to **open the app directly or type the familiar website address**, rather than relying on shortened links or unfamiliar email domains.
+- If links are included, use verified official domains, clear paths, HTTPS, and open-redirect protections.
+- Avoid attachments asking users to run executables, install extensions, or enter passwords on external forms.
+- Emails/SMS must never ask users to **reply with passwords, OTPs, backup codes, reset tokens, or login-code screenshots**.
+- Provide an in-app security/notification center where users can verify email alerts independently.
+- Configure sender authentication and anti-spoofing (SPF/DKIM/DMARC) appropriately, while **not treating a “legitimate-looking” email as absolute proof**.
+- Push notifications should show minimal sensitive details, since lock screens can be visible to bystanders.
+- Account for screen-reader users, multiple languages, and delayed email delivery.
 
-### Nếu kênh liên hệ đã bị chiếm?
+### What if the contact channel itself is compromised?
 
-Khi có dấu hiệu mailbox của chủ tài khoản cũng bị chiếm, **chỉ gửi email tới mailbox đó không bảo đảm chủ tài khoản đã được cảnh báo**. Đối thủ có thể đọc/xóa email và tiếp tục xin token reset.
+When signs suggest the owner's mailbox is compromised, **sending an email to that mailbox alone does not guarantee the owner saw the alert**. The adversary can read/delete emails and keep requesting reset tokens.
 
-Tùy mức rủi ro, có thể kết hợp thông báo trong ứng dụng, thiết bị/khóa đã đăng ký trước, kênh dự phòng đáng tin và quy trình hỗ trợ được kiểm soát. Không tự chuyển thông báo sang số điện thoại/email **vừa được người yêu cầu cung cấp trong một case recovery** mà xem đây là kênh độc lập đáng tin.
+Depending on risk, combine in-app alerts, pre-enrolled devices/keys, trusted backup channels, and controlled support processes. Never silently redirect alerts to a phone/email **newly supplied during a recovery request** as if it were an independent trusted channel.
 
-## 8. Liên kết thông báo với hành động bảo vệ có thể kiểm chứng
+## 8. Tying notifications to verifiable protective actions
 
-Một cảnh báo yêu cầu đổi mật khẩu sẽ thiếu tác dụng nếu người dùng phải tự tìm màn hình bị lỗi, hoặc nếu thao tác reset làm mất MFA và mở một đường chiếm quyền mới.
+A notice demanding a password change fails if users land on broken forms, or if resetting wipes MFA and opens another takeover path.
 
 ~~~mermaid
 flowchart TD
-    A["Tín hiệu mật khẩu bị lộ / hoạt động đáng ngờ"] --> B["Xác minh và phân loại rủi ro"]
-    B --> C{"Nguy cơ cần can thiệp ngay?"}
-    C -->|Có| D["Thu hồi phiên/giới hạn quyền/force reset theo policy"]
-    C -->|Chưa đủ căn cứ| E["Theo dõi và đánh giá bổ sung"]
-    D --> F["Ghi sự kiện và tạo thông báo phù hợp"]
+    A["Breached password / suspicious activity signal"] --> B["Verify and classify risk"]
+    B --> C{"Requires immediate intervention?"}
+    C -->|Yes| D["Revoke sessions/restrict privileges/force reset per policy"]
+    C -->|Insufficient grounds| E["Monitor and assess further"]
+    D --> F["Record event and generate tailored notice"]
     E --> F
-    F --> G["Gửi qua kênh tin cậy + hiển thị trong ứng dụng"]
-    G --> H["Người dùng mở trung tâm bảo mật chính thức"]
-    H --> I["Xác minh quyền đổi/reset mật khẩu"]
-    I --> J["Hash mật khẩu mới với salt mới và cost hiện hành"]
-    J --> K["Commit credential và xử lý phiên/MFA"]
-    K --> L["Thông báo hoàn tất + audit"]
+    F --> G["Send via trusted channel + display in-app"]
+    G --> H["User opens official security center"]
+    H --> I["Verify authority to change/reset password"]
+    I --> J["Hash new password with fresh salt and current cost"]
+    J --> K["Commit credential and update sessions/MFA"]
+    K --> L["Completion notice + audit"]
 ~~~
 
-**Không phải mọi tín hiệu đều phải force reset.** Ví dụ, một mật khẩu vừa được đề xuất nhưng chưa lưu có thể chỉ cần được từ chối tại form. Ngược lại, xác nhận plaintext password đã bị lộ có thể cần xử lý nghiêm ngặt hơn cảnh báo chung.
+**Not every signal requires a forced reset.** A newly proposed password not yet saved simply needs rejection at the form. Conversely, confirmed plaintext exposure warrants stricter measures than a generic advisory.
 
-### Đổi mật khẩu có xác thực
+### Authenticated password change
 
-Khi người dùng còn phiên đáng tin và biết mật khẩu hiện tại, luồng đổi thường:
+When the user holds a trusted session and knows their current password, the change flow typically:
 
-1. Xác thực lại ở mức phù hợp; với tài khoản nhạy cảm có thể yêu cầu MFA.
-2. Verify mật khẩu hiện tại bằng **hash đã lưu**, bao gồm salt và tham số cũ; **không sinh salt mới trong bước verify**.
-3. Kiểm tra mật khẩu mới đủ dài, không nằm trong tập mật khẩu đã biết bị lộ và đáp ứng chính sách.
-4. Sinh **salt CSPRNG mới** và tạo password hash bằng Argon2id/bcrypt/scrypt/PBKDF2 theo policy hiện hành.
-5. Cập nhật bản ghi credential nguyên tử, dùng version/CAS để tránh ghi đè đổi mật khẩu đang xảy ra đồng thời.
-6. Thu hồi/điều chỉnh phiên và token theo đánh giá rủi ro, gửi thông báo hoàn tất.
+1. Re-authenticates appropriately; high-sensitivity accounts may require MFA.
+2. Verifies the current password against the **stored hash**, using the old salt and parameters; **never generate a fresh salt during verification**.
+3. Checks the new password meets length, non-breached status, and policy requirements.
+4. Generates a **fresh CSPRNG salt** and creates the password hash via Argon2id/bcrypt/scrypt/PBKDF2 per current policy.
+5. Atomically updates the credential record with versioning/CAS to prevent concurrent password changes overwriting each other.
+6. Revokes/adjusts sessions and tokens per risk evaluation and sends a completion notice.
 
-### Đặt lại mật khẩu khi không thể đăng nhập
+### Password reset when unable to log in
 
-Nếu tổ chức yêu cầu reset bắt buộc hoặc người dùng không còn quyền truy cập, sử dụng **luồng recovery** với thử thách đủ entropy, TTL, one-time use, kiểm soát rate limit và xác minh kênh sở hữu. GET vào link reset không được tự thay credential; email scanner có thể mở link. Khi hoàn tất, token được consume **nguyên tử** cùng việc ghi hash mới và điều chỉnh phiên.
+If forced reset applies or the user lacks access, use a **recovery flow** featuring high-entropy challenges, TTLs, single-use tokens, rate limits, and channel ownership verification. A GET request to a reset link must never alter credentials; email scanners often pre-fetch links. On completion, consume the token **atomically** alongside writing the new hash and adjusting sessions.
 
-Không gửi **mật khẩu tạm dạng plaintext** qua email rồi xem đó là cách khôi phục an toàn. Không cho nhân viên hỗ trợ tắt MFA chỉ vì người gọi biết email/ngày sinh hoặc nói đang gặp sự cố khẩn cấp.
+Never email **temporary plaintext passwords** and call that safe recovery. Never allow support agents to disable MFA solely because a caller knows an email/birthdate or claims urgency.
 
-## 9. Tại sao phải thay mật khẩu, không chỉ đổi salt?
+## 9. Why must the password change, rather than just changing the salt?
 
-Giả sử một bản sao password hash cũ đã bị đối thủ lấy. Sau đó dịch vụ rehash cùng plaintext với salt mới và cost lớn hơn:
+Suppose a copy of an old password hash was stolen. Later, the service rehashes the same plaintext with a fresh salt and higher cost:
 
 ~~~text
 T0: leakedHash = bcrypt(P_old, salt_A, cost_weak)
 T1: currentHash = Argon2id(P_old, salt_B, currentPolicy)
 ~~~
 
-Hash hiện tại được bảo vệ tốt hơn, nhưng **bản sao T0 vẫn tồn tại**. Nếu đối thủ đoán được `P_old` từ dữ liệu T0, họ có thể thử chính mật khẩu đó trên tài khoản khi người dùng vẫn chưa đổi plaintext.
+The live hash is now stronger, yet **the T0 copy still exists**. If an adversary cracks `P_old` from T0 data, they can still enter that password on the account if the user never rotated the plaintext.
 
-Vì thế phải phân biệt:
+Therefore distinguish:
 
-- **Nâng cấp hash:** thay thuật toán/cost/salt, cải thiện việc lưu trữ hiện tại; cần biết plaintext đúng tại thời điểm tạo.
-- **Thay mật khẩu thực sự:** người dùng chọn một bí mật mới, duy nhất, không tiếp tục dựa vào `P_old` có nguy cơ đã bị lộ.
-- **Thu hồi phiên:** hạn chế đối thủ tiếp tục dùng session/refresh token đã có.
-- **MFA:** thêm lớp bảo vệ khi mật khẩu bị lộ, nhưng không cho phép bỏ qua việc đổi mật khẩu đã bị xác định không an toàn.
+- **Hash upgrade:** updating algorithm/cost/salt improves live storage; requires knowing the valid plaintext at creation time.
+- **Actual password rotation:** the user selects a fresh, unique secret instead of continuing to rely on potentially exposed `P_old`.
+- **Session revocation:** stops adversaries from keeping existing sessions/refresh tokens.
+- **MFA:** adds defense if passwords leak, yet never excuses skipping rotation of a confirmed-compromised password.
 
-**Salt mới không khiến mật khẩu đã bị biết trở thành bí mật**. Nếu dữ liệu T0 từng bị sao chép, không có cách nào buộc đối thủ “quên” bản sao đó bằng việc cập nhật database hiện tại.
+**A fresh salt does not make an already-known password secret.** Once T0 data was copied, updating the live database cannot force adversaries to “forget” their copy.
 
-### Password hashing vẫn cần mạnh
+### Password hashing still needs to be strong
 
-| Thuật toán | Vai trò khi tạo hash mới sau sự cố | Điểm cần lưu ý |
+| Algorithm | Role when creating new hashes post-incident | Key considerations |
 |---|---|---|
-| **Argon2id** | Lựa chọn thường được ưu tiên cho hệ thống mới, với salt/memory/time cost được kiểm chứng | Cần ngân sách RAM/CPU và giới hạn KDF đồng thời |
-| **bcrypt** | Có thể phù hợp trong môi trường hỗ trợ, với salt tích hợp và cost được benchmark | Nhiều thư viện xử lý tối đa **72 byte đầu** của mật khẩu |
-| **scrypt** | Password KDF hỗ trợ memory-hardness theo N/r/p | Cần theo dõi RAM và tương thích bản ghi |
-| **PBKDF2-HMAC** | Có thể phù hợp với yêu cầu nền tảng/tuân thủ khi cấu hình đúng | Chủ yếu tốn CPU, cần salt riêng và iterations phù hợp |
-| **MD5, SHA-1, SHA-256 trực tiếp** | Không phù hợp để tạo password hash từ mật khẩu con người | Tính quá nhanh và/hoặc không có salt/work factor cần thiết |
+| **Argon2id** | Commonly preferred for new systems with vetted salt/memory/time costs | Requires RAM/CPU budgets and concurrent KDF caps |
+| **bcrypt** | Suitable where supported, using built-in salts and benchmarked costs | Many libraries process at most the **first 72 bytes** of passwords |
+| **scrypt** | Memory-hard password KDF tuned via N/r/p | Monitor RAM and record compatibility |
+| **PBKDF2-HMAC** | Fits platform/compliance mandates when properly configured | Primarily CPU-bound; needs unique salts and sufficient iterations |
+| **Direct MD5, SHA-1, SHA-256** | Unsuitable for hashing human passwords | Too fast and/or lack required salts/work factors |
 
-Không giảm work factor tự động khi có nhiều người đổi mật khẩu đồng thời sau sự cố. Thay vào đó, cần điều phối công suất, ưu tiên các đường đăng nhập hợp lệ, rate limit và KDF queue hữu hạn.
+Never lower work factors automatically when many users rotate passwords simultaneously post-incident. Instead, manage capacity, prioritize legitimate login paths, rate-limit, and bound KDF queues.
 
-## 10. Thông báo không được để lộ mật khẩu hoặc dữ liệu nhạy cảm
+## 10. Notifications must not expose passwords or sensitive data
 
-Việc đối chiếu mật khẩu với nguồn dữ liệu rò rỉ có thể tự tạo rủi ro nếu triển khai bất cẩn.
+Checking passwords against breach sources can introduce risk if carelessly built.
 
-**Không nên:**
+**Avoid:**
 
-- Gửi plaintext mật khẩu người dùng tới dịch vụ tra cứu bên ngoài mà chưa có mô hình bảo vệ/ủy quyền thích hợp.
-- Ghi mật khẩu, raw reset token, pepper hoặc full credential vào email, log, tracing, analytics hay ticket hỗ trợ.
-- Lưu danh sách plaintext mật khẩu người dùng “đã bị lộ” trong database báo cáo nội bộ để thuận tiện xử lý.
-- Gửi hash của mật khẩu hiện tại ra ngoài một cách tùy tiện rồi nghĩ rằng hash luôn vô hại; một hàm hash nhanh không salt vẫn có thể bị đoán từ điển.
-- Cho client tùy ý điều khiển URL dịch vụ kiểm tra hoặc địa chỉ email nhận thông báo.
+- Sending user plaintext passwords to external lookup services without proper protective/authorization models.
+- Putting passwords, raw reset tokens, peppers, or full credentials into emails, logs, traces, analytics, or support tickets.
+- Saving a list of “breached” user plaintext passwords in an internal reporting DB for convenience.
+- Sending hashes of active passwords externally under the belief that hashes are always harmless; unsalted fast hashes can be dictionary-cracked.
+- Letting clients control lookup service URLs or notification recipient addresses arbitrarily.
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Dùng tập dữ liệu kiểm tra cục bộ được quản lý an toàn, có chính sách cập nhật, quyền truy cập và nguồn tin cậy.
-- Dùng một giao thức tra cứu hạn chế tiết lộ (ví dụ thiết kế **k-anonymity bằng tiền tố hash**) khi cần truy vấn tập mật khẩu đã lộ ở nguồn ngoài, sau khi đã đánh giá cách thức hoạt động, metadata và rủi ro riêng tư.
-- Giữ việc kiểm tra trong đường xử lý bảo vệ, không lưu plaintext lâu hơn cần.
-- Lưu một **trạng thái rủi ro hoặc policy decision** cần thiết thay vì mật khẩu, như `password_rotation_required` và phiên bản quy tắc phát hiện.
+- Using a securely managed local checking dataset with update, access, and trusted-source controls.
+- Using a disclosure-limiting lookup protocol (such as **hash-prefix k-anonymity**) when querying external breach sets, after assessing mechanics, metadata, and privacy risks.
+- Keeping checks inside protected paths without retaining plaintext longer than needed.
+- Storing only necessary **risk state or policy decisions** rather than passwords, e.g., `password_rotation_required` and rule versions.
 
-Đối với cơ chế tra cứu theo tiền tố hash, điều quan trọng là **không gửi toàn bộ hash hoặc plaintext theo mặc định**, không coi cơ chế hạn chế tiết lộ là ẩn danh hoàn hảo, và phân biệt hash nhanh dùng làm **chỉ mục tập rò rỉ** với password KDF dùng **lưu credential**. Nếu một nguồn sử dụng SHA-1 cho phép tra cứu tập mật khẩu đã lộ, điều đó **không** làm SHA-1 trực tiếp trở thành thuật toán lưu mật khẩu an toàn.
+With prefix-based lookups, crucially **never transmit full hashes or plaintext by default**, never treat disclosure-limiting schemes as complete anonymity, and separate fast hashes used as **breach-list indexes** from password KDFs used to **store credentials**. A source using SHA-1 to index breached passwords **does not** make raw SHA-1 safe for password storage.
 
-## 11. Chống phishing trong thông báo và bộ phận hỗ trợ
+## 11. Anti-phishing in notifications and support desks
 
-Đối thủ có thể tạo thông báo giả rất giống thông báo thật và yêu cầu “xác minh tài khoản trong 10 phút” bằng một trang đăng nhập không chính thức.
+Adversaries can craft convincing fake notices demanding “verify your account within 10 minutes” at an unofficial login site.
 
-Để giảm nguy cơ người dùng bị lừa:
+To reduce user deception risk:
 
-| Thiết kế thông báo | Mức rủi ro | Cách làm tốt hơn |
+| Notification design | Risk level | Better practice |
 |---|---|---|
-| Email yêu cầu người dùng trả lời bằng mật khẩu hiện tại | Rất nguy hiểm | Không bao giờ thu mật khẩu qua email/chat/support |
-| Email chứa link rút gọn hoặc domain khác lạ | Dễ bị giả mạo/khó kiểm tra | Hướng dẫn mở ứng dụng hoặc gõ địa chỉ chính thức |
-| Đính kèm “công cụ kiểm tra mật khẩu” phải cài | Có thể là malware | Dùng tính năng được tích hợp trong sản phẩm chính thức |
-| Support yêu cầu đọc OTP hoặc recovery code | Tạo đường chiếm quyền | Bí mật chỉ nhập trong luồng xác thực chuyên dụng |
-| Thông báo chỉ có câu “hành động ngay hoặc mất tài khoản” | Áp lực khiến người dùng bỏ qua kiểm tra | Nêu hành động, lý do, mức độ khẩn và cách kiểm chứng |
-| Tin nhắn không xuất hiện ở trung tâm bảo mật | Khó xác thực tính chính thức | Cung cấp trạng thái sự kiện trong ứng dụng khi khả thi |
+| Email asking users to reply with current password | Very dangerous | Never collect passwords via email/chat/support |
+| Email containing shortened links or unfamiliar domains | Easily spoofed/hard to verify | Instruct opening the app or typing official domain |
+| Attaching a “password checker tool” to install | Potential malware | Use built-in product features only |
+| Support asking user to read OTP or recovery code | Creates takeover path | Secrets entered solely in dedicated auth flows |
+| Notice saying only “act now or lose your account” | Pressure makes users skip verification | State action, reason, urgency, and how to verify |
+| Message absent from in-app security center | Hard to verify authenticity | Surface event status inside the app when feasible |
 
-**Sự khẩn cấp phải là lý do hành động có kiểm chứng, không phải lý do giảm tiêu chuẩn xác thực.** Khi hỗ trợ người dùng không thể truy cập email hoặc MFA, cần quy trình account recovery đủ tin cậy, không tắt bảo vệ chỉ vì người gọi kể đúng thông tin cá nhân.
+**Urgency justifies verifiable protective action, not lowering authentication standards.** When helping users locked out of email or MFA, follow a trustworthy account-recovery flow—never disable protections merely because a caller recites personal details.
 
-## 12. Không biến thông báo thành công cụ spam hoặc liệt kê tài khoản
+## 12. Do not turn notifications into spam or account-enumeration tools
 
-Các endpoint như `/forgot-password`, `/send-security-alert` hoặc `/resend-verification` có thể bị gọi nhiều lần để:
+Endpoints such as `/forgot-password`, `/send-security-alert`, or `/resend-verification` can be abused repeatedly to:
 
-- Gửi hàng nghìn email/SMS tới một nạn nhân.
-- Dò xem email nào có tài khoản qua response khác nhau.
-- Tạo nhiều reset token rồi làm nhầm lẫn thứ tự email đến.
-- Tiêu tốn ngân sách email, KDF, database hoặc support.
+- Flood a victim with thousands of emails/SMS messages.
+- Probe which emails have accounts via differing responses.
+- Spawn multiple reset tokens, confusing email arrival order.
+- Exhaust email, KDF, database, or support budgets.
 
-Biện pháp nên có:
+Recommended controls:
 
-1. **Rate limit đa chiều:** theo nguồn, tài khoản hoặc định danh mục tiêu đã chuẩn hóa, luồng, loại thông báo và quota toàn dịch vụ.
-2. **Deduplication/cooldown:** gộp nhiều yêu cầu giống nhau trong một khoảng hợp lý mà không chặn thông báo quan trọng thật.
-3. **Idempotency:** retry của hệ thống gửi không làm phát trùng vô hạn.
-4. **Phản hồi trung tính:** với endpoint công khai, không lộ email có tồn tại hay không chỉ qua body/HTTP status/timing.
-5. **Tách sự kiện bảo mật được hệ thống phát hiện** với yêu cầu resend do client gọi; client không được tự tạo cảnh báo “mật khẩu bị lộ” được xem là chính thức.
-6. **Hạn mức chi phí KDF:** nếu flow có bước đổi/reset mật khẩu, không để request chưa xác thực chạy Argon2id/scrypt vô hạn.
+1. **Multi-dimensional rate limiting:** by source, account or normalized target identifier, flow, alert type, and global quota.
+2. **Deduplication/cooldown:** coalesce identical requests within a sensible window without dropping genuine critical alerts.
+3. **Idempotency:** sender retries must not duplicate messages endlessly.
+4. **Neutral responses:** on public endpoints, avoid revealing email existence via body, HTTP status, or timing.
+5. **Separate system-detected security events** from client-triggered resends; clients must never forge official “breached password” alerts.
+6. **KDF cost quotas:** if flows involve password change/reset, prevent unauthenticated requests from running Argon2id/scrypt unboundedly.
 
-Không dùng rate limit như lý do bỏ gửi **một cảnh báo sự cố thực sự quan trọng**. Cần chính sách ưu tiên/hàng đợi và đường dự phòng phù hợp khi một kênh liên hệ không thể gửi.
+Never let rate limits suppress a **truly critical incident alert**. Use priority queues and fallback paths when one contact channel fails.
 
-## 13. Theo dõi trạng thái thông báo: gửi không đồng nghĩa nhận được
+## 13. Tracking notification states: sent does not mean received
 
-Một thông báo có thể được **tạo**, **xếp hàng**, **chuyển tới nhà cung cấp email**, **giao tới mailbox**, **được mở** hoặc **được người dùng hành động**. Các trạng thái này không đồng nghĩa.
+A notification can be **created**, **queued**, **accepted by the email provider**, **delivered to a mailbox**, **opened**, or **acted upon by the user**. These states are not equivalent.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> CREATED: Quyết định thông báo
-    CREATED --> QUEUED: Ghi outbox
-    QUEUED --> PROVIDER_ACCEPTED: Nhà cung cấp nhận yêu cầu
-    PROVIDER_ACCEPTED --> DELIVERED: Có tín hiệu giao thành công
-    PROVIDER_ACCEPTED --> BOUNCED: Giao thất bại
-    QUEUED --> RETRY_PENDING: Lỗi gửi có thể thử lại
-    RETRY_PENDING --> PROVIDER_ACCEPTED: Retry theo quota
-    DELIVERED --> ACTIONED: Người dùng thực hiện bước bảo vệ
-    DELIVERED --> UNCONFIRMED: Chưa quan sát thấy hành động
-    BOUNCED --> ALTERNATE_CHANNEL: Xử lý kênh khác theo policy
+    [*] --> CREATED: Decide to notify
+    CREATED --> QUEUED: Write outbox
+    QUEUED --> PROVIDER_ACCEPTED: Provider accepts request
+    PROVIDER_ACCEPTED --> DELIVERED: Delivery signal received
+    PROVIDER_ACCEPTED --> BOUNCED: Delivery failed
+    QUEUED --> RETRY_PENDING: Retryable send error
+    RETRY_PENDING --> PROVIDER_ACCEPTED: Retry within quota
+    DELIVERED --> ACTIONED: User completes protective step
+    DELIVERED --> UNCONFIRMED: No action observed yet
+    BOUNCED --> ALTERNATE_CHANNEL: Handle via alternate channel per policy
 ~~~
 
-**Không được tuyên bố “đã thông báo thành công tới tất cả người dùng” chỉ vì insert event hoặc gọi API gửi mail trả HTTP 202.** Nhà cung cấp có thể nhận request nhưng email bị bounce, đưa vào spam hoặc đến khi đã muộn. Ngược lại, dữ liệu “email đã mở” cũng không chứng minh người thật đã đọc: trình quét mail và chặn ảnh theo dõi có thể làm số liệu sai.
+**Never declare “all users successfully notified” merely because an event was inserted or an email API returned HTTP 202.** Providers can accept requests yet messages bounce, hit spam, or arrive late. Conversely, “email opened” does not prove a human read it: mail scanners and tracking blockers skew open rates.
 
-### Mô hình dữ liệu khái niệm
+### Conceptual data model
 
 ~~~text
 credential_security_event
@@ -365,7 +365,7 @@ security_notification
   account_id
   template_version
   channel
-  recipient_reference        # Không nhất thiết lưu email plaintext trong log.
+  recipient_reference        # Need not store plaintext email in logs.
   delivery_state
   created_at
   last_attempt_at
@@ -375,22 +375,22 @@ security_notification
 security_outbox
   message_id
   notification_id
-  delivery_payload_reference # Không chứa mật khẩu, OTP hoặc token.
+  delivery_payload_reference # Contains NO password, OTP, or token.
   retry_count
   next_attempt_at
 ~~~
 
-Schema chỉ dùng để dạy cách tách **quyết định bảo mật**, **thông báo** và **hành vi thực thi**. Không tự suy trạng thái `ACTIONED` chỉ từ việc người dùng đã mở email. Phải xác định bằng hành động đáng tin như **credential_version tăng sau commit đổi mật khẩu**, và theo chính sách có thể còn cần xử lý phiên/MFA.
+This schema purely illustrates separating **security decisions**, **notifications**, and **enforcement actions**. Never infer `ACTIONED` just from an email open. Confirm via trustworthy actions like **incremented `credential_version` after a password-change commit**, plus session/MFA updates per policy.
 
-### Tính nhất quán khi gửi thông báo
+### Consistency when dispatching notifications
 
-Khi hệ thống bắt buộc đặt lại mật khẩu do sự cố, có thể ghi **trạng thái bắt buộc reset** và **outbox notification** trong một transaction ngắn. Worker gửi thư bất đồng bộ qua queue có quota và retry. Quyền đăng nhập bị hạn chế phải được **enforce bởi hệ thống xác thực**, không phụ thuộc email đã gửi hay chưa.
+When forcing password resets due to an incident, write the **forced-reset state** and **notification outbox** within one short transaction. Workers dispatch asynchronously through quota- and retry-controlled queues. Login restrictions must be **enforced by the auth system**, independent of whether emails arrived.
 
-Với token reset, phải tách thông báo cảnh báo khỏi **token dùng để khôi phục**. Nếu gửi liên kết khôi phục, nó cần entropy cao, TTL, single-use, bảo vệ URL và chính sách chống resend abuse. Email thông báo không nên tự cấp một phiên đầy đủ quyền.
+Separate alert notices from **recovery tokens**. If sending a recovery link, give it high entropy, TTL, single use, URL protection, and resend anti-abuse. An alert email must never automatically grant a full-privilege session.
 
-## 14. Mã giả: phân loại rủi ro và kích hoạt thông báo
+## 14. Pseudocode: risk classification and notification triggering
 
-Mã giả minh họa luồng **quyết định và gửi thông báo**. Nó không quy định thứ tự chính xác cho mọi sự cố, và không được coi là code production.
+This pseudocode shows the **decision and dispatch flow**. It neither dictates an exact sequence for every incident nor serves as production code.
 
 ~~~text
 function processCredentialRiskSignal(signal):
@@ -399,7 +399,7 @@ function processCredentialRiskSignal(signal):
         return alreadyProcessed()
 
     assessment = classifyEvidenceAndRisk(signal)
-    # Không tự biến một breach-list match thành confirmed account takeover.
+    # Never turn a breach-list match into confirmed account takeover automatically.
     requireApprovedPolicyVersion(assessment.policyVersion)
 
     accountScope = determineAffectedAccountsWithEvidence(assessment)
@@ -433,7 +433,7 @@ function deliverSecurityNotification(outboxEvent):
     message = renderVersionedTemplateWithoutSecrets(outboxEvent)
     sendViaApprovedProvider(message, recipient)
     recordProviderAcceptedOrError()
-    # Không ghi DELIVERED chỉ vì provider nhận request.
+    # Do not mark DELIVERED merely because provider accepted request.
 
 function completeRequiredPasswordReset(accountId, recoveryProof, newPassword):
     requireValidRecoveryAuthorityAndRateLimits(recoveryProof)
@@ -441,7 +441,7 @@ function completeRequiredPasswordReset(accountId, recoveryProof, newPassword):
     withBoundedKdfPermit():
         replacement = currentPasswordHasher.hash(
             newPassword, approvedCurrentHashPolicy
-        ) # Salt CSPRNG mới.
+        ) # Fresh CSPRNG salt.
 
     begin short transaction
         requireRecoveryProofStillValidUnusedAndUnexpired(recoveryProof)
@@ -453,150 +453,150 @@ function completeRequiredPasswordReset(accountId, recoveryProof, newPassword):
     return safeCompletionResponse()
 ~~~
 
-**Điểm cần chú ý:** token recovery có thể hết hạn trong lúc tính KDF, nên quyền thay mật khẩu phải được **kiểm tra lại khi commit**. Nếu update thất bại, không được coi token đã dùng thành công hay email “đổi mật khẩu hoàn tất” là sự thật. Với phiên được yêu cầu thu hồi, các dịch vụ nhận token phải thực thi đúng epoch/revocation; không chỉ ghi cờ trong database mà vẫn chấp nhận access token cũ vô thời hạn.
+**Important note:** recovery tokens can expire while computing the KDF, so change authority must be **re-verified at commit**. If the update fails, never mark the token consumed or send a “password change complete” email. For revoked sessions, downstream token consumers must enforce epochs/revocation rather than updating a DB flag while honoring stale access tokens indefinitely.
 
-## 15. Giám sát sau thông báo: điều gì chứng tỏ rủi ro đã giảm?
+## 15. Post-notification monitoring: what proves risk dropped?
 
-Không nên dùng “tỷ lệ email được mở” làm thước đo duy nhất. Một hệ thống cần các chỉ số sát với **hành động bảo vệ thực**:
+Do not use “email open rate” as the sole metric. Systems need metrics tied to **actual protective actions**:
 
-| Chỉ số | Ý nghĩa | Giới hạn diễn giải |
+| Metric | Meaning | Interpretation limits |
 |---|---|---|
-| Số account xác định thuộc phạm vi ảnh hưởng | Cơ sở để biết ai cần thông báo | Phạm vi có thể thay đổi khi điều tra |
-| Tỷ lệ event đã ghi outbox | Đo khả năng tạo yêu cầu gửi | Không chứng minh giao được email |
-| Tỷ lệ provider accepted/delivered/bounced | Quan sát kênh gửi | Delivered không đồng nghĩa được đọc |
-| Thời gian từ phát hiện tới áp dụng force reset hoặc thu hồi phiên | Đo tốc độ biện pháp giảm nguy cơ | Cần biết biện pháp có hiệu lực ở downstream hay không |
-| Tỷ lệ người dùng đã thay password sau thông báo | Cho biết tiến độ hành động | Không chứng minh mật khẩu mới đủ mạnh nếu policy yếu |
-| Tỷ lệ bật MFA sau cảnh báo | Đo hành động bảo vệ bổ sung | Không thay thế rotation của mật khẩu đã lộ |
-| Các lần đăng nhập trái phép bị ngăn | Tín hiệu hiệu quả của kiểm soát | Cần phân biệt bot traffic và tài khoản thực sự bị chiếm |
-| Số ticket hỗ trợ và thời gian phục hồi | Đánh giá tác động tới người dùng | Mức cao có thể do hệ thống reset quá nhiều |
-| Tỷ lệ phản hồi nghi ngờ phishing | Nhận diện chiến dịch giả thông báo | Không lưu nội dung chứa bí mật do người dùng vô tình gửi |
-| Tỷ lệ chặn nhầm / người dùng không thể truy cập | Đánh giá chi phí của chính sách phòng ngừa | Không dùng bảo mật làm lý do khóa người dùng vô thời hạn |
+| Confirmed accounts in blast radius | Baseline for knowing whom to notify | Scope may shift as investigations evolve |
+| Outbox write rate | Measures dispatch-request creation | Does not prove email delivery |
+| Provider accepted/delivered/bounced rates | Tracks delivery channel health | Delivered does not prove user read it |
+| Time from detection to forced reset or session revocation | Measures speed of risk-mitigating enforcement | Must verify enforcement downstream |
+| Share of users who rotated passwords post-notice | Tracks remediation progress | Does not prove strong new passwords if policy is weak |
+| MFA adoption rate post-alert | Measures secondary defense uptake | Does not replace rotating breached passwords |
+| Blocked unauthorized logins | Signal of control effectiveness | Distinguish bot traffic from true account compromises |
+| Support ticket volume and recovery time | Measures user friction | High volume may indicate overly broad resets |
+| Suspected phishing report rate | Spots spoofed-notice campaigns | Never store secrets accidentally sent by users |
+| False blocks / locked-out users | Measures cost of preventive policies | Never use security as an excuse for indefinite lockouts |
 
-Thông tin đo lường và log không được chứa plaintext password, recovery code, token, pepper hay toàn bộ credential hash một cách không cần thiết. Nếu cần lưu bằng chứng sự cố, giới hạn quyền đọc, thời hạn lưu và mục đích sử dụng.
+Telemetry and logs must not include plaintext passwords, recovery codes, tokens, peppers, or full credential hashes unnecessarily. Where incident evidence must be retained, restrict read rights, retention, and usage scope.
 
-## 16. Xử lý người dùng không đọc được thông báo hoặc không thể đăng nhập
+## 16. Handling users who miss notices or cannot sign in
 
-Một thông báo chỉ qua email sẽ không hiệu quả nếu người dùng đã mất mailbox, hộp thư bị chiếm hoặc các email giao không thành công. Kịch bản cần xem xét:
+Email-only notifications fail when users lose mailbox access, mailboxes are hijacked, or emails bounce. Scenarios to plan for:
 
-- **Email bounce:** thử kênh liên lạc khác đã đăng ký từ trước theo policy; không gửi bí mật tới địa chỉ mới tùy tiện.
-- **Người dùng đang ở nước ngoài hoặc không có SIM:** có phương thức recovery khác hoặc hỗ trợ theo rủi ro, không buộc dùng một OTP SMS duy nhất.
-- **Tài khoản quyền cao:** cần quy trình phục hồi có assurance cao hơn, không tự hủy MFA qua support cơ bản.
-- **Người dùng sử dụng công cụ trợ năng:** thông báo và luồng đổi mật khẩu hỗ trợ đọc màn hình, bàn phím và lựa chọn thay thế hợp lý.
-- **Force reset diện rộng:** phân bổ tài nguyên KDF và email để người dùng hợp lệ không bị mắc kẹt trong hàng đợi không giới hạn.
-- **Tài khoản không hoạt động lâu năm:** có chính sách giữ trạng thái rủi ro/force reset khi quay lại, không xem không mở email là đã hoàn tất.
+- **Email bounces:** fall back to other pre-registered channels per policy; never send secrets to unverified new addresses.
+- **Travelers or users lacking SIM access:** offer alternative recovery or risk-calibrated support instead of relying solely on SMS OTP.
+- **Privileged accounts:** require higher-assurance recovery; never let basic support disable MFA.
+- **Assistive-technology users:** ensure alerts and password-change flows support screen readers, keyboard navigation, and accessible alternatives.
+- **Broad forced resets:** allocate KDF and email capacity so valid users aren't trapped in unbounded queues.
+- **Long-inactive accounts:** retain risk/forced-reset states upon return rather than assuming unread emails completed remediation.
 
-Nếu người dùng phản hồi rằng “tôi không yêu cầu đổi mật khẩu”, đó là một **tín hiệu bảo mật đáng điều tra**. Không yêu cầu họ gửi mật khẩu hoặc OTP cho nhân viên để kiểm chứng phản hồi; hướng dẫn vào trung tâm bảo mật qua ứng dụng chính thức.
+If a user reports “I never requested a password change,” treat that as a **security signal worth investigating**. Never ask them for passwords or OTPs to check the report; direct them to the security center via the official app.
 
-## 17. Bài tập tình huống
+## 17. Scenario exercises
 
-### Tình huống A — Mật khẩu xuất hiện trong corpus, nhưng không có bằng chứng xâm nhập
+### Scenario A — Password in corpus, no takeover evidence
 
-Hệ thống đối chiếu khi người dùng chọn mật khẩu mới và thấy nó xuất hiện trong dữ liệu đã bị lộ. Nhóm định gửi email: “Tài khoản của bạn đã bị hacker chiếm.”
+Screening finds a user's proposed new password in breached data. The team plans to email: “Your account was taken over by hackers.”
 
-**Phân tích:** Kết luận quá mức. Nên từ chối mật khẩu ngay tại form, giải thích rằng mật khẩu này không phù hợp vì từng xuất hiện trong dữ liệu lộ, và hướng dẫn chọn mật khẩu duy nhất. Chưa có căn cứ nói tài khoản hiện tại đã bị chiếm quyền.
+**Analysis:** Overstated conclusion. Reject the password inline at the form, explain it is unsuitable because it appeared in leaked data, and advise picking a unique password. There is no basis to say the current account was compromised.
 
-### Tình huống B — Database hash nội bộ bị sao chép
+### Scenario B — Internal hash database copied
 
-Điều tra xác nhận một bảng credential sử dụng bcrypt cost cũ đã bị truy cập trái phép. Đội truyền thông định viết: “Không lo vì mật khẩu đã được mã hóa.”
+Investigation confirms unauthorized access to a credential table using legacy-cost bcrypt. Comms wants to write: “Don't worry, passwords are encrypted.”
 
-**Phân tích:** Password hashing không phải mã hóa có thể giải mã, và hash vẫn có nguy cơ bị dò đoán ngoại tuyến. Thông báo phải mô tả đúng việc hash/salt bị ảnh hưởng, đánh giá sức mạnh cost và chính sách salt, các bước khắc phục và yêu cầu người dùng thay mật khẩu theo mức nguy cơ. Không nói tất cả plaintext đã lộ nếu chưa có bằng chứng.
+**Analysis:** Password hashing is not decryptable encryption, and hashes still face offline guessing risk. The notice must accurately describe hash/salt exposure, evaluate cost strength and salt policies, list remediation steps, and require password changes calibrated to risk. Never claim plaintext leaked without evidence.
 
-### Tình huống C — Email cảnh báo chứa nút trên domain mới
+### Scenario C — Alert email links to a brand-new domain
 
-Sau sự cố, nhóm marketing dùng một tên miền gửi chiến dịch chưa từng được người dùng biết, kèm nút “Nhập lại mật khẩu”.
+Post-incident, marketing sends a campaign from a domain unfamiliar to users with a “Re-enter password” button.
 
-**Phân tích:** Dễ bị nhầm với phishing và tạo thói quen nguy hiểm. Nên xác thực tên miền, dùng thông báo trong ứng dụng, hướng dẫn người dùng mở trang chính thức tự gõ, và không đặt biểu mẫu nhập mật khẩu trên website bên thứ ba.
+**Analysis:** Easily mistaken for phishing and teaches unsafe habits. Use verified official domains, in-app alerts, instruct users to navigate to the official site manually, and never host password forms on third-party sites.
 
-### Tình huống D — Đã gửi email nhưng chưa thu hồi token
+### Scenario D — Emails queued, tokens unrevoked
 
-Nhân viên vận hành báo “đã bảo vệ tất cả tài khoản” sau khi hàng đợi email nhận 50.000 event. Refresh token của một số tài khoản vẫn đang hoạt động.
+Ops reports “all accounts protected” after pushing 50,000 events to the email queue. Refresh tokens on some accounts remain active.
 
-**Phân tích:** Gửi cảnh báo không đồng nghĩa vô hiệu hóa phiên. Cần phân biệt trạng thái outbox/provider/delivery và **đã thực thi thu hồi**. Xác minh các dịch vụ tiêu thụ token tôn trọng session epoch/revocation policy.
+**Analysis:** Queuing alerts does not invalidate sessions. Separate outbox/provider/delivery status from **enforced revocation**. Verify all token-consuming services honor session epochs/revocation policies.
 
-### Tình huống E — Rehash nhưng giữ nguyên mật khẩu đã biết bị lộ
+### Scenario E — Rehashing while keeping a known-breached password
 
-Hệ thống đổi từ PBKDF2 iterations thấp sang Argon2id, salt mới nhưng không yêu cầu người dùng thay mật khẩu từng nằm trong một vụ lộ đã xác nhận.
+A system upgrades low-iteration PBKDF2 to Argon2id with fresh salts, yet never asks users to change passwords confirmed in a breach.
 
-**Phân tích:** Hash mới chống tấn công ngoại tuyến tốt hơn, nhưng nếu mật khẩu gốc đã được biết hoặc nằm trong tập ứng viên phổ biến, kẻ tấn công vẫn có thể thử nó trực tuyến hay ở hệ thống khác. Với mật khẩu đã xác định không an toàn, cần **thay bí mật thực sự** và bổ sung kiểm soát đăng nhập.
+**Analysis:** Stronger hashes resist offline attacks better, yet if original passwords are known or common, attackers can replay them online or elsewhere. Confirmed-insecure passwords require **actual secret rotation** plus login controls.
 
-### Tình huống F — Link reset bị mở bởi bộ quét email
+### Scenario F — Reset link opened by email scanner
 
-Tổ chức gửi email đổi mật khẩu bắt buộc. Một email scanner truy cập link GET và backend tự động tiêu thụ token.
+An organization sends forced-change emails. A security scanner follows the GET link and the backend automatically consumes the token.
 
-**Phân tích:** Người dùng thật có thể nhận “link đã sử dụng”. GET nên chỉ hiển thị trang; việc consume token và cập nhật credential cần xảy ra sau POST có chủ ý, kiểm tra lại TTL/one-time và giao dịch nguyên tử.
+**Analysis:** Real users hit “link already used.” GET should only render the page; token consumption and credential updates must require an intentional POST re-verifying TTL/single-use inside an atomic transaction.
 
-### Tình huống G — Thông báo quá nhiều khiến người dùng bỏ qua
+### Scenario G — Notification fatigue causes users to ignore alerts
 
-Hệ thống gửi lại email “mật khẩu có thể bị lộ” mỗi lần một tín hiệu cùng loại xuất hiện, kể cả khi đã có event chưa xử lý.
+The system re-sends “password may be breached” emails every time a matching signal arrives, even when an open event exists.
 
-**Phân tích:** Cần dedupe theo event/account/chính sách và cooldown phù hợp. Có thể gom thông tin trạng thái trong trung tâm bảo mật, nhưng không nên chặn hoàn toàn cảnh báo mức nguy cơ tăng cao hoặc đã có xác nhận chiếm quyền mới.
+**Analysis:** Deduplicate by event/account/policy with sensible cooldowns. Consolidate status in the security center without suppressing genuine risk escalations or newly confirmed takeovers.
 
-### Tình huống H — Support yêu cầu đọc OTP để “xác nhận thông báo”
+### Scenario H — Support asks for an OTP to “confirm alert”
 
-Người dùng gọi hỗ trợ vì nhận tin mật khẩu bị lộ. Nhân viên định yêu cầu họ đọc mã xác minh vừa nhận để nhanh chóng khóa tài khoản.
+A user calls support after getting a breached-password notice. The agent plans to ask for their incoming verification code to quickly lock the account.
 
-**Phân tích:** Việc yêu cầu OTP qua cuộc gọi tạo tiền lệ dễ bị lừa đảo và có thể giúp chiếm quyền. Sử dụng workflow xác minh chuyên dụng; nhân viên không cần nghe hoặc lưu bí mật. Có cơ chế khóa theo rủi ro được phân quyền và audit riêng.
+**Analysis:** Asking for OTPs over calls sets a social-engineering precedent and enables takeovers. Use dedicated verification workflows; staff never need to hear or store secrets. Provide role-restricted, audited risk-lock actions.
 
-### Tình huống I — Thông báo tới email cũ sau khi đối thủ đổi email khôi phục
+### Scenario I — Alert sent only to new email after attacker changed recovery email
 
-Đối thủ đã thay email account và yêu cầu reset; tổ chức chỉ gửi cảnh báo đến email mới.
+An adversary changed the account email and triggered a reset; the system notified only the new email.
 
-**Phân tích:** Email mới có thể do đối thủ kiểm soát. Hành động thay kênh khôi phục là sự kiện nhạy cảm cần thông báo tới **kênh tin cậy trước khi thay đổi** khi khả thi, cùng cơ chế phản đối. Không tự cho rằng email hiện tại luôn độc lập với sự cố.
+**Analysis:** The attacker likely controls the new email. Changing recovery channels is a sensitive event that should notify the **prior trusted channel** when feasible, with a dispute mechanism. Never assume the current email is always independent of an incident.
 
-## 18. Bộ kiểm thử nghiệm thu
+## 18. Acceptance test suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Mật khẩu mới trùng tập đã lộ | Chặn hoặc xử lý theo policy và hiện thông báo đúng mức, không khẳng định ATO |
-| Kết quả kiểm tra không tìm thấy mật khẩu | Không tuyên bố “chắc chắn chưa từng bị lộ” |
-| Phát hiện nguy cơ qua nguồn chưa xác thực | Không phát cáo buộc sự cố đã xác nhận; chuyển điều tra đúng quy trình |
-| Xác nhận lộ password hash nhưng không có plaintext | Mô tả đúng dữ liệu hash, salt, nguy cơ offline; không nói đã lộ plaintext |
-| Xác nhận mật khẩu plaintext bị ảnh hưởng | Có phản ứng khẩn cấp tương ứng, yêu cầu đặt lại và quản lý phiên |
-| Tài khoản có MFA và nghi ngờ ATO | Không coi MFA là lý do bỏ qua rủi ro mật khẩu/session đã lộ |
-| Thông báo trong ứng dụng, email và trang chính thức | Nội dung nhất quán, đường truy cập đáng tin, không yêu cầu gửi mật khẩu/OTP |
-| Email provider chỉ trả accepted | Không tự ghi nhận delivered hoặc user actioned |
-| Email bounce hoặc không có kênh hợp lệ | Có đường fallback/escalation theo policy, không gửi tới email mới không chứng minh |
-| Đối thủ spam API resend/security alert | Rate limit, dedupe, quota và chống enumeration hoạt động |
-| Retry outbox nhiều lần | Không tạo thông báo trùng vô hạn; có trạng thái và idempotency |
-| Mật khẩu mới sau cảnh báo | KDF được phê duyệt, salt mới, cost hiện hành; verify đúng |
-| Mật khẩu cũ đã bị lộ | Có chính sách thay **plaintext secret**, không chỉ rehash |
-| Token reset hết hạn, sai mục đích, đã dùng | Từ chối an toàn; không thể replay |
-| Email scanner mở link GET | Không tự consume token hoặc đổi credential |
-| Hai request reset cùng token đồng thời | Tối đa một transaction cập nhật credential thành công |
-| Thay đổi credential xung đột với rehash | CAS tránh ghi đè mật khẩu mới hoặc khôi phục mật khẩu cũ |
-| Forced reset đang bật nhưng email chưa đến | Quyền đăng nhập được enforce từ trạng thái bảo mật, không phụ thuộc email |
-| Thu hồi phiên/refresh token sau sự cố | Chính sách áp dụng cả các dịch vụ tiêu thụ token, không chỉ database |
-| Tài khoản không tồn tại | Phản hồi công khai không lộ trạng thái qua body/status/timing dễ đoán |
-| KDF pool quá tải khi nhiều người reset | Hàng đợi hữu hạn, không giảm work factor hoặc lưu plaintext |
-| Thông báo tới kênh cũ sau đổi recovery email | Có cơ chế cảnh báo/phản đối phù hợp |
-| Support xử lý người dùng báo phishing | Không yêu cầu mật khẩu/OTP qua chat, có quy trình xác minh chuẩn |
-| Người dùng không thể truy cập email/MFA | Có đường recovery đủ tin cậy, không mở lối tắt bỏ xác thực |
-| Log, queue, analytics và crash reports | Không chứa plaintext password, recovery code, raw token, pepper |
-| Phạm vi sự cố thay đổi sau kết quả điều tra | Có thể cập nhật thông báo với phiên bản và thời điểm rõ ràng |
-| Kiểm tra quyền dữ liệu và audit | Chỉ người có quyền xem dữ liệu nhạy cảm; bảo vệ lịch sử quyết định |
+| New password matches breached dataset | Blocked or handled per policy with calibrated message, without claiming ATO |
+| Check finds no match | Never claims “guaranteed never breached” |
+| Risk flagged from unverified source | Does not issue confirmed-incident accusation; routes to investigation |
+| Confirmed hash leak without plaintext | Describes hashes, salts, and offline risk accurately; never claims plaintext leaked |
+| Confirmed plaintext exposure | Triggers urgent response, forced resets, and session management |
+| Account has MFA and suspected ATO | Never lets MFA excuse ignoring breached passwords/sessions |
+| In-app, email, and official page notices | Consistent content, trusted access paths, no requests for passwords/OTPs |
+| Email provider returns accepted only | Never marks delivered or user actioned |
+| Email bounces or lacks valid channel | Fallback/escalation per policy; never sends to unverified new addresses |
+| Attacker spams resend/security alert API | Rate limits, dedup, quotas, and anti-enumeration hold |
+| Multiple outbox retries | No infinite duplicate notices; status and idempotency enforced |
+| New password set post-alert | Approved KDF, fresh salt, current cost; verifies cleanly |
+| Breached existing password | Policy enforces **plaintext secret rotation**, not just rehashing |
+| Expired, wrong-purpose, or used reset token | Safely rejected; cannot replay |
+| Email scanner pre-fetches GET link | Does not consume token or mutate credentials |
+| Concurrent reset requests with same token | At most one transaction updates credential |
+| Credential update conflicts with rehash | CAS prevents overwriting new passwords or restoring old ones |
+| Forced reset active before email arrives | Login enforcement keys off security state, not email delivery |
+| Post-incident session/refresh token revocation | Enforced across token consumers, not just the database |
+| Non-existent account | Public responses leak nothing via body, status, or timing |
+| KDF pool saturated during mass reset | Bounded queues; never lowers work factor or stores plaintext |
+| Alert sent to old channel after recovery-email change | Appropriate warning/dispute mechanism fires |
+| Support handles user phishing report | Never requests passwords/OTPs via chat; follows standard verification |
+| User lost email/MFA access | Reliable recovery path without authentication bypass shortcuts |
+| Logs, queues, analytics, crash reports | Free of plaintext passwords, recovery codes, raw tokens, peppers |
+| Incident scope shifts during investigation | Notices update cleanly with clear versions and timestamps |
+| Data-access and audit review | Sensitive views restricted; decision history protected |
 
-Kiểm thử cần gồm **unit test cho phân loại/cấp độ bằng chứng**, **integration test cho workflow credential và thông báo**, **load test cho reset hàng loạt**, thử nghiệm về UX/phishing và diễn tập sự cố với bộ phận hỗ trợ, pháp lý, an toàn thông tin. Một email được gửi thành công trong môi trường test **không chứng minh** rằng người dùng đã được bảo vệ.
+Testing must include **unit tests for evidence classification**, **integration tests for credential and notification workflows**, **load tests for mass resets**, UX/phishing exercises, and tabletop drills with support, legal, and InfoSec. Sending one email successfully in staging **does not prove** users are protected.
 
-## 19. Checklist triển khai thông báo về mật khẩu bị lộ
+## 19. Breached-password notification implementation checklist
 
-- [ ] Đã phân biệt breach-list match, nghi ngờ credential stuffing, ATO, lộ hash nội bộ và lộ plaintext thực tế.
-- [ ] Nội dung thông báo ghi rõ mức chắc chắn, phạm vi được xác minh và điều còn đang điều tra.
-- [ ] Hành động bảo vệ khẩn cấp không bị trì hoãn chỉ để hoàn tất bản tường thuật, nhưng cũng không tuyên bố quá mức.
-- [ ] Đã xác định kênh, thời điểm và yêu cầu pháp lý/hợp đồng áp dụng cho sự cố.
-- [ ] Thông báo hướng dẫn người dùng mở ứng dụng/trang chính thức, không yêu cầu gửi mật khẩu hay OTP qua email/chat.
-- [ ] Có thông báo trong ứng dụng/trung tâm bảo mật để kiểm tra tính chính thức của cảnh báo khi khả thi.
-- [ ] Có bước rõ ràng để chọn mật khẩu mới, duy nhất và kiểm tra mật khẩu đã lộ, tránh tái sử dụng trên dịch vụ khác.
-- [ ] Hash mới dùng Argon2id/bcrypt/scrypt/PBKDF2 được phê duyệt với salt CSPRNG mới và work factor benchmark.
-- [ ] Có quy trình đổi hoặc reset với token TTL/single-use, bảo vệ MFA và chống social engineering qua support.
-- [ ] Có chính sách thu hồi phiên, refresh token và xử lý tài khoản quyền cao khi rủi ro tương ứng.
-- [ ] Không coi rehash với salt mới là cách xóa rủi ro của bản sao hash cũ đã bị lộ.
-- [ ] Kết quả kiểm tra mật khẩu đã lộ không làm lộ plaintext hoặc hash đầy đủ ra bên thứ ba khi không cần thiết.
-- [ ] Có phân quyền, rate limit, quota email/SMS, dedupe và cơ chế chống account enumeration.
-- [ ] Sự kiện bảo mật, trạng thái force reset, outbox và trạng thái delivery được ghi/đồng bộ nhất quán.
-- [ ] Không ghi “đã thông báo” khi chỉ mới queue email; có đo bounce, retry và đường liên hệ thay thế.
-- [ ] Có metric tiến độ thay mật khẩu và xử lý phiên, không chỉ email open/click rate.
-- [ ] Có kịch bản cho người dùng không nhận email, mất MFA, account đặc quyền và cảnh báo giả mạo.
-- [ ] Dữ liệu audit/telemetry không chứa plaintext password, OTP, recovery token hoặc pepper.
-- [ ] Đã kiểm thử sự cố giả, race condition, thử thách đã dùng, tải reset lớn, false positive và thay đổi phạm vi điều tra.
+- [ ] Separate breach-list matches, suspected credential stuffing, ATO, internal hash leaks, and real plaintext exposures.
+- [ ] Explicitly state certainty levels, verified scope, and what remains under investigation in notices.
+- [ ] Avoid delaying urgent protective actions solely to finish a full narrative, while avoiding over-claiming.
+- [ ] Define delivery channels, timing, and legal/contractual obligations for incidents.
+- [ ] Direct users to open official apps/sites manually; never request passwords or OTPs via email/chat.
+- [ ] Surface alerts in an in-app security center so users can verify authenticity where feasible.
+- [ ] Provide clear steps to pick a new, unique password, run breach checks, and discourage reuse elsewhere.
+- [ ] Hash new passwords with approved Argon2id/bcrypt/scrypt/PBKDF2, fresh CSPRNG salts, and benchmarked work factors.
+- [ ] Enforce change/reset flows with TTL/single-use tokens, MFA protections, and support anti-social-engineering rules.
+- [ ] Maintain policies for session/refresh-token revocation and high-privilege account handling calibrated to risk.
+- [ ] Never treat rehashing with a fresh salt as eliminating risk from an already-leaked hash copy.
+- [ ] Keep breached-password checks from leaking plaintext or full hashes externally when unnecessary.
+- [ ] Enforce authorization, rate limits, email/SMS quotas, deduplication, and anti-account-enumeration controls.
+- [ ] Persist and sync security events, forced-reset state, outboxes, and delivery state consistently.
+- [ ] Never mark “notified” upon mere queuing; track bounces, retries, and alternate contact paths.
+- [ ] Measure password-rotation progress and session enforcement, not just email open/click rates.
+- [ ] Plan for undeliverable emails, lost MFA, privileged accounts, and spoofed-alert reports.
+- [ ] Exclude plaintext passwords, OTPs, recovery tokens, and peppers from audit/telemetry data.
+- [ ] Test synthetic incidents, race conditions, consumed challenges, heavy reset loads, false positives, and shifting scope.
 
-**Kết luận:** Khi mật khẩu có nguy cơ bị lộ, thông báo cho người dùng phải **đúng bằng chứng, đúng mức khẩn cấp, đúng kênh và gắn với hành động thực sự giảm nguy cơ**. Việc mật khẩu trùng một tập dữ liệu rò rỉ không tự chứng minh tài khoản đã bị chiếm; lộ password hash không đồng nghĩa chắc chắn plaintext đã bị đọc. Tổ chức cần mô tả minh bạch các khác biệt này, hướng dẫn chọn mật khẩu duy nhất, dùng password KDF có salt mới và work factor thích hợp, bảo vệ reset/MFA và thu hồi phiên khi cần. **Thông báo bảo mật không phải một email để hoàn thành KPI, mà là một phần của vòng đời khôi phục và bảo vệ quyền truy cập của người dùng.**
+**Conclusion:** When passwords face breach risk, user notifications must be **backed by evidence, calibrated in urgency, delivered over trustworthy channels, and tied to actions that genuinely lower risk**. A password matching a leaked dataset does not prove account takeover; a password hash leak does not guarantee plaintext was read. Organizations must communicate these distinctions transparently, guide users toward unique passwords, apply freshly salted and costed password KDFs, protect resets/MFA, and revoke sessions when warranted. **Security notifications are not emails sent to check off a KPI—they are an integral part of restoring and protecting user access.**

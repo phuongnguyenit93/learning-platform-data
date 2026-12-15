@@ -1,247 +1,247 @@
-# Màn hình thất bại trong hành trình khôi phục tài khoản
+# Account Recovery Journey Failure Screen
 
-## 1. Màn hình thất bại cần bảo đảm điều gì?
+## 1. What Must the Failure Screen Guarantee?
 
-**Màn hình thất bại của hành trình khôi phục — recovery journey failure screen — là bề mặt giải thích vì sao người dùng chưa thể tiếp tục hoặc chưa nhận được kết quả mong muốn, đồng thời cung cấp bước tiếp theo phù hợp với trạng thái thực tế và quyền của người xem.**
+**The recovery journey failure screen is the surface that explains why the user cannot yet proceed or has not received the desired outcome, while providing next steps aligned with actual state and the viewer's permissions.**
 
-Trong chương Recovery Journey của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tình huống này xuất hiện khi người dùng khôi phục sau mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Màn hình không chỉ phục vụ trải nghiệm người dùng. Nội dung và nút thao tác của nó có thể làm lộ tài khoản, tạo vòng gửi token hoặc dẫn người dùng vào một lần thay đổi bảo mật mới ngoài ý muốn.
+In the Recovery Journey chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this situation arises when users recover after losing a password, MFA, passkey, or authenticator. The screen does not only serve UX. Its copy and action buttons can leak account existence, create token-sending loops, or lead users into unintended new security changes.
 
-Một màn hình tốt cần giúp người dùng hiểu:
+A good screen should help users understand:
 
-1. Hệ thống biết chắc điều gì ở thời điểm hiện tại?
-2. Có thể tiếp tục, cần chờ, cần kiểm tra kết quả hay phải dùng một đường xử lý khác?
-3. Hành động tiếp theo có tác động gì và còn cần điều kiện nào?
+1. What does the system know for certain right now?
+2. Can they continue, do they need to wait, check results, or take a different handling path?
+3. What effects does the next action have, and which conditions are still required?
 
-Không phải mọi lỗi hiển thị đều có nghĩa khôi phục đã thất bại. Trình duyệt có thể mất phản hồi sau khi mật khẩu mới đã được lưu. Việc thu hồi session có thể còn chờ dù yếu tố MFA mới đã được thiết lập. Một liên kết hết hiệu lực cũng không tự chứng minh tài khoản không tồn tại.
+Not every displayed error means recovery failed. The browser may have lost the response after the new password was already saved. Session revocation may still be pending even though the new MFA factor was set up. An expired link also does not prove an account does not exist.
 
-**Màn hình phải phản ánh kết quả mà hệ thống có căn cứ xác nhận, đồng thời không tiết lộ những thông tin mà người đang xem chưa có quyền biết.**
+**The screen must reflect outcomes the system has grounds to confirm, while not disclosing information the current viewer lacks permission to know.**
 
-## 2. Tách ba lớp trạng thái trước khi viết thông điệp
+## 2. Separating Three State Layers Before Writing Messages
 
-Một lỗi mạng, một quyết định từ chối và một quyền đã hết hạn là ba sự kiện khác nhau. Thiết kế nên tách ít nhất ba lớp:
+A network error, a rejection decision, and an expired permission are three distinct events. Design should separate at least three layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 | --- | --- | --- |
-| Giao tiếp và giao diện | Trình duyệt có nhận được phản hồi phù hợp không? | Mất kết nối, tải trang lỗi, phản hồi quá thời gian |
-| Yêu cầu khôi phục | Hồ sơ đang ở bước nào và có được phép tiếp tục không? | Đang xác minh, chưa đủ bằng chứng, quyền tiếp tục hết hạn |
-| Tác động bảo mật | Thay đổi nào đã có hiệu lực và nghĩa vụ nào còn lại? | Mật khẩu đã đổi, MFA chưa thay, thu hồi session đang chờ |
+| Communication and UI | Did the browser receive an appropriate response? | Lost connectivity, page load error, timed-out response |
+| Recovery request | Which step is the case at, and is continuation permitted? | Verifying, insufficient evidence, continuation rights expired |
+| Security effects | Which changes took effect, and which obligations remain? | Password changed, MFA unchanged, session revocation pending |
 
-Nếu chỉ dùng một biến `error=true`, hệ thống dễ hiển thị “Không có thay đổi nào” cho cả trường hợp backend đã đổi mật khẩu nhưng client mất phản hồi.
+Using only a single `error=true` variable easily makes the system show "No changes made" even when the backend already changed the password and the client lost the response.
 
-Tương tự, mã HTTP không đủ mô tả mọi kết quả nghiệp vụ. Một phản hồi lỗi kỹ thuật có thể xảy ra sau một phần thay đổi; một phản hồi được tiếp nhận cũng chưa chứng minh yêu cầu đủ điều kiện khôi phục.
+Similarly, HTTP status codes do not describe every business outcome. A technical error response can occur after partial changes; an accepted response also does not prove the request satisfies recovery conditions.
 
-Ví dụ:
+Example:
 
 ```text
-Trình duyệt:
-  Chưa nhận được phản hồi cuối.
+Browser:
+  Final response not yet received.
 
 Backend:
-  Mật khẩu mới đã lưu.
-  Quyền đặt lại đã được tiêu thụ.
-  Nghĩa vụ xử lý session đang chờ.
+  New password saved.
+  Reset grant consumed.
+  Session handling obligation pending.
 
-Kết luận:
-  Không thể hướng dẫn gửi lại toàn bộ thao tác như thể chưa có gì xảy ra.
+Conclusion:
+  Cannot instruct resubmitting the entire operation as though nothing happened.
 ```
 
-Màn hình là cách trình bày một trạng thái, không phải nguồn quyết định trạng thái. Nội dung lỗi trên URL, dữ liệu cache hoặc một cờ phía client không được tự làm hồ sơ chuyển sang thất bại, hoàn tất hoặc được phép thử lại.
+The screen is a presentation of state, not the source deciding state. Error parameters in URLs, cached data, or client-side flags must not transition a case to failed, completed, or retryable.
 
-## 3. Phân loại tình huống và chọn hướng xử lý
+## 3. Classifying Scenarios and Choosing Handling Directions
 
-| Nhóm tình huống | Hệ thống biết gì? | Hướng xử lý chính |
+| Scenario group | What does the system know? | Primary handling direction |
 | --- | --- | --- |
-| Dữ liệu nhập cần sửa | Một giá trị chưa đáp ứng điều kiện của bước hiện tại | Cho sửa tại đúng trường nếu vẫn được phép |
-| Liên kết không dùng được | Quyền từ liên kết không cho phép tiếp tục trong ngữ cảnh hiện tại | Cung cấp đường bắt đầu lại hoặc trợ giúp được hỗ trợ |
-| Bị hạn chế thao tác | Chính sách đang giới hạn hành vi hoặc gửi lại | Hướng dẫn chờ hoặc chuyển xử lý phù hợp |
-| Lỗi tạm thời, chắc chắn chưa áp dụng | Bước thực thi chưa tạo tác động bảo mật theo kết quả đáng tin cậy | Cho thử lại nếu quyền và điều kiện vẫn hợp lệ |
-| Chưa xác định kết quả | Không biết thao tác trước đã được áp dụng hay chưa | Đối soát hoặc kiểm tra kết quả trước khi tạo tác động mới |
-| Đã áp dụng một phần | Biết thay đổi đã xảy ra nhưng còn nghĩa vụ bắt buộc | Hiển thị trạng thái đang xử lý và theo dõi phần còn lại |
-| Không được phê duyệt | Quyết định hiện tại chưa cho phép thay đổi | Nêu hướng xử lý được chính sách hỗ trợ |
-| Backend đã hoàn tất | Kết quả hợp lệ đã tồn tại dù giao diện trước báo lỗi | Đưa người có quyền tới kết quả đã ghi nhận |
+| Input data needs correction | A value failed to meet conditions for the current step | Allow fixing at that exact field if still permitted |
+| Link unusable | Authority from the link does not allow continuing in current context | Provide restart path or supported help |
+| Action rate-limited | Policy is throttling actions or resends | Instruct to wait or route to appropriate handling |
+| Transient error, definitely not applied | Execution step reliably created no security side effects | Allow retry if permissions and conditions remain valid |
+| Outcome undetermined | Unknown whether prior operation applied or not | Reconcile or query outcome before creating new effects |
+| Partially applied | Known change occurred, mandatory obligations remain | Show processing status and track remaining tasks |
+| Not approved | Current decision does not yet permit the change | State policy-supported handling paths |
+| Backend already completed | Valid outcome exists despite earlier UI error | Bring authorized viewer to recorded outcome |
 
-Các nhóm này là mô hình khái niệm. Một sản phẩm có thể đặt tên khác, nhưng không nên mất đi sự phân biệt giữa “chưa thực hiện”, “chưa biết kết quả” và “đã thực hiện một phần”.
+These groups are a conceptual model. A product may name them differently, while preserving the distinction between "not yet executed," "outcome unknown," and "partially executed."
 
-Một hồ sơ đang chờ thẩm định cũng không nhất thiết là thất bại. Nếu đang chờ là trạng thái dự kiến, giao diện nên nói đúng điều đó thay vì yêu cầu người dùng gửi một hồ sơ mới.
+A case awaiting review is also not necessarily a failure. If waiting is the expected state, the UI should say so accurately instead of telling the user to submit a new case.
 
-### 3.1. Khi chỉ cần lỗi tại trường nhập
+### 3.1. When Only Field-Level Errors Are Needed
 
-Ví dụ, trường mật khẩu mới chưa đáp ứng yêu cầu hoặc người dùng bỏ trống một giá trị bắt buộc. Giao diện nên chỉ rõ cách sửa trong phạm vi có thể công bố, giữ ngữ cảnh hợp lệ và tránh bắt đầu lại cả hành trình.
+For example, the new password field fails policy requirements or a required value was left blank. The UI should clearly show how to fix it within publishable bounds, preserve valid context, and avoid restarting the whole journey.
 
-Với mã xác minh chưa được chấp nhận, thông điệp cần phù hợp với ngữ cảnh đã được cấp. Không nên tiết lộ mã sai ở chữ số nào hoặc dữ liệu bí mật mà người nhập chưa được biết.
+For unaccepted verification codes, messages must match the granted context. Do not reveal which digit of the code was wrong or secret data the submitter is not yet allowed to know.
 
-Giao diện có thể kiểm tra định dạng để giúp người dùng, nhưng máy chủ vẫn phải kiểm tra điều kiện bảo mật, số lần thử và hiệu lực của quyền. Sửa mã JavaScript không được làm mất các giới hạn này.
+The UI can check formatting to help the user, while the server must still enforce security conditions, attempt limits, and grant validity. Editing JavaScript must not bypass those limits.
 
-### 3.2. Khi cần một màn hình riêng
+### 3.2. When a Dedicated Screen Is Needed
 
-Một liên kết không còn cho phép tiếp tục, kết quả không rõ hoặc bước bảo vệ còn chờ thường cần một màn hình riêng vì hành động tiếp theo đã khác với việc sửa một trường nhập.
+A link no longer permitting continuation, an unclear outcome, or a pending protective step usually requires a dedicated screen because the next action differs from fixing an input field.
 
-Màn hình riêng cần tránh đưa người dùng trở lại một biểu mẫu có nút gửi vẫn hoạt động dù quyền không còn hiệu lực. Đồng thời, không nên xóa mọi ngữ cảnh khi hệ thống vẫn có thể cung cấp một bước kiểm tra kết quả an toàn.
+A dedicated screen should avoid sending the user back to a form whose submit button stays active even though permissions have expired. At the same time, do not discard all context when the system can still offer a safe outcome-check step.
 
-## 4. Thông điệp phải phù hợp với quyền của người xem
+## 4. Messages Must Match Viewer Permissions
 
-### 4.1. Trước khi có ngữ cảnh đáng tin cậy
+### 4.1. Before Trusted Context Exists
 
-Người ngoài có thể mở trang công khai, nhập email của người khác hoặc sửa tham số lỗi trên URL. Thông điệp không nên tiết lộ những dữ liệu như:
+Outsiders can open public pages, enter someone else's email, or tamper with error parameters in the URL. Messages must not disclose data such as:
 
-- Tài khoản có tồn tại hay không.
-- Tài khoản có MFA hoặc passkey loại nào.
-- Địa chỉ khôi phục, kể cả dạng gợi ý không được phép công khai.
-- Tài khoản có đang bị điều tra hoặc có session nào đang hoạt động.
-- Quy tắc chấm điểm rủi ro, nguyên nhân từ chối chi tiết hoặc giới hạn riêng của tài khoản.
+- Whether the account exists.
+- Which MFA or passkey types the account has.
+- Recovery addresses, including hints not cleared for public disclosure.
+- Whether the account is under investigation or has active sessions.
+- Risk-scoring rules, detailed rejection reasons, or account-specific limits.
 
-Ví dụ, thay vì hiển thị “Email này chưa đăng ký” hoặc “Tài khoản này không có MFA để đặt lại”, biểu mẫu công khai có thể nói: “Không thể tiếp tục yêu cầu theo cách này. Hãy dùng hướng dẫn khôi phục được hỗ trợ.”
+For example, instead of showing "This email is not registered" or "This account has no MFA to reset," a public form can say: "Unable to continue the request this way. Please use the supported recovery instructions."
 
-Mức chi tiết cần thống nhất cả ở nội dung, mã phản hồi, dữ liệu API và hành vi quan sát được. Một câu chung trên màn hình không che được trường `account_exists=false` mà API vẫn trả về.
+The level of detail must stay consistent across copy, status codes, API payloads, and observable behavior. A generic sentence on screen cannot hide an `account_exists=false` field still returned by the API.
 
-### 4.2. Trong một bước khôi phục có quyền xem phù hợp
+### 4.2. Within a Recovery Step With Appropriate Viewing Rights
 
-Sau khi máy chủ đã xác lập ngữ cảnh giới hạn, có thể cung cấp thông tin cụ thể hơn cho bước đó. Ví dụ, người có quyền đặt lại mật khẩu có thể được hướng dẫn sửa mật khẩu mới chưa đáp ứng chính sách.
+Once the server establishes a scoped context, more specific details can be provided for that step. For instance, someone authorized to reset a password can be guided to fix a new password that fails policy.
 
-Quyền xem chi tiết và quyền thực hiện thay đổi vẫn cần phân biệt. Một ngữ cảnh được phép xem kết quả cũ không tự cho phép đặt mật khẩu thêm lần nữa.
+Viewing details and performing changes still need separation. A context permitted to view an old outcome does not automatically permit setting a password a second time.
 
-Mức chi tiết cũng không được suy ra chỉ từ việc người dùng biết mã hồ sơ. Mã tiếp nhận giúp định vị một sự kiện; nó không mặc nhiên là bằng chứng cho phép đọc toàn bộ hồ sơ.
+Detail levels must also not be inferred solely from knowing a case ID. An intake ID locates an event; it is not automatically evidence permitting reading the whole case.
 
-### 4.3. Với nhân viên hỗ trợ
+### 4.3. For Support Agents
 
-Nhân viên có thể cần xem mã nguyên nhân nội bộ và tình trạng xử lý để giúp người dùng. Quyền này cần được phân theo nhiệm vụ và phạm vi tài khoản.
+Agents may need to see internal reason codes and processing statuses to assist users. These permissions must be scoped by role and account boundary.
 
-Những mã như “bằng chứng không đạt”, “phụ thuộc chưa xác nhận thu hồi” hoặc “chờ đối soát” có thể hữu ích trong công cụ nội bộ. Không nên tự động sao chép toàn bộ thông tin đó vào màn hình công khai.
+Codes such as "evidence insufficient," "dependency pending revocation confirmation," or "awaiting reconciliation" can be useful in internal tools. They should not be copied verbatim onto public screens automatically.
 
-Nhân viên cũng không cần biết mật khẩu, token, OTP hoặc bí mật MFA để giải thích lỗi. Mã hỗ trợ trên màn hình không nên trở thành lý do yêu cầu người dùng gửi những bí mật này.
+Agents also do not need to know passwords, tokens, OTPs, or MFA secrets to explain errors. A support reference code on screen must not become an excuse to ask users to send those secrets.
 
-## 5. Cấu trúc một màn hình lỗi có ích
+## 5. Structure of a Useful Error Screen
 
-Một màn hình nên có các phần rõ ràng, với lượng thông tin phù hợp cho ngữ cảnh:
+A screen should have clear sections with an amount of information suited to the context:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| Tiêu đề | Gọi đúng tình trạng hiện tại | “Chưa xác nhận được kết quả” |
-| Giải thích ngắn | Nêu điều đã biết và giới hạn của kết luận | “Kết nối bị gián đoạn khi yêu cầu đang được xử lý.” |
-| Hành động chính | Dẫn tới bước an toàn tiếp theo | “Kiểm tra trạng thái” nếu có quyền tra cứu |
-| Hành động phụ | Cung cấp đường hỗ trợ hoặc quay lại hợp lệ | “Mở trợ giúp khôi phục” |
-| Thông tin thời gian | Giải thích khi nào có thể tiếp tục nếu biết chắc | Thời điểm thử lại do máy chủ cho phép |
-| Mã tham chiếu | Giúp hỗ trợ tìm đúng sự kiện | Một mã không chứa bí mật, không tự cấp quyền |
+| Title | Name current status accurately | "Unable to confirm outcome yet" |
+| Brief explanation | State what is known and limits of the conclusion | "Connection was interrupted while the request was processing." |
+| Primary action | Lead to the safe next step | "Check status" if lookup permission exists |
+| Secondary action | Offer valid support or return paths | "Open recovery help" |
+| Timing details | Explain when continuation is possible if known for sure | Server-permitted retry timestamp |
+| Reference code | Help support locate the exact event | A secret-free code granting no access on its own |
 
-Nên ưu tiên một hành động chính. Nếu cùng lúc đặt các nút “Gửi lại”, “Bắt đầu lại”, “Xác nhận lần nữa” và “Đăng nhập ngay”, người dùng khó biết lựa chọn nào có thể làm phát sinh thay đổi.
+Prioritize a single primary action. Placing "Resend," "Start over," "Confirm again," and "Sign in now" side-by-side makes it hard for users to tell which choice might trigger a change.
 
-### 5.1. Thông điệp mẫu theo trạng thái
+### 5.1. Sample Messages by State
 
-| Điều kiện đã được xác nhận | Nội dung có thể dùng | Hành động cần cân nhắc |
+| Confirmed condition | Usable content | Action to consider |
 | --- | --- | --- |
-| Liên kết không còn cho phép tiếp tục | “Không thể dùng liên kết này để tiếp tục khôi phục.” | Bắt đầu yêu cầu mới nếu được phép hoặc mở trợ giúp |
-| Một dữ liệu trong bước hợp lệ cần sửa | “Hãy kiểm tra thông tin được đánh dấu rồi gửi lại.” | Sửa dữ liệu tại bước hiện tại |
-| Hệ thống chưa nhận thực thi và có thể thử lại | “Chưa thực hiện được bước này. Bạn có thể thử lại.” | Thử lại sau khi kiểm tra quyền hiện tại |
-| Không rõ kết quả thao tác trước | “Chưa xác nhận được kết quả. Hãy kiểm tra trạng thái trước khi gửi lại.” | Kiểm tra kết quả có kiểm soát |
-| Phương tiện mới đã thiết lập, còn việc bắt buộc | “Phương thức mới đã được thiết lập. Hệ thống đang hoàn tất các bước bảo vệ còn lại.” | Theo dõi trạng thái |
-| Chưa đủ điều kiện khôi phục | “Yêu cầu hiện chưa đáp ứng điều kiện khôi phục.” | Xem lựa chọn được hỗ trợ |
-| Bị hạn chế gửi lại | “Hiện chưa thể thực hiện thêm yêu cầu này. Hãy làm theo hướng dẫn để tiếp tục.” | Chờ hoặc dùng đường hỗ trợ hợp lệ |
+| Link no longer permits continuation | "This link cannot be used to continue recovery." | Start a new request if permitted or open help |
+| Input in a valid step needs correction | "Please check the highlighted details and submit again." | Fix data in current step |
+| System did not receive execution and retry is possible | "Unable to complete this step. You can try again." | Retry after verifying current rights |
+| Prior operation outcome unclear | "Outcome not yet confirmed. Check status before submitting again." | Controlled outcome check |
+| New factor set up, mandatory work remains | "New method configured. Remaining security steps are completing." | Monitor status |
+| Recovery criteria unmet | "Request does not currently meet recovery requirements." | View supported options |
+| Resend rate-limited | "Unable to submit another request right now. Follow instructions to continue." | Wait or use valid support path |
 
-Các thông điệp này là ví dụ thiết kế, không phải mẫu dùng chung cho mọi quyền xem. Chỉ hiển thị việc phương tiện đã thay khi người xem được phép biết kết quả của tài khoản đó.
+These messages are design examples, not universal templates for every viewing permission. Only display that a factor changed when the viewer is permitted to know that account's outcome.
 
-Không nên khẳng định “không có thay đổi nào” nếu hệ thống chưa xác nhận điều đó. Cũng không nên hiển thị “đã gửi thông báo” khi tác vụ mới được đưa vào hàng đợi.
+Never assert "no changes occurred" if the system has not confirmed it. Nor display "notification sent" when the task was only placed in a queue.
 
-### 5.2. Tránh biến câu chữ thành cam kết sai
+### 5.2. Avoid Turning Copy Into False Promises
 
-Một màn hình không nên tự hứa “hãy chờ vài phút rồi mọi thứ sẽ xong” khi backend không có bảo đảm tương ứng. Nếu biết thời điểm có thể thử lại, dùng dữ liệu hiện tại từ máy chủ; nếu không biết, nói rõ hướng kiểm tra hoặc hỗ trợ.
+A screen should not promise "wait a few minutes and everything will finish" when the backend holds no corresponding guarantee. If a retry timestamp is known, use current data from the server; if unknown, clearly state checking or support paths.
 
-Không nên dùng câu “tài khoản của bạn đã an toàn” chỉ vì một lỗi đã được giải quyết. Đặt lại mật khẩu, thay MFA, thu hồi session và xử lý sự cố có thể là những nghĩa vụ khác nhau.
+Do not use "your account is safe" simply because one error resolved. Password reset, MFA replacement, session revocation, and incident handling can be separate obligations.
 
-Nếu phiên khôi phục hết hạn, không mặc định rằng mọi session ứng dụng cũng đã bị đăng xuất. Nếu người dùng bấm hủy, không mặc định rằng các thay đổi đã áp dụng được đảo ngược.
+If a recovery session expired, do not assume every app session was also signed out. If the user clicks cancel, do not assume already-applied changes were reverted.
 
-## 6. Quy tắc an toàn cho nút “Thử lại”
+## 6. Safety Rules for the "Try Again" Button
 
-### 6.1. Thử lại bước đọc khác với thực hiện lại thay đổi
+### 6.1. Retrying a Read Step Differs From Re-Executing a Change
 
-Tải lại thông tin trạng thái và gửi lại yêu cầu đặt mật khẩu mới không có cùng tác động. Nút thử lại cần xác định rõ đang làm việc nào.
+Reloading status details and resubmitting a new password request do not carry the same effect. A retry button must clearly identify which one it performs.
 
-Một thao tác chỉ đọc vẫn cần phân quyền và giới hạn tần suất, nhưng không nên phát hành thêm token, mở hồ sơ mới hoặc thay phương tiện. Các tác động đó cần hành động riêng với điều kiện tương ứng.
+A read-only operation still requires authorization and rate limits, yet it must not issue more tokens, open new cases, or alter factors. Those effects require distinct actions with corresponding conditions.
 
-Không tự động lặp một thao tác thay đổi bảo mật chỉ vì thư viện mạng nhận lỗi. Lỗi phản hồi không chứng minh lần gửi trước chưa được áp dụng.
+Never automatically retry a security-changing operation simply because a networking library caught an error. A response error does not prove the earlier submission went unapplied.
 
-### 6.2. Xử lý lặp an toàn không phải cấp thêm quyền
+### 6.2. Safe Deduplication Is Not Extra Authority
 
-Với cùng một thao tác đã được chấp thuận, hệ thống có thể nhận diện lần gửi lại và trả về kết quả đã ghi nhận thay vì tạo thêm tác động. Cơ chế này thường được gọi là xử lý lặp an toàn hoặc idempotency.
+For the same approved operation, the system can recognize a resubmission and return the recorded outcome instead of creating additional effects. This mechanism is commonly called safe replay handling or idempotency.
 
-Định danh thao tác cần gắn với nội dung, tài khoản và phạm vi phù hợp. Không được cho phép tái dùng cùng một định danh để gửi mật khẩu khác hoặc thay tài khoản đích mà vẫn nhận xử lý như một yêu cầu hợp lệ.
+Operation identifiers must bind to the appropriate payload, account, and scope. Reusing the same identifier to submit a different password or switch target accounts must never be processed as a valid request.
 
-Định danh lặp cũng không tự là bằng chứng xác thực. Nếu quyền thay đổi đã được tiêu thụ, một lần tra cứu hoặc nhận lại kết quả phải có ngữ cảnh được phép riêng theo thiết kế. Không mở lại token một lần chỉ để nút “Thử lại” hoạt động.
+Idempotency identifiers are also not authentication evidence by themselves. If a change grant was consumed, querying or re-fetching an outcome needs its own designed authorized context. Never reopen a one-time token just to make a "Try again" button work.
 
-### 6.3. Điều kiện phải được kiểm tra tại lúc hành động
+### 6.3. Conditions Must Be Checked at Action Time
 
-Một nút đang hiển thị không chứng minh quyền còn hiệu lực. Khi người dùng bấm, máy chủ cần kiểm tra trạng thái, phạm vi, thời hạn và các điều kiện liên quan.
+A visible button does not prove permissions remain valid. When the user clicks, the server must verify state, scope, deadlines, and relevant conditions.
 
-Nếu hai tab cùng mở, tab cũ có thể vẫn cho thấy biểu mẫu hợp lệ trong khi tab kia đã hoàn tất. Lần gửi từ tab cũ cần được xử lý nhất quán, không làm thay đổi thêm hoặc ghi đè kết quả đã được chấp thuận.
+If two tabs are open, an older tab may still show a valid form while the other tab already completed. Submissions from the older tab must be handled consistently without making extra changes or overwriting an approved outcome.
 
-Nếu người dùng không còn quyền xem kết quả, giao diện cần dẫn tới bước xác thực hoặc khôi phục phù hợp. Không nên đưa chi tiết tài khoản vào một đường tra cứu công khai chỉ vì trước đó đã xảy ra lỗi.
+If the user no longer holds permission to view outcomes, the UI should route to an appropriate authentication or recovery step. Do not expose account details on a public lookup path simply because an error happened beforehand.
 
-## 7. Kết quả chưa rõ và thất bại sau một phần thay đổi
+## 7. Undetermined Outcomes and Failures After Partial Change
 
-### 7.1. Mất phản hồi không đồng nghĩa chưa thực hiện
+### 7.1. Lost Response Does Not Mean Unexecuted
 
-Giả sử người dùng gửi mật khẩu mới. Backend lưu thành công và tiêu thụ quyền đặt lại, nhưng kết nối bị ngắt trước khi phản hồi đến trình duyệt.
+Suppose the user submits a new password. The backend saves it successfully and consumes the reset grant, but the connection breaks before the response reaches the browser.
 
-Nếu giao diện nói “Đổi mật khẩu thất bại, hãy nhập một mật khẩu khác rồi thử lại”, người dùng có thể tạo yêu cầu mâu thuẫn với trạng thái đã tồn tại. Nếu hệ thống mở lại token đã dùng, việc sửa lỗi trải nghiệm còn làm yếu đi thuộc tính dùng một lần.
+If the UI says "Password change failed, enter a different password and try again," the user may generate requests conflicting with existing state. If the system reopens a used token, fixing the UX bug weakens single-use properties.
 
-Hướng xử lý phù hợp là giữ một định danh thao tác và một cơ chế kiểm tra kết quả có kiểm soát. Khi có đủ quyền, giao diện có thể hỏi hệ thống kết quả của lần thực hiện đó. Nếu không còn quyền tra cứu, cần hướng dẫn tiếp tục qua một ngữ cảnh hợp lệ.
+Appropriate handling keeps an operation identifier and a controlled outcome-checking mechanism. When holding sufficient rights, the UI can query the system for that execution's outcome. If lookup rights are gone, guide continuation through a valid context.
 
-Trong lúc chưa đối soát xong, thông điệp nên nói “chưa xác nhận được kết quả” thay vì khẳng định thành công hoặc thất bại. Điều này giúp người dùng không làm thêm một thay đổi chỉ để kiểm tra xem thay đổi trước đã xảy ra hay chưa.
+While reconciliation is unfinished, copy should say "outcome not yet confirmed" instead of asserting success or failure. This prevents users from making another change just to test whether the previous one happened.
 
-### 7.2. Thay đổi chính đã có hiệu lực nhưng còn nghĩa vụ bảo vệ
+### 7.2. Core Change Effective Yet Protective Obligations Remain
 
-Ví dụ, yếu tố MFA mới đã được xác nhận nhưng việc chặn session liên quan đến thiết bị mất chưa được bảo đảm. Nếu chính sách yêu cầu bước đó trước khi hoàn tất, hồ sơ chưa đạt điều kiện hoàn tất.
+For instance, a new MFA factor was confirmed while blocking sessions linked to a lost device is not yet guaranteed. If policy requires that step prior to completion, the case has not yet met completion conditions.
 
-Màn hình dành cho người có quyền có thể nói yếu tố mới đã thiết lập và hệ thống đang hoàn tất các bước bảo vệ. Không được nói “chưa có thay đổi nào” hoặc “mọi thiết bị đã đăng xuất” nếu không đúng.
+A screen for an authorized viewer can state the new factor is configured and protective steps are completing. Never say "no changes made" or "all devices signed out" when untrue.
 
-Phần việc còn lại phải được ghi bền vững và xử lý tiếp. Một nút trên trình duyệt không nên là cơ chế duy nhất để kích hoạt lại nhiệm vụ thu hồi. Người dùng đóng trang không được làm hệ thống quên nghĩa vụ bảo mật đã phát sinh.
+Remaining work must be durably recorded and pursued. A browser button should not be the only mechanism re-triggering revocation tasks. A user closing the page must not cause the system to forget incurred security obligations.
 
-Nếu buộc chuyển hỗ trợ, nhân viên cần nhìn được phần nào đã xảy ra để không khởi động lại toàn bộ quá trình và cấp thêm quyền ngoài ý muốn.
+If escalation to support becomes necessary, agents need visibility into what already happened so they do not restart the entire process and accidentally grant extra rights.
 
-### 7.3. Hủy, quay lại và hoàn tác là ba việc khác nhau
+### 7.3. Cancel, Go Back, and Undo Are Three Different Things
 
-Bấm “Quay lại đăng nhập” có thể chỉ thay đổi vị trí giao diện. Bấm “Hủy yêu cầu” có thể yêu cầu kết thúc quyền chưa dùng nếu còn được phép. Không thao tác nào tự chứng minh mật khẩu cũ, session cũ hoặc phương tiện cũ đã được khôi phục.
+Clicking "Back to sign in" might only change UI location. Clicking "Cancel request" might request terminating unused grants if still permitted. Neither operation automatically proves old passwords, old sessions, or old factors were restored.
 
-Không nên giữ mật khẩu cũ để có thể trả lại khi luồng lỗi. Với yếu tố hoặc kênh có khả năng đã bị lộ, việc phục hồi lại cấu hình trước đó cũng có thể tái mở đường truy cập trái phép.
+Do not retain old passwords just to put them back when a flow errors. For potentially exposed factors or channels, restoring prior configuration can also reopen unauthorized access paths.
 
-Nếu có quy trình bù trừ hoặc khắc phục, đó phải là một hành động có chính sách và dấu vết riêng. Giao diện cần nói đúng tác động, không dùng từ “hủy” để che giấu một thay đổi bảo mật mới.
+If a compensation or remediation workflow exists, it must be a distinct action with its own policy and audit trail. The UI needs to state true impacts rather than using "cancel" to mask a new security change.
 
-## 8. Xử lý liên kết, giới hạn tần suất và đường thay thế
+## 8. Handling Links, Rate Limits, and Alternative Paths
 
-### 8.1. Liên kết hết hiệu lực, đã dùng hoặc không hợp lệ
+### 8.1. Expired, Used, or Invalid Links
 
-Người mở liên kết chưa chắc có quyền biết lý do chi tiết. Một thông điệp chung như “Không thể dùng liên kết này để tiếp tục” có thể phù hợp cho nhiều trường hợp trước xác minh.
+Someone opening a link may not have permission to know detailed reasons. A generic message like "This link cannot be used to continue" fits many pre-verification situations.
 
-Nếu ngữ cảnh cho phép nói liên kết đã hết hạn, giao diện có thể nêu rõ và cung cấp đường xin hướng dẫn mới. Tuy nhiên, việc tạo yêu cầu mới vẫn cần chính sách chống lạm dụng; không tự gửi thư mỗi lần tải màn hình lỗi.
+If context permits stating the link expired, the UI can state so clearly and offer a path to request new instructions. Still, creating a new request requires anti-abuse policy; do not auto-send emails every time an error screen loads.
 
-Liên kết đã dùng không được mở lại quyền thay đổi. Nếu hệ thống hỗ trợ xem kết quả, phải kiểm tra quyền xem riêng thay vì coi token cũ là giấy phép hoạt động vô hạn.
+Used links must not reopen modification rights. If the system supports viewing outcomes, check viewing rights separately rather than treating an old token as an indefinite license.
 
-Cần xét cả công cụ xem trước và kiểm tra thư. Truy cập một URL để hiển thị trang không nên tự hoàn tất thay đổi bảo mật hoặc tiêu thụ quyền thay đổi một lần. Nếu chính lần tải trang làm người dùng hết quyền, màn hình lỗi có thể che giấu một vấn đề thiết kế phía trước.
+Account for previewers and mail scanners as well. Visiting a URL to render a page must not auto-complete security changes or consume one-time modification grants. If a page load itself strips the user's rights, the error screen may be hiding an upstream design flaw.
 
-### 8.2. Bị hạn chế số lần thử hoặc gửi lại
+### 8.2. Attempt or Resend Rate Limits
 
-Màn hình có thể yêu cầu chờ, nhưng thời gian cần dựa trên dữ liệu được phép công bố và trạng thái máy chủ. Bộ đếm phía client chỉ phục vụ hiển thị; chỉnh đồng hồ hoặc sửa mã trang không được vượt qua giới hạn.
+The screen may ask the user to wait, with timing grounded in disclosable data and server state. Client-side timers are display-only; adjusting the clock or editing page code must not bypass limits.
 
-Không nên công khai ngân sách thử riêng của tài khoản trên một bề mặt ai cũng xem được. Nếu cung cấp thời điểm thử lại, cần xác định nó thuộc ngữ cảnh nào và không làm lộ thông tin ngoài phạm vi.
+Do not publicly expose an account's private attempt budget on a surface anyone can view. When providing a retry time, define which context it belongs to without leaking out-of-scope data.
 
-Nút “Gửi lại mã” cần có giới hạn độc lập phù hợp. Không tự phát hành mã mới trong một vòng lặp mỗi khi người dùng nhận lỗi; điều đó có thể gây gửi hàng loạt và làm người dùng nhầm lẫn giữa nhiều mã.
+"Resend code" buttons need appropriate independent limits. Do not auto-issue new codes in a loop whenever a user hits an error; doing so can trigger mass sends and confuse users across multiple codes.
 
-Yêu cầu khôi phục công khai cũng không nên làm tài khoản mất mọi phương tiện hợp lệ chỉ vì có nhiều lần thất bại. Hạn chế lạm dụng và khóa quyền truy cập của chủ tài khoản là các quyết định khác nhau.
+Public recovery requests should also not strip an account of all valid factors merely because many failed attempts occurred. Throttling abuse and locking the account owner's access are separate decisions.
 
-### 8.3. Đường thay thế không được làm yếu yêu cầu xác minh
+### 8.3. Alternative Paths Must Not Weaken Verification Requirements
 
-Các nút “Thử phương thức khác” và “Liên hệ hỗ trợ” cần phản ánh những đường thực sự được chính sách chấp nhận. Không được tự bỏ MFA vì người dùng đã nhập sai nhiều lần.
+"Try another method" and "Contact support" buttons must reflect paths genuinely accepted by policy. Do not automatically drop MFA because a user entered wrong values many times.
 
-Với passkey, thao tác bị hủy hoặc thiết bị tạm thời không sẵn sàng có thể dẫn tới thử lại hoặc dùng phương tiện hợp lệ khác. Không nên vì một lỗi đăng ký mà coi khóa chưa được máy chủ chấp nhận là đã gắn thành công.
+For passkeys, a cancelled prompt or temporarily unavailable device can lead to retrying or using another valid factor. Do not treat an enrollment failure as though a key unaccepted by the server was successfully attached.
 
-Nếu mất toàn bộ phương tiện và không còn bằng chứng phù hợp, hệ thống có thể cần nhánh xác minh bổ sung hoặc chưa cho phép khôi phục. Một màn hình thân thiện không có nghĩa phải hứa rằng hỗ trợ sẽ luôn mở được tài khoản.
+If all factors are lost and no suitable evidence remains, the system may need a supplementary verification branch or disallow recovery for now. A friendly screen does not mean promising support will always unlock the account.
 
-## 9. Hợp đồng giữa backend và giao diện
+## 9. Contract Between Backend and UI
 
-### 9.1. Trả về một trạng thái trình bày có giới hạn
+### 9.1. Return a Scoped Presentation State
 
-Backend có thể chuyển trạng thái nội bộ thành một mô hình dành cho giao diện, dựa trên quyền hiện tại của người xem. Không cần đưa nguyên cấu trúc hồ sơ, điểm rủi ro và ngoại lệ kỹ thuật xuống trình duyệt.
+The backend can map internal state into a UI-oriented model based on the viewer's current permissions. There is no need to send raw case structures, risk scores, and technical exceptions down to the browser.
 
-Ví dụ dưới đây áp dụng cho một ngữ cảnh đã có quyền kiểm tra kết quả của đúng thao tác:
+The example below applies to a context already holding permission to check the exact operation's outcome:
 
 ```json
 {
@@ -256,152 +256,152 @@ Ví dụ dưới đây áp dụng cho một ngữ cảnh đã có quyền kiểm
 }
 ```
 
-Các trường chỉ minh họa hợp đồng. Giá trị `support_reference` giúp hỗ trợ tìm sự kiện, không tự cấp quyền xem hồ sơ. Quyền kiểm tra kết quả phải đến từ cơ chế riêng có phạm vi và thời hạn phù hợp.
+Fields illustrate the contract only. `support_reference` helps support locate events and does not grant case-viewing permissions on its own. Outcome-checking rights must come from a separate mechanism with appropriate scope and lifetime.
 
-Danh sách hành động là gợi ý hiển thị, không phải một chứng thư cấp quyền. Khi nhận hành động, máy chủ vẫn phải kiểm tra lại điều kiện. Không cho phép client tự thêm `RESET_MFA` vào danh sách rồi thực hiện được thao tác đó.
+The action list is a display hint, not an authorization certificate. Upon receiving an action, the server must still re-verify conditions. Never let clients add `RESET_MFA` to the list and execute that operation.
 
-### 9.2. Xác định nguồn dữ liệu có thẩm quyền
+### 9.2. Identify Authoritative Data Sources
 
-Một quy trình ánh xạ có thể thực hiện theo thứ tự:
+A mapping pipeline can follow this sequence:
 
-1. Kiểm tra ngữ cảnh truy cập và xác định người xem được biết những gì.
-2. Đọc trạng thái đáng tin cậy của hồ sơ và thao tác liên quan.
-3. Xác định có kết quả cuối, kết quả một phần hay cần đối soát.
-4. Chọn thông điệp và hành động trong phạm vi được phép.
-5. Kiểm tra lại quyền tại thời điểm người dùng thực hiện hành động tiếp theo.
+1. Check access context and determine what the viewer may know.
+2. Read trusted state of the case and relevant operation.
+3. Determine whether there is a final outcome, partial outcome, or need for reconciliation.
+4. Pick messages and actions within permitted scope.
+5. Re-check permissions at the time the user executes the next action.
 
-Không lấy câu `message` hoặc mã trạng thái từ URL rồi coi đó là sự thật nghiệp vụ. Nếu hỗ trợ tham số điều hướng, chỉ ánh xạ các giá trị được cho phép và đọc lại trạng thái khi cần.
+Never take a `message` string or status code from the URL and treat it as business truth. If navigation parameters are supported, map only allowlisted values and re-read state as needed.
 
-Thông báo lỗi không được phản chiếu dữ liệu người dùng nhập thành HTML chưa được xử lý an toàn. Không đưa stack trace, câu truy vấn, tên dịch vụ nội bộ hoặc token vào màn hình để “giúp hỗ trợ”.
+Error messages must not reflect user-supplied input as unsanitized HTML. Never put stack traces, queries, internal service names, or tokens on screen to "help support."
 
-Những trang và phản hồi chứa dữ liệu nhạy cảm cần có chính sách lưu đệm phù hợp. Chuyển sang tài khoản khác hoặc bấm quay lại không được làm lộ màn hình kết quả của người trước do cache dùng sai ngữ cảnh.
+Pages and responses containing sensitive data need appropriate caching policies. Switching accounts or pressing back must not leak a previous person's outcome screen from mis-scoped cache reuse.
 
-### 9.3. Xử lý lỗi chưa nhận diện
+### 9.3. Handling Unrecognized Errors
 
-Giao diện có thể gặp một mã mới hoặc phản hồi không đọc được. Khi đó cần thông điệp dự phòng an toàn và đường hỗ trợ phù hợp; không đoán rằng mọi mã lạ đều là quyền đã hết hạn hoặc chắc chắn chưa thực hiện.
+The UI may encounter a new code or unreadable response. A safe fallback message and appropriate help path are needed; never guess that every unfamiliar code means expired rights or definitively unexecuted changes.
 
-Với một thao tác thay đổi đang chờ kết quả, lỗi không nhận diện vẫn có thể thuộc nhóm kết quả chưa rõ. Giao diện không nên tự chuyển sang một lần gửi mới chỉ vì không hiểu mã phản hồi.
+For a mutation waiting on results, unrecognized errors can still fall into the undetermined-outcome group. The UI should not automatically switch to a new submission just because it did not understand a response code.
 
-Có thể giới hạn việc kiểm tra trạng thái và điều chỉnh khoảng kiểm tra theo dữ liệu hệ thống. Tránh tải liên tục không giới hạn hoặc để nhiều tab cùng tạo tải lớn khi một phụ thuộc đang gặp sự cố.
+Status checks can be rate-limited and intervals adjusted using system signals. Avoid unbounded polling loops or letting multiple tabs generate heavy load when a dependency is degraded.
 
-## 10. Khả năng tiếp cận và xử lý dữ liệu trên màn hình
+## 10. Accessibility and Handling On-Screen Data
 
-Một người vừa mất thiết bị xác thực có thể phải dùng thiết bị lạ, kết nối kém hoặc công cụ hỗ trợ tiếp cận. Màn hình cần dễ hiểu trong các điều kiện này:
+Someone who just lost an authenticator may be using an unfamiliar device, poor connectivity, or assistive technology. Screens must remain understandable under these conditions:
 
-- Tiêu đề và nội dung phải mô tả vấn đề bằng chữ; không chỉ dùng màu đỏ hoặc biểu tượng.
-- Lỗi tại trường cần liên kết với đúng trường nhập, có thể tìm và sửa bằng bàn phím.
-- Khi chuyển sang một trang lỗi riêng, vị trí focus cần giúp người dùng nhận biết nội dung mới.
-- Trạng thái cập nhật động cần được công bố phù hợp cho công cụ hỗ trợ, tránh đọc lại toàn bộ trang ở mỗi lần kiểm tra.
-- Nút đang bị giới hạn cần có lý do và hướng tiếp tục, không chỉ trở nên mờ.
-- Ngôn ngữ và tên thao tác cần thống nhất với các bước còn lại của hành trình.
+- Titles and copy must describe the issue in text; do not rely solely on red color or icons.
+- Field errors need association with the exact input field, discoverable and fixable via keyboard.
+- When moving to a dedicated error page, focus placement should help users recognize new content.
+- Dynamic status updates need appropriate announcements for assistive tools without re-reading the whole page on every poll.
+- Rate-limited buttons need a reason and path forward, not just dimmed styling.
+- Terminology and action names need consistency across the rest of the journey.
 
-Giữ lại dữ liệu không nhạy cảm có thể giảm công nhập lại. Tuy nhiên, không lưu mật khẩu mới, OTP hoặc token trong URL, sự kiện phân tích hay bộ nhớ lưu trữ lâu dài chỉ để khôi phục một biểu mẫu lỗi.
+Retaining non-sensitive input can cut re-typing effort. However, never keep new passwords, OTPs, or tokens in URLs, analytics events, or persistent storage just to restore a failed form.
 
-Khi ngữ cảnh không còn hợp lệ, cần xử lý dữ liệu bí mật phù hợp thay vì giữ biểu mẫu hoạt động vô thời hạn. Nếu yêu cầu người dùng nhập lại một giá trị, nên giải thích ngắn gọn trong phạm vi an toàn.
+When context becomes invalid, handle secret inputs appropriately rather than leaving forms active indefinitely. If asking the user to re-enter a value, explain briefly within safe bounds.
 
-Chức năng sao chép mã hỗ trợ chỉ nên sao chép dữ liệu cần thiết. Không đính kèm toàn bộ URL khôi phục hoặc nội dung token vào một gói “thông tin chẩn đoán” mà người dùng có thể gửi qua kênh không phù hợp.
+Copy-support-code features should copy only necessary data. Never bundle entire recovery URLs or token contents into a "diagnostic bundle" that users might send over unsafe channels.
 
-## 11. Ví dụ: mất phản hồi sau khi đặt mật khẩu mới
+## 11. Example: Lost Response After Setting a New Password
 
-Lan quên mật khẩu nhưng vẫn còn phương tiện MFA. Chính sách của tình huống này cho phép đặt lại mật khẩu sau khi đủ bằng chứng và yêu cầu xử lý một nhóm session cũ trước khi hồ sơ hoàn tất.
+Lan forgot her password yet still retains an MFA factor. Policy for this scenario allows password reset once evidence is sufficient and requires handling a set of old sessions before case completion.
 
-Lan gửi mật khẩu mới. Backend lưu thay đổi, tiêu thụ quyền đặt lại và ghi công việc xử lý session. Ngay sau đó, phản hồi tới trình duyệt bị mất.
+Lan submits the new password. The backend saves the change, consumes the reset grant, and records session-handling work. Immediately afterward, the response to the browser drops.
 
-| Mốc | Trạng thái có căn cứ | Cách trình bày phù hợp |
+| Milestone | Grounded state | Appropriate presentation |
 | --- | --- | --- |
-| T1 | Đã gửi thao tác, client chưa có kết quả cuối | Hiển thị đang xử lý, không cho gửi lặp tự do |
-| T2 | Backend đã lưu mật khẩu, client mất kết nối | Chưa xác nhận được kết quả tại client; cung cấp bước kiểm tra có quyền |
-| T3 | Tra cứu hợp lệ xác nhận mật khẩu đã cập nhật, xử lý session còn chờ | Nêu thay đổi đã có hiệu lực và phần bảo vệ đang tiếp tục |
-| T4 | Các điều kiện bắt buộc đã đạt | Hiển thị hoàn tất đúng phạm vi |
-| T5 | Lan bắt đầu đăng nhập mới | Vẫn áp dụng yêu cầu MFA còn hiệu lực |
+| T1 | Operation submitted, client lacks final outcome | Show processing; disallow free duplicate submissions |
+| T2 | Backend saved password, client lost connection | Outcome not yet confirmed at client; offer authorized check step |
+| T3 | Valid lookup confirms password updated, session handling pending | State change took effect and protective work continues |
+| T4 | Mandatory conditions met | Display completion within accurate scope |
+| T5 | Lan initiates new sign-in | Active MFA requirements remain enforced |
 
-Nếu tại T2 màn hình khẳng định “mật khẩu chưa đổi”, Lan sẽ nhận thông tin sai. Nếu nút “Thử lại” mở lại quyền đặt lại, hệ thống phá vỡ giới hạn một lần. Nếu tại T3 nói “mọi thiết bị đã đăng xuất”, hệ thống lại mô tả quá mức bảo đảm thực tế.
+If at T2 the screen claims "password unchanged," Lan receives false information. If a "Try again" button reopens the reset grant, the system breaks single-use enforcement. If at T3 it says "all devices signed out," the system overstates real guarantees.
 
-Một luồng đối soát minh họa:
+An illustrative reconciliation flow:
 
 ```mermaid
 sequenceDiagram
-    participant UI as Giao diện
-    participant API as Dịch vụ khôi phục
-    participant DB as Trạng thái bền vững
-    participant Worker as Xử lý bảo vệ
+    participant UI as UI
+    participant API as Recovery Service
+    participant DB as Durable State
+    participant Worker as Protection Worker
 
-    UI->>API: Gửi thay đổi với quyền giới hạn và định danh thao tác
-    API->>DB: Lưu thay đổi, tiêu thụ quyền, ghi việc còn lại nhất quán
-    DB-->>API: Đã ghi nhận
-    API--xUI: Phản hồi bị mất
-    UI->>API: Kiểm tra kết quả bằng ngữ cảnh được phép
-    API->>DB: Đọc kết quả đúng thao tác
-    DB-->>API: Đã thay đổi, còn nghĩa vụ bảo vệ
-    API-->>UI: Hiển thị phần đã đạt và trạng thái còn chờ
-    Worker->>DB: Ghi kết quả nghĩa vụ sau khi xác nhận điều kiện đạt
-    UI->>API: Kiểm tra trạng thái có giới hạn
-    API->>DB: Đọc trạng thái mới
-    DB-->>API: Đủ điều kiện hoàn tất
-    API-->>UI: Kết quả hoàn tất trong phạm vi đã duyệt
+    UI->>API: Submit change with scoped grant and operation ID
+    API->>DB: Save change, consume grant, record remaining work consistently
+    DB-->>API: Recorded
+    API--xUI: Response lost
+    UI->>API: Query outcome using authorized context
+    API->>DB: Read exact operation outcome
+    DB-->>API: Changed, protective obligations remain
+    API-->>UI: Display achieved parts and pending state
+    Worker->>DB: Record obligation outcome once conditions confirmed met
+    UI->>API: Check status with bounded access
+    API->>DB: Read updated state
+    DB-->>API: Completion criteria met
+    API-->>UI: Completion result within approved scope
 ```
 
-Ngữ cảnh kiểm tra kết quả cần được thiết kế riêng để không phụ thuộc vào việc mở lại quyền thay đổi đã tiêu thụ. Mã hỗ trợ xuất hiện trên màn hình không thay thế ngữ cảnh đó.
+The outcome-checking context needs dedicated design so it does not depend on reopening a consumed change grant. A support code displayed on screen does not replace that context.
 
-Việc hoàn tất đặt lại mật khẩu không có nghĩa Lan đã đăng nhập, cũng không cho phép bỏ MFA mà Lan vẫn còn. Nếu Lan đồng thời mất MFA, cần một phạm vi khôi phục phù hợp thay vì sửa thông điệp lỗi để che phần việc chưa được thực hiện.
+Completing password reset does not mean Lan is signed in, nor does it allow dropping MFA that Lan still holds. If Lan also lost MFA, an appropriate recovery scope is needed rather than editing error copy to mask unperformed work.
 
-## 12. Nhật ký, hỗ trợ và đánh giá hành vi màn hình
+## 12. Logging, Support, and Evaluating Screen Behavior
 
-### 12.1. Ghi nhận nguyên nhân mà không ghi bí mật
+### 12.1. Recording Reasons Without Logging Secrets
 
-Một sự kiện màn hình lỗi có thể gồm loại bước, mã nguyên nhân nội bộ được kiểm soát, trạng thái thao tác, mã tham chiếu, phiên bản thông điệp và hành động được chọn.
+An error-screen event can include step type, controlled internal reason code, operation status, reference code, message version, and selected action.
 
-Không ghi mật khẩu, mã xác minh, token đầy đủ hoặc toàn bộ URL chứa token. Những dữ liệu kỹ thuật như exception và request body cũng cần được xử lý để không vô tình đưa bí mật vào hệ thống quan sát.
+Never log passwords, verification codes, full tokens, or full URLs containing tokens. Technical data like exceptions and request bodies also need sanitization so secrets are not accidentally pushed into observability systems.
 
-Có thể cần tách thông tin công khai và thông tin nội bộ:
+Separating public and internal details may be necessary:
 
 ```text
-Nội dung cho người dùng:
-  Chưa xác nhận được kết quả.
-  Mã hỗ trợ: RCV-7K2M.
+User-facing content:
+  Unable to confirm outcome yet.
+  Support code: RCV-7K2M.
 
-Thông tin vận hành có phân quyền:
-  Tham chiếu thao tác.
-  Phần thay đổi đã có hiệu lực.
-  Nghĩa vụ còn chờ.
-  Trạng thái đối soát.
-  Nguyên nhân kỹ thuật đã được làm sạch dữ liệu nhạy cảm.
+Role-scoped operational details:
+  Operation reference.
+  Parts of change effective.
+  Pending obligations.
+  Reconciliation status.
+  Sanitized technical cause.
 ```
 
-Nhân viên hỗ trợ cần xác minh quyền của người liên hệ trước khi tiết lộ chi tiết hoặc thực hiện thay đổi. Việc người đó đọc đúng mã hỗ trợ không đủ để cấp một token mới.
+Support agents must verify the caller's authority before disclosing details or making changes. Simply reading out the support code is insufficient to issue a new token.
 
-### 12.2. Đo đúng đơn vị và kết quả
+### 12.2. Measuring the Right Units and Outcomes
 
-Số lượt hiển thị màn hình lỗi không đồng nghĩa số tài khoản khôi phục thất bại. Một người có thể tải lại nhiều lần, còn backend có thể đã hoàn tất trong cùng khoảng thời gian.
+Error-screen display counts do not equal failed account recoveries. One user may reload multiple times, while the backend might have completed during the same interval.
 
-Các chỉ số có thể giúp phát hiện vấn đề gồm:
+Metrics that help detect issues include:
 
-| Chỉ số | Cách diễn giải cần giữ |
+| Metric | Interpretation to preserve |
 | --- | --- |
-| Số lần hiển thị theo nhóm lỗi | Phân biệt số lượt xem, số thao tác và số hồ sơ |
-| Số lần bấm thử lại | Không coi mọi lần bấm là một thay đổi mới hợp lệ |
-| Thời gian ở trạng thái chưa rõ | Đo từ lúc cần đối soát đến khi có kết quả đáng tin cậy |
-| Số hồ sơ chờ nghĩa vụ bảo vệ | Tách khỏi hồ sơ chưa áp dụng thay đổi |
-| Tỷ lệ chuyển hỗ trợ | Xem cả ngữ cảnh và loại lỗi, không mặc định là gian lận |
-| Số trường hợp backend hoàn tất nhưng UI vẫn báo lỗi | Nhận diện sai lệch giữa trạng thái nghiệp vụ và cách trình bày |
+| Views by error group | Separate views, operations, and cases |
+| Retry button clicks | Do not treat every click as a valid new change |
+| Time spent in undetermined state | Measure from needing reconciliation to obtaining reliable outcome |
+| Cases awaiting protective obligations | Separate from cases with unapplied changes |
+| Support escalation rate | Examine context and error type; do not assume fraud by default |
+| Cases where backend completed while UI showed error | Identify mismatches between business state and presentation |
 
-Một thông điệp dễ hiểu có thể giảm gửi lặp và giảm hồ sơ hỗ trợ. Tuy nhiên, giảm số màn hình lỗi bằng cách bỏ xác minh hoặc báo thành công sớm sẽ làm sai mục tiêu an toàn.
+Understandable messages can reduce duplicate submissions and support tickets. However, lowering error-screen counts by dropping verification or reporting early success defeats the security goal.
 
-### 12.3. Các tình huống dùng để đặc tả màn hình
+### 12.3. Scenarios for Screen Specification
 
-| Tình huống | Hành vi cần được đặc tả rõ |
+| Scenario | Behavior requiring explicit specification |
 | --- | --- |
-| Người ngoài nhập định danh không tồn tại | Không trả chi tiết làm lộ tài khoản hoặc phương tiện |
-| Liên kết đã dùng được mở lại | Không cấp thêm quyền thay đổi |
-| Client mất phản hồi sau khi mật khẩu đã lưu | Không khẳng định chưa thay đổi; có đường đối soát phù hợp |
-| Thiết lập MFA xong nhưng thu hồi session còn chờ | Không báo hoàn tất nếu bước thu hồi là điều kiện bắt buộc |
-| Người dùng hủy thao tác passkey | Không tự coi phương tiện đã mất hoặc đã bị xóa |
-| Backend chưa chấp nhận kết quả đăng ký passkey | Không hiển thị đã đăng ký thành công chỉ vì thiết bị báo đã tạo |
-| Hai tab cùng gửi một quyền dùng một lần | Không tạo hai tác động độc lập ngoài phạm vi cho phép |
-| Sửa mã lỗi hoặc tài khoản trên URL | Không làm đổi thẩm quyền hoặc lộ hồ sơ khác |
-| Một mã phản hồi chưa được giao diện nhận diện | Có thông điệp dự phòng an toàn; không tự gửi lại thay đổi |
-| Bị giới hạn số lần thử | Không để bộ đếm phía client thay thế kiểm soát máy chủ |
-| Người dùng bấm quay lại hoặc đóng trang | Không hứa hoàn tác; công việc bảo mật còn lại vẫn được theo dõi |
-| Chuyển sang hỗ trợ sau nhiều lỗi | Không tự hạ yêu cầu xác minh hoặc mở lại token đã tiêu thụ |
+| Outsider enters non-existent identifier | Return no details disclosing account or factor existence |
+| Used link reopened | Grant no additional change permissions |
+| Client loses response after password saved | Do not assert unchanged; provide appropriate reconciliation path |
+| MFA setup done while session revocation pending | Do not report completed if revocation is a mandatory prerequisite |
+| User cancels passkey operation | Do not treat factor as lost or deleted automatically |
+| Backend has not accepted passkey registration result | Do not show enrolled successfully solely because device reported creation |
+| Two tabs both submit a single-use grant | Do not create two independent effects beyond permitted scope |
+| Tampering with error code or account in URL | Never alter authority or expose another case |
+| Response code unrecognized by UI | Safe fallback message; do not auto-resubmit change |
+| Attempt limit reached | Never let client-side counters replace server controls |
+| User presses back or closes page | Do not promise undo; remaining security work continues tracking |
+| Escalated to support after repeated errors | Do not auto-weaken verification or reopen consumed tokens |
 
-Khi viết đặc tả, nên mô tả trạng thái thực tế, quyền của người xem, thông điệp được phép và tác động của từng nút. Nhờ đó, màn hình thất bại trở thành một bước có kiểm soát trong hành trình khôi phục, giúp người dùng tiếp tục đúng cách ngay cả khi giao tiếp, bằng chứng hoặc các phụ thuộc kỹ thuật gặp vấn đề.
+When writing specifications, describe actual state, viewer permissions, permitted messages, and each button's effects. This makes the failure screen a controlled step in the recovery journey, helping users proceed properly even when communications, evidence, or technical dependencies fail.

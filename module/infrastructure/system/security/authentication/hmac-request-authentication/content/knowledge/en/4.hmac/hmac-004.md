@@ -1,94 +1,94 @@
-# Message input: HMAC thực sự ký những byte nào?
+# Message input: Which bytes does HMAC actually sign?
 
-## 1. Message input là gì?
+## 1. What is message input?
 
-Trong HMAC, **message input** là **dãy byte** được đưa vào thuật toán cùng với khóa bí mật. Nếu chọn HMAC-SHA256:
+In HMAC, the **message input** is the **byte sequence** passed into the algorithm alongside the secret key. When choosing HMAC-SHA256:
 
 ```text
 signatureBytes = HMAC-SHA256(secretKeyBytes, messageBytes)
 ```
 
-Thuật toán không biết `messageBytes` là JSON, đường dẫn HTTP, một header hay một chuỗi nhiều dòng. Nó chỉ xử lý byte. Hai phía sử dụng **cùng khóa nhưng khác một byte đầu vào** gần như chắc chắn sẽ nhận hai MAC khác nhau. Ngược lại, nếu một thông tin quan trọng **không nằm trong message input**, HMAC không bảo vệ thông tin đó.
+The algorithm does not know whether `messageBytes` is JSON, an HTTP path, a header, or a multi-line string. It only processes bytes. Two sides using **the same key but differing by a single input byte** will almost certainly obtain two different MACs. Conversely, if an important piece of information is **not included in the message input**, HMAC does not protect it.
 
-Bài này thuộc chương **HMAC** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là thiết kế **xác thực HTTP request bằng HMAC với shared secret và canonical request**, có thể chứa method, URI, header và body theo hợp đồng ký; sau đó xác minh chữ ký, chống replay với timestamp/nonce, key rotation và kiểm thử qua proxy/gateway. Riêng bài **Message input** trả lời ba câu hỏi:
+This lesson belongs to the **HMAC** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module scope is designing **HTTP request authentication using HMAC with a shared secret and a canonical request**, which may include method, URI, headers, and body per the signing contract; followed by signature verification, replay protection with timestamp/nonce, key rotation, and testing through proxies/gateways. Specifically, the **Message input** lesson answers three questions:
 
-1. **Chọn dữ liệu gì để ký?** Những thành phần nào của HTTP request quyết định hành vi của server?
-2. **Biến dữ liệu thành byte ra sao?** Client và server có dựng đúng cùng một thông điệp, cùng thứ tự và cùng encoding không?
-3. **Đảm bảo dữ liệu được xử lý đúng dữ liệu đã ký bằng cách nào?** Có lớp HTTP, gateway hoặc framework nào làm thay đổi cách biểu diễn trước hoặc sau khi xác minh?
+1. **What data should be signed?** Which components of an HTTP request determine server behavior?
+2. **How is data converted into bytes?** Do client and server build the exact same message, in the same order, with the same encoding?
+3. **How do we ensure the processed data matches the signed data?** Does any HTTP layer, gateway, or framework alter the representation before or after verification?
 
-Ví dụ, nếu client tạo:
+For example, if a client builds:
 
 ```text
 message = UTF8("POST\n/v1/payments\n100000")
 mac     = HMAC-SHA256(K, message)
 ```
 
-thì chỉ method, path và chuỗi `100000` là đầu vào được bảo vệ. Cách ký này **chưa đủ** cho một request thanh toán thực tế: tài khoản nhận, đơn vị tiền tệ, query string, kiểu nội dung và nhiều thuộc tính nghiệp vụ khác đều có thể không được ràng buộc vào MAC.
+then only the method, path, and the string `100000` are protected inputs. This signing approach is **insufficient** for a real payment request: the recipient account, currency, query string, content type, and many business attributes may all remain unbound to the MAC.
 
-## 2. Phân biệt message, key, digest và signature
+## 2. Distinguishing message, key, digest, and signature
 
-| Thành phần | Vai trò | Có nằm trong message input không? |
+| Component | Role | Included in message input? |
 | --- | --- | --- |
-| **Secret key** | Khóa đối xứng bí mật dùng để tính HMAC. | **Không**: key là tham số độc lập của HMAC; không nối secret vào message. |
-| **Message bytes** | Dữ liệu được xác thực, đã mã hóa theo hợp đồng ký. | **Chính là input** mà hai phía phải tái tạo giống hệt nhau. |
-| **Body digest** | Giá trị `SHA-256(bodyBytes)`; rút gọn body thành chuỗi có độ dài cố định để đưa vào canonical message. | **Có, nếu hợp đồng quy định**; server phải tự tính digest từ byte body nhận được. |
-| **HMAC output** | MAC 32 byte đối với HMAC-SHA256. | Không đưa MAC vào chính message đang ký; MAC được gửi để bên nhận đối chiếu. |
-| **Signature encoding** | Ví dụ 64 ký tự hex viết thường hoặc Base64 của 32 byte MAC. | Là cách **truyền MAC**, không phải phương pháp tạo message input. |
-| **Key ID** | Chỉ ra secret nào được dùng ở server. | **Nên được ký** để tránh sửa ngữ cảnh chọn khóa mà không bị phát hiện. |
+| **Secret key** | Symmetric secret key used to compute HMAC. | **No**: the key is an independent parameter of HMAC; do not concatenate the secret into the message. |
+| **Message bytes** | Authenticated data encoded per the signing contract. | **This is the input** that both sides must reproduce identically. |
+| **Body digest** | Value of `SHA-256(bodyBytes)`; condenses the body into a fixed-length string for inclusion in the canonical message. | **Yes, if specified by the contract**; the server must compute the digest itself from the received body bytes. |
+| **HMAC output** | 32-byte MAC for HMAC-SHA256. | Do not place the MAC inside the message being signed; the MAC is sent for the receiver to verify. |
+| **Signature encoding** | E.g., 64 lowercase hex characters or Base64 of the 32-byte MAC. | It is how the **MAC is transported**, not a method for building message input. |
+| **Key ID** | Indicates which secret the server should use. | **Should be signed** to prevent undetected tampering with the key-selection context. |
 
-Về cấu trúc, HMAC-SHA256 được định nghĩa từ SHA-256 bằng hai phép hash có khóa:
+Structurally, HMAC-SHA256 is defined from SHA-256 via two keyed hash operations:
 
 ```text
 HMAC(K, m) = H((K' XOR opad) || H((K' XOR ipad) || m))
 ```
 
-`m` ở đây là **message input**; `K'` là khóa đã được xử lý theo kích thước block của SHA-256. Ứng dụng thường **không tự triển khai** công thức này mà gọi thư viện đã được kiểm thử, ví dụ Java `Mac.getInstance("HmacSHA256")`. Việc ứng dụng phải thiết kế cẩn thận chính là cách tạo `m`.
+Here `m` is the **message input**; `K'` is the key processed to match SHA-256's block size. Applications typically **do not implement** this formula themselves and instead call a vetted library, such as Java's `Mac.getInstance("HmacSHA256")`. What the application must design carefully is how `m` is constructed.
 
-HMAC cung cấp **integrity và khả năng xác minh bên ký biết secret** với những thành phần đã được bao phủ. HMAC **không mã hóa nội dung**, **không tự chống replay** và **không thay thế phân quyền (authorization)**. HTTPS/TLS vẫn cần cho bảo mật đường truyền và xác minh server.
+HMAC provides **integrity and verification that the signer knows the secret** for the covered components. HMAC **does not encrypt content**, **does not automatically prevent replay**, and **does not replace authorization**. HTTPS/TLS is still required for transport confidentiality and server authentication.
 
-## 3. Từ HTTP request tới canonical message
+## 3. From HTTP request to canonical message
 
-Một HTTP request không tự cung cấp một dãy byte chung, ổn định cho mọi client/framework/proxy. Ví dụ HTTP/1.1 và HTTP/2 có biểu diễn framing và header khác nhau; gateway cũng có thể đổi path, query, nén, giải nén hoặc chuẩn hóa header. Vì vậy nên định nghĩa **canonical request**: biểu diễn có cấu trúc của những thành phần được ký.
+An HTTP request does not inherently provide a single, stable byte sequence across all clients, frameworks, and proxies. For example, HTTP/1.1 and HTTP/2 have different framing and header representations; gateways may also rewrite paths, queries, compress, decompress, or normalize headers. Therefore, you should define a **canonical request**: a structured representation of the signed components.
 
 ```mermaid
 flowchart TD
-    A["HTTP request: method, target, headers, body"] --> B["Chọn field theo hợp đồng ký"]
-    B --> C["Lấy raw path/query và giá trị header đã quy định"]
-    B --> D["Lấy byte body thực sự được xử lý"]
+    A["HTTP request: method, target, headers, body"] --> B["Select fields per signing contract"]
+    B --> C["Extract raw path/query and specified header values"]
+    B --> D["Extract actual body bytes being processed"]
     D --> E["SHA-256(bodyBytes)"]
-    C --> F["Ghép canonical message bằng format có phiên bản"]
+    C --> F["Assemble canonical message in a versioned format"]
     E --> F
     F --> G["UTF-8 canonical message → messageBytes"]
     G --> H["HMAC-SHA256(secret, messageBytes)"]
-    H --> I["Encoding MAC: hex/Base64 để gửi"]
+    H --> I["Encode MAC: hex/Base64 for transmission"]
 ```
 
-**Hợp đồng ký** phải là một phần của giao thức giữa client và server, không được suy ra riêng từ cách framework xuất ra chuỗi `toString()`. Hai phía cần thống nhất:
+The **signing contract** must be part of the protocol between client and server, never implicitly inferred from how a framework formats `toString()`. Both sides must agree on:
 
-- **Field được ký:** HTTP method, scheme/authority hoặc audience, path/query, những header ảnh hưởng ngữ nghĩa, body digest, timestamp, nonce, key ID.
-- **Thứ tự và cấu trúc:** mỗi field xuất hiện ở vị trí nào; giá trị thiếu/empty khác nhau ra sao; có version và dấu phân tách rõ ràng.
-- **Encoding:** chuỗi canonical thành byte theo UTF-8; digest và MAC được biểu diễn hex hay Base64; chữ hoa/thường có ý nghĩa không.
-- **Canonicalization:** lấy raw path hay decoded path; sort query hay giữ thứ tự; xử lý percent-encoding, khoảng trắng/header trùng lặp thế nào.
-- **Ranh giới xác minh:** byte body trước/sau giải nén; bên nào thực hiện ký/xác minh nếu có API gateway; request nào được ứng dụng thực thi.
+- **Signed fields:** HTTP method, scheme/authority or audience, path/query, headers affecting semantics, body digest, timestamp, nonce, key ID.
+- **Order and structure:** where each field appears; how missing vs. empty values differ; a clear version and delimiter.
+- **Encoding:** UTF-8 for the canonical string; whether digest and MAC use hex or Base64; whether casing is significant.
+- **Canonicalization:** whether raw path or decoded path is used; whether query params are sorted or kept in order; how percent-encoding, whitespace, and duplicate headers are handled.
+- **Verification boundary:** body bytes before/after decompression; which party performs signing/verification when an API gateway is present; which request the application executes.
 
-### Lựa chọn các thành phần thông điệp
+### Choosing message components
 
-| HTTP component | Lý do thường cần ký | Ví dụ nếu bị bỏ qua |
+| HTTP component | Why it usually needs signing | Example if omitted |
 | --- | --- | --- |
-| Method | Thay đổi loại thao tác, chẳng hạn `GET` → `DELETE`. | Cùng URI nhưng hành động khác. |
-| Path | Xác định API và tài nguyên. | `/accounts/A` → `/accounts/B`. |
-| Query | Có thể thay đổi filter, mode, tiền tệ hoặc quyền nghiệp vụ. | `?currency=VND` → `?currency=USD`. |
-| Authority/audience | Ràng buộc chữ ký với service/host/môi trường dự định. | Dùng chữ ký của staging ở production khi hai nơi chia sẻ secret. |
-| Content-Type và header liên quan | Quy định cách diễn giải payload/tenant/ngữ cảnh. | Cùng byte nhưng handler diễn giải khác. |
-| Body bytes hoặc digest | Bảo vệ payload gửi tới API. | Đổi `amount` hoặc `account`. |
-| Timestamp + nonce | Ràng buộc metadata chống replay vào chữ ký. | Thay nonce/timestamp mà không cần ký lại. |
-| Key ID và phiên bản ký | Ràng buộc ngữ cảnh chọn khóa và format. | Chuyển key ID/algorithm/version sang ngữ cảnh khác. |
+| Method | Changes operation type, e.g., `GET` → `DELETE`. | Same URI but different action. |
+| Path | Identifies the API and resource. | `/accounts/A` → `/accounts/B`. |
+| Query | Can alter filters, mode, currency, or business logic. | `?currency=VND` → `?currency=USD`. |
+| Authority/audience | Binds the signature to the intended service/host/environment. | Reusing a staging signature in production when two environments share a secret. |
+| Content-Type and related headers | Governs how the payload/tenant/context is interpreted. | Same bytes interpreted differently by the handler. |
+| Body bytes or digest | Protects the payload sent to the API. | Changing `amount` or `account`. |
+| Timestamp + nonce | Binds anti-replay metadata to the signature. | Replacing nonce/timestamp without re-signing. |
+| Key ID and signing version | Binds key-selection context and format. | Shifting key ID/algorithm/version into another context. |
 
-Không nhất thiết ký **mọi** header HTTP. Một số header thay đổi hợp lệ qua proxy, ví dụ `Connection`, `Transfer-Encoding` hoặc `Content-Length`. Chỉ những field theo hợp đồng mới được bảo vệ bằng HMAC; field không ký cần được xem xét theo tác động bảo mật hoặc có biện pháp bảo vệ khác.
+You do not necessarily need to sign **every** HTTP header. Some headers legitimately change through proxies, such as `Connection`, `Transfer-Encoding`, or `Content-Length`. Only fields in the contract are protected by HMAC; unsigned fields must be reviewed for security impact or protected by other controls.
 
-## 4. Hợp đồng ký minh họa: HMAC-REQUEST-V1
+## 4. Illustrative signing contract: HMAC-REQUEST-V1
 
-Xét một request thanh toán:
+Consider a payment request:
 
 ```http
 POST /v1/payments?currency=VND&mode=instant HTTP/1.1
@@ -97,23 +97,23 @@ Content-Type: application/json
 X-Key-Id: merchant-key-2026-11
 X-Timestamp: 2026-11-28T02:05:00Z
 X-Nonce: 8pwG5Qj0S5hGQH2F8OZTKA
-X-Signature: <64 ký tự hex viết thường>
+X-Signature: <64 lowercase hex characters>
 
 {"account":"A123","amount":100000}
 ```
 
-Đây là **hợp đồng minh họa tự định nghĩa**, không phải định dạng mặc định của HTTP hay mọi API. `X-Signature` chứa kết quả ký cuối cùng và **không** được đưa vào message input để tránh vòng phụ thuộc.
+This is a **self-defined illustrative contract**, not a default format for HTTP or all APIs. `X-Signature` carries the final signing output and **must not** be included in the message input to avoid a circular dependency.
 
-Giả sử phiên bản `HMAC-REQUEST-V1` quy định:
+Suppose version `HMAC-REQUEST-V1` specifies:
 
-1. `POST` là method viết hoa; `/v1/payments?currency=VND&mode=instant` là **raw request target**: raw path ghép `?` và raw query theo thứ tự nhận được. Không decode/re-encode hoặc tự sắp xếp query.
-2. `https://api.example.test` là **origin được phép** đã xác định bởi cấu hình client và routing đáng tin cậy ở server; nếu ký authority thì phải xác minh nó tương ứng đúng service đang xử lý request.
-3. `Content-Type` chỉ được phép chính xác `application/json` và có **một** giá trị. `X-Key-Id`, `X-Timestamp`, `X-Nonce` cũng là các header đơn trị có cú pháp giới hạn.
-4. `bodyBytes` là chính các byte payload sau khi tách HTTP transfer framing nhưng **trước khi parse JSON hoặc đổi nội dung**. SHA-256 được áp dụng trực tiếp trên byte này; ký digest dạng **64 ký tự hex thường**. Server tự hash body nhận được.
-5. Mọi dòng canonical là UTF-8, nối bằng ký tự line feed `LF` (byte `0A`) và **không có `LF` cuối cùng**. Tên các header được ký viết chữ thường. Dùng prefix `HMAC-REQUEST-V1` để cố định phiên bản format.
-6. Canonical fields được kiểm tra cú pháp để không thể chứa `CR`, `LF` hoặc ký tự điều khiển làm phá cấu trúc; reject các request mơ hồ như duplicate signed header. Khóa HMAC được tra theo key ID từ kho khóa tin cậy, không lấy secret từ request.
+1. `POST` is the uppercase method; `/v1/payments?currency=VND&mode=instant` is the **raw request target**: raw path concatenated with `?` and raw query in the order received. Do not decode/re-encode or auto-sort query parameters.
+2. `https://api.example.test` is the **allowed origin** determined by client configuration and trusted server routing; if authority is signed, it must be verified to match the actual service handling the request.
+3. `Content-Type` is allowed to be strictly `application/json` with **one** value. `X-Key-Id`, `X-Timestamp`, and `X-Nonce` are likewise single-valued headers with constrained syntax.
+4. `bodyBytes` are the payload bytes after HTTP transfer framing is stripped, **before JSON parsing or content modification**. SHA-256 is applied directly to these bytes; the digest is signed as **64 lowercase hex characters**. The server hashes the received body itself.
+5. Every canonical line is UTF-8, joined by a line feed `LF` (`0A` byte), with **no trailing `LF`**. Signed header names are lowercase. Use the prefix `HMAC-REQUEST-V1` to fix the format version.
+6. Canonical fields are syntax-validated so they cannot contain `CR`, `LF`, or control characters that break structure; reject ambiguous requests such as duplicate signed headers. The HMAC key is looked up by key ID from a trusted key store, never taken from the request.
 
-Với hợp đồng trên, message *trước khi mã hóa UTF-8* là:
+Under this contract, the message *prior to UTF-8 encoding* is:
 
 ```text
 HMAC-REQUEST-V1
@@ -124,57 +124,57 @@ content-type:application/json
 x-key-id:merchant-key-2026-11
 x-timestamp:2026-11-28T02:05:00Z
 x-nonce:8pwG5Qj0S5hGQH2F8OZTKA
-<64 ký tự hex của SHA-256(bodyBytes)>
+<64 lowercase hex chars of SHA-256(bodyBytes)>
 ```
 
-Dòng cuối là **placeholder mô tả digest**, không phải chuỗi chứa dấu `<`/`>` trong message thật. `signature = hex(HMAC-SHA256(secret, UTF8(canonical)))`.
+The last line is a **digest placeholder**, not a literal string with `<`/`>` in a real message. `signature = hex(HMAC-SHA256(secret, UTF8(canonical)))`.
 
-### Không mơ hồ về delimiter
+### Delimiter unambiguity
 
-Một format dạng `method + path + body` không có độ dài hoặc dấu phân cách rõ ràng có thể cho hai bộ dữ liệu khác nhau nhưng **cùng chuỗi ghép**:
+A format like `method + path + body` without explicit lengths or clear delimiters can produce the **exact same concatenated string** from two different sets of inputs:
 
 ```text
 ("ab", "c")  → "abc"
 ("a", "bc")  → "abc"
 ```
 
-Thêm `LF` giữa các field giải quyết ví dụ trên **chỉ khi** các field không được chứa `LF` hoặc hợp đồng có escaping/length-prefix chuẩn. Nếu để header value chứa newline, chuỗi ghép có thể lại mơ hồ. Ngoài ra, cần phân biệt trường **không tồn tại** với trường **tồn tại nhưng rỗng** nếu server xử lý hai trường hợp khác nhau.
+Adding `LF` between fields solves this example **only if** fields cannot contain `LF` or the contract defines standard escaping/length-prefixing. If a header value were allowed to contain newlines, the concatenated string could become ambiguous again. Additionally, you must distinguish an **absent** field from a **present but empty** field if the server treats the two cases differently.
 
-Giải pháp thực tế là thiết kế schema chặt chẽ: số field cố định, thứ tự cố định, cú pháp field được giới hạn, parser từ chối giá trị mơ hồ. Các định dạng dựa trên length-prefix hoặc chuẩn ký HTTP có thể dùng khi cần mở rộng, nhưng hai phía vẫn phải thống nhất một phiên bản cụ thể.
+The practical solution is a strict schema: fixed field count, fixed ordering, constrained field syntax, and a parser that rejects ambiguous values. Length-prefixed formats or HTTP signing standards can be used when extensibility is required, though both sides must still agree on a specific version.
 
-## 5. Byte-level: thay đổi nhỏ có thể làm chữ ký khác
+## 5. Byte-level: tiny changes produce a different signature
 
-Một số cặp nhìn tương tự nhưng **khác input bytes**:
+Several pairs look similar yet have **different input bytes**:
 
-| Hai biểu diễn | Khác biệt cần lưu ý |
+| Two representations | Difference to note |
 | --- | --- |
-| `{"a":1}` so với `{ "a": 1 }` | Thêm space trong JSON; nếu ký raw body bytes, digest khác. |
-| `{"a":1,"b":2}` so với `{"b":2,"a":1}` | Thứ tự key trong JSON khác; object về mặt ngữ nghĩa có thể tương đương nhưng byte khác. |
-| `?a=1&b=2` so với `?b=2&a=1` | Query có thứ tự khác; một số server còn xử lý tham số trùng theo thứ tự. |
-| `/files/a%2Fb` so với `/files/a%2fb` | Khác byte percent-encoding; một router có thể giải mã giống nhau. |
-| `/café` (UTF-8) so với biểu diễn percent-encoded | Dùng raw target hay decoded path sẽ cho byte khác. |
-| `Content-Type: application/json` so với `application/json; charset=utf-8` | Header khác giá trị, có thể làm cách parse khác. |
-| Chuỗi kết thúc bằng `LF` so với không có `LF` cuối | Khác 1 byte `0A`, MAC khác. |
-| UTF-8 so với UTF-16LE cho cùng một chuỗi | Khác bytes; cả client và server phải cố định UTF-8. |
+| `{"a":1}` vs. `{ "a": 1 }` | Added spaces in JSON; when signing raw body bytes, the digest differs. |
+| `{"a":1,"b":2}` vs. `{"b":2,"a":1}` | Different JSON key order; semantically equivalent objects, but different bytes. |
+| `?a=1&b=2` vs. `?b=2&a=1` | Different query order; some servers also handle repeated params in order. |
+| `/files/a%2Fb` vs. `/files/a%2fb` | Different percent-encoding bytes; a router may decode them identically. |
+| `/café` (UTF-8) vs. percent-encoded form | Using raw target vs. decoded path produces different bytes. |
+| `Content-Type: application/json` vs. `application/json; charset=utf-8` | Different header value; may alter parsing behavior. |
+| String ending with `LF` vs. no trailing `LF` | Differs by 1 byte (`0A`), producing a different MAC. |
+| UTF-8 vs. UTF-16LE for the same string | Different bytes; both client and server must fix UTF-8. |
 
-Đối với Unicode, cùng một từ hiển thị trên giao diện có thể có nhiều dạng chuẩn hóa (ví dụ ký tự có dấu được mã hóa thành một code point hoặc base character + combining mark). Nếu **ký raw body**, hai dạng là hai thông điệp khác nhau. Không được để client chuẩn hóa một kiểu nhưng server chuẩn hóa kiểu khác. Nếu bài toán thực sự cần canonical JSON/Unicode, phải công bố **một canonicalization scheme được cả hai phía thực thi và kiểm thử**, rồi ký chính biểu diễn đó.
+For Unicode, the same visually displayed word can have multiple normalization forms (e.g., an accented character encoded as a single code point vs. a base character + combining mark). When **signing raw body bytes**, the two forms are two distinct messages. Never let the client normalize one way while the server normalizes another. If a problem genuinely requires canonical JSON/Unicode, you must publish **a single canonicalization scheme enforced and tested by both sides**, then sign that exact representation.
 
-**Đừng hash body đã parse rồi serialize lại** trừ khi hợp đồng ký định nghĩa rất rõ quy tắc canonical JSON. Với raw body signing, server phải dùng byte nhận thực tế và đảm bảo handler nghiệp vụ xử lý chính byte đó (hoặc snapshot không bị thay đổi).
+**Do not hash a parsed and re-serialized body** unless the signing contract explicitly specifies full canonical JSON rules. With raw body signing, the server must use the exact bytes received and ensure the business handler processes those exact bytes (or an unaltered snapshot).
 
-### Body rỗng và body không tồn tại
+### Empty body and absent body
 
-Hợp đồng cũng phải xử lý request không có payload. Với lựa chọn luôn ký digest của body:
+The contract must also handle requests without a payload. Under the option of always signing the body digest:
 
 ```text
 SHA-256(empty byte array)
 = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Nếu ứng dụng phân biệt `no body` và `Content-Length: 0`, hợp đồng cần chỉ rõ khác biệt đó. Với hợp đồng ví dụ, hai trường hợp đều có `bodyBytes` dài 0, trừ khi HTTP adapter cố tình bổ sung thành phần khác được ký.
+If the application distinguishes `no body` from `Content-Length: 0`, the contract must specify that distinction. Under the sample contract, both cases have a 0-length `bodyBytes` unless the HTTP adapter intentionally includes another signed component.
 
-## 6. Ví dụ Java 17+: dựng message bytes, ký và kiểm tra
+## 6. Java 17+ example: building message bytes, signing, and verifying
 
-Đoạn code dưới đây minh họa **điểm tạo message input** độc lập với framework HTTP. Phía server phải lấy các tham số từ **request thực nhận**, không dùng canonical string do client gửi. Lớp HTTP adapter cần từ chối duplicate signed headers, CR/LF injection, path bất thường, body quá lớn và mọi phiên bản request không phù hợp hợp đồng trước khi gọi code này.
+The code below demonstrates the **message input construction point** decoupled from an HTTP framework. The server must draw parameters from the **actual received request**, never using a canonical string sent by the client. The HTTP adapter layer must reject duplicate signed headers, CR/LF injection, abnormal paths, oversized bodies, and any request version violating the contract before calling this code.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -187,7 +187,7 @@ import javax.crypto.spec.SecretKeySpec;
 public final class HmacMessageInputDemo {
     private static final HexFormat HEX = HexFormat.of();
 
-    // Các tham số phải là snapshot từ request, theo đúng contract.
+    // Parameters must be a snapshot from the request, per contract.
     public static byte[] messageBytes(
             String method,
             String origin,
@@ -224,7 +224,7 @@ public final class HmacMessageInputDemo {
                 "x-timestamp:" + timestamp,
                 "x-nonce:" + nonce,
                 HEX.formatHex(bodyDigest));
-        // Chuỗi canonical được encode UTF-8, không thêm LF ở cuối.
+        // The canonical string is UTF-8 encoded, with no trailing LF.
         return canonical.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -232,7 +232,7 @@ public final class HmacMessageInputDemo {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c < 0x21 || c > 0x7E) {
-                return false; // Không cho space, CR, LF, control hoặc non-ASCII raw
+                return false; // Disallow spaces, CR, LF, control chars, or raw non-ASCII
             }
         }
         return true;
@@ -257,7 +257,7 @@ public final class HmacMessageInputDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Khóa cố định CHỈ dùng làm dữ liệu demo, không dùng thật.
+        // Fixed key ONLY for demo data, never for real use.
         byte[] demoSecret = HEX.parseHex(
                 "000102030405060708090a0b0c0d0e0f"
               + "101112131415161718191a1b1c1d1e1f");
@@ -296,38 +296,38 @@ public final class HmacMessageInputDemo {
 }
 ```
 
-Code trên cố tình đơn giản để cô lập **message construction**. Trong hệ thống thực, phần kiểm tra HTTP cần chặt hơn: kiểm tra percent-encoding hợp lệ, route được phép, query/header trùng, canonical timestamp thực sự parse được, key ID đang hoạt động và kích thước/kiểu body. Giá trị `rawTarget` phải đến từ API của HTTP stack bảo toàn dạng được ký; ví dụ `URI.getRawPath()` và `URI.getRawQuery()` có thể hữu ích ở phía client, nhưng phải kiểm thử khi framework/proxy đã decode URL. Đồng thời body phải được giữ bất biến sau xác minh hoặc handler phải dùng chính byte snapshot đã kiểm tra.
+The code above is intentionally minimal to isolate **message construction**. In a real system, HTTP checks must be stricter: validate percent-encoding, allowed routes, duplicate queries/headers, actually parseable canonical timestamps, active key IDs, and body size/type. The `rawTarget` value must come from an HTTP stack API that preserves the signed form; for instance, `URI.getRawPath()` and `URI.getRawQuery()` can help on the client side, but must be tested when frameworks/proxies decode URLs. Additionally, the body must remain immutable after verification or the handler must process the exact verified byte snapshot.
 
-Để kiểm tra riêng primitive HMAC-SHA256 (khác với kiểm tra format canonical), test vector **RFC 4231, case 1** dùng key gồm 20 byte `0x0b` và message ASCII `Hi There`:
+To test the HMAC-SHA256 primitive in isolation (distinct from testing canonical formatting), test vector **RFC 4231, case 1** uses a 20-byte key of `0x0b` and the ASCII message `Hi There`:
 
 ```text
 HMAC-SHA256 = b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ```
 
-Nếu thư viện tạo đúng HMAC cho test vector nhưng request thực vẫn có signature mismatch, nguyên nhân thường nằm ở **message bytes, contract hoặc đường đi HTTP**, không phải ở thuật toán HMAC.
+If the library produces the right HMAC for the test vector yet real requests still fail with a signature mismatch, the cause almost always lies in **message bytes, the contract, or the HTTP path**, not in the HMAC algorithm.
 
-## 7. Xác minh: bên nhận phải tính lại message input
+## 7. Verification: the receiver must recompute message input
 
-Quy trình server đề xuất:
+Recommended server flow:
 
-1. **Kiểm tra HTTP đầu vào:** giới hạn kích thước body, kiểm tra cú pháp method/target, từ chối header ký trùng hoặc có cách diễn giải không thống nhất. Không parse lại body rồi dùng bản serialize để hash.
-2. **Xác định phạm vi service:** tra key ID trong kho credential tin cậy và kiểm tra key còn hiệu lực, audience/route được phép; khóa khác môi trường/tenant phải bị từ chối.
-3. **Tự dựng canonical message:** lấy method, raw target, header đã được xác định và `SHA-256(bodyBytes)` **từ request server nhận**. Không lấy `messageBytes` hay `bodyHash` chưa xác minh từ client làm nguồn sự thật.
-4. **Tính HMAC:** dùng secret tương ứng, so sánh MAC đúng định dạng và bằng hàm hạn chế timing leak như `MessageDigest.isEqual`. Nếu sai thì từ chối.
-5. **Kiểm tra chống replay:** timestamp phải trong cửa sổ cho phép; nonce được ký và phải được ghi bằng thao tác **insert-if-absent nguyên tử** trong kho dùng chung sau khi signature hợp lệ.
-6. **Authorization và xử lý:** xác minh chữ ký chỉ là xác thực; tiếp tục kiểm tra quyền cho action/resource, sau đó xử lý **đúng body và target đã xác minh**.
+1. **Validate incoming HTTP:** enforce body size limits, validate method/target syntax, reject duplicate signed headers or headers with inconsistent interpretations. Never re-parse the body and hash the re-serialized version.
+2. **Determine service scope:** look up the key ID in a trusted credential store and check key validity, audience, and allowed routes; keys from other environments/tenants must be rejected.
+3. **Independently build canonical message:** take the method, raw target, defined headers, and `SHA-256(bodyBytes)` **from the request received by the server**. Never trust unverified `messageBytes` or `bodyHash` supplied by the client as source of truth.
+4. **Compute HMAC:** use the corresponding secret, compare the properly formatted MAC using a timing-leak-resistant function such as `MessageDigest.isEqual`. Reject on mismatch.
+5. **Check replay protection:** timestamp must fall within the allowed window; the nonce is signed and must be recorded using an **atomic insert-if-absent** operation in a shared store once the signature is valid.
+6. **Authorization and execution:** signature verification is only authentication; proceed to check permissions for the action/resource, then process the **exact verified body and target**.
 
-Ví dụ server có thể nhận nonce đã thấy khi client gửi lại một request hoàn toàn nguyên vẹn. **Message input và HMAC vẫn đúng**, nhưng **replay check phải từ chối**. Trường hợp request bị đánh cắp rồi chuyển tiếp trước request gốc, kho nonce thường chỉ biết chấp nhận bản đến đầu tiên; vì vậy còn cần bảo vệ kênh TLS và xác thực server để hạn chế tình huống relay.
+For example, the server may receive a previously seen nonce when a client resends an intact request. **Message input and HMAC are still valid**, yet the **replay check must reject it**. If a request is intercepted and forwarded ahead of the original request, a nonce store generally only accepts whichever arrives first; hence TLS channel protection and server authentication remain necessary to mitigate relay scenarios.
 
-Một hệ thống nhiều instance cần dùng nonce store chung với thao tác atomic; việc mỗi node chỉ giữ nonce trong bộ nhớ cục bộ sẽ cho phép replay trên node khác.
+A multi-instance system needs a shared nonce store with atomic operations; keeping nonces in each node's local memory permits replay against other nodes.
 
-### Timestamp và nonce có được ký hay chỉ được kiểm tra?
+### Are timestamp and nonce signed or only checked?
 
-**Phải làm cả hai.** Nếu nonce hoặc timestamp không nằm trong message input, kẻ tấn công có thể thay chúng mà không làm sai HMAC. Nếu có trong message input nhưng server **không kiểm tra** thời gian hoặc giá trị đã dùng, request nguyên vẹn vẫn có thể được phát lại. Có thể quy định thời gian lệch tối đa ±5 phút và nonce TTL đủ dài để phủ thời điểm request còn được nhận, nhưng giá trị cụ thể phụ thuộc yêu cầu hệ thống.
+**Both must be done.** If the nonce or timestamp is not in the message input, an attacker can alter them without breaking the HMAC. If they are in the message input but the server **does not verify** the timestamp window or previously used values, a verbatim request can still be replayed. You might specify a maximum skew of ±5 minutes and a nonce TTL long enough to cover the entire acceptance period, though exact values depend on system requirements.
 
-## 8. Proxy/gateway làm thay đổi message input thế nào?
+## 8. How do proxies/gateways alter message input?
 
-Trong triển khai:
+In deployment:
 
 ```text
 Client
@@ -338,59 +338,59 @@ Client
                └─ forward ──> Backend verifier / handler
 ```
 
-Server phải thống nhất **ranh giới ký**: canonical request được xác minh ở gateway hoặc backend, và đảm bảo dữ liệu đã ký tương ứng với dữ liệu ứng dụng thực thi. Những tình huống dễ sai:
+The server must establish a clear **signing boundary**: whether the canonical request is verified at the gateway or backend, ensuring the signed data matches what the application executes. Common failure modes:
 
-- **Path/query rewrite:** client ký `/v1/files/a%2Fb`, proxy chuyển thành `/v1/files/a/b`; hoặc proxy sắp xếp query. MAC có thể khác dù ứng dụng nghĩ hai path tương đương.
-- **Header normalization:** client ký `Content-Type` có khoảng trắng/parameter, nhưng gateway chuẩn hóa khác. Nếu ký nhiều header, cần có quy tắc trích xuất giá trị chính xác; tránh tin `X-Forwarded-Host` do client tự đặt.
-- **Compression/encoding:** client ký body đã nén nhưng backend tính digest trên body giải nén, hoặc ngược lại. Hai phía phải thống nhất byte payload tại điểm ký và điểm xử lý.
-- **HTTP/1.1 vs HTTP/2:** framing và biểu diễn method/path/header có thể khác, nhưng canonical message cần giống nhau theo contract đã quy định.
-- **Authority mismatch:** client ký một hostname/tenant nhưng gateway định tuyến sang service khác. Server phải kiểm tra origin/audience đã ký **khớp route đáng tin cậy**, không chỉ so sánh chuỗi do caller cung cấp.
+- **Path/query rewrite:** client signs `/v1/files/a%2Fb`, proxy turns it into `/v1/files/a/b`; or proxy reorders query params. The MAC may differ even if the app considers both paths equivalent.
+- **Header normalization:** client signs `Content-Type` with whitespace/parameters, while the gateway normalizes it differently. When signing multiple headers, define exact value-extraction rules; never trust client-supplied `X-Forwarded-Host`.
+- **Compression/encoding:** client signs a compressed body while backend hashes the decompressed body, or vice versa. Both sides must agree on the payload bytes at the signing and processing points.
+- **HTTP/1.1 vs. HTTP/2:** framing and method/path/header representations differ, yet the canonical message must match per contract.
+- **Authority mismatch:** client signs one hostname/tenant, while gateway routes to another service. The server must check that the signed origin/audience **matches trusted routing**, not just a caller-provided string.
 
-Không giải quyết lỗi bằng cách **bỏ body, URI hoặc header quan trọng khỏi message input**. Cần sửa hợp đồng và adapter để có cùng canonical bytes ở hai phía, hoặc chuyển điểm xác minh đến vị trí hợp lý rồi chuyển tiếp kết quả xác thực qua kênh bảo vệ và có phân quyền tin cậy.
+Never fix mismatches by **dropping the body, URI, or important headers from message input**. Fix the contract and adapters so both sides produce identical canonical bytes, or move verification to an appropriate boundary and forward the authentication result over a protected channel with trusted authorization.
 
-## 9. Những kiểm thử cần có
+## 9. Essential tests
 
-Hãy tạo một **golden fixture** gồm HTTP request mẫu, byte body, toàn bộ canonical string, MAC dự kiến và key ID. Kiểm tra cùng fixture trên client, gateway và backend; kết hợp kiểm thử thay đổi **một field mỗi lần**:
+Create a **golden fixture** containing a sample HTTP request, body bytes, full canonical string, expected MAC, and key ID. Validate the same fixture across client, gateway, and backend; combine with tests that mutate **one field at a time**:
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected result |
 | --- | --- |
-| Cùng key, cùng byte canonical message, thuật toán HMAC-SHA256. | Tạo cùng MAC 32 byte; verify thành công. |
-| Body đổi một byte, kể cả chỉ thêm space vào JSON. | Body digest và MAC thay đổi; chữ ký cũ thất bại. |
-| Đổi method, path, query, thứ tự query hoặc authority đã ký. | Chữ ký cũ thất bại hoặc request bị từ chối trước khi verify. |
-| `Content-Type`, key ID, timestamp hoặc nonce được ký bị sửa. | Chữ ký cũ thất bại. |
-| Header không nằm trong hợp đồng ký bị thay đổi. | MAC **có thể vẫn hợp lệ**; cần rà soát header có ảnh hưởng nghiệp vụ/bảo mật không. |
-| Input chứa CR/LF, signed header trùng hoặc raw target không hợp lệ. | Parser/adapter từ chối request mơ hồ. |
-| Một phiên bản có `LF` cuối canonical message, một phiên bản không có. | MAC khác: phát hiện sai quy tắc ghép byte. |
-| Client dùng hex, server nhầm sang Base64; hoặc uppercase hex không được phép. | Bị từ chối theo định dạng chữ ký; phải thống nhất encoding. |
-| Client ký JSON trước khi serialize, server hash byte body thực nhận. | Có thể sai MAC; ký byte được gửi thực tế. |
-| Gateway giải nén/chuyển mã hoặc rewrite URL trước verifier. | Fixture xuyên qua gateway giúp phát hiện byte ký và xử lý lệch nhau. |
-| Timestamp hết hạn hoặc nonce bị gửi lại, dù MAC đúng. | Chống replay từ chối. |
-| Key rotation: key ID cũ đã thu hồi hoặc scope không đúng. | Từ chối; không thử tất cả khóa một cách mù quáng. |
-| MAC đúng nhưng client không có quyền thực hiện thao tác. | Authorization từ chối. |
+| Same key, same canonical message bytes, HMAC-SHA256 algorithm. | Produces identical 32-byte MAC; verification succeeds. |
+| Body differs by one byte, even adding a space in JSON. | Body digest and MAC change; old signature fails. |
+| Method, path, query, query order, or signed authority changed. | Old signature fails or request is rejected before verification. |
+| Signed `Content-Type`, key ID, timestamp, or nonce altered. | Old signature fails. |
+| Header outside the signing contract modified. | MAC **may remain valid**; review whether the header affects business logic or security. |
+| Input contains CR/LF, duplicate signed headers, or invalid raw target. | Parser/adapter rejects ambiguous request. |
+| One version has trailing `LF` on canonical message, another does not. | Different MAC: catches byte-concatenation mismatch. |
+| Client uses hex, server expects Base64; or disallowed uppercase hex. | Rejected on signature format; encoding must match. |
+| Client signs JSON before serializing, server hashes received body bytes. | May produce MAC mismatch; sign the actually transmitted bytes. |
+| Gateway decompresses/transcodes or rewrites URL before verifier. | End-to-end fixture through gateway detects signed vs. processed byte drift. |
+| Expired timestamp or reused nonce, even with valid MAC. | Replay protection rejects. |
+| Key rotation: revoked key ID or wrong scope. | Rejected; never blindly try all keys. |
+| Valid MAC but client lacks permission for the operation. | Authorization rejects. |
 
-Khi điều tra `401 Invalid signature`, nên log **phiên bản canonical, key ID, loại lỗi, request ID, digest/chiều dài body nếu chính sách dữ liệu cho phép**; tuyệt đối không log shared secret hoặc token nhạy cảm. Có thể so sánh bản canonical trong môi trường thử nghiệm được kiểm soát, nhưng tránh đưa body nhạy cảm lên log production.
+When investigating `401 Invalid signature`, log **canonical version, key ID, error category, request ID, and body digest/length if data policy permits**; never log shared secrets or sensitive tokens. You may compare canonical strings in a controlled test environment, but avoid writing sensitive bodies to production logs.
 
-### Bài tập áp dụng
+### Applied exercise
 
-Cho request có body JSON và một chữ ký hợp lệ. Hãy lần lượt:
+Given a request with a JSON body and a valid signature, step through:
 
-1. Đổi `"amount":100000` thành `"amount":100001`, tính lại digest và kiểm tra chữ ký cũ.
-2. Đảo thứ tự hai tham số query mà không ký lại.
-3. Đưa body qua một middleware parse rồi serialize thêm khoảng trắng, sau đó so sánh byte đầu vào ở hai bên.
-4. Gửi lại nguyên request hai lần trong cửa sổ timestamp để quan sát kết quả HMAC và nonce store riêng biệt.
-5. Chuyển request qua proxy có path rewrite, ghi nhận chính xác field nào thay đổi trước khi vào verifier.
+1. Change `"amount":100000` to `"amount":100001`, recompute the digest, and test the old signature.
+2. Swap the order of two query parameters without re-signing.
+3. Pass the body through middleware that parses and re-serializes with extra whitespace, then compare input bytes on both sides.
+4. Send the exact same request twice within the timestamp window to observe HMAC and nonce store results separately.
+5. Route the request through a proxy with path rewriting and record exactly which field changes before reaching the verifier.
 
-Mỗi bài cần ghi rõ: **input bytes**, canonical string, MAC, kết quả replay/authorization và nguyên nhân chấp nhận hoặc từ chối. Đừng chỉ nhìn mã HTTP cuối cùng.
+For each task, document: **input bytes**, canonical string, MAC, replay/authorization outcome, and the exact reason for acceptance or rejection. Never look only at the final HTTP status code.
 
-## 10. Checklist thiết kế message input
+## 10. Message input design checklist
 
-- [ ] Hợp đồng ký quy định chính xác các field bảo vệ, phiên bản, thứ tự, encoding và dấu phân tách; tránh chuỗi ghép mơ hồ.
-- [ ] Method, URI/path/query, service/audience, header ảnh hưởng ngữ nghĩa và body được ký hoặc được ràng buộc bởi cơ chế bảo mật tương đương.
-- [ ] Khóa bí mật là tham số độc lập của HMAC; key ID được xác thực và key scope/rotation được kiểm soát.
-- [ ] Body hash được tính trên chính byte mà server xử lý; xác định rõ trường hợp body rỗng, encoding, nén và normalize JSON.
-- [ ] Server tự dựng message input từ request nhận được và so sánh chữ ký bằng hàm an toàn về thời gian; xử lý lỗi theo nguyên tắc fail closed.
-- [ ] Timestamp/nonce là field đã ký và được kiểm tra chống replay bằng kho nonce chia sẻ, thao tác nguyên tử.
-- [ ] Adapter/gateway từ chối header trùng, CR/LF injection, request-target không hợp lệ và metadata forwarding chưa đáng tin cậy.
-- [ ] Golden fixtures và negative tests bao phủ URI, header, body, proxy rewrite, encoding, replay, key rotation và authorization.
+- [ ] Signing contract specifies exact protected fields, version, order, encoding, and delimiters; avoids ambiguous concatenation.
+- [ ] Method, URI/path/query, service/audience, semantically significant headers, and body are signed or bound by equivalent security controls.
+- [ ] Secret key is an independent parameter to HMAC; key ID is validated and key scope/rotation are controlled.
+- [ ] Body hash is computed on the exact bytes processed by the server; empty body, encoding, compression, and JSON normalization are explicitly defined.
+- [ ] Server reconstructs message input from the received request and compares signatures with a timing-safe function; fails closed on errors.
+- [ ] Timestamp/nonce are signed fields checked for replay via a shared, atomic nonce store.
+- [ ] Adapter/gateway rejects duplicate headers, CR/LF injection, invalid request-targets, and untrusted forwarding metadata.
+- [ ] Golden fixtures and negative tests cover URI, headers, body, proxy rewrites, encoding, replay, key rotation, and authorization.
 
-**Điểm cần nhớ:** Độ an toàn của HMAC request authentication phụ thuộc mạnh vào việc **chọn đúng dữ liệu và chuyển chúng thành cùng một dãy byte ở client lẫn server**. HMAC không thể phát hiện thay đổi của thông tin bị bỏ ngoài message input, và một MAC chính xác cũng không chứng minh request còn mới hoặc caller có quyền. Canonical request, quy tắc HTTP end-to-end, chống replay và authorization phải phối hợp nhất quán.
+**Key point:** The security of HMAC request authentication depends heavily on **selecting the right data and converting it into the exact same byte sequence on both client and server**. HMAC cannot detect changes to data omitted from the message input, and a valid MAC alone does not prove a request is fresh or the caller is authorized. Canonical request, end-to-end HTTP rules, replay protection, and authorization must work together consistently.

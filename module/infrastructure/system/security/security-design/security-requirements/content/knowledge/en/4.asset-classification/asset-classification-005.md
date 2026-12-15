@@ -1,152 +1,152 @@
-# Tài sản cấu hình
+# Configuration Assets
 
-## 1. Tài sản cấu hình là gì?
+## 1. What Is a Configuration Asset?
 
-**Tài sản cấu hình** là các giá trị, quy tắc, tham chiếu và tập thiết lập điều khiển cách hệ thống được triển khai, kết nối, vận hành hoặc áp dụng chính sách. Chúng cần được nhận diện và bảo vệ vì thay đổi cấu hình có thể thay đổi hành vi bảo mật mà không cần sửa mã nguồn.
+**Configuration assets** are the values, rules, references, and setting bundles that control how a system is deployed, connected, operated, or how policies are applied. They must be identified and protected because configuration changes can alter security behavior without modifying source code.
 
-Ví dụ, cùng một phiên bản ứng dụng có thể bảo vệ hoặc làm lộ tài liệu tùy theo cấu hình kho tệp là riêng tư hay công khai. Cùng một dịch vụ xác thực có thể tin đúng hoặc sai nguồn danh tính tùy cấu hình nguồn phát hành và đối tượng nhận được chấp nhận. Tắt một nhóm sự kiện kiểm toán có thể làm mất khả năng giải thích các thao tác đặc quyền.
+For example, the same application version can protect or expose documents depending on whether the file store configuration is private or public. The same authentication service can trust the right or wrong identity source depending on configured accepted issuers and audiences. Turning off a group of audit events can eliminate the ability to explain privileged operations.
 
-Tài sản cấu hình có thể nằm trong tệp, cơ sở dữ liệu, dịch vụ quản lý cấu hình, biến môi trường, tham số khởi động, giao diện quản trị hoặc nền tảng triển khai. Việc không nhìn thấy một tệp có đuôi `.yml` hay `.properties` không có nghĩa hệ thống không có tài sản cấu hình ở nơi khác.
+Configuration assets can reside in files, databases, configuration management services, environment variables, startup arguments, admin interfaces, or deployment platforms. Not seeing a `.yml` or `.properties` file does not mean the system has no configuration assets elsewhere.
 
-Trong phân loại tài sản, cần trả lời ba câu hỏi:
+In asset classification, answer three questions:
 
-1. Cấu hình nào ảnh hưởng đến tài sản và chức năng nào?
-2. Ai có thể đọc, sửa, phê duyệt, áp dụng hoặc phục hồi cấu hình đó?
-3. Hậu quả là gì nếu cấu hình bị lộ, bị sửa sai, bị mất hoặc không được áp dụng nhất quán?
+1. Which configurations affect which assets and functions?
+2. Who can read, modify, approve, apply, or restore those configurations?
+3. What are the consequences if a configuration is disclosed, misconfigured, lost, or inconsistently applied?
 
-Kết quả phải giúp hình thành yêu cầu bảo mật cụ thể cho xác thực, phân quyền, dữ liệu, logging và phục hồi. Một danh sách tên tệp chưa đủ để thể hiện vai trò và rủi ro của tài sản cấu hình.
+The result must help form concrete security requirements for authentication, authorization, data, logging, and recovery. A list of filenames alone is insufficient to express the role and risk of configuration assets.
 
-## 2. Phạm vi: cấu hình rộng hơn thiết lập ứng dụng
+## 2. Scope: Configuration Extends Beyond Application Settings
 
-| Nhóm cấu hình | Ví dụ | Khả năng tác động bảo mật |
+| Configuration Category | Examples | Potential Security Impact |
 |---|---|---|
-| Danh tính và quan hệ tin cậy | Nguồn định danh được tin, điều kiện chấp nhận bằng chứng xác thực, thời hạn phiên. | Tin sai chủ thể hoặc kéo dài quyền truy cập ngoài chính sách. |
-| Phân quyền và cách ly | Chính sách quyền, phạm vi vai trò, điều kiện tenant, cấu hình cache quyết định. | Mở rộng quyền, truy cập chéo tenant hoặc thu hồi không đúng hạn. |
-| Bảo vệ dữ liệu | Quyền công khai của kho tệp, chính sách mã hóa, tham chiếu khóa, nơi xuất dữ liệu. | Lộ dữ liệu, không dùng được khóa hoặc ghi dữ liệu sang nơi không được phép. |
-| Mạng và kết nối | Tuyến gọi dịch vụ, cổng quản trị, endpoint phụ thuộc, danh sách nguồn được chấp nhận. | Mở đường vào mới, gửi dữ liệu sai đích hoặc bỏ qua điểm kiểm soát. |
-| Vận hành ứng dụng | Chế độ debug, feature flag, timeout, retry, giới hạn hàng đợi và tài nguyên. | Lộ thông tin chẩn đoán, bỏ nhánh kiểm tra hoặc làm cạn tài nguyên. |
-| Logging và giám sát | Loại sự kiện, trường được ghi, nơi nhận log, quyền đọc, thời hạn lưu, ngưỡng cảnh báo. | Mất dấu vết, rò rỉ dữ liệu qua log hoặc không phát hiện sự cố. |
-| Triển khai và chuỗi cung ứng | Workflow phát hành, tham số môi trường, manifest, cấu hình danh tính runtime. | Đưa mã hoặc quyền không phù hợp vào môi trường có dữ liệu nhạy cảm. |
-| Sao lưu và phục hồi | Lịch sao lưu, phạm vi dữ liệu, nơi lưu, quyền phục hồi và tham chiếu khóa. | Mất khả năng phục hồi, lộ bản sao hoặc khôi phục trạng thái quyền cũ. |
+| Identity and trust relationships | Trusted identity providers, assertion acceptance conditions, session lifetimes. | Trusting wrong subjects or extending access beyond policy. |
+| Authorization and isolation | Permission policies, role scopes, tenant conditions, decision cache settings. | Privilege escalation, cross-tenant access, or delayed revocation. |
+| Data protection | File store public permissions, encryption policies, key references, export destinations. | Data exposure, unusable keys, or writing data to unauthorized locations. |
+| Network and connectivity | Service call routes, admin ports, dependency endpoints, allowlisted sources. | Opening new entry paths, routing data to wrong destinations, or bypassing checkpoints. |
+| Application operations | Debug mode, feature flags, timeouts, retries, queue and resource limits. | Diagnostic exposure, skipping verification branches, or resource exhaustion. |
+| Logging and monitoring | Event types, logged fields, log sinks, read permissions, retention, alert thresholds. | Lost trails, data leakage via logs, or missed incidents. |
+| Deployment and supply chain | Release workflows, environment parameters, manifests, runtime identity configs. | Introducing improper code or permissions into environments with sensitive data. |
+| Backup and recovery | Backup schedules, data scope, storage locations, restore permissions, and key references. | Loss of recoverability, exposed copies, or restoring stale permission states. |
 
-Một số tài sản có thể thuộc nhiều nhóm. Chính sách quyền có thể được lưu như mã; workflow triển khai cũng là tài sản của chuỗi phát hành. Phân loại chéo giúp thấy trách nhiệm liên quan, không cần ép mỗi tài sản chỉ có một nhãn.
+Some assets may belong to multiple categories. Permission policies may be stored as code; deployment workflows are also release-chain assets. Cross-classification helps surface related responsibilities without forcing each asset under a single label.
 
-### 2.1. Cấu hình, dữ liệu nghiệp vụ và bí mật có quan hệ khác nhau
+### 2.1. Configuration, Business Data, and Secrets Have Different Relationships
 
-Mã khách hàng trong một hồ sơ thường là dữ liệu nghiệp vụ. Quy tắc xác định khách hàng nào thuộc tenant nào có thể là chính sách hoặc cấu hình điều khiển truy cập. Một giá trị trong bảng cơ sở dữ liệu có thể trở thành tài sản cấu hình nếu hệ thống dùng nó để quyết định hành vi.
+A customer ID in a profile is usually business data. Rules determining which customers belong to which tenant can be access-control policy or configuration. A value in a database table can become a configuration asset if the system uses it to govern behavior.
 
-Mật khẩu, token và khóa bí mật có thể xuất hiện trong một nguồn cấu hình nhưng phải được quản lý theo yêu cầu dành cho **bí mật**. Gọi chúng là “tham số cấu hình” không làm giảm mức bảo vệ cần thiết.
+Passwords, tokens, and secret keys may appear in a configuration source yet must be managed under requirements for **secrets**. Calling them "configuration parameters" does not lower the required protection level.
 
-Nên phân biệt giá trị bí mật với tham chiếu tới bí mật. Một ứng dụng có thể nhận mã tham chiếu và lấy bí mật bằng danh tính workload được cấp quyền. Tham chiếu vẫn có thể tiết lộ cấu trúc hoặc mục đích hệ thống, nhưng quyền đọc tham chiếu không được tự động trở thành quyền lấy giá trị bí mật.
+Distinguish secret values from secret references. An application can receive a reference ID and retrieve the secret using an authorized workload identity. References can still reveal system structure or purpose, yet permission to read a reference must not automatically become permission to retrieve the secret value.
 
-Không nên ghi bí mật vào kho mã hoặc ví dụ cấu hình chỉ để tiện triển khai. Nếu đã có sự cố lộ bí mật, xóa giá trị khỏi bản cấu hình hiện tại chưa làm các bản sao cũ mất hiệu lực; cần xử lý thông tin xác thực theo quy trình sự cố và vòng đời tương ứng.
+Do not record secrets in code repositories or configuration examples solely for deployment convenience. If a secret exposure incident occurs, deleting the value from the current configuration does not invalidate old copies; handle the credential per incident and lifecycle procedures.
 
-## 3. Phân biệt cấu hình khai báo với cấu hình đang có hiệu lực
+## 3. Distinguishing Declared Configuration from Effective Configuration
 
-Một tệp trong kho mã thể hiện cấu hình được khai báo, nhưng hành vi thực tế có thể còn chịu tác động của giá trị mặc định, cấu hình theo môi trường, biến môi trường, tham số khởi động và thay đổi động.
+A file in a code repository represents declared configuration, yet actual behavior may still be influenced by defaults, per-environment configs, environment variables, startup arguments, and dynamic updates.
 
 ```text
-Giá trị mặc định
-      + cấu hình nền
-      + cấu hình môi trường/tenant
-      + các nguồn ghi đè được phép
+Default values
+      + base configuration
+      + environment/tenant configuration
+      + permitted override sources
                      |
                      v
-           Hợp nhất và kiểm tra
+           Merge and validate
                      |
                      v
-        Cấu hình có hiệu lực tại runtime
+         Effective runtime configuration
                      |
                      v
-          Hành vi thực tế của hệ thống
+           Actual system behavior
 ```
 
-Thứ tự trong sơ đồ là mô hình khái niệm. Mỗi hệ thống phải công bố thứ tự ưu tiên thực tế của mình; không có một thứ tự chung đúng cho mọi framework hoặc nền tảng.
+The order in the diagram is a conceptual model. Each system must publish its actual precedence order; no single order holds true across all frameworks or platforms.
 
-### 3.1. Ba trạng thái cần theo dõi
+### 3.1. Three States to Track
 
-| Trạng thái | Nội dung | Ví dụ câu hỏi kiểm tra |
+| State | Meaning | Example Verification Question |
 |---|---|---|
-| Được khai báo | Giá trị trong nguồn dự kiến làm căn cứ. | Phiên bản cấu hình nào đã được phê duyệt? |
-| Được phân phối | Giá trị hoặc gói đã gửi đến môi trường và đối tượng đích. | Gói nào đến những instance nào? |
-| Có hiệu lực | Giá trị mà thành phần thực sự dùng để ra quyết định. | Instance đang dùng chính sách và tham số nào? |
+| Declared | Values in the intended authoritative source. | Which configuration version was approved? |
+| Distributed | Values or bundles delivered to target environments and objects. | Which bundle reached which instances? |
+| Effective | Values components actually use to make decisions. | Which policy and parameters is an instance currently using? |
 
-Một lần triển khai báo thành công không chứng minh mọi instance đã nạp cùng cấu hình. Một tệp đúng trong kho mã không chứng minh biến môi trường không ghi đè nó. Ngược lại, khác biệt có chủ đích giữa tenant hoặc môi trường không nhất thiết là sai lệch.
+A deployment reporting success does not prove every instance loaded the same configuration. A correct file in the repository does not prove environment variables are not overriding it. Conversely, intentional differences across tenants or environments are not necessarily drift.
 
-**Configuration drift**, hay sai lệch cấu hình, là khác biệt cần được đánh giá giữa trạng thái được quản lý và trạng thái thực tế. Muốn phát hiện đúng phải biết phần nào được phép khác, nguồn nào có thẩm quyền và quy tắc hợp nhất nào đang áp dụng.
+**Configuration drift** is a difference requiring evaluation between the managed state and actual state. Detecting it accurately requires knowing what is permitted to differ, which source is authoritative, and which merge rules apply.
 
-### 3.2. Giá trị mặc định cũng là quyết định bảo mật
+### 3.2. Default Values Are Also Security Decisions
 
-Nếu thiếu một trường chính sách, hệ thống sẽ dừng, dùng cấu hình đã xác nhận trước đó hay cho phép hành động? Nếu một phiên bản cũ không hiểu khóa mới, nó sẽ từ chối, bỏ qua hay đổi nghĩa cấu hình?
+If a policy field is missing, will the system halt, use a previously verified configuration, or allow the action? If an older version does not understand a new key, will it reject, ignore, or alter configuration meaning?
 
-Đây là yêu cầu cần đặc tả, không chỉ là chi tiết của bộ đọc tệp. Với thiết lập bảo vệ quan trọng, cấu hình thiếu hoặc không xác minh được không nên tự tạo một chế độ quyền rộng. Việc tiếp tục dùng phiên bản cũ chỉ phù hợp khi phiên bản đó vẫn đáp ứng điều kiện bảo vệ và giới hạn hiệu lực đã chấp nhận.
+This is a requirement needing specification, not merely a parser detail. For critical protection settings, missing or unverifiable configuration should not create a permissive mode by default. Continuing to use an older version is appropriate only when that version still satisfies accepted protection conditions and validity bounds.
 
-## 4. Phân loại theo bí mật, toàn vẹn và sẵn sàng
+## 4. Classifying by Confidentiality, Integrity, and Availability
 
-Không phải mọi cấu hình đều cần bí mật như nhau, nhưng nhiều cấu hình có yêu cầu toàn vẹn rất cao. Một danh sách endpoint công khai có thể không cần giữ kín, trong khi quyền sửa nó có thể cho phép chuyển dữ liệu sang đích khác.
+Not all configurations require equal confidentiality, yet many have very high integrity requirements. A public endpoint list may not require secrecy, whereas permission to modify it could redirect data to another destination.
 
-| Ví dụ tài sản | Tác động khi bị lộ | Tác động khi bị sửa | Tác động khi không dùng được |
+| Example Asset | Impact on Disclosure | Impact on Modification | Impact on Unavailability |
 |---|---|---|---|
-| Cấu hình quan hệ tin cậy xác thực | Có thể lộ cấu trúc định danh và điểm quản trị. | Có thể chấp nhận sai nguồn danh tính hoặc sai điều kiện. | Người dùng hợp lệ không đăng nhập được hoặc chức năng phải ngừng phục vụ. |
-| Chính sách cách ly tenant | Có thể lộ mô hình quyền và phạm vi dữ liệu. | Có thể làm dữ liệu tenant này truy cập được từ tenant khác. | Không đánh giá được quyền theo yêu cầu. |
-| Quy tắc công khai kho tệp xuất | Giá trị có thể ít bí mật hơn nội dung tệp. | Có thể mở đường đọc dữ liệu hàng loạt. | Luồng xuất/tải có thể không hoạt động đúng. |
-| Endpoint nhận log | Có thể lộ cấu trúc hạ tầng. | Có thể làm mất hoặc chuyển dấu vết sang nơi không được phép. | Điều tra và phát hiện sự cố bị ảnh hưởng. |
-| Cấu hình sao lưu và tham chiếu khóa | Có thể lộ vị trí bản sao và thông tin vận hành. | Có thể sao lưu sai dữ liệu, sai đích hoặc tạo bản sao không phục hồi được. | Không tạo được bản sao hoặc không phục hồi được khi cần. |
+| Authentication trust configuration | May reveal identity architecture and admin endpoints. | May accept wrong identity sources or conditions. | Valid users cannot sign in or functions must stop serving. |
+| Tenant isolation policy | May reveal permission model and data scope. | May make one tenant's data accessible from another tenant. | Unable to evaluate permissions for requests. |
+| Export store public-access rule | Value may be less secret than file contents. | May open bulk data read paths. | Export/download flows may fail to operate properly. |
+| Log ingestion endpoint | May reveal infrastructure structure. | May lose trails or redirect them to unauthorized sinks. | Incident investigation and detection are impaired. |
+| Backup config and key references | May reveal copy locations and operational details. | May back up wrong data, wrong destination, or produce unrecoverable copies. | Unable to create backups or restore when needed. |
 
-Mức độ cụ thể phải do bối cảnh xác định: dữ liệu được điều khiển, phạm vi ảnh hưởng, khả năng khai thác, giới hạn kỹ thuật và tác động nghiệp vụ. Không nên đánh dấu mọi cấu hình là công khai, cũng không cần tự động gán tất cả mức bí mật cao nhất.
+Specific levels must be determined by context: governed data, blast radius, exploitability, technical limits, and business impact. Do not mark every configuration public, nor automatically assign highest confidentiality to all of them.
 
-### 4.1. Xem xét phạm vi ảnh hưởng
+### 4.1. Examining Blast Radius
 
-Một thiết lập chỉ ảnh hưởng một tài liệu khác với một chính sách dùng chung toàn hệ thống. Một feature flag có thể tác động mọi tenant nếu được áp ở cấp toàn cục. Một timeout có thể làm lỗi sẵn sàng, nhưng nếu nhánh fallback cho phép truy cập khi timeout thì còn ảnh hưởng bí mật và toàn vẹn.
+A setting affecting only one document differs from a system-wide policy. A feature flag can affect every tenant if applied globally. A timeout can cause an availability error, yet if the fallback branch allows access on timeout, it also affects confidentiality and integrity.
 
-Cần hỏi cấu hình có thể:
+Ask whether the configuration can:
 
-- Thay đổi ai được tin, ai được cấp quyền hoặc cách kiểm tra quyền không?
-- Đưa dữ liệu, log hoặc bản sao lưu sang đích mới không?
-- Bỏ ghi nhận, giảm thời hạn lưu hoặc vô hiệu hóa cảnh báo không?
-- Thay đổi danh tính runtime hoặc quyền sử dụng khóa không?
-- Làm mất khả năng phục hồi hoặc khôi phục trạng thái không còn hợp lệ không?
+- Change who is trusted, who is granted permissions, or how permissions are checked?
+- Route data, logs, or backups to a new destination?
+- Suppress logging, shorten retention, or disable alerts?
+- Change runtime identity or key-usage permissions?
+- Break recoverability or restore no-longer-valid states?
 
-Một cấu hình có giá trị văn bản rất ngắn vẫn có thể là tài sản có tác động lớn. Kích thước tệp và số lượng tham số không phản ánh mức độ quan trọng.
+A configuration with very short text can still be a high-impact asset. File size and parameter count do not reflect importance.
 
-### 4.2. Phân loại cả tổ hợp thiết lập
+### 4.2. Classifying Combinations of Settings
 
-Các thiết lập riêng lẻ có thể hợp lệ nhưng kết hợp lại không đáp ứng yêu cầu. Ví dụ, tuổi tối đa của cache quyền, độ trễ phân phối thu hồi và tuổi của liên kết tải cùng ảnh hưởng thời gian người bị thu hồi còn truy cập được.
+Individual settings may be valid yet fail to meet requirements when combined. For example, maximum permission cache age, revocation distribution delay, and download link lifetime together affect how long a revoked user retains access.
 
-Chỉ kiểm tra `cacheAge <= revocationDeadline` chưa chứng minh toàn bộ đường truy cập đáp ứng thời hạn thu hồi. Cần xem các độ trễ, nhánh xử lý, thời điểm bắt đầu yêu cầu và đường tải thực tế.
+Checking only `cacheAge <= revocationDeadline` does not prove the entire access path meets the revocation deadline. Inspect delays, processing branches, request start times, and actual download paths.
 
-Vì vậy, danh mục nên nhận diện các nhóm cấu hình phải thay đổi và kiểm tra cùng nhau, thay vì coi từng khóa là hoàn toàn độc lập.
+Therefore, the inventory should identify configuration groups that must be changed and tested together rather than treating each key as wholly independent.
 
-## 5. Lập danh mục tài sản cấu hình
+## 5. Building a Configuration Asset Inventory
 
-### 5.1. Chọn đơn vị kiểm kê phù hợp
+### 5.1. Choosing the Right Inventory Granularity
 
-Có thể kiểm kê theo gói cấu hình có chung chủ sở hữu, vòng đời và phạm vi, đồng thời tách riêng những khóa ảnh hưởng trực tiếp đến kiểm soát bảo mật. Không cần tạo một hồ sơ quản trị cho mọi giá trị nhỏ nếu việc đó không giúp đánh giá rủi ro.
+You can inventory by configuration bundle sharing an owner, lifecycle, and scope while separating keys that directly affect security controls. There is no need to create a governance record for every minor value if doing so adds no risk-assessment value.
 
-Ví dụ, gói cấu hình dịch vụ tài liệu có thể là một tài sản; bên trong cần nhận diện riêng thiết lập cách ly tenant, đường xuất dữ liệu, chính sách khi lỗi và trường logging. Nếu cùng gói chứa bí mật, phải ghi rõ cơ chế tách và quản lý bí mật.
+For example, the document service configuration bundle can be one asset; inside it, separately identify tenant isolation settings, data export paths, failure policies, and logging fields. If the same bundle contains secrets, clearly record the separation and secret-management mechanism.
 
-### 5.2. Các trường cần có
+### 5.2. Required Fields
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Mã và mục đích | Định danh ổn định, hành vi nào được điều khiển. |
-| Phạm vi | Môi trường, tenant, dịch vụ, instance hoặc nhóm tài nguyên chịu tác động. |
-| Nguồn có thẩm quyền | Nơi quản lý bản khai báo được chấp nhận và bằng chứng phê duyệt. |
-| Các nguồn ghi đè | Biến môi trường, tham số khởi động, bảng cấu hình hoặc giao diện động nào được phép. |
-| Quy tắc ưu tiên và hợp nhất | Nguồn nào thắng, khóa nào không được ghi đè, xử lý thiếu hoặc mâu thuẫn. |
-| Chủ sở hữu | Ai xác định ý nghĩa nghiệp vụ/bảo mật; ai triển khai và vận hành. |
-| Quyền đọc/sửa/áp dụng | Danh tính nào được thực hiện từng loại hành động và trong phạm vi nào. |
-| Phân loại tác động | Bí mật, toàn vẹn, sẵn sàng cùng lý do và phạm vi ảnh hưởng. |
-| Phụ thuộc | Chính sách, schema, phiên bản ứng dụng, khóa, danh tính và tài sản liên quan. |
-| Vòng đời và phiên bản | Tạo, duyệt, phân phối, nạp, đổi, rollback, phục hồi và kết thúc sử dụng. |
-| Bằng chứng runtime | Cách xác định phiên bản và giá trị có hiệu lực mà không lộ dữ liệu bị cấm. |
-| Trạng thái xác minh | Đã xác minh, đề xuất hoặc chưa xác minh; căn cứ và câu hỏi còn mở. |
+| ID and purpose | Stable identifier, which behavior is controlled. |
+| Scope | Affected environments, tenants, services, instances, or resource groups. |
+| Authoritative source | Where accepted declared versions are managed and approval evidence. |
+| Override sources | Which environment variables, startup flags, config tables, or dynamic UIs are allowed. |
+| Precedence and merge rules | Which source wins, which keys cannot be overridden, handling of missing or conflicting values. |
+| Owners | Who defines business/security meaning; who deploys and operates. |
+| Read/edit/apply permissions | Which identities may perform each action type and within what scope. |
+| Impact classification | Confidentiality, integrity, availability with rationale and blast radius. |
+| Dependencies | Policies, schemas, application versions, keys, identities, and related assets. |
+| Lifecycle and versioning | Create, approve, distribute, load, change, roll back, recover, and retire. |
+| Runtime evidence | How to verify effective version and values without disclosing prohibited data. |
+| Verification status | Verified, proposed, or unverified; basis and open questions. |
 
-Không đưa giá trị bí mật vào bảng kiểm kê. Có thể lưu tham chiếu quản lý phù hợp và nêu rõ nơi cần quyền để tra cứu. Bản danh mục cũng cần được bảo vệ vì nó có thể mô tả các đường điều khiển quan trọng của hệ thống.
+Do not place secret values in the inventory table. Store appropriate management references and note where permissions are required for lookup. The inventory itself also needs protection because it describes critical control paths of the system.
 
-## 6. Ví dụ phân loại trong dịch vụ quản lý tài liệu
+## 6. Classification Example in a Document Management Service
 
-Giả sử dịch vụ phục vụ nhiều tenant, có tác vụ xuất tài liệu và kho tệp kết quả riêng tư. Một mô hình cấu hình khái niệm có thể là:
+Suppose a service serves multiple tenants, runs document export jobs, and uses a private result file store. A conceptual configuration model might look like:
 
 ```yaml
 configVersion: CFG-17
@@ -171,174 +171,174 @@ recovery:
   profileRef: DOCUMENT-RECOVERY-2
 ```
 
-Đây là schema giả định để giải thích tài sản, không phải cấu hình của một sản phẩm hay thư viện cụ thể. Các giá trị 30 giây, 60 giây và 24 giờ chỉ phục vụ ví dụ; dự án phải chọn chúng theo rủi ro, nhu cầu nghiệp vụ và khả năng vận hành.
+This is a hypothetical schema for explaining assets, not the configuration of any specific product or library. Values of 30 seconds, 60 seconds, and 24 hours are illustrative only; projects must select them based on risks, business needs, and operational capabilities.
 
-Các nhóm tài sản bên trong có thể được phân loại như sau:
+The asset groups inside can be classified as follows:
 
-| Mã | Tài sản cấu hình | Tác động nổi bật | Chủ sở hữu và điểm cần xác minh |
+| ID | Configuration Asset | Prominent Impact | Owners and Verification Points |
 |---|---|---|---|
-| CFG-ID-01 | Quan hệ tin cậy định danh | Toàn vẹn cao vì điều khiển ai được chấp nhận là chủ thể hợp lệ. | Chủ hệ thống định danh phối hợp ứng dụng; kiểm tra nguồn được tin và điều kiện chấp nhận. |
-| CFG-AZ-01 | Chính sách quyền và cách ly tenant | Bí mật và toàn vẹn dữ liệu phụ thuộc trực tiếp; sẵn sàng bị ảnh hưởng khi không đánh giá được quyền. | Chủ chính sách nghiệp vụ và nhóm thực thi; kiểm tra các đường đọc, xuất và tải. |
-| CFG-EX-01 | Kho tệp, quyền công khai và thời hạn lưu | Có thể làm lộ dữ liệu hàng loạt hoặc giữ dữ liệu lâu hơn mục đích. | Chủ dữ liệu cùng nhóm lưu trữ; đối chiếu cấu hình ứng dụng và quyền thực tế của kho. |
-| CFG-AU-01 | Hồ sơ kiểm toán | Ảnh hưởng khả năng quy trách nhiệm; có nguy cơ lộ dữ liệu qua sự kiện. | Chủ sự kiện và nền tảng logging; xác minh trường, đích nhận và quyền truy vấn. |
-| CFG-SC-01 | Tham chiếu thông tin xác thực lưu trữ | Có thể mở đường tới dữ liệu nếu bị thay sang danh tính quá rộng. | Chủ workload và kho bí mật; kiểm tra ai đổi tham chiếu và ai lấy giá trị. |
-| CFG-RC-01 | Hồ sơ phục hồi | Ảnh hưởng khả năng dùng lại dữ liệu, khóa và trạng thái quyền đúng chính sách. | Chủ dữ liệu và vận hành; xác minh bằng diễn tập. |
+| CFG-ID-01 | Identity trust relationships | High integrity because it controls who is accepted as a valid principal. | Identity system owner with application team; verify trusted sources and acceptance conditions. |
+| CFG-AZ-01 | Permission policy and tenant isolation | Data confidentiality and integrity depend directly; availability impacted if permissions cannot be evaluated. | Business policy owner and enforcing team; test read, export, and download paths. |
+| CFG-EX-01 | File store, public access, and retention | Can expose data in bulk or retain data beyond intended purpose. | Data owner with storage team; reconcile app config and actual store permissions. |
+| CFG-AU-01 | Audit profile | Affects accountability; risks data disclosure via events. | Event owner and logging platform; verify fields, sinks, and query permissions. |
+| CFG-SC-01 | Storage credential reference | Can open data paths if switched to an overly broad identity. | Workload owner and secret store; verify who changes references and who retrieves values. |
+| CFG-RC-01 | Recovery profile | Affects ability to reuse data, keys, and permission states per policy. | Data owner and operations; verify through drills. |
 
-Mức tác động trong bảng là nhận định cho hệ thống giả định. Hồ sơ thực tế phải nêu căn cứ, quy mô dữ liệu và giới hạn kiểm soát hiện có. “Tham chiếu đã tồn tại” không chứng minh đối tượng được tham chiếu an toàn; cấu hình còn phụ thuộc nội dung của chính sách, hồ sơ và tài nguyên đích.
+Impact levels in the table are assessments for a hypothetical system. Real profiles must state rationale, data scale, and existing control limits. "Reference exists" does not prove the referenced object is safe; configuration also depends on the contents of target policies, profiles, and resources.
 
-### 6.1. Một thay đổi nhỏ có thể chuyển mức rủi ro
+### 6.1. A Small Change Can Shift Risk Levels
 
-Đổi `allowPublicAccess` thành `true` có thể tạo đường đọc không còn đi qua API tải kiểm tra quyền. Đổi `credentialRef` sang một danh tính có quyền toàn hệ thống có thể mở rộng phạm vi của worker. Đổi endpoint log sang nơi nhận khác có thể làm mất hoặc tiết lộ bằng chứng.
+Changing `allowPublicAccess` to `true` can create a read path bypassing the permission-checking download API. Changing `credentialRef` to a system-wide identity can expand a worker's scope. Changing the log endpoint to another sink can lose or disclose evidence.
 
-Không nên chỉ kiểm tra rằng YAML có thể đọc được hoặc giá trị đúng kiểu Boolean. Cần kiểm tra ý nghĩa: với tệp xuất chứa tài liệu riêng tư, chính sách nào cho phép công khai, ai được thay đổi và đường tải thực tế sẽ bị tác động ra sao?
+Do not merely check that the YAML parses or that the value is a valid Boolean. Check semantics: for exports containing private documents, which policy allows public access, who may change it, and how are actual download paths affected?
 
-Trong ví dụ, mục tiêu thu hồi là giới hạn 60 giây cho các request mới theo hợp đồng. Cache 30 giây chỉ là một yếu tố. Cần kiểm chứng thêm độ trễ cập nhật quyền, cache khác, liên kết tải và các thành phần thực thi; không suy từ hai con số rằng mục tiêu chắc chắn đạt.
+In the example, the revocation target is a 60-second limit for new requests per contract. A 30-second cache is just one factor. Verify permission update latency, other caches, download links, and enforcing components; never conclude from two numbers alone that the target is guaranteed.
 
-## 7. Vòng đời và các bề mặt tác động
+## 7. Lifecycle and Attack Surfaces
 
-| Giai đoạn | Rủi ro cần xét | Nghĩa vụ bảo vệ cần phân công |
+| Stage | Risks to Consider | Protection Obligations to Assign |
 |---|---|---|
-| Tạo giá trị và mẫu cấu hình | Mặc định quá rộng, chép bí mật, thiếu chủ sở hữu. | Xác định schema, mặc định, phân loại và nguồn có thẩm quyền. |
-| Lưu và đề xuất thay đổi | Sửa trái phép, khó biết ai thay đổi hoặc thay đổi vì sao. | Giới hạn quyền, quản lý phiên bản, lưu ý định và phạm vi thay đổi. |
-| Phê duyệt | Người đề xuất tự thông qua thay đổi tác động cao bằng tài khoản khác. | Kiểm tra vai trò và tính độc lập theo chính sách, ghi căn cứ quyết định. |
-| Đóng gói và phân phối | Thay gói, sai môi trường, mất nguồn gốc hoặc trộn phiên bản. | Kiểm tra nguồn, tính toàn vẹn, đích áp dụng và tính tương thích. |
-| Hợp nhất và nạp | Nguồn ghi đè không được phép, khóa thiếu, phiên bản không hiểu giá trị. | Xác minh nguồn, schema, ngữ nghĩa và hành vi khi lỗi. |
-| Chạy và reload | Một số instance dùng giá trị cũ, thay đổi động vượt quy trình. | Theo dõi phiên bản hiệu lực, kết quả nạp và sai lệch. |
-| Rollback hoặc phục hồi | Đưa lại chính sách lỗi, bí mật hết hiệu lực hoặc quyền đã thu hồi. | Đánh giá lại theo các điều kiện bảo vệ hiện hành trước khi áp dụng. |
-| Kết thúc sử dụng | Bản sao cấu hình, quyền chỉnh sửa hoặc bí mật vẫn tồn tại. | Gỡ quyền, xử lý tham chiếu, bản sao và thời hạn lưu theo chính sách. |
+| Creating values and config templates | Overly broad defaults, copying secrets, missing owner. | Define schema, defaults, classification, and authoritative source. |
+| Storing and proposing changes | Unauthorized edits, unclear who changed what or why. | Restrict permissions, version control, record intent and change scope. |
+| Approval | Proposer self-approves high-impact changes via another account. | Check roles and independence per policy, record decision rationale. |
+| Packaging and distribution | Bundle substitution, wrong environment, lost provenance, or mixed versions. | Verify source, integrity, target scope, and compatibility. |
+| Merging and loading | Unauthorized override sources, missing keys, version fails to understand values. | Verify source, schema, semantics, and failure behavior. |
+| Running and reloading | Some instances use old values, dynamic changes bypass process. | Track effective versions, load results, and drift. |
+| Rollback or recovery | Reintroducing buggy policies, expired secrets, or revoked permissions. | Re-evaluate against current protection conditions before applying. |
+| Retirement | Configuration copies, edit permissions, or secrets persist. | Remove permissions, handle references, copies, and retention per policy. |
 
-Chủ thể có thể tác động gồm người quản trị ứng dụng, người quản lý nền tảng, người sửa workflow, danh tính triển khai, nhà cung cấp dịch vụ cấu hình và người có quyền phục hồi. Vì vậy, quyền chỉnh cấu hình thường là một dạng đặc quyền cần xuất hiện trong mô hình đe dọa.
+Actors able to affect configuration include app administrators, platform operators, workflow editors, deployment identities, config service vendors, and recovery operators. Thus, configuration-editing privileges are typically a form of privilege belonging in the threat model.
 
-Mã hóa tệp cấu hình giúp trong những điều kiện nhất định nhưng không thay thế kiểm soát ai được tạo, phân phối hoặc nạp giá trị. Một ứng dụng có quyền giải mã vẫn có thể bị điều khiển sai nếu nó tin một nguồn cấu hình không được phép.
+Encrypting configuration files helps under certain conditions, yet does not replace controlling who can create, distribute, or load values. An application with decryption capability can still be misdirected if it trusts an unauthorized configuration source.
 
-## 8. Chuyển phân loại thành yêu cầu bảo mật
+## 8. Translating Classification into Security Requirements
 
-### CFG-01 — Xác định được nguồn và phiên bản cấu hình có hiệu lực
+### CFG-01 — Identify Source and Effective Configuration Version
 
-> Với các nhóm cấu hình ảnh hưởng xác thực, phân quyền, dữ liệu, logging và phục hồi, hệ thống phải xác định được nguồn có thẩm quyền, các nguồn ghi đè được phép, quy tắc ưu tiên, phiên bản đã phê duyệt và phiên bản có hiệu lực trên từng đối tượng đích thuộc phạm vi. Việc quan sát không được đưa giá trị bí mật ra giao diện, log hoặc API chẩn đoán không được phép.
+> For configuration groups affecting authentication, authorization, data, logging, and recovery, the system must identify the authoritative source, permitted override sources, precedence rules, approved version, and effective version on each in-scope target. Observation must not expose secret values to unauthorized UIs, logs, or diagnostic APIs.
 
-**Tiêu chí chấp nhận:** dùng các giá trị khác nhau ở những nguồn được phép để kiểm tra thứ tự ưu tiên; thử nguồn ghi đè không được phép; đối chiếu bản được duyệt với giá trị runtime đã che dữ liệu nhạy cảm. Thiếu bằng chứng của một instance phải được thể hiện là chưa xác định, không tự coi là đã nạp đúng.
+**Acceptance criteria:** use differing values across permitted sources to test precedence order; attempt unauthorized override sources; compare approved version against runtime values with sensitive data masked. Missing evidence for an instance must appear as undetermined rather than assumed properly loaded.
 
-Có thể dùng mã phiên bản hoặc dấu vân tay cho phần cấu hình không chứa bí mật theo thiết kế. Không công bố hash của bí mật có không gian giá trị dễ đoán như một cách che dữ liệu; nên dùng tham chiếu phiên bản bí mật và quyền quan sát phù hợp.
+Version IDs or fingerprints may be used for configuration portions designed without secrets. Do not publish hashes of secrets with predictable value spaces as a masking approach; use secret version references and appropriate observation permissions.
 
-### CFG-02 — Thay đổi cấu hình theo đúng quyền và phê duyệt
+### CFG-02 — Configuration Changes Follow Proper Permissions and Approvals
 
-> Chỉ danh tính được ủy nhiệm mới được đề xuất, phê duyệt hoặc áp dụng cấu hình trong môi trường, tenant và tập khóa được giao. Các thay đổi tác động cao được liệt kê phải tuân thủ điều kiện xác thực và phê duyệt độc lập theo chính sách. Đường giao diện quản trị, API, pipeline và sửa trực tiếp hạ tầng không được tạo ngoại lệ ngầm cho cùng một nghĩa vụ.
+> Only delegated identities may propose, approve, or apply configurations within assigned environments, tenants, and key sets. Listed high-impact changes must obey authentication and independent approval conditions per policy. Admin UIs, APIs, pipelines, and direct infrastructure edits must not create implicit exceptions to the same obligation.
 
-**Tiêu chí chấp nhận:** người chỉ có quyền đọc không sửa được; quyền tenant A không thay cấu hình tenant B hoặc toàn cục; người đề xuất không tự vượt điều kiện độc lập bằng tài khoản liên kết khác. Thử cả đường thay đổi thông thường và đường vận hành được cho phép.
+**Acceptance criteria:** read-only users cannot edit; tenant A permissions cannot alter tenant B or global config; proposers cannot bypass independence via another linked account. Test both normal change paths and permitted operational paths.
 
-Không cần cùng một quy trình cho mọi tham số. Danh sách thay đổi tác động cao nên xuất phát từ phân loại tài sản: ví dụ nguồn tin cậy xác thực, cách ly tenant, quyền công khai, danh tính runtime, nơi nhận log và chính sách phục hồi.
+Not every parameter needs the same workflow. High-impact change lists should derive from asset classification: e.g., auth trust sources, tenant isolation, public permissions, runtime identities, log sinks, and recovery policies.
 
-### CFG-03 — Kiểm tra cấu trúc, ngữ nghĩa và tổ hợp trước khi áp dụng
+### CFG-03 — Validate Structure, Semantics, and Combinations Before Applying
 
-> Cấu hình bảo mật phải được kiểm tra nguồn, tính toàn vẹn phù hợp, schema, phạm vi môi trường và các ràng buộc ngữ nghĩa trước khi có hiệu lực. Giá trị thiếu, không nhận diện được hoặc không xác minh được không được tự chuyển thành quyền rộng hay đường truyền/lưu bản rõ. Các nhóm thiết lập liên quan phải được đánh giá cùng nhau theo yêu cầu bảo vệ.
+> Security configurations must be validated for source, appropriate integrity, schema, environment scope, and semantic constraints before taking effect. Missing, unrecognized, or unverifiable values must not convert into broad permissions or plaintext transit/storage. Related setting groups must be evaluated together against protection requirements.
 
-**Tiêu chí chấp nhận:** thử tệp đúng cú pháp nhưng sai phạm vi, bật công khai cho dữ liệu không được phép, tham chiếu chính sách không tồn tại, phiên bản không tương thích và tổ hợp không đáp ứng thu hồi. Hệ thống từ chối áp dụng hoặc giữ phiên bản đã xác nhận còn hợp lệ theo chính sách; phản hồi và trạng thái phải chỉ rõ kết quả thực tế.
+**Acceptance criteria:** test syntactically valid files with wrong scope, enabling public access on disallowed data, nonexistent policy references, incompatible versions, and combinations failing revocation bounds. The system rejects application or retains a still-valid verified version per policy; responses and statuses must indicate the actual outcome.
 
-Checksum đơn thuần chỉ hỗ trợ so sánh với bản tham chiếu. Muốn dựa vào nó để phát hiện thay gói, bản tham chiếu và đường kiểm tra phải đáng tin. Cơ chế xác thực nguồn hoặc phê duyệt cũng phải xét ai điều khiển khóa, pipeline và tài khoản áp dụng.
+Checksums alone only aid comparison against a reference. Relying on them to detect bundle substitution requires trusting both the reference and verification path. Source authentication or approval mechanisms must also consider who controls keys, pipelines, and applying accounts.
 
-### CFG-04 — Theo dõi áp dụng và phát hiện sai lệch
+### CFG-04 — Track Application and Detect Drift
 
-> Mỗi lần áp dụng phải ghi nhận phiên bản đích, đối tượng đích và kết quả nạp thực tế. Không báo hoàn tất cho phạm vi chưa có bằng chứng đáp ứng điều kiện triển khai. Với các khóa bảo mật được chỉ định, chênh lệch không được phép giữa trạng thái quản lý và trạng thái có hiệu lực phải được phát hiện, cảnh báo trong tối đa 10 phút ở điều kiện vận hành đã thống nhất.
+> Every application must record target version, target objects, and actual load outcome. Do not report completion for scopes lacking evidence that deployment conditions were met. For designated security keys, unauthorized divergence between managed state and effective state must be detected and alerted within at most 10 minutes under agreed operating conditions.
 
-**Tiêu chí chấp nhận:** sửa trực tiếp một giá trị ngoài quy trình, làm một instance không nhận bản mới và tạo một nguồn ghi đè trái phép. Quan sát được đối tượng bị ảnh hưởng, phiên bản và cảnh báo trong thời hạn. Khác biệt được cho phép theo môi trường/tenant không bị đánh đồng với sai lệch trái phép.
+**Acceptance criteria:** edit a value directly out of process, prevent one instance from receiving the new bundle, and introduce an unauthorized override source. Observe affected targets, versions, and alerts within the deadline. Permitted per-environment/tenant differences are not conflated with unauthorized drift.
 
-Mốc 10 phút chỉ là giả định trong bài. Phép đo cần chỉ rõ điểm bắt đầu, nơi quan sát, chu kỳ kiểm tra và trường hợp mất kết nối. Một thay đổi nguy hiểm vẫn có thể gây tác động trước khi được phát hiện; cảnh báo không thay thế việc chặn các đường sửa không được phép.
+The 10-minute mark is only an assumption in this lesson. Measurement must specify start point, observation point, check interval, and disconnect cases. A dangerous change can still cause impact before detection; alerting does not replace blocking unauthorized modification paths.
 
-### CFG-05 — Bảo vệ bí mật và bằng chứng thay đổi
+### CFG-05 — Protect Secrets and Change Evidence
 
-> Giá trị bí mật phải được quản lý theo vòng đời và chính sách riêng, với quyền lấy giá trị tách khỏi quyền xem tài liệu cấu hình khi có thể. Nhật ký thay đổi cấu hình phải liên kết được chủ thể, người phê duyệt nếu có, nguồn, môi trường, tài sản, phiên bản trước/sau và kết quả áp dụng. Không ghi bí mật hoặc toàn bộ bản cấu hình chưa được che vào log này.
+> Secret values must be managed under dedicated lifecycles and policies, separating value retrieval permissions from viewing configuration documents where possible. Configuration change logs must link actor, approver if any, source, environment, asset, before/after versions, and application outcome. Do not record secrets or full unmasked configs in these logs.
 
-**Tiêu chí chấp nhận:** đối chiếu quyền xem tham chiếu với quyền lấy bí mật; dùng dữ liệu đánh dấu để kiểm tra log, giao diện diff, chẩn đoán, bản xuất và hàng đợi lỗi thuộc phạm vi. Thay đổi hợp lệ và bị từ chối đều có bằng chứng theo tập sự kiện đã định, không nhầm “đã phê duyệt” với “đã có hiệu lực”.
+**Acceptance criteria:** verify reference-viewing permissions vs. secret-retrieval permissions; use tagged data to inspect logs, diff UIs, diagnostics, exports, and dead-letter queues in scope. Valid and rejected changes both emit evidence per defined events without confusing "approved" with "effective."
 
-Độ trễ truy xuất và thời hạn lưu bằng chứng cần được chốt theo mục đích điều tra. Các trường giá trị trước/sau chỉ được ghi khi phù hợp chính sách dữ liệu; có thể cần lưu diff đã che hoặc tham chiếu đến phiên bản được bảo vệ.
+Retrieval latency and evidence retention must be finalized per investigative needs. Before/after value fields are logged only when allowed by data policy; storing masked diffs or references to protected versions may be necessary.
 
-### CFG-06 — Rollback và phục hồi phải giữ điều kiện bảo vệ hiện hành
+### CFG-06 — Rollback and Recovery Must Preserve Current Protection Conditions
 
-> Trước khi áp lại cấu hình cũ hoặc khôi phục từ bản sao, hệ thống phải kiểm tra tính tương thích, nguồn được chấp nhận và các ràng buộc bảo mật còn hiệu lực. Không tái kích hoạt bí mật đã thu hồi, nguồn tin cậy đã loại bỏ hoặc quyền công khai không còn được phép chỉ vì chúng có mặt trong phiên bản trước. Chức năng nhạy cảm chỉ được mở lại sau khi điều kiện cần thiết được xác nhận.
+> Before reapplying old configuration or restoring from backup, the system must verify compatibility, accepted sources, and currently effective security constraints. Do not reactivate revoked secrets, removed trust sources, or disallowed public permissions merely because they existed in a prior version. Sensitive functions may reopen only after required conditions are confirmed.
 
-**Tiêu chí chấp nhận:** diễn tập phục hồi với cấu hình có tham chiếu bí mật đã ngừng dùng, chính sách quyền cũ và ứng dụng phiên bản khác. Kết quả phải phản ánh trạng thái áp dụng thực tế, không mở đường ngoài chính sách và đạt mục tiêu phục hồi đã chốt cho phạm vi sự cố.
+**Acceptance criteria:** recovery drill with configuration referencing retired secrets, stale permission policies, and another application version. Results must reflect actual applied state, open no out-of-policy paths, and meet finalized recovery targets for the incident scope.
 
-RTO là mục tiêu thời gian phục hồi; RPO là mục tiêu về khoảng mất dữ liệu tối đa tính theo thời gian. Với cấu hình, cần xác định riêng phần lịch sử thay đổi, trạng thái đã phê duyệt và trạng thái runtime nào phải phục hồi. Có bản sao tệp chưa chứng minh khôi phục được hành vi an toàn.
+RTO is the recovery time objective; RPO is the maximum acceptable time-based data loss objective. For configurations, separately specify which change history, approved states, and runtime states must be restored. Having a file copy does not prove safe behavior can be restored.
 
-## 9. Kiểm tra thay đổi theo một kịch bản xuyên suốt
+## 9. Testing Changes Against an End-to-End Scenario
 
-Giả sử một kỹ sư muốn giảm thời gian xử lý xuất tài liệu. Trong cùng đề xuất, người đó tăng thời hạn cache quyền và bật quyền công khai cho kho tệp để tải trực tiếp.
+Suppose an engineer wants to reduce document export processing time. In the same proposal, they increase permission cache lifetime and enable public access on the file store for direct downloads.
 
-### 9.1. Phân tích trước khi quyết định
+### 9.1. Analysis Before Deciding
 
-Thay đổi này tác động ít nhất CFG-AZ-01 và CFG-EX-01. Cần xem mục tiêu thu hồi, phạm vi dữ liệu trong tệp, các đường tải hiện có và cách thay đổi được ghi đè ở runtime. Không chỉ xét lợi ích độ trễ.
+This change impacts at least CFG-AZ-01 and CFG-EX-01. Review the revocation target, file data scope, existing download paths, and runtime overrides—not merely latency gains.
 
-Câu hỏi cần làm rõ gồm:
+Questions to clarify include:
 
-1. Cache mới còn đáp ứng giới hạn thu hồi trên toàn bộ đường truy cập không?
-2. Tải trực tiếp có còn kiểm tra quyền, hay việc có URL đã trở thành khả năng tải?
-3. Quyền công khai có áp cho tệp tạm, tệp cũ hoặc mọi tenant không?
-4. Những danh tính nào có thể thay thiết lập tương đương ở kho lưu trữ hoặc pipeline?
-5. Nếu chỉ một phần instance nhận cấu hình mới, các bất biến có còn được duy trì không?
-6. Có thể quay lại trạng thái bảo vệ mà không tái dùng bí mật hoặc chính sách đã hết hiệu lực không?
+1. Does the new cache still meet revocation limits across all access paths?
+2. Does direct download still check permissions, or has possessing the URL become download capability?
+3. Does public access apply to temporary files, old files, or all tenants?
+4. Which identities can alter equivalent settings in the storage service or pipeline?
+5. If only a subset of instances receives the new configuration, do invariants still hold?
+6. Can the system return to a protected state without reusing expired secrets or policies?
 
-Nếu một tổ hợp vi phạm yêu cầu, cần từ chối hoặc thiết kế lại. Việc thay đổi được đề xuất để cải thiện hiệu năng không tự tạo ngoại lệ cho mục tiêu bảo vệ dữ liệu.
+If a combination violates requirements, reject or redesign it. Changes proposed to improve performance do not create automatic exceptions to data protection goals.
 
-### 9.2. Ca chấp nhận minh họa
+### 9.2. Illustrative Acceptance Case
 
 ```text
-Cho trước:
-  Tệp xuất chứa tài liệu riêng tư của từng tenant.
-  Chính sách không cho kho tệp phục vụ công khai.
-  CFG-17 là phiên bản đã được chấp nhận.
+Given:
+  Export files contain per-tenant private documents.
+  Policy forbids the file store from serving publicly.
+  CFG-17 is the accepted version.
 
-Khi:
-  Một thay đổi hoặc nguồn ghi đè đặt allowPublicAccess thành true.
+When:
+  A change or override source sets allowPublicAccess to true.
 
-Thì:
-  Đường áp dụng được quản lý không đưa giá trị trái chính sách vào hiệu lực.
-  Nếu có sai lệch ở hạ tầng ngoài đường đó, hệ thống phát hiện theo hợp đồng.
-  Người không có quyền không tải được tệp qua các đường thuộc phạm vi kiểm chứng.
-  Có bằng chứng về nguồn thay đổi, đối tượng, phiên bản và kết quả xử lý.
+Then:
+  The managed deployment path does not put the policy-violating value into effect.
+  If infrastructure drift occurs outside that path, the system detects it per contract.
+  Unauthorized users cannot download files via in-scope verification paths.
+  Evidence exists of change source, target, version, and handling outcome.
 ```
 
-Ca này phải được bổ sung bằng thay đổi hợp lệ để chứng minh cơ chế quản lý không chỉ chặn mọi thay đổi. Cũng cần kiểm tra đường kho lưu trữ thực tế, không chỉ giá trị trong ứng dụng: một khóa `false` không bảo vệ được dữ liệu nếu hạ tầng vẫn công khai.
+This case must be complemented by a valid change to prove the governance mechanism does not merely block every change. Check the actual storage path too, not just the application setting: a `false` key does not protect data if underlying infrastructure remains public.
 
-## 10. Truy vết từ rủi ro đến yêu cầu và bằng chứng
+## 10. Traceability from Risks to Requirements and Evidence
 
-| Rủi ro | Tài sản liên quan | Yêu cầu | Bằng chứng phù hợp |
+| Risk | Related Assets | Requirements | Appropriate Evidence |
 |---|---|---|---|
-| Tin sai nguồn danh tính | CFG-ID-01 | CFG-02, CFG-03 | Kiểm thử quyền đổi cấu hình, điều kiện chấp nhận nguồn và hành vi khi thiếu/sai thiết lập. |
-| Truy cập chéo tenant hoặc thu hồi chậm | CFG-AZ-01 | CFG-01, CFG-03, CFG-04 | Đối chiếu cấu hình runtime, kiểm thử các đường quyền và sai lệch. |
-| Công khai tệp hoặc gửi dữ liệu sai đích | CFG-EX-01 | CFG-02, CFG-03, CFG-04 | Kiểm tra cấu hình ứng dụng, quyền hạ tầng và truy cập thực tế. |
-| Lộ bí mật hoặc mất dấu vết | CFG-SC-01, CFG-AU-01 | CFG-05 | Kiểm thử quyền lấy bí mật, dữ liệu bị cấm và liên kết sự kiện thay đổi. |
-| Khôi phục trạng thái bảo vệ không còn hợp lệ | CFG-RC-01 và các nhóm cấu hình được phục hồi | CFG-06 | Diễn tập có phiên bản, bí mật, quyền và nguồn tin cậy đã thay đổi. |
+| Trusting wrong identity source | CFG-ID-01 | CFG-02, CFG-03 | Config-edit permission tests, source acceptance conditions, and behavior on missing/invalid settings. |
+| Cross-tenant access or slow revocation | CFG-AZ-01 | CFG-01, CFG-03, CFG-04 | Runtime config reconciliation, permission-path tests, and drift tests. |
+| Public file exposure or misrouted data | CFG-EX-01 | CFG-02, CFG-03, CFG-04 | App config checks, infrastructure permissions, and actual access tests. |
+| Secret exposure or lost trails | CFG-SC-01, CFG-AU-01 | CFG-05 | Secret-retrieval permission tests, prohibited data checks, and linked change events. |
+| Restoring no-longer-valid protection state | CFG-RC-01 and restored config groups | CFG-06 | Drills featuring changed versions, secrets, permissions, and trust sources. |
 
-Mỗi dòng cần gắn chủ sở hữu, phạm vi và trạng thái bằng chứng. Chưa xác minh giá trị đang chạy phải được giữ là khoảng trống cần xử lý, không suy từ tài liệu rằng mọi instance đều đúng.
+Each row needs an owner, scope, and evidence status. Unverified running values must remain tracked as gaps to address rather than inferring from documentation that every instance is accurate.
 
-Bằng chứng cần ghi phiên bản ứng dụng, schema, cấu hình, nguồn ghi đè và môi trường. Kiểm tra đúng cú pháp, có quản lý bằng kho mã hoặc có mã hóa chưa đủ chứng minh hành vi đáp ứng yêu cầu. Kết quả một tập kiểm thử hữu hạn cũng không bao phủ mọi đường thay đổi có thể tồn tại.
+Evidence must record application version, schema, configuration, override sources, and environment. Valid syntax, source-control management, or encryption alone does not prove behavior meets requirements. A finite test suite also does not cover every possible change path.
 
-## 11. Những lỗi phân loại và quản lý thường gặp
+## 11. Common Classification and Management Mistakes
 
-| Nhận định hoặc cách làm | Vấn đề | Hướng xử lý |
+| Assumption or Practice | Problem | Remedy |
 |---|---|---|
-| “Cấu hình chỉ là dữ liệu kỹ thuật.” | Bỏ qua khả năng điều khiển quyền, dữ liệu và phục hồi. | Gắn mỗi nhóm cấu hình với hành vi, tài sản và tác động CIA. |
-| “Không có mật khẩu nên cấu hình không nhạy cảm.” | Có thể lộ cấu trúc hoặc cho phép tác động lớn khi bị sửa. | Đánh giá bí mật, toàn vẹn và sẵn sàng riêng theo bối cảnh. |
-| “Có trong kho mã là biết chính xác đang chạy gì.” | Bỏ sót giá trị mặc định, nguồn ghi đè và reload động. | Theo dõi khai báo, phân phối và hiệu lực cùng quy tắc ưu tiên. |
-| “Đúng YAML nên có thể triển khai.” | Chưa kiểm tra ngữ nghĩa, tham chiếu và tổ hợp thiết lập. | Xác minh các ràng buộc bảo mật trước khi áp dụng. |
-| “Ứng dụng ghi false nên kho chắc chắn riêng tư.” | Cấu hình hạ tầng thực tế có thể khác hoặc có đường công khai khác. | Đối chiếu các lớp và quan sát đường truy cập thực tế. |
-| “Rollback luôn đưa về trạng thái an toàn.” | Phiên bản cũ có thể chứa lỗi đã sửa, nguồn tin cậy hoặc bí mật đã thu hồi. | Kiểm tra lại theo điều kiện hiện hành trước khi áp lại. |
-| “In toàn bộ cấu hình để dễ hỗ trợ.” | Có thể lộ bí mật, endpoint, chính sách và thông tin khách hàng. | Cung cấp quan sát có quyền, che dữ liệu và nêu nguồn/phiên bản cần thiết. |
-| “Cảnh báo drift thay thế được kiểm soát thay đổi.” | Thiết lập nguy hiểm có thể có hiệu lực trước khi cảnh báo. | Kết hợp ngăn thay đổi trái phép, phát hiện và xử lý. |
+| "Configuration is just technical data." | Ignores its power to control permissions, data, and recovery. | Tie each config group to behaviors, assets, and CIA impacts. |
+| "No passwords, so configuration is not sensitive." | Can expose structure or allow major impact if altered. | Assess confidentiality, integrity, and availability separately by context. |
+| "It is in the repo, so we know exactly what is running." | Misses defaults, override sources, and dynamic reloads. | Track declared, distributed, and effective states along with precedence rules. |
+| "Valid YAML, so it can be deployed." | Fails to check semantics, references, and setting combinations. | Verify security constraints before applying. |
+| "App says false, so storage is definitely private." | Actual infrastructure settings may differ or another public path may exist. | Reconcile across layers and observe actual access paths. |
+| "Rollback always restores a safe state." | Older versions may contain fixed flaws, revoked trust sources, or revoked secrets. | Re-verify against current conditions before reapplying. |
+| "Print the entire config to ease support." | Can expose secrets, endpoints, policies, and customer info. | Provide authorized observation, mask data, and report needed sources/versions. |
+| "Drift alerts replace change controls." | Dangerous settings can take effect before alerting fires. | Combine preventing unauthorized edits, detection, and remediation. |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một nền tảng bổ sung tính năng tải tệp từ đối tác và lập chỉ mục tìm kiếm. Cấu hình gồm nguồn đối tác được tin, danh tính worker, nơi lưu tệp, chính sách quyền chỉ mục, mức logging và hồ sơ phục hồi. Một số giá trị được thay động qua trang quản trị, một số được đưa vào qua pipeline.
+A platform adds partner file ingestion and search indexing. Configurations include trusted partner sources, worker identities, file storage locations, index permission policies, logging levels, and recovery profiles. Some values change dynamically via an admin portal, while others enter through pipelines.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Nhận diện ít nhất sáu tài sản hoặc nhóm cấu hình, nêu hành vi mà chúng điều khiển.
-2. Tách giá trị thông thường, tham chiếu bí mật và giá trị bí mật; ghi quyền đọc/sửa/lấy giá trị tương ứng.
-3. Phân loại tác động bí mật, toàn vẹn và sẵn sàng cùng căn cứ; xác định nhóm có phạm vi ảnh hưởng lớn.
-4. Liệt kê nguồn có thẩm quyền, các nguồn ghi đè, thứ tự ưu tiên và cách quan sát giá trị có hiệu lực.
-5. Viết yêu cầu cho thay đổi nguồn tin cậy, quyền chỉ mục, lỗi nạp cấu hình và phục hồi bản cũ.
-6. Chọn một tổ hợp giá trị riêng lẻ hợp lệ nhưng có thể vi phạm yêu cầu; đề xuất kiểm chứng ở cả ứng dụng và hạ tầng.
-7. Lập ma trận nối rủi ro, tài sản, yêu cầu, chủ sở hữu và bằng chứng; ghi rõ những điểm chưa xác minh.
+1. Identify at least six configuration assets or groups and state the behaviors they control.
+2. Separate normal values, secret references, and secret values; record corresponding read/edit/retrieve permissions.
+3. Classify confidentiality, integrity, and availability impacts with rationale; identify groups with broad blast radius.
+4. List authoritative sources, override sources, precedence order, and how to observe effective values.
+5. Write requirements for trust-source changes, index permissions, config-load failures, and restoring old versions.
+6. Choose a combination of individually valid values that can violate a requirement; propose verification at both application and infrastructure layers.
+7. Build a matrix linking risks, assets, requirements, owners, and evidence; explicitly note unverified items.
 
-Một danh mục tốt không dừng ở nơi đặt tệp. Nó giải thích được cấu hình điều khiển điều gì, ai có thể tác động, giá trị nào thực sự có hiệu lực và bằng cách nào hệ thống giữ các điều kiện bảo vệ trong thay đổi, vận hành và phục hồi.
+A good inventory does not stop at where files are placed. It explains what the configuration controls, who can influence it, which values are actually effective, and how the system maintains protection conditions across changes, operations, and recovery.

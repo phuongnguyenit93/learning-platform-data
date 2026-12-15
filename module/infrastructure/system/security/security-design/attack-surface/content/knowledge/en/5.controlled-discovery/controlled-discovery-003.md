@@ -1,167 +1,167 @@
 # DNS discovery
 
-DNS là lớp định danh và định tuyến giúp người dùng, ứng dụng và dịch vụ tìm thấy nhau trên mạng. Một tên miền có thể dẫn đến website công khai, API, cổng quản trị, mail gateway, dịch vụ cloud hoặc hệ thống thử nghiệm. Các bản ghi DNS vì thế cung cấp manh mối quan trọng để nhận diện tài sản và điểm tiếp xúc của tổ chức.
+DNS is the naming and routing layer that helps users, applications, and services find one another on a network. A domain name can lead to a public website, API, administrative portal, mail gateway, cloud service, or test environment. DNS records therefore provide critical clues for identifying an organization's assets and exposure points.
 
-**DNS discovery (khám phá tài sản qua DNS)** là quá trình thu thập, xác minh và liên kết tên miền, hostname cùng các bản ghi DNS với tài sản và dịch vụ tương ứng trong một phạm vi được phép. Mục tiêu là xây dựng danh mục có thể kiểm chứng về những tên miền và điểm phân giải mà tổ chức sở hữu hoặc quản lý, phát hiện cấu hình không còn phù hợp và hiểu những dịch vụ có thể tiếp cận qua các tên đó.
+**DNS discovery** is the process of collecting, verifying, and linking domain names, hostnames, and DNS records to their corresponding assets and services within an authorized scope. The goal is to build a verifiable catalog of domain names and resolution points owned or managed by the organization, detect outdated configurations, and understand which services are reachable through those names.
 
-DNS discovery thuộc hoạt động quản lý attack surface vì hostname có thể để lộ ứng dụng, môi trường, nhà cung cấp, địa chỉ IP và quan hệ giữa các dịch vụ. Một tên cũ trỏ tới tài nguyên đã bị xóa, một bản ghi wildcard quá rộng hoặc một CNAME không còn đích hợp lệ có thể tạo ra rủi ro. Kết quả khám phá cần được xác minh với chủ sở hữu và hệ thống thực tế trước khi đưa ra kết luận.
+DNS discovery is part of attack surface management because hostnames can reveal applications, environments, providers, IP addresses, and inter-service relationships. An old name pointing to a deleted resource, an overly broad wildcard record, or a CNAME whose target is no longer valid can introduce risk. Discovery results must be verified with owners and actual systems before drawing conclusions.
 
-## 1. DNS và những thông tin có thể khám phá
+## 1. DNS and discoverable information
 
-DNS (Domain Name System) ánh xạ tên miền sang thông tin cần thiết để tìm dịch vụ. Khi người dùng truy cập app.example.com, resolver tra cứu DNS để tìm bản ghi phù hợp rồi trả lời theo cấu hình của zone và chính sách phân giải.
+DNS (Domain Name System) maps domain names to the information required to locate services. When a user accesses app.example.com, a resolver queries DNS for matching records and responds based on zone configuration and resolution policies.
 
-Một tên miền có thể có nhiều loại bản ghi. Mỗi loại cung cấp một phần thông tin khác nhau:
+A domain can have multiple record types. Each type provides a different piece of information:
 
-| Loại bản ghi | Chức năng | Giá trị đối với discovery |
+| Record type | Function | Value for discovery |
 |---|---|---|
-| A | Ánh xạ hostname sang địa chỉ IPv4 | Tìm địa chỉ IPv4 mà hostname đang phân giải tới |
-| AAAA | Ánh xạ hostname sang địa chỉ IPv6 | Phát hiện đường truy cập IPv6 có thể bị bỏ sót |
-| CNAME | Tạo bí danh trỏ tới hostname khác | Nhận diện phụ thuộc vào dịch vụ hoặc nhà cung cấp bên ngoài |
-| MX | Chỉ định máy chủ nhận email | Xác định hạ tầng email và nhà cung cấp liên quan |
-| NS | Chỉ định máy chủ DNS có thẩm quyền cho zone | Nhận diện nơi quản lý và phân giải zone |
-| SOA | Chứa thông tin quản trị và đồng bộ zone | Hỗ trợ xác định máy chủ chính, serial và thông tin quản trị DNS |
-| TXT | Lưu văn bản phục vụ nhiều mục đích | Có thể cho biết cấu hình xác minh tên miền, SPF hoặc thông tin dịch vụ |
-| SRV | Công bố máy chủ và cổng cho một dịch vụ | Tìm các dịch vụ được công bố theo tên dịch vụ |
-| CAA | Giới hạn tổ chức phát hành chứng thư cho tên miền | Hiểu chính sách phát hành chứng thư |
-| PTR | Ánh xạ địa chỉ IP ngược về hostname | Đối chiếu tên máy chủ khi quản lý vùng reverse DNS |
+| A | Maps a hostname to an IPv4 address | Find IPv4 addresses to which the hostname currently resolves |
+| AAAA | Maps a hostname to an IPv6 address | Detect IPv6 access paths that might otherwise be missed |
+| CNAME | Creates an alias pointing to another hostname | Identify dependencies on external services or providers |
+| MX | Specifies mail servers receiving email | Identify email infrastructure and related providers |
+| NS | Specifies authoritative DNS servers for a zone | Identify where a zone is managed and resolved |
+| SOA | Contains administrative and zone synchronization info | Helps identify primary server, serial, and DNS administration info |
+| TXT | Stores text for multiple purposes | May indicate domain verification, SPF, or service information |
+| SRV | Publishes host and port for a service | Find services published by service name |
+| CAA | Restricts certificate authorities permitted to issue for a domain | Understand certificate issuance policy |
+| PTR | Maps an IP address back to a hostname | Cross-check hostnames when managing reverse DNS zones |
 
-Không phải bản ghi nào cũng công khai hoặc được cấu hình cho mọi hostname. DNS nội bộ có thể trả lời khác DNS công khai; một số dịch vụ dùng service discovery riêng. Do đó, kết quả từ một resolver không đại diện cho toàn bộ góc nhìn của tổ chức.
+Not every record is public or configured for every hostname. Internal DNS may answer differently from public DNS; some services use separate service discovery. Therefore, results from a single resolver do not represent the organization's entire view.
 
-### 1.1. Domain, zone và hostname
+### 1.1. Domain, zone, and hostname
 
-- **Domain (tên miền):** tên trong không gian DNS, ví dụ example.com.
-- **DNS zone:** phần không gian tên được quản lý như một đơn vị cấu hình và ủy quyền. Một zone có thể chứa nhiều bản ghi và có thể ủy quyền một nhánh cho zone khác.
-- **Hostname:** tên của một máy chủ hoặc dịch vụ, ví dụ api.example.com.
-- **FQDN (Fully Qualified Domain Name):** tên đầy đủ xác định vị trí của một tên trong hệ thống DNS, ví dụ api.example.com.
-- **Subdomain:** tên nằm dưới một domain khác, ví dụ api.example.com là subdomain của example.com.
+- **Domain:** a name in the DNS namespace, e.g., example.com.
+- **DNS zone:** a portion of the namespace managed as a single unit of configuration and delegation. A zone can contain many records and delegate a branch to another zone.
+- **Hostname:** the name of a host or service, e.g., api.example.com.
+- **FQDN (Fully Qualified Domain Name):** the complete name identifying a location in the DNS hierarchy, e.g., api.example.com.
+- **Subdomain:** a name beneath another domain, e.g., api.example.com is a subdomain of example.com.
 
-Một domain có thể được chia thành nhiều zone hoặc được quản lý bởi nhiều nhà cung cấp. Việc biết domain gốc không có nghĩa tổ chức có quyền kiểm soát mọi subdomain hoặc mọi hostname liên quan. Cần xác minh quyền sở hữu và phạm vi ủy quyền trước khi kiểm thử.
+A domain can be split across multiple zones or managed by multiple providers. Knowing the root domain does not mean the organization controls every subdomain or related hostname. Verify ownership and delegation scope before testing.
 
-## 2. Vì sao DNS discovery quan trọng?
+## 2. Why is DNS discovery important?
 
-DNS thường phản ánh lịch sử triển khai và những thay đổi của hệ thống. Tên hostname có thể được tạo cho dự án thử nghiệm, migration, đối tác hoặc một dịch vụ tạm thời rồi bị quên sau khi dự án kết thúc.
+DNS often reflects deployment history and system changes. Hostnames may be created for experimental projects, migrations, partners, or temporary services and then forgotten after the project ends.
 
-DNS discovery giúp:
+DNS discovery helps:
 
-1. **Nhận diện hostname chưa có trong inventory:** tìm subdomain, API, môi trường staging, cổng quản trị hoặc dịch vụ phụ chưa được ghi nhận.
-2. **Liên kết tên với hạ tầng:** xác định hostname đang trỏ đến IP, load balancer, CDN, cloud resource hoặc nhà cung cấp nào.
-3. **Phát hiện cấu hình lỗi thời:** tìm bản ghi trỏ tới tài nguyên đã ngừng sử dụng, địa chỉ không còn được quản lý hoặc đích CNAME không còn tồn tại.
-4. **Hiểu phụ thuộc bên ngoài:** nhận diện email provider, CDN, SaaS, dịch vụ xác thực và các tích hợp được công bố qua DNS.
-5. **Hỗ trợ kiểm thử có phạm vi:** cung cấp danh sách hostname đã xác minh để nhóm kiểm thử biết hệ thống nào thuộc phạm vi được phép.
-6. **Theo dõi thay đổi:** phát hiện hostname mới, địa chỉ thay đổi, zone mới hoặc bản ghi bị xóa.
-7. **Ưu tiên gia cố:** tập trung vào tên miền công khai dẫn đến dịch vụ quan trọng, môi trường quản trị hoặc tài nguyên có dữ liệu nhạy cảm.
+1. **Identify uninventoried hostnames:** find subdomains, APIs, staging environments, administrative portals, or auxiliary services not yet recorded.
+2. **Link names to infrastructure:** identify which IP, load balancer, CDN, cloud resource, or provider a hostname points to.
+3. **Detect stale configurations:** find records pointing to decommissioned resources, unmanaged addresses, or CNAME targets that no longer exist.
+4. **Understand external dependencies:** identify email providers, CDNs, SaaS, authentication services, and integrations published via DNS.
+5. **Support scoped testing:** provide a verified list of hostnames so testing teams know which systems are within authorized scope.
+6. **Track changes:** detect new hostnames, changed addresses, new zones, or deleted records.
+7. **Prioritize hardening:** focus on public domains leading to critical services, administrative environments, or resources holding sensitive data.
 
-DNS discovery không tự xác định một hostname có lỗ hổng. Nó cung cấp dữ liệu để liên kết tên, tài sản, điểm tiếp xúc, chủ sở hữu và kiểm soát cần xác minh.
+DNS discovery does not by itself determine whether a hostname is vulnerable. It supplies data to connect names, assets, exposure points, owners, and controls that require verification.
 
-## 3. Xác định phạm vi và quyền trước khi khám phá
+## 3. Defining scope and authorization before discovery
 
-DNS discovery phải bắt đầu từ phạm vi được tổ chức cho phép. Việc một hostname có thể truy vấn công khai không chứng minh rằng người thực hiện có quyền kiểm thử hệ thống phía sau hostname đó.
+DNS discovery must begin with an organization-authorized scope. The fact that a hostname can be queried publicly does not prove the operator has permission to test the system behind that hostname.
 
-Trước khi thu thập, cần ghi rõ:
+Before collecting data, specify:
 
-- Domain gốc và các zone thuộc quyền quản lý của tổ chức.
-- Subdomain, tenant, tài khoản cloud và môi trường được bao gồm.
-- Những tên miền của đối tác hoặc nhà cung cấp bị loại trừ.
-- Nguồn dữ liệu được phép sử dụng, ví dụ hồ sơ nội bộ, passive DNS hoặc truy vấn DNS thông thường.
-- Hoạt động chủ động được phép, số lượng truy vấn, giới hạn tốc độ và khoảng thời gian.
-- Máy chủ DNS hoặc resolver được phép truy vấn.
-- Người phê duyệt, người liên hệ khi có sự cố và cách báo cáo phát hiện.
-- Điều kiện dừng nếu có dấu hiệu ảnh hưởng dịch vụ hoặc vượt khỏi phạm vi.
+- Root domains and zones under the organization's management.
+- Subdomains, tenants, cloud accounts, and environments included.
+- Partner or vendor domains excluded.
+- Authorized data sources, e.g., internal records, passive DNS, or standard DNS queries.
+- Permitted active operations, query counts, rate limits, and timeframes.
+- DNS servers or resolvers authorized for querying.
+- Approvers, incident contacts, and finding reporting channels.
+- Stop conditions if there are signs of service impact or scope drift.
 
-Nếu phạm vi chỉ cho phép thu thập thụ động và truy vấn DNS thông thường, không tự ý mở rộng sang quét cổng, kiểm thử ứng dụng, thử xác thực hoặc kiểm tra khai thác. Các hoạt động đó cần phạm vi và phê duyệt riêng.
+If scope allows only passive collection and standard DNS queries, do not unilaterally expand into port scanning, application testing, authentication attempts, or exploit checks. Those activities require separate scope and approval.
 
-### 3.1. Phân biệt khám phá thụ động và chủ động
+### 3.1. Distinguishing passive and active discovery
 
-| Phương pháp | Mô tả | Đặc điểm |
+| Method | Description | Characteristics |
 |---|---|---|
-| Passive DNS | Sử dụng dữ liệu phân giải được quan sát và lưu bởi nguồn dữ liệu | Ít tạo truy vấn trực tiếp tới hạ tầng mục tiêu; dữ liệu có thể trễ hoặc không đầy đủ |
-| Certificate Transparency | Tìm tên miền xuất hiện trong log chứng thư công khai | Có thể phát hiện hostname được nêu trong chứng thư; không chứng minh hostname còn hoạt động |
-| Hồ sơ nội bộ | Thu thập từ DNS provider, cloud inventory, IaC, CMDB và hồ sơ vận hành | Có thể cho biết quyền sở hữu và cấu hình có thẩm quyền |
-| Truy vấn DNS thông thường | Hỏi resolver về một tên hoặc loại bản ghi cụ thể | Xác minh trạng thái phân giải tại thời điểm truy vấn |
-| Khám phá danh sách tên có giới hạn | Kiểm tra các hostname được suy ra từ danh sách đã phê duyệt | Cần giới hạn tốc độ, số lượng và phạm vi domain |
-| Zone transfer | Nhận bản sao dữ liệu zone từ máy chủ có thẩm quyền | Chỉ thực hiện khi có quyền và được phê duyệt rõ ràng |
+| Passive DNS | Uses resolution data observed and stored by data providers | Generates little direct query traffic to target infrastructure; data may be delayed or incomplete |
+| Certificate Transparency | Finds domains appearing in public certificate logs | Can uncover hostnames listed in certificates; does not prove the hostname is still active |
+| Internal records | Collects from DNS providers, cloud inventory, IaC, CMDB, and operational records | Can indicate ownership and authoritative configuration |
+| Standard DNS queries | Queries a resolver for a specific name or record type | Verifies resolution status at query time |
+| Bounded name-list discovery | Checks hostnames derived from an approved list | Requires rate, count, and domain scope limits |
+| Zone transfer | Receives a copy of zone data from an authoritative server | Performed only when authorized and explicitly approved |
 
-Passive DNS và Certificate Transparency là nguồn gợi ý, không phải nguồn xác nhận cuối cùng. Dữ liệu có thể cũ, chứa hostname không thuộc quyền quản lý hoặc phản ánh tên đã ngừng hoạt động.
+Passive DNS and Certificate Transparency are suggestive sources, not final confirmation sources. Data may be stale, contain hostnames not under management, or reflect decommissioned names.
 
-### 3.2. Tránh mở rộng phạm vi ngoài ý muốn
+### 3.2. Avoiding unintended scope expansion
 
-Không nên suy ra quyền kiểm thử chỉ từ một kết quả DNS, một chứng thư hoặc một liên kết CNAME. Nếu một domain trỏ tới hạ tầng của nhà cung cấp, việc tổ chức sử dụng dịch vụ đó không đồng nghĩa tổ chức được phép kiểm thử hạ tầng của nhà cung cấp.
+Do not infer testing authorization solely from a DNS result, a certificate, or a CNAME link. If a domain points to a provider's infrastructure, the organization's use of that service does not mean the organization is authorized to test the provider's infrastructure.
 
-Khi phát hiện tên miền hoặc đích nằm ngoài phạm vi, ghi nhận mối quan hệ và chuyển cho chủ sở hữu xem xét. Không tiếp tục tương tác chủ động với hệ thống ngoài phạm vi.
+When encountering an out-of-scope domain or destination, record the relationship and escalate to the owner for review. Do not continue active interaction with out-of-scope systems.
 
-## 4. Nguồn dữ liệu cho DNS discovery
+## 4. Data sources for DNS discovery
 
-Một inventory đáng tin cậy nên kết hợp nhiều nguồn, đồng thời ghi lại nguồn và thời điểm thu thập.
+A reliable inventory should combine multiple sources while recording the source and collection timestamp.
 
-### 4.1. DNS provider và zone nội bộ
+### 4.1. DNS providers and internal zones
 
-Nguồn có thẩm quyền nhất thường là tài khoản quản lý DNS của tổ chức, dữ liệu export zone được cấp phép, cấu hình DNS-as-Code hoặc hệ thống quản lý hạ tầng. Các nguồn này có thể cung cấp:
+The most authoritative sources are typically the organization's DNS management accounts, authorized zone exports, DNS-as-Code configurations, or infrastructure management systems. These sources can provide:
 
-- Danh sách zone và hostname đã khai báo.
-- Loại bản ghi, giá trị, TTL và trạng thái.
-- Người hoặc nhóm quản lý zone.
-- Lịch sử thay đổi nếu nền tảng hỗ trợ.
-- Quan hệ ủy quyền giữa zone cha và zone con.
+- Declared zones and hostnames.
+- Record types, values, TTLs, and statuses.
+- Person or team managing the zone.
+- Change history if supported by the platform.
+- Delegation relationships between parent and child zones.
 
-Đây là nguồn quan trọng để xác định cấu hình mong muốn và chủ sở hữu. Tuy nhiên, một bản ghi có trong zone không chứng minh dịch vụ đích còn hoạt động hoặc được cấu hình an toàn.
+This is a key source for determining intended configuration and owners. However, a record existing in a zone does not prove the target service is still running or securely configured.
 
 ### 4.2. Passive DNS
 
-Passive DNS tổng hợp quan sát về câu trả lời DNS theo thời gian. Nó có thể giúp tìm hostname cũ, địa chỉ từng được sử dụng hoặc quan hệ giữa tên miền và IP.
+Passive DNS aggregates observations of DNS responses over time. It can help find legacy hostnames, previously used addresses, or relationships between domains and IPs.
 
-Khi sử dụng, cần lưu ý:
+When using it, note:
 
-- Dữ liệu có thể có độ trễ và thời gian lưu khác nhau.
-- Không phải mọi truy vấn đều được quan sát.
-- Một IP dùng chung có thể phục vụ nhiều tổ chức.
-- Bản ghi lịch sử không chứng minh tài sản vẫn hoạt động.
-- Cần tuân thủ điều kiện sử dụng và quyền truy cập của nguồn dữ liệu.
+- Data may have latency and varying retention periods.
+- Not all queries are observed.
+- A shared IP may serve multiple organizations.
+- Historical records do not prove an asset is still active.
+- Comply with the data source's terms of use and access permissions.
 
 ### 4.3. Certificate Transparency
 
-Certificate Transparency (CT) là hệ thống log công khai ghi nhận chứng thư số TLS. Tìm kiếm theo domain gốc có thể phát hiện hostname từng được đưa vào chứng thư, kể cả tên chưa xuất hiện trong danh mục hiện tại.
+Certificate Transparency (CT) is a public log system recording TLS certificates. Searching by root domain can reveal hostnames previously included in certificates, including names not yet present in current catalogs.
 
-CT log chỉ là nguồn khám phá. Chứng thư có thể đã hết hạn, bị thu hồi hoặc được cấp cho một hostname không còn được sử dụng. Cần đối chiếu với DNS hiện tại, cấu hình chứng thư và chủ sở hữu trước khi kết luận.
+CT logs are solely a discovery source. Certificates may be expired, revoked, or issued for hostnames no longer in use. Cross-check against current DNS, certificate configuration, and owners before drawing conclusions.
 
-### 4.4. Cloud inventory và cấu hình triển khai
+### 4.4. Cloud inventory and deployment configuration
 
-Đối chiếu DNS với:
+Reconcile DNS against:
 
-- Load balancer, ingress, API gateway và CDN.
-- Cloud resource, static hosting, object storage và managed service.
-- Kubernetes ingress, service và cấu hình service mesh.
-- Infrastructure as Code, pipeline triển khai và biến môi trường.
-- Certificate manager, WAF và cấu hình reverse proxy.
+- Load balancers, ingress, API gateways, and CDNs.
+- Cloud resources, static hosting, object storage, and managed services.
+- Kubernetes ingress, services, and service mesh configurations.
+- Infrastructure as Code, deployment pipelines, and environment variables.
+- Certificate managers, WAFs, and reverse proxy configurations.
 
-Việc đối chiếu giúp trả lời hostname đang trỏ đến tài nguyên nào và tài nguyên đó có owner hay không.
+Reconciliation helps answer which resource a hostname points to and whether that resource has an owner.
 
-### 4.5. Log và quan sát vận hành
+### 4.5. Operational logs and observations
 
-DNS resolver log, log gateway, log CDN và telemetry ứng dụng có thể cho biết hostname nào thực sự được sử dụng. Những nguồn này hữu ích để phân biệt cấu hình còn tồn tại với tên được gọi trong hoạt động thực tế.
+DNS resolver logs, gateway logs, CDN logs, and application telemetry can show which hostnames are actually being used. These sources help distinguish surviving configurations from names actively called in production operations.
 
-Log cần được xử lý theo chính sách quyền riêng tư và lưu giữ. Không đưa nội dung truy vấn hoặc dữ liệu nhạy cảm vào báo cáo nếu không cần thiết.
+Logs must be handled according to privacy and retention policies. Do not include query contents or sensitive data in reports unless necessary.
 
-## 5. Quy trình DNS discovery có kiểm soát
+## 5. Controlled DNS discovery workflow
 
-Một quy trình thực tế nên kết hợp dữ liệu cấu hình, nguồn thụ động và truy vấn xác minh trong phạm vi đã phê duyệt.
+A practical workflow should combine configuration data, passive sources, and verification queries within approved scope.
 
-### Bước 1: Xác nhận domain và zone được phép
+### Step 1: Confirm authorized domains and zones
 
-Lập danh sách domain gốc, zone con, tổ chức sở hữu, nhà cung cấp DNS và người liên hệ. Xác minh quyền quản lý bằng hồ sơ nội bộ hoặc xác nhận từ chủ sở hữu có thẩm quyền. Đánh dấu rõ các domain bên thứ ba và ngoại lệ.
+Compile root domains, child zones, owning organization, DNS provider, and contacts. Verify management authority via internal records or confirmation from an authorized owner. Clearly mark third-party domains and exceptions.
 
-### Bước 2: Thu thập hostname từ nguồn có sẵn
+### Step 2: Collect hostnames from available sources
 
-Lấy danh sách bản ghi từ DNS provider hoặc cấu hình DNS-as-Code. Bổ sung hostname từ CMDB, cloud inventory, certificate inventory, CT log và passive DNS trong phạm vi cho phép.
+Extract records from DNS providers or DNS-as-Code configurations. Supplement with hostnames from the CMDB, cloud inventory, certificate inventory, CT logs, and passive DNS within permitted scope.
 
-### Bước 3: Chuẩn hóa tên và loại bỏ trùng lặp
+### Step 3: Normalize names and deduplicate
 
-Chuẩn hóa chữ hoa/chữ thường, dấu chấm cuối FQDN và cách biểu diễn IDN nếu có. Giữ nguyên hostname gốc và nguồn phát hiện. Không gộp các tên khác nhau chỉ vì chúng đang phân giải tới cùng một IP.
+Normalize casing, trailing FQDN dots, and IDN representations if applicable. Retain the original hostname and discovery source. Do not merge distinct names simply because they currently resolve to the same IP.
 
-### Bước 4: Xác minh DNS hiện tại
+### Step 4: Verify current DNS
 
-Với từng hostname trong phạm vi, truy vấn các loại bản ghi cần thiết qua resolver được phép. Ghi lại câu trả lời, TTL, resolver, thời gian và trạng thái phân giải. Có thể đối chiếu với máy chủ DNS có thẩm quyền nếu quy trình cho phép.
+For each in-scope hostname, query necessary record types via an authorized resolver. Record answers, TTL, resolver, timestamp, and resolution status. Authoritative DNS servers may be cross-checked if procedures allow.
 
-Ví dụ truy vấn DNS thông thường cho domain tài liệu example.com:
+Example standard DNS queries for documentation domain example.com:
 
 ~~~bash
 dig example.com A
@@ -173,137 +173,137 @@ dig example.com SOA
 dig +dnssec example.com A
 ~~~
 
-Các lệnh trên minh họa cách hỏi resolver về bản ghi cụ thể; chúng không kiểm thử dịch vụ phía sau hostname. Thay domain ví dụ bằng domain thuộc phạm vi đã được phê duyệt và sử dụng resolver theo quy định của tổ chức.
+These commands illustrate querying a resolver for specific records; they do not test services behind the hostname. Replace the example domain with an approved in-scope domain and use the organization's designated resolver.
 
-### Bước 5: Phân giải quan hệ và liên kết tài sản
+### Step 5: Resolve relationships and link assets
 
-Theo dõi CNAME chain, IP đích, NS delegation và quan hệ giữa hostname với ứng dụng, cloud resource, API hoặc nhà cung cấp. Ghi rõ đích nội bộ hay bên thứ ba. Nếu hostname phân giải qua CDN hoặc load balancer dùng chung, không mặc định IP trả về là máy chủ riêng của tổ chức.
+Trace CNAME chains, destination IPs, NS delegations, and relationships between hostnames and applications, cloud resources, APIs, or providers. Note whether destinations are internal or third-party. If a hostname resolves via a CDN or shared load balancer, do not assume the returned IP is a dedicated organizational server.
 
-### Bước 6: Xác minh chủ sở hữu và trạng thái dịch vụ
+### Step 6: Verify owner and service status
 
-Đối chiếu hostname với đội sở hữu ứng dụng, cấu hình triển khai và người quản lý domain. Nếu cần kiểm tra dịch vụ phía sau, thực hiện riêng trong phạm vi kiểm thử đã được phê duyệt. Không coi câu trả lời DNS thành công là bằng chứng ứng dụng đang hoạt động bình thường hoặc an toàn.
+Reconcile the hostname with the application owning team, deployment configuration, and domain administrator. If testing behind-the-scenes services is needed, perform it separately within an approved testing scope. Do not treat a successful DNS response as proof that the application is functioning normally or securely.
 
-### Bước 7: Phân loại phát hiện và giao xử lý
+### Step 7: Classify findings and route for action
 
-Phân loại tên đang hoạt động, tên chưa xác minh, bản ghi lỗi thời, CNAME có dấu hiệu mồ côi, hostname không rõ owner và cấu hình cần rà soát. Ghi mức tin cậy, bằng chứng và hành động tiếp theo.
+Classify active names, unverified names, stale records, potentially orphaned CNAMEs, hostnames with unknown owners, and configurations needing review. Record confidence level, evidence, and next action.
 
-### Bước 8: Cập nhật inventory và lưu bằng chứng
+### Step 8: Update inventory and store evidence
 
-Lưu bản ghi đã chuẩn hóa, nguồn dữ liệu, thời điểm truy vấn, resolver và trạng thái xác minh. Gắn owner và ngày cần rà soát. Giữ lịch sử thay đổi để có thể so sánh theo thời gian.
+Store normalized records, data sources, query timestamps, resolvers, and verification status. Assign an owner and review date. Retain change history to enable comparisons over time.
 
-## 6. Các loại bản ghi cần chú ý
+## 6. Record types requiring attention
 
-### 6.1. A và AAAA
+### 6.1. A and AAAA
 
-A và AAAA cho biết hostname đang phân giải đến địa chỉ IPv4 hoặc IPv6. Cần kiểm tra cả hai vì một dịch vụ có thể được công bố qua IPv6 dù inventory cũ chỉ có IPv4.
+A and AAAA show the IPv4 or IPv6 address to which a hostname resolves. Both must be checked because a service may be published over IPv6 even if older inventories list only IPv4.
 
-Không nên kết luận rằng một IP là tài sản riêng của tổ chức chỉ từ bản ghi A/AAAA. IP có thể thuộc CDN, cloud load balancer, shared hosting hoặc nhà cung cấp. Cần xác minh quyền sở hữu và quan hệ dịch vụ qua nguồn có thẩm quyền.
+Do not conclude an IP is a dedicated organizational asset solely from an A/AAAA record. The IP may belong to a CDN, cloud load balancer, shared hosting, or provider. Verify ownership and service relationships via authoritative sources.
 
 ### 6.2. CNAME
 
-CNAME cho biết một hostname là bí danh của hostname khác. Điều này thường xuất hiện khi dùng CDN, SaaS, website hosting hoặc dịch vụ cloud.
+A CNAME indicates a hostname is an alias of another hostname. This commonly appears when using CDNs, SaaS, website hosting, or cloud services.
 
-Một CNAME trỏ tới đích không còn tồn tại hoặc tài nguyên nhà cung cấp đã bị giải phóng có thể tạo nguy cơ **dangling DNS**. Trong một số điều kiện, kẻ khác có thể đăng ký lại tài nguyên đích và nhận lưu lượng dành cho hostname cũ. Đây là tình huống cần xác minh với nhà cung cấp và chủ sở hữu, không phải bằng chứng rằng hostname chắc chắn có thể bị chiếm.
+A CNAME pointing to a target that no longer exists or a deallocated provider resource can create a **dangling DNS** risk. Under certain conditions, another party could re-register the target resource and receive traffic intended for the old hostname. This is a condition requiring verification with the provider and owner, not proof that the hostname can definitely be taken over.
 
-Khi phát hiện CNAME đáng ngờ:
+When a suspicious CNAME is detected:
 
-- Xác minh hostname còn được sử dụng không.
-- Xác định nhóm sở hữu và dịch vụ đích.
-- Kiểm tra trạng thái tài nguyên qua bảng điều khiển hoặc API quản trị được cấp quyền.
-- Nếu không còn sử dụng, gỡ hoặc cập nhật bản ghi theo quy trình thay đổi DNS.
-- Nếu vẫn cần sử dụng, khôi phục liên kết tới tài nguyên hợp lệ và xác minh quyền sở hữu.
+- Verify whether the hostname is still in use.
+- Identify the owning team and target service.
+- Check resource status via an authorized management console or API.
+- If no longer in use, remove or update the record via the DNS change process.
+- If still needed, restore linkage to a valid resource and verify ownership.
 
-Không đăng ký tài nguyên đích hoặc thực hiện thao tác chiếm quyền thử nghiệm khi chưa có phê duyệt rõ ràng.
+Do not register the target resource or perform takeover tests without explicit approval.
 
-### 6.3. MX và TXT
+### 6.3. MX and TXT
 
-MX giúp xác định hạ tầng nhận email. TXT thường được dùng cho SPF, xác minh domain, chính sách email và nhiều tích hợp khác. Các bản ghi này có thể tiết lộ nhà cung cấp hoặc cấu hình bảo mật.
+MX identifies email receiving infrastructure. TXT is commonly used for SPF, domain verification, email policies, and various integrations. These records can reveal providers or security configurations.
 
-Khi rà soát email, cần xem xét tính nhất quán của SPF, DKIM và DMARC cùng với nhà cung cấp thực tế. Không xóa TXT record chỉ vì không hiểu mục đích; có thể làm gián đoạn xác minh dịch vụ hoặc gửi nhận email. Hãy xác định owner trước khi thay đổi.
+When reviewing email, evaluate consistency of SPF, DKIM, and DMARC alongside actual providers. Do not delete a TXT record simply because its purpose is unclear; doing so may disrupt service verification or email delivery. Identify the owner before making changes.
 
-TXT record đôi khi chứa giá trị xác minh hoặc thông tin cấu hình. Không công bố lại các giá trị có thể hỗ trợ lạm dụng trong báo cáo công khai; chỉ lưu phần cần thiết trong hệ thống có kiểm soát.
+TXT records sometimes contain verification tokens or configuration details. Do not republish values that could aid abuse in public reports; store only necessary details in controlled systems.
 
-### 6.4. NS và SOA
+### 6.4. NS and SOA
 
-NS cho biết máy chủ DNS có thẩm quyền cho zone. SOA chứa thông tin quản trị và đồng bộ. Cần rà soát:
+NS indicates authoritative DNS servers for a zone. SOA contains administrative and synchronization metadata. Review:
 
-- Zone có được ủy quyền đúng tới nhà cung cấp đang quản lý không?
-- Máy chủ DNS có còn thuộc quyền kiểm soát của tổ chức hoặc nhà cung cấp hợp lệ không?
-- Zone con có owner và quy trình thay đổi riêng không?
-- Serial và thông tin SOA có nhất quán theo mô hình vận hành không?
-- Có bản ghi NS cũ hoặc delegation không còn được quản lý không?
+- Is the zone properly delegated to the managing provider?
+- Are the DNS servers still under control of the organization or an authorized provider?
+- Do child zones have distinct owners and change processes?
+- Are serial numbers and SOA details consistent with operational models?
+- Are there old NS records or unmanaged delegations?
 
-### 6.5. SRV, CAA và PTR
+### 6.5. SRV, CAA, and PTR
 
-SRV có thể công bố vị trí dịch vụ như hệ thống thoại, chat hoặc dịch vụ nội bộ. CAA thể hiện chính sách CA được phép cấp chứng thư cho domain. PTR hỗ trợ đối chiếu tên máy chủ qua reverse DNS.
+SRV can publish service locations such as voice, chat, or internal services. CAA expresses policy on which CAs are permitted to issue certificates for a domain. PTR supports cross-checking hostnames via reverse DNS.
 
-Các loại bản ghi này cần được diễn giải theo kiến trúc thực tế. Một SRV record không tự chứng minh dịch vụ có thể truy cập từ Internet; một PTR record cũng không phải nguồn xác nhận duy nhất về chủ sở hữu IP.
+These record types must be interpreted in the context of actual architecture. An SRV record does not prove a service is reachable from the Internet; a PTR record is likewise not the sole source of confirmation for IP ownership.
 
-## 7. Wildcard, split-horizon và DNSSEC
+## 7. Wildcards, split-horizon, and DNSSEC
 
 ### 7.1. Wildcard DNS
 
-Wildcard record có thể làm nhiều hostname chưa được khai báo riêng vẫn phân giải tới cùng một đích. Điều này hữu ích cho một số kiến trúc nhưng làm discovery khó hơn: câu trả lời DNS thành công không chứng minh hostname đó là một ứng dụng đã được triển khai.
+Wildcard records can cause many individually undeclared hostnames to resolve to the same destination. This is useful for certain architectures but complicates discovery: a successful DNS answer does not prove that the hostname represents a deployed application.
 
-Khi gặp wildcard, cần:
+When encountering wildcards:
 
-- Xác định wildcard được cấu hình ở zone nào và có mục đích gì.
-- So sánh hostname đã biết với tên ngẫu nhiên trong môi trường kiểm thử được phép để hiểu hành vi wildcard.
-- Đối chiếu với cấu hình ingress, virtual host và ứng dụng thực tế.
-- Không đưa mọi tên được wildcard phân giải vào inventory như một dịch vụ riêng.
+- Identify which zone has the wildcard configured and its purpose.
+- Compare known hostnames against random names in an authorized test environment to understand wildcard behavior.
+- Reconcile with ingress, virtual host, and actual application configurations.
+- Do not enter every wildcard-resolved name into the inventory as a separate service.
 
 ### 7.2. Split-horizon DNS
 
-Split-horizon DNS trả lời khác nhau tùy resolver, mạng hoặc vị trí của người truy vấn. Ví dụ, internal.example.com có thể phân giải thành địa chỉ private khi truy vấn từ mạng nội bộ nhưng không có câu trả lời công khai.
+Split-horizon DNS returns different answers depending on the resolver, network, or location of the querier. For example, internal.example.com may resolve to a private address when queried from the corporate network yet return no public answer.
 
-Để inventory đầy đủ, cần ghi rõ góc nhìn truy vấn: resolver công khai, resolver nội bộ, mạng VPN hoặc môi trường cloud. Chỉ ghi một câu trả lời mà không ghi nguồn có thể khiến nhóm hiểu sai phạm vi tiếp cận.
+For a complete inventory, explicitly record the query perspective: public resolver, internal resolver, VPN network, or cloud environment. Recording an answer without its source can cause teams to misunderstand reachability scope.
 
 ### 7.3. DNSSEC
 
-DNS Security Extensions (DNSSEC) bổ sung cơ chế xác thực tính toàn vẹn và nguồn gốc dữ liệu DNS thông qua chữ ký số trong chuỗi phân giải. DNSSEC giúp resolver xác minh câu trả lời có được ký hợp lệ theo chuỗi tin cậy hay không.
+DNS Security Extensions (DNSSEC) add integrity and origin authentication for DNS data via digital signatures along the resolution chain. DNSSEC helps validating resolvers verify whether an answer was validly signed according to the chain of trust.
 
-DNSSEC không mã hóa truy vấn DNS, không bảo vệ nội dung website và không thay thế TLS. Khi rà soát, cần kiểm tra việc ký zone, DS record ở zone cha, trạng thái xác thực và quy trình luân chuyển khóa. Cấu hình sai trong chuỗi DNSSEC có thể khiến resolver xác thực từ chối câu trả lời hợp lệ.
+DNSSEC does not encrypt DNS queries, does not protect website content, and does not replace TLS. When reviewing, check zone signing, DS records in the parent zone, validation status, and key rotation procedures. Misconfigurations in the DNSSEC chain can cause validating resolvers to reject valid answers.
 
-## 8. Rủi ro thường gặp được phát hiện qua DNS
+## 8. Common risks detected via DNS
 
-| Phát hiện | Vì sao cần quan tâm | Hướng xác minh |
+| Finding | Why it matters | Verification direction |
 |---|---|---|
-| Hostname không rõ owner | Không có nhóm chịu trách nhiệm theo dõi và gia cố | Đối chiếu CMDB, cloud inventory và nhóm triển khai |
-| Bản ghi trỏ tới IP cũ | Có thể dẫn tới tài nguyên không còn quản lý hoặc sai định tuyến | Kiểm tra quyền sở hữu IP và cấu hình hạ tầng |
-| Dangling CNAME | Có thể tham chiếu tới tài nguyên nhà cung cấp đã bị giải phóng | Xác minh trạng thái resource qua kênh quản trị được phép |
-| Subdomain thử nghiệm bị bỏ quên | Có thể chứa mã cũ, dữ liệu thử nghiệm hoặc cấu hình yếu | Xác nhận môi trường, owner và mục đích |
-| Wildcard quá rộng | Có thể khiến tên không tồn tại vẫn phân giải | Đối chiếu wildcard với virtual host và ứng dụng |
-| Delegation lỗi thời | Zone con có thể được quản lý sai hoặc mất kiểm soát | Xác minh NS, DS và chủ sở hữu zone |
-| TXT record cũ | Có thể để lại cấu hình xác minh hoặc thông tin tích hợp không còn cần | Xác nhận với owner trước khi thay đổi |
-| Thiếu AAAA hoặc quản lý IPv6 không rõ | Một đường tiếp cận có thể không được inventory theo dõi | Đối chiếu DNS với cấu hình mạng IPv6 |
-| DNSSEC không nhất quán | Có thể gây lỗi phân giải hoặc giảm khả năng xác thực câu trả lời | Kiểm tra chuỗi ký và DS qua resolver xác thực |
-| Hostname trỏ tới dịch vụ bên thứ ba | Có thể tạo phụ thuộc và rủi ro nhà cung cấp | Xác minh hợp đồng, cấu hình và dữ liệu trao đổi |
+| Hostname with unknown owner | No accountable team for monitoring and hardening | Reconcile CMDB, cloud inventory, and deployment teams |
+| Record pointing to old IP | May lead to unmanaged resources or misrouting | Check IP ownership and infrastructure configuration |
+| Dangling CNAME | May reference a deallocated provider resource | Verify resource status via authorized management channels |
+| Forgotten test subdomain | May contain old code, test data, or weak configurations | Confirm environment, owner, and purpose |
+| Overly broad wildcard | May cause non-existent names to resolve | Reconcile wildcard with virtual hosts and applications |
+| Stale delegation | Child zone may be mismanaged or lose control | Verify NS, DS, and zone owner |
+| Old TXT record | May leave verification configs or unneeded integration info | Confirm with owner before modifying |
+| Missing AAAA or unclear IPv6 governance | An access path may go untracked by inventory | Reconcile DNS with IPv6 network configuration |
+| Inconsistent DNSSEC | May cause resolution failures or weaken answer validation | Check signing chain and DS via validating resolvers |
+| Hostname pointing to third-party service | May create dependencies and vendor risk | Verify contracts, configurations, and exchanged data |
 
-DNS discovery phát hiện dấu hiệu cần điều tra. Mức độ rủi ro cuối cùng phải xét khả năng tiếp cận, giá trị tài sản, quyền, cấu hình dịch vụ và bằng chứng từ hệ thống có thẩm quyền.
+DNS discovery identifies signals requiring investigation. Final risk level must consider reachability, asset value, privileges, service configuration, and evidence from authoritative systems.
 
-## 9. Cấu trúc DNS inventory
+## 9. DNS inventory structure
 
-Một bản ghi hostname nên có đủ thông tin để nhóm vận hành nhận biết, xác minh và quản lý thay đổi.
+A hostname record should contain sufficient information for operations teams to identify, verify, and manage changes.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| FQDN | Tên đầy đủ | api.example.com |
-| Domain / zone | Zone quản lý | example.com |
-| Record type | Loại bản ghi | A, AAAA, CNAME |
-| Record value | Giá trị trả về | Địa chỉ IP hoặc hostname đích |
-| TTL | Thời gian cache câu trả lời | 300 giây |
-| Resolver / source | Nguồn truy vấn hoặc phát hiện | Resolver nội bộ, DNS provider |
-| First seen / last seen | Lần đầu và lần cuối quan sát | Ngày phát hiện, ngày xác minh |
-| Environment | Môi trường | Production, staging, development |
-| Service / asset | Ứng dụng hoặc tài sản liên quan | Checkout API |
-| Owner | Nhóm chịu trách nhiệm | Nhóm nền tảng thanh toán |
-| Provider | Nhà cung cấp DNS hoặc dịch vụ đích | DNS provider / CDN |
-| Exposure | Góc nhìn tiếp cận | Public, internal, split-horizon |
-| Status | Trạng thái xác minh | Active, stale, unknown, retired |
-| Evidence | Bằng chứng liên kết | Zone export, query result, IaC |
-| Review date | Ngày cần rà soát | Ngày theo chu kỳ nội bộ |
+| FQDN | Fully qualified domain name | api.example.com |
+| Domain / zone | Managing zone | example.com |
+| Record type | Record type | A, AAAA, CNAME |
+| Record value | Returned value | IP address or target hostname |
+| TTL | Answer cache duration | 300 seconds |
+| Resolver / source | Query or discovery source | Internal resolver, DNS provider |
+| First seen / last seen | First and last observation | Discovery date, verification date |
+| Environment | Environment | Production, staging, development |
+| Service / asset | Related application or asset | Checkout API |
+| Owner | Accountable team | Payments platform team |
+| Provider | DNS or target service provider | DNS provider / CDN |
+| Exposure | Access perspective | Public, internal, split-horizon |
+| Status | Verification status | Active, stale, unknown, retired |
+| Evidence | Linked evidence | Zone export, query result, IaC |
+| Review date | Next review due date | Date per internal cadence |
 
-Ví dụ bản ghi giả định:
+Illustrative hypothetical record:
 
 ~~~yaml
 fqdn: api.example.com
@@ -323,126 +323,126 @@ status: verified
 last_verified: 2026-11-20
 ~~~
 
-Inventory không nên chứa secret, token hoặc dữ liệu nhạy cảm. Nếu cần ghi nhận TXT record phục vụ xác minh, chỉ lưu metadata và tham chiếu được bảo vệ theo chính sách tổ chức.
+The inventory should not store secrets, tokens, or sensitive data. If verification TXT records must be noted, store only metadata and references protected under organizational policy.
 
-## 10. Đánh giá độ tin cậy của kết quả
+## 10. Assessing confidence of results
 
-Không phải mọi phát hiện đều có độ tin cậy như nhau. Có thể gắn mức bằng chứng:
+Not all findings have equal confidence. Evidence levels can be attached:
 
-- **Đã xác minh:** bản ghi được đối chiếu với zone có thẩm quyền và owner hoặc cấu hình triển khai.
-- **Có bằng chứng hỗ trợ:** xuất hiện trong nhiều nguồn độc lập, nhưng chưa xác nhận được quyền sở hữu hoặc trạng thái dịch vụ.
-- **Chưa xác minh:** chỉ xuất hiện trong nguồn thụ động, CT log hoặc quan sát lịch sử.
-- **Đã ngừng sử dụng:** owner xác nhận đã gỡ và có bằng chứng cấu hình hoặc trạng thái tương ứng.
+- **Verified:** record reconciled with authoritative zone and owner or deployment configuration.
+- **Corroborated:** appears across multiple independent sources, though ownership or service status is not yet confirmed.
+- **Unverified:** appears only in passive sources, CT logs, or historical observations.
+- **Retired:** owner confirms removal with matching configuration or status evidence.
 
-Khi ghi kết quả, cần lưu thời điểm, resolver, nguồn, loại truy vấn, câu trả lời và TTL. DNS có thể thay đổi theo thời gian, cache và vị trí địa lý. Cùng một hostname có thể trả nhiều địa chỉ hoặc câu trả lời khác nhau giữa các resolver.
+When recording results, store timestamp, resolver, source, query type, answer, and TTL. DNS can vary by time, cache, and geography. The same hostname may return multiple addresses or different answers across resolvers.
 
-Một số nguyên nhân khiến kết quả khác nhau:
+Reasons results may differ:
 
-- TTL và cache của resolver.
-- Geo-DNS hoặc load balancing.
-- Split-horizon và private DNS.
-- CDN hoặc anycast.
-- Cấu hình thay đổi trong lúc thu thập.
-- Bản ghi lịch sử từ passive DNS.
+- Resolver TTL and caching.
+- Geo-DNS or load balancing.
+- Split-horizon and private DNS.
+- CDN or anycast.
+- Configuration changes during collection.
+- Historical records from passive DNS.
 
-Vì vậy, một lần truy vấn không đủ để kết luận một hostname đã bị gỡ hoặc một tài nguyên đã ngừng hoạt động. Với phát hiện quan trọng, cần xác minh qua nguồn có thẩm quyền và lặp lại theo thời điểm phù hợp.
+Therefore, a single query is insufficient to conclude a hostname has been removed or a resource decommissioned. For critical findings, verify via authoritative sources and repeat at appropriate intervals.
 
-## 11. Theo dõi thay đổi DNS
+## 11. Monitoring DNS changes
 
-DNS là cấu hình động. Hostname mới có thể được thêm khi triển khai tính năng, địa chỉ IP có thể đổi khi chuyển cloud, và bản ghi cũ có thể còn lại sau migration.
+DNS configuration is dynamic. New hostnames may be added during feature rollouts, IP addresses may change during cloud migrations, and old records may linger after migration.
 
-Nên theo dõi:
+Monitor:
 
-- Zone mới hoặc thay đổi quyền quản lý zone.
-- Hostname mới và bản ghi mới được tạo.
-- Thay đổi A/AAAA, CNAME, MX, NS, TXT, SRV, CAA hoặc PTR.
-- Thay đổi TTL hoặc wildcard.
-- Thay đổi delegation, DS và trạng thái DNSSEC.
-- Bản ghi không còn khớp với cấu hình cloud hoặc IaC.
-- Hostname không có owner hoặc không được xác minh trong thời hạn.
+- New zones or changes in zone management permissions.
+- New hostnames and newly created records.
+- Changes to A/AAAA, CNAME, MX, NS, TXT, SRV, CAA, or PTR.
+- Changes to TTL or wildcards.
+- Changes to delegation, DS, and DNSSEC status.
+- Records no longer matching cloud configuration or IaC.
+- Hostnames without an owner or unverified past deadline.
 
-Có thể tích hợp kiểm tra DNS vào quy trình change management và CI/CD. Khi một bản ghi được thêm hoặc sửa, yêu cầu cần có owner, mục đích, môi trường, đích phân giải và phê duyệt phù hợp. Sau thay đổi, xác minh kết quả từ góc nhìn resolver cần thiết và cập nhật inventory.
+DNS checks can be integrated into change management and CI/CD workflows. When a record is added or modified, require an owner, purpose, environment, resolution target, and appropriate approval. After the change, verify results from the required resolver perspectives and update the inventory.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ hostname có owner và môi trường được xác định.
-- Tỷ lệ bản ghi được xác minh với zone có thẩm quyền.
-- Số bản ghi không rõ owner hoặc không còn khớp tài nguyên.
-- Số CNAME có đích không còn được xác minh.
-- Thời gian xử lý phát hiện DNS lỗi thời.
-- Số thay đổi DNS ngoài quy trình được phê duyệt.
+- Percentage of hostnames with identified owner and environment.
+- Percentage of records verified against authoritative zones.
+- Number of records with unknown owners or no longer matching resources.
+- Number of CNAMEs with unverified targets.
+- Resolution time for stale DNS findings.
+- Number of DNS changes outside approved processes.
 
-## 12. Xử lý phát hiện và thay đổi an toàn
+## 12. Handling findings and safe remediation
 
-Không nên xóa hoặc sửa bản ghi chỉ vì một công cụ đánh dấu là bất thường. Một bản ghi có thể đang phục vụ hệ thống cũ, quy trình email, xác minh nhà cung cấp hoặc luồng khôi phục.
+Do not delete or modify a record simply because a tool flagged it as anomalous. A record may serve a legacy system, email flow, vendor verification, or recovery workflow.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Ghi nhận phát hiện, nguồn, thời điểm và bằng chứng.
-2. Xác định owner của domain, zone và dịch vụ đích.
-3. Xác minh bản ghi còn được sử dụng qua cấu hình, log và trao đổi với owner.
-4. Đánh giá tác động nếu xóa, sửa hoặc để nguyên.
-5. Chọn hành động: giữ và ghi nhận, sửa đích, thu hẹp cấu hình, hoặc gỡ theo change process.
-6. Có kế hoạch khôi phục nếu thay đổi gây ảnh hưởng.
-7. Xác minh sau thay đổi từ resolver và hệ thống phụ thuộc.
-8. Cập nhật inventory, trạng thái finding và bằng chứng hoàn tất.
+1. Record the finding, source, timestamp, and evidence.
+2. Identify the owner of the domain, zone, and target service.
+3. Verify whether the record is still used via configuration, logs, and discussion with the owner.
+4. Assess the impact of deleting, modifying, or keeping it.
+5. Choose action: retain and document, fix target, narrow configuration, or remove via change process.
+6. Have a rollback plan in case the change causes impact.
+7. Verify after the change from resolvers and dependent systems.
+8. Update the inventory, finding status, and completion evidence.
 
-Với phát hiện có dấu hiệu chiếm quyền hoặc rò rỉ, cần chuyển tới nhóm ứng phó theo quy trình tổ chức. Tránh tự thực hiện thao tác trên tài nguyên của nhà cung cấp hoặc bên thứ ba khi chưa có quyền rõ ràng.
+For findings indicating potential hijacking or leaks, escalate to the response team per organizational process. Avoid taking actions on vendor or third-party resources without explicit authorization.
 
-## 13. Checklist DNS discovery
+## 13. DNS discovery checklist
 
-Trước khi kết thúc một đợt discovery, hãy kiểm tra:
+Before concluding a discovery cycle, check:
 
-- [ ] Domain, zone và phạm vi được phê duyệt rõ ràng.
-- [ ] Domain của bên thứ ba và ngoại lệ được đánh dấu.
-- [ ] Nguồn thụ động, nguồn nội bộ và resolver truy vấn được ghi nhận.
-- [ ] Hostname và bản ghi A, AAAA, CNAME, MX, NS, SOA, TXT, SRV, CAA và PTR được xem xét khi phù hợp.
-- [ ] CNAME chain, wildcard, delegation và split-horizon được đánh giá.
-- [ ] IPv4 và IPv6 được đối chiếu.
-- [ ] DNSSEC được xem xét nếu zone có sử dụng.
-- [ ] Hostname được liên kết với ứng dụng, tài sản, môi trường và owner.
-- [ ] Phát hiện lịch sử được xác minh trước khi xem là tài sản đang hoạt động.
-- [ ] Dangling record và hostname không rõ owner được giao xử lý.
-- [ ] Không có tương tác chủ động ngoài phạm vi hoặc vượt giới hạn đã phê duyệt.
-- [ ] Inventory có nguồn, thời điểm, bằng chứng và ngày rà soát tiếp theo.
+- [ ] Domains, zones, and scope are clearly approved.
+- [ ] Third-party domains and exceptions are marked.
+- [ ] Passive sources, internal sources, and query resolvers are recorded.
+- [ ] Hostnames and A, AAAA, CNAME, MX, NS, SOA, TXT, SRV, CAA, and PTR records are reviewed as appropriate.
+- [ ] CNAME chains, wildcards, delegations, and split-horizon are evaluated.
+- [ ] IPv4 and IPv6 are reconciled.
+- [ ] DNSSEC is reviewed if the zone uses it.
+- [ ] Hostnames are linked to applications, assets, environments, and owners.
+- [ ] Historical findings are verified before treating them as active assets.
+- [ ] Dangling records and hostnames with unknown owners are routed for handling.
+- [ ] No active interaction occurred outside scope or approved limits.
+- [ ] Inventory includes source, timestamp, evidence, and next review date.
 
-## 14. Ví dụ thực hành: rà soát domain của một ứng dụng
+## 14. Practical example: reviewing an application's domains
 
-Giả sử tổ chức quản lý example.com và được phép rà soát các zone của mình. Một đợt DNS discovery có thể diễn ra như sau:
+Suppose an organization manages example.com and is authorized to review its own zones. A DNS discovery cycle can proceed as follows:
 
-1. Lấy danh sách zone từ DNS provider và xác nhận nhóm quản lý.
-2. Thu thập hostname từ zone export, CMDB, IaC và certificate inventory.
-3. Bổ sung tên gợi ý từ passive DNS hoặc CT log trong phạm vi domain đã phê duyệt.
-4. Chuẩn hóa và loại bỏ tên trùng, giữ lại nguồn của từng phát hiện.
-5. Truy vấn DNS cho các hostname đã chọn, ghi nhận A/AAAA/CNAME và loại bản ghi liên quan.
-6. Đối chiếu CNAME với CDN hoặc cloud resource tương ứng.
-7. Phát hiện một hostname staging không có owner và một CNAME trỏ tới đích cũ.
-8. Gửi phát hiện cho nhóm phụ trách xác minh trạng thái, mục đích và tác động.
-9. Nếu được xác nhận không còn sử dụng, tạo thay đổi DNS theo quy trình được phê duyệt và kiểm tra lại sau khi áp dụng.
-10. Cập nhật inventory, lưu bằng chứng và đưa hostname vào lịch rà soát.
+1. Retrieve the zone list from the DNS provider and confirm managing teams.
+2. Collect hostnames from zone exports, CMDB, IaC, and certificate inventory.
+3. Supplement with suggested names from passive DNS or CT logs within approved domains.
+4. Normalize and deduplicate names while preserving each finding's source.
+5. Query DNS for selected hostnames, recording A/AAAA/CNAME and related record types.
+6. Reconcile CNAMEs with corresponding CDNs or cloud resources.
+7. Detect a staging hostname without an owner and a CNAME pointing to an old target.
+8. Send findings to responsible teams to verify status, purpose, and impact.
+9. If confirmed unused, create a DNS change via the approved process and re-verify after applying.
+10. Update the inventory, store evidence, and place the hostname on the review schedule.
 
-Kết quả của hoạt động này là một danh mục DNS có thể truy vết, gắn với tài sản và người chịu trách nhiệm. Nó giúp nhóm bảo mật biết hostname nào cần kiểm thử tiếp, nhóm vận hành biết bản ghi nào cần duy trì và tổ chức biết thay đổi nào làm mở rộng bề mặt tiếp xúc.
+The outcome is a traceable DNS catalog linked to assets and accountable owners. It helps security teams know which hostnames require further testing, operations teams know which records must be maintained, and the organization know which changes expand the attack surface.
 
-## 15. Những sai lầm thường gặp
+## 15. Common pitfalls
 
-- **Coi kết quả passive DNS là trạng thái hiện tại:** bản ghi lịch sử có thể đã lỗi thời.
-- **Chỉ thu thập A record:** bỏ qua IPv6, CNAME, email, delegation và các loại bản ghi dịch vụ.
-- **Coi mọi hostname phân giải được là dịch vụ đang chạy:** wildcard hoặc CDN có thể trả lời cho tên không có ứng dụng riêng.
-- **Không ghi nguồn và thời điểm:** không thể đánh giá độ mới hoặc tái lập kết quả.
-- **Nhầm IP dùng chung là tài sản riêng:** CDN và cloud provider có thể dùng chung địa chỉ cho nhiều khách hàng.
-- **Không xác minh CNAME:** bỏ sót phụ thuộc nhà cung cấp hoặc đích đã bị giải phóng.
-- **Tự ý thử zone transfer hoặc quét hệ thống phía sau:** vượt quá phạm vi discovery đã phê duyệt.
-- **Xóa bản ghi theo cảnh báo tự động:** có thể làm gián đoạn email, xác minh domain hoặc dịch vụ production.
-- **Không liên kết owner:** phát hiện tồn tại nhưng không có người chịu trách nhiệm.
-- **Không theo dõi thay đổi:** inventory nhanh chóng lỗi thời khi triển khai và migration diễn ra.
+- **Treating passive DNS results as current state:** historical records may be outdated.
+- **Collecting only A records:** misses IPv6, CNAMEs, email, delegations, and service record types.
+- **Treating every resolving hostname as a running service:** wildcards or CDNs may answer for names without dedicated applications.
+- **Omitting source and timestamp:** prevents evaluating freshness or reproducing results.
+- **Mistaking shared IPs for dedicated assets:** CDNs and cloud providers may share addresses across customers.
+- **Failing to verify CNAMEs:** misses provider dependencies or deallocated targets.
+- **Unilaterally attempting zone transfers or scanning backend systems:** exceeds approved discovery scope.
+- **Deleting records solely on automated alerts:** can disrupt email, domain verification, or production services.
+- **Failing to link owners:** findings persist without anyone accountable.
+- **Not tracking changes:** inventory rapidly becomes outdated as deployments and migrations occur.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. DNS discovery khác kiểm thử ứng dụng ở điểm nào?
-2. Vì sao kết quả từ passive DNS hoặc Certificate Transparency cần được xác minh?
-3. CNAME trỏ tới đích không còn tồn tại có thể tạo ra rủi ro gì?
-4. Wildcard DNS và split-horizon ảnh hưởng thế nào đến kết quả inventory?
-5. Vì sao cần ghi resolver, TTL, nguồn và thời điểm của mỗi kết quả DNS?
-6. Trước khi sửa hoặc xóa một bản ghi, cần xác minh những thông tin nào?
+1. How does DNS discovery differ from application testing?
+2. Why do results from passive DNS or Certificate Transparency require verification?
+3. What risk can a CNAME pointing to a non-existent target create?
+4. How do wildcard DNS and split-horizon affect inventory results?
+5. Why must resolver, TTL, source, and timestamp be recorded for each DNS result?
+6. Before modifying or deleting a record, what information needs to be verified?
 
-DNS discovery có kiểm soát giúp tổ chức nhận diện hostname và dịch vụ liên quan, hiểu quan hệ giữa domain với tài sản, phát hiện bản ghi lỗi thời và duy trì danh mục có thể kiểm chứng. Giá trị của kết quả phụ thuộc vào phạm vi được ủy quyền, nguồn dữ liệu, xác minh với chủ sở hữu và việc theo dõi thay đổi theo thời gian.
+Controlled DNS discovery helps organizations identify hostnames and related services, understand relationships between domains and assets, detect stale records, and maintain a verifiable catalog. The value of results depends on authorized scope, data sources, owner verification, and change tracking over time.

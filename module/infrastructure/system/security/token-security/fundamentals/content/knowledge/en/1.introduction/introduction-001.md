@@ -1,91 +1,91 @@
-# Security token là gì và giải quyết bài toán nào?
+# What Is a Security Token and What Problems Does It Solve?
 
-## 1. Từ bài toán đăng nhập đến nhu cầu sử dụng token
+## 1. From the Login Problem to the Need for Tokens
 
-Giả sử một hệ thống bán hàng có ứng dụng web, ứng dụng di động và các API quản lý đơn hàng. Một nhân viên đăng nhập một lần, sau đó liên tục xem danh sách đơn, cập nhật trạng thái giao hàng và tải báo cáo. Mỗi yêu cầu HTTP đều cần trả lời hai câu hỏi:
+Suppose a sales system has a web application, a mobile application, and order management APIs. An employee logs in once, then continuously views the order list, updates delivery statuses, and downloads reports. Every HTTP request needs to answer two questions:
 
-1. **Ai hoặc ứng dụng nào đang thực hiện yêu cầu?** Đây là phần liên quan đến **xác thực** (*authentication*).
-2. **Chủ thể đó được phép thực hiện hành động này trên tài nguyên cụ thể này hay không?** Đây là **phân quyền** (*authorization*).
+1. **Who or which application is making the request?** This is the part related to **authentication**.
+2. **Is that principal allowed to perform this action on this specific resource?** This is **authorization**.
 
-Nếu API yêu cầu gửi lại mật khẩu trong mọi lần gọi, mật khẩu sẽ phải đi qua nhiều thành phần, khó giới hạn quyền và khó vô hiệu hóa riêng một phiên truy cập. Nếu chỉ tin vào giá trị `userId` do trình duyệt gửi, kẻ tấn công có thể sửa `userId` để giả danh người khác. Cần một loại bằng chứng mà API có thể kiểm tra theo quy tắc tin cậy đã thống nhất, có phạm vi quyền và thời hạn sử dụng rõ ràng.
+If the API required resending the password on every call, the password would pass through many components, it would be difficult to restrict permissions, and it would be hard to invalidate a single access session. If the API simply trusted a `userId` value sent by the browser, an attacker could modify `userId` to impersonate someone else. What is needed is a form of proof that the API can verify according to an agreed trust rule, with a clear permission scope and expiration time.
 
-**Security token (token bảo mật)** trong ngữ cảnh hệ thống phần mềm là một giá trị hoặc cấu trúc dữ liệu dùng làm **thông tin xác thực được cấp phát** (*security credential*) để bên nhận đưa ra quyết định truy cập. Token thường được phát hành sau một bước xác thực, cấp quyền hoặc ủy quyền; bên nhận không cần nhận lại mật khẩu của người dùng ở mỗi yêu cầu. Token có thể là chuỗi ngẫu nhiên, chuỗi có cấu trúc chứa claims hoặc giá trị được ràng buộc với khóa mật mã.
+A **security token** in a software system context is a value or data structure used as an issued **security credential** for the recipient to make access decisions. A token is typically issued after an authentication, authorization, or delegation step; the recipient does not need to receive the user's password again on every request. A token can be a random string, a structured string containing claims, or a value bound to a cryptographic key.
 
-> **Ví dụ trực quan:** Mật khẩu giống như thông tin để chứng minh danh tính khi làm thủ tục cấp thẻ. Access token giống một thẻ ra vào có thời hạn và phạm vi sử dụng: chỉ những cửa hoặc dịch vụ được chỉ định mới chấp nhận nó. Phép so sánh chỉ giúp hình dung; một *bearer token* bị sao chép có thể bị người khác dùng lại nếu không có cơ chế bảo vệ bổ sung.
+> **Intuitive example:** A password is like the information used to prove identity when applying for an access badge. An access token is like a keycard with an expiration time and a scope of use: only designated doors or services accept it. This analogy only helps visualize the concept; a copied *bearer token* can be reused by someone else if there are no additional protection mechanisms.
 
-Token không tự chứng minh một người “tốt” hay một yêu cầu “an toàn”. Độ tin cậy phụ thuộc vào **ai phát hành**, **bên nhận kiểm tra bằng cách nào**, **token được phép dùng ở đâu**, **token còn hiệu lực không** và **quyền truy cập có phù hợp với tài nguyên được yêu cầu không**.
+A token does not by itself prove that a person is "good" or that a request is "safe". Trustworthiness depends on **who issued it**, **how the recipient verifies it**, **where the token is allowed to be used**, **whether the token is still valid**, and **whether the access permissions match the requested resource**.
 
-## 2. Token giải quyết những bài toán nào?
+## 2. What Problems Does a Token Solve?
 
-| Bài toán | Vai trò của token | Điều token không tự giải quyết |
+| Problem | Role of the token | What the token does not solve on its own |
 | --- | --- | --- |
-| Không muốn gửi lại mật khẩu tới từng API | Ứng dụng gửi thông tin xác thực đã được phát hành, ví dụ access token | Vẫn cần quy trình đăng nhập hoặc cơ chế ủy quyền ban đầu an toàn |
-| Nhiều dịch vụ cần kiểm soát truy cập | Các API xác minh token theo một quan hệ tin cậy chung với bên phát hành | Mỗi API vẫn phải kiểm tra quyền đối với dữ liệu của chính mình |
-| Cần giới hạn quyền cho ứng dụng hoặc người dùng | Token có thể mang `scope`, `audience`, thời hạn và các ràng buộc khác | `scope` rộng hoặc kiểm tra sai vẫn dẫn đến lộ dữ liệu |
-| Muốn giảm tác động khi lộ thông tin xác thực | Token sống ngắn, chỉ dành cho API đích và có cơ chế thu hồi/đổi mới | Bearer token còn hiệu lực vẫn có thể bị sử dụng trái phép |
-| Cần duy trì trải nghiệm sau khi đăng nhập | Access token cho các yêu cầu hiện tại; refresh token có thể xin access token mới | Cần quản lý an toàn refresh token, phiên và chính sách đăng xuất |
+| Do not want to resend the password to every API | The application sends an issued credential, such as an access token | Still requires a secure initial login process or authorization mechanism |
+| Multiple services need access control | APIs verify the token under a shared trust relationship with the issuer | Each API must still check permissions on its own data |
+| Need to restrict permissions for an application or user | A token can carry `scope`, `audience`, expiration, and other constraints | A broad `scope` or flawed verification still leads to data exposure |
+| Want to reduce impact when credentials are leaked | Short-lived tokens, targeted only at the destination API, with revocation/renewal mechanisms | A still-valid bearer token can still be used unauthorizedly |
+| Need to maintain user experience after login | Access token for current requests; refresh token can request a new access token | Requires secure management of refresh tokens, sessions, and logout policies |
 
-Vì vậy, security token là **một thành phần của hệ thống xác thực và phân quyền**, không phải cơ chế thay thế toàn bộ đăng nhập, kiểm soát truy cập, truyền tải an toàn hay quản lý phiên.
+Therefore, a security token is **one component of an authentication and authorization system**, not a replacement for the entirety of login, access control, secure transport, or session management.
 
-## 3. Các bên tham gia và ranh giới tin cậy
+## 3. Participating Parties and Trust Boundaries
 
-Trong một hệ thống OAuth 2.0/OIDC điển hình, cần phân biệt các vai trò:
+In a typical OAuth 2.0/OIDC system, the following roles must be distinguished:
 
-- **Resource owner:** chủ thể có khả năng cấp quyền đối với tài nguyên; thường là người dùng, nhưng không phải mọi luồng OAuth đều có người dùng tương tác.
-- **Client:** ứng dụng yêu cầu quyền truy cập, chẳng hạn ứng dụng web hoặc di động.
-- **Authorization server (AS):** máy chủ xác thực/ủy quyền và phát hành token theo chính sách.
-- **Resource server (API):** nơi nắm giữ dữ liệu và chấp nhận access token hợp lệ cho API tương ứng.
-- **Identity provider (IdP):** thành phần cung cấp thông tin đăng nhập/danh tính; trong thực tế có thể cùng triển khai với authorization server.
+- **Resource owner:** the entity capable of granting access to a resource; usually a user, though not every OAuth flow involves an interactive user.
+- **Client:** the application requesting access, such as a web or mobile application.
+- **Authorization server (AS):** the server that authenticates/authorizes and issues tokens according to policy.
+- **Resource server (API):** the component that holds the data and accepts valid access tokens for the corresponding API.
+- **Identity provider (IdP):** the component providing login/identity information; in practice, it may be deployed together with the authorization server.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Ứng dụng (Client)
+    actor U as User
+    participant C as Application (Client)
     participant AS as Authorization Server
     participant API as Resource Server (API)
-    U->>C: Yêu cầu sử dụng ứng dụng
-    C->>AS: Khởi tạo đăng nhập/ủy quyền (ví dụ: OAuth + PKCE)
-    AS->>U: Xác thực và lấy chấp thuận nếu cần
-    AS-->>C: Kết quả luồng ủy quyền; cấp access token
+    U->>C: Requests to use the application
+    C->>AS: Initiates login/authorization (e.g., OAuth + PKCE)
+    AS->>U: Authenticates and obtains consent if needed
+    AS-->>C: Authorization flow result; issues access token
     C->>API: GET /orders + Authorization: Bearer <token>
-    API->>API: Xác minh token, audience, quyền và dữ liệu
-    API-->>C: Trả dữ liệu hoặc từ chối truy cập
+    API->>API: Verifies token, audience, permissions, and data
+    API-->>C: Returns data or denies access
 ```
 
-Sơ đồ chỉ mô tả khái niệm. Trong **Authorization Code + PKCE**, kết quả chuyển hướng ban đầu là *authorization code*; client đổi code lấy token qua token endpoint theo yêu cầu của luồng. Nếu hệ thống dùng kiến trúc backend-for-frontend (BFF), backend có thể giữ token và trình duyệt chỉ giữ cookie phiên. OAuth 2.0 quy định cơ chế **ủy quyền**; **OpenID Connect (OIDC)** bổ sung một lớp **xác thực danh tính**, trong đó có ID token.
+The diagram only illustrates the concept. In **Authorization Code + PKCE**, the initial redirect result is an *authorization code*; the client exchanges the code for tokens via the token endpoint as required by the flow. If the system uses a backend-for-frontend (BFF) architecture, the backend may hold the tokens while the browser only holds a session cookie. OAuth 2.0 specifies an **authorization** mechanism; **OpenID Connect (OIDC)** adds an **identity authentication** layer, which includes the ID token.
 
-Ranh giới tin cậy quan trọng nhất là: **API không được tin một token chỉ vì client gửi nó**. API phải tin đúng bên phát hành thông qua cơ chế mật mã hoặc kiểm tra với máy chủ có thẩm quyền, và vẫn phải áp dụng chính sách phân quyền của chính API.
+The most important trust boundary is: **an API must not trust a token simply because the client sent it**. The API must trust the legitimate issuer through cryptographic verification or by checking with an authoritative server, and it must still enforce the API's own authorization policy.
 
-## 4. Ba trục cần phân biệt: mục đích, định dạng và cách sử dụng
+## 4. Three Axes to Distinguish: Purpose, Format, and Usage Mechanism
 
-Một nhầm lẫn phổ biến là gọi mọi token là “JWT”. Thực tế, **mục đích sử dụng**, **định dạng** và **cơ chế trình token** là ba đặc tính khác nhau.
+A common misconception is calling every token a "JWT". In reality, **intended purpose**, **format**, and **token presentation mechanism** are three distinct characteristics.
 
-### 4.1. Phân loại theo mục đích
+### 4.1. Classification by Purpose
 
-| Loại | Được dùng để làm gì? | Bên nhận đúng | Điểm cần nhớ |
+| Type | What is it used for? | Correct recipient | Key points to remember |
 | --- | --- | --- | --- |
-| **Access token** | Cho client quyền truy cập một hoặc một nhóm API theo phạm vi đã cấp | Resource server/API được chỉ định | Dùng trong yêu cầu API; thường có thời hạn ngắn |
-| **Refresh token** | Cho client xin access token mới khi access token hết hạn hoặc cần đổi mới | Authorization server/token endpoint | Không gửi refresh token tới API nghiệp vụ; phải bảo vệ nghiêm ngặt |
-| **ID token (OIDC)** | Chuyển thông tin về sự kiện xác thực và danh tính người dùng cho client | OIDC client được chỉ định | Không dùng ID token thay access token để gọi API |
-| **Session token/session ID** | Liên kết yêu cầu với một phiên ứng dụng do server quản lý | Máy chủ phiên/ứng dụng | Thường nằm trong cookie; mô hình phiên có thể khác OAuth |
+| **Access token** | Grants the client access to one or a group of APIs within the granted scope | Designated resource server/API | Used in API requests; typically short-lived |
+| **Refresh token** | Allows the client to obtain a new access token when the access token expires or needs renewal | Authorization server/token endpoint | Do not send refresh tokens to business APIs; must be strictly protected |
+| **ID token (OIDC)** | Conveys information about the authentication event and user identity to the client | Designated OIDC client | Do not use an ID token in place of an access token to call an API |
+| **Session token/session ID** | Associates requests with a server-managed application session | Session/application server | Often placed in a cookie; the session model may differ from OAuth |
 
-Access token không nhất thiết đại diện cho một người dùng: trong luồng **client credentials**, token có thể đại diện cho một ứng dụng hoặc workload. Vì thế không thể mặc định luôn có `sub` là ID người dùng khi kiểm tra quyền.
+An access token does not necessarily represent a user: in the **client credentials** flow, a token can represent an application or workload. Therefore, one cannot assume `sub` is always a user ID when checking permissions.
 
-### 4.2. Phân loại theo định dạng
+### 4.2. Classification by Format
 
-| Đặc tính | JWT (*JSON Web Token*) | Opaque token |
+| Characteristic | JWT (*JSON Web Token*) | Opaque token |
 | --- | --- | --- |
-| Hình thức | Chuỗi có cấu trúc; thường gồm `header.payload.signature` khi là JWT ký số (JWS) | Chuỗi không mang nội dung có thể tự diễn giải đối với client/API |
-| Thông tin về quyền/hạn dùng | Có thể chứa claims như `iss`, `aud`, `exp`, `scope` | Thường được tra cứu hoặc kiểm tra qua hệ thống cấp phát/introspection |
-| Cách API kiểm tra | Xác minh chữ ký và claims theo cấu hình tin cậy; có thể kết hợp kiểm tra trạng thái | Gọi introspection hoặc tra cứu an toàn tại nơi có thẩm quyền |
-| Ưu điểm thường gặp | API có thể kiểm tra tại chỗ, giảm phụ thuộc tra cứu trên từng yêu cầu | Dễ giữ chi tiết token phía server; trạng thái thu hồi có thể được kiểm tra tập trung |
-| Đánh đổi | Khó thu hồi tức thời nếu API chỉ kiểm tra chữ ký và thời hạn | Phụ thuộc dịch vụ kiểm tra/trạng thái hoặc bộ nhớ đệm; cần tính tới độ trễ/sự cố |
+| Structure | Structured string; usually `header.payload.signature` when it is a signed JWT (JWS) | String carrying no self-interpretable content for the client/API |
+| Permission/expiration info | Can contain claims such as `iss`, `aud`, `exp`, `scope` | Typically looked up or verified via the issuing system/introspection |
+| How the API verifies it | Verifies signature and claims against trusted configuration; may combine with status checks | Calls introspection or performs a secure lookup at an authoritative source |
+| Common advantages | API can verify locally, reducing lookup dependency on each request | Easier to keep token details server-side; revocation status can be checked centrally |
+| Trade-offs | Difficult to revoke immediately if the API only verifies signature and expiration | Depends on the verification/status service or cache; must account for latency/outages |
 
-**JWT không đồng nghĩa với access token**: JWT là một **định dạng** có thể dùng cho access token, ID token hoặc mục đích khác. Ngược lại, một access token hoặc refresh token có thể có định dạng opaque. Opaque không tự động an toàn hơn JWT, và JWT không tự động mạnh hơn opaque.
+**JWT is not synonymous with access token**: JWT is a **format** that can be used for an access token, an ID token, or other purposes. Conversely, an access token or refresh token can have an opaque format. Opaque is not automatically more secure than JWT, and JWT is not automatically stronger than opaque.
 
-### 4.3. Phân loại theo cơ chế trình token
+### 4.3. Classification by Presentation Mechanism
 
-Với **bearer token**, bên nào *cầm được token* hợp lệ thì có thể trình nó để yêu cầu truy cập. Ví dụ:
+With a **bearer token**, whoever *holds* a valid token can present it to request access. For example:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -93,21 +93,21 @@ Host: orders-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Đây là lý do bearer token phải được coi như một bí mật. Các cơ chế **sender-constrained token** như mTLS hoặc DPoP có thể ràng buộc token với bằng chứng sở hữu khóa mật mã, làm cho việc chỉ sao chép giá trị token khó đủ để sử dụng lại. Việc triển khai phải kiểm tra cả token lẫn bằng chứng ràng buộc theo đúng giao thức.
+This is why a bearer token must be treated as a secret. **Sender-constrained token** mechanisms such as mTLS or DPoP can bind a token to proof of possession of a cryptographic key, making simply copying the token value insufficient to reuse it. Implementations must verify both the token and the binding proof according to the protocol.
 
-## 5. Một JWT chứa gì, và API kiểm tra điều gì?
+## 5. What Does a JWT Contain, and What Does the API Check?
 
-JWT ký số thông dụng gồm ba phần được mã hóa bằng **Base64url**:
+A common signed JWT consists of three parts encoded with **Base64url**:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-- **Header:** thông tin phục vụ việc xử lý, như thuật toán ký (`alg`) và mã định danh khóa (`kid`).
-- **Payload:** tập các *claims* (khẳng định) về chủ thể, nơi phát hành, đối tượng nhận, thời gian hiệu lực và phạm vi quyền.
-- **Signature:** chữ ký để bên nhận kiểm tra tính toàn vẹn và tính xác thực theo khóa tin cậy tương ứng.
+- **Header:** processing metadata, such as the signing algorithm (`alg`) and key identifier (`kid`).
+- **Payload:** a set of *claims* (assertions) about the subject, issuer, recipient, validity period, and permission scope.
+- **Signature:** signature allowing the recipient to verify integrity and authenticity using the corresponding trusted key.
 
-Ví dụ minh họa **payload** của một JWT access token (không phải token hoàn chỉnh có thể sử dụng):
+Illustrative example of a JWT access token **payload** (not a complete usable token):
 
 ```json
 {
@@ -122,58 +122,58 @@ Ví dụ minh họa **payload** của một JWT access token (không phải toke
 }
 ```
 
-| Claim | Ý nghĩa | Câu hỏi kiểm tra |
+| Claim | Meaning | Verification question |
 | --- | --- | --- |
-| `iss` (*issuer*) | Ai phát hành token? | Có đúng authorization server được API tin cậy không? |
-| `sub` (*subject*) | Chủ thể của token | Chủ thể này là ai, và hệ thống hiểu `sub` theo ngữ cảnh nào? |
-| `aud` (*audience*) | Đối tượng nhận token | API hiện tại có nằm trong audience được phép không? |
-| `iat` (*issued at*) | Thời điểm phát hành | Có hợp lý theo chính sách và đồng hồ hệ thống không? |
-| `nbf` (*not before*) | Thời điểm sớm nhất được dùng | Token đã đến lúc có hiệu lực chưa? |
-| `exp` (*expiration*) | Thời điểm hết hạn | Token còn trong khoảng hiệu lực không? |
-| `scope` | Các quyền được cấp, theo quy ước của authorization server/API | Hành động được yêu cầu có thuộc phạm vi cho phép không? |
-| `jti` | Định danh token khi bên phát hành cung cấp | Có cần dùng cho nhật ký, thu hồi hoặc phát hiện dùng lại theo thiết kế không? |
+| `iss` (*issuer*) | Who issued the token? | Is it the authorization server trusted by the API? |
+| `sub` (*subject*) | Subject of the token | Who is this subject, and in what context does the system interpret `sub`? |
+| `aud` (*audience*) | Intended recipient of the token | Is the current API among the allowed audiences? |
+| `iat` (*issued at*) | Time of issuance | Is it reasonable according to policy and system clocks? |
+| `nbf` (*not before*) | Earliest time it can be used | Has the token become valid yet? |
+| `exp` (*expiration*) | Expiration time | Is the token still within its validity window? |
+| `scope` | Granted permissions, per authorization server/API convention | Does the requested action fall within the allowed scope? |
+| `jti` | Token identifier when provided by the issuer | Is it needed for logging, revocation, or reuse detection by design? |
 
-Các mốc thời gian trên là giá trị Unix timestamp minh họa. Không phải mọi loại token đều có tất cả claims này; API cần áp dụng **profile và hợp đồng token đã được cấu hình**. Chẳng hạn `scope` trong OAuth 2.0 thường là chuỗi chứa các giá trị ngăn bởi dấu cách, nhưng cách thể hiện quyền có thể phụ thuộc hệ thống.
+The timestamps above are illustrative Unix timestamp values. Not every token type has all of these claims; the API must enforce the **configured token profile and contract**. For example, `scope` in OAuth 2.0 is typically a space-delimited string, though how permissions are represented can vary by system.
 
-**Base64url chỉ là cách mã hóa dữ liệu, không phải mã hóa bí mật.** Bất cứ ai có JWT dạng thông thường đều có thể giải mã và đọc header/payload. Chữ ký giúp phát hiện sửa đổi và xác minh nguồn phát hành; nó **không che giấu nội dung**. Nếu cần tính bí mật của payload, thiết kế có thể sử dụng token không chứa dữ liệu nhạy cảm, opaque token hoặc cơ chế mã hóa phù hợp như JWE.
+**Base64url is only data encoding, not encryption.** Anyone holding a standard signed JWT can decode and read its header and payload. The signature helps detect tampering and verify the issuing source; it **does not hide the contents**. If payload confidentiality is required, the design can use tokens without sensitive data, opaque tokens, or an appropriate encryption mechanism such as JWE.
 
-Một quy trình kiểm tra JWT access token ở API thường có các bước:
+A JWT access token verification workflow at an API typically includes the following steps:
 
-1. Chỉ nhận token qua kênh truyền an toàn (thông thường HTTPS/TLS) và vị trí được phép, chẳng hạn `Authorization` header.
-2. Xác định **loại token mong đợi** và cấu hình issuer, thuật toán, khóa tin cậy; không cho dữ liệu header chưa kiểm chứng tự quyết định chính sách xác minh.
-3. Kiểm tra chữ ký với khóa hợp lệ, đồng thời giới hạn thuật toán được phép. Không chấp nhận `alg: none` hoặc nhầm lẫn khóa đối xứng/bất đối xứng ngoài thiết kế.
-4. Xác minh các claims bắt buộc như `iss`, `aud`, `exp`, `nbf` và các ràng buộc thời gian, loại token, client hoặc subject nếu profile yêu cầu.
-5. Kiểm tra `scope`/quyền và **quyền trên tài nguyên cụ thể** theo chính sách nghiệp vụ. Kiểm tra thêm trạng thái thu hồi khi kiến trúc yêu cầu.
+1. Accept tokens only over a secure transport channel (typically HTTPS/TLS) and in an allowed location, such as the `Authorization` header.
+2. Identify the **expected token type** and configure the trusted issuer, algorithms, and keys; do not allow unverified header data to dictate the verification policy.
+3. Verify the signature with a valid key while restricting allowed algorithms. Do not accept `alg: none` or allow symmetric/asymmetric key confusion outside the design.
+4. Verify required claims such as `iss`, `aud`, `exp`, `nbf`, and time, token type, client, or subject constraints if required by the profile.
+5. Check `scope`/permissions and **permissions on the specific resource** according to business policy. Also check revocation status when required by the architecture.
 
-Đối với opaque token, API không suy đoán quyền từ hình dáng chuỗi. API nhờ thành phần có thẩm quyền xác nhận token đang hoạt động, dành cho API nào và có các thuộc tính gì, ví dụ bằng **token introspection**.
+For opaque tokens, the API does not infer permissions from the string appearance. The API relies on an authoritative component to confirm that the token is active, which API it is intended for, and what attributes it carries—for example, via **token introspection**.
 
-> **Cảnh báo về ranh giới tin cậy:** `kid`, `jku` hoặc các trường khác trong header JWT là dữ liệu do bên gửi mang tới. Chỉ dùng khóa từ tập khóa và endpoint đã được cấu hình tin cậy; không tự tải khóa từ URL tùy ý bên trong token. Khi xoay vòng khóa ký, resource server phải cập nhật khóa theo quy trình kiểm soát.
+> **Trust boundary warning:** `kid`, `jku`, or other fields in the JWT header are sender-supplied data. Use only keys from pre-configured trusted key sets and endpoints; do not dynamically fetch keys from arbitrary URLs embedded inside the token. When rotating signing keys, the resource server must update keys through a controlled process.
 
-## 6. Vòng đời của token: cấp phát, sử dụng, hết hạn, đổi mới và thu hồi
+## 6. Token Lifecycle: Issuance, Usage, Expiration, Renewal, and Revocation
 
 ```mermaid
 flowchart LR
-    A[Đăng nhập hoặc ủy quyền] --> B[Phát hành access token]
-    B --> C[Client lưu trữ an toàn]
-    C --> D[Trình token tới API]
-    D --> E{Token và quyền hợp lệ?}
-    E -- Có --> F[Cho phép theo tài nguyên]
-    E -- Không --> G[Từ chối yêu cầu]
-    F --> H{Hết hạn hoặc cần đổi mới?}
-    H -- Chưa --> D
-    H -- Có --> I[Xin access token mới nếu được phép]
+    A[Login or authorization] --> B[Issue access token]
+    B --> C[Client stores securely]
+    C --> D[Present token to API]
+    D --> E{Token and permissions valid?}
+    E -- Yes --> F[Allow based on resource]
+    E -- No --> G[Deny request]
+    F --> H{Expired or needs renewal?}
+    H -- Not yet --> D
+    H -- Yes --> I[Request new access token if allowed]
     I --> C
-    B --> J[Thu hồi/đăng xuất theo chính sách]
+    B --> J[Revoke/logout per policy]
     J --> G
 ```
 
-Trong thực tế, “thu hồi” không tự động làm mọi bản JWT đã phát hành mất hiệu lực ngay: nếu API chỉ xác minh chữ ký và `exp` tại chỗ thì token có thể vẫn được chấp nhận cho tới khi hết hạn. Muốn phản ứng nhanh với sự kiện đăng xuất, khóa tài khoản hoặc lộ token, hệ thống cần **cơ chế quản lý trạng thái** tương ứng, ví dụ introspection, danh sách từ chối, token version hoặc thời hạn access token ngắn kết hợp chính sách phía server. Mỗi cách có chi phí và giới hạn riêng.
+In practice, "revocation" does not automatically invalidate every issued JWT immediately: if an API only verifies signature and `exp` locally, the token may continue to be accepted until it expires. To respond quickly to logout events, account lockouts, or token leaks, the system needs a corresponding **state management mechanism**, such as introspection, a denylist, token versioning, or short access token lifetimes combined with server-side policies. Each approach has its own costs and limitations.
 
-Một thiết kế phổ biến là cấp **access token sống ngắn** và cho một số loại client đủ điều kiện dùng **refresh token** để lấy token mới. Refresh token thường có quyền sử dụng lâu hơn nên cần biện pháp bảo vệ mạnh: lưu trữ phù hợp với loại client, gắn với client hoặc khóa khi có thể, **refresh token rotation** và phát hiện token cũ bị dùng lại, cùng khả năng thu hồi khi nghi ngờ xâm nhập. Không phải client nào hoặc luồng OAuth nào cũng được cấp refresh token.
+A common design is to issue **short-lived access tokens** and allow eligible client types to use a **refresh token** to obtain new tokens. Refresh tokens usually have longer-lived privileges and therefore require strong protections: storage appropriate for the client type, binding to the client or a key where possible, **refresh token rotation** with reuse detection, and the ability to revoke on suspected compromise. Not every client or OAuth flow is issued a refresh token.
 
-### Một lần gọi API bị từ chối diễn ra như thế nào?
+### How Does a Denied API Call Happen?
 
-Giả sử ứng dụng gửi access token chỉ có `orders:read` để sửa đơn hàng `42`:
+Suppose an application sends an access token that only has `orders:read` to modify order `42`:
 
 ```http
 PATCH /orders/42 HTTP/1.1
@@ -184,57 +184,57 @@ Content-Type: application/json
 {"status":"SHIPPED"}
 ```
 
-Ngay cả khi chữ ký hợp lệ, `aud` đúng và token chưa hết hạn, API vẫn phải **từ chối thao tác ghi** vì thiếu quyền, chẳng hạn `orders:write`. Nếu token có quyền ghi thì API vẫn phải kiểm tra người dùng hoặc ứng dụng có được sửa **đơn hàng 42** theo quy tắc nghiệp vụ hay không.
+Even if the signature is valid, `aud` is correct, and the token has not expired, the API must still **deny the write operation** due to missing permission, such as `orders:write`. Even if the token has write permission, the API must still check whether the user or application is allowed to modify **order 42** under business rules.
 
-Trong HTTP, **401 Unauthorized** thường cho biết yêu cầu thiếu thông tin xác thực hợp lệ; **403 Forbidden** thường cho biết thông tin xác thực được hiểu nhưng không đủ quyền thực hiện thao tác. API cần trả mã và thông tin lỗi theo đúng quy ước giao thức đang sử dụng, tránh làm lộ dữ liệu nhạy cảm.
+In HTTP, **401 Unauthorized** generally indicates that the request lacks valid authentication credentials; **403 Forbidden** generally indicates that the credentials were understood but lack sufficient permissions for the operation. The API must return status codes and error details according to the protocol in use, avoiding leaking sensitive data.
 
-## 7. Tình huống xuyên suốt: hệ thống đơn hàng có ba API
+## 7. End-to-End Scenario: An Order System with Three APIs
 
-Một công ty dùng một authorization server `https://auth.example.com` và ba API: đơn hàng, thanh toán, báo cáo. Nhân viên An đăng nhập qua ứng dụng quản lý. Ứng dụng được cấp access token có `aud = https://orders-api.example.com` và `scope = orders:read`.
+A company uses one authorization server `https://auth.example.com` and three APIs: orders, payments, and reporting. Employee An logs in through the management app. The app is issued an access token with `aud = https://orders-api.example.com` and `scope = orders:read`.
 
-1. **Gọi Orders API:** Orders API xác minh issuer, audience, chữ ký hoặc trạng thái token, thời hạn và `orders:read`. Sau đó kiểm tra An được xem đơn hàng được yêu cầu hay không.
-2. **Thử gọi Payments API:** Payments API phải từ chối token dành cho Orders API vì **audience không khớp**, kể cả khi cả hai API dùng chung authorization server.
-3. **Thử sửa đơn hàng:** Orders API phải từ chối nếu thiếu `orders:write`. Token hợp lệ về mặt mật mã không có nghĩa là mọi hành động đều hợp lệ.
-4. **Access token hết hạn:** Client có thể thực hiện luồng xin token mới nếu có quyền và cơ chế đổi mới hợp lệ; nếu không, người dùng cần xác thực/ủy quyền lại theo chính sách.
-5. **Thiết bị bị mất hoặc bị phát hiện lộ token:** Hệ thống cần thu hồi phiên/refresh token và áp dụng chiến lược giới hạn hoặc chặn access token còn hiệu lực. Chỉ xóa token ở client không bảo đảm bản token đã bị sao chép sẽ ngừng hoạt động.
+1. **Calling the Orders API:** The Orders API verifies the issuer, audience, token signature or status, expiration, and `orders:read`. It then checks whether An is allowed to view the requested order.
+2. **Attempting to call the Payments API:** The Payments API must reject a token intended for the Orders API due to an **audience mismatch**, even though both APIs share the same authorization server.
+3. **Attempting to modify an order:** The Orders API must reject the request if `orders:write` is missing. A cryptographically valid token does not mean every action is permitted.
+4. **Access token expires:** The client can execute the flow to request a new token if it has valid renewal permissions and mechanisms; otherwise, the user must re-authenticate/re-authorize according to policy.
+5. **Device lost or token leak detected:** The system must revoke the session/refresh token and apply a strategy to limit or block still-valid access tokens. Simply deleting the token on the client does not guarantee that a copied token will stop working.
 
-Ví dụ này thể hiện ba lớp bảo vệ khác nhau: **token được phát hành từ nguồn đáng tin**, **token dành cho đúng API và quyền**, cuối cùng là **quyền trên từng tài nguyên**. Không thể bỏ lớp thứ ba chỉ vì token có claim `sub` hoặc `scope`.
+This example demonstrates three distinct layers of defense: **the token is issued from a trusted source**, **the token is intended for the right API and permissions**, and finally **permissions on each individual resource**. The third layer cannot be skipped just because the token has a `sub` or `scope` claim.
 
-## 8. Rủi ro thường gặp và cách giảm thiểu
+## 8. Common Risks and Mitigations
 
-| Rủi ro | Vì sao xảy ra? | Hướng phòng vệ |
+| Risk | Why does it happen? | Mitigation direction |
 | --- | --- | --- |
-| **Đánh cắp bearer token** | XSS, mã độc, log, trình gỡ lỗi, URL/query, thiết bị bị chiếm quyền | HTTPS, tránh đưa token vào URL/log, giới hạn thời hạn và audience, giảm nơi token xuất hiện, bảo vệ phía client |
-| **Phát lại token (*replay*)** | Kẻ tấn công gửi lại token hoặc yêu cầu đã chặn được khi token vẫn hợp lệ | Sender-constrained token (DPoP/mTLS) khi phù hợp; nonce, `jti` và cơ chế phát hiện dùng lại đối với giao thức/thao tác cần chống replay |
-| **Chấp nhận token giả hoặc sai mục đích** | Không kiểm tra chữ ký, sai thuật toán, bỏ qua `iss`/`aud`, dùng ID token như access token | Xác minh theo profile rõ ràng, tập khóa tin cậy, đúng issuer, audience, loại token và thuật toán |
-| **Quyền cấp quá rộng** | Scope không tối thiểu hoặc API chỉ kiểm tra `scope` mà bỏ kiểm tra tài nguyên | Nguyên tắc ít quyền nhất, audience phù hợp, kiểm tra cấp đối tượng và chính sách nghiệp vụ |
-| **Refresh token bị lộ** | Lưu ở nơi dễ bị đọc hoặc dùng chung lâu dài | Lưu trữ an toàn, rotation và reuse detection, thu hồi, ràng buộc client/khóa nếu thích hợp |
-| **Vô hiệu hóa chậm** | API xác minh JWT độc lập nên không biết sự kiện thu hồi | Access token ngắn hạn, introspection/denylist/trạng thái phiên tùy yêu cầu phản ứng |
-| **Lạm dụng cookie phiên** | Trình duyệt tự gửi cookie trong một số yêu cầu chéo trang, dẫn đến CSRF | Cookie `Secure`, `HttpOnly`, `SameSite` phù hợp; CSRF token và kiểm tra Origin/Referer khi cần |
+| **Bearer token theft** | XSS, malware, logs, debuggers, URLs/queries, compromised devices | HTTPS, avoid placing tokens in URLs/logs, restrict lifetime and audience, minimize where tokens appear, client-side protection |
+| **Token replay** | Attacker resends a captured token or request while the token is still valid | Sender-constrained tokens (DPoP/mTLS) when appropriate; nonces, `jti`, and reuse detection for protocols/operations requiring replay protection |
+| **Accepting forged or wrong-purpose tokens** | Missing signature verification, wrong algorithm, ignoring `iss`/`aud`, using ID tokens as access tokens | Verify against an explicit profile, trusted key set, correct issuer, audience, token type, and algorithm |
+| **Overly broad permissions** | Non-minimal scopes or API checks only `scope` and skips resource-level checks | Principle of least privilege, appropriate audience, object-level checks, and business policies |
+| **Refresh token exposure** | Stored in easily readable locations or shared long-term | Secure storage, rotation and reuse detection, revocation, client/key binding when appropriate |
+| **Delayed invalidation** | API verifies JWTs independently and is unaware of revocation events | Short-lived access tokens, introspection/denylist/session state depending on response requirements |
+| **Session cookie abuse** | Browsers automatically send cookies on certain cross-site requests, leading to CSRF | Appropriate `Secure`, `HttpOnly`, `SameSite` cookies; CSRF tokens and Origin/Referer checks when needed |
 
-**Về nơi lưu token:** không có một lựa chọn áp dụng cho mọi ứng dụng. Với ứng dụng web, kiến trúc **BFF giữ token ở server và trình duyệt dùng cookie phiên `HttpOnly; Secure`** thường giúp giảm việc token bị JavaScript đọc trực tiếp; vẫn phải xét CSRF, XSS và bảo vệ phiên. Nếu ứng dụng trực tiếp giữ access token phía trình duyệt, giữ ngắn hạn trong bộ nhớ có thể hạn chế lưu vết nhưng không loại bỏ rủi ro XSS. Tránh mặc định cất token nhạy cảm, đặc biệt refresh token, trong `localStorage` vì JavaScript chạy trong cùng origin có thể đọc được. Ứng dụng di động nên dùng kho lưu trữ bí mật do nền tảng cung cấp và áp dụng chính sách riêng cho public client.
+**Regarding token storage:** no single choice fits every application. For web applications, a **BFF architecture keeping tokens on the server while the browser uses an `HttpOnly; Secure` session cookie** generally helps reduce direct token reading by JavaScript; CSRF, XSS, and session protection must still be considered. If an application holds access tokens directly in the browser, keeping them short-lived in memory can limit persistence, though it does not eliminate XSS risk. Avoid storing sensitive tokens—especially refresh tokens—in `localStorage` by default because JavaScript running in the same origin can read it. Mobile applications should use platform-provided secret storage and apply policies specific to public clients.
 
-Token **không thay thế TLS**. Cơ chế chữ ký không ngăn người khác đọc token trên đường truyền khi truyền sai kênh; bearer token bị lộ vẫn có thể bị trình lại. Tương tự, phát hiện token bị sao chép không đồng nghĩa phát hiện được mọi yêu cầu gian lận từ một thiết bị đã bị xâm nhập.
+Tokens **do not replace TLS**. Signature mechanisms do not prevent others from reading a token in transit when transmitted over an insecure channel; an exposed bearer token can still be replayed. Similarly, detecting a copied token is not the same as detecting every fraudulent request originating from a compromised device.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-1. **“JWT đã có chữ ký thì dữ liệu bên trong được mã hóa.”** Sai: payload của JWT ký số thông dụng đọc được khi có chuỗi token; chữ ký chủ yếu bảo vệ tính toàn vẹn và nguồn phát hành.
-2. **“Có `scope = orders:read` là xem được mọi đơn hàng.”** Sai: scope chỉ thể hiện quyền ở mức phạm vi; API phải kiểm tra quyền truy cập vào đơn hàng cụ thể.
-3. **“Đã đăng xuất là mọi JWT cũ đều vô hiệu ngay.”** Không mặc định đúng nếu API chỉ xác minh chữ ký và thời hạn mà không kiểm tra trạng thái thu hồi.
-4. **“ID token dùng để gọi API cũng như access token.”** Sai: ID token phục vụ client trong OIDC; resource server cần access token đúng audience và profile mong đợi.
-5. **“OAuth 2.0 bắt buộc dùng JWT.”** Sai: OAuth 2.0 không buộc access token có định dạng JWT; token có thể opaque.
-6. **“Chỉ cần giấu token trên trình duyệt là an toàn.”** Chưa đủ: phải tính tới XSS, CSRF, quyền của token, thời hạn, đường truyền, logging và khả năng thu hồi.
+1. **"If a JWT is signed, the data inside is encrypted."** False: the payload of a standard signed JWT is readable by anyone holding the token string; a signature primarily protects integrity and issuing source.
+2. **"Having `scope = orders:read` means you can view every order."** False: scope only expresses permissions at a coarse scope level; the API must check access rights to the specific order.
+3. **"Once logged out, all old JWTs become invalid immediately."** Not true by default if the API only verifies signature and expiration without checking revocation status.
+4. **"An ID token can be used to call APIs just like an access token."** False: an ID token serves the client in OIDC; a resource server requires an access token with the expected audience and profile.
+5. **"OAuth 2.0 requires using JWTs."** False: OAuth 2.0 does not require access tokens to be in JWT format; tokens can be opaque.
+6. **"Just hiding the token in the browser makes it safe."** Insufficient: you must account for XSS, CSRF, token privileges, lifetime, transport channel, logging, and revocation capability.
 
-## 10. Ghi nhớ trước khi học sâu về token security
+## 10. Takeaways Before Diving Deeper into Token Security
 
-Khi thiết kế hoặc đánh giá một luồng dùng token, hãy lần lượt hỏi:
+When designing or evaluating a token-based flow, ask in order:
 
-- **Nguồn gốc:** Ai được phép phát hành token và API thiết lập niềm tin vào bên phát hành như thế nào?
-- **Mục đích:** Đây là access token, refresh token, ID token hay session token? Bên nào phải nhận nó?
-- **Giới hạn:** Token dành cho audience nào, có những quyền gì, hết hạn khi nào?
-- **Kiểm chứng:** API xác minh chữ ký/khóa hay introspection và kiểm tra những claims nào?
-- **Phân quyền:** Ngoài scope, API có kiểm tra quyền trên dữ liệu cụ thể không?
-- **Bảo vệ vòng đời:** Token được lưu, truyền, đổi mới, xoay vòng, thu hồi và giám sát như thế nào?
-- **Sự cố:** Nếu token bị đánh cắp hoặc phát lại, cơ chế nào giảm tác động và thời gian khai thác?
+- **Origin:** Who is permitted to issue tokens and how does the API establish trust in the issuer?
+- **Purpose:** Is this an access token, refresh token, ID token, or session token? Which party should receive it?
+- **Boundaries:** Which audience is the token for, what permissions does it carry, and when does it expire?
+- **Verification:** Does the API verify signatures/keys or use introspection, and which claims does it check?
+- **Authorization:** Beyond scope, does the API check permissions on the specific data?
+- **Lifecycle protection:** How is the token stored, transmitted, renewed, rotated, revoked, and monitored?
+- **Incident response:** If a token is stolen or replayed, what mechanisms reduce the impact and exploitation window?
 
-**Kết luận:** Security token là một cách chuyển quyết định xác thực/ủy quyền thành thông tin xác thực có thể kiểm tra và giới hạn cho từng yêu cầu. Giá trị của token nằm ở **mô hình tin cậy** và **kiểm soát vòng đời** bao quanh nó. Hiểu rõ sự khác nhau giữa JWT và opaque token, access và refresh token, bearer và token ràng buộc người gửi là nền tảng để học các cơ chế OAuth 2.0/OIDC, kiểm tra claims, lưu trữ, thu hồi và phòng chống đánh cắp/phát lại ở những bài tiếp theo.
+**Conclusion:** A security token is a way of turning an authentication/authorization decision into a verifiable and bounded credential for individual requests. A token's value lies in the **trust model** and **lifecycle controls** surrounding it. Understanding the differences between JWT and opaque tokens, access and refresh tokens, and bearer versus sender-constrained tokens forms the foundation for learning OAuth 2.0/OIDC mechanisms, claim validation, storage, revocation, and theft/replay defenses in subsequent lessons.

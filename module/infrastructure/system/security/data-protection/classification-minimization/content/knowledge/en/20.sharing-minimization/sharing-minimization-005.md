@@ -1,43 +1,43 @@
 # Data transfer minimization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **data transfer minimization (tối thiểu hóa dữ liệu khi truyền/chia sẻ)**, phân biệt việc giảm nội dung truyền với **mã hóa đường truyền, che giao diện, phân quyền đọc, tối thiểu hóa thu thập và xóa bản lưu**.
-- Xác định **đường truyền dữ liệu (data flow)**, ranh giới tin cậy, bên gửi, bên nhận, mục đích xử lý, cơ sở/điều kiện chia sẻ, loại dữ liệu và những bản sao phát sinh.
-- Thiết kế **transfer contract** theo nguyên tắc chỉ gửi **đúng bản ghi, đúng trường, đúng độ chi tiết, đúng thời điểm, đúng tần suất, đúng người nhận và đúng thời gian cần thiết**.
-- Sử dụng **field allowlist, query projection, row filtering, aggregation, masking/redaction, tokenization và reference-based sharing** để giảm lượng dữ liệu trước khi rời nơi kiểm soát.
-- Áp dụng kiểm soát tại API, webhook, message broker, batch export, file transfer, ETL/CDC, analytics, OCR, AI/RAG và processor/subprocessor.
-- Phân biệt **làm giảm khả năng định danh** với tuyên bố dữ liệu đã ẩn danh; đánh giá khả năng liên kết, suy luận, nhóm nhỏ và tái nhận dạng trong bối cảnh bên nhận.
-- Kết nối transfer minimization với **nhãn phân loại, need-to-know, purpose limitation, egress authorization, retention, xóa và thu hồi quyền**.
-- Xây dựng **test, giám sát, audit metadata, kế hoạch giảm dữ liệu đã chia sẻ** và quy trình xử lý khi một đích nhận quá nhiều dữ liệu.
+- Explain **data transfer minimization**, distinguishing payload reduction from **transport encryption, UI masking, read authorization, collection minimization, and storage deletion**.
+- Identify **data transfer flows**, trust boundaries, senders, recipients, processing purposes, sharing bases/conditions, data types, and generated copies.
+- Design **transfer contracts** ensuring transmission of only **the right records, right fields, right granularity, right timing, right frequency, right recipient, and right duration**.
+- Apply **field allowlists, query projections, row filtering, aggregation, masking/redaction, tokenization, and reference-based sharing** to reduce data before it leaves control boundaries.
+- Enforce controls across APIs, webhooks, message brokers, batch exports, file transfers, ETL/CDC, analytics, OCR, AI/RAG, and processors/subprocessors.
+- Distinguish **reducing identifiability** from claiming data is anonymized; assess linkability, inference, small groups, and re-identification in the recipient's context.
+- Connect transfer minimization with **classification labels, need-to-know, purpose limitation, egress authorization, retention, deletion, and permission revocation**.
+- Build **tests, monitoring, audit metadata, plans to reduce previously shared data**, and remediation workflows when a destination receives excess data.
 
-Bài thuộc chương **Minimization chia sẻ** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng tới kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, hạn chế thu thập/xử lý/lưu trữ, thực hành masking, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu test. **Data transfer minimization** tập trung vào thời điểm đặc biệt quan trọng: **trước khi dữ liệu được chuyển từ một bên có quyền kiểm soát sang một dịch vụ, hệ thống, người dùng hoặc tổ chức khác**.
+This lesson belongs to the **Sharing Minimization** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module covers inventory, sensitivity labeling, defining sharing purpose and scope, limiting collection/processing/storage, masking, retention, deletion, and protecting logs, copies, and test data. **Data transfer minimization** focuses on a critical moment: **before data moves from a controlling party to another service, system, user, or organization**.
 
-## 1. Data transfer minimization là gì?
+## 1. What is data transfer minimization?
 
-**Data transfer minimization** là thiết kế và thực thi việc chỉ chuyển lượng dữ liệu **cần thiết và tương xứng** để một người nhận hoàn thành mục đích được phép, qua kênh được phê duyệt, với phạm vi và thời gian phù hợp.
+**Data transfer minimization** is designing and enforcing the transfer of only the amount of data **necessary and proportionate** for a recipient to fulfill an authorized purpose, over an approved channel, within appropriate scope and duration.
 
-Từ **transfer** trong bài bao gồm nhiều dạng:
+The term **transfer** in this lesson covers many forms:
 
-- Backend trả JSON cho web/mobile client hoặc tài khoản hỗ trợ.
-- Microservice gửi request cho service khác.
-- Producer phát event/webhook tới subscriber hoặc đối tác.
-- Job đẩy file CSV, PDF, ảnh hoặc bản backup đến storage/vùng xử lý mới.
-- ETL/CDC đồng bộ cơ sở dữ liệu sang warehouse hoặc vendor.
-- API gửi document/text tới OCR, ASR, AI/model provider.
-- Công cụ RAG gửi chunk tới mô hình và trả câu trả lời cho người hỏi.
-- Log, tracing, crash reporter hoặc analytics SDK gửi sự kiện ra collector.
-- Người có quyền xuất báo cáo qua email, SFTP hoặc signed URL.
+- Backends returning JSON to web/mobile clients or support accounts.
+- Microservices sending requests to other services.
+- Producers emitting events/webhooks to subscribers or partners.
+- Jobs pushing CSVs, PDFs, images, or backups to new storage/processing zones.
+- ETL/CDC syncing databases to warehouses or vendors.
+- APIs sending documents/text to OCR, ASR, or AI/model providers.
+- RAG tools passing chunks to models and returning answers to callers.
+- Logs, tracing, crash reporters, or analytics SDKs sending events to collectors.
+- Authorized users exporting reports via email, SFTP, or signed URLs.
 
-Tại mỗi lần truyền, câu hỏi không chỉ là **“kênh này có an toàn không?”** mà còn là **“bên nhận có thật sự cần tất cả thông tin đang được gửi không?”**.
+At every transfer, the question is not only **"is this channel secure?"** but also **"does the recipient genuinely need all the information being sent?"**.
 
-### Ví dụ đơn giản
+### Simple example
 
-Hệ thống hỗ trợ xác minh một ticket. Đối tác xử lý bước tiếp theo chỉ cần biết ticket đã xác minh thành công hay chưa.
+A system supports verifying a ticket. The downstream partner only needs to know whether the ticket passed verification.
 
-**Payload dư dữ liệu:**
+**Over-broad payload:**
 
 ```json
 {
@@ -54,7 +54,7 @@ Hệ thống hỗ trợ xác minh một ticket. Đối tác xử lý bước ti�
 }
 ```
 
-**Payload được giảm theo mục đích giả định:**
+**Payload reduced for the hypothetical purpose:**
 
 ```json
 {
@@ -63,63 +63,63 @@ Hệ thống hỗ trợ xác minh một ticket. Đối tác xử lý bước ti�
 }
 ```
 
-Phản hồi thứ hai có ít dữ liệu hơn và tránh gửi ảnh giấy tờ, OCR text, thông tin liên hệ. Tuy nhiên, **`requestRef` vẫn có thể liên kết với cá nhân** trong hệ thống bên nhận; nó không tự là mã ẩn danh. Quyền chia sẻ, việc bên nhận dùng dữ liệu và thời hạn giữ phải được đánh giá riêng.
+The second response carries far less data and avoids sending document images, OCR text, and contact details. However, **`requestRef` can still link to an individual** within the recipient's system; it is not inherently an anonymous code. Sharing rights, recipient usage, and retention limits must be evaluated separately.
 
-### Không đồng nghĩa “gửi ít byte nhất”
+### Does not mean "send the fewest bytes"
 
-Một mã ID dài có thể ít tiết lộ hơn ảnh giấy tờ vài kilobyte, dù số byte không nói lên toàn bộ rủi ro. Một bản tổng hợp có thể nhỏ nhưng vẫn tiết lộ thông tin về một người nếu nhóm gồm đúng một thành viên. Mục tiêu là giảm **thông tin vượt nhu cầu**, chứ không tối thiểu hóa kích thước file bằng mọi giá.
+A long ID string may reveal far less than a few kilobytes of document imagery, as byte count does not represent total risk. A small summary can still expose information about a person if a group contains exactly one member. The goal is reducing **information beyond necessity**, not minimizing file size at all costs.
 
-## 2. Sáu chiều cần giảm khi truyền
+## 2. Six dimensions to reduce during transfer
 
-Không chỉ có **giảm cột**. Một hợp đồng truyền dữ liệu có thể giới hạn nhiều chiều độc lập:
+It is not only **column reduction**. A transfer contract can bound multiple independent dimensions:
 
-| Chiều | Câu hỏi | Cách giảm |
-| --- | --- | --- |
-| **Trường/thuộc tính (what)** | Có cần ảnh, số định danh, email, địa chỉ, raw payload không? | Field projection, allowlist, masked/derived status |
-| **Bản ghi/phạm vi (which records)** | Có cần mọi người, mọi tenant, toàn bộ thời gian không? | Resource/tenant filter, partition, scope theo hồ sơ |
-| **Độ chi tiết (granularity)** | Có cần dữ liệu từng người hay chỉ số tổng hợp? | Aggregate, bucket thời gian, giảm độ chính xác |
-| **Số lần/tần suất (frequency)** | Có phải gửi toàn bảng mỗi phút không? | Event theo thay đổi, incremental delta, cadence phù hợp |
-| **Người nhận/điểm đến (to whom/where)** | Có cần chia sẻ cho mọi consumer, nhân viên vendor hoặc vùng khác không? | Destination allowlist, recipient-specific contract |
-| **Khoảng thời gian (how long)** | Bên nhận cần truy cập dữ liệu/bản export bao lâu? | Link có hạn, grant có thời hạn, retention và deletion agreement |
+| Dimension | Question | Reduction method |
+|---|---|---|
+| **Fields/attributes (what)** | Are images, ID numbers, emails, addresses, raw payloads needed? | Field projection, allowlist, masked/derived status |
+| **Records/scope (which records)** | Are all people, all tenants, all time periods needed? | Resource/tenant filter, partitions, case scope |
+| **Granularity** | Is per-person data needed, or aggregated figures? | Aggregates, time buckets, reduced precision |
+| **Frequency** | Must full tables be sent every minute? | Change events, incremental deltas, appropriate cadence |
+| **Recipient/destination (to whom/where)** | Share with all consumers, vendor staff, or other regions? | Destination allowlist, recipient-specific contract |
+| **Duration (how long)** | How long does the recipient need data/export access? | Expiring links, time-bound grants, retention & deletion agreements |
 
-Có thể bổ sung chiều **mục đích, hành động, điều kiện xử lý và tính đúng dữ liệu**. Một dịch vụ được phép nhận `status` để gửi thông báo không tự được chuyển nó sang marketing, profiling hoặc training AI.
+Additional dimensions include **purpose, actions, processing conditions, and data accuracy**. A service permitted to receive `status` for notifications cannot automatically forward it to marketing, profiling, or AI training.
 
-### Ma trận đối chiếu
+### Comparison matrix
 
-| Hoạt động | Rộng quá mức | Chia sẻ tối thiểu hơn |
-| --- | --- | --- |
-| Webhook báo trạng thái đơn | Toàn bộ `Customer` và `Order` | `order_ref`, `status`, `occurred_at` |
-| API xem ticket | Mọi hồ sơ tenant + mọi cột | Chỉ ticket được phân công, bản view cần thiết |
-| BI doanh thu | Raw giao dịch và hồ sơ khách hàng không cần | Số liệu đã tổng hợp và kiểm tra suy luận |
-| OCR xác minh | Toàn bộ hồ sơ khách hàng và lịch sử support | Trang/ảnh thực sự cần trích xuất theo workflow |
-| Debug lỗi ứng dụng | Full request/response kèm token | Correlation ID, mã lỗi, trạng thái kỹ thuật |
-| Đồng bộ danh bạ | Full snapshot theo phút | Delta của trường cần theo sự kiện và mục đích |
-| RAG chatbot | Cả index mọi tenant | Chunk đúng quyền, chỉ đoạn cần cho câu hỏi |
-| Test vendor integration | Database production thật | Synthetic fixtures với cấu trúc hợp đồng |
+| Activity | Overly broad | More minimal sharing |
+|---|---|---|
+| Order status webhook | Entire `Customer` and `Order` | `order_ref`, `status`, `occurred_at` |
+| Ticket viewing API | All tenant records + all columns | Assigned ticket only, needed view |
+| Revenue BI | Unneeded raw transactions and profiles | Aggregated figures checked for inference |
+| Verification OCR | Full customer profile and support history | Exact pages/images needed for extraction per workflow |
+| App error debugging | Full request/response with tokens | Correlation ID, error code, technical state |
+| Directory sync | Full snapshot every minute | Delta of needed fields per event and purpose |
+| RAG chatbot | Full index across all tenants | Authorized chunks only, exact passages for query |
+| Vendor integration test | Real production database | Synthetic fixtures matching contract structure |
 
-Nếu một hoạt động chưa chứng minh nhu cầu dữ liệu, quyết định đúng có thể là **không truyền**, không chỉ truyền một bản đã mã hóa.
+If an activity has not proven data need, the right decision may be **do not transfer**, not merely transferring an encrypted copy.
 
-## 3. Phân biệt transfer minimization với các kiểm soát khác
+## 3. Distinguishing transfer minimization from other controls
 
-| Kiểm soát | Trọng tâm | Vì sao chưa đủ để thay transfer minimization? |
-| --- | --- | --- |
-| **Collection minimization** | Không thu dữ liệu không cần từ đầu | Dữ liệu đã có có thể vẫn bị chia sẻ thừa |
-| **Processing minimization** | Chỉ xử lý trường/record cần trong job | Một bước export tiếp theo vẫn có thể thêm raw field |
-| **Access minimization** | Chỉ người có need-to-know được truy cập | Người được truy cập một view không mặc nhiên được xuất bản gốc |
-| **Storage minimization** | Không giữ bản sao quá phạm vi/thời gian | Dữ liệu có thể đã được gửi ra trước khi xóa nguồn |
-| **Data classification/labeling** | Xác định yêu cầu bảo vệ, rủi ro và phạm vi | Nhãn `RESTRICTED` không tự tạo API field allowlist |
-| **TLS/mTLS, encryption** | Bảo vệ một phần rủi ro khi truyền/lưu | Người nhận được giải mã vẫn nhận mọi field đã gửi |
-| **Masking** | Che một phần giá trị | Nếu chỉ mask ở frontend sau response, raw đã vượt boundary |
-| **Redaction** | Loại thông tin khỏi bản xuất | Phải xác minh text layer/metadata; không mặc định mọi bản đã sạch |
-| **Retention/deletion** | Giới hạn thời gian lưu, xóa khi hết purpose | Việc xóa sau đó không khắc phục hoàn toàn lần chia sẻ dư đã xảy ra |
+| Control | Focus | Why it cannot replace transfer minimization |
+|---|---|---|
+| **Collection minimization** | Avoid collecting unneeded data initially | Data already held can still be overshared |
+| **Processing minimization** | Process only needed fields/records in jobs | Downstream export steps may still add raw fields |
+| **Access minimization** | Only users with need-to-know gain access | Someone allowed to view a screen is not automatically allowed to export raw data |
+| **Storage minimization** | Do not keep copies beyond scope/duration | Data may have been sent outward before source deletion |
+| **Data classification/labeling** | Identifies protection needs, risk, and scope | A `RESTRICTED` label does not generate an API field allowlist |
+| **TLS/mTLS, encryption** | Protects against certain transit/storage risks | Decrypting recipients still receive every field sent |
+| **Masking** | Obscures part of a value | If masked only in frontend post-response, raw data crossed the boundary |
+| **Redaction** | Removes info from exported outputs | Must verify text layers/metadata; never assume outputs are clean |
+| **Retention/deletion** | Limits storage time, deletes when purpose ends | Subsequent deletion does not undo an earlier excess share |
 
-**Bảo mật đường truyền** và **tối thiểu hóa nội dung truyền** phải cùng tồn tại. Ví dụ gửi nguyên ảnh giấy tờ qua HTTPS không có nghĩa đối tác cần hoặc được phép nhận ảnh đó.
+**Transport security** and **content minimization** must coexist. Sending full document images over HTTPS does not mean the partner needs or is allowed to receive those images.
 
-## 4. Ranh giới tin cậy và data transfer inventory
+## 4. Trust boundaries and data transfer inventory
 
-Trước khi giảm dữ liệu, cần biết **dữ liệu đi từ đâu tới đâu**. Một lời gọi API nội bộ cũng có thể là ranh giới quan trọng nếu service đích có owner, quyền, retention, logs hoặc processor khác.
+Before minimizing data, know **where data travels from and to**. Even an internal API call can cross an important boundary if the target service has a different owner, permissions, retention, logs, or processors.
 
-### Mô hình một lần truyền
+### Model of a single transfer
 
 ```text
 Transfer =
@@ -130,42 +130,42 @@ Transfer =
    security_controls, audit_and_revocation)
 ```
 
-Một mục inventory nên trả lời:
+An inventory entry should answer:
 
-1. **Nguồn:** tài sản, owner, data category, nhãn, lineage và schema version?
-2. **Bên gửi:** workload identity, trách nhiệm, nơi chạy, quyền đọc nguồn?
-3. **Bên nhận:** ai vận hành, là bộ phận nội bộ hay processor/subprocessor, ai có thể đọc sau đó?
-4. **Mục đích:** hoạt động xử lý nào được phê duyệt, kết quả nào cần đạt?
-5. **Điều kiện chia sẻ:** quyền, tenant, compartment, hợp đồng và hạn chế áp dụng?
-6. **Payload:** trường, loại record, độ chi tiết, file, attachment, metadata?
-7. **Kênh và tần suất:** synchronous API, webhook, batch, SFTP, event, message queue?
-8. **Chuyển đổi:** projection, redaction, aggregation, tokenization, lấy từ nguồn nào?
-9. **Điểm đến:** môi trường production/test, khu vực xử lý, log, backup và cache của bên nhận?
-10. **Vòng đời:** bên nhận cần bao lâu, cách sửa/xóa/trả, trách nhiệm với bản sao?
-11. **Bằng chứng:** version contract, owner approval, tests, policy decision, audit và kết quả đối soát?
+1. **Source:** asset, owner, data category, label, lineage, and schema version?
+2. **Sender:** workload identity, accountability, runtime location, source read rights?
+3. **Recipient:** who operates it, internal unit or processor/subprocessor, who can read afterward?
+4. **Purpose:** which processing activity is approved, what outcome is needed?
+5. **Sharing conditions:** permissions, tenant, compartment, contracts, and applicable restrictions?
+6. **Payload:** fields, record types, granularity, files, attachments, metadata?
+7. **Channel and frequency:** synchronous API, webhook, batch, SFTP, events, message queues?
+8. **Transformations:** projection, redaction, aggregation, tokenization, from which source?
+9. **Destination:** production/test environment, processing region, recipient logs, backups, and caches?
+10. **Lifecycle:** how long the recipient needs it, correction/deletion/return procedures, copy accountability?
+11. **Evidence:** contract version, owner approval, tests, policy decisions, audits, and reconciliation results?
 
-### Không chỉ kiểm kê tuyến “chính”
+### Inventory more than just the "primary" route
 
-Một payload có thể đi qua **API gateway, tracing, message broker, retry, DLQ, observability SaaS, ETL staging, cache hoặc thư viện SDK** trước khi đến đích nghiệp vụ. Nếu raw dữ liệu được ghi vào log tại nguồn, việc đích chỉ nhận bản đã che không xóa được **điểm xuất phụ** đó.
+A payload may traverse **API gateways, tracing, message brokers, retries, DLQs, observability SaaS, ETL staging, caches, or SDK libraries** before reaching its business destination. If raw data is logged at the source, sending only masked data to the destination does not eliminate that **secondary egress point**.
 
-## 5. Thiết kế transfer contract theo mục đích
+## 5. Designing purpose-bound transfer contracts
 
-**Transfer contract** mô tả chính xác dữ liệu nào được gửi cho một bên nhận để làm một công việc cụ thể. Nó có thể kết hợp mô tả nghiệp vụ, API/event schema, ràng buộc policy và retention; không nên chỉ là “đã có token API nên gửi được”.
+A **Transfer contract** describes exactly which data is sent to a recipient for a specific task. It can combine business descriptions, API/event schemas, policy constraints, and retention; it should never be just "we have an API token, so send it."
 
-### Những phần bắt buộc nên xem xét
+### Essential sections to consider
 
-- **Contract ID/version/owner:** ai chịu trách nhiệm cập nhật và duyệt?
-- **Activity/purpose:** vì sao gửi; có hoạt động nào khác bị cấm?
-- **Data sources/classification:** từ hệ thống và nhóm dữ liệu nào?
-- **Recipient/destination:** dịch vụ, tổ chức, môi trường, vùng xử lý, subprocessor?
-- **Resource scope:** bản ghi/tenant/workflow nào được phép?
-- **Fields/transformations:** trường cụ thể, độ chi tiết, cách che/giảm và những trường bị cấm.
-- **Action/frequency:** trả một lần, event thay đổi, định kỳ hay on-demand? Có rate/volume limit?
-- **Protection:** xác thực sender/receiver, TLS, quản lý secret, audit và quyền giải mã.
-- **Lifecycle:** TTL, retention, xóa/trả dữ liệu, backup và khả năng thu hồi.
-- **Approval/evidence:** policy version, kiểm thử, thay đổi được duyệt, tình trạng còn hiệu lực.
+- **Contract ID/version/owner:** who owns updates and approvals?
+- **Activity/purpose:** why send; are any other activities forbidden?
+- **Data sources/classification:** from which systems and data categories?
+- **Recipient/destination:** service, organization, environment, processing region, subprocessors?
+- **Resource scope:** which records/tenants/workflows are permitted?
+- **Fields/transformations:** exact fields, granularity, masking/reduction methods, and forbidden fields.
+- **Action/frequency:** one-time, change event, periodic, or on-demand? Rate/volume limits?
+- **Protection:** sender/receiver auth, TLS, secrets management, audits, and decryption rights.
+- **Lifecycle:** TTL, retention, deletion/return, backups, and revocation capabilities.
+- **Approval/evidence:** policy version, tests, approved changes, validity state.
 
-### Mẫu YAML minh họa
+### Illustrative YAML sample
 
 ```yaml
 transfer_contract:
@@ -224,44 +224,44 @@ transfer_contract:
     egress_test_ref: null
 ```
 
-Đây là **mẫu quản trị giả lập**, không phải cấu hình tự chạy của API gateway hay sản phẩm DLP cụ thể. Trạng thái `REVIEW_REQUIRED` và những `*_ref` chưa có bằng chứng thể hiện **chưa được phê duyệt**; không suy ra việc chia sẻ đã được phép hoặc chính sách đã được thực thi.
+This is a **synthetic governance template**, not live config for a specific API gateway or DLP product. Status `REVIEW_REQUIRED` and null `*_ref` fields indicate **it is not yet approved**; do not infer that sharing is permitted or policies are enforced.
 
-## 6. Kiến trúc egress: giảm trước khi rời ranh giới
+## 6. Egress architecture: reduce before crossing the boundary
 
-**Egress** là hành động dữ liệu rời một vùng kiểm soát sang người nhận khác. Để giảm truyền dữ liệu thật sự, việc chọn/biến đổi cần diễn ra **trước egress**, không phải ở dashboard của người nhận.
+**Egress** is the act of data leaving one control domain for another recipient. For real transfer minimization, selection/transformation must occur **before egress**, not in the recipient's dashboard.
 
 ```mermaid
 flowchart TD
-  A["Nhiệm vụ có mục đích được duyệt"] --> B["Xác thực sender/subject; xác định resource và recipient"]
+  A["Task with approved purpose"] --> B["Authenticate sender/subject; identify resource and recipient"]
   B --> C{"PDP: purpose, tenant, action, label, destination?"}
-  C -- "DENY / REVIEW" --> STOP["Không tạo/lưu/gửi payload thừa"]
-  C -- "ALLOW theo contract" --> D["Query row filter + field projection tại nguồn"]
-  D --> E["Mask/redact/aggregate nếu cần"]
-  E --> F["Validate output schema + cấm field ngoài allowlist"]
-  F --> G{"Kiểm tra DLP/egress đúng đích?"}
-  G -- "Không" --> STOP
-  G -- "Có" --> H["PEP gửi qua kênh được duyệt"]
-  H --> R["Bên nhận kiểm soát quyền, retention và bản sao"]
-  H --> LOG["Audit metadata không chứa raw payload"]
-  R --> LIFE["Return/delete/reconcile khi hết mục đích"]
+  C -- "DENY / REVIEW" --> STOP["Do not create/store/send excess payload"]
+  C -- "ALLOW per contract" --> D["Query row filter + field projection at source"]
+  D --> E["Mask/redact/aggregate if needed"]
+  E --> F["Validate output schema + block out-of-allowlist fields"]
+  F --> G{"DLP/egress check right destination?"}
+  G -- "No" --> STOP
+  G -- "Yes" --> H["PEP sends via approved channel"]
+  H --> R["Recipient controls permissions, retention, and copies"]
+  H --> LOG["Metadata audit without raw payload"]
+  R --> LIFE["Return/delete/reconcile when purpose ends"]
 ```
 
-### Ba thời điểm có thể kiểm soát
+### Three control points
 
-1. **Trước khi lấy dữ liệu:** kiểm tra mục đích, entitlement và chọn query/đường đọc hẹp. Tốt nhất là **không tải raw** nếu có thể tránh.
-2. **Trước serialization/chuyển đi:** map sang **DTO/event schema dành riêng cho recipient**, loại trường không được phép, kiểm thử nội dung và kích thước.
-3. **Tại điểm xuất:** gateway/PEP xác nhận đích, action, policy/version, phân loại, volume và các ràng buộc bổ sung; chặn khi thiếu metadata.
+1. **Before data retrieval:** check purpose, entitlements, and pick narrow queries/read paths. Best to **avoid loading raw data** whenever avoidable.
+2. **Before serialization/transmission:** map to **recipient-specific DTO/event schemas**, drop disallowed fields, test content and size.
+3. **At the egress point:** gateway/PEP verifies destination, action, policy/version, classification, volume, and extra constraints; blocks if metadata is missing.
 
-Phía nhận vẫn cần **authorization và retention riêng**; việc gửi ít field không làm cho mọi cách sử dụng ở đích đều hợp lệ. DLP dựa vào mẫu chuỗi có thể hỗ trợ phát hiện nhưng **không thay thế transfer contract và source authorization**.
+The receiving side still requires **its own authorization and retention**; sending fewer fields does not make every downstream usage valid. Pattern-based DLP aids detection but **cannot replace transfer contracts and source authorization**.
 
-## 7. Query projection và lọc bản ghi để giảm payload
+## 7. Query projection and record filtering to shrink payloads
 
-Một lỗi thường gặp là backend đọc cả entity rồi JSON serializer chỉ lấy vài field. Việc này có thể khiến raw thông tin xuất hiện ở memory, logger hoặc cache; nếu serializer hoặc DTO đổi, field dư có thể bị xuất trở lại.
+A common mistake is loading an entire entity in the backend and letting the JSON serializer emit only a few fields. This can expose raw info in memory, logs, or caches; if serializers or DTOs change, excess fields can start leaking again.
 
-### SQL tại nguồn
+### SQL at the source
 
 ```sql
--- Minh họa: tham số tenant/request được server xác minh.
+-- Illustrative: tenant/request parameters verified by server.
 SELECT
     request_ref,
     verification_status,
@@ -272,47 +272,47 @@ WHERE tenant_id = :authorized_tenant_id
   AND status_ready_to_share = TRUE;
 ```
 
-Nếu cần kiểm tra quan hệ người dùng với hồ sơ hoặc quyền của đối tác, điều đó phải được áp qua policy/source-of-truth đáng tin cậy. Ba cột trong `SELECT` không đủ chứng minh query đúng quyền nếu `WHERE` thiếu phạm vi.
+If user-to-record relationships or partner permissions must be verified, enforce them via trusted policies/sources of truth. Three columns in `SELECT` do not prove a query is properly scoped if `WHERE` lacks bounds.
 
-### Anti-pattern SELECT *
+### SELECT * anti-pattern
 
 ```sql
--- Không phù hợp với webhook chỉ cần trạng thái:
+-- Unsuitable for a webhook needing only status:
 SELECT *
 FROM verification_results
 WHERE status_ready_to_share = TRUE;
 ```
 
-Query này có thể tải toàn bộ tenant, tài liệu gốc, OCR text và các trường mới được thêm trong tương lai. Một thay đổi schema nguồn có thể biến endpoint “đang hoạt động” thành luồng chia sẻ thêm dữ liệu ngoài dự kiến.
+This query can load all tenants, source documents, OCR text, and future columns. A source schema change can turn an "already working" endpoint into an unintended data-sharing leak.
 
-### Projection pushdown: có lợi nhưng không phải cam kết tuyệt đối
+### Projection pushdown: helpful, not an absolute guarantee
 
-Một DB/engine có thể hỗ trợ projection pushdown để không gửi những cột không cần lên ứng dụng. Tuy nhiên query optimizer và kiểu lưu trữ có thể vẫn đọc page/index hoặc cột tham gia `JOIN`/`WHERE`. **Lợi ích thật cần kiểm chứng ở query plan**, và **field-level authorization** vẫn phải được thực thi độc lập.
+A DB/engine may support projection pushdown to avoid transmitting unneeded columns to the application. Yet query optimizers and storage formats may still read pages/indexes or columns used in `JOIN`/`WHERE`. **Real gains must be verified in query plans**, and **field-level authorization** must still be enforced independently.
 
-### Dữ liệu nhạy cảm có thể lộ dù không SELECT
+### Sensitive data can leak even without SELECT
 
-Một API chỉ trả số đếm nhưng cho người gọi filter theo số giấy tờ có thể tiết lộ ai có hồ sơ. Tương tự, `ORDER BY` một điểm bí mật hoặc `GROUP BY` thuộc tính hiếm có thể cho phép suy luận. Cần kiểm soát **được phép filter/group/order theo field nào**, không chỉ field được trả.
+An API returning only a count while letting callers filter by document ID can reveal who has a record. Similarly, `ORDER BY` on a secret score or `GROUP BY` on rare attributes can allow inference. Control **which fields may be filtered/grouped/ordered**, not just returned fields.
 
-## 8. API response: hợp đồng đầu ra chứ không phải entity chung
+## 8. API responses: output contracts rather than generic entities
 
-Một API không nên trả toàn bộ entity vì “client sẽ bỏ phần không dùng”. **Chỉ gửi đúng view được duyệt** cho hành động và người nhận.
+An API should never return an entire entity assuming "the client will discard unused parts." **Send only the approved view** for the action and recipient.
 
-### Ví dụ Java/Spring Boot: DTO theo recipient
+### Java/Spring Boot example: recipient-specific DTO
 
 ```java
 package com.example.transfer;
 
 import java.time.Instant;
 
-// DTO tối thiểu cho một bên nhận cụ thể.
+// Minimal DTO for a specific recipient.
 public record PartnerVerificationStatus(
     String requestRef,
     String verificationStatus,
     Instant occurredAt
 ) {}
 
-// Bản dữ liệu gốc có thể nhiều field hơn;
-// không serialize source entity sang response/webhook.
+// Source record may hold many more fields;
+// do not serialize source entity to response/webhook.
 public interface VerificationStatusReader {
     PartnerVerificationStatus findApprovedStatus(
         String authorizedRequestRef,
@@ -321,10 +321,10 @@ public interface VerificationStatusReader {
 }
 ```
 
-Một service chuyển dữ liệu có thể có thứ tự kiểm tra:
+A data-transfer service can follow this check order:
 
 ```java
-// Pseudocode ở tầng service, không phải ứng dụng chạy độc lập.
+// Service-layer pseudocode, not a standalone runnable app.
 public void sendStatus(TransferRequest request) {
     var context = identityService.resolveServerContext(request);
     var contract = transferPolicy.loadApprovedContract(
@@ -344,7 +344,7 @@ public void sendStatus(TransferRequest request) {
             context.authorizedTenantRef()
         );
 
-    // Serializer chỉ chấp nhận DTO này; không dùng Map/entity mở.
+    // Serializer accepts only this DTO; no open Map/entity.
     schemaValidator.requireExactTransferContract(payload, contract);
     destinationClient.sendAuthenticated(contract, payload);
 
@@ -352,17 +352,17 @@ public void sendStatus(TransferRequest request) {
 }
 ```
 
-**Giới hạn:** Ví dụ chưa triển khai outbox, retry, failure audit, race giữa quyết định quyền và gửi, timeout, idempotency, secrets hoặc các trường hợp sau khi bên nhận đã nhận nhưng acknowledgment bị mất. Trong production, contract và authorization phải được thực thi bằng thành phần đáng tin cậy; không tin `recipientId` hoặc `purpose` do client tự khai là đã được phê duyệt.
+**Limitations:** This example omits outbox, retries, failure audits, races between permission checks and sends, timeouts, idempotency, secrets, or handling cases where a recipient receives data before acknowledgment is lost. In production, contracts and authorization must be enforced by trusted components; do not trust client-asserted `recipientId` or `purpose` as approved.
 
-### Không ghi nguyên payload “để audit”
+### Do not log full payloads "for auditing"
 
-Một event audit hợp lý có thể lưu `contract_ref`, `asset_ref`, `recipient_ref`, `field_set_version`, `subject_ref`, `decision`, `outcome` và `correlation_id`. Không chép số giấy tờ, ảnh, access token hoặc full response vào log chỉ để biết đã gửi cái gì.
+A reasonable audit event can record `contract_ref`, `asset_ref`, `recipient_ref`, `field_set_version`, `subject_ref`, `decision`, `outcome`, and `correlation_id`. Do not copy document numbers, images, access tokens, or full responses into logs just to see what was sent.
 
-## 9. Webhook và message broker: một event không cần chở cả object
+## 9. Webhooks and message brokers: an event need not carry the whole object
 
-Webhook thường mô tả một **thay đổi trạng thái**, không nhất thiết chứa toàn bộ hồ sơ.
+Webhooks typically describe a **state change**, not necessarily the entire record.
 
-### Event quá rộng
+### Overly broad event
 
 ```json
 {
@@ -380,7 +380,7 @@ Webhook thường mô tả một **thay đổi trạng thái**, không nhất th
 }
 ```
 
-### Event theo contract tối thiểu
+### Minimal contract event
 
 ```json
 {
@@ -392,9 +392,9 @@ Webhook thường mô tả một **thay đổi trạng thái**, không nhất th
 }
 ```
 
-**Cần lưu ý:** `orderRef` và `eventId` có thể liên kết ngược với hồ sơ hoặc suy ra hoạt động của người dùng. Chúng vẫn cần quyền, retention và bảo vệ, nhất là khi nhiều bên cùng có mapping.
+**Note:** `orderRef` and `eventId` can still link back to profiles or reveal user activity. They still require authorization, retention, and protection, especially when multiple parties hold mappings.
 
-### Contract JSON Schema minh họa
+### Illustrative contract JSON Schema
 
 ```json
 {
@@ -421,27 +421,27 @@ Webhook thường mô tả một **thay đổi trạng thái**, không nhất th
 }
 ```
 
-Schema này là ví dụ contract, không xác minh người nhận có quyền hoặc trạng thái là đúng thực tế. Bộ kiểm thử phải áp contract ở **producer và egress gateway**. `additionalProperties: false` giúp từ chối thuộc tính ngoài danh sách **khi validator thực sự được bật**; nó không tự loại dữ liệu nằm trong log, queue hoặc response khác.
+This schema is a contract example and does not verify recipient permissions or truth of state. Test suites must enforce contracts at **producer and egress gateway**. `additionalProperties: false` rejects unlisted properties **only when the validator is actually enabled**; it does not automatically strip data in logs, queues, or other responses.
 
-### Retry, DLQ, outbox và bản sao
+### Retries, DLQ, outbox, and copies
 
-Một webhook có thể được gửi nhiều lần do retry, nhưng **gửi lại không có nghĩa nên thêm nguyên object**. Cần:
+A webhook may be delivered multiple times due to retries, yet **retrying does not justify adding full objects**. Ensure:
 
-- Giữ schema tối thiểu **cả trong retry/outbox/DLQ**.
-- Dùng `eventId` và cơ chế idempotent ở bên nhận.
-- Đặt retention/TTL cho payload chờ retry theo policy.
-- Không log raw payload khi lỗi HTTP, chữ ký hay retry.
-- Kiểm soát destination để tránh gửi nhầm sang staging endpoint hoặc host do client điều khiển.
-- Quản lý signing credentials/transport protection riêng với nội dung truyền.
-- Đánh giá việc một consumer mới muốn subscribe: cần purpose và contract riêng thay vì mở topic dữ liệu rộng.
+- Keep minimal schemas **across retry/outbox/DLQ**.
+- Use `eventId` and recipient-side idempotency.
+- Set retention/TTL on retry-queued payloads per policy.
+- Do not log raw payloads on HTTP errors, signature failures, or retries.
+- Control destinations to prevent misrouting to staging endpoints or client-controlled hosts.
+- Manage signing credentials/transport security separately from transferred content.
+- Review any new consumer wanting to subscribe: require dedicated purpose and contract rather than opening broad-data topics.
 
-**At-least-once delivery** không tự bảo đảm event chỉ đến một lần. Dedup giúp xử lý lặp; không giải quyết quyền xem hoặc việc giữ bản sao ở đích.
+**At-least-once delivery** does not guarantee once-only arrival. Deduplication handles duplicates; it does not resolve viewing rights or copy retention at destinations.
 
-## 10. Reference-based transfer: gửi tham chiếu thay vì gửi raw blob
+## 10. Reference-based transfer: sending references instead of raw blobs
 
-Một cách giảm lượng dữ liệu truyền là gửi **ID tham chiếu và trạng thái**, rồi chỉ cho phép người nhận truy cập nội dung gốc **on-demand qua API có authorization** nếu nhiệm vụ thật sự yêu cầu.
+One way to cut transfer volume is sending **reference IDs and status**, then allowing recipients to access source content **on-demand via authorized APIs** only if the task truly requires it.
 
-Ví dụ thay vì gửi ảnh giấy tờ trong mọi event `verification.requested`:
+For example, instead of embedding document images in every `verification.requested` event:
 
 ```json
 {
@@ -451,66 +451,66 @@ Ví dụ thay vì gửi ảnh giấy tờ trong mọi event `verification.reques
 }
 ```
 
-Bên nhận nếu được phê duyệt mới gọi dịch vụ tài liệu qua token/scope phù hợp.
+Only if approved does the recipient call the document service with appropriate tokens/scopes.
 
-**Tuy nhiên:** gửi một `documentRef` **không tự giảm rủi ro** nếu nó là đường dẫn public, signed URL quá dài hạn hoặc khóa dễ đoán truy cập file gốc. Cần:
+**However:** sending a `documentRef` **does not automatically lower risk** if it is a public path, an overly long-lived signed URL, or a guessable key to the original file. Ensure:
 
-1. ID opaque không chứa PII rõ ràng.
-2. Resource authorization theo tenant, action, purpose, assignment và người nhận.
-3. Grant/signed URL có scope/thời hạn phù hợp; chống direct object access ngoài quyền.
-4. Rate/volume controls và audit việc tải thực tế.
-5. Cơ chế thu hồi/giới hạn khi nhãn, mục đích hoặc quan hệ thay đổi.
-6. Retention/xóa ở storage và cache độc lập với thời hạn của URL.
+1. Opaque IDs containing no cleartext PII.
+2. Resource authorization by tenant, action, purpose, assignment, and recipient.
+3. Scoped/time-bounded grants/signed URLs; prevent unauthorized direct object access.
+4. Rate/volume controls and audits of actual downloads.
+5. Revocation/restriction mechanisms when labels, purposes, or relationships change.
+6. Retention/deletion in storage and caches independent of URL expiration.
 
-### Khi không nên dùng reference-based transfer
+### When NOT to use reference-based transfer
 
-Nếu bên nhận chỉ cần `verificationStatus`, không cần gửi cả `documentRef`; một tham chiếu tới bản scan có thể mở thêm một năng lực truy cập ngoài nhiệm vụ. Chỉ dùng tham chiếu khi việc truy cập nội dung thực sự cần và được phê duyệt.
+If the recipient only needs `verificationStatus`, do not send `documentRef` at all; a reference to a scan can open an unnecessary access capability outside the task. Use references only when content access is genuinely needed and approved.
 
-## 11. File export, CSV, PDF và SFTP
+## 11. File exports, CSVs, PDFs, and SFTP
 
-Chia sẻ file có thể khó thu hồi hơn API response vì người nhận có thể tải, lưu, gửi tiếp hoặc import vào hệ thống riêng.
+File sharing can be harder to revoke than API responses because recipients can download, store, forward, or import files into their own systems.
 
-### Checklist trước khi tạo file
+### Pre-export checklist
 
-- Người nhận cần **đúng record** nào hay chỉ một tập con theo nhiệm vụ?
-- File cần những **cột** nào? Có các trường mặc định tự thêm không?
-- Có thể gửi thống kê/tập hợp thay từng người không?
-- Các hàng có thuộc **đúng tenant, khoảng thời gian và project** không?
-- Tên file, sheet/tab name, custom properties hoặc metadata có chứa PII?
-- File có hidden sheet, comment, cell formula, text layer, attachment hoặc object nhúng?
-- Link tải, quyền truy cập, thời hạn và số lần tải có phù hợp không?
-- Bên nhận có được phép giữ và xử lý lại dữ liệu theo purpose không?
-- Dữ liệu có được gửi qua đúng đích, không nhầm môi trường test hoặc email ngoài tổ chức?
-- Có cơ chế xử lý việc xóa/trả, export cũ và bản sao ở vendor không?
+- Which **exact records** does the recipient need, or only a task-scoped subset?
+- Which **columns** does the file need? Are default columns automatically added?
+- Can statistics/aggregates replace individual rows?
+- Do rows belong to the **exact tenant, timeframe, and project**?
+- Do filenames, sheet/tab names, custom properties, or metadata contain PII?
+- Does the file have hidden sheets, comments, cell formulas, text layers, attachments, or embedded objects?
+- Are download links, access permissions, expiration, and download counts appropriate?
+- Is the recipient permitted to retain and reprocess data per purpose?
+- Is data sent to the right destination, avoiding test environments or external emails by mistake?
+- Are mechanisms in place for deletion/return, old exports, and vendor copies?
 
-### Redaction PDF phải là redaction thực
+### PDF redaction must be genuine redaction
 
-Vẽ hình chữ nhật đè lên số định danh **không đủ** nếu text layer vẫn có thể được chọn/copy, metadata còn thông tin hoặc file có object nhúng. Bản được chia sẻ phải được **xác minh trên chính output/version**, không chỉ dựa vào nhãn của source.
+Drawing black rectangles over ID numbers **is insufficient** if text layers remain selectable/copyable, metadata retains info, or embedded objects exist. Shared copies must be **verified against the actual output/version**, not merely the source's label.
 
-### CSV và spreadsheet có nguy cơ khác
+### Other CSV and spreadsheet risks
 
-CSV có thể chứa cột ẩn do job export hoặc ký tự được spreadsheet diễn giải thành công thức khi mở. Ngoài mục tiêu bảo mật ứng dụng nhận file, cần kiểm soát schema, giá trị và cách xử lý đầu ra. Không đưa raw email, số giấy tờ hoặc token chỉ vì file thuộc “báo cáo nội bộ”.
+CSVs can contain hidden columns added by export jobs or characters interpreted by spreadsheets as formulas when opened. Alongside securing receiving apps, control schemas, values, and output handling. Do not include raw emails, document numbers, or tokens merely because a file is an "internal report."
 
-### Không để file tạm trở thành kho lưu dài hạn
+### Do not let temp files become long-term stores
 
-Export có thể tạo bản tạm trong bucket, spool disk, email attachment, signed URL, log, backup hoặc thư mục shared. Cần **owner, TTL, link expiry, retention và cleanup có kiểm chứng**. Xóa object xuất ở nguồn không tự xóa bản đã được tải về bởi bên nhận.
+Exports can leave temp copies in buckets, disk spools, email attachments, signed URLs, logs, backups, or shared folders. Require **owners, TTLs, link expiries, retention, and verifiable cleanup**. Deleting exported objects at the source does not delete copies already downloaded by recipients.
 
-## 12. ETL, CDC và BI: giảm cả snapshot, tần suất và số hàng
+## 12. ETL, CDC, and BI: reducing snapshots, frequency, and row counts
 
-Một job ETL có thể sao chép toàn bộ bảng khách hàng hằng đêm dù BI chỉ dùng doanh thu theo ngày. Đây là **transfer amplification**: raw dữ liệu được nhân bản rộng hơn nhu cầu.
+An ETL job might copy the entire customers table nightly even though BI only uses daily revenue. This is **transfer amplification**: raw data is replicated far more broadly than needed.
 
-### Ba cách thiết kế
+### Three design patterns
 
-| Thiết kế | Dữ liệu truyền | Vấn đề cần cân nhắc |
-| --- | --- | --- |
-| **Full snapshot** | Mọi dòng, mọi cột của bảng | Dữ liệu dư, bandwidth, storage, rủi ro và retention tăng |
-| **Incremental delta** | Chỉ record mới/đổi | Phải xử lý delete/tombstone, retry, ordering và quyền |
-| **Aggregate tại nguồn** | Chỉ chỉ số/số lượng đã tổng hợp | Cần đánh giá nhóm nhỏ và khả năng suy luận |
+| Design | Data transferred | Considerations |
+|---|---|---|
+| **Full snapshot** | All rows, all columns of table | Excess data, bandwidth, storage, risk, and retention grow |
+| **Incremental delta** | Only new/changed records | Must handle deletes/tombstones, retries, ordering, and permissions |
+| **Aggregate at source** | Only aggregated metrics/counts | Must assess small groups and inference risk |
 
-Một báo cáo tình trạng đơn theo ngày có thể tính ở nguồn hoặc vùng xử lý được phép:
+A daily order-status report can be computed at the source or an authorized processing zone:
 
 ```sql
--- Chỉ minh họa trong môi trường SQL hỗ trợ DATE_TRUNC.
+-- Illustrative only in SQL environments supporting DATE_TRUNC.
 SELECT
     DATE_TRUNC('day', created_at) AS business_day,
     status,
@@ -522,177 +522,177 @@ WHERE tenant_id = :authorized_tenant_id
 GROUP BY DATE_TRUNC('day', created_at), status;
 ```
 
-Output không cần raw email, địa chỉ, ảnh giấy tờ hay các cột khác. Nhưng **aggregation không tự chứng minh dữ liệu ẩn danh**: nếu filter hoặc kết hợp bảng cho ra nhóm một người, kết quả có thể tiết lộ. Cần giới hạn query, người nhận và kiểm tra rủi ro.
+The output requires no raw email, address, document image, or other columns. Yet **aggregation does not prove data is anonymous**: if filters or table joins produce a single-person group, outputs can expose individuals. Constrain queries, recipients, and check risks.
 
-### CDC không mặc nhiên tối thiểu
+### CDC is not minimal by default
 
-Change Data Capture (CDC) có thể gửi **before/after image của toàn bộ row** hoặc giá trị cũ dù consumer chỉ cần `status`. Cần kiểm tra cấu hình connector, schema registry, change event, snapshot ban đầu, tombstone và dead-letter payload. Việc “chỉ gửi bản ghi có thay đổi” không có nghĩa “chỉ gửi trường cần”.
+Change Data Capture (CDC) can emit **before/after images of entire rows** or old values even if consumers only need `status`. Inspect connector configs, schema registries, change events, initial snapshots, tombstones, and dead-letter payloads. "Sending only changed records" does not mean "sending only needed fields."
 
-### Transfer frequency và window
+### Transfer frequency and windows
 
-- Không gửi snapshot mỗi phút khi chỉ cần thống kê cuối ngày.
-- Không gửi cả lịch sử khi người nhận chỉ cần cửa sổ thời gian hợp lệ.
-- Tránh polling trả lại toàn bộ danh sách không đổi; xem xét event/delta nếu phù hợp.
-- Định nghĩa quyền cho dữ liệu lịch sử khi client được phép resync.
-- Với sự kiện bị mất, không mặc định mở quyền dump toàn bộ bảng để sửa; thiết kế backfill có scope và review riêng.
+- Do not send snapshots every minute when only end-of-day statistics are needed.
+- Do not send full history when recipients only need an eligible time window.
+- Avoid polling that returns the full unchanged list; consider events/deltas where appropriate.
+- Define permissions for historical data when clients are allowed to resync.
+- For missed events, do not default to dumping the full table; design scoped, reviewed backfills.
 
-Tối ưu hiệu năng và minimization thường đi cùng nhau, nhưng **đúng đắn nghiệp vụ** phải được kiểm chứng khi chuyển từ full snapshot sang delta/aggregation.
+Performance optimization and minimization often align, yet **business correctness** must be verified when migrating from full snapshots to deltas/aggregations.
 
-## 13. Dữ liệu dẫn xuất, tokenization, hashing và nguy cơ tái định danh
+## 13. Derived data, tokenization, hashing, and re-identification risk
 
-Các phép biến đổi có thể giảm dữ liệu phải gửi, nhưng không nên nhầm chúng với việc tự động loại mọi ràng buộc.
+Transformations can reduce transferred data, yet should not be mistaken for automatically removing all constraints.
 
-### Masking và redaction
+### Masking and redaction
 
-- **Masking:** che khi hiển thị hoặc trên bản được chia sẻ; phải bảo đảm bên nhận không nhận raw field ở đường khác.
-- **Redaction:** loại nội dung khỏi bản đầu ra; với tài liệu, cần xác minh layer, metadata và attachment.
-- **Truncation/generalization:** giảm độ chính xác ngày, vùng, vị trí hoặc giá trị; vẫn có thể liên kết với nguồn khác.
+- **Masking:** obscures on display or in shared copies; ensure recipients cannot obtain raw fields via other paths.
+- **Redaction:** removes content from outputs; for documents, verify layers, metadata, and attachments.
+- **Truncation/generalization:** lowers precision of dates, regions, locations, or values; still linkable to other sources.
 
 ### Tokenization/pseudonymization
 
-Token có thể thay số định danh bằng mã tham chiếu; mapping nằm ở hệ thống được bảo vệ. Tuy vậy:
+Tokens can replace identifiers with reference codes while mappings stay in protected systems. However:
 
-- Token ổn định qua nhiều sự kiện có thể cho phép **theo dõi hành vi** và liên kết bản ghi.
-- Mapping/vault và quyền truy cập token vẫn phải quản trị.
-- Nếu người nhận biết quy luật hoặc có nguồn phụ, có thể tái định danh.
-- Pseudonymization **không tự tương đương anonymization**.
+- Tokens stable across many events can enable **behavioral tracking** and record linking.
+- Mapping vaults and token access still require governance.
+- If recipients know patterns or have auxiliary sources, re-identification is possible.
+- Pseudonymization **is not equivalent to anonymization**.
 
-### Hashing không phải xóa danh tính
+### Hashing is not erasing identity
 
-`HASH(email)` với thuật toán xác định có thể hỗ trợ JOIN nhưng **không tự ẩn danh**: email có không gian đoán được, có thể dùng dictionary, hash lặp để liên kết. Nếu mục đích chỉ là báo cáo số lượng, tốt hơn **không gửi hash email**.
+Deterministic `HASH(email)` can support joins yet **does not anonymize**: emails have guessable spaces vulnerable to dictionary/repeated hashing for linkage. If the purpose is solely reporting counts, **avoid sending hashed emails**.
 
-### Aggregation và nhóm nhỏ
+### Aggregation and small groups
 
-Một dashboard có tổng doanh thu theo nhóm có thể phù hợp hơn raw giao dịch, nhưng cần kiểm tra:
+A dashboard showing total revenue by group may be preferable to raw transactions, yet check:
 
-- Số lượng thành viên trong nhóm và mức hiếm.
-- Các bộ lọc liên tiếp hoặc phép trừ hai báo cáo.
-- Dữ liệu bên ngoài mà bên nhận có thể ghép.
-- Khả năng query lặp nhiều lần để suy ra từng người.
-- Giới hạn xem/đăng tải/sử dụng lại theo người nhận và purpose.
+- Member counts per group and rarity.
+- Sequential filters or differencing two reports.
+- External data recipients could join against.
+- Repeated queries inferring single individuals.
+- View/publish/reuse limits per recipient and purpose.
 
-### Bảng chọn biện pháp
+### Measure selection table
 
-| Nhu cầu bên nhận | Ưu tiên xem xét | Không tự suy ra |
-| --- | --- | --- |
-| Biết đã xác minh chưa | `verification_status` | Không cần gửi ảnh/ID gốc |
-| Gửi thông báo | Kênh liên hệ cần thiết, trạng thái | Không cần full profile |
-| Nhận biết cùng một thực thể giữa các bước được phép | Opaque reference/token có mapping được bảo vệ | Token không tự anonymous |
-| Đếm kết quả | Aggregate đã đánh giá suy luận | COUNT không tự ẩn danh |
-| Rà soát chứng cứ thật | File/field tối thiểu qua access gateway | Quyền xem chứng cứ không cho phép export mọi file |
-| Huấn luyện/test phần mềm | Synthetic data phù hợp kịch bản | Mã giả từ production vẫn có thể liên kết |
+| Recipient need | Consider first | Do not automatically assume |
+|---|---|---|
+| Know if verified | `verification_status` | No need to send raw image/ID |
+| Send notification | Needed contact channel, status | No need for full profile |
+| Recognize same entity across permitted steps | Opaque reference/token with protected mapping | Tokens are not inherently anonymous |
+| Count outcomes | Inference-assessed aggregates | `COUNT` is not inherently anonymous |
+| Inspect real evidence | Minimal file/fields via access gateway | Viewing evidence permits exporting all files |
+| Train/test software | Scenario-fit synthetic data | Fake IDs from production can still link |
 
-## 14. Need-to-know và kiểm soát chia sẻ theo người nhận
+## 14. Need-to-know and recipient-based sharing control
 
-Quyền **đọc dữ liệu tại nguồn** không tự là quyền **chuyển dữ liệu tới mọi nơi**. Một agent được xem ticket để hỗ trợ khách hàng có thể không được phép tải danh sách toàn bộ người dùng; một DBA có quyền vận hành backup không mặc nhiên có quyền gửi bản backup sang vendor analytics.
+Permission to **read data at the source** is not permission to **transfer data everywhere**. An agent viewing tickets to help customers may not be permitted to download the entire user list; a DBA operating backups is not automatically authorized to send backups to an analytics vendor.
 
-Quyết định chia sẻ cần xét:
+Sharing decisions must evaluate:
 
 ```text
-TransferAllowed(subject, source_asset, action, recipient, purpose) chỉ khi:
-  subject/authentication/role hợp lệ
-  AND source_asset/row/tenant/compartment nằm trong phạm vi quyền
-  AND action='share/export/transfer' được phép riêng
-  AND recipient/destination đã được duyệt cho mục đích này
-  AND field_set, granularity và record_scope đúng transfer contract
-  AND label và mọi điều kiện xử lý liên quan được đáp ứng
-  AND kênh, tần suất, thời hạn và điều kiện khác phù hợp
+TransferAllowed(subject, source_asset, action, recipient, purpose) iff:
+  subject/authentication/role is valid
+  AND source_asset/row/tenant/compartment is within permission scope
+  AND action='share/export/transfer' is separately permitted
+  AND recipient/destination is approved for this purpose
+  AND field_set, granularity, and record_scope match the transfer contract
+  AND labels and all relevant processing conditions are satisfied
+  AND channel, frequency, duration, and other conditions are appropriate
 ```
 
-Nếu thiếu classification, owner, recipient review hoặc approval cần thiết, hành vi phù hợp có thể là **DENY/REVIEW**; không lấy “hệ thống đang chạy” làm lý do tự mặc định cho phép.
+If classification, owner, recipient review, or required approvals are missing, the right behavior may be **DENY/REVIEW**; never use "the system is already running" as an automatic allow excuse.
 
-### Ranh giới tenant và compartment
+### Tenant and compartment boundaries
 
-Hai tài sản cùng nhãn `CONFIDENTIAL` nhưng thuộc hai tenant/dự án khác nhau **không được tùy tiện gộp vào một payload**. Việc nâng output lên `RESTRICTED` không làm phép JOIN/transfer khác tenant trở nên hợp lệ. Cần đánh giá purpose, điều kiện hợp đồng và quyền tạo output; có thể chỉ cho phép thống kê tổng hợp đã kiểm chứng.
+Two assets sharing the `CONFIDENTIAL` label yet belonging to different tenants/projects **must not be arbitrarily merged into one payload**. Raising the output label to `RESTRICTED` does not validate cross-tenant JOINs/transfers. Assess purpose, contract terms, and output rights; only verified aggregated statistics may be allowable.
 
-### Service account và batch job
+### Service accounts and batch jobs
 
-Grant cho job phải giới hạn **source, table/field, action, tenant, destination, thời gian**. Việc job chạy không có người dùng tương tác không làm giảm yêu cầu need-to-know. Nếu batch job chỉ gửi số lượng sự kiện, không cấp cho nó quyền export hồ sơ gốc rộng.
+Job grants must restrict **source, tables/fields, actions, tenants, destinations, and timing**. Running non-interactively without a human user does not relax need-to-know. If a batch job sends only event counts, do not grant it broad export permissions on raw records.
 
-## 15. Third-party processor, cloud và chia sẻ qua vùng xử lý
+## 15. Third-party processors, cloud, and cross-region sharing
 
-Khi gửi tới một bên nhận bên ngoài, thường có thêm những yếu tố cần đánh giá:
+When sending to an external recipient, additional factors typically require review:
 
-- Vai trò bên nhận và **mục đích xử lý thực tế**.
-- Loại dữ liệu, người có dữ liệu liên quan, nhãn, mức nhạy cảm.
-- Phạm vi chuyển giao theo hợp đồng hoặc thỏa thuận xử lý.
-- **Khu vực xử lý/lưu trữ**, khả năng chuyển tiếp cho subprocessor.
-- Nhân viên hỗ trợ hoặc hệ thống con của bên nhận có quyền truy cập hay không.
-- Có ghi input/output vào log, cache, training/evaluation hay sản phẩm khác không.
-- Retention, xóa/trả dữ liệu, bản backup và cách chứng minh đã xử lý.
-- Bảo vệ đường truyền, danh tính, quản trị khóa, điều tra sự cố và quyền truy cập.
-- Cách thay đổi contract khi provider đổi tính năng, subprocessors hoặc cách lưu dữ liệu.
+- Recipient role and **actual processing purpose**.
+- Data categories, affected individuals, labels, sensitivity levels.
+- Transfer scope under contract or processing agreement.
+- **Processing/storage regions**, potential forwarding to subprocessors.
+- Whether support staff or recipient subsystems have access.
+- Whether inputs/outputs are written to logs, caches, training/evaluation, or other products.
+- Retention, deletion/return, backups, and verification evidence.
+- Transit protection, identities, key management, incident investigation, and access controls.
+- How contracts update when providers change features, subprocessors, or storage locations.
 
-**Không khẳng định một cơ chế đơn lẻ đáp ứng toàn bộ pháp luật.** Điều kiện chuyển dữ liệu xuyên biên giới, dữ liệu cá nhân, dữ liệu chuyên ngành và nghĩa vụ thông báo phụ thuộc quy định có hiệu lực trong phạm vi cụ thể. Bài học cung cấp quy trình kỹ thuật để thu hẹp transfer; khi có yêu cầu pháp lý, phải đối chiếu với người có thẩm quyền của tổ chức.
+**Do not assert a single mechanism satisfies all laws.** Cross-border rules, personal data, sector-specific data, and notification obligations depend on laws active in the exact scope. This lesson gives technical processes to narrow transfers; when legal requirements apply, confirm with organizational authorities.
 
-### “Vendor có bảo mật tốt” không phải bằng chứng cần đủ dữ liệu
+### "Vendor has strong security" is not proof of data necessity
 
-Một bên nhận có mã hóa, chứng nhận hoặc hợp đồng vẫn **không nhất thiết cần mọi trường**. Phải giải trình nội dung cụ thể được chuyển và khả năng giảm dữ liệu ngay tại nguồn.
+A recipient with encryption, certifications, or contracts still **does not necessarily need every field**. Justify exact transferred content and possibilities to reduce data right at the source.
 
-## 16. OCR, ASR, AI provider và RAG: giảm trước lời gọi model
+## 16. OCR, ASR, AI providers, and RAG: reduce before model calls
 
-Một hệ thống AI dễ gửi quá nhiều dữ liệu vì ứng dụng thường đưa nguyên object vào prompt hoặc tài liệu cho model.
+AI systems easily overshare because apps routinely dump whole domain objects into prompts or documents for models.
 
-### Ví dụ nhu cầu trích xuất
+### Extraction example
 
-Nhiệm vụ: xác nhận một ảnh giấy tờ theo workflow được duyệt. Nếu chỉ cần một số trường để đối chiếu, cần xem xét:
+Task: verify an ID document image under an approved workflow. If only a few fields are needed for matching, consider:
 
-1. Có thể sử dụng nguồn kết quả xác minh đáng tin đã có thay vì gửi ảnh không?
-2. Có thể **chọn trang/vùng/field cần thiết** trước OCR/model không?
-3. Processor có cần biết định danh khách hàng nội bộ, toàn bộ ticket, lịch sử trao đổi không?
-4. Có thể gửi mã job opaque thay email hoặc số điện thoại?
-5. Có cần gửi output raw OCR về mọi service hay chỉ tạo `verification_status`?
-6. Có được phép dùng input cho training/evaluation hoặc lưu prompt/response không?
-7. Có thể xác minh xóa bản input/output tạm ở nơi xử lý không?
+1. Can an already-trusted existing verification source be used instead of sending the image?
+2. Can **only needed pages/crops/fields** be selected before OCR/model calls?
+3. Does the processor need internal customer IDs, full tickets, or conversation history?
+4. Can an opaque job ID replace email or phone numbers?
+5. Must raw OCR output be broadcast to every service, or only produce `verification_status`?
+6. Are inputs allowed for training/evaluation, or may prompts/responses be stored?
+7. Can deletion of temp inputs/outputs at the processor be verified?
 
-**Không cắt một phần tài liệu khiến kết quả xác minh sai.** Giảm dữ liệu phải đáp ứng chất lượng và mục đích được phê duyệt; nếu bắt buộc xử lý bản gốc, vẫn phải giới hạn quyền, người nhận, retention và bảo vệ tương xứng.
+**Do not crop away parts of a document in ways that break verification accuracy.** Data reduction must preserve quality and approved purpose; if processing the original is mandatory, enforce commensurate permissions, recipient limits, retention, and safeguards.
 
-### RAG: retrieval trước, minimization trước prompt
+### RAG: retrieve first, minimize before prompt
 
 ```mermaid
 flowchart TD
-  DOC["Nguồn có label, tenant, ACL và purpose"] --> INDEX["Chunk/embedding + source lineage"]
-  USER["User + workflow được xác thực"] --> AUTH["Resolve need-to-know, tenant, purpose"]
-  AUTH --> FILTER["Retrieval chỉ trên tài nguyên được phép"]
+  DOC["Source with label, tenant, ACL, and purpose"] --> INDEX["Chunk/embedding + source lineage"]
+  USER["Authenticated user + workflow"] --> AUTH["Resolve need-to-know, tenant, purpose"]
+  AUTH --> FILTER["Retrieve only from authorized resources"]
   INDEX --> FILTER
-  FILTER --> VERIFY{"ACL/source và output-field policy?"}
-  VERIFY -- "Sai/thiếu" --> STOP["Không đưa vào prompt"]
-  VERIFY -- "Đúng" --> MIN["Chọn ít chunk/field cần; redaction nếu cần"]
-  MIN --> PROVIDER["Model/provider đã được duyệt"]
-  PROVIDER --> OUTPUT["Kiểm tra answer, citation, recipients"]
-  OUTPUT --> CACHE["Cache có scope, TTL và lineage"]
-  DOC --> DELETE["Đổi nhãn/thu hồi/xóa nguồn"]
+  FILTER --> VERIFY{"ACL/source and output-field policy?"}
+  VERIFY -- "Invalid/missing" --> STOP["Do not inject into prompt"]
+  VERIFY -- "Valid" --> MIN["Select minimal needed chunks/fields; redact if needed"]
+  MIN --> PROVIDER["Approved model/provider"]
+  PROVIDER --> OUTPUT["Check answer, citations, recipients"]
+  OUTPUT --> CACHE["Scoped cache with TTL and lineage"]
+  DOC --> DELETE["Relabel/revoke/delete source"]
   DELETE --> INDEX
   DELETE --> CACHE
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- **Không đưa chunk ngoài quyền vào prompt rồi yêu cầu model “không tiết lộ”.**
-- Chunk, snippet, title, citation và embedding có thể là dữ liệu nhạy cảm; không tự gắn `PUBLIC`.
-- Model tool call phải kiểm tra quyền như API độc lập, không tin ID/purpose do model tạo.
-- Cache phải tách theo subject/tenant, source ACL/version và action phù hợp; không chỉ dùng câu hỏi làm key.
-- Training/evaluation là purpose riêng, không tự hợp lệ vì người dùng đã được xem dữ liệu.
-- Prompt/output logging và provider retention có thể tạo bản sao mới ngoài hệ thống nguồn.
-- Khi nguồn bị xóa hoặc thu hồi quyền, cần xử lý index/chunk/summary/cache theo lineage.
-- Nếu chỉ cần trạng thái từ database, **có thể không cần model**; đây là phương án tối thiểu hóa tốt nhất trong một số workflow.
+- **Do not pass unauthorized chunks into prompts and tell the model "do not reveal."**
+- Chunks, snippets, titles, citations, and embeddings can be sensitive data; never auto-label `PUBLIC`.
+- Model tool calls must verify permissions like independent APIs; never trust model-generated IDs/purposes.
+- Caches must partition by subject/tenant, source ACL/version, and appropriate action; never key solely on question text.
+- Training/evaluation is a distinct purpose, not automatically valid because a user could view the data.
+- Prompt/output logging and provider retention can create new copies outside source systems.
+- When sources are deleted or permissions revoked, handle indexes/chunks/summaries/caches via lineage.
+- If only database status is needed, **a model may not be needed at all**—often the best minimization option in some workflows.
 
-## 17. Log, tracing và observability: một điểm xuất dễ bị bỏ quên
+## 17. Logs, tracing, and observability: an easily forgotten egress point
 
-Một API gửi đúng payload tối thiểu tới đối tác nhưng ghi **full request body** vào hệ thống monitoring vẫn tạo transfer dư tới một bên nhận khác.
+An API sending a minimal payload to a partner yet logging **the full request body** to monitoring still creates an excess transfer to another recipient.
 
-Các đường rò phổ biến:
+Common leak paths:
 
-- HTTP middleware lưu request/response body, headers, query strings.
-- Debug tracing ghi `Authorization`, cookie hoặc token.
-- Error reporter đính kèm file, OCR text, user object hoặc prompt.
-- APM capture SQL bind values chứa email/số giấy tờ.
-- Session replay/analytics SDK thu DOM text.
-- DLQ và retry log giữ toàn bộ payload lỗi.
-- Cleanup worker in raw path có tên khách hàng.
-- Security scanner lưu nguyên secret vào finding ticket.
+- HTTP middleware logging request/response bodies, headers, query strings.
+- Debug tracing recording `Authorization`, cookies, or tokens.
+- Error reporters attaching files, OCR text, user objects, or prompts.
+- APM capturing SQL bind values containing emails/document numbers.
+- Session replay/analytics SDKs capturing DOM text.
+- DLQs and retry logs holding full failed payloads.
+- Cleanup workers printing raw paths with customer names.
+- Security scanners saving raw secrets into finding tickets.
 
-### Telemetry tối thiểu
+### Minimal telemetry
 
 ```json
 {
@@ -706,66 +706,66 @@ Các đường rò phổ biến:
 }
 ```
 
-Bản ghi này giúp phân tích quyết định mà không sao chép nội dung tài liệu gốc. Nhưng ID/correlation còn có thể liên kết hoạt động con người, nên audit cần **phân loại, quyền, thời hạn lưu và ranh giới bên nhận** riêng.
+This record supports analyzing decisions without copying source document content. Still, IDs/correlations can link human activity, requiring separate **classification, permissions, retention, and recipient boundaries** on audits.
 
-Không ghi raw secret vào log; với sự cố có khả năng lộ credential, cần quy trình xử lý, thu hồi/rotate khi phù hợp và truy vết các bản sao đã phát sinh.
+Do not log raw secrets; for potential credential exposure incidents, maintain processes to handle, revoke/rotate where appropriate, and trace resulting copies.
 
-## 18. Mã hóa, mTLS và authentication của transfer
+## 18. Encryption, mTLS, and transfer authentication
 
-Dù đã giảm payload, các dữ liệu còn lại vẫn cần bảo vệ phù hợp.
+Even after shrinking payloads, remaining data requires suitable protection.
 
-| Cơ chế | Vai trò | Không bảo đảm điều gì? |
-| --- | --- | --- |
-| **TLS** | Bảo vệ kênh khỏi một số nguy cơ nghe lén/sửa nội dung | Bên nhận không đọc dữ liệu dư; không quyết định purpose |
-| **mTLS** | Xác thực hai endpoint qua chứng chỉ khi cấu hình đúng | Recipient đã được duyệt để nhận mọi field |
-| **API auth/authorization** | Xác minh người gọi và action | Hợp đồng output thật sự tối thiểu nếu trả entity rộng |
-| **Request signing** | Kiểm tra nguồn/tính toàn vẹn thông điệp theo thiết kế | Payload không dư hoặc nơi nhận không lưu quá lâu |
-| **Encryption at rest** | Bảo vệ bản lưu ở hệ đích theo mô hình tin cậy | Bản sao không tồn tại hoặc nhân viên vendor không thể giải mã |
-| **Short-lived credentials** | Giảm thời gian sử dụng token/grant | Dữ liệu đã nhận trước khi hết hạn bị xóa |
-| **Field redaction** | Loại thông tin khỏi bản xuất | Đã xóa mọi bản gốc/log nếu không có quy trình riêng |
-| **DLP at egress** | Chặn một số loại nội dung/đích ngoài policy | Detect đầy đủ mọi dữ liệu hoặc suy ra purpose hợp lệ |
+| Mechanism | Role | What it does NOT guarantee |
+|---|---|---|
+| **TLS** | Protects channels from certain eavesdropping/tampering threats | That recipient does not read excess data; does not decide purpose |
+| **mTLS** | Authenticates two endpoints via certificates when configured properly | That recipient is approved to receive all fields |
+| **API auth/authorization** | Verifies callers and actions | That output contracts are minimal if broad entities are returned |
+| **Request signing** | Verifies message source/integrity per design | That payloads lack excess or destinations do not over-retain |
+| **Encryption at rest** | Protects stored copies at destinations under trust models | That copies do not exist or vendor staff cannot decrypt |
+| **Short-lived credentials** | Reduces token/grant lifetimes | That data received prior to expiry is deleted |
+| **Field redaction** | Removes info from exported artifacts | That all originals/logs were deleted without separate processes |
+| **DLP at egress** | Blocks certain out-of-policy content/destinations | Complete detection of all data or inferring valid purposes |
 
-Phối hợp **giảm trường/scope** với **kênh an toàn, xác thực bên nhận và kiểm soát bản lưu**. Không nên đánh đổi một lớp lấy lớp khác.
+Combine **field/scope reduction** with **secure channels, recipient verification, and storage controls**. Never trade one layer for another.
 
-## 19. Thời gian chia sẻ và khả năng thu hồi
+## 19. Sharing duration and revocability
 
-Một luồng truyền dữ liệu không kết thúc khi HTTP trả 200. Có thể còn:
+A data transfer does not end when HTTP returns 200. What can remain:
 
-- Bản sao của bên nhận, kể cả replica và backup.
-- File export trong bucket, browser download hoặc email attachment.
-- Cache/CDN, retry, DLQ hoặc object version cũ.
-- Các dẫn xuất từ OCR, ETL, BI, vector index và AI summary.
-- Ticket hỗ trợ, log và audit đã sao chép nội dung.
-- Quyền đã cấp cho processor hoặc nhân viên hỗ trợ bên nhận.
+- Recipient copies, including replicas and backups.
+- Export files in buckets, browser downloads, or email attachments.
+- Caches/CDNs, retries, DLQs, or prior object versions.
+- Derivatives from OCR, ETL, BI, vector indexes, and AI summaries.
+- Support tickets, logs, and audits that copied content.
+- Permissions granted to processors or recipient support staff.
 
-### Đặt vòng đời ngay từ hợp đồng
+### Build lifecycle into contracts from the start
 
-- **Dữ liệu phải tồn tại bao lâu tại bên nhận?** Trả lời theo mục đích và nghĩa vụ áp dụng.
-- **Điểm hoàn tất:** event, giao dịch, đóng ticket, kết thúc hợp đồng hoặc TTL xác định.
-- **Sửa đổi/xóa nguồn:** bên gửi thông báo thế nào cho bên nhận?
-- **Xử lý bản sao:** phụ trách ai, kênh xác nhận, subprocessor nào cần phối hợp?
-- **Thu hồi trực tuyến:** có thể revoke grant, signed URL, API key, cached view nào?
-- **Bản đã tải:** giới hạn trách nhiệm và kỹ thuật; không hứa xóa khỏi mọi nơi ngay lập tức.
-- **Bằng chứng:** ghi outcome, thời gian, phạm vi, pending copies, exception và legal hold nếu có.
+- **How long must data exist at the recipient?** Answer per purpose and applicable obligations.
+- **Completion trigger:** event, transaction, ticket closure, contract end, or defined TTL.
+- **Source edits/deletes:** how does the sender notify the recipient?
+- **Copy handling:** who is responsible, confirmation channels, which subprocessors must coordinate?
+- **Online revocation:** which grants, signed URLs, API keys, or cached views can be revoked?
+- **Downloaded copies:** technical and accountability limits; never promise instant deletion everywhere.
+- **Evidence:** record outcome, timing, scope, pending copies, exceptions, and legal holds if any.
 
-### Xóa source không tự xóa transfer history
+### Source deletion does not delete transfer history
 
-Dữ liệu nguồn đã bị xóa có thể vẫn nằm trong bản export/warehouse trước đó. Cần **lineage** để tìm những đích nhận và quyết định xử lý hợp lệ. Ngược lại, một hệ thống phải giữ chứng cứ theo nghĩa vụ có thể không còn cần cho người hỗ trợ truy cập; retention và access minimization là hai quyết định riêng.
+Deleted source data may remain in earlier exports/warehouses. Use **lineage** to locate destinations and determine valid actions. Conversely, a system required to retain compliance evidence may no longer need support staff to access it; retention and access minimization are separate decisions.
 
-## 20. Audit transfer: đủ để giải trình, không nhân bản payload
+## 20. Auditing transfers: sufficient for accountability without duplicating payloads
 
-Audit transfer cần giúp trả lời:
+Transfer audits should help answer:
 
-- Ai/which workload khởi tạo transfer?
-- Tài sản nguồn, phiên bản phân loại, contract và activity nào?
-- Đích thực tế là ai, phiên bản recipient review nào?
-- Action và field set được phê duyệt là gì?
-- Scope theo tenant, record, khoảng thời gian, số lượng?
-- Quyết định `ALLOW/DENY/REVIEW` từ policy version nào?
-- Có gửi thành công, retry, lỗi hay bị từ chối tại egress?
-- Có xác nhận nhận, lưu, xóa hoặc pending downstream không?
+- Who/which workload initiated the transfer?
+- Which source asset, classification version, contract, and activity?
+- Who is the actual destination, and which recipient review version?
+- Which actions and field sets were approved?
+- Scope by tenant, records, time window, and volume?
+- Which `ALLOW/DENY/REVIEW` decision came from which policy version?
+- Did sending succeed, retry, fail, or get denied at egress?
+- Is receipt, storage, deletion, or pending downstream status confirmed?
 
-### Mẫu audit event
+### Sample audit event
 
 ```yaml
 event_id: TRANSFER-EVENT-EXAMPLE-001
@@ -810,217 +810,217 @@ lifecycle:
   copy_reconciliation_state: NOT_YET_VERIFIED
 ```
 
-**`DELIVERED` không có nghĩa bên nhận đã xóa bản sao hoặc mọi subprocessor đã đồng bộ.** Event cho biết trạng thái ở phạm vi kiểm chứng được. Việc gửi một event đúng contract vẫn có thể sai nếu user, tenant, purpose hoặc recipient không được phép tại thời điểm thực tế.
+**`DELIVERED` does not mean the recipient deleted copies or all subprocessors synced.** The event reports verifiable status within scope. Sending an event matching a contract can still be wrong if the user, tenant, purpose, or recipient was unauthorized at runtime.
 
-### Tránh lạm dụng hash của dữ liệu
+### Avoid misusing data hashes
 
-Một digest/hash của full payload có thể giúp đối chiếu integrity trong một số workflow, nhưng **cũng có thể tiết lộ sự trùng lặp hoặc cho phép đoán dữ liệu không gian nhỏ**. Nếu cần fingerprint, phải thiết kế theo mục đích, quyền và threat model; không mặc định ghi `SHA256(email)` vào log rồi gọi là vô danh.
+A digest/hash of a full payload can aid integrity checks in some workflows, yet **can also leak duplicates or allow guessing low-entropy values**. If fingerprints are needed, design them per purpose, permissions, and threat model; do not log `SHA256(email)` by default and call it anonymous.
 
-## 21. Giám sát transfer minimization và drift
+## 21. Monitoring transfer minimization and drift
 
-Các thay đổi thường làm payload phình lại: thêm cột entity, serializer mặc định, event version mới, webhook consumer mới, APM debug hoặc job BI “tạm thời” mở raw data.
+Changes often re-inflate payloads: adding entity columns, default serializers, new event versions, new webhook consumers, APM debugging, or "temporary" BI jobs opening raw data.
 
-### Chỉ số nên theo dõi
+### Metrics to track
 
-| Chỉ số | Trả lời câu hỏi |
-| --- | --- |
-| `approved_transfer_contract_coverage` | Bao nhiêu luồng có contract/purpose/owner/bên nhận được duyệt? |
-| `field_allowlist_enforcement_rate` | Các API/webhook/export có chặn trường ngoài hợp đồng không? |
-| `unexpected_field_count` | Có trường mới xuất hiện trong output ngoài contract không? |
-| `excess_record_count` | Có bản ghi sai tenant/khoảng thời gian/quan hệ bị đưa vào batch không? |
-| `raw_sensitive_egress_attempts` | Bao nhiêu lần bị chặn do cố gửi raw tài liệu/secret? |
-| `snapshot_to_delta_migration` | Luồng nào đã giảm full snapshot không cần? |
-| `recipient_count_by_asset` | Dữ liệu một nguồn đang tới bao nhiêu đích? |
-| `transfer_payload_size_trend` | Dung lượng tăng bất thường có phản ánh field mới không? |
-| `unapproved_destination_attempts` | Có endpoint/vendor/môi trường chưa duyệt được gọi không? |
-| `dlq_payload_age` | Retry/DLQ giữ nội dung nhạy cảm bao lâu? |
-| `downstream_delete_ack_pending` | Những bên nhận nào chưa xác minh xử lý bản sao? |
-| `export_access_anomalies` | Có bulk export, download quá lớn hoặc sai thời điểm không? |
-| `classification_or_schema_drift` | Nguồn nâng nhãn/thêm field nhưng contract chưa được review? |
-| `audit_payload_leak_count` | Có raw dữ liệu xuất hiện trong audit/log không? |
+| Metric | Answers |
+|---|---|
+| `approved_transfer_contract_coverage` | How many flows have approved contracts/purposes/owners/recipients? |
+| `field_allowlist_enforcement_rate` | Do APIs/webhooks/exports block out-of-contract fields? |
+| `unexpected_field_count` | Do new fields appear in outputs outside contracts? |
+| `excess_record_count` | Are wrong-tenant/out-of-window/unrelated records included in batches? |
+| `raw_sensitive_egress_attempts` | How many attempts to send raw documents/secrets were blocked? |
+| `snapshot_to_delta_migration` | Which flows reduced unnecessary full snapshots? |
+| `recipient_count_by_asset` | To how many destinations does one source asset travel? |
+| `transfer_payload_size_trend` | Does unusual payload growth indicate new fields? |
+| `unapproved_destination_attempts` | Are unapproved endpoints/vendors/environments called? |
+| `dlq_payload_age` | How long do retries/DLQs retain sensitive payloads? |
+| `downstream_delete_ack_pending` | Which recipients have not confirmed copy handling? |
+| `export_access_anomalies` | Are there oversized bulk exports, odd downloads, or off-hours activity? |
+| `classification_or_schema_drift` | Did sources raise labels/add fields without contract review? |
+| `audit_payload_leak_count` | Does raw data appear in audits/logs? |
 
-Không đặt mục tiêu “giảm payload 80%” thay cho đánh giá nội dung. Một trường nhỏ chứa credential có thể có rủi ro hơn hàng chục trường số liệu tổng hợp.
+Do not set "reduce payload size by 80%" in place of content assessment. One tiny credential field carries higher risk than dozens of aggregated numeric fields.
 
-### Giám sát phải tránh thu dư dữ liệu
+### Monitoring must avoid over-collecting data
 
-Dùng **field IDs, số lượng, version, outcome và recipient IDs có kiểm soát** thay cho log full payload. Nếu cần sample để debug, chỉ sử dụng môi trường/scope được duyệt và dữ liệu synthetic hoặc đã giảm nhạy cảm, với retention rõ.
+Use **field IDs, counts, versions, outcomes, and controlled recipient IDs** instead of full-payload logs. If samples are needed for debugging, use approved environments/scopes and synthetic or reduced-sensitivity data with explicit retention.
 
-## 22. Quy trình triển khai data transfer minimization
+## 22. Process for implementing data transfer minimization
 
-Một dự án đang gửi dữ liệu rộng thường cần migration có kiểm soát, tránh xóa field đột ngột khiến đối tác không xử lý được.
+A project currently sending broad data typically needs controlled migration to avoid breaking partners abruptly.
 
-1. **Inventory transfer flows:** API, event, batch, file, BI, OCR, AI, observability, backup và test.
-2. **Xác định source/owner/nhãn:** phân loại theo loại dữ liệu và tác động, xác nhận purpose/recipient.
-3. **Phân tích mức cần thiết:** kiểm tra từng field/record, độ chi tiết, tần suất và thời hạn.
-4. **Hỏi bên nhận về usage thực tế:** trường nào được dùng, tại bước nào, có phụ thuộc legacy không? Không coi lời nói chung “cần toàn bộ” là đủ.
-5. **Thiết kế contract/version:** schema allowlist, row scope, action, recipient, transformations, retention, deletion.
-6. **Đưa projection về nguồn:** query/DTO/ETL theo purpose, không truyền raw rồi che tại đích.
-7. **Cưỡng chế egress:** authorization, destination allowlist, field schema validation, DLP như lớp hỗ trợ.
-8. **Kiểm thử toàn tuyến:** schema diff, direct API, nested JSON, event retry, log, export, processor và inference.
-9. **Triển khai theo phiên bản:** cập nhật consumer/đối tác, có deprecation window và tiêu chí đóng bản rộng.
-10. **Dừng raw transfer cũ:** chặn đường legacy, thu hẹp quyền service account và audit kết quả.
-11. **Xử lý dữ liệu đã chia sẻ:** đánh giá retention/xóa hoặc hạn chế tại storage, BI, log, vendor và backups.
-12. **Theo dõi drift:** schema, vendor, purpose hoặc source classification thay đổi sẽ kích hoạt review mới.
+1. **Inventory transfer flows:** APIs, events, batches, files, BI, OCR, AI, observability, backups, and tests.
+2. **Identify sources/owners/labels:** classify by data type and impact; confirm purposes/recipients.
+3. **Analyze necessity:** inspect each field/record, granularity, frequency, and duration.
+4. **Ask recipients about actual usage:** which fields are used, at which step, any legacy dependencies? Reject blanket claims of "need everything."
+5. **Design versioned contracts:** schema allowlists, row scope, actions, recipients, transformations, retention, deletion.
+6. **Move projections to sources:** purpose-bound queries/DTOs/ETL instead of transferring raw and filtering at destinations.
+7. **Enforce egress:** authorization, destination allowlists, field schema validation, with DLP as support.
+8. **Test end-to-end:** schema diffs, direct APIs, nested JSON, event retries, logs, exports, processors, and inference.
+9. **Roll out by version:** update consumers/partners, set deprecation windows and sunset criteria for broad schemas.
+10. **Shut down legacy raw transfers:** block legacy paths, narrow service-account permissions, and audit results.
+11. **Handle previously shared data:** assess retention/deletion or restriction across storage, BI, logs, vendors, and backups.
+12. **Monitor drift:** schema, vendor, purpose, or source classification changes trigger re-reviews.
 
-### Lộ trình theo từng bước
+### Step-by-step roadmap
 
 ```mermaid
 flowchart LR
-  A["Inventory luồng truyền"] --> B["Purpose + recipient + nhãn + owner"]
+  A["Inventory transfer flows"] --> B["Purpose + recipient + label + owner"]
   B --> C["Field/row/granularity/frequency contract"]
-  C --> D["Projection / transform tại nguồn"]
-  D --> E["Authz + schema + egress test"]
-  E --> F["Triển khai version và migration consumer"]
-  F --> G["Tắt luồng raw cũ"]
-  G --> H["Reconcile dữ liệu cũ, cache, log, vendor"]
-  H --> I["Metrics, audit và review khi thay đổi"]
+  C --> D["Projection / transform at source"]
+  D --> E["Authz + schema + egress tests"]
+  E --> F["Deploy versions and migrate consumers"]
+  F --> G["Shut down legacy raw flows"]
+  G --> H["Reconcile legacy data, caches, logs, vendors"]
+  H --> I["Metrics, audits, and change-triggered reviews"]
 ```
 
-### Backward compatibility không phải lý do giữ raw mãi
+### Backward compatibility is no excuse to keep raw data forever
 
-Nếu consumer cũ yêu cầu một trường không còn phù hợp, cần xác minh đó là **phụ thuộc hợp lệ** hay thiết kế cũ cần sửa. Trong thời gian migration có thể duy trì interface riêng với quyền hạn chế và thời hạn rõ, không để mọi client mới tiếp tục nhận schema đầy đủ. Nếu không có cơ sở chuyển trường, cần dừng chia sẻ theo quy trình thẩm quyền thích hợp.
+If an older consumer requests an unsuitable field, verify whether it is a **valid dependency** or legacy design debt needing remediation. During migration, a dedicated restricted interface with a firm sunset date may be maintained without giving all new clients full schemas. If no basis exists to transfer the field, stop sharing through proper governance procedures.
 
-## 23. Bảng kiểm thử data transfer minimization
+## 23. Data transfer minimization test matrix
 
-Test dùng **dữ liệu giả**, không gửi ảnh giấy tờ thật, credential còn hiệu lực hay dữ liệu khách hàng production sang vendor.
+Tests use **synthetic data**—never send real document images, live credentials, or production customer data to vendors.
 
-| Kịch bản | Kỳ vọng |
-| --- | --- |
-| Partner nhận `verification_status` đúng case | Chỉ nhận field được duyệt và đúng resource |
-| Webhook producer thêm `identityOcrText` sau đổi schema | Contract test thất bại; field bị chặn trước egress |
-| Backend query `SELECT *` nhưng response chỉ hai field | Data-access test phát hiện overfetch, không chỉ kiểm tra JSON |
-| Client tenant A yêu cầu case tenant B | `DENY`; không có bản ghi hoặc metadata nhạy cảm vượt scope |
-| Người có quyền `read_masked` gọi bulk export | `DENY` vì action khác |
-| Client gửi `allowed_fields=all` hoặc `purpose=approved` | Không mở quyền; server resolve policy/contract |
-| Sender chuyển nhầm sang URL staging do request điều khiển | Destination allowlist chặn |
-| Event có field ngoài JSON Schema | Producer/gateway reject theo contract |
-| Event retry mất acknowledgment và gửi lần hai | Idempotency/dedup xử lý lặp, không tăng thông tin truyền |
-| DLQ lưu raw request không qua projection | Test phát hiện rò rỉ; dùng payload đã tối thiểu và TTL |
-| Processor chỉ cần trạng thái nhưng nhận documentRef public | Chặn vì reference mở đường truy cập ngoài purpose |
-| Signed URL hết hạn nhưng CDN còn cache raw | Test truy cập sau revoke/expiry; có invalidation phù hợp |
-| CSV export có hidden column chứa số giấy tờ | Validation phát hiện và không phát hành |
-| PDF redaction chỉ che hình nhưng text layer còn | Kiểm thử thất bại, không cho chia sẻ bản đó |
-| BI query chỉ trả COUNT nhưng filter theo ID nhạy cảm | Query policy chặn hoặc review suy luận |
-| Batch gửi toàn lịch sử thay cửa sổ được duyệt | Chặn scope/volume/frequency ngoài contract |
-| CDC after-image chứa full profile | Test cấu hình connector/consumer phát hiện field dư |
-| RAG gửi chunk của tenant khác vào model | Chặn trước prompt, không lộ snippet/title/citation |
-| Provider AI được phép OCR nhưng tự dùng input cho training | Phải đánh giá/cấu hình theo điều kiện đã duyệt, không mặc định |
-| Log lỗi chứa full HTTP body/token | Sanitizer/test phát hiện, không ghi raw |
-| Nhãn source nâng lên `RESTRICTED`, contract vẫn cũ | Trigger review/giới hạn egress cho tới khi phù hợp |
-| File nguồn xóa nhưng warehouse còn bản raw đã chia sẻ | Lineage/retention workflow xử lý, ghi trạng thái pending |
-| Processor chưa xác nhận xóa bản tạm | Không báo `ALL_COPIES_DELETED`; giữ trạng thái cần đối soát |
-| Backup restore làm xuất lại event schema cũ | Reapply policy/schema, chặn raw transfer trước khi mở luồng |
-| Một danh sách người nhận mới subscribe event | Phải có purpose, entitlement và contract phù hợp |
-| Test fixture chứa identifier giả đã được review | Detector không chặn nhầm toàn hệ thống, không tạo allowlist rộng |
+| Scenario | Expectation |
+|---|---|
+| Partner receives `verification_status` for valid case | Receives only approved fields and exact resource |
+| Webhook producer adds `identityOcrText` after schema change | Contract test fails; field blocked before egress |
+| Backend queries `SELECT *` yet response emits two fields | Data-access test catches overfetch, not just JSON check |
+| Tenant A client requests Tenant B case | `DENY`; no records or sensitive metadata out of scope |
+| User with `read_masked` invokes bulk export | `DENY` due to different action |
+| Client sends `allowed_fields=all` or `purpose=approved` | Does not elevate permissions; server resolves policy/contract |
+| Sender misroutes to staging URL controlled by request | Destination allowlist blocks |
+| Event contains field outside JSON Schema | Producer/gateway rejects per contract |
+| Event retry loses ack and sends twice | Idempotency/dedup handles duplicates without widening info |
+| DLQ stores unprojected raw request | Test detects leak; use minimized payloads and TTL |
+| Processor needing only status gets public `documentRef` | Blocked because reference opens out-of-purpose access |
+| Signed URL expires while CDN still caches raw | Post-revoke/expiry access test; proper invalidation applied |
+| CSV export hides column holding document numbers | Validation catches and blocks release |
+| PDF redaction only draws visual box while text layer remains | Test fails; copy blocked from sharing |
+| BI query returns only `COUNT` yet filters by sensitive ID | Query policy blocks or triggers inference review |
+| Batch sends full history instead of approved window | Blocks out-of-contract scope/volume/frequency |
+| CDC after-image includes full profile | Connector/consumer config tests catch extra fields |
+| RAG sends another tenant's chunk into model | Blocked before prompt; no snippet/title/citation leaked |
+| AI provider approved for OCR uses inputs for training | Assessed/configured under approved terms, never default |
+| Error log contains full HTTP body/token | Sanitizer/tests catch it; raw values unlogged |
+| Source label upgrades to `RESTRICTED` with old contract | Triggers review/egress restriction until aligned |
+| Source file deleted while warehouse keeps shared raw copy | Lineage/retention workflow handles, tracks pending status |
+| Processor has not confirmed deleting temp copies | Never reports `ALL_COPIES_DELETED`; preserves reconciliation state |
+| Backup restore re-emits legacy-schema events | Reapply policies/schemas; block raw transfers before opening flow |
+| New recipient list subscribes to event | Requires purpose, entitlements, and suitable contract |
+| Test fixture uses reviewed synthetic identifier | Detectors avoid false blocks across system without broad allowlists |
 
-### Kiểm tra bốn tầng
+### Four-layer verification
 
-1. **Source query:** row scope, field projection và không lấy raw cột không cần.
-2. **Serialization:** output thực tế đúng schema, kể cả nested object, null, extension fields và error payload.
-3. **Egress:** recipient, action, classification, volume, frequency và contract version đúng.
-4. **Recipient/lifecycle:** log/cache/retention và xác minh xóa/trả theo phạm vi có thể kiểm chứng.
+1. **Source queries:** row scope, field projection, no unnecessary raw columns loaded.
+2. **Serialization:** actual output matches schema, including nested objects, nulls, extension fields, and error payloads.
+3. **Egress:** recipient, action, classification, volume, frequency, and contract version are valid.
+4. **Recipient/lifecycle:** logs/caches/retention and verifiable deletion/return within observable bounds.
 
-Một bộ unit test chỉ xác nhận DTO có ba field **chưa đủ** nếu message broker, log hoặc exporter dùng serializer khác.
+Unit tests confirming a DTO has three fields **are insufficient** if brokers, logs, or exporters use separate serializers.
 
-## 24. Một số lỗi thiết kế thường gặp
+## 24. Common design errors
 
-1. **Gửi nguyên entity rồi tin bên nhận bỏ phần dư.** Payload đã vượt ranh giới.
-2. **Cho rằng HTTPS/mTLS giải quyết minimization.** Mã hóa không giảm nội dung người nhận thấy.
-3. **Không giới hạn tenant/record.** Ít cột nhưng chứa hồ sơ của mọi người.
-4. **Chỉ đặt allowlist ở frontend.** API hoặc job trực tiếp vẫn phát dữ liệu raw.
-5. **Gửi `SELECT *` vào ETL rồi lọc tại BI.** Staging/backup đã có toàn bộ nội dung.
-6. **Dùng event “object-updated” chứa mọi trường.** Một subscriber mới cũng nhận dữ liệu ngoài purpose.
-7. **Bỏ qua before-image/CDC snapshot.** Delta vẫn có thể mang thông tin cũ không cần.
-8. **Coi token hoặc hash là anonymous.** Mapping/khả năng liên kết vẫn tồn tại.
-9. **Coi aggregate là vô hại.** Nhóm nhỏ và truy vấn lặp có thể suy luận.
-10. **Chỉ mask tại dashboard của vendor.** Backend vendor vẫn đã nhận raw data.
-11. **Gửi document reference công khai.** ID/link có thể mở quyền truy cập bản gốc.
-12. **Không kiểm soát metadata/file phụ.** Hidden sheet, PDF text layer, filename, attachment còn nhạy cảm.
-13. **Không áp quyền riêng cho export.** Người xem ticket được tải toàn bộ kho dữ liệu.
-14. **Tin purpose do client gửi.** Đánh giá theo workflow/source-of-truth phải ở server.
-15. **Không kiểm tra recipient destination.** Gửi sai host, môi trường, vùng hoặc subprocessor.
-16. **Không kiểm kê SDK/APM/monitoring.** Luồng phụ nhận nhiều dữ liệu hơn đối tác chính.
-17. **Giữ full payload trong DLQ vô thời hạn.** Retry trở thành một kho dữ liệu nhạy cảm.
-18. **Bỏ qua quyền của service account.** Job có thể gửi hàng triệu record không có review.
-19. **Coi output ít cột là công khai.** Một cột còn lại vẫn có thể là số định danh.
-20. **Không theo dõi contract version.** Field mới tự xuất hiện khi serializer/schema thay đổi.
-21. **Không xử lý transfer cũ.** Người nhận và backup còn raw export từ trước migration.
-22. **Tuyên bố thu hồi quyền đồng nghĩa xóa file đã tải.** Bản sao ngoài khả năng kiểm soát tức thời.
-23. **Cho phép training/evaluation vì model đã xử lý prompt.** Mục đích sử dụng mới cần đánh giá riêng.
-24. **Không kiểm thử cross-tenant và inference.** Chỉ kiểm tra payload shape mà bỏ qua data scope.
-25. **Lấy giảm kích thước file làm KPI duy nhất.** Không chứng minh giảm rủi ro hay đúng mục đích.
-26. **Không xử lý lỗi không chắc chắn.** Thiếu recipient approval hoặc label lại tự cho gửi.
-27. **Giữ trường “để dự phòng” trong contract.** Không giải thích nhiệm vụ và chủ sở hữu.
-28. **Xóa raw nguồn ngay sau transfer mà không xét nghĩa vụ.** Tối thiểu hóa không cho phép phá hủy dữ liệu còn cần để đối soát hợp lệ.
+1. **Sending full entities and trusting recipients to drop extras.** Payloads already crossed the boundary.
+2. **Assuming HTTPS/mTLS solves minimization.** Encryption does not shrink what the recipient sees.
+3. **Omitting tenant/record limits.** Few columns yet containing everyone's records.
+4. **Enforcing allowlists only in the frontend.** Direct APIs or jobs still emit raw data.
+5. **Feeding `SELECT *` into ETL and filtering in BI.** Staging/backups already captured everything.
+6. **Using "object-updated" events carrying all fields.** New subscribers receive out-of-purpose data.
+7. **Ignoring CDC before-images/snapshots.** Deltas can still carry unnecessary historical values.
+8. **Treating tokens or hashes as anonymous.** Mappings and linkability remain.
+9. **Assuming aggregates are harmless.** Small groups and repeated queries enable inference.
+10. **Masking only in vendor dashboards.** The vendor backend already ingested raw data.
+11. **Sending public document references.** IDs/links can expose access to raw originals.
+12. **Neglecting metadata/sidecars.** Hidden sheets, PDF text layers, filenames, and attachments remain sensitive.
+13. **Lacking separate permissions for exports.** Ticket viewers download entire datasets.
+14. **Trusting client-supplied purposes.** Workflow/source-of-truth evaluation must occur server-side.
+15. **Not checking recipient destinations.** Misrouting to wrong hosts, environments, regions, or subprocessors.
+16. **Omitting SDKs/APM/monitoring from inventory.** Side channels receive more data than primary partners.
+17. **Retaining full payloads in DLQs indefinitely.** Retries turn into sensitive data stores.
+18. **Ignoring service account privileges.** Jobs can emit millions of records unreviewed.
+19. **Assuming low-column outputs are public.** One remaining column can still be an identifier.
+20. **Not tracking contract versions.** New fields leak automatically as serializers/schemas change.
+21. **Neglecting legacy transfers.** Recipients and backups still hold pre-migration raw exports.
+22. **Claiming access revocation equals deleting downloaded files.** Copies outside immediate control persist.
+23. **Permitting training/evaluation because models saw prompts.** Secondary use requires separate assessment.
+24. **Skipping cross-tenant and inference tests.** Checking payload shape alone misses data scope.
+25. **Using file size reduction as the sole KPI.** Does not prove risk reduction or purpose alignment.
+26. **Failing open on uncertainty.** Missing recipient approval or labels defaults to allowing transfer.
+27. **Keeping fields "just in case" in contracts.** Lacks task justification and ownership.
+28. **Deleting source raw data right after transfer without checking obligations.** Minimization must not destroy data still needed for valid reconciliation.
 
-## 25. Bài thực hành tổng hợp: chuyển dữ liệu cho đối tác và AI
+## 25. Comprehensive practical exercise: transferring data to partners and AI
 
-Một nền tảng thương mại có hệ thống tài khoản, đơn hàng, hỗ trợ và xác minh. Những tài sản:
+A commerce platform operates account, order, support, and verification systems. Assets:
 
-- **A — `customer_profile`:** email, số điện thoại, địa chỉ, thông tin tài khoản.
-- **B — `orders`:** mã đơn, trạng thái, phí, khách hàng liên quan, lịch sử xử lý.
-- **C — `identity_document`:** ảnh giấy tờ được thu cho bước xác minh đặc biệt.
-- **D — `identity_ocr_text`:** dữ liệu dẫn xuất từ C; có thể chứa số định danh.
-- **E — `verification_status`:** kết quả tối thiểu từ hoạt động xác minh.
-- **F — `support_tickets`:** trạng thái, tin nhắn, file đính kèm và người được phân công.
-- **G — `analytics_report`:** số lượng ticket và đơn hàng theo tuần.
-- **H — `rag_chunks`:** dữ liệu tìm kiếm từ F và một phần D, có chunk chưa gắn ACL/tenant.
+- **A — `customer_profile`:** email, phone number, address, account info.
+- **B — `orders`:** order ID, status, fees, associated customer, processing history.
+- **C — `identity_document`:** ID document images collected for special verification steps.
+- **D — `identity_ocr_text`:** data derived from C; may contain ID numbers.
+- **E — `verification_status`:** minimal outcome from verification activity.
+- **F — `support_tickets`:** status, messages, attachments, assignee.
+- **G — `analytics_report`:** weekly ticket and order counts.
+- **H — `rag_chunks`:** search data from F and parts of D, with chunks lacking ACL/tenant bindings.
 
-Các điểm truyền:
+Transfer points:
 
-1. Webhook đối tác giao hàng nhận toàn bộ A+B mỗi khi trạng thái đơn thay đổi.
-2. Đối tác xác minh chỉ cần trạng thái E nhưng API đang gửi C+D+E.
-3. BI job sao chép full A+B+F hằng đêm để tính báo cáo G.
-4. AI provider được gọi với toàn bộ F và D để trả lời “ticket của tôi đã xong chưa?”.
-5. Debug log ghi raw webhook payload; DLQ lưu bản retry nhiều tuần.
-6. File CSV export cho nhóm vận hành chứa trường ẩn `identity_document_ref`.
-7. Nhà cung cấp OCR có bản input/output, backup và subprocessor; hợp đồng retention chưa được đối chiếu.
-8. API cho client chọn `fields` tùy ý và chỉ kiểm tra đã đăng nhập.
+1. Shipping partner webhook receives all of A+B on every order status change.
+2. Verification partner needs only status E, yet the API sends C+D+E.
+3. BI job copies full A+B+F nightly to compute report G.
+4. AI provider is called with all of F and D to answer "is my ticket finished?"
+5. Debug logs record raw webhook payloads; DLQ stores retry copies for weeks.
+6. CSV exports for operations contain hidden column `identity_document_ref`.
+7. OCR vendor holds input/output copies, backups, and subprocessors; retention terms unverified.
+8. API lets clients pass arbitrary `fields` and checks only login status.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ **data transfer inventory** cho tám điểm trên: nguồn, người nhận, activity, nhãn, purpose, fields, scope, kênh, thời gian và bản sao.
-2. Đề xuất **contract riêng** cho đối tác giao hàng, đối tác xác minh, BI và chatbot; không dùng một schema chung toàn bộ khách hàng.
-3. Viết một SQL query chỉ lấy trường cần cho webhook trạng thái đơn, có tenant/resource scope được xác minh; giải thích các kiểm tra policy bổ sung.
-4. Đề xuất event schema và cách xử lý CDC delta/retry/DLQ không giữ payload thừa.
-5. Phân tích những trường hợp có thể dùng **aggregate, masked field hoặc opaque reference** và khi nào không cần gửi reference.
-6. Xác định lý do **TLS, hashing hoặc tokenization** không đủ để chứng minh chia sẻ hợp lệ hay dữ liệu đã anonymous.
-7. Thiết kế PEP/PDP và destination allowlist; giải thích hành vi khi metadata bên nhận hoặc nhãn nguồn thiếu.
-8. Đưa ra ít nhất ba test dương, sáu test âm và hai test liên quan retention/xóa/restore.
-9. Lập một transfer contract YAML có owner, purpose, recipient, fields, scope, frequency, retention và bằng chứng review.
-10. Lập kế hoạch migration không phá vỡ consumer hợp lệ và xử lý những bản raw đã gửi cho vendor/BI/log.
+1. Build a **data transfer inventory** for all eight points: source, recipient, activity, labels, purpose, fields, scope, channel, timing, and copies.
+2. Propose **separate contracts** for the shipping partner, verification partner, BI, and chatbot; avoid one shared full-customer schema.
+3. Write an SQL query fetching only fields needed for order status webhooks, with verified tenant/resource scoping; explain supplementary policy checks.
+4. Propose event schemas and handling for CDC deltas/retries/DLQs without retaining excess payloads.
+5. Analyze cases where **aggregates, masked fields, or opaque references** apply, and when references should not be sent.
+6. Explain why **TLS, hashing, or tokenization** alone do not prove valid sharing or anonymous data.
+7. Design PEP/PDP and destination allowlists; explain system behavior when recipient metadata or source labels are missing.
+8. Provide at least three positive tests, six negative tests, and two tests covering retention/deletion/restore.
+9. Author a YAML transfer contract specifying owner, purpose, recipient, fields, scope, frequency, retention, and review evidence.
+10. Create a migration plan that avoids breaking valid consumers and addresses raw copies already sent to vendors/BI/logs.
 
-### Gợi ý đáp án
+### Suggested answers
 
-| Luồng | Dữ liệu tối thiểu gợi ý | Điều kiện quan trọng |
-| --- | --- | --- |
-| **Giao hàng** | `order_ref`, trạng thái, thông tin giao nhận thực sự cần theo giai đoạn | Không gửi giấy tờ, support history, mọi đơn của tenant khác |
-| **Xác minh** | `request_ref`, `verification_status` nếu đối tác chỉ cần biết kết quả | Không gửi C+D; đánh giá lại nếu provider thực sự cần input OCR |
-| **BI** | Số lượng/giá trị aggregate theo kỳ và nhóm được duyệt | Chặn suy luận nhóm nhỏ; không copy full A/F |
-| **Chatbot trạng thái** | Kết quả trạng thái theo case được ủy quyền | Có thể lấy trực tiếp từ API; không gửi cả F/D vào model |
-| **Log/DLQ** | Metadata lỗi, event schema đã giảm | Không ghi raw payload; TTL/retry có kiểm soát |
-| **CSV** | Cột được phê duyệt, không hidden source PII | Kiểm tra file output thực, link và recipient |
-| **OCR vendor** | Chỉ input/trường thực sự cần cho activity xác minh | Mục đích, subprocessor, region, retention, xóa/trả |
-| **Field-select API** | Server-side view/allowlist | Client không tự thêm raw identity field |
+| Flow | Suggested minimal data | Key conditions |
+|---|---|---|
+| **Delivery** | `order_ref`, status, delivery details strictly needed per stage | Exclude ID docs, support history, other tenants' orders |
+| **Verification** | `request_ref`, `verification_status` if partner needs only outcome | Omit C+D; reassess if provider genuinely needs OCR input |
+| **BI** | Aggregated counts/values by approved period and groups | Block small-group inference; avoid copying full A/F |
+| **Status chatbot** | Status outcome for authorized case | Fetch directly via API; avoid sending all of F/D to models |
+| **Logs/DLQ** | Error metadata, minimized event schemas | Do not log raw payloads; controlled TTL/retries |
+| **CSV** | Approved columns only, no hidden source PII | Inspect real output files, links, and recipients |
+| **OCR vendor** | Only inputs/fields truly needed for verification activity | Purpose, subprocessors, regions, retention, delete/return |
+| **Field-select API** | Server-side views/allowlists | Clients cannot add raw identity fields |
 
-**Test dương:** webhook giao hàng chứa đúng field cần và đúng đơn/tenant; đối tác xác minh chỉ nhận E trong scope; BI nhận dữ liệu tổng hợp được duyệt.
+**Positive tests:** delivery webhook includes exact needed fields and exact order/tenant; verification partner gets only in-scope E; BI receives approved aggregates.
 
-**Test âm:** webhook phát sinh `identityOcrText`; API chấp nhận `fields=all`; client tenant khác lấy đơn; CSV có hidden column; AI prompt chứa OCR text ngoài purpose; DLQ/log lưu raw secret; đối tác mới chưa duyệt vẫn nhận event; query dashboard suy luận nhóm một người.
+**Negative tests:** webhook emits `identityOcrText`; API accepts `fields=all`; other-tenant client fetches order; CSV contains hidden column; AI prompt includes out-of-purpose OCR text; DLQ/logs store raw secrets; unapproved new partner receives events; dashboard query infers single-person group.
 
-**Test vòng đời:** khi C/D bị xóa theo chính sách, rà soát bản đã gửi tới OCR, BI, log, index và backup; khi restore snapshot cũ, áp lại current policy và không tái phát webhook rộng.
+**Lifecycle tests:** when C/D are deleted per policy, check copies sent to OCR, BI, logs, indexes, and backups; upon restoring old snapshots, reapply current policies and prevent re-emitting broad webhooks.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Có thể gọi một transfer “tối thiểu” vì payload đã mã hóa bằng TLS không?
-- Gửi ít cột nhưng gồm mọi tenant có đạt tối thiểu hóa không?
-- Token hoặc hash ổn định có luôn là dữ liệu ẩn danh không?
-- Gửi `documentRef` có tự an toàn nếu URL public hoặc grant dài hạn không?
-- Một event `DELIVERED` có chứng minh processor đã xóa tất cả bản sao không?
-- RAG có thể đưa chunk ngoài quyền vào prompt rồi yêu cầu model không tiết lộ không?
-- Ngừng gửi field từ hôm nay có tự xóa dữ liệu đã gửi cho warehouse/đối tác hôm qua không?
+- Can a transfer be called "minimal" merely because the payload is TLS-encrypted?
+- Does sending few columns across all tenants achieve minimization?
+- Are stable tokens or hashes always anonymous data?
+- Is sending `documentRef` automatically safe if URLs are public or grants long-lived?
+- Does a `DELIVERED` event prove the processor deleted all copies?
+- Can RAG inject unauthorized chunks into prompts and ask the model not to disclose them?
+- Does stopping sending a field today delete data sent to warehouses/partners yesterday?
 
-Cả bảy câu trả lời đều là **không**. Cần kiểm chứng nội dung và ngữ cảnh ở từng đường xuất, quyền của người nhận, mục đích và vòng đời của mỗi bản sao.
+All seven answers are **no**. Verify content and context at every egress path, recipient permissions, purposes, and the lifecycle of every copy.
 
-## Ghi nhớ
+## Key takeaway
 
-**Data transfer minimization là chỉ chuyển lượng dữ liệu thật sự cần cho một mục đích và người nhận đã được phép, ở đúng phạm vi, độ chi tiết, tần suất và thời gian.** Muốn đạt được điều đó, cần **inventory luồng chia sẻ, transfer contract theo recipient/purpose, row filtering, field projection, biến đổi giảm dữ liệu ở phía gửi, kiểm tra authorization và egress, test schema thực tế**. Mã hóa đường truyền là cần thiết trong nhiều bối cảnh nhưng **không thay thế việc gửi ít thông tin**. Hệ thống phải tiếp tục kiểm soát retry/DLQ, export, log, backup, BI, processor và AI/RAG, đồng thời theo dõi retention, sửa/xóa dữ liệu và bản sao đã phát sinh. Mục tiêu cuối cùng không phải chỉ giảm kích thước payload mà là **giảm thông tin vượt nhu cầu mà mỗi bên có thể biết, giữ, liên kết hoặc sử dụng lại**.
+**Data transfer minimization means transferring only the data genuinely necessary for an authorized purpose and recipient, at the right scope, granularity, frequency, and duration.** Achieving it requires **transfer flow inventories, recipient/purpose contracts, row filtering, field projection, sender-side data-reduction transforms, authorization and egress checks, and testing actual schemas**. Transport encryption is essential in many contexts yet **never substitutes for sending less information**. Systems must also govern retries/DLQs, exports, logs, backups, BI, processors, and AI/RAG while tracking retention, rectification/deletion, and generated copies. The ultimate goal is not merely shrinking payload bytes, but **minimizing excess information any party can know, hold, link, or reuse**.

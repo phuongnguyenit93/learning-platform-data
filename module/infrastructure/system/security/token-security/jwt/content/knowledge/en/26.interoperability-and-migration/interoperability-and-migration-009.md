@@ -1,196 +1,196 @@
-# Đọc tiêu chuẩn JWT, bộ JOSE, hướng dẫn thực hành và hồ sơ giao thức
+# Reading JWT Standards, the JOSE Suite, Best Current Practices, and Protocol Profiles
 
-## 1. Vì sao cần đọc tiêu chuẩn theo một phương pháp?
+## 1. Why Read Standards Methodically?
 
-JWT và JOSE thường được giới thiệu bằng ví dụ ngắn: tạo payload JSON, ký bằng khóa rồi gửi token qua HTTP. Ví dụ giúp hiểu cú pháp nhưng chưa đủ để xây dựng hệ thống liên thông và an toàn.
+JWT and JOSE are often introduced with a quick example: create a JSON payload, sign it with a key, and send the token over HTTP. Examples illustrate syntax, yet are insufficient for building interoperable and secure systems.
 
-Một hệ thống thực tế có thể đồng thời phụ thuộc vào định dạng token, cơ chế chữ ký/mã hóa, cấu trúc khóa, quy tắc kiểm tra issuer/audience, profile OAuth hoặc OpenID Connect, quy tắc vận chuyển credential, đăng ký IANA và hướng dẫn bảo mật được cập nhật sau khi tiêu chuẩn nền tảng công bố.
+A production system can simultaneously depend on token format, signature/encryption mechanisms, key structures, issuer/audience validation rules, OAuth or OpenID Connect profiles, credential transport rules, IANA registries, and security guidance published after the foundational specifications.
 
-Nếu chỉ đọc RFC JWT mà không đọc profile giao thức, consumer có thể parse và verify chữ ký thành công nhưng vẫn chấp nhận sai loại token, sai audience hoặc sai ngữ nghĩa authorization. Nếu chỉ làm theo tài liệu thư viện, hệ thống có thể phụ thuộc vào default và hành vi riêng của thư viện, dẫn đến khác biệt giữa các triển khai.
+Reading only the JWT RFC without reading protocol profiles lets a consumer parse and verify signatures successfully while still accepting the wrong token type, wrong audience, or wrong authorization semantics. Following only library documentation risks coupling the system to library defaults and quirks, creating divergence across implementations.
 
-**Đọc tiêu chuẩn đúng cách** là xác định hợp đồng giao thức cần tuân theo, tìm tài liệu phụ thuộc có tính quy phạm, hiểu yêu cầu bắt buộc và khuyến nghị, rồi kiểm chứng bằng test vector và thử nghiệm liên thông.
+**Reading standards properly** means identifying the protocol contract to satisfy, locating normative dependent documents, distinguishing mandatory from recommended requirements, and verifying behavior with test vectors and interoperability testing.
 
-Phạm vi bài này là kiến thức JWT/JOSE và tiêu chuẩn giao thức dùng chung, không phụ thuộc ngôn ngữ lập trình, framework hoặc thư viện cụ thể.
+The scope of this article covers general JWT/JOSE knowledge and protocol standards, independent of programming language, framework, or specific library.
 
-## 2. Phân biệt các loại nguồn tài liệu
+## 2. Distinguishing Types of Source Documents
 
-Không phải tài liệu nào có từ JWT hoặc OAuth trong tiêu đề cũng có cùng thẩm quyền. Trước khi dùng một tài liệu để quyết định hành vi bảo mật, cần xác định nguồn và trạng thái của nó.
+Not every document containing "JWT" or "OAuth" in its title carries the same authority. Before relying on a document for security behavior, verify its source and status.
 
-| Nguồn | Vai trò | Cách sử dụng |
+| Source | Role | How to use |
 | --- | --- | --- |
-| RFC được xuất bản | Đặc tả giao thức hoặc hướng dẫn đã công bố trong chuỗi RFC | Đọc nội dung chuẩn, trạng thái, cập nhật và errata |
-| IETF Datatracker | Theo dõi quá trình phát triển, quan hệ giữa RFC/draft và trạng thái tài liệu | Xác minh tài liệu đã xuất bản hay còn là draft; tìm RFC cập nhật/thay thế |
-| IANA registries | Danh mục giá trị đã đăng ký cho JOSE, JWT, OAuth và giao thức liên quan | Tra cứu identifier, trạng thái đăng ký, tài liệu tham chiếu |
-| Đặc tả của tổ chức tiêu chuẩn khác | Định nghĩa profile hoặc giao thức không nằm trong một RFC cụ thể | Ví dụ OpenID Connect Core do OpenID Foundation công bố |
-| Hướng dẫn nhà cung cấp | Giải thích cách một sản phẩm hoặc thư viện triển khai giao thức | Dùng để hiểu triển khai; đối chiếu với tiêu chuẩn gốc |
-| Blog và bài hướng dẫn cộng đồng | Giải thích, ví dụ và kinh nghiệm | Dùng để học hoặc tìm từ khóa; không coi là nguồn quy phạm |
+| Published RFCs | Protocol specifications or guidance published in the RFC series | Read standard text, status, updates, and errata |
+| IETF Datatracker | Tracks development history, relationships across RFCs/drafts, and document status | Check whether a document is published or still a draft; find updating/replacing RFCs |
+| IANA registries | Authoritative catalogs of registered values for JOSE, JWT, OAuth, and related protocols | Look up identifiers, registration status, and reference documents |
+| Specs from other standards bodies | Define profiles or protocols outside a single RFC | E.g., OpenID Connect Core published by the OpenID Foundation |
+| Vendor documentation | Explains how a product or library implements a protocol | Use to understand implementation; cross-check against foundational specs |
+| Blogs and community tutorials | Explanations, examples, and practical notes | Use for learning or keywords; never treat as normative |
 
-Các nguồn chính thức nên ưu tiên:
+Prioritize official sources:
 
-- [RFC Editor](https://www.rfc-editor.org/) — bản RFC đã xuất bản.
-- [IETF Datatracker](https://datatracker.ietf.org/) — trạng thái, lịch sử và quan hệ tài liệu.
-- [IANA JOSE Registries](https://www.iana.org/assignments/jose/jose.xhtml) — registry thuật toán, khóa và header JOSE.
-- [IANA JWT Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml) — registered claims và JWT types.
+- [RFC Editor](https://www.rfc-editor.org/) — published RFCs.
+- [IETF Datatracker](https://datatracker.ietf.org/) — status, history, and document relationships.
+- [IANA JOSE Registries](https://www.iana.org/assignments/jose/jose.xhtml) — registries for JOSE algorithms, keys, and headers.
+- [IANA JWT Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml) — registered claims and JWT types.
 - [IANA OAuth Parameters](https://www.iana.org/assignments/oauth-parameters/oauth-parameters.xhtml) — OAuth parameters.
-- [OpenID Connect Specifications](https://openid.net/developers/specs/) — đặc tả OpenID Connect.
+- [OpenID Connect Specifications](https://openid.net/developers/specs/) — OpenID Connect specifications.
 
-Không dùng bản sao RFC trên blog hoặc gist làm nguồn cuối cùng khi nội dung chính thức có thể tra cứu. Bản tóm tắt có thể bỏ qua normative language, errata hoặc security considerations.
+Never treat an RFC copy on a blog or gist as the final source when official text is available. Summaries can omit normative language, errata, or security considerations.
 
-## 3. Hiểu trạng thái và quan hệ giữa các RFC
+## 3. Understanding RFC Status and Relationships
 
-Số RFC tăng dần theo thời gian, nhưng RFC có số lớn hơn không tự động thay thế RFC có số nhỏ hơn. Một tài liệu có thể cập nhật một phần, bổ sung profile hoặc chỉ tham chiếu tài liệu cũ.
+RFC numbers increase over time, yet a higher-numbered RFC does not automatically replace a lower-numbered one. A document may partially update, add a profile, or simply reference an older document.
 
-Khi mở trang RFC, kiểm tra:
+When opening an RFC page, inspect:
 
-- **Status/category:** Standards Track, Best Current Practice (BCP), Informational, Experimental hoặc Historic.
-- **Obsoletes:** RFC nào bị tài liệu này thay thế.
-- **Obsoleted by:** tài liệu nào đã thay thế RFC đang đọc.
-- **Updates:** RFC nào được tài liệu này cập nhật.
-- **Updated by:** tài liệu nào cập nhật RFC đang đọc.
-- **Errata:** lỗi biên tập hoặc kỹ thuật đã được báo cáo và trạng thái xử lý.
-- **Normative references:** tài liệu cần đọc để hiểu hoặc tuân thủ yêu cầu.
-- **Informative references:** tài liệu cung cấp bối cảnh hoặc giải thích.
+- **Status/category:** Standards Track, Best Current Practice (BCP), Informational, Experimental, or Historic.
+- **Obsoletes:** which earlier RFCs this document replaces.
+- **Obsoleted by:** which newer document has replaced the RFC being read.
+- **Updates:** which RFCs this document modifies/extends.
+- **Updated by:** which newer documents modify/extend the RFC being read.
+- **Errata:** reported editorial or technical errors and their resolution status.
+- **Normative references:** documents required to understand or comply with requirements.
+- **Informative references:** documents providing context or explanation.
 
-### Phân biệt các trạng thái thường gặp
+### Distinguishing Common Status Categories
 
-- **Standards Track:** đặc tả tiêu chuẩn giao thức hoặc cơ chế kỹ thuật.
-- **BCP:** hướng dẫn thực hành tốt nhất trong một lĩnh vực; thường rất quan trọng cho vận hành và bảo mật.
-- **Informational:** cung cấp thông tin hoặc mô tả; không mặc định tạo yêu cầu triển khai như Standards Track.
-- **Experimental:** mô tả công nghệ hoặc cách tiếp cận đang thử nghiệm.
-- **Historic:** tài liệu không còn được khuyến nghị sử dụng như tiêu chuẩn hiện hành.
+- **Standards Track:** technical specification of a protocol or mechanism.
+- **BCP:** best current practices in a domain; often crucial for operations and security.
+- **Informational:** provides information or description; does not inherently impose implementation requirements like Standards Track.
+- **Experimental:** describes experimental technology or approaches.
+- **Historic:** document no longer recommended for current use.
 
-Trạng thái không thay thế việc đọc nội dung. RFC Standards Track có thể định nghĩa cơ chế nền tảng, trong khi BCP sau này giải thích cách dùng cơ chế đó an toàn. Cả hai có thể cùng cần thiết.
+Status does not replace reading the content. A Standards Track RFC may define the foundational mechanism, while a later BCP explains how to deploy that mechanism safely. Both may be essential.
 
-### Errata và cập nhật
+### Errata and Updates
 
-Errata có thể là lỗi biên tập, lỗi kỹ thuật hoặc vấn đề chưa được chấp nhận. Không phải mọi erratum được báo cáo đều đã được xác nhận. Kiểm tra trạng thái verified, rejected hoặc held for document update trên nguồn chính thức.
+Errata may be editorial errors, technical bugs, or unaccepted reports. Not every reported erratum is confirmed. Check status (`verified`, `rejected`, or `held for document update`) on official sources.
 
-Khi một RFC được cập nhật, không mặc định toàn bộ văn bản cũ đã bị thay thế. Đọc quan hệ tài liệu và nội dung cập nhật để xác định chính xác yêu cầu bị ảnh hưởng.
+When an RFC is updated, do not assume the entire older text is invalidated. Read document relationships and update sections to pinpoint exact affected requirements.
 
-## 4. Bản đồ tiêu chuẩn JWT và JOSE
+## 4. Map of JWT and JOSE Standards
 
-JWT là định dạng claims; JOSE là bộ đặc tả cơ chế bảo vệ và biểu diễn đối tượng JSON. Các tài liệu liên quan được chia thành nhiều phần.
+JWT is the claims format; JOSE is the suite specifying protection and JSON object representations. The specifications are split into multiple parts.
 
-| Tài liệu | Phạm vi | Câu hỏi cần trả lời |
+| Document | Scope | Questions answered |
 | --- | --- | --- |
-| RFC 7519 — JWT | Cấu trúc JWT, registered claims và cách diễn giải | Payload có cấu trúc gì? Claim có nghĩa gì? |
-| RFC 7515 — JWS | JSON Web Signature | Signing input, protected header và chữ ký được tạo/xác minh ra sao? |
-| RFC 7516 — JWE | JSON Web Encryption | Plaintext được mã hóa và xác thực ra sao? |
-| RFC 7517 — JWK | JSON Web Key | Khóa được biểu diễn và phân phối thế nào? |
-| RFC 7518 — JWA | JSON Web Algorithms | Tên thuật toán và tham số JOSE có ý nghĩa gì? |
-| RFC 7797 | JWS Unencoded Payload Option | Trường hợp nào payload JWS không được Base64url encode? |
-| RFC 8037 | ECDH và EdDSA trong JOSE | Các thuật toán/curve bổ sung được biểu diễn ra sao? |
-| RFC 8725 — JWT BCP | Hướng dẫn bảo mật JWT | Làm thế nào tránh các cách triển khai JWT nguy hiểm? |
+| RFC 7519 — JWT | JWT structure, registered claims, and interpretation | What is the payload structure? What do claims mean? |
+| RFC 7515 — JWS | JSON Web Signature | How are signing input, protected header, and signatures created/verified? |
+| RFC 7516 — JWE | JSON Web Encryption | How is plaintext encrypted and authenticated? |
+| RFC 7517 — JWK | JSON Web Key | How are keys represented and distributed? |
+| RFC 7518 — JWA | JSON Web Algorithms | What do JOSE algorithm names and parameters mean? |
+| RFC 7797 | JWS Unencoded Payload Option | When is a JWS payload not Base64url-encoded? |
+| RFC 8037 | ECDH and EdDSA in JOSE | How are additional algorithms/curves represented? |
+| RFC 8725 — JWT BCP | JWT security guidance | How do we avoid dangerous JWT implementation patterns? |
 
-Các RFC nền tảng cần được đọc như một bộ có liên hệ. Để hiểu JWS ký bằng khóa công khai, cần hiểu JWS serialization, thuật toán JWA và cách JWK biểu diễn public key. Để hiểu JWE, cần đọc cấu trúc JWE, thuật toán key management/content encryption và quy tắc xử lý header.
+Foundational RFCs must be read as an interconnected suite. To understand public-key-signed JWS, read JWS serialization, JWA algorithms, and JWK public key representation. To understand JWE, read JWE structure, key management/content encryption algorithms, and header processing rules.
 
-### JWT không đồng nghĩa với JWS
+### JWT Does Not Equal JWS
 
-JWT có thể được biểu diễn bằng JWS hoặc JWE. JWS cung cấp tính toàn vẹn và xác thực nguồn theo mô hình khóa được sử dụng; payload JWS dạng thông thường không được mã hóa và có thể đọc được. JWE cung cấp bảo mật nội dung bằng mã hóa có xác thực theo cấu hình thuật toán.
+A JWT can be represented using JWS or JWE. JWS provides integrity and origin authentication per the key model used; standard JWS payloads are unencrypted and readable. JWE provides confidentiality via authenticated encryption per the configured algorithms.
 
-Nested JWT có thể dùng JWS và JWE lồng nhau. Consumer cần biết profile mong đợi cấu trúc nào và thứ tự xử lý ra sao. Không tự động chấp nhận mọi serialization chỉ vì thư viện có thể parse chúng.
+Nested JWTs can combine JWS and JWE inside one another. Consumers must know which structure the profile expects and in what order to unwrap them. Never accept arbitrary serializations simply because a library can parse them.
 
-### JWK và JWKS
+### JWK and JWKS
 
-JWK biểu diễn một khóa; JWKS là một tập khóa JWK. Cần hiểu các trường như `kty`, `use`, `key_ops`, `alg`, `kid` và tham số khóa theo loại key.
+A JWK represents one key; a JWKS is a set of JWKs. Understand fields such as `kty`, `use`, `key_ops`, `alg`, `kid`, and key-type-specific parameters.
 
-- `kty` mô tả loại khóa.
-- `use` gợi ý mục đích sử dụng như ký hoặc mã hóa.
-- `key_ops` mô tả thao tác được phép theo biểu diễn khóa.
-- `alg` có thể ràng buộc khóa với thuật toán dự kiến.
-- `kid` là định danh hỗ trợ chọn khóa trong một tập khóa.
+- `kty` describes the key type.
+- `use` indicates intended usage such as signing or encryption.
+- `key_ops` describes permitted operations on the key representation.
+- `alg` can bind the key to an expected algorithm.
+- `kid` is an identifier aiding key lookup within a key set.
 
-Không phải mọi trường đều bắt buộc trong mọi JWK. Consumer cần áp dụng profile và trust configuration, không chỉ kiểm tra JSON parse thành công.
+Not every field is mandatory in every JWK. Consumers must apply profile and trust configuration, not just verify JSON parsing succeeds.
 
-## 5. Đọc JWT Best Current Practices cùng RFC nền tảng
+## 5. Reading JWT Best Current Practices Alongside Foundational RFCs
 
-RFC 8725 — JSON Web Token Best Current Practices (JWT BCP) là tài liệu quan trọng khi thiết kế và đánh giá triển khai JWT. Đọc RFC 7519 để hiểu định dạng, nhưng cần dùng JWT BCP để kiểm tra cách áp dụng an toàn.
+RFC 8725 — JSON Web Token Best Current Practices (JWT BCP) is essential when designing and reviewing JWT implementations. Read RFC 7519 for format details, and use JWT BCP to verify safe application.
 
-Khi đọc BCP, tập trung vào:
+When reading the BCP, focus on:
 
-- **Algorithm verification:** giới hạn thuật toán theo policy; không tin mù quáng giá trị do token cung cấp.
-- **Cryptographic input validation:** xử lý đúng dữ liệu JOSE, khóa và thuật toán.
-- **Issuer and audience validation:** kiểm tra issuer tin cậy và audience dành cho resource hiện tại.
-- **Explicit typing:** phân biệt các loại JWT để tránh nhầm token giữa các mục đích.
-- **Mutually exclusive validation rules:** các loại token có quy tắc xác minh khác nhau không nên dùng chung một validator mơ hồ.
-- **Indirect attacks:** tránh nguồn khóa, URL hoặc tham số trong token khiến verifier thực hiện hành động ngoài trust boundary.
-- **Compression and privacy:** đánh giá rò rỉ thông tin và side-channel khi có nén.
+- **Algorithm verification:** restrict algorithms by policy; never blindly trust token-supplied values.
+- **Cryptographic input validation:** handle JOSE inputs, keys, and algorithms properly.
+- **Issuer and audience validation:** validate trusted issuers and audiences intended for the current resource.
+- **Explicit typing:** distinguish JWT types to prevent cross-purpose token substitution.
+- **Mutually exclusive validation rules:** token types with distinct verification rules should not share one ambiguous validator.
+- **Indirect attacks:** avoid letting key sources, URLs, or parameters inside tokens cause the verifier to act outside its trust boundary.
+- **Compression and privacy:** assess information leakage and side-channels when compression is used.
 
-Một JWT có JSON hợp lệ, chữ ký đúng và claims parse được nhưng vẫn không an toàn nếu consumer chấp nhận thuật toán ngoài allowlist, không kiểm tra `iss`/`aud`, dùng ID Token như access token, hoặc để header khiến verifier tải khóa từ host không được tin cậy. Các vấn đề này nằm ở cách xác minh và profile, không chỉ ở cấu trúc JSON.
+A JWT with valid JSON, valid signature, and parseable claims is still insecure if the consumer accepts disallowed algorithms, skips `iss`/`aud` checks, accepts an ID Token as an access token, or lets headers trigger key fetches from untrusted hosts. These issues live in validation and profiles, not JSON syntax.
 
-## 6. Đọc profile giao thức thay vì áp dụng JWT chung chung
+## 6. Reading Protocol Profiles Instead of Applying Generic JWT
 
-RFC 7519 mô tả JWT tổng quát. Nó không tự định nghĩa mọi yêu cầu của OAuth access token, OpenID Connect ID Token hoặc DPoP proof. Khi JWT được dùng trong một giao thức, profile của giao thức xác định thêm yêu cầu.
+RFC 7519 describes generic JWTs. It does not specify every requirement for OAuth access tokens, OpenID Connect ID Tokens, or DPoP proofs. When JWT is used inside a protocol, that protocol's profile defines additional requirements.
 
-| Profile/giao thức | Tài liệu tiêu biểu | Điều cần đọc |
+| Profile/protocol | Representative document | What to read |
 | --- | --- | --- |
-| OAuth 2.0 Framework | RFC 6749 | Vai trò authorization server/resource server, token endpoint và grant |
-| OAuth Bearer Token | RFC 6750 | Cách gửi bearer token, error code và WWW-Authenticate |
-| OAuth 2.0 Security BCP | RFC 9700 | Các thực hành bảo mật OAuth hiện hành |
-| JWT Access Token Profile | RFC 9068 | Claims và yêu cầu validation riêng cho JWT access token |
-| OpenID Connect Core | OpenID Connect Core 1.0 | ID Token, Authentication Request/Response, nonce, issuer, audience và validation |
-| Authorization Server Metadata | RFC 8414 | Discovery metadata và endpoint/algorithm metadata |
-| DPoP | RFC 9449 | Proof-of-possession, binding token và replay protection |
-| OAuth mTLS | RFC 8705 | Client certificate authentication và certificate-bound token |
+| OAuth 2.0 Framework | RFC 6749 | Authorization server/resource server roles, token endpoint, and grants |
+| OAuth Bearer Token | RFC 6750 | Presenting bearer tokens, error codes, and `WWW-Authenticate` |
+| OAuth 2.0 Security BCP | RFC 9700 | Current OAuth security practices |
+| JWT Access Token Profile | RFC 9068 | Claims and validation requirements specific to JWT access tokens |
+| OpenID Connect Core | OpenID Connect Core 1.0 | ID Tokens, Authentication Request/Response, `nonce`, issuer, audience, and validation |
+| Authorization Server Metadata | RFC 8414 | Discovery metadata and endpoint/algorithm metadata |
+| DPoP | RFC 9449 | Proof-of-possession, token binding, and replay protection |
+| OAuth mTLS | RFC 8705 | Client certificate authentication and certificate-bound tokens |
 
-Các profile này không thể thay thế lẫn nhau:
+These profiles are not interchangeable:
 
-- JWT access token theo RFC 9068 là credential dành cho resource server.
-- ID Token của OpenID Connect cung cấp thông tin về kết quả xác thực người dùng cho client OIDC.
-- DPoP proof là JWT có cấu trúc và quy tắc riêng; nó không phải access token.
-- JWT assertion trong OAuth extension có thể có profile và audience khác.
+- An RFC 9068 JWT access token is a credential intended for a resource server.
+- An OpenID Connect ID Token conveys user authentication results to an OIDC client.
+- A DPoP proof is a JWT with its own structure and rules; it is not an access token.
+- JWT assertions in OAuth extensions have distinct profiles and audiences.
 
-Consumer phải biết endpoint đang nhận loại token nào và dùng đúng validator tương ứng.
+Consumers must know which token type an endpoint expects and invoke the matching validator.
 
-### Ví dụ: xác minh JWT access token OAuth
+### Example: Verifying an OAuth JWT Access Token
 
-Khi một API nhận OAuth JWT access token, bộ tài liệu thường cần xem xét gồm:
+When an API receives an OAuth JWT access token, the relevant reading set typically includes:
 
-1. RFC 6749 để hiểu vai trò và luồng OAuth.
-2. RFC 6750 để hiểu cách client gửi bearer credential và response lỗi.
-3. RFC 7519 để hiểu JWT claims.
-4. RFC 7515 và RFC 7518 cho JWS và thuật toán ký được dùng.
-5. RFC 7517 để hiểu JWK/JWKS và chọn khóa.
-6. RFC 8725 cho các nguyên tắc bảo mật JWT.
-7. RFC 9068 cho profile JWT access token.
-8. RFC 9700 cho hướng dẫn bảo mật OAuth hiện hành.
+1. RFC 6749 for OAuth roles and flows.
+2. RFC 6750 for how clients present bearer credentials and error responses.
+3. RFC 7519 for JWT claims.
+4. RFC 7515 and RFC 7518 for JWS and signing algorithms used.
+5. RFC 7517 for JWK/JWKS and key selection.
+6. RFC 8725 for JWT security principles.
+7. RFC 9068 for the JWT access token profile.
+8. RFC 9700 for current OAuth security guidance.
 
-Đây là danh sách đọc theo nhu cầu; kiểm tra normative references và profile thực tế để xác định chính xác tài liệu nào bắt buộc cho triển khai cụ thể.
+This is a task-driven reading list; check normative references and the active profile to determine exactly which documents are mandatory for a specific deployment.
 
-## 7. Cách đọc một RFC có hệ thống
+## 7. How to Read an RFC Systematically
 
-Không nên bắt đầu bằng cách đọc từng dòng mà chưa xác định câu hỏi. Một quy trình thực tế:
+Do not start reading line-by-line without first framing your questions. A practical workflow:
 
-1. **Abstract và Status:** tài liệu giải quyết vấn đề gì, phạm vi nào và trạng thái xuất bản ra sao; phân biệt RFC với Internet-Draft.
-2. **Introduction và Scope:** xác định đối tượng áp dụng như issuer, client, resource server, verifier hoặc key provider; ghi lại vấn đề tài liệu không giải quyết.
-3. **Terminology và Conventions:** tìm định nghĩa issuer, audience, subject, client, resource, protected header, recipient, key management và content encryption.
-4. **Normative requirements:** tìm MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY và OPTIONAL; ghi actor, điều kiện, ngoại lệ và hệ quả.
-5. **Security Considerations:** đọc threat model, giả định tin cậy, side-channel, replay, key compromise, downgrade, parsing ambiguity và xử lý lỗi.
-6. **IANA Considerations:** xác định thuật toán, claim, media type, header parameter hoặc protocol parameter được đăng ký.
-7. **Normative References và Updates:** lập danh sách tài liệu phụ thuộc; một yêu cầu có thể được định nghĩa ở RFC khác.
-8. **Examples và Appendices:** dùng ví dụ để hiểu serialization và luồng xử lý; ví dụ không thay thế normative requirements.
+1. **Abstract and Status:** what problem the document solves, its scope, and publication status; distinguish RFCs from Internet-Drafts.
+2. **Introduction and Scope:** identify target actors such as issuer, client, resource server, verifier, or key provider; note what the document explicitly leaves out of scope.
+3. **Terminology and Conventions:** look up definitions of issuer, audience, subject, client, resource, protected header, recipient, key management, and content encryption.
+4. **Normative requirements:** locate `MUST`, `MUST NOT`, `REQUIRED`, `SHOULD`, `SHOULD NOT`, `MAY`, and `OPTIONAL`; note the actor, conditions, exceptions, and consequences.
+5. **Security Considerations:** review threat models, trust assumptions, side-channels, replay, key compromise, downgrade, parsing ambiguity, and error handling.
+6. **IANA Considerations:** identify registered algorithms, claims, media types, header parameters, or protocol parameters.
+7. **Normative References and Updates:** list dependent documents; a requirement may be defined in another RFC.
+8. **Examples and Appendices:** use examples to understand serialization and flows; examples never replace normative requirements.
 
-### Hiểu đúng từ ngữ quy phạm
+### Understanding Normative Keywords Properly
 
-RFC thường dùng từ khóa quy phạm theo RFC 2119 và RFC 8174. Khi các từ khóa được viết IN HOA trong ngữ cảnh quy phạm, chúng mang ý nghĩa cụ thể.
+RFCs commonly use normative keywords per RFC 2119 and RFC 8174. When written in ALL CAPS in normative context, these words carry specific meanings.
 
-| Từ khóa | Cách hiểu |
+| Keyword | Interpretation |
 | --- | --- |
-| MUST / REQUIRED / SHALL | Yêu cầu bắt buộc trong phạm vi điều kiện được mô tả |
-| MUST NOT / SHALL NOT | Điều bị cấm trong phạm vi điều kiện được mô tả |
-| SHOULD / RECOMMENDED | Có thể có lý do hợp lệ để không làm, nhưng cần hiểu và cân nhắc đầy đủ hệ quả |
-| SHOULD NOT / NOT RECOMMENDED | Có thể có trường hợp ngoại lệ, nhưng cần hiểu rủi ro khi thực hiện |
-| MAY / OPTIONAL | Tùy chọn, trừ khi profile bổ sung yêu cầu khác |
+| `MUST` / `REQUIRED` / `SHALL` | Mandatory requirement under the described conditions |
+| `MUST NOT` / `SHALL NOT` | Prohibited behavior under the described conditions |
+| `SHOULD` / `RECOMMENDED` | Valid reasons may exist to deviate, but full implications must be understood and weighed |
+| `SHOULD NOT` / `NOT RECOMMENDED` | Exceptions may exist, but risks must be understood when proceeding |
+| `MAY` / `OPTIONAL` | Truly optional, unless an overlaying profile mandates otherwise |
 
-Nếu RFC nói SHOULD, tìm lý do và ngoại lệ trong tài liệu. Một triển khai có thể chọn cách khác khi có lý do cụ thể, nhưng phải đánh giá tương tác với peer và rủi ro bảo mật. Ngược lại, không hạ MUST thành khuyến nghị chỉ vì thư viện đang dùng không hỗ trợ.
+If an RFC says `SHOULD`, check the text for rationale and exceptions. An implementation may choose differently for specific reasons, yet must evaluate peer interoperability and security impact. Conversely, never downgrade a `MUST` to optional simply because your library lacks support.
 
-Một câu quy phạm thường chỉ áp dụng cho một vai trò. Yêu cầu dành cho issuer không tự động trở thành trách nhiệm của resource server. Khi lập checklist, ghi rõ actor và điều kiện.
+A normative sentence usually targets a single role. A requirement on the issuer does not automatically become the resource server's duty. When building checklists, record both actor and condition.
 
-## 8. Tra cứu IANA JOSE và JWT registries
+## 8. Consulting IANA JOSE and JWT Registries
 
-IANA registries là danh mục có thẩm quyền cho các giá trị đã đăng ký. Chúng hữu ích khi triển khai cần trao đổi với nhiều thư viện hoặc tổ chức.
+IANA registries are authoritative catalogs of registered values. They are invaluable when implementations must interoperate across libraries or organizations.
 
-Các registry quan trọng gồm:
+Key registries include:
 
 - JSON Web Signature and Encryption Algorithms.
 - JSON Web Key Types.
@@ -200,209 +200,209 @@ Các registry quan trọng gồm:
 - JSON Web Signature and Encryption Header Parameters.
 - JSON Web Token Claims.
 - JSON Web Token Types.
-- OAuth Authorization Server Metadata và OAuth parameters.
+- OAuth Authorization Server Metadata and OAuth parameters.
 
-Với mỗi giá trị registry, kiểm tra tên identifier chính xác, ý nghĩa và tham số, RFC hoặc tài liệu đăng ký, trạng thái/ghi chú, điều kiện profile và khả năng tương thích với loại khóa.
+For each registry entry, check the exact identifier name, meaning and parameters, registering RFC or specification, status/notes, profile conditions, and key-type compatibility.
 
-Đăng ký trong IANA không có nghĩa thuật toán đó luôn an toàn hoặc được mọi profile khuyến nghị. Registry có thể giữ tên lịch sử để tương thích. Đối chiếu với JWT BCP, profile giao thức và chính sách thuật toán hiện hành.
+Registration with IANA does not mean an algorithm is always secure or recommended by all profiles. Registries often retain historical names for compatibility. Cross-check with JWT BCP, protocol profiles, and current cryptographic policy.
 
-Việc token khai báo `alg` không đủ để consumer chấp nhận thuật toán đó. Verifier phải có allowlist theo issuer/profile, kiểm tra loại khóa và áp dụng policy. Không để token tự quyết định thuật toán hoặc ép verifier chuyển từ thuật toán bất đối xứng sang MAC bằng cách tái sử dụng sai loại key.
+A token declaring `alg` is insufficient for a consumer to accept that algorithm. The verifier must enforce an allowlist per issuer/profile, verify key type, and apply policy. Never let tokens pick the algorithm or force a verifier from asymmetric signatures to MAC by misusing a key type.
 
-Tương tự, `kid` chỉ hỗ trợ định vị khóa trong tập tin cậy; nó không làm cho một khóa bất kỳ trở thành khóa tin cậy.
+Likewise, `kid` only assists in locating a key inside a trusted set; it never makes an arbitrary key trustworthy.
 
-## 9. Đọc hồ sơ giao thức theo ma trận yêu cầu
+## 9. Reading Protocol Profiles via a Requirements Matrix
 
-Khi một tổ chức chọn profile, hãy chuyển yêu cầu trong tài liệu thành ma trận có thể kiểm tra. Ví dụ cho access token:
+Once an organization selects a profile, translate its requirements into a testable matrix. Example for an access token:
 
-| Nhóm | Câu hỏi phải trả lời | Bằng chứng cần có |
+| Category | Questions to answer | Required evidence |
 | --- | --- | --- |
-| Issuer | Issuer nào được tin cậy? | Allowlist/trust configuration |
-| Audience | Token phải dành cho resource nào? | Audience contract và negative tests |
-| Token type | Đây là access token, ID token hay assertion? | Profile/type validation |
-| Claims | Claim nào bắt buộc, tùy chọn, bị cấm? | Schema contract |
-| JOSE | Serialization và thuật toán nào được phép? | Algorithm allowlist |
-| Keys | Khóa lấy từ nguồn nào, rotation ra sao? | JWKS/key management policy |
-| Time | `exp`, `nbf`, `iat` được kiểm tra thế nào? | Lifetime và clock skew policy |
-| Replay | Credential có thể được dùng lại không? | `jti`, nonce, replay store hoặc sender constraint theo profile |
-| Transport | Credential được gửi qua header, body hay cơ chế khác? | Protocol transport rules |
-| Error | Token sai, thiếu quyền và dependency lỗi trả ra sao? | Error mapping contract |
-| Extensions | Unknown header/claim được xử lý thế nào? | Critical parameter/unknown claim policy |
-| Operations | Log, metrics, incident response ra sao? | Runbook và observability controls |
+| Issuer | Which issuers are trusted? | Allowlist/trust configuration |
+| Audience | Which resource is the token for? | Audience contract and negative tests |
+| Token type | Is this an access token, ID token, or assertion? | Profile/type validation |
+| Claims | Which claims are required, optional, or forbidden? | Schema contract |
+| JOSE | Which serializations and algorithms are permitted? | Algorithm allowlist |
+| Keys | Where are keys fetched and how do they rotate? | JWKS/key management policy |
+| Time | How are `exp`, `nbf`, and `iat` validated? | Lifetime and clock skew policy |
+| Replay | Can the credential be replayed? | `jti`, nonce, replay store, or sender constraint per profile |
+| Transport | Is the credential sent via header, body, or other mechanism? | Protocol transport rules |
+| Error | How are invalid tokens, missing privileges, and dependency failures returned? | Error mapping contract |
+| Extensions | How are unknown headers/claims handled? | Critical parameter/unknown claim policy |
+| Operations | How are logs, metrics, and incident responses handled? | Runbooks and observability controls |
 
-Ma trận cần ghi rõ yêu cầu nào đến từ RFC nền tảng, yêu cầu nào đến từ profile và yêu cầu nào là policy nội bộ. Không gộp tất cả vào một cột “JWT standard” vì sẽ khó truy nguyên khi cần thay đổi.
+The matrix should record which requirements originate from foundational RFCs, which from profiles, and which from local policy. Avoid lumping everything under a single "JWT standard" column, which makes traceability difficult when changes are needed.
 
-## 10. Phân biệt tiêu chuẩn với policy của tổ chức
+## 10. Distinguishing Standards from Organizational Policy
 
-Tiêu chuẩn thường định nghĩa nhiều lựa chọn để phục vụ môi trường khác nhau. Một tổ chức phải chọn tập con rõ ràng và có thể chặt chẽ hơn tiêu chuẩn.
+Standards frequently define multiple options to serve diverse environments. An organization must pick an explicit subset and may enforce stricter constraints than the standard.
 
-Ví dụ policy nội bộ có thể chỉ chấp nhận một số signing algorithms đã phê duyệt, bắt buộc audience đơn cho API cụ thể, giới hạn maximum token lifetime, bắt buộc token type riêng, không cho phép một số serialization hoặc bắt buộc kiểm tra revocation cho giao dịch nhạy cảm.
+For example, internal policy might allow only specific approved signing algorithms, mandate single audiences for specific APIs, cap maximum token lifetimes, require dedicated token types, forbid certain serializations, or require revocation checks for sensitive transactions.
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-1. **Protocol requirement:** yêu cầu được tài liệu quy phạm định nghĩa.
-2. **Profile requirement:** yêu cầu bổ sung để một loại token được dùng đúng trong giao thức cụ thể.
-3. **Local policy:** lựa chọn và giới hạn của tổ chức hoặc hệ thống.
+1. **Protocol requirement:** mandated by normative specification documents.
+2. **Profile requirement:** additional constraint so a token kind works properly inside a specific protocol.
+3. **Local policy:** choices and restrictions set by the organization or system.
 
-Khi ghi tài liệu thiết kế, gắn nguồn cho từng yêu cầu. Nếu policy nội bộ chặt hơn RFC, ghi rõ đó là policy để không tuyên bố sai rằng mọi triển khai JWT đều bắt buộc áp dụng giống nhau.
+When writing design docs, attribute the source of each requirement. When internal policy is stricter than the RFC, document it as policy so you do not mistakenly claim every JWT implementation mandates the same rule.
 
-## 11. Tài liệu thư viện và sản phẩm nằm ở đâu?
+## 11. Where Do Library and Product Docs Fit?
 
-Tài liệu thư viện hữu ích để biết API, cấu hình, ngoại lệ và giới hạn triển khai. Nhưng tài liệu đó không tự thay thế giao thức.
+Library documentation is useful for APIs, configuration, exceptions, and implementation limits. However, it never replaces protocol specifications.
 
-Khi đánh giá một thư viện:
+When evaluating a library:
 
-- Tìm xem thư viện hỗ trợ RFC/profile nào và phiên bản nào.
-- Đọc release notes về thay đổi thuật toán, parser, default và validation.
-- Kiểm tra thuật toán mặc định có phù hợp policy không.
-- Kiểm tra thư viện tự xác minh issuer/audience/expiration hay chỉ verify chữ ký.
-- Kiểm tra cách xử lý unknown `crit`, `kid`, JWK và key rotation.
-- Kiểm tra exception mapping để phân biệt invalid credential với dependency/runtime failure.
-- Chạy test vector độc lập thay vì chỉ dựa vào unit test của thư viện.
+- Check which RFCs/profiles and versions the library supports.
+- Read release notes on algorithm, parser, default, and validation changes.
+- Verify whether default algorithms comply with policy.
+- Verify whether the library validates issuer/audience/expiration automatically or checks only the signature.
+- Check how unknown `crit`, `kid`, JWKs, and key rotation are handled.
+- Inspect exception mapping to separate invalid credentials from dependency/runtime failures.
+- Run independent test vectors rather than relying solely on library unit tests.
 
-Một thư viện có thể cung cấp hàm tên `verify` nhưng hàm đó chỉ kiểm tra chữ ký. Không suy ra rằng nó đã kiểm tra toàn bộ profile. Đọc mô tả API và xác minh từng bước bằng test.
+A library may expose a function named `verify` that checks only the cryptographic signature. Never assume it validates the entire profile. Read the API specification and verify every check with tests.
 
-Nếu tài liệu thư viện có vẻ mâu thuẫn với RFC, xác định thư viện đang triển khai profile nào và version nào; kiểm tra RFC updates, errata và release notes. Nếu thư viện không đáp ứng yêu cầu bắt buộc, cần cấu hình bổ sung, nâng cấp, thay thế hoặc giới hạn cách dùng.
+If library docs appear to conflict with an RFC, identify which profile and version the library targets; inspect RFC updates, errata, and release notes. If the library fails mandatory requirements, configure extra checks, upgrade, replace, or restrict its usage.
 
-## 12. Kiểm thử conformance và interoperability
+## 12. Conformance and Interoperability Testing
 
-Đọc tiêu chuẩn phải dẫn đến các kiểm thử có thể lặp lại. Một bộ test tốt kiểm tra positive cases, negative cases và khác biệt giữa các triển khai.
+Reading standards must produce repeatable tests. A strong test suite covers positive cases, negative cases, and cross-implementation differences.
 
-### Conformance tests
+### Conformance Tests
 
-Conformance test xác nhận implementation tuân thủ profile:
+Conformance tests verify an implementation obeys its profile:
 
-- Token đúng serialization, thuật toán, khóa và claims được chấp nhận.
-- Sai chữ ký, MAC hoặc authentication tag bị từ chối.
-- Issuer/audience/profile không khớp bị từ chối.
-- Token hết hạn hoặc chưa đến thời điểm hiệu lực được xử lý theo policy.
-- Thuật toán ngoài allowlist bị từ chối.
-- Critical header parameter không được hỗ trợ bị xử lý đúng.
-- Unknown claims được xử lý theo schema/profile.
-- Key không tin cậy hoặc key type không phù hợp bị từ chối.
+- Tokens with valid serialization, algorithm, key, and claims are accepted.
+- Invalid signatures, MACs, or authentication tags are rejected.
+- Issuer/audience/profile mismatches are rejected.
+- Expired or not-yet-valid tokens are handled per policy.
+- Disallowed algorithms are rejected.
+- Unsupported critical header parameters are handled properly.
+- Unknown claims are handled per schema/profile.
+- Untrusted keys or mismatched key types are rejected.
 
-### Interoperability tests
+### Interoperability Tests
 
-Interoperability test xác nhận hai triển khai độc lập trao đổi token theo cùng hợp đồng:
+Interoperability tests verify two independent implementations exchange tokens under the same contract:
 
-- Issuer A phát hành token và consumer B xác minh được.
-- Issuer B phát hành token và consumer A xác minh được nếu hai bên cùng hỗ trợ profile.
-- JWK/JWKS được serialize và parse nhất quán.
-- Thuật toán và key parameters được hai bên hỗ trợ đúng.
-- Claims có kiểu và semantics giống nhau.
-- Error behavior đủ nhất quán để client xử lý.
-- Key rotation không tạo khoảng thời gian consumer hợp lệ bị từ chối ngoài policy.
+- Issuer A issues a token and consumer B verifies it.
+- Issuer B issues a token and consumer A verifies it if both support the profile.
+- JWK/JWKS serialize and parse consistently.
+- Algorithms and key parameters are supported identically on both sides.
+- Claims carry matching types and semantics.
+- Error behavior is consistent enough for clients to handle.
+- Key rotation causes no unintended rejection of valid consumers.
 
-### Dùng test vectors
+### Using Test Vectors
 
-Ưu tiên test vector từ RFC, tài liệu profile và bộ kiểm thử chính thức. Bổ sung vector nội bộ cho policy riêng. Với mỗi vector, ghi input, key/algorithm, profile/issuer/audience, kết quả mong đợi, điều khoản RFC hoặc policy làm căn cứ và implementation/version đã chạy test.
+Prefer test vectors from RFCs, profile specifications, and official test suites. Add internal vectors for custom policies. For each vector, record inputs, key/algorithm, profile/issuer/audience, expected outcome, supporting RFC clause or policy, and the implementation/version tested.
 
-Không đưa production token, private key hoặc secret thật vào test fixture, repository hoặc báo cáo kiểm thử.
+Never put production tokens, private keys, or real secrets into test fixtures, repositories, or test reports.
 
-## 13. Ví dụ quy trình đọc tài liệu cho một tích hợp mới
+## 13. Example Standards-Reading Workflow for a New Integration
 
-Giả sử một service cần nhận JWT access token do Authorization Server của đối tác phát hành. Nhóm tích hợp có thể thực hiện:
+Suppose a service must accept JWT access tokens issued by a partner's Authorization Server. The integration team can proceed as follows:
 
-1. Xác định giao thức và profile: OAuth access token hay một loại JWT khác.
-2. Xác định issuer, audience, client, resource và token transport.
-3. Đọc RFC 6749, RFC 6750 và profile access token phù hợp.
-4. Đọc RFC 7519, RFC 7515, RFC 7517 và RFC 7518 để hiểu token, chữ ký và khóa.
-5. Đọc RFC 8725 và RFC 9700 để xác định biện pháp bảo mật.
-6. Kiểm tra IANA JOSE registries để xác nhận identifier thuật toán và key type.
-7. Lập profile contract gồm required claims, algorithm allowlist, key source, lifetime, error mapping và replay policy.
-8. Chọn thư viện có hỗ trợ phù hợp, sau đó kiểm tra từng API theo contract.
-9. Tạo test vectors và chạy conformance tests.
-10. Trao đổi token thử nghiệm giữa hai triển khai độc lập.
-11. Ghi phiên bản tài liệu, RFC updates, policy và kết quả interoperability.
-12. Thiết lập quy trình theo dõi thay đổi tiêu chuẩn và dependency khi vận hành.
+1. Identify the protocol and profile: OAuth access token or another JWT type.
+2. Identify issuer, audience, client, resource, and token transport.
+3. Read RFC 6749, RFC 6750, and the applicable access token profile.
+4. Read RFC 7519, RFC 7515, RFC 7517, and RFC 7518 for token, signature, and key rules.
+5. Read RFC 8725 and RFC 9700 to establish security controls.
+6. Check IANA JOSE registries to confirm algorithm and key-type identifiers.
+7. Write a profile contract covering required claims, algorithm allowlist, key source, lifetime, error mapping, and replay policy.
+8. Select a library with matching support, then verify each API against the contract.
+9. Build test vectors and execute conformance tests.
+10. Exchange test tokens between two independent implementations.
+11. Record document versions, RFC updates, policies, and interoperability results.
+12. Establish operational monitoring for standards updates and dependency changes.
 
-Đầu ra là một profile contract và bộ test có thể kiểm chứng, không chỉ là đoạn code ký/xác minh token.
+The deliverable is a verifiable profile contract and test suite, not just a snippet of token-signing/verifying code.
 
-## 14. Theo dõi thay đổi tiêu chuẩn theo vòng đời hệ thống
+## 14. Tracking Standards Changes Across the System Lifecycle
 
-Tiêu chuẩn và khuyến nghị bảo mật có thể được cập nhật sau khi hệ thống triển khai. Cần có cách theo dõi:
+Standards and security recommendations can be updated after deployment. Maintain a process to track:
 
-- RFC mới có trường Updates/Obsoletes liên quan đến tài liệu đang dùng.
-- Errata đã xác minh.
-- IANA registry khi có thuật toán hoặc parameter mới.
-- BCP mới có thể thay đổi khuyến nghị bảo mật.
-- Release notes của thư viện và runtime mật mã.
-- Algorithm allowlist và token profiles theo chu kỳ.
-- Tác động đến issuer, consumer, partner và token đang lưu hành.
-- Test vectors, profile contract và runbook khi thay đổi được chấp thuận.
+- New RFCs with `Updates`/`Obsoletes` fields touching documents in use.
+- Verified errata.
+- IANA registry additions for algorithms or parameters.
+- New BCPs that revise security recommendations.
+- Cryptographic library and runtime release notes.
+- Periodic reviews of algorithm allowlists and token profiles.
+- Impact on issuers, consumers, partners, and tokens in circulation.
+- Test vectors, profile contracts, and runbooks when changes are approved.
 
-Không tự động bật thuật toán mới chỉ vì registry có thêm entry. Cần đánh giá mức độ hỗ trợ, tình trạng bảo mật, profile tương thích, khả năng triển khai và yêu cầu migration.
+Never automatically enable a new algorithm simply because a registry added an entry. Assess support maturity, security posture, profile compatibility, rollout feasibility, and migration needs.
 
-Một thay đổi tài liệu cũng không tự động có nghĩa cần thay đổi production ngay. Xác định yêu cầu là sửa lỗi, khuyến nghị mới, thay đổi tương thích hay breaking impact.
+Similarly, a specification update does not automatically mandate an immediate production change. Determine whether it is an erratum fix, new recommendation, backward-compatible update, or breaking impact.
 
-## 15. Các lỗi thường gặp khi đọc và áp dụng tiêu chuẩn
+## 15. Common Mistakes When Reading and Applying Standards
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đọc RFC 7519 rồi triển khai JWT | Bỏ sót JOSE, profile và JWT BCP | Đọc bộ RFC nền tảng và profile giao thức |
-| Coi RFC số lớn hơn luôn thay thế RFC cũ | Dùng sai hoặc bỏ sót yêu cầu vẫn còn hiệu lực | Kiểm tra Updates/Obsoletes và nội dung thay đổi |
-| Dùng Internet-Draft như tiêu chuẩn đã xuất bản | Dựa vào nội dung có thể còn thay đổi | Kiểm tra trạng thái trên Datatracker |
-| Chỉ đọc Abstract và ví dụ | Bỏ qua normative requirements và security considerations | Đọc conventions, security, IANA và references |
-| Coi mọi SHOULD là MUST | Hạn chế tương thích không cần thiết | Đọc đúng normative language và lý do ngoại lệ |
-| Coi SHOULD là tùy ý | Bỏ qua khuyến nghị có ý nghĩa bảo mật | Ghi lại lý do khi không tuân theo |
-| Coi IANA registration là chứng nhận an toàn | Chấp nhận thuật toán/parameter không phù hợp | Đối chiếu BCP, profile và local policy |
-| Dùng `kid` để quyết định schema hoặc trust | Trộn key selection với profile validation | Tách issuer, key, token type và claims schema |
-| Dùng JWT generic cho mọi giao thức | Nhầm ID Token, access token và proof JWT | Áp dụng validator riêng cho từng profile |
-| Tin tài liệu thư viện hơn hợp đồng giao thức | Phụ thuộc default hoặc behavior riêng | Đối chiếu API với RFC và test vectors |
-| Chỉ test trong một thư viện | Không phát hiện khác biệt giữa implementation | Chạy interoperability tests độc lập |
-| Không ghi nguồn của policy | Không truy nguyên được lý do khi migration | Lập bảng requirement-to-source |
+| Reading only RFC 7519 to implement JWT | Misses JOSE, profiles, and JWT BCP | Read the foundational RFC suite and protocol profiles |
+| Assuming higher RFC number replaces older RFC | Uses wrong rules or misses active requirements | Check `Updates`/`Obsoletes` and exact changes |
+| Treating an Internet-Draft as a published standard | Relies on unstable text | Check document status on Datatracker |
+| Reading only Abstract and examples | Misses normative requirements and security considerations | Read conventions, security, IANA, and references |
+| Treating every `SHOULD` as `MUST` | Unnecessarily restricts compatibility | Read exact normative language and exception rationale |
+| Treating `SHOULD` as arbitrary/optional | Skips security-relevant recommendations | Document rationale whenever deviating |
+| Treating IANA registration as security endorsement | Accepts unsuitable algorithms/parameters | Cross-check BCP, profiles, and local policy |
+| Using `kid` to decide schema or trust | Conflates key lookup with profile validation | Separate issuer, key, token type, and claims schema |
+| Using generic JWT handling across all protocols | Confuses ID Token, access token, and proof JWT | Enforce dedicated validators per profile |
+| Trusting library docs over protocol contract | Couples to library defaults or quirks | Cross-check APIs against RFCs and test vectors |
+| Testing within a single library only | Misses cross-implementation differentials | Run independent interoperability tests |
+| Failing to record policy sources | Cannot trace rationale during migration | Maintain a requirement-to-source table |
 
-## 16. Checklist đọc tiêu chuẩn và chọn profile
+## 16. Standards Reading and Profile Selection Checklist
 
-**Nguồn và trạng thái**
+**Sources and Status**
 
-- Xác định nguồn chính thức của tài liệu.
-- Kiểm tra RFC status/category và trạng thái Internet-Draft.
-- Kiểm tra Updates, Obsoletes, Updated by và Obsoleted by.
-- Kiểm tra errata và trạng thái xử lý.
-- Đọc normative references và IANA considerations.
+- Identify official document sources.
+- Check RFC status/category and Internet-Draft status.
+- Check `Updates`, `Obsoletes`, `Updated by`, and `Obsoleted by`.
+- Check errata and resolution status.
+- Read normative references and IANA considerations.
 
-**JWT và JOSE**
+**JWT and JOSE**
 
-- Đọc đúng phần JWT, JWS, JWE, JWK và JWA liên quan.
-- Xác định serialization và token profile được chấp nhận.
-- Tra cứu IANA registry cho algorithm, key type, header parameter và claims.
-- Đọc JWT BCP cùng yêu cầu của profile.
-- Phân biệt key identifier, issuer, audience, token type và claims schema.
+- Read the relevant JWT, JWS, JWE, JWK, and JWA sections.
+- Identify accepted serializations and token profiles.
+- Check IANA registries for algorithms, key types, header parameters, and claims.
+- Read JWT BCP alongside profile requirements.
+- Distinguish key identifier, issuer, audience, token type, and claims schema.
 
-**Hồ sơ giao thức**
+**Protocol Profiles**
 
-- Xác định issuer, consumer, audience, transport và mục đích token.
-- Đọc profile OAuth/OIDC/DPoP/mTLS tương ứng.
-- Ghi rõ required/optional/forbidden claims và JOSE parameters.
-- Xác định error mapping, lifetime, clock skew, revocation và replay requirements.
-- Tách protocol requirements, profile requirements và local policy.
+- Identify issuer, consumer, audience, transport, and token purpose.
+- Read the applicable OAuth/OIDC/DPoP/mTLS profile.
+- Explicitly document required/optional/forbidden claims and JOSE parameters.
+- Define error mapping, lifetimes, clock skew, revocation, and replay requirements.
+- Separate protocol requirements, profile requirements, and local policy.
 
-**Triển khai và kiểm chứng**
+**Implementation and Verification**
 
-- Đối chiếu API/default của thư viện với hợp đồng đã lập.
-- Dùng test vectors và conformance tests.
-- Chạy interoperability tests giữa các implementation độc lập.
-- Kiểm thử negative cases và unknown/critical parameters.
-- Ghi lại nguồn, version tài liệu và quyết định policy.
-- Có quy trình theo dõi RFC updates, errata, IANA registries và library releases.
+- Cross-check library APIs and defaults against the established contract.
+- Use test vectors and conformance tests.
+- Run interoperability tests across independent implementations.
+- Test negative cases and unknown/critical parameters.
+- Document sources, document versions, and policy decisions.
+- Maintain a process for tracking RFC updates, errata, IANA registries, and library releases.
 
-**Ghi nhớ:** JWT là một định dạng trong một hệ sinh thái tiêu chuẩn. Để triển khai liên thông, cần đọc RFC nền tảng về JWT/JOSE, JWT BCP, profile giao thức và IANA registries theo đúng phạm vi. Luôn kiểm tra trạng thái, quan hệ cập nhật, normative language và security considerations. Sau khi đọc, chuyển yêu cầu thành profile contract, test vectors và interoperability tests. Tài liệu thư viện giúp triển khai API; tiêu chuẩn và profile xác định hợp đồng mà các bên cần tuân thủ.
+**Key takeaway:** JWT is one format inside a broader ecosystem of standards. To build interoperable systems, read the foundational JWT/JOSE RFCs, JWT BCP, protocol profiles, and IANA registries within your exact scope. Always check status, update relationships, normative language, and security considerations. Turn what you read into a profile contract, test vectors, and interoperability tests. Library docs guide API usage; standards and profiles define the contract every party must uphold.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References
 
-- **RFC 7515 — JSON Web Signature (JWS):** cấu trúc và quy tắc chữ ký.
-- **RFC 7516 — JSON Web Encryption (JWE):** cấu trúc mã hóa JSON.
-- **RFC 7517 — JSON Web Key (JWK):** biểu diễn khóa và JWKS.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán và identifier JOSE.
-- **RFC 7519 — JSON Web Token (JWT):** claims và serialization JWT.
-- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** tùy chọn payload không Base64url encode.
-- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** thuật toán/curve bổ sung.
-- **RFC 2119 và RFC 8174:** ý nghĩa từ khóa quy phạm.
-- **RFC 8725 — JSON Web Token Best Current Practices:** hướng dẫn triển khai JWT an toàn.
-- **RFC 6749 và RFC 6750:** OAuth 2.0 framework và Bearer Token Usage.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** metadata/discovery của authorization server.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS và certificate-bound token.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** profile JWT access token.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained proof.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** hướng dẫn bảo mật OAuth hiện hành.
-- **OpenID Connect Core 1.0:** profile xác thực và ID Token do OpenID Foundation công bố.
+- **RFC 7515 — JSON Web Signature (JWS):** signature structure and rules.
+- **RFC 7516 — JSON Web Encryption (JWE):** JSON encryption structure.
+- **RFC 7517 — JSON Web Key (JWK):** key representation and JWKS.
+- **RFC 7518 — JSON Web Algorithms (JWA):** JOSE algorithms and identifiers.
+- **RFC 7519 — JSON Web Token (JWT):** JWT claims and serialization.
+- **RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option:** option for non-Base64url-encoded payloads.
+- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** additional algorithms/curves.
+- **RFC 2119 and RFC 8174:** meanings of normative keywords.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure JWT deployment guidance.
+- **RFC 6749 and RFC 6750:** OAuth 2.0 framework and Bearer Token Usage.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** authorization server metadata/discovery.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS and certificate-bound tokens.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** JWT access token profile.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained proofs.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** current OAuth security guidance.
+- **OpenID Connect Core 1.0:** authentication and ID Token profile published by the OpenID Foundation.

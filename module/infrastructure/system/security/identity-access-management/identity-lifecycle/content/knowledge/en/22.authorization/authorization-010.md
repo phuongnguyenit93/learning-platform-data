@@ -1,65 +1,65 @@
-# Kiểm thử authorization trong IAM: chứng minh đúng quyền, đúng tài nguyên và đúng vòng đời
+# Authorization Testing in IAM: Proving the Right Access, Resource, and Lifecycle
 
-**Kiểm thử authorization (authorization testing)** là quá trình xác minh rằng hệ thống **chỉ cho phép** những hành động mà chính sách đã phê duyệt, đồng thời **từ chối** mọi hành động ngoài phạm vi trên đúng tài nguyên, tenant và thời điểm. Đối tượng kiểm thử không chỉ là giao diện hay vai trò được hiển thị trong token: kết quả cần được kiểm chứng tại **điểm thực thi quyền (Policy Enforcement Point – PEP)**, chẳng hạn backend API, dịch vụ dữ liệu, gateway hoặc hệ thống nghiệp vụ.
+**Authorization testing** is the process of verifying that a system **permits only** actions approved by policy while **denying** all out-of-scope actions on the exact resource, tenant, and time. Testing targets not merely the UI or roles shown in a token: outcomes must be verified at the **Policy Enforcement Point (PEP)**, such as backend APIs, data services, gateways, or business systems.
 
-Bài thuộc chương **Authorization** trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi chung của module là quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh danh tính, tạo và cấp quyền khi gia nhập, rà soát và thay đổi quyền khi chuyển vai trò, thu hồi khi rời tổ chức. Kiểm thử authorization kết nối với **IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, audit** và mục tiêu giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Authorization** chapter in the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The overall module covers identity lifecycle management across **Joiner–Mover–Leaver (JML)**: identity proofing, creating and granting access on onboarding, reviewing and updating access on role changes, and revoking upon departure. Authorization testing connects to **IdP/SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing **residual access**.
 
-**Tình huống dẫn nhập:** Nam thuộc phòng Sales được phép xem khách hàng của tenant A, trong khi Lan thuộc Finance được phép duyệt hóa đơn của tenant B. Nếu Nam sửa tham số customerId để xem khách hàng tenant B, hoặc Lan dùng endpoint admin chưa xuất hiện trên giao diện để cấp quyền, **đăng nhập hợp lệ không phải lý do để API cho phép**. Khi Nam chuyển sang Finance, hệ thống còn phải chứng minh token/session cũ không giúp Nam tiếp tục xuất dữ liệu Sales ngoài thời hạn chính sách.
+**Opening scenario:** Nam in Sales may view customers in tenant A, while Lan in Finance may approve invoices in tenant B. If Nam alters the `customerId` parameter to view tenant B's customers, or Lan calls an admin endpoint hidden from the UI to grant roles, **a valid login is no reason for the API to allow it**. When Nam transfers to Finance, the system must also prove old tokens/sessions do not let Nam keep exporting Sales data beyond policy deadlines.
 
-## 1. Authentication khác authorization
+## 1. Authentication Differs from Authorization
 
-| Khía cạnh | Authentication | Authorization |
+| Aspect | Authentication | Authorization |
 | --- | --- | --- |
-| Câu hỏi | Ai đang đưa ra yêu cầu và đã chứng minh danh tính thế nào? | Chủ thể được thực hiện hành động nào trên tài nguyên nào, trong ngữ cảnh nào? |
-| Ví dụ | Đăng nhập SSO với passkey và MFA. | Đọc hóa đơn thuộc tenant hiện hành, không được tự phê duyệt hóa đơn mình tạo. |
-| Thành phần | IdP, authenticator, OIDC/SAML, session. | RBAC/ABAC/ReBAC, PDP, PEP, ACL, backend. |
-| Kiểm thử điển hình | Token không hợp lệ, tài khoản disabled, MFA step-up. | User khác owner, sai tenant, sai role, sai trạng thái resource. |
-| Rủi ro nếu chỉ kiểm tầng này | Người dùng đúng danh tính vẫn có thể vượt quyền. | Không có danh tính tin cậy để áp chính sách đúng. |
+| Question | Who is making the request and how did they prove identity? | Which action may the subject perform on which resource, in what context? |
+| Example | SSO sign-in with passkey and MFA. | Reading invoices in the active tenant; forbidden from self-approving own invoice. |
+| Components | IdP, authenticators, OIDC/SAML, sessions. | RBAC/ABAC/ReBAC, PDP, PEP, ACLs, backend. |
+| Typical tests | Invalid tokens, disabled accounts, MFA step-up. | Different owner, wrong tenant, wrong role, invalid resource state. |
+| Risk if testing only this layer | Rightly identified users can still escalate access. | No trusted identity to enforce policies accurately. |
 
-Một access token có chữ ký hợp lệ chỉ là **đầu vào** cho quyết định quyền. Với OAuth, token còn phải đúng **issuer, audience, scope và hiệu lực**. Sau đó backend vẫn cần kiểm tra người dùng/workload có quyền trên **tài nguyên cụ thể**. Với OIDC, **ID token dùng cho client xác nhận kết quả đăng nhập**, không phải quyền tự động gọi mọi API.
+A validly signed access token is only an **input** to a permission decision. With OAuth, the token must also match **issuer, audience, scope, and validity**. Afterward, the backend still needs to verify the user/workload holds permission on the **specific resource**. In OIDC, **an ID token lets the client confirm login results**, not automatically call any API.
 
-**Ẩn nút “Xóa”, “Duyệt” hoặc “Export” trong UI không phải authorization.** Kiểm thử bắt buộc gọi điểm thực thi thực sự trong môi trường được phép để xác minh backend từ chối hành động không đủ quyền.
+**Hiding "Delete", "Approve", or "Export" buttons in the UI is not authorization.** Tests must invoke actual enforcement points inside an authorized environment to verify the backend rejects under-privileged actions.
 
-## 2. Mục tiêu và phạm vi của kiểm thử authorization
+## 2. Goals and Scope of Authorization Testing
 
-Một chiến lược test cần chứng minh cả **tính đúng** lẫn **tính đầy đủ**:
+A test strategy must prove both **correctness** and **completeness**:
 
-1. **Allow đúng:** chủ thể đủ điều kiện thực hiện được tác vụ nghiệp vụ cần thiết, không bị chặn nhầm.
-2. **Deny đúng:** user/workload thiếu quyền không thể thực hiện hành động, kể cả gọi API trực tiếp.
-3. **Đúng đối tượng:** chủ thể chỉ truy cập được resource thuộc owner, nhóm, tenant hoặc quan hệ được phép.
-4. **Đúng thời điểm:** quyền có ngày hiệu lực, thời hạn, phê duyệt và điều kiện trạng thái chính xác.
-5. **Đúng nguồn:** role và thuộc tính được lấy từ IdP/IGA/HRIS hoặc nguồn đã xác thực, không tin client input tự khai.
-6. **Đúng vòng đời:** Joiner chưa đủ điều kiện không được truy cập; Mover mất quyền cũ; Leaver bị chặn.
-7. **Đúng mọi đường thực thi:** HTTP API, background job, GraphQL, batch, message consumer, file download, admin console và legacy endpoints.
-8. **Đúng khi lỗi:** không mở quyền khi PDP, directory, cache hoặc service dependency lỗi, timeout hay dữ liệu thiếu.
-9. **Có bằng chứng:** biết rule/version, subject, target, action, kết quả, thời điểm và đường kiểm chứng mà không lộ secret.
+1. **Correct Allow:** eligible subjects can execute required business tasks without false blocks.
+2. **Correct Deny:** users/workloads lacking permission cannot execute actions, even via direct API calls.
+3. **Exact object:** subjects access only resources matching allowed owners, groups, tenants, or relationships.
+4. **Exact timing:** permissions respect effective dates, expirations, approvals, and state conditions.
+5. **Trusted sources:** roles and attributes come from IdP/IGA/HRIS or verified sources, never trusting self-asserted client inputs.
+6. **Lifecycle accuracy:** uneligible Joiners cannot access; Movers lose old rights; Leavers are blocked.
+7. **All execution paths:** HTTP APIs, background jobs, GraphQL, batch endpoints, message consumers, file downloads, admin consoles, and legacy endpoints.
+8. **Failure safety:** never open access when PDP, directory, cache, or dependencies fail, time out, or lack data.
+9. **Evidence:** know the rule/version, subject, target, action, outcome, timestamp, and verification path without exposing secrets.
 
-### Điều không thể kết luận chỉ từ một phép thử
+### What Cannot Be Concluded from a Single Probe
 
-- Một request trả HTTP 403 **không chứng minh** mọi đường truy cập khác đều an toàn.
-- Một lần truy cập thất bại do DNS, HTTP 404/503 hoặc dữ liệu test không tồn tại **không chứng minh** hệ thống đã ra quyết định deny theo chính sách.
-- Một group đã được gỡ khỏi IdP **không chứng minh** local role, ACL, token hoặc session cũ ở SaaS đều mất tác dụng.
-- Một endpoint API đúng quyền **không chứng minh** background export, bulk endpoint hoặc direct object download thực thi cùng policy.
+- One request returning HTTP 403 **does not prove** all other access paths are secure.
+- One failed attempt due to DNS, HTTP 404/503, or missing test data **does not prove** the system issued a policy denial.
+- Removing a group in the IdP **does not prove** local roles, ACLs, tokens, or old SaaS sessions lost effect.
+- One properly enforced API endpoint **does not prove** background exports, bulk endpoints, or direct object downloads enforce the same policy.
 
-Vì vậy phải thiết kế **coverage**, dữ liệu kiểm thử, positive control và negative tests trước khi công bố kết quả.
+Therefore design **coverage**, test data, positive controls, and negative tests before declaring results.
 
-## 3. Mô hình quyết định quyền: Subject – Action – Resource – Context
+## 3. Permission Decision Model: Subject – Action – Resource – Context
 
-Có thể mô tả một request:
+A request can be described as:
 
 \[
 \operatorname{Decision}=f(S,A,R,C,P)
 \]
 
-Trong đó:
+Where:
 
-- **S – Subject:** user, group, service principal hoặc workload đang hành động; danh tính phải được xác minh.
+- **S – Subject:** acting user, group, service principal, or workload; identity must be verified.
 - **A – Action:** read, create, update, delete, approve, export, assignRole, rotateSecret...
-- **R – Resource:** hóa đơn, tài khoản, tệp, API endpoint, môi trường, tenant, project hoặc một đối tượng cụ thể.
-- **C – Context:** thời gian, trạng thái nhân sự, độ mới MFA, device posture, request purpose, môi trường hoặc trạng thái workflow.
-- **P – Policy:** tập luật và phiên bản chính sách được hệ thống dùng ra quyết định.
+- **R – Resource:** invoice, account, file, API endpoint, environment, tenant, project, or specific object.
+- **C – Context:** time, HR status, MFA freshness, device posture, request purpose, environment, or workflow state.
+- **P – Policy:** rule set and policy version used to make decisions.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 subject:
@@ -79,22 +79,22 @@ context:
 expectedDecision: ALLOW
 ~~~
 
-Đây là **test fixture minh họa**, không phải schema được định nghĩa bởi OAuth/SCIM hoặc một sản phẩm IAM. Test phải tạo trạng thái thực theo nguồn tin cậy rồi gửi request tới PEP; **không gửi roles/employmentStatus tùy ý trong JSON request và tin backend sẽ coi đó là thật**.
+This is an **illustrative test fixture**, not a schema defined by OAuth/SCIM or an IAM product. Tests must establish real state via trusted sources and send requests to the PEP; **never send arbitrary roles/employmentStatus in JSON requests expecting the backend to trust them**.
 
-### Các nguyên tắc kiểm chứng
+### Verification Principles
 
-| Nguyên tắc | Điều phải thử |
+| Principle | What Must Be Tested |
 | --- | --- |
-| **Least privilege** | Mỗi role chỉ được thực hiện các action tối thiểu được phê duyệt. |
-| **Deny by default** | Không có rule, attribute bị thiếu hoặc resource ngoài phạm vi phải bị từ chối. |
-| **Complete mediation** | Mọi đường gọi hành động nhạy cảm đều được kiểm quyền ở phía tin cậy. |
-| **Separation of Duties (SoD)** | Một người không được thực hiện hai vai trò/hành động xung đột trong cùng nghiệp vụ. |
-| **Tenant isolation** | Không thể đọc/ghi dữ liệu tenant khác bằng cách thay ID hoặc header. |
-| **Fresh authorization** | Thay đổi role, trạng thái HR và resource phải được phản ánh theo SLA. |
-| **Ownership correctness** | Quyền cấp qua owner/delegate/nhóm phải đúng đối tượng và không còn sau khi quan hệ kết thúc. |
-| **Auditability** | Quyết định allow/deny ở tài nguyên quan trọng có thể giải thích và truy vết. |
+| **Least privilege** | Every role may run only the minimal approved actions. |
+| **Deny by default** | Missing rules, missing attributes, or out-of-scope resources must be denied. |
+| **Complete mediation** | Every path invoking sensitive actions checks permissions on the trusted side. |
+| **Separation of Duties (SoD)** | One person cannot hold/execute conflicting roles/actions in the same workflow. |
+| **Tenant isolation** | Cannot read/write another tenant's data by swapping IDs or headers. |
+| **Fresh authorization** | Role, HR state, and resource changes reflect within SLA. |
+| **Ownership correctness** | Rights via owner/delegate/group match exact objects and end when relationships end. |
+| **Auditability** | Allow/deny decisions on critical resources are explainable and traceable. |
 
-## 4. Kiến trúc PEP, PDP, PAP và PIP: kiểm thử ở đâu?
+## 4. PEP, PDP, PAP, and PIP Architecture: Where to Test?
 
 ~~~mermaid
 flowchart LR
@@ -107,84 +107,84 @@ flowchart LR
     PEP --> AUD["Audit / SIEM"]
 ~~~
 
-| Thành phần | Công việc | Mẫu kiểm thử |
+| Component | Job | Test Pattern |
 | --- | --- | --- |
-| **PEP** | Chặn/cho request vào tài nguyên theo quyết định quyền. | Bypass bằng endpoint khác, method khác, direct resource ID, background path. |
-| **PDP** | Đánh giá policy với subject/action/resource/context. | Unit tests, property-based tests, SoD, missing attributes và conflict rules. |
-| **PAP** | Quản lý, phiên bản hóa, phê duyệt chính sách. | Test deploy policy, rollback, quyền chỉnh sửa policy và audit. |
-| **PIP** | Cung cấp thuộc tính/dữ liệu để ra quyết định. | Kiểm trusted sources, stale data, cache, tenant scope, HR/IGA event ordering. |
-| **IdP / token verifier** | Xác minh danh tính hoặc workload cùng bối cảnh. | Sai issuer/audience, token expired, subject disabled, sai loại token. |
+| **PEP** | Blocks/allows requests into resources per policy decision. | Bypass via alternate endpoints, methods, direct resource IDs, background paths. |
+| **PDP** | Evaluates policies against subject/action/resource/context. | Unit tests, property-based tests, SoD, missing attributes, and conflict rules. |
+| **PAP** | Manages, versions, and approves policies. | Test policy deploy, rollback, policy edit rights, and audit. |
+| **PIP** | Supplies attributes/data for decisions. | Test trusted sources, stale data, cache, tenant scope, HR/IGA event ordering. |
+| **IdP / token verifier** | Verifies human or workload identity and context. | Wrong issuer/audience, expired tokens, disabled subjects, wrong token types. |
 
-**Không chỉ unit test PDP.** Nếu backend quên gọi PDP ở một endpoint, một bộ unit test policy có thể PASS 100% nhưng người dùng vẫn vượt quyền. Cần kết hợp **unit, integration, end-to-end và reconciliation tests**.
+**Do not unit-test the PDP alone.** If the backend forgets to call the PDP on one endpoint, policy unit tests can pass 100% while users still escalate privileges. Combine **unit, integration, end-to-end, and reconciliation tests**.
 
-## 5. Các mô hình authorization thường gặp
+## 5. Common Authorization Models
 
-| Mô hình | Cách quyền được xác định | Loại test quan trọng |
+| Model | How Permissions Are Determined | Key Test Types |
 | --- | --- | --- |
-| **RBAC** | Quyền theo role và membership. | Role tối thiểu, role hierarchy, quyền bị gỡ, SoD. |
-| **ABAC** | Điều kiện theo thuộc tính subject/resource/context. | Thuộc tính thiếu/sai/đã cũ, thời gian, tenant, trạng thái resource. |
-| **ReBAC** | Quan hệ giữa subject và resource (owner, member, manager...). | Thêm/gỡ quan hệ, đường kế thừa, vòng lặp và quan hệ chéo tenant. |
-| **ACL** | Danh sách grant/deny gắn với đối tượng. | Direct grant, group/nested grant, explicit deny và quyền chia sẻ. |
-| **Policy-based / hybrid** | Kết hợp nhiều cơ chế, priority/combining rules. | Conflict allow/deny, precedence, default deny, policy version. |
-| **Capability/token-scoped** | Quyền gắn với capability hoặc access token. | Audience, scope, TTL, sender constraint, token cũ sau revoke. |
+| **RBAC** | Permissions via roles and memberships. | Least-privilege roles, role hierarchy, removed rights, SoD. |
+| **ABAC** | Conditions on subject/resource/context attributes. | Missing/wrong/stale attributes, time windows, tenant, resource state. |
+| **ReBAC** | Relationships between subject and resource (owner, member, manager...). | Adding/removing edges, inheritance paths, cycles, and cross-tenant links. |
+| **ACL** | Grant/deny lists attached to objects. | Direct grants, group/nested grants, explicit denies, and share permissions. |
+| **Policy-based / hybrid** | Combining multiple mechanisms, priority/combining rules. | Allow/deny conflicts, precedence, default deny, policy versions. |
+| **Capability/token-scoped** | Permissions tied to capabilities or access tokens. | Audience, scope, TTL, sender constraints, stale tokens post-revocation. |
 
-Một ứng dụng thực tế có thể dùng **kết hợp**: OAuth scope cho API, RBAC cho tính năng, ABAC cho tenant/classification và ReBAC cho owner/project membership. Test phải theo **effective access**, không chỉ membership của một nhóm.
+A real application often uses a **combination**: OAuth scopes for APIs, RBAC for features, ABAC for tenant/classification, and ReBAC for owners/project memberships. Test **effective access**, not merely membership in one group.
 
-### Khi role và policy xung đột
+### When Roles and Policies Conflict
 
-Ví dụ một người có role **FINANCE_READER** nhưng object có classification **CONFIDENTIAL** chỉ cho Finance Manager. **Có role vẫn không được phép** nếu điều kiện phân loại chặn. Cần kiểm:
+For example, someone holds **FINANCE_READER**, yet an object has classification **CONFIDENTIAL** restricted to Finance Managers. **Holding the role still must not permit access** when classification blocks it. Verify:
 
-1. Tất cả điều kiện cần đều được đánh giá.
-2. Quy tắc deny/allow precedence đúng như policy.
-3. Thiếu attribute không bị tự thay bằng giá trị permissive.
-4. Policy mới có thể được rollback/canary mà không khiến PEP bỏ kiểm quyền.
+1. All required conditions are evaluated.
+2. Deny/allow precedence matches policy.
+3. Missing attributes are never filled with permissive defaults.
+4. New policies can canary/rollback without causing the PEP to drop checks.
 
-## 6. Threat model: những đường vượt quyền phải đưa vào test
+## 6. Threat Model: Privilege-Bypass Paths to Test
 
-| Kiểu lỗi | Ví dụ rủi ro | Cách chứng minh đã chặn |
+| Flaw Type | Risk Example | How to Prove It Is Blocked |
 | --- | --- | --- |
-| **BOLA / IDOR** | Đổi invoiceId từ tài khoản mình sang tài khoản người khác. | API từ chối object không thuộc phạm vi subject, kể cả ID hợp lệ. |
-| **Broken Function Level Authorization (BFLA)** | User thường gọi endpoint /admin/roles trực tiếp. | Backend kiểm quyền action quản trị, không chỉ menu UI. |
-| **Horizontal privilege escalation** | User A xem/sửa dữ liệu của user B cùng role. | Thử 2 principal ngang cấp với tài nguyên khác owner. |
-| **Vertical privilege escalation** | Role Viewer gọi hành động Approver/Admin. | Thử role thấp thực thi action cao hơn. |
-| **Cross-tenant access** | Thay tenantId/path/header để lấy dữ liệu tenant khác. | PEP lấy tenant ràng buộc từ context đáng tin và kiểm resource. |
-| **Mass assignment** | Client gửi thêm isAdmin/ownerId/role vào body update. | Server chỉ cập nhật field cho phép, policy chặn nâng quyền. |
-| **Hidden endpoint / method bypass** | GET bị chặn nhưng HEAD/POST/GraphQL mutation lại mở. | Kiểm mọi route, method, transport và alternate code path. |
-| **Stale permissions** | Role đã gỡ nhưng cache/token vẫn có quyền. | Test sau Mover/Leaver theo mốc hiệu lực và SLA. |
-| **Privilege inheritance** | Nested group hoặc ACL vẫn cấp lại quyền. | Readback mọi nguồn grant và kiểm action thực tế. |
-| **Confused deputy** | Service A có quyền cao bị client thấp lợi dụng gọi tài nguyên khác. | Kiểm quyền cả caller và service, audience/delegation rõ ràng. |
-| **TOCTOU** | Quyền bị thu hồi giữa lúc xem thông tin và lúc commit. | Kiểm authorization tại thời điểm thay đổi có hiệu lực. |
-| **Policy outage** | PDP timeout khiến API mặc định ALLOW. | Thử fault injection, đảm bảo fail-safe theo chính sách. |
+| **BOLA / IDOR** | Swapping invoiceId from own account to someone else's. | API rejects out-of-scope objects, even with valid IDs. |
+| **Broken Function Level Authorization (BFLA)** | Regular user calls `/admin/roles` directly. | Backend enforces admin action permissions, not just UI menus. |
+| **Horizontal privilege escalation** | User A reads/edits data of same-role User B. | Test two peer principals against differently owned resources. |
+| **Vertical privilege escalation** | Viewer role invokes Approver/Admin action. | Try executing higher-tier actions with lower roles. |
+| **Cross-tenant access** | Altering tenantId/path/header to pull another tenant's data. | PEP derives tenant binding from trusted context and checks resource. |
+| **Mass assignment** | Client appends isAdmin/ownerId/role to update body. | Server updates allowlisted fields only; policy blocks escalation. |
+| **Hidden endpoint / method bypass** | GET is blocked while HEAD/POST/GraphQL mutation stays open. | Test all routes, methods, transports, and alternate code paths. |
+| **Stale permissions** | Role removed yet cache/token retains access. | Test post-Mover/Leaver against effective dates and SLA. |
+| **Privilege inheritance** | Nested groups or ACLs re-grant access. | Read back all grant sources and test actual actions. |
+| **Confused deputy** | High-privilege Service A abused by low-privilege client to reach other resources. | Check permissions of both caller and service; clear audience/delegation. |
+| **TOCTOU** | Permissions revoked between viewing data and committing writes. | Test authorization at the exact effective write boundary. |
+| **Policy outage** | PDP timeout makes API default to ALLOW. | Inject faults; ensure policy-compliant fail-safe behavior. |
 
-**Chỉ thực hiện kiểm thử trên môi trường, tài khoản và tài nguyên được ủy quyền.** Với kiểm thử xâm nhập, dùng test tenant, dữ liệu tổng hợp và hoạt động không phá hoại; không truy xuất dữ liệu riêng của người dùng thật để chứng minh BOLA.
+**Only run tests against authorized environments, accounts, and resources.** For penetration testing, use test tenants, synthetic data, and non-destructive actions; never access real users' private data to prove BOLA.
 
-## 7. Xây dựng ma trận quyền từ chính sách và nghiệp vụ
+## 7. Building a Permission Matrix from Policy and Business Logic
 
-Một authorization test suite tốt bắt đầu từ **permission matrix**, không chỉ từ danh sách endpoints. Mỗi dòng quy định **chủ thể, điều kiện, tài nguyên, hành động và kết quả mong đợi**.
+A strong authorization test suite starts from a **permission matrix**, not just an endpoint list. Each row defines **subject, conditions, resource, action, and expected outcome**.
 
-Ví dụ hệ thống hóa đơn:
+Example invoicing system:
 
-| Principal | Action | Resource | Điều kiện | Expected |
+| Principal | Action | Resource | Conditions | Expected |
 | --- | --- | --- | --- | --- |
-| Finance Reader | invoice.read | Approved invoice cùng tenant | Account active. | ALLOW |
-| Finance Reader | invoice.read | Invoice tenant khác | Dù biết chính xác ID. | DENY |
-| Finance Reader | invoice.approve | Bất kỳ invoice nào | Không có role Approver. | DENY |
-| Finance Approver | invoice.approve | Pending invoice cùng tenant | Không phải người tạo; session đủ bảo đảm. | ALLOW |
-| Finance Approver | invoice.approve | Invoice do chính mình tạo | SoD self-approval. | DENY |
-| Finance Approver | invoice.approve | Already approved invoice | State không hợp lệ. | DENY |
-| Finance Approver | invoice.approve | Invoice tenant khác | Bất kể role. | DENY |
-| Finance Admin | role.grant | User thuộc tenant quản lý | Có phê duyệt admin hợp lệ. | ALLOW theo policy |
-| Finance Admin | role.grant | Chính tài khoản mình | Nếu policy cấm self-grant. | DENY |
-| Suspended user | invoice.read | Invoice cùng tenant | Account bị suspended. | DENY |
-| Leaver | invoice.read | Bất kỳ invoice nào | Quan hệ không còn hiệu lực. | DENY |
-| Service principal sync | invoice.read | Resource trong scope workload | Đúng audience và scope. | ALLOW theo policy |
-| Service principal sync | invoice.approve | Bất kỳ invoice nào | Không có nhiệm vụ phê duyệt. | DENY |
+| Finance Reader | invoice.read | Approved invoice in same tenant | Active account. | ALLOW |
+| Finance Reader | invoice.read | Invoice in another tenant | Even when exact ID is known. | DENY |
+| Finance Reader | invoice.approve | Any invoice | Lacks Approver role. | DENY |
+| Finance Approver | invoice.approve | Pending invoice in same tenant | Not creator; sufficient session assurance. | ALLOW |
+| Finance Approver | invoice.approve | Invoice created by self | SoD self-approval. | DENY |
+| Finance Approver | invoice.approve | Already approved invoice | Invalid state. | DENY |
+| Finance Approver | invoice.approve | Invoice in another tenant | Regardless of role. | DENY |
+| Finance Admin | role.grant | User in managed tenant | Valid admin approval. | ALLOW per policy |
+| Finance Admin | role.grant | Own account | If policy forbids self-grant. | DENY |
+| Suspended user | invoice.read | Invoice in same tenant | Suspended account. | DENY |
+| Leaver | invoice.read | Any invoice | Relationship no longer active. | DENY |
+| Sync service principal | invoice.read | Resource in workload scope | Valid audience and scope. | ALLOW per policy |
+| Sync service principal | invoice.approve | Any invoice | Lacks approval duty. | DENY |
 
-### Lập oracle: vì sao test biết ALLOW hay DENY?
+### Establishing an Oracle: How Do Tests Know ALLOW vs. DENY?
 
-**Test oracle** là nguồn xác định kết quả mong đợi. Đối với authorization, oracle phải xuất phát từ **chính sách nghiệp vụ đã phê duyệt**, không lấy trực tiếp từ code đang test. Nếu test gọi cùng hàm policy ở cả phần “expected” và hệ thống đang kiểm, cả hai có thể sai giống nhau.
+A **test oracle** is the authority deciding expected results. For authorization, the oracle must come from **approved business policies**, not directly from the code under test. If tests invoke the exact same policy function for both "expected" and the system under test, both can share the same bug.
 
-Một case nên lưu:
+Each case should record:
 
 ~~~yaml
 testCaseId: AUTH-INVOICE-018
@@ -201,62 +201,62 @@ expectedSideEffects:
   - safe_audit_event
 ~~~
 
-Mã lý do ở ví dụ có thể là **nội bộ của test/audit**; HTTP response công khai không nhất thiết phải tiết lộ policy detail. Với tài nguyên nhạy cảm, ứng dụng có thể trả **404** thay vì **403** để tránh xác nhận object tồn tại, nếu thiết kế phù hợp và nhất quán. Test cần dựa trên **decision và side effects**, không chỉ một status code cứng.
+Reason codes in examples can be **internal to tests/audits**; public HTTP responses need not expose policy details. For sensitive resources, an app may return **404** instead of **403** to avoid confirming object existence if consistent with design. Tests must verify **decision and side effects**, not just a rigid status code.
 
-## 8. Thiết kế fixture và test principals đáng tin
+## 8. Designing Fixtures and Trusted Test Principals
 
-Kiểm thử authorization cần ít nhất:
+Authorization testing requires at least:
 
-- **Hai user ngang quyền** thuộc cùng tenant nhưng sở hữu resource khác nhau, để thử horizontal access.
-- **Hai tenant tách biệt**, mỗi tenant có resource tương tự, để thử cross-tenant isolation.
-- **Các role phân cấp**: Viewer/Editor/Approver/Admin theo policy, cả vai trò trực tiếp và kế thừa.
-- **Một user có xung đột SoD**, như requester đồng thời có role approver.
-- **Một subject inactive/suspended/Leaver** và một subject chưa đến ngày hiệu lực Joiner.
-- **Một Mover** có entitlement mới, một số quyền cũ cần thu hồi và cache/token đang sử dụng.
-- **Một service principal** với scope cụ thể, không có user context.
-- **Một resource trạng thái động** như DRAFT → PENDING → APPROVED → ARCHIVED.
-- **Một trường hợp thiếu metadata** (tenantId, ownerId hoặc trusted attribute).
+- **Two peer users** in the same tenant owning distinct resources, to test horizontal access.
+- **Two isolated tenants**, each holding similar resources, to test cross-tenant isolation.
+- **Hierarchical roles**: Viewer/Editor/Approver/Admin per policy, both direct and inherited.
+- **A user with an SoD conflict**, such as a requester who also holds an approver role.
+- **An inactive/suspended/Leaver subject** and a Joiner before their effective date.
+- **A Mover** with new entitlements, old permissions needing removal, and active caches/tokens.
+- **A service principal** with specific scopes and no user context.
+- **A stateful resource** transitioning DRAFT → PENDING → APPROVED → ARCHIVED.
+- **A missing-metadata case** (missing tenantId, ownerId, or trusted attribute).
 
-### Dữ liệu phải khớp đường thực thi thật
+### Data Must Match Real Execution Paths
 
-Tạo user test trong IdP hoặc test identity provider có cùng semantics; tạo role/group qua đường provision được hỗ trợ; lưu resource và ACL đúng cấu trúc ứng dụng. Không chỉ mock rằng request chứa header **X-Role: ADMIN** rồi gọi đó là kiểm thử authorization production.
+Create test users in the IdP or a test identity provider with matching semantics; provision roles/groups through supported provisioning flows; store resources and ACLs in real app structures. Do not merely mock a request with header **X-Role: ADMIN** and call that production authorization testing.
 
-Khi dùng mock token ở unit/integration tests, **kiểm riêng token validation production** ở bộ test khác. Mocking authentication giúp cô lập authorization, nhưng không chứng minh API chấp nhận đúng issuer, chữ ký, audience và token type ngoài đời.
+When mocking tokens in unit/integration tests, **test production token validation separately** in another suite. Mocking authentication isolates authorization, yet does not prove the API enforces real issuers, signatures, audiences, and token types.
 
-### Dữ liệu âm tính (negative fixtures)
+### Negative Fixtures
 
-Các fixture âm tính cần bao gồm:
+Negative fixtures should cover:
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 | --- | --- |
-| Resource của người khác cùng tenant | Horizontal BOLA. |
-| Resource cùng ID pattern nhưng tenant khác | Cross-tenant isolation. |
-| User có role nhưng employmentStatus=INACTIVE | Lifecycle gate. |
-| User không có role nhưng token có scope rộng | Scope không thay thế quyền. |
-| User có role qua nested group đã bị xóa | Privilege inheritance sau revoke. |
-| Subject không có ownerId/tenantId đáng tin | Deny khi attribute thiếu. |
-| Resource đang chuyển trạng thái đồng thời | TOCTOU và state-based policy. |
-| Workload token không có user identity | Phân biệt machine policy và human policy. |
+| Someone else's resource in same tenant | Horizontal BOLA. |
+| Matching ID pattern in another tenant | Cross-tenant isolation. |
+| User with role yet `employmentStatus=INACTIVE` | Lifecycle gate. |
+| User lacking role yet token has broad scope | Scope does not replace permissions. |
+| User holding role via deleted nested group | Privilege inheritance post-revocation. |
+| Subject lacking trusted ownerId/tenantId | Deny on missing attributes. |
+| Resource changing state concurrently | TOCTOU and state-based policies. |
+| Workload token without user identity | Distinguish machine policy from human policy. |
 
-## 9. Kỹ thuật kiểm thử theo tầng
+## 9. Layered Testing Techniques
 
-| Tầng | Đối tượng | Thế mạnh | Không thể chứng minh riêng lẻ |
+| Layer | Target | Strength | Cannot Prove Alone |
 | --- | --- | --- | --- |
-| **Unit policy test** | Policy evaluator, RBAC/ABAC rules. | Bao phủ tổ hợp và edge cases nhanh. | Mọi endpoint đã thực sự gọi PEP. |
-| **Component/integration test** | Controller/service + policy + database. | Kiểm endpoint, resource lookup, transaction. | Đúng toàn bộ IdP/SCIM và phân tán. |
-| **API security test** | HTTP/GraphQL/gRPC endpoints. | Phát hiện bypass route, BOLA/BFLA và auth context. | Mọi đường async/background. |
-| **End-to-end JML test** | HRIS/IGA → IdP/SCIM → API. | Kiểm propagation, token/session và reconciliation. | Có thể bao phủ ít case do chi phí chạy cao. |
-| **Property/metamorphic test** | Invariants của policy nhiều input. | Phát hiện tổ hợp không lường trước. | Không tự thay thế oracle chính sách nghiệp vụ. |
-| **Chaos/fault test** | PDP/PIP timeout, cache, event ordering. | Kiểm fail-safe và hành vi lúc lỗi. | Độ đúng của mọi rule nghiệp vụ. |
-| **Penetration/security assessment** | Hệ thống như kẻ tấn công có ủy quyền. | Tìm đường vượt quyền mới, chuỗi lỗi. | Thay thế regression tests lặp lại trong CI. |
+| **Policy unit tests** | Policy evaluator, RBAC/ABAC rules. | Fast coverage of combinations and edge cases. | That every endpoint actually invokes the PEP. |
+| **Component/integration tests** | Controller/service + policy + database. | Tests endpoints, resource lookups, transactions. | Full IdP/SCIM and distributed behavior. |
+| **API security tests** | HTTP/GraphQL/gRPC endpoints. | Catches route bypasses, BOLA/BFLA, and auth context bugs. | Async/background paths. |
+| **End-to-end JML tests** | HRIS/IGA → IdP/SCIM → API. | Tests propagation, tokens/sessions, and reconciliation. | Lower case volume due to high runtime cost. |
+| **Property/metamorphic tests** | Multi-input policy invariants. | Finds unforeseen combinations. | Does not replace business policy oracle. |
+| **Chaos/fault tests** | PDP/PIP timeouts, caches, event ordering. | Verifies fail-safe and failure behavior. | Correctness of all business rules. |
+| **Penetration/security assessment** | System as an authorized attacker. | Finds novel bypasses and bug chains. | Replacing repeatable CI regression tests. |
 
-**Chiến lược nên bắt đầu từ unit+integration nhanh**, sau đó thêm E2E cho JML và một số luồng rủi ro cao. Không chỉ chạy scan endpoint tự động; authorization thường phụ thuộc **ngữ cảnh nghiệp vụ** mà scanner khó suy được.
+**Start with fast unit+integration tests**, then add E2E tests for JML and high-risk flows. Do not rely solely on automated endpoint scanners; authorization depends heavily on **business context** scanners struggle to infer.
 
-## 10. Kiểm thử BOLA/IDOR: đúng người nhưng sai đối tượng
+## 10. Testing BOLA/IDOR: Right Subject, Wrong Object
 
-**Broken Object Level Authorization (BOLA)** xuất hiện khi backend tìm object theo ID từ request nhưng không xác minh subject có quyền đối với object đó.
+**Broken Object Level Authorization (BOLA)** happens when a backend looks up an object by request ID without verifying the subject has permission on that object.
 
-Ví dụ API:
+API example:
 
 ~~~http
 GET /api/v1/invoices/inv-103 HTTP/1.1
@@ -265,51 +265,51 @@ Authorization: Bearer <access-token-for-user-a>
 Accept: application/json
 ~~~
 
-Một test BOLA có kiểm soát:
+A controlled BOLA test:
 
-1. Tạo invoice **inv-103** thuộc tenant A, user A được quyền đọc.
-2. Tạo invoice **inv-204** thuộc tenant B hoặc owner B, user A không có quyền.
-3. Xác nhận positive control: user A đọc **inv-103** thành công.
-4. Giữ **cùng danh tính user A**, thử đọc **inv-204** bằng ID đã biết của fixture test.
-5. Xác nhận **không trả nội dung** và decision là DENY theo policy.
-6. Kiểm thử cùng ý nghĩa trên update/delete/download/export/bulk endpoints.
+1. Create invoice **inv-103** in tenant A, readable by user A.
+2. Create invoice **inv-204** in tenant B or owner B, forbidden to user A.
+3. Verify positive control: user A reads **inv-103** successfully.
+4. Keeping **the exact same user A identity**, try reading **inv-204** using the known test fixture ID.
+5. Verify **zero content returned** and policy decision is DENY.
+6. Test the same logic on update/delete/download/export/bulk endpoints.
 
-**Trả về HTTP 404 hoặc 403** có thể đều phù hợp tùy thiết kế che giấu thông tin, miễn không tiết lộ dữ liệu/metadata ngoài quyền và không tạo side effect.
+**Returning HTTP 404 or 403** can both be valid depending on information-hiding design, provided no unauthorized data/metadata leaks and no side effects happen.
 
-### Các biến thể cần test
+### Variants to Test
 
-- Thay ID trong path, query string, body, GraphQL variables hoặc message payload.
-- Thay parent ID: /tenants/A/invoices/B-id; server phải đối chiếu parent–child thực tế.
-- Đổi thứ tự collection, pagination cursor hoặc search filter để tránh lộ record tenant khác.
-- Truy cập URL download/export đã tạo trước khi user bị thu hồi quyền.
-- Thử resource thuộc nhóm đã rời, owner đã thay hoặc ACL đã hết hạn.
+- Swapping IDs in paths, query strings, bodies, GraphQL variables, or message payloads.
+- Swapping parent IDs: `/tenants/A/invoices/B-id`; server must verify real parent–child linkage.
+- Altering collection ordering, pagination cursors, or search filters to avoid leaking other tenants' records.
+- Accessing download/export URLs generated before the user's permissions were revoked.
+- Testing resources from left groups, transferred owners, or expired ACLs.
 
-**Không dựa vào tính khó đoán của UUID** thay cho kiểm quyền; biết một object ID không phải bằng chứng được phép truy cập.
+**Never rely on UUID unpredictability** instead of permission checks; knowing an object ID is not proof of access rights.
 
-## 11. Kiểm thử BFLA: gọi đúng API nhưng sai chức năng
+## 11. Testing BFLA: Right API, Wrong Function
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi backend cho user thường gọi chức năng dành cho vai trò cao hơn.
+**Broken Function Level Authorization (BFLA)** occurs when the backend lets regular users call functions reserved for higher roles.
 
-| Chức năng | Principal phải thử deny | Điều kiện ALLOW hợp lệ |
+| Function | Principals to Test for Deny | Valid ALLOW Conditions |
 | --- | --- | --- |
-| Tạo user khác | Viewer hoặc người chỉ đọc. | Role user-admin, đúng tenant, approval nếu cần. |
-| Gán role | Nhân viên thường, support thiếu scope. | Entitlement administrator đã duyệt, có SoD. |
-| Export toàn bộ khách hàng | Sales Reader không có export permission. | Role export riêng, phạm vi dữ liệu hợp lệ. |
-| Phê duyệt thanh toán | Người tạo yêu cầu hoặc Reader. | Approver hợp lệ, không self-approve, step-up khi cần. |
-| Tạo API key service | User không quản lý workload đó. | Workload owner được phép, scope/time limit. |
-| Thay cấu hình policy | Admin nghiệp vụ không có quyền security policy. | PAP admin chuyên trách, dual control khi có yêu cầu. |
+| Create another user | Viewer or read-only user. | `user-admin` role, right tenant, approval if needed. |
+| Assign roles | Regular employee, underscoped support. | Approved entitlement admin, with SoD. |
+| Export all customers | Sales Reader lacking export right. | Dedicated export role, valid data scope. |
+| Approve payment | Requester or Reader. | Valid approver, no self-approve, step-up when needed. |
+| Create service API key | User not managing that workload. | Authorized workload owner, scope/time limits. |
+| Modify policy config | Business admin lacking security policy right. | Dedicated PAP admin, dual control where required. |
 
-### Các kênh không nên bỏ sót
+### Channels Not to Miss
 
-Thử **GET, POST, PUT, PATCH, DELETE**, GraphQL mutation, gRPC method và job/admin endpoints theo chức năng thực tế. Ví dụ endpoint /users/{id}/role bị chặn nhưng endpoint /users/bulk-update vẫn cho chỉnh role là lỗi BFLA/mass assignment.
+Test **GET, POST, PUT, PATCH, DELETE**, GraphQL mutations, gRPC methods, and job/admin endpoints per actual functionality. For instance, blocking `/users/{id}/role` while leaving `/users/bulk-update` able to edit roles is a BFLA/mass-assignment flaw.
 
-Hãy kiểm cả đường **direct service call** sau gateway. Một gateway có kiểm quyền route không đủ nếu downstream service tin rằng bất cứ request nào trong mạng nội bộ đều đã được kiểm. Cần trust boundary rõ cho service-to-service và delegated requests.
+Test **direct service calls** behind the gateway too. A gateway enforcing route checks is insufficient if downstream services assume every internal-network request is already authorized. Establish clear trust boundaries for service-to-service and delegated calls.
 
-## 12. Kiểm thử ABAC, tenant và dữ liệu có điều kiện
+## 12. Testing ABAC, Tenants, and Conditional Data
 
-ABAC sử dụng nhiều thuộc tính, nên test cần thay đổi **một điều kiện mỗi lần** rồi thử các tổ hợp ranh giới.
+ABAC uses multiple attributes, so tests should vary **one condition at a time** and then test boundary combinations.
 
-Ví dụ:
+Example:
 
 ~~~text
 ALLOW invoice.read WHEN
@@ -322,42 +322,42 @@ ALLOW invoice.read WHEN
 ELSE DENY
 ~~~
 
-Pseudopolicy này chỉ minh họa. Không phải mọi chính sách ABAC dùng phép so sánh classification như vậy; nếu có phân cấp nhãn phải định nghĩa rõ thứ tự và nguồn dữ liệu.
+This pseudopolicy is illustrative only. Not all ABAC policies compare classifications this way; where label hierarchies exist, clearly define ordering and data sources.
 
-### Border tests
+### Boundary Tests
 
-| Điều kiện | Negative test | Positive control |
+| Condition | Negative Test | Positive Control |
 | --- | --- | --- |
-| Tenant | Subject tenant A đọc object tenant B. | Cùng user đọc object A được phép. |
-| Department | Department đổi, claim token cũ vẫn Finance. | Subject Finance hiện hành có quyền đọc theo policy. |
-| Clearance | Classification vượt clearance. | Classification trong ngưỡng được phép. |
-| Resource state | Invoice DRAFT chưa được phép xuất. | Invoice APPROVED được xuất bởi role hợp lệ. |
-| Time window | Trước effectiveAt hoặc sau expiresAt. | Giữa hai mốc với thời gian kiểm thử được kiểm soát. |
-| Device context | Device không đạt policy hoặc tín hiệu thiếu. | Device test đã xác minh đủ điều kiện. |
-| MFA freshness | Xác thực đã quá cũ cho action nhạy cảm. | Phiên được step-up hợp lệ và vẫn đủ role. |
-| Missing attribute | tenant/owner/clearance không có dữ liệu đáng tin. | Attribute hợp lệ từ PIP được tin cậy. |
+| Tenant | Tenant A subject reads tenant B object. | Same user reads allowed object A. |
+| Department | Department changed, old token claim still says Finance. | Current Finance subject reads per policy. |
+| Clearance | Classification exceeds clearance. | Classification within allowed threshold. |
+| Resource state | DRAFT invoice disallowed for export. | APPROVED invoice exported by eligible role. |
+| Time window | Before `effectiveAt` or after `expiresAt`. | Between bounds under controlled test clock. |
+| Device context | Non-compliant device or missing signal. | Verified test device meeting conditions. |
+| MFA freshness | Authentication too stale for sensitive action. | Validly stepped-up session still holding role. |
+| Missing attribute | No trusted tenant/owner/clearance data. | Valid attribute from trusted PIP. |
 
-**Deny by default** đặc biệt quan trọng khi attribute bị null, cache chưa cập nhật hoặc service PIP lỗi: không nên tự coi “không có tenantId” là “cùng tenant với tất cả”.
+**Deny by default** is especially vital when attributes are null, caches lag, or PIP services fail: never treat "missing tenantId" as "same tenant as everything."
 
-## 13. Kiểm thử ReBAC, ACL, nhóm lồng và quyền kế thừa
+## 13. Testing ReBAC, ACLs, Nested Groups, and Inheritance
 
-ReBAC hoặc ACL có thể cấp quyền từ một **quan hệ trực tiếp** hoặc đường quan hệ nhiều bước. Ví dụ tài liệu thuộc project, user thuộc team, team có quyền vào project; đồng thời resource có direct share cho một người.
+ReBAC or ACLs can grant permissions via a **direct relationship** or multi-hop paths. For instance, a document belongs to a project, a user belongs to a team, the team has project access, while the resource also holds a direct share.
 
-Các tình huống cần thử:
+Scenarios to test:
 
-1. User là **owner** thật được sửa tài liệu; người khác cùng tenant không có quyền.
-2. User được chia sẻ **read-only** không được update/delete.
-3. User bị gỡ khỏi team nhưng cache nhóm lồng còn dữ liệu cũ.
-4. Direct ACL grant vẫn còn sau khi group grant bị thu hồi.
-5. Explicit deny hoặc policy ưu tiên cao phải chặn một đường allow khác theo mô hình đã định.
-6. Quan hệ owner được chuyển cho người khác nhưng owner cũ không còn quyền đặc biệt.
-7. Shared link/capability đã hết hạn không được sử dụng lại.
-8. Một node trong đồ thị quan hệ thuộc tenant khác không được tạo cầu nối trái phép.
-9. Quan hệ vừa bị thu hồi không được khôi phục bởi event cũ/đồng bộ chậm.
+1. True **owner** can edit document; peer in same tenant without rights cannot.
+2. **Read-only** share recipient cannot update/delete.
+3. User removed from team while nested-group cache still holds stale data.
+4. Direct ACL grant remains after group grant is revoked.
+5. Explicit deny or higher-priority policy must block another allow path per model.
+6. Ownership transfers to someone else and old owner loses special privileges.
+7. Expired share link/capability cannot be reused.
+8. A node in the relationship graph from another tenant cannot bridge access unlawfully.
+9. Recently revoked relationship is not resurrected by stale events/slow syncs.
 
-### Effective permission phải kiểm ở tài nguyên
+### Effective Permissions Must Be Tested at the Resource
 
-Giả sử nhân viên vừa Mover khỏi Sales:
+Suppose an employee just moved out of Sales:
 
 ~~~text
 IdP group SalesReader      : REMOVED
@@ -366,11 +366,11 @@ Drive folder ACL           : STILL PRESENT
 Cached application session : STILL GRANTS READ
 ~~~
 
-Nếu test chỉ hỏi IdP user còn thuộc SalesReader không, sẽ báo sai **PASS**. Cần thử các **đường grant còn hiệu lực**, truy vấn actual membership/ACL và gọi resource bằng một principal test có quyền đã thay đổi.
+If tests ask only the IdP whether the user remains in `SalesReader`, they falsely report **PASS**. Probe **active grant paths**, query actual memberships/ACLs, and call the resource with the modified test principal.
 
-## 14. Kiểm thử tính đúng quyền xuyên suốt Joiner–Mover–Leaver
+## 14. Testing Permission Accuracy Across Joiner–Mover–Leaver
 
-Các sự kiện JML là phép thử quan trọng nhất của **dynamic authorization** vì quyền có thể thay đổi khi session/token còn tồn tại.
+JML events are the toughest test of **dynamic authorization** because rights shift while sessions/tokens still exist.
 
 ~~~mermaid
 sequenceDiagram
@@ -390,159 +390,159 @@ sequenceDiagram
     TEST->>IAM: Verified / Drift / Coverage gap
 ~~~
 
-| Giai đoạn | Positive test | Negative test | Điều kiện đặc biệt |
+| Stage | Positive Test | Negative Test | Special Conditions |
 | --- | --- | --- | --- |
-| **Joiner** | Sau phê duyệt và ngày hiệu lực, có baseline access đúng vai trò. | Trước ngày hiệu lực hoặc chưa proofing/approval, không mở quyền nghiệp vụ. | Tách account creation khỏi activation. |
-| **Mover** | Được thực hiện action của role mới sau khi thỏa điều kiện. | Không còn action/tenant/ACL của role cũ ngoài ngoại lệ. | Xử lý quyền chồng lấn, SoD, cache/session cũ. |
-| **Leaver** | Chủ thể khác vẫn dùng hệ thống bình thường. | Người nghỉ không thể gọi API, dùng session hoặc grant cũ sau mốc thu hồi. | Kiểm local account, API key, token còn hạn. |
-| **Rehire** | Chỉ được cấp quyền quan hệ mới sau xác minh. | Không tự khôi phục toàn bộ role/grants từ lần làm việc trước. | Account linking đúng stable subject ID. |
-| **Suspension** | Admin hợp lệ vẫn vận hành hỗ trợ. | Subject suspended không tiếp tục truy cập. | Không nhầm suspension với deletion/retention. |
+| **Joiner** | Post-approval and effective date, has baseline role access. | Before effective date or pre-proofing/approval, business access stays closed. | Separate account creation from activation. |
+| **Mover** | Can run new-role actions once eligible. | Loses old-role actions/tenants/ACLs outside exceptions. | Handle overlapping rights, SoD, stale caches/sessions. |
+| **Leaver** | Other subjects keep operating normally. | Departed user cannot call APIs, use sessions, or old grants post-cutoff. | Check local accounts, API keys, unexpired tokens. |
+| **Rehire** | Granted only new-relationship rights post-verification. | Never auto-restores all prior roles/grants. | Account linking via stable subject ID. |
+| **Suspension** | Valid admins still operate support. | Suspended subject cannot continue accessing. | Do not confuse suspension with deletion/retention. |
 
-### Kiểm thử độ trễ thu hồi (revocation latency)
+### Testing Revocation Latency
 
-Định nghĩa:
+Definition:
 
 \[
 \operatorname{RevocationLatency} = t_{\mathrm{verified\_deny}} - t_{\mathrm{effective}}
 \]
 
-Trước khi test, xác định **SLA của từng loại quyền**. Hành động admin hoặc xuất dữ liệu nhạy cảm có thể cần được chặn nhanh hơn quyền xem một thông tin ít nhạy cảm. Test phải ghi **thời điểm mốc hiệu lực**, thời điểm thay đổi được áp tại IdP/SCIM/RS và thời điểm **đã kiểm chứng deny thực sự**. Không dùng timestamp “gửi yêu cầu revoke” thay cho kết quả.
+Before testing, establish **SLAs per permission tier**. Admin actions or sensitive exports may require faster blocking than low-sensitivity reads. Tests must record **effective timestamp**, application timestamps at IdP/SCIM/RS, and the timestamp of **verified actual denial**. Never substitute "revoke request sent" for actual enforcement.
 
-### Event cũ đến sau event mới
+### Stale Events Arriving After Newer Events
 
-Nếu một event Mover trước đó đến sau event Leaver, hệ thống không được tạo lại quyền đã thu hồi. Bài test cần gửi sự kiện **duplicate/out-of-order** trong môi trường thử và kiểm:
+If an earlier Mover event arrives after a Leaver event, the system must not resurrect revoked rights. Tests should inject **duplicate/out-of-order** events in test environments and verify:
 
-- Event ID/revision được sử dụng để chống replay và ghi đè trạng thái mới.
-- Desired state được tính từ **nguồn có thẩm quyền hiện tại**.
-- Connector idempotent, không tạo thêm duplicate account/grant.
-- API không cho phép quyền cũ trong lúc đồng bộ/reconcile.
+- Event ID/revision prevents replay and overwriting newer state.
+- Desired state is recomputed from the **current authoritative source**.
+- Connectors are idempotent, creating no duplicate accounts/grants.
+- APIs do not permit stale rights during sync/reconciliation.
 
-### Quyền tạm thời
+### Temporary Permissions
 
-Một ngoại lệ bàn giao có thể cho phép đọc tài nguyên cũ trong thời hạn ngắn, nhưng phải có **approval, scope, start/end, owner và audit**. Test negative **sau expiration** và kiểm callback/reconciliation nếu cơ chế tự thu hồi bị lỗi. Ngoại lệ hợp lệ không phải lý do cho phép quyền cũ sống vô thời hạn.
+A handover exception may allow reading old resources briefly, yet requires **approval, scope, start/end, owner, and auditing**. Run negative tests **after expiration** and verify callbacks/reconciliation if auto-revocation fails. Valid exceptions never justify indefinite stale access.
 
-## 15. Kiểm thử liên kết IdP/SSO, OAuth/OIDC và SCIM
+## 15. Testing IdP/SSO, OAuth/OIDC, and SCIM Integrations
 
-Authorization thường sử dụng danh tính và thông tin về quyền được cung cấp bởi hệ thống khác. Vì vậy cần kiểm tra **ranh giới tin cậy** giữa IdP, Authorization Server, IAM/IGA, SCIM connector và ứng dụng.
+Authorization often consumes identities and permission info supplied by other systems. Test **trust boundaries** across IdP, Authorization Server, IAM/IGA, SCIM connectors, and applications.
 
-### Những kiểm tra đầu vào bắt buộc
+### Mandatory Input Checks
 
-| Đầu vào/luồng | Negative test | Kết quả đúng |
+| Input/Flow | Negative Test | Right Outcome |
 | --- | --- | --- |
-| **OIDC ID token** | Gửi ID token như access token của API. | Resource Server từ chối nếu loại token/audience không phù hợp. |
-| **OAuth access token** | Token có chữ ký hợp lệ nhưng audience dành cho API khác. | Từ chối; scope không khắc phục audience sai. |
-| **OAuth scope** | Scope invoice.read hợp lệ nhưng user không có role hoặc sai tenant. | Business authorization từ chối. |
-| **JWT role claim** | Claim từ token đã phát trước khi Mover, chứa role cũ. | PEP chặn quyền theo cơ chế cập nhật/thu hồi và SLA. |
-| **OIDC/SAML SSO** | Login thành công, account SaaS lại suspended. | Ứng dụng không mở quyền trái trạng thái hiện hành. |
-| **SCIM User** | SCIM active=false nhưng local session còn sống. | Không đánh dấu deprovision VERIFIED khi session tiếp tục truy cập. |
-| **SCIM Group** | IdP group đã gỡ, local role vẫn còn. | Detect drift và từ chối effective access ngoài chính sách. |
-| **Client-supplied claims** | Header X-Role=ADMIN hoặc body tenantId thay thế context. | Backend không tin và không cấp thêm quyền. |
-| **Trust boundary** | Token từ issuer thử nghiệm được đưa vào production API. | Từ chối do issuer/trust không hợp lệ. |
+| **OIDC ID token** | Send ID token as an API access token. | Resource Server rejects wrong token type/audience. |
+| **OAuth access token** | Validly signed token with audience for another API. | Reject; scopes never fix wrong audience. |
+| **OAuth scope** | Valid `invoice.read` scope yet user lacks role or wrong tenant. | Business authorization denies. |
+| **JWT role claim** | Claims from pre-Mover token carrying old role. | PEP blocks access per update/revocation mechanism and SLA. |
+| **OIDC/SAML SSO** | Login succeeds while SaaS account is suspended. | App refuses access counter to current state. |
+| **SCIM User** | SCIM `active=false` while local session lives. | Never mark deprovision VERIFIED while session works. |
+| **SCIM Group** | IdP group removed while local role persists. | Detect drift and deny out-of-policy effective access. |
+| **Client-supplied claims** | `X-Role=ADMIN` header or body `tenantId` replaces context. | Backend ignores and grants zero extra rights. |
+| **Trust boundary** | Token from staging issuer sent to production API. | Reject invalid issuer/trust. |
 
-**SSO chỉ chứng minh kết quả xác thực theo giao thức; nó không làm mọi API cấp quyền đồng thời.** Nếu OAuth token có scope nhưng ứng dụng có local ACL, phải kiểm cả hai. Nếu AS ngừng cấp token mới sau Leaver, token cũ có thể còn hạn; cần kiểm tại Resource Server.
+**SSO proves protocol authentication only; it does not align permissions across all APIs automatically.** If an OAuth token carries scope while the app holds local ACLs, test both. If the AS stops issuing tokens after Leaver, old unexpired tokens must still be tested at the Resource Server.
 
-### Khi test JWT access token tự chứa
+### When Testing Self-Contained JWT Access Tokens
 
-Tách ba tình huống:
+Separate three cases:
 
-1. **Token hết hạn/sai issuer/sai audience:** lớp xác minh token phải từ chối, thường trước business authorization.
-2. **Token hợp lệ nhưng không có entitlement:** lớp authorization từ chối request.
-3. **Token từng hợp lệ và từng có entitlement, nhưng role/HR state đã đổi:** lớp kiểm quyền hiện hành hoặc cơ chế revoke/TTL phải từ chối theo SLA.
+1. **Expired/wrong issuer/wrong audience token:** token validation layer rejects, typically before business authorization.
+2. **Valid token lacking entitlement:** authorization layer denies request.
+3. **Once-valid token with once-valid entitlement whose role/HR state changed:** current-state checks or revocation/TTL mechanisms deny within SLA.
 
-**Không coi một JWT còn chữ ký hợp lệ là chứng cứ quyền vẫn được cấp.** Đồng thời không khẳng định có thể thu hồi tức thời mọi JWT nếu kiến trúc không có điểm kiểm trạng thái quyền hoặc denylist. Test cần phản ánh đúng năng lực và thời hạn được cam kết.
+**Never treat a JWT with a valid signature as proof permissions remain granted.** Equally, never claim instant revocation of all JWTs unless the architecture has live state lookups or denylists. Tests must reflect committed capabilities and timeframes.
 
-### Kiểm thử SCIM không chỉ nhìn HTTP status
+### Testing SCIM Beyond HTTP Status Codes
 
-Một SCIM PATCH thành công có thể chỉ biểu thị thay đổi user/group đã được hệ thống đích chấp nhận theo hợp đồng API. Test phải:
+A successful SCIM PATCH may mean only that the target accepted the user/group change under the API contract. Tests must:
 
-- Đọc lại đúng **target user ID**, không tìm bằng email dễ đổi/tái sử dụng.
-- Kiểm trạng thái **active**, group membership và direct role.
-- Xem session, API key hoặc local login có đường độc lập không.
-- Kiểm resource API từ chối quyền đã bị thu hồi.
-- Đánh dấu **PARTIAL/UNVERIFIED** nếu không kiểm tra được target bắt buộc.
+- Read back the exact **target user ID**, not look up by mutable/recyclable email.
+- Check **`active` status**, group memberships, and direct roles.
+- Check whether sessions, API keys, or local logins expose independent paths.
+- Verify resource APIs reject revoked permissions.
+- Mark **PARTIAL/UNVERIFIED** if any mandatory target cannot be checked.
 
-## 16. Service account và workload authorization
+## 16. Service Account and Workload Authorization
 
-Một job nền hoặc service principal thường dùng **client credentials, managed identity, workload federation hoặc mTLS** thay vì đăng nhập SSO của nhân viên. Đừng giả lập tất cả workload như một “user admin” và bỏ qua kiểm quyền kỹ thuật.
+Background jobs or service principals usually use **client credentials, managed identities, workload federation, or mTLS** instead of human SSO logins. Do not simulate all workloads as an "admin user" and skip technical permission checks.
 
-| Trường hợp | Positive test | Negative test |
+| Case | Positive Test | Negative Test |
 | --- | --- | --- |
-| Invoice sync service | Đọc hóa đơn trong scope/tenant đã được cấp. | Không được phê duyệt thanh toán hoặc xem tenant ngoài phạm vi. |
-| CI/CD deploy service | Deploy đúng application và environment. | Không deploy production từ danh tính chỉ dành cho staging. |
-| SCIM connector | Tạo/disable user trong tenant mà connector quản lý. | Không tự cấp global admin cho chính connector hoặc tenant khác. |
-| Backup service | Đọc dữ liệu cần backup theo role hạn chế. | Không dùng backup credential để thay quyền admin của người. |
-| Webhook consumer | Xử lý event đã xác minh nguồn và scope. | Không thực hiện thao tác quyền cao từ payload chưa tin cậy. |
+| Invoice sync service | Reads invoices in granted scope/tenant. | Cannot approve payments or view out-of-scope tenants. |
+| CI/CD deploy service | Deploys right application and environment. | Staging identity cannot deploy to production. |
+| SCIM connector | Creates/disables users in managed tenant. | Cannot self-grant global admin or touch other tenants. |
+| Backup service | Reads backup data via limited role. | Backup credentials cannot substitute for human admin rights. |
+| Webhook consumer | Processes source- and scope-verified events. | Never runs high-privilege actions from untrusted payloads. |
 
-### Kiểm thử quyền gián tiếp
+### Testing Indirect Permissions
 
-Khi nhân viên Mover/Leaver, cần kiểm họ còn:
+When an employee goes through Mover/Leaver, check whether they still hold rights to:
 
-- Quyền quản lý **service principal** và trust policy không.
-- Quyền đọc **vault secrets, private keys và API keys** không.
-- Quyền sửa **CI/CD pipeline, repository hoặc workload identity binding** không.
-- Quyền impersonate workload hay sửa service account permissions không.
-- Bản sao secret dài hạn từng biết có cần rotation/revocation không.
+- Manage **service principals** and trust policies.
+- Read **vault secrets, private keys, and API keys**.
+- Edit **CI/CD pipelines, repositories, or workload identity bindings**.
+- Impersonate workloads or edit service account permissions.
+- Copies of long-lived secrets they knew needing rotation/revocation.
 
-**Không mặc định xóa service account đang chạy khi owner nghỉ việc.** Test mong đợi quyền của **người quản lý cũ** mất hiệu lực, còn workload hợp lệ có owner mới vẫn hoạt động theo policy.
+**Do not default to deleting running service accounts when an owner leaves.** Tests expect the **former caretaker's permissions** to expire while the valid workload with a new owner keeps operating per policy.
 
-### Confused deputy và truyền danh tính
+### Confused Deputy and Identity Propagation
 
-Service A có quyền gọi Service B không đồng nghĩa người dùng gọi A có quyền thực hiện mọi hành động B hỗ trợ. Test cần xác minh:
+Service A being allowed to call Service B does not mean users calling A can run every operation B supports. Tests must verify:
 
-1. Service A kiểm authorization của **người dùng đầu vào** trước khi thực hiện tác vụ.
-2. Service B kiểm danh tính và quyền của **caller/service** theo trust contract.
-3. Nếu có delegated user context/token exchange, quyền có bị giới hạn đúng user, audience và scope không.
-4. Caller không thể thay header tự khai để giả mạo subject khác.
-5. Audit ghi nhận **cả actor và service** thực hiện hành động, tránh mất dấu đường ủy quyền.
+1. Service A checks **input user** authorization before acting.
+2. Service B verifies **caller/service** identity and rights per trust contract.
+3. With delegated user context/token exchange, permissions stay bounded to exact user, audience, and scope.
+4. Callers cannot forge headers to spoof another subject.
+5. Audits capture **both actor and service** executing the action so delegation trails remain intact.
 
-## 17. Cache, đồng bộ phân tán và fail-safe authorization
+## 17. Caching, Distributed Sync, and Fail-Safe Authorization
 
-Một hệ thống phân tán có thể cache:
+A distributed system may cache:
 
-- JWT claims hoặc kết quả introspection.
-- Role/group lấy từ directory hoặc IdP.
-- PDP decisions theo subject-resource-action.
-- ACL, ReBAC graph, tenant metadata hoặc trạng thái resource.
-- Session context, entitlement snapshot từ thời điểm login.
+- JWT claims or introspection results.
+- Roles/groups read from directory or IdP.
+- PDP decisions keyed by subject-resource-action.
+- ACLs, ReBAC graphs, tenant metadata, or resource states.
+- Session contexts, login-time entitlement snapshots.
 
-Cache giúp giảm latency nhưng tạo rủi ro **stale authorization** sau Mover, Leaver hoặc sự kiện thu hồi khẩn cấp.
+Caching lowers latency yet creates **stale authorization** risks after Mover, Leaver, or emergency revocation events.
 
-### Các trường hợp phải thử
+### Scenarios to Test
 
-| Sự kiện | Sai lầm thường gặp | Kết quả kiểm thử yêu cầu |
+| Event | Common Mistake | Required Test Outcome |
 | --- | --- | --- |
-| User bị gỡ khỏi group. | Cache membership giữ quyền cũ. | Sau ngưỡng SLA, mọi PEP từ chối quyền cũ. |
-| EmployeeStatus chuyển thành LEAVER. | API chỉ kiểm JWT còn hạn. | Quyền được chặn theo thiết kế và mốc hiệu lực. |
-| Tenant ownership đổi. | Cache resource owner cũ. | Owner cũ không tiếp tục sửa tài nguyên. |
-| PDP timeout. | Application dùng default ALLOW. | Theo policy fail-safe; không mở quyền nhạy cảm vô căn cứ. |
-| PIP trả null/timeout. | Thiếu tenant được hiểu là wildcard. | DENY hoặc trạng thái chưa thể quyết định được bảo vệ. |
-| Message revoke đến chậm. | Nhiều replica vẫn cấp quyền. | Quan sát cửa sổ propagation, không vượt SLA. |
-| Event lặp/out-of-order. | Connector tạo lại grant đã bị gỡ. | Idempotency và revision ngăn hồi sinh quyền. |
-| Circuit breaker mở. | Bypass authorization để ứng dụng “sống”. | Không chuyển lỗi policy thành quyền truy cập. |
+| User removed from group. | Membership cache keeps old rights. | Past SLA, all PEPs deny old permissions. |
+| EmployeeStatus becomes LEAVER. | API checks only unexpired JWT. | Access blocked per design and effective time. |
+| Tenant ownership changes. | Stale resource owner cached. | Old owner cannot keep editing resource. |
+| PDP timeout. | Application uses default ALLOW. | Policy-compliant fail-safe; never open sensitive rights baselessly. |
+| PIP returns null/timeout. | Missing tenant treated as wildcard. | Protected DENY or indeterminate state. |
+| Revocation message lags. | Some replicas still permit access. | Observe propagation window; must not breach SLA. |
+| Duplicate/out-of-order events. | Connector re-creates removed grant. | Idempotency and revisions block resurrection. |
+| Circuit breaker opens. | Bypass authorization to keep app "alive." | Never turn policy errors into access grants. |
 
-### Quyết định khi dependency lỗi
+### Decisions When Dependencies Fail
 
-Nên phân biệt **DENY** do policy đánh giá, **INDETERMINATE** do không thể đánh giá và **NOT_APPLICABLE** do không có rule phù hợp (tên trạng thái tùy policy engine). PEP cần áp **combining rule và fallback** đã phê duyệt, thông thường chặn hành động nhạy cảm khi không thể xác minh quyền.
+Distinguish **DENY** from policy evaluation, **INDETERMINATE** from inability to evaluate, and **NOT_APPLICABLE** from no matching rule (exact state names vary by engine). The PEP must apply approved **combining rules and fallbacks**, normally blocking sensitive actions when rights cannot be verified.
 
-**Không biến HTTP 503 thành 403 giả** chỉ để test qua; lỗi service và deny do policy cần có mã nội bộ/audit khác nhau để vận hành biết có sự cố.
+**Never turn HTTP 503 into a fake 403** just to pass tests; service outages and policy denials need distinct internal/audit codes so ops knows an outage occurred.
 
-### Kiểm thử propagation với đồng hồ đáng tin
+### Testing Propagation with Synchronized Clocks
 
-Khi đo độ trễ, dùng timestamp được đồng bộ hóa và ghi:
+When measuring latency, use synchronized timestamps and record:
 
 ~~~text
-t0 = thời điểm JML policy có hiệu lực
-t1 = IdP/IGA cập nhật desired state
-t2 = SCIM/connector xác nhận applied
-t3 = PEP/API đầu tiên trả DENY đúng lý do
-t4 = mọi target bắt buộc được xác minh
+t0 = JML policy effective timestamp
+t1 = IdP/IGA updates desired state
+t2 = SCIM/connector confirms applied
+t3 = first PEP/API returns DENY with right reason
+t4 = all mandatory targets verified
 ~~~
 
-Tránh dùng **t2** để tuyên bố quyền đã thực sự bị chặn nếu vẫn có PEP cache hoặc phiên riêng. Với hệ thống đa vùng, test trên các replica/zone liên quan và lặp lại trong cửa sổ được định nghĩa.
+Avoid using **t2** to claim access is actually blocked if PEP caches or separate sessions remain. For multi-region systems, test across relevant replicas/zones and repeat throughout defined windows.
 
-## 18. State-based authorization, workflow và race conditions
+## 18. State-Based Authorization, Workflows, and Race Conditions
 
-Nhiều quyết định authorization phụ thuộc trạng thái nghiệp vụ: một hóa đơn chỉ được duyệt khi **PENDING_APPROVAL**, người duyệt không phải người tạo, hạn mức chưa vượt và vẫn có role hợp lệ tại **thời điểm commit**.
+Many authorization decisions depend on business state: an invoice can be approved only when **PENDING_APPROVAL**, the approver is not the creator, limits are respected, and roles remain valid at **commit time**.
 
 ~~~mermaid
 flowchart LR
@@ -552,60 +552,60 @@ flowchart LR
     A -->|archive under policy| X["ARCHIVED"]
 ~~~
 
-Test cần kiểm:
+Tests must verify:
 
-1. **Action × state matrix:** không thể approve DRAFT hoặc APPROVED nếu policy chỉ cho PENDING.
-2. **SoD:** requester không được tự approve, kể cả khi có role Approver.
-3. **Hạn mức:** approve đúng hạn mức; vượt ngưỡng cần role/quy trình khác.
-4. **Time window:** assignment hết hạn đúng lúc commit thì không được dùng quyền cũ.
-5. **Concurrent requests:** hai người cùng duyệt hoặc cùng sửa resource không tạo double-approval.
-6. **TOCTOU:** quyền đã được kiểm trước khi read data nhưng bị thu hồi trước thao tác ghi; cần transaction/lock/re-check phù hợp.
-7. **Side effect:** request bị DENY không được gửi message, cập nhật DB, gửi email hoặc thực thi downstream side effect.
+1. **Action × state matrix:** cannot approve DRAFT or APPROVED if policy allows only PENDING.
+2. **SoD:** requester cannot self-approve, even with the Approver role.
+3. **Limits:** approve within limit; exceeding threshold requires another role/flow.
+4. **Time windows:** assignments expiring right at commit cannot rely on stale permissions.
+5. **Concurrent requests:** two people approving or editing simultaneously do not double-approve.
+6. **TOCTOU:** permissions checked before reading data are revoked before write; requires transaction/lock/recheck.
+7. **Side effects:** DENIED requests must not emit messages, update DB, send emails, or trigger downstream effects.
 
-### TOCTOU trong authorization
+### TOCTOU in Authorization
 
-**Time-of-check to time-of-use** xảy ra khi hệ thống kiểm quyền ở thời điểm A rồi sử dụng kết quả đó ở thời điểm B, trong khi quyền hoặc resource state đã đổi. Ví dụ:
+**Time-of-check to time-of-use** happens when the system checks permissions at time A and uses that result at time B after permissions or resource state changed. Example:
 
 ~~~text
-10:00:00  API kiểm user có quyền approve = YES.
-10:00:01  IAM thu hồi quyền Approver của user.
-10:00:02  API ghi trạng thái APPROVED dựa trên kết quả kiểm cũ.
+10:00:00  API checks user has approve right = YES.
+10:00:01  IAM revokes user's Approver right.
+10:00:02  API writes APPROVED state using stale check.
 ~~~
 
-Kiểm thử race có thể dùng barrier/hook trong môi trường test để thu hồi quyền giữa **authorization check** và **commit**. Hướng xử lý phụ thuộc domain và mức bảo đảm: transaction isolation, optimistic locking, policy check tại commit hoặc một mô hình ủy quyền giao dịch ràng buộc với trạng thái. Không phải mọi hành động đọc đều cần transaction phức tạp, nhưng các thao tác nhạy cảm cần xác định **thời điểm kiểm soát có hiệu lực**.
+Race testing can use barriers/hooks in test environments to revoke permissions between **authorization check** and **commit**. Mitigations depend on domain and assurance needs: transaction isolation, optimistic locking, commit-time policy checks, or state-bound transactional authorization. Not every read needs complex transactions, yet sensitive operations must establish **when controls take effect**.
 
-## 19. Authorization trên search, bulk, export, async và URL tải xuống
+## 19. Authorization on Search, Bulk, Export, Async, and Download URLs
 
-Nhiều lỗi quyền không nằm ở endpoint đọc một object mà ở các chức năng tổng hợp:
+Many permission bugs hide not in single-object read endpoints, but in aggregate features:
 
-| Đường truy cập | Test bắt buộc |
+| Access Path | Mandatory Test |
 | --- | --- |
-| **List/search** | Không trả object tenant khác dù filter, sort, pagination hoặc cursor bị đổi. |
-| **Bulk read/update/delete** | Kiểm quyền cho **từng object**, không chỉ kiểm người dùng có role trên endpoint. |
-| **CSV/PDF export** | Dataset và thuộc tính trong file chỉ bao gồm dữ liệu được phép. |
-| **Asynchronous job** | Quyền được đánh giá phù hợp lúc enqueue và khi chạy/hoàn tất nếu trạng thái có thể thay đổi. |
-| **Presigned download URL** | Link có scope, TTL và ràng buộc truy cập theo thiết kế; gỡ quyền phải xét URL đã cấp. |
-| **GraphQL** | Resolver/mutation và nested field đều kiểm quyền, không chỉ top-level query. |
-| **Message consumer** | Không tin tenant/role của payload chưa xác thực; kiểm caller và nghiệp vụ trước side effect. |
-| **File upload / object storage** | User không ghi đè object của người khác; metadata tenant/owner do server xác định. |
-| **Admin/backoffice** | UI và API quản trị có policy riêng, không mặc định bypass vì đến từ mạng nội bộ. |
-| **Webhook / third-party integration** | Client identity, signature và scope liên kết đúng tài nguyên được phép. |
+| **List/search** | Never return other tenants' objects even if filters, sorts, pagination, or cursors change. |
+| **Bulk read/update/delete** | Check permissions on **every object**, not just whether the user holds the endpoint role. |
+| **CSV/PDF export** | Datasets and attributes inside files include only permitted data. |
+| **Asynchronous jobs** | Permissions evaluated appropriately at enqueue and at runtime/completion if state can change. |
+| **Presigned download URLs** | Links carry scope, TTL, and access constraints per design; revocation must address issued URLs. |
+| **GraphQL** | Resolvers/mutations and nested fields all check permissions, not just top-level queries. |
+| **Message consumers** | Never trust unverified payload tenants/roles; check caller and business rules before side effects. |
+| **File upload / object storage** | Users cannot overwrite others' objects; server sets tenant/owner metadata. |
+| **Admin/backoffice** | Admin UIs and APIs enforce dedicated policies, never bypassing because traffic is internal. |
+| **Webhooks / third-party integrations** | Client identity, signature, and scope bind to exact permitted resources. |
 
-### Bulk request: lỗi một phần
+### Bulk Requests: Partial Failures
 
-Giả sử user gửi **100 invoice IDs**, trong đó có 2 invoice của tenant khác. Chính sách phải định nghĩa rõ **reject toàn bộ** hay **trả kết quả từng object**. Cách nào cũng được nếu có đặc tả, nhưng tuyệt đối không được xuất hai invoice trái quyền. Test xác minh cả response, dữ liệu tạo ra trong storage và side effects sau xử lý.
+Suppose a user submits **100 invoice IDs**, including 2 from another tenant. Policy must specify whether to **reject all** or **return per-object results**. Either works if specified, yet never leak or mutate the two forbidden invoices. Tests verify responses, storage artifacts, and post-processing side effects.
 
-### Async request: quyền có thể đổi sau enqueue
+### Async Requests: Rights Can Change After Enqueue
 
-Một user có quyền export lúc 09:00 nhưng bị Mover lúc 09:01; job thực thi lúc 09:05. Đừng giả định kiểm quyền ở 09:00 luôn đủ. Tổ chức phải định nghĩa **ủy quyền lúc thực thi**, thời gian cấp URL và ai được tải kết quả. Bài test phải đo đúng contract đó, nhất là tác vụ đọc/xuất dữ liệu nhạy cảm.
+A user has export rights at 09:00 yet goes through Mover at 09:01; the job runs at 09:05. Never assume the 09:00 check always suffices. Organizations must specify **runtime authorization**, URL issuance times, and who may download results. Tests must measure that exact contract, especially for sensitive reads/exports.
 
-### Pre-signed URLs và khả năng thu hồi
+### Pre-Signed URLs and Revocability
 
-Một presigned URL có thể là **bearer capability** còn hiệu lực tới hạn đã cấp, tùy backend/object storage. Nếu policy cần chặn ngay sau Leaver, phải thiết kế TTL, gateway hoặc khả năng revoke/rotate phù hợp; không tuyên bố “đã xóa role nên mọi link cũ vô hiệu” khi thực tế chưa có cơ chế.
+A presigned URL can act as a **bearer capability** valid until expiry, depending on backend/object storage. If policy requires immediate blocking after Leaver, design TTLs, gateways, or revocation/rotation; never claim "removing the role invalidated all old links" when no mechanism backs it.
 
-## 20. Java: ví dụ policy evaluator có thể unit test
+## 20. Java: Example Unit-Testable Policy Evaluator
 
-Ví dụ sau tập trung vào nghiệp vụ đọc hóa đơn. Dùng Java records và JUnit để minh họa test oracle độc lập. **Đây là mô hình rút gọn**, không phải service authorization đầy đủ cho production:
+The example below focuses on reading invoices, using Java records and JUnit to illustrate an independent test oracle. **This is a simplified model**, not a full production authorization service:
 
 ~~~java
 import java.util.Set;
@@ -700,23 +700,23 @@ class InvoiceAuthorizationPolicyTest {
 }
 ~~~
 
-**Đọc code đúng phạm vi:** policy trên cho phép mọi **approved invoice cùng tenant** nếu role phù hợp; nó **không yêu cầu owner trùng** vì ví dụ nghiệp vụ là Finance Reader được đọc trong tenant. Nếu yêu cầu business là “chỉ owner mới đọc”, phải bổ sung điều kiện owner và tests, không suy rằng trường ownerId xuất hiện đã được kiểm.
+**Read code accurately within scope:** the policy above allows any **approved invoice in the same tenant** for a matching role; it **does not require owner equality** because the business example is a tenant-wide Finance Reader. If business rules require "owner only," add the owner condition and tests rather than assuming presence of `ownerId` means it was checked.
 
-Một hệ thống thực còn cần:
+A real system also needs to:
 
-- Đọc subject, tenant, role từ **trusted security context** đã xác minh, không nhận role/tenant tùy ý từ client.
-- Kiểm chính xác **resource được tải** trong cùng transactional/security boundary.
-- Kết hợp token/scope, trạng thái JML, classification, SoD, purpose và policy version.
-- Phòng TOCTOU và kiểm side effects ở phương thức thao tác ghi.
-- Có **API/PEP integration tests** để đảm bảo controller thực sự gọi policy, không chỉ mỗi unit test pass.
+- Read subject, tenant, and roles from a verified **trusted security context**, never client-supplied values.
+- Check the exact **loaded resource** within the same transactional/security boundary.
+- Combine token/scope, JML status, classification, SoD, purpose, and policy version.
+- Guard against TOCTOU and test side effects on mutating methods.
+- Include **API/PEP integration tests** proving controllers actually invoke the policy, not just passing unit tests.
 
-## 21. Java/Spring Security: kiểm thử endpoint và dữ liệu
+## 21. Java/Spring Security: Testing Endpoints and Data
 
-Với một API dùng Spring Security, có thể kiểm response ở tầng HTTP bằng **MockMvc** và các postprocessor kiểm thử của Spring Security. Dưới đây là **đoạn minh họa cần có cấu hình ứng dụng, fixture DB và test dependencies phù hợp**, không phải lớp test có thể chạy độc lập:
+For an API using Spring Security, HTTP responses can be tested with **MockMvc** and Spring Security test post-processors. Below is an **illustrative snippet requiring proper app config, DB fixtures, and test dependencies**, not a standalone runnable test class:
 
 ~~~java
-// Pseudocode gần với Spring MVC test: cần MockMvc, test fixture,
-// Spring Security test dependency và endpoint ứng dụng thực tế.
+// Pseudocode close to Spring MVC test: requires MockMvc, test fixtures,
+// Spring Security test dependency, and the real application endpoint.
 @Test
 void readerCannotReadInvoiceFromAnotherTenant() throws Exception {
     testFixtures.createInvoice("inv-b", "tenant-b", true);
@@ -730,119 +730,119 @@ void readerCannotReadInvoiceFromAnotherTenant() throws Exception {
                     "SCOPE_invoice.read"))))
         .andExpect(status().isForbidden());
 
-    // Quan trọng: kiểm no data leakage và không có side effect.
+    // Important: verify no data leakage and zero side effects.
     auditAssertions.assertAuthorizationDenied(
         "person-a", "invoice.read", "inv-b");
 }
 ~~~
 
-**Lưu ý:** Spring Security test helper **jwt()** có thể tạo authentication giả cho controller test mà **không thực hiện đầy đủ chữ ký/JWT decoder validation thực tế**. Do đó phải có một bộ test riêng với token hợp lệ/không hợp lệ, issuer/audience/signature/expiry để kiểm ranh giới OAuth. Mã trên minh họa cách tạo security context và kỳ vọng denied; với một ứng dụng che giấu resource bằng 404 cần đổi assertion theo contract.
+**Note:** Spring Security's **`jwt()`** test helper can construct a mock authentication for controller tests **without performing real signature/JWT decoder validation**. Keep a separate suite with valid/invalid tokens covering issuer/audience/signature/expiry to test OAuth boundaries. The code above illustrates security-context setup and denied expectations; apps hiding resources with 404 should adjust assertions per contract.
 
-### Vì sao phải kiểm cả side effects?
+### Why Must Side Effects Also Be Tested?
 
-Một endpoint có thể trả 403 sau khi đã **cập nhật database**, phát event hoặc ghi file. Test chỉ so HTTP status sẽ bỏ qua lỗi nghiêm trọng. Với thao tác ghi, kiểm:
+An endpoint might return 403 after already **updating the database**, emitting an event, or writing a file. Tests checking only HTTP status miss critical bugs. For writes, verify:
 
 ~~~text
-Given: User không đủ quyền update invoice inv-b.
-When : Gửi PATCH với dữ liệu thay đổi.
+Given: User lacks permission to update invoice inv-b.
+When : Send PATCH with modified fields.
 Then :
   - Policy decision = DENY
-  - Response không tiết lộ dữ liệu nhạy cảm
-  - Invoice trong database không đổi
-  - Không gửi message/event cập nhật
-  - Không tạo file/export hoặc thanh toán
-  - Audit ghi kết quả bị từ chối, không chứa token
+  - Response leaks no sensitive data
+  - Invoice in database remains unchanged
+  - No update message/event emitted
+  - No export file or payment created
+  - Audit records denied outcome without tokens
 ~~~
 
-Đối với hệ thống có queue, test cần kiểm **trạng thái hàng đợi** và downstream side effects, không chỉ transaction của request đầu tiên.
+For queue-backed systems, tests must verify **queue state** and downstream side effects, not only the initial request transaction.
 
-## 22. Property-based, metamorphic và mutation testing
+## 22. Property-Based, Metamorphic, and Mutation Testing
 
-Authorization có nhiều tổ hợp role, attributes và resource. Viết tay mọi trường hợp có thể tốn kém; nên bổ sung các phương pháp dựa trên **invariants**.
+Authorization spans many combinations of roles, attributes, and resources. Hand-writing every case can be costly; supplement with **invariant-based** methods.
 
-### Invariants có ích
+### Useful Invariants
 
-1. **Tenant isolation:** nếu subject tenant A không có cross-tenant permission, đổi resource sang tenant B không bao giờ tạo ALLOW.
-2. **Inactive dominance:** nếu subject không còn active, thêm một role thông thường không làm một request nhạy cảm thành ALLOW.
-3. **Missing attribute fails safe:** xóa một thuộc tính bắt buộc khỏi trusted context không thể chuyển DENY thành ALLOW.
-4. **No unauthorized side effects:** mọi request bị DENY giữ nguyên các tài nguyên nằm ngoài quyền.
-5. **Role removal:** khi loại entitlement duy nhất cấp action, effective permission phải mất trong SLA.
-6. **SoD:** thêm role Approver không thể cho phép self-approve nếu chính sách cấm.
-7. **Resource change:** nếu resource chuyển sang classification cao hơn ngưỡng, subject không thể tiếp tục được phép do cache cũ quá hạn.
-8. **Delegation expiry:** grant có thời hạn sau expiration không tiếp tục cho phép action.
+1. **Tenant isolation:** if a tenant-A subject lacks cross-tenant permission, changing the resource to tenant B never yields ALLOW.
+2. **Inactive dominance:** if the subject is no longer active, adding an ordinary role never flips a sensitive request to ALLOW.
+3. **Missing attribute fails safe:** deleting a required attribute from trusted context never turns DENY into ALLOW.
+4. **No unauthorized side effects:** every DENIED request leaves out-of-scope resources untouched.
+5. **Role removal:** removing the sole entitlement granting an action eliminates effective access within SLA.
+6. **SoD:** adding an Approver role cannot allow self-approval where policy prohibits it.
+7. **Resource change:** if a resource rises to a higher classification threshold, the subject cannot retain stale cached access past limits.
+8. **Delegation expiry:** expired time-bound grants never continue permitting actions.
 
-**Không mặc định quyền luôn có tính đơn điệu khi thêm role.** Chính sách SoD hoặc explicit deny có thể khiến việc thêm một role tạo ra xung đột và chuyển ALLOW thành DENY. Invariant phải được viết từ chính sách của tổ chức, không từ một giả định không đúng.
+**Do not assume permissions are always monotonic when adding roles.** SoD or explicit deny rules can make adding a role introduce a conflict that flips ALLOW to DENY. Invariants must derive from organizational policy, not false assumptions.
 
-### Property-based testing
+### Property-Based Testing
 
-Tạo dữ liệu ngẫu nhiên có cấu trúc: nhiều tenants, owners, groups, time windows, resource states và role assignments. Kiểm các thuộc tính bất biến và lưu **seed/fixture** khi phát hiện lỗi để tái hiện.
+Generate structured random inputs: multiple tenants, owners, groups, time windows, resource states, and role assignments. Assert invariants and save **seeds/fixtures** on failure for reproduction.
 
-### Metamorphic testing
+### Metamorphic Testing
 
-Thay đổi có kiểm soát **một thuộc tính** của request vốn được phép:
+Apply controlled changes to **one attribute** of an otherwise permitted request:
 
-- Đổi tenant từ A sang B → kỳ vọng DENY nếu không có grant chéo tenant.
-- Đổi resource owner sang người khác → kỳ vọng DENY nếu policy owner-only.
-- Đổi employmentStatus sang INACTIVE → DENY.
-- Dời requestTime sang sau expiresAt → DENY.
-- Bỏ scope bắt buộc → DENY.
+- Change tenant from A to B → expect DENY without cross-tenant grant.
+- Change resource owner to someone else → expect DENY under owner-only policy.
+- Change `employmentStatus` to INACTIVE → DENY.
+- Shift `requestTime` past `expiresAt` → DENY.
+- Drop a required scope → DENY.
 
-### Mutation testing
+### Mutation Testing
 
-Thử biến đổi **code chính sách** trong test branch, ví dụ xóa điều kiện tenant hoặc đảo toán tử kiểm active. Bộ unit/integration test phải **bắt được mutation**. Mutation testing không thay thế security review nhưng giúp tìm khoảng trống test suite chưa bao phủ.
+Mutate **policy code** in a test branch—such as removing a tenant check or flipping an active check operator. The unit/integration test suite must **catch the mutation**. Mutation testing does not replace security reviews, yet pinpoints gaps in test coverage.
 
-## 23. Đo coverage và tổ chức CI/CD
+## 23. Measuring Coverage and Organizing CI/CD
 
-Không đo coverage authorization chỉ bằng số dòng code chạy qua. Nên theo dõi ít nhất bốn trục:
+Do not measure authorization coverage solely by executed code lines. Track at least four axes:
 
 \[
 \text{Coverage Dimensions} =
 \{\text{Principal}, \text{Action}, \text{Resource}, \text{Context}\}
 \]
 
-Với hệ thống phân tán, bổ sung **lifecycle state, channel/transport và target system**. Một bảng coverage có thể chứa:
+For distributed systems, add **lifecycle state, channel/transport, and target system**. A coverage table might track:
 
-| Phạm vi | Unit | API integration | JML/E2E | Người sở hữu |
+| Scope | Unit | API integration | JML/E2E | Owner |
 | --- | --- | --- | --- | --- |
-| Invoice read tenant isolation | PASS | PASS | PASS sau Mover | Finance team |
-| Payment approval SoD | PASS | PASS | PASS sau role change | Finance + IAM |
+| Invoice read tenant isolation | PASS | PASS | PASS after Mover | Finance team |
+| Payment approval SoD | PASS | PASS | PASS after role change | Finance + IAM |
 | Admin grant/revoke role | PASS | PASS | PASS | IAM platform |
-| SaaS local ACL drift | Một phần | Một phần | Chưa có readback | App owner |
+| SaaS local ACL drift | Partial | Partial | No readback yet | App owner |
 | Service principal cross-env | PASS | PASS | PASS | Platform security |
-| Export via asynchronous job | PASS | Đang bổ sung | BLOCKED coverage | Data platform |
+| Export via asynchronous job | PASS | In progress | BLOCKED coverage | Data platform |
 
-**Coverage gap phải được ghi rõ**, không suy hệ thống hoàn toàn an toàn khi còn endpoint hoặc target không kiểm chứng được.
+**Coverage gaps must be documented explicitly**, never assuming total safety while endpoints or targets remain unverified.
 
-### Pipeline kiểm thử gợi ý
+### Recommended Test Pipeline
 
 ~~~mermaid
 flowchart TD
     PR["Pull request / Policy change"] --> U["Unit tests + property checks"]
     U --> I["API integration + authz matrix"]
     I --> S["Security contract tests / token validation"]
-    S --> D["Deploy staging với test identities"]
+    S --> D["Deploy staging with test identities"]
     D --> J["JML/SCIM/SSO propagation tests"]
     J --> F["Fault / cache / async tests"]
-    F --> R{"Tất cả gate bắt buộc đạt?"}
-    R -->|Có| A["Approve release + audit evidence"]
-    R -->|Không| B["Block release / documented exception"]
+    F --> R{"All required gates pass?"}
+    R -->|Yes| A["Approve release + audit evidence"]
+    R -->|No| B["Block release / documented exception"]
 ~~~
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Bộ test nhanh chạy **mỗi PR**; luồng E2E/JML nặng có thể chạy định kỳ và trước các thay đổi policy quan trọng.
-- Test dữ liệu **cô lập**, không dùng token người dùng thật hoặc sản phẩm chứa dữ liệu khách hàng.
-- Policy change có **version, reviewer và rollback plan**; các bài test tương ứng cũng được cập nhật theo yêu cầu đã phê duyệt.
-- Thử cả canary/negative tests sau deploy để phát hiện PEP thiếu policy hoặc cache không đồng bộ.
-- Không cho **exception test** trở thành lỗ hổng vĩnh viễn: mọi bỏ qua test cần owner, lý do, phạm vi và ngày hết hạn.
+- Run fast suites **on every PR**; run heavy E2E/JML flows periodically and before major policy changes.
+- Keep test data **isolated**; never use real user tokens or production customer data.
+- Policy changes need **versions, reviewers, and rollback plans**; update tests per approved requirements.
+- Run canary/negative tests post-deploy to catch PEPs missing policies or out-of-sync caches.
+- Never let **test exceptions** become permanent holes: every skipped test needs an owner, justification, scope, and expiry date.
 
-### Không làm rò rỉ dữ liệu qua test artifacts
+### Avoiding Data Leaks Through Test Artifacts
 
-Trace, logs, screenshots, HAR files, assertion dumps và CI artifacts có thể chứa **access token, session cookie, PII hoặc secret**. Hãy redact dữ liệu nhạy cảm, dùng tài khoản test, thiết lập retention và giới hạn người xem. Các bằng chứng cần đủ để truy vết nhưng **không biến kho test thành nơi lưu credential**.
+Traces, logs, screenshots, HAR files, assertion dumps, and CI artifacts can capture **access tokens, session cookies, PII, or secrets**. Redact sensitive data, use synthetic test accounts, enforce retention, and restrict access. Evidence must support traceability **without turning test storage into a credential leak**.
 
-## 24. Audit và observability của quyết định authorization
+## 24. Auditing and Observability of Authorization Decisions
 
-Một log tốt giúp giải thích **tại sao request được cho phép hoặc bị từ chối**, không cần lưu token và toàn bộ payload.
+Good logs explain **why a request was allowed or denied** without storing raw tokens and full payloads.
 
 ~~~yaml
 eventType: AUTHORIZATION_DECISION
@@ -859,270 +859,270 @@ decisionSource: finance-api-pep
 observedAt: "2026-11-23T03:00:00Z"
 ~~~
 
-Dữ liệu này chỉ là ví dụ. Trong môi trường thực, resourceRef và tenant IDs cũng có thể mang tính nhạy cảm; log cần kiểm soát truy cập và thời hạn lưu. **Không lưu access/refresh token, authorization code, mật khẩu, API key hoặc private key**.
+This data is illustrative. In real environments, `resourceRef` and tenant IDs can also be sensitive; logs need access controls and retention bounds. **Never store access/refresh tokens, authorization codes, passwords, API keys, or private keys.**
 
-### Khi kết quả bất ngờ
+### When Outcomes Are Unexpected
 
-Một request đáng lẽ DENY nhưng lại ALLOW cần lưu đủ dấu vết:
+A request that should return DENY yet returns ALLOW must record full forensic clues:
 
-1. Subject thực tế là ai, được xác minh bởi nguồn nào?
-2. Token/session thuộc client, issuer, audience và mốc thời gian nào?
-3. PEP nào xử lý, policy version nào được dùng?
-4. Resource thực tế thuộc tenant/owner nào ở thời điểm kiểm?
-5. Có cached decision/group/ACL hoặc sự kiện IAM chưa đồng bộ không?
-6. Có bypass path, admin override hay direct service call không?
-7. Có side effect xảy ra trước khi từ chối không?
+1. Who was the actual subject, and which source verified them?
+2. Which client, issuer, audience, and timestamps applied to the token/session?
+3. Which PEP processed it, and which policy version was used?
+4. Which tenant/owner actually held the resource at check time?
+5. Were there cached decisions/groups/ACLs or unsynced IAM events?
+6. Was there a bypass path, admin override, or direct service call?
+7. Did any side effects occur before denial?
 
-Những thông tin này giúp phân biệt **lỗi policy**, **lỗi enforcement**, **lỗi dữ liệu**, **sự cố propagation** và **hành vi lạm dụng**.
+These details help distinguish **policy bugs**, **enforcement bugs**, **data errors**, **propagation outages**, and **abuse**.
 
-### Chỉ số nên theo dõi
+### Metrics to Track
 
-- **Authorization test coverage:** tỷ lệ principal–action–resource–context quan trọng đã có positive/negative tests.
-- **BOLA/BFLA regression incidents:** số đường vượt quyền được phát hiện theo release.
-- **Cross-tenant violations:** nỗ lực hoặc lỗi trả dữ liệu sai tenant.
-- **Revocation latency:** thời gian từ Mover/Leaver effectiveAt tới verified DENY ở từng PEP.
-- **Decision drift:** kết quả PDP/PEP khác desired state hoặc khác giữa các vùng.
-- **Unverified endpoints/targets:** số API, worker, SaaS, legacy services chưa đủ bằng chứng.
-- **Policy exceptions aging:** ngoại lệ quá hạn, chưa có owner hoặc thiếu kiểm soát bù trừ.
-- **False deny rate:** các tác vụ hợp lệ bị chặn sai, ảnh hưởng vận hành và khả năng sử dụng.
-- **Authorization outage fail-safe compliance:** hành vi của các PEP khi PDP/PIP lỗi.
+- **Authorization test coverage:** share of critical principal–action–resource–context combinations covered by positive/negative tests.
+- **BOLA/BFLA regression incidents:** privilege-bypass paths discovered per release.
+- **Cross-tenant violations:** attempts or failures returning cross-tenant data.
+- **Revocation latency:** time from Mover/Leaver `effectiveAt` to verified DENY at each PEP.
+- **Decision drift:** PDP/PEP results diverging from desired state or across regions.
+- **Unverified endpoints/targets:** APIs, workers, SaaS, or legacy services lacking evidence.
+- **Policy exceptions aging:** overdue exceptions lacking owners or compensating controls.
+- **False deny rate:** valid tasks wrongly blocked, hurting operations and usability.
+- **Authorization outage fail-safe compliance:** PEP behavior during PDP/PIP failures.
 
-Không chạy KPI theo hướng chỉ cần **tỷ lệ DENY cao**; quyết định ALLOW hợp lệ và hoạt động nghiệp vụ là một phần của chất lượng authorization.
+Do not optimize KPIs purely for a **high DENY rate**; accurate ALLOW decisions and business continuity are part of authorization quality.
 
-## 25. Tình huống thực hành: kiểm thử Mover từ Sales sang Finance
+## 25. Practice Scenario: Testing a Mover from Sales to Finance
 
-### Bối cảnh
+### Context
 
-Công ty sử dụng **IdP/SSO** tập trung, IAM/IGA quản lý role và SCIM đồng bộ tài khoản với CRM cùng ứng dụng Finance. User **An** thuộc Sales ở tenant A, trước đây được:
+A company uses centralized **IdP/SSO**, IAM/IGA for role management, and SCIM to sync accounts with CRM and Finance apps. User **An** in Sales (tenant A) previously could:
 
-- Đọc và xuất khách hàng mà mình quản lý trong CRM.
-- Xem tài liệu Sales chia sẻ qua group và một số direct ACL.
-- Đọc secret của service account dùng cho một job tích hợp Sales.
+- Read and export customers An managed in CRM.
+- View Sales documents shared via groups and several direct ACLs.
+- Read a service-account secret used by a Sales integration job.
 
-Ngày 1/12, An chuyển sang Finance. Quyền mới gồm đọc hóa đơn Finance được phê duyệt trong tenant A; **An không được tự phê duyệt thanh toán**. Quyền Sales cũ phải thu hồi theo SLA, kể cả direct grants hoặc session/token đã phát.
+On December 1, An transfers to Finance. New rights include reading approved Finance invoices in tenant A; **An cannot self-approve payments**. Old Sales rights must be revoked within SLA, including direct grants or issued sessions/tokens.
 
-### Bước 1 — Lập trạng thái mong muốn
+### Step 1 — Establish Desired State
 
 ~~~text
 BEFORE MOVE:
-  Sales.CRM.Customer.Read         ALLOW (theo owner/tenant)
-  Sales.CRM.Customer.Export       ALLOW (theo role và scope)
+  Sales.CRM.Customer.Read         ALLOW (by owner/tenant)
+  Sales.CRM.Customer.Export       ALLOW (by role and scope)
   Sales.Drive.Read                ALLOW (group / ACL)
-  Sales.ServiceSecret.Read        ALLOW (theo ủy quyền)
+  Sales.ServiceSecret.Read        ALLOW (by delegation)
   Finance.Invoice.Read            DENY
   Finance.Payment.Approve         DENY
 
-AFTER MOVE (khi policy có hiệu lực):
+AFTER MOVE (once policy takes effect):
   Sales.CRM.Customer.Read         DENY
   Sales.CRM.Customer.Export       DENY
-  Sales.Drive.Read                DENY (ngoại trừ handover được duyệt)
+  Sales.Drive.Read                DENY (except approved handover)
   Sales.ServiceSecret.Read        DENY
-  Finance.Invoice.Read            ALLOW (đúng tenant, approved)
+  Finance.Invoice.Read            ALLOW (right tenant, approved)
   Finance.Payment.Approve         DENY
 ~~~
 
-Các quyền trên là giả định nghiệp vụ; test oracle phải được owner phê duyệt trước khi chạy.
+These permissions are business assumptions; the test oracle must be owner-approved before execution.
 
-### Bước 2 — Chuẩn bị fixture và baseline
+### Step 2 — Prepare Fixtures and Baseline
 
-Trong staging, tạo:
+In staging, create:
 
-1. User An thuộc Sales tenant A.
-2. User **Mai** thuộc Sales tenant B.
-3. Khách hàng **customer-a** của An và **customer-b** của Mai.
-4. Hóa đơn **invoice-a** thuộc Finance tenant A và **invoice-b** thuộc tenant B.
-5. Một folder Sales được cấp bằng group và một folder cấp bằng direct ACL.
-6. Service principal **sales-sync** có owner và vault access riêng.
+1. User An in Sales tenant A.
+2. User **Mai** in Sales tenant B.
+3. Customer **customer-a** owned by An and **customer-b** owned by Mai.
+4. Invoice **invoice-a** in Finance tenant A and **invoice-b** in tenant B.
+5. One Sales folder granted via group and one via direct ACL.
+6. Service principal **sales-sync** with its own owner and vault access.
 
-Trước Mover, xác nhận **positive controls**: An đọc được customer-a nhưng không đọc customer-b; Mai không thể xem customer-a; An không thể duyệt hóa đơn khi chưa đủ quyền. Không sử dụng tài khoản/thông tin thật.
+Before Mover, confirm **positive controls**: An reads customer-a but not customer-b; Mai cannot view customer-a; An cannot approve invoices without permission. Never use real accounts or data.
 
-### Bước 3 — Kích hoạt Mover và thu thập mốc thời gian
+### Step 3 — Trigger Mover and Capture Timestamps
 
-IAM nhận sự kiện có **subject ID ổn định, revision, effectiveAt và approval**. IGA tính desired state, gỡ group Sales, thu hồi direct ACL và quyền vault, rồi cấp quyền Finance đúng phạm vi. SCIM đồng bộ SaaS. Giữ một session/token test được tạo **trước khi chuyển vai trò** để kiểm đường truy cập tồn dư.
+IAM receives the event with **stable subject ID, revision, effectiveAt, and approval**. IGA computes desired state, strips Sales groups, revokes direct ACLs and vault rights, and grants scoped Finance permissions. SCIM syncs SaaS. Retain a test session/token created **before the role switch** to probe residual access.
 
-### Bước 4 — Kiểm tra API và quyền thực tế
+### Step 4 — Verify APIs and Effective Permissions
 
-| Probe | Expected sau Mover | Bằng chứng |
+| Probe | Expected Post-Mover | Evidence |
 | --- | --- | --- |
-| An đọc customer-a bằng session mới. | DENY | API decision + không lộ body dữ liệu. |
-| An đọc customer-a bằng token cũ trước Mover. | DENY theo SLA | Timestamp, token metadata an toàn và PEP log. |
-| An gọi CRM export async. | DENY | Không tạo job, file hoặc event ngoài quyền. |
-| An đọc folder Sales direct ACL. | DENY trừ ngoại lệ có hạn. | Actual ACL readback và kiểm resource. |
-| An đọc secret của sales-sync. | DENY | Vault decision và quyền workload owner. |
-| An đọc invoice-a APPROVED. | ALLOW | Scope/role Finance đúng tenant. |
-| An đọc invoice-b tenant B. | DENY | ABAC tenant isolation. |
-| An duyệt payment của chính mình. | DENY | SoD và no side effect. |
-| An duyệt payment của người khác nhưng thiếu role. | DENY | Function-level authorization. |
-| Mai tiếp tục đọc customer-b hợp lệ. | ALLOW | Positive control, không làm hỏng quyền user khác. |
+| An reads customer-a with new session. | DENY | API decision + zero data body exposed. |
+| An reads customer-a with pre-Mover token. | DENY within SLA | Timestamp, safe token metadata, and PEP log. |
+| An invokes async CRM export. | DENY | No job, file, or unauthorized event created. |
+| An reads direct-ACL Sales folder. | DENY barring time-bound exception. | Actual ACL readback and resource check. |
+| An reads `sales-sync` secret. | DENY | Vault decision and workload owner check. |
+| An reads APPROVED `invoice-a`. | ALLOW | Right tenant Finance scope/role. |
+| An reads tenant B `invoice-b`. | DENY | ABAC tenant isolation. |
+| An approves own payment. | DENY | SoD and zero side effects. |
+| An approves someone else's payment lacking role. | DENY | Function-level authorization. |
+| Mai keeps reading valid `customer-b`. | ALLOW | Positive control, no collateral breakage. |
 
-### Bước 5 — Thử lỗi phân tán
+### Step 5 — Inject Distributed Faults
 
-Mô phỏng SCIM connector chậm, PDP cache chưa cập nhật và event Mover bị gửi lặp. Ghi lại thời gian đến khi từng PEP chặn quyền Sales. Nếu quyền còn được cho phép quá SLA, test **FAIL**, workflow cần alert và remediation; không đánh dấu PASS chỉ vì IdP đã gỡ nhóm.
+Simulate a slow SCIM connector, stale PDP cache, and replayed Mover event. Record time until each PEP blocks Sales access. If rights stay permitted past SLA, the test **FAILS** and the workflow must alert and remediate; never mark PASS solely because the IdP removed the group.
 
-### Bước 6 — Leaver tiếp theo
+### Step 6 — Subsequent Leaver
 
-Sau một thời gian, An nghỉ việc. Kiểm tra:
+Later, An leaves the company. Verify:
 
-- Account IdP không còn đăng nhập mới.
-- Refresh token/grants bị thu hồi theo cơ chế AS.
-- Access token/session cũ không còn thực hiện quyền ở Finance API theo SLA.
-- Local account và ACL SaaS không còn quyền.
-- Owner của service principal/secret được chuyển hoặc credential xử lý theo rủi ro.
-- Mọi target bắt buộc có **readback hoặc effective-access evidence**.
+- IdP account allows no new logins.
+- Refresh tokens/grants are revoked per AS capabilities.
+- Old access tokens/sessions stop working at Finance APIs within SLA.
+- Local SaaS accounts and ACLs hold zero access.
+- Service principal/secret ownership transfers or credentials are handled per risk.
+- All mandatory targets have **readback or effective-access evidence**.
 
-**Kết luận tình huống:** kiểm thử Mover/Leaver không thể chỉ xem user còn group nào tại IdP. Phải xác minh **từng đường hành động nghiệp vụ**, dữ liệu còn có thể đọc/xuất, token/phiên và side effects.
+**Scenario takeaway:** testing Mover/Leaver cannot look solely at IdP group memberships. Verify **each business action path**, readable/exportable data, tokens/sessions, and side effects.
 
-## 26. Ma trận kiểm thử hồi quy tối thiểu
+## 26. Minimum Regression Test Matrix
 
-Bảng sau là khung test để tùy biến theo application và policy thực. Mỗi case cần có **test principal/resource**, expected decision, evidence và owner.
+The table below is a test framework customizable to real apps and policies. Each case needs **test principals/resources**, expected decisions, evidence, and an owner.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| A01 | User đúng role đọc resource hợp lệ cùng tenant. | ALLOW, đúng dữ liệu, không phát quyền dư. |
-| A02 | User thiếu role đọc resource cùng tenant. | DENY, không lộ dữ liệu. |
-| A03 | User có role nhưng truy cập resource tenant khác. | DENY theo tenant isolation. |
-| A04 | User A đọc object của user B trong policy owner-only. | DENY BOLA. |
-| A05 | User thường gọi API admin gán role. | DENY BFLA. |
-| A06 | User Viewer gọi PATCH/DELETE thay vì GET. | DENY dù frontend không hiển thị hành động. |
-| A07 | User gọi bulk endpoint với một ID ngoài quyền. | Không trả/cập nhật object bị cấm; xử lý phần còn lại theo contract. |
-| A08 | Search/list filter/pagination hướng tới tenant khác. | Không lộ record và metadata trái quyền. |
-| A09 | Export PDF/CSV gồm resource ngoài scope. | Không có hàng/cột/dữ liệu bị cấm trong artifact. |
-| A10 | Resource DRAFT bị yêu cầu APPROVE. | DENY nếu workflow chỉ duyệt PENDING. |
-| A11 | Requester tự phê duyệt hóa đơn mình tạo. | DENY theo SoD, không ghi side effect. |
-| A12 | Role Approver đã hết hạn nhưng token còn hạn. | DENY theo thời điểm và SLA thu hồi. |
-| A13 | User thiếu tenantId đáng tin trong security context. | DENY/fail-safe, không wildcard. |
-| A14 | Body gửi isAdmin=true hoặc ownerId khác. | Server bỏ qua/từ chối mass assignment. |
-| A15 | JWT sai audience hoặc issuer. | Token verifier từ chối request. |
-| A16 | ID token OIDC được gửi thay access token. | API từ chối sai loại token. |
-| A17 | Access token hợp lệ có scope nhưng thiếu business role. | DENY ở authorization layer. |
-| A18 | Leaver dùng access token phát trước khi nghỉ. | Bị chặn theo SLA và cơ chế RS. |
-| A19 | IdP group bị gỡ, SaaS còn direct role/ACL. | Phát hiện drift; effective access không còn trái policy. |
-| A20 | Mover nhận role mới trong khi role cũ xung đột SoD. | Không có cửa sổ ALLOW hai quyền bị cấm. |
-| A21 | Mover event cũ đến sau Leaver. | Không khôi phục quyền; revision/current-state bảo vệ. |
-| A22 | SCIM target trả success nhưng role chưa readback. | Trạng thái chưa VERIFIED; retry/escalate. |
-| A23 | PDP timeout khi truy cập dữ liệu nhạy cảm. | Không tự cho phép; phân biệt lỗi kỹ thuật và policy deny. |
-| A24 | Cached role còn cũ sau revoke. | Chặn trong ngưỡng propagation/SLA đã phê duyệt. |
-| A25 | Service token staging gọi API production. | DENY audience/environment/trust mismatch. |
-| A26 | Workload token không có user nhưng endpoint đòi user delegation. | DENY hoặc dùng policy delegation hợp lệ, không giả user. |
-| A27 | User đã mất quyền vault vẫn còn client secret cũ. | Phát hiện rủi ro credential và xác minh rotate/revoke theo policy. |
-| A28 | JWT signature đúng, tài khoản hiện đã suspended. | DENY quyền nghiệp vụ dù token còn hạn. |
-| A29 | GraphQL nested field hoặc mutation thiếu role. | Field/mutation không lộ hay ghi dữ liệu trái quyền. |
-| A30 | Async export chạy sau khi user Leaver. | Không thực hiện/trả kết quả trái policy lúc execution/download. |
-| A31 | Presigned URL cũ được dùng sau revoke. | Theo TTL/revocation contract; ghi coverage gap nếu không chặn kịp. |
-| A32 | Object ACL trực tiếp còn grant dù group đã remove. | Không còn effective permission ngoài ngoại lệ. |
-| A33 | Hai requests cùng approve một invoice đồng thời. | Không double-approve, kiểm trạng thái và quyền tại commit. |
-| A34 | Test negative trả 503 vì service lỗi. | Không tính PASS authorization; kiểm positive control. |
-| A35 | Một controller bị bỏ annotation quyền khi refactor. | API integration regression bắt bypass. |
-| A36 | Exception quyền tạm đã hết hạn. | DENY sau mốc expiry, audit đúng. |
-| A37 | Token có role từ header client tự khai. | Không dùng header không tin cậy làm quyết định. |
-| A38 | Người dùng đúng quyền nhưng bị sai policy context. | Trả trạng thái hợp lý, log nguyên nhân và tránh false deny kéo dài. |
-| A39 | Service A có admin quyền gọi Service B nhưng user caller thiếu quyền. | Không bị confused deputy; phân biệt actor và service. |
-| A40 | Account mới Joiner chưa đến ngày hiệu lực. | Chưa được sử dụng quyền nghiệp vụ, kể cả đã pre-provision. |
+| A01 | User with valid role reads valid same-tenant resource. | ALLOW, right data, no excess access. |
+| A02 | User lacking role reads same-tenant resource. | DENY, no data leaked. |
+| A03 | User with role accesses other-tenant resource. | DENY via tenant isolation. |
+| A04 | User A reads User B's object under owner-only policy. | DENY BOLA. |
+| A05 | Regular user calls admin role-assignment API. | DENY BFLA. |
+| A06 | Viewer user sends PATCH/DELETE instead of GET. | DENY even when hidden in frontend. |
+| A07 | User calls bulk endpoint including one forbidden ID. | Forbidden object neither returned nor mutated; rest follows contract. |
+| A08 | Search/list filters/pagination aim at another tenant. | Leak zero unauthorized records or metadata. |
+| A09 | PDF/CSV export covers out-of-scope resources. | Zero forbidden rows/columns/data in artifact. |
+| A10 | APPROVE requested on DRAFT resource. | DENY if workflow approves only PENDING. |
+| A11 | Requester self-approves own invoice. | DENY per SoD, zero side effects written. |
+| A12 | Approver role expired while token remains unexpired. | DENY per timestamp and revocation SLA. |
+| A13 | User lacks trusted `tenantId` in security context. | DENY/fail-safe, never wildcard. |
+| A14 | Body sends `isAdmin=true` or another `ownerId`. | Server ignores/rejects mass assignment. |
+| A15 | JWT has wrong audience or issuer. | Token verifier rejects request. |
+| A16 | OIDC ID token submitted in place of access token. | API rejects wrong token type. |
+| A17 | Valid access token has scope yet lacks business role. | DENY at authorization layer. |
+| A18 | Leaver uses access token issued before departure. | Blocked per SLA and RS mechanisms. |
+| A19 | IdP group removed while SaaS keeps direct role/ACL. | Detect drift; effective access no longer violates policy. |
+| A20 | Mover gets new role while old role triggers SoD conflict. | Zero window ALLOWing both conflicting rights. |
+| A21 | Stale Mover event arrives after Leaver. | Does not restore rights; revision/current-state protects. |
+| A22 | SCIM target returns success yet role fails readback. | Status stays unverified; retry/escalate. |
+| A23 | PDP times out accessing sensitive data. | Never auto-allow; distinguish technical fault from policy deny. |
+| A24 | Cached role stays stale after revocation. | Blocked within approved propagation/SLA threshold. |
+| A25 | Staging service token calls production API. | DENY audience/environment/trust mismatch. |
+| A26 | Userless workload token hits endpoint needing user delegation. | DENY or require valid delegation policy, never spoof user. |
+| A27 | User lost vault rights while retaining old client secret. | Detect credential risk and verify rotation/revocation per policy. |
+| A28 | Valid JWT signature, account currently suspended. | DENY business actions despite unexpired token. |
+| A29 | GraphQL nested field or mutation lacks role. | Neither exposes nor mutates unauthorized data. |
+| A30 | Async export executes after user Leaver. | Neither executes nor serves results against policy at runtime/download. |
+| A31 | Old presigned URL used post-revocation. | Obeys TTL/revocation contract; document coverage gap if unblocked. |
+| A32 | Direct object ACL grant remains despite group removal. | No effective permission outside approved exceptions. |
+| A33 | Two requests approve the same invoice concurrently. | No double-approval; verify state and rights at commit. |
+| A34 | Negative test returns 503 due to service fault. | Do not count as authorization PASS; check positive control. |
+| A35 | Refactor accidentally drops permission annotation on controller. | API integration regression catches bypass. |
+| A36 | Temporary permission exception expired. | DENY past expiry, audited properly. |
+| A37 | Token/role supplied via self-asserted client header. | Untrusted headers never govern decisions. |
+| A38 | Rightly privileged user hits broken policy context. | Safe status returned, root cause logged, prolonged false deny prevented. |
+| A39 | Admin-privileged Service A calls Service B while user caller lacks permission. | Prevents confused deputy; distinguishes actor and service. |
+| A40 | New Joiner account before effective date. | Cannot exercise business access yet, even if pre-provisioned. |
 
-### Cách dùng ma trận
+### How to Use the Matrix
 
-- Ánh xạ ID test tới **requirement, policy rule, API và owner**.
-- Chạy ít nhất một positive case và một negative case tương ứng cho các hành động quan trọng.
-- Đảm bảo dữ liệu test **phân biệt được** quyết định sai quyền với object không tồn tại.
-- Ghi **policy version, environment, client, expected/actual, thời điểm và evidence**.
-- Khi một case FAIL, xác định **PEP, PDP, PIP, token, cache hay dữ liệu nghiệp vụ** gây ra khác biệt.
-- Đối với JML, đo **verifiedAt** ở từng target, không chỉ trạng thái gửi request.
+- Map test IDs to **requirements, policy rules, APIs, and owners**.
+- Run at least one positive case and a matching negative case for critical actions.
+- Ensure test data **distinguishes** permission denial from missing objects.
+- Record **policy version, environment, client, expected/actual, timestamp, and evidence**.
+- When a case FAILs, isolate whether **PEP, PDP, PIP, token, cache, or business data** caused the mismatch.
+- For JML, measure **`verifiedAt`** at every target, not merely outbound request status.
 
-## 27. Những sai lầm thường gặp khi kiểm thử authorization
+## 27. Common Mistakes When Testing Authorization
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test user admin luôn thành công. | Không phát hiện quyền ngang hoặc quyền dọc bị mở. | Có principals role thấp, khác owner và khác tenant. |
-| Chỉ test UI ẩn menu. | API trực tiếp vẫn gọi được. | Kiểm PEP bằng HTTP/gRPC/GraphQL và các đường async. |
-| Dùng cùng policy code để tính expected. | Test sai theo code sai, tạo false confidence. | Tách oracle từ requirement/business matrix đã phê duyệt. |
-| Chỉ assert HTTP 403. | Request có thể đã ghi dữ liệu trước khi trả lỗi. | Assert DB/message/file và audit side effects. |
-| Dùng mock JWT cho mọi test. | Bỏ sót signature, issuer, audience hoặc token confusion. | Có bộ test JWT/introspection thực riêng. |
-| Coi 404/503 là deny an toàn. | Lỗi hạ tầng bị hiểu nhầm authorization. | Positive control và policy decision evidence. |
-| Chỉ kiểm IdP group membership. | Direct ACL, SaaS role, token hoặc session còn quyền. | Kiểm effective access ở tài nguyên và SP/RS. |
-| Bỏ qua account máy/service account. | Workload có đặc quyền không được test. | Test service identity, client scope và delegated access. |
-| Không tạo fixture nhiều tenant. | Cross-tenant BOLA khó phát hiện. | Cô lập ít nhất hai tenants với resource tương tự. |
-| Không kiểm event thứ tự đảo. | Quyền Leaver có thể bị cấp lại. | Test revision/idempotency, out-of-order replay. |
-| Không đo độ trễ revoke. | Mover/Leaver báo xong khi token vẫn dùng. | Test theo mốc effectiveAt và SLA. |
-| Chỉ kiểm chức năng sync HTTP. | SCIM trả success nhưng quyền không cập nhật. | Readback, reconciliation và permission probe. |
-| Test dùng dữ liệu/tokens thật. | Rò rỉ PII và credential, vi phạm quyền riêng tư. | Test identities, synthetic data, artifact redaction. |
-| Allow khi PDP lỗi để “giữ uptime”. | Lỗi phụ thuộc mở đường truy cập nhạy cảm. | Fail-safe policy và fault tests. |
-| Không có owner cho test gap. | Endpoint mới không được kiểm quyền. | Ownership matrix và release gate. |
+| Testing only admin users that always succeed. | Misses open horizontal or vertical privileges. | Include low-privilege, peer-owner, and cross-tenant principals. |
+| Testing only hidden UI menus. | Direct APIs remain callable. | Test PEP via HTTP/gRPC/GraphQL and async paths. |
+| Using policy code itself to compute expected results. | Tests share code bugs, yielding false confidence. | Derive oracle from approved business requirements/matrices. |
+| Asserting only HTTP 403. | Request might have mutated DB before returning error. | Assert DB/message/file and audit side effects. |
+| Using mock JWTs for all tests. | Misses signature, issuer, audience, or token confusion. | Maintain a separate real JWT/introspection validation suite. |
+| Treating 404/503 as safe deny. | Infrastructure errors mistaken for authorization. | Positive controls and policy decision evidence. |
+| Checking only IdP group membership. | Direct ACLs, SaaS roles, tokens, or sessions keep rights. | Verify effective access at resources and SP/RS. |
+| Skipping machine/service accounts. | Overprivileged workloads go untested. | Test service identities, client scopes, and delegated access. |
+| Lacking multi-tenant fixtures. | Cross-tenant BOLA stays hidden. | Isolate at least two tenants with matching resource structures. |
+| Skipping out-of-order event tests. | Leaver rights can be re-granted. | Test revisions/idempotency and out-of-order replay. |
+| Not measuring revocation lag. | Mover/Leaver marked done while tokens still work. | Test against `effectiveAt` and SLAs. |
+| Checking only HTTP sync status. | SCIM returns success while permissions lag. | Readback, reconciliation, and permission probes. |
+| Testing with real data/tokens. | PII and credential leaks, privacy violations. | Use test identities, synthetic data, and artifact redaction. |
+| Allowing on PDP errors to "keep uptime." | Dependency faults open sensitive access. | Fail-safe policies and fault-injection tests. |
+| Lacking owners for test gaps. | New endpoints ship unchecked. | Ownership matrix and release gates. |
 
-## 28. Checklist nghiệm thu authorization test suite
+## 28. Authorization Test Suite Acceptance Checklist
 
-Trước khi xem một bản triển khai authorization đạt yêu cầu, đối chiếu:
+Before treating an authorization implementation as satisfactory, verify:
 
-1. **Policy và phạm vi:** có tập requirement phiên bản hóa, action list và resource types được xác nhận không?
-2. **Trust của subject:** người dùng/workload có được xác minh ở IdP hoặc auth layer đúng issuer/audience/client không?
-3. **Role và attributes:** dữ liệu quyền xuất phát từ IGA/directory/PIP đáng tin hay từ client tự khai?
-4. **Allow và deny:** mỗi action nhạy cảm có cả positive control và negative test không?
-5. **BOLA/BFLA:** đã thử cross-owner, cross-tenant, low-to-high role, alternate HTTP methods chưa?
-6. **RBAC/ABAC/ReBAC:** nested grants, direct ACL, missing attribute, SoD và resource status được test chưa?
-7. **PEP coverage:** API, batch, GraphQL, background jobs, exports và admin paths đều có enforcement chưa?
-8. **No side effect on DENY:** DB, queue, files và downstream actions được xác minh không thay đổi chứ?
-9. **JML:** Joiner trước hiệu lực, Mover mất quyền cũ, Leaver bị chặn, rehire không tự phục hồi quyền cũ đã test chưa?
-10. **Phiên/token:** access token, refresh token, SSO session và local SaaS session được xét đúng ranh giới không?
-11. **SCIM và reconciliation:** readback và effective access tại các hệ thống đích có được kiểm chứng không?
-12. **Service accounts:** client credentials, vault, workload delegation và quyền gián tiếp có test không?
-13. **Fault handling:** PDP/PIP timeout, stale cache, out-of-order event, network partition và policy rollout được test chưa?
-14. **Tính đồng thời:** action nhạy cảm được bảo vệ trước race/TOCTOU và double-commit chưa?
-15. **CI/CD:** test bắt buộc tự động chạy, có owner, regression evidence và policy version không?
-16. **Audit/không lộ secrets:** quyết định được ghi đủ metadata nhưng không lưu token hay PII không cần thiết chứ?
-17. **Coverage gaps:** mọi endpoint/target chưa thể xác minh có owner, hạn và biện pháp bù trừ không?
-18. **Đóng kết quả:** chỉ báo **VERIFIED** khi các điều kiện bắt buộc có bằng chứng độc lập, không chỉ khi connector/API trả success chứ?
+1. **Policies and scope:** are versioned requirements, action lists, and resource types confirmed?
+2. **Subject trust:** are users/workloads verified at the IdP or auth layer with right issuer/audience/client?
+3. **Roles and attributes:** does permission data come from trusted IGA/directory/PIP sources rather than client claims?
+4. **Allow and deny:** does each sensitive action have both positive controls and negative tests?
+5. **BOLA/BFLA:** are cross-owner, cross-tenant, low-to-high roles, and alternate HTTP methods tested?
+6. **RBAC/ABAC/ReBAC:** are nested grants, direct ACLs, missing attributes, SoD, and resource states tested?
+7. **PEP coverage:** do APIs, batch, GraphQL, background jobs, exports, and admin paths all enforce checks?
+8. **No side effects on DENY:** are DB, queues, files, and downstream actions verified unchanged?
+9. **JML:** are pre-effective Joiner, Mover losing old rights, Leaver blocked, and Rehire not auto-restoring tested?
+10. **Sessions/tokens:** are access tokens, refresh tokens, SSO sessions, and local SaaS sessions tested at right boundaries?
+11. **SCIM and reconciliation:** are readbacks and effective access verified across target systems?
+12. **Service accounts:** are client credentials, vaults, workload delegation, and indirect rights tested?
+13. **Fault handling:** are PDP/PIP timeouts, stale caches, out-of-order events, network partitions, and policy rollouts tested?
+14. **Concurrency:** are sensitive actions protected from races/TOCTOU and double-commits?
+15. **CI/CD:** do mandatory tests run automatically with owners, regression evidence, and policy versions?
+16. **Audit/no secret leaks:** do decision logs record metadata without storing tokens or unnecessary PII?
+17. **Coverage gaps:** do unverified endpoints/targets have owners, deadlines, and compensating controls?
+18. **Closing outcomes:** is **VERIFIED** reported only with independent evidence rather than merely connector/API success codes?
 
-**Nguyên tắc nghiệm thu:** **ALLOW đúng** phải phục vụ nghiệp vụ; **DENY đúng** phải chặn cả truy cập lẫn side effects; và **quyền đã thu hồi** phải thực sự mất hiệu lực tại điểm thực thi theo mốc thời gian đã cam kết.
+**Acceptance principle:** **Right ALLOW** must serve business needs; **right DENY** must block both access and side effects; and **revoked permissions** must genuinely lose effect at enforcement points within committed timelines.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Một user có token hợp lệ và scope invoice.read có được phép đọc mọi invoice không?
+**Q1.** Can a user with a valid token and scope `invoice.read` read every invoice?
 
-**Trả lời:** Không. Resource Server còn phải kiểm tra role, tenant, owner/quan hệ, trạng thái resource và chính sách hiện hành. Scope không thay thế business authorization.
+**A:** No. The Resource Server must also check role, tenant, owner/relationships, resource state, and current policy. Scopes do not replace business authorization.
 
-**Câu 2.** Kiểm thử ẩn nút “Xóa user” cho role Viewer đã đủ chưa?
+**Q2.** Is testing that the "Delete user" button is hidden for Viewer sufficient?
 
-**Trả lời:** Chưa. Cần gọi backend/admin endpoint với principal Viewer trong môi trường kiểm thử và xác minh yêu cầu bị từ chối **trước** khi có side effects.
+**A:** No. Call the backend/admin endpoint with a Viewer principal in a test environment and verify the request is rejected **before** any side effects occur.
 
-**Câu 3.** BOLA khác BFLA thế nào?
+**Q3.** How does BOLA differ from BFLA?
 
-**Trả lời:** BOLA xảy ra khi chủ thể có thể truy cập **object không được phép** dù endpoint/action có thể hợp lệ. BFLA xảy ra khi user gọi được **chức năng** dành cho role cao hơn. Một ứng dụng có thể mắc cả hai.
+**A:** BOLA occurs when a subject accesses an **unauthorized object** even if the endpoint/action is valid. BFLA occurs when a user invokes a **function** reserved for higher roles. An app can suffer from both.
 
-**Câu 4.** Vì sao một HTTP 404 không chứng minh test authorization đạt?
+**Q4.** Why doesn't an HTTP 404 prove an authorization test passed?
 
-**Trả lời:** Object có thể không tồn tại hoặc URL sai; chưa chắc policy đã từ chối. Cần fixture tồn tại, positive control và bằng chứng decision/no side effect.
+**A:** The object might not exist or the URL might be wrong, rather than policy denying it. You need existing fixtures, positive controls, and evidence of decision/no side effects.
 
-**Câu 5.** User Mover đã bị gỡ nhóm Sales ở IdP. Vì sao vẫn cần gọi CRM API để kiểm?
+**Q5.** A Mover user was removed from the Sales group in the IdP. Why still call the CRM API to test?
 
-**Trả lời:** CRM có thể còn direct role, ACL, group cache, session hoặc token đã cấp. Chỉ kiểm group IdP không chứng minh **effective access** ở CRM đã mất.
+**A:** The CRM may hold direct roles, ACLs, group caches, sessions, or issued tokens. Checking only IdP groups does not prove **effective access** in CRM is gone.
 
-**Câu 6.** Quyết định khi PDP timeout có nên mặc định ALLOW để tránh làm gián đoạn dịch vụ?
+**Q6.** Should decisions default to ALLOW when the PDP times out to avoid disrupting services?
 
-**Trả lời:** Không nên mặc định. Cần fallback/fail-safe theo policy đã phê duyệt, thường từ chối hành động nhạy cảm nếu không thể xác minh quyền; đồng thời phân biệt outage với deny do policy.
+**A:** No. Follow approved fallback/fail-safe policies, normally denying sensitive actions when permissions cannot be verified, while distinguishing outages from policy denials.
 
-**Câu 7.** Vì sao kiểm thử với service account khác user thường?
+**Q7.** Why does testing service accounts differ from regular users?
 
-**Trả lời:** Workload có thể dùng Client Credentials hoặc managed identity, không có người dùng tương tác. Nó phải có client/workload policy, tenant/scope riêng và không được suy ra user role từ một token máy.
+**A:** Workloads may use Client Credentials or managed identities with no interactive user. They need separate client/workload policies, tenants/scopes, and must not derive human user roles from machine tokens.
 
-**Câu 8.** Unit test policy PASS nhưng endpoint thực tế không gọi policy, kết quả có an toàn không?
+**Q8.** Policy unit tests PASS, yet the actual endpoint skips calling the policy. Is the result safe?
 
-**Trả lời:** Không. Cần integration/API tests để chứng minh mọi PEP thực thi check, kể cả các alternate endpoints và background code paths.
+**A:** No. Integration/API tests are required to prove every PEP enforces checks, including alternate endpoints and background code paths.
 
-**Câu 9.** Nếu người dùng bị thu hồi quyền trong khi một job export đang chờ xử lý, quyền cần kiểm ở đâu?
+**Q9.** If a user's permissions are revoked while an export job is queued, where must permissions be checked?
 
-**Trả lời:** Tùy hợp đồng nghiệp vụ và rủi ro, thường cần kiểm lúc tạo job và/hoặc lúc thực thi, tạo artifact, tải kết quả. Test phải xác minh quyền không tồn tại quá thời hạn cho phép.
+**A:** Depending on business contract and risk, checks are typically needed at job creation and/or execution, artifact generation, and download. Tests must prove access does not outlive allowed windows.
 
-**Câu 10.** Có thể đánh dấu Leaver VERIFIED khi SCIM trả HTTP 204 nhưng refresh token còn dùng được không?
+**Q10.** Can Leaver be marked VERIFIED when SCIM returns HTTP 204 while refresh tokens still work?
 
-**Trả lời:** Không. Kết quả SCIM là một phần của quy trình. Phải kiểm credential, phiên và quyền thực tế tại AS/RS hoặc SaaS theo phạm vi và SLA.
+**A:** No. SCIM status is only part of the workflow. Check credentials, sessions, and effective access at the AS/RS or SaaS per scope and SLA.
 
-**Câu 11.** Vì sao role mới có thể làm decision bị DENY dù user có thêm quyền?
+**Q11.** Why can adding a new role cause a decision to become DENY even though the user gained rights?
 
-**Trả lời:** Một số chính sách có **Separation of Duties** hoặc explicit deny. Thêm role gây xung đột không nhất thiết khiến permission tăng đơn điệu; test phải dựa vào rule đúng.
+**A:** Some policies enforce **Separation of Duties** or explicit denies. Adding a conflicting role does not necessarily increase permissions monotonically; tests must follow exact rules.
 
-**Câu 12.** Kết quả authorization test nên ghi gì để có ích cho kiểm toán?
+**Q12.** What should authorization test results log to aid auditing?
 
-**Trả lời:** Test case, policy version, trusted principal reference, action/resource, environment, expected/actual, reason code, timestamp, correlation ID và trạng thái side effects. Không lưu mật khẩu, access token hay private key thật.
+**A:** Test case, policy version, trusted principal reference, action/resource, environment, expected/actual, reason code, timestamp, correlation ID, and side-effect state. Never store real passwords, access tokens, or private keys.
 
 ---
 
-**Ghi nhớ:** **Kiểm thử authorization là chứng minh mỗi yêu cầu có đúng quyền trên đúng tài nguyên, đúng tenant và đúng thời điểm – không chỉ kiểm tra người dùng đã đăng nhập.** Chiến lược vững chắc bắt đầu từ **ma trận Subject–Action–Resource–Context**, kiểm cả **ALLOW và DENY**, test **BOLA/BFLA, RBAC/ABAC/ReBAC, session/token, workload và mọi đường API**, đồng thời đối soát trạng thái **Joiner–Mover–Leaver** tại các điểm thực thi. Chỉ khi quyền cũ thực sự bị chặn, quyền mới không vượt phê duyệt và mọi kết quả có bằng chứng an toàn, tổ chức mới kiểm soát được **quyền truy cập tồn dư**.
+**Key Takeaways:** **Authorization testing proves every request has the right permissions on the right resource, right tenant, and right time—not just that the user logged in.** A strong strategy starts from the **Subject–Action–Resource–Context matrix**, tests both **ALLOW and DENY**, covers **BOLA/BFLA, RBAC/ABAC/ReBAC, sessions/tokens, workloads, and all API paths**, and reconciles **Joiner–Mover–Leaver** state at enforcement points. Only when old rights are truly blocked, new rights stay within approvals, and every result carries safe evidence does an organization keep **residual access** under control.

@@ -1,170 +1,170 @@
-# Kiểm kê service identity trong IAM: Nhìn thấy, xác định chủ sở hữu và quản trị danh tính máy
+# Service Identity Inventory in IAM: Visibility, Ownership, and Machine Identity Governance
 
-**Kiểm kê service identity** (*service identity inventory*) là việc **phát hiện, định danh, chuẩn hóa, liên kết và duy trì danh sách đáng tin về những danh tính không phải người dùng** đang được ứng dụng, dịch vụ, máy chủ, container, pipeline hoặc tác vụ tự động sử dụng để xác thực và truy cập tài nguyên. Một bản kiểm kê hữu ích không chỉ trả lời **“có bao nhiêu tài khoản dịch vụ?”**, mà còn chỉ ra **danh tính này thuộc workload nào, ai chịu trách nhiệm, nó xác thực bằng gì, được quyền làm gì, hoạt động ở đâu, có còn cần thiết và khi nào phải được thu hồi**.
+**Service identity inventory** is the practice of **discovering, identifying, normalizing, correlating, and maintaining a trusted catalog of non-human identities** used by applications, services, servers, containers, pipelines, or automated tasks to authenticate and access resources. A useful inventory does not merely answer **"how many service accounts exist?"**—it also shows **which workload this identity belongs to, who is accountable, how it authenticates, what permissions it holds, where it runs, whether it is still needed, and when it must be revoked**.
 
-Ví dụ, hệ thống báo cáo có pipeline `report-sync-prod` dùng một service principal để gọi Reporting API. Pipeline còn có một Kubernetes ServiceAccount và lấy secret từ vault. Nếu kiểm kê chỉ ghi “có một user tên report-sync”, đội IAM có thể bỏ sót **hai danh tính kỹ thuật, nhiều credential và một số grant** cùng liên quan đến một workload. Khi nhân viên sở hữu pipeline nghỉ việc, doanh nghiệp có nguy cơ để lại API key không owner hoặc xóa nhầm principal khiến báo cáo production ngừng hoạt động. Kiểm kê đúng sẽ liên kết các thực thể này mà không đánh đồng chúng.
+For example, a reporting system has a `report-sync-prod` pipeline using a service principal to call the Reporting API. The pipeline also has a Kubernetes `ServiceAccount` and fetches secrets from a vault. If the inventory records only "one user named `report-sync`," the IAM team may miss **two technical identities, multiple credentials, and several grants** tied to that single workload. When the employee owning the pipeline resigns, the enterprise risks leaving an unowned API key behind or mistakenly deleting a principal and breaking production reporting. Proper inventory links these entities without conflating them.
 
-Bài thuộc chương **Service identity** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Module tập trung vào quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, rà soát và thu hồi khi thay đổi vai trò. Kiểm kê service identity là nền tảng để kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm các quyền tồn dư trong hệ thống tự động.
+This lesson belongs to the **Service identity** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. The module focuses on identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verification, account creation, provisioning, review, and revocation upon role changes. Service identity inventory is the foundation connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access across automated systems.
 
-Sau bài học, bạn có thể thiết kế phạm vi kiểm kê danh tính máy; phân biệt danh tính, tài khoản, credential, role và workload; xác định nguồn dữ liệu và khóa định danh; xây dựng bản ghi inventory có chủ sở hữu; phát hiện principal mồ côi, secret cũ và đặc quyền rộng; đối soát quyền mong đợi–quan sát được–hiệu lực; tổ chức quy trình đăng ký, review và decommission; đồng thời triển khai kiểm soát khi chủ sở hữu con người Joiner–Mover–Leaver.
+After this lesson, you will be able to define machine-identity inventory scope; distinguish identity, account, credential, role, and workload; identify data sources and identifier keys; build owned inventory records; detect orphan principals, stale secrets, and broad privileges; reconcile desired–observed–effective permissions; organize registration, review, and decommission workflows; and enforce controls when human owners undergo Joiner–Mover–Leaver.
 
-## 1. Vì sao phải kiểm kê danh tính dịch vụ?
+## 1. Why inventory service identities?
 
-Trong nhiều tổ chức, số **non-human identities (NHI)** có thể rất lớn vì mỗi ứng dụng, job, môi trường và tích hợp cần tự xác thực. Danh tính máy thường không xuất hiện trong danh sách nhân viên, không có manager HR trực tiếp và có thể được tạo bằng Terraform, CI/CD, giao diện cloud hoặc thao tác thủ công trên target.
+In many organizations, the number of **non-human identities (NHI)** can grow large because every app, job, environment, and integration needs to authenticate. Machine identities rarely appear in employee directories, lack a direct HR manager, and can be created via Terraform, CI/CD, cloud consoles, or manual target-side changes.
 
-Những rủi ro tiêu biểu:
+Typical risks:
 
-- **Không thấy hết:** service account cục bộ, application principal, API client hoặc robot account không nằm trong IdP trung tâm.
-- **Không rõ owner:** người tạo đã chuyển nhóm hoặc nghỉ việc; không ai biết principal còn phục vụ gì.
-- **Credential sống lâu:** password/API key/service principal secret chưa xoay vòng, không còn ai biết đang dùng ở đâu.
-- **Quyền quá rộng:** job chỉ cần ghi báo cáo nhưng có role admin toàn tenant.
-- **Dùng chung danh tính:** nhiều workload sử dụng một account/key, gây khó quy trách nhiệm và thu hồi.
-- **Drift:** IaC/policy khai báo một scope nhưng grant trực tiếp tại target rộng hơn.
-- **Không có thời hạn:** principal dùng cho PoC vẫn còn quyền production sau khi dự án kết thúc.
-- **Khó offboard:** nhân viên Leaver nhưng credential họ từng biết hoặc sở hữu vẫn hoạt động.
-- **Ảo giác an toàn:** account không thấy dùng trong log, nhưng telemetry thiếu hoặc quyền vẫn có thể bị khai thác.
+- **Incomplete visibility:** local service accounts, application principals, API clients, or robot accounts sit outside the central IdP.
+- **Unclear ownership:** the creator transferred teams or left; nobody knows what the principal still serves.
+- **Long-lived credentials:** passwords/API keys/service principal secrets go unrotated, with nobody knowing where they are used.
+- **Overly broad permissions:** a job needing only report writes holds tenant-wide admin roles.
+- **Shared identities:** multiple workloads share one account/key, hindering attribution and revocation.
+- **Drift:** IaC/policies declare one scope while direct target grants are wider.
+- **No expiration:** PoC principals keep production access long after the project ends.
+- **Hard offboarding:** an employee hits Leaver yet credentials they knew or owned keep working.
+- **False sense of security:** an account shows no usage in logs, yet telemetry is missing or permissions remain exploitable.
 
-**Kiểm kê không tự thay thế bảo vệ credential hay authorization.** Nó tạo ra **khả năng quan sát và quyền sở hữu rõ ràng** để các biện pháp cấp quyền, giám sát, luân chuyển khóa và thu hồi được thực thi đúng.
+**Inventory does not replace credential protection or authorization on its own.** It establishes **visibility and clear ownership** so provisioning, monitoring, key rotation, and revocation can execute accurately.
 
-### 1.1. Câu hỏi một inventory phải trả lời được
+### 1.1. Questions an inventory must answer
 
-| Câu hỏi | Ví dụ câu trả lời có thể kiểm chứng |
+| Question | Example verifiable answer |
 | --- | --- |
-| Đây là danh tính nào? | `spn-report-sync-prod`, immutable principal ID của cloud tenant |
-| Nó phục vụ workload nào? | `report-sync`, deployment production, runbook được duyệt |
-| Ai chịu trách nhiệm? | Đội Analytics Platform; owner và người dự phòng |
-| Nó sống ở đâu? | Cloud account A, Kubernetes namespace `reporting` |
-| Xác thực bằng gì? | Workload federation hoặc credential reference trong vault |
-| Có quyền gì? | `reports.write` chỉ cho `org-17` |
-| Quyền đến từ đâu? | IaC role assignment và approved service onboarding |
-| Có còn được dùng? | Last-seen API event với nguồn telemetry và độ tin cậy |
-| Có đúng least privilege? | Desired–observed–effective permission đã đối soát |
-| Khi nào phải đánh giá lại? | Review due date hoặc sự kiện thay đổi owner/deployment |
-| Làm sao thu hồi? | Target-specific deprovision + credential revoke + readback |
+| Which identity is this? | `spn-report-sync-prod`, immutable principal ID of the cloud tenant |
+| Which workload does it serve? | `report-sync`, production deployment, approved runbook |
+| Who is accountable? | Analytics Platform team; primary owner and backup |
+| Where does it live? | Cloud account A, Kubernetes namespace `reporting` |
+| How does it authenticate? | Workload federation or credential reference in vault |
+| What permissions does it have? | `reports.write` for `org-17` only |
+| Where do permissions come from? | IaC role assignment and approved service onboarding |
+| Is it still used? | Last-seen API event with telemetry source and confidence |
+| Does it follow least privilege? | Reconciled desired–observed–effective permissions |
+| When must it be re-evaluated? | Review due date or owner/deployment change event |
+| How is it revoked? | Target-specific deprovisioning + credential revoke + readback |
 
-**Một hàng trong spreadsheet chỉ có tên, password và ghi chú “dùng production” không phải inventory phù hợp**. Không nên lưu mật khẩu/secret thô trong bảng kiểm kê.
+**A spreadsheet row containing only a name, a password, and a note saying "used in production" is not a proper inventory**. Never store raw passwords/secrets in inventory tables.
 
-## 2. Service identity là gì? Đừng đánh đồng mọi thực thể
+## 2. What is service identity? Do not conflate every entity
 
-**Service identity** là danh tính được dùng để chứng minh **một dịch vụ, workload hoặc chương trình tự động là ai** khi gọi hệ thống khác. Tên gọi và cơ chế có thể khác nhau theo nền tảng.
+**Service identity** is an identity used to prove **who a service, workload, or automated program is** when calling another system. Names and mechanisms vary by platform.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Workload** | Phần mềm/tác vụ đang chạy | `report-sync`, `payment-worker` |
-| **Service identity / principal** | Chủ thể được hệ thống tin cậy định danh | Cloud service principal, managed identity |
-| **Service account** | Tài khoản dành cho chương trình hoặc dịch vụ | Account DB/OS, Kubernetes ServiceAccount |
-| **Credential** | Phương tiện chứng minh danh tính | Password, secret, private key, certificate, token |
-| **Session** | Trạng thái xác thực hoặc sử dụng tại thời điểm cụ thể | Cloud STS session, DB connection, OAuth token |
-| **Role/entitlement** | Những khả năng được cấp | `storage.objectViewer`, `billing.read` |
-| **Grant/assignment** | Mối quan hệ cấp quyền có nguồn gốc | Principal được gán role vào một resource |
-| **Human owner** | Người chịu trách nhiệm quản trị | Kỹ sư trực thuộc đội nền tảng |
-| **Technical owner team** | Đội quản lý vòng đời service | `platform-analytics` |
-| **Resource/permission owner** | Bên quyết định quyền trên tài nguyên | Data owner hoặc API owner |
+| **Workload** | Running software/task | `report-sync`, `payment-worker` |
+| **Service identity / principal** | Subject identified by a trusted system | Cloud service principal, managed identity |
+| **Service account** | Account dedicated to a program or service | DB/OS account, Kubernetes `ServiceAccount` |
+| **Credential** | Means to prove identity | Password, secret, private key, certificate, token |
+| **Session** | Active authentication or usage state at a point in time | Cloud STS session, DB connection, OAuth token |
+| **Role/entitlement** | Granted capabilities | `storage.objectViewer`, `billing.read` |
+| **Grant/assignment** | Provenanced permission relationship | Principal assigned a role on a resource |
+| **Human owner** | Person accountable for governance | Engineer in a platform team |
+| **Technical owner team** | Team managing service lifecycle | `platform-analytics` |
+| **Resource/permission owner** | Party deciding permissions on resources | Data owner or API owner |
 
-**Một workload có thể dùng nhiều service identities**, và một identity có thể được tái sử dụng bởi nhiều workload (điều thường cần hạn chế). Một service identity cũng có thể có **nhiều credential đang hoạt động** trong thời gian rotation. Vì vậy không được mặc định quan hệ 1:1 cho mọi trường hợp.
+**One workload may use multiple service identities**, and one identity may be reused across multiple workloads (something generally worth restricting). A service identity can also have **multiple active credentials** during rotation. Therefore, never assume a 1:1 relationship across all cases.
 
-### 2.1. Những nhóm identity thường gặp
+### 2.1. Common identity categories
 
-- **OS/domain service account:** account Linux/Windows hoặc directory được daemon, service hay scheduled task dùng.
-- **Directory/IdP application principal:** ứng dụng hoặc service principal được đăng ký để xác thực, gọi API và nhận quyền.
-- **OAuth/OIDC client:** danh tính client được nhận diện qua `client_id`; tùy loại client có thể dùng secret, private key, mTLS hoặc cơ chế khác.
-- **Cloud workload identity:** service account, managed identity hoặc IAM principal gắn với workload.
-- **Kubernetes ServiceAccount:** danh tính Kubernetes API của pod/workload, thường đi kèm token gắn với audience và lifetime theo cơ chế cluster.
-- **CI/CD runner, automation bot, integration user:** principal phục vụ build, deploy, đồng bộ hoặc kết nối SaaS.
-- **Database user/role cho ứng dụng:** danh tính DB để kết nối và truy cập schema.
-- **Certificate-based identity:** workload được xác thực qua chứng chỉ, chẳng hạn dịch vụ dùng mTLS.
-- **Federated workload identity:** workload lấy credential ngắn hạn dựa trên quan hệ tin cậy với issuer ngoài thay vì giữ secret dài hạn.
-- **Robot account trong SaaS:** account dùng tích hợp khi sản phẩm chưa hỗ trợ machine principal chuyên biệt.
+- **OS/domain service account:** Linux/Windows or directory account used by daemons, services, or scheduled tasks.
+- **Directory/IdP application principal:** registered application or service principal authenticating, calling APIs, and receiving permissions.
+- **OAuth/OIDC client:** client identity identified by `client_id`; depending on client type, may use secrets, private keys, mTLS, or other mechanisms.
+- **Cloud workload identity:** service account, managed identity, or IAM principal attached to a workload.
+- **Kubernetes `ServiceAccount`:** Kubernetes API identity for pods/workloads, often paired with audience- and lifetime-bound tokens per cluster mechanics.
+- **CI/CD runner, automation bot, integration user:** principal serving builds, deployments, syncs, or SaaS connectors.
+- **Application database user/role:** DB identity for connecting and accessing schemas.
+- **Certificate-based identity:** workload authenticated via certificates, e.g., mTLS services.
+- **Federated workload identity:** workload obtaining short-lived credentials via trust with an external issuer instead of holding long-lived secrets.
+- **SaaS robot account:** integration account used when products lack dedicated machine principals.
 
-**Một tài khoản người dùng thông thường bị script tái sử dụng không tự biến thành service identity được thiết kế tốt.** Nếu automation dùng username/password của nhân viên, inventory phải phát hiện kiểu sử dụng này như **rủi ro attribution và credential lifecycle** để có kế hoạch tách sang danh tính máy đúng chuẩn.
+**An ordinary human user account reused by scripts does not automatically become a well-designed service identity.** If automation uses an employee's username/password, inventory must flag it as an **attribution and credential-lifecycle risk** so it can migrate to a proper machine identity.
 
-### 2.2. Human identity và service identity khác gì?
+### 2.2. How do human identity and service identity differ?
 
-| Chiều so sánh | Human identity | Service/workload identity |
+| Comparison dimension | Human identity | Service/workload identity |
 | --- | --- | --- |
-| Chủ thể | Người lao động, nhà thầu, đối tác | Ứng dụng, job, máy, service |
-| Nguồn vòng đời | HRIS, contractor/partner registry | Service catalog, CMDB, IaC, deployment registry |
-| Xác thực | Passkey/MFA/SSO, tùy policy | Credential, workload attestation, federation, mTLS |
-| Review quyền | Manager + app/data owner | Workload owner + API/resource owner |
-| Tần suất thay đổi | Theo JML, dự án, vai trò | Theo deployment, service lifecycle, rotation, environment |
-| Thu hồi | Offboarding và target deprovisioning | Decommission workload, revoke trust/credential/grants |
-| Audit | Ai thực hiện hành động? | Workload nào, run nào, ai khởi tạo/phê duyệt? |
-| Rủi ro | Privilege creep sau Mover | Orphan principal/secret lâu đời, reuse và drift |
+| Subject | Employees, contractors, partners | Applications, jobs, machines, services |
+| Lifecycle source | HRIS, contractor/partner registry | Service catalog, CMDB, IaC, deployment registry |
+| Authentication | Passkey/MFA/SSO, per policy | Credentials, workload attestation, federation, mTLS |
+| Access review | Manager + app/data owner | Workload owner + API/resource owner |
+| Change cadence | Per JML, project, job role | Per deployment, service lifecycle, rotation, environment |
+| Revocation | Offboarding and target deprovisioning | Decommission workload, revoke trust/credentials/grants |
+| Audit | Who performed the action? | Which workload, which run, who initiated/approved? |
+| Risk | Privilege creep after Mover | Orphan principals / long-lived secrets, reuse, and drift |
 
-**SSO tương tác và MFA của con người không phải công thức bắt buộc cho mọi workload**. Thay vì yêu cầu bot tự điền OTP, nên dùng hình thức xác thực máy phù hợp và tránh biến tài khoản nhân viên thành credential dùng chung.
+**Interactive SSO and human MFA are not a mandatory recipe for every workload**. Instead of forcing bots to enter OTPs, use appropriate machine authentication and avoid turning employee accounts into shared credentials.
 
-## 3. Phạm vi kiểm kê: Không chỉ principal có trong IdP
+## 3. Inventory scope: beyond principals in the IdP
 
-Một inventory đầy đủ cần xác định **hệ thống nào được xem là nguồn đối tượng** và **hệ thống nào là nguồn bằng chứng sử dụng**.
+A complete inventory must define **which systems serve as object sources** and **which systems serve as usage-evidence sources**.
 
-| Bề mặt | Có thể tìm thấy | Tín hiệu hữu ích |
+| Surface | Discoverable items | Useful signals |
 | --- | --- | --- |
 | **IdP / directory** | Application registrations, service principals, domain service accounts, groups | Principal ID, grants, owner, status |
-| **Cloud IAM** | Managed identities, IAM service accounts, roles, bindings, trust relationships | Resource scope, policy, last-used nếu có |
-| **Kubernetes** | ServiceAccounts, RoleBindings, ClusterRoleBindings, token/secret references | Namespace, workload mapping, quyền API |
-| **OS / host** | Local/domain accounts dùng service, scheduled task identities | Service configuration, login policy, owner host |
-| **Database** | Application users, database roles, credential mapping | Schema/table privileges, connection records |
-| **CI/CD** | Runner identity, deployment service connections, environment credentials | Pipeline/repo/project, protected environments |
-| **Secrets manager / PKI** | Secret/key/certificate metadata, lease, rotation state | Credential reference, issuer, expiry, consumer |
+| **Cloud IAM** | Managed identities, IAM service accounts, roles, bindings, trust relationships | Resource scope, policies, last-used if available |
+| **Kubernetes** | `ServiceAccount`s, `RoleBinding`s, `ClusterRoleBinding`s, token/secret references | Namespace, workload mapping, API rights |
+| **OS / host** | Local/domain accounts running services, scheduled task identities | Service config, login policy, host owner |
+| **Database** | Application users, database roles, credential mappings | Schema/table privileges, connection records |
+| **CI/CD** | Runner identities, deployment service connections, environment credentials | Pipeline/repo/project, protected environments |
+| **Secrets manager / PKI** | Secret/key/certificate metadata, leases, rotation state | Credential ref, issuer, expiry, consumers |
 | **SaaS / integrations** | API clients, integration accounts, application permissions | App scope, owner, last activity |
-| **Service catalog / CMDB** | Workloads, environments, business services, owners | Purpose và dependency |
-| **IaC / GitOps** | Desired principals, assignments và trust policies | Source of truth cấu hình, drift |
-| **Audit / SIEM / API gateway** | Authentication and API usage | Last observed use, actor, credential ID nếu có |
-| **Network / service mesh** | Service-to-service identities và mTLS authorization | Workload-to-workload flows, certificate issuers |
+| **Service catalog / CMDB** | Workloads, environments, business services, owners | Purpose and dependencies |
+| **IaC / GitOps** | Desired principals, assignments, and trust policies | Configuration source of truth, drift |
+| **Audit / SIEM / API gateway** | Authentication and API usage | Last observed use, actor, credential ID if present |
+| **Network / service mesh** | Service-to-service identities and mTLS authorization | Workload-to-workload flows, certificate issuers |
 
-Không phải tất cả nền tảng đều hỗ trợ cùng API khám phá. Cũng **không phải mọi service identity đều được quản lý bởi SCIM**: SCIM chủ yếu cung cấp mô hình và giao thức cho user/group provisioning theo khả năng hệ thống, chứ không tự kiểm kê toàn bộ cloud IAM, credential hoặc workload runtime.
+Not all platforms expose identical discovery APIs. Nor is **every service identity managed by SCIM**: SCIM mainly provides user/group provisioning schemas and protocols depending on system support, rather than inventorying all cloud IAM, credentials, or workload runtimes.
 
-### 3.1. Inventory coverage là một chỉ số bắt buộc
+### 3.1. Inventory coverage is a mandatory metric
 
-Bản kiểm kê chỉ đáng tin khi ghi rõ:
-- Tenant, subscription, project, account, cluster, namespace và database đã quét.
-- Những nguồn được quyền đọc **đầy đủ**, nguồn chỉ đọc một phần.
-- Thời điểm thu thập và độ mới cho phép.
-- Các nguồn chưa có connector.
-- Lỗi phân trang, rate limit, ACL, timeout hoặc thiếu quyền đọc.
-- Các loại principal không được nguồn đó hỗ trợ liệt kê.
+An inventory is trustworthy only when it explicitly states:
+- Which tenants, subscriptions, projects, accounts, clusters, namespaces, and databases were scanned.
+- Which sources had **full** read access vs. partial read access.
+- Collection timestamps and acceptable freshness.
+- Sources lacking connectors.
+- Pagination errors, rate limits, ACL blocks, timeouts, or missing read permissions.
+- Principal types unsupported by a given source's listing APIs.
 
-**Không nhìn thấy một principal không có nghĩa nó không tồn tại** nếu connector không đủ quyền hoặc không quét mọi resource scope.
+**Not seeing a principal does not mean it does not exist** if the connector lacked permission or failed to scan all resource scopes.
 
-## 4. Mô hình dữ liệu: Bản ghi inventory tối thiểu
+## 4. Data model: minimum inventory record
 
-Một identity record nên tách **identity metadata** khỏi credential secret và runtime/session details.
+An identity record should separate **identity metadata** from credential secrets and runtime/session details.
 
-| Nhóm | Trường cần có | Ý nghĩa |
+| Group | Required fields | Meaning |
 | --- | --- | --- |
-| **Canonical identity** | `serviceIdentityId`, `principalType` | Khóa nội bộ ổn định và phân loại |
-| **Native identity** | `provider`, `tenant/account/project`, `nativePrincipalId` | Định danh ở nhà cung cấp |
-| **Tên và mô tả** | `displayName`, `purpose` | Dễ hiểu nhiệm vụ nghiệp vụ |
-| **Workload liên kết** | `workloadId`, `deploymentRef` | Principal phục vụ thành phần nào |
-| **Environment** | dev/staging/prod, region/cluster/namespace | Scope thực tế |
-| **Chủ sở hữu** | `ownerTeamId`, `technicalOwnerId`, `backupOwnerId` | Trách nhiệm giải trình |
-| **Nguồn quản trị** | `createdBySource`, `managedBy`, `iacRef` | Ai quản lý vòng đời |
-| **Trạng thái** | `lifecycleStatus`, `observedStatus` | Managed, orphan suspected, retired… |
-| **Quyền** | `entitlementRefs`, `grantSources`, `resourceScopes` | Khả năng và căn cứ cấp |
-| **Credential references** | `credentialIds`, `authMethod` | Credential tồn tại, không lưu giá trị bí mật |
-| **Trust configuration** | `issuer`, `audience`, `subjectConditions` | Ranh giới workload federation |
-| **Vòng đời** | `createdAt`, `lastReviewedAt`, `reviewDueAt`, `retireAfter` | Lịch quản trị |
-| **Hoạt động** | `lastObservedUseAt`, `telemetrySource`, `confidence` | Dùng khi nào, bằng chứng mạnh đến đâu |
-| **Thu thập** | `collectedAt`, `sourceVersion`, `completeness` | Tính cập nhật và chất lượng dữ liệu |
-| **Audit** | `correlationId`, `policyVersion`, `changeRef` | Truy vết quyết định và thay đổi |
+| **Canonical identity** | `serviceIdentityId`, `principalType` | Stable internal key and classification |
+| **Native identity** | `provider`, `tenant/account/project`, `nativePrincipalId` | Provider-side identifier |
+| **Name and description** | `displayName`, `purpose` | Human-readable business mission |
+| **Linked workload** | `workloadId`, `deploymentRef` | Which component the principal serves |
+| **Environment** | dev/staging/prod, region/cluster/namespace | Actual operational scope |
+| **Ownership** | `ownerTeamId`, `technicalOwnerId`, `backupOwnerId` | Accountability |
+| **Governance source** | `createdBySource`, `managedBy`, `iacRef` | Who manages the lifecycle |
+| **Status** | `lifecycleStatus`, `observedStatus` | Managed, orphan suspected, retired… |
+| **Permissions** | `entitlementRefs`, `grantSources`, `resourceScopes` | Capabilities and grant basis |
+| **Credential references** | `credentialIds`, `authMethod` | Existing credentials without storing secret values |
+| **Trust configuration** | `issuer`, `audience`, `subjectConditions` | Workload federation boundaries |
+| **Lifecycle** | `createdAt`, `lastReviewedAt`, `reviewDueAt`, `retireAfter` | Governance schedule |
+| **Activity** | `lastObservedUseAt`, `telemetrySource`, `confidence` | When used and strength of evidence |
+| **Collection** | `collectedAt`, `sourceVersion`, `completeness` | Data freshness and quality |
+| **Audit** | `correlationId`, `policyVersion`, `changeRef` | Decision and change traceability |
 
-**Không lưu raw password, access token, refresh token, private key hay certificate private material trong inventory**. Lưu tham chiếu đã phân quyền tới vault/PKI/credential metadata là đủ cho mục đích quản trị.
+**Never store raw passwords, access tokens, refresh tokens, private keys, or certificate private material in the inventory**. Storing access-controlled references to vault/PKI/credential metadata suffices for governance.
 
-### 4.1. Đừng lấy displayName làm khóa
+### 4.1. Never use `displayName` as a primary key
 
-Các tên `report-sync`, `svc-prod`, `default` có thể trùng trên nhiều tenant/project/namespace. Email alias hoặc client display name có thể đổi. Khóa ổn định nên bao gồm **native immutable ID + security boundary** phù hợp với loại principal, và một canonical ID riêng của inventory.
+Names like `report-sync`, `svc-prod`, or `default` can collide across tenants/projects/namespaces. Email aliases or client display names can change. Stable keys should combine **native immutable ID + security boundary** suited to the principal type, alongside an inventory-managed canonical ID.
 
-Ví dụ:
+For example:
 - Cloud principal: provider + tenant/account ID + object/principal ID.
-- Kubernetes ServiceAccount: cluster identity + namespace + ServiceAccount name, cộng **native UID** nếu cần phân biệt một object bị xóa/tạo lại cùng tên.
+- Kubernetes `ServiceAccount`: cluster identity + namespace + `ServiceAccount` name, plus **native UID** to distinguish recreated objects with the same name.
 - Database account: database instance/cluster + native user identifier.
-- OAuth client: authorization server/issuer + client ID theo mô hình sản phẩm.
+- OAuth client: authorization server/issuer + client ID per product model.
 
-**Không giả định client ID hoặc username là duy nhất trên toàn doanh nghiệp.**
+**Never assume client IDs or usernames are globally unique across an enterprise.**
 
-## 5. Ví dụ inventory record có cấu trúc
+## 5. Structured inventory record example
 
-Đây là **mẫu YAML thiết kế**, không phải định dạng bắt buộc của cloud, SCIM hoặc một sản phẩm IAM:
+This is an **illustrative design YAML**, not a mandatory schema for cloud providers, SCIM, or any specific IAM product:
 
 ```yaml
 serviceIdentityId: nhi-000842
@@ -212,11 +212,11 @@ observation:
   completeness: VERIFIED_FOR_SCANNED_SCOPE
 ```
 
-Với `auth.method=WORKLOAD_FEDERATION`, không có nghĩa hệ thống “không có credential”: token và trust relationship vẫn tồn tại, nhưng tổ chức có thể **giảm secret tĩnh phải lưu và luân chuyển**. Inventory cần biết issuer, subject/audience constraints và nơi principal được phép sử dụng federation.
+`auth.method=WORKLOAD_FEDERATION` does not mean the system has "no credentials": tokens and trust relationships still exist, though the organization **reduces static secrets requiring storage and rotation**. The inventory must track issuer, subject/audience constraints, and where the principal can use federation.
 
-### 5.1. Mối quan hệ nên lưu riêng
+### 5.1. Store relationships separately
 
-Với hệ thống lớn, một bảng/collection identity khó biểu diễn hết các quan hệ nhiều–nhiều. Có thể mô hình hóa:
+In large systems, a single flat table/collection struggles to represent many-to-many relationships. Model them explicitly:
 
 ```mermaid
 flowchart LR
@@ -231,56 +231,56 @@ flowchart LR
     APPROVAL[Access approval / policy] -->|authorizes| GRANT
 ```
 
-Nhờ tách quan hệ, khi một service principal phục vụ hai deployment, inventory không phải sao chép thành “hai principal khác nhau”. Nhưng việc **dùng chung một principal** cần được đánh giá về least privilege và khả năng thu hồi độc lập.
+By separating relationships, when one service principal serves two deployments, the inventory avoids duplicating it as "two different principals." Still, **sharing one principal** must be evaluated for least privilege and independent revocability.
 
-## 6. Quy trình khám phá ban đầu: Chọn nguồn có thẩm quyền
+## 6. Initial discovery workflow: picking authoritative sources
 
-Một inventory đáng tin không nên chỉ import một danh sách tên từ CSV. Nên kết hợp:
+A trustworthy inventory should not merely import a CSV list of names. Combine:
 
-1. **Service/workload catalog:** các workload được phê duyệt đang cần identity gì?
-2. **Target discovery:** những principal thực sự tồn tại ở directory/cloud/DB/SaaS/host?
-3. **Credential discovery bằng metadata:** vault/PKI/secret manager có credential nào gắn với principal?
-4. **Authorization discovery:** principal được gán role/permission ở tài nguyên nào?
-5. **Runtime discovery:** deployment, pod, job, task hoặc service connection dùng identity đó?
-6. **Audit discovery:** những principal nào xuất hiện trong authentication/API events?
-7. **Ownership reconciliation:** service principal nào chưa liên kết owner/workload rõ ràng?
+1. **Service/workload catalog:** which identities do approved workloads require?
+2. **Target discovery:** which principals actually exist in directories/clouds/DBs/SaaS/hosts?
+3. **Metadata-only credential discovery:** which credentials in vaults/PKI/secret managers tie to principals?
+4. **Authorization discovery:** which roles/permissions are assigned to principals on which resources?
+5. **Runtime discovery:** which deployments, pods, jobs, tasks, or service connections use those identities?
+6. **Audit discovery:** which principals appear in authentication/API events?
+7. **Ownership reconciliation:** which service principals lack clear owner/workload links?
 
-### 6.1. Nguồn sự thật khác nhau cho từng thuộc tính
+### 6.1. Authoritative sources differ by attribute
 
-| Thuộc tính | Nguồn ưu tiên theo thiết kế | Nguồn đối soát |
+| Attribute | Preferred source by design | Reconciliation source |
 | --- | --- | --- |
-| Workload còn được phê duyệt | Service catalog/CMDB hoặc owner registry | Deployment/IaC |
-| Principal có tồn tại | Provider/directory/target native API | Inventory snapshot |
-| Credential có tồn tại | Vault/PKI/credential metadata | Cloud/API settings |
-| Grant đang có | Target IAM/role/ACL API | IaC, IGA desired state |
-| Quyền được phép có | Policy, approved request và service baseline | Target grants |
-| Lần sử dụng cuối | Audit/auth/API telemetry | Target last-used nếu có |
-| Chủ sở hữu | Service registry/team assignment đã duyệt | IaC tags, repo metadata |
-| Nhân viên owner còn làm việc | HRIS/contractor registry | IAM identity data |
-| Quyền hiệu lực | Target/PDP/PEP theo môi trường | Mô phỏng policy và negative tests an toàn |
+| Workload still approved | Service catalog/CMDB or owner registry | Deployment/IaC |
+| Principal exists | Provider/directory/target native API | Inventory snapshot |
+| Credential exists | Vault/PKI/credential metadata | Cloud/API settings |
+| Active grants | Target IAM/role/ACL APIs | IaC, IGA desired state |
+| Permitted rights | Policies, approved requests, and service baseline | Target grants |
+| Last used | Audit/auth/API telemetry | Target last-used if available |
+| Owner | Approved service registry/team assignment | IaC tags, repo metadata |
+| Human owner still employed | HRIS/contractor registry | IAM identity data |
+| Effective permissions | Target/PDP/PEP per environment | Policy simulation and safe negative tests |
 
-**Không có một nguồn tuyệt đối đúng cho mọi thuộc tính.** Một service catalog ghi workload đã nghỉ nhưng cloud IAM vẫn thấy principal; đây là **finding cần xử lý**, không phải lý do tự xóa một trong hai dữ liệu.
+**No single source is universally authoritative for every attribute.** If the service catalog marks a workload retired while cloud IAM still shows the principal, that is a **finding requiring remediation**, not a reason to delete either record blindly.
 
-## 7. Chiến lược khám phá: Event-driven và quét định kỳ
+## 7. Discovery strategy: event-driven and periodic scans
 
-Nên phối hợp hai dòng:
+Combine both streams:
 
-| Cơ chế | Trigger | Phát hiện tốt | Hạn chế |
+| Mechanism | Trigger | Strong at detecting | Limitation |
 | --- | --- | --- | --- |
-| **Register on create** | IaC hoặc deployment tạo principal | Có owner, purpose ngay từ đầu | Bỏ sót thao tác manual |
-| **Event-driven discovery** | Cloud audit, IAM event, registry change | Phát hiện gần thời gian thực | Event có thể mất, trễ hoặc trùng |
-| **Scheduled inventory scan** | Theo lịch dựa trên rủi ro | Shadow identities, drift, orphan | Độ trễ và API quota |
-| **Credential metadata scan** | Vault/PKI rotation & expiry events | Secret/cert cũ hoặc không owner | Không chứng minh principal còn dùng |
-| **Access reconciliation** | Grant/role changes, review cycle | Quyền rộng hoặc quyền lệch | Cần mapping permission |
-| **Runtime correlation** | CI/CD job, pod/deployment | Principal đang được workload nào dùng | Runtime ephemeral và thay đổi nhanh |
+| **Register on create** | IaC or deployment creates principal | Owner and purpose from day one | Misses manual creation |
+| **Event-driven discovery** | Cloud audit, IAM events, registry changes | Near-real-time detection | Events can drop, lag, or duplicate |
+| **Scheduled inventory scan** | Risk-based cadence | Shadow identities, drift, orphans | Latency and API quotas |
+| **Credential metadata scan** | Vault/PKI rotation & expiry events | Stale or unowned secrets/certs | Does not prove principal is still used |
+| **Access reconciliation** | Grant/role changes, review cycles | Overly broad or drifted rights | Requires permission mapping |
+| **Runtime correlation** | CI/CD jobs, pods/deployments | Which workload actually uses a principal | Ephemeral runtimes shift fast |
 
-**“Real-time inventory” không tự đúng chỉ vì có event stream.** Cần scheduled scan để phát hiện event bị mất, account được tạo ngoài chuẩn và thay đổi khi connector chưa hoạt động.
+**"Real-time inventory" is not automatically accurate just because an event stream exists.** Scheduled scans catch dropped events, out-of-band accounts, and changes made while connectors were down.
 
-### 7.1. Thu thập theo scope có chủ đích
+### 7.1. Scoped collection with explicit completeness
 
-Với một cloud tenant có nhiều account/project, connector cần lập danh sách scope được ủy quyền, ghi rõ success/failure từng scope và xử lý pagination. Nếu không đủ quyền xem một project, không được ghi `0 service identities` tại project đó.
+For a cloud tenant with many accounts/projects, connectors must enumerate authorized scopes, record per-scope success/failure, and handle pagination. If permission is missing to read a project, never record `0 service identities` for that project.
 
-Các trường hữu ích ở cấp scan:
+Useful scan-level fields:
 
 ```yaml
 scanId: nhi-scan-20261123
@@ -297,210 +297,210 @@ completeness: PARTIAL
 nextAction: REQUEST_READ_ACCESS_AND_RESCAN
 ```
 
-Một kết quả scan **PARTIAL** phải tạo finding coverage, không được dùng để khẳng định principal ở project chưa đọc đã bị xóa.
+A **`PARTIAL`** scan result must raise a coverage finding, never be used to conclude that principals in unread projects were deleted.
 
-## 8. Chuẩn hóa định danh và chống trùng
+## 8. Identifier normalization and deduplication
 
-Cùng một thực thể có thể xuất hiện trong:
-- Cloud IAM với native principal ID.
-- IaC với tên resource.
-- CI/CD service connection.
-- Audit logs với credential key ID.
+The same entity can appear across:
+- Cloud IAM with a native principal ID.
+- IaC with a resource name.
+- CI/CD service connections.
+- Audit logs with a credential key ID.
 - Vault secret metadata.
-- Service catalog với workload ID.
+- Service catalogs with a workload ID.
 
-Đừng gộp chỉ dựa trên tên. Quy trình hợp lý:
+Never merge solely on name. Sound workflow:
 
-1. Chọn **canonical service identity ID** do inventory quản lý.
-2. Gắn native immutable ID và **security boundary** (tenant/account/cluster).
-3. Liên kết aliases và historical names.
-4. Liên kết **credential ID** với principal bằng nguồn đáng tin, không suy từ chữ giống nhau.
-5. Tách **workload ID** khỏi principal ID.
-6. Giữ version/history khi principal bị xóa và tái tạo cùng tên.
-7. Đánh dấu `MAPPING_AMBIGUOUS` nếu thiếu căn cứ xác định.
+1. Assign an inventory-managed **canonical service identity ID**.
+2. Attach native immutable IDs and **security boundaries** (tenant/account/cluster).
+3. Link aliases and historical names.
+4. Link **credential IDs** to principals using trusted sources, never string similarity.
+5. Separate **workload ID** from principal ID.
+6. Preserve versions/history when a principal is deleted and recreated with the same name.
+7. Flag `MAPPING_AMBIGUOUS` when correlation evidence is insufficient.
 
-### 8.1. Ví dụ name reuse
+### 8.1. Name reuse example
 
-Một Kubernetes ServiceAccount tên `deploy-bot` trong namespace `ci` bị xóa, sau đó tạo lại cùng tên. Nếu inventory chỉ lưu `cluster/ci/deploy-bot`, nó có thể nhầm object mới với lịch sử token/grant của object cũ. Cần lưu **UID/generation hoặc version được nền tảng cung cấp** và lịch sử liên kết đúng.
+A Kubernetes `ServiceAccount` named `deploy-bot` in namespace `ci` is deleted and later recreated with the same name. If inventory stores only `cluster/ci/deploy-bot`, it can confuse the new object with the old object's token/grant history. Store **platform-supplied UID/generation or version** alongside accurate lineage links.
 
-### 8.2. Nhiều principal cho cùng workload
+### 8.2. Multiple principals for one workload
 
-Một workload `payment-api` có thể dùng:
-- Kubernetes ServiceAccount để gọi Kubernetes API.
-- Federated cloud principal để đọc secrets.
-- Database user để ghi giao dịch.
-- Certificate identity để giao tiếp mTLS.
+A `payment-api` workload may use:
+- A Kubernetes `ServiceAccount` to call the Kubernetes API.
+- A federated cloud principal to read secrets.
+- A database user to write transactions.
+- A certificate identity for mTLS communication.
 
-Đó là **bốn loại principal/credential trong một workload graph**, không phải một account duy nhất. Mỗi loại cần owner, scope, revocation path và kiểm tra permission riêng.
+Those are **four principal/credential types in one workload graph**, not a single account. Each needs its own owner, scope, revocation path, and permission checks.
 
-### 8.3. Một principal dùng cho nhiều workload
+### 8.3. One principal used by multiple workloads
 
-Nếu `shared-prod-admin` được nhiều job sử dụng, inventory phải biểu diễn **nhiều consumer cùng trỏ tới một principal**. Đây là dấu hiệu rủi ro: khi một job bị chiếm, mọi privilege của principal có thể bị sử dụng; rotate key có thể làm hỏng tất cả job. Nên xây kế hoạch **tách principal theo workload và environment**.
+If `shared-prod-admin` is used by multiple jobs, the inventory must show **multiple consumers pointing to one principal**. This is a risk signal: compromising one job exposes all of the principal's privileges, and rotating keys can break every job. Plan to **split principals by workload and environment**.
 
-## 9. Ownership: Không có owner thì chưa thể quản trị vòng đời
+## 9. Ownership: without an owner, lifecycle cannot be governed
 
-Service identity thường không có manager HR. Vì vậy inventory cần xác định **người/đội chịu trách nhiệm theo hệ thống**, không chỉ người đã nhấn nút tạo account.
+Service identities usually lack an HR manager. Therefore, inventory must identify the **accountable person/team per system**, not merely whoever clicked "create account."
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Service/workload owner** | Khẳng định workload còn tồn tại và cần identity |
-| **Technical owner** | Triển khai, rotate credential, theo dõi hoạt động và xử lý lỗi |
-| **Backup owner** | Thay thế khi owner chính vắng mặt hoặc Leaver |
-| **API/resource owner** | Phê duyệt resource scope và permission |
-| **IAM/Security** | Policy, review cadence, least privilege, ngoại lệ, audit |
-| **Platform/target owner** | Thực hiện revoke/disable/readback ở đích |
-| **Business owner** | Xác nhận mục đích nghiệp vụ và hậu quả decommission |
+| **Service/workload owner** | Confirms workload still exists and needs the identity |
+| **Technical owner** | Deploys, rotates credentials, monitors activity, and troubleshoots |
+| **Backup owner** | Steps in when primary owner is absent or hits Leaver |
+| **API/resource owner** | Approves resource scopes and permissions |
+| **IAM/Security** | Policy, review cadence, least privilege, exceptions, auditing |
+| **Platform/target owner** | Executes revoke/disable/readback at targets |
+| **Business owner** | Confirms business purpose and decommissioning impact |
 
-**CreatedBy không đồng nghĩa Owner.** Người tạo ban đầu có thể là nhà thầu hoặc kỹ sư từ nhóm khác. Ownership phải là một **quan hệ được xác nhận**, có team và quy trình chuyển giao.
+**`CreatedBy` is not `Owner`.** The original creator may have been a contractor or an engineer from another team. Ownership must be a **confirmed relationship** backed by a team and transfer workflow.
 
-### 9.1. Điều kiện owner hợp lệ
+### 9.1. Criteria for a valid owner
 
-Một owner record nên đạt:
-- Identity hoặc team vẫn active và có thẩm quyền.
-- Có đường liên hệ/assignment trong hệ thống làm việc.
-- Owner biết workload và principal phục vụ cái gì.
-- Có backup/rotation plan cho rủi ro cao.
-- Có người được quyền chấp thuận **giữ hoặc thu hồi**.
-- Có review deadline và audit khi đổi owner.
+An owner record should meet:
+- Identity or team remains active and authorized.
+- Reachable contact/assignment channel in operational systems.
+- Owner understands what the workload and principal serve.
+- Backup/rotation plan exists for high-risk identities.
+- Someone holds authority to approve **keep or revoke**.
+- Review deadline and audit trail on ownership transfers.
 
-Không để `ownerEmail=unknown@example.invalid` hoặc tên cũ thành bằng chứng có trách nhiệm giải trình.
+Never treat `ownerEmail=unknown@example.invalid` or stale names as valid accountability.
 
-### 9.2. Khi owner nghỉ việc
+### 9.2. When an owner resigns
 
-HR phát Leaver của technical owner **không tự động làm service principal phải bị xóa**, vì workload có thể đang chạy production. Nhưng nó bắt buộc kích hoạt:
-1. Tìm service identities do người đó tạo hoặc sở hữu.
-2. Chuyển ownership sang team/backup được xác nhận.
-3. Đánh giá password/key/secret người đó có thể biết.
-4. Rotate/revoke credential theo rủi ro.
-5. Kiểm tra user có direct admin grant trên principal, vault hay pipeline không.
-6. Xác nhận inventory và approval authority đã được cập nhật.
+HR emitting a Leaver event for a technical owner **must not automatically delete the service principal**, because the workload may be running production. However, it must trigger:
+1. Finding service identities created or owned by that person.
+2. Transferring ownership to a confirmed team/backup.
+3. Assessing passwords/keys/secrets that person could have known.
+4. Rotating/revoking credentials based on risk.
+5. Checking whether the user held direct admin grants on the principal, vault, or pipeline.
+6. Confirming inventory and approval authorities are updated.
 
-**Offboarding con người và decommission workload là hai vòng đời có liên hệ, không phải một công tắc xóa chung.**
+**Human offboarding and workload decommissioning are two linked lifecycles, not one shared delete switch.**
 
-## 10. Inventory credential: Quản lý metadata, không lưu bí mật
+## 10. Credential inventory: manage metadata, never store secrets
 
-Cùng một principal có thể xác thực bằng nhiều cách:
+The same principal can authenticate in multiple ways:
 
-| Loại | Có thể kiểm kê | Rủi ro/kiểm soát |
+| Type | What to inventory | Risks/controls |
 | --- | --- | --- |
-| Password dùng cho OS/DB account | Credential ID, target, vault ref, rotation status | Dùng chung, hardcode, không expire |
-| OAuth client secret | Client/principal ref, issuer, expiry, vault ref | Secret dài hạn, lưu trong CI logs |
-| X.509 certificate | Issuer, subject/SAN, serial/credential ref, expiry | Private key bị sao chép, cert còn được trust |
-| SSH key | Public-key fingerprint/key ID, account/host bindings | Authorized keys còn trên host cũ |
-| Cloud access key | Key ID, principal ref, creation/last-used metadata | Key không owner, scope rộng |
-| Federated trust | Issuer, subject conditions, audience, token exchange config | Trust quá rộng, issuer/branch spoofing do rule lỗi |
-| Managed identity | Provider resource link, principal ID, allowed scopes | Quyền gán sai target/tenant |
-| Short-lived token/session | Issuer/audience/time/trace metadata phù hợp | Token vẫn hiệu lực sau revoke role |
-| Vault dynamic credential | Lease/ref, TTL và consumer | Lease không được revoke, owner thiếu |
+| Password for OS/DB account | Credential ID, target, vault ref, rotation status | Shared, hardcoded, non-expiring |
+| OAuth client secret | Client/principal ref, issuer, expiry, vault ref | Long-lived secret, leaked in CI logs |
+| X.509 certificate | Issuer, subject/SAN, serial/credential ref, expiry | Copied private keys, stale trusted certs |
+| SSH key | Public-key fingerprint/key ID, account/host bindings | Authorized keys lingering on old hosts |
+| Cloud access key | Key ID, principal ref, creation/last-used metadata | Unowned keys, broad scopes |
+| Federated trust | Issuer, subject conditions, audience, token exchange config | Overly broad trust, issuer/branch spoofing from buggy rules |
+| Managed identity | Provider resource link, principal ID, allowed scopes | Misassigned target/tenant rights |
+| Short-lived token/session | Relevant issuer/audience/time/trace metadata | Tokens still valid after role revocation |
+| Vault dynamic credential | Lease/ref, TTL, and consumers | Unrevoked leases, missing owners |
 
-**Không ingest secret value hoặc private key vào central inventory**. Việc truy xuất credential thô, nếu thực sự cần cho một thao tác được ủy quyền, phải diễn ra qua hệ thống quản lý secret và kiểm soát audit riêng.
+**Never ingest secret values or private keys into a central inventory**. Retrieving raw credentials, if truly required for an authorized operation, must occur through a secrets management system with separate audit controls.
 
-### 10.1. Credential không phải identity
+### 10.1. Credential is not identity
 
-Khi rotate client secret, **service principal có thể không đổi** nhưng credential ID và thời hạn thay đổi. Nếu inventory coi secret ID là serviceIdentityId, mỗi lần rotation sẽ tạo danh tính “mới”, làm hỏng lineage và access review.
+When rotating a client secret, **the service principal may stay unchanged** while credential IDs and lifetimes change. If inventory treats secret IDs as `serviceIdentityId`, every rotation spawns a "new" identity, breaking lineage and access reviews.
 
-Ngược lại, khi principal bị xóa/recreate cùng tên, **không được tự gán credential và grants cũ cho principal mới**.
+Conversely, when a principal is deleted/recreated with the same name, **never automatically carry over old credentials and grants to the new principal**.
 
-### 10.2. Theo dõi nhiều credential cùng lúc
+### 10.2. Tracking multiple concurrent credentials
 
-Trong rotation an toàn, credential mới và cũ có thể **cùng tồn tại một khoảng chuyển tiếp**. Inventory phải biết:
-- Credential mới phát lúc nào.
-- Consumer nào đã chuyển.
-- Credential cũ đã disable/revoke khi nào.
-- Có bằng chứng API không chấp nhận credential cũ chưa.
-- Có lý do ngoại lệ nếu credential cũ vẫn cần tồn tại.
+During safe rotation, new and old credentials can **coexist for a transition window**. Inventory must know:
+- When the new credential was issued.
+- Which consumers have switched.
+- When the old credential was disabled/revoked.
+- Whether API evidence confirms the old credential is rejected.
+- Whether an approved exception explains why an old credential still exists.
 
-**Rotation completed trong vault không đủ** nếu target vẫn chấp nhận credential cũ hoặc có consumer chưa chuyển.
+**`Rotation completed` in a vault is insufficient** if the target still accepts the old credential or consumers haven't cut over.
 
-## 11. Federation, managed identity và identity trust
+## 11. Federation, managed identity, and identity trust
 
-Những mô hình không giữ secret tĩnh giúp giảm một số rủi ro, nhưng inventory vẫn phải theo dõi **quan hệ tin cậy**.
+Secretless models reduce certain risks, yet inventory must still track **trust relationships**.
 
-Ví dụ CI/CD dùng OIDC workload federation:
-- Issuer của token là CI provider.
-- Subject claim biểu diễn repo/branch/environment phù hợp.
-- Audience được giới hạn cho cloud token exchange.
-- Cloud principal được phép nhận token và gắn quyền.
-- Pipeline thực tế chỉ deploy đúng môi trường.
+For example, CI/CD using OIDC workload federation:
+- Token issuer is the CI provider.
+- Subject claim represents the right repo/branch/environment.
+- Audience is restricted to cloud token exchange.
+- Cloud principal is authorized to accept tokens and holds narrow permissions.
+- The pipeline deploys only to the intended environment.
 
-Một trust rule quá rộng (chẳng hạn cho mọi branch/repository của một tổ chức dùng production role) có thể khiến workload khác giả danh phạm vi được phép theo chính sách issuer. Inventory cần lưu **issuer + subject/audience constraints + workload/owner + target role**.
+An overly broad trust rule (e.g., letting any branch/repo in an org assume a production role) can let unrelated workloads impersonate authorized scopes under issuer rules. Inventory should capture **issuer + subject/audience constraints + workload/owner + target role**.
 
-### 11.1. OAuth client có thể không có secret
+### 11.1. OAuth clients may have no secret
 
-Một OAuth client công khai (*public client*) có thể có client ID nhưng không dùng client secret. Service/backend workload thường là *confidential client* hoặc workload được xác thực phù hợp, nhưng không nên suy từ sự hiện diện của `client_id` rằng tồn tại một password phải rotate. Kiểm kê đúng **auth method** và **credential/trust object**.
+An OAuth *public client* may have a client ID without a client secret. Service/backend workloads are typically *confidential clients* or properly attested workloads, yet never infer from `client_id` alone that a password exists to rotate. Inventory actual **auth methods** and **credential/trust objects**.
 
-### 11.2. Chứng chỉ và SPIFFE-like workload identity
+### 11.2. Certificates and SPIFFE-like workload identities
 
-Một hạ tầng service mesh có thể cấp identity theo workload và certificate ngắn hạn. Inventory không cần lưu từng certificate ephemeral như một service account độc lập lâu dài. Thay vào đó:
-- Ghi **định danh workload bền vững** và trust domain.
-- Ghi issuer/control plane, certificate lifecycle policy.
-- Theo dõi các credential đang hiệu lực theo lô/lease khi cần điều tra.
-- Kiểm soát allowed callers/callees và policy gắn với identity.
+A service mesh may issue workload identities and short-lived certificates. Inventory does not need to store every ephemeral certificate as a standalone long-lived service account. Instead:
+- Record the **durable workload identifier** and trust domain.
+- Record issuer/control plane and certificate lifecycle policy.
+- Track active credentials by batch/lease when needed for investigation.
+- Govern allowed callers/callees and identity-bound policies.
 
-**Thời hạn credential ngắn không tự bảo đảm quyền tối thiểu** nếu principal vẫn có policy cho phép gọi mọi dịch vụ.
+**Short credential lifetimes do not guarantee least privilege** if the principal's policy permits calling every service.
 
-## 12. Inventory quyền: Assigned, inherited và effective permissions
+## 12. Permission inventory: assigned, inherited, and effective permissions
 
-Một service principal có thể được cấp quyền:
-- Trực tiếp trên resource.
-- Qua role IAM hoặc group/role hierarchy.
-- Qua cloud resource policy hoặc trust relationship.
-- Qua Kubernetes RoleBinding/ClusterRoleBinding.
-- Qua database role/grant.
-- Qua OAuth scopes hoặc application permissions.
-- Qua quyền truy cập một secret/path trong vault.
-- Qua đường mạng/ACL hoặc policy của API gateway.
+A service principal may receive permissions:
+- Directly on a resource.
+- Via IAM roles or group/role hierarchies.
+- Via cloud resource policies or trust relationships.
+- Via Kubernetes `RoleBinding`/`ClusterRoleBinding`.
+- Via database roles/grants.
+- Via OAuth scopes or application permissions.
+- Via read access to a secret/path in a vault.
+- Via network/ACL rules or API gateway policies.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Desired** | Theo catalog/policy, principal nên có quyền gì? | Chỉ `reports.write` trên `org-17` |
-| **Assigned** | Hệ thống cấp grant nào? | Cloud role `storage-admin` ở project A |
-| **Inherited** | Có quyền được kéo theo role/group không? | `admin` bao gồm quyền delete |
-| **Observed** | Target hiện thấy account/role/policy gì? | Role vẫn active ngoài IaC |
-| **Effective** | API/PEP thực sự cho phép hành động nào? | Có thể xóa dữ liệu production hay không? |
+| **Desired** | Per catalog/policy, what rights should the principal have? | Only `reports.write` on `org-17` |
+| **Assigned** | Which grants did systems issue? | Cloud role `storage-admin` on project A |
+| **Inherited** | Are permissions pulled in via roles/groups? | `admin` includes delete rights |
+| **Observed** | Which accounts/roles/policies exist at the target? | Role still active outside IaC |
+| **Effective** | Which actions does the API/PEP actually permit? | Can it delete production data or not? |
 
-**Không nên đánh giá least privilege chỉ bằng tên role**. Một role như `reader` có thể có phạm vi toàn tenant hoặc được sửa permission sau khi được phê duyệt.
+**Never assess least privilege by role name alone**. A role named `reader` might span an entire tenant or have had permissions expanded after initial approval.
 
-### 12.1. Provenance của grant
+### 12.1. Grant provenance
 
-Một entitlement nên gắn:
+An entitlement record should include:
 - `grantId`/policy assignment ID.
-- Native role/policy và resource scope.
+- Native role/policy and resource scope.
 - Source: IaC, access request, application admin, auto-provisioning.
 - Approval/ticket/owner.
-- Effective time và expiry.
-- Direct hay inherited.
-- Target observation và version.
+- Effective time and expiry.
+- Direct vs. inherited.
+- Target observation and version.
 
-Khi không có căn cứ từ catalog nhưng target có grant, đánh dấu **UNMANAGED_DIRECT_GRANT** hoặc finding tương tự thay vì xóa dấu vết.
+When a target holds a grant with no catalog basis, flag **`UNMANAGED_DIRECT_GRANT`** or similar rather than erasing traces.
 
-### 12.2. Nhiều grant source
+### 12.2. Multiple grant sources
 
-Một permission có thể được cung cấp đồng thời bởi baseline workload role và JIT grant. Thu hồi JIT không nên làm mất quyền cơ sở vẫn cần, nhưng nếu permission cuối cùng vẫn quá rộng qua đường khác, inventory phải chỉ ra **tất cả đường cấp**.
+A single permission can come from both a baseline workload role and a JIT grant. Revoking JIT must not drop required baseline rights; conversely, if final permissions remain overly broad via another path, inventory must reveal **all grant paths**.
 
-## 13. Vòng đời riêng của service identity
+## 13. Dedicated lifecycle for service identities
 
-Service identity không hoàn toàn tuân theo HR Joiner–Mover–Leaver, nhưng vẫn cần một **service lifecycle** có trạng thái và owner rõ ràng.
+Service identities do not follow HR Joiner–Mover–Leaver strictly, yet need a **service lifecycle** with clear states and owners.
 
-| Trạng thái tham khảo | Ý nghĩa | Hành động |
+| Reference state | Meaning | Action |
 | --- | --- | --- |
-| `DISCOVERED` | Thấy principal tại target nhưng chưa đầy đủ metadata | Điều tra mapping/owner |
-| `REGISTRATION_PENDING` | Đang xác nhận workload, purpose, owner | Kiểm tra nguồn và approval |
-| `REGISTERED` | Đã có bản ghi inventory đáng tin | Thiết lập review và lifecycle policy |
-| `MANAGED_ACTIVE` | Principal phục vụ workload đã duyệt | Theo dõi grants/credential/usage |
-| `REVIEW_REQUIRED` | Đến hạn review hoặc có thay đổi quan trọng | Owner attestation và đánh giá scope |
-| `ORPHAN_SUSPECTED` | Thiếu owner/workload hợp lệ | Điều tra, containment theo rủi ro |
-| `DECOMMISSION_PLANNED` | Workload/principal sắp nghỉ | Kiểm tra dependency và kế hoạch thu hồi |
-| `DISABLING` | Đang chặn xác thực/thu hồi quyền | Target operations và audit |
-| `VERIFYING_REVOKE` | Đang đối soát quyền ở đích | Readback/effective check |
-| `RETIRED_VERIFIED` | Đã xác nhận principal không còn đường truy cập cần thu hồi | Lưu hồ sơ lịch sử, không tự khôi phục |
-| `EXCEPTION_MANAGED` | Quyền hoặc lifecycle ngoài chuẩn đã được chấp nhận có hạn | Owner, expiry, compensating controls |
+| `DISCOVERED` | Principal seen at target without complete metadata | Investigate mapping/owner |
+| `REGISTRATION_PENDING` | Verifying workload, purpose, owner | Validate source and approval |
+| `REGISTERED` | Trusted inventory record exists | Configure review and lifecycle policy |
+| `MANAGED_ACTIVE` | Principal serves an approved workload | Monitor grants/credentials/usage |
+| `REVIEW_REQUIRED` | Due for review or major change occurred | Owner attestation and scope evaluation |
+| `ORPHAN_SUSPECTED` | Lacks valid owner/workload | Investigate; contain based on risk |
+| `DECOMMISSION_PLANNED` | Workload/principal scheduled to retire | Check dependencies and revocation plan |
+| `DISABLING` | Blocking auth / revoking permissions | Target operations and auditing |
+| `VERIFYING_REVOKE` | Reconciling target-side permissions | Readback/effective checks |
+| `RETIRED_VERIFIED` | Confirmed principal has zero paths needing revocation | Keep tombstone history; block auto-restore |
+| `EXCEPTION_MANAGED` | Non-standard permission/lifecycle accepted with time limit | Owner, expiry, compensating controls |
 
-Các trạng thái chỉ là **mô hình tham khảo**. Không nên coi `ORPHAN_SUSPECTED` đồng nghĩa “xóa ngay”; một principal thực sự còn production traffic có thể thiếu owner vì registry lỗi.
+These states are a **reference model**. Never equate `ORPHAN_SUSPECTED` with "delete immediately"; a principal carrying real production traffic may lack an owner due to a registry bug.
 
-### 13.1. Tách lifecycle status và observed status
+### 13.1. Separate lifecycle status from observed status
 
-Một identity được `DECOMMISSION_PLANNED` trong service catalog nhưng vẫn `ACTIVE` tại cloud; không thể lấy trạng thái business planning để tự tuyên bố nó đã bị revoke.
+An identity marked `DECOMMISSION_PLANNED` in the service catalog can still be `ACTIVE` in the cloud; never use business planning status to claim it is already revoked.
 
 ```text
 inventory.lifecycleStatus = DECOMMISSION_PLANNED
@@ -511,28 +511,28 @@ target.authorization     = PRESENT
 Conclusion: NOT_RETIRED
 ```
 
-### 13.2. Không xóa lịch sử sau decommission
+### 13.2. Preserve history after decommissioning
 
-Khi principal bị retire, vẫn cần lưu **tombstone/lineage** đủ để nhận diện các event cũ, audit, key đã thu hồi và trường hợp tên được tái sử dụng. Thời gian lưu phụ thuộc chính sách và yêu cầu pháp lý, không nhất thiết giữ mọi secret/PII.
+Once a principal retires, retain sufficient **tombstone/lineage** to recognize old events, audits, revoked keys, and name reuse. Retention duration follows policy and legal requirements without necessarily keeping all secrets/PII.
 
-## 14. Đăng ký service identity mới (*service Joiner*)
+## 14. Registering a new service identity (*service Joiner*)
 
-Một quy trình chuẩn có thể bắt đầu từ service onboarding:
+A standard workflow can start from service onboarding:
 
-1. Đăng ký workload với service catalog, owner và purpose.
-2. Xác định target environments và những API/resource cần truy cập.
-3. Chọn cơ chế xác thực: managed identity, workload federation, mTLS hoặc secret được bảo vệ.
-4. Tạo principal **qua IaC/API được quản trị** khi có thể.
-5. Định nghĩa grants theo **least privilege, action–resource–scope**.
-6. Gắn approval của API/resource owner cho quyền nhạy cảm.
-7. Lưu canonical/native ID và credential metadata reference.
-8. Kiểm tra owner/team vẫn hợp lệ, policy và SoD nếu cần.
-9. Xác minh từ target rằng principal hoạt động **chỉ trong phạm vi được phép**.
-10. Lên lịch review, rotation/expiry và kế hoạch decommission.
+1. Register the workload with the service catalog, owner, and purpose.
+2. Identify target environments and required APIs/resources.
+3. Select an authentication mechanism: managed identity, workload federation, mTLS, or protected secret.
+4. Create the principal **via governed IaC/APIs** wherever possible.
+5. Define grants following **least privilege, action–resource–scope**.
+6. Require API/resource owner approval for sensitive permissions.
+7. Record canonical/native IDs and credential metadata references.
+8. Verify owner/team remain valid, plus policies and SoD if needed.
+9. Verify from targets that the principal operates **strictly within permitted scope**.
+10. Schedule reviews, rotation/expiry, and a decommission plan.
 
-**Không nên tạo trước một service principal global-admin rồi để đội phát triển “tự giảm sau”**. Thiết kế đúng scope từ đầu giảm chi phí thu hồi quyền thừa.
+**Never pre-create a `global-admin` service principal expecting developers to "narrow it down later."** Proper scoping up front avoids the cost of stripping excess privileges later.
 
-### 14.1. Schema đăng ký tối thiểu
+### 14.1. Minimum registration schema
 
 ```yaml
 registrationRequestId: SRV-ID-0042
@@ -555,108 +555,108 @@ approval:
     - platform-security
 ```
 
-Đây là dữ liệu minh họa; không phải schema bắt buộc của SCIM hay cloud IAM.
+This is illustrative data, not a mandatory SCIM or cloud IAM schema.
 
-## 15. Service Mover: Thay đổi workload, scope hoặc môi trường
+## 15. Service Mover: changing workload, scope, or environment
 
-Một workload có thể chuyển team, đổi repository, chuyển từ staging sang production, thay cloud account hoặc đổi phương thức xác thực.
+A workload may switch teams, move repositories, promote from staging to production, change cloud accounts, or swap authentication methods.
 
-Khi đó cần **đánh giá lại inventory và grant**:
+When that happens, **re-evaluate inventory and grants**:
 
-| Thay đổi | Rủi ro nếu không cập nhật | Kiểm soát |
+| Change | Risk if un-updated | Control |
 | --- | --- | --- |
-| Đổi team owner | Không ai review hoặc rotate đúng hạn | Chuyển ownership có xác nhận |
-| Đổi repository/CI branch | Trust OIDC issuer/subject cũ vẫn được phép | Thu hẹp trust, kiểm tra branch/environment |
-| Chuyển staging → production | Scope/secret test có thể xuất hiện ở prod | Principal tách môi trường, reapproval |
-| Thêm tenant mới | Quyền vượt dữ liệu ban đầu | API/data owner phê duyệt scope |
-| Đổi service architecture | Identity cũ vẫn tồn tại | Phân tích dependency và decommission |
-| Chuyển sang managed identity | Client secret cũ còn hoạt động | Rotate/revoke secret, readback |
-| Thay business process | Permission cũ không còn cần | Review và thu hồi theo nguyên tắc tối thiểu |
+| Change owner team | No one reviews or rotates on time | Confirmed ownership transfer |
+| Change repo/CI branch | Old OIDC issuer/subject trust stays valid | Narrow trust, verify branch/environment |
+| Staging → production | Test scopes/secrets leak into prod | Environment-separated principals, re-approval |
+| Add new tenant | Access exceeds original data scope | API/data owner approves scope |
+| Change service architecture | Old identity lingers | Dependency analysis and decommission |
+| Migrate to managed identity | Old client secret stays active | Rotate/revoke secret, readback |
+| Change business process | Obsolete permissions unneeded | Review and revoke per least privilege |
 
-### 15.1. Không chỉ cộng thêm quyền mới
+### 15.1. Do not only add new permissions
 
-Nếu `report-sync` ngừng ghi vào project A và chuyển sang project B, quy trình không nên chỉ cấp quyền B mà để quyền A vĩnh viễn. Cần **gỡ scope A**, rà soát token/secret và xác minh trước khi đóng thay đổi.
+If `report-sync` stops writing to project A and switches to project B, never simply grant B while leaving A forever. **Remove scope A**, audit tokens/secrets, and verify before closing the change.
 
-### 15.2. Chuyển quyền theo thứ tự
+### 15.2. Ordered permission transitions
 
-Một số thay đổi cần cấp quyền mới trước để tránh downtime; một số liên quan SoD hoặc dữ liệu nhạy cảm cần **revoke-before-grant** để tránh chồng đặc quyền. Thứ tự phải dựa trên rủi ro, có rollback/verification, không có một công thức đúng cho mọi workload.
+Some changes require granting new permissions first to avoid outages; others involving SoD or sensitive data require **revoke-before-grant** to avoid overlapping privileges. Ordering must reflect risk, with rollback/verification—no single recipe fits all workloads.
 
-## 16. Service Leaver: Decommission an toàn
+## 16. Service Leaver: safe decommissioning
 
-Khi workload được gỡ bỏ, service identity liên quan không nên tiếp tục tồn tại với quyền active. Nhưng phải kiểm tra **phụ thuộc và khả năng sử dụng chung** trước khi thu hồi.
+When a workload is removed, its service identity should not remain active with live rights. Yet verify **dependencies and shared usage** before revoking.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận service đã ngừng theo nguồn có thẩm quyền.
-2. Thu thập **principal/credential/grant consumers** thực tế.
-3. Xác định còn job, deployment, timer hoặc automation nào dùng identity không.
-4. Chặn tạo phiên/token mới theo chính sách.
-5. Thu hồi assignments, direct grants và trust relationships không còn cần.
-6. Vô hiệu/rotate credential, revoke certificate/key/secret theo cơ chế.
-7. Kết thúc session/lease đang hoạt động khi cần.
-8. Gỡ principal khỏi target hoặc disable, tùy khả năng nền tảng và chính sách.
-9. Đối soát observed/effective access ở resource quan trọng.
-10. Lưu audit/tombstone và cập nhật inventory là `RETIRED_VERIFIED`.
+1. Confirm service retirement from an authoritative source.
+2. Gather actual **principal/credential/grant consumers**.
+3. Check whether any job, deployment, timer, or automation still uses the identity.
+4. Block new session/token creation per policy.
+5. Revoke assignments, direct grants, and obsolete trust relationships.
+6. Invalidate/rotate credentials and revoke certificates/keys/secrets per mechanism.
+7. Terminate active sessions/leases as needed.
+8. Remove or disable the principal at the target per platform capabilities and policy.
+9. Reconcile observed/effective access on critical resources.
+10. Save audit/tombstone records and set inventory status to `RETIRED_VERIFIED`.
 
-**Xóa một resource trong IaC không tự bảo đảm mọi credential/session đã mất hiệu lực**, đặc biệt nếu có direct grants, account ngoài IaC hoặc token còn hạn.
+**Deleting a resource in IaC does not guarantee all credentials/sessions are dead**, especially when direct grants, out-of-band accounts, or unexpired tokens exist.
 
-### 16.1. Principal dùng chung
+### 16.1. Shared principals
 
-Nếu hai job vẫn dùng một principal, không thể retire principal khi chỉ một job ngừng. Điều này là cơ hội **tách identity theo workload** trước khi decommission để bảo đảm không ảnh hưởng job khác.
+If two jobs still share one principal, you cannot retire the principal when only one job stops. Use this as an opportunity to **split identities per workload** prior to decommissioning so the remaining job stays unaffected.
 
-## 17. Kết nối với Joiner–Mover–Leaver của con người
+## 17. Connecting with human Joiner–Mover–Leaver
 
-JML con người và service lifecycle có thể giao nhau qua **ownership, credential knowledge, approval, runtime access và quyền quản trị**.
+Human JML and service lifecycles intersect through **ownership, credential knowledge, approvals, runtime access, and administrative privileges**.
 
-| Sự kiện JML | Điều cần kiểm tra trong service identity inventory |
+| JML event | What to check in service identity inventory |
 | --- | --- |
-| **Joiner vào đội vận hành** | Người mới được quyền quản trị principal nào, có cần vault/API access? |
-| **Mover đổi nhóm** | Người đó có còn quyền owner, rotate, deploy hoặc grant trên workload cũ? |
-| **Leaver** | Người đó có biết password/key, có approval/owner role, repo/CI access hoặc token dùng chung? |
-| **Rehire** | Không khôi phục tự động secret, approval hay quyền admin cũ |
-| **Nhà thầu hết hợp đồng** | Gỡ quyền người, chuyển ownership workload, đánh giá credential bị biết |
-| **Chuyển người phụ trách** | Có owner kế nhiệm đủ thẩm quyền, audit của việc chuyển giao không? |
+| **Joiner into ops team** | Which principals can the new hire manage; do they need vault/API access? |
+| **Mover changing teams** | Do they still hold owner, rotate, deploy, or grant rights on old workloads? |
+| **Leaver** | Did they know passwords/keys, hold approval/owner roles, repo/CI access, or shared tokens? |
+| **Rehire** | Never auto-restore legacy secrets, approvals, or admin rights |
+| **Contractor end** | Remove human access, transfer workload ownership, evaluate known credentials |
+| **Owner handover** | Is there an authorized successor owner and transfer audit trail? |
 
-Ví dụ Bình tạo service principal `billing-batch-prod` khi làm Platform. Sau khi Bình chuyển sang Finance, principal vẫn cần chạy nightly batch. Cách xử lý đúng:
-- **Giữ principal** nếu workload còn hợp lệ.
-- Gỡ quyền quản trị của Bình trên principal/vault/pipeline nếu không còn nhiệm vụ.
-- Chuyển owner sang Platform team và người dự phòng.
-- Đánh giá và rotate credential mà Bình có thể đã biết.
-- Review quyền app-only của principal theo scope hiện hành.
+For example, Binh created service principal `billing-batch-prod` while in Platform. After Binh moves to Finance, the principal still needs to run nightly batches. Correct handling:
+- **Keep the principal** if the workload remains valid.
+- Remove Binh's admin rights over the principal/vault/pipeline if no longer needed.
+- Transfer ownership to the Platform team and a backup owner.
+- Evaluate and rotate credentials Binh could have known.
+- Review the principal's app-only permissions against current scope.
 
-**Không tự xóa service identity vì người tạo rời công ty**, cũng không để ownership của principal mồ côi vì người tạo đã Leaver.
+**Never automatically delete a service identity just because its creator left the company**, nor leave principal ownership orphaned because the creator hit Leaver.
 
-## 18. Phát hiện orphan, shadow và dormant service identities
+## 18. Detecting orphan, shadow, and dormant service identities
 
-Các nhãn cần phân biệt:
+Labels to distinguish:
 
-| Nhóm | Dấu hiệu | Lưu ý |
+| Category | Indicator | Notes |
 | --- | --- | --- |
-| **Orphaned identity** | Không có owner/workload được xác nhận | Có thể vẫn phục vụ production |
-| **Shadow identity** | Tồn tại tại target nhưng không có trong catalog/IaC được quản trị | Có thể tạo thủ công khi incident |
-| **Dormant identity** | Không thấy sử dụng trong thời gian quan sát | Telemetry có thể thiếu hoặc job chỉ chạy hiếm |
-| **Overprivileged identity** | Grants rộng hơn chức năng | Cần phân tích action/resource thực |
-| **Expired credential** | Certificate/key/secret quá hạn nhưng record vẫn tồn tại | Có thể đã không dùng, vẫn phải xác minh |
-| **Orphan credential** | Credential không map được principal/consumer | Điều tra leak/scope trước khi xóa |
-| **Unmanaged direct grant** | Assignment không có approval/source catalog | Khả năng drift, khó thu hồi bền |
-| **Cross-environment identity** | Một principal/key dùng dev và prod | Rủi ro lan truyền đặc quyền |
+| **Orphaned identity** | No confirmed owner/workload | May still serve production |
+| **Shadow identity** | Exists at target without catalog/IaC governance | Often created manually during incidents |
+| **Dormant identity** | No observed usage in observation window | Telemetry may be missing or job runs rarely |
+| **Overprivileged identity** | Grants exceed functional need | Analyze actual actions/resources |
+| **Expired credential** | Expired certificate/key/secret record still exists | May be unused, yet still verify |
+| **Orphan credential** | Credential cannot map to principal/consumer | Investigate leaks/scope before deleting |
+| **Unmanaged direct grant** | Assignment lacking approval/catalog basis | Drift risk; hard to revoke durably |
+| **Cross-environment identity** | One principal/key used across dev and prod | Privilege propagation risk |
 
-### 18.1. Không xóa chỉ vì “last used = never”
+### 18.1. Do not delete merely because "`last used = never`"
 
-Một identity có thể dùng cho **disaster recovery**, quarterly batch hoặc nhiệm vụ khẩn cấp. “Never used” có thể phản ánh thiếu telemetry, API không có last-used hoặc account chỉ được dùng khi recovery. Cần:
-1. Xác minh nguồn và độ bao phủ của log.
-2. Tìm owner và dependency thực tế.
-3. Kiểm tra schedule/DR runbook.
-4. Có kế hoạch disable thử an toàn, theo dõi và rollback khi cần.
-5. Chỉ decommission sau khi chứng minh không còn căn cứ.
+An identity may serve **disaster recovery**, quarterly batches, or emergency tasks. "Never used" can reflect missing telemetry, APIs lacking last-used tracking, or recovery-only accounts. You must:
+1. Verify log sources and coverage.
+2. Identify real owners and dependencies.
+3. Inspect schedules and DR runbooks.
+4. Plan safe trial disablement, monitoring, and rollback if needed.
+5. Decommission only after proving no justification remains.
 
-### 18.2. Với principal rủi ro cao không owner
+### 18.2. High-risk unowned principals
 
-Không để trong trạng thái `ORPHAN_SUSPECTED` vô thời hạn. Cần **case, severity, owner điều tra và SLA**, có thể áp containment phù hợp để chặn action nguy hiểm, nhưng phải tránh làm gián đoạn khôi phục thiết yếu.
+Do not leave them in `ORPHAN_SUSPECTED` indefinitely. Assign a **case, severity, investigating owner, and SLA**, applying risk-aligned containment to block dangerous actions while avoiding disruption to essential recovery paths.
 
-## 19. Đối soát inventory: Desired, Observed và Effective
+## 19. Reconciling inventory: Desired, Observed, and Effective
 
-Inventory phải được duy trì bằng **reconciliation** thay vì chỉ được tạo một lần.
+Inventory must be sustained via **reconciliation** rather than built as a one-off list.
 
 ```mermaid
 flowchart TD
@@ -667,67 +667,67 @@ flowchart TD
     OBS --> REC
     EFF --> REC
     REC --> F{Drift / ownership gap?}
-    F -- Không --> OK[Confirm managed state]
-    F -- Có --> CASE[Finding: scope, owner, risk]
+    F -- No --> OK[Confirm managed state]
+    F -- Yes --> CASE[Finding: scope, owner, risk]
     CASE --> TRI[Investigate / revalidate policy]
     TRI --> ACT[Revoke / modify / register exception]
     ACT --> VER[Target readback + effective check]
     VER --> REC
 ```
 
-Các dạng drift:
+Drift patterns:
 
-| Desired | Observed | Diễn giải sơ bộ |
+| Desired | Observed | Preliminary interpretation |
 | --- | --- | --- |
-| Có principal và grant được duyệt | Khớp đầy đủ | Không thấy lệch ở scope đã kiểm tra |
-| Không có principal | Target vẫn có | Shadow/orphan hoặc decommission chưa hoàn tất |
-| Chỉ read permission | Target có admin role | Excess privilege |
-| Principal ACTIVE | Target bị disable | Có thể lỗi vận hành/cấu hình, không tự re-enable |
-| Credential rotated | Target còn chấp nhận credential cũ | Rotation chưa hoàn tất |
-| Grant revoked | Token/session cũ vẫn cho phép action | Residual effective access |
-| Catalog owner A | Registry owner B | Ownership drift cần xác minh |
+| Approved principal and grant | Exact match | No drift detected in checked scope |
+| No principal | Exists at target | Shadow/orphan or incomplete decommission |
+| Read permission only | Target holds admin role | Excess privilege |
+| Principal `ACTIVE` | Target disabled | Possible ops/config issue; never auto-re-enable |
+| Credential rotated | Target still accepts old credential | Rotation incomplete |
+| Grant revoked | Old token/session still permits action | Residual effective access |
+| Catalog owner A | Registry owner B | Ownership drift needing verification |
 
-**Không auto-fix mọi drift**. Ví dụ observed account bị disable do ứng phó sự cố; nếu desired state còn ACTIVE trong catalog, một reconcile thiếu kiểm soát có thể **tự bật lại quyền bị khóa đúng lý do**. Trước mọi grant mới phải kiểm tra policy, JML và incident/security state hiện hành.
+**Never auto-fix every drift**. For instance, an observed account was disabled during incident response; if desired state still shows `ACTIVE` in the catalog, reckless reconciliation could **re-enable access that was intentionally locked**. Always check current policies, JML, and incident/security holds before issuing any grants.
 
-### 19.1. Unknown khác absent
+### 19.1. Unknown differs from absent
 
-Nếu connector timeout, thiếu phân trang hoặc không có quyền đọc, không được suy `ABSENT`. Ghi `UNKNOWN/INCOMPLETE` và khôi phục khả năng quan sát trước khi quyết định thay đổi quyền.
+If a connector times out, drops pages, or lacks read permissions, never infer `ABSENT`. Record `UNKNOWN`/`INCOMPLETE` and restore observability before altering permissions.
 
-## 20. Kiểm kê quyền hiệu lực và ranh giới API
+## 20. Inventorying effective permissions and API boundaries
 
-Một identity có thể có role được gán nhưng bị ABAC/deny policy hạn chế; cũng có thể role nhìn hẹp nhưng resource policy hoặc trust relationship mở thêm quyền.
+An identity may hold an assigned role yet be restricted by ABAC/deny policies; conversely, a narrow-looking role may be widened by resource policies or trust relationships.
 
-Trong kiểm kê, cần hiểu:
+In inventory, understand:
 
-- **RBAC:** role/permission assignments, kế thừa và scope.
-- **ABAC:** attribute của subject, resource, environment như tenant, classification, time.
-- **PBAC/PDP:** cách policy được đánh giá và quyết định Permit/Deny.
-- **PEP/API:** điểm thực thi kiểm soát.
-- **Trust relationships:** ai có thể nhận token/assume role hoặc gọi như principal này.
-- **Resource policies:** tài nguyên có cho access từ principal/issuer khác không.
+- **RBAC:** role/permission assignments, inheritance, and scope.
+- **ABAC:** attributes of subject, resource, and environment such as tenant, classification, time.
+- **PBAC/PDP:** how policies evaluate to Permit/Deny decisions.
+- **PEP/API:** enforcement points blocking/allowing calls.
+- **Trust relationships:** who can obtain tokens, assume roles, or call as this principal.
+- **Resource policies:** whether resources permit access from external principals/issuers.
 
-### 20.1. Effective permissions khó liệt kê tuyệt đối
+### 20.1. Effective permissions are hard to enumerate exhaustively
 
-Không phải hệ thống nào cũng cung cấp API “liệt kê mọi hành động hiệu lực” vì kết quả còn phụ thuộc resource/transaction/time. Inventory nên lưu:
-- Những grants quan sát được.
-- Mô phỏng/đánh giá policy khi hỗ trợ.
-- Những **critical action checks** hoặc negative tests an toàn theo phạm vi.
-- Độ tin cậy và hạn chế của kết luận.
+Not every system provides an API to "list every effective action" because outcomes depend on resources, transactions, and time. Inventory should store:
+- Observed grants.
+- Policy simulations/evaluations where supported.
+- Safe **critical action checks** or scoped negative tests.
+- Confidence levels and limitations of conclusions.
 
-Không nói “identity chắc chắn không có quyền ghi” chỉ vì một công cụ không thấy role ghi khi tồn tại resource-level sharing ngoài nguồn đó.
+Never state "the identity definitely lacks write permission" simply because one tool saw no write role while resource-level sharing exists outside that source.
 
-## 21. Kiểm kê service identity trong Kubernetes
+## 21. Inventorying service identities in Kubernetes
 
-Kubernetes thường có nhiều lớp danh tính:
+Kubernetes typically layers identities:
 
-1. ServiceAccount object trong một namespace.
-2. RoleBinding/ClusterRoleBinding và quyền API server.
-3. Pod/deployment/job tham chiếu ServiceAccount.
-4. Token projection/lease, issuer và audience.
-5. Workload federation hoặc cloud IAM binding liên quan.
-6. Network/service mesh identity khác nếu triển khai.
+1. `ServiceAccount` objects within a namespace.
+2. `RoleBinding`/`ClusterRoleBinding` and API server permissions.
+3. Pods/deployments/jobs referencing the `ServiceAccount`.
+4. Token projections/leases, issuers, and audiences.
+5. Related workload federation or cloud IAM bindings.
+6. Network/service mesh identities if deployed.
 
-Ví dụ:
+Example:
 
 ```yaml
 workloadId: order-worker
@@ -745,219 +745,219 @@ cloudFederationRef: trust-order-worker-prod
 ownerTeam: order-platform
 ```
 
-**Đây là record inventory minh họa, không phải Kubernetes API object hợp lệ để apply.**
+**This is an illustrative inventory record, not an applyable Kubernetes API object.**
 
-### 21.1. Không coi mọi token pod là một service identity độc lập
+### 21.1. Do not treat every pod token as a standalone service identity
 
-Token ngắn hạn có thể được phát liên tục theo pod và audience. Inventory bền vững nên lấy **workload/service-account identity và trust relationship** làm trục chính; lưu token/lease metadata khi cần điều tra, không tạo hàng triệu principal giả cho mỗi token.
+Short-lived tokens can be minted continuously per pod and audience. Durable inventory should anchor on **workload/service-account identity and trust relationships**, storing token/lease metadata for investigations rather than spawning millions of fake principals per token.
 
-### 21.2. Không quên default ServiceAccount
+### 21.2. Do not forget the `default` `ServiceAccount`
 
-Pod không được cấu hình ServiceAccount riêng có thể dùng ServiceAccount mặc định theo namespace. Inventory cần kiểm tra **workload thực dùng danh tính nào** và RBAC của identity đó; không giả định `default` luôn vô hại hoặc luôn có toàn quyền.
+Pods without an explicit `ServiceAccount` may fall back to the namespace's `default` `ServiceAccount`. Inventory must check **which identity workloads actually run under** and that identity's RBAC; never assume `default` is always harmless or always all-powerful.
 
-## 22. Kiểm kê CI/CD, robot account và automation
+## 22. Inventorying CI/CD, robot accounts, and automation
 
-Một pipeline triển khai có thể có nhiều đường xác thực:
-- CI service connection.
-- OIDC trust với cloud.
-- Registry credential để kéo image.
-- Vault access để đọc secret.
-- Kubernetes ServiceAccount hoặc deployment token.
-- SaaS API key cho thông báo.
+A deployment pipeline may involve multiple authentication paths:
+- CI service connections.
+- OIDC trust to cloud.
+- Registry credentials to pull images.
+- Vault access to read secrets.
+- Kubernetes `ServiceAccount`s or deploy tokens.
+- SaaS API keys for notifications.
 
-| Trường | Câu hỏi kiểm kê |
+| Field | Inventory question |
 | --- | --- |
-| Repository/project | Pipeline thuộc dự án nào? |
-| Branch/environment | Ai được phép tạo token production? |
-| Human approver | Bước deploy nhạy cảm do ai phê duyệt? |
-| Principal ID | CI job dùng identity nào tại cloud/API? |
-| Credential/trust | Static secret hay federation? |
-| Privileged actions | Có thể deploy, đổi IAM policy hay xóa resource? |
-| Rotation/review | Khi nào secret/trust được xem lại? |
-| Job run correlation | Có thể nối hành động với run/commit/artifact nào? |
+| Repository/project | Which project does the pipeline belong to? |
+| Branch/environment | Who/what can mint production tokens? |
+| Human approver | Who approves sensitive deploy steps? |
+| Principal ID | Which identity does the CI job use in cloud/APIs? |
+| Credential/trust | Static secret or federation? |
+| Privileged actions | Can it deploy, edit IAM policies, or delete resources? |
+| Rotation/review | When were secrets/trust last reviewed? |
+| Job run correlation | Can actions trace back to run/commit/artifact? |
 
-**Không lấy tên CI robot làm bằng chứng authorization của một con người**. Nếu backend dùng app-only token để làm việc thay người dùng, cần tách **workload principal**, **human initiator** và **approver** để tránh *confused deputy* và vi phạm SoD.
+**Never use a CI robot name as proof of a human's authorization**. When backends use app-only tokens on users' behalf, separate **workload principal**, **human initiator**, and **approver** to prevent *confused deputy* and SoD violations.
 
-### 22.1. Trust bị mở rộng
+### 22.1. Over-expanded trust
 
-Một workflow staging dùng cùng principal production có thể khiến code thử nghiệm tiếp cận tài nguyên nhạy cảm. Inventory nên phát hiện **reuse giữa environment** và trust conditions quá rộng; chọn principal và policy tách biệt khi có thể.
+A staging workflow sharing a production principal lets test code reach sensitive resources. Inventory must detect **cross-environment reuse** and overly broad trust conditions, favoring separated principals and policies whenever feasible.
 
-## 23. Kiểm kê account dịch vụ tại OS và database
+## 23. Inventorying OS and database service accounts
 
-Không phải mọi máy đều dùng cloud identity hiện đại. Một số daemon chạy bằng domain/local service account, scheduled task dùng password hoặc ứng dụng kết nối DB bằng user chung.
+Not every machine runs modern cloud identity. Daemons still use domain/local service accounts, scheduled tasks hold passwords, and apps connect to DBs via shared users.
 
-### 23.1. OS/domain account
+### 23.1. OS/domain accounts
 
-Cần thu thập:
-- Account native ID, domain/host và status.
-- Services/tasks đang chạy bằng account.
-- Interactive login có được phép không?
+Collect:
+- Native account ID, domain/host, and status.
+- Services/tasks running under the account.
+- Whether interactive login is allowed.
 - Group memberships, local admin, sudo/privileges.
-- Host scope và network access.
+- Host scope and network reachability.
 - Credential management/rotation plan.
-- Owner của ứng dụng/host.
+- Application/host owner.
 
-**Một domain service account được gắn trên 200 máy** có thể có phạm vi ảnh hưởng rất lớn khi credential bị lộ. Kiểm kê nên hỗ trợ tìm toàn bộ consumers trước khi rotate.
+**A domain service account attached to 200 servers** creates massive blast radius if its credential leaks. Inventory must identify all consumers before rotation.
 
-### 23.2. Database account
+### 23.2. Database accounts
 
-Cần hiểu account được dùng bởi ứng dụng nào, kết nối tới instance/schema nào, quyền `SELECT/INSERT/UPDATE/DDL` thực tế, role inheritance, connection pools và credential storage.
+Understand which apps use the account, which instances/schemas it reaches, actual `SELECT`/`INSERT`/`UPDATE`/DDL rights, role inheritance, connection pools, and credential storage.
 
-Khi decommission, xóa DB user trước khi xác minh mọi service không còn dùng có thể gây downtime. Ngược lại, gỡ user khỏi IaC mà DB account vẫn tồn tại có thể để lại quyền ngoài quản trị.
+During decommissioning, deleting a DB user before confirming no service uses it causes outages. Conversely, removing the user from IaC while the DB account stays alive leaves unmanaged permissions.
 
-### 23.3. Dùng shared account
+### 23.3. Shared account usage
 
-Nếu nhiều ứng dụng dùng chung `db_app_admin`, inventory cần đánh dấu **SHARED_PRINCIPAL** và consumers đầy đủ. Đây thường là đối tượng cần chuyển dần sang **mỗi workload một principal với scope hẹp**.
+If multiple apps share `db_app_admin`, inventory must flag **`SHARED_PRINCIPAL`** and list all consumers. These are prime candidates to split into **one scoped principal per workload**.
 
-## 24. Risk scoring và thứ tự ưu tiên xử lý
+## 24. Risk scoring and remediation prioritization
 
-Không nên xử lý mọi record như nhau. Một mô hình ưu tiên có thể xét:
+Not all inventory findings warrant equal urgency. A prioritization model considers:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Privilege level | Có quyền admin, tạo user, sửa IAM policy, export dữ liệu? |
-| Resource sensitivity | Production, dữ liệu cá nhân/tài chính, secret vault? |
-| Credential type | Password/key dài hạn hay short-lived federation? |
-| Credential exposure | Có lưu trong code, file config, ticket hoặc log không? |
-| Owner status | Owner có tồn tại và đủ thẩm quyền? |
-| Usage | Có hoạt động gần đây? Telemetry có tin cậy không? |
-| Blast radius | Principal dùng bao nhiêu account, project, environment? |
-| Grant provenance | Direct/unmanaged hay policy/IaC được duyệt? |
-| Token/trust scope | Issuer, subject/audience có quá rộng không? |
-| Lifecycle mismatch | Workload đã retire nhưng principal còn enabled? |
-| Review freshness | Đã quá hạn recertification chưa? |
-| SoD risk | Có khả năng tạo và tự phê duyệt cùng hành động không? |
+| Privilege level | Holds admin, user creation, IAM edit, or data export rights? |
+| Resource sensitivity | Production, PII/financial data, secret vault? |
+| Credential type | Long-lived password/key or short-lived federation? |
+| Credential exposure | Stored in code, config files, tickets, or logs? |
+| Owner status | Does an authorized owner exist? |
+| Usage | Recently active? Is telemetry reliable? |
+| Blast radius | How many accounts, projects, or environments does it span? |
+| Grant provenance | Direct/unmanaged or policy/IaC approved? |
+| Token/trust scope | Are issuer, subject/audience overly broad? |
+| Lifecycle mismatch | Workload retired while principal stays enabled? |
+| Review freshness | Past recertification due date? |
+| SoD risk | Can it create and self-approve the same action? |
 
-Các nhãn `LOW/MEDIUM/HIGH/CRITICAL` là **định nghĩa quản trị của tổ chức**, không phải tiêu chuẩn cố định có thể áp dụng mù quáng.
+`LOW`/`MEDIUM`/`HIGH`/`CRITICAL` labels are **organizational governance definitions**, not rigid universal standards to apply blindly.
 
-### 24.1. Một số ưu tiên thực tế
+### 24.1. Practical priorities
 
-- **Ưu tiên cao:** principal admin production không owner, static key dài hạn, permission ngoài IaC.
-- **Ưu tiên cao:** identity đã retire nhưng target vẫn enabled hoặc có active tokens.
-- **Ưu tiên cao:** một trust cho phép pipeline không tin cậy giả danh principal production.
-- **Ưu tiên trung bình:** cert sắp hết hạn và có owner/rotation plan.
-- **Theo dõi:** principal chỉ đọc không còn dùng, có owner và kế hoạch loại bỏ.
+- **High priority:** unowned production admin principals, long-lived static keys, permissions outside IaC.
+- **High priority:** retired identities still enabled at targets or holding active tokens.
+- **High priority:** trust rules allowing untrusted pipelines to impersonate production principals.
+- **Medium priority:** expiring certificates with an owner and rotation plan.
+- **Monitor:** unused read-only principals with owners and retirement plans.
 
-Một principal “không dùng 90 ngày” không mặc định Critical; mức độ phụ thuộc vào **quyền, rủi ro và bằng chứng**.
+A principal "unused for 90 days" is not automatically Critical; severity depends on **permissions, risk, and evidence**.
 
-## 25. Quy trình phát hiện và xử lý principal mồ côi
+## 25. Workflow for detecting and handling orphan principals
 
-Một vòng xử lý tham khảo:
+A reference remediation loop:
 
 ```mermaid
 flowchart TD
     A[Discover native principal] --> B[Canonicalize + map workload]
     B --> C{Owner / purpose verified?}
-    C -- Có --> D[Managed inventory]
-    C -- Không --> E[ORPHAN_SUSPECTED finding]
+    C -- Yes --> D[Managed inventory]
+    C -- No --> E[ORPHAN_SUSPECTED finding]
     E --> F[Collect evidence: usage, grants, dependencies]
     F --> G{Still required?}
-    G -- Có --> H[Assign confirmed owner + least privilege review]
+    G -- Yes --> H[Assign confirmed owner + least privilege review]
     H --> D
-    G -- Không --> I[Plan safe decommission]
+    G -- No --> I[Plan safe decommission]
     G -- Unknown --> J[Escalate, contain by risk, gather data]
     J --> F
     I --> K[Block new use / revoke / rotate]
     K --> L[Readback and effective verification]
     L --> M{Revocation verified?}
-    M -- Có --> N[RETIRED_VERIFIED + audit tombstone]
-    M -- Không --> O[PARTIAL / UNKNOWN / FAILED]
+    M -- Yes --> N[RETIRED_VERIFIED + audit tombstone]
+    M -- No --> O[PARTIAL / UNKNOWN / FAILED]
     O --> K
 ```
 
-### 25.1. Cơ chế tìm owner
+### 25.1. Mechanisms to find owners
 
-Các bằng chứng có thể gồm:
-- IaC repo owner và commit lineage.
-- Service catalog association.
+Evidence sources include:
+- IaC repo owners and commit lineage.
+- Service catalog associations.
 - Deployment/job runtime references.
-- Vault metadata owner.
-- Billing/project owner.
+- Vault metadata owners.
+- Billing/project owners.
 - API access patterns.
-- Change ticket tạo principal.
-- Target owner xác minh.
+- Change tickets that created the principal.
+- Target-side owner confirmations.
 
-Không nên coi `createdByUser` là kết luận duy nhất; người đó có thể chỉ làm hộ theo ticket và không còn liên quan.
+Never rely solely on `createdByUser`; that person may have executed a ticket on behalf of another team and moved on.
 
-### 25.2. Thu hồi an toàn
+### 25.2. Safe revocation
 
-Trước disable, cần kiểm tra phụ thuộc, lịch job, DR runbook và phương án rollback. Với principal rủi ro cao nhưng không owner, có thể áp **temporary deny/containment** theo policy song song điều tra thay vì tiếp tục giữ quyền vô hạn.
+Before disabling, inspect dependencies, job schedules, DR runbooks, and rollback plans. For high-risk unowned principals, apply **temporary deny/containment** per policy while investigating, rather than leaving unlimited access open indefinitely.
 
-## 26. Access review và recertification cho service identity
+## 26. Access reviews and recertification for service identities
 
-Service identities cần review riêng vì **manager HR không biết việc ứng dụng làm**. Reviewer nên là service/workload owner cùng API/resource owner, IAM/Security hỗ trợ.
+Service identities need dedicated reviews because **HR managers do not know what applications do**. Reviewers should be service/workload owners alongside API/resource owners, supported by IAM/Security.
 
-Các câu hỏi review:
+Review questions:
 
-1. Workload còn tồn tại và được phê duyệt không?
-2. Principal có còn cần, hay đã có managed identity/federation thay thế?
-3. Những resource và action được phép có khớp mục đích hiện hành không?
-4. Có dùng chung principal giữa các workload/tenant không?
-5. Credential nào còn active, có quá hạn, bị lộ hoặc không owner?
-6. Có quyền direct/inherited ngoài catalog không?
-7. Last observed use có đủ tin cậy? Có job hiếm hoặc DR không?
-8. Có trust audience/subject quá rộng không?
-9. Có SoD hoặc privileged access cần dual control không?
-10. Có plan giảm quyền/decommission và owner/SLA không?
+1. Does the workload still exist and remain approved?
+2. Is the principal still needed, or replaced by managed identity/federation?
+3. Do allowed resources and actions match current purpose?
+4. Is the principal shared across workloads/tenants?
+5. Which credentials stay active, and are any overdue, leaked, or unowned?
+6. Are there direct/inherited permissions outside the catalog?
+7. Is last observed use reliable? Are there rare jobs or DR needs?
+8. Are trust audiences/subjects overly broad?
+9. Are there SoD conflicts or privileged access requiring dual control?
+10. Is there a privilege-reduction/decommission plan with owner and SLA?
 
-### 26.1. Kết quả review
+### 26.1. Review outcomes
 
-| Decision | Ý nghĩa | Công việc theo sau |
+| Decision | Meaning | Follow-up work |
 | --- | --- | --- |
-| `KEEP` | Identity/grants đang có còn phục vụ nhiệm vụ đúng scope | Ghi evidence; không tự gia hạn credential |
-| `MODIFY` | Scope/permission/trust quá rộng | Giảm quyền, kiểm thử runtime |
-| `ROTATE` | Credential cần thay, không nhất thiết đổi identity | Rotate, chuyển consumer và revoke old secret |
-| `SPLIT` | Một principal đang dùng cho nhiều workload | Thiết kế identities tách, migration |
-| `REVOKE/RETIRE` | Không còn căn cứ | Deprovision + verify |
-| `ESCALATE` | Không đủ owner/data | Finding có owner và SLA |
-| `EXCEPTION` | Lệch chuẩn được chấp nhận có hạn | Approval, scope, expiry và compensating controls |
+| `KEEP` | Identity/grants still serve the mission in scope | Record evidence; does not auto-renew credentials |
+| `MODIFY` | Scope/permissions/trust too broad | Narrow rights, test runtime |
+| `ROTATE` | Credentials need swapping without changing identity | Rotate, migrate consumers, revoke old secret |
+| `SPLIT` | One principal serves multiple workloads | Design separate identities and migrate |
+| `REVOKE/RETIRE` | No longer justified | Deprovision + verify |
+| `ESCALATE` | Missing owner/data | Finding with owner and SLA |
+| `EXCEPTION` | Time-bound approved deviation | Approval, scope, expiry, and compensating controls |
 
-**KEEP không phải lệnh GRANT hay RENEW**. Nếu principal đã bị disable do incident, snapshot cũ chọn KEEP không được tự bật lại quyền.
+**`KEEP` is neither a `GRANT` nor a `RENEW` command**. If a principal was disabled due to an incident, an old snapshot choosing `KEEP` must never re-enable permissions.
 
-## 27. Bảo mật inventory: Bản đồ danh tính cũng là dữ liệu nhạy cảm
+## 27. Securing the inventory: an identity map is sensitive data too
 
-Inventory tập trung có thể cho thấy mọi principal, API, trust, scope, owners và đường kết nối của doanh nghiệp. Nếu truy cập trái phép, đây là **bản đồ giúp kẻ tấn công xác định tài nguyên giá trị cao**, dù không chứa secret thô.
+A centralized inventory reveals every principal, API, trust rule, scope, owner, and connection across the enterprise. If accessed unauthorizedly, it acts as **a blueprint helping attackers locate high-value targets**, even without raw secrets.
 
-Các kiểm soát cần thiết:
+Essential controls:
 
-- **RBAC/ABAC** cho quyền xem, sửa metadata, chứng nhận owner và thực thi revoke.
-- **Least privilege** cho các connector discovery; thường chỉ cần read-only cho scan.
-- Tách quyền **inventory read**, **policy edit**, **credential rotation** và **grant administration**.
-- Không ghi password/secret/token/private key trong inventory, log hoặc alert.
-- Mã hóa và phân loại metadata nhạy cảm, hạn chế export bulk.
-- Ghi audit mọi thay đổi owner/scope/trust và API access nhạy cảm.
-- Xác minh nguồn dữ liệu để tránh kẻ xấu sửa owner và tự cấp quyền.
-- Kiểm tra các webhook/callback và event ingestion chống spoof/replay.
-- Kiểm soát thời gian lưu và xóa dữ liệu không còn căn cứ.
-- Không cấp cho inventory connector quyền admin chỉ để lấy số lượng principal.
+- **RBAC/ABAC** governing read access, metadata edits, owner attestations, and revocation execution.
+- **Least privilege** on discovery connectors; scans typically need read-only rights only.
+- Separate **inventory read**, **policy edit**, **credential rotation**, and **grant administration**.
+- Never store passwords/secrets/tokens/private keys in inventory, logs, or alerts.
+- Encrypt and classify sensitive metadata; restrict bulk exports.
+- Audit all owner/scope/trust changes and sensitive API reads.
+- Authenticate ingestion sources so attackers cannot spoof owners and self-grant access.
+- Protect webhooks/callbacks and event ingestion against spoofing/replay.
+- Enforce retention limits and purge obsolete metadata.
+- Never grant inventory connectors admin rights merely to count principals.
 
-### 27.1. Inventory không phải vault
+### 27.1. Inventory is not a vault
 
-Bảng ghi `vaultRef=secret/report-sync-prod` chỉ là **tham chiếu quản trị**. Nó không thay hệ thống lưu trữ/luân chuyển secret và không cấp quyền đọc secret cho người xem inventory.
+A field saying `vaultRef=secret/report-sync-prod` is purely a **governance pointer**. It does not replace secrets storage/rotation and grants zero secret-read permission to inventory viewers.
 
-### 27.2. Phân tách nhiệm vụ
+### 27.2. Segregation of duties
 
-Người tự tạo principal không nên tự phê duyệt cấp admin và chứng nhận mọi quyền nhạy cảm của principal đó nếu policy yêu cầu độc lập. Có thể cần API owner/Security phê duyệt và reviewer khác xác minh.
+Whoever creates a principal should not self-approve admin grants and self-certify all its sensitive permissions when policy requires independence. API owners/Security may need to approve, with independent reviewers verifying.
 
-## 28. Audit và lineage của mỗi danh tính
+## 28. Auditing and lineage for every identity
 
-Một inventory nên lưu các mốc:
+An inventory should preserve key milestones:
 
-| Sự kiện | Bằng chứng cần giữ |
+| Event | Evidence to retain |
 | --- | --- |
 | Principal created | Native ID, creator/service workflow, approval, timestamp |
-| Principal discovered | Source, scope, collectedAt, confidence |
-| Owner assigned/changed | Owner cũ/mới, người phê duyệt, lý do |
-| Credential issued/rotated/revoked | Credential ID, vault/PKI reference, outcome, verifiedAt |
+| Principal discovered | Source, scope, `collectedAt`, confidence |
+| Owner assigned/changed | Old/new owner, approver, reason |
+| Credential issued/rotated/revoked | Credential ID, vault/PKI reference, outcome, `verifiedAt` |
 | Role granted/removed | Entitlement, scope, provenance, policy version |
 | Trust updated | Issuer, audience/subject policy version, approver |
-| Workload moved | Project/environment cũ/mới, dependency |
+| Workload moved | Old/new project/environment, dependencies |
 | Review completed | Reviewer, decision, scope, reason code |
 | Anomaly detected | Finding ID, source evidence, severity |
 | Principal disabled/deleted | Operation, target response, readback evidence |
 | Reappeared/recreated | New native ID/generation, lifecycle lineage |
 
-Một ví dụ **event audit**:
+An **audit event** example:
 
 ```json
 {
@@ -975,119 +975,119 @@ Một ví dụ **event audit**:
 }
 ```
 
-Audit cần **sự kiện, người/hệ thống thực hiện và trạng thái đã xác minh**. Không ghi credential thô, payload chứa token hoặc hồ sơ nhân viên không cần thiết.
+Audits must record **events, executing humans/systems, and verified state**. Never store raw credentials, token-bearing payloads, or unnecessary employee records.
 
-## 29. KPI kiểm kê service identity
+## 29. Service identity inventory KPIs
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Discovered principal count by type/env** | Phân bố danh tính máy |
-| **Inventory source coverage** | Tỷ lệ tenant/project/cluster/DB/SaaS được quét đủ |
-| **Verified ownership coverage** | Bao nhiêu principal có owner/team còn hợp lệ |
-| **Unknown/ambiguous mapping** | Độ tin cậy liên kết principal–workload |
-| **Orphan/Shadow identities** | Danh tính không có căn cứ quản trị |
-| **Overprivileged principals** | Role/permission vượt baseline |
-| **Credential expiry/rotation overdue** | Secret/key/cert cần xử lý |
-| **Long-lived static credential ratio** | Mức phụ thuộc vào credential khó thu hồi |
-| **Workload federation adoption** | Xu hướng giảm secret tĩnh khi phù hợp |
-| **Cross-environment principal reuse** | Khả năng lan truyền quyền giữa môi trường |
-| **Direct grants outside IaC/catalog** | Drift governance |
-| **Dormant identities pending decision** | Backlog điều tra quyền không dùng |
-| **Service identities without backup owner** | Rủi ro continuity |
-| **Post-Leaver owner transfer overdue** | Owner con người đã rời nhưng principal chưa chuyển |
-| **Time to verified decommission** | Từ quyết định retire đến lúc target từ chối quyền |
-| **Retired-but-enabled findings** | Principal đáng lẽ mất hiệu lực nhưng còn hoạt động |
-| **Unverified token/session after revoke** | Khoảng quyền tồn dư |
-| **Recertification completion** | Quyền được review đúng lịch |
-| **High-risk exceptions overdue** | Ngoại lệ hết hạn nhưng chưa khắc phục |
-| **Recreated principal outside workflow** | Principal bị xóa rồi xuất hiện lại không được phê duyệt |
+| **Discovered principal count by type/env** | Machine identity distribution |
+| **Inventory source coverage** | % of tenants/projects/clusters/DBs/SaaS scanned completely |
+| **Verified ownership coverage** | How many principals have valid owners/teams |
+| **Unknown/ambiguous mapping** | Confidence in principal–workload links |
+| **Orphan/Shadow identities** | Identities lacking governance basis |
+| **Overprivileged principals** | Roles/permissions exceeding baseline |
+| **Credential expiry/rotation overdue** | Secrets/keys/certs needing action |
+| **Long-lived static credential ratio** | Reliance on hard-to-revoke credentials |
+| **Workload federation adoption** | Trend away from static secrets where fitting |
+| **Cross-environment principal reuse** | Risk of cross-environment privilege bleed |
+| **Direct grants outside IaC/catalog** | Governance drift |
+| **Dormant identities pending decision** | Backlog of unused-access investigations |
+| **Service identities without backup owner** | Continuity risk |
+| **Post-Leaver owner transfer overdue** | Human owner departed yet principal unhanded |
+| **Time to verified decommission** | From retire decision to target denial |
+| **Retired-but-enabled findings** | Principals expected inactive yet still live |
+| **Unverified token/session after revoke** | Residual access gaps |
+| **Recertification completion** | Permissions reviewed on schedule |
+| **High-risk exceptions overdue** | Expired exceptions lacking remediation |
+| **Recreated principal outside workflow** | Deleted principals reappearing unapproved |
 
-**Số principal ít không tự tốt hơn** nếu nhiều workload dùng chung một key admin. **Số principal nhiều không tự xấu hơn** nếu mỗi workload có identity riêng, scope tối thiểu và lifecycle được kiểm soát.
+**Fewer principals is not automatically better** if multiple workloads share one admin key. **More principals is not automatically worse** if each workload has a dedicated, minimal-scope, lifecycle-controlled identity.
 
-## 30. Tình huống 1: CI/CD có quyền production nhưng không có owner
+## 30. Scenario 1: CI/CD holding production rights with no owner
 
-Một pipeline `release-prod` sử dụng cloud principal `deploy-admin-legacy`. Người tạo đã Leaver; IaC repository không còn định nghĩa principal này nhưng target vẫn có role admin.
+A `release-prod` pipeline uses cloud principal `deploy-admin-legacy`. Its creator hit Leaver; the IaC repository no longer defines this principal, yet the target still holds an admin role.
 
-### Tín hiệu phát hiện
+### Detection signals
 
-| Nguồn | Bằng chứng |
+| Source | Evidence |
 | --- | --- |
-| Cloud IAM | Principal native ID vẫn `ENABLED` |
-| Audit | Token dùng lần gần nhất khi deploy production |
-| IaC | Không có principal trong desired resources |
-| CI/CD | Service connection còn trỏ tới client ID |
-| HR | Người owner cũ đã Leaver |
-| Vault | Client secret còn active, rotation quá hạn |
+| Cloud IAM | Native principal ID remains `ENABLED` |
+| Audit | Token last used during a production deploy |
+| IaC | Principal missing from desired resources |
+| CI/CD | Service connection still points to its client ID |
+| HR | Former owner hit Leaver |
+| Vault | Client secret still active, rotation overdue |
 
-### Phân tích
+### Analysis
 
-Không được xóa ngay vì pipeline sản xuất còn dùng. Nhưng cũng không được mặc định giữ admin vô hạn. Quy trình:
-1. Tạo finding `UNOWNED_PRIVILEGED_IDENTITY` có severity phù hợp.
-2. Xác định team hiện vận hành pipeline và phê duyệt ownership.
-3. Kiểm tra action thật: pipeline chỉ cần deploy một service hay toàn tenant?
-4. Tạo/tách principal có scope hẹp, ưu tiên federation nếu phù hợp.
-5. Chuyển service connection, kiểm thử deploy theo change window.
-6. Thu hồi admin grant và client secret cũ, verify API không còn chấp nhận.
-7. Decommission principal legacy hoặc chuyển về baseline có kiểm soát.
-8. Ghi audit, owner và ngày review tiếp theo.
+Never delete immediately because the production pipeline relies on it. Yet never leave an unowned admin indefinitely. Workflow:
+1. Open an `UNOWNED_PRIVILEGED_IDENTITY` finding with appropriate severity.
+2. Identify the team currently operating the pipeline and confirm ownership.
+3. Audit actual needed actions: does the pipeline only deploy one service or administer the whole tenant?
+4. Create/split a narrowly scoped principal, preferring federation if appropriate.
+5. Switch the service connection and test deployment during a change window.
+6. Revoke the old admin grant and client secret; verify APIs reject them.
+7. Decommission the legacy principal or bring it under controlled baseline governance.
+8. Record audit trail, owner, and next review date.
 
-**Điểm học:** Owner Leaver là **trigger rà soát và chuyển giao**, không phải lý do làm hỏng production; inventory giúp đổi credential/quyền đúng thứ tự.
+**Key takeaway:** Owner Leaver is a **trigger for review and handoff**, not an excuse to break production; inventory lets you swap credentials/rights in safe order.
 
-## 31. Tình huống 2: Một workload có ba danh tính
+## 31. Scenario 2: One workload with three identities
 
-Ứng dụng `order-worker` chạy trong Kubernetes và gửi dữ liệu tới database, sử dụng cả cloud object storage.
+The `order-worker` app runs in Kubernetes, writes to a database, and uses cloud object storage.
 
-| Thành phần | Principal | Permission |
+| Component | Principal | Permission |
 | --- | --- | --- |
-| Kubernetes API | ServiceAccount `orders/order-worker` | Chỉ đọc config trong namespace |
-| Cloud storage | Federated cloud principal `order-blob-writer` | Ghi bucket `order-events-prod` |
-| Database | DB user `order_ingest` | INSERT vào một số bảng |
-| Deployment runner | CI principal `deploy-orders-prod` | Chỉ deploy namespace ứng dụng |
+| Kubernetes API | ServiceAccount `orders/order-worker` | Read configs in namespace only |
+| Cloud storage | Federated cloud principal `order-blob-writer` | Write to `order-events-prod` bucket |
+| Database | DB user `order_ingest` | `INSERT` into specific tables |
+| Deployment runner | CI principal `deploy-orders-prod` | Deploy only to app namespace |
 
-Nếu chỉ ghi “service account order-worker”, inventory bỏ sót quyền ở cloud, DB và CI. Cần nối bằng **workload ID + environment + native principal IDs**, nhưng giữ **vòng đời credential/grant riêng**.
+Recording only "service account `order-worker`" misses permissions in cloud, DB, and CI. Link them via **workload ID + environment + native principal IDs**, while preserving **separate credential/grant lifecycles**.
 
-Khi ứng dụng chuyển bucket storage, cần:
-- Cập nhật permission của cloud principal.
-- Gỡ quyền bucket cũ.
-- Kiểm tra database/Kubernetes principals có bị ảnh hưởng không.
-- Đọc lại quyền target.
-- Ghi lineage cho workload migration.
+When the app migrates storage buckets:
+- Update the cloud principal's permissions.
+- Remove permissions on the old bucket.
+- Check whether DB/Kubernetes principals are affected.
+- Read back target permissions.
+- Record migration lineage.
 
-**Điểm học:** “Một workload” không có nghĩa “một danh tính”; kiểm kê phải dùng identity graph và scope.
+**Key takeaway:** "One workload" does not mean "one identity"; inventory needs an identity graph and scope tracking.
 
-## 32. Tình huống 3: Kubernetes danh tính tạm và owner đổi nhóm
+## 32. Scenario 3: Ephemeral Kubernetes identities and owner team change
 
-Một deployment `metrics-collector` mở rộng pod theo tải. Mỗi pod nhận token ngắn hạn qua ServiceAccount `monitoring/collector`. Owner đội Observability chuyển sang nhóm khác.
+A `metrics-collector` deployment autoscales pods. Each pod receives short-lived tokens via `ServiceAccount` `monitoring/collector`. The Observability team owner moves to another group.
 
-Nếu inventory tạo một identity row cho mỗi pod token, số lượng tăng liên tục và không phản ánh rủi ro. Nên:
-- Giữ **ServiceAccount/workload identity** là thực thể bền vững.
-- Liên kết cluster, namespace, deployment, service-account UID và issuer.
-- Ghi token lifetime/audience policy; sử dụng session-level telemetry khi cần.
-- Chuyển owner team và backup, kiểm tra grant RBAC.
-- Khi deployment retired, gỡ bindings/trust/credential đường đích, verify.
-- Không xóa tất cả namespace vì chỉ một deployment ngừng.
+If inventory creates one identity row per pod token, rows multiply endlessly without reflecting real risk. Instead:
+- Keep the **ServiceAccount/workload identity** as the durable entity.
+- Link cluster, namespace, deployment, service-account UID, and issuer.
+- Record token lifetime/audience policy; use session-level telemetry when investigating.
+- Transfer owner team and backup; inspect RBAC grants.
+- When the deployment retires, remove target bindings/trust/credentials and verify.
+- Do not delete the whole namespace when only one deployment stops.
 
-**Điểm học:** Inventory danh tính bền vững và event/token telemetry có **độ hạt khác nhau**.
+**Key takeaway:** Durable identity inventory and ephemeral event/token telemetry have **different granularities**.
 
-## 33. Tình huống 4: Service principal có secret bị lộ
+## 33. Scenario 4: Service principal with a leaked secret
 
-Một API client dùng client secret dài hạn để gọi Reporting API. Secret xuất hiện trong log CI; principal còn có quyền rộng trên hai tenant.
+An API client uses a long-lived client secret to call Reporting API. The secret appears in CI logs; the principal also holds broad rights across two tenants.
 
-Quy trình:
-1. Xác định principal ID và credential ID từ inventory, không công bố secret.
-2. Xác định mọi workloads/consumers và resource scope.
-3. Thực hiện incident containment phù hợp và revoke/rotate credential.
-4. Chuyển consumers sang credential mới hoặc federation an toàn.
-5. Thu hồi credential cũ, kiểm chứng target không chấp nhận nữa.
-6. Rà soát access logs để xác định dấu hiệu sử dụng bất thường.
-7. Giảm quyền từ hai tenant xuống tenant thật sự cần.
-8. Cập nhật owner, incident reference, remediation verifiedAt và review schedule.
+Workflow:
+1. Locate principal ID and credential ID in inventory without exposing the secret.
+2. Identify all workloads/consumers and resource scopes.
+3. Execute incident containment and revoke/rotate the credential.
+4. Cut consumers over to the new credential or safe federation.
+5. Revoke the old credential and verify the target rejects it.
+6. Audit access logs for anomalous activity.
+7. Reduce permissions from two tenants down to only the needed tenant.
+8. Update owner, incident ref, `remediation verifiedAt`, and review schedule.
 
-**Không chỉ sửa secret trong pipeline rồi cho rằng đã xử lý**, vì credential cũ có thể vẫn được API chấp nhận. Cần xác minh việc revoke và scope.
+**Never merely fix the secret in the pipeline and consider it resolved**, because the old credential may stay valid at the API. Verify revocation and narrow scope.
 
-## 34. Pseudocode cho pipeline kiểm kê và đối soát
+## 34. Pseudocode for the inventory and reconciliation pipeline
 
-Pseudocode dưới đây mô tả tư duy, **không phải mã production**:
+The pseudocode below illustrates logic, **not production code**:
 
 ```text
 runServiceIdentityInventory():
@@ -1140,137 +1140,137 @@ runServiceIdentityInventory():
         assignOwnerSeverityAndNextAction()
 ```
 
-Với hệ thống thực tế, cần thêm:
-- Pagination/backoff và API rate limits.
-- Identity mapping confidence, tombstone và lịch sử native IDs.
-- Idempotency, concurrency và event reordering.
-- Quyền đọc của connector, token bảo vệ và audit.
-- Logic so permission theo scope và deny/ABAC.
-- Xử lý sự kiện HR/Leaver hay incident mới trước **mọi cấp quyền**.
-- Outbox/queue đáng tin cho công việc remediation.
-- Negative authorization test an toàn khi cần, không tạo thay đổi phá hủy.
+Production systems also require:
+- Pagination/backoff and API rate limits.
+- Identity mapping confidence, tombstones, and native ID histories.
+- Idempotency, concurrency, and event reordering.
+- Connector read permissions, token protection, and auditing.
+- Scoped permission comparison including denies/ABAC.
+- Processing fresh HR/Leaver or incident events before **any permission grant**.
+- Reliable outboxes/queues for remediation work.
+- Safe negative authorization tests where needed without destructive changes.
 
-**Không biến inventory scanner thành một actor có quyền tự cấp admin hoặc tự xóa principal không owner** mà không qua workflow policy và approval có thẩm quyền.
+**Never turn an inventory scanner into an actor allowed to self-grant admin or auto-delete unowned principals** bypassing policy workflows and authorized approvals.
 
-## 35. Ma trận kiểm thử inventory
+## 35. Inventory test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Cùng displayName ở hai cloud tenants | Hai native principals riêng, không gộp nhầm |
-| Principal bị xóa rồi tạo lại cùng tên | Lưu lineage và native generation mới |
-| Kubernetes ServiceAccount tên giống ở namespace khác | Phân biệt bằng cluster/namespace/UID |
-| Workload dùng hai cloud principals | Cả hai được nối về workload |
-| Một principal phục vụ hai jobs | Hai consumer links, cảnh báo shared identity khi cần |
-| Secret rotate tạo credential ID mới | Không tạo service identity giả mới |
-| Principal có client ID nhưng dùng federation | Không suy ra tồn tại client secret |
-| Credential có ở vault nhưng không thấy principal | Orphan credential finding cần điều tra |
-| Principal có target role nhưng catalog không có | Shadow/unmanaged grant finding |
-| IdP group bị gỡ nhưng direct SaaS grant còn | Reconciliation không coi đã revoke hết |
-| Event create bị mất | Scheduled scan vẫn tìm thấy principal |
-| Connector thiếu quyền ở một project | Coverage PARTIAL, không báo project rỗng |
-| API phân trang bị bỏ sót | Detection incomplete, không kết luận không tồn tại |
-| Audit last-used trống vì nguồn thiếu log | UNKNOWN, không tự xóa |
-| Tài khoản DR lâu không dùng | Kiểm tra runbook/owner trước retire |
-| Workload owner Leaver | Chuyển owner, đánh giá credential đã biết |
-| Workload decommission nhưng principal còn enabled | Finding cần revoke/verification |
-| Principal disabled do incident nhưng catalog ACTIVE | Không tự bật lại vì desired drift |
-| Token cũ còn dùng API sau role revoke | Chưa verified effective revocation |
-| Trust rule OIDC quá rộng | Finding về issuer/subject/audience scope |
-| Principal có role admin production ngoài IaC | High-risk unmanaged grant |
-| Nhân viên dùng personal account trong script | Phát hiện human credential misuse |
-| Service principal dùng dev và prod | Báo cross-environment reuse theo policy |
-| API client chạy behalf user qua app-only token | Ghi human initiator và kiểm tra authorization nghiệp vụ |
-| Một permission từ hai sources | Provenance đúng, revoke không xóa nhầm quyền khác |
-| Reviewer KEEP principal đã retired | Không tự regrant từ snapshot cũ |
-| Batch service cần database và cloud | Mỗi target grant/credential có status riêng |
-| Secret bị lộ qua CI | Tạo incident, rotate/revoke và xác minh |
-| Discovery source trả timeout | Không tự suy account ABSENT |
-| Owner email đổi nhưng immutable ID giữ nguyên | Không mất ownership lineage |
-| Service name bị tái sử dụng cho workload mới | Không kế thừa approval/grants cũ |
-| Certificate hết hạn nhưng runtime còn credential khác | Không gộp tất cả trạng thái auth thành một |
-| Scanner cố lưu private key vào inventory | Bị chặn/redacted theo policy |
-| Retired identity xuất hiện lại ngoài workflow | Reopen finding và xác minh nguyên nhân |
+| Same `displayName` across two cloud tenants | Two distinct native principals; never merged |
+| Principal deleted and recreated with same name | Lineage and new native generation preserved |
+| Kubernetes `ServiceAccount` with same name in another namespace | Distinguished by cluster/namespace/UID |
+| Workload uses two cloud principals | Both linked to the workload |
+| One principal serves two jobs | Two consumer links; shared-identity alert if required |
+| Secret rotation creates new credential ID | Does not spawn a fake new service identity |
+| Principal has client ID yet uses federation | Does not assume a client secret exists |
+| Credential exists in vault without matching principal | Orphan credential finding for investigation |
+| Principal holds target role absent from catalog | Shadow/unmanaged grant finding |
+| IdP group removed while direct SaaS grant remains | Reconciliation does not mark fully revoked |
+| Create event dropped | Scheduled scan still discovers principal |
+| Connector lacks permission on one project | Coverage `PARTIAL`; never reports project empty |
+| API pagination incomplete | Detection incomplete; never concludes non-existence |
+| Audit last-used blank due to missing log source | `UNKNOWN`; never auto-deletes |
+| Long-unused DR account | Check runbook/owner before retiring |
+| Workload owner Leaver | Transfer owner; evaluate known credentials |
+| Workload decommissioned while principal stays enabled | Finding requiring revoke/verification |
+| Principal disabled by incident while catalog says `ACTIVE` | Never auto-re-enabled by desired drift |
+| Old token still calls API after role revocation | Effective revocation not yet verified |
+| Overly broad OIDC trust rule | Finding on issuer/subject/audience scope |
+| Principal holds production admin role outside IaC | High-risk unmanaged grant |
+| Employee uses personal account inside script | Human credential misuse detected |
+| Service principal shared across dev and prod | Cross-environment reuse flagged per policy |
+| API client acts for user via app-only token | Records human initiator and enforces business authz |
+| One permission from two sources | Accurate provenance; revoking one preserves the other |
+| Reviewer chooses `KEEP` on retired principal | Never auto-re-grants from stale snapshot |
+| Batch service needs database and cloud | Separate status per target grant/credential |
+| Secret leaked via CI | Incident opened, rotated/revoked, and verified |
+| Discovery source times out | Never infers account `ABSENT` |
+| Owner email changes while immutable ID stays same | Ownership lineage preserved |
+| Service name reused for a new workload | Does not inherit old approvals/grants |
+| Certificate expires while runtime holds another credential | Does not collapse all auth states into one |
+| Scanner attempts to store private key in inventory | Blocked/redacted per policy |
+| Retired identity reappears outside workflow | Reopens finding and investigates root cause |
 
-**Kiểm thử không chỉ đếm số principal**, mà phải thử identity mapping, scope, ownership, credential lifecycle, permission, discovery completeness và kết quả decommission tại đích.
+**Testing must not merely count principals**, but verify identity mapping, scope, ownership, credential lifecycle, permissions, discovery completeness, and target decommissioning outcomes.
 
-## 36. Checklist vận hành kiểm kê service identity
+## 36. Service identity inventory operations checklist
 
-1. Đã xác định đầy đủ **tenant, cloud account/project, cluster, namespace, host, DB, SaaS và CI/CD** cần quét chưa?
-2. Có phân biệt **principal, workload, account, credential, session và grant** không?
-3. Mỗi identity có **canonical ID** và native ID trong security boundary đúng không?
-4. Có tránh gộp theo tên/email hiển thị hoặc client ID không đủ scope không?
-5. Có owner team, owner kỹ thuật, backup và resource owner được xác minh không?
-6. Workload purpose, business impact và dependency được ghi rõ chưa?
-7. Có **auth method**, credential ID/vault ref, expiry, rotation state mà không lưu secret thô không?
-8. Trust federation có issuer, subject/audience constraints và môi trường đúng không?
-9. Quyền trực tiếp, inherited, resource policy, group và JIT có được liên kết không?
-10. Có tính/kiểm tra **desired, observed và effective access** khi khả thi không?
-11. Dữ liệu mỗi nguồn có collectedAt, scope, completeness và failure reason không?
-12. Có phối hợp event-driven ingestion với **scheduled full scan** không?
-13. Có xử lý pagination, rate limit, lỗi quyền đọc và missing telemetry không?
-14. Identity mồ côi hoặc shadow có owner điều tra, severity và SLA không?
-15. Có phát hiện principal/key dùng chung nhiều workload hoặc môi trường không?
-16. Credential quá hạn, static secret dài hạn và key chưa rotate có được cảnh báo không?
-17. Joiner/Mover/Leaver của owner con người có kích hoạt reassignment/review không?
-18. Decommission workload có phân tích consumer, revoke grants, credential và readback không?
-19. Có chặn regrant từ event/snapshot cũ sau incident, Mover hay Leaver không?
-20. Access review có reviewer hiểu kỹ thuật và API/resource scope không?
-21. Có bảo vệ inventory bằng RBAC/ABAC, audit và data minimization không?
-22. Có quy trình ngoại lệ với owner, scope, expiry và compensating controls không?
-23. KPI có đo coverage/quality, không chỉ số principal không?
-24. Có lưu tombstone để không nhầm principal mới với identity cũ không?
-25. Khi một account bị disable/revoke, đã **xác minh target** thay vì tin một phản hồi connector chưa đầy đủ chưa?
+1. Have all **tenants, cloud accounts/projects, clusters, namespaces, hosts, DBs, SaaS, and CI/CD** in scope been mapped?
+2. Are **principals, workloads, accounts, credentials, sessions, and grants** distinguished?
+3. Does every identity have a **canonical ID** and native ID within the right security boundary?
+4. Are merges prevented when based solely on display names/emails or insufficiently scoped client IDs?
+5. Are owner teams, technical owners, backups, and resource owners verified?
+6. Are workload purpose, business impact, and dependencies clearly documented?
+7. Are **auth methods**, credential ID/vault refs, expiry, and rotation state captured without storing raw secrets?
+8. Does federation trust bind accurate issuers, subject/audience constraints, and environments?
+9. Are direct, inherited, resource-policy, group, and JIT permissions correlated?
+10. Are **desired, observed, and effective access** evaluated/checked where feasible?
+11. Does every source's data carry `collectedAt`, scope, completeness, and failure reasons?
+12. Are event-driven ingestion and **scheduled full scans** combined?
+13. Are pagination, rate limits, read-permission errors, and missing telemetry handled cleanly?
+14. Do orphan or shadow identities carry investigating owners, severity, and SLAs?
+15. Are principals/keys shared across workloads or environments detected?
+16. Are overdue credentials, long-lived static secrets, and unrotated keys alerted on?
+17. Do human owner Joiner/Mover/Leaver events trigger reassignments/reviews?
+18. Does workload decommissioning cover consumer analysis, grant/credential revocation, and readback?
+19. Are re-grants from stale events/snapshots blocked after incidents, Mover, or Leaver?
+20. Do access reviews involve reviewers who understand technical and API/resource scopes?
+21. Is the inventory protected by RBAC/ABAC, auditing, and data minimization?
+22. Is there an exception process with owner, scope, expiry, and compensating controls?
+23. Do KPIs measure coverage/quality rather than raw principal counts alone?
+24. Are tombstones kept so new principals are never confused with retired identities?
+25. When an account is disabled/revoked, are **targets verified** rather than trusting incomplete connector responses?
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-check questions
 
-**Câu 1.** Service identity và credential có phải một đối tượng không?
+**Question 1.** Are service identity and credential the same object?
 
-**Trả lời:** Không. **Identity/principal** biểu diễn chủ thể, **credential** là phương tiện để chứng minh chủ thể. Một principal có thể có nhiều credential và đổi key mà không đổi danh tính.
+**Answer:** No. **Identity/principal** represents the subject, while **credential** is the means to prove the subject. One principal can hold multiple credentials and rotate keys without changing its identity.
 
-**Câu 2.** Một ứng dụng chạy trên Kubernetes có ServiceAccount, cloud principal và DB user. Có nên ghi một dòng tên ứng dụng rồi coi đủ inventory không?
+**Question 2.** A Kubernetes app has a `ServiceAccount`, a cloud principal, and a DB user. Is a single row with the app name enough for inventory?
 
-**Trả lời:** Không. Nên liên kết **một workload với nhiều principal và các grant/credential riêng** để có thể quản lý scope và thu hồi từng loại.
+**Answer:** No. Link **one workload to multiple principals and separate grants/credentials** so scope and revocation can be managed per type.
 
-**Câu 3.** Cloud IAM không trả về principal trong một project vì connector bị thiếu quyền. Có được kết luận principal đã xóa không?
+**Question 3.** Cloud IAM returns no principals for a project because the connector lacked permissions. Can we conclude the principal was deleted?
 
-**Trả lời:** Không. Trạng thái đúng là **UNKNOWN/INCOMPLETE** cho scope đó. Cần xử lý quyền đọc và quét lại.
+**Answer:** No. The accurate status is **`UNKNOWN`/`INCOMPLETE`** for that scope. Resolve read permissions and rescan.
 
-**Câu 4.** Một service principal đã không được dùng trong 120 ngày. Có thể xóa ngay không?
+**Question 4.** A service principal has gone unused for 120 days. Can it be deleted immediately?
 
-**Trả lời:** Không tự động. Cần kiểm tra **telemetry, owner, scheduled job/DR runbook, dependency, privilege và rủi ro** trước khi decommission.
+**Answer:** Not automatically. Check **telemetry, owner, scheduled jobs/DR runbooks, dependencies, privileges, and risk** before decommissioning.
 
-**Câu 5.** Người tạo API client đã nghỉ việc nhưng nightly batch vẫn chạy production. Nên xóa service principal luôn không?
+**Question 5.** The creator of an API client resigned while the nightly batch still runs production. Should the service principal be deleted immediately?
 
-**Trả lời:** Không. Cần **chuyển owner, đánh giá/luân chuyển secret và quyền quản trị cá nhân**, sau đó giữ hoặc retire principal dựa trên vòng đời workload, không dựa riêng vào Leaver của người tạo.
+**Answer:** No. **Transfer ownership, assess/rotate secrets and personal admin rights**, then retain or retire the principal based on workload lifecycle—not solely the creator's Leaver event.
 
-**Câu 6.** Vì sao một client đăng ký OAuth có `client_id` chưa đủ để kết luận đang có client secret?
+**Question 6.** Why is an OAuth client registration with `client_id` insufficient to conclude a client secret exists?
 
-**Trả lời:** Client có thể dùng authentication method khác hoặc là public client. Phải kiểm kê **phương thức xác thực và credential/trust thực tế**, không suy từ tên object.
+**Answer:** The client may use another authentication method or be a public client. Inventory actual **authentication methods and credentials/trust**, rather than inferring from object names.
 
-**Câu 7.** Inventory có role `reader` trên cloud. Có đủ chứng minh principal chỉ đọc đúng một tenant không?
+**Question 7.** Inventory shows a `reader` role in the cloud. Does that prove the principal reads only one tenant?
 
-**Trả lời:** Chưa. Phải kiểm tra **scope tài nguyên, role permissions, inheritance/resource policies và các deny/ABAC constraints** khi có.
+**Answer:** Not yet. Check **resource scope, role permissions, inheritance/resource policies, and deny/ABAC constraints** where applicable.
 
-**Câu 8.** Tại sao cần lưu serviceIdentityId tách với displayName?
+**Question 8.** Why store `serviceIdentityId` separately from `displayName`?
 
-**Trả lời:** DisplayName có thể đổi hoặc trùng; native principal có thể bị xóa/tạo lại cùng tên. ID ổn định kết hợp native ID/security boundary cho phép **liên kết chính xác và giữ lịch sử**.
+**Answer:** `DisplayName` can change or collide; native principals can be deleted and recreated with the same name. A stable ID paired with native ID/security boundary enables **accurate correlation and lineage**.
 
-**Câu 9.** IaC báo principal đã bị gỡ, nhưng token cũ vẫn gọi API production thành công. Đã hoàn tất decommission chưa?
+**Question 9.** IaC reports a principal removed, yet old tokens still call the production API successfully. Is decommissioning complete?
 
-**Trả lời:** Chưa. **Desired state và effective access còn lệch**; phải chặn token/session hoặc quyền API theo khả năng và xác minh tại target.
+**Answer:** No. **Desired state and effective access still diverge**; block tokens/sessions or API permissions as supported and verify at the target.
 
-**Câu 10.** Vì sao một principal dùng chung bởi nhiều pipeline thường khó quản trị hơn?
+**Question 10.** Why is a principal shared across multiple pipelines harder to govern?
 
-**Trả lời:** Nó tăng blast radius, khó quy trách nhiệm từng job, và rotate/revoke có thể làm gián đoạn nhiều consumer. Nên đánh giá **tách identity theo workload/environment và scope tối thiểu**.
+**Answer:** It expands blast radius, blurs per-job attribution, and risks breaking multiple consumers during rotation/revocation. Consider **splitting identities by workload/environment with minimal scope**.
 
-**Câu 11.** Nếu dùng workload federation và không lưu static secret, có còn cần inventory không?
+**Question 11.** If using workload federation with no static secrets, is inventory still needed?
 
-**Trả lời:** Có. Cần biết **principal, issuer, subject/audience constraints, workload owner, target role và trust lifecycle**. Federation giảm một loại rủi ro nhưng không xóa yêu cầu quản trị quyền.
+**Answer:** Yes. You must track **principals, issuers, subject/audience constraints, workload owners, target roles, and trust lifecycles**. Federation removes one class of risk, not permission governance.
 
-**Câu 12.** Khi nào nên đánh dấu một service identity là RETIRED_VERIFIED?
+**Question 12.** When should a service identity be marked `RETIRED_VERIFIED`?
 
-**Trả lời:** Khi lifecycle đã được phê duyệt đóng, các **grant, credential/trust, session và đường truy cập bắt buộc** đã được thu hồi hoặc chặn và có bằng chứng readback/effective verification theo rủi ro; không chỉ do record bị xóa khỏi catalog.
+**Answer:** When retirement is approved for closure, **grants, credentials/trust, sessions, and mandatory access paths** have been revoked or blocked, and risk-aligned readback/effective verification evidence exists—not merely because the record was removed from the catalog.
 
-## Kết luận
+## Conclusion
 
-**Kiểm kê service identity là nền móng của quản trị danh tính máy trong IAM.** Một bản inventory đáng tin không chỉ liệt kê account mà liên kết **workload → principal → credential/trust → grant → resource → owner**, phân biệt **desired, observed và effective access**, công bố độ phủ và độ mới của dữ liệu, đồng thời phát hiện **orphan, shadow, dormant và overprivileged identities**. Nó phải được cập nhật bằng registration, events, quét định kỳ và reconciliation; lưu secret bằng tham chiếu an toàn thay vì giá trị thô; dùng review có thẩm quyền, rotation và decommission có kiểm chứng. Kết nối inventory với **Joiner–Mover–Leaver** giúp chuyển giao owner, thu hồi quyền người vận hành và credential có rủi ro khi thay đổi nhân sự mà không làm đứt dịch vụ hợp lệ. Kết hợp **IdP/SSO, SCIM theo khả năng, RBAC/ABAC/PBAC, PAM/JIT, service catalog, vault và audit** giúp giảm quyền tồn dư mà vẫn giữ khả năng vận hành có kiểm soát.
+**Service identity inventory is the foundation of machine identity governance in IAM.** A trustworthy inventory does not merely list accounts; it connects **`workload → principal → credential/trust → grant → resource → owner`**, separates **desired, observed, and effective access**, reports data coverage and freshness, and detects **orphan, shadow, dormant, and overprivileged identities**. It must stay current via registration, events, periodic scans, and reconciliation; store secrets by secure reference rather than raw values; and enforce authoritative reviews, rotation, and verified decommissioning. Connecting inventory to **Joiner–Mover–Leaver** enables transferring owners and revoking risky human privileges and credentials on staff changes without breaking valid services. Combining **IdP/SSO, SCIM where supported, RBAC/ABAC/PBAC, PAM/JIT, service catalogs, vaults, and auditing** reduces residual access while keeping operations controlled.

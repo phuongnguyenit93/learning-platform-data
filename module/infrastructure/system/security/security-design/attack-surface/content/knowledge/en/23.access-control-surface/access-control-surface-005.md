@@ -1,81 +1,81 @@
 # Resource ownership
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích resource ownership và phân biệt owner với creator, administrator, operator, custodian và data subject.
-- Lập inventory tài nguyên gắn với owner nghiệp vụ, owner kỹ thuật, steward, environment, classification và lifecycle.
-- Xác định mối quan hệ giữa principal, resource, tenant, project, account và policy.
-- Thiết kế quyền của owner theo least privilege, separation of duties và delegation có thời hạn.
-- Kiểm soát ownership đối với cloud resource, database, storage, API object, repository, package, domain, certificate và service identity.
-- Phát hiện orphan resource, shared ownership, stale owner và resource không còn người chịu trách nhiệm.
-- Quản lý tạo mới, chuyển giao, thay đổi owner, thu hồi quyền và decommission có kiểm soát.
-- Ngăn lỗi authorization như Broken Object Level Authorization (BOLA/IDOR) khi ứng dụng kiểm tra quyền sở hữu resource.
-- Bảo vệ ownership metadata, audit trail và quy trình access review.
-- Kiểm thử resource ownership trong phạm vi được phê duyệt bằng principal và fixture riêng.
+- Explain resource ownership and distinguish an owner from a creator, administrator, operator, custodian, and data subject.
+- Inventory resources linked to business owner, technical owner, steward, environment, classification, and lifecycle.
+- Identify relationships between principals, resources, tenants, projects, accounts, and policies.
+- Design owner permissions following least privilege, separation of duties, and time-bound delegation.
+- Control ownership for cloud resources, databases, storage, API objects, repositories, packages, domains, certificates, and service identities.
+- Detect orphan resources, shared ownership, stale owners, and unowned resources.
+- Manage creation, transfer, owner changes, permission revocation, and controlled decommissioning.
+- Prevent authorization flaws such as Broken Object Level Authorization (BOLA/IDOR) when applications verify resource ownership.
+- Protect ownership metadata, audit trails, and access review processes.
+- Test resource ownership within an approved scope using dedicated principals and fixtures.
 
-## 1. Resource ownership là gì?
+## 1. What is resource ownership?
 
-**Resource ownership (quyền sở hữu tài nguyên)** là mối quan hệ được quản lý giữa một tài nguyên, một chủ thể chịu trách nhiệm và tập quyền được phép thực hiện trên tài nguyên đó. Resource có thể là dữ liệu, cloud resource, API object, repository, package, domain, certificate, secret, service account hoặc một thành phần hạ tầng.
+**Resource ownership** is the managed relationship between a resource, an accountable entity, and the set of permissions allowed on that resource. A resource can be data, a cloud resource, an API object, a repository, a package, a domain, a certificate, a secret, a service account, or an infrastructure component.
 
-Trong hệ thống kỹ thuật, owner thường là một user, team, service identity hoặc organizational unit được chỉ định để chịu trách nhiệm về mục đích sử dụng, quyền truy cập, vận hành, bảo vệ và vòng đời của resource.
+In technical systems, an owner is typically a user, team, service identity, or organizational unit designated to take responsibility for the purpose, access permissions, operations, protection, and lifecycle of the resource.
 
-Ownership không chỉ là một trường metadata. Nó cần được liên kết với policy thực thi để trả lời:
-- Ai chịu trách nhiệm nghiệp vụ và kỹ thuật?
-- Ai có thể đọc, sửa, chia sẻ, chuyển giao hoặc xóa resource?
-- Ai phê duyệt quyền truy cập của người khác?
-- Ai xử lý cảnh báo và sự cố liên quan?
-- Resource thuộc project, tenant, account hoặc environment nào?
-- Khi owner rời tổ chức, ai tiếp nhận trách nhiệm?
+Ownership is not merely a metadata field. It must be linked to enforced policies to answer:
+- Who holds business and technical accountability?
+- Who can read, modify, share, transfer, or delete the resource?
+- Who approves others' access permissions?
+- Who handles related alerts and incidents?
+- Which project, tenant, account, or environment does the resource belong to?
+- When an owner leaves the organization, who assumes responsibility?
 
-### 1.1. Ownership không đồng nghĩa với quyền admin
+### 1.1. Ownership does not equate to admin privileges
 
-Owner có thể được phép quản lý một số thuộc tính của resource nhưng không nhất thiết có toàn quyền trên nền tảng hoặc account chứa resource. Administrator có thể quản lý nền tảng mà không phải là business owner của dữ liệu. Operator có thể vận hành dịch vụ mà không được đọc nội dung dữ liệu.
+An owner may be permitted to manage certain properties of a resource without holding full control over the underlying platform or account containing it. An administrator may manage the platform without being the business owner of the data. An operator may operate a service without being permitted to read data contents.
 
-Cần tách trách nhiệm và quyền thực tế:
-- Business owner quyết định mục đích, mức độ quan trọng và người được phép sử dụng.
-- Technical owner chịu trách nhiệm thiết kế, vận hành và xử lý lỗi kỹ thuật.
-- Data owner hoặc data steward quản lý phân loại, chất lượng, retention và chia sẻ dữ liệu.
-- Platform administrator quản lý nền tảng và policy ở phạm vi được giao.
-- Operator thực hiện tác vụ vận hành theo runbook.
-- Resource creator là principal tạo resource; creator không mặc nhiên là owner lâu dài.
-- Resource custodian lưu trữ hoặc bảo quản resource theo chỉ thị của owner.
+Separate responsibilities and actual permissions:
+- **Business owner:** decides purpose, criticality, and permitted user groups.
+- **Technical owner:** responsible for design, operations, and troubleshooting technical failures.
+- **Data owner or data steward:** manages classification, quality, retention, and data sharing.
+- **Platform administrator:** manages the platform and policies within assigned scope.
+- **Operator:** executes operational tasks according to runbooks.
+- **Resource creator:** the principal that created the resource; the creator is not inherently the long-term owner.
+- **Resource custodian:** stores or safeguards the resource at the owner's direction.
 
-### 1.2. Ví dụ
+### 1.2. Example
 
-Một bucket chứa báo cáo thanh toán có thể có:
-- Business owner: nhóm Finance.
-- Technical owner: nhóm Data Platform.
-- Data steward: người phụ trách phân loại và retention.
-- Runtime identity: workload đọc dữ liệu theo quyền giới hạn.
-- Cloud administrator: quản trị account nhưng không dùng quyền đó để đọc dữ liệu nghiệp vụ thường xuyên.
+A bucket containing payment reports may have:
+- Business owner: Finance team.
+- Technical owner: Data Platform team.
+- Data steward: person responsible for classification and retention.
+- Runtime identity: workload reading data under restricted permissions.
+- Cloud administrator: administers the account without using those privileges to read business data routinely.
 
-Cách phân vai này giúp người chịu trách nhiệm rõ ràng và hạn chế quyền quá rộng.
+This role separation clarifies accountability and limits overly broad permissions.
 
-## 2. Vì sao resource ownership thuộc access-control attack surface?
+## 2. Why does resource ownership belong to the access-control attack surface?
 
-Một resource không có owner rõ ràng thường không có người rà soát quyền, xử lý cảnh báo hoặc quyết định khi cần thu hồi. Resource có owner sai hoặc metadata bị thao túng cũng có thể dẫn tới quyền truy cập sai.
+A resource without a clear owner often has no one reviewing permissions, handling alerts, or deciding when to revoke access. A resource with an incorrect owner or manipulated metadata can also lead to erroneous access permissions.
 
-Rủi ro thường gặp:
-- Resource được tạo bởi nhân viên đã rời tổ chức.
-- Owner là tài khoản cá nhân hoặc service account không còn hoạt động.
-- Nhóm có quyền quản lý resource nhưng không chịu trách nhiệm dữ liệu.
-- Người dùng sửa owner field để chiếm quyền quản lý object.
-- API kiểm tra user đăng nhập nhưng không kiểm tra user có quyền trên resource cụ thể.
-- Resource được chuyển project hoặc tenant nhưng ACL cũ vẫn còn.
-- Shared resource được cấp quyền rộng cho nhiều team.
-- Resource không có tag/label owner nên bị bỏ qua khi access review.
-- Quyền kế thừa từ folder, project hoặc cloud account vượt nhu cầu.
-- Quy trình offboarding thu hồi user nhưng quên token, key, repository và resource đã tạo.
+Common risks:
+- Resources created by employees who have left the organization.
+- Owners that are individual accounts or inactive service accounts.
+- Teams holding management permissions without data accountability.
+- Users modifying an owner field to hijack object management privileges.
+- APIs checking that a user is logged in without checking permissions on the specific resource.
+- Resources moved between projects or tenants while legacy ACLs remain.
+- Shared resources granted broad permissions across multiple teams.
+- Resources lacking owner tags/labels and thus skipped during access reviews.
+- Permissions inherited from folders, projects, or cloud accounts exceeding needs.
+- Offboarding processes revoking the user while forgetting created tokens, keys, repositories, and resources.
 
-Ownership là dữ liệu đầu vào cho authorization, governance và incident response. Nếu ownership sai, các kiểm soát dựa trên nó cũng có thể sai.
+Ownership is an input to authorization, governance, and incident response. If ownership is wrong, controls built upon it can also fail.
 
-## 3. Các loại resource cần kiểm kê
+## 3. Resource types to inventory
 
-Resource ownership cần bao phủ cả tài sản dữ liệu và tài sản kỹ thuật.
+Resource ownership should cover both data assets and technical assets.
 
-| Nhóm resource | Ví dụ | Ownership cần xác định |
+| Resource group | Examples | Ownership to identify |
 |---|---|---|
 | Application/API | Service, endpoint, API object | Business owner, service owner |
 | Cloud compute | VM, function, container, cluster | Workload owner, platform owner |
@@ -90,193 +90,193 @@ Resource ownership cần bao phủ cả tài sản dữ liệu và tài sản k�
 | SaaS | Workspace, integration, application | Business sponsor, technical admin |
 | Backup | Snapshot, archive, recovery copy | Data owner, recovery owner |
 
-Inventory cần bao gồm resource đang chạy, resource tạm thời, resource được chia sẻ và bản sao dữ liệu. Chỉ kiểm kê cloud VM hoặc repository chính sẽ bỏ sót các quyền và dữ liệu tồn tại ở những nơi khác.
+The inventory must include active resources, temporary resources, shared resources, and data copies. Inventorying only cloud VMs or primary repositories misses permissions and data residing elsewhere.
 
-## 4. Ownership model và vai trò
+## 4. Ownership model and roles
 
-Một ownership model tốt xác định vai trò, trách nhiệm và quyền phê duyệt cho từng loại resource.
+A sound ownership model defines roles, responsibilities, and approval authority for each resource type.
 
 ### 4.1. Business owner
 
-Business owner chịu trách nhiệm về mục đích nghiệp vụ, mức độ quan trọng, nhóm người dùng và quyết định chia sẻ. Họ thường phê duyệt ai được sử dụng dữ liệu hoặc dịch vụ, nhưng không nhất thiết trực tiếp vận hành hạ tầng.
+The business owner is accountable for business purpose, criticality, user groups, and sharing decisions. They typically approve who may use the data or service, without necessarily operating infrastructure directly.
 
 ### 4.2. Technical owner
 
-Technical owner chịu trách nhiệm thiết kế, cấu hình, availability, patching, backup, monitoring và xử lý lỗi. Technical owner cần hiểu dependency và đường truy cập của resource.
+The technical owner is responsible for design, configuration, availability, patching, backups, monitoring, and fault handling. The technical owner must understand dependencies and access paths to the resource.
 
-### 4.3. Data owner và data steward
+### 4.3. Data owner and data steward
 
-Data owner quyết định mục đích sử dụng và quyền truy cập dữ liệu theo chính sách tổ chức. Data steward duy trì metadata, classification, quality, lineage, retention và quy tắc chia sẻ.
+The data owner determines usage purposes and data access rights under organizational policy. The data steward maintains metadata, classification, quality, lineage, retention, and sharing rules.
 
 ### 4.4. Platform owner
 
-Platform owner quản lý nền tảng dùng chung như cloud account, cluster, database service, identity platform hoặc artifact registry. Họ chịu trách nhiệm guardrail và control plane.
+The platform owner manages shared platforms such as cloud accounts, clusters, database services, identity platforms, or artifact registries. They are responsible for guardrails and the control plane.
 
-### 4.5. Custodian và operator
+### 4.5. Custodian and operator
 
-Custodian bảo quản dữ liệu hoặc tài sản. Operator thực hiện backup, restore, deployment, patch hoặc vận hành theo quyền được giao. Không mặc nhiên cấp quyền đọc nội dung chỉ vì phải vận hành storage.
+The custodian safeguards data or assets. The operator performs backups, restores, deployments, patching, or operations within assigned permissions. Never grant content-read privileges automatically simply for operating storage.
 
 ### 4.6. Security owner
 
-Security owner tư vấn policy, review rủi ro, theo dõi exception và xác minh control. Vai trò này không thay thế trách nhiệm của business hoặc technical owner.
+The security owner advises on policies, reviews risks, tracks exceptions, and verifies controls. This role does not replace the accountability of business or technical owners.
 
-### 4.7. Một người có thể giữ nhiều vai trò
+### 4.7. One person may hold multiple roles
 
-Trong nhóm nhỏ, một người có thể vừa là business owner vừa là technical owner. Tuy vậy, các quyết định nhạy cảm như tự phê duyệt quyền admin, tự thay đổi audit hoặc tự xóa evidence vẫn cần separation of duties phù hợp.
+In small teams, one person may be both business owner and technical owner. Nonetheless, sensitive decisions—such as self-approving admin rights, modifying audits, or deleting evidence—still require appropriate separation of duties.
 
-## 5. Ownership metadata và inventory
+## 5. Ownership metadata and inventory
 
-Ownership metadata là thông tin mô tả ai chịu trách nhiệm về resource. Metadata cần nhất quán, có nguồn tin cậy và được cập nhật theo lifecycle.
+Ownership metadata describes who is accountable for a resource. Metadata must be consistent, have an authoritative source, and stay updated across the lifecycle.
 
-### 5.1. Trường metadata đề xuất
+### 5.1. Recommended metadata fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Resource ID | Định danh ổn định |
-| Resource type | Loại tài nguyên |
-| Resource name | Tên hiển thị |
-| Business owner | Team hoặc role chịu trách nhiệm nghiệp vụ |
-| Technical owner | Team hoặc role chịu trách nhiệm kỹ thuật |
-| Data steward | Người quản lý metadata dữ liệu |
-| Tenant/project | Phạm vi tổ chức |
-| Environment | Development, test, staging hoặc production |
-| Classification | Mức nhạy cảm |
-| Criticality | Mức quan trọng |
-| Lifecycle state | Active, temporary, deprecated hoặc retired |
-| Created by | Principal tạo resource |
-| Created at | Thời điểm tạo |
+| Resource ID | Stable identifier |
+| Resource type | Resource category |
+| Resource name | Display name |
+| Business owner | Team or role with business accountability |
+| Technical owner | Team or role with technical accountability |
+| Data steward | Person managing data metadata |
+| Tenant/project | Organizational scope |
+| Environment | Development, test, staging, or production |
+| Classification | Sensitivity level |
+| Criticality | Importance level |
+| Lifecycle state | Active, temporary, deprecated, or retired |
+| Created by | Principal that created the resource |
+| Created at | Creation timestamp |
 | Access policy | Policy/ACL/RBAC reference |
-| Dependencies | Resource liên quan |
-| Review date | Ngày access review gần nhất |
-| Expiry/retention | Thời hạn hoặc retention |
-| Evidence | Ticket, approval hoặc IaC reference |
+| Dependencies | Related resources |
+| Review date | Most recent access review date |
+| Expiry/retention | Expiration or retention policy |
+| Evidence | Ticket, approval, or IaC reference |
 
-### 5.2. Metadata không chứa secret
+### 5.2. Metadata must not contain secrets
 
-Inventory có thể ghi secret reference, key identifier hoặc vault path nhưng không ghi secret value. Không đưa private key, token hoặc password vào tag, label, annotation hay ticket.
+The inventory may record secret references, key identifiers, or vault paths, but never secret values. Do not place private keys, tokens, or passwords into tags, labels, annotations, or tickets.
 
-### 5.3. Nguồn metadata có thẩm quyền
+### 5.3. Authoritative metadata source
 
-Xác định source of truth cho owner: service catalog, CMDB, resource registry, IaC repository hoặc ownership database. Nếu nhiều nguồn có thể ghi cùng trường, định nghĩa precedence và quy trình reconcile.
+Define the source of truth for owners: service catalog, CMDB, resource registry, IaC repository, or ownership database. If multiple sources can write the same field, define precedence and a reconciliation process.
 
-### 5.4. Metadata phải có validation
+### 5.4. Metadata must be validated
 
-Owner field cần trỏ tới team hoặc identity hợp lệ. Từ chối email cá nhân tùy ý, team không tồn tại hoặc service account đã bị decommission. Với resource production, yêu cầu owner và backup owner.
+Owner fields must point to valid teams or identities. Reject arbitrary personal emails, non-existent teams, or decommissioned service accounts. For production resources, require an owner and a backup owner.
 
 ### 5.5. Ownership freshness
 
-Owner có thể thay đổi khi tái cơ cấu, chuyển dịch vụ hoặc kết thúc dự án. Đặt lịch xác nhận định kỳ và cập nhật metadata khi có thay đổi tổ chức.
+Owners can change during reorganizations, service handoffs, or project completions. Schedule periodic confirmations and update metadata upon organizational changes.
 
-## 6. Principal, resource và quan hệ sở hữu
+## 6. Principals, resources, and ownership relationships
 
-Authorization thường quyết định một principal có thể thực hiện action trên resource trong context cụ thể hay không.
+Authorization generally decides whether a principal can perform an action on a resource in a specific context.
 
-Một quyết định có thể được biểu diễn bằng các thành phần:
-- Subject/principal: user, group, service account hoặc workload identity.
-- Action: read, write, update, share, approve, transfer hoặc delete.
-- Resource: object hoặc tài sản được truy cập.
-- Relationship: owner, member, editor, viewer, custodian hoặc delegate.
-- Context: tenant, project, environment, device, risk và thời gian.
-- Policy: rule cho phép hoặc từ chối hành động.
+A decision can be represented by these components:
+- Subject/principal: user, group, service account, or workload identity.
+- Action: read, write, update, share, approve, transfer, or delete.
+- Resource: accessed object or asset.
+- Relationship: owner, member, editor, viewer, custodian, or delegate.
+- Context: tenant, project, environment, device, risk, and time.
+- Policy: rules allowing or denying the action.
 
-### 6.1. Ownership relationship
+### 6.1. Ownership relationships
 
-Không chỉ lưu owner ID trên resource; cần xác định relationship có ý nghĩa gì và policy sử dụng relationship đó như thế nào. Ví dụ, owner có thể quản lý collaborator nhưng không được tự cấp quyền đọc dữ liệu nhạy cảm nếu policy yêu cầu data owner phê duyệt.
+Do not merely store an owner ID on a resource; define what the relationship means and how policies evaluate it. For example, an owner may manage collaborators yet still be prohibited from self-granting read access to sensitive data if policy requires data owner approval.
 
 ### 6.2. Stable identity
 
-Dùng immutable ID hoặc principal identifier ổn định thay vì display name hoặc email có thể thay đổi. Khi user đổi tên hoặc email, relationship không được trỏ nhầm sang người khác.
+Use immutable IDs or stable principal identifiers rather than mutable display names or emails. When a user changes their name or email, relationships must never inadvertently point to someone else.
 
-### 6.3. Deleted identity
+### 6.3. Deleted identities
 
-Nếu principal bị xóa hoặc vô hiệu hóa, resource không được tự động trở nên public hoặc mất kiểm soát. Cần chuyển ownership sang team/role được phê duyệt.
+If a principal is deleted or disabled, resources must not automatically become public or lose governance. Ownership must transfer to an approved team/role.
 
 ### 6.4. Group ownership
 
-Team/group thường phù hợp hơn user cá nhân cho resource dài hạn. Tuy nhiên, membership group phải được rà soát và có owner của chính group.
+Teams/groups are usually better suited than individual users for long-lived resources. However, group memberships must be reviewed and the group itself must have an owner.
 
-## 7. Ownership và access-control model
+## 7. Ownership and access-control models
 
-Ownership có thể được triển khai bằng nhiều mô hình. Không mô hình nào tự động giải quyết mọi trường hợp.
+Ownership can be implemented via several models. No single model automatically solves every case.
 
 ### 7.1. ACL (Access Control List)
 
-ACL liệt kê principal và quyền trên từng resource. ACL linh hoạt nhưng có thể phát triển phức tạp, chứa entry cũ hoặc tạo quyền trùng lặp.
+ACLs list principals and permissions per resource. ACLs are flexible but can grow complex, accumulate stale entries, or create duplicate permissions.
 
 ### 7.2. RBAC (Role-Based Access Control)
 
-RBAC gán role cho user/group và role được gắn quyền. Ví dụ resource-owner, editor, viewer hoặc auditor. Cần giới hạn scope role theo project, tenant hoặc resource.
+RBAC assigns roles to users/groups, and roles carry permissions—such as `resource-owner`, `editor`, `viewer`, or `auditor`. Role scope must be bounded by project, tenant, or resource.
 
 ### 7.3. ABAC (Attribute-Based Access Control)
 
-ABAC quyết định dựa trên thuộc tính của subject, resource và context. Ví dụ chỉ cho phép team sở hữu project truy cập resource có classification phù hợp trong environment được phép.
+ABAC makes decisions based on attributes of the subject, resource, and context. For example, permitting only the team owning a project to access resources with a matching classification in allowed environments.
 
 ### 7.4. ReBAC (Relationship-Based Access Control)
 
-ReBAC dựa trên quan hệ giữa principal và resource, chẳng hạn owner, member, parent, delegate hoặc collaborator. Mô hình này hữu ích cho cấu trúc folder, organization, project và tài liệu chia sẻ.
+ReBAC relies on relationships between principals and resources, such as owner, member, parent, delegate, or collaborator. This model is effective for folder hierarchies, organizations, projects, and shared documents.
 
-### 7.5. Hybrid model
+### 7.5. Hybrid models
 
-Một hệ thống có thể dùng RBAC cho vai trò nền tảng, ReBAC cho quan hệ ownership và ABAC cho điều kiện context. Cần xác định thứ tự deny/allow và tránh policy mâu thuẫn.
+A system may use RBAC for baseline roles, ReBAC for ownership relationships, and ABAC for contextual conditions. Define allow/deny precedence clearly and avoid conflicting policies.
 
-## 8. Quyền của owner và least privilege
+## 8. Owner permissions and least privilege
 
-Owner cần đủ quyền để thực hiện trách nhiệm nhưng không nên có mọi quyền trên hệ thống chứa resource.
+An owner needs sufficient permissions to fulfill responsibilities but should not hold unrestricted rights over the system hosting the resource.
 
-Một ma trận quyền tham khảo:
+A reference permission matrix:
 
-| Hành động | Owner | Editor | Viewer | Custodian |
+| Action | Owner | Editor | Viewer | Custodian |
 |---|---:|---:|---:|---:|
-| Xem metadata | Có | Có | Có | Có |
-| Đọc nội dung | Theo policy | Theo grant | Theo grant | Khi cần |
-| Sửa nội dung | Theo policy | Có | Không | Không |
-| Quản lý collaborator | Có giới hạn | Không mặc định | Không | Không |
-| Chuyển ownership | Có approval | Không | Không | Không |
-| Xóa resource | Có approval | Không mặc định | Không | Theo runbook |
-| Sửa audit policy | Không mặc định | Không | Không | Không |
-| Quản trị platform | Không mặc định | Không | Không | Không |
+| View metadata | Yes | Yes | Yes | Yes |
+| Read content | Per policy | Per grant | Per grant | When needed |
+| Modify content | Per policy | Yes | No | No |
+| Manage collaborators | Restricted | Not by default | No | No |
+| Transfer ownership | With approval | No | No | No |
+| Delete resource | With approval | Not by default | No | Per runbook |
+| Modify audit policy | Not by default | No | No | No |
+| Administer platform | Not by default | No | No | No |
 
-Ma trận là ví dụ. Quyền thực tế phụ thuộc classification, loại resource và policy của tổ chức.
+This matrix is illustrative. Actual permissions depend on classification, resource type, and organizational policy.
 
-### 8.1. Owner không mặc nhiên được đọc mọi dữ liệu
+### 8.1. Owners do not automatically read all data
 
-Một owner kỹ thuật có thể quản lý lifecycle mà không được đọc nội dung dữ liệu cá nhân hoặc bí mật nghiệp vụ. Tách metadata administration khỏi data access.
+A technical owner can manage a resource's lifecycle without reading personal data or business secrets. Separate metadata administration from data access.
 
-### 8.2. Quyền quản lý collaborator
+### 8.2. Collaborator management permissions
 
-Nếu owner được phép mời người khác, giới hạn role có thể cấp, domain được mời và thời hạn grant. Với dữ liệu nhạy cảm, yêu cầu approval riêng.
+If an owner is allowed to invite others, restrict grantable roles, allowed domains, and grant durations. For sensitive data, require separate approval.
 
-### 8.3. Quyền xóa và chuyển giao
+### 8.3. Delete and transfer permissions
 
-Delete và transfer có thể làm mất dữ liệu hoặc thay đổi trách nhiệm. Yêu cầu confirmation, approval, retention check và audit.
+Deletion and transfer can cause data loss or alter accountability. Require confirmation, approval, retention checks, and auditing.
 
-## 9. Delegation và temporary ownership
+## 9. Delegation and temporary ownership
 
-Delegation cho phép một principal thay mặt owner thực hiện một số hành động trong thời gian hoặc phạm vi cụ thể.
+Delegation allows a principal to act on an owner's behalf for specific actions within a bounded time or scope.
 
 ### 9.1. Delegation scope
 
-Ghi rõ resource, action, tenant, thời hạn và điều kiện. Tránh delegate toàn bộ quyền admin nếu chỉ cần vận hành một tác vụ.
+Specify resource, action, tenant, duration, and conditions. Avoid delegating full admin rights when only a single task needs execution.
 
-### 9.2. Delegation không chuyển trách nhiệm vô hạn
+### 9.2. Delegation does not transfer accountability indefinitely
 
-Owner vẫn chịu trách nhiệm về việc chọn delegate và rà soát grant theo policy. Delegate cần biết giới hạn quyền và cách kết thúc nhiệm vụ.
+The owner remains responsible for selecting the delegate and reviewing grants per policy. Delegates must understand permission boundaries and how the assignment terminates.
 
 ### 9.3. Temporary ownership
 
-Có thể dùng temporary owner khi owner nghỉ phép hoặc chuyển dự án. Phải có start/end time, approver, audit và cơ chế tự thu hồi.
+Temporary ownership can be used when an owner is on leave or transitioning projects. It must have start/end times, an approver, auditing, and automatic revocation.
 
 ### 9.4. Break-glass
 
-Quyền khẩn cấp cần justification, MFA, approval hoặc hậu kiểm, thời hạn ngắn và audit độc lập. Không biến break-glass thành đường vận hành thường xuyên.
+Emergency access requires justification, MFA, approval or post-review, short duration, and independent auditing. Never turn break-glass into a routine operational path.
 
-### 9.5. Delegation chain
+### 9.5. Delegation chains
 
-Giới hạn delegate có thể tiếp tục cấp quyền cho người khác. Nếu không kiểm soát, quyền có thể lan rộng qua nhiều cấp và khó thu hồi.
+Restrict whether a delegate can further grant permissions to others. Without controls, permissions can spread across multiple hops and become difficult to revoke.
 
 ## 10. Ownership lifecycle
 
-Ownership cần được quản lý xuyên suốt từ lúc tạo tới khi resource bị retire.
+Ownership must be managed from creation through resource retirement.
 
 ~~~mermaid
 flowchart TD
@@ -295,610 +295,610 @@ flowchart TD
 
 ### 10.1. Create
 
-Resource request cần purpose, owner, classification, environment, data source và retention. Provisioning chỉ thành công khi metadata bắt buộc và policy được gắn.
+Resource requests require purpose, owner, classification, environment, data source, and retention. Provisioning succeeds only when mandatory metadata and policies are attached.
 
 ### 10.2. Assign
 
-Chỉ định business owner và technical owner. Resource quan trọng cần backup owner hoặc team chịu trách nhiệm thay thế.
+Designate a business owner and technical owner. Critical resources need a backup owner or designated fallback team.
 
 ### 10.3. Operate
 
-Theo dõi access, dependency, cost, patching, backup và alert. Owner cần biết cách nhận thông báo và xử lý sự cố.
+Monitor access, dependencies, cost, patching, backups, and alerts. Owners must know how to receive notifications and respond to incidents.
 
 ### 10.4. Review
 
-Rà soát quyền, owner, collaborator, service identity và exception theo lịch hoặc sự kiện.
+Review permissions, owners, collaborators, service identities, and exceptions on schedule or upon events.
 
 ### 10.5. Transfer
 
-Chuyển ownership phải có approval, xác nhận người nhận và reconcile quyền, secret, automation, billing và dependency.
+Ownership transfers require approval, recipient confirmation, and reconciliation of permissions, secrets, automation, billing, and dependencies.
 
 ### 10.6. Retire
 
-Decommission cần xác định retention, legal hold, backup, downstream consumer và quyền còn lại. Thu hồi identity và cập nhật inventory.
+Decommissioning must account for retention, legal hold, backups, downstream consumers, and leftover permissions. Revoke identities and update the inventory.
 
-## 11. Orphan resource và stale ownership
+## 11. Orphan resources and stale ownership
 
-**Orphan resource** là tài nguyên không còn owner có trách nhiệm hoặc không còn liên kết với project/service đang hoạt động. **Stale ownership** xảy ra khi owner metadata không còn đúng.
+An **orphan resource** is a resource without an accountable owner or no longer linked to an active project/service. **Stale ownership** occurs when owner metadata is no longer accurate.
 
-Ví dụ:
-- Bucket được tạo bởi contractor đã rời tổ chức.
-- DNS record trỏ tới service đã decommission.
-- Service account thuộc project cũ.
-- Snapshot không có owner hoặc retention.
-- Repository không có maintainer đang hoạt động.
-- Cloud resource có tag owner là email cá nhân không còn tồn tại.
+Examples:
+- A bucket created by a contractor who left the organization.
+- A DNS record pointing to a decommissioned service.
+- A service account belonging to a retired project.
+- A snapshot lacking an owner or retention policy.
+- A repository with no active maintainers.
+- A cloud resource tagged with a non-existent personal email as owner.
 
-### 11.1. Tín hiệu phát hiện
+### 11.1. Detection signals
 
-- Owner identity không còn active.
-- Team/group đã bị xóa hoặc đổi tên.
-- Resource không có activity nhưng vẫn có quyền truy cập.
-- Không có ticket hoặc service catalog entry.
-- Resource không được quản lý bởi IaC.
-- Resource có tag/label thiếu hoặc sai.
-- Certificate, key hoặc token không có rotation owner.
-- Cost hoặc network traffic tiếp tục phát sinh sau decommission.
+- Owner identity is no longer active.
+- Team/group has been deleted or renamed.
+- Resource has no activity yet still retains active permissions.
+- Missing ticket or service catalog entry.
+- Resource not managed by IaC.
+- Missing or invalid owner tags/labels.
+- Certificates, keys, or tokens without a rotation owner.
+- Ongoing costs or network traffic after decommissioning.
 
-### 11.2. Không tự động xóa ngay
+### 11.2. Do not auto-delete immediately
 
-Orphan resource có thể vẫn phục vụ hệ thống quan trọng hoặc là evidence. Trước khi xóa:
-1. Xác minh resource ID, dependency và data classification.
-2. Tìm owner qua service catalog, audit và deployment metadata.
-3. Liên hệ team có trách nhiệm theo quy trình.
-4. Kiểm tra backup, retention và legal hold.
-5. Chuyển ownership hoặc decommission có approval.
-6. Lưu evidence và cập nhật inventory.
+An orphan resource might still serve a critical system or constitute evidence. Before deleting:
+1. Verify resource ID, dependencies, and data classification.
+2. Trace the owner via service catalog, audits, and deployment metadata.
+3. Contact the responsible team per procedure.
+4. Check backups, retention, and legal holds.
+5. Transfer ownership or decommission with approval.
+6. Save evidence and update the inventory.
 
 ### 11.3. Quarantine
 
-Khi không xác định owner và resource có rủi ro, có thể hạn chế quyền hoặc network theo quy trình incident/change management. Không thay đổi resource đang phục vụ production chỉ dựa trên tag thiếu.
+When no owner can be identified and the resource poses risk, permissions or network access can be restricted under incident/change management procedures. Do not alter production-serving resources based solely on missing tags.
 
-## 12. Ownership trong cloud account và project
+## 12. Ownership in cloud accounts and projects
 
-Cloud resource có thể thuộc account, subscription, project, folder hoặc organization. Ownership cần phản ánh cả phạm vi quản lý nền tảng và trách nhiệm workload.
+Cloud resources may belong to accounts, subscriptions, projects, folders, or organizations. Ownership should reflect both platform governance and workload accountability.
 
 ### 12.1. Account ownership
 
-Mỗi cloud account/subscription cần business sponsor, platform owner, security contact và billing owner. Tránh account không có owner hoặc chỉ gắn với tài khoản cá nhân.
+Each cloud account/subscription needs a business sponsor, platform owner, security contact, and billing owner. Avoid unowned accounts or accounts tied solely to personal credentials.
 
-### 12.2. Resource tags và labels
+### 12.2. Resource tags and labels
 
-Tag/label có thể lưu owner team, service, environment, cost center, data classification và expiry. Tag hỗ trợ inventory và automation nhưng không phải bằng chứng authorization nếu người dùng có thể tự sửa.
+Tags/labels can store owner team, service, environment, cost center, data classification, and expiry. Tags assist inventory and automation, but they are not authorization evidence if users can freely modify them.
 
-### 12.3. IAM boundary
+### 12.3. IAM boundaries
 
-Tách quyền quản lý account, project, resource group và workload. Owner của một workload không cần quyền quản trị organization hoặc billing toàn cục.
+Separate account, project, resource group, and workload management permissions. A workload owner does not need global organization or billing administration privileges.
 
-### 12.4. Cross-account resource
+### 12.4. Cross-account resources
 
-Khi resource được chia sẻ qua account, xác định provider owner, consumer owner, permission, data flow và thời hạn. Review trust policy và resource policy ở cả hai phía.
+When sharing resources across accounts, define provider owner, consumer owner, permissions, data flow, and duration. Review trust policies and resource policies on both sides.
 
-### 12.5. Resource hierarchy
+### 12.5. Resource hierarchies
 
-Quyền có thể kế thừa từ organization, folder, project hoặc resource group. Kiểm tra effective permission thay vì chỉ xem ACL trực tiếp trên resource.
+Permissions can inherit from organizations, folders, projects, or resource groups. Evaluate effective permissions instead of inspecting only direct resource ACLs.
 
-## 13. Ownership trong database và data store
+## 13. Ownership in databases and data stores
 
-Data store thường chứa dữ liệu nhạy cảm và có nhiều lớp quyền: platform, database, schema, table, row và object.
+Data stores typically hold sensitive data and span multiple permission layers: platform, database, schema, table, row, and object.
 
-### 13.1. Data owner và database administrator
+### 13.1. Data owners and database administrators
 
-Data owner quyết định mục đích và nhóm được truy cập. Database administrator vận hành engine, backup và performance. DBA không mặc nhiên có business need để đọc mọi dữ liệu.
+Data owners determine purpose and authorized consumer groups. Database administrators operate the engine, backups, and performance. DBAs do not inherently have a business need to read all data.
 
-### 13.2. Schema và table ownership
+### 13.2. Schema and table ownership
 
-Đặt owner cho schema, table, view và stored procedure. Review quyền ALTER, DROP, GRANT và ownership transfer. Tránh object được sở hữu bởi user cá nhân không còn active.
+Assign owners for schemas, tables, views, and stored procedures. Review `ALTER`, `DROP`, `GRANT`, and ownership transfer permissions. Avoid objects owned by inactive individual users.
 
 ### 13.3. Row-level ownership
 
-Trong multi-tenant system, row có thể thuộc tenant hoặc account. Server phải xác minh relationship từ authenticated principal; không tin owner_id do client gửi.
+In multi-tenant systems, rows may belong to a tenant or account. The server must verify relationships from the authenticated principal; never trust a client-sent `owner_id`.
 
-### 13.4. Backup và replica
+### 13.4. Backups and replicas
 
-Snapshot, export, replica và warehouse copy cũng cần owner, classification, retention và access policy. Resource gốc có owner không tự động bảo vệ mọi bản sao.
+Snapshots, exports, replicas, and warehouse copies also require owners, classifications, retention, and access policies. An owner on the source resource does not automatically protect every copy.
 
 ### 13.5. Data lineage
 
-Ghi nguồn dữ liệu, consumer, transformation và destination. Khi ownership hoặc classification thay đổi, xác định các bản sao downstream cần cập nhật.
+Document data sources, consumers, transformations, and destinations. When ownership or classification changes, identify downstream copies requiring updates.
 
-## 14. Ownership trong object storage và file resource
+## 14. Ownership in object storage and file resources
 
-Object storage và file share có thể hỗ trợ ACL, bucket policy, folder permission, signed URL hoặc share link.
+Object storage and file shares may support ACLs, bucket policies, folder permissions, signed URLs, or share links.
 
-Cần kiểm tra:
-- Bucket/container owner và data owner.
-- Object-level ACL nếu nền tảng hỗ trợ.
-- Public access và anonymous read.
-- Cross-account policy.
-- Presigned URL và expiry.
-- Shared folder và inherited permission.
-- Versioning, retention và legal hold.
-- Backup/replication target.
-- File upload và temporary object.
-- Object tag và classification.
+Check:
+- Bucket/container owner and data owner.
+- Object-level ACLs if supported by the platform.
+- Public access and anonymous read settings.
+- Cross-account policies.
+- Presigned URLs and expiry.
+- Shared folders and inherited permissions.
+- Versioning, retention, and legal hold.
+- Backup/replication targets.
+- File uploads and temporary objects.
+- Object tags and classification.
 
-### 14.1. Owner metadata không tự cấp quyền
+### 14.1. Owner metadata does not grant permission by itself
 
-Một trường metadata owner_id do client ghi không được dùng trực tiếp để cho phép đọc/ghi. Server phải xác minh resource relationship từ nguồn tin cậy.
+A client-written `owner_id` metadata field must never be used directly to allow reads/writes. The server must verify resource relationships from a trusted source.
 
-### 14.2. Share link
+### 14.2. Share links
 
-Share link có thể tạo quyền truy cập ngoài membership. Ghi owner, scope, expiry, recipient và audit. Hạn chế link public cho dữ liệu nhạy cảm.
+Share links can grant access outside membership. Record owner, scope, expiry, recipient, and auditing. Restrict public links for sensitive data.
 
-### 14.3. Temporary upload
+### 14.3. Temporary uploads
 
-File tạm cần owner của upload session, TTL và cleanup. Kiểm tra object không bị chuyển sang public hoặc bucket dùng chung do policy mặc định.
+Temporary files need an upload session owner, TTL, and cleanup. Verify that objects cannot be moved into public or shared buckets through default policies.
 
-## 15. Ownership trong API và ứng dụng
+## 15. Ownership in APIs and applications
 
-API thường thao tác trên resource ID do client gửi. Đây là nơi ownership check cần được thực thi ở mỗi request.
+APIs commonly operate on client-sent resource IDs. This is where ownership checks must be enforced on every request.
 
 ### 15.1. BOLA/IDOR
 
-Broken Object Level Authorization xảy ra khi ứng dụng xác thực user nhưng không xác minh user có quyền trên object cụ thể. Attacker có thể thay ID trong URL/body để truy cập object của người khác.
+Broken Object Level Authorization occurs when an application authenticates the user without verifying the user's permission on the specific object. An attacker can swap IDs in URLs/bodies to access someone else's objects.
 
-### 15.2. Server-side ownership check
+### 15.2. Server-side ownership checks
 
-Mỗi thao tác read/update/delete/share cần:
-- Xác thực principal.
-- Tải resource từ data store đáng tin cậy.
-- Xác định tenant/project/owner relationship từ server-side record.
-- Đánh giá action theo policy.
-- Từ chối mặc định khi relationship không tồn tại hoặc không rõ.
-- Ghi audit cho hành động nhạy cảm.
+Each read/update/delete/share operation must:
+- Authenticate the principal.
+- Load the resource from a trusted data store.
+- Determine tenant/project/owner relationships from server-side records.
+- Evaluate the action against policy.
+- Deny by default when the relationship is missing or unclear.
+- Record audits for sensitive actions.
 
-### 15.3. Không tin owner_id từ client
+### 15.3. Do not trust `owner_id` from the client
 
-Client có thể gửi owner_id, tenant_id, project_id hoặc role. Các giá trị này chỉ là input; server phải đối chiếu với identity và authorization context đã xác minh.
+Clients can send `owner_id`, `tenant_id`, `project_id`, or `role`. These values are merely inputs; the server must validate them against the verified identity and authorization context.
 
-### 15.4. Create operation
+### 15.4. Create operations
 
-Khi tạo resource, server nên gán owner/tenant từ principal hoặc workflow đã được xác thực. Không cho client tạo object thuộc tenant khác chỉ bằng cách truyền owner ID.
+When creating a resource, the server should assign owner/tenant from the authenticated principal or verified workflow. Do not allow clients to create objects under another tenant merely by passing an owner ID.
 
-### 15.5. Transfer operation
+### 15.5. Transfer operations
 
-Ownership transfer là action riêng, cần policy, approval và audit. Không cho phép cập nhật trực tiếp owner field qua endpoint update thông thường.
+Ownership transfer is a dedicated action requiring policy, approval, and auditing. Disallow directly updating the owner field via standard update endpoints.
 
-### 15.6. Nested resource
+### 15.6. Nested resources
 
-Nếu resource nằm trong project/folder/organization, kiểm tra quyền trên cả parent relationship và child. Tránh ID hợp lệ nhưng parent không thuộc tenant của caller.
+If a resource resides within a project/folder/organization, check permissions on both the parent relationship and the child. Prevent valid IDs whose parent does not belong to the caller's tenant.
 
-## 16. Ownership trong repository, package và artifact
+## 16. Ownership in repositories, packages, and artifacts
 
-Source repository, package và artifact cần owner để xử lý vulnerability, secret, release và deprecation.
+Source repositories, packages, and artifacts need owners to manage vulnerabilities, secrets, releases, and deprecation.
 
-### 16.1. Repository owner
+### 16.1. Repository owners
 
-Gắn team owner, backup maintainer, CODEOWNERS và escalation contact. Quyền admin repository cần giới hạn và rà soát.
+Assign a team owner, backup maintainer, `CODEOWNERS`, and escalation contact. Repository admin permissions must be restricted and reviewed.
 
-### 16.2. Package namespace
+### 16.2. Package namespaces
 
-Package có thể được publish bởi bot hoặc service account. Xác định owner của namespace, publisher identity, consumer và quy trình transfer/deprecate.
+Packages may be published by bots or service accounts. Identify namespace owners, publisher identities, consumers, and transfer/deprecation procedures.
 
 ### 16.3. Artifact provenance
 
-Lưu source commit, builder identity, artifact digest và release owner. Không chỉ dựa vào tên file hoặc tag mutable để xác định nguồn.
+Record source commit, builder identity, artifact digest, and release owner. Do not rely solely on file names or mutable tags to determine provenance.
 
-### 16.4. Repository transfer
+### 16.4. Repository transfers
 
-Khi chuyển repository giữa organization, kiểm tra collaborator, deploy key, webhook, app installation, package, secrets, CI environment và release permission.
+When transferring repositories between organizations, inspect collaborators, deploy keys, webhooks, app installations, packages, secrets, CI environments, and release permissions.
 
-### 16.5. Orphan package
+### 16.5. Orphan packages
 
-Package không có maintainer có thể tiếp tục được consumer dùng. Gắn owner mới, cảnh báo consumer và có kế hoạch patch hoặc deprecate.
+Unmaintained packages may still be used by consumers. Assign a new owner, notify consumers, and plan for patching or deprecation.
 
-## 17. Ownership của service identity và automation
+## 17. Ownership of service identities and automation
 
-Service account, API token, workload identity và bot thường tồn tại lâu hơn người tạo ra chúng.
+Service accounts, API tokens, workload identities, and bots often outlive the individuals who created them.
 
-Cần xác định:
+Identify:
 - Business purpose.
-- Technical owner và backup owner.
-- Runtime consumer.
+- Technical owner and backup owner.
+- Runtime consumers.
 - Resource scope.
-- Credential source và rotation owner.
-- Expiry hoặc review date.
-- Permission và trust relationship.
-- Monitoring và incident contact.
-- Decommission dependency.
+- Credential source and rotation owner.
+- Expiry or review date.
+- Permissions and trust relationships.
+- Monitoring and incident contacts.
+- Decommissioning dependencies.
 
-### 17.1. Không dùng user cá nhân làm owner duy nhất
+### 17.1. Never use personal users as sole owners
 
-Automation cần team owner và service identity chuyên biệt. Khi nhân viên rời tổ chức, pipeline không được mất khả năng vận hành hoặc giữ credential cá nhân không kiểm soát.
+Automation needs team owners and dedicated service identities. When an employee leaves the organization, pipelines must neither break nor retain uncontrolled personal credentials.
 
 ### 17.2. Service identity ownership
 
-Owner chịu trách nhiệm phê duyệt scope và rotation. Không phải owner nào cũng được xem secret value; quyền đọc secret cần tách riêng.
+The owner is responsible for approving scope and rotation. Not every owner needs to view secret values; secret read permissions should be separated.
 
-### 17.3. Token và key
+### 17.3. Tokens and keys
 
-Gắn key với workload và resource cụ thể. Theo dõi last-used, expiry, scope và owner. Thu hồi token không còn consumer hoặc không xác định owner.
+Bind keys to specific workloads and resources. Track last-used timestamps, expiry, scope, and owner. Revoke tokens with no remaining consumers or unknown owners.
 
-### 17.4. Automation transfer
+### 17.4. Automation transfers
 
-Khi chuyển service, cập nhật identity, secret, webhook, schedule, runner và alert destination. Xác minh consumer đã dùng identity mới trước khi revoke identity cũ.
+When transferring services, update identities, secrets, webhooks, schedules, runners, and alert destinations. Verify consumers have switched to the new identity before revoking the old identity.
 
-## 18. Ownership của domain, DNS và certificate
+## 18. Ownership of domains, DNS, and certificates
 
-Domain, DNS zone, record và certificate có thể ảnh hưởng trực tiếp tới routing, trust và khả năng giả mạo dịch vụ.
+Domains, DNS zones, records, and certificates directly affect routing, trust, and service impersonation risks.
 
 ### 18.1. Domain ownership
 
-Ghi legal/organizational owner, registrar account owner, renewal contact và technical DNS owner. Dùng account tổ chức và MFA; không để domain quan trọng thuộc email cá nhân.
+Record legal/organizational owner, registrar account owner, renewal contact, and technical DNS owner. Use organizational accounts and MFA; never register critical domains under personal emails.
 
 ### 18.2. DNS ownership
 
-Mỗi zone và record quan trọng cần owner, purpose, target service và expiry. Xóa record cũ theo quy trình để giảm dangling DNS và subdomain takeover risk.
+Every critical zone and record needs an owner, purpose, target service, and expiry. Remove stale records under change control to reduce dangling DNS and subdomain takeover risks.
 
 ### 18.3. Certificate ownership
 
-Gắn certificate với service owner, issuer, SAN, expiry, renewal automation và private key custodian. Private key cần quyền truy cập riêng và audit.
+Bind certificates to service owner, issuer, SANs, expiry, renewal automation, and private key custodian. Private keys require dedicated access permissions and auditing.
 
-### 18.4. Transfer và decommission
+### 18.4. Transfers and decommissioning
 
-Khi chuyển domain hoặc service, kiểm tra DNS, certificate, CAA, validation record, renewal job, secret và dependency. Không bỏ domain hết hạn khi còn consumer hoặc identity link.
+When transferring domains or services, inspect DNS, certificates, CAA, validation records, renewal jobs, secrets, and dependencies. Never let domains expire while consumers or identity links still depend on them.
 
-## 19. Ownership trong message broker và integration
+## 19. Ownership in message brokers and integrations
 
-Queue, topic, event stream, webhook và integration có thể chứa dữ liệu nhạy cảm hoặc kích hoạt hành động downstream.
+Queues, topics, event streams, webhooks, and integrations can carry sensitive data or trigger downstream actions.
 
-Cần xác định:
-- Producer owner và consumer owner.
-- Data classification và schema owner.
-- Topic/queue permission.
-- Retention và replay policy.
+Identify:
+- Producer owner and consumer owner.
+- Data classification and schema owner.
+- Topic/queue permissions.
+- Retention and replay policies.
 - Dead-letter queue owner.
-- Encryption và key owner.
+- Encryption and key owner.
 - Webhook endpoint owner.
-- Retry, delivery và incident contact.
-- Decommission dependency.
+- Retry, delivery, and incident contacts.
+- Decommissioning dependencies.
 
-### 19.1. Producer và consumer
+### 19.1. Producers and consumers
 
-Producer chịu trách nhiệm nội dung và schema event; consumer chịu trách nhiệm xử lý và quyền truy cập. Platform owner quản lý broker nhưng không thay thế owner dữ liệu.
+Producers are accountable for event contents and schemas; consumers are accountable for processing and access control. Platform owners manage the broker without replacing data owners.
 
-### 19.2. Shared topic
+### 19.2. Shared topics
 
-Shared topic cần contract, owner, tenant boundary, ACL và quota. Không để consumer mới tự động nhận toàn bộ event chỉ vì có quyền kết nối broker.
+Shared topics need contracts, owners, tenant boundaries, ACLs, and quotas. Do not allow new consumers to automatically receive all events simply because they can connect to the broker.
 
 ### 19.3. Webhook ownership
 
-Webhook cần owner của cả sender và receiver, endpoint verification, signing secret, expiry và quy trình rotation. Endpoint không còn owner phải được rà soát và thu hồi.
+Webhooks need owners for both sender and receiver, endpoint verification, signing secrets, expiry, and rotation procedures. Unowned endpoints must be reviewed and revoked.
 
-## 20. Shared resource và ownership chung
+## 20. Shared resources and joint ownership
 
-Shared resource phục vụ nhiều team, service hoặc tenant. Ownership cần chỉ rõ một accountable owner và các consumer.
+Shared resources serve multiple teams, services, or tenants. Ownership must designate one accountable owner alongside consumers.
 
 ### 20.1. Single accountable owner
 
-Một resource có thể có nhiều stakeholder nhưng cần một role/team chịu trách nhiệm cuối cùng. Tránh tình trạng “mọi người cùng sở hữu” nhưng không ai xử lý.
+A resource may have many stakeholders, yet one role/team must hold final accountability. Avoid "everybody owns it" situations where nobody acts.
 
-### 20.2. Consumer agreement
+### 20.2. Consumer agreements
 
-Ghi consumer, use case, data scope, quota, permission và SLA. Consumer chỉ được nhận quyền cần thiết cho integration.
+Document consumers, use cases, data scopes, quotas, permissions, and SLAs. Consumers receive only the permissions needed for the integration.
 
 ### 20.3. Change coordination
 
-Thay đổi schema, policy, endpoint hoặc retention cần thông báo consumer. Có compatibility window và owner xử lý breaking change.
+Schema, policy, endpoint, or retention changes require consumer notification. Provide compatibility windows and an owner to coordinate breaking changes.
 
-### 20.4. Shared administrator
+### 20.4. Shared administrators
 
-Quyền quản trị shared platform cần tách khỏi quyền đọc dữ liệu tenant. Dùng just-in-time access và audit cho tác vụ hỗ trợ.
+Shared platform administration must be separated from reading tenant data. Use just-in-time access and auditing for support tasks.
 
-### 20.5. Cost và quota owner
+### 20.5. Cost and quota owners
 
-Xác định ai chịu trách nhiệm chi phí, quota và capacity. Resource không có cost owner có thể tồn tại lâu và gây lãng phí hoặc mở rộng attack surface.
+Identify who is accountable for cost, quotas, and capacity. Resources lacking a cost owner can persist indefinitely, wasting resources or expanding the attack surface.
 
-## 21. Multi-tenant ownership và tenant isolation
+## 21. Multi-tenant ownership and tenant isolation
 
-Trong hệ thống multi-tenant, resource thuộc tenant, organization, workspace hoặc customer account. Tenant ownership phải được xác định từ identity và server-side relationship.
+In multi-tenant systems, resources belong to tenants, organizations, workspaces, or customer accounts. Tenant ownership must be determined from verified identities and server-side relationships.
 
 ### 21.1. Tenant context
 
-Lấy tenant từ authenticated session, token claim đã xác minh hoặc mapping server-side. Không tin tenant ID từ query/body nếu chưa được kiểm tra.
+Derive the tenant from authenticated sessions, verified token claims, or server-side mappings. Do not trust tenant IDs from queries/bodies without verification.
 
 ### 21.2. Data isolation
 
-Mỗi truy vấn cần áp dụng tenant boundary. Có thể dùng database row-level security, schema/database riêng, partition hoặc service-level authorization tùy kiến trúc.
+Every query must enforce tenant boundaries. Use database row-level security, separate schemas/databases, partitions, or service-level authorization depending on architecture.
 
 ### 21.3. Cross-tenant sharing
 
-Chia sẻ giữa tenant là hành động riêng, có approval, scope, recipient, expiry và audit. Không cho owner một tenant tự thêm principal thuộc tenant khác nếu policy cấm.
+Sharing across tenants is a distinct action requiring approval, scope, recipient, expiry, and auditing. Do not allow one tenant's owner to add principals from another tenant if policy forbids it.
 
 ### 21.4. Tenant migration
 
-Khi chuyển resource sang tenant mới, reconcile ACL, encryption key, backup, audit, billing và downstream integration. Xác minh resource không còn accessible qua tenant cũ ngoài retention policy.
+When moving resources to a new tenant, reconcile ACLs, encryption keys, backups, audits, billing, and downstream integrations. Verify the resource is no longer accessible via the old tenant outside retention policies.
 
 ### 21.5. Tenant deletion
 
-Xóa tenant cần xử lý resource con, shared resource, backup, legal hold, token, webhook và domain. Không chỉ xóa record tenant chính.
+Tenant deletion must address child resources, shared resources, backups, legal holds, tokens, webhooks, and domains—not just the main tenant record.
 
-## 22. Ownership transfer và change of control
+## 22. Ownership transfer and change of control
 
-Transfer là thay đổi quan trọng vì nó có thể chuyển quyền quản lý, dữ liệu, billing và trách nhiệm sự cố.
+Transfers are critical changes because they shift management rights, data, billing, and incident accountability.
 
-### 22.1. Điều kiện trước transfer
+### 22.1. Pre-transfer checks
 
-- Xác định resource ID và loại resource.
-- Xác minh current owner và quyền yêu cầu.
-- Xác minh receiving owner/team.
-- Kiểm tra classification và policy.
-- Xác định dependency và consumer.
-- Kiểm tra retention/legal hold.
-- Lập danh sách ACL, role, secret và automation liên quan.
-- Có approval theo mức độ nhạy cảm.
+- Identify resource ID and resource type.
+- Verify current owner and authority to request.
+- Verify receiving owner/team.
+- Check classification and policies.
+- Identify dependencies and consumers.
+- Check retention/legal holds.
+- List related ACLs, roles, secrets, and automation.
+- Obtain approvals proportional to sensitivity.
 
-### 22.2. Thực hiện transfer
+### 22.2. Executing the transfer
 
-Dùng workflow có audit. Cập nhật owner metadata, policy, billing, alert và service catalog theo thứ tự được thiết kế. Tránh trạng thái tạm thời resource không có owner hoặc có hai owner admin không cần thiết.
+Use an audited workflow. Update owner metadata, policies, billing, alerts, and the service catalog in the designed sequence. Avoid intermediate states where a resource has no owner or unnecessarily retains two admin owners.
 
-### 22.3. Reconcile access
+### 22.3. Reconciling access
 
-Sau transfer:
-- Thu hồi quyền cũ không còn cần.
-- Cấp quyền cho team nhận theo least privilege.
-- Cập nhật service account và deployment.
-- Xác minh data access và network path.
-- Kiểm tra backup và recovery owner.
-- Xác minh audit ghi actor và thời điểm.
+After transfer:
+- Revoke old permissions no longer needed.
+- Grant permissions to the receiving team under least privilege.
+- Update service accounts and deployments.
+- Verify data access and network paths.
+- Check backup and recovery owners.
+- Verify audit logs record actor and timestamp.
 
-### 22.4. Transfer thất bại
+### 22.4. Failed transfers
 
-Có quy trình rollback hoặc trạng thái pending có owner. Không để transfer một phần mà metadata và permission không nhất quán.
+Maintain a rollback procedure or owned pending state. Never leave partial transfers with inconsistent metadata and permissions.
 
-## 23. Decommission và quyền còn sót
+## 23. Decommissioning and leftover permissions
 
-Khi resource không còn sử dụng, ownership lifecycle phải kết thúc an toàn.
+When a resource is no longer used, the ownership lifecycle must close safely.
 
 ### 23.1. Pre-decommission review
 
-Xác minh:
-- Consumer và dependency.
-- Data retention và legal hold.
-- Backup, replica và archive.
-- DNS, certificate và endpoint.
-- Service account, token, key và webhook.
-- Billing và license.
-- Monitoring và alert.
-- Resource owner và approver.
+Verify:
+- Consumers and dependencies.
+- Data retention and legal holds.
+- Backups, replicas, and archives.
+- DNS, certificates, and endpoints.
+- Service accounts, tokens, keys, and webhooks.
+- Billing and licenses.
+- Monitoring and alerts.
+- Resource owner and approver.
 
 ### 23.2. Revoke access
 
-Thu hồi ACL, role, share link, API key, deploy key, service identity và cross-account trust không còn cần. Kiểm tra quyền inherited hoặc policy ở parent.
+Revoke obsolete ACLs, roles, share links, API keys, deploy keys, service identities, and cross-account trusts. Inspect inherited permissions or parent-level policies.
 
 ### 23.3. Data disposition
 
-Archive, delete hoặc anonymize theo policy. Xác minh bản sao và backup được xử lý đúng retention; không xóa evidence đang cần cho incident hoặc legal hold.
+Archive, delete, or anonymize according to policy. Verify copies and backups follow retention rules; do not destroy evidence needed for active incidents or legal holds.
 
 ### 23.4. Close inventory
 
-Đánh dấu retired/decommissioned, lưu ngày, approver, evidence và dependency closure. Không tái sử dụng resource name hoặc identifier theo cách gây nhầm lẫn với resource cũ.
+Mark as retired/decommissioned, recording date, approver, evidence, and dependency closure. Do not reuse resource names or identifiers in ways that cause confusion with old resources.
 
 ## 24. Ownership metadata integrity
 
-Metadata owner có thể bị sửa bởi API, IaC, console hoặc automation. Nếu authorization tin metadata không được bảo vệ, attacker có thể chiếm ownership.
+Owner metadata can be modified via APIs, IaC, consoles, or automation. If authorization trusts unprotected metadata, attackers can hijack ownership.
 
-### 24.1. Chỉ server-side hoặc control plane được phép cập nhật
+### 24.1. Only server-side or control plane may update
 
-Không cho client tự đặt owner field trong request thông thường. Tạo resource thì server gán owner từ principal đã xác thực hoặc provisioning workflow.
+Never allow clients to set owner fields in ordinary requests. Upon resource creation, the server assigns the owner from the authenticated principal or provisioning workflow.
 
-### 24.2. Protect owner field
+### 24.2. Protect owner fields
 
-Dùng policy riêng cho update owner, transfer và reassignment. Yêu cầu approval, re-authentication hoặc dual control với resource nhạy cảm.
+Apply separate policies for updating owners, transfers, and reassignments. Require approvals, re-authentication, or dual control for sensitive resources.
 
-### 24.3. Immutable audit
+### 24.3. Immutable auditing
 
-Ghi old owner, new owner, actor, reason, approval, timestamp và source. Audit cần được bảo vệ khỏi người thực hiện transfer.
+Record old owner, new owner, actor, reason, approval, timestamp, and source. Audits must be protected against tampering by the party executing the transfer.
 
 ### 24.4. Metadata drift
 
-Đối chiếu owner tag/label với service catalog và identity directory. Cảnh báo owner không tồn tại hoặc thay đổi ngoài workflow.
+Reconcile owner tags/labels against the service catalog and identity directory. Alert on non-existent owners or out-of-workflow changes.
 
-### 24.5. Conflicting source
+### 24.5. Conflicting sources
 
-Nếu tag nói team A nhưng CMDB nói team B, không tự chọn giá trị có vẻ hợp lý. Đánh dấu conflict, tìm source of truth và yêu cầu owner có thẩm quyền xác nhận.
+If a tag says team A while the CMDB says team B, do not guess whichever looks plausible. Flag the conflict, trace the source of truth, and require authoritative owner confirmation.
 
-## 25. Access review và recertification
+## 25. Access reviews and recertification
 
-Access review xác minh principal còn cần quyền và owner còn chịu trách nhiệm.
+Access reviews verify that principals still require permissions and owners remain accountable.
 
-### 25.1. Review theo lịch
+### 25.1. Scheduled reviews
 
-Tần suất phụ thuộc classification, criticality, regulation và threat model. Resource production, dữ liệu nhạy cảm, admin role và shared platform cần review thường xuyên hơn.
+Frequency depends on classification, criticality, regulations, and threat models. Production resources, sensitive data, admin roles, and shared platforms require more frequent reviews.
 
-### 25.2. Review theo sự kiện
+### 25.2. Event-driven reviews
 
-Rà soát khi:
-- Nhân viên rời tổ chức hoặc đổi team.
-- Contractor kết thúc hợp đồng.
-- Resource chuyển owner/project/tenant.
-- Service account rotate hoặc decommission.
-- Resource chuyển public/private.
-- Có incident hoặc access anomaly.
-- Thay đổi classification hoặc data purpose.
+Review when:
+- Employees leave the organization or switch teams.
+- Contractors end engagements.
+- Resources change owners/projects/tenants.
+- Service accounts rotate or decommission.
+- Resources change between public and private.
+- Incidents or access anomalies occur.
+- Classification or data purpose changes.
 
-### 25.3. Review nội dung
+### 25.3. Review contents
 
-Owner xác nhận business need, principal, role, scope, expiry, last-used, delegation và inherited permission. Không chỉ gửi danh sách rồi tự động giữ toàn bộ quyền.
+Owners confirm business need, principals, roles, scopes, expirations, last-used status, delegations, and inherited permissions. Do not merely send a list and rubber-stamp retaining everything.
 
 ### 25.4. Remediation
 
-Thu hồi quyền dư, thay owner stale, cập nhật metadata, xử lý orphan resource và ghi evidence. Với quyền production quan trọng, xác minh sau remediation.
+Revoke excess permissions, replace stale owners, update metadata, handle orphan resources, and record evidence. For critical production permissions, verify post-remediation state.
 
 ### 25.5. Reviewer independence
 
-Người yêu cầu quyền không nên tự phê duyệt quyền của mình khi policy yêu cầu independent approval. Tách reviewer và resource owner theo mức rủi ro.
+Permission requesters should not self-approve their own permissions when policy mandates independent approval. Separate reviewers and resource owners according to risk level.
 
-## 26. Monitoring và audit ownership
+## 26. Monitoring and auditing ownership
 
-Ownership event có thể là tín hiệu quan trọng của privilege escalation hoặc thay đổi trách nhiệm.
+Ownership events are critical signals of privilege escalation or shifting accountability.
 
-### 26.1. Sự kiện cần ghi nhận
+### 26.1. Events to record
 
 - Resource create/delete/transfer.
-- Owner hoặc backup owner change.
-- Team/group membership change.
-- ACL, role và policy update.
-- Delegate grant/revoke.
-- Resource share/public exposure.
-- Cross-account hoặc cross-tenant grant.
-- Secret/key/certificate ownership change.
+- Owner or backup owner changes.
+- Team/group membership changes.
+- ACL, role, and policy updates.
+- Delegate grants/revocations.
+- Resource sharing/public exposure.
+- Cross-account or cross-tenant grants.
+- Secret/key/certificate ownership changes.
 - Service identity create/disable/rotate.
-- Resource tag/label change.
-- Access review decision.
-- Decommission và restore.
+- Resource tag/label changes.
+- Access review decisions.
+- Decommissioning and restores.
 
-### 26.2. Tín hiệu bất thường
+### 26.2. Anomaly indicators
 
-- User tự gán mình làm owner.
-- Owner chuyển sang email cá nhân hoặc identity lạ.
-- Resource production mất owner.
-- Owner change không có approval.
-- ACL rộng hơn sau transfer.
-- Resource được chia sẻ cross-tenant ngoài policy.
-- Orphan resource có network/public exposure.
-- Service account không owner nhưng vẫn hoạt động.
-- Audit log bị tắt hoặc retention giảm.
-- Resource được tạo hàng loạt bởi principal không thường lệ.
+- Users assigning themselves as owners.
+- Owners switched to personal emails or unfamiliar identities.
+- Production resources losing owners.
+- Owner changes without approval.
+- ACLs becoming broader after transfers.
+- Resources shared cross-tenant outside policy.
+- Orphan resources with network/public exposure.
+- Unowned service accounts still active.
+- Audit logging disabled or retention reduced.
+- Mass resource creation by unusual principals.
 
-### 26.3. Log an toàn
+### 26.3. Safe logging
 
-Ghi resource ID, old/new owner identifier, actor, action, approval reference và timestamp. Không ghi secret value hoặc nội dung dữ liệu không cần thiết.
+Record resource ID, old/new owner identifiers, actor, action, approval reference, and timestamp. Never log secret values or unnecessary data contents.
 
 ### 26.4. Correlation
 
-Liên kết event với ticket, deployment, identity event và cloud audit. Dùng stable resource ID để truy vết xuyên hệ thống.
+Correlate events with tickets, deployments, identity events, and cloud audits. Use stable resource IDs to trace across systems.
 
-## 27. Risk prioritization cho resource ownership
+## 27. Risk prioritization for resource ownership
 
-Không phải mọi resource thiếu metadata có cùng mức rủi ro. Ưu tiên dựa trên tác động và khả năng bị lạm dụng.
+Not every resource lacking metadata carries equal risk. Prioritize based on impact and abuse potential.
 
-Một cách chấm điểm định tính:
+A qualitative scoring approach:
 
-| Yếu tố | Rủi ro cao khi |
+| Factor | High risk when |
 |---|---|
-| Data sensitivity | Chứa dữ liệu cá nhân, tài chính hoặc bí mật |
-| Privilege | Owner có quyền admin hoặc transfer |
-| Exposure | Public hoặc cross-tenant |
-| Criticality | Phục vụ production hoặc recovery |
-| Orphan state | Không có owner active |
-| Dependency | Nhiều service hoặc consumer phụ thuộc |
-| Credential | Có key/token dài hạn |
-| Audit | Không ghi ownership/access change |
-| Lifecycle | Không có expiry hoặc decommission |
-| Inheritance | Quyền kế thừa rộng và khó nhìn thấy |
+| Data sensitivity | Contains personal, financial, or secret data |
+| Privilege | Owner has admin or transfer privileges |
+| Exposure | Public or cross-tenant |
+| Criticality | Serves production or recovery |
+| Orphan state | No active owner |
+| Dependency | Many services or consumers depend on it |
+| Credential | Holds long-lived keys/tokens |
+| Audit | Ownership/access changes not logged |
+| Lifecycle | No expiry or decommissioning |
+| Inheritance | Broad, opaque inherited permissions |
 
-Ưu tiên xử lý resource production có dữ liệu nhạy cảm, quyền admin, public exposure hoặc owner không còn active. Ghi rationale và evidence để tránh remediation tùy tiện.
+Prioritize production resources with sensitive data, admin privileges, public exposure, or inactive owners. Record rationale and evidence to avoid arbitrary remediation.
 
-## 28. Quy trình kiểm thử resource ownership có kiểm soát
+## 28. Controlled testing procedure for resource ownership
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi application, tenant/project, resource type, resource ID, principal test, action được phép và môi trường. Không kiểm tra tài nguyên của khách hàng hoặc team khác ngoài scope.
+Record application, tenant/project, resource type, resource ID, test principals, permitted actions, and environment. Do not test other customers' or teams' resources outside scope.
 
-### Bước 2: Thu thập inventory read-only
+### Step 2: Gather read-only inventory
 
-Lấy owner metadata, resource hierarchy, ACL, role, group membership, lifecycle và dependency. Không xuất nội dung dữ liệu hoặc secret nếu không cần.
+Retrieve owner metadata, resource hierarchy, ACLs, roles, group memberships, lifecycle, and dependencies. Do not export data contents or secrets unnecessarily.
 
-### Bước 3: Xác minh identity
+### Step 3: Verify identity
 
-Dùng principal test được cấp riêng. Xác nhận stable ID, tenant context, group membership và trạng thái active.
+Use dedicated test principals. Confirm stable ID, tenant context, group memberships, and active status.
 
-### Bước 4: Kiểm tra positive authorization
+### Step 4: Test positive authorization
 
-Principal owner được thực hiện đúng action được policy cho phép. Ghi lại action, resource, role và evidence.
+The owner principal performs permitted actions per policy. Record action, resource, role, and evidence.
 
-### Bước 5: Kiểm tra negative authorization
+### Step 5: Test negative authorization
 
-Principal khác tenant hoặc không có relationship không được đọc/sửa resource. Dùng fixture A/B trong môi trường test; không thử bằng cách truy cập dữ liệu thật của người khác.
+Principals in another tenant or without a relationship must not read/modify the resource. Use A/B fixtures in a test environment; never test by accessing real users' data.
 
-### Bước 6: Kiểm tra owner field integrity
+### Step 6: Test owner field integrity
 
-Xác minh client không thể tự sửa owner_id qua update thông thường. Transfer phải dùng workflow riêng có approval và audit.
+Verify clients cannot modify `owner_id` through standard updates. Transfers must use a dedicated workflow with approval and auditing.
 
-### Bước 7: Kiểm tra delegation
+### Step 7: Test delegation
 
-Xác minh delegate chỉ có action/scope/thời hạn được cấp và không thể mở rộng delegation ngoài policy.
+Verify delegates receive only granted actions/scopes/durations and cannot extend delegation beyond policy.
 
-### Bước 8: Kiểm tra lifecycle
+### Step 8: Test lifecycle
 
-Dùng resource fixture để thử transfer, owner inactive và decommission flow. Không xóa resource production để kiểm tra.
+Use resource fixtures to test transfer, inactive owner, and decommissioning flows. Never delete production resources for testing.
 
-### Bước 9: Kiểm tra inherited permission
+### Step 9: Test inherited permissions
 
-Đánh giá quyền từ organization, folder, project, bucket hoặc group. Xác minh effective permission và deny behavior.
+Evaluate permissions from organizations, folders, projects, buckets, or groups. Verify effective permissions and deny behaviors.
 
-### Bước 10: Kiểm tra audit
+### Step 10: Test auditing
 
-Tạo event test được phê duyệt để xác minh old/new owner, actor, reason và approval reference được ghi.
+Generate approved test events to verify old/new owners, actor, reason, and approval references are recorded.
 
-### Bước 11: Ghi bằng chứng
+### Step 11: Record evidence
 
-Ghi resource ID giả lập, principal test, policy version, kết quả và thời điểm. Mask dữ liệu nhạy cảm.
+Record synthetic resource IDs, test principals, policy version, outcomes, and timestamps. Mask sensitive data.
 
-## 29. Ví dụ lệnh kiểm tra read-only
+## 29. Read-only verification command examples
 
-Các lệnh sau minh họa kiểm tra metadata hoặc quyền trong môi trường được phê duyệt. Tên resource và cú pháp cần thay bằng giá trị hợp lệ trong lab; không đọc secret hoặc thay đổi quyền production.
+The following commands illustrate checking metadata or permissions in an approved environment. Replace resource names and syntax with valid lab values; never read production secrets or alter production permissions.
 
-Xem metadata Kubernetes resource theo namespace:
+Inspect Kubernetes resource metadata by namespace:
 
 ~~~bash
 kubectl get deployment APP_NAME -n NAMESPACE -o wide
 ~~~
 
-Xem label và annotation để kiểm tra owner metadata:
+Inspect labels and annotations to check owner metadata:
 
 ~~~bash
 kubectl get deployment APP_NAME -n NAMESPACE -o jsonpath='{.metadata.labels}'
 ~~~
 
-Kiểm tra principal hiện tại có thể đọc resource loại Pod trong namespace:
+Check whether the current principal can read Pod resources in the namespace:
 
 ~~~bash
 kubectl auth can-i get pods -n NAMESPACE
 ~~~
 
-Kiểm tra quyền update một resource trong namespace:
+Check update permissions on a resource in the namespace:
 
 ~~~bash
 kubectl auth can-i update deployments -n NAMESPACE
 ~~~
 
-Lệnh can-i kiểm tra quyền của credential hiện tại; nó không chứng minh mọi policy ở application layer đều đúng.
+`can-i` checks permissions of the current credential; it does not prove all application-layer policies are correct.
 
-Xem trạng thái Git của repository inventory:
+Check Git status of the inventory repository:
 
 ~~~bash
 git status --short --branch
 ~~~
 
-Với cloud provider, dùng API/CLI ở chế độ read-only để lấy resource ID, tag/label, account, policy và owner metadata. Tránh lệnh grant/revoke, transfer, delete hoặc resource mutation trong bước inventory.
+With cloud providers, use read-only API/CLI modes to retrieve resource IDs, tags/labels, accounts, policies, and owner metadata. Avoid grant/revoke, transfer, delete, or resource mutation commands during inventory.
 
-## 30. Ví dụ thực tế: chuyển ownership của dữ liệu báo cáo
+## 30. Practical example: transferring ownership of reporting data
 
-Một nhóm Analytics quản lý bucket chứa báo cáo vận hành. Nhóm cũ giải thể và resource cần chuyển cho Data Platform. Bucket có dữ liệu confidential, lifecycle rule, backup, service account và nhiều consumer.
+An Analytics team manages a bucket containing operational reports. The old team dissolves and the resource must transfer to Data Platform. The bucket holds confidential data, lifecycle rules, backups, service accounts, and multiple consumers.
 
-Quy trình:
+Procedure:
 
-1. **Inventory:** xác định bucket ID, region, classification, owner hiện tại, consumer, ACL, policy và backup.
-2. **Current owner:** xác minh nhóm cũ và approver có thẩm quyền.
-3. **Receiving owner:** xác nhận Data Platform có trách nhiệm vận hành và backup owner.
-4. **Data approval:** business data owner xác nhận mục đích và nhóm được đọc.
-5. **Access map:** liệt kê user, service account, cross-account grant, signed URL và inherited policy.
-6. **Transfer plan:** xác định metadata, IAM, alert, billing, encryption key và runbook cần đổi.
-7. **Approval:** ghi ticket và phê duyệt cho transfer.
-8. **Transfer:** cập nhật ownership metadata và policy theo workflow.
-9. **Reconcile:** thu hồi quyền cũ không còn cần; cấp quyền tối thiểu cho consumer đã xác minh.
-10. **Verify:** test principal hợp lệ đọc được; principal fixture ngoài scope bị từ chối.
-11. **Continuity:** xác minh backup, lifecycle, monitoring và incident contact.
-12. **Close:** cập nhật service catalog, access review date và evidence.
+1. **Inventory:** identify bucket ID, region, classification, current owner, consumers, ACLs, policies, and backups.
+2. **Current owner:** verify the departing team and authorized approver.
+3. **Receiving owner:** confirm Data Platform assumes operational accountability and a backup owner.
+4. **Data approval:** business data owner confirms purpose and authorized reader groups.
+5. **Access map:** list users, service accounts, cross-account grants, signed URLs, and inherited policies.
+6. **Transfer plan:** identify metadata, IAM, alerts, billing, encryption keys, and runbooks requiring updates.
+7. **Approval:** log ticket and approval for transfer.
+8. **Transfer:** update ownership metadata and policies via workflow.
+9. **Reconcile:** revoke obsolete permissions; grant least privilege to verified consumers.
+10. **Verify:** test that authorized principals can read; out-of-scope fixture principals are denied.
+11. **Continuity:** verify backups, lifecycle, monitoring, and incident contacts.
+12. **Close:** update service catalog, access review date, and evidence.
 
-Kết quả mong muốn là trách nhiệm được chuyển rõ ràng, consumer hợp lệ không bị gián đoạn và quyền cũ được thu hồi.
+The desired outcome is clearly transferred accountability, uninterrupted valid consumers, and revoked legacy privileges.
 
-## 31. Mẫu inventory cho resource ownership
+## 31. Sample inventory for resource ownership
 
-Ví dụ metadata minh họa, không chứa secret:
+Illustrative metadata example containing no secrets:
 
 ~~~yaml
 resource_id: REPORTING-BUCKET-001
@@ -945,96 +945,95 @@ evidence:
   approval_ticket: CHG-EXAMPLE-001
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thực tế cần dùng ID ổn định, team/role tồn tại, policy và reference đã xác minh. Không lưu token, password hoặc private key.
+Values are illustrative only. Production inventories require stable IDs, existing teams/roles, and verified policies and references. Never store tokens, passwords, or private keys.
 
-## 32. Những sai lầm thường gặp
+## 32. Common mistakes
 
-**Coi creator là owner vĩnh viễn:** người tạo resource có thể rời tổ chức hoặc không chịu trách nhiệm vận hành.
+**Treating the creator as permanent owner:** the resource creator may leave the organization or hold no operational responsibility.
 
-**Chỉ gắn email cá nhân:** ownership dài hạn nên thuộc team/role có lifecycle và backup owner.
+**Assigning only personal emails:** long-term ownership should belong to teams/roles with lifecycles and backup owners.
 
-**Owner đồng nghĩa admin:** owner không cần quyền quản trị toàn bộ account hoặc đọc mọi dữ liệu.
+**Equating owner with admin:** owners do not need whole-account administration rights or access to read all data.
 
-**Chỉ có owner metadata, không có policy:** tag owner không tự enforce authorization.
+**Having owner metadata without policy:** owner tags do not enforce authorization by themselves.
 
-**Tin owner_id từ client:** attacker có thể sửa field để chiếm quyền hoặc truy cập object của người khác.
+**Trusting `owner_id` from the client:** attackers can alter the field to hijack ownership or access someone else's objects.
 
-**Kiểm tra authentication nhưng bỏ qua object authorization:** user đã đăng nhập vẫn có thể không có quyền trên resource cụ thể.
+**Checking authentication while skipping object authorization:** logged-in users may still lack permission on specific resources.
 
-**Không kiểm tra quyền kế thừa:** ACL trực tiếp có vẻ hẹp nhưng parent policy có thể cấp quyền rộng.
+**Ignoring inherited permissions:** direct ACLs may look narrow while parent policies grant broad access.
 
-**Chia sẻ resource mà không có consumer inventory:** không biết ai bị ảnh hưởng khi policy thay đổi.
+**Sharing resources without a consumer inventory:** nobody knows who is affected when policies change.
 
-**Transfer chỉ đổi tag:** IAM, secret, backup, alert và automation có thể vẫn thuộc owner cũ.
+**Transfers changing only tags:** IAM, secrets, backups, alerts, and automation may still belong to the old owner.
 
-**Không có backup owner:** khi owner nghỉ phép hoặc rời tổ chức, resource bị bỏ trống.
+**No backup owner:** when an owner takes leave or exits, the resource becomes ungoverned.
 
-**Xóa orphan resource ngay:** có thể làm gián đoạn production hoặc phá hủy evidence.
+**Deleting orphan resources immediately:** can disrupt production or destroy evidence.
 
-**Quên bản sao và backup:** dữ liệu downstream vẫn tồn tại sau khi resource gốc đổi owner hoặc bị xóa.
+**Forgetting copies and backups:** downstream data persists after the source resource changes owners or is deleted.
 
-**Delegation không có expiry:** quyền tạm thời có thể trở thành quyền vĩnh viễn.
+**Delegations without expiry:** temporary access can become permanent privilege.
 
-**Không audit owner change:** khó điều tra khi resource bị chuyển sang principal lạ.
+**Not auditing owner changes:** hinders investigation when a resource transfers to an unfamiliar principal.
 
-**Không rà soát service identity:** bot và token vẫn hoạt động sau khi người tạo rời tổ chức.
+**Not reviewing service identities:** bots and tokens continue running after their creator leaves the organization.
 
-## 33. Checklist rà soát resource ownership
+## 33. Resource ownership review checklist
 
-- [ ] Mọi resource quan trọng có Resource ID ổn định và owner rõ ràng.
-- [ ] Business owner, technical owner và data steward được phân biệt.
-- [ ] Có backup owner hoặc team chịu trách nhiệm thay thế.
-- [ ] Owner là team/role hợp lệ, không chỉ email cá nhân.
-- [ ] Metadata có source of truth, validation và review date.
-- [ ] Resource được gắn tenant, project, environment và classification.
-- [ ] Creator không mặc nhiên giữ ownership vĩnh viễn.
-- [ ] Quyền owner được giới hạn theo least privilege.
-- [ ] Admin, operator, custodian và data reader có quyền tách biệt.
-- [ ] Delegation có scope, approver, expiry và audit.
-- [ ] Owner field không thể bị client sửa qua endpoint thông thường.
-- [ ] API kiểm tra object-level authorization cho read/write/delete/share.
-- [ ] Tenant context lấy từ identity đã xác minh.
-- [ ] Inherited permission và cross-account access được kiểm tra.
-- [ ] Cloud resource, data store, repository, artifact và identity đều có owner.
-- [ ] Backup, replica, snapshot và export có ownership riêng.
-- [ ] Shared resource có accountable owner và consumer inventory.
-- [ ] Ownership transfer có approval và access reconciliation.
-- [ ] Orphan resource được phát hiện và xử lý theo quy trình.
-- [ ] Decommission thu hồi ACL, token, key, webhook và dependency.
-- [ ] Domain, DNS và certificate có owner cùng renewal contact.
-- [ ] Service account và automation có owner, purpose và rotation plan.
-- [ ] Access review xác nhận business need và effective permission.
-- [ ] Audit ghi old/new owner, actor, reason và approval reference.
-- [ ] Có alert cho self-assignment, owner removal và public exposure.
-- [ ] Có incident response cho ownership takeover hoặc stale ownership.
-- [ ] Inventory và evidence được cập nhật sau mỗi transfer/decommission.
+- [ ] All critical resources have stable Resource IDs and clear owners.
+- [ ] Business owner, technical owner, and data steward are distinguished.
+- [ ] A backup owner or fallback team is designated.
+- [ ] Owners are valid teams/roles, not merely personal emails.
+- [ ] Metadata has a source of truth, validation, and review date.
+- [ ] Resources are tagged with tenant, project, environment, and classification.
+- [ ] Creators do not automatically retain permanent ownership.
+- [ ] Owner permissions are constrained by least privilege.
+- [ ] Admins, operators, custodians, and data readers hold separated permissions.
+- [ ] Delegations have scope, approver, expiry, and auditing.
+- [ ] Owner fields cannot be modified by clients via ordinary endpoints.
+- [ ] APIs verify object-level authorization for read/write/delete/share.
+- [ ] Tenant context is derived from verified identities.
+- [ ] Inherited permissions and cross-account access are checked.
+- [ ] Cloud resources, data stores, repositories, artifacts, and identities all have owners.
+- [ ] Backups, replicas, snapshots, and exports have distinct ownership.
+- [ ] Shared resources have an accountable owner and consumer inventory.
+- [ ] Ownership transfers have approval and access reconciliation.
+- [ ] Orphan resources are detected and handled under procedure.
+- [ ] Decommissioning revokes ACLs, tokens, keys, webhooks, and dependencies.
+- [ ] Domains, DNS, and certificates have owners and renewal contacts.
+- [ ] Service accounts and automation have owners, purposes, and rotation plans.
+- [ ] Access reviews confirm business need and effective permissions.
+- [ ] Audits record old/new owner, actor, reason, and approval reference.
+- [ ] Alerts exist for self-assignment, owner removal, and public exposure.
+- [ ] Incident response covers ownership takeover and stale ownership.
+- [ ] Inventory and evidence are updated after each transfer/decommission.
 
-## 34. Kết luận
+## 34. Conclusion
 
-Resource ownership là nền tảng để biết ai chịu trách nhiệm và ai được phép quản lý một tài nguyên. Attack surface xuất hiện khi owner không rõ, metadata không đáng tin, quyền kế thừa quá rộng, resource bị bỏ quên hoặc ứng dụng tin owner identifier do client cung cấp.
+Resource ownership is the foundation for knowing who is accountable and who is authorized to manage a resource. Attack surfaces emerge when owners are unclear, metadata is untrusted, inherited permissions are overly broad, resources are abandoned, or applications trust client-supplied owner identifiers.
 
-Thiết kế an toàn cần một accountable owner, vai trò kỹ thuật và dữ liệu rõ ràng, metadata có source of truth, policy least privilege và lifecycle từ provisioning tới decommission. Owner không mặc nhiên là administrator hoặc data reader. API phải kiểm tra quyền trên từng object và tenant từ dữ liệu server-side. Transfer, delegation và deletion cần approval, audit và reconcile quyền. Access review cùng orphan detection giúp duy trì ownership chính xác khi tổ chức, dịch vụ và dependency thay đổi.
+Secure design requires a single accountable owner, clear technical and data roles, authoritative metadata, least-privilege policies, and lifecycle governance from provisioning to decommissioning. Owners are not automatically administrators or data readers. APIs must verify object and tenant permissions from server-side data. Transfers, delegations, and deletions require approval, auditing, and permission reconciliation. Access reviews alongside orphan detection keep ownership accurate as organizations, services, and dependencies evolve.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Resource ownership:** quan hệ trách nhiệm và quyền quản lý đối với tài nguyên.
-- **Business owner:** người hoặc nhóm chịu trách nhiệm về mục đích nghiệp vụ.
-- **Technical owner:** người hoặc nhóm chịu trách nhiệm thiết kế và vận hành kỹ thuật.
-- **Data owner:** vai trò quyết định mục đích và quyền sử dụng dữ liệu.
-- **Data steward:** vai trò duy trì metadata, quality, lineage và retention.
-- **Custodian:** bên bảo quản hoặc lưu trữ tài nguyên theo chỉ thị.
-- **Resource creator:** principal tạo ra resource.
-- **Orphan resource:** tài nguyên không còn owner có trách nhiệm rõ ràng.
-- **Stale ownership:** metadata owner đã cũ hoặc không còn đúng.
-- **Ownership transfer:** quy trình chuyển trách nhiệm và quyền quản lý.
-- **Delegation:** ủy quyền có scope cho principal khác.
-- **ACL:** Access Control List, danh sách principal và quyền trên resource.
-- **RBAC:** Role-Based Access Control, kiểm soát truy cập dựa trên vai trò.
-- **ABAC:** Attribute-Based Access Control, kiểm soát dựa trên thuộc tính.
-- **ReBAC:** Relationship-Based Access Control, kiểm soát dựa trên quan hệ.
-- **BOLA/IDOR:** lỗi thiếu kiểm tra quyền truy cập ở cấp object.
-- **Tenant isolation:** cô lập dữ liệu và resource giữa các tenant.
-- **Effective permission:** quyền thực tế sau khi hợp nhất ACL, role và inheritance.
-- **Access recertification:** quy trình xác nhận lại quyền truy cập.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Resource ownership:** the relationship of accountability and management rights over a resource.
+- **Business owner:** person or group accountable for business purpose.
+- **Technical owner:** person or group accountable for technical design and operations.
+- **Data owner:** role deciding data usage purpose and access rights.
+- **Data steward:** role maintaining metadata, quality, lineage, and retention.
+- **Custodian:** party safeguarding or storing a resource under direction.
+- **Resource creator:** the principal that created a resource.
+- **Orphan resource:** a resource lacking a clear accountable owner.
+- **Stale ownership:** outdated or inaccurate owner metadata.
+- **Ownership transfer:** process of shifting accountability and management rights.
+- **Delegation:** scoped empowerment of another principal.
+- **ACL:** Access Control List, a list of principals and permissions on a resource.
+- **RBAC:** Role-Based Access Control, access control based on roles.
+- **ABAC:** Attribute-Based Access Control, access control based on attributes.
+- **ReBAC:** Relationship-Based Access Control, access control based on relationships.
+- **BOLA/IDOR:** flaw of missing access control checks at the object level.
+- **Tenant isolation:** isolating data and resources across tenants.
+- **Effective permission:** actual resulting permissions after combining ACLs, roles, and inheritance.
+- **Access recertification:** process of revalidating access permissions.
+- **Least privilege:** granting only the minimum necessary permissions.

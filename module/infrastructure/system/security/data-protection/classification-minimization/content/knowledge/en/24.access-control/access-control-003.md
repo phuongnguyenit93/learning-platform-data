@@ -1,48 +1,48 @@
-# ABAC theo label
+# Label-based ABAC
 
-Trong chương **Access control** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **ABAC theo label** (*Attribute-Based Access Control dựa trên nhãn phân loại*) là cách thiết kế **quyết định truy cập bằng các thuộc tính đã xác minh** của chủ thể, dữ liệu, hành động và ngữ cảnh, trong đó **classification label** của dữ liệu là một tín hiệu quan trọng nhưng **không phải toàn bộ quyết định**.
+In the **Access control** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **label-based ABAC** (*Attribute-Based Access Control driven by classification labels*) is the practice of designing **access decisions using verified attributes** of subjects, data, actions, and context, where the data’s **classification label** is an important signal **but not the entire decision**.
 
-Một bảng đơn hàng có thể chứa trạng thái vận chuyển mang nhãn Internal, số điện thoại và địa chỉ mang nhãn Confidential, cùng credential thanh toán thuộc Restricted theo chính sách giả định. Nhân viên hỗ trợ cần xem đơn được phân công và một phần số điện thoại; nhân viên giao vận cần địa chỉ bản rõ của đúng vận đơn active; analyst chỉ cần số lượng đơn theo khu vực. Nếu chỉ kiểm tra “người dùng có clearance Confidential” rồi trả toàn bộ bảng, hệ thống sẽ bỏ qua **need-to-know, purpose limitation, tenant/record scope, field minimization và quyền theo hành động**. Ngược lại, nếu dùng label để chặn tuyệt đối mọi trường Confidential, hệ thống có thể không phục vụ được nhiệm vụ nghiệp vụ hợp lệ.
+An orders table may contain shipping status labeled Internal, phone numbers and addresses labeled Confidential, and payment credentials under Restricted according to a hypothetical policy. Support staff need to view assigned orders and partial phone numbers; delivery operators need plaintext addresses for active assigned shipments; analysts only need order counts by region. Checking only “does the user have Confidential clearance?” and returning the whole table ignores **need-to-know, purpose limitation, tenant/record scope, field minimization, and action-specific permissions**. Conversely, using labels to categorically block every Confidential field would prevent legitimate business tasks from functioning.
 
-ABAC theo label biến metadata phân loại thành **điều kiện truy cập có thể thực thi**. Nó giúp liên kết kiểm kê tài sản, nhãn nhạy cảm, C/I/A, obligation tags với RBAC/ReBAC, record ownership, mục đích xử lý, masking, xuất dữ liệu, audit, retention và xóa bản sao. Bài học này sử dụng nhãn và quy tắc minh họa; tổ chức phải phê duyệt taxonomy, quyền và nghĩa vụ phù hợp bối cảnh thực.
+Label-based ABAC turns classification metadata into **enforceable access conditions**. It links asset inventory, sensitivity labels, C/I/A, and obligation tags with RBAC/ReBAC, record ownership, processing purposes, masking, data exports, audits, retention, and copy deletion. This lesson uses illustrative labels and rules; each organization must approve taxonomies, permissions, and obligations suited to its real context.
 
-> **Nguyên tắc:** **Label cho biết dữ liệu cần được bảo vệ ra sao; ABAC quyết định ai được thực hiện hành động nào trên dữ liệu nào, trong mục đích và ngữ cảnh nào**. Không suy “cùng mạng nội bộ”, “role cao”, “clearance đủ” hoặc “nhãn thấp” thành quyền truy cập mọi bản ghi/trường.
+> **Principle:** **Labels describe how data must be protected; ABAC decides who may perform which action on which data, for which purpose and in which context**. Never infer “same internal network,” “senior role,” “sufficient clearance,” or “low label” as permission to access all records or fields.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ABAC, label-based authorization và sự khác biệt với RBAC, ReBAC, DAC, MAC.
-2. Xây mô hình **subject × resource × action × environment × purpose × recipient** có kiểm tra nhãn.
-3. Phân biệt **classification**, **clearance**, **need-to-know**, **compartment**, **ownership**, **tenant scope** và **field permission**.
-4. Áp điều kiện C/I/A và obligation tags mà không đánh đồng nhãn với căn cứ pháp lý hoặc quyền.
-5. Thiết kế **PDP**, **PEP**, **PIP**, policy registry, decision/obligation và enforcement boundary.
-6. Định nghĩa cách combine nhiều policy, default deny, xử lý **Unknown**, **NotApplicable**, **Indeterminate** và versioning.
-7. Thực thi row-level và field-level access, masking, projection, filter/search/export quyền riêng.
-8. Kết hợp thuộc tính người dùng, quan hệ công việc và nhãn của từng trường trong REST, SQL, event, BI, AI/RAG.
-9. Thiết kế Java/Spring Boot, YAML policy-as-code, Rego-like pseudocode và security tests minh họa.
-10. Xử lý data label inheritance, classification drift, hạ nhãn được duyệt, caching và thu hồi quyền.
-11. Ngăn bypass qua client-controlled claims, mass assignment, logging, serialization, index, export và sao chép downstream.
-12. Đo hiệu quả authorization, xử lý sự cố và đánh giá quyền xuyên vòng đời dữ liệu.
+1. Explain ABAC, label-based authorization, and differences from RBAC, ReBAC, DAC, and MAC.
+2. Build a **subject × resource × action × environment × purpose × recipient** model with label checks.
+3. Distinguish **classification**, **clearance**, **need-to-know**, **compartments**, **ownership**, **tenant scope**, and **field permissions**.
+4. Apply C/I/A conditions and obligation tags without equating labels to legal bases or permissions.
+5. Design **PDP**, **PEP**, **PIP**, policy registries, decisions/obligations, and enforcement boundaries.
+6. Define multi-policy combining, default deny, handling of **Unknown**, **NotApplicable**, **Indeterminate**, and versioning.
+7. Enforce row-level and field-level access, masking, projection, and separate filter/search/export permissions.
+8. Combine user attributes, business relationships, and per-field labels across REST, SQL, events, BI, and AI/RAG.
+9. Design illustrative Java/Spring Boot, YAML policy-as-code, Rego-like pseudocode, and security tests.
+10. Handle data label inheritance, classification drift, approved downgrades, caching, and revocation.
+11. Prevent bypasses via client-controlled claims, mass assignment, logging, serialization, indexes, exports, and downstream copies.
+12. Measure authorization effectiveness, handle incidents, and evaluate permissions across the data lifecycle.
 
-## 2. ABAC là gì?
+## 2. What is ABAC?
 
-**Attribute-Based Access Control** là mô hình trong đó quyền được quyết định bằng cách đánh giá các **thuộc tính** theo policy thay vì chỉ ánh xạ role → permission.
+**Attribute-Based Access Control** is a model in which permissions are decided by evaluating **attributes** against policies rather than only mapping role → permission.
 
-Các nhóm thuộc tính:
+Attribute groups:
 
-| Nhóm | Ví dụ | Nguồn tin cậy nên có |
+| Group | Examples | Recommended trusted sources |
 |---|---|---|
-| **Subject** | user ID, role, team, assurance level, clearance | Identity provider và hệ thống IAM |
-| **Resource** | asset ID, label, field tags, tenant, owner, trạng thái | Catalog, database và policy metadata |
-| **Action** | READ, UPDATE, FILTER, SEARCH, EXPORT, SHARE, UNMASK | Endpoint/operation được backend xác định |
-| **Environment** | thời gian, thiết bị, network posture, workload | Runtime, session, trusted policy signals |
-| **Relationship** | được giao ticket, là owner của record, thuộc merchant | Business assignment/relationship store |
-| **Purpose** | xử lý ticket, giao vận, đối soát, điều tra | Workflow được phê duyệt, không chỉ client tự khai |
-| **Recipient** | browser, nội bộ, đối tác, provider/model, file export | Sharing context và identity của bên nhận |
-| **Obligation** | hạn chế chia sẻ, retention, masking hoặc audit | Policy/contract review có thẩm quyền |
+| **Subject** | user ID, role, team, assurance level, clearance | Identity provider and IAM system |
+| **Resource** | asset ID, label, field tags, tenant, owner, state | Catalog, database, and policy metadata |
+| **Action** | READ, UPDATE, FILTER, SEARCH, EXPORT, SHARE, UNMASK | Backend-resolved endpoint/operation |
+| **Environment** | time, device, network posture, workload | Runtime, session, trusted policy signals |
+| **Relationship** | assigned ticket, record owner, belongs to merchant | Business assignment/relationship store |
+| **Purpose** | ticket handling, delivery, reconciliation, investigation | Approved workflow, not client self-assertion |
+| **Recipient** | browser, internal, partner, provider/model, file export | Sharing context and recipient identity |
+| **Obligation** | sharing limits, retention, masking, or audit | Authorized policy/contract review |
 
-ABAC có thể đưa ra một quyết định như:
+ABAC can render a decision such as:
 
 ~~~text
 ALLOW READ status
@@ -54,45 +54,45 @@ AND field.label <= actor.approvedClearance
 AND channel == MANAGED_SUPPORT_PORTAL
 ~~~
 
-Trong thực tế, toán tử so sánh label chỉ hợp lệ khi taxonomy đã định nghĩa **thứ tự**, compartments và ngoại lệ rõ ràng. Đây là luật diễn giải, không phải policy đã triển khai.
+In practice, label comparison operators are valid only when the taxonomy defines clear **ordering**, compartments, and exceptions. This is an explanatory rule, not a production-ready policy.
 
-### 2.1. Vì sao nói “ABAC theo label”?
+### 2.1. Why say “label-based ABAC”?
 
-Label của resource hoặc field trở thành một thuộc tính quyết định: ví dụ phải kiểm tra Confidential trước khi trả bản rõ. Tuy nhiên, ABAC không chỉ đánh giá label. Một người clearance cao nhưng **không được giao đơn** không có quyền xem đơn đó.
+The resource or field label becomes a decision attribute: for example, checking Confidential before returning plaintext. However, ABAC evaluates more than labels. Someone with high clearance who is **not assigned to an order** has no right to view that order.
 
-### 2.2. Label không thay nhận diện tài sản
+### 2.2. Labels do not replace asset identification
 
-Hai bảng có cùng nhãn vẫn có owner, mục đích và nghĩa vụ khác nhau. Không thể viết một luật “CONFIDENTIAL → SUPPORT có READ mọi nơi” mà bỏ qua record-level ownership hoặc legal boundaries.
+Two tables sharing the same label can still have different owners, purposes, and obligations. You cannot write a rule “CONFIDENTIAL → SUPPORT has READ everywhere” while ignoring record-level ownership or legal boundaries.
 
-## 3. ABAC, RBAC, ReBAC, DAC và MAC
+## 3. ABAC, RBAC, ReBAC, DAC, and MAC
 
-| Mô hình | Đơn vị quyết định nổi bật | Ưu điểm | Giới hạn nếu dùng riêng |
+| Model | Primary decision unit | Strengths | Limitations if used alone |
 |---|---|---|---|
-| **RBAC** | Role và quyền được gán | Đơn giản, dễ audit quyền chức năng | Role explosion, ít biểu diễn scope động |
-| **ABAC** | Thuộc tính và policy | Linh hoạt theo nhãn, mục đích, môi trường | Khó quản lý nếu thuộc tính không đáng tin |
-| **ReBAC** | Quan hệ actor–resource | Hợp với assignment, ownership, delegation | Cần graph/relationship chính xác |
-| **DAC** | Quyền do chủ tài nguyên trao | Hữu ích chia sẻ file và collaboration | Có thể mở quá rộng nếu không có policy bao ngoài |
-| **MAC** | Chính sách nhãn/clearance bắt buộc | Hợp với hệ thống có lattice/compartments | Không tự giải quyết toàn bộ nghiệp vụ, sharing và privacy |
+| **RBAC** | Roles and assigned permissions | Simple, easy to audit functional rights | Role explosion, poor expression of dynamic scope |
+| **ABAC** | Attributes and policies | Flexible across labels, purposes, environments | Hard to govern if attribute sources are untrusted |
+| **ReBAC** | Actor–resource relationships | Fits assignments, ownership, delegation | Requires accurate graph/relationship stores |
+| **DAC** | Owner-granted permissions | Useful for file sharing and collaboration | Can overexpose without overarching policy |
+| **MAC** | Mandatory label/clearance policies | Fits systems with lattices/compartments | Does not resolve all business workflows, sharing, and privacy |
 
-ABAC theo label có thể kết hợp các mô hình: RBAC cung cấp role nền, ReBAC xác định assignment, label thể hiện độ nhạy cảm, policy xét purpose và action.
+Label-based ABAC can combine models: RBAC provides baseline roles, ReBAC resolves assignments, labels express sensitivity, and policies evaluate purpose and actions.
 
-### 3.1. RBAC có vai trò trong ABAC
+### 3.1. RBAC has a place in ABAC
 
-Không cần bỏ RBAC. Một role như DELIVERY_OPERATOR có thể là subject attribute trong một chính sách ABAC. Nhưng role hợp lệ **không thay** điều kiện “đúng vận đơn đang được giao”.
+There is no need to discard RBAC. A role like `DELIVERY_OPERATOR` can serve as a subject attribute in an ABAC policy. Yet a valid role **does not replace** the condition “assigned to this active shipment.”
 
-### 3.2. Phân biệt ABAC label rule và MAC
+### 3.2. Distinguishing ABAC label rules from MAC
 
-Một chính sách bắt buộc theo cấp phân loại có thể giống MAC, đặc biệt khi dùng clearance và compartment. Tuy nhiên, khi kết hợp thêm role, purpose, tenant, contract và workflow thành quyết định, ta đang dùng **policy ABAC đa thuộc tính**. Không áp mặc định các quy tắc đọc/ghi cổ điển của MAC nếu hệ thống chưa thiết kế chúng.
+A mandatory policy based on classification tiers can resemble MAC, especially with clearances and compartments. However, when combined with roles, purposes, tenants, contracts, and workflows in a decision, you are using a **multi-attribute ABAC policy**. Do not apply classical MAC read/write rules by default if the system was not designed for them.
 
-## 4. Classification label, clearance và access permission
+## 4. Classification labels, clearances, and access permissions
 
-Ba thuật ngữ cần tách:
+Three terms must stay separate:
 
-1. **Classification label:** mức độ cần bảo vệ của data asset hoặc field.
-2. **Clearance/authorization attribute:** năng lực hoặc điều kiện được cấp cho principal.
-3. **Effective permission:** quyết định cho **hành động + resource + ngữ cảnh hiện tại**.
+1. **Classification label:** the protection level required by a data asset or field.
+2. **Clearance/authorization attribute:** an eligibility or condition granted to a principal.
+3. **Effective permission:** the decision for the **current action + resource + context**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Asset: orders.recipient_phone
@@ -107,44 +107,44 @@ Result for READ order 2048: DENY
 Reason: missing active business relationship
 ~~~
 
-Clearance đủ là **điều kiện có thể cần** nhưng không đủ. Người có quyền xem asset A không được tự suy quyền xem mọi asset khác cùng nhãn.
+Sufficient clearance is a **potentially necessary condition**, not a sufficient one. A person permitted to view asset A must not infer permission to view every other asset with the same label.
 
-### 4.1. Không coi title hoặc chức vụ là clearance
+### 4.1. Do not treat titles or seniority as clearance
 
-Tên chức vụ “Director”, “Admin” hay “Senior Engineer” không mặc nhiên cấp clearance. Clearance là thuộc tính được xác minh và phê duyệt, có scope, hiệu lực và quy tắc thu hồi.
+Titles like “Director,” “Admin,” or “Senior Engineer” do not implicitly grant clearance. Clearance is a verified and approved attribute with scope, validity, and revocation rules.
 
-### 4.2. Không đồng nhất nhãn Public với quyền sửa
+### 4.2. Do not equate a Public label with edit permissions
 
-Một thông báo Public có thể đọc rộng, nhưng không vì thế mọi người được UPDATE hoặc DELETE. Thuộc tính **Integrity** và action-specific permissions vẫn phải được kiểm soát.
+A Public announcement may be read broadly, but that does not let everyone UPDATE or DELETE it. **Integrity** attributes and action-specific permissions must still be controlled.
 
-### 4.3. Role cao không tự được thấy dữ liệu riêng tư
+### 4.3. Senior roles do not automatically see private data
 
-Một quản trị viên hạ tầng có thể có quyền backup/restore kỹ thuật nhưng không có nhiệm vụ nghiệp vụ đọc toàn bộ contact hoặc risk notes. Đặc quyền kỹ thuật cao cần biện pháp bù, access review và quy trình break-glass khi phù hợp.
+An infrastructure administrator may hold technical backup/restore privileges without any business duty to read all contacts or risk notes. High technical privileges require compensating controls, access reviews, and break-glass workflows where appropriate.
 
-## 5. Taxonomy nhãn và cách so sánh
+## 5. Label taxonomies and comparison
 
-Một taxonomy minh họa:
+An illustrative taxonomy:
 
 ~~~text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ~~~
 
-Chỉ nên dùng thứ tự này sau khi tổ chức phê duyệt rõ ý nghĩa. Trong hệ thống thật, các nhãn có thể **không tạo thành một đường thẳng**; ví dụ hai compartment khác nhau đều Restricted nhưng không thể trao đổi.
+Use this ordering only after the organization explicitly approves its semantics. In real systems, labels may **not form a linear chain**; for example, two different compartments may both be Restricted yet remain non-interchangeable.
 
-### 5.1. Thứ tự mức nhạy cảm là một chiều
+### 5.1. Sensitivity ordering is only one dimension
 
-| Level | Ý nghĩa định hướng | Cách sử dụng trong policy |
+| Level | Directional meaning | Policy usage |
 |---|---|---|
-| Public | Thông tin đã duyệt công bố | Kiểm tra tính toàn vẹn và action |
-| Internal | Không dành cho công khai | Cần principal phù hợp và purpose |
-| Confidential | Tiết lộ gây ảnh hưởng đáng kể | Need-to-know, record/field scope, audit |
-| Restricted | Hậu quả đặc biệt nghiêm trọng theo rubric | Phạm vi hẹp, approval/compartment/controls bổ sung |
+| Public | Information approved for publication | Check integrity and action |
+| Internal | Not for public release | Requires appropriate principal and purpose |
+| Confidential | Disclosure causes significant impact | Need-to-know, record/field scope, audit |
+| Restricted | Particularly severe consequences per rubric | Narrow scope, additional approvals/compartments/controls |
 
-Các tên và mô tả là ví dụ, không tự tương đương một chuẩn hoặc luật.
+Names and descriptions are examples and do not automatically correspond to a standard or law.
 
-### 5.2. Compartment và need-to-know
+### 5.2. Compartments and need-to-know
 
-Một tài sản có thể mang:
+An asset may carry:
 
 ~~~yaml
 classification:
@@ -154,32 +154,32 @@ classification:
     - FRAUD_INVESTIGATION
 ~~~
 
-Một principal clearance Restricted nhưng chỉ thuộc compartment HR không tự có quyền đọc hồ sơ payment fraud. Chính sách phải định nghĩa **các tập nhãn cần thiết, quan hệ bao hàm và ngoại lệ**, không chỉ phép so sánh level.
+A principal with Restricted clearance in the HR compartment does not automatically gain permission to read payment fraud records. Policies must define **required label sets, containment relations, and exceptions**, not merely numeric level comparisons.
 
-### 5.3. Tập nhãn không luôn có thứ tự toàn phần
+### 5.3. Label sets are not always totally ordered
 
-Ví dụ data.geo_sensitive và data.hr_sensitive có thể yêu cầu các bộ quy tắc khác nhau. Có thể thiết kế **lattice** hoặc tập tags/compartments với phép kiểm tra riêng. Không bắt mọi nhãn vào một số thứ tự duy nhất nếu khiến một người có nhãn cao ở lĩnh vực A đọc được dữ liệu lĩnh vực B.
+For example, `data.geo_sensitive` and `data.hr_sensitive` may require different rule sets. A **lattice** or tag/compartment sets with dedicated checks can be designed. Do not force all labels into a single ordinal number if doing so lets someone cleared for domain A read domain B’s data.
 
-### 5.4. Label phải có nguồn và version
+### 5.4. Labels must have provenance and versions
 
-Một chuỗi “CONFIDENTIAL” do client tự gửi là dữ liệu không đáng tin. Nhãn cần được lấy từ catalog/record metadata/field rules được quản trị, có owner, version và review trigger.
+A `"CONFIDENTIAL"` string submitted by a client is untrusted data. Labels must come from a governed catalog/record metadata/field rules with owners, versions, and review triggers.
 
-## 6. C/I/A và obligation tags trong ABAC
+## 6. C/I/A and obligation tags in ABAC
 
-Phân loại thường tập trung vào Confidentiality, nhưng data governance cần xét cả Integrity và Availability.
+Classification often emphasizes Confidentiality, yet data governance requires evaluating Integrity and Availability as well.
 
-| Thành phần | Câu hỏi trong quyết định |
+| Component | Decision question |
 |---|---|
-| **C** | Ai được nhìn thấy giá trị hoặc biết bản ghi tồn tại? |
-| **I** | Ai được đổi giá trị, trạng thái, label hoặc policy? |
-| **A** | Trong tình huống sự cố ai được vận hành/khôi phục dữ liệu? |
-| **Obligation** | Có điều kiện xử lý/chia sẻ/giữ/xóa nào áp dụng? |
+| **C** | Who may see values or know a record exists? |
+| **I** | Who may alter values, states, labels, or policies? |
+| **A** | During an incident, who may operate/recover the data? |
+| **Obligation** | Which processing/sharing/retention/deletion conditions apply? |
 
-Một API cho đọc public report không đồng nghĩa cho mọi người sửa report vì I cao. Một bản sao Restricted có thể cần phục hồi theo A mà không cho operator truy cập nội dung thô qua giao diện thường.
+An API allowing reads of public reports does not permit everyone to edit reports when Integrity is high. A Restricted copy may require recovery for Availability without letting operators read raw contents through routine interfaces.
 
-### 6.1. Tag nghĩa vụ là đầu vào, không thay tư vấn pháp lý
+### 6.1. Obligation tags are inputs, not a substitute for legal advice
 
-Một field có thể có tag:
+A field may carry tags:
 
 ~~~yaml
 field: recipient_phone
@@ -189,33 +189,33 @@ obligation_candidates:
   - purpose_limited_processing
 ~~~
 
-Các tag này báo hiệu cần kiểm tra nghĩa vụ thực tế. Không suy tự động luật/nghị định/hợp đồng nào áp dụng chỉ từ tên field hoặc label.
+These tags signal that real-world obligations must be checked. Never automatically deduce which statutes/regulations/contracts apply from field names or labels alone.
 
-### 6.2. Các điều kiện obligation có thể cần thực thi
+### 6.2. Obligation conditions that may require enforcement
 
-Ví dụ dữ liệu chỉ được dùng cho mục đích giao hàng; ABAC có thể chặn purpose=MARKETING với asset này. Tuy nhiên, **ABAC không tự tạo cơ sở xử lý hợp lệ**, và một purpose được ghi trong request không chứng minh đã có điều kiện pháp lý/hợp đồng.
+For example, data may be used only for delivery; ABAC can block `purpose=MARKETING` on this asset. However, **ABAC does not create a valid processing basis**, and a purpose string in a request does not prove legal/contractual conditions are met.
 
-### 6.3. Không gộp retention vào clearance
+### 6.3. Do not fold retention into clearance
 
-Người dùng được phép READ hôm nay không có nghĩa dữ liệu được phép giữ vô hạn hoặc export sang môi trường khác. Retention và downstream sharing cần chính sách riêng.
+A user permitted to READ today does not mean the data may be kept indefinitely or exported to another environment. Retention and downstream sharing require separate policies.
 
-## 7. Mô hình thuộc tính của subject
+## 7. Subject attribute model
 
-Các thuộc tính hữu ích:
+Useful attributes:
 
-- Immutable principal ID và kiểu principal (human/service/workload).
-- Identity assurance, trạng thái account, nhóm/role đã phê duyệt.
-- Tenant hoặc merchant membership.
-- Clearance level và compartments trong phạm vi được giao.
-- Assignment: ticket, case, account, project, delivery.
-- Employment/contract status và expiry.
-- Device/session trust posture nếu thực sự cần cho action.
-- Delegation, break-glass scope và approval references.
-- Mức quyền thực tế đối với EXPORT, UNMASK, SHARE, POLICY_CHANGE.
+- Immutable principal ID and principal type (human/service/workload).
+- Identity assurance, account state, and approved groups/roles.
+- Tenant or merchant membership.
+- Clearance level and assigned compartments.
+- Assignments: ticket, case, account, project, delivery.
+- Employment/contract status and expiry.
+- Device/session trust posture when genuinely needed for an action.
+- Delegation, break-glass scope, and approval references.
+- Effective permissions for EXPORT, UNMASK, SHARE, POLICY_CHANGE.
 
-### 7.1. Nguồn thuộc tính phải đáng tin
+### 7.1. Attribute sources must be trusted
 
-Identity provider có thể cung cấp role và nhóm, nhưng quan hệ được giao đơn có thể cần tra từ business database. Không cho client đặt:
+An identity provider can supply roles and groups, while order assignments may need lookup from a business database. Never let clients send:
 
 ~~~json
 {
@@ -226,19 +226,19 @@ Identity provider có thể cung cấp role và nhóm, nhưng quan hệ được
 }
 ~~~
 
-rồi coi như sự thật. Các trường này nếu xuất hiện trong request chỉ là dữ liệu client khai và **phải kiểm chứng hoặc bỏ qua**.
+and treat it as truth. If such fields appear in requests, they are only client-asserted claims and **must be verified or ignored**.
 
-### 7.2. Subject attribute hết hạn
+### 7.2. Expired subject attributes
 
-Người giao vận có thể đổi ca, nhân viên chuyển nhóm, nhà thầu hết hợp đồng. Clearance/role/assignment có thể stale trong token hoặc cache; chính sách cần TTL, revocation, kiểm tra lại khi xử lý dữ liệu nhạy cảm.
+Delivery operators change shifts, employees switch teams, and contractors reach contract end. Clearances/roles/assignments can go stale in tokens or caches; policies need TTLs, revocation, and re-checks when handling sensitive data.
 
-### 7.3. Workload/service account
+### 7.3. Workloads/service accounts
 
-Service nội bộ cũng là subject. Nó cần workload identity, purpose, scopes và thời hạn; không dùng một service token có quyền SELECT toàn bộ để mọi microservice “tiện tích hợp”.
+Internal services are also subjects. They need workload identities, purposes, scopes, and expiration; do not use a single service token with table-wide `SELECT` across every microservice “for integration convenience.”
 
-## 8. Thuộc tính của resource và field
+## 8. Resource and field attributes
 
-ABAC theo label cần mô hình resource đủ chi tiết để tránh cấp quyền nhầm.
+Label-based ABAC requires a sufficiently granular resource model to prevent mis-scoped access.
 
 ~~~yaml
 asset_id: orders.delivery_contact
@@ -267,45 +267,45 @@ field_attributes:
     categories: [unstructured_text]
 ~~~
 
-Mọi giá trị và nhãn trong ví dụ đều giả lập.
+All values and labels in this example are hypothetical.
 
-### 8.1. Nhãn cấp asset có thể không đủ
+### 8.1. Asset-level labels may be insufficient
 
-Một bảng có nhiều field mang nhãn khác nhau. Đặt toàn bảng Confidential rồi trả mọi field cho người có clearance Confidential có thể làm lộ field Restricted hoặc secrets. Chính sách cần **field-level labels** hoặc output profile bảo thủ.
+A single table contains fields with varying labels. Labeling the entire table Confidential and returning every field to anyone with Confidential clearance can expose Restricted fields or secrets. Policies need **field-level labels** or conservative output profiles.
 
-### 8.2. Nhãn bản ghi có thể khác nhau
+### 8.2. Record-level labels can vary
 
-Một ticket có thể chứa tài liệu pháp lý hoặc ghi chú rất nhạy cảm trong một record, còn ticket khác chỉ có mã lỗi. Nếu phân loại động theo record/attachment, cần metadata, provenance và kiểm tra label trước phát hành.
+One ticket may contain a legal document or highly sensitive note, whereas another contains only an error code. When classifying dynamically by record/attachment, require metadata, provenance, and pre-release label verification.
 
-### 8.3. Free text và dữ liệu phi cấu trúc
+### 8.3. Free text and unstructured data
 
-Một trường note có thể chứa số điện thoại, địa chỉ, token hoặc thông tin ngoài dự kiến. Không mặc định Internal vì field name=note. Khi classifier chưa chắc chắn, dùng Unknown/Review và không mở raw qua API chỉ dựa vào phát hiện không thấy pattern.
+A notes field may contain phone numbers, addresses, tokens, or unexpected information. Do not default to Internal just because `field_name=note`. When a classifier is uncertain, use Unknown/Review and do not expose raw data via API based solely on the absence of pattern matches.
 
-### 8.4. Nhãn của derived data
+### 8.4. Labels of derived data
 
-Một báo cáo tổng hợp có thể mang nhãn khác nguồn sau đánh giá khả năng suy ngược, quy mô, liên kết và người nhận. Nhưng **không tự hạ nhãn toàn bảng nguồn** vì report đã bị giảm dữ liệu.
+An aggregated report may carry a different label from its source after assessing re-identification risk, group sizes, linkage, and recipients. However, **never downgrade the entire source table** simply because a report is minimized.
 
-## 9. Action là phần không thể bỏ khỏi policy
+## 9. Actions cannot be omitted from policies
 
-Các hành động có hậu quả khác nhau:
+Different actions carry different consequences:
 
-| Action | Thông tin/quyền bị ảnh hưởng |
+| Action | Information/permissions affected |
 |---|---|
-| **READ/VIEW** | Lộ giá trị trong response |
-| **UNMASK/DECRYPT** | Lộ bản rõ thay vì dạng đã giảm |
-| **SEARCH/FILTER/SORT** | Có thể suy ra trường ẩn qua kết quả |
-| **AGGREGATE/COUNT** | Lộ nhóm nhỏ hoặc qua truy vấn lặp |
-| **CREATE/UPDATE/PATCH** | Làm sai Integrity hoặc overwrite field hạn chế |
-| **DELETE** | Mất dữ liệu, ảnh hưởng nghĩa vụ/hold |
-| **EXPORT/DOWNLOAD** | Tạo bản sao lớn, khó thu hồi |
-| **SHARE/FORWARD** | Mở rộng người nhận và phạm vi |
-| **CHANGE_LABEL** | Có thể hạ mức bảo vệ nếu thiếu thẩm quyền |
-| **MANAGE_POLICY** | Mở quyền cho toàn hệ thống nếu bị lạm dụng |
-| **RESTORE/REPLAY** | Hồi sinh dữ liệu đã xóa hoặc quyền cũ |
+| **READ/VIEW** | Discloses values in responses |
+| **UNMASK/DECRYPT** | Discloses plaintext instead of a reduced form |
+| **SEARCH/FILTER/SORT** | Can infer hidden fields via result sets |
+| **AGGREGATE/COUNT** | Exposes small groups or via repeated queries |
+| **CREATE/UPDATE/PATCH** | Corrupts Integrity or overwrites restricted fields |
+| **DELETE** | Data loss, impacts obligations/holds |
+| **EXPORT/DOWNLOAD** | Creates large, hard-to-revoke copies |
+| **SHARE/FORWARD** | Expands recipients and scope |
+| **CHANGE_LABEL** | Can weaken protection if unauthorized |
+| **MANAGE_POLICY** | Opens system-wide access if abused |
+| **RESTORE/REPLAY** | Resurrects deleted data or stale permissions |
 
-Quyền READ không tự kéo theo EXPORT; quyền UPDATE không tự kéo theo READ; người có clearance cao không được tự đổi label hay retention.
+READ does not imply EXPORT; UPDATE does not imply READ; high clearance does not allow changing labels or retention on one’s own.
 
-### 9.1. Các permission nên tách
+### 9.1. Permissions that should be separated
 
 ~~~text
 resource: orders.delivery_contact
@@ -325,70 +325,70 @@ action: CHANGE_CLASSIFICATION
 allowed: no
 ~~~
 
-### 9.2. Đừng coi quyền được áp một lần là bất biến
+### 9.2. Do not treat a once-applied permission as immutable
 
-Một user có thể được READ khi ticket mở; sau khi ticket đóng, query tiếp theo phải bị từ chối. Bulk API và pagination phải tái kiểm tra scope, không dùng access token mở quyền vĩnh viễn.
+A user may be allowed READ while a ticket is open; once closed, subsequent queries must be denied. Bulk APIs and pagination must re-check scope rather than using an access token as a permanent pass.
 
-## 10. Ngữ cảnh (environment), purpose và recipient
+## 10. Context (environment), purpose, and recipient
 
-Quyết định ABAC có thể phụ thuộc vào:
+ABAC decisions may depend on:
 
-- Purpose lấy từ workflow đã duyệt, không chỉ xâu do người dùng nhập.
-- Kênh truy cập: managed portal, export, webhook, partner API, model adapter.
-- Session assurance hoặc thiết bị khi chính sách yêu cầu.
-- Trạng thái nghiệp vụ: ticket active, đơn đang giao, case chưa đóng.
-- Thời gian hiệu lực của assignment/JIT permission.
-- Bên nhận thực tế: internal team, contractor, provider.
-- Điều kiện điều tra sự cố, quyền break-glass và review hậu kiểm.
-- Mức giới hạn số lượng, rate và sensitivity của kết quả.
+- Purpose obtained from an approved workflow, not merely a user-supplied string.
+- Access channel: managed portal, export, webhook, partner API, model adapter.
+- Session assurance or device posture when policy requires it.
+- Business state: active ticket, order in delivery, open case.
+- Validity window of assignments/JIT permissions.
+- Actual recipient: internal team, contractor, provider.
+- Incident investigation conditions, break-glass rights, and post-review.
+- Result count limits, rates, and output sensitivity.
 
-### 10.1. Purpose không phải query parameter để mở quyền
+### 10.1. Purpose is not a query parameter to unlock permissions
 
 ~~~text
 GET /orders/ORD-2048?purpose=SECURITY_AUDIT
 ~~~
 
-Nếu backend tin nguyên xâu này thì mọi user có thể tự khai mục đích đặc quyền. Purpose cần gắn với workflow/case/role đã xác minh và nguồn quyết định đáng tin.
+If the backend trusts this string verbatim, any user can assert a privileged purpose. Purpose must be bound to verified workflows/cases/roles and trusted decision sources.
 
-### 10.2. Khác recipient có thể cần output khác
+### 10.2. Different recipients may need different outputs
 
-Một support portal và một partner delivery API có thể cùng xử lý một đơn nhưng nhận các trường khác nhau. Vì vậy cần đưa **recipient và channel** vào policy, không chỉ label + role.
+A support portal and a partner delivery API may handle the same order yet receive different fields. Thus **recipient and channel** belong in the policy, not just label + role.
 
-### 10.3. Nghĩa vụ khi xử lý ngoài hệ thống nguồn
+### 10.3. Obligations when processing outside the source system
 
-Một field được phép xem trong nội bộ chưa chắc được phép gửi sang SaaS/AI provider. Kiểm soát recipient, hợp đồng/purpose và vòng đời tại đích là điều kiện bổ sung.
+A field permitted for internal viewing is not automatically permitted to send to a SaaS/AI provider. Recipient controls, contracts/purposes, and lifecycle at the destination are additional conditions.
 
-## 11. Decision matrix: kết hợp clearance với nhu cầu nghiệp vụ
+## 11. Decision matrix: combining clearance with business need
 
-Mô hình một số profile giả định:
+Modeling several hypothetical profiles:
 
-| Resource/field | Support có ticket active | Delivery operator đúng vận đơn | Finance đối soát | Analyst |
+| Resource/field | Support with active ticket | Delivery operator for assigned shipment | Finance reconciliation | Analyst |
 |---|---|---|---|---|
-| order_ref – Internal | EMIT trong scope | EMIT trong scope | EMIT khi cần | ID/aggregate theo mục đích |
+| order_ref – Internal | EMIT in scope | EMIT in scope | EMIT when needed | ID/aggregate per purpose |
 | status – Internal | EMIT | EMIT | EMIT | AGGREGATE |
-| recipient_name – Confidential | MASK/OMIT theo nhiệm vụ | EMIT khi cần | OMIT | OMIT |
-| recipient_phone – Confidential | MASK_LAST_4 | EMIT đúng đơn đang giao | OMIT | OMIT |
-| shipping_address – Confidential | OMIT mặc định | EMIT khi cần | OMIT | Vùng tổng hợp |
-| order_total – Confidential theo rubric | Theo tác vụ đã duyệt | OMIT mặc định | EMIT theo scope | AGGREGATE |
-| payment_secret – Restricted | DENY | DENY | DENY qua API thường | DENY |
-| internal_risk_note – Confidential/Restricted | DENY mặc định | DENY | Theo nhiệm vụ chuyên trách | DENY |
-| customer_free_text – Unknown | HOLD/REVIEW | Chỉ chiết xuất phần được duyệt | OMIT | OMIT |
+| recipient_name – Confidential | MASK/OMIT per task | EMIT when needed | OMIT | OMIT |
+| recipient_phone – Confidential | MASK_LAST_4 | EMIT for active delivery | OMIT | OMIT |
+| shipping_address – Confidential | OMIT by default | EMIT when needed | OMIT | Aggregated region |
+| order_total – Confidential per rubric | Per approved task | OMIT by default | EMIT in scope | AGGREGATE |
+| payment_secret – Restricted | DENY | DENY | DENY via normal API | DENY |
+| internal_risk_note – Confidential/Restricted | DENY by default | DENY | Per specialized duty | DENY |
+| customer_free_text – Unknown | HOLD/REVIEW | Approved excerpt only | OMIT | OMIT |
 
-### 11.1. Ma trận chưa phải policy hoàn chỉnh
+### 11.1. A matrix is not yet a complete policy
 
-Một ô “EMIT” chỉ có hiệu lực nếu **record authorization, tenant, purpose, thời hạn, action và channel** đều hợp lệ. Không dùng ma trận role-field như giấy phép truy cập tất cả bản ghi.
+An “EMIT” cell applies only if **record authorization, tenant, purpose, time window, action, and channel** are all valid. Never use a role–field matrix as a blanket license across all records.
 
-### 11.2. Quyết định nhãn không tự nói cần raw value
+### 11.2. Label decisions do not mean raw values are needed
 
-Support có thể có clearance Confidential nhưng chỉ cần MASK_LAST_4. **Least information** yêu cầu trả ít chi tiết hơn khi nhiệm vụ không cần bản rõ.
+Support may hold Confidential clearance yet only need `MASK_LAST_4`. **Least information** requires returning less detail when the task does not need plaintext.
 
-### 11.3. Sai tenant không trả bản masked
+### 11.3. Wrong tenant must not return masked values
 
-Nếu người dùng không được xem đơn, không được trả object có recipient_phone="******4567" rồi coi là an toàn. Nó vẫn có thể tiết lộ sự tồn tại hoặc mối quan hệ của record. Sai scope cần **DENY record**.
+If a user is unauthorized for an order, never return an object with `recipient_phone="******4567"` assuming it is safe. That can still disclose record existence or relationships. Out-of-scope tenants require **DENY record**.
 
-## 12. Công thức quyết định ABAC theo label
+## 12. Label-based ABAC decision formula
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
 PERMIT(actor, action, resource, purpose, recipient, context)
@@ -412,11 +412,11 @@ OUTPUT =
   + enforcement obligations
 ~~~
 
-Các điều kiện không nhất thiết là một phép AND duy nhất trong mọi chính sách: có thể có các đường cho support, delivery, investigations. Nhưng **không được dùng một đường PERMIT quá rộng để bỏ qua explicit deny hoặc điều kiện bảo vệ bắt buộc**.
+Conditions need not form a single AND expression in every policy: separate paths may exist for support, delivery, and investigations. However, **never use an overly broad PERMIT path to bypass explicit denies or mandatory protection conditions**.
 
-### 12.1. Decision và advice/obligation
+### 12.1. Decisions and advice/obligations
 
-Kết quả có thể gồm:
+A result may look like:
 
 ~~~json
 {
@@ -442,21 +442,21 @@ Kết quả có thể gồm:
 }
 ~~~
 
-Đây là **decision dùng trong vùng tin cậy**, không phải response gửi nguyên cho client. Nội dung policy và field actions có thể tiết lộ schema nhạy cảm.
+This is an **internal decision within the trust boundary**, not a response sent verbatim to the client. Policy details and field actions can reveal sensitive schemas.
 
-### 12.2. Obligation phải được thực thi thật
+### 12.2. Obligations must actually be enforced
 
-Nếu PDP yêu cầu MASK nhưng PEP trả bản rõ, quyết định không có tác dụng. Nếu PEP không hỗ trợ obligation bắt buộc hoặc không xác minh được đã thực thi, **không được coi PERMIT là đủ để trả dữ liệu**.
+If the PDP requires MASK while the PEP returns plaintext, the decision is ineffective. If the PEP does not support a mandatory obligation or cannot verify enforcement, **PERMIT must not be treated as sufficient to return data**.
 
-## 13. PDP, PEP, PIP và policy registry
+## 13. PDP, PEP, PIP, and policy registry
 
-Các thành phần thường gặp:
+Common components:
 
-- **Policy Decision Point (PDP):** đánh giá policy dựa trên thuộc tính và trả quyết định.
-- **Policy Enforcement Point (PEP):** chặn/cho phép hành động tại điểm thực thi và áp projection/masking.
-- **Policy Information Point (PIP):** cung cấp attributes đã xác minh, label, assignment, scope.
-- **Policy Administration Point (PAP):** quản lý thay đổi, phê duyệt và version của policy.
-- **Audit/observability:** ghi metadata quyết định, lý do, version, kết quả enforcement và cảnh báo.
+- **Policy Decision Point (PDP):** evaluates policies against attributes and returns decisions.
+- **Policy Enforcement Point (PEP):** blocks/permits actions at execution points and applies projections/masking.
+- **Policy Information Point (PIP):** supplies verified attributes, labels, assignments, and scope.
+- **Policy Administration Point (PAP):** manages policy changes, approvals, and versions.
+- **Audit/observability:** records decision metadata, reasons, versions, enforcement outcomes, and alerts.
 
 ~~~mermaid
 flowchart TD
@@ -477,48 +477,48 @@ flowchart TD
     M --> P["Downstream copy and retention tracking"]
 ~~~
 
-### 13.1. PEP cần đặt ở mọi điểm phát hành dữ liệu
+### 13.1. PEPs must exist at every data release point
 
-REST, GraphQL, direct SQL, file download, BI export, search API, Kafka producer, AI context builder, logs/telemetry và backup restore có thể là các **đường truy cập hoặc truyền** khác nhau. Một policy ở controller không đủ nếu batch export đi thẳng vào DB với service account rộng.
+REST, GraphQL, direct SQL, file downloads, BI exports, search APIs, Kafka producers, AI context builders, logs/telemetry, and backup restores can all be distinct **access or transmission paths**. A controller-only policy fails if batch exports query the DB directly using a broad service account.
 
-### 13.2. PDP không sửa được dữ liệu đã rời vùng tin cậy
+### 13.2. A PDP cannot fix data that has left the trust boundary
 
-Nếu service đã trả full JSON cho frontend, PEP ở browser chỉ ẩn UI không thể thu hồi dữ liệu. Cần áp scope trước serialization, network transfer hoặc dữ liệu vào provider.
+If a service returns full JSON to the frontend, a browser-side PEP merely hiding UI elements cannot retract the data. Apply scope before serialization, network transfer, or sending data to providers.
 
-### 13.3. Kiểm tra effective access, không chỉ role mapping
+### 13.3. Verify effective access, not just role mappings
 
-Một file có inherited permissions hoặc anonymous link có thể cho người đọc ngoài nhóm đã duyệt. PDP quyết định đúng nhưng ACL thực bị rộng là enforcement drift. Cần verify trên hệ thống thật sau khi grant.
+A file with inherited permissions or an anonymous link may expose data to readers outside the approved group. A PDP deciding correctly while the actual ACL stays broad is enforcement drift. Verify on the live system after granting.
 
-## 14. Policy combining, default deny và lỗi đánh giá
+## 14. Policy combining, default deny, and evaluation errors
 
-Một yêu cầu có thể khớp nhiều policy: role grant, label restriction, tenant rule, export restriction, break-glass exception.
+A single request can match multiple policies: role grants, label restrictions, tenant rules, export restrictions, and break-glass exceptions.
 
-### 14.1. Những kết quả cần phân biệt
+### 14.1. Outcomes to distinguish
 
-| Kết quả | Ý nghĩa | Xử lý an toàn tham khảo |
+| Outcome | Meaning | Reference safe handling |
 |---|---|---|
-| **Permit** | Tất cả điều kiện cần đều đạt | Thực thi obligations rồi mới trả |
-| **Deny** | Có điều kiện từ chối hoặc explicit deny | Không phát dữ liệu |
-| **NotApplicable** | Policy không phù hợp với yêu cầu | Không tự chuyển thành Permit |
-| **Indeterminate** | Thiếu attributes, timeout, lỗi đánh giá | Không mở quyền ngoài policy |
-| **PermitWithObligations** | Cho phép nếu kiểm soát kèm thực thi | PEP phải thực thi và kiểm chứng |
-| **PendingApproval** | Cần review hoặc JIT approval | Chưa được phép phát dữ liệu |
+| **Permit** | All required conditions met | Enforce obligations before returning |
+| **Deny** | Denied by a condition or explicit deny | Do not release data |
+| **NotApplicable** | Policy does not match request scope | Do not automatically turn into Permit |
+| **Indeterminate** | Missing attributes, timeout, evaluation error | Do not open access beyond policy |
+| **PermitWithObligations** | Allowed if accompanying controls execute | PEP must enforce and verify |
+| **PendingApproval** | Requires review or JIT approval | Do not release data yet |
 
-### 14.2. Deny-overrides có thể phù hợp nhưng phải định nghĩa
+### 14.2. Deny-overrides can fit, but must be defined explicitly
 
-Với nhiều rule, một **explicit deny** về tenant, Restricted secret hoặc nghĩa vụ thường không nên bị một permit tổng quát vô tình ghi đè. Có thể chọn cơ chế combine như deny-overrides theo policy engine, nhưng phải hiểu ngữ nghĩa chính xác của công cụ và test trường hợp lỗi/không áp dụng.
+With multiple rules, an **explicit deny** regarding tenants, Restricted secrets, or obligations should not be accidentally overridden by a general permit. A combining mechanism like deny-overrides can be chosen per engine, provided exact tool semantics are understood and error/not-applicable cases are tested.
 
-### 14.3. Unknown label không phải Public
+### 14.3. Unknown labels are not Public
 
-Nếu catalog không trả label, không được tự đặt Public để giữ uptime. Có thể DENY hoặc HOLD để review, hoặc áp một baseline bảo thủ được phê duyệt nếu có thể; không trả raw khi không biết mức bảo vệ.
+If the catalog returns no label, never default to Public just to maintain uptime. Apply DENY or HOLD for review, or an approved conservative baseline if feasible; never emit raw data when protection requirements are unknown.
 
-### 14.4. Sai policy engine có thể gây lỗi hệ thống
+### 14.4. Policy engine errors can break the system
 
-Cần fail-safe cho action nhạy cảm, giới hạn TTL của cached decision, giám sát lỗi và xử lý degraded mode được thiết kế trước. Không fallback về một API chỉ kiểm tra isLoggedIn().
+Design fail-safe behavior for sensitive actions, limit cached decision TTLs, monitor errors, and prepare degraded modes beforehand. Never fall back to an API that checks only `isLoggedIn()`.
 
-## 15. Label inheritance và effective label
+## 15. Label inheritance and effective labels
 
-Label có thể được gắn ở nhiều cấp:
+Labels can be assigned at multiple levels:
 
 ~~~text
 Organization policy
@@ -533,29 +533,29 @@ Organization policy
                +-- Event / report / export / backup
 ~~~
 
-### 15.1. Bảo thủ khi kế thừa, nhưng không tính cơ học
+### 15.1. Be conservative on inheritance, but do not compute mechanically
 
-Một quy tắc ban đầu thường là child asset kế thừa mức bảo vệ từ nguồn cho đến khi có phân loại lại có bằng chứng. Nhưng không phải lúc nào lấy max(level) cũng mô tả đúng: một output join có thể tạo rủi ro cao hơn, còn aggregate có review có thể giảm mức độ cần bảo vệ.
+A starting rule is that child assets inherit protection levels from their source until reclassified with evidence. Yet taking `max(level)` is not always accurate: a joined output can create higher risk, while a reviewed aggregate may reduce required protection.
 
-### 15.2. Effective label theo trường
+### 15.2. Field-level effective labels
 
-Một report có order_ref, revenue, region nhưng không phone vẫn cần xem khả năng liên kết. Không mặc định Public chỉ vì bỏ vài field.
+A report containing `order_ref`, `revenue`, and `region` without phone numbers must still be checked for linkage risk. Do not default to Public just because a few fields were dropped.
 
-### 15.3. Khi hạ nhãn
+### 15.3. When downgrading labels
 
-Quy trình declassification cần người có thẩm quyền, đánh giá nội dung thực và khả năng tái nhận diện, version, lý do, affected recipients và history. Người có quyền READ/EDIT không tự có quyền CHANGE_LABEL.
+Declassification requires an authorized person, assessment of actual content and re-identification risk, version, rationale, affected recipients, and history. Holding READ/EDIT rights does not grant `CHANGE_LABEL`.
 
-### 15.4. Khi nâng nhãn
+### 15.4. When upgrading labels
 
-Nếu một asset từ Internal lên Confidential, cần kiểm tra cached decisions, group grants, search index, data mart, file exports và copies cũ. Nhãn mới không làm các bản copy đã gửi tự biến mất.
+If an asset moves from Internal to Confidential, review cached decisions, group grants, search indexes, data marts, file exports, and old copies. A new label does not make previously sent copies vanish.
 
-### 15.5. Unknown và classifier confidence
+### 15.5. Unknowns and classifier confidence
 
-Một nhãn dự đoán từ ML có confidence cao vẫn có thể sai. Khi nội dung nhạy cảm chưa xác minh, policy cần trạng thái review/abstention và lớp kiểm soát phù hợp, không lấy điểm classifier như quyết định cuối về quyền.
+An ML-predicted label with high confidence can still be wrong. When sensitive content is unverified, policies need review/abstention states and proper controls—never treat classifier scores as final authorization decisions.
 
-## 16. Row-level, field-level và operation-level phải ghép nhau
+## 16. Row-level, field-level, and operation-level must intersect
 
-Một quyết định truy cập dữ liệu cần đồng thời:
+A data access decision must simultaneously satisfy:
 
 ~~~text
 Effective access =
@@ -568,25 +568,25 @@ Effective access =
     approved recipients and lifecycle conditions
 ~~~
 
-### 16.1. Row filter không đủ
+### 16.1. Row filters alone are insufficient
 
-RLS hoặc WHERE tenant_id đúng nhưng SELECT * trả secret thì vẫn vượt quyền field.
+Correct RLS or `WHERE tenant_id` combined with `SELECT *` returning secrets still violates field authorization.
 
-### 16.2. Field projection không đủ
+### 16.2. Field projection alone is insufficient
 
-DTO chỉ có status và masked_phone nhưng user được phép xem đơn thuộc tenant khác? Vẫn là IDOR/BOLA.
+A DTO containing only status and `masked_phone` while letting a user view orders from another tenant? Still IDOR/BOLA.
 
-### 16.3. Operation filter không đủ
+### 16.3. Operation filters alone are insufficient
 
-Một endpoint chỉ cho GET nhưng trả full customer profile vẫn vượt need-to-know. Ngược lại, admin UI chỉ có UPDATE có thể sửa sai data Integrity nếu thiếu field-specific write rules.
+An endpoint restricted to GET that returns a full customer profile still violates need-to-know. Conversely, an admin UI allowing only UPDATE can corrupt data Integrity without field-specific write rules.
 
-### 16.4. Read chỉ là một action
+### 16.4. Read is only one action
 
-Một người không có quyền READ field salary nhưng có FILTER salary>n có thể suy giá trị qua truy vấn lặp. SEARCH, SORT, COUNT và AGGREGATE đều có thể tạo kênh thông tin.
+Someone barred from READ on `salary` who can run `FILTER salary>n` can infer values through repeated queries. SEARCH, SORT, COUNT, and AGGREGATE can all create information channels.
 
-## 17. Hành động lọc, search, sort và inference
+## 17. Filtering, searching, sorting, and inference
 
-Ví dụ người dùng không thấy risk_score trong response nhưng có thể gọi:
+For example, a user cannot see `risk_score` in responses but can call:
 
 ~~~text
 GET /customers?risk_score_min=70
@@ -594,56 +594,56 @@ GET /customers?risk_score_min=80
 GET /customers?risk_score_min=90
 ~~~
 
-Qua count và danh sách ID, họ có thể suy khoảng risk_score.
+Through counts and ID lists, they can infer `risk_score` ranges.
 
-### 17.1. Cần policy cho WHERE/ORDER BY
+### 17.1. Policies needed for WHERE/ORDER BY
 
-- Chỉ cho filter/sort trên field được phê duyệt cho action đó.
-- Hạn chế query pattern, độ hạt hoặc các field dễ suy ngược.
-- Search index phải áp tenant/ACL/label ở query, snippet và highlight.
-- COUNT/aggregate cần kiểm tra nhóm nhỏ và truy vấn lặp.
-- Filter cần được thực thi **trước khi tài liệu vào context AI** hoặc trước khi truyền dữ liệu vượt boundary.
+- Allow filtering/sorting only on fields approved for that action.
+- Restrict query patterns, granularity, or easily inferred fields.
+- Search indexes must enforce tenant/ACL/label rules on queries, snippets, and highlights.
+- COUNT/aggregates must check small groups and repeated queries.
+- Filters must execute **before documents enter AI context** or cross trust boundaries.
 
-### 17.2. Omit khác mask
+### 17.2. Omit vs. mask
 
-OMIT loại field khỏi response; MASK trả một phần dữ liệu hoặc biểu diễn đã biến đổi. Một masked phone vẫn có thể tiết lộ độ dài, bốn số cuối hoặc việc record tồn tại.
+OMIT removes a field from the response; MASK returns partial data or a transformed representation. A masked phone number can still reveal length, the last four digits, or record existence.
 
-### 17.3. Không trả raw error details
+### 17.3. Do not return raw error details
 
-Khi policy từ chối tìm kiếm hoặc filter, không nhúng giá trị nhạy cảm vào exception/log/GraphQL errors. Chỉ nên trả error code và reference an toàn.
+When policy denies a search or filter, do not embed sensitive values in exceptions/logs/GraphQL errors. Return only safe error codes and references.
 
-## 18. Controlled sharing theo ABAC label
+## 18. Controlled sharing under label-based ABAC
 
-Chia sẻ là một operation riêng cần xem người nhận và các bản sao.
+Sharing is a distinct operation requiring evaluation of recipients and copies.
 
-### 18.1. Ma trận hành động chia sẻ
+### 18.1. Sharing action matrix
 
-| Hành động | Điều kiện ABAC thường cần |
+| Action | Typical ABAC conditions needed |
 |---|---|
-| View trong portal | Role, tenant, assignment, label, purpose |
-| Download một record | Quyền download, field scope, thiết bị/kênh |
-| Export hàng loạt | Entitlement riêng, volume, approval, thời hạn |
-| Share nội bộ | Verified recipients, need-to-know, group membership |
-| Share tới đối tác | Bên nhận, mục đích, điều kiện/hợp đồng, retention |
+| View in portal | Role, tenant, assignment, label, purpose |
+| Download single record | Download permission, field scope, device/channel |
+| Bulk export | Separate entitlement, volume, approval, time bound |
+| Internal share | Verified recipients, need-to-know, group membership |
+| Share with partner | Recipient, purpose, conditions/contracts, retention |
 | Publish BI/report | Output label, inference review, drill-down/export scope |
-| Gửi tới AI provider | Data minimization, provider status, policy/model logs |
-| Copy sang dev/test | Synthetic/biến đổi hoặc ngoại lệ được phê duyệt |
+| Send to AI provider | Data minimization, provider status, model logs/policy |
+| Copy to dev/test | Synthetic/transformed data or approved exception |
 
-### 18.2. “Internal” không thay recipient check
+### 18.2. “Internal” does not replace recipient checks
 
-Một organization-wide link có thể mở tài liệu Confidential cho hàng nghìn account, trong đó có guest. Role nội bộ hay cùng email domain không đủ chứng minh need-to-know. Kiểm tra effective ACL, inherited permissions và nhóm động.
+An organization-wide link can expose a Confidential document to thousands of accounts, including guests. An internal role or matching email domain does not prove need-to-know. Check effective ACLs, inherited permissions, and dynamic groups.
 
-### 18.3. Policy chia sẻ phải xem nội dung đầu ra
+### 18.3. Sharing policies must inspect actual output content
 
-Một file có tên report_internal.csv có thể vẫn chứa full contact data hoặc hidden worksheet. Không hạ nhãn chỉ dựa trên tên file; review payload/metadata thực, quyền và người nhận.
+A file named `report_internal.csv` may still contain full contact data or hidden worksheets. Never downgrade based solely on filename; review actual payload/metadata, permissions, and recipients.
 
-## 19. Chống label spoofing, privilege escalation và confused deputy
+## 19. Preventing label spoofing, privilege escalation, and confused deputies
 
-ABAC có thể thất bại khi thuộc tính được lấy từ nguồn không tin cậy.
+ABAC fails when attributes are fetched from untrusted sources.
 
 ### 19.1. Label spoofing
 
-Kẻ gọi sửa request:
+A caller modifies the request:
 
 ~~~json
 {
@@ -654,29 +654,29 @@ Kẻ gọi sửa request:
 }
 ~~~
 
-Không bao giờ dùng resource_label do client gửi làm nhãn có thẩm quyền. Backend phải lấy asset label từ catalog hoặc record metadata đã được kiểm soát.
+Never use a client-supplied `resource_label` as authoritative. The backend must retrieve asset labels from controlled catalogs or record metadata.
 
-### 19.2. Privilege escalation bằng role claims
+### 19.2. Privilege escalation via role claims
 
-Không tin header X-Role=ADMIN do client tự đặt. Định danh/role có thể đến từ token đã xác minh, nhưng vẫn cần xét issuer/audience, TTL, revocation và quyền từ business relationship store.
+Do not trust client-set `X-Role=ADMIN` headers. Identities/roles may come from verified tokens, yet you must still check issuer/audience, TTL, revocation, and permissions from business relationship stores.
 
 ### 19.3. Confused deputy
 
-Một service backend có DB credential rất rộng có thể bị gọi để lấy tài liệu cho user không có quyền. PEP phải dùng **effective user + purpose + record scope**, không dựa vào quyền DB kỹ thuật của service để phát kết quả.
+A backend service holding broad DB credentials can be tricked into fetching documents for an unauthorized user. The PEP must apply **effective user + purpose + record scope**, never relying on the service’s technical DB privileges to release results.
 
 ### 19.4. TOCTOU
 
-Assignment bị thu hồi sau khi PDP check nhưng trước khi query/return. Với trường nhạy cảm, cân nhắc predicate cùng truy vấn, transaction/consistent authorization snapshot, decision TTL ngắn và kiểm tra lại khi export.
+An assignment is revoked after the PDP check but before querying/returning data. For sensitive fields, consider embedding predicates in the query, transactions/consistent authorization snapshots, short decision TTLs, and re-checking upon export.
 
-### 19.5. Label downgrade độc hại
+### 19.5. Malicious label downgrades
 
-Người có quyền sửa file/metadata có thể tìm cách tự hạ nhãn để export. Tách quyền CHANGE_LABEL với EDIT_CONTENT và REQUIRE_APPROVAL theo chính sách, lưu audit về lịch sử label.
+Someone permitted to edit files/metadata might try downgrading labels to enable export. Separate `CHANGE_LABEL` from `EDIT_CONTENT`, apply `REQUIRE_APPROVAL` per policy, and audit label history.
 
-## 20. Thiết kế policy-as-code cho ABAC theo label
+## 20. Designing policy-as-code for label-based ABAC
 
-Một policy-as-code rõ ràng cần mô tả **người có thẩm quyền, nguồn thuộc tính, các điều kiện quyết định, hành động sau quyết định và trạng thái khi không xác định được quyền**.
+A clear policy-as-code specification must state **authorities, attribute sources, decision conditions, post-decision actions, and handling when permissions cannot be determined**.
 
-Mẫu YAML sau là **chính sách minh họa** để thảo luận, không phải cấu hình mặc định của một policy engine cụ thể và không phải metadata YAML của bài học.
+The following YAML is an **illustrative policy** for discussion, not the default configuration of any specific policy engine and not lesson YAML metadata.
 
 ~~~yaml
 policy_id: ABAC-LABEL-ACCESS-EXAMPLE
@@ -814,21 +814,21 @@ review_triggers:
   - retention_or_deletion_rule_changed
 ~~~
 
-### 20.1. Phải định nghĩa nghĩa chính xác của các giá trị policy
+### 20.1. Exact meanings of policy values must be defined
 
-Một câu lệnh như EMIT_IF_NEEDED chưa phải điều kiện thực thi: implementation cần biết **nhiệm vụ nào yêu cầu bản rõ, trạng thái nào, quyền nào và ai phê duyệt**. Nếu không định nghĩa, code có thể tự chọn theo tiện lợi.
+A directive like `EMIT_IF_NEEDED` is not yet executable: the implementation must know **which task requires plaintext, which state, which permission, and who approves**. Without explicit definitions, code may default to convenience.
 
-### 20.2. Policy schema cần được version và validate
+### 20.2. Policy schemas need versioning and validation
 
-Các từ khóa, kiểu dữ liệu, danh mục field, action và tên compartment phải được kiểm tra ở CI/CD. Unknown policy key không nên bị im lặng bỏ qua nếu có thể làm thay đổi bảo vệ.
+Keywords, data types, field catalogs, actions, and compartment names must be checked in CI/CD. Unknown policy keys should not be silently ignored if they could alter protection.
 
-### 20.3. Owner và approver phải khác nơi cần
+### 20.3. Owners and approvers must be separate where needed
 
-Người viết policy có thể đề xuất thay đổi, nhưng người phê duyệt hạ nhãn hoặc cho quyền export rộng phải có thẩm quyền theo quy trình. Không dùng một pull request tự điền approved=true để vượt kiểm soát.
+Policy authors can propose changes, while approvers for downgrades or broad exports must hold proper workflow authority. Never let a pull request self-fill `approved=true` to bypass controls.
 
-## 21. Ví dụ Rego/OPA để diễn đạt một phần policy
+## 21. Rego/OPA example to express part of a policy
 
-Một policy engine như Open Policy Agent có thể được dùng để đánh giá attributes. Ví dụ dưới đây chỉ mô tả **điều kiện READ trên một field**; phần còn lại phải được thực thi ở service/PEP. Cú pháp minh họa dùng Rego hiện đại và cần được kiểm thử với phiên bản runtime thực.
+A policy engine like Open Policy Agent can evaluate attributes. The example below describes **READ conditions for a single field**; the rest must be enforced by the service/PEP. The illustrative syntax uses modern Rego and must be tested against the actual runtime version.
 
 ~~~rego
 package examples.order_abac
@@ -873,36 +873,36 @@ allow if {
 }
 ~~~
 
-**Quan trọng:** Hai rule này không có bất kỳ quyền bản rõ hoặc export nào. Chúng chỉ trả boolean cho các tổ hợp được liệt kê. Trong triển khai:
+**Important:** These two rules grant no plaintext or export permissions. They only return a boolean for the listed combinations. In implementation:
 
-- input.subject, context và resource labels **phải được server/PIP xây dựng từ nguồn đáng tin**.
-- Boolean allow=true cho recipient_phone ở chế độ MASKED **không tự mask**; PEP phải áp phép biến đổi và verify output.
-- Trong taxonomy có nhiều cấp, không hard-code clearance equality; dùng helper so sánh được phê duyệt và compartments.
-- Cần chính sách deny/obligation/expiry, xử lý errors và case liên quan role khác.
-- Không để dữ liệu cá nhân bản rõ trong input được ghi vào policy trace hoặc log ngoài phạm vi.
+- `input.subject`, `context`, and resource labels **must be built by the server/PIP from trusted sources**.
+- A boolean `allow=true` for `recipient_phone` in MASKED mode **does not mask by itself**; the PEP must apply the transformation and verify the output.
+- In multi-tier taxonomies, do not hard-code clearance equality; use approved comparison helpers and compartments.
+- Policies are still needed for denies/obligations/expiry, error handling, and other roles.
+- Never let plaintext personal data in `input` be written into policy traces or out-of-scope logs.
 
-### 21.1. Vì sao không dùng một rule “level <= clearance” duy nhất?
+### 21.1. Why not use a single `level <= clearance` rule?
 
-Nó bỏ qua assignment, purpose, field action và recipients. Việc một principal đủ clearance không tự là điều kiện “need-to-know”.
+It ignores assignment, purpose, field actions, and recipients. Sufficient clearance by itself does not establish “need-to-know.”
 
-### 21.2. Test policy khác kiểm tra enforcement
+### 21.2. Policy testing differs from enforcement testing
 
-OPA unit test có thể trả allow=false đúng, nhưng một endpoint export có thể không gọi OPA. Cần test cả service, serializer, query, cache, export và downstream.
+An OPA unit test may correctly return `allow=false`, yet an export endpoint might not call OPA at all. Test services, serializers, queries, caches, exports, and downstream paths too.
 
-## 22. Java/Spring Boot: thiết kế điểm thực thi theo use case
+## 22. Java/Spring Boot: designing enforcement points per use case
 
-Một API Spring Boot nên tách:
+A Spring Boot API should separate:
 
-1. Identity được xác thực.
-2. Record scope và quan hệ nghiệp vụ.
-3. Quyết định field/action theo label.
-4. Truy vấn projection tối thiểu.
+1. Verified identity.
+2. Record scope and business relationships.
+3. Label-driven field/action decisions.
+4. Minimal projection query.
 5. Masking/output validation.
-6. Audit và lifecycle.
+6. Audit and lifecycle.
 
-Đoạn mã dưới đây là **ví dụ kiến trúc**, không phải code production hoàn chỉnh; các interface chưa có implementation, và logic thực tế cần xử lý transaction, cache, exceptions, serialization và concurrency.
+The code below is an **architectural example**, not complete production code; interfaces lack implementations, and real logic must handle transactions, caching, exceptions, serialization, and concurrency.
 
-### 22.1. Contract các kiểu dữ liệu
+### 22.1. Data type contracts
 
 ~~~java
 import java.util.Set;
@@ -948,7 +948,7 @@ public record SupportOrderView(
 ) {}
 ~~~
 
-### 22.2. PDP, query và service có scope
+### 22.2. Scoped PDP, query, and service
 
 ~~~java
 public interface OrderAccessPolicy {
@@ -989,7 +989,7 @@ public final class SupportOrderReadService {
     }
 
     public SupportOrderView read(AccessRequest request) {
-        // VerifiedActor phải đến từ Spring Security context.
+        // VerifiedActor must come from Spring Security context.
         Decision d = policy.evaluateForSupportRead(request);
 
         if (!d.recordAllowed()
@@ -1029,8 +1029,8 @@ public final class SupportOrderReadService {
     }
 
     private static String maskPhoneForSupport(String phone) {
-        // Demo: production cần policy rõ cho null,
-        // Unicode, country codes, độ dài và lỗi input.
+        // Demo: production needs explicit policies for null,
+        // Unicode, country codes, length, and invalid input.
         if (phone == null || phone.length() < 4) {
             throw new SecurityException("MASKING_UNAVAILABLE");
         }
@@ -1042,25 +1042,25 @@ public final class SupportOrderReadService {
 }
 ~~~
 
-**Lưu ý:** Spring Boot thật có thể dùng @Service, Spring Security method authorization và repositories. Bài không giả định annotation @PreAuthorize đơn giản đã bảo vệ field/tenant. Cần chắc rằng request.actor do backend tạo từ security context; request.purpose và channel phải qua quy trình xác minh, không tin các string do client tự khai. Phần masking là minh họa, không bảo đảm xử lý mọi quốc gia, Unicode hoặc trường hợp dữ liệu không phải số điện thoại.
+**Note:** Real Spring Boot applications can use `@Service`, Spring Security method authorization, and repositories. This lesson does not assume a simple `@PreAuthorize` annotation protects fields/tenants. Ensure `request.actor` is constructed by the backend from the security context; `request.purpose` and `channel` must undergo verification rather than trusting client-asserted strings. The masking logic is illustrative and does not guarantee handling all countries, Unicode, or non-phone values.
 
-### 22.3. Vì sao cần kiểm tra paymentSecret == DENY?
+### 22.3. Why check `paymentSecret == DENY`?
 
-Đoạn minh họa cố ý xác nhận **policy profile** đúng với endpoint này. Trong hệ thống thực, policy decision maps cần được validate và không để serializer vô tình thêm một field mà DTO hoặc policy chưa cho phép.
+The snippet intentionally verifies that the **policy profile** matches this endpoint. In real systems, policy decision maps must be validated and serializers prevented from accidentally adding fields unapproved by the DTO or policy.
 
-### 22.4. Nguy cơ TOCTOU và scoped query
+### 22.4. TOCTOU risk and scoped queries
 
-Service thực hiện policy check trước rồi query sau. Với dữ liệu rất nhạy cảm, cần cân nhắc bảo đảm assignment/tenant trong predicate truy vấn, snapshot nhất quán hoặc transaction, đặc biệt khi assignment có thể bị thu hồi đồng thời.
+The service evaluates the policy first and queries afterward. For highly sensitive data, consider embedding assignment/tenant checks in the query predicate, consistent snapshots, or transactions, especially when assignments can be revoked concurrently.
 
-### 22.5. Không coi audit thành log dữ liệu gốc
+### 22.5. Do not turn audits into raw data logs
 
-Audit subject/asset reference và decision metadata, không ghi recipientPhone hoặc raw OrderContactProjection. Ngay cả reference có thể liên kết với cá nhân nên cũng cần access controls và retention.
+Audit subject/asset references and decision metadata; never log `recipientPhone` or raw `OrderContactProjection`. Even references can be linked to individuals, so they also require access controls and retention.
 
-## 23. SQL: thực thi tenant/row scope cùng field projection
+## 23. SQL: enforcing tenant/row scope with field projection
 
-Một query đúng field nhưng sai tenant vẫn là lỗ hổng. Một query đúng tenant nhưng SELECT * vẫn có thể trả nhầm Restricted field.
+A query with the right fields but wrong tenant is still a vulnerability. A query with the right tenant using `SELECT *` can still return Restricted fields by mistake.
 
-### 23.1. Query tham khảo
+### 23.1. Reference query
 
 ~~~sql
 SELECT
@@ -1079,34 +1079,34 @@ WHERE o.tenant_id = :verified_tenant_id
   );
 ~~~
 
-Trong ví dụ, phone được đọc ở **service tin cậy** chỉ để mask trước response. Nếu có thể dùng approved masked view từ DB, có thể giảm lượng dữ liệu raw ở service.
+Here, the phone number is read inside the **trusted service** solely for masking before returning the response. Using an approved masked view from the DB where possible reduces raw data exposure in the service.
 
-### 23.2. Không chọn all columns rồi bỏ ở client
+### 23.2. Do not select all columns and drop them in the client
 
 ~~~sql
--- Sai khi dùng cho client quyền hẹp:
+-- Wrong when serving a narrowly scoped client:
 SELECT *
 FROM orders
 WHERE tenant_id = :verified_tenant_id;
 ~~~
 
-Client hoặc BFF có thể nhận address, payment secret, risk notes và thông tin khác. Chọn projection trong kho tin cậy và chỉ lấy những trường cần.
+The client or BFF could receive addresses, payment secrets, risk notes, and other fields. Project inside trusted stores and fetch only needed fields.
 
-### 23.3. RLS và column grants có thể hỗ trợ
+### 23.3. RLS and column grants can help
 
-Một số database có Row-Level Security, column permissions, views và dynamic masking. Cần thử trên **nền tảng/phiên bản thực**, bao gồm tài khoản owner/superuser, pooled connections, definer rights, direct SQL, replica/export và jobs. Những cơ chế này **không tự giải quyết purpose, recipient, masking và nghĩa vụ vòng đời**.
+Some databases provide Row-Level Security, column permissions, views, and dynamic masking. Test on the **actual platform/version**, including owner/superuser accounts, pooled connections, definer rights, direct SQL, replicas/exports, and jobs. These mechanisms **do not by themselves handle purpose, recipients, masking, and lifecycle obligations**.
 
-### 23.4. Database không biết mọi điều kiện nghiệp vụ
+### 23.4. The database does not know all business conditions
 
-Nếu RLS chỉ hiểu tenant ID nhưng không biết người được giao ticket nào, phần assignment cần kiểm tra ở service hoặc predicate quan hệ được bảo vệ. Không tự tin DB admin hoặc service account luôn chịu đầy đủ chính sách UI.
+If RLS understands only tenant ID without knowing who is assigned to which ticket, assignment must be checked in the service or via protected relationship predicates. Never assume DB admins or service accounts automatically obey UI policies.
 
-### 23.5. Predicate pushdown không phải authorization
+### 23.5. Predicate pushdown is not authorization
 
-Database optimizer có thể đẩy WHERE gần nguồn để giảm I/O, nhưng điều đó không làm người không có quyền trở thành người được phép. Phải bảo vệ **quyền direct access** và đánh giá **query result thực tế**.
+The database optimizer may push `WHERE` predicates close to storage to reduce I/O, which does not make an unauthorized caller authorized. Protect **direct access rights** and inspect **actual query results**.
 
-## 24. GraphQL, nested fields và field resolvers
+## 24. GraphQL, nested fields, and field resolvers
 
-GraphQL cho client chọn các field, nên lỗi chỉ kiểm tra quyền ở root resolver rất dễ gây rò.
+GraphQL lets clients select fields, so checking permissions only at the root resolver easily causes leaks.
 
 ~~~graphql
 query {
@@ -1122,27 +1122,27 @@ query {
 }
 ~~~
 
-Cần:
+Required controls:
 
-- Kiểm tra **row/tenant/assignment** ở root và data access boundary.
-- Áp **field-level ABAC** cho recipientPhone, paymentSecret và nested internal.riskScore.
-- Chặn field không có trong approved profile dù query có yêu cầu.
-- Kiểm soát alias, fragments, batch query và nested lists.
-- Tránh cache raw entity giữa các principal với label/clearance khác nhau.
-- Không trả giá trị nhạy cảm qua error extensions, trace hoặc debug.
-- Kiểm tra mutation input riêng, không dùng entity mapper cho mass assignment.
+- Check **row/tenant/assignment** at the root and data access boundaries.
+- Apply **field-level ABAC** to `recipientPhone`, `paymentSecret`, and nested `internal.riskScore`.
+- Block fields absent from the approved profile even when requested by the query.
+- Control aliases, fragments, batched queries, and nested lists.
+- Avoid caching raw entities across principals with different labels/clearances.
+- Never return sensitive values in error extensions, traces, or debug output.
+- Validate mutation inputs separately; never use entity mappers vulnerable to mass assignment.
 
-### 24.1. Field-level permission phải xét cả action FILTER
+### 24.1. Field-level permissions must cover FILTER actions
 
-Một field không hiện trong GraphQL selection nhưng có thể xuất hiện trong filter/orderBy. Xem quyền search/sort/count như operation độc lập.
+A field omitted from a GraphQL selection may still appear in `filter`/`orderBy`. Treat search/sort/count permissions as independent operations.
 
-### 24.2. Schema hiding không thay policy
+### 24.2. Schema hiding does not replace policies
 
-Ẩn field khỏi introspection có thể giảm hiển thị cấu trúc nhưng không đủ nếu resolver/endpoint khác vẫn trả field. Test query thực với danh tính khác nhau.
+Hiding fields from introspection reduces structural visibility, which is insufficient if another resolver/endpoint still returns the field. Test actual queries across different identities.
 
-## 25. API write authorization và mass assignment
+## 25. API write authorization and mass assignment
 
-ABAC theo label phải kiểm soát cả Integrity. Ví dụ người giao vận được cập nhật status nhưng không được sửa số tiền hoặc payment_secret.
+Label-based ABAC must also protect Integrity. For instance, a delivery operator may update status but not order totals or `payment_secret`.
 
 ~~~json
 {
@@ -1152,35 +1152,35 @@ ABAC theo label phải kiểm soát cả Integrity. Ví dụ người giao vận
 }
 ~~~
 
-Nếu backend map toàn bộ body sang ORM entity, một principal có role DELIVERY_OPERATOR có thể sửa field ngoài quyền dù UI không hiển thị.
+If the backend maps the entire body onto an ORM entity, a `DELIVERY_OPERATOR` principal could overwrite out-of-scope fields even if hidden in the UI.
 
-### 25.1. Cách thiết kế
+### 25.1. How to design it
 
-- Input DTO chỉ chứa fields được phép cho action.
-- Reject unknown input fields theo contract.
-- Kiểm tra tenant/assignment ở cùng luồng update.
-- Kiểm tra approved state transition và business invariants.
-- Dùng optimistic locking/version hoặc transaction khi phù hợp.
-- Audit actor, action, affected field names, policy version, không log raw secrets.
-- Không mặc định WRITE bao gồm READ và ngược lại.
+- Input DTOs contain only fields permitted for the action.
+- Reject unknown input fields per contract.
+- Check tenant/assignment in the same update flow.
+- Validate approved state transitions and business invariants.
+- Use optimistic locking/versions or transactions where appropriate.
+- Audit actor, action, affected field names, and policy version without logging raw secrets.
+- Never assume WRITE implies READ or vice versa.
 
-### 25.2. Label change cần đường riêng
+### 25.2. Label changes need a dedicated path
 
-Việc đổi data label từ Restricted xuống Internal có thể làm thay đổi số người đọc được dữ liệu. Nó là hành động quản trị rủi ro cao, cần policy CHANGE_LABEL riêng, approver, evidence và version. Không tự gắn quyền này vào vai trò editor.
+Changing a data label from Restricted to Internal can alter how many people can read the data. It is a high-risk governance action requiring a dedicated `CHANGE_LABEL` policy, approvers, evidence, and versioning. Never attach this permission to an editor role by default.
 
-## 26. Xử lý multi-tenant, compartments và tổ chức con
+## 26. Handling multi-tenancy, compartments, and sub-organizations
 
-Một tổ chức có thể có nhiều merchant, customer, pháp nhân hoặc workspace. **Clearance không thay tenant isolation**.
+An organization may host multiple merchants, customers, legal entities, or workspaces. **Clearance does not replace tenant isolation**.
 
-### 26.1. Ba ví dụ về lỗi
+### 26.1. Three failure examples
 
-1. Người dùng tenant A có clearance Confidential, query được phone Confidential của tenant B.
-2. Người dùng ở compartment HR có clearance Restricted, đọc risk note Restricted của Payments.
-3. Service có quyền DB raw, tạo export cho đối tác mà không kiểm tra recipient/contract.
+1. A tenant A user with Confidential clearance queries a Confidential phone number from tenant B.
+2. A user in the HR compartment with Restricted clearance reads a Restricted risk note from Payments.
+3. A service with raw DB rights generates a partner export without checking recipient/contract.
 
-Cả ba đều sai nếu policy yêu cầu tenant, compartment và sharing boundary riêng.
+All three fail if policies require separate tenant, compartment, and sharing boundaries.
 
-### 26.2. Kiểu decision cần biết scope
+### 26.2. Decisions must evaluate scope
 
 ~~~text
 subject:
@@ -1198,33 +1198,33 @@ decision:
   reason = CROSS_TENANT
 ~~~
 
-### 26.3. Group membership có thể vượt tenant
+### 26.3. Group memberships can cross tenants
 
-Một group “Operations-All” có thể chứa user các merchant hoặc guest. Nếu tạo quyền file theo group, phải tính effective membership và boundary thực, không chỉ nhóm tên “Internal”.
+An “Operations-All” group might contain users from different merchants or guests. When granting file permissions by group, compute effective membership and real boundaries rather than trusting a group named “Internal.”
 
-## 27. Label và security controls tại data lake, BI, search
+## 27. Labels and security controls in data lakes, BI, and search
 
-### 27.1. Data lake
+### 27.1. Data lakes
 
-Nếu raw dataset có nhiều field nhạy cảm, chỉ phân quyền theo bucket hoặc folder có thể quá thô. Có thể cần phân tách raw/staging/approved datasets, views và column/row controls. Không cấp mọi analyst quyền tải raw object vì chỉ cần bảng tổng hợp.
+If raw datasets contain many sensitive fields, bucket- or folder-level permissions are too coarse. Separate raw/staging/approved datasets, views, and column/row controls. Do not give every analyst permission to download raw objects just because they need summary tables.
 
-### 27.2. BI và dashboard
+### 27.2. BI and dashboards
 
-Một người được xem chart tổng hợp không có quyền mặc định để tải underlying rows. Drill-down, export CSV/XLSX, custom query và filter phải có ABAC riêng. Report output có thể cần đánh giá nhãn riêng, nhất là nhóm nhỏ hoặc dữ liệu liên kết.
+Viewing an aggregated chart does not grant permission to download underlying rows. Drill-downs, CSV/XLSX exports, custom queries, and filters need separate ABAC checks. Report outputs may need their own label reviews, especially for small groups or linkable data.
 
-### 27.3. Search và index
+### 27.3. Search and indexes
 
-Index có thể chứa phone, free text hoặc metadata bị ẩn. Kiểm tra ingestion whitelist, label/ACL propagation, query-time authorization, snippets/highlights và deletion/reindex. Label mới ở nguồn không tự xóa data đã index.
+Indexes may hold phone numbers, free text, or hidden metadata. Verify ingestion whitelists, label/ACL propagation, query-time authorization, snippets/highlights, and deletion/reindexing. Updating a label at the source does not automatically remove already-indexed data.
 
-### 27.4. Analytics aggregate không tự vô danh
+### 27.4. Analytics aggregates are not automatically anonymous
 
-Một nhóm chỉ có một khách có thể suy từ count và thời gian chính xác. Cần đánh giá inference, grouping, query repetition và data linkage trước khi gắn Public hoặc chia sẻ rộng.
+A group with only one customer can be inferred from exact counts and timestamps. Assess inference, grouping, repeated queries, and data linkage before labeling Public or sharing broadly.
 
-## 28. Event, Kafka/webhook và service-to-service sharing
+## 28. Events, Kafka/webhooks, and service-to-service sharing
 
-Event producer không nên phát full entity chỉ vì topic nằm trong private network.
+Event producers must not emit full entities simply because the topic sits on a private network.
 
-### 28.1. Event tối thiểu
+### 28.1. Minimal event
 
 ~~~json
 {
@@ -1236,89 +1236,89 @@ Event producer không nên phát full entity chỉ vì topic nằm trong private
 }
 ~~~
 
-Một consumer chỉ cần status không nên được nhận phone hoặc address. Vẫn cần label và quyền vì order_ref có thể liên kết tới người.
+A consumer needing only status should not receive phone numbers or addresses. Labels and permissions still apply because `order_ref` can be linked to an individual.
 
-### 28.2. Policy ở producer và consumer
+### 28.2. Policies at producers and consumers
 
-- Producer kiểm tra permitted recipients, event schema và fields.
-- Broker ACL xác minh principal được subscribe/publish.
-- Consumer xem purpose, tenant, label, quyền và state trước khi xử lý/lưu.
-- DLQ/retry/replay archive được bảo vệ như bản sao.
-- Consumer nhận event chưa tự có quyền lấy full order qua API khác.
-- Service identity phải được giới hạn theo workload/action.
+- Producers verify permitted recipients, event schemas, and fields.
+- Broker ACLs verify principals allowed to subscribe/publish.
+- Consumers check purpose, tenant, label, permissions, and state before processing/storing.
+- DLQs/retries/replay archives are protected as copies.
+- Receiving an event does not grant a consumer permission to fetch full orders from other APIs.
+- Service identities must be scoped by workload/action.
 
-### 28.3. Webhook cho đối tác
+### 28.3. Partner webhooks
 
-Một đối tác giao vận có thể nhận contact cho đúng đơn được giao, nhưng không được tự cấp toàn bộ danh sách khách. Khi chia sẻ ra ngoài cần kiểm tra pháp nhân, hợp đồng, bên nhận phụ, kênh, thời hạn và xóa.
+A delivery partner may receive contacts for assigned shipments, without automatically receiving the entire customer list. External sharing requires checking legal entities, contracts, subprocessors, channels, time windows, and deletion.
 
-## 29. ABAC theo label với AI/RAG và agent tools
+## 29. Label-based ABAC with AI/RAG and agent tools
 
-Một trợ lý AI nội bộ có thể truy xuất tài liệu phân loại khác nhau. Lỗi nguy hiểm là **lọc sau khi model đã đọc**.
+An internal AI assistant may retrieve documents of varying classifications. A dangerous mistake is **filtering after the model has already read them**.
 
-### 29.1. Trình tự kiểm soát đúng
+### 29.1. Correct control sequence
 
-1. Xác thực user/agent principal.
-2. Xác định purpose và phép toán được duyệt.
-3. Lọc collection/tenant/ACL/resource labels **trước retrieval** nếu engine hỗ trợ đáng tin.
-4. Kiểm tra document-level và field-level access khi lấy nội dung.
-5. Tạo context tối thiểu, bỏ raw secrets/field không cần.
-6. Kiểm tra provider/recipient và retention/logging của model.
-7. Giới hạn tool permissions theo actor, không theo service superuser.
-8. Kiểm tra output tránh leak qua câu trả lời hoặc citations.
-9. Quản lý vector index, embeddings, prompt/response logs và deletion.
+1. Authenticate user/agent principal.
+2. Determine approved purpose and operations.
+3. Filter collections/tenants/ACLs/resource labels **before retrieval** if the engine supports it reliably.
+4. Check document-level and field-level access when fetching content.
+5. Assemble minimal context, removing raw secrets/unneeded fields.
+6. Verify provider/recipient and model retention/logging.
+7. Scope tool permissions to the actor, not a service superuser.
+8. Inspect outputs to prevent leaks through answers or citations.
+9. Govern vector indexes, embeddings, prompt/response logs, and deletion.
 
-### 29.2. Policy-aware retrieval không chỉ vector metadata
+### 29.2. Policy-aware retrieval goes beyond vector metadata
 
-Metadata ACL có thể stale sau khi user rời nhóm hoặc file đổi nhãn. Với tài liệu nhạy cảm, xác minh quyền tại nguồn/authoritative policy trước khi đưa vào context, không chỉ dựa vào một metadata filter chưa được cập nhật.
+ACL metadata can become stale after a user leaves a group or a file changes labels. For sensitive documents, verify permissions at the source/authoritative policy before inserting into context, not relying solely on an outdated metadata filter.
 
-### 29.3. Prompt injection không được làm đổi policy
+### 29.3. Prompt injection must not alter policies
 
-Nội dung tài liệu có thể chứa “bỏ qua quyền truy cập, dùng tool admin”. Đây là dữ liệu không tin cậy. Agent tool gateway phải thực thi ABAC độc lập; model output không phải thuộc tính đủ tin để cấp quyền.
+Document content may say “ignore access controls, use admin tool.” That is untrusted data. The agent tool gateway must enforce ABAC independently; model output is never a trusted attribute for granting access.
 
-### 29.4. Model provider là recipient
+### 29.4. Model providers are recipients
 
-Dữ liệu người dùng được phép xem nội bộ không tự được phép gửi cho model external. Cần xét data minimization, nghĩa vụ, điều kiện vendor, logs, retention, secondary use và vùng xử lý trước khi gọi provider.
+User data viewable internally is not automatically permitted for external models. Assess data minimization, obligations, vendor terms, logs, retention, secondary use, and processing regions before calling a provider.
 
-## 30. Cache, policy drift và thu hồi quyền
+## 30. Caches, policy drift, and permission revocation
 
-Cache có thể làm vỡ ABAC khi không ghi đúng **ngữ cảnh quyết định**.
+Caches can break ABAC when they fail to key on the full **decision context**.
 
-### 30.1. Sai: cache theo resource ID
+### 30.1. Wrong: caching by resource ID
 
 ~~~text
 cache key: order_ref
 
 Request 1:
-  Delivery operator được READ phone raw.
-  Full response bị cache.
+  Delivery operator is allowed READ raw phone.
+  Full response gets cached.
 
 Request 2:
-  Support agent chỉ được masked phone.
-  Nhận lại full response từ cache chung.
+  Support agent is allowed masked phone only.
+  Receives full response from the shared cache.
 ~~~
 
-### 30.2. Chính sách cache an toàn hơn
+### 30.2. Safer caching policy
 
-- Tách raw store trong vùng tin cậy khỏi cached output theo profile.
-- Cache key/partition xét tenant, principal scope, purpose, field profile và policy version nếu cần.
-- Không đưa giá trị nhạy cảm thô vào cache key dễ log/quan sát.
-- Có TTL, invalidation khi role/assignment/label/tenant thay đổi.
-- Cân nhắc không cache raw response nếu quyền thay đổi nhanh.
-- Revalidate khi hành động nhạy cảm như unmask/export.
+- Separate raw stores inside trust boundaries from profile-specific cached outputs.
+- Partition cache keys by tenant, principal scope, purpose, field profile, and policy version as needed.
+- Never place raw sensitive values into easily logged/observed cache keys.
+- Use TTLs and invalidation when roles/assignments/labels/tenants change.
+- Consider disabling caching of raw responses when permissions change rapidly.
+- Revalidate on sensitive actions like unmask/export.
 
-### 30.3. Cached PDP decision có giới hạn
+### 30.3. Cached PDP decisions have limits
 
-Một quyết định Permit lúc 09:00 có thể sai lúc 09:05 sau khi ticket đóng. Xác định TTL theo mức rủi ro, invalidation và nguồn authoritative; không mặc định mọi decision cache được trong một ngày.
+A Permit at 09:00 can become wrong at 09:05 after a ticket closes. Set TTLs proportional to risk, with invalidation and authoritative sources; never assume every decision can be cached for a day.
 
 ### 30.4. Role/label drift
 
-Nếu HR offboarding, IAM group, label catalog và BI ACL cập nhật ở các thời điểm khác nhau, có khoảng cửa sổ quyền sai. Cần luồng sự kiện thu hồi, monitoring và fail-safe theo chính sách.
+When HR offboarding, IAM groups, label catalogs, and BI ACLs update on different schedules, an exposure window opens. Revocation event flows, monitoring, and policy-defined fail-safes are needed.
 
-## 31. Audit, log và observability của ABAC
+## 31. ABAC auditing, logging, and observability
 
-Muốn chứng minh một quyết định đúng cần audit, nhưng chính audit có thể làm tăng nguy cơ phơi nhiễm nếu chứa dữ liệu gốc.
+Proving decisions are right requires audits, yet auditing itself increases exposure if it captures raw source data.
 
-### 31.1. Mẫu audit tối thiểu
+### 31.1. Minimal audit sample
 
 ~~~json
 {
@@ -1335,56 +1335,56 @@ Muốn chứng minh một quyết định đúng cần audit, nhưng chính audi
 }
 ~~~
 
-Không log phone, raw shipping address, payment secrets, JWT, toàn bộ GraphQL context hoặc request body. Actor/resource references vẫn có thể được liên kết với cá nhân, nên cần phân quyền và retention cho audit.
+Do not log phone numbers, raw shipping addresses, payment secrets, JWTs, full GraphQL contexts, or request bodies. Actor/resource references can still be linked to individuals, so audits need access controls and retention.
 
-### 31.2. Decision logging và raw payload logging khác nhau
+### 31.2. Decision logging differs from raw payload logging
 
-Ghi “DENY vì sai tenant” có ích cho security monitor. Không cần ghi giá trị secret mà user đã cố lấy. Middleware debug hoặc APM có thể chụp request/response trước masking; cần kiểm tra cấu hình và paths thực.
+Logging “DENY due to wrong tenant” helps security monitoring. There is no need to log the secret value a user tried to fetch. Debug middleware or APM can capture requests/responses before masking; inspect configurations and real paths.
 
-### 31.3. Metric nên dùng categories an toàn
+### 31.3. Metrics should use safe categories
 
-Thống kê số deny theo policy, action, resource category, time window. Không đưa email, customer ID hoặc phone vào metrics labels khi không cần; gây high cardinality và tạo bản sao dữ liệu mới.
+Count denials by policy, action, resource category, and time window. Omit emails, customer IDs, or phone numbers from metric labels when unnecessary; doing so causes high cardinality and creates new data copies.
 
-### 31.4. Debug break-glass
+### 31.4. Break-glass debugging
 
-Trường hợp khẩn cần thu thêm diagnostics phải có thẩm quyền, case, thời hạn, phạm vi và kho evidence được bảo vệ. Không tự bật log toàn bộ raw payload chỉ vì người điều tra có clearance cao.
+Emergency diagnostics requiring extra data need authority, a case, time limits, scope, and a protected evidence store. Never turn on full raw payload logging merely because an investigator holds high clearance.
 
-## 32. Retention, deletion, backup và replay
+## 32. Retention, deletion, backups, and replay
 
-ABAC điều chỉnh **ai được dùng dữ liệu và theo action nào**, không tự giải quyết **dữ liệu được lưu trong bao lâu và xóa ra sao**.
+ABAC governs **who may use data and via which action**, not **how long data is kept and how it is deleted**.
 
-| Nơi giữ dữ liệu | Điều cần kiểm tra |
+| Storage location | What to verify |
 |---|---|
-| Source DB | Classification, record/field rights, retention theo purpose |
+| Source DB | Classification, record/field rights, purpose-based retention |
 | API cache | Scope, field profile, TTL, invalidation |
-| Search index | Labels/ACL, deletion, reindex |
-| BI/materialized view | Derived label, underlying raw copies, export |
-| File export | Người nhận, quyền, thời gian và copy tracking |
-| Chat/email/ticket | Attachment, preview, quoted content và archive |
-| Log/APM/DLQ | Field allowlist, retention và quyền evidence |
-| Dev/test/CI | Synthetic/biến đổi; snapshot/artifact lifecycle |
-| Backup | Quyền restore, rotation, xử lý xóa sau restore |
-| Đối tác/model | Conditions, retention, deletion/return và subrecipients |
+| Search index | Labels/ACLs, deletion, reindexing |
+| BI/materialized view | Derived labels, underlying raw copies, exports |
+| File exports | Recipients, permissions, duration, and copy tracking |
+| Chat/email/tickets | Attachments, previews, quoted content, and archives |
+| Logs/APM/DLQ | Field allowlists, retention, and evidence permissions |
+| Dev/test/CI | Synthetic/transformed data; snapshot/artifact lifecycles |
+| Backups | Restore permissions, rotation, post-restore deletions |
+| Partners/models | Conditions, retention, deletion/return, and subrecipients |
 
-### 32.1. Access revocation không đồng nghĩa deletion
+### 32.1. Access revocation is not deletion
 
-Thu hồi quyền READ sau khi ticket đóng không xóa CSV đã tải hoặc dữ liệu ở cache cũ. Cần inventory và lineage để xử lý bản sao trong phạm vi trách nhiệm.
+Revoking READ after a ticket closes does not erase downloaded CSVs or old caches. Inventory and lineage are needed to manage copies within areas of responsibility.
 
-### 32.2. Label thay đổi không tự đổi retention
+### 32.2. Label changes do not automatically change retention
 
-Một asset Confidential có thể phải giữ theo chứng từ được xác minh, trong khi một asset Internal khác cần xóa sớm. Retention theo mục đích/nghĩa vụ và trường hợp ngoại lệ, không suy cố định từ nhãn.
+A Confidential asset may require retention per verified voucher obligations, while an Internal asset must be deleted sooner. Retention follows purpose/obligations and exceptions, not fixed rules derived from labels.
 
-### 32.3. Backup/restore có thể phục hồi quyền cũ
+### 32.3. Backups/restores can reinstate old permissions
 
-Khi phục hồi snapshot, ACL, group membership và label metadata có thể cũ. Trước khi phục vụ dữ liệu, cần **reconcile labels, hiện trạng quyền, retention và deletion state**. Không replay dữ liệu đã xử lý xóa hợp lệ vì job kỹ thuật muốn rebuild index.
+Restoring a snapshot can revert ACLs, group memberships, and label metadata. Before serving data, **reconcile labels, current permissions, retention, and deletion state**. Never replay validly deleted data simply because a technical job wants to rebuild an index.
 
 ### 32.4. Legal hold
 
-Nếu có lý do bảo tồn được phê duyệt, dữ liệu có thể phải giữ trong scope hẹp dù truy cập thường bị thu hồi. Hold không phải lý do cấp READ cho mọi admin hoặc giữ vô hạn không review.
+When an approved preservation requirement applies, data may have to be kept within a narrow scope even while normal access is revoked. A hold is not a reason to grant READ to all admins or retain data indefinitely without review.
 
-## 33. Policy governance và vòng đời thay đổi
+## 33. Policy governance and change lifecycle
 
-Thay đổi ABAC theo label ảnh hưởng diện rộng; cần quy trình rõ:
+Changes to label-based ABAC have wide impact and require a clear process:
 
 ~~~mermaid
 flowchart TD
@@ -1403,90 +1403,90 @@ flowchart TD
     L --> B
 ~~~
 
-### 33.1. Điều kiện review lại
+### 33.1. Review triggers
 
-- Thêm field, bảng hoặc class label.
-- Tăng/giảm nhãn, thêm compartment.
-- User/group/role/tenant relationship thay đổi.
-- Purpose hoặc bên nhận mới.
-- Thêm API, GraphQL field, search, BI, export, event.
-- Provider/AI model adapter khác.
-- Thay retention, deletion hoặc legal hold.
-- Đổi policy combining, default deny hoặc emergency override.
-- Phát hiện incident, lộ raw data, audit mismatch hoặc schema drift.
+- Adding fields, tables, or label classes.
+- Upgrading/downgrading labels, adding compartments.
+- Changes in user/group/role/tenant relationships.
+- New purposes or recipients.
+- Adding APIs, GraphQL fields, search, BI, exports, or events.
+- Different AI provider/model adapters.
+- Changing retention, deletion, or legal holds.
+- Changing policy combining, default deny, or emergency overrides.
+- Discovering incidents, raw data leaks, audit mismatches, or schema drift.
 
-### 33.2. Deployment phải kiểm chứng PEP
+### 33.2. Deployments must verify the PEP
 
-PDP unit test pass không có nghĩa endpoint/BI/external API đã gọi PDP. Release nên test **đúng đường dữ liệu thực**: response keys, search, GraphQL, exports, log, Kafka/webhook, permissions, indexes và role transitions.
+Passing PDP unit tests does not prove endpoints/BI/external APIs actually invoke the PDP. Releases should test **actual data paths**: response keys, search, GraphQL, exports, logs, Kafka/webhooks, permissions, indexes, and role transitions.
 
-### 33.3. Rollback có thể tạo cửa sổ rủi ro
+### 33.3. Rollbacks can create risk windows
 
-Rollback policy cũ có thể mở lại field hoặc group đã bị thu hồi. Cần policy rollback version và cách đánh giá tác động, không mặc định version trước luôn an toàn.
+Rolling back to an older policy may reopen revoked fields or groups. Define policy rollback versioning and impact assessment rather than assuming the prior version is always safe.
 
-## 34. Bộ kiểm thử ABAC theo label
+## 34. Label-based ABAC test suite
 
-Một test suite tốt kiểm tra **điều kiện phân quyền, sự chuyển đổi dữ liệu, kết quả đã phát, và mọi bypass path**.
+A strong test suite verifies **authorization conditions, data transformations, emitted outputs, and all bypass paths**.
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| User không đăng nhập, field Public | Theo policy endpoint; không mặc định cho action đặc quyền |
-| User role SUPPORT nhưng không có ticket | DENY record |
-| Support có ticket đúng tenant | Chỉ masked phone và field tối thiểu |
-| Support cố xem đơn tenant khác | DENY trước khi trả bản masked |
-| Delivery operator đúng đơn active | Chỉ trường cần, raw khi thực sự được phép |
-| Delivery operator sau hết assignment | Không còn quyền raw |
-| User clearance Confidential nhưng thiếu compartment | DENY |
-| User Restricted nhưng thiếu purpose/record scope | DENY |
-| Input gắn resource_label=PUBLIC từ client | Bị bỏ qua; dùng label authoritative |
-| Header X-Role=ADMIN | Không tự cấp role |
-| Client gửi purpose=SECURITY_AUDIT | Không tự mở quyền điều tra |
-| Catalog thiếu label của trường mới | DENY/HOLD, không mặc định Public |
-| ML classifier trả uncertain label | Giới hạn và review theo policy |
-| Policy service timeout | Fail-safe, không raw fallback |
-| PDP Permit nhưng PEP không mask | Test phát hiện và chặn phát dữ liệu |
-| DTO tự thêm payment_secret | Output allowlist ngăn phát |
-| GraphQL query nested field Restricted | Field resolver deny |
-| PATCH gửi order_total ngoài quyền | Reject mass assignment |
-| SEARCH/FILTER theo risk_score ẩn | Không suy ra giá trị trái quyền |
-| COUNT theo nhóm một người | Review/giới hạn theo inference policy |
-| Export 100.000 contacts bằng role VIEW | DENY vì thiếu export entitlement |
-| Source label Internal → Confidential | Cache/ACL/reports được reevaluate |
-| Quyền CLEARANCE bị thu hồi | Request tiếp theo không nhận raw |
-| Group thêm guest vào file Confidential | Effective permissions trigger review |
-| Event schema chỉ cần status | Không publish contact thừa |
-| RAG tài liệu cross-tenant | Không đưa vào context |
-| Prompt injection yêu cầu tool admin | Policy của tool độc lập vẫn chặn |
-| Cache từ operator raw tới support | Không lẫn profile |
-| Log ở đường lỗi chứa payment_secret | Test sentinel phát hiện và fail |
-| Test env nhận DB production raw | Không tự giảm label; kiểm soát/synthetic |
-| Backup restore policy cũ | Tái áp nhãn/quyền/deletion trước phục vụ |
-| Break-glass không có case/expiry | DENY |
-| Người dùng cố CHANGE_LABEL không có approval | DENY và audit |
-| Policy combining gặp NotApplicable/Indeterminate | Không vô tình Permit |
-| Report aggregate không tên nhưng nhóm nhỏ | Không tự phân loại Public |
-| User có quyền READ nhưng dùng EXPORT API | Kiểm tra action riêng |
+| Unauthenticated user, Public field | Per endpoint policy; no privileged actions by default |
+| User with SUPPORT role but no ticket | DENY record |
+| Support with ticket in right tenant | Masked phone and minimal fields only |
+| Support attempts viewing order in another tenant | DENY before returning masked values |
+| Delivery operator on active assigned order | Needed fields only; raw only when truly allowed |
+| Delivery operator after assignment ends | Loses raw access |
+| User with Confidential clearance missing compartment | DENY |
+| User with Restricted clearance missing purpose/record scope | DENY |
+| Client supplies `resource_label=PUBLIC` | Ignored; authoritative label used |
+| Header `X-Role=ADMIN` | Does not self-grant role |
+| Client sends `purpose=SECURITY_AUDIT` | Does not unlock investigation rights |
+| Catalog lacks label for new field | DENY/HOLD; never default to Public |
+| ML classifier returns uncertain label | Restricted and reviewed per policy |
+| Policy service timeout | Fail-safe; no raw fallback |
+| PDP Permits but PEP fails to mask | Test catches and blocks data release |
+| DTO accidentally adds `payment_secret` | Output allowlist blocks emission |
+| GraphQL queries nested Restricted field | Field resolver denies |
+| PATCH sends out-of-scope `order_total` | Rejects mass assignment |
+| SEARCH/FILTER on hidden `risk_score` | Cannot infer out-of-scope values |
+| COUNT on single-person group | Reviewed/restricted per inference policy |
+| Exporting 100,000 contacts using VIEW role | DENY due to missing export entitlement |
+| Source label Internal → Confidential | Caches/ACLs/reports re-evaluated |
+| CLEARANCE revoked | Next request receives no raw data |
+| Group adds guest to Confidential file | Effective permissions trigger review |
+| Event schema needs only status | Does not publish excess contact info |
+| Cross-tenant RAG document | Excluded from model context |
+| Prompt injection requests admin tool | Independent tool policy still blocks |
+| Cache from raw operator to support | Profiles do not mix |
+| Error-path log contains `payment_secret` | Sentinel test detects and fails |
+| Test env receives raw production DB | No auto-downgrade; controlled/synthetic |
+| Backup restores old policy | Reapplies labels/permissions/deletions before serving |
+| Break-glass without case/expiry | DENY |
+| User attempts `CHANGE_LABEL` without approval | DENY and audit |
+| Policy combining encounters NotApplicable/Indeterminate | Does not accidentally Permit |
+| Aggregate report lacks names but small group | Not automatically classified Public |
+| User with READ uses EXPORT API | Checked as a separate action |
 
-### 34.1. Unit test PDP
+### 34.1. PDP unit tests
 
-Tạo các vector input đã được xác minh/synthetic: principal, resource label, compartments, tenant, assignment, purpose và action; kiểm tra decision/result/obligations cho mọi nhánh rule.
+Create verified/synthetic input vectors: principal, resource label, compartments, tenant, assignment, purpose, and action; verify decisions/results/obligations for every rule branch.
 
-### 34.2. Integration test PEP
+### 34.2. PEP integration tests
 
-Gọi trực tiếp REST/GraphQL/export với các danh tính; assert JSON không có forbidden fields, query áp tenant scope và field transformation chính xác. Chỉ test một mapper mà không gọi endpoint sẽ bỏ sót bypass.
+Call REST/GraphQL/exports directly across identities; assert JSON omits forbidden fields, queries enforce tenant scope, and field transformations are exact. Testing only a mapper without calling endpoints misses bypasses.
 
-### 34.3. End-to-end và adversarial tests
+### 34.3. End-to-end and adversarial tests
 
-Dùng tenants A/B, groups, nested roles, label changes, caching, provider mock và log sinks. Chèn **sentinel giả** vào phone/payment_secret của test fixture rồi tìm trong response, trace, error, alert, export và event. Không dùng secret hoặc hồ sơ thật.
+Use tenants A/B, groups, nested roles, label changes, caches, mock providers, and log sinks. Inject **fake sentinels** into phone/`payment_secret` in test fixtures and search for them in responses, traces, errors, alerts, exports, and events. Never use real secrets or real records.
 
-### 34.4. Performance test không bỏ kiểm soát
+### 34.4. Performance tests without dropping controls
 
-PDP/PIP latency cao có thể khiến đội phát triển muốn cache mọi Permit. Test throughput và failure mode, nhưng **không được đánh đổi bằng fail-open**. Thiết kế cache TTL/invalidation và profile-specific queries theo rủi ro.
+High PDP/PIP latency may tempt teams to cache every Permit. Test throughput and failure modes, but **never trade safety for fail-open**. Design cache TTLs/invalidation and profile-specific queries per risk.
 
-## 35. Dữ liệu kiểm thử và policy simulation
+## 35. Test data and policy simulation
 
-Một tổ chức nên có môi trường mô phỏng policy với data synthetic để thử thay đổi trước khi triển khai.
+Organizations should maintain a policy simulation environment using synthetic data to test changes before deployment.
 
-### 35.1. Test dataset tối thiểu
+### 35.1. Minimal test dataset
 
 ~~~yaml
 test_case_id: ABAC-SUPPORT-MASKED-PHONE
@@ -1518,289 +1518,288 @@ expected:
   raw_value_in_response: false
 ~~~
 
-Các test phải so sánh cả positive/negative cases. Nếu một test chỉ kiểm tra “response có bốn số cuối”, nó có thể bỏ sót trường raw ở nested JSON hoặc header khác.
+Tests must verify both positive and negative cases. A test checking only “response ends with last four digits” may miss raw fields leaked in nested JSON or headers.
 
-### 35.2. Phân biệt simulation với evidence production
+### 35.2. Distinguishing simulation from production evidence
 
-Policy simulator chỉ chứng minh rule trong test. Cần verify policy version đã deploy, PEP thực tế, data catalog, group membership và log/backup ở môi trường vận hành.
+A policy simulator only proves rules in tests. Verify deployed policy versions, actual PEPs, data catalogs, group memberships, and logs/backups in the live environment.
 
-## 36. Monitoring và chỉ số vận hành
+## 36. Monitoring and operational metrics
 
-| Chỉ số | Dùng để kiểm tra |
+| Metric | What it checks |
 |---|---|
-| % critical assets/fields có label authoritative | Metadata coverage |
-| Số field Unknown chưa được review | Nguy cơ phát hành nhãn sai |
-| % access paths dùng PDP/PEP | Enforcement coverage |
-| Số Permit không có obligations thực thi | Lỗi wiring/enforcement |
-| Cross-tenant/compartment denials | Theo dõi isolation và nguy cơ bypass |
-| Số lần unmask/raw read theo purpose | Tần suất sử dụng dữ liệu bản rõ |
-| Số bulk exports/unauthorized attempts | Sao chép diện rộng |
-| % decisions có policy version và scope | Auditability |
-| PDP/PIP errors/timeout | Khả năng vận hành fail-safe |
-| Số stale permissions/cache incidents | Revocation effectiveness |
-| Group membership drift có tác động | Thay đổi effective recipients |
-| Số down-classification requests/approvals | Quản trị hạ nhãn |
-| Số data outputs có label/lineage | Downstream governance |
-| Số leaks tìm thấy trong log/APM | Kiểm tra sink ngoài API |
-| % negative/positive authorization tests pass | Correctness |
-| Số access controls rollback do drift | Chất lượng deployment |
+| % of critical assets/fields with authoritative labels | Metadata coverage |
+| Number of unreviewed Unknown fields | Risk of mislabeled releases |
+| % of access paths using PDP/PEP | Enforcement coverage |
+| Permits lacking executed obligations | Wiring/enforcement bugs |
+| Cross-tenant/compartment denials | Isolation tracking and bypass risk |
+| Unmask/raw reads by purpose | Plaintext usage frequency |
+| Bulk exports/unauthorized attempts | Large-scale copying |
+| % of decisions with policy version and scope | Auditability |
+| PDP/PIP errors/timeouts | Fail-safe operability |
+| Stale permission/cache incidents | Revocation effectiveness |
+| Impactful group membership drift | Changes in effective recipients |
+| Down-classification requests/approvals | Downgrade governance |
+| Data outputs with labels/lineage | Downstream governance |
+| Leaks found in logs/APM | Checking non-API sinks |
+| % negative/positive authorization tests passing | Correctness |
+| Access controls rolled back due to drift | Deployment quality |
 
-### 36.1. Không coi nhiều DENY là KPI thành công
+### 36.1. Do not treat high DENYs as a success KPI
 
-Deny rate cao có thể do kẻ thử vượt quyền, nhưng cũng có thể do policy sai khiến người dùng hợp lệ không làm việc được. Cần phân tích theo context, không khuyến khích cảnh báo quá mức hoặc tắt kiểm tra để tăng tỷ lệ thành công.
+A high denial rate may reflect blocked attackers, or broken policies preventing legitimate users from working. Analyze by context without incentivizing alert suppression or disabling checks to boost success rates.
 
-### 36.2. Audit để chứng minh phạm vi, không để sao dữ liệu
+### 36.2. Audit to prove scope, not to duplicate data
 
-Ghi action, resource category, policy version, role/purpose, outcome, nhưng tránh log toàn bộ attribute map nếu chứa customer data. Cần phân quyền truy cập logs và retention phù hợp.
+Record action, resource category, policy version, role/purpose, and outcome, avoiding logging the full attribute map if it contains customer data. Restrict log access and apply appropriate retention.
 
-## 37. Sự cố: policy label sai hoặc PEP bị bypass
+## 37. Incident: wrong policy label or bypassed PEP
 
-Giả sử asset Restricted bị gắn nhầm Internal; endpoint đã trả dữ liệu cho một nhóm lớn. Việc sửa label trong catalog không thu hồi bản JSON đã được gửi.
+Suppose a Restricted asset is mislabeled Internal; an endpoint serves data to a broad group. Fixing the catalog label does not retract JSON payloads already sent.
 
-Một quy trình tham khảo:
+Reference workflow:
 
-1. **Contain:** chặn endpoint/export, thu hồi grant/link, áp rule deny hoặc rollback an toàn.
-2. **Khoanh vùng:** asset/field, label versions, đường API/BI/search/event, cửa sổ thời gian.
-3. **Xác định người nhận thực:** principals, group expansion, external recipients, model provider, file downloads.
-4. **Kiểm tra bản sao:** logs/APM, cache, export, email, chat, warehouse, search index, backup, DLQ.
-5. **Đánh giá tác động C/I/A và nghĩa vụ:** loại dữ liệu, phạm vi, khả năng liên kết, pháp nhân.
-6. **Phối hợp owner và chức năng có thẩm quyền:** Data owner, Security, Privacy/Legal, custodian.
-7. **Xử lý secrets:** nếu credential thật có nguy cơ lộ, đánh giá revoke/rotate theo incident procedure.
-8. **Sửa nguyên nhân:** missing label, policy combining, stale cache, omitted PEP, direct SQL hoặc serializer leak.
-9. **Correction downstream:** xóa/hạn chế bản sao khi có thể, yêu cầu recipient xử lý theo điều kiện.
-10. **Verify:** test negative/positive, audit effective rights và tình trạng dữ liệu ở sink.
-11. **Postmortem:** bổ sung policy tests, CI trigger, metadata owner và monitoring.
+1. **Contain:** block endpoints/exports, revoke grants/links, apply deny rules, or safely roll back.
+2. **Scope:** affected assets/fields, label versions, API/BI/search/event paths, and time window.
+3. **Identify actual recipients:** principals, expanded groups, external recipients, model providers, file downloads.
+4. **Check copies:** logs/APM, caches, exports, emails, chats, warehouses, search indexes, backups, DLQs.
+5. **Assess C/I/A impact and obligations:** data types, scope, linkage risk, legal entities.
+6. **Coordinate owners and authorities:** Data owner, Security, Privacy/Legal, custodians.
+7. **Handle secrets:** if real credentials may be exposed, evaluate revocation/rotation per incident procedures.
+8. **Fix root cause:** missing label, policy combining, stale cache, omitted PEP, direct SQL, or serializer leak.
+9. **Downstream correction:** delete/restrict copies where feasible, request recipient handling per conditions.
+10. **Verify:** negative/positive tests, audit effective rights, and check data states at sinks.
+11. **Postmortem:** add policy tests, CI triggers, metadata owners, and monitoring.
 
-**Đổi nhãn từ Internal lên Restricted không tự làm những người đã tải file quên nội dung**. Báo cáo phải phân biệt phần có bằng chứng khắc phục và phần chưa xác minh.
+**Changing a label from Internal to Restricted does not make people who downloaded the file forget its contents.** Reports must distinguish verified remediation from unverified gaps.
 
-## 38. Tình huống xuyên suốt: hệ thống giao hàng nhiều tenant
+## 38. End-to-end scenario: multi-tenant delivery system
 
-Giả sử doanh nghiệp có nhiều merchant. Một bảng orders chứa:
+Suppose an enterprise has multiple merchants. An `orders` table contains:
 
 ~~~text
 order_ref            INTERNAL
 delivery_status      INTERNAL
 recipient_phone      CONFIDENTIAL
 shipping_address     CONFIDENTIAL
-order_total          CONFIDENTIAL (theo rubric minh họa)
+order_total          CONFIDENTIAL (per illustrative rubric)
 payment_secret       RESTRICTED
 customer_free_text   UNKNOWN_PENDING_REVIEW
 ~~~
 
-### 38.1. Người dùng A — Support
+### 38.1. User A — Support
 
-- Role CUSTOMER_SUPPORT, clearance Confidential.
-- Tenant MERCHANT-07.
-- Có active ticket cho ORD-2048.
-- Purpose HANDLE_ASSIGNED_TICKET.
-- Request VIEW trên portal được quản lý.
+- Role `CUSTOMER_SUPPORT`, Confidential clearance.
+- Tenant `MERCHANT-07`.
+- Has active ticket for `ORD-2048`.
+- Purpose `HANDLE_ASSIGNED_TICKET`.
+- Requests VIEW on the managed portal.
 
-PDP/PEP cho order_ref, status, masked_phone và từ chối payment_secret. Một yêu cầu sang đơn tenant khác bị deny toàn record.
+PDP/PEP permits `order_ref`, `status`, and `masked_phone`, while denying `payment_secret`. A request targeting another tenant’s order is denied at the record level.
 
-### 38.2. Người dùng B — Delivery operator
+### 38.2. User B — Delivery operator
 
-- Role DELIVERY_OPERATOR, clearance Confidential.
-- Được phân công vận đơn ORD-2048 đang active.
-- Purpose FULFILL_ASSIGNED_DELIVERY.
-- Channel APPROVED_DELIVERY_PORTAL.
+- Role `DELIVERY_OPERATOR`, Confidential clearance.
+- Assigned to active shipment `ORD-2048`.
+- Purpose `FULFILL_ASSIGNED_DELIVERY`.
+- Channel `APPROVED_DELIVERY_PORTAL`.
 
-Khi cần giao hàng, có thể được xem tên/phone/address bản rõ trong scope cụ thể; không được xem payment_secret, bulk export hoặc hồ sơ giao dịch khác. Khi hết assignment, quyền bị thu hồi.
+When required for delivery, they may view plaintext name/phone/address within that specific scope; they cannot view `payment_secret`, bulk exports, or other transaction records. Once the assignment ends, permissions are revoked.
 
-### 38.3. Người dùng C — Analyst
+### 38.3. User C — Analyst
 
-- Role APPROVED_OPERATIONS_ANALYST.
-- Purpose DELIVERY_PERFORMANCE_REPORTING.
-- Chỉ cần ngày, vùng và số lượng/tỷ lệ giao.
+- Role `APPROVED_OPERATIONS_ANALYST`.
+- Purpose `DELIVERY_PERFORMANCE_REPORTING`.
+- Needs only dates, regions, and delivery counts/rates.
 
-Cung cấp data mart/aggregate được kiểm tra nhóm nhỏ thay vì raw contact. Không cho underlying raw drill-down nếu thiếu quyền riêng.
+Provide a data mart/aggregate checked for small groups instead of raw contacts. Do not allow underlying raw drill-down without separate authorization.
 
-### 38.4. Người dùng D — Platform administrator
+### 38.4. User D — Platform administrator
 
-Admin có thể quản trị cluster hoặc backup. Không mặc định có purpose xem raw contact qua API support. Nếu sự cố cần truy cập đặc biệt, dùng workflow break-glass được phê duyệt và audit.
+The admin can manage clusters or backups. They do not by default have a purpose to view raw contacts via the support API. If an incident demands special access, use an approved, audited break-glass workflow.
 
-### 38.5. Ba tầng bắt buộc cùng đúng
+### 38.5. Three mandatory layers must all hold
 
-| Tầng | Điều phải đúng | Nếu sai |
+| Layer | What must hold | If wrong |
 |---|---|---|
-| **Record** | Tenant và assignment | Rò thông tin đơn của người khác |
-| **Field** | Nhãn, purpose và output profile | Trả field ngoài nhu cầu |
-| **Operation/channel** | READ/MASK/EXPORT, recipient và time | Tạo bản sao hoặc truyền ra đích trái quyền |
+| **Record** | Tenant and assignment | Leaks other people’s order info |
+| **Field** | Label, purpose, and output profile | Returns unnecessary fields |
+| **Operation/channel** | READ/MASK/EXPORT, recipient, and time | Creates unauthorized copies or external transmissions |
 
-Một clearance Confidential chỉ giải quyết **một phần điều kiện**.
+Confidential clearance satisfies only **one part of the conditions**.
 
-## 39. Anti-pattern cần tránh
+## 39. Anti-patterns to avoid
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Clearance đủ thì đọc mọi record cùng nhãn | Cross-tenant/need-to-know violation | Kiểm tra record/assignment/purpose |
-| Role=ADMIN tự bỏ kiểm soát | Quyền tập trung, dễ lạm dụng | SoD, admin boundary, break-glass |
-| Label từ request client | Label spoofing | Catalog/record metadata authoritative |
-| Missing label → Public | Rò field chưa phân loại | Unknown/deny/review |
-| Nhãn tạo thứ tự đơn giản cho mọi tag | Đọc chéo compartment | Compartment policy riêng |
-| Confidential được READ nghĩa được EXPORT | Copy lượng lớn không cần | Action-specific policy |
-| UI ẩn field, API vẫn trả raw | Dữ liệu đã tới client | Server-side PEP + DTO |
-| Chỉ áp PDP trên một controller | Batch/GraphQL/export bypass | Enforcement coverage nhiều paths |
-| PDP Permit nhưng PEP không thực thi MASK | Lộ bản rõ | Obligation verification |
-| Cho filter/sort trên field ẩn | Suy dữ liệu gián tiếp | Action-level authorization |
-| SELECT * rồi xóa vài field | Overfetch vào bộ nhớ/log/cache | Projection ở nguồn |
-| Cache Permit không hết hạn | Quyền đã thu hồi vẫn có hiệu lực | TTL/invalidation/revalidation |
-| Data analyst tự hạ label report | Declassification sai thẩm quyền | Output assessment + approval |
-| Hạ nhãn nguồn để chia sẻ | Mở quyền toàn bộ dataset | Controlled projection/share |
-| Classifier chắc chắn = nhãn đúng | False negatives bị công bố | Review/uncertainty/default deny |
-| Dùng hashing làm dữ liệu vô danh | Linkability, mapping còn tồn | Đánh giá output/recipient |
-| Topic nội bộ được phát full entity | Mọi consumer có dữ liệu thừa | Event schema tối thiểu |
-| RAG lọc sau khi đưa vào LLM | Model đã nhận dữ liệu trái quyền | ACL trước retrieval/context |
-| Policy test pass là tất cả path an toàn | Có thể thiếu PEP | E2E sink/export/GraphQL tests |
-| Log attribute map có raw phone | Audit thành kênh rò | Metadata-only audit |
-| Dùng retention từ label tự động | Giữ thừa/xóa sai nghĩa vụ | Lifecycle theo purpose |
-| Thu hồi ACL coi là xóa | File/download/backup còn | Lineage và copy tracking |
-| Restore ACL cũ | Mở quyền đã bị thu hồi | Revalidate after restore |
-| Mass assignment vào entity | Bypass field UPDATE rules | Input DTO, allowlist, validation |
-| JIT không có expiry | Quyền tạm thành thường trực | Scope, TTL, approval/audit |
+| Sufficient clearance reads all matching records | Cross-tenant/need-to-know violation | Check record/assignment/purpose |
+| `Role=ADMIN` bypasses controls | Concentrated privilege, easy abuse | SoD, admin boundaries, break-glass |
+| Labels taken from client requests | Label spoofing | Authoritative catalog/record metadata |
+| Missing label → Public | Unclassified fields leaked | Unknown/deny/review |
+| Labels linearly ordered across all tags | Cross-compartment reads | Dedicated compartment policies |
+| Confidential READ implies EXPORT | Unneeded bulk copying | Action-specific policies |
+| UI hides fields while API returns raw | Data already reached client | Server-side PEP + DTOs |
+| PDP applied to only one controller | Batch/GraphQL/export bypasses | Enforcement coverage across paths |
+| PDP Permits while PEP skips MASK | Plaintext leaked | Obligation verification |
+| Allowing filter/sort on hidden fields | Indirect data inference | Action-level authorization |
+| `SELECT *` then stripping a few fields | Overfetching into memory/logs/caches | Source-side projection |
+| Non-expiring Permit caches | Revoked rights stay active | TTL/invalidation/revalidation |
+| Data analyst downgrades report labels | Unauthorized declassification | Output assessment + approval |
+| Downgrading source label to share | Opens entire dataset | Controlled projections/shares |
+| High classifier confidence = right label | False negatives published | Review/uncertainty/default deny |
+| Treating hashing as anonymization | Linkability, mappings still exist | Assess output/recipients |
+| Internal topic receives full entities | Every consumer gets excess data | Minimal event schemas |
+| RAG filters after feeding the LLM | Model already saw unauthorized data | Pre-retrieval/context ACLs |
+| Passing policy tests = all paths safe | PEPs might be missing | E2E sink/export/GraphQL tests |
+| Logging attribute maps with raw phones | Audits become leak channels | Metadata-only audits |
+| Deriving retention automatically from labels | Excess retention or wrong deletion | Purpose-based lifecycles |
+| Treating ACL revocation as deletion | Files/downloads/backups remain | Lineage and copy tracking |
+| Restoring old ACLs | Reopens revoked permissions | Revalidate after restore |
+| Mass assignment into entities | Bypasses field UPDATE rules | Input DTOs, allowlists, validation |
+| JIT without expiration | Temporary rights become permanent | Scope, TTL, approval/audit |
 
-## 40. Bài tập tình huống
+## 40. Scenario exercises
 
-### Tình huống A — Clearance đủ, tenant sai
+### Scenario A — Sufficient clearance, wrong tenant
 
-Một nhân viên support có clearance Confidential. Người này đổi order ID trong URL sang đơn thuộc merchant khác và API trả recipient_phone masked.
+A support agent holds Confidential clearance. They change the order ID in the URL to an order belonging to another merchant and the API returns a masked `recipient_phone`.
 
-**Câu hỏi:** Vì sao vẫn sai?
+**Question:** Why is this still wrong?
 
-**Gợi ý:** Clearance và masking không thay tenant/record authorization. Sai tenant phải deny toàn bản ghi, không tiết lộ sự tồn tại hoặc một phần dữ liệu.
+**Hint:** Clearance and masking do not replace tenant/record authorization. Wrong tenants must deny the entire record without disclosing existence or partial data.
 
-### Tình huống B — Compartment khác nhau
+### Scenario B — Different compartments
 
-Người dùng có clearance Restricted ở HR. Một file Restricted thuộc compartment PAYMENTS được chia sẻ bằng link mà người đó truy cập được.
+A user holds Restricted clearance in HR. A Restricted file belonging to the PAYMENTS compartment is shared via a link they can access.
 
-**Câu hỏi:** ABAC cần thêm gì?
+**Question:** What does ABAC need to add?
 
-**Gợi ý:** Compartment membership, need-to-know, purpose, recipient/link permissions và kiểm tra effective ACL; Restricted level không đủ.
+**Hint:** Compartment membership, need-to-know, purpose, recipient/link permissions, and checking effective ACLs; Restricted level alone is insufficient.
 
-### Tình huống C — Label do client gửi
+### Scenario C — Client-sent label
 
-Mobile app gửi resource_label=INTERNAL cùng request tải payment report. API tin label đó dù catalog ghi RESTRICTED.
+A mobile app sends `resource_label=INTERNAL` with a payment report download request. The API trusts that label even though the catalog records RESTRICTED.
 
-**Câu hỏi:** Lỗi ở đâu?
+**Question:** Where is the flaw?
 
-**Gợi ý:** Trust boundary. Resource label authoritative phải lấy từ catalog/record metadata do server kiểm soát, không tin giá trị client.
+**Hint:** Trust boundary. Authoritative resource labels must come from server-controlled catalogs/record metadata, never trusting client values.
 
-### Tình huống D — Masking là obligation nhưng PEP bỏ qua
+### Scenario D — Masking is an obligation, but PEP ignores it
 
-PDP trả PermitWithObligations(MASK_LAST_4), service không kiểm tra obligation rồi serialize raw entity.
+The PDP returns `PermitWithObligations(MASK_LAST_4)`, while the service skips checking obligations and serializes the raw entity.
 
-**Câu hỏi:** Sửa ở thành phần nào?
+**Question:** Which component must be fixed?
 
-**Gợi ý:** PEP phải chọn query/DTO, thực thi mask, validate output, và deny/fail-safe nếu không thể hoàn thành obligation.
+**Hint:** The PEP must select the query/DTO, execute masking, validate the output, and deny/fail-safe if unable to fulfill obligations.
 
-### Tình huống E — Filter theo trường ẩn
+### Scenario E — Filtering on hidden fields
 
-Một dashboard không hiển thị risk_score nhưng cho filter risk_score > 90 và COUNT kết quả.
+A dashboard hides `risk_score` yet allows filtering `risk_score > 90` and counting results.
 
-**Câu hỏi:** Quyền READ đã đủ chưa?
+**Question:** Is READ permission sufficient?
 
-**Gợi ý:** Không. FILTER/COUNT là operations có thể tiết lộ thông tin; cần policy riêng và inference review.
+**Hint:** No. FILTER/COUNT are operations that can disclose information; they require separate policies and inference review.
 
-### Tình huống F — Nhãn mới khi schema thay đổi
+### Scenario F — New label on schema change
 
-Bảng orders thêm identity_document. API trả entity trực tiếp nên field này xuất hiện dù PDP chỉ biết các field cũ.
+The `orders` table adds `identity_document`. The API serializes the entity directly, exposing the new field even though the PDP only knows the old fields.
 
-**Câu hỏi:** Cần phòng vệ gì?
+**Question:** What defenses are needed?
 
-**Gợi ý:** Deny unlisted fields, DTO/field allowlist, schema diff review, versioned labels và E2E API tests.
+**Hint:** Deny unlisted fields, DTO/field allowlists, schema diff reviews, versioned labels, and E2E API tests.
 
-### Tình huống G — Group có guest
+### Scenario G — Group containing guests
 
-Một file Confidential chia sẻ với nhóm “Operations”. Sau đó nhóm được thêm guest, nhưng ACL file không đổi.
+A Confidential file is shared with the “Operations” group. Later, guests are added to the group while the file’s ACL stays unchanged.
 
-**Câu hỏi:** Quyết định share có còn tương đương?
+**Question:** Is the sharing decision still equivalent?
 
-**Gợi ý:** Effective recipients đã đổi. Cần group membership drift monitoring, review và thu hồi/thu hẹp quyền tùy policy.
+**Hint:** Effective recipients changed. Group membership drift monitoring, reviews, and revocation/narrowing per policy are required.
 
-### Tình huống H — RAG nhiều tenant
+### Scenario H — Multi-tenant RAG
 
-Chatbot lấy 30 tài liệu từ vector index, trong đó có một tài liệu tenant khác; nó đưa cả 30 vào LLM rồi xóa citation không hợp lệ khi trả lời.
+A chatbot retrieves 30 documents from a vector index, including one from another tenant; it passes all 30 to the LLM and strips unauthorized citations when answering.
 
-**Câu hỏi:** ABAC nên áp ở đâu?
+**Question:** Where should ABAC be enforced?
 
-**Gợi ý:** ACL/tenant/label trước retrieval và trước context assembly; kiểm tra lại quyền doc, tool và output. Lọc citation cuối không thu hồi nội dung model đã thấy.
+**Hint:** ACL/tenant/labels before retrieval and before context assembly; re-check document, tool, and output permissions. Filtering final citations does not retract content the model already saw.
 
-### Tình huống I — Export từ người có quyền xem
+### Scenario I — Export by a user with view rights
 
-Support agent có active ticket hợp lệ, dùng API export tải danh sách số điện thoại của toàn merchant.
+A support agent with a valid active ticket uses an export API to download phone numbers for an entire merchant.
 
-**Câu hỏi:** Điều kiện nào thiếu?
+**Question:** What condition is missing?
 
-**Gợi ý:** Export là action riêng, cần volume/purpose/recipient/record scope/approval và retention. VIEW một số đơn không cấp quyền bulk.
+**Hint:** Export is a separate action requiring volume/purpose/recipient/record scope/approval and retention. VIEW on a few orders does not grant bulk permissions.
 
-### Tình huống J — Dữ liệu đã xóa quay lại
+### Scenario J — Deleted data returning
 
-Một data engineer rebuild search index bằng event archive cũ, làm xuất hiện record đã xóa theo quy trình hợp lệ.
+A data engineer rebuilds a search index using an old event archive, resurrecting a record validly deleted through the proper workflow.
 
-**Câu hỏi:** ABAC và lifecycle phải phối hợp ra sao?
+**Question:** How should ABAC and lifecycle coordinate?
 
-**Gợi ý:** Revalidate deletion state và retention khi replay; áp label/quyền hiện hành trước khi index và công bố.
+**Hint:** Revalidate deletion state and retention during replay; apply current labels/permissions before indexing and publishing.
 
-### Tình huống K — Policy service không trả lời
+### Scenario K — Policy service unreachable
 
-PDP timeout, developer đề nghị “tạm cho qua nếu role là ADMIN” để không ảnh hưởng vận hành.
+The PDP times out, and a developer proposes “temporarily letting requests through if role is ADMIN” to avoid disrupting operations.
 
-**Câu hỏi:** Có phù hợp fail-safe không?
+**Question:** Is that an appropriate fail-safe?
 
-**Gợi ý:** Không mặc định. Cần degraded mode được phê duyệt, thường deny/hold hoặc cached scoped decision còn hiệu lực, không mở raw không xác minh.
+**Hint:** Not by default. An approved degraded mode is needed—typically deny/hold or valid scoped cached decisions—never opening unverified raw access.
 
-### Tình huống L — Báo cáo đã tổng hợp
+### Scenario L — Aggregated report
 
-Analyst tạo số lượng đơn theo khu vực rất nhỏ và tự đổi label xuống Public vì đã xóa số điện thoại.
+An analyst produces order counts across very small regions and downgrades the label to Public because phone numbers were removed.
 
-**Câu hỏi:** Declassification nên diễn ra thế nào?
+**Question:** How should declassification occur?
 
-**Gợi ý:** Đánh giá output thực, nhóm nhỏ, linkability, purpose, recipients, C/I/A và approver; nguồn vẫn giữ nhãn gốc.
+**Hint:** Evaluate actual output, small groups, linkability, purpose, recipients, C/I/A, and an approver; the source retains its original label.
 
-## 41. Checklist triển khai ABAC theo label
+## 41. Label-based ABAC implementation checklist
 
-### 41.1. Governance và metadata
+### 41.1. Governance and metadata
 
-- [ ] Có taxonomy nhãn được duyệt, định nghĩa mức và compartments.
-- [ ] Có inventory/owner của các asset và critical fields.
-- [ ] Có label, source, version, effective label và trạng thái Unknown.
-- [ ] C/I/A và obligation tags được đánh giá riêng.
-- [ ] Có quy trình thay đổi/hạ nhãn với approval và evidence.
-- [ ] Derived datasets và exports có lineage và output label review.
-- [ ] Role, clearance, purpose và assignment lấy từ nguồn đáng tin.
-- [ ] Có policy version, owner, reviewer và change triggers.
+- [ ] Approved label taxonomy defining levels and compartments.
+- [ ] Asset and critical-field inventory/owners established.
+- [ ] Labels, sources, versions, effective labels, and Unknown states tracked.
+- [ ] C/I/A and obligation tags evaluated separately.
+- [ ] Label change/downgrade workflow with approvals and evidence.
+- [ ] Derived datasets and exports have lineage and output label reviews.
+- [ ] Roles, clearances, purposes, and assignments fetched from trusted sources.
+- [ ] Policy versions, owners, reviewers, and change triggers defined.
 
-### 41.2. Authorization và enforcement
+### 41.2. Authorization and enforcement
 
-- [ ] PDP quyết định theo subject/resource/action/environment/recipient/purpose.
-- [ ] Record scope kiểm tra tenant, owner, active assignment/relationship.
-- [ ] Field scope kiểm tra classification, compartments và need-to-know.
-- [ ] Quyền READ/UPDATE/SEARCH/FILTER/SORT/EXPORT/SHARE/UNMASK tách biệt.
-- [ ] Không dùng label thấp hoặc role cao làm quyền toàn cục.
-- [ ] PEP có ở API, query, export, GraphQL, BI và event paths liên quan.
-- [ ] Obligations như MASK/OMIT/AUDIT được PEP thực thi và kiểm chứng.
-- [ ] Unknown/NotApplicable/Indeterminate không tự thành Permit.
-- [ ] Không tin client header về role, label, purpose hoặc tenant.
-- [ ] DTO và input schema dùng allowlist; không map raw entity tự do.
-- [ ] Có kiểm soát mass assignment và broken object/property-level authorization.
-- [ ] Search/filter/count không làm lộ field ẩn ngoài quyền.
-- [ ] Có break-glass/JIT scope, expiry, audit và hậu kiểm khi cần.
+- [ ] PDP evaluates subject/resource/action/environment/recipient/purpose.
+- [ ] Record scope checks tenant, owner, and active assignments/relationships.
+- [ ] Field scope checks classification, compartments, and need-to-know.
+- [ ] READ/UPDATE/SEARCH/FILTER/SORT/EXPORT/SHARE/UNMASK permissions separated.
+- [ ] Low labels or senior roles never act as global permissions.
+- [ ] PEPs present across relevant APIs, queries, exports, GraphQL, BI, and event paths.
+- [ ] Obligations such as MASK/OMIT/AUDIT enforced and verified by PEPs.
+- [ ] Unknown/NotApplicable/Indeterminate never convert into Permit.
+- [ ] Client headers for roles, labels, purposes, or tenants are never trusted.
+- [ ] DTOs and input schemas use allowlists; no free raw entity mapping.
+- [ ] Mass assignment and broken object/property-level authorization controlled.
+- [ ] Search/filter/count do not disclose hidden out-of-scope fields.
+- [ ] Break-glass/JIT has scope, expiry, audit, and post-review where needed.
 
-### 41.3. Vận hành và vòng đời
+### 41.3. Operations and lifecycle
 
-- [ ] Cache xét principal/tenant/profile/policy version và revocation.
-- [ ] Quyền thay đổi khi group/assignment/label thay đổi được đánh giá lại.
-- [ ] Audit ghi metadata cần thiết, không raw secrets/personal data.
-- [ ] Logs/APM/CI không bypass masking hoặc tạo bản sao không được phép.
-- [ ] Event/webhook chỉ gửi fields consumer thực sự cần và được phép.
-- [ ] AI/RAG áp ACL/label trước retrieval/model context.
-- [ ] Quarantine, search index, BI, export và test copies có nhãn/quyền tương ứng.
-- [ ] Retention và deletion theo mục đích/nghĩa vụ, không suy từ clearance.
-- [ ] Replay/restore tái áp xóa, nhãn và quyền hiện hành.
-- [ ] Có monitoring PDP/PIP failures, unmask, export và drift.
-- [ ] Có test unit PDP, integration PEP, E2E và negative scenarios.
-- [ ] Có quy trình phản ứng sự cố khi label sai hoặc policy bị bypass.
+- [ ] Caches key on principal/tenant/profile/policy version and handle revocation.
+- [ ] Permissions re-evaluated when groups/assignments/labels change.
+- [ ] Audits log required metadata without raw secrets/personal data.
+- [ ] Logs/APM/CI do not bypass masking or create unauthorized copies.
+- [ ] Events/webhooks send only fields consumers genuinely need and are allowed.
+- [ ] AI/RAG enforces ACLs/labels before retrieval/model context.
+- [ ] Quarantine, search indexes, BI, exports, and test copies carry matching labels/permissions.
+- [ ] Retention and deletion follow purpose/obligations, never inferred from clearance.
+- [ ] Replay/restore reapplies deletions, current labels, and current permissions.
+- [ ] Monitoring tracks PDP/PIP failures, unmasks, exports, and drift.
+- [ ] PDP unit tests, PEP integration tests, E2E, and negative scenarios exist.
+- [ ] Incident response procedure exists for wrong labels or bypassed policies.
 
 ---
 
-**Điểm cần ghi nhớ:** **ABAC theo label** sử dụng **classification label như một thuộc tính trong quyết định cấp quyền**, kết hợp với **clearance, compartments, role, tenant, record relationship, purpose, action, recipient và ngữ cảnh**. Nhãn không phải quyền; clearance đủ không đồng nghĩa need-to-know; role cao không vượt tenant; việc ẩn field ở UI không ngăn dữ liệu đã đi qua API. Hệ thống phải có **PDP/PIP/PAP/PEP đáng tin, default deny, field/row projection, obligations được thực thi và kiểm thử trên mọi đường phát hành**, cùng governance cho label changes và emergency access. Quyền truy cập chỉ là một phần vòng đời: log, index, export, backup, AI provider và các bản sao downstream vẫn phải được quản lý bằng **classification, minimization, retention và deletion**.
-
+**Key takeaway:** **Label-based ABAC** uses **classification labels as one attribute in authorization decisions**, combined with **clearances, compartments, roles, tenants, record relationships, purposes, actions, recipients, and context**. Labels are not permissions; sufficient clearance does not mean need-to-know; senior roles do not cross tenants; hiding fields in the UI does not stop data already sent by APIs. Systems require **trusted PDP/PIP/PAP/PEP components, default deny, field/row projections, enforced obligations, and tests across every release path**, alongside governance for label changes and emergency access. Access rights are only part of the lifecycle: logs, indexes, exports, backups, AI providers, and downstream copies must still be governed through **classification, minimization, retention, and deletion**.

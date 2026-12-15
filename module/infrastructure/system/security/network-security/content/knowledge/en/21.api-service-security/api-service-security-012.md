@@ -1,15 +1,15 @@
-# Giới hạn phương thức HTTP và content type để bảo vệ API và network service
+# Restricting HTTP Methods and Content Types to Protect APIs and Network Services
 
-## 1. Vấn đề: một API không nên chấp nhận mọi cách gửi request
+## 1. The Problem: An API Should Not Accept Arbitrary Request Shapes
 
-Một API nghiệp vụ có thể chỉ cần **`GET /orders/{id}`** để đọc đơn hàng và **`POST /orders`** để tạo đơn hàng. Nếu hệ thống còn nhận các phương thức không dùng tới, chấp nhận bất kỳ định dạng body nào hoặc để reverse proxy và backend hiểu request khác nhau, bề mặt tấn công và nguy cơ lỗi vận hành sẽ tăng lên.
+A business API might need only **`GET /orders/{id}`** to read orders and **`POST /orders`** to create them. If the system continues accepting unused HTTP methods, arbitrary request body formats, or lets reverse proxies and backends interpret requests differently, attack surface and operational risk grow.
 
-Hai trục kiểm soát đơn giản nhưng rất quan trọng:
+Two straightforward yet vital control axes:
 
-1. **HTTP method allowlist:** đối với **mỗi route/resource**, phương thức nào thực sự được hỗ trợ và được phép? `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` hay phương thức khác?
-2. **Media type allowlist:** với từng phương thức có request body, backend chấp nhận **`Content-Type`** nào, sẽ parse nội dung bằng cơ chế nào và kiểm tra schema ra sao? Với response, client yêu cầu kiểu dữ liệu nào qua **`Accept`**?
+1. **HTTP method allowlist:** for **each route/resource**, which methods are actually supported and permitted? `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, or others?
+2. **Media type allowlist:** for each method carrying a request body, which **`Content-Type`** values does the backend accept, how is content parsed, and how is schema validated? For responses, which types can clients negotiate via **`Accept`**?
 
-Ví dụ thiết kế:
+Design example:
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -21,148 +21,148 @@ Authorization: Bearer <redacted-token>
 {"itemCode":"ABC-001","quantity":2}
 ```
 
-Một API tạo đơn hàng có thể chấp nhận request này **nếu token được xác minh, người dùng có quyền, JSON đúng schema và trạng thái nghiệp vụ hợp lệ**. Nhưng cùng route không nhất thiết phải chấp nhận `PUT`, `TRACE`, `application/xml` hoặc body có kiểu dữ liệu không khai báo.
+An order-creation API can accept this request **if the token verifies, the user is authorized, JSON matches schema, and business state allows it**. Yet that same route does not need to accept `PUT`, `TRACE`, `application/xml`, or undeclared body types.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, giới hạn HTTP methods/content types liên hệ với **WAF, reverse proxy, API gateway, TLS, firewall/segmentation, IDS/IPS, NAC, VPN và mô hình hóa mối đe dọa**. Đây là phòng vệ ở **tầng HTTP/API**: TLS bảo vệ kênh, firewall kiểm soát reachability, còn application/gateway phải hiểu và thực thi **ngữ nghĩa request**.
+In the **SECURITY_NETWORK_SECURITY** module, HTTP method/content-type controls connect with **WAFs, reverse proxies, API gateways, TLS, firewalls/segmentation, IDS/IPS, NAC, VPNs, and threat modeling**. This is **HTTP/API-layer** defense: TLS secures the channel, firewalls control reachability, and the app/gateway must understand and enforce **request semantics**.
 
-> **Nguyên tắc:** Chấp nhận **chỉ những phương thức và media types đã được thiết kế**, xác thực/ủy quyền cho từng thao tác, parse dữ liệu một cách nhất quán từ edge đến backend. Method và Content-Type **không phải bằng chứng danh tính**, cũng không thay thế kiểm tra dữ liệu sau khi parse.
+> **Principle:** Accept **only designed methods and media types**, authenticate/authorize every operation, and parse data consistently from edge to backend. Method and `Content-Type` **are neither proof of identity** nor substitutes for post-parse data validation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích method semantics, **safe**, **idempotent** và rủi ro method override.
-- Phân biệt **`Content-Type`, `Accept`, `Content-Encoding`, `415`, `406`, `405` và `501`**.
-- Thiết kế allowlist **theo route + method + request media type + response representation**, không chỉ theo domain.
-- Phát hiện khác biệt giữa **CDN/WAF, gateway, reverse proxy và backend** về method, headers và parser.
-- Áp chính sách cho **JSON, XML, form, multipart, PATCH, GraphQL/gRPC** với các giới hạn đúng ngữ cảnh.
-- Viết kế hoạch kiểm thử, ghi log, rollout và ứng phó sự cố mà không làm gián đoạn traffic hợp lệ.
+- Explain method semantics, **safe**, **idempotent**, and method-override risks.
+- Distinguish **`Content-Type`, `Accept`, `Content-Encoding`, `415`, `406`, `405`, and `501`**.
+- Design allowlists **per route + method + request media type + response representation**, rather than domain-wide.
+- Spot discrepancies across **CDN/WAF, gateway, reverse proxy, and backend** in methods, headers, and parsers.
+- Apply context-appropriate policies for **JSON, XML, forms, multipart, `PATCH`, GraphQL/gRPC**.
+- Build test plans, logging, rollouts, and incident responses without disrupting legitimate traffic.
 
-## 2. HTTP method không phải quyền truy cập
+## 2. HTTP Method Is Not Access Permission
 
-**HTTP method** mô tả **ngữ nghĩa mong muốn** của thao tác với target resource. Trong HTTP request, token method đi kèm URI, version hoặc pseudo-headers tùy phiên bản HTTP.
+An **HTTP method** describes the **intended semantics** of an operation against a target resource. In HTTP requests, method tokens accompany URIs, versions, or pseudo-headers depending on HTTP version.
 
-Một **method allowlist** trả lời: “Endpoint có triển khai và cho phép xử lý phương thức này hay không?” **Authentication/authorization** trả lời câu hỏi khác: “Principal cụ thể này có được thực hiện thao tác đó trên đối tượng đó không?”
+A **method allowlist** answers: "Does this endpoint implement and permit this method?" **Authentication/authorization** answers a different question: "May this specific principal perform that operation on this specific object?"
 
-Ví dụ:
+Example:
 
 ```text
 Method:     DELETE
 Target:     /api/v1/orders/42
 Principal:  user-123
 
-Method policy:    DELETE /api/v1/orders/{id} được định nghĩa
-Authentication:   token hợp lệ?
-Authorization:    user-123 có quyền xóa order 42?
-Business rule:    order 42 ở trạng thái cho phép xóa?
+Method policy:    DELETE /api/v1/orders/{id} is defined
+Authentication:   valid token?
+Authorization:    may user-123 delete order 42?
+Business rule:    is order 42 in a deletable state?
 ```
 
-Việc endpoint hỗ trợ `DELETE` **không có nghĩa** mọi người dùng được xóa; ngược lại, một admin có quyền quản trị **không khiến** một route vốn không hỗ trợ `TRACE` trở thành hợp lệ.
+Supporting `DELETE` on an endpoint **does not mean** every user may delete; conversely, an admin holding full privileges **does not make** an unsupported `TRACE` route valid.
 
-### 2.1. Các lớp quyết định cần tách
+### 2.1. Decision Layers to Separate
 
-| Lớp | Câu hỏi | Ví dụ kiểm soát |
+| Layer | Question | Control Example |
 |---|---|---|
-| Network/firewall | request có thể tới gateway không? | TCP/443, private route, egress restrictions |
-| TLS | endpoint có được xác minh và đường truyền được bảo vệ không? | certificate, SNI, TLS version |
-| HTTP parser/router | method, path, headers và framing hợp lệ không? | strict parser, route matching |
-| Method allowlist | route này hỗ trợ method nào? | `GET`/`POST` trên resource đã chỉ định |
-| Media type policy | request body dùng định dạng nào? | `application/json` hoặc patch media type |
-| Authentication | ai đang gửi request? | OIDC, mTLS, session, API key |
-| Authorization | họ được làm gì với tài nguyên nào? | role/scope/tenant/object-level policy |
-| Validation/business | body và trạng thái nghiệp vụ có hợp lệ không? | schema, constraints, invariants |
-| Observability | quyết định được ghi nhận ra sao? | request ID, normalized method, route, status |
+| Network/firewall | Can the request reach the gateway? | TCP/443, private routes, egress limits |
+| TLS | Is the endpoint verified and transit protected? | Certificates, SNI, TLS version |
+| HTTP parser/router | Are method, path, headers, and framing valid? | Strict parser, route matching |
+| Method allowlist | Which methods does this route support? | `GET`/`POST` on designated resource |
+| Media type policy | Which format does the request body use? | `application/json` or patch media type |
+| Authentication | Who sent the request? | OIDC, mTLS, session, API key |
+| Authorization | What may they do to which resource? | Role/scope/tenant/object-level policy |
+| Validation/business | Are body and business state valid? | Schema, constraints, invariants |
+| Observability | How are decisions recorded? | Request ID, normalized method, route, status |
 
-**Không giao toàn bộ quyền truy cập cho WAF chỉ vì WAF đã giới hạn phương thức.** Application vẫn là nơi kiểm tra business authorization và thao tác trên dữ liệu cụ thể.
+**Never delegate access control solely to a WAF just because it filters HTTP methods.** The application must still enforce business authorization and data checks.
 
-## 3. Ý nghĩa các HTTP methods thường gặp
+## 3. Semantics of Common HTTP Methods
 
-| Method | Mục đích thường gặp | Safe theo HTTP semantics? | Idempotent theo HTTP semantics? | Lưu ý bảo mật |
+| Method | Typical Purpose | Safe per HTTP Semantics? | Idempotent per HTTP Semantics? | Security Notes |
 |---|---|---|---|---|
-| **GET** | đọc representation | có | có | không tạo side effect do người dùng yêu cầu; không đặt bí mật vào query |
-| **HEAD** | lấy metadata response giống GET nhưng không có response content | có | có | framework có thể tự hỗ trợ HEAD cho GET |
-| **OPTIONS** | tìm thông tin về lựa chọn giao tiếp; thường dùng CORS preflight | có | có | cần scoped CORS policy, không biến thành bypass |
-| **TRACE** | message loop-back chẩn đoán | có theo semantics chuẩn | có | thường không cần ở public API; cân nhắc tắt để tránh phản chiếu dữ liệu nhạy cảm |
-| **POST** | xử lý request theo semantics của resource | không mặc định | không mặc định | tạo/đổi trạng thái; cần AuthZ, CSRF khi áp dụng, idempotency |
-| **PUT** | tạo/thay representation tại target URI theo semantics | không | có | không cho phép ghi tùy ý ở mọi URI; validate toàn bộ object |
-| **DELETE** | yêu cầu xóa liên kết của target resource | không | có | vẫn có thể gây side effect nghiệp vụ; cần quyền và audit |
-| **PATCH** | áp một tập thay đổi lên resource | không | không mặc định | media type patch document phải được thỏa thuận và kiểm tra |
-| **CONNECT** | thiết lập tunnel tới đích theo request-target/semantics được hỗ trợ | không | không | đặc biệt nhạy cảm ở proxy; không bật mặc định cho API business |
-| **Extension methods** | WebDAV hoặc giao thức mở rộng | phụ thuộc định nghĩa | phụ thuộc định nghĩa | chỉ cho khi một ứng dụng cần và các tầng hỗ trợ đúng |
+| **GET** | Read representation | Yes | Yes | No user-requested state changes; keep secrets out of query strings |
+| **HEAD** | Retrieve response metadata like GET without response content | Yes | Yes | Frameworks may auto-enable HEAD for GET routes |
+| **OPTIONS** | Query communication options; commonly CORS preflight | Yes | Yes | Scoped CORS policy needed; never turn into a bypass |
+| **TRACE** | Diagnostic message loop-back | Yes per spec | Yes | Rarely needed on public APIs; consider disabling to prevent reflecting sensitive data |
+| **POST** | Process request per target resource semantics | Not by default | Not by default | Creates/changes state; needs AuthZ, CSRF where relevant, idempotency |
+| **PUT** | Create/replace representation at target URI | No | Yes | Disallow arbitrary writes to arbitrary URIs; validate entire object |
+| **DELETE** | Request removal of target resource association | No | Yes | Still causes business side effects; requires auth and auditing |
+| **PATCH** | Apply a set of changes to a resource | No | Not by default | Patch document media type must be agreed and validated |
+| **CONNECT** | Establish tunnel to target per supported semantics | No | No | Sensitive on proxies; never enable by default on business APIs |
+| **Extension methods** | WebDAV or extended protocols | Depends on definition | Depends on definition | Allow only when explicitly needed and properly supported across layers |
 
-**Safe/idempotent là thuộc tính ngữ nghĩa của method**, không phải cam kết implementation không có bug. Một `GET` thực hiện chuyển tiền là **thiết kế sai**; một `PUT` có thể phát sinh log/audit mỗi lần thực hiện, nhưng ý nghĩa trạng thái mong muốn của request vẫn là idempotent theo HTTP.
+**Safe/idempotent are semantic properties**, not bug-free implementation guarantees. A `GET` transferring money is **broken design**; a `PUT` may emit audit logs on every call while its intended state effect remains idempotent per HTTP.
 
-### 3.1. Safe không đồng nghĩa vô hại trước DoS
+### 3.1. Safe Does Not Mean DoS-Proof
 
-Một `GET` trả về dữ liệu lớn, thực thi tìm kiếm tốn CPU hoặc quét bảng chưa có index vẫn có thể gây quá tải. Vì vậy phương thức safe vẫn cần **authorization, pagination, query limits, rate limits và resource budgets**.
+A `GET` returning huge datasets, running CPU-heavy searches, or scanning unindexed tables can still exhaust resources. Safe methods still need **authorization, pagination, query limits, rate limits, and resource budgets**.
 
-### 3.2. Idempotent không có nghĩa mọi retry đều an toàn
+### 3.2. Idempotent Does Not Mean Every Retry Is Safe
 
-Idempotence mô tả **tác động dự kiến của nhiều request giống nhau so với một request** trong semantics. Trong hệ thống phân tán:
+Idempotency describes the **intended resource state effect of multiple identical requests vs. one**. In distributed systems:
 
-- Proxy có thể retry khi upstream timeout.
-- Một request có thể đã thực thi nhưng response bị mất.
-- Application có thể gửi email, phát event hoặc trigger workflow ngoài thiết kế idempotent.
+- Proxies may retry on upstream timeouts.
+- A request may execute while its response drops in transit.
+- Apps may send emails, emit events, or trigger non-idempotent side workflows.
 
-Với nghiệp vụ tạo đơn/thu tiền qua `POST`, cần cơ chế như **idempotency key, ràng buộc principal và payload, lưu kết quả và xử lý đồng thời** nếu muốn retry an toàn; đừng kỳ vọng `POST` tự có thuộc tính này.
+For `POST` operations creating orders or charging cards, add **idempotency keys bound to principal and payload, stored results, and concurrency locks** if safe retries are required—never expect `POST` to provide that automatically.
 
-## 4. Thiết kế allowlist theo route, không phải “GET và POST toàn site”
+## 4. Design Allowlists per Route, Not "Site-Wide GET and POST"
 
-Chính sách chung như “chỉ cho GET/POST vào mọi đường dẫn” có thể là baseline đơn giản, nhưng thường **quá rộng ở route đọc** và **quá hẹp ở route thực sự cần PUT/PATCH/DELETE**.
+Blanket rules like "allow GET/POST on every path" look simple, yet are often **too broad on read-only routes** and **too restrictive on routes legitimately needing `PUT`/`PATCH`/`DELETE`**.
 
-Mẫu mapping:
+Mapping template:
 
-| Route | Methods cho phép | Request Content-Type | Response type chính | Quyền bắt buộc |
+| Route | Allowed Methods | Request `Content-Type` | Primary Response Type | Required Permissions |
 |---|---|---|---|---|
-| `/api/v1/products` | `GET`, có thể `HEAD` | không cần request body | `application/json` | read-public hoặc policy tương ứng |
+| `/api/v1/products` | `GET`, optionally `HEAD` | No request body | `application/json` | Public-read or matching policy |
 | `/api/v1/orders` | `POST` | `application/json` | `application/json` | `orders:create` |
-| `/api/v1/orders/{id}` | `GET`, `HEAD`, `PATCH` | PATCH: `application/merge-patch+json` | `application/json` | read/update + object ownership |
+| `/api/v1/orders/{id}` | `GET`, `HEAD`, `PATCH` | PATCH: `application/merge-patch+json` | `application/json` | Read/update + object ownership |
 | `/api/v1/files` | `POST` | `multipart/form-data` | `application/json` | `files:upload` |
-| `/api/v1/status` | `GET` hoặc `HEAD` | không | `application/json` | hạn chế theo mạng/role nếu nội bộ |
-| `/api/v1/admin/reindex` | `POST` | `application/json` hoặc rỗng theo contract | `application/json` | admin + MFA/step-up nếu yêu cầu |
+| `/api/v1/status` | `GET` or `HEAD` | None | `application/json` | Network/role-restricted if internal |
+| `/api/v1/admin/reindex` | `POST` | `application/json` or empty per contract | `application/json` | Admin + MFA/step-up if required |
 
-Đây là **contract minh họa**, không phải route đang tồn tại. Một resource có thể có các phương thức khác theo business design.
+These are **illustrative contracts**, not live routes. Resources may define other methods per business design.
 
-### 4.1. Dùng API contract làm nguồn để tạo chính sách
+### 4.1. Generating Policies from API Contracts
 
-**OpenAPI** có thể mô tả từng operation theo method/path, `requestBody.content` và `responses.content`. Một quy trình có kiểm soát có thể so sánh hoặc sinh chính sách từ contract, nhưng:
+**OpenAPI** describes each operation's method/path, `requestBody.content`, and `responses.content`. Controlled pipelines can diff or generate policies from contracts, provided:
 
-1. **Contract và ứng dụng phải nhất quán**; spec bị bỏ quên sẽ cho rule sai.
-2. Route templates, optional slash, versioning và URL rewrites phải có cách match tương đương.
-3. Không dựa vào generated gateway rules để thay **per-object authorization**.
-4. Mọi thay đổi cần regression tests và kiểm chứng runtime, không chỉ validate YAML/OpenAPI syntax.
+1. **Contracts stay synced with apps**; stale specs generate wrong rules.
+2. Route templates, optional trailing slashes, versioning, and URL rewrites match identically.
+3. Generated gateway rules never replace **per-object authorization**.
+4. Edits undergo regression tests and runtime verification—not just YAML/OpenAPI syntax checks.
 
-### 4.2. Default deny đối với methods không định nghĩa
+### 4.2. Default Deny for Undefined Methods
 
-Với API được quản lý, khởi đầu từ **allowlist rõ ràng** giúp tránh vô tình bật:
+Starting from **explicit allowlists** on managed APIs prevents accidentally leaving open:
 
 - Debug endpoints.
-- `TRACE`/`CONNECT` không phục vụ nghiệp vụ.
-- WebDAV extension methods không cần.
-- Endpoint do framework hoặc third-party plugin tự tạo.
-- Method được rewrite/override qua header hoặc parameter.
+- Unused `TRACE`/`CONNECT`.
+- Unneeded WebDAV extension methods.
+- Auto-registered framework or third-party plugin routes.
+- Overridden methods via headers or parameters.
 
-Tuy nhiên, **deny ở gateway phải đồng bộ với phương thức hỗ trợ hợp lệ**, đặc biệt với `HEAD`, `OPTIONS`, gRPC, WebSocket và health checks. Default deny không đồng nghĩa chặn bừa mọi phương thức ở mọi nơi.
+Still, **gateway denials must align with legitimate supported methods**, especially `HEAD`, `OPTIONS`, gRPC, WebSockets, and health checks. Default deny never means blocking valid methods blindly.
 
-## 5. Chọn HTTP status code phù hợp khi từ chối method
+## 5. Choosing Appropriate HTTP Status Codes When Rejecting Methods
 
-Theo HTTP semantics (RFC 9110), các trường hợp thường gặp:
+Per HTTP semantics (RFC 9110):
 
-| Status | Nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **405 Method Not Allowed** | server biết method, nhưng target resource hiện không hỗ trợ method đó | `DELETE /api/v1/products` trong khi route chỉ có GET |
-| **501 Not Implemented** | server không nhận biết hoặc không hỗ trợ chức năng cần để xử lý method | method mở rộng mà server không có hỗ trợ |
-| **403 Forbidden** | request được hiểu, nhưng quyền bị từ chối | user thiếu quyền gọi `POST /api/v1/admin` |
-| **401 Unauthorized** | cần thông tin xác thực hợp lệ theo authentication scheme | token thiếu/hết hạn ở protected endpoint |
-| **404 Not Found** | không tìm thấy target resource hoặc policy cố tình không công bố sự tồn tại | URI không tồn tại; một số thiết kế ẩn resource |
-| **400 Bad Request** | request sai cú pháp hoặc không thể xử lý ở mức cấu trúc | HTTP request line/header không hợp lệ |
-| **429 Too Many Requests** | vượt chính sách tốc độ request | rate limit theo principal/route |
+| **`405 Method Not Allowed`** | Server knows the method, yet the target resource does not support it | `DELETE /api/v1/products` on a read-only route |
+| **`501 Not Implemented`** | Server does not recognize or support the functionality for that method | Extension method unsupported server-wide |
+| **`403 Forbidden`** | Request understood, yet caller lacks permission | User unauthorized to call `POST /api/v1/admin` |
+| **`401 Unauthorized`** | Missing/invalid authentication per scheme | Missing/expired token on protected endpoint |
+| **`404 Not Found`** | Target resource not found or deliberately hidden | Non-existent URI; privacy-hiding design |
+| **`400 Bad Request`** | Syntax or structural error | Invalid HTTP request line/headers |
+| **`429 Too Many Requests`** | Request rate policy exceeded | Rate limit by principal/route |
 
-**Không mặc định 403 = method bị chặn.** 403 là kết quả **quyết định quyền**; 405 trả lời về **method support của target resource**. Trong một số hệ thống, security filter từ chối trước router nên một request có thể nhận 401/403 thay vì 405; điều đó phụ thuộc kiến trúc và cân bằng giữa minh bạch/chống lộ thông tin.
+**Do not equate 403 with blocked methods.** 403 reflects **authorization decisions**; 405 reflects **target resource method support**. In some architectures, security filters run before routers and emit 401/403 before 405; design this intentionally balancing clarity against information disclosure.
 
-### 5.1. `Allow` header khi trả 405
+### 5.1. `Allow` Header on `405`
 
-Theo RFC 9110, server **MUST** tạo trường `Allow` trong response **405 Method Not Allowed**, nêu các phương thức được hỗ trợ hiện tại của target resource:
+Per RFC 9110, servers **MUST** generate an `Allow` field in **`405 Method Not Allowed`** responses listing currently supported methods for that target resource:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -173,45 +173,45 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Method Not Allowed","status":405}
 ```
 
-`Allow` phải phản ánh **resource được nhắm tới** và có thể thay đổi theo trạng thái/server. Không trả `Allow: GET, POST, PUT, DELETE` cố định cho mọi URL chỉ vì ứng dụng có các methods đó ở những route khác nhau.
+`Allow` must reflect the **targeted resource** and current state. Never hardcode `Allow: GET, POST, PUT, DELETE` across every URL simply because those methods exist somewhere in the app.
 
-### 5.2. Phương thức phân biệt chữ hoa/chữ thường
+### 5.2. Methods Are Case-Sensitive
 
-Tên HTTP method là **case-sensitive**. `GET` khác `get` theo cú pháp chuẩn. Router có thể chỉ hỗ trợ uppercase conventions; proxy nên xử lý input **nhất quán** và không âm thầm đổi kiểu chữ làm thay đổi semantics ở backend.
+HTTP method names are **case-sensitive**. `GET` differs from `get` per standard syntax. Routers typically expect uppercase conventions; proxies must handle inputs **consistently** without silently changing case and altering backend semantics.
 
-## 6. `GET` và `HEAD`: chặn side effect do người dùng yêu cầu
+## 6. `GET` and `HEAD`: Blocking User-Requested Side Effects
 
-`GET` được định nghĩa là safe: client không yêu cầu thay đổi trạng thái tài nguyên chỉ bằng việc đọc. Server có thể vẫn ghi access log, đếm metrics hoặc cache, nhưng không nên thiết kế **thao tác nguy hiểm** phụ thuộc vào GET.
+`GET` is defined as safe: clients do not request resource state modifications merely by reading. Servers may write access logs, increment metrics, or cache, yet should never attach **dangerous state mutations** to `GET`.
 
-**Thiết kế không nên có:**
+**Anti-pattern to avoid:**
 
 ```http
 GET /admin/delete-user?id=42 HTTP/1.1
 Host: api.example.com
 ```
 
-Những thao tác như xóa user, đặt hàng, gửi tiền phải dùng method phù hợp (thường POST/DELETE tùy semantics) với **AuthN, AuthZ, CSRF controls khi áp dụng, validation, audit và chính sách retry**.
+Actions like deleting users, placing orders, or transferring funds must use mutating methods (`POST`/`DELETE` per semantics) backed by **AuthN, AuthZ, CSRF controls where needed, validation, auditing, and safe retry policies**.
 
-### 6.1. `HEAD` thường được framework xử lý thay cho GET
+### 6.1. Frameworks Often Serve `HEAD` via `GET` Handlers
 
-`HEAD` yêu cầu response metadata tương đương GET trong phạm vi phù hợp nhưng **không gửi response body**. Một số framework tự hỗ trợ `HEAD` cho route `GET`; do đó policy ghi “chỉ GET” có thể không phản ánh runtime.
+`HEAD` requests the same metadata as `GET` **without returning a response body**. Many frameworks automatically enable `HEAD` for `GET` routes, so policies claiming "only `GET`" may misrepresent runtime behavior.
 
-Test cần xác minh:
+Test and verify:
 
-- `HEAD` có được cho phép như mong muốn không?
-- Status, headers và authorization có cùng phạm vi với GET không?
-- Response không mang message body theo ngữ nghĩa HEAD.
-- Proxy/cache không tạo side effect hay bypass auth chỉ vì “không có body”.
+- Whether `HEAD` is intentionally allowed.
+- Whether statuses, headers, and authorization match `GET`.
+- That responses carry zero message body per `HEAD` semantics.
+- That proxies/caches never trigger side effects or bypass auth merely because "there's no body."
 
-### 6.2. Request body với `GET`
+### 6.2. Request Bodies on `GET`
 
-Nội dung trong GET request **không có semantics chung được định nghĩa** trong HTTP. Việc client gửi body trong GET có thể gây khác biệt giữa HTTP clients, proxies và backends, thậm chí làm tăng rủi ro request desynchronization nếu parser không thống nhất.
+Bodies inside `GET` requests have **no generally defined semantics** in HTTP. Sending bodies on `GET` causes inconsistencies across clients, proxies, and backends, raising request-desynchronization risks if parsers disagree.
 
-Đối với API tiêu chuẩn, nên **không dựa vào GET body** để truyền điều kiện nghiệp vụ. Dùng query parameters có validation và giới hạn, hoặc thiết kế một operation khác (ví dụ POST tìm kiếm phức tạp với policy rõ). Query string cũng có rủi ro lộ dữ liệu qua URL/log nên không dùng để chứa token hoặc bí mật.
+For standard APIs, **avoid relying on `GET` bodies** to carry business inputs. Use validated, bounded query parameters, or define a dedicated `POST` search operation with explicit policy. Never put tokens or secrets in query strings either, as URLs leak into logs.
 
-## 7. `OPTIONS` và CORS preflight: không chặn nhầm
+## 7. `OPTIONS` and CORS Preflight: Do Not Block Valid Browser Flows
 
-Browser có thể gửi **CORS preflight** bằng method `OPTIONS` trước một cross-origin request có đặc tính yêu cầu preflight:
+Browsers send **`OPTIONS` CORS preflight** requests before certain cross-origin calls:
 
 ```http
 OPTIONS /api/v1/orders HTTP/1.1
@@ -221,51 +221,51 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization, content-type
 ```
 
-Một gateway chặn **mọi OPTIONS** có thể làm web application không gửi được request thực, dù `POST` hợp lệ. Ngược lại, cho OPTIONS vô điều kiện trả CORS wildcard không tự an toàn.
+A gateway blocking **all `OPTIONS`** breaks legitimate web apps even when `POST` is valid. Conversely, blindly returning CORS wildcards on `OPTIONS` is unsafe.
 
-### 7.1. Phân biệt preflight và request thực
+### 7.1. Distinguish Preflight from Actual Requests
 
-- **Preflight** hỏi server/browser policy có cho cross-origin request với method/headers dự định không.
-- **Actual request** vẫn phải được **xác thực và phân quyền** theo API.
-- Header như `Origin` và `Access-Control-Request-Method` **không phải credential** và client không phải browser có thể tự tạo.
-- CORS là cơ chế **được trình duyệt thực thi**, không phải firewall, user authentication hay API authorization.
+- **Preflight** checks browser/server CORS policy for the planned cross-origin method/headers.
+- **Actual requests** must still undergo full **authentication and authorization**.
+- Headers like `Origin` and `Access-Control-Request-Method` **are not credentials** and can be sent freely by non-browser clients.
+- CORS is **browser-enforced**, not a firewall, user authentication, or API authorization.
 
-### 7.2. Thiết kế CORS
+### 7.2. Designing CORS
 
-Nên:
+Best practices:
 
-1. Allowlist **origins cụ thể** theo môi trường; chỉ dùng wildcard khi thực sự phù hợp public resource.
-2. Khai báo `Access-Control-Allow-Methods` đúng scope route; không quảng bá methods không được phép.
-3. Chỉ cho `Access-Control-Allow-Headers` cần thiết.
-4. Xác định chính sách **credentials/cookies** đúng; `Access-Control-Allow-Origin: *` không dùng như một cách mở cross-origin credentials.
-5. Dùng `Vary: Origin` khi server thay đổi response CORS theo request origin và caching cần phân biệt.
-6. Kiểm thử preflight **không đòi một access token mà browser chưa gửi trong bước đó** nếu kiến trúc cần browser CORS flow; request thật vẫn kiểm tra token.
+1. Allowlist **specific origins** per environment; reserve wildcards strictly for genuinely public resources.
+2. Advertise `Access-Control-Allow-Methods` scoped to the route—never advertise unsupported methods.
+3. Permit only required `Access-Control-Allow-Headers`.
+4. Set **credentials/cookies** policy accurately; `Access-Control-Allow-Origin: *` does not enable credentialed cross-origin reads.
+5. Include `Vary: Origin` when CORS headers depend on request `Origin` and responses are cached.
+6. Ensure preflight **does not demand an access token browsers withhold during preflight** when browser CORS flows are needed; enforce tokens on the actual request.
 
-Không để API gateway trả CORS preflight success cho một route/method mà backend **vẫn không hỗ trợ**, gây lỗi khó hiểu hoặc mở ra sự khác biệt giữa các tầng.
+Never let an API gateway return CORS preflight success for a route/method the backend **does not actually support**, creating confusion or cross-layer drift.
 
-## 8. `TRACE`, `CONNECT` và extension methods
+## 8. `TRACE`, `CONNECT`, and Extension Methods
 
-### 8.1. TRACE
+### 8.1. `TRACE`
 
-`TRACE` dùng cho chẩn đoán message loop-back theo HTTP semantics. Nhiều public API không cần nó. Vì các hệ thống có thể phản chiếu một phần request hoặc làm lộ metadata trong điều kiện nhất định, tổ chức thường **vô hiệu hóa TRACE ở những endpoint không có nhu cầu**.
+`TRACE` performs HTTP diagnostic loop-back. Most public APIs have zero use for it. Because servers can echo request lines/headers back and expose metadata under certain conditions, organizations routinely **disable `TRACE` where unneeded**.
 
-Không tuyên bố mọi server cho TRACE đều có thể bị chiếm quyền: rủi ro còn phụ thuộc authentication, browser constraints, cách phản chiếu headers và cấu hình. **Giảm bề mặt tấn công** vẫn là lựa chọn có cơ sở khi không dùng.
+Do not claim every server allowing `TRACE` is instantly hijackable—actual risk depends on auth, browser limits, header reflection, and setup. Still, **shrinking attack surface** by disabling unused methods is sound practice.
 
-### 8.2. CONNECT và proxy tunnel
+### 8.2. `CONNECT` and Proxy Tunnels
 
-`CONNECT` yêu cầu thiết lập tunnel tới đích theo ngữ nghĩa/điều kiện giao thức. Đây là tính năng của **forward proxy** hoặc gateway hỗ trợ tunneling, **không phải** method mặc định cho REST business API.
+`CONNECT` establishes transport tunnels per protocol semantics. It belongs on **forward proxies** or tunneling gateways—**not** on business REST APIs.
 
-Một proxy cho CONNECT tới host/port bất kỳ có thể trở thành **open proxy** hoặc đường truy cập vượt egress policy. Chỉ bật khi cần, có **proxy authentication, destination allowlist, network controls, logging và rate limits**.
+A proxy allowing `CONNECT` to arbitrary hosts/ports becomes an **open proxy** or egress bypass vector. Enable only where needed with **proxy authentication, destination allowlists, network controls, logging, and rate limits**.
 
-**HTTP/2/HTTP/3 extended CONNECT** phục vụ một số ứng dụng như WebSocket; đừng chặn toàn bộ CONNECT trên gateway có vai trò tunneling hợp lệ mà không phân loại **chế độ và đích**.
+**HTTP/2 and HTTP/3 extended `CONNECT`** powers features like WebSockets; never block all `CONNECT` blindly on gateways performing legitimate tunneling without distinguishing **mode and target**.
 
-### 8.3. WebDAV và method mở rộng
+### 8.3. WebDAV and Extension Methods
 
-Methods như `PROPFIND`, `MKCOL` hoặc `LOCK` có thể có ý nghĩa ở server WebDAV nhưng không cần trên đa số JSON REST APIs. Nếu không có tính năng WebDAV được phê duyệt, route nên từ chối theo policy và backend không được tự bật handlers cũ ngoài tầm kiểm soát của gateway.
+Methods like `PROPFIND`, `MKCOL`, or `LOCK` serve WebDAV, not typical JSON REST APIs. Absent approved WebDAV needs, reject them at the gateway and verify backends do not leave legacy handlers enabled.
 
-## 9. HTTP method override và tunneling phải được kiểm soát
+## 9. HTTP Method Override and Tunneling Must Be Controlled
 
-Một số framework hoặc hệ thống legacy hỗ trợ “method override” vì client/form cũ chỉ gửi được GET/POST. Ví dụ:
+Some legacy frameworks/apps support "method overrides" for old clients/forms limited to `GET`/`POST`:
 
 ```http
 POST /api/v1/orders/42 HTTP/1.1
@@ -276,33 +276,33 @@ Content-Type: application/x-www-form-urlencoded
 _method=DELETE
 ```
 
-Header `X-HTTP-Method-Override` và form parameter `_method` **không phải cơ chế chuẩn chung bắt buộc**; việc hỗ trợ tùy framework/middleware. Nhưng nếu proxy cho phép `POST` mà backend lại **đổi thành DELETE** dựa trên dữ liệu client gửi, chính sách method ở edge có thể bị bỏ qua.
+Headers like `X-HTTP-Method-Override` and `_method` form fields **are not universal mandatory standards**; support varies by framework/middleware. Yet if a proxy permits `POST` while the backend **converts it into `DELETE`** from client-supplied fields, edge method policies get bypassed.
 
-### 9.1. Quy tắc an toàn
+### 9.1. Safety Rules
 
-- **Tắt method override nếu không cần**; không bật mặc định ở API hiện đại.
-- Nếu cần cho legacy, giới hạn **route, principal, nguồn client và methods đích**.
-- Chuẩn hóa/reject override **ở trust boundary trước khi áp method allowlist và AuthZ**; nếu hệ thống không thể thống nhất, thiết kế nên từ chối.
-- Không để middleware khác nhau xử lý `_method`, header override và native method theo thứ tự không xác định.
-- Log **wire_method** và **effective_method** riêng cho điều tra, nhưng quyền phải áp theo method thực được thực thi.
-- Kiểm thử client đồng thời gửi native `GET` và override `DELETE`, header trùng hoặc trường override sai cú pháp.
+- **Disable method override unless genuinely needed**; never leave it on by default in modern APIs.
+- If needed for legacy clients, restrict by **route, principal, client source, and target methods**.
+- Normalize or reject overrides **at the trust boundary before method allowlists and AuthZ**; if layers cannot agree, reject them.
+- Never let multiple middlewares evaluate `_method`, override headers, and native methods in unclear priority orders.
+- Log **`wire_method`** and **`effective_method`** separately for investigations, enforcing permissions on the effective method.
+- Test conflicts: native `GET` with `DELETE` override, duplicate headers, or malformed override values.
 
-**Đừng chỉ tìm `X-HTTP-Method-Override`:** các framework có thể dùng header/parameter khác. Kiểm kê middleware và config thực tế.
+**Do not search solely for `X-HTTP-Method-Override`:** frameworks support alternate headers and query/form parameters. Audit active middlewares and configs directly.
 
-## 10. `Content-Type`, `Accept` và `Content-Encoding` khác nhau thế nào?
+## 10. How Do `Content-Type`, `Accept`, and `Content-Encoding` Differ?
 
-Ba trường dễ bị nhầm:
+Three frequently confused fields:
 
-| Trường | Phía thường gửi | Mục đích | Ví dụ |
+| Field | Sent By | Purpose | Example |
 |---|---|---|---|
-| **`Content-Type`** | bên gửi content (request hoặc response) | cho biết media type của **representation được mang trong message** | `application/json` |
-| **`Accept`** | client/requester | mô tả các response media types mà client chấp nhận | `application/json`, `application/problem+json` |
-| **`Content-Encoding`** | bên gửi representation có content coding | mô tả content coding như nén để giải mã representation | `gzip`, `br` theo hỗ trợ |
-| **`Accept-Encoding`** | client | content codings mà client chấp nhận trong response | `gzip, br` |
-| **`Content-Length`** | bên gửi khi phù hợp framing | kích thước phần content theo HTTP framing | `173` |
-| **`Transfer-Encoding`** | cơ chế truyền ở HTTP/1.1 khi áp dụng | transfer coding/framing theo version | `chunked` |
+| **`Content-Type`** | Message sender (request or response) | Media type of the **representation carried in the message** | `application/json` |
+| **`Accept`** | Client/requester | Response media types the client accepts | `application/json`, `application/problem+json` |
+| **`Content-Encoding`** | Sender applying content coding | Content coding (e.g., compression) to decode the representation | `gzip`, `br` per support |
+| **`Accept-Encoding`** | Client | Content codings the client accepts in responses | `gzip, br` |
+| **`Content-Length`** | Sender when framing applies | Content length per HTTP framing | `173` |
+| **`Transfer-Encoding`** | HTTP/1.1 transport framing | Transfer coding/framing per version | `chunked` |
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/v1/events HTTP/1.1
@@ -312,21 +312,21 @@ Content-Encoding: gzip
 Accept: application/json
 ```
 
-Ở đây request là **JSON representation được mã hóa theo gzip**. Server phải kiểm tra **content coding được phép**, giải mã theo quy trình đúng, rồi parse JSON/validate schema. Không hiểu `Content-Encoding: gzip` là request `Content-Type: application/gzip` một cách tự động.
+Here the request is a **gzip-encoded JSON representation**. The server must check **permitted content codings**, decode safely, then parse JSON and validate schemas. Never equate `Content-Encoding: gzip` with `Content-Type: application/gzip` automatically.
 
-### 10.1. Các nhóm policy riêng biệt
+### 10.1. Five Distinct Policy Groups
 
 1. **Allowed methods** per route.
 2. **Accepted request media types** per method.
-3. **Allowed content codings** per route và giới hạn giải nén.
-4. **Response representations** theo `Accept` và contract.
-5. **Limits & validation** sau decode, parse và xác thực.
+3. **Allowed content codings** per route with decompression limits.
+4. **Response representations** per `Accept` and contract.
+5. **Limits & validation** post-decoding, parsing, and authentication.
 
-Thiết kế một regex “chỉ cho application/json” mà không xét các lớp này có thể chặn request hợp lệ hoặc bỏ qua body đã nén/biến đổi.
+Writing a naive regex "only allow `application/json`" ignores these distinctions, breaking valid clients or letting compressed/altered bodies slip through.
 
-## 11. Media type là gì và so khớp thế nào?
+## 11. What Is a Media Type and How Is It Matched?
 
-Media type có cấu trúc **`type/subtype`** và có thể có parameters:
+Media types follow **`type/subtype`** with optional parameters:
 
 ```text
 application/json
@@ -341,51 +341,51 @@ text/plain; charset=utf-8
 application/octet-stream
 ```
 
-### 11.1. Tránh hai cực đoan
+### 11.1. Avoid Both Extremes
 
-**Quá rộng:**
+**Too broad:**
 
 ```text
 Accept every Content-Type
-→ Parse everything as JSON or guess from first byte
+-> Parse everything as JSON or guess from first byte
 ```
 
-**Quá cứng:**
+**Too brittle:**
 
 ```text
-Compare raw header exactly to "application/json"
-→ Reject valid permitted parameter variants
+Compare raw header strictly to "application/json"
+-> Reject valid permitted parameter variants
 ```
 
-Chính sách phải dựa trên **media type parser theo chuẩn**, xử lý type/subtype, parameters và **supported charsets** hợp lệ. Ví dụ JSON có những quy tắc mã hóa riêng (RFC 8259); việc parser chấp nhận một `charset` không có nghĩa mọi cách mã hóa đều hợp lệ hoặc được policy cho phép.
+Use a **standards-compliant media-type parser** handling `type/subtype`, parameters, and **supported charsets**. For instance, JSON follows strict encoding rules (RFC 8259); a parser accepting some `charset` does not mean every encoding is valid or permitted by policy.
 
-### 11.2. Structured syntax suffix `+json`
+### 11.2. Structured Syntax Suffix `+json`
 
-`application/problem+json` và `application/merge-patch+json` có suffix `+json`, nhưng **không có nghĩa** chúng cùng semantics với `application/json` trên mọi endpoint.
+`application/problem+json` and `application/merge-patch+json` carry the `+json` suffix, yet **do not share identical semantics** with `application/json` on every endpoint.
 
-- `application/json` thường đại diện JSON data theo schema riêng.
-- `application/problem+json` thường dùng cho **problem details response**, không mặc nhiên là request body hợp lệ để tạo đơn hàng.
-- `application/json-patch+json` mô tả **chuỗi operations JSON Patch**.
-- `application/merge-patch+json` mô tả **merge patch document**.
+- `application/json` normally carries schema-defined JSON payloads.
+- `application/problem+json` formats **problem details error responses**, not order-creation request bodies.
+- `application/json-patch+json` represents a **sequence of JSON Patch operations**.
+- `application/merge-patch+json` represents a **JSON Merge Patch document**.
 
-**Chỉ cho `application/*+json` quá rộng** có thể khiến application parse một patch document như object thông thường hoặc bỏ qua validation. Phải liệt kê đúng **media types mà route triển khai**.
+**Broadly allowing `application/*+json`** can trick apps into parsing a patch document as an ordinary object or skipping validation. List the exact **media types implemented by each route**.
 
-## 12. Các status code liên quan đến media type và nội dung
+## 12. Status Codes for Media Types and Content
 
-| Status | Lý do điển hình | Ví dụ |
+| Status | Typical Cause | Example |
 |---|---|---|
-| **415 Unsupported Media Type** | server không hỗ trợ **request content format** cho route/method, có thể kể cả content coding | `POST /orders` với `application/xml` khi chỉ nhận JSON |
-| **406 Not Acceptable** | không có response representation chấp nhận được theo `Accept` và server không chọn được response phù hợp | client chỉ chấp nhận `application/xml`, API chỉ cung cấp JSON |
-| **400 Bad Request** | request/body có lỗi cú pháp hoặc cấu trúc | JSON không parse được, framing sai |
-| **422 Unprocessable Content** | media type/cú pháp hiểu được nhưng không thể xử lý instructions của content theo semantics | field hợp cú pháp nhưng vi phạm rule được mô hình hóa như 422 |
-| **413 Content Too Large** | request content lớn hơn giới hạn mà server muốn/chấp nhận xử lý | upload vượt kích thước |
-| **431 Request Header Fields Too Large** | request headers vượt giới hạn | header dài quá mức |
-| **405 Method Not Allowed** | method không được target resource hỗ trợ | `DELETE` trên route read-only |
-| **401/403** | chưa được xác thực hoặc không đủ quyền | token thiếu/sai scope |
+| **`415 Unsupported Media Type`** | Server rejects **request content format** (or coding) for route/method | `POST /orders` with `application/xml` when only JSON is accepted |
+| **`406 Not Acceptable`** | No acceptable response representation matches `Accept` | Client accepts only `application/xml`; API serves only JSON |
+| **`400 Bad Request`** | Syntax or structural error in request/body | Malformed JSON, broken framing |
+| **`422 Unprocessable Content`** | Media type and syntax understood, yet semantic rules fail | Valid JSON field violating domain rule modeled as 422 |
+| **`413 Content Too Large`** | Request content exceeds size limits | Oversized upload |
+| **`431 Request Header Fields Too Large`** | Request headers exceed limits | Oversized header block |
+| **`405 Method Not Allowed`** | Method unsupported on target resource | `DELETE` on read-only route |
+| **`401`/`403`** | Unauthenticated or unauthorized | Missing token / insufficient scope |
 
-**Các mã lỗi phản ánh tầng phát hiện lỗi.** Gateway có thể trả `413` trước backend; middleware auth có thể trả `401` trước khi controller nhận biết Content-Type; API có thể dùng `400` hoặc `422` tùy contract và framework. Hệ thống cần thống nhất **error handling contract**, không tự kết luận mọi lỗi validation đều bắt buộc 422.
+**Status codes reflect which layer caught the error.** Gateways may return `413` before backends run; auth filters may return `401` before controllers inspect `Content-Type`; apps may pick `400` or `422` per contract. Align on an **error handling contract** rather than assuming every validation error returns 422.
 
-### 12.1. Ví dụ `415`
+### 12.1. `415` Example
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -395,9 +395,9 @@ Content-Type: text/plain
 {"itemCode":"ABC-001","quantity":2}
 ```
 
-Nếu endpoint **chỉ chấp nhận `application/json`**, body có hình thức giống JSON **không khiến** `text/plain` tự được phép. Server nên từ chối rõ theo policy, thay vì đoán kiểu nội dung rồi parse.
+If an endpoint **accepts only `application/json`**, a JSON-shaped body **does not make `text/plain` acceptable**. Reject explicitly per policy instead of sniffing content and parsing anyway.
 
-### 12.2. Ví dụ `406`
+### 12.2. `406` Example
 
 ```http
 GET /api/v1/orders/42 HTTP/1.1
@@ -405,11 +405,11 @@ Host: api.example.com
 Accept: application/xml
 ```
 
-Nếu API chỉ cung cấp `application/json` và chính sách không cho gửi response khác, `406` có thể phù hợp. **Không đồng nhất `Content-Type` request với `Accept` response**.
+If the API serves only `application/json` and policy forbids fallback formats, `406` fits. **Never confuse request `Content-Type` with response `Accept`.**
 
 ### 12.3. Problem Details
 
-Một API có thể chuẩn hóa lỗi theo **RFC 9457** bằng `application/problem+json`, chứa `type`, `title`, `status`, `detail` và `instance` khi phù hợp:
+APIs can standardize errors per **RFC 9457** using `application/problem+json` with `type`, `title`, `status`, `detail`, and `instance` where appropriate:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -424,77 +424,77 @@ Cache-Control: no-store
 }
 ```
 
-Không để error detail lộ **stack traces, internal network paths, service tokens, parsing internals nhạy cảm hoặc dữ liệu người dùng**. Response type cho lỗi cần được định nghĩa hợp lý cả khi `Accept` của client không khớp hoàn toàn.
+Ensure error details never leak **stack traces, internal network paths, service tokens, sensitive parser internals, or user data**. Define sensible error formats even when the client's `Accept` header mismatches.
 
-## 13. JSON endpoint: kiểm tra kiểu và schema, không chỉ parse được
+## 13. JSON Endpoints: Check Types and Schemas, Not Just Syntax
 
-Đối với một API nhận JSON, các lớp xử lý:
+For JSON APIs, processing layers cover:
 
 ```mermaid
 flowchart TD
-    R["HTTP request"] --> M{"Method + route hợp lệ?"}
-    M -->|Không| D["Reject theo policy"]
-    M -->|Có| C{"Content-Type / coding được phép?"}
-    C -->|Không| E["415 hoặc lỗi phù hợp"]
-    C -->|Có| L["Giới hạn size, depth, decompress"]
-    L --> P["Parse JSON strict"]
-    P --> V["Validate schema và business rules"]
+    R["HTTP request"] --> M{"Method + route valid?"}
+    M -->|No| D["Reject per policy"]
+    M -->|Yes| C{"Content-Type / coding permitted?"}
+    C -->|No| E["415 or policy error"]
+    C -->|Yes| L["Enforce size, depth, decompression limits"]
+    L --> P["Strict JSON parse"]
+    P --> V["Validate schema and business rules"]
     V --> A["Authorize principal/object/action"]
     A --> X["Execute + audit"]
 ```
 
-Đây là **sơ đồ trách nhiệm logic**, không phải yêu cầu cố định về thứ tự thực thi filters: authentication có thể cần diễn ra trước body parsing để tránh tiêu tốn tài nguyên không cần hoặc ngăn tiết lộ thông tin. Bất kể thứ tự, các điều kiện bắt buộc **không được bỏ qua**.
+This is a **logical responsibility diagram**, not a fixed filter execution order: authentication often runs before body parsing to conserve resources and prevent data leaks. Regardless of order, **no required check may be skipped**.
 
-### 13.1. Các thứ cần kiểm tra sau parse
+### 13.1. Post-Parse Checks
 
-- JSON hợp lệ theo cú pháp/encoding được hỗ trợ.
-- Root type đúng: object hay array theo API contract.
-- Required fields, types, min/max length, enum, pattern, numeric range.
-- Không chấp nhận **unknown fields** nếu policy/schema đặt default deny.
-- Giới hạn **nesting depth, number of elements, string length và total bytes**.
-- Kiểm tra Unicode, canonical representation và logic chuỗi theo yêu cầu nghiệp vụ.
-- Tránh nhầm `null`, missing field, empty string và zero.
-- Validate **tenant/owner/object identity** lấy từ dữ liệu **được xác thực**, không tin các trường user gửi để tự tăng quyền.
+- Valid JSON syntax and supported encoding.
+- Exact root type: object vs. array per API contract.
+- Required fields, types, min/max lengths, enums, patterns, numeric bounds.
+- Reject **unknown fields** when schema/policy mandates default deny.
+- Cap **nesting depth, array element counts, string lengths, and total bytes**.
+- Validate Unicode, canonical forms, and business string rules.
+- Distinguish `null`, missing fields, empty strings, and `0`.
+- Bind **tenant/owner/object identities** from **verified** auth context—never trust client-submitted privilege fields.
 
-### 13.2. Duplicate JSON keys
+### 13.2. Duplicate JSON Keys
 
-Một JSON object như:
+A JSON object such as:
 
 ```json
 {"role":"viewer","role":"admin"}
 ```
 
-có thể được các parsers hoặc ứng dụng xử lý **khác nhau** (giữ giá trị đầu, cuối hoặc báo lỗi). Nếu WAF xem một giá trị, backend xem giá trị khác, chính sách có thể lệch. Với API nhạy cảm, nên **từ chối duplicate keys** hoặc cấu hình **cùng semantics** tại WAF/gateway/backend và kiểm thử.
+may be handled **differently** across parsers (first wins, last wins, or error). If the WAF inspects one value while the backend uses the other, policy enforcement diverges. On sensitive APIs, **reject duplicate keys** or enforce **identical parser semantics** across WAF, gateway, and backend and test it.
 
-### 13.3. Content-Type không xác minh tính chân thực của client
+### 13.3. `Content-Type` Does Not Authenticate Clients
 
-Một client bất kỳ có thể tự gửi `Content-Type: application/json`. Đây là **thông báo định dạng**, không phải chứng cứ payload hợp lệ, danh tính người dùng hay tính toàn vẹn nghiệp vụ. TLS/mTLS và token authentication giải quyết những thuộc tính khác.
+Any client can send `Content-Type: application/json`. It is a **format declaration**, not proof of valid payloads, user identity, or business integrity. TLS/mTLS and token auth establish those properties.
 
-## 14. XML và những parser cần kiểm soát riêng
+## 14. XML and Parsers Requiring Specialized Hardening
 
-Nếu một route có yêu cầu nghiệp vụ chấp nhận `application/xml` hoặc `text/xml`, cần thiết kế parser policy phù hợp thay vì bật XML cho toàn API.
+If a route has a business requirement to accept `application/xml` or `text/xml`, apply dedicated parser policies rather than enabling XML API-wide.
 
-Rủi ro quan trọng:
+Key risks:
 
-- **External entity resolution (XXE)** khi parser hỗ trợ và không được harden: có thể dẫn tới đọc tài nguyên hoặc truy cập mạng ngoài ý muốn theo điều kiện.
-- **Entity expansion/resource exhaustion** ở các parser cho phép xử lý cấu trúc lớn.
-- Khác biệt namespace, schema, encoding hoặc cách chuẩn hóa giữa gateway/backend.
-- Tình huống XML body được chấp nhận trong endpoint vốn thiết kế JSON nhưng không có validation tương ứng.
+- **External entity resolution (XXE)** when parsers leave unsafe features enabled, potentially reading local files or making unintended network calls.
+- **Entity expansion/resource exhaustion** when parsers expand nested entities.
+- Discrepancies in namespaces, schemas, encodings, or normalization between gateway and backend.
+- XML bodies accepted on endpoints intended for JSON lacking matching validation.
 
-Biện pháp:
+Mitigations:
 
-1. Chỉ enable XML cho route/consumer thật sự dùng.
-2. Cấu hình parser vô hiệu hóa **external entity resolution/DTD** khi không cần, theo thư viện cụ thể.
-3. Giới hạn bytes, depth và entity expansions.
-4. Validate schema/required fields và business authorization.
-5. Kiểm thử thông điệp malformed theo quy trình lab được phép.
-6. Không coi WAF cho phép XML là bằng chứng thư viện XML backend đã được harden.
+1. Enable XML strictly on routes/consumers that genuinely require it.
+2. Configure parsers to disable **external entity resolution and DTDs** unless strictly needed, per library guidelines.
+3. Cap bytes, depth, and entity expansions.
+4. Enforce schema/required fields and business authorization.
+5. Test malformed messages under authorized lab procedures.
+6. Never treat WAF acceptance of XML as proof the backend XML parser is hardened.
 
-Nếu hệ thống **không hỗ trợ XML**, từ chối `application/xml` là lựa chọn đơn giản hơn việc tạo parser không có nhu cầu.
+If your system **does not need XML**, rejecting `application/xml` is far simpler and safer than hardening unused parsers.
 
-## 15. Form data và `application/x-www-form-urlencoded`
+## 15. Form Data and `application/x-www-form-urlencoded`
 
-HTML forms truyền thống có thể gửi request dạng:
+Traditional HTML forms submit:
 
 ```http
 POST /account/preferences HTTP/1.1
@@ -504,25 +504,25 @@ Content-Type: application/x-www-form-urlencoded
 theme=dark&notifications=on
 ```
 
-Nếu route là browser form hợp lệ, việc cho phép `application/x-www-form-urlencoded` cần kèm:
+On legitimate browser form routes, permitting `application/x-www-form-urlencoded` requires:
 
-- Authentication và **CSRF protection** phù hợp khi dùng cookie/session credentials.
-- Giới hạn số lượng/độ dài form fields và tổng body size.
-- Quy tắc xử lý **duplicate field names**, encoding và nested keys.
-- Kiểm tra input types và authorization như JSON API.
-- Không tự động coi form `_method=DELETE` là một thao tác được phép nếu method override chưa có policy.
+- Authentication and **CSRF protection** whenever cookies/sessions carry credentials.
+- Bounds on field count, field length, and total body size.
+- Clear rules for **duplicate field names**, encoding, and nested keys.
+- Input type validation and authorization matching JSON APIs.
+- Never treating `_method=DELETE` as valid without explicit method-override policies.
 
-**Một endpoint JSON-only không nhất thiết cần nhận form-encoded body.** Chấp nhận nhiều định dạng làm tăng số đường parser và khả năng khác biệt kiểm soát.
+**A JSON-only endpoint rarely needs to accept form-encoded bodies.** Supporting extra formats multiplies parser paths and control discrepancies.
 
-### 15.1. CORS không thay CSRF
+### 15.1. CORS Does Not Replace CSRF
 
-Một số dạng HTML form và request được trình duyệt phân loại là **simple requests** có thể được gửi mà **không cần CORS preflight**. Nếu ứng dụng dùng cookie credentials và cho thay đổi trạng thái mà thiếu CSRF controls, chỉ cấu hình CORS không đủ.
+Certain HTML form posts and browser **simple requests** fire **without CORS preflight**. When cookie credentials authorize state changes without CSRF protections, CORS alone fails to stop cross-site requests.
 
-CSRF token, `SameSite` cookies, Origin/Referer validation khi thích hợp và session controls cần được thiết kế theo ứng dụng. Không coi `Content-Type: application/json` là biện pháp chống CSRF duy nhất.
+Design CSRF tokens, `SameSite` cookies, `Origin`/`Referer` checks where appropriate, and session controls per app model. Never treat `Content-Type: application/json` as a complete CSRF defense by itself.
 
-## 16. Multipart và upload: `multipart/form-data` cần policy riêng
+## 16. Multipart and Uploads: `multipart/form-data` Needs Dedicated Policy
 
-Upload thường gửi content dạng multipart:
+File uploads commonly submit multipart content:
 
 ```http
 POST /api/v1/files HTTP/1.1
@@ -530,83 +530,83 @@ Host: api.example.com
 Content-Type: multipart/form-data; boundary=----demoBoundary
 ```
 
-Một multipart body có thể gồm file và form fields, mỗi part có headers riêng. Vì vậy server không thể chỉ nhìn request-level `Content-Type` rồi coi mọi part an toàn.
+A multipart body mixes files and form fields, each part carrying its own headers. Servers cannot inspect only the top-level `Content-Type` and assume every part is safe.
 
-### 16.1. Các giới hạn quan trọng
+### 16.1. Critical Limits
 
-- Chỉ cho upload trên **route và role được phê duyệt**.
-- Giới hạn **tổng request bytes, số parts, kích thước từng file, tên file và field**.
-- Parse `boundary` đúng chuẩn; từ chối malformed multipart.
-- **Không tin MIME type và filename do client tự khai** để quyết định file thực sự vô hại.
-- Kiểm tra file signature/type ở mức phù hợp và quy trình scan/sandbox cho dữ liệu có nguy cơ.
-- Bảo vệ khỏi **path traversal**, không lưu trực tiếp filename do client cung cấp làm path hệ thống.
-- Lưu upload tại vùng tách khỏi executable web root khi cần, dùng tên/ID server-generated.
-- Kiểm tra quyền tải/xem file theo user/tenant; không cho đường download public ngoài ý muốn.
-- Áp quotas, retention và audit.
+- Permit uploads only on **approved routes and roles**.
+- Cap **total request bytes, part counts, per-file sizes, filenames, and field lengths**.
+- Parse `boundary` strictly; reject malformed multipart framing.
+- **Never trust client-declared MIME types or filenames** as proof a file is safe.
+- Verify file signatures/magic bytes appropriately and scan/quarantine risky uploads.
+- Prevent **path traversal**—never save directly under client-supplied filenames.
+- Store uploads outside executable web roots under server-generated IDs/names.
+- Enforce user/tenant authorization on downloads/views; prevent unintended public access.
+- Apply quotas, retention, and auditing.
 
-### 16.2. Đừng dùng `application/octet-stream` làm đường vòng
+### 16.2. Do Not Abuse `application/octet-stream` as a Bypass
 
-Một API nhận raw binary stream có thể hợp lệ nếu được thiết kế, nhưng việc chấp nhận `application/octet-stream` cho mọi endpoint chỉ để tránh 415 tạo đường parse không có contract. File upload, protobuf và object storage có thể cần media type riêng, với **schema/size/content validation** tương ứng.
+Raw binary endpoints can be valid when explicitly designed, yet accepting `application/octet-stream` across all routes just to avoid 415 creates unvalidated parser paths. Uploads, protobuf, and object storage each warrant specific media types paired with matching **schema/size/content validation**.
 
-### 16.3. Upload lớn và proxy
+### 16.3. Large Uploads and Proxies
 
-CDN, WAF, load balancer, ingress và backend có thể có **giới hạn body size khác nhau**; cần tài liệu hóa điểm enforce đầu tiên, streaming/buffering, timeout và phản hồi lỗi. Nếu gateway cho request 500 MB đi qua nhưng backend chỉ chấp nhận 10 MB, có thể tiêu tốn băng thông và tạo lỗi thiếu nhất quán.
+CDNs, WAFs, load balancers, ingresses, and backends often have **mismatched body size limits**; document the first enforcing point, streaming/buffering mode, timeouts, and error responses. Letting a gateway pass 500 MB before a 10 MB backend rejects it wastes bandwidth and produces inconsistent errors.
 
-## 17. `PUT`, `PATCH` và media types của patch document
+## 17. `PUT`, `PATCH`, and Patch Media Types
 
-### 17.1. PUT
+### 17.1. `PUT`
 
-`PUT /resource/{id}` yêu cầu tạo/thay representation của target resource theo semantics. Nếu ứng dụng dùng PUT để cập nhật, cần xác định rõ:
+`PUT /resource/{id}` creates or replaces the target resource representation per semantics. If used for updates, specify:
 
-- Có cho phép create-if-absent hay chỉ update existing?
-- Fields nào người dùng được phép thay?
-- Có yêu cầu conditional requests (`If-Match`/ETag) để tránh mất cập nhật không?
-- Request body phải đúng JSON/schema hay media type nào?
-- Có lỗ hổng **mass assignment** khi client gửi thêm `role`/`ownerId` không?
+- Whether create-if-absent is allowed or only updating existing resources.
+- Which fields callers may modify.
+- Whether conditional requests (`If-Match`/ETag) prevent lost updates.
+- Exact accepted JSON/schema or media type.
+- Guarding against **mass assignment** if callers inject `role`/`ownerId`.
 
-Không cho `PUT` chỉ vì endpoint hỗ trợ `POST`; hai phương thức không có semantics mặc định giống nhau.
+Never enable `PUT` merely because `POST` exists; their default semantics differ.
 
-### 17.2. PATCH
+### 17.2. `PATCH`
 
-`PATCH` áp một **patch document** lên resource; syntax được biểu diễn bằng media type cụ thể:
+`PATCH` applies a **patch document** formatted per an explicit media type:
 
-| Media type | Ý nghĩa | Ví dụ phù hợp |
+| Media Type | Meaning | Appropriate Use |
 |---|---|---|
-| `application/json-patch+json` | mảng thao tác như `add`, `remove`, `replace` với JSON Pointer | cập nhật có chủ đích một số paths |
-| `application/merge-patch+json` | JSON object/value dùng merge-patch semantics, trong đó `null` có ý nghĩa xóa member trong object theo quy tắc | partial update tài liệu JSON |
-| `application/json` | JSON thông thường | chỉ dùng cho PATCH nếu API định nghĩa semantics riêng minh bạch |
+| `application/json-patch+json` | Array of operations (`add`, `remove`, `replace`) with JSON Pointers | Targeted edits across explicit JSON paths |
+| `application/merge-patch+json` | JSON object/value using merge-patch rules where `null` deletes object members | Partial JSON document updates |
+| `application/json` | Plain JSON | Use for `PATCH` only if the API explicitly defines transparent custom semantics |
 
-Đừng để backend ngầm nhận cả hai patch formats chỉ vì đều là JSON.
+Never let backends silently accept both patch formats just because both are JSON.
 
-### 17.3. Bảo vệ dữ liệu được patch
+### 17.3. Protecting Patched Data
 
-- Allowlist **fields/paths có thể thay** theo principal/tenant.
-- Không cho client tự sửa `ownerId`, `role`, `isAdmin` hay trạng thái thanh toán nếu không được ủy quyền.
-- Xử lý **JSON Pointer escaping và nested paths** nhất quán; không dùng string matching tùy ý.
-- Giới hạn số operations/patch size và tác động CPU.
-- Kiểm tra preconditions, version/ETag để tránh lost updates.
-- Log action và object IDs nhưng không log dữ liệu bí mật.
-- Không tự retry patch có side effect khi chưa chứng minh idempotence phù hợp.
+- Allowlist **modifiable fields/paths** per principal/tenant.
+- Block callers from editing `ownerId`, `role`, `isAdmin`, or payment state unless authorized.
+- Handle **JSON Pointer escaping and nested paths** strictly—avoid fragile string matching.
+- Cap patch operation counts, sizes, and CPU cost.
+- Check preconditions/versions/ETags to avoid lost updates.
+- Log actions and object IDs without logging secrets.
+- Never auto-retry side-effecting patches without verified idempotency.
 
-### 17.4. Thông báo `Accept-Patch` khi thích hợp
+### 17.4. Advertising `Accept-Patch` Where Appropriate
 
-Một server hỗ trợ PATCH có thể quảng bá những patch media types được chấp nhận qua `Accept-Patch` theo cơ chế chuẩn hóa. Tuy nhiên header chỉ mang thông tin; **application vẫn phải enforce consumes type** khi nhận request.
+Servers supporting `PATCH` can advertise accepted patch media types via `Accept-Patch` per standard. Yet the header is advisory; **the application must still enforce consumed media types** on incoming requests.
 
-## 18. Content sniffing, charset và `X-Content-Type-Options`
+## 18. Content Sniffing, Charsets, and `X-Content-Type-Options`
 
-**Content sniffing** là hành vi client/browser hoặc một số thành phần suy đoán nội dung từ bytes thay vì chỉ dựa vào declared media type. Điều này khác với **server-side request media type enforcement**.
+**Content sniffing** occurs when browsers or components guess content formats from raw bytes rather than obeying declared media types. This differs from **server-side request media-type enforcement**.
 
-### 18.1. Nguyên tắc phía request
+### 18.1. Request-Side Principles
 
-- Không tự parse body như JSON chỉ vì ký tự đầu tiên là `{` khi `Content-Type` không được phép.
-- Không chọn parser dựa trên filename extension mà bỏ qua actual type validation.
-- Xử lý media type parameters theo quy tắc được hỗ trợ; không tự đưa ra charset lạ.
-- Giới hạn content coding/decompression trước parser theo policy và resource budgets.
-- Nếu missing `Content-Type` ở request có body, định nghĩa rõ hành vi route: yêu cầu type được khai báo hoặc có cơ chế mặc định được thiết kế có kiểm soát.
+- Never parse a body as JSON merely because it starts with `{` when `Content-Type` is disallowed.
+- Never pick parsers from filename extensions while skipping actual content checks.
+- Handle media-type parameters per spec; reject unrecognized charsets.
+- Bound content codings/decompression pre-parse per policy and resource budgets.
+- Define explicit behavior for bodies missing `Content-Type`: require declaration or apply tightly controlled defaults.
 
-### 18.2. Nguyên tắc phía response
+### 18.2. Response-Side Principles
 
-`X-Content-Type-Options: nosniff` là **response header** có thể giúp hạn chế một số hành vi MIME sniffing của browser, đặc biệt đối với script/style và những bối cảnh được hỗ trợ.
+`X-Content-Type-Options: nosniff` is a **response header** curbing MIME sniffing in browsers across supported contexts like scripts and styles.
 
 ```http
 HTTP/1.1 200 OK
@@ -615,15 +615,15 @@ X-Content-Type-Options: nosniff
 Cache-Control: no-store
 ```
 
-**`nosniff` không thay request validation**, không khiến một file upload trở nên an toàn và không tự xử lý stored XSS trong ứng dụng. Đối với file tải xuống, còn cần xem `Content-Disposition`, chính sách hosting, CSP và khả năng browser diễn giải nội dung.
+**`nosniff` does not replace server request validation**, does not sanitize unsafe uploads, and does not fix stored XSS. For file downloads, also configure `Content-Disposition`, isolated hosting, CSP, and browser rendering controls.
 
-### 18.3. Kiểm soát nén và expansion
+### 18.3. Compression and Expansion Controls
 
-`Content-Encoding` như `gzip` có thể khiến body nhỏ trên wire nhưng **rất lớn sau giải nén**. Nên đặt cả **compressed size limit, decompressed size limit, time/CPU budget và depth limits**. Nếu proxy giải nén ở edge nhưng backend nhìn body đã được biến đổi, cần giữ metadata/contract nhất quán để WAF và app đánh giá cùng representation.
+`Content-Encoding` like `gzip` shrinks wire bytes while expanding vastly upon decompression. Enforce **compressed caps, decoded caps, time/CPU budgets, and depth caps**. If edges decompress while backends see transformed bodies, align metadata/contracts so WAF and app evaluate matching representations.
 
-## 19. Content negotiation cho response và cache
+## 19. Response Content Negotiation and Caching
 
-`Accept` có thể biểu thị nhiều kiểu response và trọng số `q`:
+`Accept` lists preferred response types and `q`-weights:
 
 ```http
 GET /api/v1/orders/42 HTTP/1.1
@@ -631,52 +631,52 @@ Host: api.example.com
 Accept: application/json, application/problem+json;q=0.8
 ```
 
-Client đang thông báo loại representation mong muốn. Server có thể chọn một response phù hợp theo contract; nếu không có representation chấp nhận được, có thể trả `406` theo chính sách.
+The client declares desired representations. The server picks a matching contract format or returns `406` per policy.
 
-### 19.1. Không coi `Accept: */*` là quyền request media type
+### 19.1. Do Not Treat `Accept: */*` as Request Media-Type Permission
 
-`Accept: */*` liên quan đến **response**, không cho client gửi XML vào một endpoint chỉ nhận JSON. Ngược lại, `Content-Type: application/json` trong request không có nghĩa client mặc nhiên chấp nhận mọi response format.
+`Accept: */*` governs **responses**—it does not authorize clients to `POST` XML to a JSON endpoint. Conversely, sending `Content-Type: application/json` does not mean the client accepts arbitrary response formats.
 
-### 19.2. `Vary` và cache
+### 19.2. `Vary` and Caching
 
-Nếu representation khác nhau theo `Accept`, server/proxy cần đánh giá **`Vary: Accept`** và cache key phù hợp. Nếu cache chỉ phân biệt URL nhưng server có JSON/XML variants, một client có thể nhận nhầm representation; với dữ liệu riêng tư, nguy cơ còn lớn hơn.
+When representations vary by `Accept`, servers/proxies must configure **`Vary: Accept`** and aligned cache keys. If caches key solely on URL while serving JSON/XML variants, clients receive wrong representations—an even greater risk with private data.
 
-**Cache-Control/Vary phải đi cùng authentication và tenant boundaries**. Không đưa thông tin cá nhân vào public shared cache chỉ vì response là `GET 200`.
+**Pair `Cache-Control`/`Vary` with authentication and tenant boundaries.** Never store personal data in shared public caches merely because the response is `GET 200`.
 
-### 19.3. Ngôn ngữ và versioning
+### 19.3. Languages and Versioning
 
-Một số API sử dụng media type versioning, ví dụ một vendor media type, nhưng cần coi đây là **contract có thực**: parser và response generator phải hỗ trợ, gateway/WAF và consumer SDK cùng hiểu. Không biến versioning thành việc cho phép mọi `application/*+json`.
+Some APIs use vendor media-type versioning; treat it as a **real contract** supported consistently by parsers, response serializers, gateways/WAFs, and SDKs—never turn versioning into permitting all `application/*+json`.
 
-## 20. CORS, Content-Type và CSRF trong ứng dụng browser
+## 20. CORS, `Content-Type`, and CSRF in Browser Apps
 
-Một điểm tinh tế: **CORS preflight** không phải ranh giới bảo mật đầy đủ cho API. Browser có thể gửi một số request **không preflight**, trong khi công cụ CLI/server-to-server **không bị CORS giới hạn như browser**.
+Subtle point: **CORS preflight** is not a complete security boundary. Browsers send **non-preflighted requests**, while CLI tools and backend services **ignore CORS completely**.
 
-Ví dụ một ứng dụng legacy có cookie session:
+Legacy cookie-session example:
 
 ```text
 Authenticated browser session
-  ↓ request từ một trang khác
-Cross-site POST với form media type được phép
-  ↓
-Backend chỉ kiểm session cookie, không kiểm CSRF
-  ↓
-State change ngoài ý muốn có thể xảy ra nếu các điều kiện CSRF thỏa
+  v cross-site request
+Cross-site POST with permitted form media type
+  v
+Backend checks session cookie only, omits CSRF check
+  v
+Unintended state change can occur if CSRF conditions hold
 ```
 
-Biện pháp:
+Mitigations:
 
-- Xác định **session cookie auth, bearer token auth, mTLS và CSRF threat model** riêng.
-- Với cookie-authenticated state-changing routes, dùng **CSRF protections** phù hợp với trình duyệt và application framework.
-- `SameSite` giúp giảm một số nguy cơ nhưng không thay toàn bộ policy.
-- Kiểm tra `Origin`/`Referer` khi phù hợp, nhưng phải hiểu những trường hợp có thể thiếu.
-- Không dùng CORS wildcard như cách mở quyền.
-- Không cho phép `text/plain` hoặc form body được parse như JSON trên một route nhạy cảm chỉ vì “cho client cũ dễ dùng”.
+- Define separate threat models for **session cookies, bearer tokens, mTLS, and CSRF**.
+- Enforce framework/browser **CSRF defenses** on cookie-authenticated state-changing routes.
+- `SameSite` helps curb risks without replacing full CSRF policy.
+- Validate `Origin`/`Referer` where useful, noting cases where browsers omit them.
+- Never use CORS wildcards to open access.
+- Never allow `text/plain` or form bodies to parse as JSON on sensitive routes just to "help old clients."
 
-**Reject không cần thiết media types** giúp giảm đường thực thi và một số điều kiện tấn công, nhưng **không phải phương án chống CSRF duy nhất hoặc bảo đảm tuyệt đối**.
+**Rejecting unnecessary media types** reduces execution paths and certain CSRF vectors, yet **never acts as a standalone or absolute CSRF guarantee**.
 
-## 21. Chuỗi proxy/WAF/gateway/backend phải diễn giải method giống nhau
+## 21. Proxy/WAF/Gateway/Backend Must Interpret Methods Identically
 
-Kiến trúc có nhiều lớp:
+Multi-layer architecture:
 
 ```mermaid
 flowchart LR
@@ -687,72 +687,72 @@ flowchart LR
     APP --> DB[("Database / service")]
 ```
 
-Ví dụ một request đi qua HTTP/3 ở CDN, HTTP/2 ở gateway và HTTP/1.1 ở backend. Mỗi hop có parser và rule riêng; chính sách cuối cùng cần cùng hiểu **effective method, canonical path, Content-Type, content coding và request body boundaries**.
+A request may use HTTP/3 to the CDN, HTTP/2 to the gateway, and HTTP/1.1 to the backend. Each hop has its own parser and rules; end-to-end policy requires unified interpretation of **effective method, canonical path, `Content-Type`, content coding, and body boundaries**.
 
-### 21.1. Các kiểu bất đồng nguy hiểm
+### 21.1. Dangerous Discrepancies
 
-| Bất đồng | Ví dụ minh họa | Rủi ro |
+| Discrepancy | Illustrative Example | Risk |
 |---|---|---|
-| Method override | gateway thấy POST, app thực thi DELETE | bypass method policy |
-| URL rewrite | WAF kiểm `/public`, app nhận `/admin` | AuthZ/routing không nhất quán |
-| Case/encoding normalization | một hop decode path khác hop sau | rule bị áp lên tài nguyên khác |
-| Header duplication | proxy chọn Content-Type đầu, app chọn cuối | parser được chọn khác |
-| Message framing | frontend/backend xử lý `Content-Length` và `Transfer-Encoding` khác nhau | HTTP desynchronization/request smuggling |
-| Content-Encoding | WAF inspect compressed bytes, app decode và parse | kiểm tra body có thể bị thiếu |
-| HTTP version conversion | h2 pseudo-header khác h1 Host/framing | request semantics bị biến đổi |
-| Trusting identity headers | backend tin `X-User` do client tự khai | mạo danh quyền ứng dụng |
+| Method override | Gateway sees `POST`; app runs `DELETE` | Method policy bypass |
+| URL rewrite | WAF checks `/public`; app receives `/admin` | AuthZ/routing mismatch |
+| Case/encoding normalization | One hop decodes path differently from next | Rules applied to wrong resource |
+| Duplicate headers | Proxy takes first `Content-Type`; app takes last | Wrong parser invoked |
+| Message framing | Frontend/backend disagree on `Content-Length` vs. `Transfer-Encoding` | HTTP desync/request smuggling |
+| `Content-Encoding` | WAF inspects compressed bytes; app decodes and parses | Body inspection skipped |
+| HTTP version translation | h2 pseudo-headers differ from h1 `Host`/framing | Altered request semantics |
+| Trusting identity headers | Backend trusts client-sent `X-User` | App privilege spoofing |
 
-### 21.2. Nguyên tắc phòng vệ
+### 21.2. Defensive Principles
 
-1. **Chặn malformed HTTP** càng sớm càng khả thi, không cố đoán ý nghĩa.
-2. Dùng **strict parsers** và hành vi nhất quán cho duplicate/ambiguous headers.
-3. Chuẩn hóa method/path/Host/content metadata **trước khi dùng để route và áp policy**.
-4. Xóa header override/identity không đáng tin từ client ở public edge.
-5. Đảm bảo WAF/gateway/backend có **method + media type allowlist chung hoặc có cách kiểm chứng tương đương**.
-6. **Backend vẫn enforce** policy quan trọng; không coi WAF rule là ranh giới duy nhất.
-7. Kiểm thử protocol translation bằng request hợp lệ và negative tests trong **staging được cấp phép**.
+1. **Reject malformed HTTP** as early as possible rather than guessing intent.
+2. Use **strict parsers** with consistent handling of duplicate/ambiguous headers.
+3. Normalize method/path/`Host`/content metadata **before routing and enforcing policies**.
+4. Strip untrusted override/identity headers from clients at the public edge.
+5. Align **method + media type allowlists** across WAF, gateway, and backend—or verify equivalence explicitly.
+6. **Keep backend enforcement intact**; never treat WAF rules as the sole boundary.
+7. Test protocol translations with valid and negative fixtures in **authorized staging**.
 
-### 21.3. Request smuggling là vấn đề parser/framing, không phải chỉ MIME
+### 21.3. Request Smuggling Is a Framing/Parser Problem, Not Just MIME
 
-Một số bất đồng **`Content-Length`/`Transfer-Encoding`/message boundaries** có thể dẫn tới request desynchronization. Cấm `application/xml` không giải quyết được lỗi framing này. Phải cập nhật HTTP stacks, reject ambiguity và kiểm thử **frontend/backend parser agreement**.
+Disagreements over **`Content-Length`/`Transfer-Encoding`/message boundaries** cause request desynchronization. Banning `application/xml` does not fix framing bugs. Patch HTTP stacks, reject ambiguity, and verify **frontend/backend parser agreement**.
 
-Không cần tạo payload gây hại trên tài sản ngoài phạm vi để xác minh chính sách; hãy dùng test suite nội bộ đã phê duyệt.
+Never send destructive payloads to external assets to test this; use approved internal test suites.
 
-## 22. HTTP/2, HTTP/3, gRPC và WebSocket không thể gom vào “REST JSON”
+## 22. HTTP/2, HTTP/3, gRPC, and WebSockets Cannot Be Treated as "REST JSON"
 
-### 22.1. HTTP/2 và HTTP/3
+### 22.1. HTTP/2 and HTTP/3
 
-HTTP/2/3 dùng những pseudo-headers như `:method`, `:scheme`, `:authority`, `:path` thay cho HTTP/1.1 request line/Host theo cách khác. Proxy phải dùng **HTTP implementation hiểu đúng từng protocol**, không chuyển raw bytes hoặc giữ hop-by-hop headers sai ngữ nghĩa.
+HTTP/2/3 use pseudo-headers (`:method`, `:scheme`, `:authority`, `:path`) rather than HTTP/1.1 request lines. Proxies must run **protocol-compliant HTTP implementations**, never forwarding raw bytes or invalid hop-by-hop headers.
 
-Nếu một gateway chỉ kiểm method trên đường HTTP/1.1 mà h3 được terminate ở nơi khác, cần xác minh rule cũng được áp cho **HTTP/3 request semantics**. Không đánh đồng ALPN `h3` với quyền truy cập route.
+If a gateway checks methods only on HTTP/1.1 paths while HTTP/3 terminates elsewhere, verify rules also cover **HTTP/3 semantics**. Never equate ALPN `h3` with route authorization.
 
 ### 22.2. gRPC
 
-gRPC thông dụng chạy trên HTTP/2, thường dùng **`POST`** và content type như **`application/grpc`**. Vì vậy một baseline “chỉ nhận JSON” ở ingress có thể vô tình chặn toàn bộ gRPC hợp lệ.
+Standard gRPC runs over HTTP/2 using **`POST`** and **`application/grpc`** content types. A blanket "JSON only" ingress rule breaks all valid gRPC calls.
 
-Chính sách gRPC cần:
+gRPC policies require:
 
-- Xác định chính xác gRPC services/methods được phép, không chỉ HTTP `POST` cho mọi `/package.Service/Method`.
-- Kiểm tra **gRPC content type**, protobuf message limits và schema/serialization.
-- Xác thực mTLS/workload identity, authorization theo service/method.
-- Giới hạn stream size, deadlines, concurrency và retries.
-- Hiểu gRPC status/trailers thay vì chỉ nhìn HTTP status.
+- Exact allowlisted gRPC services/methods—not blanket HTTP `POST` across all `/package.Service/Method`.
+- Validating **gRPC content types**, protobuf message bounds, and schemas.
+- mTLS/workload identity auth plus service/method authorization.
+- Stream size, deadline, concurrency, and retry caps.
+- Inspecting gRPC statuses/trailers rather than HTTP statuses alone.
 
-### 22.3. WebSocket
+### 22.3. WebSockets
 
-WebSocket thường bắt đầu bằng handshake liên quan GET/Upgrade ở HTTP/1.1 hoặc extended CONNECT trong các giao thức hỗ trợ. Sau khi upgraded/tunneled, dữ liệu không còn là chuỗi REST requests thông thường.
+WebSockets typically start with an HTTP/1.1 `GET`/Upgrade handshake or extended `CONNECT`. Once upgraded/tunneled, frames are no longer REST requests.
 
-Do đó **method allowlist của HTTP handshake không kiểm soát từng message trong WebSocket**. Cần authentication tại handshake, authorization cho từng hành động, frame/message size limits, origin checks khi áp dụng và idle/session management.
+Thus **HTTP handshake method allowlists do not govern WebSocket messages**. Enforce auth at handshake, per-action authorization, frame/message size caps, origin checks where relevant, and idle/session lifecycles.
 
 ### 22.4. GraphQL
 
-GraphQL có thể dùng POST với JSON body, và một số triển khai dùng GET cho query. **Content-Type: application/json và method POST không kiểm soát được nội dung query**: còn phải giới hạn operation types, depth, complexity, field-level authorization, batching và resource budgets.
+GraphQL uses `POST` with JSON bodies (and sometimes `GET` for queries). **`Content-Type: application/json` and `POST` do not constrain query contents**: cap operation types, depth, complexity, field-level authorization, batching, and resource budgets.
 
-Đừng cho GraphQL mutation chạy qua GET chỉ để phù hợp cache/query URL; lựa chọn này có thể vi phạm safe-method semantics và tăng rủi ro CSRF/crawlers.
+Never move GraphQL mutations onto `GET` just for URL caching; that violates safe-method semantics and invites CSRF/crawler abuse.
 
-## 23. Chính sách nhiều lớp: gateway trước, backend quyết định cuối
+## 23. Layered Policy: Gateway First, Backend Decides Last
 
-Một thiết kế tham chiếu:
+Reference architecture:
 
 ```mermaid
 flowchart TB
@@ -767,30 +767,30 @@ flowchart TB
     App -. "Schema / status" .-> SIEM
 ```
 
-**Thứ tự trong sơ đồ mang tính trách nhiệm**. Trên thực tế một gateway có thể xác thực trước khi parse body, hoặc reject request quá lớn ngay trên edge. Mục tiêu là **tất cả kiểm soát cần thiết được enforce**, không ép một thứ tự duy nhất cho mọi kiến trúc.
+**Order in the diagram reflects responsibilities.** Gateways may authenticate before parsing bodies or reject oversized payloads at the edge. What matters is **enforcing every required check**, not mandating one rigid sequence across every product.
 
-### 23.1. Ranh giới chính sách
+### 23.1. Policy Boundaries
 
-| Lớp | Nên enforce | Không nên coi là trách nhiệm duy nhất |
+| Layer | Should Enforce | Should NOT Be Sole Guardian Of |
 |---|---|---|
-| WAF/CDN | HTTP syntax, body/header limits, một số method/media type checks, rate/bot controls | phân quyền business object |
-| API gateway | route/method/media type allowlist, TLS/identity integration, request normalization | schema/invariants của ứng dụng khi không biết nghiệp vụ |
-| Reverse proxy/ingress | đường đi hợp lệ, upstream TLS, header trust, timeouts, HTTP protocol consistency | xác thực cuối cùng nếu backend reachable bằng đường khác |
-| Application | parser/schema, authentication context, per-object authorization và business rules | bảo vệ chống packet flood ở Internet edge |
-| Network/firewall | giới hạn đường bypass và reachability, bảo vệ internal services | HTTP Content-Type validation |
+| WAF/CDN | HTTP syntax, body/header bounds, basic method/media checks, rate/bot controls | Business object permissions |
+| API gateway | Route/method/media-type allowlists, TLS/identity integration, normalization | App schemas/invariants lacking business context |
+| Reverse proxy/ingress | Valid paths, upstream TLS, header trust, timeouts, protocol consistency | Final auth if backend is reachable elsewhere |
+| Application | Parser/schema, auth context, per-object AuthZ, business rules | Edge packet-flood mitigation |
+| Network/firewall | Bypass prevention and reachability, internal service isolation | HTTP `Content-Type` validation |
 
-### 23.2. Direct-origin bypass
+### 23.2. Direct-Origin Bypass
 
-Nếu WAF chặn `TRACE` nhưng backend vẫn public trên một địa chỉ/cổng khác và có thể bị gọi thẳng, rule WAF bị bỏ qua. Cần **network ACL/security group/private connectivity và authenticated origin pull/mTLS khi phù hợp**, cộng với backend method policy.
+If a WAF blocks `TRACE` yet the backend remains publicly reachable on another IP/port, WAF rules get bypassed. Pair **network ACLs/security groups/private links and authenticated origin pulls/mTLS** with backend method enforcement.
 
-DNS không phải lớp chặn: việc không công bố origin hostname không đồng nghĩa origin không thể truy cập bằng IP.
+DNS is not a blocker: hiding an origin hostname never blocks direct IP calls.
 
-## 24. Cấu hình hợp đồng API bằng OpenAPI
+## 24. Defining API Contracts with OpenAPI
 
-Ví dụ tối giản cho route `POST /api/v1/orders`, chỉ nhận JSON và trả JSON:
+Minimal example for `POST /api/v1/orders` accepting and returning JSON only:
 
 ```yaml
-# Trích đoạn OpenAPI minh họa; yêu cầu tích hợp securitySchemes thực tế
+# Illustrative OpenAPI excerpt; integrate real securitySchemes
 openapi: 3.1.0
 info:
   title: Order API
@@ -839,19 +839,19 @@ components:
       scheme: bearer
 ```
 
-**Đây là tài liệu contract, không phải policy tự động thực thi.** Nếu framework thực tế nhận `application/xml` hoặc proxy không chặn `DELETE`, spec đúng vẫn không đủ bảo vệ. Cần OpenAPI validation/lint, contract tests và runtime enforcement.
+**This is a contract document, not automatic enforcement.** If your framework still accepts `application/xml` or your proxy allows `DELETE`, a clean spec will not save you. Pair OpenAPI linting/validation with contract tests and runtime enforcement.
 
-### 24.1. Không lạm dụng generic catch-all operations
+### 24.1. Avoid Overusing Generic Catch-All Operations
 
-Một route kiểu `/*` chấp nhận mọi method/content type và tự phân nhánh theo JSON field `action` sẽ khó kiểm soát hơn các operations rõ. Nếu phải dùng gateway generic (ví dụ GraphQL), cần **operation-level allowlist, AuthZ, resource budgets và telemetry** tương đương.
+A `/*` route taking any method/media type and dispatching off a JSON `action` field is harder to govern than explicit operations. If using generic endpoints (like GraphQL), enforce **operation-level allowlists, AuthZ, resource budgets, and telemetry**.
 
-## 25. Ví dụ Spring Boot: khai báo rõ request/response media type
+## 25. Spring Boot Example: Explicit Request/Response Media Types
 
-Trong Spring MVC, mapping có thể ràng buộc method, path, `consumes` và `produces`. Ví dụ giảng dạy:
+In Spring MVC, mappings bind method, path, `consumes`, and `produces`. Educational example:
 
 ```java
-// Minh họa Spring MVC; giả định phần xác thực/ủy quyền
-// và OrderService đã được cấu hình trong ứng dụng.
+// Illustrative Spring MVC; assumes authentication/authorization
+// and OrderService are configured in the application.
 @RestController
 @RequestMapping("/api/v1/orders")
 class OrderController {
@@ -886,26 +886,26 @@ class OrderController {
 }
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình hoàn chỉnh: cần imports, DTOs, service implementation, bean security configuration, `@EnableMethodSecurity`, JWT/resource-server hoặc authentication provider phù hợp và xử lý lỗi.
+This is an **illustrative snippet**, not a complete program: it omits imports, DTOs, service implementation, security bean configuration, `@EnableMethodSecurity`, JWT/resource-server or auth providers, and error handling.
 
-### 25.1. `consumes` và `produces` giải quyết gì?
+### 25.1. What `consumes` and `produces` Solve
 
-- `consumes = application/json` ràng buộc request media type mà handler nhận.
-- `produces = application/json` ràng buộc response representation theo mapping/content negotiation.
-- `@Valid` chỉ có tác dụng theo validation constraints và provider được cấu hình; vẫn cần business validation.
-- `@PreAuthorize` chỉ hoạt động đúng khi **method security** thực sự được bật và principal/authorities được xác minh từ nguồn tin cậy.
-- `service.getAuthorized` cần kiểm quyền trên **đơn hàng cụ thể**, không chỉ role đọc chung.
+- `consumes = application/json` restricts request media types matched by the handler.
+- `produces = application/json` restricts response representations during content negotiation.
+- `@Valid` validates configured bean constraints; business validation still applies.
+- `@PreAuthorize` works only when **method security** is enabled and authorities come from verified sources.
+- `service.getAuthorized` must check permissions on **that specific order**, not merely a generic read role.
 
-**Spring MVC có thể tự hỗ trợ HEAD cho GET** và xử lý OPTIONS tùy cấu hình. Security filter chain có thể từ chối trước controller. Vì vậy status thực tế của method unsupported hoặc wrong media type **phải được kiểm thử**, không suy từ annotation.
+**Spring MVC can automatically support `HEAD` for `GET` mappings** and handle `OPTIONS` per configuration. Security filter chains may reject before reaching controllers. Always **test actual statuses** for unsupported methods and media types rather than guessing from annotations.
 
-### 25.2. SecurityFilterChain và method-based authorization
+### 25.2. `SecurityFilterChain` and Method-Based Authorization
 
-Ví dụ khái niệm cho một cấu hình dùng Spring Security:
+Conceptual Spring Security configuration:
 
 ```java
-// Đoạn cấu hình giản lược để minh họa method-specific authorization.
-// Authentication provider / JWT decoder / exception handling và
-// policies của các route khác phải được bổ sung trong triển khai thực.
+// Simplified config snippet illustrating method-specific authorization.
+// Add authentication provider / JWT decoder / exception handling and
+// other route policies in real implementations.
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers(HttpMethod.POST, "/api/v1/orders")
         .hasAuthority("SCOPE_orders.write")
@@ -915,30 +915,30 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-**Chú ý:** kiểu rule trên có thể **deny HEAD/OPTIONS** nếu không có chính sách rõ cho các phương thức đó. Nó còn minh họa một khác biệt quan trọng: filter security **có thể trả 403** trước khi router có cơ hội trả 405; nếu contract yêu cầu 405 thì phải thiết kế thứ tự xử lý/exception mapping phù hợp mà không tạo bypass.
+**Note:** rules like these can **deny `HEAD`/`OPTIONS`** unless explicitly handled. They also highlight a key subtlety: security filters **can return 403** before routers ever emit 405; if your contract mandates 405, align filter ordering and exception mapping carefully without introducing bypasses.
 
-Không bật `permitAll()` cho mọi OPTIONS một cách thiếu phạm vi chỉ để chữa CORS; cần CORS processing hợp lý và giữ AuthZ cho actual requests.
+Never grant `permitAll()` to all `OPTIONS` broadly just to unblock CORS; configure proper CORS processing while keeping AuthZ strict on actual requests.
 
-### 25.3. Không chỉ tin DTO validation
+### 25.3. Do Not Rely Only on DTO Validation
 
-Một DTO với `@NotBlank` và `@Min` không tự ngăn **mass assignment** nếu ứng dụng bind trực tiếp mọi field của database entity. Nên dùng request DTO riêng, mapping allowlist và kiểm tra per-object permissions.
+A DTO with `@NotBlank` and `@Min` does not prevent **mass assignment** if code binds fields directly onto database entities. Use dedicated request DTOs, explicit field allowlists, and per-object permission checks.
 
-## 26. Ví dụ Nginx ở public gateway: ưu tiên route cụ thể
+## 26. Public Gateway Nginx Example: Prefer Exact Routes
 
-Nginx có thể giới hạn methods theo location, nhưng cấu hình đầy đủ cần hiểu **request routing, upstream, TLS, host checking và phương thức hợp lệ của app**. Ví dụ sau chỉ minh họa một route không cho các method ngoài `POST`:
+Nginx can restrict methods per location, though full configs require **routing, upstreams, TLS, host validation, and app method semantics**. The snippet below illustrates blocking methods other than `POST` on one route:
 
 ```nginx
-# Ví dụ học thuật: chưa có toàn bộ server/TLS/upstream cấu hình.
+# Academic example: omits full server/TLS/upstream configuration.
 location = /api/v1/orders {
-    # Nginx "if" với "return" trong location dùng để trả lỗi đơn giản.
-    # Không áp ví dụ này cho những route cần OPTIONS/CORS.
+    # Nginx "if" with "return" inside location returns simple rejections.
+    # Do not apply this pattern to routes needing OPTIONS/CORS.
     if ($request_method != POST) {
         add_header Allow "POST" always;
         return 405;
     }
 
-    # Định dạng request vẫn phải được kiểm tại gateway/backend,
-    # không suy rằng regex ở đây đã parse JSON hay validate schema.
+    # Request formats still require gateway/backend validation;
+    # never assume anything here parses JSON or validates schemas.
     proxy_set_header Host api.internal.example.com;
     proxy_pass https://api.internal.example.com;
     proxy_ssl_server_name on;
@@ -948,64 +948,64 @@ location = /api/v1/orders {
 }
 ```
 
-**Đoạn này chưa hoàn chỉnh cho production**: phần `add_header Allow "POST" always` trong nhánh từ chối nhằm tạo `Allow` cho response `405` theo RFC 9110; nó không quảng bá `Allow` trên các response khác của location. Những route khác có thể cần `HEAD/OPTIONS` tùy contract và browser client. Cũng cần default server, validation của Host/SNI, limits, logs, auth và upstream health policy.
+**Incomplete for production**: `add_header Allow "POST" always` inside the reject branch sets `Allow` on `405` per RFC 9110 without advertising `Allow` elsewhere. Other routes may need `HEAD`/`OPTIONS` per contract and browser needs. Production also requires default servers, Host/SNI checks, limits, logs, auth, and upstream health policies.
 
-### 26.1. Vì sao không chỉ dùng regex media type?
+### 26.1. Why Avoid Regex-Only Media-Type Checks?
 
-Ví dụ `if ($http_content_type !~ ...) { return 415; }` có thể xử lý sai **parameters, duplicate headers, missing type, content codings và media type variants**. Nên dùng **gateway với media-type parser chuẩn và backend consumes enforcement**, hoặc một module/cấu hình đã được kiểm thử với đủ trường hợp hợp lệ và không hợp lệ.
+Rules like `if ($http_content_type !~ ...) { return 415; }` mishandle **parameters, duplicate headers, missing types, content codings, and media-type variants**. Use **gateways with proper media-type parsers and backend `consumes` enforcement**, or tested modules covering valid and invalid cases.
 
-### 26.2. Public gateway không được là đường duy nhất bảo vệ method
+### 26.2. Public Gateways Must Never Be the Sole Method Guard
 
-Nếu origin service còn được truy cập trực tiếp từ một VLAN khác, chính sách method/media type cần được **backend enforce**; mạng/ACL/mTLS bảo đảm traffic thật phải đi qua đúng enforcement points.
+If origin services can be called directly from another VLAN, enforce method/media-type policies **on the backend too**; network ACLs/mTLS ensure live traffic traverses intended control points.
 
-## 27. Kiểm tra an toàn bằng curl trên hệ thống được cấp quyền
+## 27. Safe `curl` Verification on Authorized Systems
 
-Các lệnh sau sử dụng **`https://api.example.com` làm hostname minh họa**. Chỉ thực hiện với API staging hoặc production **mà bạn sở hữu hoặc được ủy quyền**; không gửi request có side effect nếu chưa có dữ liệu thử nghiệm và quyền phù hợp.
+Commands below use **`https://api.example.com` as an illustrative hostname**. Run only against staging or production APIs **you own or are authorized to test**; never send mutating requests without test data and explicit permission.
 
-### 27.1. Quan sát method/Allow
+### 27.1. Checking Methods and `Allow`
 
 ```bash
-# Kiểm tra GET trên endpoint đọc
+# Check GET on a read endpoint
 curl -i https://api.example.com/api/v1/products
 
-# Kiểm tra HEAD có được hỗ trợ không
+# Check whether HEAD is supported
 curl -I https://api.example.com/api/v1/products
 
-# Dùng một route staging để kiểm tra method không hỗ trợ;
-# lệnh dưới chỉ minh họa, không thực thi lên service ngoài phạm vi.
+# Use a staging route to verify unsupported methods;
+# illustrative command only, never run against out-of-scope services.
 curl -i -X DELETE https://api.example.com/api/v1/products
 ```
 
-Đọc `status` và `Allow` nếu có 405. **Không gửi DELETE tới tài nguyên thực** khi không chắc route sẽ từ chối; proxy hoặc app khác cấu hình có thể xử lý thao tác.
+Inspect `status` and `Allow` on 405s. **Never send `DELETE` to live resources** unless certain it will be rejected; misconfigured proxies or apps can execute it.
 
-### 27.2. Kiểm tra JSON Content-Type
+### 27.2. Checking JSON `Content-Type`
 
 ```bash
-# Dữ liệu giả trên API staging, với token thử nghiệm nếu cần.
+# Synthetic data on staging API, with test token if required.
 curl -i \
   -X POST https://api.example.com/api/v1/orders \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json' \
   --data '{"itemCode":"TEST-001","quantity":1}'
 
-# Kiểm thử negative trên staging: payload JSON nhưng media type sai.
+# Staging negative test: JSON body with wrong media type.
 curl -i \
   -X POST https://api.example.com/api/v1/orders \
   -H 'Content-Type: text/plain' \
   --data '{"itemCode":"TEST-001","quantity":1}'
 ```
 
-Nếu endpoint yêu cầu auth, request không có token có thể nhận **401/403 trước 415**. Khi kiểm thử media type, dùng **tài khoản thử nghiệm đã được cấp đúng quyền** và dữ liệu không gây side effect ngoài mong đợi; không tìm cách vượt authentication để buộc trả mã lỗi.
+On auth-protected endpoints, tokenless requests may receive **401/403 before 415**. When testing media types, use an **authorized test account** and harmless fixtures—never look for ways to bypass auth just to provoke error codes.
 
-### 27.3. Kiểm tra Accept và OPTIONS
+### 27.3. Checking `Accept` and `OPTIONS`
 
 ```bash
-# Kiểm tra response negotiation trên một route đọc.
+# Check response negotiation on a read route.
 curl -i \
   -H 'Accept: application/xml' \
   https://api.example.com/api/v1/products
 
-# Kiểm tra CORS preflight của một origin được phê duyệt.
+# Check CORS preflight for an approved origin.
 curl -i -X OPTIONS \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: POST' \
@@ -1013,42 +1013,42 @@ curl -i -X OPTIONS \
   https://api.example.com/api/v1/orders
 ```
 
-**Kết quả curl của preflight không tự chứng minh browser CORS flow an toàn**; còn cần thử trong browser, cookies/credentials, cache policy và actual request authorization.
+**A `curl` preflight result does not prove browser CORS flows are secure**; verify inside real browsers covering cookies/credentials, caching, and actual request authorization.
 
-## 28. Test matrix: method, media type, quyền và parser
+## 28. Test Matrix: Methods, Media Types, Permissions, and Parsers
 
-| Trường hợp | Kỳ vọng theo contract ví dụ | Bằng chứng |
+| Case | Expected per Example Contract | Evidence |
 |---|---|---|
-| `POST /orders` + JSON hợp lệ + principal có quyền | `201`, không lộ dữ liệu ngoài quyền | application audit, status, request ID |
-| `POST /orders` + `text/plain` | reject media type, thường `415` nếu auth đã hợp lệ | gateway/backend type decision |
-| `POST /orders` + JSON malformed | reject, thường `400` | parser error code, no side effects |
-| `POST /orders` + field không hợp lệ | reject `400`/`422` theo contract | schema/business logs |
-| `POST /orders` + field `role=admin` ngoài schema | reject hoặc bỏ field theo policy an toàn | DTO/schema test và AuthZ |
-| `DELETE /products` khi route chỉ GET | `405` hoặc security-layer deny theo thiết kế | method routing + response headers |
-| `GET /products` | trả representation hợp lệ | response/media type |
-| `HEAD /products` | theo policy/framework; không có response body | HEAD test, cache behavior |
-| `OPTIONS` preflight hợp lệ | CORS response đúng policy | preflight + browser test |
-| `OPTIONS` từ origin không được duyệt | không cấp CORS permission ngoài policy | headers và browser behavior |
-| Client `Accept: application/xml` khi chỉ có JSON | `406` hoặc xử lý theo contract đã công bố | response negotiation log |
-| Missing `Content-Type` với request body bắt buộc JSON | reject theo policy đã định | gateway/handler result |
-| Duplicate `Content-Type` hoặc framing mơ hồ | strict reject, không parse khác giữa các hop | parser and proxy negative tests |
-| Method override header ngoài phạm vi | không biến POST thành DELETE | wire/effective method logs |
-| `application/merge-patch+json` trên PATCH đúng route | xử lý theo Merge Patch semantics có AuthZ | patch and object audit |
-| `application/json-patch+json` trên PATCH không hỗ trợ | reject `415` theo contract | content-type enforcement |
-| Multipart vượt size/parts limit | reject `413` hoặc lỗi cấu trúc phù hợp | edge/application telemetry |
-| JSON gzip quá lớn sau giải nén | reject theo decompressed size budget | decompression metrics |
-| Invalid auth với mọi method | không có side effects | auth logs + data integrity check |
-| Một request qua h3 edge → h2 gateway → h1 backend | method/route/content semantics giữ nguyên | per-hop request IDs and logs |
-| Direct-origin gọi method bị chặn ở edge | không bypass control | network ACL + backend policy |
+| `POST /orders` + valid JSON + authorized principal | `201`, zero out-of-scope data leaked | Application audit, status, request ID |
+| `POST /orders` + `text/plain` | Reject media type, typically `415` post-auth | Gateway/backend type decision |
+| `POST /orders` + malformed JSON | Reject, typically `400` | Parser error code, zero side effects |
+| `POST /orders` + invalid field value | Reject `400`/`422` per contract | Schema/business logs |
+| `POST /orders` + unexpected `role=admin` field | Reject or strip per secure policy | DTO/schema test and AuthZ |
+| `DELETE /products` on GET-only route | `405` or security-layer deny per design | Method routing + response headers |
+| `GET /products` | Valid representation returned | Response/media type |
+| `HEAD /products` | Per policy/framework; empty response body | HEAD test, cache behavior |
+| Valid `OPTIONS` preflight | Policy-compliant CORS response | Preflight + browser test |
+| `OPTIONS` from unapproved origin | Zero unauthorized CORS headers | Headers and browser behavior |
+| `Accept: application/xml` on JSON-only API | `406` or contract-defined fallback | Response negotiation log |
+| Missing `Content-Type` on JSON-required body | Reject per defined policy | Gateway/handler outcome |
+| Duplicate `Content-Type` or ambiguous framing | Strict reject; consistent across hops | Parser and proxy negative tests |
+| Out-of-scope method override header | Never turns `POST` into `DELETE` | Wire/effective method logs |
+| `application/merge-patch+json` on valid `PATCH` route | Handled per Merge Patch rules with AuthZ | Patch and object audit |
+| `application/json-patch+json` on unsupported `PATCH` | Reject `415` per contract | Content-type enforcement |
+| Multipart exceeds size/parts limit | Reject `413` or appropriate structural error | Edge/application telemetry |
+| Gzip JSON expands past decoded budget | Reject per decompressed budget | Decompression metrics |
+| Invalid auth with any method | Zero side effects | Auth logs + data integrity check |
+| Request across `h3 edge → h2 gateway → h1 backend` | Method/route/content semantics preserved | Per-hop request IDs and logs |
+| Direct-origin call to edge-blocked method | Cannot bypass control | Network ACL + backend policy |
 
-### 28.1. Khi nào negative test được coi là đạt?
+### 28.1. When Does a Negative Test Pass?
 
-Cần xác minh **không có side effect**, không chỉ có mã lỗi đúng. Ví dụ gateway trả `415` nhưng backend vẫn ghi database do middleware xử lý body trước khi reject là **thất bại nghiêm trọng**.
+Confirm **zero side effects**, not just the error code. A gateway returning `415` while middleware already wrote to the DB is a **critical failure**.
 
-Với request không hợp lệ, ghi:
+Record for invalid requests:
 
 ```yaml
-# Mẫu biên bản test - không phải cấu hình runtime
+# Test record template - not runtime config
 test_id: HTTP-METHOD-MEDIA-012
 environment: authorized-staging
 route: /api/v1/orders
@@ -1068,25 +1068,25 @@ evidence:
 result: pending
 ```
 
-## 29. Unit, integration và contract tests trong Java
+## 29. Unit, Integration, and Contract Tests in Java
 
-### 29.1. Bộ kiểm thử nên bao phủ
+### 29.1. Coverage Goals
 
-- Mapping chính xác **path + method**.
-- `consumes`/`produces` và media type parameters.
-- Missing Content-Type, unsupported Content-Type, malformed JSON.
-- `Accept` negotiation, `406` và problem-details representation.
-- `HEAD`/`OPTIONS` do framework tự tạo.
-- Security filter order và status **401/403/405/415** thực tế.
-- Endpoint method override (được phép hoặc bị chặn).
-- Authorization trên từng resource, kiểm tra no side effects khi reject.
-- Proxy path rewrite, HTTP/2/3 protocol translation, Content-Encoding.
+- Exact **`path + method`** mappings.
+- `consumes`/`produces` and media-type parameters.
+- Missing `Content-Type`, unsupported `Content-Type`, malformed JSON.
+- `Accept` negotiation, `406`, and Problem Details representations.
+- Auto-generated `HEAD`/`OPTIONS`.
+- Security filter ordering and actual **`401`/`403`/`405`/`415`** statuses.
+- Method override endpoints (allowed vs. blocked).
+- Per-resource authorization, asserting zero side effects on rejection.
+- Proxy path rewrites, HTTP/2/3 translation, `Content-Encoding`.
 
-### 29.2. Ví dụ ý tưởng MockMvc
+### 29.2. Spring MockMvc Idea Example
 
 ```java
-// Pseudocode gần với Spring MockMvc, cần thêm imports/test context.
-// Dùng principal giả được cấu hình trong môi trường test được kiểm soát.
+// Spring MockMvc-style pseudocode; add imports and test context.
+// Uses a synthetic principal configured in a controlled test environment.
 
 mockMvc.perform(post("/api/v1/orders")
         .contentType(MediaType.APPLICATION_JSON)
@@ -1100,42 +1100,42 @@ mockMvc.perform(post("/api/v1/orders")
     .andExpect(status().isUnsupportedMediaType());
 ```
 
-**Chỉ dựa vào MockMvc không đủ:** test có thể không đi qua CDN/WAF/Nginx hoặc các filter authentication y hệt production. Phải chạy **integration/e2e tests** trên đường ingress thật với identity thử nghiệm phù hợp; cần kiểm chứng không có unauthorized side effects.
+**MockMvc alone is insufficient:** it skips CDN/WAF/Nginx and production-like auth filters. Run **integration/e2e tests** across real ingress paths with suitable test identities, asserting zero unauthorized side effects.
 
-### 29.3. Không đoán status khi bật Spring Security
+### 29.3. Do Not Guess Statuses When Spring Security Is Active
 
-Nếu request thiếu authenticated principal, một test wrong Content-Type có thể **bị 401/403 trước** `415`. Thay vì làm yếu security để đạt status mong muốn, cần test:
+Without an authenticated principal, a wrong-`Content-Type` test may **hit `401`/`403` before `415`**. Never weaken security to force a status code; test separately:
 
-1. **Unauthenticated:** 401/403 theo security policy, không side effect.
-2. **Authenticated + wrong Content-Type:** 415 nếu router/backend được cấu hình như contract.
-3. **Authenticated + unsupported method:** 405/403 tùy tầng enforcement đã công bố.
-4. **Authenticated + allowed method + invalid business data:** 400/422 tùy API contract.
+1. **Unauthenticated:** `401`/`403` per security policy, zero side effects.
+2. **Authenticated + wrong `Content-Type`:** `415` if router/backend match contract.
+3. **Authenticated + unsupported method:** `405`/`403` per documented enforcing layer.
+4. **Authenticated + allowed method + invalid business data:** `400`/`422` per API contract.
 
-## 30. Telemetry và phát hiện bất thường ở API gateway
+## 30. Telemetry and Anomaly Detection at the API Gateway
 
-Để biết method/media type policy có thực sự hiệu lực, log nên có:
+To verify method/media-type enforcement, logs should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `timestamp_utc` | thời gian có múi giờ để ghép các hop |
-| `request_id` / `trace_id` | correlation edge → gateway → backend |
-| `route_id` / `normalized_path` | resource thực sự được định tuyến |
-| `wire_method` / `effective_method` | phát hiện method override và lệch policy |
-| `request_media_type` | loại request đã parse chuẩn |
-| `accept_media_types` | mục tiêu response negotiation |
-| `content_encoding` | nén/giải mã |
-| `compressed_bytes` / `decoded_bytes` | phát hiện expansion quá lớn |
-| `parser_result` / `schema_result` | malformed/valid/invalid |
-| `authenticated_principal` | account/workload đã được xác minh |
-| `authorization_decision` | allow/deny theo object/action |
-| `gateway_policy_version` | rule nào đã đánh giá |
-| `http_status` / `upstream_status` | phân biệt edge reject và backend reject |
-| `client_ip_source` | peer hoặc canonical IP cùng provenance |
-| `upstream_attempts` | kiểm soát retry amplification |
+| `timestamp_utc` | Timezone-aware timestamp for hop correlation |
+| `request_id` / `trace_id` | Edge → gateway → backend correlation |
+| `route_id` / `normalized_path` | Actual routed resource |
+| `wire_method` / `effective_method` | Detect method overrides and policy drift |
+| `request_media_type` | Parsed canonical request media type |
+| `accept_media_types` | Response negotiation targets |
+| `content_encoding` | Compression/decoding applied |
+| `compressed_bytes` / `decoded_bytes` | Detect oversized expansions |
+| `parser_result` / `schema_result` | `malformed`/`valid`/`invalid` |
+| `authenticated_principal` | Verified account/workload |
+| `authorization_decision` | Allow/deny per object/action |
+| `gateway_policy_version` | Which rule evaluated the request |
+| `http_status` / `upstream_status` | Separate edge rejections from backend rejections |
+| `client_ip_source` | Peer or canonical IP with provenance |
+| `upstream_attempts` | Track retry amplification |
 
-**Không log password, API secret, bearer token, session cookie, raw file upload hoặc dữ liệu cá nhân** ngoài nhu cầu và quyền được phê duyệt. Đảm bảo parse/log fields có giới hạn độ dài và chống log injection.
+**Never log passwords, API secrets, bearer tokens, session cookies, raw uploads, or unneeded personal data.** Bound logged field lengths and escape against log injection.
 
-### 30.1. Mẫu log minh họa
+### 30.1. Illustrative Log Sample
 
 ```json
 {
@@ -1154,59 +1154,59 @@ Nếu request thiếu authenticated principal, một test wrong Content-Type có
 }
 ```
 
-### 30.2. Những cảnh báo nên cân nhắc
+### 30.2. Alerts Worth Considering
 
-- Tỉ lệ **405/415** tăng đột biến sau deploy hoặc trên một route/admin API.
-- Method không được phép, đặc biệt `TRACE`/`CONNECT`/extension methods, xuất hiện trên public business API.
-- Nhiều request có `X-HTTP-Method-Override` hoặc `_method` tại nơi không hỗ trợ.
-- Lỗi Content-Type khác nhau giữa gateway và backend.
-- Body decompression ratio/decoded size tăng bất thường.
-- `OPTIONS`/CORS preflight failure tăng sau thay đổi policy.
-- Upload multipart quá lớn hoặc quá nhiều parts.
-- API vẫn ghi side effects khi edge đã reject.
-- Request được phép từ đường **direct-origin** vốn phải đi qua gateway.
+- Sudden spikes in **`405`/`415`** post-deploy or on admin routes.
+- Disallowed methods—especially `TRACE`/`CONNECT`/extension methods—hitting public business APIs.
+- Requests carrying `X-HTTP-Method-Override` or `_method` where unsupported.
+- `Content-Type` mismatches between gateway and backend.
+- Unusual body decompression ratios/decoded sizes.
+- `OPTIONS`/CORS preflight failures spiking after policy edits.
+- Oversized or high-part-count multipart uploads.
+- Side effects written despite edge rejection.
+- Requests arriving via **direct-origin** paths meant to traverse the gateway.
 
-Các tín hiệu này **không tự chứng minh hành vi tấn công**. SDK lỗi, browser update hoặc deploy sai media type cũng có thể gây 415/405. Triển khai alert kèm **change window, client version, request ID, role và business impact**.
+These signals **do not prove an attack by themselves**. Buggy SDKs, browser updates, or bad media-type deploys also spike 415/405. Attach **change windows, client versions, request IDs, roles, and business impact** to alerts.
 
-## 31. Threat modeling theo STRIDE
+## 31. Threat Modeling with STRIDE
 
-Các tài sản cần bảo vệ: **API business data, admin actions, authentication tokens, HTTP parsers, gateway rules, file storage, WAF telemetry và backend capacity**.
+Assets to protect: **API business data, admin actions, authentication tokens, HTTP parsers, gateway rules, file storage, WAF telemetry, and backend capacity**.
 
-| STRIDE | Tình huống cần đánh giá | Biện pháp |
+| STRIDE | Scenario to Assess | Mitigation |
 |---|---|---|
-| **Spoofing** | request gửi header identity giả và method được gateway cho qua | xác minh token/mTLS, xóa header không tin, per-action AuthZ |
-| **Tampering** | method override biến POST thành DELETE | disable override hoặc enforce effective-method policy |
-| **Tampering** | WAF và backend parse JSON duplicate keys khác nhau | strict parser, reject ambiguity, consistency tests |
-| **Repudiation** | không biết action là POST wire hay DELETE effective | request ID và cả hai method trong audit |
-| **Information Disclosure** | TRACE/diagnostic phản chiếu credentials/log data | disable unnecessary methods, redact/log controls |
-| **Information Disclosure** | multipart upload thành file thực thi/truy cập ngoài quyền | file type checks, storage isolation, download AuthZ |
-| **Denial of Service** | JSON/XML nesting quá sâu hoặc gzip expansion | bytes/CPU/depth budgets, limits tại edge và app |
-| **Denial of Service** | POST retries tạo giao dịch trùng | idempotency, retry budgets, deadlines |
-| **Elevation of Privilege** | API chấp nhận PATCH cập nhật `role`/`ownerId` | field-level/object-level AuthZ, allowlist |
-| **Elevation of Privilege** | direct-origin bypass gateway method policy | network ACL/mTLS và backend enforcement |
+| **Spoofing** | Request sends forged identity headers and gateway allows method | Verify tokens/mTLS, strip untrusted headers, per-action AuthZ |
+| **Tampering** | Method override turns `POST` into `DELETE` | Disable overrides or enforce effective-method policy |
+| **Tampering** | WAF and backend parse duplicate JSON keys differently | Strict parsers, reject ambiguity, consistency tests |
+| **Repudiation** | Unclear whether action ran as wire `POST` or effective `DELETE` | Log request ID and both methods in audit |
+| **Information Disclosure** | `TRACE`/diagnostics echo credentials/logs | Disable unneeded methods; redact/control logs |
+| **Information Disclosure** | Multipart upload becomes executable or publicly readable | File type checks, storage isolation, download AuthZ |
+| **Denial of Service** | Deep JSON/XML nesting or gzip expansion | Byte/CPU/depth budgets at edge and app |
+| **Denial of Service** | `POST` retries create duplicate transactions | Idempotency, retry budgets, deadlines |
+| **Elevation of Privilege** | `PATCH` updates `role`/`ownerId` | Field-level/object-level AuthZ, allowlists |
+| **Elevation of Privilege** | Direct-origin bypasses gateway method policy | Network ACLs/mTLS and backend enforcement |
 
-### 31.1. Các trust boundaries
+### 31.1. Trust Boundaries
 
-1. **Internet → CDN/WAF:** request line/headers/body chưa tin.
-2. **WAF → API gateway:** metadata được chuẩn hóa có nguồn, transport được bảo vệ.
+1. **Internet → CDN/WAF:** untrusted request line, headers, and body.
+2. **WAF → API gateway:** provenance-backed normalized metadata over protected transport.
 3. **Gateway → reverse proxy/ingress:** canonical route/method/content contract.
-4. **Ingress → backend:** parser và authentication context phải thống nhất.
-5. **Backend → DB/object storage:** per-object authorization, tránh side effects do rejected request.
-6. **Admin → API gateway config:** policy thay đổi phải có MFA/RBAC/audit/approval.
+4. **Ingress → backend:** aligned parser and authentication context.
+5. **Backend → DB/object storage:** per-object authorization; zero side effects from rejected calls.
+6. **Admin → API gateway config:** policy edits gated by MFA/RBAC/audits/approvals.
 
-### 31.2. Rủi ro còn lại
+### 31.2. Residual Risk
 
-Ngay cả khi method và media type được giới hạn đúng, một principal có quyền vẫn có thể thực hiện hành vi ngoài mong muốn do **business logic bugs**, data leakage, SSRF, insecure dependency hoặc compromised service. HTTP method/content type allowlists là **phòng vệ giảm bề mặt**, không phải chứng nhận an ninh toàn diện.
+Even with airtight method and media-type allowlists, an authorized principal can still exploit **business logic flaws**, data leakage, SSRF, insecure dependencies, or compromised services. HTTP method/content-type allowlists are **surface-reduction defenses**, not total security certification.
 
-## 32. Quy trình triển khai và chuyển đổi chính sách
+## 32. Policy Deployment and Migration Process
 
-### Bước 1 — Inventory
+### Step 1 — Inventory
 
-Liệt kê **service owners, exposed hosts, routes, methods, media types, auth schemes, client SDKs, gRPC/GraphQL/WebSocket routes, uploads và CORS requirements**. Đừng lấy chỉ log một ngày để khẳng định route cũ không còn được dùng.
+Catalog **service owners, exposed hosts, routes, methods, media types, auth schemes, client SDKs, gRPC/GraphQL/WebSocket routes, uploads, and CORS requirements**. Never declare an old route dead from a single day's logs.
 
-### Bước 2 — Xây contract và threat model
+### Step 2 — Build Contracts and Threat Models
 
-Với mỗi operation, ghi:
+Document for every operation:
 
 ```text
 route + effective method
@@ -1219,177 +1219,177 @@ upstream mapping / rewrite / direct-origin restriction
 owner + exception expiry + audit evidence
 ```
 
-### Bước 3 — So sánh các enforcement points
+### Step 3 — Compare Enforcement Points
 
-- CDN/WAF parse gì, chặn gì?
-- API gateway match method/route nào?
-- Ingress rewrite URL hoặc header ra sao?
-- Application handler có các annotations/middleware nào?
-- Có HTTP/2/3, method override, upload/gRPC/streaming không?
-- Backend có endpoint riêng hoặc bypass gateway không?
+- What do CDN/WAF parse and block?
+- Which methods/routes does the API gateway match?
+- How does ingress rewrite URLs or headers?
+- What annotations/middlewares sit on app handlers?
+- Are HTTP/2/3, method overrides, uploads, gRPC, or streaming present?
+- Do backends expose direct endpoints bypassing the gateway?
 
-### Bước 4 — Chạy monitor/shadow
+### Step 4 — Monitor/Shadow Mode
 
-Nếu gateway hỗ trợ, ghi nhận request **sẽ bị từ chối** theo policy mới trước khi enforce rộng; phân loại SDK/browsers/legacy clients hợp lệ. Tránh lưu raw tokens/bodies chỉ để phân tích compatibility.
+Where supported, log requests that **would be rejected** before enforcing widely; classify legitimate SDKs, browsers, and legacy clients without storing raw tokens/bodies just to debug compatibility.
 
-### Bước 5 — Pilot và enforce
+### Step 5 — Pilot and Enforce
 
-Áp theo nhóm route/region/traffic có kiểm soát. Dùng test matrix cho **200/201, 400/401/403/405/406/415, 413, OPTIONS và HEAD**, cùng no-side-effect checks. Có người chịu trách nhiệm rollback.
+Roll out by controlled route/region/traffic slices. Run the test matrix for **200/201, 400/401/403/405/406/415, 413, `OPTIONS`, and `HEAD`**, plus zero-side-effect checks. Assign a rollback owner.
 
-### Bước 6 — Kiểm tra DR, bypass và cập nhật tài liệu
+### Step 6 — Check DR, Bypasses, and Docs
 
-Đảm bảo gateway dự phòng, ingress nội bộ, alternate hostname và API version cũ **không cho bypass**. Kiểm thử HTTPS/TLS, DNS, firewall, WAF và application security sau rollout.
+Verify standby gateways, internal ingresses, alternate hostnames, and legacy API versions **leave zero bypasses**. Retest HTTPS/TLS, DNS, firewalls, WAF, and app security post-rollout.
 
-### Bước 7 — Theo dõi liên tục
+### Step 7 — Ongoing Governance
 
-Review policy drift, unsupported methods, media-type exceptions, error trends và request parser CVEs theo vòng đời sản phẩm. **Không duy trì “allow any Content-Type” vô thời hạn** vì client legacy không được lên kế hoạch xử lý.
+Monitor policy drift, unsupported methods, media-type exceptions, error trends, and parser CVEs throughout the lifecycle. **Never keep `"allow any Content-Type"` permanently** just because an unscheduled legacy client exists.
 
-## 33. Case study: gateway chặn DELETE nhưng backend vẫn xóa được
+## 33. Case Study: Gateway Blocks `DELETE`, Yet Backend Still Deletes
 
-### 33.1. Bối cảnh giả định
+### 33.1. Hypothetical Context
 
-Ứng dụng có các lớp:
+Application layers:
 
 ```text
 Internet → CDN/WAF → API Gateway → Nginx Ingress → Java Backend
 ```
 
-Gateway cho phép `GET` và `POST` tới `/api/v1/orders`, chặn `DELETE` trên public API. Tuy nhiên backend legacy có middleware **method override** cho HTML forms; một số route nhận `application/x-www-form-urlencoded` và tham số `_method`.
+The gateway allows `GET` and `POST` on `/api/v1/orders` and blocks `DELETE` on public APIs. However, the legacy backend runs **method-override** middleware for HTML forms; some routes accept `application/x-www-form-urlencoded` and `_method`.
 
-Trong staging có quyền kiểm thử, đội security phát hiện request ban đầu là **POST**, nhưng backend có thể diễn giải như một operation DELETE trên một resource nếu route và middleware liên quan được cấu hình thiếu kiểm soát.
+In authorized staging tests, security discovers a request arriving as **`POST`** can be interpreted by the backend as a **`DELETE`** operation on a resource when routes and middlewares lack strict controls.
 
-### 33.2. Nguyên nhân
+### 33.2. Root Causes
 
-- Chính sách gateway đánh giá **wire method**, backend đánh giá **effective method** khác.
-- Method override không được kiểm kê trong API contract.
-- Backend chấp nhận **form-encoded** trên route vốn dự kiến JSON-only.
-- Quy tắc AuthZ nghiệp vụ không đủ chặt với thao tác xóa.
-- Logs chỉ ghi HTTP method của proxy, không ghi effective method/backend action.
+- Gateway enforced **wire method** while backend executed a different **effective method**.
+- Method override was omitted from the API contract inventory.
+- Backend accepted **form-encoded** bodies on a JSON-intended route.
+- Business AuthZ rules on deletion were insufficiently strict.
+- Logs recorded only proxy HTTP method rather than effective method and backend action.
 
-### 33.3. Khắc phục
+### 33.3. Remediation
 
-1. Xác định **toàn bộ phương thức override** đang bật và client nào thật sự cần.
-2. Tắt override cho JSON API hiện đại; đưa legacy form vào **route riêng** có phạm vi.
-3. Gateway/backend enforce **effective operation + resource authorization** và reject kiểu body ngoài contract.
-4. Bảo vệ route xóa bằng principal/scope/ownership checks, không chỉ danh sách methods.
-5. Thêm logs và tests phân biệt **wire method, effective method, route, Content-Type và side effects**.
-6. Kiểm thử đường direct-origin và các proxy/region khác để xác minh không có bypass.
+1. Inventory **all active override mechanisms** and identify which clients genuinely need them.
+2. Disable overrides on modern JSON APIs; isolate legacy forms onto **dedicated scoped routes**.
+3. Enforce **effective operation + resource authorization** at gateway/backend and reject out-of-contract body types.
+4. Guard delete routes with principal/scope/ownership checks—not method lists alone.
+5. Add logs and tests distinguishing **wire method, effective method, route, `Content-Type`, and side effects**.
+6. Test direct-origin and alternate proxy/regional paths to confirm zero bypasses.
 
-### 33.4. Một sai sót thứ hai: chặn mọi OPTIONS
+### 33.4. A Second Pitfall: Blocking All `OPTIONS`
 
-Sau khi thắt chặt gateway, browser UI không thể gọi POST vì preflight bị 405. **Sửa đúng** là xây CORS preflight policy cho origin/method/headers hợp lệ và giữ AuthZ ở **actual POST**; không mở toàn bộ OPTIONS, không tắt CORS browser restrictions và không bỏ authentication.
+After tightening the gateway, the browser UI breaks on `POST` because preflight gets 405. The **right fix** configures CORS preflight for approved origins/methods/headers while keeping AuthZ on **actual `POST`**—never opening all `OPTIONS`, relaxing browser CORS safety, or dropping authentication.
 
-### 33.5. Kết quả mong đợi
+### 33.5. Expected Outcome
 
-Hệ thống có **contract rõ theo route**, parser duy nhất cho media type hỗ trợ, AuthZ ở backend và status/logs nhất quán. Các client legacy được đưa vào migration plan có owner/expiry thay vì kéo toàn API về cấu hình permissive.
+The system maintains **explicit per-route contracts**, single strict parsers per supported media type, backend AuthZ, and aligned statuses/logs. Legacy clients enter owned, time-bounded migration plans rather than forcing permissive API-wide configs.
 
-## 34. Playbook ứng phó khi phát hiện method/media type bypass
+## 34. Playbook for Method/Media-Type Bypass Incidents
 
-### Giai đoạn A — Triage
+### Phase A — Triage
 
-1. Xác định **hostname, route, wire method, effective method, media type, principal và request ID**.
-2. Xác định nơi diễn giải khác: WAF, gateway, proxy, app middleware hoặc parser.
-3. Kiểm tra request body được **giải mã/parse bằng cách nào**, có side effects không.
-4. Tìm các request tương tự trong timeframe được phê duyệt; kiểm tra ACL và direct-origin paths.
-5. Phân biệt tấn công có chủ ý với SDK/framework misconfiguration; **không quy kết chỉ từ 405/415 spikes**.
+1. Capture **hostname, route, wire method, effective method, media type, principal, and request ID**.
+2. Locate where interpretations diverged: WAF, gateway, proxy, app middleware, or parser.
+3. Check how the request body was **decoded/parsed** and whether side effects occurred.
+4. Search similar requests across the approved timeframe; check ACLs and direct-origin paths.
+5. Separate intentional abuse from SDK/framework misconfiguration; **never attribute intent from 405/415 spikes alone**.
 
-### Giai đoạn B — Containment
+### Phase B — Containment
 
-- Khóa/tắt **đường method override không cần** hoặc áp allowlist chặt cho route ảnh hưởng.
-- Nếu có tài nguyên nhạy cảm, **hạn chế quyền/route**, tăng authentication/authorization nơi cần.
-- Cô lập direct-origin bypass hoặc backend không qua gateway.
-- Áp limits cho body/parser và patch/upload endpoints nếu có nguy cơ DoS.
-- Giữ log, policy versions và audit dữ liệu bị thay đổi; không sao chép secret không cần.
+- Disable unneeded **method-override paths** or tighten allowlists on affected routes.
+- For sensitive resources, **restrict roles/routes** and strengthen authentication/authorization.
+- Isolate direct-origin bypasses or backends reachable outside the gateway.
+- Cap body/parser/patch/upload limits where DoS risk exists.
+- Preserve logs, policy versions, and data-change audits without copying raw secrets unnecessarily.
 
-### Giai đoạn C — Recovery
+### Phase C — Recovery
 
-1. Vá và cập nhật gateway/proxy/framework nếu lỗi parser liên quan.
-2. Chuẩn hóa method/path/media types theo contract.
-3. Chạy negative tests và kiểm tra **database state không đổi khi reject**.
-4. Kiểm tra CORS/HEAD/OPTIONS, SDK/legacy client compatibility và SLO.
-5. Triển khai canary rồi rollout toàn hệ thống; review DR/gateway phụ.
-6. Cập nhật runbook, route inventory, alert, ownership và kế hoạch gỡ ngoại lệ.
+1. Patch/upgrade gateways, proxies, or frameworks if parser flaws contributed.
+2. Standardize method/path/media-type configs to match contracts.
+3. Run negative tests verifying **zero database state changes on rejection**.
+4. Verify CORS/`HEAD`/`OPTIONS`, SDK/legacy compatibility, and SLOs.
+5. Canary, roll out system-wide, and audit DR/standby gateways.
+6. Update runbooks, route inventories, alerts, owners, and exception retirement plans.
 
-**Không xử lý bằng cách mở tất cả methods/media types** chỉ để giảm lỗi ở dashboard; đó có thể là cách xóa bỏ phòng vệ đang cần thiết.
+**Never "fix" dashboard errors by opening all methods/media types**; that removes essential defenses.
 
-## 35. Những hiểu lầm phổ biến
+## 35. Common Misconceptions
 
-1. **“Cho HTTPS là đủ, không cần hạn chế HTTP method.”** TLS bảo vệ kênh, không áp business method policy.
-2. **“GET/POST trên mọi route luôn an toàn.”** Policy phải theo resource và effective method.
-3. **“Method GET không bao giờ gây hại.”** App có thể thiết kế side effect sai hoặc tốn tài nguyên.
-4. **“Idempotent nghĩa là proxy retry bất cứ lúc nào cũng vô hại.”** Cần kiểm soát retry và business side effects.
-5. **“405 và 403 đồng nghĩa.”** Một cái liên quan method support, cái còn lại là quyền.
-6. **“Một HTTP method không hỗ trợ phải luôn trả 501.”** 405 phù hợp khi resource biết method nhưng không cho method đó.
-7. **“OPTIONS chỉ phục vụ attacker nên chặn hết.”** Browser CORS preflight có nhu cầu hợp lệ.
-8. **“CORS preflight success chứng minh user đã xác thực.”** CORS không phải AuthN/AuthZ.
-9. **“`Content-Type` giống `Accept`.”** Một trường mô tả representation gửi, trường kia mô tả response mong muốn.
-10. **“Content-Type JSON bảo đảm body là JSON hợp lệ.”** Header do client tự khai; phải parse/validate.
-11. **“Body giống JSON thì cứ parse dù text/plain.”** Đây có thể mở đường parser/policy ngoài contract.
-12. **“Cho `application/*+json` là hoàn toàn tương đương JSON.”** JSON Patch/Merge Patch có semantics khác.
-13. **“`nosniff` thay server request validation.”** Đây là response protection cho một số browser contexts.
-14. **“415 và 406 cùng một lỗi.”** 415 về request content, 406 về response negotiation.
-15. **“Chỉ giới hạn request bytes trên wire là đủ.”** Giải nén có thể mở rộng nội dung rất lớn.
-16. **“PATCH luôn idempotent.”** Tùy patch document semantics và implementation.
-17. **“PUT tự cho phép client ghi mọi field.”** Cần field-level và object-level authorization.
-18. **“Multipart filename/MIME là bằng chứng file an toàn.”** Dữ liệu có thể bị giả; cần validate và storage isolation.
-19. **“WAF hiểu JSON thì backend chắc cũng hiểu hệt.”** Duplicate keys/encoding/framing có thể khác.
-20. **“Gateway chặn DELETE là backend không thể xóa qua POST.”** Method override hoặc route khác có thể tồn tại.
-21. **“Backend được proxy bảo vệ thì không cần enforce method.”** Origin bypass hoặc policy drift vẫn có thể xảy ra.
-22. **“HTTP/3 làm biến mất HTTP method semantics.”** HTTP/3 vẫn mang HTTP methods theo quy tắc tương ứng.
-23. **“gRPC chỉ là REST JSON qua HTTP/2.”** Protobuf, streams và gRPC content types khác.
-24. **“Cấm XML giải quyết mọi request smuggling.”** Smuggling thường liên quan HTTP framing/parser differences.
-25. **“Chỉ log response status là đủ điều tra.”** Cần effective method, route, Content-Type, policy và no-side-effect evidence.
+1. **"HTTPS is enough; no need to restrict HTTP methods."** TLS protects transit, not business method policies.
+2. **"`GET`/`POST` on every route is always safe."** Policies must match each resource and effective method.
+3. **"`GET` can never cause harm."** Apps can wire improper side effects or heavy resource work to `GET`.
+4. **"Idempotent means proxy retries are always harmless."** Retries and business side effects still need controls.
+5. **"405 and 403 mean the same thing."** One reflects method support; the other reflects permissions.
+6. **"Unsupported HTTP methods must always return 501."** 405 fits when the resource recognizes the method yet disallows it there.
+7. **"`OPTIONS` only helps attackers, so block it all."** Browser CORS preflight requires valid `OPTIONS` handling.
+8. **"Passing CORS preflight proves the user is authenticated."** CORS is neither AuthN nor AuthZ.
+9. **"`Content-Type` equals `Accept`."** One describes sent payloads; the other describes desired responses.
+10. **"`Content-Type: application/json` guarantees valid JSON."** Clients forge headers; parse and validate.
+11. **"If it looks like JSON, parse it even if `text/plain`."** Opens parser/policy gaps outside contracts.
+12. **"`application/*+json` works identically to JSON."** JSON Patch and Merge Patch carry distinct semantics.
+13. **"`nosniff` replaces server request validation."** It is a browser response protection for specific contexts.
+14. **"415 and 406 are the same error."** 415 rejects request content; 406 rejects response negotiation.
+15. **"Capping wire bytes is enough."** Decompression can expand payloads dramatically.
+16. **"`PATCH` is always idempotent."** Depends on patch document semantics and implementation.
+17. **"`PUT` lets clients write any field."** Field-level and object-level authorization still apply.
+18. **"Multipart filename/MIME proves file safety."** Both can be spoofed; validate content and isolate storage.
+19. **"If WAF understands JSON, backend matches identically."** Duplicate keys, encodings, and framing can differ.
+20. **"Gateway blocks `DELETE`, so backend can't delete via `POST`."** Method overrides or alternate routes can exist.
+21. **"Backend is behind a proxy so it needs no method checks."** Origin bypass or policy drift still happens.
+22. **"HTTP/3 removes HTTP method semantics."** HTTP/3 still carries HTTP methods under updated framing.
+23. **"gRPC is just REST JSON over HTTP/2."** Protobuf, streams, and gRPC content types differ fundamentally.
+24. **"Banning XML stops all request smuggling."** Smuggling stems from HTTP framing/parser discrepancies.
+25. **"Logging only response status is enough for investigations."** Record effective method, route, `Content-Type`, policy, and zero-side-effect proof.
 
-## 36. Câu hỏi tự kiểm tra và bài tập
+## 36. Self-Check Questions and Exercises
 
-**Câu 1.** Phân biệt **method support**, **authentication**, **authorization** và **validation** qua một `DELETE /orders/{id}`.
+**Question 1.** Distinguish **method support**, **authentication**, **authorization**, and **validation** using `DELETE /orders/{id}`.
 
-**Câu 2.** Cho các methods GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE, TRACE, CONNECT: cái nào safe/idempotent theo HTTP semantics, và vì sao safe không có nghĩa miễn AuthZ?
+**Question 2.** Among `GET`, `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH`, `DELETE`, `TRACE`, and `CONNECT`, which are safe/idempotent per HTTP semantics, and why doesn't safe exempt AuthZ?
 
-**Câu 3.** Khi nào trả 405, 501, 403, 415, 406, 400, 422 và 413? Những tầng nào có thể trả mã lỗi trước controller?
+**Question 3.** When should 405, 501, 403, 415, 406, 400, 422, and 413 be returned? Which layers can emit errors before controllers?
 
-**Câu 4.** Tại sao `Content-Type: application/json; charset=utf-8` không nên bị từ chối chỉ vì raw string khác `application/json`, và khi nào vẫn có thể từ chối parameter/encoding không hỗ trợ?
+**Question 4.** Why shouldn't `Content-Type: application/json; charset=utf-8` be rejected solely for not matching `"application/json"` literally, yet when can unsupported parameters/encodings still be denied?
 
-**Câu 5.** Phân biệt `Content-Type` và `Accept` bằng ví dụ POST JSON rồi nhận `application/problem+json` khi lỗi.
+**Question 5.** Contrast `Content-Type` and `Accept` using an example of posting JSON and receiving `application/problem+json` on error.
 
-**Câu 6.** Vì sao `application/json-patch+json` và `application/merge-patch+json` không nên được xử lý như cùng một định dạng?
+**Question 6.** Why must `application/json-patch+json` and `application/merge-patch+json` never be processed identically?
 
-**Câu 7.** Một request mang `X-HTTP-Method-Override: DELETE` qua gateway chỉ cho POST. Cần đặt method policy ở đâu?
+**Question 7.** A request sends `X-HTTP-Method-Override: DELETE` through a `POST`-only gateway. Where must method policy be enforced?
 
-**Câu 8.** Tại sao browser dùng OPTIONS preflight, và vì sao CORS không thay CSRF protection?
+**Question 8.** Why do browsers send `OPTIONS` preflight, and why doesn't CORS replace CSRF protection?
 
-**Câu 9.** Một upload có request-level `multipart/form-data`. Cần kiểm tra gì ngoài MIME type?
+**Question 9.** An upload carries request-level `multipart/form-data`. What checks are needed beyond MIME type?
 
-**Câu 10.** Nếu CDN giải nén gzip nhưng WAF/backend áp size limits khác nhau, điều gì có thể xảy ra?
+**Question 10.** If a CDN decompresses gzip while WAF/backend apply different size caps, what can go wrong?
 
-**Câu 11.** Vì sao duplicate JSON keys, duplicate Content-Type hoặc CL/TE ambiguities có thể tạo bất đồng giữa các parsers?
+**Question 11.** Why can duplicate JSON keys, duplicate `Content-Type` headers, or CL/TE ambiguities divide parsers?
 
-**Câu 12.** Một Spring controller có `@GetMapping` và `@PostMapping(consumes=...)`. Các hành vi HEAD, OPTIONS và security filters cần được kiểm thử ra sao?
+**Question 12.** A Spring controller defines `@GetMapping` and `@PostMapping(consumes=...)`. How must `HEAD`, `OPTIONS`, and security filters be tested?
 
-**Câu 13.** GraphQL và gRPC cần giới hạn kiểu dữ liệu/phương thức như thế nào ngoài HTTP method và media type?
+**Question 13.** What data/method limits do GraphQL and gRPC need beyond HTTP method and media type?
 
-**Câu 14.** Một API có body JSON đúng schema nhưng principal không có quyền ghi đơn hàng của tenant khác. Phải trả quyết định nào và vì sao?
+**Question 14.** A request has schema-valid JSON yet the principal lacks write permission for another tenant's order. What decision must return and why?
 
-**Câu 15.** Bạn cần những trường log nào để chứng minh một request 415 không thực hiện thay đổi trong database?
+**Question 15.** Which log fields prove a 415 request made zero database changes?
 
-**Bài tập A — Contract design:** chọn một API thương mại điện tử có products, orders, users và uploads. Lập bảng **route/method/request Content-Type/Accept/response/AuthZ/schema/body limit**; quy định HEAD/OPTIONS và method không hỗ trợ.
+**Exercise A — Contract design:** Pick an e-commerce API with products, orders, users, and uploads. Build a table of **route / method / request `Content-Type` / `Accept` / response / AuthZ / schema / body limit**, specifying `HEAD`/`OPTIONS` and unsupported methods.
 
-**Bài tập B — Spring Boot:** tạo DTO và controller route POST chỉ nhận JSON, GET chỉ đọc, PATCH nhận Merge Patch qua một handler được kiểm soát. Bật method security và viết kiểm thử MockMvc/E2E cho **401/403/405/415/406** cùng no-side-effects; không thử trên dữ liệu Production.
+**Exercise B — Spring Boot:** Build DTOs and a controller where `POST` takes only JSON, `GET` is read-only, and `PATCH` uses Merge Patch via a controlled handler. Enable method security and write MockMvc/E2E tests for **401/403/405/415/406** with zero side effects—never run against production data.
 
-**Bài tập C — Proxy chain:** vẽ **CDN/WAF → API Gateway → Nginx Ingress → Java Backend**; ghi wire/effective method, path rewrite, media-type parse và content coding ở từng hop. Thiết kế negative tests cho method override, duplicate header và HTTP/2→HTTP/1.1 translation.
+**Exercise C — Proxy chain:** Diagram **`CDN/WAF → API Gateway → Nginx Ingress → Java Backend`**, annotating wire/effective methods, path rewrites, media-type parsing, and content codings per hop. Write negative tests for method override, duplicate headers, and HTTP/2→HTTP/1.1 translation.
 
-**Bài tập D — Upload & parser limits:** xây test matrix cho file hợp lệ, file không được phép, multipart thiếu boundary, body vượt size, gzip expansion lớn, JSON sâu/duplicate keys, XML không được hỗ trợ. Đánh dấu expected status và không lưu dữ liệu.
+**Exercise D — Upload & parser limits:** Build a test matrix for valid files, disallowed files, multipart missing boundary, oversized bodies, large gzip expansion, deep/duplicate-key JSON, and unsupported XML. Mark expected statuses and confirm zero data persisted.
 
-**Bài tập E — Threat modeling:** dùng STRIDE đánh giá một API admin có CDN/WAF, token AuthN, session cookies cho web UI và backend Java. Phân tích đường **direct-origin, method override, CSRF, PATCH mass assignment, request smuggling và retry overload**.
+**Exercise E — Threat modeling:** Apply STRIDE to an admin API using CDN/WAF, token AuthN, web UI session cookies, and a Java backend. Analyze **direct-origin, method override, CSRF, PATCH mass assignment, request smuggling, and retry overload**.
 
-**Bài tập F — Observability:** định nghĩa dashboard theo route/method/media type/status cùng correlation ID và policy version. Phân biệt **lỗi client hợp lệ sau deploy** với **hành vi dò method** mà không dựa vào một chỉ số đơn lẻ.
+**Exercise F — Observability:** Define a dashboard keyed by route/method/media type/status with correlation IDs and policy versions. Distinguish **post-deploy legitimate client errors** from **method probing** without relying on one lone metric.
 
-## 37. Tổng kết
+## 37. Summary
 
-**Giới hạn phương thức HTTP và content type** là nguyên tắc giảm bề mặt tấn công ở API: **mỗi resource chỉ hỗ trợ những methods cần thiết**, **mỗi operation chỉ chấp nhận những request media types/content codings đã thiết kế**, và **response phải tuân hợp đồng content negotiation**. Các mã `405`, `415`, `406`, `400`, `422` và `413` giúp diễn đạt những loại lỗi khác nhau; chúng không thay thế **authentication, per-object authorization, schema validation hoặc business logic**.
+**Restricting HTTP methods and content types** reduces API attack surface: **each resource supports only needed methods**, **each operation accepts only designed request media types and content codings**, and **responses follow content-negotiation contracts**. Status codes `405`, `415`, `406`, `400`, `422`, and `413` signal distinct fault classes; none replaces **authentication, per-object authorization, schema validation, or business logic**.
 
-Kiến trúc an toàn cần hiểu semantics của **GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE**, tắt **TRACE/CONNECT/extension methods** khi không cần, kiểm soát **method override**, CORS preflight và CSRF; áp parser/size/decompression limits cho **JSON, XML, forms, multipart và PATCH**. Quan trọng nhất là giữ **method/path/header/body interpretation nhất quán** giữa **CDN/WAF, API gateway, ingress và backend** để tránh bypass và các lỗi request desynchronization.
+Sound architecture requires understanding **`GET`/`HEAD`/`OPTIONS`/`POST`/`PUT`/`PATCH`/`DELETE`** semantics, disabling unneeded **`TRACE`/`CONNECT`/extension methods**, governing **method overrides**, CORS preflight, and CSRF, and bounding parsers, sizes, and decompression across **JSON, XML, forms, multipart, and `PATCH`**. Most importantly, maintain **consistent method/path/header/body interpretation** across **CDN/WAF, API gateway, ingress, and backend** to eliminate bypasses and request desynchronization.
 
-Trong hệ thống bảo mật mạng nhiều lớp, cần phối hợp **TLS/mTLS, firewall/segmentation, DNS security, VPN/ZTNA, WAF, IDS/IPS, identity và SIEM**. Kết quả không chỉ là “gateway trả 405/415”, mà là **request sai bị chặn ở đúng nơi, không tạo side effects, request hợp lệ vẫn hoạt động, có thể truy vết và tuân SLO**.
+Within layered network security, integrate **TLS/mTLS, firewalls/segmentation, DNS security, VPN/ZTNA, WAF, IDS/IPS, identity, and SIEM**. Success is not merely "gateway returned 405/415," but **invalid requests blocked cleanly with zero side effects, legitimate traffic flowing reliably, full traceability, and SLO compliance**.
 
-**Tài liệu tham khảo để đọc sâu:** RFC 9110 (*HTTP Semantics*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 6838 (*Media Type Specifications and Registration Procedures*); RFC 8259 (*JSON*); RFC 5789 (*PATCH Method for HTTP*); RFC 6902 (*JSON Patch*); RFC 7396 (*JSON Merge Patch*); RFC 7578 (*multipart/form-data*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 7239 (*Forwarded HTTP Extension*); Fetch Standard (CORS); OpenAPI 3.1 Specification; OWASP API Security Top 10, Input Validation, REST Security, File Upload và HTTP Request Smuggling guidance; tài liệu chính thức của Spring MVC/Spring Security, Nginx, Envoy và nền tảng API gateway/WAF đang triển khai.
+**Further Reading:** RFC 9110 (*HTTP Semantics*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 6838 (*Media Type Specifications and Registration Procedures*); RFC 8259 (*JSON*); RFC 5789 (*PATCH Method for HTTP*); RFC 6902 (*JSON Patch*); RFC 7396 (*JSON Merge Patch*); RFC 7578 (*multipart/form-data*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 7239 (*Forwarded HTTP Extension*); Fetch Standard (CORS); OpenAPI 3.1 Specification; OWASP API Security Top 10, Input Validation, REST Security, File Upload, and HTTP Request Smuggling guidance; official docs for Spring MVC/Spring Security, Nginx, Envoy, and your deployed API gateway/WAF platform.

@@ -1,174 +1,174 @@
 # Administrator session security
 
-## 1. Vì sao phiên quản trị là một phần của an toàn khôi phục tài khoản?
+## 1. Why is administrative session security part of account recovery safety?
 
-Trong hệ thống khôi phục tài khoản, nhân viên hỗ trợ hoặc quản trị viên có thể được cấp quyền xem hồ sơ yêu cầu, đánh giá bằng chứng, phê duyệt ngoại lệ, khóa một quy trình có dấu hiệu gian lận hoặc cho phép người dùng đăng ký lại yếu tố xác thực. Nếu kẻ tấn công chiếm được phiên của người thực hiện những công việc này, chúng có thể bỏ qua nhiều lớp bảo vệ được thiết kế cho người dùng cuối.
+In an account recovery system, support agents or administrators may be granted permissions to view request cases, evaluate evidence, approve exceptions, lock a workflow showing signs of fraud, or allow a user to re-enroll authentication factors. If an attacker hijacks the session of someone performing these tasks, they can bypass many protective layers designed for end users.
 
-Vì vậy, bảo vệ tài khoản quản trị lúc đăng nhập là chưa đủ. Hệ thống phải kiểm soát toàn bộ vòng đời **phiên quản trị**: tạo phiên, sử dụng, nâng mức xác thực, thay đổi quyền, hết hạn và thu hồi. Mỗi quyết định nhạy cảm phải trả lời đồng thời:
+Therefore, protecting administrative accounts only at login is insufficient. The system must control the entire lifecycle of an **administrative session**: session creation, usage, authentication step-up, permission changes, expiration, and revocation. Every sensitive decision must simultaneously answer:
 
-- Ai đang thực hiện thao tác và phiên này còn hợp lệ không?
-- Người đó hiện có quyền đối với hồ sơ, tổ chức và thao tác cụ thể hay không?
-- Mức xác thực gần nhất có đáp ứng yêu cầu của thao tác không?
-- Thao tác có cần phê duyệt độc lập, và phê duyệt đó có đúng với nội dung sắp thực hiện không?
+- Who is performing the operation and is this session still valid?
+- Does that person currently hold permissions for the specific case, organization, and operation?
+- Does the most recent authentication level meet the operation's requirements?
+- Does the operation require independent approval, and does that approval match the exact content about to be executed?
 
-Mục tiêu không phải làm phiên quản trị bất tiện ở mọi bước. Mục tiêu là ngăn một phiên bị đánh cắp, một quyền đã bị thu hồi hoặc một xác nhận cũ trở thành công cụ chiếm đoạt tài khoản người dùng.
+The goal is not to make administrative sessions inconvenient at every step. The goal is to prevent a stolen session, a revoked permission, or a stale confirmation from becoming a tool to hijack user accounts.
 
-Trong bài này, **administrator** bao gồm cả các vai trò hỗ trợ được ủy quyền xử lý recovery. Tên vai trò không quyết định mức rủi ro; khả năng thay đổi đường truy cập tài khoản mới là yếu tố quan trọng.
+In this lesson, **administrator** includes support roles authorized to handle recovery. A role name does not determine risk level; the capability to alter account access paths is what matters.
 
-## 2. Phân biệt những loại bằng chứng thường bị trộn lẫn
+## 2. Distinguishing types of evidence that are often conflated
 
-Một hồ sơ recovery thường chứa nhiều tín hiệu có vẻ đều là “đã xác minh”, nhưng chúng phục vụ những câu hỏi khác nhau.
+A recovery case often contains multiple signals that all appear to be “verified,” yet they answer different questions.
 
-| Thành phần | Chứng minh hoặc quyết định điều gì? | Không thay thế được điều gì? |
+| Component | What does it prove or decide? | What can it not substitute for? |
 |---|---|---|
-| Phiên quản trị | Máy chủ đã thiết lập một ngữ cảnh đăng nhập cho nhân viên | Quyền hiện tại trên từng hồ sơ |
-| Xác thực tăng cường của nhân viên | Nhân viên vừa đáp ứng yêu cầu xác thực cho thao tác nhạy cảm | Bằng chứng người yêu cầu recovery là chủ tài khoản |
-| Bằng chứng danh tính người dùng | Hỗ trợ đánh giá quyền khôi phục tài khoản đích | Quyền của nhân viên vận hành |
-| Phê duyệt độc lập | Một người có thẩm quyền khác chấp nhận đề xuất cụ thể | Phiên hợp lệ và quyền thực thi của người thao tác |
-| Token recovery dùng một lần | Cho phép thực hiện một bước recovery được giới hạn | Phiên quản trị hoặc quyền quản trị lâu dài |
+| Administrative session | The server has established a sign-in context for the employee | Current permissions on each case |
+| Employee step-up authentication | The employee just satisfied authentication requirements for a sensitive operation | Proof that the recovery requester is the account owner |
+| User identity evidence | Supports evaluating recovery eligibility for the target account | Operator permissions |
+| Independent approval | Another authorized person accepts a specific proposal | Valid session and execution permissions of the operator |
+| Single-use recovery token | Permits performing one bounded recovery step | Administrative session or long-lived admin privileges |
 
-Ví dụ, khách hàng cung cấp đủ bằng chứng để được cấp lại phương thức xác thực. Điều đó không làm một phiên hỗ trợ đã hết hạn trở nên hợp lệ. Ngược lại, quản trị viên vừa xác thực bằng yếu tố mạnh vẫn phải từ chối nếu bằng chứng của khách hàng không đáp ứng chính sách.
+For example, a customer provides sufficient evidence to be re-issued an authentication method. That does not make an expired support session valid. Conversely, an administrator who just authenticated with a strong factor must still deny if the customer's evidence does not meet policy.
 
-Một sai lầm nguy hiểm khác là suy luận rằng “đăng nhập vào cổng quản trị thành công” đồng nghĩa với “được phép reset MFA cho bất kỳ tài khoản nào”. Xác thực và phân quyền cần được đánh giá riêng, rồi kết hợp tại thời điểm thực hiện hành động.
+Another dangerous mistake is inferring that “successfully signing into the admin portal” equals “permitted to reset MFA for any account.” Authentication and authorization must be evaluated separately, then combined at the moment an action is executed.
 
-## 3. Mô hình đe dọa cho phiên quản trị
+## 3. Threat model for administrative sessions
 
-### 3.1. Những tài sản cần bảo vệ
+### 3.1. Assets to protect
 
-Các tài sản chính gồm quyền quyết định recovery, bằng chứng định danh của khách hàng, thông tin liên hệ đã xác minh, lịch sử thao tác và khả năng vô hiệu hóa hoặc thay thế các yếu tố xác thực. Bản thân một phiên chưa có quyền reset ngay vẫn có thể gây hại nếu cho phép thu thập đủ thông tin để thực hiện social engineering ở kênh khác.
+Key assets include recovery decision authority, customer identity evidence, verified contact information, operation history, and the ability to disable or replace authentication factors. Even a session without immediate reset permissions can still cause harm if it allows gathering enough information to conduct social engineering over another channel.
 
-### 3.2. Những đường tấn công điển hình
+### 3.2. Typical attack paths
 
-- **Đánh cắp phiên:** mã độc, tiện ích trình duyệt độc hại, lỗi XSS hoặc rò rỉ token làm lộ thông tin xác thực phiên.
-- **Session fixation:** kẻ tấn công tìm cách khiến nhân viên tiếp tục dùng một định danh phiên đã bị chúng biết trước sau đăng nhập hoặc sau khi nâng quyền.
-- **CSRF:** trình duyệt đang có phiên hợp lệ bị dụ gửi yêu cầu thay đổi trạng thái ngoài ý muốn.
-- **Lạm dụng phiên không giám sát:** nhân viên rời máy nhưng phiên vẫn hoạt động, hoặc cửa sổ trình duyệt được dùng chung.
-- **Quyền cũ còn hiệu lực:** nhân viên đã đổi nhóm, bị đình chỉ hoặc bị thu hồi quyền nhưng phiên vẫn sử dụng quyền đã lưu từ trước.
-- **Phát lại xác nhận:** một bằng chứng step-up hoặc phê duyệt cho hồ sơ A bị dùng lại cho hồ sơ B, hoặc cho nội dung khác trong cùng hồ sơ.
-- **Vượt kiểm soát qua đường phụ:** giao diện chính kiểm tra đầy đủ nhưng API cũ, endpoint nội bộ hoặc tác vụ nền lại chỉ kiểm tra có đăng nhập.
+- **Session hijacking:** malware, malicious browser extensions, XSS vulnerabilities, or token leaks expose session credentials.
+- **Session fixation:** an attacker induces an employee to continue using a session identifier known to the attacker in advance after login or privilege elevation.
+- **CSRF:** a browser holding a valid session is tricked into sending an unintended state-changing request.
+- **Unattended session abuse:** an employee leaves their workstation with an active session, or browser windows are shared.
+- **Stale permissions remaining active:** an employee changed groups, was suspended, or had permissions revoked, yet the session continues using cached permissions.
+- **Confirmation replay:** a step-up proof or approval for case A is reused for case B, or for different content within the same case.
+- **Bypassing controls via secondary paths:** the main UI enforces full checks, while legacy APIs, internal endpoints, or background tasks only check whether the user is signed in.
 
-Không có một thuộc tính cookie hay một loại MFA nào giải quyết toàn bộ danh sách này. Cần kiểm soát ở trình duyệt, máy chủ phiên, dịch vụ phân quyền và nơi thực thi thay đổi recovery.
+No single cookie attribute or MFA type solves this entire list. Controls are needed in the browser, session server, authorization service, and where recovery mutations are executed.
 
-## 4. Tách phiên quản trị khỏi phiên người dùng thông thường
+## 4. Separating administrative sessions from standard user sessions
 
-Một người vừa là khách hàng vừa là nhân viên vận hành có thể có hai ngữ cảnh đăng nhập khác nhau. Hệ thống không nên nâng phiên người dùng thông thường thành phiên quản trị chỉ vì hồ sơ tài khoản có thêm một cờ `admin=true`.
+A person who is both a customer and an operator may have two distinct sign-in contexts. The system should not promote a standard user session into an administrative session simply because the account profile gains an `admin=true` flag.
 
-Thiết kế tách biệt thường bao gồm:
+Separated design typically includes:
 
-1. Điểm vào quản trị và luồng xác thực có chính sách riêng.
-2. Ngữ cảnh phiên có loại, audience và phạm vi sử dụng rõ ràng.
-3. Cookie hoặc thông tin xác thực riêng, với phạm vi host và đường dẫn phù hợp.
-4. Kiểm tra tại máy chủ rằng endpoint quản trị chỉ chấp nhận phiên quản trị.
-5. Quy trình thu hồi có thể vô hiệu hóa toàn bộ quyền quản trị mà không phụ thuộc vào việc người dùng có đóng trình duyệt hay không.
+1. Administrative entry points and authentication flows with dedicated policies.
+2. Session contexts with clear type, audience, and usage scope.
+3. Dedicated cookies or credentials with appropriate host and path scoping.
+4. Server-side verification that administrative endpoints accept only administrative sessions.
+5. Revocation workflows capable of invalidating all administrative authority without depending on whether the user closes their browser.
 
-Một dịch vụ backend nhận phiên hợp lệ cho cổng khách hàng phải từ chối nếu phiên đó được đưa vào endpoint quản trị. Không dựa vào việc “người dùng bình thường không thấy nút” hoặc “URL quản trị khó đoán”.
+A backend service accepting a valid session for the customer portal must reject it if that session is presented to an administrative endpoint. Do not rely on “regular users do not see the button” or “the admin URL is hard to guess.”
 
-Nếu dùng đăng nhập liên kết qua nhà cung cấp danh tính, cần phân biệt **phiên tại nhà cung cấp danh tính** và **phiên tại ứng dụng quản trị**. Đăng xuất khỏi một nơi không tự bảo đảm nơi còn lại đã thu hồi phiên. Ứng dụng cần có quy tắc rõ về thời điểm chấp nhận lại đăng nhập liên kết, yêu cầu xác thực mới và xử lý tín hiệu thu hồi.
+If federated login via an identity provider is used, distinguish the **session at the identity provider** from the **session at the administrative application**. Logging out of one does not automatically guarantee the other revoked its session. The application needs clear rules on when to accept federated login again, require fresh authentication, and handle revocation signals.
 
-Đặc biệt, một tài khoản nhân viên vừa đi qua quy trình recovery không nên tự động lấy lại toàn bộ quyền nhạy cảm chỉ vì đã đăng nhập trở lại. Chính sách có thể yêu cầu kiểm tra bổ sung, hạn chế tạm thời hoặc phê duyệt trước khi tái kích hoạt quyền quản trị. Đây là quyết định riêng với việc khôi phục khả năng đăng nhập.
+In particular, an employee account that just went through a recovery workflow should not automatically regain all sensitive privileges simply by signing back in. Policy may require additional verification, temporary restrictions, or approval before reactivating administrative permissions. This is a separate decision from restoring login capability.
 
-## 5. Trạng thái phiên và vòng đời quyền
+## 5. Session states and permission lifecycle
 
-Một mô hình đơn giản có thể phân biệt phiên cơ sở, bằng chứng step-up và trạng thái kết thúc:
+A simple model can distinguish a base session, step-up proofs, and terminal states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> BaseSession: Đăng nhập quản trị thành công
-    BaseSession --> StepUpReady: Xác thực tăng cường thành công
-    StepUpReady --> BaseSession: Dùng hết hoặc hết hạn bằng chứng
-    BaseSession --> Expired: Hết hạn phiên
-    StepUpReady --> Expired: Hết hạn phiên
-    BaseSession --> Revoked: Thu hồi hoặc phát hiện rủi ro
-    StepUpReady --> Revoked: Thu hồi hoặc phát hiện rủi ro
+    [*] --> BaseSession: Administrative login succeeded
+    BaseSession --> StepUpReady: Step-up authentication succeeded
+    StepUpReady --> BaseSession: Proof consumed or expired
+    BaseSession --> Expired: Session expired
+    StepUpReady --> Expired: Session expired
+    BaseSession --> Revoked: Revoked or risk detected
+    StepUpReady --> Revoked: Revoked or risk detected
     Expired --> [*]
     Revoked --> [*]
 ```
 
-`StepUpReady` không nhất thiết là một cờ trên toàn phiên. Trong thiết kế chặt hơn, phiên vẫn là phiên cơ sở, còn máy chủ phát hành một bằng chứng riêng chỉ dùng cho một lệnh. Cách này làm rõ rằng một lần xác thực không mở khóa mọi hành động quản trị trong thời gian dài.
+`StepUpReady` does not need to be a session-wide flag. In a stricter design, the session remains a base session, while the server issues a separate proof usable for only one command. This makes clear that one authentication event does not unlock all administrative actions for a long duration.
 
-Một bản ghi phiên có thể mang các dữ liệu sau:
+A session record may carry the following data:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 |---|---|
-| Định danh phiên mờ, khó đoán | Tra cứu phiên mà không đưa dữ liệu nghiệp vụ vào trình duyệt |
-| Định danh nhân viên và loại phiên | Xác định actor và ngữ cảnh quản trị |
-| Thời điểm tạo, lần hoạt động được chấp nhận gần nhất | Áp dụng hạn phiên tuyệt đối và hạn không hoạt động |
-| Thời điểm, phương thức và mức xác thực | Đánh giá yêu cầu xác thực theo từng thao tác |
-| Trạng thái thu hồi | Chặn sử dụng phiên đã bị vô hiệu hóa |
-| Phiên bản bảo mật hoặc mốc thu hồi của nhân viên | Vô hiệu hóa hàng loạt các phiên cũ |
-| Dữ liệu thiết bị và tín hiệu rủi ro có giới hạn | Hỗ trợ phát hiện bất thường, không thay danh tính |
+| Opaque, unpredictable session identifier | Look up the session without exposing business data to the browser |
+| Employee identifier and session type | Identify the actor and administrative context |
+| Creation time, last accepted activity time | Enforce absolute and idle session timeouts |
+| Authentication timestamp, method, and level | Evaluate authentication requirements per operation |
+| Revocation status | Block use of invalidated sessions |
+| Employee security version or revocation epoch | Bulk-invalidate old sessions |
+| Bounded device data and risk signals | Assist anomaly detection without replacing identity |
 
-Máy chủ cần kiểm tra thời gian bằng nguồn thời gian đáng tin cậy phía mình. Dữ liệu như `lastActivity` do trình duyệt tự gửi không đủ để quyết định gia hạn phiên.
+The server must check time using its own authoritative time source. Browser-sent data such as `lastActivity` is insufficient to decide session extension.
 
-## 6. Thiết lập và lưu giữ phiên an toàn
+## 6. Secure session establishment and storage
 
-### 6.1. Tạo mới định danh tại các ranh giới xác thực
+### 6.1. Regenerating identifiers at authentication boundaries
 
-Sau khi đăng nhập thành công, ứng dụng nên thiết lập một định danh phiên mới và vô hiệu hóa định danh trước đăng nhập. Nếu việc nâng quyền tạo một ngữ cảnh phiên mới, định danh cũ cũng cần được xử lý để không giữ nguyên khả năng truy cập không mong muốn.
+After successful sign-in, the application should establish a new session identifier and invalidate the pre-authentication identifier. If privilege elevation creates a new session context, the old identifier must also be handled so unintended access does not remain.
 
-Định danh phiên phải được tạo bằng nguồn ngẫu nhiên mật mã phù hợp, có đủ độ khó đoán và không chứa email, số hồ sơ, quyền quản trị hay dữ liệu cá nhân. Không chấp nhận một định danh phiên tùy ý do client chọn làm phiên đã xác thực.
+Session identifiers must be generated using a suitable cryptographic random source, be sufficiently unpredictable, and contain no email, case numbers, admin privileges, or personal data. Do not accept an arbitrary client-chosen session identifier as an authenticated session.
 
-### 6.2. Cookie và trình duyệt
+### 6.2. Cookies and browsers
 
-Đối với cổng quản trị trên trình duyệt, một cấu hình cookie minh họa là:
+For a browser-based admin portal, an illustrative cookie configuration is:
 
 ```http
 Set-Cookie: __Host-admin_session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Strict
 Cache-Control: no-store
 ```
 
-Ví dụ này giả định triển khai trên một host quản trị chuyên dụng qua HTTPS, cookie không có thuộc tính `Domain`, và luồng đăng nhập phù hợp với lựa chọn `SameSite`. Không sao chép cấu hình mà bỏ qua luồng đăng nhập liên kết, điều hướng chéo site và cách hệ thống thực sự vận hành.
+This example assumes deployment on a dedicated admin host over HTTPS, no `Domain` attribute on the cookie, and login flows compatible with the `SameSite` choice. Do not copy configurations while ignoring federated login flows, cross-site redirects, and how the system actually operates.
 
-- `Secure` giới hạn việc gửi cookie qua kết nối HTTPS.
-- `HttpOnly` ngăn JavaScript thông thường đọc trực tiếp giá trị cookie, nhưng không ngăn mã XSS gửi yêu cầu từ chính trang đang bị kiểm soát.
-- `SameSite` giảm một số tình huống gửi cookie từ ngữ cảnh chéo site; các thao tác thay đổi trạng thái vẫn cần cơ chế chống CSRF phù hợp.
-- Phạm vi cookie hẹp giúp giảm việc gửi thông tin xác thực tới những nơi không cần thiết. Thuộc tính đường dẫn không phải ranh giới phân quyền giữa các ứng dụng không tin cậy trên cùng host.
+- `Secure` restricts cookie transmission to HTTPS connections.
+- `HttpOnly` prevents ordinary JavaScript from directly reading the cookie value, but does not prevent XSS code from sending requests from the compromised page itself.
+- `SameSite` reduces certain cross-site cookie-sending scenarios; state-changing operations still require appropriate CSRF defenses.
+- Narrow cookie scoping reduces sending credentials where they are not needed. The path attribute is not an authorization boundary between untrusted applications on the same host.
 
-Không đưa định danh phiên vào URL, thông báo lỗi, công cụ phân tích hoặc log truy cập. Những vị trí này có thể bị lưu trong lịch sử trình duyệt, ảnh chụp, hệ thống giám sát hay đường dẫn giới thiệu.
+Do not put session identifiers in URLs, error messages, analytics tools, or access logs. These places can be saved in browser history, screenshots, monitoring systems, or referrer headers.
 
-### 6.3. XSS và rò rỉ dữ liệu recovery
+### 6.3. XSS and leakage of recovery data
 
-Hồ sơ recovery có thể chứa nội dung do khách hàng gửi: tên tệp, ghi chú, mô tả sự cố hoặc bằng chứng. Khi hiển thị nội dung này trong cổng quản trị, phải xử lý theo ngữ cảnh đầu ra và giới hạn khả năng thực thi nội dung chủ động. Nếu một ghi chú độc hại chạy được mã trong trình duyệt quản trị, việc cookie có `HttpOnly` không đủ bảo vệ các hành động mà trình duyệt có thể gửi.
+Recovery cases may contain customer-submitted content: filenames, notes, incident descriptions, or evidence. When rendering this content in the admin portal, output must be contextually encoded and active content execution restricted. If a malicious note executes code in the admin browser, `HttpOnly` cookies alone do not protect actions the browser can issue.
 
-Trang và phản hồi chứa dữ liệu nhạy cảm cần chính sách cache phù hợp. Tuy nhiên, `no-store` không xóa ảnh chụp màn hình, bản tải xuống hoặc mọi bản sao ngoài ứng dụng. Hạn chế quyền xem, che dữ liệu không cần thiết và kiểm soát tải xuống vẫn là những lớp bảo vệ riêng.
+Pages and responses containing sensitive data require appropriate cache policies. However, `no-store` does not erase screenshots, downloads, or copies outside the application. Restricting view permissions, masking unnecessary data, and controlling downloads remain separate protective layers.
 
-## 7. Hết hạn phiên: không chỉ có một đồng hồ
+## 7. Session expiration: more than just one clock
 
-Nên phân biệt ít nhất ba mốc thời gian:
+At least three time bounds should be distinguished:
 
-1. **Idle timeout:** phiên hết hiệu lực sau khoảng không có hoạt động được tính là hợp lệ.
-2. **Absolute timeout:** phiên hết hiệu lực sau một tổng thời gian kể từ khi tạo, dù vẫn có hoạt động.
-3. **Step-up freshness:** bằng chứng xác thực tăng cường chỉ được chấp nhận trong một khoảng ngắn cho thao tác nhạy cảm.
+1. **Idle timeout:** the session expires after a period without activity counted as valid.
+2. **Absolute timeout:** the session expires after a total duration from creation, even if activity continues.
+3. **Step-up freshness:** step-up authentication proof is accepted only within a short window for sensitive operations.
 
-Ví dụ thiết kế nội bộ có thể dùng idle timeout 10 phút, absolute timeout 4 giờ và bằng chứng step-up 2 phút cho việc thực thi một thay đổi recovery. Đây chỉ là số để minh họa ba loại hạn khác nhau, không phải bộ giá trị mặc định áp dụng cho mọi tổ chức. Giá trị thực tế cần dựa trên mức rủi ro, loại thao tác và điều kiện làm việc.
+An internal design example might use a 10-minute idle timeout, a 4-hour absolute timeout, and a 2-minute step-up proof for executing a recovery mutation. These are only numbers illustrating three distinct timeout types, not default values for every organization. Actual values must reflect risk level, operation type, and working conditions.
 
-Không nên để một request polling, một tab ẩn hoặc một heartbeat tự động liên tục kéo dài phiên như thể nhân viên vẫn đang tương tác. Hệ thống cần xác định loại sự kiện nào được tính là hoạt động và thực thi quy tắc đó tại máy chủ.
+Do not let polling requests, hidden tabs, or automatic heartbeats continuously extend a session as if the employee were actively interacting. The system must define which event types count as activity and enforce that rule on the server.
 
-Khi phiên hoặc bằng chứng hết hạn trong lúc nhân viên điền biểu mẫu, ứng dụng có thể giữ bản nháp không nhạy cảm để giảm thao tác lặp lại. Nhưng sau xác thực lại phải đọc lại trạng thái hồ sơ và xác nhận nội dung cuối cùng, vì một người khác có thể đã khóa hoặc thay đổi hồ sơ trong thời gian chờ.
+When a session or proof expires while an employee is filling out a form, the application may preserve non-sensitive drafts to reduce rework. However, after re-authentication, it must re-read case state and confirm final content, because someone else may have locked or modified the case in the meantime.
 
-Gia hạn phiên cơ sở không được vô tình gia hạn bằng chứng step-up cũ. Tương tự, refresh token hoặc cơ chế “ghi nhớ đăng nhập” không được làm vô hiệu ý nghĩa của hạn tuyệt đối đã đặt ra cho phiên quản trị.
+Extending the base session must not inadvertently extend a stale step-up proof. Likewise, refresh tokens or “remember me” mechanisms must not defeat the purpose of the absolute timeout set for administrative sessions.
 
-## 8. Step-up phải gắn với hành động recovery cụ thể
+## 8. Step-up must bind to the specific recovery action
 
-### 8.1. Chọn ranh giới yêu cầu xác thực mới
+### 8.1. Choosing boundaries that require fresh authentication
 
-Không phải mọi màn hình đều cần cùng mức bảo đảm. Việc đọc thông tin đã che có thể có yêu cầu khác với việc mở toàn bộ bằng chứng, thay đổi kênh liên lạc hoặc cho phép đăng ký lại MFA.
+Not every screen needs the same assurance level. Reading masked information may have different requirements from opening full evidence, changing contact channels, or allowing MFA re-enrollment.
 
-Những hành động nên được xem xét kiểm soát mạnh hơn gồm:
+Actions that should be considered for stronger controls include:
 
-- Chấp nhận ngoại lệ khi người dùng mất nhiều yếu tố xác thực.
-- Cho phép thay thế hoặc đăng ký lại MFA/passkey sau recovery.
-- Thay đổi kênh nhận liên kết recovery.
-- Bỏ một biện pháp hạn chế đang bảo vệ tài khoản.
-- Thực thi quyết định trên tài khoản đặc quyền hoặc hồ sơ có rủi ro cao.
+- Accepting an exception when a user has lost multiple authentication factors.
+- Permitting replacement or re-enrollment of MFA/passkeys after recovery.
+- Changing the delivery channel for recovery links.
+- Lifting a protective restriction on an account.
+- Executing decisions on privileged accounts or high-risk cases.
 
-Yêu cầu phương thức xác thực phải tương ứng với rủi ro và khả năng của hệ thống. Việc chỉ yêu cầu nhập lại cùng một bí mật trên một trang giả mạo không tự giải quyết nguy cơ phishing. Dù phương thức xác thực mạnh, thiết bị hoặc trình duyệt bị chiếm quyền vẫn cần các biện pháp giảm thiểu riêng.
+Authentication method requirements must match risk and system capabilities. Simply requiring re-entry of the same secret on a spoofed page does not by itself solve phishing risks. Even with strong authentication methods, compromised devices or browsers still require separate mitigations.
 
-### 8.2. Không dùng một cờ toàn cục như `recentlyVerified=true`
+### 8.2. Do not use a global flag like `recentlyVerified=true`
 
-Giả sử quản trị viên xác thực lại để phê duyệt hồ sơ `RC-2041`. Nếu máy chủ chỉ đặt một cờ “đã xác minh gần đây”, cùng phiên có thể dùng cờ đó cho một hồ sơ khác hoặc đổi từ “gửi lại thông báo” sang “thay thế MFA”.
+Suppose an administrator re-authenticates to approve case `RC-2041`. If the server merely sets a “recently verified” flag, the same session could use that flag for another case or switch from “resend notification” to “replace MFA.”
 
-Một bằng chứng step-up có phạm vi rõ có thể chứa hoặc tham chiếu tới:
+A clearly scoped step-up proof may contain or reference:
 
 ```text
 proofId
@@ -185,56 +185,56 @@ expiresAt
 usedAt
 ```
 
-`commandDigest` đại diện cho nội dung lệnh đã được chuẩn hóa và trình bày cho nhân viên xác nhận. Nội dung đó phải bao gồm các trường ảnh hưởng đến quyền truy cập tài khoản, không chỉ tiêu đề nút bấm. Digest do máy chủ tính từ dữ liệu đã kiểm tra, không phải giá trị tùy ý do client cung cấp rồi được máy chủ tin tưởng.
+`commandDigest` represents the normalized command content presented to the employee for confirmation. That content must include fields affecting account access, not merely a button label. The digest is computed by the server from validated data, not an arbitrary client-supplied value trusted by the server.
 
-Nếu một trường quan trọng thay đổi, bằng chứng cũ không còn phù hợp. Nếu hồ sơ thay đổi phiên bản, hệ thống nên buộc đọc lại và xác nhận theo chính sách thay vì áp dụng quyết định lên trạng thái mới mà nhân viên chưa thấy.
+If a critical field changes, the old proof is no longer valid. If the case changes version, the system should force re-reading and confirmation per policy rather than applying the decision to a new state the employee has not seen.
 
-Liên kết với phiên cần dùng định danh nội bộ hoặc cơ chế binding do máy chủ quản lý. Không đưa giá trị cookie phiên bí mật vào HTML hoặc bằng chứng có thể quan sát chỉ để đạt mục tiêu ràng buộc này.
+Session binding should use an internal identifier or server-managed binding mechanism. Do not embed secret session cookie values in HTML or observable proofs merely to achieve this binding.
 
-## 9. Phân quyền lại ở thời điểm thực thi
+## 9. Re-authorizing at execution time
 
-Quyền đã hợp lệ lúc mở trang có thể không còn hợp lệ lúc nhấn nút. Mỗi endpoint nhạy cảm cần kiểm tra lại trạng thái nhân viên, phiên, tổ chức, phạm vi hồ sơ và quyền thao tác.
+Permissions valid when opening a page may no longer be valid when clicking the button. Every sensitive endpoint must re-check employee status, session, organization, case scope, and operation permissions.
 
-Ví dụ các quyền nên tách theo năng lực nghiệp vụ thay vì gom vào một quyền “recovery admin” duy nhất:
+Examples of permissions that should be split by business capability rather than bundled into a single “recovery admin” permission:
 
-| Năng lực | Giới hạn cần thể hiện |
+| Capability | Boundaries to enforce |
 |---|---|
-| Xem hồ sơ | Đúng tenant, phạm vi công việc, mức che dữ liệu |
-| Đánh giá bằng chứng | Đúng hồ sơ được giao, không tự mở rộng quyền thực thi |
-| Đề xuất ngoại lệ | Ghi lý do và nội dung đề xuất, chưa thay đổi yếu tố xác thực |
-| Phê duyệt ngoại lệ | Độc lập với người đề xuất khi chính sách yêu cầu |
-| Thực thi quyết định | Đúng đề xuất đã duyệt, phiên và step-up còn hợp lệ |
+| View case | Exact tenant, work scope, data masking level |
+| Evaluate evidence | Exact assigned case, does not expand to execution permission |
+| Propose exception | Records reason and proposal content, does not yet alter factors |
+| Approve exception | Independent of proposer when policy requires |
+| Execute decision | Exact approved proposal, valid session and step-up |
 
-Nếu dùng cache quyền hoặc token tự chứa có role, cần làm rõ độ trễ thu hồi chấp nhận được. Một token còn hạn có thể vẫn mang quyền cũ. Các thao tác recovery rủi ro cao thường cần kiểm tra bổ sung tới trạng thái thu hồi hoặc phiên bản quyền hiện tại, thay vì chỉ kiểm tra chữ ký và ngày hết hạn.
+If using permission caches or self-contained tokens carrying roles, clarify acceptable revocation latency. An unexpired token may still carry stale roles. High-risk recovery operations typically need additional checks against revocation state or current permission versions, rather than checking only signature and expiration date.
 
-Đối với endpoint xác nhận quyền nhạy cảm, không nhận `administratorId`, tenant hoặc role từ request rồi dùng trực tiếp như danh tính đã tin cậy. Máy chủ lấy actor từ phiên đã xác thực và kiểm tra các đối tượng đích trong phạm vi được phép.
+For endpoints confirming sensitive permissions, do not take `administratorId`, tenant, or role from the request and use them directly as a trusted identity. The server derives the actor from the authenticated session and verifies target objects within permitted scope.
 
-## 10. Chống phát lại và giải quyết yêu cầu đồng thời
+## 10. Anti-replay and handling concurrent requests
 
-Một lần nhấn nút có thể tạo nhiều request do retry, mất kết nối hoặc hai tab cùng hoạt động. Kiểm tra `usedAt == null` rồi cập nhật ở một bước tách rời không đủ ngăn hai request cùng vượt qua.
+One button click can generate multiple requests due to retries, dropped connections, or two active tabs. Checking `usedAt == null` and then updating in a separate step is insufficient to stop two requests from both passing.
 
-Hệ thống cần bảo đảm rằng việc tiêu thụ bằng chứng dùng một lần và ghi nhận thay đổi nghiệp vụ được phối hợp an toàn. Trong một cơ sở dữ liệu, có thể dùng transaction, khóa hoặc cập nhật có điều kiện cùng các ràng buộc duy nhất phù hợp. Nếu tác động trải qua nhiều dịch vụ, cần thiết kế lệnh bền vững, idempotency và cơ chế truyền tin đáng tin cậy, thay vì giả định một transaction bao phủ mọi nơi.
+The system must ensure consuming single-use proofs and recording business mutations are safely coordinated. Within one database, transactions, locks, or conditional updates with appropriate unique constraints can be used. If effects span multiple services, design durable commands, idempotency, and reliable messaging rather than assuming one transaction spans everywhere.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 sequenceDiagram
-    actor Operator as Nhân viên
-    participant Console as Cổng quản trị
-    participant Auth as Dịch vụ phiên
-    participant Recovery as Dịch vụ recovery
-    participant Store as Kho trạng thái
-    Operator->>Console: Xác nhận lệnh trên hồ sơ đã xem
-    Console->>Auth: Thực hiện step-up cho lệnh cụ thể
-    Auth-->>Console: Bằng chứng có hạn và phạm vi
-    Console->>Recovery: Gửi lệnh, bằng chứng, khóa idempotency
-    Recovery->>Store: Kiểm tra phiên, quyền, hồ sơ, phê duyệt
-    Recovery->>Store: Tiêu thụ bằng chứng và ghi lệnh nguyên tử
-    Store-->>Recovery: Kết quả đã lưu
-    Recovery-->>Console: Kết quả tương ứng với lệnh
+    actor Operator as Operator
+    participant Console as Admin Portal
+    participant Auth as Session Service
+    participant Recovery as Recovery Service
+    participant Store as State Store
+    Operator->>Console: Confirm command on viewed case
+    Console->>Auth: Perform step-up for specific command
+    Auth-->>Console: Time- and scope-bounded proof
+    Console->>Recovery: Send command, proof, idempotency key
+    Recovery->>Store: Check session, permissions, case, approval
+    Recovery->>Store: Atomically consume proof and record command
+    Store-->>Recovery: Saved outcome
+    Recovery-->>Console: Outcome corresponding to command
 ```
 
-Pseudocode sau thể hiện các điều kiện kiểm soát, không phải mã triển khai có thể đưa thẳng vào production:
+The pseudocode below expresses control conditions, not production-ready implementation code:
 
 ```java
 RecoveryResult executeRecovery(AuthenticatedRequest request,
@@ -252,7 +252,7 @@ RecoveryResult executeRecovery(AuthenticatedRequest request,
         RecoveryCase recoveryCase = cases.lock(command.caseId());
         permissions.requireCurrentPermission(admin, recoveryCase, command.action());
 
-        // Retry hợp lệ phải khớp cùng actor, khóa và digest lệnh đã lưu.
+        // Valid retries must match the same actor, key, and stored command digest.
         var previous = executions.findBoundResult(
             admin.id(), command.idempotencyKey(), command.digest());
         if (previous.isPresent()) {
@@ -277,55 +277,55 @@ RecoveryResult executeRecovery(AuthenticatedRequest request,
 }
 ```
 
-Trong triển khai thực, việc đọc trạng thái bảo mật ở đầu transaction không tự giải quyết mọi cuộc đua với thao tác thu hồi. Cần xác định điểm mà quyền được coi là đã quyết định: chẳng hạn phối hợp qua một phiên bản bảo mật được kiểm tra có điều kiện khi ghi, hoặc qua cơ chế tuần tự hóa phù hợp. Nếu thu hồi đã có hiệu lực trước điểm đó, lệnh phải bị từ chối.
+In real implementations, reading security state at the start of a transaction does not automatically solve every race with revocation operations. Define the point at which authority is considered decided: for instance, coordinating via a security version checked conditionally on write, or via an appropriate serialization mechanism. If revocation took effect before that point, the command must be rejected.
 
-`idempotencyKey` không phải quyền truy cập. Request lặp lại vẫn phải đáp ứng điều kiện về phiên và phân quyền để nhận kết quả. Nếu cùng khóa được gửi với digest khác, hệ thống từ chối thay vì diễn giải thành một lệnh mới. Bản ghi kết quả phải được lưu đủ lâu theo mô hình retry đã công bố.
+`idempotencyKey` is not an access credential. Repeated requests must still satisfy session and authorization conditions to receive the result. If the same key is sent with a different digest, the system rejects rather than interpreting it as a new command. Result records must be retained long enough per the published retry model.
 
-Nếu thay đổi yếu tố xác thực diễn ra ở dịch vụ khác, transaction trên nên ghi một lệnh đã ủy quyền bền vững. Dịch vụ nhận cần xử lý lệnh trùng an toàn và nhận biết việc hủy hoặc thu hồi trước khi thực thi theo chính sách đã định. Không ghi log “đã reset thành công” ngay khi mới xếp hàng yêu cầu.
+If factor mutations occur in another service, the transaction above should write a durable authorized command. The receiving service must handle duplicate commands safely and recognize cancellation or revocation before execution per defined policy. Do not log “reset succeeded” as soon as the request is merely queued.
 
-## 11. Phê duyệt hai người không thay thế bảo vệ phiên
+## 11. Two-person approval does not replace session protection
 
-Với recovery đặc biệt nhạy cảm, một nhân viên đề xuất và một người khác phê duyệt có thể giảm nguy cơ lạm dụng. Nhưng hai tài khoản đăng nhập không tự động tạo ra hai quyết định độc lập.
+For especially sensitive recoveries, having one employee propose and another approve reduces abuse risk. However, two login accounts do not automatically produce two independent decisions.
 
-Phê duyệt cần ràng buộc với hồ sơ, tài khoản đích, hành động, nội dung lệnh, phiên bản và thời hạn. Người đề xuất không được tự phê duyệt bằng một vai trò khác nếu chính sách yêu cầu độc lập theo danh tính con người. Nếu cùng một người có nhiều tài khoản, quy tắc độc lập phải xét mối quan hệ đó theo dữ liệu tổ chức đáng tin cậy.
+Approvals must bind to the case, target account, action, command content, version, and expiration. The proposer cannot self-approve using a different role if policy requires human-level independence. If the same person holds multiple accounts, independence rules must examine that relationship using authoritative organizational data.
 
-Người phê duyệt cũng cần phiên quản trị hợp lệ và mức xác thực thích hợp. Sau khi phê duyệt, người thực thi vẫn phải có quyền hiện tại. Một phê duyệt cũ không nên vượt qua việc nhân viên thực thi đã bị đình chỉ hoặc hồ sơ đã bị khóa vì gian lận.
+Approvers also need valid administrative sessions and appropriate authentication levels. After approval, the executor must still hold current permissions. A stale approval must not override the fact that the executing employee has been suspended or the case has been locked for fraud.
 
-Ví dụ: đề xuất ban đầu cho phép gửi liên kết recovery tới địa chỉ liên hệ đã xác minh. Sau đó địa chỉ bị thay bằng một địa chỉ mới. Vì nội dung quan trọng đã thay đổi, phê duyệt trước đó không còn áp dụng. Chỉ kiểm tra `case.approved == true` sẽ bỏ sót sự thay đổi này.
+For example: an initial proposal permits sending a recovery link to a verified contact address. Later, the address is changed to a new one. Because material content changed, the previous approval no longer applies. Checking only `case.approved == true` misses this change.
 
-## 12. Thu hồi phiên, đăng xuất và ứng phó sự cố
+## 12. Session revocation, logout, and incident response
 
-### 12.1. Những sự kiện cần xem xét thu hồi
+### 12.1. Events requiring revocation evaluation
 
-- Nhân viên bị vô hiệu hóa, rời tổ chức hoặc thay đổi nhiệm vụ.
-- Có bằng chứng phiên hoặc thiết bị quản trị bị chiếm quyền.
-- Nhân viên đổi yếu tố xác thực hoặc hoàn tất recovery tài khoản của chính mình theo chính sách yêu cầu thu hồi.
-- Phát hiện hành vi bất thường đủ mức để dừng phiên.
-- Quản trị viên chủ động đăng xuất phiên hiện tại hoặc tất cả phiên.
+- An employee is disabled, leaves the organization, or changes duties.
+- There is evidence an administrative session or device was compromised.
+- An employee changes authentication factors or completes recovery of their own account under a policy requiring revocation.
+- Anomalous behavior is detected at a threshold warranting session termination.
+- An administrator actively logs out of the current session or all sessions.
 
-Đăng xuất phía ứng dụng phải vô hiệu hóa trạng thái phía máy chủ và xóa cookie ở client với phạm vi phù hợp. Chỉ xóa cookie không ngăn kẻ đã sao chép giá trị phiên tiếp tục sử dụng nó.
+Application-side logout must invalidate server-side state and clear client cookies with matching scope. Clearing cookies alone does not stop someone who already copied the session value from continuing to use it.
 
-### 12.2. Thu hồi toàn bộ và độ trễ lan truyền
+### 12.2. Global revocation and propagation delay
 
-Một mốc thu hồi hoặc `securityEpoch` trên hồ sơ nhân viên giúp vô hiệu hóa nhiều phiên được tạo trước một lần thay đổi. Tuy nhiên, mọi thành phần thực thi phải thực sự kiểm tra dữ liệu này. Nếu cache trong nhiều phút, cần công bố và đánh giá cửa sổ trễ tương ứng.
+A revocation timestamp or `securityEpoch` on the employee profile helps invalidate multiple sessions created before a change. However, every enforcing component must actually check this data. If cached for several minutes, publish and evaluate the corresponding latency window.
 
-Với hệ thống phân tán, tín hiệu thu hồi có thể đến không đồng thời. Các endpoint có rủi ro cao cần cơ chế kiểm tra phù hợp với mức trễ cho phép. Khi không xác minh được trạng thái cần thiết, từ chối hoặc tạm dừng thao tác nhạy cảm thường an toàn hơn việc mặc định cho phép.
+In distributed systems, revocation signals may arrive asynchronously. High-risk endpoints need checking mechanisms matching acceptable latency. When required state cannot be verified, denying or pausing sensitive operations is usually safer than defaulting to allow.
 
-Thu hồi phiên cũng cần xét đến kết nối dài, công việc đang chờ và lệnh đã được ủy quyền. Đóng một WebSocket không hủy một job đã ghi xuống hàng đợi. Hệ thống phải xác định riêng lệnh nào có thể hủy và kiểm tra gì trước khi thực thi.
+Session revocation must also account for long-lived connections, pending jobs, and already-authorized commands. Closing a WebSocket does not cancel a job already written to a queue. The system must explicitly define which commands can be cancelled and what must be checked prior to execution.
 
-### 12.3. Điều tra sau chiếm đoạt phiên
+### 12.3. Investigation after session hijacking
 
-Khi nghi ngờ một phiên quản trị bị đánh cắp, việc ứng phó có thể bao gồm thu hồi các phiên liên quan, dừng quyền nhạy cảm, xác minh lại thiết bị và rà soát các quyết định recovery trong khoảng thời gian bị ảnh hưởng. Cần đánh giá cả tài khoản người dùng đã bị tác động, không chỉ việc nhân viên đã đăng nhập lại thành công.
+When an administrative session is suspected stolen, response actions may include revoking related sessions, pausing sensitive permissions, re-verifying devices, and reviewing recovery decisions within the affected timeframe. Affected user accounts must also be evaluated, not merely whether the employee signed back in successfully.
 
-Không tự động hoàn tác mọi thay đổi một cách mù quáng. Có thao tác không thể đảo ngược hoàn toàn, có trường hợp việc thông báo hoặc khóa tài khoản cần được phối hợp để không gây thêm tổn hại. Cơ chế audit phải đủ để xác định chính xác hành động, đối tượng và kết quả thực tế.
+Do not blindly revert all changes automatically. Some operations cannot be cleanly reversed, and in some cases notifications or account locks must be coordinated to avoid causing additional harm. Audit mechanisms must be sufficient to determine exact actions, targets, and actual outcomes.
 
-## 13. Ghi nhận audit mà không làm lộ bí mật
+## 13. Audit logging without exposing secrets
 
-Một sự kiện quản trị có ích nên cho biết actor, thời gian, loại hành động, hồ sơ, tài khoản đích dưới dạng tham chiếu phù hợp, quyết định phân quyền, kết quả và mã lý do. Có thể thêm định danh tương quan của phiên, phương thức xác thực ở mức phân loại, tham chiếu bằng chứng step-up và phê duyệt.
+A useful administrative event should state the actor, timestamp, action type, case, target account via an appropriate reference, authorization decision, outcome, and reason code. Correlation identifiers for the session, categorized authentication method, and references to step-up proofs and approvals can be added.
 
-Không ghi cookie phiên, token bearer, mã OTP, liên kết recovery còn hiệu lực hoặc toàn bộ bằng chứng định danh vào log. Định danh tương quan dùng cho audit phải không thể sử dụng như một thông tin xác thực.
+Do not log session cookies, bearer tokens, OTP codes, live recovery links, or full identity evidence. Correlation identifiers used for auditing must not be usable as authentication credentials.
 
-Nên phân biệt các sự kiện:
+Events should be distinguished:
 
 ```text
 ADMIN_SESSION_CREATED
@@ -336,51 +336,51 @@ RECOVERY_COMMAND_REJECTED
 ADMIN_SESSION_REVOKED
 ```
 
-`AUTHORIZED` và `EXECUTED` thể hiện hai thời điểm khác nhau nếu xử lý bất đồng bộ. Một sự kiện từ trình duyệt “người dùng đã nhấn nút” cũng không chứng minh thay đổi phía máy chủ đã thành công.
+`AUTHORIZED` and `EXECUTED` represent two distinct points in time under asynchronous processing. A browser event saying “user clicked button” also does not prove the server-side change succeeded.
 
-Nếu audit là điều kiện bắt buộc của thao tác, cần thiết kế ghi nhận bền vững cùng thay đổi nghiệp vụ hoặc một cơ chế tương đương. Chỉ gửi log qua mạng sau khi thay đổi thành công có thể làm mất dấu vết khi tiến trình gặp sự cố. Đồng thời, lỗi của hệ thống phân tích từ xa không nên được xử lý bằng cách bỏ toàn bộ điều kiện kiểm soát ở ứng dụng.
+If auditing is a mandatory condition of the operation, design durable recording alongside business mutations or an equivalent mechanism. Merely sending logs over the network after a change succeeds can lose audit trails when a process crashes. Meanwhile, remote telemetry failures should not be handled by disabling all application-level controls.
 
-## 14. Tín hiệu rủi ro và giới hạn của việc ràng buộc thiết bị
+## 14. Risk signals and limits of device binding
 
-Địa chỉ IP, vị trí tương đối, user agent, trạng thái thiết bị được quản lý và mẫu hành vi có thể hỗ trợ phát hiện phiên bị lạm dụng. Chúng không phải bằng chứng danh tính độc lập.
+IP address, approximate location, user agent, managed device posture, and behavioral patterns can assist in detecting session abuse. They are not independent identity proofs.
 
-Ví dụ, thay đổi IP có thể do chuyển mạng hợp lệ; nhiều nhân viên có thể dùng chung một địa chỉ mạng ra ngoài. Nếu chỉ buộc phiên vào IP, hệ thống vừa có thể gây gián đoạn cho nhân viên thật vừa không chặn được kẻ tấn công trong cùng mạng.
+For example, IP changes can result from legitimate network switching; many employees may share a single egress IP address. Binding a session strictly to an IP both disrupts legitimate employees and fails to block attackers on the same network.
 
-Một phản ứng theo mức rủi ro có thể là yêu cầu xác thực lại, giới hạn đọc dữ liệu nhạy cảm, tạm dừng thực thi recovery hoặc thu hồi phiên. Quyết định cần dựa trên tín hiệu kết hợp và mức nhạy cảm của thao tác. Không hiển thị thông tin quá chi tiết về luật phát hiện cho phía không đáng tin cậy.
+A risk-based response may require re-authentication, restrict reading sensitive data, pause recovery execution, or revoke the session. Decisions should be based on combined signals and operation sensitivity. Do not expose overly detailed detection rules to untrusted parties.
 
-Thiết bị được quản lý và trình duyệt dành riêng cho công việc có thể giảm bề mặt tấn công. Chúng vẫn không thay thế kiểm tra quyền từng request. Nếu thiết bị đã bị kiểm soát hoàn toàn, một số thao tác hợp lệ từ phiên thật cũng có thể do kẻ tấn công điều khiển; hạn chế quyền, phê duyệt độc lập và giám sát giúp giảm phạm vi thiệt hại.
+Managed devices and dedicated work browsers can reduce attack surface. They still do not replace per-request authorization checks. If a device is fully compromised, legitimate operations from a genuine session can also be driven by an attacker; limiting permissions, independent approvals, and monitoring help reduce blast radius.
 
-## 15. Tình huống tổng hợp
+## 15. Synthesis scenario
 
-Một nhân viên hỗ trợ đang xử lý hồ sơ người dùng mất điện thoại và không còn truy cập passkey dự phòng. Nhân viên được phép đánh giá hồ sơ nhưng chưa được tự thực thi ngoại lệ thay thế MFA.
+A support agent is handling a case for a user who lost their phone and no longer has backup passkey access. The agent is permitted to evaluate the case but not permitted to unilaterally execute an MFA replacement exception.
 
-Quy trình an toàn có thể diễn ra như sau:
+A secure workflow may proceed as follows:
 
-1. Nhân viên đăng nhập vào cổng quản trị bằng phiên riêng và chỉ thấy hồ sơ thuộc phạm vi được phân công.
-2. Máy chủ kiểm tra quyền khi mở bằng chứng; dữ liệu không cần thiết được che.
-3. Nhân viên đề xuất một hành động recovery có nội dung rõ ràng và ghi lý do. Việc đề xuất chưa làm thay đổi MFA.
-4. Người phê duyệt độc lập đọc đúng đề xuất, thực hiện xác thực theo yêu cầu và phê duyệt nội dung đã được ràng buộc.
-5. Người có quyền thực thi đọc trạng thái hiện tại, xác nhận lệnh cuối cùng và thực hiện step-up gắn với lệnh đó.
-6. Máy chủ kiểm tra lại phiên, quyền, phê duyệt, phiên bản hồ sơ và bằng chứng dùng một lần, rồi ghi nhận thay đổi hoặc lệnh bền vững.
-7. Hệ thống ghi audit theo kết quả thật, gửi thông báo phù hợp và áp dụng chính sách phiên của tài khoản người dùng bị tác động.
+1. The agent signs into the admin portal with a dedicated session and sees only cases within assigned scope.
+2. The server checks permissions when opening evidence; unnecessary data is masked.
+3. The agent proposes a clearly specified recovery action and records a reason. Proposing does not yet modify MFA.
+4. An independent approver reads the exact proposal, performs required authentication, and approves the bound content.
+5. An employee with execution permissions reads current state, confirms the final command, and performs step-up bound to that command.
+6. The server re-checks session, permissions, approval, case version, and single-use proof, then records the change or durable command.
+7. The system logs audit events based on actual outcomes, sends appropriate notifications, and applies session policy to the affected user account.
 
-Giả sử sau bước 5, quyền của người thực thi bị thu hồi trước khi lệnh đạt điểm quyết định tại máy chủ. Lệnh phải bị từ chối theo cơ chế thu hồi đã thiết kế, dù giao diện vẫn còn nút “Thực thi” và bằng chứng step-up chưa hết hạn.
+Suppose after step 5, the executor's permissions are revoked before the command reaches the server's decision point. The command must be rejected under the designed revocation mechanism, even if the UI still shows the “Execute” button and the step-up proof has not expired.
 
-Giả sử thay vào đó kết nối bị mất sau khi lệnh đã thực hiện. Khi gửi lại cùng khóa idempotency và nội dung, request hợp lệ nhận kết quả đã lưu thay vì tạo lần thay đổi thứ hai. Nếu nội dung bị thay đổi nhưng khóa vẫn giữ nguyên, máy chủ từ chối yêu cầu xung đột.
+Suppose instead that connectivity drops after the command already executed. When resending with the same idempotency key and content, the valid request receives the saved result instead of creating a second mutation. If the content was altered while keeping the same key, the server rejects the conflicting request.
 
-## 16. Các lỗi thiết kế dễ gặp
+## 16. Common design mistakes
 
-| Lỗi | Hệ quả trong account recovery | Hướng thiết kế phù hợp |
+| Mistake | Consequence in account recovery | Proper design direction |
 |---|---|---|
-| Chỉ kiểm tra quyền ở giao diện | Có thể gọi API trực tiếp để reset yếu tố xác thực | Kiểm tra phiên và quyền tại endpoint thực thi |
-| Dùng chung phiên khách hàng và quản trị | Rò rỉ phiên thông thường có thể mở rộng sang quyền quản trị | Tách loại phiên, audience và điểm kiểm tra |
-| Một lần step-up mở mọi quyền | Bằng chứng bị dùng cho hồ sơ hoặc hành động khác | Ràng buộc với actor, phiên, đối tượng và nội dung lệnh |
-| Lưu role trong phiên đến khi hết hạn | Nhân viên bị thu hồi quyền vẫn tiếp tục thao tác | Đánh giá quyền hiện tại hoặc cơ chế phiên bản và thu hồi phù hợp |
-| Kiểm tra token dùng một lần không nguyên tử | Hai request cùng thực thi một quyết định | Tiêu thụ có điều kiện và phối hợp với thay đổi nghiệp vụ |
-| Đăng xuất chỉ xóa cookie | Bản sao phiên vẫn dùng được | Vô hiệu hóa phía máy chủ và xử lý các thông tin xác thực liên quan |
-| Tin rằng HttpOnly chặn mọi XSS | Mã độc vẫn gửi lệnh bằng trình duyệt của quản trị viên | Ngăn thực thi nội dung không tin cậy và bảo vệ hành động nhạy cảm |
-| Ghi token vào audit để tiện điều tra | Hệ thống log trở thành nguồn đánh cắp quyền | Dùng tham chiếu không phải bí mật và giảm dữ liệu |
-| Coi phê duyệt là một cờ của hồ sơ | Đề xuất đã thay đổi vẫn được thực thi | Gắn phê duyệt với phiên bản và digest lệnh |
-| Coi thu hồi phiên là hủy mọi job | Tác vụ chờ vẫn thay đổi tài khoản sau thu hồi | Định nghĩa điểm ủy quyền, khả năng hủy và kiểm tra trước thực thi |
+| Checking permissions only in the UI | APIs can be called directly to reset factors | Verify session and permissions at the execution endpoint |
+| Sharing customer and admin sessions | Leakage of a regular session can escalate to admin privileges | Separate session types, audiences, and checkpoints |
+| One step-up unlocks all permissions | Proof gets reused for other cases or actions | Bind to actor, session, target object, and command content |
+| Caching roles in session until expiry | Revoked employees keep operating | Evaluate current permissions or suitable versioning and revocation |
+| Non-atomic single-use token checks | Two requests both execute one decision | Conditional consumption coordinated with business mutations |
+| Logout only deletes cookies | Copied session values remain usable | Invalidate server-side and handle related credentials |
+| Trusting HttpOnly stops all XSS | Malware still submits commands via admin's browser | Prevent untrusted content execution and protect sensitive actions |
+| Logging tokens for debugging convenience | Log systems become a privilege-theft source | Use non-secret references and data minimization |
+| Treating approval as a case flag | Modified proposals still execute | Bind approval to version and command digest |
+| Treating session revocation as cancelling all jobs | Queued tasks still mutate accounts after revocation | Define authorization points, cancellation, and pre-execution checks |
 
-Phiên quản trị an toàn là sự phối hợp của xác thực, phân quyền, phạm vi lệnh và khả năng thu hồi. Trong account recovery, mỗi phiên là một đường có thể dẫn tới việc thay đổi quyền truy cập của người khác; vì vậy, hệ thống phải kiểm soát quyết định cụ thể tại thời điểm thực thi, đồng thời giữ đủ dấu vết để biết ai đã làm gì và điều gì thực sự xảy ra.
+Secure administrative sessions result from coordinating authentication, authorization, command scoping, and revocation capability. In account recovery, every session is a path capable of altering someone else's access rights; therefore, the system must control specific decisions at execution time while retaining enough trails to know who did what and what actually occurred.

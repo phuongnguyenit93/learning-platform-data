@@ -1,97 +1,97 @@
-# Dữ liệu công khai
+# Public Data
 
-## 1. Dữ liệu công khai là gì?
+## 1. What is public data?
 
-**Dữ liệu công khai** là dữ liệu được chủ thể có thẩm quyền cho phép phổ biến tới công chúng trong một phạm vi nội dung, phiên bản, thời điểm và kênh công bố xác định. Việc người ngoài tổ chức có thể đọc đúng dữ liệu đã được duyệt không bị xem là sự cố tiết lộ bí mật trong phạm vi công bố đó.
+**Public data** is data that an authorized party has approved for dissemination to the general public within a defined scope of content, version, timing, and publication channel. The fact that people outside the organization can read the exact approved data is not considered a confidentiality disclosure incident within that publication scope.
 
-Ví dụ có thể gồm danh mục sản phẩm đã phát hành, tài liệu hướng dẫn dành cho mọi người, thông cáo được duyệt, bộ dữ liệu mở hoặc thông tin trạng thái dịch vụ. Mỗi ví dụ chỉ trở thành dữ liệu công khai sau khi nội dung và điều kiện công bố đã được xác định. Bản nháp của cùng một tài liệu có thể vẫn là dữ liệu nội bộ.
+Examples may include a released product catalog, user documentation for everyone, approved announcements, open datasets, or service status information. Each example only becomes public data after its content and publication conditions have been determined. A draft of the same document may still be internal data.
 
-Trong xây dựng yêu cầu bảo mật, nhãn công khai trả lời chủ yếu câu hỏi **ai được biết nội dung**. Nhãn đó không tự trả lời ai được sửa, phát hành, xóa hoặc khiến người dùng tin rằng nội dung đến từ một nguồn chính thức.
+In writing security requirements, the public label primarily answers the question **who is allowed to know the content**. That label does not by itself answer who is allowed to edit, publish, delete, or cause users to believe that the content comes from an official source.
 
-Một trang thông báo lịch bảo trì có thể không chứa bí mật. Tuy nhiên, nếu bị sửa để dẫn người dùng tới trang giả mạo, tác động vẫn lớn. Một tệp cấu hình được công bố cho ứng dụng khách có thể được mọi người đọc, nhưng việc thay đổi trái phép tệp có thể ảnh hưởng đến hành vi của nhiều ứng dụng.
+A maintenance schedule announcement page may contain no secrets. However, if it is modified to direct users to a spoofed page, the impact is still significant. A configuration file published for client applications may be readable by everyone, but unauthorized modification of the file can affect the behavior of many applications.
 
-Vì vậy, bài học này tiếp cận dữ liệu công khai như một loại tài sản cần đặc tả rõ: điều kiện được công bố, ranh giới với dữ liệu chưa công bố, quyền quản trị, yêu cầu toàn vẹn, mức sẵn sàng và tiêu chí kiểm chứng trong vòng đời phát triển.
+Therefore, this lesson approaches public data as an asset that must be clearly specified: publication conditions, boundaries with unpublished data, governance permissions, integrity requirements, availability levels, and verification criteria across the development lifecycle.
 
-## 2. Phân biệt công khai với những trạng thái dễ nhầm
+## 2. Distinguishing public data from easily confused states
 
-### 2.1. Có thể truy cập không đồng nghĩa được phép công bố
+### 2.1. Being accessible does not mean authorized for publication
 
-Một kho lưu trữ bị cấu hình sai, một liên kết bị đoán được hoặc một bản ghi vô tình xuất hiện trong kết quả tìm kiếm không phải căn cứ để hạ mức phân loại dữ liệu. Nếu tài liệu nội bộ bị lộ, tài liệu vẫn cần được xử lý theo mức phân loại được xác định từ nội dung và quyết định có thẩm quyền.
+A misconfigured storage bucket, a guessable link, or a record accidentally appearing in search results is not a basis for downgrading the data classification level. If an internal document is exposed, it must still be handled according to the classification level determined from its content and an authorized decision.
 
-Ngược lại, đường dẫn khó đoán không tạo ra tính bí mật đáng tin cậy. Nếu một bản nháp chỉ được bảo vệ bằng tên tệp dài, yêu cầu kiểm soát truy cập vẫn chưa được đáp ứng.
+Conversely, an unguessable URL path does not provide reliable confidentiality. If a draft is protected only by a long filename, access control requirements are still unmet.
 
-| Tình huống | Có đủ căn cứ gọi là công khai không? | Điều cần làm rõ |
+| Scenario | Sufficient basis to call it public? | What needs clarification |
 |---|---|---|
-| Bài hướng dẫn đã được duyệt và xuất bản cho mọi người | Có, trong phạm vi phiên bản đã công bố | Ai được cập nhật và nguồn nào là bản chính thức? |
-| Tệp nội bộ có URL không yêu cầu đăng nhập do lỗi cấu hình | Không | Khôi phục kiểm soát truy cập và đánh giá sự cố tiết lộ |
-| Bản nháp thông cáo gửi cho một nhóm đối tác | Không tự động | Tập người nhận được phép và thời điểm phát hành là gì? |
-| Nội dung yêu cầu đăng nhập để phục vụ một nhóm khách hàng | Không đủ căn cứ | Đăng nhập nhằm giới hạn người được biết hay chỉ quản lý cách sử dụng dịch vụ? |
-| Bộ dữ liệu tổng hợp từ thông tin đã công bố | Cần đánh giá riêng | Kết hợp dữ liệu có tạo ra thông tin nhạy cảm mới không? |
-| Gói mã nguồn định công bố nhưng chứa bí mật truy cập | Không được công bố nguyên trạng | Phải loại bỏ bí mật và xử lý việc bí mật đã từng xuất hiện |
+| Guide approved and published for everyone | Yes, within the published version scope | Who is allowed to update it, and which source is the official copy? |
+| Internal file with a URL not requiring login due to misconfiguration | No | Restore access control and assess the disclosure incident |
+| Draft announcement sent to a group of partners | Not automatically | What is the authorized recipient set and release time? |
+| Content requiring login to serve a group of customers | Insufficient basis | Is login meant to restrict who may know, or only to manage how the service is used? |
+| Aggregated dataset built from published information | Requires separate evaluation | Does combining the data create new sensitive information? |
+| Source code package intended for release but containing access secrets | Must not be published as-is | Must remove secrets and handle the fact that the secrets have been exposed |
 
-### 2.2. Công khai không đồng nghĩa được sử dụng theo mọi cách
+### 2.2. Public does not mean free to use in every way
 
-Phân loại bảo mật, quyền tác giả, điều kiện cấp phép, quyền sử dụng hình ảnh và các hạn chế áp dụng cho nội dung là những vấn đề có liên quan nhưng khác nhau. Cho phép công chúng đọc không tự động có nghĩa là cho phép sao chép, bán lại hoặc dùng dữ liệu vào mọi mục đích.
+Security classification, copyright, licensing terms, image usage rights, and restrictions applied to content are related but distinct matters. Allowing the general public to read does not automatically mean allowing copying, reselling, or using the data for any purpose.
 
-Đặc tả nên ghi riêng điều kiện sử dụng khi cần. Không nên dùng một trường `public: true` để thay thế toàn bộ quyết định về quyền công bố và quyền sử dụng.
+Specifications should record usage conditions separately when needed. A single `public: true` field should not be used to replace all decisions about publication rights and usage rights.
 
-### 2.3. Công khai là quyết định có ngữ cảnh
+### 2.3. Public is a contextual decision
 
-Các yếu tố sau có thể làm thay đổi quyết định:
+The following factors can change the decision:
 
-- **Thời điểm:** giá của sản phẩm đã mở bán có thể công khai, giá của chiến dịch chưa phát hành có thể chưa được phép tiết lộ.
-- **Phiên bản:** bản cuối đã duyệt khác với bản có bình luận nội bộ và lịch sử chỉnh sửa.
-- **Mức chi tiết:** số liệu tổng hợp có thể công khai trong khi bản ghi từng người không được công bố.
-- **Nguồn và kênh:** một tệp đã phát hành chính thức khác với bản sao chưa được kiểm tra trên môi trường thử nghiệm.
-- **Tập người nhận:** chia sẻ cho một nhóm bên ngoài không đồng nghĩa cho phép phổ biến tới mọi người.
+- **Timing:** the price of a launched product may be public, while the price of an unreleased campaign may not yet be permitted for disclosure.
+- **Version:** the approved final version differs from a version containing internal comments and edit history.
+- **Level of detail:** aggregate figures may be public while individual records are not published.
+- **Source and channel:** an officially released file differs from an unverified copy in a test environment.
+- **Recipient set:** sharing with an external group does not mean allowing dissemination to everyone.
 
-Nếu một nội dung chỉ được phép tiết lộ cho một nhóm xác định, cần biểu diễn giới hạn đó trong chính sách. Không nên gắn nhãn công khai rồi kỳ vọng một thành phần khác tự suy ra các ngoại lệ.
+If content may only be disclosed to a specific group, that restriction must be expressed in policy. Do not apply a public label and expect another component to infer exceptions on its own.
 
-## 3. Đánh giá bí mật, toàn vẹn và sẵn sàng độc lập
+## 3. Evaluating confidentiality, integrity, and availability independently
 
-Ba thuộc tính thường được xem xét là **tính bí mật** — chỉ người được phép mới biết nội dung, **tính toàn vẹn** — dữ liệu không bị thay đổi trái phép, và **tính sẵn sàng** — người được phép có thể sử dụng dữ liệu khi cần. Với dữ liệu công khai, quyết định cho mọi người đọc chỉ làm giảm yêu cầu giữ bí mật đối với đúng phần đã công bố.
+Three properties are commonly examined: **confidentiality** — only authorized parties know the content, **integrity** — data is not altered without authorization, and **availability** — authorized parties can use the data when needed. For public data, the decision to let everyone read only reduces confidentiality requirements for the exact portion that has been published.
 
-| Thuộc tính | Câu hỏi cần đặt ra | Ví dụ yêu cầu có thể phát sinh |
+| Property | Question to ask | Examples of requirements that may arise |
 |---|---|---|
-| Bí mật | Có thành phần nào chưa được duyệt hoặc không nằm trong phạm vi công bố không? | Chặn bản nháp, trường nội bộ, dữ liệu cá nhân và bí mật kỹ thuật khỏi đầu ra công khai |
-| Toàn vẹn | Nếu nội dung bị sửa, người dùng có ra quyết định sai hoặc tải mã độc không? | Chỉ cho phép luồng phát hành được ủy quyền cập nhật; kiểm tra phiên bản và nguồn |
-| Tính xác thực của nguồn | Người đọc có phân biệt được bản chính thức với bản giả không? | Phục vụ qua kênh đã xác thực; bảo vệ tên miền, cấu hình và cơ chế xác minh khi cần |
-| Sẵn sàng | Gián đoạn công bố làm ảnh hưởng hoạt động nào? | Đặt mục tiêu dịch vụ, cơ chế dự phòng, phục hồi và kiểm soát lạm dụng phù hợp |
-| Tính cập nhật | Nội dung cũ có thể gây hậu quả gì dù không bị sửa? | Đặt thời hạn cập nhật, dấu phiên bản, thời điểm hiệu lực và chính sách bộ nhớ đệm |
+| Confidentiality | Are there components not yet approved or outside the publication scope? | Block drafts, internal fields, personal data, and technical secrets from public output |
+| Integrity | If content is modified, could users make wrong decisions or download malicious code? | Allow updates only through authorized release workflows; verify version and source |
+| Source authenticity | Can readers distinguish the official version from a fake? | Serve via authenticated channels; protect domains, configurations, and verification mechanisms when needed |
+| Availability | Which operations are affected by a publication outage? | Set appropriate service targets, redundancy, recovery, and abuse controls |
+| Timeliness | What consequences can stale content cause even without tampering? | Set update deadlines, version markers, effective times, and caching policies |
 
-Tính xác thực và tính cập nhật được nêu riêng để giúp đặc tả rõ hơn. Chúng không có nghĩa mọi hệ thống phải xây thêm một cơ chế mật mã mới. Cơ chế được chọn phải phù hợp với cách người dùng nhận và sử dụng dữ liệu.
+Source authenticity and timeliness are listed separately to make specifications clearer. They do not mean every system must build a new cryptographic mechanism. The chosen mechanism must match how users receive and use the data.
 
-Ví dụ, danh sách biểu tượng trang trí có thể chịu được một khoảng gián đoạn khá dài. Trang trạng thái dịch vụ mà khách hàng dựa vào khi có sự cố có thể cần mức sẵn sàng cao và quy trình cập nhật độc lập hơn. Không thể suy ra cùng một mức sẵn sàng chỉ vì cả hai đều công khai.
+For example, a list of decorative icons can tolerate a fairly long outage. A service status page that customers rely on during an incident may need high availability and a more independent update process. The same availability level cannot be inferred merely because both are public.
 
-## 4. Xác định đơn vị phân loại và ranh giới công bố
+## 4. Defining the classification unit and publication boundary
 
-### 4.1. Không mặc định cả cơ sở dữ liệu đều công khai
+### 4.1. Do not assume an entire database is public
 
-Một bản ghi sản phẩm có thể chứa các trường sau:
+A product record might contain the following fields:
 
 ```json
 {
   "product_id": "P-101",
-  "display_name": "Sổ tay bìa xanh",
-  "description": "Sổ 120 trang",
+  "display_name": "Blue Cover Notebook",
+  "description": "120-page notebook",
   "list_price": 45000,
   "currency": "VND",
   "supplier_cost": 27000,
-  "internal_note": "Đang thương lượng nhà cung cấp",
+  "internal_note": "Negotiating with supplier",
   "release_state": "draft",
   "approved_release_id": null
 }
 ```
 
-Các trường tên, mô tả và giá có thể nằm trong danh mục được phép công bố, nhưng bản ghi này vẫn chưa phải một bản phát hành công khai vì đang ở trạng thái nháp. Chi phí nhà cung cấp và ghi chú nội bộ không trở thành công khai chỉ vì được lưu cùng những trường dành cho khách hàng.
+The name, description, and price fields may be in the list approved for publication, yet this record is still not a public release because it is in draft state. Supplier cost and internal notes do not become public simply because they are stored alongside customer-facing fields.
 
-Đơn vị phân loại có thể là tập dữ liệu, tài liệu, bản ghi, trường hoặc một bản phát hành đã đóng gói. Cần chọn mức đủ chi tiết để thực thi được. Một nhãn ở cấp bảng có thể quá thô; một nhãn cho từng giá trị có thể quá khó vận hành nếu không có công cụ hỗ trợ.
+The classification unit may be a dataset, a document, a record, a field, or a packaged release. Choose a level granular enough to enforce. A table-level label may be too coarse; a per-value label may be too hard to operate without tooling support.
 
-### 4.2. Dùng mô hình đầu ra công khai có giới hạn rõ
+### 4.2. Use a clearly bounded public output model
 
-Thay vì trả nguyên đối tượng lưu trữ rồi xóa vài trường nhạy cảm, có thể xây dựng một mô hình đầu ra chỉ gồm các trường được phép. Cách này tạo điều kiện để thay đổi cấu trúc dữ liệu nội bộ mà không tự động mở rộng nội dung công bố.
+Instead of returning the entire stored object and stripping a few sensitive fields, build an output model containing only the allowed fields. This makes it possible to change the internal data structure without automatically expanding published content.
 
-Ví dụ đầu ra từ một bản phát hành đã duyệt:
+Example output from an approved release:
 
 ```json
 {
@@ -99,42 +99,42 @@ Ví dụ đầu ra từ một bản phát hành đã duyệt:
   "effective_from": "2026-11-20T00:00:00Z",
   "product": {
     "product_id": "P-101",
-    "display_name": "Sổ tay bìa xanh",
-    "description": "Sổ 120 trang",
+    "display_name": "Blue Cover Notebook",
+    "description": "120-page notebook",
     "list_price": 45000,
     "currency": "VND"
   }
 }
 ```
 
-Đây là dữ liệu minh họa, không phải định dạng bắt buộc. Điểm cần kiểm soát là tập trường, phiên bản được duyệt, thời điểm hiệu lực và nguồn sinh đầu ra. Chỉ giới hạn trường chưa đủ nếu hệ thống vẫn trả đúng các trường đó từ một bản nháp chưa được phép phát hành.
+This is illustrative data, not a mandatory format. What must be controlled are the field set, approved version, effective time, and output generation source. Restricting fields alone is insufficient if the system still returns those exact fields from an unapproved draft.
 
-### 4.3. Xem xét nội dung ẩn và dữ liệu dẫn xuất
+### 4.3. Inspect hidden content and derived data
 
-Phạm vi kiểm tra không chỉ gồm phần nhìn thấy trên màn hình. Tài liệu có thể chứa bình luận, lịch sử sửa, trang ẩn, metadata hoặc tệp đính kèm. Ảnh có thể chứa thông tin vị trí trong metadata. Dữ liệu phản hồi API có thể chứa trường gỡ lỗi dù giao diện không hiển thị.
+The inspection scope is not limited to what appears on screen. Documents may contain comments, revision history, hidden sheets, metadata, or attachments. Images may contain location information in metadata. API responses may contain debug fields even if the UI does not display them.
 
-Đối với dữ liệu tổng hợp, bỏ tên không tự chứng minh rằng không thể nhận diện cá nhân. Nhóm quá nhỏ, tổ hợp thuộc tính hiếm hoặc khả năng nối với nguồn khác có thể làm lộ thông tin. Việc công bố cần dựa trên đánh giá phù hợp với dữ liệu thực tế, thay vì chỉ kiểm tra đã xóa một cột định danh hay chưa.
+For aggregated data, removing names does not by itself prove that individuals cannot be identified. Small groups, rare attribute combinations, or the ability to join with other sources can expose information. Publication must be based on an assessment appropriate to the actual data, rather than merely checking whether an identifier column was removed.
 
-Mức phân loại của dữ liệu đầu ra phải được xác định cho chính đầu ra đó. Không mặc định dữ liệu tổng hợp luôn công khai, và cũng không mặc định mọi đầu ra từ dữ liệu hạn chế đều phải giữ nguyên mức phân loại nếu đã có quy trình biến đổi và phê duyệt phù hợp.
+The classification level of output data must be determined for that output itself. Do not assume aggregated data is always public, and do not assume every output derived from restricted data must retain the original classification level if an appropriate transformation and approval process has taken place.
 
-## 5. Ghi nhận quyết định phân loại để có thể truy vết
+## 5. Recording classification decisions for traceability
 
-Một hồ sơ dữ liệu công khai nên giúp người phát triển và người kiểm thử xác định chính xác nội dung được phép đi qua ranh giới công bố.
+A public data record should help developers and testers determine precisely what content is allowed to cross the publication boundary.
 
-| Trường cần ghi nhận | Ý nghĩa đối với yêu cầu bảo mật |
+| Field to record | Meaning for security requirements |
 |---|---|
-| Mã tập dữ liệu và chủ sở hữu | Xác định tài sản và người quyết định phạm vi công bố |
-| Mục đích công bố, tập người nhận | Làm rõ vì sao công chúng cần truy cập và có giới hạn nào khác không |
-| Đơn vị phân loại, tập trường và loại trừ | Cung cấp cơ sở cho mô hình đầu ra, bộ lọc và kiểm thử |
-| Nguồn, phép biến đổi và kênh công bố | Truy vết từ dữ liệu gốc tới API, tệp, trang hoặc bản xuất |
-| Trạng thái, phiên bản và thời điểm hiệu lực | Chặn công bố bản nháp hoặc công bố quá sớm |
-| Người phê duyệt và bằng chứng | Chứng minh quyết định công khai có thẩm quyền |
-| Tác động toàn vẹn, sẵn sàng và tính cập nhật | Chọn mức kiểm soát tương ứng với thiệt hại có thể xảy ra |
-| Điều kiện sử dụng và thời hạn lưu | Tách quyền đọc khỏi các quyết định sử dụng, lưu trữ và loại bỏ |
-| Quy trình sửa sai, gỡ bỏ và phục hồi | Xử lý nội dung sai, lộ ngoài ý muốn hoặc mất bản phát hành |
-| Mã yêu cầu và kiểm thử liên quan | Nối quyết định phân loại với bằng chứng triển khai |
+| Dataset ID and owner | Identifies the asset and who decides the publication scope |
+| Publication purpose, target audience | Clarifies why the public needs access and whether other restrictions apply |
+| Classification unit, field set, and exclusions | Provides the basis for output models, filters, and testing |
+| Source, transformations, and publication channels | Traces from source data to APIs, files, pages, or exports |
+| State, version, and effective time | Blocks publishing drafts or releasing prematurely |
+| Approver and evidence | Proves the publication decision was authorized |
+| Integrity, availability, and timeliness impact | Selects controls proportional to potential harm |
+| Usage terms and retention period | Separates read permission from usage, storage, and disposal decisions |
+| Correction, takedown, and recovery procedures | Handles incorrect content, unintended exposure, or loss of a release |
+| Related requirement and test IDs | Links classification decisions to implementation evidence |
 
-Ví dụ hồ sơ dưới đây mô tả một quyết định của dự án giả định. Đây không phải cấu hình cho một nền tảng cụ thể:
+The example record below describes a decision for a hypothetical project. It is not a configuration for a specific platform:
 
 ```yaml
 dataset_id: PUBLIC-PRODUCT-CATALOG
@@ -170,99 +170,99 @@ requirements:
   - PD-05
 ```
 
-Danh sách trường loại trừ trong hồ sơ giúp người đọc hiểu rủi ro, nhưng cơ chế thực thi nên dựa trên danh sách trường cho phép. Nếu chỉ cấm những trường đã biết, một trường nội bộ mới có thể vô tình xuất hiện trong đầu ra sau lần nâng cấp.
+The excluded-fields list in the record helps readers understand the risk, but enforcement mechanisms should rely on an allowlist of permitted fields. If only known fields are blocked, a newly added internal field could inadvertently appear in the output after an upgrade.
 
-Không ghi bí mật hoặc dữ liệu gốc bị hạn chế vào chính hồ sơ phân loại. Hồ sơ cũng có thể chứa chi tiết hệ thống nội bộ, nên việc tập dữ liệu đầu ra công khai không kéo theo việc toàn bộ hồ sơ phải công khai.
+Do not record secrets or restricted source data inside the classification record itself. The record may also contain internal system details, so the fact that the output dataset is public does not imply the entire classification record must be public.
 
-## 6. Mô hình hóa luồng công bố và các ranh giới tin cậy
+## 6. Modeling the publication flow and trust boundaries
 
-### 6.1. Từ dữ liệu nguồn đến bản công bố
+### 6.1. From source data to published version
 
-Một luồng phổ biến là biên tập dữ liệu nguồn, tạo bản xem trước có kiểm soát truy cập, phê duyệt nội dung, tạo gói phát hành rồi đưa gói đó tới các kênh công khai.
+A common flow is authoring source data, generating an access-controlled preview, approving content, creating a release package, and delivering that package to public channels.
 
 ```mermaid
 flowchart LR
-    S[(Dữ liệu nguồn và trường nội bộ)] --> T[Tạo đầu ra theo tập trường cho phép]
-    T --> D[Bản nháp và bản xem trước có phân quyền]
-    D --> R[Kiểm tra và phê duyệt nội dung]
-    R --> V[Bản phát hành có định danh và thời điểm hiệu lực]
-    V --> G[Cổng phát hành kiểm tra quyền và thời gian]
-    G --> P[(Kho hoặc API công khai)]
-    P --> C[CDN, trang web và tệp xuất]
-    C --> U[Người đọc công chúng]
-    R --> L[Nhật ký phê duyệt và phát hành]
+    S[(Source data and internal fields)] --> T[Generate output from allowed field set]
+    T --> D[Access-controlled draft and preview]
+    D --> R[Content review and approval]
+    R --> V[Identified release with effective time]
+    V --> G[Publication gate checking permissions and time]
+    G --> P[(Public store or API)]
+    P --> C[CDN, web pages, and export files]
+    C --> U[Public readers]
+    R --> L[Approval and publication log]
     G --> L
 ```
 
-CDN là mạng phân phối nội dung, thường giữ các bản sao ở nhiều nơi để phục vụ nhanh hơn. Việc có nhiều bản sao làm tăng khả năng phục vụ nhưng cũng mở rộng phạm vi phải xử lý khi sửa sai hoặc gỡ bỏ.
+A CDN is a content delivery network that typically caches copies in multiple locations to serve requests faster. Having multiple copies increases serving capacity but also expands the scope that must be handled during corrections or takedowns.
 
-Điểm công bố không nhất thiết chỉ là thao tác bấm nút trên giao diện quản trị. Một bản xem trước để trong kho công khai, một tệp đính kèm truy cập trực tiếp hoặc một API xuất dữ liệu có thể đã vượt ranh giới công bố trước đó.
+The publication point is not necessarily just clicking a button in an admin interface. A preview placed in a public bucket, a directly accessible attachment, or a data export API may have already crossed the publication boundary earlier.
 
-### 6.2. Tách quyền đọc, sửa và phát hành
+### 6.2. Separating read, edit, and publish permissions
 
-| Vai trò minh họa | Quyền cần có | Quyền không tự động được cấp |
+| Illustrative role | Required permissions | Permissions not granted automatically |
 |---|---|---|
-| Người đọc công chúng | Đọc bản phát hành công khai đang được phục vụ | Sửa nội dung, liệt kê bản nháp, ghi vào kho phát hành |
-| Người biên tập | Tạo và sửa nội dung trong phạm vi được giao | Tự thay chính sách công khai hoặc mở quyền lưu trữ |
-| Người phê duyệt | Duyệt nội dung đúng phạm vi thẩm quyền | Bỏ qua các bước kỹ thuật và sửa trực tiếp bản công bố |
-| Dịch vụ phát hành | Đưa đúng gói đã duyệt tới đúng kênh | Xuất toàn bộ dữ liệu nguồn hay thay đổi quyền quản trị |
-| Đơn vị vận hành | Duy trì hệ thống và xử lý sự cố theo quyền được cấp | Mặc định sở hữu quyền quyết định công khai mọi dữ liệu |
+| Public reader | Read the currently served public release | Edit content, list drafts, write to the release store |
+| Editor | Create and edit content within assigned scope | Unilaterally change publication policy or open storage permissions |
+| Approver | Approve content within delegated authority | Bypass technical steps and directly edit the published version |
+| Publication service | Deliver the exact approved package to the right channels | Export all source data or change governance permissions |
+| Operations unit | Maintain systems and handle incidents per granted permissions | Presume authority to decide publication of all data |
 
-Một tổ chức nhỏ có thể để một người đảm nhiệm nhiều vai trò nếu rủi ro cho phép. Yêu cầu phải ghi rõ quyết định đó và bằng chứng cần giữ. Đối với dữ liệu có tác động lớn, có thể cần phân tách nhiệm vụ hoặc phê duyệt bởi người khác. Không nên mặc định mọi nội dung công khai đều cần cùng một quy trình phê duyệt.
+A small organization may allow one person to hold multiple roles if risk permits. The requirement must clearly record that decision and the evidence to retain. For high-impact data, separation of duties or approval by another person may be required. Do not assume all public content requires the same approval workflow.
 
-Luồng ghi và quản trị vẫn cần xác thực và phân quyền phù hợp dù luồng đọc dành cho mọi người. Việc API đọc không yêu cầu đăng nhập không phải lý do để cho phép các phương thức cập nhật hoạt động ẩn danh.
+Write and administrative flows still require proper authentication and authorization even though read flows are open to everyone. The fact that a read API does not require login is no reason to allow update methods to operate anonymously.
 
-## 7. Từ mô hình đe dọa đến yêu cầu bảo mật
+## 7. From threat model to security requirements
 
-### 7.1. Các đe dọa đặc trưng
+### 7.1. Characteristic threats
 
-| Đe dọa | Điều kiện có thể dẫn tới sự cố | Hậu quả |
+| Threat | Conditions that can lead to an incident | Consequence |
 |---|---|---|
-| Công bố quá phạm vi | Trả nguyên đối tượng nguồn hoặc dùng chức năng xuất không giới hạn trường | Lộ trường nội bộ, dữ liệu cá nhân hoặc bí mật kỹ thuật |
-| Công bố sớm | Chỉ ẩn trên giao diện nhưng URL, API hoặc kho đã truy cập được | Lộ nội dung chưa đến thời điểm phát hành |
-| Sửa nội dung trái phép | Quyền biên tập, phát hành hoặc ghi kho quá rộng | Người dùng tin nội dung sai, liên kết giả hoặc tệp bị thay thế |
-| Trả nhầm dữ liệu qua bộ nhớ đệm | Nội dung công khai và cá nhân hóa dùng chung khóa bộ nhớ đệm hoặc nguồn phản hồi | Phản hồi riêng của một người xuất hiện cho người khác |
-| Phục vụ nội dung cũ | Bản sao, tệp xuất hoặc chỉ mục không cập nhật cùng bản chính | Người đọc nhận thông tin đã hết hiệu lực |
-| Gây gián đoạn hoặc tăng chi phí | Truy vấn đắt, tải tệp không giới hạn hoặc tài nguyên dùng chung | Dịch vụ không phục vụ được người đọc hoặc ảnh hưởng hệ thống nguồn |
-| Tạo niềm tin giả | Chiếm kênh phân phối, cấu hình hoặc tên miền | Nội dung giả trông như bản chính thức |
-| Tái sử dụng ngoài dự kiến | Công bố tập dữ liệu mà chưa đánh giá phép nối hoặc metadata | Suy ra thông tin nhạy cảm từ nội dung tưởng đã an toàn |
+| Over-scoped publication | Returning the raw source object or using an export function without field restrictions | Exposure of internal fields, personal data, or technical secrets |
+| Premature publication | Hiding only in the UI while the URL, API, or store is already accessible | Exposure of content before release time |
+| Unauthorized content modification | Overly broad editing, publishing, or store write permissions | Users trust false content, malicious links, or replaced files |
+| Wrong data returned via cache | Public and personalized content sharing cache keys or response sources | One person's private response appears to someone else |
+| Serving stale content | Replicas, export files, or indexes not updated alongside the primary copy | Readers receive expired information |
+| Disruption or cost amplification | Expensive queries, unbounded file downloads, or shared resources | Service fails to serve readers or impacts source systems |
+| False trust / spoofing | Compromising distribution channels, configurations, or domains | Fake content looks like the official version |
+| Unintended reuse | Publishing a dataset without evaluating joins or metadata | Inferring sensitive information from seemingly safe content |
 
-Việc sao chép phần dữ liệu đã được phép công khai không tự động là sự cố bí mật. Nếu quan ngại chính là quá tải hoặc chi phí, yêu cầu nên nói về hạn mức tài nguyên và cách sử dụng dịch vụ. Nếu một phần nội dung không được phép cho mọi người biết, cần phân loại và kiểm soát phần đó trước khi công bố.
+Copying the portion of data already approved for publication is not automatically a confidentiality incident. If the primary concern is overload or cost, requirements should address resource quotas and service usage controls. If part of the content is not permitted for everyone to know, classify and control that part before publishing.
 
-### 7.2. Viết yêu cầu có điều kiện và bằng chứng
+### 7.2. Writing requirements with conditions and evidence
 
-Một yêu cầu hữu ích cần nêu rõ đối tượng, hành vi bắt buộc, điều kiện áp dụng, giới hạn và bằng chứng chấp nhận.
+A useful requirement must clearly state the subject, mandatory behavior, applicable conditions, boundaries, and acceptance evidence.
 
-Ví dụ “dữ liệu công khai phải an toàn” không giúp lập trình viên chọn tập trường hoặc giúp người kiểm thử quyết định một phản hồi là đúng hay sai. Có thể thay bằng: “API danh mục công khai chỉ trả những trường có trong mô hình đầu ra đã duyệt và chỉ lấy dữ liệu từ bản phát hành có hiệu lực; bản nháp và trường mới của mô hình lưu trữ không được tự xuất hiện trong phản hồi”.
+For example, "public data must be secure" does not help a developer choose the field set or help a tester decide whether a response is right or wrong. Instead, it can be replaced with: "The public catalog API shall return only fields present in the approved output model and shall source data only from an effective release; drafts and newly added storage-model fields must not automatically appear in responses."
 
-## 8. Bộ yêu cầu minh họa cho danh mục công khai
+## 8. Illustrative requirement set for a public catalog
 
-Các ngưỡng dưới đây thuộc một dự án giả định để minh họa cách đo. Khi áp dụng, chủ sở hữu phải lựa chọn giá trị dựa trên tác động, năng lực vận hành và nhu cầu sử dụng.
+The thresholds below belong to a hypothetical project to illustrate measurability. When applying them, owners must choose values based on impact, operational capacity, and usage needs.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance criteria |
 |---|---|---|
-| PD-01 | Mỗi tập dữ liệu công khai phải có chủ sở hữu, tập trường cho phép, nguồn, kênh công bố và bằng chứng duyệt trước lần công bố đầu tiên. | Thử phát hành khi thiếu từng thành phần bắt buộc; luồng phát hành bị chặn và nêu rõ lý do. |
-| PD-02 | API và tệp xuất công khai chỉ chứa trường được duyệt; trường thêm vào mô hình lưu trữ không được tự động đi vào đầu ra. | Thêm trường thử nội bộ vào nguồn, gọi mọi kênh công bố; trường đó không xuất hiện trong nội dung hoặc metadata đầu ra. |
-| PD-03 | Chỉ bản phát hành đã được duyệt và đến thời điểm hiệu lực mới có thể truy cập từ bên ngoài; bản xem trước phải kiểm tra quyền ở phía máy chủ. | Gọi trực tiếp URL, API, tệp đính kèm và đường xuất trước thời điểm phát hành; bên không có quyền không nhận được nội dung nháp. |
-| PD-04 | Người đọc ẩn danh không được ghi, sửa, xóa hoặc thay trạng thái phát hành; mọi thao tác đó phải kiểm tra danh tính và quyền theo tập dữ liệu. | Thử các đường cập nhật bằng yêu cầu ẩn danh, vai trò chỉ đọc và người biên tập ngoài phạm vi; dữ liệu và trạng thái không thay đổi. |
-| PD-05 | Dịch vụ phát hành chỉ được ghi đúng gói có định danh đã duyệt; thay đổi nội dung gói sau phê duyệt phải làm mất hiệu lực phê duyệt cũ. | Sửa gói hoặc đổi tham chiếu sau duyệt rồi phát hành; thao tác bị từ chối, không có bản công khai chưa duyệt. |
-| PD-06 | Phản hồi cá nhân hóa hoặc chứa dữ liệu chưa công khai không được đưa vào bộ nhớ đệm dùng chung cho nội dung công khai. | Luân phiên yêu cầu ẩn danh, người dùng A và B qua lớp phân phối; không có phản hồi riêng xuất hiện ở người khác hoặc ở truy cập ẩn danh. |
-| PD-07 | Mỗi lần phê duyệt, phát hành, thay thế hoặc gỡ bản phải có nhật ký ghi danh tính, tập dữ liệu, định danh bản phát hành, hành động, kết quả và thời gian; sự kiện phải tới kho kiểm toán trong 5 phút. | Đối chiếu các thao tác thử với sự kiện nhận được, đo độ trễ và kiểm tra cả trường hợp bị từ chối. |
-| PD-08 | Khi thay nội dung sai, các kênh và bản sao do tổ chức kiểm soát phải ngừng phục vụ bản cũ trong 10 phút kể từ khi phê duyệt bản sửa. | Thử với API, trang, CDN và tệp xuất thuộc danh sách quản lý; sau thời hạn không điểm kiểm tra nào còn trả bản sai. |
-| PD-09 | API công khai không được cung cấp truy vấn tùy ý vào nguồn; mỗi trang kết quả tối đa 100 bản ghi và yêu cầu vượt giới hạn phải được xử lý theo hợp đồng API. | Thử giới hạn trang, truy vấn không hỗ trợ và chuỗi phân trang; không lấy vượt giới hạn hoặc thực thi truy vấn ngoài phạm vi. |
-| PD-10 | Bản phát hành công khai phải có bản sao phục hồi và quan hệ với hồ sơ phê duyệt; hệ thống phải khôi phục được một bản đã duyệt trong 30 phút khi mất kho phục vụ chính. | Diễn tập phục hồi, đo thời gian và đối chiếu nội dung cùng định danh bản với bản được duyệt. |
-| PD-11 | Trong bài thử nghiệm thu với tập dữ liệu, cấu hình và tải 200 yêu cầu/giây đã xác định, ít nhất 95% yêu cầu hợp lệ tới API danh mục phải hoàn thành trong 500 mili giây và tỷ lệ lỗi máy chủ không vượt 1%. | Báo cáo tải nêu rõ điểm đo, thời lượng ổn định, dữ liệu, trạng thái bộ nhớ đệm và kết quả; kiểm tra nguồn không bị mở truy cập ngoài thiết kế. |
-| PD-12 | Nội dung công bố và sự kiện vận hành không được chứa thông tin xác thực, bí mật kỹ thuật hoặc dữ liệu ngoài phạm vi đã duyệt. | Dùng dữ liệu thử có dấu nhận diện, kiểm tra phản hồi, tệp tải, metadata, đường lỗi, nhật ký và các kênh xuất liên quan. |
+| PD-01 | Every public dataset must have an owner, allowed field set, source, publication channels, and approval evidence before initial publication. | Attempt to publish with each mandatory element missing; the release flow is blocked and clearly states the reason. |
+| PD-02 | Public APIs and export files shall contain only approved fields; fields added to the storage model must not automatically enter outputs. | Add a test internal field to the source, call all public channels; the field does not appear in output content or metadata. |
+| PD-03 | Only approved releases that have reached their effective time may be accessed externally; previews must enforce server-side authorization checks. | Call direct URLs, APIs, attachments, and export endpoints before effective time; unauthorized parties receive no draft content. |
+| PD-04 | Anonymous readers must not write, modify, delete, or change release state; all such operations must verify identity and dataset-level permissions. | Attempt update paths using anonymous requests, read-only roles, and out-of-scope editors; data and state remain unchanged. |
+| PD-05 | The publication service may write only the exact package with an approved identifier; modifying package content after approval must invalidate the prior approval. | Modify the package or swap references after approval and publish; the operation is rejected and no unapproved public version exists. |
+| PD-06 | Personalized responses or responses containing unpublished data must not be placed into a shared cache for public content. | Alternate anonymous, user A, and user B requests through the delivery layer; no private response appears to other users or anonymous requests. |
+| PD-07 | Every approval, publication, replacement, or takedown must produce a log recording identity, dataset, release ID, action, result, and timestamp; events must reach the audit store within 5 minutes. | Reconcile test operations against received events, measure latency, and check denied cases as well. |
+| PD-08 | When replacing erroneous content, organization-controlled channels and replicas must stop serving the old version within 10 minutes of approving the fix. | Test across managed APIs, pages, CDNs, and export files; after the deadline no checkpoint returns the erroneous version. |
+| PD-09 | Public APIs must not allow arbitrary queries against the source; each result page is capped at 100 records and out-of-bounds requests must be handled per the API contract. | Test page limits, unsupported queries, and pagination sequences; never retrieve beyond limits or execute out-of-scope queries. |
+| PD-10 | Public releases must have recovery copies linked to approval records; the system must restore an approved release within 30 minutes upon loss of the primary serving store. | Conduct a recovery drill, measure duration, and verify content and release ID against the approved release. |
+| PD-11 | In acceptance testing with the specified dataset, configuration, and load of 200 requests/second, at least 95% of valid catalog API requests must complete within 500 milliseconds and server error rate must not exceed 1%. | Load report specifies measurement points, steady-state duration, data, cache state, and results; verify source is not exposed beyond design. |
+| PD-12 | Published content and operational events must not contain credentials, technical secrets, or data outside the approved scope. | Use seeded test data with markers, inspect responses, downloadable files, metadata, error paths, logs, and related export channels. |
 
-PD-08 chỉ cam kết đối với các kênh và bản sao tổ chức kiểm soát. Đặc tả phải ghi danh sách này và vị trí đo. Với bản sao do người khác lưu, kết quả tìm kiếm hoặc nội dung đã được tải xuống, có thể cần thủ tục thông báo hoặc yêu cầu gỡ, nhưng không nên cam kết thu hồi kỹ thuật tuyệt đối.
+PD-08 commits only to channels and replicas controlled by the organization. The specification must list them and the measurement locations. For copies cached by third parties, search engine results, or already-downloaded content, notification or takedown request procedures may be needed, but absolute technical recall should not be promised.
 
-PD-09 là giới hạn cho mỗi yêu cầu, chưa đủ để bảo đảm chống quá tải. Nếu nhiều yêu cầu đồng thời vẫn có thể làm cạn tài nguyên, cần thêm yêu cầu về ngân sách truy vấn, giới hạn đồng thời, hạn mức theo loại khách hàng hoặc cơ chế giảm tải. Không nên chỉ ghi “có phân trang” rồi coi rủi ro sẵn sàng đã được xử lý.
+PD-09 is a per-request limit and is not sufficient by itself to prevent overload. If many concurrent requests can still exhaust resources, additional requirements are needed for query budgets, concurrency limits, client-tier quotas, or load shedding. Do not simply write "has pagination" and treat availability risk as resolved.
 
-PD-11 là tiêu chí nghiệm thu trong điều kiện thử được xác định, không phải cam kết sẵn sàng liên tục ngoài thực tế. Mục tiêu dịch vụ vận hành cần nêu thêm khoảng đo, định nghĩa thành công, điểm quan sát và cách tính thời gian gián đoạn.
+PD-11 is an acceptance criterion under defined test conditions, not a continuous real-world availability SLA. Operational service targets must additionally specify measurement intervals, success definitions, observation points, and downtime calculation rules.
 
-## 9. Một cách biểu diễn cổng phát hành
+## 9. One way to express a publication gate
 
-Mã giả sau minh họa các quyết định cần được kiểm tra ở phía máy chủ. Các hàm chỉ diễn tả ý tưởng, không phải thư viện hay mẫu triển khai hoàn chỉnh:
+The pseudocode below illustrates the checks that need to happen on the server side. The functions express concepts only, not a complete library or implementation pattern:
 
 ```text
 publish(actor, releaseId, currentTime):
@@ -281,9 +281,9 @@ publish(actor, releaseId, currentTime):
     return publicationId
 ```
 
-Trạng thái `approved` chỉ đáng tin khi việc tạo và thay đổi trạng thái cũng được bảo vệ. Một người không được phép không thể tự sửa bản ghi thành `approved` rồi đi qua cổng phát hành. Tương tự, việc kiểm tra một bản và phát hành một bản khác tạo ra khoảng trống giữa kiểm tra và sử dụng. Cần ràng buộc phê duyệt với đúng nội dung hoặc phiên bản bất biến được phát hành.
+The `approved` state is trustworthy only when state creation and transitions are also protected. An unauthorized person must not be able to edit a record directly to `approved` and pass through the publication gate. Likewise, reviewing one version and publishing another creates a gap between check and use. Approval must be bound to the exact immutable content or version being released.
 
-Đường đọc công khai nên lấy dữ liệu từ nguồn đã công bố, thay vì đọc mọi bản ghi rồi dựa vào giao diện để giấu bản nháp:
+The public read path should fetch data from the published source rather than reading all records and relying on the UI to hide drafts:
 
 ```text
 getPublicProduct(productId):
@@ -295,49 +295,49 @@ getPublicProduct(productId):
     return mapToApprovedPublicFields(product, release.id)
 ```
 
-Mô hình này vẫn cần xử lý đồng thời, bộ nhớ đệm, lỗi ghi nhật ký và thay thế bản phát hành theo thiết kế thực tế. Nếu việc kích hoạt thành công nhưng hệ thống mất bằng chứng phát hành, phải có cơ chế lưu sự kiện đáng tin cậy hoặc đối soát để không tạo khoảng trống kiểm toán. Một đoạn mã giả không tự chứng minh những thuộc tính đó đã được đáp ứng.
+This model still needs to handle concurrency, caching, logging failures, and release replacement according to the actual design. If activation succeeds but the system loses publication evidence, there must be a reliable event storage or reconciliation mechanism so no audit gap is created. A pseudocode snippet does not by itself prove those properties are satisfied.
 
-## 10. Quản lý vòng đời sau khi đã công khai
+## 10. Lifecycle management after publication
 
-### 10.1. Tạo, duyệt và công bố
+### 10.1. Creation, approval, and publication
 
-Trong giai đoạn tạo, nội dung chưa được gắn nhãn hoặc chưa có quyết định công bố cần được xử lý theo quy tắc mặc định an toàn của tổ chức. Không nên mặc định công khai chỉ vì thiếu nhãn.
+During creation, content that is unlabeled or lacks a publication decision must be handled according to the organization's safe default rule. Do not default to public merely because a label is missing.
 
-Trước khi duyệt, cần kiểm tra đúng bản đầu ra: trường dữ liệu, nội dung ẩn, tệp đính kèm, metadata, liên kết và thông tin về nguồn. Nếu công bố một tập dữ liệu dẫn xuất, phải có bằng chứng về quy tắc biến đổi và đánh giá rủi ro phù hợp.
+Before approval, inspect the exact output version: data fields, hidden content, attachments, metadata, links, and source information. When publishing a derived dataset, retain evidence of the transformation rules and an appropriate risk assessment.
 
-Khi phát hành, lưu quan hệ giữa người phê duyệt, phiên bản được duyệt, thời điểm có hiệu lực và các kênh đã nhận. Điều này hỗ trợ cả truy vết thay đổi lẫn xử lý một bản công bố sai.
+Upon release, record the relationship between approver, approved version, effective time, and target channels. This supports both change traceability and remediation of an erroneous publication.
 
-### 10.2. Cập nhật và thay thế
+### 10.2. Updates and replacement
 
-Nội dung mới phải được đánh giá lại khi thay đổi phạm vi hoặc ý nghĩa công bố. Một trường “mô tả” từng chỉ chứa thông tin sản phẩm có thể bắt đầu được dùng để ghi tên người liên hệ; nhãn công khai cũ không tự bao phủ mục đích mới.
+New content must be re-evaluated when scope or publication meaning changes. A "description" field that previously held only product details might start being used to record contact names; the old public label does not automatically cover the new purpose.
 
-Yêu cầu cập nhật cần chỉ rõ:
+Update requirements must specify:
 
-- Cập nhật thay thế bản cũ hay tạo bản mới để người dùng chọn phiên bản?
-- Người đọc nhận biết phiên bản và thời điểm hiệu lực bằng cách nào?
-- Bản sao nào phải cập nhật đồng thời hoặc trong khoảng trễ cho phép?
-- Khi cập nhật thất bại một phần, hệ thống tiếp tục phục vụ bản nào và cảnh báo cho ai?
-- Khi quay lại bản trước, bản đó còn được duyệt và còn phù hợp với điều kiện công bố hiện tại không?
+- Does an update replace the old version or create a new version so users can select versions?
+- How do readers identify the version and effective time?
+- Which replicas must be updated synchronously or within an allowed lag?
+- When an update partially fails, which version does the system continue serving and who is alerted?
+- When rolling back to a prior version, is that version still approved and compliant with current publication conditions?
 
-Quay lại một bản cũ không luôn là phục hồi an toàn. Bản cũ có thể chứa thông tin đã bị thu hồi hoặc một liên kết không còn đáng tin. Quy trình phục hồi cần kiểm tra điều kiện hiệu lực, thay vì chỉ chọn tệp gần nhất còn lưu.
+Rolling back to an older version is not always a safe recovery. The older version might contain retracted information or an untrusted link. Recovery procedures must check validity conditions rather than simply picking the most recent stored file.
 
-### 10.3. Gỡ bỏ và chuyển mức phân loại
+### 10.3. Takedown and reclassification
 
-Khi phát hiện nội dung không nên công khai, có thể chặn nguồn phục vụ, vô hiệu hóa bản công bố và yêu cầu xóa các bản sao thuộc quyền kiểm soát. Đồng thời cần lưu bằng chứng và đánh giá phạm vi đã bị truy cập.
+When content is discovered that should not be public, the serving source can be blocked, the published release disabled, and deletion requested for controlled copies. At the same time, preserve evidence and assess the scope of access that occurred.
 
-Gỡ khỏi trang chính không chứng minh dữ liệu đã biến mất khỏi tệp xuất, URL trực tiếp, bộ nhớ đệm, công cụ tìm kiếm hoặc bản tải xuống. Do đó, quyết định công bố ban đầu phải tính tới khả năng nội dung bị sao chép và khó thu hồi hoàn toàn.
+Removing from the main page does not prove the data has disappeared from exports, direct URLs, caches, search engines, or downloaded copies. Therefore, initial publication decisions must account for the likelihood that content can be copied and is hard to recall completely.
 
-Một nội dung có thể được chuyển sang mức hạn chế cho những lần phục vụ sau, nhưng quyết định đó không đảo ngược việc người khác đã biết nội dung. Hồ sơ nên phân biệt **trạng thái truy cập hiện tại** với **lịch sử đã công bố** để tránh kết luận sai về tính bí mật.
+Content may be reclassified to a restricted level for future serving, but that decision does not reverse the fact that others already know the content. Records should distinguish **current access state** from **publication history** to avoid false conclusions about confidentiality.
 
-## 11. Logging và phục hồi tương xứng với rủi ro
+## 11. Risk-proportional logging and recovery
 
-### 11.1. Ghi nhận đúng những sự kiện cần điều tra
+### 11.1. Recording the right events for investigation
 
-Với dữ liệu công khai, những sự kiện có giá trị thường gồm thay đổi quyền, sửa cấu hình nguồn, phê duyệt, phát hành, thay thế, gỡ bỏ và phát hiện sai lệch giữa các kênh. Có thể cần số liệu lưu lượng và lỗi để nhận biết quá tải hoặc thao tác bất thường.
+For public data, valuable events typically include permission changes, source configuration edits, approvals, publications, replacements, takedowns, and detected discrepancies across channels. Traffic and error metrics may be needed to recognize overload or anomalous activity.
 
-Không nhất thiết phải giữ vĩnh viễn mọi địa chỉ mạng hoặc định danh người đọc chỉ vì trang là công khai. Yêu cầu logging cần nêu mục đích, trường dữ liệu, quyền truy cập và thời hạn lưu. Nhật ký truy cập có thể chứa dữ liệu cần bảo vệ dù nội dung được đọc là công khai.
+Every reader's network address or identifier does not necessarily need to be retained forever just because the page is public. Logging requirements must state purpose, data fields, access permissions, and retention period. Access logs may contain data requiring protection even when the read content is public.
 
-Ví dụ một sự kiện phát hành:
+Example publication event:
 
 ```json
 {
@@ -352,59 +352,59 @@ Ví dụ một sự kiện phát hành:
 }
 ```
 
-Không ghi toàn bộ dữ liệu nguồn vào sự kiện để tiện gỡ lỗi. Việc đó có thể tạo một đường công bố ngoài dự kiến tới công cụ giám sát hoặc người vận hành không có quyền đọc nguồn.
+Do not log the entire source data in events for debugging convenience. Doing so can create an unintended disclosure path to monitoring tools or operators who lack permission to read the source.
 
-### 11.2. Phục hồi cả nội dung lẫn niềm tin vào nguồn
+### 11.2. Recovering both content and trust in the source
 
-Bản sao phục hồi cần có nội dung, phiên bản, quan hệ với phê duyệt và những cấu hình cần để phục vụ đúng bản. Nếu chỉ phục hồi tệp mà không xác minh nó thuộc bản phát hành hợp lệ, hệ thống có thể đưa lại nội dung sai ra công chúng.
+Recovery copies must include content, version, linkage to approval, and configurations required to serve the correct version. Restoring files alone without verifying they belong to a valid release can re-expose erroneous content to the public.
 
-Diễn tập nên kiểm tra nội dung có thể tải được, quyền ghi được giữ đúng, URL và bộ nhớ đệm trỏ tới bản mong muốn, cùng các dấu hiệu phiên bản để người dùng phân biệt. Nếu kênh công bố bị chiếm quyền, việc khôi phục nội dung cần đi cùng xử lý quyền quản trị và cấu hình đã bị thay đổi.
+Drills should verify that content is loadable, write permissions are properly restricted, URLs and caches point to the intended version, and version indicators allow users to distinguish releases. If a publication channel was compromised, content recovery must be accompanied by remediation of altered administrative permissions and configurations.
 
-Với nội dung cần xác minh khi được phân phối qua kênh khác, có thể thiết kế cơ chế chữ ký hoặc dấu kiểm toàn vẹn phù hợp. Tuy nhiên, một giá trị băm đặt cạnh tệp trên cùng nơi bị sửa không tự chống được đối phương thay cả hai. Yêu cầu phải xác định nguồn tin cậy để người nhận kiểm tra. Cơ chế kiểm tra tính toàn vẹn cũng không chứng minh nội dung được duyệt là đúng về mặt nghiệp vụ.
+For content requiring verification when distributed through third-party channels, appropriate signatures or integrity checksums may be designed. However, a hash placed beside a file in the same compromised location does not protect against an attacker who alters both. Requirements must specify a trusted verification source for recipients. Integrity checks also do not prove that approved content is business-accurate.
 
-## 12. Ví dụ truy vết đầy đủ một rủi ro công bố
+## 12. Full traceability example of a publication risk
 
-Giả sử nhóm bán hàng tạo bản nháp danh mục tháng tới. Đối tượng lưu trữ có tên, mô tả, giá công khai, giá vốn và ghi chú thương lượng. API mới vô tình trả trực tiếp đối tượng này cho mọi người.
+Suppose the sales team creates a draft catalog for next month. The storage object contains name, description, public price, cost price, and negotiation notes. A new API accidentally returns this object directly to everyone.
 
-| Mắt xích | Nội dung cụ thể |
+| Link in chain | Specific content |
 |---|---|
-| Tài sản và phạm vi | Bản danh mục đã duyệt là đầu ra công khai; giá vốn, ghi chú và bản nháp nằm ngoài phạm vi đó |
-| Mục tiêu an toàn | Công chúng đọc được đúng bản có hiệu lực mà không nhận dữ liệu nội bộ |
-| Đe dọa | Gọi trực tiếp API hoặc tệp xuất để lấy những trường giao diện không hiển thị |
-| Rủi ro | Lộ thông tin thương lượng và công bố sớm giá chưa được duyệt |
-| Yêu cầu | PD-02 về tập trường, PD-03 về trạng thái và thời điểm, PD-12 về các đường đầu ra |
-| Quyết định kiến trúc | Mô hình đầu ra riêng, nguồn bản phát hành đã duyệt, cổng phát hành phía máy chủ |
-| Kiểm thử dương | Đọc được bản có hiệu lực, đúng tập trường và đúng định danh bản |
-| Kiểm thử âm | Không đọc được bản nháp qua URL trực tiếp, truy vấn API, tệp xuất hoặc phiên bản cũ của giao diện |
-| Kiểm thử thay đổi | Thêm trường nội bộ mới vào nguồn không làm thay đổi tập trường công khai |
-| Bằng chứng | Hồ sơ phê duyệt, kết quả kiểm thử hợp đồng đầu ra, nhật ký phát hành và kiểm tra các kênh phân phối |
+| Asset and scope | Approved catalog release is public output; cost price, notes, and drafts are outside that scope |
+| Security objective | The public reads the exact effective release without receiving internal data |
+| Threat | Calling the API or export file directly to retrieve fields hidden by the UI |
+| Risk | Exposure of negotiation details and premature disclosure of unapproved prices |
+| Requirements | PD-02 for field set, PD-03 for state and timing, PD-12 for output paths |
+| Architectural decisions | Dedicated output model, approved release source, server-side publication gate |
+| Positive tests | Able to read effective release with exact field set and release ID |
+| Negative tests | Unable to read drafts via direct URL, API query, export file, or older UI version |
+| Change tests | Adding a new internal field to the source does not alter the public field set |
+| Evidence | Approval records, output contract test results, publication logs, and distribution channel checks |
 
-Kiểm thử chỉ nhìn giao diện là chưa đủ vì trình duyệt có thể nhận trường dữ liệu mà không hiển thị. Kiểm thử chỉ một endpoint cũng có thể bỏ sót đường tải CSV, tệp đính kèm hoặc API cũ. Danh sách kênh công bố trong hồ sơ tài sản chính là cơ sở để xác định phạm vi kiểm chứng.
+Testing only by looking at the UI is insufficient because browsers can receive data fields without displaying them. Testing only one endpoint can miss CSV downloads, attachments, or legacy APIs. The list of publication channels in the asset record serves as the basis for scoping verification.
 
-Sau khi một thay đổi được phát hành, bằng chứng cần cho thấy bản chạy thực tế khớp với bản đã duyệt. Việc có một bài kiểm thử trên máy phát triển không tự chứng minh cấu hình kho lưu trữ hoặc CDN ở môi trường phục vụ đã đúng.
+After a change is released, evidence must show that the running production version matches the approved release. Having a passing test on a developer's machine does not prove that storage or CDN configurations in the serving environment are correct.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách đặc tả rõ hơn |
+| Mistake | Consequence | How to specify more clearly |
 |---|---|---|
-| “Đã đọc được trên mạng thì là công khai” | Hợp thức hóa một sự cố tiết lộ ngoài ý muốn | Dựa vào quyền công bố và quyết định phân loại có thẩm quyền |
-| “Công khai thì không cần bảo mật” | Bỏ qua sửa trái phép, giả nguồn và gián đoạn | Đánh giá độc lập bí mật, toàn vẹn, sẵn sàng và tính cập nhật |
-| “Cả bảng là công khai vì có vài trường hiển thị” | Lộ dữ liệu nội bộ khi xuất hoặc thêm trường | Xác định đơn vị phân loại và mô hình đầu ra cho phép |
-| “Ẩn nút hoặc đường dẫn là đủ bảo vệ bản nháp” | Truy cập trực tiếp vẫn lấy được nội dung | Kiểm tra quyền và trạng thái ở máy chủ, kho và mọi đường xuất |
-| “Bỏ tên là có thể công bố” | Có thể suy ra danh tính qua thuộc tính hoặc dữ liệu khác | Đánh giá đầu ra, mức chi tiết và khả năng liên kết |
-| “Tất cả người dùng đều đọc được nên ai cũng sửa được” | Mất toàn vẹn của nguồn chính thức | Tách quyền đọc công khai khỏi quyền biên tập và phát hành |
-| “Xóa trang chính là đã thu hồi” | Bản cũ tiếp tục xuất hiện ở kênh khác | Kiểm kê kênh, kiểm soát bản sao và nêu giới hạn thu hồi |
-| “Tệp có băm nên không thể bị giả” | Kẻ tấn công có thể thay cả tệp lẫn giá trị băm nếu cùng kiểm soát nguồn | Xác định nguồn xác minh đáng tin và mô hình tấn công |
+| "If it's readable online, it's public" | Legitimizes an unintended disclosure incident | Base on publication authority and authorized classification decisions |
+| "Public needs no security" | Overlooks unauthorized modification, source spoofing, and outages | Independently evaluate confidentiality, integrity, availability, and timeliness |
+| "The whole table is public because some fields are displayed" | Exposes internal data on export or when new fields are added | Define classification unit and an allowlisted output model |
+| "Hiding buttons or paths is enough to protect drafts" | Direct access still retrieves content | Enforce authorization and state checks on servers, storage, and all export paths |
+| "Removing names makes it safe to publish" | Identity can be inferred via attributes or other datasets | Evaluate output, granularity, and linkability |
+| "Everyone can read, so anyone can edit" | Loss of official source integrity | Separate public read access from editing and publishing permissions |
+| "Deleting the main page means it is recalled" | Old copies continue appearing in other channels | Inventory channels, control replicas, and state recall limits |
+| "The file has a hash so it cannot be forged" | Attackers can replace both file and hash if they control the same source | Specify a trusted verification source and threat model |
 
-## 14. Đầu ra cần có khi đặc tả dữ liệu công khai
+## 14. Required deliverables when specifying public data
 
-Người xây dựng yêu cầu bảo mật cần tạo được các đầu ra có thể chuyển giao cho nhóm kiến trúc, phát triển, kiểm thử và vận hành:
+Security requirements authors must produce deliverables that can be handed over to architecture, development, QA, and operations teams:
 
-1. **Quyết định phân loại:** dữ liệu nào, phiên bản nào, thời điểm nào và bởi ai được phép công bố.
-2. **Ranh giới đầu ra:** tập trường, bản ghi, nội dung ẩn và các phép biến đổi được phép đi tới công chúng.
-3. **Mô hình quyền:** ai đọc, ai sửa, ai phê duyệt, ai phát hành và ai thay đổi cấu hình.
-4. **Yêu cầu bảo vệ:** kiểm soát công bố ngoài phạm vi, thay đổi trái phép, nội dung cũ, gián đoạn và lạm dụng tài nguyên.
-5. **Kế hoạch vòng đời:** cập nhật, sửa sai, gỡ bỏ, phục hồi và quản lý các bản sao đã phân phối.
-6. **Bằng chứng kiểm chứng:** kiểm thử dương, kiểm thử âm, kiểm thử thêm trường, kiểm tra kênh công bố và diễn tập phục hồi.
+1. **Classification decision:** what data, which version, at what time, and by whom is authorized for publication.
+2. **Output boundary:** field sets, records, hidden content, and transformations permitted to reach the public.
+3. **Permission model:** who reads, who edits, who approves, who publishes, and who modifies configurations.
+4. **Protection requirements:** controls against out-of-scope publication, unauthorized modification, stale content, disruption, and resource abuse.
+5. **Lifecycle plan:** updates, corrections, takedowns, recovery, and management of distributed copies.
+6. **Verification evidence:** positive tests, negative tests, field-addition tests, publication channel checks, and recovery drills.
 
-Một quyết định công khai rõ ràng giúp hệ thống mở đúng phần dữ liệu cần mở, đồng thời giữ được khả năng kiểm soát nguồn, thay đổi và vận hành. Khi quyết định đó được nối với rủi ro, kiến trúc và tiêu chí kiểm thử, nhãn phân loại trở thành cơ sở thực thi yêu cầu bảo mật xuyên suốt vòng đời phát triển.
+A clear public classification decision allows the system to open the exact data that should be open while maintaining control over sources, changes, and operations. When that decision is linked to risks, architecture, and test criteria, the classification label becomes an actionable basis for enforcing security requirements throughout the development lifecycle.

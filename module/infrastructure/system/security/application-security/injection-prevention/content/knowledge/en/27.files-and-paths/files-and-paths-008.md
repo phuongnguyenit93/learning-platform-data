@@ -1,34 +1,34 @@
-# Template từ filename: kiểm soát template selection, path traversal và template injection
+# Templates from filenames: controlling template selection, path traversal, and template injection
 
-> **Chương:** File và path  
-> **Bài học:** Template từ filename  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung liên quan SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Files and paths  
+> **Lesson:** Templates from filenames  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection vulnerabilities when untrusted data is interpreted as commands, queries, or execution syntax. Topics span SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **filename**, **đường dẫn trên đĩa**, **template identifier**, **template source** và **data truyền vào template**.
-2. Giải thích hai kiểu lỗi dễ xuất hiện khi một filename tham gia templating: **chọn nhầm template/file** do traversal hoặc cấu hình loader, và **server-side template injection (SSTI)** khi filename bị diễn giải như cú pháp template.
-3. Nhận biết các nguồn filename ít tin cậy: upload `originalname`, multipart headers, URL/path/query, bản ghi DB, import manifest, webhook, queue và công cụ AI.
-4. Thiết kế **server-owned template registry**, dùng enum/template ID, cố định loader roots và giới hạn biến thể như locale/theme.
-5. Kiểm tra các vấn đề filename quan trọng: `../`, `..\`, absolute path, alternate separator, URL decoding, Unicode, symlink, TOCTOU, case sensitivity và path normalization.
-6. Áp dụng ví dụ Python/Jinja2/Flask, Django, Node.js/Nunjucks/EJS và Java/Spring/Thymeleaf với thiết kế an toàn.
-7. Đảm bảo **context-aware output encoding** khi hiển thị filename trong HTML/email mà không bao giờ compile text đó thành template source.
-8. Viết unit, integration, property-based và boundary tests có môi trường giả/cô lập; đo **template thực được chọn** thay vì chỉ HTTP status.
-9. Đặt file permissions, template caches, isolation và quy trình review để giảm tác động khi một lớp phòng vệ thất bại.
+1. Distinguish **filename**, **on-disk path**, **template identifier**, **template source**, and **data passed into a template**.
+2. Explain two bug classes arising when filenames touch templating: **selecting the wrong template/file** via traversal or loader setup, and **server-side template injection (SSTI)** when filenames are interpreted as template syntax.
+3. Recognize untrusted filename sources: upload `originalname`, multipart headers, URL/path/query, DB records, import manifests, webhooks, queues, and AI tools.
+4. Design **server-owned template registries** using enums/template IDs, fixed loader roots, and constrained variants like locale/theme.
+5. Inspect key filename issues: `../`, `..\`, absolute paths, alternate separators, URL decoding, Unicode, symlinks, TOCTOU, case sensitivity, and path normalization.
+6. Apply secure examples in Python/Jinja2/Flask, Django, Node.js/Nunjucks/EJS, and Java/Spring/Thymeleaf.
+7. Ensure **context-aware output encoding** when displaying filenames in HTML/emails without ever compiling that text as template source.
+8. Write unit, integration, property-based, and boundary tests in isolated/mocked environments, verifying the **actual template selected** rather than HTTP status alone.
+9. Configure file permissions, template caches, isolation, and review workflows to limit blast radius if one defense layer fails.
 
-## 1. “Template từ filename” nghĩa là gì?
+## 1. What does "template from filename" mean?
 
-Trong ứng dụng, một tài liệu/ảnh/file thường có tên do người dùng hoặc hệ thống bên ngoài cung cấp. Tên đó có thể ảnh hưởng đến một template theo hai con đường rất khác nhau.
+In applications, a document/image/file typically carries a name supplied by a user or external system. That name can influence a template along two very different paths.
 
-**Trường hợp A — filename chọn template:**
+**Case A — filename selects a template:**
 
 ```text
 HTTP upload: originalFilename = "invoice.pdf"
                   |
                   v
-          chọn template tương ứng
+          select matching template
                   |
                   v
        templates/invoice.html
@@ -37,41 +37,41 @@ HTTP upload: originalFilename = "invoice.pdf"
              Render HTML
 ```
 
-**Trường hợp B — filename là dữ liệu trong template:**
+**Case B — filename is data inside a template:**
 
 ```text
 HTTP upload: originalFilename = "invoice.pdf"
                   |
                   v
-        render template cố định:
-          "Đã nhận file: {{ filename }}"
+        render fixed template:
+          "File received: {{ filename }}"
                   |
                   v
-         HTML hiển thị tên file
+         HTML displays filename
 ```
 
-Trường hợp A là **template selection**. Trường hợp B là **data binding**; đây thường là thiết kế đúng khi chức năng chỉ cần **hiển thị tên file**.
+Case A is **template selection**. Case B is **data binding**; this is usually the right design when the feature only needs to **display a filename**.
 
-Rủi ro đặc biệt xuất hiện nếu chương trình coi filename **vừa là đường dẫn chỉ template, vừa là template source hoặc cú pháp do template engine thực thi**. Cách phòng vệ phụ thuộc đúng ranh giới.
+Severe risk arises if the program treats the filename **both as a path choosing templates and as template source or syntax evaluated by the template engine**. The proper defense depends on the exact boundary.
 
-**Thông điệp chính:** filename từ ngoài phải là **dữ liệu**, trừ khi ứng dụng cố ý cho phép nó chọn một **ID nằm trong tập template do server sở hữu**.
+**Key takeaway:** external filenames must remain **data**, unless the app intentionally lets them pick an **ID from a server-owned set of templates**.
 
-## 2. Các đối tượng cần đặt tên rõ
+## 2. Objects requiring distinct naming
 
-| Khái niệm | Ví dụ | Mức tin cậy/kỹ thuật kiểm soát |
+| Concept | Example | Trust level / control technique |
 |---|---|---|
-| Tên file gốc | `Báo cáo cuối năm.pdf` | User metadata; giới hạn, không tin làm path |
-| Tên file lưu trữ | `7f9d...-doc.bin` | Server-generated ID/path |
-| Relative path | `reports/summary.html` | Cú pháp path; không nhận raw nếu không cần |
-| Template ID | `invoice_summary` | Enum/registry, server quyết định mapping |
-| Template file | `templates/invoice_summary.html` | Nội dung code/template được review |
-| Template source | `<h1>{{ title }}</h1>` | Cú pháp interpreter; phải từ nguồn đáng tin |
-| Context value | `filename: "Báo cáo.pdf"` | Dữ liệu; encode theo output context |
-| Rendered output | HTML, email, PDF/text | Cần kiểm tra XSS, content type, quyền |
+| Original filename | `Báo cáo cuối năm.pdf` | User metadata; constrained, never trusted as path |
+| Storage filename | `7f9d...-doc.bin` | Server-generated ID/path |
+| Relative path | `reports/summary.html` | Path syntax; never accept raw if unneeded |
+| Template ID | `invoice_summary` | Enum/registry, server decides mapping |
+| Template file | `templates/invoice_summary.html` | Reviewed code/template content |
+| Template source | `<h1>{{ title }}</h1>` | Interpreter syntax; must come from trusted source |
+| Context value | `filename: "Báo cáo.pdf"` | Data; encode per output context |
+| Rendered output | HTML, email, PDF/text | Check XSS, content type, permissions |
 
-Tên file không chỉ là một chuỗi ngẫu nhiên: khi đặt vào path join, template name, extension selector hoặc template compiler, nó có thể trở thành **thành phần điều khiển**.
+A filename is not just an arbitrary string: when placed into a path join, template name, extension selector, or template compiler, it can become a **control element**.
 
-Ngược lại, template source là một chương trình nhỏ theo ngôn ngữ của engine: nó có thể chứa expressions, includes, filters, macros và đôi khi truy cập đối tượng/tài nguyên. Không được biến một tên file từ người dùng thành template source chỉ vì tên đó “trông như text”.
+Conversely, template source is a small program in the engine's language: it can contain expressions, includes, filters, macros, and sometimes access objects/resources. Never turn a user-supplied filename into template source merely because it "looks like text."
 
 ## 3. Threat model: source → resolver → engine
 
@@ -111,53 +111,53 @@ Untrusted filename / template candidate
       Response / email / export
 ```
 
-Có ít nhất ba **ranh giới tin cậy**:
+There are at least three **trust boundaries**:
 
-1. **Đặt tên tài nguyên:** input nào được quyền quyết định template/đường dẫn?
-2. **Diễn giải cú pháp:** ai được quyền định nghĩa expressions/includes trong template source?
-3. **Xuất kết quả:** filename trong HTML/JS/CSS/URL/email phải được mã hóa theo context nào?
+1. **Resource naming:** which input is permitted to decide templates/paths?
+2. **Syntax interpretation:** who is allowed to define expressions/includes in template source?
+3. **Output rendering:** which context must filenames be encoded for in HTML/JS/CSS/URL/email?
 
-Một kiểm tra chống traversal không tự chữa SSTI, và HTML escaping không tự ngăn file path bị chọn ngoài thư mục. Cần phòng vệ ở **mọi sink**.
+A traversal check does not automatically stop SSTI, and HTML escaping does not prevent out-of-directory file paths from being chosen. Defend **every sink**.
 
-## 4. Nguồn filename nào là chưa đáng tin?
+## 4. Which filename sources are untrusted?
 
-Các trường tên file có thể đến từ:
+Filename fields can arrive from:
 
-- `Content-Disposition` của multipart file upload, chẳng hạn `filename`.
-- `req.file.originalname` hoặc các API tương đương.
-- API JSON có `filename`, `name`, `template`, `documentType`.
-- Query như `?file=...` hoặc URL path segment.
-- CSV/XML manifest import từ đối tác.
-- Database đã lưu metadata do người dùng nhập.
-- Queue/job payload từ một workflow cũ.
-- File watcher, object storage keys hoặc webhook events.
-- Ảnh/tài liệu do công cụ AI/LLM trả về, kèm tên gợi ý.
-- Tên file trong ZIP/TAR archive entries.
+- Multipart file upload `Content-Disposition`, such as `filename`.
+- `req.file.originalname` or equivalent APIs.
+- JSON APIs with `filename`, `name`, `template`, `documentType`.
+- Queries like `?file=...` or URL path segments.
+- Partner-imported CSV/XML manifests.
+- Databases storing user-entered metadata.
+- Queue/job payloads from earlier workflows.
+- File watchers, object storage keys, or webhook events.
+- Images/documents returned by AI/LLM tools with suggested names.
+- Filenames inside ZIP/TAR archive entries.
 
-**Không suy rằng filename đến từ DB hoặc object storage là trusted.** Việc lưu metadata bằng prepared statement chỉ bảo vệ SQL sink; giá trị đó vẫn có thể ảnh hưởng loader hoặc template compiler trong bước sau.
+**Never assume filenames coming from a DB or object storage are trusted.** Storing metadata with prepared statements protects only the SQL sink; that value can still affect a loader or template compiler later.
 
-Một user có thể cung cấp tên file hôm nay nhưng chỉ sau nhiều ngày, một scheduled report/email job mới sử dụng nó để chọn template. Đây là **second-order template/path injection**.
+A user might submit a filename today, and days later a scheduled report/email job uses it to pick a template. This is **second-order template/path injection**.
 
-## 5. Template selection không đồng nghĩa SSTI
+## 5. Template selection is not identical to SSTI
 
-**Template selection injection/path traversal** xảy ra khi input ảnh hưởng **template nào được nạp**. Ví dụ ứng dụng chỉ nên dùng `invoice.html` nhưng nhận raw `templateName` từ request.
+**Template selection injection/path traversal** occurs when input influences **which template is loaded**. For example, the app should use only `invoice.html` yet accepts raw `templateName` from the request.
 
-**SSTI** xảy ra khi dữ liệu ngoài bị đưa vào **template source** rồi được engine diễn giải thành expressions/logic, thay vì đi vào context variables.
+**SSTI** occurs when external data is placed into **template source** and evaluated by the engine as expressions/logic rather than context variables.
 
-| Hành vi | Lỗi có thể có | Nguyên nhân |
+| Behavior | Potential vulnerability | Cause |
 |---|---|---|
-| `render_template(userName)` | Template selection / file probing | Caller chọn template name |
-| `render_template_string(userText)` | SSTI nếu userText điều khiển source | Data thành template grammar |
-| `render_template("fixed.html", filename=userName)` | Thường đúng boundary | Filename là context value |
-| `loader.get_template(userPath)` | Template lookup/path policy risk | Caller chọn path/resolver target |
-| `Template(f"<p>{userName}</p>")` | SSTI nếu value đi vào source | String interpolation trước compile |
-| `render("fixed", {filename: input})` | Data binding; vẫn cần output encoding | Server chọn template source |
+| `render_template(userName)` | Template selection / file probing | Caller picks template name |
+| `render_template_string(userText)` | SSTI if `userText` controls source | Data becomes template grammar |
+| `render_template("fixed.html", filename=userName)` | Usually proper boundary | Filename stays a context value |
+| `loader.get_template(userPath)` | Template lookup/path policy risk | Caller chooses path/resolver target |
+| `Template(f"<p>{userName}</p>")` | SSTI if value enters source | String interpolation before compile |
+| `render("fixed", {filename: input})` | Data binding; still needs output encoding | Server chooses template source |
 
-**Không phải mọi template engine cho phép thực thi lệnh hay đọc file.** Impact phụ thuộc engine, object/context được expose, sandbox, filesystem permissions và cấu hình. Nhưng bất kể engine, **untrusted source** có thể thay đổi nội dung/cấu trúc output ngoài ý định.
+**Not every template engine allows command execution or file reads.** Impact depends on the engine, exposed objects/contexts, sandboxes, filesystem permissions, and configuration. Regardless of engine, **untrusted source** can alter output content/structure unexpectedly.
 
-## 6. Anti-pattern 1: chọn template bằng raw filename
+## 6. Anti-pattern 1: selecting templates via raw filename
 
-Ví dụ Python/Flask cần review:
+Python/Flask example needing review:
 
 ```python
 from flask import request, render_template
@@ -168,82 +168,82 @@ def preview():
     return render_template(filename)
 ```
 
-Vấn đề:
+Issues:
 
-- User được chọn **template identifier** trực tiếp.
-- Template loader có thể chấp nhận các đường dẫn/namespace nằm trong search path; cần xem resolver thật.
-- Caller có thể chọn một template hợp lệ nhưng **không được phép** (ví dụ trang admin/export) dù traversal bị chặn.
-- Tên file có thể được chuẩn hóa khác giữa web request, framework, loader và OS.
-- Một số loader chặn `..` hoặc absolute path; điều đó giảm bề mặt **nhưng không biến raw templateName thành authorized**.
+- User chooses the **template identifier** directly.
+- Template loaders may accept paths/namespaces inside search paths; inspect the real resolver.
+- Callers might pick a valid template that is **unauthorized** (e.g., an admin/export page) even when traversal is blocked.
+- Filenames may be normalized differently across web requests, frameworks, loaders, and OS.
+- Some loaders block `..` or absolute paths; that shrinks surface **yet does not make raw `templateName` authorized**.
 
-Không kết luận tự động rằng tất cả giá trị `../...` đều thoát được khỏi Jinja2 `FileSystemLoader`. Các loader có cơ chế hạn chế riêng. **Lỗi thiết kế** vẫn là caller được quyết định template mà ứng dụng không hề có chính sách.
+Never automatically conclude every `../...` escapes Jinja2 `FileSystemLoader`. Loaders have their own restrictions. The **design flaw** remains allowing callers to pick templates without an application policy.
 
-## 7. Anti-pattern 2: filename được compile thành template source
+## 7. Anti-pattern 2: compiling filenames into template source
 
-Ví dụ không an toàn về **source/data boundary**:
+Unsafe example at the **source/data boundary**:
 
 ```python
 from jinja2 import Template
 
 def build_notice_unsafe(original_filename):
     template_source = (
-        "<p>Đã nhận: " + original_filename + "</p>"
+        "<p>Received: " + original_filename + "</p>"
     )
     return Template(template_source).render()
 ```
 
-Ở đây `original_filename` bị ghép vào **source** trước khi gọi template compiler. Nếu filename có text trùng với cú pháp template engine, engine có thể **diễn giải nó như biểu thức**, không coi nó là text hiển thị.
+Here `original_filename` is concatenated into **source** before calling the template compiler. If the filename contains text matching template engine syntax, the engine can **evaluate it as an expression** instead of treating it as display text.
 
-Mẫu đúng:
+Safe pattern:
 
 ```python
 from jinja2 import Environment, select_autoescape
 
 env = Environment(autoescape=select_autoescape(["html", "xml"]))
-notice = env.from_string("<p>Đã nhận: {{ filename }}</p>")
+notice = env.from_string("<p>Received: {{ filename }}</p>")
 
 def build_notice_safe(original_filename):
     return notice.render(filename=original_filename)
 ```
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `env.from_string` không tự nguy hiểm khi **chuỗi template source cố định** và do developer tạo.
-- Đưa `original_filename` vào `render(filename=...)` giữ data/source separation.
-- Cấu hình autoescape là lớp bảo vệ **HTML output context**; không có nghĩa filename đã hợp lệ làm path.
-- Nếu kết quả không phải HTML, cần encoding đúng output format.
-- Nếu muốn hiển thị filename, **không cần** và **không nên** biên dịch filename thành template.
+- `env.from_string` is not inherently dangerous when the **template source string is fixed** and developer-authored.
+- Passing `original_filename` via `render(filename=...)` maintains data/source separation.
+- Configuring autoescape protects the **HTML output context**; it does not mean the filename is a valid path.
+- If output is not HTML, apply encoding appropriate for that output format.
+- To display a filename, **there is no need** and **no reason** to compile the filename as a template.
 
-## 8. Nguyên nhân gốc: “tên” bị nâng lên thành quyền
+## 8. Root cause: a "name" gets elevated into privilege
 
-Trong một ứng dụng, giá trị `report.pdf` có thể vô hại khi hiển thị trong bảng. Nhưng khi sử dụng làm:
+In an application, `report.pdf` is harmless when shown in a table. Yet when used as:
 
 ```text
 templates/<filename>.html
 ```
 
-nó không còn chỉ là nhãn nữa. Nó quyết định **tên tài nguyên được nạp**.
+it is no longer just a label. It decides **which resource name is loaded**.
 
-Tương tự, khi viết:
+Similarly, when writing:
 
 ```text
 templateSource = templatePrefix + filename + templateSuffix
 ```
 
-filename đã trở thành một phần của **program source** mà template engine sẽ parse.
+the filename becomes part of the **program source** parsed by the template engine.
 
-Hai trường hợp đều là lỗi **quyền điều khiển**:
+Both are **control-privilege** failures:
 
-- **File loader:** ai được chọn file?
-- **Template engine:** ai được chọn syntax?
+- **File loader:** who is allowed to choose files?
+- **Template engine:** who is allowed to define syntax?
 
-Input validation chỉ có tác dụng nếu đúng contract. Chẳng hạn **chặn slash** có thể giúp giới hạn filename, nhưng không kiểm soát việc một filename chứa template delimiters được compile thành source. Ngược lại, HTML escaping không thay xác minh template path.
+Input validation works only when aligned with the contract. For example, **blocking slashes** helps constrain filenames yet cannot stop a filename containing template delimiters from being compiled as source. Conversely, HTML escaping does not replace verifying template paths.
 
-## 9. Thiết kế mặc định: registry template do server sở hữu
+## 9. Default design: server-owned template registry
 
-Cách đơn giản và vững chắc nhất là **không nhận filename/path làm template name**.
+The simplest and most robust design is **never accepting filenames/paths as template names**.
 
-Thay vào đó, client gửi **template ID**:
+Instead, clients send a **template ID**:
 
 ```json
 {
@@ -252,7 +252,7 @@ Thay vào đó, client gửi **template ID**:
 }
 ```
 
-Ứng dụng tự ánh xạ:
+The application maps internally:
 
 ```text
 invoice_summary  -> invoices/summary.html
@@ -260,21 +260,21 @@ receipt          -> invoices/receipt.html
 preview          -> files/preview.html
 ```
 
-Điểm bảo vệ:
+Protective properties:
 
-1. `format` chỉ là một enum business.
-2. Template path lấy từ **constant map được review**.
-3. `fileId` được dùng tra metadata/tài nguyên sau **authorization**.
-4. `original_filename` đi vào context như text, không tham gia chọn path.
-5. Loader chỉ trỏ vào thư mục templates thuộc deployment và chỉ đọc.
-6. Template include/extends cũng đến từ sources do developer kiểm soát.
-7. Output dùng encoding theo HTML/email/PDF/text sink.
+1. `format` is strictly a business enum.
+2. Template paths come from a **reviewed constant map**.
+3. `fileId` looks up metadata/resources after **authorization**.
+4. `original_filename` enters context as text, never participating in path selection.
+5. The loader points only to deployment-owned, read-only template directories.
+6. Template `include`/`extends` also reference only developer-controlled sources.
+7. Output uses encoding matching the HTML/email/PDF/text sink.
 
-Registry là **policy**, không phải chỉ bảng đổi tên. Thêm một template mới cần code review và cập nhật test, thay vì mở rộng regex để chấp nhận mọi tên file.
+A registry is a **policy**, not merely a renaming table. Adding a new template requires code review and test updates, rather than loosening a regex to accept arbitrary filenames.
 
-## 10. Python: registry typed thay vì raw template name
+## 10. Python: typed registry instead of raw template names
 
-Ví dụ:
+Example:
 
 ```python
 from enum import Enum
@@ -293,7 +293,7 @@ TEMPLATE_REGISTRY = {
 
 @app.get("/files/<file_id>/preview")
 def preview_file(file_id):
-    # Mô phỏng: hàm này phải kiểm tra principal/tenant.
+    # Illustrative: this function must check principal/tenant.
     document = load_authorized_document(file_id)
 
     raw_view = request.args.get("view", "file_preview")
@@ -311,29 +311,29 @@ def preview_file(file_id):
     )
 ```
 
-Trong ví dụ:
+In this example:
 
-- `load_authorized_document` là thành phần nghiệp vụ được giả định, **phải thực sự xác minh quyền**; snippet không đại diện chức năng truy cập file hoàn chỉnh.
-- Template name là **hằng của server**, không do `filename` hoặc `file_id` tự sinh.
-- `original_filename` chỉ là context value.
-- Khi render HTML, cần cấu hình/kiểm tra autoescape của template engine.
-- Nếu `view` không hợp lệ, endpoint reject; không tự tìm file theo raw string.
-- Một template nằm trong registry vẫn cần **authorization** khi chứa dữ liệu có quyền cao.
+- `load_authorized_document` is an assumed business helper that **must actually verify permissions**; this snippet does not represent full file-access security.
+- The template name is a **server constant**, never constructed from `filename` or `file_id`.
+- `original_filename` is purely a context value.
+- When rendering HTML, configure/verify the template engine's autoescaping.
+- If `view` is invalid, the endpoint rejects rather than probing files by raw string.
+- Even a template in the registry requires **authorization** when displaying privileged data.
 
-Dùng enum làm cho code review dễ xác nhận “user được chọn **mục nào**” thay vì “user được cung cấp **đường dẫn nào**”.
+Using an enum makes code review clear: "which **item** may the user choose" instead of "which **path** did the user supply."
 
-## 11. Registry và authorization là hai lớp khác nhau
+## 11. Registry and authorization are two separate layers
 
-Giả sử registry có:
+Suppose a registry contains:
 
 ```text
 invoice_preview -> files/preview.html
 admin_export    -> admin/export.html
 ```
 
-Nếu user thường được chọn `admin_export` qua một enum hợp lệ, hệ thống vẫn có thể **vi phạm quyền**, dù không có path traversal.
+If an ordinary user can select `admin_export` via a valid enum, the system can still suffer an **authorization breach** even with zero path traversal.
 
-Do đó policy cần kiểm tra:
+Thus, policy must enforce:
 
 ```text
 User request (template ID)
@@ -354,42 +354,42 @@ Template registry lookup
 Render trusted template with data
 ```
 
-Tốt nhất chỉ expose các template IDs người dùng được phép chọn và kiểm tra quyền ở server mỗi request. **Tên template hợp lệ không phải một capability token** để truy cập dữ liệu.
+Ideally expose only template IDs the user is entitled to select and verify permissions server-side on every request. **A valid template name is not a capability token** granting access to data.
 
-Cũng cần đảm bảo view không tự đọc file hoặc gọi service bằng quyền của server chỉ vì được đưa vào context.
+Also ensure views cannot arbitrarily read files or call privileged services merely because values enter context.
 
-## 12. Khi template phụ thuộc loại file
+## 12. When templates depend on file type
 
-Có use case hợp lệ: chọn template preview tùy loại file. Tuy nhiên không nên dùng raw extension làm path:
+There is a legitimate use case: picking a preview template based on file type. Still, never use raw extensions as paths:
 
 ```text
 original_filename = "invoice.pdf"
 template = "previews/" + extension + ".html"
 ```
 
-Vấn đề không chỉ là traversal:
+Issues go beyond traversal:
 
-- Extension có thể bị giả.
-- Tên file có thể không có extension, nhiều dots hoặc Unicode gần giống.
-- `.svg`/`.html` có risk khác khi hiển thị nội dung.
-- Một loại file không có handler riêng vẫn có thể map sai template.
-- File type thực tế có thể khác metadata do user cung cấp.
-- Template được chọn có thể là trang ít quyền nhưng dữ liệu đưa vào lại nhạy cảm.
+- Extensions can be spoofed.
+- Filenames may lack extensions, have multiple dots, or use lookalike Unicode.
+- `.svg`/`.html` carry distinct risks when rendered.
+- File types without handlers can map to the wrong template.
+- Actual file types can differ from user-supplied metadata.
+- The chosen template might be a low-privilege page fed sensitive data.
 
-Thiết kế tốt:
+Good design:
 
-1. Đọc/suy **kiểu tài nguyên** bằng server-controlled metadata và file inspection phù hợp.
-2. Map về một **file category enum** như `IMAGE`, `PDF`, `TEXT`, `UNSUPPORTED`.
-3. Map category sang template path constant.
-4. Không cho extension tự quyết định quyền upload/render.
-5. Render preview qua service xử lý file an toàn theo loại được hỗ trợ.
-6. Giới hạn kích thước, sandbox parser và chống nội dung chủ động (HTML/SVG) riêng.
+1. Determine **resource type** using server-controlled metadata and proper file inspection.
+2. Map to a **file category enum** such as `IMAGE`, `PDF`, `TEXT`, `UNSUPPORTED`.
+3. Map categories to constant template paths.
+4. Never let extensions dictate upload/render permissions.
+5. Render previews via a safe file-handling service for supported types.
+6. Bound sizes, sandbox parsers, and guard against active content (HTML/SVG) separately.
 
-**Filename có thể là input bổ sung để phân loại, nhưng không nên là nguồn thẩm quyền duy nhất.**
+**Filenames can be a secondary hint for classification, never the sole authority.**
 
-## 13. Python: chọn template theo category, không theo filename
+## 13. Python: choosing templates by category, not filename
 
-Một ví dụ ngắn:
+Short example:
 
 ```python
 from enum import Enum
@@ -413,21 +413,21 @@ def choose_preview_template(category: FileCategory) -> str:
     return PREVIEW_TEMPLATES[category]
 ```
 
-Điều quan trọng:
+Key points:
 
-- `category` phải là kết quả **phân loại có kiểm soát** từ service, không nhận raw từ client làm authority.
-- Không dựng `"preview/" + userExtension + ".html"`.
-- Có một fallback constant cho các loại không hỗ trợ.
-- Không cố đọc/parse file không được hỗ trợ chỉ vì template hiển thị được.
-- Test đầy đủ mapping và permission.
+- `category` must result from **controlled classification** by the service, never accepted raw from clients as authority.
+- Never build `"preview/" + userExtension + ".html"`.
+- Include a constant fallback for unsupported types.
+- Never try reading/parsing unsupported files just because a template can render.
+- Thoroughly test mappings and permissions.
 
-Ví dụ này là phần **template selection**; việc kiểm tra file magic bytes, file parsing, malware scanning và quyền đọc phải được thiết kế riêng.
+This example covers **template selection**; checking magic bytes, parsing files, scanning for malware, and verifying read permissions must be designed separately.
 
-## 14. Path traversal: một ví dụ khác với SSTI
+## 14. Path traversal: a different bug from SSTI
 
-**Path traversal** là hiện tượng một path thành phần do người dùng kiểm soát khiến thao tác resolve đi ra ngoài thư mục dự định hoặc đến tài nguyên sai.
+**Path traversal** occurs when a user-controlled path component causes path resolution to leave the intended directory or hit the wrong resource.
 
-Ví dụ code đáng review:
+Code needing review:
 
 ```python
 from pathlib import Path
@@ -438,88 +438,88 @@ def locate_template_unsafe(user_filename: str) -> Path:
     return TEMPLATES / (user_filename + ".html")
 ```
 
-Nếu hệ thống cho input chứa các path segments như `..`, backslash ở môi trường phù hợp, absolute path hoặc các biến thể chuẩn hóa, kết quả có thể không còn thuộc template resource set dự định.
+If inputs contain path segments such as `..`, backslashes in matching environments, absolute paths, or normalization variants, the resolved target can leave the intended template resource set.
 
-**Không suy từ ví dụ rằng mọi loader sẽ mở thành công một path ngoài root.** Các template engines, OS và loader implementations có hành vi khác nhau. Vấn đề bảo mật là ứng dụng **đưa raw input vào quyết định đường dẫn**.
+**Do not infer from this snippet that every loader successfully opens paths outside root.** Template engines, OSes, and loader implementations behave differently. The security flaw is **letting raw input determine paths**.
 
-Để loại bỏ lớp rủi ro này trong template selection, tốt nhất vẫn là **registry constant path**. Chỉ dựa vào `path.resolve()`/`realpath()` để “sửa mọi filename” có thể tạo sai khác với policy nếu caller vẫn được phép chọn bất kỳ template hợp lệ trong root.
+To eliminate this risk class in template selection, **constant registry paths** remain best. Relying solely on `path.resolve()`/`realpath()` to "fix every filename" can still violate policy if callers remain free to select any template inside root.
 
-## 15. File inclusion: nạp template nào cũng là quyết định về quyền
+## 15. File inclusion: which template gets loaded is a privilege decision
 
-Tùy template loader, một template có thể:
+Depending on the template loader, a template can:
 
-- `include` một partial/template khác.
-- `extends` một base template.
+- `include` another partial/template.
+- `extends` a base template.
 - Import macros/functions.
 - Load assets/translations.
-- Truy cập context objects hoặc helpers.
-- Đọc cấu hình/đường dẫn thông qua custom filters/plugins.
-- Tác động cache và render output.
+- Access context objects or helpers.
+- Read configs/paths via custom filters/plugins.
+- Influence caches and rendered output.
 
-Vì vậy **template file** nên được coi như **mã ứng dụng đã được review** hoặc ít nhất là thành phần có quyền hơn dữ liệu thông thường.
+Therefore **template files** should be treated as **reviewed application code**, or at least components more privileged than ordinary data.
 
-Một filename của người dùng được dùng trong `include` có thể nguy hiểm ngay cả khi trang chính có tên hằng.
+A user-supplied filename used inside `include` can be dangerous even when the main page has a constant name.
 
-Ví dụ Jinja2 cần review:
+Jinja2 example needing review:
 
 ```jinja2
-{# Không nên nhận includeName tùy ý từ request. #}
+{# Do not accept arbitrary includeName from requests. #}
 {% include includeName %}
 ```
 
-Tốt hơn:
+Better:
 
 ```jinja2
 {% include "partials/file_meta.html" %}
 ```
 
-Hoặc server chọn một **partial ID từ registry đã kiểm tra**, thay vì cho user chọn include path trực tiếp.
+Or have the server choose a **partial ID from a verified registry**, rather than letting users choose include paths directly.
 
-## 16. Lớp dữ liệu trong template: filename phải được hiển thị như text
+## 16. Data layer inside templates: filenames must render as text
 
-Một template HTML cố định:
+A fixed HTML template:
 
 ```jinja2
-<h1>Chi tiết tệp</h1>
-<p>Tên tệp: {{ filename }}</p>
+<h1>File Details</h1>
+<p>Filename: {{ filename }}</p>
 ```
 
-Nếu engine bật autoescape phù hợp cho HTML, ký tự có ý nghĩa như `<` và `&` trong filename được xử lý ở **HTML text context**, không thành markup.
+When the engine enables proper HTML autoescaping, significant characters like `<` and `&` in filenames are handled in the **HTML text context** rather than becoming markup.
 
-Nhưng nếu template dùng filename ở:
+However, if a template places the filename into:
 
-- HTML attribute (đặc biệt URL-bearing attributes).
+- An HTML attribute (especially URL-bearing attributes).
 - Inline JavaScript.
 - CSS `url()`.
 - HTTP `Content-Disposition`.
-- Shell command.
-- SQL query.
-- Template include path.
+- A shell command.
+- An SQL query.
+- A template include path.
 
-thì **HTML text escaping không phải phòng vệ cho các sink đó**.
+then **HTML text escaping does not defend those sinks**.
 
-**Không dùng `|safe` hoặc các API đánh dấu MarkupSafe cho filename do user cung cấp** nếu không có sanitizer/kiểm soát rõ theo context, bởi chúng có thể làm bỏ qua HTML escaping.
+**Never apply `|safe` or MarkupSafe wrappers to user-supplied filenames** without dedicated sanitization/controls per context, as doing so bypasses HTML escaping.
 
-## 17. Khác nhau giữa loader lookup và compile template string
+## 17. Difference between loader lookup and compiling template strings
 
-Một API thường có hai dạng:
+APIs generally fall into two shapes:
 
-| Tác vụ | Ví dụ | Rủi ro nếu input từ user |
+| Task | Example | Risk if user-controlled |
 |---|---|---|
-| Nạp template theo tên | `get_template(name)` | Untrusted template selection |
-| Compile từ string | `from_string(source)` | SSTI nếu source bị user điều khiển |
-| Render template cố định | `get_template("fixed.html").render(context)` | Boundary đúng nếu context an toàn |
-| Chọn partial | `include dynamicName` | Include selection theo dữ liệu |
-| Render filename string làm source | `Template(filename).render()` | Filename thành code template |
-| Ghi file output | `open(outputFilename)` | File path/overwrite risks riêng |
+| Load template by name | `get_template(name)` | Untrusted template selection |
+| Compile from string | `from_string(source)` | SSTI if source is user-controlled |
+| Render fixed template | `get_template("fixed.html").render(context)` | Proper boundary if context is safe |
+| Select partial | `include dynamicName` | Data-driven include selection |
+| Render filename string as source | `Template(filename).render()` | Filename becomes template code |
+| Write output file | `open(outputFilename)` | Separate file path/overwrite risks |
 
-Một bản vá cho `get_template(userName)` là registry template ID; một bản vá cho `from_string(userText)` là **không compile userText**, mà bind nó làm context value.
+The fix for `get_template(userName)` is a template ID registry; the fix for `from_string(userText)` is **never compiling `userText`**, binding it as a context value instead.
 
-**Không đánh đồng “đã sanitize filename” với “được phép compile filename thành template source”.** Quyền định nghĩa source vẫn không nên được cấp cho người dùng khi tính năng chỉ là hiển thị.
+**Never equate "sanitized filename" with "safe to compile filename as template source."** Users should never receive authority to define template source when the feature merely displays text.
 
-## 18. Canonicalization: nhiều biểu diễn của cùng một path
+## 18. Canonicalization: multiple representations of the same path
 
-Một path có thể thay đổi qua nhiều bước:
+A path can change across multiple steps:
 
 ```text
 HTTP encoded input
@@ -528,7 +528,7 @@ HTTP encoded input
 URL decode
       |
       v
-Unicode normalization (nếu có)
+Unicode normalization (if any)
       |
       v
 Split path segments / join
@@ -540,25 +540,25 @@ Filesystem resolve
 Symlink resolution / open
 ```
 
-Các trường hợp phải xem xét theo platform/loader:
+Cases to consider per platform/loader:
 
-- `../` và `..\`.
-- Dấu slash/backslash hỗn hợp.
-- Absolute path, drive letter hoặc UNC path trên Windows.
-- Dấu chấm/space cuối tên ở một số Windows APIs.
-- Percent-encoded separators (nếu tầng HTTP/router decode).
-- Unicode lookalike characters, normalization forms.
-- Case-sensitive/case-insensitive filesystem.
-- Symbolic links hoặc mount points.
-- File system race giữa kiểm tra và mở.
+- `../` and `..\`.
+- Mixed slashes/backslashes.
+- Absolute paths, drive letters, or UNC paths on Windows.
+- Trailing dots/spaces in certain Windows APIs.
+- Percent-encoded separators (when HTTP/router layers decode).
+- Unicode lookalike characters and normalization forms.
+- Case-sensitive vs. case-insensitive filesystems.
+- Symbolic links or mount points.
+- Filesystem races between check and open.
 
-**Không áp cùng một giả định cho mọi OS.** Backslash không phải path separator trên POSIX thông thường, nhưng có thể là separator trên Windows và có cách xử lý riêng ở một số loader/framework.
+**Never apply identical assumptions across every OS.** Backslashes are not path separators on ordinary POSIX, yet can act as separators on Windows and receive special handling in some loaders/frameworks.
 
-Đặc biệt, không validate **raw encoded string** rồi dùng **decoded string** khác để mở file; đó là kiểm tra một giá trị nhưng sử dụng giá trị khác.
+In particular, never validate the **raw encoded string** and then open a different **decoded string**; that checks one value while using another.
 
-## 19. Vì sao “chặn ../” không đủ?
+## 19. Why "blocking `../`" is insufficient
 
-Một số code cố “chặn traversal” bằng cách tìm substring:
+Some code attempts to "block traversal" via substring checks:
 
 ```javascript
 if (filename.includes("../")) {
@@ -566,22 +566,22 @@ if (filename.includes("../")) {
 }
 ```
 
-Các vấn đề:
+Problems:
 
-1. Không giải thích được Windows path semantics.
-2. Không xét absolute path/drive/UNC.
-3. Có thể bỏ qua chuỗi được decode sau.
-4. Không xét symbolic links.
-5. Có thể bị lỗi khi normalize/join nhiều lần.
-6. Không phân biệt **filename metadata** và **template name**.
-7. Không ngăn caller chọn một template khác **hợp lệ trong root** nhưng vượt quyền.
-8. Không xử lý `Template(filename)`/SSTI nếu filename được compile.
+1. Fails to account for Windows path semantics.
+2. Ignores absolute/drive/UNC paths.
+3. Misses strings decoded later.
+4. Ignores symbolic links.
+5. Can break under multiple normalize/join steps.
+6. Fails to separate **filename metadata** from **template names**.
+7. Does not stop callers from choosing another **valid template inside root** outside permissions.
+8. Does not prevent `Template(filename)`/SSTI if the filename is compiled.
 
-**Registry ID** loại bỏ nhu cầu phân tích các biểu diễn traversal trong quyết định template path. Path validation vẫn cần cho chức năng quản lý file thật, nhưng không nên biến template name thành một arbitrary file path API.
+**Registry IDs** remove the need to analyze traversal encodings when picking template paths. Path validation remains necessary for true file-management features, yet template names must not become an arbitrary file-path API.
 
-## 20. Base directory containment: khi nào vẫn cần?
+## 20. Base directory containment: when is it still needed?
 
-Trong một chức năng file access thật, ứng dụng đôi khi phải resolve **relative path** từ user vào root đã quy định. Khi đó có thể kiểm tra containment sau khi resolve:
+In real file-access features, an application must occasionally resolve a **relative path** from the user under an approved root. Containment can then be verified after resolution:
 
 ```python
 from pathlib import Path
@@ -604,55 +604,55 @@ def resolve_user_relative_path(relative: str) -> Path:
     return resolved
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `Path.is_relative_to` yêu cầu Python version phù hợp; đây là kiểm tra **path components**, không phải raw string prefix.
-- `resolve(strict=True)` yêu cầu path tồn tại; với file chưa tồn tại cần một chiến lược khác.
-- `Path.resolve` có thể theo symlinks ở thời điểm kiểm tra.
-- **TOCTOU race:** giữa bước kiểm tra và mở, symlink/đường dẫn có thể bị đổi nếu attacker có quyền sửa filesystem.
-- Một file **nằm trong ROOT** vẫn không nhất thiết được phép cho user đó.
-- Nếu nhiệm vụ chỉ chọn template, **không cần cho user nhập relative path**; dùng template registry.
+- `Path.is_relative_to` requires a supporting Python version; it checks **path components**, not raw string prefixes.
+- `resolve(strict=True)` requires the path to exist; non-existent files need another strategy.
+- `Path.resolve` follows symlinks at check time.
+- **TOCTOU race:** between check and open, symlinks/paths can change if attackers have filesystem write access.
+- A file **inside ROOT** is still not necessarily authorized for that user.
+- If the task only selects templates, **do not let users supply relative paths**; use a template registry.
 
-Do đó đây là minh họa containment cho file API, **không phải lý do tiếp tục dùng raw filename để chọn template**.
+Thus, this illustrates containment for file APIs, **not a reason to keep using raw filenames to select templates**.
 
-## 21. Symlink và TOCTOU: path hợp lệ tại thời điểm kiểm tra có thể đổi
+## 21. Symlinks and TOCTOU: a path valid at check time can change
 
-Tình huống khái niệm:
+Conceptual scenario:
 
 ```text
-App kiểm tra:
+App checks:
  /srv/app/allowed/public/report.html
               |
               v
- Kết luận file nằm trong root
+ Concludes file is inside root
               |
               v
- Attacker có quyền sửa symlink/đường dẫn
+ Attacker with write access alters symlink/path
               |
               v
- App mở path sau khi thư mục đã đổi
+ App opens path after directory changed
               |
               v
- File thực mở có thể khác target đã kiểm tra
+ Actual opened file may differ from checked target
 ```
 
-**TOCTOU** (time-of-check to time-of-use) là lỗi khi **điều kiện đã kiểm tra không còn đúng lúc dùng tài nguyên**.
+**TOCTOU** (time-of-check to time-of-use) is the flaw where **a checked condition no longer holds when the resource is used**.
 
-Phòng vệ tùy môi trường:
+Environment-appropriate defenses:
 
-- Templates nên nằm trong **deployment read-only**, không ở cùng cây upload user-writable.
-- App chỉ tải template từ **registry** và loader được cấu hình cố định.
-- Không cho user sửa/symlink vào thư mục templates.
-- Với file operations đối kháng cao, dùng **directory file descriptors/handle-relative open** và các API chống follow symlink hoặc resolve dưới root khi platform hỗ trợ.
-- Kiểm tra quyền trên file đã mở, không chỉ path string trước khi mở.
-- Nếu cần atomic publish, dùng temp file/rename và quyền thư mục hạn chế.
-- Test race trong sandbox, nhưng không tuyên bố `resolve()` đơn lẻ đã chống được TOCTOU.
+- Templates should live on a **read-only deployment filesystem**, never inside a user-writable upload tree.
+- The app loads templates solely from a **registry** and fixed loader configuration.
+- Disallow users from writing/planting symlinks inside template directories.
+- For high-adversary file operations, use **directory file descriptors/handle-relative open** APIs that block symlink following or resolve beneath root where supported.
+- Check permissions on the opened file, not merely a pre-open path string.
+- For atomic publishing, use temp files/renames with restricted directory permissions.
+- Test races in a sandbox, never claiming `resolve()` alone prevents TOCTOU.
 
-Một loader nằm trên filesystem chỉ đọc giúp giảm mạnh bề mặt **user-modified symlink**, nhưng vẫn cần authorization để không expose templates/partials nhạy cảm.
+A loader on a read-only filesystem drastically cuts **user-modified symlink** exposure, yet authorization is still required so sensitive templates/partials are not exposed.
 
-## 22. Windows, POSIX và path separators
+## 22. Windows, POSIX, and path separators
 
-Ví dụ filename từ người dùng:
+Example user filenames:
 
 ```text
 report.html
@@ -663,21 +663,21 @@ C:\folder\report.html
 ../report.html
 ```
 
-Không phải mọi chuỗi có cùng ý nghĩa trên mọi OS:
+Not every string means the same thing on every OS:
 
-- Trên POSIX, `/` là separator chính; backslash thường là ký tự trong filename.
-- Trên Windows, `\` và `/` có thể được nhận làm separators ở nhiều API; drive-qualified và UNC paths có nghĩa riêng.
-- Một số Windows filesystems/APIs xử lý trailing dots/spaces hoặc reserved device names khác với POSIX.
-- Container Linux và host Windows có thể có bước chuyển đường dẫn ở framework/build tools.
-- Template loader có thể cố tình dùng `/` như **template name separator độc lập với OS**, không giống trực tiếp `path.join`.
+- On POSIX, `/` is the primary separator; backslashes are normally ordinary filename characters.
+- On Windows, `\` and `/` can both act as separators in many APIs; drive-qualified and UNC paths carry special meaning.
+- Some Windows filesystems/APIs handle trailing dots/spaces or reserved device names differently from POSIX.
+- Linux containers and Windows hosts may translate paths across framework/build tools.
+- Template loaders may intentionally use `/` as an **OS-independent template name separator**, differing from `path.join`.
 
-Vì vậy, nếu sản phẩm yêu cầu một **filename metadata đơn giản**, hợp đồng nên từ chối cả `/` lẫn `\`, control characters và các tên đặc biệt theo OS mục tiêu.
+Therefore, if a product requires **simple filename metadata**, the contract should reject both `/` and `\`, control characters, and OS-specific special names.
 
-Nếu yêu cầu một template ID, còn đơn giản hơn: chỉ cho các giá trị enum như `invoice`, `preview`, `receipt` — không có separator nào được phép.
+When requiring a template ID, it is simpler still: allow only enum values like `invoice`, `preview`, `receipt`—with no separators permitted at all.
 
-## 23. Unicode filename: có ích cho hiển thị, không dùng làm quyền
+## 23. Unicode filenames: useful for display, never for permissions
 
-Tên file tiếng Việt có thể chứa:
+Vietnamese filenames can contain:
 
 ```text
 Báo cáo năm 2026.pdf
@@ -685,67 +685,67 @@ Hóa đơn số 001.pdf
 Tài liệu hợp đồng.txt
 ```
 
-Unicode là tính năng hợp lệ, nhưng xét security:
+Unicode is a valid feature, yet security-wise:
 
-- Cùng một tên nhìn thấy có thể có nhiều dạng normalization.
-- Một số ký tự gần giống dấu slash, dot hoặc chữ Latin.
-- Case folding có thể phụ thuộc filesystem và ngôn ngữ.
-- Một số ký tự điều khiển/định hướng text có thể gây nhầm lẫn UI hoặc logs.
-- Độ dài theo **bytes/code points/grapheme clusters** khác nhau.
-- Archive extraction hoặc export filenames có giới hạn OS riêng.
+- Visually identical names can have multiple normalization forms.
+- Certain characters resemble slashes, dots, or Latin letters.
+- Case folding can depend on filesystem and locale.
+- Control/directional characters can mislead UIs or logs.
+- Lengths differ across **bytes, code points, and grapheme clusters**.
+- Archive extraction or exported filenames carry OS-specific constraints.
 
-Cách tách trách nhiệm:
+Separation of responsibilities:
 
-1. **Presentation filename:** lưu và hiển thị tên gốc sau validation, theo Unicode policy.
-2. **Storage filename/key:** server tạo ID an toàn, độc lập tên gốc.
-3. **Template selection:** server chọn từ registry, không suy bằng string manipulation trên Unicode filename.
-4. **Download header:** dùng `Content-Disposition` serializer theo chuẩn cho tên Unicode.
-5. **Logs:** escape controls và giới hạn độ dài.
+1. **Presentation filename:** store and display original names after validation per Unicode policy.
+2. **Storage filename/key:** server creates safe IDs independent of original names.
+3. **Template selection:** server selects from registry, never string-manipulating Unicode filenames.
+4. **Download header:** use standard-compliant `Content-Disposition` serializers for Unicode names.
+5. **Logs:** escape control characters and bound lengths.
 
-Đừng cố biến một tên Unicode hiển thị thành template name bằng “bỏ dấu, đổi thành slug” rồi mặc định collision-free và authorized.
+Never try converting a Unicode display name into a template name by "stripping accents into a slug" and assuming it is collision-free and authorized.
 
-## 24. Uploaded filename không phải đường dẫn lưu trữ đáng tin
+## 24. Uploaded filenames are not trusted storage paths
 
-Ví dụ Node/Express với middleware upload:
+Node/Express example with upload middleware:
 
 ```javascript
-// req.file.originalname là metadata từ client.
+// req.file.originalname is client-supplied metadata.
 const nameFromClient = req.file.originalname;
 ```
 
-**Không nên**:
+**Do not do**:
 
 ```javascript
 const template = "templates/" + nameFromClient + ".ejs";
 res.render(template, data);
 ```
 
-hoặc:
+or:
 
 ```javascript
 const output = path.join(uploadDir, nameFromClient);
 fs.writeFileSync(output, fileBytes);
 ```
 
-nếu không có chính sách path an toàn cho chức năng file write. Hai sink khác nhau:
+without safe path policies for file writes. Two distinct sinks:
 
-- `res.render`: user có thể ảnh hưởng template selection.
-- `fs.writeFileSync`: user có thể ảnh hưởng đường dẫn ghi file.
+- `res.render`: users can influence template selection.
+- `fs.writeFileSync`: users can influence file write destinations.
 
-Thiết kế tốt:
+Good design:
 
-- Tạo `storageId` bằng server.
-- Lưu bytes dưới key/path do server chọn.
-- Lưu tên gốc như metadata.
-- Lưu `documentType`/`category` có schema riêng.
-- Dùng category/template registry để render preview.
-- Áp upload limits, quyền đọc/ghi, scan/parsing policy và authorization.
+- Generate `storageId` on the server.
+- Store bytes under a server-chosen key/path.
+- Store the original name as metadata.
+- Store `documentType`/`category` under its own schema.
+- Use a category/template registry to render previews.
+- Enforce upload limits, read/write permissions, scan/parsing policies, and authorization.
 
-**Không dùng tên file gốc làm template identifier hoặc storage path chỉ vì upload middleware cung cấp nó.**
+**Never use the original filename as a template identifier or storage path simply because upload middleware supplies it.**
 
-## 25. Node.js: template registry cho Express + EJS
+## 25. Node.js: template registry for Express + EJS
 
-Giả sử Express có EJS templates đã được cài đặt từ deployment:
+Assuming Express with deployment-installed EJS templates:
 
 ```javascript
 const TEMPLATE_VIEWS = new Map([
@@ -778,46 +778,46 @@ app.get("/documents/:documentId/view", async (req, res) => {
 });
 ```
 
-Các thành phần cần có trong project thật:
+Components needed in a real project:
 
-- `loadAuthorizedDocument` trả dữ liệu sau kiểm tra **actor/tenant/resource permissions**.
-- `req.user` từ authentication middleware; code không tự triển khai session.
-- `res.render(view, locals)` nạp template tên **hằng** từ registry.
-- `originalFilename` là data, không là `view`.
-- EJS escaping dùng output tag tương ứng với **HTML context**; không dùng raw output tag cho tên file.
-- Nếu locals đến từ object có key đặc biệt hoặc untrusted object, dựng **object literals có schema**, không spread toàn bộ request để vô tình ghi đè render options.
+- `loadAuthorizedDocument` returns data after checking **actor/tenant/resource permissions**.
+- `req.user` comes from authentication middleware; this snippet does not implement sessions.
+- `res.render(view, locals)` loads a **constant** template name from the registry.
+- `originalFilename` is data, never `view`.
+- EJS escaping uses the output tag suited for **HTML context**; never use unescaped output tags for filenames.
+- If locals could include objects with special keys or untrusted structures, build **explicit object literals matching a schema** rather than spreading the request and accidentally overriding render options.
 
-**Đừng dùng `res.render(req.query.view, req.query)`**: nó trao cả template selector và render locals/options cho dữ liệu ngoài.
+**Never write `res.render(req.query.view, req.query)`**: it hands both the template selector and render locals/options to external data.
 
-## 26. EJS: data output khác template source
+## 26. EJS: data output vs. template source
 
-Với một template EJS **được developer duyệt**:
+With a **developer-approved** EJS template:
 
 ```ejs
-<h1>Thông tin tệp</h1>
-<p>Tên: <%= originalFilename %></p>
+<h1>File Information</h1>
+<p>Name: <%= originalFilename %></p>
 ```
 
-`<%= ... %>` áp cơ chế escaping của EJS cho output HTML cơ bản. Cần đặc biệt cẩn trọng với output unescaped tags như `<%- ... %>` nếu dữ liệu là filename từ user.
+`<%= ... %>` applies EJS escaping for basic HTML output. Exercise extreme caution with unescaped output tags like `<%- ... %>` if the data is a user-supplied filename.
 
-Một anti-pattern:
+An anti-pattern:
 
 ```javascript
 const ejs = require("ejs");
 
 function previewUnsafe(originalFilename) {
-  const source = "<p>Tên: " + originalFilename + "</p>";
+  const source = "<p>Name: " + originalFilename + "</p>";
   return ejs.render(source, {});
 }
 ```
 
-Đây là lỗi **source/data separation**: filename thành một phần của template source. Dù có chặn `../` thì source vẫn có thể chứa template syntax.
+This violates **source/data separation**: the filename becomes part of the template source. Even if `../` is blocked, the source can still carry template syntax.
 
-Mẫu đúng: dùng file EJS tin cậy rồi truyền `originalFilename` như một local. Nếu cần render từ string, source phải là constant, còn filename nằm trong data object.
+Proper pattern: use a trusted EJS file and pass `originalFilename` as a local. If rendering from a string is necessary, the source must be a constant while the filename resides in the data object.
 
-## 27. Node.js/Nunjucks: lựa chọn template theo key đã duyệt
+## 27. Node.js/Nunjucks: selecting templates by approved key
 
-Nunjucks cho phép load templates, render files và render strings. Hãy tách ba thao tác:
+Nunjucks supports loading templates, rendering files, and rendering strings. Keep those three separate:
 
 ```javascript
 const nunjucks = require("nunjucks");
@@ -844,19 +844,19 @@ function renderDocument(viewId, filename) {
 }
 ```
 
-Điểm bảo vệ:
+Safeguards:
 
-- `VIEWS` là object server-owned; `hasOwnProperty` tránh lookup qua prototype.
-- `env.render` chỉ nhận template name từ registry.
-- `filename` là data, không phải template source.
-- `autoescape: true` phù hợp khi output là HTML; không thay URI/CSS/JavaScript context policies.
-- `nunjucks.configure`/loader roots phải được triển khai trên path **read-only** và phù hợp môi trường.
+- `VIEWS` is server-owned; `hasOwnProperty` prevents prototype-chain lookups.
+- `env.render` accepts only template names from the registry.
+- `filename` is data, not template source.
+- `autoescape: true` fits HTML output; it does not replace URI/CSS/JavaScript context policies.
+- `nunjucks.configure`/loader roots must be deployed on **read-only** paths appropriate to the environment.
 
-Tránh `env.render(req.query.template, req.query)` hoặc `env.renderString(req.query.filename, ...)` trừ khi sản phẩm thực sự là **template editor có sandbox và phân quyền riêng**.
+Avoid `env.render(req.query.template, req.query)` or `env.renderString(req.query.filename, ...)` unless the product is genuinely a **sandboxed template editor with dedicated authorization**.
 
-## 28. File extension của template không phải detector bảo mật
+## 28. Template file extensions are not security detectors
 
-Template files có thể có suffix:
+Template files can have suffixes such as:
 
 ```text
 .html
@@ -869,28 +869,28 @@ Template files có thể có suffix:
 .thymeleaf
 ```
 
-Không nên chỉ kiểm tra:
+Do not merely check:
 
 ```javascript
 if (userTemplateName.endsWith(".html")) {
-  // Cho nạp.
+  // Allow loading.
 }
 ```
 
-Tại sao?
+Why?
 
-- Extension không xác định ownership/trust.
-- Một path `secret.html` vẫn có thể nằm trong template search root nhưng không được phép render cho user.
-- Symlink hoặc loader alias có thể trỏ tới template khác.
-- Compile source của một `.html` vẫn có thể xử lý expressions tùy engine.
-- Template engine mode và autoescape không nhất thiết chỉ dựa vào extension do user gửi.
-- Nội dung template không trở thành an toàn nếu tên đuôi hợp lệ.
+- Extensions do not establish ownership/trust.
+- A path `secret.html` can still live inside the template search root yet remain unauthorized for the user.
+- Symlinks or loader aliases can point to another template.
+- Compiling source of an `.html` file can still evaluate expressions depending on the engine.
+- Template engine modes and autoescaping do not depend solely on a user-supplied extension.
+- Template contents do not become safe merely because the suffix is valid.
 
-**Server registry + filesystem ownership + output context** quan trọng hơn việc chỉ kiểm tra đuôi file.
+**Server registries + filesystem ownership + output context** matter far more than checking suffixes.
 
-## 29. Jinja2 FileSystemLoader: cố định root và quản lý namespace
+## 29. Jinja2 FileSystemLoader: fixed root and namespace management
 
-Jinja2 có thể nạp template từ `FileSystemLoader`. Ví dụ:
+Jinja2 can load templates via `FileSystemLoader`. Example:
 
 ```python
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -915,29 +915,29 @@ def render_view(view_id, context):
     return env.get_template(template_name).render(**context)
 ```
 
-Jinja2 loaders có những kiểm tra riêng đối với path components; không nên mô tả chúng như `open(ROOT / rawName)` thuần túy.
+Jinja2 loaders apply their own checks to path components; do not describe them as a naive `open(ROOT / rawName)`.
 
-Tuy nhiên, **đừng dựa vào loader để thực thi authorization**:
+However, **never rely on the loader to enforce authorization**:
 
-- Nó không biết user được xem loại tài liệu nào.
-- Có thể có templates nội bộ trong cùng search root.
-- Một custom loader có thể có semantics khác.
-- Include/extends/import có thể truy cập template khác trong namespace được loader cho phép.
-- Search roots có thể thay đổi qua deployment; cần review/kiểm thử.
-- Nếu templates có user-writable sources, cần mô hình tin cậy và sandbox riêng.
+- It does not know which document types a user may view.
+- Internal templates may coexist inside the same search root.
+- Custom loaders can have different semantics.
+- `include`/`extends`/`import` can reach other templates within the loader-permitted namespace.
+- Search roots can change across deployments; review and test them.
+- If templates include user-writable sources, a separate trust model and sandbox are required.
 
-Với chức năng thông thường, template source phải thuộc **ứng dụng và được kiểm soát phiên bản**, không phải metadata upload.
+For ordinary features, template sources must belong to the **application under version control**, not upload metadata.
 
-## 30. Python/Jinja2: đừng tin custom loader hoặc dynamic include
+## 30. Python/Jinja2: never trust custom loaders or dynamic includes
 
-Một số hệ thống sử dụng nhiều loader:
+Some systems use multiple loaders:
 
-- `FileSystemLoader` cho templates trên đĩa.
-- `PackageLoader` cho templates đóng gói trong package.
-- `ChoiceLoader`/`PrefixLoader` cho nhiều namespaces.
-- Custom loader đọc từ database, object storage hoặc service ngoài.
+- `FileSystemLoader` for on-disk templates.
+- `PackageLoader` for package-bundled templates.
+- `ChoiceLoader`/`PrefixLoader` for multiple namespaces.
+- Custom loaders reading from databases, object storage, or external services.
 
-Khi filename hoặc `templateName` do user điều khiển, loader có thể trở thành **capability boundary**:
+When filenames or `templateName` are user-controlled, the loader becomes a **capability boundary**:
 
 ```text
 User-controlled templateName
@@ -954,23 +954,23 @@ User-controlled templateName
          Jinja2 engine
 ```
 
-Cách kiểm soát:
+Controls:
 
-1. Registry xác định **template source nào** được dùng cho từng feature.
-2. Custom loader không được tự fallback sang nơi user-writable nếu primary lookup thất bại.
-3. Tách environment/loader của **trusted templates** khỏi hệ **user-authored templates**.
-4. Dynamic `include`/`extends` phải đi qua template names đã duyệt.
-5. Không cấp object/context có quyền cao cho user-authored templates.
-6. Giới hạn render size/time/loops nếu cho phép template editing như một tính năng.
-7. Test resolver behavior khi template ID không tồn tại, sai namespace hoặc trùng tên.
+1. A registry determines **which template source** each feature uses.
+2. Custom loaders must never fall back to user-writable locations when primary lookup fails.
+3. Isolate environments/loaders for **trusted templates** from **user-authored templates**.
+4. Dynamic `include`/`extends` must pass through approved template names.
+5. Never expose privileged objects/contexts to user-authored templates.
+6. Bound render size/time/loops if template editing is an intended feature.
+7. Test resolver behavior when template IDs are missing, cross-namespace, or colliding.
 
-**Template loader là một subsystem có quyền**, không phải một hàm path join vô hại.
+**A template loader is a privileged subsystem**, not a harmless path-join helper.
 
-## 31. Django: template name phải được chọn từ policy
+## 31. Django: template names must be policy-selected
 
-Django có API `render(request, template_name, context)`, nơi `template_name` xác định template sẽ dùng. Không nên đưa raw file metadata vào tham số này.
+Django provides `render(request, template_name, context)`, where `template_name` chooses the template to use. Never pass raw file metadata into this parameter.
 
-Ví dụ:
+Example:
 
 ```python
 from django.http import HttpResponseBadRequest
@@ -982,7 +982,7 @@ VIEWS = {
 }
 
 def document_view(request, document_id):
-    # Phải kiểm tra user/tenant/document permissions.
+    # Must verify user/tenant/document permissions.
     document = get_authorized_document(
         request.user, document_id
     )
@@ -999,53 +999,53 @@ def document_view(request, document_id):
     })
 ```
 
-Lợi ích:
+Benefits:
 
-- `template_name` chỉ nằm trong registry phía server.
-- `filename` là context data để hiển thị, không là template source.
-- Django templates thông thường có autoescaping khi render HTML; không dùng filter đánh dấu safe cho filename tùy ý.
-- `get_authorized_document` phải thực thi authorization, không chỉ kiểm tra tài liệu có tồn tại.
-- Không dùng `request.GET.get("template")` rồi truyền nguyên vào `render`.
-- Không cho người dùng chỉ định arbitrary template backend/loader bằng tên file.
+- `template_name` comes strictly from a server-side registry.
+- `filename` is display context data, not template source.
+- Standard Django templates autoescape HTML renders; never apply `safe` filters to arbitrary filenames.
+- `get_authorized_document` must enforce authorization, not merely check existence.
+- Never pass `request.GET.get("template")` straight to `render`.
+- Never let users select arbitrary template backends/loaders via filenames.
 
-Nếu ứng dụng có nhiều tenant hoặc site themes, mỗi tenant vẫn phải bị giới hạn trong **tập template đã phê duyệt theo entitlement**, không phải được cung cấp path string.
+If multi-tenant apps or site themes exist, each tenant must stay confined to its **entitled set of approved templates**, never supplying arbitrary path strings.
 
-## 32. Django: dynamic include, filters và autoescape
+## 32. Django: dynamic includes, filters, and autoescaping
 
-Trong template Django, một biến có thể được dùng để chọn partial:
+In Django templates, a variable can choose a partial:
 
 ```django
 {% include include_name %}
 ```
 
-Cách viết đó đáng review nếu `include_name` đến từ request/file metadata. Một partial hợp lệ về path có thể hiển thị nội dung không đúng quyền hoặc sử dụng helpers ngoài mục đích.
+This requires review if `include_name` comes from request/file metadata. Even a path-valid partial might expose unauthorized content or invoke unintended helpers.
 
-Thiết kế thay thế:
+Alternative design:
 
 ```django
 {% include "partials/document_metadata.html" %}
 ```
 
-Nếu sản phẩm phải chọn partial theo loại tài liệu, controller tạo `include_name` từ registry constant đã qua kiểm tra, **không từ raw original filename**.
+If partials must vary by document type, the controller derives `include_name` from a verified constant registry, **never from raw original filenames**.
 
-Về output:
+For output:
 
 ```django
-<p>Tên file: {{ filename }}</p>
+<p>Filename: {{ filename }}</p>
 ```
 
-Django autoescape ở ngữ cảnh HTML cơ bản giúp ngăn markup từ filename được hiểu như HTML. Tuy nhiên:
+Django autoescaping in basic HTML contexts prevents markup in filenames from being parsed as HTML. Still:
 
-- Dùng `safe` không đúng lúc có thể bỏ qua escaping.
-- Output trong `href` vẫn cần URL scheme/origin policy.
-- JS/CSS inline có parser riêng; HTML escaping không bảo đảm đúng mọi context.
-- Template user-editable phải có **mô hình tin cậy** riêng, không được tự động gọi “an toàn vì Django”.
+- Misusing `safe` bypasses escaping.
+- Outputs in `href` still require URL scheme/origin policies.
+- Inline JS/CSS have distinct parsers; HTML escaping does not cover every context.
+- User-editable templates require their own **trust model**, never assuming "safe because it's Django."
 
-## 33. Java/Spring MVC + Thymeleaf: view name là quyết định server
+## 33. Java/Spring MVC + Thymeleaf: view names are a server decision
 
-Trong Spring MVC, một controller có thể trả về **view name** để hệ thống resolve template, tùy cấu hình ViewResolver.
+In Spring MVC, controllers return a **view name** resolved by the configured `ViewResolver`.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
 @GetMapping("/document/preview")
@@ -1055,19 +1055,19 @@ public String preview(
 
     model.addAttribute("filename", filename);
 
-    // Không dùng filename từ request để chọn view.
+    // Do not use request filename to choose the view.
     return "documents/" + filename;
 }
 ```
 
-Vấn đề:
+Issues:
 
-- `filename` ảnh hưởng lựa chọn view/template.
-- ViewResolver prefix/suffix có thể biến tên view thành path ngoài dự kiến hoặc mapping sai.
-- Tùy engine/version, view names có cú pháp đặc biệt; nguy cơ khác với path traversal thuần.
-- Một view hợp lệ nhưng nhạy cảm cũng không tự được phân quyền.
+- `filename` influences view/template selection.
+- ViewResolver prefix/suffix configuration can map view names to unintended paths or wrong views.
+- Depending on engine/version, view names carry special syntax; risks go beyond pure path traversal.
+- Even a valid sensitive view is not automatically authorized.
 
-Cách tốt hơn là controller trả tên view cố định:
+Prefer returning a fixed view name from the controller:
 
 ```java
 @GetMapping("/documents/{id}/preview")
@@ -1089,61 +1089,61 @@ public String previewDocument(
 }
 ```
 
-Snippet giả định một `Document` và service `documents` đã được định nghĩa, cùng security middleware thực tế.
+This snippet assumes defined `Document`, `documents` service, and active security middleware.
 
-Trong template Thymeleaf:
-
-```html
-<p th:text="${filename}">Tên file</p>
-```
-
-`th:text` dùng cho text output có escaping theo engine; không chuyển raw filename thành template expression hoặc dynamic template name.
-
-**Tránh nối input vào view/template expression**. Những cơ chế expression preprocessing, dynamic fragments và SpEL/OGNL có chính sách riêng theo engine/version; cần review kỹ khi user-controlled data có thể đi vào **expression source**.
-
-## 34. Java/Thymeleaf: text data khác expression source
-
-Một template đáng tin có thể dùng:
+In the Thymeleaf template:
 
 ```html
-<p th:text="${filename}">Tên</p>
+<p th:text="${filename}">Filename</p>
 ```
 
-Ở đây `filename` là **biến trong model**.
+`th:text` emits text escaped by the engine; never turn raw filenames into template expressions or dynamic template names.
 
-Một anti-pattern ở lớp ứng dụng là tự xây template markup:
+**Avoid concatenating input into view/template expressions.** Expression preprocessing, dynamic fragments, and SpEL/OGNL have engine/version-specific rules; audit carefully wherever user-controlled data could enter **expression source**.
+
+## 34. Java/Thymeleaf: text data vs. expression source
+
+A trusted template can use:
+
+```html
+<p th:text="${filename}">Name</p>
+```
+
+Here `filename` is a **model attribute**.
+
+An application-layer anti-pattern is building template markup dynamically:
 
 ```java
-// Cần review: user input trở thành source markup/expression.
+// Needs review: user input becomes markup/expression source.
 String templateSource =
     "<p th:text=\"...\">" + originalFilename + "</p>";
 ```
 
-Nếu source động đó được nạp vào template engine và có cú pháp đặc biệt, data/source boundary có thể bị phá. Không nên khẳng định chỉ đoạn string concatenation là đã thực thi code; phải có **bước compile/render như template source**.
+If that dynamic source is fed into the template engine and carries special syntax, the data/source boundary breaks. Do not claim string concatenation alone executes code; an actual **compile/render step as template source** must occur.
 
-Phòng vệ:
+Defenses:
 
-- Chọn view do server định.
-- Model attributes chứa dữ liệu.
-- Không cho caller chọn raw template expressions, names hoặc includes.
-- Tối thiểu hóa helpers/beans/capabilities exposed cho template engine.
-- Dùng `th:text` cho text, tránh `th:utext` cho dữ liệu người dùng trừ khi đã có policy HTML sanitization rõ.
-- Test cả path của controller và nội dung HTML output.
+- Server decides view names.
+- Model attributes hold data.
+- Never let callers pick raw template expressions, names, or includes.
+- Minimize helpers/beans/capabilities exposed to the template engine.
+- Use `th:text` for text; avoid `th:utext` for user data unless an explicit HTML sanitization policy exists.
+- Test both controller view selection and rendered HTML output.
 
-## 35. Handlebars/Mustache: template source phải là mã tin cậy
+## 35. Handlebars/Mustache: template source must be trusted code
 
-Các engine logic-light như Handlebars/Mustache vẫn có phân biệt:
+Even logic-light engines like Handlebars/Mustache distinguish:
 
-- **Compile source:** parse syntax template.
-- **Render context:** thay placeholders bằng dữ liệu.
+- **Compile source:** parsing template syntax.
+- **Render context:** substituting placeholders with data.
 
-Một ví dụ Handlebars:
+Handlebars example:
 
 ```javascript
 const Handlebars = require("handlebars");
 
 const safeTemplate = Handlebars.compile(
-  "<p>Tên file: {{filename}}</p>"
+  "<p>Filename: {{filename}}</p>"
 );
 
 function renderFilename(name) {
@@ -1151,34 +1151,34 @@ function renderFilename(name) {
 }
 ```
 
-Với cơ chế escaping thông thường của Handlebars, `{{filename}}` được render thành text escaped cho HTML.
+With standard Handlebars escaping, `{{filename}}` renders as HTML-escaped text.
 
-Điểm tránh:
+Pitfalls to avoid:
 
-- Không compile `name` như template source.
-- Không xây source bằng cách nối text chưa tin cậy.
-- Cẩn trọng với output không escape như **triple braces**, `SafeString` hoặc helpers trả markup.
-- Helpers/partials do developer tạo có thể truy cập tài nguyên hoặc làm side effects; giới hạn quyền tương ứng.
-- Filename trong URL/JS/CSS cần context-specific policy, không chỉ HTML escaping mặc định.
+- Never compile `name` as template source.
+- Never build template source by concatenating untrusted text.
+- Be cautious with unescaped output like **triple braces**, `SafeString`, or helpers returning raw markup.
+- Developer-authored helpers/partials can access resources or cause side effects; scope their capabilities appropriately.
+- Filenames inside URLs/JS/CSS need context-specific policies, not just default HTML escaping.
 
-Một template engine ít tính năng hơn có thể giảm blast radius, nhưng không thay security review ở **template lookup, output và business authorization**.
+A less expressive template engine reduces blast radius, yet never replaces security review of **template lookup, output rendering, and business authorization**.
 
-## 36. Locale và theme: chọn biến thể theo enum thay vì nối path tùy ý
+## 36. Locale and theme: choose variants by enum instead of arbitrary path joins
 
-Một ứng dụng có thể có hai chiều:
+An application may have two dimensions:
 
 ```text
 locale: vi | en
 theme: light | dark
 ```
 
-Không nên xây:
+Do not build:
 
 ```text
 templates/<raw-locale>/<raw-theme>/<filename>.html
 ```
 
-Thiết kế registry với tổ hợp được phép:
+Design a registry of permitted combinations:
 
 ```python
 VIEWS = {
@@ -1195,20 +1195,20 @@ def select_page(locale, theme):
         raise ValueError("Unsupported page variant") from None
 ```
 
-Nếu phải chọn theo **nhiều chiều** như tenant, documentType, channel, version:
+When selecting across **multiple dimensions** such as tenant, documentType, channel, and version:
 
-1. Validate mỗi chiều theo schema.
-2. Check permission/entitlement của tenant.
-3. Resolve tuple thành một **cấu hình hằng có version**.
-4. Không tự tìm template path khi tuple không tồn tại.
-5. Fallback về template mặc định **được server quyết định**, không raw string.
-6. Có test tất cả tổ hợp hợp lệ và bị cấm.
+1. Validate each dimension against a schema.
+2. Verify tenant permissions/entitlements.
+3. Resolve the tuple to a **versioned constant configuration**.
+4. Never fall back to probing template paths when a tuple is missing.
+5. Fall back only to a **server-selected** default template, never a raw string.
+6. Test all permitted and forbidden combinations.
 
-**Nhiều lựa chọn không buộc hệ thống phải nhận arbitrary file path.**
+**Multiple options do not force the system to accept arbitrary file paths.**
 
-## 37. Template name không phải URL và cũng không phải storage object key
+## 37. Template names are neither URLs nor storage object keys
 
-Các chuỗi sau trông giống nhau nhưng do các resolver khác nhau xử lý:
+The following strings look similar yet are processed by different resolvers:
 
 ```text
 Template name:  files/preview.html
@@ -1217,27 +1217,27 @@ Storage key:    tenant_5/docs/42
 Filesystem:     /srv/app/templates/files/preview.html
 ```
 
-Không được dùng một validator "trông như path hợp lệ" làm chứng nhận đủ cho mọi sink.
+Never treat one validator checking "looks like a valid path" as sufficient across every sink.
 
-- URL path cần routing, path segment encoding và authorization.
-- Storage key cần object namespace và bucket authorization.
-- Filesystem path cần confinement/symlink/TOCTOU policy.
-- Template name cần **template registry, loader policy và quyền render**.
-- Download filename cần MIME/HTTP `Content-Disposition` encoding, không phải template path.
+- URL paths need routing, path-segment encoding, and authorization.
+- Storage keys need object namespaces and bucket authorization.
+- Filesystem paths need confinement/symlink/TOCTOU policies.
+- Template names need **template registries, loader policies, and render permissions**.
+- Download filenames need MIME/HTTP `Content-Disposition` encoding, not template paths.
 
-Sử dụng **kiểu dữ liệu khác nhau** ở codebase (ví dụ `TemplateId`, `DocumentId`, `StorageKey`, `DisplayFilename`) làm giảm khả năng vô tình truyền một raw string sang sink sai.
+Using **distinct types** in the codebase (e.g., `TemplateId`, `DocumentId`, `StorageKey`, `DisplayFilename`) reduces the chance of accidentally passing a raw string into the wrong sink.
 
-## 38. Phân biệt output filename với input template selection
+## 38. Distinguish output filenames from input template selection
 
-Một workflow xuất báo cáo có thể:
+A report export workflow may:
 
-1. Chọn template `invoice.html`.
-2. Render báo cáo thành PDF.
-3. Đặt tên file tải về `Hoa_don_42.pdf`.
+1. Pick template `invoice.html`.
+2. Render the report to PDF.
+3. Name the downloaded file `Hoa_don_42.pdf`.
 
-**Input template** và **output filename** là hai quyết định tách biệt.
+**Input template** and **output filename** are two separate decisions.
 
-Mẫu tốt:
+Good pattern:
 
 ```text
 Authorized document type
@@ -1255,171 +1255,171 @@ Server-assigned output filename
 Content-Disposition filename*
 ```
 
-Không nên để một tên output do user nhập khiến renderer **chọn template** hoặc **ghi file** theo arbitrary path.
+Never let a user-supplied output name cause the renderer to **choose templates** or **write files** to arbitrary paths.
 
-Ngay cả khi user được đặt tên tệp sau khi export, server vẫn phải:
+Even when users can name an exported file, the server must still:
 
-- Không ghi file đè lên path tùy ý.
-- Có output filename policy.
-- Dùng storage key do server quyết định.
-- Dùng serializer cho HTTP download header.
-- Kiểm tra quyền với nội dung export.
-- Giới hạn PDF rendering resources.
+- Prevent overwriting arbitrary paths.
+- Enforce an output filename policy.
+- Use server-chosen storage keys.
+- Use a serializer for HTTP download headers.
+- Verify permissions on exported contents.
+- Bound PDF rendering resources.
 
-## 39. Quản lý filename gốc khi tải xuống
+## 39. Managing original filenames during download
 
-Tên file từ upload có thể chứa Unicode và khoảng trắng. Khi gửi file xuống browser, không nên nối trực tiếp:
+Uploaded filenames can hold Unicode and spaces. When sending files to browsers, never concatenate directly:
 
 ```text
 Content-Disposition: attachment; filename="<raw filename>"
 ```
 
-bằng HTTP header string thủ công.
+using manual HTTP header strings.
 
-Thay vào đó:
+Instead:
 
-- Lấy tên hiển thị đã qua **metadata validation**.
-- Nếu cần, server chọn extension dựa vào loại nội dung thực.
-- Dùng header serializer/framework API chuyên dụng; với Unicode, cơ chế `filename*` có cú pháp riêng.
-- Từ chối control characters/length bất thường và path separators khi dùng như filename đơn giản.
-- Không dùng filename để chọn file cần tải; dùng **document ID đã xác thực quyền**.
-- Không tự nhận HTTP header escaping là đủ cho HTML/template source context.
+- Retrieve a display name that passed **metadata validation**.
+- When needed, have the server pick the extension from actual content type.
+- Use a dedicated header serializer/framework API; for Unicode, `filename*` has its own syntax.
+- Reject control characters/abnormal lengths and path separators when treated as a simple filename.
+- Never use the filename to select the file to download; use an **authorized document ID**.
+- Never treat HTTP header escaping as sufficient for HTML/template source contexts.
 
-**Template từ filename** thường đi cùng tính năng download/preview. Phải bảo vệ **cả đường render và đường trả file**.
+**Templates from filenames** frequently accompany download/preview features. Defend **both the rendering path and the file-serving path**.
 
-## 40. Filename trong HTML attribute hoặc URL
+## 40. Filenames in HTML attributes or URLs
 
-Một template HTML có thể đặt filename ở một thuộc tính:
+An HTML template might place a filename or link inside an attribute:
 
 ```html
-<a href="/downloads/42">Tải tài liệu</a>
+<a href="/downloads/42">Download document</a>
 ```
 
-Đây là mẫu tốt hơn việc tự nối filename thô vào URL:
+This is better than concatenating raw filenames into URLs:
 
 ```text
 href = "/downloads/" + originalFilename
 ```
 
-Khi một value phải đi vào URL:
+When a value must enter a URL:
 
-1. Ưu tiên **resource ID** đã được server cấp.
-2. Nếu bắt buộc dùng filename làm path segment, encode đúng **URL path component**; không cho nó quyết định route/host.
-3. Kiểm tra permission ở endpoint tải xuống.
-4. Với external URLs, kiểm tra scheme/origin/path/redirect policy.
-5. Dùng HTML attribute escaping đúng context khi render.
-6. Không tin extension làm MIME type/active content policy.
+1. Prefer a server-issued **resource ID**.
+2. If a filename must appear as a path segment, encode the **URL path component** properly; never let it alter routes/hosts.
+3. Enforce permissions on the download endpoint.
+4. For external URLs, enforce scheme/origin/path/redirect policies.
+5. Apply proper HTML attribute escaping when rendering.
+6. Never trust extensions for MIME/active-content policies.
 
-**HTML escaping không đủ để kiểm soát URL scheme**; tương tự URL encoding không ngăn template source injection nếu filename bị compile làm template code.
+**HTML escaping does not control URL schemes**; likewise, URL encoding does not prevent template source injection if a filename is compiled as template code.
 
-## 41. Filename trong JavaScript/CSS: nhiều parser nối tiếp nhau
+## 41. Filenames in JavaScript/CSS: chained parsers
 
-Một filename có thể được render vào inline JavaScript:
+A filename can be rendered into inline JavaScript:
 
 ```html
 <script>
-  // Sai hướng nếu nối raw filename trực tiếp vào JS source.
+  // Wrong direction if raw filename is concatenated straight into JS source.
 </script>
 ```
 
-Hoặc đi vào CSS `url()`. Những sink này có parser khác với HTML text context.
+or enter CSS `url()`. These sinks use parsers distinct from the HTML text context.
 
-Phòng vệ:
+Defenses:
 
-- Tránh tạo inline scripts từ filename; dùng JSON serialization vào thẻ chứa dữ liệu với bảo vệ embedding phù hợp, hoặc `data-*`/DOM APIs và đọc như text.
-- Với JavaScript, dùng framework binding và DOM safe sinks như `textContent`.
-- Với CSS, không nối filename thành raw CSS source; dùng asset ID/allowlist hoặc typed style property với resource URL policy.
-- Với `<img src>`, URL cần nguồn được duyệt; file upload không tự được phép trở thành arbitrary resource URL.
-- Nếu dữ liệu được đưa qua **nhiều parser** (template → HTML → JS), phải giữ đúng encoding/serialization ở **mỗi ranh giới**.
+- Avoid generating inline scripts from filenames; serialize JSON into a safely embedded data element, or use `data-*`/DOM APIs and read as text.
+- In JavaScript, use framework binding and safe DOM sinks like `textContent`.
+- In CSS, never concatenate filenames into raw CSS source; use asset IDs/allowlists or typed style properties with resource URL policies.
+- For `<img src>`, URLs need approved origins; uploaded files must not automatically become arbitrary resource URLs.
+- When data crosses **multiple parsers** (template → HTML → JS), preserve proper encoding/serialization at **every boundary**.
 
-**Không dùng một hàm `escapeFilename` áp cho tất cả HTML, JavaScript, CSS, URL, SQL và shell.**
+**Never apply one `escapeFilename` function across HTML, JavaScript, CSS, URL, SQL, and shell.**
 
-## 42. Template sandbox không thay việc giữ source tin cậy
+## 42. Template sandboxes do not replace keeping source trusted
 
-Một số template engines có sandbox mode, restricted environment hoặc expression limits. Chúng có thể giảm khả năng truy cập object/method/tài nguyên.
+Some template engines offer sandbox modes, restricted environments, or expression limits. These can curb access to objects/methods/resources.
 
-Tuy nhiên:
+However:
 
-- Template source do attacker kiểm soát vẫn có thể làm hỏng output, tốn CPU/memory hoặc đọc những data exposed trong context.
-- Sandbox có scope và lịch sử thay đổi theo phiên bản/thư viện.
-- Custom helpers/extensions có thể mở capability ngoài sandbox tưởng tượng.
-- Một template được chọn sai vẫn có thể hiển thị data nhạy cảm dù không có code execution.
-- Không có sandbox nào thay authorization đối với document/tenant.
-- Một template engine có ít tính năng vẫn có thể có loops/partials gây tài nguyên không giới hạn.
+- Attacker-controlled template source can still corrupt output, exhaust CPU/memory, or read data exposed in context.
+- Sandboxes have scope limits and change history across versions/libraries.
+- Custom helpers/extensions can open capabilities beyond sandbox expectations.
+- Selecting the wrong template can still disclose sensitive data even without code execution.
+- No sandbox replaces document/tenant authorization.
+- Even minimal template engines can allow loops/partials causing unbounded resource usage.
 
-Nếu sản phẩm thực sự là **template editor cho user**, phải thiết kế như **một tính năng chạy chương trình hạn chế**: permission model riêng, sandbox, worker isolation, quotas, template review/versioning và tests.
+If a product genuinely provides a **user template editor**, design it as a **restricted code-execution feature**: separate permission model, sandbox, worker isolation, quotas, template review/versioning, and tests.
 
-Nếu sản phẩm chỉ muốn **hiển thị filename**, **không compile user content thành template** là giải pháp đơn giản và đúng hơn nhiều.
+If a product merely wants to **display a filename**, **never compiling user content as templates** is vastly simpler and more secure.
 
-## 43. Templates trong database hoặc object storage
+## 43. Templates in databases or object storage
 
-Một số ứng dụng lưu template source trong database:
+Some apps store template source in a database:
 
 ```text
 tenant_template_id -> template source
 ```
 
-Không nên đánh đồng việc lưu source trong DB với **trusted source**. Quyền sửa một record có thể tương đương quyền thay đổi logic render.
+Never equate storing source in a DB with **trusted source**. Write permission on that record can equal permission to alter rendering logic.
 
-Cần phân biệt:
+Distinguish:
 
-- **System templates:** được review, deploy từ repository/package.
-- **Partner/tenant templates:** nội dung do tổ chức khác quản lý; quyền bị giới hạn.
-- **User-authored templates:** cần sandbox và môi trường an toàn nếu được phép compile.
-- **Uploaded filenames:** chỉ metadata, không có quyền định nghĩa template code.
+- **System templates:** reviewed and deployed from repository/packages.
+- **Partner/tenant templates:** content managed by external organizations with restricted permissions.
+- **User-authored templates:** require sandboxing and safe execution environments if compilation is allowed.
+- **Uploaded filenames:** metadata only, lacking authority to define template code.
 
-Thiết kế:
+Design:
 
-1. Lưu template ID/version/source owner.
-2. Kiểm tra quyền edit/publish/use riêng.
-3. Ký hoặc kiểm tra integrity theo workflow nếu cần.
-4. Không fallback từ system template sang user-writable template chỉ vì trùng tên.
-5. Có limits, cache isolation và audit thay đổi.
-6. Không cho template import/include arbitrary file/URL.
-7. Chỉ expose dữ liệu/context cần thiết.
+1. Track template ID/version/source owner.
+2. Enforce edit/publish/use permissions separately.
+3. Sign or verify integrity per workflow if needed.
+4. Never fall back from a system template to a user-writable template on name collision.
+5. Enforce limits, cache isolation, and change auditing.
+6. Disallow templates from importing/including arbitrary files/URLs.
+7. Expose only necessary data/context.
 
-Một truy vấn SQL được parameterize để tải template **không chứng minh template source là đáng tin khi được engine compile**.
+A parameterized SQL query loading a template **does not prove the template source is safe when compiled by the engine**.
 
-## 44. Template cache và multi-tenant isolation
+## 44. Template caches and multi-tenant isolation
 
-Nhiều template engines cache compiled templates theo **template name** hoặc loader key.
+Many template engines cache compiled templates by **template name** or loader key.
 
-Nếu ứng dụng cho user điều khiển raw name hoặc tạo template source từ filename, có thể gặp:
+If an app lets users control raw names or builds template source from filenames, issues arise:
 
-- Quá nhiều cache entries, tốn memory.
-- Cache key collisions giữa tenants.
-- Render nhầm source thuộc tenant khác nếu key không đủ scope.
-- Thay template trên đĩa nhưng cache chưa invalidated theo quy định.
-- User-writable template shadowing system template.
-- Log/metrics nhiều keys không chuẩn.
-- Khó audit template nào thực sự được chạy.
+- Excessive cache entries exhausting memory.
+- Cache key collisions across tenants.
+- Rendering another tenant's source if keys lack tenant scoping.
+- On-disk templates updated while caches remain stale.
+- User-writable templates shadowing system templates.
+- Non-standard keys polluting logs/metrics.
+- Difficulty auditing which template actually ran.
 
-Phòng vệ:
+Defenses:
 
-- Registry template names cố định cho system templates.
-- Với tenant templates, keys phải chứa **tenant identity + template version** theo kiến trúc.
-- Không dùng raw original filename làm cache key toàn hệ thống.
-- Đặt cache bounds/eviction theo workload.
-- Không reuse context/compiled template sai quyền.
-- Thử negative cases cho hai tenants cùng có tên hiển thị giống nhau.
+- Fixed registry template names for system templates.
+- For tenant templates, keys must include **tenant identity + template version** per architecture.
+- Never use raw original filenames as global cache keys.
+- Enforce cache bounds/eviction tuned to workloads.
+- Never reuse contexts/compiled templates across permission scopes.
+- Add negative tests for two tenants sharing identical display names.
 
-**Cache đúng không thay renderer authorization.** Nó chỉ giúp giữ mapping giữa đúng template source, phiên bản và context.
+**Proper caching does not replace renderer authorization.** It merely maintains consistency between the exact template source, version, and context.
 
-## 45. Remote loaders và SSRF
+## 45. Remote loaders and SSRF
 
-Một custom template loader có thể nạp template từ URL hoặc object storage. Nếu caller ảnh hưởng URL/path, rủi ro không chỉ là traversal mà còn có thể gồm:
+A custom template loader may fetch templates from URLs or object storage. If callers influence URLs/paths, risks extend beyond traversal to:
 
-- Truy cập mạng ngoài chính sách.
-- Tải nội dung template do bên ngoài kiểm soát.
-- SSRF nếu server tự kết nối tới network addresses do user chọn.
-- Redirect chains vượt allowlist first hop.
-- Tải nội dung lớn hoặc chậm làm nghẽn renderer.
-- Rò rỉ thông tin khi request tự kèm credentials/headers.
+- Out-of-policy network access.
+- Fetching externally controlled template content.
+- SSRF if the server connects to user-chosen network addresses.
+- Redirect chains bypassing first-hop allowlists.
+- Large or slow responses stalling the renderer.
+- Information leakage if requests attach credentials/headers.
 
-Một đường an toàn hơn:
+Safer flow:
 
 ```text
-Template ID từ API
+Template ID from API
        |
        v
 Server-owned registry
@@ -1434,47 +1434,47 @@ No arbitrary URL resolution
 Template engine
 ```
 
-Nếu buộc có remote templates:
+If remote templates are unavoidable:
 
-1. Resolve từ ID có authorization, không arbitrary URL.
-2. Restrict scheme/origin/IP/redirect destinations theo SSRF policy.
-3. Verify integrity/version và owner.
-4. Limit bytes/time/retries.
-5. Isolate sandbox/capabilities của source đó.
-6. Không cấp credentials quá rộng cho loader.
-7. Test network behavior trong harness cô lập.
+1. Resolve from authorized IDs, never arbitrary URLs.
+2. Restrict scheme/origin/IP/redirect targets per SSRF policy.
+3. Verify integrity/version and ownership.
+4. Bound bytes/time/retries.
+5. Isolate the source's sandbox/capabilities.
+6. Never grant overly broad credentials to the loader.
+7. Test network behavior in an isolated harness.
 
-**Không gọi một remote loader an toàn chỉ vì HTTPS**: HTTPS xác thực kết nối tới origin, không chứng minh template source thuộc policy.
+**Never declare a remote loader safe merely because it uses HTTPS**: HTTPS authenticates the transport origin, not whether the template source complies with policy.
 
-## 46. Template rendering và tài nguyên không giới hạn
+## 46. Template rendering and unbounded resources
 
-Ngay cả khi template path được chọn đúng, output pipeline có thể tiêu tốn tài nguyên:
+Even when the right template path is chosen, the output pipeline can exhaust resources:
 
-- Template loops trên list quá dài.
-- Nhiều nested includes/extends.
-- PDF/HTML render với media/assets phức tạp.
-- Cập nhật context từ một file không giới hạn size.
-- Quá nhiều preview requests.
-- Template logic gọi DB/service theo từng item.
-- Regex/formatting trên filename hoặc metadata lớn.
-- Image/XML/SVG parsers chạy trong preview.
+- Template loops over overly long lists.
+- Deeply nested includes/extends.
+- PDF/HTML rendering with complex media/assets.
+- Populating context from an unbounded file.
+- Floods of preview requests.
+- Template logic triggering N+1 DB/service calls per item.
+- Regex/formatting over huge filenames or metadata.
+- Image/XML/SVG parsers invoked during preview.
 
-Phòng vệ:
+Defenses:
 
-- Limits cho input filename/metadata và file bytes.
-- Giới hạn số row/items trong context.
-- Render timeout/worker quotas khi workload đối kháng cao.
-- Tối thiểu hóa template helpers có I/O.
-- Cache có bounds, request rate limits.
-- Tách preview worker khỏi API chính nếu cần.
-- Tắt external resource fetch trong PDF renderer khi không cần, hoặc allowlist chặt.
-- Không cho user sửa system template/partials.
+- Bound input filename/metadata lengths and file bytes.
+- Cap row/item counts in context.
+- Enforce render timeouts/worker quotas for adversarial workloads.
+- Minimize template helpers performing I/O.
+- Bound caches and apply request rate limits.
+- Isolate preview workers from the main API if needed.
+- Disable external resource fetching in PDF renderers unless needed, or enforce strict allowlists.
+- Disallow users from modifying system templates/partials.
 
-**Chọn đúng template là cần, nhưng chưa đủ để chứng minh toàn bộ render pipeline có chi phí và quyền nằm trong ngân sách.**
+**Choosing the right template is necessary, yet insufficient to prove the entire render pipeline stays within cost and permission budgets.**
 
-## 47. Error handling: đừng in raw path hoặc template source
+## 47. Error handling: never print raw paths or template sources
 
-Một loader có thể ném lỗi:
+A loader can raise errors:
 
 ```text
 TemplateNotFound: ...
@@ -1482,87 +1482,87 @@ Permission denied: ...
 SyntaxError in template ...
 ```
 
-Không nên trả public response bao gồm:
+Public responses must not contain:
 
-- Absolute server filesystem path.
-- Toàn bộ template search roots.
-- Template source chứa nội dung nhạy cảm.
-- Object storage credentials/URLs có token.
-- Raw filename chưa escape trong HTML error page.
-- Stack trace và thông tin versions không cần thiết.
+- Absolute server filesystem paths.
+- Full template search roots.
+- Template sources containing sensitive details.
+- Object storage credentials/token-bearing URLs.
+- Unescaped raw filenames inside HTML error pages.
+- Unnecessary stack traces and version strings.
 
-Mẫu response:
+Example response:
 
 ```json
 {
   "error": {
     "code": "INVALID_TEMPLATE_SELECTION",
-    "message": "Không thể hiển thị tài liệu theo lựa chọn này.",
+    "message": "Unable to render document for this selection.",
     "requestId": "opaque-request-id"
   }
 }
 ```
 
-Log nội bộ có thể ghi **request ID, template registry ID, loader ID, resource ID, error class, elapsed time** và kích thước; không cần raw path hoặc file content.
+Internal logs can record **request ID, template registry ID, loader ID, resource ID, error class, elapsed time**, and sizes; raw paths or file contents are unnecessary.
 
-**Error page cũng là template/render sink.** Không chữa traversal rồi lại tạo reflected XSS bằng cách nối filename vào HTML lỗi.
+**Error pages are also template/render sinks.** Do not fix traversal only to introduce reflected XSS by concatenating filenames into error HTML.
 
-## 48. Logging, metrics và điều tra bảo mật
+## 48. Logging, metrics, and security investigation
 
-Một hệ thống review tốt nên quan sát:
+A well-instrumented system tracks:
 
-- Số lần template ID bị reject.
-- Template IDs/versions được sử dụng (không log nội dung/source).
-- Số lần missing template theo deployment.
-- Lỗi access denied/tenant mismatch.
-- Render duration/timeout theo template category.
-- Số lần path-like input bị chặn (dạng metric tổng hợp).
-- Cache hits/misses và mức dùng bộ nhớ.
-- Lỗi chuyển mã Unicode/filename serialization.
-- Tỷ lệ preview/download lỗi sau deploy.
+- Count of rejected template IDs.
+- Template IDs/versions used (without logging source/contents).
+- Missing-template counts per deployment.
+- Access-denied/tenant-mismatch failures.
+- Render duration/timeouts per template category.
+- Blocked path-like inputs (as aggregated metrics).
+- Cache hits/misses and memory consumption.
+- Unicode/filename serialization failures.
+- Post-deploy preview/download error rates.
 
-Tránh:
+Avoid:
 
-- Ghi tên file raw có control characters vào log line plain text.
-- Ghi token hoặc signed URL nguyên vẹn.
-- Đưa raw filename vào một hệ thống tìm kiếm mà không có query binding.
-- Render log dashboard bằng raw HTML.
-- Dùng raw tên file làm metric label có cardinality không giới hạn.
+- Writing raw filenames containing control characters into plain-text log lines.
+- Logging intact tokens or signed URLs.
+- Forwarding raw filenames into search systems without query binding.
+- Rendering log dashboards with raw HTML.
+- Using raw filenames as unbounded-cardinality metric labels.
 
-**Template selection errors có thể là dấu hiệu cấu hình hoặc dấu hiệu request đối kháng**; metrics nên hỗ trợ phân biệt mà không làm rò rỉ dữ liệu cá nhân.
+**Template selection errors can indicate misconfiguration or adversarial probing**; metrics should distinguish them without leaking personal data.
 
-## 49. Ma trận kiểm thử theo trust boundary
+## 49. Trust-boundary test matrix
 
-| Ca kiểm thử | Điểm kiểm soát | Kỳ vọng |
+| Test case | Control point | Expectation |
 |---|---|---|
-| `view=preview` | Template registry | Chỉ chọn template preview |
-| `view=summary` | Template registry | Chỉ chọn summary được phép |
-| `view=missing` | Registry | Reject/fallback constant theo contract |
-| `view=../internal` | Registry | Reject; không gọi loader với raw string |
+| `view=preview` | Template registry | Selects only the preview template |
+| `view=summary` | Template registry | Selects only the permitted summary |
+| `view=missing` | Registry | Reject/constant fallback per contract |
+| `view=../internal` | Registry | Reject; never calls loader with raw string |
 | `view=../../...` | Registry | Reject |
 | `view=/absolute/path` | Registry | Reject |
-| `view` chứa `\` | Registry | Reject |
-| `view` là array/object | Schema | Reject |
-| Filename `report.pdf` | Context data | Hiển thị đúng |
-| Filename chứa `<tag>` | HTML output | Hiển thị như text, không thành element |
-| Filename chứa `{{7*7}}` | Template source boundary | Hiển thị nguyên text, không thành kết quả expression |
-| Filename chứa `../report.pdf` | File metadata | Không ảnh hưởng template selection |
-| Filename Unicode | Output encoding | Hiển thị đúng hoặc reject theo policy |
-| File ID của tenant khác | Authorization | Reject trước render dữ liệu |
-| Upload name trùng template system | Loader isolation | Không shadow template |
-| Symlink trong thư mục upload | Filesystem boundary | Không làm loader nạp file ngoài policy |
-| Multiple loader roots | Loader config | Chỉ namespace dự kiến được chọn |
-| Remote template URL trong input | SSRF/policy | Không fetch |
-| Context có HTML markup | Autoescape | Text escaped đúng context |
-| Export filename có CRLF | Header serializer | Reject/escape theo field-specific API |
-| Render output quá lớn | Resource budget | Bị giới hạn có kiểm soát |
-| Template missing | Error handling | Không lộ server path/source |
+| `view` containing `\` | Registry | Reject |
+| `view` as array/object | Schema | Reject |
+| Filename `report.pdf` | Context data | Displayed accurately |
+| Filename containing `<tag>` | HTML output | Rendered as text, not an element |
+| Filename containing `{{7*7}}` | Template source boundary | Displayed literally, not evaluated |
+| Filename containing `../report.pdf` | File metadata | Does not influence template selection |
+| Unicode filename | Output encoding | Displayed cleanly or rejected per policy |
+| Another tenant's file ID | Authorization | Rejected before rendering data |
+| Upload name matches system template | Loader isolation | Does not shadow system template |
+| Symlink in upload directory | Filesystem boundary | Loader cannot read out-of-policy files |
+| Multiple loader roots | Loader config | Only intended namespace is resolved |
+| Remote template URL in input | SSRF/policy | Not fetched |
+| Context with HTML markup | Autoescape | Text escaped for exact context |
+| Export filename with CRLF | Header serializer | Rejected/escaped via field-specific API |
+| Oversized render output | Resource budget | Bounded cleanly |
+| Missing template | Error handling | No server paths/sources leaked |
 
-**Một HTTP 200 không đủ là oracle.** Cần xác nhận **template thực được dùng, tài nguyên thực đã đọc, context được bind và output an toàn**.
+**HTTP 200 is an insufficient oracle.** Verify the **actual template used, actual resource read, bound context, and safe output**.
 
-## 50. Python pytest: kiểm tra registry không đọc raw view name
+## 50. Python pytest: verifying registry never reads raw view names
 
-Giả định hàm `choose_preview_template` và `PREVIEW_TEMPLATES` từ phần 13:
+Assuming `choose_preview_template` and `PREVIEW_TEMPLATES` from Section 13:
 
 ```python
 import pytest
@@ -1590,9 +1590,9 @@ def test_raw_template_names_not_valid_categories(candidate):
         choose_preview_template(candidate)
 ```
 
-**Điểm cần chú ý:** `FileCategory` là subclass của `str`, nên việc lookup trong dictionary có keys enum có thể tương đương lookup theo string value. Với hàm hiện tại, một string trùng value enum có thể được chấp nhận! Vì vậy test trên nên xác nhận contract **chỉ nhận enum thực**, không tự suy từ annotation type.
+**Important subtlety:** `FileCategory` subclasses `str`, so dictionary lookups with enum keys match string values too. In the current function, a raw string equal to an enum value would be accepted! Therefore tests should verify the contract **accepts only true enum instances**, rather than assuming type annotations enforce runtime types.
 
-Một phiên bản policy chặt hơn:
+A stricter version of the policy:
 
 ```python
 def choose_preview_template(category: FileCategory) -> str:
@@ -1602,11 +1602,11 @@ def choose_preview_template(category: FileCategory) -> str:
     return PREVIEW_TEMPLATES[category]
 ```
 
-Đây là ví dụ quan trọng: **type hints không tự kiểm tra runtime types** trong Python, và `str, Enum` có semantics equality/hash phù hợp với string. Nếu nghiệp vụ cần chỉ enum trusted, phải kiểm tra/convert rõ tại boundary.
+This is a valuable lesson: **type hints do not enforce runtime types** in Python, and `(str, Enum)` inherits string equality/hashing. When business logic requires a trusted enum only, check/convert explicitly at the boundary.
 
-## 51. JavaScript unit tests: template ID không thể chọn path
+## 51. JavaScript unit tests: template IDs cannot select paths
 
-Giả định ta xuất `VIEWS` và hàm `selectTemplate`:
+Assuming `VIEWS` and `selectTemplate` are exported:
 
 ```javascript
 const VIEWS = Object.freeze({
@@ -1623,7 +1623,7 @@ function selectTemplate(candidate) {
 }
 ```
 
-Dùng Node test runner:
+Using the Node test runner:
 
 ```javascript
 const test = require("node:test");
@@ -1648,11 +1648,11 @@ test("raw filenames/paths cannot become template names", () => {
 });
 ```
 
-Test này xác nhận source-to-registry boundary. Integration test vẫn cần chứng minh controller **thực sự gọi `selectTemplate`**, không có nhánh `res.render(req.query.template)` còn sót.
+This verifies the source-to-registry boundary. Integration tests are still needed to prove the controller **actually invokes `selectTemplate`**, with no leftover `res.render(req.query.template)` branch.
 
-## 52. Kiểm thử source/data separation: filename không được compile
+## 52. Testing source/data separation: filenames are never compiled
 
-Một testcase minh họa Jinja2, chạy trong môi trường test offline:
+An illustrative Jinja2 test case running in an offline test environment:
 
 ```python
 from jinja2 import Environment, select_autoescape
@@ -1662,7 +1662,7 @@ env = Environment(
 )
 
 template = env.from_string(
-    "<p>Tên file: {{ filename }}</p>"
+    "<p>Filename: {{ filename }}</p>"
 )
 
 def test_filename_stays_data():
@@ -1681,60 +1681,60 @@ def test_html_metacharacters_are_escaped():
     assert "<b>report</b>.txt" not in output
 ```
 
-Tại sao đây là test có giá trị?
+Why is this test valuable?
 
-- `{{7*7}}` là **chuỗi text minh họa**, không chứa truy cập file/command hoặc tài nguyên thật.
-- Nếu template được chọn là source cố định, các dấu `{{...}}` bên trong **context value** không được parse thành biểu thức template lần thứ hai.
-- HTML escaping giúp đảm bảo filename không biến thành element markup trong HTML text output.
-- Hai assertion đại diện cho **hai ranh giới khác nhau**: template interpreter và HTML parser.
+- `{{7*7}}` is a **harmless illustrative text string**, accessing no files, commands, or real resources.
+- When the selected template is a fixed source, `{{...}}` inside a **context value** is never parsed a second time as a template expression.
+- HTML escaping ensures the filename never turns into element markup in HTML text output.
+- The two assertions test **two distinct boundaries**: the template interpreter and the HTML parser.
 
-Không cần thử các biểu thức nguy hiểm hoặc truy cập hệ thống thật để chứng minh **data không được compile**.
+You do not need dangerous expressions or real system access to prove **data is not compiled**.
 
-## 53. Integration test: xác định loader đã chọn gì
+## 53. Integration test: verifying what the loader actually selected
 
-Một integration test trên Flask/Django/Express có thể **instrument template lookup** hoặc dùng templates giả có ID marker riêng:
+An integration test in Flask/Django/Express can **instrument template lookup** or use dummy templates with distinct ID markers:
 
 ```text
 Preview template output:  data-view-id="preview"
 Summary template output:  data-view-id="summary"
 ```
 
-Với request:
+With request:
 
 ```text
 GET /documents/doc_42/view?view=preview
 ```
 
-Kiểm tra:
+Verify:
 
-1. Middleware xác thực tài khoản test.
-2. Resource ID `doc_42` thuộc đúng tenant.
-3. Registry chọn `files/preview` constant.
-4. Loader không nhận raw filename/`view` làm path.
-5. Output có marker của **đúng template**.
-6. Filename xuất hiện như text, có contextual encoding.
-7. Không có filesystem access ngoài policy.
-8. Không có second render/compile của filename string.
-9. Lỗi missing/invalid view không lộ stack traces.
-10. Người dùng khác không được xem cùng resource nếu không có quyền.
+1. Middleware authenticates the test account.
+2. Resource ID `doc_42` belongs to the rightful tenant.
+3. Registry selects the `files/preview` constant.
+4. Loader never receives raw filename/`view` as a path.
+5. Output contains the marker of the **exact expected template**.
+6. Filename appears as text with context-appropriate encoding.
+7. No out-of-policy filesystem access occurs.
+8. No second render/compile of the filename string occurs.
+9. Missing/invalid view errors leak no stack traces.
+10. Other users cannot view the same resource without permission.
 
-Trong test, có thể tạo fake loader/spy ghi lại **tên template được yêu cầu**. Điều này rõ hơn chỉ assert status 200 hoặc tìm một đoạn text có thể xuất hiện ở nhiều templates.
+In tests, a fake loader/spy can record the **requested template name**. That is clearer than merely asserting status 200 or searching for text shared across multiple templates.
 
-## 54. Property-based và fuzz tests có giới hạn
+## 54. Bounded property-based and fuzz tests
 
-Input cases đáng đưa vào một bộ generator:
+Input cases worth feeding into a generator:
 
-- Slash và backslash ở đầu/giữa/cuối.
-- `.`, `..`, dot segments lặp.
-- Absolute path, drive letter và UNC.
+- Leading/middle/trailing slashes and backslashes.
+- `.`, `..`, repeated dot segments.
+- Absolute paths, drive letters, and UNC.
 - Unicode NFC/NFD, combining marks.
-- Case variants và trailing dots/spaces.
-- Template delimiters như `{{...}}`, `{% ... %}` ở dạng text vô hại.
+- Case variants and trailing dots/spaces.
+- Harmless text template delimiters such as `{{...}}`, `{% ... %}`.
 - HTML metacharacters `<`, `>`, `&`, quotes.
-- Percent-encoded delimiters trước/sau URL decoding.
+- Percent-encoded delimiters before/after URL decoding.
 - Null bytes/CR/LF/control chars.
-- Very long strings, empty values, number/object/array.
-- Names trùng với internal partials hoặc template ID.
+- Very long strings, empty values, numbers/objects/arrays.
+- Names matching internal partials or template IDs.
 
 Properties:
 
@@ -1752,66 +1752,66 @@ For every rejected request:
   error response is safe
 ```
 
-Fuzz **pure selection functions** trước; integration fuzz nên dùng local staging fixture với resource limits, không dùng production hoặc những file/URL thật.
+Fuzz **pure selection functions** first; integration fuzzing should run against local staging fixtures with resource limits, never production or real files/URLs.
 
-## 55. Kiểm thử symlink/path boundary trong sandbox
+## 55. Testing symlink/path boundaries in a sandbox
 
-Nếu một ứng dụng phải dùng filesystem path API, kiểm thử containment cần chú ý:
+If an application must call filesystem path APIs, containment tests should cover:
 
-- Path bình thường nằm trong root.
-- Path trỏ ra ngoài bằng dot segments.
-- Path absolute.
-- Symlink nằm trong root nhưng trỏ ra ngoài.
-- Symlink chain hoặc path bị thay giữa check và open.
-- Filename theo Windows khi triển khai Windows.
+- Normal paths inside root.
+- Paths pointing outside via dot segments.
+- Absolute paths.
+- Symlinks inside root pointing outside.
+- Symlink chains or paths swapped between check and open.
+- Windows filenames when deployed on Windows.
 - Path encoding/Unicode/case behavior.
-- Permission denied và file không tồn tại.
+- Permission denied and missing files.
 
-**Không thử bằng cách truy cập file nhạy cảm thật.** Tạo **temporary root** và **dummy file chứa marker vô hại** trong test sandbox; chỉ assert API không mở file dummy ngoài policy.
+**Never test by accessing real sensitive files.** Create a **temporary root** and **dummy files with harmless markers** in a test sandbox; assert only that the API never opens the dummy file outside policy.
 
-Điều kiện race/TOCTOU khó kiểm tra bằng một unit test. Ưu tiên thiết kế **không có user-writable symlinks trong template root**, dùng handle-relative open APIs khi cần chống race thật và test bằng harness được cấp phép.
+Race/TOCTOU conditions are hard to catch in a single unit test. Prefer designs with **no user-writable symlinks in the template root**, use handle-relative open APIs when real race resistance is needed, and test with an authorized harness.
 
-**Template registry vẫn là hàng rào chính**; symlink tests là lớp bổ sung cho các file APIs thực sự.
+**The template registry remains the primary barrier**; symlink tests are an added layer for true file APIs.
 
-## 56. Case study: preview file upload cho nhiều tenant
+## 56. Case study: multi-tenant upload preview
 
-### Bối cảnh
+### Context
 
-Một hệ thống SaaS cho phép người dùng tải tài liệu lên và xem trước.
+A SaaS platform lets users upload and preview documents.
 
-Luồng ban đầu:
+Initial flow:
 
 ```text
-User upload "invoice.pdf"
+User uploads "invoice.pdf"
          |
          v
-App lưu original_filename
+App saves original_filename
          |
          v
-Preview API chọn:
+Preview API selects:
   "templates/" + original_filename + ".html"
          |
          v
-Template engine render
+Template engine renders
          |
          v
 HTML preview
 ```
 
-Ứng dụng đôi khi trả lỗi template missing, đôi khi chọn sai template khi filename giống tên internal view. Một background worker khác lại ghép filename vào source của email notification.
+The app occasionally returned missing-template errors and sometimes picked the wrong template when a filename matched an internal view name. Meanwhile, a background worker concatenated the filename into notification email source.
 
 ### Root causes
 
-1. Dùng **metadata** làm template name.
-2. Không có registry chức năng.
-3. Preview selection lẫn với file extension/mime classification.
-4. Loader root có nhiều partial/internal templates.
-5. Filename từ DB được coi là trusted trong worker.
-6. Email template source được xây từ chuỗi ghép.
-7. Không có test phân biệt path selection với SSTI.
-8. Authorization được thực hiện thiếu nhất quán giữa tenant và preview route.
+1. Using **metadata** as a template name.
+2. No functional registry.
+3. Mixing preview selection with file extension/MIME classification.
+4. Loader root held many internal/partial templates.
+5. DB-stored filenames were treated as trusted in workers.
+6. Email template source was built by string concatenation.
+7. No tests separating path selection from SSTI.
+8. Inconsistent authorization across tenants and preview routes.
 
-### Thiết kế mới
+### Redesigned flow
 
 ```text
 Upload
@@ -1843,158 +1843,158 @@ Render trusted template with:
 HTML output with context-aware encoding
 ```
 
-Notification worker dùng template email **cố định**:
+Notification workers use a **fixed** email template:
 
 ```text
-"File {filename} đã được tải lên"
+"File {filename} has been uploaded"
 ```
 
-trong đó `{filename}` chỉ là placeholder data được framework render/escape đúng context; không compile raw filename thành template code.
+where `{filename}` is strictly a data placeholder rendered/escaped per context by the framework; raw filenames are never compiled as template code.
 
-### Test hồi quy
+### Regression tests
 
-| Ca | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Upload `invoice.pdf` | Lưu dưới storage ID; hiển thị tên gốc |
-| Upload `../internal.html` | Không thay được template name hoặc storage path |
-| Upload tên trùng partial | Không shadow system template |
-| Filename có `{{7*7}}` | Hiển thị nguyên text; không evaluate |
-| Filename có `<b>` | Escaped trong HTML preview |
-| View ID ngoài registry | Reject 400 hoặc policy fallback |
-| File ID tenant khác | Reject 403/404 theo authorization |
-| Extension/MIME giả | Phân loại và xử lý theo server policy |
-| Filename Unicode | Display đúng, không trở thành path |
-| Template file bị xóa ở staging | Lỗi có kiểm soát, không raw fallback |
-| Preview/email worker | Cùng data/source separation |
-| Symlink trong upload dir | Không được loader chọn làm template |
-| File quá lớn | Quota/file parser policy hoạt động |
-| Render dưới tải giới hạn | Không vượt resource budgets |
+| Upload `invoice.pdf` | Saved under storage ID; displays original name |
+| Upload `../internal.html` | Cannot alter template name or storage path |
+| Upload name matching a partial | Cannot shadow system template |
+| Filename with `{{7*7}}` | Displayed literally; not evaluated |
+| Filename with `<b>` | Escaped in HTML preview |
+| View ID outside registry | Rejected 400 or policy fallback |
+| File ID from another tenant | Rejected 403/404 per authorization |
+| Spoofed extension/MIME | Classified and handled per server policy |
+| Unicode filename | Displayed accurately, never becomes path |
+| Template file removed in staging | Controlled error, no raw fallback |
+| Preview/email workers | Same data/source separation |
+| Symlink in upload dir | Loader cannot select it as a template |
+| Oversized file | Quota/file-parser policy triggers |
+| Render under bounded load | Remains within resource budgets |
 
-### Kết luận
+### Conclusion
 
-**Không sửa lỗi bằng cách thêm nhiều regex cấm ký tự vào filename rồi tiếp tục dùng nó làm template path.** Hãy thay đổi kiến trúc: **filename chỉ là metadata**, tài liệu được chọn bằng **resource ID đã kiểm tra quyền**, và template được chọn bằng **registry ID phía server**.
+**Do not patch by adding more character-banning regexes on filenames while still using them as template paths.** Change the architecture: **filenames are metadata only**, documents are selected by **authorized resource IDs**, and templates are selected via a **server-side registry ID**.
 
-## 57. Các hiểu nhầm phổ biến
+## 57. Common misconceptions
 
-### “Chỉ cần bỏ `../` là hết path traversal”
+### "Just strip `../` to eliminate path traversal"
 
-Không. Có platform separators khác, absolute paths, normalization, symlinks, loader behaviors và authorization. Quan trọng hơn, filename không nên làm arbitrary template path ngay từ đầu.
+No. Other platform separators, absolute paths, normalization, symlinks, loader behaviors, and authorization all exist. More importantly, filenames should never act as arbitrary template paths in the first place.
 
-### “Template loader đã chặn traversal thì ai chọn template cũng được”
+### "If the template loader blocks traversal, anyone can choose any template"
 
-Không. User có thể chọn một template **hợp lệ trong root** nhưng không phù hợp chức năng/quyền.
+No. Users could still select a **valid template inside root** outside their feature scope or permissions.
 
-### “Template có extension .html thì chắc chắn an toàn”
+### "A template with a `.html` extension is definitely safe"
 
-Không. `.html` không chứng minh source trusted hoặc quyền được phép render; engine có thể xử lý expressions bên trong.
+No. `.html` proves neither trusted source nor render permission; engines can still evaluate expressions inside it.
 
-### “HTML escaping sẽ ngăn SSTI”
+### "HTML escaping stops SSTI"
 
-Không. SSTI xảy ra khi dữ liệu được đưa vào **template source trước khi compile**. HTML escaping giải quyết browser output context, không thay source/data separation.
+No. SSTI occurs when data enters **template source prior to compilation**. HTML escaping handles the browser output context, not source/data separation.
 
-### “Chỉ cần dùng sandbox template engine”
+### "Just use a sandboxed template engine"
 
-Không. Sandbox có giới hạn và phụ thuộc helpers/permissions; nếu chỉ hiển thị filename thì không nên compile nó thành template.
+No. Sandboxes have limits and depend on exposed helpers/permissions; when merely displaying a filename, never compile it as a template.
 
-### “Filename lưu trong database thì đã trusted”
+### "A filename stored in the database is already trusted"
 
-Không. Dữ liệu từ DB/queue vẫn có thể là input của người dùng cũ, và bị sử dụng ở sink mới.
+No. Data from DB/queues can still originate from earlier user input and enter a new sink.
 
-### “Dùng `path.join` là tự chặn traversal”
+### "Using `path.join` automatically blocks traversal"
 
-Không. Join xử lý cú pháp path, không phải bộ kiểm tra containment hoặc quyền. Cần namespace/authorization và giải quyết symlink/race; template selection nên dùng registry.
+No. Join constructs path syntax; it is not a containment or permission check. Namespace/authorization and symlink/race controls are required, and template selection should use a registry.
 
-### “Filename ban đầu không chứa slash nên an toàn khi làm template name”
+### "Original filename has no slashes so it's safe as a template name"
 
-Không đủ. Dynamic template selection có thể cho người dùng chọn internal templates, và việc compile text thành template source là rủi ro khác.
+Insufficient. Dynamic template selection can still let users pick internal templates, and compiling text into template source is a separate risk.
 
-### “Nếu template render được thì file upload cũng an toàn”
+### "If the template renders, the uploaded file is safe too"
 
-Không. File content có thể cần malware scanning, parser hardening, content type policy và sandbox riêng.
+No. File contents may require malware scanning, parser hardening, content-type policies, and dedicated sandboxing.
 
-### “Tất cả framework template có cùng cơ chế escaping”
+### "All template frameworks share identical escaping behavior"
 
-Không. Context, autoescape mode, raw output helpers và engine-specific syntax khác nhau. Cần test trên runtime thực.
+No. Contexts, autoescape modes, raw output helpers, and engine-specific syntax differ. Test on the actual runtime.
 
-### “Chỉ cần kiểm tra fileId tồn tại”
+### "Just checking `fileId` exists is enough"
 
-Không. Tồn tại không đồng nghĩa user có quyền xem hoặc export tài liệu đó.
+No. Existence does not mean the user is authorized to view or export that document.
 
-### “Một benchmark nhanh chứng minh template source không gây resource abuse”
+### "A quick benchmark proves template source cannot cause resource abuse"
 
-Không. Cache, includes, loops, PDF renderer và external resources có thể tạo đường tốn tài nguyên khác; cần budgets và tests.
+No. Caches, includes, loops, PDF renderers, and external resources can create separate exhaustion paths; budgets and tests are required.
 
-## 58. Quy trình review codebase
+## 58. Codebase review workflow
 
-Khi review tính năng file preview/report/email:
+When auditing a file preview/report/email feature:
 
-1. **Tìm sources:** `filename`, `originalname`, `name`, `fileId`, `templateName`, `view`, `layout`, `theme`, manifest keys, DB/queue.
-2. **Tìm template sinks:** `render_template`, `render`, `get_template`, `from_string`, `Template(...)`, `renderString`, `compile`, dynamic `include`/`extends`.
-3. **Tìm filesystem sinks:** `open`, `readFile`, `writeFile`, archive extraction, storage SDK và custom loaders.
-4. **Xác định source/data boundary:** có raw filename được ghép vào template source trước compile không?
-5. **Xác định selection authority:** template name có đến từ server registry hay raw request/metadata?
-6. **Xác định namespace:** template roots có read-only, có user-uploaded files hoặc multiple loaders không?
-7. **Kiểm tra path canonicalization:** separators, absolute, Unicode, symlink, TOCTOU và decode layers.
-8. **Kiểm tra resource authorization:** actor, tenant, document ID, template entitlement.
-9. **Kiểm tra content classification:** file category/MIME/extension do ai quyết định?
-10. **Kiểm tra output sinks:** HTML, URL, JS, CSS, email, PDF, Content-Disposition, logs.
-11. **Kiểm tra template helpers:** có I/O, network, DB, filesystem, subprocess hoặc privileged objects không?
-12. **Kiểm tra includes/partials:** dynamic names có thể dẫn tới internal/system templates không?
-13. **Kiểm tra template cache:** keys, scope, tenant isolation, invalidation và DoS.
-14. **Kiểm tra background jobs:** DB/queue file metadata có được validate lại ở lúc render không?
-15. **Thêm regression tests:** accepted IDs, reject paths, filename syntax-looking text, Unicode, tenant separation.
-16. **Thêm observability:** template selection errors, performance, cache, quyền.
-17. **Review thay đổi loader/version/deployment:** default escaping, search paths và symlink behavior có thể đổi.
+1. **Locate sources:** `filename`, `originalname`, `name`, `fileId`, `templateName`, `view`, `layout`, `theme`, manifest keys, DB/queues.
+2. **Locate template sinks:** `render_template`, `render`, `get_template`, `from_string`, `Template(...)`, `renderString`, `compile`, dynamic `include`/`extends`.
+3. **Locate filesystem sinks:** `open`, `readFile`, `writeFile`, archive extraction, storage SDKs, and custom loaders.
+4. **Verify source/data boundary:** is any raw filename concatenated into template source before compiling?
+5. **Verify selection authority:** does the template name come from a server registry or raw request/metadata?
+6. **Verify namespaces:** are template roots read-only, free of user-uploaded files, or using multiple loaders?
+7. **Check path canonicalization:** separators, absolutes, Unicode, symlinks, TOCTOU, and decode layers.
+8. **Check resource authorization:** actor, tenant, document ID, template entitlement.
+9. **Check content classification:** who decides file category/MIME/extension?
+10. **Check output sinks:** HTML, URL, JS, CSS, email, PDF, `Content-Disposition`, logs.
+11. **Check template helpers:** do any perform I/O, network, DB, filesystem, subprocess, or expose privileged objects?
+12. **Check includes/partials:** can dynamic names reach internal/system templates?
+13. **Check template caches:** keys, scope, tenant isolation, invalidation, and DoS.
+14. **Check background jobs:** is DB/queue file metadata revalidated at render time?
+15. **Add regression tests:** accepted IDs, rejected paths, syntax-looking filenames, Unicode, tenant isolation.
+16. **Add observability:** template selection errors, performance, caches, permissions.
+17. **Review loader/version/deployment changes:** default escaping, search paths, and symlink behavior can change.
 
-**Đừng chỉ tìm regex cấm `../`**. Cần truy vết từ input đến **resolver, compiler, output formatter và authorization**.
+**Never look only for `../` regexes.** Trace from input through **resolver, compiler, output formatter, and authorization**.
 
-## 59. Checklist triển khai Template từ filename
+## 59. Implementation checklist: Templates from filenames
 
-- [ ] Phân biệt **original filename** với template ID, storage ID và filesystem path.
-- [ ] Không dùng raw original filename làm tên template hoặc nguồn template.
-- [ ] Template IDs được giới hạn bằng enum/registry do server quản lý.
-- [ ] Template path nằm trong code/config đáng tin và được review.
-- [ ] Không cho user chọn các partial/admin/internal templates ngoài entitlement.
-- [ ] Kiểm tra authentication và resource-level authorization trước render.
-- [ ] Tên file chỉ được truyền như context variable.
-- [ ] Không ghép filename vào `from_string`/`Template(...)`/`renderString` source.
-- [ ] Template source deployment là read-only; upload dir tách khỏi template root.
-- [ ] Custom/multiple loaders không fallback sang user-writable namespace ngoài policy.
-- [ ] Dynamic include/extends/import được kiểm soát bằng registry.
-- [ ] File category được xác định từ server-controlled classifier, không chỉ extension.
-- [ ] Có input type/length/Unicode/control character validation cho display filename.
-- [ ] Path separators, absolute path, Windows/UNC và encoded variants được xét theo platform.
-- [ ] Không dùng string prefix/`path.join` đơn lẻ để kết luận containment.
-- [ ] Nếu phải mở path, giải quyết symlink và TOCTOU bằng thiết kế filesystem phù hợp.
-- [ ] Storage filename/key do server tạo, không lấy raw `originalname`.
-- [ ] HTML filename output được escape đúng context; không dùng raw/unescaped tags.
-- [ ] Filename trong URL/JS/CSS/email/header dùng policy riêng, không reuse HTML escaping.
-- [ ] Download `Content-Disposition` có serializer chuyên dụng cho filename Unicode.
-- [ ] User-authored templates có sandbox, capability limits, quotas và quyền riêng.
-- [ ] System template source không bị user-editable template shadow.
-- [ ] Template cache có giới hạn và tách tenant/version.
-- [ ] Remote template loaders không fetch arbitrary user URL; áp SSRF controls nếu có.
-- [ ] Render/file conversion có body/CPU/memory/time/concurrency limits.
-- [ ] Template errors không lộ root paths, secrets, source và raw user metadata.
-- [ ] Logs và metrics không nhận raw filename như field label có cardinality vô hạn.
-- [ ] Unit tests kiểm tra exact registry mapping và rejected paths.
-- [ ] Tests chứng minh filename chứa `{{7*7}}` vẫn chỉ là text.
-- [ ] Tests chứng minh HTML markup trong filename được encode trong HTML text context.
-- [ ] Integration tests xác minh template thực được loader yêu cầu và file thực được mở.
-- [ ] Tenant khác không thể chọn template hoặc tài liệu ngoài quyền.
-- [ ] Second-order import/queue/email workflows có cùng source/data separation.
-- [ ] Regression tests chạy sau nâng Jinja2/Django/Nunjucks/EJS/Thymeleaf và thay cấu hình loader.
+- [ ] Distinguished **original filename** from template ID, storage ID, and filesystem path.
+- [ ] Never using raw original filename as template name or template source.
+- [ ] Template IDs constrained by server-managed enums/registries.
+- [ ] Template paths kept in trusted, reviewed code/configuration.
+- [ ] Disallowed users from selecting internal/admin/partial templates outside entitlement.
+- [ ] Checked authentication and resource-level authorization prior to rendering.
+- [ ] Filenames passed strictly as context variables.
+- [ ] Never concatenating filenames into `from_string`/`Template(...)`/`renderString` source.
+- [ ] Template source deployment is read-only; upload dir separated from template root.
+- [ ] Custom/multiple loaders never fall back to user-writable namespaces out of policy.
+- [ ] Dynamic `include`/`extends`/`import` controlled via registry.
+- [ ] File categories determined by server-controlled classifiers, never extensions alone.
+- [ ] Input type/length/Unicode/control-character validation enforced on display filenames.
+- [ ] Path separators, absolute paths, Windows/UNC, and encoded variants handled per platform.
+- [ ] Never relying on string prefixes/`path.join` alone to conclude containment.
+- [ ] Where paths must be opened, symlinks and TOCTOU addressed via proper filesystem design.
+- [ ] Storage filenames/keys server-generated, never raw `originalname`.
+- [ ] HTML filename output escaped for exact context; no raw/unescaped tags.
+- [ ] Filenames in URL/JS/CSS/email/headers use dedicated policies, never reusing HTML escaping.
+- [ ] Download `Content-Disposition` uses a dedicated serializer for Unicode filenames.
+- [ ] User-authored templates enforce sandboxing, capability limits, quotas, and separate permissions.
+- [ ] System template sources cannot be shadowed by user-editable templates.
+- [ ] Template caches bounded and scoped by tenant/version.
+- [ ] Remote template loaders never fetch arbitrary user URLs; SSRF controls applied if used.
+- [ ] Rendering/file conversion enforces body/CPU/memory/time/concurrency limits.
+- [ ] Template errors leak no root paths, secrets, source, or raw user metadata.
+- [ ] Logs and metrics never use raw filenames as unbounded-cardinality field labels.
+- [ ] Unit tests check exact registry mapping and rejected paths.
+- [ ] Tests prove filenames containing `{{7*7}}` remain plain text.
+- [ ] Tests prove HTML markup in filenames is encoded in HTML text context.
+- [ ] Integration tests verify the exact template requested by the loader and the exact file opened.
+- [ ] Other tenants cannot pick out-of-scope templates or documents.
+- [ ] Second-order import/queue/email workflows uphold the same source/data separation.
+- [ ] Regression tests re-run after upgrading Jinja2/Django/Nunjucks/EJS/Thymeleaf or changing loader config.
 
-## 60. Liên hệ các dạng injection khác
+## 60. Relation to other injection classes
 
-**Template từ filename** giao thoa nhiều lớp interpreter, nên mỗi sink phải có phòng vệ riêng:
+**Templates from filenames** intersects multiple interpreter layers, so every sink requires its own defense:
 
-| Nhóm | Ranh giới dữ liệu | Phòng vệ chính |
+| Class | Data boundary | Primary defense |
 |---|---|---|
 | **Template selection/path traversal** | Filename → template loader/path | Server-owned ID/registry, loader root, authorization |
-| **Server-side template injection (SSTI)** | Filename/text → template source | Không compile data, bind context, restrict helpers |
-| **File inclusion/LFI** | Untrusted path → file/template lookup | Fixed namespace, file access policy, no arbitrary paths |
-| **Path traversal/TOCTOU** | Path string → filesystem object | Confinement/handle APIs, symlink controls, permission |
+| **Server-side template injection (SSTI)** | Filename/text → template source | Never compile data, bind context, restrict helpers |
+| **File inclusion/LFI** | Untrusted path → file/template lookup | Fixed namespace, file-access policy, no arbitrary paths |
+| **Path traversal/TOCTOU** | Path string → filesystem object | Containment/handle APIs, symlink controls, permissions |
 | **XSS/HTML injection** | Filename → browser HTML | Context-aware output encoding, safe DOM APIs |
 | **CSS/URL injection** | Filename → CSS `url()`/`href` | Asset/route IDs, URL policy, CSS grammar |
 | **HTTP header/CRLF injection** | Filename → `Content-Disposition` | Field-specific serializer, control/length validation |
@@ -2004,18 +2004,17 @@ Khi review tính năng file preview/report/email:
 | **Regex/ReDoS** | Filename → regex matching | Simple patterns, length limits, bounded algorithms |
 | **Prompt injection** | Filename/metadata → AI/tool prompt | Data/instruction separation, tool authorization |
 
-Một filename có thể đi qua **upload parser → DB → template loader → HTML renderer → download header → log viewer**. An toàn ở bước trước không cấp quyền cho bước sau.
+A filename can flow through **upload parser → DB → template loader → HTML renderer → download header → log viewer**. Safety at an earlier stage grants no privilege at the next.
 
-## 61. Tổng kết
+## 61. Summary
 
-**Template từ filename** là bài học về việc **không trao quyền điều khiển template loader hoặc template compiler cho metadata ít tin cậy**. Cần phân biệt rõ:
+**Templates from filenames** teaches us **never to grant control over template loaders or template compilers to untrusted metadata**. Clearly distinguish:
 
-- **Filename** là dữ liệu của tài liệu, thường do người dùng hoặc đối tác cung cấp.
-- **Template ID** là lựa chọn nghiệp vụ có kiểm soát, được map sang template path hằng.
-- **Template source** là mã/logic của hệ thống, không phải chuỗi text để chèn filename trước khi compile.
-- **Render context** là nơi filename được truyền vào để hiển thị như dữ liệu, với output encoding phù hợp.
+- **Filename:** document metadata, typically supplied by users or partners.
+- **Template ID:** controlled business selection mapped to constant template paths.
+- **Template source:** system code/logic, never a text string for inserting filenames prior to compilation.
+- **Render context:** where filenames are passed for display as data with proper output encoding.
 
-Chiến lược ưu tiên: **document ID + authorization → server-side file category/enum → trusted template registry → render filename như context data → encode theo output sink**. Khi phải xử lý file paths thật, cần containment/symlink/TOCTOU policy riêng; khi cho user tự viết template, cần sandbox và permission model riêng, không dùng cùng pipeline với system templates.
+Preferred strategy: **document ID + authorization → server-side file category/enum → trusted template registry → render filename as context data → encode per output sink**. When real file paths must be handled, apply dedicated containment/symlink/TOCTOU policies; if users are allowed to author templates, enforce dedicated sandboxes and permission models rather than sharing the system template pipeline.
 
-Kiểm thử phải chứng minh **template thực được chọn đúng, file thật được truy cập trong quyền, dấu template syntax trong filename không được thực thi, HTML output an toàn và không có side effects ngoài contract**. Đây là cách phòng ngừa injection theo ngữ cảnh: **dữ liệu vẫn là dữ liệu, template source và đường dẫn có quyền vẫn thuộc quyền quyết định của ứng dụng**.
-
+Testing must prove **the right template is selected, the actual file accessed is authorized, template syntax in filenames is never executed, HTML output is safe, and no out-of-contract side effects occur**. This is context-aware injection prevention: **data stays data, while template sources and authorized paths remain under the application's control**.

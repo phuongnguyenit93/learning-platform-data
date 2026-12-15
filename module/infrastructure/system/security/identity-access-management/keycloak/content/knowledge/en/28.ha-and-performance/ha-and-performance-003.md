@@ -1,333 +1,333 @@
-# Bộ nhớ đệm phân tán và tính nhất quán dữ liệu
+# Distributed Caching and Data Consistency
 
-Một cụm Keycloak có nhiều instance cùng phục vụ đăng nhập, cấp token và quản trị danh tính. Cache giúp giảm truy cập database và giữ trạng thái cần thiết cho các luồng nhiều bước. Tuy nhiên, nhiều bản sao dữ liệu cũng đặt ra câu hỏi: khi một node thay đổi người dùng, quyền hoặc phiên, các node khác biết sự thay đổi bằng cách nào và khi nào?
+A Keycloak cluster has multiple instances serving logins, token issuance, and identity administration concurrently. Caching helps reduce database access and maintain necessary state for multi-step flows. However, having multiple copies of data raises a question: when one node modifies a user, permission, or session, how and when do other nodes learn about the change?
 
-Trong chương **HA và hiệu năng**, bài này giải thích các loại cache của Keycloak, cơ chế invalidation, phân phối dữ liệu và những giới hạn cần hiểu khi đánh giá tính nhất quán. Trọng tâm là vận hành nền tảng danh tính tập trung nói chung, không đi vào lập trình Java hay Spring.
+Within the **HA and Performance** chapter, this lesson explains Keycloak's cache types, invalidation mechanisms, data distribution, and the limitations to understand when evaluating consistency. The focus is on operating a centralized identity platform in general, without going into Java or Spring programming.
 
-## 1. Mục tiêu học tập và phạm vi
+## 1. Learning Objectives and Scope
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dữ liệu bền vững, dữ liệu cache và trạng thái luồng tạm thời.
-- Giải thích local, replicated và distributed cache trong cụm Keycloak.
-- Mô tả cách các node loại dữ liệu cũ sau một cập nhật.
-- Phân biệt cache hit, eviction, expiration và invalidation.
-- Đánh giá ảnh hưởng của owner, topology, mất node và network partition.
-- Kiểm chứng sự nhất quán bằng các luồng danh tính thực tế.
+- Distinguish persistent data, cached data, and transient flow state.
+- Explain local, replicated, and distributed caches in a Keycloak cluster.
+- Describe how nodes evict stale data after an update.
+- Distinguish cache hit, eviction, expiration, and invalidation.
+- Evaluate the impact of owners, topology, node loss, and network partitions.
+- Verify consistency using real-world identity flows.
 
-Bài dùng mô hình single-cluster với embedded Infinispan làm ví dụ chính. Persistent sessions, stateless deployment, external cache và multi-cluster có thể làm thay đổi vị trí lưu trạng thái. Cần xác nhận phiên bản, feature và kiến trúc thực tế trước khi áp dụng nhận định về một cache cụ thể.
+The lesson uses a single-cluster model with embedded Infinispan as the main example. Persistent sessions, stateless deployments, external caches, and multi-cluster setups can change where state is stored. Always verify the version, features, and actual architecture before applying statements about a specific cache.
 
-Không nên dùng sơ đồ cache của một phiên bản cũ để kết luận mọi session hiện nay chỉ tồn tại trong RAM. Các chế độ và mặc định đã thay đổi qua nhiều dòng phiên bản.
+Do not use a cache diagram from an older version to conclude that all sessions today exist only in RAM. Modes and defaults have evolved across version lines.
 
-## 2. Nguồn dữ liệu và cache có vai trò khác nhau
+## 2. Data Sources and Caches Have Distinct Roles
 
-Xét ba nhóm:
+Consider three groups:
 
-| Nhóm | Ví dụ | Câu hỏi quan trọng |
+| Group | Examples | Key Question |
 |---|---|---|
-| Dữ liệu bền vững | Realm, client, user, role và dữ liệu được lưu vào database | Có thể phục hồi từ database theo trạng thái đã lưu không? |
-| Bản cache của dữ liệu bền vững | Entity hoặc session được giữ trong bộ nhớ để đọc nhanh | Khi mất bản cache có thể nạp lại từ nguồn không? |
-| Trạng thái luồng tạm thời | Authentication session trong mô hình embedded tương ứng | Nếu mất mọi bản sao, người dùng có phải bắt đầu lại luồng không? |
+| Persistent data | Realm, client, user, role, and data saved to the database | Can it be recovered from the database in its saved state? |
+| Cached copy of persistent data | Entities or sessions kept in memory for fast reads | When the cache copy is lost, can it be reloaded from the source? |
+| Transient flow state | Authentication session in the corresponding embedded model | If all copies are lost, must the user restart the flow? |
 
-Một cache của dữ liệu bền vững bị mất thường gây cache miss và tải lại. Một vùng lưu trạng thái tạm không có nguồn dự phòng tương đương có thể gây mất tiến trình đang thực hiện. Cùng nằm trong bộ nhớ không có nghĩa cùng mức ảnh hưởng khi bị xóa.
+Losing a cache of persistent data typically causes a cache miss and a reload. A region holding transient state without an equivalent backing store can cause loss of in-progress work. Residing in memory together does not mean having the same impact when cleared.
 
 ```text
-Database dùng chung
-    ├─ dữ liệu bền vững của realm / user / client / quyền
-    └─ session khi chế độ persistent tương ứng được dùng
+Shared database
+    ├─ persistent realm / user / client / permission data
+    └─ sessions when the corresponding persistent mode is used
 
-Cụm Keycloak
-    ├─ local entity caches trên từng node
-    ├─ kênh thông báo invalidation
-    └─ distributed caches cho dữ liệu theo chế độ cấu hình
+Keycloak cluster
+    ├─ local entity caches on each node
+    ├─ invalidation notification channel
+    └─ distributed caches for data per configured mode
 ```
 
-Cache không thay cho backup database. Số bản sao trong RAM cũng không tự tạo lịch sử phục hồi khi dữ liệu bị xóa nhầm hoặc ghi sai hợp lệ trên toàn hệ thống.
+Caching does not replace database backups. Having multiple copies in RAM also does not automatically create recovery history when data is accidentally deleted or validly overwritten system-wide.
 
-## 3. Local, replicated và distributed cache
+## 3. Local, Replicated, and Distributed Caches
 
-Keycloak sử dụng Infinispan cho cơ chế cache phân tán trong mô hình embedded. Các nhóm thường gặp gồm local cache cho realm/user/authorization, replicated cache `work` để truyền invalidation và distributed cache cho các trạng thái tương ứng. [Keycloak — Configuring distributed caches](https://www.keycloak.org/server/caching).
+Keycloak uses Infinispan for distributed caching in the embedded model. Common groups include local caches for realms/users/authorization, the replicated `work` cache to broadcast invalidations, and distributed caches for corresponding states. [Keycloak — Configuring distributed caches](https://www.keycloak.org/server/caching).
 
-| Loại | Cách hiểu | Đánh đổi chính |
+| Type | Interpretation | Main Trade-off |
 |---|---|---|
-| Local | Mỗi node giữ tập entry của riêng nó | Đọc cục bộ nhanh; cần cách nhận biết dữ liệu nguồn đã đổi |
-| Replicated | Entry của vùng đó được đưa tới các thành viên theo cơ chế cache | Nhiều node có dữ liệu; chi phí truyền phụ thuộc số node và write |
-| Distributed | Entry được phân công cho một tập owner trong cluster | Chia bộ nhớ; có thể cần truy cập node khác |
+| Local | Each node keeps its own set of entries | Fast local reads; needs a way to know when source data changed |
+| Replicated | Entries in that region are pushed to members via the cache mechanism | Multiple nodes hold the data; transfer cost depends on node count and writes |
+| Distributed | Entries are assigned to a set of owners in the cluster | Shares memory; may require accessing another node |
 
-Tên “distributed cache” không có nghĩa mọi node đều giữ toàn bộ entry. Tên “local cache” cũng không có nghĩa dữ liệu local được phép cũ mãi: Keycloak cần cơ chế invalidation để các node không tiếp tục tin bản cũ sau cập nhật.
+The name "distributed cache" does not mean every node holds every entry. The name "local cache" also does not mean local data is allowed to stay stale forever: Keycloak needs an invalidation mechanism so nodes do not keep trusting old copies after an update.
 
-### Nhóm cache cần nhận diện
+### Cache Groups to Identify
 
-| Nhóm | Vai trò khái quát |
+| Group | General Role |
 |---|---|
-| `realms`, `users`, `authorization` | Giảm đọc lại dữ liệu entity và quan hệ liên quan |
-| `keys` và các cache xác minh liên quan | Giữ dữ liệu như public key bên ngoài theo chính sách tương ứng |
-| `work` | Truyền thông báo invalidation ngắn hạn giữa node |
-| `authenticationSessions` | Trạng thái xác thực đang tiến hành trong mô hình dùng cache này |
-| `sessions`, `clientSessions`, các cache offline session | Cache hoặc nơi giữ session theo feature và phiên bản |
-| `actionTokens`, dữ liệu login failure | Vai trò và nơi lưu cần đối chiếu chế độ/phiên bản |
+| `realms`, `users`, `authorization` | Reduces repeated reads of entities and related relationships |
+| `keys` and related verification caches | Holds data such as external public keys per corresponding policy |
+| `work` | Broadcasts short-lived invalidation messages between nodes |
+| `authenticationSessions` | In-progress authentication state in models using this cache |
+| `sessions`, `clientSessions`, offline session caches | Caches or stores holding sessions depending on features and version |
+| `actionTokens`, login failure data | Role and storage location must be checked against mode/version |
 
-Không coi danh sách này là hợp đồng cố định của mọi deployment. Một số dữ liệu được chuyển sang database trong các chế độ hoặc phiên bản mới; cần kiểm kê cache thực tế đang được tạo và nguồn phục hồi của từng nhóm.
+Do not treat this list as a fixed contract for every deployment. Some data moves to the database in newer modes or versions; inventory the actual caches created and the recovery source for each group.
 
-## 4. Local cache nhất quán nhờ invalidation
+## 4. Local Caches Stay Consistent Through Invalidation
 
-Giả sử A và B cùng cache cấu hình một client. Khi cập nhật qua đường quản trị được hỗ trợ, Keycloak cần thông báo cho các node liên quan để loại dữ liệu không còn đúng.
+Suppose A and B both cache a client's configuration. When updated through a supported administrative path, Keycloak must notify relevant nodes to evict data that is no longer accurate.
 
-Luồng logic minh họa:
+Illustrative logical flow:
 
 ```text
-1. Node A xử lý thay đổi cấu hình client.
-2. Thay đổi được lưu qua cơ chế transaction của Keycloak/database.
-3. Cơ chế invalidation báo cho các node dữ liệu liên quan đã đổi.
-4. Node B loại bản cache không còn hợp lệ.
-5. Lần đọc tiếp theo nạp dữ liệu phù hợp từ nguồn.
+1. Node A processes a client configuration change.
+2. The change is saved via Keycloak/database transaction mechanism.
+3. The invalidation mechanism notifies nodes that related data changed.
+4. Node B evicts the invalidated cache copy.
+5. The next read loads fresh data from the source.
 ```
 
-Đây là mô tả logic, không phải cam kết rằng năm bước là một thao tác nguyên tử trên mọi lớp. Trong single-cluster, Keycloak mô tả `work` là replicated cache truyền invalidation message; nó không phải nơi lưu lâu dài toàn bộ dữ liệu client hoặc user. [Keycloak — Invalidation of local caches](https://www.keycloak.org/server/caching#_invalidation_of_local_caches).
+This is a logical description, not a guarantee that the five steps are an atomic operation across all layers. In a single-cluster setup, Keycloak describes `work` as a replicated cache carrying invalidation messages; it is not a long-term store for all client or user data. [Keycloak — Invalidation of local caches](https://www.keycloak.org/server/caching#_invalidation_of_local_caches).
 
-### Invalidation khác replication dữ liệu entity
+### Invalidation Differs from Entity Data Replication
 
-Một thông báo “entry này đã đổi” cho phép node loại bản cũ rồi đọc lại khi cần. Nó không nhất thiết chuyển toàn bộ entity mới vào local cache của tất cả node ngay lập tức.
+A notice stating "this entry changed" allows nodes to discard the stale copy and reload it when needed. It does not necessarily push the entire new entity into every node's local cache immediately.
 
-Sau khi invalidation hoạt động đúng, lần request tiếp theo trên B có thể chậm hơn vì cache miss. Đây có thể là hành vi bình thường, không phải bằng chứng B không cùng cluster.
+After invalidation works properly, the next request on B may be slower due to a cache miss. This can be normal behavior, not proof that B is outside the cluster.
 
-### Không sửa trực tiếp database như đường cập nhật thường xuyên
+### Do Not Edit the Database Directly as a Routine Update Path
 
-Một câu lệnh SQL đổi dữ liệu có thể bỏ qua validation, sự kiện và invalidation của Keycloak. Node khác có thể tiếp tục giữ entity cũ, làm hệ thống biểu hiện khác nhau theo node.
+A SQL statement modifying data can bypass Keycloak's validation, events, and invalidation. Other nodes may continue holding old entities, causing the system to behave differently per node.
 
-Thay đổi realm, client, user hoặc quyền nên dùng API/công cụ được hỗ trợ. Các thao tác database phục vụ migration hoặc phục hồi phải theo runbook chuyên biệt, có kiểm soát trạng thái các node và cache.
+Changes to realms, clients, users, or permissions should go through supported APIs/tools. Database operations for migration or recovery must follow specialized runbooks that control node and cache state.
 
-## 5. “Nhất quán” cần được mô tả theo dữ liệu và thao tác
+## 5. "Consistency" Must Be Described by Data and Operation
 
-Không nên chỉ nói toàn cụm “strongly consistent” hoặc “eventually consistent” mà không xác định lớp dữ liệu, đường đọc/ghi và điều kiện lỗi.
+Do not simply call the entire cluster "strongly consistent" or "eventually consistent" without specifying the data class, read/write path, and failure conditions.
 
-Các câu hỏi cụ thể hữu ích hơn:
+More useful specific questions:
 
-- Sau khi đổi một role, node khác phát token mới dựa trên trạng thái nào?
-- Sau logout, một refresh request trên node khác có hành vi gì?
-- Khi mất owner của authentication session, bước xác thực tiếp theo có tiếp tục được không?
-- Khi database không dùng được nhưng một số cache còn dữ liệu, thao tác nào bị từ chối?
-- Khi invalidation bị chậm, hệ thống phát hiện và khôi phục thế nào?
+- After changing a role, what state do other nodes issue new tokens based on?
+- After logout, how does a refresh request on another node behave?
+- When the owner of an authentication session is lost, can the next authentication step continue?
+- When the database is unavailable while some caches still hold data, which operations are rejected?
+- When invalidation is delayed, how does the system detect and recover?
 
-### Một database không thay thế được giao tiếp cache
+### A Database Does Not Replace Cache Communication
 
-Hai node cùng kết nối một database nhưng không trao đổi invalidation đúng vẫn có thể đọc các bản cache khác nhau. Ngược lại, cluster view có đủ node không chứng minh mọi truy vấn database đang dùng nguồn dữ liệu có tính nhất quán phù hợp.
+Two nodes connected to the same database without proper invalidation exchange can still read different cached copies. Conversely, a cluster view with all nodes does not prove every database query uses a data source with appropriate consistency.
 
-Nếu hạ tầng database có cơ chế replica hoặc failover, bảo đảm đọc/ghi của database cũng là một phần thiết kế. Không tự thêm đường đọc replica bất đồng bộ cho dữ liệu danh tính chỉ vì cache đã phân tán.
+If database infrastructure uses replicas or failover, database read/write guarantees are also part of the design. Do not arbitrarily add asynchronous replica read paths for identity data just because caching is already distributed.
 
-### Một thao tác thành công không kiểm chứng toàn bộ đường truyền
+### One Successful Operation Does Not Verify the Entire Path
 
-Admin API trả thành công trên A chứng minh thao tác đó đạt điều kiện của API ở thời điểm tương ứng. Muốn đánh giá trên toàn cụm, cần kiểm thử các đường đọc hoặc hành vi liên quan trên B/C và những trạng thái lỗi được thiết kế.
+The Admin API returning success on A proves that operation met the API's conditions at that moment. To evaluate cluster-wide behavior, you must test relevant read paths or behaviors on B/C and designed failure states.
 
-Không mặc định có một TTL chung để mọi dữ liệu “sẽ đúng sau vài giây”. Invalidation, expiration và persistence của từng cache có cơ chế riêng.
+Do not assume a universal TTL ensures all data "will be right after a few seconds." Invalidation, expiration, and persistence for each cache have distinct mechanisms.
 
-## 6. Persistent sessions và trạng thái đăng nhập đang tiến hành
+## 6. Persistent Sessions and In-Progress Login State
 
-Trong chế độ persistent sessions, user session và client session tương ứng được lưu trong database; các cache session có thể giữ dữ liệu để giảm lượt đọc. Mất entry cache có thể dẫn đến nạp lại thay vì tự động mất phiên. Tài liệu hiện hành cũng có chế độ không cache persistent sessions, với đánh đổi về bộ nhớ, mạng và tải database. [Keycloak — User session caching](https://www.keycloak.org/server/caching#_user_session_caching).
+In persistent sessions mode, corresponding user sessions and client sessions are stored in the database; session caches may retain data to reduce read trips. Losing a cache entry can result in a reload rather than automatic session loss. Current documentation also covers modes that do not cache persistent sessions, trading off memory, network, and database load. [Keycloak — User session caching](https://www.keycloak.org/server/caching#_user_session_caching).
 
-Điều này khác authentication session của một luồng đăng nhập chưa hoàn tất trong mô hình embedded. Người dùng đã có SSO session và người dùng đang ở giữa bước nhập OTP không nhất thiết chịu cùng tác động khi các node bị restart.
+This differs from an authentication session of an incomplete login flow in the embedded model. A user with an established SSO session and a user mid-way through entering an OTP do not necessarily experience the same impact when nodes restart.
 
-| Tình huống | Cần xác định |
+| Scenario | What to Determine |
 |---|---|
-| Mất một session cache entry | Có thể nạp lại từ persistent store không? |
-| Mất node giữ authentication session | Còn owner/bản sao hợp lệ không? |
-| Restart toàn bộ cluster | Dữ liệu nào nằm trong database và dữ liệu nào chỉ ở cache? |
-| Đổi chế độ session/feature | Có migration hoặc thay đổi hành vi cần kiểm thử không? |
+| Losing a session cache entry | Can it be reloaded from the persistent store? |
+| Losing the node holding an authentication session | Is there a valid remaining owner/copy? |
+| Full cluster restart | Which data lives in the database and which lives only in caches? |
+| Changing session mode/feature | Are there migrations or behavioral changes requiring testing? |
 
-Các chế độ volatile session cũ có thể giữ session chỉ trong cache và có hành vi khác khi toàn cluster dừng. Không dùng nhận định của chế độ đó để kết luận về persistent sessions, hoặc ngược lại.
+Older volatile session modes kept sessions only in cache and behaved differently when the whole cluster stopped. Do not apply conclusions from that mode to persistent sessions, or vice versa.
 
-Với các chế độ stateless/multi-cluster mới, nhiều trạng thái có thể chuyển sang database. Cần đọc hướng dẫn kiến trúc và migration thay vì giả định thêm một cờ sẽ giữ nguyên mọi đặc tính tải và failover. [Keycloak — Upgrading and session storage changes](https://www.keycloak.org/docs/latest/upgrading/).
+With newer stateless/multi-cluster modes, more state can move to the database. Read architecture and migration guides rather than assuming toggling a flag keeps all load and failover characteristics intact. [Keycloak — Upgrading and session storage changes](https://www.keycloak.org/docs/latest/upgrading/).
 
-## 7. Owner, bản sao và failure domain
+## 7. Owners, Copies, and Failure Domains
 
-Một distributed cache phân công entry cho một hoặc nhiều owner. Owner tham gia giữ/phục vụ entry theo cơ chế cache; request đến một node không có entry cục bộ có thể cần trao đổi qua mạng.
+A distributed cache assigns entries to one or more owners. Owners participate in holding/serving entries per the cache mechanism; requests hitting a node without a local copy may require network communication.
 
-Ví dụ khái niệm với một cache được thiết kế có hai owner:
+Conceptual example of a cache designed with two owners:
 
 ```text
-Entry A → node 1 và node 3
-Entry B → node 2 và node 4
-Entry C → node 1 và node 4
+Entry A → node 1 and node 3
+Entry B → node 2 and node 4
+Entry C → node 1 and node 4
 ```
 
-Hai owner ở đây chỉ để minh họa, không phải giá trị mặc định của mọi cache Keycloak. Đặc biệt, cache của dữ liệu đã bền vững có thể dùng cách phân phối khác cache giữ trạng thái tạm.
+Two owners here is purely illustrative, not the default for every Keycloak cache. In particular, caches of already-persisted data may distribute differently from caches holding transient state.
 
-### Bản sao phải tách miền lỗi có ý nghĩa
+### Copies Must Span Meaningful Failure Domains
 
-Hai owner trên hai Pod cùng một máy chủ có thể cùng mất khi node vật lý lỗi. Để tăng khả năng chịu lỗi cần xét machine, rack, availability zone hoặc site theo mô hình được hỗ trợ.
+Two owners on two Pods on the same host can both be lost when that physical node fails. To increase fault tolerance, consider machine, rack, availability zone, or site according to supported models.
 
-Keycloak có hỗ trợ thông tin topology để giúp phân phối dữ liệu phù hợp với failure domain; scheduling như anti-affinity/topology spread cũng cần được tổ chức theo kiến trúc thực tế. [Keycloak — Topology-aware distribution](https://www.keycloak.org/server/caching#_topology_aware_data_distribution).
+Keycloak supports topology information to help distribute data across failure domains; scheduling such as anti-affinity/topology spread also needs to align with the actual architecture. [Keycloak — Topology-aware distribution](https://www.keycloak.org/server/caching#_topology_aware_data_distribution).
 
-Tăng owner thường tăng chi phí bộ nhớ và cập nhật bản sao. Giảm owner có thể giảm chi phí nhưng thay đổi khả năng chịu mất bản sao của dữ liệu chỉ tồn tại trong cache. Không chỉnh owner theo một ví dụ cũ mà chưa xem cache đó có source bền vững hay không và cấu hình sửa đổi có được hỗ trợ hay không.
+Increasing owners typically raises memory and replica update costs. Decreasing owners can lower costs but alters fault tolerance for copies of cache-only data. Do not change owner counts from an old example without checking whether that cache has a durable source and whether the modification is supported.
 
-### Rebalance khi thay thành viên
+### Rebalancing on Membership Changes
 
-Khi node vào hoặc rời cluster, dữ liệu có thể được chuyển sang owner mới. Quá trình đó tiêu thụ mạng, CPU và bộ nhớ; độ trễ có thể tăng tạm thời dù lưu lượng người dùng không đổi.
+When nodes join or leave the cluster, data may move to new owners. That process consumes network, CPU, and memory; latency can rise temporarily even when user traffic stays constant.
 
-Scale liên tục hoặc restart nhiều node đồng thời có thể khiến cluster dành nhiều công sức cho membership và state transfer. Cần để cụm ổn định và đo được hành vi này trong kế hoạch rollout.
+Continuous scaling or restarting many nodes simultaneously can cause the cluster to spend significant effort on membership and state transfer. Allow the cluster to stabilize and measure this behavior in the rollout plan.
 
-## 8. Sticky session tối ưu đường truy cập
+## 8. Sticky Sessions Optimize Access Paths
 
-Session affinity giúp đưa các request liên quan về node thuận lợi cho việc xử lý trạng thái, giảm truy cập remote owner và traffic giữa các node. Nó có thể hữu ích đặc biệt cho authentication session nhiều bước. [Keycloak — Sticky sessions](https://www.keycloak.org/server/reverseproxy#_enable_sticky_sessions).
+Session affinity helps direct related requests to a favorable node for state handling, reducing remote owner lookups and inter-node traffic. It can be especially useful for multi-step authentication sessions. [Keycloak — Sticky sessions](https://www.keycloak.org/server/reverseproxy#_enable_sticky_sessions).
 
-Sticky session không phải cơ chế lưu bền và không thay replication. Khi node được chọn mất, load balancer phải chuyển request theo tình trạng backend; khả năng tiếp tục phụ thuộc dữ liệu còn tồn tại ở đâu.
+Sticky sessions are not a persistence mechanism and do not replace replication. When the chosen node is lost, the load balancer must route requests based on backend health; continuity depends on where data still exists.
 
-Cũng không dùng affinity để che cluster đang tách thành nhiều nhóm không đồng bộ. Trong tình huống đó, một người dùng có thể thấy mọi thứ ổn chỉ vì liên tục đến A, trong khi B vẫn giữ dữ liệu khác.
+Also do not use affinity to mask a cluster split into unsynchronized groups. In that scenario, a user might think everything works simply because they keep hitting A, while B holds different data.
 
-Khi kiểm chứng tính nhất quán, cần chủ động đi qua nhiều node bằng cơ chế thử có kiểm soát. Không kết luận toàn cụm nhất quán từ một phiên luôn bị ghim vào cùng instance.
+When verifying consistency, actively route through multiple nodes using controlled test mechanisms. Do not conclude the entire cluster is consistent from a single session pinned to the same instance.
 
-## 9. Discovery, transport và cluster identity
+## 9. Discovery, Transport, and Cluster Identity
 
-Discovery giúp node tìm thành viên. Transport giúp các thành viên thực sự trao đổi dữ liệu. Tìm thấy tên node không chứng minh mọi đường kết nối hai chiều đã hoạt động.
+Discovery helps nodes find members. Transport allows members to actually exchange data. Finding node names does not prove all bidirectional paths are working.
 
-Trong phiên bản hiện hành, Keycloak mô tả stack mặc định `jdbc-ping` dùng database cho discovery và TCP cho giao tiếp. Có thể bật mô hình distributed cache bằng `cache=ispn`; `cache=local` dùng cho phát triển/thử nghiệm không thay thế cụm production. [Keycloak — Enabling distributed caching](https://www.keycloak.org/server/caching#_enable_distributed_caching).
+In current versions, Keycloak describes the default `jdbc-ping` stack using the database for discovery and TCP for communication. Distributed caching can be enabled via `cache=ispn`; `cache=local` is for development/testing and does not replace a production cluster. [Keycloak — Enabling distributed caching](https://www.keycloak.org/server/caching#_enable_distributed_caching).
 
-Mảnh cấu hình minh họa cho phiên bản hỗ trợ các tùy chọn này:
+Illustrative configuration snippet for versions supporting these options:
 
 ```properties
 cache=ispn
 cache-stack=jdbc-ping
 ```
 
-Đây chưa phải cấu hình cluster đầy đủ. Cần bảo đảm database, địa chỉ bind/advertise, DNS/routing, các cổng transport và failure detection phù hợp.
+This is not yet a complete cluster configuration. You must ensure proper database setup, bind/advertise addresses, DNS/routing, transport ports, and failure detection.
 
-### Cùng deployment và deployment độc lập
+### Same Deployment vs. Independent Deployments
 
-Các node thuộc cùng một cụm cần cấu hình cluster nhất quán. Nếu hai deployment đáng lẽ tách biệt lại phát hiện nhau, dữ liệu và membership có thể đi vào phạm vi ngoài thiết kế.
+Nodes belonging to the same cluster need consistent cluster configuration. If two deployments meant to be separate discover each other, data and membership can cross unintended boundaries.
 
-Ngược lại, chỉ đặt cluster name khác nhau trong khi dùng chung database không tự tạo một kiến trúc hai cluster an toàn. Cần có cơ chế invalidation giữa cluster được hỗ trợ; tài liệu Keycloak hiện hành có các điều kiện riêng cho mô hình stateless và multi-cluster.
+Conversely, simply setting different cluster names while sharing a database does not automatically create a safe two-cluster architecture. A supported inter-cluster invalidation mechanism is required; current Keycloak documentation specifies separate conditions for stateless and multi-cluster models.
 
-Không mở rộng single-cluster qua WAN hoặc nhiều site tùy ý. Độ trễ, partition, database replication và failover phải nằm trong kiến trúc HA đã được đánh giá. [Keycloak — HA architectures](https://www.keycloak.org/high-availability/introduction).
+Do not stretch a single-cluster across a WAN or multiple sites arbitrarily. Latency, partitions, database replication, and failover must belong to an evaluated HA architecture. [Keycloak — HA architectures](https://www.keycloak.org/high-availability/introduction).
 
-## 10. Mất node, network partition và phục hồi
+## 10. Node Loss, Network Partition, and Recovery
 
-| Sự cố | Ảnh hưởng cần đánh giá |
+| Incident | Impact to Evaluate |
 |---|---|
-| Một node dừng có graceful shutdown | Rút traffic, chuyển owner và dữ liệu theo cơ chế cluster |
-| Một node bị kill đột ngột | Failure detection, bản sao còn lại và request đang xử lý |
-| Mất mọi owner của dữ liệu tạm | Luồng liên quan có thể phải bắt đầu lại |
-| Mất cache của dữ liệu bền vững | Nạp lại từ database, tăng tải và độ trễ |
-| Chia cắt mạng giữa node | Membership, timeout, khả năng truy cập dữ liệu và nhận invalidation |
-| Database lỗi | Những thao tác cần dữ liệu/ghi bền có thể thất bại dù cache còn entry |
-| Khôi phục sau partition | Xác nhận trạng thái cluster, dữ liệu nguồn và khả năng phục vụ nhất quán |
+| One node stops with graceful shutdown | Traffic draining, owner handoff, and data transfer per cluster mechanism |
+| One node is killed abruptly | Failure detection, remaining copies, and in-flight requests |
+| Loss of all owners for transient data | Related flows may need to restart |
+| Loss of persistent data cache | Reloading from database, increased load and latency |
+| Network split between nodes | Membership, timeouts, data reachability, and receiving invalidations |
+| Database failure | Operations requiring durable reads/writes may fail even if caches hold entries |
+| Recovery after partition | Verifying cluster state, source data, and consistent serving ability |
 
-Không coi cache hit là cách vận hành vô thời hạn khi database mất. Đăng nhập, refresh hoặc quản trị có thể cần transaction, kiểm tra trạng thái hoặc ghi dữ liệu; chỉ còn một số bản sao trong RAM chưa đủ chứng minh toàn bộ luồng an toàn.
+Do not treat cache hits as a way to run indefinitely when the database is down. Logins, refreshes, or administration may need transactions, state checks, or data writes; having a few copies in RAM does not prove the full flow is safe.
 
-### Partition không có một lời giải chung cho mọi cache
+### Partitions Have No Single Universal Solution Across All Caches
 
-Phản ứng khi partition phụ thuộc cấu hình cache, kiểu dữ liệu, source bền vững và phiên bản. Không tự giả định hai phía đều được phép tiếp tục mọi thao tác, rồi dữ liệu sẽ tự hợp nhất đúng cho phân quyền hoặc token dùng một lần.
+Behavior during a partition depends on cache settings, data type, durable source, and version. Do not assume both sides can safely continue all operations and that data will magically merge accurately for permissions or single-use tokens.
 
-Thiết kế cần xác định phía nào còn phục vụ, khi nào readiness thay đổi, load balancer rút traffic như thế nào và cách kiểm tra phục hồi. Không chỉnh partition handling theo hướng cho phép nhiều thao tác hơn chỉ để làm health xanh mà chưa đánh giá tính đúng.
+The design must specify which side continues serving, when readiness changes, how the load balancer drains traffic, and how recovery is checked. Do not tweak partition handling to allow more operations just to make health checks green without assessing correctness.
 
-Với mô hình multi-cluster, ngoài cache còn có yêu cầu riêng về database, đồng bộ thời gian và phát hiện site lỗi. Hướng dẫn v2 mô tả cơ chế invalidation và membership phụ thuộc thời gian; đây không phải cùng đường truyền với một single-cluster đơn giản. [Keycloak — Multi-cluster v2](https://www.keycloak.org/high-availability/multi-cluster-v2/introduction).
+For multi-cluster models, beyond caching, there are dedicated requirements for databases, clock synchronization, and failed-site detection. The v2 guide describes invalidation and membership mechanisms that rely on time; this is not the same communication path as a simple single-cluster. [Keycloak — Multi-cluster v2](https://www.keycloak.org/high-availability/multi-cluster-v2/introduction).
 
-## 11. Eviction, expiration và invalidation
+## 11. Eviction, Expiration, and Invalidation
 
-| Cơ chế | Lý do entry rời cache | Có nghĩa dữ liệu nguồn bị xóa không? |
+| Mechanism | Reason Entry Leaves Cache | Does It Mean Source Data Is Deleted? |
 |---|---|---|
-| Eviction | Giới hạn dung lượng hoặc chính sách thay thế | Thường không với dữ liệu có source bền vững |
-| Expiration | Đến hạn theo thời gian của entry/cache | Tùy loại dữ liệu và ý nghĩa thời hạn |
-| Invalidation | Biết dữ liệu cache không còn được tin cậy | Không nhất thiết; lần đọc sau có thể nạp dữ liệu mới |
-| Xóa nghiệp vụ | Người dùng/quản trị thực sự xóa hoặc thu hồi | Cần lan truyền theo cơ chế của tài nguyên |
+| Eviction | Capacity limits or replacement policy | Usually no for data with a durable source |
+| Expiration | Entry/cache time-to-live reached | Depends on data type and expiration semantics |
+| Invalidation | Known that cached data is no longer trusted | Not necessarily; subsequent reads can load fresh data |
+| Business deletion | User/admin actually deletes or revokes | Needs propagation per the resource's mechanism |
 
-Với persistent session cache, eviction không tự đồng nghĩa logout nếu session vẫn hợp lệ trong database. Ngược lại, không được tùy tiện thêm eviction vào vùng giữ trạng thái tạm chỉ để giảm memory; mất state có thể làm lỗi luồng hoặc thay đổi hành vi bảo mật.
+With a persistent session cache, eviction does not automatically mean logout if the session remains valid in the database. Conversely, do not arbitrarily add eviction to regions holding transient state just to save memory; losing state can break flows or alter security behavior.
 
-TTL cache cũng không phải thời hạn SSO session, access token hoặc refresh token. Một entry còn trong RAM không làm token đã hết hạn hợp lệ; một entry bị loại khỏi RAM không nhất thiết làm token hoặc session hết hiệu lực.
+Cache TTL is also not the SSO session, access token, or refresh token lifetime. An entry remaining in RAM does not make an expired token valid; an entry removed from RAM does not necessarily invalidate a token or session.
 
-### Kích thước entry không bằng số người dùng
+### Entry Count Does Not Equal User Count
 
-Một người có thể có nhiều session; một session có nhiều client session. Kích thước entry phụ thuộc các trường và trạng thái liên quan. Vì vậy không lấy số user trong database làm trực tiếp số entry cần giữ trong mọi cache.
+One user can have multiple sessions; one session can have multiple client sessions. Entry size depends on fields and associated state. Therefore, do not equate the database user count directly to the entry count needed in every cache.
 
-Một ước lượng bộ nhớ thô cho một cache phân tán đồng đều là:
-
-```text
-Tổng byte dữ liệu bản sao ≈ entry được giữ × kích thước trung bình × số bản sao
-
-Byte trung bình mỗi node ≈ tổng byte bản sao / số node
-```
-
-Ví dụ giả định 100.000 entry, trung bình 1 KB và hai bản sao thì dữ liệu thô khoảng 200 MB trước overhead. Con số đó chưa tính object/index, metadata, transport, rebalance, bộ nhớ tiến trình và các cache khác; cũng không phải mặc định session cache của Keycloak.
-
-Với cache có giới hạn dung lượng, tăng cache có thể giảm đọc database nhưng tăng RAM. Giảm cache làm tăng miss và tải database. Cần kiểm thử tải đại diện thay vì chỉ tối đa hóa hit ratio.
-
-## 12. Nhất quán cache khác với thu hồi token ở ứng dụng
-
-Giả sử quản trị viên gỡ role của người dùng. Có ít nhất ba lớp cần phân biệt:
+A rough memory estimate for an evenly distributed cache is:
 
 ```text
-Thay đổi dữ liệu role trong Keycloak
-    → cache entity và phiên/luồng liên quan được xử lý
-    → token mới được phát theo trạng thái phù hợp
+Total replica data bytes ≈ retained entries × average size × replica count
 
-Access token đã phát trước thay đổi
-    → vẫn là một JWT có nội dung cũ
-    → API xử lý theo thời hạn và chính sách xác minh/thu hồi của nó
+Average bytes per node ≈ total replica data bytes / node count
 ```
 
-Invalidate user cache không viết lại token mà API đã nhận. Nếu API xác minh JWT cục bộ, nó không tự biết mọi thay đổi role hoặc logout tại Keycloak ngay lập tức chỉ vì cluster cache hoạt động tốt.
+For an assumed example of 100,000 entries averaging 1 KB with two copies, raw data is around 200 MB before overhead. That figure excludes object/index overhead, metadata, transport, rebalancing, process memory, and other caches; nor is it a default Keycloak session cache metric.
 
-Muốn đánh giá thu hồi quyền, cần kiểm tra riêng token mới, refresh, session và token cũ tại API. Tương tự, cache public key trong ứng dụng là một lớp khác với cache Infinispan bên trong Keycloak.
+For capacity-bounded caches, increasing cache size can reduce database reads at the cost of higher RAM. Shrinking caches increases misses and database load. Run representative load tests rather than just maximizing hit ratio.
 
-Nhầm hai lớp này dễ dẫn đến chẩn đoán sai: thấy token cũ còn quyền rồi cho rằng invalidation giữa node hỏng, hoặc thấy token mới đúng rồi kết luận mọi token trước đó đã bị vô hiệu hóa.
+## 12. Cache Consistency Differs from Application Token Revocation
 
-## 13. Bảo vệ và quan sát cache như thành phần của hệ thống danh tính
+Suppose an administrator removes a user's role. There are at least three distinct layers to separate:
 
-Traffic cluster có thể mang dữ liệu danh tính và trạng thái phiên. Giới hạn truy cập đến đúng node, cổng và deployment. Không mở transport cache ra Internet hoặc cho workload không liên quan tham gia cluster.
+```text
+Role data changes in Keycloak
+    → related entity caches and sessions/flows are handled
+    → new tokens are issued according to updated state
 
-Các stack TCP hiện hành có hỗ trợ bảo vệ transport bằng TLS trong cấu hình mặc định tương ứng. Khi dùng service mesh hoặc certificate riêng, phải kiểm tra mô hình xác thực peer và tránh xung đột khiến node không thể kết nối. [Keycloak — Securing transport stacks](https://www.keycloak.org/server/caching#_securing_transport_stacks).
+Access token issued before the change
+    → remains a JWT with old claims
+    → API handles it according to its expiration and verification/revocation policy
+```
 
-Những tín hiệu cần quan sát gồm:
+Invalidating the user cache does not rewrite tokens an API has already received. If an API validates JWTs locally, it does not instantly know about every role change or logout in Keycloak just because cluster caching works well.
 
-| Tín hiệu | Điều cần hiểu |
+To evaluate permission revocation, test new tokens, refreshes, sessions, and old tokens at the API separately. Similarly, public key caching inside applications is a separate layer from Infinispan caches inside Keycloak.
+
+Confusing these two layers leads to misdiagnosis: seeing old tokens still carry permissions and blaming broken inter-node invalidation, or seeing new tokens are correct and concluding all prior tokens are immediately invalidated.
+
+## 13. Protecting and Observing Caches as Identity Components
+
+Cluster traffic can carry identity data and session state. Restrict access to the right nodes, ports, and deployments. Do not expose cache transport to the Internet or allow unrelated workloads to join the cluster.
+
+Current TCP stacks support protecting transport with TLS in their corresponding default configurations. When using a service mesh or custom certificates, verify the peer authentication model and avoid conflicts preventing nodes from connecting. [Keycloak — Securing transport stacks](https://www.keycloak.org/server/caching#_securing_transport_stacks).
+
+Signals to observe include:
+
+| Signal | What to Understand |
 |---|---|
-| Cluster membership/view | Có đủ node mong đợi, có thay đổi liên tục không? |
-| Remote operation latency/error | Giao tiếp owner hoặc invalidation có gặp vấn đề không? |
-| Rebalance/state transfer | Cụm đang ổn định hay liên tục phân phối lại dữ liệu? |
-| Entry count, hit/miss, eviction | Dung lượng có phù hợp workload không? |
-| Database activity | Cache miss hoặc restart có làm tăng đọc/ghi và pool wait không? |
-| Lỗi luồng theo node | Có dấu hiệu cấu hình hoặc dữ liệu khác nhau giữa instance không? |
-| Memory và network | Có áp lực tài nguyên tương quan với cache không? |
+| Cluster membership/view | Are expected nodes present; is it changing constantly? |
+| Remote operation latency/errors | Are owner communications or invalidations having issues? |
+| Rebalance/state transfer | Is the cluster stable or continuously redistributing data? |
+| Entry count, hit/miss, eviction | Is capacity appropriate for the workload? |
+| Database activity | Do cache misses or restarts spike reads/writes and pool waits? |
+| Per-node flow errors | Are there signs of configuration or data divergence across instances? |
+| Memory and network | Is there resource pressure correlated with caching? |
 
-Tên metric và khả năng bật cần đối chiếu phiên bản. Không log token, credential hoặc toàn bộ cache entry để chứng minh đồng bộ; dùng định danh thử và trạng thái không nhạy cảm.
+Metric names and enablement capabilities must be checked against the version. Do not log tokens, credentials, or entire cache entries to prove synchronization; use test identifiers and non-sensitive states.
 
-Không xóa toàn bộ cache như phản xạ đầu tiên khi có lỗi. Điều đó có thể tạo đợt đọc database, làm mất trạng thái tạm hoặc che dấu nguyên nhân network. Nếu cần thao tác cache, xác định đúng loại, phạm vi, tác động và cách phục hồi.
+Do not flush all caches as a first reflex during an incident. Doing so can cause a database read spike, lose transient state, or mask network root causes. If cache manipulation is needed, determine the exact type, scope, impact, and recovery path.
 
-## 14. Kiểm chứng tính nhất quán bằng nhiều node
+## 14. Verifying Consistency Across Multiple Nodes
 
-Dùng realm và user tổng hợp trong môi trường thử nghiệm. Bảo đảm các request thử có thể được định tuyến có kiểm soát đến từng node mà vẫn giữ hostname và ngữ cảnh TLS đúng.
+Use synthetic realms and users in a test environment. Ensure test requests can be routed in a controlled manner to specific nodes while preserving proper hostname and TLS context.
 
-Một ma trận kiểm thử nên gồm:
+A test matrix should include:
 
-| Tình huống | Bằng chứng cần thu |
+| Scenario | Evidence to Collect |
 |---|---|
-| Đọc client/user trên A và B để làm nóng cache | Xác nhận cả hai node có tham gia phép thử |
-| Cập nhật thuộc tính hoặc role qua đường quản trị được hỗ trợ | Trạng thái đọc lại và token mới trên các node phù hợp mong đợi |
-| Gỡ quyền và kiểm tra token mới/cũ riêng | Phân biệt invalidation với vòng đời JWT ngoài Keycloak |
-| Đăng nhập nhiều bước rồi đổi node | Authentication state tiếp tục theo khả năng kiến trúc |
-| Kill một node đang có state | Failover, lỗi tạm và giới hạn mất state được đo |
-| Restart tất cả node với persistent sessions | Xác nhận phiên đã lưu có hành vi phục hồi như thiết kế |
-| Làm chậm/chặn transport trong lab | Quan sát membership, timeout, readiness và điều kiện rút traffic |
-| Giảm cache hoặc tạo cache miss có kiểm soát | Database còn đủ dung lượng và hệ thống phục hồi được |
-| Thêm/bớt node | Rebalance hoàn tất, không có churn hoặc lỗi kéo dài |
+| Read client/user on A and B to warm caches | Confirm both nodes participate in the test |
+| Update attribute or role via supported admin path | Re-read state and new tokens on nodes match expectations |
+| Revoke permission and check new/old tokens separately | Distinguish invalidation from JWT lifecycle outside Keycloak |
+| Multi-step login then switch node | Authentication state continues per architectural capability |
+| Kill a node holding state | Failover, transient errors, and state loss bounds measured |
+| Restart all nodes with persistent sessions | Confirm stored sessions recover as designed |
+| Slow/block transport in lab | Observe membership, timeouts, readiness, and traffic drain conditions |
+| Shrink cache or force controlled cache misses | Database has sufficient capacity and system recovers |
+| Add/remove nodes | Rebalancing completes without churn or prolonged errors |
 
-Không chạy thử partition bằng cách chặn mạng production khi chưa có kế hoạch vận hành. Trong lab, phải giữ đường quản trị và khả năng khôi phục để không biến phép thử thành trạng thái mất kiểm soát.
+Do not test partitions by blocking production networks without an operational plan. In the lab, maintain management paths and recovery capabilities so the test does not turn into an unrecoverable state.
 
-Kết quả nên có thời điểm, node, thao tác, trạng thái mong đợi/thực tế, độ trễ và log/metric liên quan. Kiểm tra một lần trên một node với sticky session không đủ chứng minh nhất quán toàn cụm.
+Results should record timestamps, nodes, operations, expected/actual states, latency, and related logs/metrics. Testing once on a single node with sticky sessions does not prove cluster-wide consistency.
 
-## 15. Những quyết định cần lưu trong thiết kế
+## 15. Decisions to Document in the Design
 
-Trước khi chốt cấu hình cache, ghi rõ:
+Before finalizing cache configuration, explicitly document:
 
-- Phiên bản, feature, mô hình session và kiến trúc HA đang dùng.
-- Dữ liệu nào nằm trong database, cache hay cả hai.
-- Cách invalidation đi trong cluster và giữa cluster nếu có.
-- Cache nào có owner/bản sao, source phục hồi và failure domain tương ứng.
-- Discovery, transport, địa chỉ/cổng, TLS và quyền mạng.
-- Giới hạn entry/memory được hỗ trợ cùng đánh đổi database.
-- Vai trò sticky session và hành vi khi node mất.
-- Phản ứng với partition, restart toàn cụm, database failover và rollout.
-- Kết quả kiểm thử và ngưỡng cảnh báo cần thiết.
+- Version, features, session model, and HA architecture in use.
+- Which data resides in the database, cache, or both.
+- How invalidation propagates within the cluster and across clusters if applicable.
+- Which caches have owners/copies, their recovery sources, and failure domains.
+- Discovery, transport, addresses/ports, TLS, and network permissions.
+- Supported entry/memory limits alongside database trade-offs.
+- Role of sticky sessions and behavior upon node loss.
+- Reactions to partitions, full cluster restarts, database failover, and rollouts.
+- Test results and required alert thresholds.
 
-Tài liệu Keycloak hiện hành ưu tiên những tùy chọn cache được hỗ trợ và có giới hạn đối với việc tùy biến XML cache. Không sửa sâu cấu hình mặc định chỉ vì một hướng dẫn cũ từng dùng được; cần xác nhận phạm vi hỗ trợ của phiên bản đang chạy. [Keycloak — Cache configuration defaults](https://www.keycloak.org/server/caching#_modifying_cache_configuration_defaults).
+Current Keycloak documentation favors supported cache options and places limits on customizing cache XML. Do not deeply modify default configurations just because an old guide once worked; verify the support scope of the running version. [Keycloak — Cache configuration defaults](https://www.keycloak.org/server/caching#_modifying_cache_configuration_defaults).
 
-Cache phân tán giúp Keycloak phục vụ nhanh và chia sẻ trạng thái, còn tính đúng phụ thuộc sự phối hợp giữa database, invalidation, ownership và mạng. Hiểu nguồn dữ liệu của từng cache và kiểm chứng hành vi qua nhiều node giúp đội vận hành đánh giá đúng cả hiệu năng lẫn khả năng chịu lỗi của nền tảng danh tính.
+Distributed caching helps Keycloak serve quickly and share state, while correctness depends on coordinating database, invalidation, ownership, and networking. Understanding the data source of each cache and verifying behavior across multiple nodes enables operations teams to accurately evaluate both the performance and fault tolerance of the identity platform.

@@ -1,294 +1,294 @@
-# Human identity và workload identity
+# Human Identity and Workload Identity
 
-## 1. Vì sao IAM cần phân biệt người dùng và workload?
+## 1. Why does IAM need to distinguish users from workloads?
 
-Trong một hệ thống quản lý danh tính và quyền truy cập (Identity and Access Management — IAM), bên yêu cầu truy cập không phải lúc nào cũng là con người. Nhân viên đăng nhập cổng nội bộ là một trường hợp; dịch vụ thanh toán gọi API, tác vụ chạy ban đêm đọc cơ sở dữ liệu và pipeline triển khai phần mềm là những trường hợp khác.
+In an Identity and Access Management (IAM) system, the party requesting access is not always a human. An employee logging into an internal portal is one case; a payment service calling an API, an overnight batch job reading a database, and a software deployment pipeline are other cases.
 
-Các chủ thể này đều cần được nhận diện, xác thực, cấp quyền và ghi nhận hoạt động. Tuy nhiên, cách chứng minh danh tính và quản lý vòng đời của chúng khác nhau. Một người có thể sử dụng khóa bảo mật và xác nhận đăng nhập. Một tiến trình chạy tự động cần cơ chế lấy thông tin xác thực mà không chờ người bấm xác nhận mỗi lần thực thi.
+All of these subjects need to be identified, authenticated, authorized, and have their activities logged. However, how they prove their identity and how their lifecycle is managed differ. A human can use a security key and confirm a login. An automated process needs a mechanism to obtain credentials without waiting for a human to click confirm on every execution.
 
-Phân biệt đúng hai nhóm giúp tránh hai lỗi thiết kế phổ biến:
+Properly distinguishing the two groups helps avoid two common design mistakes:
 
-- Dùng tài khoản nhân viên làm danh tính chạy dịch vụ hoặc tác vụ tự động.
-- Bảo vệ danh tính phần mềm bằng các quy trình vốn được thiết kế cho người dùng, trong khi bỏ qua nơi phần mềm chạy và cách thông tin xác thực được cấp phát.
+- Using an employee's account as the identity to run automated services or jobs.
+- Protecting software identities with workflows originally designed for humans, while ignoring where the software runs and how credentials are issued.
 
-Trong bài này, **human identity** là danh tính gắn với một con người; **workload identity** là danh tính dùng để nhận diện phần mềm khi nó thực thi. Hai nhóm cùng tuân theo nguyên tắc ít quyền nhất, nhưng cần những cách kiểm soát phù hợp với đặc điểm của mình.
+In this lesson, **human identity** is an identity tied to a person; **workload identity** is an identity used to identify software when it executes. Both groups follow the least privilege principle, yet require controls suited to their characteristics.
 
-Sau bài học, bạn có thể phân loại các chủ thể truy cập, tách danh tính khỏi thông tin xác thực, mô tả luồng truy cập của người dùng và workload, đồng thời nhận ra những rủi ro khi trộn lẫn hai loại danh tính.
+After this lesson, you will be able to classify access subjects, separate identities from credentials, describe user and workload access flows, and recognize the risks of mixing the two identity types.
 
-## 2. Các khái niệm cần tách biệt
+## 2. Concepts to separate
 
-### 2.1. Identity, account và principal
+### 2.1. Identity, account, and principal
 
-**Identity — danh tính** là tập thông tin giúp hệ thống nhận diện một thực thể trong một phạm vi tin cậy. Danh tính người dùng có thể gồm mã nhân viên, tổ chức và trạng thái làm việc. Danh tính workload có thể gắn với ứng dụng, môi trường, đơn vị vận hành và ngữ cảnh thực thi.
+**Identity** is the set of information that enables the system to recognize an entity within a trust scope. A user identity may include employee ID, organization, and employment status. A workload identity may be tied to an application, environment, operating unit, and execution context.
 
-**Account — tài khoản** là bản ghi được tạo trong một hệ thống để biểu diễn hoặc phục vụ danh tính. Một người có thể có tài khoản đăng nhập thông thường và một tài khoản quản trị riêng. Một ứng dụng có thể có nhiều tài khoản kỹ thuật ở những hệ thống khác nhau.
+**Account** is a record created in a system to represent or serve an identity. One person may have a regular login account and a separate administrative account. An application may have multiple technical accounts across different systems.
 
-**Principal — chủ thể bảo mật** là thực thể được hệ thống đánh giá khi quyết định cho phép truy cập. Tùy nền tảng, principal có thể là người dùng, service account, ứng dụng hoặc một phiên đảm nhận vai trò. Vai trò và principal có thể được mô hình hóa khác nhau giữa các sản phẩm; cần xem cách hệ thống thực tế biểu diễn chúng.
+**Principal** is the entity the system evaluates when deciding whether to permit access. Depending on the platform, a principal may be a user, service account, application, or role-assumption session. Roles and principals may be modeled differently across products; you must inspect how the actual system represents them.
 
-Ví dụ, dịch vụ `invoice-worker` ở môi trường production có thể lấy thông tin xác thực tạm thời để đảm nhận vai trò chỉ được đọc hàng đợi hóa đơn. Trong một yêu cầu cụ thể, hệ thống nhận có thể thấy principal là phiên của vai trò đó, thay vì tên tiến trình trên máy.
+For example, the `invoice-worker` service in production may obtain temporary credentials to assume a role that only reads the invoice queue. In a specific request, the receiving system may see the principal as that role session rather than the host process name.
 
-### 2.2. Identity không phải là credential
+### 2.2. Identity is not a credential
 
-**Credential — thông tin xác thực** là phương tiện được dùng để chứng minh hoặc đại diện cho danh tính khi truy cập. Credential có thể là mật khẩu, khóa riêng, chứng thư, khóa API hoặc token, tùy giao thức.
+**Credential** is the artifact used to prove or represent an identity during access. A credential can be a password, private key, certificate, API key, or token, depending on the protocol.
 
-Một danh tính có thể thay credential nhiều lần mà vẫn giữ nguyên định danh và mục đích. Ngược lại, biết một chuỗi token không có nghĩa là biết chắc ai đang sử dụng nó: nếu đó là bearer token, bên sở hữu token thường có thể dùng nó trong phạm vi và thời hạn token cho phép.
+One identity can change credentials many times while keeping the same identifier and purpose. Conversely, knowing a token string does not mean knowing for sure who is using it: if it is a bearer token, whoever possesses the token can typically use it within the scope and lifetime the token permits.
 
-| Khái niệm | Ví dụ với người dùng | Ví dụ với workload |
+| Concept | Example with users | Example with workloads |
 |---|---|---|
-| Danh tính | Nhân viên có mã `EMP-042` | Dịch vụ `invoice-worker` trong production |
-| Tài khoản biểu diễn | Tài khoản trong hệ thống quản lý nhân viên | Service account hoặc application principal |
-| Thông tin xác thực | Khóa bảo mật, mật khẩu, token của phiên | Token tạm thời, khóa riêng và chứng thư, bí mật ứng dụng |
-| Quyền được cấp | Xem các hóa đơn thuộc nhóm phụ trách | Đọc hàng đợi hóa đơn đã được chỉ định |
-| Bằng chứng truy vết | Định danh người dùng và phiên đăng nhập | Định danh workload, phiên cấp quyền và tác vụ thực thi |
+| Identity | Employee with ID `EMP-042` | Service `invoice-worker` in production |
+| Representing account | Account in the HR management system | Service account or application principal |
+| Credential | Security key, password, session token | Temporary token, private key and certificate, application secret |
+| Granted permissions | View invoices belonging to assigned group | Read the designated invoice queue |
+| Traceability evidence | User identifier and login session | Workload identifier, credential session, and execution task |
 
-Không nên thiết kế quản lý danh tính chỉ bằng cách liệt kê mật khẩu hoặc API key. Danh sách credential không cho biết đầy đủ ai sở hữu danh tính, vì sao nó cần tồn tại và quyền nào còn cần thiết.
+Identity management should not be designed simply by listing passwords or API keys. A list of credentials does not fully indicate who owns the identity, why it needs to exist, or which permissions remain necessary.
 
-### 2.3. Xác thực khác với phân quyền
+### 2.3. Authentication differs from authorization
 
-**Xác thực (authentication)** kiểm tra bằng chứng để xác định chủ thể đang truy cập. **Phân quyền (authorization)** quyết định chủ thể đó được thực hiện hành động nào trên tài nguyên nào trong ngữ cảnh hiện tại.
+**Authentication** verifies evidence to determine the accessing subject. **Authorization** decides which actions that subject may perform on which resources in the current context.
 
-Token hợp lệ của `invoice-worker` không tự động cho phép nó đọc mọi dữ liệu. Sau khi kiểm tra token, hệ thống vẫn phải áp dụng chính sách quyền. Tương tự, nhân viên đăng nhập thành công bằng MFA vẫn có thể không được phép phê duyệt một giao dịch.
+A valid token for `invoice-worker` does not automatically allow it to read all data. After checking the token, the system must still apply permission policies. Similarly, an employee who logs in successfully with MFA may still not be permitted to approve a transaction.
 
-## 3. Human identity: danh tính gắn với con người
+## 3. Human identity: identity tied to a person
 
-### 3.1. Đặc điểm của human identity
+### 3.1. Characteristics of human identity
 
-Human identity đại diện cho một cá nhân có trách nhiệm đối với hoạt động của mình: nhân viên, khách hàng, đối tác hoặc quản trị viên. Danh tính này thường liên quan đến quy trình gia nhập, thay đổi vai trò và rời tổ chức.
+A human identity represents an individual accountable for their activities: employees, customers, partners, or administrators. This identity is typically tied to onboarding, role-change, and offboarding processes.
 
-Một người có thể hoạt động qua nhiều kênh và thiết bị. Vì thế, hệ thống không nên đồng nhất người đó với một máy tính, một địa chỉ IP hoặc một phiên trình duyệt. Thiết bị và vị trí mạng có thể là tín hiệu hỗ trợ đánh giá truy cập, nhưng không thay thế danh tính người dùng.
+One person may operate across multiple channels and devices. Therefore, systems should not equate that person with a computer, an IP address, or a browser session. Device and network location can be supporting signals for access evaluation, but they do not replace user identity.
 
-Các yêu cầu thường gặp gồm:
+Common requirements include:
 
-- Có định danh cá nhân đủ ổn định để liên kết quyền và bản ghi kiểm toán.
-- Có quy trình cấp tài khoản, xác minh ban đầu và khôi phục truy cập phù hợp.
-- Bảo vệ đăng nhập bằng phương thức xác thực tương ứng với mức độ rủi ro.
-- Quản lý phiên, giới hạn thời gian sử dụng và yêu cầu xác thực lại khi cần.
-- Điều chỉnh quyền khi người dùng chuyển vị trí hoặc thay đổi nhiệm vụ.
-- Thu hồi truy cập khi hết quan hệ công việc hoặc phát hiện tài khoản bị xâm phạm.
+- Having a sufficiently stable personal identifier to link permissions and audit records.
+- Having appropriate account provisioning, initial verification, and access recovery processes.
+- Protecting login with authentication methods proportional to risk level.
+- Managing sessions, limiting usage lifetimes, and requiring re-authentication when needed.
+- Adjusting permissions when users transfer positions or change duties.
+- Revoking access when employment ends or account compromise is detected.
 
-Với tài khoản đặc quyền, có thể cần xác thực mạnh hơn, phê duyệt theo nhiệm vụ và quyền chỉ tồn tại trong khoảng thời gian cần thiết. Khóa bảo mật hoặc passkey được triển khai đúng có thể giúp chống các hình thức phishing mà OTP vẫn dễ gặp, nhưng chất lượng quy trình khôi phục tài khoản cũng ảnh hưởng trực tiếp đến mức bảo vệ thực tế.
+For privileged accounts, stronger authentication, task-based approvals, and permissions existing only for the required timeframe may be needed. Properly deployed security keys or passkeys can defend against phishing attacks that OTPs remain vulnerable to, yet the quality of account recovery processes also directly affects actual protection.
 
-### 3.2. Luồng truy cập điển hình
+### 3.2. Typical access flow
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant IdP as Hệ thống danh tính
-    participant App as Ứng dụng
-    participant API as API nghiệp vụ
-    User->>App: Mở ứng dụng
-    App->>IdP: Bắt đầu luồng đăng nhập
-    User->>IdP: Xác thực theo chính sách, gồm MFA nếu yêu cầu
-    IdP-->>App: Kết quả đăng nhập theo giao thức
-    App-->>User: Thiết lập phiên ứng dụng
-    App->>API: Yêu cầu có ngữ cảnh truy cập của người dùng
-    API->>API: Kiểm tra bằng chứng và quyền trên tài nguyên
-    API-->>App: Kết quả trong phạm vi được phép
+    actor User as User
+    participant IdP as Identity System
+    participant App as Application
+    participant API as Business API
+    User->>App: Open application
+    App->>IdP: Initiate login flow
+    User->>IdP: Authenticate per policy, including MFA if required
+    IdP-->>App: Login result per protocol
+    App-->>User: Establish application session
+    App->>API: Request with user's access context
+    API->>API: Verify evidence and resource permissions
+    API-->>App: Result within permitted scope
 ```
 
-Sơ đồ chỉ mô tả trách nhiệm ở mức khái niệm. Cách trao đổi token và quản lý phiên phụ thuộc kiến trúc ứng dụng. Khi dùng OpenID Connect (OIDC), ID token giúp ứng dụng nhận kết quả xác thực người dùng theo giao thức. API được bảo vệ bằng OAuth thường nhận access token dành cho API đó; không nên mặc định dùng ID token thay access token.
+The diagram describes responsibilities at a conceptual level. How tokens are exchanged and sessions are managed depends on application architecture. When using OpenID Connect (OIDC), ID tokens help the application receive the user authentication result per the protocol. OAuth-protected APIs typically receive access tokens intended for those APIs; ID tokens should not be used by default in place of access tokens.
 
-### 3.3. Rủi ro cần chú ý
+### 3.3. Risks to watch out for
 
-Các rủi ro nổi bật gồm phishing, chiếm phiên, lạm dụng quy trình khôi phục, cấp quyền tích lũy qua nhiều lần chuyển vị trí và tài khoản vẫn hoạt động sau khi người dùng rời tổ chức.
+Prominent risks include phishing, session hijacking, recovery flow abuse, permission accumulation across multiple job transfers, and accounts remaining active after users leave the organization.
 
-Tài khoản dùng chung làm suy yếu khả năng quy trách nhiệm. Nếu nhiều người dùng chung tài khoản `admin`, log chỉ cho thấy tài khoản đó hoạt động, không đủ để xác định cá nhân nào thực hiện. Mỗi người nên có danh tính cá nhân; quyền quản trị được cấp qua cơ chế có thể kiểm soát và kiểm toán.
+Shared accounts undermine accountability. If multiple people share an `admin` account, logs only show that account acted, which is insufficient to identify which individual performed the action. Each person should have a personal identity; administrative permissions should be granted via controllable and auditable mechanisms.
 
-## 4. Workload identity: danh tính của phần mềm đang thực thi
+## 4. Workload identity: identity of executing software
 
-### 4.1. Workload bao gồm những gì?
+### 4.1. What do workloads include?
 
-Workload có thể là dịch vụ chạy lâu dài, container, hàm serverless, tiến trình xử lý dữ liệu, job định kỳ, pipeline CI/CD hoặc tác nhân phần mềm thực hiện công việc tự động.
+Workloads can be long-running services, containers, serverless functions, data processing processes, scheduled jobs, CI/CD pipelines, or software agents performing automated tasks.
 
-Workload identity dùng để trả lời những câu hỏi như:
+Workload identity answers questions such as:
 
-- Đây là ứng dụng hoặc tác vụ nào?
-- Nó đang chạy trong môi trường nào?
-- Nó có được phép nhận danh tính hoặc vai trò đang yêu cầu không?
-- Danh tính đó được truy cập tài nguyên nào, bằng hành động nào?
+- Which application or task is this?
+- What environment is it running in?
+- Is it permitted to assume the identity or role it is requesting?
+- Which resources and actions is that identity allowed to access?
 
-**Machine identity** đôi khi được dùng với nghĩa rộng hơn, bao gồm danh tính thiết bị, máy chủ, ứng dụng và workload. Phạm vi thuật ngữ có thể khác nhau giữa tổ chức. Trong bài này, workload identity tập trung vào danh tính phần mềm khi thực thi; một máy chủ có thể chạy nhiều workload cần các danh tính khác nhau.
+**Machine identity** is sometimes used more broadly to cover identities of devices, servers, applications, and workloads. Terminology scope varies across organizations. In this lesson, workload identity focuses on software identities during execution; a single server may run multiple workloads requiring different identities.
 
-### 4.2. Workload không tương đương một máy hay một instance
+### 4.2. A workload is not equivalent to a machine or an instance
 
-Một dịch vụ có thể chạy trên hàng chục instance. Các instance có thể cùng sử dụng một danh tính logic nếu chúng thực hiện cùng nhiệm vụ và có cùng ranh giới tin cậy. Hệ thống vẫn cần ngữ cảnh instance, phiên hoặc job để điều tra hoạt động cụ thể.
+One service may run across dozens of instances. Instances may share one logical identity if they perform the same duty and share the same trust boundary. The system still needs instance, session, or job context to investigate specific activities.
 
-Ngược lại, các workload chạy trên cùng máy không nên mặc nhiên dùng chung quyền của máy đó. Nếu dịch vụ xuất báo cáo và dịch vụ thanh toán có nhiệm vụ khác nhau, chia sẻ một credential có quyền rộng sẽ khiến sự cố ở một dịch vụ lan sang dịch vụ còn lại.
+Conversely, workloads running on the same machine should not automatically share the permissions of that machine. If a report export service and a payment service have different duties, sharing one broad-permission credential causes an incident in one service to spread to the other.
 
-Cần phân biệt hai mức:
+Two levels must be distinguished:
 
-- **Danh tính logic:** ứng dụng hoặc nhóm tác vụ được cấp cùng một tập quyền.
-- **Ngữ cảnh thực thi:** lần chạy, instance, bản triển khai hoặc phiên sử dụng quyền cụ thể.
+- **Logical identity:** the application or group of tasks granted the same set of permissions.
+- **Execution context:** the specific run, instance, deployment, or session using permissions.
 
-Không nhất thiết tạo một tài khoản lâu dài cho mỗi tiến trình. Điều cần thiết là cấp quyền ở mức phù hợp và giữ đủ dấu vết để phân biệt các hoạt động cần điều tra.
+Creating a long-lived account for every process is not necessarily required. What is needed is granting permissions at the appropriate level and retaining sufficient trail to distinguish activities requiring investigation.
 
-### 4.3. Workload thường chứng minh danh tính như thế nào?
+### 4.3. How do workloads typically prove identity?
 
-Một số cơ chế phổ biến gồm:
+Common mechanisms include:
 
-| Cơ chế | Ý nghĩa | Điểm phải kiểm soát |
+| Mechanism | Meaning | What must be controlled |
 |---|---|---|
-| Khóa API hoặc bí mật ứng dụng | Workload trình credential đã được cấp | Lưu trữ, phân phối, thời hạn, xoay vòng và thu hồi |
-| Khóa riêng và chứng thư | Workload chứng minh sở hữu khóa theo giao thức | Chuỗi tin cậy, định danh trong chứng thư, bảo vệ khóa và vòng đời chứng thư |
-| Danh tính do nền tảng cấp | Môi trường thực thi cung cấp cơ chế nhận credential | Workload nào được gắn danh tính và tiến trình nào tiếp cận được cơ chế cấp credential |
-| Liên kết danh tính | Hệ thống đích chấp nhận bằng chứng từ bên phát hành được tin cậy | Bên phát hành, đối tượng nhận, chủ thể, thời hạn và điều kiện ánh xạ quyền |
+| API key or application secret | Workload presents an issued credential | Storage, distribution, lifetime, rotation, and revocation |
+| Private key and certificate | Workload proves key possession per protocol | Trust chain, identifier in certificate, key protection, and certificate lifecycle |
+| Platform-issued identity | Runtime environment provides a mechanism to obtain credentials | Which workload gets bound to the identity and which processes can reach the credential issuance mechanism |
+| Identity federation | Target system accepts evidence from a trusted issuer | Issuer, audience, subject, lifetime, and permission mapping conditions |
 
-Credential ngắn hạn do nền tảng cấp hoặc qua liên kết danh tính thường giúp giảm nhu cầu lưu bí mật lâu dài trong ứng dụng. Tuy nhiên, lựa chọn này không tự động an toàn: nếu workload bị chiếm quyền hoặc chính sách cho phép nhận vai trò quá rộng, kẻ tấn công vẫn có thể lấy và dùng credential hợp lệ.
+Short-lived credentials issued by the platform or via identity federation often reduce the need to store long-lived secrets in applications. However, this choice is not automatically secure: if a workload is compromised or policies allow assuming overly broad roles, an attacker can still obtain and use valid credentials.
 
-Xác thực hai chiều bằng TLS (mTLS) có thể chứng minh các bên nắm giữ khóa tương ứng với chứng thư được tin cậy. Việc xác thực ở lớp kết nối vẫn cần được nối với chính sách phân quyền nghiệp vụ. Chứng thư hợp lệ không có nghĩa là được gọi mọi API.
+Mutual TLS (mTLS) authentication can prove parties hold keys corresponding to trusted certificates. Connection-layer authentication still needs to connect to business authorization policies. A valid certificate does not mean permission to call every API.
 
-### 4.4. Vì sao không bắt workload dùng MFA như người dùng?
+### 4.4. Why not force workloads to use MFA like humans?
 
-MFA tương tác được thiết kế cho người dùng có thể tham gia quá trình xác thực. Một job chạy lúc 02:00 không thể phụ thuộc vào việc nhân viên nhận thông báo rồi chấp thuận mỗi lần gọi API.
+Interactive MFA is designed for humans who can participate in the authentication process. A job running at 02:00 cannot depend on an employee receiving a notification and approving every API call.
 
-Việc một người dùng MFA để tạo bí mật ứng dụng cũng không biến các lần sử dụng bí mật đó thành truy cập có MFA. Nếu bí mật bị đánh cắp, bên giữ bí mật có thể sử dụng nó theo khả năng mà hệ thống cho phép.
+A human using MFA to create an application secret does not turn subsequent uses of that secret into MFA-backed access. If the secret is stolen, whoever holds it can use it according to the capabilities the system permits.
 
-Đối với workload, trọng tâm kiểm soát là ràng buộc danh tính với môi trường thực thi được tin cậy, hạn chế bên được nhận credential, giảm phạm vi quyền và thời hạn credential, bảo vệ môi trường chạy và theo dõi hoạt động. Người quản lý việc cấp quyền cho workload vẫn nên được bảo vệ bằng các kiểm soát dành cho human identity.
+For workloads, control focuses on binding identity to a trusted runtime environment, restricting who can obtain credentials, reducing permission scope and credential lifetimes, protecting the runtime environment, and monitoring activity. Humans managing workload permission grants should still be protected with human identity controls.
 
-## 5. So sánh hai loại danh tính
+## 5. Comparing the two identity types
 
-| Khía cạnh | Human identity | Workload identity |
+| Aspect | Human identity | Workload identity |
 |---|---|---|
-| Thực thể đại diện | Một con người | Một ứng dụng, dịch vụ hoặc tác vụ thực thi |
-| Tính tương tác | Có thể đăng nhập, xác nhận, khôi phục tài khoản | Thường phải hoạt động tự động |
-| Nguồn vòng đời | Gia nhập, chuyển vị trí, nghỉ việc, chấm dứt hợp đồng | Tạo ứng dụng, triển khai, thay đổi môi trường, ngừng hệ thống |
-| Bằng chứng thường gặp | Khóa bảo mật, passkey, mật khẩu kết hợp yếu tố khác | Token do nền tảng cấp, chứng thư, bằng chứng liên kết, bí mật ứng dụng |
-| Cách tổ chức quyền | Nhóm, vai trò công việc, quyền theo ngữ cảnh | Chức năng ứng dụng, môi trường, tài nguyên và điều kiện thực thi |
-| Hình thức lạm dụng nổi bật | Phishing, chiếm phiên, dùng chung tài khoản | Lộ bí mật, chiếm workload, lạm dụng cơ chế cấp credential |
-| Trách nhiệm vận hành | Cá nhân sử dụng và bộ phận quản lý tài khoản | Nhóm sở hữu ứng dụng hoặc dịch vụ được chỉ định |
-| Dữ liệu kiểm toán hữu ích | Định danh cá nhân, phiên, phương thức đăng nhập | Principal, môi trường, phiên credential, instance hoặc mã job |
-| Cách khôi phục | Xác minh người dùng rồi khôi phục quyền truy cập | Khôi phục môi trường tin cậy, cấp lại credential và triển khai lại khi cần |
+| Represented entity | A human | An application, service, or executing task |
+| Interactivity | Can sign in, confirm, recover accounts | Usually must operate automatically |
+| Lifecycle triggers | Onboarding, role transfer, departure, contract termination | Application creation, deployment, environment changes, decommissioning |
+| Common evidence | Security keys, passkeys, passwords combined with other factors | Platform-issued tokens, certificates, federation evidence, application secrets |
+| Permission organization | Groups, job roles, contextual permissions | Application function, environment, resources, and execution conditions |
+| Prominent abuse forms | Phishing, session hijacking, shared accounts | Secret leakage, workload compromise, credential issuance abuse |
+| Operational responsibility | Individual user and account management teams | Designated application or service owning team |
+| Useful audit data | Personal identifier, session, login method | Principal, environment, credential session, instance or job ID |
+| Recovery approach | Verify user then restore access | Restore trusted environment, re-issue credentials, and redeploy as needed |
 
-Phân loại dựa trên thực thể mà danh tính đại diện và mục đích sử dụng, không dựa đơn thuần vào tên tài khoản hoặc việc một người có bấm nút khởi chạy hay không.
+Classification is based on the entity the identity represents and its intended purpose, not merely on an account name or whether a human clicked a start button.
 
-Ví dụ, lập trình viên bấm chạy pipeline. Danh tính của lập trình viên là human identity; danh tính dùng để pipeline triển khai ứng dụng vẫn là workload identity. Log nên liên kết hai phía để biết ai khởi chạy và workload nào thực thi.
+For example, a developer clicks to trigger a pipeline. The developer's identity is a human identity; the identity used by the pipeline to deploy the application remains a workload identity. Logs should link both sides to know who triggered the run and which workload executed it.
 
-## 6. Một yêu cầu có thể liên quan cả người dùng lẫn workload
+## 6. A single request can involve both humans and workloads
 
-### 6.1. Workload hành động bằng quyền riêng
+### 6.1. Workload acting with its own permissions
 
-Một tác vụ ban đêm tổng hợp doanh thu không nhất thiết đại diện cho người dùng đang đăng nhập. Nó dùng danh tính ứng dụng với quyền đã được phê duyệt cho nhiệm vụ đó.
+An overnight revenue aggregation job does not necessarily represent a signed-in user. It uses an application identity with permissions approved for that task.
 
-Trong OAuth 2.0, client credentials là một kiểu cấp quyền thường được dùng cho client có khả năng bảo vệ thông tin xác thực để lấy access token cho quyền của chính client, không có bước đăng nhập của một người dùng trong lần cấp token đó. OAuth 2.0 chủ yếu phục vụ ủy quyền; không nên coi mọi luồng OAuth là luồng xác thực người dùng.
+In OAuth 2.0, client credentials is a grant type commonly used for clients capable of protecting credentials to obtain an access token for the client's own permissions, without a user login step during that token issuance. OAuth 2.0 primarily serves authorization; not every OAuth flow should be treated as a user authentication flow.
 
-Các API mà tác vụ gọi phải giới hạn quyền theo nhiệm vụ: chẳng hạn chỉ đọc dữ liệu báo cáo cần thiết, thay vì có toàn quyền ghi vào mọi bảng nghiệp vụ.
+APIs called by the job must restrict permissions to the task: for instance, reading only required reporting data rather than having full write permissions across all business tables.
 
-### 6.2. Workload hành động thay mặt người dùng
+### 6.2. Workload acting on behalf of a user
 
-Một nhân viên yêu cầu ứng dụng xuất dữ liệu hóa đơn. Ứng dụng có thể cần gọi dịch vụ dữ liệu với ngữ cảnh được ủy quyền của nhân viên đó.
+An employee asks an application to export invoice data. The application may need to call a data service with that employee's authorized context.
 
-Lúc này có hai câu hỏi riêng:
+Here there are two separate questions:
 
-1. Ứng dụng nào đang thực hiện lời gọi?
-2. Ứng dụng đang hành động thay mặt người dùng nào và trong phạm vi nào?
+1. Which application is making the call?
+2. On behalf of which user and within what scope is the application acting?
 
-Thiết kế cần giữ được quan hệ giữa bên thực thi và người được đại diện. Tùy nền tảng và giao thức, việc này có thể được biểu diễn bằng thông tin client, subject, actor hoặc một chuỗi ủy quyền. Không nên giả định mọi token đều chứa đầy đủ các trường đó với cùng một ý nghĩa.
+The design must preserve the relationship between the executing party and the represented user. Depending on platform and protocol, this may be represented via client, subject, actor information, or a delegation chain. Do not assume all tokens contain all those fields with the exact same meaning.
 
-Quyết định truy cập cần xét các giới hạn có liên quan: quyền của ứng dụng, quyền của người dùng và tài nguyên cụ thể. Một token có scope `invoice.read` chưa đủ để kết luận người dùng được đọc hóa đơn của mọi khách hàng. API vẫn phải kiểm tra quan hệ với tài nguyên hoặc tenant theo chính sách.
+Access decisions must evaluate all relevant boundaries: the application's permissions, the user's permissions, and the specific resource. A token with the `invoice.read` scope does not suffice to conclude the user may read every customer's invoices. The API must still check resource or tenant relationships per policy.
 
-### 6.3. Rủi ro confused deputy
+### 6.3. Confused deputy risk
 
-Giả sử dịch vụ xuất báo cáo có quyền đọc kho dữ liệu. Người dùng gửi yêu cầu kèm `tenantId` và đường dẫn đầu ra. Nếu dịch vụ chỉ kiểm tra mình có credential hợp lệ rồi thực hiện mọi yêu cầu, một người dùng ít quyền có thể khiến nó đọc dữ liệu của tenant khác.
+Suppose a report export service has permission to read the data store. A user sends a request specifying `tenantId` and an output path. If the service only checks that it holds valid credentials and executes every request, a low-privileged user could make it read another tenant's data.
 
-Đây là dạng rủi ro **confused deputy**: thành phần có quyền bị lợi dụng để thực hiện hành động vượt quá quyền của bên yêu cầu.
+This is a form of **confused deputy** risk: a privileged component is tricked into performing actions exceeding the requester's permissions.
 
-Biện pháp bảo vệ gồm kiểm tra quyền trên tài nguyên, ràng buộc tenant với ngữ cảnh đã được xác thực, giới hạn đích đầu ra và bảo toàn ngữ cảnh ủy quyền khi đi qua các dịch vụ. Trường `userId` do client tự gửi không phải là bằng chứng danh tính nếu chưa được gắn với ngữ cảnh đáng tin cậy.
+Safeguards include checking permissions on the resource, binding the tenant to the authenticated context, restricting output destinations, and preserving authorization context across services. A client-supplied `userId` field is not identity evidence if not bound to a trusted context.
 
-## 7. Cấp credential cho workload bằng liên kết danh tính
+## 7. Issuing workload credentials via identity federation
 
-Một cách triển khai là để workload nhận bằng chứng từ môi trường thực thi, rồi trao đổi bằng chứng đó lấy credential tạm thời ở hệ thống đích. Cách này có thể thay thế bí mật lâu dài được chép vào pipeline hoặc cấu hình ứng dụng.
+One implementation approach lets a workload obtain evidence from its runtime environment, then exchange that evidence for temporary credentials in the target system. This can replace long-lived secrets copied into pipelines or application configs.
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant P as Nền tảng thực thi
-    participant B as Dịch vụ cấp credential
-    participant R as Tài nguyên đích
-    W->>P: Yêu cầu bằng chứng danh tính
-    P-->>W: Bằng chứng có thời hạn và ngữ cảnh
-    W->>B: Trình bằng chứng, yêu cầu danh tính hoặc vai trò
-    B->>B: Kiểm tra bên phát hành, đối tượng nhận và điều kiện tin cậy
-    B-->>W: Credential tạm thời với quyền giới hạn
-    W->>R: Gọi tài nguyên bằng credential
-    R->>R: Kiểm tra credential và chính sách truy cập
-    R-->>W: Kết quả
+    participant P as Runtime Platform
+    participant B as Credential Issuance Service
+    participant R as Target Resource
+    W->>P: Request identity evidence
+    P-->>W: Time-bound and contextual evidence
+    W->>B: Present evidence, request identity or role
+    B->>B: Verify issuer, audience, and trust conditions
+    B-->>W: Temporary credentials with restricted permissions
+    W->>R: Call resource using credentials
+    R->>R: Verify credentials and access policy
+    R-->>W: Result
 ```
 
-**Liên kết danh tính (federation)** thiết lập quan hệ tin cậy giữa các miền danh tính. Hệ thống đích dựa vào bằng chứng của bên phát hành bên ngoài, nhưng vẫn phải tự quyết định bằng chứng nào được chấp nhận và được ánh xạ sang quyền gì.
+**Identity federation** establishes trust relationships between identity domains. The target system relies on evidence from an external issuer, yet must still decide which evidence is accepted and what permissions it maps to.
 
-Với bằng chứng dạng JWT, việc kiểm tra thường liên quan đến chữ ký, bên phát hành (`iss`), đối tượng nhận (`aud`), thời hạn và chủ thể (`sub`). Những điều kiện khác phụ thuộc nguồn bằng chứng: dự án, repository, nhánh, môi trường triển khai hoặc namespace. Chỉ nên sử dụng claim mà bên phát hành bảo đảm ý nghĩa và hệ thống đích thực sự kiểm tra.
+For JWT-based evidence, verification typically involves signature, issuer (`iss`), audience (`aud`), expiration, and subject (`sub`). Additional conditions depend on the evidence source: project, repository, branch, deployment environment, or namespace. Only use claims whose meaning is guaranteed by the issuer and actually checked by the target system.
 
-Ví dụ, một pipeline production cần được giới hạn vào dự án, luồng triển khai và môi trường đã phê duyệt. Chỉ kiểm tra rằng bằng chứng đến từ một nhà cung cấp CI quen thuộc là quá rộng: nhiều tổ chức và nhiều job khác cũng có thể nhận bằng chứng từ nhà cung cấp đó. Đặc biệt, mã từ nguồn đóng góp không tin cậy không nên có đường nhận quyền production chỉ vì nó chạy trên cùng nền tảng CI.
+For example, a production pipeline must be restricted to approved projects, deployment workflows, and environments. Checking only that evidence came from a familiar CI provider is too broad: many organizations and unrelated jobs can also receive evidence from that provider. In particular, code from untrusted contributors should not have a path to obtain production permissions simply because it runs on the same CI platform.
 
-Việc loại bỏ bí mật tĩnh chuyển trọng tâm sang cấu hình quan hệ tin cậy, quyền sửa pipeline và an toàn của runner. Những thành phần này trở thành phần quan trọng của ranh giới bảo mật.
+Removing static secrets shifts focus to trust relationship configuration, pipeline modification permissions, and runner security. These components become critical parts of the security boundary.
 
-## 8. Thiết kế quyền và vòng đời cho hai nhóm danh tính
+## 8. Designing permissions and lifecycles for both identity types
 
-### 8.1. Mỗi danh tính cần có mục đích và chủ sở hữu
+### 8.1. Every identity needs a purpose and an owner
 
-Danh tính người dùng gắn với một cá nhân, nhưng vẫn cần đơn vị chịu trách nhiệm cấp và duy trì quyền. Danh tính workload cần nhóm sở hữu rõ ràng, vì nó không tự trả lời yêu cầu rà soát hoặc thông báo thay đổi chính sách.
+User identities are tied to an individual, yet still require a unit responsible for granting and maintaining permissions. Workload identities require a clear owning team, because they cannot respond to review requests or policy change notifications on their own.
 
-Thông tin quản lý hữu ích cho workload gồm mục đích, nhóm sở hữu, môi trường, tài nguyên cần truy cập, phương thức cấp credential và điều kiện ngừng sử dụng. Nên chỉ định nhóm vận hành bền vững thay vì chỉ gắn với người đã tạo tài khoản lần đầu.
+Useful management metadata for a workload includes purpose, owning team, environment, target resources, credential issuance method, and decommissioning conditions. A durable operating group should be designated rather than tying ownership only to whoever created the account first.
 
-Nhân viên tạo service account không có nghĩa service account đó đại diện cho nhân viên. Khi nhân viên nghỉ việc, cần chuyển giao trách nhiệm và rà soát quyền quản lý workload, đồng thời xử lý tài khoản cá nhân theo quy trình rời tổ chức.
+An employee creating a service account does not mean that service account represents the employee. When the employee leaves, responsibility must be transferred and workload management permissions reviewed, alongside processing their personal account per offboarding procedures.
 
-### 8.2. Cấp quyền theo chức năng và môi trường
+### 8.2. Grant permissions by function and environment
 
-Nguyên tắc ít quyền nhất áp dụng cho cả người và phần mềm. Quyền cần đủ để hoàn thành nhiệm vụ, giới hạn theo tài nguyên và có thời hạn khi phù hợp.
+The least privilege principle applies to both humans and software. Permissions must suffice to complete the task, be scoped to resources, and be time-bound when appropriate.
 
-RBAC có thể gom quyền theo vai trò, chẳng hạn người duyệt hóa đơn hoặc dịch vụ đọc hàng đợi. ABAC có thể xét thêm thuộc tính và ngữ cảnh như tenant, môi trường hoặc loại tài nguyên. Thuộc tính dùng để cấp quyền phải đến từ nguồn có thể tin cậy; nếu người gọi tự sửa thuộc tính rồi được tăng quyền, chính sách không còn bảo vệ đúng mục tiêu.
+RBAC can group permissions by role, such as invoice approver or queue reader service. ABAC can evaluate additional attributes and context such as tenant, environment, or resource type. Attributes used for permission grants must come from trusted sources; if a caller can modify an attribute and gain elevated permissions, the policy no longer protects its intended target.
 
-Danh tính development và production thường nên tách biệt. Tách biệt cần thể hiện ở cấu hình cấp danh tính và chính sách truy cập, không chỉ ở hậu tố tên. Một token development không nên được chấp nhận để nhận quyền production nếu không có một cơ chế chuyển đổi đã được chủ động thiết kế và kiểm soát.
+Development and production identities should normally be separated. Separation must be reflected in identity issuance configurations and access policies, not just naming suffixes. A development token must not be accepted to obtain production permissions without an intentionally designed and controlled transition mechanism.
 
-Ví dụ quyền tối thiểu cho dịch vụ xử lý hóa đơn:
+Example minimal permissions for an invoice processing service:
 
-| Hoạt động | Quyết định minh họa | Lý do |
+| Operation | Illustrative decision | Reason |
 |---|---|---|
-| Nhận thông điệp từ hàng đợi hóa đơn production | Cho phép | Là nhiệm vụ chính |
-| Xác nhận đã xử lý thông điệp | Cho phép | Cần để hoàn thành xử lý hàng đợi |
-| Ghi kết quả vào vùng dữ liệu đầu ra đã chỉ định | Cho phép | Thuộc quy trình nghiệp vụ |
-| Xóa toàn bộ kho dữ liệu khách hàng | Từ chối | Không phục vụ nhiệm vụ |
-| Tạo danh tính mới hoặc tự cấp quyền quản trị | Từ chối | Vượt trách nhiệm của dịch vụ |
-| Đọc bí mật của ứng dụng khác | Từ chối | Vượt ranh giới ứng dụng |
+| Receive messages from production invoice queue | Allow | Primary duty |
+| Acknowledge message processing completion | Allow | Needed to complete queue processing |
+| Write results to designated output data area | Allow | Part of business workflow |
+| Delete entire customer data store | Deny | Does not serve duty |
+| Create new identities or grant self admin rights | Deny | Exceeds service responsibility |
+| Read secrets of another application | Deny | Crosses application boundary |
 
-Quyền tạo hoặc sửa danh tính, sửa chính sách tin cậy và gắn vai trò vào workload có thể dẫn đến leo thang đặc quyền. Người không được đọc dữ liệu trực tiếp vẫn có thể tiếp cận dữ liệu nếu họ được phép triển khai mã tùy ý dưới một workload có quyền đọc dữ liệu đó. Vì vậy, rà soát quyền phải xét cả khả năng điều khiển workload.
+Permissions to create or edit identities, modify trust policies, and bind roles to workloads can lead to privilege escalation. Someone not allowed to read data directly can still reach it if permitted to deploy arbitrary code under a workload holding read permissions for that data. Therefore, permission reviews must evaluate the ability to control workloads.
 
-### 8.3. Vòng đời human identity
+### 8.3. Human identity lifecycle
 
-Vòng đời điển hình gồm tạo tài khoản khi gia nhập, cấp quyền theo nhiệm vụ, cập nhật khi chuyển vai trò, rà soát định kỳ và thu hồi khi không còn nhu cầu.
+A typical lifecycle includes creating an account at onboarding, granting permissions per duty, updating during role transfers, periodic reviews, and revoking when no longer needed.
 
-Khi chuyển vị trí, cần xem xét gỡ quyền cũ thay vì chỉ bổ sung quyền mới. Khi chấm dứt truy cập, cần xét cả tài khoản, phiên hiện có, token và phương thức khôi phục theo khả năng của từng hệ thống.
+When transferring positions, old permissions should be reviewed for removal rather than only adding new permissions. When terminating access, the account, existing sessions, tokens, and recovery methods must all be addressed per each system's capabilities.
 
-### 8.4. Vòng đời workload identity
+### 8.4. Workload identity lifecycle
 
-Vòng đời workload gắn với hệ thống và môi trường triển khai:
+A workload's lifecycle is tied to the system and deployment environment:
 
-1. Xác định nhiệm vụ và nhóm sở hữu.
-2. Tạo danh tính hoặc ánh xạ tin cậy cho đúng workload.
-3. Cấp quyền tối thiểu theo tài nguyên và môi trường.
-4. Thiết lập cơ chế nhận credential và khả năng truy vết.
-5. Rà soát khi thay đổi kiến trúc, nơi chạy hoặc quyền truy cập.
-6. Khi ngừng workload, gỡ quan hệ tin cậy, quyền và credential còn tồn tại.
+1. Define the duty and owning team.
+2. Create the identity or trust mapping for the right workload.
+3. Grant minimal permissions by resource and environment.
+4. Establish credential acquisition mechanisms and traceability.
+5. Review when architecture, runtime location, or access permissions change.
+6. When retiring the workload, remove remaining trust relationships, permissions, and credentials.
 
-Xóa container hoặc dừng máy ảo chưa chắc đã xóa service account, khóa API hoặc quyền đã cấp ở hệ thống khác. Những thành phần còn sót lại có thể trở thành danh tính không còn người quản lý.
+Deleting a container or stopping a virtual machine does not necessarily delete service accounts, API keys, or permissions granted in other systems. Leftover artifacts can become unmanaged identities.
 
-### 8.5. Phân biệt xoay vòng credential với thu hồi quyền
+### 8.5. Distinguishing credential rotation from permission revocation
 
-Xoay vòng thay credential cũ bằng credential mới. Thu hồi quyền làm mất khả năng thực hiện một hành động hoặc nhận một danh tính. Hai thao tác phục vụ các mục tiêu liên quan nhưng không đồng nhất.
+Rotation replaces an old credential with a new credential. Permission revocation removes the ability to perform an action or assume an identity. These two operations serve related but non-identical objectives.
 
-Ví dụ, đổi bí mật ứng dụng có thể ngăn việc dùng bí mật cũ để lấy token mới. Tuy nhiên, access token đã phát hành trước đó có thể tiếp tục được chấp nhận đến khi hết hạn, tùy cách hệ thống kiểm tra và thu hồi token.
+For example, changing an application secret may prevent using the old secret to obtain new tokens. However, previously issued access tokens may continue to be accepted until expiration, depending on how the system validates and revokes tokens.
 
-Tương tự, khóa một tài khoản không luôn làm mọi phiên và mọi token ở các hệ thống liên quan mất hiệu lực ngay lập tức. Thiết kế phản ứng sự cố cần biết thời gian hiệu lực thực tế và các cơ chế thu hồi mà từng thành phần hỗ trợ.
+Similarly, locking an account does not always invalidate all sessions and tokens across related systems immediately. Incident response designs must know actual validity lifetimes and the revocation mechanisms each component supports.
 
-## 9. Kiểm toán và phát hiện lạm dụng
+## 9. Auditing and detecting abuse
 
-Kiểm toán cần cho phép nối các sự kiện từ lúc nhận danh tính đến khi truy cập tài nguyên. Chỉ lưu thông báo “đã xác thực thành công” sẽ không đủ để giải thích một hành động nhạy cảm.
+Auditing must allow connecting events from identity acquisition through resource access. Storing only a "successfully authenticated" message will not suffice to explain a sensitive action.
 
-Với human identity, thông tin hữu ích gồm định danh người dùng, phiên, thời điểm, ứng dụng, kết quả xác thực và tài nguyên được truy cập. Với workload identity, nên bổ sung môi trường, danh tính thực thi, phiên cấp credential và mã job hoặc instance khi có.
+For human identities, useful information includes user identifier, session, timestamp, application, authentication outcome, and accessed resource. For workload identities, add environment, executing identity, credential session, and job or instance ID when available.
 
-Với lời gọi thay mặt người dùng, cần có khả năng liên hệ người dùng với ứng dụng thực thi. Dữ liệu nhận diện actor hoặc subject chỉ nên được tin cậy sau khi kiểm tra nguồn và cách nó được bảo vệ.
+For calls made on behalf of a user, it must be possible to associate the user with the executing application. Actor or subject identification data should only be trusted after verifying its source and how it is protected.
 
-Ví dụ bản ghi kiểm toán minh họa; tên trường do hệ thống tự quy định:
+Illustrative audit record example; field names are system-defined:
 
 ```json
 {
@@ -305,76 +305,76 @@ Ví dụ bản ghi kiểm toán minh họa; tên trường do hệ thống tự 
 }
 ```
 
-Bản ghi này chỉ có giá trị nếu `delegated_user_id` và `tenant_id` được xác lập từ ngữ cảnh đã được kiểm tra. Sao chép trực tiếp các giá trị do client gửi vào log không chứng minh được quan hệ ủy quyền.
+This record is only valuable if `delegated_user_id` and `tenant_id` are established from verified context. Copying client-supplied values directly into logs does not prove an authorization relationship.
 
-Không ghi mật khẩu, khóa riêng hoặc toàn bộ token vào log. Có thể dùng mã định danh phiên hay mã tương quan đã được thiết kế cho kiểm toán để liên kết sự kiện mà không làm lộ credential.
+Do not log passwords, private keys, or full tokens. Session identifiers or correlation IDs designed for auditing can be used to link events without leaking credentials.
 
-Các tín hiệu đáng điều tra gồm workload đột nhiên gọi tài nguyên chưa từng sử dụng, danh tính production xuất hiện ở môi trường khác, job ngừng hoạt động nhưng vẫn có truy cập, hoặc một ứng dụng bắt đầu yêu cầu quyền rộng hơn nhiệm vụ được phê duyệt.
+Signals worth investigating include a workload suddenly calling previously unused resources, a production identity appearing in another environment, a retired job still exhibiting access, or an application beginning to request permissions broader than its approved duty.
 
-## 10. Ví dụ tổng hợp: hệ thống xử lý hóa đơn
+## 10. Comprehensive example: invoice processing system
 
-Giả sử hệ thống có nhân viên kế toán, ứng dụng web, dịch vụ `invoice-worker` và pipeline triển khai.
+Suppose a system has accountants, a web application, an `invoice-worker` service, and a deployment pipeline.
 
-| Chủ thể | Loại danh tính | Nhu cầu truy cập | Cách kiểm soát minh họa |
+| Subject | Identity type | Access need | Illustrative control |
 |---|---|---|---|
-| Nhân viên kế toán | Human | Xem và phê duyệt hóa đơn thuộc phạm vi phụ trách | Đăng nhập tập trung, xác thực phù hợp, kiểm tra quyền trên từng hóa đơn |
-| Backend của ứng dụng web | Workload | Gọi API nghiệp vụ theo chức năng ứng dụng | Danh tính riêng; giữ ngữ cảnh ủy quyền khi gọi thay mặt người dùng |
-| `invoice-worker` | Workload | Nhận và xử lý tác vụ hóa đơn | Credential tạm thời, quyền trên hàng đợi và vùng đầu ra cụ thể |
-| Pipeline triển khai | Workload | Triển khai đúng dịch vụ vào đúng môi trường | Điều kiện tin cậy chặt chẽ, quyền triển khai giới hạn, liên kết với người hoặc sự kiện khởi chạy |
-| Quản trị viên vận hành | Human | Xử lý sự cố và thay đổi cấu hình được phê duyệt | Danh tính cá nhân, quyền đặc quyền có kiểm soát, lưu dấu hành động |
+| Accountant | Human | View and approve invoices within assigned scope | Centralized login, appropriate authentication, per-invoice permission checks |
+| Web application backend | Workload | Call business APIs per application function | Separate identity; preserve authorization context when calling on behalf of users |
+| `invoice-worker` | Workload | Receive and process invoice tasks | Temporary credentials, permissions on specific queues and output areas |
+| Deployment pipeline | Workload | Deploy specific services into specific environments | Strict trust conditions, restricted deployment permissions, linked to triggering user or event |
+| Operations administrator | Human | Handle incidents and approved configuration changes | Personal identity, controlled privileged rights, action audit trail |
 
-Một thiết kế yếu có thể dùng tài khoản của trưởng nhóm cho pipeline, cho mọi dịch vụ dùng chung khóa `system-admin`, và ghi người dùng yêu cầu vào một trường tùy ý mà không xác minh.
+A weak design might use a team lead's account for the pipeline, let all services share a `system-admin` key, and record the requesting user in an arbitrary unverified field.
 
-Thiết kế phù hợp hơn sẽ:
+A better design will:
 
-1. Giữ tài khoản cá nhân cho việc đăng nhập và các thao tác của từng người.
-2. Cấp danh tính riêng cho ứng dụng, worker và pipeline theo ranh giới nhiệm vụ.
-3. Tách môi trường và giới hạn tài nguyên mà mỗi workload được sử dụng.
-4. Bảo toàn ngữ cảnh người dùng khi thực hiện tác vụ được ủy quyền.
-5. Kiểm tra quyền ở API nghiệp vụ, kể cả khi lời gọi đến từ một workload nội bộ.
-6. Ghi nhận chuỗi từ người hoặc sự kiện khởi chạy đến job và tài nguyên đã truy cập.
-7. Định kỳ gỡ danh tính, quan hệ tin cậy và credential không còn sử dụng.
+1. Reserve personal accounts for human login and individual actions.
+2. Issue separate identities to applications, workers, and pipelines along duty boundaries.
+3. Separate environments and restrict the resources each workload may use.
+4. Preserve user context when executing delegated tasks.
+5. Check permissions in business APIs, even when calls come from an internal workload.
+6. Record the chain from triggering user or event to job and accessed resources.
+7. Periodically remove unused identities, trust relationships, and credentials.
 
-Nếu nhân viên kế toán nghỉ việc, tổ chức thu hồi truy cập cá nhân và xử lý các phiên, token liên quan. `invoice-worker` vẫn có thể hoạt động theo danh tính và mục đích riêng. Nếu chính worker bị xâm phạm, hướng xử lý là cô lập môi trường chạy, chặn khả năng nhận credential, hạn chế truy cập đang tồn tại và khôi phục workload từ nguồn tin cậy theo cơ chế hệ thống hỗ trợ.
+If an accountant leaves the company, the organization revokes their personal access and handles related sessions and tokens. `invoice-worker` can still operate under its own identity and purpose. If the worker itself is compromised, the response isolates its runtime environment, blocks credential acquisition, limits existing access, and restores the workload from trusted sources per supported system mechanisms.
 
-## 11. Các hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Tài khoản không có người đăng nhập thì không cần quản lý.” | Danh tính tự động vẫn có quyền, chủ sở hữu và vòng đời; đôi khi có khả năng truy cập rất rộng. |
-| “Service account luôn có ít quyền.” | Service account chỉ là một cách biểu diễn danh tính; mức quyền phụ thuộc chính sách thực tế. |
-| “Người tạo API key dùng MFA nên mọi lần dùng key đều có MFA.” | Bước tạo key và bước sử dụng key là hai sự kiện khác nhau; bảo vệ lúc tạo không thay thế bảo vệ credential khi chạy. |
-| “Token sống ngắn nên lộ token không đáng ngại.” | Token vẫn có thể bị sử dụng trong thời gian còn hiệu lực; phạm vi quyền và cơ chế bảo vệ vẫn quyết định mức thiệt hại. |
-| “Workload ở mạng nội bộ nên có thể tin cậy hoàn toàn.” | Vị trí mạng không đủ để xác định danh tính và quyền trên tài nguyên. |
-| “Một server chỉ cần một danh tính cho mọi dịch vụ.” | Các dịch vụ có nhiệm vụ và quyền khác nhau có thể cần danh tính riêng dù cùng nơi chạy. |
-| “Có SSO cho nhân viên là đã giải quyết xong IAM.” | SSO hỗ trợ truy cập của người dùng; danh tính workload vẫn cần cơ chế cấp phát, phân quyền và thu hồi riêng. |
-| “Dừng ứng dụng là mọi quyền của nó cũng biến mất.” | Tài khoản, khóa và quyền ở hệ thống ngoài có thể còn tồn tại. |
+| "Accounts without human login don't need management." | Automated identities still hold permissions, owners, and lifecycles; sometimes with very broad access |
+| "Service accounts always have minimal permissions." | Service account is just one identity representation; actual privilege depends on policy |
+| "The API key creator used MFA so every key usage has MFA." | Key creation and key usage are two separate events; protection at creation does not replace protecting credentials at runtime |
+| "Short-lived tokens mean token leaks aren't concerning." | Tokens can still be used while valid; permission scope and protection mechanisms still determine blast radius |
+| "Workloads on the internal network can be fully trusted." | Network location does not suffice to establish identity and resource permissions |
+| "One server only needs one identity for all services." | Services with different duties and permissions may need separate identities despite sharing a host |
+| "Having SSO for employees solves IAM." | SSO supports human access; workload identities still require separate provisioning, authorization, and revocation mechanisms |
+| "Stopping an application makes all its permissions disappear." | Accounts, keys, and permissions in external systems may still persist |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge self-check
 
-**Tình huống 1:** Một job sao lưu dùng tài khoản của lập trình viên vì tài khoản đó đã có quyền đọc dữ liệu. Vấn đề nằm ở đâu?
+**Scenario 1:** A backup job uses a developer's account because that account already has read access to the data. What is the problem?
 
-Job tự động đang phụ thuộc vào human identity và vòng đời của một cá nhân. Nó có thể giữ quyền rộng hơn nhu cầu, khó phân biệt hoạt động của người và job, đồng thời dễ hỏng hoặc tạo ngoại lệ khi người đó nghỉ việc. Nên dùng workload identity có chủ sở hữu rõ ràng và quyền phục vụ riêng tác vụ sao lưu.
+The automated job depends on a human identity and an individual's lifecycle. It may hold permissions broader than needed, makes distinguishing human and job activities difficult, and easily breaks or creates exceptions when that person leaves. A workload identity with a clear owner and permissions dedicated to the backup task should be used.
 
-**Tình huống 2:** Pipeline nhận token ngắn hạn từ hệ thống CI. Chính sách đích chỉ kiểm tra bên phát hành rồi cấp quyền quản trị production. Thiết kế đã đủ chặt chưa?
+**Scenario 2:** A pipeline receives a short-lived token from the CI system. The target policy only checks the issuer and grants production admin rights. Is the design strict enough?
 
-Chưa. Cần giới hạn bằng chứng nào được nhận quyền, dựa trên các thuộc tính đáng tin cậy mà hệ thống hỗ trợ, như dự án, nguồn mã và môi trường triển khai. Đồng thời, quyền quản trị production phải được thay bằng quyền đủ cho nhiệm vụ thực tế. Thời hạn ngắn không sửa được quan hệ tin cậy quá rộng.
+No. Which evidence may receive permissions must be restricted based on trusted attributes supported by the system, such as project, code repository, and deployment environment. Furthermore, production admin rights must be replaced with permissions sufficient for the actual duty. Short lifetimes do not fix an overly broad trust relationship.
 
-**Tình huống 3:** API xác thực thành công workload gọi đến, nhưng nhận `customerId` bất kỳ rồi trả dữ liệu tương ứng. Còn thiếu gì?
+**Scenario 3:** An API successfully authenticates a calling workload, then takes any `customerId` and returns corresponding data. What is missing?
 
-Còn thiếu kiểm tra phân quyền trên khách hàng hoặc tài nguyên cụ thể. Nếu workload gọi thay mặt người dùng, API phải xét ngữ cảnh ủy quyền đã được xác minh. Nếu workload dùng quyền riêng, chính sách ứng dụng vẫn phải xác định rõ khách hàng hoặc tập dữ liệu nào thuộc phạm vi được phép.
+Authorization checks on the specific customer or resource are missing. If the workload calls on behalf of a user, the API must evaluate verified delegation context. If the workload uses its own permissions, application policy must still clearly determine which customers or datasets are within its permitted scope.
 
-**Tình huống 4:** Một quản trị viên bấm chạy job triển khai. Log chỉ lưu tên quản trị viên. Có đủ để điều tra không?
+**Scenario 4:** An administrator clicks to run a deployment job. Logs only store the administrator's name. Is that sufficient for investigation?
 
-Chưa đủ. Cần liên kết người khởi chạy với danh tính pipeline, mã job, môi trường, thay đổi triển khai và các hành động truy cập liên quan. Người khởi chạy và workload thực thi là hai thực thể khác nhau trong cùng chuỗi hoạt động.
+Insufficient. It is necessary to link the initiator with the pipeline identity, job ID, environment, deployment changes, and related access actions. The initiator and the executing workload are two distinct entities in the same activity chain.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key takeaways
 
-- Human identity đại diện cho con người; workload identity đại diện cho phần mềm thực thi công việc.
-- Danh tính, tài khoản, principal và credential có liên quan nhưng không đồng nhất.
-- Cả hai loại danh tính đều cần xác thực, phân quyền, chủ sở hữu, quản lý vòng đời và kiểm toán.
-- Người dùng cần phương thức xác thực và quản lý phiên phù hợp; workload cần cơ chế nhận credential tự động gắn với ranh giới tin cậy của môi trường chạy.
-- Credential ngắn hạn và liên kết danh tính giúp giảm phụ thuộc vào bí mật lâu dài, nhưng vẫn đòi hỏi chính sách tin cậy và quyền tối thiểu chính xác.
-- Khi workload hành động thay mặt người dùng, phải bảo toàn và kiểm tra quan hệ ủy quyền, cùng quyền trên tài nguyên cụ thể.
-- Quyền điều khiển workload có thể gián tiếp đem lại quyền của workload; cần xét đường truy cập này khi cấp quyền quản trị và triển khai.
-- Thu hồi danh tính hoặc credential cần tính đến phiên và token đã được cấp, cũng như hành vi thực tế của hệ thống đích.
+- Human identity represents a person; workload identity represents software executing work.
+- Identity, account, principal, and credential are related but not identical.
+- Both identity types require authentication, authorization, ownership, lifecycle management, and auditing.
+- Users need suitable authentication methods and session management; workloads need automated credential mechanisms tied to runtime environment trust boundaries.
+- Short-lived credentials and identity federation reduce reliance on long-lived secrets, yet still demand accurate trust policies and least privilege.
+- When a workload acts on behalf of a user, delegation relationships and permissions on specific resources must be preserved and checked.
+- Controlling a workload can indirectly yield the workload's permissions; this access path must be considered when granting administrative and deployment permissions.
+- Revoking identities or credentials must account for already issued sessions and tokens, as well as actual target system behavior.

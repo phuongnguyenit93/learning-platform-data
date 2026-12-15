@@ -1,33 +1,33 @@
-# Metrics, logs và traces của network path
+# Network Path Metrics, Logs, and Traces
 
-Một người dùng báo ứng dụng đặt hàng “thỉnh thoảng rất chậm”. Dashboard HTTP của dịch vụ Orders cho thấy thời gian xử lý trung bình vẫn thấp. Đội mạng lại thấy interface không bão hòa, trong khi gateway ghi nhận một số request kết thúc bằng 504. Liệu lỗi xảy ra khi phân giải DNS, thiết lập TCP/TLS, qua load balancer, trong service mesh, ở API backend hay trong một lần gọi database?
+A user reports that the ordering application is “occasionally very slow.” The HTTP dashboard for the Orders service still shows low average latency. Meanwhile, the network team sees no saturated interfaces, yet the gateway logs several requests terminating with 504. Did the failure happen during DNS resolution, TCP/TLS setup, across the load balancer, inside the service mesh, in the backend API, or during a database call?
 
-Để trả lời, không thể chỉ nhìn **một chỉ số CPU** hoặc **một dòng HTTP access log**. Cần quan sát **network path** bằng ba loại tín hiệu bổ sung nhau: **metrics** cho xu hướng và mức độ; **logs/events** cho quyết định và sự kiện cụ thể; **traces** cho quan hệ nhân quả và thời gian của các thao tác có ngữ cảnh. Trong nhiều trường hợp còn cần **flow records, packet/transport diagnostics và topology** để xác định chặng mạng.
+Answering this requires looking beyond a **single CPU metric** or **a single HTTP access log line**. You need to observe the **network path** through three complementary signals: **metrics** for trends and magnitude; **logs/events** for specific decisions and occurrences; and **traces** for causality and timing across contextualized operations. In many situations, you also need **flow records, packet/transport diagnostics, and topology** to pinpoint the exact network segment.
 
-Bài thuộc chương **Giám sát mạng và telemetry** của module **SECURITY_NETWORK_SECURITY**. Kiến thức gắn với phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây, Kubernetes/cloud networking, mô hình hóa mối đe dọa và giám sát xâm nhập.
+This lesson belongs to the **Network Monitoring and Telemetry** chapter of the **SECURITY_NETWORK_SECURITY** module. Its concepts connect with network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, Kubernetes/cloud networking, threat modeling, and intrusion monitoring.
 
-> **Nguyên tắc:** **Metrics chỉ ra điều gì thay đổi; logs cho biết sự kiện/quyết định nào đã xảy ra; traces giúp biết một tác vụ đã đi qua những thành phần nào và tốn thời gian ở đâu.** Không một loại tín hiệu đơn lẻ luôn nhìn thấy toàn bộ đường đi của một packet hoặc chứng minh chính xác nguyên nhân.
+> **Principle:** **Metrics reveal what changed; logs record which events or decisions occurred; traces show which components a task traversed and where time went.** No single signal can always see every hop a packet took or establish exact root cause on its own.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Định nghĩa **network path** của một request qua DNS, routing, firewall, proxy, TLS, Kubernetes Service/CNI và các hop tới backend.
-2. Phân biệt **metric, log, event, distributed trace, network flow record và packet capture**; biết dùng mỗi tín hiệu cho câu hỏi nào.
-3. Chọn network metrics phù hợp: **throughput, packets/bytes, drops, errors, RTT, TCP retransmissions, connection failures, DNS latency, TLS handshake, HTTP latency** và saturation.
-4. Thiết kế labels/tags có cardinality an toàn, phân biệt counter/gauge/histogram và hiểu histogram quantile.
-5. Đọc **access logs, DNS logs, firewall/CNI flow logs, IDS/IPS alerts và cloud flow logs** đúng ngữ cảnh, tránh nhầm “no log” với “no traffic”.
-6. Hiểu trace/span, trace context, client/server spans, sampling và lý do **TCP hop hoặc network device có thể không xuất hiện trong distributed trace**.
-7. Liên kết ba tín hiệu theo **time window, resource/service identity, request/trace ID, 5-tuple và NAT mapping**, với độ tin cậy và giới hạn được nêu rõ.
-8. Xây dashboard/SLO/alerting và quy trình điều tra một lỗi network path bằng chứng cứ đối chứng.
-9. Kiểm soát dữ liệu nhạy cảm, chi phí telemetry, retention và quyền truy cập quan sát.
-10. Lập ma trận positive/negative tests để xác minh pipeline telemetry hoạt động trước khi có incident thật.
+1. Define a request's **network path** across DNS, routing, firewalls, proxies, TLS, Kubernetes Services/CNIs, and backend hops.
+2. Distinguish **metrics, logs, events, distributed traces, network flow records, and packet captures**; know which question each signal answers.
+3. Select appropriate network metrics: **throughput, packets/bytes, drops, errors, RTT, TCP retransmissions, connection failures, DNS latency, TLS handshakes, HTTP latency**, and saturation.
+4. Design labels/tags with safe cardinality, distinguish counters/gauges/histograms, and understand histogram quantiles.
+5. Interpret **access logs, DNS logs, firewall/CNI flow logs, IDS/IPS alerts, and cloud flow logs** in context, avoiding mistaking “no log” for “no traffic.”
+6. Understand traces/spans, trace context, client/server spans, sampling, and why **TCP hops or network devices may not appear in a distributed trace**.
+7. Correlate all three signals by **time window, resource/service identity, request/trace ID, 5-tuple, and NAT mapping**, with confidence and limits stated explicitly.
+8. Build dashboards, SLOs, alerting, and an evidence-backed investigation workflow for network path failures.
+9. Control sensitive data, telemetry cost, retention, and observation access rights.
+10. Construct a positive/negative test matrix to verify the telemetry pipeline works before a real incident hits.
 
-## 2. Network path là gì?
+## 2. What Is a Network Path?
 
-**Network path** là chuỗi bước, thành phần và ranh giới mà lưu lượng trải qua từ client tới đích. Một ứng dụng có thể phát sinh **nhiều network paths**: client→gateway, gateway→API, API→service khác, API→database, cùng các đường DNS, identity provider, telemetry và OCSP/PKI tùy kiến trúc.
+A **network path** is the sequence of steps, components, and boundaries traffic traverses from client to destination. A single application can generate **multiple network paths**: client→gateway, gateway→API, API→other service, API→database, plus DNS, identity provider, telemetry, and OCSP/PKI paths depending on architecture.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~mermaid
 flowchart LR
@@ -48,58 +48,58 @@ flowchart LR
     MESH --> DB
 ~~~
 
-Sơ đồ không ngụ ý mọi deployment phải có CDN, WAF, gateway, sidecar hay database, cũng không khẳng định mỗi mũi tên là một kết nối TCP duy nhất. **Proxy thường chấm dứt một kết nối và tạo kết nối mới**; mỗi đoạn có source/destination, thời gian, TLS peer và failure mode riêng.
+This diagram does not imply every deployment uses a CDN, WAF, gateway, sidecar, or database, nor that each arrow represents a single TCP connection. **Proxies commonly terminate one connection and open a fresh one**; each segment carries its own source/destination, timing, TLS peer, and failure modes.
 
-### 2.1. Ba cách nhìn đường đi
+### 2.1. Three Perspectives on the Path
 
-| Góc nhìn | Câu hỏi | Đơn vị quan sát |
+| Perspective | Question | Unit of Observation |
 |---|---|---|
-| **Packet/flow** | Một luồng IP đi từ interface/source nào tới đâu, được allow hay drop? | L3/L4, 5-tuple, bytes/packets, flow verdict |
-| **Connection** | DNS, TCP/TLS/QUIC handshake và session diễn ra thế nào? | Endpoint, handshake, RTT, retransmission, connection state |
-| **Request/transaction** | Một lời gọi API, gRPC hoặc truy vấn nghiệp vụ mất thời gian ở đâu? | HTTP/gRPC request, span, trace, business operation |
+| **Packet/flow** | Which interface/source did an IP flow cross toward which destination, and was it allowed or dropped? | L3/L4, 5-tuple, bytes/packets, flow verdict |
+| **Connection** | How did DNS, TCP/TLS/QUIC handshakes, and sessions behave? | Endpoint, handshake, RTT, retransmissions, connection state |
+| **Request/transaction** | Where did an API, gRPC, or business call spend time? | HTTP/gRPC request, span, trace, business operation |
 
-Một **HTTP request** không đồng nhất với một **TCP connection**: HTTP/2 có thể multiplex nhiều request trên một kết nối; keep-alive tái sử dụng connection; một lời gọi nghiệp vụ có thể phát sinh retries và các request con. Ngược lại, một TCP flow chưa chắc chứa HTTP hoặc có tracing.
+An **HTTP request** is not synonymous with a **TCP connection**: HTTP/2 multiplexes multiple requests on one connection; keep-alive reuses connections; one business call can trigger retries and sub-requests. Conversely, a TCP flow may carry neither HTTP nor tracing.
 
-### 2.2. Ranh giới và câu hỏi đo lường
+### 2.2. Boundaries and Measurement Questions
 
-| Chặng | Điểm bắt đầu/kết thúc | Có thể xảy ra |
+| Hop | Start/End Points | What Can Happen |
 |---|---|---|
 | Client → DNS resolver | OS/browser → resolver | NXDOMAIN, SERVFAIL, timeout, cache miss, DNS poisoning |
 | Client → edge | Client IP → public VIP/CDN | Packet loss, network congestion, TLS handshake failure |
-| Edge/WAF → gateway | Reverse proxy → upstream | Block rule, origin selection sai, 502/504, TLS mismatch |
-| Gateway → Service/Pod | Ingress → CNI/LB/Pod | NetworkPolicy deny, endpoint stale, NAT/route vấn đề |
-| Pod → service khác | Mesh/tunnel → upstream | Service AuthZ deny, mTLS failure, retry storm |
+| Edge/WAF → gateway | Reverse proxy → upstream | Block rules, wrong origin selection, 502/504, TLS mismatch |
+| Gateway → Service/Pod | Ingress → CNI/LB/Pod | NetworkPolicy deny, stale endpoints, NAT/routing issues |
+| Pod → another service | Mesh/tunnel → upstream | Service AuthZ deny, mTLS failure, retry storm |
 | Service → DB | App connection pool → DB | Pool exhaustion, DB auth/lock/query delay |
 | App → telemetry | SDK/agent → collector/backend | Dropped spans/logs, exporter queue full |
 
-**Lỗi của ứng dụng có thể biểu hiện giống lỗi mạng.** Một 504 từ gateway có thể do mạng tới backend không tới được, nhưng cũng có thể do backend đang treo vì database chậm. Phải xác định **thành phần nào sinh 504 và timeout đang xảy ra ở chặng nào**.
+**Application errors can mimic network errors.** A gateway 504 can occur because the backend is unreachable on the network, or simply because the backend stalled on a slow database. You must isolate **which component emitted the 504 and on which hop the timeout occurred**.
 
-## 3. So sánh metrics, logs và traces
+## 3. Comparing Metrics, Logs, and Traces
 
-| Tín hiệu | Bản chất | Trả lời tốt | Không tự trả lời |
+| Signal | Nature | Answers Well | Cannot Answer Alone |
 |---|---|---|---|
-| **Metrics** | Chuỗi giá trị theo thời gian; aggregate hoặc gauges/counters/histograms | Khi nào lỗi tăng, p95 latency đổi ra sao, cổng có bão hòa không? | Request cụ thể của user nào lỗi vì sao? |
-| **Logs** | Bản ghi sự kiện có timestamp, thuộc tính và nội dung | Ai bị firewall deny, TLS alert nào, upstream nào trả 503? | Mọi log có cùng request thuộc chuỗi nhân quả nào? |
-| **Distributed traces** | Tập spans có quan hệ parent/child hoặc liên kết, đại diện thao tác trong workflow | Request A qua gateway→orders→payment mất bao lâu? | Mọi packet/router hop, packet loss trên một link không instrumented? |
-| **Flow records** | Metadata kết nối như source/destination IP/port, protocol, bytes, decision | Cặp endpoint nào trao đổi traffic, có bị network policy deny? | Nội dung API và danh tính user nếu không có enrichment |
-| **Packet capture** | Mẫu packet/headers/payload tùy điểm capture | TCP handshake/retransmit, DNS query, vấn đề giao thức cụ thể | Ý nghĩa nghiệp vụ, nội dung khi mã hóa, toàn bộ mạng từ một điểm đo |
-| **Topology/config events** | Thay đổi route, DNS, policy, deployment, endpoint | Sự cố bắt đầu cùng thay đổi nào? | Quan hệ nhân quả nếu không có flow/request evidence |
+| **Metrics** | Time series values; aggregates or gauges/counters/histograms | When did errors jump, how did p95 latency shift, is a NIC saturated? | Which specific user request failed and why? |
+| **Logs** | Timestamped event records with attributes and details | Who hit a firewall deny, which TLS alert fired, which upstream returned 503? | How do all logs of a request form a causal chain? |
+| **Distributed traces** | Parent/child or linked spans representing workflow operations | How long did request A take across gateway→orders→payment? | Every router/packet hop or packet loss on uninstrumented links? |
+| **Flow records** | Connection metadata like src/dst IP/port, protocol, bytes, decision | Which endpoints exchanged traffic, or hit a policy deny? | API payloads and user identity without enrichment |
+| **Packet capture** | Sampled packet headers/payloads at capture point | TCP handshakes/retransmits, DNS queries, low-level protocol issues | Business intent, encrypted content, network-wide view from one tap |
+| **Topology/config events** | Route, DNS, policy, deployment, and endpoint updates | Which change coincided with onset? | Causality without supporting flow/request evidence |
 
-Một **flow log** có thể được đưa vào kho log, nhưng về mặt ý nghĩa nó là **flow-level telemetry**, không phải trace. Một **span event** nằm trong trace có thuộc tính gần giống log, nhưng vẫn mang trace context. Một **metric exemplar** có thể liên kết một điểm dữ liệu histogram với trace ID (khi hệ thống hỗ trợ); exemplar không có nghĩa mọi điểm metric được trace.
+A **flow log** may be indexed inside a log store, yet conceptually it remains **flow-level telemetry**, not a trace. A **span event** inside a trace carries log-like attributes while staying bound to trace context. A **metric exemplar** can link a histogram sample to a trace ID (where supported); an exemplar does not mean every metric data point was traced.
 
-### 3.1. Ba câu hỏi cho cùng một lỗi
+### 3.1. Three Questions for the Same Failure
 
-Giả sử lỗi 5xx tăng vào 14:05:
+Suppose 5xx errors spike at 14:05:
 
-1. **Metric:** tỷ lệ gateway 5xx tăng từ baseline lên mức nào và kéo dài bao lâu?
-2. **Log:** 5xx do gateway tự phát vì upstream timeout, do WAF policy hay do backend trả về?
-3. **Trace:** ở những request có context và được sample, chặng nào chiếm phần lớn wall time?
+1. **Metrics:** how far above baseline did the gateway 5xx rate climb, and how long did it last?
+2. **Logs:** were the 5xx responses generated by the gateway on upstream timeout, by WAF policy, or returned by the backend?
+3. **Traces:** among contextualized sampled requests, which hop consumed the bulk of wall-clock time?
 
-Sau đó đối chiếu **CNI/network flow verdict, TCP RTT/retransmissions, DNS failure và change events** để phân biệt chậm do transport với chậm do app/DB.
+Then cross-check **CNI/network flow verdicts, TCP RTT/retransmissions, DNS errors, and change events** to separate transport delays from app/DB slowness.
 
-## 4. Chọn tín hiệu tại đúng measurement point
+## 4. Choosing Signals at the Right Measurement Point
 
-Trong network observability, vị trí đo quyết định ý nghĩa của số liệu:
+In network observability, measurement placement dictates what numbers actually mean:
 
 ~~~mermaid
 flowchart TB
@@ -124,36 +124,36 @@ flowchart TB
     X -.-> COL
 ~~~
 
-| Measurement point | Có thể đo | Điểm dễ suy diễn sai |
+| Measurement Point | Measurable Signals | Common Misinterpretations |
 |---|---|---|
-| **Client/browser** | DNS, connection setup, TLS, TTFB, request duration tùy API công cụ | Client connection reuse/cache làm DNS/TLS timing bằng 0 ở request sau |
-| **OS/network interface** | Bytes, packets, errors/drops, link state | Interface drops không chứng minh drop của request cụ thể |
-| **Firewall/CNI** | Verdict allow/deny theo interface/identity/policy | Log có thể sample; host traffic có thể ngoài scope |
-| **Load balancer/proxy** | Request count, 4xx/5xx, upstream connect/response time | Proxy-generated 502/504 khác backend-generated 5xx |
-| **Service mesh** | TLS/peer identity, per-service connection/request stats | Không nhìn thấy các luồng bypass proxy hoặc bị loại khỏi capture |
-| **Application instrumentation** | Request/operation spans, error semantics, dependencies | Không tự thấy routing trong switch/router không instrumented |
-| **Database** | Connections, query latency, locks, rejected auth | DB nhanh không đồng nghĩa network tới DB nhanh |
-| **Collector/backend** | Export lag, ingest drops, gaps | Không biết nguyên nhân tại source nếu thiếu self-telemetry |
+| **Client/browser** | DNS, connect, TLS, TTFB, request duration per client API | Connection reuse/caching makes DNS/TLS timings 0 on subsequent requests |
+| **OS/network interface** | Bytes, packets, errors/drops, link state | Interface drops do not prove which request dropped |
+| **Firewall/CNI** | Allow/deny verdicts by interface/identity/policy | Logs may be sampled; host traffic may sit out of scope |
+| **Load balancer/proxy** | Request count, 4xx/5xx, upstream connect/response time | Proxy-generated 502/504 differs from backend-generated 5xx |
+| **Service mesh** | TLS/peer identity, per-service connection/request stats | Blind to flows bypassing sidecars or excluded from capture |
+| **Application instrumentation** | Request/operation spans, error semantics, dependencies | Cannot directly see uninstrumented switches/routers |
+| **Database** | Connections, query latency, locks, rejected auth | Fast DB queries do not mean the network to the DB is fast |
+| **Collector/backend** | Export lag, ingest drops, gaps | Cannot diagnose source causes without self-telemetry |
 
-### 4.1. Time reference và đồng hồ
+### 4.1. Time Reference and Clocks
 
-Để ghép dữ liệu nhiều host, cần **clock synchronization** và hiểu timestamp:
+Combining multi-host telemetry requires **clock synchronization** and timestamp discipline:
 
-- Timestamp lúc **sự kiện xảy ra** khác **thời điểm collector nhận**.
-- Thiết bị có clock skew có thể khiến các log đến “sớm hơn” request.
-- Trace spans thường ghi start/end dựa trên clock của process; phép trừ cross-host timestamp có thể sai nếu skew lớn.
-- **Monotonic duration measurement** ở từng tiến trình/SDK thích hợp để đo elapsed time; wall-clock timestamps cần đồng bộ để correlation.
-- DNS caching, rate aggregation và flow log delivery có thể thêm độ trễ quan sát.
+- **Event occurrence time** differs from **collector receipt time**.
+- Clock skew can make downstream logs appear to arrive “before” the incoming request.
+- Trace spans record start/end using local process clocks; cross-host subtraction errs under severe skew.
+- **Monotonic clocks** inside each process/SDK accurately measure elapsed duration; synchronized wall clocks enable cross-system correlation.
+- DNS caching, rate aggregation, and flow log delivery add observational lag.
 
-Không suy thứ tự nhân quả hoàn toàn từ timestamp logs ở hai host nếu **đồng hồ chưa được xác minh**.
+Never deduce strict causal ordering from timestamps across two hosts unless **clock sync has been verified**.
 
-## 5. Network metrics: định nghĩa và chọn đúng kiểu
+## 5. Network Metrics: Definitions and Choosing the Right Type
 
 ### 5.1. Counter
 
-**Counter** là đại lượng tích lũy thường chỉ tăng, trừ khi process restart/reset; ví dụ packets transmitted, TCP retransmission events, HTTP requests, failed TLS handshakes.
+A **counter** is a cumulative value that normally only increases, resetting only on process restart/counter reset—such as transmitted packets, TCP retransmission events, HTTP requests, or failed TLS handshakes.
 
-Đánh giá tốc độ bằng **rate/increase trong một cửa sổ** thay vì so trực tiếp tổng counter giữa các host uptime khác nhau.
+Evaluate rates via **rate/increase over a window** instead of directly comparing raw counter totals across hosts with differing uptimes.
 
 ~~~text
 net_tx_bytes_total{node="worker-a",interface="eth0"}
@@ -161,26 +161,26 @@ net_rx_packets_total{node="worker-a",interface="eth0"}
 tcp_retransmissions_total{node="worker-a"}
 http_requests_total{service="orders",status_code="503"}
 
-Đây là tên metric GIẢ ĐỊNH để diễn giải,
-không phải tên mặc định của node_exporter/Prometheus/OTel.
+These are HYPOTHETICAL metric names for illustration,
+not default names from node_exporter/Prometheus/OTel.
 ~~~
 
-Ví dụ logic:
+Logic example:
 
 ~~~text
-Bytes gửi trong 60 giây = counter(t1) - counter(t0)
-Bytes/giây = delta_bytes / 60
-Bits/giây = (delta_bytes * 8) / 60
+Bytes sent in 60s = counter(t1) - counter(t0)
+Bytes/s = delta_bytes / 60
+Bits/s = (delta_bytes * 8) / 60
 
-Chỉ dùng trực tiếp phép trừ khi KHÔNG có counter reset.
-Trong hệ thống metrics cần dùng hàm xử lý counter resets phù hợp.
+Use direct subtraction ONLY when NO counter reset occurred.
+Metric systems require reset-aware rate functions.
 ~~~
 
-Để so utilization với line rate, cần biết **interface tốc độ nào, duplex, overhead, đường bonding, tunnel**, và metric đo bytes ở lớp nào. 100 Mbps theo một metric ứng dụng không đồng nghĩa NIC 100 Mbps đã bão hòa.
+Before comparing utilization to line rate, verify **interface speed, duplex, framing overhead, bonding, tunnels**, and which protocol layer the byte metric counts. 100 Mbps reported by an app metric does not mean a 100 Mbps NIC is saturated.
 
 ### 5.2. Gauge
 
-**Gauge** có thể tăng hoặc giảm: current active connections, queue length, số sessions, link operational state, số healthy upstreams.
+A **gauge** can rise or fall: active connections, queue depth, active sessions, link state, or healthy upstream count.
 
 ~~~text
 active_connections{service="orders"}
@@ -188,14 +188,14 @@ proxy_pending_requests{gateway="edge-gw"}
 available_upstreams{service="payments"}
 collector_export_queue_length{pipeline="traces"}
 
-Tên ví dụ, cần map sang telemetry thực tế của sản phẩm.
+Illustrative names; map to actual vendor telemetry.
 ~~~
 
-Gauge tức thời có thể bỏ lỡ **spikes ngắn** nếu scrape interval lớn. Tránh suy không có congestion chỉ vì sample lúc kiểm tra thấy queue bằng 0.
+Instantaneous gauges can miss **brief spikes** if scrape intervals are coarse. Never assume zero congestion merely because queue depth read 0 at poll time.
 
 ### 5.3. Histogram
 
-**Histogram** phân phối quan sát vào các buckets; thường dùng cho DNS query duration, TCP connect duration, TLS handshake, HTTP request duration, proxy upstream latency.
+A **histogram** groups observations into buckets—commonly used for DNS query duration, TCP connect time, TLS handshakes, HTTP request duration, and proxy upstream latency.
 
 ~~~text
 network_path_request_duration_seconds_bucket{service="orders",le="0.1"} ...
@@ -204,23 +204,23 @@ network_path_request_duration_seconds_bucket{service="orders",le="+Inf"} ...
 network_path_request_duration_seconds_sum{service="orders"} ...
 network_path_request_duration_seconds_count{service="orders"} ...
 
-Tên minh họa theo classic Prometheus histogram;
-bucket là cumulative, không phải đếm riêng từng khoảng.
+Illustrative names following classic Prometheus histograms;
+buckets are cumulative, not per-interval counts.
 ~~~
 
-Không tính “p95 trung bình” bằng cách lấy trung bình p95 của từng replica. Với classic histogram, cần **hợp buckets trước khi ước tính quantile** nếu muốn p95 tổng.
+Never estimate “fleet p95” by averaging per-replica p95s. With classic histograms, **aggregate buckets across replicas first before computing quantiles**.
 
-### 5.4. Ví dụ PromQL trên metric giả định
+### 5.4. PromQL Examples on Hypothetical Metrics
 
-Các biểu thức chỉ dùng khi đã có metric/labels tương ứng; không sao chép như thể đây là metric mặc định.
+Use these patterns only after verifying matching metric names and labels; never paste them assuming default exporters match.
 
 ~~~promql
-# Tốc độ HTTP requests/giây theo service:
+# HTTP requests/second per service:
 sum by (service) (
   rate(http_requests_total[5m])
 )
 
-# Tỷ lệ responses 5xx (phần trăm) theo service:
+# 5xx response percentage per service:
 100 *
 sum by (service) (
   rate(http_requests_total{status_code=~"5.."}[5m])
@@ -231,7 +231,7 @@ clamp_min(
   1e-9
 )
 
-# Ước tính p95 qua classic histogram buckets:
+# Estimate p95 over classic histogram buckets:
 histogram_quantile(
   0.95,
   sum by (le, service) (
@@ -239,129 +239,129 @@ histogram_quantile(
   )
 )
 
-# TCP retransmission events mỗi giây theo node:
+# TCP retransmission events per second per node:
 sum by (node) (
   rate(tcp_retransmissions_total[5m])
 )
 ~~~
 
-**Cẩn trọng:** PromQL chỉ có ý nghĩa khi exporter có labels đúng, histogram buckets đủ phân giải, time series không bị mất dữ liệu và hệ thống không double-count traffic. Đặc biệt, **tốc độ retransmission** không phải “tỷ lệ packet loss” theo một phép chia mặc định: một packet có thể retransmit nhiều lần, đường chồng lấn với loss/congestion/reordering và cần đối chiếu counters khác.
+**Caution:** PromQL outputs are meaningful only when exporters preserve proper labels, histogram buckets offer sufficient resolution, series have no gaps, and traffic is not double-counted. In particular, **retransmission rate** does not equal “packet loss rate” by simple division: a packet can retransmit multiple times, overlapping with congestion and reordering, so inspect complementary counters.
 
-### 5.5. Tổ chức metric theo RED và USE
+### 5.5. Organizing Metrics with RED and USE
 
-| Khung | Thành phần | Ví dụ network path |
+| Framework | Dimension | Network Path Examples |
 |---|---|---|
-| **RED (service request)** | Rate | Request/giây ở API gateway hoặc service |
-| | Errors | 5xx, timeout, TLS handshake failures, rejected upstream requests |
-| | Duration | p50/p95/p99 end-to-end hoặc per-upstream |
-| **USE (resource)** | Utilization | NIC bandwidth utilization, CPU proxy, connection pool |
-| | Saturation | Backlog, queue occupancy, pending connections, drops |
+| **RED (service requests)** | Rate | Requests/s at API gateway or service |
+| | Errors | 5xx, timeouts, TLS handshake failures, rejected upstream requests |
+| | Duration | End-to-end or per-upstream p50/p95/p99 |
+| **USE (resources)** | Utilization | NIC bandwidth utilization, proxy CPU, connection pool usage |
+| | Saturation | Backlogs, queue occupancy, pending connections, drops |
 | | Errors | NIC errors, interface drops, socket resource errors |
 
-RED phù hợp **request-oriented services**; USE phù hợp **resource/interface capacity**. Không mọi network path đều có HTTP request count. Với DNS, chọn query rate/error/latency; với VPN, chọn tunnel up/down, session count, packet loss và throughput theo tầng thích hợp.
+RED fits **request-oriented services**; USE fits **resource and interface capacity**. Not every path speaks HTTP requests: for DNS, track query rate/errors/latency; for VPNs, track tunnel up/down states, session counts, packet loss, and appropriate layer throughput.
 
-## 6. Metrics theo từng chặng của network path
+## 6. Metrics Along Each Hop of the Network Path
 
-Một biểu đồ **"network latency"** chung thường không đủ. Cần xác định latency được đo **ở đâu**, có gồm thời gian xử lý ứng dụng/DB hay không và đo bằng loại kết nối nào.
+A single generic **“network latency”** chart rarely suffices. Clarify **where** latency is measured, whether it includes app/DB processing time, and which connection pattern applies.
 
-### 6.1. DNS resolution
+### 6.1. DNS Resolution
 
-| Tín hiệu | Cách diễn giải | Cẩn trọng |
+| Signal | Interpretation | Caution |
 |---|---|---|
-| DNS queries/giây | Tải trên resolver | Cache giảm queries nhưng không giảm số request ứng dụng |
-| Query duration p95/p99 | Thời gian xử lý/trả lời theo vị trí đo | Client timeout khác server response latency |
-| NXDOMAIN rate | Tên miền không tồn tại | Có thể do app config/typo, không mặc định là tấn công |
-| SERVFAIL rate | Resolver không xử lý được | Có thể do upstream, DNSSEC, timeout hoặc cấu hình |
-| Timeouts/retries | Thiếu phản hồi kịp thời | Không tự cho biết packet bị drop ở đâu |
-| Cache hit rate | Hiệu quả cache tại resolver | Cache hit cao không chứng minh record đúng |
-| DNS answer changes | Endpoint IP/CDN/policy thay đổi | Có thể bình thường do scaling/GSLB |
+| DNS queries/second | Load on resolver | Caching cuts queries without reducing app requests |
+| Query duration p95/p99 | Resolution time at measurement point | Client timeout differs from server response latency |
+| NXDOMAIN rate | Nonexistent domains | Can stem from app configs/typos rather than attacks |
+| SERVFAIL rate | Resolver failed to resolve | Can come from upstreams, DNSSEC, timeouts, or configs |
+| Timeouts/retries | Timely reply missed | Does not pinpoint which link dropped packets |
+| Cache hit rate | Resolver cache efficiency | High hit rates do not prove returned records are valid |
+| DNS answer changes | Endpoint IP/CDN/policy changes | Can be routine scaling/GSLB |
 
-**Ví dụ:** DNS p95 tăng nhưng HTTP latency của những request tái sử dụng kết nối vẫn thấp. Điều này có thể do chỉ **new connections** cần resolve; không được kết luận DNS “không ảnh hưởng người dùng” từ một biểu đồ HTTP trung bình.
+**Example:** DNS p95 rises while HTTP latency stays low for connection-reusing calls. Because only **new connections** resolve DNS, you cannot conclude from average HTTP latency that DNS “had zero user impact.”
 
-### 6.2. TCP connection và transport
+### 6.2. TCP Connections and Transport
 
-| Tín hiệu | Ý nghĩa gợi ý | Không được suy trực tiếp |
+| Signal | Suggested Meaning | Do Not Directly Infer |
 |---|---|---|
-| SYN attempts/connection failures | Khả năng tạo kết nối | Timeout có thể do firewall, route, server down hoặc backlog |
-| SYN retransmits | Không hoàn thành bắt tay trong lần thử | Không chỉ rõ link nào mất packet |
-| Smoothed RTT / RTT samples | Ước tính round-trip ở một socket/điểm đo | Không bằng total HTTP request latency |
-| TCP retransmissions | Segment phải truyền lại | Không đồng nghĩa packet loss ratio chính xác |
-| Receive/send queue | Buffering/congestion ở endpoint | Không xác định nguyên nhân nếu thiếu CPU/app/network context |
-| Reset (RST) events | Kết nối bị reset | RST có thể do app/proxy/client chính đáng |
-| Connections in TIME_WAIT/ESTABLISHED | Socket state và churn | TIME_WAIT cao không tự là lỗi |
-| Interface drops/errors | Drop/error tại NIC/queue/driver theo metric | Không tự chỉ ra request hoặc user nào bị ảnh hưởng |
+| SYN attempts/connection failures | Ability to open connections | Timeouts could be firewalls, routing, dead servers, or backlogs |
+| SYN retransmits | Handshake stalled on retry | Does not isolate which hop dropped SYN/SYN-ACK |
+| Smoothed RTT / RTT samples | Round-trip estimate at one socket/sensor | Does not equal full HTTP request duration |
+| TCP retransmissions | Segments retransmitted | Not an exact packet loss ratio |
+| Receive/send queues | Endpoint buffering/congestion | Root cause unclear without CPU/app/network context |
+| Reset (RST) events | Connections aborted via RST | Legitimate apps, proxies, or clients emit RSTs too |
+| Connections in TIME_WAIT/ESTABLISHED | Socket state and churn | High TIME_WAIT alone is not a fault |
+| Interface drops/errors | Drops/errors at NIC/queue/driver | Does not identify affected users or requests |
 
-TCP retransmissions tăng cùng **RTT p99, SYN timeout và interface queue drops** gợi ý vấn đề transport, nhưng vẫn cần phân tích route, tải backend, proxy retries và vị trí đo. Nếu mạng mất gói ở hop không instrumented, network metrics ở endpoint có thể chỉ phản ánh **hậu quả**, không xác định vị trí gốc.
+Rising TCP retransmissions paired with **p99 RTT, SYN timeouts, and interface queue drops** point toward transport stress, yet still require checking routes, backend saturation, proxy retries, and sensor location. If packet loss occurs on an uninstrumented hop, endpoint counters show only the **symptom**, not the failing link.
 
-### 6.3. TLS và mTLS
+### 6.3. TLS and mTLS
 
-| Tín hiệu | Nguyên nhân cần khảo sát | Bằng chứng bổ sung |
+| Signal | Causes to Investigate | Supporting Evidence |
 |---|---|---|
-| TLS handshake failures | Cert expired, SAN mismatch, trust root sai, protocol/cipher mismatch, client cert thiếu | TLS alert, peer config, cert metadata |
-| Handshake duration | New connection latency, CA/key operation, CPU load | Connection reuse, CPU/proxy metrics |
-| mTLS authorization rejects | Peer identity không được policy cho phép | Service principal, policy ID, AuthZ verdict |
-| Certificate expiry horizon | Nguy cơ outage khi hết hạn | Inventory issuer, cert age, rotation status |
-| Proxy connection resets | Failed upstream TLS/transport hoặc proxy policy | Phân biệt upstream/downstream và reset reason |
+| TLS handshake failures | Expired certs, SAN mismatches, wrong trust roots, protocol/cipher mismatches, missing client certs | TLS alerts, peer configs, cert metadata |
+| Handshake duration | Fresh-connection latency, CA/crypto overhead, CPU pressure | Connection reuse rates, CPU/proxy stats |
+| mTLS authorization rejects | Peer identity denied by policy | Service principals, policy IDs, AuthZ verdicts |
+| Certificate expiry horizon | Upcoming expiration outage risk | Issuer inventory, cert age, rotation state |
+| Proxy connection resets | Upstream TLS/transport faults or proxy policy | Separate upstream vs downstream reset causes |
 
-**Không bao giờ** dùng `verify=false` hoặc bỏ hostname validation để làm telemetry “xanh”. TLS success phải là kết nối **được xác minh đúng peer và trust chain** trong phạm vi policy.
+**Never** set `verify=false` or bypass hostname verification just to make telemetry turn “green.” Valid TLS success requires **verified peer identity and trust chains** within policy.
 
-### 6.4. Gateway, WAF, load balancer và service mesh
+### 6.4. Gateways, WAFs, Load Balancers, and Service Meshes
 
-- **Request rate, status code distribution:** phân biệt status do **gateway tạo** và do **upstream trả** nếu sản phẩm cung cấp.
-- **Upstream connect time:** thời gian thiết lập kết nối tới backend, thường khác upstream response time.
-- **Request duration / time to first byte:** cần biết tính cả queue/TLS và response streaming không.
-- **Active/pending connections:** nhận diện backlog, pool pressure, fail-open/fail-closed behavior.
-- **Retry count và attempts per request:** retry có thể tạo nhiều upstream requests cho một client request.
+- **Request rate and status code distribution:** separate **gateway-generated** statuses from **upstream-returned** ones where products expose origin.
+- **Upstream connect time:** time to open the backend connection, distinct from upstream response duration.
+- **Request duration / time to first byte:** verify whether queuing, TLS setup, and response streaming are included.
+- **Active/pending connections:** reveal backlogs, pool exhaustion, and fail-open/fail-closed transitions.
+- **Retry count and attempts per request:** retries turn one client call into multiple upstream calls.
 - **Routing decisions:** matched route, cluster/backend, endpoint, canary version, gateway policy.
-- **WAF/IPS deny events:** rule ID, action, source context, false positive baseline.
-- **Mesh peer identity/mTLS:** service/workload principals và policy decisions, chỉ trên đường thực qua mesh dataplane.
+- **WAF/IPS deny events:** rule ID, action, source context, false-positive baseline.
+- **Mesh peer identity/mTLS:** service/workload principals and policy verdicts—covering only traffic traversing the mesh dataplane.
 
-**Một downstream 504 có thể do upstream không phản hồi trước deadline**, không có nghĩa upstream trả HTTP 504. Nếu **gateway 502** là do TLS handshake tới origin thất bại, chỉ nhìn app logs có thể không thấy request nào đến backend.
+**A downstream 504 often means the upstream missed a deadline**, not that the upstream emitted HTTP 504. If a **gateway 502** came from failed upstream TLS handshakes, backend application logs will show no incoming request at all.
 
-### 6.5. Kubernetes CNI / NetworkPolicy / Service
+### 6.5. Kubernetes CNI / NetworkPolicy / Services
 
-Các vấn đề đặc trưng:
+Characteristic nuances:
 
-- Pod IP và endpoint thay đổi theo rollout/scale.
-- Service **ClusterIP** được datapath chuyển tiếp tới Pod endpoint.
-- CNI enforcement của NetworkPolicy phụ thuộc plugin và traffic path.
-- HostNetwork, node-local DNS, egress gateway và secondary interfaces có phạm vi policy khác thường.
-- SNAT/DNAT có thể thay source/destination IP quan sát tại các chặng.
+- Pod IPs and endpoints churn during rollouts and autoscaling.
+- **ClusterIP** Services translate via dataplane NAT/load balancing to Pod endpoints.
+- NetworkPolicy enforcement depends on the active CNI plugin and datapath.
+- HostNetwork Pods, node-local DNS, egress gateways, and secondary interfaces may follow different enforcement paths.
+- SNAT/DNAT alters source/destination IPs seen at different hops.
 
-Một CNI flow record có thể bao gồm **source/destination Pod identity, namespace, policy verdict và TCP port** theo triển khai; nhưng không mặc định mọi CNI có cùng fields. Luôn xem **capabilities thật**, CNI configuration và nơi nó đo packet **trước hay sau NAT**.
+A CNI flow record may capture **source/destination Pod identity, namespace, policy verdict, and TCP port** depending on implementation; never assume all CNIs share identical schemas. Always check **actual plugin capabilities**, configs, and whether captures occur **pre- or post-NAT**.
 
-### 6.6. Database và downstream dependencies
+### 6.6. Databases and Downstream Dependencies
 
-Khi request Orders → DB chậm, những metric có ích gồm:
+When Orders → DB slows down, track:
 
-- Database **connection pool wait duration**, available/in-use connections.
-- TCP connection establishment tới DB, TLS errors khi có.
-- DB query duration, lock waits và concurrent active queries.
-- Credentials/authentication failures, connection limits và resource saturation.
-- Retries ở client/proxy nếu có, cả số lần gọi thực tới DB.
+- Database **connection pool wait time**, in-use vs idle connections.
+- TCP connect time to DB and TLS errors where applicable.
+- DB query execution time, lock waits, and active query concurrency.
+- Auth failures, connection caps, and resource saturation.
+- Client/proxy retries inflating real calls hitting the DB.
 
-Nếu trace báo `db.query` mất 450 ms, **chưa đủ kết luận network có 450 ms latency**; khoảng đó có thể gồm pool wait, SQL execution, locks hoặc data transfer. Cần span breakdown và DB/transport metrics riêng.
+If a trace reports `db.query` took 450 ms, **that alone does not prove 450 ms of network latency**; it may include pool waiting, SQL execution, locks, or payload transfer. Separate transport metrics from DB internals.
 
-## 7. Logs và events: câu trả lời ở mức sự kiện
+## 7. Logs and Events: Event-Level Answers
 
-Đối với một sự cố, log có giá trị khi biết **nó được tạo ở đâu**, **có đúng timestamp**, **nó mô tả hành động hay chỉ mô tả kết quả**, và **nó có được thu thập đầy đủ không**.
+During an incident, a log is actionable only when you know **where it originated**, **whether timestamps are accurate**, **whether it records an action or only an outcome**, and **whether collection was complete**.
 
-### 7.1. Nguồn logs theo network path
+### 7.1. Log Sources Along the Network Path
 
-| Nguồn | Dữ liệu thường có thể thu | Rủi ro diễn giải |
+| Source | Typical Fields | Interpretation Risks |
 |---|---|---|
-| DNS resolver | qname, qtype, response code, latency, resolver identity | Cache/client DoH có thể khiến query không đến resolver đó |
-| Host OS/kernels | Link state changes, routes, socket errors, kernel counters | Log kernel không luôn tạo cho từng packet |
-| Firewall | Allow/deny, rule ID, source/destination/protocol/port | Policy log có thể disabled hoặc sampled |
-| VPC/VNet flow logs | Flow metadata, action, bytes/packets theo interval | Aggregated flow không phải packet-by-packet |
-| Kubernetes CNI | Flow verdict, source/destination Pod identity/policy | Không luôn bao phủ node/host traffic |
-| L4/L7 LB | Backend selection, connect failures, resets, status | Một request qua proxy có thể phát sinh hai flows |
-| API gateway/WAF | HTTP route, status, upstream time, block rule | L7 log không xuất hiện khi TCP/TLS fail trước HTTP |
-| Service mesh | mTLS principal, policy reject, retry, route | Miss các paths không được capture |
-| Application | Business error, auth decision, request IDs | Không phản ánh packet drop trước app |
-| IDS/IPS | Detection signature, alert confidence, drop action | Alert không đồng nghĩa attack thành công |
+| DNS resolver | qname, qtype, response code, latency, resolver identity | Caches or client DoH can bypass the monitored resolver |
+| Host OS/kernel | Link state changes, routes, socket errors, kernel counters | Kernel does not log every individual packet |
+| Firewall | Allow/deny, rule ID, src/dst/protocol/port | Policy logging may be disabled or sampled |
+| VPC/VNet flow logs | Aggregated flow metadata, actions, interval bytes/packets | Aggregated records are not per-packet |
+| Kubernetes CNI | Flow verdicts, src/dst Pod identities/policies | May omit node/hostNetwork traffic |
+| L4/L7 LB | Backend picks, connect failures, resets, status codes | One proxied request generates two separate flows |
+| API gateway/WAF | HTTP route, status, upstream timing, block rule | L7 logs absent if TCP/TLS fails prior to HTTP |
+| Service mesh | mTLS principal, policy rejections, retries, routes | Misses traffic outside mesh sidecars |
+| Application | Business errors, auth decisions, request IDs | Invisible to network drops occurring upstream |
+| IDS/IPS | Detection signatures, confidence, drop actions | An alert does not prove an attack succeeded |
 
-### 7.2. Log mẫu đã lược bỏ thông tin nhạy cảm
+### 7.2. Sanitized Sample Log
 
 ~~~json
 {
@@ -384,46 +384,46 @@ Nếu trace báo `db.query` mất 450 ms, **chưa đủ kết luận network có
 }
 ~~~
 
-**Giả định:** dữ liệu này là ví dụ tự tạo; không phải log thu thập từ hạ tầng thật. `trace_id` chỉ có ích nếu gateway và các service phát/nhận cùng trace context đúng. Log từ gateway có thể cho biết **gateway timeout**, nhưng chưa đủ để kết luận 800 ms là thời gian truyền mạng.
+**Assumption:** this record is synthetic, not from live production systems. `trace_id` helps only if both the gateway and downstream services propagate trace context accurately. Gateway logs show **gateway timeout**, yet cannot prove the 800 ms went to wire transit time.
 
-### 7.3. Các trường nên có
+### 7.3. Recommended Fields
 
-| Trường | Lý do | Cẩn trọng |
+| Field | Reason | Caution |
 |---|---|---|
-| Event timestamp, ingest timestamp | Time correlation, nhận diện delivery lag | UTC, clock skew |
-| Service, environment, region/zone | Chọn failure domain | Không gắn địa chỉ nhạy cảm công khai |
-| Request ID / trace ID / span ID | Liên kết với request workflow | IDs không thay identity; kiểm tra format |
-| Source/destination logical identity | Hiểu service-to-service flow | Pod UID/namespace thường tốt hơn Pod IP ngắn hạn |
-| Source/destination IP:port + protocol | So flow và firewall decision | NAT/reuse cần context |
-| Direction/measurement point | Biết đây là ingress/egress ở đâu | Không đồng nhất upstream/downstream |
-| Outcome/reason | Allow/deny/reset/timeout; HTTP status origin | “Deny” ở WAF khác deny ở firewall |
-| Policy/rule ID và version | Chứng minh quyết định ở thời điểm đó | Policy drift giữa controllers/regions |
-| Sampling/drop indicators | Biết dữ liệu là mẫu hay tổng | Không suy số tuyệt đối từ sampled events |
-| Sanitized error class | Phân loại sự cố | Không log raw credential/secret |
+| Event timestamp, ingest timestamp | Time correlation, pipeline lag tracking | UTC alignment, clock skew |
+| Service, environment, region/zone | Isolate failure domain | Avoid exposing sensitive internal host info publicly |
+| Request ID / trace ID / span ID | Link workflow logs and spans | IDs never replace authN; validate formatting |
+| Source/destination logical identity | Understand service-to-service topology | Pod UID/namespace outlast ephemeral Pod IPs |
+| Source/destination IP:port + protocol | Reconcile flows and firewall verdicts | Requires NAT and port-reuse context |
+| Direction/measurement point | Clarify ingress vs egress vantage | Never conflate upstream and downstream |
+| Outcome/reason | Allow/deny/reset/timeout; HTTP status origin | WAF “deny” differs from firewall deny |
+| Policy/rule ID and version | Prove rule evaluation at event time | Watch for policy drift across nodes/regions |
+| Sampling/drop indicators | Clarify sampled vs complete counts | Never extrapolate exact totals blindly from samples |
+| Sanitized error class | Categorize failures cleanly | Never log raw credentials or secrets |
 
-### 7.4. Không ghi raw credential để dễ debug
+### 7.4. Never Log Raw Credentials for Debugging Convenience
 
-Không log access tokens, cookies, Authorization header, API keys, TLS private keys, user passwords hoặc full request bodies nhạy cảm. **IP, hostname, user ID và DNS query name cũng có thể là dữ liệu nhạy cảm hoặc nhận dạng cá nhân** theo bối cảnh.
+Never log access tokens, cookies, Authorization headers, API keys, TLS private keys, user passwords, or sensitive full request bodies. **IPs, hostnames, user IDs, and DNS query names can also constitute sensitive or personal data** depending on context.
 
-Thiết kế:
+Design for safety:
 
-- **Schema chuẩn** cho network events và application events.
-- **Redaction/tokenization** trước khi lưu và giới hạn nguồn log có thể chứa secrets.
-- **Role-based access**, retention, encryption và audit người truy cập.
-- **Allowlist fields** thay vì dump toàn bộ HTTP headers/body.
-- Phân biệt hệ thống chính thức từ **test/synthetic events** để không làm hỏng metrics sự cố.
+- **Standardize schemas** across network and application logs.
+- Apply **redaction/tokenization** before storage and restrict log sources prone to secrets.
+- Enforce **RBAC**, tight retention, encryption, and access auditing.
+- Use **field allowlists** instead of dumping full HTTP headers/bodies.
+- Tag **test/synthetic events** separately so probes never corrupt production incident stats.
 
-### 7.5. Flow log aggregation và sampling
+### 7.5. Flow Log Aggregation and Sampling
 
-Một cloud flow record thường tổng hợp traffic trong khoảng thời gian, không ghi từng packet. Một số nền tảng ghi ACCEPT/REJECT theo policy ở nơi thu khác với application outcome. Những hệ thống network telemetry có thể sample flows hoặc chỉ ghi flows khớp điều kiện.
+Cloud flow records summarize traffic over capture windows rather than logging individual packets. Some platforms emit ACCEPT/REJECT verdicts at infrastructure points disconnected from application outcomes. Telemetry engines may also sample or filter flows.
 
-**Không có flow log** có nhiều khả năng: traffic không đi qua interface đó, logging chưa bật, sampling không bắt trúng, pipeline mất dữ liệu, filter sai, hoặc traffic bypass measurement point. Cần **pipeline health metric** và positive controls trước khi khẳng định “không có traffic”.
+**Missing flow logs** can happen because traffic bypassed that interface, logging was off, sampling skipped the flow, pipelines dropped records, filters excluded it, or routing took an unmonitored path. Monitor **pipeline health metrics** alongside positive controls before asserting “zero traffic.”
 
-## 8. Distributed tracing: từ một request tới nhiều spans
+## 8. Distributed Tracing: From One Request to Multiple Spans
 
-Một **trace** biểu diễn các thao tác liên quan của một workflow, thường mang một **trace ID** chung. Mỗi **span** ghi một operation có thời điểm bắt đầu/kết thúc, parent/links, attributes, status và tùy SDK có events. Trong hệ thống HTTP/gRPC, trace context thường được truyền qua các headers/protocol metadata phù hợp.
+A **trace** captures linked operations in a workflow under a shared **trace ID**. Each **span** records an operation with start/end timestamps, parent/links, attributes, status, and optional events. Over HTTP/gRPC, trace context propagates via standard protocol headers or metadata.
 
-### 8.1. Ví dụ request đi qua nhiều services
+### 8.1. Example Multi-Service Request
 
 ~~~mermaid
 sequenceDiagram
@@ -442,10 +442,10 @@ sequenceDiagram
     G-->>B: HTTP response
 ~~~
 
-Một trace mẫu:
+Sample trace breakdown:
 
 ~~~text
-Trace: 8c8c... (minh họa)
+Trace: 8c8c... (illustrative)
   gateway.handle_request            920 ms
     orders.http_server              875 ms
       orders.authz                   18 ms
@@ -455,11 +455,11 @@ Trace: 8c8c... (minh họa)
           payments.db_query         245 ms
 ~~~
 
-Thời lượng các child spans có thể **chồng lấn**, không nên mặc định tổng thời lượng con bằng thời lượng cha. Nếu network latency là nghi vấn, cần phân biệt **client span duration**, **server span duration**, thời điểm gửi/nhận theo clock, retries và queue. Những “khoảng trống” giữa spans có thể do network, proxy, queue hoặc **độ trễ instrumentation**; không nên gán tất cả cho packet transit.
+Child span durations can **overlap**, so never blindly sum children to equal parent duration. When suspecting network latency, separate **client span duration**, **server span duration**, cross-host clock offsets, retries, and queues. Gaps between spans can come from the wire, proxies, queuing, or **instrumentation overhead**—never blame all gaps on packet transit.
 
-### 8.2. W3C Trace Context và sự lan truyền
+### 8.2. W3C Trace Context and Propagation
 
-Một số hệ thống HTTP truyền trace context bằng các header như `traceparent` và `tracestate`. Ví dụ cấu trúc `traceparent`:
+HTTP stacks commonly propagate trace context using `traceparent` and `tracestate` headers. Example `traceparent` layout:
 
 ~~~text
 traceparent: 00-a3a3a3a3a3a3a3a3b4b4b4b4b4b4b4b4-1111111111111111-01
@@ -467,106 +467,106 @@ traceparent: 00-a3a3a3a3a3a3a3a3b4b4b4b4b4b4b4b4-1111111111111111-01
 version-trace_id(16-byte)-parent_span_id(8-byte)-flags
 ~~~
 
-**Quan trọng:**
+**Critical rules:**
 
-- Header nhận được từ client là **dữ liệu đầu vào không tin cậy**; không được dùng nó làm chứng cứ authentication/authorization.
-- Trace ID phải không đoán được nếu hệ thống dùng cho correlation có yêu cầu chống trùng; **không chứa user ID, token hoặc dữ liệu bí mật**.
-- Khi qua trust boundary, gateway có thể chuẩn hóa/khởi tạo context theo policy và quy tắc sampling riêng; tránh cho client ép sampling 100% không kiểm soát.
-- `tracestate` và `baggage` (nếu dùng) phải được quản trị vì có thể tạo leak hoặc cardinality; không đưa PII/bearer token vào baggage.
-- Không phải giao thức TCP/UDP tùy ý có cơ chế propagate trace context; cần instrumentation/proxy hỗ trợ.
+- Incoming headers from clients are **untrusted input**; never treat them as authentication or authorization evidence.
+- Trace IDs should be unpredictable when collision resistance matters and **must never embed user IDs, tokens, or secrets**.
+- Across trust boundaries, gateways should normalize or re-seed context per policy and sampling rules, stopping clients from forcing 100% sampling uncontrolled.
+- Govern `tracestate` and `baggage` (if enabled) to prevent leaks or cardinality explosions; never put PII or bearer tokens in baggage.
+- Arbitrary TCP/UDP protocols do not natively carry trace headers; instrumentation or proxy support is required.
 
-### 8.3. Client span và server span trả lời gì?
+### 8.3. What Do Client Spans vs Server Spans Answer?
 
-| Span | Thời gian thường đo | Giới hạn |
+| Span | Typically Measured Duration | Limitations |
 |---|---|---|
-| HTTP client span tại Orders | Thời gian client đợi Payments, có thể gồm retries/connection waiting | Không tách tự động RTT, network queuing, server processing |
-| HTTP server span tại Payments | Thời gian handler/server thấy request | Có thể không gồm queue trước server/gateway |
-| DB client span | Tổng thời gian SDK/driver call | Có thể gồm pool wait, connection establishment, query, transfer |
-| Ingress proxy span | Thời gian gateway xử lý downstream request | Có thể gồm client read/write, upstream retry và buffering |
-| Mesh proxy span | Span ở đoạn L7 nếu được instrumented | L4-only traffic có thể không có spans HTTP |
+| HTTP client span at Orders | Time waiting for Payments, potentially including retries/pool wait | Does not automatically isolate RTT, wire queuing, and server work |
+| HTTP server span at Payments | Time the server handler observed the request | Excludes upstream proxy/accept queues before server entry |
+| DB client span | End-to-end driver/SDK call | Often combines pool wait, connect setup, query, and transfer |
+| Ingress proxy span | Gateway downstream request handling | May combine client read/write, upstream retries, and buffering |
+| Mesh proxy span | L7 proxy span if instrumented | L4-only flows typically lack HTTP spans |
 
-**Distributed tracing không phải traceroute.** Nó theo dõi **các thao tác ứng dụng được instrumented**, không tự phát hiện từng router/switch, link vật lý hoặc packet mất trên đường.
+**Distributed tracing is not traceroute.** It observes **instrumented application operations**, not individual routers, switches, physical links, or mid-path packet drops.
 
-### 8.4. Traces thất lạc và chuyện sampling
+### 8.4. Missing Traces and Sampling
 
-Một request có thể không có trace vì:
+A request may lack a trace because:
 
-- Sampling policy loại nó trước hoặc sau khi capture.
-- Một client/service không truyền `traceparent`.
-- Gateway loại bỏ/khởi tạo context mới theo security policy.
-- Span exporter/collector queue đầy, backend ingest lag hoặc storage retention hết.
-- Service không được instrumented, giao thức là opaque L4.
-- Propagation sử dụng protocol chưa được hỗ trợ hoặc có version mismatch.
+- Head or tail sampling dropped it before or after capture.
+- A client or service failed to propagate `traceparent`.
+- The gateway stripped or reset untrusted incoming trace headers per security policy.
+- Collector/exporter queues overflowed, backends lagged, or retention expired.
+- Services lacked instrumentation or spoke an opaque L4 protocol.
+- Propagation hit unsupported protocols or version mismatches.
 
-Không diễn giải “không có trace của request thất bại” thành “request không đi qua service”. Khi incident, đối chiếu **request IDs, access logs, flow metadata, collector health**.
+Never interpret “missing trace for a failed request” as “the request never hit the service.” Cross-check **request IDs, access logs, flow counters, and collector health**.
 
-### 8.5. Tracing và retries
+### 8.5. Tracing and Retries
 
-Một request tại gateway có thể tạo **nhiều upstream attempts**. Một trace được instrumented tốt cần phân biệt:
+One incoming gateway request may trigger **multiple upstream attempts**. Well-instrumented traces distinguish:
 
-- Original downstream request.
-- Each upstream attempt/retry.
-- Chọn backend instance/region.
-- Timeout hay reset giữa các attempts.
-- Ghi nhận network/request latency cho đúng attempts.
+- The original downstream request.
+- Each individual upstream retry attempt.
+- Selected backend instances/regions per attempt.
+- Timeouts vs resets occurring between attempts.
+- Network/request latency attributable to each attempt.
 
-Nếu count retry attempts như client requests, dashboard traffic có thể tăng sai và error budget không phản ánh trải nghiệm người dùng.
+Counting retry attempts as client requests inflates traffic metrics and distorts user-facing error budgets.
 
-## 9. Ghép metrics, logs và traces vào một câu chuyện
+## 9. Weaving Metrics, Logs, and Traces into One Narrative
 
-### 9.1. Các khóa correlation
+### 9.1. Correlation Keys
 
-| Khóa | Hữu ích cho | Giới hạn |
+| Key | Useful For | Limitations |
 |---|---|---|
-| **Trace ID / Span ID** | Ghép spans và application/proxy logs | Không có ở raw packets hoặc service không propagate context |
-| **Request ID** | Gắn gateway và backend logs | Proxy có thể cấp ID khác; cần propagation |
-| **Workload identity** | Cặp service/namespace/SA theo topology | Labels/identity thay đổi theo rollout; không đồng nghĩa user |
-| **5-tuple** | Protocol, source IP:port, dest IP:port | NAT và port reuse tạo ambiguity |
-| **Connection ID** | Proxy/network connection events | Một connection có nhiều HTTP requests |
-| **Timestamp + observation point** | Thu hẹp cùng thời gian và đường | Clock skew, log delivery lag, aggregation |
-| **Deployment/policy version** | Tương quan với thay đổi | Temporal correlation không tự chứng minh causation |
-| **Metric exemplar** | Từ latency histogram tới trace mẫu | Exemplar là mẫu, không đại diện mọi request |
+| **Trace ID / Span ID** | Linking spans with app/proxy logs | Absent from raw packets and unpropagated services |
+| **Request ID** | Joining gateway and backend logs | Proxies may overwrite unless explicitly preserved |
+| **Workload identity** | Service/namespace/SA topology pairs | Labels rotate on rollouts; not a human identity |
+| **5-tuple** | Protocol, src IP:port, dst IP:port | NAT and ephemeral port reuse introduce ambiguity |
+| **Connection ID** | Proxy/network socket events | One connection multiplexes many HTTP requests |
+| **Timestamp + observation point** | Narrowing same window and hop | Clock skew, delivery lag, bucket aggregation |
+| **Deployment/policy version** | Correlating with change rollouts | Time coincidence alone never proves causation |
+| **Metric exemplar** | Pivoting from latency histograms to sample traces | Exemplars are samples, not exhaustive coverage |
 
-### 9.2. 5-tuple và NAT: tránh ghép sai
+### 9.2. 5-Tuples and NAT: Avoiding Misjoins
 
-Một **5-tuple** gồm protocol, source IP, source port, destination IP, destination port. Ví dụ:
+A **5-tuple** consists of protocol, source IP, source port, destination IP, and destination port. Example:
 
 ~~~text
-Trước SNAT:
+Pre-SNAT:
   TCP 10.1.4.25:51042 -> 198.51.100.20:443
 
-Sau SNAT (minh họa):
+Post-SNAT (illustrative):
   TCP 203.0.113.9:62001 -> 198.51.100.20:443
 
-Sau reverse proxy:
+Behind reverse proxy:
   TCP 10.2.3.10:42881 -> 10.2.5.17:8080
 ~~~
 
-Các địa chỉ IPv4 trong ví dụ thuộc dải riêng hoặc **dải tài liệu**. Đây có thể là **hai/từ ba connection segments khác nhau**; không được ghép chỉ bằng IP đích và port. Cần **NAT translation records hoặc connection IDs, thời gian, proxy request ID, host/interface và topology** khi có.
+The IPv4 examples above use private or **documentation ranges**. These represent **two or three separate connection segments**; never join them solely by destination IP and port. Use **NAT translation logs, connection IDs, precise timestamps, proxy request IDs, host/interface context, and topology**.
 
-### 9.3. Điều kiện tương quan mạnh và yếu
+### 9.3. Strong vs Weak Correlation Conditions
 
 ~~~text
-MẠNH (trong phạm vi cùng workflow):
-  Trace ID được propagate đúng
-  + gateway request ID tương ứng
+STRONG (within same workflow):
+  Properly propagated Trace ID
+  + matching gateway request ID
   + backend span / access log
-  + proxy upstream target & time window hợp lệ
+  + matching proxy upstream target & valid time window
 
-TRUNG BÌNH:
-  service identity + source/destination port
-  + close timestamp + route/policy version
+MEDIUM:
+  service identity + source/destination ports
+  + tight timestamps + route/policy version
 
-YẾU:
-  "Hai log xảy ra cùng phút"
-  hoặc "cùng IP public sau NAT"
+WEAK:
+  "Both logs happened in the same minute"
+  or "Same public IP behind NAT"
 ~~~
 
-**Chỉ rõ độ tin cậy trong báo cáo sự cố**: “bằng chứng chỉ ra” khác “nghi ngờ do cùng thời điểm”. Đừng ép flow sample ghép với trace mẫu để suy rằng đó là request giống nhau khi thiếu khóa định danh.
+**State confidence clearly in incident reports**: “evidence confirms” differs sharply from “suspected due to timestamp overlap.” Never force a sampled flow log onto a sampled trace to claim they represent the identical request without binding keys.
 
-## 10. Telemetry pipeline: từ instrumentation tới phân tích
+## 10. Telemetry Pipeline: From Instrumentation to Analysis
 
-Một pipeline điển hình có thể kết hợp:
+A typical pipeline connects:
 
 ~~~mermaid
 flowchart TB
@@ -590,65 +590,65 @@ flowchart TB
     TRACE --> SOC
 ~~~
 
-**OpenTelemetry** có khái niệm **metrics, logs, traces, resource attributes và Collector** để tổ chức instrumentation/pipeline. Nhưng **network interfaces, firewall flow records và CNI policy verdicts không tự xuất hiện dưới dạng spans**: cần exporter/receiver/agent/adapter phù hợp và ánh xạ fields theo source.
+**OpenTelemetry** defines **metrics, logs, traces, resource attributes, and the Collector** to unify pipelines. However, **network interface counters, firewall flow logs, and CNI policy verdicts do not magically become distributed spans**—they require appropriate exporters, agents, adapters, and source-specific field mappings.
 
-### 10.1. Nên enrich bằng gì?
+### 10.1. What Enrichment Adds Value?
 
-- Cluster, environment, region/zone, node, namespace, workload/ServiceAccount identity.
-- Service name/version, deployment revision, gateway route/policy ID.
-- Network segment/subnet, interface, direction và observation point.
-- Trace/request IDs khi thật sự có propagation.
-- Sampling metadata và collector version.
+- Cluster, environment, region/zone, node, namespace, and workload/ServiceAccount identity.
+- Service name/version, deployment revision, and gateway route/policy ID.
+- Network segment/subnet, interface, direction, and observation point.
+- Trace/request IDs when propagation actually took place.
+- Sampling metadata and collector version.
 
-Không nên thêm raw user ID, full URL paths có object ID, dynamic IP:port hoặc trace ID thành **metric label** cho mọi request vì **cardinality bùng nổ**. Những fields high-cardinality thích hợp hơn ở **logs/traces** có sampling/retention có kiểm soát.
+Never turn raw user IDs, full URLs with object IDs, dynamic IP:ports, or trace IDs into **metric labels** for every request due to **cardinality explosions**. Keep high-cardinality attributes in **logs and traces** governed by sampling and retention.
 
-### 10.2. Collector có thể trở thành điểm lỗi
+### 10.2. Collectors Can Become Failure Points
 
-Nếu queue đầy, exporter bị timeout hoặc backend quá tải:
+When queues fill, exporters time out, or backends saturate:
 
-- **Metrics bị trễ hoặc gap**.
-- Logs/spans bị drop hoặc chỉ còn một phần.
-- Sampling policy có thể thiên lệch về loại request được giữ.
-- Tài nguyên node/collector tăng, có thể ảnh hưởng ứng dụng nếu chia sẻ CPU/memory.
+- **Metrics lag or develop gaps**.
+- Logs and spans drop silently or arrive truncated.
+- Sampling policies may skew which requests survive.
+- Node/collector CPU/memory spikes can starve co-located workloads.
 
-Các chỉ số tự giám sát nên gồm **accepted/refused records, dropped items, queue utilization, export failures, retries, ingest lag và collector memory/CPU** theo tên chính xác của hệ thống đang dùng.
+Monitor self-telemetry covering **accepted/refused records, dropped items, queue utilization, export failures, retries, ingest lag, and collector CPU/memory** using the exact metric names of your deployed stack.
 
-### 10.3. Tránh telemetry tự gây sự cố
+### 10.3. Prevent Telemetry from Causing Incidents
 
-Không bật full payload logging, 100% tracing hoặc packet capture trên mọi production interface mà chưa có đánh giá:
+Never turn on full payload logging, 100% tracing, or unrestricted packet capture across production interfaces without evaluating:
 
-- Lưu lượng/thông lượng backend telemetry.
-- CPU/RAM của agent và proxy.
-- Data retention, encryption, privacy.
-- Thông tin nhạy cảm có thể xuất hiện trong packet/body.
-- Giới hạn sample, filter và backpressure.
-- Quy trình tắt hoặc thu hẹp khi collector/agent gây ảnh hưởng SLO.
+- Telemetry backend throughput and storage capacity.
+- Agent and proxy CPU/RAM overhead.
+- Retention, encryption, and privacy exposure.
+- Sensitive payloads leaking into packets or bodies.
+- Sampling caps, filtering rules, and backpressure behavior.
+- Kill-switches or throttling steps if collectors threaten application SLOs.
 
-## 11. Sampling, cardinality và các khoảng trống quan sát
+## 11. Sampling, Cardinality, and Observation Gaps
 
-### 11.1. Vì sao sampling cần nhưng cũng nguy hiểm?
+### 11.1. Why Sampling Is Necessary Yet Risky
 
-Với hàng triệu requests/ngày, thu **100% spans, access logs, flows** có thể vượt chi phí/throughput và lộ nhiều dữ liệu không cần thiết. Sampling chọn một phần sự kiện.
+At millions of requests per day, capturing **100% of spans, access logs, and flow records** overwhelms cost/bandwidth and collects excessive data. Sampling retains a subset.
 
-| Cơ chế | Ý tưởng | Rủi ro phân tích |
+| Mechanism | Concept | Analytical Risk |
 |---|---|---|
-| **Head-based trace sampling** | Quyết định giữ/bỏ trace gần lúc khởi tạo | Có thể bỏ sót các lỗi hiếm xảy ra sau đó |
-| **Tail-based trace sampling** | Quan sát các spans rồi chọn traces theo kết quả | Cần buffer/ownership/latency; nếu thiếu spans có thể quyết định sai |
-| **Probabilistic flow sampling** | Chọn một tỷ lệ flows/packets | Rare attack/short connections có thể không xuất hiện |
-| **Log filtering** | Chỉ giữ event classes hoặc severity nhất định | Có thể mất context của lỗi cấp thấp |
-| **Metric aggregation** | Tổng hợp thay vì lưu từng request | Không thể khôi phục sự kiện cụ thể từ aggregate |
+| **Head-based trace sampling** | Decides keep/drop near request entry | Easily misses rare errors happening downstream |
+| **Tail-based trace sampling** | Buffers spans and selects traces by outcome | Needs state/routing/memory; missing spans distort selection |
+| **Probabilistic flow sampling** | Captures a fraction of flows/packets | Rare attacks or short flows can disappear completely |
+| **Log filtering** | Retains only specific event classes/severities | Can strip low-level context needed to diagnose failures |
+| **Metric aggregation** | Summarizes instead of storing raw requests | Cannot reconstruct individual request details |
 
-Với tail sampling, việc ghép đủ spans của một trace trên nhiều collector instances cần chiến lược routing/consistent decisions phù hợp. Nếu bỏ một nửa spans, trace graph có thể tạo **kết luận sai về chặng mất thời gian**.
+With tail sampling across multiple collector instances, trace routing must keep all spans of a trace together. Dropping half the spans yields **misleading trace graphs about where latency occurred**.
 
-### 11.2. Sampling bias trong điều tra
+### 11.2. Sampling Bias in Investigations
 
-Giả sử tỷ lệ lỗi thật là **0,1%**. Head sampling 1% có thể giữ rất ít trace lỗi trong một khoảng ngắn, nhất là khi tổng request thấp. Tránh kết luận “không có lỗi” từ việc không thấy error trace. So với **metrics tổng số lỗi, gateway logs và CNI flow counters**.
+Suppose the true error rate is **0.1%**. A 1% head sample may retain almost zero error traces over short windows, especially at modest QPS. Never conclude “no errors happened” simply because error traces are absent—verify against **total error counters, gateway logs, and CNI flow metrics**.
 
-Ngược lại, một trace backend toàn lỗi do tail sampling **không đại diện cho phân bố latency của toàn traffic**. Đừng tính global p95 bằng trung bình spans trong một tập trace cố ý thiên về lỗi.
+Conversely, a trace store dominated by errors via tail sampling **does not reflect global traffic latency**. Never compute global p95 by averaging spans inside an error-biased trace sample.
 
-### 11.3. High cardinality từ network identifiers
+### 11.3. High Cardinality from Network Identifiers
 
-Một metric có labels:
+A metric carrying labels like:
 
 ~~~text
 request_duration_seconds{
@@ -660,9 +660,9 @@ request_duration_seconds{
 }
 ~~~
 
-có thể sinh một time series mới cho hầu hết requests, tăng chi phí index, CPU/memory và làm dashboards/alerts chậm. **Không dùng request ID/trace ID/token/full URL với dynamic object ID làm metric labels**.
+creates a distinct time series for virtually every request, blowing up index size, memory/CPU, and slowing dashboards/alerts. **Never put request ID, trace ID, tokens, or unparameterized URLs with object IDs into metric labels**.
 
-Thay vào đó:
+Instead:
 
 ~~~text
 request_duration_seconds{
@@ -673,90 +673,90 @@ request_duration_seconds{
 }
 ~~~
 
-Những identifiers chi tiết chỉ xuất hiện ở **logs/traces** khi cần, với retention và access controls riêng. Cũng cần kiểm tra **host/pod UID** khi autoscale mạnh, vì dù ít nhạy cảm hơn user ID chúng vẫn có cardinality đáng kể.
+Keep detailed identifiers in **logs/traces** under tighter retention and access policies. Watch **host/pod UID** labels under heavy autoscaling too, as they still generate sizable churn.
 
-### 11.4. Biết “lỗ hổng telemetry” là gì
+### 11.4. Understanding “Telemetry Gaps”
 
-Một collector sống khỏe không chứng minh **mọi source vẫn gửi dữ liệu**. Cần quan sát:
+A healthy collector process does not prove **all upstream sources are delivering data**. Monitor:
 
-- **Source heartbeat** và ingestion delay theo loại dữ liệu.
-- Expected vs observed event volume theo service/namespace/region.
-- Collector receiver/exporter drop/retry errors.
-- Sampling configuration và bản ghi decision.
-- Time synchronization và timestamp anomalies.
-- Gaps do rotation/log agent restart, throttling hoặc network policy chặn exporter.
-- Đường truyền telemetry có TLS/auth, tránh giả mạo hoặc gửi giả events.
+- **Source heartbeats** and ingestion delay per telemetry type.
+- Expected vs observed event rates by service, namespace, and region.
+- Collector receiver/exporter drop and retry counters.
+- Active sampling configs and configuration change records.
+- Clock sync status and timestamp anomalies.
+- Gaps from log rotation, agent restarts, throttling, or egress policies blocking exporters.
+- TLS/authentication on telemetry transport to prevent spoofing or bogus events.
 
-**Nếu log mất đúng lúc incident, không được mặc định “không có traffic đáng ngờ”.**
+**If logs vanish during an incident, never assume “no suspicious traffic occurred.”**
 
-## 12. SLI, SLO và alerting cho network path
+## 12. SLIs, SLOs, and Alerting for the Network Path
 
-Đừng cố đặt một ngưỡng chung cho mọi mạng. Một ứng dụng realtime, một batch backup qua VPN và một API checkout có ngân sách latency/loss khác nhau.
+Avoid applying one rigid threshold across every path. Real-time APIs, nightly VPN backups, and checkout flows carry very different latency and loss budgets.
 
-### 12.1. Phân biệt outcome của người dùng và health hạ tầng
+### 12.1. Distinguishing User Outcomes from Infrastructure Health
 
-| Chỉ số | Tầng | Câu hỏi |
+| Indicator | Layer | Question |
 |---|---|---|
-| Successful HTTP requests / total eligible requests | End-user/request SLI | Người dùng có thực hiện được thao tác? |
-| p95 latency của request ở ingress | End-user/request SLI | Tốc độ người dùng cảm nhận ra sao? |
-| DNS query success/duration | Dependency SLI | Service discovery có đang hoạt động? |
-| TCP connect success/RTT | Transport SLI | Tạo connection có ổn không? |
-| Gateway upstream timeout rate | Proxy SLI | Gateway có đạt upstream trong deadline không? |
-| CNI policy deny count | Security/flow metric | Policy có chặn luồng nào? |
-| TLS/mTLS handshake failure rate | Security/connectivity | Peer validation/trust đang gặp lỗi? |
-| NIC drops/retransmissions | Infrastructure symptom | Có dấu hiệu mất gói/buffer pressure? |
-| Collector export success/delay | Observability SLI | Dữ liệu có đáng tin để điều tra không? |
+| Successful HTTP requests / eligible requests | End-user/request SLI | Can users complete their operations? |
+| Ingress request p95 latency | End-user/request SLI | How fast does the service feel to users? |
+| DNS query success/duration | Dependency SLI | Is service discovery working reliably? |
+| TCP connect success/RTT | Transport SLI | Are connections establishing cleanly? |
+| Gateway upstream timeout rate | Proxy SLI | Are upstreams responding within deadlines? |
+| CNI policy deny count | Security/flow metric | Are policies blocking connections? |
+| TLS/mTLS handshake failure rate | Security/connectivity | Are peer validation or trust failing? |
+| NIC drops/retransmissions | Infrastructure symptom | Are links/buffers dropping packets? |
+| Collector export success/delay | Observability SLI | Is monitoring data trustworthy right now? |
 
-**Không định nghĩa p95 HTTP request latency là “network-only latency”**: nó có thể gồm queue, computation, API auth, DB, retries và response transfer.
+**Never equate p95 HTTP request latency with “network-only latency”**: it encompasses queuing, compute, API auth, DB queries, retries, and payload transfer.
 
-### 12.2. Ví dụ SLO minh họa
+### 12.2. Illustrative SLO Example
 
 ~~~text
-SLO lab mẫu (KHÔNG phải tiêu chuẩn chung):
-  Trong cửa sổ đánh giá 28 ngày,
-  ít nhất 99,9% requests "eligible" tới Checkout API
-  phải trả kết quả thành công theo định nghĩa nghiệp vụ
-  và phần lớn requests đạt thời gian phản hồi đã thỏa thuận.
+Sample Lab SLO (NOT a universal standard):
+  Over a rolling 28-day window,
+  at least 99.9% of "eligible" requests to Checkout API
+  return business-defined success
+  and the majority meet the agreed latency target.
 
-Định nghĩa "eligible" phải ghi rõ:
-  - Loại request và route.
-  - Có loại 4xx do user invalid input không?
-  - Gateway timeout được tính ra sao?
-  - Có loại bỏ synthetic probes không?
-  - Endpoint health/probes có tách khỏi business traffic không?
+Definition of "eligible" must state:
+  - Included request types and routes.
+  - Whether client-caused 4xx input errors are excluded.
+  - How gateway timeouts are counted.
+  - Whether synthetic probes are excluded.
+  - Separation of health/readiness probes from business traffic.
 ~~~
 
-Các con số chỉ là bài tập; mỗi tổ chức đặt SLO theo mục tiêu sản phẩm và phương pháp đo. Nếu tính **HTTP 403 của user không đủ quyền** là “availability outage”, SLI có thể sai; nếu bỏ toàn bộ 5xx của gateway khỏi mẫu, cũng làm tỷ lệ thành công đẹp giả.
+Numbers here are exercises; each team anchors SLOs to product goals and measurement methodology. Counting **HTTP 403 from unauthorized users** as an “availability outage” corrupts SLIs, while stripping gateway 5xx errors falsely inflates success rates.
 
-### 12.3. Cảnh báo theo triệu chứng + tác động
+### 12.3. Symptom + Impact Alerting
 
-Một alert tốt gắn:
+Strong alerts combine:
 
-1. **Người dùng bị ảnh hưởng:** error rate/latency vượt ngưỡng đủ lâu.
-2. **Failure domain:** cluster, region, gateway route, Service, node pool.
-3. **Tín hiệu gợi ý nguyên nhân:** DNS failures, TLS errors, TCP retransmissions, CNI denies, backend pool pressure.
-4. **Độ tin cậy telemetry:** pipeline gaps/counter reset/sampling changes.
-5. **Runbook:** nơi tra logs/traces, đối chứng và owner liên quan.
+1. **User impact:** error rate or latency breaching threshold persistently.
+2. **Failure domain:** cluster, region, gateway route, Service, or node pool.
+3. **Diagnostic clues:** DNS errors, TLS failures, TCP retransmissions, CNI denies, backend pool pressure.
+4. **Telemetry trustworthiness:** pipeline gaps, counter resets, or sampling shifts.
+5. **Runbook:** direct links to correlated logs, traces, verification steps, and owners.
 
-Không nên pager chỉ vì một metric `CNI denied flows > 0`: default-deny có thể cố ý chặn các kết nối không được phép. Cần so với baseline, source workload identity, policy change và service impact.
+Never page engineers simply because `CNI denied flows > 0`: default-deny policies are supposed to block unapproved traffic. Evaluate against baselines, source workloads, policy changes, and actual service impact.
 
-### 12.4. Triển khai dashboard theo góc nhìn
+### 12.4. Organizing Dashboards by Perspective
 
-**Dashboard A — End-user/edge:** request rate, 4xx/5xx (phân nguồn), p95/p99, TLS errors, origin connect time, upstream retries.
+**Dashboard A — End-user/edge:** request rate, 4xx/5xx by origin, p95/p99 latency, TLS errors, origin connect time, upstream retries.
 
-**Dashboard B — Network path:** DNS p95/RCODE, TCP connect/RTT/retransmissions, interface utilization/drops, firewall/CNI verdicts, VPN tunnel state, NAT gateway errors.
+**Dashboard B — Network path:** DNS p95/RCODEs, TCP connect/RTT/retransmissions, NIC utilization/drops, firewall/CNI verdicts, VPN tunnel state, NAT gateway errors.
 
-**Dashboard C — Dependencies:** service version, DB pool wait, backend queue, mesh mTLS/authz, EndpointSlice changes, retries, database errors.
+**Dashboard C — Dependencies:** service versions, DB pool wait, backend queues, mesh mTLS/AuthZ, EndpointSlice changes, retries, database errors.
 
-**Dashboard D — Telemetry health:** collector queue/drop/export lag, source heartbeats, sampling change, clock sync and pipeline availability.
+**Dashboard D — Telemetry health:** collector queues/drops/export lag, source heartbeats, sampling settings, clock sync, pipeline uptime.
 
-Phân chia giúp không trộn **user impact** với **underlying symptoms**. Tất cả dashboards cần cùng timezone/time range, và có đường drill-down tới log/trace khi hệ thống có correlation.
+Separating views stops teams from conflating **user impact** with **underlying symptoms**. Keep shared timezones, aligned time pickers, and correlated drill-downs across all dashboards.
 
-## 13. Case study: gateway 504 nhưng API CPU vẫn bình thường
+## 13. Case Study: Gateway 504 While API CPU Stays Normal
 
-### 13.1. Mô tả tình huống
+### 13.1. Scenario Description
 
-Giả sử vào 14:00, một cluster lab có luồng:
+At 14:00, traffic in a lab cluster follows:
 
 ~~~text
 Browser → DNS → Edge LB → Ingress gateway
@@ -765,451 +765,451 @@ Browser → DNS → Edge LB → Ingress gateway
   → Payments DB
 ~~~
 
-Triệu chứng:
+Symptoms:
 
-- Gateway HTTP 504 tăng khi người dùng checkout.
-- CPU Orders API chỉ khoảng mức bình thường.
-- Network interface throughput của node không cao.
-- Dashboard latency trung bình trông vẫn tốt nhưng p99 tăng.
-- Lúc 13:58 có một thay đổi cấu hình connection pool ở Payments.
+- Gateway HTTP 504 errors surge during checkout.
+- Orders API CPU stays normal.
+- Node NIC bandwidth remains low.
+- Average latency looks calm, yet p99 climbs sharply.
+- At 13:58, a Payments connection pool configuration change landed.
 
-**Không kết luận pool change là nguyên nhân chỉ vì cùng thời điểm**. Đây mới là giả thuyết cần xác minh.
+**Never conclude the 13:58 pool change caused the outage solely by timestamp overlap.** Treat it as a hypothesis requiring verification.
 
-### 13.2. Thu ba tín hiệu
+### 13.2. Gathering All Three Signals
 
-**Metrics:** Gateway `5xx_rate` tăng; `upstream_connect_duration` không tăng nhiều; `upstream_response_duration` và `payments_db_pool_wait_p99` tăng; node `tcp_retransmission_rate` không đổi nhiều trong failure domain tương ứng.
+**Metrics:** Gateway `5xx_rate` climbs; `upstream_connect_duration` stays steady; `upstream_response_duration` and `payments_db_pool_wait_p99` spike; node `tcp_retransmission_rate` barely moves in that failure domain.
 
-**Logs:** Gateway ghi `upstream_response_timeout`, route `POST /checkout`, upstream `orders-api` và request ID. Orders application ghi Payments call timeout. Payments logs cho thấy DB pool acquisition timeout và pool saturation events; DB server vẫn healthy.
+**Logs:** Gateway logs `upstream_response_timeout`, route `POST /checkout`, upstream `orders-api`, and request IDs. Orders logs timeouts calling Payments. Payments logs DB pool acquisition timeouts and pool saturation; DB server health checks stay green.
 
-**Traces:** Traces được sample cho thấy Orders server chờ Payments client span; Payments spans có `db_pool_wait` lớn trước `db_query`. Không có dấu hiệu bất thường về TCP connect/TLS handshake trong những paths được đo.
+**Traces:** Sampled traces show Orders waiting on Payments client spans; Payments spans show long `db_pool_wait` preceding `db_query`. TCP connects and TLS handshakes on instrumented paths look normal.
 
-### 13.3. Diễn giải có bằng chứng
+### 13.3. Evidence-Backed Interpretation
 
 ~~~mermaid
 flowchart TD
-    A["Gateway 504 tăng"] --> B["Gateway upstream connect time có tăng?"]
-    B -->|"Không đáng kể"| C["Gateway upstream response time tăng"]
-    C --> D["Trace Orders → Payments chậm"]
-    D --> E["Payments DB pool wait p99 tăng"]
-    E --> F["Pool capacity / leak / DB availability là giả thuyết"]
-    F --> G["Kiểm tra DB pool metrics, logs, load và change"]
-    G --> H["Fix có canary; đối chiếu 5xx/p99/queue sau thay đổi"]
+    A["Gateway 504 spike"] --> B["Did gateway upstream connect time rise?"]
+    B -->|"Negligible change"| C["Gateway upstream response time rose"]
+    C --> D["Traces show Orders → Payments slow"]
+    D --> E["Payments DB pool wait p99 surged"]
+    E --> F["Hypothesis: pool sizing, leak, or DB issue"]
+    F --> G["Inspect DB pool metrics, logs, load, and change diff"]
+    G --> H["Canary fix; verify 5xx/p99/queue afterward"]
 ~~~
 
-**Kết luận có điều kiện:** bằng chứng **nghiêng về nghẽn connection pool** tại Payments hơn là packet loss ở node. Tuy nhiên cần xác minh source metrics, samples và control test, không phủ nhận hoàn toàn network issue nếu telemetry coverage thiếu.
+**Conditional conclusion:** evidence **strongly favors Payments connection pool saturation** over node packet loss. Still confirm metric sources, trace samples, and control probes without blindly ruling out network faults if coverage had gaps.
 
-### 13.4. Những cách làm sai
+### 13.4. Common Anti-Patterns
 
-- Chỉ xem gateway 504 rồi yêu cầu mở rộng timeout lên vài phút.
-- Thấy Orders CPU bình thường rồi loại mọi dependency khỏi nghi vấn.
-- Xem một trace lỗi rồi suy toàn bộ 5xx đều do pool.
-- Thấy retransmissions không tăng trên **một node** rồi kết luận toàn bộ network path không mất gói.
-- Nhìn một event thay đổi lúc 13:58 rồi rollback ngay không có đối chứng tác động.
-- Bật mọi access logs, trace payloads và packet capture vô hạn trong production để “có dữ liệu”.
+- Looking only at gateway 504s and blindly bumping timeouts to several minutes.
+- Seeing normal Orders CPU and clearing all dependencies of suspicion.
+- Inspecting one error trace and blaming every 5xx on the DB pool.
+- Checking retransmissions on **one node** and declaring the whole network path lossless.
+- Seeing a 13:58 change event and rolling back immediately without checking impact metrics.
+- Turning on unlimited full access logs, trace bodies, and PCAP across production just to “get data.”
 
-### 13.5. Sau remediation nên đo gì?
+### 13.5. What to Measure Post-Remediation
 
-- Request success/error và p95/p99 end-to-end theo route.
-- Payments DB pool wait histogram, in-use/available connections.
-- Gateway retry attempts và upstream timeouts.
-- Queue saturation, DB query/lock time nếu liên quan.
-- Collector ingestion completeness; xác minh spans/logs chưa bị drop.
-- Regression trên workload canary và xác nhận service identity/authorization vẫn đúng.
+- End-to-end request success/errors and p95/p99 latency per route.
+- Payments DB pool wait histogram and in-use vs available connections.
+- Gateway retry attempts and upstream timeouts.
+- Queue saturation and DB query/lock durations if relevant.
+- Collector ingestion completeness confirming spans/logs were not dropped.
+- Canary regressions verifying service identities and authorization still pass.
 
-## 14. Quy trình triage theo symptom, không theo công cụ
+## 14. Symptom-Driven Triage Workflow (Not Tool-Driven)
 
-### Bước 1 — Xác nhận tác động thật
+### Step 1 — Confirm Real Impact
 
-Xác định request route, user segment (không lưu PII không cần), failure window, tỷ lệ affected, status/error source và SLO. Một synthetic probe fail có thể báo môi trường test chứ chưa ảnh hưởng người dùng; một API trả `200` có thể vẫn sai dữ liệu nghiệp vụ.
+Identify affected routes, user cohorts (without storing unneeded PII), failure window, impact percentage, error origin, and SLO impact. A failing synthetic probe might reflect test setup rather than users; an API returning HTTP `200` can still deliver broken business data.
 
-### Bước 2 — Xác định chặng đầu tiên có bằng chứng lỗi
+### Step 2 — Locate the First Hop Showing Failure Evidence
 
-Từ client tới backend: DNS → TCP/TLS → edge/gateway → CNI/service → application → dependencies. Chọn **điểm trước và sau chặng nghi ngờ**, không gom mọi lỗi vào “mạng”.
+Trace client → DNS → TCP/TLS → edge/gateway → CNI/service → application → dependencies. Compare **points immediately before and after the suspect hop** rather than lumping everything into “the network.”
 
-### Bước 3 — Kiểm tra health của chính telemetry
+### Step 3 — Verify Telemetry Health Itself
 
-So time range, clocks, pipeline delay, labels, sampling and dropped records. Một chỗ không có log chưa chứng minh packet không đến.
+Audit time ranges, clocks, pipeline lag, labels, sampling, and dropped records. Absent logs never prove packets failed to arrive.
 
-### Bước 4 — Tách transport và application
+### Step 4 — Separate Transport from Application
 
-| Dấu hiệu | Điều nên điều tra |
+| Symptom | Where to Investigate |
 |---|---|
-| DNS failure tăng; TCP chưa được thử | Resolver, record, NodeLocal DNS, policy Egress |
-| SYN timeout, TCP connect error | Firewall, route, backend listener, capacity, packet loss |
-| TLS handshake failure | Certificate/hostname/trust/mTLS policy/protocol |
-| Gateway upstream connect ổn, response time tăng | Backend queue, app, DB, retries |
-| CNI deny đúng lúc lỗi | Policy, Pod labels, namespace, route/port, dual-sided isolation |
-| App HTTP 403 nhưng network flow allow | Application AuthZ/service mesh L7 policy |
-| DB pool wait cao | Pool settings, leak, DB capacity hoặc backend behavior |
-| Traces thiếu nhưng logs/metrics có | Sampling/context propagation/collector |
+| DNS errors spike; TCP not attempted | Resolvers, records, NodeLocal DNS, egress policies |
+| SYN timeouts, TCP connect errors | Firewalls, routing, backend listeners, capacity, packet loss |
+| TLS handshake failures | Certificates, hostnames, trust roots, mTLS policies, protocols |
+| Gateway connect fast, response time slow | Backend queues, app code, DB locks, retries |
+| CNI denies match error timestamps | Policies, Pod labels, namespaces, ports, asymmetric rules |
+| App HTTP 403 while network flows allow | App AuthZ or service mesh L7 policies |
+| Elevated DB pool wait | Pool configuration, leaks, DB capacity, backend blocking |
+| Traces missing while logs/metrics exist | Sampling, context propagation, collector queues |
 
-### Bước 5 — Đối chiếu thay đổi
+### Step 5 — Cross-Check Changes
 
-Kiểm tra deployments, NetworkPolicies, firewall, DNS/PKI rotation, gateway configs, service mesh rules, autoscaling và cloud routing changes trong failure window. **Tương quan thời gian là gợi ý, không tự chứng minh nguyên nhân**.
+Audit deployments, NetworkPolicies, firewall rules, DNS/PKI rotations, gateway configs, mesh policies, autoscaling, and cloud route tables inside the window. **Temporal correlation is a lead, never proof of causation.**
 
-### Bước 6 — Thử giả thuyết an toàn
+### Step 6 — Test Hypotheses Safely
 
-Dùng traffic lab/canary/approved probes; yêu cầu một **positive control** (dịch vụ healthy) và một **negative/control condition**. Nếu muốn thử NetworkPolicy deny, cần có **flow verdict deny** chứ không chỉ lỗi kết nối.
+Use lab traffic, canaries, or approved probes requiring both a **positive control** (healthy path) and a **negative/control case**. Proving a NetworkPolicy deny requires an explicit **flow deny verdict**, not merely a failed connect attempt.
 
-### Bước 7 — Remediate nhỏ nhất, theo dõi và rollback
+### Step 7 — Minimal Remediation, Monitoring, and Rollback
 
-Ưu tiên sửa endpoint/route/policy/cert/pool đúng nguyên nhân. Có người phê duyệt, version, canary, SLO và rollback. Không tắt TLS verification, xóa default-deny hoặc mở all ports/egress chỉ để dashboard xanh.
+Fix the exact failing endpoint, route, policy, certificate, or pool. Require approval, versioning, canary validation, SLO tracking, and rollback readiness. Never disable TLS verification, delete default-deny rules, or open all egress ports simply to make dashboards look green.
 
-### Bước 8 — Hậu kiểm và cải thiện observability
+### Step 8 — Postmortem and Targeted Observability Improvements
 
-Bổ sung những spans, fields, metrics hoặc health signals **thiếu để phân biệt sự cố lần sau**, tránh thu quá mức. Ghi nguyên nhân, evidence quality, timeline và owner.
+Add whichever spans, fields, metrics, or health checks were **missing to disambiguate the failure**, without indiscriminate over-collection. Document root cause, evidence quality, timeline, and owners.
 
-## 15. Giám sát an ninh trên network path
+## 15. Security Monitoring Along the Network Path
 
-Metrics, logs và traces còn giúp phát hiện rủi ro, nhưng **bảo mật mạng cần ngữ cảnh chính sách và hành vi**, không chỉ spike.
+Metrics, logs, and traces also surface security risks, though **network security requires policy and behavioral context** rather than raw spikes.
 
-| Tín hiệu | Câu hỏi an ninh | Giới hạn |
+| Signal | Security Question | Limitations |
 |---|---|---|
-| Firewall/CNI denies tăng theo source workload | Có workload thử lateral movement? | Có thể do discovery/probe hợp lệ |
-| NXDOMAIN tăng từ một host | Có typo/config drift hoặc DNS abuse? | Không tự chứng minh tunneling/exfiltration |
-| TLS invalid peer/certificate error | Có misconfiguration, rotation fail hoặc impersonation? | Không tự là tấn công thành công |
-| Unexpected egress dest/port | Ứng dụng gọi ngoài dependency inventory? | CDN/shared IP và NAT có thể gây nhầm |
-| Login/authz rejects cùng trace/request | Source service/user bị từ chối ở lớp nào? | Network allow khác user permission |
-| Flow volume tăng ra vùng khác | Backup hợp lệ hay exfiltration? | Cần dữ liệu, owner, thời gian, approval |
-| Policy config version khác giữa nodes | Có drift làm thay đổi access không? | Cần effective rule/flow tests |
-| Trace từ service hợp lệ tới admin API lạ | Có khả năng misuse service identity? | Trace chỉ có khi instrumented |
+| Firewall/CNI denies jump from a workload | Is a workload attempting lateral movement? | Could be legitimate service discovery or probes |
+| NXDOMAIN jumps on one host | Misconfiguration/typo or DNS abuse? | Does not prove tunneling or exfiltration on its own |
+| Invalid TLS peer/cert errors | Misconfiguration, broken rotation, or impersonation? | Does not prove a compromise succeeded |
+| Unexpected egress dest/port | Calling outside dependency inventory? | Shared CDN IPs and NAT create false alarms |
+| Login/AuthZ rejects inside trace/request | Which layer denied the service/user? | Network allow differs from user permission |
+| Outbound flow volume spikes to another region | Legitimate backup or exfiltration? | Needs data classification, owner, timing, approval |
+| Policy config versions drift across nodes | Did rule drift widen access? | Needs effective rule/flow tests |
+| Trace from benign service to rare admin API | Possible service-identity abuse? | Traces exist only where instrumented |
 
-### 15.1. Khi “không có dấu vết” là phát hiện quan trọng
+### 15.1. When “No Trace/Log” Is a Critical Finding
 
-Ví dụ một database nhận kết nối từ network lạ, nhưng CNI flow logs không có bản ghi tương ứng. Có nhiều khả năng: database nằm ngoài CNI coverage, traffic đến qua hostNetwork, flow sampling, thiếu logs, hoặc một đường khác. **Khoảng trống quan sát là điều cần kiểm tra**, không phải bằng chứng khẳng định “kết nối đã bypass chính sách” nếu chưa đối chiếu topology/measurement point.
+Suppose a database receives traffic from an unfamiliar network, yet CNI flow logs show zero matching entries. Possible explanations include: the DB sits outside CNI scope, traffic arrived via hostNetwork, flow sampling dropped it, logs failed, or another route exists. **Observability gaps require investigation**, yet are not proof of “policy bypass” until topology and enforcement paths are verified.
 
-### 15.2. Telemetry không thay enforcement
+### 15.2. Telemetry Does Not Replace Enforcement
 
-Log một request trái quyền nhưng không chặn nó không phải prevention. Trong kiến trúc Zero Trust/service mesh:
+Logging an unauthorized request without blocking it is observation, not prevention. In Zero Trust and service-mesh architectures:
 
-- **NetworkPolicy/firewall** giới hạn network reachability.
-- **TLS/mTLS** xác minh peer và bảo vệ transport theo hop.
-- **Service/application AuthZ** hạn chế operation và object.
-- **Telemetry** xác định hoạt động, hậu kiểm và cảnh báo.
+- **NetworkPolicy/firewalls** constrain network reachability.
+- **TLS/mTLS** authenticates peers and protects hop transport.
+- **Service/app AuthZ** restricts allowed operations and objects.
+- **Telemetry** audits activity, validates controls, and alerts anomalies.
 
-Các lớp này cần phối hợp; dùng một dashboard có alert không thể thay ACL, certificate verification hoặc authorization đúng.
+All layers must work together; an alerting dashboard never replaces ACLs, certificate verification, or authorization enforcement.
 
-## 16. Lệnh quan sát an toàn trên host và Kubernetes
+## 16. Safe Observation Commands on Hosts and Kubernetes
 
-Các lệnh sau dành cho **máy/cluster mà người học có quyền quan sát**. Chúng không thay firewall, thêm quyền, mở cổng hay tạo packet capture. Một số kết quả chứa IP, route, tên service/namespaces nhạy cảm; **không đăng nguyên output lên kênh công khai**.
+The commands below target **machines and clusters you are authorized to inspect**. They do not alter firewalls, escalate privileges, open ports, or run packet captures. Outputs often expose sensitive IPs, routes, service names, and namespaces; **never paste raw outputs into public channels**.
 
-### 16.1. Linux: interface và TCP sockets
+### 16.1. Linux: Interfaces and TCP Sockets
 
 ~~~bash
-# Xem danh sách interface và địa chỉ.
+# List interfaces and addresses.
 ip -br address
 
-# Xem thống kê packet/byte/drop/error trên interfaces.
+# View interface packet/byte/drop/error statistics.
 ip -s link
 
-# Đọc route IPv4/IPv6 để biết hướng đi mặc định/đường riêng.
+# Read IPv4/IPv6 routes for default and custom paths.
 ip -4 route show
 ip -6 route show
 
-# Đếm sockets theo trạng thái; không thay socket.
+# Summarize socket states without modifying sockets.
 ss -s
 
-# Xem TCP sockets và trạng thái; có thể hiện IP nội bộ.
+# List TCP sockets and states; may expose internal IPs.
 ss -tan
 
-# Kernel TCP counters (tên field phụ thuộc OS/version).
+# Kernel TCP counters (field names vary by OS/version).
 cat /proc/net/snmp
 cat /proc/net/netstat
 ~~~
 
-**Cách đọc:** `ip -s link` là counter ở network interface, không phải p95 HTTP latency. `ss -tan` phản ánh socket trên host nơi chạy lệnh; network flow đi qua router/kube-proxy/Pod khác có thể không xuất hiện ở đó. `/proc/net/snmp` và `/proc/net/netstat` là counters tổng hợp của kernel, có thể reset sau reboot và cần biết semantics field trước khi tính tỷ lệ.
+**How to read outputs:** `ip -s link` shows interface counters, not HTTP p95 latency. `ss -tan` reflects sockets only on that host; routed or proxied flows passing through separate nodes/Pods will not appear. `/proc/net/snmp` and `/proc/net/netstat` hold cumulative kernel counters that reset on reboot and demand checking field semantics before computing ratios.
 
-### 16.2. Linux: quan sát chi tiết TCP socket đã có
+### 16.2. Linux: Inspecting Existing TCP Socket Details
 
 ~~~bash
-# Chỉ đọc thông tin TCP sockets; có thể gồm rtt, rto, retrans
-# cho các kết nối mà kernel có thông tin, tùy phiên bản.
+# Read-only TCP socket diagnostics; may include rtt, rto, retrans
+# for kernel-tracked sockets depending on version.
 ss -ti
 ~~~
 
-Lệnh **không tự tạo một phép đo ping tới đích**; nó đọc TCP diagnostic state trên host hiện tại. RTT của một socket không phải latency từ mọi client tới backend; dữ liệu phụ thuộc TCP implementation và connection health.
+This command **never sends ping probes to targets**; it reads existing kernel TCP diagnostic state locally. A single socket's RTT does not equal latency for all clients, and values vary by TCP stack implementation and socket health.
 
-### 16.3. Windows PowerShell: network counters và sessions
+### 16.3. Windows PowerShell: Network Counters and Sessions
 
 ~~~powershell
-# Chỉ đọc network interfaces và counters.
+# Read-only network adapters and counters.
 Get-NetAdapter
 Get-NetAdapterStatistics
 Get-NetIPConfiguration
 
-# Đọc TCP connections hiện tại; cần cân nhắc thông tin IP nhạy cảm.
+# List active TCP connections; handle exposed IPs carefully.
 Get-NetTCPConnection | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, State
 
-# Chỉ đọc bảng định tuyến.
+# Read-only routing table.
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric
 ~~~
 
-Trên một số thiết bị, lệnh có thể cần quyền OS hoặc module tương ứng. Nếu thiếu quyền, **không tự nâng tài khoản chỉ để làm bài**; nhờ người quản trị cung cấp dữ liệu đã làm sạch.
+On locked-down machines, commands may require specific OS roles or modules. If access is restricted, **never escalate privileges just to complete an exercise**; ask an administrator for sanitized outputs.
 
-### 16.4. Kubernetes: resource/topology trạng thái
+### 16.4. Kubernetes: Resource and Topology State
 
 ~~~bash
-# Tránh nhầm cluster test với production.
+# Avoid confusing test clusters with production.
 kubectl config current-context
 
-# Danh sách Pod/Service/Endpoints theo quyền RBAC hiện có.
+# List Pods/Services/EndpointSlices within RBAC permissions.
 kubectl get pods -A -o wide
 kubectl get services -A
 kubectl get endpointslices -A
 
-# Xem NetworkPolicy objects; chưa chứng minh CNI enforce đúng.
+# Inspect NetworkPolicy objects; existence does not prove CNI enforcement.
 kubectl get networkpolicies -A
 
-# Chỉ đọc events được phép nhìn thấy.
+# Read-only cluster events within permitted scope.
 kubectl get events -A --sort-by='.lastTimestamp'
 ~~~
 
-**Kubernetes events không phải audit log đầy đủ**; chúng có giới hạn retention, có thể gộp sự kiện và không ghi mọi quyết định CNI/firewall. Pod `Pending`, `CrashLoopBackOff` hoặc EndpointSlice thay đổi là tín hiệu cần đối chiếu với metric/log/trace tương ứng.
+**Kubernetes events are not full audit logs**; they have short retention, collapse repeated items, and omit most CNI/firewall decisions. Pods stuck in `Pending` or `CrashLoopBackOff`, or shifting `EndpointSlice` targets, are signals to cross-check against metrics, logs, and traces.
 
-### 16.5. Probe tạo traffic chỉ trong lab được cấp phép
+### 16.5. Traffic Probes Strictly Inside Authorized Labs
 
-Thử một **HTTP endpoint lab** đang lắng nghe trên loopback, không đọc body:
+Test a **lab HTTP endpoint** listening on loopback without dumping response bodies:
 
 ~~~bash
-# Chỉ chạy nếu service lab tại localhost:8080 đã được thiết lập.
-# Probe tạo HTTP request thực, không phải lệnh thuần read-only.
+# Run ONLY if the lab service at localhost:8080 is configured.
+# This probe sends a live HTTP request; it is NOT strictly read-only.
 curl --silent --show-error --output /dev/null \
   --write-out 'http_code=%{http_code} total=%{time_total}s connect=%{time_connect}s tls=%{time_appconnect}s\n' \
   http://127.0.0.1:8080/health
 ~~~
 
-Vì URL là **HTTP**, `time_appconnect` thường bằng 0; không suy “TLS handshake rất nhanh” từ chỉ số đó. Thời gian đo bởi `curl` là **từ vị trí client thực hiện probe**, không tương đương browser ở vùng mạng xa. Với HTTPS lab, dùng TLS certificate hợp lệ, **không thêm `-k`** để bỏ xác minh.
+Because the scheme is **HTTP**, `time_appconnect` normally reports 0; never conclude “TLS handshake was super fast.” Latency measured by `curl` reflects **the probe client's vantage**, not remote users. On lab HTTPS endpoints, supply valid certificates and **never pass `-k`** to disable verification.
 
-**Không bật `tcpdump`/pcap để thu full packets trên production như bước mặc định**: packet data có thể chứa thông tin nhận dạng, credentials hoặc dữ liệu nhạy cảm, đồng thời capture ở interface sai dễ gây hiểu nhầm. Nếu packet capture thực sự cần, phải có phạm vi/approval, filter, giới hạn thời lượng và lưu trữ mã hóa an toàn.
+**Never turn on `tcpdump`/pcap full packet capture in production as a routine first step**: packets can capture credentials, PII, or secrets, and wrong interfaces mislead analysis. Any needed capture requires explicit scope/approval, tight filters, bounded duration, and encrypted storage.
 
-## 17. Quyền riêng tư và bảo vệ telemetry pipeline
+## 17. Privacy and Securing the Telemetry Pipeline
 
-Telemetry không phải dữ liệu vô hại chỉ vì gọi là “technical logs”. IP, DNS query, URL paths, service topology, principal, HTTP headers và traces có thể tiết lộ người dùng, hệ thống nội bộ, tenant, phương thức vận hành và dữ liệu kinh doanh.
+Telemetry is never harmless merely because it is labeled “technical logs.” IPs, DNS queries, URL paths, service maps, principals, HTTP headers, and traces reveal users, internal architectures, tenants, business patterns, and sensitive operations.
 
-### 17.1. Threat model của chính hệ thống giám sát
+### 17.1. Threat Model of the Monitoring Platform Itself
 
-- **Confidentiality:** ai đọc được logs/traces/flow records chứa mạng nội bộ và user metadata?
-- **Integrity:** attacker có thể ghi log giả, sửa metrics, xóa dấu vết hoặc thao túng alerts không?
-- **Availability:** collector/backend bị quá tải có ảnh hưởng production không?
-- **Privilege:** một network agent/DaemonSet được cấp host networking hoặc runtime socket có quyền gì?
-- **Data lifecycle:** retention, privacy policies, encryption và legal requirements ra sao?
-- **Cross-tenant isolation:** nhóm vận hành tenant A có thể đọc traces của tenant B không?
+- **Confidentiality:** who can read logs, traces, and flow records containing internal topologies and user metadata?
+- **Integrity:** can an attacker inject fake logs, skew metrics, erase trails, or silence alerts?
+- **Availability:** will collector/backend overload degrade production services?
+- **Privilege:** what host capabilities do DaemonSets or network agents hold (e.g., host networking, runtime sockets)?
+- **Data lifecycle:** how are retention, privacy rules, encryption, and compliance governed?
+- **Cross-tenant isolation:** can operators for Tenant A read traces belonging to Tenant B?
 
-### 17.2. Kiểm soát tương ứng
+### 17.2. Corresponding Controls
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 |---|---|
-| Lộ user tokens/Secrets | Field allowlist, redaction, secret detection, hạn chế payload |
-| Giả mạo telemetry | Agent identity, mTLS/AuthN đến collector, access control |
-| Xóa/sửa logs | Storage IAM, append-only/immutable retention khi yêu cầu, audit |
-| Data exfiltration từ collector | Egress allowlist, private endpoints, network segmentation |
-| Collector quá đặc quyền | Least privilege, tránh Docker/CRI socket nếu không thật cần |
-| Cardinality/volume explosion | Label hygiene, rate limiting, sampling, cost alerts |
-| Lộ IP/topology multi-tenant | Data partitioning, RBAC/ABAC, pseudonymization khi phù hợp |
-| Incident mất dữ liệu | Queue/backpressure strategy, source health, local buffer có giới hạn |
+| Leaked tokens/secrets | Field allowlists, redaction, secret scanning, payload limits |
+| Spoofed telemetry | Agent identity, mTLS/authN to collectors, ingress ACLs |
+| Log deletion/tampering | Storage IAM, append-only/immutable retention where required, audit trails |
+| Data exfiltration via collectors | Egress allowlists, private endpoints, network segmentation |
+| Over-privileged collectors | Least privilege, avoid mounting Docker/CRI sockets unless strictly required |
+| Cardinality/volume explosions | Label hygiene, rate limits, sampling, cost/budget alerts |
+| Multi-tenant topology/IP leaks | Data partitioning, RBAC/ABAC, pseudonymization where appropriate |
+| Data loss during incidents | Queuing/backpressure, source health monitoring, bounded local buffers |
 
-**Không để telemetry backend trở thành đường quản trị host thứ hai.** Nếu một agent cần quyền eBPF, host PID/network hoặc runtime socket, phải threat-model và hạn chế quyền tương ứng. Thu logs từ ứng dụng không mặc định yêu cầu Docker daemon access.
+**Never let the telemetry stack become a backdoor host-control plane.** If an agent requires eBPF, host PID/network namespaces, or runtime sockets, threat-model and tightly scope those privileges. Collecting application logs rarely requires Docker daemon access.
 
-### 17.3. Tích hợp SOC và SRE
+### 17.3. Aligning SOC and SRE
 
-SRE tập trung availability/latency/capacity, SOC tập trung identity, policy drift, lateral movement và data misuse. Hai nhóm cần chia sẻ **cùng định nghĩa topology, timestamps, request/policy identifiers và incident timeline** nhưng quyền xem thông tin chi tiết phải phù hợp.
+SRE focuses on availability, latency, and capacity, whereas SOC focuses on identity, policy drift, lateral movement, and data misuse. Both teams should share **consistent topology definitions, synchronized timestamps, request/policy IDs, and incident timelines**, while enforcing least-privilege access over granular payloads.
 
-Không yêu cầu SOC được xem mọi user request body, hoặc mọi developer có quyền truy cập security investigations chỉ để giải quyết latency.
+SOC should not require reading every user request body, nor should every application developer browse security investigations just to debug latency.
 
-## 18. Threat modeling: 22 lỗi giám sát network path thường gặp
+## 18. Threat Modeling: 22 Common Network Path Monitoring Pitfalls
 
-| ID | Rủi ro | Triệu chứng/thiếu sót | Cách kiểm chứng và giảm thiểu |
+| ID | Risk | Symptom / Blind Spot | Verification and Mitigation |
 |---|---|---|---|
-| T01 | **Chỉ nhìn CPU và băng thông** | Network path lỗi nhưng dashboard resource bình thường | RED + DNS/TCP/TLS/proxy/dependency metrics |
-| T02 | **Một HTTP 504 bị gọi là network loss** | Gateway timeout do backend pool | Trace + upstream timings + DB metrics |
-| T03 | **Traces được coi là packet route** | Không thấy hop router nên suy không có | Tách application spans và L3/L4 telemetry |
-| T04 | **Mất trace context** | Client/server spans không nối | Kiểm tra W3C propagation và trusted boundary |
-| T05 | **Sampling bỏ lỗi hiếm** | Không thấy error traces nhưng 5xx metrics tăng | Tail sampling/metric cross-check và error logs |
-| T06 | **Trace samples thiên lệch** | Dùng error traces để ước lượng global p95 | Histogram SLI tổng traffic, không lấy từ biased trace |
-| T07 | **Metric labels bùng nổ** | TSDB overload vì user_id/request_id | Low-cardinality labels, log/trace cho ID |
-| T08 | **Counter reset bị hiểu là traffic âm** | Delta bytes âm sau process restart | Counter-aware rate và reset handling |
-| T09 | **Gộp p95 của replicas sai** | Lấy trung bình percentiles | Aggregate histogram buckets trước quantile |
-| T10 | **NAT che nguồn** | Ghép sai 5-tuples giữa hops | Translation logs, proxy request IDs, time/location |
-| T11 | **Clock skew làm timeline sai** | Trace/log events ngược thời gian | NTP/clock sync, event vs ingestion timestamps |
-| T12 | **Không có logs bị hiểu là không có traffic** | Flow sampling/collector outage | Synthetic controls, source heartbeat, queue health |
-| T13 | **HTTP status không rõ nơi sinh** | 502/504 do gateway hay app? | Log status origin, upstream connect/response |
-| T14 | **CNI policy không bao phủ hostNetwork** | Security flow blind spot | Host-level controls và topology-specific tests |
-| T15 | **DNS cache che lỗi resolver** | Probe dùng cached resolution | Client DNS/cache-aware tests |
-| T16 | **IPv6 bị bỏ sót** | IPv4 healthy, IPv6 path lỗi | Dual-stack DNS/route/flows |
-| T17 | **Retry double counting** | Một user request thành nhiều upstream attempts | Gateway/downstream counts, retry metadata |
-| T18 | **Metrics telemetry pipeline mất dữ liệu** | Dashboard trống khi collector overload | Self-telemetry, queue/drop/lag alerts |
-| T19 | **Logs chứa token/PII** | Raw headers/body trong access logs | Redaction, field allowlist, RBAC/retention |
-| T20 | **Trace headers không tin cậy** | Client ép sampling/lưu baggage độc hại | Gateway normalization, bounded sampling, sanitation |
-| T21 | **Observability agent quá đặc quyền** | Agent có runtime socket/root privileges | Least privilege, host agent hardening, access review |
-| T22 | **Tương quan bị nhận là nguyên nhân** | Đổ lỗi deployment lúc 14:00 không có test | Hypothesis+counterfactual/positive control, change correlation |
+| T01 | **Watching only CPU and bandwidth** | Network path fails while resource graphs look green | Track RED + DNS/TCP/TLS/proxy/dependency metrics |
+| T02 | **Calling any HTTP 504 “packet loss”** | Gateway timed out waiting on backend pool | Check traces + upstream timings + DB pool metrics |
+| T03 | **Treating traces as packet routes** | Assuming missing router hops mean direct paths | Keep application spans distinct from L3/L4 telemetry |
+| T04 | **Broken trace context** | Client/server spans fail to stitch together | Verify W3C propagation and gateway trust boundaries |
+| T05 | **Sampling drops rare failures** | No error traces despite climbing 5xx metrics | Pair tail sampling with total error metrics and logs |
+| T06 | **Biased trace samples** | Computing global p95 from error-skewed trace sets | Measure latency SLIs via full-population histograms |
+| T07 | **Exploding metric labels** | TSDB melts down from user_id/request_id labels | Keep labels low-cardinality; push IDs to logs/traces |
+| T08 | **Counter resets read as negative traffic** | Negative byte deltas after process restarts | Use reset-aware rate functions |
+| T09 | **Wrongly aggregating replica p95s** | Averaging pre-computed percentiles | Sum histogram buckets before computing quantiles |
+| T10 | **NAT hides original client** | Misjoining 5-tuples across hops | Use NAT logs, proxy request IDs, time/location |
+| T11 | **Clock skew scrambles timelines** | Downstream logs appear before requests | Enforce NTP/sync; compare event vs ingest times |
+| T12 | **Missing logs read as zero traffic** | Flow sampling or dead collectors go unnoticed | Monitor heartbeats, queue health, synthetic controls |
+| T13 | **Ambiguous HTTP status origin** | Unclear if 502/504 came from gateway or app | Log status_origin and upstream connect/response times |
+| T14 | **CNI blind to hostNetwork paths** | Flow gaps around host-networked Pods | Document host-level controls and test explicitly |
+| T15 | **DNS caches hide resolver faults** | Probes hit cached records while cold clients fail | Run cache-aware client DNS tests |
+| T16 | **IPv6 neglected in monitoring** | IPv4 looks green while IPv6 clients fail | Monitor and test dual-stack DNS/routes/flows |
+| T17 | **Retries double-count user traffic** | Upstream retry storms inflate request totals | Log gateway vs upstream attempt counts separately |
+| T18 | **Pipeline silently drops telemetry** | Blank charts during overload incidents | Alert on collector queues, drops, and export lag |
+| T19 | **Logs store raw tokens/PII** | Access logs dump headers or request bodies | Enforce redaction, allowlists, RBAC, short retention |
+| T20 | **Untrusted client trace headers** | External clients force 100% sampling or abuse baggage | Sanitize and enforce gateway sampling boundaries |
+| T21 | **Over-privileged observability agents** | Monitoring agents hold root/CRI socket power | Enforce least privilege, hardening, permission audits |
+| T22 | **Correlation mistaken for causation** | Blaming the 14:00 deploy without tests | Pair change correlation with positive/negative controls |
 
-### 18.1. Mức ưu tiên theo failure domain
+### 18.1. Prioritizing by Failure Domain
 
-Đặt ưu tiên dựa trên **user impact, breadth, dữ liệu nhạy cảm, tính sẵn sàng của bằng chứng và khả năng rollback**. Một sự cố khiến mọi flow records mất trong thời điểm firewall đổi rule có giá trị an ninh khác với một route ít người dùng bị trễ 5 ms.
+Prioritize based on **user impact, blast radius, data sensitivity, available evidence, and rollback speed**. Losing all flow logs while firewall rules change carries far greater security urgency than a 5 ms latency bump on a low-traffic internal route.
 
-### 18.2. Phân biệt visibility gap và security bypass
+### 18.2. Distinguishing Visibility Gaps from Security Bypasses
 
-Không có log ở CNI không tự là CNI bị bypass. Cần xét:
+Absent CNI logs do not automatically prove CNI bypass. Verify:
 
-1. Traffic đi qua interface/Pod datapath mà CNI thực thi không?
-2. Logging có bật cho allow/deny của loại flow đó không?
-3. Flow sampling/filter/delivery có đang mất dữ liệu không?
-4. Có đường khác qua hostNetwork, node, VPN, LB hoặc cloud service không?
-5. Firewall/endpoint/app logs có bằng chứng độc lập không?
+1. Did traffic actually cross an interface/Pod datapath covered by the CNI?
+2. Is logging enabled for both allow and deny verdicts on that flow class?
+3. Are sampling, filters, or collector queues dropping records?
+4. Did traffic take hostNetwork, node interfaces, VPNs, LBs, or cloud private paths?
+5. Do firewalls, endpoints, or application logs hold independent evidence?
 
-Chỉ khi xác minh đường đi và enforcement mới có thể kết luận một bypass cụ thể.
+Only after verifying physical/logical paths and enforcement engines can a true bypass be claimed.
 
-## 19. Ma trận kiểm thử chất lượng metrics, logs và traces
+## 19. Quality Test Matrix for Metrics, Logs, and Traces
 
-Chỉ thực hiện trên **môi trường lab hoặc hệ thống đã được cho phép**. Với negative tests, dùng **đường đối chứng khỏe mạnh**; một probe thất bại do Service không tồn tại không chứng minh firewall đã deny.
+Run tests strictly in **lab environments or authorized test systems**. Pair negative tests with a **healthy positive control**; a probe failing because a backend service does not exist proves nothing about firewall enforcement.
 
-| ID | Kiểm thử | Kết quả kỳ vọng | Bằng chứng |
+| ID | Test | Expected Outcome | Evidence |
 |---|---|---|---|
-| P01 | HTTP request hợp lệ tới Orders lab | Request metrics tăng, gateway/app logs cùng request | Counter rate, request ID |
-| P02 | Request có trace context qua gateway→Orders | Client/server spans nối cùng trace | Trace graph, propagation |
-| P03 | DNS query hợp lệ tới resolver được quản lý | DNS duration/rcode được quan sát | Resolver metric/log |
-| P04 | TLS handshake hợp lệ tới endpoint lab | Success và peer được verify | Client certificate validation result |
-| P05 | TCP connection healthy | Connect success và socket state phù hợp | Client+OS observations |
-| N01 | Request tạo 504 từ timeout có kiểm soát trong lab | Gateway log nêu timeout source, không nhầm app 504 | Gateway upstream event |
-| N02 | DNS NXDOMAIN từ tên thử nghiệm | Có NXDOMAIN event theo nơi đo | Resolver logs, không lộ qname nhạy cảm |
-| N03 | Policy deny flow thử nghiệm trong lab | CNI/firewall verdict deny, app healthy với source khác | Rule ID + positive control |
-| N04 | TLS certificate hostname sai trong lab | TLS reject, không bỏ verification | TLS alert, error class |
-| N05 | mTLS identity không được cấp quyền | Mesh/service AuthZ reject đúng nơi | Peer principal + policy verdict |
-| N06 | Một service ngừng propagate trace context | Detect broken trace chain | Trace IDs, app/proxy logs |
-| N07 | Collector queue gần full hoặc exporter lỗi mô phỏng | Pipeline alerts hiện hữu, không làm app sập | Queue/drop/export metrics |
-| N08 | Metric counter reset trong lab | Rate không báo giá trị âm giả | Counter reset-aware query |
-| N09 | Synthetic events sample bị thiếu | Dashboard thể hiện sampling/coverage | Sample settings, source event count |
-| N10 | Thêm label request_id vào metric test | Linter/review từ chối high-cardinality | Metric schema/cardinality check |
-| N11 | Request dùng user-supplied traceparent | Không thể trở thành trusted identity hoặc ép logging không giới hạn | Gateway security config |
-| P06 | Histogram có đủ buckets/số mẫu | p95 được tính từ aggregated histogram | Bucket counts, query result |
-| N12 | Log message chứa chuỗi giả lập secret | Redaction hoạt động trước storage | Sanitized log record |
-| N13 | Một source agent dừng gửi telemetry | Heartbeat/gap alert kích hoạt | Agent health, ingest lag |
-| P07 | CNI flow khớp workload labels | Có source/destination identity ở nơi hỗ trợ | CNI observer fields |
-| N14 | NAT làm thay source port/IP | Correlation ghi rõ translation/ambiguity | Pre/post NAT evidence |
-| N15 | IPv6 flow trong lab | Được nhìn thấy bởi sources có hỗ trợ | IPv6 logs/counters |
-| P08 | Canary config change được gắn version | Timeline metric/log/trace đối chiếu version | Deploy/policy version |
-| N16 | Retry tạo nhiều upstream attempts | Request count không nhầm attempts | Proxy attempt metadata |
-| P09 | Application DB call có spans phân chia pool wait/query | Phân biệt app waiting và transport | Trace attributes, DB metrics |
-| N17 | Thử đọc logs/trace trái role trong lab | Bị RBAC/ABAC từ chối | Audit access decision |
-| N18 | HostNetwork path không được CNI ghi | Tài liệu/kiểm thử chỉ rõ coverage gap và host signal khác | Host firewall/flow observation |
-| P10 | Dashboard cùng time window cho các nguồn | Timestamps nhất quán trong sai số cho phép | Event vs ingest time |
-| N19 | Đóng telemetry backend tạm trong lab | Collection/backpressure xử lý theo runbook | Export retries/loss metrics |
-| N20 | Backend bị deny bởi app AuthZ nhưng network allow | Log thể hiện đúng layer, không gọi firewall deny | Flow allow + HTTP 403 app |
-| P11 | So SLO user-facing với backend spans | Hai loại latency có phân biệt | Ingress histogram + trace |
-| N21 | Route/cert/policy changes sai vùng | Giám sát phát hiện drift hoặc health failure | Config event + regional telemetry |
+| P01 | Valid HTTP request to lab Orders | Request metrics rise; gateway/app logs share request ID | Counter rates, request ID |
+| P02 | Traced request across gateway→Orders | Client and server spans link in one trace | Trace graph, context propagation |
+| P03 | Valid DNS lookup to managed resolver | DNS duration and RCODE captured | Resolver metrics and logs |
+| P04 | Valid TLS handshake to lab endpoint | Succeeds with verified peer identity | Client certificate verification status |
+| P05 | Healthy TCP connection | Clean connect and matching socket states | Client + OS telemetry |
+| N01 | Controlled timeout producing 504 in lab | Gateway logs identify gateway upstream timeout | Gateway upstream event |
+| N02 | DNS NXDOMAIN on test domain | NXDOMAIN event recorded without exposing secrets | Resolver logs |
+| N03 | Lab policy-denied flow | CNI/firewall logs deny while positive control stays healthy | Rule ID + positive control |
+| N04 | Wrong TLS cert hostname in lab | Client aborts handshake without skipping validation | TLS alert, error category |
+| N05 | Unauthorized mTLS identity | Mesh/service AuthZ denies at right layer | Peer principal + verdict |
+| N06 | Service stops propagating trace context | Broken trace chain surfaced clearly | Trace IDs, app/proxy logs |
+| N07 | Simulated collector queue saturation / exporter fail | Pipeline health alerts fire without crashing app | Queue/drop/export metrics |
+| N08 | Metric counter reset in lab | Rate queries show no false negative dips | Reset-aware PromQL outputs |
+| N09 | Deliberately sampled/dropped synthetic flows | Dashboards reveal sampling/coverage caveats | Sampling settings, source counts |
+| N10 | Attempt adding request_id metric label | Linter/CI review rejects high cardinality | Schema/cardinality check |
+| N11 | User-supplied traceparent header | Cannot bypass auth or force unbounded logging | Gateway trace sanitizer config |
+| P06 | Histogram with ample buckets/samples | Global p95 computed across summed buckets | Bucket counts, query math |
+| N12 | Synthetic secret injected in test log | Redacted before hitting persistent storage | Sanitized log line |
+| N13 | Source agent stops shipping telemetry | Heartbeat/gap alert triggers promptly | Agent health, ingest lag |
+| P07 | CNI flow matched to workload labels | Source/destination workload identity populated | CNI telemetry fields |
+| N14 | NAT rewrites source IP/port | Correlation explicitly logs translation or ambiguity | Pre/post NAT records |
+| N15 | IPv6 test flow in lab | Visible across dual-stack capable telemetry | IPv6 counters and logs |
+| P08 | Canary config change tagged with version | Metrics, logs, and traces align with rollout tag | Deploy/policy version tags |
+| N16 | Retries generate multiple upstream calls | Client request count stays distinct from upstream attempts | Proxy attempt metadata |
+| P09 | DB call spans separate pool wait vs query | Distinguishes pool saturation from transport delay | Trace span breakdown, DB metrics |
+| N17 | Unauthorized role tries viewing security traces | Rejected by RBAC/ABAC | Audit access denial |
+| N18 | hostNetwork path skipped by CNI | Gap documented and covered by host telemetry | Host flow/firewall records |
+| P10 | Correlated multi-source dashboard view | Timestamps align within acceptable skew | Event vs ingest timestamps |
+| N19 | Temporarily stop telemetry backend in lab | Collectors queue/shed per runbook | Export retry/drop metrics |
+| N20 | App AuthZ denies despite network allow | Logs pinpoint app 403 rather than firewall deny | Flow allow + app HTTP 403 |
+| P11 | Compare user-facing SLO vs backend spans | Distinction between ingress and internal timing clear | Ingress histogram + trace |
+| N21 | Route/cert/policy drift in one region | Monitoring detects regional mismatch or errors | Config diff + regional metrics |
 
-### 19.1. Kỳ vọng đối với phép kiểm chứng
+### 19.1. Expectations for Validation Tests
 
-- **Metrics tests:** biết exporter, label schema, counter reset và aggregation interval.
-- **Logs tests:** biết source, event time, policy/action origin, sampling và redaction.
-- **Traces tests:** biết client/server spans, propagation, trace sampling và service coverage.
-- **Network tests:** biết đúng enforcement point và bằng chứng flow verdict.
-- **Security tests:** thông tin nhạy cảm không được ghi vào telemetry; chủ thể thiếu quyền không đọc được.
+- **Metrics tests:** confirm exporter behavior, label schema, counter resets, and aggregation windows.
+- **Logs tests:** confirm source identity, event timestamps, status/policy origin, sampling flags, and redaction.
+- **Traces tests:** confirm client/server spans, propagation across proxies, sampling ratios, and service coverage.
+- **Network tests:** confirm active enforcement point and explicit flow verdicts.
+- **Security tests:** confirm no raw secrets leak into telemetry and unauthorized roles get blocked.
 
-**Không coi “có chart trên dashboard” là kiểm chứng** nếu chart có thể lấy từ dữ liệu cache, demo hoặc không có positive signal. Nên dùng một **synthetic event có ID riêng** trong lab để xác minh đường ingest end-to-end.
+**Do not treat “a chart renders on a dashboard” as validation**, since cached, demo, or stale metrics can populate panels. Inject a **tagged synthetic event** in the lab to verify end-to-end ingestion.
 
-## 20. Rollout telemetry theo giai đoạn
+## 20. Phased Telemetry Rollout
 
-### Bước 1 — Tạo dependency map
+### Step 1 — Map Dependencies
 
-Vẽ client → DNS → gateway → service → DB, node/cluster/region, trust boundaries, NAT/Service VIP, CNI và tuyến telemetry. Gắn owner cho từng hop và mức nhạy cảm dữ liệu.
+Diagram client → DNS → gateway → service → DB across nodes/clusters/regions, trust boundaries, NAT/Service VIPs, CNIs, and telemetry paths. Assign owners and data sensitivity per hop.
 
-### Bước 2 — Chọn user-facing SLI và nguồn đo
+### Step 2 — Choose User-Facing SLIs and Key Signals
 
-Bắt đầu từ **availability và latency end-to-end** ở ingress/client, rồi chọn metric DNS/TCP/TLS/proxy/DB giải thích các nguyên nhân có khả năng. Tránh thu mọi metric chưa có mục tiêu.
+Start with **end-to-end availability and latency** at ingress/client edges, then add DNS/TCP/TLS/proxy/DB metrics explaining probable bottlenecks. Avoid collecting arbitrary metrics without clear investigative use cases.
 
-### Bước 3 — Chuẩn hóa resource attributes và log schema
+### Step 3 — Standardize Resource Attributes and Log Schemas
 
-Thống nhất service, environment, region, policy version, request ID/trace ID, timestamp và measurement point. Phân biệt source/destination logical identities với IP sau NAT.
+Unify service, environment, region, policy version, request/trace IDs, timestamps, and measurement points. Keep logical workload identities distinct from post-NAT IPs.
 
-### Bước 4 — Instrument traces ở luồng đại diện
+### Step 4 — Instrument Representative Flows with Traces
 
-Chọn một luồng HTTP/gRPC có thể truyền trace context end-to-end. Kiểm tra sampling, proxy trust boundary, long-lived connections, retries và tính đúng của child spans.
+Pick critical HTTP/gRPC flows propagating trace context end to end. Verify sampling policy, proxy trust boundaries, connection reuse, retries, and child span accuracy.
 
-### Bước 5 — Thêm flow/DNS/TLS telemetry và pipeline health
+### Step 5 — Add Flow/DNS/TLS Telemetry and Pipeline Health
 
-Bảo đảm firewall/CNI/host/cloud logs phản ánh những đường có thật. Giám sát exporter queue, sampling drops, clock drift và backend ingest latency.
+Ensure firewall/CNI/host/cloud logs cover actual traffic routes. Monitor exporter queues, sampling drops, clock drift, and backend ingestion lag.
 
-### Bước 6 — Bảo vệ dữ liệu, quyền và chi phí
+### Step 6 — Govern Data Protection, Access, and Cost
 
-Rà soát PII/tokens, permissions, retention, labels cardinality, CPU/RAM overhead và cost. Thu hẹp nếu agent/collector làm giảm SLO.
+Audit PII/tokens, RBAC, retention limits, label cardinality, CPU/RAM footprint, and spend. Throttle or scale down collection immediately if agents threaten SLOs.
 
-### Bước 7 — Canary và negative tests
+### Step 7 — Run Canary and Negative Tests
 
-Thực hiện DNS failure/TLS failure/policy deny/trace break/collector outage **trên lab**, so với positive controls. Không tiêm lỗi trên production nếu chưa có quy trình change/approval.
+Simulate DNS failures, TLS errors, policy denies, broken traces, and collector outages **in the lab**, verified against positive controls. Never inject failures in production without approved change controls.
 
-### Bước 8 — Alerting, on-call và postmortem
+### Step 8 — Tune Alerting, On-Call, and Postmortems
 
-Alert phải có user impact, rule owner, dashboard links, logs/traces/flows và runbook. Hậu kiểm đánh giá **evidence quality**, không chỉ thời gian khôi phục ứng dụng.
+Ensure alerts link user impact, rule owners, dashboards, logs/traces/flows, and runbooks. Postmortems should grade **telemetry evidence quality**, not solely mean-time-to-recovery.
 
-## 21. Bài tập tình huống: từ “network chậm” đến bằng chứng nguyên nhân
+## 21. Scenario Exercise: From “Network Is Slow” to Evidenced Root Cause
 
-**Bối cảnh giả định:** hệ thống nhận request qua CDN và API gateway, backend trên Kubernetes, CNI có network policy, service Orders gọi Payments qua mesh và Payments dùng DB.
+**Hypothetical setup:** requests enter via CDN and API gateway to a Kubernetes backend using a CNI with NetworkPolicies; Orders calls Payments across a service mesh, and Payments talks to a DB.
 
-Trong 10 phút:
+During a 10-minute window:
 
-- API gateway p95 tăng, một số request trả 504.
-- DNS query latency ở resolver không tăng đáng kể.
-- CNI flow denies tăng từ một Pod `debug-agent` không thuộc luồng nghiệp vụ.
-- TLS handshake failure ở mesh tăng trên một tập nhỏ Pod sau rollout.
-- Traces được giữ theo head sampling 1%; nhiều request lỗi không có trace.
-- DB pool wait của Payments tăng ở một node pool.
-- Collector báo dropped spans tăng do queue đầy.
+- API gateway p95 climbs and some requests return 504.
+- Resolver DNS query latency stays flat.
+- CNI flow denies spike from an unrelated `debug-agent` Pod.
+- Mesh TLS handshake failures spike on a small subset of newly rolled-out Pods.
+- Traces use 1% head sampling; many failed requests have no trace.
+- Payments DB pool wait climbs in one node pool.
+- Collectors report rising dropped spans due to full queues.
 
-### 21.1. Câu hỏi
+### 21.1. Questions
 
-1. Những tín hiệu nào **cho thấy user impact** và tín hiệu nào chỉ là **security/infra symptoms**?
-2. Có thể suy CNI denies của `debug-agent` là nguyên nhân 504 không? Cần bằng chứng gì?
-3. Vì sao DNS latency bình thường chưa đủ loại mọi DNS-related failure trong các clients khác?
-4. TLS failures ở một tập Pod có ảnh hưởng tới mọi requests hay chỉ subset? Cần dùng nhãn/version/route nào?
-5. Head sampling 1% và collector drops làm thay đổi độ tin cậy trace evidence thế nào?
-6. Nếu trace cho thấy `db_pool_wait` lớn, bằng chứng nào giúp loại giả thuyết loss trên đường DB?
-7. Làm sao phân biệt gateway sinh 504 với backend tự trả 504?
-8. Tên nào là metric labels nên dùng: `service`, `region`, `request_id`, `source_port`, `route_template`?
-9. Đề xuất 3 positive và 5 negative tests cho pipeline và enforcement.
-10. Nên ưu tiên remediation nào trước, theo user impact và rủi ro?
+1. Which signals indicate **actual user impact**, and which are only **security/infrastructure symptoms**?
+2. Can you blame the `debug-agent` CNI denies for the 504s? What evidence would be needed?
+3. Why does normal resolver latency not automatically rule out DNS issues on all clients?
+4. Do Pod-subset TLS failures impact all requests or only a cohort? Which labels/versions/routes narrow this?
+5. How do 1% head sampling and dropped spans affect trace reliability here?
+6. If traces reveal high `db_pool_wait`, what corroborating evidence rules out network packet loss toward the DB?
+7. How do you distinguish a gateway-generated 504 from a backend-generated 504?
+8. Which of these make safe metric labels: `service`, `region`, `request_id`, `source_port`, `route_template`?
+9. Propose 3 positive and 5 negative tests covering this pipeline and its controls.
+10. Which remediations take priority based on user impact and risk?
 
-### 21.2. Gợi ý đối chiếu
+### 21.2. Reference Analysis Hints
 
-- Gateway p95/504 là **user-impact indicators**. CNI denies từ debug agent chưa có chứng cứ thuộc đường checkout; có thể là policy đang chặn đúng.
-- TLS failure subset cần phân theo **service version, Pod/namespace, CA/identity, route, gateway/mesh mode**. Không gán toàn bộ p95 tăng cho TLS nếu phần lớn requests tái sử dụng connection đã được thiết lập.
-- DNS resolver bình thường không chứng minh client DNS cache/mạng/NodeLocal DNSCache ở mọi vùng đều tốt.
-- Head sampling 1% cộng queue dropped spans có thể khiến **missing traces thiên lệch nghiêm trọng**; metric tổng và gateway logs là đối chứng.
-- `db_pool_wait` tăng gợi ý **resource saturation tại DB client pool**; cần DB metrics, client connection states, network RTT và thay đổi cấu hình để kiểm chứng.
-- Không đưa `request_id` và `source_port` vào metric labels vì cardinality; `service`, `region` và `route_template` có thể phù hợp sau khi kiểm soát số giá trị.
-- Remediation nên dựa trên **bằng chứng được đối chiếu**: sửa/rollback rollout TLS nếu nó gây lỗi xác thực, điều chỉnh pool nếu chứng minh nghẽn, tăng capacity collector/sampling strategy nếu làm mù observability — không mở firewall hay tắt TLS theo cảm tính.
+- Gateway p95/504 are **user-impact indicators**. Debug-agent CNI denies show no link to checkout traffic yet; the policy may simply be doing its job.
+- Narrow the TLS failure subset by **service version, Pod/namespace, CA/identity, route, and gateway/mesh mode**. Avoid blaming all p95 latency on TLS if most traffic reuses established sockets.
+- Healthy central resolver metrics do not prove client caches, OS paths, or NodeLocal DNSCache are healthy everywhere.
+- 1% head sampling combined with dropped spans introduces **severe trace missingness bias**; rely on total counters and gateway logs as ground truth.
+- Elevated `db_pool_wait` points toward **DB client pool saturation**; verify with DB metrics, connection states, network RTT, and recent config diffs.
+- Exclude `request_id` and `source_port` from metric labels to prevent cardinality meltdowns; `service`, `region`, and `route_template` are appropriate once values are bounded.
+- Base remediation on **corroborated evidence**: fix/roll back the broken TLS rollout if causing auth errors, tune the DB pool if saturation is confirmed, expand collector capacity/sampling if blinding observability—never drop firewall rules or turn off TLS blindly.
 
-## 22. Checklist metrics, logs và traces của network path
+## 22. Network Path Metrics, Logs, and Traces Checklist
 
-- [ ] Có sơ đồ network path theo client → DNS → TLS/transport → gateway → Service/CNI → app → dependencies.
-- [ ] Phân biệt network flow, TCP connection, HTTP/gRPC request và business transaction.
-- [ ] Biết measurement point của mỗi metric/log/trace, gồm vị trí trước/sau NAT/proxy.
-- [ ] Chọn user-facing SLI riêng với network/resource metrics, không gọi mọi latency là “network latency”.
-- [ ] Chọn đúng counter/gauge/histogram, biết counter resets và histogram bucket aggregation.
-- [ ] Không tính p95 toàn fleet bằng trung bình p95 của từng Pod.
-- [ ] Có RED/USE, DNS latency/RCODE, TCP RTT/retransmissions, TLS failures và gateway upstream timings phù hợp.
-- [ ] Không coi TCP retransmission count là packet loss ratio tuyệt đối.
-- [ ] Proxy/gateway logs phân biệt downstream/upstream, status origin, retries và connection attempts.
-- [ ] Firewall/CNI flow logs có policy verdict/measurement point; đã kiểm tra sampling và coverage.
-- [ ] Có thông tin Service/EndpointSlice, Pod labels, namespace, policy/deployment version và node/region.
-- [ ] Hiểu 5-tuple, NAT translation, dynamic ports, connection reuse và nguồn gốc IP.
-- [ ] Có trace ID/request ID propagation ở đường được instrumented và không dùng chúng làm authentication.
-- [ ] Phân biệt distributed tracing với packet traceroute; không suy các network hops chưa được instrumented.
-- [ ] Trace sampling strategy, collection gaps và missing spans được mô tả minh bạch.
-- [ ] Không dùng sampled error traces làm phân bố latency của toàn bộ request population.
-- [ ] Metric labels không chứa user_id, request_id, dynamic source port hoặc raw object IDs.
-- [ ] Có collector/agent self-telemetry: queue, drops, export failures, ingest lag và heartbeat.
-- [ ] Đã đồng bộ thời gian hoặc biết clock skew, event time khác observed/ingest time.
-- [ ] Có cross-layer correlation: gateway access log ↔ trace ↔ app log ↔ flow/DB metrics khi dữ liệu cho phép.
-- [ ] Bằng chứng negative test có positive control chứng minh backend khỏe và enforcement thực sự deny.
-- [ ] Đã kiểm thử IPv4/IPv6, node-local/hostNetwork, cloud/mesh routes phù hợp topology.
-- [ ] Log/trace không thu raw Authorization headers, cookies, passwords, private keys hoặc data payloads không cần thiết.
-- [ ] Telemetry pipeline được mã hóa/xác thực, phân quyền truy cập, hạn chế retention và audit.
-- [ ] Host/cluster agents không nhận quyền Docker/CRI/socket vượt nhu cầu quan sát.
-- [ ] Alert phân biệt failure symptoms, security denies cố ý và telemetry pipeline outage.
-- [ ] Đã đo performance/cost overhead của agents, proxies, sampling và storage.
-- [ ] Có runbook điều tra DNS→TCP/TLS→proxy→app→dependency, không gán lỗi theo trực giác.
-- [ ] Có canary rollout, config/version tracking, change review và rollback nếu telemetry gây ảnh hưởng.
-- [ ] Incident reports nêu **bằng chứng, measurement point, độ tin cậy, các khả năng khác và kết quả xác minh**.
+- [ ] Network path mapped end to end: client → DNS → TLS/transport → gateway → Service/CNI → app → dependencies.
+- [ ] Network flows, TCP connections, HTTP/gRPC requests, and business transactions kept conceptually distinct.
+- [ ] Measurement point documented for every metric, log, and trace, including pre/post NAT and proxy boundaries.
+- [ ] User-facing SLIs separated from network/resource metrics; never label aggregate app latency as “network latency.”
+- [ ] Counters, gauges, and histograms chosen accurately, handling counter resets and bucket aggregation properly.
+- [ ] Fleet-wide p95 never estimated by averaging per-Pod p95 values.
+- [ ] RED/USE, DNS latency/RCODEs, TCP RTT/retransmissions, TLS errors, and gateway upstream timings tracked appropriately.
+- [ ] TCP retransmission counts never treated directly as absolute packet loss ratios.
+- [ ] Proxy/gateway logs separate downstream vs upstream, status origin, retries, and connection attempts.
+- [ ] Firewall/CNI flow logs specify policy verdicts and vantage points, with sampling and coverage verified.
+- [ ] Service/EndpointSlice, Pod labels, namespaces, policy/deploy versions, and node/region context available.
+- [ ] 5-tuples, NAT translations, ephemeral ports, connection reuse, and source IP provenance understood clearly.
+- [ ] Trace ID / request ID propagated along instrumented paths, never abused for authentication.
+- [ ] Distributed tracing distinguished from packet traceroute; uninstrumented network hops never guessed from spans.
+- [ ] Trace sampling strategies, collection gaps, and missing spans surfaced transparently.
+- [ ] Sampled error traces never used to represent latency across the entire request population.
+- [ ] Metric labels exclude user_id, request_id, ephemeral source ports, and raw object IDs.
+- [ ] Collector/agent self-telemetry tracks queues, drops, export errors, ingest lag, and heartbeats.
+- [ ] Clocks synchronized or skew bounded, distinguishing event time from observed/ingest time.
+- [ ] Cross-layer correlation joins gateway logs ↔ traces ↔ app logs ↔ flow/DB metrics where supported.
+- [ ] Negative test evidence paired with positive controls proving healthy backends and real policy denies.
+- [ ] IPv4/IPv6, node-local/hostNetwork, and cloud/mesh paths tested to match real topology.
+- [ ] Logs/traces exclude raw Authorization headers, cookies, passwords, private keys, and unnecessary payloads.
+- [ ] Telemetry pipelines enforce encryption/authN, RBAC, bounded retention, and access audits.
+- [ ] Host/cluster agents denied excessive Docker/CRI/socket permissions beyond observation needs.
+- [ ] Alerts separate failure symptoms, intentional security denies, and telemetry pipeline outages.
+- [ ] Agent, proxy, sampling, and storage performance/cost overhead measured continuously.
+- [ ] Triage runbooks step systematically through DNS → TCP/TLS → proxy → app → dependencies without guessing.
+- [ ] Canary rollouts, config/version tracking, change reviews, and rollbacks govern telemetry changes.
+- [ ] Incident reports document **evidence, measurement points, confidence levels, alternative hypotheses, and verification outcomes**.
 
-**Ghi nhớ:** **Metrics, logs và traces là ba góc nhìn bổ sung của network path, không phải ba bản sao cùng một dữ liệu.** Metrics cho thấy **xu hướng và tác động**, logs ghi **sự kiện/quyết định**, traces liên kết **các thao tác và thời gian**; flow records và transport diagnostics giúp giải thích **đường đi và kết nối ở L3/L4**. Chỉ khi hiểu **vị trí đo, NAT/proxy boundaries, sampling, clock, identity và telemetry coverage**, ta mới có thể phân biệt **mất gói, timeout proxy, DNS/TLS failure, NetworkPolicy deny và lỗi ứng dụng/DB** một cách có bằng chứng. Observability tốt cần **đủ tín hiệu, bảo vệ dữ liệu, đo cả pipeline và kiểm thử kiểm soát thực tế**, không chỉ thêm dashboard.
+**Key takeaway:** **Metrics, logs, and traces provide three complementary views of a network path—not three copies of the same data.** Metrics reveal **trends and user impact**, logs record **discrete events and policy decisions**, and traces stitch **operations and elapsed durations together**, while flow records and transport diagnostics illuminate **L3/L4 routing and socket health**. Only by accounting for **vantage points, NAT/proxy boundaries, sampling, clocks, identities, and coverage** can teams distinguish **packet loss, proxy timeouts, DNS/TLS faults, NetworkPolicy denies, and app/DB bottlenecks** with hard evidence. True observability requires **the right signals, strict data hygiene, pipeline self-monitoring, and active control verification**—not simply piling on more dashboards.

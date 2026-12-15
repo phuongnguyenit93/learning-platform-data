@@ -1,12 +1,12 @@
-# Approval token — Bằng chứng phê duyệt an toàn cho hành động rủi ro cao
+# Approval token — Secure Approval Evidence for High-Risk Actions
 
-> **Chương:** High-risk action  
+> **Chapter:** High-risk action  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Thiết kế, phát hành, xác minh và tiêu thụ **approval token** cho hành động nhạy cảm; luôn gắn bằng chứng phê duyệt với **subject – action – resource – context**, ngăn replay, chuyển mục đích, chuyển tenant, tự phê duyệt và thực thi bằng token đã hết hiệu lực.
+> **Focus:** Designing, issuing, verifying, and consuming **approval tokens** for sensitive actions; always binding approval evidence to **subject – action – resource – context**, preventing replay, repurposing, tenant switching, self-approval, and execution with expired tokens.
 
-Một ứng dụng SaaS cho quản trị viên yêu cầu cấp role `billing_admin` cho user `u30` trong tenant `t1`. Thay đổi này có thể cho phép xem thông tin thanh toán, tạo refund hoặc quản lý hạn mức. Vì rủi ro cao, doanh nghiệp yêu cầu **người thứ hai phê duyệt** trước khi áp dụng.
+A SaaS application allows an administrator to request granting the `billing_admin` role to user `u30` in tenant `t1`. This change may allow viewing payment details, issuing refunds, or managing limits. Because the risk is high, the organization requires a **second person's approval** before applying it.
 
-Một cách thiết kế yếu:
+A weak design:
 
 ~~~http
 POST /api/tenants/t1/users/u30/roles
@@ -20,53 +20,53 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu backend tin `approved=true` hoặc `approvedBy=u18` do client khai, người yêu cầu có thể **tự tạo bằng chứng giả** và cấp role trái chính sách.
+If the backend trusts `approved=true` or `approvedBy=u18` asserted by the client, the requester can **forge fake evidence** and grant roles against policy.
 
-Một thiết kế tốt tách rõ: **tạo yêu cầu thay đổi → kiểm người duyệt → phê duyệt đúng nội dung → phát hành bằng chứng ngắn hạn → người thực thi xuất trình bằng chứng → server kiểm lại quyền và điều kiện → commit thay đổi cùng việc tiêu thụ token**.
+A sound design separates clearly: **create change request → verify reviewer → approve exact content → issue short-lived evidence → executor presents evidence → server re-checks permissions and conditions → commit change atomically alongside token consumption**.
 
-**Approval token không phải access token, không phải session cookie và không tự là permission.** Nó là một phần của quyết định cho phép hành động rủi ro cao, chứng minh một approval cụ thể đã được cấp theo workflow đã xác thực.
+**An approval token is not an access token, not a session cookie, and not a permission by itself.** It is one component of the decision permitting a high-risk action, proving that a specific approval was granted under a verified workflow.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt approval token, approval record, access token, MFA/OTP và signed URL.
-2. Mô hình hóa người đề xuất, người duyệt, người thực thi, người được tác động và các điều kiện SoD.
-3. Xác định khi nào cần approval cho delete, refund, role grant, data export, key rotation hoặc break-glass.
-4. Ràng token vào tenant, resource, action, tham số, policy/version, actor và hạn dùng.
-5. Chọn opaque token hoặc signed token phù hợp; không dùng raw secrets trong URL, log hoặc queue.
-6. Kiểm authentication, RBAC/ABAC, object/tenant/field permission và approval ở server.
-7. Tiêu thụ token **một lần, nguyên tử** cùng thay đổi dữ liệu, chống TOCTOU và concurrent redemption.
-8. Xử lý expiry, revoke, retry, idempotency, async execution và hậu quả qua hệ thống ngoài database.
-9. Audit tách **approval decision**, **authorization decision** và **enforcement outcome**.
-10. Viết policy, SQL transaction, API examples và kiểm thử bảo mật chuyên biệt.
+1. Distinguish approval tokens, approval records, access tokens, MFA/OTPs, and signed URLs.
+2. Model requesters, reviewers, executors, affected targets, and SoD conditions.
+3. Identify when approvals are required for deletes, refunds, role grants, data exports, key rotations, or break-glass access.
+4. Bind tokens to tenant, resource, action, parameters, policy/version, actor, and expiration.
+5. Choose appropriately between opaque tokens and signed tokens; avoid raw secrets in URLs, logs, or queues.
+6. Verify authentication, RBAC/ABAC, object/tenant/field permissions, and approvals on the server.
+7. Consume tokens **once, atomically** alongside data mutations, defending against TOCTOU and concurrent redemption.
+8. Handle expiry, revocation, retries, idempotency, async execution, and off-database effects.
+9. Audit **approval decisions**, **authorization decisions**, and **enforcement outcomes** separately.
+10. Write policies, SQL transactions, API examples, and specialized security tests.
 
-## 1. Approval token là gì và không phải gì?
+## 1. What is an approval token and what is it not?
 
-Trong bài này, **approval token** là một giá trị hoặc artifact **được server/authorization service cấp sau khi xác nhận approval hợp lệ**, dùng để chứng minh một yêu cầu cụ thể đã qua bước phê duyệt. Nó có thể là:
+In this lesson, an **approval token** is a value or artifact **issued by the server/authorization service after confirming a valid approval**, used to prove a specific request passed the approval step. It can take the form of:
 
-- **Opaque random token:** Chuỗi ngẫu nhiên entropy cao; server tra bản ghi đã lưu để xác định approval, scope, expiry và trạng thái tiêu thụ.
-- **Signed approval assertion:** Artifact có chữ ký, chứa claims đã ràng phạm vi, được service đích xác minh chữ ký và kiểm trạng thái/revocation/one-time-use.
-- **Internal approval reference:** Một identifier trỏ tới approval record bảo vệ ở server; nếu chỉ là ID đoán được, nó **không được** coi là bearer credential.
+- **Opaque random token:** A high-entropy random string; the server looks up a stored record to determine the approval, scope, expiry, and consumption state.
+- **Signed approval assertion:** A signed artifact containing scoped claims whose signature, status/revocation, and one-time use are verified by the target service.
+- **Internal approval reference:** An identifier pointing to a server-protected approval record; if it is merely a guessable ID, it **must not** be treated as a bearer credential.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Câu hỏi trả lời | Có tự cấp quyền hành động rủi ro cao? |
+| Mechanism | Question answered | Grants high-risk action automatically? |
 |---|---|---|
-| Authentication/session | Ai đang đăng nhập? | Không |
-| Access token | Chủ thể được cấp scope/capability gì? | Không đủ nếu action đòi approval |
-| MFA/OTP | Chủ thể đáp ứng yếu tố xác thực bổ sung? | Không chứng minh một người khác đã duyệt nội dung |
-| Approval record | Workflow đã có quyết định phê duyệt nào? | Chỉ khi trạng thái, scope, validity và policy đạt |
-| Approval token | Bằng chứng để đối chiếu approval đã cấp | **Không**, còn phải kiểm runtime authorization và state |
-| CSRF token | Request có phù hợp session/origin protection? | Không |
-| Idempotency key | Đây có phải cùng request retry? | Không |
-| Resource version/ETag | Bản ghi có đổi từ lúc xem/duyệt? | Không |
+| Authentication/session | Who is signed in? | No |
+| Access token | What scopes/capabilities does the subject hold? | Insufficient if action requires approval |
+| MFA/OTP | Did the subject satisfy an extra authentication factor? | Does not prove another person approved the content |
+| Approval record | Which approval decision exists in the workflow? | Only when status, scope, validity, and policy hold |
+| Approval token | Evidence to match an issued approval | **No**, still requires runtime authorization and state checks |
+| CSRF token | Does the request satisfy session/origin protection? | No |
+| Idempotency key | Is this a retry of the same request? | No |
+| Resource version/ETag | Did the record change since review/approval? | No |
 
-**Bearer approval token** (ai cầm được có thể xuất trình) có rủi ro bị đánh cắp. Tốt hơn là ràng nó với một executor/session/audience được xác thực; token chỉ là một điều kiện trong phép kiểm.
+**Bearer approval tokens** (anyone holding them can present them) carry theft risk. Prefer binding them to an authenticated executor/session/audience; the token is only one predicate in the check.
 
-## 2. Vì sao hành động rủi ro cao cần approval ngoài RBAC?
+## 2. Why do high-risk actions require approvals beyond RBAC?
 
-Một user có role `tenant_admin` có thể được phép **yêu cầu** cấp quyền nhưng không được phép **tự cấp ngay** role rủi ro cao. Policy cần nhiều điều kiện:
+A user with role `tenant_admin` may be allowed to **request** a privilege grant yet forbidden to **immediately self-grant** high-risk roles. Policy requires multiple conditions:
 
 ~~~text
 ALLOW_EXECUTE =
@@ -80,33 +80,33 @@ ALLOW_EXECUTE =
   AND noApprovalReuse
 ~~~
 
-Approval giúp tạo ranh giới độc lập trước các thao tác:
+Approvals establish an independent boundary before operations such as:
 
-| Nhóm rủi ro | Ví dụ | Điều cần kiểm bên cạnh approval |
+| Risk group | Examples | Checks needed alongside approval |
 |---|---|---|
-| Cấp đặc quyền | Grant `billing_admin`, owner transfer | Chống self-grant, role eligibility, tenant scope |
-| Dữ liệu nhạy cảm | Bulk export salary, investigation records | Row/field scope, purpose, retention, download rights |
-| Tiền/giá trị | Refund, payout, tăng hạn mức | Amount/currency, payment state, limits, SoD |
-| Vận hành nguy hiểm | Delete tenant, disable logging | Blast radius, impact preview, recovery/rollback plan |
-| Khóa và credential | Rotate signing key, disable MFA policy | Security authority, key scope, dual control |
-| Truy cập khẩn cấp | Break-glass, impersonation nhạy cảm | Strong authentication, TTL, monitoring, post-review |
+| Privilege grants | Grant `billing_admin`, owner transfer | Anti-self-grant, role eligibility, tenant scope |
+| Sensitive data | Bulk export salaries, investigation records | Row/field scope, purpose, retention, download rights |
+| Money/value | Refunds, payouts, limit increases | Amount/currency, payment state, limits, SoD |
+| Dangerous operations | Delete tenant, disable logging | Blast radius, impact preview, recovery/rollback plan |
+| Keys & credentials | Rotate signing key, disable MFA policy | Security authority, key scope, dual control |
+| Emergency access | Break-glass, sensitive impersonation | Strong authentication, TTL, monitoring, post-review |
 
-**Không mọi hành động đều cần approval**. Approval bổ sung độ trễ/chi phí; phân loại theo impact, likelihood, compliance và khả năng đảo ngược. Tuy nhiên với hành động đã được phân loại bắt buộc approval, không có token hợp lệ thì **fail closed**.
+**Not every action requires approval.** Approvals add latency and cost; classify by impact, likelihood, compliance, and reversibility. However, for actions classified as requiring approval, missing a valid token must **fail closed**.
 
-## 3. Case xuyên suốt: cấp role cho user tại một tenant
+## 3. Running case: granting a user role in a tenant
 
-Hệ thống nhiều tenant:
+Multi-tenant system:
 
 ~~~text
 Tenant t1:
-  u17: requester, được đề nghị role change
-  u18: security approver, được duyệt role grant t1
-  u20: executor, được áp dụng role grant t1
-  u30: target user, member t1; hiện có role viewer
+  u17: requester, permitted to propose role changes
+  u18: security approver, permitted to approve t1 role grants
+  u20: executor, permitted to apply t1 role grants
+  u30: target user, member of t1; currently holds viewer role
 
 Tenant t2:
-  u40: admin t2
-  u30: không có membership t2
+  u40: admin of t2
+  u30: holds no membership in t2
 
 Request:
   requestId = ar42
@@ -120,57 +120,57 @@ Request:
   expiresAt = server-defined
 ~~~
 
-Người `u18` chỉ được duyệt khi độc lập với u17, đủ quyền duyệt role này trong t1, còn active, đáp ứng step-up/SoD và nhìn thấy **chính xác vai trò, đối tượng, tenant, phạm vi hiệu lực** sẽ được áp dụng.
+`u18` may approve only if independent of u17, authorized to approve this role in t1, active, satisfying step-up/SoD, and viewing **the exact role, target, tenant, and effective scope** to be applied.
 
-`u20` chỉ được thực thi nếu bản thân đủ permission `tenant.role.grant.execute`, approval token còn hạn, toàn bộ dữ liệu ràng buộc khớp, u30 vẫn eligible, membership version vẫn 7 hoặc một chính sách re-approval phù hợp được áp dụng.
+`u20` may execute only if holding `tenant.role.grant.execute`, the approval token is unexpired, all bound fields match, u30 remains eligible, and membership version is still 7 or an approved re-approval policy applies.
 
-### Ma trận yêu cầu
+### Requirement matrix
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 |---|---|
-| u17 tạo yêu cầu `ar42` đúng scope t1 | Có thể tạo REQUESTED |
-| u17 tự duyệt ar42 | DENY theo Separation of Duties |
-| u18 duyệt đúng nội dung ar42 | Có thể APPROVED |
-| u18 duyệt yêu cầu thuộc t2 khi chỉ có quyền t1 | DENY |
-| u20 thực thi đúng ar42 với token hợp lệ | Có thể PERMIT nếu tất cả guards đạt |
-| u20 đổi target từ u30 sang u40 sau approval | DENY |
-| u20 đổi role từ billing_admin thành owner | DENY |
-| u20 dùng token ar42 để cấp role trong t2 | DENY |
-| Token ar42 đã tiêu thụ, dùng lại | DENY / idempotent replay theo contract, không áp dụng lần hai |
-| Role grant policy bị revoke trước lúc execute | Recheck theo chính sách hiện hành, không fail-open |
-| Membership u30 đổi version 7 → 8 trước execute | CONFLICT/reapproval nếu thay đổi làm approval stale |
+| u17 creates request `ar42` within t1 scope | Allowed to create `REQUESTED` |
+| u17 self-approves ar42 | DENY per Separation of Duties |
+| u18 approves exact content of ar42 | Allowed to reach `APPROVED` |
+| u18 approves a t2 request while holding only t1 rights | DENY |
+| u20 executes exact ar42 with valid token | Allowed to `PERMIT` if all guards pass |
+| u20 changes target from u30 to u40 post-approval | DENY |
+| u20 changes role from `billing_admin` to `owner` | DENY |
+| u20 uses token ar42 to grant a role in t2 | DENY |
+| Token ar42 already consumed, reused | DENY / idempotent replay per contract; never applied twice |
+| Role grant policy revoked before execute | Recheck per current policy, never fail-open |
+| u30 membership changes version 7 → 8 before execute | CONFLICT/re-approval if change renders approval stale |
 
-**Một token từ t1 không tạo thẩm quyền cho t2**, dù cùng một user ID hoặc cùng issuer ký token.
+**A token from t1 creates zero authority in t2**, even with the same user ID or the same token-signing issuer.
 
-## 4. Ai có quyền yêu cầu, duyệt, nhận token và thực thi?
+## 4. Who may request, approve, receive tokens, and execute?
 
-Cần phân biệt ít nhất năm vai trò:
+Distinguish at least five roles:
 
-| Vai trò | Trách nhiệm | Quyền riêng cần thiết |
+| Role | Responsibility | Dedicated permissions required |
 |---|---|---|
-| Requester | Đề xuất thay đổi | `tenant.role.grant.request` |
-| Approver | Đánh giá và xác nhận nội dung | `tenant.role.grant.approve` |
-| Executor | Gọi API áp dụng thay đổi | `tenant.role.grant.execute` |
-| Target | User/resource chịu tác động | Eligibility, tenant membership, consent khi policy yêu cầu |
-| Issuer/Verifier service | Phát và xác minh token | Chỉ theo workflow đã duyệt, trust keys/grants giới hạn |
+| Requester | Proposes change | `tenant.role.grant.request` |
+| Approver | Reviews and confirms content | `tenant.role.grant.approve` |
+| Executor | Calls API to apply change | `tenant.role.grant.execute` |
+| Target | Affected user/resource | Eligibility, tenant membership, consent if policy requires |
+| Issuer/Verifier service | Issues and verifies tokens | Strictly per approved workflow; limited trust keys/grants |
 
-Đôi khi requester cũng là executor nếu policy cho phép, nhưng **không được mặc nhiên là approver**. Một hệ thống có thể yêu cầu hai người duyệt, hoặc một người duyệt thuộc tổ chức độc lập, hoặc approval phải diễn ra ngoài hệ thống đang bị thay đổi.
+Sometimes the requester also acts as executor if policy permits, yet **must never implicitly act as approver**. Systems may require two approvers, an approver from an independent organizational unit, or approval occurring outside the modified system.
 
 ### SoD (Separation of Duties)
 
 ~~~text
 requesterId != approverId
-approverId != targetUserId   (nếu policy cấm tự nâng quyền)
+approverId != targetUserId   (when policy forbids self-grant)
 approver not conflicted with requested action
 approver possesses grant at approval time
 approval may require two distinct human reviewers
 ~~~
 
-Các điều kiện không chỉ dựa trên `userId` do client nhập. Phải lấy identity từ phiên đăng nhập có xác thực và policy/identity source tin cậy; đối với support impersonation, lưu **actor thực và effective subject** để ngăn người dùng giả mạo người duyệt.
+Checks must not rely solely on client-entered `userId`. Derive identity from verified login sessions and trusted policy/identity sources; under support impersonation, record both **real actor and effective subject** to prevent users from impersonating reviewers.
 
-## 5. Approval request khác approval token
+## 5. Approval request vs. approval token
 
-Một workflow phải có **approval request record** độc lập trước khi token được phát hành:
+A workflow requires an independent **approval request record** before issuing any token:
 
 ~~~json
 {
@@ -190,23 +190,23 @@ Một workflow phải có **approval request record** độc lập trước khi 
 }
 ~~~
 
-**Bản ghi approval** là dữ liệu workflow do server quản lý. **Token** là bằng chứng truy xuất/áp dụng approval theo phạm vi đã đóng. Request ID `ar42` và token là hai thứ khác nhau; ID có thể hiện trên UI nhưng không được coi là secret đủ quyền.
+The **approval record** is server-managed workflow data. The **token** is scoped evidence to retrieve/apply an approval within its frozen bounds. Request ID `ar42` and the token are two different things; IDs may appear in the UI but must never serve as sufficient secret credentials.
 
-### Hai kiểu "token" thường bị nhầm
+### Two types of "tokens" often confused
 
-**Kiểu A — Approval invitation/challenge:** Một link hay challenge được gửi cho người cần duyệt để họ mở đúng request. Đó chỉ là **đường dẫn vào bước duyệt**; approver vẫn phải authenticate, kiểm role, step-up, review và quyết định. Email link đơn độc **không** được biến thành phê duyệt không cần xác thực cho thao tác đặc biệt nhạy cảm.
+**Type A — Approval invitation/challenge:** A link or challenge sent to reviewers to open the right request. It is merely an **entry path into the review step**; the reviewer must still authenticate, pass role/step-up checks, review, and decide. An email link alone **must never** turn into unauthenticated approval for high-sensitivity operations.
 
-**Kiểu B — Approval evidence/redemption token:** Artifact được cấp **sau khi yêu cầu đã APPROVED**, dùng trong bước execute để kiểm approved request đã qua workflow. Bài này tập trung kiểu B, đồng thời chỉ rõ kiểu A không được làm đường bypass.
+**Type B — Approval evidence/redemption token:** An artifact issued **after the request is APPROVED**, used during execute to verify the approved request cleared the workflow. This lesson focuses on Type B while emphasizing that Type A must never serve as a bypass.
 
-### Approval không phải một Boolean trong body
+### Approval is not a Boolean in the body
 
 ~~~json
 {"approved": true, "approvedBy": "u18"}
 ~~~
 
-Những trường này nếu đến từ client không tạo authority. Server phải tra decision record, chữ ký/provenance, trạng thái, version và identity của người đã thực sự approve.
+Such fields arriving from a client confer zero authority. The server must look up the decision record, signatures/provenance, status, version, and identity of the person who actually approved.
 
-## 6. State machine của một approval
+## 6. State machine of an approval
 
 ~~~mermaid
 stateDiagram-v2
@@ -229,19 +229,19 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-Sơ đồ minh họa lifecycle, không ép mọi sản phẩm có các state giống nhau. Điều cốt lõi:
+This diagram illustrates lifecycle states without forcing every product to use identical state names. Key invariants:
 
-- Không phát token từ `PENDING`, `REJECTED`, `CANCELLED`.
-- `APPROVED` không cho phép thay nội dung request; nếu action/params thay, tạo request mới hoặc quay lại review.
-- Token đã `EXECUTED` không được dùng thực thi lần hai.
-- `REVOKED` và `EXPIRED` không được phục hồi bằng việc client tự thay thời gian.
-- `CONFLICT` phải không phát sinh side effect trái policy, và cần revalidation/reapproval khi dữ liệu đổi có ý nghĩa.
-- Chỉ **commit thành công** mới chuyển request/token sang trạng thái thể hiện action được áp dụng.
-- Nếu transaction rollback, không được ghi `EXECUTED` giả.
+- Never issue tokens from `PENDING`, `REJECTED`, or `CANCELLED`.
+- `APPROVED` forbids altering request content; if action/params change, create a new request or return to review.
+- Tokens in `EXECUTED` cannot execute a second time.
+- `REVOKED` and `EXPIRED` cannot be revived by clients tampering with timestamps.
+- `CONFLICT` must produce no off-policy side effects and requires revalidation/re-approval on meaningful data changes.
+- Only a **successful commit** transitions the request/token to a state indicating the action applied.
+- If a transaction rolls back, never record a false `EXECUTED`.
 
-## 7. Mô hình bất biến cho approval token
+## 7. Invariant model for approval tokens
 
-Một approval token tốt phải ràng chính xác:
+A sound approval token binds precisely:
 
 ~~~text
 issuer/trust domain
@@ -260,11 +260,11 @@ single-use/revocation state
 optional approval quorum/step-up assurance
 ~~~
 
-Bản ràng buộc càng rõ, khả năng token bị đổi mục đích càng thấp.
+The tighter the binding, the harder it is to repurpose the token.
 
-### Những trường phải khớp nguyên văn/ngữ nghĩa
+### Fields that must match literally/semantically
 
-Một token approved cho:
+A token approved for:
 
 ~~~text
 tenant=t1
@@ -274,7 +274,7 @@ role=billing_admin
 expectedMembershipVersion=7
 ~~~
 
-**không được** cho phép:
+**must not** permit:
 
 ~~~text
 tenant=t2
@@ -283,7 +283,7 @@ targetUserId=u30
 role=billing_admin
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 tenant=t1
@@ -292,11 +292,11 @@ targetUserId=u30
 role=owner
 ~~~
 
-So sánh phải dựa trên **canonical domain values**, không chỉ raw JSON text mà client có thể thay thứ tự keys, Unicode representation, numeric formats hoặc optional field defaults để gây lỗi binding.
+Comparisons must operate on **canonical domain values**, not raw JSON text where clients can vary key ordering, Unicode forms, numeric formatting, or optional field defaults to break bindings.
 
-## 8. Ràng token với canonical action payload
+## 8. Binding tokens to canonical action payloads
 
-Token phải gắn **đúng mutation đã được xem và duyệt**, không phải một nhãn chung như `approved=true`.
+Tokens must bind to the **exact mutation reviewed and approved**, not a generic label like `approved=true`.
 
 ~~~json
 {
@@ -308,16 +308,16 @@ Token phải gắn **đúng mutation đã được xem và duyệt**, không ph�
 }
 ~~~
 
-Các bước tạo dấu vân tay:
+Steps to produce the fingerprint:
 
-1. Validate chặt schema, loại bỏ/deny fields lạ.
-2. Chuẩn hóa tenant/resource IDs và role theo domain registry.
-3. Áp dụng defaults từ server, không dùng defaults do client tùy ý đổi.
-4. Định nghĩa canonical JSON/binary encoding ổn định, numeric types, Unicode/time precision.
-5. Hash cấu trúc chuẩn bằng SHA-256 hoặc thuật toán được phê duyệt.
-6. Gắn fingerprint vào approval record và token.
-7. Khi execute, tạo lại fingerprint từ **command đã validate** rồi so với artifact.
-8. Nếu action, tenant, target, role hoặc version thay đổi, token cũ **không hợp lệ**.
+1. Validate schema strictly; strip/deny unknown fields.
+2. Canonicalize tenant/resource IDs and roles against domain registries.
+3. Apply server defaults; never let clients override defaults arbitrarily.
+4. Define deterministic canonical JSON/binary encoding, numeric types, and Unicode/time precision.
+5. Hash the canonical structure with SHA-256 or an approved algorithm.
+6. Attach the fingerprint to both the approval record and the token.
+7. At execute, recompute the fingerprint from the **validated command** and compare against the artifact.
+8. If action, tenant, target, role, or version changed, the old token is **invalid**.
 
 ~~~ts
 type RoleGrantCommand = {
@@ -328,7 +328,7 @@ type RoleGrantCommand = {
 };
 
 function canonicalRoleGrant(c: RoleGrantCommand): string {
-  // Input IDs/role đã được parse thành domain values chuẩn.
+  // Input IDs/roles are already parsed into canonical domain values.
   return JSON.stringify({
     action: "tenant.role.grant",
     tenantId: c.tenantId,
@@ -341,29 +341,29 @@ function canonicalRoleGrant(c: RoleGrantCommand): string {
 const fingerprint = hashSha256(canonicalRoleGrant(command));
 ~~~
 
-`hashSha256` là một interface cryptographic library phía server, không phải hàm tự viết hash. **Fingerprint chỉ chứng minh nội dung khớp yêu cầu đã được duyệt, không chứng minh actor có quyền hay target còn eligible.**
+`hashSha256` is a server-side cryptographic library interface, not a hand-rolled hash function. **The fingerprint proves only that the content matches the approved request, not that the actor holds permissions or the target remains eligible.**
 
-Với refund, `currency`, `amountMinor`, `paymentId`, `recipientAccount`, `refundMethod`, `tenant` đều có thể ảnh hưởng kết quả. Token chỉ ràng invoice ID nhưng không ràng số tiền là không đủ.
+For refunds, `currency`, `amountMinor`, `paymentId`, `recipientAccount`, `refundMethod`, and `tenant` can all affect outcomes. A token binding only invoice ID without binding amount is insufficient.
 
-## 9. Opaque random token và signed approval assertion
+## 9. Opaque random tokens vs. signed approval assertions
 
-| Tiêu chí | Opaque token + server state | Signed token (JWT/CWT hoặc tương đương) |
+| Criterion | Opaque token + server state | Signed token (JWT/CWT or equivalent) |
 |---|---|---|
-| Giá trị token | Chuỗi bí mật ngẫu nhiên | Claims có chữ ký |
-| Xác định scope | Server lookup | Verify claims và policy |
-| One-time use | Atomic consume DB | **Vẫn cần registry/state** để chống replay |
-| Revoke trước hạn | Trực tiếp từ DB | Cần state/introspection/denylist |
-| Confidentiality | Opaque không lộ claims | Signed-only **không tự mã hóa payload** |
-| Rủi ro chính | Token theft, DB state consistency | Key/alg confusion, scope/replay/claim leakage |
-| Ứng dụng | Giao dịch rủi ro cao với DB state | Kiến trúc phân tán có trust/consume contract rõ |
+| Token value | Random secret string | Signed claims |
+| Scope resolution | Server lookup | Verify claims and policy |
+| One-time use | Atomic DB consumption | **Still needs registry/state** to stop replay |
+| Early revocation | Directly in DB | Needs state/introspection/denylist |
+| Confidentiality | Opaque reveals no claims | Signed-only **does not encrypt payload** |
+| Primary risks | Token theft, DB state consistency | Key/alg confusion, scope/replay/claim leakage |
+| Best fit | High-risk transactions with DB state | Distributed architectures with clear trust/consume contracts |
 
-Một opaque token nên có entropy cao, ví dụ **256 bit từ CSPRNG**, được tạo một lần và không lưu raw value ở backend nếu chỉ cần kiểm digest. Với signed assertion, chữ ký hợp lệ **không** chứng minh token chưa dùng, chưa bị thu hồi, hoặc actor vẫn có quyền.
+An opaque token should have high entropy, such as **256 bits from a CSPRNG**, generated once, without storing raw values on the backend when only a digest check is needed. With signed assertions, a valid signature **does not** prove the token is unconsumed, unrevoked, or that the actor still holds permissions.
 
-**Không có lý do coi signed JWT là one-time-use chỉ vì có `jti`**. `jti` giúp định danh token, còn khả năng sử dụng một lần phải được enforce bởi trạng thái dùng chung và giao dịch phù hợp.
+**There is no justification for treating a signed JWT as single-use merely because it has a `jti`.** `jti` identifies the token, while one-time usage must be enforced by shared state and appropriate transactions.
 
-## 10. Ví dụ claims của signed approval token
+## 10. Example claims in a signed approval token
 
-Dưới đây là **payload minh họa chưa ký**, không phải credential thật:
+Below is an **unsigned illustrative payload**, not a real credential:
 
 ~~~json
 {
@@ -386,23 +386,23 @@ Dưới đây là **payload minh họa chưa ký**, không phải credential th�
 }
 ~~~
 
-Các trường tùy biến như `token_use` và `bound_executor` cần được service đích validate theo **hợp đồng issuer**, không phải tiêu chuẩn JWT nào cũng tự xử lý chúng.
+Custom fields such as `token_use` and `bound_executor` must be validated by the target service per the **issuer contract**; not every JWT library handles them automatically.
 
-Kiểm tối thiểu:
+Minimum checks:
 
-- Verify signature/algorithm/key và trusted issuer; không chỉ decode.
+- Verify signature/algorithm/key and trusted issuer; never merely decode.
 - Exact target `aud`, token purpose/type, allowed claims/schema.
-- `exp`, `nbf`, `iat`, TTL tối đa và server clock.
-- Tenant, action, resource, fingerprint, executor binding.
-- Quorum/SoD/reviewer evidence trong approval record có thẩm quyền.
-- `jti`/record còn active, chưa revoked/chưa consumed.
-- Role/resource/user/policy còn hợp lệ tại execution.
-- Không chấp nhận access token hoặc invitation link thay approval token.
-- Không follow untrusted key URLs, tùy ý `kid` hoặc ký với thuật toán không được phép.
+- `exp`, `nbf`, `iat`, maximum TTL, and server clock.
+- Tenant, action, resource, fingerprint, executor bindings.
+- Quorum/SoD/reviewer evidence in the authoritative approval record.
+- `jti`/record still active, unrevoked, unconsumed.
+- Role/resource/user/policy remain valid at execution.
+- Reject access tokens or invitation links presented as approval tokens.
+- Never follow untrusted key URLs, arbitrary `kid` values, or disallowed signing algorithms.
 
-Một signed token chỉ là **định dạng đóng gói bằng chứng**, không thay PDP, PEP và DB guards.
+A signed token is only an **evidence packaging format**, never replacing the PDP, PEP, and DB guards.
 
-## 11. Tạo opaque approval token an toàn
+## 11. Generating secure opaque approval tokens
 
 Node.js pseudocode:
 
@@ -420,51 +420,51 @@ function digestApprovalToken(token: string, key: Buffer): string {
 }
 ~~~
 
-Khi phát hành:
+When issuing:
 
-1. Lock/resolve approval record do server quản lý.
-2. Đảm bảo request còn `APPROVED`, không expired/revoked/consumed.
-3. Verify reviewer identities, SoD, quorum và exact request fingerprint.
-4. Đặt target audience, permitted executor, policy/resource revision, expiry ngắn.
-5. Lưu digest (và key version nếu rotation) ở token registry cùng scope/record ID.
-6. Commit issuance state trước khi cung cấp token thô qua TLS cho executor.
-7. Trả raw token **một lần**, không hiển thị trong API history/status, không log.
-8. Không phát nhiều token độc lập đồng thời cho cùng approval nếu workflow không cho phép.
+1. Lock/resolve the server-managed approval record.
+2. Ensure the request remains `APPROVED`, unexpired, unrevoked, unconsumed.
+3. Verify reviewer identities, SoD, quorum, and exact request fingerprint.
+4. Set target audience, permitted executor, policy/resource revision, and short expiry.
+5. Store the digest (and key version if rotating) in the token registry alongside scope/record ID.
+6. Commit issuance state before delivering the raw token over TLS to the executor.
+7. Return the raw token **once**; never show it in API history/status or logs.
+8. Do not issue multiple concurrent independent tokens for the same approval unless the workflow explicitly permits it.
 
-Secret HMAC key phải được quản lý bằng secret manager, kiểm soát access và rotation. Token ngẫu nhiên entropy cao không cần password-style slow hash như mật khẩu do người đặt, nhưng threat model và DB exposure phải được xem xét.
+Secret HMAC keys must live in a secret manager with access controls and rotation. High-entropy random tokens do not need password-style slow hashing like user-chosen passwords, though threat models and DB exposure must still be assessed.
 
-### Không đặt token dài hạn trong URL
+### Never place long-lived tokens in URLs
 
 ~~~text
 GET /execute?approval_token=secret
 ~~~
 
-dễ rò qua access logs, browser history, analytics, Referer và screenshot. Tốt hơn gửi proof qua **HTTPS POST body/header** từ authenticated session; bảo vệ CSRF khi dùng cookie và redact token trong observability. Không lưu raw token lâu dài trong browser storage hoặc trả lại sau khi đã tiêu thụ.
+easily leaks via access logs, browser history, analytics, Referer headers, and screenshots. Send proofs via **HTTPS POST body/headers** from authenticated sessions; enforce CSRF protection with cookies and redact tokens in observability. Never store raw tokens long-term in browser storage or return them after consumption.
 
-## 12. Review deadline khác redemption deadline
+## 12. Review deadline differs from redemption deadline
 
-Có nhiều hạn cần tách:
+Separate multiple deadlines:
 
 ~~~text
 T0: Request submitted.
-T1: Approver authorized và APPROVED.
+T1: Approver authorized and APPROVED.
 T1 + 5min: Redemption token expires.
 T2: Executor session expires/revoked.
 T3: Resource version/state changes.
 ~~~
 
-Request có thể hết thời gian review trước khi được duyệt. Approval được chấp nhận ở T1 không tự có hiệu lực mãi mãi. Token chưa expired nhưng reviewer bị revoke theo chính sách hồi tố, policy đổi hoặc resource version không còn đúng vẫn có thể bị DENY/CONFLICT.
+A request may exceed its review deadline before being approved. An approval granted at T1 does not remain valid forever. Even if a token has not expired, retroactive reviewer revocation, policy changes, or mismatched resource versions can still yield DENY/CONFLICT.
 
-- Dùng **server clock**, không tin client-provided expiry.
-- Validate `iat/nbf/exp` và clock skew nhỏ, cố định.
-- Cân bằng TTL với rủi ro và UX; không một TTL nào an toàn cho mọi loại action.
-- Cần phương án revoke ngay khi token lộ hoặc approval bị hủy.
-- Không tự extend TTL do client retry hoặc vì service tạm lỗi.
-- Nếu token expires trước khi execute, tạo request/reapproval hoặc reissue theo policy, **không sửa timestamp phía client**.
+- Use the **server clock**; never trust client-provided expirations.
+- Validate `iat/nbf/exp` with a small, fixed clock-skew tolerance.
+- Balance TTL with risk and UX; no single TTL fits every action type.
+- Provide immediate revocation when tokens leak or approvals are cancelled.
+- Never automatically extend TTL on client retries or transient service errors.
+- If a token expires before execute, create a new request/re-approval or reissue per policy; **never adjust timestamps client-side**.
 
-## 13. Identity, MFA và Separation of Duties
+## 13. Identity, MFA, and Separation of Duties
 
-Một reviewer được phép duyệt khi:
+A reviewer is allowed to approve when:
 
 ~~~text
 reviewer is an authenticated active human
@@ -476,35 +476,35 @@ AND required step-up/MFA satisfied
 AND no conflict of interest / explicit deny
 ~~~
 
-MFA chỉ xác nhận assurance của actor, **không chứng minh nội dung đã được duyệt chính xác**. UI cần hiển thị target, role, tenant, ảnh hưởng, thời hạn và đặc quyền phát sinh; decision phải gắn **fingerprint của chính thông tin đó**.
+MFA confirms only the actor's assurance; **it does not prove the exact content was approved accurately**. The UI must display target, role, tenant, impact, duration, and resulting privileges; the decision must bind the **fingerprint of that exact information**.
 
-Nếu có support impersonation, cần giữ cả **actor thực** và **effective user**. Không cho support admin giả identity reviewer bằng cách chuyển header hoặc tự điền `approvedBy`.
+When support impersonation exists, record both the **real actor** and the **effective user**. Never allow support admins to spoof reviewer identity via headers or self-filling `approvedBy`.
 
-## 14. Invitation link qua email khác execution proof
+## 14. Email invitation links differ from execution proofs
 
-Một email có thể chứa link mở trang review, nhưng link có thể:
+An email may carry a link opening a review page, yet links can be:
 
-- Bị forward, leak hoặc mở bởi email security scanners.
-- Đến sau khi reviewer đổi role, session logout hoặc tenant membership hết hạn.
-- Bị quét/prefetch bởi hệ thống bảo vệ mail.
-- Được mở lại sau approval deadline.
+- Forwarded, leaked, or opened by email security scanners.
+- Delivered after the reviewer changed roles, logged out, or lost tenant membership.
+- Prefetched/scanned by mail protection gateways.
+- Re-opened after the approval deadline.
 
-Với high-risk actions:
+For high-risk actions:
 
-1. Link chỉ là **invitation/challenge** để tìm đúng approval request.
-2. `GET` mở trang review, **không tự chuyển sang APPROVED**.
-3. Reviewer authenticate, kiểm role/tenant/SoD/assurance.
-4. Server hiển thị canonical action/parameters cho reviewer xem.
-5. `POST /approve` có CSRF protection (nếu dùng cookie session).
-6. Server ghi approval decision với actor/fingerprint và state hợp lệ.
-7. Issuer phát execution proof sau khi approval thật sự đạt.
-8. Email link bị forward **không** thay quyền reviewer.
+1. Links serve only as **invitations/challenges** to locate the right approval request.
+2. `GET` opens the review page, **never transitioning to APPROVED**.
+3. Reviewer authenticates, passing role/tenant/SoD/assurance checks.
+4. Server displays canonical action/parameters for review.
+5. `POST /approve` enforces CSRF protection (if cookie-based).
+6. Server records the approval decision with actor/fingerprint and valid state.
+7. Issuer mints the execution proof only after approval genuinely succeeds.
+8. A forwarded email link **never** transfers reviewer permissions.
 
-Một email “Click Yes” đủ quyền duyệt mà không reauthenticate là quyết định rủi ro riêng, không nên mặc định cho role grant/delete/export nhạy cảm.
+A "Click Yes" email granting approval without reauthentication is a high-risk choice and must not be the default for sensitive role grants/deletions/exports.
 
-## 15. Nhiều người duyệt và quorum
+## 15. Multiple reviewers and quorum
 
-Một số hành động cần hai approval độc lập:
+Some operations require two independent approvals:
 
 ~~~text
 request ar42:
@@ -515,17 +515,17 @@ request ar42:
   all decisions bind same fingerprint/version
 ~~~
 
-Không chỉ đếm `approval_count=2`: cùng một người có thể có hai roles, một approval đã hết hạn, hai records có cùng actor hoặc một decision thuộc payload cũ.
+Never simply count `approval_count=2`: one person might hold both roles, one approval might be expired, two records might share the same actor, or one decision might belong to a stale payload.
 
-Quorum phải được xác minh trên:
+Quorum must verify:
 
-- Distinct human actors và role categories đúng policy.
-- Approval status, actor membership, timestamp/expiry và provenance.
-- Đúng tenant, action, resource, fingerprint/policy version.
-- Quy tắc reviewer có còn đủ quyền lúc token issuance/execute hay không.
-- Chỉ phát token sau khi quorum thực sự đạt, không cấp sớm khi mới có một phiếu.
+- Distinct human actors across policy-specified role categories.
+- Approval status, actor membership, timestamps/expiry, and provenance.
+- Exact tenant, action, resource, and fingerprint/policy version.
+- Rules on whether reviewers must still hold permissions at token issuance/execution.
+- Issuing tokens only after the full quorum is met, never prematurely after one vote.
 
-## 16. PEP/PDP/PIP/PAP trong workflow Approval token
+## 16. PEP/PDP/PIP/PAP in the Approval token workflow
 
 ~~~mermaid
 flowchart TD
@@ -550,17 +550,17 @@ flowchart TD
     S --> T[Consume token + audit/outbox atomic]
 ~~~
 
-- **PEP:** Chặn ở API tạo request, approve, issue token và execute; backend đích phải xác minh trước ghi dữ liệu.
-- **PDP:** Quyết định `request`, `approve` và `execute` **khác nhau**, không dùng một permission cho cả ba.
-- **PIP:** Session actor, reviewer grant, target membership, resource status/version, approval decision records, revoke/expiry và purpose.
-- **PAP:** Role permissions, approval quorum, SoD, TTL, trusted issuer/audience, exception rules và policy revisions.
-- **Repository/DB:** Khóa, guarded mutation, consume-once, audit/outbox bảo đảm kết quả giao dịch.
+- **PEP:** Enforces at request-creation, approve, issue-token, and execute APIs; the target backend must verify before writing data.
+- **PDP:** Evaluates `request`, `approve`, and `execute` **separately**, never using one permission for all three.
+- **PIP:** Session actor, reviewer grants, target membership, resource status/version, approval decision records, revocation/expiry, and purpose.
+- **PAP:** Role permissions, approval quorum, SoD, TTLs, trusted issuers/audiences, exception rules, and policy revisions.
+- **Repository/DB:** Locking, guarded mutations, consume-once, and audit/outbox ensuring transactional integrity.
 
-Một gateway hoặc frontend kiểm được nút Approve không đủ. Nếu direct API hoặc worker gọi backend, PEP tại điểm **thực sự thay đổi role** vẫn phải hoạt động.
+A gateway or frontend guarding an Approve button is insufficient. If direct APIs or workers invoke the backend, the PEP where the **role actually changes** must still enforce policy.
 
-## 17. Thiết kế schema lưu yêu cầu, quyết định và token
+## 17. Schema design for requests, decisions, and tokens
 
-Ví dụ PostgreSQL tối giản, với ID ở dạng `text` chỉ để bài học dễ đọc. Production nên dùng dạng ID/domain phù hợp, constraints và indexes được thiết kế theo workload.
+Minimal PostgreSQL example using `text` IDs solely for lesson readability. Production should use domain-appropriate ID types, constraints, and indexes tuned for workload.
 
 ~~~sql
 CREATE TABLE approval_requests (
@@ -634,24 +634,24 @@ CREATE TABLE tenant_role_grants (
 );
 ~~~
 
-Cần bổ sung trong production:
+Production additions needed:
 
-- Tenant-scoped constraints/foreign keys và row/role policies phù hợp.
-- Các decision/quorum metadata và policy revision tin cậy.
-- Unique issuance rule (ví dụ chỉ **một token active** trên mỗi request theo policy), tránh cấp nhiều token dùng cùng approval.
-- Index trạng thái/expiry phục vụ cleanup, cơ chế retention và không cho reuse digest.
-- Phân quyền DB: app runtime chỉ được gọi các transition/procedures cần thiết, không sửa `approval_decisions` tùy ý.
-- Auditable workflow transitions, không cho user tự update `status='APPROVED'`.
-- Signed token `jti` registry hoặc opaque token digest cùng semantics.
-- Với một số operation, artifact là record có scope nhiều resources; thiết kế khác tương ứng, không dùng một token nhiều mutation nếu policy yêu cầu one-time per mutation.
+- Tenant-scoped constraints/foreign keys and appropriate row/role policies.
+- Trusted decision/quorum metadata and policy revisions.
+- Unique issuance rules (e.g., at most **one active token** per request per policy), preventing issuing multiple tokens from one approval.
+- Status/expiry indexes for cleanup, retention mechanisms, and digest non-reuse.
+- DB privileges: runtime apps only invoke required transitions/procedures, never mutating `approval_decisions` arbitrarily.
+- Auditable workflow transitions; disallow users directly updating `status='APPROVED'`.
+- Signed token `jti` registry or opaque token digests with equivalent semantics.
+- For multi-resource scoped operations, design appropriately rather than using one token across multiple mutations when policy requires one-time per mutation.
 
-### Không xem `approval_request.id` là secret
+### Do not treat `approval_request.id` as a secret
 
-`ar42` là identifier để hiển thị/truy vấn; mỗi `GET /approval-requests/ar42` vẫn phải kiểm actor/tenant/quyền xem. `approval_tokens.token_digest` là secret verifier lookup, cần bảo vệ DB/query/logs.
+`ar42` is an identifier for display/lookup; every `GET /approval-requests/ar42` must still check actor/tenant/view permissions. `approval_tokens.token_digest` is the secret verifier lookup and must be protected across DB, queries, and logs.
 
-## 18. Các API và permissions riêng cho từng bước
+## 18. Dedicated APIs and permissions for each step
 
-Gợi ý HTTP contract:
+Suggested HTTP contract:
 
 ~~~http
 POST /api/tenants/t1/approval-requests
@@ -666,7 +666,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau request hợp lệ:
+After a valid request:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -675,7 +675,7 @@ Content-Type: application/json
 {"requestId":"ar42","status":"PENDING"}
 ~~~
 
-Approver gọi:
+Approver calls:
 
 ~~~http
 POST /api/tenants/t1/approval-requests/ar42/approve
@@ -685,9 +685,9 @@ Content-Type: application/json
 {"decision":"APPROVE","expectedFingerprint":"sha256:..."}
 ~~~
 
-Server **không tin `approvedBy` từ body**; authenticated approver identity lấy từ session/token đã verify. `expectedFingerprint` chỉ giúp chống stale UI, server vẫn so sánh với fingerprint của request đã lưu và quyết định từ user thực.
+The server **never trusts `approvedBy` from the body**; authenticated approver identity comes from the verified session/token. `expectedFingerprint` only helps detect stale UIs; the server still compares against the stored request fingerprint and the real user's decision.
 
-Executor gọi:
+Executor calls:
 
 ~~~http
 POST /api/tenants/t1/role-grants
@@ -703,9 +703,9 @@ Idempotency-Key: exec-role-grant-ar42
 }
 ~~~
 
-Server tự xác định action từ route `tenant.role.grant`, tenant scope từ authenticated executor/DB và command đã được validate. Chứng chỉ/token của **executor** khác approval token; **cả hai đều cần được verify**.
+The server derives the action from route `tenant.role.grant`, tenant scope from the authenticated executor/DB, and the validated command. The **executor's** credential/token differs from the approval token; **both must be verified**.
 
-### Permissions khác nhau
+### Distinct permissions
 
 ~~~text
 tenant.role.grant.request
@@ -716,11 +716,11 @@ tenant.role.grant.cancelApproval
 tenant.role.grant.revokeApproval
 ~~~
 
-Quyền approve một request không tự cấp quyền execute, và quyền execute không tự cho phép **phát token approval**. Điều này ngăn một API admin quá rộng cho phép người dùng đi vòng workflow.
+Permission to approve a request does not grant permission to execute, and permission to execute does not allow **issuing approval tokens**. This prevents overly broad admin APIs from letting users bypass workflows.
 
-## 19. TypeScript: trust types và approval records
+## 19. TypeScript: trust types and approval records
 
-Các kiểu mô hình hóa để học, không thay validation runtime:
+Pedagogical modeling types, not a substitute for runtime validation:
 
 ~~~ts
 type RoleGrantAction = "tenant.role.grant";
@@ -735,8 +735,8 @@ type Actor = {
 };
 
 type VerifiedExecutionContext = {
-  actor: Actor;                       // Từ authentication.
-  canExecuteRoleGrant: boolean;       // Từ PDP/PIP.
+  actor: Actor;                       // From authentication.
+  canExecuteRoleGrant: boolean;       // From PDP/PIP.
   strongSession: boolean;             // Verified step-up.
   tenantMember: boolean;              // Current tenant membership.
   targetEligible: boolean;            // Trusted target record.
@@ -789,9 +789,9 @@ function denied(reason: string): AuthorizationDecision {
 }
 ~~~
 
-**Đầu vào được tin cậy:** TokenRecord/ApprovalRequest được tải từ DB authority dưới role hợp lệ, không phải toàn bộ JSON do client gửi. `canExecuteRoleGrant`, `tenantMember`, `targetEligible` và `strongSession` phải tính cho đúng **actor, tenant, target, action, thời điểm**. Các Boolean này chỉ giúp mô tả PDP, không được lấy từ request body.
+**Trusted inputs:** `TokenRecord`/`ApprovalRequest` are loaded from the authoritative DB under an appropriate role, never from client-submitted JSON. `canExecuteRoleGrant`, `tenantMember`, `targetEligible`, and `strongSession` must be computed for the exact **actor, tenant, target, action, and timestamp**. These Booleans only model the PDP and must never come from the request body.
 
-## 20. TypeScript: quyết định sử dụng approval token
+## 20. TypeScript: decision logic for redeeming approval tokens
 
 ~~~ts
 const POLICY_VERSION = "role-grant-v4";
@@ -852,22 +852,22 @@ function decideRoleGrantExecution(
 }
 ~~~
 
-Đây là **PDP thuần**; nó không khóa DB hay consume token. Những điều kiện trong request record phải được load nhất quán, reviewer/quorum/SoD đã được bảo vệ ở bước approve và **rechecked tại execute nếu policy yêu cầu**.
+This is a **pure PDP**; it neither locks the DB nor consumes tokens. Conditions in the request record must be loaded consistently, with reviewer/quorum/SoD protected at the approve step and **re-checked at execute if required by policy**.
 
-Một attacker có thể gửi đúng token nhưng sai role, target, tenant, resource version, executor identity hoặc action: tất cả phải DENY.
+An attacker might submit a valid token with the wrong role, target, tenant, resource version, executor identity, or action: all must evaluate to DENY.
 
-### Không biến approval thành permission tự động
+### Never turn approvals into automatic permission
 
 ~~~ts
-// SAI: chỉ kiểm token có trong database.
+// WRONG: checks only whether the token exists in the database.
 if (await db.approvalToken.exists(approvalToken)) {
   await grantRole(body.targetUserId, body.role);
 }
 ~~~
 
-`exists=true` chưa kiểm expiry, consumed, revoked, actor, target, tenant, current state, fingerprint hoặc exact action. **Token validation là một phép hội nhiều điều kiện**, không phải một Boolean lookup.
+`exists=true` checks neither expiry, consumed, revoked, actor, target, tenant, current state, fingerprint, nor exact action. **Token validation is a conjunction of multiple conditions**, not a Boolean lookup.
 
-## 21. Unit tests cho policy redemption
+## 21. Unit tests for policy redemption
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -947,14 +947,14 @@ expect(decideRoleGrantExecution(
 ).effect).toBe("DENY");
 ~~~
 
-Các tests này kiểm phép quyết định, **chưa chứng minh** one-time use, race và transaction. Phải có integration tests qua DB/HTTP với concurrent redemption và rollback.
+These tests exercise the decision logic, **not yet proving** one-time consumption, concurrency safety, or transactions. Integration tests over DB/HTTP with concurrent redemption and rollbacks are required.
 
-## 22. Vì sao check-then-write không bảo đảm dùng một lần?
+## 22. Why doesn't check-then-write guarantee single-use?
 
-Một cách triển khai sai:
+An incorrect implementation:
 
 ~~~ts
-// SAI: Hai requests song song có thể cùng thấy ISSUED.
+// WRONG: Two parallel requests can both observe ISSUED.
 const token = await db.getApprovalToken(rawToken);
 if (token.status !== "ISSUED") throw new Error("Denied");
 
@@ -973,41 +973,41 @@ GRANT role                 GRANT role
 SET status=CONSUMED        SET status=CONSUMED
 ~~~
 
-Không có lock/atomic compare-and-swap, cả hai request có thể thực thi side effect. Với refund, hậu quả có thể là hoàn tiền hai lần.
+Without locks/atomic compare-and-swap, both requests can execute side effects. For refunds, the result can be refunding twice.
 
-**One-time use phải được enforce ở cùng transactional boundary với side effect**, không chỉ bằng `jti`, short TTL, JWT signature hay idempotency key.
+**Single-use must be enforced within the same transactional boundary as the side effect**, not merely via `jti`, short TTL, JWT signatures, or idempotency keys.
 
-Một giao dịch đúng cần:
+A proper transaction must:
 
-1. Xác thực executor và phân quyền action trước side effect.
-2. Tính token digest từ raw token và lookup registry.
-3. **Lock token record**, approval record và target resource theo thứ tự nhất quán.
-4. Verify ISSUED, APPROVED, expiry, audience, action, tenant, target, fingerprint, executor và quorum.
-5. Check target state/version, reviewer/SoD/revoke/policy context.
-6. Apply **chỉ đúng mutation đã duyệt**.
-7. Consume token và chuyển approval sang EXECUTED.
-8. Ghi audit/outbox transactionally nếu cùng DB.
-9. COMMIT khi mọi bước đạt; nếu không thì ROLLBACK toàn bộ.
+1. Authenticate executor and authorize action before side effects.
+2. Compute token digest from raw token and look up the registry.
+3. **Lock token record**, approval record, and target resource in a consistent order.
+4. Verify ISSUED, APPROVED, expiry, audience, action, tenant, target, fingerprint, executor, and quorum.
+5. Check target state/version, reviewer/SoD/revocation/policy context.
+6. Apply **only the exact approved mutation**.
+7. Consume the token and transition the approval to EXECUTED.
+8. Write audit/outbox transactionally if in the same DB.
+9. COMMIT when all steps pass; otherwise ROLLBACK everything.
 
-Một phần policy có thể đánh giá trước transaction để giảm thời gian giữ lock, nhưng phải có **guard/recheck** thích hợp trước commit, đặc biệt với resource state và permission revision.
+Part of the policy may be evaluated before the transaction to shorten lock duration, yet appropriate **guards/rechecks** are required before commit, especially for resource state and permission revisions.
 
-## 23. PostgreSQL: lookup và khóa token/approval/resource
+## 23. PostgreSQL: looking up and locking token/approval/resource
 
-Giả sử request đã được authenticate và endpoint tính `tokenDigest` từ raw token một cách an toàn:
+Assuming the request is authenticated and the endpoint safely computes `tokenDigest` from the raw token:
 
 ~~~sql
 BEGIN;
 
--- $1 = HMAC digest của raw approval token.
+-- $1 = HMAC digest of the raw approval token.
 SELECT id, request_id, token_digest, audience,
        bound_executor_id, request_fingerprint,
        status, not_before, expires_at
 FROM approval_tokens
 WHERE token_digest = $1
 FOR UPDATE;
--- Nếu không có row: DENY + ROLLBACK.
+-- If no row: DENY + ROLLBACK.
 
--- $2 = request ID từ token row đã xác thực.
+-- $2 = request ID from verified token row.
 SELECT id, tenant_id, action, target_user_id,
        target_role, request_fingerprint, requested_by,
        expected_membership_version, policy_version,
@@ -1015,25 +1015,25 @@ SELECT id, tenant_id, action, target_user_id,
 FROM approval_requests
 WHERE id = $2
 FOR UPDATE;
--- Nếu missing hoặc state không là APPROVED: ROLLBACK.
+-- If missing or status is not APPROVED: ROLLBACK.
 
--- $3 = trusted tenant, $4 = target ID từ request record.
+-- $3 = trusted tenant, $4 = target ID from request record.
 SELECT tenant_id, user_id, status, version
 FROM tenant_memberships
 WHERE tenant_id = $3 AND user_id = $4
 FOR UPDATE;
 
--- Sau khi kiểm policy, dùng guarded role grant,
--- consume token và update request status trong transaction.
+-- After checking policy, run guarded role grant,
+-- consume token, and update request status in transaction.
 ~~~
 
-**Lock ordering phải nhất quán giữa execute, revoke, cancel, reissue và admin change flows**. Ví dụ trên khóa token → approval → membership. Nếu một endpoint revoke làm ngược lại, có thể dẫn đến deadlock; thiết kế cùng thứ tự hoặc có retry safe/idempotent.
+**Lock ordering must be consistent across execute, revoke, cancel, reissue, and admin change flows.** The example above locks token → approval → membership. If a revoke endpoint locks in reverse order, deadlocks can occur; enforce identical ordering or safe/idempotent retries.
 
-**Không có transaction SQL nào tự khóa authorization facts tại service khác.** Nếu reviewer grants, tenant membership hoặc PAP nằm ở hệ thống riêng, cần consistency/revision contract, snapshot được chứng minh, remote decision với validity window và phối hợp phù hợp. Không tuyên bố đã hết TOCTOU chỉ nhờ `FOR UPDATE`.
+**No SQL transaction locks authorization facts residing in another service.** If reviewer grants, tenant memberships, or PAP live in separate systems, you need consistency/revision contracts, attested snapshots, remote decisions with validity windows, and appropriate coordination. Never claim TOCTOU is solved solely via `FOR UPDATE`.
 
-## 24. PostgreSQL: guarded role grant + consume trong một transaction
+## 24. PostgreSQL: guarded role grant + consume in one transaction
 
-Sau khi đã lock và tái kiểm toàn bộ conditions, ứng dụng chỉ dùng **server-approved values**:
+After locking and re-checking all conditions, the application uses **only server-approved values**:
 
 ~~~sql
 -- $3 = tenantId, $4 = targetUserId,
@@ -1045,21 +1045,21 @@ WHERE tenant_id = $3
   AND status = 'ACTIVE'
   AND version = $5
 RETURNING tenant_id, user_id, version;
--- Nếu 0 rows => ROLLBACK (stale/change conflict).
+-- If 0 rows => ROLLBACK (stale/change conflict).
 
 -- $6 = authenticated executorId
 -- $7 = approvalRequestId
--- $8 = "billing_admin" lấy từ approved request record.
+-- $8 = "billing_admin" taken from approved request record.
 INSERT INTO tenant_role_grants (
   tenant_id, user_id, role, granted_by, request_id
 )
 VALUES ($3, $4, $8, $6, $7)
 ON CONFLICT DO NOTHING
 RETURNING tenant_id, user_id, role;
--- Nếu 0 rows => xử lý conflict/idempotent outcome
--- theo contract; không tiếp tục commit một role grant giả.
+-- If 0 rows => handle conflict/idempotent outcome
+-- per contract; never commit a fake role grant.
 
--- $9 = token ID đã khóa.
+-- $9 = locked token ID.
 UPDATE approval_tokens
 SET status = 'CONSUMED',
     consumed_at = clock_timestamp()
@@ -1068,7 +1068,7 @@ WHERE id = $9
   AND not_before <= clock_timestamp()
   AND expires_at > clock_timestamp()
 RETURNING id;
--- Nếu 0 rows => ROLLBACK toàn bộ.
+-- If 0 rows => ROLLBACK entire transaction.
 
 UPDATE approval_requests
 SET status = 'EXECUTED',
@@ -1077,28 +1077,28 @@ WHERE id = $7
   AND status = 'APPROVED'
   AND expires_at > clock_timestamp()
 RETURNING id;
--- Nếu 0 rows => ROLLBACK.
+-- If 0 rows => ROLLBACK.
 
--- Ghi audit/outbox theo kết quả thực trong transaction.
+-- Write audit/outbox reflecting actual outcome inside transaction.
 COMMIT;
 ~~~
 
-Các SQL statements này **là mẫu nghiệp vụ ghép bằng transaction**, không phải script tự chạy với placeholders `$1...$9`. Ứng dụng phải kiểm row count/`RETURNING` từng bước và ROLLBACK nếu có bước không đạt, trước khi báo APPLIED.
+These SQL statements **illustrate business operations combined in a transaction**, not a standalone runnable script with `$1...$9` placeholders. The application must verify row counts/`RETURNING` at each step and ROLLBACK if any fails before reporting APPLIED.
 
-**Bắt buộc kiểm trước hoặc trong giao dịch:** Scope/actor/SoD/quorum, exact action/tenant/resource/role/fingerprint, audience, current policy, consent/approval eligibility. Chỉ chạy SQL trên mà không có PDP vẫn chưa an toàn.
+**Must verify before or inside the transaction:** scope/actor/SoD/quorum, exact action/tenant/resource/role/fingerprint, audience, current policy, and consent/approval eligibility. Running the SQL above without a PDP remains insecure.
 
-### Chống tiêu thụ sai thời điểm
+### Preventing untimely consumption
 
-- Nếu consume token **commit trước** mutation, token có thể mất nhưng role chưa được cấp.
-- Nếu mutation **commit trước** consume, retry có thể cấp role hoặc gây side effect lần hai.
-- Nếu token được consume nhưng transaction rollback, trạng thái token cũng phải rollback.
-- Nếu DB commit thành công nhưng response timeout, dùng idempotency record để trả kết quả, không redeem lần nữa.
+- If token consumption **commits before** the mutation, the token can be lost while the role remains ungranted.
+- If the mutation **commits before** consumption, retries can grant the role or trigger side effects twice.
+- If the token is consumed yet the transaction rolls back, token status must roll back too.
+- If DB commit succeeds yet the response times out, use the idempotency record to return the outcome rather than redeeming again.
 
-Đối với stateful DB role grant, cùng một database transaction có thể bao phủ mutation/consume/outbox. Với payment gateway hay secret manager ngoài DB, cần thiết kế distributed workflow riêng.
+For stateful DB role grants, one database transaction can cover mutation/consumption/outbox. For external payment gateways or secret managers, design dedicated distributed workflows.
 
-## 25. TypeScript: một endpoint redeem với giao dịch
+## 25. TypeScript: a transactional redemption endpoint
 
-Pseudocode minh họa liên kết PEP, PDP và repository:
+Pseudocode illustrating PEP, PDP, and repository integration:
 
 ~~~ts
 async function redeemRoleGrant(
@@ -1107,12 +1107,12 @@ async function redeemRoleGrant(
   command: RoleGrantCommand,
   idempotencyKey: string
 ): Promise<{ outcome: "APPLIED" }> {
-  // Trước transaction: validate DTO, executor session,
-  // CSRF nếu dùng cookie, rate limits, action và tenant.
+  // Pre-transaction: validate DTO, executor session,
+  // CSRF if cookie-based, rate limits, action, and tenant.
   const fingerprint = hashSha256(canonicalRoleGrant(command));
 
   return db.transaction(async (tx) => {
-    // Token registry có thể lưu nhiều HMAC key versions.
+    // Token registry may store multiple HMAC key versions.
     const token = await tx.tokens.findByOpaqueTokenForUpdate(
       rawApprovalToken, approvalKeyRing
     );
@@ -1128,8 +1128,8 @@ async function redeemRoleGrant(
     );
     if (!target) throw new ResourceConflict();
 
-    // Tất cả facts phải có provenance đáng tin, ràng đúng
-    // actor/tenant/request/target và revision.
+    // All facts must carry trusted provenance, bound to exact
+    // actor/tenant/request/target and revision.
     const ctx = await loadVerifiedExecutionContext({
       tx,
       actor: authenticatedExecutor,
@@ -1187,81 +1187,81 @@ async function redeemRoleGrant(
 }
 ~~~
 
-**Pseudocode về contract:** `findByOpaqueTokenForUpdate` cần thực hiện keyed digest lookup đúng key version; repository có transaction connection thống nhất. Error/abort phải rollback. `ctx.nowMs` từ trusted clock có thể cần recheck sát commit; `PERMIT` từ remote PDP phải có consistency phù hợp và không được sử dụng quá hạn.
+**Contract pseudocode:** `findByOpaqueTokenForUpdate` must perform keyed digest lookup for the matching key version; the repository shares a unified transaction connection. Errors/aborts must roll back. `ctx.nowMs` from a trusted clock may need re-checking close to commit; `PERMIT` from a remote PDP requires suitable consistency and must never be used past expiry.
 
-`APPLIED` chỉ được trả sau transaction commit. Nếu HTTP request bị timeout sau commit, query idempotent outcome theo executor/tenant/fingerprint, **không gọi lại mutation với token CONSUMED**.
+`APPLIED` is returned only after transaction commit. If the HTTP request times out post-commit, query the idempotent outcome by executor/tenant/fingerprint—**never retry the mutation with a `CONSUMED` token**.
 
-## 26. One-time use khác idempotency
+## 26. Single-use vs. idempotency
 
-Một client nhấn Apply hai lần hoặc retry khi mạng lỗi. Cần tách:
+A client clicks Apply twice or retries during network errors. Separate:
 
-| Cơ chế | Mục tiêu | Điều không bảo đảm |
+| Mechanism | Goal | What it does NOT guarantee |
 |---|---|---|
-| One-time approval token | Một proof không cho phép hai executions | Không tự xác minh người thực thi |
-| Idempotency key | Retry cùng command không tạo side effect lặp | Không phải authorization grant |
-| Resource version | Ngăn ghi stale object | Không chứng minh approver đã duyệt |
-| Transaction + locks | Đồng bộ token consume và mutation | Không khóa quyền ở service khác |
-| Outbox | Phát event sau commit đáng tin | Không thay permission của consumers |
+| One-time approval token | One proof cannot authorize two executions | Does not verify the executor |
+| Idempotency key | Retries of the same command avoid duplicate side effects | Is not an authorization grant |
+| Resource version | Prevents writing stale objects | Does not prove an approver approved |
+| Transactions + locks | Synchronizes token consumption and mutation | Does not lock permissions in other services |
+| Outbox | Reliably emits events post-commit | Does not replace consumer permissions |
 
-Một idempotency key cần bind:
+An idempotency key should bind:
 
 ~~~text
 authenticated executor / service principal
 tenant ID
 business action
 canonical command fingerprint
-approval request ID và token ID
+approval request ID and token ID
 idempotency key
 previously committed outcome
 ~~~
 
-Nếu cùng key nhưng actor, tenant, target hoặc payload khác, không cho đọc kết quả cũ hay coi là một request hợp lệ.
+If the same key arrives with a different actor, tenant, target, or payload, disallow reading prior outcomes or treating it as valid.
 
-### Hai requests chạy cùng lúc
+### Two concurrent requests
 
 ~~~text
 Transaction A locks token at42.
-Transaction B waits for same token.
-A validates, grants role, consumes token, COMMIT.
+Transaction B waits on same token.
+A validates, grants role, consumes token, COMMITs.
 B resumes, sees CONSUMED -> DENY
-  hoặc lấy recorded idempotent result nếu same actor/command.
+  or returns recorded idempotent result if same actor/command.
 ~~~
 
-Không “hồi sinh” token chỉ để request B không bị lỗi UI. Một token raw bị đánh cắp không thể trở thành quyền bằng cách gửi cùng idempotency key.
+Never "resurrect" a token merely to spare request B a UI error. A stolen raw token must not become valid permission simply by submitting the same idempotency key.
 
-## 27. Thu hồi, hết hạn và thay đổi policy
+## 27. Revocation, expiration, and policy changes
 
-Một approval có thể mất hiệu lực khi:
+An approval can become invalid when:
 
-- Requester hủy request trước execute.
-- Reviewer rút lại decision hoặc quorum không còn hợp lệ theo policy.
-- Token bị nghi ngờ lộ, issuer/key bị compromise.
-- Target user bị removed/suspended hoặc đổi tenant.
-- Resource version/state khác lúc duyệt.
-- Executor bị revoke role/tenant membership hoặc session assurance hết hạn.
-- PAP thay policy từ `role-grant-v4` sang phiên bản không còn chấp nhận proof cũ.
-- Token đã được consume hoặc hết hạn.
+- The requester cancels the request before execution.
+- A reviewer withdraws a decision or quorum becomes invalid under policy.
+- The token is suspected leaked, or the issuer/key is compromised.
+- The target user is removed/suspended or switches tenants.
+- Resource version/state differs from approval time.
+- The executor loses the role/tenant membership or session assurance expires.
+- PAP updates policy from `role-grant-v4` to a version rejecting old proofs.
+- The token has already been consumed or expired.
 
-Ở API execute, phải kiểm current state/permission và **trạng thái revocation trong registry**. Signed token còn signature hợp lệ không có nghĩa vẫn được phép.
+At the execute API, verify current state/permissions and **revocation status in the registry**. A signed token with a valid signature does not mean it remains permitted.
 
-### Revocation và cache
+### Revocation and caching
 
-Một cache `approval:ar42=APPROVED` sống 30 phút có thể làm token bị revoke vẫn được áp dụng. Hãy dùng state/revision có invalidation hoặc lookup gần commit, nhất là privileged grants. Không hứa revoke “ngay lập tức” nếu caches, queue, replicas hay worker vẫn có thể dùng bản cũ; đặt SLA có thể kiểm thử và ưu tiên fail closed.
+A cache entry `approval:ar42=APPROVED` with a 30-minute TTL can allow a revoked token to execute. Use state/revisions with invalidation or near-commit lookups, especially for privileged grants. Never promise "instant" revocation if caches, queues, replicas, or workers can observe stale copies; set a testable SLA and prefer failing closed.
 
-### Reissue token
+### Reissuing tokens
 
-Nếu token hết hạn mà action chưa thực thi, việc cấp token mới phải có rule:
+If a token expires before the action executes, reissuing a new token must follow rules:
 
-1. Approval record vẫn hợp lệ, không revoked/expired.
-2. Command fingerprint, tenant, target, role và version còn khớp.
-3. Reviewer/quorum/assurance còn đủ theo semantics.
-4. Token cũ bị revoke/expire theo single-active-proof rule.
-5. Mint token mới với TTL hẹp và audit reason, không client tự gia hạn.
-6. Nếu resource thay đổi đáng kể, **bắt buộc request/reapproval mới**.
+1. The approval record remains valid, unrevoked, unexpired.
+2. Command fingerprint, tenant, target, role, and version still match.
+3. Reviewer/quorum/assurance remain sufficient per semantics.
+4. Old tokens are revoked/expired under the single-active-proof rule.
+5. Mint the new token with a narrow TTL and audit reason; never let clients extend TTL themselves.
+6. If the resource changed materially, **mandate a new request/re-approval**.
 
-## 28. Async worker và service-to-service execution
+## 28. Async workers and service-to-service execution
 
-Một workflow có thể không apply ngay:
+A workflow might not apply immediately:
 
 ~~~text
 Human requester -> approval-service: request
@@ -1270,7 +1270,7 @@ approval-service -> queue: apply approved role grant
 iam-worker      -> tenant-iam-api: execute
 ~~~
 
-**Không để queue message trở thành approval token giả**:
+**Never let queue messages turn into fake approval tokens**:
 
 ~~~json
 {
@@ -1284,76 +1284,76 @@ iam-worker      -> tenant-iam-api: execute
 }
 ~~~
 
-Đây chỉ là message minh họa; worker phải xác minh producer/job provenance và được cấp một authorization artifact có đúng scope hoặc lookup approval record tin cậy. Trường `producerService` do client điền không tạo identity.
+This is an illustrative message only; the worker must verify producer/job provenance and either receive a properly scoped authorization artifact or query the trusted approval record. A client-populated `producerService` field creates no identity.
 
-### Quyền của worker khác quyền user
+### Worker permissions differ from user permissions
 
-- Worker có workload identity riêng.
-- Target API xác minh worker mTLS/token audience và exact `tenant.role.grant.execute`.
-- Human approval phải nằm trong server authority/quorum record, không chỉ message payload.
-- Tenant, target, role, version lấy từ trusted request record, không tin message override.
-- Token/approval còn hiệu lực khi worker thực sự apply theo execution policy.
-- Queue retry có thể xử lý idempotently, không dùng một approval để mutate nhiều lần.
-- Sau revoke, dead-letter/retry queue không được “hồi sinh” quyền.
+- Workers hold distinct workload identities.
+- Target APIs verify worker mTLS/token audience and exact `tenant.role.grant.execute`.
+- Human approvals must reside in authoritative server/quorum records, not solely message payloads.
+- Tenant, target, role, and version come from the trusted request record; ignore message overrides.
+- Tokens/approvals must still be valid when the worker actually applies per execution policy.
+- Queue retries handle duplicates idempotently rather than mutating repeatedly from one approval.
+- After revocation, dead-letter/retry queues must never "resurrect" permissions.
 
-### Token có thể hết hạn trước khi worker chạy
+### Tokens can expire before a worker runs
 
-Nếu queue latency lâu hơn TTL 5 phút, không tạo bản copy raw bearer token dài hạn trong message để “chắc ăn”. Có thể dùng approval record + short-lived execution grant được cấp tại thời điểm worker bắt đầu theo policy; hoặc committed authorization artifact có semantics/TTL rõ. Không tự nới token lifetime theo thời gian queue.
+If queue latency exceeds a 5-minute TTL, never stash copies of long-lived raw bearer tokens inside messages "just in case." Use approval records + short-lived execution grants issued when the worker starts per policy, or committed authorization artifacts with explicit semantics/TTL. Never extend token lifetimes arbitrarily to match queue backlogs.
 
-## 29. Side effects ở hệ thống ngoài PostgreSQL
+## 29. Side effects in external systems outside PostgreSQL
 
-Role grant trong cùng DB có thể commit cùng tiêu thụ token. Nhưng các thao tác như:
+Role grants in the same DB can commit alongside token consumption. However, operations such as:
 
-- Refund qua payment gateway.
-- Xóa tài nguyên ở cloud provider.
-- Rotate key trong external KMS.
-- Xuất dữ liệu ra object storage.
-- Gửi email/notification hoặc cập nhật ReBAC graph từ xa.
+- Refunds via a payment gateway.
+- Deleting resources in a cloud provider.
+- Rotating keys in an external KMS.
+- Exporting data to object storage.
+- Sending emails/notifications or updating remote ReBAC graphs.
 
-**không nằm tự động trong PostgreSQL transaction**.
+**do not automatically participate in PostgreSQL transactions.**
 
-### Mô hình operation state
+### Operation state model
 
 ~~~text
 APPROVED
   -> EXECUTION_RESERVED (proof consumed/claimed atomically)
   -> EXTERNAL_REQUEST_SENT
   -> VERIFIED_SUCCESS / VERIFIED_FAILURE / UNKNOWN
-  -> COMPLETED hoặc COMPENSATION_REQUIRED
+  -> COMPLETED or COMPENSATION_REQUIRED
 ~~~
 
-Với external action, cần chọn một **commit/claim point** có durable state, idempotency key gắn approval/action/fingerprint, request có provenance, reconciliation khi network timeout và kiểm được outcome trước khi retry. Không gọi refund hai lần chỉ vì trạng thái đầu tiên là `UNKNOWN`.
+For external actions, pick a **commit/claim point** with durable state, an idempotency key bound to approval/action/fingerprint, authenticated request provenance, reconciliation on network timeouts, and outcome checks before retrying. Never issue a refund twice simply because the first attempt sits in `UNKNOWN`.
 
-**Không hứa exactly-once end-to-end nếu external provider không hỗ trợ hoặc hệ thống chưa có protocol bảo đảm.** Một approval token phải được tiêu thụ để **không mở thêm quyền tái thực thi**, còn workflow/saga/outbox đảm nhận việc tiếp tục/khôi phục an toàn khi operation đang dở.
+**Never promise end-to-end exactly-once if external providers do not support it or the system lacks a guaranteeing protocol.** An approval token must be consumed to **grant no further re-execution authority**, while workflows/sagas/outboxes manage safe continuation or recovery for in-flight operations.
 
-## 30. Least privilege, lỗi policy và blast radius
+## 30. Least privilege, policy failures, and blast radius
 
-Kể cả approval token hợp lệ, hành động vẫn cần:
+Even with a valid approval token, the action still requires:
 
-- Action/function permission của executor hoặc service.
-- Tenant membership, object-level grant/ACL, eligible target.
-- Field-level authorization với các trường thay đổi.
-- Resource state và role/version constraints.
-- SoD/step-up/approval quorum theo chính sách rủi ro.
-- Rate limit, quota, cảnh báo số lần approve/redeem thất bại.
-- Giới hạn phạm vi token theo một resource/mutation và TTL ngắn.
-- Audit và phát hiện bất thường trên issuer/reviewer/executor.
+- Action/function permission of the executor or service.
+- Tenant membership, object-level grants/ACLs, eligible target.
+- Field-level authorization for modified fields.
+- Resource state and role/version constraints.
+- SoD/step-up/approval quorum per risk policy.
+- Rate limits, quotas, and alerts on failed approve/redeem attempts.
+- Scoping tokens to a single resource/mutation with a short TTL.
+- Auditing and anomaly detection across issuers, reviewers, and executors.
 
-Nếu PDP/PIP/token registry không có dữ kiện hoặc timeout, **DENY/ERROR/RETRYABLE** theo contract, không tự dùng cached PERMIT hoặc `isAdmin=true` để bypass.
+If the PDP/PIP/token registry lacks facts or times out, return **DENY/ERROR/RETRYABLE** per contract; never fall back to cached PERMITs or `isAdmin=true` bypasses.
 
-Một token bị lộ nhưng ràng `executor=u20` và `aud=tenant-iam-api` có blast radius thấp hơn token wildcard. Tuy nhiên account u20 bị xâm nhập vẫn có thể lợi dụng nó; cần session assurance, revoke, monitoring và one-time state.
+A leaked token bound to `executor=u20` and `aud=tenant-iam-api` has a smaller blast radius than a wildcard token. Still, a compromised `u20` account could abuse it; maintain session assurance, revocation, monitoring, and single-use state.
 
-## 31. Audit: decision, token lifecycle và enforcement outcome
+## 31. Auditing: decisions, token lifecycle, and enforcement outcomes
 
-Một approval workflow có ít nhất ba loại quyết định:
+An approval workflow has at least three decision types:
 
-1. **Requester authorization:** Có được tạo yêu cầu này?
-2. **Reviewer authorization/approval:** Ai được duyệt nội dung này, bằng assurance nào?
-3. **Executor authorization/enforcement:** Ai được thực thi, token nào được kiểm, dữ liệu đã commit hay chưa?
+1. **Requester authorization:** Permitted to create this request?
+2. **Reviewer authorization/approval:** Who approved this content, and with what assurance?
+3. **Executor authorization/enforcement:** Who executed, which token was verified, and did data commit?
 
-Không nên chỉ log “Approved” mà không biết approval được dùng để làm gì.
+Never log only "Approved" without knowing what the approval authorized.
 
-### Audit event cho approval decision
+### Audit event for approval decision
 
 ~~~json
 {
@@ -1373,7 +1373,7 @@ Không nên chỉ log “Approved” mà không biết approval được dùng �
 }
 ~~~
 
-### Audit event khi redemption
+### Audit event at redemption
 
 ~~~json
 {
@@ -1394,7 +1394,7 @@ Không nên chỉ log “Approved” mà không biết approval được dùng �
 }
 ~~~
 
-Nếu PDP PERMIT nhưng target version đổi hoặc transaction rollback:
+If PDP returns PERMIT yet target version changed or transaction rolled back:
 
 ~~~json
 {
@@ -1408,168 +1408,168 @@ Nếu PDP PERMIT nhưng target version đổi hoặc transaction rollback:
 }
 ~~~
 
-**Không ghi `APPLIED` khi chỉ xác minh token thành công.** `PERMIT` không đồng nghĩa side effect đã commit; với external payment còn có `PENDING/UNKNOWN` và reconciliation.
+**Never record `APPLIED` simply because token verification succeeded.** `PERMIT` does not mean side effects committed; external payments also have `PENDING/UNKNOWN` and reconciliation states.
 
-### Những gì không nên log
+### What should not be logged
 
-- Raw approval token, bearer access token, session cookie, secret/OTP.
-- Full request body chứa thông tin thanh toán/PII nhạy cảm không cần thiết.
-- Private signing keys/HMAC key hoặc raw token digest nếu có thể bị lạm dụng.
-- Reviewer device/session secrets hay dữ liệu bên ngoài cần thiết tối thiểu.
-- Tài nguyên thuộc tenant khác trong error message hoặc query trace không được bảo vệ.
+- Raw approval tokens, bearer access tokens, session cookies, secrets/OTPs.
+- Full request bodies containing sensitive payment details/PII unnecessarily.
+- Private signing keys/HMAC keys or raw token digests if abusable.
+- Reviewer device/session secrets or unnecessary external data.
+- Resources belonging to other tenants in unprotected error messages or query traces.
 
-Log có actor IDs, role, request fingerprint và token ID cũng là thông tin nhạy cảm theo tenant; cần quyền đọc audit riêng, retention, integrity và monitoring.
+Logs containing actor IDs, roles, request fingerprints, and token IDs are also tenant-sensitive data requiring dedicated audit read permissions, retention, integrity, and monitoring.
 
-### Monitoring và điều tra
+### Monitoring and investigation
 
-Những dấu hiệu đáng cảnh báo:
+Signals worth alerting on:
 
-- Một executor liên tục thử token sai/đã consume/ngoài tenant.
-- Nhiều token mint từ cùng approval khi policy chỉ cho một active token.
-- Một requester tự approve hoặc hai approvals từ cùng actor với hai roles.
-- Token có `aud` sai hoặc request fingerprint mismatch.
-- Chứng chỉ/service identity của issuer bất thường.
-- Quorum bị thay đổi, reviewer role bị revoke gần thời điểm execute.
-- Lượng role grants, refunds hoặc exports tăng đột biến.
-- Redemption thành công nhưng downstream outcome UNKNOWN kéo dài.
-- Policy engine không sẵn sàng dẫn tới fallback suspicious.
-- Thời gian giữa issue và redeem khác thường, requests từ IP/device rủi ro.
+- An executor repeatedly trying wrong/consumed/cross-tenant tokens.
+- Multiple tokens minted for the same approval when policy allows only one active token.
+- A requester self-approving or two approvals from the same actor under two roles.
+- Tokens with wrong `aud` or mismatched request fingerprints.
+- Unusual issuer certificates/service identities.
+- Quorum edits or reviewer roles revoked right before execution.
+- Spikes in role grants, refunds, or exports.
+- Successful redemptions with prolonged `UNKNOWN` downstream outcomes.
+- Policy engine outages leading to suspicious fallbacks.
+- Unusual issue-to-redeem timing or requests from risky IPs/devices.
 
-## 32. Kịch bản tấn công và phòng vệ
+## 32. Attack scenarios and defenses
 
-### A. Client tự khai approved=true
+### A. Client self-declares approved=true
 
 ~~~json
 {"targetUserId":"u30","role":"billing_admin","approved":true}
 ~~~
 
-**Lỗi:** Backend tin field client, không kiểm approval record.  
-**Phòng vệ:** Ignore/reject unsupported fields, lookup approved request + proof, thực thi server-side PDP.
+**Flaw:** Backend trusts client fields without checking approval records.  
+**Defense:** Ignore/reject unsupported fields, look up approved request + proof, run server-side PDP.
 
-### B. Token role thấp dùng cho role cao
+### B. Token for low role used for high role
 
-Token đã approve `role=billing_admin` nhưng client đổi thành `role=owner`. **Phòng vệ:** Fingerprint trên canonical action, role validation, exact parameter comparison và guarded DB write.
+Token approved `role=billing_admin` yet client changes to `role=owner`. **Defense:** Fingerprint over canonical action, role validation, exact parameter matching, and guarded DB writes.
 
-### C. Dùng token t1 để grant role t2
+### C. Using t1 token to grant role in t2
 
-Attacker đổi URL `/tenants/t2` trong khi token có `tenant=t1`. **Phòng vệ:** Verify actor tenant, token/request tenant, resource tenant và data-layer scope khớp nhau.
+Attacker swaps URL to `/tenants/t2` while token carries `tenant=t1`. **Defense:** Verify actor tenant, token/request tenant, resource tenant, and data-layer scope all match.
 
-### D. Tự duyệt bằng impersonation
+### D. Self-approval via impersonation
 
-Requester `u17` dùng support impersonation như reviewer `u18`. **Phòng vệ:** Giữ cả authenticated actor thật và effective user; SoD/quorum kiểm true human identity và support mode restrictions.
+Requester `u17` uses support impersonation as reviewer `u18`. **Defense:** Track both real authenticated actor and effective user; SoD/quorum evaluate true human identity and support-mode restrictions.
 
-### E. Phê duyệt với màn hình cũ
+### E. Approving from a stale screen
 
-Reviewer duyệt request v1. Requester đổi target/amount/role v2 sau đó executor dùng proof v1. **Phòng vệ:** Immutable request/fingerprint, expectedVersion, stale UI detection và reapproval khi đổi nội dung.
+Reviewer approves request v1. Requester changes target/amount/role to v2, then executor presents proof v1. **Defense:** Immutable requests/fingerprints, `expectedVersion`, stale UI detection, and re-approval on content edits.
 
-### F. Replay token do hai request song song
+### F. Token replay via two parallel requests
 
-Hai requests cùng đọc `ISSUED` rồi thực thi hai lần. **Phòng vệ:** Row locks/conditional consume và mutation cùng transaction, unique constraints, idempotency.
+Two requests both read `ISSUED` and execute twice. **Defense:** Row locks/conditional consumption and mutation in the same transaction, unique constraints, and idempotency.
 
-### G. Email link bị quét thành approval
+### G. Email link scanned into approval
 
-Scanner tự mở GET link và server ghi APPROVED. **Phòng vệ:** GET chỉ đọc, reviewer authenticate + POST explicit decision + CSRF + MFA/SoD.
+A mail scanner opens a GET link and the server marks `APPROVED`. **Defense:** GET is read-only; reviewer must authenticate + POST explicit decision + CSRF + MFA/SoD.
 
-### H. Ký token nhưng không lưu consume state
+### H. Signed token without storing consumed state
 
-Server chỉ verify JWT signature và expiry, cho phép replay trong 5 phút. **Phòng vệ:** Registry `jti`/digest, atomic consume và server-side revoke.
+Server verifies only JWT signature and expiry, allowing replay for 5 minutes. **Defense:** `jti`/digest registry, atomic consumption, and server-side revocation.
 
-### I. Token bị đánh cắp qua URL/log
+### I. Token stolen from URL/logs
 
-Raw approval token nằm trong access log; người khác dùng ngay trước executor. **Phòng vệ:** Không gửi token qua query URL, redact logs, bound executor/audience/session, TTL ngắn và one-time registry.
+Raw approval token lands in access logs; someone else uses it before the executor. **Defense:** Never pass tokens in query URLs, redact logs, bind executor/audience/session, short TTLs, and single-use registries.
 
-### J. Quorum đếm trùng một người
+### J. Quorum double-counts one person
 
-Reviewer `u18` giữ cả security và tenant-owner roles, backend đếm hai phê duyệt. **Phòng vệ:** Distinct human identities, role independence và policy review.
+Reviewer `u18` holds both security and tenant-owner roles; backend counts two approvals. **Defense:** Distinct human identities, role independence, and policy review.
 
-### K. Token đúng nhưng target thay đổi
+### K. Valid token yet target changed
 
-Membership version `u30` tăng từ 7 lên 8, approval dựa trên trạng thái cũ. **Phòng vệ:** Check expectedVersion, conditional update, CONFLICT/reapproval.
+`u30`'s membership version increments from 7 to 8; approval relied on stale state. **Defense:** Verify `expectedVersion`, conditional updates, CONFLICT/re-approval.
 
-### L. Dùng approval cũ sau revoke
+### L. Using old approval after revocation
 
-Quyền reviewer hoặc token bị revoke nhưng cache APPROVED còn sống. **Phòng vệ:** Registry/current policy/revision checks, invalidation và fail closed gần commit.
+Reviewer permissions or token revoked while an `APPROVED` cache entry stays warm. **Defense:** Registry/current policy/revision checks, invalidation, and fail-closed checks near commit.
 
-### M. Worker giả tạo job có approvalId
+### M. Forged worker job carrying approvalId
 
-Một queue message chứa `approvalRequestId=ar42` nhưng do producer không được tin cậy gửi; worker dùng root credential để grant role. **Phòng vệ:** Trusted producer, workload identity, job provenance, action/resource binding và target PEP.
+A queue message carrying `approvalRequestId=ar42` comes from an untrusted producer; the worker uses root credentials to grant the role. **Defense:** Trusted producers, workload identities, job provenance, action/resource bindings, and target PEPs.
 
-### N. Approval token đổi sang access token
+### N. Swapping an access token for an approval token
 
-API execute chấp nhận bất kỳ JWT signed bởi issuer, không kiểm `aud`/`token_use`; attacker gửi user access token. **Phòng vệ:** Strict token type/audience, không dùng generic “valid signature ⇒ allow”.
+Execute API accepts any JWT signed by the issuer without checking `aud`/`token_use`; attacker submits a user access token. **Defense:** Strict token type/audience validation; never accept "valid signature ⇒ allow."
 
-### O. Thất bại bên payment provider nhưng token đã consumed
+### O. Payment provider failure after token consumed
 
-Service gửi refund rồi timeout, client retry bằng proof cũ; nếu tạo refund mới sẽ nhân đôi. **Phòng vệ:** Durable execution state, provider idempotency, reconcile UNKNOWN, không mint token thay thế để retry mù quáng.
+Service sends a refund and times out; client retries with old proof; creating a new refund would double-refund. **Defense:** Durable execution state, provider idempotency, reconcile `UNKNOWN`, never mint replacement tokens for blind retries.
 
-### P. Brute-force hoặc existence oracle
+### P. Brute-force or existence oracle
 
-API trả “token hợp lệ cho tenant t2 nhưng đã dùng” hoặc “user u30 chưa có role” cho unauthenticated caller. **Phòng vệ:** Authenticate trước, rate limit, generic public errors, constant-time crypto comparison phù hợp và không tiết lộ metadata token/resource ngoài scope.
+API returns "token valid for tenant t2 but already used" or "user u30 lacks role" to unauthenticated callers. **Defense:** Authenticate first, rate limit, generic public errors, appropriate constant-time crypto comparisons, and never leak out-of-scope token/resource metadata.
 
-## 33. Ma trận kiểm thử Approval token
+## 33. Approval token test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Requester authenticated có exact request permission | Có thể tạo PENDING |
-| Requester không có permission | DENY, không tạo approval |
-| User chưa authenticated tạo request | DENY |
-| Client gửi `approved=true` | Không tạo approval |
-| Requester tự approve | DENY |
-| Approver inactive hoặc thiếu role | DENY |
-| Approver có role t1 nhưng duyệt request t2 | DENY |
-| Reviewer không có MFA/step-up bắt buộc | Không approve |
-| Same human xuất hiện hai lần trong quorum | Không tính hai phiếu |
-| Một decision thuộc fingerprint cũ | Không tính quorum cho fingerprint mới |
-| Invitation GET tự đánh APPROVED | Không được |
-| Invitation link forward cho non-reviewer | Không cho approve |
-| Token phát từ request PENDING | DENY |
-| Token phát từ REJECTED/CANCELLED | DENY |
-| Token phát với thiếu quorum | DENY |
-| Raw token entropy thấp hoặc predictable | Security test fail |
-| Approval token xuất hiện trong URL/access log | Security test fail |
-| Signed proof sai signature/issuer | DENY |
-| Signed proof đúng signature nhưng sai audience | DENY |
-| Signed proof sai token class | DENY |
-| Token hết `exp` hoặc chưa `nbf` | DENY |
-| Token bị revoke nhưng chưa hết hạn | DENY |
-| Token đã CONSUMED | DENY/recorded-idempotent replay |
+| Authenticated requester has exact request permission | Can create `PENDING` |
+| Requester lacks permission | DENY, creates no approval |
+| Unauthenticated user creates request | DENY |
+| Client sends `approved=true` | Creates no approval |
+| Requester self-approves | DENY |
+| Inactive approver or missing role | DENY |
+| Approver has t1 role yet approves t2 request | DENY |
+| Reviewer lacks mandatory MFA/step-up | Cannot approve |
+| Same human appears twice in quorum | Never counts as two votes |
+| One decision belongs to old fingerprint | Excluded from quorum for new fingerprint |
+| Invitation GET auto-marks APPROVED | Disallowed |
+| Invitation link forwarded to non-reviewer | Cannot approve |
+| Token issued from PENDING request | DENY |
+| Token issued from REJECTED/CANCELLED | DENY |
+| Token issued with insufficient quorum | DENY |
+| Low-entropy or predictable raw token | Security test fails |
+| Approval token appears in URL/access logs | Security test fails |
+| Signed proof has wrong signature/issuer | DENY |
+| Signed proof valid signature yet wrong audience | DENY |
+| Signed proof wrong token class | DENY |
+| Token past `exp` or before `nbf` | DENY |
+| Revoked token not yet expired | DENY |
+| Already CONSUMED token | DENY/recorded-idempotent replay |
 | Token wrong tenant t2 | DENY |
 | Token wrong target user | DENY |
-| Token role khác approved role | DENY |
-| Token action khác approved action | DENY |
-| Token fingerprint không khớp command | DENY |
-| Token bound executor u20 nhưng actor u17 redeem | DENY |
-| Executor thiếu `tenant.role.grant.execute` | DENY |
-| Executor đúng role nhưng tenant membership inactive | DENY |
-| Target member không còn eligible | DENY |
-| Target membership version đã đổi | CONFLICT, không role grant |
-| Token đúng nhưng role grant policy v5 đổi | Revalidate/reapproval theo policy |
-| Token đúng nhưng reviewer/quorum bị revoke | Theo temporal policy, không fail-open |
-| Token approve self-grant bị cấm | DENY |
-| Token dùng để sửa hai resources | Không được nếu one-mutation |
-| Two concurrent redemptions một token | Tối đa một commit |
-| Insert role bị conflict | Không consume giả nếu transaction rollback |
-| DB UPDATE member trả 0 row | CONFLICT/NOT_APPLIED |
-| Consume token thất bại sau insert | Rollback role grant |
-| Audit PERMIT nhưng transaction rollback | Không ghi APPLIED |
-| HTTP timeout sau successful COMMIT | Idempotent query, không grant lại |
-| Retry same key nhưng khác actor/body | Không dùng lại kết quả/quyền |
-| Queue worker không có provenance | Fail closed |
-| Worker job chạy sau expiry/revoke | Không áp trái quyền |
-| Payment provider timeout/unknown outcome | Không refund lặp vô kiểm soát |
-| PDP/PIP/token registry timeout | Không fail-open |
-| Token status cache stale | Không vượt revoke consistency contract |
-| Debug/admin/legacy API bỏ redemption PEP | Test phát hiện |
-| Mass assignment `role=owner` qua endpoint grant | DENY |
-| Error response token ngoài scope tiết lộ metadata | Không leak |
-| Logging raw approval proof | Không chấp nhận |
+| Token role differs from approved role | DENY |
+| Token action differs from approved action | DENY |
+| Token fingerprint mismatches command | DENY |
+| Token bound to executor u20 yet actor u17 redeems | DENY |
+| Executor lacks `tenant.role.grant.execute` | DENY |
+| Executor right role yet inactive tenant membership | DENY |
+| Target member no longer eligible | DENY |
+| Target membership version changed | CONFLICT, no role grant |
+| Valid token yet role grant policy v5 changed | Revalidate/re-approve per policy |
+| Valid token yet reviewer/quorum revoked | Follows temporal policy, never fail-open |
+| Token approves prohibited self-grant | DENY |
+| Token used to modify two resources | Disallowed if one-mutation |
+| Two concurrent redemptions of one token | At most one commit |
+| Role insert hits conflict | Never falsely consume if transaction rolls back |
+| DB UPDATE member returns 0 rows | CONFLICT/NOT_APPLIED |
+| Token consumption fails after insert | Roll back role grant |
+| Audit PERMIT yet transaction rolls back | Never log `APPLIED` |
+| HTTP timeout after successful COMMIT | Idempotent query, never re-grant |
+| Retry same key yet different actor/body | Never reuse outcome/permissions |
+| Queue worker lacks provenance | Fail closed |
+| Worker job runs past expiry/revocation | No unauthorized apply |
+| Payment provider timeout/unknown outcome | Never refund repeatedly unchecked |
+| PDP/PIP/token registry timeout | Never fail-open |
+| Stale token status cache | Never breaches revocation consistency contract |
+| Debug/admin/legacy API omits redemption PEP | Caught by test |
+| Mass assignment `role=owner` on grant endpoint | DENY |
+| Error response leaks out-of-scope token metadata | No leaks |
+| Logging raw approval proof | Unacceptable |
 
-### Test cạnh tranh ở mức integration
+### Integration-level concurrency test
 
 Pseudocode:
 
 ~~~ts
-it("cùng approval token chỉ commit một role grant", async () => {
+it("the same approval token commits at most one role grant", async () => {
   const requestA = redeemAs("u20", "t1", token42, command42);
   const requestB = redeemAs("u20", "t1", token42, command42);
 
@@ -1590,17 +1590,17 @@ it("cùng approval token chỉ commit một role grant", async () => {
   expect(await countCommittedRoleGrantEffects("ar42")).toBe(1);
   expect(await loadTokenStatus("at42")).toBe("CONSUMED");
 
-  // Với idempotency, cả hai HTTP responses có thể thành công
-  // theo cách "same committed outcome"; vẫn chỉ có 1 DB effect.
+  // With idempotency, both HTTP responses might succeed
+  // with "same committed outcome"; still only 1 DB effect.
   expect(results).toHaveLength(2);
 });
 ~~~
 
-Trong bài test thật, **khởi tạo state chưa có grant**, dùng DB isolation/runtime roles thật, kiểm rows/outbox/audit, test một request bị hủy/rollback, chạy executor khác tenant và so sánh hành vi với token/key khác. Unit test PDP đơn lẻ không xác minh one-time semantics.
+In real tests, **seed state without the grant**, use real DB isolation/runtime roles, verify rows/outbox/audits, test a cancelled/rolled-back request, run an executor from another tenant, and compare behavior against different tokens/keys. Unit-testing the PDP alone does not verify single-use semantics.
 
-## 34. Bài tập thực hành Approval token
+## 34. Approval token practice exercise
 
-Sử dụng case `ar42`:
+Use case `ar42`:
 
 ~~~text
 tenant=t1
@@ -1618,145 +1618,141 @@ token at42 = ISSUED, bound to u20,
   audience=tenant-iam-api, expires in 5 minutes
 ~~~
 
-Giả định dữ liệu role, membership và approval đang hợp lệ, trừ khi câu hỏi nói khác.
+Assume roles, memberships, and approvals are valid unless stated otherwise in a question.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Approval token có thay thế access token của executor không?
-2. Vì sao `approved=true` trong JSON body không đủ?
-3. Có quyền request role grant thì tự có quyền approve không?
-4. `u17` có được tự duyệt request ar42 không?
-5. `u18` có quyền approve t1 thì được duyệt request t2 không?
-6. Tại sao phải bind token với `action`?
-7. Token approved `billing_admin` có cho cấp `owner` không?
-8. Token approved `u30` có cho cấp role cho `u40` không?
-9. Vì sao token cần bind tenant dù role name trùng nhau?
-10. `request_fingerprint` chứng minh điều gì và không chứng minh điều gì?
-11. Client đổi expectedMembershipVersion từ 7 sang 8 thì sao?
-12. Token chưa hết hạn nhưng request bị REVOKED thì sao?
-13. Token chưa hết hạn nhưng u20 bị mất quyền execute thì sao?
-14. Một signed JWT đúng chữ ký có chứng minh chưa được dùng không?
-15. `jti` trong JWT có tự chặn replay không?
-16. Vì sao cần token registry hoặc trạng thái consume?
-17. Nên lưu raw opaque token trong database không?
-18. Ngẫu nhiên 256-bit có vai trò gì trong bảo vệ token?
-19. Approval invitation link gửi qua email có nên tự approve khi GET không?
-20. Nếu link bị forward cho user khác, cần kiểm gì?
-21. MFA của reviewer có thay việc hiển thị đúng action/amount/target không?
-22. Nếu cần hai reviewer, hai role của cùng một người được đếm hai phiếu không?
-23. Nếu requester sửa amount sau approval, dùng proof cũ có được không?
-24. Dùng role grant API khác để né PEP là loại lỗi gì?
-25. Vì sao `SELECT token.status` rồi `UPDATE token.status` riêng giao dịch là race?
-26. Hai request cùng redeem token, kết quả commit tối đa là mấy lần?
-27. Nếu role grant commit thành công nhưng HTTP timeout, client phải làm gì?
-28. Idempotency key có được dùng như một capability token không?
-29. Nếu token CONSUMED mà transaction role grant đã rollback, có đúng không?
-30. Nếu DB `UPDATE ... RETURNING` trả 0 rows, audit outcome là gì?
-31. Nếu operation là refund qua external gateway, database transaction có bảo đảm exactly-once toàn hệ thống không?
-32. Có thể đưa raw approval token vào URL queue message để dễ debug không?
-33. Khi policy engine unavailable, có được bỏ qua approval cho admin không?
-34. Nếu reviewer bị revoke sau khi duyệt, approval cũ còn hiệu lực không?
-35. Nếu token hết hạn do queue chậm, worker có được tự tăng TTL không?
-36. Vì sao cần bảo vệ API xem approval status?
-37. SoD cần kiểm actor thật hay chỉ effective user khi impersonation?
-38. `EXECUTED` nghĩa là PDP PERMIT hay mutation đã commit?
-39. Một worker có root service credential và approval ID có tự đủ quyền không?
-40. Những field nào phải có trong audit khi một token được redeem?
+1. Does an approval token replace the executor's access token?
+2. Why is `approved=true` in a JSON body insufficient?
+3. Does permission to request a role grant automatically grant permission to approve it?
+4. May `u17` self-approve request ar42?
+5. If `u18` can approve in t1, may `u18` approve a request in t2?
+6. Why must tokens bind `action`?
+7. Does a token approved for `billing_admin` allow granting `owner`?
+8. Does a token approved for `u30` allow granting a role to `u40`?
+9. Why must tokens bind tenants even when role names match?
+10. What does `request_fingerprint` prove and what does it not prove?
+11. What happens if the client changes `expectedMembershipVersion` from 7 to 8?
+12. What if the token is unexpired yet the request is `REVOKED`?
+13. What if the token is unexpired yet u20 loses execute permission?
+14. Does a validly signed JWT prove it has not yet been used?
+15. Does `jti` inside a JWT prevent replay by itself?
+16. Why is a token registry or consumed state needed?
+17. Should raw opaque tokens be stored in the database?
+18. What role does 256-bit randomness play in protecting tokens?
+19. Should an email approval invitation link auto-approve on GET?
+20. If the link is forwarded to another user, what must be checked?
+21. Does reviewer MFA replace displaying the exact action/amount/target?
+22. If two reviewers are required, can two roles held by one person count as two votes?
+23. If the requester edits the amount after approval, may the old proof be reused?
+24. Calling an alternate role-grant API to dodge the PEP is what kind of bug?
+25. Why is `SELECT token.status` followed by `UPDATE token.status` in separate transactions a race?
+26. When two requests redeem the same token concurrently, at most how many commits may occur?
+27. If the role grant commits yet the HTTP call times out, what must the client do?
+28. May an idempotency key be used as a capability token?
+29. Is it acceptable if the token becomes `CONSUMED` while the role-grant transaction rolled back?
+30. If DB `UPDATE ... RETURNING` returns 0 rows, what should the audit outcome be?
+31. If the operation is a refund via an external gateway, does a database transaction guarantee system-wide exactly-once?
+32. May raw approval tokens be placed in queue message URLs for easier debugging?
+33. When the policy engine is unavailable, may approvals be skipped for admins?
+34. If the reviewer is revoked after approving, does the old approval remain valid?
+35. If a token expires due to slow queues, may the worker bump the TTL itself?
+36. Why must the API to view approval status be protected?
+37. Must SoD check the real actor or only the effective user under impersonation?
+38. Does `EXECUTED` mean PDP PERMIT or mutation committed?
+39. Is a worker with root service credentials and an approval ID automatically authorized?
+40. Which fields must appear in audits when a token is redeemed?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **Không**, executor vẫn cần authenticated identity và business permission.
-2. Client tự khai không có provenance từ approver/authorization service.
-3. Không, request/approve/execute là permissions độc lập.
-4. Không nếu SoD maker–checker bắt buộc.
-5. Không, tenant scope của reviewer là điều kiện.
-6. Để token không chuyển mục đích sang operation khác.
-7. Không, role phải khớp exact approved parameters.
-8. Không, resource/target phải khớp.
-9. Tenant isolation ngăn dùng bằng chứng t1 tác động t2.
-10. Chứng minh command khớp nội dung canonical, không chứng minh quyền actor hiện hành.
-11. Fingerprint/version mismatch, DENY hoặc CONFLICT/reapproval.
-12. DENY vì approval state không còn active.
-13. DENY; token không tự cấp quyền executor.
-14. Không, chữ ký chỉ chứng minh issuer/signature integrity.
-15. Không, cần registry/consume state.
-16. Để kiểm trạng thái REVOKED/CONSUMED và enforce one-time atomic.
-17. Nên lưu digest/keyed hash, trả raw token một lần, không log.
-18. Ngăn đoán/brute-force token trong threat model hợp lý.
-19. Không; GET chỉ hiển thị review, không đổi trạng thái.
-20. Authentication, reviewer role, SoD, tenant, assurance và TTL.
-21. Không; còn phải review/ràng exact canonical action.
-22. Không nếu policy yêu cầu distinct humans.
-23. Không; phải reapprove payload/fingerprint thay đổi.
-24. Authorization bypass qua entry point khác, có thể là BFLA/BOLA.
-25. Hai requests có thể cùng thấy ISSUED trước khi ai đó consume.
-26. **Tối đa một mutation commit** với one-time contract.
-27. Lấy outcome bằng authenticated idempotency lookup, không redeem lại tùy ý.
-28. Không, idempotency chỉ tránh duplicate effects.
-29. Không; token consumption và mutation cùng transaction phải rollback nhất quán.
-30. NOT_APPLIED/CONFLICT, affectedRows=0, không APPLIED giả.
-31. Không; cần durable state, external provider idempotency và reconciliation.
-32. Không; raw secrets qua URL/log/queue gây rủi ro leak.
-33. Không, fail closed.
-34. Phụ thuộc temporal policy được xác định; phải revalidate đúng semantics, không đoán.
-35. Không; reissue/reapproval phải qua policy và audit.
-36. Có thể tiết lộ target, reviewer, role, tenant và security metadata.
-37. Actor thật và delegation/impersonation mode; không chỉ effective user.
-38. `EXECUTED` chỉ khi action đã được áp dụng theo transaction/commit contract.
-39. Không, phải kiểm worker identity, action, proof scope, state, current policy.
-40. Token ID không secret, request ID, actor, tenant, action, resource, policy, decision, outcome, correlation và affectedRows, **không raw token**.
+1. **No**, the executor still needs authenticated identity and business permissions.
+2. Client-asserted fields lack provenance from an approver or authorization service.
+3. No, request/approve/execute are independent permissions.
+4. No, when maker–checker SoD is mandated.
+5. No, reviewer tenant scope is mandatory.
+6. So the token cannot be repurposed to another operation.
+7. No, the role must match exact approved parameters.
+8. No, resource/target must match.
+9. Tenant isolation blocks using t1 evidence to affect t2.
+10. Proves the command matches canonical content, not that the actor holds current permissions.
+11. Fingerprint/version mismatch → DENY or CONFLICT/re-approval.
+12. DENY because approval state is no longer active.
+13. DENY; tokens do not grant executor permissions.
+14. No, signatures prove only issuer/signature integrity.
+15. No, registry/consumed state is required.
+16. To check `REVOKED`/`CONSUMED` states and enforce atomic single-use.
+17. Store digests/keyed hashes, return raw token once, never log it.
+18. Prevents guessing/brute-forcing tokens under reasonable threat models.
+19. No; GET displays review only, never mutates state.
+20. Authentication, reviewer role, SoD, tenant, assurance, and TTL.
+21. No; must also review/bind the exact canonical action.
+22. No, when policy requires distinct humans.
+23. No; modified payloads/fingerprints require re-approval.
+24. Authorization bypass via alternate entry point, potentially BFLA/BOLA.
+25. Two requests can both read `ISSUED` before either consumes it.
+26. **At most one committed mutation** under single-use contracts.
+27. Retrieve outcome via authenticated idempotency lookup, never blindly re-redeem.
+28. No, idempotency only prevents duplicate effects.
+29. No; token consumption and mutation in the same transaction must roll back together.
+30. `NOT_APPLIED`/`CONFLICT`, `affectedRows=0`, never fake `APPLIED`.
+31. No; requires durable state, external provider idempotency, and reconciliation.
+32. No; raw secrets in URLs/logs/queues create leakage risks.
+33. No, fail closed.
+34. Depends on defined temporal policy; revalidate per exact semantics rather than guessing.
+35. No; reissue/re-approval must go through policy and auditing.
+36. It can reveal target, reviewer, role, tenant, and security metadata.
+37. Real actor and delegation/impersonation mode; never only effective user.
+38. `EXECUTED` only when the action applied per transaction/commit contract.
+39. No, must check worker identity, action, proof scope, state, and current policy.
+40. Non-secret token ID, request ID, actor, tenant, action, resource, policy, decision, outcome, correlation, and `affectedRows`—**never raw token**.
 
-## 35. Checklist triển khai Approval token
+## 35. Approval token implementation checklist
 
-- [ ] Phân loại action rủi ro cao theo impact/irreversibility; chỉ định action bắt buộc approval.
-- [ ] Tách `request`, `approve`, `execute`, `revoke` và `status.view` permissions.
-- [ ] Authenticate requester/reviewer/executor riêng; không tin body `approvedBy`/`approved`.
-- [ ] Định nghĩa SoD: requester–reviewer độc lập, target self-grant và conflicts.
-- [ ] Quorum có distinct human reviewers, đúng roles và same request fingerprint.
-- [ ] Step-up/MFA assurance cho reviewer/executor theo rủi ro và action.
-- [ ] UI review hiển thị chính xác tenant, target, action, role, amount/params và impact.
-- [ ] Approval request lưu immutable canonical domain parameters, fingerprint và version.
-- [ ] Thay đổi bất kỳ security-relevant field nào phải reapproval hoặc từ chối.
-- [ ] Token scope có issuer, audience, action, tenant, resource, parameters/fingerprint, TTL, token ID.
-- [ ] Token được bind với permitted executor/workload khi workflow yêu cầu.
-- [ ] Mint token chỉ sau khi APPROVED/quorum/SoD đạt; không từ PENDING/REJECTED.
-- [ ] Opaque token entropy cao từ CSPRNG; không dùng predictable IDs làm bearer proof.
-- [ ] Chỉ lưu digest/HMAC và key version khi dùng opaque token.
-- [ ] Signed token verify issuer, signature, algorithm/key, audience, purpose, exp/nbf và schema.
-- [ ] Signed-only JWT không bị coi là one-time; có registry/revocation/consume state.
-- [ ] Token được truyền bằng TLS POST body/header, không query URL/logs.
-- [ ] Không gửi raw approval tokens vào queue, analytics, traces hoặc notification.
-- [ ] Email invitation `GET` không tự approve; reviewer phải login + explicit POST.
-- [ ] CSRF protection áp dụng với session cookie và endpoints mutation.
-- [ ] Token lifecycle `ISSUED/CONSUMED/REVOKED/EXPIRED` rõ, không hồi sinh bằng retry.
-- [ ] Approval lifecycle `PENDING/APPROVED/REJECTED/REVOKED/EXECUTED/CONFLICT` rõ.
-- [ ] Executor hiện hành có đúng action/tenant/object permission, token không thay authz.
-- [ ] Business state, target eligibility, role-grant policy, actor/SoD được recheck khi execute.
-- [ ] Ràng approval với resource expectedVersion/revision và kiểm chống TOCTOU.
-- [ ] DB locks/guarded writes dùng thứ tự khóa nhất quán và transaction phù hợp.
-- [ ] One-time consumption và mutation commit cùng transaction nếu trong cùng DB.
-- [ ] Kiểm affectedRows/`RETURNING`; không báo APPLIED khi UPDATE/INSERT 0 rows.
-- [ ] Rollback không để token consumed/approval executed khi mutation chưa commit.
-- [ ] Unique constraints/idempotency ngăn double-submit, concurrent redemption và retry.
-- [ ] Idempotency result bind actor/tenant/action/fingerprint/token/request; không thành permission.
-- [ ] Async worker có workload identity, trusted job provenance và permission ở target.
-- [ ] Worker execution recheck approval hoặc dùng committed artifact có semantics rõ.
-- [ ] External payment/KMS/storage operations dùng durable state, idempotency, outbox/reconciliation.
-- [ ] Approval/token revoke, policy changes, role removal và key compromise có SLA rõ.
-- [ ] Permission/token caches có invalidation/revision, không dùng cached ALLOW vô hạn.
-- [ ] PDP/PIP/registry lỗi phải fail closed; không skip approval cho internal/admin.
-- [ ] Audit lưu requester, reviewer, executor, tenant, action, resource, policy, decision và actual outcome.
-- [ ] Không ghi raw token, secrets, auth headers hoặc dữ liệu nhạy cảm vào audit/logs.
-- [ ] Monitoring phát hiện token theft/replay, quorum anomalies, role grant spikes, wrong audience.
-- [ ] Test self-approval, cross-tenant BOLA, wrong action/resource/role/fingerprint/expiry/revoke.
-- [ ] Test hai redemptions đồng thời và failure/rollback ở từng bước transaction.
-- [ ] Test HTTP timeout sau commit, idempotency reuse và external UNKNOWN outcomes.
-- [ ] Test direct admin/legacy/GraphQL/gRPC/worker paths không bypass approval PEP.
-- [ ] Test bằng runtime DB identities và token verifier thật, không chỉ mock PDP.
-- [ ] Rà soát privilege drift, temporal approval semantics và disaster-recovery/break-glass workflow.
+- [ ] Classify high-risk actions by impact/irreversibility; designate actions requiring approval.
+- [ ] Separate `request`, `approve`, `execute`, `revoke`, and `status.view` permissions.
+- [ ] Authenticate requester/reviewer/executor separately; never trust `approvedBy`/`approved` in body.
+- [ ] Define SoD: requester–reviewer independence, target self-grant bans, and conflicts.
+- [ ] Quorum enforces distinct human reviewers, valid roles, and matching request fingerprints.
+- [ ] Step-up/MFA assurance for reviewers/executors matched to risk and action.
+- [ ] Review UI displays exact tenant, target, action, role, amount/params, and impact.
+- [ ] Approval requests store immutable canonical domain parameters, fingerprints, and versions.
+- [ ] Changing any security-relevant field requires re-approval or rejection.
+- [ ] Token scope includes issuer, audience, action, tenant, resource, parameters/fingerprint, TTL, token ID.
+- [ ] Tokens bind to permitted executor/workload when required by workflow.
+- [ ] Mint tokens only after APPROVED/quorum/SoD pass; never from PENDING/REJECTED.
+- [ ] High-entropy opaque tokens from CSPRNG; never use predictable IDs as bearer proofs.
+- [ ] Persist only digests/HMACs and key versions for opaque tokens.
+- [ ] Signed tokens verify issuer, signature, algorithm/key, audience, purpose, `exp`/`nbf`, and schema.
+- [ ] Signed-only JWTs are not treated as single-use; maintain registry/revocation/consumed state.
+- [ ] Transmit tokens over TLS in POST bodies/headers, never query URLs/logs.
+- [ ] Never put raw approval tokens in queues, analytics, traces, or notifications.
+- [ ] Email invitation `GET` never auto-approves; reviewers must log in + explicit POST.
+- [ ] Apply CSRF protection on cookie-authenticated mutation endpoints.
+- [ ] Clear token lifecycle `ISSUED/CONSUMED/REVOKED/EXPIRED`, never revived on retry.
+- [ ] Clear approval lifecycle `PENDING/APPROVED/REJECTED/REVOKED/EXECUTED/CONFLICT`.
+- [ ] Active executor holds exact action/tenant/object permissions; tokens do not replace authz.
+- [ ] Re-check business state, target eligibility, role-grant policy, and actor/SoD at execution.
+- [ ] Bind approvals to resource `expectedVersion`/revision and defend against TOCTOU.
+- [ ] DB locks/guarded writes use consistent lock ordering and transactions.
+- [ ] Single-use consumption and mutation commit in one transaction when sharing a DB.
+- [ ] Check `affectedRows`/`RETURNING`; never report APPLIED when UPDATE/INSERT affects 0 rows.
+- [ ] Rollbacks never leave tokens consumed or approvals executed when mutations fail to commit.
+- [ ] Unique constraints/idempotency block double-submits, concurrent redemptions, and retries.
+- [ ] Idempotency results bind actor/tenant/action/fingerprint/token/request; never become permissions.
+- [ ] Async workers enforce workload identities, trusted job provenance, and target permissions.
+- [ ] Worker execution re-checks approvals or uses committed artifacts with clear semantics.
+- [ ] External payment/KMS/storage operations use durable state, idempotency, outbox/reconciliation.
+- [ ] Clear SLAs for approval/token revocation, policy changes, role removals, and key compromises.
+- [ ] Permission/token caches enforce invalidation/revisions; never allow cached ALLOW indefinitely.
+- [ ] PDP/PIP/registry failures fail closed; never skip approvals for internal/admin calls.
+- [ ] Audits store requester, reviewer, executor, tenant, action, resource, policy, decision, and actual outcome.
+- [ ] Never log raw tokens, secrets, auth headers, or sensitive data into audits/logs.
+- [ ] Monitoring detects token theft/replay, quorum anomalies, role grant spikes, and wrong audiences.
+- [ ] Test self-approval, cross-tenant BOLA, wrong action/resource/role/fingerprint/expiry/revocation.
+- [ ] Test two concurrent redemptions and failures/rollbacks at each transaction step.
+- [ ] Test HTTP timeouts post-commit, idempotency reuse, and external UNKNOWN outcomes.
+- [ ] Test direct admin/legacy/GraphQL/gRPC/worker paths cannot bypass approval PEPs.
+- [ ] Test with real runtime DB identities and real token verifiers, not merely mocked PDPs.
+- [ ] Review privilege drift, temporal approval semantics, and disaster-recovery/break-glass workflows.
 
-**Điểm ghi nhớ:** **Approval token là bằng chứng có phạm vi của một quyết định phê duyệt, không phải giấy phép toàn quyền.** Token chỉ có giá trị cho **đúng người thực thi, hành động, tenant, tài nguyên, tham số, phiên bản và thời hạn** đã được duyệt; approval phải qua **reviewer có thẩm quyền và SoD**. Tại thời điểm execute, server vẫn phải kiểm **subject – action – resource – context** và dùng **giao dịch/consume state để token không thể bị replay**, đồng thời phân biệt **PDP PERMIT** với **side effect đã commit**. Với tác vụ bất đồng bộ hoặc external providers, cần idempotency/reconciliation và audit xuyên suốt.
-
-
-
-
+**Key takeaway:** **An approval token is scoped evidence of an approval decision, not an all-powerful pass.** A token is valid only for the **exact executor, action, tenant, resource, parameters, version, and time window** approved; approvals require **authorized reviewers and SoD**. At execution time, the server must still evaluate **subject – action – resource – context** and use **transactions/consumed state so tokens cannot be replayed**, while separating **PDP PERMIT** from **committed side effects**. For async tasks or external providers, enforce idempotency/reconciliation and end-to-end auditing.

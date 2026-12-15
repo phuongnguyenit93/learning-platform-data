@@ -1,151 +1,151 @@
-# Username recovery verification — Xác minh yêu cầu khôi phục tên đăng nhập
+# Username recovery verification — Verifying username recovery requests
 
-Trong chương **Username Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, xác minh yêu cầu khôi phục tên đăng nhập là quyết định liệu hệ thống có được phép tiết lộ một định danh đăng nhập cho người đang yêu cầu hay không. Kết quả này giúp người dùng quay lại đúng tài khoản nhưng không tự cấp quyền đăng nhập, đổi mật khẩu, gỡ MFA hoặc thay passkey.
+In the **Username Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, verifying a username recovery request means deciding whether the system is permitted to disclose a login identifier to the requester. This result helps users return to the right account without automatically granting sign-in access, changing passwords, removing MFA, or replacing passkeys.
 
-Bài học tập trung vào bằng chứng, ràng buộc giao dịch và giới hạn tiết lộ. Một thiết kế tốt cần giúp chủ tài khoản tìm lại username mà không biến biểu mẫu khôi phục thành công cụ dò tài khoản hoặc khai thác dữ liệu cá nhân.
+This lesson focuses on evidence, transaction bindings, and disclosure limits. A good design helps account owners recover their username without turning the recovery form into an account enumeration or personal-data harvesting tool.
 
-## 1. Xác minh điều gì và cấp quyền gì?
+## 1. What is verified and what permission is granted?
 
-Tên đăng nhập thường không được xem là bí mật có độ mạnh như mật khẩu. Tuy vậy, mối liên hệ giữa tên đăng nhập, email, số điện thoại, tổ chức và một dịch vụ có thể là thông tin nhạy cảm. Việc username xuất hiện công khai ở nơi khác không cho phép endpoint recovery tùy ý tiết lộ mọi quan hệ đó.
+Usernames are usually not treated as secrets with password-level strength. Even so, the relationship between a username, email, phone number, organization, and a specific service can be sensitive information. A username appearing publicly elsewhere does not authorize a recovery endpoint to disclose every such relationship arbitrarily.
 
-Cần phân biệt ba kết luận:
+Three conclusions must be distinguished:
 
-| Kết luận | Bằng chứng có thể hỗ trợ | Không tự suy ra được |
+| Conclusion | Evidence that can support it | What cannot be inferred automatically |
 |---|---|---|
-| Người yêu cầu kiểm soát một kênh liên hệ lúc này | Trả đúng challenge được gửi tới kênh đó | Họ là chủ lịch sử của mọi tài khoản từng dùng kênh |
-| Người yêu cầu được phép nhận username của một tài khoản | Kênh đã liên kết hợp lệ, chính sách tiết lộ và bằng chứng bổ sung nếu cần | Họ đã đủ điều kiện đăng nhập |
-| Người yêu cầu được phép thay phương tiện xác thực | Recovery theo chính sách riêng cho mật khẩu, MFA hoặc passkey | Có thể thực hiện chỉ vì đã nhận username |
+| The requester controls a contact channel right now | Returning the right challenge sent to that channel | They are the historical owner of every account that ever used the channel |
+| The requester is permitted to receive an account's username | Validly linked channel, disclosure policy, and extra proof if needed | They are eligible to sign in |
+| The requester is permitted to change authentication factors | Recovery under separate policies for password, MFA, or passkeys | Allowed merely because they received the username |
 
-Một username có thể là bí danh đăng nhập, khác với display name và khác với ID nội bộ bất biến. Luồng recovery phải trả đúng loại định danh sản phẩm dùng để đăng nhập, không vô tình trả khóa nội bộ, mã nhân viên hoặc dữ liệu hồ sơ khác.
+A username may be a login alias, distinct from display names and immutable internal IDs. The recovery flow must return the exact identifier type the product uses to sign in, without accidentally returning internal keys, employee IDs, or other profile data.
 
-Bất biến trung tâm của bài là:
+The central invariant of this lesson is:
 
 ~~~text
-Verification thành công
-  -> quyền tiết lộ username trong phạm vi được phép
+Successful verification
+  -> permission to disclose username within permitted scope
 
-Verification thành công
-  không tự tạo session, reset token hoặc quyền thay authenticator.
+Successful verification
+  does not create a session, reset token, or authority to alter authenticators.
 ~~~
 
-## 2. Chọn mức xác minh theo rủi ro tiết lộ
+## 2. Choosing verification strength based on disclosure risk
 
-Không cần áp dụng cùng một bộ bằng chứng cho mọi ứng dụng. Điều cần đánh giá là dữ liệu nào sẽ bị lộ và hậu quả của việc lộ đó.
+Not every application needs the exact same set of proof. What matters is what data would be exposed and the consequences of that exposure.
 
-| Bối cảnh | Rủi ro chính | Hướng chính sách có thể phù hợp |
+| Context | Primary risk | Potentially suitable policy direction |
 |---|---|---|
-| Username vốn công khai, quan hệ tài khoản ít nhạy cảm | Dò email có tài khoản, thu thập định danh để tấn công tiếp | Xác minh kênh đã liên kết, giới hạn dữ liệu và tần suất |
-| Tài khoản trong tổ chức | Lộ quan hệ lao động, tenant hoặc vai trò | Giới hạn đúng tổ chức, dùng kênh được quản lý hoặc bằng chứng phù hợp |
-| Dịch vụ có tư cách thành viên nhạy cảm | Chỉ việc xác nhận có tài khoản cũng gây hại | Có thể cần bằng chứng độc lập mạnh hơn hoặc hỗ trợ có kiểm soát |
-| Hộp thư dùng chung, số điện thoại có khả năng được cấp lại | Người nhận mã không phải chủ tài khoản | Không tự tiết lộ mọi tài khoản; đánh giá liên kết và bằng chứng bổ sung |
-| Có dấu hiệu kênh liên hệ bị chiếm quyền | Kẻ tấn công kiểm soát challenge | Hạn chế tiết lộ và chuyển sang phương án độc lập |
+| Public username, low-sensitivity account link | Probing emails for accounts, harvesting identifiers for follow-up attacks | Verify linked channel, bound disclosed data and frequency |
+| Organizational account | Exposing employment, tenant, or role relationships | Restrict to right organization, use managed channels or fitting proof |
+| Service with sensitive membership | Mere confirmation of account existence causes harm | May require stronger independent proof or controlled support |
+| Shared mailbox, potentially reassigned phone number | Code recipient is not the account owner | Do not auto-disclose all accounts; evaluate link and extra proof |
+| Signs of contact channel compromise | Attacker controls challenges | Restrict disclosure and route to an independent path |
 
-Nên viết chính sách theo thao tác, chẳng hạn `DISCLOSE_USERNAME`, thay vì một kết quả chung `verified=true` được dùng cho mọi chức năng.
+Policies should be written per action, such as `DISCLOSE_USERNAME`, rather than a generic `verified=true` flag reused across all features.
 
-Tín hiệu như IP quen thuộc, trình duyệt giống trước đây hoặc vị trí địa lý chỉ hỗ trợ đánh giá rủi ro. Chúng không thay thế một bằng chứng cần thiết. Việc người dùng nhớ tên thật hoặc ngày sinh cũng không tự chứng minh quyền nhận username.
+Signals like familiar IP, matching browser, or geolocation only support risk scoring. They do not replace required evidence. Knowing a real name or date of birth also does not prove authority to receive a username.
 
-Nếu người dùng mất cả mật khẩu, MFA hoặc thiết bị, luồng tìm username có thể là bước đầu để định tuyến đúng tài khoản. Những quyền tiếp theo vẫn cần chính sách recovery tương ứng.
+If a user lost their password, MFA, or device as well, username lookup can serve as the first step to route to the right account. Subsequent privileges still require their corresponding recovery policies.
 
-## 3. Bằng chứng phải gắn với liên hệ đã thiết lập
+## 3. Evidence must bind to an established contact
 
-### 3.1. Liên hệ hiện tại khác liên hệ vừa khai báo
+### 3.1. Existing contacts differ from newly declared contacts
 
-Người yêu cầu nhập email hoặc số điện thoại để bắt đầu chưa chứng minh địa chỉ đó là kênh khôi phục của tài khoản.
+A requester entering an email or phone number to start has not proven that address is the account's recovery channel.
 
-Backend cần kiểm tra liên kết đã có từ trước:
+The backend must verify a pre-existing link:
 
-- Kênh thuộc đúng tài khoản và đúng tenant theo dữ liệu có thẩm quyền.
-- Kênh đã được xác minh theo quy trình của sản phẩm.
-- Liên kết còn hoạt động, chưa bị thay thế hoặc thu hồi.
-- Chính sách cho phép dùng kênh đó để tiết lộ username.
-- Không có hạn chế rủi ro buộc phải dùng thêm bằng chứng.
+- The channel belongs to the right account and tenant in authoritative data.
+- The channel has been verified under the product's workflow.
+- The link remains active, neither replaced nor revoked.
+- Policy allows using that channel for username disclosure.
+- No risk restrictions require additional evidence.
 
-Không được cho người lạ nhập địa chỉ mới, xác minh họ nhận được email rồi tự gắn địa chỉ đó vào tài khoản họ muốn tìm. Điều đó chỉ chứng minh quyền kiểm soát địa chỉ mới.
+Never let a stranger enter a new address, prove they receive email there, and automatically attach that address to the account they want to look up. That only proves control over the new address.
 
-Một địa chỉ từng được xác minh cũng không phải bằng chứng vĩnh viễn về người kiểm soát nó. Nhân viên nghỉ việc, hộp thư đổi người quản lý hoặc số điện thoại được cấp lại đều có thể làm liên kết mất ý nghĩa.
+A previously verified address is also not permanent proof of who controls it. Leaving employees, mailbox handovers, or reassigned phone numbers can render the link meaningless.
 
-NIST quy định việc thiết lập địa chỉ recovery cần có bước xác minh địa chỉ trong mô hình recovery của họ. Bài này vận dụng nguyên tắc phân biệt địa chỉ đã liên kết với địa chỉ vừa khai báo; đó không phải tuyên bố mọi luồng tìm username đều đạt một mức bảo đảm NIST cụ thể. [NIST SP 800-63B-4, Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b/events/#issued-recovery-codes).
+NIST specifies that setting up recovery addresses requires an address-verification step in its recovery model. This lesson applies the principle of separating pre-linked addresses from newly declared addresses; this is not a claim that every username recovery flow meets a specific NIST assurance level. [NIST SP 800-63B-4, Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b/events/#issued-recovery-codes).
 
-### 3.2. Chuẩn hóa để tìm đúng liên kết
+### 3.2. Normalizing to find the right link
 
-Dùng cùng quy tắc địa chỉ ở đăng ký, thay liên hệ và recovery. Không thêm một bộ chuẩn hóa mới chỉ cho biểu mẫu quên username.
+Use the same address rules across registration, contact changes, and recovery. Never introduce a new normalization rule solely for the forgot-username form.
 
-Đặc biệt với email:
+Specifically for email:
 
-- Không tùy ý bỏ dấu chấm hoặc phần `+tag` ở mọi nhà cung cấp.
-- Không gộp các địa chỉ chỉ vì trông gần giống nhau.
-- Xác định rõ chính sách so sánh local-part và domain.
-- Giữ địa chỉ gửi thực tế từ liên kết đã xác minh, tránh tự dựng lại từ đầu vào.
-- Giới hạn kích thước và dùng thư viện phân tích phù hợp với phạm vi địa chỉ sản phẩm hỗ trợ.
+- Do not arbitrarily strip dots or `+tag` parts across all providers.
+- Do not merge addresses merely because they look visually similar.
+- Explicitly define comparison rules for local-part and domain.
+- Retain the actual sending address from the verified link rather than reconstructing it from raw input.
+- Bound input size and use a parser aligned with the address formats the product supports.
 
-RFC 5321 phân biệt ngữ nghĩa local-part với domain và yêu cầu bảo toàn khả năng phân biệt hoa/thường của local-part trong SMTP. Vì vậy, không thể coi `lowercase toàn bộ email` là quy tắc phổ quát cho mọi hệ thống. Nếu sản phẩm chọn cách so sánh riêng, phải nhất quán với dữ liệu đã đăng ký và không tạo va chạm ngoài ý muốn. [RFC 5321, mục 2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4).
+RFC 5321 distinguishes local-part semantics from domain semantics and requires preserving local-part case sensitivity in SMTP. Thus, lowercasing the entire email cannot be assumed universally valid for all systems. If a product chooses custom comparison rules, they must stay consistent with registered data without causing unintended collisions. [RFC 5321, Section 2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4).
 
-Với số điện thoại, chuẩn hóa theo định dạng và vùng đã xác định, nhưng đừng coi chuẩn hóa đúng là đã chứng minh quyền sở hữu hoặc tính liên tục của số.
+For phone numbers, normalize using defined formats and regions, yet never treat clean normalization as proof of ownership or continuity.
 
-### 3.3. Username không phải khóa định tuyến tin cậy
+### 3.3. Usernames are not reliable routing keys
 
-Người quên username có thể chỉ nhớ một phần định danh. Phần này có thể dùng để hỗ trợ tìm hồ sơ nội bộ theo chính sách, nhưng không được biến thành endpoint tìm gần đúng công khai trả danh sách ứng viên.
+Users who forgot their username may remember only part of the identifier. That partial string may assist internal profile lookup under policy, but must not become a public fuzzy-search endpoint returning candidate lists.
 
-Đối tượng cần xác minh nên được gắn bằng account ID nội bộ và liên kết liên hệ. Không dùng chuỗi username có thể được đổi hoặc cấp lại làm gốc liên kết của toàn bộ giao dịch.
+Verification targets should anchor to internal account IDs and contact bindings. Never rely on mutable or reassignable username strings as the root anchor for an entire transaction.
 
-## 4. Ràng buộc challenge với mục đích và ngữ cảnh
+## 4. Binding challenges to purpose and context
 
-Một mã đúng chỉ có ý nghĩa trong challenge đúng. Không thiết kế một hàm dùng chung kiểu `verifyCode(email, code)` rồi cho mọi endpoint lấy kết quả đó để cấp quyền.
+A valid code has meaning only within the right challenge. Never build a generic `verifyCode(email, code)` helper whose result authorizes any endpoint.
 
-Challenge cần gắn ít nhất với:
+Challenges must bind at least to:
 
 ~~~text
 purpose = USERNAME_RECOVERY
 tenant_id
 attempt_id
-account_id được suy ra phía máy chủ
-contact_binding_id và contact_version
+server-derived account_id
+contact_binding_id and contact_version
 challenge_generation
-thời hạn và ngân sách thử
-browser/context binding nếu thiết kế yêu cầu
+expiration and attempt budget
+browser/context binding if required by design
 policy_version
 ~~~
 
-Một OTP gửi để xác minh địa chỉ mới không được dùng làm bằng chứng tìm username của tài khoản cũ. Mã tìm username cũng không được dùng để reset mật khẩu, gỡ MFA hoặc đăng ký passkey.
+An OTP sent to verify a new address must never serve as proof for recovering an old account's username. A username-recovery code must also never reset passwords, remove MFA, or register passkeys.
 
-### 4.1. Mô hình trạng thái
+### 4.1. State model
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Khởi tạo attempt
-    PENDING --> VERIFIED: Đúng challenge và đủ chính sách
-    PENDING --> EXPIRED: Quá hạn
-    PENDING --> LOCKED: Hết ngân sách thử
-    PENDING --> CANCELLED: Liên kết hoặc chính sách không còn hợp lệ
+    [*] --> PENDING: Initialize attempt
+    PENDING --> VERIFIED: Valid challenge and policy satisfied
+    PENDING --> EXPIRED: Timed out
+    PENDING --> LOCKED: Attempt budget exhausted
+    PENDING --> CANCELLED: Binding or policy no longer valid
     VERIFIED --> [*]
     EXPIRED --> [*]
     LOCKED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Ở thiết kế minh họa, `VERIFIED` chỉ nói attempt đã đổi được một quyền tiết lộ có giới hạn. Việc đọc username dùng grant riêng:
+In the illustrative design, `VERIFIED` only means the attempt successfully exchanged for a scoped disclosure permission. Reading the username uses a separate grant:
 
 ~~~text
 Disclosure grant:
   ACTIVE -> USED
-  ACTIVE -> EXPIRED hoặc REVOKED
+  ACTIVE -> EXPIRED or REVOKED
 ~~~
 
-Nếu chính sách yêu cầu thêm bằng chứng sau khi xác nhận kênh, nên biểu diễn một trạng thái trung gian rõ như `CHANNEL_CONFIRMED`. Không dùng `VERIFIED` theo nghĩa “đã đủ quyền” khi bằng chứng còn thiếu.
+If policy requires extra evidence after confirming the channel, represent an explicit intermediate state such as `CHANNEL_CONFIRMED`. Do not use `VERIFIED` to mean "fully authorized" when required proof is still missing.
 
-### 4.2. Browser binding không phải một yếu tố xác thực độc lập
+### 4.2. Browser binding is not an independent authentication factor
 
-Một cookie ngẫu nhiên hoặc secret của context giúp ngăn lấy mã từ attempt A ghép vào attempt B. Nó không tự chứng minh danh tính con người và không chống được mọi hình thức phishing.
+A random cookie or context secret prevents taking a code from attempt A and pasting it into attempt B. It does not by itself prove human identity or defeat all phishing attacks.
 
-Nếu cần chuyển thiết bị, thiết kế một luồng chuyển tiếp có kiểm soát hoặc cho phép bắt đầu lại. Không âm thầm bỏ binding khi người dùng mở email trên một trình duyệt khác.
+If cross-device handoff is needed, design a controlled continuation flow or allow starting over. Never silently drop the binding when a user opens the email in another browser.
 
-Không dùng IP làm binding cứng duy nhất: mạng di động, proxy hoặc thiết bị thay mạng có thể làm IP đổi. IP có thể là tín hiệu rủi ro, còn binding mật mã cần được quản lý bằng dữ liệu phù hợp.
+Do not rely on IP as the sole hard binding: mobile networks, proxies, or network switches can change IPs. IP can serve as a risk signal, while cryptographic binding must use appropriate context data.
 
-## 5. Khởi tạo mà không tiết lộ tài khoản
+## 5. Initializing without disclosing the account
 
-Bài này chọn ví dụ: trong phạm vi một tenant, có một tài khoản đích đủ điều kiện cho liên hệ đã xác minh. Trường hợp một liên hệ có nhiều tài khoản được xử lý riêng ở mục 10; không áp dụng giả định một-một cho mọi sản phẩm.
+This lesson uses an example where, within one tenant, there is one eligible target account for a verified contact. Multi-account cases for a single contact are addressed separately in Section 10; do not assume one-to-one applies to all products.
 
-Request khởi tạo có thể nhập địa chỉ liên hệ. Response công khai dùng cấu trúc ổn định:
+The initiation request accepts a contact address. The public response uses a stable structure:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -153,43 +153,43 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp, bạn sẽ nhận được hướng dẫn xác minh.",
-  "attemptId": "<mã tham chiếu ngẫu nhiên>"
+  "message": "If the information matches, you will receive verification instructions.",
+  "attemptId": "<random reference ID>"
 }
 ~~~
 
-`attemptId` không chứa account ID, email, tenant bí mật hoặc dấu hiệu “đã tìm thấy”. Nó cũng không phải quyền đọc username.
+`attemptId` contains no account ID, email, secret tenant, or "found" indicator. Nor is it permission to read the username.
 
-Có thể tạo một attempt có hình thức công khai tương đương cho đầu vào hợp lệ dù không có liên kết đủ điều kiện. Quyết định tìm thấy, khả năng gửi và lý do từ chối nằm ở phía máy chủ. Không cần gửi email tới mọi địa chỉ không tồn tại trong dữ liệu; nếu chọn gửi, phải cân nhắc nguy cơ phát tán thư rác.
+An attempt with an identical public appearance can be created for valid inputs even without an eligible binding. Match determination, delivery eligibility, and rejection reasons stay server-side. There is no need to send emails to non-existent addresses; if choosing to send anyway, weigh spam risks carefully.
 
-Việc xử lý và gửi nên được tách phù hợp để response không chờ nhà cung cấp email chỉ khi tài khoản tồn tại. Không trả cờ `emailSent` hoặc mở endpoint polling lộ trạng thái giao hàng cho request chưa được phép.
+Processing and sending should be decoupled appropriately so responses do not wait on the email provider only when an account exists. Do not return an `emailSent` flag or expose polling endpoints leaking delivery status to unauthorized requests.
 
-OWASP khuyến nghị phản hồi công khai nhất quán và tránh khác biệt dễ khai thác về thời gian ở các luồng recovery. Thiết kế khởi tạo username recovery ở đây áp dụng mẫu kiểm soát đó cho nguy cơ tiết lộ định danh. [OWASP Authentication, Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages), [OWASP Forgot Password, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent public responses and avoiding exploitable timing differences in recovery flows. The username recovery initiation design here applies that control pattern to identifier-disclosure risk. [OWASP Authentication, Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages), [OWASP Forgot Password, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Không khóa tài khoản hoặc hủy mọi attempt của chủ tài khoản chỉ vì người lạ yêu cầu một mã mới. Tính sẵn sàng của đăng nhập bình thường phải được bảo vệ khỏi lạm dụng biểu mẫu recovery.
+Never lock the account or cancel all of the owner's attempts just because a stranger requested a new code. Normal sign-in availability must be shielded from recovery form abuse.
 
-## 6. Thiết kế mã xác minh, hạn dùng và ngân sách thử
+## 6. Verification code design, expiration, and attempt budgets
 
-### 6.1. Ví dụ mã nhập tay
+### 6.1. Manual entry code example
 
-Giả sử sản phẩm chọn mã **8 chữ số ngẫu nhiên**, giữ nguyên các số 0 đầu, hiệu lực 5 phút và tối đa 5 lần thử sai trong một challenge. Các giá trị này là ví dụ chính sách, không phải quy định chung cho username recovery.
+Suppose a product chooses a **random 8-digit code**, preserving leading zeros, valid for 5 minutes, with at most 5 wrong attempts per challenge. These values are policy examples, not universal mandates for username recovery.
 
-Với một mã phân bố đều trong `10^8` khả năng, một challenge chỉ chấp nhận một mã và tối đa `q` lần đoán khác nhau:
+With a code uniformly distributed across `10^8` possibilities, one valid code per challenge, and at most `q` distinct guesses:
 
 ~~~text
-P(đoán đúng) <= q / 10^8
+P(correct guess) <= q / 10^8
 
-Nếu q = 5:
-P <= 5 x 10^-8 cho một challenge.
+If q = 5:
+P <= 5 x 10^-8 per challenge.
 ~~~
 
-Đây chỉ là xác suất đoán trực tuyến trong các giả định đã nêu. Nó không tính việc email bị chiếm quyền, phishing, lộ log hoặc kẻ tấn công tạo nhiều challenge.
+This represents only online guessing probability under the stated assumptions. It does not account for compromised email, phishing, log leaks, or an attacker spawning many challenges.
 
-Không chuyển mã thành số nguyên làm mất số 0 đầu. Dùng tập ký tự và quy tắc đầu vào rõ ràng, giới hạn kích thước trước xử lý, từ chối ký tự ngoài định dạng đã công bố.
+Never convert codes to integers in ways that drop leading zeros. Enforce explicit character sets and input rules, bound size before processing, and reject characters outside the published format.
 
-### 6.2. Dấu kiểm chứng phía máy chủ
+### 6.2. Server-side verifier
 
-Với mã ngắn, chỉ lưu SHA-256 không khóa vẫn cho phép dò toàn bộ không gian mã nếu database bị lộ. Một phương án cho challenge ngắn hạn là dùng HMAC với khóa máy chủ được bảo vệ riêng:
+For short codes, storing unkeyed SHA-256 still allows brute-forcing the entire code space if the database leaks. One option for short-lived challenges is HMAC using a separately protected server key:
 
 ~~~text
 verifier = HMAC-SHA-256(
@@ -206,55 +206,55 @@ verifier = HMAC-SHA-256(
 )
 ~~~
 
-Đây là lựa chọn triển khai minh họa, không phải xác nhận tuân thủ một tiêu chuẩn lưu OTP cụ thể. Nếu khóa và database cùng lộ, HMAC không còn ngăn được việc dò không gian mã nhỏ.
+This is an illustrative implementation choice, not a claim of compliance with a specific OTP storage standard. If both the key and database leak, HMAC no longer prevents searching a small code space.
 
-Dùng mã hóa trường có cấu trúc hoặc kèm độ dài để tránh nhập nhằng khi nối chuỗi. So sánh verifier bằng primitive phù hợp của thư viện mật mã, không tự viết phép so sánh dừng sớm theo từng ký tự.
+Use structured or length-prefixed field encoding to avoid concatenation ambiguity. Compare verifiers with an appropriate cryptographic library primitive rather than writing a character-by-character early-exit comparison.
 
-Thời hạn của mã bắt đầu theo quy tắc đã xác định lúc cấp. Không gia hạn vô hạn khi email gửi chậm hoặc client kiểm tra sai.
+Code lifetimes begin per defined issuance rules. Never extend lifetimes indefinitely when mail delivery is slow or clients validate wrongly.
 
-### 6.3. Resend và ngân sách chung
+### 6.3. Resends and shared budgets
 
-Một mô hình resend đơn giản:
+A simple resend model:
 
-- Mỗi attempt chỉ có một `challenge_generation` hiện hành.
-- Resend có cooldown, giới hạn tổng số lần và tạo mã mới.
-- Mã thế hệ trước mất hiệu lực.
-- Không đặt lại ngân sách thử chung của tài khoản/liên hệ chỉ vì resend hoặc tạo attempt mới.
-- Resend chỉ thao tác trong context hợp lệ; người lạ không được liên tục thay mã của attempt đang dùng.
+- Each attempt has only one active `challenge_generation`.
+- Resends have cooldowns, total count limits, and generate a new code.
+- Previous-generation codes become invalid.
+- Resending or starting a new attempt never resets the overall account/contact attempt budget.
+- Resends operate only within a valid context; strangers must not continuously rotate codes on an active attempt.
 
-Mã đến muộn do email không đảm bảo thứ tự phải có cách giải thích cho người dùng. Worker gửi mã cần kiểm tra generation và deadline để giảm gửi những mã đã bị thay thế.
+Out-of-order late emails need user-facing explanations. Code-sending workers should check generation and deadlines to avoid sending already-superseded codes.
 
-Giới hạn theo attempt là chưa đủ. Cần giới hạn thêm theo liên hệ/tài khoản, tenant, nguồn truy cập và ngân sách gửi thông báo. Nếu có `N` challenge độc lập cùng được thử, rủi ro tổng tăng theo tổng ngân sách đoán được cấp.
+Per-attempt limits alone are insufficient. Add limits per contact/account, tenant, access source, and notification budget. If `N` independent challenges can be probed concurrently, total risk scales with total granted guessing budget.
 
-## 7. Xác minh nguyên tử và ghi nhận thất bại bền vững
+## 7. Atomic verification and durable failure recording
 
-### 7.1. Mô hình dữ liệu
+### 7.1. Data model
 
-| Thực thể | Trường quan trọng | Vai trò |
+| Entity | Key fields | Role |
 |---|---|---|
-| `account_security` | `account_id`, `tenant_id`, `disclosure_allowed`, `policy_version` | Chính sách có thẩm quyền |
-| `contact_binding` | `id`, `account_id`, `tenant_id`, `status`, `verified_at`, `version` | Liên kết đã thiết lập |
-| `username_recovery_attempt` | `id`, `purpose`, `account_id`, `tenant_id`, `contact_binding_id`, `contact_version`, `generation`, `code_verifier`, `state`, `failed_count`, `max_failures`, `expires_at`, `context_binding` | Challenge và ngân sách |
-| `username_disclosure_grant` | `id`, `attempt_id`, `account_id`, `tenant_id`, `contact_version`, `token_digest`, `expires_at`, `used_at`, `revoked_at` | Quyền nhận username |
-| `security_event` | `event_id`, `attempt_ref`, `event_type`, `created_at` | Audit không chứa bí mật |
+| `account_security` | `account_id`, `tenant_id`, `disclosure_allowed`, `policy_version` | Authoritative policy |
+| `contact_binding` | `id`, `account_id`, `tenant_id`, `status`, `verified_at`, `version` | Established binding |
+| `username_recovery_attempt` | `id`, `purpose`, `account_id`, `tenant_id`, `contact_binding_id`, `contact_version`, `generation`, `code_verifier`, `state`, `failed_count`, `max_failures`, `expires_at`, `context_binding` | Challenge and budget |
+| `username_disclosure_grant` | `id`, `attempt_id`, `account_id`, `tenant_id`, `contact_version`, `token_digest`, `expires_at`, `used_at`, `revoked_at` | Permission to receive username |
+| `security_event` | `event_id`, `attempt_ref`, `event_type`, `created_at` | Secret-free audit |
 
-Cần ràng buộc duy nhất một disclosure grant trên mỗi attempt, khóa ngoại đúng phạm vi tài khoản/tenant và các kiểm tra giá trị phù hợp. Nếu grant cần `policy_version`, `contact_binding_id` và binding riêng để kiểm tra về sau, phải lưu hoặc tham chiếu chúng một cách rõ ràng.
+Enforce a unique constraint of one disclosure grant per attempt, properly scoped account/tenant foreign keys, and appropriate check constraints. If grants need `policy_version`, `contact_binding_id`, and separate bindings for later verification, store or reference them explicitly.
 
-### 7.2. Thứ tự khóa
+### 7.2. Lock ordering
 
-Với attempt có liên kết thật, ví dụ dùng thứ tự:
+For attempts with real bindings, an example lock order is:
 
 ~~~text
 account_security -> contact_binding -> attempt -> disclosure_grant
 ~~~
 
-Đường đổi liên hệ, thu hồi, resend và sử dụng grant phải tuân theo cơ chế phối hợp tương thích. Nếu chỉ khóa attempt, một thay đổi liên hệ ở hàng khác có thể diễn ra mà không bị kiểm tra lại.
+Contact change, revocation, resend, and grant consumption paths must follow compatible coordination mechanisms. Locking only the attempt allows a concurrent contact change on another row to slip through unchecked.
 
-Attempt không có liên kết đủ điều kiện cũng phải đi qua xử lý có giới hạn, phản hồi công khai phù hợp và không có khả năng tạo grant. Không tiết lộ loại attempt đó cho client.
+Attempts without eligible bindings must still go through bounded processing, yield appropriate public responses, and have zero capability to mint grants. Never expose that attempt classification to the client.
 
-### 7.3. Mã giả cho một lần kiểm tra
+### 7.3. Pseudocode for a verification attempt
 
-Ví dụ dưới đây minh họa ranh giới nghiệp vụ, không phải mã hoàn chỉnh cho một framework:
+The example below illustrates business boundaries, not framework-complete production code:
 
 ~~~java
 VerificationResult verify(VerificationCommand command) {
@@ -273,13 +273,13 @@ VerificationResult verify(VerificationCommand command) {
         if (!codeVerifier.matches(
                 state.challenge(), command.code())) {
 
-            // Ghi thất bại và khóa challenge khi hết ngân sách.
+            // Record failure and lock challenge when budget is exhausted.
             recoveryStore.recordFailure(tx, state);
             return VerificationResult.denied();
         }
 
-        // Kiểm tra tenant, contact version, binding, mục đích,
-        // chính sách tiết lộ và đủ tổ hợp bằng chứng.
+        // Verify tenant, contact version, binding, purpose,
+        // disclosure policy, and sufficient evidence combination.
         disclosurePolicy.requireEligible(state);
 
         int changed = recoveryStore.markVerifiedIfPending(
@@ -294,49 +294,49 @@ VerificationResult verify(VerificationCommand command) {
         return VerificationResult.granted(grant);
     });
 
-    // transactions.execute chỉ trả thành công sau commit.
+    // transactions.execute returns success only after commit.
     return result;
 }
 ~~~
 
-`lockFromTrustedContext` phải đọc lại trạng thái có thẩm quyền, không tin account ID hoặc tenant ID tùy ý trong request. Tenant được xác định và kiểm chứng từ context/route đáng tin cậy, rồi đối chiếu với attempt.
+`lockFromTrustedContext` must re-read authoritative state and never trust arbitrary account IDs or tenant IDs in the request. Tenants are resolved and verified from trusted context/routes, then cross-checked against the attempt.
 
-`isPendingAndUsableNow` cần kiểm tra hạn dùng bằng thời gian hiện tại sau chờ khóa, ngân sách thử, generation và trạng thái thu hồi. Đúng mã không cho phép bỏ qua một liên hệ đã bị thay.
+`isPendingAndUsableNow` must check expiration using current time after lock acquisition, attempt budget, generation, and revocation state. A matching code must not bypass a changed contact.
 
-Nhánh sai mã phải commit tăng bộ đếm trước khi phản hồi lỗi công khai. Nếu ném exception làm rollback cả transaction ngay sau `recordFailure`, số lần thử sai sẽ không tồn tại. Có thể dùng một cơ chế limiter bền vững riêng, nhưng phải xác định rõ ranh giới đó.
+The wrong-code branch must commit the incremented counter before returning the public error. Throwing an exception that rolls back the whole transaction immediately after `recordFailure` erases the failure count. A separate durable limiter mechanism can be used, provided that boundary is explicitly defined.
 
-Sai định dạng và request bị chặn trước transaction vẫn cần được tính vào giới hạn chống lạm dụng thích hợp; không để định dạng sai thành cách gửi vô hạn request miễn phí.
+Malformed inputs and requests blocked prior to the transaction still count toward appropriate anti-abuse limits; never let malformed requests become free unlimited probes.
 
-Token rõ của grant nên được sinh đủ ngẫu nhiên, ví dụ 32 byte từ CSPRNG; chỉ lưu digest và chỉ trả sau commit. Việc tạo grant, chuyển `PENDING -> VERIFIED` và ghi sự kiện thành công phải cùng commit. Không trả token trước khi biết commit thành công.
+Plaintext grant tokens should be sufficiently random, e.g., 32 bytes from a CSPRNG; store only the digest and return the token only after commit. Creating the grant, transitioning `PENDING -> VERIFIED`, and recording the success event must commit together. Never return a token before knowing the commit succeeded.
 
-Khi hai request cùng mã chạy trên hai instance, chỉ một request được chuyển trạng thái và tạo grant. Một phép `synchronized` trong JVM hoặc một nút bị khóa trên giao diện không bảo đảm điều này cho toàn hệ thống.
+When two requests with the same code run on two instances, only one may transition state and create a grant. A JVM `synchronized` block or a disabled UI button does not guarantee this cluster-wide.
 
-## 8. Từ xác minh thành công tới tiết lộ username
+## 8. From successful verification to username disclosure
 
-### 8.1. Chỉ cấp quyền cần thiết
+### 8.1. Grant only necessary authority
 
-Disclosure grant có thể có mục đích `DISCLOSE_USERNAME`, thời hạn ngắn và một lần đọc kết quả theo thiết kế minh họa. Nó không được chấp nhận ở endpoint login, đổi mật khẩu, gỡ MFA hoặc thay email.
+A disclosure grant can carry purpose `DISCLOSE_USERNAME`, short lifetime, and single result-read semantics in the illustrative design. It must be rejected at sign-in, password change, MFA removal, or email change endpoints.
 
-Nếu cùng một định dạng token dùng cho nhiều nghiệp vụ, mỗi nơi nhận vẫn phải kiểm tra mục đích, audience, tenant và trạng thái. Không dùng một hàm `isValidToken` chung mà bỏ kiểm tra quyền cụ thể.
+If the same token format serves multiple workflows, every consumer must verify purpose, audience, tenant, and status. Never use a generic `isValidToken` helper that skips specific authorization checks.
 
-Một request đọc kết quả phải xác minh lại:
+A result-reading request must re-verify:
 
-- Token khớp grant đã commit và đúng mục đích.
-- Grant còn hạn, chưa dùng và chưa bị thu hồi.
-- Context binding còn đúng nếu được yêu cầu.
-- Tài khoản và liên hệ vẫn đủ điều kiện tiết lộ.
-- Phiên bản liên hệ và chính sách không thay đổi theo cách làm mất hiệu lực quyền.
-- Username được lấy từ đúng account ID và tenant đã ràng buộc.
+- The token matches a committed grant and has the right purpose.
+- The grant is unexpired, unused, and unrevoked.
+- Context binding remains valid if required.
+- The account and contact remain eligible for disclosure.
+- Contact version and policy have not changed in ways invalidating permission.
+- The username is fetched for the exact bound account ID and tenant.
 
-Không nhận `accountId` từ body để quyết định tài khoản sẽ hiển thị sau khi xác minh một grant khác. Đây là lỗi phân quyền dù OTP đã được kiểm tra chính xác.
+Never accept an `accountId` from the request body to decide which account to display after verifying a different grant. That is an authorization flaw even if the OTP checked out cleanly.
 
-### 8.2. Đọc kết quả có điều kiện
+### 8.2. Conditional result reading
 
-Sau khi khóa và kiểm tra account/contact/grant theo quy ước, một đoạn cập nhật quyết định có thể là:
+After locking and verifying account/contact/grant per convention, a decisive update statement might look like:
 
 ~~~sql
--- Ví dụ PostgreSQL, không phải transaction hoàn chỉnh.
--- Các tham số :server_* và :locked_* đều do backend xác định.
+-- PostgreSQL example, not a complete transaction.
+-- :server_* and :locked_* parameters are determined by the backend.
 UPDATE username_disclosure_grant
 SET used_at = clock_timestamp()
 WHERE id = :server_grant_id
@@ -350,15 +350,15 @@ WHERE id = :server_grant_id
 RETURNING account_id;
 ~~~
 
-Phải có đúng một dòng. Trước đó backend cần kiểm tra liên hệ hiện tại, policy version và binding; chỉ kiểm tra `contact_version` trong một tham số chưa được đối chiếu không đủ.
+Exactly one row must match. Prior to this, the backend checks the current contact, policy version, and binding; checking `contact_version` against an unverified parameter alone is insufficient.
 
-Trong cùng transaction, lấy username hiện hành của `account_id` được trả về, giới hạn đúng tenant và xác nhận chính sách cho phép. Nếu truy vấn hoặc kiểm tra cuối thất bại, rollback để không ghi nhận một lần tiết lộ chưa có kết quả hợp lệ. Chỉ trả username sau commit.
+In the same transaction, fetch the current username of the returned `account_id`, scoped strictly to the tenant and confirmed permitted by policy. If the query or final check fails, roll back so a failed disclosure without a valid result is not marked consumed. Return the username only after commit.
 
-Grant cần lưu các trường hoặc tham chiếu cần thiết cho các kiểm tra này, gồm `purpose`, `contact_binding_id`, policy version và context binding. Schema ở mục 7 là mô hình rút gọn, không thay thế định nghĩa cột đầy đủ.
+The grant must store fields or references needed for these checks, including `purpose`, `contact_binding_id`, policy version, and context binding. The schema in Section 7 is an abbreviated model, not a substitute for full column definitions.
 
-### 8.3. Kết quả tối thiểu
+### 8.3. Minimal output
 
-Có thể trả chỉ định danh cần đăng nhập và đích đăng nhập hợp lệ của sản phẩm:
+You can return just the login identifier and the product's valid sign-in destination:
 
 ~~~json
 {
@@ -367,213 +367,213 @@ Có thể trả chỉ định danh cần đăng nhập và đích đăng nhập 
 }
 ~~~
 
-Không trả kèm ngày sinh, vai trò quản trị, trạng thái đình chỉ, số điện thoại, email khác hoặc các tenant mà người đó chưa được phép biết.
+Do not return date of birth, admin roles, suspension status, phone numbers, other emails, or tenants the person is not yet authorized to know.
 
-Nếu chính sách chỉ cho phép gợi ý một phần, phần được che vẫn cần được bảo vệ. Một mẫu như `ng***_2024` có thể đủ để xác định một người trong tập nhỏ; che ký tự không phải là thay thế cho xác minh.
+If policy permits only partial hints, masked values still need protection. A pattern like `ng***_2024` can suffice to identify someone in a small set; masking characters is no substitute for verification.
 
-Username lấy từ database cũng cần được xử lý an toàn khi hiển thị: encode theo ngữ cảnh, không ghép thẳng vào HTML hoặc URL chưa được kiểm soát. Không đặt kết quả vào URL công khai để tránh lịch sử và referrer.
+Usernames fetched from the database must also be handled safely on display: context-encode output and never concatenate raw strings into HTML or uncontrolled URLs. Never place results in public URLs to avoid browser history and referrer leaks.
 
-### 8.4. Không tự tạo session đăng nhập
+### 8.4. Do not automatically create a sign-in session
 
-Sau khi nhận username, người dùng tiếp tục đăng nhập theo chính sách hiện hành. Nếu quên mật khẩu, bắt đầu password reset; nếu mất MFA hoặc passkey, dùng luồng riêng với bằng chứng tương ứng.
+After receiving the username, the user proceeds to sign in under current policy. If they forgot their password, start password reset; if they lost MFA or passkeys, use the dedicated flow with matching evidence.
 
-Không lấy trạng thái `VERIFIED` của username recovery để đặt `mfaSatisfied=true`. Không chuyển nguyên cookie context thành session đăng nhập đầy đủ. Nếu sau đó có xác thực thật và tạo session, thực hiện quản lý session theo framework và chính sách của hệ thống.
+Never treat username recovery's `VERIFIED` status as setting `mfaSatisfied=true`. Never promote a context cookie directly into a full sign-in session. If real authentication later creates a session, manage the session using the system's framework and policies.
 
-## 9. Replay, resend, thay liên hệ và retry
+## 9. Replay, resend, contact change, and retry
 
-### 9.1. Hai request xác minh cùng lúc
+### 9.1. Two concurrent verification requests
 
-Cả hai request có thể nhận đúng mã trước khi một request commit. Điểm khóa và chuyển trạng thái có điều kiện phải bảo đảm một attempt chỉ tạo một grant.
+Both requests may receive the right code before either commits. Lock acquisition and conditional state transitions must guarantee one attempt mints at most one grant.
 
-Ràng buộc duy nhất trên `username_disclosure_grant(attempt_id)` là hàng rào bổ sung. Nếu một bước lỗi sau khi đánh dấu `VERIFIED`, transaction phải rollback cả trạng thái và grant.
+A unique constraint on `username_disclosure_grant(attempt_id)` acts as an extra safeguard. If a step fails after marking `VERIFIED`, the transaction must roll back both state and grant.
 
-Không tạo grant trước rồi gửi response, sau đó mới ghi attempt đã xác minh. Khoảng trống này có thể cho phép phát hành nhiều quyền.
+Never create a grant first, send the response, and only then mark the attempt verified. That gap allows issuing multiple grants.
 
-### 9.2. Resend cạnh tranh với xác minh
+### 9.2. Resend racing with verification
 
-Nếu resend commit trước, generation cũ bị thay; mã cũ phải bị từ chối. Nếu xác minh commit trước, attempt đã đóng; resend không được kéo nó về `PENDING`.
+If resend commits first, the old generation is superseded; the old code must be rejected. If verification commits first, the attempt is closed; resend must not pull it back to `PENDING`.
 
-Đường resend phải kiểm tra binding và phối hợp với đường verify. Người lạ tạo một attempt khác không được quyền vô hiệu hóa attempt của người dùng đang giữ context hợp lệ.
+The resend path must check bindings and coordinate with the verify path. A stranger creating another attempt must not gain authority to invalidate the attempt of a user holding a valid context.
 
-Việc hạn chế số attempt đồng thời cần cân bằng chống đoán với từ chối dịch vụ. Không giải quyết bằng quy tắc bất kỳ request mới nào cũng hủy mọi mã trước đó cho cùng email.
+Limiting concurrent attempts must balance guessing prevention against denial of service. Never solve this with a rule where any new request cancels all prior codes for the same email.
 
-### 9.3. Liên hệ bị thay hoặc thu hồi
+### 9.3. Contact changed or revoked
 
-Giả sử challenge được cấp khi `contact_version=4`, nhưng địa chỉ bị thay thành phiên bản 5 trước lúc xác minh:
+Suppose a challenge was issued when `contact_version=4`, yet the address changed to version 5 before verification:
 
 ~~~text
-Attempt giữ contact_version=4
-  -> thay liên hệ và tăng version
-  -> verify hoặc disclosure đọc version hiện tại
-  -> từ chối quyền dựa trên liên kết cũ
+Attempt holds contact_version=4
+  -> contact changes and version increments
+  -> verify or disclosure reads current version
+  -> denies authorization based on stale binding
 ~~~
 
-Cần kiểm tra ở cả bước verify và bước tiết lộ. Nếu chỉ kiểm tra khi gửi mã, một mã đã nằm trong hộp thư cũ vẫn có thể tiết lộ thông tin sau khi kênh đó bị thu hồi.
+Check at both the verify step and the disclosure step. Checking only at code-send time allows a code already sitting in an old inbox to disclose information even after that channel was revoked.
 
-Các thao tác thay liên hệ, xóa tài khoản hoặc thay chính sách phải phối hợp với cùng trạng thái có thẩm quyền. Không chỉ cập nhật cache hiển thị.
+Contact changes, account deletion, and policy changes must coordinate against the same authoritative state. Do not update only a display cache.
 
-### 9.4. Username đổi hoặc được cấp lại
+### 9.4. Username changed or reassigned
 
-Ràng buộc grant với account ID bất biến, không với chuỗi username do người dùng nhập. Khi đọc kết quả, lấy định danh hiện hành của đúng tài khoản.
+Bind grants to immutable account IDs, not user-entered username strings. When reading results, fetch the current identifier of that exact account.
 
-Nếu sản phẩm yêu cầu vô hiệu hóa grant khi username thay đổi, thêm version tương ứng và kiểm tra tại nơi tiết lộ. Không dùng username cũ làm khóa để tìm ngược rồi vô tình chuyển sang tài khoản khác vừa nhận tên đó.
+If the product requires invalidating grants whenever a username changes, add a corresponding version and check it at disclosure. Never use an old username as a lookup key and accidentally route to another account that just claimed that name.
 
-Một kết quả đã trả chỉ đúng tại thời điểm quyết định. Không hứa username sẽ không bao giờ thay đổi sau khi người dùng đọc nó.
+A returned result is accurate only at the time of decision. Do not promise the username will never change after the user reads it.
 
-### 9.5. Response bị mất sau commit
+### 9.5. Response lost after commit
 
-Có hai ranh giới cần xét:
+Two boundaries need consideration:
 
-| Sự cố | Trạng thái có thể có | Xử lý phù hợp |
+| Failure | Possible state | Appropriate handling |
 |---|---|---|
-| Verify rollback | Attempt chưa tạo grant thành công | Có thể thử lại nếu còn điều kiện |
-| Verify commit, mất response chứa token grant | Attempt đã đóng, grant đã có | Resume có ràng buộc hoặc bắt đầu lại theo hợp đồng |
-| Disclosure rollback | Chưa ghi lần đọc thành công | Có thể thử lại nếu grant còn hợp lệ |
-| Disclosure commit, response username bị mất | Grant đã dùng | Không tự đặt lại `used_at`; dùng cơ chế tiếp tục đã thiết kế |
+| Verify rolls back | Attempt did not create grant | Can retry if still eligible |
+| Verify commits, response with grant token lost | Attempt closed, grant exists | Bound resume flow or restart per contract |
+| Disclosure rolls back | Successful read not recorded | Can retry if grant remains valid |
+| Disclosure commits, username response lost | Grant already marked used | Do not silently reset `used_at`; use designed continuation mechanism |
 
-Nếu chỉ lưu digest token grant, server không thể tái tạo token rõ từ digest. Một cơ chế idempotency hoặc resume cần được thiết kế trước, ràng buộc với đúng attempt/context và kiểm tra lại trạng thái hiện tại.
+If only a grant token digest is stored, the server cannot regenerate the plaintext token from the digest. An idempotency or resume mechanism must be designed upfront, bound to the exact attempt/context, and re-checking current state.
 
-Có thể chọn một lần đọc duy nhất để đơn giản hóa bảo mật, nhưng phải chấp nhận và giải thích hạn chế khi response mất. Nếu cho phép phát lại cùng kết quả trong một cửa sổ ngắn, phải giới hạn người nhận, thời hạn và việc thu hồi; đó không phải quyền truy vấn username vô thời hạn.
+You can opt for strictly one read to simplify security, provided you accept and explain limitations when responses drop. If allowing replay of the same result within a short window, constrain recipient, lifetime, and revocation; it is not an indefinite username-query privilege.
 
-## 10. Nhiều tài khoản, tenant và hộp thư dùng chung
+## 10. Multiple accounts, tenants, and shared mailboxes
 
-### 10.1. Một email không luôn tương ứng một tài khoản
+### 10.1. One email does not always equal one account
 
-Các mô hình có thể gồm nhiều tài khoản cá nhân, tài khoản gia đình, các vai trò khác nhau hoặc nhiều tenant sử dụng cùng một địa chỉ.
+Models can include multiple personal accounts, family accounts, distinct roles, or multiple tenants sharing an address.
 
-Không thực hiện:
+Never do:
 
 ~~~text
-Nhận OTP của email
-  -> SELECT mọi tài khoản ở mọi tenant có email tương tự
-  -> trả toàn bộ username, vai trò và tổ chức.
+Receive email OTP
+  -> SELECT all accounts in all tenants with similar email
+  -> return all usernames, roles, and organizations.
 ~~~
 
-Bằng chứng phải được đánh giá trên từng liên kết mà chính sách cho phép. Một challenge không được mở rộng phạm vi ngầm sau khi xác minh.
+Proof must be evaluated per binding permitted by policy. One challenge must never implicitly expand scope after verification.
 
-Các lựa chọn thiết kế có thể là:
+Design options include:
 
-- Chỉ xử lý trong tenant đã xác định từ context phù hợp.
-- Trả một tập username đã được chính sách cho phép trong đúng phạm vi.
-- Yêu cầu bằng chứng bổ sung trước khi tiết lộ tài khoản nhạy cảm.
-- Hỗ trợ tách biệt khi liên kết không đủ rõ ràng.
+- Processing strictly within the tenant resolved from appropriate context.
+- Returning a policy-permitted username subset within the right scope.
+- Requiring extra evidence before disclosing sensitive accounts.
+- Routing to separate support when links are ambiguous.
 
-Nếu cần người dùng chọn tổ chức, không hiện danh sách các tổ chức gắn với email trước khi đủ bằng chứng. Tên tenant có thể chính là thông tin cần bảo vệ.
+If users must pick an organization, do not show a list of organizations linked to the email before sufficient proof exists. Tenant names themselves can be protected information.
 
-### 10.2. Hộp thư chung và người đại diện
+### 10.2. Shared mailboxes and delegates
 
-Người đọc được một hộp thư nhóm không tự có quyền biết mọi tài khoản của từng người từng sử dụng hộp thư đó. Tương tự, email của phụ huynh hoặc người đại diện cần được gắn với quyền đại diện trong chính sách ứng dụng, không suy ra quyền từ việc nhận OTP.
+Someone reading a group mailbox does not automatically have authority to know every account of everyone who ever used it. Similarly, a parent's or delegate's email must tie to explicit delegate permissions in application policy, rather than inferring rights from receiving an OTP.
 
-Nếu liên hệ dùng chung là mô hình được hỗ trợ, phải thiết kế rõ đối tượng được nhận gì và giới hạn nào áp dụng. Không tự khắc phục bằng cách trả một danh sách đầy đủ rồi yêu cầu người nhận “chọn tài khoản của mình”.
+If shared contacts are a supported model, explicitly define who gets what and which limits apply. Never paper over it by returning a full list and asking the recipient to "pick your account."
 
-### 10.3. Tài khoản SSO và tên đăng nhập bên ngoài
+### 10.3. SSO accounts and external usernames
 
-Ứng dụng có thể không quản lý username dùng tại IdP. Sau xác minh, chỉ trả định danh hoặc hướng dẫn mà ứng dụng được phép và có dữ liệu chính xác.
+The application might not manage usernames used at an IdP. After verification, return only identifiers or guidance the application is authorized and accurately positioned to give.
 
-Không tự tạo mật khẩu cục bộ, bypass SSO hoặc suy đoán username ở nhà cung cấp khác từ email. Nếu cần chuyển người dùng tới IdP, dùng đích đáng tin cậy và tránh lộ token/grant trong redirect.
+Never invent local passwords, bypass SSO, or guess usernames at external providers from an email. When redirecting users to an IdP, use trusted destinations and keep tokens/grants out of redirects.
 
-Một phiên SSO hiện hữu chỉ có thể giúp nhận diện tài khoản theo chính sách và assertion đã xác minh; một cookie của ứng dụng khác không tự là bằng chứng hợp lệ cho recovery ở tenant này.
+An active SSO session may help identify an account per policy and verified assertions; a cookie from another application is not automatically valid proof for recovery in this tenant.
 
-## 11. Hiểu đúng email verification và đường thay thế
+## 11. Understanding email verification and fallback paths
 
-### 11.1. Nhận email không đồng nghĩa đã xác thực đăng nhập
+### 11.1. Receiving email is not login authentication
 
-NIST không cho dùng email làm out-of-band authenticator theo mô hình xác thực của họ, đồng thời nêu ngoại lệ về mã xác nhận địa chỉ và mã recovery. Vì vậy, không diễn giải rằng gửi mã tìm username qua email tự tạo MFA hoặc chứng nhận người dùng đã đạt AAL2. Cũng không suy ra email bị cấm cho mọi hoạt động xác nhận hoặc recovery. [NIST SP 800-63B-4, Out-of-Band Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-authenticators).
+NIST disallows email as an out-of-band authenticator under its authentication model, while noting exceptions for address confirmation and recovery codes. Therefore, do not interpret sending username-recovery codes via email as creating MFA or certifying AAL2. Conversely, do not conclude email is banned for all confirmation or recovery workflows. [NIST SP 800-63B-4, Out-of-Band Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-authenticators).
 
-Thiết kế trong bài dùng challenge để xét quyền tiết lộ username theo chính sách, không dùng nó để tự tạo session. Nếu kết quả được dùng cho quyền mạnh hơn, phải đánh giá lại toàn bộ bằng chứng và tiêu chuẩn tương ứng.
+The design in this lesson uses challenges to authorize username disclosure per policy, not to mint sessions. If the outcome grants stronger privileges, re-evaluate all evidence and corresponding standards.
 
-Mã nhập tay hoặc liên kết bearer có thể bị chuyển tiếp qua phishing. Binding với attempt giúp chống ghép nhầm giao dịch nhưng không bảo đảm ngăn một trang giả yêu cầu người dùng nhập mã ngay lúc kẻ tấn công đang chờ.
+Manual codes or bearer links can be relayed through phishing. Attempt binding prevents cross-transaction mixing, yet does not guarantee stopping a fake page asking the user for the code while an attacker waits live.
 
-### 11.2. Người dùng không còn kênh đã đăng ký
+### 11.2. Users who no longer control registered channels
 
-Không cho thay kênh nhận mã chỉ bằng tên, ngày sinh hoặc một phần username. Đó là thay đổi quyền khôi phục, không còn chỉ là tìm lại định danh.
+Never allow changing code-delivery channels based solely on name, date of birth, or a partial username. That alters recovery authority, no longer just recovering an identifier.
 
-Có thể dùng:
+Alternatives include:
 
-- Authenticator khác đã đăng ký và còn sử dụng được.
-- Passkey có khả năng nhận diện tài khoản mà không cần nhập username trước, nếu sản phẩm hỗ trợ.
-- Một phương án recovery độc lập đã được thiết lập.
-- Hỗ trợ có kiểm chứng phù hợp với dữ liệu và mô hình tài khoản.
+- Another registered and still-usable authenticator.
+- Passkeys capable of identifying accounts without typing a username first, if supported by the product.
+- An established independent recovery mechanism.
+- Verifiable support suited to the data and account model.
 
-Không tạo vòng lặp buộc nhập username để sử dụng chính phương tiện được chọn nhằm tìm lại username. Nếu giao thức hoặc giao diện hiện tại không hỗ trợ nhận diện không cần username, cần một đường khác được thiết kế rõ.
+Do not trap users in a loop requiring a username in order to use the very method meant to find the username. If current protocols or UIs lack username-less discovery, design an explicit fallback path.
 
-### 11.3. Hỗ trợ thủ công
+### 11.3. Manual support
 
-Nhân viên cần biết họ đang được phép tiết lộ username hay thực hiện một thao tác recovery rộng hơn. Công cụ hỗ trợ nên thực thi cùng chính sách phạm vi và ghi audit.
+Staff need to know whether they are authorized solely to disclose a username or perform broader recovery operations. Support tools should enforce the same scope policies and write audit logs.
 
-Biết dữ liệu hồ sơ có thể giúp tìm tài khoản nội bộ, nhưng không tự cấp quyền đọc username cho người gọi. Với tài khoản chưa từng gắn với danh tính thật, giấy tờ mới xuất trình cũng không tự chứng minh người đó là chủ tài khoản cũ.
+Knowing profile data can help locate accounts internally, but does not grant callers the right to read the username. For accounts never tied to real-world identities, newly presented ID documents also do not prove the presenter is the original owner.
 
-Không yêu cầu người dùng đọc mã xác minh cho nhân viên qua chat để bỏ qua nơi kiểm tra có thẩm quyền. Cần quy trình riêng cho assisted recovery với bằng chứng, giới hạn và khả năng từ chối khi chưa đủ điều kiện.
+Never ask users to read verification codes to staff over chat to bypass authoritative verification checks. Assisted recovery needs its own process with clear evidence, limits, and ability to refuse when criteria are unmet.
 
-## 12. Ngăn rò rỉ qua phản hồi và chống lạm dụng
+## 12. Preventing response leaks and abuse
 
-### 12.1. Các kênh rò rỉ trước xác minh
+### 12.1. Pre-verification leak channels
 
-Không chỉ câu chữ mới tiết lộ tài khoản:
+More than wording can expose accounts:
 
-| Bề mặt | Ví dụ rò rỉ cần tránh |
+| Surface | Leak example to avoid |
 |---|---|
-| HTTP status | Có tài khoản trả 202, không có trả 404 |
-| JSON | Một nhánh có `eligible=true` hoặc `accountCount` |
-| Header, cookie | Chỉ tài khoản thật mới có cookie hoặc header đặc trưng |
-| Redirect | Chuyển sang URL chứa username hoặc tenant của tài khoản |
-| Thời gian | Chỉ trường hợp thật mới chờ gửi email đồng bộ |
-| Hint | Hiện email khác bị che hoặc một phần username quá sớm |
-| Polling | Cho xem email đã giao hoặc mã đã phát ra trước khi được phép |
-| Thông báo lỗi | “Mã đúng nhưng tài khoản bị đình chỉ” |
+| HTTP status | Account exists returns 202, absent returns 404 |
+| JSON | One branch includes `eligible=true` or `accountCount` |
+| Headers, cookies | Only real accounts set a distinguishing cookie or header |
+| Redirect | Redirecting to a URL containing the account's username or tenant |
+| Timing | Only real cases wait for synchronous mail sending |
+| Hints | Showing another masked email or partial username too early |
+| Polling | Showing mail delivery status or issued code before authorized |
+| Error messages | "Right code, but account is suspended" |
 
-OWASP chỉ ra HTTP code và thời gian xử lý có thể trở thành yếu tố phân biệt ngay cả khi nội dung thông báo chung giống nhau. [OWASP Authentication, Error Codes and URLs](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#error-codes-and-urls).
+OWASP notes that HTTP status codes and processing times can become differentiators even when generic message wording matches. [OWASP Authentication, Error Codes and URLs](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#error-codes-and-urls).
 
-Không cần làm mọi lỗi cú pháp và lỗi hạ tầng giống nhau. Có thể trả lỗi đầu vào hoặc lỗi tạm thời nhất quán theo hợp đồng, miễn không phản ánh một bí mật về tài khoản. Với lỗi mã, dùng phản hồi chung như:
+You do not need to make every syntax error and infrastructure failure identical. Input or transient errors can be returned consistently per contract, provided they reveal no account secret. For code errors, use a generic response such as:
 
-> Không thể xác minh yêu cầu này. Hãy kiểm tra mã hoặc bắt đầu lại theo hướng dẫn.
+> Unable to verify this request. Check the code or start over following the instructions.
 
-Kết quả thành công có thể khác sau khi đã có đủ bằng chứng; đó là sự tiết lộ có chủ đích trong phạm vi chính sách. Vấn đề là tránh để người chưa được phép phân biệt các tài khoản bằng nhánh lỗi hoặc metadata.
+Success responses may differ once sufficient proof exists; that is intentional disclosure within policy. The goal is preventing unauthorized callers from distinguishing accounts via error branches or metadata.
 
-### 12.2. Giới hạn nhiều chiều
+### 12.2. Multi-dimensional rate limiting
 
-Áp dụng ngân sách phù hợp cho tạo attempt, gửi lại, nhập mã, phát grant và đọc kết quả. Các lớp cần phối hợp:
+Apply appropriate budgets to attempt creation, resends, code entry, grant issuance, and result reads. Layers to coordinate:
 
-- Attempt và generation.
-- Liên hệ hoặc tài khoản đích đã được chuẩn hóa.
-- Nguồn truy cập và context.
-- Tenant và năng lực nhà cung cấp thông báo.
-- Ngân sách tổng để chống tấn công phân tán.
+- Attempt and generation.
+- Normalized contact or target account.
+- Access source and context.
+- Tenant and notification provider capacity.
+- Global budget against distributed attacks.
 
-Limiter phải dùng chung hoặc có bảo đảm tương đương trong hệ thống nhiều instance. Không để resend hoặc tạo attempt mới xóa backoff.
+Limiters must be shared or have equivalent guarantees across multi-instance deployments. Never let resends or new attempts clear backoff.
 
-Nếu dùng khóa limiter theo liên hệ, có thể tạo khóa định danh bằng HMAC thay vì ghi email rõ. Khóa đó vẫn cần được bảo vệ; nó không tự biến dữ liệu thành hoàn toàn vô danh.
+If using per-contact limiter keys, HMAC keys can avoid logging plaintext emails. Those keys still need protection; they do not make data wholly anonymous.
 
-Không để hạn mức hoặc header còn lại tiết lộ tài khoản tồn tại. Những bucket cho đầu vào không khớp cũng cần hành vi công khai phù hợp. CAPTCHA có thể bổ sung tín hiệu nhưng không thay thế OTP binding và trạng thái dùng một lần.
+Never let rate limits or remaining-quota headers reveal account existence. Buckets for unmatched inputs also need matching public behavior. CAPTCHA can add a signal but never replaces OTP binding and single-use state.
 
-### 12.3. Khả năng phục vụ người dùng hợp lệ
+### 12.3. Keeping the service available to legitimate users
 
-Không khóa đăng nhập của tài khoản chỉ vì người ngoài gửi nhiều yêu cầu username recovery. Có thể khóa challenge bị thử sai, giảm tốc nguồn gửi và cung cấp cách bắt đầu lại có kiểm soát.
+Do not lock account sign-in just because outsiders send many username recovery requests. You can lock brute-forced challenges, throttle sending sources, and provide controlled restart paths.
 
-Giới hạn gửi email cần ngăn quấy rối mà không tạo quyền cho người lạ vô hiệu hóa vĩnh viễn kênh của chủ tài khoản. Theo dõi tình huống hết ngân sách do lạm dụng và chuẩn bị đường hỗ trợ không hạ yêu cầu xác minh.
+Email rate limits must stop harassment without giving strangers power to permanently disable the owner's channel. Monitor abuse-driven budget exhaustion and provide support paths that do not weaken verification rules.
 
-## 13. Gửi mã, audit và xử lý bí mật
+## 13. Delivering codes, audits, and secret handling
 
-### 13.1. Mã cần được giao một cách có thể vận hành
+### 13.1. Codes must be delivered operationally
 
-Database chỉ có verifier một chiều không thể tái tạo mã rõ để gửi. Nếu dùng worker/outbox để gửi mã, cần thiết kế cách chuyển giao bí mật phù hợp, chẳng hạn payload mã hóa với khóa được quản lý riêng, quyền truy cập hẹp và TTL ngắn.
+A database storing only one-way verifiers cannot reconstruct plaintext codes to send. If using workers/outbox for delivery, design proper secret transfer—such as an encrypted payload with a separately managed key, tight read permissions, and short TTL.
 
-Đây là dữ liệu phục vụ giao mã, khác với event audit thông thường. Không đưa mã rõ vào một event được nhiều dịch vụ tiêu thụ hoặc lưu dài hạn. Xóa payload giao mã theo vòng đời sau khi hoàn thành hoặc hết hạn.
+This is delivery-transport data, distinct from ordinary audit events. Never put plaintext codes into multi-consumer events or long-term retention stores. Purge delivery payloads per lifecycle after completion or expiration.
 
-Worker phải kiểm tra generation và hạn dùng hiện tại, quản lý retry và chịu được sự kiện trùng. Không để một lần gửi lại từ hàng đợi cũ làm sống lại generation đã bị hủy.
+Workers must verify current generation and expiration, manage retries, and tolerate duplicate events. Never let a stale queue retry resurrect a canceled generation.
 
-Thông báo nên chỉ gồm mã hoặc hướng dẫn và ngữ cảnh tối thiểu. Nếu mục tiêu là chỉ tiết lộ username sau khi xác minh trên ứng dụng, đừng gửi username ngay trong email chứa challenge; làm vậy đã bỏ qua bước tiết lộ được thiết kế.
+Notifications should contain only the code or instructions plus minimal context. If the goal is disclosing the username only after in-app verification, never include the username inside the challenge email itself; doing so bypasses the designed disclosure step.
 
-### 13.2. Những gì không được log
+### 13.2. What must never be logged
 
-Không ghi:
+Never log:
 
-- OTP, token grant, context secret hoặc cookie.
-- Verifier của mã/token trong log hay metric.
-- Toàn bộ email, số điện thoại hoặc username nếu không có nhu cầu đã xác định.
-- Request/response body bí mật từ proxy, APM, trace hoặc session replay.
+- OTPs, grant tokens, context secrets, or cookies.
+- Code/token verifiers in logs or metrics.
+- Full emails, phone numbers, or usernames without an established need.
+- Secret request/response bodies in proxies, APM, traces, or session replay.
 
-Một audit event có thể có dạng sau; các giá trị chỉ để minh họa:
+An audit event might look like this; values are illustrative only:
 
 ~~~json
 {
@@ -586,81 +586,81 @@ Một audit event có thể có dạng sau; các giá trị chỉ để minh h�
 }
 ~~~
 
-Ghi thời gian và lý do nội bộ tối thiểu để điều tra, phân quyền truy cập và thời gian lưu. Sự kiện `VERIFIED` và `USERNAME_DISCLOSED` nên được phân biệt: đã chứng minh đủ điều kiện không đồng nghĩa client đã nhận được response chứa username.
+Record timestamps and minimal internal reasons for investigation, enforcing access control and retention. Distinguish `VERIFIED` from `USERNAME_DISCLOSED`: proving eligibility does not mean the client actually received the response carrying the username.
 
-Không ghi thành công trước commit nếu không thể phân biệt trạng thái chưa commit. Với response bị mất, audit chỉ xác nhận server đã thực hiện bước được ghi nhận, không chứng minh người nhận đã đọc thông tin.
+Do not log success before commit if uncommitted states cannot be distinguished. When responses drop, audits confirm only that the server executed the recorded step, not that the recipient read the info.
 
-### 13.3. Bảo vệ trang nhập mã và kết quả
+### 13.3. Protecting code-entry and result pages
 
-Dùng HTTPS, hạn chế cache và referrer phù hợp, giảm script bên thứ ba ở trang chứa bí mật. Ví dụ:
+Use HTTPS, appropriate cache and referrer restrictions, and minimize third-party scripts on pages holding secrets. For example:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Khi dùng cookie, áp dụng thuộc tính bảo vệ và chống CSRF theo kiến trúc. Một attempt ID không đoán được chưa tự thay thế context binding hoặc mọi biện pháp chống CSRF.
+When using cookies, apply protective attributes and CSRF defenses per architecture. An unguessable attempt ID alone does not replace context binding or CSRF defenses.
 
-Với liên kết thay mã nhập tay, không tiết lộ username hoặc tiêu thụ quyền chỉ vì email scanner gửi GET. Cần bước chủ đích phù hợp. Token trong URL còn có thể lọt vào log trước khi trang gửi header bảo vệ; phải che ở hạ tầng tiếp nhận.
+For links replacing manual codes, never disclose usernames or consume authority merely because an email scanner issues a `GET`. Require an appropriate intentional step. URL tokens can also leak into logs before pages send protective headers; strip them at ingress infrastructure.
 
-## 14. Tình huống và các kiểm chứng cần có
+## 14. Scenarios and required verification checks
 
-### 14.1. Người dùng quên username, liên hệ đổi giữa chừng
+### 14.1. User forgot username, contact changes mid-flow
 
-An có tài khoản trong tenant A, còn email đã đăng ký nhưng quên username.
+An has an account in tenant A, still controls his registered email, yet forgot his username.
 
-1. An nhập email tại luồng của tenant A. Response không xác nhận tài khoản có tồn tại.
-2. Backend tìm liên kết đủ điều kiện, tạo attempt có `contact_version=6` và context binding.
-3. Mã được gửi đúng kênh; request verify phải mang đúng attempt và context.
-4. Nếu mã sai, ngân sách thất bại được ghi bền vững và response không lộ trạng thái tài khoản.
-5. Nếu đúng mã và đủ chính sách, transaction chuyển attempt sang `VERIFIED` và tạo một disclosure grant.
-6. Trước khi An đọc kết quả, liên hệ bị thu hồi hoặc đổi sang phiên bản 7.
-7. Endpoint kết quả kiểm tra trạng thái hiện tại và từ chối grant dựa trên liên kết cũ.
-8. An đi theo hướng dẫn bắt đầu lại hoặc hỗ trợ phù hợp; grant cũ không được mở lại.
+1. An submits his email in tenant A's flow. The response does not confirm account existence.
+2. Backend locates eligible bindings, creates an attempt with `contact_version=6` and context binding.
+3. The code is sent to the right channel; verification requests must present the matching attempt and context.
+4. On wrong code, failure budget updates durably and the response leaks no account state.
+5. On right code and satisfied policy, the transaction transitions the attempt to `VERIFIED` and mints a disclosure grant.
+6. Before An reads the result, the contact is revoked or updated to version 7.
+7. The result endpoint checks current state and rejects grants tied to the old binding.
+8. An follows guidance to restart or contact support appropriately; the old grant is not reopened.
 
-Nếu liên hệ không thay và mọi điều kiện còn đúng, An nhận username hiện hành của đúng tài khoản, rồi đăng nhập theo cơ chế thông thường. Không có bước nào tự gỡ MFA hoặc đổi mật khẩu.
+If the contact did not change and all conditions remain valid, An receives the current username of the right account, then signs in normally. No step removes MFA or changes passwords.
 
-Nếu An có thêm tài khoản ở tenant B, grant của tenant A không cho phép liệt kê tài khoản đó. Ngay cả khi hai tài khoản dùng cùng địa chỉ, phạm vi đã xác minh vẫn phải được tôn trọng.
+If An also has an account in tenant B, tenant A's grant does not permit listing it. Even when both accounts share an address, the verified scope must be respected.
 
-### 14.2. Tình huống kiểm chứng khi triển khai
+### 14.2. Verification scenarios for implementation
 
-Bảng này mô tả yêu cầu đối chiếu thiết kế, không phải kết quả kiểm thử đã chạy trên ứng dụng.
+This table states design verification requirements, not test results run against an application.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome that must be proven |
 |---|---|
-| Liên hệ khớp hoặc không khớp | Khởi tạo không tiết lộ tồn tại qua response và metadata |
-| Đúng mã, đúng context và đủ chính sách | Một attempt tạo tối đa một disclosure grant |
-| Đúng mã nhưng sai attempt/context | Không cấp grant |
-| Mã của mục đích khác | Không dùng được cho username recovery |
-| Client sửa account ID hoặc tenant | Không thay đổi đối tượng được phép tiết lộ |
-| Mã có số 0 đầu | Được xử lý đúng định dạng, không bị biến đổi ngoài quy tắc |
-| Mã sai nhiều lần | Bộ đếm tồn tại qua các request và giới hạn được thực thi |
-| Hai instance verify cùng mã | Tối đa một kết quả cấp quyền đã commit |
-| Resend cạnh tranh với verify | Generation và trạng thái được tôn trọng |
-| Tạo attempt mới hoặc đổi IP | Không xóa ngân sách thử liên hệ/tài khoản |
-| Liên hệ thay trước verify | Từ chối bằng chứng của liên kết cũ |
-| Liên hệ thay sau verify nhưng trước disclosure | Grant cũ không tiết lộ username |
-| Username đổi hoặc được cấp lại | Không định tuyến sang tài khoản khác qua chuỗi tên cũ |
-| Cùng email ở nhiều tenant | Không tự liệt kê ngoài phạm vi |
-| Hộp thư dùng chung hoặc liên hệ mới nhập | Không tự coi người nhận mã là chủ mọi tài khoản |
-| Grant đúng nhưng gửi tới endpoint reset/login | Không được cấp quyền vượt mục đích |
-| Commit xong nhưng mất response | Không phát grant hoặc tiết lộ lại trái hợp đồng retry |
-| Hàng đợi gửi mã bị trùng hoặc chậm | Không hồi sinh mã thế hệ cũ |
-| Email scanner mở liên kết | Không tự hoàn tất bước tiết lộ |
-| Log, trace, metric và session replay | Không chứa bí mật hoặc định danh ngoài nhu cầu |
-| Dịch vụ xác minh hoặc kho trạng thái không khả dụng | Không bỏ qua xác minh hoặc hạ về câu hỏi kiến thức |
-| Restore bản sao trước lần dùng mã/grant | Có hàng rào để không làm quyền đã dùng sống lại |
+| Contact matches or does not match | Initiation leaks no existence via response or metadata |
+| Right code, right context, and satisfied policy | One attempt produces at most one disclosure grant |
+| Right code but wrong attempt/context | No grant issued |
+| Code from a different purpose | Useless for username recovery |
+| Client tampers with account ID or tenant | Does not alter the authorized disclosure target |
+| Code with leading zeros | Handled in exact format without stripping or mangling |
+| Multiple wrong code entries | Counter persists across requests and limits are enforced |
+| Two instances verify the same code | At most one committed grant-issuing outcome |
+| Resend races with verification | Generations and states are respected |
+| New attempt created or IP changed | Does not reset contact/account attempt budget |
+| Contact changes before verification | Proof from old binding is rejected |
+| Contact changes after verification, before disclosure | Old grant does not disclose username |
+| Username changes or is reassigned | Does not route to another account via old name string |
+| Same email across multiple tenants | No automatic listing outside scope |
+| Shared mailbox or newly entered contact | Does not treat code recipient as owner of every account |
+| Valid grant sent to reset/login endpoint | No privilege granted beyond purpose |
+| Commit succeeds but response lost | No grant or re-disclosure violating retry contract |
+| Code-sending queue duplicates or delays | Never revives an old-generation code |
+| Email scanner opens link | Does not automatically complete disclosure |
+| Logs, traces, metrics, and session replay | Free of secrets or unneeded identifiers |
+| Verification service or state store unavailable | Never skips verification or falls back to knowledge questions |
+| Backup restored before code/grant usage | Safeguards prevent already-used permissions from reviving |
 
-Kiểm tra cần quan sát dữ liệu được tiết lộ và quyền thực tế được cấp, không chỉ mã HTTP. Một response lỗi nhưng đã gửi username vào email hoặc ghi nó trong analytics vẫn có thể là một lần tiết lộ ngoài chính sách.
+Checks must inspect disclosed data and actual granted privileges, not merely HTTP codes. An error response that still dispatched the username in an email or recorded it in analytics remains an out-of-policy disclosure.
 
-Với restore/failover, lịch sử dùng một lần và thu hồi phải được giữ hoặc tái lập đáng tin cậy. Nếu mất lịch sử, cần xử lý các attempt/grant bị ảnh hưởng trước khi tiếp tục chấp nhận; khóa ứng dụng không thể sửa trạng thái đã bị phục hồi lùi.
+For restores/failovers, single-use and revocation history must be preserved or reliably reconciled. If history is lost, affected attempts/grants must be handled before resuming acceptance; application locks alone cannot repair rolled-back state.
 
-## 15. Tài liệu đối chiếu và phạm vi ví dụ
+## 15. References and example scope
 
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages): phản hồi tránh dò tài khoản và các kênh khác biệt.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request): mẫu kiểm soát request recovery và chống lạm dụng.
-- [NIST SP 800-63B-4 — Out-of-Band Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-authenticators): phân biệt email confirmation/recovery với authenticator.
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): thiết lập địa chỉ và chính sách recovery.
-- [RFC 5321, mục 2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4): ngữ nghĩa so sánh địa chỉ email.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages): anti-enumeration responses and discrepancy channels.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request): recovery request controls and anti-abuse patterns.
+- [NIST SP 800-63B-4 — Out-of-Band Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-authenticators): distinguishing email confirmation/recovery from authenticators.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): recovery address establishment and policy.
+- [RFC 5321, Section 2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4): email address comparison semantics.
 
-Mã 8 chữ số, hạn dùng 5 phút, ngân sách 5 lần, HMAC, mô hình grant và thứ tự khóa là lựa chọn minh họa. Khi áp dụng, cần đối chiếu rủi ro tiết lộ, chính sách tài khoản, kiến trúc session và nguồn dữ liệu thực tế; bài học không tự xác nhận một triển khai đã đạt mức bảo đảm hoặc tuân thủ tiêu chuẩn.
+The 8-digit code, 5-minute lifetime, 5-attempt budget, HMAC, grant model, and lock ordering are illustrative choices. When applying them, evaluate against real disclosure risks, account policies, session architecture, and data sources; this lesson does not certify compliance or assurance levels for any specific implementation.

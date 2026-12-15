@@ -1,316 +1,316 @@
-# Biometric verification — Xác minh sinh trắc học trong định danh
+# Biometric Verification — Biometrics in Identity Proofing
 
-> **Chương:** Identity proofing  
-> **Chủ đề:** Biometric verification  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào vai trò của sinh trắc học trong quy trình chứng minh danh tính, cách thu nhận và so khớp mẫu sinh trắc, phát hiện giả mạo, đánh giá sai số, bảo vệ dữ liệu nhạy cảm và thiết kế phương án thay thế an toàn.
+> **Chapter:** Identity proofing  
+> **Topic:** Biometric verification  
+> **Scope:** This lesson belongs to the SECURITY_AUTHENTICATION_FUNDAMENTALS module, exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson focuses on the role of biometrics in identity proofing workflows, how biometric samples are captured and matched, spoofing detection, error-rate evaluation, sensitive data protection, and designing safe fallback paths.
 
-## 1. Biometric verification là gì?
+## 1. What is Biometric Verification?
 
-**Biometric verification (xác minh sinh trắc học)** là quá trình đo một hoặc nhiều đặc điểm sinh học/hành vi của một người rồi so sánh với mẫu tham chiếu đã được liên kết với một danh tính hoặc tài khoản. Hệ thống đưa ra kết quả dựa trên độ tương đồng và ngưỡng quyết định đã cấu hình.
+**Biometric verification** is the process of measuring one or more biological/behavioral characteristics of a person and comparing them against a reference template already linked to an identity or account. The system produces a result based on similarity and a configured decision threshold.
 
-Các đặc điểm có thể dùng gồm khuôn mặt, vân tay, mống mắt, giọng nói hoặc một số đặc trưng hành vi. Ví dụ, một dịch vụ mở tài khoản từ xa yêu cầu người đăng ký chụp giấy tờ định danh và quay video khuôn mặt. Hệ thống kiểm tra giấy tờ, đánh giá người đang tương tác có phải người hiện diện thật hay không, rồi so khớp khuôn mặt với ảnh tham chiếu trên giấy tờ hoặc nguồn tin cậy phù hợp. Kết quả này là một phần của quy trình identity proofing.
+Usable characteristics include face, fingerprint, iris, voice, or certain behavioral traits. For example, a remote account-opening service asks the registrant to photograph an ID document and record a facial video. The system checks the document, evaluates whether the interacting person is genuinely present, and matches the face against the reference photo on the document or a suitable trusted source. That result forms one part of the identity proofing workflow.
 
-Sinh trắc học có thể giúp trả lời câu hỏi “mẫu đang được thu nhận có tương đồng với mẫu tham chiếu của người đã khai báo hay không?”. Nó không tự chứng minh mọi thuộc tính pháp lý, quyền sở hữu tài khoản, sự đồng ý của người đó hoặc tính hợp lệ của giấy tờ. Một kết quả match cao cũng không thay thế việc xác minh nguồn gốc và tính xác thực của bằng chứng định danh.
+Biometrics can help answer the question: "Does the newly captured sample resemble the reference sample of the claimed person?" It does not by itself prove all legal attributes, account ownership, the person's consent, or document validity. A high match result also does not replace verifying the provenance and authenticity of identity evidence.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt biometric verification, biometric identification, biometric authentication và identity proofing.
-2. Mô tả vòng đời từ thu nhận mẫu, tạo template, liên kết danh tính, so khớp đến lưu kết quả.
-3. Giải thích liveness detection và Presentation Attack Detection (PAD).
-4. Đọc và diễn giải các chỉ số FAR, FRR, FMR, FNMR, FTE và FTA.
-5. Đánh giá ảnh hưởng của ngưỡng match, chất lượng mẫu, điều kiện môi trường và nhóm người dùng.
-6. Thiết kế bảo vệ template sinh trắc học, quyền riêng tư, retention và xóa dữ liệu.
-7. Xây dựng fallback/recovery để người không thể hoặc không muốn dùng sinh trắc vẫn có lối đi phù hợp.
-8. Tích hợp sinh trắc học với identity proofing, passkey, MFA, session và chính sách assurance mà không đánh đồng các cơ chế.
+1. Distinguish biometric verification, biometric identification, biometric authentication, and identity proofing.
+2. Describe the lifecycle from sample capture, template generation, and identity binding to matching and storing results.
+3. Explain liveness detection and Presentation Attack Detection (PAD).
+4. Read and interpret FAR, FRR, FMR, FNMR, FTE, and FTA metrics.
+5. Evaluate the effects of match thresholds, sample quality, environmental conditions, and demographic groups.
+6. Design biometric template protection, privacy, retention, and data deletion.
+7. Build fallback/recovery paths so users unable or unwilling to use biometrics have a suitable option.
+8. Integrate biometrics with identity proofing, passkeys, MFA, sessions, and assurance policies without conflating mechanisms.
 
-## 2. Phân biệt verification, identification, authentication và proofing
+## 2. Distinguishing Verification, Identification, Authentication, and Proofing
 
-Các thuật ngữ liên quan nhưng giải quyết các câu hỏi khác nhau.
+These terms are related yet address different questions.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Biometric verification (1:1)** | Mẫu vừa thu nhận có khớp với mẫu tham chiếu của danh tính đã khai báo không? | Người dùng khai mình là Mai; hệ thống so khuôn mặt hiện tại với ảnh tham chiếu của Mai. |
-| **Biometric identification (1:N)** | Mẫu này có thể thuộc về ai trong một tập hợp mẫu? | Tìm khuôn mặt trong một gallery lớn. |
-| **Biometric authentication** | Người đang truy cập có đáp ứng phép kiểm tra sinh trắc đã đăng ký cho credential/account không? | Mở khóa thiết bị bằng vân tay đã enroll. |
-| **Identity proofing** | Bằng chứng và người đăng ký có đủ căn cứ để thiết lập một danh tính trong hệ thống không? | Kiểm tra giấy tờ, nguồn phát hành, người hiện diện và đối chiếu dữ liệu. |
-| **Authorization** | Danh tính đã được xác minh có quyền thực hiện hành động cụ thể không? | Tài khoản được phép xem hồ sơ nào. |
+| **Biometric verification (1:1)** | Does the newly captured sample match the reference template of the claimed identity? | A user claims to be Mai; the system compares the live face against Mai's reference photo. |
+| **Biometric identification (1:N)** | Whom in a collection of templates might this sample belong to? | Searching a face across a large gallery. |
+| **Biometric authentication** | Does the accessing user pass the biometric check enrolled for the credential/account? | Unlocking a device using an enrolled fingerprint. |
+| **Identity proofing** | Do the evidence and registrant provide sufficient basis to establish an identity in the system? | Checking documents, issuing sources, live presence, and cross-checking data. |
+| **Authorization** | Does the verified identity have permission to perform a specific action? | Which records an account is allowed to view. |
 
-Verification thường là phép so khớp một-một với một danh tính đã được khai báo hoặc xác lập. Identification là tìm kiếm một-nhiều, có rủi ro riêng về quyền riêng tư, giám sát và false match. Không nên gọi mọi hoạt động nhận diện khuôn mặt là “xác minh” nếu hệ thống thực tế đang tìm một người trong một tập dữ liệu.
+Verification is typically a one-to-one comparison against a claimed or established identity. Identification is a one-to-many search, carrying distinct risks regarding privacy, surveillance, and false matches. Never label every facial recognition activity "verification" if the system is actually searching for someone across a dataset.
 
-**Biometric match không đồng nghĩa identity proofing hoàn tất.** Quy trình proofing có thể cần kiểm tra giấy tờ, tính hợp lệ của nguồn cấp, dữ liệu thuộc tính, sự hiện diện của người đăng ký, quyền đại diện và các bước giải quyết ngoại lệ.
+**A biometric match is not synonymous with completed identity proofing.** A proofing workflow may require checking documents, issuer validity, attribute data, registrant presence, delegation authority, and exception-resolution steps.
 
-## 3. Sinh trắc học đứng ở đâu trong identity proofing?
+## 3. Where Do Biometrics Fit in Identity Proofing?
 
-Identity proofing thiết lập mối liên hệ giữa một người hiện diện, bằng chứng định danh và một danh tính mà hệ thống sẽ quản lý. Sinh trắc học có thể hỗ trợ khâu xác minh người đang tương tác có tương đồng với người trên bằng chứng hoặc mẫu tham chiếu đã tin cậy.
+Identity proofing establishes a link between a present person, identity evidence, and an identity the system will manage. Biometrics can support verifying whether the interacting person resembles the person on the evidence or a trusted reference template.
 
-Một quy trình từ xa có thể gồm:
+A remote workflow may include:
 
-1. Thu thập thuộc tính được khai báo và xác định mục đích proofing.
-2. Thu nhận giấy tờ hoặc bằng chứng định danh phù hợp.
-3. Kiểm tra tính xác thực, thời hạn và nguồn phát hành của bằng chứng.
-4. Thu nhận mẫu sinh trắc trong một phiên được bảo vệ.
-5. Kiểm tra chất lượng mẫu và phát hiện presentation attack.
-6. So khớp mẫu sống với ảnh/mẫu tham chiếu được phép sử dụng.
-7. Đánh giá kết quả cùng các tín hiệu khác, xử lý ngoại lệ và review khi cần.
-8. Ghi kết quả proofing, assurance, provenance và thời điểm.
-9. Chỉ sau khi policy đạt mới tạo hoặc liên kết account.
+1. Collecting claimed attributes and defining the proofing purpose.
+2. Capturing an ID document or appropriate identity evidence.
+3. Checking authenticity, validity, and issuing source of the evidence.
+4. Capturing a biometric sample within a protected session.
+5. Checking sample quality and running presentation attack detection.
+6. Matching the live sample against a permitted reference photo/template.
+7. Evaluating the result alongside other signals, handling exceptions, and reviewing when needed.
+8. Recording the proofing result, assurance, provenance, and timestamp.
+9. Creating or linking the account only after policy requirements are satisfied.
 
 ~~~mermaid
 flowchart TD
-    A["Người đăng ký khai báo danh tính"] --> B["Thu thập bằng chứng định danh"]
-    B --> C["Kiểm tra nguồn, tính hợp lệ và thuộc tính"]
-    C --> D["Thu nhận mẫu sinh trắc"]
-    D --> E["Kiểm tra chất lượng + PAD"]
-    E --> F["So khớp 1:1 với mẫu tham chiếu"]
-    F --> G{"Kết quả và policy đạt?"}
-    G -- "Không rõ / rủi ro cao" --> H["Review hoặc phương án thay thế"]
-    G -- "Không đạt" --> I["Từ chối hoặc yêu cầu thu nhận lại"]
-    G -- "Đạt" --> J["Đánh giá tổng hợp identity proofing"]
+    A["Registrant claims an identity"] --> B["Collect identity evidence"]
+    B --> C["Check source, validity, and attributes"]
+    C --> D["Capture biometric sample"]
+    D --> E["Quality check + PAD"]
+    E --> F["1:1 match against reference template"]
+    F --> G{"Results and policy satisfied?"}
+    G -- "Unclear / high risk" --> H["Review or alternative method"]
+    G -- "Failed" --> I["Reject or request recapture"]
+    G -- "Passed" --> J["Overall identity proofing evaluation"]
     H --> J
-    J --> K["Ghi provenance và assurance"]
-    K --> L["Thiết lập / liên kết account"]
+    J --> K["Record provenance and assurance"]
+    K --> L["Establish / link account"]
 ~~~
 
-Một phép so khớp thành công chỉ là một tín hiệu. RP hoặc hệ thống proofing cần biết mẫu tham chiếu đến từ đâu, có được phép dùng cho mục đích này không, đã được xác minh ra sao và có đủ chất lượng hay không.
+A successful match is only one signal. The RP or proofing system must know where the reference template came from, whether it is permitted for this purpose, how it was verified, and whether quality is sufficient.
 
-## 4. Các phương thức sinh trắc học
+## 4. Biometric Modalities
 
-| Phương thức | Đặc điểm | Yếu tố ảnh hưởng | Lưu ý bảo mật/vận hành |
+| Modality | Characteristics | Influencing Factors | Security / Operational Notes |
 | --- | --- | --- | --- |
-| **Khuôn mặt** | Đặc trưng hình học/biểu diễn từ ảnh hoặc video | Ánh sáng, góc, camera, tuổi, biểu cảm, che mặt | Cần PAD, chống ảnh/video phát lại và kiểm soát injection. |
-| **Vân tay** | Đặc trưng đường vân và minutiae | Da khô/ướt, vết thương, cảm biến, vị trí đặt ngón | Chất lượng cảm biến và khả năng giả mạo cần được đánh giá. |
-| **Mống mắt** | Mẫu đặc trưng vùng mống mắt | Ánh sáng, khoảng cách, kính/che mắt, chất lượng camera | Cần cảm biến và quy trình thu nhận phù hợp. |
-| **Giọng nói** | Đặc trưng giọng và cách phát âm | Tiếng ồn, bệnh, cảm xúc, micro, codec | Dễ chịu tác động bởi ghi âm, tổng hợp giọng và replay. |
-| **Hành vi** | Nhịp gõ, cách cầm thiết bị, dáng đi hoặc mẫu tương tác | Thiết bị, hoạt động, sức khỏe, môi trường | Có thể biến đổi theo thời gian; thường phù hợp như tín hiệu bổ sung. |
+| **Face** | Geometric/embedding features from photo or video | Lighting, angle, camera, age, expression, occlusion | Needs PAD, anti-replay for photos/videos, and injection controls. |
+| **Fingerprint** | Ridge patterns and minutiae features | Dry/wet skin, injuries, sensor, finger placement | Sensor quality and spoofing susceptibility must be evaluated. |
+| **Iris** | Distinctive iris region patterns | Lighting, distance, glasses/occlusion, camera quality | Requires appropriate sensors and capture workflows. |
+| **Voice** | Vocal and pronunciation characteristics | Noise, illness, emotion, microphone, codec | Easily affected by recordings, voice synthesis, and replay. |
+| **Behavioral** | Keystroke cadence, device handling, gait, or interaction patterns | Device, activity, health, environment | Can vary over time; usually suitable as a supplementary signal. |
 
-Không có phương thức nào luôn chính xác hoặc phù hợp với mọi người. Lựa chọn cần dựa trên mục đích, môi trường, nhóm người dùng, thiết bị, rủi ro giả mạo, quyền riêng tư và khả năng cung cấp phương án thay thế.
+No modality is universally accurate or suitable for everyone. Selection must consider purpose, environment, user population, devices, spoofing risk, privacy, and availability of alternatives.
 
-## 5. Enrollment: thu nhận và liên kết mẫu tham chiếu
+## 5. Enrollment: Capturing and Binding Reference Templates
 
-**Enrollment (đăng ký mẫu sinh trắc)** là quá trình thu nhận dữ liệu ban đầu, kiểm tra chất lượng, tạo template và liên kết template với một danh tính/tài khoản hoặc credential. Nếu enrollment sai, mọi lần so khớp sau đó có thể chính xác về mặt kỹ thuật nhưng gắn với sai người.
+**Enrollment** is the process of capturing initial data, checking quality, generating a template, and binding the template to an identity/account or credential. If enrollment is flawed, every subsequent match may be technically accurate yet bound to the wrong person.
 
-Một enrollment có kiểm soát cần:
+Controlled enrollment requires:
 
-- Xác định danh tính và nguồn tham chiếu trước khi tạo liên kết.
-- Xác minh người đang enrollment được phép đăng ký cho account đó.
-- Thu nhận qua thiết bị/kênh được tin cậy và bảo vệ đường truyền.
-- Kiểm tra chất lượng, độ đầy đủ và tính nhất quán của nhiều lần capture khi cần.
-- Chạy PAD phù hợp với phương thức và threat model.
-- Tạo template theo thuật toán và phiên bản đã được quản trị.
-- Gắn template với account/credential bằng định danh nội bộ, không chỉ email.
-- Ghi nguồn, thời điểm, thiết bị/cảm biến và phiên bản quy trình cần thiết cho audit.
-- Thông báo cho chủ thể và cung cấp quy trình sửa, thu hồi hoặc xóa theo policy.
+- Identifying the identity and reference source before creating a binding.
+- Verifying the enrolling user is authorized to enroll for that account.
+- Capturing via a trusted device/channel with protected transport.
+- Checking quality, completeness, and consistency across multiple captures when needed.
+- Running PAD suited to the modality and threat model.
+- Generating templates using a governed algorithm and version.
+- Binding the template to the account/credential via an internal identifier, not just email.
+- Recording source, timestamp, device/sensor, and workflow version needed for auditing.
+- Notifying the subject and providing workflows to update, revoke, or delete per policy.
 
-### Chất lượng enrollment
+### Enrollment Quality
 
-Mẫu kém chất lượng có thể làm tăng false reject hoặc khiến người dùng phải enroll lại nhiều lần. Hệ thống nên kiểm tra quality gate trước khi lưu template, cung cấp hướng dẫn dễ hiểu và không ép người dùng thực hiện vô hạn. Nếu không thể thu được mẫu đạt yêu cầu, phải có phương án thay thế.
+Poor-quality samples can raise false rejections or force repeated re-enrollment. Systems should enforce a quality gate before saving templates, offer clear guidance, and avoid forcing endless retries. If an acceptable sample cannot be captured, an alternative method must exist.
 
-### Liên kết đúng account
+### Binding to the Right Account
 
-Không cho client gửi account ID bất kỳ rồi lưu template vào account đó. Server phải xác định principal từ phiên đủ tin cậy, xác minh quyền enrollment và có thể yêu cầu step-up. Việc thêm một phương thức sinh trắc mới là thay đổi credential nhạy cảm và cần audit, thông báo, kiểm soát recovery.
+Never let a client submit an arbitrary account ID and save a template to that account. The server must determine the principal from a sufficiently trusted session, verify enrollment authorization, and optionally require step-up. Adding a new biometric method is a sensitive credential change requiring auditing, notifications, and recovery controls.
 
-## 6. Raw sample và biometric template
+## 6. Raw Samples vs. Biometric Templates
 
-Hai loại dữ liệu này cần được phân biệt:
+These two data categories must be distinguished:
 
-- **Raw sample:** ảnh, video, âm thanh hoặc dữ liệu cảm biến thu nhận ban đầu.
-- **Biometric template:** biểu diễn đặc trưng được thuật toán tạo ra để so sánh; không nhất thiết là ảnh gốc và không nhất thiết có thể chuyển ngược thành ảnh, nhưng vẫn là dữ liệu nhạy cảm.
+- **Raw sample:** initial captured photo, video, audio, or sensor data.
+- **Biometric template:** a feature representation generated by an algorithm for comparison; not necessarily the original image and not necessarily convertible back into an image, yet still sensitive data.
 
-Template không phải lúc nào cũng “không thể đảo ngược”. Mức độ có thể tái dựng hoặc liên kết danh tính phụ thuộc thuật toán, định dạng, dữ liệu phụ trợ và khả năng của attacker. Vì vậy không được xem template là dữ liệu vô hại.
+Templates are not always "irreversible." The degree to which an image can be reconstructed or an identity linked depends on the algorithm, format, auxiliary data, and attacker capabilities. Never treat templates as harmless data.
 
-Nguyên tắc thiết kế:
-- Tránh lưu raw sample nếu không cần cho mục đích đã công bố.
-- Nếu cần giữ để review, giới hạn thời gian, mã hóa và phân quyền rất chặt.
-- Dùng template format được quản trị, kiểm soát phiên bản và thuật toán.
-- Tách template khỏi dữ liệu profile và bảng account khi kiến trúc cho phép.
-- Không dùng template sinh trắc làm password hoặc token để gửi qua mạng.
-- Không ghi ảnh, video, audio hoặc template vào log/analytics.
-- Đánh giá rủi ro liên kết template giữa các dịch vụ và nhà cung cấp.
+Design principles:
+- Avoid storing raw samples unless needed for a disclosed purpose.
+- If kept for review, strictly limit retention, encrypt, and enforce tight access controls.
+- Use a governed template format with controlled versioning and algorithms.
+- Separate templates from profile data and account tables where architecture allows.
+- Never use biometric templates as passwords or tokens sent over the network.
+- Never write images, videos, audio, or templates to logs/analytics.
+- Assess risks of cross-service and cross-vendor template linkage.
 
-## 7. Matching: cách hệ thống đưa ra quyết định
+## 7. Matching: How the System Makes a Decision
 
-Một hệ thống matching thường thực hiện:
+A matching system typically executes:
 
-1. Nhận mẫu mới từ sensor hoặc kênh capture.
-2. Kiểm tra format, quality và tính đầy đủ.
-3. Chạy PAD/liveness nếu flow yêu cầu.
-4. Trích xuất đặc trưng bằng thuật toán.
-5. So sánh đặc trưng với template tham chiếu.
-6. Tính similarity score hoặc distance score.
-7. So sánh score với threshold đã chọn.
-8. Trả kết quả theo policy, đồng thời giữ thông tin về chất lượng và lý do không thể kết luận.
+1. Receive a new sample from a sensor or capture channel.
+2. Check format, quality, and completeness.
+3. Run PAD/liveness if required by the flow.
+4. Extract features using an algorithm.
+5. Compare features against the reference template.
+6. Compute a similarity score or distance score.
+7. Compare the score against a selected threshold.
+8. Return an outcome per policy while retaining quality metadata and inconclusive reasons.
 
-Không nên diễn giải score như xác suất tuyệt đối rằng người đó đúng là chủ thể. Score phụ thuộc model, dữ liệu, điều kiện capture, thuật toán, threshold và cách vendor hiệu chuẩn. Hai hệ thống có score 0.82 không nhất thiết có cùng ý nghĩa.
+Never interpret a score as an absolute probability that the person is the subject. Scores depend on the model, dataset, capture conditions, algorithm, threshold, and vendor calibration. A score of 0.82 in two different systems does not necessarily carry the same meaning.
 
-### Threshold
+### Thresholds
 
-Nếu hệ thống dùng similarity score mà score cao biểu thị giống nhau:
-- threshold thấp hơn thường chấp nhận nhiều trường hợp hơn, giảm false reject nhưng có thể tăng false accept;
-- threshold cao hơn thường nghiêm ngặt hơn, giảm false accept nhưng có thể tăng false reject.
+In a system using similarity scores where higher scores indicate greater similarity:
+- a lower threshold generally accepts more cases, reducing false rejections while potentially increasing false acceptances;
+- a higher threshold is stricter, reducing false acceptances while potentially increasing false rejections.
 
-Với distance score, chiều diễn giải có thể ngược lại. Luôn đọc tài liệu thuật toán và kết quả đánh giá của nhà cung cấp trước khi cấu hình.
+With distance scores, the direction may be reversed. Always read the algorithm documentation and vendor evaluation reports before configuring thresholds.
 
-Không thay threshold chỉ để tăng conversion rate mà không đánh giá lại rủi ro và phân bố sai số. Threshold cần được chọn theo mục đích, mức thiệt hại nếu chấp nhận sai và khả năng review/fallback.
+Never adjust thresholds solely to boost conversion rates without re-evaluating risk and error distributions. Thresholds must align with purpose, damage from false acceptance, and availability of review/fallback.
 
-## 8. Chỉ số đánh giá và sai số sinh trắc
+## 8. Biometric Evaluation Metrics and Errors
 
-Sinh trắc học là phép đo xác suất; không có hệ thống thực tế nào nên được mô tả như “chính xác tuyệt đối”.
+Biometrics is a probabilistic measurement; no real-world system should be described as "100% accurate."
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **FAR — False Acceptance Rate** | Tỷ lệ trường hợp không khớp bị hệ thống chấp nhận trong một thiết lập thử nghiệm. |
-| **FRR — False Rejection Rate** | Tỷ lệ trường hợp khớp hợp lệ bị hệ thống từ chối. |
-| **FMR — False Match Rate** | Tỷ lệ so sánh giữa hai mẫu khác người nhưng hệ thống cho là match. |
-| **FNMR — False Non-Match Rate** | Tỷ lệ so sánh giữa hai mẫu cùng người nhưng hệ thống cho là non-match. |
-| **FTE — Failure to Enroll** | Tỷ lệ người không thể hoàn tất enrollment đạt yêu cầu. |
-| **FTA — Failure to Acquire** | Tỷ lệ lần thu nhận không tạo được mẫu đủ điều kiện để xử lý. |
-| **EER — Equal Error Rate** | Điểm mà một số định nghĩa FMR/FNMR bằng nhau; hữu ích để so sánh nhưng không nhất thiết là threshold vận hành phù hợp. |
+| **FAR — False Acceptance Rate** | Rate at which non-matching instances are accepted in a test setup. |
+| **FRR — False Rejection Rate** | Rate at which legitimate matching instances are rejected. |
+| **FMR — False Match Rate** | Rate at which comparing two samples from different people yields a match. |
+| **FNMR — False Non-Match Rate** | Rate at which comparing two samples from the same person yields a non-match. |
+| **FTE — Failure to Enroll** | Rate at which users cannot complete acceptable enrollment. |
+| **FTA — Failure to Acquire** | Rate at which capture attempts fail to yield a processable sample. |
+| **EER — Equal Error Rate** | Point where certain definitions of FMR and FNMR are equal; useful for comparison, not necessarily a suitable operating threshold. |
 
-FAR/FRR và FMR/FNMR có thể được định nghĩa ở các tầng đo khác nhau trong tài liệu tiêu chuẩn/vendor. Khi so sánh sản phẩm, phải xác nhận định nghĩa, tập dữ liệu, số lần thử, threshold, điều kiện capture và cách tính.
+FAR/FRR and FMR/FNMR may be defined at different measurement layers across standards and vendor documents. When comparing products, verify definitions, datasets, attempt counts, thresholds, capture conditions, and formulas.
 
-### Không chỉ xem một con số
+### Look Beyond a Single Number
 
-Đánh giá cần bao gồm:
-- hiệu năng ở threshold triển khai thực tế;
-- phân bố sai số theo nhóm dân số và điều kiện sử dụng;
-- tỷ lệ FTA/FTE và số lần người dùng phải thử lại;
-- hiệu năng trong điều kiện camera/micro/thiết bị thực tế;
-- khả năng phát hiện presentation attack;
-- độ trễ, tỷ lệ timeout và tỷ lệ cần human review;
-- tác động của cập nhật model hoặc thay đổi sensor.
+Evaluation must include:
+- performance at the actual deployment operating threshold;
+- error distributions across demographic groups and usage conditions;
+- FTA/FTE rates and user retry counts;
+- performance on real-world cameras/microphones/devices;
+- presentation attack detection capability;
+- latency, timeout rates, and manual review rates;
+- impact of model updates or sensor changes.
 
-Kết quả thử nghiệm trong phòng lab không tự động phản ánh hiệu năng ngoài đời. Cần pilot có giám sát, đo false accept/reject và có phương án xử lý khi sai số vượt ngưỡng.
+Lab test results do not automatically reflect real-world performance. Conduct monitored pilots, measure false accepts/rejects, and prepare remediation when errors exceed thresholds.
 
-## 9. Liveness detection và Presentation Attack Detection
+## 9. Liveness Detection and Presentation Attack Detection
 
-**Liveness detection** thường được dùng để đánh giá mẫu có xuất phát từ một người hiện diện trong quá trình capture hay không. **Presentation Attack Detection (PAD)** là thuật ngữ rộng hơn cho các cơ chế phát hiện mẫu được trình bày cho sensor nhằm đánh lừa hệ thống.
+**Liveness detection** generally assesses whether a sample originates from a live person present during capture. **Presentation Attack Detection (PAD)** is the broader term for mechanisms that detect artifacts presented to a sensor to deceive the system.
 
-Ví dụ presentation attack:
-- Ảnh in hoặc ảnh hiển thị trên màn hình.
-- Video/recording phát lại.
-- Mặt nạ hoặc vật thể mô phỏng đặc điểm sinh trắc.
-- Bản ghi giọng nói được phát qua loa.
-- Vân tay giả từ vật liệu mô phỏng.
-- Mẫu được trình bày qua thiết bị trung gian hoặc injection vào luồng camera/micro.
+Examples of presentation attacks:
+- Printed photos or photos displayed on a screen.
+- Replayed videos/recordings.
+- Masks or objects mimicking biometric traits.
+- Recorded voice played through a speaker.
+- Artificial fingerprints made from molding materials.
+- Samples presented through intermediary devices or injected into camera/mic streams.
 
-PAD có thể sử dụng tín hiệu chủ động hoặc thụ động, kiểm tra chuyển động, chiều sâu, phản xạ, texture, challenge-response, tín hiệu sensor hoặc mô hình học máy. Không có một phép kiểm tra đơn giản nào ngăn mọi loại attack.
+PAD may use active or passive signals, motion checks, depth, reflection, texture, challenge-response, sensor signals, or machine learning models. No single simple check stops every attack type.
 
-### PAD không đồng nghĩa xác minh danh tính
+### PAD Does Not Equal Identity Verification
 
-Một người thật đang đứng trước camera có thể vượt liveness nhưng không phải người có danh tính được khai báo. Ngược lại, một người thật có thể bị PAD từ chối do ánh sáng, thiết bị hoặc điều kiện sức khỏe. Vì vậy cần tách:
-- kiểm tra mẫu đến từ presentation hợp lệ;
-- so khớp với danh tính tham chiếu;
-- xác minh bằng chứng định danh;
-- đánh giá tổng thể identity proofing.
+A real person standing in front of a camera can pass liveness while using someone else's identity document. Conversely, a real person can be rejected by PAD due to lighting, hardware, or health conditions. Therefore, separate:
+- checking whether the sample comes from a bona fide presentation;
+- matching against the reference identity;
+- validating identity evidence;
+- overall identity proofing evaluation.
 
-### Injection và virtual camera
+### Injection and Virtual Cameras
 
-PAD ở tầng hình ảnh có thể không phát hiện được dữ liệu đã bị chèn vào trước khi đến sensor hoặc SDK. Với remote proofing, cần đánh giá cả chuỗi capture: ứng dụng, browser, camera API, OS, SDK, transport và backend. Ràng buộc thiết bị, attestation hoặc kiểm tra integrity có thể bổ sung tín hiệu, nhưng cũng có giới hạn và không nên được coi là bảo đảm tuyệt đối.
+Image-layer PAD may fail to detect data injected before reaching the sensor or SDK. For remote proofing, evaluate the entire capture chain: application, browser, camera API, OS, SDK, transport, and backend. Device binding, attestation, or integrity checks can add signals, yet they also have limitations and should not be treated as absolute guarantees.
 
-## 10. Deepfake và tấn công đa phương thức
+## 10. Deepfakes and Multimodal Attacks
 
-Các công cụ tổng hợp ảnh/video/giọng nói làm tăng rủi ro đối với hệ thống remote verification. Attacker có thể:
-- phát video deepfake trước camera;
-- dùng face swap theo thời gian thực;
-- tạo giọng nói tổng hợp để qua voice verification;
-- phối hợp ảnh giấy tờ giả và khuôn mặt tổng hợp;
-- điều khiển luồng capture hoặc thay thế media stream;
-- relay một người thật ở xa để vượt kiểm tra hiện diện nhưng thực hiện giao dịch cho attacker.
+Image/video/voice synthesis tools increase risks for remote verification systems. Attackers can:
+- play deepfake videos in front of a camera;
+- use real-time face swapping;
+- synthesize voices to bypass voice verification;
+- pair forged document photos with synthetic faces;
+- hijack the capture flow or swap media streams;
+- relay a real remote accomplice to pass presence checks while executing a transaction for the attacker.
 
-Kiểm soát có thể gồm:
-- PAD được đánh giá độc lập cho attack presentation phù hợp;
-- kiểm tra tính toàn vẹn của luồng capture;
-- challenge ngẫu nhiên có thời hạn, gắn với phiên và không lặp;
-- kiểm tra nhất quán giữa giấy tờ, mẫu sinh trắc và dữ liệu phiên;
-- phân tích tín hiệu thiết bị/kênh và bất thường;
-- human review cho trường hợp rủi ro cao hoặc không chắc chắn;
-- step-up bằng phương thức độc lập khi phù hợp.
+Controls can include:
+- independently evaluated PAD covering relevant attack presentations;
+- capture-pipeline integrity checks;
+- time-limited, session-bound, non-repeating random challenges;
+- consistency checks across documents, biometric samples, and session data;
+- device/channel signal and anomaly analysis;
+- human review for high-risk or uncertain cases;
+- step-up via an independent method when appropriate.
 
-Không dựa vào một động tác yêu cầu người dùng chớp mắt hoặc quay đầu như bằng chứng chắc chắn. Challenge có thể bị ghi trước, điều khiển hoặc tổng hợp; cần đánh giá phương thức PAD trong threat model thực tế.
+Never rely on asking the user to blink or turn their head as definitive proof. Challenges can be pre-recorded, puppeteered, or synthesized; evaluate PAD methods within a realistic threat model.
 
-## 11. Ngưỡng quyết định và xử lý kết quả không chắc chắn
+## 11. Decision Thresholds and Handling Uncertain Results
 
-Một hệ thống tốt không chỉ có hai trạng thái “pass/fail”. Có thể cần ít nhất các kết quả:
+A sound system does not just have two states, "pass/fail." At minimum, these outcomes may be needed:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| **Match** | Score đạt threshold và các kiểm tra bắt buộc thành công | Tiếp tục đánh giá proofing theo policy. |
-| **Non-match** | Score dưới threshold | Có thể thu nhận lại có giới hạn hoặc dùng phương án thay thế. |
-| **Inconclusive** | Chất lượng, score hoặc tín hiệu không đủ để kết luận | Hướng dẫn capture lại hoặc chuyển review. |
-| **PAD failure** | Phát hiện hoặc nghi presentation attack | Dừng flow, bảo toàn audit cần thiết và áp dụng risk response. |
-| **Capture failure** | Không có mẫu hợp lệ để so khớp | Kiểm tra thiết bị/điều kiện, cung cấp alternative. |
-| **Service error** | Timeout, provider unavailable hoặc lỗi kỹ thuật | Không coi lỗi kỹ thuật là non-match hoặc match; xử lý theo availability policy. |
+| **Match** | Score meets threshold and mandatory checks succeed | Continue proofing evaluation per policy. |
+| **Non-match** | Score is below threshold | Allow bounded recapture or use an alternative method. |
+| **Inconclusive** | Quality, score, or signals are insufficient to decide | Guide recapture or route to review. |
+| **PAD failure** | Presentation attack detected or suspected | Halt flow, preserve required audit, and apply risk response. |
+| **Capture failure** | No valid sample obtained for matching | Check device/conditions and provide an alternative. |
+| **Service error** | Timeout, provider unavailable, or technical fault | Never treat technical faults as non-match or match; handle per availability policy. |
 
-Không được biến timeout của nhà cung cấp thành “match thành công”. Cũng không nên tự động khóa tài khoản vĩnh viễn sau một vài false reject do điều kiện capture. Cần rate limit, cooldown, giám sát abuse và lối xử lý hỗ trợ.
+Never turn a provider timeout into a "successful match." Nor should you permanently lock an account after a few false rejections caused by capture conditions. Enforce rate limits, cooldowns, abuse monitoring, and support paths.
 
-## 12. Sai lệch, công bằng và khả năng tiếp cận
+## 12. Bias, Fairness, and Accessibility
 
-Hiệu năng sinh trắc có thể khác nhau theo:
-- độ tuổi và thay đổi đặc điểm theo thời gian;
-- màu da, giới tính, đặc điểm khuôn mặt và nhóm dân số;
-- khuyết tật, chấn thương, bệnh lý hoặc thay đổi sinh học;
-- điều kiện ánh sáng, tiếng ồn, camera/micro và băng thông;
-- cách người dùng thực hiện thao tác hoặc khả năng hiểu hướng dẫn.
+Biometric performance can vary by:
+- age and appearance changes over time;
+- skin tone, gender, facial traits, and demographic groups;
+- disabilities, injuries, medical conditions, or biological changes;
+- lighting, noise, cameras/microphones, and bandwidth;
+- user interaction ability or comprehension of instructions.
 
-Một tỷ lệ trung bình tốt có thể che giấu nhóm người bị false reject cao hơn. Tổ chức cần đánh giá hiệu năng theo nhóm có liên quan, trong giới hạn pháp lý và quyền riêng tư; kiểm tra dữ liệu huấn luyện/validation của vendor và đo thực tế trong population mục tiêu.
+A strong overall average can mask higher false-rejection rates for specific groups. Organizations must evaluate performance across relevant groups within legal and privacy boundaries, review vendor training/validation data, and measure real performance on the target population.
 
-### Thiết kế công bằng
+### Fair Design
 
-- Cung cấp phương án thay thế có mức assurance phù hợp.
-- Hướng dẫn rõ cách thu nhận và lý do mẫu chưa đạt, tránh thông báo mơ hồ.
-- Không ép người dùng thử lại vô hạn.
-- Có human review và quy trình khiếu nại.
-- Kiểm thử với thiết bị phổ biến và điều kiện thực tế.
-- Theo dõi chênh lệch FMR/FNMR, FTA/FTE giữa nhóm.
-- Đánh giá model/version mới trước khi triển khai rộng.
+- Provide alternative paths with appropriate assurance.
+- Give clear capture guidance and reasons why a sample failed, avoiding vague messages.
+- Do not force users into endless retries.
+- Maintain human review and an appeals workflow.
+- Test on common devices and realistic conditions.
+- Track FMR/FNMR and FTA/FTE disparities across groups.
+- Evaluate new models/versions before broad rollout.
 
-Fallback không nên trở thành một đường yếu cho attacker. Cần bảo đảm phương án thay thế đủ tin cậy, dễ tiếp cận và được kiểm soát tương xứng với mục tiêu proofing.
+Fallbacks should not become a weak backdoor for attackers. Ensure alternatives are trustworthy, accessible, and controlled proportionally to the proofing goal.
 
-## 13. Bảo vệ template và quyền riêng tư
+## 13. Template Protection and Privacy
 
-Dữ liệu sinh trắc có tính nhạy cảm đặc biệt: người dùng không thể dễ dàng thay khuôn mặt, mống mắt hoặc vân tay như thay password. Khi template bị lộ, tác động có thể kéo dài và khó khắc phục.
+Biometric data is uniquely sensitive: users cannot easily change their face, iris, or fingerprints like changing a password. If templates leak, impacts can be long-lasting and hard to remediate.
 
-Các nguyên tắc bảo vệ:
-- **Data minimization:** chỉ thu thập modality và thuộc tính cần thiết.
-- **Purpose limitation:** không dùng lại mẫu cho nhận diện, quảng cáo hoặc giám sát ngoài mục đích đã thông báo.
-- **Encryption in transit and at rest:** bảo vệ khi truyền và lưu.
-- **Access control:** giới hạn service/operator được truy cập; phân tách vai trò và audit.
-- **Template isolation:** tách kho template khỏi profile/account database nếu phù hợp.
-- **Retention:** xóa raw sample và template khi hết mục đích hoặc theo yêu cầu hợp lệ.
-- **Key management:** quản lý khóa mã hóa riêng, rotation và truy cập có kiểm soát.
-- **Vendor governance:** biết dữ liệu được xử lý ở đâu, ai là processor, có subcontractor nào và cách xóa/ứng phó sự cố.
+Protection principles:
+- **Data minimization:** collect only required modalities and attributes.
+- **Purpose limitation:** do not reuse samples for identification, advertising, or surveillance outside disclosed purposes.
+- **Encryption in transit and at rest:** protect during transmission and storage.
+- **Access control:** restrict services/operators permitted access; segregate roles and audit.
+- **Template isolation:** separate template stores from profile/account databases where appropriate.
+- **Retention:** delete raw samples and templates once purpose ends or upon valid request.
+- **Key management:** manage encryption keys separately, with rotation and controlled access.
+- **Vendor governance:** know where data is processed, who the processor is, any subcontractors, and deletion/incident procedures.
 
-Mã hóa at rest không giải quyết mọi rủi ro nếu ứng dụng có quyền giải mã rộng. Cần giới hạn đường truy cập, bảo vệ key, giám sát truy vấn và đánh giá insider threat.
+Encryption at rest does not solve all risks if applications hold broad decryption privileges. Restrict access paths, protect keys, monitor queries, and address insider threats.
 
-### Cancelable biometrics và template transformation
+### Cancelable Biometrics and Template Transformation
 
-Một số thiết kế biến đổi template theo ứng dụng hoặc secret để giảm khả năng liên kết giữa hệ thống và hỗ trợ thay thế representation khi có sự cố. Đây không phải phép màu: cần đánh giá khả năng đảo ngược, liên kết, va chạm và mức độ bảo vệ của thuật toán. Không tuyên bố template “có thể đổi như password” nếu kiến trúc chỉ lưu một template sinh trắc cố định.
+Some designs transform templates per application or secret to reduce cross-system linkage and enable representation replacement after a breach. This is no silver bullet: evaluate reversibility, linkability, collisions, and algorithmic protection strength. Never claim a template is "rotatable like a password" if the architecture only stores one fixed biometric template.
 
-## 14. Consent, thông báo và retention
+## 14. Consent, Notice, and Retention
 
-Việc thu thập sinh trắc cần mục đích rõ, thông báo dễ hiểu và cơ sở xử lý phù hợp với luật áp dụng. Tùy bối cảnh, consent có thể là một căn cứ hoặc cần căn cứ khác; không nên mặc định một checkbox đồng ý luôn giải quyết đầy đủ nghĩa vụ pháp lý.
+Biometric collection requires clear purpose, understandable notice, and a lawful basis under applicable law. Depending on context, consent may be one basis or another basis may be needed; never assume a generic agreement checkbox automatically fulfills all legal obligations.
 
-Thông tin người dùng cần hiểu:
-- dữ liệu nào được thu thập (ảnh, video, audio, template, metadata);
-- mục đích và bước xử lý;
-- dữ liệu được lưu ở đâu, trong bao lâu;
-- bên cung cấp dịch vụ nào có thể xử lý;
-- dữ liệu có được dùng cho mục đích khác hay không;
-- cách rút lại sự đồng ý/yêu cầu xóa khi áp dụng;
-- phương án thay thế nếu không muốn hoặc không thể dùng sinh trắc;
-- kênh hỗ trợ và xử lý khiếu nại.
+Information users need to understand:
+- which data is collected (photos, video, audio, templates, metadata);
+- purpose and processing steps;
+- where data is stored and for how long;
+- which service providers may process it;
+- whether data is used for any other purpose;
+- how to withdraw consent/request deletion where applicable;
+- alternative methods if unwilling or unable to use biometrics;
+- support and appeals channels.
 
-Retention policy cần phân biệt raw sample, template, kết quả match, PAD result, audit metadata và hồ sơ proofing. Không giữ mọi dữ liệu vô thời hạn chỉ vì có thể hữu ích cho điều tra tương lai.
+Retention policies must distinguish raw samples, templates, match results, PAD results, audit metadata, and proofing records. Do not keep all data indefinitely simply because it might help future investigations.
 
-## 15. Ranh giới tin cậy trong kiến trúc sinh trắc
+## 15. Trust Boundaries in Biometric Architecture
 
-Một kiến trúc remote biometric proofing có nhiều thành phần:
+A remote biometric proofing architecture spans multiple components:
 
 ~~~mermaid
 flowchart LR
-    U["Người đăng ký"] --> C["App / Browser capture"]
+    U["Registrant"] --> C["App / Browser capture"]
     C --> S["Sensor: camera / fingerprint / mic"]
     S --> SDK["Capture SDK + PAD"]
     SDK --> T["Protected transport"]
@@ -321,89 +321,89 @@ flowchart LR
     R --> A["Identity account service"]
 ~~~
 
-Các ranh giới cần kiểm soát:
-- Người dùng có thể kiểm soát thiết bị và môi trường capture.
-- App/SDK có thể bị sửa đổi hoặc chạy trong môi trường không tin cậy.
-- Sensor có thể bị giả lập, thay thế hoặc nhận media injection.
-- Network cần bảo vệ confidentiality/integrity và ràng buộc phiên.
-- Vendor service cần xác minh endpoint, hợp đồng dữ liệu và khả năng audit.
-- Reference template phải được liên kết với đúng danh tính.
-- Policy engine phải phân biệt match result với quyết định proofing cuối cùng.
-- Account service chỉ tạo/liên kết account sau khi nhận quyết định từ nguồn tin cậy.
+Boundaries requiring control:
+- Users can control the capture device and environment.
+- Apps/SDKs can be modified or run in untrusted environments.
+- Sensors can be emulated, replaced, or fed injected media.
+- Networks need confidentiality/integrity protection and session binding.
+- Vendor services require endpoint verification, data contracts, and auditability.
+- Reference templates must be bound to the right identity.
+- The policy engine must distinguish match results from the final proofing decision.
+- The account service must create/link accounts only after receiving a decision from a trusted source.
 
-Không nên tin một boolean do client gửi như `livenessPassed=true` hoặc `faceMatch=true`. Server cần nhận kết quả có xác thực từ verification service, ràng buộc với transaction ID, thời hạn, applicant/account và mục đích.
+Never trust a client-supplied boolean like `livenessPassed=true` or `faceMatch=true`. The server must receive authenticated results from the verification service, bound to the transaction ID, validity window, applicant/account, and purpose.
 
-## 16. Tích hợp với passkey, MFA và authentication
+## 16. Integrating with Passkeys, MFA, and Authentication
 
-Sinh trắc học có thể xuất hiện ở nhiều tầng khác nhau:
+Biometrics can appear at different layers:
 
-1. **Remote identity proofing:** so khớp người hiện diện với bằng chứng định danh.
-2. **Local user verification:** thiết bị dùng sinh trắc để mở khóa private key hoặc credential.
-3. **Biometric authentication:** hệ thống so khớp với template đã enroll để xác nhận người đang dùng thiết bị.
-4. **Step-up:** một hành động nhạy cảm yêu cầu xác minh người dùng bổ sung theo policy.
+1. **Remote identity proofing:** matching a present person against identity evidence.
+2. **Local user verification:** a device uses biometrics to unlock a private key or credential.
+3. **Biometric authentication:** a system matches against an enrolled template to verify the device user.
+4. **Step-up:** a sensitive action requires additional user verification per policy.
 
-Các trường hợp này không tương đương.
+These cases are not equivalent.
 
-### Sinh trắc học cục bộ với passkey
+### Local Biometrics with Passkeys
 
-Khi người dùng dùng passkey, thiết bị có thể yêu cầu vân tay, khuôn mặt hoặc PIN để cho phép sử dụng private key. Trong WebAuthn, RP thường nhận tín hiệu User Verification (UV) trong authenticator data đã được xác minh; RP không nhận dữ liệu sinh trắc thô và không biết chắc thiết bị dùng modality cụ thể nào nếu giao thức không cung cấp một thông tin được xác thực như vậy.
+When a user uses a passkey, the device may ask for a fingerprint, face, or PIN to authorize private-key usage. In WebAuthn, the RP typically receives a User Verification (UV) flag inside verified authenticator data; the RP receives no raw biometric data and does not know with certainty which specific modality the device used unless the protocol conveys such attested information.
 
-Vì vậy:
-- Không mô tả WebAuthn UV là “server đã nhận và so khớp khuôn mặt”.
-- Không gửi biometric template lên RP chỉ để xác thực passkey thông thường.
-- Không suy ra modality hoặc mức bảo đảm vượt quá semantics của authenticator và policy.
-- Tách identity proofing ban đầu khỏi authentication mỗi lần đăng nhập.
+Therefore:
+- Do not describe WebAuthn UV as "the server received and matched a face."
+- Do not send biometric templates to an RP just for normal passkey authentication.
+- Do not infer modality or assurance beyond the semantics of the authenticator and policy.
+- Separate initial identity proofing from per-login authentication.
 
-### Sinh trắc học có phải MFA không?
+### Is Biometrics MFA?
 
-Một kết quả face match đơn lẻ không tự động là MFA. MFA phụ thuộc các yếu tố độc lập và cách credential/authenticator được bảo vệ. Sinh trắc có thể là yếu tố inherence trong một authenticator, nhưng cần xét thiết bị, possession, user verification và policy. Hai lần chụp khuôn mặt hoặc khuôn mặt cộng giọng nói không mặc nhiên tạo ra hai yếu tố độc lập nếu cùng dựa trên một thiết bị/kênh bị chiếm.
+A standalone face match result is not automatically MFA. MFA depends on independent factors and how credentials/authenticators are protected. Biometrics can serve as an inherence factor inside an authenticator, but you must evaluate the device, possession, user verification, and policy. Two face captures or face plus voice do not inherently create two independent factors if both rely on one compromised device/channel.
 
-## 17. Fallback và recovery
+## 17. Fallback and Recovery
 
-Người dùng có thể không có camera phù hợp, không thể cung cấp modality đã chọn, bị thương, thay đổi ngoại hình, gặp lỗi thiết bị hoặc không muốn xử lý sinh trắc. Một hệ thống đáng tin cần lối đi thay thế được thiết kế trước.
+Users may lack a suitable camera, be unable to provide the chosen modality, have an injury, experience appearance changes, hit hardware faults, or prefer not to process biometrics. A reliable system requires pre-designed alternative paths.
 
-Các lựa chọn:
-- kiểm tra giấy tờ và review thủ công;
-- xác minh qua nguồn authoritative hoặc tổ chức có thẩm quyền;
-- dùng phương thức proofing khác phù hợp mức assurance;
-- đặt lịch xác minh trực tiếp khi cần;
-- hỗ trợ nhiều authenticator/phương thức thay thế;
-- yêu cầu step-up bằng passkey, security key hoặc quy trình phù hợp.
+Options:
+- document checks and manual review;
+- verification via an authoritative source or competent organization;
+- using another proofing method suited to the assurance level;
+- scheduling in-person verification when needed;
+- supporting multiple authenticators/alternative methods;
+- requiring step-up via passkey, security key, or an appropriate workflow.
 
-Không dùng câu hỏi kiến thức cá nhân dễ tra cứu hoặc email đơn thuần làm fallback cho proofing có rủi ro cao. Không cho phép support staff tự bỏ qua PAD hoặc match failure mà không có phê duyệt, bằng chứng và audit.
+Never use easily searchable personal knowledge questions or plain email as fallback for high-risk proofing. Never let support staff bypass PAD or match failures without approval, evidence, and auditing.
 
-### Re-enrollment và thay đổi template
+### Re-Enrollment and Template Replacement
 
-Khi thay thiết bị hoặc modality:
-1. Xác minh lại account/identity ở mức phù hợp.
-2. Thu nhận mẫu mới qua flow có PAD/quality gate.
-3. Gắn template mới với đúng account.
-4. Vô hiệu template cũ theo policy.
-5. Ghi audit và thông báo thay đổi.
-6. Đánh giá session/credential liên quan nếu có dấu hiệu compromise.
+When changing devices or modalities:
+1. Re-authenticate/verify the account/identity at an appropriate level.
+2. Capture a new sample through a flow with PAD/quality gates.
+3. Bind the new template to the right account.
+4. Invalidate the old template per policy.
+5. Audit and notify of the change.
+6. Evaluate related sessions/credentials if compromise is suspected.
 
-## 18. Lỗi thiết kế và tấn công thường gặp
+## 18. Common Design Flaws and Attacks
 
-| Lỗi/tấn công | Cách xảy ra | Phòng vệ |
+| Flaw / Attack | How It Occurs | Defense |
 | --- | --- | --- |
-| **Enrollment takeover** | Attacker gắn template của mình vào account nạn nhân | Reauthentication, account binding và audit trước enrollment. |
-| **Photo/video replay** | Dùng ảnh hoặc video ghi sẵn | PAD, challenge phù hợp và integrity của capture chain. |
-| **Deepfake/face swap** | Media tổng hợp giả người thật | PAD đánh giá độc lập, injection detection và review theo rủi ro. |
-| **Virtual camera injection** | Chèn media trước bước phân tích | Bảo vệ capture path, app/device integrity và transaction binding. |
-| **Template theft** | Lộ kho template | Encryption, isolation, least privilege, key management và incident plan. |
-| **Cross-service linkage** | Dùng template giống nhau để liên kết người dùng giữa dịch vụ | Template protection/transformations và cấm reuse ngoài purpose. |
-| **False accept** | Threshold hoặc model không phù hợp | Đánh giá FMR/FNMR tại operating point và risk policy. |
-| **False reject** | Điều kiện capture hoặc model loại nhầm người hợp lệ | Quality guidance, retries có giới hạn, alternative path. |
-| **Demographic performance gap** | Hiệu năng khác nhau giữa nhóm | Đánh giá phân nhóm, pilot, vendor governance và remediation. |
-| **Replay kết quả vendor** | Tái sử dụng một kết quả match cũ cho giao dịch mới | Transaction ID, nonce, expiry và chữ ký response. |
-| **Client-side boolean trust** | Browser tự khai PAD/match thành công | Xác minh kết quả từ service tin cậy phía server. |
-| **Insider misuse** | Nhân viên truy cập mẫu không đúng mục đích | RBAC, dual control, audit và alert. |
-| **Weak fallback** | Attacker bỏ qua sinh trắc bằng email/support yếu | Recovery assurance tương xứng và kiểm soát ngoại lệ. |
-| **Over-retention** | Raw video/template lưu vô thời hạn | Retention schedule, deletion workflow và audit. |
+| **Enrollment takeover** | Attacker binds their template to a victim's account | Reauthentication, account binding, and auditing before enrollment. |
+| **Photo/video replay** | Using pre-recorded photos or videos | PAD, appropriate challenges, and capture-chain integrity. |
+| **Deepfake/face swap** | Synthetic media mimicking a real person | Independently evaluated PAD, injection detection, and risk-based review. |
+| **Virtual camera injection** | Injecting media before the analysis step | Capture-path protection, app/device integrity, and transaction binding. |
+| **Template theft** | Compromise of the template store | Encryption, isolation, least privilege, key management, and incident plan. |
+| **Cross-service linkage** | Using identical templates to correlate users across services | Template protection/transformations and prohibiting off-purpose reuse. |
+| **False accept** | Unsuitable threshold or model | Evaluate FMR/FNMR at the operating point and apply risk policy. |
+| **False reject** | Capture conditions or model wrongly reject legitimate users | Quality guidance, bounded retries, alternative path. |
+| **Demographic performance gap** | Performance varies across groups | Subgroup evaluation, pilots, vendor governance, and remediation. |
+| **Replaying vendor results** | Reusing an old match result for a new transaction | Transaction ID, nonce, expiry, and response signature. |
+| **Client-side boolean trust** | Browser asserts PAD/match succeeded | Verify results from a trusted service on the server. |
+| **Insider misuse** | Staff accessing samples outside purpose | RBAC, dual control, auditing, and alerts. |
+| **Weak fallback** | Attacker bypasses biometrics via weak email/support | Commensurate recovery assurance and exception controls. |
+| **Over-retention** | Raw video/templates kept indefinitely | Retention schedule, deletion workflow, and auditing. |
 
-## 19. Ví dụ API và quyết định phía server
+## 19. API and Server-Side Decision Example
 
-Một flow có thể dùng transaction ID do server tạo:
+A flow can use a server-generated transaction ID:
 
 ~~~http
 POST /identity-proofing/biometric-sessions
@@ -417,9 +417,9 @@ Content-Type: application/json
 }
 ~~~
 
-Server xác minh account và quyền proofing, tạo transaction ngắn hạn rồi trả thông tin capture được giới hạn theo policy. Client gửi mẫu trực tiếp qua kênh được thiết kế hoặc tới endpoint vendor đã được xác minh.
+The server verifies the account and proofing eligibility, creates a short-lived transaction, and returns policy-scoped capture parameters. The client submits samples directly over the designed channel or to a verified vendor endpoint.
 
-Kết quả xử lý từ service cần gắn với transaction:
+Processing results from the service must be bound to the transaction:
 
 ~~~json
 {
@@ -434,9 +434,9 @@ Kết quả xử lý từ service cần gắn với transaction:
 }
 ~~~
 
-Đây là response minh họa; trong production cần chữ ký hoặc kênh service-to-service đã xác thực, kiểm tra issuer/service identity, transaction binding, freshness, schema version và trạng thái một lần nếu kết quả không được replay.
+This is an illustrative response; in production, require a signature or authenticated service-to-service channel, verify issuer/service identity, transaction binding, freshness, schema version, and one-time state so results cannot be replayed.
 
-Giả mã quyết định:
+Decision pseudocode:
 
 ~~~java
 ProofingDecision evaluateBiometricResult(
@@ -461,119 +461,119 @@ ProofingDecision evaluateBiometricResult(
         return ProofingDecision.retryOrAlternative("NON_MATCH");
     }
 
-    // Match là một tín hiệu; policy còn kiểm tra bằng chứng và nguồn tham chiếu.
+    // Match is one signal; policy also checks evidence and reference sources.
     return proofingPolicy.evaluateAllEvidence(tx, result);
 }
 ~~~
 
-Đây là giả mã, không phải thuật toán sinh trắc hoặc thư viện PAD. Không tự viết thuật toán so khớp ảnh để dùng production dựa trên ví dụ này. Policy engine phải kiểm tra nguồn reference, bằng chứng định danh, trạng thái transaction, giới hạn retry và các yêu cầu pháp lý/nghiệp vụ.
+This is pseudocode, not a biometric algorithm or PAD library. Never write your own image-matching algorithm for production based on this example. The policy engine must check reference source, identity evidence, transaction state, retry limits, and legal/business requirements.
 
-## 20. Kiểm thử sinh trắc học và identity proofing
+## 20. Testing Biometrics and Identity Proofing
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Mẫu hợp lệ khớp reference đã xác minh | Ghi match result và tiếp tục đánh giá proofing. |
-| Mẫu của người khác | Non-match; không liên kết account. |
-| Mẫu kém chất lượng | Quality failure/inconclusive; hướng dẫn thu nhận lại hoặc fallback. |
-| Ảnh in trước camera | PAD phát hiện theo phạm vi đánh giá; không tạo proofing pass. |
-| Video phát lại | PAD/challenge kiểm tra và từ chối hoặc review. |
-| Deepfake/face swap | Đánh giá theo PAD và injection controls; không giả định một test đơn lẻ bắt được mọi trường hợp. |
-| Media injection qua virtual camera | Capture integrity/transaction control phát hiện hoặc chuyển review. |
-| Client gửi `padPassed=true` giả | Server bỏ qua client assertion; chỉ tin kết quả service xác minh. |
-| Kết quả vendor sai transaction ID | Từ chối. |
-| Kết quả vendor cũ hoặc đã dùng | Từ chối theo freshness/one-time policy. |
-| Chữ ký service response sai | Từ chối và audit. |
-| Reference không có provenance | Không chấp nhận match như proofing hoàn chỉnh. |
-| Người dùng không thể enroll | Cung cấp alternative path; không khóa khỏi dịch vụ không cần thiết. |
-| False reject lặp lại | Rate limit, hỗ trợ và review; không tự động khóa vô hạn. |
-| Hiệu năng khác nhau giữa nhóm | Phát hiện qua phân tích subgroup và remediation. |
-| Template truy cập bởi role không được phép | Deny và audit. |
-| Raw sample hết retention | Xóa theo lịch và xác minh deletion. |
-| User rút lại consent khi áp dụng | Xử lý theo policy/pháp luật và đánh giá tác động đến account. |
-| Template bị compromise | Incident response, revoke/replace representation nếu kiến trúc hỗ trợ, re-proofing khi cần. |
-| Re-enrollment cho account đã tồn tại | Reauthenticate, xác minh binding và audit. |
-| Kết quả match thành công nhưng giấy tờ không hợp lệ | Proofing không đạt; biometric match không override evidence failure. |
-| Service timeout | Trạng thái technical error; không coi là match. |
+| Valid sample matching verified reference | Record match result and continue proofing evaluation. |
+| Sample from another person | Non-match; do not link account. |
+| Poor-quality sample | Quality failure/inconclusive; guide recapture or fallback. |
+| Printed photo in front of camera | PAD detects within evaluation scope; do not issue proofing pass. |
+| Replayed video | PAD/challenge detects and rejects or routes to review. |
+| Deepfake/face swap | Evaluated under PAD and injection controls; do not assume one test catches all cases. |
+| Media injection via virtual camera | Capture integrity/transaction controls detect or route to review. |
+| Client sends fake `padPassed=true` | Server ignores client assertion; trusts only verified service result. |
+| Vendor result with wrong transaction ID | Reject. |
+| Stale or already-used vendor result | Reject per freshness/one-time policy. |
+| Invalid service response signature | Reject and audit. |
+| Reference lacking provenance | Do not accept match as complete proofing. |
+| User unable to enroll | Provide alternative path; do not lock out of service unnecessarily. |
+| Repeated false rejections | Rate-limit, support, and review; do not lock indefinitely automatically. |
+| Performance disparity across groups | Detect via subgroup analysis and remediate. |
+| Template accessed by unauthorized role | Deny and audit. |
+| Raw sample past retention | Delete on schedule and verify deletion. |
+| User withdraws consent where applicable | Handle per policy/law and assess impact on account. |
+| Template compromised | Incident response, revoke/replace representation if architecture supports, re-proof as needed. |
+| Re-enrollment for existing account | Reauthenticate, verify binding, and audit. |
+| Match succeeds but document is invalid | Proofing fails; biometric match does not override evidence failure. |
+| Service timeout | Technical error state; never treat as a match. |
 
-### Đánh giá operating point
+### Operating-Point Evaluation
 
-Kiểm thử phải đo tại threshold dự kiến triển khai và trên population/thiết bị mục tiêu. Ghi rõ:
-- dataset và cách lấy mẫu;
-- modality, sensor và điều kiện capture;
+Tests must measure at the intended deployment threshold and on the target population/devices. Specify:
+- dataset and sampling method;
+- modality, sensor, and capture conditions;
 - threshold/model version;
-- định nghĩa metric;
-- FMR/FNMR hoặc FAR/FRR;
+- metric definitions;
+- FMR/FNMR or FAR/FRR;
 - FTA/FTE;
-- PAD attack species được thử;
+- PAD attack species tested;
 - subgroup performance;
-- latency và tỷ lệ manual review.
+- latency and manual review rate.
 
-Không chỉ báo cáo EER hoặc một accuracy trung bình mà không nêu operating threshold và bối cảnh thử nghiệm.
+Never report only an EER or a single average accuracy without stating the operating threshold and test context.
 
-## 21. Vận hành, audit và ứng phó sự cố
+## 21. Operations, Auditing, and Incident Response
 
-Audit có thể ghi:
+Audits can record:
 - proofing transaction ID;
-- account/applicant ID nội bộ;
-- reference/evidence ID và nguồn;
-- modality và model/version;
+- internal account/applicant ID;
+- reference/evidence ID and source;
+- modality and model/version;
 - quality/PAD/match status;
-- timestamp, operator/service identity và reason code;
-- quyết định cuối cùng và policy version;
-- các lần retry/review và người phê duyệt.
+- timestamp, operator/service identity, and reason code;
+- final decision and policy version;
+- retries/reviews and approvers.
 
-Không ghi raw sample, template, ảnh/video/audio, token hoặc thông tin cá nhân không cần thiết vào log. Nếu cần bằng chứng điều tra, lưu trong kho bảo vệ riêng với quyền truy cập, retention và audit rõ ràng.
+Do not log raw samples, templates, photos/video/audio, tokens, or unnecessary personal info. If investigative evidence is needed, store it in a separate protected store with explicit access controls, retention, and auditing.
 
-Khi nghi ngờ lộ template hoặc dữ liệu sinh trắc:
-1. Khoanh vùng hệ thống, tenant, modality, template và thời gian ảnh hưởng.
-2. Ngăn truy cập trái phép và bảo toàn log cần thiết.
-3. Thu hồi quyền service/operator và rotate key liên quan.
-4. Đánh giá raw sample/template có bị truy cập, export hoặc liên kết chéo dịch vụ không.
-5. Xác định account/transaction bị ảnh hưởng và có cần re-proofing hoặc bổ sung credential không.
-6. Thực hiện thông báo theo nghĩa vụ áp dụng.
-7. Khắc phục đường truy cập, kiểm thử và rà soát các kho dữ liệu tương tự.
+When template or biometric data exposure is suspected:
+1. Scope the affected systems, tenants, modalities, templates, and timeframe.
+2. Block unauthorized access and preserve needed logs.
+3. Revoke service/operator access and rotate related keys.
+4. Assess whether raw samples/templates were accessed, exported, or cross-service linked.
+5. Identify affected accounts/transactions and whether re-proofing or additional credentials are needed.
+6. Execute notifications per applicable obligations.
+7. Remediate the access path, test, and review similar data stores.
 
-Không hứa rằng người dùng có thể “đổi khuôn mặt” sau khi lộ template. Tùy kiến trúc, có thể thay credential khác, dùng template transformation, thu hồi enrollment hoặc thực hiện quy trình proofing lại; cần nói rõ giới hạn.
+Never promise users they can "change their face" after a template breach. Depending on architecture, you can swap other credentials, apply template transformation, revoke enrollment, or execute re-proofing; clearly communicate the limitations.
 
-## 22. Bài tập tình huống
+## 22. Case Study Exercise
 
-Một dịch vụ tài chính cho phép mở tài khoản từ xa. Người dùng chụp giấy tờ và quay video selfie. Hệ thống dùng vendor để kiểm tra PAD và so khớp khuôn mặt với ảnh trên giấy tờ. Khi vendor trả `match=true`, backend tạo account ngay. Dữ liệu video và template được lưu không thời hạn để “phục vụ điều tra”. Một số nhóm người dùng có tỷ lệ false reject cao, và support có thể bỏ qua bước sinh trắc chỉ bằng email.
+A financial service allows opening accounts remotely. Users photograph an ID document and record a selfie video. The system uses a vendor for PAD and face matching against the document photo. When the vendor returns `match=true`, the backend immediately creates the account. Video data and templates are stored indefinitely "for investigations." Some user groups experience high false-rejection rates, and support can bypass biometrics via email alone.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra vì sao match=true chưa đủ để hoàn tất identity proofing.
-2. Thiết kế các bước kiểm tra giấy tờ, nguồn tham chiếu, PAD, quality và match.
-3. Xác định dữ liệu nào cần lưu, dữ liệu nào nên xóa sớm và vì sao.
-4. Đề xuất cách đo FMR/FNMR, FTA/FTE theo nhóm và threshold thực tế.
-5. Thiết kế fallback/review cho người bị false reject hoặc không thể dùng camera.
-6. Bảo vệ vendor result khỏi replay hoặc giả mạo.
-7. Xây dựng quy trình xử lý nếu template bị lộ.
+1. Explain why `match=true` is insufficient to complete identity proofing.
+2. Design steps for document checks, reference source checks, PAD, quality, and matching.
+3. Identify which data must be retained, which should be deleted early, and why.
+4. Propose how to measure FMR/FNMR and FTA/FTE across groups and realistic thresholds.
+5. Design fallback/review for users experiencing false rejections or unable to use a camera.
+6. Protect vendor results against replay or spoofing.
+7. Build a response procedure if templates are exposed.
 
-**Hướng phân tích:** Kiểm tra giấy tờ và nguồn trước; transaction gắn applicant/evidence; xác minh service response, PAD, quality, freshness và reference provenance; sau đó policy đánh giá tổng thể. Tách raw video, template và audit decision, retention theo purpose. Đo metric tại operating threshold trên population mục tiêu. Fallback cần bằng chứng thay thế/review với assurance tương xứng, không chỉ email. Vendor result cần xác thực service, transaction ID, timestamp và one-time handling. Sự cố template cần khoanh vùng, revoke access, đánh giá dữ liệu lộ và thực hiện remediation/thông báo phù hợp.
+**Analysis guide:** Validate document and sources first; bind transactions to applicant/evidence; verify service responses, PAD, quality, freshness, and reference provenance; then evaluate overall policy. Separate raw video, templates, and audit decisions with purpose-bound retention. Measure metrics at operating thresholds on the target population. Fallbacks need alternative evidence/review with commensurate assurance, not just email. Vendor results require service authentication, transaction ID, timestamp, and one-time handling. Template incidents require containment, access revocation, breach impact assessment, and proper remediation/notification.
 
-## 23. Checklist review
+## 23. Review Checklist
 
-- [ ] Mục đích sinh trắc được xác định rõ trong identity proofing hoặc authentication.
-- [ ] Verification 1:1 được phân biệt với identification 1:N.
-- [ ] Bằng chứng định danh và nguồn reference đã được xác minh độc lập.
-- [ ] Enrollment gắn với account qua phiên và quyền đủ tin cậy.
-- [ ] Raw sample và template được phân loại, bảo vệ và retention riêng.
-- [ ] Quality gate và PAD được đánh giá theo threat model.
-- [ ] Match threshold được chọn theo rủi ro và operating point, không theo marketing score.
-- [ ] FMR/FNMR, FAR/FRR, FTA/FTE được định nghĩa rõ và đo trên population phù hợp.
-- [ ] Hiệu năng subgroup và khả năng tiếp cận được đánh giá.
-- [ ] Có alternative path, human review và quy trình khiếu nại.
-- [ ] Template không được coi là password có thể reset hoặc dữ liệu vô hại.
-- [ ] Mã hóa, access control, key management, isolation và audit được triển khai.
-- [ ] Không tin boolean PAD/match từ client; kết quả service được xác thực và transaction-bound.
-- [ ] Có chống replay, freshness và one-time handling cho proofing result.
-- [ ] Sinh trắc cục bộ của passkey được phân biệt với remote biometric proofing.
-- [ ] Không suy ra modality hoặc MFA assurance vượt quá tín hiệu được giao thức xác minh.
-- [ ] Recovery/re-enrollment không tạo đường vòng yếu.
-- [ ] Có incident response cho lộ raw sample/template và vendor compromise.
+- [ ] Biometric purpose is clearly defined within identity proofing or authentication.
+- [ ] 1:1 verification is distinguished from 1:N identification.
+- [ ] Identity evidence and reference sources are independently verified.
+- [ ] Enrollment binds to accounts via trusted sessions and authorization.
+- [ ] Raw samples and templates are classified, protected, and given separate retention.
+- [ ] Quality gates and PAD are evaluated against the threat model.
+- [ ] Match thresholds are chosen by risk and operating point, not marketing scores.
+- [ ] FMR/FNMR, FAR/FRR, and FTA/FTE are clearly defined and measured on a suitable population.
+- [ ] Subgroup performance and accessibility are evaluated.
+- [ ] Alternative paths, human review, and an appeals workflow exist.
+- [ ] Templates are not treated as rotatable passwords or harmless data.
+- [ ] Encryption, access control, key management, isolation, and auditing are implemented.
+- [ ] Client-side PAD/match booleans are never trusted; service results are authenticated and transaction-bound.
+- [ ] Anti-replay, freshness, and one-time handling exist for proofing results.
+- [ ] Local passkey biometrics are distinguished from remote biometric proofing.
+- [ ] Modality or MFA assurance is never inferred beyond protocol-verified signals.
+- [ ] Recovery/re-enrollment does not create a weak bypass.
+- [ ] Incident response exists for raw sample/template exposure and vendor compromise.
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-**Biometric verification là phép so khớp mẫu sinh trắc với mẫu tham chiếu, thường theo mô hình 1:1; nó là một tín hiệu có xác suất trong quy trình identity proofing, không phải bằng chứng duy nhất cho toàn bộ danh tính.** Thiết kế đáng tin cần xác minh nguồn tham chiếu, kiểm soát enrollment, quality và PAD, chọn threshold theo rủi ro, đo sai số theo nhóm, bảo vệ template và cung cấp fallback có assurance phù hợp.
+**Biometric verification compares a biometric sample against a reference template, typically in a 1:1 model; it is a probabilistic signal in identity proofing, not standalone proof of an entire identity.** Trustworthy design requires verifying reference sources, controlling enrollment, quality, and PAD, selecting thresholds by risk, measuring subgroup error rates, protecting templates, and offering fallbacks with appropriate assurance.
 
-Khi review một flow, hãy hỏi: **Mẫu tham chiếu đến từ đâu? Người đang enroll có quyền gắn mẫu với account không? PAD kiểm tra loại tấn công nào? Threshold có được đánh giá trong điều kiện thực tế không? Ai có thể truy cập template và khi nào dữ liệu bị xóa? Người không thể dùng sinh trắc có lối đi nào? Kết quả match có bị nhầm thành authentication hoặc authorization không?**
+When reviewing a flow, ask: **Where does the reference template come from? Is the enrolling person authorized to bind a template to the account? What attacks does PAD test for? Was the threshold evaluated under real conditions? Who can access templates and when is data deleted? What path exists for users who cannot use biometrics? Is a match result being mistaken for authentication or authorization?**

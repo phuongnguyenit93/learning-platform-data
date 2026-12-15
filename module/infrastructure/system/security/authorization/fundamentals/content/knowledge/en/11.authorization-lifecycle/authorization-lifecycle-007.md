@@ -1,156 +1,156 @@
-# Thu hồi permission — Chấm dứt quyền truy cập trong authorization lifecycle
+# Revoke Permission — Terminating Access Rights in the Authorization Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, mọi quyết định cấp quyền đều phải xét **principal**, **action**, **resource** và **context**. Bài **Thu hồi permission**, thuộc chương **Authorization lifecycle**, giải thích những gì phải xảy ra từ khi một quyền không còn cần thiết cho đến khi hệ thống thực sự ngừng cho phép hành động đó.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, every authorization decision must evaluate **principal**, **action**, **resource**, and **context**. The **Revoke permission** lesson, in the **Authorization lifecycle** chapter, explains what must happen from the moment a permission is no longer needed until the system actually stops allowing that action.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt thu hồi **grant**, **role assignment**, **group membership**, **tenant membership**, **permission của role**, **delegated scope** và **token/credential**.
-2. Xác định quyền hiệu lực có thể còn tồn tại qua nhiều nguồn RBAC, ABAC, ACL trực tiếp, phân cấp tài nguyên và quyền cấp đối tượng.
-3. Thiết kế quy trình có yêu cầu, phê duyệt, commit thay đổi, lan truyền, kiểm chứng và audit.
-4. Xử lý cache, JWT, session, service principal, job bất đồng bộ và các đường tải tài nguyên trực tiếp sau khi thu hồi.
-5. Viết kiểm tra an toàn phía server, mô tả rủi ro TOCTOU, xác định độ trễ thu hồi và kiểm thử các tình huống lạm quyền.
+1. Distinguish revoking a **grant**, **role assignment**, **group membership**, **tenant membership**, **role permission**, **delegated scope**, and **token/credential**.
+2. Identify effective permissions that may persist across multiple RBAC, ABAC, direct ACL, resource hierarchy, and object-level sources.
+3. Design a workflow with request, approval, change commit, propagation, verification, and auditing.
+4. Handle caches, JWTs, sessions, service principals, asynchronous jobs, and direct resource download paths after revocation.
+5. Write server-side security checks, describe TOCTOU risks, define revocation latency, and test abuse scenarios.
 
-## 1. Thu hồi permission là gì?
+## 1. What Is Permission Revocation?
 
-**Thu hồi permission (permission revocation)** là quá trình làm chấm dứt hoặc thu hẹp sự cấp quyền đã tồn tại, để một principal không còn được thực hiện một action nhất định trên tài nguyên hoặc phạm vi tài nguyên được xác định.
+**Permission revocation** is the process of terminating or narrowing an existing permission grant so that a principal can no longer perform a given action on a defined resource or resource scope.
 
-Ví dụ, user **usr-17** được cấp quyền **invoice.export** trong tenant **org-a** để hoàn thành một dự án. Khi dự án kết thúc, người quản lý có thẩm quyền thu hồi quyền export đó. Mục tiêu là không còn request hợp lệ nào có thể sử dụng **grant đã thu hồi** để xuất dữ liệu.
+For example, user **usr-17** was granted **invoice.export** in tenant **org-a** to complete a project. When the project ends, an authorized manager revokes that export permission. The goal is that no valid request can continue using the **revoked grant** to export data.
 
 ~~~text
 authorize(principal, action, resource, context)
      -> ALLOW | DENY
 
-Trước thu hồi: usr-17 + invoice.export + org-a/invoice-81 -> ALLOW
-Sau thu hồi:  usr-17 + invoice.export + org-a/invoice-81 -> DENY
-              nếu không còn đường cấp quyền hợp lệ nào khác.
+Before revocation: usr-17 + invoice.export + org-a/invoice-81 -> ALLOW
+After revocation:  usr-17 + invoice.export + org-a/invoice-81 -> DENY
+                   if no other valid granting path remains.
 ~~~
 
-Điều kiện ở dòng cuối rất quan trọng: **thu hồi một grant không đồng nghĩa chắc chắn mất quyền hiệu lực**. User có thể vẫn được export nhờ một role, group hoặc ACL khác.
+The condition on the last line is critical: **revoking one grant does not guarantee losing effective access**. The user might still be able to export via another role, group, or ACL.
 
-**Authentication** xác định user/service là ai; **authorization** quyết định được làm gì. User có thể tiếp tục đăng nhập và đọc dữ liệu sau khi bị thu hồi quyền export. Không cần vô hiệu hóa toàn bộ tài khoản để thu hồi một action riêng lẻ.
+**Authentication** identifies who the user/service is; **authorization** decides what they may do. A user may continue logging in and reading data after losing export access. Disabling the entire account is unnecessary to revoke a single action.
 
-## 2. Cần xác định chính xác đối tượng được thu hồi
+## 2. Identifying Exactly What Is Being Revoked
 
-Từ “quyền” có thể chỉ permission được định nghĩa hoặc quan hệ cấp quyền. Hai thứ này khác nhau.
+The word "permission" can refer to a defined permission or a grant relationship. These two are different.
 
-| Thao tác | Ví dụ | Ảnh hưởng |
+| Operation | Example | Impact |
 | --- | --- | --- |
-| **Revoke grant trực tiếp** | Gỡ document.delete của usr-17 trên doc-81 | Chỉ một nguồn cấp quyền đúng resource |
-| **Remove role assignment** | Bỏ project_editor của usr-17 tại project A | Mất những quyền do assignment đó mang đến |
-| **Remove group membership** | Bỏ user khỏi finance-export | Mất những quyền đi qua group đó |
-| **Change role definition** | Xóa invoice.export khỏi finance_analyst | Ảnh hưởng tất cả principal dùng role |
-| **Revoke ACL/inherited permission** | Gỡ ALLOW tại folder cha | Có thể tác động cả cây con |
-| **Revoke tenant membership** | Loại user khỏi org-a | Ảnh hưởng những grant phụ thuộc membership tenant |
-| **Revoke delegated consent** | Rút scope cho ứng dụng hành động thay user | Ảnh hưởng delegation đã cấp |
-| **Revoke service grant** | Gỡ customer.write của sync-worker | Thu hẹp quyền workload |
-| **Revoke credential/token** | Vô hiệu API key, refresh token hoặc session | Ngăn một cách xác thực cụ thể; grant khác có thể vẫn còn |
-| **Disable principal** | Khóa user/service account | Có thể chặn nhiều action tùy policy, không nhất thiết xóa grant |
+| **Revoke direct grant** | Remove `document.delete` for `usr-17` on `doc-81` | Only one grant source on the exact resource |
+| **Remove role assignment** | Remove `project_editor` from `usr-17` in project A | Loses permissions conferred by that assignment |
+| **Remove group membership** | Remove user from `finance-export` | Loses permissions flowing through that group |
+| **Change role definition** | Remove `invoice.export` from `finance_analyst` | Affects all principals holding that role |
+| **Revoke ACL/inherited permission** | Remove ALLOW on parent folder | May affect entire child subtree |
+| **Revoke tenant membership** | Remove user from `org-a` | Affects grants tied to tenant membership |
+| **Revoke delegated consent** | Withdraw scopes for an app acting on user's behalf | Affects granted delegation |
+| **Revoke service grant** | Remove `customer.write` from `sync-worker` | Narrows workload permissions |
+| **Revoke credential/token** | Invalidate API key, refresh token, or session | Blocks one authentication method; other grants may persist |
+| **Disable principal** | Lock user/service account | May block many actions per policy without necessarily deleting grants |
 
-Thu hồi một **ALLOW** cũng khác với việc thêm **DENY tường minh**. Trong policy deny-overrides, DENY có thể chặn mọi nguồn ALLOW, nhưng nó không thay thế việc quản lý vòng đời các grant cũ và có thể gây phạm vi ảnh hưởng lớn hơn mong muốn.
+Revoking an **ALLOW** also differs from adding an **explicit DENY**. In deny-overrides policies, DENY can block all ALLOW sources, yet it does not replace managing the lifecycle of stale grants and may create a broader blast radius than intended.
 
-Vì vậy trước khi thao tác, hãy hỏi: **Thu hồi action gì, đối với principal nào, trong tenant và resource nào, từ nguồn cấp nào, cho đến thời điểm nào?**
+So before acting, ask: **Revoke which action, for which principal, in which tenant and resource, from which grant source, effective as of when?**
 
-## 3. Các mốc trong vòng đời thu hồi
+## 3. Milestones in the Revocation Lifecycle
 
-Một grant có thể được mô hình hóa với các trạng thái:
+A grant can be modeled with these states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Xin quyền
-    Requested --> Approved: Được duyệt
-    Requested --> Rejected: Từ chối
-    Approved --> Active: Có hiệu lực
-    Active --> Expired: Đến hạn
-    Active --> Suspended: Tạm ngừng
-    Suspended --> Active: Kích hoạt lại được duyệt
-    Active --> Revoked: Thu hồi
-    Suspended --> Revoked: Thu hồi
+    [*] --> Requested: Request permission
+    Requested --> Approved: Approved
+    Requested --> Rejected: Rejected
+    Approved --> Active: Effective
+    Active --> Expired: Reached expiry
+    Active --> Suspended: Suspended
+    Suspended --> Active: Reactivation approved
+    Active --> Revoked: Revoked
+    Suspended --> Revoked: Revoked
     Expired --> [*]
     Revoked --> [*]
     Rejected --> [*]
 ~~~
 
-Sơ đồ mang tính minh họa; không phải nền tảng nào cũng có đầy đủ trạng thái. Cần phân biệt **trạng thái grant tại nguồn** với **quyền thực sự đang được thực thi tại PEP**.
+The diagram is illustrative; not every platform exposes every state. Distinguish **grant state at the source** from **permissions actually enforced at the PEP**.
 
-Một lần thu hồi thường có các mốc:
+A revocation typically passes through these milestones:
 
-1. **Requested:** Có yêu cầu thu hồi, nhưng chưa nhất thiết được duyệt.
-2. **Authorized/approved:** Hệ thống xác minh actor có quyền revoke trong phạm vi tương ứng và có phê duyệt cần thiết.
-3. **Committed:** Grant/policy được thay đổi trong nguồn dữ liệu có thẩm quyền.
-4. **Propagated:** PDP, PIP, cache hoặc các service liên quan đã nhận thay đổi.
-5. **Enforced/verified:** Một phép kiểm tra tại PEP chứng minh request không còn ALLOW theo phạm vi mục tiêu.
+1. **Requested:** Revocation requested, not yet necessarily approved.
+2. **Authorized/approved:** System verifies actor holds revoke authority in scope and obtains required approvals.
+3. **Committed:** Grant/policy is updated in the authoritative data store.
+4. **Propagated:** PDPs, PIPs, caches, or related services receive the change.
+5. **Enforced/verified:** A check at the PEP proves requests no longer receive ALLOW within the target scope.
 
 ~~~mermaid
 sequenceDiagram
-    participant Admin as Người quản lý
+    participant Admin as Manager
     participant PAP as PAP / Grant manager
     participant DB as Grant store
     participant EV as Event / Outbox
     participant PDP as PDP / PIP / Cache
     participant API as PEP / API
 
-    Admin->>PAP: Yêu cầu thu hồi grant
-    PAP->>PAP: Xác thực và authorize grant.revoke
+    Admin->>PAP: Request to revoke grant
+    PAP->>PAP: Authenticate and authorize grant.revoke
     PAP->>DB: Commit revoke + audit
-    DB-->>PAP: Version grant mới
-    PAP->>EV: Phân phối thay đổi an toàn
-    EV-->>PDP: Invalidate/đồng bộ
-    API->>PDP: Kiểm tra quyền request mới
-    PDP-->>API: DENY nếu không còn ALLOW khác
-    PAP-->>Admin: Trạng thái thực tế của quy trình
+    DB-->>PAP: New grant version
+    PAP->>EV: Reliably distribute change
+    EV-->>PDP: Invalidate/sync
+    API->>PDP: Check permission for new request
+    PDP-->>API: DENY if no other ALLOW remains
+    PAP-->>Admin: Actual workflow status
 ~~~
 
-Không nên báo “đã thu hồi hoàn toàn” chỉ vì trạng thái trong database là **revoked**. Phải biết những PEP nào đã dùng dữ liệu mới, token nào còn hạn và có đường grant khác còn ALLOW hay không.
+Never report "fully revoked" solely because the database status is **revoked**. Know which PEPs are using fresh data, which tokens remain valid, and whether another grant path still yields ALLOW.
 
-**Thời điểm có hiệu lực** phải được định nghĩa rõ: request bắt đầu sau commit phải bị chặn, hay cả mutation commit sau revoke cũng phải bị chặn? Cam kết thứ hai đòi hỏi kiểm soát đồng thời mạnh hơn.
+**Effective timing** must be clearly defined: must requests starting after commit be blocked, or must mutations committing after revoke also be blocked? The second commitment requires stronger concurrency control.
 
-## 4. Thu hồi một nguồn nhưng quyền vẫn còn từ nguồn khác
+## 4. Revoking One Source While Access Persists via Another
 
-Giả sử usr-17 có **invoice.export** tại org-a nhờ cả grant trực tiếp và group.
+Suppose `usr-17` holds **invoice.export** in `org-a` via both a direct grant and a group.
 
 ~~~mermaid
 flowchart TD
-    U["usr-17"] --> D["Grant trực tiếp: invoice.export"]
+    U["usr-17"] --> D["Direct grant: invoice.export"]
     U --> G["Group finance-ops"]
     G --> R["Role finance_analyst"]
     R --> P["Permission invoice.export"]
-    D --> A["Quyền export hiệu lực"]
+    D --> A["Effective export permission"]
     P --> A
 ~~~
 
-| Thay đổi | Đường trực tiếp | Group/role | Kết quả hiệu lực |
+| Change | Direct Path | Group/Role | Effective Result |
 | --- | --- | --- | --- |
-| Chưa thu hồi | ALLOW | ALLOW | Có thể ALLOW |
-| Revoke grant trực tiếp | Không còn | ALLOW | Có thể vẫn ALLOW |
-| Loại khỏi group | ALLOW | Không còn | Có thể vẫn ALLOW |
-| Thu hồi cả hai đường | Không còn | Không còn | DENY nếu không còn đường khác |
-| Thêm DENY tường minh | Tùy trạng thái | Tùy trạng thái | Theo policy combining; deny-overrides sẽ chặn |
+| Not revoked | ALLOW | ALLOW | Can ALLOW |
+| Revoke direct grant | Gone | ALLOW | Can still ALLOW |
+| Remove from group | ALLOW | Gone | Can still ALLOW |
+| Revoke both paths | Gone | Gone | DENY if no other path remains |
+| Add explicit DENY | Varies | Varies | Depends on combining; deny-overrides blocks |
 
-Khi có RBAC và group lồng nhau, hãy lưu **provenance** của quyền: user → group → role → permission; user → direct ACL; user → tenant membership → role; hoặc quyền kế thừa từ tài nguyên cha.
+With RBAC and nested groups, preserve permission **provenance**: user → group → role → permission; user → direct ACL; user → tenant membership → role; or permissions inherited from parent resources.
 
-### 4.1. Tài nguyên phân cấp
+### 4.1. Hierarchical Resources
 
-Một folder cha có thể cấp quyền đọc cho các tài liệu con. Xóa ACL trực tiếp ở tài liệu con không bảo đảm DENY nếu grant ở cha vẫn áp dụng. Ngược lại, thu hồi ALLOW tại cha có thể làm hàng nghìn tài liệu mất khả năng truy cập.
+A parent folder can grant read access to child documents. Removing a direct ACL on a child document does not guarantee DENY if the parent grant still applies. Conversely, revoking ALLOW at the parent can cut off access to thousands of documents.
 
-Hãy kiểm tra semantics của kế thừa, ranh giới dừng kế thừa và khả năng di chuyển tài nguyên sang cha khác. Quan hệ liên kết (link) không mặc nhiên là quan hệ cho phép kế thừa.
+Check inheritance semantics, inheritance boundaries, and moving resources to different parents. A reference link does not implicitly imply inheritance.
 
-### 4.2. Tenant và object scope
+### 4.2. Tenant and Object Scope
 
-Thu hồi **invoice.export** ở tenant A không được làm mất grant hợp lệ ở tenant B. Người quản trị A không được sửa grant thuộc B bằng cách đổi ID trên URL.
+Revoking **invoice.export** in tenant A must never delete valid grants in tenant B. Tenant A administrators must never modify grants belonging to B by swapping URL IDs.
 
-Tài liệu **doc-81** và **doc-82** dù cùng tenant vẫn là hai object khác nhau. Một revoke theo object chỉ nhắm đúng đối tượng và nguồn quyền đã được xác minh tại server.
+Documents **doc-81** and **doc-82**, even in the same tenant, are separate objects. An object-scoped revocation targets only the exact object and permission source verified on the server.
 
-### 4.3. ABAC và trạng thái principal
+### 4.3. ABAC and Principal Status
 
-Ngay cả khi grant còn active, ABAC có thể từ chối vì account bị disabled, resource bị khóa, classification thay đổi hoặc thời hạn đã hết. Khi account được kích hoạt lại, grant còn sót có thể làm quyền “sống lại”.
+Even when a grant remains active, ABAC may deny because the account is disabled, resource is locked, classification changed, or time expired. When an account is reactivated, leftover grants can cause permissions to "resurrect".
 
-Vì vậy offboarding không nên chỉ khóa tạm account rồi bỏ qua rà soát những grant tồn dư. Cần quản lý **vòng đời grant** riêng với **trạng thái principal**.
+Offboarding should therefore never just temporarily lock an account and skip reviewing residual grants. Manage **grant lifecycle** separately from **principal status**.
 
-## 5. Ai được phép thu hồi quyền?
+## 5. Who Is Allowed to Revoke Permissions?
 
-Thu hồi là một **action cần phân quyền**, ví dụ **grant.revoke**, **permission.manage** hay tên nghiệp vụ tương ứng.
+Revocation is an **action requiring authorization**, such as **grant.revoke**, **permission.manage**, or the corresponding business action.
 
 ~~~http
 POST /api/tenants/org-a/grants/grant-204/revoke HTTP/1.1
@@ -160,117 +160,117 @@ Content-Type: application/json
 {"reason":"assignment_ended"}
 ~~~
 
-Server phải:
+The server must:
 
-1. Xác thực actor từ token/session đã kiểm chứng, không nhận **isAdmin** từ body.
-2. Tải grant theo ID, xác minh principal mục tiêu, action, resource scope và tenant thật.
-3. Kiểm tra actor có **grant.revoke** trên đúng tenant và phạm vi grant.
-4. Áp dụng quy tắc phê duyệt, SoD hoặc bảo vệ danh tính nhạy cảm khi cần.
-5. Ghi nguyên nhân, actor, thời điểm, phiên bản và kết quả do server xác nhận.
+1. Authenticate the actor from a verified token/session, never accepting **isAdmin** from the body.
+2. Load the grant by ID, verifying target principal, action, resource scope, and real tenant.
+3. Verify the actor holds **grant.revoke** on the exact tenant and grant scope.
+4. Enforce approval, SoD, or sensitive-identity protections as needed.
+5. Record reason, actor, timestamp, version, and server-confirmed outcome.
 
-**Quyền revoke không nhất thiết đồng nghĩa quyền grant hay policy.publish.** Có thể tách các quyền này để người quản trị không tự cấp rồi tự phê duyệt hoặc che giấu dấu vết.
+**Revoke permission does not necessarily equal grant or policy.publish permission.** These can be separated so administrators cannot self-grant, self-approve, or erase trails.
 
-Một API cho phép revoke một credential không nhất thiết cho phép sửa mọi permission của service principal sở hữu credential đó.
+An API allowing revocation of a credential does not necessarily allow modifying every permission of the service principal owning that credential.
 
-## 6. Vai trò PEP, PDP, PAP, PIP
+## 6. Roles of PEP, PDP, PAP, and PIP
 
-| Thành phần | Trách nhiệm trong thu hồi |
+| Component | Responsibility in Revocation |
 | --- | --- |
-| **PAP / grant management** | Kiểm soát ai được sửa grant/policy, phê duyệt và version thay đổi |
-| **Grant/policy store** | Giữ trạng thái quyền, nguồn cấp và lịch sử có thẩm quyền |
-| **PIP** | Cung cấp membership, role, owner, ACL, tenant, trạng thái principal/resource hiện hành |
-| **PDP** | Đánh giá quyền hiệu lực theo chính sách và thuộc tính; deny by default |
-| **PEP** | Kiểm tra kết quả và **chặn thực thi** khi không có PERMIT hợp lệ |
+| **PAP / grant management** | Controls who can edit grants/policies, approvals, and version changes |
+| **Grant/policy store** | Holds authoritative permission state, grant source, and history |
+| **PIP** | Provides current membership, role, owner, ACL, tenant, and principal/resource status |
+| **PDP** | Evaluates effective permissions per policy and attributes; deny by default |
+| **PEP** | Checks decision and **blocks execution** when no valid PERMIT exists |
 
-Nếu PDP đã trả DENY mà PEP vẫn thực hiện truy vấn đọc hoặc thao tác ghi, việc thu hồi thất bại dù policy đúng. Nếu PIP còn dùng snapshot membership cũ, PDP có thể tiếp tục PERMIT.
+If the PDP already returns DENY yet the PEP still runs a read query or write operation, revocation fails despite accurate policy. If the PIP still serves a stale membership snapshot, the PDP may keep returning PERMIT.
 
-Khi không truy xuất được dữ liệu quyền cần thiết, áp dụng **fail closed**. Không chuyển lỗi PDP/PIP hoặc trạng thái không rõ thành ALLOW.
+When required permission data cannot be retrieved, apply **fail closed**. Never convert PDP/PIP failures or unknown states into ALLOW.
 
-## 7. Thu hồi role, group và định nghĩa permission
+## 7. Revoking Roles, Groups, and Permission Definitions
 
-Các thao tác có mức ảnh hưởng khác nhau:
+Operations differ in blast radius:
 
-| Thao tác | Tác động | Cần kiểm tra |
+| Operation | Impact | Must Check |
 | --- | --- | --- |
-| Bỏ một role assignment | Thường một principal trong một scope | Có role hoặc ACL khác còn cấp action? |
-| Bỏ user khỏi group | Quyền đi qua group | Group lồng và group khác còn cấp? |
-| Xóa permission khỏi role definition | Mọi thành viên role bị ảnh hưởng | Có làm gián đoạn user/service hợp lệ? |
-| Bỏ ACL document | Một object, có thể ảnh hưởng con | ALLOW từ parent hoặc share khác? |
-| Revoke tenant membership | Quyền phụ thuộc tenant | Có grant/delegation độc lập cần xử lý? |
-| Revoke delegated consent | Ứng dụng/tenant/user trong scope delegation | Token đã phát hành còn hiệu lực? |
+| Remove a role assignment | Usually one principal in one scope | Does another role or ACL still grant the action? |
+| Remove user from group | Permissions flowing through group | Nested groups or other groups still granting? |
+| Remove permission from role definition | All members of the role affected | Will legitimate users/services break? |
+| Remove document ACL | One object, possibly children | ALLOW from parent or another share? |
+| Revoke tenant membership | Tenant-dependent permissions | Are there independent grants/delegations to handle? |
+| Revoke delegated consent | App/tenant/user in delegation scope | Are issued tokens still valid? |
 
-Trước khi thay permission của role dùng chung, cần **impact analysis** các principal, tenant, workload và hành động bị ảnh hưởng. Để thu hồi quyền của một user, sửa role toàn cục thường là giải pháp quá rộng.
+Before modifying permissions of a shared role, run **impact analysis** across affected principals, tenants, workloads, and operations. To revoke one user's permission, editing a global role is usually too broad.
 
-## 8. Token, session và credential sau thu hồi
+## 8. Tokens, Sessions, and Credentials After Revocation
 
-JWT tự chứa vẫn có thể hợp lệ về **chữ ký, issuer, audience và thời hạn** sau khi grant trong database đã revoked. Cần phân biệt **token hợp lệ về xác thực** với **quyền còn hiệu lực theo chính sách hiện tại**.
+Self-contained JWTs can remain valid in **signature, issuer, audience, and expiration** after the database grant has been revoked. Distinguish **a token valid for authentication** from **permissions still effective under current policy**.
 
-- Thu hồi refresh token có thể ngăn cấp access token mới nhưng không tự vô hiệu hóa mọi access token đã phát hành.
-- Thu hồi API key khóa một cách xác thực; nếu principal còn key khác hoặc workload identity khác, nó có thể tiếp tục xác thực.
-- Logout hoặc khóa session không tự dọn các grant của account tại role/ACL.
-- Access token có claim role cũ có thể còn được chấp nhận nếu API chỉ dựa vào claim và không kiểm tra trạng thái quyền hiện hành.
+- Revoking a refresh token prevents minting new access tokens, yet does not automatically invalidate already-issued access tokens.
+- Revoking an API key blocks one authentication method; if the principal holds other keys or workload identities, it can still authenticate.
+- Logging out or locking a session does not automatically clean up account grants in roles/ACLs.
+- Access tokens carrying stale role claims may still be accepted if APIs rely purely on claims without checking current permission state.
 
-### 8.1. Các chiến lược hỗ trợ thu hồi
+### 8.1. Strategies Supporting Revocation
 
-| Chiến lược | Cơ chế | Đánh đổi |
+| Strategy | Mechanism | Trade-off |
 | --- | --- | --- |
-| **Access token ngắn hạn** | Quyền cũ mất hiệu lực khi token hết hạn | Có cửa sổ cho đến expiry nếu PEP chỉ dựa vào claim |
-| **Online authorization** | Mỗi request nhạy cảm hỏi PDP/nguồn grant hiện hành | Giảm độ trễ thu hồi, tăng dependency và latency |
-| **Token introspection** | Kiểm tra trạng thái token tại nguồn có thẩm quyền | Phải quản lý cache và tính sẵn sàng |
-| **Authorization epoch/version** | So version trong token/decision với version hiện hành | Cần đồng bộ và đảm bảo nơi thực thi biết version mới |
-| **Token denylist** | Chặn token ID đã thu hồi | Cần phân phối danh sách và quản lý TTL |
-| **Event-driven invalidation** | Phát sự kiện để PEP/PDP xóa cache | Có độ trễ, mất event và cần reconciliation |
+| **Short-lived access tokens** | Old permissions expire when token expires | Window remains until expiry if PEP relies only on claims |
+| **Online authorization** | Every sensitive request queries PDP/current grant store | Reduces revocation latency, increases dependency and latency |
+| **Token introspection** | Checks token status at authoritative source | Must manage caching and availability |
+| **Authorization epoch/version** | Compares token/decision version against current version | Requires sync and ensuring enforcement points know the new version |
+| **Token denylist** | Blocks revoked token IDs | Requires list distribution and TTL management |
+| **Event-driven invalidation** | Emits events for PEP/PDP to clear caches | Has propagation lag, lost events, requires reconciliation |
 
-Không có phương án phù hợp cho mọi hệ thống. Với **delete**, **export dữ liệu nhạy cảm**, **quản lý danh tính** và **thay policy**, nên ưu tiên cơ chế đối chiếu trạng thái quyền hiện hành và có SLA thu hồi chặt hơn.
+No single option fits all systems. For **delete**, **sensitive data export**, **identity management**, and **policy changes**, prefer checking current permission state with tighter revocation SLAs.
 
-**Không tuyên bố quyền đã mất ngay lập tức** nếu những access token còn hạn vẫn được cho phép mà chưa có kiểm tra revocation bổ sung.
+**Never claim permissions disappear immediately** if valid access tokens continue to be accepted without supplemental revocation checks.
 
-## 9. Cache và tính mới của quyết định quyền
+## 9. Caches and Freshness of Permission Decisions
 
-Một ứng dụng có thể cache PERMIT để giảm số lần hỏi PDP. Khi revoke, những quyết định cũ phải được kiểm soát.
+Applications may cache PERMITs to reduce PDP calls. Upon revocation, stale decisions must be controlled.
 
 ~~~text
-Sai:
+Wrong:
     cache[resourceId] = PERMIT
 
-Key có thêm phạm vi:
+Better-scoped key:
     cache[principalId, actor/delegatedScope, action,
           tenantId, resourceId, resourceVersion,
           policyVersion, relevantContext] = decision
 ~~~
 
-Ngay cả key tốt vẫn có thể chứa một PERMIT cũ trong thời gian TTL. Cần kết hợp:
+Even a good key can hold a stale PERMIT during its TTL. Combine:
 
-1. **Invalidate** theo principal, grant, tenant hoặc tập resource bị ảnh hưởng.
-2. **Version/epoch** để PEP không dùng decision cũ khi policy/grant thay đổi.
-3. **TTL giới hạn** phù hợp độ nhạy action.
-4. **Event delivery có retry và reconciliation**, tránh một consumer mất sự kiện rồi giữ cache vô thời hạn.
-5. **Fail closed** khi không kiểm chứng được độ mới bắt buộc.
+1. **Invalidation** by affected principal, grant, tenant, or resource set.
+2. **Version/epoch** so PEPs reject stale decisions when policies/grants change.
+3. **Bounded TTL** matching action sensitivity.
+4. **Reliable event delivery with retries and reconciliation**, preventing a consumer that missed an event from retaining stale cache indefinitely.
+5. **Fail closed** when required freshness cannot be verified.
 
-Đừng chỉ invalidate cache ở API chính nhưng bỏ qua gateway, sidecar, service khác hoặc bản PDP dự phòng.
+Do not invalidate cache only on the main API while forgetting gateways, sidecars, other services, or backup PDPs.
 
-Nếu group lồng thay đổi, version chỉ của grant trực tiếp không đủ phản ánh hết principal chịu ảnh hưởng. Cần quản lý dependency và phạm vi invalidation phù hợp.
+If a nested group changes, a version solely on direct grants will not reflect all affected principals. Manage dependency graphs and invalidation scope appropriately.
 
-## 10. Job bất đồng bộ, service principal và đường truy cập phụ
+## 10. Asynchronous Jobs, Service Principals, and Secondary Access Paths
 
-Một permission bị revoke có thể còn được sử dụng qua những đường không phải request đồng bộ.
+A revoked permission can still be exercised through non-synchronous paths.
 
-| Đường | Nguy cơ | Cách kiểm soát |
+| Path | Risk | Control |
 | --- | --- | --- |
-| **Background job** | Job được xếp khi còn quyền, chạy sau revoke | Kiểm tra lại quyền tại thời điểm chạy hoặc dùng ủy quyền có hạn đã được thiết kế |
-| **Delegated access** | Service vẫn làm thay user đã mất quyền | Xét actor, effective user, scope, tenant và trạng thái delegation |
-| **Pre-signed URL** | URL vẫn dùng được đến hết hạn dù ACL user đã đổi | TTL, khả năng revoke phù hợp hoặc truy cập qua PEP |
-| **Batch/GraphQL** | Đường phụ không kiểm tra quyền trên mỗi object | Xác minh mỗi action và resource tại server |
-| **Object storage trực tiếp** | API chặn nhưng storage vẫn cho tải tệp | Kiểm soát capability, bucket và vòng đời URL |
-| **Service account dùng chung** | Worker cũ dùng credential còn hiệu lực | Tách workload principal, thu hẹp grant và thu hồi credential |
+| **Background job** | Job queued while permitted, executes post-revoke | Re-check permissions at runtime or use designed bounded delegation |
+| **Delegated access** | Service keeps acting for user who lost rights | Check actor, effective user, scope, tenant, delegation status |
+| **Pre-signed URL** | URL stays usable until expiry even after user ACL changed | TTL, suitable revocation capability, or routing through PEP |
+| **Batch/GraphQL** | Side path skips per-object permission check | Verify every action and resource server-side |
+| **Direct object storage** | API blocks yet storage still serves file | Control capabilities, buckets, and URL lifecycles |
+| **Shared service account** | Old worker uses still-valid credentials | Separate workload principals, narrow grants, revoke credentials |
 
-**Ví dụ job export:** User tạo job khi còn quyền export, rồi bị thu hồi trước khi worker chạy. Nếu chính sách yêu cầu quyền **tại thời điểm thực thi**, worker phải kiểm tra lại và từ chối. Nếu tổ chức cho phép ủy quyền đã được chốt khi tạo job, cần chứng cứ ủy quyền có action, tenant, resource, expiry và cơ chế thu hồi được quy định rõ.
+**Export job example:** A user creates a job while holding export permission, then gets revoked before the worker runs. If policy requires permission **at execution time**, the worker must re-check and deny. If the organization permits delegation locked at job creation, require delegation proof specifying action, tenant, resource, expiry, and revocation rules.
 
-**Pre-signed URL** là một khả năng truy cập độc lập trong thời hạn của URL. Revoke một role user có thể không vô hiệu URL đó; phải đưa loại đường truy cập này vào SLA thu hồi ngay từ thiết kế.
+A **pre-signed URL** is a standalone access capability for its lifetime. Revoking a user role may not invalidate that URL; include these paths in revocation SLAs from design time.
 
-## 11. Mô hình grant và bằng chứng thu hồi
+## 11. Grant Model and Revocation Evidence
 
-Ví dụ một grant trước khi revoke:
+Example grant prior to revocation:
 
 ~~~json
 {
@@ -287,7 +287,7 @@ Ví dụ một grant trước khi revoke:
 }
 ~~~
 
-Bản ghi sau thu hồi có thể là:
+Record after revocation may look like:
 
 ~~~json
 {
@@ -304,15 +304,15 @@ Bản ghi sau thu hồi có thể là:
 }
 ~~~
 
-Các JSON chỉ mô tả dữ liệu **server có thẩm quyền**. Client không được gửi actor, tenant, version hoặc trạng thái tự khai để sửa quyền ngoài scope.
+These JSON blocks describe **authoritative server data** only. Clients must never send actor, tenant, version, or self-declared status to alter out-of-scope permissions.
 
-Không nên xóa mọi dấu vết grant khi thu hồi: audit cần chứng minh **ai đã được cấp gì, khi nào và ai thu hồi**. Có thể dùng trạng thái revoked và audit append-only, hoặc kiến trúc event-sourced có kiểm soát.
+Do not erase all traces of a grant upon revocation: audits must prove **who was granted what, when, and who revoked it**. Use a `revoked` status plus append-only audits, or a controlled event-sourced architecture.
 
-## 12. Ví dụ PostgreSQL: revoke có điều kiện và outbox
+## 12. PostgreSQL Example: Conditional Revoke and Outbox
 
-Giả sử bảng **authorization_grants** có id, status, version, revoked_at, revoked_by cùng các trường principal, tenant, action và scope. Bảng **authorization_events** lưu audit; **authorization_outbox** lưu sự kiện để cập nhật cache/PDP.
+Suppose **authorization_grants** has id, status, version, revoked_at, revoked_by alongside principal, tenant, action, and scope. **authorization_events** stores audits; **authorization_outbox** stores events to update caches/PDPs.
 
-Đoạn SQL dưới đây minh họa **bước commit**. Trước khi chạy, server phải **xác thực actor** và **kiểm tra quyền grant.revoke trên grant thực**, không dựa vào tenant ID/client tự khai.
+The SQL below illustrates the **commit step**. Before running it, the server must **authenticate the actor** and **verify `grant.revoke` permission on the real grant**, never relying on client-supplied tenant IDs.
 
 ~~~sql
 BEGIN;
@@ -334,8 +334,8 @@ RETURNING
     g.id, g.principal_id, g.tenant_id,
     g.action, g.resource_scope, g.version;
 
--- Ứng dụng PHẢI xác minh UPDATE trả đúng một dòng.
--- Nếu không có dòng: ROLLBACK; không báo thành công.
+-- Application MUST verify UPDATE returned exactly one row.
+-- If no row: ROLLBACK; do not report success.
 
 INSERT INTO authorization_events (
     grant_id, actor_principal_id, event_type, created_at
@@ -350,17 +350,17 @@ VALUES ($1, 'authorization_grant_revoked', CURRENT_TIMESTAMP);
 COMMIT;
 ~~~
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Nếu UPDATE hoặc INSERT audit/outbox thất bại, transaction phải ROLLBACK. Trường hợp một grant đã revoked cần được xử lý idempotent theo hợp đồng API, không tái cấp quyền.
-- Ví dụ SQL **chưa kiểm tra** actor có permission **grant.revoke**, chưa thể hiện cơ chế khóa/transaction bảo vệ điều kiện quản trị thay đổi đồng thời; phần đó bắt buộc có ở hệ thống thật.
-- Outbox giúp tránh sự cố grant đã commit nhưng process chết trước khi phát event. Consumer phải retry, xử lý trùng và reconcile.
-- Event cần gắn với grant/version/scope tin cậy. Nếu role/group thay đổi ảnh hưởng nhiều principal, chỉ invalidate một grant ID là chưa đủ.
-- Bản ghi audit chỉ lưu metadata cần thiết; không ghi credential hoặc dữ liệu nhạy cảm.
+- If UPDATE or INSERT into audit/outbox fails, the transaction must ROLLBACK. An already-revoked grant should be handled idempotently per API contract, never re-granting access.
+- The SQL example **does not yet check** that the actor holds **grant.revoke**, nor show locking/transactions protecting concurrently changing governance conditions; real systems must include that.
+- Outbox prevents the failure mode where a grant commits yet the process crashes before emitting events. Consumers must retry, deduplicate, and reconcile.
+- Events must bind to trusted grant/version/scope. If a role/group change affects many principals, invalidating one grant ID alone is insufficient.
+- Audit records store only necessary metadata; never log credentials or sensitive data.
 
-## 13. Ví dụ TypeScript: phân biệt revoked grant và quyền hiệu lực
+## 13. TypeScript Example: Distinguishing Revoked Grants from Effective Permissions
 
-Hàm sau giả định server đã materialize các grant (bao gồm quyền qua role/group/ACL) **cho đúng principal và object**. Nó minh họa việc bỏ qua grant revoked; không có nghĩa đã triển khai toàn bộ engine RBAC/ABAC.
+The function below assumes the server has materialized grants (including role/group/ACL permissions) **for the exact principal and object**. It illustrates ignoring revoked grants; it does not imply implementing a complete RBAC/ABAC engine.
 
 ~~~typescript
 type Action = "document.read" | "document.update" | "document.delete";
@@ -433,158 +433,158 @@ function authorizeWithMaterializedGrants(
 }
 ~~~
 
-**Giới hạn:** Code dùng ALLOW khi tìm thấy một grant active, chưa xét **DENY tường minh**, điều kiện ABAC, policy combining, quyền theo hierarchy, delegation hoặc snapshot version. Hệ thống production phải sử dụng bộ quyết định quyền đầy đủ; không bỏ qua rule hạn chế vì một grant ALLOW được materialize.
+**Limitation:** This code returns ALLOW upon finding one active grant, without evaluating **explicit DENY**, ABAC conditions, policy combining, hierarchical inheritance, delegation, or snapshot versions. Production systems must use a complete decision engine; never bypass restrictive rules because a materialized grant says ALLOW.
 
-Nếu **grant-A** đã revoked nhưng **grant-B** vẫn active, hàm có thể trả true. Đây là minh họa quan trọng cho việc **không đồng nhất revoke một grant với mất quyền hiệu lực**.
+If **grant-A** is revoked while **grant-B** remains active, the function can still return true. This is an important illustration of **not equating revoking one grant with losing effective access**.
 
-Các đối tượng **grants**, **membership**, **principal** và **resource** phải được tạo hoặc truy xuất bởi server/PIP đáng tin cậy, không lấy trực tiếp từ request body.
+The **grants**, **membership**, **principal**, and **resource** objects must be constructed or retrieved by a trusted server/PIP, never taken directly from the request body.
 
-## 14. Rủi ro TOCTOU khi revoke đồng thời
+## 14. TOCTOU Risk During Concurrent Revocation
 
-Một race condition điển hình:
+A classic race condition:
 
-1. Request R kiểm tra quyền và nhận **ALLOW**.
-2. Quản trị viên revoke grant; transaction revoke commit.
-3. Request R tiếp tục xóa/cập nhật dựa trên quyết định đã cũ.
+1. Request R checks permissions and receives **ALLOW**.
+2. Administrator revokes the grant; the revoke transaction commits.
+3. Request R proceeds to delete/update using the stale decision.
 
-Đó là **time-of-check to time-of-use (TOCTOU)**. Biện pháp tùy yêu cầu nhất quán:
+That is **time-of-check to time-of-use (TOCTOU)**. Mitigations depend on consistency requirements:
 
-| Yêu cầu | Phương án | Giới hạn |
+| Requirement | Approach | Limitation |
 | --- | --- | --- |
-| Thu hồi có độ trễ giới hạn | TTL ngắn, event invalidate, giám sát | Có cửa sổ request cũ còn ALLOW |
-| Kiểm tra ngay trước mutation | Tra grant hiện hành + conditional write | Vẫn cần xử lý race với revoke và grant gián tiếp |
-| Tuần tự hóa revoke với action nhạy cảm | Transaction/isolation/lock theo thứ tự nhất quán | Chi phí và nguy cơ deadlock |
-| Ràng buộc version | Kiểm tra authorization epoch và resource version tại commit | Cần nguồn version đáng tin và đồng bộ |
+| Bounded revocation lag | Short TTL, event invalidation, monitoring | Window remains where in-flight requests get ALLOW |
+| Check right before mutation | Query current grant + conditional write | Still must handle races with revokes and indirect grants |
+| Serialize revokes with sensitive actions | Transactions/isolation/consistent lock ordering | Performance cost and deadlock risk |
+| Version binding | Verify authorization epoch and resource version at commit | Requires trusted, synchronized version source |
 
-**Gọi PDP thêm một lần không tự giải quyết mọi race**. Nếu revoke vẫn có thể xảy ra giữa lần kiểm tra và commit ghi, phải dùng cơ chế giao dịch/phối hợp phù hợp với cam kết.
+**Calling the PDP a second time does not solve every race by itself.** If revocation can still occur between check and write commit, use transaction/coordination mechanisms matching the commitment.
 
-Phân biệt hai SLA: “request bắt đầu sau revoke commit phải DENY” và “mọi mutation commit sau revoke phải DENY”. SLA thứ hai mạnh hơn, đặc biệt khi phân quyền phụ thuộc nhiều DB và dịch vụ.
+Distinguish two SLAs: "requests starting after revoke commits must DENY" vs. "all mutations committing after revoke must DENY." The second SLA is stronger, especially when authorization spans multiple databases and services.
 
-## 15. Quy trình thu hồi xuyên hệ thống
+## 15. Cross-System Revocation Workflow
 
-Một lần offboarding hoặc thu hồi toàn tenant có thể liên quan identity provider, API gateway, ứng dụng, object storage, CI/CD, secrets manager và đối tác.
+Offboarding or tenant-wide revocation can involve identity providers, API gateways, applications, object storage, CI/CD, secrets managers, and partners.
 
-Cần có inventory, phân tầng mức rủi ro, triển khai theo từng nguồn có thẩm quyền và theo dõi trạng thái từng hệ thống:
+Maintain an inventory, stratify by risk, execute against each authoritative source, and track status per system:
 
 ~~~text
 requested -> authorized -> committed_local -> propagating
           -> verified_complete
-          hoặc -> partially_applied / failed_requires_action
+          or -> partially_applied / failed_requires_action
 ~~~
 
-Không thể giả định tất cả hệ thống có transaction chung. Nếu một bước thất bại, hiển thị **pending** hoặc **partial** cùng retry và alert; không báo completed toàn bộ.
+Never assume all systems share a single transaction. If one step fails, show **pending** or **partial** with retries and alerts; never report full completion.
 
-Với quyền nhạy cảm, có thể cần chặn tạm ở PEP/gateway khi hệ thống downstream chưa xác nhận revoke, nhưng biện pháp đó cũng phải có policy và phạm vi rõ ràng.
+For sensitive permissions, temporary blocking at the PEP/gateway may be needed while downstream systems confirm revocation, but that measure must also have clear policy and scope.
 
-### 15.1. Service principal và các bản sao workload
+### 15.1. Service Principals and Workload Replicas
 
-Thu hồi grant của service không đủ nếu những instance còn credential/token, hoặc service có role rộng qua group khác. Cần kiểm tra:
+Revoking a service's grant is insufficient if instances still hold credentials/tokens, or if the service inherits broad roles via another group. Check:
 
-- Principal/workload owner và môi trường production, staging.
-- Tất cả token và credential có thể còn hiệu lực.
-- Job và queue consumer đang sử dụng principal.
-- Scope tenant/action/resource và các đường grant gián tiếp.
-- Actor service và effective user nếu service làm việc thay người dùng.
+- Principal/workload owner across production and staging environments.
+- All tokens and credentials that might still be valid.
+- Running jobs and queue consumers using that principal.
+- Tenant/action/resource scopes and indirect grant paths.
+- Service actor and effective user if acting on a user's behalf.
 
-Không cho worker có quyền kỹ thuật rộng dùng đặc quyền của mình để thực thi thay user đã mất quyền, nếu không có delegated scope hợp lệ; đó là nguy cơ **confused deputy**.
+Never allow a broad-privilege worker to use its own privileges on behalf of a user who lost rights without a valid delegated scope; that creates a **confused deputy** risk.
 
-## 16. Audit và thời điểm hoàn tất
+## 16. Auditing and Completion Criteria
 
-Bản ghi thu hồi nên có:
+A revocation record should contain:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| requestId | revoke-918 | Ghép log xuyên hệ thống |
-| actorPrincipalId | usr-security-admin | Ai thực hiện |
-| targetPrincipalId | usr-42 | Ai bị thay đổi quyền |
-| grantId/source | grant-204/direct | Nguồn bị thu hồi |
-| tenantId | north | Phạm vi tenant |
-| action/resourceScope | document.read/doc-70 | Phạm vi permission |
-| authorizationDecision | PERMIT | Actor có quyền revoke không |
-| changeOutcome | committed | Kết quả cập nhật nguồn |
-| propagationOutcome | acknowledged/pending | Tình trạng đồng bộ |
-| verifiedOutcome | DENY/still-ALLOW/unknown | Quyền hiệu lực đã kiểm tra |
-| policyVersion/grantVersion | v18/5 | Truy vết phiên bản |
-| reason/timestamp | assignment_ended/thời điểm | Cơ sở nghiệp vụ và điều tra |
+| requestId | revoke-918 | Correlate logs across systems |
+| actorPrincipalId | usr-security-admin | Who performed it |
+| targetPrincipalId | usr-42 | Whose permissions changed |
+| grantId/source | grant-204/direct | Which source was revoked |
+| tenantId | north | Tenant scope |
+| action/resourceScope | document.read/doc-70 | Permission scope |
+| authorizationDecision | PERMIT | Was actor authorized to revoke |
+| changeOutcome | committed | Source update result |
+| propagationOutcome | acknowledged/pending | Synchronization status |
+| verifiedOutcome | DENY/still-ALLOW/unknown | Checked effective permission |
+| policyVersion/grantVersion | v18/5 | Version traceability |
+| reason/timestamp | assignment_ended/timestamp | Business basis and investigation |
 
-**Quyết định ALLOW cho API revoke không đồng nghĩa revoke đã hoàn tất.** Có thể xảy ra conflict, lỗi database, cache cũ hoặc nguồn ALLOW khác.
+**An ALLOW decision on the revoke API does not mean revocation completed.** Conflicts, database errors, stale caches, or other ALLOW sources may exist.
 
-Chỉ số nên theo dõi: **time-to-commit**, **time-to-enforce**, độ trễ propagation, số revoke partial, số quyền dư sau revoke và số permit cache/token vượt thời hạn được chấp thuận.
+Metrics to track: **time-to-commit**, **time-to-enforce**, propagation latency, partial revocations, residual permissions post-revoke, and permit caches/tokens exceeding allowed staleness windows.
 
-Không ghi access token, refresh token, private key, API key hay nội dung tài liệu nhạy cảm trong audit. Công cụ xem quyền và log cũng cần được phân quyền.
+Never log access tokens, refresh tokens, private keys, API keys, or sensitive document contents in audits. Permission viewers and logs must also be protected by authorization.
 
-## 17. Ma trận kiểm thử thu hồi
+## 17. Revocation Test Matrix
 
-Giả sử hai user, hai tenant **north/south**, hai document, các role/group lồng, ACL trực tiếp và một service principal dùng token tải dữ liệu. Kiểm tra qua **PEP/API**, không chỉ UI.
+Suppose two users, two tenants **north/south**, two documents, nested roles/groups, direct ACLs, and a service principal downloading data via tokens. Test through the **PEP/API**, not only the UI.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Revoke grant trực tiếp nhưng role vẫn cấp cùng permission | Không tuyên bố mất quyền nếu còn ALLOW |
-| Loại user khỏi group nhưng group khác còn cấp quyền | Phát hiện và giải thích đường ALLOW còn lại |
-| Revoke permission tại north | Không xóa nhầm quyền hợp lệ tại south |
-| User chỉ có grant.read gọi API revoke | Server DENY |
-| Client đổi grantId sang tenant khác | Server kiểm tra scope và tenant thật |
-| Role definition bị bỏ quyền delete | Các principal phụ thuộc role được đánh giá lại |
-| Bỏ ACL con nhưng cha vẫn cấp ALLOW | Kết quả theo chính sách kế thừa, không mặc định DENY |
-| Revoke membership khi JWT còn hạn | Tuân theo chính sách revocation; không chỉ tin claim cũ |
-| Revoke refresh token, access token còn hạn | Không báo access token đã mất hiệu lực nếu chưa có bằng chứng |
-| Invalidate cache của một PEP, PEP khác vẫn giữ ALLOW | Phát hiện trạng thái chưa đồng bộ |
-| PDP/PIP lỗi trong lúc xét quyền | Fail closed với action được bảo vệ |
-| Revoke đồng thời với DELETE đang xử lý | Thử thứ tự commit theo SLA đã định |
-| Job được queue trước revoke, chạy sau revoke | Kiểm tra lại theo chính sách hoặc ủy quyền có hạn |
-| Signed URL được cấp trước revoke | Xác minh TTL và cơ chế thu hồi theo hợp đồng |
-| API đọc bị chặn nhưng download trực tiếp vẫn hoạt động | Chưa đóng đợt revoke, phát hiện bypass |
-| Revoke trùng cùng grant | Idempotent, không tái cấp quyền |
-| Hai admin revoke cùng grant với version khác nhau | Conflict xử lý đúng, không ghi sai audit |
-| Event invalidate bị mất | Retry/reconciliation phát hiện và sửa trạng thái |
-| Downstream revoke thất bại | Ghi partial/pending, không báo hoàn tất |
-| Account bị khóa rồi kích hoạt lại | Grant cũ không được sống lại trái chính sách |
+| Revoke direct grant while role still grants same permission | Do not claim access lost if ALLOW remains |
+| Remove user from group while another group grants access | Detect and explain remaining ALLOW path |
+| Revoke permission in north | Do not accidentally delete valid permission in south |
+| User with only `grant.read` calls revoke API | Server DENY |
+| Client swaps grantId to another tenant | Server verifies real scope and tenant |
+| Role definition loses delete permission | Dependent principals re-evaluated |
+| Remove child ACL while parent still grants ALLOW | Result follows inheritance policy, not blind DENY |
+| Revoke membership while JWT remains valid | Obeys revocation policy; do not trust stale claims alone |
+| Revoke refresh token while access token remains valid | Do not claim access token invalidated without proof |
+| Invalidate cache on one PEP while another keeps ALLOW | Detect unsynchronized state |
+| PDP/PIP fails during permission check | Fail closed on protected actions |
+| Concurrent revoke alongside in-flight DELETE | Test commit ordering per defined SLA |
+| Job queued before revoke, executes after revoke | Re-check per policy or bounded delegation |
+| Signed URL issued before revoke | Verify TTL and revocation mechanics per contract |
+| Read API blocked yet direct download still works | Revocation incomplete, bypass detected |
+| Duplicate revoke on same grant | Idempotent, never re-grants access |
+| Two admins revoke same grant with different versions | Conflict handled cleanly, no false audit |
+| Invalidation event lost | Retry/reconciliation detects and repairs state |
+| Downstream revoke fails | Record partial/pending, never report complete |
+| Account locked then reactivated | Stale grants must not resurrect against policy |
 
-## 18. Bài tập tình huống: thu hồi export sau khi chuyển bộ phận
+## 18. Practice Scenario: Revoking Export After Department Transfer
 
-**Bối cảnh:** SaaS có hai tenant **alpha** và **beta**.
+**Context:** A SaaS platform has two tenants **alpha** and **beta**.
 
-- User **usr-90** trước đây làm tài chính ở alpha, hiện phụ trách nội dung ở beta.
-- usr-90 có grant trực tiếp **invoice.export** ở alpha, đồng thời là thành viên **alpha-finance**, group này cũng cấp quyền export.
-- API dùng JWT có claim role cũ; một số PEP cache PERMIT.
-- Một job export của usr-90 được xếp hàng nhưng chưa chạy.
-- Service **export-worker** có quyền xử lý job theo tenant và chạy ở cả alpha/beta.
-- Admin alpha cần thu hồi export của usr-90 tại alpha mà không ảnh hưởng quyền hợp lệ ở beta.
+- User **usr-90** previously worked in finance at alpha, and now manages content at beta.
+- usr-90 has a direct **invoice.export** grant in alpha, and is also a member of **alpha-finance**, which also grants export access.
+- APIs use JWTs with stale role claims; some PEPs cache PERMITs.
+- An export job created by usr-90 is queued and has not yet run.
+- Service **export-worker** processes tenant jobs and operates in both alpha and beta.
+- Alpha's admin needs to revoke usr-90's export access in alpha without impacting valid permissions in beta.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao xóa grant trực tiếp chưa đủ?
-2. Cần xác định và thay đổi những nguồn quyền nào?
-3. JWT cũ/cache PERMIT gây ảnh hưởng gì tới thời điểm hiệu lực?
-4. Job được queue trước revoke có nên chạy sau revoke không?
-5. Export-worker có thể dùng đặc quyền service để bỏ qua quyền user không?
-6. Cần xác minh gì trước khi đánh dấu completed?
-7. Nếu PDP/PIP không sẵn sàng, có thể ghi verified=DENY không?
+1. Why is deleting the direct grant not enough?
+2. Which permission sources must be identified and changed?
+3. How do stale JWTs / cached PERMITs affect effective timing?
+4. Should a job queued prior to revocation run after revocation?
+5. May export-worker use service privileges to bypass user permissions?
+6. What must be verified before marking completed?
+7. If PDP/PIP is unavailable, may the system record `verified=DENY`?
 
-**Gợi ý lời giải:**
+**Suggested Answers:**
 
-1. User còn ALLOW qua group alpha-finance hoặc nguồn khác, nên quyền hiệu lực có thể vẫn tồn tại.
-2. Gỡ grant trực tiếp và membership/role liên quan trong alpha; rà soát ACL, delegation, group lồng và tenant scope. Không ảnh hưởng beta.
-3. Token còn hạn có thể mang claim cũ; cache có thể giữ PERMIT. Phải có TTL/version/introspection/online check theo SLA thu hồi.
-4. Nếu policy yêu cầu quyền tại thời điểm thực thi, job phải kiểm tra lại và từ chối. Nếu dùng ủy quyền chốt trước, phải có scope, expiry và điều kiện revoke rõ.
-5. Không. Cần xét actor, effective user và delegated scope; tránh confused deputy.
-6. Kiểm tra commit, propagation, PEP tại alpha trả DENY cho export, không có đường quyền khác và các quyền hợp lệ của beta vẫn hoạt động. Ghi audit kết quả.
-7. Không. Chỉ có thể ghi **unknown/pending** và chặn hành động theo fail closed; không tuyên bố xác minh khi chưa có bằng chứng.
+1. The user still gets ALLOW via group `alpha-finance` or other sources, so effective permissions may persist.
+2. Remove the direct grant and related memberships/roles in alpha; inspect ACLs, delegations, nested groups, and tenant scopes. Leave beta untouched.
+3. Unexpired tokens may carry stale claims; caches may retain PERMITs. Enforce TTL/version/introspection/online checks per revocation SLA.
+4. If policy requires permission at execution time, the job must re-check and deny. If using pre-committed delegation, require clear scope, expiry, and revocation rules.
+5. No. Evaluate actor, effective user, and delegated scope; avoid confused deputy.
+6. Verify commit, propagation, PEP in alpha returning DENY for export, no other permission paths remaining, and valid permissions in beta still functioning. Audit the results.
+7. No. Only record **unknown/pending** and block the action fail-closed; never claim verified without evidence.
 
-## 19. Checklist đóng một lần thu hồi
+## 19. Checklist for Closing a Revocation
 
-- [ ] Xác định chính xác principal, action, resource và tenant bằng dữ liệu đáng tin.
-- [ ] Actor có quyền revoke trên đúng scope; có phê duyệt khi cần.
-- [ ] Rà soát mọi nguồn grant trực tiếp và gián tiếp.
-- [ ] Chọn phạm vi thu hồi đủ chính xác, tránh tác động quyền hợp lệ khác.
-- [ ] Commit thay đổi và audit nhất quán, kiểm tra version/idempotency.
-- [ ] Xử lý đồng bộ hoặc hiệu lực cache, policy, token, session, credential.
-- [ ] Kiểm tra job, delegation, signed URL và API phụ.
-- [ ] Giải quyết race revoke với action nhạy cảm theo SLA.
-- [ ] Xác minh tại PEP/PDP ở đúng tenant và object.
-- [ ] Ghi rõ verified, pending, partial hoặc failed, không tự suy từ DB.
-- [ ] Kiểm tra các quyền hợp lệ khác vẫn hoạt động.
+- [ ] Accurately identified principal, action, resource, and tenant using trusted data.
+- [ ] Actor holds revoke authority in exact scope; approval obtained when required.
+- [ ] Reviewed all direct and indirect grant sources.
+- [ ] Selected precise revocation scope, avoiding breaking other valid permissions.
+- [ ] Committed change and audit consistently, checking version/idempotency.
+- [ ] Handled sync or validity for caches, policies, tokens, sessions, and credentials.
+- [ ] Checked jobs, delegations, signed URLs, and secondary APIs.
+- [ ] Resolved races between revocation and sensitive actions per SLA.
+- [ ] Verified at PEP/PDP in the exact tenant and object.
+- [ ] Explicitly recorded verified, pending, partial, or failed rather than inferring from DB alone.
+- [ ] Confirmed other valid permissions continue to work.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thu hồi permission là một quá trình xuyên suốt authorization lifecycle, không chỉ là xóa một dòng grant.** Hệ thống phải biết quyền đến từ đâu, thu hồi đúng phạm vi theo **principal, action, resource và context**, cập nhật PEP/PDP/PIP và quản lý token, cache, job cùng những đường grant gián tiếp. **Deny by default** và **fail closed** bảo vệ tài nguyên khi không còn ALLOW hợp lệ hoặc khi không thể xác minh trạng thái. Một đợt thu hồi chỉ được coi là hoàn tất theo phạm vi đã cam kết khi **quyền hiệu lực tại điểm thực thi** được kiểm chứng, và các hệ thống chưa đồng bộ hoặc ngoại lệ đều được ghi nhận rõ.
+**Permission revocation is an end-to-end process across the authorization lifecycle, not merely deleting a grant row.** The system must know where permissions originate, revoke with exact scope by **principal, action, resource, and context**, update PEP/PDP/PIP, and manage tokens, caches, jobs, and indirect grant paths. **Deny by default** and **fail closed** protect resources when no valid ALLOW remains or state cannot be verified. A revocation is complete within its committed scope only when **effective permissions at enforcement points** are verified, and any unsynchronized systems or exceptions are explicitly recorded.

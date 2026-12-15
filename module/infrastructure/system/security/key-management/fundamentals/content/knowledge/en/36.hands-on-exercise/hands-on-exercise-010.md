@@ -1,87 +1,87 @@
-# Xóa key an toàn
+# Secure Key Deletion
 
-Xóa key an toàn là quy trình đưa một khóa mật mã ra khỏi sử dụng, xác minh không còn phụ thuộc hợp lệ, thực hiện hủy theo cơ chế được phê duyệt và lưu bằng chứng để chứng minh key không còn khả năng được dùng. Đây là thao tác có thể làm dữ liệu không thể giải mã hoặc chữ ký không thể tạo lại, vì vậy cần kiểm soát chặt hơn một thay đổi cấu hình thông thường.
+Secure key deletion is the process of taking a cryptographic key out of service, verifying no valid dependencies remain, executing destruction via an approved mechanism, and preserving evidence to prove the key can no longer be used. Because this operation can render data permanently undecryptable or signatures non-reproducible, it requires tighter controls than an ordinary configuration change.
 
-Trong bài thực hành này, bạn sẽ tạo một AES key chỉ dùng cho lab trong keystore PKCS#12, mã hóa một tệp dữ liệu giả, tạo bản sao backup, kiểm tra dependency, retire key, xóa entry khỏi keystore chính và xác minh bản backup vẫn giữ khả năng giải mã. Sau đó bạn sẽ đánh giá việc xử lý bản backup và phân biệt xóa entry với zeroization hoặc cryptographic erasure. Toàn bộ thao tác kỹ thuật chỉ áp dụng cho keystore và dữ liệu test trong thư mục lab.
+In this hands-on exercise, you will create a lab-only AES key in a PKCS#12 keystore, encrypt a synthetic data file, create a backup copy, inspect dependencies, retire the key, remove the entry from the primary keystore, and verify that the backup copy retains decryption capability. You will then evaluate handling the backup and distinguish entry removal from zeroization or cryptographic erasure. All technical actions apply strictly to the test keystore and synthetic data inside the lab directory.
 
-Một key chỉ được hủy khi owner xác nhận hết mục đích sử dụng, các consumer đã chuyển hoặc không còn cần key, retention/legal hold được xử lý, backup và replica có kế hoạch rõ ràng, và người có thẩm quyền đã phê duyệt. Nếu key bị compromise, quy trình containment và replacement có thể cần diễn ra khẩn cấp; không được chờ quy trình retire thông thường nếu attacker vẫn có thể sử dụng key.
+A key may only be destroyed once the owner confirms its purpose has ended, consumers have migrated or no longer need the key, retention/legal holds are resolved, backups and replicas have an explicit plan, and authorized approvers grant sign-off. If a key is compromised, containment and replacement may need to happen urgently; do not wait for routine retirement if an attacker can still use the key.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-- Phân biệt disable, retire, revoke, schedule deletion, destroy, zeroization và cryptographic erasure.
-- Xác định consumer, ciphertext, wrapped DEK, backup, replica, snapshot và dependency của key.
-- Lập kế hoạch migration hoặc rewrap trước khi hủy key.
-- Thực hiện một deletion gate có owner, approval, retention check và dual control.
-- Tạo và kiểm tra key entry trong keystore PKCS#12 dùng riêng cho lab.
-- Chứng minh xóa entry khỏi keystore chính không xóa key trong backup copy.
-- Xác minh key không còn được dùng sau khi hủy và ghi nhận bằng chứng.
-- Giải thích giới hạn của việc xóa file trên filesystem và các cơ chế hủy trong KMS/HSM.
+- Distinguish disable, retire, revoke, schedule deletion, destroy, zeroization, and cryptographic erasure.
+- Identify consumers, ciphertexts, wrapped DEKs, backups, replicas, snapshots, and key dependencies.
+- Plan migration or rewrapping prior to destroying a key.
+- Execute a deletion gate with owner, approvals, retention checks, and dual control.
+- Create and inspect a key entry in a lab-only PKCS#12 keystore.
+- Prove that deleting an entry from the primary keystore does not delete the key from backup copies.
+- Verify the key can no longer be used after destruction and record evidence.
+- Explain the limitations of deleting files on a filesystem and the destruction mechanisms in a KMS/HSM.
 
-## 2. Phạm vi an toàn và điều kiện bắt buộc
+## 2. Safety Scope and Mandatory Conditions
 
-<badge>Chỉ dùng test key</badge>
+<badge>Test keys only</badge>
 
-Lab này chỉ dùng dữ liệu giả và một keystore mới tạo trong thư mục tạm. Không dùng key production, key của khách hàng, private key cá nhân, certificate đang phục vụ, backup thật hoặc HSM partition production.
+This lab uses only synthetic data and a newly created keystore in a temporary directory. Do not use production keys, customer data, personal private keys, active certificates, real backups, or production HSM partitions.
 
-Trước khi chạy lệnh:
+Before running commands:
 
-1. Tạo thư mục riêng, ví dụ `key-deletion-lab`.
-2. Xác nhận `lab.p12` chưa tồn tại hoặc không chứa dữ liệu cần giữ.
-3. Tạo alias riêng `lab-kek`; không tái sử dụng alias thật.
-4. Dùng mật khẩu lab mới, không dùng mật khẩu công ty hoặc mật khẩu cá nhân.
-5. Chỉ đặt tệp giả trong thư mục lab; không trỏ lệnh tới thư mục dữ liệu thật.
-6. Đọc kỹ từng đường dẫn trước khi copy, ghi đè hoặc xóa tệp.
+1. Create a dedicated directory, e.g., `key-deletion-lab`.
+2. Confirm `lab.p12` does not already exist or contain data to keep.
+3. Create a dedicated alias `lab-kek`; do not reuse real aliases.
+4. Use a new lab password; do not use corporate or personal passwords.
+5. Place only synthetic files in the lab directory; do not point commands at real data directories.
+6. Read every path carefully before copying, overwriting, or deleting files.
 
-Không chạy các lệnh trong bài với keystore, alias hoặc thư mục production. Các lệnh xóa ở phần lab chỉ xóa entry/tệp test đã tạo trong bài.
+Do not run the commands in this lesson against production keystores, aliases, or directories. Deletion commands in the lab remove only test entries/files created during the exercise.
 
-## 3. Phân biệt các trạng thái trong key lifecycle
+## 3. Distinguishing States in the Key Lifecycle
 
-Các trạng thái sau thường bị nhầm lẫn nhưng có tác động khác nhau:
+The following states are often confused yet have distinct impacts:
 
-| Trạng thái/hành động | Ý nghĩa | Khả năng sử dụng key |
+| State/Action | Meaning | Key usability |
 |---|---|---|
-| Active | Key đang được phép dùng theo policy | Có thể thực hiện operation được cấp |
-| Disabled | Tạm ngăn operation theo cơ chế dịch vụ | Material có thể vẫn tồn tại và có thể enable lại |
-| Retired | Không dùng cho hoạt động mới; có thể vẫn cần cho decrypt/verify lịch sử | Thường giữ khả năng đọc hoặc xác minh theo policy |
-| Revoked | Thu hồi quyền hoặc trạng thái tin cậy, thường dùng với certificate/credential | Consumer phải từ chối theo semantics tương ứng |
-| Scheduled for deletion | Đã đặt lịch hủy và đang trong thời gian chờ | Có thể còn khả năng hủy lịch theo provider/policy |
-| Destroyed | Material/object đã bị hủy theo cơ chế được hỗ trợ | Không thể sử dụng lại key đã hủy |
-| Zeroized | Key material được xóa khỏi boundary/memory theo cơ chế zeroization | Không còn material trong boundary đã được xác minh |
-| Cryptographically erased | Key mã hóa/wrapping cần thiết bị hủy để ciphertext không thể giải mã | Ciphertext còn nhưng không còn đường giải mã hợp lệ |
+| Active | Key is permitted for use per policy | Can perform granted operations |
+| Disabled | Temporarily blocks operations via service mechanism | Material may still exist and can be re-enabled |
+| Retired | Not used for new operations; may still be needed for historical decrypt/verify | Often retains read or verify capability per policy |
+| Revoked | Revokes permissions or trust status, commonly used for certificates/credentials | Consumers must reject per corresponding semantics |
+| Scheduled for deletion | Scheduled for destruction and inside a waiting period | Schedule may still be cancelable per provider/policy |
+| Destroyed | Material/object destroyed via supported mechanism | Destroyed key can no longer be used |
+| Zeroized | Key material erased from boundary/memory via zeroization mechanism | No material remains in verified boundary |
+| Cryptographically erased | Necessary encryption/wrapping key is destroyed so ciphertext cannot be decrypted | Ciphertext remains but no valid decryption path remains |
 
-Disable không phải destroy. Xóa alias không chứng minh key material đã bị xóa khỏi backup, snapshot hoặc thiết bị lưu trữ. Retire cũng không nhất thiết có nghĩa mọi operation đều bị cấm: một decrypt-only key có thể tiếp tục giải mã dữ liệu lịch sử trong thời gian retention.
+Disabling is not destroying. Removing an alias does not prove key material was removed from backups, snapshots, or storage media. Retiring also does not necessarily mean every operation is blocked: a decrypt-only key may continue decrypting historical data during retention.
 
-## 4. Tình huống thực hành
+## 4. Exercise Scenario
 
-Bạn là key custodian của dịch vụ `training-orders`. Một AES key alias `lab-kek` được dùng để mã hóa một tệp giả `sample.txt`. Dịch vụ đã chuyển sang key mới và owner yêu cầu retire key cũ. Trước khi xóa, bạn phải xác minh:
+You are the key custodian for the `training-orders` service. An AES key with alias `lab-kek` was used to encrypt a synthetic file `sample.txt`. The service has moved to a new key and the owner requested retiring the old key. Before deleting, you must verify:
 
-- Không còn workload nào ghi dữ liệu mới bằng key cũ.
-- Dữ liệu cần giữ đã được migrate hoặc vẫn có phương án giải mã được phê duyệt.
-- Không còn backup/replica cần key cũ ngoài kế hoạch retention.
-- Owner đã xác nhận mục đích sử dụng kết thúc.
-- Có approval và bằng chứng kiểm tra dependency.
-- Sau khi xóa, ứng dụng không còn truy cập được key cũ.
+- No workloads are writing new data with the old key.
+- Data requiring retention has been migrated or has an approved decryption path.
+- No backups/replicas still need the old key outside the retention plan.
+- The owner confirmed the purpose has ended.
+- Approvals and dependency check evidence exist.
+- After deletion, the application can no longer access the old key.
 
-Lab tạo một backup copy có chủ đích để chứng minh rằng xóa key trong keystore chính không loại bỏ các bản sao. Bạn sẽ quan sát backup vẫn giải mã được ciphertext, sau đó xử lý bản backup test theo quyết định của lab.
+The lab intentionally creates a backup copy to prove that deleting a key from the primary keystore does not eliminate copies. You will observe the backup still decrypting ciphertext, then handle the test backup per lab decisions.
 
-## 5. Quy trình xóa key an toàn
+## 5. Secure Key Deletion Workflow
 
-Quy trình tổng quát nên đi theo thứ tự:
+The general workflow should proceed in order:
 
-1. **Identify:** xác định key ID, alias, version, owner, purpose, algorithm và phạm vi.
-2. **Inventory:** tìm mọi consumer, ciphertext, wrapped DEK, backup, replica, snapshot, archive và dependency.
-3. **Assess retention:** kiểm tra data retention, legal hold, audit, chữ ký lịch sử và yêu cầu khôi phục.
-4. **Plan migration:** rewrap DEK, re-encrypt dữ liệu hoặc chuyển consumer sang key khác khi cần.
-5. **Verify migration:** kiểm tra decrypt/verify trên dữ liệu đại diện và xác nhận consumer coverage.
-6. **Freeze new use:** ngăn tạo dữ liệu mới bằng key cũ.
-7. **Approve:** owner, security approver và custodian xác nhận deletion gate; dùng dual control khi policy yêu cầu.
-8. **Disable/retire:** ngăn operation mới và theo dõi lỗi phụ thuộc.
-9. **Schedule deletion:** đặt lịch hủy theo provider, thời gian chờ và quy trình khôi phục lịch nếu còn được phép.
-10. **Destroy:** hủy material/object theo cơ chế KMS/HSM hoặc quy trình zeroization được hỗ trợ.
-11. **Verify:** kiểm tra state, khả năng truy cập, replica/backup và audit evidence.
-12. **Close:** cập nhật inventory, ticket, evidence và owner; không xóa bằng chứng kiểm toán.
+1. **Identify:** determine key ID, alias, version, owner, purpose, algorithm, and scope.
+2. **Inventory:** find all consumers, ciphertexts, wrapped DEKs, backups, replicas, snapshots, archives, and dependencies.
+3. **Assess retention:** check data retention, legal holds, audits, historical signatures, and recovery requirements.
+4. **Plan migration:** rewrap DEKs, re-encrypt data, or migrate consumers to another key as needed.
+5. **Verify migration:** test decrypt/verify on representative data and confirm consumer coverage.
+6. **Freeze new use:** prevent creating new data with the old key.
+7. **Approve:** owner, security approver, and custodian confirm the deletion gate; use dual control when required by policy.
+8. **Disable/retire:** block new operations and monitor dependency errors.
+9. **Schedule deletion:** schedule destruction per provider waiting period and cancellation workflow if still allowed.
+10. **Destroy:** destroy material/objects via KMS/HSM mechanism or supported zeroization process.
+11. **Verify:** check state, accessibility, replicas/backups, and audit evidence.
+12. **Close:** update inventory, ticket, evidence, and owner; do not delete audit evidence.
 
 ```mermaid
 flowchart TD
@@ -101,44 +101,44 @@ flowchart TD
     M --> N[Verify and preserve evidence]
 ```
 
-Nếu key bị compromise, chuyển sang incident response: revoke identity/grant, cô lập key, đánh giá material exposure và tạo key thay thế. Không tiếp tục quy trình bình thường nếu attacker vẫn có thể dùng key.
+If a key is compromised, switch to incident response: revoke identities/grants, isolate the key, assess material exposure, and generate a replacement key. Do not continue normal retirement if an attacker can still use the key.
 
-## 6. Deletion gate: điều kiện trước khi xóa
+## 6. Deletion Gate: Preconditions Before Deletion
 
-Không thực hiện thao tác hủy cho tới khi mọi câu hỏi sau được trả lời:
+Do not execute destruction until every question below is answered:
 
-| Nhóm kiểm tra | Câu hỏi cần trả lời | Bằng chứng |
+| Check group | Question to answer | Evidence |
 |---|---|---|
-| Ownership | Ai là key owner và ai có quyền phê duyệt? | Inventory, owner attestation, approval ticket |
-| Purpose | Key còn dùng cho encryption, decrypt, signing, MAC hay backup không? | Key metadata, application config, usage report |
-| Consumers | Service, job, batch, tenant hoặc partner nào còn gọi key? | Dependency map, KMS audit, code/config reference |
-| Data | Ciphertext hoặc wrapped DEK nào còn phụ thuộc key? | Data inventory, key version report, migration report |
-| Backup | Backup, snapshot, replica, archive hoặc export nào còn giữ key? | Backup catalog, storage inventory, restore plan |
-| Retention | Có legal hold, audit, tax, dispute hoặc retention requirement không? | Data retention policy, legal approval |
-| Migration | Rewrap/re-encryption đã hoàn tất và được xác minh chưa? | Migration report, decrypt/verify test |
-| Recovery | Còn cần key cho disaster recovery hoặc dữ liệu lịch sử không? | DR plan, restore drill, owner sign-off |
-| Access | Grant, IAM role, alias và workload reference đã được thu hồi/cập nhật chưa? | Policy snapshot, access review, change record |
-| Approval | Có phê duyệt destruction và separation of duties không? | Ticket, dual-control record, approver identity |
+| Ownership | Who is the key owner and who has approval authority? | Inventory, owner attestation, approval ticket |
+| Purpose | Is the key still used for encryption, decrypt, signing, MAC, or backup? | Key metadata, application config, usage report |
+| Consumers | Which services, jobs, batches, tenants, or partners still call the key? | Dependency map, KMS audit, code/config references |
+| Data | Which ciphertexts or wrapped DEKs still depend on the key? | Data inventory, key version report, migration report |
+| Backup | Which backups, snapshots, replicas, archives, or exports hold the key? | Backup catalog, storage inventory, restore plan |
+| Retention | Are there legal holds, audits, tax, disputes, or retention requirements? | Data retention policy, legal approval |
+| Migration | Have rewrap/re-encryption completed and been verified? | Migration report, decrypt/verify tests |
+| Recovery | Is the key still needed for disaster recovery or historical data? | DR plan, restore drill, owner sign-off |
+| Access | Have grants, IAM roles, aliases, and workload references been revoked/updated? | Policy snapshot, access review, change record |
+| Approval | Are destruction approval and separation of duties in place? | Ticket, dual-control record, approver identity |
 
-Nếu một câu trả lời là “không biết”, trạng thái deletion gate là **BLOCKED**. Thiếu thông tin không được xem là không có dependency.
+If any answer is "unknown," the deletion gate status is **BLOCKED**. Missing information must not be treated as zero dependencies.
 
-## 7. Chuẩn bị môi trường lab
+## 7. Lab Environment Setup
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 trở lên.
-- `keytool` và `javac` có trong `PATH`.
-- Terminal tương tác để nhập mật khẩu keystore.
-- Một thư mục lab mới, không chứa dữ liệu quan trọng.
+- JDK 17 or higher.
+- `keytool` and `javac` in `PATH`.
+- An interactive terminal to enter the keystore password.
+- A fresh lab directory containing no important data.
 
-Tạo thư mục riêng và chuyển vào đó. Ví dụ PowerShell:
+Create a dedicated directory and enter it. PowerShell example:
 
 ```powershell
 New-Item -ItemType Directory -Path .\key-deletion-lab
 Set-Location .\key-deletion-lab
 ```
 
-Tạo tệp giả `sample.txt` với nội dung không nhạy cảm, ví dụ:
+Create synthetic file `sample.txt` with non-sensitive contents, for example:
 
 ```text
 LAB ONLY - fake order record
@@ -147,29 +147,29 @@ customer=Example Customer
 amount=10.00
 ```
 
-Không đưa dữ liệu khách hàng thật vào bài lab. Xác nhận thư mục hiện tại là `key-deletion-lab` trước khi tiếp tục.
+Do not put real customer data into the lab. Confirm the current directory is `key-deletion-lab` before proceeding.
 
-## 8. Tạo test key trong PKCS#12
+## 8. Creating the Test Key in PKCS#12
 
-Dùng `keytool` tạo một AES-256 secret key với alias `lab-kek`:
+Use `keytool` to generate an AES-256 secret key with alias `lab-kek`:
 
 ```powershell
 keytool -genseckey -alias lab-kek -keyalg AES -keysize 256 -storetype PKCS12 -keystore lab.p12
 ```
 
-Nhập mật khẩu keystore tại prompt. Khi `keytool` hỏi mật khẩu riêng cho key, nhấn Enter để dùng cùng mật khẩu keystore. Không đặt password trực tiếp trong command line vì command history/process list có thể lưu lại.
+Enter the keystore password at the prompt. When `keytool` asks for a separate key password, press Enter to use the same password as the keystore. Do not place passwords directly on the command line because command history/process lists can record them.
 
-Liệt kê keystore:
+List the keystore:
 
 ```powershell
 keytool -list -v -keystore lab.p12 -storetype PKCS12
 ```
 
-Xác nhận có alias `lab-kek`, entry type là SecretKeyEntry và algorithm là AES. Nếu keytool/JDK không hỗ trợ thao tác này, dừng lab và kiểm tra JDK; không thay bằng key production hoặc một file key tải từ nguồn không tin cậy.
+Confirm alias `lab-kek`, entry type `SecretKeyEntry`, and algorithm `AES`. If `keytool`/JDK does not support this operation, stop the lab and check your JDK; do not substitute a production key or a key file downloaded from an untrusted source.
 
-## 9. Tạo Java helper cho lab
+## 9. Creating the Java Helper for the Lab
 
-Tạo file `KeyDeletionLab.java` với nội dung dưới đây. Helper hỗ trợ mã hóa/giải mã dữ liệu giả, kiểm tra alias và xóa một entry khỏi keystore PKCS#12. Mật khẩu được nhập qua terminal, không truyền như tham số.
+Create `KeyDeletionLab.java` with the contents below. The helper supports encrypting/decrypting synthetic data, checking an alias, and deleting an entry from a PKCS#12 keystore. The password is entered via terminal, not passed as an argument.
 
 ```java
 import javax.crypto.Cipher;
@@ -362,93 +362,93 @@ public final class KeyDeletionLab {
 }
 ```
 
-Helper này dành cho lab, không phải công cụ quản trị KMS/HSM production. `delete` chỉ xóa entry khỏi file PKCS#12 được chỉ định và ghi lại keystore; thông báo của chương trình cố ý ghi rõ phạm vi. Nó không tìm hoặc xóa backup, snapshot, bản sao filesystem, key cache hay bản sao trong memory của process khác. Việc ghi lại keystore cũng không chứng minh byte cũ đã được zeroize khỏi thiết bị lưu trữ.
+This helper is for lab use, not a production KMS/HSM administration tool. `delete` only removes the entry from the specified PKCS#12 file and rewrites the keystore; the program's output message intentionally states that scope clearly. It does not locate or delete backups, snapshots, filesystem copies, key caches, or copies in other processes' memory. Rewriting the keystore also does not prove that old bytes were zeroized from the storage device.
 
-## 10. Biên dịch helper
+## 10. Compiling the Helper
 
-Chạy trong terminal tại thư mục lab:
+Run in the terminal inside the lab directory:
 
 ```powershell
 javac KeyDeletionLab.java
 ```
 
-Nếu biên dịch lỗi, kiểm tra `java -version` và `javac -version`. Bài dùng Java 17 syntax cho pattern matching `instanceof` và switch arrow. Không tiếp tục với một helper chưa biên dịch thành công.
+If compilation fails, check `java -version` and `javac -version`. The lesson uses Java 17 syntax for `instanceof` pattern matching and switch arrows. Do not proceed with a helper that has not compiled successfully.
 
-## 11. Tạo ciphertext và xác minh key đang hoạt động
+## 11. Creating Ciphertext and Verifying the Active Key
 
-Mã hóa tệp giả:
+Encrypt the synthetic file:
 
 ```powershell
 java KeyDeletionLab encrypt lab.p12 lab-kek sample.txt sample.enc
 ```
 
-Giải mã thử:
+Test decryption:
 
 ```powershell
 java KeyDeletionLab decrypt lab.p12 lab-kek sample.enc recovered.txt
 ```
 
-So sánh `sample.txt` và `recovered.txt`; nội dung phải giống nhau. Kiểm tra alias:
+Compare `sample.txt` and `recovered.txt`; contents must match. Check the alias:
 
 ```powershell
 java KeyDeletionLab verify lab.p12 lab-kek
 ```
 
-Kết quả mong đợi là `KEY_ENTRY_PRESENT`. Nếu encryption/decryption không thành công, dừng lab và sửa nguyên nhân trước khi thực hành deletion.
+Expected output is `KEY_ENTRY_PRESENT`. If encryption/decryption fails, stop the lab and fix the root cause before practicing deletion.
 
-AES-GCM cung cấp confidentiality và integrity. Helper lưu nonce 12 byte ở đầu tệp, sau đó là ciphertext kèm authentication tag. AAD cố định trong lab chỉ để minh họa; production phải bind context với metadata tin cậy như tenant, object ID và purpose.
+AES-GCM provides confidentiality and integrity. The helper writes the 12-byte nonce at the start of the file, followed by the ciphertext with authentication tag. Fixed AAD in the lab is illustrative only; production must bind context with trusted metadata such as tenant, object ID, and purpose.
 
-## 12. Tạo backup để quan sát dependency
+## 12. Creating a Backup to Observe Dependencies
 
-Tạo bản sao test keystore:
+Create a copy of the test keystore:
 
 ```powershell
 Copy-Item -LiteralPath .\lab.p12 -Destination .\lab-backup.p12
 ```
 
-Xác minh backup có alias:
+Verify the backup has the alias:
 
 ```powershell
 java KeyDeletionLab verify lab-backup.p12 lab-kek
 ```
 
-Kết quả phải là `KEY_ENTRY_PRESENT`. Giải mã bằng backup:
+Output must be `KEY_ENTRY_PRESENT`. Decrypt using the backup:
 
 ```powershell
 java KeyDeletionLab decrypt lab-backup.p12 lab-kek sample.enc recovered-from-backup.txt
 ```
 
-So sánh `recovered-from-backup.txt` với `sample.txt`. Backup vẫn giải mã được dữ liệu vì nó còn chứa cùng key material. Đây là điểm kiểm tra quan trọng: xóa key khỏi primary keystore chưa phải là hủy key nếu backup còn giữ key.
+Compare `recovered-from-backup.txt` with `sample.txt`. The backup still decrypts the data because it still holds the same key material. This is a critical checkpoint: deleting a key from the primary keystore does not mean the key is destroyed if a backup still retains it.
 
-Trong hệ thống thật, backup có thể nằm trong backup vault, snapshot, object version, replica, offline media hoặc bản export được mã hóa. Tạo một danh sách mọi bản sao và xác định retention/destruction policy cho từng loại.
+In real systems, backups may reside in backup vaults, snapshots, object versions, replicas, offline media, or encrypted exports. Compile a list of every copy and determine the retention/destruction policy for each type.
 
-Trong lab, primary entry được xóa ở bước sau chỉ để quan sát một bản sao bị loại bỏ trong khi backup vẫn còn. Vì `lab-backup.p12` vẫn giữ key và `sample.enc` vẫn phụ thuộc vào key đó, deletion gate cho **final destruction** vẫn đang BLOCKED. Không coi thao tác xóa primary entry là đã hoàn tất hủy key.
+In the lab, the primary entry is deleted in a later step solely to observe one copy being removed while the backup remains. Because `lab-backup.p12` still holds the key and `sample.enc` still depends on it, the deletion gate for **final destruction** remains BLOCKED. Do not treat deleting the primary entry as completing key destruction.
 
-## 13. Lập dependency inventory trước khi retire
+## 13. Compiling a Dependency Inventory Before Retiring
 
-Tạo một bảng kiểm kê cho key trong tình huống:
+Create an inventory table for the key in this scenario:
 
-| Dependency | Giá trị trong lab | Kết quả cần xác minh |
+| Dependency | Lab value | Item to verify |
 |---|---|---|
-| Key alias | `lab-kek` | Đúng alias và đúng keystore |
-| Key type | AES-256 secret key | Phù hợp mục đích lab |
-| Primary store | `lab.p12` | Entry tồn tại trước deletion |
-| Backup copy | `lab-backup.p12` | Entry còn tồn tại và có thể dùng |
-| Ciphertext | `sample.enc` | Được tạo bằng `lab-kek` |
-| Consumer | Java helper | Không còn consumer khác |
-| Plaintext test | `sample.txt` | Chỉ là dữ liệu giả |
-| Retention/legal hold | Không áp dụng cho lab | Được ghi nhận rõ |
-| Owner/approval | Người thực hiện lab | Chỉ áp dụng trong sandbox |
+| Key alias | `lab-kek` | Right alias and right keystore |
+| Key type | AES-256 secret key | Matches lab purpose |
+| Primary store | `lab.p12` | Entry exists prior to deletion |
+| Backup copy | `lab-backup.p12` | Entry still exists and is usable |
+| Ciphertext | `sample.enc` | Created using `lab-kek` |
+| Consumer | Java helper | No other consumers remain |
+| Plaintext test | `sample.txt` | Synthetic data only |
+| Retention/legal hold | Not applicable for lab | Explicitly documented |
+| Owner/approval | Lab participant | Applies within sandbox only |
 
-Với production, inventory phải mở rộng tới ứng dụng, batch job, tenant, database, object storage, backup, archive, disaster recovery, certificate/signature validation, HMAC verification, key cache, environment variable, config, secret store và vendor integration. Tìm cả consumer ít hoạt động hoặc chỉ chạy theo quý/năm.
+In production, inventory must extend to applications, batch jobs, tenants, databases, object storage, backups, archives, disaster recovery, certificate/signature validation, HMAC verification, key caches, environment variables, configs, secret stores, and vendor integrations. Look even for rarely active consumers or jobs that only run quarterly/annually.
 
-## 14. Freeze new use và retire key
+## 14. Freezing New Use and Retiring the Key
 
-Trước khi hủy key thật, cần ngăn tạo dữ liệu mới bằng key đó. Có thể cập nhật policy để chặn `Encrypt`/`GenerateDataKey` nhưng vẫn cho phép `Decrypt` trong giai đoạn migration. Với signing key, dừng ký mới nhưng có thể giữ public key/certificate để xác minh chữ ký cũ. Với HMAC key, phải xác định có cần xác minh message lịch sử hay không.
+Before destroying a real key, stop new data creation with that key. Policies can be updated to block `Encrypt`/`GenerateDataKey` while still permitting `Decrypt` during migration. For signing keys, stop new signing while keeping public keys/certificates to verify old signatures. For HMAC keys, determine whether historical messages still need verification.
 
-Retire không nên được thực hiện chỉ bằng cách đổi tên alias. Cần cập nhật key state/inventory, consumer config, monitoring và policy. Theo dõi access log sau khi retire để tìm workload còn gọi key; một operation bất ngờ có thể chỉ ra dependency bị bỏ sót.
+Retirement should not be performed merely by renaming an alias. Update key state/inventory, consumer configs, monitoring, and policies. Watch access logs after retirement for workloads still calling the key; an unexpected operation may reveal an overlooked dependency.
 
-Trong lab, ghi trạng thái giả định:
+In the lab, record a hypothetical status:
 
 ```yaml
 key_id: lab-kek
@@ -463,81 +463,81 @@ owner: lab-operator
 approval: LAB-ONLY
 ```
 
-Đây là manifest ghi chú cho bài tập, không phải cấu hình KMS. Chỉ tiếp tục khi hiểu rằng backup vẫn là dependency có khả năng giải mã.
+This is a note manifest for the exercise, not a KMS configuration. Proceed only once you understand that the backup remains a dependency capable of decrypting.
 
-## 15. Migration trước khi hủy
+## 15. Migration Prior to Destruction
 
-Nếu dữ liệu cần tiếp tục truy cập, chọn phương án migration phù hợp:
+If data still requires access, choose the proper migration path:
 
-| Tình huống | Hành động thường dùng | Điều cần xác minh |
+| Situation | Common action | What to verify |
 |---|---|---|
-| KEK cũ còn an toàn, DEK còn hợp lệ | Rewrap DEK bằng KEK mới | Wrapped DEK mới unwrap được và metadata được cập nhật |
-| DEK bị thay thế theo policy | Re-encrypt payload bằng DEK mới | Ciphertext mới giải mã/AEAD verify thành công |
-| Signing key hết cryptoperiod | Tạo key pair/certificate mới | Consumer tin key mới; public key cũ còn để verify lịch sử |
-| HMAC key hết hạn | Chuyển producer/consumer theo giai đoạn | Message lịch sử còn được xác minh theo policy |
-| Key compromise | Contain, replace, revoke và đánh giá dữ liệu bị lộ | Rewrap đơn thuần không xử lý DEK đã lộ |
-| Không còn nhu cầu giữ dữ liệu | Hủy theo retention/destruction policy | Legal hold và backup đã được xử lý |
+| Old KEK still safe, DEK still valid | Rewrap DEK with new KEK | New wrapped DEK unwraps and metadata is updated |
+| DEK replaced per policy | Re-encrypt payload with new DEK | New ciphertext decrypts/AEAD verifies successfully |
+| Signing key reaches cryptoperiod | Generate new key pair/certificate | Consumers trust new key; old public key retained for historical verify |
+| HMAC key expired | Transition producers/consumers in phases | Historical messages still verify per policy |
+| Key compromise | Contain, replace, revoke, and assess exposed data | Rewrapping alone does not remediate an exposed DEK |
+| No longer needed to keep data | Destroy per retention/destruction policy | Legal holds and backups have been handled |
 
-Không hủy key trước khi migration verification hoàn tất. Với envelope encryption, rewrap DEK bằng KEK mới không cần re-encrypt payload nếu DEK vẫn an toàn; nhưng nếu DEK đã compromise thì phải tạo DEK mới và re-encrypt dữ liệu.
+Do not destroy a key before migration verification finishes. With envelope encryption, rewrapping DEKs with a new KEK does not require re-encrypting payloads if the DEK remains safe; however, if the DEK was compromised, a new DEK must be created and data re-encrypted.
 
-## 16. Approval và separation of duties
+## 16. Approvals and Separation of Duties
 
-Trước deletion cần có approval theo policy. Một workflow có thể phân vai:
+Before deletion, obtain approvals per policy. A workflow may split roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Key owner | Xác nhận purpose kết thúc và dependency đã xử lý |
-| Data owner | Xác nhận retention, legal hold và khả năng truy cập dữ liệu |
-| Security approver | Đánh giá risk, scope và phương án recovery |
-| Key custodian/operator | Thực hiện disable/schedule/destroy theo phê duyệt |
-| Independent reviewer | Kiểm tra evidence và xác nhận đúng key/version |
-| Auditor/SOC | Bảo toàn audit và kiểm tra sự kiện bất thường |
+| Key owner | Confirms purpose ended and dependencies are handled |
+| Data owner | Confirms retention, legal holds, and data accessibility |
+| Security approver | Assesses risk, scope, and recovery plans |
+| Key custodian/operator | Executes disable/schedule/destroy per approval |
+| Independent reviewer | Checks evidence and confirms exact key/version |
+| Auditor/SOC | Preserves audits and monitors abnormal events |
 
-Người yêu cầu xóa không nên tự phê duyệt và tự thực hiện toàn bộ thao tác nhạy cảm nếu policy yêu cầu dual control. HSM recovery/destruction có thể cần M-of-N custodians hoặc ceremony được ghi nhận. Không chia sẻ PIN, password hoặc recovery share qua email/chat/ticket.
+The deletion requester should not self-approve and execute the entire sensitive operation if policy requires dual control. HSM recovery/destruction may require M-of-N custodians or a recorded ceremony. Do not share PINs, passwords, or recovery shares via email/chat/tickets.
 
-## 17. Xóa entry khỏi keystore chính
+## 17. Deleting the Entry from the Primary Keystore
 
-Chỉ thực hiện bước này sau khi xác nhận mục tiêu của lab là xóa entry khỏi primary để quan sát bản backup còn lại. Đây không phải final destruction; deletion gate cho final destruction vẫn BLOCKED khi `lab-backup.p12` còn giữ key. Lệnh dưới đây chỉ tác động `lab.p12` trong thư mục test:
+Perform this step only after confirming the lab's goal is to remove the entry from the primary store to observe the remaining backup. This is not final destruction; the deletion gate for final destruction remains BLOCKED while `lab-backup.p12` still holds the key. The command below affects only `lab.p12` in the test directory:
 
 ```powershell
 java KeyDeletionLab delete lab.p12 lab-kek
 ```
 
-Chương trình sẽ yêu cầu mật khẩu, xóa alias khỏi keystore, lưu keystore mới và đọc lại để xác nhận entry không còn. Kết quả mong đợi:
+The program prompts for the password, deletes the alias from the keystore, saves the new keystore, and reads it back to confirm the entry is gone. Expected output:
 
 ```text
 ENTRY_REMOVED_FROM_THIS_KEYSTORE_ONLY
 ```
 
-Kiểm tra lại:
+Verify again:
 
 ```powershell
 java KeyDeletionLab verify lab.p12 lab-kek
 ```
 
-Kết quả mong đợi là `KEY_ENTRY_ABSENT`. Có thể dùng `keytool -list -keystore lab.p12 -storetype PKCS12` để xác nhận alias không còn trong primary store.
+Expected output is `KEY_ENTRY_ABSENT`. You can run `keytool -list -keystore lab.p12 -storetype PKCS12` to confirm the alias is gone from the primary store.
 
-## 18. Chứng minh backup vẫn giữ key
+## 18. Proving the Backup Still Retains the Key
 
-Sau khi xóa entry khỏi primary, thử giải mã bằng primary:
+After deleting the entry from primary, try decrypting with primary:
 
 ```powershell
 java KeyDeletionLab decrypt lab.p12 lab-kek sample.enc should-fail.txt
 ```
 
-Lệnh phải thất bại vì alias không còn. Sau đó thử bằng backup:
+The command must fail because the alias is gone. Then try with the backup:
 
 ```powershell
 java KeyDeletionLab decrypt lab-backup.p12 lab-kek sample.enc recovered-from-backup.txt
 ```
 
-Lệnh backup vẫn thành công vì `lab-backup.p12` giữ key entry. Nếu bạn có thể giải mã bằng backup, bạn đã chứng minh rằng xóa primary entry chưa làm key bị hủy trên toàn bộ bản sao.
+The backup command still succeeds because `lab-backup.p12` holds the key entry. If you can decrypt using the backup, you have proven that deleting the primary entry did not destroy the key across all copies.
 
-Trong production, không được xóa backup chỉ để làm cho một bài kiểm thử pass. Phải xác định backup có cần giữ theo retention, legal hold, recovery hoặc audit policy không. Nếu cần giữ, bảo vệ bằng access restriction, inventory và thời hạn destruction; nếu hết nhu cầu, xử lý theo quy trình backup destruction riêng.
+In production, never delete a backup merely to make a test pass. You must determine whether the backup must be kept per retention, legal hold, recovery, or audit policies. If it must be kept, protect it with access restrictions, inventory, and a destruction deadline; if no longer needed, handle it via a separate backup destruction workflow.
 
-## 19. Xử lý backup test và cleanup
+## 19. Handling the Test Backup and Cleanup
 
-Trong sandbox, sau khi đã quan sát backup còn giải mã được, bạn có thể xóa các tệp lab khi không còn cần dùng:
+In the sandbox, once you have observed the backup still decrypting, you may delete the lab files when no longer needed:
 
 ```powershell
 Remove-Item -LiteralPath .\lab-backup.p12
@@ -550,164 +550,164 @@ Remove-Item -LiteralPath .\recovered.txt -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath .\recovered-from-backup.txt -ErrorAction SilentlyContinue
 ```
 
-Chỉ chạy các lệnh trên khi terminal đang ở đúng thư mục `key-deletion-lab` và bạn đã xác nhận các tệp đều do chính lab tạo. Không dùng các lệnh này cho backup hoặc keystore thật.
+Run these commands only when the terminal is inside the exact `key-deletion-lab` directory and you have verified all files were created by the lab itself. Do not run these commands on real backups or keystores.
 
-Xóa tệp bằng `Remove-Item` hoặc `rm` không bảo đảm secure erase. Filesystem journal, snapshot, SSD wear-leveling, cloud versioning, backup agent hoặc storage replication có thể giữ bản sao. Cleanup của lab chỉ nhằm dọn workspace, không phải chứng minh zeroization.
+Deleting files with `Remove-Item` or `rm` does not guarantee secure erasure. Filesystem journals, snapshots, SSD wear-leveling, cloud versioning, backup agents, or storage replication can preserve copies. Lab cleanup is solely for tidying the workspace, not proving zeroization.
 
-## 20. Zeroization và cryptographic erasure
+## 20. Zeroization and Cryptographic Erasure
 
-**Zeroization** là loại bỏ key material khỏi memory hoặc storage boundary theo phương pháp được thiết kế và kiểm chứng. Với HSM, việc này có thể do module thực hiện theo security policy. Với managed runtime, việc ghi đè một mảng byte chỉ là best-effort vì garbage collector, JIT hoặc thư viện có thể tạo bản sao.
+**Zeroization** is removing key material from memory or a storage boundary using a designed and verified method. In an HSM, this may be performed by the module per security policy. In a managed runtime, overwriting a byte array is only best-effort because garbage collectors, JIT compilers, or libraries may create copies.
 
-**Cryptographic erasure** là làm cho dữ liệu mã hóa không còn giải mã được bằng cách hủy key cần thiết để giải mã. Ví dụ, nếu mỗi dataset có DEK riêng và DEK được wrap bằng một KEK chuyên biệt, việc hủy KEK có thể khiến các wrapped DEK không thể được unwrap. Nhưng điều này chỉ đúng nếu không còn bản sao KEK, plaintext DEK, recovery key hoặc đường giải mã thay thế.
+**Cryptographic erasure** is rendering encrypted data undecryptable by destroying the key required to decrypt it. For example, if each dataset has its own DEK and the DEK is wrapped by a dedicated KEK, destroying that KEK can render the wrapped DEKs unwrappable. However, this holds true only if no copies of the KEK, plaintext DEKs, recovery keys, or alternate decryption paths remain.
 
-| Phương pháp | Điều bị loại bỏ | Giới hạn |
+| Method | What is removed | Limitations |
 |---|---|---|
-| Xóa alias | Reference/entry trong một keystore | Backup hoặc bản sao key có thể còn nguyên |
-| Xóa file keystore | Một file trong filesystem | Snapshot, journal, backup và block cũ có thể còn |
-| HSM zeroization | Material trong boundary HSM theo cơ chế được xác minh | Cần xác minh mọi replica/backup/security domain |
-| KMS destroy | Key object/material theo semantics provider | Có thể có waiting period và scope theo version/replica |
-| Crypto erasure | Key mã hóa/wrapping làm dữ liệu không thể giải mã | Chỉ đúng nếu mọi bản sao và plaintext key đều không còn |
+| Deleting alias | Reference/entry in a single keystore | Backups or key copies may remain intact |
+| Deleting keystore file | A single file in the filesystem | Snapshots, journals, backups, and old blocks may remain |
+| HSM zeroization | Material within HSM boundary via verified mechanism | Must verify all replicas/backups/security domains |
+| KMS destroy | Key object/material per provider semantics | May have waiting periods and per-version/replica scope |
+| Crypto erasure | Encryption/wrapping key making data undecryptable | True only if all key copies and plaintext keys are gone |
 
-Không hủy KEK dùng chung khi các DEK hoặc dataset khác vẫn phụ thuộc vào nó. Trước crypto erasure phải xác định chính xác blast radius, backup, wrapped key, replica và legal retention.
+Never destroy a shared KEK while other DEKs or datasets still depend on it. Before cryptographic erasure, determine the exact blast radius, backups, wrapped keys, replicas, and legal retention.
 
-## 21. Xóa key trong KMS/HSM thực tế
+## 21. Deleting Keys in Real KMS/HSM Systems
 
-Quy trình cụ thể phụ thuộc nhà cung cấp, loại key và module. Một workflow thường có các trạng thái:
+Specific steps depend on the vendor, key type, and module. A workflow typically has these states:
 
-1. Disable hoặc chặn operation mới.
-2. Retire key khỏi consumer và chuyển sang decrypt-only nếu cần.
-3. Đặt lịch deletion theo waiting period của provider.
-4. Trong thời gian chờ, kiểm tra lại dependency, backup, approval và incident status.
-5. Hủy lịch nếu phát hiện dependency hợp lệ hoặc approval sai và provider còn cho phép.
-6. Khi hết thời gian chờ, provider thực hiện destruction theo semantics dịch vụ.
-7. Xác minh key state, replica, audit và bằng chứng destruction.
+1. Disable or block new operations.
+2. Retire the key from consumers and transition to decrypt-only if needed.
+3. Schedule deletion per the provider's waiting period.
+4. During the waiting period, re-verify dependencies, backups, approvals, and incident status.
+5. Cancel the schedule if a valid dependency or bad approval is discovered and the provider still allows it.
+6. Once the waiting period expires, the provider executes destruction per service semantics.
+7. Verify key state, replicas, audits, and destruction evidence.
 
-Không giả định mọi KMS đều có cùng waiting period, trạng thái hoặc khả năng cancel. Không dùng command của một cloud provider cho provider khác. Với HSM, có thể cần key object deletion, partition procedure, backup-set handling hoặc zeroization ceremony; thực hiện theo security policy và hướng dẫn đã được phê duyệt.
+Do not assume every KMS has the same waiting period, states, or cancellation capability. Do not reuse commands from one cloud provider for another. For HSMs, key object deletion, partition procedures, backup-set handling, or a zeroization ceremony may be required; execute per security policy and approved guidance.
 
-## 22. Xác minh sau destruction
+## 22. Post-Destruction Verification
 
-Sau khi hủy, xác minh bằng nhiều nguồn độc lập:
+After destruction, verify from multiple independent sources:
 
-- Key state trong KMS/HSM báo destroyed/deleted theo semantics dịch vụ.
-- Key ID/version không còn thực hiện operation được phép.
-- Alias và application reference đã được retire hoặc trỏ sang key mới đúng cách.
-- Không còn workload gọi key cũ trong monitoring window phù hợp.
-- Replica và backup được xử lý theo retention/destruction plan.
-- KMS/HSM audit có event disable, schedule, cancel nếu có, và final destruction.
-- Inventory đánh dấu destroyed với timestamp, approver và evidence reference.
-- Restore test hoặc consumer test không còn phụ thuộc key đã hủy.
-- Evidence được lưu ở kho audit có access control và integrity.
+- Key state in KMS/HSM reports destroyed/deleted per service semantics.
+- Key ID/version can no longer execute permitted operations.
+- Aliases and application references have been retired or properly pointed to new keys.
+- No workloads call the old key within an appropriate monitoring window.
+- Replicas and backups are handled per retention/destruction plan.
+- KMS/HSM audits contain disable, schedule, cancel (if any), and final destruction events.
+- Inventory marks destroyed with timestamp, approver, and evidence reference.
+- Restore tests or consumer tests no longer depend on the destroyed key.
+- Evidence is stored in an audit repository with access control and integrity.
 
-Không thử đoán key bằng brute force hoặc tìm cách khôi phục material đã hủy. Mục tiêu là xác minh trạng thái và dependency qua API, audit, inventory và test được phê duyệt.
+Do not attempt brute-force guessing or trying to recover destroyed material. The goal is to verify state and dependencies through APIs, audits, inventory, and approved tests.
 
-## 23. Bằng chứng cần lưu
+## 23. Evidence to Preserve
 
-Evidence pack cho một deletion có thể gồm:
+An evidence pack for a deletion may include:
 
-| Bằng chứng | Nội dung |
+| Evidence | Contents |
 |---|---|
-| Deletion request | Key ID/version, purpose, reason, requester và thời điểm |
-| Owner attestation | Xác nhận purpose kết thúc và dependency được xử lý |
-| Dependency report | Consumer, ciphertext, backup, replica và archive đã rà soát |
-| Retention/legal review | Kết luận về retention, legal hold và data owner approval |
-| Migration validation | Rewrap/re-encryption/decrypt/verify test và consumer coverage |
-| Approval | Security approver, dual control và change reference |
-| Execution audit | Actor, action, key ID/version, request ID, timestamp và result |
-| Destruction evidence | KMS/HSM final state, provider evidence hoặc zeroization record |
-| Post-check | Alias/reference, backup/replica status, monitoring và inventory update |
-| Closure | Owner xác nhận, residual risk và ticket closure |
+| Deletion request | Key ID/version, purpose, reason, requester, and timestamp |
+| Owner attestation | Confirmation purpose ended and dependencies handled |
+| Dependency report | Reviewed consumers, ciphertexts, backups, replicas, and archives |
+| Retention/legal review | Conclusions on retention, legal holds, and data owner approval |
+| Migration validation | Rewrap/re-encryption/decrypt/verify tests and consumer coverage |
+| Approval | Security approvers, dual control, and change reference |
+| Execution audit | Actor, action, key ID/version, request ID, timestamp, and result |
+| Destruction evidence | KMS/HSM final state, provider evidence, or zeroization record |
+| Post-check | Alias/reference, backup/replica status, monitoring, and inventory update |
+| Closure | Owner confirmation, residual risk, and ticket closure |
 
-Không lưu raw key, password, PIN, recovery share, plaintext DEK hoặc private key trong evidence pack. Evidence chứng minh quá trình và trạng thái, không cần chứa material bí mật.
+Do not store raw keys, passwords, PINs, recovery shares, plaintext DEKs, or private keys in the evidence pack. Evidence proves the process and state without needing to contain secret material.
 
-## 24. Test matrix
+## 24. Test Matrix
 
-| Test case | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Key active | Encrypt/decrypt bằng alias | Thành công |
-| Primary backup | Copy keystore và kiểm tra alias | Backup có key entry |
-| Retire | Chặn new encryption trong policy/workflow | Không tạo ciphertext mới bằng key cũ |
-| Dependency remains | Cố xóa khi còn backup/ciphertext cần giữ | Deletion gate BLOCKED |
-| Approval missing | Không có approval record | Không được thực hiện destruction |
-| Delete primary entry | Xóa alias khỏi `lab.p12` | Primary báo `KEY_ENTRY_ABSENT` |
-| Decrypt with primary | Dùng primary sau deletion | Thất bại do không có key entry |
-| Decrypt with backup | Dùng `lab-backup.p12` | Thành công, chứng minh bản sao còn key |
-| Backup disposition | Xử lý backup theo lab/retention decision | Có evidence và trạng thái rõ |
-| KMS waiting period | Schedule deletion trong môi trường test | Có thể quan sát/cancel theo provider semantics |
-| HSM zeroization | Diễn tập trên test partition | Có ceremony/evidence và xác minh module state |
-| Post-destruction | Reconcile inventory/audit/consumer | Không còn dependency hợp lệ hoặc exception được ghi nhận |
+| Key active | Encrypt/decrypt by alias | Succeeds |
+| Primary backup | Copy keystore and check alias | Backup has key entry |
+| Retire | Block new encryption in policy/workflow | No new ciphertexts created with old key |
+| Dependency remains | Attempt delete while needed backups/ciphertexts remain | Deletion gate BLOCKED |
+| Approval missing | No approval record | Destruction must not execute |
+| Delete primary entry | Remove alias from `lab.p12` | Primary reports `KEY_ENTRY_ABSENT` |
+| Decrypt with primary | Use primary after deletion | Fails due to missing key entry |
+| Decrypt with backup | Use `lab-backup.p12` | Succeeds, proving copy retains key |
+| Backup disposition | Handle backup per lab/retention decision | Clear evidence and status |
+| KMS waiting period | Schedule deletion in test environment | Observable/cancelable per provider semantics |
+| HSM zeroization | Drill on test partition | Ceremony/evidence and verified module state |
+| Post-destruction | Reconcile inventory/audit/consumers | No valid dependencies remain or exception documented |
 
-## 25. Lỗi thường gặp
+## 25. Common Pitfalls
 
-- **Xóa alias và tuyên bố key đã bị hủy:** material có thể còn trong backup.
-- **Không inventory consumer:** batch job hiếm chạy có thể thất bại sau deletion.
-- **Không kiểm tra legal hold:** dữ liệu cần giữ có thể trở nên không thể truy cập.
-- **Hủy KEK trước khi rewrap DEK:** ciphertext không còn giải mã được.
-- **Rewrap DEK đã compromise:** attacker vẫn có DEK cũ.
-- **Không freeze new use:** workload tiếp tục tạo ciphertext phụ thuộc key sắp hủy.
-- **Không quan sát sau disable:** bỏ sót consumer chỉ chạy định kỳ.
-- **Xóa backup quá sớm:** mất khả năng recovery hợp lệ.
-- **Giữ backup không kiểm soát:** key vẫn có thể được dùng sau khi primary đã xóa.
-- **Không hiểu waiting period:** nhầm schedule deletion với final destruction.
-- **Không xử lý replica:** key còn ở region hoặc HSM domain khác.
-- **Dùng filesystem delete làm bằng chứng zeroization:** không xét snapshot/journal/wear-leveling.
-- **Không phân biệt key type:** signing, HMAC và decryption key có dependency lịch sử khác nhau.
-- **Không có dual control:** một người có thể xóa key quan trọng ngoài ý muốn.
-- **Xóa audit evidence:** làm mất khả năng chứng minh ai đã thực hiện destruction.
+- **Deleting an alias and claiming the key is destroyed:** material may remain in backups.
+- **Not inventorying consumers:** rarely running batch jobs can fail after deletion.
+- **Not checking legal holds:** data requiring retention can become inaccessible.
+- **Destroying KEK before rewrapping DEKs:** ciphertexts become undecryptable.
+- **Rewrapping compromised DEKs:** attacker still has the old DEK.
+- **Not freezing new use:** workloads keep creating ciphertexts dependent on the soon-to-be-destroyed key.
+- **Not observing after disabling:** misses periodic consumers.
+- **Deleting backups too early:** loses valid recovery capability.
+- **Keeping uncontrolled backups:** the key can still be used after primary deletion.
+- **Misunderstanding waiting periods:** confusing scheduled deletion with final destruction.
+- **Not handling replicas:** the key remains in another region or HSM domain.
+- **Using filesystem delete as proof of zeroization:** ignores snapshots/journals/wear-leveling.
+- **Not distinguishing key types:** signing, HMAC, and decryption keys have different historical dependencies.
+- **Lacking dual control:** a single person could accidentally destroy critical keys.
+- **Deleting audit evidence:** loses proof of who performed destruction.
 
-## 26. Bài tập mở rộng
+## 26. Extension Exercises
 
-### Bài tập A: Key còn dependency
+### Exercise A: Key Still Has Dependencies
 
-Giả sử inventory phát hiện một batch job chỉ chạy cuối tháng vẫn dùng key cũ để giải mã archive. Hãy xác định deletion gate nào bị BLOCKED, ai cần xác nhận, và cách chuyển job sang key mới mà vẫn đọc được archive lịch sử.
+Suppose inventory discovers a batch job that runs only at month-end and still uses the old key to decrypt archives. Identify which deletion gates are BLOCKED, who needs to confirm, and how to transition the job to the new key while keeping historical archives readable.
 
-### Bài tập B: KEK và DEK
+### Exercise B: KEK and DEK
 
-Một KEK bảo vệ 10.000 wrapped DEK. Hãy thiết kế quy trình rewrap sang KEK mới, xác minh coverage và xác định điều kiện an toàn để hủy KEK cũ. Nếu một DEK đã bị lộ, giải thích vì sao rewrap không đủ.
+One KEK protects 10,000 wrapped DEKs. Design a process to rewrap to a new KEK, verify coverage, and determine safe conditions to destroy the old KEK. If one DEK was exposed, explain why rewrapping is insufficient.
 
-### Bài tập C: Signing key
+### Exercise C: Signing Key
 
-Một signing key hết cryptoperiod nhưng chữ ký cũ cần được xác minh trong 7 năm. Hãy mô tả phần nào cần retire/destroy, phần nào phải giữ (public key/certificate, timestamp, validation evidence) và cách consumer xác minh chữ ký lịch sử.
+A signing key reaches its cryptoperiod, yet old signatures must be verifiable for 7 years. Describe which parts must be retired/destroyed, which parts must be kept (public key/certificate, timestamp, validation evidence), and how consumers verify historical signatures.
 
-### Bài tập D: Backup bị quên
+### Exercise D: Forgotten Backup
 
-Primary KMS key đã bị schedule deletion nhưng một backup vault vẫn có key recovery material. Hãy thiết kế inventory, approval và destruction plan cho backup; nêu cách xử lý nếu backup đang chịu legal hold.
+The primary KMS key is scheduled for deletion, yet a backup vault still holds key recovery material. Design an inventory, approval, and destruction plan for the backup; state how to handle it if the backup is under legal hold.
 
-## 27. Tiêu chí hoàn thành
+## 27. Completion Criteria
 
-Bài lab được xem là hoàn thành khi bạn có thể trình bày và chứng minh:
+The lab is considered complete when you can demonstrate and prove:
 
-- [ ] Tạo test-only AES key trong PKCS#12.
-- [ ] Mã hóa và giải mã thành công tệp dữ liệu giả.
-- [ ] Tạo backup copy và xác nhận backup còn key entry.
-- [ ] Lập dependency inventory cho primary, backup và ciphertext.
-- [ ] Giải thích deletion gate và các điều kiện BLOCKED.
-- [ ] Xóa entry khỏi primary keystore và xác minh alias không còn.
-- [ ] Chứng minh backup vẫn giải mã được sau khi primary entry bị xóa.
-- [ ] Phân biệt xóa entry, xóa file, zeroization và cryptographic erasure.
-- [ ] Giải thích cách xử lý KMS waiting period, HSM quorum và backup retention.
-- [ ] Nêu được evidence cần lưu và lý do không ghi secret vào audit.
+- [ ] Created a test-only AES key in PKCS#12.
+- [ ] Successfully encrypted and decrypted a synthetic data file.
+- [ ] Created a backup copy and confirmed the backup contains the key entry.
+- [ ] Compiled a dependency inventory for primary, backup, and ciphertext.
+- [ ] Explained the deletion gate and `BLOCKED` conditions.
+- [ ] Deleted the entry from the primary keystore and verified the alias is gone.
+- [ ] Proved the backup still decrypts after the primary entry is deleted.
+- [ ] Distinguished entry deletion, file deletion, zeroization, and cryptographic erasure.
+- [ ] Explained how to handle KMS waiting periods, HSM quorum, and backup retention.
+- [ ] Stated the evidence to preserve and why secrets are omitted from audits.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Vì sao disable key không đồng nghĩa destroy key?
-2. Retire khác revoke và schedule deletion như thế nào?
-3. Vì sao phải xác định owner, purpose và dependency trước khi xóa?
-4. Những loại backup/replica nào có thể vẫn giữ key material?
-5. Khi nào cần rewrap DEK và khi nào cần re-encrypt dữ liệu?
-6. Vì sao không được hủy KEK nếu wrapped DEK còn cần dùng?
-7. Nếu DEK bị compromise, rewrap bằng KEK mới có giải quyết được không?
-8. Vì sao cần freeze new use trước khi retire key?
-9. Deletion gate phải BLOCKED trong những trường hợp nào?
-10. Dual control và separation of duties bảo vệ thao tác destruction ra sao?
-11. Vì sao xóa alias khỏi PKCS#12 không chứng minh zeroization?
-12. Filesystem snapshot và SSD wear-leveling ảnh hưởng secure deletion thế nào?
-13. Cryptographic erasure cần bảo đảm những bản sao key nào không còn?
-14. KMS waiting period và cancel window phụ thuộc điều gì?
-15. HSM zeroization cần evidence và ceremony nào?
-16. Vì sao signing key có thể cần giữ public certificate sau khi private key bị hủy?
-17. Những event nào cần lưu trong audit trail của deletion?
-18. Làm thế nào xác minh không còn consumer sử dụng key sau destruction?
-19. Khi nào backup phải được giữ vì legal hold hoặc retention?
-20. Những tiêu chí nào cho phép owner đóng deletion ticket?
+1. Why does disabling a key not mean destroying the key?
+2. How does retiring differ from revoking and scheduling deletion?
+3. Why must owner, purpose, and dependencies be identified before deletion?
+4. Which types of backups/replicas might still hold key material?
+5. When is rewrapping a DEK needed vs. re-encrypting data?
+6. Why must a KEK not be destroyed while wrapped DEKs still need to be used?
+7. If a DEK is compromised, does rewrapping with a new KEK resolve it?
+8. Why freeze new use before retiring a key?
+9. Under what conditions must the deletion gate be `BLOCKED`?
+10. How do dual control and separation of duties protect destruction operations?
+11. Why does deleting an alias from PKCS#12 not prove zeroization?
+12. How do filesystem snapshots and SSD wear-leveling affect secure deletion?
+13. Which key copies must cryptographic erasure ensure are gone?
+14. What do KMS waiting periods and cancel windows depend on?
+15. What evidence and ceremony does HSM zeroization require?
+16. Why might a signing key need to keep its public certificate after the private key is destroyed?
+17. Which events need to be stored in the deletion audit trail?
+18. How do you verify no consumers are still using a key after destruction?
+19. When must backups be kept due to legal hold or retention?
+20. What criteria allow an owner to close a deletion ticket?
 
-Xóa key an toàn là một quyết định lifecycle có bằng chứng, không phải một lệnh xóa đơn lẻ. Khi đã inventory mọi dependency, hoàn tất migration, kiểm tra retention, có approval độc lập, xử lý backup/replica và xác minh trạng thái cuối, tổ chức mới có thể kết luận key đã được retire hoặc destroy đúng phạm vi. Lab cho thấy xóa một entry chỉ thay đổi một keystore; muốn chứng minh key không còn khả năng sử dụng phải quản lý mọi bản sao và dùng đúng cơ chế zeroization hoặc cryptographic erasure của hệ thống.
+Secure key deletion is an evidence-backed lifecycle decision, not a single delete command. Only after inventorying every dependency, completing migration, checking retention, obtaining independent approvals, handling backups/replicas, and verifying the final state can an organization conclude a key has been retired or destroyed within proper scope. The lab shows that deleting an entry changes only one keystore; proving a key can no longer be used requires managing every copy and using the system's proper zeroization or cryptographic erasure mechanisms.

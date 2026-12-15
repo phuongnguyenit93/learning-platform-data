@@ -1,84 +1,84 @@
-# Permit decision — Khi nào hệ thống được phép cấp quyền?
+# Permit decision — When Is a System Allowed to Grant Access?
 
-> **Chương:** Policy decision  
+> **Chapter:** Policy decision  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Xác định khi nào có đủ căn cứ trả **`PERMIT`** (cho phép), phạm vi được phép và điều kiện bắt buộc phải giữ đúng khi thực thi quyết định.
+> **Focus:** Determining when there is sufficient basis to return **`PERMIT`** (allow), the allowed scope, and the mandatory conditions that must be upheld when enforcing the decision.
 
-Một người dùng đăng nhập thành công muốn đọc một tài liệu của nhóm mình. Hệ thống kiểm tra danh tính, vai trò, tenant, đối tượng và chính sách rồi có thể trả **`PERMIT`**. Nhưng khi người dùng đổi sang ID tài liệu riêng tư của đồng nghiệp, kết quả có thể là **`DENY`**. Sự khác biệt nằm ở **quyết định phân quyền cho từng yêu cầu**, chứ không chỉ ở trạng thái đăng nhập.
+A successfully logged-in user wants to read a document belonging to their group. The system checks their identity, role, tenant, object, and policy, and may return **`PERMIT`**. However, when the user switches to the ID of a colleague's private document, the result may be **`DENY`**. The difference lies in the **per-request authorization decision**, not merely in the login state.
 
-Trong authorization, **Permit decision** là kết luận có căn cứ rằng **một chủ thể cụ thể được phép thực hiện một hành động cụ thể trên một tài nguyên cụ thể trong một ngữ cảnh nhất định**, theo chính sách đang có hiệu lực. Bài này đặt `PERMIT` vào mô hình nền tảng subject – action – resource – context, kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant, đồng thời chỉ ra cách thực thi, kiểm toán và kiểm thử quyết định.
+In authorization, a **Permit decision** is the substantiated conclusion that **a specific subject is allowed to perform a specific action on a specific resource within a given context**, according to the active policy. This lesson places `PERMIT` within the foundational subject – action – resource – context model, combining RBAC, ABAC, object-level permissions, and tenant boundaries, while showing how to enforce, audit, and test decisions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết quả `PERMIT` cuối cùng với một quy tắc riêng lẻ trả kết quả cho phép.
-- Viết điều kiện cấp `PERMIT` dựa trên vai trò, thuộc tính, quan hệ sở hữu, phạm vi tenant và trạng thái đối tượng.
-- Xử lý nhiều quy tắc cùng áp dụng, nghĩa vụ đi kèm quyết định và tình huống thiếu dữ liệu.
-- Bảo đảm API server chỉ thực thi đúng hành động, phạm vi và điều kiện được cấp quyền.
-- Kiểm thử các đường cấp quyền sai dẫn tới BOLA/IDOR, leo thang quyền, lộ dữ liệu hoặc bỏ sót kiểm tra quyền.
+- Distinguish a final `PERMIT` decision from an individual rule returning an allow result.
+- Write conditions for granting `PERMIT` based on roles, attributes, ownership relationships, tenant scope, and object state.
+- Handle multiple applicable policies, decision obligations, and missing data scenarios.
+- Ensure the API server executes only the exact authorized action, scope, and conditions.
+- Test flawed permission-granting paths that lead to BOLA/IDOR, privilege escalation, data leakage, or skipped permission checks.
 
-## 1. Permit decision trả lời câu hỏi gì?
+## 1. What Question Does a Permit Decision Answer?
 
-Một yêu cầu điển hình:
+A typical request:
 
 ~~~text
-Subject  : user u17, đang hoạt động
+Subject  : user u17, active
 Action   : document.update
-Resource : document doc42 thuộc tenant t1, owner = u17
-Context  : u17 là editor trong t1, tài liệu chưa khóa
-Policy   : editor được sửa tài liệu của mình trong tenant nếu chưa khóa
+Resource : document doc42 belonging to tenant t1, owner = u17
+Context  : u17 is an editor in t1, document is not locked
+Policy   : editor may update their own document in the tenant if it is not locked
 
 Decision : PERMIT
 ~~~
 
-Nếu chỉ đổi `Resource` thành tài liệu của `u18`, cùng chính sách có thể trả `DENY`. Nếu giữ tài liệu nhưng `locked=true`, cũng có thể bị từ chối. Vì vậy **`PERMIT` luôn gắn với yêu cầu và ngữ cảnh cụ thể**, không phải huy hiệu “đã có quyền” cho mọi thao tác sau đó.
+If only `Resource` is changed to `u18`'s document, the same policy may return `DENY`. If the document stays the same but `locked=true`, it may also be denied. Therefore, **`PERMIT` is always bound to a specific request and context**, not a permanent "authorized" badge for all subsequent operations.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ | Nguồn thuộc tính |
+| Component | Question to Answer | Example | Attribute Source |
 |---|---|---|---|
-| **Subject** | Ai đang yêu cầu? | `u17` | Danh tính từ phiên/token đã xác thực |
-| **Action** | Muốn làm gì? | `document.update` | Hành động nghiệp vụ do server xác định |
-| **Resource** | Tác động tới bản ghi nào? | `doc42`, `ownerId=u17`, `tenantId=t1` | Bản ghi từ nguồn dữ liệu đáng tin cậy |
-| **Context** | Điều kiện nào đang có hiệu lực? | Membership còn hiệu lực, `locked=false` | Membership, trạng thái và quy tắc do server kiểm chứng |
-| **Policy** | Quy tắc cấp quyền là gì? | Editor sửa tài liệu của mình | Chính sách được quản lý, rà soát và version hóa |
+| **Subject** | Who is making the request? | `u17` | Identity from an authenticated session/token |
+| **Action** | What do they want to do? | `document.update` | Business action determined by the server |
+| **Resource** | Which record is affected? | `doc42`, `ownerId=u17`, `tenantId=t1` | Record from a trusted data source |
+| **Context** | Which conditions are in effect? | Active membership, `locked=false` | Membership, state, and rules verified by the server |
+| **Policy** | What is the authorization rule? | Editor updates their own document | Governed, reviewed, and versioned policy |
 
-**Authentication** xác định ai đang gọi API; **authorization** đánh giá người đó có được thực hiện action hay không. Token hợp lệ không tự biến thành `PERMIT` để đọc, sửa hoặc xóa mọi đối tượng.
+**Authentication** determines who is calling the API; **authorization** evaluates whether that party is permitted to perform the action. A valid token does not automatically become a `PERMIT` to read, update, or delete every object.
 
-## 2. Permit, Deny và các kết quả đánh giá trung gian
+## 2. Permit, Deny, and Intermediate Evaluation Outcomes
 
-Ở ranh giới thực thi, server thường cần kết luận đơn giản: **đã có `PERMIT` rõ ràng hay chưa?** Trong các policy engine, quá trình đánh giá còn có thể biểu diễn những trạng thái sau:
+At the enforcement boundary, the server usually needs a simple conclusion: **is there an explicit `PERMIT` or not?** Inside policy engines, the evaluation process may also represent the following states:
 
-| Giá trị | Ý nghĩa | Hướng xử lý an toàn |
+| Value | Meaning | Safe Handling |
 |---|---|---|
-| **`PERMIT`** (tương đương `ALLOW` trong một số hệ thống) | Một chính sách cho phép yêu cầu | Chỉ tiếp tục nếu đây là **quyết định cuối cùng** và các điều kiện thực thi đều thỏa |
-| **`DENY`** | Quy tắc từ chối áp dụng hoặc điều kiện bắt buộc không đạt | Chặn |
-| **`NOT_APPLICABLE`** | Quy tắc đang xét không áp dụng | Có thể xét quy tắc khác; không tự suy ra được phép |
-| **`INDETERMINATE`** | Thiếu thuộc tính hoặc lỗi khiến không thể đánh giá chắc chắn | Không cấp quyền; xử lý lỗi theo hợp đồng API |
+| **`PERMIT`** (equivalent to `ALLOW` in some systems) | A policy allows the request | Proceed only if this is the **final decision** and all enforcement conditions are met |
+| **`DENY`** | A deny rule applies or a mandatory condition is not met | Block |
+| **`NOT_APPLICABLE`** | The rule under evaluation does not apply | Other rules may be evaluated; do not infer permission |
+| **`INDETERMINATE`** | Missing attributes or an error prevents reliable evaluation | Do not grant access; handle the error according to the API contract |
 
-`NOT_APPLICABLE` và `INDETERMINATE` là kết quả **nội bộ tùy chính sách và policy engine**, không phải mã trạng thái HTTP. PEP chỉ cho phép hành động khi nhận kết quả cuối cùng đủ điều kiện là `PERMIT`.
+`NOT_APPLICABLE` and `INDETERMINATE` are **internal outcomes depending on the policy and policy engine**, not HTTP status codes. The PEP only allows the action when it receives a final qualifying `PERMIT` decision.
 
-**Default deny:** không tìm thấy chính sách cấp quyền, thiếu dữ liệu bắt buộc, hoặc đánh giá không đáng tin cậy thì **không tự suy ra `PERMIT`**.
+**Default deny:** if no granting policy is found, mandatory data is missing, or evaluation is unreliable, **do not infer `PERMIT`**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Policy A: role=editor và action=document.update -> PERMIT
+Policy A: role=editor and action=document.update -> PERMIT
 Policy B: resource.locked=true                  -> DENY
 ~~~
 
-Editor sửa một tài liệu đã khóa có thể khớp cả A và B. Nếu hệ thống quy định trạng thái khóa là **điều kiện chặn bắt buộc**, quyết định cuối phải là `DENY`. Một quy tắc riêng lẻ trả `PERMIT` chưa đồng nghĩa toàn bộ chính sách cấp quyền.
+An editor updating a locked document may match both A and B. If the system defines the locked state as a **mandatory blocking condition**, the final decision must be `DENY`. A single rule returning `PERMIT` does not mean the entire policy set grants access.
 
-## 3. Một Permit hợp lệ cần những điều kiện nào?
+## 3. What Conditions Does a Valid Permit Require?
 
-Để diễn đạt rõ, có thể tách thành bốn nhóm:
+To express this clearly, conditions can be grouped into four categories:
 
-1. **Điều kiện về chủ thể:** đã xác thực; tài khoản hoạt động; quyền/membership không bị thu hồi.
-2. **Điều kiện về phạm vi:** tài nguyên thuộc đúng tenant, dự án hoặc phạm vi chủ thể được phép truy cập.
-3. **Điều kiện về action và resource:** vai trò hoặc quan hệ cấp quyền phù hợp; thuộc tính đối tượng thỏa yêu cầu như ownership, khóa, trạng thái phê duyệt.
-4. **Điều kiện thực thi:** chỉ thực hiện action và chỉ đưa ra những trường dữ liệu được cấp; đáp ứng các nghĩa vụ bắt buộc như che trường nhạy cảm.
+1. **Subject conditions:** authenticated; active account; permission/membership not revoked.
+2. **Scope conditions:** the resource belongs to the right tenant, project, or scope the subject is allowed to access.
+3. **Action and resource conditions:** appropriate role or granting relationship; object attributes satisfy requirements such as ownership, lock state, and approval status.
+4. **Enforcement conditions:** execute only the granted action and return only the granted fields; fulfill mandatory obligations such as masking sensitive fields.
 
-Ví dụ chính sách:
+Policy example:
 
 ~~~text
-PERMIT document.update nếu:
+PERMIT document.update if:
   subject.active = true
   AND membership.active = true
   AND membership.tenantId = document.tenantId
@@ -92,16 +92,16 @@ PERMIT document.update nếu:
            )
       )
 
-Các trường hợp khác: DENY.
+All other cases: DENY.
 ~~~
 
-Đây là chính sách kết hợp **RBAC** (role), **ABAC** (thuộc tính và trạng thái), quyền **object-level** (owner của đúng tài liệu) và **tenant scope**. Nhánh `admin` vẫn phải qua điều kiện tenant: quản trị viên một tenant không tự động là quản trị viên của mọi tenant.
+This policy combines **RBAC** (role), **ABAC** (attributes and state), **object-level** permission (owner of the exact document), and **tenant scope**. The `admin` branch still goes through the tenant check: an administrator of one tenant is not automatically an administrator of all tenants.
 
-Đừng thiết kế một `PERMIT` quá rộng. `document.readSummary`, `document.readContent`, `document.update`, `document.delete` và `document.export` có thể là các action riêng với chính sách riêng. Quyền đọc không mặc nhiên cho phép xuất, và quyền cập nhật không mặc nhiên cho phép xóa.
+Do not design an overly broad `PERMIT`. `document.readSummary`, `document.readContent`, `document.update`, `document.delete`, and `document.export` can be separate actions with separate policies. Read permission does not implicitly allow export, and update permission does not implicitly allow deletion.
 
-## 4. Tình huống xuyên suốt: nền tảng tài liệu hai tenant
+## 4. Running Scenario: A Two-Tenant Document Platform
 
-Giả sử:
+Suppose:
 
 ~~~text
 Tenant t1 (Acme)
@@ -118,95 +118,95 @@ doc44: t2, owner=u20, visibility=team,    locked=false
 doc45: t1, owner=u17, visibility=team,    locked=true
 ~~~
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Mọi yêu cầu phải có tài khoản đang hoạt động và membership hợp lệ trong **tenant của tài liệu**.
-- Với `document.read`, thành viên được đọc tài liệu `team`; tài liệu `private` chỉ owner hoặc admin của cùng tenant được đọc.
-- Với `document.update`, admin được sửa tài liệu trong tenant; editor chỉ sửa tài liệu do mình sở hữu. Tài liệu `locked` hoặc `archived` không được sửa.
-- Với `document.delete`, chỉ admin được xóa tài liệu chưa khóa, chưa archived trong tenant.
-- Với `document.export`, chỉ admin được tạo export, và các dữ liệu bên trong export vẫn phải được lọc theo chính sách.
-- Các hành động khác không được cấp quyền tường minh sẽ bị từ chối.
+- Every request must have an active account and a valid membership in the **document's tenant**.
+- For `document.read`, members can read `team` documents; `private` documents can only be read by the owner or an admin of the same tenant.
+- For `document.update`, admins can update documents in the tenant; editors can only update documents they own. `locked` or `archived` documents cannot be updated.
+- For `document.delete`, only admins can delete unlocked, non-archived documents in the tenant.
+- For `document.export`, only admins can generate exports, and the data inside the export must still be filtered according to policy.
+- Other actions not explicitly granted will be denied.
 
-| Yêu cầu | Quyết định | Giải thích |
+| Request | Decision | Explanation |
 |---|---|---|
-| `u18` đọc `doc42` | **`PERMIT`** | Viewer t1 đọc tài liệu team trong t1 |
-| `u17` đọc `doc43` | **`DENY`** | Tài liệu private của người khác |
-| `u18` đọc `doc43` | **`PERMIT`** | Owner hợp lệ |
-| `u19` đọc `doc43` | **`PERMIT`** | Admin của t1 được đọc private theo chính sách |
-| `u17` sửa `doc42` | **`PERMIT`** | Editor là owner, tài liệu chưa khóa |
-| `u17` sửa `doc45` | **`DENY`** | Tài liệu đã khóa |
-| `u17` xóa `doc42` | **`DENY`** | Editor không có quyền delete |
-| `u19` đọc `doc44` | **`DENY`** | Admin t1 không có quyền đọc tài liệu t2 |
-| `u20` đọc `doc44` | **`PERMIT`** | Admin trong tenant t2 |
-| `u17` export toàn bộ t1 | **`DENY`** | Export chỉ cấp cho admin |
-| `u19` đọc `doc42` sau khi membership bị thu hồi | **`DENY`** | Danh tính vẫn có thể hợp lệ nhưng quyền đã hết |
+| `u18` reads `doc42` | **`PERMIT`** | Viewer in t1 reads team document in t1 |
+| `u17` reads `doc43` | **`DENY`** | Someone else's private document |
+| `u18` reads `doc43` | **`PERMIT`** | Valid owner |
+| `u19` reads `doc43` | **`PERMIT`** | Admin of t1 is permitted to read private documents per policy |
+| `u17` updates `doc42` | **`PERMIT`** | Editor is the owner, document is unlocked |
+| `u17` updates `doc45` | **`DENY`** | Document is locked |
+| `u17` deletes `doc42` | **`DENY`** | Editor does not have delete permission |
+| `u19` reads `doc44` | **`DENY`** | Admin of t1 has no permission to read t2 documents |
+| `u20` reads `doc44` | **`PERMIT`** | Admin in tenant t2 |
+| `u17` exports all of t1 | **`DENY`** | Export is granted only to admins |
+| `u19` reads `doc42` after membership revocation | **`DENY`** | Identity may still be valid, but permission has ended |
 
-Từ bảng trên, có thể thấy người dùng **có quyền với một action và resource** không nhất thiết có quyền với action/resource khác. `PERMIT` phải được cấp ở **đúng độ chi tiết**.
+From the table above, having permission for **one action and resource** does not imply permission for another action/resource. `PERMIT` must be granted at the **proper granularity**.
 
-## 5. Nguồn cấp Permit: RBAC, ABAC, ACL và quan hệ
+## 5. Sources of Permit: RBAC, ABAC, ACL, and Relationships
 
-| Mô hình | Một quy tắc Permit điển hình | Lưu ý khi đánh giá |
+| Model | Typical Permit Rule | Evaluation Notes |
 |---|---|---|
-| **RBAC** | `admin` được `document.delete` | Role cần thuộc đúng tenant và đang hiệu lực |
-| **ABAC** | Cho phép đọc nếu `visibility=team` và cùng tenant | Thuộc tính phải xuất phát từ nguồn đáng tin |
-| **ACL trên đối tượng** | `u17` được cấp `read` trên `doc43` | Phải kiểm tra đúng ID/tenant và hạn hiệu lực của ACL |
-| **ReBAC** | Thành viên nhóm được chia sẻ một tài liệu | Quan hệ người–nhóm–tài liệu phải đáng tin và đúng phạm vi |
-| **Context-based** | Có MFA phù hợp với hành động nhạy cảm | Xác minh trạng thái và thời điểm MFA theo policy |
+| **RBAC** | `admin` can `document.delete` | The role must belong to the right tenant and be active |
+| **ABAC** | Allow read if `visibility=team` and same tenant | Attributes must come from a trusted source |
+| **Object ACL** | `u17` is granted `read` on `doc43` | Must verify the exact ID/tenant and ACL expiration |
+| **ReBAC** | Group members shared on a document | User–group–document relationships must be trusted and properly scoped |
+| **Context-based** | Appropriate MFA present for sensitive action | Verify MFA status and timestamp per policy |
 
-Một hành động có thể được cho phép bởi **nhiều quy tắc**. Tuy nhiên, không nên để bất kỳ nguồn `PERMIT` nào tùy tiện vượt qua một điều kiện chặn cứng như tài khoản bị đình chỉ hoặc truy cập ngoài tenant. Nếu sản phẩm hỗ trợ chia sẻ ngoài tenant, tính năng đó cần **policy rõ ràng, riêng biệt** về actor, resource và phạm vi thay vì bỏ kiểm tra tenant.
+An action may be permitted by **multiple rules**. However, no `PERMIT` source should arbitrarily override a hard blocking condition such as a suspended account or cross-tenant access. If the product supports cross-tenant sharing, that feature needs an **explicit, separate policy** defining the actor, resource, and scope rather than bypassing tenant checks.
 
-## 6. Nhiều policy cùng áp dụng: quyết định cuối cùng mới có hiệu lực
+## 6. Multiple Applicable Policies: Only the Final Decision Takes Effect
 
-Giả sử ba quy tắc:
+Suppose three rules exist:
 
 ~~~text
 P1: role=admin                        -> PERMIT document.update
 P2: document.locked=true              -> DENY document.update
-P3: membership.active=false           -> DENY mọi action
+P3: membership.active=false           -> DENY all actions
 ~~~
 
-Khi một admin sửa tài liệu đã khóa, `P1` và `P2` xung đột. Nhóm thiết kế phải định nghĩa cách kết hợp:
+When an admin updates a locked document, `P1` and `P2` conflict. The design team must define how to combine them:
 
-| Thuật toán | Cách quyết định | Rủi ro hoặc điều cần nhớ |
+| Algorithm | How It Decides | Risks or Things to Remember |
 |---|---|---|
-| **Deny-overrides** | Một kết quả từ chối có hiệu lực thắng các kết quả cấp quyền cùng phạm vi | Phù hợp điều kiện chặn bắt buộc nếu được định nghĩa đúng |
-| **Permit-overrides** | Một `PERMIT` có thể thắng `DENY` khác | Chỉ dùng khi đây là chủ đích nghiệp vụ, tránh phá ranh giới bảo vệ |
-| **First-applicable** | Lấy kết quả của quy tắc phù hợp đầu tiên | Thứ tự policy trở thành một phần của bảo mật |
-| **Only-one-applicable** | Chỉ chấp nhận trường hợp đúng một quy tắc áp dụng | Cần xử lý rõ ràng khi nhiều quy tắc cùng phù hợp |
+| **Deny-overrides** | An effective deny outcome wins over allow outcomes in the same scope | Suitable for mandatory blocking conditions if defined properly |
+| **Permit-overrides** | A `PERMIT` can beat another `DENY` | Use only when intentionally designed by business rules; avoid breaking protective boundaries |
+| **First-applicable** | Takes the result of the first matching rule | Policy ordering becomes part of security |
+| **Only-one-applicable** | Accepts only when exactly one rule applies | Must explicitly handle cases where multiple rules match |
 
-Không có thuật toán chung đúng cho mọi engine. Trong ví dụ của bài, các điều kiện tài khoản, membership, tenant, lock và archived là **bắt buộc**; mọi nhánh cấp quyền phải tuân theo. **Quy tắc trả `PERMIT`** và **quyết định `PERMIT` cuối cùng** là hai khái niệm khác nhau.
+There is no single algorithm universally right for every engine. In this lesson's example, account, membership, tenant, lock, and archived conditions are **mandatory**; every granting branch must respect them. A **rule returning `PERMIT`** and the **final `PERMIT` decision** are two distinct concepts.
 
-Khi không đánh giá được một thuộc tính bắt buộc do policy service hoặc database lỗi, điểm thực thi phải xử lý theo hướng **fail closed**: không cho truy cập chỉ vì hệ thống đang gặp sự cố.
+When a mandatory attribute cannot be evaluated because the policy service or database fails, the enforcement point must **fail closed**: never grant access simply because the system is experiencing an outage.
 
-## 7. Tạo và thực thi Permit: PDP, PEP, PIP, PAP
+## 7. Producing and Enforcing Permit: PDP, PEP, PIP, PAP
 
 ~~~mermaid
 flowchart TD
-    A[Client yêu cầu action] --> B[Authentication xác định subject]
-    B --> C[PEP chặn ở API hoặc service]
-    C --> D[PIP cung cấp attributes tin cậy]
-    E[PAP quản lý policy và phiên bản] --> F[PDP đánh giá policy]
+    A[Client requests action] --> B[Authentication identifies subject]
+    B --> C[PEP intercepts at API or service]
+    C --> D[PIP provides trusted attributes]
+    E[PAP manages policies and versions] --> F[PDP evaluates policies]
     D --> F
-    F --> G{Decision cuối cùng}
-    G -- PERMIT --> H[PEP kiểm tra obligations và phạm vi]
-    G -- DENY hoặc lỗi --> I[PEP từ chối]
-    H --> J[Thực hiện action]
-    I --> K[Audit theo chính sách]
+    F --> G{Final decision}
+    G -- PERMIT --> H[PEP checks obligations and scope]
+    G -- DENY or error --> I[PEP denies]
+    H --> J[Execute action]
+    I --> K[Audit per policy]
     J --> K
 ~~~
 
-- **PDP (Policy Decision Point):** trả kết quả đánh giá chính sách.
-- **PEP (Policy Enforcement Point):** bảo đảm chỉ hành động được `PERMIT` mới được tiếp tục, và chỉ theo phạm vi cấp quyền.
-- **PIP (Policy Information Point):** cung cấp membership, owner, tenant, khóa và các thuộc tính đáng tin cậy.
-- **PAP (Policy Administration Point):** quản lý policy, thay đổi, review và version.
+- **PDP (Policy Decision Point):** returns the policy evaluation outcome.
+- **PEP (Policy Enforcement Point):** ensures only actions with a `PERMIT` proceed, and strictly within the granted scope.
+- **PIP (Policy Information Point):** supplies membership, owner, tenant, lock state, and other trusted attributes.
+- **PAP (Policy Administration Point):** manages policies, changes, reviews, and versions.
 
-Đây là các vai trò **logic**. Trong ứng dụng nhỏ, chúng có thể nằm trong cùng một service; bảo đảm an toàn không đòi hỏi phải có bốn microservice.
+These are **logical** roles. In a small application, they may reside in the same service; ensuring security does not require four separate microservices.
 
-Nếu PEP chỉ ẩn nút ở frontend, người dùng vẫn có thể gọi API trực tiếp. Server phải thực thi quyết định tại mọi đường thao tác dữ liệu: REST, GraphQL, WebSocket, export, download, batch, job nền và API nội bộ.
+If the PEP only hides a button on the frontend, a user can still call the API directly. The server must enforce decisions across every data access path: REST, GraphQL, WebSocket, exports, downloads, batch jobs, background jobs, and internal APIs.
 
-## 8. Ví dụ TypeScript: chỉ cấp Permit bằng nhánh tường minh
+## 8. TypeScript Example: Granting Permit Only via Explicit Branches
 
-Hàm dưới đây minh họa chính sách ở mục 4. `Subject`, `Membership` và `Document` được **tải từ nguồn server tin cậy**. Client chỉ cung cấp ID/action theo giao diện API, không được tự khai `role`, `ownerId` hay `locked` để hệ thống lấy làm căn cứ.
+The function below illustrates the policy in section 4. `Subject`, `Membership`, and `Document` are **loaded from trusted server sources**. The client only provides the ID/action per the API interface and must never self-declare `role`, `ownerId`, or `locked` for the system to rely upon.
 
 ~~~ts
 type Role = "viewer" | "editor" | "admin";
@@ -256,7 +256,7 @@ function deny(reasonCode: string): Decision {
 function decide(req: AuthzRequest): Decision {
   const { subject: user, action, resource: doc, membership: m } = req;
 
-  // Các điều kiện bảo vệ bắt buộc đứng trước nhánh Permit.
+  // Mandatory protective guards precede Permit branches.
   if (user.suspended) return deny("ACCOUNT_SUSPENDED");
   if (!m?.active || m.userId !== user.id) {
     return deny("NO_ACTIVE_MEMBERSHIP");
@@ -301,16 +301,16 @@ function decide(req: AuthzRequest): Decision {
 }
 ~~~
 
-Bốn điểm đáng chú ý:
+Four key points:
 
-1. **`PERMIT` chỉ được trả từ các nhánh cấp quyền cụ thể**; còn lại `DENY`.
-2. **Tenant và membership được kiểm tra trước mọi `PERMIT`**, kể cả quyền admin và owner.
-3. Mỗi action có điều kiện khác nhau: read, update, delete và export không đồng nhất.
-4. `policyVersion` và `reasonCode` phục vụ kiểm toán/kiểm thử; message trả client có thể cần ít chi tiết hơn để tránh lộ thông tin.
+1. **`PERMIT` is returned only from specific granting branches**; everything else returns `DENY`.
+2. **Tenant and membership are checked before any `PERMIT`**, including admin and owner permissions.
+3. Each action has different conditions: read, update, delete, and export are not uniform.
+4. `policyVersion` and `reasonCode` support auditing and testing; messages returned to the client may need less detail to avoid information disclosure.
 
-Kiểu TypeScript chỉ giới hạn kiểu tại thời điểm biên dịch. Nếu dữ liệu runtime có thể bị sai schema hoặc role không hợp lệ, cần kiểm tra trước khi tạo `AuthzRequest`. Việc client gửi `role=admin` không được làm thay đổi membership từ database.
+TypeScript types only constrain types at compile time. If runtime data may violate the schema or contain an invalid role, it must be validated before constructing `AuthzRequest`. A client sending `role=admin` must never alter the membership loaded from the database.
 
-### Kiểm chứng một Permit và hai Deny
+### Verifying One Permit and Two Denies
 
 ~~~ts
 const user = { id: "u17", suspended: false };
@@ -342,20 +342,20 @@ expect(decide({
 }).effect).toBe("DENY");
 ~~~
 
-Hàm này minh họa kiểm tra policy thuần. **Kiểm thử API tích hợp** vẫn cần thiết để xác nhận PEP thực sự gọi policy và không bỏ qua điều kiện tại truy vấn dữ liệu.
+This function demonstrates pure policy testing. **Integration API testing** is still necessary to confirm that the PEP actually invokes the policy and does not omit conditions in data queries.
 
-## 9. PEP nhận Permit rồi phải làm gì?
+## 9. What Must the PEP Do After Receiving Permit?
 
-Quy trình thông thường ở endpoint `PATCH /tenants/:tenantId/documents/:docId`:
+Typical flow at endpoint `PATCH /tenants/:tenantId/documents/:docId`:
 
-1. **Authentication** xác lập user từ phiên hợp lệ.
-2. Server kiểm tra định dạng tenant/document ID rồi tải membership và đối tượng **trong đúng tenant**.
-3. **PDP** được gọi với dữ liệu đáng tin cậy và action `document.update`.
-4. **PEP** chặn nếu kết quả không phải `PERMIT`.
-5. PEP chỉ chấp nhận các trường body được phép sửa, rồi thực thi trong phạm vi được cấp.
-6. Với thao tác ghi, data layer cần kiểm tra lại các điều kiện có thể biến động.
+1. **Authentication** establishes the user from a valid session.
+2. The server validates the tenant/document ID format, then loads the membership and object **within the right tenant**.
+3. The **PDP** is called with trusted data and the `document.update` action.
+4. The **PEP** blocks if the outcome is not `PERMIT`.
+5. The PEP accepts only body fields permitted for modification, then executes within the granted scope.
+6. For write operations, the data layer must re-verify conditions that may change concurrently.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~ts
 async function updateDocument(request: Request) {
@@ -388,15 +388,15 @@ async function updateDocument(request: Request) {
 }
 ~~~
 
-`updateTitleWithGuard` phải ràng buộc lại điều kiện khi ghi. Nếu PDP trả `PERMIT` rồi người dùng bị thu hồi membership hoặc tài liệu bị khóa trước lúc cập nhật, không được thực hiện ghi dựa trên quyết định đã lỗi thời. Đây là vấn đề **time-of-check to time-of-use (TOCTOU)**.
+`updateTitleWithGuard` must re-enforce the conditions on write. If the PDP returns `PERMIT` and then the user's membership is revoked or the document is locked before the update runs, the write must not proceed based on a stale decision. This is the **time-of-check to time-of-use (TOCTOU)** problem.
 
-Ví dụ PostgreSQL để kiểm tra điều kiện ngay trong câu lệnh cập nhật (truy vấn sử dụng tham số):
+PostgreSQL example checking conditions directly inside the update statement (parameterized query):
 
 ~~~sql
--- $1: title mới đã validate
--- $2: document ID từ route
--- $3: tenant ID từ route
--- $4: actor ID từ phiên xác thực
+-- $1: validated new title
+-- $2: document ID from route
+-- $3: tenant ID from route
+-- $4: actor ID from authenticated session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -419,13 +419,13 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Một câu lệnh có điều kiện bảo vệ thao tác trong snapshot nhất quán theo ngữ nghĩa DB; nếu cần bảo đảm thu hồi có hiệu lực tức thì trước giao dịch đồng thời, phải thiết kế transaction isolation, khóa hoặc cơ chế đồng bộ theo yêu cầu. Không mặc định rằng một truy vấn đơn sẽ giải quyết mọi race condition giữa các giao dịch.
+A conditional statement protects the operation within a consistent snapshot per DB semantics; if immediate revocation guarantees against concurrent transactions are required, transaction isolation, locking, or synchronization mechanisms must be designed as needed. Do not assume a single query resolves every race condition across transactions.
 
-Đối với thao tác **đọc hoặc export**, PEP vẫn phải giới hạn tập bản ghi và các trường được phép xem; có `PERMIT` export chung không đồng nghĩa được lấy toàn bộ dữ liệu mọi tenant.
+For **read or export** operations, the PEP must still restrict the set of records and fields allowed to be viewed; a general export `PERMIT` does not mean fetching all data across all tenants.
 
-## 10. Permit với obligations: được phép trong điều kiện thực thi
+## 10. Permit with Obligations: Allowed Under Enforcement Conditions
 
-Một số PDP trả `PERMIT` cùng nghĩa vụ bắt buộc (**obligations**) như che trường nhạy cảm, ghi audit hoặc giới hạn output:
+Some PDPs return `PERMIT` along with mandatory **obligations**, such as masking sensitive fields, writing an audit log, or limiting output:
 
 ~~~json
 {
@@ -439,34 +439,34 @@ Một số PDP trả `PERMIT` cùng nghĩa vụ bắt buộc (**obligations**) n
 }
 ~~~
 
-Kết quả này **cho phép đọc bản đã che thông tin**, không cho phép trả dữ liệu thô. Nếu PEP chưa triển khai `MASK_FIELDS`, phải từ chối hoặc thất bại an toàn; không được bỏ qua nghĩa vụ rồi trả nguyên bản.
+This result **allows reading a masked version**, not returning raw data. If the PEP has not implemented `MASK_FIELDS`, it must deny or fail safely; it must never ignore the obligation and return the unmasked original.
 
-**Obligation** là việc bắt buộc phải làm để thực thi `PERMIT` đúng nghĩa. **Advice** là gợi ý không bắt buộc; không dùng advice để áp đặt hạn chế bảo mật quan trọng.
+An **obligation** is an action that must be performed to validly enforce `PERMIT`. **Advice** is a non-mandatory suggestion; do not use advice to enforce critical security restrictions.
 
-Trong hệ thống khác, có thể thay obligation bằng quyền chi tiết `employee.readProfile` và `employee.readSalary` cùng projection dữ liệu tương ứng. Dù cách biểu diễn nào, quyết định cấp quyền phải được thực thi đầy đủ, bao gồm các giới hạn trên đầu ra.
+In another system, obligations may be replaced by fine-grained permissions such as `employee.readProfile` and `employee.readSalary` with corresponding data projections. Regardless of representation, the authorization decision must be enforced completely, including output restrictions.
 
-## 11. Permit không tồn tại vĩnh viễn: cache và thu hồi
+## 11. Permit Is Not Eternal: Caching and Revocation
 
-Một quyết định đúng ở thời điểm T có thể sai ở T+1:
+A decision that is valid at time T may be wrong at T+1:
 
-- Membership bị thu hồi hoặc role thay đổi.
-- Tài liệu bị khóa, đổi owner, đổi tenant hoặc chuyển trạng thái.
-- Account bị đình chỉ.
-- Policy mới được triển khai.
+- Membership is revoked or role changes.
+- Document is locked, changes owner, changes tenant, or transitions state.
+- Account is suspended.
+- A new policy is deployed.
 
-Do đó:
+Therefore:
 
-- **Không cache `PERMIT` chỉ theo user/role.** Nếu cần cache, khóa phải phản ánh subject, action, resource, tenant và các yếu tố ngữ cảnh quyết định kết quả; cần TTL và invalidation.
-- **Cân nhắc độ nhạy của action:** delete, export, chuyển quyền và các cập nhật quan trọng cần tái kiểm tra đủ sát lúc thực thi.
-- **Không dùng claim role trong token như bảo đảm quyền hiện hành vô thời hạn**; xác định nguồn dữ liệu có thẩm quyền và chính sách chấp nhận độ trễ thu hồi.
-- **Không chuyển Permit giữa các action hoặc tài nguyên.** Permit đọc tài liệu không cho phép phát hành liên kết tải không hạn dùng.
-- **Job nền chạy muộn** cần xác định actor, tenant và thời điểm tái đánh giá quyền. Quyền cấp lúc tạo job không mặc nhiên tiếp tục vô thời hạn.
+- **Do not cache `PERMIT` solely by user/role.** If caching is needed, the cache key must reflect the subject, action, resource, tenant, and contextual factors that determine the outcome; TTL and invalidation are required.
+- **Consider action sensitivity:** delete, export, permission transfer, and critical updates need re-verification sufficiently close to execution time.
+- **Do not treat role claims in a token as an indefinite guarantee of current permissions**; define the authoritative data source and the acceptable revocation latency policy.
+- **Do not transfer Permit across actions or resources.** A Permit to read a document does not authorize issuing an unlimited download link.
+- **Delayed background jobs** must establish the actor, tenant, and time of permission re-evaluation. Permission granted at job creation does not implicitly persist indefinitely.
 
-Nếu server phát hành URL ký tạm thời để tải tệp sau khi kiểm tra quyền, URL ký đóng vai trò như **capability có phạm vi và thời hạn riêng**. Việc thu hồi role có thể không làm vô hiệu hóa URL đã phát hành trước khi nó hết hạn; các nghiệp vụ nhạy cảm cần thiết kế TTL, scope và cách thu hồi phù hợp.
+If the server issues a temporarily signed URL to download a file after checking permissions, the signed URL acts as a **capability with its own scope and lifetime**. Role revocation may not invalidate an already issued URL before it expires; sensitive workflows need appropriate TTL, scope, and revocation mechanisms.
 
-## 12. Audit: Permit đã được cấp và thao tác có thực thi không?
+## 12. Audit: Was Permit Granted and Did the Action Execute?
 
-Một bản ghi audit hữu ích:
+A useful audit record:
 
 ~~~json
 {
@@ -484,73 +484,73 @@ Một bản ghi audit hữu ích:
 }
 ~~~
 
-**Quyết định `PERMIT`** và **thực thi thành công** không đồng nhất: PDP có thể trả `PERMIT` nhưng DB không cập nhật vì điều kiện thay đổi, hoặc PEP thất bại khi thực thi một obligation. Khi cần, log cả `effect` lẫn `enforcementResult` để không suy đoán từ quyết định sang kết quả thực tế.
+A **`PERMIT` decision** and **successful execution** are not identical: the PDP may return `PERMIT`, yet the DB does not update because conditions changed, or the PEP fails while enforcing an obligation. When needed, log both `effect` and `enforcementResult` so the actual outcome is never inferred solely from the decision.
 
-Quản lý quyền đọc audit log, thời hạn lưu và mức chi tiết; không ghi token, cookie, mật khẩu hay toàn bộ nội dung tài liệu nhạy cảm. `reasonCode` chi tiết thường dành cho kênh nội bộ, không nhất thiết trả về cho client.
+Control read access to audit logs, retention periods, and detail levels; do not log tokens, cookies, passwords, or full sensitive document contents. Detailed `reasonCode` values are typically for internal channels and do not necessarily need to be returned to the client.
 
-## 13. Kiểm thử Permit: cả trường hợp cấp đúng và cấp sai
+## 13. Testing Permit: Both Valid Grants and Invalid Grants
 
-| Tình huống | Decision đúng | Điểm cần xác minh |
+| Scenario | Correct Decision | What to Verify |
 |---|---|---|
-| Editor t1 cập nhật tài liệu mình sở hữu, chưa khóa | `PERMIT` | Chỉ cập nhật đúng bản ghi/trường |
-| Editor t1 cập nhật tài liệu đồng nghiệp | `DENY` | Thay ID không vượt quyền |
-| Viewer t1 đọc tài liệu team | `PERMIT` | Response đúng phạm vi, không thừa trường nhạy cảm |
-| Viewer t1 đọc tài liệu private của người khác | `DENY` | Không lộ nội dung hoặc metadata |
-| Admin t1 đọc tài liệu t2 | `DENY` | Kiểm tra ranh giới tenant kể cả admin |
-| Editor t1 sửa tài liệu đã khóa | `DENY` | Điều kiện chặn thắng role permit |
-| Editor t1 gọi `document.delete` | `DENY` | Action khác không kế thừa update |
-| Editor t1 export dữ liệu | `DENY` | Export có chính sách riêng |
-| Client tự sửa `role` hoặc `ownerId` trong body | Không tăng quyền | Đọc thuộc tính từ nguồn server |
-| Membership bị thu hồi, token còn hiệu lực | `DENY` | Quyền hiện hành được xác minh |
-| PDP lỗi hoặc thiếu thuộc tính bắt buộc | Không có `PERMIT` | Không fail open |
-| `PERMIT` yêu cầu `MASK_FIELDS` | Chỉ trả dữ liệu đã che | PEP không bỏ qua obligations |
-| Quyền thay đổi ngay trước lúc ghi | Không ghi trái phép | Điều kiện được bảo vệ tại data layer |
-| List/search/export/download | Chỉ có dữ liệu được cấp | Mọi đường đọc đều thực thi policy |
-| `PERMIT` cached sau thu hồi | Không vượt thời hạn quyền đã thiết kế | TTL/invalidation/tái đánh giá |
-| Policy cấp Permit lẫn quy tắc khóa Deny | `DENY` cuối cùng | Thuật toán kết hợp policy đúng |
+| Editor in t1 updates unlocked document they own | `PERMIT` | Updates only the exact record/fields |
+| Editor in t1 updates a colleague's document | `DENY` | Swapping ID does not bypass permissions |
+| Viewer in t1 reads a team document | `PERMIT` | Response matches scope, no extra sensitive fields |
+| Viewer in t1 reads someone else's private document | `DENY` | No leakage of content or metadata |
+| Admin in t1 reads a t2 document | `DENY` | Tenant boundary enforced even for admin |
+| Editor in t1 updates a locked document | `DENY` | Blocking condition overrides role permit |
+| Editor in t1 calls `document.delete` | `DENY` | Distinct action does not inherit update |
+| Editor in t1 exports data | `DENY` | Export has its own policy |
+| Client modifies `role` or `ownerId` in body | No privilege increase | Attributes read from server source |
+| Membership revoked, token still valid | `DENY` | Current permissions are verified |
+| PDP error or missing mandatory attribute | No `PERMIT` | Does not fail open |
+| `PERMIT` requires `MASK_FIELDS` | Returns masked data only | PEP does not skip obligations |
+| Permissions change right before write | No unauthorized write | Conditions guarded at data layer |
+| List/search/export/download | Only authorized data returned | Every read path enforces policy |
+| Cached `PERMIT` after revocation | Does not exceed designed permission lifetime | TTL/invalidation/re-evaluation |
+| Policy grants Permit while lock rule returns Deny | Final `DENY` | Correct policy combining algorithm |
 
-**Unit test** cho `decide(...)` chứng minh chính sách trả đúng với dữ liệu đầu vào. **Integration/API test** xác minh PEP gọi chính sách, truy vấn đúng tenant, lọc đúng field và chặn hoàn toàn dữ liệu trái quyền. Cần tạo ít nhất **hai chủ thể và hai tenant**, thử tráo ID trong cùng tenant và xuyên tenant để phát hiện **BOLA/IDOR**.
+**Unit tests** for `decide(...)` prove the policy returns the right outcome for given inputs. **Integration/API tests** verify the PEP invokes the policy, queries the right tenant, filters the right fields, and completely blocks unauthorized data. Create at least **two subjects and two tenants**, attempting ID swapping within the same tenant and across tenants to detect **BOLA/IDOR**.
 
-Đặc biệt, đừng chỉ khẳng định test thành công khi thấy `403`: hãy kiểm tra **không có bản ghi nào bị thay đổi**, không có file được tạo, không có dữ liệu trái quyền trong response, export, search, cache hoặc job nền.
+In particular, do not declare a test successful merely upon seeing `403`: verify that **no record was modified**, no file was generated, and no unauthorized data appears in responses, exports, searches, caches, or background jobs.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-Theo chính sách ở mục 4, hãy tự ra `PERMIT` hoặc `DENY`:
+Using the policy in section 4, determine `PERMIT` or `DENY` on your own:
 
-1. `u17` editor t1 sửa `doc42` chưa khóa.
-2. `u17` editor t1 sửa `doc45` đã khóa.
-3. `u19` admin t1 đọc `doc44` của tenant t2.
-4. `u18` viewer t1 đọc `doc43` private do mình sở hữu.
-5. `u17` đã bị thu hồi membership nhưng token xác thực còn hạn; muốn đọc `doc42`.
-6. Policy theo role cấp `PERMIT` update, policy khóa trả `DENY`; hệ thống dùng `deny-overrides`.
-7. PDP trả `PERMIT` đọc tài liệu với obligation `MASK_FIELDS`, nhưng PEP không thể che trường.
-8. Server cấp `PERMIT` `document.read` rồi cho phép `document.export` mà không đánh giá thêm.
-9. PDP không truy xuất được trạng thái membership và hệ thống mặc định cho qua.
-10. Editor vừa được `PERMIT` sửa `doc42`, sau đó tài liệu bị khóa trước lúc DB ghi.
+1. `u17` editor in t1 updates unlocked `doc42`.
+2. `u17` editor in t1 updates locked `doc45`.
+3. `u19` admin in t1 reads `doc44` belonging to tenant t2.
+4. `u18` viewer in t1 reads private `doc43` that they own.
+5. `u17` has had membership revoked, but their authentication token is still valid; wants to read `doc42`.
+6. Role policy grants `PERMIT` for update, lock policy returns `DENY`; the system uses `deny-overrides`.
+7. PDP returns `PERMIT` to read a document with obligation `MASK_FIELDS`, but the PEP cannot mask the fields.
+8. Server grants `PERMIT` for `document.read` and then allows `document.export` without further evaluation.
+9. PDP fails to retrieve membership status and the system lets it pass by default.
+10. Editor just received `PERMIT` to update `doc42`, then the document is locked before DB write.
 
-**Đáp án:**
+**Answers:**
 
-1. **`PERMIT`** — đúng owner, role, tenant và trạng thái.
-2. **`DENY`** — điều kiện khóa chặn.
-3. **`DENY`** — admin của t1 không có quyền với t2.
-4. **`PERMIT`** — owner hợp lệ được đọc tài liệu private.
-5. **`DENY`** — token còn hạn không làm membership hợp lệ trở lại.
-6. **`DENY` cuối cùng** — deny có hiệu lực thắng permit theo thuật toán đã chọn.
-7. **Không trả nội dung** — obligation bắt buộc chưa thực hiện.
-8. **Sai chính sách** — `PERMIT` cho read không cấp quyền export.
-9. **Sai và nguy hiểm** — thiếu dữ liệu không được chuyển thành `PERMIT`.
-10. **Không được ghi trái phép** — guard/giao dịch phải xử lý thay đổi trạng thái sau lần kiểm tra ban đầu.
+1. **`PERMIT`** — valid owner, role, tenant, and state.
+2. **`DENY`** — lock condition blocks it.
+3. **`DENY`** — admin of t1 has no permissions in t2.
+4. **`PERMIT`** — valid owner is allowed to read private document.
+5. **`DENY`** — a still-valid token does not restore an invalid membership.
+6. **Final `DENY`** — effective deny beats permit under the chosen algorithm.
+7. **Do not return content** — mandatory obligation has not been fulfilled.
+8. **Policy violation** — `PERMIT` for read does not grant export permission.
+9. **Wrong and dangerous** — missing data must not be converted into `PERMIT`.
+10. **No unauthorized write** — guard/transaction must handle state changes occurring after the initial check.
 
-### Tự kiểm tra
+### Self-Check
 
-**Một quy tắc trả Permit đã đủ để API thực hiện action chưa?** Chưa. Cần quyết định **cuối cùng** sau khi kết hợp quy tắc và kiểm tra các nghĩa vụ bắt buộc.
+**Is a single rule returning Permit enough for the API to execute an action?** Not yet. The **final** decision after combining rules and checking mandatory obligations is required.
 
-**Một người được Permit đọc có mặc nhiên được Permit xóa không?** Không. Đây là hai action với chính sách riêng.
+**Does someone with Permit to read implicitly have Permit to delete?** No. Those are two separate actions with separate policies.
 
-**Tại sao ngay cả admin cũng phải kiểm tra tenant?** Vì vai trò được cấp trong một phạm vi; admin tenant A không tự động có quyền với dữ liệu tenant B.
+**Why must tenant checks apply even to admins?** Because roles are granted within a scope; an admin of tenant A does not automatically have permissions on tenant B's data.
 
-**Có thể Permit khi policy engine không đánh giá được không?** Không. PEP phải xử lý lỗi an toàn.
+**Can Permit be granted when the policy engine fails to evaluate?** No. The PEP must handle errors safely.
 
-**Một dòng audit effect=PERMIT có khẳng định thao tác đã thành công không?** Không. Cần phân biệt decision với enforcement result.
+**Does an audit entry with effect=PERMIT prove the operation succeeded?** No. Decision must be distinguished from enforcement result.
 
-**Điểm ghi nhớ:** **`PERMIT` là kết quả cấp quyền tường minh, có giới hạn và phụ thuộc ngữ cảnh.** Hệ thống chỉ thực thi action khi có quyết định cuối cùng được phép, trên **đúng subject, action, resource và tenant**, với thuộc tính đáng tin cậy, điều kiện và obligations được bảo đảm ở server.
+**Key takeaway:** **`PERMIT` is an explicit, bounded, context-dependent authorization outcome.** The system only executes an action when there is a valid final allow decision, for the **right subject, action, resource, and tenant**, with trusted attributes, conditions, and obligations enforced on the server.

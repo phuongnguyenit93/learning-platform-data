@@ -1,40 +1,40 @@
-# Account lockout: giới hạn đăng nhập sai mà không biến khóa tài khoản thành công cụ DoS
+# Account lockout: limiting failed logins without turning account locking into a DoS tool
 
-**Account lockout** là cơ chế tạm thời hạn chế hoặc yêu cầu xác minh bổ sung khi một tài khoản có quá nhiều lần xác thực thất bại trong một khoảng thời gian. Mục tiêu là làm chậm brute-force, password spraying và credential stuffing, đồng thời cảnh báo người dùng và đội vận hành về hoạt động bất thường.
+**Account lockout** is a mechanism that temporarily restricts or requires additional verification when an account experiences too many failed authentication attempts within a time window. Its goal is to slow down brute-force, password spraying, and credential stuffing, while alerting users and operations teams to anomalous activity.
 
-Lockout có thể giúp bảo vệ luồng đăng nhập, nhưng **khóa tài khoản chỉ dựa trên số lần nhập sai cũng có thể bị kẻ tấn công lợi dụng để từ chối dịch vụ (DoS)**. Nếu bất kỳ ai cũng có thể gửi vài mật khẩu sai để khóa tài khoản của người khác, attacker không cần biết password vẫn có thể ngăn nạn nhân đăng nhập. Vì vậy, account lockout cần được thiết kế cùng **rate limiting, progressive delay, risk-based authentication, MFA, giới hạn tài nguyên password KDF và recovery an toàn**.
+Lockout can help protect login flows, but **locking an account solely based on failed attempt counts can also be abused by attackers for denial of service (DoS)**. If anyone can submit a few wrong passwords to lock another person's account, an attacker can block the victim from logging in without ever knowing the password. Therefore, account lockout must be designed alongside **rate limiting, progressive delay, risk-based authentication, MFA, password KDF resource bounds, and secure recovery**.
 
-Bài thuộc chương **Account security** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Phạm vi module là lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing một chiều với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ đăng nhập. Bài này tập trung vào **kiểm soát số lần xác thực thất bại và trạng thái khóa tài khoản** trong ứng dụng thực tế.
+This article belongs to the **Account security** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module covers storing and verifying passwords securely against offline guessing, distinguishing one-way password hashing from general-purpose encryption, comparing Argon2id/bcrypt/scrypt/PBKDF2, salting, tuning work factors, upgrading hashes, and securing login flows. This article focuses on **controlling failed authentication attempts and account lock states** in real-world applications.
 
-**Nguyên tắc chính:** lockout là một lớp giảm rủi ro online, không thay thế password KDF mạnh, salt riêng, MFA hay rate limiting. Chính sách tốt phải **làm chậm kẻ tấn công mà không cho phép họ dễ dàng khóa người dùng hợp lệ**, và phải hoạt động nhất quán trên toàn hệ thống.
+**Core principle:** lockout is an online risk-reduction layer, not a replacement for a strong password KDF, unique salts, MFA, or rate limiting. A good policy must **slow attackers down without letting them easily lock out legitimate users**, and must operate consistently across the entire system.
 
-## 1. Account lockout giải quyết vấn đề gì?
+## 1. What problem does account lockout solve?
 
-Kẻ tấn công có thể thử đoán mật khẩu theo nhiều cách:
+Attackers can guess passwords in several ways:
 
-- **Brute-force:** thử nhiều tổ hợp cho một tài khoản.
-- **Password spraying:** thử một số mật khẩu phổ biến trên nhiều tài khoản để tránh vượt ngưỡng theo từng account.
-- **Credential stuffing:** thử cặp username/password đã bị lộ từ dịch vụ khác.
-- **Distributed guessing:** phân tán request qua nhiều IP, thiết bị hoặc node để vượt bộ đếm cục bộ.
-- **Targeted guessing:** thử một số password có liên quan đến nạn nhân, thường với tốc độ thấp.
+- **Brute-force:** trying many combinations against a single account.
+- **Password spraying:** trying a few common passwords across many accounts to stay below per-account thresholds.
+- **Credential stuffing:** trying username/password pairs leaked from other services.
+- **Distributed guessing:** spreading requests across many IPs, devices, or nodes to bypass local counters.
+- **Targeted guessing:** trying passwords related to the victim, often at low velocity.
 
-Account lockout chủ yếu làm giảm số lần thử đối với **một định danh tài khoản** trong một khoảng thời gian. Nó hữu ích khi kẻ tấn công tập trung vào một account, nhưng có thể không đủ trước password spraying hoặc credential stuffing phân tán.
+Account lockout primarily reduces attempts against **one account identifier** within a time period. It helps when an attacker focuses on one account, but may be insufficient against password spraying or distributed credential stuffing.
 
-| Kỹ thuật | Đối tượng giới hạn | Vai trò |
+| Technique | Target of limit | Role |
 |---|---|---|
-| **Account lockout** | Một account hoặc credential identity | Hạn chế thử lặp lại trên cùng tài khoản |
-| **IP/source rate limit** | Địa chỉ nguồn hoặc mạng | Giảm request dồn dập từ một nguồn |
-| **Device/session throttling** | Client/device/browser context | Làm chậm một client cụ thể, nếu tín hiệu đủ tin cậy |
-| **Global rate limit** | Toàn dịch vụ/tenant/route | Bảo vệ capacity và giảm tấn công phân tán |
-| **Progressive delay** | Một account hoặc luồng xác thực | Tăng thời gian chờ sau nhiều lần sai |
-| **MFA/step-up challenge** | Tài khoản có tín hiệu rủi ro | Yêu cầu thêm bằng chứng xác thực |
-| **Password KDF** | Mỗi phép thử mật khẩu | Tăng chi phí đoán hash ngoại tuyến |
+| **Account lockout** | One account or credential identity | Restricts repeated attempts on the same account |
+| **IP/source rate limit** | Source address or network | Reduces burst requests from one origin |
+| **Device/session throttling** | Client/device/browser context | Slows a specific client, if signals are trustworthy enough |
+| **Global rate limit** | Entire service/tenant/route | Protects capacity and mitigates distributed attacks |
+| **Progressive delay** | One account or auth flow | Increases wait time after multiple failures |
+| **MFA/step-up challenge** | Account showing risk signals | Requires additional authentication evidence |
+| **Password KDF** | Each password attempt | Increases cost of offline hash guessing |
 
-Không cơ chế nào thay thế hoàn toàn cơ chế khác. **KDF mạnh bảo vệ password hash khi database bị lộ; lockout và rate limit kiểm soát các lần thử online**. Nếu database hash bị đánh cắp, attacker có thể thử offline mà không gọi endpoint login nên account lockout không tham gia.
+No single mechanism completely replaces another. **A strong KDF protects password hashes when a database is exposed; lockout and rate limits control online attempts.** If the hash database is stolen, an attacker can guess offline without calling the login endpoint, so account lockout is not involved.
 
-## 2. Threat model: khóa tài khoản cũng có thể là một cuộc tấn công
+## 2. Threat model: locking an account can also be an attack
 
-Giả sử hệ thống khóa account sau 5 lần nhập sai. Attacker biết email nạn nhân nhưng không biết password:
+Suppose a system locks an account after 5 wrong attempts. An attacker knows the victim's email but not the password:
 
 ~~~text
 Attacker -> POST /login, username=victim, password=wrong-1
@@ -43,69 +43,69 @@ Attacker -> POST /login, username=victim, password=wrong-3
 Attacker -> POST /login, username=victim, password=wrong-4
 Attacker -> POST /login, username=victim, password=wrong-5
 
-Result: victim bị khóa, dù attacker không hề đoán được password.
+Result: victim is locked out, even though the attacker never guessed the password.
 ~~~
 
-Đây là **lockout denial of service**. Nếu account có quyền cao hoặc được dùng cho nghiệp vụ quan trọng, attacker có thể làm gián đoạn công việc bằng một request script đơn giản.
+This is **lockout denial of service**. If the account has high privileges or is critical to business operations, an attacker can disrupt work with a simple request script.
 
-### Những tài sản và hành động cần bảo vệ
+### Assets and actions to protect
 
-- **Khả năng đăng nhập:** người dùng hợp lệ vẫn có thể truy cập khi bị nhập sai vô tình hoặc bị nhắm mục tiêu.
-- **Credential:** không để brute-force/password spraying dễ dàng.
-- **Tính sẵn sàng của auth service:** không để hàng triệu phép KDF làm cạn CPU/RAM.
-- **Trạng thái account:** không bị đổi từ ACTIVE sang LOCKED bởi một request không đáng tin mà không có kiểm soát.
-- **Recovery:** attacker không thể dùng lockout để ép nạn nhân đi qua luồng khôi phục yếu hơn.
-- **Quyền admin/support:** nhân viên không thể tùy tiện mở khóa hoặc bỏ MFA mà không có audit.
+- **Login availability:** legitimate users can still access their accounts during accidental mistypes or targeted attacks.
+- **Credentials:** do not make brute-force/password spraying easy.
+- **Auth service availability:** do not let millions of KDF operations exhaust CPU/RAM.
+- **Account state:** must not flip from ACTIVE to LOCKED due to an untrusted request without controls.
+- **Recovery:** attackers cannot use lockout to force a victim through a weaker recovery flow.
+- **Admin/support privileges:** staff cannot arbitrarily unlock accounts or drop MFA without audit.
 
-### Các kịch bản tấn công
+### Attack scenarios
 
-| Kịch bản | Mục tiêu | Rủi ro |
+| Scenario | Goal | Risk |
 |---|---|---|
-| Gửi password sai cho một nạn nhân | Kích hoạt lockout | DoS nhắm vào account |
-| Password spraying trên nhiều account | Tránh ngưỡng mỗi account | Không account nào vượt threshold nhưng nhiều người bị thử |
-| Credential stuffing phân tán | Tận dụng mật khẩu tái sử dụng | Đăng nhập trái phép nếu credential đúng |
-| Đánh vào endpoint login/reset | Làm quá tải KDF, DB, limiter | DoS toàn dịch vụ |
-| Gửi login cho account không tồn tại | Đo phản hồi và latency | Account enumeration |
-| Gây khóa admin rồi giả danh support | Tận dụng quy trình mở khóa | Social engineering và privilege escalation |
-| Tấn công shared rate limiter | Làm limiter lỗi hoặc tăng latency | Fail-open hoặc khóa nhầm diện rộng |
+| Sending wrong passwords for a victim | Trigger lockout | Targeted DoS against the account |
+| Password spraying across many accounts | Evade per-account thresholds | No single account crosses threshold, yet many are probed |
+| Distributed credential stuffing | Exploit password reuse | Unauthorized login if credentials match |
+| Hammering login/reset endpoints | Overload KDF, DB, limiter | Service-wide DoS |
+| Sending logins for non-existent accounts | Measure responses and latency | Account enumeration |
+| Locking an admin then impersonating support | Exploit unlock procedures | Social engineering and privilege escalation |
+| Attacking the shared rate limiter | Cause limiter errors or high latency | Fail-open or widespread false lockouts |
 
-**Lockout không được xem là bằng chứng account đã bị chiếm quyền.** Nó chỉ là một tín hiệu: có nhiều lần xác thực thất bại theo cách đếm của hệ thống. Nguyên nhân có thể là người dùng quên mật khẩu, thiết bị cũ, autofill sai, password manager lỗi hoặc tấn công.
+**Lockout must not be treated as proof of account compromise.** It is only a signal: there were many failed authentication attempts as counted by the system. The cause could be a forgotten password, an old device, wrong autofill, a buggy password manager, or an attack.
 
-## 3. Chọn loại lockout phù hợp
+## 3. Choosing the right lockout type
 
-Không phải mọi chính sách khóa đều giống nhau. Trước khi đặt threshold, cần xác định chính xác hệ thống sẽ khóa gì, trong bao lâu và ai có thể gỡ.
+Not all lock policies behave the same. Before setting a threshold, define exactly what the system locks, for how long, and who can lift it.
 
-| Kiểu chính sách | Hành vi | Ưu điểm | Nhược điểm |
+| Policy type | Behavior | Pros | Cons |
 |---|---|---|---|
-| **Hard lockout** | Khóa tới khi admin hoặc recovery mở | Chặn thử tiếp trên account | Dễ bị lợi dụng để DoS; tăng tải support |
-| **Temporary lockout** | Khóa trong thời gian hữu hạn | Tự phục hồi sau cooldown | Có thể gây gián đoạn; attacker có thể lặp lại |
-| **Progressive delay** | Tăng thời gian chờ theo số lần sai | Ít gây lockout tuyệt đối, giảm tốc độ thử | Phải kiểm soát retry và trạng thái phân tán |
-| **Risk-based step-up** | Yêu cầu MFA/challenge khi có tín hiệu rủi ro | Hạn chế khóa account vô cớ | Cần thiết kế challenge và recovery an toàn |
-| **Hybrid** | Kết hợp delay, limiter, challenge và khóa ngắn khi cần | Cân bằng bảo vệ và UX | Phức tạp hơn, cần quan sát và kiểm thử |
+| **Hard lockout** | Locked until admin or recovery unlocks | Stops further attempts on the account | Easy to abuse for DoS; increases support load |
+| **Temporary lockout** | Locked for a finite duration | Self-recovers after cooldown | Can disrupt access; attacker can repeat |
+| **Progressive delay** | Increases wait time by failure count | Less absolute lockout, slows attempt rate | Must control retries and distributed state |
+| **Risk-based step-up** | Requires MFA/challenge on risk signals | Avoids unwarranted account locks | Requires secure challenge and recovery design |
+| **Hybrid** | Combines delay, limiter, challenge, and short locks when needed | Balances protection and UX | More complex; needs observability and testing |
 
-Với nhiều ứng dụng, **temporary lockout ngắn hoặc progressive delay kết hợp rate limit và MFA** có thể ít gây DoS hơn hard lockout vô thời hạn. Nhưng không có một ngưỡng hay thời gian khóa phù hợp cho mọi sản phẩm. Cần căn cứ threat model, loại tài khoản, mức độ rủi ro, yêu cầu tuân thủ và dữ liệu vận hành.
+For many applications, **short temporary lockout or progressive delay combined with rate limits and MFA** poses less DoS risk than indefinite hard lockout. However, no single threshold or duration fits every product. Base it on your threat model, account types, risk level, compliance requirements, and operational data.
 
-### Lockout account khác khóa credential
+### Account lockout vs. credential lock
 
-Một account có thể có nhiều phương thức đăng nhập: password, passkey, SSO, recovery hoặc MFA. Nếu khóa toàn bộ account sau password sai, có thể vô tình chặn một phương thức an toàn khác. Cần xác định trạng thái áp dụng cho:
+An account can have multiple sign-in methods: password, passkey, SSO, recovery, or MFA. Locking the entire account after wrong passwords may unintentionally block another secure method. Define the scope applied to:
 
-- **Password credential:** giới hạn riêng số lần verify password.
-- **Account authentication:** trạng thái chung của account.
-- **MFA factor:** số lần nhập OTP/recovery code sai.
-- **Recovery challenge:** số lần thử token hoặc thông tin khôi phục.
-- **Admin/security hold:** khóa do quyết định bảo mật hoặc điều tra.
+- **Password credential:** separate limit on password verification attempts.
+- **Account authentication:** overall account status.
+- **MFA factor:** wrong OTP/recovery code attempts.
+- **Recovery challenge:** attempts on recovery tokens or information.
+- **Admin/security hold:** lock imposed by security decision or investigation.
 
-Không dùng chung một counter cho tất cả yếu tố nếu không có lý do rõ. Một kẻ tấn công không nên có thể làm mất khả năng dùng passkey chỉ bằng cách gửi password sai.
+Do not share one counter across all factors without a clear reason. An attacker should not be able to disable passkey sign-in simply by sending wrong passwords.
 
-## 4. Threshold, time window và lock duration
+## 4. Threshold, time window, and lock duration
 
-Một chính sách cần ít nhất ba khái niệm:
+A policy needs at least three concepts:
 
-1. **Failure threshold:** số lần thất bại được tính trước khi kích hoạt delay/lockout/challenge.
-2. **Observation window:** khoảng thời gian dùng để đếm thất bại.
-3. **Lock duration/cooldown:** thời gian hạn chế xác thực sau khi vượt ngưỡng.
+1. **Failure threshold:** number of counted failures before triggering delay/lockout/challenge.
+2. **Observation window:** time period used to count failures.
+3. **Lock duration/cooldown:** restriction period after exceeding the threshold.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 failure_threshold = 5
@@ -113,35 +113,35 @@ observation_window = 10 minutes
 temporary_lock_duration = 5 minutes
 ~~~
 
-Các số này **chỉ để minh họa cách mô tả policy**, không phải khuyến nghị mặc định. Nếu một account có 5 lần sai trong 10 phút, hệ thống có thể chuyển sang cooldown hoặc step-up challenge theo policy.
+These numbers **only illustrate how to express a policy**, not a default recommendation. If an account has 5 failures in 10 minutes, the system can transition to cooldown or a step-up challenge per policy.
 
-### Sliding window và fixed window
+### Sliding window vs. fixed window
 
-| Cách đếm | Mô tả | Điểm cần chú ý |
+| Counting method | Description | Watch-outs |
 |---|---|---|
-| **Fixed window** | Đếm theo các ô thời gian cố định | Có thể thử nhiều lần sát ranh giới hai window |
-| **Sliding window** | Chỉ tính sự kiện trong khoảng thời gian trượt | Chính xác hơn nhưng cần lưu/ước lượng timestamp |
-| **Token bucket** | Tích lũy token, mỗi request tiêu thụ token | Phù hợp rate limiting, không tự đồng nghĩa account lockout |
-| **Exponential backoff** | Tăng delay theo số lần thất bại | Cần cap thời gian và quy tắc reset |
+| **Fixed window** | Counts in fixed time buckets | Burst attempts possible near the boundary between two windows |
+| **Sliding window** | Counts only events within a rolling window | More accurate, but requires storing/approximating timestamps |
+| **Token bucket** | Accumulates tokens; each request consumes a token | Suits rate limiting; not automatically equivalent to account lockout |
+| **Exponential backoff** | Increases delay with failure count | Needs a cap and reset rules |
 
-Fixed window dễ triển khai nhưng có thể có hiệu ứng ranh giới: nếu window 10 phút reset đúng lúc, attacker có thể gửi một nhóm request cuối window và nhóm khác ngay đầu window. Sliding window hoặc thuật toán limiter phù hợp có thể giảm hiệu ứng này.
+Fixed windows are easy to implement but suffer from boundary effects: when a 10-minute window resets, an attacker can send one batch at the end of the window and another immediately at the start of the next. Sliding windows or appropriate limiter algorithms reduce this effect.
 
-### Đếm những gì?
+### What gets counted?
 
-Policy nên quy định rõ:
+The policy should specify clearly:
 
-- Sai password có tăng counter không? **Có**, thường là sự kiện chính.
-- Sai username/account không tồn tại có được xử lý với chi phí và phản hồi tương đương không? Cần chống enumeration.
-- MFA sai có dùng counter riêng không? **Nên tách theo factor/challenge**.
-- Request bị rate limit trước khi chạy KDF có tăng password failure counter không? Thường không nên coi là một lần verify password sai; ghi nhận limiter event riêng.
-- Timeout mạng, DB lỗi hoặc KMS không khả dụng có tăng counter không? **Không nên tự động coi là password sai**, vì người dùng có thể không hề được xác minh.
-- Account disabled/locked có tăng counter login sai không? Cần quy tắc rõ, tránh cho attacker tạo metric giả hoặc kéo dài lockout vô hạn.
+- Does a wrong password increment the counter? **Yes**, typically the primary event.
+- Are wrong usernames/non-existent accounts handled with comparable cost and response? Anti-enumeration is required.
+- Does wrong MFA use a separate counter? **Should be separated per factor/challenge**.
+- Should a request rate-limited before running the KDF increment the password failure counter? Usually it should not count as a failed password verify; log a separate limiter event.
+- Do network timeouts, DB errors, or KMS unavailability increment the counter? **Should not automatically count as a wrong password**, as the user may never have been verified.
+- Do disabled/locked accounts increment the failed login counter? Clear rules are needed to prevent attackers from generating fake metrics or extending lockouts indefinitely.
 
-Không cộng mọi HTTP 401/429/5xx vào một counter. Phải phân biệt **password mismatch**, **MFA mismatch**, **rate-limit rejection**, **service error** và **policy denial**.
+Do not lump every HTTP 401/429/5xx into one counter. Distinguish **password mismatch**, **MFA mismatch**, **rate-limit rejection**, **service error**, and **policy denial**.
 
-## 5. Progressive delay và exponential backoff
+## 5. Progressive delay and exponential backoff
 
-Thay vì khóa cứng ngay sau một số lần sai, hệ thống có thể tăng thời gian chờ:
+Instead of hard locking immediately after a few failures, the system can increase wait time:
 
 ~~~text
 failure 1-2: no extra delay (still subject to normal rate limit)
@@ -153,87 +153,87 @@ failure 6:   8 seconds
 cap:         15 minutes
 ~~~
 
-Đây là ví dụ mô tả cơ chế, không phải policy mặc định. Một hàm khái niệm:
+This illustrates the mechanism, not a default policy. A conceptual function:
 
 \[
 d(n)=\min(d_{\max},d_0 \times 2^{\max(0,n-n_0)})
 \]
 
-Trong đó:
+Where:
 
-- `n` là số lần xác thực sai liên tiếp hoặc số mức đã vượt.
-- `d_0` là delay ban đầu.
-- `n_0` là ngưỡng bắt đầu tăng delay.
-- `d_{\max}` là giới hạn tối đa để tránh thời gian chờ tăng vô hạn.
+- `n` is the number of consecutive failed attempts or exceeded steps.
+- `d_0` is the initial delay.
+- `n_0` is the threshold to begin increasing delay.
+- `d_{\max}` is the maximum cap so wait times do not grow unboundedly.
 
-### Các điều cần kiểm soát
+### Controls needed
 
-- **Cap delay:** không để một lỗi cũ khiến account bị chờ hàng ngày hoặc hàng tháng.
-- **Reset policy:** xác định khi nào counter/delay giảm hoặc xóa sau xác thực thành công.
-- **Attacker-triggered delay:** nếu delay áp dụng toàn account, attacker vẫn có thể làm chậm nạn nhân. Cần kết hợp tín hiệu khác.
-- **Concurrent requests:** hai node cùng đọc counter có thể tính delay sai nếu cập nhật không nguyên tử.
-- **Retry storm:** client tự động retry liên tục có thể làm tăng tải; trả hướng dẫn thử lại an toàn khi có thể mà không lộ thông tin account.
-- **Timing:** delay không nên tạo khác biệt rõ giúp attacker dò account tồn tại.
+- **Cap delay:** do not let old failures leave an account waiting for days or months.
+- **Reset policy:** define when counters/delays decay or clear after successful authentication.
+- **Attacker-triggered delay:** if delays apply account-wide, an attacker can still slow down the victim. Combine with other signals.
+- **Concurrent requests:** two nodes reading the same counter can miscalculate delays if updates are non-atomic.
+- **Retry storm:** clients retrying continuously can increase load; return safe retry guidance where possible without leaking account info.
+- **Timing:** delays must not create obvious differences enabling attackers to probe account existence.
 
-**Progressive delay không phải hàm chờ đồng bộ trong request handler để bảo vệ hệ thống.** Giữ worker/connection mở trong thời gian chờ có thể làm cạn tài nguyên. Tốt hơn là ghi thời điểm được thử lại và từ chối sớm hoặc yêu cầu thử lại sau, theo thiết kế.
+**Progressive delay does not mean blocking synchronously inside a request handler to protect the system.** Holding workers/connections open during the wait can exhaust resources. It is better to record the next allowed timestamp and reject early or ask the client to retry later, per design.
 
-## 6. Không để attacker dễ khóa nạn nhân
+## 6. Do not let attackers easily lock out victims
 
-Đây là yêu cầu thiết kế quan trọng nhất của account lockout.
+This is the most critical design requirement for account lockout.
 
-### 6.1. Hạn chế hard lockout do password sai đơn thuần
+### 6.1. Limit hard lockouts from wrong passwords alone
 
-Nếu policy cho phép bất kỳ request nào khóa account trong thời gian dài, attacker chỉ cần biết identifier. Có thể:
+If policy allows any unauthenticated request to lock an account for a long time, an attacker only needs the identifier. You can:
 
-- Ưu tiên **progressive delay hoặc step-up** trước khi hard lock.
-- Dùng lockout ngắn, có cap và tự phục hồi.
-- Áp dụng threshold khác nhau theo mức rủi ro/tài khoản, nhưng không tiết lộ tier ra ngoài.
-- Dùng thêm tín hiệu nguồn, device và hành vi, không chỉ account identifier.
-- Có recovery cho người dùng hợp lệ nhưng không cho phép attacker dễ bypass bằng email/SMS yếu.
+- Prefer **progressive delay or step-up** before a hard lock.
+- Use short, capped, self-recovering lockouts.
+- Apply different thresholds by risk/account tier without exposing tiers externally.
+- Incorporate source, device, and behavioral signals rather than account identifier alone.
+- Provide recovery for legitimate users without letting attackers easily bypass via weak email/SMS.
 
-### 6.2. Không dựa vào IP duy nhất
+### 6.2. Do not rely solely on IP
 
-IP có thể thay đổi, chia sẻ qua NAT/VPN/proxy hoặc được phân tán qua botnet. Một IP limit quá chặt có thể khóa nhầm nhiều người dùng hợp lệ cùng mạng; một IP limit quá rộng không ngăn credential stuffing.
+IPs can change, be shared via NAT/VPN/proxy, or be distributed across a botnet. Too tight an IP limit can lock many legitimate users on the same network; too loose an IP limit will not stop credential stuffing.
 
-### 6.3. Dùng challenge/step-up đúng cách
+### 6.3. Use challenges/step-up properly
 
-Khi có rủi ro, hệ thống có thể yêu cầu MFA/passkey hoặc một challenge bổ sung. Challenge phải:
+When risk is present, the system can require MFA/passkey or an additional challenge. The challenge must:
 
-- Gắn với account, purpose, phiên/attempt và TTL.
-- Có single-use/replay protection phù hợp.
-- Có rate limit riêng.
-- Không biến recovery yếu thành đường vòng bỏ qua password/MFA.
-- Không tiết lộ account tồn tại qua phản hồi khác biệt.
+- Be bound to account, purpose, session/attempt, and TTL.
+- Have appropriate single-use/replay protection.
+- Have its own rate limit.
+- Not turn weak recovery into a bypass around password/MFA.
+- Not disclose account existence through differing responses.
 
-### 6.4. Recovery không được trở thành lối bypass
+### 6.4. Recovery must not become a bypass path
 
-Nếu account bị khóa, đừng tự động mở bằng một link reset có TTL dài, token đoán được hoặc quy trình support chỉ hỏi thông tin cá nhân công khai. Recovery phải có **bằng chứng quyền kiểm soát đủ mạnh**, rate limit và audit.
+If an account is locked, do not unlock it automatically with a long-TTL reset link, a predictable token, or support flows that only ask for public personal data. Recovery must require **sufficiently strong proof of control**, rate limits, and auditing.
 
-### 6.5. Thông báo cho người dùng nhưng không tiết lộ cho attacker
+### 6.5. Notify users without disclosing to attackers
 
-Thông báo bảo mật có thể gửi qua kênh đã xác minh, ví dụ email/ứng dụng đã đăng ký. Nội dung nên nói có hoạt động đăng nhập bất thường hoặc tài khoản cần bước xác minh; tránh gửi password, OTP, reset token hoặc chi tiết cho phép attacker xác định threshold chính xác.
+Security notifications can be sent over a verified channel, such as a registered email/app. The message should state there was unusual login activity or the account needs verification; avoid sending passwords, OTPs, reset tokens, or details that let attackers determine exact thresholds.
 
-## 7. Kết hợp account lockout với rate limiting đa chiều
+## 7. Combining account lockout with multi-dimensional rate limiting
 
-Một hệ thống vững hơn dùng nhiều giới hạn với phạm vi khác nhau:
+A more resilient system uses multiple limits with distinct scopes:
 
-| Dimension | Ví dụ key | Mục tiêu |
+| Dimension | Example key | Goal |
 |---|---|---|
-| Account | HMAC(normalized account identifier) | Giảm thử lặp lại trên cùng account |
-| Source IP/network | IP prefix hoặc network identity theo policy | Giảm burst từ một nguồn |
-| Device/session | Device token hoặc client context đã được đánh giá | Phát hiện client lặp lại |
-| Tenant/organization | Tenant ID | Ngăn một tenant bị tấn công làm ảnh hưởng toàn cụm |
-| Global route | Login endpoint/service | Bảo vệ tổng capacity |
-| KDF capacity | Semaphore/worker pool | Giới hạn CPU/RAM cho verify/hash |
-| MFA/recovery challenge | Challenge ID/account/factor | Ngăn brute-force OTP và reset token |
+| Account | HMAC(normalized account identifier) | Reduce repeated attempts on the same account |
+| Source IP/network | IP prefix or network identity per policy | Reduce bursts from one source |
+| Device/session | Evaluated device token or client context | Detect repeated clients |
+| Tenant/organization | Tenant ID | Prevent one attacked tenant from impacting the whole cluster |
+| Global route | Login endpoint/service | Protect overall capacity |
+| KDF capacity | Semaphore/worker pool | Bound CPU/RAM for verify/hash |
+| MFA/recovery challenge | Challenge ID/account/factor | Prevent brute-forcing OTPs and reset tokens |
 
-**Không nên dùng raw email/username làm Redis key công khai** nếu không cần. Có thể tạo key nội bộ bằng HMAC với secret được quản lý riêng, trên identifier đã canonicalize theo đúng chính sách định danh. HMAC key không phải password pepper và phải có kế hoạch rotation.
+**Do not use raw email/username as an exposed Redis key** unnecessarily. An internal key can be derived via HMAC with a separately managed secret over an identifier canonicalized per identity policy. The HMAC key is not a password pepper and must have a rotation plan.
 
-### Ví dụ minh họa tấn công phân tán
+### Illustrative distributed attack
 
-Nếu mỗi node cho phép 10 request/phút theo account trong bộ nhớ riêng và có 20 node, attacker có thể phân tán request để vượt giới hạn tổng dự kiến. Con số thực tế phụ thuộc routing và policy, nhưng bài học là **local counter không phải global counter**.
+If each node allows 10 requests/minute per account in local memory and there are 20 nodes, an attacker can spread requests to exceed the intended total limit. Exact numbers depend on routing and policy, but the lesson is that **local counters are not global counters**.
 
-### Các lớp giới hạn
+### Layers of limiting
 
 ~~~mermaid
 flowchart TD
@@ -243,81 +243,81 @@ flowchart TD
     D --> E["Per-node KDF admission control"]
     E --> F["Read credential + validate hash metadata"]
     F --> G["Password KDF verify"]
-    G --> H{"Password đúng?"}
-    H -->|Không| I["Atomic failure state update"]
-    H -->|Có| J["MFA / risk / account-state checks"]
-    J --> K{"Đủ điều kiện?"}
-    K -->|Không| L["Restricted challenge / deny"]
-    K -->|Có| M["Issue session with current security state"]
+    G --> H{"Password correct?"}
+    H -->|No| I["Atomic failure state update"]
+    H -->|Yes| J["MFA / risk / account-state checks"]
+    J --> K{"Eligible?"}
+    K -->|No| L["Restricted challenge / deny"]
+    K -->|Yes| M["Issue session with current security state"]
 ~~~
 
-Limiter phải chạy **trước KDF đắt** nếu có thể. Nhưng không nên trả lời quá sớm theo cách làm lộ account existence; với account không tồn tại, có thể dùng đường xử lý giả phù hợp và giới hạn tài nguyên để giảm khác biệt. Dummy KDF cũng phải có quota, không được biến thành DoS vector.
+Limiters should run **before expensive KDFs** whenever possible. However, do not return early in ways that leak account existence; for non-existent accounts, use an appropriate dummy path with bounded resources to minimize differences. Dummy KDFs must also have quotas and never become a DoS vector.
 
-## 8. Password KDF làm lockout và capacity quan trọng hơn
+## 8. Password KDFs make lockout and capacity even more important
 
-Password KDF được thiết kế tốn thời gian/tài nguyên cho mỗi phép thử. Argon2id và scrypt còn dùng bộ nhớ đáng kể. Đây là lợi ích trước dò đoán offline, nhưng endpoint login phải kiểm soát số phép KDF đồng thời.
+Password KDFs are designed to consume time/resources per attempt. Argon2id and scrypt also consume significant memory. This helps against offline guessing, but login endpoints must cap concurrent KDF operations.
 
-Giả sử một cấu hình Argon2id dùng khoảng **64 MiB** memory cost cho mỗi phép verify và một node cho phép 8 phép đồng thời:
+Suppose an Argon2id configuration uses about **64 MiB** of memory cost per verify and a node allows 8 concurrent operations:
 
 \[
 M_{\mathrm{KDF}} \approx 64\ \mathrm{MiB} \times 8 = 512\ \mathrm{MiB}
 \]
 
-Đây là ước lượng vùng làm việc cấu hình, chưa gồm heap/runtime, native overhead, HTTP buffers và hệ điều hành. Nếu 10 node đều chạy đủ tải, tổng vùng làm việc có thể khoảng 5 GiB, nhưng **một node vẫn có thể OOM trước khi toàn cụm hết RAM**.
+This estimates only the configured working set, excluding heap/runtime, native overhead, HTTP buffers, and OS memory. If 10 nodes run at full load, the total working set is roughly 5 GiB, yet **a single node can still OOM before the cluster runs out of RAM**.
 
-### Thứ tự xử lý login nên rõ
+### Keep login processing order clear
 
-1. Kiểm tra TLS, kích thước request, kiểu dữ liệu và rate limit rẻ.
-2. Kiểm tra shared limiter/account risk state.
-3. Xin suất KDF từ semaphore/worker pool hữu hạn.
-4. Đọc credential theo nguồn có thẩm quyền hoặc consistency phù hợp.
-5. Validate thuật toán/cost/salt metadata trước khi chạy.
-6. Thực hiện verify bằng thư viện password KDF.
-7. Cập nhật failure state nguyên tử nếu mismatch.
-8. Nếu đúng, kiểm tra MFA/account state/session epoch trước cấp quyền.
+1. Check TLS, request size, data types, and cheap rate limits.
+2. Check shared limiter/account risk state.
+3. Acquire a KDF permit from a bounded semaphore/worker pool.
+4. Read the credential from an authoritative source or with appropriate consistency.
+5. Validate algorithm/cost/salt metadata before execution.
+6. Execute verification via the password KDF library.
+7. Atomically update failure state on mismatch.
+8. If matched, check MFA/account state/session epoch before granting access.
 
-Không để hàng đợi vô hạn chứa request body và plaintext password. Khi quá tải, từ chối hoặc trì hoãn request theo policy thay vì giữ bí mật trong RAM lâu hơn.
+Do not maintain unbounded queues holding request bodies and plaintext passwords. Under overload, reject or delay requests per policy instead of keeping secrets in RAM longer.
 
-### Không được hạ work factor để né lockout/DoS
+### Never lower work factors to dodge lockout/DoS
 
-- Không tự chuyển Argon2id sang SHA-256 trực tiếp khi tải tăng.
-- Không tạo hash mới với cost thấp hơn trên một số node.
-- Không bỏ KDF verify để “giữ uptime”.
-- Không cho client chọn cost.
-- Không để metadata KDF trong record bị sửa điều khiển memory allocation không giới hạn.
+- Do not automatically switch from Argon2id to raw SHA-256 under high load.
+- Do not create new hashes with lower cost on some nodes.
+- Do not skip KDF verification to “preserve uptime”.
+- Do not let clients choose the cost.
+- Do not let tampered KDF metadata in records drive unbounded memory allocation.
 
-**Rate limit và admission control bảo vệ dịch vụ online; KDF cost bảo vệ hash offline.** Cần giữ cả hai mục tiêu.
+**Rate limits and admission control protect the online service; KDF cost protects hashes offline.** Both objectives must be maintained.
 
-## 9. Đếm thất bại đúng cách
+## 9. Counting failures correctly
 
-Một failure counter có thể được cập nhật từ nhiều node. Nếu triển khai không nguyên tử, các request đồng thời có thể làm mất hoặc đếm sai sự kiện.
+A failure counter can be updated from multiple nodes. If implemented non-atomically, concurrent requests can lose or miscount events.
 
-Ví dụ lỗi:
+Bug example:
 
 ~~~text
-Counter hiện tại = 4, threshold = 5
+Current counter = 4, threshold = 5
 
-Node A đọc 4
-Node B đọc 4
-Node A ghi 5
-Node B ghi 5
+Node A reads 4
+Node B reads 4
+Node A writes 5
+Node B writes 5
 
-Hai lần sai nhưng counter chỉ tăng một lần.
+Two failures, yet the counter only increments once.
 ~~~
 
-Đây là **lost update**. Nếu trạng thái khóa được tính từ counter, attacker có thể khai thác concurrency để vượt threshold.
+This is a **lost update**. If lock status is derived from the counter, an attacker can exploit concurrency to bypass the threshold.
 
-### Atomic increment và window
+### Atomic increment and window
 
-Có thể dùng:
+Options include:
 
-- Redis Lua script/atomic command với TTL và policy rõ.
-- Database transaction với row lock hoặc atomic update.
-- Một dịch vụ limiter chuyên dụng có semantics được kiểm thử.
+- Redis Lua script/atomic commands with explicit TTL and policy.
+- Database transaction with row locks or atomic updates.
+- A dedicated limiter service with tested semantics.
 
-Không tách lệnh tăng counter và đặt TTL thành hai thao tác không bảo vệ nếu crash giữa chừng có thể để counter không hết hạn. Dùng script/transaction đảm bảo increment và TTL được thiết lập theo logic nguyên tử.
+Do not split incrementing the counter and setting its TTL into two unprotected operations where a crash in between could leave the counter never expiring. Use a script/transaction ensuring increment and TTL are applied atomically.
 
-### Mã giả cập nhật trạng thái
+### State update pseudocode
 
 ~~~text
 function recordPasswordFailure(accountKey, now):
@@ -340,129 +340,129 @@ function recordPasswordFailure(accountKey, now):
         return publicDecisionWithoutAccountDetails(state)
 ~~~
 
-Đây là mã giả; implementation phải xử lý atomicity, clock source, TTL, key rotation và concurrency. Hàm quyết định phản hồi công khai không nên trả ra threshold/counter hoặc tiết lộ account tồn tại.
+This is pseudocode; the implementation must handle atomicity, clock source, TTL, key rotation, and concurrency. The public response decision function should not return thresholds/counters or disclose account existence.
 
-### Khi nào reset counter?
+### When should counters reset?
 
-Không có một quy tắc duy nhất. Các lựa chọn:
+There is no single rule. Options:
 
-- Xóa counter sau đăng nhập password thành công.
-- Giảm dần theo thời gian thay vì xóa ngay.
-- Giữ một tín hiệu rủi ro trong thời gian dài hơn, nhưng tách khỏi counter lockout đang ảnh hưởng UX.
-- Giữ audit event riêng ngay cả khi counter được reset.
+- Clear the counter after a successful password login.
+- Decay gradually over time rather than clearing immediately.
+- Retain a longer-lived risk signal, separated from the UX-facing lockout counter.
+- Keep separate audit events even after the counter resets.
 
-**Đăng nhập thành công không nhất thiết xóa mọi bằng chứng rủi ro.** Nếu một tài khoản vừa có nhiều lần thử bất thường rồi đăng nhập đúng, có thể cần MFA, thông báo hoặc theo dõi tăng cường.
+**A successful login does not necessarily erase all risk evidence.** If an account had many unusual attempts and then logged in correctly, it may warrant MFA, notification, or heightened monitoring.
 
-## 10. Account không tồn tại và chống enumeration
+## 10. Non-existent accounts and anti-enumeration
 
-Nếu endpoint phản hồi:
+If an endpoint responds:
 
 ~~~text
-Account tồn tại, password sai: "Tài khoản đã bị khóa."
-Account không tồn tại:         "Không tìm thấy người dùng."
+Account exists, wrong password: "Account has been locked."
+Account does not exist:         "User not found."
 ~~~
 
-attacker có thể liệt kê tài khoản. Khác biệt về status code, body, kích thước response, header hoặc thời gian xử lý cũng có thể làm lộ thông tin.
+attackers can enumerate accounts. Differences in status code, body, response size, headers, or processing time can also leak information.
 
-### Phản hồi công khai
+### Public response
 
-Nên dùng thông điệp trung tính, ví dụ:
+Use neutral messaging, for example:
 
-> Không thể đăng nhập bằng thông tin đã cung cấp. Hãy kiểm tra lại hoặc sử dụng quy trình khôi phục tài khoản.
+> Unable to sign in with the credentials provided. Please check your details or use the account recovery process.
 
-Với trạng thái có rủi ro cao, có thể yêu cầu step-up mà không nêu cụ thể account có bị khóa hay không. Thông báo chi tiết có thể gửi qua **kênh đã xác minh** của người dùng.
+For high-risk states, step-up can be requested without stating specifically whether the account is locked. Detailed notices can be sent via the user's **verified channel**.
 
-### Dummy state cho account không tồn tại
+### Dummy state for non-existent accounts
 
-Một hệ thống có thể duy trì state giả hoặc dùng đường xử lý tương tự cho định danh không tồn tại để giảm timing enumeration. Nhưng:
+A system may maintain dummy state or use a similar processing path for non-existent identifiers to reduce timing enumeration. However:
 
-- Không cần lưu một hàng account giả lâu dài trong database.
-- Dummy KDF phải nằm trong global/per-node capacity budget.
-- Không tạo counter giả không giới hạn cho mọi chuỗi identifier do attacker gửi.
-- Không trả ra counter, threshold hoặc thời gian khóa chính xác.
-- Đừng cố làm mọi request có latency giống hệt tuyệt đối bằng cách chờ đồng bộ dài; điều đó có thể tạo DoS.
+- Do not persist a permanent fake account row in the database.
+- Dummy KDF work must stay within global/per-node capacity budgets.
+- Do not create unbounded dummy counters for every string an attacker sends.
+- Do not return exact counters, thresholds, or lock durations.
+- Do not try to make every request have identical latency via long synchronous waits; that can create DoS.
 
-Chống enumeration cần phối hợp **response design, timing, rate limit và monitoring**, không chỉ một câu thông báo chung.
+Anti-enumeration requires coordinating **response design, timing, rate limits, and monitoring**, not just one generic message.
 
-## 11. Tách password failure khỏi MFA và recovery failure
+## 11. Separating password failures from MFA and recovery failures
 
-Password, OTP, recovery code, passkey và reset token có entropy/đặc tính khác nhau. Dùng chung một counter có thể khiến chính sách khó hiểu hoặc dễ bị DoS.
+Passwords, OTPs, recovery codes, passkeys, and reset tokens have different entropies and characteristics. Sharing one counter makes policies confusing or easily DoSable.
 
-| Sự kiện | Counter/state nên theo dõi | Ghi chú |
+| Event | Counter/state to track | Notes |
 |---|---|---|
-| Password sai | Password failure state theo account | KDF đã chạy và mismatch |
-| Password đúng | Success event, có thể giảm/reset counter theo policy | Chưa đủ nếu MFA bắt buộc |
-| TOTP sai | MFA challenge attempt state | Gắn với challenge/factor, TTL ngắn |
-| Recovery code sai | Recovery attempt state | Rate limit rất chặt, không lộ code |
-| Reset token sai/hết hạn | Reset challenge state | Không tăng password failure counter |
-| Request bị limiter từ chối | Rate-limit event | Không coi là password mismatch |
-| DB/KMS timeout | Infrastructure failure | Không coi là người dùng nhập sai |
-| MFA provider lỗi | Dependency failure | Không bypass MFA, không đổ lỗi người dùng |
+| Wrong password | Per-account password failure state | KDF ran and mismatched |
+| Correct password | Success event, may decay/reset counter per policy | Insufficient if MFA is required |
+| Wrong TOTP | MFA challenge attempt state | Bound to challenge/factor, short TTL |
+| Wrong recovery code | Recovery attempt state | Very strict rate limit, never leak codes |
+| Wrong/expired reset token | Reset challenge state | Do not increment password failure counter |
+| Request rejected by limiter | Rate-limit event | Do not treat as password mismatch |
+| DB/KMS timeout | Infrastructure failure | Do not count as user mistyping |
+| MFA provider error | Dependency failure | Do not bypass MFA, do not blame the user |
 
-### Không khóa toàn bộ account chỉ vì một OTP sai
+### Do not lock the entire account over a single wrong OTP
 
-Nếu OTP có một số lượng mã có thể đoán trong cửa sổ ngắn, cần limiter riêng và chống replay. Nhưng một OTP sai không nên mặc nhiên làm password credential bị khóa dài hạn nếu người dùng còn đường xác thực khác và threat model không yêu cầu.
+If an OTP has a guessable code space within a short window, a separate limiter and replay protection are required. However, a wrong OTP should not by default lock the password credential long-term if the user has other authentication methods and the threat model does not require it.
 
-Tương tự, không để người biết username gửi nhiều reset token sai để khóa password login. Các luồng cần **tách state và có rate limit phù hợp**.
+Similarly, do not let someone who knows a username submit invalid reset tokens to lock password login. Flows need **separate state and appropriate rate limits**.
 
-## 12. Khi đăng nhập thành công, xử lý counter thế nào?
+## 12. Handling counters on successful login
 
-Một số chính sách:
+Several policies exist:
 
-### Reset ngay
+### Immediate reset
 
-Sau khi password và MFA thành công, xóa failure counter hiện hành. Đơn giản và dễ hiểu, nhưng có thể mất tín hiệu nếu attacker liên tục thử rồi có một lần đăng nhập hợp lệ.
+After password and MFA succeed, clear the current failure counter. Simple and clear, though it can lose signal if an attacker keeps trying and then a legitimate login occurs.
 
-### Giảm dần
+### Gradual decay
 
-Giảm counter hoặc để hết hạn theo thời gian. Có thể giữ tín hiệu rủi ro lâu hơn, nhưng cần tránh account bị delay quá dài do lịch sử xa.
+Decrement or expire the counter over time. Preserves risk signals longer, though care is needed so accounts do not remain delayed too long due to distant history.
 
-### Tách counter khỏi risk history
+### Separate counters from risk history
 
-Đây thường là cách phân tách rõ:
+This is usually the cleanest separation:
 
-- **Lockout counter:** state ngắn hạn quyết định delay/temporary restriction.
-- **Security event history:** audit các lần thất bại đáng chú ý theo retention.
-- **Risk score:** tín hiệu tổng hợp cho step-up/alert, không trực tiếp là nguồn duy nhất để khóa.
+- **Lockout counter:** short-lived state deciding delays/temporary restrictions.
+- **Security event history:** audit log of notable failures per retention policy.
+- **Risk score:** aggregated signal for step-up/alerts, not the sole direct trigger for locking.
 
-Không giữ raw password hoặc password hash trong event history. Lưu loại sự kiện, timestamp, account pseudonymous key, source metadata theo chính sách và kết quả xử lý.
+Do not store raw passwords or password hashes in event history. Store event type, timestamp, pseudonymous account key, source metadata per policy, and outcome.
 
-## 13. Recovery và mở khóa an toàn
+## 13. Secure recovery and unlocking
 
-Một cơ chế lockout hữu ích phải có cách khôi phục cho người dùng hợp lệ. Nhưng mở khóa không được trở thành đường tắt bỏ qua xác thực.
+A useful lockout mechanism must offer recovery for legitimate users. Yet unlocking must never become a shortcut bypassing authentication.
 
-### Các lựa chọn recovery
+### Recovery options
 
-- Chờ temporary lockout hết hạn.
-- Xác minh bằng MFA/passkey đã đăng ký.
-- Thực hiện password reset qua token đủ entropy, TTL, single-use.
-- Dùng recovery code được cấp trước và có cơ chế chống replay.
-- Với account đặc quyền, yêu cầu quy trình support/admin có phê duyệt và audit.
+- Wait for temporary lockout to expire.
+- Verify with an enrolled MFA/passkey.
+- Perform a password reset via a high-entropy, TTL-bounded, single-use token.
+- Use a pre-issued recovery code with replay protection.
+- For privileged accounts, require an approved and audited support/admin workflow.
 
-### Những điều không nên làm
+### What not to do
 
-- Mở khóa chỉ bằng cách trả lời thông tin cá nhân dễ tìm.
-- Cho support đọc hoặc yêu cầu người dùng gửi password/OTP qua ticket.
-- Gửi reset token raw vào log hoặc kênh chat.
-- Cho phép reset password nhưng giữ mọi refresh token nghi bị lộ mà không đánh giá.
-- Tự động bỏ MFA khi account bị lockout.
-- Đặt thời hạn recovery quá dài mà không có rate limit.
+- Unlock simply by answering easily found personal information.
+- Let support read or ask users to send passwords/OTPs in tickets.
+- Send raw reset tokens to logs or chat channels.
+- Allow password reset while leaving potentially compromised refresh tokens active without review.
+- Automatically remove MFA when an account is locked.
+- Set overly long recovery lifetimes without rate limits.
 
-### Mở khóa bởi admin/support
+### Admin/support unlocking
 
-Nếu tổ chức cho phép nhân viên mở khóa:
+If the organization allows staff to unlock accounts:
 
-1. Phân quyền theo vai trò và scope; không phải mọi support agent đều mở khóa admin.
-2. Ghi audit ai yêu cầu, ai duyệt, account nào và lý do.
-3. Với tài khoản nhạy cảm, dùng dual control hoặc phê duyệt bổ sung.
-4. Không cho phép thao tác này tắt MFA, xóa security event hoặc thay recovery channel trong cùng một bước không kiểm soát.
-5. Thông báo qua kênh tin cậy khi có hành động quản trị bất thường.
+1. Enforce role- and scope-based permissions; not every support agent should unlock admins.
+2. Audit who requested, who approved, which account, and why.
+3. For sensitive accounts, use dual control or additional approval.
+4. Do not allow this action to disable MFA, delete security events, or change recovery channels in the same uncontrolled step.
+5. Notify via a trusted channel when unusual administrative actions occur.
 
-## 14. Account lockout trong hệ thống phân tán
+## 14. Account lockout in distributed systems
 
-Nếu mỗi node chỉ giữ counter trong RAM, attacker có thể luân phiên request qua load balancer để vượt ngưỡng. Ngược lại, nếu mỗi node nhận một phần counter nhưng TTL hoặc clock khác nhau, account có thể bị khóa không nhất quán.
+If each node keeps counters only in RAM, an attacker can alternate requests through the load balancer to bypass the threshold. Conversely, if nodes see partial counters or differing TTLs/clocks, accounts can be locked inconsistently.
 
-### Mô hình trạng thái chia sẻ
+### Shared state model
 
 ~~~text
 Auth node A ----+
@@ -475,66 +475,66 @@ Auth node C ----+
                         +-- TTL / policy version
 ~~~
 
-Shared store cần có:
+The shared store needs:
 
 - **Atomic increment/compare/update**.
-- TTL và expiration semantics rõ.
-- Chống key collision và identifier normalization sai.
-- Phân quyền network/service account tối thiểu.
-- Giới hạn cardinality để attacker không tạo hàng triệu key rác.
-- Backup/retention phù hợp, không lưu dữ liệu nhạy cảm không cần thiết.
-- Kịch bản khi shared store chậm hoặc mất kết nối.
+- Clear TTL and expiration semantics.
+- Protection against key collisions and inconsistent identifier normalization.
+- Least-privilege network/service-account access.
+- Cardinality bounds so attackers cannot create millions of junk keys.
+- Appropriate backup/retention without storing unnecessary sensitive data.
+- Failure plans when the shared store is slow or unreachable.
 
 ### Local + global controls
 
-Một kiến trúc thường dùng:
+A common architecture:
 
-- **Local KDF semaphore:** bảo vệ RAM/CPU từng node.
-- **Shared account limiter:** chống thử lặp lại trên account qua nhiều node.
-- **Edge/source limiter:** giảm burst theo nguồn.
-- **Global route/tenant budget:** bảo vệ toàn dịch vụ.
+- **Local KDF semaphore:** protects per-node RAM/CPU.
+- **Shared account limiter:** prevents repeated per-account attempts across nodes.
+- **Edge/source limiter:** dampens bursts by origin.
+- **Global route/tenant budget:** protects overall service.
 
-Không dựa vào sticky session như cơ chế chính. Node có thể restart, scale down, failover hoặc request có thể được định tuyến lại.
+Do not rely on sticky sessions as the primary control. Nodes can restart, scale down, fail over, or requests may be rerouted.
 
-### Khi shared limiter không khả dụng
+### When the shared limiter is unavailable
 
-Chính sách fail-open có thể làm brute-force tăng đột biến; fail-closed có thể khiến login của cả hệ thống ngừng hoạt động. Cần thiết kế degraded mode trước:
+A fail-open policy can cause brute-force spikes; fail-closed can take down login across the entire system. Design degraded mode in advance:
 
-- Hạ quota local tạm thời trong phạm vi được phê duyệt.
-- Giữ KDF concurrency chặt.
-- Ưu tiên chức năng recovery/MFA theo mức rủi ro.
-- Từ chối hoặc trì hoãn request mới khi không thể áp dụng kiểm soát bắt buộc.
-- Phát cảnh báo vận hành và đo thời gian lỗi.
+- Temporarily lower local quotas within an approved range.
+- Keep KDF concurrency tight.
+- Prioritize recovery/MFA functions by risk level.
+- Reject or delay new requests when mandatory controls cannot be enforced.
+- Emit operational alerts and measure outage duration.
 
-Không tự động bỏ toàn bộ rate limit hoặc khóa mọi account khi shared limiter timeout. Đây là quyết định security/availability cần có policy và diễn tập.
+Do not automatically drop all rate limits or lock every account when the shared limiter times out. This is a security/availability decision requiring policy and drills.
 
-## 15. Password KDF và lockout: hai tầng chống đoán khác nhau
+## 15. Password KDF and lockout: two distinct guessing-defense layers
 
-Password KDF như Argon2id, bcrypt, scrypt và PBKDF2 có nhiệm vụ làm **mỗi phép đoán offline** tốn tài nguyên. Account lockout và rate limit làm giảm **số lần thử online** trên dịch vụ.
+Password KDFs like Argon2id, bcrypt, scrypt, and PBKDF2 make **each offline guess** resource-intensive. Account lockout and rate limiting reduce **online attempts** against the service.
 
-| Kịch bản | KDF | Lockout/rate limit |
+| Scenario | KDF | Lockout/rate limit |
 |---|---|---|
-| Database password hash bị lấy | Rất quan trọng | Không tham gia nếu attacker đoán offline |
-| Attacker gọi login endpoint liên tục | Tăng cost mỗi lần verify | Giới hạn số request và thời gian thử |
-| Password spraying nhiều account | Mỗi record có KDF riêng | Cần global/tenant/source controls, không chỉ per-account lockout |
-| Credential stuffing bằng password đúng | KDF verify sẽ thành công | Cần MFA/risk/device/session controls |
-| DoS bằng password sai | KDF có thể làm server quá tải | Admission control, rate limit và cooldown |
-| Attacker cố khóa nạn nhân | Không ngăn được việc gửi request sai | Thiết kế tránh hard lockout dễ kích hoạt |
+| Password hash database stolen | Critical | Not involved if attacker guesses offline |
+| Attacker hammers login endpoint | Increases cost per verify | Limits request volume and attempt window |
+| Password spraying across many accounts | Each record has its own KDF | Needs global/tenant/source controls, not just per-account lockout |
+| Credential stuffing with valid passwords | KDF verify will succeed | Needs MFA/risk/device/session controls |
+| DoS using wrong passwords | KDF can overload the server | Admission control, rate limits, and cooldowns |
+| Attacker tries to lock out a victim | Cannot prevent sending wrong requests | Design avoids easily triggered hard lockouts |
 
-### Đừng nhầm số lần sai với cost của KDF
+### Do not confuse failure count with KDF cost
 
-Tăng Argon2id memory/time cost không phải cách thay thế lockout. Giảm threshold không phải cách làm hash chống cracking tốt hơn. Hai cơ chế cần được hiệu chuẩn độc lập:
+Increasing Argon2id memory/time cost does not replace lockout. Lowering the threshold does not make hashes harder to crack. Both mechanisms must be calibrated independently:
 
-- KDF theo benchmark, RAM/CPU và yêu cầu bảo mật.
-- Rate limit/lockout theo threat model online, UX và năng lực dịch vụ.
+- KDF based on benchmarks, RAM/CPU, and security requirements.
+- Rate limit/lockout based on online threat model, UX, and service capacity.
 
-### Rehash không nên làm tăng failure counter
+### Rehash failures must not increment the failure counter
 
-Khi password đúng, hệ thống có thể cần rehash bản ghi cũ sang policy mới. Nếu thao tác rehash/DB commit lỗi, **đừng ghi nhận là password sai**. Đây là lỗi hạ tầng/migration riêng. Tương tự, nếu verify timeout do KDF worker quá tải, không tự động tăng failure count như người dùng nhập sai.
+When a password matches, the system may need to rehash an old record to the new policy. If the rehash/DB commit fails, **do not record it as a wrong password**. That is a separate infrastructure/migration error. Similarly, if verify times out due to overloaded KDF workers, do not automatically increment the failure count as a user mistype.
 
-## 16. Pseudocode: login có rate limit và lockout
+## 16. Pseudocode: login with rate limiting and lockout
 
-Ví dụ dưới đây mô tả luồng tổng quát. Các hàm limiter, store, KDF semaphore và session là interface giả định, không phải code có thể copy trực tiếp vào production.
+The example below outlines the general flow. Limiter, store, KDF semaphore, and session functions are hypothetical interfaces, not copy-paste production code.
 
 ~~~text
 function login(identifier, candidatePassword, requestContext):
@@ -580,21 +580,21 @@ function login(identifier, candidatePassword, requestContext):
     return issueSessionBoundToCurrentSecurityState(currentState)
 ~~~
 
-### Những điều mã giả chưa triển khai
+### What the pseudocode leaves out
 
-- Hàm keyed identifier phải dùng canonicalization identifier nhất quán và HMAC key được quản lý riêng; không dùng password hoặc pepper.
-- Shared state cần atomic operations, TTL và policy version.
-- Attempt budget không nên khóa account chỉ vì request chưa tới KDF nếu điều đó mở DoS.
-- Dummy credential cần có cost được giới hạn và quota.
-- Password verifier phải validate algorithm/cost trước KDF.
-- Failure state cần cập nhật nguyên tử trên toàn cụm.
-- Current security state phải có freshness guarantee phù hợp; một lần đọc cache stale không đủ cho account vừa reset.
-- Challenge MFA có scope hẹp, TTL và replay protection; không phải full session.
-- Response công khai phải hạn chế account enumeration.
+- `keyedIdentifier` must use consistent identifier canonicalization and a separately managed HMAC key; never use passwords or peppers.
+- Shared state requires atomic operations, TTL, and policy versions.
+- Attempt budgets should not lock an account solely for requests that never reached the KDF if that opens a DoS vector.
+- Dummy credentials require bounded cost and quotas.
+- Password verifiers must validate algorithm/cost before running the KDF.
+- Failure state must be updated atomically cluster-wide.
+- Current security state needs an appropriate freshness guarantee; reading a stale cache is insufficient for a recently reset account.
+- MFA challenges have narrow scope, TTL, and replay protection; they are not full sessions.
+- Public responses must minimize account enumeration.
 
-## 17. Ví dụ Redis: counter nguyên tử có TTL
+## 17. Redis example: atomic counter with TTL
 
-Một lỗi triển khai phổ biến là:
+A common implementation bug is:
 
 ~~~javascript
 const count = await redis.incr(key);
@@ -603,9 +603,9 @@ if (count === 1) {
 }
 ~~~
 
-Nếu tiến trình chết sau lệnh tăng counter nhưng trước khi đặt TTL, key có thể tồn tại lâu hơn dự kiến. Cần gói thao tác increment + TTL trong **một script/transaction atomic** theo semantics của Redis đang sử dụng.
+If the process crashes after incrementing the counter but before setting the TTL, the key can persist longer than intended. Wrap increment + TTL inside **one atomic script/transaction** according to your Redis deployment's semantics.
 
-Mã giả Lua minh họa:
+Illustrative Lua pseudocode:
 
 ~~~lua
 -- KEYS[1] = limiter key
@@ -618,22 +618,22 @@ end
 return count
 ~~~
 
-Script này chỉ minh họa **fixed-window counter**. Nó chưa triển khai sliding window, lock duration, atomic compare với account state, key cardinality controls hay degraded mode. Nếu cần cập nhật nhiều trường cùng nhau, phải thiết kế một script/transaction phù hợp và kiểm tra semantics/cluster key-slot của Redis deployment.
+This script only illustrates a **fixed-window counter**. It does not implement sliding windows, lock duration, atomic comparison against account state, key cardinality controls, or degraded mode. If multiple fields must be updated together, design a suitable script/transaction and check Redis deployment semantics and cluster key-slots.
 
-### Key nên được tạo thế nào?
+### How should keys be constructed?
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 accountLimiterKey =
   "auth-fail:" + HMAC(rateLimitKeyVersion, canonicalAccountIdentifier)
 ~~~
 
-Không dùng raw password, raw email hoặc session token làm key. Canonicalization phải theo chính sách định danh tài khoản; không áp dụng quy tắc chuẩn hóa password cho email/username và ngược lại.
+Do not use raw passwords, raw emails, or session tokens as keys. Canonicalization must follow account identifier policy; do not apply password normalization rules to email/username or vice versa.
 
-## 18. Mã giả state machine của lockout
+## 18. Lockout state machine pseudocode
 
-Một state machine giúp phân biệt trạng thái tài khoản và quyết định public response:
+A state machine helps distinguish account states and decide public responses:
 
 ~~~mermaid
 stateDiagram-v2
@@ -650,257 +650,257 @@ stateDiagram-v2
     RECOVERY_REQUIRED --> DISABLED: account deactivation decision
 ~~~
 
-### State không đồng nghĩa HTTP response
+### State does not equal HTTP response
 
-Một account có thể ở trạng thái TEMP_LOCKED, nhưng response công khai vẫn là thông báo đăng nhập chung. Một account không tồn tại có thể nhận response tương tự mà không tạo record account thật. Không để frontend quyết định trạng thái khóa dựa trên text hoặc một field do client tự gửi.
+An account can be in `TEMP_LOCKED`, yet the public response remains a generic login error. A non-existent account can receive the same response without creating a real account record. Do not let the frontend decide lock state based on text or a client-supplied field.
 
-### TTL và state retention
+### TTL and state retention
 
-- Failure counter có thể có TTL ngắn theo observation window.
-- Lock state có thể tồn tại tới next_allowed_at hoặc thời điểm được phê duyệt.
-- Security audit history có retention khác, không xóa khi counter reset.
-- Risk signal có thể hết hạn theo policy riêng.
-- Recovery-required state cần được lưu bền vững và có đường xử lý rõ, không phụ thuộc key Redis tạm.
+- Failure counters can have short TTLs matching the observation window.
+- Lock state can persist until `next_allowed_at` or approved resolution.
+- Security audit history has separate retention and is not deleted when counters reset.
+- Risk signals can expire per their own policy.
+- `RECOVERY_REQUIRED` state must be durably persisted with a clear resolution path, not dependent on ephemeral Redis keys.
 
-Không đặt toàn bộ trạng thái account security trong cache có thể mất khi restart nếu việc mất cache khiến account đang bị hạn chế trở lại trạng thái không hạn chế mà không có kiểm tra khác.
+Do not keep all account security state in a cache that can be lost on restart if losing that cache reverts a restricted account back to unrestricted without further checks.
 
-## 19. Tài khoản đặc quyền và tenant quan trọng
+## 19. Privileged accounts and critical tenants
 
-Tài khoản admin, operator, service owner hoặc người có quyền truy cập dữ liệu nhạy cảm có thể cần policy mạnh hơn. Tuy nhiên, hard lockout đơn giản vẫn có thể tạo DoS hoặc làm gián đoạn vận hành.
+Admin, operator, service owner, or sensitive-data accounts may need stricter policies. Yet simple hard lockouts can still cause DoS or operational disruption.
 
-Có thể áp dụng:
+Consider applying:
 
-- MFA/passkey bắt buộc và phishing-resistant authentication nếu phù hợp.
-- Threshold/delay riêng theo risk tier, không công khai tier.
-- Alert sớm hơn khi có password spraying hoặc login bất thường.
-- Quy trình mở khóa dual-control và audit.
-- Giới hạn login theo mạng quản trị đáng tin nếu có, nhưng không xem IP là bằng chứng duy nhất.
-- Break-glass account được quản lý riêng, giám sát mạnh và kiểm thử định kỳ.
+- Mandatory MFA/passkeys and phishing-resistant authentication where appropriate.
+- Tiered thresholds/delays by risk tier without exposing tiers publicly.
+- Earlier alerting on password spraying or unusual logins.
+- Dual-control and audited unlock workflows.
+- Restricting logins to trusted management networks where available, without treating IP as sole proof.
+- Separately managed break-glass accounts, heavily monitored and periodically tested.
 
-**Không tạo một tài khoản break-glass có password yếu hoặc không MFA để tránh lockout.** Nếu cần đường khẩn cấp, nó phải có credential mạnh, quản lý ngoại tuyến phù hợp, quyền tối thiểu, cảnh báo và quy trình hậu kiểm.
+**Do not create a break-glass account with a weak password or no MFA just to avoid lockout.** If an emergency path is needed, it must have strong credentials, proper offline custody, least privilege, alerts, and post-use review.
 
-## 20. Observability: đo tấn công mà không tạo thêm rủi ro
+## 20. Observability: measuring attacks without adding new risks
 
-Một hệ thống cần biết lockout có đang chặn tấn công hay đang làm phiền người dùng hợp lệ.
+A system needs to know whether lockout is blocking attacks or inconveniencing legitimate users.
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 |---|---|---|
-| Password mismatch count | Số lần verify password sai | Phân biệt với timeout/service failure |
-| Temporary lockout count | Số account bị hạn chế | Không log identifier thô trong metric label |
-| Progressive delay distribution | Tác động UX và hiệu quả throttling | Quan sát p95/p99 thời gian đăng nhập |
-| MFA step-up rate | Tỷ lệ yêu cầu thêm yếu tố | Theo dõi challenge failure/replay |
-| Recovery request/success | Khả năng người dùng tự phục hồi | Cảnh giác recovery abuse |
-| Source/ASN/device risk | Dấu hiệu tấn công phân tán | Tuân thủ privacy và retention |
-| Shared limiter latency/error | Tình trạng dependency | Có degraded-mode alert |
-| KDF queue depth/rejections | Quá tải CPU/RAM | Theo dõi từng node và toàn cụm |
-| Lockout support tickets | False positive/DoS impact | Phân loại theo nguyên nhân |
-| Admin unlock events | Rủi ro lạm quyền | Audit actor, approver và reason |
+| Password mismatch count | Count of failed password verifies | Separate from timeouts/service failures |
+| Temporary lockout count | Count of restricted accounts | Do not log raw identifiers in metric labels |
+| Progressive delay distribution | UX impact and throttling effectiveness | Track p95/p99 login latency |
+| MFA step-up rate | Rate of requiring additional factors | Watch challenge failures/replays |
+| Recovery request/success | Users' ability to self-recover | Watch for recovery abuse |
+| Source/ASN/device risk | Signs of distributed attacks | Follow privacy and retention rules |
+| Shared limiter latency/error | Dependency health | Alert on degraded mode |
+| KDF queue depth/rejections | CPU/RAM saturation | Monitor per-node and cluster-wide |
+| Lockout support tickets | False positives / DoS impact | Categorize by root cause |
+| Admin unlock events | Privilege abuse risk | Audit actor, approver, and reason |
 
-### Không log dữ liệu nhạy cảm
+### Do not log sensitive data
 
-Không log:
+Never log:
 
-- Plaintext password hoặc password hash đầy đủ.
-- OTP, recovery code, reset token, session/refresh token.
-- Pepper, API key hoặc raw secret.
-- Full request body của endpoint login/reset.
+- Plaintext passwords or full password hashes.
+- OTPs, recovery codes, reset tokens, session/refresh tokens.
+- Peppers, API keys, or raw secrets.
+- Full request bodies of login/reset endpoints.
 
-Có thể ghi event code, thời gian, policy version, account pseudonymous ID, source metadata được phép và outcome. Nếu dùng HMAC identifier cho correlation, cần key version và quyền truy cập phù hợp.
+You may log event codes, timestamps, policy versions, pseudonymous account IDs, permitted source metadata, and outcomes. If using HMAC identifiers for correlation, maintain key versions and proper access controls.
 
-### Cảnh báo false positive
+### False positive alerts
 
-Một đợt lockout tăng có thể do:
+A spike in lockouts can be caused by:
 
-- Password manager lưu password cũ trên nhiều thiết bị.
-- Một mobile client lỗi retry.
-- SSO/password migration thay đổi luồng xác thực.
-- Bot đang khóa nạn nhân.
-- Credential stuffing thực sự.
-- Shared limiter hoặc replica lỗi tạo counter sai.
+- Password managers storing an outdated password across multiple devices.
+- A buggy mobile client retrying aggressively.
+- SSO/password migrations altering authentication flows.
+- Bots intentionally locking out victims.
+- Actual credential stuffing.
+- Shared limiter or replica failures producing bad counts.
 
-Không tự động kết luận mọi account bị khóa đều đã bị chiếm quyền. Phải phân tích telemetry và các dấu hiệu độc lập.
+Do not automatically conclude every locked account is compromised. Analyze telemetry and independent signals.
 
-## 21. Những anti-pattern thường gặp
+## 21. Common anti-patterns
 
-| Anti-pattern | Vì sao nguy hiểm? | Hướng xử lý |
+| Anti-pattern | Why it is dangerous | Mitigation |
 |---|---|---|
-| Khóa vĩnh viễn sau 5 lần sai | Attacker có thể khóa nạn nhân | Temporary lockout, delay và recovery an toàn |
-| Chỉ dùng IP rate limit | Botnet/VPN và NAT làm giới hạn sai | Kết hợp account/source/device/global |
-| Chỉ dùng account lockout | Password spraying phân tán có thể tránh ngưỡng | Global/tenant/risk controls |
-| Counter local trong từng node | Request phân tán vượt ngưỡng | Shared atomic state |
-| Tăng counter khi DB/KMS timeout | Người dùng bị phạt dù password chưa được verify | Tách infrastructure failure |
-| Đếm 429 như password sai | Counter sai và lockout vô cớ | Phân loại event |
-| Đặt TTL bằng hai lệnh không atomic | Counter có thể không hết hạn | Script/transaction atomic |
-| Chờ đồng bộ lâu trong request handler | Giữ worker/connection và gây DoS | Lưu next_allowed_at, reject/retry |
-| Trả “account bị khóa” công khai | Account enumeration | Response trung tính |
-| Cho support mở khóa không audit | Insider abuse/social engineering | RBAC, dual-control, audit |
-| Reset password là bỏ MFA | Recovery thành bypass | Giữ policy MFA và recovery độc lập |
-| Bỏ limiter khi Redis lỗi | Brute-force tăng đột biến | Degraded mode có policy |
-| Dùng dummy KDF vô hạn cho account lạ | Attacker ép KDF resource | Quota và capacity controls |
-| Hạ Argon2id cost khi tải cao | Hash mới yếu hơn | Admission control/capacity, không downgrade |
-| Coi lockout là bằng chứng ATO | Khóa do lỗi người dùng cũng phổ biến | Kết hợp risk signals |
-| Xóa mọi security history khi login thành công | Mất dấu hiệu tấn công | Tách counter ngắn hạn và audit history |
-| Cùng counter cho password/MFA/reset | Một luồng gây khóa luồng khác | Tách factor/challenge state |
-| Mở full session trước MFA | Có thể bypass MFA ở API khác | Restricted pre-auth state |
-| Dựa cache stale sau reset | Password/lock state cũ còn hiệu lực | Authoritative security state check |
-| Log raw email/password/hash | Tạo thêm dữ liệu nhạy cảm | Pseudonymous identifiers, redaction |
+| Permanent lock after 5 failures | Attackers can lock victims out | Temporary lockout, delays, and secure recovery |
+| IP rate limit only | Botnets/VPNs break limits, NAT locks innocents | Combine account/source/device/global |
+| Account lockout only | Distributed password spraying evades per-account limits | Global/tenant/risk controls |
+| Local in-memory counters per node | Distributed requests bypass thresholds | Shared atomic state |
+| Incrementing counter on DB/KMS timeout | Users penalized when password wasn't even verified | Separate infrastructure failures |
+| Counting 429 as wrong password | Corrupted counts and unwarranted lockouts | Classify events properly |
+| Setting TTL in two non-atomic commands | Counters may never expire | Atomic script/transaction |
+| Long synchronous waits in request handler | Ties up workers/connections and causes DoS | Store `next_allowed_at`, reject/retry |
+| Returning “account locked” publicly | Account enumeration | Neutral responses |
+| Letting support unlock without audit | Insider abuse / social engineering | RBAC, dual control, audit |
+| Dropping MFA on password reset | Recovery becomes a bypass | Keep MFA and recovery policies independent |
+| Dropping limiter when Redis fails | Brute-force spikes | Policy-driven degraded mode |
+| Unlimited dummy KDF for unknown accounts | Attackers exhaust KDF resources | Quotas and capacity controls |
+| Lowering Argon2id cost under high load | Produces weaker hashes | Admission control/capacity, never downgrade |
+| Treating lockout as proof of ATO | User mistypes also cause locks | Combine with risk signals |
+| Deleting all security history on login success | Loses attack evidence | Separate short-lived counter from audit history |
+| Sharing one counter for password/MFA/reset | One flow locks another | Separate factor/challenge states |
+| Issuing full session before MFA | Can bypass MFA on other APIs | Restricted pre-auth state |
+| Relying on stale cache after reset | Old password/lock state stays active | Authoritative security state check |
+| Logging raw email/password/hash | Creates new sensitive data stores | Pseudonymous identifiers, redaction |
 
-## 22. Tình huống thực hành
+## 22. Practical scenarios
 
-### Tình huống A — Attacker khóa tài khoản giám đốc
+### Scenario A — Attacker locks out an executive account
 
-Hệ thống khóa account sau 5 password sai và giữ khóa tới khi support mở. Attacker biết email giám đốc, gửi 5 request sai mỗi sáng.
+A system locks accounts after 5 wrong passwords until support unlocks them. An attacker knows the executive's email and sends 5 wrong requests every morning.
 
-**Phân tích:** Đây là DoS nhắm vào account. Cần temporary restriction có cap, progressive delay, risk-based step-up và recovery an toàn; alert cho hoạt động lặp lại. Không để threshold chính xác trở thành cơ chế khóa vĩnh viễn từ xa.
+**Analysis:** This is targeted DoS against the account. Use capped temporary restrictions, progressive delay, risk-based step-up, and secure recovery; alert on repeated activity. Never let a known threshold become a remote permanent lock switch.
 
-### Tình huống B — Password spraying dưới threshold
+### Scenario B — Password spraying below threshold
 
-Bot thử một password phổ biến trên 10.000 account, mỗi account chỉ một lần trong ngày.
+A bot tries one common password across 10,000 accounts, once per account per day.
 
-**Phân tích:** Account lockout theo từng account không phát hiện đủ. Cần global/tenant/source/device signals, breached-password defense và MFA; phân tích pattern mà không công khai danh sách account.
+**Analysis:** Per-account lockout alone will not catch it. Use global/tenant/source/device signals, breached-password defenses, and MFA; analyze patterns without exposing account lists.
 
-### Tình huống C — Một NAT có nhiều người dùng
+### Scenario C — Shared NAT with many users
 
-Văn phòng có hàng trăm nhân viên cùng dùng một public IP. IP limiter khóa cả mạng sau vài request sai.
+An office has hundreds of employees behind one public IP. The IP limiter locks the whole network after a few failed requests.
 
-**Phân tích:** IP chỉ là một tín hiệu, không phải định danh người dùng. Kết hợp account/device/tenant và quota thích hợp; tránh khóa cứng mọi account sau một lỗi từ NAT.
+**Analysis:** IP is just one signal, not a user identity. Combine account/device/tenant dimensions and suitable quotas; avoid hard-blocking every account due to one failure behind NAT.
 
-### Tình huống D — Redis hết kết nối
+### Scenario D — Redis runs out of connections
 
-Shared limiter timeout. Một node fail-open toàn bộ, node khác fail-closed, khiến hành vi login không nhất quán.
+The shared limiter times out. One node fails open completely while another fails closed, causing inconsistent login behavior.
 
-**Phân tích:** Cần degraded-mode policy thống nhất, local KDF budget, quota tạm và alert. Không xử lý exception tùy tiện theo từng node.
+**Analysis:** Establish a unified degraded-mode policy, local KDF budgets, temporary quotas, and alerts. Do not handle exceptions inconsistently per node.
 
-### Tình huống E — Login request bị timeout khi KDF chạy
+### Scenario E — Login request times out during KDF
 
-Node bị quá tải, verify timeout nhưng code tăng failure counter.
+A node is overloaded, verify times out, and the code increments the failure counter.
 
-**Phân tích:** Đây không phải password mismatch. Ghi infrastructure/KDF capacity failure riêng, không phạt người dùng bằng lockout. Giới hạn KDF concurrency và trả lỗi thử lại an toàn.
+**Analysis:** This is not a password mismatch. Log an infrastructure/KDF capacity failure separately without penalizing the user with lockout. Cap KDF concurrency and return a safe retry error.
 
-### Tình huống F — Password manager dùng mật khẩu cũ
+### Scenario F — Password manager sends an old password
 
-Người dùng có ba thiết bị; một thiết bị chưa đồng bộ password mới và liên tục login sai.
+A user has three devices; one hasn't synced the new password and repeatedly fails login.
 
-**Phân tích:** Lockout cứng dài hạn làm người dùng bị gián đoạn. Có thể áp dụng delay/cooldown, thông báo qua kênh đã xác minh và recovery có MFA; không gửi password mới trong email.
+**Analysis:** Long hard lockouts disrupt the user. Use delays/cooldowns, verified-channel alerts, and MFA-backed recovery; never email new passwords.
 
-### Tình huống G — Attacker tạo hàng triệu identifier giả
+### Scenario G — Attacker floods millions of fake identifiers
 
-Để làm Redis tăng bộ nhớ, bot gửi login với hàng triệu email không tồn tại, mỗi email một lần.
+To bloat Redis memory, a bot sends login attempts with millions of non-existent emails, once each.
 
-**Phân tích:** Counter key cardinality trở thành DoS vector. Cần quota theo source/global, TTL ngắn, HMAC key, kiểm soát key creation và dummy state có giới hạn; không tạo state vô hạn cho mọi chuỗi.
+**Analysis:** Counter key cardinality becomes a DoS vector. Apply source/global quotas, short TTLs, HMAC keys, key-creation limits, and bounded dummy state; do not allocate unbounded state for arbitrary strings.
 
-### Tình huống H — MFA sai làm khóa password
+### Scenario H — Wrong MFA locks password login
 
-Một người nhập đúng password nhưng nhập OTP sai, counter chung khóa toàn bộ account.
+A user enters the correct password but mistypes an OTP, and a shared counter locks the whole account.
 
-**Phân tích:** Password failure và MFA challenge failure là hai loại sự kiện. Tách limiter/counter, ràng buộc challenge và giữ các phương thức an toàn khác nếu policy cho phép.
+**Analysis:** Password failures and MFA challenge failures are distinct event types. Separate limiters/counters, bind challenges, and keep other secure methods available if policy allows.
 
-### Tình huống I — Admin support mở khóa
+### Scenario I — Admin unlocked by support
 
-Support nhận cuộc gọi và mở khóa account admin chỉ dựa trên tên/email và câu trả lời thông tin cá nhân.
+Support takes a call and unlocks an admin account based only on name/email and personal data questions.
 
-**Phân tích:** Đây là recovery yếu. Cần xác minh danh tính đủ mạnh, role scope, dual-control/audit và không bỏ MFA trong thao tác mở khóa.
+**Analysis:** This is weak recovery. Require strong identity verification, role scoping, dual-control/audit, and never disable MFA during unlock.
 
-### Tình huống J — KDF cost bị hạ khi cụm quá tải
+### Scenario J — KDF cost lowered under cluster overload
 
-Một node tự chuyển Argon2id memory cost xuống rất thấp để login vẫn phản hồi nhanh.
+One node drops Argon2id memory cost very low so login responds faster.
 
-**Phân tích:** Tạo hash không đồng nhất và yếu hơn, có thể bị attacker kích hoạt bằng DoS. Giữ policy KDF; giảm concurrency/queue hoặc scale capacity, không downgrade.
+**Analysis:** Produces inconsistent, weaker hashes that attackers can trigger via DoS. Preserve KDF policy; reduce concurrency/queue or scale capacity instead of downgrading.
 
-### Tình huống K — Account không tồn tại phản hồi khác
+### Scenario K — Non-existent account responds differently
 
-Account tồn tại trả 423 Locked; account không tồn tại trả 404.
+Existing accounts return 423 Locked; non-existent accounts return 404.
 
-**Phân tích:** Enumeration trực tiếp. Dùng response công khai trung tính, giới hạn timing/side channel và thông báo chi tiết qua kênh tin cậy.
+**Analysis:** Direct enumeration. Use neutral public responses, bound timing/side channels, and send detailed notices via trusted channels.
 
-### Tình huống L — Login đúng sau nhiều lần sai
+### Scenario L — Correct login after many failures
 
-Một account có nhiều failure event rồi đăng nhập đúng với MFA.
+An account has multiple failure events and then logs in correctly with MFA.
 
-**Phân tích:** Có thể reset counter lockout ngắn hạn theo policy, nhưng vẫn giữ security event/risk history đủ retention. Không xóa dấu vết để tránh điều tra hoạt động bất thường.
+**Analysis:** Short-term lockout counters can reset per policy, but retain security event/risk history for the required retention window. Do not wipe traces needed to investigate suspicious activity.
 
-## 23. Bộ kiểm thử nghiệm thu
+## 23. Acceptance test suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Một password sai | Ghi đúng password mismatch event |
-| DB/KMS timeout | Không bị tính là password mismatch |
-| Rate limit từ chối trước KDF | Ghi limiter event riêng, không tăng password failure counter sai |
-| Vượt soft threshold | Progressive delay hoặc step-up theo policy |
-| Vượt hard threshold | Temporary restriction có cap, không lock vô hạn ngoài policy |
-| Cooldown hết hạn | Account trở lại trạng thái cho phép thử theo policy |
-| Login đúng và MFA đúng | Counter ngắn hạn được reset/giảm theo policy |
-| Login đúng nhưng MFA sai | Không cấp full session; counter MFA riêng |
-| Recovery code sai | Counter/restriction riêng cho recovery |
-| Reset token sai/hết hạn | Không tăng password failure counter |
-| Nhiều request đồng thời ở một node | Atomic counter không lost update |
-| Nhiều node cùng tăng counter | Shared state phản ánh tổng số đúng |
-| Fixed-window boundary | Không có burst vượt giới hạn ngoài thiết kế |
-| Sliding-window expiry | Chỉ tính failure trong window đã định |
-| TTL sau crash | Counter không tồn tại vô hạn do thiếu expire |
-| Nhiều account giả | Không tạo cardinality/state vô hạn |
-| Account không tồn tại | Response không tiết lộ rõ account existence |
-| Account locked | Body/status/timing không tạo enumeration rõ |
-| IP NAT nhiều người dùng | Không khóa nhầm toàn bộ người dùng chỉ do một IP |
-| Bot phân tán qua nhiều node | Shared account/global controls còn hiệu lực |
-| Shared limiter timeout | Degraded mode đúng policy và có alert |
-| Local KDF pool đầy | Queue hữu hạn/từ chối an toàn, không OOM |
-| Argon2id memory budget | Concurrency không vượt ngân sách từng node |
-| Password manager gửi password cũ | Có recovery/cooldown hợp lý, không lockout vĩnh viễn |
-| Admin account bị nhắm mục tiêu | Step-up/alert/recovery theo policy đặc quyền |
-| Support mở khóa | Có RBAC, audit và phê duyệt phù hợp |
-| Mở khóa không bỏ MFA | MFA policy vẫn còn hiệu lực |
-| Rehash sau login đúng | Không tăng failure counter |
-| Rehash DB commit lỗi | Không ghi nhận password sai |
-| KDF metadata bị sửa quá lớn | Bị từ chối trước cấp phát tài nguyên |
-| Password hash verify đúng nhưng account disabled | Không cấp session |
-| Password đúng nhưng credential version stale | Yêu cầu xác thực lại hoặc từ chối |
-| MFA pending | Token/state chỉ có quyền hạn chế |
-| Session sau lockout/recovery | Chỉ cấp sau kiểm tra security state |
-| Counter reset sau success | Audit history vẫn giữ theo retention |
-| Log login | Không có plaintext, encoded hash đầy đủ, OTP hoặc token |
-| Metric labels | Không chứa raw email/username/session ID nhạy cảm |
-| Clock skew giữa node | Window/cooldown dựa nguồn thời gian có kiểm soát |
-| Retry storm | Không giữ connection bằng chờ đồng bộ lâu, limiter vẫn ổn định |
-| Password spraying | Có metric/risk detection ở cấp tenant/global |
-| Recovery flow abuse | TTL, single-use, rate limit và audit hoạt động |
+| Single wrong password | Logs exact password mismatch event |
+| DB/KMS timeout | Not counted as password mismatch |
+| Rate limit rejects before KDF | Logs separate limiter event, does not wrongly increment password failure counter |
+| Crosses soft threshold | Progressive delay or step-up per policy |
+| Crosses hard threshold | Capped temporary restriction, no indefinite lock outside policy |
+| Cooldown expires | Account returns to allowing attempts per policy |
+| Valid password and valid MFA | Short-term counter reset/decayed per policy |
+| Valid password but wrong MFA | No full session issued; separate MFA counter |
+| Wrong recovery code | Separate counter/restriction for recovery |
+| Wrong/expired reset token | Does not increment password failure counter |
+| Concurrent requests on one node | Atomic counter prevents lost updates |
+| Multiple nodes incrementing counter | Shared state reflects accurate total |
+| Fixed-window boundary | No bursts exceeding designed limit |
+| Sliding-window expiry | Counts only failures within defined window |
+| TTL after crash | Counter does not persist forever due to missing expire |
+| Many fake accounts | Does not create unbounded cardinality/state |
+| Non-existent account | Response does not clearly disclose account existence |
+| Locked account | Body/status/timing avoids obvious enumeration |
+| NAT IP with many users | Does not wrongly lock all users from one IP |
+| Bot distributed across nodes | Shared account/global controls remain effective |
+| Shared limiter timeout | Policy-compliant degraded mode with alert |
+| Local KDF pool full | Bounded queue / safe rejection, no OOM |
+| Argon2id memory budget | Concurrency stays within per-node budget |
+| Password manager sends old password | Reasonable recovery/cooldown, no permanent lockout |
+| Targeted admin account | Step-up/alert/recovery per privileged policy |
+| Support unlock | RBAC, audit, and appropriate approval enforced |
+| Unlock preserves MFA | MFA policy remains in force |
+| Rehash after valid login | Does not increment failure counter |
+| Rehash DB commit error | Not recorded as wrong password |
+| Tampered oversized KDF metadata | Rejected before resource allocation |
+| Password hash matches but account disabled | No session issued |
+| Password matches but stale credential version | Requires re-auth or rejects |
+| MFA pending | Token/state has restricted scope only |
+| Session after lockout/recovery | Issued only after checking security state |
+| Counter reset after success | Audit history retained per retention policy |
+| Login logs | No plaintext, full encoded hash, OTP, or token |
+| Metric labels | No raw email/username/sensitive session ID |
+| Clock skew across nodes | Window/cooldown relies on controlled time source |
+| Retry storm | No long synchronous waits holding connections; limiter stays stable |
+| Password spraying | Tenant/global metrics or risk detection triggers |
+| Recovery flow abuse | TTL, single-use, rate limit, and audit all operate |
 
-Nên kết hợp unit test cho state machine, integration test shared limiter, concurrency test nhiều node, load test KDF/RAM và diễn tập lỗi Redis/KMS/database. **Không dùng password thật của người dùng trong test**; dùng fixture tổng hợp.
+Combine unit tests for the state machine, integration tests for the shared limiter, multi-node concurrency tests, KDF/RAM load tests, and fault drills for Redis/KMS/database outages. **Never use real user passwords in tests**; use synthetic fixtures.
 
-## 24. Checklist triển khai account lockout
+## 24. Account lockout implementation checklist
 
-- [ ] Đã xác định threat model: brute-force, password spraying, credential stuffing, distributed guessing và lockout DoS.
-- [ ] Chính sách ghi rõ threshold, observation window, cooldown và điều kiện reset.
-- [ ] Không dùng hard lockout vô thời hạn chỉ dựa trên password sai.
-- [ ] Có progressive delay/temporary restriction/step-up phù hợp và cap thời gian.
-- [ ] Tách password failure, MFA failure, recovery failure, rate-limit rejection và infrastructure error.
-- [ ] Không tăng failure counter khi DB/KMS/KDF service timeout hoặc request chưa được verify.
-- [ ] Có rate limit đa chiều: account, source, device/context, tenant và global route.
-- [ ] Counter chia sẻ giữa các node với atomic update và TTL rõ.
-- [ ] Không dựa local in-memory counter hoặc sticky session làm cơ chế chính.
-- [ ] Hạn chế cardinality/key creation từ identifier giả.
-- [ ] Account identifier trong limiter key được canonicalize nhất quán và bảo vệ phù hợp.
-- [ ] Response công khai không tiết lộ account existence, counter hoặc threshold.
-- [ ] Dummy path cho account không tồn tại có quota, không tạo KDF DoS.
-- [ ] KDF verify/hash có semaphore, queue hữu hạn và RAM/CPU budget từng node.
-- [ ] Không hạ work factor hoặc fallback sang hash nhanh khi quá tải.
-- [ ] Account lockout không tự động tắt MFA hoặc cấp recovery yếu hơn.
-- [ ] Recovery token/challenge có entropy, TTL, purpose, single-use và limiter riêng.
-- [ ] Admin/support unlock có RBAC, audit, dual-control khi cần.
-- [ ] Account đặc quyền có policy mạnh và break-glass được quản lý riêng.
-- [ ] Login success xử lý lockout counter theo policy nhưng không xóa security history.
-- [ ] Rehash lỗi không bị ghi nhận nhầm thành password failure.
-- [ ] Account state/credential version được kiểm tra trước khi cấp session.
-- [ ] Shared limiter outage có degraded mode đã phê duyệt và diễn tập.
-- [ ] Dashboard phân biệt mismatch, lockout, MFA failure, KDF overload và false positive.
-- [ ] Logs/metrics không chứa plaintext password, password hash đầy đủ, OTP, recovery code hoặc token.
-- [ ] Có quy trình thông báo người dùng và xử lý support khi lockout do tấn công.
-- [ ] Có bộ test concurrency, multi-node, clock skew, rate-limit outage và recovery abuse.
+- [ ] Defined threat model: brute-force, password spraying, credential stuffing, distributed guessing, and lockout DoS.
+- [ ] Policy specifies threshold, observation window, cooldown, and reset conditions.
+- [ ] No indefinite hard lockout based solely on wrong passwords.
+- [ ] Appropriate progressive delay/temporary restriction/step-up with capped duration.
+- [ ] Separated password failures, MFA failures, recovery failures, rate-limit rejections, and infrastructure errors.
+- [ ] Failure counter not incremented on DB/KMS/KDF service timeouts or unverified requests.
+- [ ] Multi-dimensional rate limits: account, source, device/context, tenant, and global route.
+- [ ] Cross-node shared counters with atomic updates and explicit TTLs.
+- [ ] Not relying on local in-memory counters or sticky sessions as primary controls.
+- [ ] Cardinality/key creation bounded against fake identifiers.
+- [ ] Account identifiers in limiter keys consistently canonicalized and appropriately protected.
+- [ ] Public responses do not leak account existence, counters, or thresholds.
+- [ ] Dummy path for non-existent accounts is quota-bounded and does not create KDF DoS.
+- [ ] KDF verify/hash uses a semaphore, bounded queue, and per-node RAM/CPU budget.
+- [ ] Work factor never lowered and fast hashes never used as fallback under overload.
+- [ ] Account lockout does not automatically disable MFA or grant weaker recovery.
+- [ ] Recovery tokens/challenges have high entropy, TTL, purpose binding, single-use, and dedicated limiters.
+- [ ] Admin/support unlocks enforce RBAC, auditing, and dual control when needed.
+- [ ] Privileged accounts have stricter policies and separately managed break-glass accounts.
+- [ ] Login success handles lockout counters per policy without deleting security history.
+- [ ] Rehash errors are not misrecorded as password failures.
+- [ ] Account state/credential version is checked before issuing a session.
+- [ ] Shared limiter outage has an approved and rehearsed degraded mode.
+- [ ] Dashboards distinguish mismatches, lockouts, MFA failures, KDF overload, and false positives.
+- [ ] Logs/metrics exclude plaintext passwords, full password hashes, OTPs, recovery codes, and tokens.
+- [ ] User notification and support workflows exist for attack-induced lockouts.
+- [ ] Test suite covers concurrency, multi-node, clock skew, rate-limit outages, and recovery abuse.
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Account lockout** giúp làm chậm những nỗ lực đoán mật khẩu trực tuyến, nhưng nếu khóa tài khoản quá dễ dàng, chính cơ chế bảo vệ có thể trở thành công cụ DoS. Hệ thống cần định nghĩa rõ **ngưỡng, cửa sổ đếm, thời gian cooldown, loại sự kiện được tính và cách phục hồi**, đồng thời tách password failure khỏi lỗi hạ tầng, MFA và recovery.
+**Account lockout** slows online password guessing, but if accounts lock too easily, the defense itself becomes a DoS tool. Systems must clearly define **thresholds, counting windows, cooldown durations, counted event types, and recovery paths**, while separating password failures from infrastructure errors, MFA, and recovery.
 
-Một thiết kế tốt kết hợp **temporary lockout hoặc progressive delay, shared rate limiting, giới hạn KDF CPU/RAM, risk-based step-up và MFA**, với counter nguyên tử trên toàn cụm, phản hồi chống enumeration, recovery có kiểm soát và audit. **Password KDF mạnh vẫn cần thiết** để bảo vệ hash khi database bị lộ; lockout chỉ kiểm soát những lần thử qua dịch vụ online.
+A sound design combines **temporary lockout or progressive delay, shared rate limiting, KDF CPU/RAM bounds, risk-based step-up, and MFA**, with cluster-wide atomic counters, anti-enumeration responses, controlled recovery, and auditing. **Strong password KDFs remain essential** to protect hashes if the database is breached; lockout only governs attempts through online services.
 
-**Kết luận:** Mục tiêu không phải khóa người dùng càng nhanh càng tốt, mà là **làm cho việc tấn công trở nên khó và tốn kém trong khi người dùng hợp lệ vẫn có đường truy cập an toàn**. Hãy thiết kế lockout như một phần của hệ thống xác thực nhiều lớp, đo false positive và tác động vận hành, kiểm thử cả tấn công phân tán lẫn lockout DoS, và không bao giờ hạ chuẩn password hashing để bù cho một chính sách giới hạn đăng nhập chưa phù hợp.
+**Bottom line:** The goal is not to lock users out as fast as possible, but to **make attacks difficult and expensive while keeping a safe path open for legitimate users**. Design lockout as part of a layered authentication architecture, measure false positives and operational impact, test both distributed attacks and lockout DoS, and never weaken password hashing standards to compensate for an inadequate login-limiting policy.

@@ -1,61 +1,61 @@
-# Key ID rotation trong HMAC Request Authentication
+# Key ID Rotation in HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **Key ID** (`keyId` hoặc `kid`) là **mã nhận diện phiên bản khóa**, không phải shared secret và không phải bằng chứng danh tính nếu chưa xác minh HMAC.
-- Thiết kế **key ID rotation**: phát hành **khóa mới với key ID mới**, cho server nhận song song khóa mới/cũ có giới hạn, chuyển client sang ký bằng khóa mới, rồi thu hồi khóa cũ.
-- Phân biệt **khóa dùng để ký request mới** và **khóa chỉ được dùng để xác minh request đã phát hành**, cùng các trạng thái `PREPARED`, `ACTIVE`, `VERIFY_ONLY`, `REVOKED`.
-- Thiết kế lookup đúng **environment + audience + clientId + keyId**, không tra key ID trên toàn hệ thống, không đổi secret phía sau cùng một key ID và không fallback thử mọi key.
-- Ràng buộc `keyId` vào **canonical request** cùng method, raw URI, Host, signed headers, timestamp/nonce và SHA-256 body; dùng HMAC-SHA256 để chứng thực đúng phiên bản khóa.
-- Viết ví dụ Java 17+ sử dụng `javax.crypto.Mac`, `SecretKeySpec`, `MessageDigest.isEqual`, key registry có vòng đời, signer chọn khóa `ACTIVE` và verifier chấp nhận `VERIFY_ONLY` có hạn.
-- Lập runbook rollback, emergency revocation, cache invalidation, phối hợp nhiều replica/vùng và xử lý retry/idempotency khi client đổi key.
-- Kiểm thử end-to-end qua proxy/gateway; phân biệt **authentication bằng HMAC**, **chống replay** và **authorization**.
+- Explain **Key ID** (`keyId` or `kid`) as a **key version identifier**, not a shared secret and not proof of identity before HMAC verification.
+- Design **key ID rotation**: issue a **new key with a new key ID**, allow the server to accept old and new keys concurrently for a bounded window, cut clients over to signing with the new key, and then revoke the old key.
+- Distinguish **keys permitted for signing new requests** from **keys permitted only for verifying previously issued requests**, along with `PREPARED`, `ACTIVE`, `VERIFY_ONLY`, and `REVOKED` states.
+- Design exact-scope lookups using **environment + audience + clientId + keyId**, never looking up key IDs globally, never swapping secrets behind the same key ID, and never falling back to trying every key.
+- Bind `keyId` inside the **canonical request** alongside method, raw URI, Host, signed headers, timestamp/nonce, and body SHA-256; use HMAC-SHA256 to authenticate the exact key version.
+- Write a Java 17+ example using `javax.crypto.Mac`, `SecretKeySpec`, `MessageDigest.isEqual`, a lifecycle-aware key registry, a signer choosing `ACTIVE` keys, and a verifier accepting bounded `VERIFY_ONLY` keys.
+- Build runbooks for rollback, emergency revocation, cache invalidation, multi-replica/multi-region coordination, and handling retries/idempotency when clients switch keys.
+- Test end-to-end through proxies/gateways; distinguish **HMAC authentication**, **replay protection**, and **authorization**.
 
-**Bối cảnh:** Bài nằm trong chương **Key identifier**, chủ đề **Key ID rotation**, thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng tới thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** gồm phương thức HTTP, URI, header hoặc body theo hợp đồng ký; người học thực hành kiểm tra chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Trọng tâm ở đây là **vai trò định danh của key ID xuyên toàn bộ vòng đời luân chuyển HMAC secret**, không chỉ việc sinh một chuỗi ID mới.
+**Context:** This lesson belongs to the **Key identifier** chapter, topic **Key ID rotation**, in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module covers designing HTTP request authentication with a **shared secret** and **canonical request** containing HTTP method, URI, headers, or body per signing contract; learners practice signature verification, replay protection with timestamp/nonce, key rotation management, proxy/gateway testing, and separating authentication from authorization. Here the focus is **the identifying role of key ID throughout the entire lifecycle of rotating HMAC secrets**, not merely generating a new ID string.
 
-> **Phạm vi:** `HMAC-V1`, các tham số `client`/`keyid`/`ts`/`nonce`/`sig` và hợp đồng `hmac-key-rotation-v1` dưới đây là **giao thức tự định nghĩa cho ví dụ**. Chúng không phải chuẩn wire format mặc định của các nền tảng HMAC khác. Client, verifier và gateway phải dùng cùng đặc tả trước khi triển khai.
+> **Scope:** `HMAC-V1`, the `client`/`keyid`/`ts`/`nonce`/`sig` parameters, and the `hmac-key-rotation-v1` contract below are **custom protocols defined for this example**. They are not default wire formats of other HMAC platforms. Client, verifier, and gateway must share the exact same specification before deployment.
 
-## 1. Key ID là gì và vì sao cần rotation?
+## 1. What Is Key ID and Why Is Rotation Needed?
 
-Một đối tác `partner-17` có thể được cấp shared secret để tính HMAC cho request:
+A partner `partner-17` can be issued a shared secret to compute HMACs for requests:
 
 ```text
-Client có: clientId = "partner-17"
-           keyId    = "k-2026-11-a"
-           secret   = 32 raw bytes do hệ thống cấp (GIỮ BÍ MẬT)
+Client holds: clientId = "partner-17"
+              keyId    = "k-2026-11-a"
+              secret   = 32 system-issued raw bytes (KEEP SECRET)
 
-Server có: (environment, audience, clientId, keyId)
-                    -> key record chứa secret, owner, state, policy
+Server holds: (environment, audience, clientId, keyId)
+                       -> key record containing secret, owner, state, policy
 ```
 
-`keyId` là **nhãn giúp chọn đúng bản ghi khóa**. Nó có thể lộ trong HTTP header mà không tự tiết lộ secret. Một key ID dễ đoán **không làm HMAC yếu đi** nếu secret mạnh, được bảo vệ và mọi lookup đều kiểm tra scope. Ngược lại, key ID bí mật cũng **không thay thế** shared secret.
+`keyId` is **a label to select the right key record**. It can appear in HTTP headers without exposing the secret itself. A predictable key ID **does not weaken HMAC** if the secret is strong, protected, and all lookups enforce scope. Conversely, a secret key ID **never replaces** the shared secret.
 
-### Key ID có ba nhiệm vụ
+### Key ID Has Three Duties
 
-1. **Chọn phiên bản khóa:** verifier biết request được client đề nghị xác minh bằng `k-2026-11-a` hay `k-2027-01-b`.
-2. **Hỗ trợ luân chuyển không ngắt dịch vụ:** trong khoảng overlap có thể xác minh tag bằng **một trong hai bản ghi được phép** — nhưng **mỗi request chỉ tra một key ID cụ thể**.
-3. **Giám sát và thu hồi:** quan sát key nào còn ký traffic, xác định client chưa cutover, thu hồi đúng phiên bản khi hết hạn hoặc bị lộ.
+1. **Select key version:** the verifier knows whether the client asks to verify the request using `k-2026-11-a` or `k-2027-01-b`.
+2. **Support zero-downtime rotation:** during overlap, tags can be verified against **either of two permitted records**—while **each request looks up only one specific key ID**.
+3. **Monitoring and revocation:** observe which key still signs traffic, identify clients that have not cut over, and revoke the exact version on expiry or compromise.
 
-**Key ID không tự xác thực caller:** trước khi HMAC khớp, `client="partner-17"` và `keyid="k-2027-01-b"` là **metadata tự khai của bên gửi**. Server có thể dùng chúng cho **lookup ứng viên có giới hạn**, nhưng principal thực chỉ được tạo từ key record sau xác minh.
+**Key ID does not self-authenticate the caller:** until the HMAC matches, `client="partner-17"` and `keyid="k-2027-01-b"` are **self-asserted sender metadata**. The server may use them for a **bounded candidate lookup**, while the real principal is constructed from the key record only after verification.
 
-### Rotation khác đổi thuật toán
+### Rotation Differs from Algorithm Changes
 
-| Thao tác | Điều thay đổi | Có phải key ID rotation? |
+| Operation | What changes | Is it key ID rotation? |
 |---|---|---|
-| Thay HMAC secret cũ bằng secret ngẫu nhiên mới, cấp key ID mới | Secret bytes + key record | **Có** |
-| Chỉ đổi tên `keyid`, giữ nguyên secret | Nhãn, không tạo key mới | **Không phải luân chuyển secret thực chất** |
-| Thay secret nhưng **giữ cùng key ID** | Phá tính bất biến của mapping, gây cache/key confusion | **Không nên làm** |
-| HMAC-SHA256 → HMAC-SHA512 | Thuật toán, tag length, contract | Đây là **algorithm/protocol migration**, cần version riêng |
-| Chuyển key từ signing sang verify-only | Trạng thái/khả năng được phép sử dụng | Một giai đoạn **của** rotation |
-| Thu hồi secret bị lộ | Trạng thái và quyền verify | **Emergency revocation**, có thể không có overlap |
+| Replace old HMAC secret with new random secret, issue new key ID | Secret bytes + key record | **Yes** |
+| Rename `keyid` only, keeping the same secret | Label only; creates no new key | **Not substantive secret rotation** |
+| Replace secret while **keeping the same key ID** | Breaks mapping immutability; causes cache/key confusion | **Should never be done** |
+| HMAC-SHA256 → HMAC-SHA512 | Algorithm, tag length, contract | This is an **algorithm/protocol migration** needing a separate version |
+| Transition key from signing to verify-only | Lifecycle state/permitted usage | One phase **of** rotation |
+| Revoke compromised secret | Status and verification eligibility | **Emergency revocation**, possibly with zero overlap |
 
-**Quy tắc nền tảng:** trong cùng namespace `(environment, audience, clientId)`, **một `keyId` phải gắn bất biến với một bộ secret material/algorithm policy**. Khi tạo secret mới, **cấp key ID mới**. Đừng để cache của verifier A hiểu `k2` là secret X còn verifier B hiểu `k2` là secret Y.
+**Foundational rule:** within the same `(environment, audience, clientId)` namespace, **one `keyId` must bind immutably to one secret material/algorithm policy**. When creating a new secret, **issue a new key ID**. Never let verifier A's cache interpret `k2` as secret X while verifier B interprets `k2` as secret Y.
 
-## 2. Một key ID đúng scope trông như thế nào?
+## 2. What Does a Properly Scoped Key ID Look Like?
 
-Giả sử `orders-api` phục vụ nhiều đối tác trên môi trường `sandbox` và `production`. Ta định nghĩa định danh bản ghi khóa:
+Suppose `orders-api` serves multiple partners across `sandbox` and `production` environments. We define the key record identifier:
 
 ```text
 KeyRef(
@@ -66,53 +66,53 @@ KeyRef(
 )
 ```
 
-**`keyId` không nhất thiết duy nhất trên toàn Internet.** Một đối tác khác có thể dùng cùng chuỗi `k-2027-01-b` nếu hệ thống cho phép; việc lookup phải dựa trên **toàn bộ KeyRef**. Có thể chọn key ID globally unique để giảm vận hành khó hiểu, nhưng vẫn phải bảo vệ **scope của owner và audience**.
+**`keyId` does not have to be globally unique across the Internet.** Another partner may use the same string `k-2027-01-b` if the system permits; lookup must use the **full `KeyRef`**. You may choose globally unique key IDs to reduce operational confusion, while still protecting **owner and audience scope**.
 
-| Thuộc tính | Lấy từ đâu? | Tin cậy ở bước nào? |
+| Attribute | Source | When trusted? |
 |---|---|---|
-| `environment` | Cấu hình server/ingress đã xác lập | Không được để client tùy ý khai rồi dùng để tìm secret production |
-| `audience` | Endpoint/service đang xác thực hoặc route đáng tin | Gắn request với API đích; không dựa vào `Host` giả |
-| `clientId` | Auth-param tự khai | **Chỉ để lookup** trước HMAC; sau HMAC mới gắn principal |
-| `keyId` | Auth-param tự khai | Chọn **một key ứng viên**; chính giá trị key ID phải được ký |
-| `principal` | Bản ghi key đã xác minh | Backend dùng cho authorization |
+| `environment` | Established server/ingress configuration | Never let clients assert it arbitrarily to look up production secrets |
+| `audience` | Endpoint/service authenticating or trusted route | Binds request to target API; never trust a spoofed `Host` |
+| `clientId` | Self-asserted auth-param | **For lookup only** pre-HMAC; principal bound only post-HMAC |
+| `keyId` | Self-asserted auth-param | Selects **one candidate key**; the key ID value itself must be signed |
+| `principal` | Verified key record | Used by backend for authorization |
 
-### Key ID được đặt ở đâu?
+### Where Is Key ID Placed?
 
-Có nhiều thiết kế hợp lệ: `X-Key-Id` riêng, field trong `Authorization`, hoặc tham số khác theo scheme. Profile này dùng:
+Several valid designs exist: a dedicated `X-Key-Id`, a field inside `Authorization`, or another scheme parameter. This profile uses:
 
 ```http
 Authorization: HMAC-V1 client="partner-17", keyid="k-2027-01-b", ts="<epoch-seconds>", nonce="<nonce>", sig="<tag>"
 ```
 
-Đây là **một credential container**, không phải nơi gửi secret. Không dùng query parameter `?keyId=...` như một fallback tùy tiện khi header thiếu: client/server có thể ký một ID nhưng backend chọn ID khác.
+This is a **credential container**, not a place to send the secret. Never fall back arbitrarily to a query parameter `?keyId=...` when the header is absent: client and server might sign one ID while the backend picks another.
 
-Một số hệ thống gọi trường là `kid`; **`kid` và `keyid` không mặc nhiên đồng nghĩa**. Giao thức phải quy định đúng một tên, casing/serialization, duplicate policy và quy tắc mapping tới bản ghi key.
+Some systems name the field `kid`; **`kid` and `keyid` are not automatically interchangeable**. The protocol must mandate one exact name, casing/serialization, duplicate policy, and key-record mapping rules.
 
-## 3. Vòng đời khóa khi luân chuyển
+## 3. Key Lifecycle During Rotation
 
-Key rotation không phải thao tác “thay value trong database và hy vọng mọi client đổi kịp”. Cần tách **quyền ký** và **quyền xác minh**.
+Key rotation is not "overwrite the value in the database and hope every client updates in time." Separate **signing permission** from **verification permission**.
 
-| State | Client mới được ký? | Verifier được xác minh? | Ý nghĩa |
+| State | Allowed for new client signing? | Allowed for verifier verification? | Meaning |
 |---|---|---|---|
-| `PREPARED` | **Không** | **Không** | Secret/key ID đã provision nhưng chưa kích hoạt |
-| `ACTIVE` | **Có** (trong hiệu lực) | **Có** | Khóa dùng để ký các request mới |
-| `VERIFY_ONLY` | **Không** theo chính sách signer | **Có, tạm thời** tới deadline | Chấp nhận một số request cũ/in-flight khi cutover |
-| `REVOKED` | **Không** | **Không** | Thu hồi do hết hạn, lộ secret, sự cố hoặc quyết định bảo mật |
+| `PREPARED` | **No** | **No** | Secret/key ID provisioned but not yet activated |
+| `ACTIVE` | **Yes** (within validity) | **Yes** | Key used to sign new requests |
+| `VERIFY_ONLY` | **No** per signer policy | **Yes, temporarily** until deadline | Accepts certain in-flight/older requests during cutover |
+| `REVOKED` | **No** | **No** | Retired due to expiry, secret exposure, incident, or security decision |
 
-Có thể bổ sung `EXPIRED`/`DESTROYED` để biểu diễn archival, zeroization và tiêu hủy, nhưng không làm thay đổi nguyên tắc **khi đã REVOKED thì không được verify**.
+You can add `EXPIRED`/`DESTROYED` to represent archival, zeroization, and destruction, without altering the rule that **once REVOKED, verification is forbidden**.
 
-### Quan hệ giữa key state và thời hạn
+### Relationship Between Key State and Deadlines
 
-Mỗi key record có thể có:
+Each key record can have:
 
-- `notBefore`: không được verify trước thời điểm activation đã công bố.
-- `signCutover`: thời điểm ngừng **phát hành chữ ký mới** bằng khóa cũ tại các client. Đây thường là policy triển khai của signer.
-- `verifyUntil`: **deadline cứng theo clock của verifier** mà sau đó key không được verify nữa.
-- `state`: quyền hiện tại; `REVOKED` ghi đè các deadline đã định.
+- `notBefore`: must not verify before the published activation timestamp.
+- `signCutover`: timestamp when clients stop **issuing new signatures** with the old key. Typically enforced as signer deployment policy.
+- `verifyUntil`: **hard deadline on the verifier's clock** after which the key may no longer verify.
+- `state`: current eligibility; `REVOKED` overrides all configured deadlines.
 
-**Một chi tiết an ninh quan trọng:** nếu server giữ khóa cũ ở `VERIFY_ONLY`, **bất kỳ ai còn biết secret cũ vẫn có thể tạo một request mới** và ký HMAC hợp lệ cho tới deadline verify, trừ khi có thêm policy đáng tin khác. Timestamp trong request là **self-asserted** bởi bên giữ secret, không tự chứng minh chữ ký được tạo **trước signCutover**. Vì vậy cần **overlap hữu hạn và hard verifyUntil**, không nên để verify-only vô thời hạn.
+**An important security detail:** as long as the server keeps the old key in `VERIFY_ONLY`, **anyone who still knows the old secret can forge a brand-new request** with a valid HMAC until the verify deadline, absent additional trusted controls. Request timestamps are **self-asserted** by whoever holds the secret and do not cryptographically prove a signature was created **before `signCutover`**. Therefore, enforce a **bounded overlap and hard `verifyUntil`**—never leave verify-only open indefinitely.
 
-### Sơ đồ vòng đời
+### Lifecycle Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -126,66 +126,66 @@ stateDiagram-v2
     REVOKED --> [*]: Controlled archival / destruction
 ```
 
-Để không nhầm lẫn: **hai bản ghi khóa cùng client có thể ở state khác nhau tại cùng thời điểm**. Ví dụ k1=`VERIFY_ONLY` và k2=`ACTIVE`, không phải “chuyển” một secret duy nhất thành secret khác dưới cùng key ID.
+To avoid confusion: **two key records for the same client can be in different states simultaneously**. For instance, k1=`VERIFY_ONLY` and k2=`ACTIVE`—never "mutate" a single secret into another secret under the same key ID.
 
-## 4. Runbook luân chuyển key ID không gián đoạn
+## 4. Zero-Downtime Key ID Rotation Runbook
 
-Một kế hoạch dễ audit nên có ít nhất năm giai đoạn.
+An auditable plan should have at least five phases.
 
-### Giai đoạn A — Chuẩn bị và phân phối khóa mới
+### Phase A — Prepare and Distribute New Key
 
-1. Tạo **secret mới, độc lập**, bằng CSPRNG/KMS/HSM phù hợp; ví dụ 32 bytes ngẫu nhiên cho HMAC-SHA256 theo policy.
-2. Cấp **key ID mới** `k2`, không tái sử dụng `k1`, không đặt secret trong key ID.
-3. Tạo key record `(production, orders-api, partner-17, k2)` ở trạng thái `PREPARED` cùng metadata owner, policy, timestamps, audit.
-4. Phân phối secret mới tới client được phép qua kênh bảo mật; dùng secret manager và quy trình xác thực người nhận.
-5. Đảm bảo **tất cả verifier có thể lookup k2 và hiểu version hợp đồng** trước khi client bắt đầu dùng nó; nếu không, rollout sẽ phát sinh hàng loạt 401.
+1. Generate a **new, independent secret** using a suitable CSPRNG/KMS/HSM; e.g., 32 random bytes for HMAC-SHA256 per policy.
+2. Issue a **new key ID** `k2`; never reuse `k1`, and never embed secrets inside the key ID.
+3. Create key record `(production, orders-api, partner-17, k2)` in state `PREPARED` with owner metadata, policy, timestamps, and audit trail.
+4. Deliver the new secret to the authorized client over a secure channel using a secret manager and recipient authentication.
+5. Ensure **all verifiers can look up k2 and understand the contract version** before the client starts using it; otherwise rollout triggers a wave of 401s.
 
-### Giai đoạn B — Kích hoạt xác minh và ký mới
+### Phase B — Activate Verification and New Signing
 
-- Chuyển `k2` sang `ACTIVE` theo lịch có kiểm soát, đồng bộ trạng thái tới mọi replica.
-- Cho client **chọn k2 làm signing key ưu tiên**; mỗi HTTP attempt dùng `keyid="k2"` trong Authorization và **secret k2** để tính HMAC.
-- Giữ `k1` ở `VERIFY_ONLY` theo chính sách có hạn nếu cần chấp nhận request còn trên mạng hoặc các client chưa kịp cutover.
-- **Không** cho client tự thử lần lượt k1/k2 khi nhận lỗi signature chung mà không có lý do/cấu hình rõ; automatic downgrade có thể khiến rotation không bao giờ hoàn tất.
+- Transition `k2` to `ACTIVE` on a controlled schedule, syncing state across all replicas.
+- Have clients **prefer k2 as the signing key**; each HTTP attempt sets `keyid="k2"` in Authorization and uses **secret k2** for HMAC.
+- Keep `k1` in `VERIFY_ONLY` with a bounded policy window if needed to drain in-flight requests or lagging clients.
+- **Do not** let clients automatically retry k1/k2 sequentially on generic signature errors without explicit configuration/justification; automatic downgrade can prevent rotation from ever finishing.
 
-### Giai đoạn C — Giám sát overlap
+### Phase C — Monitor Overlap
 
-Đo traffic được xác minh bằng k1/k2 theo client, region, SDK version và endpoint. Xác định client nào còn ký bằng khóa cũ, queue/offline worker nào còn giữ cấu hình cũ, cache key lifecycle nào chưa cập nhật.
+Measure traffic verified by k1 vs. k2 broken down by client, region, SDK version, and endpoint. Identify clients still signing with the old key, queues/offline workers holding stale config, and unrefreshed lifecycle caches.
 
-Không đọc raw secret từ metrics; chỉ dùng `keyId`, state và thống kê đã lọc. Không log nguyên Authorization header hoặc body cá nhân.
+Never emit raw secrets in metrics; use filtered `keyId`, state, and aggregated stats. Never log raw `Authorization` headers or personal body data.
 
-### Giai đoạn D — Dừng xác minh khóa cũ
+### Phase D — Retire Verification of Old Key
 
-Đến **hard verifyUntil** hoặc sau khi đủ điều kiện được công bố:
+Upon reaching the **hard `verifyUntil`** or meeting published cutover criteria:
 
-- Chuyển `k1` sang `REVOKED` hoặc trạng thái không còn verify.
-- Invalidate/refresh cache key state trên mọi node, gateway và vùng.
-- Đảm bảo **mọi request ký bằng k1 bị từ chối**, kể cả HMAC có thể được tính đúng.
-- Giữ audit không chứa secret và xử lý tiêu hủy/xóa secret theo retention/security policy.
+- Transition `k1` to `REVOKED` or a non-verifying state.
+- Invalidate/refresh key-state caches across all nodes, gateways, and regions.
+- Verify **all requests signed with k1 are rejected**, even with a mathematically valid HMAC.
+- Retain secret-free audit logs and destroy/erase secrets per retention and security policies.
 
-### Giai đoạn E — Tổng kết và dự phòng
+### Phase E — Wrap-Up and Contingencies
 
-- Xác nhận không còn signers cũ, không còn verifier chấp nhận k1.
-- Kiểm tra cơ chế **không thể phục hồi k1 từ backup/cache stale** một cách gây bypass.
-- Kiểm thử lộ key, outage KMS, multi-region split-brain, emergency revoke và bản phát hành client chậm.
-- Lên lịch rotation kế tiếp với số liệu thực tế về lead time/cutover.
+- Confirm zero legacy signers remain and zero verifiers accept k1.
+- Verify backup/stale-cache recovery mechanisms **cannot resurrect k1** and cause a bypass.
+- Drill key compromise, KMS outages, multi-region split-brain, emergency revocation, and slow client rollouts.
+- Schedule the next rotation using empirical lead-time/cutover metrics.
 
-### Ví dụ timeline
+### Timeline Example
 
 ```text
-T0      : k1 ACTIVE, k2 PREPARED; verifier đồng bộ metadata
-T1      : k2 ACTIVE; client bắt đầu ký k2
-T1...T2 : k1 VERIFY_ONLY + k2 ACTIVE; overlap có giới hạn
-T2      : k1 REVOKED; chỉ k2 verify
-T3      : hoàn thành audit, tiêu hủy/archival theo chính sách
+T0      : k1 ACTIVE, k2 PREPARED; verifiers sync metadata
+T1      : k2 ACTIVE; clients begin signing with k2
+T1...T2 : k1 VERIFY_ONLY + k2 ACTIVE; bounded overlap
+T2      : k1 REVOKED; only k2 verifies
+T3      : audit completed, archival/destruction per policy
 ```
 
-Các mốc T0–T3 phải được chọn theo **latency, clock drift, queue/backlog, khả năng cập nhật client và độ nhạy của API**. Không coi overlap dài hơn luôn an toàn hơn: **mỗi phút giữ k1 được verify là thêm thời gian có thể dùng secret cũ**.
+Milestones T0–T3 must reflect **latency, clock drift, queues/backlogs, client deployment cadence, and API sensitivity**. Longer overlap is not inherently safer: **every extra minute k1 stays verifiable extends the window where the old secret remains usable**.
 
-## 5. Key ID và canonical request: bắt buộc ký chính key ID
+## 5. Key ID and Canonical Request: Signing the Key ID Itself Is Mandatory
 
-Không đủ nếu verifier đọc `keyid=k2`, tìm secret rồi so HMAC mà **canonical message bỏ key ID**. Key ID góp phần ràng buộc ngữ cảnh key identity và tránh nhầm phiên bản/tenant/audience.
+It is not enough for the verifier to read `keyid=k2`, fetch the secret, and compare HMAC while **omitting the key ID from the canonical message**. Including Key ID binds key identity context and avoids version/tenant/audience confusion.
 
-Hợp đồng `hmac-key-rotation-v1` dùng một endpoint minh họa:
+The `hmac-key-rotation-v1` contract uses an illustrative endpoint:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -197,9 +197,9 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="<unix-seconds>", non
 {"orderId":"O-42","amountMinor":120000}
 ```
 
-Mỗi dấu `<...>` là placeholder.
+Each `<...>` is a placeholder.
 
-Canonical text phiên bản này:
+Canonical text for this version:
 
 ```text
 hmac-key-rotation-v1
@@ -218,55 +218,55 @@ nonce:<22-char-base64url>
 body-sha256:<base64url-sha256-raw-body>
 ```
 
-**Quy tắc byte-level:**
+**Byte-level rules:**
 
-- Thứ tự dòng **cố định**, nối bằng **LF (0x0A)**, **không có LF cuối**.
-- Mã hóa canonical text thành **UTF-8 không BOM**.
-- `environment` và `audience` được cấu hình ở client và xác lập từ **context đáng tin của server**, không cho client khai tùy ý rồi lấy làm nguồn xác thực.
-- `client`, **`keyid`**, `ts`, `nonce` là **giá trị từ Authorization đã parse và validate**, không phải raw header text; giá trị ID **phân biệt hoa/thường**.
-- `auth-scheme:hmac-v1` ràng buộc version authentication scheme, không nhận `alg=none` hoặc thuật toán do input quyết định.
-- `body-sha256` được tính trên **exact raw request body bytes** từ HTTP request thực nhận, không phải JSON parse rồi serialize lại.
-- `Idempotency-Key` được ký vì backend dùng nó cho retry/business dedup.
-- `sig` **không nằm trong canonical request** vì chính nó là HMAC tag đang được tính.
+- **Fixed** line order, joined by **LF (0x0A)**, **no trailing LF**.
+- Encode canonical text as **UTF-8 without BOM**.
+- `environment` and `audience` are configured on the client and established from **trusted server context**, never letting the client assert arbitrary values to choose authority.
+- `client`, **`keyid`**, `ts`, and `nonce` are **parsed and validated values from `Authorization`**, not raw header text; ID values are **case-sensitive**.
+- `auth-scheme:hmac-v1` pins the authentication scheme version, rejecting `alg=none` or input-chosen algorithms.
+- `body-sha256` is computed over the **exact raw request body bytes** from the received HTTP request, never parsed JSON re-serialized.
+- `Idempotency-Key` is signed because the backend relies on it for retry/business deduplication.
+- `sig` **is excluded from the canonical request** because it is the HMAC tag being computed.
 
-Sau đó:
+Then:
 
 ```text
 tagBytes = HMAC-SHA256(secretBytesForKeyId, UTF8(canonicalText))
-sigText  = Base64URL_NoPadding(tagBytes) // 32 bytes -> 43 ký tự
+sigText  = Base64URL_NoPadding(tagBytes) // 32 bytes -> 43 chars
 ```
 
-**Nếu attacker thay `keyid="k1"` thành `keyid="k2"` nhưng giữ `sig` cũ:** verifier chọn **secret k2** và đưa **keyid:k2** vào canonical; expected tag không còn khớp tag cũ, trừ khả năng giả mạo mật mã không thực tế. Đừng thiết kế một “try all keys” path để chấp nhận bất kỳ secret nào có tag trùng.
+**If an attacker swaps `keyid="k1"` to `keyid="k2"` while keeping the old `sig`:** the verifier picks **secret k2** and inserts **`keyid:k2`** into the canonical string; the expected tag will no longer match the old tag barring infeasible cryptographic forgery. Never build a "try all keys" path accepting whichever secret happens to match.
 
-### Key ID không phải access role
+### Key ID Is Not an Access Role
 
-Một ID như `admin-key-2027` không chứng minh bearer là admin. Chỉ **principal và quyền** của key record đã được HMAC xác minh mới được dùng khi authorization. Không phân quyền dựa trên substring `"admin"` của key ID, không cho caller tự tạo header `X-Principal`.
+An ID like `admin-key-2027` does not prove the bearer is an admin. Only the **principal and permissions** of the HMAC-verified key record may be used during authorization. Never authorize based on an `"admin"` substring in key ID, and never allow callers to inject `X-Principal` headers.
 
-## 6. Authorization parser và key lookup phải nghiêm ngặt
+## 6. Authorization Parser and Key Lookup Must Be Strict
 
-Profile minh họa dùng chính xác năm auth-param theo thứ tự:
+The illustrative profile uses exactly five auth-params in fixed order:
 
 ```text
 Authorization: HMAC-V1 client="<clientId>", keyid="<keyId>", ts="<epochSeconds>", nonce="<nonceB64Url>", sig="<macB64Url>"
 ```
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 |---|---|
-| Header `Authorization` | **Đúng một occurrence** từ ingress; không gộp hai header thành chuỗi mơ hồ |
-| `HMAC-V1` | Tên scheme **case-insensitive**, canonical thành `hmac-v1` |
+| `Authorization` header | **Exact single occurrence** from ingress; never merge two headers into an ambiguous string |
+| `HMAC-V1` | Scheme name **case-insensitive**, canonicalized to `hmac-v1` |
 | Parameter names | `client`, `keyid`, `ts`, `nonce`, `sig` **case-insensitive** |
-| Order/quotes/commas | Cố định theo profile; không escaped quote hay extra param |
+| Order/quotes/commas | Fixed per profile; no escaped quotes or extra params |
 | Client ID / Key ID | ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, values **case-sensitive** |
-| Timestamp | Unix epoch seconds decimal không leading zero, 1–12 chữ số |
-| Nonce | 16 bytes CSPRNG, Base64URL không padding **22 ký tự**, canonical re-encode |
-| Signature | Full 32-byte HMAC-SHA256, Base64URL không padding **43 ký tự**, canonical re-encode |
-| Algorithm | Server xác định HMAC-SHA256, không nhận `alg` tùy ý |
+| Timestamp | Decimal Unix epoch seconds without leading zeros, 1–12 digits |
+| Nonce | 16 CSPRNG bytes, unpadded Base64URL **22 chars**, canonical re-encode |
+| Signature | Full 32-byte HMAC-SHA256, unpadded Base64URL **43 chars**, canonical re-encode |
+| Algorithm | Server mandates HMAC-SHA256; rejects arbitrary `alg` |
 | Key reference | `(serverEnv, serverAudience, clientId, keyId)` |
-| Key state | Có quyền `VERIFY` ở **thời điểm server** và chưa REVOKED |
+| Key state | Permitted to `VERIFY` at **server time** and not REVOKED |
 
-Theo HTTP authentication nói chung, **scheme và auth-param names không phân biệt hoa/thường**. Profile này **hạn chế** serialization để loại nhập nhằng; không khẳng định mọi spacing/order khác đều sai theo toàn bộ HTTP. Nếu server cần một parser linh hoạt hơn, phải có grammar rõ và duplicate detection, không `split(",")` tùy tiện.
+Under general HTTP authentication rules, **scheme and auth-param names are case-insensitive**. This profile **tightens** serialization to eliminate ambiguity; it does not claim other spacing or ordering is invalid across all of HTTP. If a server needs a more flexible parser, define an explicit grammar and duplicate detection rather than calling `split(",")` naively.
 
-### Không chấp nhận những input này
+### Reject These Inputs
 
 ```http
 Authorization: HMAC-V1 client="partner-17", keyid="k1", keyid="k2", ts="...", nonce="...", sig="..."
@@ -275,16 +275,16 @@ Authorization: HMAC-V1 client="partner-17", keyid="", ts="...", nonce="...", sig
 Authorization: HMAC-V1 client="partner-17", keyid="k1", alg="none", ts="...", nonce="...", sig="..."
 ```
 
-Các dấu `...` chỉ để minh họa lỗi. Phải reject duplicate `keyid` kể cả tên khác case. Nếu verifier chọn key ID đầu tiên nhưng canonical builder lấy ID cuối, việc xác minh không còn ràng buộc đúng secret identity.
+The `...` ellipses merely illustrate invalid inputs. Reject duplicate `keyid` even when parameter names differ in casing. If the verifier takes the first key ID while the canonical builder takes the last, verification is no longer bound to the exact secret identity.
 
-### Lookup đúng scope, không thử dàn trải
+### Exact-Scope Lookup, No Broad Scanning
 
-**Đúng:**
+**Right:**
 
 ```text
 candidate = keyStore.find(
-    environment = "production",       // từ server
-    audience    = "orders-api",        // từ endpoint đáng tin
+    environment = "production",       // from server
+    audience    = "orders-api",        // from trusted endpoint
     clientId    = auth.clientId,       // untrusted lookup input
     keyId       = auth.keyId           // untrusted lookup input
 )
@@ -293,13 +293,13 @@ expected = HMAC(candidate.secret, canonicalFromActualRequest)
 accept only if expectedTag == suppliedTag
 ```
 
-**Sai:** lấy `keyId` làm khóa map toàn cục không có owner; khi không tìm thấy thì thử secret của client khác; khi sai signature thì fallback sang k1; hoặc coi key có ID trông đúng là authenticated principal.
+**Wrong:** using `keyId` as a global map key without an owner; trying another client's secret on miss; falling back to k1 on signature mismatch; or treating a well-formed ID as an authenticated principal.
 
-Bảo vệ key directory trước **enumeration và DoS**: giới hạn ID grammar/length, request rate, lookup budget và trả lỗi công khai không lộ key existence. Không lấy key ID của client làm tên file path, câu SQL ghép chuỗi hoặc log raw secret.
+Protect the key directory against **enumeration and DoS**: enforce ID grammar/length bounds, request rate limits, lookup budgets, and public errors that never disclose key existence. Never use client key IDs in file paths, concatenated SQL strings, or logs containing raw secrets.
 
-## 7. HMAC verification và state key phải là hai điều kiện độc lập
+## 7. HMAC Verification and Key State Must Be Independent Gates
 
-Một chữ ký đúng về toán học chưa đủ cho phép request đi qua nếu bản ghi khóa đã bị thu hồi.
+A mathematically valid signature is insufficient to admit a request if the key record has been revoked.
 
 ```mermaid
 sequenceDiagram
@@ -310,26 +310,26 @@ sequenceDiagram
     participant K as Key Directory / KMS
     participant N as Shared Nonce Store
     participant B as Backend
-    C->>C: Chọn ACTIVE keyId và secret
-    C->>C: Canonical request có keyid + timestamp + nonce
+    C->>C: Select ACTIVE keyId and secret
+    C->>C: Canonical request includes keyid + timestamp + nonce
     C->>G: HTTPS request + Authorization HMAC-V1
     G->>G: HTTP parse, duplicate header/target/body checks
     G->>V: Trusted request snapshot
     V->>V: Parse keyid/nonce/sig, validate timestamp window
     V->>K: find(env,audience,clientId,keyId)
     K-->>V: Key record + state + verifyUntil + principal
-    V->>V: Kiểm tra key được verify tại clock server
+    V->>V: Verify key eligible to verify on server clock
     V->>V: HMAC(secret, server canonical bytes)
     V->>V: MessageDigest.isEqual(expectedTag, receivedTag)
-    alt Key sai / revoked / expired / MAC mismatch
-        V-->>G: Reject authentication; không claim nonce
+    alt Bad key / revoked / expired / MAC mismatch
+        V-->>G: Reject authentication; do not claim nonce
         G-->>C: Authentication failure
-    else Key và MAC hợp lệ
+    else Valid key and MAC
         V->>N: Atomic claim(env,audience,client,nonce,TTL)
-        alt Nonce trùng hoặc store lỗi
+        alt Duplicate nonce or store error
             V-->>G: Reject replay / fail closed
             G-->>C: Error
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Claimed
             V->>B: Authenticated principal + verified request
             B->>B: Resource authorization + idempotency
@@ -339,61 +339,61 @@ sequenceDiagram
     end
 ```
 
-**Verifier đọc `keyid` để tìm khóa**, nhưng **không đánh đồng “tìm được khóa” với “đã xác thực caller”**. Chỉ khi key status policy cho phép, expected MAC đúng **trên request thực nhận**, nonce được claim, mới tạo authenticated principal.
+**The verifier reads `keyid` to locate the key**, yet **never equates "key found" with "caller authenticated."** Only after key status policy passes, expected MAC matches **the actual received request**, and the nonce is claimed is an authenticated principal created.
 
-### Verify-only không phải một thuật toán kiểm chứng nguồn gốc thời điểm ký
+### Verify-Only Is Not a Signing-Time Provenance Algorithm
 
-Server không thể chỉ nhìn `ts="..."` mà biết một chữ ký bằng secret k1 đã được tính **trước cutover** hay **sau cutover**. Ai nắm k1 có thể ký timestamp còn trong cửa sổ. `VERIFY_ONLY` là **chính sách vận hành hạn chế signer hợp lệ và chấp nhận key cũ trong thời gian ngắn**, không phải một phép chứng minh mật mã rằng mọi chữ ký k1 đều thực sự phát hành trong quá khứ.
+The server cannot tell solely from `ts="..."` whether a signature using secret k1 was computed **before cutover** or **after cutover**. Anyone holding k1 can sign a current timestamp inside the window. `VERIFY_ONLY` is an **operational policy restricting authorized signers while accepting old keys briefly**, not a cryptographic proof that every k1 signature originated in the past.
 
-Do đó một mốc `verifyUntil` được enforcement **theo server clock** là cần thiết. Nếu k1 bị nghi lộ, **revocation ngay** có thể quan trọng hơn việc tránh gián đoạn cho các client chậm cập nhật.
+Consequently, enforcing `verifyUntil` **on the server clock** is essential. If k1 is suspected of compromise, **immediate revocation** takes priority over sparing lagging clients disruption.
 
-## 8. Timestamp, nonce, key ID và idempotency khi đổi phiên bản
+## 8. Timestamp, Nonce, Key ID, and Idempotency When Switching Versions
 
-### Timestamp/nonce của một request vẫn được ký như bình thường
+### Request Timestamp and Nonce Are Still Signed Normally
 
-Ví dụ cửa sổ timestamp `±300 giây`. Dù dùng k1 hay k2, verifier vẫn phải kiểm tra:
+Assume a `±300 second` timestamp window. Whether using k1 or k2, the verifier must still verify:
 
-- Timestamp theo **Unix epoch seconds**, được HMAC ký và nằm trong policy window theo clock server.
-- Nonce được ký, đúng format 16 byte CSPRNG → 22 Base64URL characters.
-- HMAC-SHA256 được tính với **secret ứng với key ID được khai** sau lookup đúng scope.
-- Nonce được claim bằng **shared atomic store** sau khi HMAC đúng và trước side effect.
+- Timestamp in **Unix epoch seconds**, HMAC-signed and within the policy window on the server clock.
+- Nonce signed, valid 16 CSPRNG bytes → 22 Base64URL characters.
+- HMAC-SHA256 computed with **the secret matching the declared key ID** after exact-scope lookup.
+- Nonce claimed in a **shared atomic store** after valid MAC and before side effects.
 
-### Đừng đổi nonce namespace theo key ID
+### Do Not Partition the Nonce Namespace by Key ID
 
-Nếu nonce store dùng khóa:
+If the nonce store keys on:
 
 ```text
 (environment, audience, authenticatedClientId, keyId, nonce)
 ```
 
-thì cùng client có thể có **hai namespace nonce** khi k1 và k2 overlap. Nếu chính sách muốn *một nonce dùng tối đa một lần cho một client/audience* bất kể phiên bản key, cách này tạo điểm yếu so với mục tiêu đó.
+then the same client gets **two nonce namespaces** while k1 and k2 overlap. If policy requires *at most one use per nonce for a client/audience* regardless of key version, splitting by key ID weakens that goal.
 
-Một scope phù hợp hơn:
+A better scope:
 
 ```text
 (environment, audience, authenticatedClientId, nonce)
 ```
 
-Lưu ý kẻ không biết secret vẫn không thể tự đổi `keyid` và ký lại hợp lệ; rủi ro namespace tách rõ hơn với client có cả k1/k2 hoặc key bị lộ. Thiết kế scope phải phù hợp với **đối tượng được bảo vệ**, không chọn chỉ vì tiện ghép Redis key.
+Note that someone lacking the secret still cannot swap `keyid` and produce a valid re-signature; namespace separation matters for clients holding both k1/k2 or compromised keys. Design scope around **the entity being protected**, not merely what is convenient to concatenate into a Redis key.
 
-### TTL bao phủ time window, không dựa trên key overlap
+### TTL Covers the Time Window, Not Key Overlap
 
-Với thời gian hợp lệ `now-W ≤ t ≤ now+W`, một timestamp t có thể được chấp nhận từ `t-W` đến `t+W`: tổng tối đa **`2W`**.
+With validity window `now-W ≤ t ≤ now+W`, a timestamp t can be accepted from `t-W` to `t+W`: spanning up to **`2W`**.
 
-Nếu dùng TTL cố định từ lúc claim:
+With a fixed TTL from claim time:
 
 ```text
 nonce TTL >= 2 * W + safetyMargin
 
-Với W = 300 s, margin lab = 5 s:
+With W = 300 s, lab margin = 5 s:
 nonce TTL >= 605 s
 ```
 
-Key k1/k2 có thời gian overlap **khác** với TTL nonce; không lấy “overlap 10 phút” để mặc nhiên đặt nonce TTL 10 phút. Cần tính drift, replication, failover và thời gian lưu replay theo chính sách cụ thể.
+Key k1/k2 overlap duration is **independent** of nonce TTL; never set nonce TTL to 10 minutes just because the overlap happens to be 10 minutes. Account for clock drift, replication, failover, and retention policy requirements.
 
-### Retry cùng logical operation khi chuyển k1 → k2
+### Retrying the Same Logical Operation Across k1 → k2
 
-Giả sử client gửi tạo đơn với k1, nhận timeout, rồi re-sign bằng k2:
+Suppose a client sends an order creation with k1, times out, and re-signs with k2:
 
 ```text
 Logical operation:
@@ -407,23 +407,23 @@ Attempt B:
   keyid=k2, timestamp=T2, nonce=N2, sig=HMAC(k2, canonicalB)
 ```
 
-Hai attempts có thể **được xác thực riêng** bằng hai khóa hợp lệ ở các thời điểm tương ứng. Replay gate của B có thể pass vì N2 mới. Backend vẫn phải dùng **idempotency ledger** có scope theo authenticated principal/tenant/operation và key ổn định, **không tách idempotency namespace theo key ID** nếu cùng một logical operation.
+Both attempts can **authenticate independently** using the respective valid keys at those times. Attempt B passes the replay gate because N2 is fresh. The backend still requires an **idempotency ledger** scoped by authenticated principal/tenant/operation and the stable key—**never splitting the idempotency namespace by key ID** for the same logical operation.
 
-**Nonce khác Idempotency-Key:** nonce **mới trên mỗi lần gửi được ký lại**, còn Idempotency-Key **giữ nguyên khi retry cùng ý định**. Việc đổi HMAC key không tự biến một ý định tạo đơn thành hai đơn được phép.
+**Nonce vs. Idempotency-Key:** nonce is **fresh on every re-signed attempt**, whereas Idempotency-Key **stays unchanged when retrying the same intent**. Rotating HMAC keys does not turn one order intent into two permitted orders.
 
-## 9. Java 17+: key ID rotation với signer, parser và verifier
+## 9. Java 17+: Key ID Rotation with Signer, Parser, and Verifier
 
-Ví dụ dưới đây minh họa **hai key records cùng client có secret khác nhau**:
+The example below demonstrates **two key records for the same client with distinct secrets**:
 
-- `k1` dùng để **ký request trước cutover**; sau cutover bản ghi verifier là `VERIFY_ONLY` đến `verifyUntil`.
-- `k2` là `ACTIVE`, được phép ký request mới và được verifier chấp nhận.
-- Verifier chọn **duy nhất một candidate** bằng `KeyRef(environment, audience, clientId, keyId)`.
-- `keyid` **được HMAC ký**, tag so bằng `MessageDigest.isEqual`, nonce được claim **sau MAC**.
-- Trạng thái `REVOKED` hoặc quá `verifyUntil` khiến request bị reject ngay cả khi người gửi biết secret và tự tính tag đúng.
+- `k1` is used to **sign requests pre-cutover**; post-cutover the verifier record is `VERIFY_ONLY` until `verifyUntil`.
+- `k2` is `ACTIVE`, allowed both for signing new requests and for verifier validation.
+- The verifier selects **one unique candidate** via `KeyRef(environment, audience, clientId, keyId)`.
+- `keyid` **is HMAC-signed**, tags are compared with `MessageDigest.isEqual`, and nonces are claimed **after MAC**.
+- `REVOKED` state or passing `verifyUntil` causes rejection even when the sender holds the secret and computes a valid tag.
 
-Đây là **demo JDK độc lập**. `KeyDirectory` và `NonceStore` là interface để triển khai bằng secret manager/KMS và Redis/SQL tương ứng. Bộ in-memory trong `main` chỉ minh họa và **không đáp ứng production đa replica**.
+This is a **standalone JDK demo**. `KeyDirectory` and `NonceStore` are interfaces meant for secret manager/KMS and Redis/SQL implementations respectively. The in-memory structures in `main` are illustrative only and **unsuitable for multi-replica production**.
 
-### 9.1. Mã Java tự chứa
+### 9.1. Self-Contained Java Code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -477,7 +477,7 @@ public final class HmacKeyIdRotationV1 {
 
     public enum KeyState { PREPARED, ACTIVE, VERIFY_ONLY, REVOKED }
 
-    // Identity bất biến: secret mới -> KeyRef mới.
+    // Immutable identity: new secret -> new KeyRef.
     public record KeyRef(
             String environment, String audience,
             String clientId, String keyId) {}
@@ -507,7 +507,7 @@ public final class HmacKeyIdRotationV1 {
         }
 
         public boolean maySign(Instant now) {
-            // Signer chỉ cho ACTIVE key tạo request mới.
+            // Signer allows ONLY ACTIVE keys to create new requests.
             return state == KeyState.ACTIVE
                     && !now.isBefore(notBefore)
                     && now.isBefore(verifyUntil);
@@ -520,7 +520,7 @@ public final class HmacKeyIdRotationV1 {
 
     public record Parsed(Claims claims, byte[] tag) {}
 
-    // Từ trusted HTTP adapter; clone raw body để bất biến.
+    // From trusted HTTP adapter; clone raw body for immutability.
     public record Request(
             String method, String rawTarget, String publicAuthority,
             String contentType, String idempotencyKey, byte[] rawBody) {
@@ -543,7 +543,7 @@ public final class HmacKeyIdRotationV1 {
     }
 
     public interface NonceStore {
-        // Atomic và shared giữa tất cả verifier có thể nhận cùng scope.
+        // Atomic and shared across all verifiers serving the same scope.
         boolean claim(String environment, String audience,
                       String authenticatedClientId, String nonce,
                       long ttlSeconds);
@@ -595,7 +595,7 @@ public final class HmacKeyIdRotationV1 {
         decodeCanonical(c.nonce(), NONCE, 16);
     }
 
-    // Parser nhận đúng một Authorization value do ingress đã kiểm tra.
+    // Parser receives single Authorization value already checked by ingress.
     public static Parsed parseAuthorization(String header) {
         if (header == null || header.length() > 512) {
             throw new IllegalArgumentException("Bad Authorization header");
@@ -610,8 +610,8 @@ public final class HmacKeyIdRotationV1 {
         return new Parsed(c, decodeCanonical(m.group(5), SIGNATURE, 32));
     }
 
-    // Client và verifier dùng cùng hợp đồng. Server dựng lại từ
-    // method/target/authority/headers/body THỰC NHẬN.
+    // Client and verifier share the same contract. Server rebuilds from
+    // ACTUALLY RECEIVED method/target/authority/headers/body.
     public static byte[] canonicalBytes(Request r, Claims c)
             throws GeneralSecurityException {
         validateClaims(c);
@@ -656,7 +656,7 @@ public final class HmacKeyIdRotationV1 {
         return mac.doFinal(canonicalBytes(request, claims));
     }
 
-    // Client-side signer: không cho VERIFY_ONLY hoặc REVOKED ký mới.
+    // Client-side signer: disallow VERIFY_ONLY or REVOKED for new signing.
     public static String signAuthorization(
             KeyRecord signingKey, Request request,
             Claims claims, Clock clock)
@@ -726,7 +726,7 @@ public final class HmacKeyIdRotationV1 {
             return Optional.empty();
         }
 
-        // Key ID KHÔNG nằm trong nonce scope: đồng nhất qua rotation.
+        // Key ID is NOT in nonce scope: unified across rotation.
         final boolean claimed;
         try {
             claimed = nonces.claim(
@@ -737,7 +737,7 @@ public final class HmacKeyIdRotationV1 {
         }
         if (!claimed) return Optional.empty();
 
-        // Principal đã xác thực; backend vẫn phải authorize.
+        // Principal authenticated; backend must still authorize.
         return Optional.of(key.principal());
     }
 
@@ -754,7 +754,7 @@ public final class HmacKeyIdRotationV1 {
         byte[] oldSecret = new byte[32];
         byte[] newSecret = new byte[32];
         random.nextBytes(oldSecret);
-        random.nextBytes(newSecret); // Hai secret KHÁC NHAU.
+        random.nextBytes(newSecret); // Two DIFFERENT secrets.
 
         KeyRef oldRef = new KeyRef(
                 ENVIRONMENT, AUDIENCE, "partner-17", "k1");
@@ -764,7 +764,7 @@ public final class HmacKeyIdRotationV1 {
         Instant oldHardVerifyUntil = cutover.plusSeconds(600);
         Instant newVerifyUntil = cutover.plusSeconds(86400);
 
-        // Trước cutover, client vẫn được ký bằng k1.
+        // Before cutover, client may still sign with k1.
         KeyRecord oldSigning = new KeyRecord(
                 oldRef, "svc:partner-17", KeyState.ACTIVE,
                 start, oldHardVerifyUntil, oldSecret);
@@ -782,8 +782,8 @@ public final class HmacKeyIdRotationV1 {
         String oldHeader = signAuthorization(
                 oldSigning, order, oldClaims, before);
 
-        // Sau cutover, key cùng ID/secret chuyển sang VERIFY_ONLY;
-        // key k2 ACTIVE. Không thay secret phía sau keyId k1.
+        // Post-cutover, same ID/secret transitions to VERIFY_ONLY;
+        // k2 is ACTIVE. Never swap secret behind keyId k1.
         KeyRecord oldVerifyOnly = new KeyRecord(
                 oldRef, "svc:partner-17", KeyState.VERIFY_ONLY,
                 start, oldHardVerifyUntil, oldSecret);
@@ -796,19 +796,19 @@ public final class HmacKeyIdRotationV1 {
                 Map.of(oldRef, oldVerifyOnly, newRef, newActive);
         KeyDirectory keys = ref -> Optional.ofNullable(records.get(ref));
 
-        // Test fixture trong một JVM: chưa có TTL/durable/shared state.
+        // Single-JVM test fixture: lacks TTL/durable/shared state.
         Set<String> seen = ConcurrentHashMap.newKeySet();
         NonceStore nonces = (env, aud, client, nonce, ttl) ->
                 seen.add(env + "|" + aud + "|" + client + "|" + nonce);
 
-        // Request đã ký bằng k1 trước cutover vẫn được verify tạm thời.
+        // Request signed with k1 pre-cutover still verifies temporarily.
         if (!"svc:partner-17".equals(authenticate(
                 order, oldHeader, atCutover, keys, nonces)
                 .orElse(null))) {
             throw new AssertionError("Old in-flight signature rejected");
         }
 
-        // Nhưng signer đã chuyển k1 sang VERIFY_ONLY thì không ký mới.
+        // Yet signer transitioned k1 to VERIFY_ONLY so cannot sign new.
         try {
             signAuthorization(oldVerifyOnly, order, oldClaims, atCutover);
             throw new AssertionError("VERIFY_ONLY key signed request");
@@ -816,7 +816,7 @@ public final class HmacKeyIdRotationV1 {
             // PASS.
         }
 
-        // Request mới phải ký bằng k2 và vẫn tạo cùng principal.
+        // New requests must sign with k2 and still produce the same principal.
         Claims newClaims = new Claims(
                 "partner-17", "k2",
                 Long.toString(atCutover.instant().getEpochSecond()),
@@ -829,7 +829,7 @@ public final class HmacKeyIdRotationV1 {
             throw new AssertionError("New signing key rejected");
         }
 
-        // Dùng nonce CHƯA được claim để test riêng ràng buộc keyId/HMAC.
+        // Use an UNCLAIMED nonce to test keyId/HMAC binding separately.
         Claims changedKeySource = new Claims(
                 "partner-17", "k1",
                 Long.toString(before.instant().getEpochSecond()),
@@ -837,7 +837,7 @@ public final class HmacKeyIdRotationV1 {
         String freshOldHeader = signAuthorization(
                 oldSigning, order, changedKeySource, before);
 
-        // Đổi keyid trên Authorization nhưng giữ tag cũ: reject HMAC.
+        // Swap keyid in Authorization while keeping old tag: reject HMAC.
         String relabeled = freshOldHeader.replace(
                 "keyid=\"k1\"", "keyid=\"k2\"");
         if (authenticate(order, relabeled, atCutover,
@@ -845,14 +845,14 @@ public final class HmacKeyIdRotationV1 {
             throw new AssertionError("Changed keyId accepted");
         }
 
-        // Replay nguyên request cũ bị chặn bởi nonce store.
+        // Replay of exact old request blocked by nonce store.
         if (authenticate(order, oldHeader, atCutover,
                 keys, nonces).isPresent()) {
             throw new AssertionError("Replay accepted");
         }
 
-        // Dùng lại nonce của request k1 nhưng ký HMAC MỚI bằng k2:
-        // phải reject do namespace chống replay không tách theo keyId.
+        // Reuse k1 request's nonce yet compute NEW HMAC with k2:
+        // must reject because anti-replay namespace ignores keyId.
         Claims reusedNonceAcrossKeys = new Claims(
                 "partner-17", "k2",
                 Long.toString(atCutover.instant().getEpochSecond()),
@@ -864,8 +864,8 @@ public final class HmacKeyIdRotationV1 {
             throw new AssertionError("Nonce reused across keys accepted");
         }
 
-        // Cố tình tạo một chữ ký mới bằng oldSecret để chứng minh:
-        // quá hard verifyUntil thì k1 không được verify, dù HMAC đúng.
+        // Deliberately craft a new signature with oldSecret to prove:
+        // past hard verifyUntil, k1 must not verify despite valid HMAC.
         Claims lateClaims = new Claims(
                 "partner-17", "k1",
                 Long.toString(afterRetire.instant().getEpochSecond()),
@@ -881,7 +881,7 @@ public final class HmacKeyIdRotationV1 {
             throw new AssertionError("Expired old key accepted");
         }
 
-        // Key bị REVOKED phải bị từ chối ngay, kể cả chưa hết deadline.
+        // REVOKED key must be rejected immediately, even before deadline.
         KeyRecord revokedOld = new KeyRecord(
                 oldRef, "svc:partner-17", KeyState.REVOKED,
                 start, oldHardVerifyUntil, oldSecret);
@@ -889,8 +889,8 @@ public final class HmacKeyIdRotationV1 {
                 Optional.ofNullable(
                         Map.of(oldRef, revokedOld, newRef, newActive)
                                 .get(ref));
-        // freshOldHeader có HMAC đúng và nonce CHƯA claim:
-        // riêng key state REVOKED phải là nguyên nhân reject.
+        // freshOldHeader has valid HMAC and UNCLAIMED nonce:
+        // key state REVOKED alone must cause rejection.
         if (authenticate(order, freshOldHeader, atCutover,
                 afterRevoke, nonces).isPresent()) {
             throw new AssertionError("Revoked key accepted");
@@ -901,58 +901,58 @@ public final class HmacKeyIdRotationV1 {
 }
 ```
 
-### 9.2. Cách đọc ví dụ
+### 9.2. How to Read the Example
 
-- `KeyRef` ghép **environment, audience, clientId, keyId**; hai khóa k1/k2 là **hai record khác nhau**. Không lookup chỉ bằng `"k2"`.
-- `KeyRecord` chứa secret raw bytes, state và mốc verify theo clock. `maySign` chỉ cho `ACTIVE`; `mayVerify` cho `ACTIVE` hoặc `VERIFY_ONLY` nhưng **không** vượt `verifyUntil`.
-- `signAuthorization` ký cùng `client/keyid/ts/nonce` được đóng gói vào Authorization; client không tự thay chúng sau khi tính tag.
-- `parseAuthorization` full-match grammar, giới hạn chiều dài và Base64URL canonical; chỉ trả đúng một key ID, không đoán nhiều keys.
-- `authenticate` tái dựng canonical từ `Request` do trusted HTTP adapter tạo, tra đúng key record, so full 32-byte tag bằng `MessageDigest.isEqual`, rồi mới claim nonce.
-- `main` tạo k1 **ACTIVE trước cutover**, k1 **VERIFY_ONLY sau cutover** với **cùng secret**, k2 **ACTIVE** với secret khác. Nó chứng minh tiếp nhận request cũ, client chuyển sang k2, key ID tampering/replay/expiry/revocation bị từ chối.
-- `KeyDirectory` và `NonceStore` chỉ là interface. `Map.of`/`ConcurrentHashMap.newKeySet()` trong `main` **không có KMS/TTL/persistence và không chia sẻ đa replica**, chỉ dùng để dạy thứ tự logic.
+- `KeyRef` combines **environment, audience, clientId, keyId**; keys k1 and k2 are **two separate records**. Never look up by `"k2"` alone.
+- `KeyRecord` holds raw secret bytes, state, and clock-based verification bounds. `maySign` permits only `ACTIVE`; `mayVerify` permits `ACTIVE` or `VERIFY_ONLY` while **never** exceeding `verifyUntil`.
+- `signAuthorization` signs the exact `client/keyid/ts/nonce` packaged into Authorization; the client never alters them after computing the tag.
+- `parseAuthorization` full-matches grammar, enforces length limits, and verifies canonical Base64URL; it returns one exact key ID rather than guessing across multiple keys.
+- `authenticate` rebuilds canonical bytes from `Request` produced by a trusted HTTP adapter, looks up the exact key record, compares the full 32-byte tag with `MessageDigest.isEqual`, and only then claims the nonce.
+- `main` creates k1 **ACTIVE before cutover**, k1 **VERIFY_ONLY after cutover** with **the same secret**, and k2 **ACTIVE** with a different secret. It verifies in-flight acceptance of the old key, client cutover to k2, and rejection of key ID tampering, replay, expiry, and revocation.
+- `KeyDirectory` and `NonceStore` are interfaces only. `Map.of`/`ConcurrentHashMap.newKeySet()` in `main` **have no KMS/TTL/persistence and are not shared across replicas**, serving solely to teach the logical order.
 
-**Giới hạn quan trọng:** code không parse HTTP/1.1/HTTP/2 framing; trước khi tạo `Request`, adapter phải reject **duplicate Authorization**, Host/`:authority` nhập nhằng, method override, URI/query ngoài contract, content encoding không được phép, header/body vượt giới hạn. Các constant `ENVIRONMENT`/`AUDIENCE` ở demo đại diện **cấu hình server đáng tin**, không phải claim untrusted. Trong ứng dụng nhiều môi trường/service, phải truyền chúng từ context đã bảo vệ.
+**Important limitation:** the code does not parse HTTP/1.1 or HTTP/2 framing; before constructing `Request`, the adapter must reject **duplicate `Authorization`**, ambiguous `Host`/`:authority`, method overrides, out-of-contract URI/query strings, disallowed content encodings, and oversized headers/bodies. Constants `ENVIRONMENT`/`AUDIENCE` in the demo represent **trusted server configuration**, not untrusted claims. Multi-environment/multi-service applications must pass them from a protected context.
 
-## 10. Những lỗi rotation nguy hiểm ngoài ví dụ Java
+## 10. Dangerous Rotation Mistakes Outside the Java Example
 
-### 10.1. Thay secret dưới cùng một key ID
+### 10.1. Swapping Secrets Under the Same Key ID
 
-Giả sử k1 trỏ secret A trong cache cũ, nhưng key directory vừa cập nhật k1 → secret B:
+Suppose k1 pointed to secret A in an old cache, while the key directory just updated k1 → secret B:
 
 ```text
-Verifier A (cache stale): KeyRef(..., k1) -> secret A
-Verifier B (fresh)     : KeyRef(..., k1) -> secret B
-Client                 : keyid=k1, secret B
+Verifier A (stale cache): KeyRef(..., k1) -> secret A
+Verifier B (fresh)      : KeyRef(..., k1) -> secret B
+Client                  : keyid=k1, secret B
 ```
 
-Kết quả là **request được xác minh tùy replica**. Với một số hệ thống, kẻ còn giữ secret A có thể tiếp tục ký trên node stale. Đây là lý do secret mới phải có **key ID mới**, thay vì overwrite key value.
+Result: **requests succeed or fail inconsistently depending on which replica handles them**. In some setups, someone holding secret A can keep signing against the stale node. This is why a new secret must receive a **new key ID** instead of overwriting a key value.
 
-### 10.2. Thử lần lượt tất cả secrets
+### 10.2. Trying All Secrets Sequentially
 
-Khi `keyid` không tìm thấy hoặc HMAC sai, một verifier “dễ dãi” thử k1, k2, k3 cho tới khi tag khớp. Cách này làm mất ràng buộc **key ID → secret**, tăng chi phí DoS, khó audit và có thể chấp nhận nhầm khóa thuộc scope khác.
+When `keyid` is missing or HMAC fails, a "helpful" verifier tries k1, k2, k3 until a tag matches. This breaks the **key ID → secret** binding, increases DoS cost, ruins auditing, and risks accepting keys from the wrong scope.
 
-**Đúng:** tìm đúng **một record** theo `KeyRef`, kiểm tra lifecycle rồi so MAC bằng đúng secret của record ấy. Nếu không tìm thấy → reject. Không fallback sang key cũ chỉ để “cứu request”.
+**Right:** look up **one exact record** via `KeyRef`, check lifecycle, and compare MAC using that record's exact secret. If missing → reject. Never fall back to an old key just to "save a request."
 
-### 10.3. Không ký key ID
+### 10.3. Omitting Key ID from Signing
 
-Nếu HMAC message không chứa `keyid`, attacker có thể thay key ID còn giữ signature cũ. Dù secret k1/k2 thường khác nên expected tag có thể không khớp, việc bỏ key ID vẫn làm thiếu ràng buộc ngữ cảnh identity/rotation và có thể tạo **key confusion** khi secret bị tái sử dụng hoặc key aliasing. **Hãy ký key ID rõ ràng**.
+If the HMAC message omits `keyid`, an attacker can change the key ID while keeping the old signature. Even though k1/k2 secrets usually differ so expected tags mismatch, omitting key ID still breaks identity/rotation context binding and can enable **key confusion** when secrets are reused or keys are aliased. **Sign key ID explicitly.**
 
-### 10.4. Đặt overlap vô hạn
+### 10.4. Setting Indefinite Overlap
 
-Một key ở `VERIFY_ONLY` **vô thời hạn** kéo dài thời gian có thể dùng secret cũ. Khi nghi lộ secret, trạng thái verify-only không bảo đảm “chỉ request cũ mới qua”, vì người biết secret có thể tạo request mới với timestamp hiện tại. Cần hard deadline và emergency revoke.
+Keeping a key in `VERIFY_ONLY` **indefinitely** extends the lifetime of the old secret. During suspected compromise, verify-only does not ensure "only old requests pass," because anyone holding the secret can sign new requests with current timestamps. Enforce hard deadlines and emergency revocation.
 
-### 10.5. Trộn environment và audience
+### 10.5. Mixing Environment and Audience
 
-Nếu cùng secret được dùng ở `staging` và `production`, hoặc hai dịch vụ có canonical schema tương đồng nhưng không ràng buộc audience, chữ ký có thể bị dùng sai ngữ cảnh. Nên có **key separation theo môi trường/mục đích** và domain separation trong canonical string; server **không cho client tự chọn audience bằng header**.
+If the same secret is shared between `staging` and `production`, or two services use similar canonical schemas without binding audience, signatures can be replayed across contexts. Enforce **key separation per environment/purpose** and domain separation in canonical strings; the server **must never let clients pick audience via headers**.
 
-## 11. Proxy/gateway và nhiều replica khi rotation
+## 11. Proxies/Gateways and Multiple Replicas During Rotation
 
 ```mermaid
 flowchart LR
-    C1["Client cũ<br/>ký k1"] --> G["Public Gateway<br/>HTTP/TLS trust boundary"]
-    C2["Client mới<br/>ký k2"] --> G
+    C1["Legacy client<br/>signs with k1"] --> G["Public Gateway<br/>HTTP/TLS trust boundary"]
+    C2["Updated client<br/>signs with k2"] --> G
     G --> V1["Verifier A<br/>k1 VERIFY_ONLY; k2 ACTIVE"]
-    G --> V2["Verifier B<br/>cùng key registry state"]
+    G --> V2["Verifier B<br/>same key registry state"]
     V1 --> K["Key Directory/KMS<br/>scoped keys + lifecycle"]
     V2 --> K
     V1 --> N["Shared Nonce Store<br/>atomic claim"]
@@ -961,100 +961,100 @@ flowchart LR
     V2 --> B
 ```
 
-Rotation chỉ đáng tin cậy khi **các verifier nhìn thấy state/key material nhất quán theo policy**. Những tình huống cần kiểm soát:
+Rotation is reliable only when **verifiers observe consistent state and key material per policy**. Scenarios to control:
 
-| Điểm hạ tầng | Lỗi thường gặp | Biện pháp |
+| Infrastructure point | Common mistake | Mitigation |
 |---|---|---|
-| Gateway xóa `Authorization` | Mất key ID và signature | Cấu hình route HMAC bảo toàn credential hoặc verify tại edge |
-| Filter `Bearer` chạy trước | Đánh giá sai scheme, fallback không an toàn | Endpoint-specific authentication scheme allowlist |
-| Hai Authorization headers | Parser chọn first/last khác nhau | Reject duplicate ở ingress |
-| Host rewrite | Client ký public Host, verifier thấy internal Host | Trusted public authority context hoặc verify trước rewrite |
-| Path/query rewrite | Canonical target khác resource backend xử lý | Ràng buộc request-target ở trust boundary, reject ambiguity |
-| Body reserialization | Body SHA-256 khác khi đổi JSON whitespace/order | Hash exact raw body bytes |
-| `X-Forwarded-Host` do client tự gửi | Giả mạo audience | Strip/overwrite tại trusted proxy |
-| Verifier A cache k1 ACTIVE, B cache k1 REVOKED | Khóa cũ vẫn được xác minh ở A | Key state invalidation, hard TTL, fail-closed policy |
-| Verifier A chưa có k2 | Client đã cutover nhưng request rơi vào A fail | Chuẩn bị verifier trước client switch |
-| Region failover dùng backup cũ | Hồi sinh key state hoặc secret đã revoke | Versioned/tombstoned revocation state, recovery policy |
-| Nonce store tách theo region/key ID | Replay gate không đồng nhất | Shared consistent nonce scope |
-| Internal header `X-Authenticated-Client` do caller đặt | Bypass verifier | Mọi internal identity do trusted gateway tạo, bảo vệ hop |
+| Gateway strips `Authorization` | Drops key ID and signature | Configure HMAC routes to preserve credentials or verify at edge |
+| `Bearer` filter runs first | Misreads scheme; unsafe fallback | Endpoint-specific authentication scheme allowlist |
+| Two Authorization headers | Parsers pick different first/last values | Reject duplicates at ingress |
+| Host rewrite | Client signs public Host, verifier sees internal Host | Use trusted public authority context or verify before rewrite |
+| Path/query rewrite | Canonical target differs from backend-processed resource | Bind request-target at trust boundary; reject ambiguity |
+| Body reserialization | Body SHA-256 differs when JSON whitespace/order changes | Hash exact raw body bytes |
+| Client-sent `X-Forwarded-Host` | Spoofs audience | Strip/overwrite at trusted proxy |
+| Verifier A caches k1 ACTIVE, B caches k1 REVOKED | Old key still verifies on A | Key state invalidation, hard TTL, fail-closed policy |
+| Verifier A lacks k2 yet | Client cuts over and hits A, failing requests | Roll out verifiers before client cutover |
+| Region failover restores old backup | Revives revoked key state or secret | Versioned/tombstoned revocation state, recovery policy |
+| Nonce store split by region or key ID | Inconsistent replay gate | Shared consistent nonce scope |
+| Caller sets internal `X-Authenticated-Client` | Bypasses verifier | Trusted gateway creates all internal identities; protect hops |
 
-### Không sử dụng cache stale như lý do bỏ policy
+### Do Not Use Stale Caches to Bypass Policy
 
-Khi không liên lạc được key directory/KMS, không tự cho phép k1 đã hết hạn chỉ vì cache từng đánh dấu `ACTIVE`. Cần chính sách cache **thời hạn ngắn, invalidation, revocation propagation, hard verifyUntil**, và endpoint nhạy cảm nên **fail closed nếu không thể xác định key state đáng tin**.
+When the key directory/KMS is unreachable, never keep honoring an expired k1 merely because a cache once marked it `ACTIVE`. Enforce **short-lived cache TTLs, invalidation, revocation propagation, and hard `verifyUntil`**, and sensitive endpoints should **fail closed when trustworthy key state cannot be confirmed**.
 
-Mô hình KMS/HSM có thể giữ key material không xuất khỏi phần cứng; ví dụ Java dùng raw secret để dễ hiểu JCA. Trong production, cách dùng API xác minh/ký của KMS/HSM tùy khả năng hệ thống, nhưng **logic key ID → immutable key record → allowed operation** vẫn không đổi.
+An HSM/KMS model may keep key material non-exportable from hardware; the Java example uses raw secrets to make JCA clear. In production, invoking KMS/HSM sign/verify APIs depends on platform capabilities, yet **the logic `key ID → immutable key record → allowed operation` remains identical**.
 
-## 12. Rollback và emergency revocation
+## 12. Rollback and Emergency Revocation
 
-### Rollback khi client chuyển k2 thất bại
+### Rollback When Client Cutover to k2 Fails
 
-Một rollout có thể gặp lỗi: client SDK ký sai canonical string bằng k2, proxy cũ không forward Authorization, hoặc một vùng chưa nhận key record mới.
+A rollout can run into bugs: the client SDK mis-builds the canonical string with k2, an old proxy drops Authorization, or a region lacks the new key record yet.
 
-Cách xử lý:
+How to respond:
 
-1. **Phân loại nguyên nhân** bằng telemetry đã lọc: format, key not found, state reject, MAC mismatch, nonce duplicate, authorization failure.
-2. Nếu k1 **chưa bị revoke** và chính sách overlap cho phép, có thể **tạm điều hướng signer được phép** quay về k1 dưới một quyết định vận hành được phê duyệt. Mỗi attempt vẫn phải sinh timestamp/nonce/tag mới.
-3. **Không tự fallback** bên trong verifier hay SDK dựa trên một lỗi 401 mơ hồ; downgrade có thể bị kẻ tấn công lợi dụng hoặc làm thất bại mục tiêu rotation.
-4. Nếu k1 **đã REVOKED do compromise**, **không khôi phục** nó để rollback. Sửa k2 hoặc cấp k3 mới.
-5. Ghi lại phạm vi ảnh hưởng, cập nhật deadline, đồng bộ key state ở mọi verifier.
+1. **Diagnose root cause** from filtered telemetry: format, key not found, state reject, MAC mismatch, duplicate nonce, or authorization failure.
+2. If k1 **is not revoked** and overlap policy permits, you may **temporarily steer authorized signers** back to k1 under an approved operational decision. Each attempt must still generate a new timestamp, nonce, and tag.
+3. **Never auto-fallback** inside the verifier or SDK based on an ambiguous 401; downgrades can be exploited by attackers or keep rotation permanently stuck.
+4. If k1 **was REVOKED due to compromise**, **never restore it** to roll back. Fix k2 or issue a new k3.
+5. Document blast radius, update deadlines, and sync key state across all verifiers.
 
-### Emergency rotation khi secret bị lộ
+### Emergency Rotation on Secret Compromise
 
-Trường hợp nghi k1 đã bị lấy cắp:
+If k1 is suspected stolen:
 
-- **Đánh dấu k1 REVOKED** nhanh nhất có thể theo policy, **không chờ overlap**.
-- Buộc các verifier từ chối k1 dù signature, timestamp và nonce đều đúng.
-- Invalidate cache và kiểm tra những replica offline/region partition; ngăn route traffic tới node chưa cập nhật.
-- Cấp k2/k3 bằng secret độc lập, phân phối qua kênh an toàn.
-- Kiểm toán requests sử dụng k1 trong khoảng nghi lộ, đối chiếu side effects và quyền.
-- Xoay các khóa dùng chung khác nếu có nguy cơ secret reuse.
-- Không xem nonce store hoặc HMAC constant-time compare là biện pháp sửa **key compromise**.
+- **Mark k1 REVOKED** as fast as policy allows, **with zero overlap wait**.
+- Force verifiers to reject k1 even when signature, timestamp, and nonce are valid.
+- Invalidate caches and check offline replicas or partitioned regions; block routing to un-updated nodes.
+- Issue k2/k3 with an independent secret and distribute via a secure channel.
+- Audit requests using k1 during the suspected exposure window and reconcile side effects and permissions.
+- Rotate any other shared keys if secret reuse is possible.
+- Never treat the nonce store or constant-time HMAC comparison as a cure for **key compromise**.
 
-**Trade-off:** revocation có thể làm gián đoạn một số request hợp lệ cũ. Trong tình huống bị lộ secret, chấp nhận gián đoạn có thể cần thiết để chặn attacker tạo chữ ký mới.
+**Trade-off:** revocation can disrupt legitimate in-flight requests. During secret compromise, accepting disruption may be necessary to stop an attacker from forging new signatures.
 
-## 13. Xác thực, phân quyền và dữ liệu sau rotation
+## 13. Authentication, Authorization, and Data Post-Rotation
 
-Một request xác minh thành công bằng k1 hoặc k2 của cùng client có thể tạo ra **cùng principal** `svc:partner-17`. Nhưng **quyền truy cập** vẫn được backend quyết định theo action/resource/tenant, không dựa trên việc dùng “khóa mới”.
+Requests verified with k1 or k2 of the same client can produce **the same principal** `svc:partner-17`. Yet **access rights** are still decided by the backend per action/resource/tenant, never by using a "newer key."
 
-| Giai đoạn | Câu hỏi bảo mật | Kết luận |
+| Stage | Security question | Verdict |
 |---|---|---|
-| Parse Authorization | Có clientId/keyId/nonce/sig hợp grammar? | Chưa xác thực |
-| Key lookup | Tìm được record đúng scope? | Chưa xác thực |
-| Key lifecycle | Record cho verify tại server time? | Được phép thử xác minh |
-| HMAC compare | Full 32-byte tag khớp canonical request? | Xác thực khả năng dùng secret đúng |
-| Replay claim | Nonce chưa dùng, timestamp còn hiệu lực? | Qua replay gate |
-| Principal mapping | Key record thuộc service account nào? | Authenticated principal |
-| Authorization | Principal được phép tạo/sửa order của tenant này? | Cho phép hoặc từ chối nghiệp vụ |
-| Idempotency | Retry cùng logical operation đã commit chưa? | Không tạo duplicate side effect |
+| Parse Authorization | Are clientId/keyId/nonce/sig well-formed? | Unauthenticated |
+| Key lookup | Found a record in the right scope? | Unauthenticated |
+| Key lifecycle | Record eligible to verify at server time? | Allowed to attempt verification |
+| HMAC compare | Full 32-byte tag matches canonical request? | Proves possession of right secret |
+| Replay claim | Nonce unused and timestamp valid? | Passes replay gate |
+| Principal mapping | Which service account owns this key record? | Authenticated principal |
+| Authorization | Is principal allowed to create/update this tenant's order? | Business allow or deny |
+| Idempotency | Has a retry of this logical operation already committed? | Prevents duplicate side effects |
 
-Không cấp quyền cao hơn chỉ vì key mới có tên `k2-admin`. Khi thay key, cần kiểm tra **metadata ownership/quyền gắn principal** không vô tình đổi tenant hoặc roles ngoài policy; key rotation nên là thay credential material, **không tự động nâng quyền**.
+Never grant higher privileges just because a new key is named `k2-admin`. During key replacement, ensure **ownership metadata and principal permissions** do not accidentally alter tenants or roles out of policy; key rotation replaces credential material and **must never escalate privileges**.
 
-### Tách key rotation khỏi account migration
+### Separate Key Rotation from Account Migration
 
-Nếu đồng thời chuyển một khách hàng từ principal A sang principal B, đó là **identity/authorization migration** cần kế hoạch riêng. Việc cùng một secret/key ID được gán owner mới khi chưa có authorization policy rõ ràng có thể khiến request được xác thực dưới **danh tính khác** sau rotation.
+If you simultaneously move a customer from principal A to principal B, that is an **identity/authorization migration** requiring its own plan. Assigning the same secret/key ID to a new owner without explicit authorization policy could cause requests to authenticate under **a different identity** post-rotation.
 
-## 14. Giám sát và kiểm toán vòng đời key ID
+## 14. Monitoring and Auditing the Key ID Lifecycle
 
-Một runbook thực tế cần dựa trên **số liệu** để quyết định thời điểm chuyển `VERIFY_ONLY → REVOKED`.
+A real runbook relies on **metrics** to decide when to transition `VERIFY_ONLY → REVOKED`.
 
-| Signal | Ý nghĩa | Hành động gợi ý |
+| Signal | Meaning | Recommended action |
 |---|---|---|
-| `hmac_verified_total{key_id=k1}` | Traffic còn xác minh bằng khóa cũ | Tìm client/region chưa cutover |
-| `hmac_verified_total{key_id=k2}` | Adoption khóa mới | Theo dõi xu hướng tăng |
-| `key_not_found` | Key ID chưa provision hoặc sai scope | Kiểm tra thứ tự rollout và key ref |
-| `key_state_rejected` | Request với PREPARED/REVOKED/expired key | Kiểm tra client stale/compromise |
-| `hmac_mismatch` | Wrong secret, canonical drift, sửa request | Debug fixture byte-level (không log secret) |
-| `nonce_replay_rejected` | Attempt phát lại hoặc retry không re-sign | Kiểm tra SDK và shared nonce store |
-| `key_rotation_deadline_remaining` | Sắp hết overlap | Chủ động thông báo client còn dùng k1 |
-| `key_registry_cache_age` | Key state stale | Tăng giám sát revoke propagation |
-| `authorized_denied` | HMAC pass nhưng thiếu quyền | Không trộn với key rotation lỗi |
-| `idempotency_duplicate` | Retry business operation | Không coi là lỗi HMAC nếu nonce mới |
+| `hmac_verified_total{key_id=k1}` | Traffic still verifying with old key | Identify un-migrated clients/regions |
+| `hmac_verified_total{key_id=k2}` | New key adoption | Track upward trend |
+| `key_not_found` | Key ID unprovisioned or wrong scope | Check rollout ordering and key ref |
+| `key_state_rejected` | Requests with PREPARED/REVOKED/expired keys | Investigate stale clients or compromise |
+| `hmac_mismatch` | Wrong secret, canonical drift, request tampering | Debug byte-level fixture (never log secrets) |
+| `nonce_replay_rejected` | Replay attempt or un-re-signed retry | Inspect SDK and shared nonce store |
+| `key_rotation_deadline_remaining` | Overlap nearing expiry | Proactively notify clients still using k1 |
+| `key_registry_cache_age` | Key state staleness | Tighten revocation propagation monitoring |
+| `authorized_denied` | HMAC passes yet lacks permissions | Do not confuse with key rotation errors |
+| `idempotency_duplicate` | Business operation retry | Do not treat as HMAC failure if nonce is fresh |
 
-**Bảo vệ telemetry:** key ID không phải secret, nhưng tổ hợp client ID, key ID, timestamp, endpoint có thể tiết lộ cấu trúc đối tác và lịch rotation. Giới hạn nhãn high-cardinality, quyền đọc log; không ghi nguyên secret, raw tag, Authorization hoặc body nhạy cảm vào logs.
+**Protect telemetry:** key ID is not a secret, yet combining client ID, key ID, timestamp, and endpoint can leak partner layouts and rotation schedules. Bound high-cardinality labels, restrict log read access, and never write raw secrets, raw tags, Authorization headers, or sensitive bodies to logs.
 
-### Log trạng thái thay vì nội dung bí mật
+### Log States Instead of Secret Contents
 
-Ví dụ log nội bộ đã lọc:
+Example filtered internal log:
 
 ```text
 event=auth_failed
@@ -1066,94 +1066,94 @@ key_ref_hash=...
 request_trace_id=...
 ```
 
-Không cần đưa raw secret, canonical request có PII hay full HTTP Authorization vào log mới điều tra được trạng thái revoke.
+You do not need raw secrets, canonical requests containing PII, or full HTTP Authorization headers in logs to investigate revocation states.
 
-## 15. Ma trận kiểm thử Key ID rotation
+## 15. Test Matrix for Key ID Rotation
 
-| Trường hợp | Thao tác | Kỳ vọng |
+| Case | Action | Expectation |
 |---|---|---|
-| k1 ACTIVE | Client ký với k1 trước cutover | Verify pass nếu HMAC/nonce hợp lệ |
-| k2 PREPARED | Client gửi chữ ký bằng k2 trước activation | Reject state |
-| k2 ACTIVE | Client ký request mới bằng k2 | Verify pass |
-| k1 VERIFY_ONLY | Request hợp lệ đã ký k1, còn trong window và trước verifyUntil | Verify pass tạm thời |
-| k1 VERIFY_ONLY dùng làm signer | Client SDK nhận record verify-only | Không cho tạo chữ ký mới |
-| k1 quá verifyUntil | Tag có thể đúng bằng secret k1, timestamp mới | **Reject cứng** theo server time |
-| k1 REVOKED | Tag đúng/nonce mới | Reject trước nonce claim |
-| Key ID mới, secret cũ | Chỉ đổi `keyid` không cấp material mới | Không được xem là rotation an toàn |
-| Secret mới dưới key ID cũ | Hai verifier có cache khác nhau | Test phát hiện mismatch; không cho overwrite key identity |
-| Không có key ID | Authorization thiếu `keyid` | Reject parser |
-| Duplicate `keyid` | Có hai auth-param cùng tên | Reject |
-| `keyid` và `KEYID` | Duplicate case-insensitive | Reject |
-| Giá trị key ID khác case | `k2` → `K2` | ID khác; lookup fail/MAC mismatch |
-| Đổi key ID sau ký | k1→k2, giữ tag cũ | HMAC mismatch |
-| Sai client scope | k2 thuộc đối tác A, request khai B | Reject key lookup/ownership |
-| Sai environment | Sandbox key trên production | Reject; không cross-environment lookup |
-| Sai audience | Orders key dùng cho Refunds | Reject; không cross-service acceptance |
-| Key không có | Key ID không tồn tại | Reject, không fallback |
-| Fallback thử mọi secret | k2 sai nhưng k1 tag đúng | Test phát hiện verifier không được chấp nhận |
-| HMAC signature sai format | Base64URL padded/noncanonical, tag không đủ 32 bytes | Reject parser |
-| Body bị sửa | Giữ Authorization, đổi amount trong JSON | MAC mismatch |
-| URI/query bị rewrite | Gateway/handler thấy target khác đã ký | Reject hoặc MAC mismatch |
-| Host public/internal khác | Verifier lấy authority sai | Ingress phải cung cấp trusted public Host |
-| Duplicate Authorization | Hai headers cùng tên | Reject ingress |
-| Key cache stale sau revoke | Một node vẫn cho k1 verify | E2E phải fail; invalidation/route quarantine |
-| Multi-region cutover lệch | Vùng A có k2, vùng B chưa | Rollout verifier trước signer; test phát hiện |
-| Clock quá hạn | Timestamp ngoài ±W | Reject dù key active |
-| Nonce trùng | Gửi lại nguyên signed request | Reject replay sau MAC |
-| Nonce khi đổi k1→k2 | Cùng client/audience reuse nonce với signature mới | Reject theo nonce namespace không có keyId |
-| Retry key khác, cùng Idempotency-Key | Request k1 rồi k2 cho cùng order | Không tạo duplicate business operation |
-| Rollback khi k1 còn cho phép | Chính sách cho signer tạm dùng k1 | Có kiểm soát, re-sign; không auto fallback |
-| Rollback khi k1 đã compromise/revoke | Cố khôi phục k1 | Không cho phép |
-| HMAC đúng nhưng sai tenant | Principal A ký action lên B | Authn pass; authz deny |
-| Secret bị lộ | Attacker có thể ký nonce/timestamp mới | Revoke key; nonce length không cứu key compromise |
+| k1 ACTIVE | Client signs with k1 pre-cutover | Verify passes if HMAC/nonce valid |
+| k2 PREPARED | Client sends signature using k2 before activation | State rejected |
+| k2 ACTIVE | Client signs new request with k2 | Verify passes |
+| k1 VERIFY_ONLY | Valid request signed with k1, inside window and before verifyUntil | Verifies temporarily |
+| k1 VERIFY_ONLY as signer | Client SDK receives verify-only record | Disallowed from creating new signatures |
+| k1 past verifyUntil | Tag valid with k1 secret, current timestamp | **Hard reject** per server time |
+| k1 REVOKED | Valid tag and fresh nonce | Rejected before nonce claim |
+| New key ID, old secret | Renamed `keyid` only without new material | Must not count as safe rotation |
+| New secret under old key ID | Two verifiers hold differing caches | Test catches mismatch; disallow overwriting key identity |
+| Missing key ID | Authorization lacks `keyid` | Parser rejects |
+| Duplicate `keyid` | Two auth-params with same name | Reject |
+| `keyid` and `KEYID` | Case-insensitive duplicate | Reject |
+| Case-altered key ID value | `k2` → `K2` | Distinct ID; lookup fails / MAC mismatch |
+| Swapped key ID post-sign | k1→k2 while keeping old tag | HMAC mismatch |
+| Wrong client scope | k2 belongs to partner A, request claims B | Reject key lookup/ownership |
+| Wrong environment | Sandbox key used in production | Reject; no cross-environment lookup |
+| Wrong audience | Orders key used for Refunds | Reject; no cross-service acceptance |
+| Non-existent key | Unknown key ID | Reject, no fallback |
+| Try-all-secrets fallback | k2 wrong yet k1 tag matches | Test catches forbidden verifier behavior |
+| Malformed HMAC signature | Padded/noncanonical Base64URL, tag shorter than 32 bytes | Parser rejects |
+| Tampered body | Keep Authorization, alter JSON amount | MAC mismatch |
+| Rewritten URI/query | Gateway/handler sees target differing from signed one | Reject or MAC mismatch |
+| Public vs. internal Host mismatch | Verifier reads wrong authority | Ingress must provide trusted public Host |
+| Duplicate Authorization | Two headers with same name | Ingress rejects |
+| Stale key cache post-revoke | One node still verifies k1 | E2E fails; trigger invalidation/route quarantine |
+| Skewed multi-region cutover | Region A has k2, region B lacks it | Roll out verifiers before signers; test detects skew |
+| Expired clock | Timestamp outside ±W | Reject despite active key |
+| Duplicate nonce | Replay exact signed request | Reject replay after MAC |
+| Nonce across k1→k2 switch | Same client/audience reuses nonce with new signature | Reject per keyId-free nonce namespace |
+| Retry with different key, same Idempotency-Key | k1 then k2 request for same order | Must not create duplicate business operation |
+| Rollback while k1 eligible | Policy temporarily returns signer to k1 | Controlled, re-signed; no auto-fallback |
+| Rollback when k1 compromised/revoked | Attempt to revive k1 | Disallowed |
+| Valid HMAC, wrong tenant | Principal A signs action on B | Authn passes; authz denies |
+| Secret compromised | Attacker can sign fresh nonces/timestamps | Revoke key; nonce length cannot cure key compromise |
 
-**Kiểm thử phải bao gồm:** unit test parser/canonical builder/HMAC; integration test KeyDirectory, cache invalidation và shared nonce store; E2E qua HTTP client, proxy/gateway, verifier, backend; chaos test outage KMS, revoke trong lúc traffic đang xử lý, failover/cache stale. Unit test `Map.of(k1,k2)` không chứng minh toàn bộ fleet đã cập nhật state.
+**Testing must include:** unit tests for parser/canonical builder/HMAC; integration tests for `KeyDirectory`, cache invalidation, and shared nonce store; E2E tests across HTTP client, proxy/gateway, verifier, and backend; chaos tests for KMS outages, mid-traffic revocations, and failover/stale caches. A unit test with `Map.of(k1,k2)` does not prove the entire fleet has updated state.
 
-### Test matrix theo timeline
+### Timeline Test Matrix
 
 ```text
 T0: k1 ACTIVE, k2 PREPARED
     sign(k1) PASS, verify(k1) PASS
-    verify(k2) REJECT nếu chưa activation
+    verify(k2) REJECT before activation
 
 T1: k1 VERIFY_ONLY, k2 ACTIVE
-    sign(k1) REJECT theo signer policy
-    verify(k1-old-inflight) PASS trong thời hạn
+    sign(k1) REJECT per signer policy
+    verify(k1-old-inflight) PASS within deadline
     sign(k2) PASS, verify(k2) PASS
 
 T2: k1 REVOKED, k2 ACTIVE
-    verify(k1) REJECT dù HMAC tag đúng
+    verify(k1) REJECT even with valid HMAC tag
     sign(k2) PASS, verify(k2) PASS
 
-T3: key directory unavailable / state stale
-    Không bypass revocation, fail closed theo threat model
+T3: key directory unavailable / stale state
+    Never bypass revocation; fail closed per threat model
 ```
 
-**Cần kiểm tra cả signer và verifier.** Một verifier nhận k1 khi `VERIFY_ONLY` có thể là đúng, nhưng một client tiếp tục **ký mới** bằng k1 vì cache cũ phải được phát hiện từ metrics và chấm dứt theo deadline.
+**Test both signer and verifier.** A verifier accepting k1 during `VERIFY_ONLY` may be expected, yet a client continuing to **sign new requests** with k1 due to a stale cache must be spotted in metrics and stopped by the deadline.
 
-## 16. Bài tập thực hành: xoay HMAC key của Orders API
+## 16. Hands-On Exercise: Rotating HMAC Keys for Orders API
 
-Một `orders-api` phục vụ `partner-17` và `partner-42`, mỗi đối tác có keys riêng theo `production`/`sandbox`. Client ký `POST /v1/orders` qua HTTPS. Hệ thống có ba verifier replicas sau API gateway, cache key directory ngắn hạn, nonce store chia sẻ, timestamp window `±300s`. Key cũ `k1` sẽ được thay bằng `k2`.
+An `orders-api` serves `partner-17` and `partner-42`, each with separate keys per `production`/`sandbox`. Clients sign `POST /v1/orders` over HTTPS. The system runs three verifier replicas behind an API gateway, a short-lived key-directory cache, a shared nonce store, and a `±300s` timestamp window. Old key `k1` is being replaced by `k2`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. **Thiết kế KeyRef:** `(environment, audience, clientId, keyId)`, quy định ID grammar, uniqueness, immutable secret binding, owner và key lifecycle fields.
-2. **Tạo secret mới:** provision 32 random bytes hoặc key handle KMS/HSM phù hợp, key ID mới; tuyệt đối không gửi secret trong Authorization.
-3. **Công bố HMAC contract:** method, raw URI, trusted Host, signed headers, environment/audience, client/key ID, timestamp/nonce, SHA-256 raw body, LF/UTF-8.
-4. **Viết signer Java:** chỉ cho `ACTIVE` key ký; chuyển keyId và secret đồng thời, sinh nonce/timestamp mới, tạo Authorization với HMAC-SHA256 32 bytes.
-5. **Viết verifier Java:** parse đúng một header, lookup đúng KeyRef, kiểm tra PREPARED/ACTIVE/VERIFY_ONLY/REVOKED và verifyUntil, tính lại MAC từ incoming request, so bằng `MessageDigest.isEqual`.
-6. **Anti-replay:** dùng nonce namespace theo client/audience/environment, không tách theo keyId; atomic claim sau MAC, TTL đủ che cửa sổ timestamp.
-7. **Runbook cutover:** provision k2 trên verifier → activate → chuyển client ký k2 → giữ k1 verify-only có hạn → revoke k1; đo số request k1/k2 theo từng replica.
-8. **Rollback và compromise:** thiết kế riêng rollback an toàn khi k1 còn hiệu lực và emergency revoke khi k1 lộ; không cho automatic fallback sang k1 nếu key bị revoke.
-9. **Multi-replica:** giả lập một replica không cập nhật k2 và một replica cache `k1 ACTIVE` sau revoke; xác định cách route quarantine/cache invalidation/fail closed.
-10. **Proxy/gateway:** duplicate Authorization/keyid, Host rewrite, path query normalize, JSON body reserialization và HTTP/2 authority mismatch.
-11. **Idempotency:** retry một đơn bằng k2 sau request k1 timeout; giữ Idempotency-Key ổn định, đổi nonce/tag mỗi attempt; chứng minh không tạo order trùng.
-12. **Authorization:** client đã xác thực `partner-17` với key k2 không được cập nhật tài nguyên tenant `partner-42` dù HMAC và nonce đều đúng.
+1. **Design `KeyRef`:** `(environment, audience, clientId, keyId)`, specifying ID grammar, uniqueness, immutable secret binding, owner, and key lifecycle fields.
+2. **Create new secret:** provision 32 random bytes or an appropriate KMS/HSM key handle and a new key ID; never send secrets in Authorization.
+3. **Publish HMAC contract:** method, raw URI, trusted Host, signed headers, environment/audience, client/key ID, timestamp/nonce, SHA-256 of raw body, LF/UTF-8.
+4. **Implement Java signer:** permit only `ACTIVE` keys to sign; switch keyId and secret atomically, generate fresh nonce/timestamp, and build Authorization with 32-byte HMAC-SHA256.
+5. **Implement Java verifier:** parse single header, look up exact `KeyRef`, check `PREPARED`/`ACTIVE`/`VERIFY_ONLY`/`REVOKED` and `verifyUntil`, recompute MAC from incoming request, and compare with `MessageDigest.isEqual`.
+6. **Anti-replay:** scope nonce namespace by client/audience/environment—not by keyId; atomic claim post-MAC with TTL covering the timestamp window.
+7. **Cutover runbook:** provision k2 on verifiers → activate → cut clients over to signing with k2 → keep k1 verify-only briefly → revoke k1; track k1/k2 counts per replica.
+8. **Rollback and compromise:** separate safe rollback while k1 remains eligible from emergency revocation when k1 leaks; disallow automatic fallback to k1 once revoked.
+9. **Multi-replica:** simulate one replica missing k2 and one caching `k1 ACTIVE` post-revocation; define route quarantine, cache invalidation, and fail-closed controls.
+10. **Proxy/gateway:** test duplicate Authorization/keyid, Host rewrites, path/query normalization, JSON body reserialization, and HTTP/2 authority mismatches.
+11. **Idempotency:** retry an order with k2 after a k1 request times out; keep Idempotency-Key stable while updating nonce/tag per attempt; prove no duplicate order is created.
+12. **Authorization:** authenticated client `partner-17` using k2 must be denied updating `partner-42`'s tenant resources even when HMAC and nonce succeed.
 
-**Tiêu chí hoàn thành:** hệ thống chứng minh được **key ID bất biến → lookup đúng scope → ký cả key ID trong canonical bytes → kiểm tra state và hard verifyUntil → HMAC compare → nonce claim → authenticated principal → authorization/idempotency**. Cutover không làm verifier dùng sai secret và revoke không bị bypass do cache stale hoặc fallback.
+**Completion criteria:** the system demonstrates **immutable key ID → exact-scope lookup → key ID signed in canonical bytes → state and hard `verifyUntil` checks → HMAC compare → nonce claim → authenticated principal → authorization/idempotency**. Cutover never tricks the verifier into using the wrong secret, and revocation is never bypassed via stale caches or fallbacks.
 
 ---
 
-## Ghi nhớ
+## Takeaway
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Key ID rotation** là quy trình **cấp secret mới dưới key ID mới**, triển khai nhận khóa mới trước khi client dùng, **chuyển ký mới sang k2**, giữ k1 **VERIFY_ONLY có deadline rõ** khi cần, rồi **REVOKE k1**. `keyId` là **untrusted lookup metadata** cho tới khi HMAC khớp; phải được **ký trong canonical request** và tra theo **environment/audience/client**, không fallback thử toàn bộ secret hoặc tái sử dụng cùng key ID cho secret mới. Rotation an toàn còn đòi **nonce chống replay xuyên key versions, TTL phù hợp, cache/revocation đồng bộ trên các replica, key compromise runbook và authorization theo tài nguyên**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, **Key ID rotation** is the workflow of **issuing a new secret under a new key ID**, deploying acceptance of the new key before clients use it, **cutting new signing over to k2**, keeping k1 **`VERIFY_ONLY` with an explicit deadline** if needed, and then **REVOKING k1**. `keyId` is **untrusted lookup metadata** until HMAC matches; it must be **signed inside the canonical request** and looked up by **environment/audience/client**, never falling back to trying every secret or reusing the same key ID for a new secret. Safe rotation also requires **cross-key-version anti-replay nonces, proper TTLs, synchronized caching/revocation across replicas, a key-compromise runbook, and resource-level authorization**.

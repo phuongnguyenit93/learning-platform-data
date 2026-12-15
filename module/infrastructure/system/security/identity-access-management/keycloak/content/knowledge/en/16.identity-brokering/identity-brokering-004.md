@@ -1,335 +1,335 @@
-# First Broker Login Flow và tạo người dùng lần đầu
+# First Broker Login Flow and Initial User Creation
 
-Một người dùng đăng nhập thành công ở nhà cung cấp danh tính bên ngoài rồi quay về Keycloak. Keycloak vẫn phải xác định danh tính đó thuộc tài khoản nào trong realm: đã có liên kết, cần tạo tài khoản mới hay đang trùng với một tài khoản hiện hữu?
+A user logs in successfully at an external identity provider and returns to Keycloak. Keycloak must still determine which account in the realm that identity belongs to: is there an existing link, should a new account be created, or does it collide with an existing account?
 
-**First Broker Login Flow** xử lý phần quyết định quan trọng này khi danh tính ngoài chưa có liên kết phù hợp. Cấu hình đúng giúp tiếp nhận người dùng mới thuận lợi; cấu hình sai có thể tạo tài khoản trùng, cấp quyền ngoài ý muốn hoặc liên kết nhầm vào tài khoản của người khác.
+The **First Broker Login Flow** handles this critical decision when an external identity does not yet have a matching link. Proper configuration enables smooth onboarding of new users; misconfiguration can create duplicate accounts, grant unintended permissions, or mistakenly link into someone else's account.
 
-Bài này thuộc chương Identity brokering của nền tảng quản lý danh tính tập trung Keycloak. Nội dung tập trung vào vòng đời người dùng lần đầu, bằng chứng liên kết và cách kiểm thử chính sách; áp dụng chung cho IdP OIDC/SAML, không phụ thuộc ngôn ngữ lập trình của ứng dụng.
+This lesson belongs to the Identity Brokering chapter of the centralized identity management platform Keycloak. The content focuses on the first-time user lifecycle, linking evidence, and how to test policies; it applies generally to OIDC/SAML IdPs, independent of the application's programming language.
 
-## 1. “Lần đầu” là lần đầu của liên kết nào?
+## 1. "First" Is First for Which Link?
 
-Không hiểu tên flow là “chỉ chạy đúng một lần trong đời người dùng”. Điểm quan trọng là Keycloak có nhận ra một liên kết đã tồn tại giữa danh tính của provider và người dùng trong realm hay chưa.
+Do not interpret the flow name as "runs strictly once in a user's lifetime." The key factor is whether Keycloak recognizes an existing link between the provider identity and a user in the realm.
 
-| Tình huống | Điều cần xử lý |
+| Scenario | What Must Be Handled |
 |---|---|
-| Danh tính ngoài đã liên kết với tài khoản trong realm | Thường tiếp tục với tài khoản đã liên kết; không tạo người dùng mới |
-| Danh tính ngoài chưa liên kết và không trùng tài khoản | Đánh giá có được tạo mới hay không |
-| Danh tính ngoài chưa liên kết nhưng trùng username/email theo chính sách | Xử lý tài khoản hiện hữu và bằng chứng để liên kết |
-| Người dùng cũ đăng nhập qua một IdP mới | Vẫn có thể cần xử lý first broker login cho liên kết mới |
-| Liên kết cũ bị gỡ hoặc định danh phía provider thay đổi | Có thể đi lại đường xử lý danh tính chưa liên kết |
+| External identity is already linked to a realm account | Usually proceeds with the linked account; does not create a new user |
+| External identity is unlinked and matches no account | Evaluates whether creating a new user is permitted |
+| External identity is unlinked but matches username/email per policy | Handles the existing account and evidence required to link |
+| Existing user logs in via a new IdP | May still need to go through first broker login for the new link |
+| Old link removed or provider-side identifier changed | May re-enter the unlinked identity handling path |
 
-Một tài khoản Keycloak đã tồn tại nhiều năm vẫn có thể gặp flow này khi lần đầu dùng một danh tính ngoài chưa liên kết. Ngược lại, việc người dùng mở một ứng dụng mới không tự làm first broker login chạy lại nếu Keycloak đã biết liên kết cần dùng.
+A Keycloak account that has existed for years can still encounter this flow when using an unlinked external identity for the first time. Conversely, a user opening a new application does not re-trigger first broker login if Keycloak already knows the link to use.
 
-First broker login cũng khác đăng ký công khai trên trang đăng nhập. Tắt nút hoặc thiết lập tự đăng ký không đủ để kết luận đã cấm tạo người dùng qua IdP. Chính sách tiếp nhận qua broker phải được kiểm tra riêng.
+First broker login also differs from public self-registration on the login page. Turning off the button or self-registration setting is insufficient to conclude user creation via IdPs is prohibited. Onboarding policies via the broker must be checked separately.
 
-## 2. Ba kết quả phải phân biệt
+## 2. Three Outcomes That Must Be Distinguished
 
-Một lần xử lý có thể đi tới ba nhóm kết quả:
+A single execution can lead to three outcome groups:
 
-1. **Tạo người dùng mới:** có tài khoản trong realm và liên kết với danh tính ngoài.
-2. **Liên kết tài khoản hiện có:** giữ tài khoản cũ và bổ sung liên kết sau kiểm chứng phù hợp.
-3. **Từ chối hoặc chưa hoàn tất:** điều kiện không đạt, người dùng hủy, phiên hết hạn hoặc cần hoàn thành bước khác.
+1. **Create a new user:** creates an account in the realm and links it to the external identity.
+2. **Link to an existing account:** retains the old account and adds the link after appropriate verification.
+3. **Reject or incomplete:** conditions are not met, the user cancels, the session expires, or another step must be completed.
 
-Không gộp “đã xác thực ở IdP”, “đã tạo người dùng” và “đã vào được ứng dụng” thành một sự kiện duy nhất. Keycloak có thể còn required actions, chính sách bổ sung và điều kiện cấp quyền trước khi ứng dụng nhận được kết quả cuối cùng.
+Do not conflate "authenticated at the IdP," "created the user," and "entered the application" into a single event. Keycloak may still enforce required actions, additional policies, and authorization conditions before the application receives a final result.
 
 ```mermaid
 flowchart TD
-    A[IdP ngoài xác thực và trả kết quả] --> B[Keycloak kiểm tra kết quả giao thức]
-    B --> C{Đã có liên kết phù hợp?}
-    C -->|Có| D[Chọn tài khoản đã liên kết]
-    C -->|Chưa| E[First Broker Login Flow]
-    E --> F[Kiểm tra và hoàn thiện hồ sơ theo chính sách]
-    F --> G{Có tài khoản trùng phù hợp?}
-    G -->|Không| H{Cho phép tạo mới?}
-    H -->|Có| I[Tạo tài khoản và thiết lập liên kết]
-    H -->|Không| J[Từ chối hoặc hướng dẫn quy trình được phép]
-    G -->|Có| K[Chứng minh quyền kiểm soát tài khoản đích]
-    K -->|Đạt| L[Liên kết với tài khoản hiện có]
-    K -->|Không đạt| J
-    D --> M[Hoàn tất các bước tiếp theo của luồng]
+    A[External IdP authenticates and returns result] --> B[Keycloak validates protocol result]
+    B --> C{Matching link already exists?}
+    C -->|Yes| D[Select linked account]
+    C -->|No| E[First Broker Login Flow]
+    E --> F[Validate and complete profile per policy]
+    F --> G{Suitable matching account exists?}
+    G -->|No| H{Allow new creation?}
+    H -->|Yes| I[Create account and establish link]
+    H -->|No| J[Reject or direct to allowed workflow]
+    G -->|Yes| K[Prove control over target account]
+    K -->|Pass| L[Link to existing account]
+    K -->|Fail| J
+    D --> M[Complete remaining flow steps]
     I --> M
     L --> M
-    M --> N[Phát hành kết quả cho ứng dụng nếu đủ điều kiện]
+    M --> N[Issue result to application if eligible]
 ```
 
-Đây là sơ đồ khái niệm, không phải cấu trúc execution mặc định để import vào Keycloak. Cây flow thực tế có thể gồm subflow, điều kiện và yêu cầu khác nhau theo phiên bản hoặc cấu hình của realm.
+This is a conceptual diagram, not a default execution structure to import into Keycloak. The actual flow tree may contain different subflows, conditions, and requirements depending on realm version or configuration.
 
-## 3. Hiểu vai trò các bước trong flow mặc định
+## 3. Understanding the Role of Steps in the Default Flow
 
-Các tên thường gặp gồm Review Profile, Create User If Unique, Confirm Link Existing Account và các lựa chọn xác minh tài khoản hiện có bằng email hoặc tái xác thực. Tên hiển thị và cấu trúc chi tiết cần đối chiếu trực tiếp trên phiên bản triển khai.
+Common step names include Review Profile, Create User If Unique, Confirm Link Existing Account, and options for verifying an existing account via email or re-authentication. Exact display names and detailed structure must be verified directly on the deployed version.
 
-Tài liệu chính thức mô tả các bước và cảnh báo về việc tự liên kết tại [First login flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
+Official documentation describes these steps and warns against auto-linking in [First login flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
 
-### 3.1. Review Profile: hồ sơ có đáp ứng yêu cầu không?
+### 3.1. Review Profile: Does the Profile Meet Requirements?
 
-Bước xem lại hồ sơ cho phép xử lý thông tin mà IdP cung cấp và những trường còn thiếu hoặc chưa hợp lệ. Tùy cấu hình, trang có thể xuất hiện luôn, chỉ khi thiếu thông tin hoặc không xuất hiện ở nhánh thông thường.
+The profile review step handles information supplied by the IdP alongside missing or invalid fields. Depending on configuration, the page may always appear, appear only when information is missing, or not appear on standard paths.
 
-Cần trả lời ba câu hỏi riêng:
+Three separate questions must be answered:
 
-- Trường nào bắt buộc theo User Profile và ngữ cảnh đang chạy?
-- Người dùng được phép tự sửa trường nào?
-- Dữ liệu nào chỉ được nhận từ nguồn được tổ chức tin cậy?
+- Which fields are mandatory per User Profile and the active context?
+- Which fields may users edit themselves?
+- Which data may only be accepted from sources trusted by the organization?
 
-Ví dụ, người dùng có thể tự nhập tên hiển thị còn thiếu. Nhưng mã nhân viên, tenant hoặc điều kiện cấp role đặc quyền không nên trở thành trường tự nhập chỉ để biểu mẫu hoàn tất.
+For example, users may enter a missing display name themselves. However, employee IDs, tenants, or conditions granting privileged roles should not become self-editable fields just to let a form complete.
 
-Keycloak User Profile cung cấp quy tắc thuộc tính, quyền xem/sửa và validation cho cả ngữ cảnh review profile khi brokering. Xem [Server Administration Guide: User Profile](https://www.keycloak.org/docs/latest/server_admin/index.html#_user-profile).
+Keycloak User Profile provides attribute rules, view/edit permissions, and validation including the brokering review profile context. See [Server Administration Guide: User Profile](https://www.keycloak.org/docs/latest/server_admin/index.html#_user-profile).
 
-Ẩn một trường trong theme không thay thế kiểm soát quyền sửa ở phía máy chủ. Một HTTP client có thể gửi thêm dữ liệu mà giao diện không hiển thị.
+Hiding a field in a theme does not replace server-side edit permission checks. An HTTP client can still submit extra data not shown in the UI.
 
-### 3.2. Create User If Unique: chọn nhánh tạo mới
+### 3.2. Create User If Unique: Choosing the Creation Branch
 
-Chức năng này đánh giá việc tạo người dùng khi không có tài khoản xung đột theo định danh và chính sách của realm. Nếu được tạo, người dùng mới được gắn với danh tính ngoài tương ứng.
+This step evaluates creating a user when there is no conflicting account based on identifiers and realm policies. If created, the new user is bound to the corresponding external identity.
 
-“Unique” không đồng nghĩa “đã đủ điều kiện trở thành thành viên tổ chức”. Một email chưa xuất hiện trong realm có thể thuộc người ngoài hoàn toàn. Cũng không đồng nghĩa người dùng chỉ sở hữu đúng một hộp thư hay một tài khoản trên toàn hệ thống.
+"Unique" does not mean "eligible to become an organization member." An email not yet present in the realm could belong entirely to an outsider. Nor does it mean a user owns only one mailbox or one account across the entire system.
 
-Việc trùng được xác định thế nào còn liên quan đến username, email, quy tắc chuẩn hóa và các lựa chọn của realm. Không giả định mọi realm đều có cùng chính sách email duy nhất.
+How duplicates are detected also relates to username, email, normalization rules, and realm options. Do not assume all realms share the same unique-email policy.
 
-### 3.3. Confirm Link Existing Account: xác nhận ý định
+### 3.3. Confirm Link Existing Account: Confirming Intent
 
-Người dùng có thể được thông báo về một tài khoản hiện hữu và hỏi có muốn liên kết không. Bước này giúp xác nhận ý định, nhưng một nút **Đồng ý liên kết** không tự chứng minh người đang nhấn là chủ tài khoản đích.
+The user may be notified about an existing account and asked whether they want to link. This step confirms intent, yet clicking a **Confirm Link** button does not prove the person clicking is the owner of the target account.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Xác nhận ý định:
-  Tôi muốn liên kết với tài khoản được đề xuất.
+Confirmation of intent:
+  I want to link to the suggested account.
 
-Bằng chứng quyền kiểm soát:
-  Tôi đã vượt qua phương thức xác minh được chấp nhận cho tài khoản đó.
+Proof of control:
+  I have passed an accepted verification method for that account.
 ```
 
-Nếu bỏ trang xác nhận để giảm số màn hình, không được vô tình bỏ luôn phần bằng chứng quyền kiểm soát ở nhánh phía sau.
+If skipping the confirmation page to reduce screen count, never accidentally drop the proof-of-control step in the subsequent branch.
 
-### 3.4. Xác minh tài khoản hiện có
+### 3.4. Verifying the Existing Account
 
-Hai nhóm lựa chọn thường gặp là xác minh bằng email của tài khoản đích hoặc yêu cầu tái xác thực tài khoản đó. Việc phương thức nào có thể chạy tùy cấu trúc flow, cấu hình SMTP, credential và những phương thức đã liên kết.
+Two common option groups are verifying via the target account's email or requiring re-authentication for that account. Which method can run depends on flow structure, SMTP configuration, credentials, and already-linked methods.
 
-Email xác minh cần gửi tới địa chỉ được xem là hợp lệ của tài khoản hiện hữu theo quy trình, không tùy ý chuyển sang địa chỉ mới do người đang cố liên kết nhập. Tái xác thực cần kiểm tra chính tài khoản đích; không coi việc IdP mới đã xác thực thành công là bằng chứng thay thế mặc định.
+Verification emails must go to the existing account's recognized address per workflow, not arbitrarily switch to a new address entered by the person attempting to link. Re-authentication must verify the target account itself; do not treat successful login at the new IdP as default substitute evidence.
 
-Nếu tài khoản không có mật khẩu cục bộ, phải thiết kế một phương thức được phép khác hoặc hướng dẫn liên kết từ ngữ cảnh đã xác thực. Không thêm mật khẩu tạm hoặc bỏ xác minh chỉ để tránh một màn hình bị kẹt.
+If the account has no local password, design another permitted method or guide linking from an already-authenticated context. Do not add temporary passwords or disable verification simply to get past a blocked screen.
 
-## 4. Requirement và subflow quyết định đường chạy
+## 4. Requirements and Subflows Determine the Execution Path
 
-Khi chỉnh flow, thứ tự dòng chưa đủ để hiểu hành vi. Cần đọc cây cha–con và requirement của từng execution/subflow.
+When editing a flow, line order alone is insufficient to understand behavior. Read the parent–child tree and the requirement of each execution/subflow.
 
-| Requirement | Cách hiểu khi thiết kế |
+| Requirement | How to Interpret in Design |
 |---|---|
-| REQUIRED | Bước hoặc nhánh bắt buộc theo ngữ nghĩa của flow chứa nó |
-| ALTERNATIVE | Một lựa chọn thay thế trong cấu trúc tương ứng; không có nghĩa mọi kiểm tra đều tùy ý |
-| CONDITIONAL | Nhánh có hiệu lực tùy điều kiện được đánh giá |
-| DISABLED | Không thực hiện bước đó |
+| REQUIRED | Step or branch mandatory within the semantics of its containing flow |
+| ALTERNATIVE | An alternative choice within the corresponding structure; does not mean all checks are optional |
+| CONDITIONAL | Branch active depending on evaluated conditions |
+| DISABLED | Step is not executed |
 
-Không suy rằng đổi mọi bước sang REQUIRED sẽ an toàn hơn. Ví dụ, một nhánh có mục đích tạo mới và một nhánh có mục đích xác minh tài khoản hiện hữu có thể là hai kết quả loại trừ nhau. Bắt buộc cả hai có thể khiến người dùng không hoàn tất được luồng.
+Do not assume changing every step to REQUIRED makes it safer. For instance, a branch for creating a new user and a branch for verifying an existing account can be mutually exclusive outcomes. Requiring both may make it impossible for users to complete the flow.
 
-Cũng không suy rằng đặt kiểm tra xác minh ở đâu đó trong cây là đủ. Nếu có nhánh ALTERNATIVE khác hoàn tất mà không đi qua nó, điều kiện bảo vệ có thể bị bỏ qua.
+Nor assume placing a verification check somewhere in the tree is enough. If another ALTERNATIVE branch succeeds without passing through it, the protective check can be bypassed.
 
-Cách đọc hữu ích là tự mô phỏng mỗi loại người dùng từ đầu tới cuối, đánh dấu nhánh nào có thể thành công, nhánh nào thất bại và thời điểm tài khoản được chọn. Những điều kiện phải có cho tất cả đường thành công cần nằm ở vị trí mà các đường đó thực sự đi qua.
+A useful way to inspect is simulating each user type from start to finish, marking which branches can succeed, which fail, and when the account is selected. Conditions required across all successful paths must sit where those paths actually pass through.
 
-## 5. Tạo người dùng đúng lúc và đúng quyền
+## 5. Creating Users at the Right Time with the Right Permissions
 
-Tạo người dùng qua lần đăng nhập đầu thường được gọi là just-in-time provisioning: tài khoản được tạo khi người đó cần truy cập và đáp ứng chính sách tiếp nhận.
+Creating users upon first login is often called just-in-time provisioning: the account is created when the person needs access and meets onboarding policies.
 
-### Dữ liệu khởi tạo
+### Initial Data
 
-Một hợp đồng hồ sơ minh họa:
+An illustrative profile contract:
 
-| Dữ liệu | Nguồn đề xuất | Quy tắc |
+| Data | Recommended Source | Rule |
 |---|---|---|
-| Định danh ngoài ổn định | IdP và quan hệ tin cậy đã cấu hình | Không thay bằng email tự nhập |
-| Username | Quy tắc realm và dữ liệu provider | Có chiến lược khi trùng hoặc thay đổi |
-| Email | Claim từ IdP hoặc quy trình thu thập có xác minh | Phân biệt có giá trị với đã được xác minh |
-| Tên hiển thị | IdP hoặc người dùng nếu được phép | Validation và giới hạn độ dài phù hợp |
-| Mã nhân viên/đối tác | Nguồn tổ chức được chỉ định | Không cho tự khai để nhận quyền |
-| Role/group ban đầu | Quy tắc cấp quyền được phê duyệt | Chỉ cấp mức tối thiểu cần thiết |
+| Stable external identifier | IdP and configured trust relationship | Do not replace with self-entered email |
+| Username | Realm rules and provider data | Have a strategy for duplicates or changes |
+| Email | Claim from IdP or verified collection flow | Distinguish having a value from being verified |
+| Display name | IdP or user if permitted | Appropriate validation and length limits |
+| Employee/partner ID | Designated organizational source | Do not allow self-declaration to obtain permissions |
+| Initial roles/groups | Approved authorization rules | Grant only the minimum required |
 
-Identity provider mapper và sync mode ảnh hưởng thông tin được nhập hoặc cập nhật. Mô tả các lựa chọn nằm trong [Mapping claims and assertions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
+Identity provider mappers and sync modes affect which data is imported or updated. Option descriptions are in [Mapping claims and assertions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
 
-### Không sao chép credential một cách ngầm định
+### Do Not Implicitly Copy Credentials
 
-Tài khoản biểu diễn danh tính trong Keycloak không có nghĩa mật khẩu upstream đã được sao chép vào đó. Người dùng broker có thể không có mật khẩu cục bộ. Cần rà soát riêng chính sách đổi credential, khôi phục và liên kết thêm phương thức đăng nhập.
+An account representing an identity in Keycloak does not mean the upstream password was copied there. Brokered users may have no local password. Separately review credential-change, recovery, and additional login-method linking policies.
 
-Một tổ chức muốn buộc nhân viên luôn qua IdP doanh nghiệp phải kiểm tra các đường có thể tạo credential cục bộ, chẳng hạn luồng khôi phục hoặc thao tác quản trị. Chỉ cấu hình provider mặc định không tự chứng minh mọi đường đăng nhập khác đã bị cấm.
+An organization wanting to force employees to always authenticate through the corporate IdP must inspect paths that could create local credentials, such as recovery flows or administrative actions. Configuring a default provider alone does not prove all other login paths are blocked.
 
-### Quyền mặc định phải phù hợp với người mới
+### Default Permissions Must Suit Newcomers
 
-Kiểm tra default roles, composite roles, default groups và mapper cấp quyền. Một first broker login tạo tài khoản thành công có thể làm người dùng nhận quyền gián tiếp qua các cấu hình này.
+Check default roles, composite roles, default groups, and permission-granting mappers. A successful first broker login that creates an account may cause the user to inherit permissions indirectly through these configurations.
 
-Tài khoản mới từ IdP đối tác có thể chỉ được quyền đọc khóa học công khai. Quyền tạo khóa học hoặc quản trị người dùng nên cần quy trình được tổ chức xác định. Đừng để tên nhóm do một nguồn ngoài ít tin cậy tự ánh xạ sang role quản trị realm.
+A new account from a partner IdP might only receive permission to read public courses. Permissions to create courses or administer users should require an organization-defined process. Do not let group names from a less-trusted external source automatically map to realm admin roles.
 
-Ứng dụng vẫn phải kiểm tra quyền ở API. Sự tồn tại của user trong realm không đồng nghĩa user được truy cập mọi client hoặc mọi tenant.
+Applications must still enforce permissions at the API layer. A user's existence in a realm does not mean the user can access every client or every tenant.
 
-## 6. Chọn chính sách tiếp nhận trước khi sửa flow
+## 6. Choose an Onboarding Policy Before Editing the Flow
 
-### Mô hình A: cho phép tạo mới theo điều kiện
+### Model A: Allow Conditional Creation
 
-Phù hợp với cổng khách hàng hoặc một tập người dùng ngoài mà tổ chức cho phép tự gia nhập. Cần chỉ rõ:
+Suitable for customer portals or external user groups permitted to self-onboard. Must specify:
 
-- Provider nào được tin cậy để tiếp nhận người mới.
-- Điều kiện membership hoặc tenant được kiểm chứng như thế nào.
-- Thuộc tính nào phải có và nguồn nào được phép cung cấp.
-- Tài khoản mới nhận quyền gì trước và sau bước phê duyệt.
-- Điều gì xảy ra khi trùng một tài khoản hiện có.
+- Which providers are trusted to onboard newcomers.
+- How membership or tenant conditions are verified.
+- Which attributes are required and which sources are permitted to supply them.
+- What permissions new accounts receive before and after approval.
+- What happens upon colliding with an existing account.
 
-Một domain email có thể hỗ trợ một phần chính sách, nhưng chuỗi domain đơn lẻ không tự chứng minh tư cách thành viên. Nếu dùng claim tổ chức hoặc tenant, phải hiểu IdP ký nó trong phạm vi nào và ai có thể ảnh hưởng giá trị đó.
+An email domain can support part of a policy, yet a domain string alone does not prove membership. When using organization or tenant claims, understand the scope within which the IdP signs them and who can influence those values.
 
-### Mô hình B: chỉ cho tài khoản đã được chuẩn bị trước
+### Model B: Pre-Provisioned Accounts Only
 
-Phù hợp khi bộ phận quản trị hoặc hệ thống nhân sự phải tạo tài khoản trước. Người chưa có tài khoản phù hợp không được tự động tạo mới khi đăng nhập từ IdP.
+Suitable when administrators or HR systems must create accounts beforehand. People without a matching account must not be auto-created upon IdP login.
 
-Trong mô hình này, cần loại bỏ đường tạo mới hoặc thay bằng cấu trúc chỉ chấp nhận tài khoản đã tồn tại, rồi kiểm tra cách chọn và xác minh tài khoản đó. Chức năng phát hiện tài khoản hiện hữu chỉ giải quyết việc tìm ứng viên; chính sách tin cậy phải quyết định có cần bằng chứng bổ sung hay không.
+In this model, remove the creation path or replace it with a structure accepting only existing accounts, then verify how that account is selected and verified. Detecting an existing account only handles finding candidates; trust policy must decide whether additional proof is needed.
 
-Nếu triển khai một luồng tự gắn tài khoản được chuẩn bị trước, phải chứng minh rằng định danh khớp không do người dùng tùy ý khai báo. Tên giống nhau hoặc email giống nhau chưa tự đủ để bỏ phần kiểm chứng.
+If implementing a flow that auto-attaches pre-provisioned accounts, prove that matching identifiers are not user-editable claims. Identical names or identical emails alone are insufficient to skip verification.
 
-### Mô hình C: tạo mới được, nhưng trùng thì liên kết từ tài khoản đã xác thực
+### Model C: Allow Creation, Link Duplicates from Authenticated Account
 
-Tổ chức có thể không muốn xử lý liên kết trên đường đăng nhập đầu. Với người dùng không trùng, cho phép tạo mới; với người dùng trùng, dừng và hướng dẫn đăng nhập tài khoản hiện hữu để thêm liên kết qua quy trình được phép.
+An organization may prefer not to handle linking on the initial login path. For non-duplicate users, allow creation; for duplicates, halt and instruct the user to sign into the existing account and add the link via an approved workflow.
 
-Mô hình này giảm số nhánh trên first login nhưng cần trải nghiệm hướng dẫn tốt và một cơ chế liên kết tài khoản an toàn. Không hướng người dùng tạo thêm một email khác chỉ để né xung đột nếu yêu cầu nghiệp vụ là duy trì một tài khoản duy nhất.
+This model reduces branches during first login but requires clear guidance UX and a secure account-linking mechanism. Do not tell users to invent another email just to avoid collisions if the business requires maintaining a single account.
 
-### Auto-link là một quyết định tin cậy đặc biệt
+### Auto-Link Is a Special Trust Decision
 
-Các thành phần tự chọn tài khoản hiện hữu có thể bỏ qua một phần tương tác xác minh nếu cấu trúc flow cho phép. Chúng chỉ phù hợp khi quá trình cấp định danh, đăng ký và thuộc tính được quản lý chặt theo mô hình tin cậy đã xác định.
+Components that automatically select existing accounts can skip part of interactive verification if the flow structure permits. They are suitable only when identifier issuance, registration, and attributes are tightly governed under a defined trust model.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
-IdP đối tác cho phép người dùng tự nhập email tùy ý.
-Realm nội bộ có tài khoản trưởng bộ phận dùng cùng email.
-First login chọn tự động tài khoản nội bộ mà không có bằng chứng khác.
-Người ngoài được gắn vào tài khoản của trưởng bộ phận.
+Partner IdP allows users to enter arbitrary emails.
+Internal realm has a department head account using the same email.
+First login automatically picks the internal account without further proof.
+An outsider gets attached to the department head's account.
 ```
 
-Không chọn auto-link chỉ để “giảm số lần bấm”. Tắt một lời nhắc là thay đổi trải nghiệm; bỏ bằng chứng quyền kiểm soát là thay đổi bảo mật của hệ thống.
+Never pick auto-link just to "reduce clicks." Removing a prompt is a UX change; removing proof of control is a system security change.
 
-## 7. Trust Email không thay thế chính sách liên kết
+## 7. Trust Email Does Not Replace Linking Policy
 
-Cấu hình provider có thể ảnh hưởng việc Keycloak coi email từ ngoài đã được xác minh. Giá trị `email_verified`, lựa chọn Trust Email và chế độ đồng bộ cần được hiểu theo provider và phiên bản. Xem [General IdP configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
+Provider configuration can affect whether Keycloak treats an external email as verified. The `email_verified` value, Trust Email setting, and sync mode must be understood per provider and version. See [General IdP configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
 
-Phân biệt ba khẳng định:
+Distinguish three assertions:
 
-1. IdP trả về chuỗi email này.
-2. IdP có bằng chứng hoặc chính sách để coi email đó đã xác minh.
-3. Danh tính ngoài này được phép nhận quyền của một tài khoản Keycloak hiện hữu.
+1. The IdP returns this email string.
+2. The IdP has evidence or policy to consider that email verified.
+3. This external identity is permitted to receive the rights of an existing Keycloak account.
 
-Khẳng định thứ hai không tự suy ra khẳng định thứ ba trong mọi môi trường. Một email có thể được tái cấp, thay đổi hoặc mang ý nghĩa khác nhau giữa các tổ chức. Liên kết tài khoản đặc quyền thường cần bằng chứng mạnh hơn một thuộc tính có cùng giá trị.
+The second assertion does not automatically imply the third in all environments. An email can be recycled, changed, or carry different meaning across organizations. Linking privileged accounts typically requires stronger evidence than an attribute sharing the same value.
 
-Đối với OIDC, cặp issuer và subject có tính chất định danh khác email; quy tắc ổn định được mô tả trong [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0-errata2.html#ClaimStability).
+For OIDC, the issuer and subject pair has different identification properties from email; stability rules are described in [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0-errata2.html#ClaimStability).
 
-## 8. Cấu hình trên một realm thử nghiệm
+## 8. Configuring on a Test Realm
 
-Ví dụ dùng realm `workforce-lab`, provider alias `corporate-oidc` và client `learning-web`.
+Example using realm `workforce-lab`, provider alias `corporate-oidc`, and client `learning-web`.
 
-1. **Ghi chính sách đích.** Chọn một trong các mô hình tiếp nhận và mô tả rõ điều kiện tạo mới, xử lý trùng, xác minh liên kết và quyền ban đầu.
-2. **Xem flow hiện tại.** Vào Authentication → Flows, mở flow first broker login đang được sử dụng để hiểu cây execution và cấu hình từng bước.
-3. **Tạo bản sao để thay đổi.** Đặt tên rõ, chẳng hạn `corporate-first-login-v1`, và dùng flow gốc làm điểm tham chiếu. Tránh chỉnh một flow dùng chung khi chưa biết những provider nào đang dựa vào nó.
-4. **Điều chỉnh theo chính sách.** Giữ các đường tạo mới/liên kết cần thiết, kiểm tra requirement, profile review, xác minh và hành vi thất bại.
-5. **Bind tại provider.** Vào Identity Providers → provider tương ứng và chọn flow ở trường First Login Flow. Đây là binding cho provider; không nhầm với việc thay browser flow của toàn realm.
-6. **Đối chiếu dữ liệu.** Kiểm tra User Profile, mapper, email verification, username/email policy và default roles/groups có phù hợp không.
-7. **Thử trên tập tài khoản có chủ đích.** Dùng tài khoản ngoài mới, tài khoản trùng, tài khoản hiện hữu không có mật khẩu cục bộ và trường hợp thiếu thuộc tính.
-8. **Đọc kết quả cuối.** Quan sát user, liên kết, quyền và kết quả ứng dụng; không chỉ nhìn thấy không còn màn hình lỗi.
+1. **Document the target policy.** Select one onboarding model and clearly state conditions for new creation, duplicate handling, link verification, and initial permissions.
+2. **Inspect the current flow.** Go to Authentication → Flows and open the active first broker login flow to understand the execution tree and per-step config.
+3. **Create a copy for editing.** Name it clearly, such as `corporate-first-login-v1`, using the original flow as reference. Avoid editing a shared flow without knowing which providers rely on it.
+4. **Adjust according to policy.** Keep needed creation/linking paths, check requirements, profile review, verification, and failure behavior.
+5. **Bind at the provider.** Go to Identity Providers → corresponding provider and select the flow in First Login Flow. This is a provider binding; do not confuse it with changing the realm's browser flow.
+6. **Cross-check data.** Check whether User Profile, mappers, email verification, username/email policies, and default roles/groups match.
+7. **Test with deliberate accounts.** Use new external accounts, duplicate accounts, existing accounts without local passwords, and missing-attribute cases.
+8. **Inspect final results.** Observe the user, link, permissions, and application result—not merely the absence of error screens.
 
-Tên giao diện và khả năng chỉnh sửa có thể khác theo phiên bản. Cây flow thật của môi trường mới là đối tượng cần kiểm chứng; một ảnh hướng dẫn của phiên bản khác không thay thế việc kiểm tra này.
+UI labels and editing capabilities may vary by version. The environment's actual flow tree is what must be verified; a screenshot from another version does not substitute for this check.
 
-### Bảng quyết định làm căn cứ kiểm thử
+### Decision Table as Testing Baseline
 
-| Trạng thái | Được tạo mới? | Được liên kết? | Kết quả mong muốn minh họa |
+| State | Created New? | Linked? | Illustrative Expected Result |
 |---|---|---|---|
-| Danh tính mới, đủ điều kiện, không trùng | Có | Liên kết với user mới | Tạo đúng một user và chỉ cấp quyền ban đầu |
-| Danh tính mới, không đủ membership | Không | Không | Dừng trước khi được truy cập ứng dụng |
-| Trùng tài khoản, xác minh chủ tài khoản đạt | Không | Có | Giữ user cũ và dữ liệu nghiệp vụ của nó |
-| Trùng tài khoản, xác minh không đạt hoặc hủy | Không | Không | Không thay đổi liên kết đích trái phép |
-| Đã có liên kết hợp lệ | Không | Đã liên kết | Dùng đúng user hiện hữu |
-| Tài khoản hiện hữu bị vô hiệu hóa | Không tạo bản thay thế để vượt chặn | Theo chính sách xử lý tài khoản | Không dùng broker làm đường vòng |
+| New identity, eligible, no duplicate | Yes | Linked to new user | Creates exactly one user and grants only initial permissions |
+| New identity, insufficient membership | No | No | Stops before gaining application access |
+| Duplicate account, owner verification passes | No | Yes | Preserves old user and its business data |
+| Duplicate account, verification fails or cancelled | No | No | No unauthorized changes to target link |
+| Valid link already exists | No | Already linked | Uses the exact existing user |
+| Existing account is disabled | No substitute created to bypass block | Per account handling policy | Does not use broker as a bypass |
 
-Đây là ví dụ chính sách, không phải khẳng định tất cả các hành vi trong bảng đã được bật sẵn trong realm.
+This is a policy example, not an assertion that all behaviors in the table are enabled by default in a realm.
 
-## 9. Ví dụ tạo mới và xử lý trùng
+## 9. Examples of Creation and Duplicate Handling
 
-### Người dùng mới được tiếp nhận
+### New User Onboarded
 
-IdP doanh nghiệp trả định danh ổn định `EMP-0042`, email `mai@example.org` và dữ liệu phòng ban từ nguồn được phép. Realm chưa có liên kết hoặc xung đột phù hợp.
+The corporate IdP returns stable identifier `EMP-0042`, email `mai@example.org`, and department data from a permitted source. The realm has no existing link or relevant collision.
 
-Chính sách cho phép tiếp nhận nhân viên thuộc tập đã được xác minh. Flow thu thập tên hiển thị còn thiếu theo User Profile, tạo user mới, thiết lập liên kết và cấp quyền tối thiểu. Nếu cần hành động bổ sung, người dùng phải hoàn tất trước khi nhận kết quả đăng nhập ứng dụng theo luồng đã thiết kế.
+Policy allows onboarding employees from a verified set. The flow collects a missing display name per User Profile, creates a new user, establishes the link, and grants minimal permissions. If additional actions are needed, the user must complete them before receiving application login results per the designed flow.
 
-Lần sau, danh tính `EMP-0042` được nhận ra qua liên kết. Keycloak không nên tạo thêm một user chỉ vì email hiển thị đã đổi; hành vi cụ thể phải được kiểm thử với định danh mà provider thực sự sử dụng.
+Next time, identity `EMP-0042` is recognized via the link. Keycloak should not create an extra user merely because the display email changed; exact behavior must be tested with the identifier the provider actually uses.
 
-### Trùng email với một tài khoản cũ
+### Email Collision with an Old Account
 
-Realm đã có user `mai-local`, email `mai@example.org`, đang gắn với lịch sử học tập. Một danh tính ngoài chưa liên kết trả cùng email.
+The realm already has user `mai-local`, email `mai@example.org`, tied to learning history. An unlinked external identity returns the same email.
 
-Nhánh xử lý trùng phải kiểm chứng quyền đối với `mai-local` theo chính sách, rồi mới gắn liên kết. Tạo thêm user bằng một biến thể username để tránh lỗi có thể làm lịch sử học tập bị chia tách; tự liên kết vì email giống nhau có thể dẫn tới chiếm tài khoản.
+The duplicate branch must verify control over `mai-local` per policy before attaching the link. Creating another user with a username variant to avoid errors can split learning history; auto-linking just on matching email can lead to account takeover.
 
-Sau liên kết đúng, ứng dụng cần tiếp tục nhìn thấy danh tính nội bộ phù hợp để dữ liệu nghiệp vụ không bị chuyển sang một người dùng mới ngoài ý muốn. Không dùng email làm khóa duy nhất cho việc nối dữ liệu ứng dụng.
+After proper linking, the application must continue seeing the appropriate internal identity so business data is not unintentionally shifted to a new user. Never use email as the sole key for joining application data.
 
-## 10. Hủy giữa chừng, đăng nhập đồng thời và tác dụng phụ
+## 10. Mid-Flow Cancellation, Concurrent Logins, and Side Effects
 
-### Tạo tài khoản chưa phải hoàn tất mọi bước
+### Account Creation Is Not Completion of All Steps
 
-Người dùng có thể được tạo rồi dừng ở một required action, hủy consent hoặc đóng trình duyệt. Không khẳng định hệ thống luôn tự xóa user khi phần cuối chưa hoàn tất.
+A user may be created and then stop at a required action, deny consent, or close the browser. Do not assert the system always auto-deletes the user when final steps remain incomplete.
 
-Cần kiểm chứng trạng thái nào còn lại trong phiên bản và flow đang dùng, sau đó xác định chính sách cho tài khoản chưa hoàn tất: quyền ban đầu, thời gian giữ, nhắc hoàn thiện hoặc xử lý bởi quản trị viên.
+Verify which state persists in your deployed version and flow, then define a policy for incomplete accounts: initial permissions, retention period, completion reminders, or admin cleanup.
 
-Không cấp giấy phép đắt tiền hoặc tài nguyên nghiệp vụ chỉ vì thấy user vừa xuất hiện. Nếu có provisioning phía ứng dụng, cần dựa trên điều kiện được tổ chức xác định và có cơ chế tránh tạo trùng khi cùng một sự kiện hoặc request được xử lý lại.
+Do not provision expensive licenses or business resources just because a user appeared. If application-side provisioning exists, base it on organization-defined conditions and include idempotency mechanisms when the same event or request is reprocessed.
 
-### Nhiều tab hoặc nhiều request cùng lúc
+### Multiple Tabs or Simultaneous Requests
 
-Hai lần first login đồng thời có thể cùng đánh giá một danh tính hoặc định danh hiển thị. Cần kiểm thử trên topology thực tế để bảo đảm không sinh người dùng hoặc liên kết ngoài ý muốn và thông báo lỗi có thể phục hồi được.
+Two concurrent first logins may evaluate the same identity or display identifier simultaneously. Test on your actual topology to ensure no unintended duplicate users or links are created and that error messages are recoverable.
 
-Ràng buộc dữ liệu ở backend giúp bảo vệ tính duy nhất nhưng không tự bảo đảm trải nghiệm tốt. Sau một lỗi xung đột, người dùng có thể cần bắt đầu lại để hệ thống nhận liên kết đã được tạo bởi lần đăng nhập kia.
+Backend data constraints protect uniqueness but do not guarantee good UX. After a conflict error, the user may need to restart so the system picks up the link created by the other login attempt.
 
-### Thay đổi provider và liên kết đang dùng
+### Provider Changes and Active Links
 
-Đổi alias, thay upstream tenant, đổi định danh ngoài hoặc gỡ liên kết có thể làm một danh tính vốn quen thuộc trở thành danh tính chưa liên kết. Cần có kế hoạch migration và thử trên dữ liệu mẫu; không coi việc chạy lại first login là cách sửa mặc định cho mọi thay đổi.
+Changing the alias, switching upstream tenants, changing external identifiers, or removing a link can turn a previously recognized identity back into an unlinked one. Plan migrations and test on sample data; do not treat re-running first login as the default fix for every change.
 
-## 11. First Login Flow khác các lớp kiểm soát khác
+## 11. First Login Flow Differs from Other Control Layers
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Kiểm tra phản hồi OIDC/SAML | Bảo đảm kết quả ngoài phù hợp quan hệ tin cậy và giao thức |
-| First Login Flow | Giải quyết danh tính chưa liên kết, tạo mới hoặc liên kết tài khoản |
-| Post Login Flow | Bước bổ sung sau đăng nhập qua provider theo cấu hình |
-| Required actions | Các hành động tài khoản phải hoàn tất theo trạng thái/chính sách |
-| Mapper và sync mode | Nhập/cập nhật dữ liệu hoặc quyền theo cấu hình |
-| Phân quyền của ứng dụng | Kiểm tra quyền truy cập tài nguyên thực tế |
-| Quản trị vòng đời người dùng | Vô hiệu hóa, thu hồi, nghỉ việc và thay đổi membership |
+| OIDC/SAML response validation | Ensures external results match trust relationship and protocol |
+| First Login Flow | Resolves unlinked identities, creating new or linking accounts |
+| Post Login Flow | Additional steps after logging in via a provider per config |
+| Required actions | Account actions that must be completed per state/policy |
+| Mappers and sync modes | Imports/updates data or permissions per config |
+| Application authorization | Checks actual resource access permissions |
+| User lifecycle governance | Disablement, revocation, offboarding, and membership changes |
 
-Một bước chỉ đặt ở first login không tự áp dụng lại mỗi lần người dùng quay lại. Nếu phải kiểm tra điều kiện thay đổi thường xuyên, cần có cơ chế phù hợp ở lần xác thực, đồng bộ hoặc phân quyền; không dựa vào một quyết định nhập tài khoản đã diễn ra nhiều tháng trước.
+A step placed only in first login does not automatically re-run every time the user returns. If frequently changing conditions must be checked, use mechanisms at authentication, sync, or authorization time—do not rely on an account-import decision made months earlier.
 
-Tương tự, yêu cầu MFA không được chứng minh chỉ bằng việc người dùng đã từng hoàn tất first login. Cần xác định phương thức, thời gian và mức bảo đảm cho phiên hiện tại theo yêu cầu ứng dụng.
+Similarly, MFA requirements are not proven simply because the user once completed first login. Method, recency, and assurance level for the current session must be established per application requirements.
 
-## 12. Ma trận kiểm thử và điều tra
+## 12. Testing and Investigation Matrix
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Người mới, dữ liệu đầy đủ | Đúng số user, đúng liên kết, đúng quyền tối thiểu |
-| Thiếu thuộc tính bắt buộc | Có bước thu thập/validation phù hợp, không bỏ qua bằng cách sửa request |
-| Thuộc tính nhạy cảm được tự gửi thêm | Không nhận giá trị ngoài quyền sửa của người dùng |
-| Trùng username | Xử lý theo chính sách, không nối nhầm tài khoản |
-| Trùng email | Không liên kết khi chưa đạt bằng chứng cần thiết |
-| Email chưa xác minh | Không tự coi đủ độ tin cậy chỉ vì claim có giá trị |
-| Tài khoản đích không có mật khẩu cục bộ | Có đường xác minh được phép hoặc hướng dẫn rõ ràng |
-| Email liên kết hết hạn | Không chấp nhận bằng chứng cũ, có đường bắt đầu lại phù hợp |
-| Người dùng hủy ở trang xác nhận | Không liên kết trái ý muốn |
-| Provider khác trả cùng định danh hiển thị | Không đồng nhất hai miền danh tính một cách tùy tiện |
-| Tài khoản bị vô hiệu hóa | Không tạo tài khoản thay thế để vượt chính sách |
-| Đăng nhập lại sau khi đã liên kết | Dùng user cũ, không chạy lại tạo mới ngoài ý muốn |
-| Hai tab đăng nhập đồng thời | Không sinh bản trùng hoặc liên kết sai |
-| User được tạo nhưng chưa hoàn tất hành động | Trạng thái còn lại và quyền thực tế đúng chính sách |
-| Thay flow cho một provider | Provider khác không bị thay đổi ngoài phạm vi dự định |
-| Người dùng nhiều tenant | Không lấy tenant tự khai làm căn cứ cấp quyền |
+| New user, complete data | Exact user count, exact link, minimal permissions |
+| Missing required attribute | Suitable collection/validation step, not bypassable by request tampering |
+| Sensitive attribute self-submitted | Does not accept values outside user edit permissions |
+| Duplicate username | Handled per policy, does not attach to wrong account |
+| Duplicate email | Does not link without required proof |
+| Unverified email | Not treated as trustworthy merely because claim has a value |
+| Target account has no local password | Permitted verification path or clear instructions exist |
+| Linking email expired | Old proof rejected, safe restart path available |
+| User cancels on confirmation page | No unintended linking occurs |
+| Another provider returns same display identifier | Two identity domains are not arbitrarily conflated |
+| Disabled account | No substitute account created to bypass policy |
+| Re-login after linking | Uses existing user, does not re-run unintended creation |
+| Two concurrent login tabs | No duplicate records or wrong links |
+| User created without completing actions | Remaining state and actual permissions match policy |
+| Changing flow for one provider | Other providers remain unaffected outside intended scope |
+| Multi-tenant users | Self-declared tenant is not used to grant permissions |
 
-Khi điều tra, ghi nhận realm, provider alias, client, thời điểm, tên flow hiệu lực và bước đang thất bại. Đối chiếu trạng thái user, liên kết và sự kiện thực tế của phiên bản triển khai.
+When investigating, record realm, provider alias, client, timestamp, effective flow name, and failing step. Check user state, links, and actual events in the deployed version.
 
-Không ghi token, authorization code, assertion SAML đầy đủ, liên kết email chứa bí mật hoặc credential vào ticket. Lỗi có tên liên quan first broker login có thể do profile, xung đột tài khoản, SMTP hoặc nhánh flow; không mặc định mọi trường hợp đều là sai mật khẩu upstream.
+Never put tokens, authorization codes, full SAML assertions, secret-bearing email links, or credentials into tickets. Errors mentioning first broker login may stem from profiles, account collisions, SMTP, or flow branches; do not assume every case is a wrong upstream password.
 
-## 13. Bài tập thiết kế chính sách
+## 13. Policy Design Exercise
 
-Một cổng đào tạo có ba yêu cầu:
+A training portal has three requirements:
 
-- Nhân viên mới đủ điều kiện được tạo tài khoản khi dùng IdP doanh nghiệp lần đầu.
-- Người đã có lịch sử học tập ở tài khoản cũ phải giữ nguyên tài khoản và chứng minh quyền kiểm soát trước khi liên kết.
-- Người ngoài không được nhận quyền chỉ vì tự nhập email có domain doanh nghiệp.
+- Eligible new employees get an account created when using the corporate IdP for the first time.
+- People with learning history in an existing account must preserve their account and prove control before linking.
+- Outsiders must not gain permissions just by entering an email with the corporate domain.
 
-Hãy viết bảng quyết định cho từng trạng thái, chọn nguồn tin cậy cho thuộc tính nhân viên và mô tả các nhánh thành công của flow. Sau đó thử một tài khoản quản trị có email trùng với hồ sơ bên ngoài, một tài khoản không có mật khẩu cục bộ và một người dùng hủy giữa chừng.
+Write a decision table for each state, select authoritative sources for employee attributes, and describe the flow's successful branches. Then test an admin account whose email matches an external profile, an account without a local password, and a user cancelling mid-flow.
 
-Thiết kế đạt yêu cầu khi người học có thể giải thích được: điều kiện nào cho phép tạo user, bằng chứng nào cho phép chọn user cũ, liên kết được gắn vào lúc nào, và quyền nào có thể được sử dụng sau mỗi kết quả. Một flow ít màn hình chỉ có giá trị khi các quyết định đó vẫn được bảo đảm.
+The design meets requirements when learners can explain: which conditions allow user creation, which evidence allows selecting an existing user, when the link is recorded, and which permissions are usable after each outcome. A flow with fewer screens has value only when those decisions remain upheld.

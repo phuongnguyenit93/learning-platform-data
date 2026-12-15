@@ -1,16 +1,16 @@
-# Kiểm kê client trong hệ thống xác thực HTTP request bằng HMAC đa khách hàng
+# Client Inventory in Multi-Client HMAC HTTP Request Authentication Systems
 
-## 1. Vì sao “Kiểm kê client” là một kiểm soát bảo mật, không chỉ là danh sách ứng dụng?
+## 1. Why is “Client Inventory” a security control, not just an app list?
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn thiết kế xác thực HTTP request dựa trên **HMAC với shared secret** và **canonical request** gồm method, URI, signed headers hoặc body theo hợp đồng ký. Người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử qua proxy/gateway và **phân biệt authentication với authorization**.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module teaches how to design HTTP request authentication based on **HMAC with a shared secret** and a **canonical request** containing method, URI, signed headers, or body per signing contract. Learners practice signature verification, replay protection with timestamps/nonces, key rotation management, proxy/gateway testing, and **distinguishing authentication from authorization**.
 
-Khi một API chỉ có một client, đội vận hành đôi khi chỉ nhớ một `keyId` hoặc một cấu hình môi trường. Khi hệ thống phục vụ **hàng trăm hoặc hàng nghìn clients**, mỗi client có nhiều keys, workloads, regions, owners, audiences và lịch cập nhật khác nhau, cách làm đó không còn đủ an toàn.
+When an API serves only one client, operations might rely on remembering a single `keyId` or one environment config. When a system serves **hundreds or thousands of clients**, each with multiple keys, workloads, regions, owners, audiences, and update schedules, that informal approach is no longer safe.
 
-Chủ đề **“Kiểm kê client”** thuộc chương **“Multi-client”** trả lời câu hỏi:
+The **“Client inventory”** topic in the **“Multi-client”** chapter answers the question:
 
-> Làm thế nào chứng minh được **những logical clients nào đã được đăng ký, sở hữu credentials nào, đang được triển khai ở đâu, đã thực sự xác thực ra sao, còn ai phụ trách, và credential nào cần rotate, revoke hoặc điều tra** mà không làm lộ shared secret hay gán nhầm danh tính từ một HTTP request chưa được xác minh?
+> How do you prove **which logical clients are registered, which credentials they own, where they are deployed, how they actually authenticated, who owns them, and which credentials need rotation, revocation, or investigation** without exposing shared secrets or misattributing identity from an unverified HTTP request?
 
-Hãy tưởng tượng hệ thống thanh toán có ba client đã đăng ký:
+Consider a payment system with three registered clients:
 
 ```text
 Client A: cli_checkout_42
@@ -33,7 +33,7 @@ Client C: cli_partner_99
   workloads: external partner connector, unknown instance count
 ```
 
-Một request đến:
+A request arrives:
 
 ```http
 POST /v1/tenants/t-99/payments HTTP/1.1
@@ -47,27 +47,27 @@ X-HMAC-Signature: <test-placeholder>
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-**Không thể** nhìn `X-HMAC-Key-Id` rồi kết luận “Client A đã gọi API”: attacker có thể sao chép một key ID thật và gửi chữ ký giả. Phải exact-lookup key ID, xác minh HMAC bằng secret record đáng tin, kiểm tra clock/nonce/key-client status rồi mới ghi nhận **authenticated usage** cho client A. Và ngay cả khi client A ký đúng, nó chưa chắc **được phép** tạo payment trong tenant `t-99`.
+You **cannot** glance at `X-HMAC-Key-Id` and conclude “Client A called the API”: an attacker can copy a real key ID and send a forged signature. You must exact-lookup the key ID, verify the HMAC with the trusted secret record, check clock/nonce/key-client status, and only then record **authenticated usage** for client A. And even when client A signs validly, it is not automatically **permitted** to create payments in tenant `t-99`.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **registered client**, **HMAC credential**, **deployment/workload**, **principal**, **tenant**, **key version** và **observed request**.
-2. Thiết kế nguồn dữ liệu đáng tin cho inventory, không coi một header/key ID chưa verify là bằng chứng client tồn tại hoặc đang dùng.
-3. Xây dựng hệ thống đối chiếu **client registry ↔ credential registry ↔ workload inventory ↔ authenticated usage**.
-4. Phân loại clients active, dormant, unmanaged, orphaned, pending onboarding, suspended và keys quá hạn/không owner.
-5. Đặt các trường audit, owner, environment, audience, expiry, rotation due, last verified use và policy revision phù hợp.
-6. Thiết kế quy trình periodic reconciliation, gap alerts, owner attestation, deprovisioning và key rotation.
-7. Dùng SQL và Java 17+ để tạo inventory report **không tải/lộ raw shared secret**.
-8. Xử lý proxy/gateway, multiple regions, replay store, client-to-key mapping và quyền resource khi thu thập evidence.
-9. Kiểm thử độ bao phủ và tính toàn vẹn inventory dưới key compromise, client disable, network outage, stale cache và migration.
+1. Distinguish **registered client**, **HMAC credential**, **deployment/workload**, **principal**, **tenant**, **key version**, and **observed request**.
+2. Design trusted data sources for inventory without treating unverified headers/key IDs as proof a client exists or is active.
+3. Build reconciliation across **client registry ↔ credential registry ↔ workload inventory ↔ authenticated usage**.
+4. Classify clients as active, dormant, unmanaged, orphaned, pending onboarding, suspended, plus overdue or unowned keys.
+5. Include proper fields for auditing, ownership, environment, audience, expiry, rotation due date, last verified use, and policy revision.
+6. Design periodic reconciliation, gap alerts, owner attestation, deprovisioning, and key rotation workflows.
+7. Use SQL and Java 17+ to generate inventory reports **without loading or leaking raw shared secrets**.
+8. Account for proxies/gateways, multiple regions, replay stores, client-to-key mappings, and resource permissions when collecting evidence.
+9. Test inventory coverage and integrity under key compromise, client disabling, network outages, stale caches, and migrations.
 
-**Phạm vi:** Bài tập trung vào *quản lý và quan sát clients sử dụng HMAC request authentication*. Đây không phải bài về bán hàng CRM, browser cookie inventory hay định danh người dùng cuối. Các ví dụ về database/Java chỉ minh họa kiến trúc, không là một sản phẩm inventory hoàn chỉnh.
+**Scope:** This lesson focuses on *governing and observing clients using HMAC request authentication*. It is not about sales CRMs, browser cookie inventories, or end-user identity management. Database and Java examples illustrate architecture, not a complete inventory product.
 
-## 2. Mô hình đối tượng: đừng đếm key IDs thành số clients
+## 2. Object model: do not count key IDs as client count
 
-Một hệ thống multi-client có nhiều loại đối tượng, với các quan hệ khác nhau:
+A multi-client system has several distinct entity types with different relationships:
 
 ```mermaid
 flowchart TD
@@ -83,28 +83,28 @@ flowchart TD
     A[Untrusted keyId in HTTP] -->|candidate only| K
 ```
 
-### 2.1 Những đối tượng phải được định danh riêng
+### 2.1 Entities that must be identified separately
 
-| Đối tượng | Ví dụ | Quy tắc danh tính |
+| Entity | Example | Identity rule |
 | --- | --- | --- |
-| **Registered client** | `cli_checkout_42` | Logical application/partner được control plane đăng ký; **không phải** một process hay HTTP header. |
-| **Client owner** | Security owner + team/tenant `t-42` | Người/tổ chức chịu trách nhiệm lifecycle, đáp ứng incident và phê duyệt secret. |
-| **Security principal** | `service:merchant-42-checkout` | Identity dùng cho authorization/audit **sau khi authentication pass**. |
-| **HMAC credential** | `kid_m42_checkout_v8` | Một key ID và **một** raw secret/key handle riêng, algorithm/version/audience/status. |
-| **Secret reference** | `vault://payments/prod/hmac/...` | Trusted pointer, không phải secret plaintext; chỉ service được phép đọc. |
-| **Workload** | `checkout-api` hoặc `settlement-cron` | Thực thể vận hành mong đợi dùng credential/client này. |
-| **Deployment instance** | `vn-prod/pod-028` | Phiên bản chạy thực tế; ephemeral và có thể thay đổi thường xuyên. |
-| **Config generation** | `cfg-129` | Bằng chứng workload đã nhận profile/secret mới (cần integrity). |
-| **Verified usage** | `clientId+keyId+audience+timestamp` đã pass full pipeline | Evidence kỹ thuật client **được authenticated** ở một request, không nhất thiết đã được authorized. |
-| **Resource tenant** | `t-99` từ path/DB | Tài nguyên được yêu cầu, **khác owner tenant** và cần authorization riêng. |
+| **Registered client** | `cli_checkout_42` | Logical application/partner registered by the control plane; **not** a process or HTTP header. |
+| **Client owner** | Security owner + team/tenant `t-42` | Person/org accountable for lifecycle, incident response, and secret approval. |
+| **Security principal** | `service:merchant-42-checkout` | Identity used for authorization/auditing **after authentication passes**. |
+| **HMAC credential** | `kid_m42_checkout_v8` | One key ID and **one** separate raw secret/key handle, plus algorithm/version/audience/status. |
+| **Secret reference** | `vault://payments/prod/hmac/...` | Trusted pointer, never plaintext secret; readable only by authorized services. |
+| **Workload** | `checkout-api` or `settlement-cron` | Operational entity expected to use this credential/client. |
+| **Deployment instance** | `vn-prod/pod-028` | Live running instance; ephemeral and frequently churns. |
+| **Config generation** | `cfg-129` | Evidence that a workload received the new profile/secret (requires integrity). |
+| **Verified usage** | `clientId+keyId+audience+timestamp` passing full pipeline | Technical evidence the client **authenticated** on a request, not necessarily authorized. |
+| **Resource tenant** | `t-99` from path/DB | Target resource tenant, **distinct from owner tenant**, requiring separate authorization. |
 
-Ví dụ client A có hai keys v7/v8. **Một client, hai credentials**. Client A có 28 pods và vài batch jobs: **một client, nhiều instances**. Cùng tenant `t-42` có checkout và reconciliation apps: **hai clients, hai principals và keys độc lập**, dù owner tenant giống nhau.
+For example, client A has two keys v7/v8: **one client, two credentials**. Client A runs 28 pods and several batch jobs: **one client, many instances**. Within tenant `t-42`, checkout and reconciliation are **two separate clients, two principals, and independent keys**, even with the same owner tenant.
 
-**Sai:** `COUNT(DISTINCT key_id)` làm số lượng clients, `COUNT(DISTINCT IP)` làm số clients, `COUNT(X-HMAC-Key-Id)` làm số clients active.
+**Wrong:** using `COUNT(DISTINCT key_id)` as client count, `COUNT(DISTINCT IP)` as client count, or `COUNT(X-HMAC-Key-Id)` as active clients.
 
-**Đúng:** Số registered clients lấy từ **trusted client directory**; số credentials từ key registry; số workloads từ **deployment/owner inventory**; số authenticated clients active từ usage **đã qua xác minh**.
+**Right:** registered client count comes from the **trusted client directory**; credential count from the key registry; workload count from **deployment/owner inventory**; and active authenticated clients from **verified** usage.
 
-### 2.2 Cardinality và ownership bất biến
+### 2.2 Cardinality and immutable ownership
 
 ```text
 Tenant 1 -> N RegisteredClient
@@ -115,11 +115,11 @@ HmacCredential 1 -> N authenticated attempts over time
 HmacCredential -> exactly one immutable owner clientId
 ```
 
-Không chia sẻ **raw HMAC secret** giữa clients độc lập nếu muốn phân biệt signer bằng mật mã. Nếu client A và B biết cùng secret S, A có thể ký bằng key ID của B khi biết định dạng và key ID; hệ thống không thể dựa vào HMAC để chứng minh ai thực sự tính MAC. Điều đó phá attribution, giới hạn revoke và inventory theo client.
+Never share **raw HMAC secrets** across independent clients if you need to distinguish signers cryptographically. If clients A and B both know secret S, A can sign with B's key ID whenever it knows the format and key ID; the system cannot use HMAC to prove who computed the MAC. That breaks attribution, scoped revocation, and per-client inventory.
 
-### 2.3 Logical clients khác workload instances
+### 2.3 Logical clients differ from workload instances
 
-Một Kubernetes pod không mặc định là một client. Nếu 1.000 pods dùng chung một credential cấp cho một logical service, inventory có thể hiện:
+A Kubernetes pod is not by default a client. If 1,000 pods share one credential issued to one logical service, inventory may show:
 
 ```text
 registered clients: 1
@@ -129,15 +129,15 @@ running instances: 1000
 distinct authenticated key IDs over 24h: 1
 ```
 
-Để giảm blast radius, có tổ chức cấp credential **mỗi workload** hoặc **mỗi partner integration**. Khi đó logical client boundary sẽ thay đổi theo chính sách, nhưng phải **quy định tường minh**; không suy cardinality từ pods.
+To shrink blast radius, some organizations issue credentials **per workload** or **per partner integration**. That shifts the logical client boundary by policy, which must be **explicitly defined** rather than inferring cardinality from pods.
 
-## 3. “Kiểm kê client” gồm ba lớp: nguồn sự thật, trạng thái mong đợi, bằng chứng quan sát
+## 3. “Client inventory” has three layers: source of truth, expected state, observed evidence
 
-Chỉ xem bảng keys thường không phát hiện được workload chạy bằng secret cũ hoặc một partner không còn owner.
+Inspecting only a keys table misses workloads running old secrets or partners without owners.
 
-### 3.1 Lớp 1 — Registered inventory (nguồn sự thật về quyền sở hữu)
+### 3.1 Layer 1 — Registered inventory (source of truth for ownership)
 
-Được quản lý bởi client registry/credential control plane:
+Managed by the client registry/credential control plane:
 
 ```text
 clientId, principalId, administrativeOwner, ownerTenantId
@@ -147,11 +147,11 @@ issuedAt, verifyNotBefore, verifyUntil, revocationState
 keyRevision, clientRevision, managementAuditReference
 ```
 
-Đây là record có thể xác thực và chỉnh sửa **chỉ qua control plane được authorization**. Nó trả lời “key nào *được cấp* cho client nào” và “hiện nay *được phép verify* không”, **không chứng minh** một workload thực sự đang dùng key.
+This record is verifiable and editable **only through an authorized control plane**. It answers “which key *was issued* to which client” and “is it *permitted to verify* right now”, **not** whether a workload is actively using the key.
 
-### 3.2 Lớp 2 — Expected deployment inventory (những workload phải tồn tại)
+### 3.2 Layer 2 — Expected deployment inventory (workloads that ought to exist)
 
-Nguồn thường là deployment registry/CMDB có quyền kiểm soát, CI/CD attestation, owner xác nhận, partner onboarding, scheduled jobs và DR runbook.
+Sources typically include a governed deployment registry/CMDB, CI/CD attestations, owner confirmations, partner onboarding records, scheduled jobs, and DR runbooks.
 
 ```text
 clientId, workloadId, environment, region
@@ -161,52 +161,52 @@ configurationGeneration, lastAttestedAt
 activationSchedule, nextExpectedUseAt, availabilityState
 ```
 
-Không cần thu thập raw secret hay secret-environment contents. Có thể ghi **secret handle reference/class**, nhưng không đọc giá trị `getEncoded()` để lập inventory.
+Do not collect raw secrets or secret-environment contents. You may record **secret handle references/classes**, never reading `getEncoded()` values into inventory.
 
-### 3.3 Lớp 3 — Observed usage (bằng chứng hoạt động)
+### 3.3 Layer 3 — Observed usage (activity evidence)
 
-Có nhiều mức tin cậy:
+Evidence varies in trustworthiness:
 
-| Evidence | Có thể kết luận? | Không thể kết luận? |
+| Evidence | What can be concluded? | What cannot be concluded? |
 | --- | --- | --- |
-| HTTP request khai `X-HMAC-Key-Id` | Một request không tin cậy **claim** key ID nào đó | Client sở hữu key đã gọi, hoặc key đang được dùng thật. |
-| Registry `key.status=ACTIVE` | Key được policy cho phép verify (nếu snapshot current) | Client đang thực sự gửi traffic. |
-| Config report `primaryKey=v8` từ channel authenticated | Workload đã nhận/khai áp dụng config v8 | Request v8 chắc chắn đã pass HMAC qua mọi gateway. |
-| HMAC tag match nhưng timestamp expired | Bên gửi có thể sở hữu material tương ứng nếu key uncompromised, nhưng request **chưa được accept** | Đã authenticated thành công hoặc đã gọi business. |
-| MAC + timestamp + nonce + key/client current PASS | Một request đã vượt authentication admission | Đã được authorization trên tài nguyên hoặc business commit. |
-| Authz PASS, business operation committed | Principal được phép và effect được ghi nhận theo transaction | Không nhất thiết response đã đến client; retry có thể xảy ra. |
-| Partner owner attestation đã ký/phê duyệt | Owner xác nhận inventory theo quy trình | Không thay proof của actual HMAC request/secret freshness. |
+| HTTP request claiming `X-HMAC-Key-Id` | An untrusted request **claimed** some key ID | That the key's owner called, or the key is actively in use. |
+| Registry `key.status=ACTIVE` | Key is permitted by policy to verify (if snapshot current) | That the client is actively sending traffic. |
+| Config report `primaryKey=v8` from authenticated channel | Workload received/reported applying config v8 | That v8 requests pass HMAC across all gateways. |
+| HMAC tag matches yet timestamp expired | Sender may hold the key material if uncompromised, yet request was **not accepted** | That authentication succeeded or business logic ran. |
+| MAC + timestamp + nonce + current key/client PASS | Request passed authentication admission | That resource authorization or business commit succeeded. |
+| Authz PASS, business operation committed | Principal authorized and effect persisted in transaction | That the response reached the client; retries may occur. |
+| Signed/approved partner owner attestation | Owner confirmed inventory per process | Does not replace runtime proof of HMAC requests/secret freshness. |
 
-Trong bài, **`lastAuthenticatedAt` phải chỉ được cập nhật từ event mà verifier xác nhận đầy đủ HMAC, freshness, nonce và current key/client**, không phải từ một header claim trước MAC hoặc một 401/403 giả. Một authentication pass dẫn tới authorization denial vẫn là **authenticated usage**, nhưng không phải successful business operation.
+In this lesson, **`lastAuthenticatedAt` must update only from events where the verifier fully passed HMAC, freshness, nonce, and current key/client checks**, never from a pre-MAC header claim or a forged 401/403. An authentication pass that ends in authorization denial is still **authenticated usage**, yet not a successful business operation.
 
-### 3.4 Kiểm kê không đồng nghĩa chỉ quan sát traffic
+### 3.4 Inventory is not merely observing traffic
 
-Một client **chưa từng xuất hiện trong log** có thể là:
+A client **never seen in logs** could be:
 
-- Client mới provision đang `STAGED`, chưa thực thi lần đầu;
-- Cron job chạy mỗi tháng;
-- DR standby chỉ được kích hoạt khi outage;
-- Partner đang tạm nghỉ theo hợp đồng;
-- Workload đã chết và key chưa được revoke;
-- Pipeline metrics bị lỗi, gateway mới không gửi event;
-- Client đã chuyển sang service khác ngoài vùng quan sát.
+- A newly provisioned `STAGED` client that has not run yet;
+- A monthly cron job;
+- A DR standby activated only during outages;
+- A partner temporarily paused under contract;
+- A dead workload whose key was never revoked;
+- A broken metrics pipeline or a new gateway failing to emit events;
+- A client migrated to another service outside observation scope.
 
-Vì vậy **không có event không đủ để kết luận client đã chết**. Cần phân biệt **dormant có lý do/owner** với **orphan không owner**, và đối chiếu lịch sử, kế hoạch sử dụng, attestation và retention.
+Therefore **absence of events is insufficient to declare a client dead**. Distinguish **dormant with reason/owner** from **unowned orphan**, reconciling schedules, history, attestations, and retention.
 
-## 4. Chuẩn định danh client và key inventory
+## 4. Naming standards for client and key inventory
 
-### 4.1 Client ID là định danh hệ thống, không phải dữ liệu tự khai
+### 4.1 Client ID is a system identifier, not self-asserted data
 
-Ví dụ:
+Examples:
 
 ```text
 clientId = cli_checkout_42
 keyId    = kid_m42_checkout_v8
 ```
 
-`clientId` phải được cấp trong quy trình onboarding được phê duyệt; `keyId` được cấp riêng khi tạo credential. Cả hai nên ổn định, unique và không tái sử dụng sau khi xóa mềm/hết hạn.
+`clientId` must be assigned in an approved onboarding workflow; `keyId` is assigned separately when minting a credential. Both should be stable, unique, and never reused after soft-deletion/expiry.
 
-Một key ID có thể mang tên gợi ý của client/phiên bản, nhưng **không dùng `keyId.split("_")` hay `split(":")` để suy client owner**. Trusted registry phải có ánh xạ exact:
+A key ID may include hints of the client/version, yet **never use `keyId.split("_")` or `split(":")` to infer the client owner**. The trusted registry must maintain an exact mapping:
 
 ```text
 HTTP keyId (untrusted)
@@ -217,75 +217,75 @@ HTTP keyId (untrusted)
   -> authenticated client identity
 ```
 
-`keyId` không phải secret, không phải tenant grant, không phải token cấp quyền. Đừng chuyển raw key ID thành path `vault/clients/<keyId>` do attacker có thể điều khiển path/namespace.
+`keyId` is not a secret, not a tenant grant, and not an authorization token. Never turn raw key IDs into paths like `vault/clients/<keyId>` where attackers can steer paths or namespaces.
 
-### 4.2 Đặt client boundary trước khi cấp credential
+### 4.2 Set client boundaries before issuing credentials
 
-Một câu hỏi quan trọng: **một partner có 5 services sẽ có 1 client hay 5 clients?**
+A key question: **if a partner has 5 services, should it have 1 client or 5 clients?**
 
-Gợi ý lựa chọn:
+Decision guidelines:
 
-- Nếu các services có **cùng owner, cùng mức đặc quyền, cùng lifecycle** và một sự cố có thể thu hồi cả nhóm, một logical client có nhiều workloads là một cấu trúc có thể chấp nhận.
-- Nếu services có **quyền truy cập, rủi ro hoặc owner** khác nhau, tách registered clients và keys sẽ giúp least privilege, audit, rate limit và incident containment.
-- Nếu partner chia raw secret giữa unrelated applications, inventory có thể ghi chính xác “đã đăng ký 2 clients” nhưng **không chứng minh cryptographically** application nào đã gửi request.
+- If the services share the **same owner, privilege level, and lifecycle**, and one incident can revoke the whole group, one logical client with multiple workloads can be acceptable.
+- If the services have **different access rights, risk profiles, or owners**, separating registered clients and keys supports least privilege, auditing, rate limiting, and incident containment.
+- If a partner shares raw secrets across unrelated applications, inventory can accurately record “2 clients registered” yet **cannot cryptographically prove** which application sent a given request.
 
-Không có “số client chuẩn” áp dụng cho mọi mô hình. Điều cần nhất quán là một client identity phản ánh **trust, ownership và quyền quản trị thực tế**.
+There is no universal “right number of clients”. What must remain consistent is that each client identity reflects **actual trust, ownership, and administrative boundaries**.
 
-### 4.3 Environment và audience là thuộc tính bắt buộc
+### 4.3 Environment and audience are mandatory attributes
 
-Không trộn:
+Never mix:
 
 ```text
 cli_checkout_42 + payments-api/prod + kid_v8_prod
 cli_checkout_42 + payments-api/staging + kid_v8_staging
 ```
 
-Nếu cùng client logical tồn tại ở hai môi trường, inventory phải tách key/audience/secret material theo môi trường và policy. Một key staging **không được** xác thực ở production, kể cả nếu client khai Host production hoặc gateway rewrite domain.
+When the same logical client exists in two environments, the inventory must separate keys, audiences, and secret material by environment and policy. A staging key **must never** authenticate in production, even if the client sends a production Host header or a gateway rewrites domains.
 
-**Audience pinning** từ trusted key metadata và service configuration làm giảm rủi ro cross-service reuse. Một inventory không có audience/environment sẽ khó phát hiện key prod bị dùng ở sandbox, hoặc key sandbox cấp quá rộng quyền.
+**Audience pinning** from trusted key metadata and service configuration reduces cross-service reuse risk. An inventory lacking audience/environment makes it hard to catch prod keys used in sandboxes or sandbox keys granted overly broad scopes.
 
-## 5. Những trường inventory tối thiểu cần giữ và lý do
+## 5. Minimum inventory fields to maintain and why
 
-Một bảng tổng hợp nên phục vụ các câu hỏi vận hành thực tế: ai sở hữu, còn dùng không, sử dụng thế nào, khi nào rotate, ai duyệt và có được revoke ngay không?
+A unified inventory must answer real operational questions: who owns it, is it still used, how is it used, when should it rotate, who approves it, and can it be revoked immediately?
 
 ### 5.1 Client-level fields
 
-| Field | Kiểu/giá trị gợi ý | Ý nghĩa |
+| Field | Suggested type/values | Meaning |
 | --- | --- | --- |
-| `clientId` | Unique stable ASCII ID | Khóa chính của logical client, không tái sử dụng. |
-| `principalId` | IAM principal | Danh tính cho authz sau HMAC. |
-| `ownerTenantId` | Administrative tenant | Tổ chức/chủ quản lý, không tự là resource grant. |
-| `ownerTeam` / `securityContact` | Internal team/approved channel | Ai phản hồi incident, approve rotation/disable. |
-| `clientStatus` | `ONBOARDING/ENABLED/SUSPENDED/DECOMMISSIONED` | Lifecycle client; disable có thể chặn mọi keys. |
-| `allowedAudiences` | Server-side allowlist | Vùng dịch vụ/môi trường mà client được đăng ký. |
-| `registeredAt` / `updatedAt` | Trusted server time | Audit onboarding và cập nhật. |
+| `clientId` | Unique stable ASCII ID | Primary key of logical client, never reused. |
+| `principalId` | IAM principal | Identity for post-HMAC authz. |
+| `ownerTenantId` | Administrative tenant | Owning organization, not automatically a resource grant. |
+| `ownerTeam` / `securityContact` | Internal team/approved channel | Responds to incidents, approves rotation/disabling. |
+| `clientStatus` | `ONBOARDING/ENABLED/SUSPENDED/DECOMMISSIONED` | Client lifecycle; disabling blocks all keys. |
+| `allowedAudiences` | Server-side allowlist | Services/environments where the client is registered. |
+| `registeredAt` / `updatedAt` | Trusted server time | Onboarding and update audit trail. |
 | `clientRevision` | Monotonic counter | Cache consistency, optimistic locking. |
-| `lastAttestedAt` | Owner-confirmed date | Inventory ownership còn được xác nhận không. |
-| `nextAttestationDueAt` | Policy-based date | Lập lịch kiểm kê định kỳ. |
-| `dataClassification` | Internal/partner restricted | Giới hạn ai được xem inventory và export. |
+| `lastAttestedAt` | Owner-confirmed date | Whether inventory ownership is still attested. |
+| `nextAttestationDueAt` | Policy-based date | Periodic inventory review schedule. |
+| `dataClassification` | Internal/partner restricted | Controls who can view and export inventory. |
 
 ### 5.2 Credential-level fields
 
-| Field | Ví dụ | Vì sao cần? |
+| Field | Example | Why needed? |
 | --- | --- | --- |
 | `keyId` | `kid_m42_checkout_v8` | Exact selector, unique, historical tombstone. |
 | `clientId` | `cli_checkout_42` | Immutable owner binding. |
-| `secretRef` | `vault://.../v8` | Trusted reference, **không** secret raw/Base64. |
-| `algorithm` | `HmacSHA256` | Chặn downgrade/key purpose confusion. |
-| `canonicalVersion` | `HMAC-REQUEST/INVENTORY-V1` | Client/server ký đúng hợp đồng byte-level. |
-| `audience` | `payments-api/prod` | Chặn cross-service/cross-env acceptance. |
+| `secretRef` | `vault://.../v8` | Trusted reference, **never** raw/Base64 secret. |
+| `algorithm` | `HmacSHA256` | Prevents downgrade/key-purpose confusion. |
+| `canonicalVersion` | `HMAC-REQUEST/INVENTORY-V1` | Ensures client/server sign the exact byte contract. |
+| `audience` | `payments-api/prod` | Blocks cross-service/cross-env acceptance. |
 | `keyStatus` | `STAGED/ACTIVE/VERIFY_ONLY/REVOKED` | Rotation/verification eligibility. |
-| `verifyNotBefore` / `verifyUntil` | UTC instants | Window hiệu lực; biên `[notBefore,until)`. |
+| `verifyNotBefore` / `verifyUntil` | UTC instants | Validity window; bounds `[notBefore,until)`. |
 | `issuedAt` / `revokedAt` | UTC instants | Provenance/incident audit. |
-| `keyRevision` | Monotonic integer | Cache invalidation và event ordering. |
-| `rotationGroupId` | `rg_checkout_42` | Phân biệt key versions trong cùng rollout. |
-| `lastAuthenticatedAt` | Aggregated verified time | Evidence sử dụng, **không dựa raw claim**. |
-| `lastAttemptObservedAt` | Optional untrusted trace | Phân biệt claim attempts và verified usage. |
-| `credentialRiskFlags` | `OVERDUE/UNOWNED/STAGING_IN_PROD` | Derived từ facts/policy, không client tự chỉnh. |
+| `keyRevision` | Monotonic integer | Cache invalidation and event ordering. |
+| `rotationGroupId` | `rg_checkout_42` | Groups key versions in the same rollout. |
+| `lastAuthenticatedAt` | Aggregated verified time | Usage evidence, **never from raw claims**. |
+| `lastAttemptObservedAt` | Optional untrusted trace | Separates claimed attempts from verified usage. |
+| `credentialRiskFlags` | `OVERDUE/UNOWNED/STAGING_IN_PROD` | Derived from facts/policy, never client-editable. |
 
-`lastAuthenticatedAt` nên cập nhật theo **validated security event stream** hoặc rolling aggregation, không nhất thiết update credential row trên mỗi request (sẽ gây write hotspots). Có thể dùng minute/hour buckets, watermark và retention thay vì log mọi request vĩnh viễn.
+`lastAuthenticatedAt` should update via a **validated security event stream** or rolling aggregation rather than updating the credential row on every request (which causes write hotspots). Use minute/hour buckets, watermarks, and retention instead of storing every request forever.
 
-### 5.3 Workload- và rollout-level fields
+### 5.3 Workload- and rollout-level fields
 
 ```text
 clientId
@@ -305,29 +305,29 @@ nextExpectedUsageAt
 retirementDeadline
 ```
 
-**Không** lưu raw shared secret trong inventory, không đưa `SecretKey.getEncoded()` vào dashboard, không ghi `Authorization` hay full `X-HMAC-Signature` trong event. HMAC signatures bị lộ có thể bị replay trong cửa sổ freshness nếu nonce chưa reserve hoặc shared store sai.
+**Never** store raw shared secrets in inventory, never put `SecretKey.getEncoded()` into dashboards, and never record `Authorization` or full `X-HMAC-Signature` in events. Exposed HMAC signatures can be replayed inside the freshness window if nonces were not reserved or shared stores fail.
 
-### 5.4 Field provenance là phần của chất lượng inventory
+### 5.4 Field provenance is part of inventory quality
 
-Mỗi giá trị quan trọng nên biết **ai/nguồn nào đã khẳng định**:
+Every critical value should track **who/what source asserted it**:
 
-| Nguồn | Ví dụ | Độ tin cậy |
+| Source | Example | Trustworthiness |
 | --- | --- | --- |
-| Security registry | `keyId→clientId, keyStatus, audience` | Authoritative cho credential ownership/policy nếu read consistency đạt. |
-| Client/IAM directory | `principalId, enabled, ownerTenant` | Authoritative cho client identity/grants metadata. |
-| CI/CD attestation | `workloadId, configGeneration` | Đáng tin nếu agent/build identity đã xác minh. |
-| Partner owner approval | `nextExpectedUseAt`, contact | Nghiệp vụ có chủ thể xác nhận; không thay runtime proof. |
-| Authenticated HMAC gateway event | `verifiedClientId, verifiedKeyId, audience` | Evidence cho một request admission đã pass. |
-| Raw HTTP header | `claimedKeyId` | **Untrusted**, không dùng chứng minh client active. |
-| IP/User-Agent | Network observation | Có thể NAT/proxy/spoof, không là client identity đáng tin. |
+| Security registry | `keyId→clientId, keyStatus, audience` | Authoritative for credential ownership/policy given read consistency. |
+| Client/IAM directory | `principalId, enabled, ownerTenant` | Authoritative for client identity/grant metadata. |
+| CI/CD attestation | `workloadId, configGeneration` | Trusted if agent/build identity is verified. |
+| Partner owner approval | `nextExpectedUseAt`, contact | Business owner confirmation; does not replace runtime proof. |
+| Authenticated HMAC gateway event | `verifiedClientId, verifiedKeyId, audience` | Evidence of one request admission passing. |
+| Raw HTTP header | `claimedKeyId` | **Untrusted**, never proves a client is active. |
+| IP/User-Agent | Network observation | Subject to NAT/proxy/spoofing; not trusted client identity. |
 
-Khi bất đồng nguồn, không tự lấy dữ liệu “mới nhất” bất kể xuất xứ. Ví dụ một header `X-Client-Id=cli_admin` đến lúc 12:00 mới hơn bản ghi IAM 11:59, nhưng nó **không có quyền overwrite identity trusted**.
+When sources disagree, never blindly pick whichever timestamp is “newest” regardless of provenance. For instance, an `X-Client-Id=cli_admin` header at 12:00 is newer than an 11:59 IAM record, yet **has zero authority to overwrite trusted identity**.
 
-## 6. Quy trình kiểm kê từ đầu đến cuối
+## 6. End-to-end inventory process
 
-Một lần kiểm kê định kỳ có thể được chạy mỗi ngày/tuần theo mức rủi ro, đồng thời có event-driven reconciliation khi cấp, rotate hoặc revoke key.
+Run periodic inventories daily or weekly according to risk, alongside event-driven reconciliation whenever keys are issued, rotated, or revoked.
 
-### 6.1 Quy trình bảy bước
+### 6.1 Seven-step workflow
 
 ```mermaid
 flowchart TD
@@ -340,81 +340,81 @@ flowchart TD
     G --> H[Audit result and schedule next reconciliation]
 ```
 
-**Bước 1 — Chốt snapshot và phạm vi.**
+**Step 1 — Freeze snapshot and scope.**
 
-Xác định environment, audience, server time, read consistency, retention và watermark. Đặt `snapshotAt`, `usageCompleteThrough` và `sourceRevision` để so sánh dữ liệu không cùng độ trễ. Đừng kết luận “không sử dụng” nếu usage pipeline mới ingest dữ liệu đến hôm qua.
+Pin environment, audience, server time, read consistency, retention, and watermarks. Record `snapshotAt`, `usageCompleteThrough`, and `sourceRevision` so sources with different latencies are compared honestly. Never conclude “unused” if the usage pipeline has only ingested through yesterday.
 
-**Bước 2 — Liệt kê registered clients.**
+**Step 2 — Enumerate registered clients.**
 
-Lấy `clientId`, owner/principal/status/revision từ authoritative client directory. Không tự tạo client từ raw keyId lạ trong access logs.
+Pull `clientId`, owner/principal/status/revision from the authoritative client directory. Never auto-create clients from unknown raw `keyId`s in access logs.
 
-**Bước 3 — Join credentials.**
+**Step 3 — Join credentials.**
 
-Với từng client, liệt kê keys active, verify-only, staged, revoked, expiry và canonical/audience. Đánh dấu key ID trùng, material reuse, secretRef không tồn tại, revoked key vẫn có verified usage sau deadline, hoặc ACTIVE key của client DISABLED.
+For each client, list active, verify-only, staged, and revoked keys, expiries, and canonical/audience attributes. Flag duplicate key IDs, material reuse, missing `secretRef`, verified usage on revoked keys past deadline, or ACTIVE keys on DISABLED clients.
 
-**Bước 4 — Join expected workloads.**
+**Step 4 — Join expected workloads.**
 
-Lấy deployment/cron/serverless/partner/DR inventory, config generations/owners, ngày dự kiến chạy và trạng thái đã nhận secret. Các clients không có workload có thể là pending, dormant hoặc orphan — cần phân loại, không tự revoke.
+Pull deployment/cron/serverless/partner/DR inventories, config generations/owners, next expected run times, and secret-delivery status. Clients lacking workloads may be pending, dormant, or orphaned — classify them rather than auto-revoking.
 
-**Bước 5 — Join authenticated usage.**
+**Step 5 — Join authenticated usage.**
 
-Tổng hợp các events **đã qua HMAC, freshness, nonce, key/client status** theo `clientId, keyId, audience`. Tách `authzDenied`/business commit khỏi authn; phân biệt verified usage với unverified attempts. Chỉ nhóm theo key/owner sau verification.
+Aggregate events **that passed HMAC, freshness, nonce, and key/client status** by `clientId, keyId, audience`. Separate `authzDenied`/business commits from authn, and distinguish verified usage from unverified attempts. Group by key/owner only after verification.
 
-**Bước 6 — Reconcile.**
+**Step 6 — Reconcile.**
 
-Phát hiện chênh lệch có ý nghĩa, ví dụ workload khai v8 nhưng verified requests vẫn toàn v7, key revoked còn traffic, client không có owner, key không ai chịu trách nhiệm, hoặc dùng sai audience.
+Highlight meaningful discrepancies: e.g., workloads claim v8 while verified traffic remains all v7, revoked keys still show traffic, clients lack owners, keys have no accountable team, or wrong-audience usage appears.
 
-**Bước 7 — Owner review và hành động có kiểm soát.**
+**Step 7 — Owner review and controlled actions.**
 
-Gửi report có mức rủi ro, evidence, deadline và owner. Actions như revoke/delete/rotate/disable **phải đi qua control plane đã xác thực, authorization, audit và approval**; inventory job **không** được tự revoke trên một raw metric thiếu dữ liệu.
+Send reports with severity, evidence, deadlines, and owners. Actions like revoke/delete/rotate/disable **must go through an authenticated control plane with authorization, auditing, and approval**; an inventory job must **never** auto-revoke based on incomplete metrics.
 
-### 6.2 Inventory snapshot không được thay thế online verifier
+### 6.2 Inventory snapshots never replace the online verifier
 
-Một inventory report có thể chốt lúc 09:00, nhưng key bị revoke lúc 09:05. **Online HMAC verifier phải kiểm tra state hiện tại** theo revocation SLO; không lấy báo cáo 09:00 rồi chấp nhận request vì khi đó key còn ACTIVE.
+An inventory report might snapshot at 09:00 while a key is revoked at 09:05. The **online HMAC verifier must enforce live state** per the revocation SLO; never accept a request because the 09:00 report showed the key ACTIVE.
 
-Ngược lại, inventory có thể hợp thức hóa quy trình quản lý bằng các cảnh báo từ event streams và revision reconciliation. Hai mục đích khác nhau:
+Conversely, inventory validates governance processes through alerts from event streams and revision reconciliation. The two serve distinct goals:
 
 ```text
 Inventory = coverage, ownership, lifecycle oversight, evidence.
 Verifier  = security decision for THIS request NOW.
 ```
 
-## 7. Phân loại client và credential gap đúng ngữ nghĩa
+## 7. Classifying clients and credential gaps accurately
 
-### 7.1 Phân loại ở client-level
+### 7.1 Client-level classifications
 
-| Nhãn kiểm kê | Điều kiện (minh họa) | Hành động |
+| Inventory label | Condition (illustrative) | Action |
 | --- | --- | --- |
-| **REGISTERED_ACTIVE** | Client ENABLED, có owner, key hợp lệ và authenticated traffic trong expected window | Theo dõi rotation/attestation. |
-| **REGISTERED_DORMANT** | Client ENABLED, không traffic nhưng schedule/owner xác nhận tạm nghỉ | Không tự coi là orphan; lên review. |
-| **PENDING_ONBOARDING** | Client/key chưa ACTIVE, provisioning chưa hoàn tất | Không tạo credentials tùy tiện; theo dõi blockers. |
-| **UNOWNED_CLIENT** | Owner/contact không tồn tại hoặc không còn hợp lệ | Escalate, hạn chế management operations, xử lý deprovision theo policy. |
-| **DISABLED_WITH_ACTIVE_KEYS** | Client DISABLED nhưng credential rows ACTIVE | Key không được verify; sửa control-plane consistency. |
-| **UNEXPECTED_VERIFIED_USAGE** | Verified request có workload/region/version ngoài approved plan | Điều tra nguồn thực/possible key sharing; không tự gán sang workload. |
-| **MISSING_EXPECTED_USAGE** | Workload theo lịch phải gọi nhưng không có verified event ở window có đủ data | Kiểm tra pipeline/availability/config; chưa đủ để kết luận key không cần. |
-| **DECOMMISSION_PENDING** | Client không còn business owner/use case, keys vẫn tồn tại | Approval, revoke, cleanup, tombstone/audit. |
-| **REVOKED_BUT_OBSERVED** | Usage được ghi **sau** revocation admission cut-off | Incident: cache stale, bypass, event ordering hoặc data quality. |
+| **REGISTERED_ACTIVE** | Client ENABLED, has owner, valid key, and authenticated traffic in expected window | Track rotation/attestation. |
+| **REGISTERED_DORMANT** | Client ENABLED, no traffic yet schedule/owner confirms planned idle | Do not treat as orphan; schedule review. |
+| **PENDING_ONBOARDING** | Client/key not yet ACTIVE, provisioning incomplete | Never mint ad-hoc credentials; track blockers. |
+| **UNOWNED_CLIENT** | Owner/contact missing or invalid | Escalate, restrict management actions, deprovision per policy. |
+| **DISABLED_WITH_ACTIVE_KEYS** | Client DISABLED while credential rows stay ACTIVE | Keys must not verify; fix control-plane consistency. |
+| **UNEXPECTED_VERIFIED_USAGE** | Verified requests from unexpected workload/region/version outside plan | Investigate actual source / possible key sharing; never auto-assign to a workload. |
+| **MISSING_EXPECTED_USAGE** | Scheduled workload missed verified events in a complete window | Check pipeline/availability/config; insufficient alone to delete key. |
+| **DECOMMISSION_PENDING** | Client has no remaining business owner/use case, keys still exist | Approve, revoke, clean up, tombstone/audit. |
+| **REVOKED_BUT_OBSERVED** | Usage recorded **after** revocation admission cutoff | Incident: stale cache, bypass, event ordering, or data quality. |
 
-### 7.2 Phân loại credential-level
+### 7.2 Credential-level classifications
 
-| Credential finding | Ý nghĩa/rủi ro |
+| Credential finding | Meaning / risk |
 | --- | --- |
-| `KEY_EXPIRING_SOON` | `verifyUntil` gần, client rollout/new key chưa được xác nhận. |
-| `KEY_OVERDUE_ROTATION` | Raw signing secret giữ quá policy; tăng blast radius và thời gian tồn tại. |
-| `KEY_WITHOUT_CLIENT` | Vi phạm FK/integrity; không chọn fallback owner. |
-| `KEY_OUTSIDE_ALLOWED_AUDIENCE` | Credential nằm sai environment/service policy; chặn xác minh cross-env. |
-| `DUPLICATE_SECRET_MATERIAL` | Hai clients có thể impersonate nhau nếu cùng raw secret. |
-| `ORPHANED_SECRET_REF` | Secret store có material không được record nào dùng hoặc record trỏ secret thiếu. |
-| `VERIFY_ONLY_TOO_LONG` | Key cũ còn được chấp nhận quá grace/approved retirement. |
-| `CLIENT_DISABLED_BUT_KEY_ACTIVE` | DB status không tự đảm bảo key được deny; verifier phải xét client. |
-| `VERIFIED_OLD_KEY_AFTER_CUTOVER` | Có signer chưa nâng cấp, replay/in-flight hoặc unknown workload. |
-| `REGISTRY_USAGE_INCONSISTENCY` | Verified event cho key không tồn tại hoặc mapping owner bị thay. |
+| `KEY_EXPIRING_SOON` | `verifyUntil` approaching while client rollout/new key unconfirmed. |
+| `KEY_OVERDUE_ROTATION` | Raw signing secret retained past policy; expands blast radius and lifetime. |
+| `KEY_WITHOUT_CLIENT` | FK/integrity violation; never pick a fallback owner. |
+| `KEY_OUTSIDE_ALLOWED_AUDIENCE` | Credential violates environment/service policy; block cross-env verification. |
+| `DUPLICATE_SECRET_MATERIAL` | Two clients could impersonate each other if sharing raw secrets. |
+| `ORPHANED_SECRET_REF` | Secret store holds material unused by any record, or record points to missing secret. |
+| `VERIFY_ONLY_TOO_LONG` | Old key accepted beyond grace/approved retirement. |
+| `CLIENT_DISABLED_BUT_KEY_ACTIVE` | DB key status alone does not deny the key; verifier must enforce client status. |
+| `VERIFIED_OLD_KEY_AFTER_CUTOVER` | Un-upgraded signer, in-flight replay, or unknown workload. |
+| `REGISTRY_USAGE_INCONSISTENCY` | Verified event for nonexistent key or altered owner mapping. |
 
-Một finding được coi là **rủi ro cần điều tra**, không phải kết luận đã xảy ra breach. Ví dụ verified old key traffic có thể là queue in-flight hợp lệ trong grace; duplicate material là kết luận chỉ khi có bằng chứng ở provisioning/secret manager (không đọc secrets hàng loạt để so).
+A finding is a **risk to investigate**, not proof of a breach. For example, verified old-key traffic may be legitimate in-flight queues during grace; duplicate material is only concluded from provisioning/secret-manager evidence (never decrypt secrets in bulk just to compare them).
 
-### 7.3 Đừng dùng ngưỡng “không dùng 30 ngày” cho mọi workload
+### 7.3 Never apply a blanket “30 days unused” threshold to every workload
 
-Một số clients chạy 24/7, một số monthly batch, một số chỉ hoạt động trong disaster recovery. Các ngưỡng phải phụ thuộc **expectedSchedule** và business criticality.
+Some clients run 24/7, some in monthly batches, and some only for disaster recovery. Thresholds must depend on **`expectedSchedule`** and business criticality.
 
 ```text
 online API expected every 10 minutes
@@ -428,13 +428,13 @@ DR standby expected to stay idle
     but attestation/credential health test overdue -> investigate
 ```
 
-Một key không có verified traffic **không được** hiểu là “safe to delete”; secret có thể đang dùng trong một workload bị mất visibility hoặc sắp được kích hoạt. Cần owner attestation và retention policy trước decommission.
+A key with zero verified traffic **must not** be assumed “safe to delete”; the secret might belong to an unmonitored workload or one about to activate. Require owner attestation and retention policy before decommissioning.
 
-## 8. Key rotation theo từng client: inventory là điều kiện tiên quyết
+## 8. Per-client key rotation: inventory is a prerequisite
 
-Khi hệ thống có hàng nghìn clients, rotation không thể “đổi mọi keys cùng lúc” nếu partner releases/regions/workload cycles khác nhau. Inventory tạo **đối tượng rollout có trách nhiệm**.
+With thousands of clients, rotation cannot “swap every key at once” across varying partner releases, regions, and workload cycles. Inventory provides an **accountable rollout manifest**.
 
-### 8.1 Thứ tự rotation an toàn
+### 8.1 Safe rotation sequence
 
 ```text
 1. Verify client owner and approved audience.
@@ -450,30 +450,30 @@ Khi hệ thống có hàng nghìn clients, rotation không thể “đổi mọi
 11. Update inventory with evidence, audit and next rotation due.
 ```
 
-Một client có thể có **hai keys ACTIVE** trong khoảng overlap nếu policy server cho phép và client cohorts khác nhau đang ký bằng v7/v8. Nhưng mỗi request phải khai một `keyId` và server verify bằng **đúng một secret** theo metadata — không thử keys theo thứ tự khi signature mismatch.
+A client may have **two ACTIVE keys** during overlap if server policy permits and different client cohorts sign with v7 and v8. Yet each request declares one `keyId` and the server verifies with **exact single-secret metadata** — never trying keys sequentially on signature mismatch.
 
-### 8.2 Inventory giúp tránh decommission sai
+### 8.2 Inventory prevents destructive decommissions
 
-Giả sử dashboard nói 98% requests của client A dùng v8. Nhưng 2% còn lại đến từ cron worker chạy mỗi 48 giờ. Nếu vừa revoke v7, batch có thể dừng. Inventory cần biết:
+Suppose a dashboard reports 98% of client A's requests use v8. The remaining 2% come from a cron worker running every 48 hours. Revoking v7 prematurely breaks the batch job. Inventory needs to know:
 
-- `workloadId` nào còn phát hành v7;
-- ai có quyền cập nhật secret trên workload đó;
-- khi nào nó chạy lần tiếp theo;
-- config generation có được xác nhận từ kênh tin cậy không;
-- request nào đã HMAC-verified thật bằng v8;
-- có pending retries/in-flight requests ký v7 không.
+- Which `workloadId` still emits v7;
+- Who has permission to update secrets on that workload;
+- When it next runs;
+- Whether its config generation was attested over a trusted channel;
+- Which requests actually HMAC-verified with v8;
+- Whether any pending retries/in-flight requests were signed with v7.
 
-**Không lấy số phần trăm requests làm coverage về số workloads.** Một API nhiều lưu lượng có thể che khuất một batch cực kỳ quan trọng.
+**Never treat request percentage as workload coverage.** One high-QPS API can hide a critical low-volume batch job.
 
-### 8.3 Compromise làm thay đổi ưu tiên
+### 8.3 Compromise changes priorities
 
-Nếu S7 bị lộ, inventory giúp xác định **affected clients/workloads** và ai phải được cảnh báo. Tuy nhiên không giữ v7 ACTIVE/VERIFY_ONLY vô hạn để chờ một partner chưa nâng cấp: attacker biết S7 có thể tự ký timestamp/nonce mới, nên phải **emergency revoke** theo incident policy, thậm chí chấp nhận downtime.
+If S7 leaks, inventory identifies **affected clients/workloads** and whom to notify. Never keep v7 ACTIVE/VERIFY_ONLY indefinitely waiting on a slow partner: an attacker holding S7 can mint fresh timestamps/nonces, so you must **emergency revoke** per incident policy even at the cost of downtime.
 
-Nếu cùng secret S7 từng được cấp cho hai clients, cần coi cả hai bị ảnh hưởng; không chỉ đổi một key ID rồi tin rằng client còn lại an toàn.
+If the same secret S7 was ever issued to two clients, treat both as impacted; never swap just one key ID and assume the other client is safe.
 
-## 9. HMAC canonical contract cho ví dụ đa client: INVENTORY-V1
+## 9. Canonical HMAC contract for the multi-client example: INVENTORY-V1
 
-Để kiểm tra danh tính được ghi vào inventory **đến từ một request xác thực thật**, bài định nghĩa hợp đồng minh họa `HMAC-REQUEST/INVENTORY-V1`. Nó không phải chuẩn HTTP HMAC phổ quát; SDK và verifier cần dùng chính xác một byte contract và independent golden vectors.
+To verify that identities recorded in inventory **came from genuine authenticated requests**, this lesson defines an illustrative contract `HMAC-REQUEST/INVENTORY-V1`. It is not a universal HTTP HMAC standard; SDKs and verifiers must share an exact byte contract and independent golden vectors.
 
 ### 9.1 Wire request
 
@@ -490,28 +490,28 @@ X-HMAC-Signature: <base64-standard-padded-full-tag>
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-`1796083200` là timestamp fixture cho `2026-12-01T00:00:00Z`, không phải giá trị hợp lệ mặc định cho request ở thời điểm khác. `X-HMAC-Signature` là placeholder, không phải tag có thể verify; body được định nghĩa là **raw bytes UTF-8 của JSON trên, không có final LF**.
+`1796083200` is a fixture timestamp for `2026-12-01T00:00:00Z`, not valid at arbitrary other times. `X-HMAC-Signature` is a placeholder, not a verifiable tag; the body is defined as the **exact UTF-8 bytes of the JSON above, with no final LF**.
 
-### 9.2 Các quy tắc
+### 9.2 Contract rules
 
-| Thành phần | Quy tắc minh họa |
+| Component | Illustrative rule |
 | --- | --- |
-| Method | `POST` thực nhận, không method override. |
-| Raw target | Origin-form `/v1/tenants/t-42/payments?mode=instant`, không tự sort query/decode. |
-| Audience | `payments-api/prod` từ trusted service config/key metadata, không lấy Host tự khai. |
-| Content-Type | Một header chính xác `application/json`; reject duplicate. |
-| Idempotency-Key | Một header `[A-Za-z0-9._:-]{8,128}`, ổn định qua retry cùng business intent. |
-| Key ID | `[A-Za-z0-9._:-]{1,96}`, một signed selector; key ID **không** phải client ID. |
-| Timestamp | Unix epoch seconds canonical ASCII, signed. |
-| Nonce | 16 random bytes (128-bit) encode lowercase hex 32 chars, signed. |
-| Raw body | SHA-256(raw application body bytes) sau HTTP framing, trước transform; ví dụ cấm Content-Encoding. |
-| Canonical serialization | **12 dòng** UTF-8 nối LF `0x0A`, không final LF. |
-| Signature | Full 32-byte HmacSHA256 tag, Base64 standard padded 44 chars, strict decode. |
-| Replay scope | `(authenticatedClientId, audience, nonce)`, atomic shared store xuyên keys của client. |
-| Business idempotency | `(authenticatedClientId, audience, idempotencyKey)` + fingerprint method/target/content-type/body. |
-| Authentication evidence | Chỉ emit accepted event khi MAC, clock, nonce và key/client-current pass. |
+| Method | Actually received `POST`, no method override. |
+| Raw target | Origin-form `/v1/tenants/t-42/payments?mode=instant`, no auto-sorting queries or decoding. |
+| Audience | `payments-api/prod` from trusted service config/key metadata, never self-asserted Host. |
+| Content-Type | Single exact header `application/json`; reject duplicates. |
+| Idempotency-Key | Single header `[A-Za-z0-9._:-]{8,128}`, stable across retries of the same business intent. |
+| Key ID | `[A-Za-z0-9._:-]{1,96}`, a signed selector; key ID is **not** client ID. |
+| Timestamp | Canonical ASCII Unix epoch seconds, signed. |
+| Nonce | 16 random bytes (128-bit) as 32-char lowercase hex, signed. |
+| Raw body | SHA-256(raw application body bytes) post HTTP framing, pre-transform; example forbids `Content-Encoding`. |
+| Canonical serialization | **12** UTF-8 lines joined by LF `0x0A`, no final LF. |
+| Signature | Full 32-byte HmacSHA256 tag, 44-char padded standard Base64, strict decode. |
+| Replay scope | `(authenticatedClientId, audience, nonce)`, atomic shared store across the client's keys. |
+| Business idempotency | `(authenticatedClientId, audience, idempotencyKey)` + method/target/content-type/body fingerprint. |
+| Authentication evidence | Emit accepted event only after MAC, clock, nonce, and current key/client pass. |
 
-### 9.3 Canonical request chính xác 12 dòng
+### 9.3 Exact 12-line canonical request
 
 ```text
 HMAC-REQUEST/INVENTORY-V1
@@ -528,7 +528,7 @@ body-size:<actual-raw-body-byte-count>
 body-sha256:<sha256-lowercase-hex-of-raw-body>
 ```
 
-Hai placeholder `<...>` phải được thay bằng số byte và digest thật trước khi ký. **Không ký raw `X-HMAC-Signature`**, vì nó là kết quả HMAC và sẽ tạo phụ thuộc vòng.
+Both `<...>` placeholders must be replaced with the actual byte count and digest before signing. **Never sign raw `X-HMAC-Signature`**, as it is the HMAC output and creates a circular dependency.
 
 ```text
 client:
@@ -548,19 +548,19 @@ server:
     authorize actual action and resource
 ```
 
-Để inventory không nhiễm request giả, **event phải được tạo sau full authentication admission**, không tạo từ một request có keyId thật nhưng signature invalid. Nếu chính secret bị compromise, HMAC đúng không chứng minh người gọi là workload owner gốc; inventory event chứng minh **credential đã được sử dụng**, cần phối hợp điều tra nguồn mạng/device attestation.
+To keep forged requests out of inventory, **events must be emitted only after full authentication admission**, never from a request carrying a valid `keyId` with an invalid signature. If the secret itself is compromised, a valid HMAC does not prove the caller is the original workload owner; the inventory event proves **the credential was used** and must be correlated with network sources and device attestations.
 
-### 9.4 Không tự suy clientId từ key ID đã ký
+### 9.4 Never infer clientId from a signed key ID
 
-Một request ký `x-hmac-key-id:kid_m42_checkout_v8` chỉ chứng minh signer biết secret được registry map tới key này (nếu secret không lộ). Nó **không tự chứng minh** một claim `clientId=cli_admin` trên header là đúng. Inventory phải lấy `clientId` từ trusted metadata **sau khi xác thực**, không từ prefix key ID hoặc `X-Client-Id` tự khai.
+A request signing `x-hmac-key-id:kid_m42_checkout_v8` proves only that the signer knows the secret mapped to that key in the registry (assuming no compromise). It **does not prove** a header claim `clientId=cli_admin` is valid. Inventory must take `clientId` from trusted metadata **after authentication**, never from key ID prefixes or claimed `X-Client-Id`.
 
-Tương tự, cùng một key có thể được dùng để ký target tenant `t-99`; HMAC vẫn hợp lệ nhưng authorization phải từ chối nếu principal thuộc `t-42` không có quyền. Inventory có thể ghi **authentication pass / authorization denied** để hỗ trợ incident detection, nhưng không tăng “successful business operation” count.
+Similarly, the same key can sign a request targeting tenant `t-99`; the HMAC may be valid yet authorization must deny if the principal under `t-42` lacks permission. Inventory can record **authentication pass / authorization denied** for incident detection without incrementing “successful business operations”.
 
-## 10. Thiết kế schema lưu inventory với các ràng buộc dữ liệu
+## 10. Designing an inventory schema with data constraints
 
-Một registry đủ tin cậy cần biết các bản ghi đến từ **control plane được phân quyền**. Các bảng ví dụ PostgreSQL dưới đây mô tả quan hệ, không thay thế migration production, IAM policy, encryption-at-rest hay kiểm tra integration.
+A trustworthy registry must know its rows come from an **authorized control plane**. The PostgreSQL tables below express relationships and do not replace production migrations, IAM policies, encryption-at-rest, or integration testing.
 
-### 10.1 Registered clients và HMAC credentials
+### 10.1 Registered clients and HMAC credentials
 
 ```sql
 CREATE TABLE registered_clients (
@@ -615,17 +615,17 @@ CREATE INDEX idx_credentials_audience_status
     ON hmac_credentials (audience, key_status);
 ```
 
-**Bất biến ngoài SQL CHECK:**
+**Invariants beyond SQL CHECK:**
 
-- `key_id` phải **never-reused**, kể cả sau decommission; tombstones/audit là quan trọng.
-- `client_id` của một key, `algorithm`, `canonical_version`, `audience`, material identity và binding `secret_ref` phải được **ghim theo credential**; không cho update tùy ý để chuyển key sang client mới.
-- Có một `key_id` không chứng minh secret đã được provision cho đúng client. Management workflow phải có approval và delivery attestation.
-- `UNIQUE(secret_ref)` ngăn reuse cùng reference, nhưng **không phát hiện** hai provider references chứa cùng raw secret. Secret generation phải độc lập.
-- Foreign key giữ client tồn tại ở DB, nhưng nếu directory/IAM khác nguồn, phải có reconciliation và consistency policy.
-- `client_status=SUSPENDED` hoặc `DECOMMISSIONED` khiến verifier **không được** coi client là ENABLED, dù key row còn ACTIVE.
-- Một key `ACTIVE` vẫn hết hiệu lực tại `verify_until`; **EXPIRED** có thể là trạng thái derived từ server time.
+- `key_id` must be **never-reused**, even after decommission; tombstones and audit trails matter.
+- A key's `client_id`, `algorithm`, `canonical_version`, `audience`, material identity, and `secret_ref` binding must be **pinned per credential**; disallow arbitrary updates transferring a key to a new client.
+- Having a `key_id` row does not prove the secret was delivered to the right client. Provisioning workflows require approval and delivery attestation.
+- `UNIQUE(secret_ref)` blocks reusing the same reference, yet **cannot detect** two provider references holding the same raw secret. Secret generation must be independent.
+- Foreign keys keep clients existing in the DB, yet if the directory/IAM lives elsewhere, reconciliation and consistency policies are required.
+- `client_status=SUSPENDED` or `DECOMMISSIONED` means the verifier **must not** treat the client as ENABLED, even while the key row stays ACTIVE.
+- An `ACTIVE` key still expires at `verify_until`; **EXPIRED** can be a derived state from server time.
 
-### 10.2 Expected workloads/instances là bảng tách riêng
+### 10.2 Expected workloads/instances as a separate table
 
 ```sql
 CREATE TABLE expected_client_workloads (
@@ -653,13 +653,13 @@ CREATE INDEX idx_workload_client
     ON expected_client_workloads (client_id);
 ```
 
-**Cảnh báo về referential integrity:** FK `approved_primary_key` chỉ kiểm tra key ID **tồn tại**, chưa đảm bảo key đó **thuộc cùng client** hoặc đúng audience/environment. Trong production, dùng composite ownership constraint, FK composite tương ứng hoặc application transactional validation có audit.
+**Referential integrity warning:** the FK on `approved_primary_key` checks only that the key ID **exists**, not that it **belongs to the same client** or matches audience/environment. Production requires composite ownership constraints, matching composite FKs, or audited transactional application checks.
 
-Nếu có 200 pods cùng một workload, không cần lưu 200 raw secret copies để kiểm kê. Một inventory workload row có thể gắn deployment metadata và một aggregation về instances; instance-level health cần nguồn attestation riêng, retention và quyền truy cập phù hợp.
+If 200 pods share one workload, never store 200 copies of raw secrets to inventory them. One workload inventory row holds deployment metadata and an instance summary; instance-level health requires its own attestation source, retention, and access controls.
 
-### 10.3 Authenticated usage chỉ được nhập qua trusted verifier pipeline
+### 10.3 Authenticated usage must enter only via the trusted verifier pipeline
 
-Lưu **aggregated evidence**, không lưu raw `Authorization` hoặc body:
+Store **aggregated evidence**, never raw `Authorization` headers or bodies:
 
 ```sql
 CREATE TABLE hmac_verified_usage_hourly (
@@ -678,19 +678,19 @@ CREATE TABLE hmac_verified_usage_hourly (
 );
 ```
 
-Trong production:
+In production:
 
-- Chỉ **trusted HMAC verifier** emit `AuthenticationAdmitted` sau **MAC + freshness + nonce + current key/client** pass. Một raw HTTP gateway log chưa đủ.
-- Event cần có `eventId`/request correlation để consumer deduplicate. Nếu at-least-once delivery, không được cộng `verified_count` nhiều lần khi replay event.
-- `clientId`/`keyId` đến từ **trusted metadata đã verify**, không do client gửi và được gán lại tùy ý.
-- `ingress_region` cần integrity/provenance từ platform, không dùng header `X-Region` của client.
-- Event time được server xác định; phân biệt `eventAt`, `ingestedAt` và **watermark** để không coi thiếu telemetry là no traffic.
-- Không tự suy số workload instances từ `verified_count`: một credential có thể được nhiều pods/partner dùng.
-- Khi key/client bị disable sau admission, đã accepted event của quá khứ vẫn là lịch sử hợp lệ, **không** được dùng để hồi sinh status.
+- Only the **trusted HMAC verifier** emits `AuthenticationAdmitted` after **MAC + freshness + nonce + current key/client** pass. Raw HTTP gateway logs are insufficient.
+- Events need `eventId`/request correlation for consumer deduplication. Under at-least-once delivery, never double-count `verified_count` on replayed events.
+- `clientId`/`keyId` come from **verified trusted metadata**, never client-supplied and arbitrarily reassigned.
+- `ingress_region` requires platform provenance/integrity, never a client-sent `X-Region` header.
+- Event time is server-determined; distinguish `eventAt`, `ingestedAt`, and **watermark** so missing telemetry is never mistaken for zero traffic.
+- Never infer running workload instance count from `verified_count`: one credential may serve many pods or a partner.
+- When a key/client is disabled post-admission, past accepted events remain valid history and **must never** resurrect status.
 
-### 10.4 SQL truy vấn kiểm kê bằng metadata trusted
+### 10.4 SQL inventory queries using trusted metadata
 
-Một truy vấn liệt kê clients và số keys theo trạng thái:
+Query listing clients and key counts by status:
 
 ```sql
 SELECT
@@ -718,9 +718,9 @@ GROUP BY
 ORDER BY c.client_id;
 ```
 
-**Cẩn thận:** `active_key_records` đếm **persisted status**, không phải keys có thể verify *ngay bây giờ*. Eligibility còn xét `verify_not_before/verify_until`, client status, audience, current revision và secret availability. Báo cáo nên đặt tên field đúng semantics để không khiến operator xem count đó là số keys đang an toàn.
+**Caution:** `active_key_records` counts **persisted status**, not keys eligible to verify *right now*. Eligibility also checks `verify_not_before/verify_until`, client status, audience, current revision, and secret availability. Name report fields accurately so operators never confuse that count with active safe keys.
 
-Tìm keys sắp hết hạn trong 14 ngày (mốc ví dụ):
+Finding keys expiring within 14 days (example horizon):
 
 ```sql
 SELECT
@@ -740,26 +740,26 @@ WHERE k.key_status IN ('ACTIVE','VERIFY_ONLY')
 ORDER BY k.verify_until ASC, k.key_id ASC;
 ```
 
-Một query này **không được tự revoke key**. Nó tạo evidence để owner rollout/rotate. Time bounds phải dùng đồng hồ trusted và snapshot timestamp cụ thể để report reproducible; replica lag có thể làm finding lệch.
+This query **must never auto-revoke keys**. It feeds evidence to owners for rollouts/rotations. Time bounds must use a trusted clock and explicit snapshot timestamp for reproducibility; replica lag can skew findings.
 
-### 10.5 Không lưu secret trong inventory để “kiểm tra trùng”
+### 10.5 Never store secrets in inventory to “check for duplicates”
 
-Đừng tạo cột:
+Do not add a column like:
 
 ```sql
--- KHÔNG khuyến nghị:
+-- NOT recommended:
 ALTER TABLE hmac_credentials ADD COLUMN raw_secret_base64 TEXT;
 ```
 
-`Base64` chỉ encoding. Người có quyền SELECT hoặc export inventory sẽ có khả năng tạo HMAC cho clients. Trường `secret_ref` cần quyền đọc phù hợp và redaction trong exports; một managed secret store có thể giữ encrypted secret/wrapped DEK trong vùng bảo vệ riêng.
+`Base64` is merely encoding. Anyone with SELECT access or an inventory export could mint HMACs for clients. `secret_ref` requires tight read ACLs and redaction on exports; a managed secret store holds encrypted secrets or wrapped DEKs in a separate vault.
 
-Nếu cần phát hiện secret material reuse, việc kiểm soát tốt hơn là provisioning sinh key độc lập với CSPRNG, quản lý non-exportable key handles khi phù hợp và audit issuance policy. Không nên giải mã hàng loạt raw production secrets chỉ để lập một bảng so sánh.
+To prevent secret material reuse, rely on independent CSPRNG generation during provisioning, non-exportable key handles where appropriate, and issuance-policy audits. Never decrypt production secrets in bulk just to build a comparison table.
 
-## 11. Java 17+: mô hình hóa dữ liệu kiểm kê từ các nguồn đáng tin
+## 11. Java 17+: modeling inventory data from trusted sources
 
-Các class sau là **ví dụ Java 17 thuần**, không kết nối DB/Vault. Một production system có thể dùng records/entities/DTO khác, nhưng phải giữ **nguồn dữ liệu và độ tin cậy rõ ràng**.
+The following classes are **pure Java 17 examples** without DB/Vault connections. Production systems may use different records/entities/DTOs while preserving **explicit data sources and trust levels**.
 
-### 11.1 Types: `RegisteredClient`, `KeyRecord`, `Workload` và `VerifiedUsage`
+### 11.1 Types: `RegisteredClient`, `KeyRecord`, `Workload`, and `VerifiedUsage`
 
 ```java
 import java.time.Instant;
@@ -912,24 +912,24 @@ public final class ClientInventoryModelV1 {
 }
 ```
 
-**Không có raw secret bytes trong model.** `KeyRecord` cố ý không chứa `secretRef` trong reporting DTO vì báo cáo không cần gọi KMS. Online verifier phải giữ key/secretRef metadata ở service có quyền phù hợp, nhưng report consumer chỉ cần ID, audience, status/revision và hash/pseudonym khi policy yêu cầu.
+**No raw secret bytes appear in the model.** `KeyRecord` intentionally omits `secretRef` from the reporting DTO because reporting never calls KMS. The online verifier stores key/`secretRef` metadata in a properly permissioned service, while report consumers receive only IDs, audiences, status/revisions, and hashed/pseudonymized identifiers when policy requires.
 
-### 11.2 Vì sao `VerifiedUsage` không thể tạo tùy ý?
+### 11.2 Why `VerifiedUsage` cannot be instantiated arbitrarily
 
-Record là dữ liệu có thể new bằng Java constructor. Vì vậy type này **không tự xác thực provenance**. Production nên chỉ cho một trusted ingestion adapter **đã xác minh nguồn event** tạo/cấp phát usage evidence. Nếu một HTTP controller mở endpoint:
+Records can be constructed with `new` in Java, so the type **does not self-verify provenance**. Production should restrict constructing/emitting usage evidence to a trusted ingestion adapter **that verified the event source**. Exposing an unauthenticated endpoint:
 
 ```http
 POST /inventory/usage
 {"clientId":"cli_checkout_42","keyId":"kid_v8","count":1000000}
 ```
 
-rồi tăng dashboard mà không authentication/authorization, attacker có thể làm giả adoption và che giấu key cũ. Không nhận metrics do client tự báo như verified facts.
+that bumps dashboards without authn/authz allows attackers to fake adoption and hide old keys. Never treat client self-reported metrics as verified facts.
 
-**Phân biệt:** Một signed attestation/heartbeat của workload có thể làm bằng chứng cấu hình nó đã nhận, **không giống** verifier event cho một HTTP request thành công. Dùng đúng kiểu evidence, provenance và cách gắn nguồn.
+**Distinction:** A signed workload attestation/heartbeat evidences which config it received; it **is not the same** as a verifier event for a successful HTTP request. Track each evidence type, provenance, and attribution properly.
 
-## 12. Java 17+: đối chiếu inventory, tìm orphan/overdue mà không decrypt secret
+## 12. Java 17+: reconciling inventory and finding orphans/overdue keys without decrypting secrets
 
-Lớp `ClientInventoryReconcilerV1` minh họa một **báo cáo read-only**. Nó kiểm tra ownership, client status, key expiry, workload declaration và usage inconsistencies. Nó **không revoke credential**, **không sửa IAM** và **không quyết định quyền của HTTP request**.
+`ClientInventoryReconcilerV1` illustrates a **read-only report**. It checks ownership, client status, key expiry, workload declarations, and usage inconsistencies. It **never revokes credentials**, **never edits IAM**, and **never authorizes HTTP requests**.
 
 ### 12.1 `ClientInventoryReconcilerV1`
 
@@ -1160,27 +1160,27 @@ public final class ClientInventoryReconcilerV1 {
 }
 ```
 
-### 12.2 Tại sao report chỉ đưa ra finding, không gọi `revoke()`?
+### 12.2 Why does the report only emit findings rather than calling `revoke()`?
 
-Một key bị đánh dấu `NO_VERIFIED_USAGE_IN_WINDOW` có thể thuộc workload chạy vào cuối tháng. Nếu report tự revoke mà không hỏi owner, nó có thể gây **mất availability** trong lần chạy kế tiếp. Ngoài ra, usage pipeline có thể lag, mất event hoặc không bao phủ toàn bộ gateways.
+A key flagged `NO_VERIFIED_USAGE_IN_WINDOW` might belong to a monthly end-of-month workload. Auto-revoking without consulting the owner can cause **availability outages** on the next run. Furthermore, the usage pipeline may lag, drop events, or miss gateways.
 
-**Quy tắc:** Reconciler chỉ **read/analyze**; các hành động làm thay đổi security state phải qua **management plane đã xác thực, authorization, approval, audit, CAS revision và propagation SLO**.
+**Rule:** The reconciler only **reads and analyzes**; actions altering security state must flow through the **authenticated management plane with authorization, approval, auditing, CAS revisions, and propagation SLOs**.
 
-Các threshold (usage watermark 2h, key expiring 14d) là **ví dụ cấu hình** trong Java. Production nên externalize thành policy theo audience/client criticality, với review tests; không hardcode một ngưỡng cho batch monthly và API 24/7.
+Thresholds (2h usage watermark, 14d key expiry) are **Java configuration examples**. Production should externalize policies by audience and client criticality with review tests, never hardcoding one threshold for both monthly batches and 24/7 APIs.
 
-### 12.3 Những giới hạn cần nói rõ của code
+### 12.3 Explicit code limitations
 
-- `Map.putIfAbsent` phát hiện duplicate IDs **trong snapshot**, nhưng production phải có **database unique constraint** và allocation policy never-reused.
-- `OUT_OF_SCOPE_AUDIENCE` không tự là lỗi: nếu report đang xét prod mà registry có staging records, kết quả cần filter scope hoặc ghi INFO. Không tự revoke staging key.
-- `usage.lastAuthenticatedAt > usageCompleteThrough` có thể là ingestion semantics mismatch, clock skew hoặc corrupted event; report chỉ đánh dấu, không tuyên bố attack đã xảy ra.
-- `NO_VERIFIED_USAGE_IN_WINDOW` chỉ xét có hay không một event trong snapshot cung cấp; nó **không biết workload schedule**, nên không tự gán key `DORMANT`.
-- `client.ownerTeam().isBlank()` là heuristic tối thiểu, không kiểm tra team/contact còn tồn tại; production phải join owner directory và attestation.
-- Không dựa `authz denied count` để suy authentication fail; một request có thể **HMAC pass, replay pass nhưng authorization deny**.
-- Code không có method tạo authenticated principal. Đó là trách nhiệm **online verifier**, không thuộc inventory process.
-- Nếu snapshot bị thiếu một nguồn, không được tạo “bản báo cáo hoàn chỉnh” và đẩy tự động hóa destructive action.
-- `Report` không chứa raw shared secret, wrapped DEK, full Authorization header, signature hoặc HTTP body.
+- `Map.putIfAbsent` catches duplicate IDs **within the snapshot**, whereas production needs **database unique constraints** and a never-reuse allocation policy.
+- `OUT_OF_SCOPE_AUDIENCE` is not automatically a bug: if analyzing prod in a multi-audience registry holding staging rows, filter by scope or keep as INFO. Never auto-revoke staging keys.
+- `usage.lastAuthenticatedAt > usageCompleteThrough` may reflect ingestion semantics mismatch, clock skew, or a corrupt event; the report flags it without asserting an attack.
+- `NO_VERIFIED_USAGE_IN_WINDOW` checks only presence in the given snapshot; it **does not know workload schedules**, so it never labels a key `DORMANT`.
+- `client.ownerTeam().isBlank()` is a minimal heuristic and does not verify the team/contact still exists; production must join the owner directory and attestations.
+- Never treat `authz denied count` as authentication failures; a request can **pass HMAC and replay while failing authorization**.
+- The code has no method creating an authenticated principal; that belongs to the **online verifier**, not the inventory job.
+- When a snapshot misses a source, never publish a “complete report” or trigger automated destructive actions.
+- `Report` holds no raw shared secrets, wrapped DEKs, full Authorization headers, signatures, or HTTP bodies.
 
-### 12.4 Ví dụ tiêu thụ report an toàn
+### 12.4 Safe report consumption example
 
 ```java
 var report = ClientInventoryReconcilerV1.reconcile(
@@ -1188,8 +1188,8 @@ var report = ClientInventoryReconcilerV1.reconcile(
         "payments-api/prod");
 
 for (var finding : report.findings()) {
-    // Xuất mã finding, client/key IDs theo data access policy.
-    // Không ghi secretRef/secret bytes/full HTTP signature.
+    // Emit finding code and client/key IDs per data-access policy.
+    // Never write secretRef/secret bytes/full HTTP signatures.
     publishRedactedFinding(
             finding.code(),
             finding.severity(),
@@ -1201,13 +1201,13 @@ for (var finding : report.findings()) {
 // appears in a limited or delayed telemetry snapshot.
 ```
 
-`trustedSnapshot`/`publishRedactedFinding` là adapters khái niệm; JDK không cung cấp chúng. Reporting system cần phân quyền truy cập theo tenant/team, audit exports và ngăn một partner xem inventory/keys của partner khác.
+`trustedSnapshot`/`publishRedactedFinding` are conceptual adapters not provided by the JDK. Reporting systems need tenant/team RBAC, export audits, and isolation preventing partner A from viewing partner B's inventory/keys.
 
-## 13. Từ HTTP HMAC admission tới authenticated inventory event
+## 13. From HTTP HMAC admission to authenticated inventory events
 
-### 13.1 Bắt đầu ở ranh giới HTTP tin cậy
+### 13.1 Starting at the trusted HTTP boundary
 
-Nếu gateway là verifier:
+If the gateway acts as verifier:
 
 ```text
 Incoming request
@@ -1246,7 +1246,7 @@ Authorization actual action+resource
 Business/idempotency workflow
 ```
 
-Nếu HTTP stack gộp duplicate headers, tầng ingress phải phát hiện trước khi mất occurrences. Không lấy `X-Original-URI` do client tự cung cấp làm raw target; nếu gateway rewrite path trước backend verify, cần bảo toàn signed bytes với provenance đáng tin hoặc verify trước rewrite. HTTP/2 `:path`/`:authority` cũng cần interop tests.
+If an HTTP stack merges duplicate headers, ingress must catch them before occurrences are lost. Never take client-provided `X-Original-URI` as the raw target; if a gateway rewrites paths before backend verification, preserve signed bytes with trusted provenance or verify prior to rewriting. HTTP/2 `:path`/`:authority` also require interoperability tests.
 
 ### 13.2 Server pipeline pseudocode
 
@@ -1325,44 +1325,44 @@ businessIdempotency.executeOrReturnExisting(
         req.rawBodyBytes());
 ```
 
-**Lưu ý về audit delivery:** `enqueueAuthenticatedUsage` ở đây chỉ mô tả việc **tạo sự kiện từ ranh giới verifier đáng tin**, không phải giả định event bus không bao giờ mất dữ liệu. Nếu telemetry không phải điều kiện admission theo policy, outage có thể làm **inventory incomplete** nhưng **không được** làm verifier bỏ HMAC/nonce/authorization. Nếu compliance bắt buộc durable security audit trước accept, thiết kế transaction/outbox hoặc fail-closed riêng phải được nêu trong policy. Không lấy “inventory event queue đang lỗi” làm lý do tự động cấp quyền hoặc bỏ replay checks.
+**Audit delivery note:** `enqueueAuthenticatedUsage` illustrates **producing events from the trusted verifier boundary**, not an assumption that the event bus never loses messages. Where telemetry is not an admission gate per policy, an outage may leave **inventory incomplete** yet **must never** make the verifier skip HMAC/nonce/authorization. If compliance mandates durable security auditing before acceptance, document a transactional/outbox or fail-closed design in policy. Never use “the inventory event queue is down” as an excuse to auto-grant access or bypass replay checks.
 
-### 13.3 Khi nào cập nhật lastAuthenticatedAt?
+### 13.3 When should `lastAuthenticatedAt` be updated?
 
-Bảng:
+Table:
 
-| Mốc xử lý | Có nên cập nhật `lastAuthenticatedAt`? | Vì sao |
+| Processing stage | Should `lastAuthenticatedAt` update? | Why |
 | --- | --- | --- |
-| Header `keyId` được parse | **Không** | Chỉ là untrusted selector. |
-| Registry tìm thấy key record | **Không** | Attacker có thể biết một key ID thật. |
-| HMAC sai | **Không** | Không chứng minh possession của secret. |
-| HMAC pass nhưng timestamp quá cũ | **Không** theo định nghĩa admission trong bài | Request không được authenticated đầy đủ theo policy. |
-| HMAC pass nhưng nonce duplicate | **Không** cho một admission mới | Replay không được chấp nhận. |
-| HMAC + freshness + atomic nonce + key/client current PASS | **Có** | Authenticated request đã được admit. |
-| Authorization deny sau admission | **Có**, nhưng `authzDenied` tách riêng | Credential đã xác thực, quyền resource không đủ. |
-| Business commit fail sau admission | **Có** | Authn pass nhưng nghiệp vụ chưa commit. |
+| `keyId` header parsed | **No** | Untrusted selector only. |
+| Key record found in registry | **No** | An attacker may know a valid key ID. |
+| Bad HMAC | **No** | Fails to prove secret possession. |
+| HMAC passes yet timestamp too old | **No** per this lesson's admission definition | Request did not fully authenticate per policy. |
+| HMAC passes yet nonce duplicate | **No** for a new admission | Replays are rejected. |
+| HMAC + freshness + atomic nonce + current key/client PASS | **Yes** | Authenticated request admitted. |
+| Authorization denies post-admission | **Yes**, yet track `authzDenied` separately | Credential authenticated; resource permissions insufficient. |
+| Business commit fails post-admission | **Yes** | Authn passed even though business commit failed. |
 
-Tất cả phải dùng **server-side timestamps** và nguồn đầy đủ. Một attack khiến `keyId=known-client` xuất hiện hàng nghìn lần với MAC sai **không được** biến client đó thành “đang hoạt động liên tục” trong inventory.
+All updates must use **server-side timestamps** and verified sources. An attack firing thousands of bad-MAC requests with `keyId=known-client` **must never** make that client appear “continuously active” in inventory.
 
-### 13.4 Đừng suy workload identity chỉ từ HMAC key
+### 13.4 Never infer workload identity from the HMAC key alone
 
-Nếu 10 pods cùng giữ một raw HMAC secret của client `cli_checkout_42`, verifier chỉ chứng minh **một bên biết secret**; không thể xác định pod 03 hay pod 07 đã ký chỉ bằng HMAC tag.
+If 10 pods share a single raw HMAC secret for `cli_checkout_42`, the verifier proves only that **someone knowing the secret** signed; it cannot tell whether pod 03 or pod 07 signed from the HMAC tag alone.
 
-Để làm inventory instance-level cần bằng chứng bổ sung:
+Instance-level inventory requires additional evidence:
 
-- mTLS workload identity (nếu trust model thiết kế), service-mesh attestation;
-- runtime/deployment inventory được ký hoặc phân quyền;
-- platform metadata/provenance do ingress gán, không từ client header tùy ý;
-- separate keys per workload nếu yêu cầu cryptographic attribution ở mức workload;
-- hạn chế quyền xem endpoint/location/owner metadata.
+- mTLS workload identity (if in the trust model) or service-mesh attestation;
+- Signed or access-controlled runtime/deployment inventories;
+- Platform-assigned metadata/provenance from ingress, never arbitrary client headers;
+- Separate keys per workload if cryptographic per-workload attribution is required;
+- Restricted read access to endpoint/location/owner metadata.
 
-Không lấy `X-Instance-Id` do client gửi, IP NAT hoặc `User-Agent` làm cryptographic proof của một pod. Một verified HMAC event là evidence **key/client usage**, không mặc nhiên là **workload instance proof**.
+Never treat client-sent `X-Instance-Id`, NAT IPs, or `User-Agent` as cryptographic proof of a specific pod. A verified HMAC event evidences **key/client usage**, not automatically **workload instance proof**.
 
-## 14. Cô lập nhiều clients: authentication, replay, quota và authorization
+## 14. Multi-client isolation: authentication, replay, quotas, and authorization
 
-Một inventory chính xác giúp quan sát mọi client, nhưng **không** tự làm hệ thống multi-tenant an toàn. Online verifier phải giữ ranh giới giữa những credentials và quyền của từng client.
+An accurate inventory gives visibility across all clients, yet **does not** by itself make a multi-tenant system secure. The online verifier must maintain strict boundaries between each client's credentials and permissions.
 
-### 14.1 Một client đúng, một key đúng và một principal đúng
+### 14.1 One right client, one right key, and one right principal
 
 ```text
 Request keyId=kid_m42_checkout_v8
@@ -1375,59 +1375,59 @@ Request keyId=kid_m42_checkout_v8
   -> DENY unless principal has a valid grant
 ```
 
-Nếu client của `t-42` tự ký request truy cập `t-99`, chữ ký có thể **hợp lệ** vì nó sở hữu secret. **HMAC bảo vệ tính toàn vẹn request được ký, không chứng minh request được phép.** Inventory có thể giữ owner tenant để gắn trách nhiệm, nhưng không dùng `ownerTenantId` làm bypass authorization.
+If `t-42`'s client self-signs a request targeting `t-99`, the signature may be **valid** because it holds its secret. **HMAC protects the integrity of the signed request; it does not prove the request is authorized.** Inventory tracks `ownerTenantId` for accountability, never to bypass authorization.
 
-### 14.2 Replay scope theo client/principal, không theo user-controlled key
+### 14.2 Replay scope by client/principal, not user-controlled key
 
-Bài chọn:
+This lesson chooses:
 
 ```text
 replay domain = (authenticatedClientId, audience, nonce)
 ```
 
-Điều này có nghĩa:
+This means:
 
-- Cùng client `cli_checkout_42` rotate v7→v8 nhưng tái dùng nonce N sẽ bị chặn trong cùng namespace.
-- Hai clients độc lập của cùng tenant, dù ngẫu nhiên sinh cùng nonce, không chặn chéo nếu scope theo `clientId`.
-- Một key dùng sai audience sẽ bị từ chối trước khi xét nonce domain khác.
-- Raw `X-Client-Id` hoặc query `tenant` chưa được xác thực không thể thay đổi nonce namespace.
+- Rotating `cli_checkout_42` v7→v8 and reusing nonce N is blocked within the same namespace.
+- Two independent clients in the same tenant, even if they accidentally generate the same nonce, do not block each other when scoped by `clientId`.
+- A key presented to the wrong audience is rejected before touching another nonce domain.
+- Unverified `X-Client-Id` or query `tenant` cannot alter the nonce namespace.
 
-Khi key versions của một client có **nhiều principals** theo legacy migration, phải làm rõ replay identity policy và tránh namespace split. Nếu sử dụng `(principalId, audience, nonce)` thay vì `clientId`, ghi vào contract và test trên client aliases; không tự chọn theo prefix keyId.
+If key versions of one client map to **multiple principals** during a legacy migration, define replay identity policy explicitly and avoid namespace splits. If using `(principalId, audience, nonce)` instead of `clientId`, codify it in the contract and test across client aliases; never infer from keyId prefixes.
 
-### 14.3 Nonce TTL phải phủ freshness window
+### 14.3 Nonce TTL must cover the freshness window
 
-Ví dụ timestamp policy:
+Example timestamp policy:
 
 ```text
 serverNow - 300 <= signedEpochSeconds <= serverNow + 30
 ```
 
-Nếu sai số server clock tối đa ±5s và margin 20s, một lựa chọn bảo thủ minh họa:
+With max ±5s server clock drift and a 20s margin, one illustrative conservative choice:
 
 ```text
 nonceRetention >= 300 + 30 + 2*5 + 20 = 360 seconds
 ```
 
-Nonce store phải reserve bằng thao tác nguyên tử, ví dụ Redis `SET key 1 NX EX 360` trong cùng replay domain. Không dùng `GET` rồi `SET` riêng biệt; nếu Redis timeout/unknown outcome, **fail-closed**. Không reset nonce store khi rotation hay client inventory rescan. Hai regions có independent nonce stores sẽ có nguy cơ duplicate admission ngay cả khi inventory hiện “mỗi client chỉ một record”.
+The nonce store must reserve atomically—e.g., Redis `SET key 1 NX EX 360` within the same replay domain. Never split `GET` and `SET`; on Redis timeouts/unknown outcomes, **fail closed**. Never wipe the nonce store on rotation or client inventory rescans. Two regions with independent nonce stores risk duplicate admissions even when inventory shows “one record per client”.
 
-### 14.4 Rate limiting và quota không được nhầm credential với client
+### 14.4 Rate limiting and quotas must not confuse credential with client
 
-Một số quota cần scope khác nhau:
+Different quotas require different scopes:
 
-| Loại quota | Scope phù hợp | Lưu ý |
+| Quota type | Appropriate scope | Notes |
 | --- | --- | --- |
-| Chống flood trước authentication | Network edge/route/IP fingerprint có giới hạn và privacy policy | IP có NAT/proxy, không là principal chắc chắn. |
-| Failed HMAC lookups | Ingress/global bounded budget, validated key selector khi phù hợp | Attacker tự chọn keyId: tránh làm nạn nhân bị khóa chỉ vì bị khai keyId. |
-| Authenticated per-client requests | Verified `clientId + audience` | Rotation v7→v8 không reset client quota. |
-| Per-key operational load | Verified `keyId` | Dùng để phát hiện key old usage/compromise; không thay per-client quota. |
-| Resource-sensitive business quota | Principal + actual tenant/action/resource | Phải authorization và accounting riêng. |
-| Vault/KMS decrypt budget | Workload identity + key service policy | Chống DoS bằng hàng loạt request MAC sai. |
+| Pre-auth flood protection | Network edge/route/IP fingerprint with bounds and privacy policy | IPs sit behind NAT/proxies and are not reliable principals. |
+| Failed HMAC lookups | Ingress/global bounded budget, validated key selector where appropriate | Attackers pick keyIds: avoid locking out a victim just for having its keyId claimed. |
+| Authenticated per-client requests | Verified `clientId + audience` | Rotating v7→v8 never resets client quota. |
+| Per-key operational load | Verified `keyId` | Useful to spot old-key usage/compromise; never replaces per-client quotas. |
+| Resource-sensitive business quota | Principal + actual tenant/action/resource | Requires separate authorization and accounting. |
+| Vault/KMS decrypt budget | Workload identity + key service policy | Defends against DoS via floods of bad-MAC requests. |
 
-Nếu quota chỉ dựa `(keyId, requestsPerMinute)`, client có thể tăng throughput bằng cách rotate hoặc sở hữu nhiều keys; user business quota không nên tự tăng theo số credentials. Ngược lại, rate-limit dựa raw keyId chưa xác thực có thể bị attacker dùng để **khóa hoạt động của nạn nhân**. Cần phân biệt pre-auth abuse controls và post-auth verified client quota.
+If quotas key only on `(keyId, requestsPerMinute)`, a client can scale throughput simply by rotating or holding many keys; business quotas must not scale with credential count. Conversely, rate-limiting on raw unverified `keyId` lets attackers **lock out a victim**. Separate pre-auth abuse controls from post-auth verified client quotas.
 
-### 14.5 Idempotency không thay anti-replay và inventory không thay idempotency
+### 14.5 Idempotency does not replace anti-replay, and inventory does not replace idempotency
 
-Một payment intent có hai attempts:
+One payment intent with two attempts:
 
 ```text
 Attempt A:
@@ -1439,39 +1439,39 @@ Attempt B after client key rollout:
     Idempotency-Key=I, body=B (same business intent)
 ```
 
-HMAC và replay có thể PASS cả hai vì N7 ≠ N8. Server cần durable business idempotency theo:
+HMAC and replay can both PASS because N7 ≠ N8. The server needs durable business idempotency keyed by:
 
 ```text
 (authenticatedClientId, audience, Idempotency-Key)
 + fingerprint(method, rawTarget, contentType, rawBody)
 ```
 
-**Không** đưa `keyId` vào scope idempotency nếu muốn v7/v8 là cùng business intent. Nếu retry bị timeout sau commit, phải tìm lại committed outcome/reconcile thay vì tạo payment thứ hai. Inventory ghi số authenticated attempts; nó **không phải** sổ cái nghiệp vụ chứng minh số effects.
+**Do not** include `keyId` in idempotency scope when v7/v8 retries represent the same business intent. If a retry times out after commit, look up/reconcile the committed outcome rather than creating a second payment. Inventory counts authenticated attempts; it is **not** a business ledger proving effect counts.
 
-## 15. Vận hành: dashboard, owner attestation, rủi ro và incident response
+## 15. Operations: dashboards, owner attestation, risk, and incident response
 
-### 15.1 Dashboard nên trả lời câu hỏi nào?
+### 15.1 What questions should a dashboard answer?
 
-Một dashboard hữu ích có thể nhóm theo `clientId` đã đăng ký, `ownerTeam`, `audience` và **key status**:
+A useful dashboard groups by registered `clientId`, `ownerTeam`, `audience`, and **key status**:
 
-| Câu hỏi | Nguồn dữ liệu | Hành động |
+| Question | Data source | Action |
 | --- | --- | --- |
-| Có bao nhiêu registered clients ENABLED? | Trusted client directory | Kiểm tra owner/attestation. |
-| Client nào không có owner hợp lệ? | Owner directory + client inventory | Owner remediation, không tự gán người nhận. |
-| Bao nhiêu keys ACTIVE nhưng verifyUntil đã qua? | Credential metadata + server snapshot time | Sửa lifecycle/status/retire policy. |
-| Key cũ VERIFY_ONLY đã vượt grace? | Key status + rotation audit | Escalate/revoke theo approved security policy. |
-| Workload nào chưa nhận secret v8? | Authenticated config attestation + fleet inventory | Canary/cutover coordination. |
-| Client nào verified v7 sau cutover? | Trusted verified usage + cutover record | Phân biệt in-flight, batch, unauthorized unknown usage. |
-| Client nào không có traffic? | Verified usage + watermark + expected schedule | Owner review; không auto-disable. |
-| Credential prod có audience staging? | Trusted registry + service policy | Chặn cross-env misuse và sửa provisioning. |
-| Có usage sau revoke admission cut-off? | Security audit/key revisions + verified events | Incident response, kiểm tra cache/replicas. |
-| Gateway nào bị mất telemetry? | Heartbeat/watermark/ingestion health | Không kết luận no usage từ vùng thiếu dữ liệu. |
+| How many registered clients are ENABLED? | Trusted client directory | Review owner/attestation. |
+| Which clients lack a valid owner? | Owner directory + client inventory | Owner remediation; never auto-assign an arbitrary owner. |
+| How many keys are ACTIVE past `verifyUntil`? | Credential metadata + server snapshot time | Fix lifecycle/status/retirement policy. |
+| Are old VERIFY_ONLY keys past grace? | Key status + rotation audit | Escalate/revoke per approved security policy. |
+| Which workloads have not received secret v8? | Authenticated config attestation + fleet inventory | Canary/cutover coordination. |
+| Which clients verified v7 after cutover? | Trusted verified usage + cutover record | Distinguish in-flight, batch, or unauthorized unknown usage. |
+| Which clients have zero traffic? | Verified usage + watermark + expected schedule | Owner review; never auto-disable. |
+| Does a prod credential have staging audience? | Trusted registry + service policy | Block cross-env misuse and fix provisioning. |
+| Is there usage after revocation admission cutoff? | Security audit/key revisions + verified events | Incident response; inspect caches/replicas. |
+| Which gateways lost telemetry? | Heartbeat/watermark/ingestion health | Never conclude zero usage from blind spots. |
 
-Bảo vệ dashboard bằng **RBAC/ABAC theo tenant/team**; partner A không được xem danh sách keys, volumes, regions, contacts hoặc expiry của partner B. Key ID không phải password, nhưng metadata có thể nhạy cảm về hệ thống.
+Protect dashboards with **tenant/team RBAC/ABAC**; partner A must never view partner B's keys, volumes, regions, contacts, or expiries. Key IDs are not passwords, yet inventory metadata is operationally sensitive.
 
-### 15.2 Báo cáo inventory cần watermark và confidence
+### 15.2 Inventory reports require watermarks and confidence
 
-Ví dụ một report:
+Example report:
 
 ```text
 ReportId               = inv-payments-prod-2026-12-01
@@ -1493,21 +1493,21 @@ EXPIRING_KEYS_14D         = 11 (review)
 UNKNOWN_WORKLOAD_ROLLOUT = 5  (needs attestation)
 ```
 
-**Tất cả giá trị là dữ liệu giả định**, không phải thống kê của hệ thống thực. Report phải chỉ ra **phạm vi** (audience, time window, regions, nguồn dữ liệu) và **độ đầy đủ** của event ingestion; không tuyên bố 340/387 clients “đang hoạt động” nếu nhiều clients expected monthly jobs.
+**All figures are hypothetical**, not live system statistics. Reports must state **scope** (audience, time window, regions, sources) and **completeness** of event ingestion; never claim 340/387 clients are “currently active” if many clients run monthly jobs.
 
-### 15.3 Owner attestation định kỳ
+### 15.3 Periodic owner attestation
 
-Một vòng kiểm kê nên có ít nhất ba câu hỏi cho owner:
+An inventory cycle should ask each owner at least three questions:
 
-1. Client này còn business purpose chính đáng không? Ai chịu trách nhiệm và có đường liên hệ incident?
-2. Các credentials còn được cấp đúng audience, environment, privilege và expiry không? Có workload/partner nào không còn nằm trong inventory?
-3. Các workloads nào thực sự ký request, config revision hiện tại và kế hoạch rotation/retirement ra sao?
+1. Does this client still serve a valid business purpose? Who is accountable and reachable for incidents?
+2. Are credentials scoped to the right audience, environment, privileges, and expiry? Are any workloads/partners missing from inventory?
+3. Which workloads actually sign requests, what is the current config revision, and what is the rotation/retirement plan?
 
-Attestation cần actor/approval, date, evidence, exception deadline và audit event. Không tự giả định approval vì owner không trả lời; có thể escalations/tạm hạn chế theo policy. Trước khi revoke một client ít traffic cần xem criticality, next expected use, DR plans và replacement credential availability.
+Attestations need actor/approval, date, evidence, exception deadlines, and audit events. Never assume approval from silence; enforce escalations or temporary restrictions per policy. Before revoking a low-traffic client, review criticality, next expected use, DR plans, and replacement credential availability.
 
-### 15.4 Event-driven kiểm kê song song với periodic scan
+### 15.4 Event-driven inventory alongside periodic scans
 
-Các event đáng lưu:
+Valuable events to record:
 
 ```text
 ClientRegistered
@@ -1526,108 +1526,108 @@ AuthorizationDeniedAggregated
 CredentialMappingIntegrityAlert
 ```
 
-Management-plane events phải có `eventId`, actor, previous/new revision, trusted timestamp và causal correlation. **Không** nhét raw secret vào event payload. Các event có thể đến out of order và at least once; consumer cần dedup/idempotency và reconcile với authoritative snapshot, không overwrite `REVOKED` bằng `ACTIVE` vì message chậm.
+Management-plane events need `eventId`, actor, previous/new revision, trusted timestamp, and causal correlation. **Never** embed raw secrets in event payloads. Events may arrive out of order and at least once; consumers must deduplicate idempotently and reconcile against authoritative snapshots, never overwriting `REVOKED` with `ACTIVE` due to a delayed message.
 
-### 15.5 Incident response khi inventory phát hiện bất thường
+### 15.5 Incident response when inventory detects anomalies
 
-Giả sử báo cáo thấy key `kid_m42_checkout_v7` được HMAC-verified sau thời điểm revoke.
+Suppose a report shows `kid_m42_checkout_v7` HMAC-verified after revocation time.
 
-1. Đối chiếu source event, `eventAt`, `ingestedAt` và watermark; tránh false positive do event đến trễ nhưng **được admit trước** revoke.
-2. Kiểm tra authoritative key status/revision tại decision time, proxy/gateway, client status và region nào admit.
-3. Xác định replay store/clock/key cache có stale hoặc fail-open; nếu compromised secret, attacker có thể ký mới.
-4. Ngừng admission key đã revoke, invalidate caches, cô lập gateway không chứng minh revocation freshness.
-5. Điều tra business effects/authorization outcomes — **MAC pass** không bằng quyền hợp lệ, và HTTP 500 không chứng minh không có commit.
-6. Tìm workloads/owners còn S7; cấp **fresh S8 keyId mới** qua secure channel nếu cần; không tái dùng secret.
-7. Ghi incident timeline, trusted audit snapshots, revisions và event correlation, không export plaintext secret.
-8. Cập nhật reconciler rule, integration tests và owner attestation; kiểm tra các aliases/other keys cùng client.
+1. Check event source, `eventAt`, `ingestedAt`, and watermark; rule out false positives where a delayed event was **admitted before** revocation.
+2. Inspect authoritative key status/revision at decision time, proxy/gateway, client status, and which region admitted it.
+3. Check whether replay stores, clocks, or key caches were stale or failed open; if the secret leaked, the attacker can sign fresh requests.
+4. Halt admission for the revoked key, invalidate caches, and quarantine gateways unable to prove revocation freshness.
+5. Investigate business effects and authorization outcomes — a **MAC pass** never proves valid permissions, and an HTTP 500 never proves nothing committed.
+6. Locate workloads/owners still holding S7; deliver a **fresh S8 with a new keyId** over a secure channel if needed; never reuse secrets.
+7. Record the incident timeline, trusted audit snapshots, revisions, and event correlations without exporting plaintext secrets.
+8. Update reconciler rules, integration tests, and owner attestations; check aliases and sibling keys of the same client.
 
-**Không** dùng inventory finding để tự mở `VERIFY_ONLY` cho revoked key. Khi key đã lộ, không có grace “an toàn tuyệt đối”: attacker biết secret cũng có thể ký timestamp/nonce mới.
+**Never** use an inventory finding to automatically restore `VERIFY_ONLY` on a revoked key. Once a key leaks, there is no “completely safe” grace window: an attacker holding the secret can sign fresh timestamps and nonces.
 
-## 16. Ma trận kiểm thử kiểm kê multi-client
+## 16. Multi-client inventory test matrix
 
-Kiểm thử theo bốn lớp: **(a) metadata/ownership**, **(b) trusted event provenance**, **(c) reconciliation/rollout**, **(d) HTTP HMAC/replay/authorization**. Với mỗi case, cần kiểm tra **finding**, **trạng thái authenticated principal**, **nonce reservation**, **business side effect** và **audit** theo ngữ cảnh; không chỉ đếm hàng SQL.
+Test across four layers: **(a) metadata/ownership**, **(b) trusted event provenance**, **(c) reconciliation/rollout**, and **(d) HTTP HMAC/replay/authorization**. For each case, assert **findings**, **authenticated principal state**, **nonce reservation**, **business side effects**, and **audits** in context, not just SQL row counts.
 
-| Case | Tình huống | Kết quả kỳ vọng |
+| Case | Scenario | Expected result |
 | --- | --- | --- |
-| I01 | Hai clients có hai `clientId` unique nhưng cùng tenant. | Inventory đếm hai logical clients, không gộp theo tenant. |
-| I02 | Một client có key v7/v8 cùng lúc trong rotation. | Một client, hai credential records, unique key IDs. |
-| I03 | Một client có 30 pods cùng key. | Một client, một key, 30 instances theo deployment source. |
-| I04 | Hai keys có cùng keyId nhưng owners khác trong import. | Unique constraint/reconciler báo critical, không chấp nhận ambiguous identity. |
-| I05 | Key record không có client owner hợp lệ. | `KEY_WITHOUT_CLIENT` + integrity alert, không tự tạo implicit client. |
-| I06 | Client owner team rỗng hoặc contact không còn tồn tại. | Owner remediation/attestation, không tự cấp owner. |
-| I07 | Key ID đã revoked được cấp lại cho một client mới. | Never-reuse/tombstone policy ngăn identity confusion. |
-| I08 | Client A và B được cấp cùng raw secret S. | Provisioning test phát hiện impersonation risk, rotate/reissue. |
-| I09 | Client A gửi `X-HMAC-Key-Id` của B, MAC giả. | Không tạo authenticated usage cho B. |
-| I10 | Client B biết đúng secret nhưng gọi tenant của A trái quyền. | Authn pass, authz deny; inventory không coi business success. |
-| I11 | Request chỉ có key ID đúng nhưng timestamp sai. | Không tăng `lastAuthenticatedAt` admitted count. |
-| I12 | Request MAC đúng nhưng nonce đã reserve. | Reject replay; không ghi một admission mới. |
-| I13 | Request MAC đúng, timestamp/nonce/key current pass, authz deny. | Ghi authenticated usage + authzDenied riêng. |
-| I14 | Request HMAC pass nhưng client disabled sau recheck. | Không tạo authenticated principal/event accepted. |
-| I15 | Key ACTIVE nhưng verifyUntil đã qua. | Online reject; report finding INELIGIBLE. |
-| I16 | Key STAGED nhưng raw secret đã được provision. | Không verify, không xem credential là active usage. |
-| I17 | Key VERIFY_ONLY còn request in-flight hợp lệ trong grace. | Có thể admission theo policy; flag migration theo cutover evidence. |
-| I18 | Key REVOKED, client tự ký timestamp trước revokedAt. | Reject regardless timestamp. |
-| I19 | Verified usage event có keyId trùng nhưng clientId sai trusted binding. | CRITICAL mapping conflict, không tự sửa registry theo event. |
-| I20 | Event ingestion bị lặp do at-least-once delivery. | Dedup `eventId`, không tăng verified count hai lần. |
-| I21 | Event đến trễ với `eventAt` trước revoke nhưng `ingestedAt` sau revoke. | Phân biệt event time/processing time, tránh false post-revoke finding. |
-| I22 | Region B mất telemetry nhưng vẫn phục vụ request hợp lệ. | Usage watermark báo incomplete; không gắn nhãn dormant toàn region. |
-| I23 | UsageCompleteThrough sau snapshotAt. | Reject snapshot/watermark inconsistency. |
-| I24 | Attacker gửi triệu raw key IDs giả. | Không tạo clients, không thổi adoption metrics/labels. |
-| I25 | Partner gửi `X-Client-Id=cli_admin` nhưng HMAC key thuộc client khác. | Không dùng claim làm principal/owner, có policy reject. |
-| I26 | Duplicate `X-HMAC-Key-Id` headers khác case. | Ingress reject trước exact registry lookup. |
-| I27 | Key ID có Unicode confusable/CRLF/trailing whitespace. | Syntax reject, không normalize thành key hợp lệ khác. |
-| I28 | Client key staging thử authenticate ở production. | Audience metadata mismatch, không verified usage prod. |
-| I29 | Workload được cấu hình `approvedPrimaryKeyId` thuộc client khác. | WORKLOAD_WRONG_KEY_OWNER finding, không tự gán quyền. |
-| I30 | Workload `ACTIVE` nhưng không có client record. | WORKLOAD_WITHOUT_CLIENT finding, escalation. |
-| I31 | Workload monthly batch không có HTTP activity trong 20 ngày. | Không auto dormant/revoke; xét nextExpectedUseAt. |
-| I32 | DR standby chưa từng gửi production business traffic. | Vẫn giữ inventory/attestation, không suy orphan. |
-| I33 | API 24/7 không có verified traffic 4 giờ, telemetry complete. | Incident/availability finding theo workload schedule. |
-| I34 | HMAC verified v8 xuất hiện, nhưng client config attestation vẫn v7. | Investigate provenance/config drift; không auto overwrite. |
-| I35 | Config generation 128 stale đến sau 129. | Control plane không hạ primary key âm thầm. |
-| I36 | Client v8 canary chưa được server region B provision. | Readiness fail, pause rollout; không thử v7 thay v8. |
-| I37 | Client A verified v7 sau cutover, batch B chưa được cập nhật. | Flag old key cohort; không revoke mù nếu không compromised. |
-| I38 | v7 bị compromise trong overlap, partner còn offline. | Emergency revoke theo policy, ưu tiên security hơn grace. |
-| I39 | KMS KEK rewrap nhưng raw HMAC secret S7 vẫn lộ. | Không coi là signing key rotation; revoke/reissue. |
-| I40 | Client v7→v8 retry payment với same intent ID và body. | Authn attempts mới, business result dedup xuyên key versions. |
-| I41 | Idempotency store dùng `keyId` làm namespace. | Test phát hiện duplicate effect khi v7/v8, sửa domain. |
-| I42 | Client retry tạo nonce mới nhưng `Idempotency-Key` mới. | Test phát hiện business duplicate risk, không coi nonce là idempotency. |
-| I43 | Two clients cùng tenant có same nonce random. | Scope client+audience tách, không false replay nếu đúng policy. |
-| I44 | Cùng client v7 và v8 dùng cùng nonce. | Replay store chung reject duplicate xuyên key versions. |
-| I45 | Nonce store Redis timeout/unknown result. | Fail-closed, không tạo authenticated usage admission. |
-| I46 | Redis stores ở hai regions độc lập cùng reserve nonce. | Integration phát hiện double admission, yêu cầu consistency. |
-| I47 | Nonce TTL < freshness acceptance lifetime. | Test phát hiện replay gap trước rollout/revoke. |
-| I48 | Gateway decode `%2F` thành slash trước backend verifier. | Canonical mismatch/reject, không thử nhiều URI variants. |
-| I49 | Proxy gộp hai signed `Content-Type` headers. | Reject ambiguous framing/headers, không first/last-wins. |
-| I50 | Client JSON body reserialize sau HMAC signing. | Digest mismatch; authenticated usage không được ghi. |
-| I51 | HTTP/2 `:path` chuyển raw target sai ở ingress khác. | Integration test phát hiện byte mismatch; fix trust boundary. |
-| I52 | Gateway chấp nhận `X-Verified-Principal` từ Internet. | Strip/overwrite; không inject principal từ untrusted header. |
-| I53 | Usage event producer có quyền tạo client registry rows. | IAM test phát hiện quyền quá rộng; tách data/control planes. |
-| I54 | Báo cáo inventory export lộ raw secret/Base64 secret. | Security test/scan chặn; rotate nếu leak. |
-| I55 | Dashboard cho partner A xem keys/owners/usage của partner B. | RBAC/ABAC deny cross-tenant inventory disclosure. |
-| I56 | Untrusted key ID dùng làm metric label không giới hạn. | Cardinality DoS test; bucket/redact/rate-limit. |
-| I57 | `KeyRecord` missing key revision, cache vẫn ACTIVE sau revoke. | Integrity/revocation SLO finding, online fail-closed. |
-| I58 | Restore backup cũ làm REVOKED trở lại ACTIVE. | Reconcile authoritative revoke log trước traffic. |
-| I59 | Metadata owner chuyển client A→B nhưng A còn giữ secret. | Reject owner mutation; revoke/reissue material, audit. |
-| I60 | SecretRef trỏ missing Vault record. | Fail-closed online, inventory alerts; không dùng default key. |
-| I61 | KMS outage khiến reports không lấy client usage. | Không bypass online authentication; telemetry incompleteness ghi rõ. |
-| I62 | Client đã DECOMMISSIONED nhưng active key vẫn tồn tại. | Finding, lifecycle cleanup theo approval, online client status deny. |
-| I63 | Client còn enabled nhưng không có declared workload. | Owner review; không tự xóa chỉ từ thiếu row. |
-| I64 | Authenticated request ở region không thuộc expected deployment. | Investigate possible key copying/compromised workload; không chắc attacker. |
-| I65 | Raw IP/`User-Agent` được dùng xác định pod signer. | Test chặn unsupported attribution; cần workload attestation/per-workload keys. |
-| I66 | Reports combine registry 03:00 with usage watermark 02:00. | Đánh dấu window/incomplete, không báo no-usage như sự thật. |
-| I67 | `AUTHZ_DENIED` sau authn pass được tính là authn failure. | Metric contract test phân tách authentication vs authorization. |
-| I68 | Business HTTP 500 sau DB commit, client retry. | Inventory có authn event, idempotency/reconciliation riêng ngăn double effect. |
-| I69 | Reconciler auto-revoke clients “idle” khi nguồn telemetry down. | Test chặn destructive automation, yêu cầu approval. |
-| I70 | Golden vectors Java/Go/Node cho INVENTORY-V1 cùng test secret. | 12 canonical lines, body hash, full MAC, key owner nhất quán. |
-| I71 | Audit event revoked đến sau activated event dù phát trước. | Consumer dedup/order by revision, không hồi sinh key. |
-| I72 | Key material được chia sẻ giữa unrelated clients qua local backup. | Incident inventory khoanh vùng mọi owners và rotate. |
-| I73 | HMAC v8 đúng nhưng client disabled giữa body stream. | Verify-time recheck từ chối admission sau disable. |
-| I74 | Workload owner attestation nói đã xóa S7, DR image còn chứa S7. | Inventory cross-check artifacts, cleanup trước retirement. |
-| I75 | Client onboarding có key STAGED, không có verified usage. | Normal pending state, không gắn dormant hoặc orphan sai. |
+| I01 | Two clients with distinct `clientId`s under the same tenant. | Inventory counts two logical clients; never merges by tenant. |
+| I02 | One client holds v7/v8 keys simultaneously during rotation. | One client, two credential records, unique key IDs. |
+| I03 | One client runs 30 pods sharing a key. | One client, one key, 30 instances per deployment source. |
+| I04 | Two keys share the same keyId across different owners on import. | Unique constraint/reconciler flags CRITICAL; ambiguous identity rejected. |
+| I05 | Key record lacks a valid client owner. | `KEY_WITHOUT_CLIENT` + integrity alert; never invents an implicit client. |
+| I06 | Client owner team empty or contact no longer exists. | Owner remediation/attestation; never assigns an arbitrary owner. |
+| I07 | Revoked key ID reissued to a new client. | Never-reuse/tombstone policy prevents identity confusion. |
+| I08 | Clients A and B provisioned with the same raw secret S. | Provisioning check flags impersonation risk; rotate/reissue. |
+| I09 | Client A sends B's `X-HMAC-Key-Id` with forged MAC. | Zero authenticated usage recorded for B. |
+| I10 | Client B knows its valid secret yet calls A's tenant without grant. | Authn passes, authz denies; inventory never counts business success. |
+| I11 | Request has valid key ID yet bad timestamp. | Does not increment `lastAuthenticatedAt` admitted count. |
+| I12 | Request has valid MAC yet already-reserved nonce. | Rejects replay; never records a new admission. |
+| I13 | Valid MAC, timestamp/nonce/current key pass, authz denies. | Records authenticated usage + separate `authzDenied`. |
+| I14 | HMAC passes yet client disabled by re-check. | Never emits accepted authenticated principal/event. |
+| I15 | Key ACTIVE yet past `verifyUntil`. | Online rejects; report flags INELIGIBLE. |
+| I16 | Key STAGED even though raw secret was provisioned. | Does not verify; never counts credential as active usage. |
+| I17 | Key VERIFY_ONLY has valid in-flight request inside grace. | Admissible per policy; flags migration status per cutover evidence. |
+| I18 | Key REVOKED; client signs timestamp earlier than `revokedAt`. | Rejects regardless of timestamp. |
+| I19 | Verified usage event has keyId matching yet clientId violates trusted binding. | CRITICAL mapping conflict; never auto-mutates registry from event. |
+| I20 | Duplicate event ingested due to at-least-once delivery. | Deduplicates by `eventId`; never double-counts verified usage. |
+| I21 | Late event arrives with `eventAt` pre-revoke yet `ingestedAt` post-revoke. | Separates event time vs. processing time; avoids false post-revoke alert. |
+| I22 | Region B loses telemetry while still serving valid requests. | Usage watermark reports incomplete; never marks whole region dormant. |
+| I23 | `usageCompleteThrough` is after `snapshotAt`. | Rejects snapshot/watermark inconsistency. |
+| I24 | Attacker sends millions of fake raw key IDs. | Never creates clients, never inflates adoption metrics/labels. |
+| I25 | Partner sends `X-Client-Id=cli_admin` with HMAC key from another client. | Never uses claim as principal/owner; rejected per policy. |
+| I26 | Duplicate `X-HMAC-Key-Id` headers with differing case. | Ingress rejects before exact registry lookup. |
+| I27 | Key ID contains Unicode confusables/CRLF/trailing whitespace. | Syntax reject; never normalizes into another valid key. |
+| I28 | Staging client key attempts to authenticate in production. | Audience metadata mismatch; zero prod verified usage. |
+| I29 | Workload configured with `approvedPrimaryKeyId` belonging to another client. | `WORKLOAD_WRONG_KEY_OWNER` finding; never grants access. |
+| I30 | Workload `ACTIVE` yet missing client record. | `WORKLOAD_WITHOUT_CLIENT` finding; escalates. |
+| I31 | Monthly batch workload has zero HTTP activity for 20 days. | Never auto-marks dormant/revoked; checks `nextExpectedUseAt`. |
+| I32 | DR standby has never sent production business traffic. | Retained in inventory/attestation; never inferred as orphan. |
+| I33 | 24/7 API has zero verified traffic for 4 hours with complete telemetry. | Incident/availability finding per workload schedule. |
+| I34 | HMAC-verified v8 appears while client config attestation still reports v7. | Investigates provenance/config drift; never auto-overwrites. |
+| I35 | Stale config generation 128 arrives after 129. | Control plane never silently downgrades primary key. |
+| I36 | Canary client v8 not yet provisioned to server region B. | Readiness fails, pauses rollout; never tries v7 instead of v8. |
+| I37 | Client A verifies v7 after cutover; batch B un-upgraded. | Flags old-key cohort; never blindly revokes if uncompromised. |
+| I38 | v7 compromised during overlap while partner is offline. | Emergency revoke per policy; prioritizes security over grace. |
+| I39 | KMS KEK rewrapped while raw HMAC secret S7 leaked. | Not treated as signing-key rotation; revoke/reissue. |
+| I40 | Client v7→v8 retries payment with same intent ID and body. | New authn attempts; business result deduplicated across key versions. |
+| I41 | Idempotency store uses `keyId` as namespace. | Test catches duplicate effects across v7/v8; fix domain. |
+| I42 | Client retry generates fresh nonce AND new `Idempotency-Key`. | Test flags business duplicate risk; never treats nonce as idempotency. |
+| I43 | Two clients in same tenant collide on random nonce. | Client+audience scope isolates; no false replay if policy permits. |
+| I44 | Same client uses same nonce on v7 and v8. | Shared replay store rejects duplicate across key versions. |
+| I45 | Redis nonce store times out / unknown result. | Fails closed; never emits authenticated usage admission. |
+| I46 | Independent regional Redis stores both reserve same nonce. | Integration catches double admission; requires consistency. |
+| I47 | Nonce TTL < freshness acceptance lifetime. | Test catches replay gap prior to rollout/revocation. |
+| I48 | Gateway decodes `%2F` to slash before backend verifier. | Canonical mismatch/reject; never tries multiple URI variants. |
+| I49 | Proxy merges two signed `Content-Type` headers. | Rejects ambiguous framing/headers; no first/last-wins. |
+| I50 | Client re-serializes JSON body after HMAC signing. | Digest mismatch; authenticated usage never recorded. |
+| I51 | HTTP/2 `:path` translates raw target incorrectly on another ingress. | Integration test catches byte mismatch; fix trust boundary. |
+| I52 | Gateway accepts `X-Verified-Principal` from Internet. | Strip/overwrite; never inject principal from untrusted headers. |
+| I53 | Usage event producer holds permission to insert client registry rows. | IAM test flags over-privileged role; separate data/control planes. |
+| I54 | Inventory export leaks raw secret or Base64 secret. | Security test/scan blocks; rotate if leaked. |
+| I55 | Dashboard lets partner A see partner B's keys/owners/usage. | RBAC/ABAC denies cross-tenant inventory disclosure. |
+| I56 | Untrusted key ID used as unbounded metric label. | Cardinality DoS test; bucket/redact/rate-limit. |
+| I57 | `KeyRecord` missing key revision; cache stays ACTIVE post-revoke. | Integrity/revocation SLO finding; online fails closed. |
+| I58 | Restoring old backup turns REVOKED back into ACTIVE. | Reconcile authoritative revoke log before opening traffic. |
+| I59 | Metadata owner reassigned A→B while A still retains secret. | Reject owner mutation; revoke/reissue material and audit. |
+| I60 | `SecretRef` points to missing Vault record. | Fails closed online, alerts inventory; never uses default key. |
+| I61 | KMS outage stops reports from loading client usage. | Online authentication not bypassed; telemetry gap explicitly flagged. |
+| I62 | Client DECOMMISSIONED while active key still exists. | Finding flags approved lifecycle cleanup; online client status denies. |
+| I63 | Client enabled yet has no declared workload. | Owner review; never auto-delete solely from missing row. |
+| I64 | Authenticated request arrives from region outside expected deployment. | Investigate potential key copying/compromised workload; do not assume attacker. |
+| I65 | Raw IP/`User-Agent` used to identify signing pod. | Test blocks unsupported attribution; require workload attestation/per-workload keys. |
+| I66 | Report combines 03:00 registry with 02:00 usage watermark. | Flags window/incompleteness; never reports zero usage as fact. |
+| I67 | `AUTHZ_DENIED` post-authn counted as authn failure. | Metric contract test separates authentication vs. authorization. |
+| I68 | Business HTTP 500 after DB commit; client retries. | Inventory records authn event; separate idempotency/reconciliation prevents double effect. |
+| I69 | Reconciler auto-revokes “idle” clients when telemetry is down. | Test blocks destructive automation; requires approval. |
+| I70 | Golden vectors Java/Go/Node for INVENTORY-V1 with test secret. | 12 canonical lines, body hash, full MAC, and key owner match consistently. |
+| I71 | Revoked audit event arrives after activated event despite earlier emission. | Consumer deduplicates/orders by revision; never revives key. |
+| I72 | Key material shared between unrelated clients via local backup. | Incident inventory scopes all owners and rotates. |
+| I73 | Valid HMAC v8 yet client disabled mid-body stream. | Verify-time re-check denies admission after disable. |
+| I74 | Workload owner attests S7 deleted while DR image still holds S7. | Inventory cross-checks artifacts; clean up before retirement. |
+| I75 | Onboarding client has STAGED key with zero verified usage. | Normal pending state; never mislabeled dormant or orphan. |
 
-### 16.1 Golden vector phải chứng minh cả identity và request bytes
+### 16.1 Golden vectors must verify both identity and request bytes
 
-Một fixture hữu ích:
+A helpful fixture:
 
 ```text
 Registry:
@@ -1663,11 +1663,11 @@ Expected:
   authorizedResource = evaluated independently
 ```
 
-`exact_test_only...` là mô tả fixture, **không phải numeric vector đã tính**. Test suite thật phải lưu SHA-256/MAC/encoded signature cụ thể, tính **độc lập** với SDK/verifier đang test. Không dùng một hàm canonical builder chung cho client/server rồi coi khớp là chứng minh interoperability.
+`exact_test_only...` is a fixture description, **not a precomputed numeric vector**. A real test suite stores concrete SHA-256/MAC/encoded signatures computed **independently** of the SDK/verifier under test. Never share one canonical builder function across client and server and assume matching proves interoperability.
 
-### 16.2 Property-based và failure-injection tests
+### 16.2 Property-based and failure-injection tests
 
-Các tính chất quan trọng:
+Key properties:
 
 ```text
 For every unverified input:
@@ -1697,122 +1697,122 @@ For every v7/v8 retry of same intent:
     clientId + idempotencyKey remains same business domain.
 ```
 
-Để test timing/replay/rotation, dùng `Clock.fixed`, Redis thật hoặc test container tương đương, injected faults và multiple concurrent senders. Hãy kiểm tra **số business effects** cuối cùng, không chỉ response status.
+To test timing/replay/rotation, use `Clock.fixed`, a real Redis instance or equivalent test container, injected faults, and multiple concurrent senders. Assert final **business effect counts**, not just response statuses.
 
-## 17. Case study: hệ thống có 600 credentials nhưng không ai biết còn bao nhiêu clients
+## 17. Case study: a system has 600 credentials yet nobody knows how many clients remain
 
-Một công ty có API HMAC cho nhiều đối tác. Trong database tồn tại **600 key rows** và dashboard đang báo “600 active clients”. Tuy nhiên:
+A company runs a multi-partner HMAC API. The database holds **600 key rows**, and the dashboard reports “600 active clients”. However:
 
-- Một logical partner `cli_checkout_42` có ba key versions, trong đó v6 đã revoked, v7 VERIFY_ONLY và v8 ACTIVE.
-- Một batch service `cli_reconcile_42` chạy mỗi 45 ngày nhưng không xuất hiện request trong 30 ngày gần nhất.
-- Hai clients `cli_partner_10` và `cli_partner_11` được cấp cùng shared secret trong một lần onboarding cũ.
-- Một partner đã chấm dứt hợp đồng nhưng key của họ vẫn ACTIVE vì không có owner contact.
-- Gateway report `X-HMAC-Key-Id` **trước** khi verify; attacker gửi hàng chục nghìn requests giả dùng key ID của partner lớn.
-- Region B bị mất kết nối telemetry 6 giờ; report dựa trên event log và coi hàng trăm clients không còn traffic.
-- Client A có một DR standby còn giữ secret S7, nhưng rollout record chỉ liệt kê pods đang chạy.
-- Security admin revoke key v7, nhưng cache gateway B vẫn ACTIVE và nhận một request signed bằng S7.
-- Backend tin `X-Verified-Client` từ client Internet; một request signed hợp lệ cho tenant `t-42` được route sang tenant `t-99` mà không kiểm tra grant.
-- Retry qua key v7/v8 dùng `(keyId, idempotencyKey)` làm namespace và tạo payment intent trùng.
+- Logical partner `cli_checkout_42` has three key versions: v6 revoked, v7 VERIFY_ONLY, and v8 ACTIVE.
+- Batch service `cli_reconcile_42` runs every 45 days and had no requests in the past 30 days.
+- Clients `cli_partner_10` and `cli_partner_11` were issued the same shared secret during a legacy onboarding.
+- One partner terminated its contract yet its key stays ACTIVE because no owner contact exists.
+- The gateway logs `X-HMAC-Key-Id` **before** verification; an attacker sends tens of thousands of forged requests using a major partner's key ID.
+- Region B lost telemetry connectivity for 6 hours; event-log reports mark hundreds of clients as having zero traffic.
+- Client A still keeps secret S7 on a DR standby image, while rollout records list only running pods.
+- A security admin revoked key v7, yet gateway B's cache stayed ACTIVE and accepted a request signed with S7.
+- The backend trusts `X-Verified-Client` from Internet callers; a request validly signed for tenant `t-42` routes to tenant `t-99` without checking grants.
+- Retries across v7/v8 key rotation namespace idempotency by `(keyId, idempotencyKey)`, creating duplicate payment intents.
 
-### 17.1 Chẩn đoán chính xác số lượng
+### 17.1 Accurately diagnosing the counts
 
-**600 key rows không đồng nghĩa 600 clients.** Để trả lời số registered clients, phải `COUNT(DISTINCT registered_clients.client_id)` từ directory authoritative, sau đó xác định keys theo `client_id`. Để trả lời “đang hoạt động”, cần định nghĩa observation window và verified admission evidence với watermark/coverage đầy đủ.
+**600 key rows does not mean 600 clients.** To answer registered client count, run `COUNT(DISTINCT registered_clients.client_id)` against the authoritative directory, then map keys by `client_id`. To answer “currently active”, define an observation window and verified admission evidence with complete watermarks/coverage.
 
-Một key v6 REVOKED không được tính thành credential có thể verify; v7 VERIFY_ONLY chỉ cho grace có deadline; v8 ACTIVE có thể đã provision nhưng không có workload thực tế ký. Inventory phải phản ánh đúng từng trạng thái.
+A REVOKED v6 key does not count as a verifiable credential; VERIFY_ONLY v7 serves only a deadline-bounded grace window; ACTIVE v8 may be provisioned without any live workload signing yet. Inventory must represent each state accurately.
 
-### 17.2 Những sai lầm và cách sửa
+### 17.2 Mistakes and fixes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Đếm key IDs làm số clients | 1 client có nhiều key versions | Lấy số client từ registered directory; join credentials 1:N. |
-| Đếm raw keyId claims làm active clients | Attacker biết key IDs có thể tạo giả traffic | Chỉ dùng full HMAC-authenticated usage event. |
-| Không có traffic 30 ngày → revoke | Batch/DR expected schedule dài hơn | Owner attestation + schedule + telemetry watermark. |
-| Hai clients chia raw secret | Không phân biệt được cryptographic signer | Cấp secrets độc lập, revoke/reissue, kiểm tra provisioning. |
-| Key active nhưng owner mất | Không ai chịu trách nhiệm rotation/incident | Escalate/controlled decommission theo policy. |
-| Region B mất telemetry → báo không active | Thiếu dữ liệu không bằng không hoạt động | Health/watermark, report INCOMPLETE. |
-| Gateway vẫn cache ACTIVE sau revoke | Revocation SLO/consistency bị phá | Authoritative recheck, invalidation, fail-closed. |
-| Tin `X-Verified-Client` từ Internet | Identity spoofing | Strip/overwrite, protected context và backend authz. |
-| Owner tenant giống resource tenant → allow | Ownership không là grant | Authorization principal/action/actual resource. |
-| Idempotency scope chứa `keyId` | Retry xuyên rotation tạo hai intents | Scope theo authenticated client, audience và intent key. |
+| Counting key IDs as client count | 1 client holds multiple key versions | Count clients from registered directory; join credentials 1:N. |
+| Counting raw keyId claims as active clients | Attackers knowing key IDs can fake traffic | Use only full HMAC-authenticated usage events. |
+| Zero traffic in 30 days → revoke | Batch/DR expected schedules are longer | Owner attestation + schedule + telemetry watermark. |
+| Two clients share raw secret | Cannot distinguish cryptographic signer | Issue independent secrets, revoke/reissue, audit provisioning. |
+| Key active yet owner gone | Nobody accountable for rotation/incidents | Escalate/controlled decommission per policy. |
+| Region B lost telemetry → mark inactive | Missing data is not zero activity | Health/watermark checks; mark report INCOMPLETE. |
+| Gateway still caches ACTIVE post-revoke | Breaks revocation SLO/consistency | Authoritative re-check, invalidation, fail-closed. |
+| Trust `X-Verified-Client` from Internet | Identity spoofing | Strip/overwrite, protected context, and backend authz. |
+| Owner tenant == resource tenant → allow | Ownership is not a grant | Authorize principal/action/actual resource. |
+| Idempotency scope includes `keyId` | Cross-rotation retry creates two intents | Scope by authenticated client, audience, and intent key. |
 
-### 17.3 Kế hoạch khắc phục khả thi
+### 17.3 Actionable remediation plan
 
-**Giai đoạn 1 — Khoanh vùng và bảo toàn evidence:**
+**Phase 1 — Contain and preserve evidence:**
 
-1. Tạm ngừng destructive inventory automation và xác minh nguồn dữ liệu authoritative.
-2. Chốt snapshot/watermark theo region, xác định khoảng 6 giờ không có telemetry B.
-3. Bảo vệ client/key mappings, audit status changes và event IDs, **không xuất raw secrets**.
-4. Kiểm tra v7 cache-revocation gap và business effects, xử lý như security incident nếu accept sau cut-off.
-5. Khi phát hiện shared secret giữa clients, rotate/revoke affected keys và giới hạn traffic theo incident policy.
+1. Pause destructive inventory automation and verify authoritative data sources.
+2. Snapshot watermarks per region, explicitly marking the 6-hour telemetry gap in B.
+3. Preserve client/key mappings, status-change audits, and event IDs **without exporting raw secrets**.
+4. Audit the v7 cache-revocation gap and business effects, treating post-cutoff acceptances as a security incident.
+5. Where shared secrets across clients are discovered, rotate/revoke affected keys and restrict traffic per incident policy.
 
-**Giai đoạn 2 — Khôi phục data model và attribution:**
+**Phase 2 — Restore the data model and attribution:**
 
-1. Tạo/kiểm chứng client registry unique IDs, principal/ownerTenant/ownerTeam/contact.
-2. Khóa immutable keyId→clientId/secretRef/algorithm/version/audience; giữ historical tombstone.
-3. Inventory workloads bao gồm API, batch, DR, serverless, external partners; collect trusted attestation.
-4. Chỉ phát `AuthenticationAdmitted` sau HMAC/clock/nonce/key-client-current pass; dedup event IDs.
-5. Thiết kế watermark/ingress coverage và reporting RBAC theo owners.
+1. Build/validate unique client registry IDs, principal/ownerTenant/ownerTeam/contacts.
+2. Lock immutable `keyId→clientId/secretRef/algorithm/version/audience`; retain historical tombstones.
+3. Inventory workloads across APIs, batches, DR, serverless, and external partners; collect trusted attestations.
+4. Emit `AuthenticationAdmitted` only after HMAC/clock/nonce/key-client-current pass; deduplicate event IDs.
+5. Add watermarks/ingress coverage and owner-scoped reporting RBAC.
 
-**Giai đoạn 3 — Vận hành có kiểm soát:**
+**Phase 3 — Governed operations:**
 
-1. Review clients không owner, scheduled dormant, key VERIFY_ONLY quá hạn và audience mismatches.
-2. Dùng server-first canary rollout key mới cho từng client; không share secrets hoặc scan keys khi MAC sai.
-3. Test replay scope xuyên key versions và durable idempotency theo client ID.
-4. Gắn authorization theo actual resource sau HMAC; strip forged internal headers ở gateway.
-5. Chạy định kỳ reconciliation và owner attestation, audit findings/approvals/deadlines.
+1. Review unowned clients, scheduled dormant workloads, overdue VERIFY_ONLY keys, and audience mismatches.
+2. Roll out new keys server-first with per-client canaries; never share secrets or scan keys on MAC failure.
+3. Test replay scoping across key versions and durable idempotency by client ID.
+4. Enforce authorization on the actual resource after HMAC; strip forged internal headers at gateways.
+5. Run periodic reconciliation and owner attestations, auditing findings, approvals, and deadlines.
 
-### 17.4 Kết quả mong muốn
+### 17.4 Target outcome
 
-Sau khắc phục, tổ chức có thể phát biểu:
+After remediation, the organization can state:
 
 ```text
-"Trong audience payments-api/prod, tại snapshot S,
-có N registered logical clients được quản lý bởi owner xác định;
-mỗi client có key records đúng ownership/metadata;
-mọi instance/workload trọng yếu có deployment attestation
-hoặc exception được phê duyệt;
-usage đã verified đến watermark W từ tất cả ingress regions;
-những clients không có traffic được phân loại theo schedule,
-không suy 'orphan' chỉ từ log trống;
-keys revoked/expired không được chấp nhận; các findings
-đều có owner, severity, deadline và evidence."
+"Within audience payments-api/prod, as of snapshot S,
+there are N registered logical clients managed by identified owners;
+each client has key records with exact ownership/metadata;
+all critical instances/workloads hold deployment attestations
+or approved exceptions;
+usage is verified through watermark W across all ingress regions;
+clients without traffic are classified by schedule rather than
+inferred as 'orphans' from empty logs;
+revoked/expired keys are rejected; and every finding has an
+owner, severity, deadline, and evidence."
 ```
 
-Đó là một **kết luận kiểm kê có phạm vi và bằng chứng**, khác với “database có 600 keys, nên có 600 clients”.
+That is a **scoped, evidence-backed inventory conclusion**, unlike “the database has 600 keys, so there are 600 clients”.
 
-## 18. Bài tập thực hành và tổng kết
+## 18. Practice exercises and summary
 
-### Bài tập 1 — Phân loại một inventory
+### Exercise 1 — Classify an inventory
 
-Giả sử snapshot `2026-12-01T03:00:00Z`:
+Given snapshot `2026-12-01T03:00:00Z`:
 
 | Client | Key | Status | Workload | Verified usage | Owner |
 | --- | --- | --- | --- | --- | --- |
-| `cli_checkout_42` | v8 | ACTIVE | Online API mỗi phút | 2 phút trước | Có |
-| `cli_checkout_42` | v7 | VERIFY_ONLY | Không còn declared workload | 2 ngày trước | Có |
-| `cli_reconcile_42` | v3 | ACTIVE | Batch mỗi 45 ngày | 20 ngày trước | Có |
-| `cli_partner_99` | v2 | ACTIVE | External connector | Không có event 60 ngày | Không xác nhận |
-| `cli_dr_77` | v1 | ACTIVE | DR standby | Chưa có business usage | Có |
+| `cli_checkout_42` | v8 | ACTIVE | Online API every minute | 2 minutes ago | Yes |
+| `cli_checkout_42` | v7 | VERIFY_ONLY | No remaining declared workload | 2 days ago | Yes |
+| `cli_reconcile_42` | v3 | ACTIVE | Batch every 45 days | 20 days ago | Yes |
+| `cli_partner_99` | v2 | ACTIVE | External connector | No events for 60 days | Unconfirmed |
+| `cli_dr_77` | v1 | ACTIVE | DR standby | Zero business usage | Yes |
 
-Hãy trả lời:
+Answer:
 
-1. Có bao nhiêu **registered logical clients**, bao nhiêu **credential rows**?
-2. Có thể kết luận `cli_reconcile_42` inactive không?
-3. Client nào cần owner attestation gấp?
-4. Key v7 VERIFY_ONLY có cần revoke ngay không, hay phải xét deadline/in-flight/revocation policy?
-5. Bằng chứng nào cho thấy `cli_dr_77` vẫn là workload hợp lệ dù chưa có authenticated business request?
-6. Nếu event pipeline vùng A mất 3 giờ, report nào phải chuyển thành **INCOMPLETE**?
+1. How many **registered logical clients** and how many **credential rows** exist?
+2. Can `cli_reconcile_42` be concluded inactive?
+3. Which client urgently needs owner attestation?
+4. Must key v7 VERIFY_ONLY be revoked immediately, or should deadline/in-flight/revocation policy be checked?
+5. What evidence shows `cli_dr_77` remains a valid workload despite zero authenticated business requests?
+6. If region A's event pipeline drops for 3 hours, how must the report status change?
 
-**Gợi ý:** Có bốn registered clients trong bảng và năm credential rows. Không kết luận batch dormant chỉ từ 20 ngày không usage nếu schedule 45 ngày. Partner thiếu owner cần escalation. v7 retirement phải xét approved grace; DR standby cần attestation/health probe thích hợp.
+**Hint:** There are four registered clients and five credential rows in the table. Do not declare a 45-day batch dormant after 20 days without traffic. The unconfirmed partner needs escalation. v7 retirement checks approved grace; DR standby relies on attestation and appropriate health probes. Region A's gap requires marking the report **INCOMPLETE**.
 
-### Bài tập 2 — Viết bộ test cho reconciler
+### Exercise 2 — Write tests for the reconciler
 
-Dựng `ClientInventoryModelV1.InventorySnapshot` từ test fixtures với:
+Construct `ClientInventoryModelV1.InventorySnapshot` from test fixtures with:
 
 ```text
 clients:
-    C1 = ENABLED, owner valid
-    C2 = SUSPENDED, owner valid
+    C1 = ENABLED, valid owner
+    C2 = SUSPENDED, valid owner
     C3 = ENABLED, ownerTeam=""
 
 keys:
@@ -1829,7 +1829,7 @@ verifiedUsage:
     U2 -> C2, K1, audience=payments-api/prod  // MAPPING CONFLICT
 ```
 
-Mong đợi findings:
+Expected findings:
 
 ```text
 CLIENT_WITHOUT_OWNER (C3)
@@ -1840,11 +1840,11 @@ VERIFIED_USAGE_MAPPING_CONFLICT (C2/K1)
 NO_DECLARED_WORKLOAD (C3)
 ```
 
-Thử thêm một snapshot với `usageCompleteThrough` trễ 24 giờ. `NO_VERIFIED_USAGE_IN_WINDOW` không nên được coi kết luận hoạt động của client trong thời gian telemetry thiếu; cần `USAGE_PIPELINE_STALE` để báo “data incomplete”.
+Try another snapshot with `usageCompleteThrough` lagging 24 hours. `NO_VERIFIED_USAGE_IN_WINDOW` must not be used to conclude client activity during missing telemetry; `USAGE_PIPELINE_STALE` must indicate “data incomplete”.
 
-### Bài tập 3 — Xác định ranh giới security
+### Exercise 3 — Assert security boundaries
 
-Một HTTP request khai key ID của client A và `X-Client-Id` của client B. Hãy viết các assertions:
+An HTTP request claims client A's key ID and client B's `X-Client-Id`. Write assertions:
 
 ```text
 assert rawKeyIdClaim != authenticatedIdentity
@@ -1858,44 +1858,39 @@ assert AUTHORIZATION_DENIED => NO_BUSINESS_SIDE_EFFECT
 assert UNKNOWN_KEY_ID => NO_IMPLICIT_CLIENT_CREATED
 ```
 
-Hãy giải thích vì sao một event `HMAC_VALID_AND_REPLAY_OK` vẫn không cho biết **pod/thiết bị nào** đã ký nếu nhiều instances chia cùng raw secret.
+Explain why an `HMAC_VALID_AND_REPLAY_OK` event still does not identify **which specific pod/device** signed if multiple instances share one raw secret.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `COUNT(DISTINCT keyId)` không phải số registered clients?
-2. Client logical khác deployment instance và IAM principal thế nào?
-3. Vì sao owner tenant của client không tự là quyền trên resource tenant?
-4. Key ID chưa được verify có thể dùng để chứng minh client active không?
-5. Thế nào là trusted `AuthenticationAdmitted` event và nó nên xuất hiện ở bước nào?
-6. Vì sao raw `User-Agent`/IP không chứng minh pod signer?
-7. Tại sao client có nhiều keys khi key rotation nhưng một key không nên đổi owner?
-8. Hai clients dùng chung raw secret gây rủi ro gì cho inventory và attribution?
-9. Bạn sẽ tách key inventory, workload inventory và verified usage như thế nào?
-10. `UsageCompleteThrough` và `snapshotAt` giúp tránh kết luận sai gì?
-11. Khi event pipeline down, có được auto-revoke clients không có events không?
-12. Tại sao cron monthly hoặc DR standby cần expected schedule/attestation riêng?
-13. `keyStatus=ACTIVE` có nghĩa key chắc chắn đang được workload dùng không?
-14. Một key ACTIVE nhưng đã `verifyUntil` có được verify không?
-15. Khi client DISABLED nhưng key ACTIVE, verifier nên làm gì?
-16. Vì sao `secretRef` đến từ trusted registry chứ không từ HTTP selector?
-17. Trong INVENTORY-V1, những fields nào được ký vào canonical?
-18. Vì sao signature text không xuất hiện trong canonical?
-19. Vì sao không thử secrets của nhiều clients khi MAC mismatch?
-20. Vì sao nonce replay scope theo `(clientId,audience,nonce)` phù hợp khi rotate?
-21. Tại sao nonce TTL không được suy từ key metadata cache TTL?
-22. Idempotency scope nên chứa keyId hay clientId khi một client có v7/v8?
-23. Cách phân biệt authenticated usage, authorization denial và business commit?
-24. Owner attestation nên yêu cầu bằng chứng nào ngoài traffic log?
-25. Nêu một ví dụ metric label cardinality DoS nếu dùng raw key IDs.
-26. Những rủi ro gì khi cho partner A xem inventory của partner B?
-27. Vì sao event bus out-of-order có thể hồi sinh key revoked nếu consumer làm sai?
-28. Trong báo cáo kiểm kê, thông tin gì chứng minh đủ coverage trên mọi regions?
-29. Gateway rewrite `%2F` thành `/` gây vấn đề gì với HMAC raw target?
-30. Một finding `VERIFIED_USAGE_MAPPING_CONFLICT` cần xử lý ra sao mà không đổi mapping tự động?
+1. Why is `COUNT(DISTINCT keyId)` not the registered client count?
+2. How does a logical client differ from a deployment instance and an IAM principal?
+3. Why does a client's owner tenant not automatically grant permissions on a resource tenant?
+4. Can an unverified key ID prove a client is active?
+5. What is a trusted `AuthenticationAdmitted` event and at which step should it be emitted?
+6. Why do raw `User-Agent`/IP headers not prove which pod signed?
+7. Why does one client hold multiple keys during rotation while one key should never change owners?
+8. What inventory and attribution risks arise when two clients share a raw secret?
+9. How do you separate key inventory, workload inventory, and verified usage?
+10. What misinterpretations do `UsageCompleteThrough` and `snapshotAt` prevent?
+11. When an event pipeline goes down, may clients with zero events be auto-revoked?
+12. Why do monthly crons and DR standbys need separate expected schedules/attestations?
+13. Does `keyStatus=ACTIVE` guarantee a workload is actively using the key?
+14. May an ACTIVE key past `verifyUntil` verify requests?
+15. When a client is DISABLED while its key stays ACTIVE, what must the verifier do?
+16. Why does `secretRef` come from the trusted registry rather than an HTTP selector?
+17. In INVENTORY-V1, which fields are signed into the canonical request?
+18. Why does the signature text itself never appear in the canonical string?
+19. Why should you never try multiple clients' secrets on a MAC mismatch?
+20. Why is `(clientId,audience,nonce)` a sound replay scope across rotation?
+21. Why must nonce TTL never be derived from key metadata cache TTL?
+22. Should idempotency scope use `keyId` or `clientId` when one client has v7/v8?
+23. How do you distinguish authenticated usage, authorization denial, and business commit?
+24. What evidence should owner attestation require beyond traffic logs?
+25. Give an example of metric-label cardinality DoS using raw key IDs.
+26. What risks arise if partner A can view partner B's inventory?
+27. Why can an out-of-order event bus resurrect a revoked key if consumers are flawed?
+28. In an inventory report, what data proves full coverage across all regions?
+29. What bug does a gateway rewriting `%2F` to `/` cause for HMAC raw targets?
+30. How should a `VERIFIED_USAGE_MAPPING_CONFLICT` finding be handled without silently mutating mappings?
 
-**Ghi nhớ:** **Kiểm kê client** trong hệ thống **multi-client HMAC request authentication** phải quản lý **logical clients, trusted credential ownership, workloads, config generations và verified usage evidence** như những thực thể riêng. **Key ID trên HTTP chỉ là untrusted selector**, không thể dùng làm danh tính hay thống kê client active trước khi **full HMAC + freshness + nonce + current key/client** pass. Một inventory có giá trị phải có **owner, audience, trạng thái/expiry/revision, lịch workload, nguồn chứng cứ, snapshot/watermark/coverage và quy trình reconciliation có audit**. Nó hỗ trợ phát hiện keys orphan/stale/compromised, triển khai rotation theo cohort và thu hồi đúng người, nhưng **không thay online verifier, replay guard, idempotency hay authorization theo actual resource**. Khi dữ liệu thiếu, báo **INCOMPLETE**, không tự kết luận client đã chết; khi secret lộ hoặc key revoked, phải kiểm soát admission **fail-closed**, không vì availability mà dùng default key, thử fallback hoặc mở lại credential cũ.
-
-
-
-
-
+**Key takeaway:** **Client inventory** in a **multi-client HMAC request authentication** system must manage **logical clients, trusted credential ownership, workloads, config generations, and verified usage evidence** as separate entities. **A Key ID on HTTP is merely an untrusted selector**, usable neither as identity nor active-client telemetry before **full HMAC + freshness + nonce + current key/client** pass. A valuable inventory needs **owners, audiences, statuses/expiries/revisions, workload schedules, evidence provenance, snapshots/watermarks/coverage, and an audited reconciliation process**. It helps detect orphan/stale/compromised keys, coordinate cohort rollouts, and revoke the exact target, yet **never replaces the online verifier, replay guard, idempotency, or authorization on actual resources**. When telemetry is missing, report **INCOMPLETE** rather than declaring a client dead; when secrets leak or keys are revoked, keep admission **fail-closed**, never trading security for availability via default keys, fallback scanning, or reviving old credentials.

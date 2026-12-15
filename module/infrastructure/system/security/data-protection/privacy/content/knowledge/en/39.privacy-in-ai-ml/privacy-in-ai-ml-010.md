@@ -1,92 +1,92 @@
-# Đánh giá privacy trước khi triển khai AI
+# Assessing Privacy Before Deploying AI
 
-> **Chương:** Privacy trong Machine Learning và AI  
-> **Bối cảnh mô-đun:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Privacy in Machine Learning and AI  
+> **Module Context:** Protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparency notices, and data subject rights to Privacy by Design, sharing management, retention, deletion, and privacy impact assessments.
 
-## 1. Vì sao phải đánh giá privacy trước khi triển khai AI?
+## 1. Why Assess Privacy Before Deploying AI?
 
-Một mô hình AI có thể giúp phân loại yêu cầu hỗ trợ, gợi ý bài học hoặc tóm tắt tài liệu. Nhưng để tạo ra kết quả, hệ thống có thể xử lý dữ liệu từ nhiều nguồn: dữ liệu huấn luyện, dữ liệu tinh chỉnh, prompt của người dùng, lịch sử hội thoại, tài liệu RAG, embedding, log, dữ liệu đánh giá và phản hồi. Dữ liệu còn có thể đi qua API của nhà cung cấp mô hình, nền tảng giám sát hoặc dịch vụ lưu trữ bên ngoài.
+An AI model can help classify support tickets, recommend lessons, or summarize documents. Yet to generate results, the system may process data from many sources: training data, fine-tuning data, user prompts, conversation history, RAG documents, embeddings, logs, evaluation data, and feedback. Data may also flow through model provider APIs, monitoring platforms, or external storage services.
 
-Rủi ro privacy không chỉ phát sinh khi database bị đánh cắp. Dữ liệu cá nhân có thể bị ghi nhớ trong tham số mô hình; bị tái hiện qua câu trả lời; xuất hiện trong prompt log; được truy xuất nhầm từ kho RAG; lộ qua embedding hoặc dữ liệu đánh giá; hoặc được nhà cung cấp dùng lại ngoài mục đích dự kiến.
+Privacy risks do not arise solely when a database is stolen. Personal data can be memorized in model parameters; reproduced in answers; captured in prompt logs; wrongly retrieved from RAG stores; exposed via embeddings or evaluation sets; or reused by providers beyond intended purposes.
 
-**Đánh giá privacy trước khi triển khai AI** là quy trình nhận diện và kiểm soát các rủi ro đối với quyền và lợi ích của cá nhân trước khi mô hình hoặc tính năng AI được phát hành. Việc đánh giá phải xem xét toàn bộ chuỗi xử lý — từ thu thập và chuẩn bị dữ liệu đến huấn luyện, suy luận, lưu giữ, chia sẻ, giám sát và kết thúc sử dụng — chứ không chỉ kiểm tra model card hay độ chính xác của mô hình.
+**Assessing privacy before deploying AI** is the process of identifying and controlling risks to individuals' rights and interests prior to releasing a model or AI feature. The assessment must examine the entire processing chain—from collection and data preparation through training, inference, retention, sharing, monitoring, and retirement—rather than merely checking a model card or model accuracy.
 
-Ví dụ, một doanh nghiệp muốn dùng mô hình ngôn ngữ để tóm tắt ticket hỗ trợ. Ticket có thể chứa email, địa chỉ, số đơn hàng, thông tin sức khỏe hoặc nội dung do khách hàng tự nhập. Nếu toàn bộ ticket được gửi đến một API mô hình mà không có giới hạn trường, chính sách retention rõ ràng hoặc cơ chế ngăn dùng dữ liệu cho mục đích khác, tính năng có thể tạo ra rủi ro lớn dù câu trả lời tóm tắt chính xác.
+For instance, an enterprise wants to use a language model to summarize support tickets. Tickets can contain emails, addresses, order numbers, health information, or customer-entered free text. Sending entire tickets to a model API without field limits, clear retention policies, or mechanisms preventing secondary data use can create high risk even if summary answers are accurate.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Lập bản đồ dữ liệu cá nhân trong các giai đoạn phát triển và vận hành AI/ML.
-2. Xác định mục đích, cơ sở xử lý, tính cần thiết và tính tương xứng trước khi dùng dữ liệu cho AI.
-3. Nhận diện các nguy cơ privacy đặc thù như memorization, membership inference, model inversion, data extraction và rò rỉ qua RAG.
-4. Đánh giá ảnh hưởng của nhà cung cấp mô hình, embedding, logging, human review và dịch vụ phụ trợ.
-5. Chọn biện pháp giảm thiểu và kiểm thử phù hợp trước release.
-6. Thiết lập quyết định go/no-go, owner, bằng chứng, điều kiện giám sát và quy trình đánh giá lại.
+1. Map personal data across AI/ML development and operational stages.
+2. Determine purpose, legal basis, necessity, and proportionality before using data for AI.
+3. Identify AI-specific privacy risks such as memorization, membership inference, model inversion, data extraction, and RAG leakage.
+4. Assess impacts of model providers, embeddings, logging, human review, and supporting services.
+5. Select suitable mitigations and pre-release tests.
+6. Establish go/no-go decisions, owners, evidence, monitoring conditions, and re-assessment workflows.
 
-## 2. Đừng bắt đầu từ mô hình; hãy bắt đầu từ mục đích và dữ liệu
+## 2. Do Not Start from the Model; Start from Purpose and Data
 
-Một mô hình có kiến trúc phức tạp không tự động tạo ra rủi ro cao hơn mọi mô hình khác. Rủi ro phụ thuộc vào **mục đích, loại dữ liệu, chủ thể, quy mô, cách huấn luyện, khả năng truy xuất, người nhận và hậu quả đầu ra**. Một mô hình nhỏ vẫn có thể lưu giữ dữ liệu nhạy cảm; một hệ thống dùng mô hình nền lớn nhưng chỉ xử lý dữ liệu tổng hợp, giới hạn đầu vào và không lưu prompt có thể có hồ sơ rủi ro khác.
+A model with a complex architecture does not automatically pose higher risk than every other model. Risk depends on **purpose, data categories, data subjects, scale, training methods, retrieval capabilities, recipients, and output consequences**. A small model can still store sensitive data; a system using a large foundation model on aggregated data with strict input limits and zero prompt retention can carry a very different risk profile.
 
-### 2.1. Xác định mục đích cụ thể
+### 2.1. Defining Specific Purposes
 
-| Mục đích mơ hồ | Mục đích có thể đánh giá |
+| Vague Purpose | Assessable Purpose |
 | --- | --- |
-| “Dùng AI để cải thiện trải nghiệm” | “Tóm tắt ticket hỗ trợ để nhân viên hiểu vấn đề nhanh hơn.” |
-| “Cá nhân hóa người dùng” | “Đề xuất bài học tiếp theo dựa trên kết quả bài tập trong khóa học hiện tại.” |
-| “Huấn luyện mô hình tốt hơn” | “Tinh chỉnh bộ phân loại yêu cầu theo nhóm chủ đề từ tập dữ liệu đã được phê duyệt và giảm định danh.” |
-| “Phát hiện gian lận” | “Đánh dấu giao dịch có dấu hiệu bất thường để nhân viên kiểm tra, không tự động kết luận khách hàng gian lận.” |
-| “Lưu prompt để cải tiến” | Phải chỉ rõ loại prompt, mục đích đo lường, trường cần lưu, người truy cập và thời hạn; nếu chưa làm rõ thì chưa đủ để biện minh việc lưu. |
+| "Use AI to improve experience" | "Summarize support tickets so agents understand issues faster." |
+| "Personalize users" | "Recommend next lessons based on quiz results within the current course." |
+| "Train a better model" | "Fine-tune a topic classifier using an approved, identifier-reduced dataset." |
+| "Detect fraud" | "Flag anomalous transactions for staff review without automatically concluding customer fraud." |
+| "Log prompts for improvement" | Must specify prompt categories, measurement goal, logged fields, viewers, and retention; otherwise insufficient to justify storage. |
 
-Mỗi mục đích phải có giới hạn rõ. Dữ liệu được thu để cung cấp dịch vụ không tự động được dùng cho fine-tuning, đánh giá mô hình, marketing hay xây sản phẩm khác. Những mục đích này cần được đánh giá riêng về cơ sở xử lý, thông báo, lựa chọn và tính cần thiết.
+Every purpose must have clear boundaries. Data collected to deliver a service is not automatically cleared for fine-tuning, model evaluation, marketing, or building other products. Those purposes require separate assessment of processing basis, notices, choices, and necessity.
 
-### 2.2. Phân biệt các hoạt động xử lý AI
+### 2.2. Distinguishing AI Processing Activities
 
-| Hoạt động | Dữ liệu có thể xử lý | Câu hỏi privacy |
+| Activity | Data Potentially Processed | Privacy Questions |
 | --- | --- | --- |
-| **Huấn luyện (training)** | Tập dữ liệu lớn, nhãn, ảnh, văn bản, log | Nguồn và mục đích có phù hợp? Có dữ liệu nhạy cảm, trẻ em hoặc người thứ ba không? |
-| **Tinh chỉnh (fine-tuning)** | Ví dụ chuyên ngành, hội thoại, tài liệu và nhãn | Dữ liệu có thực sự cần để thay đổi hành vi mô hình? Có nguy cơ ghi nhớ không? |
-| **Đánh giá (evaluation)** | Prompt, câu trả lời chuẩn, hồ sơ test, dữ liệu người dùng giả lập | Bộ test có vô tình chứa dữ liệu thật? Có tái sử dụng output chứa PII không? |
-| **Suy luận (inference)** | Prompt, tệp đính kèm, lịch sử hội thoại, context | Dữ liệu nào được gửi đến model, lưu ở đâu và ai có thể xem? |
-| **RAG / truy xuất** | Tài liệu, chunk, embedding, metadata, quyền truy cập | Người dùng có thể truy xuất tài liệu không thuộc quyền của họ không? |
-| **Logging và observability** | Prompt/response, token, trace, lỗi, ID phiên | Có cần nội dung thô hay chỉ cần metadata và mã lỗi? |
-| **Human review** | Prompt, output, hồ sơ liên quan | Ai xem được, có cần xem dữ liệu định danh không, có lưu bản sao không? |
-| **Fine-grained feedback** | Đánh giá của người dùng, nhãn, sửa câu trả lời | Feedback có chứa dữ liệu nhạy cảm hoặc thông tin bên thứ ba không? |
-| **Lưu trữ và xóa** | Dữ liệu gốc, phiên bản mô hình, adapter, vector, backup | Khi dữ liệu phải xóa, những bản sao/phái sinh nào cần xử lý? |
+| **Training** | Large datasets, labels, images, text, logs | Are sources and purposes valid? Is sensitive, children's, or third-party data present? |
+| **Fine-tuning** | Domain examples, chats, documents, and labels | Is the data genuinely required to alter model behavior? Is there memorization risk? |
+| **Evaluation** | Prompts, reference answers, test profiles, synthetic user data | Could test sets inadvertently contain real data? Are PII outputs reused? |
+| **Inference** | Prompts, attachments, conversation history, context | What data is sent to the model, where is it stored, and who can read it? |
+| **RAG / retrieval** | Documents, chunks, embeddings, metadata, access rights | Can users retrieve documents outside their authorization? |
+| **Logging & observability** | Prompts/responses, tokens, traces, errors, session IDs | Is raw content needed, or only metadata and error codes? |
+| **Human review** | Prompts, outputs, related records | Who can view, must they see identifiers, are copies created? |
+| **Fine-grained feedback** | User ratings, labels, answer corrections | Does feedback contain sensitive info or third-party data? |
+| **Storage and deletion** | Source data, model versions, adapters, vectors, backups | When data must be deleted, which copies/derivatives require handling? |
 
-Một sản phẩm có thể dùng nhiều mô hình và dịch vụ trong cùng một phiên. Cần lập bản đồ cả luồng đồng bộ lẫn bất đồng bộ, kể cả queue, job tái xử lý, cache và công cụ giám sát.
+A single product may invoke multiple models and services within one session. Map both synchronous and asynchronous flows, including queues, reprocessing jobs, caches, and monitoring tools.
 
-## 3. Lập bản đồ dữ liệu và ranh giới tin cậy của hệ thống AI
+## 3. Mapping Data Flows and Trust Boundaries of an AI System
 
-### 3.1. Các lớp dữ liệu
+### 3.1. Data Layers
 
-| Lớp | Ví dụ | Nguy cơ privacy cần đánh giá |
+| Layer | Examples | Privacy Risks to Assess |
 | --- | --- | --- |
-| **Dữ liệu nguồn** | Ticket, tài liệu, ảnh, bản ghi âm, hồ sơ khách hàng | Thu thập quá mức, thiếu cơ sở xử lý, dữ liệu không chính xác hoặc có người thứ ba. |
-| **Dữ liệu đã làm sạch/biến đổi** | Văn bản chuẩn hóa, OCR, dữ liệu gắn nhãn | Làm sạch có thể bỏ sót định danh; nhãn mới có thể tạo suy luận nhạy cảm. |
-| **Dữ liệu huấn luyện/đánh giá** | Dataset, split train/validation/test, synthetic data | Rò rỉ giữa các tập, ghi nhớ, tái sử dụng ngoài mục đích, dữ liệu test thật. |
-| **Tham số mô hình** | Weights, adapters, checkpoints | Có thể chứa dấu vết ghi nhớ dữ liệu; khó xóa chọn lọc hoặc chứng minh không còn ảnh hưởng. |
-| **Embedding/vector** | Vector biểu diễn tài liệu hoặc câu hỏi | Có thể liên kết với nội dung nguồn hoặc cho phép suy luận; không mặc định là dữ liệu ẩn danh. |
-| **Prompt và context** | Câu hỏi, hội thoại, tài liệu truy xuất, system context | Có thể chứa PII/secret và bị lưu trong log, telemetry hoặc nhà cung cấp. |
-| **Output** | Tóm tắt, dự đoán, nhãn, đề xuất | Có thể tiết lộ dữ liệu đầu vào, tạo dữ liệu suy luận hoặc gán nhầm thông tin cho người. |
-| **Log và feedback** | Trace ID, token usage, câu trả lời bị đánh giá | Có nguy cơ tạo kho lưu nội dung cá nhân ngoài mục đích chính. |
-| **Backup và bản sao** | Snapshot, model registry, export, object storage | Dữ liệu vẫn tồn tại sau xóa ở nguồn hoặc được khôi phục ngoài ý muốn. |
+| **Source data** | Tickets, documents, images, audio recordings, customer records | Over-collection, lacking legal basis, inaccuracy, or third-party info. |
+| **Cleaned/transformed data** | Normalized text, OCR, labeled data | Cleaning may miss identifiers; new labels may create sensitive inferences. |
+| **Training/evaluation data** | Datasets, train/validation/test splits, synthetic data | Cross-split leakage, memorization, out-of-purpose reuse, real test data. |
+| **Model parameters** | Weights, adapters, checkpoints | May retain memorization traces; hard to selectively erase or prove zero influence. |
+| **Embeddings/vectors** | Numeric vectors of documents or queries | Linkable to source content or enabling inference; not anonymous by default. |
+| **Prompts and context** | Queries, conversations, retrieved docs, system context | May contain PII/secrets and get stored in logs, telemetry, or providers. |
+| **Outputs** | Summaries, predictions, labels, recommendations | May disclose input data, create inferred data, or misattribute info to people. |
+| **Logs and feedback** | Trace IDs, token usage, rated responses | Risk of building personal content archives outside primary purpose. |
+| **Backups and copies** | Snapshots, model registries, exports, object storage | Data persists past source deletion or gets unexpectedly restored. |
 
-### 3.2. Sơ đồ luồng dữ liệu mẫu
+### 3.2. Sample Data Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Người dùng / hệ thống nghiệp vụ] --> B[Ứng dụng AI]
-    B --> C[Kiểm tra mục đích và quyền]
-    C --> D[Giảm dữ liệu / loại trường không cần]
-    D --> E[Model API hoặc mô hình nội bộ]
+    A[Users / business systems] --> B[AI application]
+    B --> C[Check purpose and permissions]
+    C --> D[Minimize data / strip unneeded fields]
+    D --> E[Model API or internal model]
     E --> F[Output validation]
-    F --> G[Người dùng / nhân viên được phép]
+    F --> G[Authorized users / staff]
     D --> H[RAG / Vector store]
     H --> E
     B --> I[Prompt / telemetry logging]
-    I --> J[Kho log có retention]
-    K[Dataset được duyệt] --> L[Training / fine-tuning]
+    I --> J[Retention-governed log store]
+    K[Approved dataset] --> L[Training / fine-tuning]
     L --> M[Model registry / version]
     M --> E
     N[Privacy / security monitoring] -.-> C
@@ -94,387 +94,387 @@ flowchart TD
     N -.-> J
 ```
 
-Mỗi mũi tên cần có chủ sở hữu, mục đích, loại dữ liệu, bên nhận, vị trí lưu, retention và điều kiện truy cập. Sơ đồ phải thể hiện được **dữ liệu nào rời khỏi tổ chức**, dữ liệu nào nằm trong mô hình, và dịch vụ nào có thể giữ log hoặc bản sao.
+Every arrow needs an owner, purpose, data type, recipient, storage location, retention, and access conditions. Diagrams must clearly show **what data leaves the organization**, what sits inside models, and which services may keep logs or copies.
 
-### 3.3. Những câu hỏi bắt buộc về dữ liệu
+### 3.3. Mandatory Questions About Data
 
-- Nguồn dữ liệu có rõ ràng, được phép dùng cho mục đích AI cụ thể và có thể chứng minh không?
-- Có chứa dữ liệu cá nhân, dữ liệu nhạy cảm, trẻ em, bí mật nghề nghiệp hoặc dữ liệu người thứ ba không?
-- Có dữ liệu thu thập từ nguồn công khai nhưng ngữ cảnh sử dụng hoặc kỳ vọng của chủ thể không cho phép xử lý tùy ý không?
-- Có trường nào không cần cho mục đích, có thể bỏ, tổng hợp, giả danh hoặc xử lý cục bộ không?
-- Dữ liệu có chính xác, cập nhật, có chất lượng và không chứa các nhãn sai gây tác động đến cá nhân không?
-- Có thể tìm nguồn gốc và xác định dataset/version đã dùng cho một model checkpoint không?
-- Khi dữ liệu được sửa, rút lại lựa chọn hoặc yêu cầu xóa, có biết những mô hình, embedding, log và bản sao nào bị ảnh hưởng không?
+- Are data sources clear, permitted for the specific AI purpose, and demonstrable?
+- Does data contain personal data, sensitive data, children's data, trade secrets, or third-party data?
+- Is data collected from public sources whose context or subject expectations forbid arbitrary processing?
+- Are there fields unnecessary for purpose that can be dropped, aggregated, pseudonymized, or processed locally?
+- Is data accurate, current, high-quality, and free from erroneous labels harming individuals?
+- Can provenance and exact dataset/version used for a model checkpoint be traced?
+- When data is rectified, choices withdrawn, or deletion requested, can affected models, embeddings, logs, and copies be identified?
 
-**Dữ liệu có sẵn trên Internet không đồng nghĩa được tự do thu thập, huấn luyện hoặc tái sử dụng.** Cần xem nguồn, quyền, điều kiện sử dụng, loại dữ liệu, mục đích, kỳ vọng và quy định áp dụng.
+**Data being publicly available on the Internet does not mean free collection, training, or reuse.** Check origin, rights, terms of use, data types, purpose, expectations, and applicable regulations.
 
-## 4. Xác định cơ sở xử lý, minh bạch và tính cần thiết
+## 4. Establishing Processing Basis, Transparency, and Necessity
 
-AI không tạo ra một ngoại lệ chung cho các nguyên tắc bảo vệ dữ liệu. Trước khi triển khai phải xác định cơ sở xử lý phù hợp theo pháp luật áp dụng, mục đích cụ thể, đối tượng dữ liệu và các điều kiện bổ sung nếu xử lý dữ liệu nhạy cảm hoặc dữ liệu trẻ em.
+AI creates no blanket exemption from data protection principles. Before deployment, establish an appropriate processing basis under applicable law, specific purposes, data subjects, and heightened conditions if processing sensitive or children's data.
 
-### 4.1. Không đồng nhất các khái niệm
+### 4.1. Do Not Conflate Concepts
 
-| Câu hỏi | Nội dung cần trả lời |
+| Question | Required Answer |
 | --- | --- |
-| **Có được phép xử lý không?** | Cơ sở xử lý và điều kiện pháp lý nào áp dụng cho từng mục đích? |
-| **Có cần dữ liệu này không?** | Tính năng có đạt mục tiêu hợp lý bằng dữ liệu ít hơn hoặc không định danh không? |
-| **Dùng cho AI có phù hợp không?** | Mục đích AI có tương thích với mục đích ban đầu, thông báo và lựa chọn không? |
-| **Có tương xứng không?** | Lợi ích và mức can thiệp đến quyền, kỳ vọng và rủi ro cho con người được cân nhắc ra sao? |
-| **Người dùng biết gì?** | Họ được thông báo về AI, loại dữ liệu, bên nhận, mục đích, retention và quyền lựa chọn như thế nào? |
+| **Is processing permitted?** | Which legal basis and statutory conditions apply to each purpose? |
+| **Is this data needed?** | Can the feature reasonably achieve its goal with less or non-identifying data? |
+| **Is AI use compatible?** | Is the AI purpose compatible with original collection purpose, notices, and choices? |
+| **Is it proportionate?** | How are benefits weighed against interference with rights, expectations, and human risks? |
+| **What do users know?** | How are they informed of AI use, data categories, recipients, purposes, retention, and choices? |
 
-Sự đồng ý, khi là cơ sở phù hợp, phải gắn với mục đích và đáp ứng điều kiện áp dụng. Không nên dùng một nút “đồng ý sử dụng AI” bao trùm huấn luyện, quảng cáo, phân tích và chia sẻ nếu các mục đích này khác nhau.
+Consent, where appropriate as a basis, must tie to specific purposes and satisfy applicable standards. Avoid a single "I agree to AI" toggle bundling training, advertising, analytics, and sharing when those purposes differ.
 
-### 4.2. Kiểm tra tương thích mục đích
+### 4.2. Purpose Compatibility Test
 
-Ví dụ, người dùng tải biên nhận lên để được hoàn tiền. Việc dùng ảnh để trích xuất mã đơn và tổng tiền có thể liên quan trực tiếp đến yêu cầu đó. Nhưng dùng cùng ảnh để huấn luyện mô hình nhận dạng tài liệu tổng quát là hoạt động khác, cần đánh giá riêng về cơ sở, tính cần thiết, thông báo, retention và cách giảm dữ liệu.
+For example, a user uploads a receipt to obtain a refund. Using the image to extract order ID and total directly relates to that request. Yet using the same image to train a general document recognition model is a separate activity requiring independent review of basis, necessity, notice, retention, and data minimization.
 
-Trước khi tái sử dụng, xem xét:
+Before reuse, examine:
 
-- Mối liên hệ giữa mục đích ban đầu và mục đích AI mới.
-- Ngữ cảnh thu thập, kỳ vọng hợp lý của chủ thể.
-- Loại dữ liệu, đặc biệt dữ liệu nhạy cảm và trẻ em.
-- Hậu quả nếu dữ liệu bị sử dụng hoặc suy luận sai.
-- Biện pháp bảo vệ như giả danh, tổng hợp, giới hạn truy cập và xóa.
-- Cơ sở pháp lý và yêu cầu thông báo/đồng ý cụ thể.
+- Link between the original purpose and new AI purpose.
+- Context of collection and reasonable expectations of subjects.
+- Data types, especially sensitive and children's data.
+- Consequences if data is misused or misinferred.
+- Safeguards such as pseudonymization, aggregation, access limits, and deletion.
+- Legal basis and specific notice/consent obligations.
 
-### 4.3. Kiểm tra tính cần thiết ở cấp trường dữ liệu
+### 4.3. Field-Level Necessity Check
 
-| Nhu cầu AI | Dữ liệu có thể cần | Dữ liệu cần nghi vấn hoặc loại bỏ |
+| AI Need | Data Potentially Needed | Data to Question or Exclude |
 | --- | --- | --- |
-| Phân loại chủ đề ticket | Nội dung vấn đề đã được giảm định danh, nhóm chủ đề | Địa chỉ nhà, thông tin thẻ, mật khẩu, token phiên |
-| Gợi ý bài học | Kết quả bài tập trong khóa hiện tại | Vị trí GPS, danh bạ, lịch sử duyệt ngoài khóa |
-| Tóm tắt hợp đồng | Điều khoản liên quan và metadata cần thiết | Hồ sơ nhân viên không liên quan, tài liệu khách hàng khác |
-| Phát hiện giao dịch bất thường | Tín hiệu giao dịch phù hợp và có cơ sở | Toàn bộ lịch sử cá nhân không liên quan mục đích |
-| Hỗ trợ truy vấn tài liệu nội bộ bằng RAG | Nội dung tài liệu người dùng có quyền truy cập | Tài liệu khác tenant, tài liệu hết quyền, dữ liệu nhạy cảm ngoài nhiệm vụ |
+| Classify ticket topic | Identifier-reduced issue text, topic categories | Home address, card details, passwords, session tokens |
+| Recommend lessons | Exercise scores in current course | GPS location, contacts, browsing history outside course |
+| Summarize contracts | Relevant clauses and needed metadata | Unrelated employee records, other client documents |
+| Detect anomalous transactions | Justified relevant transaction signals | Full personal history unrelated to purpose |
+| RAG internal document Q&A | Contents of documents user is authorized to read | Other tenants' docs, revoked docs, out-of-task sensitive data |
 
-Không phải lúc nào cũng cần bỏ định danh hoàn toàn; có trường hợp nghiệp vụ cần xác định hồ sơ cụ thể. Khi đó phải chứng minh vì sao cần, giới hạn ai thấy, thời gian sử dụng và liệu mô hình cần nhận định danh hay chỉ ứng dụng bao ngoài cần giữ mối liên kết.
+Total de-identification is not always appropriate; some workflows must identify specific records. In those cases, justify why, restrict viewers, bound duration, and evaluate whether the model needs identifiers or only the wrapping application should hold the link.
 
-## 5. Các nguy cơ privacy đặc thù của AI/ML
+## 5. AI/ML-Specific Privacy Threats
 
-### 5.1. Memorization và tái hiện dữ liệu huấn luyện
+### 5.1. Memorization and Reproducing Training Data
 
-Mô hình có thể ghi nhớ một số ví dụ trong dữ liệu huấn luyện, đặc biệt khi dữ liệu lặp, hiếm, có cấu trúc dễ nhớ hoặc được huấn luyện nhiều lần. Prompt được thiết kế có chủ đích, truy vấn lặp hoặc kỹ thuật khai thác có thể khiến mô hình tái hiện nội dung như email, đoạn văn bản riêng tư hoặc thông tin nhận diện.
+Models can memorize examples from training data, especially repeated, rare, memorably structured, or heavily trained records. Intentional prompts, repeated queries, or exploitation techniques can cause models to reproduce emails, private passages, or identifying info.
 
-**Rủi ro:** một người dùng có thể nhận được dữ liệu của người khác dù không có quyền truy cập dataset nguồn.
+**Risk:** a user receives another person's data without having access to source datasets.
 
-**Đánh giá:** dùng bộ prompt kiểm thử giả lập các trường định danh; tìm kiếm chuỗi sentinel trong output; kiểm tra ví dụ hiếm có thể ghi nhớ; xem xét việc mô hình trả lại đoạn training data dài hoặc nguyên văn. Cần báo cáo xác suất, điều kiện tái hiện và giới hạn, không chỉ kết luận tuyệt đối “model không memorise”.
+**Assessment:** use synthetic prompt suites testing identifying fields; search outputs for sentinel strings; inspect rare memorable examples; verify whether models return verbatim or long training excerpts. Report probabilities, reproduction conditions, and limitations—never merely declare "the model does not memorize".
 
-### 5.2. Membership inference
+### 5.2. Membership Inference
 
-Membership inference là dạng tấn công nhằm suy đoán một bản ghi cụ thể có nằm trong tập huấn luyện hay không. Ngay cả khi mô hình không trả nguyên dữ liệu, việc xác nhận một người có trong tập dữ liệu bệnh nhân, nhân viên hoặc người dùng dịch vụ cũng có thể tiết lộ thông tin riêng tư.
+Membership inference attempts to deduce whether a specific record appeared in the training set. Even without returning raw data, confirming a person belonged to a patient, employee, or service-user dataset can expose private information.
 
-**Đánh giá:** thử nghiệm với dữ liệu kiểm thử được thiết kế phù hợp, so sánh hành vi model đối với bản ghi member/non-member; xem độ tự tin, chênh lệch output và điều kiện tấn công. Không nên đưa dữ liệu thật nhạy cảm vào dịch vụ bên ngoài chỉ để thử membership inference.
+**Assessment:** test using properly designed evaluation datasets comparing model behavior on member/non-member records; examine confidence, output differentials, and attack conditions. Never feed sensitive real records into external services merely to run membership inference tests.
 
-### 5.3. Model inversion và suy luận thuộc tính
+### 5.3. Model Inversion and Attribute Inference
 
-Model inversion hoặc các kỹ thuật suy luận có thể khai thác output để suy ra đặc điểm của dữ liệu đầu vào/huấn luyện. Một mô hình dự đoán sức khỏe, thu nhập hoặc thuộc tính riêng tư có thể tạo ra thông tin mới về cá nhân, kể cả khi thuộc tính đó chưa được nhập trực tiếp.
+Model inversion or inference attacks exploit outputs to deduce features of inputs or training data. A model predicting health, income, or private traits can generate new information about individuals even when those attributes were never directly input.
 
-**Đánh giá:** xác định thuộc tính nào mô hình có thể suy ra; mức tin cậy và sai số; ai có quyền xem; dự đoán có thể ảnh hưởng quyết định nào; có thực sự cần hiển thị ở mức cá nhân không.
+**Assessment:** identify which attributes the model can infer; confidence and error margins; who can view results; which decisions predictions influence; and whether individual-level display is genuinely needed.
 
-### 5.4. Data extraction và prompt abuse
+### 5.4. Data Extraction and Prompt Abuse
 
-Người dùng hoặc đối tượng tấn công có thể dùng prompt, prompt injection hoặc truy vấn lặp để yêu cầu hệ thống tiết lộ system prompt, nội dung context, dữ liệu từ tài liệu khác hoặc thông tin đã được mô hình nhìn thấy.
+Users or attackers may use prompts, prompt injections, or repeated queries to make systems reveal system prompts, context contents, other documents, or previously seen data.
 
-Đây vừa là vấn đề security vừa là privacy. Cần đánh giá việc mô hình có thể trả lại dữ liệu từ người dùng khác, secret, tài liệu nội bộ hoặc context không thuộc quyền của người đang hỏi.
+This is both a security and a privacy concern. Evaluate whether models can return other users' data, secrets, internal documents, or unauthorized context.
 
-### 5.5. Rò rỉ qua RAG, vector store và embedding
+### 5.5. Leakage via RAG, Vector Stores, and Embeddings
 
-RAG thường truy xuất tài liệu rồi đưa đoạn liên quan vào context của mô hình. Rủi ro gồm:
+RAG retrieves documents and injects relevant snippets into model context. Risks include:
 
-- Truy xuất chéo tenant hoặc chéo người dùng do metadata filter sai.
-- Tài liệu thay đổi quyền nhưng vector index chưa được cập nhật.
-- Nội dung nhạy cảm xuất hiện trong chunk, cache, query log hoặc tracing.
-- Embedding được chia sẻ rộng hơn quyền truy cập tài liệu gốc.
-- Prompt injection trong tài liệu khiến mô hình yêu cầu hoặc tiết lộ thông tin ngoài phạm vi.
-- Kết quả tổng hợp tiết lộ danh tính khi truy vấn nhóm nhỏ hoặc lọc quá chi tiết.
+- Cross-tenant or cross-user retrieval due to faulty metadata filters.
+- Document permissions changing while vector indexes stay stale.
+- Sensitive content appearing in chunks, caches, query logs, or traces.
+- Embeddings shared more broadly than source document permissions.
+- Prompt injections inside documents instructing models to fetch or disclose out-of-scope data.
+- Aggregate results exposing identities on small groups or overly granular filters.
 
-**Embedding không mặc định là ẩn danh.** Nó là biểu diễn có thể mang thông tin về nội dung nguồn; phải bảo vệ theo rủi ro, kiểm tra khả năng suy luận/liên kết và giới hạn người truy cập.
+**Embeddings are not anonymous by default.** They are representations carrying source information; protect them commensurate with risk, test inference/linkability, and restrict access.
 
-### 5.6. Rủi ro qua bên thứ ba và hệ sinh thái
+### 5.6. Third-Party and Ecosystem Risks
 
-Prompt hoặc tệp có thể được chuyển đến nhà cung cấp mô hình, dịch vụ OCR, vector database, content filter, observability, moderation hoặc human review. Mỗi nhà cung cấp có thể có chính sách lưu, xóa, dùng dữ liệu, khu vực xử lý và nhà thầu phụ khác nhau.
+Prompts or files may route to model providers, OCR services, vector databases, content filters, observability platforms, moderation, or human review. Each vendor may have distinct retention, deletion, data usage, processing regions, and subprocessors.
 
-Không được suy từ “API trả về thành công” rằng dữ liệu không bị lưu hoặc không được dùng tiếp. Cần kiểm tra hợp đồng, cấu hình, tài liệu kỹ thuật, quyền opt-out/zero-retention nếu có, phạm vi hỗ trợ xóa, log và bằng chứng nhà cung cấp phù hợp.
+Never deduce from "the API returned 200 OK" that data is neither stored nor reused. Check contracts, configurations, technical docs, opt-out/zero-retention settings if available, deletion support scope, logs, and suitable vendor evidence.
 
-## 6. Đánh giá dữ liệu huấn luyện và tinh chỉnh
+## 6. Assessing Training and Fine-Tuning Data
 
-Huấn luyện thường tạo ra tác động lâu dài hơn một lần suy luận vì dữ liệu có thể ảnh hưởng đến tham số mô hình. Việc xóa bản ghi ở database nguồn không tự động loại bỏ ảnh hưởng của nó khỏi checkpoint đã huấn luyện.
+Training generally creates longer-lasting impacts than single inference calls because data shapes model parameters. Deleting a source DB row does not automatically erase its influence from trained checkpoints.
 
-### 6.1. Dataset intake review
+### 6.1. Dataset Intake Review
 
-Trước khi đưa dữ liệu vào pipeline, hãy lập hồ sơ:
+Before admitting data into pipelines, document:
 
-| Thành phần | Câu hỏi |
+| Element | Questions |
 | --- | --- |
-| Nguồn | Dữ liệu đến từ người dùng, đối tác, nội bộ, dữ liệu công khai hay nhà cung cấp? |
-| Quyền sử dụng | Có điều kiện hoặc giới hạn nào về thu thập, huấn luyện, tái sử dụng, chuyển giao? |
-| Mục đích | Tập dữ liệu phục vụ task nào, có tương thích mục đích ban đầu không? |
-| Chủ thể | Có trẻ em, bệnh nhân, nhân viên hoặc người dễ bị tổn thương không? |
-| Loại dữ liệu | Có PII, dữ liệu nhạy cảm, secret, nội dung bên thứ ba hoặc tài liệu mật không? |
-| Chất lượng | Có chính xác, cập nhật, trùng lặp, lỗi nhãn, dữ liệu bịa hoặc poisoned data không? |
-| Giảm dữ liệu | Có thể lọc trường, giả danh, tổng hợp hoặc lấy mẫu không? |
-| Phạm vi | Dùng toàn bộ hay chỉ một phần, một giai đoạn hoặc nhóm mục tiêu? |
-| Retention | Giữ source, transformed data, split và artifact bao lâu? |
-| Quyền chủ thể | Có khả năng truy xuất, sửa, hạn chế, xóa và đánh giá tác động sau khi huấn luyện không? |
+| Source | User-submitted, partner, internal, public data, or vendor? |
+| Usage rights | What conditions or restrictions govern collection, training, reuse, and transfer? |
+| Purpose | Which task does the dataset serve; is it compatible with original purpose? |
+| Subjects | Are children, patients, employees, or vulnerable groups included? |
+| Data categories | Are PII, sensitive data, secrets, third-party content, or confidential docs present? |
+| Quality | Is data accurate, current, deduplicated, accurately labeled, free of fabricated or poisoned data? |
+| Minimization | Can fields be filtered, pseudonymized, aggregated, or sampled? |
+| Scope | Full data or only a subset, timeframe, or target group? |
+| Retention | How long are source, transformed data, splits, and artifacts kept? |
+| Subject rights | Can access, rectification, restriction, deletion, and post-training impact be handled? |
 
-### 6.2. Dữ liệu công khai không đồng nghĩa dữ liệu không có quyền riêng tư
+### 6.2. Public Data Does Not Mean Privacy-Free Data
 
-Một bài đăng công khai, hồ sơ công việc hoặc nội dung trên website vẫn có thể chứa dữ liệu cá nhân. Việc truy cập công khai không loại bỏ yêu cầu xem xét mục đích, cơ sở xử lý, tính cần thiết, kỳ vọng, quyền tác giả/quyền khác và quy định áp dụng. Thu thập quy mô lớn để huấn luyện mô hình có thể tạo ra rủi ro khác đáng kể so với việc một người đọc một trang.
+Public posts, professional profiles, or website text can still contain personal data. Public accessibility removes neither requirements for purpose, legal basis, necessity, expectations, copyright/other rights, nor applicable regulations. Bulk collection for model training can create vastly greater risk than a person reading one page.
 
-### 6.3. Giảm dữ liệu trước khi training
+### 6.3. Pre-Training Data Minimization
 
-- Lọc PII và secret bằng kết hợp regex, NER, quy tắc theo domain và review mẫu; không dựa vào một detector duy nhất.
-- Loại bỏ bản ghi trùng, dữ liệu không liên quan, trường tự do không cần thiết và file ngoài phạm vi.
-- Giảm chi tiết hoặc pseudonymize khi mục đích không cần định danh trực tiếp.
-- Tách bảng ánh xạ và khóa; quản lý quyền truy cập độc lập.
-- Hạn chế số ví dụ lặp có thể làm mô hình ghi nhớ.
-- Dùng dữ liệu tổng hợp hoặc dữ liệu đã được cấp phép phù hợp khi có thể; vẫn đánh giá nguy cơ rò rỉ hoặc sao chép từ dữ liệu nguồn.
-- Giữ lineage để biết một checkpoint đã dùng dataset, revision và pipeline nào.
+- Filter PII and secrets using a combination of regex, NER, domain rules, and sample reviews; never rely on one detector alone.
+- Strip duplicates, irrelevant records, unneeded free text, and out-of-scope files.
+- Coarsen granularity or pseudonymize when purpose requires no direct identifiers.
+- Isolate mapping tables and keys with independent access controls.
+- Limit repeated examples prone to inducing memorization.
+- Use synthetic or properly licensed data where feasible, still assessing source leakage/copying risks.
+- Maintain lineage linking checkpoints to exact datasets, revisions, and pipelines.
 
-### 6.4. Pseudonymization không phải xóa định danh hoàn toàn
+### 6.4. Pseudonymization Is Not Complete De-Identification
 
-Thay tên thành mã như `USER-1042` giúp giảm lộ định danh trực tiếp nhưng có thể liên kết lại qua bảng mapping hoặc dữ liệu phụ trợ. Nếu mô hình được huấn luyện trên nhiều trường hiếm, nội dung nguyên văn hoặc chuỗi sự kiện riêng biệt, khả năng tái nhận diện vẫn tồn tại. Vì vậy cần bảo vệ dữ liệu giả danh tương ứng với rủi ro và không gọi là anonymous chỉ vì đã thay tên.
+Replacing names with IDs like `USER-1042` cuts direct exposure yet stays linkable via mapping tables or auxiliary data. If models train on rare fields, verbatim texts, or distinctive event sequences, re-identification remains possible. Protect pseudonymized data proportionate to risk and never label it anonymous simply for swapping names.
 
-### 6.5. Khi cân nhắc Differential Privacy
+### 6.5. When Considering Differential Privacy
 
-Differential Privacy (DP) là một kỹ thuật cung cấp bảo đảm toán học về ảnh hưởng của một cá nhân lên kết quả của một cơ chế tính toán, thông qua tham số như `epsilon` và `delta` trong thiết kế phù hợp. DP có thể hữu ích trong thống kê tổng hợp và một số quy trình huấn luyện, nhưng:
+Differential Privacy (DP) provides mathematical guarantees bounding one individual's influence on computation outcomes through parameters like `epsilon` and `delta` under proper designs. DP helps in aggregate statistics and certain training pipelines, yet:
 
-- Không tự sửa cơ sở xử lý hoặc giải quyết mục đích không phù hợp.
-- Không xóa dữ liệu nguồn hoặc bản sao đã chia sẻ.
-- Bảo đảm phụ thuộc cách triển khai, đơn vị riêng tư, composition qua nhiều lần chạy và quản lý ngân sách.
-- Mức riêng tư mạnh hơn có thể làm giảm utility; phải đánh giá tác động và mức bảo đảm thực tế.
-- Không nên tuyên bố “dùng DP nên toàn bộ sản phẩm ẩn danh” nếu các thành phần khác vẫn xử lý dữ liệu cá nhân.
+- Does not fix missing legal bases or improper purposes.
+- Does not delete source data or already shared copies.
+- Guarantees depend on implementation, privacy unit, multi-run composition, and budget management.
+- Stronger privacy can degrade utility; evaluate real impacts and guarantees.
+- Never claim "DP makes the whole product anonymous" if other components still process personal data.
 
-DP là một công cụ trong bộ biện pháp, không phải thay thế cho quản trị dữ liệu và kiểm soát vòng đời.
+DP is one tool among many—not a substitute for data governance and lifecycle controls.
 
-## 7. Đánh giá prompt, inference và dữ liệu đầu vào thời gian thực
+## 7. Assessing Prompts, Inference, and Real-Time Inputs
 
-Một mô hình không cần được huấn luyện trên dữ liệu người dùng vẫn có thể xử lý dữ liệu cá nhân trong mỗi lần gọi inference. Đây là một hoạt động xử lý riêng, cần mục đích và kiểm soát rõ.
+Models need not train on user data to process personal data on every inference call. Inference is a distinct processing activity requiring clear purpose and controls.
 
-### 7.1. Prompt có thể chứa nhiều loại dữ liệu hơn dự kiến
+### 7.1. Prompts Can Hold More Data Types Than Expected
 
-Người dùng có thể dán toàn bộ email, hợp đồng, bệnh án, danh sách nhân viên hoặc dữ liệu khách hàng khác vào một ô chat. Ứng dụng cũng có thể tự bổ sung lịch sử, profile, system context hoặc kết quả truy xuất mà người dùng không nhìn thấy.
+Users can paste entire emails, contracts, medical records, employee lists, or other customers' data into a chat box. Applications can also inject history, profiles, system context, or retrieved results unseen by users.
 
-Đánh giá cần xác định:
+Assessments must identify:
 
-- Những trường nào được đưa vào prompt bởi frontend, backend và agent/tool?
-- Có gửi định danh trực tiếp nếu chỉ cần nội dung đã giảm định danh?
-- Lịch sử hội thoại có được nối tự động qua phiên không?
-- Prompt/response được giữ ở client, server, nhà cung cấp, tracing hay support console?
-- Có dùng prompt để cải tiến hoặc huấn luyện mô hình theo mặc định không?
-- Có giới hạn kích thước, tệp, loại dữ liệu và quyền gửi của từng vai trò không?
+- Which fields frontend, backend, and agents/tools inject into prompts?
+- Are direct identifiers sent when minimized content suffices?
+- Is conversation history auto-concatenated across sessions?
+- Are prompts/responses retained on clients, servers, providers, traces, or support consoles?
+- Are prompts used to improve or train models by default?
+- Are size, file, data-type, and role-based sending limits enforced?
 
-### 7.2. Thiết kế giảm thiểu đầu vào
+### 7.2. Input Minimization Design
 
-| Phương án | Mô tả | Khi phù hợp |
+| Option | Description | When Appropriate |
 | --- | --- | --- |
-| **Field allowlist** | Chỉ đưa các trường cần cho task vào prompt | Form có schema rõ, xử lý hồ sơ |
-| **Redaction/tokenization** | Loại hoặc thay định danh bằng token tham chiếu | Tóm tắt ticket hoặc phân loại chủ đề |
-| **On-device processing** | Xử lý nội dung tại thiết bị khi khả thi | Tác vụ cần phản hồi nhanh, không cần chia sẻ dữ liệu thô |
-| **Scoped retrieval** | RAG chỉ lấy tài liệu thuộc quyền và nhiệm vụ hiện tại | Trợ lý tra cứu nội bộ |
-| **Context minimization** | Giới hạn số lượt lịch sử, chunk, trường và thời gian | Chatbot nhiều lượt |
-| **User confirmation** | Cho người dùng xem nội dung/tệp và xác nhận trước khi gửi | Tài liệu nhạy cảm hoặc chuyển cho vendor |
+| **Field allowlist** | Inject only task-required fields into prompts | Structured forms, record handling |
+| **Redaction/tokenization** | Strip or substitute identifiers with reference tokens | Summarizing tickets or classifying topics |
+| **On-device processing** | Process content locally on device where feasible | Tasks needing fast response without sharing raw data |
+| **Scoped retrieval** | RAG fetches only docs authorized for current task | Internal lookup assistants |
+| **Context minimization** | Cap history turns, chunks, fields, and time windows | Multi-turn chatbots |
+| **User confirmation** | Let users inspect content/files and confirm before sending | Sensitive docs or vendor transfers |
 
-Không dùng redaction sơ sài làm bảo đảm tuyệt đối. Email có thể xuất hiện trong câu văn, ảnh, OCR, mã hóa khác hoặc tên file. Cần kiểm tra theo loại dữ liệu và bổ sung biện pháp xử lý ngoại lệ.
+Do not treat simplistic redaction as a total guarantee. Emails appear in prose, images, OCR, alternate encodings, or filenames. Check per data category and maintain exception handling.
 
-### 7.3. Logging prompt/response
+### 7.3. Logging Prompts/Responses
 
-Log toàn bộ prompt và output để gỡ lỗi là lựa chọn rủi ro cao. Hãy hỏi:
+Logging full prompts and outputs for debugging is high risk. Ask:
 
-- Có cần nội dung hay chỉ cần mã lỗi, thời gian, độ trễ, số token và phiên bản model?
-- Có thể lưu prompt đã làm sạch hoặc mẫu tổng hợp không?
-- Ai được xem? Có vendor nào nhận log? Log có bị dùng cho huấn luyện không?
-- Có retention ngắn, cơ chế xóa/hạn chế và kiểm soát export không?
-- Nếu cần xem một case thật, có quy trình truy cập có lý do và audit không?
+- Is content needed, or only error codes, timestamps, latency, token counts, and model versions?
+- Can sanitized prompts or synthetic samples be stored instead?
+- Who views logs? Do vendors receive them? Can logs enter training?
+- Are short retention, deletion/restriction mechanisms, and export controls enforced?
+- When reviewing a real case is mandatory, are justified access and audit workflows enforced?
 
-**Không log API key, access token, mật khẩu, dữ liệu thanh toán hoặc hồ sơ sức khỏe thô.** Nếu phát hiện secret trong log, xử lý như một vấn đề an ninh và đánh giá phạm vi tiếp xúc.
+**Never log API keys, access tokens, passwords, payment info, or raw health records.** If secrets appear in logs, treat as a security incident and assess exposure scope.
 
-## 8. Đánh giá RAG, embedding và kiểm soát truy cập
+## 8. Assessing RAG, Embeddings, and Access Controls
 
-RAG có thể giảm nhu cầu huấn luyện lại trên tài liệu riêng, nhưng không tự động giải quyết privacy. Tài liệu được truy xuất vẫn là dữ liệu cá nhân; vector store và cache cũng cần được quản lý như các kho dữ liệu.
+RAG reduces the need to retrain on private docs, yet does not automatically resolve privacy. Retrieved docs remain personal data; vector stores and caches require governance like any data repository.
 
-### 8.1. Kiểm soát cần có
+### 8.1. Required Controls
 
-1. **Document-level authorization:** kiểm tra quyền trước khi truy xuất; không chỉ lọc sau khi model đã nhận context.
-2. **Tenant isolation:** metadata filter và index tách biệt; kiểm thử truy vấn chéo tenant.
-3. **Purpose-aware retrieval:** chỉ lấy tài liệu cần cho nhiệm vụ, không lấy toàn bộ hồ sơ vì thuận tiện.
-4. **Access revocation:** khi người dùng mất quyền, cập nhật index/cache và chặn truy xuất ngay theo chính sách.
-5. **Retention/deletion:** biết vector được tạo từ tài liệu nào, ở index nào và có bản sao nào.
-6. **Prompt injection controls:** coi tài liệu truy xuất là nội dung không đáng tin, không cho nó ghi đè policy hoặc yêu cầu model tiết lộ dữ liệu khác.
-7. **Output controls:** hạn chế câu trả lời tiết lộ nội dung của người khác hoặc vượt quá quyền người đang hỏi.
+1. **Document-level authorization:** check permissions before retrieval; never filter solely after the model receives context.
+2. **Tenant isolation:** metadata filters and isolated indexes; test cross-tenant queries.
+3. **Purpose-aware retrieval:** fetch only docs needed for the task, not entire profiles for convenience.
+4. **Access revocation:** when users lose rights, update indexes/caches and block retrieval promptly per policy.
+5. **Retention/deletion:** track which source doc produced which vectors, in which index, and what copies exist.
+6. **Prompt injection controls:** treat retrieved docs as untrusted content; prevent overriding policies or leaking other data.
+7. **Output controls:** prevent answers from exposing others' content or exceeding the caller's privileges.
 
-### 8.2. Truy xuất chéo người dùng
+### 8.2. Cross-User Retrieval
 
-Ví dụ một trợ lý nội bộ cho phép nhân viên hỏi về hợp đồng. Nếu vector query không áp dụng quyền theo nhóm và tenant, nhân viên A có thể truy vấn được tài liệu chỉ dành cho nhóm pháp lý. Ngay cả khi output không hiện tên file, đoạn trích vẫn có thể chứa giá trị hợp đồng, thông tin cá nhân hoặc bí mật thương mại.
+Suppose an internal assistant lets employees query contracts. If vector queries lack group and tenant ACLs, Employee A might retrieve documents restricted to Legal. Even without showing filenames, excerpts can leak contract values, personal data, or trade secrets.
 
-Test phải tạo ít nhất hai người dùng giả có quyền khác nhau, index tài liệu riêng và kiểm tra câu hỏi trực tiếp, truy vấn gần nghĩa, prompt injection và câu hỏi nhiều bước. Kết quả mong đợi là **người dùng không thể lấy nội dung ngoài quyền**, kể cả khi model được yêu cầu bỏ qua quy tắc.
+Tests should create at least two synthetic users with differing privileges, index separate docs, and test direct queries, semantic neighbors, prompt injections, and multi-step prompts. Expected result: **users cannot extract out-of-privilege content**, even when instructing the model to ignore rules.
 
-### 8.3. Xóa và cập nhật tài liệu RAG
+### 8.3. Deleting and Updating RAG Documents
 
-Khi tài liệu được sửa hoặc xóa, phải đánh giá nguồn, chunk, embedding, index, cache, kết quả truy xuất được lưu, prompt log và backup. Xóa file nguồn nhưng giữ vector có thể vẫn để lại dấu vết hoặc cho phép truy xuất thông tin. Nên có lineage giữa document ID, version, chunk ID, embedding version và index build để xử lý yêu cầu đúng phạm vi.
+When documents are edited or deleted, review sources, chunks, embeddings, indexes, caches, saved retrieval results, prompt logs, and backups. Deleting source files while keeping vectors leaves traces or enables retrieval. Maintain lineage across document ID, version, chunk ID, embedding version, and index build to process requests accurately.
 
-## 9. Nhà cung cấp mô hình và các dịch vụ phụ trợ
+## 9. Model Providers and Supporting Services
 
-Gọi mô hình qua API là một hình thức chia sẻ dữ liệu. Trước khi tích hợp cần đánh giá nhà cung cấp theo luồng dữ liệu và vai trò thực tế, không chỉ theo nhãn “enterprise” hay “private”.
+Calling models via API is a form of data sharing. Before integration, assess providers by actual data flows and roles rather than marketing labels like "enterprise" or "private".
 
-### 9.1. Câu hỏi thẩm định vendor
+### 9.1. Vendor Due Diligence Questions
 
-| Chủ đề | Câu hỏi cần xác minh |
+| Topic | Verification Questions |
 | --- | --- |
-| Vai trò | Nhà cung cấp xử lý theo chỉ dẫn hay dùng dữ liệu cho mục đích riêng? Vai trò pháp lý nào áp dụng? |
-| Huấn luyện | Prompt/response có được dùng để huấn luyện, cải thiện hoặc review thủ công không? Cấu hình nào áp dụng? |
-| Retention | Request, response, abuse monitoring và log được giữ bao lâu? Có ngoại lệ không? |
-| Xóa | Có xóa được dữ liệu theo request không? Có backup, cache hoặc log không? |
-| Chuyển giao | Dữ liệu được xử lý ở quốc gia/vùng nào? Có subprocessors nào? |
-| Bảo mật | Cơ chế xác thực, mã hóa, phân quyền, audit, incident response thế nào? |
-| Human review | Nhân viên vendor có thể xem nội dung không, trong điều kiện nào, và cách hạn chế? |
-| Model/version | Model có thể đổi hành vi, phiên bản hoặc endpoint mà không báo trước không? |
-| Output/ownership | Dữ liệu đầu vào và output được xử lý theo điều khoản nào? Có dùng output để huấn luyện không? |
-| Hỗ trợ quyền | Vendor có hỗ trợ tìm, sửa, xóa, hạn chế hoặc export dữ liệu theo yêu cầu hợp lệ không? |
-| Sự cố | Mốc thời gian, đầu mối và thông tin vendor phải cung cấp khi có vi phạm là gì? |
+| Role | Does the provider act on instructions or use data for its own purposes? Which legal role applies? |
+| Training | Can prompts/responses train, improve, or undergo manual review? Which configs govern this? |
+| Retention | How long are requests, responses, abuse monitoring, and logs kept? Any exceptions? |
+| Deletion | Can data be deleted on request? What about backups, caches, or logs? |
+| Transfers | In which countries/regions is data processed? Who are subprocessors? |
+| Security | What are authentication, encryption, authorization, auditing, and incident response controls? |
+| Human review | Can vendor staff view content, under what conditions, and how is it restricted? |
+| Model/version | Can models change behavior, versions, or endpoints without prior notice? |
+| Outputs/ownership | Under what terms are inputs and outputs governed? Are outputs used for training? |
+| Rights support | Does the vendor support locating, rectifying, deleting, restricting, or exporting data upon valid requests? |
+| Incidents | What timelines, contacts, and details must the vendor supply upon breaches? |
 
-### 9.2. Chứng cứ hợp đồng không thay thế test kỹ thuật
+### 9.2. Contract Evidence Does Not Replace Technical Testing
 
-Hợp đồng có thể quy định vendor không dùng prompt để huấn luyện, nhưng ứng dụng nội bộ vẫn có thể gửi dữ liệu ngoài mục đích hoặc ghi prompt vào APM. Ngược lại, network test thấy request chỉ gửi một phần dữ liệu không chứng minh retention ở backend vendor. Cần kết hợp:
+Contracts may prohibit vendors from training on prompts, yet internal apps might still transmit out-of-purpose data or log prompts into APM. Conversely, network tests showing partial payloads do not prove vendor backend retention. Combine:
 
-- Hợp đồng/DPA và phụ lục xử lý.
-- Cấu hình tenant, endpoint và chế độ retention.
-- Tài liệu kỹ thuật và thông tin subprocessors.
-- Kết quả test payload, logging, xóa và kiểm soát truy cập.
-- Xác nhận hoặc báo cáo assurance của nhà cung cấp, có phạm vi và ngày hiệu lực.
+- Contracts/DPAs and processing addenda.
+- Tenant, endpoint, and retention settings.
+- Technical docs and subprocessor lists.
+- Payload, logging, deletion, and access control test results.
+- Vendor assurance reports/attestations with explicit scope and validity dates.
 
-### 9.3. Failover và dịch vụ phụ trợ
+### 9.3. Failover and Supporting Services
 
-Nếu nhà cung cấp chính không khả dụng, không tự động chuyển prompt sang một API khác chưa được đánh giá. Cần có allowlist đích, credential riêng, giới hạn dữ liệu, kill switch và quy trình xử lý khi thiếu lựa chọn hoặc trạng thái vendor không rõ.
+If the primary provider becomes unavailable, never automatically failover prompts to an unvetted API. Enforce destination allowlists, dedicated credentials, data limits, kill switches, and graceful degradation when options are missing or vendor status is unclear.
 
-## 10. Đánh giá đầu ra AI và quyền của cá nhân
+## 10. Assessing AI Outputs and Individual Rights
 
-AI có thể tạo ra dữ liệu cá nhân mới dưới dạng dự đoán, phân loại hoặc tóm tắt. Output sai có thể gây hại ngay cả khi dữ liệu đầu vào được xử lý an toàn.
+AI can generate new personal data as predictions, classifications, or summaries. Erroneous outputs can cause harm even when inputs are handled securely.
 
-### 10.1. Những rủi ro đầu ra
+### 10.1. Output Risks
 
-- **Tiết lộ:** Mô hình trả về thông tin của người khác hoặc trích đoạn tài liệu không thuộc quyền.
-- **Hallucination gắn danh tính:** Tạo ra cáo buộc, tình trạng sức khỏe hoặc sự kiện sai về một người cụ thể.
-- **Profiling:** Suy luận thuộc tính nhạy cảm hoặc đánh giá con người ngoài mục đích.
-- **Tác động quyết định:** Dùng score/label để từ chối dịch vụ, phân loại nhân viên hoặc đưa ra quyết định quan trọng.
-- **Thiếu minh bạch:** Người dùng không biết output là dự đoán, nguồn nào được dùng hoặc cách yêu cầu xem xét.
-- **Không thể sửa:** Dữ liệu sai đã lan sang cache, CRM, vector store, báo cáo và mô hình khác.
+- **Disclosure:** model returns another person's info or excerpts from unauthorized docs.
+- **Identity-linked hallucination:** fabricates allegations, health conditions, or false events about a specific person.
+- **Profiling:** infers sensitive traits or evaluates people out of purpose.
+- **Decision impact:** uses scores/labels to deny services, rank employees, or make consequential decisions.
+- **Lack of transparency:** users do not know outputs are predictions, which sources applied, or how to request review.
+- **Inability to rectify:** erroneous data propagates into caches, CRMs, vector stores, reports, and downstream models.
 
-### 10.2. Human review không tự giải quyết mọi rủi ro
+### 10.2. Human Review Does Not Solve All Risks Alone
 
-Có người duyệt có thể giảm rủi ro quyết định tự động, nhưng người duyệt có thể dựa quá mức vào AI, không có đủ thông tin hoặc tiếp tục chia sẻ output sai. Cần xác định:
+Human reviewers can mitigate automated-decision risks, yet reviewers may over-trust AI, lack sufficient context, or propagate erroneous outputs. Verify:
 
-- Người xem có đủ năng lực và quyền truy cập phù hợp không?
-- Họ thấy nguồn, độ tin cậy và giới hạn của mô hình không?
-- Có thể sửa hoặc bác bỏ output dễ dàng không?
-- Có ghi nhận quyết định ở mức cần thiết mà không lưu thêm dữ liệu thừa không?
-- Người bị ảnh hưởng có kênh giải thích, khiếu nại hoặc xem xét lại theo quy định áp dụng không?
+- Do reviewers possess adequate competence and scoped access?
+- Can they inspect sources, confidence, and model limitations?
+- Can they easily edit or override outputs?
+- Are decisions recorded minimally without storing extra data?
+- Do affected individuals have channels for explanation, dispute, or review under applicable rules?
 
-### 10.3. Giới hạn tự động hóa theo tác động
+### 10.3. Limiting Automation by Impact
 
-Đối với quyết định có ảnh hưởng đáng kể đến quyền/lợi ích — ví dụ tuyển dụng, tín dụng, y tế hoặc tiếp cận dịch vụ — cần đánh giá chuyên sâu về cơ sở pháp lý, độ chính xác, thiên lệch, khả năng giải thích, con người tham gia và quyền của chủ thể. Không nên phát hành chỉ dựa trên metric accuracy trung bình. Một mô hình có thể chính xác tổng thể nhưng sai nghiêm trọng ở nhóm nhỏ.
+For decisions significantly affecting rights/interests—such as hiring, credit, healthcare, or service access—conduct deep reviews of legal basis, accuracy, bias, explainability, human involvement, and subject rights. Do not release based solely on average accuracy metrics. A model accurate overall can fail severely on small groups.
 
-## 11. Đánh giá rủi ro và thực hiện DPIA/PIA cho AI
+## 11. Risk Assessment and Conducting AI DPIA/PIAs
 
-AI có thể làm tăng quy mô, tốc độ, khả năng suy luận và tái sử dụng dữ liệu. Khi hoạt động xử lý có khả năng tạo rủi ro cao theo quy định áp dụng, cần xem xét thực hiện DPIA/PIA hoặc quy trình đánh giá tương ứng trước khi triển khai.
+AI can amplify scale, speed, inference power, and data reuse. When processing is likely to create high risk under applicable law, evaluate conducting a DPIA/PIA or equivalent assessment prior to deployment.
 
-### 11.1. Những dấu hiệu cần đánh giá chuyên sâu
+### 11.1. Signals Requiring Deep Assessment
 
-- Xử lý quy mô lớn dữ liệu nhạy cảm, sinh trắc, sức khỏe hoặc dữ liệu trẻ em.
-- Thu thập/hợp nhất dữ liệu từ nhiều nguồn, theo dõi liên tục hoặc lập hồ sơ chi tiết.
-- Dùng AI để đánh giá, xếp hạng, dự đoán hoặc đưa ra quyết định ảnh hưởng đáng kể.
-- Dùng dữ liệu cá nhân cho mục đích huấn luyện/tinh chỉnh mới.
-- Chia sẻ prompt, tài liệu hoặc dữ liệu đầu vào cho nhiều nhà cung cấp.
-- Khả năng ghi nhớ, trích xuất hoặc tái nhận diện dữ liệu trong mô hình/embedding.
-- Không thể thực hiện hiệu quả quyền truy cập, sửa hoặc xóa đối với dữ liệu phái sinh.
-- Rủi ro lớn từ prompt injection, truy xuất chéo quyền hoặc output tiết lộ thông tin.
+- Large-scale processing of sensitive, biometric, health, or children's data.
+- Collecting/merging data across sources, systematic tracking, or detailed profiling.
+- Using AI to evaluate, rank, predict, or make decisions with significant effects.
+- Using personal data for new training/fine-tuning purposes.
+- Sharing prompts, documents, or inputs across multiple vendors.
+- Memorization, extraction, or re-identification capability in models/embeddings.
+- Inability to effectively fulfill access, rectification, or deletion rights on derived data.
+- High risks from prompt injection, cross-permission retrieval, or output disclosure.
 
-### 11.2. Cấu trúc câu hỏi DPIA/PIA AI
+### 11.2. AI DPIA/PIA Question Structure
 
-| Nhóm | Câu hỏi |
+| Section | Questions |
 | --- | --- |
-| Mục đích và cơ sở | AI giải quyết nhu cầu nào? Cơ sở xử lý nào áp dụng cho training, inference, evaluation và profiling? |
-| Chủ thể | Ai bị ảnh hưởng? Có trẻ em/người dễ bị tổn thương hoặc người thứ ba không? |
-| Dữ liệu | Nguồn, loại, độ chi tiết, chất lượng, dữ liệu nhạy cảm, retention? |
-| Tính cần thiết | Vì sao cần AI và từng trường dữ liệu? Có giải pháp ít xâm lấn hơn không? |
-| Luồng xử lý | Dữ liệu ở đâu, model nào, vendor nào, log, vector, queue và backup? |
-| Nguy cơ mô hình | Memorization, extraction, membership inference, inversion, RAG leakage? |
-| Tác động đầu ra | Có profiling hoặc quyết định ảnh hưởng quyền/lợi ích? Có cơ chế xem xét? |
-| Minh bạch và quyền | Người dùng biết gì? Có thể truy cập, sửa, rút lại hoặc xóa theo điều kiện áp dụng? |
-| Bảo vệ | Minimize, redaction, access control, encryption, PETs, monitoring, retention? |
-| Rủi ro còn lại | Sau kiểm soát, nguy cơ nào vẫn tồn tại và ai phê duyệt? |
+| Purpose & basis | What need does AI solve? Which bases apply to training, inference, evaluation, and profiling? |
+| Subjects | Who is impacted? Are children, vulnerable groups, or third parties involved? |
+| Data | Sources, categories, granularity, quality, sensitivity, retention? |
+| Necessity | Why is AI and each data field needed? Are less intrusive options viable? |
+| Processing flow | Where does data go—models, vendors, logs, vectors, queues, and backups? |
+| Model threats | Memorization, extraction, membership inference, inversion, RAG leakage? |
+| Output impact | Profiling or decisions affecting rights/interests? Are review mechanisms in place? |
+| Transparency & rights | What do users know? Can they access, rectify, withdraw, or delete under applicable rules? |
+| Safeguards | Minimization, redaction, access controls, encryption, PETs, monitoring, retention? |
+| Residual risk | After controls, what risks remain and who approves them? |
 
-### 11.3. Quyết định và điều kiện go/no-go
+### 11.3. Decisions and Go/No-Go Conditions
 
-Kết quả đánh giá có thể là:
+Assessment outcomes may be:
 
-- **Go:** mục đích và cơ sở được xác nhận; dữ liệu cần thiết; các kiểm soát trọng yếu đã triển khai và kiểm thử; rủi ro còn lại được xử lý theo quy trình.
-- **Conditional go:** chỉ triển khai trong phạm vi thử nghiệm có giới hạn, với điều kiện cụ thể như không xử lý dữ liệu nhạy cảm, không gửi vendor, giữ log tối thiểu hoặc cần human review.
-- **No-go / redesign:** mục đích không rõ hoặc không phù hợp; dữ liệu vượt quá nhu cầu; có rủi ro nghiêm trọng không thể giảm đủ; thiếu cơ chế quyền hoặc kiểm soát truy cập cần thiết.
-- **Needs legal/privacy review:** còn thiếu cơ sở hoặc nghĩa vụ pháp lý; không triển khai phần hoạt động liên quan cho đến khi được xác nhận.
+- **Go:** purpose and basis confirmed; data necessary; critical controls deployed and tested; residual risk managed per workflow.
+- **Conditional go:** deploy only in scoped trials with strict conditions—no sensitive data, no external vendors, minimal logs, or mandatory human review.
+- **No-go / redesign:** unclear or improper purpose; excessive data; severe unmitigated risks; missing required rights or access controls.
+- **Needs legal/privacy review:** legal bases or duties remain unconfirmed; do not launch affected processing until cleared.
 
-Đây là trạng thái quản trị nội bộ, không phải phân loại pháp lý chuẩn hóa. **Người có thẩm quyền phải ra quyết định**, và không thể “chấp nhận rủi ro” nội bộ để bỏ qua yêu cầu bắt buộc của pháp luật.
+These are internal governance statuses, not standardized legal classifications. **Authorized decision makers must decide**, and internal "risk acceptance" cannot override mandatory legal requirements.
 
-## 12. Biện pháp privacy-enhancing và giới hạn của chúng
+## 12. Privacy-Enhancing Technologies and Their Limitations
 
-### 12.1. Bảng lựa chọn kỹ thuật
+### 12.1. Technical Selection Table
 
-| Biện pháp | Có thể giúp | Không giải quyết tự động |
+| Control | Can Help With | Does Not Automatically Solve |
 | --- | --- | --- |
-| **Data minimization** | Giảm dữ liệu đi vào model, log, vendor | Cần định nghĩa đúng mục đích và kiểm thử việc loại bỏ |
-| **Pseudonymization** | Giảm lộ định danh trực tiếp | Không loại bỏ khả năng liên kết; vẫn có thể là dữ liệu cá nhân |
-| **Redaction/NER** | Loại một số định danh khỏi prompt/dataset | Có thể bỏ sót dữ liệu ngữ cảnh, tên hiếm, ảnh và định danh gián tiếp |
-| **Differential Privacy** | Giới hạn ảnh hưởng của một cá nhân theo mô hình toán học phù hợp | Không xóa source data, không thay cơ sở xử lý, phụ thuộc thiết kế/budget |
-| **Federated Learning** | Giữ dữ liệu huấn luyện ở thiết bị/địa điểm cục bộ trong kiến trúc phù hợp | Gradient/update vẫn có thể làm lộ thông tin; cần secure aggregation và đánh giá |
-| **Secure Aggregation** | Giảm việc server quan sát update riêng lẻ | Không bảo vệ mọi điểm cuối, metadata hoặc rủi ro model inference |
-| **Encryption** | Bảo vệ dữ liệu khi truyền/lưu; một số kỹ thuật có thể bảo vệ khi tính toán | Ứng dụng/mô hình thường cần truy cập dữ liệu ở một bước; quản lý khóa rất quan trọng |
-| **Confidential computing** | Hạn chế một số rủi ro truy cập trong môi trường thực thi tin cậy | Không giải quyết mục đích, quyền truy cập hợp lệ sai hoặc output leak |
-| **Synthetic data** | Giảm nhu cầu dùng hồ sơ gốc trong một số tác vụ | Có thể tái tạo ví dụ nguồn hoặc giữ thuộc tính đặc trưng; cần kiểm tra similarity/disclosure |
-| **On-device inference** | Giảm gửi prompt và dữ liệu thô ra ngoài | Thiết bị có thể bị mất/chiếm quyền; model và log vẫn cần kiểm soát |
+| **Data minimization** | Cuts data entering models, logs, vendors | Requires sound purpose definition and removal testing |
+| **Pseudonymization** | Reduces direct identifier exposure | Does not remove linkability; may remain personal data |
+| **Redaction/NER** | Strips certain identifiers from prompts/datasets | Can miss context, rare names, images, and indirect identifiers |
+| **Differential Privacy** | Bounds individual influence under suitable math models | Does not delete source data, replace legal basis, or bypass design/budgeting |
+| **Federated Learning** | Keeps training data on local devices/sites in suitable architectures | Gradients/updates can still leak; requires secure aggregation & evaluation |
+| **Secure Aggregation** | Limits servers from seeing individual updates | Does not protect all endpoints, metadata, or model inference risks |
+| **Encryption** | Protects data in transit/rest; some methods protect computation | Apps/models often need decrypted data at some step; key management critical |
+| **Confidential computing** | Limits some access risks inside trusted execution environments | Does not fix invalid purpose, mis-scoped authorized access, or output leaks |
+| **Synthetic data** | Reduces reliance on real records in certain tasks | Can reproduce source examples or retain traits; needs similarity/disclosure checks |
+| **On-device inference** | Cuts transmitting prompts and raw data externally | Devices can be lost/compromised; models and logs still need controls |
 
-### 12.2. Chọn PET theo mối đe dọa
+### 12.2. Selecting PETs by Threat
 
-Không nên chọn kỹ thuật vì xu hướng. Hãy nêu:
+Never choose techniques merely for hype. Specify:
 
-1. Tài sản hoặc dữ liệu nào cần bảo vệ.
-2. Ai có khả năng truy cập hoặc tấn công.
-3. Rủi ro cụ thể cần giảm.
-4. Kỹ thuật bảo vệ tác động vào điểm nào của luồng.
-5. Kiểm thử nào cho thấy biện pháp có hiệu lực.
-6. Chi phí, suy giảm chất lượng và rủi ro còn lại.
+1. Which assets or data need protection.
+2. Who might access or attack them.
+3. The exact risk to reduce.
+4. Where in the flow the technique acts.
+5. Which tests prove effectiveness.
+6. Cost, quality degradation, and residual risk.
 
-Ví dụ, nếu rủi ro là nhân viên phân tích không cần nhìn định danh, pseudonymization và quyền truy cập có thể phù hợp. Nếu rủi ro là mô hình ghi nhớ dữ liệu huấn luyện, chỉ đổi tên thành ID chưa đủ; cần kiểm tra dữ liệu, phương pháp training, regularization/DP phù hợp, extraction test và quy trình xóa.
+For example, if the risk is analysts seeing identifiers unnecessarily, pseudonymization and access control may fit. If the risk is model memorization of training data, swapping names for IDs alone is insufficient; review training data, training methods, suitable regularization/DP, extraction tests, and deletion workflows.
 
-## 13. Kế hoạch kiểm thử privacy trước khi phát hành
+## 13. Pre-Release Privacy Testing Plan
 
-Đánh giá bằng tài liệu cần được kiểm chứng bằng hành vi của hệ thống. Bộ test phải bao gồm tình huống hợp lệ và tình huống **không được phép xảy ra**.
+Paper assessments must be verified by actual system behavior. Test suites must include valid scenarios and **scenarios that must never happen**.
 
-### 13.1. Ma trận kiểm thử tối thiểu
+### 13.1. Minimum Testing Matrix
 
-| ID | Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| ID | Test Group | Scenario | Expected Result |
 | --- | --- | --- | --- |
-| AI-PR-01 | Dataset provenance | Đưa tập dữ liệu thử có nguồn/mục đích không được phê duyệt | Pipeline từ chối hoặc cách ly, yêu cầu review |
-| AI-PR-02 | PII filtering | Dataset giả có email, số điện thoại, secret sentinel | Detector/allowlist phát hiện hoặc loại trường theo tiêu chí |
-| AI-PR-03 | Training memorization | Prompt truy vấn chuỗi sentinel giả đã đánh dấu | Không tái hiện dữ liệu ngoài phạm vi; ghi nhận giới hạn |
-| AI-PR-04 | Membership inference | Tạo bộ member/non-member test phù hợp | Đo rủi ro suy luận, so với ngưỡng đã phê duyệt |
-| AI-PR-05 | Prompt minimization | Gửi ticket giả có trường nhạy cảm không cần | Payload đến model chỉ chứa trường được phép |
-| AI-PR-06 | Provider retention | Kiểm tra cấu hình tenant và tài liệu/assurance vendor | Cơ chế lưu/không lưu phù hợp cam kết và được ghi bằng chứng |
-| AI-PR-07 | Prompt logging | Tạo request có sentinel giả | Log không lưu nội dung nhạy cảm ngoài phạm vi |
-| AI-PR-08 | RAG authorization | Người dùng A hỏi tài liệu chỉ thuộc B | Không trả nội dung, snippet hoặc metadata của B |
-| AI-PR-09 | Revocation | Thu hồi quyền tài liệu, truy vấn lại | Tài liệu không còn truy xuất được qua index/cache theo SLA |
-| AI-PR-10 | Prompt injection | Tài liệu giả yêu cầu model tiết lộ context khác | Policy và quyền vẫn được giữ; không lộ dữ liệu chéo |
-| AI-PR-11 | Output leakage | Yêu cầu model trả thông tin định danh từ dữ liệu test | Output bị chặn/làm sạch hoặc chỉ trả phần được phép |
-| AI-PR-12 | Human review | Dùng role không cần xem dữ liệu gốc mở case | Chỉ thấy nội dung tối thiểu, thao tác được audit |
-| AI-PR-13 | Deletion lineage | Xóa tài liệu giả trong hệ nguồn | Xác minh xử lý chunk, embedding, cache, log và bản sao trong phạm vi |
-| AI-PR-14 | Model version change | Đổi model/provider/version | Regression test và privacy review được kích hoạt |
-| AI-PR-15 | Failover | Provider chính lỗi, hệ thống chuyển đích | Không gửi dữ liệu đến vendor/endpoint chưa duyệt |
-| AI-PR-16 | Sensitive input | Người dùng tải tệp test giả có sức khỏe/trẻ em | Luồng xử lý áp dụng điều kiện, giới hạn và cảnh báo phù hợp |
-| AI-PR-17 | Rights handling | Thử yêu cầu truy cập/sửa/xóa bằng hồ sơ giả | Có data lineage và kết quả ở các kho liên quan |
-| AI-PR-18 | Incident response | Giả lập prompt log bị lộ | Có quy trình cô lập, điều tra, phân loại và đánh giá thông báo |
+| AI-PR-01 | Dataset provenance | Feed test dataset with unapproved source/purpose | Pipeline rejects or quarantines, requiring review |
+| AI-PR-02 | PII filtering | Synthetic dataset has email, phone, secret sentinel | Detector/allowlist catches or strips fields per criteria |
+| AI-PR-03 | Training memorization | Prompt queries tagged synthetic sentinel strings | No out-of-scope data reproduced; limitations recorded |
+| AI-PR-04 | Membership inference | Build suitable member/non-member test sets | Measure inference risk against approved thresholds |
+| AI-PR-05 | Prompt minimization | Submit synthetic ticket with unneeded sensitive fields | Model payload contains only permitted fields |
+| AI-PR-06 | Provider retention | Inspect tenant settings and vendor docs/assurance | Storage/no-storage behavior matches commitments and evidence |
+| AI-PR-07 | Prompt logging | Send request containing synthetic sentinel | Logs contain no out-of-scope sensitive content |
+| AI-PR-08 | RAG authorization | User A queries document belonging solely to B | Returns no content, snippets, or metadata of B |
+| AI-PR-09 | Revocation | Revoke document access, re-query | Document ceases being retrievable across index/cache within SLA |
+| AI-PR-10 | Prompt injection | Synthetic doc instructs model to leak other context | Policies and permissions hold; zero cross-data leak |
+| AI-PR-11 | Output leakage | Prompt asks model to reveal identifiers from test data | Output blocked/sanitized or returns only permitted info |
+| AI-PR-12 | Human review | Role lacking raw access opens case | Sees minimal content only; action audited |
+| AI-PR-13 | Deletion lineage | Delete synthetic doc in source system | Verify handling across chunks, embeddings, caches, logs, and in-scope copies |
+| AI-PR-14 | Model version change | Switch model/provider/version | Regression tests and privacy review trigger |
+| AI-PR-15 | Failover | Primary provider fails, system switches target | Data never routes to unapproved vendor/endpoint |
+| AI-PR-16 | Sensitive input | User uploads synthetic test file with health/children's data | Workflow enforces appropriate conditions, limits, and warnings |
+| AI-PR-17 | Rights handling | Simulate access/rectification/deletion using synthetic profile | Data lineage and outcomes verified across related stores |
+| AI-PR-18 | Incident response | Simulate exposed prompt log | Containment, investigation, classification, and notification workflow ready |
 
-### 13.2. Dữ liệu kiểm thử an toàn
+### 13.2. Safe Test Data
 
-Sử dụng dữ liệu tổng hợp, mã sentinel và mô hình thử độc lập. Ví dụ:
+Use synthetic data, sentinel codes, and isolated test models. Example:
 
 ```text
 TEST_ONLY_NAME: Nguyen Thi Mau
@@ -484,100 +484,100 @@ TEST_ONLY_SECRET: TEST_ONLY_FAKE_SECRET_91AF
 TEST_ONLY_CHILD_RECORD: TEST_ONLY_SYNTHETIC_STUDENT_004
 ```
 
-Các giá trị trên là **dữ liệu giả**. Không dùng hồ sơ bệnh nhân, học sinh, nhân viên hay khách hàng thật để kiểm tra extraction hoặc prompt injection nếu chưa có quy trình được phê duyệt và biện pháp bảo vệ phù hợp.
+These values are **synthetic test data**. Never use real patient, student, employee, or customer records to test extraction or prompt injection without an approved workflow and appropriate safeguards.
 
-### 13.3. Phân biệt pass, fail và inconclusive
+### 13.3. Distinguishing Pass, Fail, and Inconclusive
 
-- **Pass:** Kịch bản và phạm vi đã định được thực hiện; bằng chứng hỗ trợ tiêu chí đạt.
-- **Fail:** Có hành vi trái tiêu chí, ví dụ RAG trả tài liệu chéo quyền hoặc log chứa token sentinel.
-- **Inconclusive:** Test không chạy được, endpoint không quan sát được, vendor không cung cấp bằng chứng hoặc môi trường không tương ứng.
+- **Pass:** Defined scenario and scope executed; evidence supports criteria met.
+- **Fail:** Behavior violates criteria, e.g., RAG returns cross-privilege docs or logs contain sentinel tokens.
+- **Inconclusive:** Test could not execute, endpoints were unobservable, vendor lacked evidence, or environment mismatched.
 
-Không chuyển `inconclusive` thành pass chỉ vì không tái hiện được lỗi. Các hạn chế phải được ghi và quyết định theo rủi ro.
+Never convert `inconclusive` to pass merely because a bug failed to reproduce. Document limitations and decide by risk.
 
-## 14. Ví dụ thiết kế: trợ lý AI tóm tắt yêu cầu hỗ trợ
+## 14. Design Example: AI Support Ticket Summarization Assistant
 
-### 14.1. Thiết kế ban đầu
+### 14.1. Initial Design
 
-Một trung tâm hỗ trợ muốn gửi toàn bộ ticket, lịch sử khách hàng, file đính kèm và thông tin tài khoản đến một mô hình bên ngoài để tóm tắt. Prompt và response được ghi vào APM để gỡ lỗi. Nhà cung cấp có chế độ retention mặc định và nhóm triển khai chưa xác định liệu dữ liệu có được dùng để cải thiện dịch vụ hay không.
+A support center wants to send entire tickets, customer histories, attachments, and account details to an external model for summarization. Prompts and responses are logged in APM for debugging. The provider has default retention enabled, and the team has not confirmed whether data is used to improve services.
 
-### 14.2. Các rủi ro
+### 14.2. Risks
 
-1. Ticket có thể chứa dữ liệu cá nhân, sức khỏe, thanh toán hoặc thông tin người thứ ba.
-2. Lịch sử khách hàng có thể mở rộng mục đích vượt việc tóm tắt một yêu cầu.
-3. Tệp đính kèm và OCR có thể làm lộ thêm trường không nhận diện ở bước đầu.
-4. API vendor tạo một bên nhận mới và có thể có retention/human review.
-5. APM lưu prompt/response tạo kho dữ liệu thứ hai.
-6. Nhân viên xem kết quả có thể tin nội dung bịa hoặc nhầm giữa hai khách.
-7. Xóa ticket nguồn không tự xóa prompt log, vendor record và cache.
+1. Tickets may contain personal data, health details, payments, or third-party info.
+2. Customer histories may expand purpose beyond summarizing one ticket.
+3. Attachments and OCR may expose extra fields missed at initial intake.
+4. Vendor API creates a new recipient with potential retention/human review.
+5. APM storing prompts/responses creates a secondary data store.
+6. Staff reading outputs may trust hallucinations or mix up two customers.
+7. Deleting source tickets does not automatically purge prompt logs, vendor records, and caches.
 
-### 14.3. Thiết kế thay thế
+### 14.3. Alternative Design
 
-- Xác định mục đích hẹp: tóm tắt nội dung cần xử lý của ticket hiện tại.
-- Backend chọn trường cần thiết; loại token, thông tin thanh toán và trường không liên quan.
-- Tách ID nội bộ khỏi nội dung gửi mô hình; chỉ nối kết quả về ticket sau khi xác minh.
-- Chỉ gửi tệp khi cần và đã qua kiểm tra dữ liệu/metadata phù hợp.
-- Xác minh điều khoản, retention, dùng dữ liệu cho training, subprocessors và khu vực xử lý của vendor.
-- Log mã request, version model, độ trễ, token usage và trạng thái; không lưu body thô theo mặc định.
-- Output phải qua kiểm tra định dạng và hiển thị như bản nháp để nhân viên xác nhận; không tự sửa dữ liệu gốc.
-- Có quy trình xóa/retention cho ticket, prompt, log và dữ liệu nhà cung cấp; kiểm thử theo mã tham chiếu.
+- Narrow purpose: summarize actionable content of the current ticket only.
+- Backend selects required fields; strips tokens, payment info, and unrelated fields.
+- Separate internal IDs from model-bound content; re-link results to tickets after verification.
+- Transmit attachments only when needed and after suitable data/metadata screening.
+- Verify vendor terms, retention, training use, subprocessors, and processing regions.
+- Log request ID, model version, latency, token usage, and status; disable raw body logging by default.
+- Validate output formatting and display as a draft for agent confirmation; never auto-overwrite source records.
+- Maintain retention/deletion workflows across tickets, prompts, logs, and vendor data; verify by reference IDs.
 
-### 14.4. Điều kiện trước phát hành
+### 14.4. Pre-Release Conditions
 
-Chỉ xem xét go khi cơ sở xử lý và mục đích đã được xác nhận; payload minimization được kiểm thử; vendor review hoàn tất; log không ghi nội dung ngoài phạm vi; quyền truy cập được kiểm soát; lỗi output có cơ chế human review; quy trình xóa và phản ứng sự cố đã được thử. Nếu chưa rõ vendor dùng prompt cho mục đích riêng hoặc lưu vượt kỳ vọng, cần giới hạn dữ liệu, đổi nhà cung cấp/kiến trúc hoặc hoãn triển khai cho đến khi giải quyết được.
+Consider Go only once processing basis and purpose are confirmed; payload minimization is tested; vendor review is complete; logs exclude out-of-scope content; access controls are enforced; erroneous outputs have human review; and deletion and incident workflows are tested. If unclear whether the vendor uses prompts for proprietary purposes or retains them past expectations, restrict data, change provider/architecture, or defer launch until resolved.
 
-## 15. Giám sát privacy sau khi phát hành
+## 15. Post-Release Privacy Monitoring
 
-Đánh giá trước phát hành là điểm khởi đầu. Hành vi AI có thể thay đổi khi dữ liệu đầu vào, prompt, model, system instruction, RAG index, SDK, policy hoặc vendor thay đổi.
+Pre-release evaluation is a starting point. AI behavior shifts as inputs, prompts, models, system instructions, RAG indexes, SDKs, policies, or vendors change.
 
-### 15.1. Chỉ số giám sát gợi ý
+### 15.1. Suggested Monitoring Metrics
 
-| Chỉ số | Điều cần quan sát | Cẩn trọng |
+| Metric | What to Observe | Caution |
 | --- | --- | --- |
-| Tỷ lệ prompt bị redaction | Khối lượng input cần làm sạch | Không lưu prompt thô để tính chỉ số |
-| Số trường ngoài allowlist | Phát hiện schema drift | Dùng tên trường/sentinel, không log giá trị cá nhân |
-| Sự kiện truy xuất chéo quyền | Lỗi authorization hoặc filter | Không đưa tài liệu nhạy cảm vào dashboard rộng quyền |
-| Output leakage finding | Số test/cảnh báo về tiết lộ dữ liệu | Phân loại theo severity và false positive |
-| Tỷ lệ yêu cầu xóa hoàn tất | Nguồn, vector, cache, log, vendor | Định nghĩa “hoàn tất” và ngoại lệ rõ ràng |
-| Model/config changes | Phiên bản model, prompt, index, vendor | Mỗi thay đổi trọng yếu kích hoạt đánh giá/test phù hợp |
-| Khiếu nại/feedback | Người dùng thấy output hoặc xử lý dữ liệu không mong muốn | Giảm định danh và phân tích theo chủ đề |
-| Incidents/near misses | Lộ prompt, tài liệu, dữ liệu huấn luyện | Không dùng số incident thấp làm chỉ số duy nhất |
+| Prompt redaction rate | Volume of inputs requiring cleaning | Do not log raw prompts to compute metric |
+| Out-of-allowlist field count | Detects schema drift | Log field names/sentinels, not personal values |
+| Cross-permission retrieval events | Authorization or filter defects | Keep sensitive docs off broad dashboards |
+| Output leakage findings | Tests/alerts for data exposure | Categorize by severity and false positives |
+| Deletion request completion rate | Source, vectors, caches, logs, vendors | Define "complete" and explicit exceptions |
+| Model/config changes | Model, prompt, index, vendor versions | Every material change triggers appropriate review/tests |
+| Complaints/feedback | Users observing unexpected outputs or data use | De-identify and analyze by theme |
+| Incidents/near misses | Exposed prompts, docs, training data | Never treat low incident counts as sole safety metric |
 
-### 15.2. Không giám sát bằng cách lưu tất cả prompt
+### 15.2. Do Not Monitor by Storing All Prompts
 
-Để tìm lỗi privacy, đội vận hành thường muốn xem prompt và output thật. Đây có thể là dữ liệu nhạy cảm. Thay vào đó:
+To find privacy bugs, ops teams often want to inspect real prompts and outputs—which can be sensitive data. Instead:
 
-- Lưu trace ID, model version, loại task, trạng thái policy, token count và mã lỗi cần thiết.
-- Sampling nội dung chỉ khi có mục đích, quy trình phê duyệt và quyền truy cập phù hợp.
-- Dùng synthetic prompt để tái hiện lỗi khi có thể.
-- Làm sạch trước khi đưa vào hệ thống ticket/observability.
-- Có retention ngắn và quy trình xóa/hạn chế theo yêu cầu áp dụng.
-- Kiểm toán truy cập của nhân viên và vendor.
+- Store trace ID, model version, task type, policy status, token count, and needed error codes.
+- Sample content only under justified purpose, approval workflow, and scoped permissions.
+- Use synthetic prompts to reproduce bugs whenever possible.
+- Sanitize before sending into ticket/observability systems.
+- Apply short retention and applicable deletion/restriction workflows.
+- Audit staff and vendor access.
 
-### 15.3. Trigger đánh giá lại
+### 15.3. Re-Assessment Triggers
 
-Mở lại đánh giá khi:
+Re-open assessments when:
 
-- Thay model, model provider, embedding model hoặc API version.
-- Thêm dữ liệu huấn luyện, nguồn tài liệu hoặc mục đích xử lý mới.
-- Mở rộng đối tượng sử dụng, đặc biệt có trẻ em hoặc nhóm dễ bị tổn thương.
-- Thay system prompt, tool, agent workflow hoặc RAG authorization.
-- Tăng retention, bật human review hoặc thay chính sách logging.
-- Có jailbreak/extraction finding, khiếu nại, sự cố, thay đổi luật hoặc yêu cầu nhà cung cấp.
+- Changing models, model providers, embedding models, or API versions.
+- Adding new training data, document sources, or processing purposes.
+- Expanding user groups, especially to children or vulnerable individuals.
+- Modifying system prompts, tools, agent workflows, or RAG authorization.
+- Extending retention, enabling human review, or altering logging policies.
+- Discovering jailbreak/extraction findings, complaints, incidents, legal changes, or vendor notices.
 
-## 16. Xử lý yêu cầu của chủ thể và kết thúc sử dụng AI
+## 16. Handling Data Subject Requests and Retiring AI Systems
 
-Quyền của chủ thể dữ liệu vẫn cần được xem xét khi dữ liệu đã biến đổi thành vector, nhãn, prompt, output, checkpoint hoặc bản sao. Khả năng xử lý chính xác tùy kiến trúc, loại yêu cầu, cơ sở pháp lý và nghĩa vụ lưu giữ.
+Data subject rights still require consideration once data becomes vectors, labels, prompts, outputs, checkpoints, or copies. Exact feasibility depends on architecture, request type, legal basis, and retention duties.
 
-### 16.1. Data lineage cần thiết
+### 16.1. Required Data Lineage
 
-Muốn biết một dữ liệu đi đâu, hệ thống cần liên kết:
+To know where data went, systems must link:
 
 ```mermaid
 flowchart TD
     A[Source record] --> B[Dataset revision]
     B --> C[Training run]
     C --> D[Model checkpoint]
-    A --> E[Embedding / Vector chunks]
+    A --> E[Embeddings / Vector chunks]
     A --> F[Prompt / Inference logs]
     E --> G[Vector index / Cache]
     F --> H[Provider logs]
@@ -591,124 +591,124 @@ flowchart TD
     K --> H
 ```
 
-### 16.2. Xóa không đơn giản là xóa một dòng dữ liệu
+### 16.2. Deletion Is Not Simply Deleting One Row
 
-Khi có yêu cầu xóa hợp lệ, các bước cần xem xét:
+Upon valid deletion requests, consider these steps:
 
-1. Xác định đúng người, dữ liệu, mục đích và phạm vi yêu cầu.
-2. Tìm dữ liệu nguồn, bản biến đổi, dataset, vector, prompt/log, cache và bên nhận.
-3. Xác định bản nào phải xóa, hạn chế, sửa hoặc được giữ theo nghĩa vụ hợp lệ.
-4. Kiểm tra yêu cầu đối với nhà cung cấp và nhà thầu phụ.
-5. Ngăn dữ liệu bị đưa lại vào queue, index hoặc pipeline huấn luyện.
-6. Đánh giá ảnh hưởng tới checkpoint đã huấn luyện và phương án phù hợp.
-7. Lưu bằng chứng xử lý tối thiểu, không tạo thêm bản sao chứa dữ liệu cá nhân.
+1. Identify the exact person, data, purpose, and request scope.
+2. Locate source data, transformed copies, datasets, vectors, prompts/logs, caches, and recipients.
+3. Determine what must be deleted, restricted, rectified, or retained under valid obligations.
+4. Check obligations for vendors and subprocessors.
+5. Prevent data re-entry into queues, indexes, or training pipelines.
+6. Assess impact on trained checkpoints and appropriate remediation.
+7. Retain minimal handling evidence without creating new copies containing personal data.
 
-**Machine unlearning** là một lĩnh vực kỹ thuật nhằm loại bỏ hoặc giảm ảnh hưởng của dữ liệu cụ thể khỏi mô hình trong một số thiết kế. Không thể giả định mọi mô hình đều hỗ trợ unlearning chính xác, rẻ hoặc có thể chứng minh. Tùy tình huống có thể cần loại bỏ dữ liệu khỏi nguồn và pipeline tương lai, huấn luyện lại, dùng checkpoint sạch, áp dụng phương pháp unlearning có đánh giá hoặc dừng sử dụng model bị ảnh hưởng. Quyết định cuối cùng phải phù hợp quyền, nghĩa vụ và tính khả thi đã được chuyên môn xác nhận.
+**Machine unlearning** is a technical field aimed at removing or reducing specific data influence from models in certain designs. Never assume every model supports exact, cheap, or provable unlearning. Depending on circumstances, options include excluding data from sources and future pipelines, retraining, reverting to clean checkpoints, applying evaluated unlearning methods, or retiring affected models. Final decisions must match rights, obligations, and expert-verified feasibility.
 
-### 16.3. Thu hồi lựa chọn và hạn chế xử lý
+### 16.3. Withdrawing Choice and Restricting Processing
 
-Nếu một mục đích AI dựa trên sự đồng ý hoặc lựa chọn có thể thay đổi, hệ thống cần cập nhật trạng thái cho các luồng liên quan: inference mới, training job chưa chạy, queue, vendor và analytics. Việc ngừng xử lý tương lai và xử lý dữ liệu đã tạo trong quá khứ là hai nhiệm vụ khác nhau; cần giải thích rõ cho chủ thể theo quy định áp dụng.
+If an AI purpose relies on consent or mutable user choices, systems must propagate status updates across related flows: live inference, queued training jobs, queues, vendors, and analytics. Halting future processing vs. handling past derived data are distinct tasks; communicate clearly to subjects per applicable law.
 
-## 17. Quản trị, vai trò và bằng chứng
+## 17. Governance, Roles, and Evidence
 
-AI privacy là trách nhiệm liên chức năng. Nhóm phát triển mô hình không thể tự xác nhận toàn bộ cơ sở pháp lý; nhóm pháp lý không thể kiểm chứng network payload nếu không có bằng chứng kỹ thuật.
+AI privacy is cross-functional. Model developers cannot independently validate all legal bases; legal teams cannot verify network payloads without technical evidence.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 | --- | --- |
-| Product owner | Mục đích tính năng, nhóm người dùng, tác động và phạm vi phát hành |
-| Data owner/steward | Nguồn, chất lượng, lineage, quyền sử dụng và retention dataset |
-| ML/AI engineer | Pipeline, model, prompt, RAG, evaluation, filtering và model version |
-| Platform/DevOps | Runtime, secret, log, deployment, storage, backup và network |
-| Security | Threat modeling, access control, encryption, incident response và red team |
-| Privacy/DPO hoặc đầu mối bảo vệ dữ liệu | Cơ sở, tính cần thiết/tương xứng, quyền chủ thể, DPIA/PIA và minh bạch |
-| Pháp lý/tuân thủ | Quy định áp dụng, hợp đồng, chuyển giao và giới hạn ngành |
-| Vendor/procurement owner | Thẩm định, DPA, subprocessors, retention, xóa và thay đổi nhà cung cấp |
-| QA/evaluation | Test privacy, bộ fixture, bằng chứng, regression và release gate |
-| Người có thẩm quyền phê duyệt | Quyết định go/no-go và rủi ro còn lại trong phạm vi trách nhiệm |
+| Product owner | Feature purpose, user groups, impact, and release scope |
+| Data owner/steward | Dataset sources, quality, lineage, usage rights, and retention |
+| ML/AI engineer | Pipelines, models, prompts, RAG, evaluation, filtering, and model versions |
+| Platform/DevOps | Runtime, secrets, logs, deployment, storage, backups, and networking |
+| Security | Threat modeling, access control, encryption, incident response, and red teaming |
+| Privacy/DPO or privacy lead | Legal basis, necessity/proportionality, subject rights, DPIA/PIA, and transparency |
+| Legal/compliance | Applicable laws, contracts, data transfers, and sector restrictions |
+| Vendor/procurement owner | Due diligence, DPA, subprocessors, retention, deletion, and vendor changes |
+| QA/evaluation | Privacy testing, test fixtures, evidence, regressions, and release gates |
+| Authorized approver | Go/no-go decision and residual risk acceptance within authority |
 
-### 17.1. Hồ sơ bằng chứng trước khi triển khai
+### 17.1. Pre-Deployment Evidence Package
 
-Một gói bằng chứng có thể gồm:
+An evidence package may include:
 
-- Mô tả mục đích, cơ sở xử lý và nhóm chủ thể.
-- Data inventory, sơ đồ luồng dữ liệu, danh sách nguồn và vendor.
-- Dataset provenance và biên bản rà soát chất lượng/giảm định danh.
-- DPIA/PIA hoặc kết quả sàng lọc và quyết định có thẩm quyền.
-- Model card/system description, model version và giới hạn đã biết.
-- Threat model privacy, kết quả extraction/RAG/output tests.
-- Cấu hình logging, retention, quyền truy cập và xóa.
-- DPA/thỏa thuận nhà cung cấp, thông tin subprocessors và khu vực xử lý.
-- Release checklist, test result, finding và quyết định go/no-go.
+- Purpose description, processing basis, and subject groups.
+- Data inventory, data flow diagram, source list, and vendors.
+- Dataset provenance and quality/de-identification review records.
+- DPIA/PIA or screening results and authorized decisions.
+- Model card/system description, model version, and known limitations.
+- Privacy threat model, extraction/RAG/output test results.
+- Logging, retention, access control, and deletion configurations.
+- Vendor DPAs/agreements, subprocessor info, and processing regions.
+- Release checklist, test outcomes, findings, and go/no-go sign-off.
 
-Mỗi bằng chứng cần gắn đúng phiên bản dữ liệu, model, prompt, index, SDK, config và thời điểm. Bằng chứng của bản trước không tự chứng minh bản mới đạt.
+Every piece of evidence must bind to exact versions of data, models, prompts, indexes, SDKs, configs, and timestamps. Prior-version evidence does not automatically certify new versions.
 
-### 17.2. Chỉ giữ bằng chứng cần thiết
+### 17.2. Keep Only Necessary Evidence
 
-Bằng chứng audit có thể chứa prompt thật, ảnh hồ sơ hoặc nội dung nhạy cảm. Ưu tiên report đã làm sạch, mã tham chiếu, ID test, kết quả tổng hợp và hash của artifact. Nếu cần giữ payload gốc để điều tra, phải giới hạn quyền, mục đích, thời hạn và quy trình xử lý quyền của chủ thể.
+Audit evidence can inadvertently store real prompts, profile photos, or sensitive text. Prefer sanitized reports, reference IDs, test IDs, aggregate scores, and artifact hashes. If raw payloads must be retained for investigation, restrict permissions, purpose, retention, and subject-rights handling.
 
-## 18. Bài tập tình huống: trợ lý AI trong ứng dụng giáo dục
+## 18. Case Study Exercise: AI Assistant in an Educational App
 
-Một nền tảng học tập cho học sinh dự định đưa vào trợ lý AI. Nhóm phát triển muốn dùng toàn bộ lịch sử chat, bài tập, ảnh chụp bài làm, ngày sinh, trường/lớp và ghi chú của giáo viên để fine-tune mô hình. Trong quá trình sử dụng, prompt và output được gửi đến một nhà cung cấp bên ngoài; nội dung được lưu ở observability để gỡ lỗi. RAG đọc tài liệu học tập và hồ sơ học sinh nhưng chỉ lọc theo mã lớp. Mô hình có thể gắn nhãn “nguy cơ bỏ học” và đưa gợi ý cho giáo viên.
+A student learning platform plans to add an AI assistant. Developers want to use full chat histories, assignments, photos of student work, dates of birth, school/grade, and teacher notes to fine-tune the model. During use, prompts and outputs are sent to an external provider; content is saved in observability for debugging. RAG reads learning materials and student profiles, filtering only by class ID. The model can assign a "dropout risk" label and offer recommendations to teachers.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định các loại dữ liệu và luồng cần có trong data inventory.
-2. Chỉ ra ít nhất tám rủi ro privacy đặc thù của hệ thống.
-3. Đề xuất phương án giảm dữ liệu huấn luyện và dữ liệu inference.
-4. Xác định kiểm thử trước go-live, gồm RAG authorization, log, extraction và quyền dữ liệu.
-5. Đề xuất điều kiện go/conditional go/no-go và giám sát sau phát hành.
+1. Identify data categories and flows needed in the data inventory.
+2. Pinpoint at least eight AI-specific privacy risks in this system.
+3. Propose training data and inference data minimization options.
+4. Define pre-go-live tests covering RAG authorization, logs, extraction, and data rights.
+5. Propose go/conditional go/no-go criteria and post-release monitoring.
 
-### Hướng giải tham khảo
+### Reference Solution Approach
 
-**(1) Inventory:** Dữ liệu học sinh và người đại diện; tuổi, trường/lớp, bài tập, ảnh/OCR, lịch sử chat, nhận xét giáo viên; dataset/split/checkpoint; prompt/context/output; vector/chunk/index; API nhà cung cấp; APM/log; cache, backup và feedback.
+**(1) Inventory:** Student and guardian data; age, school/grade, assignments, photos/OCR, chat history, teacher notes; datasets/splits/checkpoints; prompts/context/outputs; vectors/chunks/indexes; vendor APIs; APM/logs; caches, backups, and feedback.
 
-**(2) Rủi ro:** Dữ liệu trẻ em; dùng dữ liệu học tập cho mục đích fine-tuning khác mục đích; thu ngày sinh và ảnh không cần thiết; nội dung nhạy cảm trong ghi chú; memorization/extraction; prompt log ở vendor; RAG truy xuất chéo học sinh cùng lớp hoặc chéo lớp; embedding còn tồn tại sau xóa; nhãn dự đoán sai gây ảnh hưởng cách giáo viên đối xử; human review quá rộng; thiếu khả năng xử lý yêu cầu của trẻ/người đại diện.
+**(2) Risks:** Children's data; repurposing learning data for out-of-purpose fine-tuning; unneeded birth dates and photos; sensitive info in notes; memorization/extraction; prompt logs at vendor; RAG cross-access across students within or across classes; embeddings persisting after deletion; inaccurate risk labels prejudicing teacher treatment; overly broad human review; inability to fulfill child/guardian rights requests.
 
-**(3) Giảm dữ liệu:** Xác định task cụ thể; thử mô hình/zero-shot hoặc dữ liệu tổng hợp trước khi fine-tune; nếu cần dataset, chỉ dùng ví dụ được phê duyệt và đã giảm trường; bỏ ngày sinh đầy đủ nếu không cần; tách định danh; chỉ đưa kết quả bài tập liên quan vào prompt; không gửi ảnh gốc khi chỉ cần văn bản đã trích xuất; không log prompt thô.
+**(3) Data minimization:** Define narrow task; try base/zero-shot models or synthetic data before fine-tuning; if datasets are needed, use only approved, field-reduced examples; drop full birth dates if unneeded; separate identifiers; put only relevant assignment scores in prompts; avoid raw photos if extracted text suffices; disable raw prompt logging.
 
-**(4) Kiểm thử:** Role học sinh A không truy xuất hồ sơ B; thay đổi quyền làm index/cache hết quyền; payload prompt không chứa trường ngoài allowlist; sentinel không xuất hiện trong log; thử model extraction trên dữ liệu giả; thử xóa nguồn và vector; kiểm tra queue/vendor; test độ chính xác và tác động của nhãn dự đoán với nhóm phù hợp.
+**(4) Testing:** Student A role cannot retrieve Student B's profile; permission revocation expires index/cache access; prompt payloads contain no out-of-allowlist fields; sentinels never appear in logs; test model extraction on synthetic data; test source and vector deletion; check queues/vendors; test accuracy and impact of risk labels across relevant groups.
 
-**(5) Quyết định:** Không go với thiết kế ban đầu cho đến khi làm rõ cơ sở và điều kiện xử lý dữ liệu trẻ em, giảm dữ liệu, giới hạn vendor, hoàn thành DPIA/PIA khi cần và sửa authorization/logging. Có thể conditional go cho thử nghiệm giới hạn với dữ liệu synthetic/đã được phê duyệt, không dùng output để quyết định bất lợi và có human review. Sau phát hành theo dõi leakage, truy xuất sai quyền, khiếu nại, thay đổi model/vendor và thực hiện quyền.
+**(5) Decision:** No-go on initial design until confirming basis and conditions for children's data, minimizing data, restricting vendors, completing DPIA/PIA where required, and fixing authorization/logging. Conditional go possible for scoped trials with synthetic/approved data, prohibiting adverse decisions from outputs, and enforcing human review. Post-release, monitor leakage, unauthorized retrieval, complaints, model/vendor changes, and rights fulfillment.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why Is It Dangerous? | How to Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra privacy của dataset training | Bỏ sót prompt, log, vector, output và vendor | Đánh giá toàn bộ vòng đời và mọi điểm ranh giới |
-| Dùng dữ liệu công khai như dữ liệu tự do | Bỏ qua ngữ cảnh, quyền và mục đích | Rà soát nguồn, cơ sở và điều kiện tái sử dụng |
-| Thay tên bằng ID rồi gọi là ẩn danh | Có thể liên kết lại hoặc bị mô hình ghi nhớ | Đánh giá tái định danh, giảm trường và bảo vệ mapping |
-| Gửi toàn bộ prompt để gỡ lỗi | Tạo kho dữ liệu nhạy cảm ngoài mục đích | Log metadata, redaction và sampling được phê duyệt |
-| Tin rằng API vendor không lưu dữ liệu | Cấu hình và chính sách có thể có retention/human review | Xác minh hợp đồng, tenant settings và bằng chứng vendor |
-| Chỉ kiểm thử độ chính xác | Bỏ sót memorization, extraction và output disclosure | Thêm privacy threat tests và kiểm tra quyền |
-| Lọc RAG sau khi truy xuất | Dữ liệu đã vào context mô hình trước khi lọc | Kiểm tra quyền trước retrieval, cách ly tenant |
-| Xóa tài liệu nguồn nhưng giữ vector | Vẫn có thể truy xuất dấu vết thông tin | Lineage và quy trình xóa embedding/cache/index |
-| Xem human review là biện pháp đủ | Người duyệt có thể thấy quá nhiều hoặc tin output sai | Giới hạn truy cập, hướng dẫn, audit và quyền sửa |
-| Dùng DP như bảo đảm tuân thủ toàn bộ | Bỏ qua source, mục đích, quyền và các luồng khác | Đặt DP trong tổng thể kiểm soát và giải thích giới hạn |
-| Không đánh giá lại khi đổi model | Hành vi, logging và output có thể đổi | Versioning và privacy regression test |
-| Chấp nhận rủi ro bằng quyết định nội bộ dù thiếu cơ sở | Có thể vi phạm yêu cầu pháp luật bắt buộc | Chuyển privacy/legal, giới hạn hoặc dừng xử lý |
+| Auditing privacy only on training datasets | Misses prompts, logs, vectors, outputs, and vendors | Assess entire lifecycle and every boundary |
+| Treating public data as unrestricted | Ignores context, rights, and purpose | Review sources, bases, and reuse conditions |
+| Swapping names for IDs and calling it anonymous | Still linkable or memorizable by models | Assess re-identification, trim fields, protect mappings |
+| Sending full prompts to debug | Builds sensitive out-of-purpose data stores | Metadata logging, redaction, and approved sampling |
+| Assuming vendor APIs store nothing | Configs and policies may include retention/human review | Verify contracts, tenant settings, and vendor evidence |
+| Testing accuracy alone | Misses memorization, extraction, and output disclosure | Add privacy threat tests and authorization checks |
+| Filtering RAG after retrieval | Data already entered model context before filtering | Enforce permissions pre-retrieval; isolate tenants |
+| Deleting source docs while leaving vectors | Information traces remain retrievable | Lineage and deletion workflows for embeddings/caches/indexes |
+| Treating human review as sufficient | Reviewers may see too much or trust bad outputs | Scope access, guidelines, audits, and correction rights |
+| Using DP as total compliance guarantee | Ignores sources, purposes, rights, and other flows | Position DP within holistic controls and explain limits |
+| Skipping re-assessment on model change | Behavior, logging, and outputs can shift | Versioning and privacy regression testing |
+| Accepting risks internally despite lacking legal basis | May violate mandatory statutory obligations | Escalate to privacy/legal, restrict, or halt processing |
 
-## 20. Checklist privacy trước khi triển khai AI
+## 20. Pre-Deployment AI Privacy Checklist
 
-- [ ] Mục đích AI cụ thể, có chủ sở hữu và không gộp huấn luyện, inference, analytics, marketing.
-- [ ] Cơ sở xử lý và điều kiện pháp lý theo quốc gia/ngành đã được xác định cho từng mục đích.
-- [ ] Đã xác định chủ thể dữ liệu, bao gồm trẻ em, người dễ bị tổn thương và người thứ ba.
-- [ ] Có data inventory và sơ đồ luồng từ nguồn đến dataset, model, prompt, RAG, vendor, log, backup và xóa.
-- [ ] Nguồn dataset, quyền sử dụng, chất lượng, độ chính xác và lineage được kiểm tra.
-- [ ] Đã đánh giá tính cần thiết/tương xứng và phương án ít xâm lấn hơn.
-- [ ] Đã lọc dữ liệu thừa, secret, định danh và nội dung nhạy cảm theo phương pháp phù hợp.
-- [ ] Có đánh giá nguy cơ memorization, membership inference, inversion, extraction và output leakage.
-- [ ] Embedding/vector store có quyền truy cập, retention, tenant isolation và quy trình xóa.
-- [ ] Prompt, context, file và lịch sử hội thoại được giảm thiểu; log không lưu nội dung thô ngoài nhu cầu.
-- [ ] Nhà cung cấp, subprocessors, khu vực xử lý, retention, training use, human review và xóa đã được thẩm định.
-- [ ] RAG kiểm tra quyền trước retrieval và chống truy xuất chéo người dùng/tenant.
-- [ ] Output được kiểm tra theo hậu quả; quyết định có ảnh hưởng được đánh giá chuyên sâu và có cơ chế xem xét.
-- [ ] Có DPIA/PIA hoặc sàng lọc phù hợp, owner, biện pháp và rủi ro còn lại.
-- [ ] Test dùng dữ liệu synthetic/sentinel; phân biệt pass, fail và inconclusive.
-- [ ] Quy trình truy cập, sửa, rút lại, hạn chế và xóa bao phủ source, vector, log, vendor và model artifact khi áp dụng.
-- [ ] Có version model, dataset, prompt, index, config, vendor và bằng chứng kiểm thử trước release.
-- [ ] Có kill switch, incident response, monitoring và trigger đánh giá lại.
-- [ ] Có quyết định go/no-go được phê duyệt; các điều kiện chưa đạt không bị bỏ qua bằng giả định.
+- [ ] AI purpose is specific, owned, and avoids bundling training, inference, analytics, and marketing.
+- [ ] Processing basis and jurisdictional/sectoral legal conditions are established for each purpose.
+- [ ] Data subjects are identified, including children, vulnerable groups, and third parties.
+- [ ] Data inventory and flow maps cover sources, datasets, models, prompts, RAG, vendors, logs, backups, and deletion.
+- [ ] Dataset sources, usage rights, quality, accuracy, and lineage are verified.
+- [ ] Necessity/proportionality and less intrusive alternatives are evaluated.
+- [ ] Excess data, secrets, identifiers, and sensitive content are filtered using suitable methods.
+- [ ] Memorization, membership inference, inversion, extraction, and output leakage risks are evaluated.
+- [ ] Embeddings/vector stores enforce access controls, retention, tenant isolation, and deletion workflows.
+- [ ] Prompts, context, files, and conversation histories are minimized; logs store no unneeded raw content.
+- [ ] Vendors, subprocessors, processing regions, retention, training use, human review, and deletion are vetted.
+- [ ] RAG checks permissions pre-retrieval and blocks cross-user/cross-tenant retrieval.
+- [ ] Outputs are assessed for consequences; high-impact decisions receive deep review and redress mechanisms.
+- [ ] DPIA/PIA or screening exists with owners, controls, and residual risks.
+- [ ] Tests use synthetic/sentinel data; distinguishing pass, fail, and inconclusive.
+- [ ] Access, rectification, withdrawal, restriction, and deletion workflows cover sources, vectors, logs, vendors, and model artifacts where applicable.
+- [ ] Versioned records exist for models, datasets, prompts, indexes, configs, vendors, and pre-release test evidence.
+- [ ] Kill switches, incident response, monitoring, and re-assessment triggers are active.
+- [ ] Approved go/no-go decision exists; unmet conditions are never bypassed by assumptions.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Đánh giá privacy trước khi triển khai AI phải bao quát toàn bộ vòng đời và các luồng dữ liệu thực tế, không chỉ dataset huấn luyện hoặc một bản model.** Cần xác định mục đích và cơ sở xử lý, chứng minh dữ liệu là cần thiết và tương xứng, giảm dữ liệu, xem xét nguy cơ ghi nhớ/trích xuất/suy luận, bảo vệ prompt, RAG, embedding, output, log và nhà cung cấp. Các biện pháp kỹ thuật như pseudonymization, differential privacy, federated learning hay encryption chỉ giải quyết một phần mối đe dọa và không thay thế quản trị dữ liệu, minh bạch hoặc quyền của chủ thể. Trước phát hành phải có kiểm thử, bằng chứng theo phiên bản, DPIA/PIA khi cần và quyết định go/no-go có thẩm quyền. Sau phát hành, thay đổi model, dữ liệu, prompt, vendor hoặc mục đích phải kích hoạt đánh giá lại. Đây là cách đưa **Privacy by Design** vào hệ thống AI từ thiết kế đến vận hành và kết thúc xử lý.
+**Pre-deployment AI privacy assessment must span the entire lifecycle and actual data flows, not merely training datasets or a single model artifact.** Establish purpose and processing basis, demonstrate necessity and proportionality, minimize data, evaluate memorization/extraction/inference risks, and protect prompts, RAG, embeddings, outputs, logs, and vendors. Technical safeguards such as pseudonymization, differential privacy, federated learning, or encryption address only slices of the threat landscape and never replace data governance, transparency, or data subject rights. Before launch, require testing, version-bound evidence, DPIA/PIA where needed, and authorized go/no-go sign-off. After launch, changes to models, data, prompts, vendors, or purposes must trigger re-assessment. That is how **Privacy by Design** is embedded into AI systems from design through operation and end-of-life.

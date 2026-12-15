@@ -1,179 +1,179 @@
 # Support recovery intake
 
-## 1. Tiếp nhận hỗ trợ là bước nào trong luồng khôi phục?
+## 1. Where does support intake sit in the recovery flow?
 
-Support recovery intake là bước nhận yêu cầu trợ giúp khi người dùng không thể lấy lại quyền truy cập bằng các phương thức hiện có. Tình huống có thể là mất mật khẩu, mất điện thoại MFA, không dùng được passkey, mất khóa bảo mật hoặc nghi ngờ tài khoản đã bị chiếm.
+Support recovery intake is the step of receiving a help request when a user cannot regain access using their existing methods. The situation may involve a lost password, a lost MFA phone, an unusable passkey, a lost security key, or a suspected account takeover.
 
-Kết quả của bước này là một hồ sơ đủ rõ để chuyển đúng quy trình xử lý. Việc tạo hồ sơ không chứng minh người gửi là chủ tài khoản và không tự cho phép đặt lại mật khẩu, gỡ MFA hay đổi địa chỉ khôi phục.
+The output of this step is a case record clear enough to be routed to the proper handling process. Creating a case record does not prove the submitter is the account owner and does not by itself authorize resetting a password, removing MFA, or changing a recovery address.
 
-Ba trạng thái cần được tách biệt:
+Three states need to be separated:
 
-| Điều đã đạt | Ý nghĩa |
+| Achieved state | Meaning |
 | --- | --- |
-| Đã tiếp nhận yêu cầu | Hệ thống đã lưu được thông tin cần thiết để xử lý |
-| Đã xác minh đủ điều kiện | Bằng chứng đã được kiểm tra theo chính sách phù hợp |
-| Đã khôi phục quyền truy cập | Các thay đổi được phép đã hoàn tất theo hợp đồng nghiệp vụ |
+| Request received | The system has stored the information needed for processing |
+| Eligibility verified | Evidence has been checked against the appropriate policy |
+| Access recovered | Permitted changes have been completed under the business contract |
 
-Nếu giao diện hoặc nhân viên nói “đã duyệt khôi phục” ngay sau khi tạo ticket, người yêu cầu có thể hiểu rằng đã được cấp quyền dù chưa qua xác minh.
+If the UI or an agent says "recovery approved" right after creating a ticket, the requester may understand that access has been granted even before verification.
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) nhấn mạnh rằng cơ chế hỗ trợ lấy lại quyền truy cập khi mất MFA không được trở thành đường vòng chiếm tài khoản. Tiếp nhận vì vậy cần hỗ trợ người gặp khó khăn mà vẫn giữ nguyên các điều kiện cấp quyền.
+[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) emphasizes that mechanisms supporting access recovery when MFA is lost must not become an account takeover bypass. Intake must therefore assist users in difficulty while preserving authorization conditions.
 
-## 2. Xác định mục tiêu và giới hạn của intake
+## 2. Defining the goals and limits of intake
 
-Một bước tiếp nhận có thể thực hiện các công việc sau:
+An intake step can perform the following tasks:
 
-- Ghi nhận loại khó khăn và phương thức được báo mất hoặc không dùng được.
-- Thu thập định danh cần thiết để tìm hồ sơ theo chính sách.
-- Ghi nhận kênh liên lạc và mức độ xác minh của kênh đó.
-- Phân biệt mất phương thức với nghi ngờ bị chiếm quyền.
-- Hướng dẫn đường tự phục vụ còn phù hợp.
-- Tạo mã hồ sơ và chuyển hàng đợi đúng chuyên môn.
-- Ghi dấu vết ai tiếp nhận, từ kênh nào và khi nào.
+- Record the type of difficulty and the method reported as lost or unusable.
+- Collect the identifier needed to locate the record according to policy.
+- Record the communication channel and the verification level of that channel.
+- Distinguish between a lost method and a suspected takeover.
+- Guide the user to a self-service path that is still applicable.
+- Generate a case reference and route it to the appropriate specialist queue.
+- Record an audit trail of who handled the intake, from which channel, and when.
 
-Các thay đổi nhạy cảm cần thuộc một quy trình có quyền và điều kiện riêng. Nhân viên tiếp nhận không nên có nút “bỏ qua MFA” chỉ vì đã nói chuyện với người gọi.
+Sensitive changes must belong to a process with separate permissions and conditions. Intake staff should not have a "bypass MFA" button merely because they spoke with the caller.
 
-Không lấy mức độ khẩn cấp, sự tự tin của người gọi hoặc việc họ biết nhiều thông tin cá nhân làm kết luận sở hữu tài khoản. Đây đều có thể là yếu tố của một cuộc social engineering.
+Do not treat urgency, the caller's confidence, or their knowledge of many personal details as proof of account ownership. Any of these can be elements of a social engineering attack.
 
-Một nguyên tắc thiết kế hữu ích là:
+A useful design principle is:
 
-> Intake tạo khả năng xử lý hồ sơ; xác minh và phê duyệt mới tạo điều kiện cho hành động khôi phục được phép.
+> Intake enables case handling; verification and approval create the conditions for a permitted recovery action.
 
-## 3. Chọn kênh tiếp nhận và ghi đúng mức tin cậy
+## 3. Selecting intake channels and recording the right trust level
 
-Yêu cầu có thể đến từ biểu mẫu công khai, ứng dụng, chat, email hoặc cuộc gọi. Các kênh không mang cùng mức xác thực.
+Requests may arrive from a public form, an application, chat, email, or a phone call. Channels do not carry the same level of authentication.
 
-| Kênh tiếp nhận | Điều có thể biết | Điều không được mặc định |
+| Intake channel | What can be known | What must not be assumed |
 | --- | --- | --- |
-| Biểu mẫu chưa đăng nhập | Có một người gửi dữ liệu khai báo | Người đó là chủ tài khoản |
-| Email gửi tới hỗ trợ | Có một thư và thông tin liên quan đến việc gửi thư | Địa chỉ người gửi đủ để cấp quyền khôi phục |
-| Cuộc gọi | Có một tương tác thoại | Caller ID hoặc giọng nói chứng minh danh tính |
-| Phiên đã đăng nhập | Có principal theo ngữ cảnh xác thực hiện tại | Session chưa bị chiếm hoặc đủ quyền thay MFA |
-| Kênh nội bộ của tổ chức | Người gọi đi qua một hệ thống nội bộ | Mọi nhân viên nội bộ được phép khôi phục mọi tài khoản |
+| Unauthenticated form | Someone submitted self-declared data | That person is the account owner |
+| Email sent to support | A message exists along with sending-related metadata | The sender address is sufficient to grant recovery |
+| Phone call | A voice interaction occurred | Caller ID or voice proves identity |
+| Logged-in session | A principal exists in the current authentication context | The session has not been hijacked or holds enough authority to change MFA |
+| Organization internal channel | The caller came through an internal system | Every internal employee is permitted to recover every account |
 
-Danh tính nhân viên xử lý cũng phải rõ. Dùng principal nhân viên có kiểm soát, tránh chỉ lưu một tên hiển thị hoặc tài khoản chung khi cần quy trách nhiệm.
+The identity of the handling agent must also be clear. Use a controlled staff principal, avoiding storing only a display name or shared account when accountability is needed.
 
-Nếu khách hàng được chuyển giữa các kênh, giữ liên kết hồ sơ và lịch sử xác minh có nguồn. Không để mỗi nhân viên hiểu rằng người trước đã xác minh chỉ vì hồ sơ có trạng thái “đang xử lý”.
+If a customer is transferred between channels, preserve the case link and sourced verification history. Do not let each agent assume a previous agent already verified the user just because the case status is "in progress".
 
-Một lần chuyển cuộc gọi hoặc một tin nhắn từ tài khoản chat mới không tự kế thừa quyền của phiên trước. Phải xác định điều kiện liên kết giữa các tương tác.
+A call transfer or a message from a new chat account does not automatically inherit the authority of the previous session. Linking conditions between interactions must be defined.
 
-## 4. Thu thập dữ liệu tối thiểu và có mục đích
+## 4. Collecting minimal and purposeful data
 
-Intake nên hỏi những thông tin giúp phân loại và chuyển xử lý. Không yêu cầu người dùng đổ toàn bộ dữ liệu cá nhân vào ticket.
+Intake should ask for information that helps classify and route the case. Do not ask the user to dump all personal data into a ticket.
 
-| Thông tin | Mục đích | Giới hạn |
+| Information | Purpose | Limit |
 | --- | --- | --- |
-| Dịch vụ hoặc tenant liên quan | Định tuyến đúng hệ thống | Không tiết lộ thông tin tenant khác |
-| Định danh tài khoản khai báo | Hỗ trợ tra cứu nội bộ | Chưa phải bằng chứng sở hữu |
-| Loại sự cố | Mất mật khẩu, MFA, passkey hoặc thiết bị | Dùng danh mục rõ ràng, có mô tả ngắn nếu cần |
-| Phương thức còn dùng được | Tìm đường tự phục vụ hoặc xác minh phù hợp | Chỉ hỏi tình trạng, không hỏi bí mật của phương thức |
-| Dấu hiệu bất thường | Phân loại nghi ngờ bị chiếm quyền | Ghi là điều được báo cáo nếu chưa được kiểm chứng |
-| Kênh liên lạc đề xuất | Trao đổi về hồ sơ | Không tự biến thành địa chỉ recovery mới |
-| Thời điểm phát hiện | Hỗ trợ đánh giá diễn biến | Phân biệt thời gian khai báo và thời gian máy chủ nhận |
-| Nhu cầu hỗ trợ tiếp cận | Chọn cách hướng dẫn phù hợp | Không tự hạ điều kiện bảo mật |
+| Related service or tenant | Route to the right system | Do not disclose information about other tenants |
+| Declared account identifier | Support internal lookup | Not yet proof of ownership |
+| Incident type | Lost password, MFA, passkey, or device | Use clear categories, with a short description if needed |
+| Remaining usable methods | Find an appropriate self-service or verification path | Ask only about status, never ask for method secrets |
+| Anomaly indicators | Classify suspected takeover | Record as reported if not yet verified |
+| Proposed contact channel | Communicate about the case | Do not automatically turn it into a new recovery address |
+| Time of discovery | Help assess the timeline | Distinguish declared time from server receipt time |
+| Accessibility support needs | Choose an appropriate guidance format | Do not lower security requirements |
 
-Ví dụ câu hỏi phù hợp: “Bạn còn sử dụng được phương thức xác thực nào đã đăng ký?” hoặc “Bạn có nghi ngờ tài khoản đang bị người khác sử dụng không?”.
+Examples of appropriate questions: "Which registered authentication methods can you still use?" or "Do you suspect someone else is currently using the account?".
 
-Không hỏi người dùng gửi mật khẩu, OTP đăng nhập, mã khôi phục hoặc seed MFA vào chat, email hay phần mô tả ticket. Nếu một quy trình hợp lệ cần trình mã khôi phục, người dùng phải nhập tại giao diện xác minh chính thức được thiết kế cho mục đích đó, không gửi bí mật cho nhân viên để ghi chú.
+Do not ask users to send passwords, login OTPs, recovery codes, or MFA seeds in chat, email, or ticket descriptions. If a valid process requires presenting a recovery code, the user must enter it at an official verification interface designed for that purpose, not send secrets to an agent to note down.
 
-Không yêu cầu ảnh giấy tờ một cách mặc định chỉ vì người dùng gọi hỗ trợ. Nếu có bước xác minh danh tính được phép, bước đó cần mục đích, điều kiện thu thập, nơi lưu và quyền truy cập riêng.
+Do not request photos of identity documents by default merely because the user called support. If an authorized identity verification step exists, that step requires its own purpose, collection conditions, storage location, and access controls.
 
-## 5. Tìm tài khoản mà không tiết lộ thông tin
+## 5. Looking up accounts without disclosing information
 
-Định danh người dùng nhập giúp hệ thống tra cứu, nhưng phản hồi công khai không nên trở thành công cụ dò tài khoản.
+Identifiers entered by the user help the system look up records, but public responses must not become an account enumeration tool.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request) khuyến nghị thông điệp nhất quán cho tài khoản tồn tại và không tồn tại, cùng kiểm soát thời gian phản hồi và lạm dụng. Với intake công khai, cần xét cả lời nhắn tự động lẫn cách nhân viên trả lời để tránh tiết lộ cùng thông tin qua kênh khác.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request) recommends consistent messaging for existing and non-existing accounts, along with controls on response timing and abuse. For public intake, both automated messages and how agents reply must be considered to avoid leaking the same information through another channel.
 
-Một lời tiếp nhận có thể là:
+An intake acknowledgment can look like:
 
 ```text
-Chúng tôi đã nhận thông tin bạn gửi.
+We have received the information you submitted.
 
-Hồ sơ sẽ được kiểm tra theo quy trình hỗ trợ truy cập.
-Việc tiếp nhận chưa xác nhận quyền sở hữu tài khoản
-và chưa thay đổi các phương thức đăng nhập.
+Your case will be reviewed under the access support process.
+Receiving this request does not confirm account ownership
+and has not changed any sign-in methods.
 
-Không gửi mật khẩu, OTP hoặc mã khôi phục trong phần trao đổi.
-Chỉ sử dụng các bước được hướng dẫn trên kênh chính thức.
+Do not send passwords, OTPs, or recovery codes in correspondence.
+Only follow the steps instructed on official channels.
 ```
 
-Không trả lại địa chỉ email đầy đủ, số điện thoại hay danh sách MFA của tài khoản chỉ để hỏi “có đúng của bạn không?”. Người gọi chưa xác minh có thể thu thập thông tin từ cách xác nhận đó.
+Do not read back the account's full email address, phone number, or list of MFA methods just to ask "is this yours?". An unverified caller can harvest information from that kind of confirmation.
 
-Nếu không tìm thấy hoặc không thể xác định duy nhất tài khoản, ghi trạng thái nội bộ phù hợp và chuyển xử lý theo chính sách. Không tự tạo một liên kết tài khoản chỉ vì tên hoặc địa chỉ gần giống.
+If the account cannot be found or cannot be uniquely identified, record an appropriate internal status and route it according to policy. Do not automatically create an account link just because a name or address looks similar.
 
-Thông tin nội bộ rằng hồ sơ đã được liên kết tới một tài khoản vẫn cần quyền truy cập. Nó không nên xuất hiện trong endpoint tra trạng thái công khai không có kiểm soát.
+Internal information indicating that a case has been linked to an account still requires access control. It should not appear on an uncontrolled public status-lookup endpoint.
 
-## 6. Tách kênh liên lạc khỏi quyền kiểm soát tài khoản
+## 6. Separating the communication channel from account control
 
-Một người mất email cũ thường đề nghị hỗ trợ liên hệ qua email mới. Có thể cần một kênh như vậy để trao đổi hướng dẫn, nhưng đây là một lời khai cần được quản lý.
+Someone who lost their old email often asks support to contact them at a new email. Such a channel may be needed to exchange instructions, but it is a claim that must be managed.
 
-Cần phân biệt:
+Distinguish between:
 
-- Địa chỉ dùng để trao đổi về hồ sơ.
-- Địa chỉ được đăng ký nhận thông báo bảo mật.
-- Địa chỉ được phép nhận bằng chứng hoặc mã khôi phục.
-- Địa chỉ đăng nhập hoặc thông tin liên hệ của tài khoản.
+- The address used to communicate about the case.
+- The address registered to receive security notifications.
+- The address permitted to receive recovery evidence or codes.
+- The sign-in address or contact information of the account.
 
-Xác nhận người gửi có thể nhận email tại địa chỉ mới chỉ chứng minh một mức kiểm soát của địa chỉ đó theo cơ chế xác nhận; không chứng minh họ sở hữu tài khoản đang yêu cầu khôi phục.
+Confirming that the submitter can receive email at a new address only proves a degree of control over that address under the confirmation mechanism; it does not prove they own the account requesting recovery.
 
-Không thay địa chỉ recovery của tài khoản ngay tại intake để “gửi link cho tiện”. Nếu làm vậy, kẻ tấn công có thể tự chọn nơi nhận bước khôi phục tiếp theo.
+Do not change the account's recovery address immediately at intake "to send the link conveniently". Doing so lets an attacker choose where the next recovery step is delivered.
 
-Nếu cần callback, nguồn số gọi lại và mục đích cuộc gọi phải được quy định. Một số vừa được người gọi cung cấp không tự trở thành số đã xác minh của tài khoản. Số đã có từ trước cũng cần xem xét trạng thái mất an toàn hoặc không còn sử dụng.
+If a callback is needed, the source of the callback number and the call's purpose must be defined. A number just provided by the caller does not automatically become a verified number for the account. Existing numbers on file must also be evaluated for compromise or disuse.
 
-Không tự khôi phục địa chỉ cũ khi người dùng nói địa chỉ mới không dùng được. Địa chỉ cũ có thể đã bị thay vì bị lộ, mất quyền kiểm soát hoặc được cấp lại cho người khác.
+Do not automatically restore an old address when the user says the new address does not work. The old address may have been changed because it was exposed, lost control, or reassigned to someone else.
 
-## 7. Phân loại rủi ro để chuyển xử lý, không tự cấp quyền
+## 7. Classifying risk for routing, not granting access
 
-Một sơ đồ phân loại minh họa:
+An illustrative classification flow:
 
 ```text
-Nhận yêu cầu
-  -> kiểm tra dữ liệu đủ để tiếp nhận
-  -> ghi tình trạng phương thức còn dùng được
-  -> ghi nghi vấn bị chiếm quyền nếu được báo cáo
-  -> tìm đường xử lý được chính sách cho phép
-     -> hướng dẫn tự phục vụ
-     -> chuyển xem xét hỗ trợ
-     -> chuyển đội xử lý sự cố theo tiêu chí
-     -> yêu cầu bổ sung thông tin tối thiểu
+Receive request
+  -> verify data is sufficient for intake
+  -> record status of remaining usable methods
+  -> record suspected takeover if reported
+  -> find a policy-permitted handling path
+     -> guide to self-service
+     -> route to support review
+     -> escalate to incident response team per criteria
+     -> request minimal additional information
 ```
 
-Không tự động tắt toàn bộ tài khoản chỉ vì một người chưa xác minh đánh dấu “tài khoản đã bị hack”. Việc tiếp nhận nghi vấn và việc áp dụng biện pháp bảo vệ cần được phân biệt để tránh tạo công cụ gây từ chối dịch vụ.
+Do not automatically disable the entire account just because an unverified person flagged "account was hacked". Receiving a suspicion report and applying protective measures must be separated to avoid creating a denial-of-service tool.
 
-Điều này cũng không có nghĩa bỏ qua dấu hiệu nguy hiểm. Những hành động đình chỉ, thu hồi hoặc hạn chế phù hợp cần đi qua cơ chế xử lý có điều kiện, quyền hạn và đánh giá rủi ro đã được xác định.
+This also does not mean ignoring warning signs. Appropriate suspension, revocation, or restriction actions must go through a handling mechanism with defined conditions, authority, and risk assessment.
 
-Các trường hợp cần được chú ý có thể gồm mất cả email lẫn MFA, yêu cầu thay địa chỉ liên lạc ngay lập tức, tài khoản có quyền cao, nhiều hồ sơ tương tự hoặc người gọi cố ép bỏ qua quy trình.
+Cases requiring attention may include losing both email and MFA, requesting an immediate contact address change, high-privilege accounts, multiple similar cases, or a caller pressuring staff to skip the process.
 
-“Khẩn cấp” là thông tin phân loại, không phải quyền vượt kiểm soát. Không hứa bỏ bước xác minh vì người gọi là lãnh đạo, khách hàng lớn hoặc đang chịu áp lực thời gian.
+"Urgent" is classification metadata, not authority to bypass controls. Do not promise to skip verification steps because the caller is an executive, a major customer, or under time pressure.
 
-## 8. Chọn đường xác minh phù hợp với nền tảng tài khoản
+## 8. Choosing a verification path aligned with account foundation
 
-Intake cần biết đường xử lý nào được chính sách hỗ trợ, nhưng không tự sáng tạo cách xác minh khi người dùng không đáp ứng được đường hiện có.
+Intake needs to know which handling paths are supported by policy, but must not invent verification methods when the user cannot satisfy existing paths.
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery-methods) mô tả các nhóm phương thức khôi phục và cho phép phương thức đặc thù ứng dụng dựa trên phân tích rủi ro được tài liệu hóa. Việc có nhân viên hỗ trợ tham gia không tự tạo một ngoại lệ để bỏ mọi yêu cầu.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery-methods) describes categories of recovery methods and allows application-specific methods based on documented risk analysis. Having a support agent involved does not by itself create an exception to bypass all requirements.
 
-Nếu tài khoản từng được xác minh danh tính theo một quy trình phù hợp, có thể tồn tại đường xác minh lại gắn với hồ sơ đã thiết lập. Nếu chưa từng có sự ràng buộc đó, một ảnh giấy tờ mới không tự chứng minh người cầm giấy là chủ của tài khoản hiện có.
+If the account previously underwent identity verification under an appropriate process, a re-verification path tied to the established record may exist. Without such prior binding, a new photo of an identity document does not by itself prove the holder owns the existing account.
 
-Trong phạm vi NIST, tài liệu cũng phân biệt tài khoản chưa qua identity proofing với trường hợp có thể sử dụng reproofing. Không nên dùng cùng một lời hứa “chỉ cần giấy tờ là lấy lại được” cho mọi tài khoản. [NIST SP 800-63B-4, yêu cầu khôi phục](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-without-identity-proofing)
+Within NIST's scope, the document also distinguishes accounts without prior identity proofing from cases where reproofing can be used. The same promise of "just send an ID to get it back" should not be applied to all accounts. [NIST SP 800-63B-4, recovery requirements](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-without-identity-proofing)
 
-Tên, ngày sinh, thông tin công khai hoặc ảnh chụp màn hình có thể có ích cho việc tìm hồ sơ, nhưng không nên được coi là bằng chứng đủ chỉ vì người gọi biết chúng.
+Name, date of birth, public information, or screenshots may be useful for locating a record, but should not be treated as sufficient evidence merely because the caller knows them.
 
-Nếu không có đường khôi phục được phép, cần báo đúng giới hạn và chuyển quy trình xử lý ngoại lệ nếu tổ chức có quy định. Không cấp quyền bằng một phương thức yếu hơn do nhân viên tự chọn để đóng ticket.
+If no permitted recovery path exists, report the limitation accurately and route to an exception process if the organization defines one. Do not grant access using a weaker method chosen ad hoc by an agent to close the ticket.
 
-## 9. Quản lý trạng thái intake độc lập với xác minh
+## 9. Managing intake state independently from verification
 
-Một mô hình trạng thái intake minh họa:
+An illustrative intake state model:
 
-| Trạng thái | Điều được xác nhận |
+| State | What is confirmed |
 | --- | --- |
-| RECEIVED | Thông tin tối thiểu đã được tiếp nhận và lưu |
-| NEEDS_INFORMATION | Thiếu dữ liệu cần thiết để định tuyến |
-| ROUTED_TO_SELF_SERVICE | Đã hướng dẫn một đường tự phục vụ phù hợp |
-| READY_FOR_REVIEW | Hồ sơ đã đủ để chuyển người có trách nhiệm xem xét |
-| CLOSED | Công việc tiếp nhận đã kết thúc theo một lý do xác định |
+| RECEIVED | Minimal information has been received and stored |
+| NEEDS_INFORMATION | Data required for routing is missing |
+| ROUTED_TO_SELF_SERVICE | An appropriate self-service path has been provided |
+| READY_FOR_REVIEW | The case is sufficient to forward to a responsible reviewer |
+| CLOSED | Intake work has ended for a defined reason |
 
-Những trạng thái này không phải kết quả xác minh danh tính hoặc kết quả thay credential.
+These states are not identity verification results or credential change results.
 
-Ví dụ hồ sơ nội bộ đã giảm dữ liệu nhạy cảm:
+Example of a redacted internal case record:
 
 ```json
 {
@@ -202,81 +202,81 @@ Ví dụ hồ sơ nội bộ đã giảm dữ liệu nhạy cảm:
 }
 ```
 
-Các giá trị chỉ là ví dụ. Dữ liệu định danh và liên lạc được lưu ở nơi được bảo vệ; tham chiếu không phải quyền tải dữ liệu đó.
+Values are examples only. Identifier and contact data are stored in protected storage; a reference is not authority to load that data.
 
-`reportedRemainingMethods` và `reportedCompromise` là lời khai, không phải trạng thái tài khoản đã được máy chủ chứng minh. `READY_FOR_REVIEW` chỉ nói hồ sơ đủ để xem xét, còn `recoveryAuthority=NONE` diễn đạt intake chưa cấp quyền khôi phục.
+`reportedRemainingMethods` and `reportedCompromise` are claims, not server-proven account state. `READY_FOR_REVIEW` only states that the case is ready to review, while `recoveryAuthority=NONE` expresses that intake has not granted recovery authority.
 
-Nếu một hồ sơ được chuyển đi rồi quay lại cần bổ sung, phải giữ nguồn và thời điểm của các thay đổi. Không dùng một nhãn “verified” chung cho cả xác nhận email liên lạc và xác minh quyền sở hữu tài khoản.
+If a case is routed out and returns needing additions, preserve the source and timestamps of changes. Do not use a single generic "verified" label for both confirming a contact email and verifying account ownership.
 
-## 10. Chống lạm dụng và giữ chuỗi bàn giao
+## 10. Preventing abuse and preserving the handoff chain
 
-Kênh hỗ trợ công khai có thể bị dùng để tạo hàng loạt hồ sơ, gây quá tải, làm mệt nhân viên hoặc tiếp cận nhiều nhân viên để tìm người dễ bỏ quy trình.
+Public support channels can be used to create bulk cases, cause overload, exhaust staff, or approach multiple agents to find someone willing to skip the process.
 
-Một thiết kế có thể phối hợp:
+A design can combine:
 
-- Giới hạn tốc độ và khối lượng theo các phạm vi phù hợp.
-- Giới hạn kích thước dữ liệu, nội dung tự do và tệp đính kèm.
-- Phát hiện hồ sơ lặp nhưng không tự tiết lộ rằng người khác đã mở hồ sơ.
-- Ghi lịch sử chuyển người xử lý để tránh xác minh lại theo tiêu chuẩn thấp hơn.
-- Tách quyền tiếp nhận, đánh giá và thực hiện thay đổi nhạy cảm.
-- Theo dõi việc yêu cầu đổi kênh, thay thông tin hoặc bỏ bước nhiều lần.
+- Rate and volume limits across appropriate scopes.
+- Limits on data size, free-form text, and attachments.
+- Duplicate case detection without revealing that someone else opened a case.
+- Recording handler transfer history to avoid re-verifying under lower standards.
+- Separating intake, evaluation, and execution permissions for sensitive changes.
+- Monitoring repeated requests to switch channels, alter information, or skip steps.
 
-Không khóa tài khoản của nạn nhân chỉ vì có quá nhiều ticket chưa xác minh. Kiểm soát lạm dụng cần bảo vệ khả năng sử dụng của chủ tài khoản và khả năng xử lý của đội hỗ trợ.
+Do not lock a victim's account merely because too many unverified tickets exist. Abuse controls must protect the account owner's usability and the support team's processing capacity.
 
-Không gộp hai hồ sơ chỉ vì cùng tên, IP hoặc cùng số điện thoại khai báo. Việc liên kết cần có căn cứ và quyền truy cập phù hợp để tránh làm lộ trao đổi của người khác.
+Do not merge two cases solely based on matching declared name, IP, or phone number. Linking requires sufficient grounds and proper access controls to avoid exposing someone else's correspondence.
 
-Mỗi lần bàn giao nên giữ được: nội dung đã được khai báo, nội dung nào đã được kiểm tra, ai kiểm tra, theo quy trình nào và việc gì còn chưa đạt. Một câu “khách hàng đã qua hỗ trợ trước đó” không đủ.
+Each handoff should preserve: what was declared, what was checked, who checked it, under which process, and what remains unmet. A single sentence saying "customer previously contacted support" is not enough.
 
-Mã hồ sơ dùng để tham chiếu, không mặc nhiên cấp quyền đọc toàn bộ ticket. Nếu có trang theo dõi cho người chưa đăng nhập, phải thiết kế cơ chế kiểm soát truy cập riêng thay vì chỉ dựa vào việc biết caseRef.
+A case reference is for reference, not implicit permission to read the full ticket. If there is a status-tracking page for unauthenticated users, design separate access controls rather than relying solely on knowing `caseRef`.
 
-## 11. Phản hồi, quyền nhân viên và bảo vệ dữ liệu
+## 11. Responses, staff permissions, and data protection
 
-Nhân viên tiếp nhận cần mẫu hướng dẫn rõ ràng, nhưng không nên công bố ngưỡng chống gian lận hoặc nội dung xác minh nội bộ giúp người gọi điều chỉnh câu chuyện.
+Intake staff need clear guidance templates, but should not publish anti-fraud thresholds or internal verification details that help callers tailor their story.
 
-Một phản hồi có thể gồm:
+A response may include:
 
 ```text
-Hồ sơ của bạn đã được tiếp nhận với mã tham chiếu được cung cấp.
+Your case has been received with the provided reference code.
 
-Bước tiếp theo là kiểm tra thông tin theo quy trình hỗ trợ truy cập.
-Chúng tôi chưa thay đổi mật khẩu hoặc phương thức xác thực.
+The next step is to review the information under the access support process.
+We have not changed your password or authentication methods.
 
-Không gửi mật khẩu, OTP, mã khôi phục hay ảnh giấy tờ trong thư trả lời này.
-Nếu cần thêm bước xác minh, hãy thực hiện trên kênh chính thức được hướng dẫn.
+Do not send passwords, OTPs, recovery codes, or ID photos in reply to this message.
+If additional verification steps are needed, complete them on the instructed official channel.
 
-Việc có mã hồ sơ không thay thế các điều kiện khôi phục tài khoản.
+Having a case code does not replace account recovery requirements.
 ```
 
-Không hứa chắc thời điểm hoàn tất hoặc kết quả cấp lại quyền khi còn chờ xác minh. Có thể nêu thời gian xử lý dự kiến theo cam kết vận hành thực tế, đồng thời phân biệt thời gian xem hồ sơ với thời gian khôi phục thành công.
+Do not promise a completion time or access-grant outcome while verification is pending. Estimated review times based on realistic operational commitments may be stated, while distinguishing case review time from successful recovery time.
 
-Quyền của nhân viên tiếp nhận nên đủ để xem và cập nhật hồ sơ được giao, không tự bao gồm quyền gỡ MFA, sửa passkey, đọc toàn bộ bằng chứng hoặc xuất dữ liệu hàng loạt.
+Intake staff permissions should suffice to view and update assigned cases, without implicitly including authority to remove MFA, modify passkeys, read all evidence, or bulk-export data.
 
-Ghi audit việc tạo hồ sơ, thay đổi dữ liệu liên hệ, chuyển hàng đợi và truy cập nhạy cảm. Tách actor người yêu cầu, nhân viên xử lý và tài khoản mục tiêu; không ghi chủ tài khoản là người khởi tạo khi mới có dữ liệu khai báo.
+Audit case creation, contact data changes, queue transfers, and sensitive access. Separate the requester actor, handling agent, and target account; do not record the account owner as the initiator when only self-declared data exists.
 
-Đặt chính sách lưu giữ cho ticket, bản ghi cuộc gọi và tệp đính kèm. Không sao chép dữ liệu nhạy cảm sang log vận hành hoặc các kênh trao đổi không có kiểm soát chỉ để bàn giao thuận tiện.
+Set retention policies for tickets, call recordings, and attachments. Do not copy sensitive data into operational logs or uncontrolled communication channels merely for convenient handoff.
 
-Nếu người dùng tự gửi bí mật hoặc giấy tờ ngoài quy trình, cần xử lý theo cơ chế bảo vệ dữ liệu đã được định nghĩa, tránh tiếp tục chuyển tiếp nguyên nội dung cho nhiều người.
+If a user sends secrets or identity documents outside the process on their own, handle them according to defined data-protection procedures, avoiding forwarding the raw contents to multiple people.
 
-## 12. Tình huống minh họa
+## 12. Illustrative scenarios
 
-### Mất điện thoại MFA nhưng còn phương thức khác
+### Lost MFA phone but another method remains
 
-Nhân viên tiếp nhận ghi loại phương thức bị mất và tình trạng phương thức còn lại do người dùng khai báo. Nếu có đường tự phục vụ phù hợp, hướng dẫn người dùng thực hiện tại giao diện chính thức. Không yêu cầu họ đọc OTP cho nhân viên hoặc tắt MFA để rút ngắn thao tác.
+The intake agent records the lost method type and the status of the remaining method declared by the user. If a suitable self-service path exists, guide the user to complete it on the official interface. Do not ask them to read an OTP to the agent or disable MFA to shorten the steps.
 
-### Không còn truy cập email và khóa bảo mật
+### No longer has access to email and security key
 
-Hồ sơ được chuyển sang đường xem xét được chính sách cho phép. Email mới được ghi là kênh liên lạc đề xuất với trạng thái rõ ràng; nó không tự trở thành nơi nhận quyền khôi phục.
+The case is routed to a policy-permitted review path. The new email is recorded as a proposed communication channel with an explicit status; it does not automatically become a destination for recovery authority.
 
-### Người gọi nói mình là quản lý và cần xử lý ngay
+### Caller claims to be a manager and needs immediate handling
 
-Nhân viên ghi nhận mức độ khẩn cấp, nhưng vẫn giữ điều kiện xác minh và phạm vi quyền. Danh xưng, chức vụ hoặc sự thúc ép không thay thế bằng chứng.
+The agent notes the urgency level, while maintaining verification requirements and permission boundaries. Titles, job positions, or pressure do not replace evidence.
 
-### Người dùng báo tài khoản vừa bị chiếm
+### User reports the account was just compromised
 
-Intake ghi nhận nghi vấn và chuyển đúng cơ chế xử lý sự cố. Các biện pháp bảo vệ được đánh giá theo chính sách; việc gửi một báo cáo chưa xác minh không tự cho phép thay credential hoặc khóa toàn bộ tài khoản.
+Intake records the suspicion and routes it to the proper incident-handling mechanism. Protective measures are evaluated according to policy; submitting an unverified report does not automatically authorize changing credentials or locking the entire account.
 
-### Hồ sơ trước chưa hoàn tất nhưng người gọi mở hồ sơ mới
+### Previous case unfinished and caller opens a new case
 
-Hệ thống đối chiếu và bàn giao theo quyền truy cập phù hợp. Không để hồ sơ mới làm mất lịch sử điều kiện chưa đạt hoặc tạo cơ hội chọn nhân viên khác để né xác minh.
+The system correlates and hands off the case under appropriate access controls. Do not let a new case erase the history of unmet conditions or create an opportunity to pick another agent to evade verification.
 
-Support recovery intake hiệu quả khi người gặp sự cố nhận được hướng đi rõ ràng và đội xử lý nhận được hồ sơ có cấu trúc, mức tin cậy minh bạch. Giữ ranh giới giữa tiếp nhận, xác minh và cấp quyền giúp hỗ trợ người dùng mà không biến hỗ trợ thành một phương thức chiếm tài khoản.
+Support recovery intake is effective when users facing an incident receive clear guidance and the handling team receives a structured record with transparent trust levels. Keeping boundaries between intake, verification, and authorization helps users without turning support into an account takeover method.

@@ -1,136 +1,136 @@
-# Ứng dụng di động và callback được bảo vệ
+# Mobile Applications and Protected Callbacks
 
-## 1. Vì sao đăng nhập di động cần thiết kế riêng?
+## 1. Why Does Mobile Login Need Dedicated Design?
 
-Một ứng dụng di động được cài trên thiết bị do người dùng kiểm soát. Gói cài đặt có thể bị phân tích; những giá trị nhúng trong ứng dụng có thể bị trích xuất. Vì vậy, ứng dụng native thông thường là **public client** trong OAuth/OIDC: nó không thể giữ một client secret dùng chung như một backend đáng tin cậy.
+A mobile application is installed on a user-controlled device. The installation package can be analyzed; values embedded inside the app can be extracted. Consequently, a native app is typically a **public client** in OAuth/OIDC: it cannot safeguard a shared client secret the way a trusted backend can.
 
-Mô hình phù hợp cho đăng nhập người dùng với Keycloak là Authorization Code flow kết hợp PKCE, sử dụng trình duyệt hoặc phiên xác thực do hệ điều hành cung cấp. Sau khi xác thực, trình duyệt chuyển hướng về một callback mà ứng dụng có quyền xử lý.
+The appropriate model for user login with Keycloak is the Authorization Code flow combined with PKCE, using the system browser or an OS-provided authentication session. After authentication, the browser redirects to a callback that the application is authorized to handle.
 
-Ba ranh giới cần được bảo vệ:
+Three boundaries must be protected:
 
-1. Giao dịch đăng nhập phải gắn với đúng ứng dụng và yêu cầu đã khởi tạo.
-2. Callback phải được đưa tới đúng nơi, không bị nhận nhầm hoặc giả mạo.
-3. Token sau đăng nhập phải được lưu và sử dụng theo vòng đời an toàn trên thiết bị.
+1. The login transaction must be bound to the exact application and initiated request.
+2. The callback must be delivered to the right destination without being intercepted or spoofed.
+3. Post-login tokens must be stored and used with a secure lifecycle on the device.
 
-Ví dụ xuyên suốt:
+Running example:
 
 ```text
 Issuer: https://sso.example.com/realms/company
 Client ID: training-mobile
-Callback ưu tiên: https://links.example.com/oidc/callback
+Preferred callback: https://links.example.com/oidc/callback
 ```
 
-Callback HTTPS trong ví dụ phải được cấu hình liên kết ứng dụng ở hệ điều hành; chỉ đăng ký URL trong Keycloak chưa đủ để hệ điều hành mở đúng ứng dụng.
+The HTTPS callback in the example must have OS-level app linking configured; simply registering the URL in Keycloak is not enough for the OS to open the right application.
 
-## 2. Kiến trúc đăng nhập bằng trình duyệt hệ thống
+## 2. System-Browser Login Architecture
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng di động
-    participant OS as Trình duyệt hoặc phiên xác thực hệ điều hành
+    participant App as Mobile app
+    participant OS as System browser or OS auth session
     participant KC as Keycloak
-    participant API as API nghiệp vụ
+    participant API as Business API
 
-    App->>App: Tạo state, nonce và PKCE verifier
-    App->>OS: Mở authorization request
-    OS->>KC: Đăng nhập hoặc dùng SSO hiện có
-    KC-->>OS: Redirect callback với code và state
-    OS-->>App: Chuyển callback đã liên kết
-    App->>App: Kiểm tra giao dịch và callback
-    App->>KC: Đổi code bằng code_verifier
+    App->>App: Generate state, nonce, and PKCE verifier
+    App->>OS: Open authorization request
+    OS->>KC: Authenticate or use existing SSO
+    KC-->>OS: Redirect callback with code and state
+    OS-->>App: Deliver linked callback
+    App->>App: Validate transaction and callback
+    App->>KC: Exchange code using code_verifier
     KC-->>App: Token response
-    App->>App: Xác minh kết quả OIDC và lưu token cần thiết
-    App->>API: Access token cho API
+    App->>App: Verify OIDC result and store needed tokens
+    App->>API: Access token to API
 ```
 
-Ưu tiên thư viện OIDC native và cơ chế xác thực của nền tảng. Không dựng một màn hình nhập mật khẩu rồi gửi trực tiếp mật khẩu người dùng tới token endpoint chỉ để tránh chuyển sang trình duyệt.
+Prefer native OIDC libraries and platform authentication mechanisms. Do not build a password input screen and send the user's password directly to the token endpoint just to avoid switching to a browser.
 
-Trình duyệt ngoài hoặc phiên xác thực hệ điều hành giúp tách thông tin đăng nhập khỏi ứng dụng, hỗ trợ các bước xác thực nhiều yếu tố và có thể tái sử dụng SSO theo hành vi nền tảng.
+An external browser or OS authentication session isolates credentials from the application, supports multi-factor authentication steps, and can reuse SSO according to platform behavior.
 
-Một WebView do ứng dụng nhúng và kiểm soát không có cùng ranh giới tin cậy. Ứng dụng có thể quan sát nội dung hoặc tương tác với trang đăng nhập, và luồng xác thực phức tạp có thể hoạt động không nhất quán. Không chọn embedded WebView làm mặc định cho luồng OIDC native.
+A WebView embedded and controlled by the application does not share the same trust boundary. The application can observe contents or interact with the login page, and complex authentication flows may behave inconsistently. Do not choose an embedded WebView as the default for native OIDC flows.
 
-Phiên SSO trong trình duyệt và trạng thái đăng nhập trong ứng dụng là hai trạng thái khác nhau. Xóa token của ứng dụng chưa chắc xóa phiên SSO tại Keycloak.
+The SSO session in the browser and the login state inside the application are two distinct states. Deleting the app's tokens does not necessarily end the SSO session at Keycloak.
 
-## 3. Cấu hình public client trong Keycloak
+## 3. Configuring a Public Client in Keycloak
 
-Tạo client OIDC dành riêng cho ứng dụng native và môi trường triển khai. Các lựa chọn quan trọng:
+Create a dedicated OIDC client for the native application and deployment environment. Key options:
 
-| Nội dung | Định hướng |
+| Item | Guidance |
 | --- | --- |
-| Loại client | Public client; không dựa vào secret nhúng trong ứng dụng |
-| Authorization Code flow | Bật luồng tiêu chuẩn dùng cho đăng nhập |
-| PKCE | Sử dụng `S256`, yêu cầu tương ứng trong cấu hình hỗ trợ |
-| Redirect URI | Đăng ký callback cụ thể của ứng dụng |
-| Post logout redirect URI | Đăng ký callback logout nếu sử dụng |
-| Các grant không dùng | Tắt theo nhu cầu thực tế |
-| Scope và claim | Chỉ yêu cầu thông tin và quyền cần thiết |
+| Client type | Public client; do not rely on a secret embedded in the app |
+| Authorization Code flow | Enable the standard flow used for login |
+| PKCE | Use `S256`, enforce accordingly in supported settings |
+| Redirect URI | Register the application's specific callback |
+| Post logout redirect URI | Register logout callback if used |
+| Unused grants | Disable per actual needs |
+| Scopes and claims | Request only necessary information and permissions |
 
-Tên các trường trong giao diện có thể thay đổi theo phiên bản. Public client ID là định danh công khai, không phải bí mật xác thực của ứng dụng.
+UI field names may vary across versions. A public client ID is a public identifier, not an application authentication secret.
 
-Không giải quyết yêu cầu “phải có secret” bằng cách giấu secret trong tài nguyên, mã hóa nó bằng một khóa cũng nằm trong ứng dụng hoặc chia thành nhiều chuỗi. Những cách đó không biến ứng dụng native thành confidential client.
+Do not work around a "secret required" configuration by hiding a secret in resources, encrypting it with a key also inside the app, or splitting it into multiple strings. Those techniques do not turn a native app into a confidential client.
 
-Nếu kiến trúc có một backend giữ secret, phải xác định lại vai trò và luồng ủy quyền của backend. Không phát secret đó xuống thiết bị để thiết bị thay mặt backend.
+If the architecture includes a backend that holds secrets, redefine the backend's role and delegation flow. Do not ship that secret down to the device for the device to act on the backend's behalf.
 
-Tách client và callback của môi trường phát triển, kiểm thử và sản xuất. Tránh để bản debug có thể nhận callback của bản sản xuất do dùng chung scheme hoặc cấu hình liên kết quá rộng.
+Separate clients and callbacks for development, staging, and production environments. Avoid letting a debug build receive production callbacks due to shared schemes or overly broad link configurations.
 
-## 4. Chọn loại callback
+## 4. Choosing the Callback Type
 
-### HTTPS callback có liên kết ứng dụng
+### App-Linked HTTPS Callbacks
 
-Trên các nền tảng hỗ trợ, có thể dùng Android App Links hoặc iOS Universal Links để hệ điều hành kiểm chứng mối liên hệ giữa một miền HTTPS và ứng dụng.
+On supported platforms, Android App Links or iOS Universal Links can be used so the OS verifies the association between an HTTPS domain and the application.
 
-Ví dụ:
+Example:
 
 ```text
 https://links.example.com/oidc/callback
 ```
 
-Cần cấu hình đồng thời:
+Must be configured together:
 
-- Miền HTTPS được tổ chức kiểm soát.
-- Tệp liên kết ứng dụng theo yêu cầu nền tảng.
-- Khai báo miền và đường dẫn ở ứng dụng.
-- Định danh ứng dụng và thông tin ký tương ứng.
-- Redirect URI khớp trong Keycloak và cấu hình SDK.
+- An HTTPS domain controlled by the organization.
+- Platform-required app association files.
+- Domain and path declarations in the app.
+- Matching app identifier and signing information.
+- Matching Redirect URI in Keycloak and SDK configuration.
 
-Ví dụ về các thành phần cần xác minh là `assetlinks.json` và fingerprint chứng thư ký ứng dụng trên Android, hoặc tệp liên kết `apple-app-site-association` cùng cấu hình associated domains trên iOS. Cấu trúc và quy tắc phân phối phải theo đúng tài liệu nền tảng và công cụ phát hành đang dùng.
+Examples of components to verify include `assetlinks.json` and app signing certificate fingerprints on Android, or the `apple-app-site-association` file and associated domains configuration on iOS. Structure and distribution rules must follow the exact platform documentation and release tooling in use.
 
-Khi đổi khóa ký, bản phát hành hoặc miền liên kết, kiểm tra lại association thật trên thiết bị. Một cấu hình hoạt động với bản debug chưa chứng minh bản cài từ kênh phát hành sẽ nhận callback.
+When changing signing keys, release tracks, or associated domains, re-verify the real association on a device. A configuration working on a debug build does not prove a build installed from a distribution channel will receive callbacks.
 
-### Custom URI scheme
+### Custom URI Schemes
 
-Nếu kiến trúc và nền tảng sử dụng custom scheme, có thể có callback dạng:
+If the architecture and platform use a custom scheme, a callback might look like:
 
 ```text
 com.example.training://oauth/callback
 ```
 
-Scheme nên đặc trưng cho ứng dụng và do SDK cùng cấu hình hệ điều hành xử lý nhất quán. Tuy nhiên, custom scheme không có cùng bằng chứng sở hữu miền như liên kết HTTPS đã được hệ điều hành xác minh. Một ứng dụng khác có thể cố đăng ký cùng scheme.
+The scheme should be specific to the app and handled consistently by the SDK and OS configuration. However, custom schemes do not carry the same proof of domain ownership as OS-verified HTTPS links. Another application could attempt to register the same scheme.
 
-PKCE giúp bảo vệ việc đổi code nếu code bị nhận nhầm, nhưng không thay thế mọi lợi ích của việc đưa callback tới đúng ứng dụng. Cần kết hợp đúng redirect URI, state, PKCE và lựa chọn cơ chế liên kết phù hợp.
+PKCE helps protect code exchange if a code is misdelivered, but it does not replace all benefits of routing callbacks to the exact right app. Combine proper redirect URIs, state, PKCE, and an appropriate linking mechanism.
 
-Không dùng một URL callback tùy ý do caller gửi tới. Không coi wildcard rộng là giải pháp cho mọi bản build.
+Do not use an arbitrary callback URL supplied by a caller. Do not treat broad wildcards as a universal solution for all builds.
 
-### Khi ứng dụng chưa được cài hoặc link không được nhận
+### When the App Is Not Installed or the Link Is Not Claimed
 
-Callback HTTPS có thể mở trang web thay vì ứng dụng nếu association không đúng hoặc nền tảng không chọn ứng dụng. Trang dự phòng không được chuyển code hoặc token tới một đích tùy ý, ghi chúng vào analytics hoặc tải nhiều tài nguyên bên thứ ba trước khi xử lý.
+An HTTPS callback may open a web page instead of the app if association is misconfigured or the platform does not select the app. The fallback page must not forward codes or tokens to arbitrary destinations, record them in analytics, or load numerous third-party resources before handling.
 
-Không thiết kế một cầu nối JavaScript công khai nhận mọi token từ query string rồi chuyển cho bất kỳ ứng dụng nào yêu cầu. Luồng dự phòng phải giữ nguyên ràng buộc giao dịch và giới hạn đích nhận.
+Do not design a public JavaScript bridge that accepts any token from a query string and forwards it to whichever app requests it. Fallback flows must preserve transaction bindings and restrict receiving targets.
 
-Loopback redirect thường gắn với các trường hợp native khác như ứng dụng desktop. Không tự chọn làm mặc định cho di động nếu SDK và nền tảng chưa có thiết kế phù hợp.
+Loopback redirects typically pertain to other native cases such as desktop applications. Do not pick it by default for mobile unless the SDK and platform have an appropriate design for it.
 
-## 5. Tạo yêu cầu Authorization Code + PKCE
+## 5. Building the Authorization Code + PKCE Request
 
-Mỗi lần bắt đầu đăng nhập, ứng dụng tạo:
+Each time login starts, the app generates:
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 | --- | --- |
-| `state` | Liên kết callback với giao dịch đã khởi tạo |
-| `nonce` | Ràng buộc ID token với giao dịch OIDC |
-| `code_verifier` | Bí mật ngắn hạn dùng để đổi code trong giao dịch PKCE |
-| `code_challenge` | Giá trị tính từ verifier theo `S256` |
+| `state` | Binds the callback to the initiated transaction |
+| `nonce` | Binds the ID token to the OIDC transaction |
+| `code_verifier` | Short-lived secret used to exchange the code in the PKCE transaction |
+| `code_challenge` | Value derived from the verifier using `S256` |
 
-Một authorization request minh họa, trình bày theo nhiều dòng để dễ đọc:
+An illustrative authorization request, shown across multiple lines for readability:
 
 ```http
 GET /realms/company/protocol/openid-connect/auth?
@@ -144,54 +144,54 @@ GET /realms/company/protocol/openid-connect/auth?
     code_challenge_method=S256
 ```
 
-Request thực tế phải được SDK mã hóa URL đúng quy tắc. Verifier không được đưa vào authorization request; chỉ challenge được gửi ở bước này.
+Actual requests must be properly URL-encoded by the SDK. The verifier must not be included in the authorization request; only the challenge is sent at this step.
 
-Không tái sử dụng một verifier hoặc một state cố định cho mọi lần đăng nhập. Không dùng dữ liệu dễ đoán như timestamp đơn thuần.
+Do not reuse a fixed verifier or state across logins. Do not use predictable values such as a plain timestamp.
 
-Giao dịch tạm cần ghi nhận issuer, client ID, redirect URI, state, nonce, verifier và thời hạn. Nếu hỗ trợ nhiều tenant hoặc nhiều issuer, các giá trị này phải được gắn với đúng giao dịch, tránh trộn kết quả giữa hai realm.
+The temporary transaction must record issuer, client ID, redirect URI, state, nonce, verifier, and expiration. When supporting multiple tenants or issuers, these values must be bound to the exact transaction to avoid mixing results between two realms.
 
-Đích màn hình muốn mở sau đăng nhập là dữ liệu điều hướng nội bộ của ứng dụng. Nó khác với redirect URI OIDC và không được phép thay redirect URI bằng một URL không được kiểm soát.
+The in-app screen to open after login is internal app navigation data. It differs from the OIDC redirect URI and must never replace the redirect URI with an uncontrolled URL.
 
-## 6. Kiểm tra callback trước khi đổi code
+## 6. Validating the Callback Before Exchanging the Code
 
-Callback thường chứa authorization code và state, hoặc thông tin lỗi nếu người dùng hủy hay xác thực thất bại.
+Callbacks typically contain an authorization code and state, or error information if the user cancelled or authentication failed.
 
-Ứng dụng cần xử lý qua đúng thành phần đã đăng ký với thư viện OIDC và kiểm tra:
+The app must process the callback through the exact component registered with the OIDC library and verify:
 
-1. Scheme, host và path thuộc callback được cấu hình.
-2. Callback tương ứng một giao dịch đang chờ và còn thời hạn.
-3. `state` khớp giao dịch theo cơ chế của thư viện.
-4. Giao dịch chưa được tiêu thụ hoặc hoàn tất.
-5. Issuer và ngữ cảnh giao thức không bị trộn với giao dịch khác.
-6. Callback lỗi được xử lý như lỗi, không tạo trạng thái đăng nhập thành công.
+1. Scheme, host, and path belong to the configured callback.
+2. The callback corresponds to a pending, unexpired transaction.
+3. `state` matches the transaction per the library's mechanism.
+4. The transaction has not already been consumed or completed.
+5. Issuer and protocol context are not mixed with another transaction.
+6. Error callbacks are handled as errors without establishing a logged-in state.
 
-Không tin một callback chỉ vì hệ điều hành đã mở ứng dụng. Thành phần nhận deep link có thể nhận dữ liệu do ứng dụng khác hoặc người dùng gửi tới; kiểm tra ở cấp giao dịch vẫn bắt buộc.
+Do not trust a callback merely because the OS launched the app. A deep-link receiver can receive data sent by another app or user; transaction-level verification remains mandatory.
 
-Không tự bỏ kiểm tra state khi ứng dụng vừa được mở lại. Nếu không tìm được giao dịch hợp lệ, kết thúc luồng có kiểm soát và cho phép khởi tạo đăng nhập mới.
+Do not skip state checks when the app has just been relaunched. If no valid transaction is found, terminate the flow cleanly and allow initiating a new login.
 
-Chú ý callback lặp lại, nhiều cửa sổ xác thực và thao tác back trong trình duyệt. Một callback không được tạo nhiều phiên hoặc đổi code nhiều lần vì nhiều handler cùng nhận sự kiện.
+Watch out for duplicate callbacks, multiple authentication windows, and browser back-navigation actions. A single callback must not create multiple sessions or exchange the code multiple times due to multiple handlers receiving the event.
 
-Khi có nhiều luồng đăng nhập đồng thời, lưu trạng thái theo từng giao dịch. Không để một biến toàn cục duy nhất khiến giao dịch mới ghi đè verifier của giao dịch cũ.
+When multiple concurrent login flows occur, store state per transaction. Avoid a single global variable where a new transaction overwrites an older transaction's verifier.
 
-## 7. Vòng đời tiến trình và giao dịch đăng nhập tạm
+## 7. Process Lifecycle and Temporary Login Transactions
 
-Hệ điều hành có thể đưa ứng dụng xuống nền hoặc kết thúc tiến trình khi người dùng đang xác thực trong trình duyệt. Thiết kế phải xác định hành vi khi callback quay về.
+The OS may background the app or kill its process while the user is authenticating in the browser. The design must define behavior when the callback returns.
 
-| Tình huống | Hành vi cần thiết |
+| Situation | Required Behavior |
 | --- | --- |
-| Tiến trình còn sống | Tìm giao dịch đang chờ và tiếp tục qua SDK |
-| Tiến trình được khởi tạo lại, giao dịch được lưu hợp lệ | Khôi phục đúng giao dịch còn hạn và tiếp tục có kiểm tra |
-| Không còn giao dịch hoặc verifier | Không đổi code bằng cách bỏ PKCE; bắt đầu lại có kiểm soát |
-| Người dùng hủy đăng nhập | Xóa trạng thái tạm theo chính sách, không tạo phiên |
-| Giao dịch hết hạn | Không chấp nhận callback muộn như một đăng nhập mới |
+| Process still alive | Find pending transaction and continue via SDK |
+| Process restarted, valid saved transaction | Restore exact unexpired transaction and continue with validation |
+| Transaction or verifier missing | Do not exchange code by skipping PKCE; restart cleanly |
+| User cancels login | Clear temporary state per policy, do not create a session |
+| Transaction expired | Do not accept a late callback as a fresh login |
 
-Nếu cần lưu verifier hoặc trạng thái giao dịch qua lần khởi động lại, dùng cơ chế được bảo vệ phù hợp với nền tảng và thời hạn ngắn. Không lưu chúng vô hạn trong một cấu hình công khai hoặc log.
+If persisting the verifier or transaction state across restarts is required, use platform-appropriate protected storage with a short expiration. Do not store them indefinitely in public configuration or logs.
 
-Dọn giao dịch sau khi hoàn tất hoặc bị hủy, đồng thời bảo đảm một callback đang xử lý không bị luồng khác lấy mất ngữ cảnh. Ưu tiên cách xử lý của thư viện native đã hỗ trợ vòng đời nền tảng.
+Clean up transactions after completion or cancellation, and ensure an in-flight callback cannot have its context hijacked by another flow. Prefer native library handling that already supports platform lifecycles.
 
-## 8. Đổi code và xác minh kết quả OIDC
+## 8. Exchanging the Code and Verifying the OIDC Result
 
-Yêu cầu đổi code của public client có thể có dạng:
+A public client code exchange request may look like:
 
 ```http
 POST /realms/company/protocol/openid-connect/token HTTP/1.1
@@ -201,137 +201,137 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=training-mobile&code=<code>&redirect_uri=<same-redirect-uri>&code_verifier=<original-verifier>
 ```
 
-Các giá trị thực tế phải được form-encode đúng quy tắc. Không thêm một secret nhúng trong ứng dụng để giả lập confidential client.
+Actual values must be properly form-encoded. Do not append an app-embedded secret to imitate a confidential client.
 
-`redirect_uri` phải nhất quán với giao dịch ban đầu và cấu hình server. Những khác biệt như đường dẫn, dấu gạch chéo hoặc cách xây dựng URI có thể làm luồng thất bại; không sửa bằng cách mở toàn bộ redirect URI.
+`redirect_uri` must be consistent with the initial transaction and server configuration. Differences in path, trailing slashes, or URI construction can cause the flow to fail; do not fix this by opening up all redirect URIs.
 
-Sau khi nhận token response, thư viện xác minh ID token theo OIDC: chữ ký từ issuer tin cậy, issuer, audience, thời gian, nonce và các quy tắc liên quan của luồng.
+After receiving the token response, the library verifies the ID token per OIDC: signature from trusted issuer, issuer, audience, timestamps, nonce, and flow-relevant rules.
 
-Chỉ giải mã JWT không đủ. Không lấy issuer hoặc URL khóa từ dữ liệu tùy ý trong callback rồi tin ngay. Metadata và khóa phải xuất phát từ cấu hình tin cậy.
+Decoding the JWT alone is insufficient. Do not take an issuer or key URL from arbitrary callback data and trust it immediately. Metadata and keys must originate from trusted configuration.
 
-Danh tính ổn định nên dựa trên cặp `(iss, sub)` đã xác minh. Email hoặc tên hiển thị không phải khóa an toàn để tự liên kết tài khoản giữa nhiều realm.
+Stable identity should rely on the verified `(iss, sub)` pair. Email or display name is not a safe key for automatically linking accounts across realms.
 
-ID token dùng cho kết quả đăng nhập. Khi gọi API, dùng access token có audience và quyền phù hợp với API. Không gửi ID token như một token truy cập chỉ vì nó chứa thông tin người dùng.
+The ID token represents the login result. When calling APIs, use an access token with the audience and permissions suited to the API. Do not send the ID token as an access token merely because it contains user info.
 
-## 9. Lưu token trên thiết bị
+## 9. Storing Tokens on the Device
 
-Ứng dụng nên giữ dữ liệu tối thiểu cần thiết:
+The app should retain the minimum necessary data:
 
-- Access token trong bộ nhớ khi có thể, với vòng đời phù hợp.
-- Refresh token chỉ khi cần duy trì đăng nhập theo thiết kế.
-- Dữ liệu định danh hoặc cấu hình phiên cần thiết, không sao chép toàn bộ token vào nhiều kho lưu trữ.
+- Access token in memory when possible, with an appropriate lifecycle.
+- Refresh token only when maintaining login is required by design.
+- Necessary identity or session configuration data, without duplicating full tokens across multiple stores.
 
-Trên nền tảng hỗ trợ, dùng kho dữ liệu bảo mật và khóa do hệ điều hành bảo vệ. Ví dụ, Keychain có thể lưu dữ liệu nhạy cảm theo thuộc tính truy cập phù hợp; Android Keystore thường bảo vệ khóa mật mã để ứng dụng mã hóa dữ liệu token trong kho lưu trữ tương ứng.
+On supported platforms, use secure storage and OS-protected keys. For example, Keychain can store sensitive data with appropriate accessibility attributes; Android Keystore typically protects cryptographic keys so the app can encrypt token data in its corresponding store.
 
-Không diễn giải “dùng Keystore” thành việc mọi chuỗi token tự động được bảo vệ dù vẫn nằm nguyên văn trong một file khác.
+Do not interpret "using Keystore" as meaning every token string is automatically protected if it still sits in plaintext in another file.
 
-Cần rà soát cả:
+Also review:
 
-| Nơi có thể rò rỉ | Điều cần tránh |
+| Potential Leak Location | What to Avoid |
 | --- | --- |
-| Kho cấu hình thông thường | Lưu refresh token nguyên văn |
-| Log mạng và debug | In header Authorization hoặc token response |
-| Analytics và crash report | Gửi callback URL, code, verifier hoặc token |
-| Clipboard | Sao chép token để chuyển giữa màn hình |
-| Backup và đồng bộ dữ liệu | Đưa dữ liệu token vào phạm vi sao lưu không phù hợp |
-| URL điều hướng | Gắn access token hoặc refresh token vào query string |
+| Standard preferences/config store | Storing plaintext refresh tokens |
+| Network and debug logs | Printing Authorization headers or token responses |
+| Analytics and crash reports | Sending callback URLs, codes, verifiers, or tokens |
+| Clipboard | Copying tokens to pass between screens |
+| Backups and data sync | Including token data in inappropriate backup scopes |
+| Navigation URLs | Attaching access tokens or refresh tokens to query strings |
 
-Chọn thuộc tính truy cập, sao lưu và khả năng dùng khi thiết bị khóa theo chính sách ứng dụng. Không mở rộng khả năng truy cập nền chỉ để tránh xử lý trạng thái phiên rõ ràng.
+Select accessibility, backup, and locked-device availability attributes per application policy. Do not broaden background accessibility just to avoid explicit session state handling.
 
-Kho bảo mật giảm một số rủi ro lưu trữ; nó không biến thiết bị bị kiểm soát hoàn toàn thành môi trường đáng tin cậy. API vẫn phải xác thực token và thực thi quyền ở phía server.
+Secure storage reduces certain storage risks; it does not turn a fully compromised device into a trusted environment. APIs must still validate tokens and enforce permissions server-side.
 
-## 10. Refresh token và request đồng thời
+## 10. Refresh Tokens and Concurrent Requests
 
-Ứng dụng có thể phát sinh nhiều request khi mở lại từ nền. Nếu tất cả cùng nhận thấy access token gần hết hạn rồi refresh đồng thời, một hệ thống dùng refresh token rotation có thể gặp xung đột hoặc dùng lại token cũ.
+An app may fire multiple requests when resuming from the background. If all notice the access token is near expiration and refresh concurrently, a system enforcing refresh token rotation may encounter conflicts or reuse an old token.
 
-Mẫu điều phối:
+Coordination pattern:
 
 ```text
-Nếu access token còn dùng được:
-    tiếp tục request
-Nếu đang có một lần refresh cho phiên này:
-    đợi cùng kết quả đó
-Nếu chưa có:
-    thực hiện một lần refresh có kiểm soát
-    lưu kết quả mới nhất một cách nhất quán
-    tiếp tục hoặc yêu cầu đăng nhập lại theo kết quả
+If access token is still usable:
+    proceed with request
+If a refresh is already in flight for this session:
+    wait for that same result
+If none is in flight:
+    perform a single controlled refresh
+    consistently save the newest result
+    proceed or prompt re-login based on the outcome
 ```
 
-Nếu server trả refresh token mới, cập nhật trạng thái nguyên tử để request khác không ghi đè bằng bản cũ. Cần tính cả worker nền hoặc thành phần khác có thể sử dụng cùng phiên.
+If the server returns a new refresh token, update state atomically so other requests do not overwrite it with an old copy. Account for background workers or other components that may share the same session.
 
-Phân biệt lỗi mạng tạm thời với refresh bị từ chối. Không thử lại vô hạn, và không coi lỗi xác thực là lý do tiếp tục dùng token đã không còn hợp lệ.
+Distinguish transient network errors from rejected refreshes. Do not retry indefinitely, and do not treat authentication failures as a reason to keep using an invalidated token.
 
-Khi phản hồi mạng bị mất sau một lần refresh, trạng thái rotation có thể không rõ. Thiết kế khôi phục phải phù hợp với cấu hình server; không mặc định token cũ luôn có thể thử lại mãi.
+When a network response is lost after a refresh, rotation state may be ambiguous. Recovery design must align with server configuration; never assume an old token can always be retried forever.
 
-Không xin `offline_access` chỉ để tránh xử lý đăng nhập lại. Quyền duy trì truy cập dài hạn có vòng đời và rủi ro riêng, cần nhu cầu cụ thể và khả năng thu hồi tương ứng.
+Do not request `offline_access` just to avoid handling re-login. Long-lived access carries its own lifecycle and risks, requiring specific justification and corresponding revocation capabilities.
 
-## 11. Logout, đổi tài khoản và SSO trên thiết bị
+## 11. Logout, Account Switching, and Device SSO
 
-Logout cục bộ cần xóa trạng thái đăng nhập của ứng dụng, token và dữ liệu nhạy cảm gắn với phiên theo chính sách. Hủy hoặc điều phối các request đang chạy để chúng không tiếp tục dùng token từ phiên vừa kết thúc.
+Local logout must clear the app's login state, tokens, and session-bound sensitive data per policy. Cancel or coordinate in-flight requests so they do not continue using tokens from the ended session.
 
-Nếu muốn kết thúc SSO tại Keycloak, dùng cơ chế logout OIDC được hỗ trợ và cấu hình đúng callback logout. Logout cục bộ không bảo đảm trình duyệt đã mất cookie SSO.
+If ending SSO at Keycloak is desired, use the supported OIDC logout mechanism and configure the logout callback properly. Local logout does not guarantee the browser has lost its SSO cookie.
 
-Điều đó giải thích tình huống:
+This explains the scenario:
 
 ```text
-Người dùng logout khỏi ứng dụng
-Ứng dụng xóa token
-Người dùng đăng nhập lại
-Trình duyệt còn SSO nên Keycloak có thể đăng nhập nhanh cùng tài khoản
+User logs out of the app
+App deletes tokens
+User logs in again
+Browser still holds SSO, so Keycloak can quickly log in the same account
 ```
 
-Nếu sản phẩm cần đổi tài khoản hoặc yêu cầu xác thực mới, sử dụng tham số và khả năng được server, SDK hỗ trợ, rồi kiểm tra kết quả xác thực phù hợp. Không cố xóa toàn bộ cookie trình duyệt của thiết bị như một thay thế cho thiết kế giao thức.
+If the product requires switching accounts or prompting fresh authentication, use parameters and capabilities supported by the server and SDK, and verify the resulting authentication outcome. Do not attempt to wipe all browser cookies on the device as a substitute for protocol design.
 
-Callback logout cũng cần được ràng buộc với giao dịch phù hợp. Không để một deep link giả mạo kích hoạt đăng nhập thành công hoặc chuyển hướng tùy ý. Đăng ký post logout redirect URI và giữ tách biệt ngữ cảnh đăng nhập với ngữ cảnh logout.
+Logout callbacks must also be bound to the proper transaction. Do not allow a spoofed deep link to trigger a successful login or arbitrary redirect. Register post-logout redirect URIs and keep login contexts separate from logout contexts.
 
-Nếu dùng endpoint thu hồi token theo khả năng triển khai, vẫn phải hiểu token nào bị ảnh hưởng và thời điểm có hiệu lực. Không mặc định xóa refresh token trên thiết bị hoặc luân chuyển một cấu hình sẽ lập tức vô hiệu hóa mọi access token đã cấp tại các API tự xác minh JWT.
+If using a token revocation endpoint per deployment capabilities, still understand which tokens are affected and when revocation takes effect. Do not assume deleting a refresh token on a device or rotating a setting immediately invalidates all issued access tokens at APIs verifying JWTs independently.
 
-## 12. API vẫn là nơi quyết định quyền với dữ liệu
+## 12. The API Remains the Authority on Data Permissions
 
-Ứng dụng có thể ẩn màn hình dựa trên role hoặc capability, nhưng caller có thể gửi request ngoài giao diện. API cần kiểm tra access token, audience, scope hoặc permission theo resource và những ranh giới như tenant.
+The app may hide screens based on roles or capabilities, yet callers can send requests outside the UI. APIs must check the access token, audience, scopes, or resource permissions as well as boundaries such as tenant.
 
-Một token hợp lệ cho API hồ sơ không tự được dùng cho API thanh toán. Một người dùng đăng nhập vào realm đúng chưa chắc được sửa dữ liệu của người khác.
+A valid token for the profile API does not automatically work for the payments API. A user logged into the right realm is not automatically authorized to modify another user's data.
 
-Không đưa một URL API tùy ý từ deep link vào hàm có sẵn token rồi tự động gửi token tới đó. Backend đích nhận và issuer cần thuộc cấu hình tin cậy.
+Do not pass an arbitrary API URL from a deep link into a token-injecting helper and automatically send tokens there. Target backends and issuers must belong to trusted configuration.
 
-Khi thiết bị mất mạng, ứng dụng có thể cung cấp chức năng dữ liệu cục bộ theo chính sách riêng. Trạng thái offline không cho phép bỏ qua phân quyền của API khi gửi request trở lại.
+When the device is offline, the app may provide local data functionality per its own policy. Offline status does not permit bypassing API authorization once requests are sent back.
 
-## 13. Chẩn đoán lỗi callback và giao thức
+## 13. Diagnosing Callback and Protocol Errors
 
-| Triệu chứng | Những điểm cần kiểm tra |
+| Symptom | Points to Check |
 | --- | --- |
-| Trình duyệt không mở ứng dụng | Association, scheme, path, cấu hình nền tảng và bản ký thực tế |
-| Bản debug hoạt động, bản phát hành không hoạt động | Định danh ứng dụng, chứng thư ký, tệp liên kết và cấu hình môi trường |
-| Callback về nhưng state không khớp | Giao dịch bị ghi đè, process restart, callback cũ hoặc request giả mạo |
-| Token endpoint báo `invalid_grant` | Code hết hạn, đã dùng, verifier sai hoặc redirect URI không nhất quán |
-| Đăng nhập lặp lại liên tục | Không lưu được token, kiểm tra token thất bại, refresh lỗi hoặc logic điều hướng |
-| Logout xong vẫn đăng nhập nhanh cùng tài khoản | Phiên SSO trình duyệt còn tồn tại hoặc hành vi logout chưa đúng nhu cầu |
-| API từ chối dù đăng nhập thành công | Sai audience, thiếu quyền hoặc dùng nhầm loại token |
+| Browser does not open the app | Association, scheme, path, platform config, and actual signing build |
+| Debug build works, release build fails | App identifier, signing certificate, association file, and environment config |
+| Callback returns but state mismatches | Overwritten transaction, process restart, stale callback, or spoofed request |
+| Token endpoint reports `invalid_grant` | Expired code, already used code, wrong verifier, or inconsistent redirect URI |
+| Continuous login loop | Failure to persist tokens, token validation failure, refresh error, or navigation logic |
+| Still auto-logs in same account after logout | Browser SSO session remains or logout behavior does not match needs |
+| API rejects despite successful login | Wrong audience, missing permissions, or wrong token type used |
 
-Không sửa state mismatch bằng cách bỏ kiểm tra state, cũng không sửa PKCE thất bại bằng cách đổi sang challenge dễ dãi. Tìm nguyên nhân làm mất liên kết giao dịch.
+Do not fix a state mismatch by disabling state validation, nor fix a PKCE failure by switching to a weaker challenge method. Find the root cause breaking transaction correlation.
 
-Log chẩn đoán nên dùng mã liên kết riêng và trạng thái bước xử lý. Không ghi toàn bộ callback URL, code, verifier hoặc token thật vào báo cáo lỗi.
+Diagnostic logs should use dedicated correlation IDs and step statuses. Do not log full callback URLs, codes, verifiers, or real tokens into error reports.
 
-## 14. Ma trận kiểm thử trên thiết bị thật
+## 14. Real-Device Testing Matrix
 
-| Ca thử | Kết quả mong muốn |
+| Test Case | Expected Result |
 | --- | --- |
-| Đăng nhập mới với Authorization Code + PKCE | Nhận token cho đúng client, issuer và người dùng |
-| Người dùng hủy hoặc bấm back | Không tạo phiên giả hoặc vòng lặp đăng nhập |
-| App chuyển nền hoặc tiến trình bị kết thúc | Khôi phục giao dịch hợp lệ hoặc bắt đầu lại an toàn |
-| Callback với state sai | Bị từ chối |
-| Callback sai scheme, host hoặc path | Không được xử lý như kết quả đăng nhập hợp lệ |
-| Callback bị phát lại | Không tạo thêm trạng thái đăng nhập trái phép |
-| Code bị nhận bởi tiến trình không có verifier | Không đổi được code theo ràng buộc PKCE |
-| Hai giao dịch đăng nhập gần nhau | Không trộn state, nonce hoặc verifier |
-| Universal Link hoặc App Link trên bản phát hành | Mở đúng ứng dụng và đường xử lý |
-| Ứng dụng chưa được cài hoặc association lỗi | Không làm lộ dữ liệu qua trang dự phòng |
-| Nhiều request đồng thời cần refresh | Không làm mất refresh token mới |
-| Logout rồi dùng lại dữ liệu phiên cũ | Không tiếp tục phiên cục bộ đã kết thúc |
-| Đổi tài khoản | Không giữ nhầm dữ liệu hoặc token của tài khoản trước |
-| Token hết hạn, sai issuer hoặc sai audience | Bị từ chối theo đúng lớp kiểm tra |
-| Người dùng thiếu quyền gọi API trực tiếp | API không trả hoặc sửa dữ liệu ngoài quyền |
+| Fresh login with Authorization Code + PKCE | Receives tokens for exact client, issuer, and user |
+| User cancels or presses back | No phantom session or login loop |
+| App backgrounds or process is killed | Restores valid transaction or restarts safely |
+| Callback with wrong state | Rejected |
+| Callback with wrong scheme, host, or path | Not processed as a valid login result |
+| Replayed callback | Does not create unauthorized login state |
+| Code intercepted by a process without verifier | Cannot exchange code per PKCE binding |
+| Two overlapping login transactions | Does not mix state, nonce, or verifier |
+| Universal Link or App Link on release build | Opens exact app and handler route |
+| App not installed or association misconfigured | Does not leak data via fallback page |
+| Concurrent requests needing refresh | Does not lose new refresh token |
+| Logout then reuse old session data | Does not resume ended local session |
+| Account switch | Does not mistakenly retain previous account's data or tokens |
+| Expired token, wrong issuer, or wrong audience | Rejected at the exact validation layer |
+| User lacking permission calls API directly | API does not return or modify unauthorized data |
 
-Thử cả cài mới, nâng cấp, cấu hình miền liên kết, các kênh phân phối và tình huống mạng không ổn định. Một đường callback hoạt động trong môi trường phát triển chưa chứng minh cấu hình phát hành đã an toàn.
+Test fresh installs, upgrades, associated domain configurations, distribution channels, and unstable network conditions. A callback path working in development does not prove the release configuration is secure.
 
-Đăng nhập native an toàn cần một chuỗi liên kết đầy đủ: public client dùng trình duyệt đáng tin cậy, PKCE gắn việc đổi code với giao dịch, callback được đối chiếu chính xác, token được xác minh và bảo vệ trên thiết bị, còn API thực thi quyền với dữ liệu. Bỏ một mắt xích có thể làm suy yếu các kiểm soát còn lại dù người dùng vẫn thấy màn hình đăng nhập hoạt động bình thường.
+Secure native login requires an intact chain: a public client using a trusted browser, PKCE binding code exchange to the transaction, exact callback validation, verified and protected tokens on the device, and APIs enforcing data permissions. Dropping a single link can weaken the remaining controls even when the login screen appears to work normally to the user.

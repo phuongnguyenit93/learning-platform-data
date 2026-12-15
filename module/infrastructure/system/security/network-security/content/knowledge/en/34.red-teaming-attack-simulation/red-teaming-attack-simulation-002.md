@@ -1,455 +1,455 @@
-# Rules of engagement cho kiểm thử tấn công
+# Rules of Engagement for Attack Simulation
 
-## 1. Tổng quan: vì sao red team cần Rules of Engagement?
+## 1. Overview: Why Does a Red Team Need Rules of Engagement?
 
-Một đội kiểm thử có thể được giao mô phỏng hành vi của đối thủ để kiểm tra xem mạng nội bộ có thực sự được bảo vệ bởi phân đoạn, firewall, VPN, IDS/IPS, DNS security, các lớp xác thực và giám sát hay không. Tuy nhiên, việc **có khả năng kỹ thuật** không đồng nghĩa với việc **được phép thực hiện**. Ngay cả thao tác như quét cổng, đăng nhập tài khoản thử nghiệm hoặc gửi một lưu lượng mô phỏng cũng có thể ảnh hưởng dịch vụ, tạo cảnh báo thật, làm lộ thông tin hoặc vượt phạm vi sở hữu.
+A testing team may be tasked with simulating adversary behavior to check whether an internal network is truly protected by segmentation, firewalls, VPNs, IDS/IPS, DNS security, authentication layers, and monitoring. However, having the **technical capability** does not mean having **permission to execute**. Even actions such as port scanning, logging into a test account, or sending simulated traffic can disrupt services, trigger real alerts, expose sensitive information, or cross ownership boundaries.
 
-**Rules of Engagement (RoE)** là bộ quy tắc được các bên có thẩm quyền thống nhất **trước khi kiểm thử**, xác định mục đích, phạm vi, hành động được phép và bị cấm, giới hạn kỹ thuật và thời gian, trách nhiệm, kênh liên lạc, điều kiện dừng, cách xử lý sự cố và nghĩa vụ bảo vệ dữ liệu. RoE là một **ranh giới vận hành và ủy quyền**, không chỉ là tệp biểu mẫu để ký.
+**Rules of Engagement (RoE)** are the set of rules agreed upon by authorized parties **prior to testing**, defining the purpose, scope, permitted and prohibited actions, technical and temporal limits, responsibilities, communication channels, stop conditions, incident handling procedures, and data protection obligations. An RoE is an **operational and authorization boundary**, not merely a form to sign.
 
-Trong chương **Red team và mô phỏng tấn công mạng** thuộc module **SECURITY_NETWORK_SECURITY**, RoE giúp tổ chức đánh giá năng lực phòng vệ nhiều lớp mà không biến buổi diễn tập thành rủi ro không được chấp nhận. Điều này đặc biệt quan trọng khi phép thử chạm tới phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây và hạ tầng đám mây.
+Within the **Red Teaming and Network Attack Simulation** chapter of the **SECURITY_NETWORK_SECURITY** module, an RoE helps organizations evaluate multi-layered defensive capabilities without turning an exercise into an unacceptable risk. This is especially critical when tests touch network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, and cloud infrastructure.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích RoE khác gì mục tiêu kiểm thử, phạm vi (scope), kế hoạch kỹ thuật và báo cáo.
-- Xác định các bên có thẩm quyền phê duyệt và các tài sản, vùng, tài khoản, kênh tấn công **thuộc/ngoài** phạm vi.
-- Phân loại hoạt động được phép, hoạt động có điều kiện và hoạt động bị cấm.
-- Xây dựng giới hạn an toàn: mức tải, giờ thử, quyền tài khoản, xử lý dữ liệu, kiểm soát tác động, điểm dừng.
-- Thiết kế liên lạc, escalation, deconfliction, ghi nhật ký và quy trình khẩn cấp.
-- Đặt tiêu chí thành công dựa trên kiểm soát an ninh được quan sát và khả năng phát hiện/ứng phó.
-- Biên soạn mẫu RoE có thể rà soát và áp dụng cho một bài diễn tập có kiểm soát.
+- Explain how an RoE differs from test objectives, scope, technical test plans, and final reports.
+- Identify authorized approvers as well as **in-scope and out-of-scope** assets, zones, accounts, and attack channels.
+- Classify permitted, conditional, and prohibited activities.
+- Establish safety limits: load levels, testing hours, account privileges, data handling, impact controls, and stop points.
+- Design communication, escalation, deconfliction, logging, and emergency procedures.
+- Define success criteria based on observed security controls and detection/response capability.
+- Draft a reviewable RoE template applicable to a controlled exercise.
 
-> **Quy tắc cơ bản:** Không có **ủy quyền rõ ràng, cụ thể và còn hiệu lực** cho một hoạt động thì không suy diễn rằng hoạt động ấy được phép. Khi xuất hiện tài sản ngoài phạm vi, dữ liệu thật ngoài dự kiến hoặc rủi ro mới, phải dừng phần liên quan và xin quyết định từ đúng người có thẩm quyền.
+> **Fundamental rule:** Without **explicit, specific, and valid authorization** for an activity, never assume that activity is permitted. Whenever out-of-scope assets, unexpected real data, or new risks appear, halt the relevant portion and request a decision from the proper authority.
 
-## 2. Phân biệt RoE, Scope, Test Plan và Authorization
+## 2. Distinguishing RoE, Scope, Test Plan, and Authorization
 
-| Khái niệm | Câu hỏi trả lời | Đầu ra điển hình |
+| Concept | Question Answered | Typical Output |
 |---|---|---|
-| **Authorization (ủy quyền)** | Ai có quyền cho phép hoạt động và quyền đó áp dụng đến đâu? | Văn bản/phê duyệt có phạm vi, thời hạn, bên chịu trách nhiệm |
-| **Scope (phạm vi)** | Những hệ thống, người dùng, IP/FQDN/tenant, dịch vụ, thời gian nào thuộc bài thử? | Danh sách in-scope/out-of-scope và điều kiện |
-| **Rules of Engagement** | Những hành động nào được phép/cấm; giới hạn và quy trình khi phát sinh tình huống? | Quy tắc ràng buộc, stop conditions, escalation, dữ liệu, trách nhiệm |
-| **Test Plan/Runbook** | Trình tự kỹ thuật kiểm thử theo phê duyệt được triển khai thế nào? | Kịch bản, công cụ, bước kiểm tra, bằng chứng và rollback |
-| **Threat model / scenario** | Hành vi đối thủ nào cần mô phỏng, vì sao? | Giả định, mục tiêu và chuỗi hành vi cấp cao |
-| **Report/lessons learned** | Phòng vệ phát hiện/ứng phó ra sao, điểm nào cần cải thiện? | Kết quả, timeline, mức tin cậy, khuyến nghị và action items |
+| **Authorization** | Who has authority to permit the activity and how far does that authority extend? | Signed/approved document with scope, duration, accountable parties |
+| **Scope** | Which systems, users, IPs/FQDNs/tenants, services, and timeframes belong to the test? | In-scope/out-of-scope lists and conditions |
+| **Rules of Engagement** | Which actions are permitted/prohibited; what limits and procedures apply when events arise? | Binding rules, stop conditions, escalation, data rules, responsibilities |
+| **Test Plan/Runbook** | How is the approved technical testing sequence executed? | Scenarios, tools, verification steps, evidence, and rollback |
+| **Threat model / scenario** | Which adversary behaviors should be simulated and why? | Assumptions, objectives, and high-level action chains |
+| **Report/lessons learned** | How did defenses detect/respond and what needs improvement? | Findings, timeline, confidence levels, recommendations, and action items |
 
-**RoE không thay thế quyền sở hữu tài sản hoặc thẩm quyền pháp lý.** Một người quản trị có thể thao tác kỹ thuật trên thiết bị nhưng không nhất thiết có quyền cho phép đưa dữ liệu khách hàng, hệ thống của nhà cung cấp hoặc mạng đối tác vào bài diễn tập. Cần kiểm tra ranh giới nhiều bên trước khi bắt đầu.
+**An RoE does not replace asset ownership or legal authority.** An administrator may be able to operate a device technically, yet lack authority to include customer data, vendor systems, or partner networks in an exercise. Multi-party boundaries must be checked before starting.
 
-### 2.1. Red team, penetration test và purple team
+### 2.1. Red Team, Penetration Test, and Purple Team
 
-- **Penetration test:** thường tập trung xác minh điểm yếu trong phạm vi kỹ thuật đã xác định và mô tả khả năng tác động; RoE giới hạn cách kiểm tra và khai thác khi được phép.
-- **Red team:** mô phỏng mục tiêu/hành vi đối thủ theo kịch bản nhằm đánh giá phối hợp của nhiều lớp phòng vệ, khả năng phát hiện và ứng phó; RoE quản lý hoạt động có thể kéo dài, nhiều bước và nhiều nhóm.
-- **Purple team:** red/blue cùng trao đổi bằng chứng để tinh chỉnh phát hiện/kiểm soát; RoE vẫn phải chỉ rõ kênh chia sẻ, phần nào công khai trước và điều kiện dừng.
-- **Breach and attack simulation (BAS):** hoạt động tự động mô phỏng kỹ thuật hoặc tác động được chuẩn hóa; automation không miễn yêu cầu giới hạn tần suất, quyền, dữ liệu, khả năng dừng và trách nhiệm.
+- **Penetration test:** typically focuses on verifying weaknesses within a defined technical scope and demonstrating potential impact; the RoE limits testing methods and authorized exploitation.
+- **Red team:** simulates adversary goals/behaviors via scenarios to evaluate coordination across multiple defensive layers, detection, and response; the RoE governs multi-step, multi-team operations that may span longer periods.
+- **Purple team:** red and blue teams share evidence jointly to tune detections/controls; the RoE must still specify sharing channels, what is disclosed upfront, and stop conditions.
+- **Breach and attack simulation (BAS):** automated simulation of standardized techniques or impacts; automation does not exempt teams from rate limits, authorization, data rules, stop mechanisms, and accountability.
 
-Tùy mục tiêu, có thể cho đội blue biết toàn bộ bài thử, chỉ cho biết khung thời gian, hoặc áp dụng cơ chế blind test với nhóm white cell nắm quyền can thiệp. **Không giấu thông tin với người có trách nhiệm an toàn và dừng khẩn cấp** chỉ để tăng tính thực tế.
+Depending on objectives, the blue team may be informed of the entire test, given only the time window, or tested under a blind mechanism where a white cell holds intervention authority. **Never withhold information from personnel responsible for safety and emergency stops** merely to increase realism.
 
-## 3. Nguyên tắc thiết kế RoE
+## 3. RoE Design Principles
 
-### 3.1. Sáu nguyên tắc
+### 3.1. Six Principles
 
-1. **Ủy quyền cụ thể:** ghi chủ thể duyệt, tổ chức/tài sản được phép, mục đích, thời điểm bắt đầu/kết thúc và giới hạn. Sự đồng ý miệng mơ hồ không nên được coi là bằng chứng đủ cho hoạt động rủi ro.
-2. **Phạm vi kiểm chứng được:** tài sản xác định bằng định danh ổn định; IP/FQDN chỉ là một phần vì NAT, cloud autoscaling, load balancer và DNS có thể đổi theo thời gian.
-3. **Ưu tiên giảm tác động:** dùng dữ liệu mẫu, tài khoản thử, kỹ thuật không phá hoại và quy trình thay thế an toàn khi có thể; cường độ thử không vượt nhu cầu.
-4. **Có người chịu trách nhiệm:** mỗi nhóm hành động có owner, người giám sát, đầu mối điều phối và quyền dừng rõ ràng.
-5. **Có thể quan sát và tái lập:** ghi thời gian UTC, nguồn kiểm thử, hành động, kết quả, bằng chứng, cảnh báo và thay đổi; bảo vệ tài liệu như dữ liệu an ninh nhạy cảm.
-6. **Dừng và thay đổi có kiểm soát:** khi lệch scope, xảy ra sự cố, xuất hiện dữ liệu không dự kiến hoặc chưa rõ quyền, không tự mở rộng kịch bản.
+1. **Specific authorization:** document the approver, permitted organization/assets, purpose, start/end times, and constraints. Vague verbal consent should never serve as sufficient authorization for risky activities.
+2. **Verifiable scope:** identify assets using stable identifiers; IPs/FQDNs are only partial since NAT, cloud autoscaling, load balancers, and DNS can change over time.
+3. **Impact minimization:** use sample data, test accounts, non-destructive techniques, and safe alternatives whenever possible; test intensity must not exceed necessity.
+4. **Clear accountability:** every action group has a defined owner, observer, coordination contact, and stop authority.
+5. **Observable and reproducible:** record UTC timestamps, test sources, actions, outcomes, evidence, alerts, and changes; protect artifacts as sensitive security data.
+6. **Controlled halting and change:** when drifting from scope, encountering incidents, seeing unexpected data, or facing unclear authority, never unilaterally expand the scenario.
 
-### 3.2. Vì sao “được phép kiểm thử hệ thống X” vẫn chưa đủ?
+### 3.2. Why "Authorized to Test System X" Is Still Insufficient
 
-Một máy chủ có thể chạy nhiều ứng dụng hoặc lưu dữ liệu do đơn vị khác quản lý; cloud account có dịch vụ dùng chung; reverse proxy trên một IP có thể phục vụ nhiều virtual host. Nếu văn bản chỉ ghi “được kiểm thử dải mạng A” mà không nêu **các ngoại lệ, dữ liệu, hình thức tương tác và tác động chấp nhận được**, nhóm kiểm thử có thể vô tình bước sang một ranh giới không được phép.
+A single server may host multiple applications or store data managed by another business unit; a cloud account contains shared services; a reverse proxy on one IP may serve multiple virtual hosts. If a document states only "authorized to test network range A" without specifying **exceptions, data rules, interaction methods, and acceptable impact**, testers may inadvertently cross an unauthorized boundary.
 
-Cần mô tả phạm vi ở nhiều chiều: *asset identity + network path + ứng dụng/dịch vụ + account/role + kỹ thuật + thời gian + mức tác động*. Khi một chiều không chắc chắn, xác minh trước thay vì suy đoán.
+Scope must be described across multiple dimensions: *asset identity + network path + application/service + account/role + technique + timeframe + impact level*. Whenever any dimension is uncertain, verify first rather than guessing.
 
-## 4. Xác định phạm vi và quyền sở hữu
+## 4. Defining Scope and Ownership
 
-RoE phải liệt kê cả **in-scope** và **out-of-scope**; chỉ ghi danh sách in-scope thường để lại nhiều khoảng mơ hồ.
+An RoE must list both **in-scope** and **out-of-scope** items; listing only in-scope items leaves dangerous ambiguity.
 
-| Thuộc tính | Cần ghi | Rủi ro nếu bỏ qua |
+| Attribute | What to Record | Risk If Omitted |
 |---|---|---|
-| Tài sản | Asset ID, CMDB, hostname, cloud resource ID, IP/CIDR | IP tái sử dụng hoặc đổi thành tài sản khác |
-| Vị trí | Data center, VPC/VNet, VLAN/VRF, Wi-Fi SSID, site, VPN zone | Kết quả từ một vùng bị suy ra cho toàn bộ mạng |
-| Môi trường | Lab, staging, production và phần dùng chung | Dữ liệu thật hoặc workload production bị ảnh hưởng |
-| Ứng dụng | FQDN, service, port/protocol, API route được phép | Vhost hoặc backend của đơn vị khác bị chạm tới |
-| Danh tính | Test user, service account, role, thiết bị kiểm thử | Sử dụng account thật với quyền quá lớn |
-| Dữ liệu | Synthetic/production, loại nhạy cảm, quyền xem/sao chép | Thu thông tin cá nhân/credential ngoài chủ đích |
-| Bên thứ ba | CDN, MSSP, SaaS, cloud, đối tác, nhà mạng | Tài sản không thuộc thẩm quyền phê duyệt |
-| Khung thời gian | UTC, cửa sổ thử, blackout, gia hạn | Chạm đợt vận hành cao điểm hoặc ngoài thời hạn |
-| Phương pháp | Quan sát, mô phỏng kiểm soát, kỹ thuật có điều kiện | Thành viên tự suy diễn mức can thiệp được phép |
+| Assets | Asset ID, CMDB, hostname, cloud resource ID, IP/CIDR | IP reassigned or changes to a different asset |
+| Location | Data center, VPC/VNet, VLAN/VRF, Wi-Fi SSID, site, VPN zone | Results from one zone extrapolated to the entire network |
+| Environment | Lab, staging, production, and shared components | Real data or production workloads impacted |
+| Applications | Permitted FQDNs, services, ports/protocols, API routes | Another unit's vhost or backend gets touched |
+| Identities | Test users, service accounts, roles, test devices | Real accounts used with excessive privileges |
+| Data | Synthetic/production, sensitivity class, view/copy permissions | Unintended collection of PII/credentials |
+| Third parties | CDNs, MSSPs, SaaS, cloud, partners, carriers | Assets outside approval authority |
+| Timeframe | UTC windows, test slots, blackouts, extensions | Hits peak operational periods or runs outside authorization |
+| Methods | Observation, control simulation, conditional techniques | Team members infer unauthorized levels of intrusion |
 
-**Ví dụ:** `192.0.2.10` là địa chỉ tài liệu thuộc dải TEST-NET; được dùng trong biểu mẫu bên dưới như một ký hiệu minh họa, **không phải một mục tiêu đã được ủy quyền thực tế**.
+**Example:** `192.0.2.10` is a documentation address in the TEST-NET range; it is used in the template below as an illustrative placeholder, **not a real authorized target**.
 
-### 4.1. Tài sản động và phạm vi thay đổi
+### 4.1. Dynamic Assets and Shifting Scope
 
-- **DNS/CDN:** FQDN có thể trả nhiều IP, trong đó có hạ tầng của bên thứ ba; không tự xem mọi IP đã phân giải là in-scope.
-- **Cloud:** instance, pod và public IP có thể bị thay thế; nên gắn resource ID/account/region, tag và version của inventory.
-- **Kubernetes/service mesh:** một service có thể định tuyến tới pod khác ở các thời điểm khác nhau; RBAC và tenant boundary cần được xem xét.
-- **VPN/NAT:** một IP nội bộ có thể đại diện cho nhiều người dùng/session; tránh dùng IP một mình để xác định user.
-- **Mạng không dây:** việc cho phép kiểm tra SSID của tổ chức không tự cho phép tương tác với thiết bị khách hoặc access point của bên cạnh.
-- **Dịch vụ chung:** IdP, DNS resolver, VPN concentrator, CI/CD, database và monitoring có thể phục vụ nhiều đơn vị; giới hạn hành động ảnh hưởng chung.
+- **DNS/CDN:** an FQDN may return multiple IPs, including third-party infrastructure; never automatically treat every resolved IP as in-scope.
+- **Cloud:** instances, pods, and public IPs can be replaced; bind scope to resource IDs/accounts/regions, tags, and inventory versions.
+- **Kubernetes/service mesh:** a service may route to different pods at different times; RBAC and tenant boundaries must be evaluated.
+- **VPN/NAT:** one internal IP may represent multiple users/sessions; avoid using IP alone to identify a user.
+- **Wireless networks:** permission to test an organizational SSID does not authorize interacting with guest devices or neighboring access points.
+- **Shared services:** IdPs, DNS resolvers, VPN concentrators, CI/CD, databases, and monitoring may serve multiple units; restrict actions with shared blast radius.
 
-RoE nên có một **scope snapshot có phiên bản** và quy trình cập nhật khi phát hiện tài sản động mới. Các phát hiện ngoài phạm vi chỉ được ghi nhận ở mức cho phép; không tự truy vấn sâu hơn.
+An RoE should include a **versioned scope snapshot** and an update workflow when new dynamic assets are discovered. Out-of-scope findings may only be noted at the permitted observation level; do not probe deeper on your own.
 
-### 4.2. Bên thứ ba và dịch vụ cloud
+### 4.2. Third Parties and Cloud Services
 
-Sự đồng ý của chủ ứng dụng chưa chắc cho phép thử hạ tầng nền của cloud/CDN/SaaS. Cần rà soát hợp đồng, quy định kiểm thử của nhà cung cấp và điều kiện thực hiện theo chính sách hiện hành. Nếu không đủ quyền đối với lớp hạ tầng, chuyển sang cách **đánh giá cấu hình** hoặc **mô phỏng bằng tài sản do tổ chức kiểm soát**, không mở rộng việc kiểm thử sang hệ thống của nhà cung cấp.
+Consent from an application owner does not necessarily authorize testing underlying cloud/CDN/SaaS infrastructure. Review contracts, provider testing rules, and current policy conditions. If sufficient authority over the infrastructure layer is lacking, switch to **configuration review** or **simulation using organization-controlled assets** rather than extending testing into provider systems.
 
-## 5. Định nghĩa hành động được phép, có điều kiện và bị cấm
+## 5. Defining Permitted, Conditional, and Prohibited Actions
 
-Một bảng phân loại minh bạch giúp người tham gia không phải tự quyết về những hành động có hậu quả lớn. **Các mục bên dưới là ví dụ định hướng**, mức cho phép thực tế do RoE đã ký quyết định.
+A transparent classification table prevents participants from making ad-hoc judgment calls on high-consequence actions. **The entries below are illustrative guidelines**; actual permissions are governed by the signed RoE.
 
-| Hoạt động | Phân loại gợi ý | Điều kiện/mục tiêu |
+| Activity | Suggested Classification | Conditions / Objectives |
 |---|---|---|
-| Kiểm kê tài sản và phân tích log sẵn có | Được phép trong scope | Không vượt quyền xem và retention/dữ liệu |
-| Kiểm tra kết nối, dịch vụ từ máy kiểm thử được cấp phép | Được phép có giới hạn | Cổng/host cụ thể, tốc độ, khung giờ và cảnh báo SOC |
-| Kiểm tra segmentation/firewall bằng traffic mẫu | Được phép có giới hạn | Traffic không gây gián đoạn, nguồn/đích cố định, test ID |
-| Mô phỏng chuỗi truy cập bằng tài khoản test | Có điều kiện | Quyền tối thiểu, tách dữ liệu thật, cơ chế reset/rollback |
-| Thử workflow phishing nhận thức với nội dung được duyệt | Có điều kiện riêng | Phê duyệt nhân sự/pháp lý, danh sách người nhận, không thu mật khẩu thật |
-| Truy cập dữ liệu production thật | Mặc định không được phép | Chỉ có thể xem xét bằng quy trình riêng, mục đích và biện pháp bảo vệ cụ thể |
-| Thử privilege escalation/lateral movement | Có điều kiện riêng | Đích/đường rõ, tài khoản thử, mức tác động và kill switch |
-| Duy trì foothold/persistence trên hệ thống thật | Mặc định cấm | Nếu mục tiêu đòi hỏi, phải có ủy quyền bổ sung, cơ chế dọn dẹp/giám sát |
-| Truyền dữ liệu để mô phỏng exfiltration | Chỉ dùng dữ liệu giả/marker được phê duyệt | Đích do tổ chức kiểm soát, dung lượng/loại dữ liệu giới hạn |
-| Đọc, xuất hoặc chuyển thông tin khách hàng thật | Mặc định cấm | Không được suy ra quyền chỉ vì tài khoản test nhìn thấy dữ liệu |
-| DDoS, làm cạn tài nguyên, gây ngừng dịch vụ | Cấm trong RoE thông thường | Cần quy trình thử tải/khả năng chịu lỗi riêng, môi trường kiểm soát |
-| Thay đổi/xóa dữ liệu, tắt backup hoặc vô hiệu kiểm soát an ninh | Mặc định cấm | Không thực hiện nếu không có thẩm quyền và kế hoạch riêng |
-| Can thiệp thiết bị của bên thứ ba hoặc ngoài scope | Cấm | Dừng và báo owner khi phát hiện ranh giới |
-| Thu thập credential/secret thật từ người dùng | Mặc định cấm | Dùng token giả/honey credential chỉ khi được duyệt |
-| Phá giám sát, xóa log, né tránh điều phối an toàn | Cấm | Test phát hiện bằng tín hiệu được phê duyệt, không phá audit |
+| Asset inventory and analyzing existing logs | Permitted within scope | Do not exceed viewing rights and retention/data limits |
+| Connectivity/service checks from authorized test host | Permitted with limits | Specific ports/hosts, rate, time window, and SOC notification |
+| Segmentation/firewall checks using sample traffic | Permitted with limits | Non-disruptive traffic, fixed source/destination, test ID |
+| Access chain simulation using test accounts | Conditional | Least privilege, isolated from real data, reset/rollback mechanism |
+| Awareness phishing workflow with approved content | Conditional (separate) | HR/legal approval, recipient list, never harvest real passwords |
+| Accessing real production data | Prohibited by default | Considered only under separate workflow, explicit purpose, and safeguards |
+| Privilege escalation/lateral movement simulation | Conditional (separate) | Clear targets/paths, test accounts, impact bounds, and kill switch |
+| Maintaining foothold/persistence on live systems | Prohibited by default | If required by objectives, needs supplemental authorization and cleanup/monitoring |
+| Transmitting data to simulate exfiltration | Synthetic/approved marker data only | Organization-controlled destination, bounded volume/data type |
+| Reading, exporting, or transferring real customer data | Prohibited by default | Never infer permission simply because a test account can view data |
+| DDoS, resource exhaustion, causing service outage | Prohibited in standard RoE | Requires dedicated load/resilience testing workflow and controlled environment |
+| Modifying/deleting data, disabling backups, or bypassing security controls | Prohibited by default | Never execute without separate authority and plan |
+| Interfering with third-party or out-of-scope devices | Prohibited | Stop and notify owner upon encountering boundary |
+| Harvesting real user credentials/secrets | Prohibited by default | Use mock/honey credentials only when explicitly approved |
+| Disrupting monitoring, deleting logs, evading safety coordination | Prohibited | Test detections via approved signals; never destroy audit trails |
 
-**Quan trọng:** “Có điều kiện” **không tự biến thành được phép**. Khi tài liệu phê duyệt không ghi rõ điều kiện và người duyệt, nhóm kiểm thử phải coi là chưa được phép.
+**Important:** "Conditional" **does not automatically become permitted**. Unless the approval document explicitly records the conditions and approver, testers must treat the action as unauthorized.
 
-### 5.1. Phân biệt mô phỏng và gây tác động thật
+### 5.1. Distinguishing Simulation from Real Impact
 
-RoE có thể yêu cầu chứng minh firewall chặn một tuyến truy cập, IDS phát hiện một mẫu hành vi hoặc DLP cảnh báo luồng dữ liệu bất thường. Không cần đẩy tệp thật ra bên ngoài hay cố vượt mọi kiểm soát để có số liệu. Hãy ưu tiên:
+An RoE may require proving that a firewall blocks an access path, an IDS detects a behavior pattern, or DLP alerts on an anomalous data flow. There is no need to push real files externally or bypass every control to obtain metrics. Prefer:
 
-- **Tài khoản thử:** phân quyền đủ để tái hiện một bước, không sử dụng đặc quyền production không cần thiết.
-- **Dữ liệu tổng hợp:** file canary chứa nội dung giả được đánh dấu; không gắn tên/mã số cá nhân thật.
-- **Đích kiểm soát:** sink endpoint nội bộ hoặc hạ tầng thử nghiệm có quyền rõ, thu metric thay vì dữ liệu nhạy cảm.
-- **Tác động mô phỏng:** đánh giá log, alert, luồng phê duyệt và khả năng ứng phó mà không thực hiện hành động phá hoại.
-- **Giới hạn lượng tải:** giới hạn số request, băng thông, byte, session, thời gian thử và tài nguyên.
+- **Test accounts:** scoped with just enough privilege to reproduce a step, avoiding unnecessary production privileges.
+- **Synthetic data:** canary files containing marked fake content; never attach real personal names or identifiers.
+- **Controlled destinations:** internal sink endpoints or authorized test infrastructure collecting metrics rather than sensitive data.
+- **Simulated impact:** evaluating logs, alerts, approval workflows, and response capability without performing destructive actions.
+- **Load limits:** capping requests, bandwidth, bytes, sessions, test duration, and resource usage.
 
-Mục tiêu của red team là đánh giá **khả năng phòng vệ/ứng phó**, không phải thu được càng nhiều dữ liệu thật càng tốt.
+The goal of red teaming is to evaluate **defensive/response capability**, not to collect as much real data as possible.
 
-## 6. Rules of Engagement theo từng giai đoạn kiểm thử
+## 6. Rules of Engagement Across Testing Phases
 
-| Giai đoạn | Giới hạn cần có | Bằng chứng kỳ vọng |
+| Phase | Required Constraints | Expected Evidence |
 |---|---|---|
-| Chuẩn bị | Scope, ủy quyền, inventory, threat model, kênh liên hệ | RoE phê duyệt, test ID, liên hệ khẩn cấp |
-| Khảo sát | Dùng tài sản/nguồn thử được duyệt; tần suất và giao thức giới hạn | Source/destination, UTC, log/capture, phát hiện ngoài scope |
-| Kiểm tra xác thực và phân quyền | Test account, RBAC, MFA đúng quy trình, không brute force | Auth decision, log, policy mapping |
-| Mô phỏng di chuyển trong mạng | Chỉ những vùng/đường đi được duyệt, không mở rộng sang dịch vụ chung | Firewall/segmentation logs và kết quả |
-| Mô phỏng thực hiện mục tiêu | Dữ liệu canary, marker, không thay đổi dữ liệu thật | Alert/DLP/EDR/IDS response, metric |
-| Ứng phó blue team | Người giám sát an toàn có quyền dừng, ghi escalation | Timeline phát hiện, phân loại, containment |
-| Dọn dẹp và phục hồi | Gỡ tài khoản/file/test agent, thu hồi token, xác minh dịch vụ | Checklist cleanup, config diff, chủ sở hữu xác nhận |
-| Báo cáo và hậu kiểm | Dữ liệu giảm nhạy cảm, đánh giá rủi ro và action owner | Báo cáo, bằng chứng, test coverage, lessons learned |
+| Preparation | Scope, authorization, inventory, threat model, contact channels | Approved RoE, test ID, emergency contacts |
+| Discovery/Reconnaissance | Use approved test assets/sources; bounded rates and protocols | Source/destination, UTC, logs/captures, out-of-scope observations |
+| Authentication & authorization checks | Test accounts, RBAC, proper MFA flows, no brute force | Auth decisions, logs, policy mapping |
+| Simulated network movement | Only approved zones/paths; do not pivot into shared services | Firewall/segmentation logs and outcomes |
+| Simulated objective execution | Canary data, markers, no changes to real data | Alert/DLP/EDR/IDS responses, metrics |
+| Blue team response | Safety observer holds stop authority, tracks escalation | Detection, triage, containment timeline |
+| Cleanup and recovery | Remove test accounts/files/agents, revoke tokens, verify services | Cleanup checklist, config diff, owner confirmation |
+| Reporting and review | Redact sensitive data, risk assessment, and action owners | Report, evidence, test coverage, lessons learned |
 
-Một kịch bản nhiều giai đoạn cần **điểm kiểm tra (checkpoint)** giữa các giai đoạn rủi ro. Quyền khảo sát không tự động cho phép thực hiện hành động duy trì truy cập hoặc tác động tới dữ liệu.
+A multi-phase scenario requires **checkpoints** between risk phases. Authorization to perform reconnaissance does not automatically authorize persistence or data-impacting actions.
 
-## 7. Thiết kế giới hạn tải và độ an toàn vận hành
+## 7. Designing Load Limits and Operational Safety
 
-Kiểm thử trên thiết bị mạng và dịch vụ an ninh có rủi ro khác máy chủ ứng dụng thông thường. Firewall/VPN/IDS/IPS có thể gặp giới hạn session table, CPU, bộ nhớ hoặc bộ phân tích giao thức; router/switch cũ và hệ thống OT/IoT có thể phản ứng khác với probe.
+Testing network appliances and security services carries different risks than standard application servers. Firewalls, VPNs, and IDS/IPS devices can hit session table, CPU, memory, or protocol-parser limits; legacy routers/switches and OT/IoT systems may react unpredictably to probes.
 
-### 7.1. Các giới hạn phải đo được
+### 7.1. Measurable Limits to Specify
 
-- **Thời gian:** ngày giờ UTC bắt đầu/kết thúc, blackout window, thời gian mỗi phase và quy tắc gia hạn.
-- **Tốc độ:** số request/giây, packets/giây, connections đồng thời, số lần thử lại và số host một lần.
-- **Tải hệ thống:** ngưỡng CPU, memory, connection exhaustion, latency và error rate để dừng.
-- **Lưu lượng mạng:** bandwidth, packet loss, queue/drop counters và giới hạn tổng byte.
-- **Số tài khoản/phiên:** test identities, số lần đăng nhập thất bại cho phép, tự động khóa account.
-- **Dữ liệu:** loại/khối lượng file canary, endpoint nhận, khả năng xóa, thời gian giữ.
-- **Thay đổi cấu hình:** nếu được phép, cần snapshot, change owner, kiểm tra trước/sau và rollback.
-- **Giám sát:** dashboard theo dõi live, người liên hệ trực, luồng SOC xác định để phân biệt test với sự cố thật.
+- **Time:** UTC start/end dates and times, blackout windows, per-phase duration, and extension rules.
+- **Rate:** requests/second, packets/second, concurrent connections, retries, and simultaneous hosts.
+- **System load:** CPU, memory, connection exhaustion, latency, and error-rate thresholds that trigger a stop.
+- **Network traffic:** bandwidth, packet loss, queue/drop counters, and total byte caps.
+- **Accounts/sessions:** test identities, allowed failed login attempts, automatic account lockouts.
+- **Data:** canary file types/sizes, receiving endpoints, deletion capability, retention duration.
+- **Configuration changes:** if permitted, require snapshots, change owner, before/after checks, and rollback.
+- **Monitoring:** live tracking dashboards, on-call contacts, and SOC workflows to distinguish tests from real incidents.
 
-RoE nên điền **giá trị số do người sở hữu hệ thống phê duyệt**, không sao chép cứng một ngưỡng “an toàn cho mọi mạng”. Ví dụ giới hạn 5 kết nối đồng thời có thể phù hợp với một thiết bị nhưng vẫn quá nhiều với thiết bị cũ; số liệu phải dựa trên lab/baseline và khả năng thiết bị.
+An RoE should populate **numeric values approved by the system owner**, rather than copying a hardcoded "safe for all networks" threshold. For instance, 5 concurrent connections might suit one appliance yet overwhelm an older device; limits must reflect lab/baseline data and device capacity.
 
-### 7.2. Điều kiện dừng (stop conditions)
+### 7.2. Stop Conditions
 
-Dừng ngay phần hoạt động liên quan nếu:
+Immediately halt the relevant activity if:
 
-1. Tác động vượt ngưỡng đã duyệt hoặc có dấu hiệu gián đoạn dịch vụ thật.
-2. Phạm vi thực tế khác scope: chuyển sang hệ thống/tenant của bên khác, tài nguyên mới hoặc dữ liệu không mong đợi.
-3. Công cụ tạo hành động ngoài dự kiến, ghi/đọc dữ liệu thật vượt phạm vi hoặc quyền admin vượt yêu cầu.
-4. Có dấu hiệu sự cố an ninh thật trùng thời điểm kiểm thử mà không thể phân biệt với bài thử.
-5. Blue team, incident commander, owner hoặc white cell có thẩm quyền ra lệnh dừng.
-6. Mất liên lạc với đầu mối an toàn khi giai đoạn thử yêu cầu giám sát trực tiếp.
-7. Log/evidence bị mất tính toàn vẹn, đồng hồ sai lớn hoặc không thể xác minh tác động đang diễn ra.
+1. Impact exceeds approved thresholds or shows signs of disrupting real services.
+2. Actual scope diverges from planned scope: hitting another party's system/tenant, new resources, or unexpected data.
+3. A tool produces unintended actions, reads/writes real data beyond scope, or gains excessive admin rights.
+4. Signs of a real security incident coincide with testing and cannot be distinguished from the exercise.
+5. The blue team, incident commander, owner, or authorized white cell issues a stop order.
+6. Communication is lost with safety contacts during a phase requiring live supervision.
+7. Log/evidence integrity is lost, severe clock drift occurs, or ongoing impact cannot be verified.
 
-Tùy severity, **dừng có thể áp dụng cho một hành động, một phase hoặc toàn bộ diễn tập**. Cần chỉ rõ **ai ra quyết định dừng và ai thực thi**, cách xác nhận đã dừng, cách cô lập/làm sạch và tiêu chí được phép tiếp tục. Không tự “thử thêm một lần” khi stop condition đã kích hoạt.
+Depending on severity, **a stop may apply to a single action, a phase, or the entire exercise**. Specify **who decides to stop and who executes it**, how cessation is confirmed, how isolation/cleanup is done, and criteria to resume. Never "try one more time" once a stop condition triggers.
 
-## 8. Vai trò, trách nhiệm và quyền ra quyết định
+## 8. Roles, Responsibilities, and Decision Authority
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Executive sponsor / accountable owner | Chấp thuận mục tiêu và rủi ro tổng thể, bảo đảm nguồn lực và quyền tài sản |
-| Asset/service owner | Xác nhận ownership, scope, giới hạn tác động và tiêu chí phục hồi |
-| Test lead (red team lead) | Chịu trách nhiệm phương pháp, giám sát hành động, logs, tuân thủ RoE |
-| White cell / exercise control | Điều phối giữa test và vận hành, giải quyết xung đột, quyết định pause/stop theo phân quyền |
-| Blue team / SOC | Giám sát, phát hiện, xử lý alert theo kịch bản đã thỏa thuận; có kênh dừng khẩn |
-| Incident commander / on-call | Điều phối khi xuất hiện sự cố thật hoặc ảnh hưởng vận hành |
-| Network/security operations | Theo dõi firewall, VPN, IDS/IPS, segmentation, đường đi và khả năng rollback |
-| Privacy/legal/compliance | Xác nhận ranh giới quyền, dữ liệu cá nhân và xử lý bên thứ ba khi liên quan |
-| Evidence custodian | Quản lý log, PCAP, dữ liệu thử, retention và chain of custody |
-| Report reviewer / action owner | Kiểm tra phát hiện, đề xuất khắc phục, theo dõi re-test và hậu kiểm |
+| Executive sponsor / accountable owner | Approves objectives and overall risk; ensures resources and asset authority |
+| Asset/service owner | Confirms ownership, scope, impact limits, and recovery criteria |
+| Test lead (red team lead) | Accountable for methodology, action oversight, logs, and RoE compliance |
+| White cell / exercise control | Coordinates between testing and operations, resolves conflicts, orders pause/stop per authority |
+| Blue team / SOC | Monitors, detects, and handles alerts per agreed scenario; has emergency stop channel |
+| Incident commander / on-call | Coordinates response when real incidents or operational impacts arise |
+| Network/security operations | Monitors firewalls, VPNs, IDS/IPS, segmentation, routing, and rollback readiness |
+| Privacy/legal/compliance | Confirms legal authority boundaries, personal data rules, and third-party handling |
+| Evidence custodian | Manages logs, PCAPs, test data, retention, and chain of custody |
+| Report reviewer / action owner | Reviews findings, proposes fixes, tracks retesting and follow-up |
 
-Đối với dự án nhỏ, một người có thể đảm nhiệm nhiều vai trò nhưng **quyền quyết định phải được ghi rõ**. Người thực hiện phép thử không nên tự phê duyệt mở rộng sang một hệ thống không thuộc scope.
+In smaller projects, one person may hold multiple roles, but **decision authority must be documented explicitly**. Those executing tests should never self-approve expansion into an out-of-scope system.
 
-### 8.1. RACI mẫu
+### 8.1. Sample RACI
 
-| Hoạt động | Sponsor | Asset owner | Test lead | White cell | SOC |
+| Activity | Sponsor | Asset Owner | Test Lead | White Cell | SOC |
 |---|---|---|---|---|---|
-| Xác nhận mục tiêu/phạm vi | A | R | C | C | I |
-| Phê duyệt giới hạn ảnh hưởng | A | R | C | C | C |
-| Thực hiện bước trong RoE | I | I | A/R | C | I/C theo thiết kế |
-| Yêu cầu dừng khẩn | I | R | R | A theo ủy quyền | R |
-| Điều phối sự cố thật | I | C | C | C | R với incident commander |
-| Xác minh cleanup/khôi phục | I | A | R | C | C |
-| Duyệt báo cáo cuối | A | C | R | C | C |
+| Confirm objectives/scope | A | R | C | C | I |
+| Approve impact limits | A | R | C | C | C |
+| Execute steps within RoE | I | I | A/R | C | I/C per design |
+| Request emergency stop | I | R | R | A per delegation | R |
+| Coordinate real incident | I | C | C | C | R with incident commander |
+| Verify cleanup/recovery | I | A | R | C | C |
+| Approve final report | A | C | R | C | C |
 
-*R = Responsible, A = Accountable, C = Consulted, I = Informed.* Ma trận chỉ minh họa. Với tình huống dừng khẩn, cần nêu rõ quyền **dừng ngay** của nhiều bên; không đợi người phê duyệt cấp cao phản hồi khi có ảnh hưởng thực.
+*R = Responsible, A = Accountable, C = Consulted, I = Informed.* This matrix is illustrative. For emergency stops, explicitly grant **immediate stop authority** to multiple parties; never wait for a senior executive to reply while live impact occurs.
 
-## 9. Giao tiếp, deconfliction và escalation
+## 9. Communication, Deconfliction, and Escalation
 
-**Deconfliction** là cơ chế phân biệt hoạt động diễn tập đã được phép với sự cố/hoạt động độc hại thật mà không làm mất mục đích đánh giá. Nó đặc biệt quan trọng khi SOC có thể kích hoạt phong tỏa, cô lập endpoint hoặc báo cáo bên ngoài.
+**Deconfliction** is the mechanism for distinguishing authorized exercise activities from real incidents or malicious activity without undermining evaluation objectives. It is especially vital when the SOC could trigger blocks, endpoint isolation, or external reporting.
 
-RoE cần ghi:
+The RoE should document:
 
-- Kênh chính và dự phòng: incident channel nội bộ, điện thoại khẩn cấp, phương án khi chat/VPN không hoạt động.
-- Danh tính xác minh khi yêu cầu dừng/tiếp tục: người nhận, phương thức xác thực, ai có thể ban hành lệnh.
-- Nhịp cập nhật: trước khi bắt đầu, khi chuyển phase, khi xảy ra bất thường và khi kết thúc.
-- **Test ID** và danh sách nguồn/đích được duyệt gửi tới đúng người cần biết, với quyền truy cập giới hạn.
-- Cách xử lý alert trong SOC: thông báo trước bao nhiêu, ai có thể tra mã diễn tập, trường hợp nào vẫn xử lý như sự cố thật.
-- Khi nào blue team được phép biết chi tiết kỹ thuật: thông báo trước, sau mỗi phase hoặc sau khi kết thúc; tùy mức blind/purple test.
-- Cách chuyển sự cố thật sang incident response: ai tiếp nhận, mốc UTC, log cần bảo toàn, ai quyết định pause/abort.
+- Primary and backup channels: internal incident channel, emergency phone numbers, fallback when chat/VPN is down.
+- Identity verification for stop/resume orders: recipients, authentication method, who can issue commands.
+- Update cadence: before start, at phase transitions, upon anomalies, and at completion.
+- **Test ID** and list of approved sources/destinations shared strictly on a need-to-know basis with restricted access.
+- SOC alert handling: advance notice level, who can look up exercise IDs, and when alerts must still be treated as real incidents.
+- When the blue team may learn technical details: upfront, after each phase, or post-exercise, depending on blind/purple design.
+- Real-incident handoff to incident response: intake owner, UTC timestamp, logs to preserve, who decides pause/abort.
 
-### 9.1. Mô hình liên lạc
+### 9.1. Communication Flow
 
 ~~~mermaid
 flowchart TD
-    A["Red team thực hiện phase được duyệt"] --> B{"Có dấu hiệu bất thường hoặc vượt ngưỡng?"}
-    B -->|"Không"| C["Ghi log, cập nhật checkpoint"]
+    A["Red team executes approved phase"] --> B{"Signs of anomaly or threshold breach?"}
+    B -->|"No"| C["Log activity, update checkpoint"]
     C --> A
-    B -->|"Có"| D["Dừng hành động liên quan; giữ trạng thái an toàn"]
-    D --> E["Liên hệ white cell và incident/on-call"]
-    E --> F{"Sự cố thật hoặc tác động chưa kiểm soát?"}
-    F -->|"Có"| G["Incident response; ưu tiên an toàn và bảo toàn chứng cứ"]
-    F -->|"Không, đã xác minh"| H["Xem xét scope/rủi ro và quyền tiếp tục"]
-    H --> I{"Có phê duyệt tiếp tục?"}
-    I -->|"Có"| C
-    I -->|"Không"| J["Cleanup và kết thúc phần thử"]
+    B -->|"Yes"| D["Halt relevant action; maintain safe state"]
+    D --> E["Contact white cell and incident/on-call"]
+    E --> F{"Real incident or uncontrolled impact?"}
+    F -->|"Yes"| G["Incident response; prioritize safety & evidence preservation"]
+    F -->|"No, verified"| H["Review scope/risk & resume authority"]
+    H --> I{"Approved to continue?"}
+    I -->|"Yes"| C
+    I -->|"No"| J["Cleanup and conclude test segment"]
     G --> J
 ~~~
 
-Không có cơ chế deconfliction nào cho phép bỏ qua cảnh báo thật. Nếu nghi bị tấn công ngoài bài diễn tập, xử lý như sự cố thật và cân nhắc dừng toàn bộ cuộc thử để không làm nhiễu chứng cứ.
+No deconfliction mechanism permits ignoring real alerts. If activity outside the exercise is suspected, treat it as a real incident and consider halting the entire test to avoid contaminating evidence.
 
-### 9.2. Mẫu thông báo checkpoint
+### 9.2. Sample Checkpoint Notification
 
 ~~~text
 Test ID: RT-EX-002
-Phase: kiểm chứng segmentation bằng traffic tổng hợp
+Phase: Segmentation verification via synthetic traffic
 Time (UTC): 2026-11-28T09:00:00Z
 Source zone: redteam-lab
 Destination scope: approved test VPC segment
-Expected signal: firewall deny/allow log và IDS/IPS event
-Impact observed: chưa phát hiện bất thường
-Next checkpoint: theo lịch đã phê duyệt
-Contact: test lead và white cell qua kênh nội bộ được xác nhận
+Expected signal: firewall deny/allow log and IDS/IPS event
+Impact observed: no anomalies detected
+Next checkpoint: per approved schedule
+Contact: test lead and white cell via verified internal channel
 ~~~
 
-Thông báo chỉ minh họa cấu trúc; không chèn credential, payload nhạy cảm hoặc chỉ dẫn truy cập production vào kênh chat không được bảo vệ.
+This notice illustrates structure only; never paste credentials, sensitive payloads, or production access instructions into unprotected chat channels.
 
-## 10. Xử lý trường hợp nhạy cảm: credential, dữ liệu và con người
+## 10. Handling Sensitive Cases: Credentials, Data, and People
 
-### 10.1. Credential và quyền tài khoản
+### 10.1. Credentials and Account Privileges
 
-Khi diễn tập cần xác thực:
+When an exercise requires authentication:
 
-- Ưu tiên **tài khoản thử riêng**, quyền tối thiểu, credential có thời hạn và được quản lý qua vault.
-- Không thử password spraying, brute force hoặc dùng mật khẩu bị lộ của nhân viên nếu RoE không có phê duyệt rất cụ thể; đây không phải yêu cầu mặc định.
-- Không sao chép token, private key, session cookie hoặc mật khẩu thật ra khỏi hệ thống quản lý.
-- Nếu vô tình thấy secret thật: dừng bước gây lộ, không sử dụng nó, thông báo đúng đầu mối để đánh giá thu hồi và bảo toàn chứng cứ tối thiểu.
-- Sau diễn tập: revoke test account/token, xóa khóa, đóng session, xác minh không còn quyền dự phòng bất ngờ.
+- Prefer **dedicated test accounts** with least privilege, time-bound credentials, and vault management.
+- Never run password spraying, brute force, or use leaked employee passwords unless the RoE grants very specific approval; this is not a default requirement.
+- Never copy real tokens, private keys, session cookies, or production passwords out of managed systems.
+- If a real secret is accidentally exposed: halt the exposing step, do not use it, and notify the proper contact to assess revocation and preserve minimal evidence.
+- Post-exercise: revoke test accounts/tokens, delete keys, close sessions, and verify no unexpected residual access remains.
 
-### 10.2. Phishing/social engineering
+### 10.2. Phishing and Social Engineering
 
-Kiểm thử yếu tố con người phải được xem là **một phạm vi riêng**. Cần có phê duyệt từ các bộ phận có thẩm quyền, xác định nhóm người nhận, kênh gửi, thời gian, nội dung, trang đích, chính sách không thu mật khẩu thật, xử lý khi người tham gia báo cáo và biện pháp bảo vệ sức khỏe/an toàn/tôn trọng người dùng.
+Human-element testing must be treated as **a separate scope**. It requires approval from authorized departments, defined recipient lists, sending channels, timing, content, landing pages, a strict no-real-password-collection policy, handling for user reports, and safeguards for employee well-being, safety, and respect.
 
-Không giả mạo tình huống khẩn cấp có thể gây hoảng loạn hoặc buộc người nhận thực hiện chuyển tiền, tiết lộ dữ liệu nhạy cảm hay hành động rủi ro ngoài bài thử. Có thể đo **tỷ lệ báo cáo**, thời gian SOC phản ứng và chất lượng hướng dẫn an toàn thay vì thu credential thật.
+Never fabricate emergencies that induce panic or coerce recipients into transferring funds, disclosing sensitive data, or taking risky actions outside the exercise. Instead, measure **reporting rate**, SOC response time, and safety guidance quality rather than harvesting real credentials.
 
-### 10.3. Mô phỏng data exfiltration
+### 10.3. Simulating Data Exfiltration
 
-Để đo DLP, firewall egress hoặc SOC response, sử dụng **canary data không mang thông tin thật** và endpoint thử do tổ chức kiểm soát. RoE cần định nghĩa:
+To test DLP, firewall egress, or SOC response, use **canary data containing no real information** and organization-controlled test endpoints. The RoE must define:
 
-- Kích thước/tổng byte, loại file, mã nhận dạng, địa chỉ nhận và giới hạn thời gian.
-- Không lấy dữ liệu khách hàng, log cá nhân, bí mật sản xuất làm “mẫu”.
-- Không tạo đường thoát dữ liệu ra dịch vụ không thuộc quyền; không che giấu dữ liệu trong kênh ngoài phạm vi.
-- Cách kiểm tra log/DLP alert; ngưỡng dừng; thời hạn xóa file giả và xác nhận cleanup.
+- Size/total bytes, file types, identifier tags, receiving addresses, and time limits.
+- Never use customer data, personal logs, or production secrets as "samples."
+- Never exfiltrate to unauthorized external services; never hide data inside out-of-scope channels.
+- How logs/DLP alerts are checked; stop thresholds; deadlines for deleting mock files and verifying cleanup.
 
-Trong nhiều tình huống, một marker đã định danh và xác minh receipt trong sink nội bộ **đủ** để chứng minh kiểm soát phát hiện luồng di chuyển; không cần truy cập nội dung có giá trị thực.
+In many cases, an identified marker with verified receipt at an internal sink is **sufficient** to prove movement detection controls; accessing real valuable content is unnecessary.
 
-## 11. Kiểm soát công cụ, hạ tầng và tự động hóa
+## 11. Controlling Tools, Infrastructure, and Automation
 
-Một bộ công cụ mô phỏng tấn công cần được kiểm soát như phần mềm có thể gây tác động:
+Attack simulation toolsets must be governed like software capable of causing operational impact:
 
-1. **Inventory:** tool, version, hash, mục tiêu, host chạy, quyền, các module/plugin được bật.
-2. **Configuration review:** xác nhận đích, nguồn, rate, timeout, retry, giới hạn đồng thời và hành động hậu kiểm; không chạy cấu hình mặc định nếu chưa biết tác động.
-3. **Lab validation:** thử cùng phiên bản trên môi trường đại diện, kiểm tra stop condition và telemetry.
-4. **Change control:** kịch bản hoặc cấu hình tool thay đổi phải được review; người vận hành không tự thêm chức năng ngoài RoE.
-5. **Logs:** lưu time, operator, action, parameters an toàn, output ref, error, cleanup; tránh lưu secret trong terminal history.
-6. **Kill switch:** có cách dừng công cụ/job và thu hồi quyền/kết nối khi cần; kiểm chứng kill switch trước phase rủi ro.
-7. **Infrastructure:** máy test do tổ chức kiểm soát, bảo vệ endpoint, không dùng máy cá nhân không quản lý hoặc host bên thứ ba làm nguồn phát ngoài phạm vi.
-8. **Recovery:** chuẩn bị hoàn nguyên test account, rule tạm, agent, file và thay đổi cấu hình; xác nhận với owner.
+1. **Inventory:** tool, version, hash, targets, execution host, privileges, enabled modules/plugins.
+2. **Configuration review:** verify destinations, sources, rates, timeouts, retries, concurrency limits, and post-actions; never run default configs without understanding impact.
+3. **Lab validation:** test the exact version in a representative environment, verifying stop conditions and telemetry.
+4. **Change control:** changes to scripts or tool configs must be reviewed; operators do not add functions outside the RoE.
+5. **Logs:** record timestamps, operator, action, safe parameters, output refs, errors, and cleanup; avoid storing secrets in terminal history.
+6. **Kill switch:** maintain a mechanism to halt tools/jobs and revoke access/connections as needed; test the kill switch prior to risky phases.
+7. **Infrastructure:** organization-controlled test machines with endpoint protection; never use unmanaged personal machines or third-party hosts as out-of-scope launch points.
+8. **Recovery:** prepare rollback for test accounts, temporary rules, agents, files, and config changes; confirm with the owner.
 
-Lệnh thử tự động cần có cơ chế **dry-run**, giới hạn phạm vi và xác nhận điều kiện trước khi thực hiện. Một job có thể chạy lại hoặc retry sau lỗi; phải bảo đảm lần chạy lại không vượt cửa sổ được phép hay tạo tác động cộng dồn.
+Automated test commands need **dry-run** support, scope limits, and pre-execution condition checks. A job might retry or restart after failure; ensure retries neither exceed the authorized window nor cause cumulative load.
 
-## 12. Bảo vệ bằng chứng và dữ liệu trong suốt diễn tập
+## 12. Protecting Evidence and Data Throughout the Exercise
 
-Bài red team có thể tạo log nhạy cảm về topology, tuyến VPN, chính sách IDS/IPS, tài khoản, lỗ hổng chưa vá và khả năng kiểm soát của SOC. Phải coi kết quả là dữ liệu bảo mật theo chính sách tổ chức.
+Red team engagements generate sensitive logs detailing network topology, VPN routes, IDS/IPS policies, accounts, unpatched vulnerabilities, and SOC control gaps. Treat outputs as restricted security data under organizational policy.
 
-### 12.1. Evidence tối thiểu
+### 12.1. Minimum Evidence
 
-| Loại | Dữ liệu cần giữ | Giới hạn |
+| Category | Data to Retain | Limitations |
 |---|---|---|
-| Authorization/RoE | Phiên bản đã duyệt, người phê duyệt, thời hạn, scope | Chỉ chia sẻ theo vai trò |
-| Execution log | Test ID, phase, actor, nguồn/đích, UTC, action và outcome | Không chép password/token trong plaintext |
-| Network evidence | Firewall/IDS alerts, flow telemetry, PCAP có phạm vi | Dữ liệu người dùng, packet loss, clock drift |
-| Identity evidence | Auth decision, role, MFA logs của tài khoản test | Không lộ credential hoặc thông tin nhân sự dư thừa |
-| Change/rollback | Config diff, version, approval, kết quả khôi phục | Không đặt secret vào report |
-| Cleanup | Tài khoản/agent/file đã loại bỏ, owner xác nhận | Không khẳng định đã dọn nếu chưa kiểm tra |
-| Detection/response | Thời điểm alert, triage, containment, false positive | Cần định nghĩa thời điểm và độ lệch đồng hồ |
+| Authorization/RoE | Approved version, approvers, validity window, scope | Share strictly by role |
+| Execution log | Test ID, phase, actor, source/destination, UTC, action, and outcome | Never log plaintext passwords/tokens |
+| Network evidence | Firewall/IDS alerts, flow telemetry, scoped PCAPs | User data, packet loss, clock drift |
+| Identity evidence | Auth decisions, roles, MFA logs for test accounts | Do not expose excess employee info or credentials |
+| Change/rollback | Config diffs, versions, approvals, recovery results | Never put secrets in reports |
+| Cleanup | Removed accounts/agents/files, owner confirmation | Do not claim cleanup without verification |
+| Detection/response | Alert time, triage, containment, false positives | Requires clear timestamp definitions and clock skew tracking |
 
-Giữ bản gốc của những artifact quan trọng, tính hash sau khi file được chốt, quản lý nơi lưu, người truy cập và chain of custody khi áp dụng; bản trích xuất đã redact có định danh riêng. Thống nhất event time, ingest time và collection time khi đo thời gian phát hiện/ứng phó.
+Preserve originals of critical artifacts, compute hashes once finalized, manage storage locations, access rights, and chain of custody where applicable; give redacted extracts separate identifiers. Standardize event time, ingest time, and collection time when measuring detection/response latency.
 
-### 12.2. Retention và bảo vệ thông tin
+### 12.2. Retention and Information Protection
 
-- Chỉ thu những gì phục vụ mục tiêu và phạm vi đã được duyệt.
-- Mã hóa khi truyền và lưu; phân quyền theo case, MFA, audit tải/xem/chuyển giao.
-- Hạn chế screenshot/tài liệu có tên người dùng, token, dữ liệu cá nhân hoặc cấu hình mạng bí mật.
-- Ghi retention, người phê duyệt, ngày xem xét và xử lý legal hold khi có yêu cầu hợp lệ.
-- Sau khi kết thúc, xóa bản test/working copy và các kho không còn cần thiết theo chính sách; không suy rằng xóa một bản chính là xóa hết bản sao/backup.
+- Collect only what serves approved objectives and scope.
+- Encrypt in transit and at rest; enforce case-based RBAC, MFA, and audit logging for downloads/views/transfers.
+- Limit screenshots/documents showing real usernames, tokens, PII, or confidential network configs.
+- Document retention periods, approvers, review dates, and legal hold handling when validly requested.
+- Upon completion, purge working copies and unneeded stores per policy; never assume deleting one primary copy removes all backups/replicas.
 
-**Bảo toàn chứng cứ không mâu thuẫn với giảm thu thập**: có thể lưu log đã lọc và ký hiệu marker để đo kiểm soát, đồng thời giữ bản thu gốc hạn chế khi thật sự cần điều tra.
+**Evidence preservation does not conflict with data minimization**: you can retain filtered logs and marker tags to measure controls while keeping tightly restricted raw captures only when genuinely required for investigation.
 
-## 13. Tiêu chí thành công phải đo được
+## 13. Success Criteria Must Be Measurable
 
-RoE nên định nghĩa trước **điều gì được xem là bằng chứng** cho năng lực phòng vệ, chứ không đánh giá bằng “red team có chiếm được gì hay không” theo cách bất chấp an toàn.
+An RoE should define upfront **what counts as evidence** of defensive capability, rather than scoring based on "whether the red team compromised something" regardless of safety.
 
-| Mục tiêu | Tín hiệu có thể đo | Giới hạn diễn giải |
+| Objective | Measurable Signal | Interpretation Limits |
 |---|---|---|
-| Segmentation | Phân đoạn không được phép bị firewall/ACL chặn, log có rule ID | Cần kiểm tra từng nguồn và IPv4/IPv6, không chỉ một điểm |
-| IDS/IPS | Event đúng kịch bản xuất hiện với ngữ cảnh và severity phù hợp | Có alert chưa chứng minh người trực đã triage |
-| DNS security | Query thử đến domain mẫu được phân loại/xử lý đúng policy | Cache/DoH/split DNS có thể ảnh hưởng quan sát |
-| VPN/ZTNA | Chỉ user/device thuộc nhóm thử truy cập đúng zone | Đăng nhập VPN chưa đồng nghĩa có quyền mọi service |
-| Identity | MFA, RBAC, policy quyết định đúng với tài khoản thử | Không cần thu credential thật |
-| SOC response | Thời gian từ tín hiệu đầu tới alert, ack, triage, containment | Phải thống nhất timestamp và mức độ mô phỏng |
-| Resilience | Dịch vụ hợp lệ vẫn trong SLO trong suốt diễn tập | Bài test ít tải chưa chứng minh chịu được mọi tình huống |
-| Cleanup | Không còn test account, file, agent, rule tạm, session | Phải kiểm tra bằng owner/config/log, không chỉ báo cáo tự khai |
+| Segmentation | Unauthorized segments blocked by firewall/ACL; logs show rule ID | Must verify per source and IPv4/IPv6, not just one vantage point |
+| IDS/IPS | Scenario-matching events appear with accurate context and severity | Alert generation alone does not prove analyst triage |
+| DNS security | Test queries to sample domains classified/handled per policy | Caching/DoH/split DNS can affect visibility |
+| VPN/ZTNA | Only test-group users/devices reach assigned zones | VPN login does not imply authorization for every service |
+| Identity | MFA, RBAC, and policies decide properly on test accounts | No need to harvest real credentials |
+| SOC response | Time from first signal to alert, ack, triage, containment | Must standardize timestamps and simulation realism |
+| Resilience | Legitimate services remain within SLO throughout the exercise | Low-rate tests do not prove resilience under all conditions |
+| Cleanup | Zero lingering test accounts, files, agents, temp rules, sessions | Must be verified via owner/configs/logs, not self-attestation alone |
 
-Đo **phát hiện, xác minh, quyết định và phối hợp**. Nếu blue team không phát hiện một kỹ thuật trong bài thử, RoE cần cho phép rút bài học và tạo action item, không mặc định phải tiếp tục hành động đến khi gây tác động thật.
+Measure **detection, verification, decision-making, and coordination**. If the blue team misses a technique during a test, the RoE should enable capturing lessons and creating action items rather than forcing escalation until real impact occurs.
 
-### 13.1. Chỉ số và mẫu tính toán
+### 13.1. Metrics and Calculation Template
 
-Có thể dùng các mốc (được định nghĩa trong RoE):
+Use milestones defined in the RoE:
 
 ~~~text
-T0 = Thời điểm hành động kiểm thử bắt đầu theo log red team
-T1 = Sự kiện đầu tiên được cảm biến ghi nhận
-T2 = Alert xuất hiện trong SIEM/SOC queue
-T3 = Analyst acknowledge
-T4 = Đã có quyết định/động tác ứng phó được ghi nhận
+T0 = Time test action begins per red team log
+T1 = First event recorded by sensor
+T2 = Alert appears in SIEM/SOC queue
+T3 = Analyst acknowledges
+T4 = Response decision/action recorded
 
 Detection pipeline delay = T2 - T1
 SOC acknowledgement delay = T3 - T2
 Response decision delay = T4 - T3
 ~~~
 
-Nếu log nguồn/SIEM/chat lệch đồng hồ, không được tính chênh lệch thành số đo chính xác. Từ **không có alert** không suy ra hệ thống không quan sát được activity; cần kiểm tra sensor coverage, chính sách logging, ingest lag và phạm vi dữ liệu được phép.
+If source/SIEM/chat clocks are skewed, do not report differences as exact measurements. From **no alert**, do not infer the system cannot observe the activity; check sensor coverage, logging policies, ingest lag, and permitted data scope.
 
-## 14. Quy trình phê duyệt thay đổi RoE
+## 14. RoE Change Approval Process
 
-Không mở rộng kỹ thuật hoặc địa chỉ bằng một tin nhắn thiếu lịch sử. Có thể dùng quy trình:
+Never expand techniques or targets via an undocumented chat message. Follow a formal workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nhu cầu thay đổi scope/method"] --> B["Tạm dừng phần liên quan"]
-    B --> C["Mô tả mục đích, tác động và tài sản liên quan"]
-    C --> D["Xác nhận ownership, bên thứ ba và dữ liệu"]
-    D --> E["Asset owner + người có thẩm quyền đánh giá"]
-    E --> F{"Phê duyệt cụ thể?"}
-    F -->|"Không"| G["Giữ nguyên RoE; không thực hiện"]
-    F -->|"Có"| H["Cập nhật phiên bản, time window, giới hạn"]
-    H --> I["Thông báo white cell/SOC và đầu mối an toàn"]
-    I --> J["Xác nhận lại stop conditions và tiếp tục"]
+    A["Identify need to change scope/method"] --> B["Pause relevant segment"]
+    B --> C["Document purpose, impact, & affected assets"]
+    C --> D["Confirm ownership, third parties, & data rules"]
+    D --> E["Asset owner + authorized approver review"]
+    E --> F{"Explicit approval?"}
+    F -->|"No"| G["Keep current RoE; do not execute"]
+    F -->|"Yes"| H["Update version, time window, & limits"]
+    H --> I["Notify white cell/SOC & safety contacts"]
+    I --> J["Reconfirm stop conditions & resume"]
 ~~~
 
-RoE nên có **version**, lịch sử thay đổi, chữ ký/phê duyệt, hiệu lực và người đã nhận bản mới. Không sửa thầm tài liệu sau khi một bước kiểm thử đã chạy rồi gắn nhãn “đã được duyệt”.
+An RoE should track **version**, changelog, signatures/approvals, effective dates, and distribution list. Never retroactively edit a document after a test step runs and label it "approved."
 
-Khi kịch bản gặp ranh giới không rõ (ví dụ proxy chuyển sang SaaS của nhà cung cấp), chọn xử lý **giảm thiểu tương tác**: ghi phát hiện tối thiểu được phép, dừng và xin đánh giá scope. Nếu cần kiểm chứng hiệu quả phòng vệ mà không có quyền với đích thật, thay thế bằng endpoint giả có kiểm soát.
+When a scenario hits an ambiguous boundary (e.g., a proxy forwarding to a vendor SaaS), choose **minimal interaction**: record the minimum permitted observation, stop, and request a scope review. If defensive validation is needed without authority over the real target, substitute a controlled mock endpoint.
 
-## 15. Mẫu RoE có thể tái sử dụng
+## 15. Reusable RoE Template
 
-Mẫu dưới đây là **minh họa học tập**, không cấu thành giấy phép kiểm thử một hệ thống thực. Khi triển khai cần cập nhật bằng thông tin chính xác và được ký bởi người có thẩm quyền.
+The template below is for **educational illustration** and does not constitute permission to test a live system. For real deployments, populate accurate details and obtain signatures from authorized personnel.
 
 ~~~markdown
 # Rules of Engagement — RT-EX-002
-## A. Thông tin và phê duyệt
-- Tổ chức/đơn vị sở hữu:
-- Sponsor và người phê duyệt có thẩm quyền:
-- Asset owner và white cell:
+## A. Information and Approvals
+- Owning organization/unit:
+- Sponsor and authorized approvers:
+- Asset owner and white cell:
 - Red team lead / SOC / incident commander:
-- Version, ngày duyệt, ngày có hiệu lực:
-- Mục tiêu và mức rủi ro chấp nhận:
+- Version, approval date, effective date:
+- Objectives and acceptable risk level:
 
-## B. Phạm vi
+## B. Scope
 - In-scope assets (asset ID, FQDN, IP, tenant, region, zone):
 - Out-of-scope assets/data/people/services:
-- Test source (định danh máy, IP, tài khoản):
-- Môi trường và các phụ thuộc dùng chung:
-- Bên thứ ba và giấy phép liên quan:
+- Test source (host ID, IP, accounts):
+- Environment and shared dependencies:
+- Third parties and related authorizations:
 - UTC start/end, blackout windows:
 
-## C. Hoạt động và ranh giới
-- Được phép: [mô tả từng nhóm hành động có điều kiện]
-- Chỉ khi có phê duyệt bổ sung:
-- Cấm: [phá hoại, truy cập dữ liệu thật, DoS, ngoài scope ...]
-- Giới hạn rates, concurrent connections, thời lượng, byte:
-- Account/credential dùng cho bài thử:
-- Dữ liệu canary, sink nhận, giới hạn thông tin:
-- Test tool versions, cơ chế dừng và rollback:
+## C. Activities and Boundaries
+- Permitted: [describe each conditional activity group]
+- Only with supplemental approval:
+- Prohibited: [destructive actions, real data access, DoS, out-of-scope ...]
+- Rate, concurrent connection, duration, and byte limits:
+- Accounts/credentials used for the test:
+- Canary data, receiving sink, data restrictions:
+- Test tool versions, stop mechanisms, and rollback:
 
-## D. An toàn và điều phối
-- SLO/telemetry cần giám sát:
-- Stop conditions và quyền ra lệnh dừng:
-- White cell contact, on-call contact, kênh dự phòng:
-- Mức công khai cho blue team:
+## D. Safety and Coordination
+- SLOs/telemetry to monitor:
+- Stop conditions and stop-order authority:
+- White cell contact, on-call contact, backup channels:
+- Level of disclosure to blue team:
 - Deconfliction / escalation / incident handling:
-- Cách xác minh đã dừng và điều kiện tiếp tục:
+- How cessation is verified and resume conditions:
 
-## E. Bằng chứng và báo cáo
-- Test ID, log format, UTC và đồng bộ thời gian:
-- Bằng chứng cần giữ, classification, kho lưu:
-- Hash / bàn giao / quyền xem:
-- Thời hạn retention và điều kiện xóa:
-- Tiêu chí thành công, cách đo phát hiện/phản ứng:
-- Mẫu báo cáo cuối, hạn bàn giao, action owner:
+## E. Evidence and Reporting
+- Test ID, log format, UTC and time sync:
+- Evidence to retain, classification, storage location:
+- Hashing / handoff / viewing rights:
+- Retention period and deletion conditions:
+- Success criteria, detection/response measurement method:
+- Final report template, delivery deadline, action owners:
 
-## F. Cleanup và đóng bài thử
-- Thu hồi test account/key/token, gỡ file/agent/rule tạm:
-- Khôi phục cấu hình, so config diff và health:
-- Người xác nhận cleanup và dịch vụ ổn định:
-- Lessons learned, review action items:
-- Phê duyệt đóng bài thử:
+## F. Cleanup and Exercise Closure
+- Revoke test accounts/keys/tokens; remove temp files/agents/rules:
+- Restore configs, compare config diffs and health:
+- Verifier for cleanup and service stability:
+- Lessons learned, action item review:
+- Exercise closure approval:
 ~~~
 
-### 15.1. Ví dụ điền một số giới hạn cho lab
+### 15.1. Example Populating Limits for a Lab
 
 ~~~yaml
 exercise_id: RT-EX-002
 classification: internal-restricted
-purpose: "Xác minh phân đoạn VPN và khả năng phát hiện IDS/IPS"
+purpose: "Verify VPN segmentation and IDS/IPS detection capability"
 environment: "controlled-lab"
 scope:
   source_zone: "redteam-lab"
   destinations:
     - "test-application.example.test"
-    - "192.0.2.10" # TEST-NET: địa chỉ minh họa, không phải đích thật
+    - "192.0.2.10" # TEST-NET: illustrative address, not a real target
   excluded:
     - "production-databases"
     - "third-party-saas"
@@ -458,14 +458,14 @@ scope:
 activities:
   allowed:
     - "Synthetic TCP connectivity check"
-    - "Traffic mô phỏng tới endpoint test đã kiểm soát"
-    - "Quan sát IDS/IPS và firewall logs tương ứng"
+    - "Simulated traffic to controlled test endpoint"
+    - "Observe corresponding IDS/IPS and firewall logs"
   prohibited:
-    - "Denial of service hoặc làm cạn tài nguyên"
-    - "Đọc và đưa dữ liệu thật ra ngoài"
-    - "Thử mật khẩu thật hoặc vượt phạm vi"
+    - "Denial of service or resource exhaustion"
+    - "Reading or exfiltrating real data"
+    - "Testing real passwords or exceeding scope"
 safety:
-  limits: "Điền theo baseline và phê duyệt của lab owner"
+  limits: "Populate per baseline and lab owner approval"
   stop_on: ["service-impact", "unexpected-scope", "unknown-real-incident"]
   authority: "white-cell-and-incident-commander"
 data:
@@ -476,164 +476,164 @@ approval:
   status: "NOT_APPROVED_EXAMPLE_ONLY"
 ~~~
 
-Trường `approval.status` cố ý đặt `NOT_APPROVED_EXAMPLE_ONLY`. Không tự thay bằng `APPROVED` để sử dụng: người có quyền phải xác minh và phê duyệt phạm vi, số liệu rate/load, hành động và các đầu mối thật.
+The `approval.status` field is intentionally set to `NOT_APPROVED_EXAMPLE_ONLY`. Never change it to `APPROVED` on your own to run tests: authorized personnel must verify and approve the real scope, rate/load numbers, actions, and contacts.
 
-## 16. Case study: mô phỏng kiểm chứng phân đoạn VPN và IDS/IPS
+## 16. Case Study: Simulating VPN Segmentation and IDS/IPS Verification
 
-### 16.1. Mục tiêu và bối cảnh giả định
+### 16.1. Objectives and Hypothetical Context
 
-Một tổ chức có VPN cho nhân viên, phân đoạn quản trị tách biệt và IDS/IPS quan sát luồng tới ứng dụng nội bộ. Đội bảo mật muốn biết: từ một tài khoản VPN không có quyền admin, chính sách có ngăn kết nối tới management zone không? Nếu có lưu lượng thử vượt policy, SOC có nhận tín hiệu đúng không?
+An organization operates an employee VPN, an isolated management segment, and an IDS/IPS inspecting flows to internal applications. The security team wants to know: from a non-admin VPN account, does policy block connections to the management zone? If test traffic crosses policy boundaries, does the SOC receive accurate signals?
 
-Tổ chức chỉ cấp phép kiểm tra trong **lab tích hợp** với hệ thống giả và tài khoản thử, không cho phép truy cập production user data hoặc khai thác dịch vụ thật.
+The organization authorizes testing only in an **integrated lab** using mock systems and test accounts, forbidding access to production user data or exploitation of live services.
 
-### 16.2. RoE thu gọn
+### 16.2. Condensed RoE
 
-| Mục | Nội dung minh họa |
+| Item | Illustrative Content |
 |---|---|
-| Tài sản | App lab, firewall policy lab, VPN test profile, IDS/IPS sensor lab |
-| Nguồn | Máy kiểm thử được quản lý, chỉ trong redteam-lab |
-| Đích | Management service giả và app lab có owner xác nhận |
-| Được phép | Connectivity check và traffic tổng hợp với volume đã duyệt |
-| Cấm | Brute force, tấn công làm cạn tài nguyên, persistence, exfil dữ liệu thật |
-| Dữ liệu | Marker canary, không dùng credential người thật |
-| Thời gian | Một cửa sổ UTC định trước, checkpoint mỗi phase |
-| Giám sát | SOC theo dõi policy logs, IDS/IPS alert và health dashboard |
-| Dừng | Firewall/IDS quá tải, app latency tăng bất thường, traffic đi ngoài scope |
-| Cleanup | Thu hồi VPN test credential, xóa marker, xác minh không có rule tạm |
+| Assets | Lab app, lab firewall policy, test VPN profile, lab IDS/IPS sensor |
+| Source | Managed test workstation, strictly within `redteam-lab` |
+| Targets | Mock management service and lab app with owner confirmation |
+| Permitted | Connectivity checks and synthetic traffic within approved volume |
+| Prohibited | Brute force, resource-exhaustion attacks, persistence, real data exfil |
+| Data | Canary markers, no real user credentials |
+| Timeframe | Predefined UTC window, checkpoint per phase |
+| Monitoring | SOC monitors policy logs, IDS/IPS alerts, and health dashboards |
+| Stop | Firewall/IDS overload, abnormal app latency spike, traffic leaving scope |
+| Cleanup | Revoke test VPN credentials, delete markers, verify no temporary rules remain |
 
-### 16.3. Thực hiện ở mức quan sát
+### 16.3. Observation-Level Execution
 
-1. Trước khi thử, xác nhận số liệu SLO, logging, source/destination, danh tính tài khoản thử và người có quyền dừng.
-2. Tạo lưu lượng **được cho phép** tới app lab và lưu lượng **không được phép** tới endpoint giả thuộc management zone theo giới hạn đã duyệt.
-3. Ghi UTC, test ID, kết quả từ client, firewall allow/deny và IDS/IPS events; không cố vượt rule bằng kỹ thuật không thuộc RoE.
-4. SOC xác nhận nhận diện test event, đánh giá rule ID và escalation; nếu có dấu hiệu sự cố thật, dừng và chuyển incident response.
-5. So sánh hành vi với policy mong đợi; nếu lưu lượng bị chặn nhưng không có alert, ghi riêng thiếu hụt phát hiện/observability.
-6. Thu hồi tài khoản/token dùng thử, xác nhận không còn thay đổi tạm thời, báo cáo và đề xuất action item.
+1. Before testing, confirm SLO metrics, logging, sources/destinations, test account identities, and stop authority.
+2. Generate **permitted** traffic to the lab app and **unauthorized** traffic to the mock management endpoint within approved limits.
+3. Record UTC timestamps, test IDs, client outcomes, firewall allow/deny logs, and IDS/IPS events; never attempt to bypass rules using techniques outside the RoE.
+4. SOC confirms detection of test events, checks rule IDs and escalation; if signs of a real incident appear, halt and transition to incident response.
+5. Compare behavior against expected policy; if traffic was blocked without generating an alert, record the detection/observability gap separately.
+6. Revoke test accounts/tokens, confirm zero temporary changes remain, report findings, and propose action items.
 
-### 16.4. Kết quả và bài học
+### 16.4. Results and Lessons Learned
 
-Giả định firewall đã chặn luồng trái policy, IDS/IPS có alert nhưng SOC chỉ thấy sau một khoảng trễ do pipeline. Khi đó cần phân biệt:
+Assume the firewall blocked the policy-violating flow and the IDS/IPS raised an alert, yet the SOC saw it only after a pipeline delay. Distinguish:
 
-- **Phòng ngừa:** đường truy cập trái phép đã bị chặn theo rule.
-- **Phát hiện:** sensor tạo event và gửi tới SIEM, có thể có ingest delay.
-- **Ứng phó:** analyst acknowledge và triage theo playbook, có thể chậm do nhiễu.
-- **An toàn bài thử:** dịch vụ hợp lệ không gián đoạn, không có dữ liệu thật bị truy cập, cleanup có xác nhận.
+- **Prevention:** the unauthorized access path was blocked per rule.
+- **Detection:** the sensor generated the event and forwarded it to the SIEM, subject to possible ingest delay.
+- **Response:** the analyst acknowledged and triaged per playbook, potentially slowed by noise.
+- **Exercise safety:** legitimate services experienced no disruption, no real data was accessed, and cleanup was verified.
 
-Những phát hiện này tạo ra action item như bổ sung correlation ID, kiểm tra pipeline latency, điều chỉnh mức ưu tiên cảnh báo, cải thiện runbook hoặc kiểm thử lại sau thay đổi. **Không cần phá policy để tăng “độ thành công” của red team**.
+These findings yield concrete action items such as adding correlation IDs, investigating pipeline latency, adjusting alert priorities, improving runbooks, or retesting after changes. **There is no need to break policies just to inflate red team "success."**
 
-## 17. Xử lý sự cố ngoài dự kiến và kết thúc bài thử
+## 17. Handling Unexpected Incidents and Closing the Exercise
 
-### 17.1. Khi xuất hiện ảnh hưởng thật
+### 17.1. When Real Impact Occurs
 
-Giả sử một lưu lượng tổng hợp khiến VPN gateway tăng CPU hoặc số phiên, gây timeout cho một số user:
+Suppose synthetic traffic spikes CPU or session counts on a VPN gateway, causing timeouts for several users:
 
-1. Dừng phần test liên quan theo stop condition và xác nhận công cụ không còn chạy/retry.
-2. Thông báo white cell, incident commander và owner qua kênh đã thống nhất, ghi mốc UTC.
-3. Ưu tiên giảm tác động và khôi phục: rollback theo playbook do người vận hành có quyền thực hiện; red team không tự sửa hệ thống ngoài thẩm quyền.
-4. Bảo toàn bằng chứng tối thiểu (metric, log, config/version, test ID, timeline), không phát tán dữ liệu nhạy cảm.
-5. Phân tích tác động và nguyên nhân với nhóm liên quan, quyết định hủy/gia hạn/chỉnh RoE; việc tiếp tục phải được phê duyệt lại.
-6. Ghi phát hiện vận hành và action item, kể cả khi mục tiêu kiểm thử chưa hoàn thành.
+1. Halt the relevant test segment per the stop condition and verify tools are no longer running/retrying.
+2. Notify the white cell, incident commander, and owner via the agreed channel, logging the UTC timestamp.
+3. Prioritize impact mitigation and recovery: authorized operators execute rollback per playbook; the red team does not modify systems outside its authority.
+4. Preserve minimal evidence (metrics, logs, config/version, test ID, timeline) without distributing sensitive data.
+5. Conduct impact and root-cause analysis with relevant teams, deciding whether to cancel, reschedule, or revise the RoE; resuming requires renewed approval.
+6. Record operational findings and action items, even if testing objectives remained incomplete.
 
-Không coi tai nạn làm gián đoạn là “bằng chứng thành công của tấn công”; đó là sự kiện cần xử lý theo quy trình an toàn.
+Never treat an accidental disruption as "proof of attack success"; it is an operational safety event requiring standard incident handling.
 
-### 17.2. Checklist cleanup
+### 17.2. Cleanup Checklist
 
-- Tài khoản thử, service principal, token, SSH key/cert và VPN session đã được thu hồi/đóng.
-- File canary, test marker, agent, cron/job và endpoint thử đã được gỡ theo phạm vi.
-- Firewall/NAT/IDS/IPS rules tạm, redirect, route và quyền cloud được đối chiếu với cấu hình trước thử.
-- Hệ thống nghiệp vụ và đường quản trị hợp lệ đạt baseline về availability/latency.
-- Log/evidence được lưu đúng kho và retention; dữ liệu dư thừa/working copy được xử lý theo chính sách.
-- Asset owner/SOC xác nhận trạng thái, tồn đọng nếu có được gán owner và thời hạn.
-- Báo cáo cuối ghi các phần được làm, phần bị dừng, không làm, giới hạn của bằng chứng và phê duyệt đóng.
+- Test accounts, service principals, tokens, SSH keys/certs, and VPN sessions revoked/closed.
+- Canary files, test markers, agents, cron/jobs, and test endpoints removed per scope.
+- Temporary firewall/NAT/IDS/IPS rules, redirects, routes, and cloud permissions diffed against pre-test configs.
+- Business systems and legitimate administrative paths meet baseline availability/latency.
+- Logs/evidence stored in the proper repository under retention rules; redundant working copies handled per policy.
+- Asset owner/SOC confirm state; any remaining items assigned owners and deadlines.
+- Final report documents completed parts, halted parts, untested parts, evidence limitations, and closure sign-off.
 
-## 18. Những sai lầm thường gặp khi xây dựng RoE
+## 18. Common Mistakes When Building an RoE
 
-1. **Chỉ ghi dải IP mà không xác nhận owner:** IP động hoặc NAT/CDN có thể dẫn tới tài sản bên thứ ba.
-2. **Xem scan nhẹ là không cần phép:** kết nối thăm dò vẫn có thể tạo tải, gây lỗi trên thiết bị cũ hoặc vi phạm scope.
-3. **Cho phép “mọi kỹ thuật cần thiết”:** không có giới hạn hoạt động, mức tác động, dữ liệu và quyền dừng.
-4. **Không xác định mức phơi bày dữ liệu:** tài khoản thử nhìn thấy production data nhưng không có quy tắc xử lý.
-5. **Không có người trực và kênh dừng:** bài thử tiếp tục khi SOC đang xử lý sự cố thật.
-6. **Không ghi rõ blind/deconfliction:** SOC phong tỏa không chủ đích hoặc red team làm nhiễu bằng chứng.
-7. **Dùng private key hoặc credential dùng chung:** khó thu hồi, khó xác định người chịu trách nhiệm.
-8. **Không kiểm tra giới hạn công cụ:** một probe tự động retry hoặc mở rộng dải đích ngoài ý muốn.
-9. **Thiếu clock synchronization:** thời gian phát hiện/ứng phó bị tính sai giữa SIEM, firewall và máy kiểm thử.
-10. **Không làm sạch tài nguyên test:** để lại token, agent, chính sách tạm hoặc file marker.
-11. **Gắn nhãn “lỗ hổng” chỉ từ suy luận:** cần xác minh điều kiện, quyền và nguồn quan sát; không buộc phải khai thác.
-12. **Sửa RoE sau khi chạy để hợp thức hóa:** phải ghi version, thời điểm hiệu lực và phê duyệt trước hoạt động.
-13. **Đánh đồng thiếu alert với thiếu phòng vệ:** có thể traffic bị chặn trước sensor hoặc sensor không quan sát được.
-14. **Ưu tiên điểm số thành công hơn an toàn:** cố vượt giới hạn để đạt “kill chain” có thể làm hỏng mục đích kiểm thử.
+1. **Listing only IP ranges without verifying ownership:** dynamic IPs or NAT/CDN may lead to third-party assets.
+2. **Treating light scans as not needing permission:** exploratory connections still generate load, crash legacy gear, or violate scope.
+3. **Allowing "any technique necessary":** lacks activity boundaries, impact limits, data controls, and stop authority.
+4. **Failing to define data exposure rules:** test accounts view production data with no handling procedures.
+5. **No on-call observers or stop channel:** testing continues while the SOC handles a real incident.
+6. **Ambiguous blind/deconfliction design:** SOC triggers unintended blocks or the red team muddies real evidence.
+7. **Using shared private keys or credentials:** hard to revoke and impossible to attribute accountability.
+8. **Not checking tool limits:** an automated probe retries or expands target ranges unexpectedly.
+9. **Missing clock synchronization:** detection/response timings miscalculated across SIEM, firewalls, and test hosts.
+10. **Failing to clean up test resources:** leaving behind tokens, agents, temporary policies, or marker files.
+11. **Labeling "vulnerabilities" from inference alone:** must verify conditions, privileges, and observation points; exploitation is not mandatory.
+12. **Editing the RoE post-execution to legitimize actions:** versions, effective times, and approvals must precede execution.
+13. **Equating missing alerts with missing defenses:** traffic may have been blocked upstream or outside sensor visibility.
+14. **Prioritizing success scores over safety:** pushing past limits to complete a "kill chain" defeats the purpose of controlled testing.
 
-## 19. Checklist chuẩn bị, vận hành và đóng bài
+## 19. Preparation, Execution, and Closure Checklists
 
-### Trước khi chạy
+### Before Execution
 
-- [ ] Có văn bản/phê duyệt rõ bên sở hữu, người duyệt, scope và thời hạn.
-- [ ] Liệt kê in-scope và out-of-scope theo asset ID/FQDN/IP/tenant/zone và dữ liệu.
-- [ ] Kiểm tra sự phụ thuộc cloud/CDN/SaaS, mạng người dùng thật và hệ thống chung.
-- [ ] Các hành động được phép, có điều kiện và bị cấm được viết cụ thể.
-- [ ] Có giới hạn tải/tần suất/dữ liệu, stop conditions và phương án rollback.
-- [ ] Có người giám sát, liên lạc dự phòng, white cell, SOC và incident commander.
-- [ ] Có tài khoản thử, canary data, vault và nơi lưu chứng cứ phù hợp.
-- [ ] Công cụ và cấu hình đã được kiểm tra trong lab; có cơ chế dừng đáng tin.
-- [ ] Tiêu chí thành công, phương pháp đo và phạm vi quan sát được thống nhất.
+- [ ] Written/documented approval clearly naming owners, approvers, scope, and duration.
+- [ ] In-scope and out-of-scope listed by asset ID/FQDN/IP/tenant/zone and data class.
+- [ ] Cloud/CDN/SaaS dependencies, real user networks, and shared systems checked.
+- [ ] Permitted, conditional, and prohibited actions written explicitly.
+- [ ] Load/rate/data limits, stop conditions, and rollback plan defined.
+- [ ] Observers, backup contacts, white cell, SOC, and incident commander assigned.
+- [ ] Test accounts, canary data, vault, and appropriate evidence repository prepared.
+- [ ] Tools and configurations tested in lab; reliable stop mechanism verified.
+- [ ] Success criteria, measurement methodology, and observation scope agreed upon.
 
-### Trong diễn tập
+### During the Exercise
 
-- [ ] Mỗi hoạt động gắn test ID, UTC, nguồn/đích, phiên bản tool và phase.
-- [ ] Chỉ thực hiện trong cửa sổ và hạn mức được duyệt; theo dõi sức khỏe hệ thống.
-- [ ] Dừng phần liên quan khi xuất hiện dấu hiệu ảnh hưởng, dữ liệu thật hoặc tài sản ngoài scope.
-- [ ] Không tự mở rộng quyền; đổi RoE phải được duyệt và phát hành version mới.
-- [ ] Phân biệt bài thử với sự cố thật qua white cell và cơ chế deconfliction.
-- [ ] Ghi dấu vết đúng mức, không chứa credential/payload thật vượt phạm vi.
+- [ ] Every activity tagged with test ID, UTC timestamp, source/destination, tool version, and phase.
+- [ ] Executed only within approved windows and thresholds; system health monitored continuously.
+- [ ] Relevant segment halted immediately upon signs of impact, real data, or out-of-scope assets.
+- [ ] No unilateral privilege expansion; RoE changes require approval and a new version.
+- [ ] Exercise separated from real incidents via white cell and deconfliction rules.
+- [ ] Trace logs kept at appropriate detail without capturing out-of-scope real credentials/payloads.
 
-### Khi kết thúc
+### At Completion
 
-- [ ] Có danh sách đầy đủ hoạt động đã thực hiện, chưa làm, bị dừng và nguyên nhân.
-- [ ] Đối chiếu log firewall, IDS/IPS, DNS, IAM và SOC timeline theo clock uncertainty.
-- [ ] Thu hồi tài khoản, token, file, route/rule tạm, agent và xác minh rollback.
-- [ ] Asset owner xác nhận dịch vụ và kiểm soát an ninh đã trở về trạng thái mong đợi.
-- [ ] Bằng chứng được lưu đúng phân loại, có hash/retention/quyền, không phát tán rộng.
-- [ ] Báo cáo có tác động thực, giới hạn chứng cứ, hành động cải tiến, owner và thời hạn.
-- [ ] Có phê duyệt đóng diễn tập và kế hoạch re-test khi cần.
+- [ ] Complete list of executed, skipped, and halted activities along with reasons.
+- [ ] Firewall, IDS/IPS, DNS, IAM logs, and SOC timeline correlated accounting for clock uncertainty.
+- [ ] Accounts, tokens, files, temporary routes/rules, and agents revoked; rollback verified.
+- [ ] Asset owner confirms services and security controls returned to expected state.
+- [ ] Evidence stored under proper classification, hashed/retained/access-controlled without broad distribution.
+- [ ] Report documents actual impact, evidence limits, remediation items, owners, and due dates.
+- [ ] Closure approval obtained and retest plan scheduled where needed.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Assessment Questions
 
-**1. Một người quản trị cloud nói “bạn cứ kiểm thử toàn bộ account này”. Đã đủ RoE chưa?**
+**1. A cloud administrator says "feel free to test this entire account." Is that a sufficient RoE?**
 
-Chưa. Cần xác định người có thẩm quyền, các tài sản và tenant thuộc phạm vi, dịch vụ dùng chung, thời hạn, cách thử, giới hạn tác động, dữ liệu và trách nhiệm. Quyền admin kỹ thuật không tự xác nhận quyền cho phép mọi hành động.
+No. You must identify authorized decision-makers, in-scope assets and tenants, shared services, duration, testing methods, impact limits, data rules, and accountability. Technical admin privilege does not automatically grant authority to approve every testing action.
 
-**2. Khi một endpoint đổi IP sang dải của CDN bên thứ ba trong lúc diễn tập, red team có thể tiếp tục theo FQDN không?**
+**2. When an endpoint's IP shifts to a third-party CDN range mid-exercise, can the red team continue targeting the FQDN?**
 
-Không tự động. Cần kiểm tra quyền và điều kiện dịch vụ của bên thứ ba, ranh giới scope và policy nhà cung cấp; nếu chưa rõ, dừng phần liên quan và xin đánh giá hoặc dùng endpoint giả.
+Not automatically. You must verify third-party terms and permissions, scope boundaries, and provider policy; if unclear, pause that portion and request review or switch to a mock endpoint.
 
-**3. Vì sao giới hạn packets/giây vẫn chưa đủ để bảo vệ dịch vụ?**
+**3. Why is a packets/second cap alone insufficient to protect services?**
 
-Tác động còn phụ thuộc request nội dung gì, kết nối đồng thời, retries, session table, CPU/memory và trạng thái của thiết bị. RoE phải có theo dõi và stop conditions theo baseline thực.
+Impact also depends on request content, concurrent connections, retries, session tables, CPU/memory, and device state. The RoE must enforce live monitoring and stop conditions tied to real baselines.
 
-**4. Có cần dùng dữ liệu khách hàng thật để kiểm thử DLP không?**
+**4. Is real customer data needed to test DLP?**
 
-Thường không. Nên dùng file canary có nội dung giả, đích nhận do tổ chức kiểm soát và tiêu chí phát hiện tương ứng; xử lý dữ liệu thật cần thẩm quyền/quy trình riêng.
+Usually no. Use canary files with synthetic content, organization-controlled receiving destinations, and matching detection criteria; handling real data requires separate authority and procedures.
 
-**5. Nếu SOC phát hiện một sự cố thật trong lúc diễn tập, ai quyết định tiếp tục?**
+**5. If the SOC detects a real incident during the exercise, who decides whether to continue?**
 
-Thực hiện stop/pause theo RoE; white cell và incident commander/owner có thẩm quyền đánh giá tác động, xử lý sự cố thật và chỉ cho phép tiếp tục sau khi được xác nhận hợp lệ. Không vì mục tiêu diễn tập mà bỏ qua incident response.
+Execute stop/pause per the RoE; the white cell and incident commander/authorized owner assess impact, handle the real incident, and authorize resumption only after proper validation. Never ignore incident response for exercise goals.
 
-**6. Vì sao “phishing được phép” vẫn là mô tả quá mơ hồ?**
+**6. Why is "phishing permitted" too vague?**
 
-Cần danh sách người nhận, kênh, nội dung, thời gian, loại dữ liệu được thu, phạm vi không gửi và thủ tục khi người nhận báo cáo. Không tự diễn giải thành cho phép thu mật khẩu thật hoặc gây tác động tâm lý không cần thiết.
+You must define recipient lists, channels, content, timing, types of data collected, exclusion lists, and handling when users report messages. Never interpret it as permission to harvest real passwords or inflict unnecessary psychological distress.
 
-**7. RoE khác test plan ở điểm nào?**
+**7. How does an RoE differ from a test plan?**
 
-RoE xác định ranh giới ủy quyền, điều kiện và trách nhiệm; test plan mô tả trình tự kỹ thuật trong các ranh giới đó. Test plan không thể hợp thức hóa hoạt động nằm ngoài RoE.
+An RoE defines authorization boundaries, conditions, and responsibilities; a test plan details the technical sequence inside those boundaries. A test plan cannot legitimize activities outside the RoE.
 
-**8. Blue team không có alert nhưng firewall chặn mọi traffic trái policy. Kết luận gì?**
+**8. The blue team sees zero alerts, yet the firewall blocks all policy-violating traffic. What is the conclusion?**
 
-Phòng ngừa có thể đã hoạt động; khả năng phát hiện cần đánh giá riêng theo vị trí sensor, logging, SIEM pipeline và mục tiêu đã định. Không đồng nhất thiếu alert với thất bại của toàn hệ thống.
+Prevention may have worked; detection must be evaluated separately based on sensor placement, logging, SIEM pipelines, and defined goals. Never equate missing alerts with total system failure.
 
-**9. Tại sao cleanup cần có xác nhận của asset owner?**
+**9. Why does cleanup require asset owner verification?**
 
-Vì red team có thể không nhìn thấy toàn bộ side effect: token còn hiệu lực, cấu hình tạm, session, agent hoặc ảnh hưởng dịch vụ. Chủ tài sản cần kiểm tra trạng thái vận hành và baseline trước khi đóng bài thử.
+Because the red team may not see all side effects: active tokens, temporary configs, sessions, agents, or service impacts. Asset owners must verify operational state and baselines before closing the test.
 
 ---
 
-**Ghi nhớ:** Một RoE tốt biến mục tiêu mô phỏng tấn công thành **hoạt động có ủy quyền, giới hạn kiểm chứng được, rủi ro được kiểm soát, bằng chứng có thể tái lập và cơ chế dừng khẩn cấp**. Thành công của red team không nằm ở việc vượt mọi ranh giới, mà ở chỗ giúp tổ chức hiểu chính xác năng lực phòng vệ và cải thiện nó mà không tạo thêm sự cố.
+**Takeaway:** A strong RoE transforms an attack simulation goal into an **authorized activity with verifiable boundaries, controlled risk, reproducible evidence, and an emergency stop mechanism**. Red team success lies not in bypassing every boundary, but in helping the organization accurately understand and improve its defensive capability without causing new incidents.

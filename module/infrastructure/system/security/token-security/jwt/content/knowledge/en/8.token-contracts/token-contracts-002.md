@@ -1,93 +1,93 @@
-# Danh sách bên phát hành, đối tượng nhận và loại token hợp lệ
+# Allowlists of Valid Issuers, Audiences, and Token Types
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Kiến thức bảo mật JWT dùng chung cho hệ thống và giao thức, không phụ thuộc Java, Spring hoặc bất kỳ framework cụ thể nào.
+> **Chapter:** Token Contracts  
+> **Scope:** General JWT security knowledge at the system and protocol level, independent of Java, Spring, or any specific framework.
 
-Một dịch vụ có thể kiểm tra thành công chữ ký của JSON Web Token (JWT) nhưng vẫn **không được phép chấp nhận** token đó. Ví dụ: cùng một hệ thống định danh phát hành cả ID token cho ứng dụng đăng nhập và access token cho API. Hai token có thể có chữ ký hợp lệ, cùng nhận diện một người dùng nhưng dành cho **những bên tiếp nhận và mục đích khác nhau**. Cho phép chúng thay thế nhau dẫn đến lỗi xác thực hoặc cấp quyền.
+A service may successfully verify the signature of a JSON Web Token (JWT) and still **not be allowed to accept** that token. For example, the same identity system may issue both an ID token for a login application and an access token for an API. Both tokens can carry valid signatures and identify the same user, yet they are meant for **different recipients and purposes**. Allowing them to be substituted for one another leads to authentication or authorization flaws.
 
-Vì vậy, mỗi bên kiểm tra token cần có **danh sách cho phép (allowlist) rõ ràng** về:
+Therefore, every token-validating party needs an **explicit allowlist** specifying:
 
-1. **Issuer (bên phát hành):** Ai được phép ký/phát hành token mà dịch vụ tin cậy?
-2. **Audience (bên nhận dự kiến):** Token phải được phát hành cho đúng ứng dụng hoặc tài nguyên nào?
-3. **Token type / token profile (loại và hồ sơ token):** Dịch vụ chấp nhận loại JWT nào cho đúng chức năng?
+1. **Issuer:** Who is allowed to sign/issue tokens that the service trusts?
+2. **Audience (intended recipient):** Which exact application or resource must the token be issued for?
+3. **Token type / token profile:** Which type of JWT does the service accept for that specific function?
 
-**Quy tắc nền tảng:** Một token chỉ hợp lệ tại điểm tiếp nhận khi **tổ hợp issuer + audience + loại token** được hợp đồng của điểm đó cho phép, đồng thời đáp ứng kiểm tra mật mã, thời gian, quyền và các ràng buộc nghiệp vụ khác. Không nên kiểm tra từng trường một cách rời rạc rồi mặc định mọi tổ hợp của chúng đều hợp lệ.
+**Foundational rule:** A token is valid at a receiving endpoint only when the **combination of issuer + audience + token type** is allowed by that endpoint's contract, while also satisfying cryptographic, temporal, permission, and other business constraints. Never check each field in isolation and assume all combinations of them are valid.
 
-## 1. Phân biệt ba danh sách
+## 1. Distinguishing the Three Lists
 
-| Danh sách | Nguồn biểu diễn trong JWT | Câu hỏi cần trả lời | Ví dụ |
+| List | Representation in JWT | Question to answer | Example |
 |---|---|---|---|
-| Issuer cho phép | Claim chuẩn **iss** | Token do nguồn tin cậy nào phát hành? | https://id.example.com |
-| Audience cho phép | Claim chuẩn **aud** | Token được phát hành cho ứng dụng/API nào? | https://api.orders.example.com |
-| Loại token cho phép | **typ** của JOSE header; hồ sơ chuẩn hoặc claim riêng theo hợp đồng | Token phục vụ đăng nhập, gọi API hay một quy trình khác? | **at+jwt**, **token_use: access** |
+| Allowed issuers | Standard **iss** claim | Which trusted source issued the token? | https://id.example.com |
+| Allowed audiences | Standard **aud** claim | Which application/API was the token issued for? | https://api.orders.example.com |
+| Allowed token types | **typ** in JOSE header; standard profile or custom claim per contract | Does the token serve login, API invocation, or another workflow? | **at+jwt**, **token_use: access** |
 
-**iss** và **aud** là hai claim đã được định nghĩa trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). **typ** là tham số header trong JOSE/JWT để mô tả kiểu đối tượng. Một số hồ sơ chuẩn, chẳng hạn [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) dành cho OAuth 2.0 JWT access token, định nghĩa quy tắc cụ thể cho **typ** và các claim. Những trường như **token_use**, **purpose** hoặc **token_kind** là **quy ước riêng của hệ thống**, không phải claim bắt buộc áp dụng cho tất cả JWT.
+**iss** and **aud** are two claims defined in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). **typ** is a JOSE/JWT header parameter describing the object type. Certain standard profiles, such as [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) for OAuth 2.0 JWT access tokens, define specific rules for **typ** and claims. Fields like **token_use**, **purpose**, or **token_kind** are **system-specific conventions**, not mandatory claims across all JWTs.
 
-### 1.1. Issuer không phải audience
+### 1.1. Issuer Is Not Audience
 
-- **iss** là định danh của thực thể phát hành, chẳng hạn máy chủ định danh **https://id.example.com**.
-- **aud** là định danh bên mà token hướng đến, chẳng hạn API đơn hàng **https://api.orders.example.com**.
-- **sub** cho biết token nói về người dùng/thực thể nào, không thay thế **aud**.
+- **iss** is the identifier of the issuing entity, such as the identity server **https://id.example.com**.
+- **aud** is the identifier of the party the token is intended for, such as the orders API **https://api.orders.example.com**.
+- **sub** indicates which user/entity the token is about and does not replace **aud**.
 
-Một issuer có thể phát hành token cho nhiều API. API đơn hàng chỉ nên nhận token có **aud** phù hợp với chính nó, ngay cả khi API kho vận cũng tin issuer đó.
+One issuer can mint tokens for multiple APIs. The orders API should accept only tokens whose **aud** matches itself, even when the inventory API also trusts that same issuer.
 
-### 1.2. Loại token không phải quyền hạn
+### 1.2. Token Type Is Not Permissions
 
-- **Loại token** trả lời: đây là access token, ID token, token khôi phục hay dạng được hợp đồng cho phép?
-- **scope / permissions** trả lời: trong mục đích được phép ấy, người hoặc ứng dụng được thực hiện hành động nào?
-- **Quyền đối với đối tượng cụ thể** trả lời: có được đọc đơn hàng số 123 của khách hàng A hay không?
+- **Token type** answers: is this an access token, ID token, recovery token, or another contract-permitted type?
+- **scope / permissions** answer: within that permitted purpose, which actions may the user or application perform?
+- **Object-level authorization** answers: is reading order #123 belonging to customer A allowed?
 
-Scope **orders:read** không đủ nếu token có sai audience hoặc sai loại. Ngược lại, đúng audience và loại token cũng chưa đủ nếu thiếu scope hoặc quyền trên tài nguyên đích.
+Scope **orders:read** is insufficient if the token has the wrong audience or wrong type. Conversely, the right audience and token type are still insufficient if the required scope or target resource permission is missing.
 
-## 2. Thiết kế danh sách issuer được tin cậy
+## 2. Designing the Trusted Issuer List
 
-### 2.1. Định danh và nguồn khóa phải gắn với nhau
+### 2.1. Identifiers and Key Sources Must Be Coupled
 
-Bên nhận nên lưu một danh sách issuer cụ thể theo môi trường, chẳng hạn:
+The recipient should store an environment-specific list of issuers, for example:
 
-| Môi trường | Issuer dự kiến | Nguồn khóa công khai được cấu hình tin cậy |
+| Environment | Expected issuer | Trusted configured public key source |
 |---|---|---|
 | Production | https://id.example.com | https://id.example.com/.well-known/jwks.json |
 | Staging | https://id.staging.example.com | https://id.staging.example.com/.well-known/jwks.json |
 
-Các URL trong bài chỉ là ví dụ minh họa, không phải địa chỉ dịch vụ thực tế. Thông tin nguồn khóa phải đến từ **cấu hình tin cậy hoặc cơ chế discovery đã được thiết lập tin cậy**; không được tự ý tải khóa tại một địa chỉ bất kỳ do token chưa xác thực khai báo.
+URLs in this lesson are illustrative examples, not real service addresses. Key source information must come from **trusted configuration or an established trusted discovery mechanism**; never arbitrarily fetch keys from any address declared by an unverified token.
 
-Một bản ghi issuer nên xác định tối thiểu:
+An issuer record should specify at a minimum:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| **issuer_id** | Chuỗi **iss** chính xác được chấp nhận |
-| **key_source** | Nguồn khóa hoặc bộ khóa được ủy quyền cho issuer |
-| **accepted_algorithms** | Các thuật toán chữ ký được cho phép với issuer/khóa |
-| **supported_profiles** | Các loại token mà issuer có thể phát hành và bên nhận dự kiến xử lý |
-| **environment** | Ranh giới môi trường, ví dụ production hoặc staging |
-| **rotation_policy** | Cách cập nhật khóa và xử lý token còn hạn khi luân chuyển |
+| **issuer_id** | Exact accepted **iss** string |
+| **key_source** | Authorized key source or key set for the issuer |
+| **accepted_algorithms** | Allowed signature algorithms for the issuer/key |
+| **supported_profiles** | Token types the issuer may mint and the recipient expects to process |
+| **environment** | Environment boundary, such as production or staging |
+| **rotation_policy** | How keys are updated and how unexpired tokens are handled during rotation |
 
-Lưu ý bảo mật:
+Security notes:
 
-- So sánh **iss** bằng quy tắc khớp chính xác đã thỏa thuận, không dùng tìm chuỗi con hay khớp tiền tố. Hai định danh khác nhau ở đường dẫn, dấu gạch chéo cuối hoặc tên miền phụ không mặc nhiên tương đương.
-- Khóa dùng để kiểm tra chữ ký phải thuộc **đúng issuer**. Nếu nhiều issuer cùng dùng giá trị **kid**, không được coi **kid** là định danh khóa duy nhất trên toàn hệ thống.
-- Hạn chế thuật toán theo cấu hình; không chấp nhận thuật toán chỉ vì **alg** trong header yêu cầu. Tránh chấp nhận **alg: none** ở điểm tiếp nhận yêu cầu token có chữ ký hoặc nhầm lẫn giữa thuật toán đối xứng và bất đối xứng.
-- Nếu có nhiều issuer, lấy **iss** hoặc **kid** chưa xác minh làm *gợi ý chọn ứng viên trong allowlist* có thể chấp nhận được, nhưng chỉ coi các giá trị là đáng tin sau khi xác minh chữ ký và đối chiếu hợp đồng.
-- Không tự động tin các tham số như **jku**, **x5u** hay URL tương tự do token cung cấp để quyết định nơi tải khóa.
+- Compare **iss** using the agreed exact-match rule, not substring search or prefix matching. Two identifiers differing in path, trailing slash, or subdomain are not implicitly equivalent.
+- The key used to verify the signature must belong to the **exact issuer**. If multiple issuers use the same **kid** value, never treat **kid** as a globally unique key identifier across the system.
+- Restrict algorithms via configuration; do not accept an algorithm merely because **alg** in the header requests it. Avoid accepting **alg: none** at endpoints requiring signed tokens or confusing symmetric and asymmetric algorithms.
+- If multiple issuers exist, using an unverified **iss** or **kid** as a *hint to pick a candidate from the allowlist* is acceptable, but treat values as trustworthy only after signature verification and contract matching.
+- Never automatically trust parameters such as **jku**, **x5u**, or similar URLs supplied by a token to decide where to fetch keys.
 
-### 2.2. Nhiều issuer không có nghĩa là tin mọi token của họ
+### 2.2. Multiple Issuers Do Not Mean Trusting All of Their Tokens
 
-Một dịch vụ có thể tiếp nhận token từ hai nhà cung cấp danh tính, nhưng không nhất thiết cho phép mọi loại token hoặc mọi audience từ cả hai. Hợp đồng nên mô tả **từng tổ hợp được phép**:
+A service may accept tokens from two identity providers, yet not necessarily allow every token type or every audience from both. The contract should explicitly describe **each allowed combination**:
 
-| Điểm tiếp nhận | Issuer được phép | Audience bắt buộc | Loại được phép |
+| Receiving endpoint | Allowed issuer | Required audience | Allowed type |
 |---|---|---|---|
-| API đơn hàng | https://id.example.com | https://api.orders.example.com | JWT access token theo hồ sơ của API |
-| API đối tác | https://partner-id.example.org | https://api.partner.example.com | JWT access token theo hồ sơ tích hợp đối tác |
+| Orders API | https://id.example.com | https://api.orders.example.com | JWT access token per API profile |
+| Partner API | https://partner-id.example.org | https://api.partner.example.com | JWT access token per partner integration profile |
 
-Không suy ra từ việc API đối tác tin **partner-id.example.org** rằng API đơn hàng cũng tự động tin issuer này. Nếu nhiều issuer có cùng một **sub**, định danh người dùng thường phải được xác định trong **ngữ cảnh issuer**, chẳng hạn cặp (**iss**, **sub**), để tránh gộp nhầm hai chủ thể.
+Do not infer from the partner API trusting **partner-id.example.org** that the orders API also automatically trusts that issuer. If multiple issuers can share the same **sub**, user identity must typically be scoped within the **issuer context**, such as the (**iss**, **sub**) pair, to avoid conflating two distinct principals.
 
-## 3. Thiết kế danh sách audience được phép
+## 3. Designing the Allowed Audience List
 
-### 3.1. Audience là định danh bên nhận, không phải tên người dùng
+### 3.1. Audience Is the Recipient Identifier, Not a Username
 
-Theo RFC 7519, **aud** có thể là một chuỗi hoặc mảng chuỗi. Ví dụ payload:
+Per RFC 7519, **aud** can be a string or an array of strings. Example payload:
 
 ~~~json
 {
@@ -97,9 +97,9 @@ Theo RFC 7519, **aud** có thể là một chuỗi hoặc mảng chuỗi. Ví d�
 }
 ~~~
 
-API đơn hàng chỉ chấp nhận nếu **aud** chứa chính xác định danh đã cấu hình cho API đó. API kho vận phải từ chối JWT này dù dùng chung issuer và bộ khóa công khai.
+The orders API accepts this only if **aud** contains the exact identifier configured for that API. The inventory API must reject this JWT even though it shares the same issuer and public key set.
 
-Trường hợp nhiều audience:
+Multi-audience case:
 
 ~~~json
 {
@@ -110,57 +110,57 @@ Trường hợp nhiều audience:
 }
 ~~~
 
-Cả hai API **có thể** được chỉ định là bên nhận, nhưng mỗi API phải tự kiểm tra **aud** của mình, loại token và quyền tương ứng. Việc cấp token cho nhiều API làm tăng phạm vi có thể sử dụng khi token bị lộ; nên chọn audience hẹp khi khả thi và thực sự cần thiết.
+Both APIs **can** be listed as recipients, but each API must independently verify its own **aud**, token type, and corresponding permissions. Minting tokens valid for multiple APIs widens the blast radius if exposed; prefer narrow audiences whenever feasible and appropriate.
 
-### 3.2. Quy tắc cho từng ứng dụng và API
+### 3.2. Rules per Application and API
 
-| Điểm tiếp nhận | Audience mong đợi | Token nên nhận | Token cần từ chối |
+| Receiving endpoint | Expected audience | Tokens to accept | Tokens to reject |
 |---|---|---|---|
-| Ứng dụng web OIDC | **client_id** của ứng dụng, ví dụ **storefront-web** | ID token dành cho client theo OIDC | ID token cấp cho client khác; access token dùng như ID token |
-| API đơn hàng | https://api.orders.example.com | Access token dành cho API đơn hàng | ID token của ứng dụng web; access token của API khác |
-| API kho vận | https://api.inventory.example.com | Access token dành cho API kho vận | Access token dành riêng cho API đơn hàng |
-| Dịch vụ xác minh email | Định danh endpoint/dịch vụ xác minh theo hợp đồng | Token xác minh email đúng mục đích | Access token hoặc reset token đưa nhầm vào |
+| OIDC web application | Application's **client_id**, e.g., **storefront-web** | ID tokens issued for the client per OIDC | ID tokens issued for another client; access tokens used as ID tokens |
+| Orders API | https://api.orders.example.com | Access tokens for the orders API | Web app ID tokens; access tokens for other APIs |
+| Inventory API | https://api.inventory.example.com | Access tokens for the inventory API | Access tokens dedicated to the orders API |
+| Email verification service | Contract-defined verification endpoint/service identifier | Purpose-matched email verification tokens | Misrouted access tokens or reset tokens |
 
-Với **OIDC ID token**, client thường phải kiểm tra **aud** khớp **client_id** của chính mình và thực hiện các kiểm tra OIDC khác khi áp dụng như **azp**, **nonce**, chữ ký và thời hạn. Với API tài nguyên, audience thường là định danh của chính API/tài nguyên. Hai ngữ cảnh này không có cùng danh sách audience.
+For an **OIDC ID token**, the client typically must verify that **aud** matches its own **client_id** and perform other applicable OIDC checks such as **azp**, **nonce**, signature, and expiration. For a resource API, the audience is typically the identifier of the API/resource itself. These two contexts do not share the same audience list.
 
-### 3.3. Những cách so khớp sai
+### 3.3. Incorrect Matching Patterns
 
-Tránh các quy tắc như sau:
+Avoid rules such as:
 
 ~~~text
-SAI: aud chứa chuỗi "orders"                 -> chấp nhận
-SAI: aud bắt đầu bằng "https://api."         -> chấp nhận
-SAI: issuer hợp lệ nên bỏ qua aud            -> chấp nhận
-SAI: client_id hợp lệ nên thay thế kiểm tra aud
+WRONG: aud contains substring "orders"            -> accept
+WRONG: aud starts with "https://api."             -> accept
+WRONG: issuer is valid so skip aud check          -> accept
+WRONG: client_id is valid so skip aud check
 ~~~
 
-Quy tắc đúng về mặt ý nghĩa:
+Meaningfully correct rule:
 
 ~~~text
-ĐÚNG: aud là chuỗi khớp định danh được phép của bên nhận
-HOẶC: aud là mảng chứa chính xác định danh đó
-VÀ: tổ hợp issuer + audience + token type được hợp đồng chấp nhận
+RIGHT: aud is a string matching the recipient's allowed identifier
+OR:    aud is an array containing that exact identifier
+AND:   the combination issuer + audience + token type is permitted by the contract
 ~~~
 
-Nếu hợp đồng yêu cầu một audience duy nhất hoặc cấm token đa audience, cần kiểm tra thêm điều kiện ấy. Việc **aud** là mảng không tự động cho phép phát hành một token để dùng chung tùy ý giữa các hệ thống.
+If the contract requires a single audience or prohibits multi-audience tokens, enforce that condition as well. **aud** being an array does not automatically authorize issuing one token for arbitrary cross-system reuse.
 
-## 4. Thiết kế danh sách loại token hợp lệ
+## 4. Designing the Allowed Token Type List
 
-JWT là một **định dạng mang claim**; không phải mọi JWT đều có thể dùng cho cùng mục đích. Việc dùng chung cấu trúc JSON và cùng thuật toán ký không biến những loại token khác nhau thành tương đương.
+JWT is a **claim-carrying format**; not all JWTs serve the same purpose. Sharing JSON structure and the same signing algorithm does not make different token types equivalent.
 
-| Loại hoặc hồ sơ | Bên tiếp nhận phù hợp | Tiêu chí phân biệt | Ghi chú |
+| Type or profile | Appropriate recipient | Distinguishing criteria | Notes |
 |---|---|---|---|
-| **OAuth 2.0 JWT access token** | Resource server/API đích | Hồ sơ RFC 9068 dùng **typ: at+jwt** hoặc **application/at+jwt**, cùng **aud**, **iss**, **client_id**, **scope** và các trường theo hồ sơ | API phải xác minh đúng hồ sơ, không chỉ thấy **scope** |
-| **OpenID Connect ID token** | OIDC relying party/client | Claim theo OIDC, **aud** thường là client ID; **nonce** và **azp** khi quy tắc yêu cầu | Không dùng làm access token của API |
-| **Token khôi phục mật khẩu dưới dạng JWT** | Dịch vụ xử lý khôi phục đã chỉ định | Audience của dịch vụ khôi phục, mục đích riêng như **purpose: password_reset**, trạng thái yêu cầu | Cần giới hạn thời gian, chống phát lại; đây là thiết kế riêng, không phải loại JWT chuẩn bắt buộc |
-| **Token xác minh email dưới dạng JWT** | Điểm xác minh email | Audience, mục đích, email/giao dịch gắn với lần xác minh | Thường cần vô hiệu hóa sau khi dùng |
-| **Service-to-service JWT access token** | API đích | Audience của API, loại access token, danh tính client/dịch vụ và quyền được cấp | Không tự động cho quyền của người dùng cuối |
+| **OAuth 2.0 JWT access token** | Target resource server/API | RFC 9068 profile uses **typ: at+jwt** or **application/at+jwt**, plus **aud**, **iss**, **client_id**, **scope**, and profile fields | API must verify the full profile, not just see **scope** |
+| **OpenID Connect ID token** | OIDC relying party/client | OIDC claims, **aud** usually client ID; **nonce** and **azp** when rules require | Do not use as an API access token |
+| **Password reset token as JWT** | Designated recovery service | Recovery service audience, custom purpose like **purpose: password_reset**, request state | Requires short lifetime and replay protection; custom design, not a mandatory standard JWT type |
+| **Email verification token as JWT** | Email verification endpoint | Audience, purpose, email/transaction bound to verification attempt | Typically requires invalidation after use |
+| **Service-to-service JWT access token** | Target API | API audience, access token type, client/service identity, and granted permissions | Does not automatically grant end-user permissions |
 
-**Refresh token không nhất thiết là JWT**: trong OAuth, nó có thể là một chuỗi opaque. Refresh token được chuyển đến authorization server theo giao thức tương ứng, không phải dùng trực tiếp để gọi resource API. Nếu một hệ thống chọn JWT cho refresh token thì vẫn phải xây dựng hợp đồng tiếp nhận và chống phát lại/thu hồi riêng.
+**Refresh tokens are not necessarily JWTs**: in OAuth, they may be opaque strings. Refresh tokens are sent to the authorization server per the protocol, never used directly to call resource APIs. If a system chooses JWT for refresh tokens, it must still define dedicated acceptance, replay-protection, and revocation contracts.
 
-### 4.1. Ý nghĩa của header **typ**
+### 4.1. Meaning of the typ Header
 
-Header JWT:
+JWT header:
 
 ~~~json
 {
@@ -170,50 +170,50 @@ Header JWT:
 }
 ~~~
 
-Ví dụ trên diễn tả JWT access token phù hợp phần **typ** của hồ sơ RFC 9068. Trong những hồ sơ khác, **typ** có thể có giá trị khác, mang tính tùy chọn hoặc sử dụng quy tắc định danh riêng. Giá trị **typ: JWT** chỉ cho biết kiểu tổng quát và **không phân biệt đầy đủ** access token với ID token hoặc các JWT nghiệp vụ.
+This example illustrates a JWT access token conforming to the **typ** portion of the RFC 9068 profile. In other profiles, **typ** may have different values, be optional, or follow custom naming rules. The generic value **typ: JWT** indicates only the general format and **does not sufficiently distinguish** access tokens from ID tokens or business JWTs.
 
-Do đó, bên nhận phải kiểm tra **typ** theo hồ sơ token mà mình hỗ trợ; nếu hồ sơ có claim mục đích riêng như **token_use** hoặc **purpose**, phải kiểm tra tiếp claim đó **sau khi token được xác minh**. Không sử dụng riêng một trường trong header chưa xác minh làm căn cứ cấp quyền.
+Consequently, recipients must verify **typ** according to the token profile they support; if the profile includes a custom purpose claim like **token_use** or **purpose**, verify that claim **after the token is verified**. Never rely solely on an unverified header field to grant authorization.
 
-### 4.2. Danh sách cho phép nên xuất phát từ chức năng của điểm tiếp nhận
+### 4.2. Allowlists Should Derive from Endpoint Function
 
-Ví dụ một hệ thống có ba điểm tiếp nhận:
+Example of a system with three receiving endpoints:
 
 ~~~text
 orders-api:
-    nhận: JWT access token dành cho orders-api
-    từ chối: ID token, reset token, access token của inventory-api
+    accept: JWT access token issued for orders-api
+    reject: ID token, reset token, access token for inventory-api
 
 oidc-web-client:
-    nhận: OIDC ID token dành cho chính client
-    từ chối: ID token của client khác; access token dùng thay ID token
+    accept: OIDC ID token issued for this client
+    reject: ID token for another client; access token used in place of ID token
 
 account-recovery:
-    nhận: token khôi phục do hợp đồng recovery định nghĩa
-    từ chối: ID token, access token, token xác minh email
+    accept: recovery token defined by recovery contract
+    reject: ID token, access token, email verification token
 ~~~
 
-**Mặc định từ chối** các loại không có trong danh sách. Đừng triển khai một bộ kiểm tra chung chỉ xác minh chữ ký rồi chia sẻ kết quả “đã xác thực” cho mọi loại điểm tiếp nhận: mỗi điểm phải áp dụng hồ sơ của nó.
+**Default deny** any type not on the list. Do not implement a single shared validator that only verifies signatures and broadcasts an “authenticated” flag to every type of endpoint: each endpoint must enforce its own profile.
 
-## 5. Lập sổ đăng ký hợp đồng cho từng điểm tiếp nhận
+## 5. Building a Contract Registry per Receiving Endpoint
 
-Một **token contract registry** (sổ đăng ký hợp đồng token) mô tả tập tổ hợp được phép. Nó có thể là tài liệu thiết kế hoặc cấu hình được kiểm soát phiên bản; không nhất thiết phải có một dịch vụ đăng ký riêng.
+A **token contract registry** documents the set of allowed combinations. It may be a design document or version-controlled configuration; it does not necessarily require a separate runtime registry service.
 
-### 5.1. Bảng hợp đồng mẫu
+### 5.1. Sample Contract Table
 
-| Contract ID | Điểm tiếp nhận | Issuer chính xác | Audience chính xác | Token profile |
+| Contract ID | Receiving endpoint | Exact issuer | Exact audience | Token profile |
 |---|---|---|---|---|
 | **orders-access-v1** | Orders API | https://id.example.com | https://api.orders.example.com | RFC 9068 access token, **typ: at+jwt** |
 | **inventory-access-v1** | Inventory API | https://id.example.com | https://api.inventory.example.com | RFC 9068 access token, **typ: at+jwt** |
 | **web-id-v1** | Storefront OIDC client | https://id.example.com | **storefront-web** | OIDC ID token |
-| **recovery-reset-v1** | Account recovery endpoint | https://id.example.com | https://account.example.com/recovery | JWT theo hợp đồng **password_reset** |
-| **partner-reports-v1** | Partner Reports API | https://partner-id.example.org | https://api.partner.example.com/reports | JWT access token theo hợp đồng đối tác |
+| **recovery-reset-v1** | Account recovery endpoint | https://id.example.com | https://account.example.com/recovery | JWT per **password_reset** contract |
+| **partner-reports-v1** | Partner Reports API | https://partner-id.example.org | https://api.partner.example.com/reports | JWT access token per partner contract |
 
-Bảng cho phép hai contract cùng issuer nhưng **khác audience hoặc loại token**. Nó cũng cho phép một điểm tiếp nhận có nhiều hợp đồng khi chủ đích hỗ trợ nhiều issuer/hồ sơ; khi đó từng bộ điều kiện của **một hợp đồng** phải thỏa mãn trọn vẹn.
+The table allows two contracts to share an issuer while having **different audiences or token types**. It also allows one endpoint to have multiple contracts when intentionally supporting multiple issuers/profiles; in that case, every condition of **a single contract** must be satisfied in full.
 
-### 5.2. Mẫu cấu hình minh họa
+### 5.2. Illustrative Configuration Sample
 
 ~~~yaml
-# Ví dụ KHÁI NIỆM; không phải cấu hình của một thư viện cụ thể.
+# CONCEPTUAL example; not the configuration format of a specific library.
 contracts:
   orders-access-v1:
     receiver: orders-api
@@ -238,159 +238,158 @@ contracts:
     replay_policy: "single_use"
 ~~~
 
-Với hợp đồng access token theo RFC 9068, danh sách **accepted_typ** minh họa hai dạng đã được hồ sơ chấp nhận. Hợp đồng recovery là **quy ước ứng dụng**: cần định nghĩa rõ cách phân biệt token, claim bắt buộc, cách xử lý **jti** và trạng thái yêu cầu khôi phục; không suy ra từ RFC 9068.
+For the RFC 9068 access token contract, the **accepted_typ** list illustrates both forms accepted by the profile. The recovery contract is an **application convention**: it must clearly define how to distinguish the token, mandatory claims, **jti** handling, and recovery request state; do not derive it from RFC 9068.
 
-**Tránh nhầm lẫn danh sách độc lập với danh sách tổ hợp:** Nếu lưu riêng 3 issuer, 5 audience và 4 token type rồi kiểm tra từng trường có nằm trong một danh sách tổng hay không, hệ thống có thể vô tình cho phép \(3 \times 5 \times 4\) tổ hợp, trong khi chỉ một số tổ hợp là hợp lệ. Sổ đăng ký phải gắn chúng theo **contract ID/điểm tiếp nhận**, không lấy tích Descartes tùy ý.
+**Avoid confusing independent lists with combination lists:** Storing 3 issuers, 5 audiences, and 4 token types separately and checking whether each field belongs to a global list can accidentally allow \(3 \times 5 \times 4\) combinations, when only a few are valid. The registry must bind them by **contract ID/receiving endpoint**, not take an arbitrary Cartesian product.
 
-### 5.3. Những thuộc tính nên có ngoài bộ ba chính
+### 5.3. Attributes to Include Beyond the Core Triad
 
-| Thuộc tính | Lý do cần thiết |
+| Attribute | Why it is needed |
 |---|---|
-| **Điểm tiếp nhận và chủ sở hữu** | Rõ dịch vụ nào được quyền thực hiện kiểm tra và ai quản lý hợp đồng |
-| **Thuật toán/nguồn khóa** | Tránh tin nhầm chữ ký hoặc khóa của issuer khác |
-| **Thời gian hiệu lực** | Kiểm tra **exp**, **nbf**, **iat** theo hồ sơ và chính sách; giới hạn dung sai đồng hồ |
-| **Scope và quyền tài nguyên** | Tránh token đúng loại nhưng được dùng quá quyền |
-| **Tenant / môi trường** | Phân tách khách hàng, tổ chức và staging/production khi cần |
-| **Cơ chế chống phát lại/thu hồi** | Quan trọng với token một lần, quy trình nhạy cảm hoặc token cần vô hiệu hóa sớm |
-| **Quy tắc lỗi và giám sát** | Từ chối an toàn, ghi lý do có kiểm soát để phát hiện cấu hình sai/lạm dụng |
-| **Quy trình thay đổi phiên bản** | Cho phép triển khai có kiểm soát khi thêm issuer, audience hoặc profile mới |
+| **Receiver and owner** | Clarifies which service performs validation and who owns the contract |
+| **Algorithms/key source** | Prevents accidentally trusting signatures or keys from another issuer |
+| **Validity window** | Enforces **exp**, **nbf**, **iat** per profile and policy; bounds clock skew |
+| **Scopes and resource permissions** | Prevents a valid token type from being used beyond its authorization |
+| **Tenant / environment** | Separates customers, organizations, and staging/production when needed |
+| **Replay protection/revocation** | Crucial for single-use tokens, sensitive workflows, or tokens needing early invalidation |
+| **Failure and monitoring rules** | Fail safely and log reasons in a controlled manner to detect misconfiguration/abuse |
+| **Versioning/change process** | Enables controlled rollout when adding new issuers, audiences, or profiles |
 
-## 6. Luồng kiểm tra theo một hợp đồng cụ thể
+## 6. Verification Flow Against a Specific Contract
 
 ~~~mermaid
 flowchart TD
-    A[Nhận token tại một điểm tiếp nhận] --> B[Chọn tập contract được cấu hình cho điểm này]
-    B --> C[Phân tích cấu trúc chưa tin cậy]
-    C --> D[Chọn issuer/khóa ứng viên từ tập đã tin cậy]
-    D --> E{Chữ ký và thuật toán hợp lệ?}
-    E -->|Không| R[Từ chối]
-    E -->|Có| F{iss khớp issuer của contract?}
-    F -->|Không| R
-    F -->|Có| G{aud khớp bên nhận của cùng contract?}
-    G -->|Không| R
-    G -->|Có| H{Đúng loại và hồ sơ token?}
-    H -->|Không| R
-    H -->|Có| I{Thời hạn, quyền và ràng buộc khác hợp lệ?}
-    I -->|Không| R
-    I -->|Có| J[Cho phép thực hiện thao tác tương ứng]
+    A[Receive token at an endpoint] --> B[Select contract set configured for this endpoint]
+    B --> C[Parse untrusted structure]
+    C --> D[Select candidate issuer/key from trusted set]
+    D --> E{Signature and algorithm valid?}
+    E -->|No| R[Reject]
+    E -->|Yes| F{iss matches contract issuer?}
+    F -->|No| R
+    F -->|Yes| G{aud matches same contract recipient?}
+    G -->|No| R
+    G -->|Yes| H{Correct token type and profile?}
+    H -->|No| R
+    H -->|Yes| I{Expiration, permissions, and other constraints valid?}
+    I -->|No| R
+    I -->|Yes| J[Allow corresponding operation]
 ~~~
 
-Sơ đồ mô tả trình tự kiểm tra mang tính khái niệm; triển khai có thể sắp xếp các bước kiểm tra không tạo tác dụng phụ theo thư viện/giao thức, nhưng **không được sử dụng các claim chưa xác minh để cấp quyền**.
+The diagram depicts a conceptual verification order; implementations may order side-effect-free checks per library/protocol, but **must never use unverified claims to grant permissions**.
 
-Pseudocode kiểm tra theo contract:
+Contract-based verification pseudocode:
 
 ~~~text
 validate(token, receiver, operation):
     contracts = trustedRegistry.forReceiver(receiver)
-    reject nếu không có contract cho receiver
+    reject if no contract exists for receiver
 
     header, claims = parseAsUntrusted(token)
-    reject nếu định dạng hoặc kích thước không hợp lệ
+    reject if format or size is invalid
 
     for contract in contracts:
-        nếu header.alg không thuộc contract.allowedAlgorithms:
+        if header.alg not in contract.allowedAlgorithms:
             continue
         keys = trustedKeysFor(contract.issuer, header.kid)
-        nếu không xác minh được chữ ký bằng khóa/thuật toán hợp lệ:
+        if signature cannot be verified with valid key/algorithm:
             continue
-        nếu claims.iss != contract.issuer:
+        if claims.iss != contract.issuer:
             continue
-        nếu claims.aud không chứa chính xác contract.audience:
+        if claims.aud does not contain exact contract.audience:
             continue
-        nếu không khớp contract.tokenProfile:
+        if not matching contract.tokenProfile:
             continue
-        nếu các claim thời gian và claim bắt buộc không hợp lệ:
+        if time claims and required claims are invalid:
             continue
-        nếu scope, tenant, quyền tài nguyên hoặc ràng buộc quy trình không đạt:
+        if scope, tenant, resource permissions, or workflow constraints fail:
             continue
         return ACCEPT
 
     return REJECT
 ~~~
 
-Mỗi vòng lặp thử **đầy đủ một contract**; không lấy issuer khớp từ contract A rồi ghép audience khớp từ contract B và loại token khớp từ contract C.
+Each iteration tests **one complete contract**; never mix a matching issuer from contract A with a matching audience from contract B and a matching token type from contract C.
 
-### 6.1. Các điểm cần tránh khi triển khai
+### 6.1. Pitfalls to Avoid During Implementation
 
-- **Không dùng JWT payload chưa xác minh** để thiết lập danh tính, mở quyền, chọn tenant hay quyết định hành động nghiệp vụ.
-- **Không lấy khóa từ URL tùy ý do header cung cấp.** Chỉ dùng nguồn đã được ủy quyền cho issuer dự kiến, kiểm soát giao thức và quyền truy cập nguồn khóa.
-- **Không chọn thuật toán dựa hoàn toàn vào header.** Ràng buộc thuật toán với khóa và contract; không cho phép hoán đổi các loại thuật toán để qua mặt xác minh.
-- **Không chuyển tiếp token sang tài nguyên khác chỉ vì issuer giống nhau.** Nếu một dịch vụ cần gọi API B, phải dùng cơ chế cấp/trao đổi token phù hợp với audience B.
-- **Không coi một JWT có chữ ký là được giữ bí mật nội dung.** Payload của JWT ký thông thường có thể đọc được sau khi Base64url decode. Nếu có yêu cầu bảo mật nội dung, cần giao thức mã hóa/phân phối phù hợp; nếu dùng JWE thì bên nhận phải giải mã/xác thực theo chính sách trước khi xét claim.
-- **Không cho refresh token hoặc token nghiệp vụ khác đi qua validator access token** trừ khi đó là một hợp đồng mới được thiết kế rõ ràng, với các điều kiện kiểm tra độc lập.
+- **Do not use an unverified JWT payload** to establish identity, grant privileges, pick a tenant, or decide business actions.
+- **Do not fetch keys from arbitrary URLs provided in the header.** Use only sources authorized for the expected issuer, controlling protocols and access to key sources.
+- **Do not choose algorithms solely from the header.** Bind algorithms to keys and contracts; prohibit algorithm switching that bypasses verification.
+- **Do not forward a token to another resource merely because the issuer matches.** If a service needs to call API B, use an appropriate token issuance/exchange mechanism for audience B.
+- **Do not assume a signed JWT keeps its contents confidential.** Standard signed JWT payloads can be read after Base64url decoding. If confidentiality is required, use appropriate encryption/distribution protocols; if using JWE, the recipient must decrypt and authenticate per policy before evaluating claims.
+- **Do not route refresh tokens or other business tokens through the access token validator** unless an explicitly designed new contract exists with independent verification conditions.
 
-## 7. Tình huống thực tế và ca kiểm thử
+## 7. Real-World Scenarios and Test Cases
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Issuer production **https://id.example.com**.
-- Web client có **client_id = storefront-web**.
-- Orders API có audience **https://api.orders.example.com**.
-- Inventory API có audience **https://api.inventory.example.com**.
-- Điểm khôi phục tài khoản có audience **https://account.example.com/recovery**.
+- Production issuer **https://id.example.com**.
+- Web client with **client_id = storefront-web**.
+- Orders API with audience **https://api.orders.example.com**.
+- Inventory API with audience **https://api.inventory.example.com**.
+- Account recovery endpoint with audience **https://account.example.com/recovery**.
 
-Hệ thống ký access token bằng khóa phù hợp và có các loại token khác nhau. Kết quả mong đợi:
+The system signs access tokens with the appropriate key and maintains distinct token types. Expected outcomes:
 
-| Ca | Token được đưa vào | Bên tiếp nhận | Kết quả | Điều kiện quyết định |
+| Case | Presented token | Receiving party | Outcome | Deciding condition |
 |---|---|---|---|---|
-| A | Access token đúng **iss**, **aud**, **typ**, thời hạn và scope | Orders API | **Có thể chấp nhận** | Còn phải kiểm tra quyền trên đơn hàng cụ thể |
-| B | Access token cho Inventory API | Orders API | **Từ chối** | Audience sai |
-| C | ID token của **storefront-web** | Orders API | **Từ chối** | Loại và audience không phù hợp |
-| D | Access token cho Orders API | OIDC web client tại bước kiểm tra ID token | **Từ chối** | Access token không phải ID token |
-| E | Token khôi phục mật khẩu ký hợp lệ | Orders API | **Từ chối** | Sai loại và bên nhận |
-| F | Access token có đúng audience nhưng **iss** là issuer staging | Orders API production | **Từ chối** | Issuer ngoài allowlist production |
-| G | Token đúng **iss/aud/typ**, nhưng thuật toán ngoài allowlist | Orders API | **Từ chối** | Chính sách xác minh chữ ký |
-| H | Token đúng **iss/aud/typ**, thiếu **orders:create** | Endpoint tạo đơn hàng | **Từ chối** | Thiếu quyền thao tác |
-| I | Token đúng mọi claim cần thiết nhưng đã hết hạn | Orders API | **Từ chối** | **exp** |
-| J | Token có **aud** là mảng, chứa Orders API; hồ sơ cho phép multi-audience | Orders API | **Có thể chấp nhận** | Phải tiếp tục kiểm tra type/scope/quyền |
-| K | Token có **aud** khớp bằng tiền tố nhưng không khớp chuỗi chính xác | Orders API | **Từ chối** | So khớp audience không an toàn |
-| L | Token đúng issuer và audience từ contract A nhưng loại token chỉ được cho phép ở contract B | Orders API | **Từ chối** | Không ghép các điều kiện giữa hợp đồng |
+| A | Access token with valid **iss**, **aud**, **typ**, expiration, and scope | Orders API | **May accept** | Still requires permission check on the specific order |
+| B | Access token for Inventory API | Orders API | **Reject** | Wrong audience |
+| C | ID token for **storefront-web** | Orders API | **Reject** | Inappropriate type and audience |
+| D | Access token for Orders API | OIDC web client at ID token check | **Reject** | Access token is not an ID token |
+| E | Validly signed password reset token | Orders API | **Reject** | Wrong type and recipient |
+| F | Access token with valid audience but **iss** is staging issuer | Production Orders API | **Reject** | Issuer outside production allowlist |
+| G | Token with valid **iss/aud/typ**, but algorithm outside allowlist | Orders API | **Reject** | Signature verification policy |
+| H | Token with valid **iss/aud/typ**, missing **orders:create** | Create order endpoint | **Reject** | Missing operation permission |
+| I | Token with all required claims valid but expired | Orders API | **Reject** | **exp** |
+| J | Token with **aud** array containing Orders API; profile permits multi-audience | Orders API | **May accept** | Must continue checking type/scope/permissions |
+| K | Token with **aud** matching by prefix but not exact string | Orders API | **Reject** | Unsafe audience matching |
+| L | Token matches issuer and audience from contract A, but token type is only allowed in contract B | Orders API | **Reject** | Do not mix conditions across contracts |
 
-### 7.1. Tình huống nhiều issuer và nhiều tenant
+### 7.1. Multi-Issuer and Multi-Tenant Scenarios
 
-Một SaaS có thể cho phép khách hàng doanh nghiệp dùng các issuer khác nhau. Mỗi issuer mới phải được duyệt và gắn với đúng client, audience, tổ chức và chính sách kiểm tra. Không nên:
+A SaaS platform may allow enterprise customers to use different issuers. Each new issuer must be approved and bound to the right clients, audiences, organization, and validation policies. Never:
 
-- Tự thêm issuer lấy từ trường **iss** của JWT người dùng gửi.
-- Dùng một **sub** không kèm issuer để định danh chung mọi người dùng ở mọi tổ chức.
-- Coi “issuer thuộc đối tác đáng tin” là đủ để quyền của đối tác có hiệu lực với mọi tenant hoặc mọi API.
+- Auto-register an issuer taken from the **iss** field of a user-submitted JWT.
+- Use **sub** without an issuer to globally identify all users across all organizations.
+- Treat “issuer belongs to a trusted partner” as sufficient to grant partner privileges across every tenant or every API.
 
-Nếu một API phục vụ nhiều tenant, cần thêm điều kiện xác định tenant của yêu cầu và quyền truy cập tài nguyên. **aud** thường phân biệt dịch vụ tiếp nhận, trong khi quyền dữ liệu từng tenant phải có chính sách kiểm tra riêng.
+If an API serves multiple tenants, add conditions identifying the request's tenant and resource access permissions. **aud** usually distinguishes the receiving service, whereas per-tenant data permissions require separate authorization policies.
 
-### 7.2. Thay đổi danh sách có kiểm soát
+### 7.2. Controlled Allowlist Changes
 
-Khi thêm một issuer, audience hoặc loại token:
+When adding an issuer, audience, or token type:
 
-1. Xác định **lý do nghiệp vụ** và **điểm tiếp nhận** cần thay đổi.
-2. Chốt định danh issuer, nguồn khóa, thuật toán, audience, token profile và ranh giới môi trường.
-3. Thêm hoặc cập nhật **từng contract cụ thể**; đánh giá liệu thay đổi có vô tình làm rộng phạm vi tin cậy hay không.
-4. Viết kiểm thử chấp nhận đúng token và **kiểm thử từ chối** các token sát ranh giới.
-5. Phối hợp triển khai giữa bên phát hành và bên nhận; giám sát các lỗi audience/type/issuer sau phát hành.
-6. Khi ngừng dùng issuer/khóa/loại token, có lộ trình loại bỏ cùng chính sách đối với token cũ còn thời hạn.
+1. Identify the **business justification** and the **receiving endpoints** affected.
+2. Finalize issuer identifier, key source, algorithms, audience, token profile, and environment boundaries.
+3. Add or update **each specific contract**; assess whether the change unintentionally widens the trust boundary.
+4. Write positive tests accepting valid tokens and **negative tests** for boundary-adjacent tokens.
+5. Coordinate deployment between issuer and recipients; monitor audience/type/issuer errors post-release.
+6. When retiring an issuer/key/token type, define a deprecation path along with a policy for unexpired legacy tokens.
 
-Không nên biến việc thêm loại token mới thành thao tác “tắt kiểm tra **aud**” hoặc “chấp nhận mọi **typ**”. Một ngoại lệ tương thích ngược phải được mô tả thành hợp đồng tách biệt, có giới hạn và kế hoạch kết thúc.
+Do not turn adding a new token type into “disabling **aud** checks” or “accepting any **typ**”. Any backward-compatibility exception must be documented as a separate, bounded contract with a retirement plan.
 
-## 8. Checklist hoàn tất hợp đồng token
+## 8. Token Contract Completion Checklist
 
-Trước khi đưa một điểm tiếp nhận JWT vào vận hành, cần trả lời **có** cho các câu sau:
+Before putting a JWT-accepting endpoint into production, verify **yes** for each item:
 
-- [ ] Đã liệt kê chính xác **issuer** nào được tin tại từng môi trường?
-- [ ] Mỗi issuer có **nguồn khóa**, **thuật toán** và chính sách luân chuyển khóa phù hợp?
-- [ ] Mỗi ứng dụng/API biết rõ **audience** chính xác của mình và kiểm tra cả dạng chuỗi lẫn mảng theo hợp đồng?
-- [ ] Đã liệt kê **token profile/type** hợp lệ cho từng điểm tiếp nhận?
-- [ ] Các loại token có quy tắc kiểm tra phân biệt; token không được hỗ trợ bị từ chối mặc định?
-- [ ] Mỗi hợp đồng gắn **issuer + audience + token type**, không kiểm tra như ba allowlist tổng độc lập?
-- [ ] Đã có kiểm tra thời hạn, scope, quyền trên đối tượng, tenant và trạng thái token khi cần?
-- [ ] Đã kiểm thử ít nhất các ca sai issuer, sai audience, sai loại, sai thuật toán, hết hạn và thiếu quyền?
-- [ ] Quy trình thay đổi hợp đồng, thêm issuer và thu hồi hỗ trợ môi trường được phân công rõ?
-- [ ] Không dựa vào claim chưa xác minh hoặc nguồn khóa do bên gửi token tự chỉ định?
+- [ ] Have the exact **issuers** trusted in each environment been enumerated?
+- [ ] Does each issuer have an appropriate **key source**, **algorithms**, and key rotation policy?
+- [ ] Does each application/API know its exact **audience** and validate both string and array forms per the contract?
+- [ ] Have valid **token profiles/types** been listed for each receiving endpoint?
+- [ ] Do token types have distinct verification rules, with unsupported types rejected by default?
+- [ ] Does each contract bind **issuer + audience + token type**, rather than checking three independent global allowlists?
+- [ ] Are expiration, scopes, object permissions, tenant, and token state verified where required?
+- [ ] Have at least wrong issuer, wrong audience, wrong type, wrong algorithm, expired token, and insufficient permission cases been tested?
+- [ ] Are processes for contract changes, issuer onboarding, and environment retirement clearly assigned?
+- [ ] Does validation avoid relying on unverified claims or sender-specified key sources?
 
-**Điểm cần nhớ:** Danh sách issuer cho biết **tin bên phát hành nào**; danh sách audience cho biết **bên nào được nhận token**; danh sách loại token cho biết **nhận token để làm việc gì**. Một token chỉ vượt qua hàng rào đầu vào khi **cả ba điều kiện cùng khớp trong một hợp đồng cụ thể**. Sau đó mới xét đầy đủ thời gian hiệu lực và quyền thực thi tác vụ.
+**Key takeaway:** The issuer list states **which issuers are trusted**; the audience list states **which party may receive the token**; the token type list states **what purpose the token is accepted for**. A token clears the entry gate only when **all three conditions match together within a single concrete contract**. Only then should full validity windows and task-level permissions be evaluated.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Các claim **iss**, **aud**, **sub**, **exp**, **nbf**, **iat**, **jti**.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Giới hạn thuật toán, xác minh issuer/audience, quy tắc rõ ràng cho từng loại JWT và ngăn nhầm lẫn token.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Hồ sơ JWT access token và **typ: at+jwt**.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, quy tắc audience/client và các kiểm tra OIDC.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): Cách client chỉ định tài nguyên dự kiến để hỗ trợ access token có audience phù hợp.
-
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): The **iss**, **aud**, **sub**, **exp**, **nbf**, **iat**, and **jti** claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Algorithm restrictions, issuer/audience validation, explicit per-type JWT rules, and preventing token confusion.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and **typ: at+jwt**.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, audience/client rules, and OIDC checks.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): How clients indicate target resources to help issue access tokens with appropriate audiences.

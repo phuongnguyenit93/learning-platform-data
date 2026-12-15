@@ -1,332 +1,332 @@
-# Thiết kế an toàn khi lỗi xảy ra
+# Designing Safe Failure Modes
 
-> **Chương:** Privacy by Design  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thiểu thu thập, minh bạch, thực thi quyền của chủ thể, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Product, UX, Backend/Frontend, Data Engineering, Security, Privacy/Legal, QA, SRE và Operations.  
-> **Sản phẩm thực hành:** Ma trận hành vi an toàn khi lỗi xảy ra, kiến trúc xử lý lỗi có kiểm soát, bộ test fault injection và runbook ứng phó đối với những luồng xử lý dữ liệu cá nhân.
+> **Chapter:** Privacy by Design  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, minimizing collection, transparency, data subject rights enforcement, sharing controls, retention, deletion, and privacy impact assessment.  
+> **Audience:** Product, UX, Backend/Frontend, Data Engineering, Security, Privacy/Legal, QA, SRE, and Operations.  
+> **Practical deliverables:** Safe failure behavior matrix, controlled error-handling architecture, fault-injection test suite, and response runbooks for flows handling personal data.
 
-## 1. Khi hệ thống lỗi, dữ liệu cá nhân có thể bị xử lý sai thế nào?
+## 1. How Can System Failures Cause Improper Personal Data Processing?
 
-Một ứng dụng học trực tuyến cho phép học viên bật hoặc tắt tính năng gợi ý dựa trên tiến độ học. Bình thường, máy chủ chỉ gửi sự kiện học sang hệ thống gợi ý khi đã kiểm tra điều kiện xử lý phù hợp. Vào một ngày cao điểm, dịch vụ lưu lựa chọn quyền riêng tư không trả lời; nhóm kỹ thuật sửa tạm bằng cách cho mọi yêu cầu đi tiếp để ứng dụng không gián đoạn.
+An online learning app lets learners turn study-progress recommendations on or off. Normally, the server sends study events to the recommendation engine only after verifying processing conditions. On a peak traffic day, the privacy-preference service stops responding; engineers apply a quick fix letting every request proceed so the app stays uninterrupted.
 
-Trong vài phút đó, hệ thống có thể gửi tiến độ của những học viên **chưa lựa chọn hoặc đã từ chối** sang bên nhận ngoài phạm vi. Không có sự cố đánh cắp dữ liệu nào được xác nhận, nhưng **lỗi khả dụng của một thành phần đã biến thành việc xử lý dữ liệu trái chính sách quyền riêng tư**.
+Within those few minutes, the system may send progress of learners **who never opted in or explicitly declined** to an out-of-scope recipient. No data breach by an external attacker occurred, yet **a component availability failure turned into unauthorized personal data processing**.
 
-Ở một kịch bản khác, khách hàng gửi yêu cầu xóa dữ liệu. Hệ thống tiếp nhận yêu cầu bị lỗi, giao diện chỉ hiện “Xin thử lại” và không tạo hồ sơ. Khách tưởng yêu cầu đã được gửi, trong khi thời hạn xử lý không được theo dõi. Nếu khắc phục bằng cách tự xóa toàn bộ tài khoản mà chưa xác minh người gửi, hệ thống lại có nguy cơ **xóa nhầm dữ liệu của người khác**.
+In another scenario, a customer submits a data deletion request. The intake service fails, the UI simply says "Please try again," and no ticket is created. The customer assumes the request succeeded while statutory deadlines go untracked. Conversely, "fixing" it by wiping the entire account without verifying the requester risks **accidentally deleting someone else's data**.
 
-Hai tình huống có chung bài học: **lỗi hệ thống phải được thiết kế thành trạng thái có giới hạn, quan sát được, có người chịu trách nhiệm và không tự làm mở rộng quyền xử lý dữ liệu**.
+Both scenarios share one lesson: **system failures must be designed into bounded, observable, owned states that never silently expand personal data processing privileges**.
 
-### Định nghĩa thực hành
+### Practical Definition
 
-**Thiết kế an toàn khi lỗi xảy ra** (*fail safely / fail securely* trong bối cảnh Privacy by Design) là thiết kế để khi một thành phần, điều kiện hoặc quy trình không hoạt động như dự kiến, hệ thống vẫn:
+**Designing safe failure modes** (*fail safely / fail securely* in Privacy by Design) means architecting so that when a component, condition, or workflow malfunctions, the system still:
 
-1. Không tự thu, dùng, tiết lộ hoặc lưu thêm dữ liệu cá nhân ngoài phạm vi đã được xác minh.
-2. Bảo vệ dữ liệu khỏi truy cập nhầm người, nhầm tenant và sai mục đích.
-3. Duy trì hoặc cung cấp đường dự phòng phù hợp cho những nghĩa vụ và quyền cần thực hiện.
-4. Phân biệt **đã yêu cầu**, **đã chấp nhận**, **đã xử lý** và **đã kiểm chứng**.
-5. Ghi nhận sự cố bằng chứng tối thiểu, hỗ trợ phục hồi và khắc phục mà không tạo thêm rủi ro quyền riêng tư.
+1. Does not automatically collect, use, disclose, or retain extra personal data beyond verified scope.
+2. Protects data against wrong-person, wrong-tenant, and out-of-purpose access.
+3. Maintains or provides suitable fallback paths for required obligations and rights.
+4. Distinguishes **requested**, **accepted**, **processed**, and **verified**.
+5. Records incidents with minimal evidence, aiding recovery and remediation without creating fresh privacy risks.
 
-**Không đồng nghĩa:** “Cứ lỗi là dừng toàn bộ dịch vụ” hoặc “Cứ lỗi là xóa sạch dữ liệu”. Hành vi an toàn phụ thuộc **mục đích, loại thao tác, hậu quả đối với cá nhân, cơ sở/điều kiện xử lý và nghĩa vụ thực tế**.
+**What it does not mean:** "Always shut down the entire service on any error" or "Always wipe all data on error." Safe behavior depends on **purpose, operation type, impact on individuals, legal basis/conditions, and real obligations**.
 
-### Sau bài này bạn sẽ làm được
+### What You Will Be Able to Do
 
-- Phân biệt *fail-open*, *fail-closed*, *graceful degradation* và *fail-safe recovery*.
-- Lập ma trận thao tác–lỗi–rủi ro–hành vi dự phòng–bằng chứng.
-- Xử lý mất consent service, stale cache, SDK thu trước lựa chọn và policy không xác định.
-- Thiết kế API, queue, data pipeline, tích hợp nhà cung cấp và luồng DSAR an toàn khi lỗi.
-- Quản lý retry, duplicate, race condition, khôi phục backup và ngăn dữ liệu tái sinh.
-- Thử nghiệm lỗi có chủ đích và xác minh hệ thống không vượt mục đích, không đánh mất yêu cầu quyền của cá nhân.
+- Distinguish *fail-open*, *fail-closed*, *graceful degradation*, and *fail-safe recovery*.
+- Build an operation–failure–risk–fallback–evidence matrix.
+- Handle consent service outages, stale caches, SDKs collecting pre-choice, and unknown policies.
+- Design APIs, queues, data pipelines, vendor integrations, and DSAR flows to fail safely.
+- Manage retries, duplicates, race conditions, backup restores, and anti-resurrection controls.
+- Inject faults intentionally and verify the system never exceeds purpose or drops individual rights requests.
 
-## 2. Privacy by Design yêu cầu nghĩ đến trạng thái lỗi ngay từ thiết kế
+## 2. Privacy by Design Requires Designing Failure States Upfront
 
-Trong một dự án chỉ tối ưu đường đi thành công, đội phát triển thường mô tả:
+On projects optimizing only the happy path, teams write:
 
-> Người dùng bật tính năng → gửi request → kiểm tra điều kiện → lưu dữ liệu → trả kết quả.
+> User enables feature → sends request → checks conditions → stores data → returns result.
 
-Nhưng trong thực tế có rất nhiều nhánh: request đến trước khi lựa chọn được ghi; cache cũ; consent service timeout; nhà cung cấp trả HTTP 202 nhưng chưa xử lý; một thông điệp được gửi hai lần; event cũ đến sau sự kiện rút lại; kết quả xóa thành công ở database nhưng thất bại ở search index; restore backup tái tạo dữ liệu đã xóa.
+In production, many other branches arise: requests arrive before choices persist; caches turn stale; consent services time out; vendors return HTTP 202 without executing yet; messages deliver twice; old events arrive after withdrawal; deletion succeeds in DB yet fails in search indexes; backup restores resurrect deleted data.
 
-**Privacy by Design** yêu cầu cân nhắc giới hạn mục đích, giảm dữ liệu, minh bạch, quyền và an toàn **ngay từ kiến trúc**, bao gồm cả những trạng thái xấu. Việc viết thêm khối xử lý exception trước ngày phát hành không thể thay thế việc chọn mặc định an toàn, phân định trách nhiệm và thiết kế luồng dữ liệu có khả năng khôi phục đúng.
+**Privacy by Design** requires considering purpose limits, minimization, transparency, rights, and security **right in the architecture**, including degraded and failure states. Adding a `try/catch` block the day before launch cannot substitute for safe defaults, clear ownership, and recoverable data flows.
 
-### Phân biệt với nguyên tắc bảo mật
+### Comparison with Security Principles
 
-| Khía cạnh | Câu hỏi điển hình | Ý nghĩa khi gặp lỗi |
+| Aspect | Typical question | Meaning during failures |
 | --- | --- | --- |
-| **Security** | Ai có thể truy cập hoặc sửa dữ liệu? | Không cấp quyền, trả dữ liệu hoặc bỏ xác thực khi dịch vụ IAM lỗi. |
-| **Privacy** | Có được xử lý loại dữ liệu này cho mục đích và người nhận đó không? | Không biến trạng thái điều kiện chưa xác định thành được phép theo dõi/chia sẻ. |
-| **Availability** | Dịch vụ còn thực hiện chức năng cần thiết không? | Giữ các chức năng được phép bằng phương án suy giảm thích hợp. |
-| **Data integrity** | Thao tác nào đã hoàn tất, dữ liệu nào đúng phiên bản? | Không ghi đè lựa chọn mới bằng bản ghi cũ, không báo đã xóa khi chưa thực hiện. |
-| **Transparency** | Có thể nói chính xác điều gì đã diễn ra? | Báo trạng thái thật, tránh xác nhận thành công sai. |
-| **Rights & compliance** | Có quyền hoặc nghĩa vụ nào phải tiếp tục được xử lý? | Không làm mất yêu cầu quyền hoặc tự vô hiệu hóa cơ chế phản hồi vì dịch vụ phụ lỗi. |
+| **Security** | Who may access or modify data? | Never grant permissions, return data, or skip auth when IAM fails. |
+| **Privacy** | May this data category be processed for that purpose and recipient? | Never turn an unverified condition into permission to track or share. |
+| **Availability** | Does the service still deliver necessary functionality? | Keep permitted functions running via appropriate degraded modes. |
+| **Data integrity** | Which actions finished, and which record version is current? | Never overwrite newer choices with stale records or report deleted prematurely. |
+| **Transparency** | Can we state accurately what happened? | Report truthful status; avoid false success confirmations. |
+| **Rights & compliance** | Which rights or obligations must keep flowing? | Never drop rights requests or disable responses just because an auxiliary service failed. |
 
-**Bảo mật mạnh không thay thế sự cần thiết của xử lý.** Dữ liệu được mã hóa tốt vẫn có thể bị thu quá mức hoặc gửi cho bên nhận sai mục đích. Ngược lại, một sản phẩm chặn toàn bộ yêu cầu xóa khi hệ thống kiểm tra consent lỗi cũng không thể được gọi là thiết kế quyền riêng tư tốt.
+**Strong security does not substitute for processing necessity.** Well-encrypted data can still be over-collected or sent to wrong-purpose recipients. Equally, blocking all deletion requests because a consent check failed is poor privacy engineering.
 
-## 3. Bốn chiến lược phản ứng khi một điều kiện thất bại
+## 3. Four Response Strategies When a Condition Fails
 
-### 3.1. Fail-open: tiếp tục xử lý khi không kiểm tra được
+### 3.1. Fail-Open: Continuing Processing When Checks Fail
 
-Ví dụ: kiểm tra consent timeout thì mặc định true; bộ kiểm tra người nhận không hoạt động thì tiếp tục xuất CSV; service xác thực lỗi thì dùng tài khoản khách với quyền quản trị.
+Example: consent check times out so default to `true`; recipient checker fails so export CSV anyway; auth fails so assign a guest session admin rights.
 
-Đây thường là **hành vi nguy hiểm** với các hoạt động thu, sử dụng, tiết lộ hoặc cấp quyền truy cập dữ liệu cá nhân. **Không được biến “dịch vụ quan trọng” thành lý do mặc định bỏ qua kiểm soát quyền riêng tư.**
+This is generally **dangerous behavior** for collecting, using, disclosing, or granting access to personal data. **Never cite "critical service uptime" as an excuse to bypass privacy controls by default.**
 
-### 3.2. Fail-closed: chặn thao tác khi chưa đủ điều kiện
+### 3.2. Fail-Closed: Blocking Operations When Conditions Are Unmet
 
-Ví dụ: một job gửi quảng cáo chỉ chạy sau khi xác minh phạm vi xử lý được phép; nếu không xác minh được trạng thái, job không gửi dữ liệu. Một API xuất dữ liệu từ chối khi không thể xác thực vai trò người gọi.
+Example: an ad-sending job runs only after verifying permitted processing scope; if state cannot be verified, the job sends nothing. An export API denies requests if the caller's role cannot be authenticated.
 
-Fail-closed phù hợp với **những thao tác có rủi ro tiết lộ hoặc xử lý ngoài phạm vi**, nhưng không nên áp dụng máy móc cho mọi tác vụ. Nếu hệ thống không thể ghi nhận yêu cầu của chủ thể, “chặn hoàn toàn” có thể làm mất quyền của họ; cần một luồng tiếp nhận dự phòng an toàn.
+Fail-closed fits **operations risking unauthorized exposure or out-of-scope processing**, yet must not be applied blindly to every task. If intake fails to record a subject's rights request, "block completely" harms their rights; provide a safe fallback intake channel.
 
-### 3.3. Graceful degradation: duy trì chức năng ở phạm vi ít dữ liệu hơn
+### 3.3. Graceful Degradation: Preserving Functionality with Less Data
 
-Ví dụ: hệ thống gợi ý cá nhân hóa bị tạm dừng do không xác minh consent, nhưng vẫn hiển thị danh mục bài học chung; trang web không tải SDK quảng cáo nhưng phần đọc nội dung cơ bản vẫn hoạt động; phân tích theo cá nhân tạm ngừng nhưng tổng hợp đã được xác minh có thể tiếp tục.
+Example: personalized recommendations pause when consent cannot be verified, while showing generic lesson catalogs; the web page skips loading ad SDKs while core reading keeps working; per-user analytics pauses while vetted aggregate metrics continue.
 
-Phương án dự phòng chỉ hợp lý khi **thực sự độc lập với dữ liệu hoặc mục đích bị chặn**, có điều kiện xử lý riêng phù hợp và không lén lưu lại dữ liệu phụ “để gửi bù sau”.
+Degradation is valid only when **genuinely independent of the blocked data or purpose**, backed by its own appropriate processing conditions, and never covertly buffers extra data "to send later."
 
-### 3.4. Fail-safe recovery: khôi phục an toàn, không tái tạo tác hại
+### 3.4. Fail-Safe Recovery: Recovering Safely Without Recreating Harm
 
-Ví dụ: tác vụ xóa ở vendor thất bại thì giữ trạng thái chưa hoàn thành, thử lại theo quyền và phạm vi đã duyệt, tránh tác vụ trùng; sau restore backup, áp dụng lại những quyết định xóa/hạn chế hợp lệ trước khi mở pipeline.
+Example: a vendor deletion task fails, stays marked incomplete, retries within approved permissions/scope without duplicating tasks; after backup restore, valid deletion/restriction decisions reapply before reopening pipelines.
 
-Mục tiêu là **phục hồi tính đúng đắn và quyền của cá nhân**, không chỉ đưa hệ thống trở lại trạng thái “có thể xử lý dữ liệu”.
+The objective is **restoring correctness and individual rights**, not merely returning systems to a "processing enabled" state.
 
-| Chiến lược | Khi nào hữu ích | Không được bỏ qua |
+| Strategy | When useful | Must never be skipped |
 | --- | --- | --- |
-| Fail-open | Chỉ có thể xem xét ở hoạt động đã được chứng minh đủ điều kiện **độc lập** với kiểm tra đang lỗi; không phải tự động cho qua kiểm soát | Phân định rõ căn cứ, điều kiện, rủi ro và phê duyệt |
-| Fail-closed | Quyền truy cập, export, tracking, personalization cần điều kiện chưa xác minh | Thông báo lỗi phù hợp, không rò dữ liệu trong lỗi |
-| Graceful degradation | Có lựa chọn ít dữ liệu hoặc không định danh đáp ứng chức năng | Không dùng dữ liệu phụ đã bị từ chối |
-| Fail-safe recovery | Có job phân tán, vendor, backup, yêu cầu quyền, xử lý bất đồng bộ | Version, idempotency, retry, bằng chứng, deadline và owner |
+| Fail-open | Considered only for activities proven to meet conditions **independently** of the failing check; never an automatic control bypass | Explicitly verify basis, conditions, risks, and approval |
+| Fail-closed | Access, exports, tracking, personalization lacking verified conditions | Appropriate error message; no data leaked in errors |
+| Graceful degradation | Lower-data or non-identifying option satisfies functionality | Never use denied supplementary data |
+| Fail-safe recovery | Distributed jobs, vendors, backups, rights requests, async flows | Versions, idempotency, retries, evidence, deadlines, and owners |
 
-**Quy tắc lựa chọn:** Không hỏi “Luôn fail-open hay fail-closed?”. Hỏi “Đối với **thao tác cụ thể** này, hành vi nào ngăn hậu quả quyền riêng tư không được phép mà vẫn thực hiện những nghĩa vụ hợp lệ?”.
+**Selection rule:** Do not ask "Always fail-open or fail-closed?" Ask "For this **specific operation**, which behavior prevents unauthorized privacy harm while still fulfilling valid duties?"
 
-## 4. Ma trận quyết định khi thiếu điều kiện hoặc thành phần lỗi
+## 4. Decision Matrix for Missing Conditions or Failing Components
 
-| Thao tác | Điều kiện bị thiếu/lỗi | Hành vi an toàn mặc định cần thiết kế | Điều vẫn phải làm |
+| Operation | Missing/failing condition | Default safe behavior to design | What must still happen |
 | --- | --- | --- | --- |
-| Thu event quảng cáo có định danh | Chưa có hoặc không xác minh được consent nếu hoạt động dựa trên consent | Không khởi chạy tracking thuộc mục đích đó | Cho sử dụng chức năng cơ bản có điều kiện riêng |
-| Gửi email marketing | Không đọc được lựa chọn hiện tại hoặc có withdrawal mới | Không gửi/không enqueue chiến dịch mới | Theo dõi sự kiện rút lại và đồng bộ vendor |
-| Đăng nhập tài khoản | Hệ thống xác thực/phân quyền lỗi | Không cấp quyền mới hoặc trả dữ liệu người khác | Có thể cung cấp thông báo, hỗ trợ và quy trình khôi phục có xác thực |
-| Hiển thị tiến độ cá nhân | Không xác minh được chủ tài khoản | Không trả tiến độ theo ID đoán được | Cho hiển thị nội dung công khai nếu được phép |
-| Gửi dữ liệu cho đối tác | Chưa xác minh bên nhận hoặc field contract | Không gửi hoặc giảm đến tập dữ liệu được duyệt nếu đáp ứng mục đích | Báo lỗi và theo dõi chuyển thành công/thất bại |
-| API lưu dữ liệu | Payload chứa trường ngoài schema đã duyệt | Từ chối hoặc lọc theo hợp đồng đã kiểm thử | Không ghi request body chứa PII vào log lỗi |
-| Batch cá nhân hóa | Cache consent cũ, dịch vụ đánh giá không phản hồi | Dừng tác vụ thuộc mục đích cần consent; không tin snapshot cũ | Thử lại sau xác minh; tránh tác vụ trùng |
-| Tiếp nhận yêu cầu xóa | Dịch vụ xử lý DSAR chính lỗi | Dùng kênh tiếp nhận dự phòng có kiểm soát hoặc ghi vào hàng đợi an toàn | Ghi mốc nhận, bảo vệ deadline, thông báo đúng trạng thái |
-| Xóa dữ liệu ở vendor | Vendor timeout/HTTP 202 | Chưa đánh dấu hoàn tất; giữ trạng thái pending | Retry, escalation, kiểm tra bản sao và phản hồi phù hợp |
-| Job retention | Đang có legal hold chưa được giải thích | Tạm dừng hành động không thể đảo ngược với phần chưa rõ | Review sớm, không giữ toàn bộ vô thời hạn |
-| Restore backup | Bản sao chứa dữ liệu đã xóa hợp lệ | Không mở lại luồng xử lý trước khi áp dụng lại các quyết định cần thiết | Dùng ledger tối thiểu, kiểm tra và ghi bằng chứng |
-| Ghi audit | Dịch vụ log lỗi | Không đẩy dữ liệu cá nhân thô sang nơi tạm không được duyệt | Xác định hoạt động nào phải chặn; có giám sát lỗi và khôi phục |
+| Identifiable ad event collection | Missing or unverifiable consent if consent-based | Do not initialize tracking for that purpose | Keep core features running under separate conditions |
+| Marketing email delivery | Cannot read current choice or recent withdrawal exists | Do not send or enqueue new campaigns | Track withdrawals and sync vendors |
+| Account sign-in | Auth/authorization service fails | Never grant new permissions or return others' data | Provide clear notice, support, and verified recovery |
+| Personal progress display | Account owner unverified | Never return progress from guessable IDs | Show public content if permitted |
+| Sending data to partners | Unverified recipient or field contract | Do not send, or trim to approved fields if fulfilling purpose | Log error and track delivery success/failure |
+| Data-saving API | Payload has fields outside approved schema | Reject or strip per tested contract | Never log PII-bearing request bodies in error logs |
+| Personalization batch | Stale consent cache; evaluator unreachable | Halt tasks for consent-dependent purpose; distrust stale snapshot | Retry after verification; avoid duplicate tasks |
+| Erasure request intake | Primary DSAR service down | Use controlled fallback intake or safe queue | Record receipt timestamp, protect deadlines, show accurate status |
+| Vendor data deletion | Vendor timeout / HTTP 202 | Do not mark complete; stay pending | Retry, escalate, inspect copies, and respond accurately |
+| Retention job | Unexplained legal hold present | Pause irreversible action on unclear subset | Review promptly; never hold everything forever |
+| Backup restore | Snapshot contains validly deleted data | Do not reopen processing before reapplying decisions | Use minimal ledger, verify, and record evidence |
+| Audit logging | Logging service fails | Never dump raw personal data into unapproved temp stores | Decide which operations must block; monitor and recover |
 
-Bảng là hướng **kỹ thuật để thiết kế và review**, không thay thế kết luận về căn cứ/ngoại lệ trong pháp luật. Một hoạt động khẩn cấp thực sự bảo vệ sự an toàn của người có thể có quy trình và điều kiện xử lý riêng; không dùng nguyên tắc chặn tracking để làm gián đoạn vô lý những hoạt động thiết yếu đã được đánh giá.
+This table is a **technical guide for design and review**, not a substitute for legal determinations on bases/exceptions. True life-safety emergencies may carry separate procedures and conditions; never let tracking blocks disrupt genuinely assessed essential operations unreasonably.
 
-## 5. Xác định “hành vi an toàn” bằng câu hỏi về mục đích và rủi ro
+## 5. Defining "Safe Behavior" Through Purpose and Risk Questions
 
-Trước khi viết fallback, lập hồ sơ cho mỗi hoạt động theo các chiều:
+Before writing fallback code, profile each activity across these dimensions:
 
-| Chiều đánh giá | Câu hỏi phải trả lời |
+| Dimension | Question to answer |
 | --- | --- |
-| **Purpose** | Công việc nhằm đạt kết quả cụ thể nào? Có mục đích phụ tách biệt không? |
-| **Legal/Privacy condition** | Hoạt động dựa trên cơ chế/điều kiện nào? Có consent, nghĩa vụ hay ngoại lệ cần xác minh không? |
-| **Data scope** | Loại trường, mức chính xác, nhóm chủ thể, dữ liệu dẫn xuất nào sẽ đi qua? |
-| **Side effect** | Có tạo/lưu/chia sẻ dữ liệu, thay đổi quyền hoặc xóa dữ liệu không thể đảo ngược không? |
-| **Recipient** | Dữ liệu có đến bên thứ ba/processor/subprocessor hay vùng ngoài kiểm soát không? |
-| **Failure mode** | Timeout, lỗi cấu hình, trạng thái không rõ, dữ liệu cũ, race, sai tenant, duplicate, partial success? |
-| **Impact** | Sai lệch có thể dẫn tới lộ dữ liệu, theo dõi trái lựa chọn, mất quyền hoặc xóa nhầm không? |
-| **Safe fallback** | Dừng đúng thao tác, giảm chức năng, nhận yêu cầu dự phòng hay chuyển review? |
-| **Evidence** | Làm sao phân biệt “đã kiểm tra”, “đã thực hiện” và “đã xác minh”? |
-| **Owner & recovery** | Ai giám sát, có lịch retry/escalation, mốc phục hồi và thông báo nào? |
+| **Purpose** | What concrete outcome does the task serve? Are secondary purposes separate? |
+| **Legal/Privacy condition** | Which basis/mechanism governs the activity? Must consent, obligations, or exceptions be verified? |
+| **Data scope** | Which field types, precision, subjects, and derived data pass through? |
+| **Side effect** | Does it create/store/share data, alter permissions, or delete data irreversibly? |
+| **Recipient** | Does data reach third parties/processors/subprocessors or uncontrolled regions? |
+| **Failure mode** | Timeouts, misconfig, unknown state, stale data, race conditions, wrong tenant, duplicates, partial success? |
+| **Impact** | Could glitches cause leakage, unwanted tracking, lost rights, or mistaken deletion? |
+| **Safe fallback** | Stop exact operation, degrade feature, accept fallback intake, or escalate for review? |
+| **Evidence** | How do we separate "checked," "executed," and "verified"? |
+| **Owner & recovery** | Who monitors, what retry/escalation schedule applies, recovery targets, and notifications? |
 
-Nếu điều kiện pháp lý hoặc nguồn policy không rõ, **không tự chọn một căn cứ thay thế**. Trạng thái cần làm rõ phải được thể hiện rõ để đầu mối Privacy/Legal đánh giá; kỹ thuật không được “cho qua trước, giải thích sau” đối với tác vụ có nguy cơ cao.
+If legal conditions or policy sources are unclear, **never pick a substitute basis unilaterally**. Mark clarification needed explicitly for Privacy/Legal assessment; engineering must never "ship first, explain later" for high-risk tasks.
 
-### Một ví dụ FMEA ngắn
+### Short FMEA Example
 
-*Failure Modes and Effects Analysis (FMEA)* giúp kiểm tra từng lỗi, hậu quả, khả năng phát hiện và biện pháp. Không cần biến điểm rủi ro thành kết luận pháp lý tự động.
+*Failure Modes and Effects Analysis (FMEA)* inspects failures, effects, detection, and mitigations — without turning risk scores into automated legal rulings.
 
-| Thành phần | Lỗi giả định | Hệ quả quyền riêng tư | Cơ chế phòng ngừa/phát hiện |
+| Component | Hypothetical failure | Privacy consequence | Prevention / detection mechanism |
 | --- | --- | --- | --- |
-| Consent service | Timeout | Event gửi khi chưa đủ điều kiện | Default deny cho purpose này, kiểm tra request thực, cảnh báo |
-| Cache lựa chọn | Dữ liệu GRANTED cũ | Tiếp tục marketing sau withdrawal | Version monotonic, invalidation, recheck trước side effect |
-| Export service | Nhầm tenant | Dữ liệu của tổ chức A tới B | Tenant binding, access check phía server, negative test |
-| Deletion orchestrator | Retry trùng hoặc job lỗi | Xóa sai, báo hoàn tất sai | Idempotency, per-dataset state, reconciliation |
-| Backup restore | Khôi phục bản ghi đã xóa | Dữ liệu tái sinh | Restore guard, áp dụng quyết định xóa và test |
-| Logger | Ghi toàn bộ request khi exception | PII, token lọt vào log | Structured metadata log, redaction, test lỗi |
+| Consent service | Timeout | Events sent without meeting conditions | Default deny for that purpose, live request checks, alerts |
+| Preference cache | Stale `GRANTED` value | Marketing continues post-withdrawal | Monotonic versions, invalidation, pre-side-effect recheck |
+| Export service | Wrong tenant | Org A's data reaches Org B | Tenant binding, server authz, negative tests |
+| Deletion orchestrator | Duplicate retries or job crash | Wrongful deletion, false completion | Idempotency, per-dataset states, reconciliation |
+| Backup restore | Restores deleted rows | Data resurrection | Restore guards, decision reapplication, tests |
+| Logger | Serializes full request on exception | PII/tokens leak into logs | Structured metadata logging, redaction, error tests |
 
-## 6. Các bất biến quyền riêng tư cần giữ kể cả khi lỗi
+## 6. Privacy Invariants That Must Hold Even During Failures
 
-Một **bất biến (invariant)** là điều phải luôn đúng trong những trạng thái mà hệ thống cam kết hỗ trợ. Hãy viết chúng thành test thay vì chỉ khẩu hiệu:
+An **invariant** is a property that must always remain true across every state the system supports. Turn them into tests, not slogans:
 
-1. **Không phát sinh xử lý cho mục đích cần consent nếu chưa xác minh được consent phù hợp.**
-2. **Không xuất dữ liệu cá nhân cho người nhận chưa xác minh hoặc sai tenant.**
-3. **Không lưu trường ngoài field contract được duyệt chỉ vì gặp exception.**
-4. **Không dùng kết quả policy của phiên bản cũ để ghi đè trạng thái quyền mới hơn.**
-5. **Không ghi raw PII, token hoặc bí mật vào error log chung như biện pháp debug mặc định.**
-6. **Không đánh dấu yêu cầu quyền COMPLETED chỉ dựa vào ACK/queue hoặc một tác vụ thành công một phần.**
-7. **Không phục hồi dữ liệu đã được xử lý xóa hợp lệ vào luồng sử dụng mới mà bỏ qua biện pháp chống tái sinh.**
-8. **Không để một lỗi của tính năng phụ vô hiệu hóa vô cớ chức năng/nhu cầu hợp lệ độc lập.**
-9. **Không che giấu những phần chưa xác minh hoặc các giới hạn của biện pháp xử lý.**
-10. **Không dùng “sự cố” làm lý do thu thêm dữ liệu mà không có mục đích và kiểm soát phù hợp.**
+1. **No processing for consent-dependent purposes without verified applicable consent.**
+2. **No exporting personal data to unverified recipients or wrong tenants.**
+3. **No storing out-of-contract fields just because an exception occurred.**
+4. **No letting stale policy evaluations overwrite newer rights states.**
+5. **No logging raw PII, tokens, or secrets into general error logs as a default debug tactic.**
+6. **No marking a rights request `COMPLETED` purely from queue ACKs or partial success.**
+7. **No restoring validly deleted data back into live flows without anti-resurrection controls.**
+8. **No letting a secondary feature error needlessly disable independent valid functions.**
+9. **No concealing unverified portions or mitigation limits.**
+10. **No citing an "incident" to collect extra data lacking purpose and controls.**
 
-Hãy đặt bất biến cạnh API contract, test suite, review checklist và monitoring. **Công bố một invariant** chưa đủ: phải xác định nơi kiểm tra và phạm vi bao phủ để tránh nhầm “không thấy event” với “không có hoạt động xử lý”.
+Place invariants alongside API contracts, test suites, review checklists, and monitoring. **Stating an invariant** is not enough: define where it is checked and its coverage so "no event observed" is not mistaken for "no processing occurred."
 
-## 7. Kiến trúc tham chiếu: tách quyết định khỏi tác vụ có tác động
+## 7. Reference Architecture: Separating Decisions from Side-Effect Execution
 
-Một kiến trúc an toàn cần phân biệt:
+A safe architecture separates:
 
-- **Policy/Purpose Registry:** mục đích, nhóm dữ liệu, bên nhận, điều kiện, chủ sở hữu và phiên bản đã duyệt.
-- **Authoritative State:** trạng thái lựa chọn/đồng ý, hạn chế, quyền, legal hold và hồ sơ yêu cầu có nguồn tin cậy.
-- **Decision Point:** kiểm tra hoạt động sắp làm với policy và trạng thái hiện tại.
-- **Enforcement Point:** chặn hoặc cho chạy tại API, SDK, queue consumer, export worker hoặc job thực sự xử lý.
-- **Processing Worker:** chỉ thực hiện đúng các trường, đối tượng, bên nhận đã được phê duyệt.
-- **Outcome/Audit:** ghi kết quả và trạng thái tối thiểu, không sao chép toàn bộ payload.
-- **Recovery/Privacy Operations:** retry, xử lý lỗi, giám sát deadline, yêu cầu vendor và phục hồi.
+- **Policy/Purpose Registry:** approved purposes, data classes, recipients, conditions, owners, and versions.
+- **Authoritative State:** trusted sources for choices/consents, restrictions, rights, legal holds, and request records.
+- **Decision Point:** evaluates an intended operation against current policies and state.
+- **Enforcement Point:** blocks or permits at APIs, SDKs, queue consumers, export workers, or processing jobs.
+- **Processing Worker:** handles strictly approved fields, subjects, and recipients.
+- **Outcome/Audit:** records minimal results and states without copying full payloads.
+- **Recovery/Privacy Operations:** retries, error handling, deadline tracking, vendor follow-ups, and recovery.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xử lý<br/>purpose + operation + scope"] --> B["Policy/Purpose Registry<br/>có version"]
+    A["Processing request<br/>purpose + operation + scope"] --> B["Policy/Purpose Registry<br/>versioned"]
     A --> C["Authoritative choices,<br/>rights & restrictions"]
     B --> D{"Policy decision<br/>ALLOW / BLOCK / REVIEW"}
     C --> D
     D -->|"ALLOW"| E["Enforcement point<br/>field/recipient allowlist"]
-    D -->|"BLOCK"| X["Không xử lý mục đích này<br/>trả trạng thái an toàn"]
-    D -->|"REVIEW"| Y["Tạm dừng side effect<br/>và chuyển đầu mối"]
+    D -->|"BLOCK"| X["Do not process this purpose<br/>return safe status"]
+    D -->|"REVIEW"| Y["Pause side effects<br/>and route to owner"]
     E --> F["API / Queue / Job / Vendor"]
-    F --> G["Outcome + evidence<br/>tối thiểu"]
-    G --> H["Reconcile, retry,<br/>alert và recovery"]
-    H -->|"Thay đổi / lỗi"| D
+    F --> G["Minimal outcome + evidence"]
+    G --> H["Reconcile, retry,<br/>alert, and recover"]
+    H -->|"Change / error"| D
 ~~~
 
-### Nơi dễ thiết kế sai
+### Common Architecture Mistakes
 
-**Chỉ kiểm tra ở giao diện:** Một client bị sửa có thể gọi API trực tiếp, còn batch job không đi qua UI. Cần cưỡng chế ở điểm xử lý tin cậy. Đồng thời, SDK phía trình duyệt có thể thu dữ liệu **trước khi** backend nhận request, nên phần tracking phụ phải được chặn ngay từ lúc tải/chạy SDK.
+**Checking only in the UI:** Modified clients call APIs directly, and batch jobs bypass UIs entirely. Enforce at trusted processing points. Meanwhile, browser SDKs can collect data **before** backends receive requests, so optional trackers must be blocked prior to script load/execution.
 
-**Một Boolean global:** Cờ isAllowed=true không cho biết mục đích, dữ liệu, bên nhận, trạng thái pháp lý hay phiên bản. Hãy kiểm tra scope chính xác; không dùng giá trị “đã từng đồng ý” cho mọi tác vụ về sau.
+**One global boolean:** A flag `isAllowed=true` hides purpose, data, recipients, legal status, and version. Enforce exact scope; never treat "once agreed" as perpetual authorization for future tasks.
 
-**Audit trước khi làm:** Quyết định ALLOW chứng minh chính sách đã được đánh giá tại một thời điểm; không chứng minh tác vụ thực sự đã chạy hoặc chỉ chạy trong phạm vi đó. Outcome cần được ghi riêng, có reconciliation khi mất sự kiện.
+**Auditing before acting:** Logging `ALLOW` proves policy evaluation ran at a moment; it does not prove the task ran or stayed within bounds. Record execution outcomes separately, with reconciliation when events drop.
 
-## 8. Quy trình chín bước để thiết kế lỗi một cách có chủ đích
+## 8. Nine-Step Process for Intentional Failure Design
 
-### Bước 1 — Mô tả mục đích và hành vi bình thường
+### Step 1 — Describe Purpose and Normal Behavior
 
-Product nêu người dùng muốn đạt kết quả gì; Legal/Privacy đánh giá điều kiện xử lý; Engineering mô tả các trường, endpoint, job, dataset và bên nhận. Nếu mục đích chưa rõ thì không thể xác định hành vi “an toàn”.
+Product states the intended user outcome; Legal/Privacy assesses conditions; Engineering maps fields, endpoints, jobs, datasets, and recipients. If purpose is unclear, "safe behavior" cannot be defined.
 
-**Đầu ra:** purpose statement, data flow và danh sách side effects.
+**Output:** purpose statement, data flow, and side-effect list.
 
-### Bước 2 — Vẽ đường đi thành công và đường đi thất bại
+### Step 2 — Map Happy and Failure Paths
 
-Với từng điểm xử lý, giả định timeout, network partition, 401/403, lỗi 429/5xx, dữ liệu thiếu, cache cũ, lỗi đồng thời, job bị chạy lại, vendor không phản hồi và restore. Không chỉ vẽ lỗi có thể xảy ra thường xuyên; xét cả lỗi có hậu quả quyền riêng tư cao.
+At each processing node, assume timeouts, network partitions, 401/403, 429/5xx, missing data, stale caches, concurrency races, replayed jobs, unresponsive vendors, and restores. Do not model only frequent errors; analyze errors carrying severe privacy consequences.
 
-**Đầu ra:** failure-mode inventory có nguyên nhân và kết quả có thể quan sát.
+**Output:** failure-mode inventory with causes and observable outcomes.
 
-### Bước 3 — Xác định bất biến và mức tác động
+### Step 3 — Define Invariants and Impact Severity
 
-Liên hệ các rủi ro: lộ dữ liệu, dùng sai mục đích, mất dữ liệu, bỏ sót quyền, giữ quá hạn, xóa nhầm. Đặc biệt chú ý các thao tác **không thể thu hồi sau khi gửi cho người nhận khác**.
+Tie risks to leakage, out-of-purpose use, data loss, dropped rights, over-retention, and mistaken deletion. Pay special attention to **irreversible operations once data reaches external recipients**.
 
-**Đầu ra:** mức ưu tiên xử lý và các trường hợp cần dừng tác vụ ngay.
+**Output:** remediation priorities and hard-stop conditions.
 
-### Bước 4 — Chọn fallback cho từng thao tác
+### Step 4 — Choose Fallbacks per Operation
 
-Không chọn một chế độ duy nhất cho toàn ứng dụng. Tách xử lý **đăng nhập**, **gửi quảng cáo**, **ghi tiến độ**, **gửi dữ liệu tới vendor**, **tiếp nhận DSAR** và **xóa**. Chọn block, queue an toàn, degraded mode, yêu cầu review hay recovery.
+Never pick a single app-wide mode. Separate **login**, **ad delivery**, **progress writes**, **vendor transfers**, **DSAR intake**, and **deletion**. Choose blocking, safe queuing, degraded mode, review routing, or recovery.
 
-**Đầu ra:** bảng “khi X lỗi → cho phép/không cho phép Y → thông báo Z”.
+**Output:** table mapping "when X fails → allow/disallow Y → show message Z."
 
-### Bước 5 — Thiết kế trạng thái và tính nhất quán
+### Step 5 — Design States and Consistency
 
-Đặt trạng thái như UNKNOWN, PENDING, APPROVED, DENIED, IN_PROGRESS, PARTIAL, VERIFIED theo từng loại nghiệp vụ. Dùng version, transaction, idempotency key, policy scope và authoritative source để tránh race condition.
+Define states like `UNKNOWN`, `PENDING`, `APPROVED`, `DENIED`, `IN_PROGRESS`, `PARTIAL`, `VERIFIED` per workflow. Use versions, transactions, idempotency keys, policy scopes, and authoritative stores to prevent races.
 
-**Đầu ra:** state machine và giao thức cập nhật.
+**Output:** state machines and update protocols.
 
-### Bước 6 — Giới hạn dữ liệu trong cơ chế xử lý lỗi
+### Step 6 — Minimize Data Inside Error Handling
 
-Kiểm tra exception, retry payload, dead-letter queue, tracing, debug logs, support ticket và crash reports. Xử lý lỗi thường dễ tạo “kho dữ liệu PII thứ hai” nếu lập trình viên chỉ serialise toàn bộ request để debug.
+Inspect exceptions, retry payloads, dead-letter queues, traces, debug logs, support tickets, and crash reports. Error handling easily builds a "shadow PII store" when devs serialize entire requests to debug.
 
-**Đầu ra:** logging contract và data minimization cho recovery.
+**Output:** logging contracts and recovery data minimization.
 
-### Bước 7 — Thiết kế phản hồi và đường escalation
+### Step 7 — Design Feedback and Escalation Paths
 
-Người dùng cần biết tính năng phụ tạm dừng hay yêu cầu quyền đã được tiếp nhận. Operations cần biết ai xử lý cảnh báo, cách phục hồi, thời hạn và khi nào cần chuyển Privacy/Legal hoặc Security. Không công bố đã xóa/đã gửi yêu cầu nếu mới chỉ thử thực hiện.
+Users need to know if an optional feature paused or a rights request was received. Operations needs clear alert owners, recovery playbooks, deadlines, and Privacy/Legal or Security escalation rules. Never announce deletion/submission complete when merely attempted.
 
-**Đầu ra:** thông điệp UI, runbook, owner, deadline và alert rules.
+**Output:** UI copy, runbooks, owners, deadlines, and alert rules.
 
-### Bước 8 — Fault injection và kiểm thử âm tính
+### Step 8 — Fault Injection and Negative Testing
 
-Chủ động ngắt consent API, trả policy lạ, tạo stale cache, lặp message, làm vendor timeout, restore snapshot cũ. Kiểm tra cả kết quả dữ liệu **không xuất hiện** ở nơi không được phép và chức năng hợp lệ độc lập vẫn hoạt động.
+Deliberately break the consent API, return unknown policies, inject stale caches, duplicate messages, simulate vendor timeouts, and restore old snapshots. Verify both that data **never appears** in prohibited places and that independent valid functions continue working.
 
-**Đầu ra:** test results và các điểm chưa quan sát được.
+**Output:** test results and identified observability blind spots.
 
-### Bước 9 — Rà soát lại sau thay đổi
+### Step 9 — Revisit After Changes
 
-Mỗi SDK, trường mới, policy mới, vendor, model, dữ liệu nhạy cảm, luật/quyền hoặc luồng backup mới đều có thể thay đổi đáp án “fail safely”. Cập nhật runbook, test, policy, data map và đánh giá tác động khi phù hợp.
+Every new SDK, field, policy, vendor, model, sensitive data type, law/right, or backup flow can change what "fail safely" requires. Update runbooks, tests, policies, data maps, and impact assessments accordingly.
 
-**Đầu ra:** quyết định được version và kiểm soát trong SDLC.
+**Output:** versioned decisions governed within the SDLC.
 
-## 9. Khi consent service mất kết nối
+## 9. When the Consent Service Loses Connectivity
 
-Đây là một tình huống dễ xuất hiện trong sản phẩm có lựa chọn quảng cáo, đo lường hành vi hoặc cá nhân hóa dựa trên đồng ý.
+This failure mode frequently hits products offering ads, behavioral analytics, or consent-based personalization.
 
-### 9.1. Phân biệt trạng thái thực tế
+### 9.1. Distinguish Real States
 
-| Consent state | Ý nghĩa | Đối với hoạt động **dựa trên consent** |
+| Consent state | Meaning | For **consent-based** activities |
 | --- | --- | --- |
-| UNKNOWN | Chưa có bằng chứng đáng tin về lựa chọn | Không xử lý mục đích đó |
-| PENDING | Người dùng được hỏi nhưng chưa chọn hợp lệ | Không xử lý mục đích đó |
-| DENIED | Đã từ chối | Không xử lý mục đích đó |
-| GRANTED + valid scope | Bằng chứng phù hợp mục đích, trường, bên nhận, phiên bản | Có thể xét ALLOW nếu những điều kiện khác cũng đủ |
-| WITHDRAWN | Đồng ý đã bị rút lại | Không tiếp tục xử lý mới dựa trên đồng ý đó |
-| STALE / UNVERIFIABLE | Bản ghi quá cũ, lỗi kết nối hoặc không xác minh được | Không mặc định GRANTED |
+| `UNKNOWN` | No reliable choice evidence exists | Do not process that purpose |
+| `PENDING` | User prompted, valid choice incomplete | Do not process that purpose |
+| `DENIED` | Explicitly declined | Do not process that purpose |
+| `GRANTED` + valid scope | Evidence matches purpose, fields, recipients, version | May consider `ALLOW` if other conditions hold |
+| `WITHDRAWN` | Consent was withdrawn | Stop new processing relying on that consent |
+| `STALE / UNVERIFIABLE` | Record expired, network error, or unverifiable | Never default to `GRANTED` |
 
-Trạng thái UNKNOWN khác DENIED ở khía cạnh bằng chứng và UX, nhưng **cùng không cấp quyền xử lý** đối với tác vụ thực sự dựa trên đồng ý.
+`UNKNOWN` differs from `DENIED` in evidence and UX, yet **both withhold processing permission** for activities genuinely resting on consent.
 
-### 9.2. Các lỗi cần chặn
+### 9.2. Bugs to Prevent
 
-- Trang web tải SDK và phát event có ID thiết bị trước khi nhận quyết định.
-- Backend dựa vào consent=true do client gửi mà không kiểm tra nguồn có thẩm quyền.
-- Cache GRANTED từ hôm qua được ưu tiên hơn bản ghi WITHDRAWN mới.
-- Job enqueue lúc còn consent nhưng thực thi sau khi người dùng rút lại.
-- Mất consent service thì hệ thống tự chuyển mục đích sang “đảm bảo chất lượng” để tiếp tục tracking tương tự.
-- Event trong dead-letter queue được replay sau nhiều ngày mà không đánh giá lại điều kiện.
+- Web page loads SDK and fires device-ID events before receiving choice decision.
+- Backend trusts client-sent `consent=true` without checking authoritative store.
+- Yesterday's `GRANTED` cache overrides today's `WITHDRAWN` record.
+- Job enqueued with consent executes after user withdrew.
+- Consent service goes down, so system relabels tracking as "quality assurance" to keep collecting.
+- Events sitting in DLQ replay days later without re-evaluating conditions.
 
-### 9.3. Cách thiết kế an toàn
+### 9.3. Designing Safely
 
-**Frontend:** Chỉ khởi tạo những thư viện và sự kiện thuộc mục đích cần consent sau khi có kết luận đủ điều kiện; kiểm tra request thực và các thuộc tính tự động của SDK. Không được buffer dữ liệu cá nhân **trước consent** chỉ để phát đi khi kết nối phục hồi.
+**Frontend:** Load and trigger libraries/events for consent-dependent purposes only after valid conclusions; verify actual network requests and automatic SDK properties. Never buffer personal data **pre-consent** just to flush once connectivity returns.
 
-**Backend:** Policy evaluation từ nguồn tin cậy, khớp purpose/scope/recipient; khi lỗi không tự cho phép. Nếu có đường xử lý hợp pháp khác cho chức năng thiết yếu, phải là chính sách riêng được review, không phải nhánh fallback của cùng mục đích marketing.
+**Backend:** Evaluate policies from trusted sources matching purpose/scope/recipients; on failure, never permit by default. If an independent lawful path exists for essential functionality, model it as a separate reviewed policy — never a fallback branch of the marketing purpose.
 
-**Queue/Batch:** Consumer kiểm tra lại trạng thái và policy trước side effect; sử dụng version và idempotency để chặn trạng thái cũ. Nếu không xác minh được, chuyển tác vụ tới trạng thái chờ có kiểm soát hoặc hủy theo chính sách.
+**Queue/Batch:** Consumers recheck state and policy right before side effects; use versions and idempotency to reject stale states. If unverifiable, hold safely or cancel per policy.
 
-**UX:** Dịch vụ cá nhân hóa tạm không hoạt động thì có thể hiển thị gợi ý chung, nếu gợi ý chung không dùng dữ liệu ngoài điều kiện. Tránh thông báo “Bạn đã đồng ý” khi trạng thái chưa được ghi nhận.
+**UX:** When personalization is unavailable, display generic non-personalized suggestions if they require no out-of-scope data. Never show "You have consented" when state was not persisted.
 
-### 9.4. Điều không được đánh đồng
+### 9.4. Do Not Conflate Unrelated Bases
 
-Một người rút đồng ý quảng cáo **không tự làm mất cơ sở để xử lý chứng từ giao dịch, bảo mật tài khoản hoặc quyền xóa** nếu những hoạt động đó được xác minh trên cơ sở khác. Tương tự, xử lý yêu cầu rút lại đồng ý là hoạt động cần có đường xử lý hợp lệ; không thể bị khóa vì thiếu consent với chính mục đích quảng cáo.
+Withdrawing ad consent **does not erase the legal basis for transaction records, account security, or erasure workflows** verified under distinct grounds. Likewise, processing a consent withdrawal itself needs a valid handling path; never block withdrawal just because marketing consent is absent.
 
-## 10. Khi chính sách mục đích hoặc phân quyền không xác định
+## 10. When Purpose Policies or Authorization Are Undetermined
 
-**Lỗi policy registry:** Một API nhận yêu cầu export dữ liệu học viên, nhưng purpose_id lạ không tìm thấy trong chính sách đã duyệt. Hành vi an toàn là **không xuất dữ liệu**, ghi cảnh báo và yêu cầu kiểm tra; không gán nhãn chung “analytics” để cho qua.
+**Policy registry error:** An API receives an export request for learner data, yet the `purpose_id` is unknown in approved policies. Safe behavior is **blocking export**, alerting, and requiring inspection — never falling back to a generic "analytics" label to let it pass.
 
-**Lỗi IAM:** Một request tới trang quản trị chứa dữ liệu cá nhân nhưng dịch vụ xác thực bị lỗi. Không được chuyển sang tài khoản admin dự phòng mặc định hoặc tin user_id do client tự khai. Có thể cung cấp trang thông báo và kênh khôi phục tài khoản riêng được bảo vệ.
+**IAM outage:** A request hits an admin page holding personal data while auth fails. Never fall back to a default admin session or trust client-supplied `user_id`. Serve a static notice page and protected account-recovery options instead.
 
-**Lỗi phân vùng tenant:** Hai khách hàng doanh nghiệp có bản ghi trùng ID số học. Khi xác minh dataset, điều kiện truy vấn phải ràng buộc **tenant và chủ thể có thẩm quyền**, không chỉ dùng một ID. Lỗi mapping không được làm rò thông tin của tổ chức khác.
+**Tenant partitioning failure:** Two corporate clients share sequential numeric learner IDs. Queries must bind both **tenant and authorized subject**, never just a raw ID. Mapping errors must never leak another organization's records.
 
-**Lỗi feature flag:** Khi tắt tính năng gợi ý bằng flag, phải bảo đảm **pipeline phía sau** cũng ngừng thu và tạo hồ sơ, không chỉ ẩn một widget trên UI.
+**Feature flag failure:** Disabling recommendations via flag must halt **backend pipelines** from collecting and profiling too, not merely hide a UI widget.
 
-| Điểm lỗi | Kiểm tra bắt buộc | Hành vi fallback |
+| Failure point | Mandatory check | Fallback behavior |
 | --- | --- | --- |
-| Purpose ID không rõ | Danh mục đã duyệt, operation, dataset, recipient, version | BLOCK/REVIEW đối với side effect |
-| Policy bị sửa nhưng chưa phê duyệt | Chữ ký/phiên bản, owner, hiệu lực | Không kích hoạt policy mới trái quy trình |
-| Token hết hạn | Xác thực server, tenant binding, scopes | Không trả dữ liệu, yêu cầu xác thực lại |
-| Metadata dataset thiếu | Dữ liệu thuộc loại nào, ai chịu trách nhiệm | Không dùng cho hoạt động phụ rủi ro cao trước review |
-| Đồng hồ hệ thống lệch | Thời điểm có thể xác minh, thứ tự event | Không dùng timestamp bất thường để phục hồi quyền cũ |
-| Phân quyền vendor không rõ | Bên nhận, hợp đồng, trường và hoạt động | Không export ngoài phạm vi đã xác minh |
+| Unknown Purpose ID | Approved catalog, operation, dataset, recipient, version | `BLOCK`/`REVIEW` on side effects |
+| Unapproved policy edit | Signature/version, owner, effective status | Never activate unreviewed policies prematurely |
+| Expired token | Server auth, tenant binding, scopes | Return no data; require re-authentication |
+| Missing dataset metadata | Data classification, accountable owner | Block high-risk secondary use prior to review |
+| Clock skew | Verifiable timestamp, event order | Never use anomalous timestamps to revive old permissions |
+| Unclear vendor scope | Recipients, contracts, fields, operations | Never export beyond verified bounds |
 
-## 11. Giảm thu thập ngay cả trong nhánh lỗi của form và API
+## 11. Minimizing Collection Even on Form and API Error Paths
 
-Một form đăng ký được duyệt chỉ lấy email và mã sự kiện. Khi lỗi validation, framework tự ghi toàn bộ body vào log hoặc hàng đợi lỗi, bao gồm các trường client tự thêm như số điện thoại, địa chỉ, token hoặc ghi chú tự do. Như vậy, **nhánh lỗi đã thu nhiều hơn nhánh thành công**.
+An approved registration form asks only for email and event ID. On validation failure, the framework logs the entire request body to logs or an error queue — capturing extra fields injected by the client like phone, address, tokens, or free-text notes. Thus, **the error path collected more data than the success path**.
 
-### Biện pháp cần thiết kế
+### Measures to Design
 
-1. **Allowlist đầu vào:** Backend chỉ chấp nhận những trường đã được duyệt cho mục đích cụ thể.
-2. **Kiểm tra trước ghi:** Không serialize cả request vào database, queue hoặc log trước khi validation/policy quyết định.
-3. **Thông báo lỗi tối thiểu:** Trả mã lỗi và hướng dẫn phù hợp, không phản chiếu giá trị PII trong response.
-4. **Structured logging:** Ghi operation ID, request correlation ID, status, loại lỗi, không mặc định ghi payload.
-5. **Safe telemetry:** Lọc tự động metadata mà SDK và middleware chèn khi gặp exception.
-6. **Giới hạn debug mode:** Không bật log toàn bộ dữ liệu người dùng rộng rãi khi production lỗi.
-7. **Kiểm thử payload lạ:** Gửi trường ngoài schema để xác nhận dữ liệu không bị giữ lại.
+1. **Input allowlists:** Backend accepts only fields approved for the specific purpose.
+2. **Validate before persisting:** Never serialize full requests to DBs, queues, or logs prior to validation/policy checks.
+3. **Minimal error responses:** Return error codes and safe guidance without echoing PII values back.
+4. **Structured logging:** Log operation ID, correlation ID, status, and error type; omit payloads by default.
+5. **Safe telemetry:** Scrub metadata auto-attached by SDKs and middleware on exceptions.
+6. **Limit debug mode:** Never leave broad user-data logging enabled in production errors.
+7. **Fuzz unexpected payloads:** Send out-of-schema fields to verify nothing persists.
 
-### Pseudocode kiểm tra đầu vào
+### Input Validation Pseudocode
 
 ~~~typescript
 type RegisterTicket = { email: string; eventId: string };
@@ -349,251 +349,251 @@ function validateInput(body: unknown): RegisterTicket {
       typeof input.eventId !== "string") {
     throw new Error("INVALID_FIELDS");
   }
-  // Cần bổ sung format, độ dài, authorization, rate-limit và policy ở production.
+  // Add format, length, authorization, rate-limit, and policy checks in production.
   return { email: input.email, eventId: input.eventId };
 }
 
 function logValidationFailure(errorCode: string, requestId: string) {
-  // Không ghi raw body, token hoặc dữ liệu người dùng vào log chung.
+  // Never write raw bodies, tokens, or user data to general logs.
   audit.info({ event: "INPUT_REJECTED", errorCode, requestId });
 }
 ~~~
 
-**Lưu ý:** Đây là ví dụ kiến trúc học tập, không phải thư viện hoàn chỉnh. Kiểm tra dữ liệu tối thiểu không thay thế căn cứ xử lý, phân quyền hoặc các yêu cầu bảo mật khác; nội dung log còn phụ thuộc bối cảnh và chính sách lưu được duyệt.
+**Note:** This is an educational architecture snippet, not a complete library. Minimal input checks do not replace legal basis, authorization, or other security controls; log contents also depend on context and approved retention policies.
 
-## 12. Khi các lần ghi dữ liệu không hoàn tất đồng thời
+## 12. When Writes Do Not Complete Simultaneously
 
-Ví dụ, backend ghi consent WITHDRAWN vào database rồi gọi trực tiếp hệ thống marketing. Database thành công nhưng cuộc gọi tới marketing timeout. Nếu API trả “Đã rút lại hoàn tất ở mọi nơi” sẽ không đúng; nếu rollback bản ghi WITHDRAWN để cố “đồng nhất” trạng thái, hệ thống có thể tiếp tục xử lý không còn được phép.
+Suppose the backend commits consent `WITHDRAWN` to the DB, then calls the marketing vendor directly. DB succeeds, yet the vendor call times out. Returning "Withdrawn everywhere" is untruthful; rolling back `WITHDRAWN` to "keep states consistent" lets forbidden processing continue.
 
-### 12.1. Phân biệt authoritative state với downstream propagation
+### 12.1. Separate Authoritative State from Downstream Propagation
 
-- **Nguồn có thẩm quyền** lưu quyết định mới.
-- **Outbox hoặc cơ chế chuyển sự kiện đáng tin** ghi sự kiện cần đồng bộ trong cùng transaction khi phù hợp.
-- **Worker** gửi thông điệp với idempotency key và version.
-- **Bên nhận** xác nhận theo trạng thái ACK/EXECUTED/VERIFIED.
-- **Reconciliation** đối chiếu lỗi, retry, cảnh báo và xử lý thủ công.
+- **Authoritative store** persists the new decision.
+- **Outbox or reliable event mechanism** records sync tasks in the same transaction where appropriate.
+- **Worker** dispatches messages with idempotency keys and versions.
+- **Recipients** confirm via `ACK`/`EXECUTED`/`VERIFIED` states.
+- **Reconciliation** tracks failures, retries, alerts, and manual remediation.
 
-Không có giao thức nào tự bảo đảm xóa ngay tại mọi vendor. Thiết kế phải xác định **điều gì đã được chặn ngay**, **điều gì cần được đồng bộ** và **phần nào chưa được xác minh**.
+No protocol guarantees instant deletion across all vendors. Designs must distinguish **what stopped immediately**, **what needs syncing**, and **what remains unverified**.
 
-### 12.2. Transactional outbox — ví dụ luồng
+### 12.2. Transactional Outbox — Flow Example
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Chủ thể
+    participant U as Subject
     participant API as Backend
     participant DB as DB + Outbox
     participant W as Sync Worker
     participant V as Vendor
-    U->>API: Rút lại đồng ý P-ADS
-    API->>DB: Transaction: ghi WITHDRAWN + outbox
-    DB-->>API: Commit thành công
-    API-->>U: Đã ghi nhận thay đổi; đồng bộ đang xử lý
-    W->>DB: Lấy event version mới
-    W->>V: Gửi instruction có scope và idempotency key
-    alt Vendor xử lý
+    U->>API: Withdraw consent P-ADS
+    API->>DB: Transaction: write WITHDRAWN + outbox
+    DB-->>API: Commit succeeds
+    API-->>U: Change recorded; sync in progress
+    W->>DB: Fetch latest event version
+    W->>V: Send scoped instruction with idempotency key
+    alt Vendor processes
       V-->>W: EXECUTED / evidence
-      W->>DB: Ghi outcome và verify status
+      W->>DB: Record outcome and verify status
     else Vendor timeout
-      W->>DB: Ghi PENDING + retry / escalation
+      W->>DB: Record PENDING + retry / escalation
     end
 ~~~
 
-### 12.3. Saga và bù trừ (compensation)
+### 12.3. Sagas and Compensation
 
-Với chuỗi nhiều dịch vụ, có thể dùng saga để điều phối các bước hoặc hành động bù trừ khi an toàn. Nhưng **không phải side effect nào cũng đảo ngược được**: email gửi nhầm không thể “thu hồi” theo nghĩa đảm bảo mọi người chưa đọc; file đã xuất ra ngoài không thể chắc chắn kéo lại; xóa dữ liệu có thể làm mất trạng thái cần bảo toàn.
+Across multi-service flows, sagas coordinate steps or safe compensations. However, **not every side effect is reversible**: misdelivered emails cannot be reliably recalled unread; exported files cannot be pulled back securely; deleting data can erase needed state.
 
-Do đó, **chặn trước khi gửi** quan trọng hơn hy vọng bù trừ sau. Compensation chỉ được dùng cho những thao tác có cách khắc phục hợp lệ và được đánh giá, không phải lý do để bỏ precondition checks.
+Therefore, **blocking before sending** matters far more than hoping to compensate later. Use compensation only for valid, assessed reversible steps — never as an excuse to skip precondition checks.
 
-## 13. Queue, retry, idempotency và thứ tự sự kiện
+## 13. Queues, Retries, Idempotency, and Event Ordering
 
-Hàng đợi làm hệ thống chịu lỗi tốt hơn, nhưng cũng có thể khiến dữ liệu được dùng **sau khi điều kiện đã thay đổi**.
+Queues improve fault tolerance, yet can execute actions **after conditions have changed**.
 
-### 13.1. Recheck trước side effect
+### 13.1. Recheck Before Side Effects
 
-Một event được enqueue lúc 09:00 khi người dùng đồng ý, nhưng đến 12:00 họ rút lại và worker chạy lúc 23:00. Consumer phải có cơ chế kiểm tra trạng thái có thẩm quyền **sát thời điểm gửi/tạo hồ sơ**; không chỉ dựa vào cờ đã chụp khi enqueue.
+An event enqueues at 09:00 while consent holds, the user withdraws at 12:00, and the worker runs at 23:00. Consumers must check authoritative state **close to delivery/creation time**, never relying solely on enqueue-time snapshots.
 
 ### 13.2. Idempotency
 
-Khi một message được gửi hai lần, hệ thống không được tạo hai bản sao dữ liệu ngoài phạm vi, gửi hai email không mong muốn hoặc đổi trạng thái quyền theo thứ tự sai. Dùng khóa idempotency theo thao tác, scope và phiên bản, cùng logic transaction phù hợp.
+Duplicate message delivery must never create out-of-scope copies, send duplicate unwanted emails, or scramble rights states. Use idempotency keys scoped by operation, scope, and version with proper transaction logic.
 
-### 13.3. Event version monotonic
+### 13.3. Monotonic Event Versions
 
-WITHDRAWN version 18 phải không bị ghi đè bởi GRANTED version 17 đến muộn. Thứ tự thời gian trên các máy không đủ tin cậy nếu đồng hồ sai; có thể cần version tăng dần tại nguồn có thẩm quyền và kiểm tra cạnh tranh.
+A `WITHDRAWN` version 18 must never be overwritten by a late-arriving `GRANTED` version 17. Wall-clock timestamps across machines are unreliable under clock skew; use monotonically increasing versions from the authoritative source with optimistic concurrency checks.
 
-### 13.4. Dead-letter queue cũng là nơi xử lý dữ liệu
+### 13.4. Dead-Letter Queues Also Process Data
 
-DLQ có thể chứa body, subject ID, email, token hoặc payload lỗi. Phải giới hạn dữ liệu, phân quyền, thời hạn, khả năng xem và replay; không dùng một queue lỗi chung không kiểm soát để giữ dữ liệu cá nhân vô thời hạn.
+DLQs can hold bodies, subject IDs, emails, tokens, or error payloads. Bound data, restrict access, set TTLs, and govern replays; never dump personal data into an uncontrolled error queue forever.
 
-### 13.5. Replay có điều kiện
+### 13.5. Conditional Replay
 
-Sau khi sửa lỗi, worker không được mặc định replay toàn bộ sự kiện quảng cáo đã tích lũy khi consent service down. Nếu chúng được tạo khi chưa đủ điều kiện, việc gửi bù có thể vi phạm phạm vi. Thao tác replay cần **xác minh policy và trạng thái hiện tại** theo loại công việc.
+After recovering from an outage, workers must never blindly replay ad events queued while the consent service was down. If created without verified conditions, backfilling violates scope. Replays must **revalidate current policy and state** per job type.
 
-### Checklist cho consumer
+### Consumer Checklist
 
-- Xác thực nguồn thông điệp và tenant.
-- Kiểm tra purpose, operation, data categories và recipient.
-- Đọc policy có phiên bản và những trạng thái quyền có liên quan.
-- Chặn message quá cũ, hết thời hạn nghiệp vụ hoặc bị thay thế.
-- Sử dụng idempotency, xử lý retry không ghi đè phiên bản mới.
-- Chỉ ghi metadata cần cho audit và theo dõi lỗi.
-- Tách outcome thực thi, xác nhận bên nhận và kiểm chứng cuối.
+- Verify message origin and tenant.
+- Check purpose, operation, data categories, and recipient.
+- Read versioned policy and relevant rights states.
+- Drop stale, expired, or superseded messages.
+- Enforce idempotency; retries must never overwrite newer versions.
+- Log only metadata needed for audit and error tracking.
+- Separate execution outcome, recipient confirmation, and final verification.
 
-## 14. Khi SDK hoặc công cụ phân tích không hoạt động đúng
+## 14. When SDKs or Analytics Tools Misbehave
 
-Một thư viện đo lường có thể tự khởi tạo cookie, gửi URL, IP, mã thiết bị hoặc phát sự kiện khi chưa được cấu hình xong. Một SDK lỗi có thể bật lại chế độ mặc định thu rộng sau khi bản phát hành thay đổi.
+A telemetry library may initialize cookies, capture URLs, IPs, device IDs, or emit events before configuration completes. A buggy SDK update can silently revert to broad default collection.
 
-**Privacy by Design ở đây bắt đầu từ việc lựa chọn công cụ**: nếu không thể kiểm soát trường, thời điểm và bên nhận để đáp ứng điều kiện xử lý, cân nhắc không dùng SDK đó hoặc thay giải pháp.
+**Privacy by Design starts with tool selection**: if fields, timing, and recipients cannot be controlled to meet processing conditions, consider dropping that SDK or switching solutions.
 
-| Sự cố SDK | Hành vi an toàn | Cách xác minh |
+| SDK failure | Safe behavior | Verification method |
 | --- | --- | --- |
-| Không tải được lựa chọn | Không khởi chạy tracking dựa trên lựa chọn chưa biết | Network test trên trang mới, chưa đồng ý |
-| SDK gửi thêm trường tự động | Tắt/chặn trường hoặc tích hợp; review phạm vi | So payload thực với field contract |
-| SDK khởi động trước UI | Kiểm soát script load và init | Ghi request sớm bằng dữ liệu thử |
-| SDK cập nhật version | Không mặc định giữ cấu hình và điều kiện cũ | Test hồi quy, kiểm tra changelog/cấu hình và recipient |
-| SDK không tắt được khi rút đồng ý | Ngừng tích hợp hoặc chặn cách thu/gửi phù hợp | Kiểm tra request sau withdrawal, reload và phiên |
-| SDK gửi lỗi chứa nội dung form | Tắt raw exception payload, redaction | Mô phỏng lỗi có dữ liệu thử chứa chuỗi canary |
+| Fails to load user choice | Do not initialize consent-dependent tracking | Network test on fresh page without consent |
+| SDK auto-sends extra fields | Disable/block fields or integration; review scope | Compare live payload against field contract |
+| SDK initializes before UI | Control script load and init timing | Capture early requests using synthetic data |
+| SDK version upgrade | Never assume old configs and conditions stay intact | Regression tests, changelog/config/recipient checks |
+| SDK cannot halt on withdrawal | Remove integration or gate collection/sending properly | Check requests post-withdrawal, reloads, and sessions |
+| SDK error payloads include form inputs | Turn off raw exception payloads; redact | Trigger errors with canary test strings |
 
-**Một gói dữ liệu được gửi sai không trở thành đúng chỉ vì bên nhận cam kết bảo mật.** Cần đánh giá mục đích và điều kiện chia sẻ trước, rồi mới xem biện pháp bảo vệ.
+**An improperly sent data packet does not become valid just because the recipient promises security.** Assess purpose and sharing conditions first, then safeguards.
 
-## 15. Khi tích hợp bên xử lý hoặc bên nhận bị lỗi
+## 15. When Processor or Recipient Integrations Fail
 
-Một API gửi dữ liệu cho processor có thể timeout sau khi bên nhận đã thực sự nhận request. Retry nguyên request khi không có idempotency có thể tạo dữ liệu trùng; thay người nhận bằng email cá nhân nhân viên vendor để “xử lý tay” có thể tạo luồng chia sẻ ngoài kiểm soát.
+An API call to a processor can time out after the recipient actually ingested the request. Retrying blindly without idempotency creates duplicates; emailing spreadsheets to a vendor employee's personal inbox to "handle manually" creates uncontrolled sharing.
 
-### Phân biệt các kết quả
+### Distinguishing Outcomes
 
-| Trạng thái | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| Status | What can be concluded? | What cannot yet be concluded? |
 | --- | --- | --- |
-| NOT_SENT | Ứng dụng chưa ghi nhận gửi qua kênh đã kiểm soát | Không chứng minh không có luồng khác |
-| SENT | Client đã phát request | Không chứng minh server đích đã nhận |
-| ACKNOWLEDGED | Vendor báo đã nhận | Không chứng minh đã thực thi hoặc xóa |
-| ACCEPTED | Vendor chấp nhận phạm vi tác vụ | Chưa chứng minh đã chạy xong |
-| EXECUTED | Vendor báo đã thực hiện | Chưa chắc mọi bản sao/subprocessor đã được xác minh |
-| PARTIAL / FAILED | Có lỗi hoặc phần chưa hoàn thành | Không thể báo toàn bộ yêu cầu hoàn tất |
-| VERIFIED | Đã đối chiếu kết quả theo tiêu chí phù hợp phạm vi | Không tự khẳng định phạm vi bên ngoài không thể quan sát đã được xóa |
+| `NOT_SENT` | App logged no transmission over controlled channel | Does not prove no alternate leak path exists |
+| `SENT` | Client transmitted request | Does not prove target server received it |
+| `ACKNOWLEDGED` | Vendor acknowledged receipt | Does not prove execution or deletion |
+| `ACCEPTED` | Vendor accepted task scope | Does not prove completion |
+| `EXECUTED` | Vendor reported execution | Copies/subprocessors may remain unverified |
+| `PARTIAL / FAILED` | Error or incomplete portion | Cannot report entire request complete |
+| `VERIFIED` | Reconciled against scoped criteria | Cannot claim unobservable external copies vanished |
 
-### Quy tắc cho chia sẻ dữ liệu
+### Rules for Data Sharing
 
-1. Chỉ gửi dữ liệu khi **bên nhận, điều kiện, tập trường, chủ thể và purpose** đã được xác minh.
-2. Ràng buộc tenant, xác thực bên nhận và thông điệp; không chuyển sang kênh tạm không được duyệt khi API lỗi.
-3. Dùng retry/idempotency khi hợp lệ, tránh replay dữ liệu đã hết mục đích.
-4. Ghi riêng trạng thái gửi–nhận–thực hiện–xác minh; cảnh báo nếu không có phản hồi.
-5. Biết processor có subprocessor nào và phạm vi dữ liệu đi tiếp; hợp đồng/kênh escalation phải phản ánh thực tế.
-6. Khi vendor lỗi kéo dài, cân nhắc **giảm hoặc ngừng hoạt động phụ** thay vì gửi dữ liệu tới một bên chưa thẩm định.
+1. Transmit data only once **recipient, conditions, field set, subject, and purpose** are verified.
+2. Enforce tenant binding, recipient auth, and message integrity; never fall back to unapproved ad-hoc channels on API errors.
+3. Use valid retries/idempotency; avoid replaying expired-purpose data.
+4. Track send–acknowledge–execute–verify separately; alert on silence.
+5. Know every processor's subprocessors and onward flows; reflect reality in contracts and escalation paths.
+6. During prolonged vendor outages, consider **degrading or pausing auxiliary features** rather than shipping data to an unvetted party.
 
-### Ví dụ ngắn
+### Brief Example
 
-Hệ thống gửi bản tin nhận timeout từ vendor. Không thể biết chắc bên nhận đã lưu danh sách hay chưa. Thay vì gửi bản sao qua email cá nhân hoặc báo “chưa gửi gì”, ghi trạng thái UNCONFIRMED; đối chiếu theo request ID, tránh gửi trùng và xử lý khi người dùng đã rút consent. Nếu không có bằng chứng đáng tin, không tự coi workflow đã thành công.
+A newsletter sender hits a vendor timeout. You cannot tell if the vendor saved the list. Rather than emailing a backup copy to personal addresses or logging "nothing sent," record `UNCONFIRMED`; reconcile by request ID, prevent duplicates, and handle consent withdrawals. Without reliable evidence, never mark the workflow successful.
 
-## 16. Khi dịch vụ tiếp nhận và xử lý quyền của chủ thể bị lỗi
+## 16. When Data Subject Rights Intake and Handling Services Fail
 
-Thiết kế “an toàn” không có nghĩa là chặn mọi giao dịch nếu dịch vụ quản lý yêu cầu quyền dữ liệu (DSAR) tạm ngừng. Một người cần có cách phù hợp để **gửi yêu cầu và được ghi nhận thời điểm tiếp nhận** theo quy trình hợp lệ, trong khi hệ thống vẫn xác minh danh tính và thẩm quyền trước các thao tác có tác động.
+"Safe design" does not mean blocking all operations if the DSAR system temporarily goes down. Individuals still need a suitable way to **submit requests and receive receipt timestamps** per valid workflows, while systems still verify identity and authority before impactful actions.
 
-### 16.1. Ba nhóm lỗi khác nhau
+### 16.1. Three Failure Categories
 
-**Lỗi tiếp nhận:** Form DSAR không ghi được case, không gửi được biên nhận, kênh hỗ trợ không hoạt động. Cần một kênh dự phòng có kiểm soát như ticket bảo mật hoặc cách tiếp nhận thủ công được công bố; không bắt người gửi tải lên dữ liệu định danh nhạy cảm tại một dịch vụ không được duyệt.
+**Intake failures:** DSAR form fails to create cases, receipts fail to send, support channels go down. Provide a controlled fallback such as a secured ticket channel or published manual intake; never force requesters to upload sensitive IDs to unvetted services.
 
-**Lỗi ra quyết định:** Không thể xác minh người yêu cầu, phân biệt quyền, điều kiện, ngoại lệ hoặc nghĩa vụ lưu. Không tự cấp quyền xem/xóa của cá nhân khác. Giữ trạng thái chờ xác minh, theo dõi deadline và chuyển đầu mối có thẩm quyền.
+**Decision failures:** Unable to verify requester identity, authority, rights scope, exceptions, or retention duties. Never expose or delete another person's data automatically. Hold in verification-pending state, monitor deadlines, and route to authorized owners.
 
-**Lỗi thực thi:** Case đã duyệt, nhưng kho dữ liệu hoặc vendor không phản hồi. Không biến lỗi thành quyết định từ chối quyền; tiếp tục điều phối retry, escalation và phản hồi đúng trạng thái theo yêu cầu pháp luật áp dụng.
+**Execution failures:** Case approved, yet a data store or vendor stops responding. Never turn an error into a rights denial; drive retries, escalations, and truthful status updates per applicable law.
 
-### 16.2. Trạng thái nên tách
+### 16.2. States to Separate
 
-| Trạng thái | Cần nói được điều gì? | Không được khẳng định |
+| Status | What it communicates | Must never claim |
 | --- | --- | --- |
-| RECEIVED | Hệ thống đã ghi nhận yêu cầu và thời điểm | Quyền đã được xác minh hoặc dữ liệu đã xóa |
-| VERIFYING | Đang xác minh danh tính, đại diện hoặc phạm vi | Yêu cầu không hợp lệ chỉ vì còn thiếu tài liệu |
-| UNDER_REVIEW | Đang đánh giá căn cứ, ngoại lệ hoặc quan hệ nhiều chủ thể | Tất cả đã được phê duyệt |
-| APPROVED_FOR_ACTION | Một phạm vi thao tác đã được duyệt | Mọi bên nhận đã thực hiện |
-| IN_PROGRESS | Tác vụ đang chạy hoặc gửi tới vendor | Kết quả đã hoàn tất |
-| PARTIAL / BLOCKED | Một phần thất bại, thiếu bằng chứng hoặc chờ điều kiện | Tất cả dữ liệu đã được xử lý |
-| VERIFIED | Đã đối chiếu kết quả của phạm vi được duyệt | Mọi bản sao không thể quan sát bên ngoài cũng đã biến mất |
-| CLOSED_WITH_EXPLANATION | Đã xử lý và phản hồi theo quyết định/ngoại lệ hợp lệ | Chỉ cần đổi trạng thái trong dashboard là đủ |
+| `RECEIVED` | System logged request and timestamp | Right verified or data deleted |
+| `VERIFYING` | Verifying identity, representation, or scope | Request invalid merely because docs pending |
+| `UNDER_REVIEW` | Assessing basis, exceptions, or multi-subject ties | Everything approved |
+| `APPROVED_FOR_ACTION` | Scoped actions approved | All recipients already acted |
+| `IN_PROGRESS` | Tasks running or dispatched to vendors | Outcomes finished |
+| `PARTIAL / BLOCKED` | Partial failure, missing evidence, or awaiting condition | All data handled |
+| `VERIFIED` | Scoped results reconciled | Unobservable external copies all gone |
+| `CLOSED_WITH_EXPLANATION` | Processed and answered per valid decision/exceptions | Flipping a dashboard status alone suffices |
 
-### 16.3. Khi deadline tiến gần
+### 16.3. When Deadlines Approach
 
-Case manager phải theo dõi mốc tiếp nhận, mốc phản hồi, mốc thực thi, vendor và quy tắc gia hạn **theo chế độ pháp lý thật**. Không tự “dừng đồng hồ” vì chuyển sang nhà cung cấp hay đổi trạng thái thành pending. Khi rủi ro trễ hạn xuất hiện, thông báo cho owner và Privacy/Legal sớm, thực hiện biện pháp và thông tin phù hợp với quy định.
+Case managers must track receipt, response, and execution milestones, vendors, and extension rules **under real legal regimes**. Never "stop the clock" just because a task moved to a vendor or sits `pending`. As deadline risk rises, alert owners and Privacy/Legal early, take remedial steps, and communicate per regulations.
 
-### 16.4. Thiết kế tiếp nhận không bỏ sót chủ thể
+### 16.4. Intake Design Must Not Miss Subjects
 
-Người nhận hàng không có tài khoản, người được ghi âm trong cuộc gọi hỗ trợ hoặc người được nhập thông tin bởi bên khác có thể vẫn có quyền liên quan. Khi auth service của người mua lỗi, không nên từ đó suy ra người không có tài khoản không thể gửi yêu cầu; cung cấp kênh xác minh thay thế tương xứng, đồng thời không làm lộ dữ liệu giao dịch của người mua.
+Non-account parcel recipients, callers recorded on support lines, or individuals entered by someone else may still hold rights. If buyer authentication goes down, never assume non-account holders cannot submit requests; offer proportionate alternative verification without exposing the buyer's transaction data.
 
-**Bất biến:** Lỗi hạ tầng có thể làm chậm thực thi theo tình huống thực tế, nhưng không được **âm thầm làm mất request, giả mạo phản hồi hoàn tất hoặc bỏ qua quy trình thực hiện quyền**.
+**Invariant:** Infrastructure errors may slow execution depending on real circumstances, yet must never **silently drop requests, fake completion replies, or bypass rights workflows**.
 
-## 17. Khi xóa dữ liệu, hết hạn lưu hoặc khôi phục backup thất bại
+## 17. When Deletion, Retention Expiry, or Backup Restores Fail
 
-### 17.1. Xóa một nơi không đồng nghĩa toàn bộ đã xóa
+### 17.1. Deleting in One Place Does Not Mean Everywhere
 
-Một lệnh xóa có thể hoàn thành ở database chính nhưng thất bại ở search index, data warehouse, cache hoặc vendor. Đừng đánh dấu COMPLETED vì một hàm delete trả thành công. Cần theo dõi **per-dataset/per-recipient status** và tiêu chí VERIFIED.
+A delete call may succeed on the primary DB while failing on search indexes, data warehouses, caches, or vendors. Never mark `COMPLETED` simply because one delete function returned success. Track **per-dataset/per-recipient status** and `VERIFIED` criteria.
 
-### 17.2. Retention job lỗi không được làm dữ liệu được giữ vô thời hạn
+### 17.2. Failing Retention Jobs Must Not Cause Indefinite Storage
 
-Nếu job xóa theo lịch thất bại, cần alert, retry có giới hạn, owner và biện pháp hạn chế truy cập/xử lý phù hợp khi chờ. Không để lỗi định kỳ âm thầm chuyển thời hạn lưu đã duyệt thành vô hạn. Thời hạn ví dụ trong thiết kế phải được thay bằng thời hạn đã xác minh theo mục đích, nghĩa vụ và pháp luật áp dụng.
+If scheduled cleanup fails, enforce alerts, bounded retries, accountable owners, and access/processing restrictions while waiting. Never let recurring job failures silently convert approved retention limits into forever. Replace illustrative timeframes in design with verified limits tied to purpose, obligations, and applicable law.
 
-### 17.3. Legal hold cần quyết định rõ phạm vi
+### 17.3. Legal Holds Need Clear Scope Decisions
 
-Khi có nghĩa vụ bảo toàn dữ liệu hoặc lệnh giữ hợp lệ, phải xác định chính xác **điều kiện, dữ liệu, thời gian, người phê duyệt và cách gỡ**. Nếu policy mâu thuẫn hoặc thiếu bằng chứng, tạm dừng thao tác không thể đảo ngược đối với **phần bị ảnh hưởng** và chuyển Legal/Privacy review. Không giữ mọi dataset vô thời hạn chỉ vì có một vụ việc.
+When preservation duties or valid hold orders arise, define exact **conditions, data, duration, approver, and release process**. If policies conflict or evidence is missing, pause irreversible actions on **only the affected subset** and escalate to Legal/Privacy. Never freeze every dataset indefinitely because of one dispute.
 
-### 17.4. Backup và nguy cơ dữ liệu tái sinh
+### 17.4. Backups and Data Resurrection Risk
 
-Khôi phục snapshot cũ có thể đưa dữ liệu đã xóa trở lại. Cơ chế phục hồi cần xét danh sách/ledger quyết định xóa hợp lệ ở dạng metadata tối thiểu, kiểm soát thứ tự restore và chỉ mở dịch vụ sau khi những biện pháp cần thiết đã được áp dụng và kiểm tra.
+Restoring old snapshots can bring deleted data back. Recovery procedures must consult a minimal metadata ledger of valid deletion decisions, enforce restore ordering, and reopen services only after required safeguards execute and pass checks.
 
-| Thành phần | Lỗi | Biện pháp an toàn |
+| Component | Failure | Safe mitigation |
 | --- | --- | --- |
-| Database chính | Xóa thất bại giữa transaction | Rollback hoặc xử lý trạng thái phần theo thiết kế; ghi lỗi tối thiểu |
-| Search index | Chỉ mục chưa cập nhật | Chặn hiển thị/thao tác theo dữ liệu cũ; reindex và kiểm chứng |
-| Analytics | Batch cũ tạo lại hồ sơ | Chặn producer/consumer không còn được phép, versioned decision |
-| Vendor | API xóa timeout | Giữ trạng thái chưa xác minh, đối chiếu và escalation |
-| Backup | Không xóa chọn lọc ngay | Chính sách lưu/giới hạn và restore guard phù hợp luật |
-| Retention engine | Scheduler ngừng chạy | Monitoring, backfill có kiểm tra điều kiện, không lưu mãi |
-| Legal hold | Hold không có ngày review | Owner, thời hạn và kiểm tra định kỳ; tránh giữ tràn phạm vi |
+| Primary DB | Delete fails mid-transaction | Rollback or handle partial state per design; log minimal error |
+| Search index | Index lags behind | Block displaying/acting on stale hits; reindex and verify |
+| Analytics | Old batch recreates profiles | Block unpermitted producers/consumers; versioned decisions |
+| Vendor | Delete API times out | Keep unverified status; reconcile and escalate |
+| Backups | No instant selective deletion | Retention/access policy and lawful restore guards |
+| Retention engine | Scheduler stops | Monitoring, conditioned backfills, never store forever |
+| Legal hold | Hold lacks review date | Owner, timeframe, periodic checks; avoid over-broad holds |
 
-**Lưu ý kỹ thuật:** Hủy khóa mã hóa có thể là biện pháp xóa bằng mật mã khi kiến trúc và quản lý khóa phù hợp, nhưng không chứng minh bản rõ, bản sao, khóa dự phòng hoặc đường khôi phục khác đã biến mất. Phải đánh giá hiệu quả và điều kiện pháp lý thực tế.
+**Technical note:** Destroying encryption keys (crypto-erasure) can serve as cryptographic deletion when key architecture and management fit, yet does not prove plaintext copies, backup keys, or alternate recovery paths are gone. Evaluate technical effectiveness and legal criteria in reality.
 
-## 18. Khi dữ liệu AI, điểm suy luận hoặc bản tổng hợp không thể cập nhật ngay
+## 18. When AI Data, Inferred Scores, or Aggregates Cannot Update Immediately
 
-Đôi khi dữ liệu cá nhân đã góp phần tạo điểm rủi ro, embedding, nhóm phân tích hoặc mô hình dự đoán. Khi nguồn dữ liệu phải được hạn chế hoặc xóa theo quyết định hợp lệ, việc chỉ xóa row gốc có thể chưa đủ.
+Personal data sometimes feeds risk scores, embeddings, analytics cohorts, or predictive models. When source data must be restricted or deleted under valid decisions, deleting only the source row may be insufficient.
 
-### Những câu hỏi cần được trả lời
+### Questions to Answer
 
-- Đầu ra còn liên quan đến cá nhân có thể nhận diện không?
-- Có thể định vị feature, vector, profile và bản sao theo lineage không?
-- Model được huấn luyện từ dữ liệu nào, tại phiên bản nào, có khả năng ghi nhớ/trích xuất thông tin liên quan tới cá nhân không?
-- Việc huấn luyện hoặc suy luận là một mục đích riêng đã được xem xét chưa?
-- Có thể tạm ngừng việc **phục vụ kết quả theo cá nhân** khi chưa xác minh quyền xử lý không?
-- Cần đánh giá tác động quyền riêng tư và biện pháp khắc phục nào theo quy định áp dụng?
+- Are outputs still linked to an identifiable individual?
+- Can features, vectors, profiles, and copies be located via lineage?
+- Which data and version trained the model, and can it memorize/extract personal details?
+- Were training and inference evaluated as separate purposes?
+- Can **per-individual output serving** be paused while processing rights remain unverified?
+- Which privacy impact assessments and mitigations apply under governing regulations?
 
-**Không tự kết luận** mọi trọng số AI đều là dữ liệu cá nhân, nhưng cũng không tự cho rằng tất cả dữ liệu đã đi vào model trở thành vô danh. Fail-safe trong giai đoạn đánh giá có thể là **dừng đầu ra hoặc tính năng liên quan đến mục đích đang bị tranh chấp**, trong khi giữ dịch vụ khác hợp lệ hoạt động.
+**Never automatically declare** all AI weights personal data, yet never assume data entering a model instantly turns anonymous. Safe failure during review may mean **halting personalized outputs or disputed features** while keeping independent valid services running.
 
-### Ví dụ
+### Example
 
-Một ứng dụng học có điểm dự đoán “có nguy cơ bỏ học”. Nếu trạng thái xử lý dữ liệu đầu vào không còn được xác minh, hệ thống có thể không hiển thị điểm hay gửi cảnh báo cá nhân hóa, mà hiển thị tiến độ học trực tiếp theo chức năng được phép. Data/Privacy review lineage, model version, phạm vi dữ liệu và khả năng xử lý các feature liên quan trước khi khởi động lại tính năng.
+A learning app computes a "dropout risk" score. If input processing status becomes unverifiable, the system can hide the risk score and skip personalized alerts, showing direct study progress under permitted functionality instead. Data/Privacy reviews lineage, model version, scope, and dependent features before resuming.
 
-## 19. Thông báo lỗi và minh bạch: không che giấu, không tiết lộ quá mức
+## 19. Error Messages and Transparency: Neither Hide Nor Over-Expose
 
-Một thông báo lỗi quyền riêng tư cần **đúng về trạng thái** nhưng không được vô tình tiết lộ thông tin của người khác, khóa nội bộ hoặc chi tiết hệ thống dễ bị lợi dụng.
+Privacy error messages must be **truthful about state** without leaking others' information, internal keys, or exploitable details.
 
-| Trường hợp | Thông điệp nên hướng tới | Tránh nói |
+| Scenario | Recommended messaging | Avoid saying |
 | --- | --- | --- |
-| Không tải được lựa chọn quảng cáo | “Hiện chưa thể xác minh lựa chọn; tính năng quảng cáo cá nhân hóa chưa được kích hoạt.” | “Chúng tôi tạm cho phép mọi quảng cáo để ứng dụng hoạt động.” |
-| Không gửi được yêu cầu xóa | “Chưa thể xác nhận yêu cầu đã được tiếp nhận. Vui lòng dùng kênh dự phòng…” nếu đó là tình trạng thật | “Đã xóa thành công” khi chưa ghi nhận request |
-| Đã tiếp nhận nhưng vendor chờ xử lý | “Yêu cầu đã được ghi nhận; một số hệ thống đang được xử lý.” | “Mọi bản sao đã xóa” chỉ vì vendor ACK |
-| Không xác minh được người yêu cầu | “Cần hoàn thành bước xác minh trước khi cung cấp dữ liệu.” | “Email này chắc chắn thuộc khách hàng X” nếu chưa đủ thẩm quyền |
-| API export bị từ chối | Thông báo chung về không đủ điều kiện/quyền, kênh hỗ trợ | Chi tiết record hoặc tên người dùng khác trong error response |
-| Hệ thống cá nhân hóa lỗi | Hiển thị phương án phù hợp không cá nhân hóa nếu có | Âm thầm thay bằng tracking từ SDK khác |
+| Failed to load ad choices | "Unable to verify choices right now; personalized ads remain off." | "Temporarily enabling all ads to keep the app running." |
+| Failed to submit erasure request | "Could not confirm request receipt. Please use fallback channel…" if true | "Deleted successfully" when request never persisted |
+| Received yet vendor pending | "Request logged; some systems are still processing." | "All copies deleted" just from vendor ACK |
+| Could not verify requester | "Verification must finish before providing data." | "This email definitely belongs to customer X" without authority |
+| Export API denied | Generic message on insufficient conditions/permissions, support link | Record details or another user's name in error response |
+| Personalization system down | Show non-personalized option if available | Quietly swapping in tracking from another SDK |
 
-### Minh bạch không phải công khai mọi debug detail
+### Transparency Does Not Mean Exposing All Debug Details
 
-Lý do kỹ thuật, stack trace, tên bảng, token và payload cần ở kênh vận hành đã phân quyền. Người dùng thường cần biết **điều gì đã hoặc chưa xảy ra, quyền bị ảnh hưởng ra sao, lựa chọn tiếp theo và kênh liên hệ**, hơn là chi tiết thực thi có thể làm lộ dữ liệu.
+Technical causes, stack traces, table names, tokens, and payloads belong in restricted operational channels. Users need to know **what happened or did not happen, how rights are affected, next options, and contact points**, rather than implementation details leaking data.
 
-### Không dùng lỗi để thao túng lựa chọn
+### Never Use Errors to Manipulate Choices
 
-Khi hệ thống không tải được consent, nút “Bật mọi dữ liệu để tiếp tục” không phải fallback tốt. Người dùng phải có lựa chọn phù hợp, không chịu áp lực vô lý cung cấp dữ liệu cho mục đích không liên quan. UX cần nhất quán giữa đường thành công và đường lỗi.
+When consent fails to load, an "Enable all data to continue" button is not a safe fallback. Users need fair options without undue pressure to surrender unrelated data. UX must stay consistent across success and error paths.
 
-## 20. Quan sát lỗi mà không xây một kho dữ liệu cá nhân mới
+## 20. Observing Errors Without Building a New Personal Data Store
 
-Trong sự cố sản xuất, đội kỹ thuật thường muốn “bật full debug”. Nhưng request/response, URL, header và exception có thể chứa email, số định danh, địa chỉ, token, lịch sử sức khỏe, dữ liệu của trẻ em hoặc trường người dùng tự nhập.
+During production incidents, engineers often want to "turn on full debug." Yet requests/responses, URLs, headers, and exceptions carry emails, national IDs, addresses, tokens, health histories, children's data, or user-entered text.
 
-### 20.1. Log tối thiểu
+### 20.1. Minimal Logging
 
 ~~~json
 {
@@ -611,36 +611,36 @@ Trong sự cố sản xuất, đội kỹ thuật thường muốn “bật full
 }
 ~~~
 
-Giá trị trong ví dụ là giả lập. Ngay cả subject_scope_ref, actor và thời điểm cũng có thể cho phép liên kết tới cá nhân trong một bối cảnh; cần phân quyền, retention, mục đích và kiểm soát truy cập audit tương ứng. Không ghi trực tiếp consent token, địa chỉ email, toàn bộ tiến độ học hoặc PII thô vào log chung.
+Values above are fictitious. Even `subject_scope_ref`, actor, and timestamps can link to individuals in context; enforce authorization, retention, purpose bounds, and audit access controls. Never write consent tokens, emails, full study progress, or raw PII into general logs.
 
-### 20.2. Phân biệt ba lớp bằng chứng
+### 20.2. Three Evidence Layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Decision evidence** | Hệ thống đã đánh giá cho phép/chặn thế nào? | DENY do trạng thái consent không xác minh được |
-| **Execution evidence** | Thao tác thực sự chạy tới đâu? | Worker không phát event hoặc API trả lỗi trước ghi |
-| **Reconciliation evidence** | Kết quả tại đích/bản sao đã được đối chiếu chưa? | Vendor xác nhận dữ liệu không còn ở scope đã duyệt |
+| **Decision evidence** | How did the system evaluate permit/block? | `DENY` due to unverifiable consent state |
+| **Execution evidence** | How far did the operation actually run? | Worker emitted no event or API errored prior to write |
+| **Reconciliation evidence** | Were results at targets/copies verified? | Vendor confirmed data removed from approved scope |
 
-Một event BLOCK **không đủ** chứng minh SDK phía client chưa gửi data. Một event EXECUTED **không đủ** chứng minh recipient đã xóa. Cần quan sát tại đúng điểm có side effect.
+One `BLOCK` event **does not prove** client SDKs didn't send data. One `EXECUTED` event **does not prove** recipients deleted copies. Observe right at side-effect boundaries.
 
-### 20.3. Chỉ số vận hành
+### 20.3. Operational Metrics
 
-| Chỉ số | Mục tiêu phát hiện | Chú ý |
+| Metric | What it detects | Caveat |
 | --- | --- | --- |
-| Số BLOCK/REVIEW theo purpose | Policy lỗi, scope không hợp lệ, mất consent service | Không “sửa” số liệu bằng cách fail-open |
-| Số request bị gửi trước consent | SDK init quá sớm | Kiểm tra request thực và thuộc tính tự thêm |
-| Thời gian lan truyền withdrawal | Consumer/vendor nhận bản mới chậm | Xem độ trễ và yêu cầu áp dụng |
-| Số sự kiện out-of-order bị từ chối | Versioning có hoạt động không | Không chỉ dựa vào timestamp trên máy |
-| Tỷ lệ DSAR có outcome VERIFIED | Thực thi quyền có bằng chứng | Không tự đổi PENDING thành VERIFIED |
-| Số bản ghi tái sinh sau restore/replay | Rủi ro khôi phục dữ liệu không còn được phép | Test định kỳ trên dữ liệu mô phỏng |
-| Số lần log chứa dữ liệu canary | Ghi PII ngoài nhu cầu khi lỗi | Không dùng PII thật làm canary |
-| Số luồng mới chưa có failure review | Mở rộng phạm vi không được xét lỗi | Gắn checklist với SDLC |
+| `BLOCK`/`REVIEW` counts by purpose | Broken policies, invalid scopes, consent outages | Never "fix" numbers by failing open |
+| Requests sent prior to consent | Premature SDK init | Inspect real requests and auto-added fields |
+| Withdrawal propagation latency | Slow consumer/vendor updates | Check delay against legal/operational bounds |
+| Out-of-order events rejected | Whether versioning works | Do not rely solely on host clocks |
+| % of DSARs reaching `VERIFIED` | Rights execution backed by evidence | Never auto-flip `PENDING` to `VERIFIED` |
+| Resurrected records post-restore/replay | Risk of reviving unauthorized data | Test periodically on synthetic fixtures |
+| Logs containing canary strings | Unwanted PII logged on error | Never use real PII as test canaries |
+| New flows missing failure review | Unassessed scope creep | Tie checklists into SDLC |
 
-**Lỗi thiếu log** không có nghĩa không xảy ra xử lý. Cần đo độ bao phủ instrumentation, đối chiếu job thực chạy, network traffic và hệ thống bên nhận, ghi rõ điểm mù.
+**Absence of error logs** does not mean no improper processing occurred. Measure instrumentation coverage, cross-check live jobs, network traffic, and recipients, and document blind spots explicitly.
 
-## 21. Pseudocode: một cổng quyết định theo mục đích
+## 21. Pseudocode: A Purpose-Based Decision Gate
 
-Giả mã dưới đây thể hiện nguyên tắc: **quyết định xử lý theo từng hoạt động**, trả trạng thái rõ ràng, không tự động cho phép khi thông tin không đáng tin. Những hoạt động phục vụ quyền hoặc nghĩa vụ hợp lệ khác có chính sách riêng thay vì nhánh bypass.
+The pseudocode below illustrates the principle: **per-operation decisions**, returning clear states, never auto-permitting when inputs are untrustworthy. Operations fulfilling valid rights or obligations use dedicated policies rather than bypass flags.
 
 ~~~typescript
 type Decision =
@@ -701,26 +701,26 @@ async function processIfAllowed(intent: ProcessIntent) {
     return { status: "NOT_PROCESSED", reason: result.kind };
   }
 
-  // Production cần version/transaction hoặc recheck trước side effect.
+  // Production needs version/transaction or recheck right before side effect.
   return executeScopedOperationWithVersionCheck(intent, result.policyVersion);
 }
 ~~~
 
-### Những gì giả mã chưa bảo đảm
+### What This Pseudocode Does Not Yet Cover
 
-Hàm chưa thể hiện xác thực caller, quyền theo tenant, cách tin cậy vào subjectRef, transaction và kiểm tra race đầy đủ, chống replay, kiểm tra field-level, tải SDK phía client, nhà cung cấp, xử lý lỗi database hoặc ngoại lệ pháp lý chuyên ngành. Nó **không** phải mã có thể dùng trực tiếp ở production.
+It omits caller authentication, tenant authorization, verifying trust in `subjectRef`, full transactions and race checks, replay defense, field-level enforcement, client SDK loading, vendor handling, DB errors, and sector-specific legal exceptions. It is **not** production-ready code.
 
-Đặc biệt, một tác vụ thực hiện **yêu cầu rút lại đồng ý** không được gọi lại chính policy xử lý marketing rồi bị chặn vì consent không còn. Hãy quản trị **mục đích và operation khác** cho tiếp nhận/thực hiện quyền, với điều kiện đã được Legal/Privacy phê duyệt.
+Specifically, a task handling a **consent withdrawal request** must never call the marketing-processing policy and get blocked because consent is gone. Govern **a distinct purpose and operation** for rights intake/execution under Legal/Privacy-approved conditions.
 
-## 22. Mẫu cấu hình failure policy và runbook
+## 22. Failure Policy and Runbook Config Template
 
-Mẫu YAML này dùng để thảo luận giữa Product, Privacy, Engineering, QA và Operations. Không tự coi các trạng thái “reviewed” ở ví dụ là sự phê duyệt pháp lý thật.
+This YAML template facilitates discussion across Product, Privacy, Engineering, QA, and Operations. Never treat sample `"reviewed"` values as real legal approvals.
 
 ~~~yaml
 feature_id: "course-personalization"
 business_owner: "Learning Product"
 purpose_id: "P-RECOMMEND"
-purpose: "Gợi ý nội dung dựa trên tiến độ học"
+purpose: "Suggest content based on study progress"
 legal_privacy_review:
   jurisdiction: "<framework_to_verify>"
   basis_or_condition: "CONSENT_FOR_TRAINING_EXAMPLE"
@@ -771,386 +771,386 @@ review_triggers:
   - "new_storage_or_backup_mode"
 ~~~
 
-### Cách sử dụng trong quy trình
+### How to Use in Workflow
 
-Product xác nhận chức năng chính và fallback; Privacy/Legal xác định hoạt động nào cần consent hay điều kiện khác; Engineering gắn enforcement; SRE chuẩn bị runbook; QA thử failure modes. Khi một bên không thể xác minh điều kiện, giữ trạng thái **pending review** và không triển khai side effect có nguy cơ cao trước khi đủ điều kiện.
+Product confirms primary functions and fallbacks; Privacy/Legal identifies which activities require consent or other conditions; Engineering wires enforcement; SRE prepares runbooks; QA tests failure modes. When a party cannot verify conditions, keep status **pending review** and do not deploy high-risk side effects beforehand.
 
-## 23. Tình huống A — Nền tảng học trực tuyến bị mất consent service
+## 23. Scenario A — E-Learning Platform Loses Consent Service
 
-### Bối cảnh
+### Context
 
-Nền tảng có hai hoạt động:
+The platform runs two activities:
 
-- **P-LEARN:** Hiển thị tiến độ cho học viên theo điều kiện xử lý riêng đã được xác minh.
-- **P-RECOMMEND:** Cá nhân hóa gợi ý từ tiến độ, dựa trên consent theo giả định của tình huống.
+- **P-LEARN:** Display learner progress under its own verified processing conditions.
+- **P-RECOMMEND:** Personalize suggestions from progress, hypothetically consent-based here.
 
-Lúc 10:00, dịch vụ consent timeout trong 20 phút. Một số phiên đã có trạng thái WITHDRAWN, số khác chưa từng đồng ý. Job gợi ý chạy định kỳ; UI có SDK cá nhân hóa và SDK được thiết kế để gửi sự kiện mặc định.
+At 10:00, the consent service times out for 20 minutes. Some sessions hold `WITHDRAWN`, while others never consented. A periodic recommendation job runs; the UI carries a personalization SDK designed to emit events by default.
 
-### 23.1. Thiết kế thiếu an toàn
+### 23.1. Unsafe Design
 
-Backend fallback sang GRANTED; SDK tải trước khi tra consent; job lấy cache từ ngày trước; khi phục hồi hệ thống gửi tất cả sự kiện đã buffer trong khoảng lỗi.
+Backend falls back to `GRANTED`; SDK loads before checking consent; job reads yesterday's cache; upon recovery, the system flushes every event buffered during the outage.
 
-Hậu quả tiềm ẩn: học viên bị lập hồ sơ dù chưa đủ điều kiện; dữ liệu được truyền cho mục đích và bên nhận ngoài lựa chọn; việc điều tra khó vì audit chỉ ghi success.
+Potential consequences: learners get profiled without meeting conditions; data flows to out-of-choice purposes and recipients; investigations stall because audits logged `success`.
 
-### 23.2. Thiết kế an toàn hơn
+### 23.2. Safer Design
 
-| Thành phần | Khi consent service bình thường | Khi consent service lỗi |
+| Component | When consent service is healthy | When consent service fails |
 | --- | --- | --- |
-| Course page | Hiển thị tiến độ P-LEARN theo cơ sở riêng | Vẫn phục vụ P-LEARN nếu điều kiện riêng đã được xác minh |
-| UI cá nhân hóa | Chỉ bật khi đủ điều kiện P-RECOMMEND | Hiển thị danh sách nội dung chung, không tự tính hồ sơ |
-| SDK | Khởi tạo sau kết luận hợp lệ | Không tải/chạy phần tracking thuộc P-RECOMMEND |
-| Backend recommender | Kiểm tra consent và scope | BLOCK/REVIEW; không xuất dữ liệu mới |
-| Job hàng đợi | Kiểm tra lại trước side effect | Không gửi bù event đã phát sinh khi chưa đủ điều kiện |
-| Audit | Ghi decision và outcome riêng | Ghi mã lỗi, scope và status tối thiểu; cảnh báo SRE/Privacy |
-| Phục hồi | Có source of truth và version | Đồng bộ lại trạng thái mới nhất, không ghi đè WITHDRAWN bằng GRANTED cũ |
+| Course page | Shows `P-LEARN` progress under separate basis | Keeps serving `P-LEARN` if its own conditions are verified |
+| Personalization UI | Enabled only when `P-RECOMMEND` conditions hold | Shows generic content list; computes no profiles |
+| SDK | Initializes after valid conclusion | Does not load/run `P-RECOMMEND` tracking |
+| Backend recommender | Checks consent and scope | `BLOCK`/`REVIEW`; exports no new data |
+| Queue jobs | Rechecks before side effects | Does not backfill events emitted without valid conditions |
+| Audit | Logs decisions and outcomes separately | Logs minimal error code, scope, status; alerts SRE/Privacy |
+| Recovery | Source of truth and versioning | Resyncs latest state; never overwrites `WITHDRAWN` with stale `GRANTED` |
 
-### 23.3. Điều phải chứng minh trong test
+### 23.3. What Tests Must Prove
 
-1. Trình duyệt chưa có consent phù hợp **không phát request tracking** khi trang được tải.
-2. Người đã WITHDRAWN không bị gán lại GRANTED sau khi cache phục hồi.
-3. Không có hồ sơ mới được tạo trong P-RECOMMEND khi trạng thái chưa xác minh.
-4. Chức năng xem bài học chung còn hoạt động nếu độc lập về điều kiện.
-5. Log và báo lỗi không chứa tiến độ học, email hoặc token thừa.
+1. Browsers lacking valid consent **emit zero tracking requests** on page load.
+2. Users with `WITHDRAWN` never flip back to `GRANTED` after cache recovery.
+3. No new profiles form under `P-RECOMMEND` while state is unverifiable.
+4. General lesson viewing continues operating if conditioned independently.
+5. Error logs and reports contain no study progress, emails, or excess tokens.
 
-### 23.4. Giới hạn kết luận
+### 23.4. Limits of Conclusions
 
-Không thể tuyên bố “không dữ liệu nào bị xử lý” chỉ vì job trả BLOCK: cần kiểm tra **SDK phía client, data flow, queue, export và nhà cung cấp**. Những xử lý đã diễn ra trong thời gian lỗi, nếu có, cần điều tra và khắc phục theo đánh giá rủi ro và nghĩa vụ áp dụng.
+Never declare "no data was processed" merely because the job returned `BLOCK`: inspect **client SDKs, data flows, queues, exports, and vendors**. Any processing that slipped through during the outage must be investigated and remediated per risk assessment and applicable obligations.
 
-## 24. Tình huống B — Sàn thương mại điện tử xử lý rút đồng ý và xóa dữ liệu
+## 24. Scenario B — E-Commerce Marketplace Handles Consent Withdrawal and Deletion
 
-### Bối cảnh
+### Context
 
-Khách Lan vừa rút đồng ý nhận ưu đãi và yêu cầu xóa hồ sơ quảng cáo. Doanh nghiệp có CRM, nền tảng email A, hệ thống analytics B, hàng đợi chiến dịch, chứng từ giao dịch và backup. Khi yêu cầu được gửi:
+Customer Lan withdraws promotional consent and requests deletion of her ad profile. The business operates a CRM, email platform A, analytics B, campaign queues, transaction records, and backups. Upon submission:
 
-- Consent store đã ghi WITHDRAWN.
-- API vendor A timeout, chưa biết đã nhận instruction chưa.
-- Vendor B trả HTTP 202, còn task chờ.
-- Worker chiến dịch vẫn có message được enqueue từ trước.
-- Một job backup đêm sẽ khôi phục snapshot vào môi trường thử nghiệm.
+- Consent store committed `WITHDRAWN`.
+- Vendor A's API timed out; unclear if instruction arrived.
+- Vendor B returned HTTP 202; task pending.
+- Campaign workers still hold previously enqueued messages.
+- A nightly backup job is about to restore a snapshot into staging.
 
-### 24.1. Phương án không an toàn
+### 24.1. Unsafe Approach
 
-Đổi màn hình “đã xóa tất cả”, bỏ qua vendor timeout, tiếp tục gửi email queued, restore dữ liệu vào môi trường thử nghiệm và để marketing job tạo lại hồ sơ.
+Show "deleted everywhere," ignore vendor timeout, keep sending queued emails, restore production snapshot into staging, and let marketing jobs recreate profiles.
 
-### 24.2. Phương án an toàn
+### 24.2. Safe Approach
 
-1. **Ghi trạng thái có thẩm quyền:** withdrawal và request được lưu với version/case ID, xác nhận chính xác điều đã nhận.
-2. **Chặn marketing ngay tại điểm gửi:** Consumer kiểm tra trạng thái trước side effect, không phụ thuộc vào thời điểm enqueue.
-3. **Chia dữ liệu theo mục đích:** Hồ sơ quảng cáo, đơn hàng, chứng từ và hoạt động bảo mật được đánh giá riêng; không xóa toàn bộ không xét căn cứ.
-4. **Theo dõi từng vendor:** A là UNCONFIRMED, B là ACCEPTED/PENDING; không đổi thành VERIFIED.
-5. **Retry có giới hạn:** Sử dụng instruction ID và version để tránh xử lý trùng hoặc nhầm tenant.
-6. **Giám sát dữ liệu dẫn xuất:** Chặn segment và job tái tạo profile không còn được phép.
-7. **Kiểm soát restore:** Môi trường thử nghiệm không được khôi phục dữ liệu cá nhân thật ngoài điều kiện phù hợp; nếu có bản restore được phép, áp dụng các quyết định cần thiết trước khi dùng.
-8. **Phản hồi trung thực:** Cho khách biết phần đã ghi nhận, phần đã xử lý, phần đang theo dõi và những hồ sơ có căn cứ tiếp tục lưu theo luật.
+1. **Persist authoritative state:** record withdrawal and request with version/case ID; confirm accurately what was received.
+2. **Block marketing at delivery time:** consumers check state right before side effects, regardless of enqueue time.
+3. **Partition data by purpose:** ad profile, orders, invoices, and security logs are assessed separately; avoid blanket deletion ignoring legal bases.
+4. **Track per vendor:** A is `UNCONFIRMED`, B is `ACCEPTED/PENDING`; never mark `VERIFIED`.
+5. **Bounded retries:** use instruction IDs and versions to prevent duplicate execution or wrong-tenant errors.
+6. **Guard derived data:** block segments and jobs from recreating unauthorized profiles.
+7. **Control restores:** test environments must not restore real personal data outside valid conditions; where permitted restores occur, reapply required decisions prior to use.
+8. **Communicate truthfully:** inform the customer what was recorded, what finished, what remains pending, and which records stay retained under law.
 
-### 24.3. Các trạng thái nên ghi
+### 24.3. States to Record
 
-| Đối tượng | Trạng thái | Bước kế tiếp |
+| Target | State | Next step |
 | --- | --- | --- |
-| Consent cho P-ADS | WITHDRAWN/version mới nhất | Chặn xử lý mới cho mục đích này |
-| CRM profile | DELETE_APPROVED hoặc REVIEW theo phạm vi | Xóa/hạn chế và verify |
-| Email A | UNCONFIRMED | Đối chiếu instruction ID, escalation |
-| Analytics B | ACCEPTED_NOT_VERIFIED | Theo dõi job, dữ liệu dẫn xuất và bằng chứng |
-| Marketing queue | MUST_RECHECK | Bỏ message không còn được phép |
-| Chứng từ giao dịch | LEGAL_REVIEW/RESTRICTED_RETENTION nếu hợp lệ | Xác minh nghĩa vụ, thời hạn và quyền |
-| Backup/test environment | RESTORE_GUARD_REQUIRED | Không tái tạo dữ liệu vượt phạm vi |
+| Consent for `P-ADS` | `WITHDRAWN` / latest version | Block new processing for this purpose |
+| CRM profile | `DELETE_APPROVED` or `REVIEW` per scope | Delete/restrict and verify |
+| Email A | `UNCONFIRMED` | Reconcile instruction ID, escalate |
+| Analytics B | `ACCEPTED_NOT_VERIFIED` | Monitor job, derived data, and evidence |
+| Marketing queue | `MUST_RECHECK` | Drop messages no longer permitted |
+| Transaction records | `LEGAL_REVIEW` / `RESTRICTED_RETENTION` if valid | Verify obligations, duration, and access |
+| Backup/test env | `RESTORE_GUARD_REQUIRED` | Prevent out-of-scope data recreation |
 
-### Bài học
+### Lesson Learned
 
-Một workflow an toàn không nhất thiết hoàn tất mọi thứ trong một transaction. Nó phải **giữ quyết định đúng, ngăn side effect sai, biết phần nào chưa được xác minh và khép vòng xử lý**.
+A safe workflow need not finish everything in one transaction. It must **hold authoritative decisions, prevent bad side effects, track unverified parts, and close the loop**.
 
-## 25. Tình huống C — Lỗi phân quyền và yêu cầu truy cập hồ sơ nhân viên
+## 25. Scenario C — Authorization Failure and Employee Profile Access
 
-Một hệ thống HR cho phép quản lý xem thông tin nhân viên thuộc bộ phận mình. Sau đợt triển khai, dịch vụ kiểm tra phạm vi bộ phận bị lỗi. Đội vận hành đề xuất tạm bỏ filter theo phòng ban để quản lý không bị gián đoạn công việc.
+An HR system lets managers view employees in their own department. After a deployment, the department-scoping service fails. Operations proposes temporarily dropping the department filter so managers stay unblocked.
 
-### Vấn đề
+### Problem
 
-Nếu bỏ filter, người quản lý có thể xem lương, nghỉ phép, thông tin liên hệ hoặc hồ sơ của nhân viên ở bộ phận khác. Đây là lỗi **phân quyền và quyền riêng tư** có hậu quả cao.
+Dropping the filter lets managers view salaries, leave balances, contact info, or profiles of staff in other departments. This is a high-impact **authorization and privacy failure**.
 
-### Cách xử lý có kiểm soát
+### Controlled Handling
 
-- Chặn truy cập dữ liệu nhạy cảm nếu không thể xác minh quyền và scope.
-- Có thể duy trì trang thông tin nội bộ chung không chứa dữ liệu cá nhân ngoài phạm vi.
-- Chỉ cho bộ phận được ủy quyền dùng đường xử lý khẩn đã phê duyệt nếu thật sự cần; ghi nhận thẩm quyền, phạm vi, thời gian và kiểm tra sau sự kiện.
-- Không tự gán quyền cao hơn hoặc lưu bản xuất dữ liệu HR “để dùng tạm”.
-- Kiểm tra server-side row-level/attribute-level authorization, tenant/department binding, dữ liệu cache và truy vấn trực tiếp.
+- Block sensitive data access when permissions and scope cannot be verified.
+- Keep generic internal pages free of out-of-scope personal data running.
+- Permit vetted emergency workflows solely for authorized teams if truly required; record authority, scope, duration, and audit post-event.
+- Never self-elevate permissions or save local HR data exports "temporarily."
+- Enforce server-side row-level/attribute-level authorization, tenant/department binding, cache isolation, and direct query guards.
 
-### Tiêu chí test
+### Test Criteria
 
-1. Khi policy service lỗi, manager A **không thể xem** dữ liệu manager B quản lý.
-2. API trực tiếp không thể bỏ filter bằng sửa parameter phía client.
-3. Log lỗi không ghi lương, hồ sơ y tế hoặc PII thô.
-4. Một kênh hỗ trợ khẩn có thẩm quyền (nếu được thiết kế) không làm mở quyền chung cho tất cả người dùng.
-5. Sau khi khôi phục, không còn token, cache hay quyền tạm được duy trì ngoài thời hạn được duyệt.
+1. When policy service fails, Manager A **cannot view** Manager B's staff data.
+2. Direct API calls cannot drop filters by altering client parameters.
+3. Error logs omit salaries, medical records, or raw PII.
+4. Any authorized emergency channel (if designed) never broadens permissions for general users.
+5. After recovery, no temporary tokens, caches, or elevated grants outlive approved windows.
 
-## 26. Kiểm thử lỗi có chủ đích: fault injection và chaos testing
+## 26. Intentional Failure Testing: Fault Injection and Chaos Testing
 
-Lỗi thường xuất hiện ở **ranh giới** giữa hệ thống, vì thế kiểm thử thành công nghiệp vụ chưa đủ. Cần thử các trạng thái lỗi, dùng dữ liệu giả và xác minh hành vi tại nơi dữ liệu thật có thể được ghi, truyền hoặc tiết lộ.
+Bugs thrive at **boundaries** between systems, so testing only business success is inadequate. Test failure modes using synthetic data, verifying behavior wherever real data could be written, sent, or exposed.
 
-### 26.1. Ma trận kiểm thử tối thiểu
+### 26.1. Minimum Test Matrix
 
-| Mã test | Lỗi tạo ra | Kết quả mong đợi |
+| Test ID | Injected fault | Expected outcome |
 | --- | --- | --- |
-| F-01 | Consent service timeout trước khi mở trang | Không tải/gửi SDK theo dõi dựa trên consent; chức năng độc lập không bị chặn nhầm |
-| F-02 | Consent UNKNOWN | Không xử lý cho mục đích cần consent |
-| F-03 | Người dùng DENIED nhưng client gửi consent=true | Backend không tin input client, chặn thao tác |
-| F-04 | WITHDRAWN version mới, GRANTED version cũ đến muộn | Không đảo ngược withdrawal |
-| F-05 | Job enqueue khi hợp lệ, chạy sau withdrawal | Consumer kiểm tra lại và không tạo side effect trái phạm vi |
-| F-06 | Policy purpose không tồn tại | BLOCK/REVIEW; không tự gán purpose tổng quát |
-| F-07 | IAM service timeout | Không rò dữ liệu ngoài quyền hoặc nhầm tenant |
-| F-08 | Request có trường ngoài schema | Không lưu trường dư vào DB, queue hoặc log |
-| F-09 | Exception có dữ liệu canary mô phỏng | Log và crash report không chứa giá trị canary bị cấm |
-| F-10 | Vendor export nhận 429/5xx | Không đổi người nhận sang endpoint không được duyệt; retry đúng scope |
-| F-11 | Vendor gửi HTTP 202 | Không đánh dấu VERIFIED khi mới được chấp nhận |
-| F-12 | Webhook vendor giả mạo | Callback bị từ chối; không ghi trạng thái hoàn tất |
-| F-13 | Gửi duplicate instruction xóa | Không xóa nhầm hoặc nhân đôi side effect |
-| F-14 | Xóa DB thành công, index thất bại | Case PARTIAL; kiểm tra hiển thị và retry |
-| F-15 | DSAR intake chính bị lỗi | Kênh dự phòng có kiểm soát ghi nhận request/mốc thời gian nếu triển khai |
-| F-16 | Vendor không phản hồi sắp tới deadline | Alert và escalation, không tự gia hạn hoặc đóng case |
-| F-17 | Retention worker ngừng chạy | Phát hiện job bỏ lỡ; backfill có kiểm tra ngoại lệ |
-| F-18 | Restore snapshot trước yêu cầu xóa | Không tái kích hoạt dữ liệu phải xóa trước khi áp dụng lại quyết định |
-| F-19 | DLQ replay dữ liệu cũ | Recheck policy, purpose, consent/version và TTL |
-| F-20 | Processor/subprocessor không xác nhận | Trạng thái mở và bằng chứng thiếu được hiển thị, không báo tất cả xong |
-| F-21 | Feature flag tắt UI nhưng worker vẫn chạy | Phát hiện sự kiện và chặn pipeline |
-| F-22 | Dữ liệu AI dẫn xuất còn ở feature store | Phát hiện lineage và chuyển review/xử lý phù hợp |
-| F-23 | User không có tài khoản gửi yêu cầu | Có đường tiếp nhận/xác minh tương xứng |
-| F-24 | Khôi phục sau sự cố làm bật lại config SDK mặc định | Regression test xác minh payload/recipient sau restart |
+| F-01 | Consent service times out before page open | Consent-dependent tracking SDK neither loads nor sends; independent features stay unblocked |
+| F-02 | Consent `UNKNOWN` | No processing for consent-dependent purpose |
+| F-03 | User `DENIED` yet client sends `consent=true` | Backend distrusts client input; blocks operation |
+| F-04 | Newer `WITHDRAWN` version, late `GRANTED` version | Does not reverse withdrawal |
+| F-05 | Job enqueued valid, runs post-withdrawal | Consumer rechecks and skips out-of-scope side effect |
+| F-06 | Policy purpose missing | `BLOCK`/`REVIEW`; never falls back to generic purpose |
+| F-07 | IAM service timeout | No unauthorized or cross-tenant leakage |
+| F-08 | Request carries extra schema fields | Excess fields never stored in DB, queues, or logs |
+| F-09 | Exception carries synthetic canary data | Logs and crash reports contain no forbidden canary strings |
+| F-10 | Vendor export hits 429/5xx | Never diverts to unapproved endpoint; retries strictly in scope |
+| F-11 | Vendor returns HTTP 202 | Not marked `VERIFIED` on mere acceptance |
+| F-12 | Spoofed vendor webhook | Callback rejected; completion not recorded |
+| F-13 | Duplicate deletion instruction | No mistaken deletion or doubled side effects |
+| F-14 | DB delete succeeds, index fails | Case `PARTIAL`; visibility and retries verified |
+| F-15 | Primary DSAR intake fails | Controlled fallback intake logs request/timestamps if implemented |
+| F-16 | Vendor silent near deadline | Alerts and escalates; never auto-extends or closes case |
+| F-17 | Retention worker stops | Missed jobs detected; backfill validates exceptions |
+| F-18 | Restore snapshot predating erasure | Never reactivates erased data before reapplying decisions |
+| F-19 | DLQ replays stale items | Rechecks policy, purpose, consent/version, and TTL |
+| F-20 | Processor/subprocessor unconfirmed | Open state and missing evidence shown; never claims all done |
+| F-21 | Feature flag off in UI yet worker runs | Events detected and pipeline blocked |
+| F-22 | Derived AI data lingers in feature store | Lineage spotted and routed for appropriate review/handling |
+| F-23 | Non-account user submits request | Proportionate intake/verification path works |
+| F-24 | Post-incident restart resets SDK defaults | Regression test checks payloads/recipients after restart |
 
-### 26.2. Cách quan sát kết quả
+### 26.2. How to Observe Outcomes
 
-Kiểm tra Network, API gateway, database, queue, audit, pipeline, data warehouse và những đích chia sẻ được phép quan sát. Đối với việc chứng minh “không xử lý”, không chỉ dựa vào **thiếu một event**; cần test tại những điểm side effect có thể xảy ra, xem dữ liệu phát sinh thực tế và ghi giới hạn kiểm tra.
+Inspect network traffic, API gateways, databases, queues, audits, pipelines, data warehouses, and observable sharing endpoints. Proving "did not process" cannot rely solely on **a missing log event**; test directly at side-effect sinks, inspect created artifacts, and state test boundaries.
 
-### 26.3. Fault injection phải an toàn
+### 26.3. Fault Injection Must Be Safe
 
-Không cố tình làm rò dữ liệu hoặc phá workflow quyền thật trong production chỉ để test. Dùng sandbox/canary giả lập, phân quyền và cửa sổ thử nghiệm phù hợp; những hệ thống có dữ liệu nhạy cảm hoặc yêu cầu có deadline cần kiểm soát rủi ro riêng. Test chaos được phép phải có rollback và owner, không tự mở rộng phạm vi truy cập.
+Never leak real data or break live rights workflows in production to test. Use controlled sandboxes/canaries, isolated permissions, and test windows; systems holding sensitive data or strict deadlines require dedicated risk controls. Approved chaos tests need rollbacks and owners without widening access scope.
 
-### 26.4. Tiêu chí pass
+### 26.4. Passing Criteria
 
-Một test được coi PASS khi có bằng chứng rằng:
+A test passes when evidence demonstrates:
 
-1. Bất biến phù hợp **không bị phá** ở điểm xử lý thực tế.
-2. Phần chức năng hợp lệ vẫn hoạt động hoặc được thông báo là tạm dừng đúng cách.
-3. Lỗi được phát hiện bằng dữ liệu quan sát đủ tin cậy.
-4. Retry/recovery không tạo xử lý ngoài phạm vi hay khôi phục trạng thái cũ.
-5. Người phụ trách biết điểm mở, deadline và cách đóng sau xác minh.
+1. Relevant invariants **remained unbroken** at actual processing points.
+2. Permitted independent functions continued running or truthfully communicated pauses.
+3. Faults were caught via sufficiently reliable telemetry.
+4. Retries/recovery caused no out-of-scope processing or stale state resurrection.
+5. Owners know open items, deadlines, and verification-based closure steps.
 
-## 27. Quy trình vận hành khi lỗi quyền riêng tư xảy ra
+## 27. Operational Runbook When a Privacy Failure Occurs
 
-### 27.1. Nhận diện và phân loại
+### 27.1. Detection and Triage
 
-Phân biệt lỗi dịch vụ thông thường với nghi vấn sử dụng dữ liệu sai mục đích, tiết lộ trái quyền, mất dữ liệu hoặc không đáp ứng quyền. Một số sự cố kỹ thuật **không** có tác động quyền riêng tư; ngược lại có sai lệch quyền riêng tư dù mọi API trả 200.
+Separate routine technical outages from suspected out-of-purpose use, unauthorized disclosure, data loss, or unfulfilled rights. Some outages have **zero** privacy impact; conversely, privacy breaches can occur even while every API returns `200`.
 
-### 27.2. Hạn chế tác động
+### 27.2. Containment
 
-Chặn luồng tracking/export/job phụ có nghi vấn; thu hẹp quyền; ngắt hoặc đổi cấu hình tích hợp theo phương án đã review. **Không xóa bằng chứng quan trọng hoặc dữ liệu thuộc nghĩa vụ giữ hợp lệ một cách tùy tiện**. Với hoạt động thiết yếu, kích hoạt mode dự phòng được thiết kế trước.
+Halt suspect tracking, exports, or secondary jobs; narrow permissions; disable or reconfigure integrations per reviewed plans. **Never recklessly destroy critical evidence or records under valid retention obligations.** For essential operations, switch to pre-designed fallback modes.
 
-### 27.3. Giữ bằng chứng tối thiểu
+### 27.3. Preserve Minimal Evidence
 
-Ghi thời điểm, phiên bản cấu hình, job ID, event ID, phạm vi dữ liệu/bên nhận và những kết quả đã kiểm chứng. Tránh nhân bản full payload hoặc gửi dữ liệu thật qua kênh chat không được phê duyệt. Nếu cần điều tra sâu, dùng quyền và quy trình truy cập được kiểm soát.
+Record timestamps, config versions, job IDs, event IDs, data/recipient scope, and verified checks. Avoid copying full payloads or pasting real data into unapproved chat channels. When deep investigation is needed, use authorized access workflows.
 
-### 27.4. Đánh giá rủi ro và nghĩa vụ
+### 27.4. Risk and Obligation Assessment
 
-Security/Privacy/Legal xem nhóm chủ thể, dữ liệu, phạm vi, hậu quả, khả năng nhận diện, bên nhận, điều kiện xử lý và nghĩa vụ báo cáo/thông báo theo luật áp dụng. Không coi mọi cảnh báo thành sự cố phải thông báo; cũng không bỏ qua chỉ vì chưa phát hiện hacker.
+Security/Privacy/Legal evaluate affected subjects, data categories, scope, consequences, identifiability, recipients, processing conditions, and statutory notification duties. Never treat every alert as a notifiable breach; equally, never ignore incidents just because no external hacker was found.
 
-### 27.5. Khắc phục và xác minh
+### 27.5. Remediation and Verification
 
-Sửa policy/SDK/job, kiểm tra dữ liệu đã phát sinh và các bên nhận, xử lý bản sao, phục hồi đúng trạng thái, chạy regression và ghi kết quả. Khi có thay đổi phạm vi, cập nhật thông báo/quyền và tài liệu tương ứng sau đánh giá.
+Fix policies/SDKs/jobs, reconcile generated data and recipients, handle copies, restore accurate state, run regression tests, and document outcomes. If scope changed, update notices/rights and docs after assessment.
 
-### 27.6. Học từ sự cố
+### 27.6. Post-Incident Learning
 
-Thêm failure test và monitoring vào pipeline, cập nhật FMEA, runbook, checklist vendor, trách nhiệm owner. Đừng chỉ restart service nếu lỗ hổng nằm ở nhánh cho phép mặc định hay xóa thất bại không được phát hiện.
+Add failure tests and monitors to pipelines; update FMEA, runbooks, vendor checklists, and owner duties. Never just restart a service if the flaw sits in a fail-open branch or unmonitored deletion failures.
 
-## 28. Trách nhiệm giữa các nhóm
+## 28. Cross-Team Responsibilities
 
-| Vai trò | Khi thiết kế | Khi xảy ra lỗi |
+| Role | During design | During failure |
 | --- | --- | --- |
-| **Product/Business** | Xác định kết quả chính, mục đích phụ, fallback chấp nhận được, UX | Quyết định ưu tiên tính năng và thông điệp người dùng trong phạm vi phê duyệt |
-| **Legal/Privacy** | Xác minh điều kiện, quyền, ngoại lệ, thời hạn, PIA/DPIA khi cần | Đánh giá ảnh hưởng tới chủ thể, căn cứ, nghĩa vụ phản hồi và khắc phục |
-| **Security** | Threat model, phân quyền, tenant isolation, log an toàn, thiết kế incident | Điều tra truy cập/tiết lộ, giới hạn tác động và kiểm chứng an ninh |
-| **Backend/Platform** | Policy enforcement, API contract, version, transaction, outbox | Chặn side effect, sửa race, replay/reconcile, xác minh kỹ thuật |
-| **Frontend/UX** | Chặn SDK phụ trước điều kiện, lựa chọn rõ, trạng thái lỗi trung thực | Kiểm tra request browser và tránh nhắc người dùng cung cấp dữ liệu thừa |
-| **Data/Analytics/ML** | Dataset/lineage, schema, purpose gating cho job và model | Dừng tác vụ ngoài phạm vi, kiểm tra dữ liệu dẫn xuất, output và bản sao |
-| **SRE/Operations** | Monitoring, DR/restore, retry, runbook, circuit breaker | Khôi phục đúng chính sách, theo dõi deadline và lỗi hệ thống |
-| **Vendor Management** | DPA, API xử lý quyền, SLA, subprocessor và kênh escalation | Đối chiếu vendor, lấy bằng chứng, xử lý điểm mở |
-| **QA** | Negative tests, failure injection, concurrency, recovery cases | Kiểm thử sửa lỗi, chống regression và xác nhận tiêu chí pass |
-| **Support/DSAR Operations** | Kênh quyền, xác minh, deadline, mẫu phản hồi | Không để mất yêu cầu, giao tiếp đúng trạng thái và escalation |
+| **Product/Business** | Define core outcomes, secondary purposes, acceptable fallbacks, UX | Prioritize feature actions and user messaging within approved scope |
+| **Legal/Privacy** | Verify conditions, rights, exceptions, retention, PIA/DPIA when needed | Assess subject impact, bases, response duties, and remediation |
+| **Security** | Threat models, authorization, tenant isolation, safe logs, incident design | Investigate access/exposure, contain blast radius, verify security |
+| **Backend/Platform** | Policy enforcement, API contracts, versions, transactions, outbox | Block side effects, fix races, replay/reconcile, verify technically |
+| **Frontend/UX** | Block optional SDKs pre-condition, clear choices, truthful error states | Audit browser requests; avoid prompting users for excess data |
+| **Data/Analytics/ML** | Datasets/lineage, schemas, purpose gating for jobs and models | Halt out-of-scope tasks; inspect derived data, outputs, and copies |
+| **SRE/Operations** | Monitoring, DR/restores, retries, runbooks, circuit breakers | Recover per policy, track deadlines and system errors |
+| **Vendor Management** | DPAs, rights APIs, SLAs, subprocessors, escalation channels | Reconcile vendors, gather evidence, close open gaps |
+| **QA** | Negative tests, fault injection, concurrency, recovery cases | Verify fixes, block regressions, confirm pass criteria |
+| **Support/DSAR Ops** | Rights channels, verification, deadlines, response templates | Never lose requests; communicate truthful states and escalate |
 
-### Nguyên tắc ra quyết định
+### Decision Rule
 
-Nếu Product muốn “bật tracking tạm khi consent API lỗi” vì chỉ số bị giảm, Engineering không nên tự phê duyệt. Nhóm phải xem mục đích, điều kiện pháp lý, tác động, khả năng giảm chức năng, rủi ro và giải pháp. Một cơ chế đã được thiết kế và phê duyệt trước khi lỗi xảy ra sẽ ít rủi ro hơn quyết định tức thời khi đang chịu áp lực.
+If Product asks to "temporarily enable tracking while the consent API is down" because metrics dropped, Engineering must never self-approve. Evaluate purpose, legal conditions, impact, graceful degradation, risks, and fixes together. Pre-designed, pre-approved mechanisms carry far less risk than ad-hoc pressure decisions.
 
-## 29. Sai lầm phổ biến và cách tránh
+## 29. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Fail-open mọi request khi dependency timeout | Cho xử lý/tiết lộ ngoài điều kiện | BLOCK/REVIEW cho side effect cần kiểm tra, fallback theo purpose |
-| Fail-closed toàn ứng dụng dù chỉ SDK quảng cáo lỗi | Làm gián đoạn hoạt động hợp lệ và quyền chủ thể | Graceful degradation theo chức năng, không theo trạng thái toàn cục |
-| Cho consent cũ sống mãi trong cache | Tiếp tục processing sau withdrawal | Monotonic version, invalidation, recheck sát side effect |
-| Coi client consent=true là căn cứ | Dễ giả mạo và vượt scope | Authoritative server-side state, kiểm chứng phạm vi |
-| Chặn ở frontend, backend vẫn gửi dữ liệu | Theo dõi diễn ra dù UI tắt | Enforce cả điểm khởi tạo SDK và nơi xử lý server |
-| Ghi raw payload khi lỗi | Tạo kho PII và token thừa | Structured minimal logging, redaction và test canary |
-| Khi lỗi vendor chuyển sang email cá nhân | Lộ dữ liệu ngoài kênh được duyệt | Kênh dự phòng có bảo vệ và thẩm quyền |
-| Retry mọi event sau sự cố | Replay dữ liệu đã hết mục đích/đồng ý | Re-evaluate condition, TTL, version, idempotency |
-| HTTP 200 nghĩa là đã xóa | Bản sao và job có thể chưa xử lý | ACK/EXECUTED/VERIFIED riêng, reconciliation |
-| Retention job ngừng nhưng không cảnh báo | Giữ dữ liệu quá hạn | Monitoring, backfill có kiểm soát, owner |
-| Restore database mà không restore privacy state | Dữ liệu đã xóa/withdrawn bị tái sinh | Restore guard, ledger và version checks |
-| Dùng legal hold chung để tránh xóa | Giữ dữ liệu vô thời hạn ngoài phạm vi | Review bằng nguồn luật, dataset, thời hạn và owner |
-| Không test wrong-tenant/wrong-subject | Lộ hoặc xóa nhầm dữ liệu | Authz server-side, field/tenant binding, negative tests |
-| Dashboard luôn hiện màu xanh nếu thiếu event | Che khuất hệ thống không quan sát được | Ghi UNKNOWN/MISSING_EVIDENCE và coverage |
-| Phản hồi “đã hoàn tất” khi mới enqueue | Thông tin sai về quyền và trạng thái | Bằng chứng per-system, trả lời đúng thực tế |
-| Chỉ sửa mã, bỏ cập nhật runbook và vendor | Lỗi tái diễn ở luồng phụ | Thay đổi tài liệu, hợp đồng, test và monitoring |
+| Fail-open all requests on dependency timeout | Enables unconditioned processing/disclosure | `BLOCK`/`REVIEW` gated side effects; purpose-specific fallbacks |
+| Fail-closed entire app for an ad SDK glitch | Breaks valid activities and subject rights | Graceful degradation per feature, not global shutdown |
+| Let old consent live forever in cache | Processing continues after withdrawal | Monotonic versions, invalidation, pre-side-effect rechecks |
+| Treat client `consent=true` as proof | Easy spoofing and scope bypass | Authoritative server-side state, scope validation |
+| Block in frontend while backend keeps sending | Tracking persists despite UI off | Enforce at both SDK init and server processing |
+| Log raw payloads on error | Builds excess PII and token stores | Structured minimal logs, redaction, canary tests |
+| Divert to personal email on vendor error | Leaks data outside approved channels | Protected, authorized fallback channels |
+| Replay all events post-outage | Re-runs expired-purpose/consent data | Re-evaluate conditions, TTLs, versions, idempotency |
+| Treat HTTP 200 as deleted | Copies and jobs may remain unfinished | Separate `ACK`/`EXECUTED`/`VERIFIED`, reconcile |
+| Retention job stops silently | Over-retains data past limits | Monitoring, controlled backfills, accountable owners |
+| Restore DB without restoring privacy state | Resurrects erased/withdrawn data | Restore guards, ledgers, version checks |
+| Use blanket legal hold to skip deletion | Holds data forever out of scope | Review legal grounds, datasets, durations, owners |
+| Skip wrong-tenant/wrong-subject tests | Exposes or deletes wrong records | Server authz, field/tenant binding, negative tests |
+| Dashboard stays green when events drop | Hides blind spots | Emit `UNKNOWN`/`MISSING_EVIDENCE` and track coverage |
+| Reply "completed" when only queued | Misrepresents rights and state | Per-system evidence; report exact truth |
+| Patch code without updating runbooks/vendors | Bugs recur in auxiliary flows | Update docs, contracts, tests, and monitors |
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài tập A — Ứng dụng đọc báo mất trạng thái đồng ý
+### Exercise A — News App Loses Consent State
 
-Ứng dụng hỏi người đọc có muốn xem quảng cáo cá nhân hóa không. Khi consent service down, website vẫn cần hiển thị tin tức công khai. SDK quảng cáo mặc định tự gửi ID thiết bị trước khi hiện banner.
+A news app asks readers if they want personalized ads. When the consent service goes down, the site must still serve public news. The ad SDK defaults to sending device IDs before showing the banner.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tách chức năng đọc tin và quảng cáo cá nhân hóa theo mục đích.
-2. Chọn fallback cho từng chức năng khi consent UNKNOWN.
-3. Vẽ thứ tự tải script, kiểm tra condition, cho phép/chặn event.
-4. Viết ít nhất năm test, gồm browser Network và server-side.
-5. Giải thích vì sao không được buffer thông tin cá nhân trước khi có điều kiện rồi gửi bù.
+1. Separate news reading from personalized ads by purpose.
+2. Pick fallbacks for each function when consent is `UNKNOWN`.
+3. Diagram script loading, condition checks, and event allow/block order.
+4. Write at least five tests covering browser Network and server-side.
+5. Explain why buffering personal info pre-condition to send later is prohibited.
 
-**Gợi ý:** Phần đọc nội dung có thể tiếp tục theo điều kiện riêng đã xác minh; quảng cáo cá nhân hóa dựa trên consent phải chặn tracking khi chưa đủ điều kiện. Kiểm tra các thuộc tính tự động SDK tạo ra.
+**Hint:** Content reading can proceed under its own verified basis; consent-based personalized ads must block tracking before conditions hold. Inspect SDK auto-generated properties.
 
-### Bài tập B — Rút đồng ý lúc job đang chờ
+### Exercise B — Withdrawal While Job Sits Queued
 
-Người dùng rút consent quảng cáo lúc 12:00. Job phân nhóm tạo lúc 09:00 sẽ chạy lúc 23:00. Cache vùng A có WITHDRAWN version 12; vùng B còn GRANTED version 11.
+A user withdraws ad consent at 12:00. A segmentation job queued at 09:00 runs at 23:00. Region A cache holds `WITHDRAWN` v12; Region B holds `GRANTED` v11.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Thiết kế source of truth và giao thức version.
-2. Chỉ ra thời điểm consumer phải kiểm tra lại.
-3. Chọn hành vi khi consent store timeout.
-4. Đề xuất cách tránh job cũ tạo lại profile sau khi đã xóa.
-5. Viết test out-of-order, duplicate và recovery.
+1. Design source of truth and versioning protocol.
+2. Identify when consumers must recheck.
+3. Pick behavior when the consent store times out.
+4. Propose how to keep old jobs from recreating deleted profiles.
+5. Write tests for out-of-order, duplicate, and recovery cases.
 
-**Gợi ý:** Không dùng cache cũ làm căn cứ cho tác vụ mới; version mới không bị ghi đè; chặn side effect khi điều kiện chưa được xác minh, không chặn hoạt động có cơ sở độc lập.
+**Hint:** Never rely on stale caches for new tasks; newer versions cannot be overwritten; block side effects when conditions fail verification without disrupting independent-basis operations.
 
-### Bài tập C — Nhà cung cấp email trả ACK nhưng không xóa
+### Exercise C — Email Vendor Returns ACK Without Deleting
 
-Một công ty gửi chỉ dẫn xóa contact đến processor email. API trả HTTP 202, nhưng service thực thi báo lỗi ở một subprocessor. Đồng thời, team Support đã báo người dùng “dữ liệu của bạn đã được xóa hoàn toàn”.
+A company sends a contact-deletion instruction to its email processor. The API returns HTTP 202, yet execution fails at a subprocessor. Meanwhile, Support tells the user "your data is completely deleted."
 
-**Yêu cầu:** Thiết kế trạng thái per-vendor, cách sửa thông tin đã gửi sai, owner escalation, bằng chứng cần lấy và tiêu chí đóng case. Nêu biện pháp ngăn sự cố tương tự.
+**Tasks:** Design per-vendor states, correcting the false statement, owner escalation, required evidence, and case-closure criteria. List preventive controls.
 
-**Gợi ý:** ACK không phải VERIFIED. Ghi PARTIAL/OPEN, sửa thông tin theo quy trình, kiểm tra bản sao và xác nhận subprocessor, thiết kế test cả timeout và hồi đáp sai.
+**Hint:** `ACK` is not `VERIFIED`. Record `PARTIAL/OPEN`, correct the message per workflow, check copies and subprocessor confirmation, and test timeouts and inaccurate responses.
 
-### Bài tập D — Retention và backup trong doanh nghiệp
+### Exercise D — Enterprise Retention and Backups
 
-Một hệ thống nhân sự phải xóa một số dữ liệu đã hết mục đích theo chính sách được duyệt. Scheduler xóa lỗi trong hai tuần; một số bản ghi thuộc legal hold có phạm vi rất hẹp; đội SRE khôi phục bản backup cũ vào môi trường thử nghiệm.
+An HR system must purge certain end-of-purpose records per approved policy. The cleanup scheduler silently fails for two weeks; a narrow subset sits under a tight legal hold; SRE restores an old backup into staging.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ data flow và nơi bản ghi có thể tồn tại.
-2. Phân biệt dữ liệu thuộc legal hold với dữ liệu phải xử lý hết hạn.
-3. Đề xuất alert, retry, backfill, quyền truy cập và restore guard.
-4. Đưa ra ít nhất ba ca kiểm thử dữ liệu tái sinh.
-5. Giải thích vì sao “backup không xóa được” không tự thay thế đánh giá pháp lý.
+1. Map data flows and where records reside.
+2. Separate legal-hold records from due-to-expire records.
+3. Propose alerts, retries, backfills, access limits, and restore guards.
+4. Give at least three data-resurrection test cases.
+5. Explain why "backups can't be edited" does not replace legal assessment.
 
-**Gợi ý:** Legal hold phải có phạm vi, lý do, owner và điểm review. Dữ liệu ngoài phạm vi không được giữ vô thời hạn vì scheduler lỗi; restore phải xét quyền và trạng thái đã cập nhật.
+**Hint:** Legal holds need scope, rationale, owner, and review dates. Out-of-scope records must never linger forever from scheduler bugs; restores must reapply updated rights and states.
 
-### Bài tập E — Nhầm tenant trong API xuất dữ liệu
+### Exercise E — Tenant Mix-Up in Export API
 
-Hai doanh nghiệp A và B dùng chung một SaaS. API export dùng recordId theo số nhưng không ràng buộc tenant. Khi auth service timeout, hệ thống cho phép truy vấn bằng recordId để “không làm gián đoạn báo cáo”.
+Companies A and B share a multi-tenant SaaS. The export API uses numeric `recordId` without tenant binding. When auth times out, the system allows querying by `recordId` "not to interrupt reports."
 
-**Yêu cầu:** Mô tả rủi ro, bất biến về tenant, cách fail-closed, fallback chức năng và test negative authorization. Thiết kế error response không làm lộ sự tồn tại của hồ sơ thuộc B.
+**Tasks:** Describe the risk, tenant invariant, fail-closed design, functional fallback, and negative authorization tests. Design an error response concealing whether Company B's record exists.
 
-**Gợi ý:** RecordId không chứng minh quyền. Không trả dữ liệu khi chưa xác minh caller, tenant và scope; có thể hiển thị thông báo an toàn hoặc báo cáo tổng hợp thực sự độc lập nếu có điều kiện được duyệt.
+**Hint:** `recordId` proves zero permission. Return no data without verified caller, tenant, and scope; offer safe notices or genuinely independent aggregate reports if approved.
 
-### Bài tập F — Dữ liệu học viên dùng cho AI khi pipeline lỗi
+### Exercise F — Learner Data Fed to AI During Pipeline Errors
 
-Một mô hình đề xuất mới lấy tiến độ học, dữ liệu click và ticket hỗ trợ. Khi dịch vụ xác minh policy không hoạt động, nhóm Data gán mọi bản ghi vào mục đích “cải thiện dịch vụ” để huấn luyện tiếp. Một số học viên đã từ chối xử lý cá nhân hóa.
+A new recommender uses study progress, clicks, and support tickets. When the policy service fails, the Data team tags all records under "service improvement" to keep training. Some learners declined personalized processing.
 
-**Yêu cầu:** Phân tách mục đích, nguồn dữ liệu, dữ liệu dẫn xuất, quyền và điều kiện; thiết kế fallback; nêu cần đánh giá model/feature store nào; đề xuất test kỹ thuật ngăn hồ sơ trái phạm vi đi vào training.
+**Tasks:** Separate purposes, sources, derived data, rights, and conditions; design fallbacks; list model/feature-store reviews needed; propose technical tests blocking out-of-scope profiles from training.
 
-**Gợi ý:** Không đổi nhãn cơ sở cho dữ liệu đã có nhằm né kiểm soát. Hoãn tác vụ huấn luyện cần điều kiện cho đến khi được xác minh; giữ các chức năng học tập độc lập hoạt động khi phù hợp.
+**Hint:** Never relabel existing data's legal basis to bypass controls. Defer conditioned training until verified; keep independent learning features running where appropriate.
 
-### Thang tự đánh giá
+### Self-Assessment Rubric
 
-Với mỗi tiêu chí, cho **0 = chưa làm, 1 = cần hỗ trợ, 2 = giải thích và chứng minh được**:
+Score each criterion **0 = not done, 1 = needs help, 2 = explained and proven**:
 
-| Tiêu chí | Minh chứng đạt 2 điểm |
+| Criterion | Evidence for 2 points |
 | --- | --- |
-| Phạm vi và căn cứ | Tách được từng mục đích, dữ liệu, chủ thể, bên nhận và điều kiện |
-| Failure model | Liệt kê lỗi tại client, API, queue, DB, vendor và recovery |
-| Hành vi fallback | Chọn được block/degrade/review/retry đúng theo side effect |
-| Kiểm soát tính nhất quán | Có version, recheck, idempotency và chống race |
-| Bằng chứng và UX | Không báo hoàn tất sai; log tối thiểu và quyền được theo dõi |
-| Kiểm thử & vận hành | Test lỗi, alert, owner, escalation và phục hồi đã xác minh |
+| Scope and basis | Separates purposes, data, subjects, recipients, and conditions |
+| Failure model | Lists client, API, queue, DB, vendor, and recovery faults |
+| Fallback behavior | Picks right block/degrade/review/retry per side effect |
+| Consistency controls | Includes versions, rechecks, idempotency, anti-race measures |
+| Evidence and UX | Avoids false completion claims; minimal logs and tracked rights |
+| Testing & ops | Fault tests, alerts, owners, escalation, and verified recovery |
 
-Mục tiêu tự học gợi ý **10/12 điểm**, với ít nhất hai negative tests có bằng chứng; đây **không** phải chứng nhận tuân thủ pháp luật.
+Recommended self-study target **10/12**, including at least two evidenced negative tests; this is **not** legal compliance certification.
 
-## 31. Checklist review trước phát hành
+## 31. Pre-Release Review Checklist
 
-- [ ] Có mục đích cụ thể, cơ sở/điều kiện được xác minh cho từng hoạt động.
-- [ ] Đã nhận diện dữ liệu, nhóm chủ thể, bên nhận, tác vụ không thể đảo ngược và rủi ro.
-- [ ] Có failure-mode inventory bao gồm timeout, stale cache, sai phiên bản, duplicate, race, partial failure và restore.
-- [ ] Chọn hành vi fallback theo từng purpose/operation, không gắn một chính sách global cho mọi dữ liệu.
-- [ ] Hoạt động phụ cần consent không chạy khi consent chưa đủ điều kiện hoặc không xác minh được.
-- [ ] Frontend không tải/chạy SDK tracking trước khi đủ điều kiện tương ứng.
-- [ ] Backend kiểm tra policy, quyền và tenant ở điểm thực thi tin cậy; không tin dữ liệu client tự khai.
-- [ ] Chức năng hợp lệ độc lập có đường suy giảm thích hợp, không bị chặn nhầm bởi lỗi marketing.
-- [ ] Schema input/output và error handling không thu/lộ trường dữ liệu ngoài hợp đồng.
-- [ ] Queue/batch recheck điều kiện trước side effect; có version monotonic, idempotency và TTL/retry phù hợp.
-- [ ] DLQ, debug log, crash report và telemetry không thành kho chứa PII thô ngoài mục đích.
-- [ ] Export/vendor có xác thực, field/recipient allowlist và trạng thái ACK–EXECUTED–VERIFIED riêng.
-- [ ] DSAR có kênh tiếp nhận, trạng thái, deadline và fallback an toàn khi hệ thống chính lỗi.
-- [ ] Xóa, retention và legal hold có per-dataset scope, owner, bằng chứng và xử lý phần thất bại.
-- [ ] Backup/restore không vô tình tái kích hoạt dữ liệu đã được xử lý xóa/hạn chế hợp lệ.
-- [ ] Dữ liệu dẫn xuất/AI được rà soát theo lineage và tính liên quan đến cá nhân.
-- [ ] Người dùng thấy thông báo trạng thái đúng, không bị ép chia sẻ thêm dữ liệu để vượt lỗi.
-- [ ] Có decision evidence, execution evidence và reconciliation evidence với giới hạn quan sát rõ ràng.
-- [ ] Có fault-injection tests bao gồm những thao tác phải **không xảy ra**.
-- [ ] Có SRE/Privacy/Security runbook, mức ưu tiên, owner, escalation và kiểm tra sau khắc phục.
-- [ ] Khi thêm SDK, vendor, model, purpose hoặc luật mới, failure policy và test được review lại.
+- [ ] Specific purposes and legal bases/conditions verified per activity.
+- [ ] Data, subjects, recipients, irreversible tasks, and risks identified.
+- [ ] Failure-mode inventory covers timeouts, stale caches, version mismatches, duplicates, races, partial failures, and restores.
+- [ ] Fallbacks chosen per purpose/operation, avoiding one global policy for everything.
+- [ ] Consent-dependent secondary activities stay off when consent is unconditioned or unverifiable.
+- [ ] Frontend neither loads nor runs tracking SDKs prior to meeting conditions.
+- [ ] Backend checks policies, permissions, and tenants at trusted enforcement points; distrusts client assertions.
+- [ ] Independent valid functions degrade gracefully instead of breaking from marketing errors.
+- [ ] Input/output schemas and error handlers neither collect nor leak out-of-contract fields.
+- [ ] Queues/batches recheck conditions before side effects; monotonic versions, idempotency, and bounded TTLs/retries exist.
+- [ ] DLQs, debug logs, crash reports, and telemetry do not become out-of-purpose raw PII stores.
+- [ ] Exports/vendors enforce auth, field/recipient allowlists, and distinct `ACK`–`EXECUTED`–`VERIFIED` states.
+- [ ] DSARs have intake, states, deadlines, and safe fallbacks when primary systems fail.
+- [ ] Deletion, retention, and legal holds track per-dataset scope, owners, evidence, and partial-failure handling.
+- [ ] Backups/restores do not accidentally reactivate validly deleted/restricted data.
+- [ ] Derived/AI data reviewed for lineage and individual linkability.
+- [ ] Users receive truthful statuses without coercion to share extra data to bypass errors.
+- [ ] Decision, execution, and reconciliation evidence exist with clear observation bounds.
+- [ ] Fault-injection tests include operations that **must not occur**.
+- [ ] SRE/Privacy/Security runbooks cover priorities, owners, escalation, and post-fix verification.
+- [ ] Adding SDKs, vendors, models, purposes, or laws triggers failure-policy and test re-review.
 
-### Tiêu chí hoàn thành
+### Completion Criterion
 
-Một người review chưa tham gia triển khai có thể chọn bất kỳ thao tác xử lý nào rồi lần theo:
+An independent reviewer can pick any processing operation and trace:
 
-**Purpose → điều kiện xử lý → dữ liệu/chủ thể/bên nhận → failure modes → bất biến → fallback → nơi thực thi → trạng thái sau lỗi → bằng chứng → phương án phục hồi → người chịu trách nhiệm**.
+**Purpose → processing conditions → data/subjects/recipients → failure modes → invariants → fallback → enforcement points → post-failure states → evidence → recovery plan → accountable owner**.
 
-Nếu không xác minh được một mắt xích quan trọng, phải ghi **điểm mở và người phụ trách**, không tự cho phép side effect chỉ vì thiếu thông tin. Checklist chỉ là công cụ thiết kế và đánh giá kỹ thuật, không tự chứng nhận toàn bộ hoạt động hợp pháp.
+If any critical link cannot be verified, record an **open gap and owner** — never permit side effects merely due to missing info. Checklists are technical design and review tools, not standalone proof of full legal compliance.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. Fail-open, fail-closed, graceful degradation và fail-safe recovery khác nhau ra sao?
-2. Vì sao “cứ lỗi là dừng toàn bộ dịch vụ” không phải nguyên tắc Privacy by Design hoàn chỉnh?
-3. Nếu consent service timeout, khi nào phải chặn tracking và chức năng nào vẫn có thể tiếp tục?
-4. Vì sao kiểm tra consent ở frontend không đủ bảo vệ batch và API?
-5. Điều gì khiến cache GRANTED cũ nguy hiểm sau WITHDRAWN?
-6. Vì sao dữ liệu trong dead-letter queue vẫn cần purpose, quyền và retention?
-7. API trả HTTP 200 hoặc 202 có chứng minh vendor đã xóa dữ liệu chưa?
-8. Nếu xóa database chính thành công nhưng search index còn dữ liệu, case nên có trạng thái gì?
-9. Làm sao tránh restore backup tái tạo dữ liệu đã xử lý xóa hợp lệ?
-10. Vì sao việc ghi mọi request body vào log khi lỗi làm tăng rủi ro riêng tư?
-11. Bất biến phân quyền tenant cần được kiểm thử thế nào khi IAM lỗi?
-12. Nếu có một ngoại lệ pháp lý thực sự, có thể dùng ngoại lệ đó để bật tất cả tracking không?
-13. Transactional outbox giúp giải quyết vấn đề gì, và nó **không** bảo đảm điều gì?
-14. Vì sao replay tất cả message khi hệ thống phục hồi là nguy hiểm?
-15. Cần phân biệt bằng chứng policy decision, execution và reconciliation như thế nào?
-16. Một kênh DSAR dự phòng nên bảo vệ những yếu tố nào?
-17. Khi job xóa theo lịch lỗi, vì sao không được mặc định giữ dữ liệu vô thời hạn?
-18. Tại sao một tính năng AI có thể cần dừng đầu ra cá nhân hóa trong lúc kiểm tra policy?
-19. Những sự kiện nào phải kích hoạt review failure policy sau phát hành?
-20. Khi nào cần phối hợp Security, Privacy/Legal, Product và vendor trong một sự cố?
+1. How do fail-open, fail-closed, graceful degradation, and fail-safe recovery differ?
+2. Why is "shut down everything on error" not a complete Privacy by Design principle?
+3. When the consent service times out, when must tracking stop and which features can continue?
+4. Why isn't frontend consent checking enough to protect batches and APIs?
+5. Why is a stale `GRANTED` cache dangerous after `WITHDRAWN`?
+6. Why does data in a dead-letter queue still need purpose, permissions, and retention?
+7. Does HTTP 200 or 202 prove a vendor deleted data?
+8. If primary DB deletion succeeds while search index still holds data, what state should the case carry?
+9. How do you stop backup restores from recreating validly deleted data?
+10. Why does logging full request bodies on error raise privacy risk?
+11. How must tenant authorization invariants be tested when IAM fails?
+12. If a real legal exception exists, can it be used to turn on all tracking?
+13. What does a transactional outbox solve, and what does it **not** guarantee?
+14. Why is replaying all queued messages after an outage dangerous?
+15. How should policy decision, execution, and reconciliation evidence be distinguished?
+16. What must a fallback DSAR intake channel protect?
+17. When a scheduled cleanup job fails, why must data never default to indefinite retention?
+18. Why might an AI feature need to pause personalized outputs while policies are checked?
+19. Which post-release events must trigger re-reviewing failure policies?
+20. When must Security, Privacy/Legal, Product, and vendors coordinate during an incident?
 
-**Gợi ý trả lời:** Thiết kế an toàn phụ thuộc thao tác và hậu quả; chặn những side effect chưa đủ điều kiện nhưng duy trì chức năng hợp lệ độc lập qua degraded mode. Dùng policy có version, kiểm tra ở nơi thực thi và recheck trước side effect; không tin client hoặc snapshot cũ. Theo dõi ACK–EXECUTED–VERIFIED, retry idempotent, tránh replay trái phạm vi, audit metadata tối thiểu và có restore guard. Yêu cầu quyền có đường tiếp nhận, deadline và phản hồi trung thực. Những trường hợp ngoại lệ phải được xác minh theo luật và mục đích riêng, không phải giấy phép bypass toàn bộ.
+**Suggested Answer Guide:** Safe design depends on operation and consequence; block unconditioned side effects while preserving independent valid functions via degraded mode. Use versioned policies, enforce at execution points, and recheck prior to side effects; never trust client assertions or stale snapshots. Track `ACK`–`EXECUTED`–`VERIFIED`, idempotent retries, guard against out-of-scope replays, keep minimal audit metadata, and maintain restore guards. Rights requests require intake, deadlines, and truthful responses. Exceptions must align with specific laws and purposes — never blanket bypasses.
 
-## 33. Tài liệu tham khảo và định hướng đọc thêm
+## 33. References and Further Reading
 
-1. **Regulation (EU) 2016/679 (GDPR)** — đặc biệt **Điều 5** về nguyên tắc xử lý, **Điều 25** về bảo vệ dữ liệu theo thiết kế và mặc định, **Điều 28** về quan hệ với bên xử lý và **Điều 32** về bảo mật xử lý: [Văn bản GDPR tại EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-2. **NIST Privacy Framework** — khung quản lý rủi ro quyền riêng tư giúp kết nối hoạt động xử lý, quản trị và kiểm soát trong vòng đời hệ thống: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
-3. **OWASP Cheat Sheet Series** — các hướng dẫn thực hành về xử lý lỗi, logging và kiểm soát truy cập an toàn: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/). Khi tham khảo cần chọn đúng bài và phiên bản liên quan.
-4. **Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 của Việt Nam**, hiệu lực từ 01/01/2026, và **Nghị định 356/2025/NĐ-CP** về biện pháp thi hành: [Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm), [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160). Cần kiểm tra văn bản gốc, văn bản sửa đổi và quy định chuyên ngành khi triển khai.
+1. **Regulation (EU) 2016/679 (GDPR)** — especially **Article 5** (principles), **Article 25** (data protection by design and by default), **Article 28** (processors), and **Article 32** (security of processing): [GDPR text at EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+2. **NIST Privacy Framework** — privacy risk management framework linking processing activities, governance, and lifecycle controls: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
+3. **OWASP Cheat Sheet Series** — practical guides on error handling, logging, and secure access control: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/). Pick the exact relevant guide and version.
+4. **Vietnam's Law on Personal Data Protection No. 91/2025/QH15**, effective 01/01/2026, and **Decree 356/2025/NĐ-CP** on implementation measures: [Official Gazette](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm), [Government Legal Portal](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160). Verify primary texts, amendments, and sector rules during implementation.
 
-Những khung trên hỗ trợ tư duy **thiết kế và đánh giá**, không cung cấp một công thức fail-open/fail-closed có hiệu lực cho mọi hoạt động. Khi yêu cầu liên quan dữ liệu nhạy cảm, trẻ em, xử lý xuyên biên giới, quyền của chủ thể hoặc nghĩa vụ lưu, phải xác minh trường hợp và luật áp dụng.
+These frameworks guide **design and evaluation**, without supplying a universal fail-open/fail-closed formula for all operations. When requirements touch sensitive data, children, cross-border transfers, subject rights, or retention duties, verify the specific case and applicable law.
 
-## 34. Ghi nhớ và áp dụng
+## 34. Takeaways and Application
 
-**Thiết kế an toàn khi lỗi xảy ra nghĩa là lỗi kỹ thuật không được âm thầm biến thành quyền thu thập, sử dụng hoặc tiết lộ dữ liệu rộng hơn; đồng thời cũng không được làm mất quyền và nghĩa vụ cần thực hiện.** Chặn đúng side effect, giảm chức năng ở nơi có thể, giữ trạng thái có thẩm quyền, kiểm tra lại trước khi xử lý, bảo vệ log và truyền thông đúng thực tế là các biểu hiện cụ thể của *Privacy by Design*.
+**Designing safe failure modes means technical failures never silently turn into broader collection, usage, or disclosure permissions — nor drop required rights and obligations.** Block unconditioned side effects, degrade gracefully where possible, hold authoritative state, recheck before acting, protect logs, and communicate truthfully as concrete manifestations of *Privacy by Design*.
 
-Trong tính năng tiếp theo, hãy chọn **một luồng có dữ liệu cá nhân và ít nhất năm lỗi có thể xảy ra**. Với mỗi lỗi, ghi **điều kiện xử lý → hậu quả → bất biến → fallback → bằng chứng → recovery**; sau đó chạy hai negative tests và một bài thử khôi phục. Khi chứng minh được rằng lỗi không tạo xử lý ngoài phạm vi, không làm mất yêu cầu quyền và được khắc phục có kiểm chứng, bạn đã biến nguyên tắc thiết kế an toàn thành một năng lực vận hành thật sự.
+In your next feature, pick **one personal-data flow and at least five possible failures**. For each failure, trace **processing conditions → consequence → invariant → fallback → evidence → recovery**; then run two negative tests and one recovery drill. Once you prove errors neither trigger out-of-scope processing nor lose rights requests and recover verifiably, safe failure design becomes real operational capability.

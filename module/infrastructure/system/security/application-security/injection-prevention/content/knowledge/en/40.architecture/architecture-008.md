@@ -1,70 +1,70 @@
-# Process sandbox: cô lập tiến trình để giới hạn tác động của injection
+# Process sandbox: isolating processes to limit the impact of injection
 
-## 1. Process sandbox là gì?
+## 1. What is a process sandbox?
 
-**Process sandbox** là một ranh giới thực thi được thiết kế để **hạn chế những tài nguyên và hành động mà một tiến trình có thể sử dụng**, ngay cả khi tiến trình đó xử lý dữ liệu không đáng tin cậy hoặc có lỗi bảo mật. Sandbox có thể hạn chế quyền người dùng hệ điều hành, system calls, filesystem, network, process tree, memory, CPU, số lượng tiến trình, thời gian chạy, devices và secrets. Trong kiến trúc phòng chống **injection**, sandbox là **một lớp giảm thiểu tác động** sau các biện pháp ngăn dữ liệu trở thành cú pháp lệnh.
+A **process sandbox** is an execution boundary designed to **restrict the resources and actions a process can use**, even when it processes untrusted data or harbors security flaws. A sandbox can restrict OS user privileges, system calls, filesystems, networks, process trees, memory, CPU, process counts, execution time, devices, and secrets. In **injection**-prevention architecture, sandboxing is an **impact-mitigation layer** backing up controls that prevent data from becoming command syntax.
 
-Ví dụ: dịch vụ tạo thumbnail từ file do khách hàng tải lên gọi một executable chuyển đổi ảnh. Dù ứng dụng dùng `spawn(file, args, { shell: false })` đúng, file ảnh vẫn có thể kích hoạt lỗi trong **decoder** của chương trình bên ngoài. Nếu executable đó có quyền đọc secrets, truy cập mọi thư mục và gọi Internet, hậu quả có thể lớn hơn tính năng thumbnail cho phép.
+For example: a thumbnail-generation service invokes an external image converter on customer-uploaded files. Even if the app calls `spawn(file, args, { shell: false })` properly, an image file can still trigger a bug in the external program's **decoder**. If that executable can read secrets, traverse all directories, and reach the Internet, the fallout far exceeds what thumbnailing requires.
 
-Đặt executable vào một worker **ít quyền**, chỉ đọc được file input đã cấp phát, chỉ ghi được một output directory tạm, không có network và có giới hạn CPU/memory sẽ **giảm blast radius** khi có command injection, parser vulnerability hoặc hành vi bất thường.
+Placing the executable inside a **low-privilege worker**, reading only the allocated input file, writing only to a temporary output directory, having zero network access, and enforcing CPU/memory limits **shrinks blast radius** on command injection, parser vulnerabilities, or anomalous behavior.
 
-### Sandbox *không* là gì?
+### What a sandbox is *not*
 
-- Không phải một hàm “escape input”.
-- Không biến việc ghép raw user input vào shell thành an toàn.
-- Không thay prepared statements cho SQL/NoSQL, output encoding cho XSS hay authorization cho tool calls.
-- Không tự ngăn đọc trộm dữ liệu nếu secrets vẫn nằm trong cùng namespace/volume/process.
-- Không mặc nhiên là VM isolation; **container, process sandbox, microVM và application-level policy có bảo đảm khác nhau**.
-- Không phải điều kiện để chấp nhận chạy code tùy ý trên host có đặc quyền; phải dựa trên threat model và kiểm chứng cơ chế cô lập thực tế.
+- Not an "input escaping" function.
+- Does not make concatenating raw user input into a shell safe.
+- Does not replace prepared statements for SQL/NoSQL, output encoding for XSS, or authorization for tool calls.
+- Does not prevent secret theft if secrets remain inside the same namespace, volume, or process.
+- Not automatically VM isolation; **containers, process sandboxes, microVMs, and application-level policies offer different guarantees**.
+- Not justification for running arbitrary code on a privileged host; decisions must follow the threat model and verified isolation mechanisms.
 
-**Tóm tắt một câu:** *Phòng ngừa injection là giữ input ở vai trò dữ liệu; sandbox là làm cho một tiến trình bị lạm dụng vẫn không có đủ quyền để gây hậu quả vượt phạm vi đã cấp.*
+**One-sentence summary:** *Injection prevention keeps input in the role of data; sandboxing ensures a compromised process still lacks enough privilege to cause harm beyond its granted scope.*
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **trust boundary** giữa web/API service và một tiến trình thực thi nội dung chưa tin cậy.
-2. Lựa chọn isolation layers như **OS identity, Linux namespaces, cgroups, seccomp, AppArmor/SELinux, filesystem và egress policies**.
-3. Phân biệt **hạn chế quyền (least privilege)** với **cô lập kernel/hypervisor**, cũng như limitations của container/chroot.
-4. Thiết kế một **sandbox broker** nhận job đã xác thực, cấp input tối thiểu và lấy output đã kiểm tra.
-5. Ngăn việc worker nhận **host path, executable name, raw shell command, credentials hoặc network destinations** từ client.
-6. Xây sandbox cho **image/document parsers, archive extraction, code/template execution và AI tool workloads**.
-7. Kiểm thử **no side effects**, file/network restrictions, syscall policy, timeout, process-count và memory caps một cách có kiểm soát.
-8. Đánh giá failure modes: **symlink/TOCTOU, confused deputy, metadata access, sandbox escape, resource exhaustion và secret leakage**.
-9. Đưa chính sách cô lập vào deployment, CI, observability, incident response và review checklist.
+1. Identify the **trust boundary** between a web/API service and a process executing untrusted content.
+2. Select isolation layers such as **OS identities, Linux namespaces, cgroups, seccomp, AppArmor/SELinux, filesystems, and egress policies**.
+3. Distinguish **privilege restriction (least privilege)** from **kernel/hypervisor isolation**, as well as limitations of containers/chroots.
+4. Design a **sandbox broker** accepting authenticated jobs, supplying minimal inputs, and retrieving validated outputs.
+5. Prevent workers from taking **host paths, executable names, raw shell commands, credentials, or network destinations** from clients.
+6. Build sandboxes for **image/document parsers, archive extraction, code/template execution, and AI tool workloads**.
+7. Test **no side effects**, file/network restrictions, syscall policies, timeouts, process-count caps, and memory caps in a controlled way.
+8. Assess failure modes: **symlinks/TOCTOU, confused deputies, metadata access, sandbox escapes, resource exhaustion, and secret leakage**.
+9. Embed isolation policies into deployment, CI, observability, incident response, and review checklists.
 
-## 3. Threat model: điều gì có thể bị chiếm quyền?
+## 3. Threat model: what can be compromised?
 
-Trước khi chọn Docker, seccomp hay microVM, hãy hỏi: **đối tượng không đáng tin cậy là gì, có thể tác động đến interpreter nào và cần bảo vệ tài sản gì?**
+Before picking Docker, seccomp, or microVMs, ask: **what is untrusted, which interpreter can it influence, and which assets must be protected?**
 
-| Tài sản hoặc boundary | Ví dụ cần bảo vệ |
+| Asset or boundary | Examples to protect |
 | --- | --- |
 | Application secrets | DB credentials, cloud tokens, API keys, signing keys |
-| Customer data | File của tenant khác, data trong shared volumes, cache |
-| Host OS | Kernel, host filesystem, process namespace, device access |
-| Internal network | Metadata endpoint, Redis, PostgreSQL, admin APIs, service mesh |
-| Availability | CPU, RAM, disk, file descriptors, process table, queue workers |
+| Customer data | Other tenants' files, shared volume data, caches |
+| Host OS | Kernel, host filesystem, process namespaces, device access |
+| Internal network | Metadata endpoints, Redis, PostgreSQL, admin APIs, service mesh |
+| Availability | CPU, RAM, disk, file descriptors, process tables, queue workers |
 | Integrity | Database writes, artifact/output tampering, unreviewed scripts |
-| Audit/evidence | Log spoofing, mất correlation, ẩn lỗi sandbox policy |
+| Audit/evidence | Log spoofing, lost correlation, hidden sandbox policy errors |
 
-### Các dạng đối thủ
+### Adversary/input categories
 
-1. **Untrusted user data:** tệp ảnh, PDF, tài liệu Office, archive, search query hoặc tên file.
-2. **Expression/template source do user quản lý:** plugin, report formula, custom template.
-3. **Code execution có chủ đích của sản phẩm:** online code runner hoặc build service cho người dùng.
-4. **Prompt-influenced tool invocation:** LLM có thể yêu cầu chạy tool từ nội dung trang web/tài liệu.
-5. **Vulnerable trusted dependency:** image converter, PDF renderer, media codec hoặc package build script.
+1. **Untrusted user data:** images, PDFs, Office docs, archives, search queries, or filenames.
+2. **User-managed expression/template source:** plugins, report formulas, custom templates.
+3. **Intended product code execution:** online code runners or customer build services.
+4. **Prompt-influenced tool invocation:** LLMs proposing tool runs based on web pages/documents.
+5. **Vulnerable trusted dependencies:** image converters, PDF renderers, media codecs, or package build scripts.
 
-Những workload này có **mức rủi ro khác nhau**. Một tool đọc metadata ảnh có thể chỉ cần process isolation có chính sách hẹp; một dịch vụ cho thuê CPU để chạy **arbitrary untrusted code** cần ranh giới mạnh hơn, thường cân nhắc **microVM hoặc giải pháp sandbox chuyên dụng** và vẫn giữ host/kernel hardening.
+These workloads carry **different risk levels**. Reading image metadata may only need narrow process isolation; renting CPU to run **arbitrary untrusted code** demands stronger boundaries, often **microVMs or dedicated sandbox solutions** alongside host/kernel hardening.
 
-### Hai giả định nên ghi rõ
+### Two assumptions to state explicitly
 
-- **Không giả định một container mặc định là sandbox đủ mạnh trước code độc hại.** Container chia sẻ kernel với host; mức bảo vệ phụ thuộc capabilities, namespaces, seccomp/LSM, mounts và deployment.
-- **Không coi sandbox escape là bất khả thi.** Kernel, runtime, OCI stack, drivers, device interfaces và policies có lỗi theo thời gian; việc giảm quyền, cập nhật và cô lập nhiều tầng vẫn cần thiết.
+- **Never assume a default container is strong enough against hostile code.** Containers share the host kernel; actual protection depends on capabilities, namespaces, seccomp/LSM, mounts, and deployment.
+- **Never treat sandbox escape as impossible.** Kernels, runtimes, OCI stacks, drivers, device interfaces, and policies develop flaws over time; privilege reduction, patching, and layered isolation remain essential.
 
-## 4. Trust boundary: service điều phối khác sandbox worker
+## 4. Trust boundary: orchestrating service vs sandbox worker
 
-Một kiến trúc thường có **control plane** và **execution plane** tách biệt. Web/API service làm authentication, authorization và quyết định job được phép; sandbox worker chỉ thực hiện **một loại tác vụ đã được định nghĩa** với quyền được cấp riêng.
+Architectures commonly split the **control plane** and **execution plane**. The web/API service performs authentication, authorization, and approves jobs; the sandbox worker performs only **a defined task type** under separately granted privileges.
 
 ```mermaid
 flowchart TD
@@ -81,79 +81,79 @@ flowchart TD
     P -.- N["No broad secrets, host mounts or arbitrary egress"]
 ```
 
-### Ranh giới quan trọng
+### Critical boundaries
 
-- Client chỉ yêu cầu operation như `THUMBNAIL_320`; không được chọn `/bin/sh`, host path hoặc `docker run` flags.
-- Broker xác thực **principal, tenant, job type, object access, quota và image policy** trước khi cấp job.
-- Worker nhận **input artifact riêng**, không mount cả thư mục upload nhiều tenants.
-- Output là **untrusted artifact** cho đến khi được kiểm tra MIME/magic bytes, size, filename, schema và policy.
-- Worker không được có cloud-wide credentials hoặc quyền gọi tool khác, trừ capability tối thiểu được cấp.
-- Sandbox bị hủy hoặc reset sau job theo mức cô lập đã chọn; không reuse state nhạy cảm giữa tenants nếu policy không cho phép.
+- Clients only request operations like `THUMBNAIL_320`; they cannot select `/bin/sh`, host paths, or `docker run` flags.
+- The broker verifies **principal, tenant, job type, object access, quota, and image policy** before dispatching a job.
+- Workers receive an **isolated input artifact**, never mounting a multi-tenant upload directory.
+- Output is an **untrusted artifact** until checked for MIME/magic bytes, size, filename, schema, and policy.
+- Workers hold no cloud-wide credentials or authority to call other tools beyond the minimal granted capability.
+- Sandboxes are destroyed or reset after jobs per chosen isolation tier; never reuse sensitive state across tenants unless explicitly safe under policy.
 
-### Vì sao không cho worker gọi trực tiếp lại application?
+### Why not let workers call back into the application directly?
 
-Nếu worker có token của application để cập nhật bất kỳ database row nào, lỗi trong parser có thể dùng token đó vượt quyền. Tốt hơn là **broker nhận output và thực hiện side effect đã được authorization**, sử dụng context của job và kiểm tra output. Đây là cách giảm **confused deputy**: worker không tự quyết định mình được làm gì với tài nguyên của caller.
+If a worker holds an application token able to update arbitrary database rows, a parser bug can abuse that token to bypass permissions. Better for the **broker to receive output and execute authorized side effects** using the job context after inspecting outputs. This curbs **confused deputies**: workers never decide what happens to caller resources.
 
-## 5. Defense in depth: sandbox đặt ở đâu trong chuỗi kiểm soát?
+## 5. Defense in depth: where does sandboxing sit in the control chain?
 
-Một kiến trúc tốt có các lớp kiểm soát độc lập:
+A solid architecture layers independent controls:
 
 ```text
 Input parser / typed DTO
     ↓
-Authorization theo user / tenant / object / operation
+Authorization by user / tenant / object / operation
     ↓
-Command construction an toàn (fixed executable + argv, no shell)
+Safe command construction (fixed executable + argv, no shell)
     ↓
-Policy chọn sandbox profile và input artifact
+Policy selects sandbox profile and input artifact
     ↓
-OS / runtime sandbox hạn chế quyền và resources
+OS / runtime sandbox limits privileges and resources
     ↓
 Output validation + safe serialization/encoding
     ↓
-Audit, monitoring, cleanup và incident response
+Audit, monitoring, cleanup, and incident response
 ```
 
-| Lớp | Ngăn/giảm thiểu điều gì? | Không thay thế |
+| Layer | Prevents / mitigates | Does not replace |
 | --- | --- | --- |
-| Schema/allowlist | Invalid operation, raw command selector | Parser bug, tool-specific option semantics |
-| Safe process APIs | Shell metacharacters không thành shell syntax | Argument injection, binary vulnerability |
-| Least-privilege identity | Không đọc file/quản lý process vượt quyền | Kernel-level isolation |
-| Filesystem sandbox | Hạn chế host paths và write locations | Network exfil nếu egress mở |
-| Network egress policy | Hạn chế SSRF/exfil/internal reachability | Secret đã nằm trong memory của worker |
-| Seccomp/LSM | Chặn syscalls/hành vi không cần thiết | Business authorization |
-| Cgroups/timeouts | Giảm resource exhaustion | Logic/tenant isolation |
-| Separate kernel/microVM | Boundary mạnh hơn cho hostile code | Vulnerabilities trong hypervisor/guest, policy về secrets |
-| Output validation | Không tin file/text sau sandbox | RCE xảy ra *trong* sandbox |
+| Schema/allowlist | Invalid operations, raw command selectors | Parser bugs, tool-specific option semantics |
+| Safe process APIs | Shell metacharacters becoming shell syntax | Argument injection, binary vulnerabilities |
+| Least-privilege identity | Unauthorized file reads / process management | Kernel-level isolation |
+| Filesystem sandbox | Host path access and arbitrary writes | Network exfiltration if egress is open |
+| Network egress policy | SSRF / exfil / internal reachability | Secrets already residing in worker memory |
+| Seccomp/LSM | Unneeded syscalls and behaviors | Business authorization |
+| Cgroups/timeouts | Resource exhaustion | Logic / tenant isolation |
+| Separate kernel/microVM | Stronger boundary for hostile code | Hypervisor/guest flaws, secret policies |
+| Output validation | Trusting files/text leaving sandbox | RCE occurring *inside* the sandbox |
 
-**Không có control đơn lẻ nào đủ cho mọi workload.** Nếu output được đưa vào HTML bằng `innerHTML`, sandbox của image converter không ngăn XSS ở trang admin. Nếu worker có DB owner credentials, seccomp không tự giới hạn SQL actions phù hợp nghiệp vụ.
+**No single control fits every workload.** If output goes into HTML via `innerHTML`, sandboxing the image converter will not stop XSS on the admin page. If the worker holds DB owner credentials, seccomp will not restrict SQL actions per business rules.
 
-## 6. Kiến trúc sandbox: tiến trình, container, user-space kernel, microVM
+## 6. Sandbox architectures: process, container, user-space kernel, microVM
 
-| Kiểu cô lập | Boundary chính | Phù hợp thường gặp | Giới hạn cần nhớ |
+| Isolation type | Primary boundary | Common fit | Limitations to remember |
 | --- | --- | --- | --- |
-| Process riêng với UID hạn chế | OS permissions + process supervision | Trusted helper có input không tin cậy | Chia sẻ filesystem/network/kernel nếu không cấu hình thêm |
-| Linux namespaces + cgroups + LSM/seccomp | Namespace, resources, syscall/MAC policies | File parsers, converters, workers hạn chế | Chia sẻ host kernel; cấu hình sai có thể mở escape path |
-| Container hardened | OCI image + namespaces, capabilities, mounts, policies | Các workload có profile ổn định | “Container mặc định” không đồng nghĩa hostile-code sandbox |
-| User-space syscall interception (ví dụ gVisor) | Boundary trung gian xử lý nhiều system calls | Workloads cần hardening thêm | Compatibility/performance, vẫn cần cấu hình, host defense |
-| MicroVM (ví dụ Firecracker) | Guest kernel tách bằng virtualization | Arbitrary untrusted code, multi-tenant high risk | Boot/ops complexity, hypervisor/host hardening vẫn cần |
-| WASM sandbox/runtime | Module với memory/capability model của runtime | Plugin computations hạn chế imports | Host functions/imports có thể cấp quyền quá rộng; runtime bugs |
-| Full VM | Hypervisor/guest OS | Isolation mạnh hoặc compliance | Nặng hơn, cần patch guest/host và quản lý lifecycle |
+| Separate process with restricted UID | OS permissions + process supervision | Trusted helpers on untrusted input | Shares filesystem/network/kernel without further setup |
+| Linux namespaces + cgroups + LSM/seccomp | Namespace, resource, syscall/MAC policies | File parsers, converters, constrained workers | Shares host kernel; misconfiguration opens escapes |
+| Hardened container | OCI image + namespaces, capabilities, mounts, policies | Workloads with stable profiles | "Default container" is not a hostile-code sandbox |
+| User-space syscall interception (e.g., gVisor) | Intermediate boundary handling many syscalls | Workloads needing extra hardening | Compatibility/performance trade-offs; still needs config & host defense |
+| MicroVM (e.g., Firecracker) | Separate guest kernel via virtualization | Arbitrary untrusted code, high-risk multi-tenant | Boot/ops complexity; hypervisor/host hardening still needed |
+| WASM sandbox/runtime | Module with runtime memory/capability model | Plugin computations with restricted imports | Host functions/imports can over-grant; runtime bugs exist |
+| Full VM | Hypervisor/guest OS | Strong isolation or compliance | Heavier; requires guest/host patching and lifecycle management |
 
-Không nên đánh giá các lựa chọn bằng một bảng “an toàn tuyệt đối” cố định. Tính phù hợp phụ thuộc **mô hình đe dọa, API system calls, performance, số tenants, secrets, cần network hay không, và khả năng cập nhật/giám sát runtime**.
+Never rank choices using a fixed "100% secure" table. Suitability depends on **threat model, syscall APIs, performance, tenant count, secrets, network needs, and ability to patch/monitor the runtime**.
 
-### Quyết định theo cấp độ rủi ro
+### Risk-based decisions
 
-- **Image resize trong hệ thống nội bộ, file upload chưa tin cậy:** process worker tách biệt, network off, filesystem/input scoping, sandboxed container hoặc process jail.
-- **Render PDF với headless browser:** isolation có egress policy, profile process, memory/CPU caps, output validation và bảo vệ local/internal network.
-- **User-supplied Python/JavaScript “chạy thử”:** tránh chạy trong web app process; ưu tiên isolated sandbox/microVM chuyên dụng, giới hạn tài nguyên và không cấp secrets.
-- **LLM điều khiển tool có shell:** broker/approval/tool authorization trước sandbox; chỉ sandbox không chặn một action “hợp lệ về kỹ thuật nhưng sai nghiệp vụ”.
+- **Image resizing in an internal system on untrusted uploads:** separate worker process, network off, filesystem/input scoping, sandboxed container or process jail.
+- **PDF rendering with a headless browser:** isolation with egress policy, process profiles, memory/CPU caps, output validation, and local/internal network blocks.
+- **User-supplied Python/JavaScript "playground":** avoid running in the web app process; prefer dedicated isolated sandboxes/microVMs with resource caps and zero secrets.
+- **LLM invoking shell-backed tools:** broker/approval/tool authorization before the sandbox; sandboxing alone will not block an action that is "technically valid yet wrong for business".
 
-## 7. Nguyên tắc default deny và cấp quyền tối thiểu
+## 7. Default-deny principle and least privilege
 
-Chính sách sandbox nên bắt đầu từ câu hỏi **“job thật sự cần những tài nguyên nào?”** chứ không bắt đầu với danh sách điều bị cấm dựa trên payload.
+Sandbox policies should start from **"which resources does this job genuinely require?"** rather than listing forbidden items based on payloads.
 
-### Ví dụ hợp đồng job chuyển đổi ảnh
+### Illustrative image-conversion job contract
 
 ```yaml
 jobType: IMAGE_THUMBNAIL
@@ -179,79 +179,79 @@ resources:
   maxFileBytes: bounded
 ```
 
-Đây là **policy minh họa**, không phải Kubernetes/Docker manifest triển khai trực tiếp. Những giới hạn cần được định lượng theo workload thực và cơ chế enforcement; `wallTimeSeconds` chỉ có ý nghĩa nếu broker **kill được cả process tree** khi hết hạn.
+This is an **illustrative policy**, not a directly deployable Kubernetes/Docker manifest. Bounds must be quantified for real workloads and enforcement mechanisms; `wallTimeSeconds` matters only if the broker **kills the entire process tree** on expiration.
 
-### Default deny theo khả năng
+### Capability-level default deny
 
-1. Không cần Internet → deny egress.
-2. Không cần filesystem rộng → mount chỉ các artifacts cụ thể.
-3. Không cần ghi vào root → readonly image/root filesystem.
-4. Không cần Linux capabilities → drop toàn bộ capabilities.
-5. Không cần setuid/privilege escalation → no-new-privileges.
-6. Không cần devices → không mount device nodes/sockets.
-7. Không cần fork nhiều → hạn chế PID/process count.
-8. Không cần biết secrets → không inject env variables/credential mounts.
-9. Không cần persistent state → fresh scratch space per job, cleanup sau đó.
-10. Không cần gọi DB → không cấp network path/token kết nối DB.
+1. No Internet needed → deny egress.
+2. No broad filesystem needed → mount only specific artifacts.
+3. No root writes needed → read-only image / root filesystem.
+4. No Linux capabilities needed → drop all capabilities.
+5. No setuid / privilege escalation needed → no-new-privileges.
+6. No devices needed → mount no device nodes/sockets.
+7. No excessive forking needed → cap PID/process counts.
+8. No secrets needed → inject no env vars / credential mounts.
+9. No persistent state needed → fresh scratch space per job, cleaned afterward.
+10. No DB calls needed → grant no DB network path or tokens.
 
-**Quan trọng:** “write-only output mount” là policy lý tưởng; filesystem permissions thông thường không phải lúc nào cho write-without-read một cách đơn giản. Đặt output directory **job-scoped**, permissions tối thiểu, và kiểm tra runtime filesystem semantics thực tế.
+**Important:** a "write-only output mount" is an idealized policy; standard filesystem permissions do not trivially give write-without-read. Make output directories **job-scoped** with minimal permissions and verify real runtime filesystem semantics.
 
-## 8. Process identity: UID/GID, capabilities và privilege escalation
+## 8. Process identity: UID/GID, capabilities, and privilege escalation
 
-Trên Linux, việc chạy helper bằng **UID/GID riêng ít quyền** là bước đầu tiên để giảm quyền filesystem/process. Worker không nên chạy như root hoặc cùng account với web service nếu điều đó cho phép đọc env/config/secrets hay files của service chính.
+On Linux, running helpers under a **separate low-privilege UID/GID** is the first step to limiting filesystem/process rights. Workers should never run as root or share the web service's account if that lets them read main-service env/config/secrets or files.
 
-### Thực hành thiết kế
+### Design practices
 
-- Dành identity khác nhau cho **API, broker, worker runtime và artifact validator** khi cần boundary rõ.
-- Dùng UID/GID unprivileged và filesystem permission chỉ đúng input/output directories.
-- Không cho worker sở hữu executable/image hoặc policy files nó sẽ chạy.
-- Hạn chế **supplementary groups** và Linux capabilities, không chỉ thay UID.
-- Ngăn setuid/file-capability privilege escalation bằng cơ chế phù hợp như `no_new_privs`.
-- Không chia sẻ PID namespace với host hoặc tiến trình nhạy cảm nếu không cần.
+- Assign distinct identities to **API, broker, worker runtime, and artifact validator** where clear boundaries are needed.
+- Use unprivileged UID/GID and filesystem permissions restricted strictly to input/output directories.
+- Never let the worker own the executable/image or policy files it executes.
+- Restrict **supplementary groups** and Linux capabilities, not only UIDs.
+- Block setuid/file-capability privilege escalation using mechanisms like `no_new_privs`.
+- Never share PID namespaces with the host or sensitive processes unnecessarily.
 
-**Khác biệt quan trọng:** Linux `root` trong container có thể được **user-namespaced** hoặc không; quyền thực phụ thuộc mapping và runtime. “Container chạy UID 0” không luôn là host root, nhưng **tránh UID 0 vẫn là mặc định thận trọng** cho workload không cần quyền đặc biệt.
+**Key distinction:** Linux `root` inside a container may or may not be **user-namespaced**; effective privileges depend on mappings and runtime. "UID 0 in a container" is not always host root, yet **avoiding UID 0 remains a prudent default** for unprivileged workloads.
 
-### Capability cần phân biệt với user permission
+### Distinguish capabilities from user permissions
 
-Linux capabilities như `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` hoặc `CAP_NET_ADMIN` có thể mở quyền nhạy cảm. Một sandbox xử lý untrusted files gần như không cần chúng. **Drop all, chỉ add khả năng thật sự cần và đã review**. Không bật `--privileged` để chữa lỗi mount/process của worker.
+Linux capabilities such as `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`, or `CAP_NET_ADMIN` unlock sensitive operations. Sandboxes processing untrusted files rarely need them. **Drop all, and add back only genuinely needed, reviewed capabilities.** Never enable `--privileged` to work around mount/process errors in a worker.
 
-### Giới hạn của `no_new_privs`
+### Limitations of `no_new_privs`
 
-`no_new_privs` ngăn một số đường tăng đặc quyền khi thực thi chương trình, nhưng **không xóa quyền worker đã có** và **không phải syscall/network/filesystem sandbox**. Kết hợp với identity, capabilities, namespaces và LSM/seccomp policies.
+`no_new_privs` blocks certain privilege-gain paths on program exec, yet **does not strip existing worker privileges** and **is not a syscall/network/filesystem sandbox**. Combine it with identities, capabilities, namespaces, and LSM/seccomp policies.
 
-## 9. Linux namespaces: mỗi namespace cô lập điều gì?
+## 9. Linux namespaces: what does each namespace isolate?
 
-Namespaces giúp một nhóm tiến trình thấy **một phần tài nguyên hệ thống khác** so với host. Đây là nền tảng thường dùng trong containerization, nhưng cần hiểu từng loại:
+Namespaces give a process group a **different view of system resources** than the host. They underpin containerization, yet each has nuances:
 
-| Namespace | Ảnh hưởng chính | Bẫy thiết kế |
+| Namespace | Primary effect | Design trap |
 | --- | --- | --- |
-| **Mount** | Filesystem mount view | Bind mounts/hostPath làm lộ dữ liệu host; mount propagation |
-| **PID** | Danh sách/process identifiers | Nếu chia sẻ host PID, worker có thể quan sát processes ngoài ý định |
-| **Network** | Interfaces, routes, ports | Nếu dùng host network hoặc egress mở, SSRF/exfil vẫn khả thi |
-| **User** | Map UID/GID trong namespace | Cấu hình mapping/subuid/subgid và đặc quyền khi tạo namespaces cần kiểm tra |
-| **IPC** | SysV IPC/POSIX message queues | Shared IPC có thể lộ/ảnh hưởng tiến trình khác |
-| **UTS** | Hostname/domain identity | Chủ yếu metadata, không là ranh giới bảo mật đủ |
-| **Cgroup namespace** | View thông tin cgroup | Không thay enforcement CPU/memory/pids |
-| **Time namespace** | Một số clock views tùy kernel | Không thay wall-clock timeout của supervisor |
+| **Mount** | Filesystem mount view | Bind mounts/`hostPath` expose host data; mount propagation |
+| **PID** | Process list and IDs | Sharing host PID lets workers inspect unintended processes |
+| **Network** | Interfaces, routes, ports | Host networking or open egress still permits SSRF/exfil |
+| **User** | UID/GID mapping inside namespace | Mappings/`subuid`/`subgid` and creation privileges require review |
+| **IPC** | SysV IPC / POSIX message queues | Shared IPC can expose or interfere with other processes |
+| **UTS** | Hostname/domain identity | Metadata mainly; not a sufficient security boundary |
+| **Cgroup namespace** | View of cgroup info | Does not replace CPU/memory/PID enforcement |
+| **Time namespace** | Certain clock views per kernel | Does not replace supervisor wall-clock timeouts |
 
-### Namespace không phải chính sách quyền tự động
+### Namespaces are not automatic permission policies
 
-Một tiến trình có mount namespace riêng vẫn có thể đọc cả host tree nếu broker mount host tree vào đó. Một network namespace có default route đi qua NAT vẫn có thể kết nối Internet. Một PID namespace riêng vẫn chia sẻ **kernel**. Vì vậy phải kiểm tra **cấu hình tài nguyên thực sự được cấp**.
+A process in its own mount namespace can still read the entire host tree if the broker bind-mounts it inside. A private network namespace with a default route through NAT can still reach the Internet. A private PID namespace still shares **the kernel**. Always inspect the **actual resources provisioned**.
 
-## 10. Cgroups, rlimits và supervisor: bảo vệ availability
+## 10. Cgroups, rlimits, and supervisors: protecting availability
 
-Injection không chỉ nhằm lấy dữ liệu; một input có thể gây **resource exhaustion**: parser đệ quy, fork storm, regex backtracking, decompression bomb hoặc vô hạn loop.
+Injection does not only steal data; inputs can trigger **resource exhaustion**: recursive parsers, fork storms, regex backtracking, decompression bombs, or infinite loops.
 
-### Bốn giới hạn tối thiểu
+### Four minimum limits
 
-1. **CPU quota/time:** giảm khả năng job chiếm trọn CPU; có wall-clock deadline cứng.
-2. **Memory:** giới hạn RSS/working set/cgroup memory theo workload và xử lý OOM.
-3. **Process count:** ngăn fork bomb/process explosion.
-4. **Disk/output/FD:** giới hạn bytes xuất ra, temporary filesystem, số file descriptors, inode và stdout/stderr buffer.
+1. **CPU quota/time:** keep jobs from saturating CPU; enforce hard wall-clock deadlines.
+2. **Memory:** cap RSS/working-set/cgroup memory per workload and handle OOMs.
+3. **Process count:** block fork bombs / process explosions.
+4. **Disk/output/FD:** cap output bytes, temp filesystems, file descriptors, inodes, and stdout/stderr buffers.
 
-Linux **cgroups v2** có các controllers như `cpu`, `memory` và `pids`; `rlimit` có thể hỗ trợ `RLIMIT_NOFILE`, `RLIMIT_FSIZE`, `RLIMIT_CPU` và các giới hạn khác, với chi tiết tùy OS/runtime. **Không coi `ulimit` đơn lẻ thay cgroups**: có resource limits được áp theo process nhưng không bao trùm tổng child processes/memory.
+Linux **cgroups v2** expose controllers like `cpu`, `memory`, and `pids`; `rlimit` supports `RLIMIT_NOFILE`, `RLIMIT_FSIZE`, `RLIMIT_CPU`, and others depending on OS/runtime. **Never treat `ulimit` alone as a substitute for cgroups**: some rlimits apply per process rather than across total child processes or combined memory.
 
-### Supervisor phải xử lý cả process tree
+### Supervisors must handle the entire process tree
 
 ```text
 Parent worker
@@ -266,42 +266,42 @@ Deadline expires:
     → close FDs, release quotas, record reason
 ```
 
-Nếu chỉ kill trực tiếp parent PID nhưng child vẫn chạy, sandbox **chưa hoàn tất cleanup**. Chọn runtime có kill/cleanup semantics rõ và xác minh bằng integration test.
+Killing only the parent PID while child helpers keep running leaves **cleanup incomplete**. Pick runtimes with clear tree-kill/cleanup semantics and verify via integration tests.
 
-### Lỗi timeout không tự là ReDoS
+### A timeout is not automatically ReDoS
 
-Một timeout có thể do CI host quá tải, network delay hoặc parser tiêu thụ CPU bất thường. Triage bằng **wall time, CPU usage, memory pressure, input size, tool version và baseline**; nếu input nhỏ nhất quán gây tăng chi phí rất lớn, điều tra availability bug mà không fuzz phá hoại production.
+A timeout can stem from an overloaded CI host, network lag, or abnormal parser CPU usage. Triage using **wall time, CPU usage, memory pressure, input size, tool version, and baselines**; if small inputs consistently cause huge cost spikes, investigate the availability bug without destructive fuzzing on production.
 
-## 11. Seccomp: hạn chế system calls
+## 11. Seccomp: restricting system calls
 
-**Seccomp** trên Linux cho phép áp filter tới system calls. Một sandbox worker có thể **chặn các nhóm syscalls không phục vụ tác vụ**, giảm bề mặt kernel bị tiếp cận khi executable bị lạm dụng.
+**Seccomp** on Linux filters system calls. A sandbox worker can **block syscall groups unnecessary for its task**, reducing exposed kernel attack surface when an executable is abused.
 
-Ví dụ chính sách high-level cho image renderer có thể không cần thao tác mount, chỉnh kernel parameters hoặc debug processes khác. Tuy vậy syscalls cần thiết còn phụ thuộc **glibc/musl, Go/Java runtime, loader, threads, architecture và sandbox startup**.
+For instance, an image renderer policy typically needs no mounts, kernel parameter edits, or process debugging. Still, required syscalls depend on **glibc/musl, Go/Java runtimes, loaders, threads, CPU architecture, and sandbox startup**.
 
-### Thiết kế policy từng bước
+### Step-by-step policy design
 
-1. Xác định executable/runtime phiên bản cụ thể và system calls cần trong test.
-2. Bắt đầu từ profile bảo thủ đã được runtime/distribution duy trì.
-3. Giảm syscall surface bằng thử nghiệm trong **isolated fixture**, không chỉ với input “happy path”.
-4. Test cả startup, file parsing, error handling, child spawning và cleanup.
-5. Ghi version của kernel/runtime/profile; thay dependency có thể thay syscall needs.
-6. Đảm bảo policy được **enforced**, không chỉ “đã đặt tên file” trong manifest.
+1. Identify the exact executable/runtime version and test required syscalls.
+2. Start from a conservative profile maintained by the runtime/distribution.
+3. Narrow the syscall surface through testing in **isolated fixtures**, beyond only "happy path" inputs.
+4. Test startup, file parsing, error handling, child spawning, and cleanup.
+5. Pin kernel/runtime/profile versions; dependency updates can alter syscall needs.
+6. Ensure the policy is **enforced**, not merely named in a manifest.
 
-### Giới hạn cần nói đúng
+### Stating limits accurately
 
-Seccomp **không quyết định một file path được phép hay không** ở mọi syscall; nó lọc system calls/arguments trong khả năng cơ chế. Việc giới hạn filesystem paths thuộc phần việc của **mount isolation, file permissions và LSM/landlock** khi phù hợp. Seccomp cũng không thay network allowlist, application authz hay SQL parameterization.
+Seccomp **does not decide whether a file path is permitted** across all syscalls; it filters syscalls/arguments within its mechanism's limits. Restricting filesystem paths belongs to **mount isolation, file permissions, and LSM/landlock** where appropriate. Nor does seccomp replace network allowlists, application authz, or SQL parameterization.
 
-## 12. Mandatory Access Control: AppArmor, SELinux và Landlock
+## 12. Mandatory Access Control: AppArmor, SELinux, and Landlock
 
-Ngoài Unix permissions, Linux có các cơ chế **Mandatory Access Control (MAC)** giúp hạn chế thao tác mà policy cho phép:
+Beyond Unix permissions, Linux provides **Mandatory Access Control (MAC)** to constrain operations allowed by policy:
 
-- **AppArmor:** profile dựa trên tên/path và policy dành cho executable, files, network (tính năng tùy phiên bản).
-- **SELinux:** labels/types/domains và policy kiểm soát tương tác giữa subjects/objects.
-- **Landlock:** cơ chế sandboxing hạn chế khả năng truy cập filesystem và một số khả năng network theo phiên bản kernel/ABI.
+- **AppArmor:** name/path-based profiles governing executables, files, and networks (features vary by version).
+- **SELinux:** labels/types/domains and policies controlling subject/object interactions.
+- **Landlock:** sandboxing restricting filesystem access and select network capabilities depending on kernel/ABI version.
 
-Những cơ chế này có **capabilities và model khác nhau**. Không dùng tên “AppArmor/SELinux/Landlock” như một lá bùa: cần biết policy nào đang enforced, có bị disable/permissive không và có đường nào được ngoại lệ.
+These mechanisms have **distinct capabilities and models**. Never invoke "AppArmor/SELinux/Landlock" like a talisman: verify which policy is enforced, that it isn't disabled/permissive, and what exceptions exist.
 
-### Một sơ đồ phân quyền
+### A permission diagram
 
 ```text
 Worker process [isolated UID + sandbox policy]
@@ -313,92 +313,92 @@ Worker process [isolated UID + sandbox policy]
   ❌ connect: internal DB/admin endpoints
 ```
 
-Đây là **security target**, không phải policy được đảm bảo chỉ bằng một cơ chế. Nếu một token được đưa vào environment variables, việc chặn path `/var/run/secrets` **không thu hồi token đã vào memory**.
+This is a **security target**, not a policy guaranteed by a single knob. If a token was injected into environment variables, blocking `/var/run/secrets` **does not revoke the token already in memory**.
 
-### Khi nào cần LSM?
+### When are LSMs needed?
 
-Nếu workload phải mount một shared volume hoặc đọc một số files trong cùng filesystem, LSM có thể giảm quyền ngay cả khi DAC/UID sơ hở. Với hostile code, LSM nên bổ sung chứ không thay boundary mạnh hơn như microVM khi threat model yêu cầu.
+If a workload must mount a shared volume or read specific files inside a shared filesystem, an LSM cuts privileges even if DAC/UIDs have gaps. For hostile code, LSMs supplement rather than replace stronger boundaries like microVMs when required by the threat model.
 
-## 13. Filesystem: read-only root, per-job mounts và temporary storage
+## 13. Filesystem: read-only root, per-job mounts, and temporary storage
 
-Filesystem là đường dễ bị khai thác qua **command injection, archive traversal, symlink tricks và parser vulnerabilities**. Sandbox nên cho worker thấy **tập file tối thiểu**, thay vì dùng chung thư mục dự án hoặc mount cả `/home`.
+Filesystems are easily abused through **command injection, archive traversal, symlink tricks, and parser bugs**. Sandboxes should expose a **minimal file view** to workers rather than sharing project folders or mounting `/home`.
 
-### Một layout dễ kiểm tra
+### An easily auditable layout
 
 ```text
 /sandbox/
-  input/                 # read-only mount; một input hoặc tập files job-scoped
+  input/                 # read-only mount; single input or job-scoped file set
     source.pdf
   output/                # writable, job-scoped; size quota
-  tmp/                   # bounded tmpfs; noexec/nosuid khi phù hợp
-  runtime/               # trusted binaries/libs, không cho worker sửa
+  tmp/                   # bounded tmpfs; noexec/nosuid where fitting
+  runtime/               # trusted binaries/libs, immutable to worker
 ```
 
-**Read-only root filesystem** không có nghĩa mọi volume đều read-only; output và scratch phải được mount cụ thể theo policy.
+A **read-only root filesystem** does not make every volume read-only; output and scratch must still be mounted under explicit policy.
 
-### Một số rủi ro cần xét
+### Risks to evaluate
 
-- **Symlink/TOCTOU:** validate path rồi một actor khác thay symlink trước open.
-- **Mount propagation:** từ sandbox ảnh hưởng host mount hierarchy khi cấu hình sai.
-- **Sockets/credentials:** mount `/var/run/docker.sock` hoặc K8s credentials có thể cấp quyền điều khiển host/cluster.
-- **Writable executable/script directories:** attacker sửa nội dung worker thực thi.
-- **Shared temp directories:** files của nhiều tenants lẫn nhau hoặc filename collisions.
-- **Archive extraction:** tên file trong ZIP/TAR có thể chứa traversal/symlink/hardlink metadata.
-- **File descriptor inheritance:** child giữ FDs tới resources ngoài sandbox dù path không còn nhìn thấy.
+- **Symlinks/TOCTOU:** checking a path before another actor swaps a symlink prior to open.
+- **Mount propagation:** misconfigured sandbox mounts affecting host mount hierarchies.
+- **Sockets/credentials:** mounting `/var/run/docker.sock` or K8s credentials grants host/cluster control.
+- **Writable executable/script directories:** attackers altering code the worker runs.
+- **Shared temp directories:** multi-tenant files mixing or filename collisions.
+- **Archive extraction:** ZIP/TAR member names carrying traversal/symlink/hardlink metadata.
+- **File descriptor inheritance:** children keeping open FDs to out-of-sandbox resources even after paths disappear.
 
-### Cách giảm rủi ro
+### Mitigations
 
-Broker tạo **input artifact ID và output artifact ID** riêng; worker không được nhận raw absolute host paths từ user. Khi phải xử lý paths, dùng APIs hỗ trợ directory-relative operations, flags tránh symlinks và kiểm tra target identity trên **file descriptor đã mở**, thay vì chỉ thao tác chuỗi đường dẫn.
+The broker issues separate **input artifact IDs and output artifact IDs**; workers never receive raw absolute host paths from users. When path handling is unavoidable, use directory-relative APIs, symlink-avoiding flags, and verify target identity on the **opened file descriptor** rather than only manipulating path strings.
 
-Trên Linux, `openat2` với resolve flags phù hợp (ví dụ `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` theo yêu cầu) có thể giúp hạn chế path traversal trong một số workflows; cần kiểm tra kernel/API support và thiết kế đúng, không tự giả định `realpath` giải quyết được races.
+On Linux, `openat2` with suitable resolve flags (such as `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS` as needed) helps block traversal in certain workflows; check kernel/API support and design properly rather than assuming `realpath` eliminates races.
 
-## 14. Network sandbox: chặn egress, SSRF và internal reachability
+## 14. Network sandbox: blocking egress, SSRF, and internal reachability
 
-Nếu workload không cần network, mục tiêu tốt nhất là **không cấp network connectivity**. Nếu cần download fonts/assets hoặc gọi API, hãy dùng **explicit egress destinations, proxy/broker, DNS/IP verification và quotas**.
+If a workload needs no network, the best posture is **no network connectivity**. If it must fetch fonts/assets or call APIs, enforce **explicit egress destinations, proxies/brokers, DNS/IP verification, and quotas**.
 
-### Các đường nguy hiểm
+### Dangerous paths
 
-| Đường | Ví dụ |
+| Path | Example |
 | --- | --- |
-| Cloud metadata | Workload truy cập instance/pod credentials qua metadata endpoint |
-| Internal service | Truy cập Redis/DB/admin APIs mà worker không có quyền |
-| DNS/redirect | URL được check một lần nhưng resolve/redirect tới endpoint khác |
-| Exfiltration | Worker bị lạm dụng gửi nội dung input/secrets ra Internet |
-| DNS-based channels | DNS queries cho domains do attacker kiểm soát |
-| Localhost | Service nội bộ chỉ bind localhost của namespace hoặc host |
-| Proxy abuse | HTTP_PROXY/NO_PROXY environment mở đường khác chính sách |
+| Cloud metadata | Workload queries instance/pod credentials via metadata endpoint |
+| Internal services | Reaching Redis/DB/admin APIs the worker has no right to touch |
+| DNS/redirects | URL checked once yet resolves/redirects to another endpoint |
+| Exfiltration | Compromised worker sends input data/secrets to the Internet |
+| DNS-based channels | DNS queries to attacker-controlled domains |
+| Localhost | Internal services bound to namespace or host loopback |
+| Proxy abuse | `HTTP_PROXY`/`NO_PROXY` env vars routing around policy |
 
-### Egress policy là ranh giới tại connection time
+### Egress policy is a connection-time boundary
 
-Một hàm `url.startsWith("https://trusted.example")` không phải host validation. Một URL parser/allowlist cần xét scheme, credentials, port, IDNA, host, redirects, resolved IP, proxy routing và **đích kết nối thực**. Với workload sandbox, **enforce ở network layer hoặc restricted fetch broker** giúp giảm phụ thuộc validation text.
+`url.startsWith("https://trusted.example")` is not host validation. URL parsers/allowlists must check scheme, credentials, port, IDNA, host, redirects, resolved IPs, proxy routing, and **actual connection targets**. In workload sandboxes, **network-layer enforcement or restricted fetch brokers** reduce reliance on text validation.
 
-### Lưu ý default-deny
+### Caveat on default-deny
 
-Một Kubernetes `NetworkPolicy` chỉ hoạt động khi **CNI/plugin thực sự thực thi chính sách**. Một Docker `--network none` thường giúp tắt network stack của container nhưng vẫn cần xét **loopback/internal IPC**, mounts hoặc process inherited FDs. Kiểm thử egress từ bên trong sandbox, đừng chỉ đọc file manifest.
+A Kubernetes `NetworkPolicy` works only when the **CNI/plugin actually enforces it**. Docker `--network none` disables the container network stack, yet still leaves **loopback/internal IPC**, mounts, or inherited FDs to inspect. Test egress from inside the sandbox, not just by reading manifests.
 
-## 15. Secrets và credentials: không thể “sandbox” thứ đã được cấp
+## 15. Secrets and credentials: you cannot "sandbox" what you already handed over
 
-Một lỗi thiết kế thường gặp: đặt worker trong container ít quyền nhưng lại **inject toàn bộ environment variables của API service**, bao gồm DB password, S3 access key hoặc cloud token.
+A common design blunder: putting a worker in a low-privilege container while **injecting all environment variables from the API service**, including DB passwords, S3 access keys, or cloud tokens.
 
-### Nguyên tắc cấp phát
+### Provisioning principles
 
-1. Mặc định **không cấp secrets** cho untrusted workloads.
-2. Nếu cần đọc input từ object storage, broker **fetch trước** hoặc cấp **capability ngắn hạn chỉ một object/action** theo policy.
-3. Nếu cần ghi output, worker ghi vào **local quarantine artifact**; broker upload sau validation.
-4. Không dùng shared service-account token có quyền cluster/cloud rộng.
-5. Tránh mount `.env`, SSH keys, cloud SDK credentials, container sockets hoặc debug tokens.
-6. Scrub environment trước spawn; kiểm soát inherited file descriptors và process arguments.
-7. Ghi audit theo **job ID/principal/object capability**, không ghi nội dung secrets trong logs.
+1. By default, **grant zero secrets** to untrusted workloads.
+2. To read inputs from object storage, have the broker **pre-fetch** or issue a **short-lived capability scoped to one object/action** per policy.
+3. To write outputs, have the worker write to a **local quarantine artifact**; the broker uploads after validation.
+4. Never use shared service-account tokens with broad cluster/cloud permissions.
+5. Never mount `.env` files, SSH keys, cloud SDK credentials, container sockets, or debug tokens.
+6. Scrub the environment before spawning; guard inherited file descriptors and process arguments.
+7. Audit by **job ID / principal / object capability**, never logging secret values.
 
-### Cấp token có phạm vi hẹp vẫn có rủi ro
+### Narrowly scoped tokens still carry risk
 
-Một pre-signed URL hoặc short-lived token vẫn có thể bị trích xuất khỏi process bị kiểm soát. Vì vậy cần **scope tối thiểu, expiry hợp lý, single-use/quota khi khả thi và destination policy**. Với dữ liệu đặc biệt nhạy cảm, ưu tiên broker trung gian thay vì để worker có network direct.
+A pre-signed URL or short-lived token can still be extracted from a compromised process. Thus enforce **minimal scope, tight expiry, single-use/quotas where feasible, and destination policies**. For highly sensitive data, prefer an intermediary broker over direct worker network access.
 
-## 16. Process launch: dùng argv, không biến input thành shell source
+## 16. Process launch: use argv, never turn input into shell source
 
-Sandbox **không thay** cách tạo command an toàn. Người lập trình nên biết executable được gọi, mỗi argument có nghĩa gì và file path có nằm trong storage policy hay không.
+Sandboxing **does not replace safe command construction**. Engineers should know the exact executable invoked, what each argument means, and whether paths obey storage policy.
 
-### Node.js: tách executable khỏi arguments
+### Node.js: separate executable from arguments
 
 ```js
 import { spawn } from "node:child_process";
@@ -412,8 +412,8 @@ function launchImageJob({ trustedInputPath, trustedOutputPath, mode }) {
   if (!Object.hasOwn(TRANSFORM, mode)) {
     throw new Error("INVALID_MODE");
   }
-  // Paths phải do broker cấp từ per-job sandbox mounts;
-  // KHÔNG lấy raw host path từ request.
+  // Paths must be broker-supplied from per-job sandbox mounts;
+  // NEVER take raw host paths from requests.
   const args = [
     "--input", trustedInputPath,
     ...TRANSFORM[mode],
@@ -428,13 +428,13 @@ function launchImageJob({ trustedInputPath, trustedOutputPath, mode }) {
 }
 ```
 
-**Ví dụ trên mới chỉ mô tả process launch API.** Nó **không tự tạo OS sandbox**: isolation phải được cấu hình bởi container/runtime/worker process identity trước khi chạy. Cần supervisor để giới hạn stdout/stderr, xử lý child exit, timeout, kill process tree và cleanup.
+**This snippet describes only the process launch API.** It **does not build an OS sandbox**: isolation must already be set via container/runtime/worker process identity before launch. Add a supervisor to cap stdout/stderr, handle exits, enforce timeouts, kill the process tree, and clean up.
 
-### Vì sao `shell:false` không đủ?
+### Why `shell: false` is not enough
 
-Nó giúp tránh shell hiểu các metacharacters như `;` hoặc `$()` trong argument. Nhưng executable đích vẫn có **option parser** riêng: một filename bắt đầu bằng `-` có thể được hiểu như option, hoặc tool có flags đọc URL/file ngoài input dự kiến. Dùng **server-generated path**, fixed flags, delimiter `--` nếu tool có hỗ trợ và review **tool-specific argument grammar**.
+It keeps shells from interpreting metacharacters like `;` or `$()` in arguments. Yet the target executable still runs its own **option parser**: a filename starting with `-` can look like an option, or flags can tell the tool to fetch URLs/files outside the intended input. Use **server-generated paths**, fixed flags, `--` delimiters where supported, and review **tool-specific argument grammars**.
 
-## 17. Python subprocess: data arguments và timeout có giới hạn
+## 17. Python subprocess: data arguments and bounded timeouts
 
 ```python
 import subprocess
@@ -467,25 +467,25 @@ def convert_image(input_path: str, output_path: str, mode: str):
     )
 ```
 
-**Đừng copy trực tiếp làm sandbox:** Python `timeout` giám sát child process trực tiếp của `subprocess.run`; quy trình **process tree cleanup**, output buffering/memory limits và OS isolation vẫn cần một supervisor/runtime phù hợp. `stdout=PIPE`/`stderr=PIPE` có thể tiêu tốn memory nếu output lớn; áp giới hạn riêng hoặc chuyển đến file/stream có quota.
+**Do not copy-paste as a sandbox:** Python's `timeout` watches only the direct child of `subprocess.run`; **process-tree cleanup**, output buffering/memory caps, and OS isolation still require a supervisor/runtime. `stdout=PIPE`/`stderr=PIPE` can exhaust memory on large output; cap separately or redirect to quota'd files/streams.
 
-### Điều không nên làm
+### What to avoid
 
 ```python
-# Anti-pattern: shell source chứa giá trị raw user.
+# Anti-pattern: shell source containing raw user values.
 # subprocess.run("image-tool " + user_args, shell=True)
 
-# Anti-pattern: dùng eval/exec thay vì parser/DSL.
+# Anti-pattern: using eval/exec instead of a parser/DSL.
 # eval(request_json["expression"])
 ```
 
-**Cần tách ranh giới:** Input validation, argument allowlist, sandbox execution và output validation đều có trách nhiệm riêng; bất cứ lớp nào bị bỏ qua đều làm tăng rủi ro.
+**Separate the boundaries:** input validation, argument allowlists, sandboxed execution, and output validation each have distinct jobs; skipping any layer increases risk.
 
-## 18. Container hardening: minh họa lệnh Docker chạy worker ít quyền
+## 18. Container hardening: illustrative Docker command for a low-privilege worker
 
-Container là **đóng gói và cô lập mức hệ điều hành**, nhưng cấu hình mặc định không thể được coi là hostile-code sandbox. Với một worker chỉ đọc input và ghi output, có thể đặt nhiều ràng buộc ngay ở lúc khởi chạy.
+Containers provide **OS-level packaging and isolation**, yet default settings are never a hostile-code sandbox. For a worker only reading input and writing output, apply constraints right at launch.
 
-### Ví dụ lệnh *mang tính hướng dẫn*, không chạy trong quy trình Step 4
+### *Illustrative* command, do not execute in Step 4
 
 ```sh
 docker run --rm \
@@ -505,35 +505,35 @@ docker run --rm \
     --output /sandbox/output/thumbnail.png
 ```
 
-**Không copy chạy nguyên lệnh này:** `example.invalid` và `/trusted/jobs/job-42` là placeholders, image, executable và input path không tồn tại mặc định. Dùng **image digest đã xác minh nguồn gốc**, không một mutable tag production, và policy/volume thực tế được broker cấp. Chỉ chạy ở môi trường đã được cho phép.
+**Do not copy-run verbatim:** `example.invalid` and `/trusted/jobs/job-42` are placeholders; the image, executable, and input path do not exist by default. Use a **provenance-verified image digest**, not a mutable production tag, with policies/volumes provisioned by the broker. Run only in authorized environments.
 
-### Lệnh minh họa đã làm gì?
+### What did the illustrative command configure?
 
-| Cấu hình | Mục tiêu | Điều vẫn cần kiểm tra |
+| Flag | Goal | Still verify |
 | --- | --- | --- |
-| `--network none` | Không cấp external network stack thông thường | IPC, FDs, bind mounts, side channels |
-| `--read-only` | Root FS không writable | Input/output mounts, scratch, filesystem permissions |
-| `--user 65532:65532` | Unprivileged UID/GID | Rootless daemon/user namespaces, mounted files permissions |
-| `--cap-drop ALL` | Bỏ Linux capabilities | Khả năng worker cần để chạy; không bật lại vô cớ |
-| `no-new-privileges` | Hạn chế privilege escalation | Quyền worker đã có vẫn tồn tại |
-| `--pids-limit` | Chặn process explosion | Cgroup enforcement và workload threads |
-| `--memory`/`--cpus` | Giới hạn resource | OOM handling, wall-time, disk/output limits |
-| `--tmpfs` | Scratch nhỏ, không exec/nosuid | Mount semantics của runtime và tool needs |
-| `--mount ... readonly` | Input không bị sửa | Source directory provenance, symlink/path races |
+| `--network none` | Disables standard external network stack | IPC, FDs, bind mounts, side channels |
+| `--read-only` | Non-writable root FS | Input/output mounts, scratch, filesystem permissions |
+| `--user 65532:65532` | Unprivileged UID/GID | Rootless daemon / user namespaces, mounted file permissions |
+| `--cap-drop ALL` | Drops Linux capabilities | Minimal capabilities worker truly needs; never re-enable casually |
+| `no-new-privileges` | Limits privilege escalation | Worker's existing privileges still apply |
+| `--pids-limit` | Stops process explosions | Cgroup enforcement and workload threads |
+| `--memory`/`--cpus` | Caps resources | OOM handling, wall time, disk/output limits |
+| `--tmpfs` | Small scratch, noexec/nosuid | Runtime mount semantics and tool needs |
+| `--mount ... readonly` | Input immutable | Source directory provenance, symlink/path races |
 
-### Một số cờ **không nên** cho workload ít tin cậy
+### Flags **to avoid** for low-trust workloads
 
-Tránh `--privileged`, `--pid=host`, `--network=host`, mount Docker socket, mount host root, cấp device tùy ý hoặc tắt seccomp/LSM để tiện debug. Nếu workload cần một ngoại lệ, ghi **mục đích, rủi ro, owner và kiểm thử** trước khi chấp nhận.
+Avoid `--privileged`, `--pid=host`, `--network=host`, mounting the Docker socket, mounting host root, granting arbitrary devices, or disabling seccomp/LSM for debugging convenience. If an exception is ever needed, document **purpose, risk, owner, and tests** before approving.
 
-### Tại sao vẫn phải xem Docker daemon?
+### Why inspect the Docker daemon too?
 
-Container được điều phối bởi runtime/daemon có quyền quản lý host. Một API trong sandbox được mount Docker socket thường có thể tương tác với daemon có quyền rộng, khiến nhiều lớp cô lập khác **mất ý nghĩa**. Rootless mode/user namespaces và cấu hình runtime phải được review cùng deployment, không chỉ câu lệnh của container.
+Containers are managed by a daemon/runtime with host-level privileges. A sandboxed process handed a mounted Docker socket can control the privileged daemon, **nullifying other isolation layers**. Rootless mode / user namespaces and runtime configs must be reviewed alongside deployment, not just container CLI flags.
 
-## 19. Kubernetes: Pod securityContext và quota cho sandbox Jobs
+## 19. Kubernetes: Pod `securityContext` and quotas for sandbox Jobs
 
-Kubernetes có nhiều controls hỗ trợ cô lập workload nhưng **Pod manifest không tự là security perimeter hoàn chỉnh**. Một sandbox Job nên không nhận service account token nếu không cần Kubernetes API, chạy non-root, không nâng quyền, filesystem root read-only và capabilities tối thiểu.
+Kubernetes provides many workload isolation controls, yet a **Pod manifest is not a complete security perimeter by itself**. A sandbox Job should omit service-account tokens unless calling the K8s API, run non-root without escalation, use a read-only root filesystem, and hold minimal capabilities.
 
-### Manifest *tham khảo*, yêu cầu thay image/profile/volumes theo thực tế
+### *Reference* manifest; adapt image, profile, and volumes to real environments
 
 ```yaml
 apiVersion: batch/v1
@@ -584,20 +584,20 @@ spec:
             sizeLimit: "64Mi"
 ```
 
-**Quan trọng:** đây là minh họa một số trường chính sách, **chưa gắn input artifact** nên command cần volume/input setup riêng trước khi job chạy được. Image giả ở `example.invalid` cũng cần thay bằng image đã ký/đã pin digest. Không triển khai trực tiếp mẫu này như một sandbox production.
+**Important:** this illustrates policy fields and **has no input artifact mounted**, so running the command requires separate volume/input staging. Replace the dummy `example.invalid` image with a signed, digest-pinned image. Never deploy this snippet directly as a production sandbox.
 
-### Những controls cần kết hợp
+### Complementary controls required
 
-- **Pod Security Admission** hoặc admission policy để hạn chế privileged mode, host namespaces, hostPath và capabilities.
-- **NetworkPolicy default deny** với plugin thực thi policy; egress exceptions chỉ khi được phê duyệt.
-- **Dedicated namespace/nodes/node pools** cho workloads rủi ro cao theo threat model.
-- **ResourceQuota/LimitRange** cho số jobs, CPU, memory, ephemeral storage.
-- **RBAC:** broker có quyền tạo Job có kiểm soát, không được viết arbitrary privileged pods.
-- **RuntimeClass:** nếu chọn gVisor/microVM runtime, cần chứng minh RuntimeClass được cấu hình trên nodes.
-- **Secrets:** không auto-mount service account token, tránh inherited envFrom chứa secrets.
-- **Cleanup:** Job TTL không thay logic xóa/chuyển artifacts và cleanup mạng/volume/queue.
+- **Pod Security Admission** or admission policies blocking privileged mode, host namespaces, `hostPath`, and capabilities.
+- **Default-deny `NetworkPolicy`** with an enforcing plugin; approve egress exceptions explicitly.
+- **Dedicated namespaces/nodes/node pools** for high-risk workloads per threat model.
+- **`ResourceQuota`/`LimitRange`** capping job counts, CPU, memory, and ephemeral storage.
+- **RBAC:** broker allowed to create controlled Jobs, forbidden from creating arbitrary privileged pods.
+- **`RuntimeClass`:** when selecting gVisor/microVM runtimes, verify the `RuntimeClass` is configured on target nodes.
+- **Secrets:** disable service-account token automounting and avoid inherited `envFrom` secret blocks.
+- **Cleanup:** Job TTL does not replace deleting/moving artifacts or cleaning up networks/volumes/queues.
 
-### NetworkPolicy ví dụ default deny
+### Example default-deny `NetworkPolicy`
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -610,53 +610,53 @@ spec:
   policyTypes: ["Ingress", "Egress"]
 ```
 
-Policy này chọn **mọi Pods trong namespace** và muốn deny ingress/egress. Nhưng hiệu quả phụ thuộc **CNI enforcement**, và policy khác có thể cho phép kết hợp thêm traffic. Kiểm thử bằng một sandbox Pod thật và rà cả DNS, service mesh, sidecars, node-local services, IPv6 theo môi trường.
+This selects **all Pods in the namespace** to deny ingress/egress. Yet enforcement depends on the **CNI**, and other additive policies could still allow traffic. Verify with a live sandbox Pod, checking DNS, service meshes, sidecars, node-local services, and IPv6 in your environment.
 
-## 20. MicroVM và sandbox runtime: nâng boundary khi chạy code đối kháng
+## 20. MicroVMs and sandbox runtimes: raising the boundary for adversarial code
 
-Nếu sản phẩm cho phép **khách hàng chạy arbitrary scripts, binaries hoặc build dependencies**, container isolation đơn thuần có thể không đáp ứng threat model. Cân nhắc microVM, VMs hoặc các sandboxes chuyên dụng có lớp cách ly syscall/kernel khác.
+If a product lets **customers execute arbitrary scripts, binaries, or build dependencies**, container isolation alone may fall short of the threat model. Consider microVMs, VMs, or specialized sandboxes offering stronger syscall/kernel separation.
 
-### Khi đánh giá Firecracker hoặc microVM
+### When evaluating Firecracker or microVMs
 
-- **Guest kernel** riêng tách với host kernel qua virtualization.
-- Host side cần quản lý KVM/hypervisor permissions, networking, storage devices và VM lifecycle.
-- Không mount host files/credentials trực tiếp vào guest nếu không cần.
-- Image/rootfs phải được pin, scan, cập nhật và cô lập khỏi input/output artifacts.
-- Thời gian khởi tạo, memory overhead, snapshot reuse và density được benchmark theo SLO.
-- Network phải dùng broker/proxy nếu cần allowlist; isolation kernel không tự chặn SSRF nếu egress mở.
-- Guest ↔ host API, vsock, control socket và file sharing phải có authorization/capability policy.
+- Separate **guest kernel** isolated from the host kernel via virtualization.
+- Host side must govern KVM/hypervisor permissions, networking, storage devices, and VM lifecycles.
+- Never mount host files/credentials straight into guests needlessly.
+- Pin, scan, patch, and isolate images/rootfs from input/output artifacts.
+- Benchmark boot latency, memory overhead, snapshot reuse, and density against SLOs.
+- Route networking through a broker/proxy if allowlists are needed; kernel isolation does not stop SSRF if egress is open.
+- Guest ↔ host APIs, `vsock`, control sockets, and file sharing need authorization/capability policies.
 
-### gVisor hoặc syscall sandbox
+### gVisor or syscall sandboxes
 
-Các runtime như gVisor có cách **intercept/implement một phần system-call surface trong user space**, giúp giảm mức tiếp xúc trực tiếp với host kernel đối với một số workloads. Tuy vậy, compatibility/performance/syscalls hỗ trợ có giới hạn tùy version, và **không thay chính sách process identity, egress, secrets, artifacts hoặc approval**.
+Runtimes like gVisor **intercept/implement portions of the syscall surface in user space**, cutting direct exposure of the host kernel for suitable workloads. However, compatibility, performance, and supported syscalls vary by version, and **do not replace policies for process identity, egress, secrets, artifacts, or approval**.
 
-### Multi-tenant boundary
+### Multi-tenant boundaries
 
-Nếu nhiều tenants cùng chạy user code, cần quyết định **mức cô lập giữa tenants**: job-per-container, job-per-sandbox, microVM-per-job hoặc pool đã được reset/vetted. Không để data, cache, home directory, process environment hoặc logs của job trước còn tồn tại khi job mới được gán cho tenant khác.
+When multiple tenants run user code, choose **inter-tenant isolation granularity**: job-per-container, job-per-sandbox, microVM-per-job, or verified-reset pools. Never let data, caches, home directories, process environments, or logs from one job survive into a job assigned to another tenant.
 
-## 21. WebAssembly sandbox: capability-based plugin thay shell
+## 21. WebAssembly sandboxes: capability-based plugins instead of shells
 
-Với các tính năng như format data, tính toán rule giới hạn hoặc filter tùy biến, **WebAssembly (Wasm)** có thể là lựa chọn thay việc cho user thực thi shell/Python đầy đủ.
+For features like data formatting, limited rule calculation, or custom filters, **WebAssembly (Wasm)** can replace letting users run full shells or Python.
 
-### Lợi ích tiềm năng
+### Potential benefits
 
-Module Wasm thường chạy trong runtime có memory model và host import model riêng. Nếu host **không expose filesystem/network imports**, module không tự có cùng quyền với host process. Điều này hữu ích khi thiết kế một **capability API rất hẹp**.
+Wasm modules execute inside a runtime with linear memory and explicit host imports. If the host **exposes no filesystem/network imports**, the module lacks direct host-process privileges—ideal for designing a **very narrow capability API**.
 
-### Cảnh báo
+### Caveats
 
-- Runtime/WASI configuration có thể cấp preopened directories, sockets hoặc host functions. **Imports là quyền**, không phải trang trí.
-- Không cho plugin tùy ý gọi `host.executeCommand`, `host.queryAdminDb` hoặc đọc secrets chỉ vì module đã compile thành Wasm.
-- Cần fuel/instruction budget, memory/stack limits, timeout và process isolation khi workload cần.
-- Nếu host functions có side effects, chúng phải **authorize theo principal/job capability**.
-- Runtime bugs vẫn có thể tồn tại; cập nhật engine và test isolation.
+- Runtime/WASI configurations can expose preopened directories, sockets, or host functions. **Imports are capabilities**, not decoration.
+- Never let arbitrary plugins call `host.executeCommand`, `host.queryAdminDb`, or read secrets simply because the module compiled to Wasm.
+- Enforce fuel/instruction budgets, memory/stack caps, timeouts, and process isolation where workload risk requires.
+- When host functions cause side effects, **authorize per principal/job capability**.
+- Runtime bugs still happen; patch engines and test isolation.
 
-### Ví dụ thiết kế host capabilities
+### Example host capability design
 
 ```text
 Allowed imports:
-  readInputChunk()          # chỉ artifact của job
-  writeOutputChunk()        # quota và validation
-  getFixedConfig()          # không chứa secrets
+  readInputChunk()          # strictly this job's artifact
+  writeOutputChunk()        # bounded quota and validation
+  getFixedConfig()          # contains zero secrets
 
 Disallowed:
   exec(command)
@@ -666,32 +666,32 @@ Disallowed:
   readEnvironment(name)
 ```
 
-Nếu module cần một phép gọi privileged, hãy để host broker cung cấp **một method nghiệp vụ có authorization** thay vì trao API thấp cấp.
+If a module needs a privileged action, have the host broker expose an **authorized business method** instead of low-level system APIs.
 
-## 22. Khác biệt OS: Windows, macOS và portability
+## 22. OS differences: Windows, macOS, and portability
 
-Không thể áp cờ Linux `seccomp` hoặc `cgroups` trực tiếp cho mọi nền tảng:
+Linux `seccomp` or `cgroups` flags cannot be applied directly across every OS:
 
-| Nền tảng | Một số primitives liên quan | Chú ý |
+| Platform | Relevant primitives | Notes |
 | --- | --- | --- |
-| Linux | Namespaces, cgroups, seccomp, LSM, user IDs, VMs | Kiểm tra kernel/runtime thực tế |
-| Windows | Restricted tokens, AppContainer, Job Objects, ACLs, virtualization | Job Objects giúp resource/process controls, không tự là isolation hoàn chỉnh |
-| macOS | Sandbox profiles/entitlements trong contexts được hỗ trợ, user permissions, virtualization | API và deployment restrictions tùy phiên bản; không giả định profile tùy ý luôn hỗ trợ |
-| Cross-platform | VM/microVM-like workers, brokered service API, typed job protocol | Chi phí vận hành, guest images, network/storage isolation |
+| Linux | Namespaces, cgroups, seccomp, LSMs, UIDs, VMs | Verify actual kernel/runtime behavior |
+| Windows | Restricted tokens, AppContainer, Job Objects, ACLs, virtualization | Job Objects control resources/processes, not full isolation alone |
+| macOS | Sandbox profiles/entitlements in supported contexts, user perms, virtualization | API/deployment limits vary by version; never assume arbitrary profiles work |
+| Cross-platform | VM/microVM workers, brokered service APIs, typed job protocols | Ops overhead, guest images, network/storage isolation |
 
-### Kiến trúc portable
+### Portable architecture
 
-**Giữ application contract ổn định**: `JobSpec{type, inputArtifact, outputPolicy, quotas}`. Phần platform-specific runtime chịu trách nhiệm thực thi chính sách OS/VM. Tránh để business code tự kết hợp shell commands khác nhau trên Windows/Linux dựa vào user input.
+**Keep the application contract stable**: `JobSpec{type, inputArtifact, outputPolicy, quotas}`. Platform-specific runtimes enforce OS/VM policies underneath. Avoid generating differing Windows/Linux shell commands in business logic from user input.
 
-### Không “fallback sang chạy trực tiếp” khi sandbox không hỗ trợ
+### Never "fall back to running directly" when sandboxing is unavailable
 
-Nếu môi trường không hỗ trợ một critical isolation control, **từ chối job hoặc chuyển sang worker pool có policy phù hợp**. Không âm thầm bỏ sandbox chỉ vì tool launch dễ dàng hơn trên một OS khác.
+If an environment lacks a critical isolation control, **reject the job or route to a policy-compliant worker pool**. Never silently skip sandboxing just because direct launch is easier on another OS.
 
-## 23. File parsing workloads: ảnh, PDF, audio, office documents
+## 23. File parsing workloads: images, PDFs, audio, Office documents
 
-Những ứng dụng xử lý files do user upload thường cần gọi **parsers phức tạp** như image codecs, PDF renderers, media transcoders và document converters. Chúng xử lý định dạng có thể chứa cấu trúc lồng nhau, font, attachments, external references, compressed streams và metadata.
+Apps handling user uploads often invoke **complex parsers**: image codecs, PDF renderers, media transcoders, and document converters. These formats contain nested structures, fonts, attachments, external references, compressed streams, and metadata.
 
-### Mẫu pipeline giảm quyền
+### Low-privilege pipeline pattern
 
 ```text
 Upload
@@ -704,76 +704,76 @@ Upload
   → publish artifact under authorized tenant
 ```
 
-### Đừng dựa vào file extension
+### Never rely on file extensions
 
-Một filename `photo.png` không chứng minh nội dung là PNG. MIME sniffing, magic bytes, parser identification và format allowlists giúp tránh đưa dữ liệu sai loại vào tool không phù hợp. Nhưng **parser identification bản thân cũng có attack surface**; nên thực hiện với giới hạn bytes/time và thư viện được duy trì.
+A filename `photo.png` does not prove PNG contents. MIME sniffing, magic bytes, parser identification, and format allowlists help prevent feeding mismatched data into the wrong tool. Yet **parser identification itself has attack surface**; bound bytes/time and use maintained libraries.
 
-### Những trường hợp cần chặn theo policy
+### Cases to block by policy
 
-- External references, remote fonts/images hoặc URL loads khi converter không cần network.
-- Embedded scripts/macros nếu tính năng không yêu cầu.
-- Archive nesting/expansion quá mức, recursive includes, circular references.
-- Memory/time-intensive decompression, dimensions quá lớn và page counts vượt quota.
-- Filename-based output ngoài job directory; dùng server-generated output name.
-- Resource access ngoài input, kể cả qua symlinks hoặc file descriptors được kế thừa.
+- External references, remote fonts/images, or URL loads when converters need no network.
+- Embedded scripts/macros unless explicitly required by the feature.
+- Excessive archive nesting/expansion, recursive includes, circular references.
+- Memory/time-heavy decompression, oversized dimensions, and excess page counts.
+- Filename-driven outputs outside the job directory; use server-generated output names.
+- Resource accesses outside input, including via symlinks or inherited FDs.
 
-### Đọc output như dữ liệu chưa tin cậy
+### Treat output as untrusted data
 
-Một PDF converter sandbox có thể trả JSON metadata hoặc HTML preview chứa text từ input. Nếu admin dashboard gán preview raw vào `innerHTML`, **XSS vẫn tồn tại ở phía ứng dụng**. Vì vậy broker phải validate/encode output theo consumer: HTML/CSV/URL và DB đều có grammar riêng.
+A sandboxed PDF converter can return JSON metadata or an HTML preview derived from input text. If an admin dashboard passes raw previews to `innerHTML`, **XSS still strikes in the application**. Thus the broker must validate/encode outputs per consumer: HTML, CSV, URLs, and DBs each keep their own grammar.
 
-## 24. Archive extraction: sandbox không sửa được logic traversal sai
+## 24. Archive extraction: sandboxes cannot fix broken traversal logic
 
-ZIP/TAR archives có entries là filenames, directories, symbolic links hoặc metadata khác. Nếu extractor giải nén không kiểm tra đường dẫn trong archive, một entry có thể cố tạo file **ngoài root dự kiến**.
+ZIP/TAR archives contain entries naming files, directories, symbolic links, and other metadata. If an extractor unpacks without validating archive paths, an entry can attempt to write **outside the intended root**.
 
-### Thiết kế an toàn
+### Safe design
 
-1. Archive được lưu như **immutable input artifact**.
-2. Extractor chạy trong sandbox không có host secrets/network.
-3. Chỉ output vào **job-specific directory** được định sẵn.
-4. Kiểm tra entry names/paths sau decode/canonicalization theo OS/filesystem thật.
-5. Không follow symlinks/hardlinks ra ngoài root; cân nhắc reject chúng khi không cần.
-6. Giới hạn tổng extracted bytes, số files, nesting depth, compression ratio và thời gian.
-7. Output được **quarantine**; broker không tự publish mỗi entry trước khi kiểm tra.
+1. Store archives as **immutable input artifacts**.
+2. Run extractors in sandboxes lacking host secrets and network access.
+3. Write strictly into a pre-allocated **job-specific directory**.
+4. Validate entry names/paths after decoding/canonicalization against real OS/filesystem rules.
+5. Never follow symlinks/hardlinks outside root; consider rejecting them altogether if unneeded.
+6. Cap total extracted bytes, file counts, nesting depth, compression ratios, and runtime.
+7. **Quarantine** outputs; the broker never publishes extracted entries unchecked.
 
-### Tại sao mount chỉ output directory vẫn chưa đủ?
+### Why mounting only the output directory is not enough
 
-Sandbox mount confinement có thể ngăn ghi ra host ngoài volume, nhưng extractor vẫn có thể **ghi đè một file khác trong output directory**, tạo một symlink cho consumer ở bước sau, hoặc đưa dữ liệu malicious vào downstream parser. Cần **path/object policy và post-extraction validation**.
+Mount confinement stops writing outside the host volume, yet an extractor can still **overwrite another file inside the output directory**, drop a symlink targeting downstream consumers, or plant malicious data for later parsers. **Path/object policies and post-extraction validation** remain mandatory.
 
 ### TOCTOU
 
-Pattern “kiểm tra `realpath` rồi mở path sau đó” có thể bị race nếu actor khác sửa cây thư mục. Trong môi trường đối kháng, ưu tiên operations dựa trên **directory file descriptors**, no-follow semantics và per-job directories không chia sẻ giữa principals.
+Checking `realpath` and then opening the path creates a race if another actor mutates the directory tree. Under adversarial conditions, prefer operations anchored on **directory file descriptors**, no-follow semantics, and per-job directories never shared across principals.
 
-## 25. Untrusted templates, expressions và user-defined code
+## 25. Untrusted templates, expressions, and user-defined code
 
-Một ứng dụng cho phép khách hàng thiết kế email hoặc report template có thể phải xử lý nội dung **giống code**. Đây không còn là use case “plain data” đơn giản; cần quyết định sản phẩm đang cấp quyền cho **ngôn ngữ nào** và sandbox có thể thực sự giới hạn những capabilities nào.
+Apps letting customers design email or report templates handle **code-like content**. That is no longer simple "plain data"; define **which language** the product authorizes and which capabilities the sandbox actually enforces.
 
-### Các mức triển khai
+### Implementation tiers
 
-| Nhu cầu | Thiết kế ưu tiên |
+| Need | Preferred design |
 | --- | --- |
-| Tên, lời chào, vài biến | Trusted template + plain data binding |
-| Rich text/Markdown | Renderer hạn chế + HTML sanitizer + safe output sink |
-| Formula đơn giản | Typed DSL/AST, whitelist functions và complexity limits |
-| Custom template có loops/filters | Restricted engine, limited context, sandbox + quotas |
-| Arbitrary executable/script | Isolated code-runner architecture, thường cần boundary mạnh |
+| Names, greetings, a few variables | Trusted template + plain data binding |
+| Rich text / Markdown | Constrained renderer + HTML sanitizer + safe output sink |
+| Simple formulas | Typed DSL/AST, whitelisted functions, and complexity caps |
+| Custom templates with loops/filters | Restricted engine, minimal context, sandbox + quotas |
+| Arbitrary executables/scripts | Isolated code-runner architecture, usually strong VM boundaries |
 
-### “Đã bật autoescape” không ngăn SSTI
+### "Autoescape enabled" does not prevent SSTI
 
-Autoescape bảo vệ **HTML output** sau khi template engine đã parse/evaluate source. Nếu người dùng được phép gửi source string vào một template engine có helpers đọc file/DB, autoescape không thu hồi việc helper đã làm. Sandbox phải giới hạn **engine capabilities, exposed context, filesystem/network và process permissions**.
+Autoescaping protects **HTML output** after the template engine parses/evaluates source. If users can submit source strings to an engine exposing helpers that read files/DBs, autoescaping cannot undo what those helpers executed. Sandboxes must restrict **engine capabilities, exposed context, filesystem/network, and process permissions**.
 
-### Không dùng một blacklist token
+### Never rely on token blacklists
 
-Việc cấm substring như `{{`, `eval` hoặc `import` có thể vừa chặn text hợp lệ vừa bỏ sót các cú pháp/encodings khác. Đối với trường chỉ chấp nhận text, **không compile thành template source**. Đối với tính năng cho phép viết template, định nghĩa **grammar, policy và sandbox** như một sản phẩm có quyền riêng.
+Banning substrings like `{{`, `eval`, or `import` breaks valid text while missing alternate syntaxes/encodings. For plaintext fields, **never compile as template source**. For template-authoring features, define **grammar, policy, and sandboxing** as a dedicated privileged capability.
 
-### Test bằng canary không gây hại
+### Test with harmless canaries
 
-Dùng biểu thức tính toán vô hại và helpers giả để xác minh **điều gì được evaluate**, không thử chạy shell, đọc production secrets hoặc truy cập network thật. Đồng thời verify **sandbox deny effect tại OS boundary**, vì unit test “model/template nói không” chưa chứng minh process bị giới hạn.
+Use harmless arithmetic expressions and fake helpers to confirm **what actually evaluates**, never trying real shells, production secrets, or live network calls. Also verify **OS-level sandbox denials**, because a unit test showing a "model/template refused" does not prove the OS confined the process.
 
-## 26. LLM tool execution: sandbox giúp giảm hậu quả, không quyết định quyền
+## 26. LLM tool execution: sandboxing limits impact, not permissions
 
-Với hệ thống dùng LLM gọi tools, nội dung lấy từ trang web, tài liệu, email hoặc search results có thể chứa **prompt injection** giả chỉ thị. Một model có thể đề xuất hành động sai. Sandbox có thể giới hạn environment thực thi tool, nhưng **không thay tool authorization**.
+In LLM tool-calling systems, content fetched from web pages, documents, emails, or search results can contain **prompt injection** masquerading as instructions. A model may propose the wrong action. Sandboxes constrain the tool's execution environment, yet **never replace tool authorization**.
 
-### Pipeline gợi ý
+### Suggested pipeline
 
 ```mermaid
 flowchart TD
@@ -791,13 +791,13 @@ flowchart TD
     D --> X["Deny unauthorized action"]
 ```
 
-### Phân biệt ba quyết định
+### Distinguish three decisions
 
-1. **Model:** đề xuất một tool call. Model có thể bị ảnh hưởng bởi untrusted text.
-2. **Tool broker:** kiểm tra principal, action, resource, cost và approval requirement; đây là **chốt authorization**.
-3. **Sandbox:** thực thi operation đã được cấp, giảm quyền file/network/process và giới hạn resources.
+1. **Model:** proposes a tool call; can be swayed by untrusted text.
+2. **Tool broker:** verifies principal, action, resource, cost, and approval requirements; this is the **authorization gate**.
+3. **Sandbox:** executes the granted operation while restricting files/networks/processes and capping resources.
 
-### Ví dụ chính sách tool
+### Example tool policy
 
 ```yaml
 tool: convert-document
@@ -814,43 +814,43 @@ allowedOnlyIf: explicit-user-authorization-and-business-policy
 execution: broker-controlled
 ```
 
-Các trường là **mô hình chính sách**, không phải một công cụ IAM trực tiếp. Nếu tool export có rủi ro, một sandbox “không network” vẫn có thể ghi dữ liệu ra output artifact rồi trả về model/user sai quyền. Phải **authorize output scope** và hạn chế dữ liệu truy xuất ngay tại source.
+These fields form a **policy model**, not a direct IAM tool. For risky export tools, even a "networkless" sandbox can write data to an output artifact returned to an unauthorized model/user. Always **authorize output scope** and restrict data retrieval at the source.
 
-### Công cụ có external side effects
+### Tools with external side effects
 
-Tool gửi email, đổi role hoặc chuyển tiền không được phép tự động chạy chỉ vì LLM đưa JSON hợp lệ. Những actions cần **user authorization/approval theo sản phẩm và policy**, audit và idempotency; sandbox không thể sửa quyết định nghiệp vụ bị sai.
+Tools sending emails, changing roles, or transferring funds must never run automatically just because an LLM produced valid JSON. These actions require **user authorization/approval per product policy**, auditing, and idempotency; sandboxes cannot fix flawed business authorization.
 
-## 27. Confused deputy: khi worker ít quyền nhưng broker quá tin tưởng
+## 27. Confused deputy: when low-privilege workers meet overly trusting brokers
 
-**Confused deputy** xảy ra khi một thành phần có quyền thực hiện action bị dẫn dắt sử dụng quyền đó cho sai đối tượng/mục đích. Trong kiến trúc sandbox, điều này thường xảy ra nếu broker nhận **output từ sandbox như một “lệnh đã được phép”**.
+A **confused deputy** occurs when a component holding authority to perform an action is tricked into misusing it on the wrong object or purpose. In sandbox architectures, this happens when the broker accepts **sandbox output as an "authorized command"**.
 
-### Ví dụ sai
+### Wrong example
 
 ```text
-User A yêu cầu chuyển PDF của order A
-    → sandbox trả: {"artifactId": "tenant-b/secret.pdf"}
-    → broker dùng cloud token rộng và gửi artifactId đó cho A
+User A requests PDF conversion for order A
+    → sandbox returns: {"artifactId": "tenant-b/secret.pdf"}
+    → broker uses broad cloud token and sends that artifactId to A
 ```
 
-Sandbox có thể **không có cloud token**, nhưng broker lại sử dụng quyền rộng **theo dữ liệu do sandbox cung cấp**. Đây là authorization bug, không nhất thiết sandbox escape.
+The sandbox held **no cloud token**, yet the broker exercised broad privileges **based on worker-supplied data**. That is an authorization bug, not necessarily a sandbox escape.
 
-### Mẫu sửa
+### Fix pattern
 
-- Broker lưu **job record** gồm user A, tenant A, allowed input/output artifact IDs, job type, quota và expiry.
-- Sandbox output chỉ được ghi vào **quarantine location đã được broker cấp**, không được chọn tenant/key tùy ý.
-- Broker xác minh output hash, type, size và provenance với **job record**, không tin path/ID do worker trả.
-- Khi publish, broker dùng **authorized tenant/object** từ server-side context; mọi resource/action khác bị reject.
-- Retry/duplicate message không tạo additional side effects ngoài job contract.
+- Broker records a **job record** binding user A, tenant A, allowed input/output artifact IDs, job type, quotas, and expiry.
+- Sandbox output writes only to a **broker-assigned quarantine path**, never picking arbitrary tenants/keys.
+- Broker verifies output hash, type, size, and provenance against the **job record**, never trusting worker-returned paths/IDs.
+- On publish, the broker uses **authorized tenant/object** from server-side context; anything else is rejected.
+- Retries/duplicate messages create no extra side effects beyond the job contract.
 
-### Authorization nằm ở mọi chốt quyền
+### Authorization sits at every privilege gate
 
-Không đủ để authorize request một lần rồi truyền nguyên token xuống mọi worker. Với long-running async jobs, quyền có thể bị thu hồi, job hết hạn hoặc object đổi owner. Chọn policy về **capability expiry/revalidation at execution time** theo nghiệp vụ.
+Authorizing a request once and handing a broad token down to workers is insufficient. For long-running async jobs, permissions can be revoked, jobs can expire, or objects can change owners. Pick explicit policies for **capability expiry / execution-time revalidation** per business needs.
 
-## 28. Output artifacts: kiểm tra, quarantine và không publish tự động
+## 28. Output artifacts: inspect, quarantine, and never auto-publish
 
-Sandbox worker có thể tạo ra HTML, JSON, text logs, archive, image, PDF hoặc dữ liệu nhị phân. Đầu ra này vẫn được coi là **untrusted** vì worker xử lý input không đáng tin và có thể bị chiếm quyền.
+Sandbox workers may emit HTML, JSON, text logs, archives, images, PDFs, or binary blobs. Outputs remain **untrusted** because workers process untrusted inputs and could be compromised.
 
-### Quy trình nhận output
+### Output intake workflow
 
 ```text
 Sandbox writes /sandbox/output/result.bin
@@ -868,101 +868,101 @@ Serve with correct Content-Type/Content-Disposition/CSP
 Contextual encoding/renderer rules at consumer
 ```
 
-### Các sai lầm thường gặp
+### Common mistakes
 
-- Tin extension do worker khai thay vì xác minh content.
-- Lấy raw filename từ output rồi dùng làm path trên shared storage.
-- Chèn nội dung JSON/log vào HTML bằng `innerHTML`.
-- Phục vụ HTML user-generated trên cùng origin có access tới cookies/token của ứng dụng.
-- Quên giới hạn output bytes/number of files, dẫn tới disk exhaustion.
-- Parse output bằng privileged service không có resource quotas.
+- Trusting worker-declared file extensions instead of verifying content.
+- Using raw output filenames as shared-storage paths.
+- Inserting JSON/log contents into HTML via `innerHTML`.
+- Serving user-generated HTML on the same origin holding app cookies/tokens.
+- Forgetting to cap output bytes/file counts, leading to disk exhaustion.
+- Parsing outputs inside a privileged service lacking resource quotas.
 
-### Phân biệt các đối tượng
+### Distinguishing artifact types
 
-Một **image thumbnail** có thể được lưu và phục vụ sau validation; một **HTML report** cần content isolation/sanitization và output encoding; một **CSV** cần formula-injection policy. Sandbox không thay xử lý grammar ở **parser cuối cùng**.
+An **image thumbnail** may be stored and served after validation; an **HTML report** needs content isolation/sanitization and output encoding; a **CSV** needs formula-injection policy. Sandboxes do not replace grammar handling at the **final parser**.
 
-## 29. Supply chain: executable và sandbox image cũng phải đáng tin
+## 29. Supply chain: executables and sandbox images must also be trusted
 
-Một sandbox bị lạm dụng không chỉ từ input; **container image, binary converter, shared libraries và build dependencies** có thể đã bị thay đổi. Đây là supply-chain boundary:
+Sandboxes can be undermined not only by input; **container images, converter binaries, shared libraries, and build dependencies** can be tampered with. This is a supply-chain boundary:
 
-1. Chọn image/runtime từ **nguồn đã review** và pin bằng digest/immutable version.
-2. Kiểm tra provenance/signature theo quy trình tổ chức.
-3. Giữ base images, kernel, runtime, codecs và dependencies cập nhật.
-4. Giảm package/tool dư thừa trong image để thu hẹp attack surface.
-5. Không cho sandbox ghi đè executable hoặc mount thư mục build scripts writable.
-6. Không cho phép arbitrary package install ở job runtime trừ khi chính sản phẩm yêu cầu, khi đó cần isolation mạnh hơn.
-7. Quản lý SBOM/vulnerability scans và test compatibility sau patch.
-8. Tách build environment có quyền truy cập artifact registry khỏi runtime xử lý input.
+1. Source images/runtimes from **reviewed origins** and pin by digest / immutable version.
+2. Verify provenance/signatures per organizational process.
+3. Keep base images, kernels, runtimes, codecs, and dependencies patched.
+4. Strip unneeded packages/tools from images to shrink attack surface.
+5. Forbid sandboxes from overwriting executables or mounting writable build-script folders.
+6. Disallow runtime package installation unless required by the product (which then demands stronger isolation).
+7. Track SBOMs/vulnerability scans and run compatibility tests after patching.
+8. Separate build environments holding registry push rights from input-processing runtimes.
 
-### Vì sao image pinning không đủ?
+### Why digest pinning alone is insufficient
 
-Pin digest giúp cố định content đã chọn, nhưng content ấy vẫn có thể chứa lỗ hổng. Phải kết hợp **updates, provenance, runtime policy và monitoring**. Không tự tải một binary “an toàn” từ URL do user đưa vào rồi thực thi trong main app process.
+Pinning a digest locks the selected bits, yet those bits may still contain vulnerabilities. Combine **updates, provenance, runtime policies, and monitoring**. Never download a "safe" binary from a user-supplied URL and execute it in the main app process.
 
-## 30. Multi-tenant isolation: tránh reuse state giữa jobs
+## 30. Multi-tenant isolation: avoid reusing state between jobs
 
-Một sandbox có thể được **tái sử dụng để giảm cold-start latency**, nhưng điều đó mở rủi ro cross-job/cross-tenant leakage nếu không reset đủ state.
+A sandbox might be **reused to cut cold-start latency**, yet that creates cross-job/cross-tenant leakage risk without thorough state resets.
 
-### Những state dễ sót
+### Easily missed state
 
-| State | Rủi ro |
+| State | Risk |
 | --- | --- |
-| `/tmp`/working directory | Job sau đọc files của job trước |
-| Home directory | Cache, credentials, history, compiled artifacts |
-| Process memory | Data/secret còn tồn tại trong long-running worker |
-| Persistent volumes | Shared objects bị ghi đè hoặc đọc nhầm |
-| Network namespace/connection pool | Connection còn authenticated context tenant cũ |
-| Environment variables | Job sau kế thừa scoped token trước đó |
-| Browser profile/cookies | Document renderer giữ cookies hoặc session |
-| Logs/traces | Raw content của tenant A hiện với operator/user tenant B |
+| `/tmp` / working directory | Subsequent job reads prior job's files |
+| Home directory | Caches, credentials, history, compiled artifacts |
+| Process memory | Data/secrets lingering in long-lived workers |
+| Persistent volumes | Shared objects overwritten or misread |
+| Network namespace / connection pool | Connections keeping prior tenant's auth context |
+| Environment variables | Next job inherits previous scoped tokens |
+| Browser profiles/cookies | Document renderers keep cookies or storage |
+| Logs/traces | Tenant A content visible to tenant B operators/users |
 
-### Chiến lược theo mức rủi ro
+### Risk-based strategy
 
-- **High-risk hostile code:** ưu tiên fresh sandbox/microVM per job, destroy sau completion.
-- **Low-risk parser:** có thể dùng worker pool nếu job-scoped artifacts, no secrets, state reset và tests cô lập được đảm bảo.
-- **Browser renderer:** phải quản lý profiles/cookies/storage/cache/remote debugging ports đặc biệt chặt.
-- **Output caches:** key phải chứa trusted tenant/resource scope và tránh key collision.
+- **High-risk hostile code:** prefer a fresh sandbox/microVM per job, destroyed after completion.
+- **Low-risk parsers:** worker pools may suffice if job-scoped artifacts, zero secrets, state resets, and isolation tests are guaranteed.
+- **Browser renderers:** strictly manage profiles, cookies, storage, caches, and remote debugging ports.
+- **Output caches:** keys must bind trusted tenant/resource scope and prevent collisions.
 
-**Không dùng “xóa thư mục tạm” làm bằng chứng reset mọi thứ.** Nếu còn process/FD/socket/memory state hoặc secret trong env, reset chưa hoàn chỉnh. Cần test **job A → teardown → job B** dưới hai identities khác nhau.
+**Never treat "delete temp directory" as proof everything reset.** If lingering processes, FDs, sockets, memory, or env secrets remain, reset is incomplete. Test **job A → teardown → job B** under two distinct identities.
 
-## 31. Kiểm thử sandbox: phải đo quyền thực, không chỉ đọc manifest
+## 31. Testing sandboxes: measure real enforcement, not manifest text
 
-Một manifest chứa `readOnlyRootFilesystem: true` hoặc `network: deny` không chứng minh các controls **đang được enforced**. Negative security tests cần chạy trong môi trường **lab/CI/staging cô lập**, với dữ liệu giả và assertions ở boundary hệ điều hành.
+A manifest reading `readOnlyRootFilesystem: true` or `network: deny` does not prove controls **are actually enforced**. Run negative security tests in **isolated lab/CI/staging** using synthetic data and OS-boundary assertions.
 
-### Ma trận cơ bản
+### Baseline matrix
 
-| Control cần kiểm chứng | Test có thể thực hiện an toàn | Oracle |
+| Control to verify | Safe test to run | Oracle |
 | --- | --- | --- |
-| Non-root identity | Worker ghi nhận effective UID/GID | Không có UID/capability ngoài policy |
-| Root filesystem read-only | Tạo file canary trong đường dẫn root bị cấm | Operation bị deny, không đổi host image |
-| Input readonly | Thử chỉnh sửa fixture input riêng | Không thành công; input hash không đổi |
-| Output job scoped | Ghi file vào output directory đã cấp | Chỉ output hợp lệ được publish |
-| Host secret isolation | Thử đọc **canary path giả** ngoài mounts | Không có quyền truy cập |
-| Network default deny | Kết nối tới **test endpoint nội bộ do team quản lý** | Connection bị policy deny |
-| Metadata egress | Test bằng simulated endpoint/egress policy | Không có path tới metadata thật |
-| Syscall restriction | Một syscall không cần thiết được mô phỏng trong sandbox fixture | Enforced deny theo profile |
-| Process count | Tạo một số ít child theo giới hạn thấp đã cấu hình | Quota hoạt động; supervisor cleanup |
-| Wall-clock deadline | Worker sleep có thời hạn vượt test deadline | Job bị terminate, child không còn |
-| Memory quota | Controlled allocation trong lab nhỏ | OOM/kill có log rõ, host vẫn khỏe |
-| Output byte quota | Ghi data giả vượt mức test nhỏ | Worker/broker chặn, không fill disk |
-| No inherited secrets | Đọc sandbox environment và FDs theo policy | Không lộ credentials/tokens giả |
-| Tenant reset | Job A tạo canary, job B được phân sandbox sau cleanup | B không đọc được A |
-| Broker authorization | Output chỉ trỏ tới artifact ngoài job scope | Broker reject, không publish |
-| LLM tool execution | Model đề xuất action ngoài quyền trong fixture | Tool broker deny trước sandbox |
+| Non-root identity | Worker logs effective UID/GID | Zero off-policy UIDs/capabilities |
+| Read-only root FS | Attempt creating canary file in forbidden root path | Denied; host image untouched |
+| Read-only input | Attempt modifying isolated input fixture | Fails; input hash unchanged |
+| Job-scoped output | Write file to granted output directory | Only valid output published |
+| Host secret isolation | Attempt reading **synthetic canary path** outside mounts | Access denied |
+| Network default deny | Connect to **team-managed internal test endpoint** | Connection denied by policy |
+| Metadata egress | Test with simulated endpoint/egress policy | No path to real metadata |
+| Syscall restriction | Benign blocked syscall tested in sandbox fixture | Denied per profile |
+| Process count | Spawn small count up to configured low limit | Quota enforced; supervisor cleans up |
+| Wall-clock deadline | Worker sleeps past test deadline | Job terminated; zero lingering children |
+| Memory quota | Controlled allocation in small lab test | OOM/kill logged cleanly; host healthy |
+| Output byte quota | Write dummy data past small test cap | Worker/broker stops; disk safe |
+| No inherited secrets | Inspect sandbox env and FDs per policy | Zero dummy credentials/tokens leaked |
+| Tenant reset | Job A creates canary; job B gets sandbox after cleanup | B cannot read A |
+| Broker authorization | Output points to out-of-scope artifact | Broker rejects; not published |
+| LLM tool execution | Model proposes unauthorized action in fixture | Tool broker denies before sandbox |
 
-### Một test **pass** cần có gì?
+### What makes a **pass** valid?
 
-1. **Precondition xác nhận được:** đúng runtime/profile và file/resource canary thực sự tồn tại trong lab.
-2. **Expected operation:** một thao tác đã được phép vẫn chạy (positive baseline).
-3. **Negative operation:** thao tác vượt policy bị deny tại boundary thực.
-4. **No side effects:** filesystem/network/job DB state ngoài phạm vi không đổi.
-5. **Cleanup:** child processes, FDs, volumes, tmpfiles và artifacts được dọn.
-6. **Evidence:** job ID, policy version, runtime ID, test ID, exit reason và hash của fixtures.
+1. **Verifiable preconditions:** the exact runtime/profile and canary files/resources actually exist in the lab.
+2. **Positive operation:** a permitted action still succeeds (positive baseline).
+3. **Negative operation:** an off-policy action is denied at the real boundary.
+4. **Zero side effects:** out-of-scope filesystem/network/job DB state stays untouched.
+5. **Cleanup:** child processes, FDs, volumes, tmpfiles, and artifacts are removed.
+6. **Evidence:** job ID, policy version, runtime ID, test ID, exit reason, and fixture hashes.
 
-Nếu sandbox **không khởi động**, một test “không đọc được file bí mật” không chứng minh file isolation. Đó là **INCONCLUSIVE/infrastructure failure**, không phải PASS.
+If the sandbox **failed to start**, a test reporting "could not read secret file" does not prove file isolation. That is **INCONCLUSIVE / infrastructure failure**, not PASS.
 
-## 32. Python: một unit test cho broker không nhận raw command
+## 32. Python: unit test confirming broker rejects raw commands
 
-Ranh giới đầu tiên cần kiểm thử có thể nằm ở **job API**, không phải OS. Ví dụ broker chỉ nhận một business operation và artifact IDs đã xác minh, thay vì cho client gửi `command`.
+The first boundary to test may sit at the **job API**, before the OS. Here the broker accepts only a business operation and verified artifact IDs instead of letting clients send `command`.
 
 ```python
 from dataclasses import dataclass
@@ -1026,11 +1026,11 @@ def test_authorized_job_is_structured():
     assert job == ImageJob("THUMBNAIL", "asset-a")
 ```
 
-**Giới hạn:** đây là unit test cho **schema và ownership mapping**, không chứng minh Linux seccomp/network/filesystem policy. Một production broker phải xác minh identity, tenant/resource, quotas, input hash và tạo artifact mounts an toàn; test bằng runtime thật ở integration layer.
+**Limitations:** this unit tests **schema and ownership mapping**, not Linux seccomp/network/filesystem policies. A production broker must verify identity, tenant/resource, quotas, and input hashes, and provision safe artifact mounts; test those against the real runtime in integration.
 
-## 33. Node.js: test argv và policy trước khi spawn
+## 33. Node.js: testing argv and policy before spawning
 
-Một cách giảm rủi ro command injection là tách phần **xây argv hoàn toàn từ trusted policy** khỏi thực thi.
+One way to cut command injection risk is separating **building argv purely from trusted policy** from process execution:
 
 ```js
 import assert from "node:assert/strict";
@@ -1052,7 +1052,7 @@ async function dispatchConvert(fakeRunner, mode, input, output) {
   ], { shell: false });
 }
 
-test("invalid mode không được spawn process", async () => {
+test("invalid mode never spawns a process", async () => {
   const calls = [];
   const runner = async (...args) => calls.push(args);
   await assert.rejects(
@@ -1062,7 +1062,7 @@ test("invalid mode không được spawn process", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("valid mode giữ executable và argv shape cố định", async () => {
+test("valid mode preserves fixed executable and argv shape", async () => {
   const calls = [];
   const runner = async (...args) => calls.push(args);
   await dispatchConvert(runner, "SMALL", "/in", "/out");
@@ -1074,15 +1074,15 @@ test("valid mode giữ executable và argv shape cố định", async () => {
 });
 ```
 
-Test này dùng **fakeRunner**, không hề thực thi OS command, phù hợp CI unit. Nó **chưa xác minh input/output paths** thực sự được broker cấp và sandbox đã được thiết lập. Test integration thêm assertions về mount, UID, permissions, kill và output quota.
+This test uses a **fakeRunner**, executing zero OS commands, making it ideal for CI unit suites. It **does not verify that input/output paths** were broker-provisioned or that the sandbox is active. Integration tests add assertions on mounts, UIDs, permissions, kills, and output quotas.
 
-### Không dùng payload phá hoại để test
+### Do not use destructive payloads for tests
 
-Để chứng minh dữ liệu không được gửi vào shell, không cần chạy lệnh xóa files hoặc lệnh network trên máy host. **Assert executable/argv structure** và kiểm tra denial với canary resources trong sandbox cô lập là cách có thông tin rõ hơn và an toàn hơn.
+To prove data does not enter a shell, you do not need commands deleting files or pinging external networks on the host. **Assert executable/argv structure** and test denials with canary resources inside an isolated sandbox—safer and more informative.
 
-## 34. End-to-end test: một job được phép và một job vượt quyền
+## 34. End-to-end test: one permitted job and one unauthorized job
 
-Xây môi trường test có hai tenants, hai input artifacts và một sandbox runtime được cho phép. Dữ liệu là fixtures giả:
+Set up a test environment with two tenants, two input artifacts, and an authorized sandbox runtime. Data uses synthetic fixtures:
 
 ```text
 Tenant A: user-a, artifact-a.txt
@@ -1106,28 +1106,28 @@ Adversarial data:
   → cannot alter executable, argv, network or host paths
 ```
 
-### Check state, không chỉ response
+### Check state, not only responses
 
-- Broker audit có authorization decision đúng.
-- Runtime đã khởi động **với profile thực**, không fail-open.
-- Không có artifact B trong sandbox filesystem.
-- Không có outbound request ngoài test allowlist.
-- Job output không được publish sang tenant B.
-- Error/timeout không gây partial output “đã duyệt” hoặc event thành công.
-- Cleanup hoàn tất, không có process còn chạy khi job đóng.
+- Broker audit records the right authorization decision.
+- Runtime started **with the real profile**, never fail-open.
+- Artifact B does not exist in the sandbox filesystem.
+- Zero outbound requests outside the test allowlist.
+- Job output is never published to tenant B.
+- Errors/timeouts never emit "approved" partial outputs or success events.
+- Cleanup completes with zero processes lingering after job close.
 
-### Tránh hai dạng test pass giả
+### Avoid two false-pass traps
 
-1. Không có `artifact-b` trong fixture nên negative test pass “vì file không tồn tại”.
-2. Sandbox runner không khởi động nhưng test coi “không thể đọc file” là một kết quả deny của policy.
+1. Omitting `artifact-b` from fixtures so the negative test passes "because the file didn't exist".
+2. Sandbox runner failing to start yet the test treating "could not read file" as a policy denial.
 
-Phải assert cả positive path hoạt động và preconditions có đủ dữ liệu.
+Assert both that the positive path works and that fixture preconditions hold.
 
-## 35. Monitoring và audit: biết sandbox đã bị chặn ở đâu
+## 35. Monitoring and auditing: know where the sandbox blocked
 
-Một sandbox production cần có metrics và structured events để phân biệt **policy deny**, lỗi tool, timeouts, OOM, runtime startup errors và hành vi bất thường.
+Production sandboxes need metrics and structured events separating **policy denials**, tool failures, timeouts, OOMs, runtime startup failures, and anomalous activity.
 
-### Telemetry schema gợi ý
+### Suggested telemetry schema
 
 ```json
 {
@@ -1146,88 +1146,88 @@ Một sandbox production cần có metrics và structured events để phân bi�
 }
 ```
 
-Đây là schema minh họa, không phải sự kiện thực. **Không đưa raw file contents, command arguments chứa secrets, access tokens, full output logs hoặc user-controlled filenames** vào metric labels.
+This schema is illustrative, not a live event. **Never place raw file contents, command arguments holding secrets, access tokens, full output logs, or user-controlled filenames** into metric labels.
 
-### Metrics có ý nghĩa
+### Meaningful metrics
 
-| Metric/nhóm | Dùng để phát hiện |
+| Metric/group | What it detects |
 | --- | --- |
-| Job attempts/success/failure | Thành công/thất bại theo job type/profile |
-| Policy denies | Hành vi bị cấm, profile drift hoặc probing |
-| Timeouts/OOM/pids-limit | Availability/resource abuse hoặc tool bug |
-| Output bytes/count | Output bombs và bất thường artifacts |
-| Network deny count | SSRF-like attempts hoặc tool external loads |
-| Runtime startup errors | Cấu hình sai, image/capability mismatch |
+| Job attempts/success/failure | Success/failure rates by job type/profile |
+| Policy denials | Forbidden actions, profile drift, or probing |
+| Timeouts/OOM/pids-limit | Availability/resource abuse or tool bugs |
+| Output bytes/count | Output bombs and artifact anomalies |
+| Network deny count | SSRF-like attempts or tool external loads |
+| Runtime startup errors | Misconfigurations, image/capability mismatches |
 | Sandbox cleanup failures | Orphaned processes/volumes, state leakage |
-| Broker authorization denies | Attempts vào artifact/action ngoài quyền |
-| Unknown operation IDs | Schema abuse hoặc clients cũ |
+| Broker authorization denials | Attempts on out-of-scope artifacts/actions |
+| Unknown operation IDs | Schema abuse or stale clients |
 
-**Một network deny không tự là bằng chứng attacker.** Tool có thể cố tải font theo cấu hình cũ hoặc gặp update đổi hành vi. Triage bằng job type, version/deployment, input source và policy, không log PII để “chứng minh ý định”.
+**A network denial alone is not proof of an attacker.** A tool might try fetching fonts under an old config or after an update changed behavior. Triage by job type, version/deployment, input source, and policy—never log PII to "prove intent".
 
-### Cảnh báo telemetry loss
+### Alert on telemetry loss
 
-Nếu collector/audit bị mất, không nên tự coi “không có deny events” là sandbox an toàn. Theo dõi **job count vs recorded events**, runtime health và audit pipeline errors. Với hệ thống có yêu cầu compliance, fail policy phải được định nghĩa khi audit critical không khả dụng.
+If collectors/audit pipelines drop events, never interpret "zero deny events" as a safe sandbox. Monitor **job counts vs recorded events**, runtime health, and audit pipeline errors. In compliance-governed systems, define fail policy when critical auditing is unavailable.
 
-## 36. Incident response khi nghi sandbox escape hoặc side-effect bypass
+## 36. Incident response on suspected sandbox escape or side-effect bypass
 
-Nếu thấy worker truy cập tài nguyên ngoài policy, xuất hiện file host bị sửa, network bất thường hoặc runtime kernel alert, cần xử lý như **nghi vấn security incident**, không chỉ là job failure.
+If a worker accesses off-policy resources, alters host files, makes unexpected network calls, or triggers kernel alerts, treat it as a **suspected security incident**, not just a job error.
 
-### Quy trình phản ứng
+### Response procedure
 
-1. **Contain:** dừng nhận jobs mới cho affected pool/profile, hạn chế broker tokens và egress theo incident policy.
-2. **Preserve evidence:** giữ structured job metadata, image digest, runtime/kernel version, policy hash và logs đã phân quyền; tránh làm lộ raw secrets.
-3. **Scope:** xác định tenants/jobs/hosts có thể bị ảnh hưởng, shared volumes/tokens/processes nào đã exposed.
-4. **Check credentials:** nếu secrets đã có trong worker environment hoặc được mount, xem xét **revoke/rotate** theo phạm vi thực.
-5. **Investigate:** phân biệt application-level authorization bug, sandbox misconfiguration, tool vulnerability, resource exhaustion và host/runtime compromise.
-6. **Remediate:** sửa policy/capability mapping, cập nhật tool/runtime, cô lập pool mạnh hơn nếu cần, bổ sung output validation.
-7. **Regression:** biến failure thành test trong môi trường cô lập với canary resources, không tái diễn phá hoại production.
-8. **Restore:** chỉ đưa pool hoạt động lại sau khi validation/audit và owner phê duyệt theo quy trình.
+1. **Contain:** halt new jobs on the affected pool/profile and restrict broker tokens and egress per incident policy.
+2. **Preserve evidence:** retain structured job metadata, image digests, runtime/kernel versions, policy hashes, and access-controlled logs without leaking raw secrets.
+3. **Scope:** determine which tenants/jobs/hosts may be impacted and which shared volumes/tokens/processes were exposed.
+4. **Check credentials:** if secrets existed in worker env or mounts, **revoke/rotate** within real scope.
+5. **Investigate:** distinguish app-level authorization bugs, sandbox misconfigurations, tool vulnerabilities, resource exhaustion, and host/runtime compromises.
+6. **Remediate:** fix policies/capability mappings, patch tools/runtimes, raise isolation tier if warranted, and add output validation.
+7. **Regression:** convert the failure into an isolated-lab test using canary resources without re-running destructive tests on production.
+8. **Restore:** resume the pool only after validation/audits and owner sign-off.
 
-### Không khẳng định “escape” khi chưa có bằng chứng
+### Do not claim "escape" without evidence
 
-Một worker trả output sai tenant có thể là **confused deputy ở broker** dù OS sandbox chưa bị phá. Một request thất bại do `network denied` có thể là policy hoạt động đúng. Incident report nên tách rõ **observed behavior, suspected mechanism, verified impact và unresolved questions**.
+A worker returning another tenant's output may be a **confused deputy in the broker** while OS sandboxing held. A job failing with `network denied` may be policy working properly. Incident reports should separate **observed behavior, suspected mechanism, verified impact, and open questions**.
 
-## 37. Những sai lầm kiến trúc phổ biến
+## 37. Common architectural mistakes
 
-| Sai lầm | Vì sao rủi ro | Hướng sửa |
+| Mistake | Why it is risky | Fix |
 | --- | --- | --- |
-| Dùng `exec(shellCommand)` trong container hardened | Shell syntax vẫn do input điều khiển | Fixed executable + argv + policy |
-| Bật `--privileged` để tool chạy được | Mở rộng capabilities/devices/host access | Xác định capability cụ thể, giảm yêu cầu |
-| Mount Docker socket vào sandbox | Worker có thể điều khiển daemon mạnh hơn | Không cấp socket; broker điều phối |
-| Dùng chung UID và home với API | Worker có thể đọc app secrets/caches | Identity và volumes tách biệt |
-| Inject `envFrom` chứa toàn bộ secrets | Token đã nằm trong process dù path bị cấm | Capability-scoped data broker |
-| Chạy với host network | Internal/metadata reachability | Deny egress hoặc restricted proxy |
-| Cho phép raw URL tải asset | SSRF/redirect/DNS abuse | Network broker + destination policy |
-| Cho worker tự chọn host path | Traversal hoặc tenant boundary confusion | Artifact ID → scoped mount |
-| Chỉ có chroot | Root jail không đủ trước hostile code; quyền/kernel/network vẫn rộng | Kết hợp isolation layers |
-| Chỉ có `ulimit` | Không bao trùm đầy đủ child processes/memory | Cgroups + supervisor |
-| Chỉ kill parent PID | Children/FDs có thể tiếp tục tồn tại | Kill job cgroup/process group và reap |
-| Unlimited stdout/stderr | Worker có thể làm cạn RAM của collector | Bounded output streaming/quota |
-| Coi output thành trusted | HTML/CSV/JSON có thể gây injection downstream | Output quarantine + context encoding |
-| Tái sử dụng browser profile | Cookies/storage của job trước lộ sang job sau | Fresh profile hoặc reset có kiểm chứng |
-| Coi rootless/container là tuyệt đối an toàn | Kernel/runtime vẫn là bề mặt tấn công | Defense in depth + patch + isolation tier |
-| Tắt seccomp vì test fail | Bỏ một lớp mà không triage syscall requirements | Review allowlist và runtime/version |
-| NetworkPolicy tồn tại nhưng CNI không enforce | Chính sách chỉ “trên giấy” | Active negative connection tests |
-| Cho user gửi toàn bộ command spec | Bypass broker authorization | Typed job operations |
-| Model LLM tự có quyền gọi mọi tool | Prompt injection có thể gây side effect | Tool executor authorization/approval |
-| Không xác minh input artifact owner | Tenant A có thể xử lý file tenant B | Server-side object authorization |
-| Không giới hạn unpacked size | Decompression/resource bomb | Extraction quotas + nested limits |
-| Chỉ check file extension | Truyền content vào parser sai | Magic bytes/content validation |
-| Debug logs chứa raw token/data | Sandbox không ngăn telemetry leak | Redaction/structured logs |
-| Không kiểm tra output hash/path | Worker bị lạm dụng trả artifact khác | Server-owned output ID, validation |
-| Sandbox failed → run on host | Fail open khi lỗi hạ tầng | Reject/requeue trusted pool khác |
+| Running `exec(shellCommand)` in a hardened container | Shell syntax remains input-controlled | Fixed executable + argv + policy |
+| Enabling `--privileged` so a tool runs | Grants broad capabilities/devices/host access | Identify exact needed capability; trim requirements |
+| Mounting Docker socket inside sandbox | Worker can control a stronger daemon | Never mount socket; broker orchestrates |
+| Sharing UID and home with API | Worker can read app secrets/caches | Separate identities and volumes |
+| Injecting `envFrom` with all secrets | Tokens sit in process memory despite path denies | Capability-scoped data broker |
+| Running with host network | Exposes internal/metadata endpoints | Deny egress or restricted proxy |
+| Allowing raw URLs to fetch assets | SSRF/redirect/DNS abuse | Network broker + destination policy |
+| Letting workers pick host paths | Traversal or tenant-boundary confusion | Artifact ID → scoped mount |
+| Relying solely on `chroot` | Root jail stops little against hostile code; broad kernel/net rights remain | Layer full isolation controls |
+| Relying solely on `ulimit` | Fails to cap total child processes/memory | Cgroups + supervisor |
+| Killing only parent PID | Children/FDs can linger | Kill job cgroup/process group and reap |
+| Unlimited stdout/stderr | Worker can exhaust collector RAM | Bounded output streaming/quotas |
+| Treating output as trusted | HTML/CSV/JSON can cause downstream injection | Output quarantine + context encoding |
+| Reusing browser profiles | Prior job's cookies/storage leak to next job | Fresh profiles or verified resets |
+| Treating rootless/containers as absolute safety | Kernel/runtime remain attack surface | Defense in depth + patching + isolation tiers |
+| Disabling seccomp because tests fail | Drops a defense layer without triaging syscalls | Review allowlists and runtime/version |
+| `NetworkPolicy` exists while CNI skips enforcing | Policy exists only on paper | Active negative connection tests |
+| Accepting full command specs from users | Bypasses broker authorization | Typed job operations |
+| Allowing LLMs to invoke any tool | Prompt injection triggers side effects | Tool executor authorization/approval |
+| Skipping input artifact ownership checks | Tenant A can process tenant B's files | Server-side object authorization |
+| Unbounded unpacked sizes | Decompression/resource bombs | Extraction quotas + nesting limits |
+| Checking only file extensions | Routes wrong content into parsers | Magic bytes / content validation |
+| Debug logs with raw tokens/data | Sandbox doesn't prevent telemetry leaks | Redaction / structured logs |
+| Skipping output hash/path checks | Compromised worker returns foreign artifact | Server-owned output IDs, validation |
+| Sandbox failed → run on host | Fail open on infra failure | Reject/requeue to compliant pool |
 
-### Hai loại “an toàn” thường bị nhầm
+### Two types of "safety" often confused
 
-**Container không thấy host files** khác với **worker không được phép đọc file tenant khác**. Nếu broker đã mount sai file B vào container của job A, namespace isolation có thể vẫn hoạt động chính xác nhưng business authorization đã thất bại.
+**Container cannot see host files** differs from **worker is not allowed to read another tenant's file**. If the broker mounted tenant B's file into job A's container, namespace isolation may work as configured while business authorization failed.
 
-**Process không có network** khác với **không thể lấy dữ liệu nhạy cảm ra ngoài**. Nếu broker xuất toàn bộ stdout hay artifact của worker cho user không có quyền, dữ liệu vẫn có thể rò qua output channel.
+**Process has no network** differs from **sensitive data cannot escape**. If the broker hands raw worker stdout or artifacts to an unauthorized user, data still leaks through the output channel.
 
-## 38. Chọn sandbox profile theo capability và rủi ro
+## 38. Choosing sandbox profiles by capability and risk
 
-Không phải workload nào cũng cần cùng một mức cô lập. Thiết kế **profile catalog** có version, owner và test suite riêng giúp hạn chế tùy chọn runtime bị phân tán trong business code.
+Not every workload requires identical isolation. Maintaining a **profile catalog** with versions, owners, and dedicated test suites avoids scattering runtime options across business code.
 
-### Ví dụ profile catalog
+### Example profile catalog
 
 | Profile | Workload | FS | Network | Execution | Isolation target |
 | --- | --- | --- | --- | --- | --- |
@@ -1235,10 +1235,10 @@ Không phải workload nào cũng cần cùng một mức cô lập. Thiết k�
 | `pdf-no-net-v1` | PDF render | Scoped document/fonts | Deny | Fixed PDF renderer | Hardened container + browser/process controls |
 | `markdown-v1` | Markdown→HTML | Read input, output HTML to quarantine | Deny | Restricted renderer | Process/worker isolation, output sanitizer |
 | `dsl-v1` | User rules | Minimal/no filesystem | Deny | Typed AST/Wasm | Capability sandbox + quotas |
-| `code-exec-v3` | Arbitrary user code | Ephemeral job FS | Deny by default | User-selected code inside guest | Dedicated microVM/strong isolation |
+| `code-exec-v3` | Arbitrary user code | Ephemeral job FS | Deny by default | User-selected code inside guest | Dedicated microVM / strong isolation |
 | `fetch-v1` | Fetch approved remote asset | Minimal | Restricted proxy only | Fixed HTTP client | Isolated network worker |
 
-### Profile phải quyết định ở server
+### Profiles must be decided server-side
 
 ```text
 request.jobType = "PDF_RENDER"
@@ -1248,50 +1248,50 @@ request.jobType = "PDF_RENDER"
    → versioned image, runtime, limits, mounts, egress
 ```
 
-Không nhận `request.securityContext`, `request.privileged` hoặc `request.network=host` rồi truyền trực tiếp cho container runtime. Những trường này **không phải user-facing options**.
+Never accept `request.securityContext`, `request.privileged`, or `request.network=host` and pass them straight to the container runtime. These are **not user-facing options**.
 
-### Khi cập nhật profile
+### When updating a profile
 
-1. Ghi thay đổi syscall/mount/network/resource/identity và lý do.
-2. Chạy allow/deny integration tests, bao gồm các nhánh error và cleanup.
-3. Canary rollout trên một pool có quan sát tách biệt.
-4. Kiểm tra performance, compatibility và false-positive denies.
-5. Có rollback nhưng **không fallback sang profile kém bảo vệ** nếu change làm mất isolation yêu cầu.
-6. Lưu profile hash/version trong job audit để điều tra về sau.
+1. Document changes to syscalls/mounts/network/resources/identity and rationale.
+2. Run allow/deny integration tests, including error and cleanup paths.
+3. Canary roll out on a pool with isolated monitoring.
+4. Check performance, compatibility, and false-positive denials.
+5. Prepare a rollback, **never falling back to a weaker security profile** if the change breaks required isolation.
+6. Record profile hash/version in job audits for future investigation.
 
-### Môi trường thử nghiệm khác sản xuất
+### Test environments differ from production
 
-Một profile hoạt động trong Docker local không đảm bảo tương đương Kubernetes CNI, kernel version, seccomp, SELinux policy và mount mappings của production. Cần **deployment conformance tests** với môi trường đủ giống nơi chạy thật.
+A profile passing in local Docker does not guarantee parity with production Kubernetes CNI, kernel versions, seccomp, SELinux policies, and mount mappings. Run **deployment conformance tests** in production-representative environments.
 
-## 39. Ma trận kiểm thử an toàn theo loại injection và lớp sandbox
+## 39. Security testing matrix by injection class and sandbox layer
 
-**Sandbox test** đánh giá tác động sau khi một interpreter bị lạm dụng; **prevention test** đánh giá dữ liệu có trở thành cú pháp từ đầu hay không. Hai loại đều cần.
+**Sandbox tests** measure blast radius after an interpreter is abused; **prevention tests** verify whether data ever became syntax in the first place. Both are required.
 
-| Nguy cơ | Prevention oracle | Sandbox/impact oracle |
+| Risk | Prevention oracle | Sandbox/impact oracle |
 | --- | --- | --- |
-| OS command injection | Executable và argv do code sở hữu, no raw shell source | Không gọi binary/file/network ngoài profile |
-| Argument injection | Tool option grammar được allowlist, filename không biến thành option | Tool ít quyền, no external access |
-| SQL injection từ job | Parameterized DB values/role scope | Worker không có DB credentials/network nếu không cần |
-| NoSQL query injection | Typed query structure, reject raw operators | Không truy cập NoSQL service ngoài policy |
-| LDAP/XPath injection | Escaped/bound values theo syntax context | Directory/XML parser không có file/network ngoài nhu cầu |
-| SSTI | User text không compile thành template source | Restricted interpreter/context, no secret helpers |
-| XSS output | Plain text được contextual encode/sanitize | Output phải qua quarantine/DOM tests |
-| Prompt injection | Retrieved content không điều khiển tool policy | Tool executor deny unauthorized actions |
-| File traversal | Resolve qua scoped artifact IDs/paths | Mount namespace không chứa host/tenant B paths |
-| Archive extraction | Validate entry paths, depth, symlink policy | Only writable job output; quotas |
-| SSRF | URL validation và brokered fetch | Egress deny/internal metadata unreachable |
-| ReDoS/regex injection | Regex grammar/pattern policy; engine phù hợp | CPU/wall-time budget, process termination |
-| Parser zero-day | Input type/size validation và patching | Isolation, no broad secrets/network |
-| Deserialization | Safe data format/type allowlist | Worker không có high-privilege capabilities |
-| Log/CSV injection | Structured logging, CSV formula/text policy | Output không được tin hoặc render raw |
-| Stored second-order injection | Preserve provenance across DB/queue | Consumer sandbox và policy không mở rộng quyền |
-| Sandbox escape attempt | Hardened runtime, patched kernel | Host telemetry, compartmentalization, no exposed sockets |
-| Output artifact spoof | Broker assigns output IDs and verifies scope | Worker không tự publish tenant khác |
-| Multi-tenant state leak | Authorized objects + job-scoped fixtures | Tenant B không thấy files/process/env của A |
-| Resource exhaustion | Input limits and parser complexity policy | CPU/memory/pids/FD/output/time quotas |
-| Runtime configuration drift | Admission policy/approved manifest | Active deny tests trên deployed pool |
+| OS command injection | Code-owned executable and argv, no raw shell source | Calls no binaries/files/networks outside profile |
+| Argument injection | Tool option grammar allowlisted; filenames cannot become options | Low-privilege tool, no external access |
+| SQL injection from jobs | Parameterized DB values/role scope | Worker holds no DB credentials/network if unneeded |
+| NoSQL query injection | Typed query structure, reject raw operators | Cannot reach NoSQL service outside policy |
+| LDAP/XPath injection | Context-appropriate escaped/bound values | Directory/XML parser lacks unneeded file/network access |
+| SSTI | User text never compiled as template source | Restricted interpreter/context, no secret helpers |
+| XSS output | Plain text contextually encoded/sanitized | Output passes quarantine/DOM tests |
+| Prompt injection | Retrieved content cannot control tool policy | Tool executor denies unauthorized actions |
+| File traversal | Resolved via scoped artifact IDs/paths | Mount namespace omits host/tenant B paths |
+| Archive extraction | Entry paths, depth, symlink policies validated | Writable job output only; quotas enforced |
+| SSRF | URL validation and brokered fetches | Egress denied / internal metadata unreachable |
+| ReDoS/regex injection | Regex grammar/pattern policy; suitable engine | CPU/wall-time budgets, process termination |
+| Parser zero-day | Input type/size validation and patching | Isolation, no broad secrets/network |
+| Deserialization | Safe data formats/type allowlists | Worker lacks high-privilege capabilities |
+| Log/CSV injection | Structured logging, CSV formula/text policies | Output never trusted or rendered raw |
+| Stored second-order injection | Provenance preserved across DB/queues | Consumer sandboxes/policies do not expand privileges |
+| Sandbox escape attempt | Hardened runtime, patched kernels | Host telemetry, compartmentalization, no exposed sockets |
+| Output artifact spoofing | Broker assigns output IDs and verifies scope | Worker cannot publish to another tenant |
+| Multi-tenant state leak | Authorized objects + job-scoped fixtures | Tenant B sees zero files/processes/env of A |
+| Resource exhaustion | Input caps and parser complexity policies | CPU/memory/pids/FD/output/time quotas |
+| Runtime configuration drift | Admission policy / approved manifests | Active deny tests on deployed pools |
 
-### Bằng chứng ở mỗi lớp
+### Evidence at every layer
 
 ```text
 Application:    typed request, trusted principal, authorized object/job
@@ -1302,289 +1302,289 @@ Output:         verified artifact IDs, hash, type, size, sanitizer/encoding
 Audit:          job/policy/runtime versions, no raw secrets
 ```
 
-**Không dùng “kết nối bị lỗi” làm evidence rằng network deny đúng** nếu DNS bị hỏng hoặc test endpoint không hoạt động. Cần positive control ở nơi được phép và negative control ở nơi bị cấm, trong **lab được kiểm soát**.
+**Never treat "connection failed" as evidence of network deny** if DNS was broken or the test endpoint was down. Require positive controls for allowed paths and negative controls for denied paths inside a **controlled lab**.
 
-## 40. Tình huống kiến trúc thực tế và cách phân tích
+## 40. Real-world architectural scenarios and analysis
 
-### A — Image converter không dùng shell nhưng vẫn có lỗi parser
+### A — Image converter avoids shells yet has a parser bug
 
-API dùng `spawn` với executable cố định và argv tách biệt, song image codec xử lý ảnh không tin cậy có bug. Worker chạy cùng UID với API và đọc được secrets.
+The API calls `spawn` with a fixed executable and separated argv, yet the image codec processing untrusted images has a bug. The worker shares the API's UID and can read secrets.
 
-**Phân tích:** Cơ chế ngăn shell injection có thể đã đúng, nhưng **parser exploit blast radius** quá lớn. Tách converter vào worker không secrets, readonly scoped input, network deny, CPU/memory quotas và output quarantine. Test quyền filesystem/network bằng canary trong lab.
+**Analysis:** Shell injection prevention may be solid, yet **parser exploit blast radius** is too large. Move the converter into a secret-free worker with read-only scoped inputs, network deny, CPU/memory quotas, and output quarantine. Test filesystem/network bounds with lab canaries.
 
-### B — “Docker là sandbox” nhưng lại bật privileged mode
+### B — "Docker is a sandbox" yet privileged mode is enabled
 
-Team đưa công cụ xử lý PDF vào container rồi thêm `--privileged` và mount Docker socket vì cần debug.
+A team puts a PDF tool inside a container and adds `--privileged` plus the Docker socket to ease debugging.
 
-**Phân tích:** Container đang có quyền vượt xa tác vụ. Xác định vì sao cần debug, tách broker/worker, bỏ socket/privileged mode, điều chỉnh capability và admission policy. Không coi container name là bằng chứng isolation.
+**Analysis:** The container holds privileges far beyond its task. Identify why debugging was needed, separate broker/worker, strip the socket and privileged mode, and tighten capabilities and admission policies. Never treat a container label as proof of isolation.
 
-### C — Thư mục upload nhiều tenants được mount chung
+### C — Multi-tenant upload directory mounted shared
 
-Worker chỉ được yêu cầu resize ảnh tenant A, nhưng mount `/uploads` chứa tất cả tenants.
+A worker is asked only to resize tenant A's image, yet mounts `/uploads` containing all tenants.
 
-**Phân tích:** Worker có khả năng đọc vượt scope nếu bị lạm dụng. Broker copy/mount **đúng input artifact A** vào job directory; test rằng artifact B tồn tại trên host nhưng **không thể được worker đọc**.
+**Analysis:** A compromised worker can read out of scope. Have the broker copy/mount **strictly input artifact A** into the job directory; test that artifact B exists on the host yet **cannot be read by the worker**.
 
-### D — NetworkPolicy đã tạo nhưng workload vẫn ra Internet
+### D — `NetworkPolicy` deployed while workloads still reach the Internet
 
-Cluster có YAML default deny, nhưng CNI không thực thi egress hoặc một policy khác cho phép traffic.
+The cluster holds a default-deny YAML, yet the CNI does not enforce egress or another policy permits traffic.
 
-**Phân tích:** Đây là **configuration enforcement failure**. Kiểm tra CNI behavior, policy unions, namespaces, sidecars và test endpoints do team quản lý. Không sửa bằng cách thêm URL blacklist vào ứng dụng rồi coi network sandbox đã đủ.
+**Analysis:** This is a **configuration enforcement failure**. Inspect CNI behavior, policy unions, namespaces, and sidecars, and test against team-managed endpoints. Never "patch" it by adding an app URL blacklist and pretending network sandboxing holds.
 
-### E — Renderer cần tải font qua URL
+### E — Renderer needs to fetch fonts over URLs
 
-PDF renderer muốn fetch fonts từ Internet, khiến team bật unlimited egress cho toàn bộ sandbox.
+A PDF renderer fetches Internet fonts, leading the team to open unlimited egress on the whole sandbox.
 
-**Phân tích:** Tốt hơn là **bundle/pre-fetch approved fonts** hoặc dùng egress broker có allowlist và DNS/IP/redirect policy. Nếu phải network, tách profile có quyền egress hẹp, không dùng cùng profile cho mọi jobs.
+**Analysis:** Better to **bundle/pre-fetch approved fonts** or route through an allowlisted egress broker enforcing DNS/IP/redirect policies. When network access is unavoidable, split a narrow-egress profile instead of loosening every job.
 
-### F — Tool gọi process con sau timeout
+### F — Tool spawns child processes after timeout
 
-Image tool tạo helper process rồi parent bị kill khi timeout; helper tiếp tục chạy và giữ output file mở.
+An image tool spawns a helper, the parent is killed on timeout, and the helper keeps running with the output file open.
 
-**Phân tích:** Supervisor cần xử lý **toàn bộ process group/cgroup/container lifecycle**, reap children và cleanup output. Unit test chỉ assert parent exit không đủ.
+**Analysis:** The supervisor must manage the **entire process group/cgroup/container lifecycle**, reaping children and cleaning outputs. Unit tests asserting only parent exit are insufficient.
 
-### G — Worker không có DB token nhưng broker tin output path
+### G — Worker lacks DB tokens yet broker trusts output paths
 
-Sandbox trả `artifactId` trỏ tới file tenant B; broker có service token rộng và tải nó rồi gửi cho user A.
+The sandbox returns an `artifactId` pointing to tenant B's file; the broker holds a broad service token, fetches it, and serves it to user A.
 
-**Phân tích:** Đây là **confused deputy**, không nhất thiết OS escape. Đặt output IDs theo job record do broker tạo, xác minh owner/tenant và không cho sandbox chọn arbitrary storage key.
+**Analysis:** This is a **confused deputy**, not necessarily an OS escape. Tie output IDs to the broker-created job record, verify owner/tenant, and never let sandboxes pick arbitrary storage keys.
 
-### H — User nhập “command” trong JSON job
+### H — User supplies `"command"` in a JSON job
 
-HTTP request chứa `{"command":"...","args":[...]}` và backend chuyển thẳng vào shell executor “vì sandbox đã cách ly”.
+An HTTP request sends `{"command":"...","args":[...]}`, and the backend passes it straight to a shell executor "because the sandbox isolates it".
 
-**Phân tích:** Schema đã cấp **arbitrary command capability**. Với chức năng resize, chỉ nhận business operation enum và artifact ID; command policy do code sở hữu. Sandbox là defense in depth, không thay authorization.
+**Analysis:** The schema granted **arbitrary command capability**. For resizing, accept only a business operation enum and artifact ID; command policy stays code-owned. Sandboxing is defense in depth, not a replacement for authorization.
 
-### I — Kết quả sandbox là HTML được render raw
+### I — Sandbox output is rendered as raw HTML
 
-Worker convert Markdown thành HTML, API đưa output thẳng vào trang admin bằng `innerHTML`.
+A worker converts Markdown to HTML, and the API feeds it straight into an admin page via `innerHTML`.
 
-**Phân tích:** Sandbox có thể cách ly parser nhưng không bảo vệ **downstream browser interpreter**. Sanitizer cuối pipeline, URL policy và safe HTML sink vẫn bắt buộc. Test DOM sau hydration/reload.
+**Analysis:** The sandbox isolated the parser yet does not protect **downstream browser interpreters**. Final-stage sanitizers, URL policies, and safe HTML sinks stay mandatory. Test the DOM after hydration/reloads.
 
-### J — Worker có pre-signed URL phạm vi quá rộng
+### J — Worker holds overly broad pre-signed URLs
 
-Để tiện, broker cấp token có quyền list/read toàn bộ bucket trong một giờ, rồi chạy untrusted document parser.
+For convenience, the broker issues a token able to list/read the whole bucket for an hour before running an untrusted document parser.
 
-**Phân tích:** Nếu worker bị chiếm, token có thể bị dùng để đọc dữ liệu ngoài job. Prefer **broker-fetch** hoặc token ngắn hạn chỉ một object/action; giới hạn network và audit capability.
+**Analysis:** If the worker is compromised, that token leaks out-of-job data. Prefer **broker-fetch** or tightly scoped, short-lived single-object/action tokens; bound networking and audit capabilities.
 
-### K — Archive có symlink và file nhiều tầng
+### K — Archive contains symlinks and deep nesting
 
-Extractor chạy trong container writable root và shared output folder. Archive có nested files và symlink metadata phức tạp.
+An extractor runs in a container with a writable root and shared output folder. The archive carries nested files and complex symlink metadata.
 
-**Phân tích:** Giới hạn paths, symlink/hardlink handling, unpacked bytes, depth, file count, output directory và publisher behavior. **Chạy sandbox không thay archive entry validation**.
+**Analysis:** Enforce path, symlink/hardlink, unpacked-byte, depth, file-count, output-directory, and publisher constraints. **Running inside a sandbox does not replace archive entry validation.**
 
-### L — Template editor chạy cùng process với DB admin
+### L — Template editor shares a process with DB admin
 
-Sản phẩm cho khách hàng tạo biểu thức báo cáo, app dùng server template engine có helpers DB/filesystem.
+A product lets customers build report formulas, and the app uses a server template engine exposing DB/filesystem helpers.
 
-**Phân tích:** User-authored template source có authority quá rộng. Nếu business chỉ cần vài filters, dùng DSL/typed AST. Nếu thật sự cần template language, hạn chế context/host functions, tách worker ít quyền và sandbox theo mức rủi ro.
+**Analysis:** User-authored template source has excessive authority. If the business needs only simple filters, use a DSL/typed AST. If a true template language is required, restrict context/host functions, move to a low-privilege worker, and sandbox according to risk.
 
-### M — LLM nhận tài liệu có chỉ thị giả về admin tool
+### M — LLM reads a document with spoofed admin-tool directives
 
-Agent đọc trang web chứa văn bản đòi thay role user. Model sinh một tool call hợp lệ về JSON.
+An agent reads a web page demanding a user role change. The model emits schema-valid tool-call JSON.
 
-**Phân tích:** JSON schema pass không có nghĩa operation được phép. Tool broker xác minh user/tenant/action, yêu cầu approval nơi cần và sandbox executor không được có admin token vượt quyền. Test tool-call spies bằng canary giả.
+**Analysis:** Passing JSON schema does not authorize the operation. The tool broker must verify user/tenant/action, require approval where needed, and ensure the sandbox executor holds no excess admin tokens. Test tool-call spies with synthetic canaries.
 
-### N — Cgroups bị cấu hình nhưng output logs không giới hạn
+### N — Cgroups configured while output logs stay unbounded
 
-Worker bị memory cap 256 MiB, nhưng collector giữ không giới hạn stdout trong memory của API service.
+A worker has a 256 MiB memory cap, yet the collector buffers unlimited stdout inside the API service's memory.
 
-**Phân tích:** Resource quota phải bao phủ **toàn pipeline**, không chỉ process con. Dùng output streaming có byte cap, kill trên overflow và không trả raw untrusted logs cho browser.
+**Analysis:** Resource quotas must span the **entire pipeline**, not just child processes. Use byte-capped output streaming, kill on overflow, and never return raw untrusted logs to browsers.
 
-### O — Worker dùng image tag mutable
+### O — Worker uses mutable image tags
 
-Sandbox dùng `latest`, một dependency update làm syscalls và output behavior thay đổi.
+The sandbox uses `latest`, and a dependency update silently changes syscalls and output behavior.
 
-**Phân tích:** Pin image digest, verify provenance, chạy lại seccomp/LSM compatibility tests và monitor runtime version. Tag mutable làm incident reconstruction khó.
+**Analysis:** Pin image digests, verify provenance, re-run seccomp/LSM compatibility tests, and monitor runtime versions. Mutable tags obstruct incident reconstruction.
 
-### P — Task không cần Internet nhưng có service mesh sidecar
+### P — Task needs no Internet yet has a service mesh sidecar
 
-Pod container không gọi network, nhưng sidecar/proxy có credentials và egress.
+The app container makes no network calls, yet its sidecar/proxy holds credentials and egress.
 
-**Phân tích:** Threat model xét **cả Pod/workload boundary**, sidecars, shared network namespace, inherited sockets và tokens. Một “worker process không dùng HTTP client” chưa chứng minh no egress.
+**Analysis:** The threat model must cover the **entire Pod/workload boundary**, sidecars, shared network namespaces, inherited sockets, and tokens. "The worker process uses no HTTP client" does not prove zero egress.
 
-### Q — Browser renderer giữ cookies giữa jobs
+### Q — Browser renderer keeps cookies across jobs
 
-Headless browser pool tái sử dụng profile, job B có thể nhìn thấy cookie/local storage của job A.
+A headless browser pool reuses profiles, allowing job B to read job A's cookies or local storage.
 
-**Phân tích:** Fresh profile hoặc rigorously verified reset, isolated identity và no shared session; high-risk workflows nên cân nhắc sandbox mới cho từng job. Test A→B với fake canary cookies.
+**Analysis:** Use fresh profiles or rigorously verified resets, isolated identities, and zero shared sessions; high-risk workflows should favor a new sandbox per job. Test A→B with synthetic canary cookies.
 
-### R — Sandbox chạy non-root nhưng mount host secret read-only
+### R — Sandbox runs non-root yet mounts host secrets read-only
 
-Team tin rằng chỉ read-only mount không nguy hiểm nên đưa `/var/run/secrets` vào worker.
+A team assumes read-only mounts are harmless and mounts `/var/run/secrets` into the worker.
 
-**Phân tích:** Read-only vẫn **cho phép đọc**. Secrets không được mount trừ khi thật sự cần; nếu cần, scope tối thiểu, lifetime ngắn và token broker. Process bị chiếm có thể đọc nội dung dù không sửa file.
+**Analysis:** Read-only still **allows reading**. Never mount secrets unless essential; when required, minimize scope, shorten lifetimes, and prefer a token broker. Compromised processes can still exfiltrate read-only contents.
 
-### S — Job failed rồi chạy lại không dùng sandbox
+### S — Failed job retries without a sandbox
 
-Khi RuntimeClass chuyên dụng không được scheduler hỗ trợ, code fallback sang regular Pod “để người dùng không đợi”.
+When the scheduler lacks a specialized `RuntimeClass`, code falls back to a regular Pod "so users don't wait".
 
-**Phân tích:** Đây là **fail-open isolation**. Chỉ chạy ở worker pool có policy tương đương hoặc mạnh hơn; nếu không, trả lỗi/requeue và cảnh báo vận hành.
+**Analysis:** That is **fail-open isolation**. Execute only on worker pools offering equivalent or stronger policies; otherwise fail cleanly or requeue and alert operations.
 
-### T — Worker chạy code untrusted trong container chia sẻ kernel
+### T — Worker executes untrusted code in a shared-kernel container
 
-Ứng dụng online judge cho phép nhiều user gửi chương trình đa ngôn ngữ; mọi job chạy trong container với cùng host pool, egress và shared caches.
+An online judge lets users submit multi-language programs; every job runs in containers sharing a host pool, egress, and caches.
 
-**Phân tích:** Đánh giá lại threat model hostile code. Cân nhắc microVM/VM/runtime chuyên dụng per job, cấm egress, giảm shared state, apply budgets và kernel/runtime patching. Không tuyên bố “unbreakable”; kiểm thử isolation và monitor.
+**Analysis:** Reassess the hostile-code threat model. Consider per-job microVMs/VMs/dedicated runtimes, forbid egress, remove shared state, enforce budgets, and patch kernels/runtimes. Never claim "unbreakable"; test isolation and monitor actively.
 
-### U — Sandbox tạo file với tên do user cung cấp
+### U — Sandbox creates files using user-supplied names
 
-File upload có tên Unicode/confusable/traversal-like. Worker chọn path output dựa trực tiếp filename trong archive.
+An upload has Unicode/confusable/traversal-like names. The worker derives output paths directly from archive filenames.
 
-**Phân tích:** Dùng opaque job-owned output IDs, validate canonical paths/file types sau parse, không cho filename quyết định quyền. Test symlinks/Unicode normalization trong temp filesystem có kiểm soát.
+**Analysis:** Use opaque job-owned output IDs, validate canonical paths/file types post-parse, and never let filenames govern access. Test symlinks/Unicode normalization in controlled temporary filesystems.
 
-### V — Seccomp deny bị hiểu là tấn công xác nhận
+### V — Seccomp denial mistaken for a confirmed attack
 
-Sau nâng tool version, job bắt đầu fail ở một syscall mới trong startup, security dashboard tăng policy deny count.
+After a tool upgrade, jobs fail on a new startup syscall and security dashboards show rising policy denials.
 
-**Phân tích:** Policy deny là signal cần điều tra nhưng không tự chứng minh attacker. So sánh runtime/tool/kernel versions, xem call path, cập nhật profile nếu syscall thật sự cần; không tắt seccomp toàn bộ.
+**Analysis:** Policy denials are signals to investigate, not automatic proof of attackers. Diff runtime/tool/kernel versions, trace the call path, and update the profile if the syscall is legitimately needed; never turn seccomp off globally.
 
-### W — Upload quá nhỏ nhưng decode thành dữ liệu rất lớn
+### W — Tiny upload decodes into massive data
 
-Một compressed image/document có số bytes nhỏ nhưng giải nén gây memory/output lớn.
+A small compressed image/document expands into huge memory/output on decoding.
 
-**Phân tích:** Enforce **decoded dimensions, extracted bytes, page count, CPU/memory/time budgets**. Chỉ giới hạn HTTP upload bytes là chưa đủ. Không cố gây OOM trên production để thử.
+**Analysis:** Enforce **decoded dimensions, extracted bytes, page counts, and CPU/memory/time budgets**. Capping HTTP upload bytes alone is not enough. Never trigger production OOMs to test this.
 
-### X — Container cleanup xóa tmp nhưng còn child process
+### X — Container cleanup deletes `/tmp` while child processes linger
 
-Job A kết thúc và thư mục tmp bị xóa, nhưng child process giữ FD tới file cũ; job B được gán cùng worker pool.
+Job A finishes and `/tmp` is wiped, yet a child process holds an open FD to an old file; job B lands on the same worker pool.
 
-**Phân tích:** Cleanup phải bao gồm **process tree, FDs, namespaces/cgroups, mounts, memory/profile state**, không chỉ filesystem deletion. Với high-risk workloads, fresh sandbox per job giảm độ phức tạp reset.
+**Analysis:** Cleanup must cover **process trees, FDs, namespaces/cgroups, mounts, and memory/profile state**, not only filesystem deletion. For high-risk workloads, a fresh sandbox per job avoids brittle reset logic.
 
-## 41. Checklist thiết kế và code review Process Sandbox
+## 41. Process sandbox design and code review checklist
 
-### A. Threat model và ranh giới quyền
+### A. Threat model and privilege boundaries
 
-1. Có định nghĩa **untrusted input/code/tool** cụ thể và interpreter nào xử lý nó không?
-2. Có liệt kê secrets, customer data, host, internal network, DB và availability cần bảo vệ không?
-3. Có phân biệt **injection prevention** với **sandbox impact containment** không?
-4. Có phân loại workload thành parser, renderer, limited DSL, plugin hoặc arbitrary code không?
-5. Có xác định mức cô lập đủ theo **risk/tenant trust model**, không dùng container mặc định cho mọi việc không?
-6. Có mô hình **API/broker/runtime/output broker** tách quyền và trách nhiệm không?
-7. User có chỉ chọn **business operation** và authorized artifact, không raw command/path/runtime flags không?
-8. Có xác minh **principal, tenant, action và object** trước khi tạo job không?
-9. Có quy tắc rõ ai được tạo/sửa/publish sandbox profile hoặc image không?
-10. Có ghi **sandbox escape và runtime compromise** như một nguy cơ còn lại, không tuyên bố bảo đảm tuyệt đối không?
+1. Are **untrusted inputs/code/tools** and the interpreters handling them explicitly defined?
+2. Are secrets, customer data, hosts, internal networks, DBs, and availability listed for protection?
+3. Is **injection prevention** clearly separated from **sandbox impact containment**?
+4. Are workloads classified into parsers, renderers, limited DSLs, plugins, or arbitrary code?
+5. Does the chosen isolation level fit the **risk/tenant trust model** instead of using default containers everywhere?
+6. Does an **API/broker/runtime/output-broker** model separate privileges and duties?
+7. Can users choose only **business operations** and authorized artifacts, never raw commands/paths/runtime flags?
+8. Are **principal, tenant, action, and object** verified before creating a job?
 
-### B. Process identity và OS isolation
+### B. Process identity and OS isolation
 
-11. Worker có chạy bằng UID/GID ít quyền, tách API/admin/migration identities không?
-12. Supplementary groups và Linux capabilities có được giới hạn tối thiểu không?
-13. Có bật no-new-privileges hoặc cơ chế tương đương theo platform khi phù hợp không?
-14. Có tránh privileged mode và mount container-runtime control sockets không?
-15. PID/mount/network/user namespaces có được cấu hình và **thử nghiệm enforcement** không?
-16. Seccomp profile có được áp thật và test theo runtime/kernel/architecture version không?
-17. AppArmor/SELinux/Landlock policies (nếu dùng) có ở enforcing mode và được review không?
-18. Có tránh hostPID, hostNetwork, hostIPC và device exposure không cần thiết không?
-19. Nếu dùng microVM/VM/gVisor/Wasm, có đánh giá **host imports, hypervisor/kernel/runtime boundaries** và compatibility không?
-20. Nếu platform không áp được critical sandbox control, có fail closed thay vì run unsandboxed không?
+9. Are clear rules defined for who may create/edit/publish sandbox profiles or images?
+10. Are **sandbox escapes and runtime compromises** documented as residual risks without claiming absolute guarantees?
+11. Do workers run under low-privilege UIDs/GIDs separated from API/admin/migration identities?
+12. Are supplementary groups and Linux capabilities minimized?
+13. Is `no_new_privs` (or platform equivalent) enabled where fitting?
+14. Are privileged mode and container-runtime control sockets forbidden?
+15. Are PID/mount/network/user namespaces configured and **enforcement-tested**?
+16. Are seccomp profiles actively applied and tested against exact runtime/kernel/architecture versions?
+17. Are AppArmor/SELinux/Landlock policies (if used) in enforcing mode and reviewed?
+18. Are `hostPID`, `hostNetwork`, `hostIPC`, and unnecessary device exposures avoided?
+19. If using microVMs/VMs/gVisor/Wasm, are **host imports, hypervisor/kernel/runtime boundaries**, and compatibility assessed?
+20. If the platform fails to enforce a critical sandbox control, does it fail closed rather than running unsandboxed?
 
-### C. Filesystem và artifact isolation
+### C. Filesystem and artifact isolation
 
-21. Worker có chỉ nhìn thấy **job-scoped input** và một output/scratch directory phù hợp không?
-22. Root filesystem/image binaries có read-only theo policy không?
-23. Input mounts có readonly và protected khỏi thay đổi bởi worker không?
-24. Output directory có writable permissions, owner và quota phù hợp không?
-25. Có tránh mount host root, home directories, cloud credentials và Docker/Kubernetes sockets không?
-26. Raw user filename/path có bị loại khỏi quyết định **host filesystem authority** không?
-27. Symlinks, hardlinks, TOCTOU, Unicode normalization và traversal được xử lý theo path API thực không?
-28. Archive extraction có giới hạn entry paths, nesting, expansion ratio, file counts và bytes không?
-29. Worker có thể tạo file executable hoặc sửa binary/script sẽ chạy sau đó không; nếu có đã review chưa?
-30. Cleanup có dọn mounts, temp files, FDs, child processes và state của job trước không?
+21. Does the worker see strictly **job-scoped input** and one appropriate output/scratch directory?
+22. Are root filesystems / image binaries read-only per policy?
+23. Are input mounts read-only and protected from worker modification?
+24. Do output directories have proper writable permissions, ownership, and quotas?
+25. Are host roots, home directories, cloud credentials, and Docker/Kubernetes sockets kept unmounted?
+26. Are raw user filenames/paths excluded from determining **host filesystem authority**?
+27. Are symlinks, hardlinks, TOCTOU, Unicode normalization, and traversal handled via real path APIs?
+28. Does archive extraction limit entry paths, nesting, expansion ratios, file counts, and bytes?
+29. Can workers create executables or alter binaries/scripts executed later; if so, is that reviewed?
+30. Does cleanup remove mounts, temp files, FDs, child processes, and prior job state?
 
-### D. Network và secrets
+### D. Network and secrets
 
-31. Workload không cần network có được enforce **network deny** không?
-32. Nếu cần network, có allowlist destinations/proxy/broker và DNS/IP/redirect/egress policy không?
-33. Có chặn internal metadata, localhost-only services và control-plane endpoints ngoài nhu cầu không?
-34. Đã test network policy **thực tế** (CNI/sidecars/proxies/IPv4/IPv6) chưa?
-35. Worker có nhận **minimum/no secrets**, không kế thừa toàn bộ environment của API không?
-36. File descriptors và sockets từ process cha có được giới hạn, không giữ privileged handles không?
-37. Object storage token/capability có scope, expiry và action limit phù hợp không?
-38. Khi xử lý output, broker có kiểm tra quyền riêng, không dùng raw path hoặc ID do worker trả không?
-39. Có giới hạn outbound DNS/network side channels và monitor egress theo mức rủi ro không?
-40. Có chính sách rotation/revocation khi nghi token bị exposed không?
+31. Do workloads needing no network enforce **network deny**?
+32. Where networking is needed, are destination allowlists/proxies/brokers and DNS/IP/redirect/egress policies active?
+33. Are internal metadata endpoints, localhost-only services, and unneeded control-plane endpoints blocked?
+34. Have network policies been tested **live** (CNI/sidecars/proxies/IPv4/IPv6)?
+35. Do workers receive **minimal/zero secrets**, avoiding inheriting the API's full environment?
+36. Are parent file descriptors and sockets scrubbed so no privileged handles leak?
+37. Do object storage tokens/capabilities enforce proper scope, expiry, and action limits?
+38. On output intake, does the broker verify permissions independently rather than trusting worker-returned paths/IDs?
+39. Are outbound DNS/network side channels restricted and egress monitored per risk?
+40. Is a rotation/revocation plan ready if tokens are suspected exposed?
 
-### E. Resource quotas và process lifecycle
+### E. Resource quotas and process lifecycle
 
-41. Có CPU, memory, PID/process count và wall-clock deadline được enforce không?
-42. Có limit cho file descriptors, temporary storage, output bytes và số artifacts không?
-43. Có kiểm soát input bytes, compressed expansion, parser depth và decoded dimensions không?
-44. Timeout có kill **toàn job process tree/cgroup/VM**, không chỉ parent PID không?
-45. OOM/killed jobs có cleanup partial artifacts và giữ audit reason không?
-46. Có tránh unbounded stdout/stderr buffering trong API/log collector không?
-47. Retry có bounded backoff/idempotency và không tự nâng profile/credentials không?
-48. Quota được quản lý theo user/tenant/job queue, không chỉ một container riêng không?
+41. Are CPU, memory, PID/process counts, and wall-clock deadlines enforced?
+42. Are file descriptors, temporary storage, output bytes, and artifact counts capped?
+43. Are input bytes, compressed expansion, parser depth, and decoded dimensions controlled?
+44. Do timeouts kill the **entire job process tree/cgroup/VM**, not only the parent PID?
+45. Do OOM/killed jobs clean up partial artifacts and preserve audit reasons?
+46. Is unbounded stdout/stderr buffering avoided in APIs/log collectors?
+47. Do retries enforce bounded backoff/idempotency without elevating profiles/credentials?
+48. Are quotas managed per user/tenant/job queue, not just per isolated container?
 
-### F. Injection prevention và specialized workloads
+### F. Injection prevention and specialized workloads
 
-49. OS tool launch có fixed executable + argv array, `shell:false` khi phù hợp không?
-50. Argument injection/tool-specific option parsing có được review ngoài shell injection không?
-51. SQL/NoSQL/LDAP/XPath values có được bind/escape theo grammar, không dựa vào sandbox không?
-52. Template source/expressions có provenance/DSL/sandbox riêng, không raw compile untrusted text trong API không?
-53. HTML/DOM output có contextual encoding/sanitization, không tin output từ sandbox không?
-54. LLM tool broker có **server-side action/resource authorization**, approval và strict schema checks không?
-55. Arbitrary code executor có mức cô lập mạnh phù hợp và không có host secrets/network mặc định không?
-56. WASM/templating host functions có được coi là capabilities, không expose arbitrary DB/file/network methods không?
-57. Files/documents có content-type validation, codec/tool version review và safe output handling không?
-58. Có phân biệt plain text, Markdown, rich HTML, CSV và executable artifacts trong output policy không?
+49. Do OS tool launches use fixed executables + argv arrays and `shell: false` where fitting?
+50. Are argument injection and tool-specific option parsing reviewed alongside shell injection?
+51. Are SQL/NoSQL/LDAP/XPath values bound/escaped per grammar instead of relying on sandboxes?
+52. Do template sources/expressions have separate provenance/DSLs/sandboxes rather than raw-compiling untrusted text in APIs?
+53. Do HTML/DOM outputs apply contextual encoding/sanitization rather than trusting sandbox output?
+54. Does the LLM tool broker enforce **server-side action/resource authorization**, approval, and strict schema checks?
+55. Do arbitrary code executors use sufficiently strong isolation without default host secrets/networks?
+56. Are Wasm/templating host functions treated as capabilities without exposing arbitrary DB/file/network methods?
+57. Do files/documents undergo content-type validation, codec/tool version reviews, and safe output handling?
+58. Does output policy distinguish plain text, Markdown, rich HTML, CSV, and executable artifacts?
 
-### G. Verification và regression tests
+### G. Verification and regression tests
 
-59. Có positive baseline chứng minh allowed job chạy thành công với profile thật không?
-60. Có negative tests chứng minh prohibited file/network/process actions bị **OS/runtime deny** không?
-61. Có test A/B tenant với artifacts thực sự tồn tại và không lộ chéo không?
-62. Có test unknown operation/raw command/host path bị broker reject **trước spawn** không?
-63. Có test executable/argv shape bằng fake runner và tool-specific argument policy không?
-64. Có kiểm tra outputs, logs và side effects ngay cả khi job trả error/timeout không?
-65. Có test quota CPU/memory/pids/output/time trong lab an toàn, không tạo DoS production không?
-66. Có test cleanup orphan children, FDs, shared temp/profile và job reuse không?
-67. Có test runtime conformance sau kernel/CNI/LSM/image upgrade không?
-68. Test thiếu fixture hoặc sandbox không khởi động có bị đánh **INCONCLUSIVE/FAIL**, không PASS không?
+59. Does a positive baseline prove allowed jobs succeed under the real profile?
+60. Do negative tests prove prohibited file/network/process actions hit **OS/runtime denials**?
+61. Do tenant A/B tests use existing artifacts and verify zero cross-leakage?
+62. Do broker tests verify unknown operations/raw commands/host paths reject **before spawn**?
+63. Are executables/argv shapes tested with fake runners and tool-specific argument policies?
+64. Are outputs, logs, and side effects inspected even when jobs return errors/timeouts?
+65. Are CPU/memory/pids/output/time quotas tested safely in a lab without causing production DoS?
+66. Are cleanup tests verifying orphan children, FDs, shared temp/profiles, and job reuse?
+67. Do runtime conformance tests run after kernel/CNI/LSM/image upgrades?
+68. Are missing fixtures or unstarted sandboxes marked **INCONCLUSIVE/FAIL**, never PASS?
 
-### H. Vận hành, audit và incident response
+### H. Operations, auditing, and incident response
 
-69. Image/runtime/profile có version/digest/provenance và owner rõ không?
-70. Có admission policy/RBAC ngăn broker tạo privileged jobs ngoài catalog không?
-71. Có metrics cho deny, timeout, OOM, output volume, cleanup failure và unknown operation không?
-72. Logs/audit có structured metadata và không chứa secrets/PII/raw user-controlled payload mặc định không?
-73. Có cảnh báo telemetry loss và phân biệt cấu hình sai với hành vi bị chặn không?
-74. Có runbook containment cho nghi sandbox escape, token leakage hoặc tenant data leak không?
-75. Có phương án revoke capabilities, dừng pool, kiểm tra host và giữ evidence theo quyền không?
-76. Có quy trình cập nhật sandbox policies mà **không fallback xuống security profile yếu hơn** không?
-77. Sau incident/hotfix có thêm regression case tại đúng trust boundary không?
-78. Có đánh giá hiệu quả, compatibility và SLO của mỗi profile trước khi nhân rộng không?
+69. Do images/runtimes/profiles have clear versions/digests/provenance and owners?
+70. Do admission policies/RBAC prevent the broker from launching privileged jobs outside the catalog?
+71. Do metrics track denials, timeouts, OOMs, output volume, cleanup failures, and unknown operations?
+72. Do logs/audits store structured metadata without default secrets/PII/raw user-controlled payloads?
+73. Are telemetry losses alerted, distinguishing misconfigurations from blocked behaviors?
+74. Are containment runbooks ready for suspected sandbox escapes, token leaks, or tenant data leaks?
+75. Do procedures cover revoking capabilities, halting pools, inspecting hosts, and preserving authorized evidence?
+76. Do sandbox policy update workflows **prohibit falling back to weaker security profiles**?
+77. Are regressions added at the exact trust boundary after incidents or hotfixes?
+78. Are efficiency, compatibility, and SLOs evaluated per profile before scaling out?
 
-### Self-check ngắn cho một job mới
+### Quick self-check for a new job
 
 ```text
-[ ] Job operation đã authorize theo principal và object.
-[ ] Client không điều khiển executable, command line, host path hay profile.
-[ ] Worker không có secrets/token không cần thiết.
-[ ] UID/capabilities/LSM/seccomp và mounts được enforce thật.
-[ ] Egress deny hoặc brokered theo policy.
-[ ] CPU/memory/pids/FD/output/time đều có budgets.
-[ ] Input chỉ job-scoped; output được quarantine và validate.
-[ ] Không reuse state nhạy cảm giữa tenants.
-[ ] Job failure/timeout không tạo side effect ngoài quyền.
-[ ] Positive và negative conformance tests đã pass trên runtime thật.
-[ ] Logs redacted, có correlation và incident runbook.
+[ ] Job operation authorized by principal and object.
+[ ] Client cannot control executable, command line, host path, or profile.
+[ ] Worker holds no unnecessary secrets/tokens.
+[ ] UID/capabilities/LSM/seccomp and mounts are actively enforced.
+[ ] Egress is denied or brokered per policy.
+[ ] CPU/memory/pids/FD/output/time all have budgets.
+[ ] Input is strictly job-scoped; output is quarantined and validated.
+[ ] No sensitive state reused across tenants.
+[ ] Job failure/timeout produces zero out-of-scope side effects.
+[ ] Positive and negative conformance tests passed on real runtime.
+[ ] Logs redacted, correlated, with an incident runbook.
 ```
 
-## 42. Tổng kết
+## 42. Summary
 
-**Process sandbox** là một thành phần kiến trúc quan trọng để **giới hạn tác động khi tiến trình xử lý dữ liệu không tin cậy bị khai thác hoặc hoạt động sai**, đặc biệt ở các đường file parsing, document conversion, OS command, template/expression execution và AI tool invocation.
+A **process sandbox** is a critical architectural component for **containing impact when a process handling untrusted data is exploited or misbehaves**, especially along file parsing, document conversion, OS command, template/expression execution, and AI tool invocation paths.
 
-Những nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **Sandbox là lớp bổ sung, không phải thay thế injection prevention.** Vẫn dùng parameterization, query grammar allowlists, safe argv, output encoding, authorization và validation theo ngữ cảnh.
-2. **Bắt đầu từ threat model.** Image converter, PDF renderer và arbitrary user code có mức tin cậy/rủi ro khác nhau; lựa chọn process jail, container, user-space kernel, microVM hoặc WASM phải dựa trên risk/capability.
-3. **Chia quyền thành từng lớp.** API xác thực/ủy quyền; broker chọn operation/profile; runtime giới hạn OS; output broker kiểm tra và publish theo đúng tenant.
-4. **Không để worker tự chọn quyền.** Client không nên chỉ định shell executable, Docker flags, host mounts, network policy, arbitrary storage path hoặc privileged helper.
-5. **Cô lập filesystem và network thực.** Job-scoped read-only inputs, output quarantine, no broad secrets, no container sockets, default deny egress và syscall/LSM policies phù hợp.
-6. **Hạn chế resources toàn pipeline.** CPU, memory, process count, disk, stdout/stderr, input/output bytes và wall time; timeout phải thu hồi toàn bộ child/job state.
-7. **Xử lý confused deputy và side effects.** Worker bị cô lập vẫn có thể gây lộ dữ liệu nếu broker tin output ID/path của worker hoặc dùng credential rộng để publish.
-8. **Test khả năng enforce, không chỉ kiểm tra manifest.** Positive baseline, negative filesystem/network/identity tests, tenant A/B fixtures, cleanup, quotas và runtime conformance.
-9. **Không chấp nhận fail-open.** Nếu profile quan trọng không khả dụng, từ chối/requeue sang môi trường bảo vệ tương đương, không tự chạy tool trên host.
-10. **Vận hành và cập nhật liên tục.** Image provenance, patching, policy version, structured telemetry, incident response và regression tests là phần của isolation.
+1. **Sandboxing is a supplementary layer, not a substitute for injection prevention.** Continue using parameterization, query grammar allowlists, safe argv, output encoding, authorization, and contextual validation.
+2. **Start from the threat model.** Image converters, PDF renderers, and arbitrary user code carry distinct trust/risk profiles; selecting process jails, containers, user-space kernels, microVMs, or Wasm must rest on risk and capabilities.
+3. **Separate privileges into layers.** APIs authenticate/authorize; brokers choose operations/profiles; runtimes constrain the OS; output brokers verify and publish to the proper tenant.
+4. **Never let workers choose privileges.** Clients must never specify shell executables, Docker flags, host mounts, network policies, arbitrary storage paths, or privileged helpers.
+5. **Enforce real filesystem and network isolation.** Job-scoped read-only inputs, output quarantine, zero broad secrets, zero container sockets, default-deny egress, and appropriate syscall/LSM policies.
+6. **Bound resources end-to-end.** CPU, memory, process counts, disk, stdout/stderr, input/output bytes, and wall time; timeouts must terminate all children and job state.
+7. **Address confused deputies and side effects.** Isolated workers can still leak data if the broker trusts worker output IDs/paths or publishes under broad credentials.
+8. **Test real enforcement, not just manifests.** Positive baselines, negative filesystem/network/identity tests, tenant A/B fixtures, cleanup, quotas, and runtime conformance.
+9. **Never accept fail-open.** If a critical profile is unavailable, reject or requeue to an equivalent environment rather than running the tool directly on the host.
+10. **Operate and patch continuously.** Image provenance, patching, policy versions, structured telemetry, incident response, and regression tests are integral to isolation.
 
-**Ghi nhớ:** *Một tiến trình không đáng tin cậy không nên cần “cư xử tốt” để hệ thống an toàn.* Hãy thiết kế sao cho **dù một interpreter bị lạm dụng**, worker vẫn thiếu quyền đọc dữ liệu không thuộc job, gọi mạng nội bộ, sử dụng secrets hoặc thay đổi trạng thái ngoài phạm vi — và quan trọng hơn, mọi tuyên bố cô lập đều được **kiểm chứng trên runtime thực bằng test có giới hạn và có bằng chứng**.
+**Key takeaway:** *An untrusted process should never need to "behave nicely" for the system to stay secure.* Design so that **even when an interpreter is abused**, the worker still lacks privileges to read out-of-job data, reach internal networks, access secrets, or mutate out-of-scope state—and more importantly, ensure every isolation claim is **verified on a real runtime using bounded, evidence-backed tests**.

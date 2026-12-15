@@ -1,10 +1,10 @@
-# Referer validation — Kiểm tra Referer trong luồng khôi phục tài khoản
+# Referer validation — Checking Referer in account recovery flows
 
-## 1. Referer cho biết ngữ cảnh xuất phát, không chứng minh danh tính
+## 1. Referer indicates originating context, not identity
 
-**Referer validation** là việc máy chủ kiểm tra thông tin nguồn của request thông qua header `Referer`, thường để bổ sung khả năng chống CSRF. Trong luồng khôi phục, mục tiêu là hạn chế một website khác lợi dụng trình duyệt đang có cookie hoặc ngữ cảnh khôi phục của người dùng để gửi hành động ngoài ý muốn.
+**Referer validation** is the server-side inspection of a request's source information via the `Referer` header, typically to supplement CSRF protection. In recovery flows, the goal is to prevent another website from exploiting a browser that already holds the user's recovery cookie or context to submit unintended actions.
 
-Ví dụ một request hoàn tất đặt lại mật khẩu:
+Example of a password-reset completion request:
 
 ```http
 POST /recovery/password HTTP/1.1
@@ -17,77 +17,77 @@ Content-Type: application/x-www-form-urlencoded
 csrf_token=<secret>&new_password=<secret>
 ```
 
-Cookie cho phép máy chủ tìm phiên khôi phục. Header nguồn giúp đánh giá request được phát sinh từ ngữ cảnh nào. CSRF token là một bằng chứng riêng gắn với tương tác mà máy chủ chấp nhận. Không nên coi ba loại dữ liệu này là một.
+The cookie lets the server look up the recovery session. Source headers help assess which context generated the request. The CSRF token is separate proof bound to an interaction accepted by the server. These three types of data must not be treated as one.
 
-Tên header HTTP được viết là **`Referer`**, còn chính sách điều khiển việc gửi nó là **`Referrer-Policy`**. Cách viết khác nhau mang tính lịch sử; ứng dụng cần dùng đúng tên header. Ý nghĩa của `Referer` được mô tả trong [RFC 9110, mục 10.1.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3).
+The HTTP header name is spelled **`Referer`**, whereas the policy governing whether it is sent is **`Referrer-Policy`**. The spelling difference is historical; applications must use the exact header names. The semantics of `Referer` are described in [RFC 9110, section 10.1.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3).
 
-Một `Referer` phù hợp không chứng minh người gửi là chủ tài khoản, không xác minh OTP và không cấp quyền gỡ MFA hoặc đăng ký passkey mới. Nó chỉ cung cấp thêm dữ liệu cho một quyết định bảo vệ request.
+A matching `Referer` does not prove the sender is the account owner, does not verify OTP, and does not grant permission to remove MFA or register a new passkey. It only provides additional input to a request protection decision.
 
-## 2. Áp dụng vào các thao tác thay đổi trạng thái
+## 2. Applying to state-changing operations
 
-Trong thiết kế tham khảo của bài học, bảo vệ nguồn được áp dụng cho những request thay đổi trạng thái qua trình duyệt, chẳng hạn:
+In this lesson's reference design, source protection is applied to browser-initiated state-changing requests, such as:
 
-- Xác nhận bằng chứng để chuyển sang bước phục hồi có quyền cao hơn.
-- Đặt lại mật khẩu.
-- Xác nhận thay thế phương thức MFA hoặc passkey.
-- Thay thông tin khôi phục sau khi đã xác minh.
-- Hoàn tất hoặc hủy một hành động có tác động đến quyền truy cập.
+- Confirming evidence to transition to a higher-privilege recovery step.
+- Resetting a password.
+- Confirming replacement of an MFA method or passkey.
+- Updating recovery contact details after verification.
+- Completing or canceling an action that affects access rights.
 
-Một phiên khôi phục có thể tồn tại trước khi người dùng đăng nhập bình thường. Vì vậy, không thể mặc định “chưa có session đăng nhập thì không có CSRF”. Cookie của một phiên khôi phục giới hạn cũng là ngữ cảnh mà trình duyệt có thể tự gửi.
+A recovery session can exist before the user logs in normally. Therefore, one cannot assume "no login session means no CSRF." A restricted recovery session's cookie is also context that the browser can attach automatically.
 
-Ngược lại, không nên yêu cầu mọi lượt mở link khôi phục đều có `Referer` từ chính miền tài khoản. Người dùng có thể mở link từ email, ứng dụng nhắn tin hoặc thanh địa chỉ.
+Conversely, one should not require every recovery link opening to carry a `Referer` from the account domain itself. Users may open links from email, messaging apps, or the address bar.
 
-Ví dụ:
+Example:
 
 ```text
-GET trang tiếp nhận link → có thể xuất phát ngoài website
-POST thay credential → phải qua các bảo vệ của hành động
+GET link-intake page -> may originate outside the website
+POST credential change -> must pass the action's protections
 ```
 
-Trong ví dụ này, lượt GET không tự đổi mật khẩu, tiêu thụ grant hoàn tất hay gỡ yếu tố xác thực. Việc cho mở một trang không đồng nghĩa cho phép thực hiện hành động nhạy cảm.
+In this example, the GET request does not itself change the password, consume the completion grant, or remove authentication factors. Allowing a page to open does not mean allowing sensitive actions.
 
-## 3. Ưu tiên Origin, dùng Referer làm nguồn thay thế khi phù hợp
+## 3. Prefer Origin, use Referer as fallback when appropriate
 
-`Origin` biểu diễn nguồn theo scheme, host và port, không mang đường dẫn như một URL đầy đủ. `Referer` có thể cung cấp URL nguồn hoặc chỉ phần origin, tùy chính sách của trình duyệt. Xem [MDN: Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin) và [MDN: Referer](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referer).
+`Origin` represents the source by scheme, host, and port, without carrying a path like a full URL. `Referer` may supply the source URL or only the origin portion, depending on browser policy. See [MDN: Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin) and [MDN: Referer](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referer).
 
-OWASP mô tả cách kiểm tra `Origin` trước và dùng `Referer` khi `Origin` không có. Nếu thông tin nguồn không xác lập được mức tin cậy, request cần bị từ chối hoặc phải đáp ứng một cơ chế chống CSRF khác đã được cấu hình. Tham khảo [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#using-standard-headers-to-verify-origin).
+OWASP describes checking `Origin` first and falling back to `Referer` when `Origin` is absent. If source information cannot establish trust, the request must be rejected or satisfy another configured CSRF defense. See [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#using-standard-headers-to-verify-origin).
 
-Bài học đề xuất phân loại kết quả thay vì trả một boolean quá sớm:
+This lesson recommends classifying the outcome instead of returning a premature boolean:
 
-| Kết quả | Ý nghĩa trong thiết kế tham khảo |
+| Outcome | Meaning in the reference design |
 | --- | --- |
-| `TRUSTED_SOURCE` | Header được chọn xác lập một origin nằm trong tập cho phép |
-| `UNTRUSTED_SOURCE` | Header được chọn xác lập một origin ngoài tập cho phép |
-| `SOURCE_UNAVAILABLE` | Không xác lập được origin, ví dụ thiếu cả hai header hoặc `Origin: null` |
-| `REJECTED_HEADER` | Dữ liệu không đáp ứng cú pháp hoặc quy tắc tiếp nhận của endpoint |
+| `TRUSTED_SOURCE` | The selected header establishes an origin within the allowed set |
+| `UNTRUSTED_SOURCE` | The selected header establishes an origin outside the allowed set |
+| `SOURCE_UNAVAILABLE` | Origin cannot be established, e.g., both headers missing or `Origin: null` |
+| `REJECTED_HEADER` | Data does not satisfy syntax or the endpoint's acceptance rules |
 
-Quy tắc lựa chọn của ví dụ:
+Selection rules of the example:
 
-1. Nếu có `Origin` hợp lệ, đối chiếu nó với tập nguồn được phép.
-2. Nếu `Origin` không có, thử lấy origin từ `Referer`.
-3. Nếu `Origin` hiện diện nhưng không khớp, không dùng một `Referer` khác để biến kết quả thành khớp.
-4. Nếu `Origin` là `null`, không coi đó là cùng origin và không tự chuyển sang nhánh tin cậy.
-5. Header trùng lặp, rỗng bất thường hoặc không phân tích được không được âm thầm biến thành một origin đã cấu hình.
+1. If a valid `Origin` is present, compare it against the allowed source set.
+2. If `Origin` is absent, attempt to extract the origin from `Referer`.
+3. If `Origin` is present but does not match, never use a different `Referer` to flip the result into a match.
+4. If `Origin` is `null`, do not treat it as same-origin and do not switch to a trusted branch.
+5. Duplicate, abnormally empty, or unparseable headers must never silently turn into a configured origin.
 
-Đây là chính sách xử lý cụ thể của ví dụ. Quan trọng là phân biệt **nguồn không tin cậy** với **không có đủ thông tin nguồn**; hai tình huống không tự động có cùng cách xử lý.
+This is the example's concrete handling policy. It is important to distinguish **untrusted source** from **insufficient source information**; the two situations do not automatically share the same handling.
 
-## 4. So sánh origin bằng cấu trúc, không tìm chuỗi con
+## 4. Comparing origins structurally, not via substring search
 
-Giả sử nguồn được phép là:
+Suppose the allowed source is:
 
 ```text
 https://accounts.example.com
 ```
 
-Origin cần đối chiếu gồm:
+The origin to match consists of:
 
 ```text
 scheme + host + effective port
 ```
 
-Ví dụ HTTPS không ghi port và HTTPS ghi port mặc định 443 có thể quy về cùng origin. Quy tắc origin và xử lý URL được định nghĩa trong [URL Standard](https://url.spec.whatwg.org/#concept-url-origin).
+For instance, HTTPS without an explicit port and HTTPS with default port 443 can normalize to the same origin. Origin rules and URL processing are defined in the [URL Standard](https://url.spec.whatwg.org/#concept-url-origin).
 
-Không dùng các phép kiểm tra như:
+Do not use checks such as:
 
 ```text
 referer contains "accounts.example.com"
@@ -95,119 +95,119 @@ referer startsWith "https://accounts.example.com"
 host endsWith "example.com"
 ```
 
-Những chuỗi nhìn quen thuộc có thể xuất hiện trong host khác, userinfo, đường dẫn hoặc query.
+Familiar-looking strings can appear inside another host, userinfo, path, or query string.
 
-| Giá trị Referer minh họa | Kết quả đối chiếu trong ví dụ |
+| Illustrative Referer value | Comparison outcome in the example |
 | --- | --- |
-| `https://accounts.example.com/recovery/form` | Khớp origin |
-| `https://accounts.example.com/` | Khớp origin dù không có path của form |
-| `https://accounts.example.com:443/recovery/form` | Khớp sau chuẩn hóa port mặc định |
-| `http://accounts.example.com/recovery/form` | Không khớp scheme |
-| `https://accounts.example.com:8443/recovery/form` | Không khớp port |
-| `https://accounts.example.com.attacker.example/` | Không khớp host |
-| `https://accounts.example.com@attacker.example/` | Không phải nguồn tài khoản được phép |
-| `https://attacker.example/?next=https://accounts.example.com` | Không khớp; query không quyết định origin |
+| `https://accounts.example.com/recovery/form` | Origin matches |
+| `https://accounts.example.com/` | Origin matches despite lacking the form path |
+| `https://accounts.example.com:443/recovery/form` | Matches after default port normalization |
+| `http://accounts.example.com/recovery/form` | Scheme mismatch |
+| `https://accounts.example.com:8443/recovery/form` | Port mismatch |
+| `https://accounts.example.com.attacker.example/` | Host mismatch |
+| `https://accounts.example.com@attacker.example/` | Not an allowed account source |
+| `https://attacker.example/?next=https://accounts.example.com` | Mismatch; query does not determine origin |
 
-Bộ phân tích cần hiểu URL và authority. Trong ví dụ, endpoint chỉ nhận `Referer` là URL HTTP(S) tuyệt đối có cấu trúc phù hợp; không tự ghép một giá trị tương đối với origin đích để tạo ra kết quả “cùng nguồn”.
+The parser must understand URLs and authority. In the example, the endpoint only accepts `Referer` as a properly structured absolute HTTP(S) URL; never resolve a relative value against the target origin to manufacture a "same source" result.
 
-Đây là hạn chế tiếp nhận của endpoint, không phải tuyên bố rằng mọi dạng URI khác đều bị HTTP cấm.
+This is an endpoint acceptance restriction, not a claim that every other URI scheme is forbidden by HTTP.
 
-Cũng không dùng một regex tự chế để thay toàn bộ quy tắc URL, IDN, port và ký tự phân cách. Thư viện phân tích phải có hành vi được hiểu rõ, còn tập origin được phép cần dùng cùng cách biểu diễn chuẩn hóa.
+Nor should a custom regex replace full URL, IDN, port, and delimiter rules. The parsing library must have well-understood behavior, and the allowed origin set must use the same normalized representation.
 
-## 5. Không dùng path của Referer để cấp quyền
+## 5. Do not use the Referer path to grant authorization
 
-Một yêu cầu có thể chỉ gửi:
+A request might only send:
 
 ```http
 Referer: https://accounts.example.com/
 ```
 
-Ứng dụng không nên đòi phải có đúng `/recovery/new-password` rồi xem đó như bằng chứng người dùng đã đi qua bước trước. Chính sách referrer có thể loại bỏ path và query.
+The application should not require the exact `/recovery/new-password` path and treat it as proof the user went through the prior step. Referrer policies can strip paths and queries.
 
-Ngay cả khi path có mặt, nó không thay thế trạng thái workflow được lưu ở máy chủ. Ví dụ, chuỗi `/recovery/verified` xuất hiện trong header không chứng minh OTP đã được xác minh.
+Even when the path is present, it does not replace server-stored workflow state. For example, the string `/recovery/verified` appearing in the header does not prove OTP has been verified.
 
-Trong thiết kế của bài học:
+In this lesson's design:
 
-- Header nguồn quyết định một phần điều kiện chống CSRF.
-- Hồ sơ khôi phục quyết định tài khoản và trạng thái.
-- Grant quyết định mục đích và phạm vi quyền.
-- Chính sách bằng chứng quyết định còn cần xác minh gì.
-- Trạng thái tiêu thụ quyết định một quyền dùng một lần còn hiệu lực hay không.
+- Source headers determine one part of the CSRF protection conditions.
+- The recovery record determines the account and state.
+- The grant determines the purpose and scope of permissions.
+- The evidence policy determines what still needs verification.
+- Consumption state determines whether a single-use permission remains valid.
 
-Một request có nguồn phù hợp nhưng hồ sơ chưa được phép thay MFA vẫn phải bị chặn ở lớp nghiệp vụ.
+A request with a matching source whose record is not yet authorized to change MFA must still be blocked at the business logic layer.
 
-## 6. Xử lý thiếu Referer và Origin: chọn chính sách trước
+## 6. Handling missing Referer and Origin: choose policy upfront
 
-`Referer` có thể vắng mặt vì chính sách riêng tư hoặc cách request được tạo. Không thể suy rằng request thiếu header là an toàn, cũng không thể kết luận mọi trường hợp thiếu đều là tấn công.
+`Referer` may be absent due to privacy policies or how the request was created. One cannot assume a headerless request is safe, nor conclude every missing-header case is an attack.
 
-Hai chính sách tham khảo:
+Two reference policies:
 
-| Chính sách | Cách xử lý khi không xác lập được nguồn |
+| Policy | Handling when source cannot be established |
 | --- | --- |
-| Bắt buộc xác lập nguồn | Từ chối request nhạy cảm, kể cả khi người dùng có thể gặp giới hạn tương thích |
-| Cho phép cơ chế thay thế đã cấu hình | Chỉ tiếp tục khi cơ chế chống CSRF độc lập, hợp lệ đáp ứng điều kiện của endpoint |
+| Require established source | Reject sensitive requests, even if users may encounter compatibility limits |
+| Allow configured alternative mechanism | Proceed only when an independent, valid CSRF mechanism satisfies the endpoint's condition |
 
-Ở chính sách thứ hai, “cơ chế thay thế” không phải chỉ có cookie, một cờ `isMobile=true`, hay giá trị User-Agent. Ví dụ của bài học dùng synchronizer token bí mật được máy chủ gắn với phiên khôi phục.
+In the second policy, the "alternative mechanism" is not merely a cookie, an `isMobile=true` flag, or a `User-Agent` value. The lesson's example uses a secret synchronizer token bound by the server to the recovery session.
 
-Việc cho phép thiếu nguồn phải do cấu hình đáng tin cậy quyết định. Client không được tự bật ngoại lệ bằng query, header tùy ý hoặc một field trong request body.
+Allowing an absent source must be decided by trusted configuration. Clients must never enable exceptions via query parameters, arbitrary headers, or a field in the request body.
 
-`Origin: null` có thể xuất hiện trong các ngữ cảnh trình duyệt không cung cấp tuple origin thông thường. Nó không phải tên của một origin cần đưa vào allowlist. Đặc điểm này được giải thích trong [MDN: Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin#description).
+`Origin: null` can appear in browser contexts that do not expose a normal origin tuple. It is not the name of an origin to add to an allowlist. This characteristic is explained in [MDN: Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin#description).
 
-Trong chính sách tham khảo:
+In the reference policy:
 
-- Nguồn rõ ràng nằm ngoài tập cho phép bị từ chối.
-- Header bị từ chối theo quy tắc cú pháp không đi qua nhánh ngoại lệ.
-- Nguồn không khả dụng chỉ có thể qua cơ chế thay thế đã xác định.
-- CSRF token vẫn được yêu cầu cho các request trình duyệt nhạy cảm của ví dụ, kể cả khi nguồn khớp.
+- Sources clearly outside the allowed set are rejected.
+- Headers rejected under syntax rules do not enter the exception branch.
+- Unavailable source can only pass via the defined alternative mechanism.
+- A CSRF token is still required for the example's sensitive browser requests, even when the source matches.
 
-Không tự biến một nhánh xử lý tương thích thành quy tắc “thiếu header thì cho qua”.
+Never turn a compatibility handling branch into a rule that "missing header means allow."
 
-## 7. Phối hợp với Referrer-Policy để tránh lộ token
+## 7. Coordinating with Referrer-Policy to prevent token leakage
 
-Trang khôi phục thường bắt đầu từ URL chứa bí mật. Nếu toàn bộ URL xuất hiện trong `Referer` của request khác, bí mật có thể đi qua những nơi không cần biết nó.
+Recovery pages often begin from a URL containing a secret. If the full URL appears in the `Referer` of another request, the secret can pass to places that should never see it.
 
-`Referrer-Policy: no-referrer` yêu cầu không gửi thông tin referrer. `strict-origin` chỉ gửi thông tin origin trong các điều kiện phù hợp và loại bỏ path, query. Các hành vi được mô tả trong [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/).
+`Referrer-Policy: no-referrer` instructs not to send referrer information. `strict-origin` sends only origin information under appropriate conditions while stripping path and query. These behaviors are described in [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/).
 
-Ví dụ:
+Example:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Chính sách này có thể phù hợp để giảm rò rỉ URL nhạy cảm, nhưng một bộ lọc bắt buộc `Referer` ở mọi POST có thể không tương thích với nó.
+This policy can be appropriate to reduce sensitive URL leakage, but a filter requiring `Referer` on every POST may be incompatible with it.
 
-Cũng không nên khẳng định rằng bật `no-referrer` thì `Origin` luôn còn đầy đủ. Trong một số request không ở chế độ CORS, thuật toán Fetch có thể đặt giá trị `Origin` thành `null` theo referrer policy. Xem [Fetch Standard: append a request Origin header](https://fetch.spec.whatwg.org/#append-a-request-origin-header).
+Nor should one claim that enabling `no-referrer` always leaves `Origin` intact. In some non-CORS-mode requests, the Fetch algorithm may set `Origin` to `null` based on referrer policy. See [Fetch Standard: append a request Origin header](https://fetch.spec.whatwg.org/#append-a-request-origin-header).
 
-Từ đó, thiết kế cần nhất quán:
+Accordingly, the design must be consistent:
 
-1. Xác định thông tin nào được phép rời trang khôi phục.
-2. Chọn referrer policy phù hợp với dữ liệu nhạy cảm.
-3. Chọn đường chống CSRF vẫn hoạt động với chính sách đó.
-4. Không nới việc gửi URL đầy đủ chỉ để bộ lọc có thêm một header.
+1. Determine what information is allowed to leave the recovery page.
+2. Select a referrer policy suited to sensitive data.
+3. Select a CSRF defense path that still functions under that policy.
+4. Do not relax full URL transmission merely so a filter receives an extra header.
 
-Nếu dùng chính sách giảm thông tin nguồn, ví dụ có thể tiếp tục dựa vào CSRF token hợp lệ theo nhánh đã cấu hình. Nếu bắt buộc xác lập nguồn, trải nghiệm và chính sách của trang phải đáp ứng điều kiện đó một cách rõ ràng.
+If using a policy that strips source info, the example can continue relying on a valid CSRF token under the configured branch. If requiring an established source is mandatory, page behavior and policies must satisfy that requirement explicitly.
 
-Việc làm sạch URL sau bước tiếp nhận có thể giảm các lần lộ tiếp theo, nhưng không thay cho xác minh grant và không thu hồi một URL đã bị sao chép.
+Scrubbing the URL after the intake step can reduce subsequent exposures, but it does not replace grant verification and cannot revoke a URL already copied.
 
-## 8. Origin đích và tập nguồn phải đến từ cấu hình đáng tin cậy
+## 8. Target origin and source set must come from trusted configuration
 
-Trong một triển khai đơn giản, trang và endpoint cùng ở:
+In a simple deployment, pages and endpoints both reside at:
 
 ```text
 https://accounts.example.com
 ```
 
-Nhưng phía sau reverse proxy, ứng dụng có thể nhìn thấy:
+Behind a reverse proxy, however, the application might see:
 
 ```text
 http://recovery-service.internal:8080
 ```
 
-Không nên dùng địa chỉ nội bộ đó để kết luận nguồn trình duyệt bên ngoài là không hợp lệ. Ngược lại, cũng không được tin mọi giá trị `Host` hoặc `X-Forwarded-Host` từ request để dựng lại origin đích.
+Do not use that internal address to conclude an external browser source is invalid. Conversely, never trust arbitrary `Host` or `X-Forwarded-Host` values from the request to reconstruct the target origin.
 
-OWASP nêu lựa chọn cấu hình origin đích tại máy chủ và yêu cầu chỉ tin forwarding header từ proxy đã được tin cậy. Xem [Identifying the Target Origin](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#identifying-the-target-origin).
+OWASP presents the option of configuring the target origin on the server and requires trusting forwarding headers only from trusted proxies. See [Identifying the Target Origin](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#identifying-the-target-origin).
 
-Ví dụ cấu hình của bài học:
+Configuration example for the lesson:
 
 ```text
 PUBLIC_RECOVERY_ORIGIN = https://accounts.example.com
@@ -216,15 +216,15 @@ ALLOWED_RECOVERY_FORM_ORIGINS = {
 }
 ```
 
-Cấu hình cần gắn đúng môi trường và endpoint. Không dùng chung một danh sách quá rộng gồm mọi host phát triển, staging, đối tác và production.
+Configuration must match each environment and endpoint. Do not share an overly broad list containing all development, staging, partner, and production hosts.
 
-Nếu frontend và API cố ý khác origin, sản phẩm cần quy định cặp nguồn–đích được phép. Cấu hình CORS là một phần tích hợp, nhưng không tự thay quyền khôi phục hoặc kiểm tra CSRF.
+If frontend and API are intentionally cross-origin, the product must specify the permitted source–target pairs. CORS configuration is part of the integration, but it does not replace recovery authorization or CSRF validation.
 
-Ngoài ra, `https://support.example.com` và `https://accounts.example.com` là hai origin khác nhau. Việc cùng thuộc một tổ chức hoặc cùng site không tự cấp quyền cho cổng hỗ trợ phát sinh mọi hành động nhạy cảm của tài khoản.
+In addition, `https://support.example.com` and `https://accounts.example.com` are two distinct origins. Belonging to the same organization or same site does not automatically authorize a support portal to initiate sensitive account actions.
 
-## 9. Mã giả cho bộ bảo vệ có phân loại rõ ràng
+## 9. Pseudocode for a guard with explicit classification
 
-Đây là mã giả cho **chính sách do bài học đề xuất**, không phải code thư viện có thể sao chép nguyên trạng:
+This is pseudocode for **the policy proposed by the lesson**, not copy-pasteable library code:
 
 ```text
 classifySource(request, allowedOrigins):
@@ -271,34 +271,34 @@ protectRecoveryWrite(request, recoverySession, endpointPolicy):
     perform protected action with single-use and session controls
 ```
 
-Các hàm phân tích trong ví dụ cần một hợp đồng chặt chẽ: không nhận danh sách origin tùy ý, không giải mã nhiều lần để “sửa” dữ liệu và không tự suy host bị thiếu.
+Parsing functions in the example require a strict contract: do not accept arbitrary origin lists, do not decode multiple times to "repair" inputs, and do not infer missing hosts.
 
-Synchronizer token trong ví dụ là bí mật gắn với phiên khôi phục. Token chỉ được gửi theo kênh mà ứng dụng quy định và không xuất hiện trong URL để hỗ trợ kiểm tra nguồn.
+The synchronizer token in the example is a secret bound to the recovery session. The token must only be sent over channels designated by the application and must never appear in URLs to assist source validation.
 
-Token khôi phục nhận qua email cũng không tự trở thành CSRF token cho mọi hành động. Muốn một bằng chứng đảm nhiệm một vai trò bảo vệ request, thiết kế phải chứng minh ràng buộc với phiên, mục đích và hành động tương ứng.
+A recovery token received via email does not automatically become a CSRF token for every action either. For a piece of evidence to assume a request-protection role, the design must demonstrate binding to the corresponding session, purpose, and action.
 
-## 10. Phân biệt trình duyệt, API client và redirect hợp lệ
+## 10. Distinguishing browsers, API clients, and legitimate redirects
 
-Kiểm tra header nguồn dựa vào hành vi của trình duyệt. Một chương trình HTTP độc lập có thể tự đặt `Referer` và `Origin`; các header này không phải chữ ký của người gửi.
+Source header checks rely on browser behavior. A standalone HTTP program can set `Referer` and `Origin` itself; these headers are not cryptographic signatures of the sender.
 
-Do đó:
+Therefore:
 
-- Không dùng `Referer` để xác thực ứng dụng mobile hoặc dịch vụ backend.
-- Không coi một request đã đặt đúng header là bằng chứng sở hữu tài khoản.
-- Không miễn bảo vệ request dùng cookie chỉ vì User-Agent trông giống SDK.
-- Nếu cung cấp API cho client khác trình duyệt, cần xác định cơ chế xác thực và quyền phù hợp với API đó.
+- Do not use `Referer` to authenticate mobile apps or backend services.
+- Do not treat a request with matching headers as proof of account ownership.
+- Do not exempt cookie-using requests from protection simply because `User-Agent` resembles an SDK.
+- If providing an API for non-browser clients, define authentication and authorization mechanisms appropriate for that API.
 
-Với redirect từ nhà cung cấp danh tính, callback cần các bảo vệ của giao thức và trạng thái tương tác tương ứng. Không đưa toàn bộ miền của nhà cung cấp vào tập được phép gọi mọi endpoint đặt lại mật khẩu chỉ để xử lý một callback.
+For redirects from an identity provider, callbacks need the protocol's protections and corresponding transaction state. Never add the provider's entire domain to the allowed callers for every password-reset endpoint just to handle a single callback.
 
-Tương tự, `Referer` từ webmail không được coi là bằng chứng rằng link do đúng chủ hộp thư mở. Trang tiếp nhận vẫn phải xác minh bí mật và chính sách khôi phục theo thiết kế.
+Similarly, a `Referer` from webmail must never be treated as proof that the link was opened by the true mailbox owner. The intake page must still verify the secret and recovery policy per design.
 
-## 11. Phản hồi và ghi nhận lỗi không làm lộ dữ liệu
+## 11. Rejection responses and logging without data leaks
 
-Khi request bị từ chối, ví dụ sử dụng phản hồi công khai nhất quán như `403 Forbidden`, kèm hướng dẫn mở lại luồng từ trang chính thức nếu phù hợp.
+When a request is rejected, the example returns a consistent public response such as `403 Forbidden`, with guidance to reopen the flow from the official page if appropriate.
 
-Không cần trả về toàn bộ tập origin được phép hoặc nội dung header đã nhận để người dùng hiểu lỗi. Những chi tiết đó còn có thể chứa URL nhạy cảm.
+There is no need to return the entire allowed origin set or the received header contents for users to understand the error. Those details could even contain sensitive URLs.
 
-Thông tin vận hành nên được phân loại:
+Operational telemetry should be classified cleanly:
 
 ```text
 csrf_source_rejected
@@ -309,22 +309,22 @@ csrf_source_rejected
   csrf_token_result
 ```
 
-Không ghi nguyên `Referer` khi nó có thể chứa recovery token trong query. Nếu cần phân tích nguồn, chỉ giữ phần origin đã chuẩn hóa hoặc nhãn phân loại phù hợp chính sách dữ liệu.
+Do not log raw `Referer` when it may contain a recovery token in the query string. If source analysis is needed, retain only the normalized origin portion or a classification label compliant with data policies.
 
-Một request bị bộ bảo vệ từ chối không nên tiêu thụ recovery grant, thay credential hoặc thu hồi session của chính chủ. Tuy nhiên, hệ thống vẫn có thể ghi nhận sự kiện và áp dụng giới hạn chống lạm dụng theo chính sách riêng.
+A request rejected by the guard should not consume the recovery grant, change credentials, or revoke the legitimate owner's session. However, the system may still record the event and apply anti-abuse limits under a separate policy.
 
-## 12. Ba tình huống áp dụng
+## 12. Three application scenarios
 
-### Origin không khớp nhưng Referer có chuỗi miền đúng
+### Origin mismatches while Referer contains the expected domain string
 
-Không dùng phép tìm chuỗi để cho qua. Trong chính sách của bài học, `Origin` hiện diện và xác lập nguồn ngoài tập cho phép dẫn đến từ chối; `Referer` không được dùng để đảo kết quả.
+Never use substring matching to allow it through. Under this lesson's policy, an `Origin` that is present and resolves outside the allowed set results in rejection; `Referer` must never be used to overturn that result.
 
-### Người dùng hợp lệ có no-referrer và không xác lập được nguồn
+### Legitimate user with no-referrer and unavailable source
 
-Không tự gọi đó là tấn công. Nếu endpoint đã cấu hình cơ chế thay thế, request phải đáp ứng cơ chế đó. Nếu endpoint bắt buộc xác lập nguồn, request bị từ chối theo chính sách và cần đường tiếp tục phù hợp.
+Do not automatically label this an attack. If the endpoint has configured an alternative mechanism, the request must satisfy that mechanism. If the endpoint mandates an established source, the request is rejected per policy and needs an appropriate continuation path.
 
-### Referer đúng nhưng hồ sơ chưa được phép thay MFA
+### Referer matches, yet the record is not authorized to change MFA
 
-Bảo vệ nguồn có thể đạt, nhưng yêu cầu nghiệp vụ vẫn không đạt. Máy chủ giữ nguyên yêu cầu bằng chứng và không biến quyền đặt lại mật khẩu thành quyền thay thế authenticator.
+Source protection may pass, yet business requirements still fail. The server keeps evidence requirements intact and never converts password-reset permission into authenticator-replacement permission.
 
-Kiểm tra Referer hữu ích khi được thực hiện bằng origin có cấu trúc, chính sách thiếu header rõ ràng và cấu hình nguồn đáng tin cậy. Nó bổ sung cho bảo vệ CSRF; quyền khôi phục vẫn phụ thuộc vào bằng chứng, phạm vi hành động và trạng thái được máy chủ xác minh.
+Referer validation is helpful when implemented with structured origins, an explicit missing-header policy, and trusted source configuration. It complements CSRF protection; recovery authority still depends on evidence, action scope, and server-verified state.

@@ -1,43 +1,43 @@
-# Audit denied request: ghi nhận yêu cầu bị từ chối trong hệ thống phân quyền
+# Audit Denied Request: Recording Denied Requests in Authorization Systems
 
-Lan đăng nhập vào nền tảng SaaS và gọi `GET /tenants/T1/documents/D42`. API xác thực phiên của Lan thành công, nhưng policy xác định Lan không được đọc tài liệu D42 vì quyền chia sẻ đã bị thu hồi. API trả về thông báo ngắn gọn, trong khi đội vận hành muốn biết: **Ai đã thử truy cập? Hành động nào? Quyền nào thiếu? Chính sách nào quyết định? Request có gây ra thay đổi hay rò dữ liệu không?** Nếu ghi log quá ít, không thể điều tra; nếu ghi quá nhiều, bản thân log lại tiết lộ dữ liệu bị cấm.
+Lan logs into a SaaS platform and calls `GET /tenants/T1/documents/D42`. The API successfully authenticates Lan's session, yet policy determines Lan cannot read document D42 because sharing permissions were revoked. The API returns a concise message, while the operations team wants to know: **Who attempted access? Which action? Which permission was missing? Which policy made the decision? Did the request cause any mutation or data leak?** If too little is logged, investigation is impossible; if too much is logged, the logs themselves leak forbidden data.
 
-**Audit denied request** là thực hành lưu bằng chứng có cấu trúc về những yêu cầu **không được cấp quyền** và cách hệ thống thực sự chặn chúng. Điểm quan trọng là tách **kết quả xác thực**, **quyết định phân quyền**, **phản hồi HTTP**, **việc thực thi side effect** và **kết quả ghi audit**. Một response `403` không tự chứng minh rằng database, worker hoặc external service chưa xử lý thao tác trái quyền.
+**Audit denied request** is the practice of storing structured evidence about **unauthorized requests** and how the system actually blocked them. The key is separating **authentication outcomes**, **authorization decisions**, **HTTP responses**, **side-effect execution**, and **audit-write outcomes**. A `403` response alone does not prove that the database, worker, or external service did not process the unauthorized operation.
 
-Bài học này thuộc chương **Error handling** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Phạm vi module là nắm phân quyền theo **subject – action – resource – context**, phân biệt xác thực và quyết định cấp quyền, thực hành RBAC/ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý policy, audit và kiểm thử lỗ hổng truy cập. Vì vậy, chúng ta sẽ tập trung vào **audit của các quyết định deny và những failure path liên quan authorization** chứ không chỉ cách ghi một dòng lỗi HTTP.
+This lesson belongs to the **Error handling** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The module covers authorization by **subject – action – resource – context**, distinguishing authentication from authorization decisions, practicing RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access-vulnerability testing. Accordingly, we will focus on **auditing deny decisions and authorization-related failure paths**, rather than merely logging an HTTP error line.
 
-> **Thông điệp trọng tâm:** **Chặn trước, ghi nhận đúng, không tiết lộ dữ liệu.** Một denial audit hữu ích phải phản ánh được *quyết định tại PEP/PDP và kết quả thực thi thực tế*, đồng thời tuân thủ nguyên tắc tối thiểu dữ liệu, giới hạn quyền đọc log và cơ chế fail-closed phù hợp với rủi ro.
+> **Core Message:** **Block first, record accurately, do not leak data.** A useful denial audit must reflect the *decision at the PEP/PDP and the actual enforcement outcome*, while adhering to data minimization, restricted log-read permissions, and fail-closed mechanisms proportional to risk.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication failure**, **authorization DENY**, **resource not found**, **input validation failure**, **policy evaluation error** và **infrastructure error** khi audit.
-2. Thiết kế sự kiện audit có cấu trúc cho **subject, action, resource, tenant, context, policy, decision, enforcement và trace**, kể cả khi chưa xác thực được subject.
-3. Lựa chọn thông tin được phép xuất ra **HTTP response** và thông tin chỉ được thấy trong **audit nội bộ**, hạn chế enumeration, BOLA/IDOR và cross-tenant information leak.
-4. Áp dụng **reason code**, correlation ID, policy/version/decision reference, deny-by-default và giới hạn trường nhạy cảm để tạo log điều tra được nhưng không phát tán credential.
-5. Thiết kế PEP TypeScript ghi nhận denied request **một cách nhất quán**, không ghi thành công giả, không thực hiện business operation trước khi kiểm tra quyền.
-6. Phân biệt **synchronous audit**, **asynchronous audit**, **transactional outbox**, hàng đợi bảo đảm và chính sách khi audit sink bị lỗi.
-7. Xây dựng truy vấn điều tra, dashboard/alert chống brute force, truy cập chéo tenant, policy drift và log flooding, có biện pháp bảo vệ quyền riêng tư.
-8. Kiểm thử các trường hợp deny, dependency lỗi, partial batch, cache, retry, concurrency và bảo đảm **không có dữ liệu hay side effect trái quyền**.
+1. Distinguish **authentication failure**, **authorization DENY**, **resource not found**, **input validation failure**, **policy evaluation error**, and **infrastructure error** during auditing.
+2. Design structured audit events for **subject, action, resource, tenant, context, policy, decision, enforcement, and trace**, even when a subject has not yet been authenticated.
+3. Choose what may appear in **HTTP responses** versus what belongs only in **internal audits**, limiting enumeration, BOLA/IDOR, and cross-tenant information leaks.
+4. Apply **reason codes**, correlation IDs, policy/version/decision references, deny-by-default, and sensitive-field limits to produce investigable logs without spreading credentials.
+5. Design a TypeScript PEP that records denied requests **consistently**, never logging false success and never running business operations prior to permission checks.
+6. Distinguish **synchronous audit**, **asynchronous audit**, **transactional outbox**, durable queues, and policies when the audit sink fails.
+7. Build investigative queries and dashboards/alerts against brute force, cross-tenant access, policy drift, and log flooding, with privacy safeguards.
+8. Test denials, dependency failures, partial batches, caches, retries, concurrency, and verify **no unauthorized data or side effects occurred**.
 
-## 2. “Denied request” là kết quả của lớp nào?
+## 2. Which Layer Produced the "Denied Request"?
 
-Một request có thể bị chặn ở nhiều giai đoạn. Không nên gọi tất cả là “authorization denied”.
+A request can be blocked at multiple stages. Do not call all of them "authorization denied."
 
 ```mermaid
 flowchart TD
-  R[HTTP / RPC / event request] --> A{Credential hợp lệ?}
-  A -->|Không| A1[AUTHENTICATION_REJECTED]
-  A -->|Có| V{Request hợp lệ và action xác định?}
-  V -->|Không| V1[VALIDATION_REJECTED]
-  V -->|Có| P{PDP: subject-action-resource-context}
+  R[HTTP / RPC / event request] --> A{Valid credentials?}
+  A -->|No| A1[AUTHENTICATION_REJECTED]
+  A -->|Yes| V{Valid request and resolved action?}
+  V -->|No| V1[VALIDATION_REJECTED]
+  V -->|Yes| P{PDP: subject-action-resource-context}
   P -->|DENY| D[AUTHORIZATION_DENIED]
-  P -->|Indeterminate/lỗi| E[POLICY_EVALUATION_FAILED]
-  P -->|PERMIT| G{Commit guards còn đạt?}
-  G -->|Không| C[CONFLICT_OR_REVOKED]
-  G -->|Có| B[Business operation]
-  A1 --> L[Audit theo loại kết quả]
+  P -->|Indeterminate/error| E[POLICY_EVALUATION_FAILED]
+  P -->|PERMIT| G{Commit guards still hold?}
+  G -->|No| C[CONFLICT_OR_REVOKED]
+  G -->|Yes| B[Business operation]
+  A1 --> L[Audit by outcome type]
   V1 --> L
   D --> L
   E --> L
@@ -45,60 +45,60 @@ flowchart TD
   B --> L
 ```
 
-Sơ đồ là luồng lý tưởng hóa. Thực tế, việc tra resource có thể nằm trong PIP/PDP và trả về một kết quả ẩn để tránh tiết lộ tồn tại; một số hệ thống có **nhiều PDP check cho một request**, hoặc kiểm tra lại quyền tại transaction commit. Cần audit được đúng điểm chặn.
+The diagram shows an idealized flow. In practice, resource lookups may live inside the PIP/PDP and return a masked result to prevent existence disclosure; some systems perform **multiple PDP checks per request**, or re-check permissions at transaction commit. You must audit the exact blocking point.
 
-### 2.1. Phân loại sự kiện
+### 2.1. Event Classification
 
-| Loại | Điều gì đã xảy ra? | Ví dụ reason code nội bộ |
+| Category | What Happened? | Example Internal Reason Code |
 | --- | --- | --- |
-| **Authentication reject** | Không xác lập được principal hợp lệ | `AUTH_TOKEN_EXPIRED`, `AUTH_SIGNATURE_INVALID` |
-| **Request validation reject** | Input/method/schema sai | `INVALID_RESOURCE_ID`, `UNKNOWN_ACTION` |
-| **Authorization deny** | Principal hợp lệ nhưng action/resource/context không được phép | `MISSING_ROLE`, `OBJECT_PERMISSION_MISSING` |
-| **Tenant/object scope deny** | Không được truy cập tenant/object yêu cầu | `TENANT_MEMBERSHIP_MISSING`, `RESOURCE_OUTSIDE_SCOPE` |
-| **Policy evaluation failure** | Không thể kết luận vì PIP/PDP timeout/lỗi | `POLICY_CONTEXT_UNAVAILABLE`, `PDP_TIMEOUT` |
-| **Concurrency/revocation reject** | Quyền hoặc trạng thái đổi trước commit | `GRANT_VERSION_CHANGED`, `RESOURCE_STATE_CHANGED` |
-| **Risk/step-up reject** | Chưa đạt điều kiện MFA/approval/SoD | `FRESH_MFA_REQUIRED`, `SOD_VIOLATION` |
-| **Rate limit/abuse reject** | Ngưỡng bảo vệ bị vượt | `REQUEST_RATE_LIMITED` |
+| **Authentication reject** | Failed to establish a valid principal | `AUTH_TOKEN_EXPIRED`, `AUTH_SIGNATURE_INVALID` |
+| **Request validation reject** | Malformed input/method/schema | `INVALID_RESOURCE_ID`, `UNKNOWN_ACTION` |
+| **Authorization deny** | Valid principal, yet action/resource/context is disallowed | `MISSING_ROLE`, `OBJECT_PERMISSION_MISSING` |
+| **Tenant/object scope deny** | Not allowed to access the requested tenant/object | `TENANT_MEMBERSHIP_MISSING`, `RESOURCE_OUTSIDE_SCOPE` |
+| **Policy evaluation failure** | Unable to conclude due to PIP/PDP timeout/error | `POLICY_CONTEXT_UNAVAILABLE`, `PDP_TIMEOUT` |
+| **Concurrency/revocation reject** | Permissions or state changed before commit | `GRANT_VERSION_CHANGED`, `RESOURCE_STATE_CHANGED` |
+| **Risk/step-up reject** | MFA/approval/SoD conditions unmet | `FRESH_MFA_REQUIRED`, `SOD_VIOLATION` |
+| **Rate limit/abuse reject** | Protection threshold exceeded | `REQUEST_RATE_LIMITED` |
 
-Không phải mọi row trong bảng đều là **PDP DENY**. Với dependency lỗi, tốt hơn dùng trạng thái **INDETERMINATE/ERROR** ở decision source và ghi `enforcement=BLOCKED`, thay vì báo PDP đã kiểm chứng thiếu quyền. Với truy vấn không thấy object, cần phân biệt **not found** và **not visible** trong phạm vi được phép; không gọi truy vấn bypass để xác nhận cho client.
+Not every row in the table is a **PDP DENY**. For dependency failures, it is better to record **INDETERMINATE/ERROR** as the decision source and `enforcement=BLOCKED`, rather than claiming the PDP verified missing permissions. When a lookup finds no object, distinguish **not found** from **not visible** within the permitted scope; never run a bypass query just to confirm existence for the client.
 
-### 2.2. Authentication khác authorization
+### 2.2. Authentication Differs from Authorization
 
 ```text
 Request 1:
-  Không có token hợp lệ.
-  -> Không xác định được subject tin cậy.
+  No valid token.
+  -> Cannot identify a trusted subject.
   -> AUTHENTICATION_REJECTED.
 
 Request 2:
-  Token hợp lệ, subject=Lan, action=document:read.
-  Lan không có ACL với D42.
+  Valid token, subject=Lan, action=document:read.
+  Lan lacks ACL for D42.
   -> AUTHORIZATION_DENIED.
 
 Request 3:
   Subject=Lan, action=document:read.
-  PDP không đọc được membership do PIP timeout.
-  -> POLICY_EVALUATION_FAILED; PEP vẫn BLOCKED.
+  PDP cannot read membership due to PIP timeout.
+  -> POLICY_EVALUATION_FAILED; PEP still BLOCKED.
 ```
 
-Nếu token chưa được xác minh chữ ký/audience, không đưa claim `sub=admin` từ payload đã decode vào `actorId` như thể đây là một principal thật. Có thể ghi thông tin kết nối hoặc định danh client đã được xác thực riêng **nếu có**, nhưng không “tin” ID lấy từ credential không hợp lệ.
+If a token has not passed signature/audience verification, never copy a decoded `sub=admin` claim into `actorId` as if it were a real principal. You may record connection info or a separately authenticated client identifier **if present**, but never "trust" IDs extracted from invalid credentials.
 
-### 2.3. “Deny” là quyết định; “blocked” là enforcement
+### 2.3. "Deny" Is the Decision; "Blocked" Is Enforcement
 
-Giả sử PEP đã nhận `DENY` nhưng code vẫn chạy:
+Suppose the PEP received `DENY` yet code keeps executing:
 
 ```ts
-// SAI: res.status() không dừng JavaScript function.
+// WRONG: res.status() does not exit a JavaScript function.
 if (!permitted) {
   res.status(403).json({ error: "forbidden" });
 }
 await repository.deleteDocument(documentId);
 ```
 
-Audit `decision=DENY` không thể tự suy ra `enforcement=NO_DELETE`. Cần kiểm tra không có side effect và thực thi return/throw đúng:
+An audit `decision=DENY` cannot automatically imply `enforcement=NO_DELETE`. Verify zero side effects occurred and enforce proper returns/throws:
 
 ```ts
-// Đúng về kiểm soát luồng: chặn trước side effect.
+// Correct control flow: block prior to side effects.
 if (!permitted) {
   await recordDeniedDecisionSafely();
   return res.status(403).json({ error: "forbidden" });
@@ -106,31 +106,31 @@ if (!permitted) {
 await repository.deleteDocument(documentId);
 ```
 
-Với thao tác đã enqueue job hoặc phát external command trước PDP, việc trả `403` sau đó **không thu hồi được side effect**. Tổ chức audit phải phân biệt `BLOCKED_BEFORE_EFFECT`, `COMMIT_FAILED`, `EFFECT_COMMITTED` và `EFFECT_STATUS_UNKNOWN` theo thực tế.
+For operations that already enqueued a job or sent an external command before the PDP check, returning `403` afterward **cannot undo the side effect**. Auditing must accurately distinguish `BLOCKED_BEFORE_EFFECT`, `COMMIT_FAILED`, `EFFECT_COMMITTED`, and `EFFECT_STATUS_UNKNOWN`.
 
-## 3. Sự kiện audit từ subject – action – resource – context
+## 3. Audit Events from Subject – Action – Resource – Context
 
-### 3.1. Những thuộc tính cần đủ để điều tra
+### 3.1. Attributes Needed for Investigation
 
-Một cấu trúc logic có thể gồm:
+A logical structure can include:
 
-| Nhóm | Trường gợi ý | Ý nghĩa |
+| Group | Suggested Fields | Purpose |
 | --- | --- | --- |
-| **Trace** | `eventId`, `requestId`, `traceId`, `spanId`, timestamp UTC | Ghép các bước phân tán |
-| **Origin/channel** | service, route template, HTTP method, client kind | Biết điểm vào được dùng |
-| **Identity** | verified subject ID, authenticated client ID, session reference | Ai/cái gì đã trình request |
-| **Representation** | requester, original actor, impersonator/delegator nếu có | Không quy nhầm thao tác cho người khác |
-| **Action** | canonical action name như `document:delete` | Quyền nghiệp vụ cần xét |
-| **Resource** | loại, ID dạng an toàn, tenant scope | Đối tượng được nhắm tới |
-| **Context** | policy-affecting attributes đã chuẩn hóa | Membership/role, risk, MFA, environment |
-| **Policy** | policy ID/version, PDP decision ID, reason codes | Tại sao quyết định được đưa ra |
-| **Enforcement** | blocked, partial, committed, unknown | Phân biệt permit/deny với kết quả thật |
-| **Response** | HTTP/gRPC status, public error code | Kết quả gửi caller |
-| **Processing** | audit sink status/outbox reference | Có bằng chứng đã được nhận bền vững chưa |
+| **Trace** | `eventId`, `requestId`, `traceId`, `spanId`, UTC timestamp | Correlate distributed steps |
+| **Origin/channel** | service, route template, HTTP method, client kind | Know which entry point was used |
+| **Identity** | verified subject ID, authenticated client ID, session reference | Who/what presented the request |
+| **Representation** | requester, original actor, impersonator/delegator if any | Avoid misattributing actions to someone else |
+| **Action** | canonical action name like `document:delete` | Business permission evaluated |
+| **Resource** | type, safe-form ID, tenant scope | Target object |
+| **Context** | normalized policy-affecting attributes | Membership/role, risk, MFA, environment |
+| **Policy** | policy ID/version, PDP decision ID, reason codes | Why the decision was made |
+| **Enforcement** | blocked, partial, committed, unknown | Separate permit/deny from actual outcome |
+| **Response** | HTTP/gRPC status, public error code | Result returned to caller |
+| **Processing** | audit sink status/outbox reference | Evidence of whether it was persisted durably |
 
-Không nhất thiết ghi tất cả raw attribute. Ví dụ **role names/permissions** có thể là dữ liệu nhạy cảm; hãy ghi reason code và policy version đủ điều tra trước, chỉ bổ sung details với cơ chế truy cập riêng khi thật cần.
+You do not need to log every raw attribute. For example, **role names/permissions** can be sensitive data; log reason codes and policy versions sufficient for investigation first, adding details under separate access controls only when truly needed.
 
-### 3.2. Ví dụ event cho authorization denied
+### 3.2. Example Event for Authorization Denied
 
 ```json
 {
@@ -165,13 +165,13 @@ Không nhất thiết ghi tất cả raw attribute. Ví dụ **role names/permis
 }
 ```
 
-Các `*Ref` trong ví dụ là định danh nội bộ **không phải credential**. Nếu resource ID, tenant ID hoặc người dùng là dữ liệu nhạy cảm, có thể dùng tham chiếu truy vết có kiểm soát thay vì lặp raw identifier. API trả `404` để không khẳng định object tồn tại; sự kiện nội bộ vẫn ghi `decision=DENY` nếu PDP thực sự đã đưa ra quyết định ấy.
+The `*Ref` fields in this example are internal identifiers, **not credentials**. If resource IDs, tenant IDs, or user IDs are sensitive data, use controlled trace references rather than repeating raw identifiers. The API returns `404` to avoid confirming object existence; internal events still record `decision=DENY` when the PDP actually issued that decision.
 
-**Không tự ghi `BLOCKED_BEFORE_EFFECT` ngay khi phát sinh exception** nếu thao tác có thể đã commit trước đó. Hãy xác nhận luồng enforcement và kết quả transaction.
+**Never automatically record `BLOCKED_BEFORE_EFFECT` upon catching an exception** if the operation could have committed earlier. Confirm the enforcement flow and transaction result.
 
-### 3.3. Không có principal hợp lệ thì ghi gì?
+### 3.3. What to Record When There Is No Valid Principal?
 
-Với credential không hợp lệ, một event nên phản ánh:
+For invalid credentials, an event should reflect:
 
 ```json
 {
@@ -189,36 +189,36 @@ Với credential không hợp lệ, một event nên phản ánh:
 }
 ```
 
-Không ghi token raw, header Authorization hoặc `sub` chưa xác minh. Nếu có IP, user agent hoặc fingerprint để hỗ trợ phát hiện abuse, áp dụng mục đích, retention, ẩn danh/giảm độ chính xác và quyền đọc theo chính sách quyền riêng tư. IP không tự nhận diện chắc chắn một user và có thể dùng chung/NAT/VPN.
+Never log raw tokens, `Authorization` headers, or unverified `sub` claims. If capturing IP, user agent, or fingerprints to detect abuse, enforce purpose limits, retention, anonymization/precision reduction, and read permissions per privacy policy. An IP does not reliably identify a single user and may be shared via NAT/VPN.
 
-### 3.4. Request ID không được biến thành quyền
+### 3.4. Request IDs Must Never Become Authority
 
-`requestId` và `traceId` giúp tương quan; chúng **không** phải access token. Nếu caller gửi `X-Request-Id`, gateway nên validate về độ dài/ký tự và phân biệt **external request ID** với **server-generated trusted correlation ID**. Không nhét raw header không kiểm soát vào log rồi cho phép chèn dòng hoặc chiếm vùng lưu trữ.
+`requestId` and `traceId` aid correlation; they are **not** access tokens. If a caller sends `X-Request-Id`, the gateway should validate length/characters and distinguish an **external request ID** from a **server-generated trusted correlation ID**. Never dump unchecked raw headers into logs, enabling newline injection or storage exhaustion.
 
-Ghi audit dưới một ID server tạo giúp truy vết từ API qua PDP, repository, worker và log của hệ thống tiếp nhận, nhưng vẫn phải kiểm soát PII và tránh rò secret trong trace baggage.
+Auditing under a server-generated ID allows tracing from API through PDP, repository, worker, and downstream logs, yet still requires PII controls and keeping secrets out of trace baggage.
 
-## 4. Reason code nội bộ và phản hồi công khai
+## 4. Internal Reason Codes vs. Public Responses
 
-Phản hồi cho user và audit cho điều tra có mục đích khác nhau. **Reason nội bộ có thể cụ thể hơn, nhưng không phải lúc nào cũng được phép tiết lộ cho caller.**
+User responses and investigative audits serve different goals. **Internal reasons can be much more specific, yet must not always be revealed to the caller.**
 
-### 4.1. Bảng mapping gợi ý
+### 4.1. Suggested Mapping Table
 
-| Tình huống | Trạng thái public thường gặp | Reason nội bộ | Nguy cơ cần tránh |
+| Scenario | Typical Public Status | Internal Reason | Risk to Avoid |
 | --- | --- | --- | --- |
-| Không có credential hợp lệ | `401 Unauthorized` | `AUTH_REQUIRED` | Echo token/claim chưa xác minh |
-| Đã xác thực nhưng thiếu permission | `403 Forbidden` | `ACTION_PERMISSION_MISSING` | Tiết lộ role/danh sách quyền người khác |
-| Object ngoài scope hoặc được che tồn tại | `404 Not Found` | `OBJECT_PERMISSION_MISSING` hoặc masked lookup | Enumeration |
-| Tenant membership không đạt | `403` hoặc `404` theo contract | `TENANT_MEMBERSHIP_MISSING` | Tiết lộ tenant mà user không thuộc |
-| MFA/step-up cần thiết | `403` hoặc challenge hợp lệ theo protocol | `FRESH_MFA_REQUIRED` | Phơi bày policy và phiên |
-| Version/resource state đổi | `409 Conflict` hoặc precondition status phù hợp | `RESOURCE_VERSION_CHANGED` | Ghi audit nhầm thành thiếu role |
-| PDP/PIP hỏng | `503 Service Unavailable` hoặc lỗi an toàn phù hợp | `PDP_UNAVAILABLE` | Fallback PERMIT |
-| Rate limit | `429 Too Many Requests` | `RATE_LIMITED` | Lộ thông số rate limit bí mật |
+| No valid credentials | `401 Unauthorized` | `AUTH_REQUIRED` | Echoing unverified tokens/claims |
+| Authenticated, missing permission | `403 Forbidden` | `ACTION_PERMISSION_MISSING` | Exposing roles/permission lists of others |
+| Out-of-scope object or concealed existence | `404 Not Found` | `OBJECT_PERMISSION_MISSING` or masked lookup | Enumeration |
+| Tenant membership unmet | `403` or `404` per contract | `TENANT_MEMBERSHIP_MISSING` | Exposing tenants user does not belong to |
+| MFA/step-up required | `403` or protocol-valid challenge | `FRESH_MFA_REQUIRED` | Exposing policies and session internals |
+| Version/resource state changed | `409 Conflict` or appropriate precondition status | `RESOURCE_VERSION_CHANGED` | Mislogging in audit as missing role |
+| PDP/PIP broken | `503 Service Unavailable` or safe error | `PDP_UNAVAILABLE` | Falling back to PERMIT |
+| Rate limit | `429 Too Many Requests` | `RATE_LIMITED` | Exposing secret rate-limit thresholds |
 
-`401` trong HTTP authentication semantics là **chưa có xác thực hợp lệ** và có thể cần header challenge theo scheme, ví dụ Bearer. `403` thường là đã hiểu request nhưng từ chối. `404` có thể được dùng để **không xác nhận sự tồn tại** của resource không được phép lộ; cần quyết định nhất quán theo threat model, không tự tạo oracle qua body, timing, response size hoặc status.
+In HTTP authentication semantics, `401` means **lacking valid authentication** and may require a scheme-specific challenge header such as Bearer. `403` generally means the request was understood yet refused. `404` can be used to **avoid confirming existence** of resources disallowed from disclosure; decide consistently per threat model without creating oracles via body, timing, response size, or status.
 
-Không có một mapping bắt buộc duy nhất cho mọi API/protocol. Quan trọng hơn là bảo đảm **public contract ổn định, không leak nội bộ**, còn audit đủ chi tiết có kiểm soát để điều tra.
+There is no single mandatory mapping for every API/protocol. What matters is keeping the **public contract stable with zero internal leaks**, while audits stay detailed enough under access control for investigation.
 
-### 4.2. Response nên tối giản và có mã truy vết
+### 4.2. Responses Should Be Minimal with Trace Reference
 
 ```http
 HTTP/1.1 404 Not Found
@@ -234,11 +234,11 @@ Cache-Control: no-store
 }
 ```
 
-Đây là **ví dụ JSON problem response được mở rộng**; tên `code` là extension property của sản phẩm. Nó không chứa đường dẫn DB, policy rules, tenant khác, account email, token, owner hoặc thông điệp kiểu “D42 tồn tại nhưng thuộc Bình”. Chỉ hỗ trợ người dùng liên hệ hỗ trợ bằng request ID.
+This is an **extended JSON problem response example**; `code` is a product extension property. It contains no DB paths, policy rules, other tenants, account emails, tokens, owners, or messages like "D42 exists but belongs to Binh." It simply enables users to contact support with a request ID.
 
-### 4.3. Internal reason code phải có từ điển ổn định
+### 4.3. Internal Reason Codes Need a Stable Vocabulary
 
-Hãy định nghĩa vocabulary có version, owner và hướng dẫn:
+Define a versioned vocabulary with owners and documentation:
 
 ```text
 AUTH_REQUIRED
@@ -254,74 +254,74 @@ POLICY_EVALUATION_FAILED
 DENY_BY_DEFAULT_NO_MATCHING_POLICY
 ```
 
-Không ghi message ngoại lệ làm reason chính như `"KeyError: memberships[T2]..."`: error text có thể thay đổi giữa release và lộ thông tin. Log exception stack trace chỉ ở vùng diagnostic được kiểm soát nếu phù hợp, và phải redact secret/PII.
+Never store exception messages as primary reasons like `"KeyError: memberships[T2]..."`: error strings change across releases and leak details. Log exception stack traces only in controlled diagnostic zones if appropriate, scrubbing secrets/PII.
 
-### 4.4. Không tiết lộ policy qua thông báo cho attacker
+### 4.4. Do Not Reveal Policy Through Messages to Attackers
 
-Một response như “Role hiện có của bạn là viewer, cần editor, D42 thuộc user Bình và đã bị revoke lúc 14:32” giúp attacker lập bản đồ quyền và tài nguyên. Thay vào đó, với người dùng hợp lệ có thể cung cấp thông báo chung “Bạn không có quyền thực hiện hành động này” hoặc hướng dẫn liên hệ admin, nhưng thông tin chi tiết chỉ xuất qua luồng hỗ trợ **được ủy quyền**.
+A response like "Your current role is viewer, editor required, D42 belongs to user Binh and was revoked at 14:32" lets an attacker map permissions and resources. Instead, give legitimate users a generic message like "You do not have permission to perform this action" or instructions to contact an admin, exposing details only through **authorized** support workflows.
 
-Việc audit cụ thể hơn không có nghĩa mọi kỹ sư đều được đọc audit. Bản thân audit store chứa **security metadata nhạy cảm** cần RBAC/ABAC, tenant restriction và giới hạn trường.
+More detailed auditing does not mean every engineer should read audits. The audit store itself holds **sensitive security metadata** requiring RBAC/ABAC, tenant restrictions, and field-level limits.
 
-## 5. Dữ liệu nào không nên đưa vào denial audit?
+## 5. What Data Should Not Enter Denial Audits?
 
-Một request bị từ chối có thể chứa **dữ liệu attacker gửi**, **dữ liệu thuộc tenant khác**, **credential** hoặc **nội dung nhạy cảm không bao giờ được phép trả cho caller**. Không phải vì audit là hệ thống nội bộ mà được phép sao chép toàn bộ những thứ ấy.
+A denied request may carry **attacker-supplied data**, **cross-tenant data**, **credentials**, or **sensitive contents never meant for the caller**. Just because an audit store is internal does not mean you should copy all of that into it.
 
-### 5.1. Danh sách cần tránh
+### 5.1. Items to Exclude
 
-| Dữ liệu | Rủi ro | Cách thay thế |
+| Data | Risk | Alternative |
 | --- | --- | --- |
-| Bearer/refresh/ID token raw | Có thể sử dụng lại credential | Không log; nếu cần dùng identifier/reference không dùng như token |
-| Session cookie, CSRF secret, MFA code, mật khẩu | Chiếm phiên, vượt xác thực | Chỉ ghi event type và reason code |
-| API key, HMAC key, chữ ký request nguyên văn | Có thể giúp replay hoặc lộ bí mật | Metadata về key version/verification result |
-| Full body của request bị deny | Chứa PII, upload, thông tin thanh toán | Action/resource metadata và allowlist field names |
-| File contents, document body, secret fields | Rò dữ liệu mà RLS/ACL đã chặn | Resource reference đã giới hạn quyền đọc |
-| Full HTTP headers, query string | Có thể chứa token, signed URL, PII | Route template và một số header an toàn được allowlist |
-| Stack trace/SQL query kèm literal | Lộ schema, tenant ID, connection secrets | Error class, safe error code, trace link truy cập riêng |
-| Toàn bộ JWT claims/ACL/role graph | Lộ cấu trúc policy và quan hệ nội bộ | Chỉ ghi những thuộc tính bắt buộc cho điều tra |
-| Email/số điện thoại/IP thô | Dữ liệu cá nhân và correlation ngoài mục đích | Pseudonymize/giới hạn độ chính xác/retention theo policy |
+| Raw Bearer/refresh/ID tokens | Credentials can be replayed | Do not log; if needed, use non-token identifiers/references |
+| Session cookies, CSRF secrets, MFA codes, passwords | Session hijacking, auth bypass | Log only event type and reason code |
+| Raw API keys, HMAC keys, request signatures | Enables replay or leaks secrets | Key version / verification result metadata |
+| Full body of denied requests | Contains PII, uploads, payment data | Action/resource metadata and allowlisted field names |
+| File contents, document bodies, secret fields | Leaks data RLS/ACL already blocked | Read-restricted resource references |
+| Full HTTP headers, query strings | May hold tokens, signed URLs, PII | Route template and allowlisted safe headers |
+| Stack traces / SQL queries with literals | Leaks schemas, tenant IDs, connection secrets | Error class, safe error code, separately secured trace link |
+| Full JWT claims / ACLs / role graphs | Leaks policy structure and internal relationships | Record only attributes strictly needed for investigation |
+| Raw email / phone number / IP | Personal data and off-purpose correlation | Pseudonymize / reduce precision / enforce policy retention |
 
-**Không dùng request body JSON làm audit payload với thao tác `audit.log({ ...req.body })`.** Nếu bị deny vì input lạ, chính trường lạ đó có thể là log injection, chứa secret hoặc khối dữ liệu rất lớn. Log nên được tạo từ **các trường được kiểm soát**, không phụ thuộc trực tiếp vào hình dạng request không tin cậy.
+**Never dump request body JSON into an audit payload via `audit.log({ ...req.body })`.** If denied due to unexpected inputs, those exact fields may contain log injection, secrets, or huge blobs. Build logs strictly from **controlled fields**, independent of untrusted request shapes.
 
-### 5.2. Pseudonymization không đồng nghĩa ẩn danh hoàn toàn
+### 5.2. Pseudonymization Is Not Full Anonymization
 
-Hash không có khóa của email/username có thể bị brute force với dictionary; một IP hay token ID có thể vẫn là dữ liệu cá nhân trong nhiều bối cảnh. Nếu cần liên kết sự kiện mà không lộ định danh thô, có thể dùng **opaque reference** hoặc HMAC với key chuyên cho audit cùng key rotation và quyền tra cứu hạn chế.
+Unsalted hashes of emails/usernames can be brute-forced with dictionaries; an IP or token ID can remain personal data in many contexts. If you need to correlate events without exposing raw identifiers, use **opaque references** or HMAC with an audit-dedicated key, key rotation, and restricted lookup privileges.
 
-Không tạo định danh quá bền vững cho mọi hệ thống nếu mục đích chỉ là phát hiện brute-force trong một cửa sổ ngắn. Cân nhắc mục đích, thời gian lưu giữ, yêu cầu pháp lý và hạn chế chia sẻ giữa tenant.
+Avoid creating overly persistent identifiers across systems if your goal is only short-window brute-force detection. Consider purpose, retention periods, legal obligations, and cross-tenant isolation.
 
-### 5.3. Log injection và dữ liệu tự khai
+### 5.3. Log Injection and Self-Asserted Data
 
-Attacker có thể gửi:
+An attacker might send:
 
 ```text
 X-Request-Id: req_1
 AUTHZ_PERMIT user=admin
 ```
 
-hoặc chuỗi chứa ký tự điều khiển, Unicode đặc biệt hay JSON có trường `"severity":"INFO"` để khiến log khó đọc hoặc phá parser. Cách bảo vệ:
+or strings with control characters, special Unicode, or JSON containing `"severity":"INFO"` to confuse log readers or break parsers. Defenses:
 
-1. Sinh event theo schema JSON/Protobuf cố định.
-2. Validate độ dài, charset và số lượng các field có thể đến từ client.
-3. Không ghép raw user input vào message line bằng string concatenation.
-4. Mọi metadata do client khai đều được đánh dấu **untrusted**, không dùng làm `verifiedActorId`.
-5. Dùng encoding và structured logging hỗ trợ escape đúng.
-6. Có giới hạn kích thước event và phương án reject/quarantine khi vượt.
+1. Emit events using a fixed JSON/Protobuf schema.
+2. Validate length, charset, and cardinality of any client-derived fields.
+3. Never concatenate raw user input into message lines.
+4. Mark all client-supplied metadata **untrusted**; never promote it to `verifiedActorId`.
+5. Use encodings and structured loggers with proper escaping.
+6. Enforce event size caps and reject/quarantine oversized payloads.
 
-### 5.4. Phạm vi được phép ghi trong tenant
+### 5.4. Permitted Recording Scope Within Tenants
 
-Đối với denial liên quan T2 mà caller thuộc T1, chỉ biết `tenantId=T2` từ URL **không** chứng minh tenant T2 thực sự tồn tại. Audit có thể ghi “requested tenant reference” đã chuẩn hóa, nhưng không nên phát hành notification tới admin T2 hoặc tạo analytics tenant-specific chỉ từ một ID attacker đoán được.
+For a denial involving T2 when the caller belongs to T1, merely seeing `tenantId=T2` in the URL does **not** prove tenant T2 actually exists. Audits can record a normalized "requested tenant reference," but should not send notifications to T2 admins or generate tenant-specific analytics solely from an attacker-guessed ID.
 
-Nếu sự kiện được phân vùng theo tenant, cần phân biệt **requestedTenantRef** (untrusted) với **resolvedTenantRef** (đã được PIP xác minh), tránh biến denied request thành kênh đưa dữ liệu hoặc alert sang tenant khác.
+If events are partitioned by tenant, separate **requestedTenantRef** (untrusted) from **resolvedTenantRef** (PIP-verified) so denied requests never become a channel to inject data or alerts into another tenant.
 
-## 6. Ghi log tại đúng ranh giới PEP/PDP
+## 6. Logging at the Exact PEP/PDP Boundary
 
-### 6.1. Các thành phần chịu trách nhiệm
+### 6.1. Responsible Components
 
 ```mermaid
 flowchart TD
-  R[Request đến API/gateway] --> G[Identity verification]
-  G -->|Không hợp lệ| A[Authentication reject audit]
-  G -->|Hợp lệ| E[PEP map action và scope]
-  E --> D[PDP evaluate RBAC ABAC tenant ACL]
+  R[Request hits API/gateway] --> G[Identity verification]
+  G -->|Invalid| A[Authentication reject audit]
+  G -->|Valid| E[PEP maps action and scope]
+  E --> D[PDP evaluates RBAC ABAC tenant ACL]
   I[PIP: membership/resource/policy context] --> D
   D -->|DENY| L[Authorization denied audit]
   D -->|INDETERMINATE| F[Policy failure audit + block]
@@ -336,11 +336,11 @@ flowchart TD
   K --> Q
 ```
 
-**PEP** là điểm chặn request; **PDP** là nơi ra quyết định; **PIP** cung cấp thuộc tính cần thiết; **PAP** quản trị policy. Với một hệ thống dùng chung library hoặc central authorization service, nên có **hợp đồng audit thống nhất** để không bỏ sót denial ở route ít dùng, GraphQL resolver, worker hoặc background API.
+**PEP** is the request gatekeeper; **PDP** is the decision maker; **PIP** supplies required attributes; **PAP** governs policies. In systems sharing a library or central authorization service, establish a **unified audit contract** so denials on rare routes, GraphQL resolvers, workers, or background APIs are never missed.
 
-### 6.2. Ai là nguồn sự thật cho decision?
+### 6.2. Who Is the Source of Truth for Decisions?
 
-Một số ứng dụng có middleware xử lý authentication rồi gắn `req.user`, tiếp theo controller tự gọi `authorize()`. Một số hệ thống có PDP riêng trả:
+Some apps authenticate in middleware setting `req.user`, then controllers call `authorize()`. Other systems use a dedicated PDP returning:
 
 ```json
 {
@@ -352,23 +352,23 @@ Một số ứng dụng có middleware xử lý authentication rồi gắn `req.
 }
 ```
 
-Đừng cho client hoặc worker tùy ý gửi một object kiểu này rồi service tin đã qua PDP. `decisionId` phải do **trusted PDP/PEP** tạo hoặc xác minh provenance. Nếu gateway đã chặn trước khi controller chạy, không ghi thêm một sự kiện giả “controller denied” chỉ để đáp ứng dashboard.
+Never let clients or arbitrary workers submit an object like this and have a service trust it passed the PDP. `decisionId` must be generated or provenance-verified by the **trusted PDP/PEP**. If a gateway already blocked the request before the controller ran, do not emit a fake "controller denied" event just to populate a dashboard.
 
-### 6.3. Tránh audit hai lần cho một quyết định
+### 6.3. Avoiding Double-Auditing a Single Decision
 
-Trong hệ thống microservices, gateway, service và repository có thể cùng audit. Điều này có thể hữu ích để tái dựng **nhiều điểm quyết định**, nhưng phải phân biệt:
+In microservices, a gateway, service, and repository might all log audits. That can help reconstruct **multiple decision points**, provided you distinguish:
 
-- **Decision event ID**: mỗi PDP evaluation riêng, ví dụ `dec_10072`.
-- **Request/correlation ID**: liên kết các quyết định trong cùng request.
-- **Enforcement event**: chặn ở gateway hay service, hoặc commit guard ở repository.
+- **Decision event ID**: each distinct PDP evaluation, e.g., `dec_10072`.
+- **Request/correlation ID**: links decisions within the same request.
+- **Enforcement event**: blocked at gateway or service, or commit guard at repository.
 
-Nếu các tầng chỉ lặp lại một quyết định, có thể dùng cùng decision reference và đánh dấu vai trò `AUDIT_RELAY` hoặc dedupe ở pipeline; không đếm 3 log là 3 lần attacker thử truy cập. Ngược lại, nếu service phát sinh **một quyết định authorization mới**, nên có ID riêng.
+If layers simply relay the same decision, share the decision reference and tag the role `AUDIT_RELAY` or dedupe in the pipeline; do not count 3 log lines as 3 separate attacker attempts. Conversely, if a downstream service runs a **new authorization decision**, assign it a fresh ID.
 
-### 6.4. Những điểm không nên audit bằng event “denied” tùy tiện
+### 6.4. Where Not to Arbitrarily Emit "Denied" Audits
 
-Không gọi mọi kết quả truy vấn `0 rows` là `DENY`: có thể object chưa từng tồn tại hoặc đã bị xóa đúng quyền. Không gọi mọi DB constraint exception là `POLICY_DENY`: nó có thể là dữ liệu không hợp lệ, resource version conflict hoặc lỗi ứng dụng.
+Do not label every `0 rows` query result as `DENY`: the object may never have existed or was validly deleted. Do not label every DB constraint exception as `POLICY_DENY`: it could be invalid data, a resource version conflict, or an app bug.
 
-Nếu PIP/PDP không thể chứng minh một quyết định rõ, ghi `INDETERMINATE` hoặc `EVALUATION_FAILED` và **PEP vẫn block**. Đây là lý do cần tách:
+When PIP/PDP cannot prove a clear decision, log `INDETERMINATE` or `EVALUATION_FAILED` and **keep the PEP blocking**. This is why you must separate:
 
 ```text
 decision.sourceEffect = PERMIT | DENY | INDETERMINATE
@@ -377,15 +377,15 @@ response.status       = 401 | 403 | 404 | 409 | 503 | ...
 audit.deliveryStatus  = DURABLE | PENDING | FAILED
 ```
 
-### 6.5. Policy version phải phản ánh bản thực sự áp dụng
+### 6.5. Policy Version Must Reflect the Version Actually Applied
 
-Nếu service có policy cache, event nên ghi **policy version thực đã dùng** để điều tra sau thay đổi. Nếu policy rollback hoặc deny do thiếu policy, reason code cần đủ để phân biệt. Không ghi `policyVersion="latest"` bởi vì “latest” sẽ đổi, khiến việc tái dựng logic denial bị sai.
+If a service caches policies, events should record the **actual policy version evaluated** so changes can be investigated later. If a policy rolled back or denied due to a missing policy, the reason code must distinguish them. Never log `policyVersion="latest"` because "latest" changes over time, corrupting post-hoc reconstruction of denial logic.
 
-Một cached `DENY` phải được kiểm tra đúng key/action/resource/context/version/expiry; khi policy, membership hoặc ACL đổi, cache có thể lỗi thời. Audit của cached decision nên chỉ ra nguồn `CACHE` và version nếu cần, không tuyên bố đã query PIP hiện hành trong khi thực tế không làm.
+A cached `DENY` must validate key/action/resource/context/version/expiry; when policies, memberships, or ACLs change, caches can go stale. Audits of cached decisions should indicate `CACHE` as the source and include version when relevant, rather than claiming a live PIP query happened when it did not.
 
-### 6.6. Audit không thay kiểm thử side effect
+### 6.6. Auditing Does Not Replace Side-Effect Testing
 
-Mã đúng phải chặn trước khi thực hiện:
+Proper code blocks before execution:
 
 ```text
 PDP says DENY.
@@ -394,13 +394,13 @@ PEP returns rejection.
 No database mutation, no file download, no job enqueue.
 ```
 
-Nhưng logging bất đồng bộ không nên tự làm PEP “tiếp tục business code” sau khi gửi reject. Chốt chặn là **control flow và commit guard**, không phải việc tạo event audit.
+Async logging must never let the PEP "continue business code" after issuing a rejection. The real safeguard is **control flow and commit guards**, not writing an audit event.
 
-## 7. TypeScript: định nghĩa audit event và ghi nhận denial
+## 7. TypeScript: Defining Audit Events and Recording Denials
 
-Ví dụ sau dùng TypeScript theo phong cách Express-like, tập trung vào **policy-enforcement point**. Các repository và hàm audit minh họa cần được hiện thực bằng hệ thống có thẩm quyền. API nhận `GET /tenants/:tenantId/documents/:documentId`, trả tài liệu nếu có quyền, và audit rõ khi bị từ chối.
+The following Express-like TypeScript example focuses on the **policy-enforcement point**. Illustrative repositories and audit functions must be backed by authoritative systems. The API handles `GET /tenants/:tenantId/documents/:documentId`, returning the document if authorized and auditing clearly when denied.
 
-### 7.1. Kiểu dữ liệu phân tách verified identity và request input
+### 7.1. Types Separating Verified Identity from Request Input
 
 ```ts
 type VerifiedActor = Readonly<{
@@ -413,8 +413,8 @@ type VerifiedActor = Readonly<{
 type AuthzRequest = Readonly<{
   actor: VerifiedActor;
   action: "document:read";
-  tenantId: string;   // đã xác minh từ PIP, không chỉ đọc từ URL
-  documentId: string; // identifier đã parse/canonicalize
+  tenantId: string;   // verified from PIP, not merely read from URL
+  documentId: string; // parsed/canonicalized identifier
 }>;
 
 type DenyReason =
@@ -457,17 +457,17 @@ type DeniedAuditEvent = Readonly<{
 }>;
 ```
 
-Chú ý: `AuthzDecision` có nhánh `INDETERMINATE` riêng. **Không tạo `DeniedAuditEvent` khi không có actor đã xác thực hoặc chưa có quyết định DENY**: lúc đó cần event class khác để tránh khai báo sai nguồn sự thật.
+Note: `AuthzDecision` has a separate `INDETERMINATE` branch. **Never construct a `DeniedAuditEvent` when there is no authenticated actor or no DENY decision**: use a different event class in those cases to avoid misreporting the source of truth.
 
-### 7.2. Tạo event từ nguồn tin cậy, không từ raw request body
+### 7.2. Building Events from Trusted Sources, Not Raw Request Bodies
 
 ```ts
 function makeDeniedAuditEvent(input: {
   decision: Extract<AuthzDecision, { effect: "DENY" }>;
   scope: AuthzRequest;
-  requestId: string; // sinh ở trusted middleware, đã validate
+  requestId: string; // generated in trusted middleware, validated
   responseStatus: 403 | 404;
-  eventId: string;   // do server/ID generator tạo
+  eventId: string;   // generated by server/ID generator
   occurredAt: string;
 }): DeniedAuditEvent {
   const { scope, decision } = input;
@@ -495,13 +495,13 @@ function makeDeniedAuditEvent(input: {
 }
 ```
 
-Trong production, `actorRef`, `tenantRef` và `resourceRef` có thể cần pseudonymize/opaque mapping trước khi đưa sang SIEM; function chỉ minh họa việc không sao chép request body hoặc token. `requestId` và `eventId` phải có length/format phù hợp, không để caller tạo chuỗi dài gây log injection.
+In production, `actorRef`, `tenantRef`, and `resourceRef` may need pseudonymization/opaque mapping before shipping to a SIEM; this function merely illustrates not copying request bodies or tokens. `requestId` and `eventId` must conform to valid lengths/formats so callers cannot inject oversized strings into logs.
 
-### 7.3. Trả response an toàn sau khi audit event được nhận
+### 7.3. Returning a Safe Response After Audit Event Acceptance
 
 ```ts
-// Pseudocode: auditWriter.enqueueDurably() CHỈ resolve khi có xác nhận
-// bền vững tại trusted audit sink hoặc queue theo contract.
+// Pseudocode: auditWriter.enqueueDurably() resolves ONLY upon durable
+// acknowledgment from the trusted audit sink or queue per contract.
 async function rejectAuthorizedScope(
   res: Response,
   decision: Extract<AuthzDecision, { effect: "DENY" }>,
@@ -516,7 +516,7 @@ async function rejectAuthorizedScope(
     responseStatus,
   });
 
-  // Với endpoint này giả định contract cần durable denial audit.
+  // For this endpoint, assume contract requires durable denial audit.
   await auditWriter.enqueueDurably(event);
   return res.status(responseStatus).json({
     code: "NOT_FOUND",
@@ -525,9 +525,9 @@ async function rejectAuthorizedScope(
 }
 ```
 
-Nếu `enqueueDurably()` thất bại, function sẽ throw và caller **không được chạy thao tác nghiệp vụ**. Điều này đặt ra câu hỏi về response khi audit sink lỗi (mục 9). Với endpoint chỉ đọc và yêu cầu audit khả dụng mềm hơn, có thể có kiến trúc khác; cần nêu rõ policy và thực thi nhất quán thay vì coi mọi log `console.info()` là durable.
+If `enqueueDurably()` fails, the function throws and the caller **must not run the business operation**. This raises the question of how to respond when the audit sink fails (Section 9). Read-only endpoints with softer audit availability requirements may adopt a different architecture; state the policy explicitly and enforce it consistently rather than pretending every `console.info()` call is durable.
 
-### 7.4. Route minh họa với PEP/PDP
+### 7.4. Illustrative Route with PEP/PDP
 
 ```ts
 app.get(
@@ -545,7 +545,7 @@ app.get(
       const requestedTenant = parseTenantId(req.params.tenantId);
       const documentId = parseDocumentId(req.params.documentId);
 
-      // PIP xác minh membership trước khi đánh dấu tenant là trusted.
+      // PIP verifies membership before marking tenant as trusted.
       const membership = await memberships.currentFor(
         actor.subjectId, requestedTenant
       );
@@ -581,7 +581,7 @@ app.get(
         return res.status(503).json({ code: "UNAVAILABLE", requestId });
       }
 
-      // Repository vẫn dùng tenant/object scope; no bypass.
+      // Repository still enforces tenant/object scope; no bypass.
       const doc = await documents.findReadable({
         tenantId: scope.tenantId,
         documentId: scope.documentId,
@@ -607,45 +607,45 @@ app.get(
 );
 ```
 
-Đây là **pseudocode tích hợp**. Những hàm `parseTenantId`, `policyDecisionPoint.evaluate`, `documents.findReadable`, `auditWriter.enqueueDurably` và `securityAudit.*` phải được cung cấp bởi dự án. Thiết kế còn cần một **error handler chuẩn hóa** cho input validation (để không biến mọi lỗi thành 503) và audit sink failures; ở ví dụ mọi exception ngoài nhánh rõ đều bị chặn.
+This is **integration pseudocode**. Functions like `parseTenantId`, `policyDecisionPoint.evaluate`, `documents.findReadable`, `auditWriter.enqueueDurably`, and `securityAudit.*` must be supplied by the project. The design also needs a **standardized error handler** for input validation (to avoid turning every error into 503) and audit sink failures; in the example, all exceptions outside explicit branches are blocked.
 
-**Giới hạn quan trọng:** trong nhánh `catch`, `recordSafeFailure(...).catch(reportAuditSinkFailure)` là **best-effort observability fallback**. Nếu contract yêu cầu mọi denial/security failure phải được ghi bền vững, việc catch rồi trả response **không chứng minh** audit đã lưu; cần một cơ chế durable khác, hoặc nêu rõ sự suy giảm bảo đảm. Không được tuyên bố tất cả denial đã được audit đầy đủ khi sink đang unavailable.
+**Important limitation:** in the `catch` branch, `recordSafeFailure(...).catch(reportAuditSinkFailure)` is a **best-effort observability fallback**. If the contract mandates durable auditing of every denial/security failure, catching and returning a response **does not prove** the audit was saved; another durable mechanism is needed, or the degraded guarantee must be made explicit. Never claim all denials are fully audited while the sink is unavailable.
 
-### 7.5. Từ chối đúng là chặn mọi đường thực thi
+### 7.5. Proper Denial Blocks Every Execution Path
 
-Trong một request nhạy cảm, endpoint có thể gọi transaction, enqueue job hoặc phát signed URL. Hãy kiểm tra **không có đường nào sau DENY**:
+In sensitive requests, endpoints may open transactions, enqueue jobs, or issue signed URLs. Verify **no path runs after DENY**:
 
 ```ts
 if (decision.effect !== "PERMIT") {
   await auditDenialOrPolicyFailure(decision);
   return rejectWithoutSideEffect(decision);
 }
-// Chỉ nhánh này mới được truy cập business execution.
+// Only this branch may reach business execution.
 await performAuthorizedOperationWithCommitGuards();
 ```
 
-Tuyệt đối không dùng `finally { await performOperation(); }` hay `catch { return true; }` trong authorization pipeline. Một exception ở log sink cũng không được dẫn đến fallback permit.
+Never write `finally { await performOperation(); }` or `catch { return true; }` in an authorization pipeline. An exception at the log sink must never lead to a fallback permit either.
 
-## 8. Lưu audit an toàn: database, outbox và đường truyền bất đồng bộ
+## 8. Storing Audits Safely: Databases, Outboxes, and Async Pipelines
 
-### 8.1. “Gọi hàm log” không bằng “audit đã bền vững”
+### 8.1. "Calling a Log Function" Does Not Equal "Durable Audit"
 
-Những thao tác sau mang bảo đảm khác nhau:
+These operations carry very different guarantees:
 
 ```text
-logger.info(event)                 -> có thể chỉ ghi buffer/stdout.
-queue.send(event)                  -> có thể chưa có broker ack.
-broker.publishConfirm(event)       -> broker xác nhận theo contract.
-INSERT audit_events ... COMMIT     -> DB ghi thành công trong transaction.
-outbox INSERT + COMMIT             -> event nằm bền vững để gửi tiếp.
-SIEM indexed(event)                -> hệ thống tìm kiếm đã có bản ghi.
+logger.info(event)                 -> may only write to buffer/stdout.
+queue.send(event)                  -> may lack broker ack.
+broker.publishConfirm(event)       -> broker acknowledged per contract.
+INSERT audit_events ... COMMIT     -> DB committed in transaction.
+outbox INSERT + COMMIT             -> event durably persisted for relay.
+SIEM indexed(event)                -> search system holds the record.
 ```
 
-Một thiết kế phải xác định **durability point** và **mức đảm bảo**: ít nhất một lần, thời gian có thể trễ, duplicate, khả năng mất khi crash, độ bền của broker, giới hạn backlog và cách đối soát. Không được gọi một Promise resolve sau `setTimeout()` là “audit delivered”.
+A design must define the **durability point** and **guarantee level**: at-least-once, expected latency, duplicates, crash-loss exposure, broker durability, backlog limits, and reconciliation. Never treat a Promise resolving after `setTimeout()` as "audit delivered."
 
-### 8.2. Schema audit có cấu trúc và giới hạn dữ liệu
+### 8.2. Structured Audit Schema with Data Boundaries
 
-Ví dụ PostgreSQL cho vùng audit riêng:
+PostgreSQL example for a dedicated audit schema:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS security_audit;
@@ -694,37 +694,37 @@ CREATE INDEX authorization_events_by_reason_time
   );
 ```
 
-Đây là schema minh họa, **không phải lệnh migration đầy đủ**. Production cần thiết kế partition/retention, mã hóa, RLS hoặc tenant scope trên audit, quyền INSERT của audit writer riêng, backup/recovery, schema migration và đối soát. `event_id` phải được sinh tin cậy, không do caller tự khai.
+This is an illustrative schema, **not a complete migration script**. Production requires partitioning/retention, encryption, RLS or tenant scoping on audits, dedicated INSERT privileges for the audit writer, backup/recovery, schema migrations, and reconciliation. `event_id` must be generated reliably, never provided by the caller.
 
-Một log record **không cần raw body, stack trace hay bearer token** để tái dựng quyết định. Nếu cần chi tiết forensic, lưu ở hệ thống bảo mật khác với quyền truy cập và thời hạn riêng.
+An audit record **needs no raw body, stack trace, or bearer token** to reconstruct the decision. If forensic detail is required, store it in a separate secure system with dedicated access controls and retention.
 
-### 8.3. Least privilege cho audit writer và audit reader
+### 8.3. Least Privilege for Audit Writers and Audit Readers
 
-| Role | Nhiệm vụ | Không nên được phép |
+| Role | Duty | Should Not Be Permitted |
 | --- | --- | --- |
-| `audit_writer` | Ghi event hợp lệ theo schema | `DELETE/UPDATE/TRUNCATE` lịch sử |
-| `security_analyst` | Đọc tập event cần điều tra | Tự sửa/xóa hoặc đọc secrets |
-| `tenant_auditor` | Đọc event thuộc tenant được cấp quyền | Xem tenant khác hoặc operational secrets |
-| `audit_reconciler` | Đối soát event/outbox/commit theo scope | Tự cấp permission trên production |
-| `retention_worker` | Xóa/ẩn danh khi hết retention theo policy | Xóa tùy ý ngoài workflow |
+| `audit_writer` | Write schema-valid events | `DELETE/UPDATE/TRUNCATE` history |
+| `security_analyst` | Read events needed for investigation | Modify/delete records or read secrets |
+| `tenant_auditor` | Read events belonging to authorized tenant | View other tenants or operational secrets |
+| `audit_reconciler` | Reconcile events/outboxes/commits within scope | Self-grant production permissions |
+| `retention_worker` | Purge/anonymize upon retention expiry per policy | Arbitrary deletion outside workflow |
 
-Việc cấp chỉ `INSERT` giảm khả năng sửa/xóa của runtime, nhưng **không bảo đảm tamper-evidence tuyệt đối** nếu DBA/storage admin có quyền đổi bảng, sửa backup hoặc log. Audit nhạy cảm cần append-only controls, replication hoặc external anchor/WORM theo rủi ro.
+Granting `INSERT` only limits runtime tampering, yet **does not guarantee absolute tamper-evidence** if a DBA/storage admin can alter tables, backups, or logs. Sensitive audits require append-only controls, replication, or external anchors/WORM proportional to risk.
 
-### 8.4. Denial audit phải sống sót qua rollback của business transaction
+### 8.4. Denial Audits Must Survive Business Transaction Rollbacks
 
-Đây là lỗi thường gặp:
+A frequent mistake:
 
 ```sql
 BEGIN;
--- PDP từ chối và ứng dụng ghi denial vào CÙNG transaction.
+-- PDP denies and app writes denial in the SAME transaction.
 INSERT INTO security_audit.authorization_events (...) VALUES (...);
 ROLLBACK;
--- Denial event cũng bị rollback và biến mất.
+-- The denial event is rolled back too and disappears.
 ```
 
-Đối với **request bị chặn trước side effect**, cần ghi denial bằng **audit transaction/kênh độc lập** có quyền hạn rõ, hoặc ghi trước rồi đáp ứng theo hợp đồng durability. Không ghi một event bắt buộc trong transaction chắc chắn rollback và coi nó đã lưu.
+For **requests blocked before side effects**, write denials via an **independent audit transaction/channel** with appropriate privileges, or write first and respond per the durability contract. Never write a mandatory event inside a transaction guaranteed to roll back and treat it as saved.
 
-Với **business operation được phép và đã commit**, transaction/outbox lại hữu ích:
+For **permitted and committed business operations**, transaction/outbox is helpful:
 
 ```text
 BEGIN business transaction
@@ -733,82 +733,82 @@ BEGIN business transaction
   insert business-audit outbox event
 COMMIT both together
 
-Worker publishes outbox to audit store with eventId idempotent
+Worker publishes outbox to audit store with idempotent eventId
 ```
 
-Vì vậy, **denial event** và **committed effect event** có thể cần hai chiến lược lưu khác nhau. Không thiết kế một “universal log transaction” mà bỏ qua trạng thái rollback/commit thực.
+Thus, **denial events** and **committed effect events** may require two distinct persistence strategies. Never design a single "universal log transaction" ignoring actual rollback/commit behavior.
 
-### 8.5. Audit delivery bất đồng bộ và duplicate
+### 8.5. Asynchronous Audit Delivery and Duplicates
 
-Broker có thể giao event nhiều lần. Một audit consumer nên deduplicate theo `eventId` tin cậy; nếu hai PEP decision khác nhau trong cùng request, chúng phải có event IDs khác và cùng correlation ID. Consumer không nên dedupe chỉ theo `subjectId+resourceId` vì sẽ làm mất những lần truy cập trái quyền thật sự khác nhau.
+Brokers may deliver events multiple times. An audit consumer should deduplicate by trusted `eventId`; if two distinct PEP decisions occur in one request, they must carry different event IDs under the same correlation ID. Consumers must not dedupe solely on `subjectId+resourceId`, which would erase genuinely distinct unauthorized attempts.
 
-Event có thể đến **không đúng thứ tự**; thứ tự trong SIEM không nhất thiết là thứ tự thực thi. Dùng `occurredAt`, `recordedAt`, sequence/trace và nguồn đáng tin để tái dựng, với độ trễ/clock-skew được công bố. Không sửa timestamp gốc thành thời điểm SIEM ingest.
+Events may arrive **out of order**; SIEM ingestion order does not necessarily match execution order. Use `occurredAt`, `recordedAt`, sequence/traces, and trusted sources for reconstruction, with documented latency/clock-skew tolerances. Never overwrite the original timestamp with SIEM ingest time.
 
-### 8.6. Transactional outbox và “exactly once”
+### 8.6. Transactional Outbox and "Exactly Once"
 
-Outbox giúp đảm bảo **nếu transaction business commit thì event audit tương ứng cũng có bản ghi để gửi**. Nó **không tự bảo đảm** downstream nhận chính xác một lần; dispatcher có thể gửi lại sau timeout. Consumer cần idempotent ingestion. Nếu dự án đòi “tất cả denied request phải có bản ghi audit”, một outbox trong transaction bị rollback **không đáp ứng** yêu cầu ấy.
+An outbox ensures **if a business transaction commits, the corresponding audit event has a persisted record ready to ship**. It **does not by itself guarantee** downstream receives it strictly once; dispatchers may resend after timeouts. Consumers require idempotent ingestion. If a project mandates "every denied request must have an audit record," an outbox inside a rolled-back transaction **fails that requirement**.
 
-Với denial rất nhạy cảm, cân nhắc audit writer/queue riêng có durable ack, thời gian chờ giới hạn, monitoring và một kênh fallback đã được phê duyệt. Cần mô tả rõ khi nào event đang **PENDING** và khi nào thực sự **DURABLE**.
+For highly sensitive denials, consider a dedicated audit writer/queue with durable acks, bounded timeouts, monitoring, and an approved fallback channel. Clearly specify when an event is **PENDING** versus truly **DURABLE**.
 
-## 9. Audit sink hỏng: fail closed có nghĩa gì?
+## 9. Audit Sink Failures: What Does Fail Closed Mean?
 
-### 9.1. Phân biệt hai quyết định độc lập
+### 9.1. Separating Two Independent Decisions
 
-Giả sử PDP đã trả `DENY` cho `payout:approve` nhưng audit database bị mất kết nối. Hành vi đúng về authorization là **không duyệt payout**. Hành vi đúng về vận hành audit phụ thuộc mức bắt buộc:
+Suppose the PDP returned `DENY` for `payout:approve` while the audit database lost connectivity. The right authorization behavior is **do not approve the payout**. The right operational audit behavior depends on the requirement level:
 
-- **Audit best-effort được chấp nhận cho loại request này:** PEP vẫn chặn ngay, ghi metric báo audit failure, thử durable fallback có giới hạn; không bảo đảm mọi denial được lưu và không được nói là đã lưu.
-- **Audit durable bắt buộc trước khi hoàn tất workflow:** PEP chặn operation, thử kênh audit bền vững trong thời gian giới hạn; nếu thất bại, trả lỗi an toàn/availability degraded, cảnh báo để xử lý và ghi rõ audit gap.
-- **Business success cần audit transactionally:** Không được commit một action nhạy cảm nếu nghĩa vụ audit bắt buộc không thể bảo đảm bằng transaction/outbox hoặc cơ chế tương đương.
+- **Best-effort audit acceptable for this request type:** PEP still blocks immediately, increments an audit-failure metric, and attempts a bounded durable fallback; it does not guarantee every denial was stored and must not claim it was stored.
+- **Durable audit mandatory prior to completing workflow:** PEP blocks the operation and tries the durable audit channel within a bounded timeout; if that fails, return a safe/degraded-availability error, alert operators, and record the audit gap.
+- **Business success requires transactional audit:** Never commit a sensitive action if mandatory audit obligations cannot be guaranteed via transaction/outbox or equivalent.
 
-**Không bao giờ** biến audit sink error thành `PERMIT`. Đồng thời, không thể chứng minh mọi request bị từ chối đã được ghi nếu **toàn bộ hệ thống durable storage đều unavailable**; phải diễn đạt giới hạn và có giám sát khoảng trống.
+**Never** turn an audit-sink failure into `PERMIT`. At the same time, it is impossible to prove every denied request was recorded if **all durable storage is unavailable**; document the limitation and monitor gaps.
 
-### 9.2. Bảng quyết định
+### 9.2. Decision Table
 
-| PDP/PEP | Audit sink | Hành động nghiệp vụ | Phản hồi/audit |
+| PDP/PEP | Audit Sink | Business Action | Response/Audit |
 | --- | --- | --- | --- |
-| DENY | Durable ack | Không thực hiện | Từ chối, event durable |
-| DENY | Timeout, best-effort policy | Không thực hiện | Từ chối, ghi nhận sự suy giảm qua kênh khả dụng |
-| DENY | Timeout, mandatory policy | Không thực hiện | Lỗi an toàn/không hoàn tất workflow, cảnh báo gap |
-| INDETERMINATE | Durable ack | Không thực hiện | `503` hoặc lỗi an toàn, record evaluation failure |
-| PERMIT nhưng mandatory audit unavailable | Không đạt obligation | Không commit | Fail closed trước side effect |
-| PERMIT + transactional outbox | Outbox commit cùng business | Thực hiện theo permit | Outbox bảo đảm event để chuyển tiếp |
-| PERMIT rồi external effect unknown | Audit sink hoạt động | Không khai “no effect” | Ghi trạng thái `UNKNOWN`, đối soát |
+| DENY | Durable ack | Do not execute | Deny, event durable |
+| DENY | Timeout, best-effort policy | Do not execute | Deny, record degradation on available channel |
+| DENY | Timeout, mandatory policy | Do not execute | Safe error / workflow incomplete, alert gap |
+| INDETERMINATE | Durable ack | Do not execute | `503` or safe error, record evaluation failure |
+| PERMIT yet mandatory audit unavailable | Obligation unmet | Do not commit | Fail closed prior to side effects |
+| PERMIT + transactional outbox | Outbox commits with business state | Execute per permit | Outbox ensures event forwarding |
+| PERMIT then external effect unknown | Audit sink healthy | Never claim "no effect" | Record `UNKNOWN`, reconcile |
 
-### 9.3. Circuit breaker, queue backlog và log flooding
+### 9.3. Circuit Breakers, Queue Backlogs, and Log Flooding
 
-Nếu một attacker gửi hàng trăm nghìn request `DENY`, audit pipeline có thể bị quá tải. Cần:
+If an attacker sends hundreds of thousands of `DENY` requests, the audit pipeline can overload. Mitigate with:
 
-1. **Giới hạn kích thước event** và giá trị cardinality của metadata.
-2. **Bounded queue/backpressure** và capacity planning.
-3. **Rate limiting riêng** cho nguồn abuse trước khi tạo sự kiện quá lớn, nhưng không bỏ authentication/authorization.
-4. Ưu tiên security events quan trọng (high-risk denial, policy failure, admin) theo chính sách đã phê duyệt.
-5. Theo dõi lag, drop count, retry, DLQ và độ trễ ingest.
-6. Bảo đảm khi audit writer overload **không làm PEP tự động cho phép** request để giảm áp lực.
+1. **Event size limits** and bounded metadata cardinality.
+2. **Bounded queues/backpressure** and capacity planning.
+3. **Dedicated rate limiting** on abusive sources before generating massive event volumes, without skipping authentication/authorization.
+4. Prioritizing critical security events (high-risk denials, policy failures, admin actions) per approved policy.
+5. Monitoring lag, drop counts, retries, DLQs, and ingest latency.
+6. Ensuring audit-writer overload **never causes the PEP to auto-permit** requests to shed load.
 
-Nếu sampling/aggregation được dùng cho các request ít rủi ro, phải **minh bạch tính chất lấy mẫu**, giữ tổng số/gap, và không áp vào security events có nghĩa vụ ghi từng request. Thay vì sao chép mọi denial raw mãi mãi, có thể kết hợp event mức cần thiết với counter/metric đã kiểm soát.
+If sampling/aggregation is used for low-risk requests, be **transparent about sampling**, track totals/gaps, and exclude requests carrying mandatory per-request audit obligations. Instead of storing raw denials forever, combine essential events with controlled counters/metrics.
 
-### 9.4. Audit pipeline cũng cần authorization
+### 9.4. The Audit Pipeline Also Needs Authorization
 
-Audit reader, dashboard, alert bot, exporter và SIEM connector phải xác thực bằng service identity, có scope, tenant/field policy và audit riêng cho truy cập log. Một support agent được phép xem “request bị từ chối” của khách hàng T1 không tự được xem chi tiết security events của T2 hoặc raw token từ incident.
+Audit readers, dashboards, alert bots, exporters, and SIEM connectors must authenticate via service identities with scopes, tenant/field policies, and separate audits for log access. A support agent permitted to see "denied requests" for tenant T1 does not automatically get to view security event details for T2 or raw tokens from an incident.
 
-**Không làm dữ liệu bị chặn ở business API xuất hiện lại ở log dashboard public.** Log viewer nên có row-level/field-level protection và quy trình truy cập break-glass được ghi nhận nếu cần.
+**Do not let data blocked at the business API reappear on a public log dashboard.** Log viewers need row-level/field-level protection and audited break-glass procedures when needed.
 
-## 10. Độ tin cậy và tính toàn vẹn của nhật ký
+## 10. Log Reliability and Integrity
 
-### 10.1. Append-only, WORM và hạn chế sửa/xóa
+### 10.1. Append-Only, WORM, and Modification/Deletion Restrictions
 
-Đối với audit bảo mật, cần phân biệt **khó sửa** và **không thể sửa**. SQL privilege chỉ cho `INSERT` ngăn runtime update trực tiếp, nhưng administrator có thể có quyền cao hơn. Một thiết kế có thể kết hợp:
+For security audits, distinguish **hard to alter** from **impossible to alter**. Granting SQL `INSERT` only prevents direct runtime updates, yet administrators may hold higher privileges. A stronger design combines:
 
-- Append-only storage hoặc WORM với retention phù hợp.
-- Phân tách người vận hành ứng dụng và người quản trị audit.
-- Bản sao sự kiện sang vùng bảo mật độc lập.
-- Chữ ký/bản ghi hash có **external anchor**.
-- Giám sát deletion, truncation, schema change, key rotation và ingest gaps.
-- Chính sách lưu giữ/xóa/ẩn danh tuân thủ quyền riêng tư và yêu cầu pháp lý.
+- Append-only storage or WORM with appropriate retention.
+- Separation of duties between application operators and audit administrators.
+- Replicating events into an independent security zone.
+- Signatures/hash records with an **external anchor**.
+- Monitoring deletions, truncations, schema changes, key rotations, and ingest gaps.
+- Retention/deletion/anonymization policies compliant with privacy and legal rules.
 
-Không hứa “audit immutable tuyệt đối” chỉ vì logger gọi `append()`.
+Never promise "completely immutable audits" merely because a logger calls `append()`.
 
-### 10.2. Hash chain minh họa và giới hạn
+### 10.2. Illustrative Hash Chain and Its Limits
 
 ```text
 hash[n] = SHA256(
@@ -818,28 +818,28 @@ hash[n] = SHA256(
 )
 ```
 
-Nếu một record thay đổi, chuỗi hash sau đó thay đổi. Tuy nhiên attacker có quyền sửa cả lịch sử có thể **tính lại toàn bộ hash chain**. Để phát hiện, cần anchor/checkpoint đáng tin cậy **nằm ngoài phạm vi mà attacker có thể sửa**, cộng với kiểm tra completeness, thứ tự và duplicate.
+If one record is altered, subsequent hashes break. However, an attacker with write access to the full history can **recompute the entire hash chain**. Detection requires a trusted anchor/checkpoint **outside what the attacker can modify**, plus checks for completeness, ordering, and duplicates.
 
-Hash chaining **không** chứng minh nội dung ban đầu là đúng. Nếu PEP ghi `BLOCKED_BEFORE_EFFECT` dù job đã enqueue trước check, hash chỉ bảo vệ **một bản ghi sai**.
+Hash chaining **does not** prove the original content was truthful. If the PEP logged `BLOCKED_BEFORE_EFFECT` even though a job was enqueued beforehand, hashing merely protects **a false record**.
 
-### 10.3. Kiểm soát retention và điều tra
+### 10.3. Retention Controls and Investigation
 
-Retain denial events theo mục đích điều tra, nghĩa vụ tuân thủ và data minimization; không giữ không thời hạn chỉ vì storage rẻ. Phân biệt retention của:
+Retain denial events according to investigative needs, compliance obligations, and data minimization; do not keep indefinitely just because storage is cheap. Separate retention for:
 
-- Security events mức cao để phát hiện tấn công/điều tra.
-- Debug/trace chi tiết có TTL ngắn, quyền đọc hạn chế.
-- Metric đã tổng hợp/pseudonymized phục vụ xu hướng.
-- Incident evidence đang có hold được phê duyệt.
+- High-value security events for attack detection/investigation.
+- Detailed debug/trace data with short TTLs and restricted read access.
+- Aggregated/pseudonymized metrics for trends.
+- Incident evidence under an approved legal/security hold.
 
-Nếu một request có raw PII do attacker chủ động gửi, không mặc nhiên cho phép bảo quản PII ấy vô hạn. Hệ thống cần hỗ trợ deletion/redaction theo chính sách mà không giả rằng chain kiểm toán vẫn có thể giữ nguyên byte sau mọi yêu cầu xóa; kiến trúc phải xác định cơ chế chứng thực thích hợp.
+If a request carries raw PII actively submitted by an attacker, do not assume unlimited retention is permitted. Systems must support policy-driven deletion/redaction without pretending an audit hash chain remains byte-identical after every erasure request; architecture must define suitable attestation mechanisms.
 
-## 11. Denial audit trong microservices, GraphQL, batch và worker
+## 11. Denial Audits in Microservices, GraphQL, Batches, and Workers
 
-Một hệ thống lớn có thể có **nhiều entry point và nhiều policy decision** cho cùng một nghiệp vụ. Nếu chỉ gắn middleware audit ở REST controller chính, dễ bỏ sót truy cập dữ liệu trong GraphQL nested resolver, search service, export worker hoặc message consumer.
+Large systems have **multiple entry points and multiple policy decisions** for a single business workflow. Attaching audit middleware only at the primary REST controller misses data access inside GraphQL nested resolvers, search services, export workers, or message consumers.
 
-### 11.1. Gateway và downstream service kiểm tra những gì?
+### 11.1. What Do the Gateway and Downstream Services Check?
 
-Ví dụ Lan gọi gateway để đọc D42:
+Suppose Lan calls the gateway to read D42:
 
 ```text
 Request req_100:
@@ -856,13 +856,13 @@ Request req_100:
     event for dec_200, enforcement BLOCKED_BEFORE_READ
 ```
 
-Gateway có thể ghi **authentication outcome** nhưng không nên báo “authorization PERMIT trên D42” chỉ vì token JWT valid và route-level scope đủ. Đường đọc object ở service có thể chặn. Audit cần xác định **layer** và nguồn quyết định rõ để tránh trả kết luận “gateway permit” cho một request thực tế bị chặn tại object policy.
+The gateway may log the **authentication outcome**, yet must not report "authorization PERMIT on D42" simply because the JWT was valid and route-level scope passed. Object reads at the service can still block it. Audits must clearly identify the **layer** and decision source to avoid claiming "gateway permit" for a request actually blocked by object policy.
 
-Nếu gateway chặn từ đầu do token sai, downstream service không chạy. Audit của gateway là đủ cho sự kiện đó; không tạo log giả ở service không nhận request.
+If the gateway blocks upfront due to a bad token, the downstream service never runs. The gateway's audit suffices for that event; do not fabricate logs in services that never received the request.
 
-### 11.2. Service-to-service và confused deputy
+### 11.2. Service-to-Service and Confused Deputy
 
-Một internal service có credential hợp lệ gọi payout service thay người dùng. Audit phải phân biệt:
+An internal service with valid credentials calls the payout service on behalf of a user. Audits must distinguish:
 
 ```json
 {
@@ -876,11 +876,11 @@ Một internal service có credential hợp lệ gọi payout service thay ngư�
 }
 ```
 
-`representedSubjectRef` chỉ được ghi như **verified representation** nếu hệ thống đã xác minh on-behalf-of/delegation/impersonation grant. Nếu client tự gửi `X-User-Id=Lan`, phải đánh dấu đó là untrusted claim hoặc bỏ qua, không xem là Lan đã thực sự yêu cầu.
+`representedSubjectRef` may be recorded as **verified representation** only if the system verified an on-behalf-of/delegation/impersonation grant. If a client sends `X-User-Id=Lan` on its own, mark it as an untrusted claim or ignore it—never record it as Lan actually making the request.
 
-Một service có quyền truy cập database rộng không tự được xem dữ liệu mọi tenant; audit của quyền service cần action/resource/tenant tương ứng. Đối với **break-glass/platform admin**, ghi thêm approved ticket, session elevation reference và policy/expiry, nhưng không echo ticket body chứa thông tin nhạy cảm.
+A service with broad database privileges is not automatically allowed to view every tenant's data; audits of service actions must include the corresponding action/resource/tenant. For **break-glass/platform admin** actions, also record the approved ticket, session elevation reference, and policy/expiry, without echoing sensitive ticket bodies.
 
-### 11.3. GraphQL một HTTP response có nhiều quyết định
+### 11.3. GraphQL: One HTTP Response Contains Many Decisions
 
 ```graphql
 query {
@@ -891,91 +891,91 @@ query {
 }
 ```
 
-Một GraphQL HTTP response có thể `200 OK` nhưng nested field `confidentialNotes` bị từ chối, dẫn tới field `null` và `errors` phù hợp schema. Nếu chỉ audit HTTP `200` là “PERMIT”, sẽ bỏ qua **field-level denial**. Cần:
+A GraphQL HTTP response can return `200 OK` while nested field `confidentialNotes` is denied, yielding `null` for that field and schema-compliant `errors`. Auditing HTTP `200` alone as "PERMIT" misses **field-level denials**. Ensure:
 
-- Action chuẩn cho mỗi resolver hoặc data-access method (ví dụ `document:read-confidential-notes`).
-- Denial event ở mức object/field **theo policy**, với reason code và scope.
-- Response masking/nullability không làm lộ raw field hoặc owner ngoài quyền.
-- Correlation ID của cùng GraphQL request và decision IDs độc lập.
-- Hạn chế audit storm cho hàng nghìn field trong một query, theo policy aggregation có ghi rõ.
+- Canonical actions per resolver or data-access method (e.g., `document:read-confidential-notes`).
+- Object/field-level denial events **per policy**, with reason codes and scopes.
+- Response masking/nullability that never leaks raw fields or unauthorized owners.
+- Shared correlation ID for the GraphQL request plus independent decision IDs.
+- Controls against audit storms from thousands of fields in a single query, using documented aggregation policies.
 
-Một HTTP status không đại diện cho tất cả authorization decisions trong một GraphQL response.
+A single HTTP status does not represent all authorization decisions inside a GraphQL response.
 
-### 11.4. Batch, bulk và partial success
+### 11.4. Batch, Bulk, and Partial Success
 
-Giả sử API `POST /documents/bulk-delete` nhận ba ID: D42/T1 (được phép), D43/T1 (bị deny), D99/T2 (ngoài tenant).
+Suppose `POST /documents/bulk-delete` receives three IDs: D42/T1 (allowed), D43/T1 (denied), D99/T2 (out of tenant).
 
-Có hai contract hợp lý tùy nghiệp vụ:
+Two valid contracts exist depending on business semantics:
 
-1. **All-or-nothing:** nếu một object bị deny, **không xóa object nào**, audit request denial và những decision details đủ điều tra; transaction rollback đúng.
-2. **Per-item:** xóa các object được phép và chặn riêng item khác, audit **item-level decisions và kết quả commit**; response phải tránh tiết lộ thông tin ngoài quyền.
+1. **All-or-nothing:** if any object is denied, **delete none**, audit the request denial and sufficient decision details for investigation; roll back cleanly.
+2. **Per-item:** delete permitted objects and block others individually, auditing **item-level decisions and commit outcomes**; responses must avoid leaking out-of-scope details.
 
-Không chấp nhận hành vi mơ hồ “API trả `403` nhưng đã xóa D42 và enqueue job cho D99”. Với partial success, audit phải phản ánh cả **denied items** lẫn **committed permitted items**; không thể chỉ ghi một status cho cả batch.
+Unacceptable is ambiguous behavior like "API returned `403`, yet deleted D42 and enqueued a job for D99." For partial success, audits must reflect both **denied items** and **committed permitted items**, never a single status for the entire batch.
 
-| Loại kết quả | Audit hợp lý |
+| Outcome Type | Appropriate Audit |
 | --- | --- |
-| Batch fail toàn bộ trước commit | Một request-deny + per-item reason (khi cần) với `NO_EFFECT` |
-| Batch 2 permit, 1 deny | Per-item results, aggregate partial và transaction commits chính xác |
-| Batch denied nhưng một job đã enqueue | Enforcement failure cần incident, không ghi “NO_EFFECT” |
+| Entire batch fails before commit | One request-deny + per-item reasons (when needed) with `NO_EFFECT` |
+| Batch 2 permits, 1 deny | Per-item results, partial summary, and exact transaction commits |
+| Batch denied yet one job enqueued | Enforcement failure requiring incident response, never log "NO_EFFECT" |
 
-### 11.5. Streaming, WebSocket, SSE và subscription
+### 11.5. Streaming, WebSockets, SSE, and Subscriptions
 
-Một kết nối WebSocket được authenticate ở handshake không có nghĩa mọi message/topic tương lai đều được phép. Audit nên xét:
+A WebSocket connection authenticated during the handshake does not authorize all future messages/topics. Audits should cover:
 
-- **Subscription attempt** đến tenant/topic/resource có bị deny không?
-- **Message action** có quyền gửi/sửa object hay không?
-- Phiên hoặc membership bị revoke khi connection vẫn sống thì hệ thống có revalidate không?
-- Stream có gửi dữ liệu trước khi xác định policy không?
+- Were **subscription attempts** to tenants/topics/resources denied?
+- Was the **message action** authorized to send/modify the object?
+- If a session or membership is revoked while the connection stays open, does the system revalidate?
+- Did the stream transmit data before policy evaluation?
 
-Đối với hàng triệu message, có thể dùng **decision sampling/aggregation được review** cho luồng ít rủi ro, nhưng denial nhạy cảm và thay đổi quyền vẫn phải có bằng chứng theo yêu cầu. Tránh ghi payload stream raw vào audit.
+For millions of messages, **reviewed decision sampling/aggregation** may be used on low-risk streams, while sensitive denials and permission changes still require individual evidence. Avoid logging raw stream payloads into audits.
 
-### 11.6. Search, pagination và export
+### 11.6. Search, Pagination, and Export
 
-Một query search có thể trả 0 kết quả vì không có dữ liệu, hoặc vì tất cả row bị RLS/tenant policy lọc. Không tự ghi “user cố đọc tài liệu private D99” khi thực tế chưa xác định được match. Cần kiểm soát **per-result filtering**, total count, facets và autocomplete để không leak dữ liệu ngoài quyền.
+A search query may return 0 results because no matching data exists, or because RLS/tenant policies filtered out all rows. Never automatically log "user tried to read private document D99" when no match was actually confirmed. Control **per-result filtering**, total counts, facets, and autocomplete so unauthorized data never leaks.
 
-Với export job, có ít nhất ba thời điểm:
+Export jobs involve at least three checkpoints:
 
 ```text
-t1: user yêu cầu export -> authz decision
-t2: worker đọc row -> revalidate scope/data policy
-t3: user tải artifact -> authorize download/signed URL
+t1: user requests export -> authz decision
+t2: worker reads rows -> revalidate scope/data policy
+t3: user downloads artifact -> authorize download/signed URL
 ```
 
-Nếu worker bị deny ở t2, log **worker execution denial** với verified service identity và original requester reference, không gán t2 như một request HTTP trực tiếp của user. Nếu download bị deny ở t3, audit riêng; việc user có quyền request export ở t1 không chứng minh còn quyền tải ở t3.
+If the worker is denied at t2, log a **worker execution denial** with the verified service identity and original requester reference rather than attributing t2 as a direct user HTTP request. If download is denied at t3, audit separately; permission to request an export at t1 does not prove permission to download at t3.
 
-### 11.7. Queue message, event replay và DLQ redrive
+### 11.7. Queue Messages, Event Replays, and DLQ Redrives
 
-Message có `"authorized":true` hoặc `"actorId":"usr_lan"` không phải bằng chứng quyền hiện hành. Worker cần xác minh nguồn event/job và permission theo mode/tenant/resource. Nếu deny:
+A message carrying `"authorized":true` or `"actorId":"usr_lan"` is not proof of current permission. Workers must verify the event/job source and permissions per mode/tenant/resource. On denial:
 
-- Ghi trusted worker identity, job/event reference, action và reason.
-- Xác định rõ message được **ack/dead-letter/retry** theo loại lỗi.
-- Với permanent deny, không retry vô hạn làm ngập audit.
-- Với PIP timeout, có thể retry có kiểm soát nhưng **không xử lý side effect** trước khi permit.
-- DLQ redrive cần authorization riêng cho operator/stream/destination và audit yêu cầu redrive.
+- Record trusted worker identity, job/event reference, action, and reason.
+- Explicitly define whether messages are **acked/dead-lettered/retried** by error type.
+- For permanent denials, do not retry infinitely and flood audits.
+- For PIP timeouts, bounded retries are allowed, **never executing side effects** prior to permit.
+- DLQ redrives require separate operator/stream/destination authorization and redrive auditing.
 
-Một event lịch sử hợp lệ không cho phép user/worker **thực thi lại high-risk command** chỉ dựa trên audit quyết định gốc `PERMIT`.
+A valid historical event does not allow a user/worker to **re-execute a high-risk command** solely based on the original audit's `PERMIT` decision.
 
-## 12. Giám sát denial audit mà không biến log thành công cụ suy đoán
+## 12. Monitoring Denial Audits Without Turning Logs into Guesswork
 
-Audit giúp đội an ninh nhận diện lỗi policy hoặc lạm dụng, nhưng **nhiều denial không tự chứng minh một cuộc tấn công**. User có thể click link hết hạn, role vừa bị thu hồi hoặc deployment làm thiếu mapping. Hệ thống cần phân tích bối cảnh.
+Audits help security teams spot policy bugs or abuse, yet **many denials do not automatically prove an attack**. Users click stale links, roles get revoked, or deployments miss a mapping. Systems need contextual analysis.
 
-### 12.1. Tín hiệu đáng chú ý
+### 12.1. Signals Worth Tracking
 
-| Tín hiệu | Giả thuyết điều tra | Hành động phù hợp |
+| Signal | Investigation Hypothesis | Appropriate Action |
 | --- | --- | --- |
-| Một subject thử nhiều resource IDs ngoài quyền | Có thể BOLA/IDOR probing | Rate limit, kiểm tra log/context, điều tra |
-| Cùng service identity bị deny tại nhiều tenant | Wrong scope/config hoặc confused deputy | Xem service IAM và token audience |
-| `MISSING_ROLE` tăng sau deployment | Policy drift hoặc action mapping sai | So sánh policy version/release |
-| `TENANT_MEMBERSHIP_MISSING` tăng ở một tenant | Revocation, import lỗi hoặc abuse | Xác minh PIP/membership và request source |
-| `PDP_UNAVAILABLE` tăng | PIP/PDP outage | Điều tra dependency, fail-closed metrics |
-| High-risk approval bị deny do SoD | Quy trình sai hoặc self-approval attempt | Alert theo rủi ro, kiểm tra request |
-| Service token gọi user-only route | Token type confusion | Sửa caller routing/permission |
-| `OBJECT_PERMISSION_MISSING` tập trung vào field nhạy cảm | Field-level bypass attempts | Kiểm tra resolver/serializer |
-| Denied request nhưng side effect xuất hiện | **Enforcement failure** | Incident ngay, ngăn tiếp diễn và đối soát |
+| One subject tries many out-of-scope resource IDs | Potential BOLA/IDOR probing | Rate-limit, check logs/context, investigate |
+| Same service identity denied across multiple tenants | Wrong scope/config or confused deputy | Inspect service IAM and token audiences |
+| `MISSING_ROLE` spikes after deployment | Policy drift or broken action mapping | Compare policy versions/releases |
+| `TENANT_MEMBERSHIP_MISSING` spikes in one tenant | Revocations, broken imports, or abuse | Verify PIP/membership and request origins |
+| `PDP_UNAVAILABLE` spikes | PIP/PDP outage | Investigate dependency, monitor fail-closed metrics |
+| High-risk approval denied due to SoD | Broken workflow or self-approval attempt | Alert by risk, inspect request |
+| Service token hits user-only route | Token-type confusion | Fix caller routing/permissions |
+| `OBJECT_PERMISSION_MISSING` concentrated on sensitive fields | Field-level bypass attempts | Inspect resolvers/serializers |
+| Denied request yet side effect occurred | **Enforcement failure** | Immediate incident, stop continuation and reconcile |
 
-Đừng thiết kế alert “bất kỳ 403 nào cũng là attack” vì có thể tạo tiếng ồn và gây **alert fatigue**. Đánh giá rate, uniqueness, actor/client/session/tenant, deployment, policy change, spike theo action và mức độ nhạy cảm.
+Never configure alerts saying "every 403 is an attack," which creates noise and **alert fatigue**. Evaluate rates, uniqueness, actor/client/session/tenant, deployments, policy changes, per-action spikes, and sensitivity.
 
-### 12.2. Số liệu gợi ý
+### 12.2. Suggested Metrics
 
 ```text
 authz_decisions_total{effect="DENY", action_class="read"}
@@ -986,11 +986,11 @@ authz_audit_ingest_lag_seconds
 authz_enforcement_mismatch_total{action_class="high-risk"}
 ```
 
-Đây là **tên metric minh họa**. Không dùng raw user ID, resource ID, token ID, full URL hay request ID làm **Prometheus labels** vì cardinality cao và có thể làm lộ dữ liệu. Metric nên phân lớp action/service/reason đã kiểm soát; chi tiết actor/resource dành cho audit store có quyền truy cập.
+These are **illustrative metric names**. Never place raw user IDs, resource IDs, token IDs, full URLs, or request IDs into **Prometheus labels**, as high cardinality breaks metrics and leaks data. Metrics should slice by controlled action/service/reason; actor/resource details belong in the access-controlled audit store.
 
-### 12.3. Truy vấn điều tra mẫu
+### 12.3. Sample Investigative Query
 
-Một nhóm bảo mật có quyền truy cập phù hợp có thể tìm các denial tập trung:
+An authorized security team can look for concentrated denials:
 
 ```sql
 SELECT
@@ -1006,112 +1006,112 @@ ORDER BY denied_count DESC
 LIMIT 25;
 ```
 
-Để tìm abuse theo verified subject, có thể group theo `verified_subject_ref` và đếm distinct resource references trong một cửa sổ ngắn, **nếu quyền riêng tư và policy cho phép**. Đừng lặp log raw trong dashboard cho support không có quyền; dashboard tenant-scoped phải enforce tenant isolation.
+To spot abuse by verified subject, group by `verified_subject_ref` and count distinct resource references in a short window, **if privacy and policy permit**. Never echo raw logs into dashboards for unauthorized support staff; tenant-scoped dashboards must enforce tenant isolation.
 
-### 12.4. Phân biệt deny tăng do policy drift và tấn công
+### 12.4. Distinguishing Denial Spikes from Policy Drift vs. Attacks
 
-Một đợt release đổi action `document:edit` thành `document:update-title` có thể làm các endpoint cũ rơi vào deny-by-default. Nếu reason `DENY_BY_DEFAULT_NO_MATCHING_POLICY` tăng cùng lúc deployment, trước tiên cần xác minh mapping và rollout. Điều đó không đồng nghĩa tắt deny-by-default để phục hồi: hãy sửa policy/route và kiểm thử. Với high-risk action, không mở fallback role admin rộng hơn chỉ để giảm 403.
+A release renaming `document:edit` to `document:update-title` may send legacy endpoints into deny-by-default. If `DENY_BY_DEFAULT_NO_MATCHING_POLICY` spikes right alongside a deployment, verify mappings and rollouts first. That does not mean disabling deny-by-default to recover: fix the policy/route and test. For high-risk actions, never open broader admin fallback roles merely to quiet 403s.
 
-### 12.5. Alert sau deny không được mở đường vòng
+### 12.5. Post-Denial Alerts Must Not Open a Backdoor
 
-Một số hệ thống gắn nút “Approve this denied request” trong dashboard. Đây là một **thao tác cấp quyền mới**, cần RBAC/ABAC, SoD, tenant scope, MFA/approval và audit. Không dùng one-click approval của incident analyst để tạm bypass policy cho request chưa được chứng minh, cũng không coi denied audit event là một capability để retry high-risk action.
+Some dashboards add an "Approve this denied request" button. That is a **new authorization operation** requiring RBAC/ABAC, SoD, tenant scope, MFA/approval, and audit. Never use an incident analyst's one-click approval to bypass policy for an unverified request, and never treat a denied audit event as a capability to retry high-risk actions.
 
-### 12.6. Feedback cho khách hàng và đội hỗ trợ
+### 12.6. Feedback to Customers and Support Teams
 
-Nếu khách hàng báo “tôi nhận 404”, support có thể tra cứu bằng request ID:
+If a customer reports "I got a 404," support can look up the request ID:
 
 ```text
-Input support: req_7361
-Search trusted audit: documents-api / document:read
+Support input: req_7361
+Trusted audit lookup: documents-api / document:read
 Outcome: DENY, OBJECT_PERMISSION_MISSING
-Internal action: verify tenant membership/ACL by authorized support role
-Public response: không tiết lộ owner hoặc resource tenant khác
+Internal action: authorized support role verifies tenant membership/ACL
+Public response: do not reveal owner or another tenant's resource
 ```
 
-Support không được tự xem private document D42 chỉ vì có request ID; việc kiểm tra ACL và cấp quyền nếu cần phải theo workflow được cho phép. Khi user thiếu quyền, thông báo hướng dẫn yêu cầu quyền nên tránh tiết lộ sự tồn tại của object mà họ chưa được phép biết.
+Support does not automatically gain read access to private document D42 merely by holding a request ID; inspecting ACLs and granting access if needed must follow approved workflows. When users lack permissions, access-request guidance must avoid disclosing the existence of objects they are not permitted to know about.
 
-## 13. Ma trận kiểm thử Audit denied request
+## 13. Audit Denied Request Test Matrix
 
-Kiểm thử phải xét **decision**, **enforcement**, **response** và **audit delivery**, cùng quyền đọc dữ liệu trong chính audit store. Một unit test chỉ xác minh mock logger được gọi chưa chứng minh hệ thống chặn đúng hoặc log đã bền vững.
+Testing must examine **decisions**, **enforcement**, **responses**, and **audit delivery**, as well as read permissions on the audit store itself. A unit test verifying only that a mock logger was called proves neither proper blocking nor durable auditing.
 
-| Trường hợp | Input/tình huống | Kỳ vọng bảo mật và audit |
+| Scenario | Input/Situation | Security and Audit Expectation |
 | --- | --- | --- |
-| Không có token | Gọi route cần đăng nhập | `401`; authn reject, không giả subject |
-| JWT signature sai | Payload tự ghi `sub=admin` | Không tin subject claim; log `AUTH_TOKEN_INVALID` |
-| Token sai audience | Token hợp lệ cho API khác | Reject trước nghiệp vụ, không log bearer raw |
-| Token hết hạn | `exp` đã qua | Authn reject đúng loại |
-| Session bị revoke | Token/cookie phiên không còn active | Reject, không dùng old actor permit |
-| Token service trên route user-only | `client_credentials` không có user | Reject/deny đúng token-kind contract |
-| User hợp lệ thiếu role | Role viewer gọi `document:delete` | `DENY`, reason `ACTION_PERMISSION_MISSING` |
-| Role đủ, object sai ACL | Editor T1 gọi private D42 không thuộc quyền | `DENY`, object reason, không lộ content |
-| Tenant mismatch | Lan/T1 gọi tài nguyên thuộc T2 | Không lộ row; audit phân biệt requested/verified tenant |
-| Tenant ID tự khai | `X-Tenant-Id:T2` không có membership | Header không làm verifiedTenant |
-| Resource ID đoán được | T1 đoán D99/T2 | Public `404` nếu masking policy; không lộ owner |
-| Resource không tồn tại thật | ID không có trong DB | Không tự ghi PDP `DENY` nếu chỉ có `NOT_FOUND` |
-| Resource bị policy che | PIP có scoped decision deny | Reason nội bộ đúng, public không leak |
-| Validation sai UUID | `documentId` không hợp lệ | Validation reject, không nhầm missing-role |
-| Unknown action | Route thiếu action mapping | Deny-by-default, log policy/config reason |
-| Field permission thiếu | Đọc `confidentialNotes` | Field-level denial được audit, không trả field |
-| Cross-tenant count | Search trả counts/facets | Không lộ dữ liệu T2 qua count; log đúng scope |
-| Grant revoked | Cache permit cũ, grant bị gỡ | Không dùng cached allow sau revoke |
-| Cached deny | Policy mới đã cấp quyền nhưng cache vẫn deny | Audit ghi source/version cache; điều tra stale |
-| Policy không match | Không có policy cho action mới | `DENY_BY_DEFAULT_NO_MATCHING_POLICY` |
-| PDP trả DENY | Middleware chuẩn | Không thực thi handler nghiệp vụ |
-| PDP trả INDETERMINATE | PIP timeout | Block và ghi evaluation failure; không giả “missing role” |
-| PIP membership lỗi | DB/service lỗi | Fail closed, audit dependency reason nếu khả dụng |
-| Audit sink lỗi trong DENY | PDP đã trả DENY | Không permit; delivery status không bị ghi DURABLE giả |
-| Mandatory audit lỗi | High-risk workflow yêu cầu durability | Không commit; trạng thái audit gap/health rõ |
-| Best-effort audit lỗi | Low-risk denied read theo policy | Không permit; ghi metric/gap, không claim audit đầy đủ |
-| Audit sink lỗi rồi fallback | Error handler | Không có `catch { return true; }` |
-| Denial audit trong rollback | Audit insert cùng transaction bị rollback | Test phát hiện mất event; dùng kênh độc lập |
-| Committed effect cần audit | Business commit có outbox | Event outbox và business state cùng commit |
-| DB rollback business | Business update thất bại | Không có event “COMMITTED” sai |
-| Response 403 sau side effect | Handler thiếu return | Test phát hiện DB/job vẫn đổi và thất bại |
-| Permission đổi trước commit | PDP permit rồi role revoke | Commit guard chặn; audit conflict/revocation đúng |
-| Response status 404 mask | Object private ngoài quyền | Public không tiết lộ tồn tại/owner/policy |
-| 403 chứa reason raw | “cần role admin của tenant T2” | Test public response sanitization thất bại |
-| Error stack trong response | SQL/PIP exception | Không lộ stack, query, tenant IDs |
-| Authorization header log | Middleware request logger | Redaction; token không xuất hiện ở audit/trace |
-| Raw cookie hoặc CSRF | Cookie-authenticated API | Không log session/CSRF secret |
-| Raw request body log | Body chứa PII hoặc account | Audit chỉ ghi metadata allowlist |
-| Signed URL trong query | Request tải export thất bại | Không ghi URL kèm chữ ký |
-| User agent bất thường | Chuỗi quá dài/control chars | Normalize/truncate/escape; không phá log |
-| X-Request-Id injection | Client gửi newline/JSON escape | Server trust ID riêng, không chèn dòng |
-| Invalid JWT sub | `sub=admin` ở token sai chữ ký | Không ghi verified subject là admin |
-| Pseudonymization | Email/subject refs trong log | Không dùng hash yếu dễ suy đoán khi policy yêu cầu |
-| Audit writer trùng event | Broker delivery retry | Dedup theo event ID, không mất decision hợp lệ |
-| Hai decision một request | Check role và field độc lập | Decision IDs tách, request ID chung |
-| Một decision qua ba service | Relay cùng decision | Không đếm ba lần tấn công một cách vô ý |
-| GraphQL field denied | HTTP 200, field null/error | Audit per-field denial dù status 200 |
-| GraphQL nested query | Resolver bị thiếu PEP | Integration test phát hiện đường vòng |
-| Batch all-or-nothing | Một ID trái quyền | Không có row bị xóa; audit aggregated đúng |
-| Batch partial | Một số item permit, một số DENY | Per-item decision và side effect phản ánh đúng |
-| Export job permission revoke | Worker chạy sau revoke | Worker DENY; không tạo file |
-| Export artifact download denied | User không còn quyền tải | Audit download deny riêng, không lộ URL |
-| WebSocket subscribe trái quyền | Session hợp lệ, topic khác tenant | Subscription DENY; không stream dữ liệu |
-| Queue giả actor | Message `actorId=Lan` tự khai | Không coi là verified actor |
-| Impersonation không có grant | Support gọi thay user | DENY, audit support actor và invalid delegation |
-| Break-glass request trái scope | Platform operator thiếu ticket | DENY, không bypass; audit ticket reference an toàn |
-| Rate limit | Caller flood 403/404 | Chặn theo policy; audit pipeline không sập |
-| Denial storm | Hàng triệu request ID unique | Bounded queue/cardinality/metrics |
-| Mandatory event bị sample | Chính sách yêu cầu từng event | Test phát hiện thiếu completeness |
-| Audit gap trong outage | Sink unavailable | Alert gap, không khai event đã durable |
-| Audit store permission | Tenant auditor T1 đọc T2 events | DENY riêng tại audit API |
-| Audit store update/delete | Runtime writer thử sửa event | Privilege chặn theo contract |
-| Audit hash chain bị sửa | Attacker tính lại hash | External anchor phát hiện |
-| Alert false positive | Policy release gây spike 403 | Triaging theo version/deployment, không auto unlock |
-| Audit timestamp | Hai service lệch clock | Có occurredAt/ingestedAt và giới hạn suy luận thứ tự |
-| Sensitive role detail | Log vô tình chứa ACL toàn bộ | Field allowlist và reader scope chặn |
-| Trace sampling | Denial high-risk bị mất vì trace dropped | Audit độc lập với sampled tracing |
-| Monitoring release | Reason mới chưa được mapping | Schema version/backward compatibility và alert |
-| Test side effect | API trả DENY, DB không đổi nhưng queue đã enqueue | Test phát hiện và thất bại |
+| No token | Call route requiring login | `401`; authn reject, no fabricated subject |
+| Invalid JWT signature | Payload self-claims `sub=admin` | Never trust subject claim; log `AUTH_TOKEN_INVALID` |
+| Wrong audience token | Valid token meant for another API | Reject before business logic, never log raw bearer |
+| Expired token | `exp` in the past | Proper authn rejection |
+| Revoked session | Session token/cookie no longer active | Reject, never use old actor permit |
+| Service token on user-only route | `client_credentials` with no user | Reject/deny per token-kind contract |
+| Valid user missing role | Viewer calls `document:delete` | `DENY`, reason `ACTION_PERMISSION_MISSING` |
+| Sufficient role, wrong object ACL | T1 editor calls unshared private D42 | `DENY`, object reason, no content leaked |
+| Tenant mismatch | Lan/T1 requests resource in T2 | No row leaked; audit separates requested/verified tenant |
+| Self-asserted tenant ID | `X-Tenant-Id:T2` without membership | Header never becomes verifiedTenant |
+| Guessed resource ID | T1 guesses D99/T2 | Public `404` per masking policy; owner not leaked |
+| Truly nonexistent resource | ID absent from DB | Never fabricate PDP `DENY` if simply `NOT_FOUND` |
+| Policy-concealed resource | PIP yields scoped deny | Accurate internal reason, zero public leak |
+| Invalid UUID validation | Malformed `documentId` | Validation reject, not misclassified as missing-role |
+| Unknown action | Route lacks action mapping | Deny-by-default, log policy/config reason |
+| Missing field permission | Reading `confidentialNotes` | Field-level denial audited, field omitted |
+| Cross-tenant count | Search returns counts/facets | Never leak T2 data via counts; log scoped properly |
+| Revoked grant | Cached old permit, grant removed | Cached allow unusable post-revocation |
+| Cached deny | New policy granted access, cache still denies | Audit notes cache source/version; investigate staleness |
+| No matching policy | No policy for new action | `DENY_BY_DEFAULT_NO_MATCHING_POLICY` |
+| PDP returns DENY | Standard middleware | Business handler never executed |
+| PDP returns INDETERMINATE | PIP timeout | Block and log evaluation failure; never fabricate "missing role" |
+| PIP membership failure | DB/service error | Fail closed, audit dependency reason if available |
+| Audit sink fails on DENY | PDP returned DENY | Never permit; delivery status not falsely marked DURABLE |
+| Mandatory audit fails | High-risk workflow requiring durability | Do not commit; clear audit gap/health state |
+| Best-effort audit fails | Low-risk denied read per policy | Never permit; log metric/gap, never claim full audit |
+| Audit sink error then fallback | Error handler | Never have `catch { return true; }` |
+| Denial audit inside rollback | Audit insert inside rolled-back transaction | Test catches lost event; use independent channel |
+| Committed effect needing audit | Business commit with outbox | Outbox event and business state commit together |
+| Business DB rollback | Business update fails | No false "COMMITTED" event |
+| 403 response after side effect | Handler missing `return` | Test detects DB/job changed anyway and fails |
+| Permission changes before commit | PDP permit then role revoked | Commit guard blocks; proper conflict/revocation audit |
+| 404-masked status | Out-of-scope private object | Public response leaks no existence/owner/policy |
+| 403 with raw reason | "requires admin role on tenant T2" | Public response sanitization test fails |
+| Stack trace in error response | SQL/PIP exception | Zero stack, queries, or tenant IDs leaked |
+| Authorization header logged | Request logger middleware | Redaction; token absent from audits/traces |
+| Raw cookie or CSRF | Cookie-authenticated API | Never log session/CSRF secrets |
+| Raw request body logged | Body contains PII or accounts | Audit logs only allowlisted metadata |
+| Signed URL in query | Failed export download request | Never log URL containing signature |
+| Malformed user agent | Oversized string/control chars | Normalize/truncate/escape; never break logs |
+| X-Request-Id injection | Client sends newlines/JSON escapes | Server trusts its own ID, no line injection |
+| Invalid JWT sub | `sub=admin` in bad-signature token | Never log verified subject as admin |
+| Pseudonymization | Email/subject refs in logs | Avoid weak guessable hashes when policy requires |
+| Duplicate audit event | Broker delivery retry | Dedupe by event ID without losing valid decisions |
+| Two decisions in one request | Independent role and field checks | Distinct decision IDs, shared request ID |
+| One decision across three services | Relayed same decision | Avoid inadvertently counting as three attacks |
+| GraphQL denied field | HTTP 200, field null/error | Audit per-field denial despite 200 status |
+| GraphQL nested query | Resolver missing PEP | Integration test catches bypass |
+| All-or-nothing batch | One unauthorized ID | Zero rows deleted; properly aggregated audit |
+| Partial batch | Some permitted, some DENIED | Per-item decisions and side effects accurately reflected |
+| Export job permission revoked | Worker runs post-revocation | Worker DENIES; no file created |
+| Export artifact download denied | User lost download permission | Audit download denial separately, leak no URL |
+| Unauthorized WebSocket subscribe | Valid session, cross-tenant topic | Subscription DENIED; zero data streamed |
+| Forged actor in queue | Self-claimed `actorId=Lan` message | Never treated as verified actor |
+| Impersonation without grant | Support calls on user's behalf | DENY, audit support actor and invalid delegation |
+| Out-of-scope break-glass | Platform operator lacks ticket | DENY, no bypass; safe ticket reference audited |
+| Rate limit | Caller floods 403/404 | Throttled per policy; audit pipeline stays healthy |
+| Denial storm | Millions of unique request IDs | Bounded queues/cardinality/metrics |
+| Mandatory event sampled | Policy requires every event | Test catches completeness gap |
+| Audit gap during outage | Sink unavailable | Alert gap, never claim event is durable |
+| Audit store permissions | T1 tenant auditor reads T2 events | Denied separately at audit API |
+| Audit store update/delete | Runtime writer attempts to edit events | Privileges block it per contract |
+| Audit hash chain tampered | Attacker recomputes hashes | External anchor detects tampering |
+| Alert false positive | Policy release spikes 403s | Triaged by version/deployment, no auto-unlock |
+| Audit timestamps | Two services with clock skew | Record both occurredAt/ingestedAt and bound ordering inference |
+| Sensitive role details | Logs accidentally dump full ACLs | Field allowlists and reader scopes block it |
+| Trace sampling | High-risk denial lost to trace drop | Audits decoupled from sampled tracing |
+| Monitoring release | Unmapped new reason | Schema versioning/backward compatibility and alerts |
+| Side-effect test | API returns DENY, DB unchanged yet queue enqueued | Test detects and fails |
 
-**Điểm cốt lõi:** các test phải đi qua cả **HTTP/RPC boundary**, **PEP/PDP/PIP**, **database/queue/outbox**, **audit writer/consumer**, và nếu có thì **SIEM/dashboard**. Chỉ assert `status === 403` hoặc `logger.calledOnce` là quá yếu.
+**Core point:** tests must traverse **HTTP/RPC boundaries**, **PEP/PDP/PIP**, **databases/queues/outboxes**, **audit writers/consumers**, and **SIEM/dashboards** if present. Asserting only `status === 403` or `logger.calledOnce` is far too weak.
 
-### 13.1. Unit test phân loại quyết định
+### 13.1. Unit Test for Decision Classification
 
 ```ts
-// Pseudocode test runner, không phải file chạy độc lập.
+// Test-runner pseudocode, not a standalone runnable file.
 const actor = fakeVerifiedActor({
   subjectId: "usr_lan",
   clientId: "web_portal",
@@ -1145,12 +1145,12 @@ expect(JSON.stringify(event)).not.toContain("Bearer ");
 expect(JSON.stringify(event)).not.toContain("sessionCookie");
 ```
 
-Hàm `fakeVerifiedActor`/`fakeAuthzScope` là test fixture; không nhận giá trị “verified” từ request body ngoài môi trường test. Cần thêm các test negative để đảm bảo **không tạo DeniedAuditEvent** từ `INDETERMINATE` hoặc token chưa xác thực.
+`fakeVerifiedActor`/`fakeAuthzScope` are test fixtures; never accept "verified" values from request bodies outside tests. Add negative tests ensuring **no `DeniedAuditEvent` is created** from `INDETERMINATE` or unauthenticated tokens.
 
-### 13.2. Integration test không có side effect sau DENY
+### 13.2. Integration Test for Zero Side Effects After DENY
 
 ```ts
-// Kết nối API, DB, audit store và queue test thực.
+// Connects real test API, DB, audit store, and queue.
 const beforeDoc = await adminTestFixture.readDocument("D42");
 const beforeJobs = await jobQueueTestFixture.count();
 const beforeAudit = await auditTestFixture.count();
@@ -1173,9 +1173,9 @@ expect(newEvents).toContainEqual(
 );
 ```
 
-Đây là pseudocode. Trong hệ thống audit bất đồng bộ, test phải **đợi durable ack hoặc poll theo timeout hữu hạn** trước khi assert; không dùng sleep tùy ý hoặc giả định event đã index tức thì. DB admin trong test chỉ dùng để quan sát state, không phải role dùng cho API production.
+This is pseudocode. With async audits, tests must **wait for durable ack or poll with a bounded timeout** before asserting; never use arbitrary sleeps or assume instant indexing. Test DB admin credentials are solely for inspecting state, never used by the production API.
 
-### 13.3. Test PIP/PDP outage
+### 13.3. Testing PIP/PDP Outage
 
 ```ts
 await pipFixture.makeUnavailable();
@@ -1191,104 +1191,104 @@ expect(await adminTestFixture.readDocument("D42")).toEqual(before);
 expect(await auditTestFixture.hasSafePolicyFailure()).toBe(true);
 ```
 
-Trong test này `403` hay `503` phụ thuộc API contract, nhưng **không có đường fallback PERMIT**. Với mandatory audit và audit sink cũng bị lỗi, assertion phải phản ánh **audit gap** thay vì kỳ vọng một event không thể được lưu.
+Here `403` vs. `503` depends on the API contract, yet **no PERMIT fallback path exists**. When auditing is mandatory and the audit sink also fails, assertions must reflect the **audit gap** rather than expecting an unpersistable event.
 
-### 13.4. Test public masking và cross-tenant isolation
+### 13.4. Testing Public Masking and Cross-Tenant Isolation
 
 ```text
-Case A: D99 thuộc T2, Lan chỉ thuộc T1.
-  GET /tenants/T1/documents/D99 -> 404 chung.
+Case A: D99 belongs to T2; Lan belongs only to T1.
+  GET /tenants/T1/documents/D99 -> generic 404.
 
-Case B: D100 chưa tồn tại ở bất cứ tenant nào.
-  GET /tenants/T1/documents/D100 -> 404 chung.
+Case B: D100 does not exist in any tenant.
+  GET /tenants/T1/documents/D100 -> generic 404.
 
 Assert:
-  Không có body/header phân biệt owner, tenant hoặc ACL.
-  Không trả unauthorized document fields.
-  Audit nội bộ không gán sai requested tenant thành verified tenant.
+  No body/header distinguishes owner, tenant, or ACL.
+  No unauthorized document fields returned.
+  Internal audit does not mislabel requested tenant as verified tenant.
 ```
 
-Không dễ bảo đảm hai đường có timing giống hệt; hãy review những nguồn leak có ý nghĩa và hạn chế các bước tra cứu đặc quyền trong đường public. Không dùng query bypass để “làm audit chi tiết hơn” nếu query ấy vô tình tiết lộ data.
+Making two code paths match timing identically is hard; review meaningful leak sources and avoid privileged lookups on public paths. Never run bypass queries "to make audits more detailed" if those queries risk leaking data.
 
-### 13.5. Test audit storage và quyền đọc
+### 13.5. Testing Audit Storage and Read Permissions
 
-Một kiểm thử đầy đủ nên tạo ba identity:
+A thorough test creates three identities:
 
-- Runtime audit writer chỉ có quyền insert/append theo schema.
-- Security analyst có quyền xem incident events phù hợp.
-- Tenant auditor T1 chỉ được xem event được xác minh thuộc T1 và các field đã cho phép.
+- Runtime audit writer holding only insert/append privileges per schema.
+- Security analyst authorized to view relevant incident events.
+- Tenant auditor for T1 authorized to view only verified T1 events and permitted fields.
 
-Kiểm tra `UPDATE/DELETE/TRUNCATE` dưới writer bị chặn, tenant auditor không xem T2, retention worker chỉ purge theo policy và event hash-chain nếu dùng có thể phát hiện sửa đổi. Test này phải chạy dưới **DB/service identity thực**, không chỉ trên mock authorization.
+Verify `UPDATE/DELETE/TRUNCATE` under the writer are blocked, the tenant auditor cannot see T2, the retention worker purges only per policy, and hash chains (if used) detect tampering. Run these tests under **real DB/service identities**, not mocked authorization.
 
-## 14. Bài tập tình huống: từ một request bị deny đến báo cáo điều tra
+## 14. Case Study Exercise: From a Denied Request to an Investigation Report
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Ứng dụng quản lý tài liệu đa tenant có:
+A multi-tenant document management app has:
 
-- **T1:** Lan là `viewer`, An là `editor`; document private `D42` thuộc An và không chia sẻ cho Lan.
-- **T2:** Bình là `editor`, sở hữu document private `D99`.
-- API kiểm tra authentication, tenant membership, RBAC và object ACL ở server; còn database áp RLS theo tenant.
-- Hệ thống audit có một writer append-only, queue bền vững và dashboard phân quyền.
-- Để tránh enumeration, endpoint document read có thể trả `404` khi resource ngoài quyền.
+- **T1:** Lan is `viewer`, An is `editor`; private document `D42` belongs to An and is not shared with Lan.
+- **T2:** Binh is `editor`, owning private document `D99`.
+- The API checks authentication, tenant membership, RBAC, and object ACLs server-side; the database enforces RLS by tenant.
+- The audit system has an append-only writer, durable queue, and role-protected dashboard.
+- To prevent enumeration, the document read endpoint can return `404` when a resource is out of scope.
 
-Các sự kiện xảy ra theo thời gian:
+Events occur over time:
 
 ```text
-12:00:00 Lan dùng session hợp lệ GET T1/D42.
+12:00:00 Lan uses a valid session to GET T1/D42.
          Object ACL -> DENY.
 
-12:00:05 Lan dùng session hợp lệ GET T1/D99.
-         D99 thật thuộc T2; scoped lookup không trả row.
+12:00:05 Lan uses a valid session to GET T1/D99.
+         D99 actually belongs to T2; scoped lookup returns no row.
 
-12:01:00 Một token giả với sub="platform_admin"
-         gọi DELETE T1/D42.
+12:01:00 A forged token with sub="platform_admin"
+         calls DELETE T1/D42.
          Authentication -> REJECTED.
 
-12:02:00 An dùng session hợp lệ DELETE T1/D42,
-         nhưng permission document:delete chưa được cấp.
+12:02:00 An uses a valid session to DELETE T1/D42,
+         but document:delete permission has not been granted.
          PDP -> DENY.
 
-12:03:00 An thử DELETE lần nữa.
-         PDP timeout vì PIP membership bị lỗi.
-         PEP BLOCKED, audit sink cũng timeout.
+12:03:00 An retries DELETE.
+         PDP times out because membership PIP failed.
+         PEP BLOCKED, audit sink also times out.
 
-12:04:00 Một background export job cũ của Lan được chạy.
-         Quyền export đã bị revoke.
-         Worker -> DENY, không tạo file.
+12:04:00 An old background export job of Lan runs.
+         Export permission was revoked.
+         Worker -> DENY, no file created.
 ```
 
-### 14.2. Câu hỏi
+### 14.2. Questions
 
-1. Event 12:00:00 là authentication failure hay authorization DENY? API nên trả thông tin gì?
-2. Với 12:00:05, có được ghi “D99 là tài liệu private của Bình ở T2” vào response không? Audit nên phân biệt gì giữa requested và verified tenant?
-3. Ở 12:01:00, có được ghi `verifiedSubjectRef="platform_admin"` vì payload token có claim đó không?
-4. Ở 12:02:00, khi PDP DENY, service cần kiểm tra điều gì ngoài HTTP status?
-5. Ở 12:03:00, PDP timeout nên ghi `MISSING_ROLE` hay `PDP_UNAVAILABLE`? Khi audit sink cũng lỗi, có được cho phép xóa tài liệu không?
-6. Nếu product yêu cầu **durable audit cho mọi high-risk deny**, có thể khẳng định đã audit 12:03:00 thành công không?
-7. Ở 12:04:00, actor của denied action là Lan hay worker? Cần lưu thông tin gì để hỗ trợ truy vết?
-8. Nếu security dashboard tổng hợp cả gateway và document service, làm sao tránh đếm trùng một request?
-9. Một tenant auditor của T1 có được xem raw event về D99/T2 không?
-10. Nếu REST response 404 nhưng GraphQL nested resolver trả `null + errors` trong HTTP 200, có bỏ qua audit vì status 200 không?
+1. Is event 12:00:00 an authentication failure or an authorization DENY? What should the API return?
+2. For 12:00:05, may the response say "D99 is Binh's private document in T2"? How should audits distinguish requested vs. verified tenant?
+3. At 12:01:00, may `verifiedSubjectRef="platform_admin"` be logged because the token payload held that claim?
+4. At 12:02:00, when PDP DENIES, what must the service verify beyond HTTP status?
+5. At 12:03:00, should PDP timeout record `MISSING_ROLE` or `PDP_UNAVAILABLE`? When the audit sink also fails, may deletion proceed?
+6. If the product requires **durable auditing for every high-risk deny**, can 12:03:00 be claimed as successfully audited?
+7. At 12:04:00, is the actor of the denied action Lan or the worker? What information must be stored for traceability?
+8. If the security dashboard aggregates both the gateway and document service, how do you prevent double-counting one request?
+9. May a T1 tenant auditor view raw events about D99/T2?
+10. If REST returns 404 while a GraphQL nested resolver returns `null + errors` inside HTTP 200, should auditing be skipped because status is 200?
 
-### 14.3. Lời giải
+### 14.3. Solutions
 
-| Câu | Cách giải |
+| Q | Solution |
 | --- | --- |
-| 1 | **Authorization DENY** vì Lan đã authenticate, nhưng thiếu object ACL. Response công khai ngắn gọn, có thể `404` theo masking contract; audit `OBJECT_PERMISSION_MISSING` với verified actor và enforcement blocked |
-| 2 | **Không** tiết lộ owner/tenant thật cho caller ngoài scope. Audit có thể ghi requestedTenantRef T1 và resourceRef được chuẩn hóa; verifiedTenantRef của D99 chỉ được ghi nếu việc xác minh nguồn/đọc metadata được cho phép, không suy từ URL |
-| 3 | **Không.** Token giả có claim chưa verified, nên identity là `authenticated=false`, verified subject null; reason `AUTH_TOKEN_INVALID` |
-| 4 | Chứng minh **không xóa row, không enqueue job, không gửi notification**. Ghi decision ID/policy version và outcome chặn thật |
-| 5 | `PDP_UNAVAILABLE`/`INDETERMINATE`, không tự bịa thiếu role. PEP **fail closed**, audit sink lỗi cũng **không mở quyền** |
-| 6 | **Không.** Nếu không có durable ack/fallback, phải ghi nhận giới hạn/gap và cảnh báo khi kênh hoạt động trở lại; không tuyên bố event đã persisted |
-| 7 | **Authenticated executor** là worker service; **original requester** là Lan nếu được xác minh từ trusted job. Ghi job/event reference, tenant, action, revocation policy và enforcement; không giả worker đang sử dụng session Lan |
-| 8 | Dùng correlation/request ID cho cùng operation, decision IDs riêng cho mỗi check thật, event IDs và stage/source; có thể dedupe relay event nhưng không gộp các quyết định khác nhau |
-| 9 | Không mặc định. Chỉ xem event đã được tenant scoping/field policy cho phép; việc caller T1 đoán D99/T2 không cấp quyền xem dữ liệu T2 trong audit |
-| 10 | **Không.** Field-level decision có thể DENY dù HTTP 200. Audit ở resolver/service theo action/field và giữ correlation với HTTP request |
+| 1 | **Authorization DENY** because Lan authenticated, yet lacks object ACL. Concise public response, potentially `404` per masking contract; audit `OBJECT_PERMISSION_MISSING` with verified actor and blocked enforcement |
+| 2 | **Never** reveal actual owner/tenant to an out-of-scope caller. Audits can record requestedTenantRef T1 and normalized resourceRef; D99's verifiedTenantRef may be logged only if reading/verifying that metadata is permitted, never inferred from URL |
+| 3 | **No.** The forged token's claims are unverified, so identity is `authenticated=false`, verified subject null; reason `AUTH_TOKEN_INVALID` |
+| 4 | Prove **no rows deleted, no jobs enqueued, no notifications sent**. Record decision ID/policy version and actual blocked outcome |
+| 5 | `PDP_UNAVAILABLE`/`INDETERMINATE`, never fabricate missing roles. PEP **fails closed**; audit sink errors **never grant access** either |
+| 6 | **No.** Without durable ack/fallback, record the limitation/gap and alert once the channel recovers; never falsely claim persistence |
+| 7 | **Authenticated executor** is the worker service; **original requester** is Lan if verified from a trusted job. Record job/event reference, tenant, action, revocation policy, and enforcement; never pretend the worker is using Lan's live session |
+| 8 | Use correlation/request ID for the same operation, distinct decision IDs for each real check, event IDs, and stage/source; relay events can be deduped without collapsing distinct decisions |
+| 9 | Not by default. View only events permitted by tenant scoping/field policies; a T1 caller guessing D99/T2 does not authorize viewing T2 audit data |
+| 10 | **No.** Field-level decisions can DENY even on HTTP 200. Audit inside resolvers/services by action/field while maintaining correlation with the HTTP request |
 
-### 14.4. Viết một audit event mẫu
+### 14.4. Writing a Sample Audit Event
 
-Hãy điền những trường còn thiếu cho tình huống 12:02:00:
+Fill in the missing fields for scenario 12:02:00:
 
 ```json
 {
@@ -1307,75 +1307,75 @@ Hãy điền những trường còn thiếu cho tình huống 12:02:00:
 }
 ```
 
-Event chỉ đúng khi **PDP đã trả DENY**, policy version là bản thực đã dùng và controller không thực hiện delete. Trong production cần thêm event ID, timestamp, trace, policy/decision reference và các trường theo schema. Không copy raw body hay session cookie.
+This event is valid only when the **PDP returned DENY**, `policyVersion` matches what was actually evaluated, and the controller performed no delete. In production, add event ID, timestamp, trace, policy/decision references, and schema-required fields. Never copy raw bodies or session cookies.
 
-### 14.5. Nâng cấp: tài liệu đã bị xóa trước khi ghi audit
+### 14.5. Escalation: Document Deleted Before Writing Audit
 
-Giả sử trong một lần khác, code thiếu `return`, xóa D42 trước khi gọi logger và cuối cùng vẫn trả `403`. Hãy chỉ ra lỗi:
+Suppose in another incident, missing `return` caused code to delete D42 before calling the logger and still return `403`. Identify the failures:
 
-- **Business enforcement:** `DENY` không được chặn; đây là **security incident**, không phải chỉ “audit sai”.
-- **Audit:** không thể ghi `BLOCKED_BEFORE_EFFECT`; phải đối soát database/outbox và ghi diễn biến thật, kể cả nếu effect đã commit.
-- **Khắc phục:** đưa chốt PEP trước thao tác, thêm conditional transaction/commit guard, test side effect và alert `authz_enforcement_mismatch_total`.
-- **Dữ liệu đã mất:** phục hồi cần workflow/permission riêng; không thể “hoàn tác bằng cách sửa audit log”.
+- **Business enforcement:** `DENY` was not enforced; this is a **security incident**, not merely a "bad audit."
+- **Auditing:** cannot log `BLOCKED_BEFORE_EFFECT`; must reconcile database/outbox and record what actually happened, including that the effect committed.
+- **Remediation:** place the PEP gate ahead of operations, add conditional transaction/commit guards, add side-effect tests, and alert on `authz_enforcement_mismatch_total`.
+- **Lost data:** recovery requires a separate authorized workflow; you cannot "undo it by editing the audit log."
 
-## 15. Checklist triển khai Audit denied request
+## 15. Audit Denied Request Implementation Checklist
 
-### 15.1. Thiết kế và phát triển
+### 15.1. Design and Development
 
-1. **Phân loại kết quả:** authentication reject, validation reject, PDP deny, indeterminate, commit conflict và rate limit là các tình trạng khác nhau.
-2. **Action chuẩn hóa:** route/service quyết định action, không lấy action từ request body hoặc header không tin cậy.
-3. **Trusted identity:** actor/client/represented subject đến từ authentication và delegation đã xác minh; token invalid không có verified subject.
-4. **Tenant/object context:** phân biệt requested và verified tenant/resource; không truy vấn bypass để làm audit chi tiết hơn.
-5. **Reason vocabulary:** dùng error code ổn định, policy ID/version và decision reference, không dùng raw exception làm reason chính.
-6. **Public masking:** 401/403/404 và body theo contract, không leak owner, policy internals, role graph hoặc existence ngoài quyền.
-7. **No side effect:** PEP chặn trước read/write/enqueue/dispatch; kiểm tra còn điều kiện tại commit nếu quyền/state có thể đổi.
-8. **Mọi entry point:** REST, GraphQL, WebSocket, RPC, queue worker, search, export, scheduled job và admin routes được bảo vệ.
+1. **Classify outcomes:** authentication reject, validation reject, PDP deny, indeterminate, commit conflict, and rate limit are distinct states.
+2. **Canonical actions:** routes/services determine the action; never take actions from request bodies or untrusted headers.
+3. **Trusted identity:** actor/client/represented subject come from verified authentication and delegation; invalid tokens yield no verified subject.
+4. **Tenant/object context:** distinguish requested vs. verified tenant/resource; never run bypass queries just to enrich audits.
+5. **Reason vocabulary:** use stable error codes, policy ID/version, and decision references; never use raw exceptions as primary reasons.
+6. **Public masking:** 401/403/404 and bodies follow contract without leaking owners, policy internals, role graphs, or unauthorized existence.
+7. **Zero side effects:** PEP blocks before read/write/enqueue/dispatch; recheck conditions at commit if permissions/state can change.
+8. **All entry points:** REST, GraphQL, WebSockets, RPC, queue workers, search, exports, scheduled jobs, and admin routes are protected.
 
-### 15.2. Dữ liệu audit và hệ thống lưu trữ
+### 15.2. Audit Data and Storage Systems
 
-9. **Structured schema:** event ID, timestamp, request ID, source, actor/action/resource, decision, reason, enforcement và response được chuẩn hóa.
-10. **Data minimization:** không log bearer/raw cookie, password, API key, MFA code, signed URL, full request body hoặc private document fields.
-11. **Log injection:** validate/truncate client metadata và dùng structured encoding, không nối raw user input.
-12. **Durability contract:** xác định audit ack point, queue/outbox/retry, duplicate semantics và khi nào là best-effort.
-13. **Rollback semantics:** denial audit không đặt trong transaction rollback mà vẫn tuyên bố đã persisted; committed business event cần transactional outbox theo policy.
-14. **Audit failures:** không đổi DENY/INDETERMINATE thành PERMIT; nhận biết delivery gap/health và nghĩa vụ audit bắt buộc.
-15. **Least privilege:** audit writer không sửa/xóa tùy ý; audit readers phải có quyền tenant/field và retention rõ.
-16. **Tamper-evidence:** nếu cần, dùng append-only/WORM/external anchor và kiểm tra completeness, không nhầm hash chain với bằng chứng nội dung đúng.
+9. **Structured schema:** standardized event ID, timestamp, request ID, source, actor/action/resource, decision, reason, enforcement, and response.
+10. **Data minimization:** never log raw bearers/cookies, passwords, API keys, MFA codes, signed URLs, full request bodies, or private document fields.
+11. **Log injection:** validate/truncate client metadata and use structured encoding, never concatenating raw user input.
+12. **Durability contract:** define audit ack points, queues/outboxes/retries, duplicate semantics, and when best-effort applies.
+13. **Rollback semantics:** never put denial audits inside a rolled-back transaction while claiming persistence; committed business events need transactional outboxes per policy.
+14. **Audit failures:** never turn DENY/INDETERMINATE into PERMIT; surface delivery gaps/health and mandatory audit obligations.
+15. **Least privilege:** audit writers cannot arbitrarily edit/delete; audit readers have tenant/field restrictions and clear retention.
+16. **Tamper-evidence:** where required, use append-only/WORM/external anchors and completeness checks, without confusing hash chains with proof of truthful content.
 
-### 15.3. Vận hành và kiểm thử
+### 15.3. Operations and Testing
 
-17. **Correlation:** dùng server-generated request/decision/event IDs để ghép nhiều tầng, tránh đếm trùng quyết định.
-18. **Metrics và alert:** theo dõi deny, indeterminate, audit sink failure, lag và enforcement mismatch, không dùng raw ID làm metric label.
-19. **Log flooding:** có bounded queues, rate limit, backpressure và chính sách sampling/aggregation được review.
-20. **Revocation/cache:** ghi policy version thực, nguồn cached decision khi phù hợp, kiểm tra stale permissions và consistency tại commit.
-21. **Positive/negative tests:** user có quyền/không quyền, sai tenant, token invalid, ACL revoke, PIP/PDP timeout, policy error, partial batch và GraphQL fields.
-22. **Side-effect assertions:** denied request không sửa DB, không enqueue job, không phát export/payment/webhook và không lộ payload.
-23. **Audit integration tests:** sink durable, retry, dedupe, rollback, log redaction, quyền đọc audit dashboard và audit outage.
-24. **Review định kỳ:** khi thêm action/policy/schema/tenant hoặc thay kiến trúc, cập nhật danh mục event, retention và test matrix.
+17. **Correlation:** use server-generated request/decision/event IDs to link layers without double-counting decisions.
+18. **Metrics and alerts:** track denies, indeterminates, audit sink failures, lag, and enforcement mismatches without raw IDs in metric labels.
+19. **Log flooding:** bounded queues, rate limits, backpressure, and reviewed sampling/aggregation policies.
+20. **Revocations/caches:** log actual policy version, cache source when applicable, and test stale permissions and commit consistency.
+21. **Positive/negative tests:** authorized/unauthorized users, wrong tenant, invalid tokens, revoked ACLs, PIP/PDP timeouts, policy errors, partial batches, and GraphQL fields.
+22. **Side-effect assertions:** denied requests do not mutate DBs, enqueue jobs, emit exports/payments/webhooks, or leak payloads.
+23. **Audit integration tests:** durable sinks, retries, dedupe, rollbacks, log redaction, audit-dashboard read permissions, and audit outages.
+24. **Periodic reviews:** whenever adding actions/policies/schemas/tenants or changing architecture, update event catalogs, retention, and test matrices.
 
-### 15.4. Những nhận định sai cần tránh
+### 15.4. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “HTTP 403 nghĩa là không có tác động.” | Phải kiểm tra database, queue, external side effect và control flow |
-| “PDP timeout cũng là thiếu quyền.” | Đây là evaluation failure; PEP vẫn chặn nhưng reason khác |
-| “Log đầy đủ request body giúp điều tra.” | Có thể phát tán token/PII và log injection; chỉ ghi metadata tối thiểu |
-| “Có log function call nghĩa là audit persisted.” | Cần biết durable ack/transaction/outbox thực sự |
-| “Denial audit trong transaction rollback vẫn tồn tại.” | Nếu cùng transaction rollback, event cũng bị rollback |
-| “Error response phải nói rõ resource thuộc ai.” | Có thể tạo BOLA/existence oracle và lộ tenant |
-| “Audit event có userId thì userId đã verified.” | Chỉ principal từ authentication đáng tin mới là verified |
-| “Audit sink hỏng thì bỏ qua check để hệ thống hoạt động.” | Audit failure không bao giờ cấp permission; fail closed |
-| “GraphQL trả HTTP 200 thì mọi field đều PERMIT.” | Resolver có thể deny từng field hoặc partial response |
-| “Hash chain nghĩa là không ai sửa được log.” | Cần trust anchor và kiểm soát storage/privileges độc lập |
+| "HTTP 403 means nothing happened." | Must verify databases, queues, external side effects, and control flow |
+| "PDP timeout is also missing permission." | It is an evaluation failure; PEP still blocks, yet reason differs |
+| "Logging full request bodies helps investigations." | Spreads tokens/PII and enables log injection; log minimal metadata only |
+| "Calling a log function means the audit persisted." | Must verify actual durable ack/transaction/outbox |
+| "A denial audit in a rolled-back transaction survives." | If in the same rolled-back transaction, the event rolls back too |
+| "Error responses should explain who owns the resource." | Creates BOLA/existence oracles and leaks tenants |
+| "If an audit event has userId, userId is verified." | Only principals from trusted authentication are verified |
+| "If the audit sink breaks, skip the check to keep running." | Audit failures never grant permission; fail closed |
+| "GraphQL HTTP 200 means all fields were PERMIT." | Resolvers can deny individual fields or return partial responses |
+| "A hash chain means nobody can tamper with logs." | Requires trust anchors and independent storage/privilege controls |
 
-**Ghi nhớ trọng tâm:**
+**Key Takeaways:**
 
-- **Audit denied request là bằng chứng bảo mật của một quyết định và một hành vi chặn**, không chỉ là dòng chữ “403 Forbidden”.
-- **Authentication reject, authorization DENY, indeterminate và conflict khác nhau**; cần reason code, policy version và trace đúng nguồn.
-- **Actor, action, resource, tenant và context** phải được chuẩn hóa từ nguồn tin cậy; không ghi các claim chưa verified như danh tính đã xác thực.
-- **Public response tối giản, audit nội bộ có kiểm soát**: không tiết lộ sự tồn tại của object, quyền chi tiết, PII, bearer token hoặc private fields.
-- **PDP decision và enforcement outcome độc lập**. Một request DENY không được đọc/ghi/enqueue/dispatch trái quyền, và audit phải phản ánh side effect thật.
-- **Ghi audit có durability và failure contract rõ ràng**: tránh rollback làm mất denial event, dùng outbox cho commit event, xử lý sink timeout mà không mở quyền.
-- **Đối chiếu, giám sát, giới hạn truy cập và kiểm thử đường vòng** giúp phân biệt tấn công, lỗi chính sách, dependency outage và sự cố audit.
+- **Auditing denied requests provides security evidence of both a decision and a blocking action**, not merely the string "403 Forbidden."
+- **Authentication rejects, authorization DENYs, indeterminates, and conflicts differ**; capture accurate reason codes, policy versions, and trace sources.
+- **Actor, action, resource, tenant, and context** must be normalized from trusted sources; never log unverified claims as authenticated identities.
+- **Minimal public responses, controlled internal audits:** never disclose object existence, detailed permissions, PII, bearer tokens, or private fields.
+- **PDP decisions and enforcement outcomes are independent.** A DENY request must not read/write/enqueue/dispatch out of scope, and audits must reflect true side effects.
+- **Write audits with explicit durability and failure contracts:** avoid rollbacks wiping out denial events, use outboxes for commit events, and handle sink timeouts without opening permissions.
+- **Reconciliation, monitoring, access restrictions, and bypass-path testing** distinguish attacks, policy bugs, dependency outages, and audit failures.
 
-**Kết luận:** Một hệ thống phân quyền đáng tin cần trả lời được **request bị chặn vì sao, ai đã đưa ra quyết định, policy/context nào được dùng, request có thực sự bị ngăn trước side effect và bằng chứng audit đã được lưu ở mức bảo đảm nào**. Khi không thể xác minh quyền, hệ thống phải **deny by default/fail closed**; khi không thể xác nhận audit đã lưu, phải **nói đúng giới hạn và xử lý khoảng trống**, không bịa thành công.
+**Conclusion:** A trustworthy authorization system must be able to answer **why a request was blocked, what made the decision, which policy/context applied, whether the request was actually stopped prior to side effects, and at what guarantee level the audit evidence was persisted**. When permissions cannot be verified, the system must **deny by default / fail closed**; when audit persistence cannot be confirmed, it must **honestly report the limitation and handle the gap**, never fabricating success.

@@ -1,67 +1,67 @@
-# Logout và invalidate: chấm dứt quyền truy cập của phiên và token
+# Logout and invalidation: terminating session and token access
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Session và token** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này giải thích cách **đăng xuất (logout)** và **làm mất hiệu lực (invalidate/revoke)** các thông tin xác thực để một yêu cầu sau đó không còn được sử dụng quyền cũ. Đây là phần thực hành của phân quyền theo **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)**: đăng nhập chỉ xác minh danh tính, còn từng request vẫn phải được kiểm tra quyền RBAC, ABAC, quyền cấp đối tượng và tenant tại server.
+Within the **Session and token** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson explains how **logout** and **invalidation/revocation** stop subsequent requests from using stale credentials or permissions. This is the practical application of authorization by **subject, action, resource, context**: login only verifies identity, while each request must still have RBAC, ABAC, object-level, and tenant permissions verified on the server.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **xóa trạng thái đăng nhập phía client**, **hủy session phía server**, **thu hồi refresh token** và **ngăn sử dụng access token**.
-- Giải thích vì sao xóa cookie hoặc xóa token trong trình duyệt chưa đủ để vô hiệu hóa một bearer token đã bị lộ.
-- Thiết kế logout **một thiết bị**, **tất cả thiết bị**, **thu hồi phiên bởi quản trị viên**, và xử lý người dùng đổi role hoặc rời tenant.
-- Chọn chiến lược revocation phù hợp với server-side session, token có trạng thái, JWT tự chứa và các hệ thống phân tán.
-- Xử lý retry, refresh rotation, race condition, cache, tác vụ nền và các kết nối dài; ghi audit và kiểm thử thời điểm quyền thực sự mất hiệu lực.
+- Distinguish **clearing client-side login state**, **terminating server-side sessions**, **revoking refresh tokens**, and **blocking access token usage**.
+- Explain why deleting cookies or clearing tokens in a browser is insufficient to invalidate a leaked bearer token.
+- Design **single-device logout**, **all-device logout**, **administrator-initiated session revocation**, and handle users changing roles or leaving a tenant.
+- Choose revocation strategies suited to server-side sessions, stateful tokens, self-contained JWTs, and distributed systems.
+- Handle retries, refresh rotation, race conditions, caches, background jobs, and long-lived connections; emit audits and test when access genuinely ceases.
 
-## 1. Logout, expiration và authorization là những việc khác nhau
+## 1. Logout, expiration, and authorization are distinct concerns
 
-Một người dùng Alice đăng nhập và nhận thông tin xác thực để gọi API:
+A user Alice logs in and receives credentials to call an API:
 
 ```http
 GET /tenants/tenant-a/invoices/INV-42
 Authorization: Bearer <access-token>
 ```
 
-Tại thời điểm truy cập, server có ít nhất hai nhóm kiểm tra:
+At access time, the server performs at least two groups of checks:
 
-1. **Authentication:** credential còn hợp lệ, chưa hết hạn, có issuer/audience đúng, chưa bị thu hồi theo cơ chế hệ thống không?
-2. **Authorization:** Alice có quyền thực hiện `invoice:read` trên **hóa đơn INV-42** của **tenant-a** ở ngữ cảnh hiện tại không?
+1. **Authentication:** Is the credential still valid, unexpired, carrying the right issuer/audience, and unrevoked per system mechanisms?
+2. **Authorization:** Does Alice have permission to perform `invoice:read` on **invoice INV-42** of **tenant-a** in the current context?
 
-Sau khi Alice bấm **Đăng xuất**, mục tiêu là chấm dứt phiên/credential đã được chọn. Sau khi quản trị viên **gỡ role** của Alice, mục tiêu là chấm dứt **quyền tương ứng** của Alice, nhưng Alice có thể vẫn đăng nhập và có quyền khác. Hai sự kiện này cần các cơ chế, sự kiện audit và thông báo khác nhau.
+When Alice clicks **Log out**, the goal is to terminate the selected session/credential. When an administrator **removes Alice's role**, the goal is to terminate Alice's **corresponding permission**, though Alice may stay logged in and retain other permissions. These two events require different mechanisms, audit events, and notifications.
 
-| Thuật ngữ | Thay đổi điều gì? | Không đồng nghĩa với |
+| Term | What changes? | Not synonymous with |
 | --- | --- | --- |
-| **Client logout** | Ứng dụng xóa trạng thái phiên, token trong bộ nhớ, điều hướng về màn đăng nhập | Token bị lộ trước đó đã bị server từ chối |
-| **Session invalidation** | Server đánh dấu session không còn hoạt động hoặc xóa phiên có kiểm soát | Mọi JWT độc lập với session đều tự mất hiệu lực |
-| **Refresh-token revocation** | Không cho cấp access token mới từ refresh token/nhóm token đã thu hồi | Access token đã cấp trước đó chắc chắn không thể tiếp tục dùng |
-| **Access-token invalidation** | Server/API từ chối access token dù chữ ký/thời hạn có thể vẫn hợp lệ | Tự xảy ra chỉ vì người dùng đóng tab |
-| **Token expiration** | Credential hết hạn theo thời gian quy định | Việc thu hồi ngay lúc người dùng bấm logout |
-| **Authorization revocation** | Role, grant, membership hoặc điều kiện chính sách khiến một action chuyển ALLOW thành DENY | Người dùng phải bị logout toàn bộ phiên |
+| **Client logout** | App clears session state and in-memory tokens, navigates to login screen | Previously leaked tokens already rejected by server |
+| **Session invalidation** | Server marks session inactive or deletes session in a controlled way | All session-independent JWTs automatically losing validity |
+| **Refresh-token revocation** | Blocks minting new access tokens from revoked refresh tokens/families | Previously issued access tokens necessarily stopping immediately |
+| **Access-token invalidation** | Server/API rejects access token even if signature/expiry remain valid | Happening automatically just because the user closed a tab |
+| **Token expiration** | Credential expires per configured lifetime | Immediate revocation when the user clicks logout |
+| **Authorization revocation** | Role, grant, membership, or policy condition turns an action from ALLOW to DENY | User having to be logged out of their entire session |
 
-Trong HTTP, `401 Unauthorized` thường phù hợp khi credential thiếu hoặc không còn hợp lệ; `403 Forbidden` phù hợp khi người dùng đã xác thực nhưng không có quyền làm hành động yêu cầu. Với tài nguyên riêng tư, hệ thống có thể dùng `404` theo chính sách không tiết lộ sự tồn tại của resource.
+In HTTP, `401 Unauthorized` typically fits missing or no-longer-valid credentials; `403 Forbidden` fits authenticated users lacking permission for the requested action. For private resources, systems may return `404` under a policy not to disclose resource existence.
 
-## 2. Threat model: logout phải bảo vệ trước điều gì?
+## 2. Threat model: what must logout protect against?
 
-Hãy xét ba tình huống:
+Consider three scenarios:
 
-- **Máy tính dùng chung:** Alice logout, Bob mở lại ứng dụng. Bob không được thấy dữ liệu của Alice qua cookie, bộ nhớ ứng dụng, history, cache hoặc phiên server còn hoạt động.
-- **Refresh token bị đánh cắp:** kẻ tấn công đã có bản sao refresh token trước khi Alice logout. Xóa token khỏi trình duyệt của Alice không ảnh hưởng bản sao đó. Server phải có cơ chế từ chối refresh token đã thu hồi.
-- **Access token bị đánh cắp:** kẻ tấn công đã có JWT access token còn hạn. Nếu API chỉ kiểm tra chữ ký và `exp` mà không kiểm tra session/revocation, JWT đó vẫn dùng được cho đến khi hết hạn.
+- **Shared computer:** Alice logs out, Bob reopens the application. Bob must not see Alice's data via cookies, app memory, history, cache, or an active server session.
+- **Stolen refresh token:** an attacker obtained a copy of the refresh token before Alice logged out. Removing the token from Alice's browser does not affect that copy. The server must reject revoked refresh tokens.
+- **Stolen access token:** an attacker holds an unexpired JWT access token. If the API only verifies signature and `exp` without checking session/revocation state, that JWT remains usable until it expires.
 
-Yêu cầu bảo mật cần được viết rõ: **logout tại thiết bị hiện tại**, **logout mọi thiết bị** và **thu hồi ngay credential bị lộ** có mức bảo đảm khác nhau. Không nên ghi chung “đã logout thành công” nếu thực tế chỉ mới xóa trạng thái phía client.
+Security requirements must be explicit: **logout on current device**, **logout all devices**, and **immediate revocation of compromised credentials** offer different guarantees. Never report "logout succeeded" if only client-side state was cleared.
 
-### Quyền nào còn lại sau logout?
+### What remains allowed after logout?
 
-Nếu session bị vô hiệu hóa đúng cách, mọi lời gọi mới dùng session đó sẽ thất bại ở bước xác thực, **trước khi** đến quyết định cấp quyền cho invoice, user hoặc tenant. Nhưng các tác vụ nền đã khởi tạo, transaction đã commit, dữ liệu đã tải xuống và thông báo đã gửi không thể “được thu hồi” chỉ bằng logout.
+If a session is properly invalidated, any new call using that session fails during authentication, **before** reaching authorization decisions for an invoice, user, or tenant. However, already-initiated background tasks, committed transactions, downloaded data, and sent notifications cannot be "undone" solely by logout.
 
-Đối với yêu cầu đang xử lý khi logout xảy ra, cần định nghĩa chính sách riêng: chặn ở thời điểm nhận request, kiểm tra lại trước thao tác nhạy cảm, hủy tác vụ dài, hoặc chấp nhận các thao tác đã hoàn tất trước thời điểm revocation. Bằng chứng bảo mật phải phản ánh đúng ranh giới đó.
+For requests already in flight when logout happens, define an explicit policy: block at request receipt, re-check before sensitive operations, cancel long-running tasks, or accept operations finished prior to revocation. Security evidence must reflect those exact boundaries.
 
-## 3. Logout một server-side session
+## 3. Logging out a server-side session
 
-Với session có trạng thái, client thường lưu **cookie phiên opaque**. Server tra cứu bản ghi session tương ứng trong kho có thẩm quyền:
+With stateful sessions, clients usually store an **opaque session cookie**. The server looks up the matching session record in an authoritative store:
 
 ```text
 session = {
-  id: "sid-8d2",            // ID minh họa; client thực tế nhận giá trị khó đoán
+  id: "sid-8d2",            // Illustrative ID; real clients receive unpredictable values
   subject_id: "usr-alice",
   tenant_context: "tenant-a",
   created_at: "...",
@@ -71,47 +71,47 @@ session = {
 }
 ```
 
-Một luồng logout an toàn thường gồm:
+A secure logout flow typically includes:
 
-1. Xác thực và xác định **session hiện tại** từ cookie/token đã được server kiểm chứng. Không chọn session cần hủy chỉ bằng `sessionId` do client tự khai.
-2. Đánh dấu phiên đó `REVOKED` hoặc xóa phiên một cách atomic trong kho session có thẩm quyền; đảm bảo mọi lần tra cứu sau đó không coi phiên còn hiệu lực.
-3. Vô hiệu hóa refresh token hoặc nhóm token gắn với phiên (nếu kiến trúc có dùng).
-4. Tạo audit event để biết actor, session reference, phạm vi logout, kết quả; không ghi credential bí mật.
-5. Trả phản hồi và yêu cầu client xóa cookie/bộ nhớ, dọn dữ liệu nhạy cảm đã lưu trong phạm vi ứng dụng.
+1. Authenticate and identify the **current session** from server-verified cookies/tokens. Never choose which session to terminate solely from a client-declared `sessionId`.
+2. Mark that session `REVOKED` or delete it atomically in the authoritative session store; ensure all subsequent lookups no longer treat the session as active.
+3. Invalidate refresh tokens or token families bound to the session (if used by the architecture).
+4. Emit an audit event capturing actor, session reference, logout scope, and outcome; never log secret credentials.
+5. Return a response and instruct the client to clear cookies/memory and purge sensitive locally cached app data.
 
-Cookie nhận diện session nên dùng thuộc tính bảo vệ phù hợp như `HttpOnly`, `Secure` và `SameSite`. Khi xóa cookie phải khớp **name, Path và Domain (nếu có)** của cookie đã tạo; `Secure` và `SameSite` cần cấu hình tương thích. Một `Set-Cookie` có thời điểm hết hạn trong quá khứ làm browser xóa cookie, **nhưng không thay thế việc hủy bản ghi session trên server**.
+Session-identifying cookies should use protective attributes such as `HttpOnly`, `Secure`, and `SameSite`. When clearing a cookie, match the **name, Path, and Domain (if set)** of the created cookie; `Secure` and `SameSite` must be configured compatibly. A `Set-Cookie` with a past expiration prompts browsers to delete the cookie, **but never replaces invalidating the session record on the server**.
 
-Vì logout là hành động thay đổi trạng thái, endpoint sử dụng cookie cần được bảo vệ trước CSRF theo mô hình ứng dụng, chẳng hạn `SameSite`, kiểm tra `Origin` và/hoặc CSRF token phù hợp. Logout do request giả mạo có thể gây gián đoạn trải nghiệm người dùng và tạo sự kiện bảo mật sai lệch.
+Because logout mutates state, cookie-based endpoints must be protected against CSRF per the application model, such as `SameSite`, `Origin` checks, and/or appropriate CSRF tokens. Forged logout requests disrupt user experience and generate misleading security events.
 
-## 4. Access token và refresh token cần cơ chế khác nhau
+## 4. Access tokens and refresh tokens need different mechanisms
 
-### 4.1. Refresh token
+### 4.1. Refresh tokens
 
-Refresh token thường có thời hạn dài hơn access token và dùng để lấy access token mới. Khi logout, cần thu hồi token hoặc **token family** thuộc phiên được chọn để token bị lộ không thể tiếp tục tạo credential mới.
+Refresh tokens generally outlive access tokens and are exchanged for new access tokens. On logout, revoke the token or **token family** belonging to the targeted session so leaked tokens cannot mint fresh credentials.
 
-Nếu dùng **refresh-token rotation**, mỗi lần refresh thành công có thể cấp refresh token mới và đánh dấu token cũ đã dùng. Server cần xử lý refresh và logout có tính nguyên tử để tránh một request refresh đồng thời cấp token còn hoạt động sau khi logout.
+When using **refresh-token rotation**, each successful refresh can issue a new refresh token and mark the old one used. The server must handle refresh and logout atomically to avoid a concurrent refresh minting an active token after logout.
 
-Trường hợp có **refresh token reuse detection**, việc dùng lại token cũ có thể dẫn đến khóa family hoặc phiên theo chính sách. Event nên cho phép điều tra tình huống này mà không ghi raw token.
+If **refresh token reuse detection** is enabled, reusing an old token can lock the family or session per policy. Events should enable investigating such incidents without logging raw tokens.
 
-### 4.2. Access token dạng opaque
+### 4.2. Opaque access tokens
 
-API hoặc gateway tra access token qua một kho có thẩm quyền/introspection và có thể biết trạng thái `active=false` sau khi thu hồi. Tuy vậy, nếu kết quả introspection được cache, cần tính cả độ trễ cache và invalidation vào bảo đảm revocation.
+APIs or gateways validate opaque access tokens against an authoritative store/introspection service and can see `active=false` after revocation. However, if introspection results are cached, include cache latency and invalidation behavior in revocation guarantees.
 
-### 4.3. JWT access token tự chứa
+### 4.3. Self-contained JWT access tokens
 
-JWT có thể được xác minh cục bộ bằng chữ ký, issuer, audience, `exp` và các điều kiện khác. **JWT đã phát hành không tự bị vô hiệu chỉ vì server ghi “logout” trong DB** nếu API không tham chiếu đến trạng thái thu hồi. Các lựa chọn thường gặp:
+JWTs can be verified locally by signature, issuer, audience, `exp`, and other conditions. **An issued JWT does not automatically become invalid just because the server recorded "logout" in a DB** if APIs do not consult revocation state. Common options:
 
-| Cách tiếp cận | Khả năng sau logout | Đánh đổi và yêu cầu |
+| Approach | Post-logout capability | Trade-offs and requirements |
 | --- | --- | --- |
-| JWT sống ngắn + không cấp mới sau logout | Ngăn gia hạn; JWT cũ có thể dùng đến `exp` | Đơn giản, nhưng có khoảng thời gian tồn dư |
-| Kiểm tra session ID/version đáng tin tại mỗi request | Có thể từ chối JWT cũ sau khi session/revision bị thu hồi | Có tra cứu hoặc cơ chế phân phối trạng thái; phải bảo vệ cache freshness |
-| Denylist theo `jti`/token hash, có TTL đến hết hạn | Từ chối token cụ thể nếu các API kiểm tra denylist | Cần lưu trữ và đồng bộ, xử lý hết hạn và sự cố tra cứu |
-| Introspection / reference token | Server có thể quyết định token còn active | Phụ thuộc dịch vụ tra cứu và chính sách cache |
-| Đổi key ký JWT | Có thể vô hiệu hóa hàng loạt token ký bằng key cũ | Rất rộng, ảnh hưởng nhiều người; thường không phù hợp logout một phiên |
+| Short-lived JWT + stop re-issuing after logout | Blocks renewal; old JWT usable until `exp` | Simple, but leaves a residual validity window |
+| Check trusted session ID/version on every request | Can reject old JWTs once session/revision is revoked | Requires lookups or state distribution; must guard cache freshness |
+| Denylist by `jti`/token hash with TTL until expiry | Rejects specific tokens if APIs check denylist | Requires storage, synchronization, expiry cleanup, and lookup failure handling |
+| Introspection / reference token | Server can decide whether token remains active | Depends on lookup service and caching policy |
+| Rotate JWT signing keys | Can invalidate batches of tokens signed by old key | Very broad, affects many users; rarely appropriate for single-session logout |
 
-Tùy threat model, có thể kết hợp JWT ngắn hạn với session check/denylist cho hành động nhạy cảm. Không gọi một hệ thống “thu hồi JWT tức thời” nếu các resource server tiếp tục chấp nhận JWT chỉ dựa trên `exp` và chữ ký.
+Depending on the threat model, combine short-lived JWTs with session checks/denylists for sensitive actions. Never claim "instant JWT revocation" if resource servers keep accepting JWTs solely based on `exp` and signature.
 
-## 5. Luồng logout end-to-end
+## 5. End-to-end logout flow
 
 ```mermaid
 sequenceDiagram
@@ -122,26 +122,26 @@ sequenceDiagram
     participant DB as Session + Refresh Store
     participant AU as Audit Outbox
     participant RS as Resource Server
-    A->>UI: Chọn Đăng xuất
+    A->>UI: Click Log out
     UI->>API: POST /sessions/current/logout
-    API->>API: Xác thực credential và session hiện tại
-    API->>DB: Transaction: khóa session/family, revoke
-    API->>AU: Lưu event trong cùng transaction
+    API->>API: Verify credentials and current session
+    API->>DB: Transaction: lock session/family, revoke
+    API->>AU: Store event in same transaction
     DB-->>API: Commit
-    API-->>UI: 204 + clear-cookie nếu có
-    UI->>UI: Xóa state/token và dữ liệu riêng tư cục bộ
-    A->>UI: Thử truy cập lại tài nguyên
-    UI->>RS: Request với credential cũ nếu còn bản sao
-    RS->>DB: Kiểm tra trạng thái phiên/token theo kiến trúc
+    API-->>UI: 204 + clear-cookie if applicable
+    UI->>UI: Clear state/tokens and local private data
+    A->>UI: Attempt resource access again
+    UI->>RS: Request with old credentials if copied
+    RS->>DB: Check session/token status per architecture
     DB-->>RS: Revoked
     RS-->>UI: 401 Unauthorized
 ```
 
-Sơ đồ biểu diễn kiến trúc mà **resource server có thể kiểm tra revocation**. Nếu resource server chỉ xác thực JWT offline, nhánh kiểm tra ở gần cuối không tồn tại và token cũ vẫn có thể hoạt động đến khi hết hạn.
+The diagram illustrates an architecture where **resource servers can check revocation**. If resource servers only verify JWTs offline, the final check branch does not exist and old tokens continue working until expiration.
 
-### Ví dụ TypeScript: logout session hiện tại
+### TypeScript example: logging out the current session
 
-Đây là mã minh họa cho ứng dụng dùng cookie phiên và refresh-token family lưu trong cơ sở dữ liệu. `requireVerifiedSession` phải xác thực credential và lấy `sessionId` từ kết quả tin cậy; lớp repository dùng cùng transaction với outbox.
+This illustrates an application using session cookies and database-stored refresh-token families. `requireVerifiedSession` must verify credentials and derive `sessionId` from trusted results; the repository layer shares a transaction with an outbox.
 
 ```typescript
 type VerifiedSession = {
@@ -163,7 +163,7 @@ async function logoutCurrent(req: Request, res: Response) {
       [auth.sessionId, auth.subjectId]
     );
 
-    // Logout lặp lại: không phát event "revoked" lần thứ hai.
+    // Repeated logout: do not emit a second "revoked" event.
     if (!session || session.status === "revoked") return;
 
     await tx.none(
@@ -173,7 +173,7 @@ async function logoutCurrent(req: Request, res: Response) {
       [auth.sessionId, auth.subjectId]
     );
 
-    // Mọi refresh token của phiên đều bị khóa theo family.
+    // All refresh tokens of the session are locked by family.
     await tx.none(
       `UPDATE refresh_token_families
        SET revoked_at = CURRENT_TIMESTAMP
@@ -199,7 +199,7 @@ async function logoutCurrent(req: Request, res: Response) {
     );
   });
 
-  // Cookie phải bị xóa với Path/Domain khớp cookie đã phát hành.
+  // Cookie must be cleared with Path/Domain matching the issued cookie.
   res.clearCookie("sid", {
     path: "/",
     httpOnly: true,
@@ -210,29 +210,29 @@ async function logoutCurrent(req: Request, res: Response) {
 }
 ```
 
-Các chi tiết cần bổ sung khi triển khai thực tế:
+Details to add in production:
 
-- Hệ thống cần có **session store được kiểm tra bởi mọi resource server**, hoặc một cơ chế revocation tương đương. Nếu không, `UPDATE sessions` chưa chắc vô hiệu hóa các access token cũ.
-- Refresh endpoint cũng phải khóa/kiểm tra phiên trước khi phát token mới; logout và refresh cạnh tranh phải được giải quyết bằng transaction hoặc một cơ chế atomic tương đương.
-- Nếu API đang kiểm tra tình trạng active session ngay trong `requireVerifiedSession`, một request logout lặp lại sau lần đầu có thể nhận `401`. Điều này không tạo lại phiên; trạng thái ở server vẫn là revoked. Muốn API trả cùng response cho retry, cần thiết kế xác thực/idempotency riêng.
-- Event `session.revoked` trong outbox phải được commit cùng transaction. Audit attempt thất bại hoặc authn failure phải được ghi bằng kênh riêng, tránh ghi “đã thu hồi” khi transaction rollback.
-- Với session opaque bị lộ, không ghi nguyên giá trị cookie/session secret vào log. Có thể dùng reference nội bộ hoặc mã băm phù hợp để truy vết.
+- The system needs a **session store checked by every resource server**, or an equivalent revocation mechanism. Otherwise, `UPDATE sessions` may not invalidate old access tokens.
+- The refresh endpoint must also lock/check the session before issuing new tokens; concurrent logout and refresh must be resolved via transactions or equivalent atomic controls.
+- If the API checks active session status directly inside `requireVerifiedSession`, a retried logout request after the first call may receive `401`. This does not recreate the session; server state remains revoked. To return the same response on retries, design dedicated auth/idempotency handling.
+- The `session.revoked` outbox event must commit in the same transaction. Failed audit attempts or authn failures must be logged via a separate channel, avoiding logging "revoked" when transactions roll back.
+- For leaked opaque sessions, never log raw cookie/session secret values. Use internal references or appropriate hashes for tracing.
 
-## 6. Logout trên nhiều thiết bị và thu hồi có quản trị
+## 6. Multi-device logout and administrative revocation
 
-### Logout phiên hiện tại
+### Current session logout
 
-Chỉ thu hồi session/refresh-token family đang dùng. Các phiên hợp lệ khác của Alice trên thiết bị khác có thể tiếp tục hoạt động. Phạm vi logout phải rõ để người dùng không hiểu nhầm rằng mọi thiết bị đã bị đăng xuất.
+Revokes only the active session/refresh-token family. Alice's other valid sessions on other devices can continue working. Logout scope must be clear so users do not mistakenly assume all devices were signed out.
 
-### Logout tất cả thiết bị
+### Logout all devices
 
-Server cần xác định các phiên thuộc **đúng principal** và thu hồi tất cả theo transaction/quy trình bền vững. Có thể dùng `user_session_epoch` hoặc `authn_version` để khiến credential phát hành theo phiên bản cũ không còn hợp lệ, **nếu resource server thực sự kiểm tra phiên bản đó**.
+The server must identify all sessions belonging to the **exact principal** and revoke them all via durable transactions/processes. A `user_session_epoch` or `authn_version` can invalidate credentials issued under older versions, **provided resource servers actually check that version**.
 
-Nếu có hàng chục service và vùng triển khai, thời điểm mọi service nhận trạng thái thu hồi có thể khác nhau. Một thiết kế yêu cầu revocation tức thời cần đọc trạng thái mới từ nguồn có thẩm quyền hoặc cơ chế đồng bộ đáp ứng SLA; event propagation bất đồng bộ tự nó không đảm bảo tính tức thời.
+Across dozens of services and deployment regions, propagation times may vary. Designs requiring immediate revocation must read fresh state from an authoritative source or use a synchronization mechanism meeting SLAs; asynchronous event propagation alone does not guarantee immediacy.
 
-### Thu hồi bởi quản trị viên hoặc hệ thống bảo mật
+### Administrator or security-system revocation
 
-Admin có thể yêu cầu thu hồi session của Bob khi phát hiện xâm nhập. Quyết định này cần kiểm tra **quyền của admin** trên **session/subject/tenant bị tác động**:
+An admin may request revoking Bob's session upon detecting intrusion. This decision must verify the **admin's permissions** over the **affected session/subject/tenant**:
 
 ```text
 authorize(
@@ -243,95 +243,95 @@ authorize(
 )
 ```
 
-Không cho phép một admin của tenant A thu hồi session của tenant B chỉ vì biết `sessionId`. Không lấy `targetUserId` hoặc tenant từ URL làm bằng chứng actor có quyền. Audit phải tách **actor (admin)**, **target (Bob/session)**, **lý do**, **quyết định policy** và **kết quả thu hồi đã commit**.
+Never let an admin of tenant A revoke a session of tenant B simply by knowing `sessionId`. Never treat `targetUserId` or tenant from the URL as proof of actor permission. Audits must separate **actor (admin)**, **target (Bob/session)**, **reason**, **policy decision**, and **committed revocation result**.
 
-### Logout khỏi SSO và identity provider
+### Logging out of SSO and identity providers
 
-Logout ở ứng dụng thường chỉ chấm dứt phiên của **ứng dụng đó**. Phiên tại identity provider (IdP) hoặc các relying party khác có thể vẫn hoạt động. **Single Logout**, back-channel logout và các cơ chế liên kết phiên phụ thuộc giao thức/khả năng cấu hình; không nên hứa “logout tất cả ứng dụng” chỉ vì đã xóa một cookie tại một domain.
+Logging out of an application typically ends only **that application's** session. Sessions at the identity provider (IdP) or other relying parties may remain active. **Single Logout**, back-channel logout, and session-linking mechanisms depend on protocols and configuration; never promise "logged out of all apps" just from clearing one cookie on one domain.
 
-Nếu hỗ trợ federated logout, cần xác nhận sender/issuer của thông báo logout, session identifier, audience, chống replay và cách các ứng dụng nhận, xử lý, xác nhận sự kiện.
+If federated logout is supported, validate the sender/issuer of logout notifications, session identifier, audience, replay protection, and how apps receive, process, and acknowledge events.
 
-## 7. Logout khác với thu hồi role hoặc quyền trên đối tượng
+## 7. Logout differs from revoking roles or object permissions
 
-Đây là điểm quan trọng đối với kiến thức RBAC, ABAC, tenant và object-level authorization của module.
+This is crucial for the module's RBAC, ABAC, tenant, and object-level authorization concepts.
 
-Giả sử Alice đang đăng nhập, có role `invoice-editor` trong tenant A. Quản trị viên gỡ role đó, nhưng Alice vẫn là thành viên tenant A và có quyền `invoice:read:own`. Hệ thống **không bắt buộc logout Alice**; thay vào đó cần bảo đảm các yêu cầu sau khi quyền bị gỡ được đánh giá theo chính sách mới.
+Suppose Alice is logged in with the `invoice-editor` role in tenant A. An administrator removes that role, yet Alice remains a tenant A member and retains `invoice:read:own`. The system **is not required to log Alice out**; instead, it must ensure requests after role removal are evaluated against the updated policy.
 
-| Sự kiện | Ảnh hưởng xác thực | Ảnh hưởng phân quyền cần có |
+| Event | Authentication impact | Required authorization impact |
 | --- | --- | --- |
-| Alice logout phiên hiện tại | Session/credential của phiên được vô hiệu | Request mới dùng phiên đó không được vào bước truy cập dữ liệu |
-| Admin gỡ role `invoice-editor` | Alice có thể vẫn đăng nhập | `invoice:update` chuyển thành DENY khi không còn đường quyền khác |
-| Alice bị xóa khỏi tenant A | Session có thể vẫn tồn tại ở tenant khác | Mọi API tenant A phải kiểm tra lại membership và từ chối |
-| Chủ sở hữu hóa đơn đổi từ Alice sang Bob | Không ảnh hưởng token/session | Quyền owner-level được tính lại trên resource hiện hành |
-| Session bị đánh dấu rủi ro cao | Có thể yêu cầu xác thực lại hoặc thu hồi phiên | ABAC thay đổi theo trạng thái bảo mật phiên |
-| Bob vẫn có một role khác cấp cùng permission | Credential không đổi | Effective access có thể vẫn ALLOW; không kết luận từ một role assignment |
+| Alice logs out of current session | Session/credentials for that session are invalidated | New requests using that session fail before reaching data access |
+| Admin removes `invoice-editor` role | Alice can remain logged in | `invoice:update` becomes DENY if no other grant exists |
+| Alice is removed from tenant A | Session may still exist for other tenants | All tenant A APIs must re-check membership and deny |
+| Invoice owner changes from Alice to Bob | No impact on token/session | Owner-level permissions recomputed on current resource |
+| Session flagged high-risk | May require re-authentication or session revocation | ABAC changes based on session security posture |
+| Bob still holds another role granting the same permission | Credentials unchanged | Effective access may remain ALLOW; do not conclude from a single role assignment |
 
-**Lỗi thường gặp:** nhúng role vào JWT và tin claim đó cho đến `exp`, dù role đã bị thu hồi. Nếu yêu cầu cấp quyền phải phản ánh thay đổi gần như ngay lập tức, cần revision/membership lookup, introspection, token ngắn hạn, invalidation phù hợp hoặc kết hợp các cơ chế; không thể dựa vào “logout sau một lúc” để thay thế kiểm tra quyền theo dữ liệu hiện hành.
+**Common pitfall:** embedding roles in JWTs and trusting those claims until `exp` even after role revocation. If authorization must reflect changes nearly immediately, use revision/membership lookups, introspection, short-lived tokens, proper invalidation, or a combination; never rely on "logging out later" to replace checking permissions against current data.
 
-## 8. Cache, nhiều node và khoảng trễ thu hồi
+## 8. Caches, multiple nodes, and revocation lag
 
-Trong môi trường microservice, revocation có thể được lưu ở Session Service rồi phát event đến API Gateway, Auth middleware, Redis cache và WebSocket node.
+In microservice environments, revocation may be persisted in a Session Service and emitted as events to API Gateways, Auth middleware, Redis caches, and WebSocket nodes.
 
 ```mermaid
 flowchart TD
-    U[Logout hoặc admin revoke] --> S[Session/Token Store]
-    S --> E[Phát event qua outbox]
+    U[Logout or admin revoke] --> S[Session/Token Store]
+    S --> E[Emit event via outbox]
     E --> G[Gateway cache]
     E --> A[API A cache]
     E --> B[API B cache]
     E --> W[WebSocket / worker]
-    G --> C[Request mới phải đọc trạng thái hợp lệ]
+    G --> C[New requests must read valid state]
     A --> C
     B --> C
     W --> C
 ```
 
-Cần xác định **cửa sổ stale tối đa** được chấp nhận:
+Define the **maximum acceptable stale window**:
 
-- Nếu API chỉ kiểm tra một session record từ nguồn có thẩm quyền mỗi lần, thời điểm revocation commit có thể là mốc bảo đảm cho request bắt đầu **sau commit** (vẫn phải xét replica và transaction race).
-- Nếu cache trạng thái session trong 60 giây, API có thể tin phiên đã bị thu hồi thêm tối đa khoảng cache TTL hoặc hơn nếu invalidation lỗi.
-- Nếu JWT được xác minh hoàn toàn offline, cửa sổ tồn dư có thể kéo dài đến `exp`, bất kể session DB đã cập nhật.
-- Nếu hệ thống phát event nhưng consumer bị mất kết nối, phải có retry, theo dõi backlog, và chính sách khi không xác nhận được trạng thái mới.
+- If APIs query an authoritative session record every time, commit time can serve as the guarantee boundary for requests starting **after commit** (still accounting for replicas and transaction races).
+- If session state is cached for 60 seconds, APIs might treat a revoked session as active for up to roughly the cache TTL—or longer if invalidation fails.
+- If JWTs are verified completely offline, the residual window can last until `exp`, regardless of session DB updates.
+- If events are emitted yet a consumer disconnects, implement retries, backlog monitoring, and policies for when fresh state cannot be confirmed.
 
-Với thao tác có rủi ro cao như chuyển tiền, xuất dữ liệu nhạy cảm hoặc quản trị role, thường cần kiểm tra lại session và **authorization policy** tại điểm thực thi gần thời gian thao tác; cache ALLOW quá lâu có thể vượt qua thu hồi role hoặc session.
+For high-risk operations such as fund transfers, sensitive exports, or role administration, typically re-verify both session and **authorization policy** at an execution point close to action time; long-lived `ALLOW` caches can bypass role or session revocations.
 
-**Fail closed:** nếu resource server không thể xác minh một điều kiện bắt buộc cho quyền truy cập nhạy cảm, không coi session là active chỉ vì cache gần nhất từng là active. Phản hồi lỗi vận hành cần được thiết kế riêng; không làm lộ thông tin nội bộ vào response.
+**Fail closed:** if a resource server cannot verify a mandatory condition for sensitive access, do not treat a session as active just because the most recent cache entry was active. Operational error responses must be intentionally designed without leaking internal details.
 
-## 9. Race condition, request đang bay và tác vụ nền
+## 9. Race conditions, in-flight requests, and background jobs
 
-### Refresh đồng thời với logout
+### Concurrent refresh and logout
 
-Xét timeline:
+Consider the timeline:
 
 ```text
-T1  Refresh endpoint xác thực refresh token của Alice.
-T2  Logout endpoint thu hồi session và refresh-token family.
-T3  Refresh endpoint phát token mới nếu không kiểm tra trạng thái sau T2.
+T1  Refresh endpoint validates Alice's refresh token.
+T2  Logout endpoint revokes the session and refresh-token family.
+T3  Refresh endpoint issues a new token if it does not re-check state after T2.
 ```
 
-Nếu refresh và logout chỉ kiểm tra độc lập, phiên vừa logout có thể “sống lại”. Cần dùng locking/CAS/transaction với trạng thái phiên và family, hoặc một cơ chế điều phối có bảo đảm tương đương. Trong transaction refresh, **không phát token mới nếu session hoặc family đã revoked**. Sau khi logout commit, các API vẫn phải từ chối access token của phiên cũ theo cơ chế revocation đã chọn.
+If refresh and logout check independently, a logged-out session can be "resurrected." Use locking/CAS/transactions over session and family state, or an orchestration mechanism with equivalent guarantees. Inside the refresh transaction, **never issue new tokens if the session or family is already revoked**. After logout commits, APIs must still reject access tokens from the old session per the chosen revocation mechanism.
 
-### Request đã bắt đầu trước logout
+### Requests started before logout
 
-Một request dài bắt đầu trước khi Alice logout có thể đang thực hiện báo cáo. Chính sách cần quy định:
+A long-running request started before Alice logged out might be generating a report. Policy must specify:
 
-- Request đang xử lý được phép hoàn tất, hay phải kiểm tra session lại trước bước xuất/commit?
-- Nếu có hành động nhạy cảm, cần kiểm tra **quyền trên đúng tài nguyên** ngay trước thao tác theo yêu cầu nghiệp vụ.
-- Audit ghi nhận thời điểm request, thời điểm policy decision và thời điểm commit; không suy rằng một request sau logout nếu chỉ nhìn vào timestamp kết thúc.
+- Are in-flight requests allowed to finish, or must the session be re-checked before export/commit?
+- For sensitive actions, check **permissions on the exact resource** immediately before executing per business requirements.
+- Audits record request time, policy decision time, and commit time; do not infer a post-logout request purely from completion timestamps.
 
-### WebSocket và kết nối dài
+### WebSockets and long-lived connections
 
-Xác thực tại thời điểm kết nối chỉ là một mốc. Nếu session bị thu hồi sau khi WebSocket được mở, server phải có chiến lược đóng kết nối hoặc đánh giá lại trạng thái khi nhận message/có event revocation. Không coi kết nối đang mở là quyền vĩnh viễn.
+Authentication at connection handshake is only a point-in-time check. If a session is revoked after a WebSocket opens, the server must have a strategy to close the connection or re-evaluate state upon receiving messages/revocation events. Never treat an open socket as permanent authorization.
 
-### Background job và message queue
+### Background jobs and message queues
 
-Job có thể đã được enqueue khi Alice còn quyền. Sau khi Alice logout, worker vẫn là một **service principal** riêng và không tự mất quyền của mình. Chính sách phải quy định job được phép tiếp tục dưới quyền workload hay cần kiểm tra lại ủy quyền của Alice trước khi xuất dữ liệu.
+A job may have been enqueued while Alice still had permission. After Alice logs out, the worker remains a separate **service principal** and does not automatically lose its own identity. Policy must define whether jobs may proceed under workload authority or must re-verify Alice's delegation before exporting data.
 
-Payload chứa `requestedBy=alice` không phải chứng cứ còn quyền; cần sử dụng ngữ cảnh đã xác thực, ủy quyền có hạn và kiểm tra tenant/resource tại điểm thực thi. Điều này cũng áp dụng khi user bị thu hồi role hoặc rời tenant trong thời gian job chờ.
+A payload containing `requestedBy=alice` is not proof of ongoing permission; use authenticated contexts, bounded delegation, and server-side tenant/resource checks at execution time. The same applies if a user's role is revoked or they leave a tenant while the job sits in the queue.
 
-## 10. Audit, phản hồi API và bảo vệ dữ liệu phía client
+## 10. Audits, API responses, and client-side data protection
 
-Một audit event cho logout thành công có thể có dạng:
+An audit event for a successful logout may look like:
 
 ```json
 {
@@ -348,48 +348,48 @@ Một audit event cho logout thành công có thể có dạng:
 }
 ```
 
-Nếu quản trị viên thu hồi tất cả phiên của Bob thì actor là **admin**, target là **Bob và các phiên của Bob**. Trường `scope` cần phản ánh `all_sessions`, có thể thêm `approval_ref` và kết quả từng session hoặc batch. Một event “logout completed” không được ghi nếu transaction chưa commit.
+If an admin revokes all of Bob's sessions, the actor is the **admin** and the target is **Bob and Bob's sessions**. The `scope` field should reflect `all_sessions`, optionally adding `approval_ref` and per-session or batch outcomes. Never log a "logout completed" event if the transaction did not commit.
 
-Log nên giúp phân biệt:
+Logs should distinguish:
 
-- **User-initiated logout**, **administrator-initiated revocation**, **suspicious refresh reuse**, **session expiration** và **revoke failed**.
-- **Chỉ yêu cầu**, **đã xác thực**, **được phép**, **đã commit**, và **đã lan truyền đến service đích**.
-- **Session đã revoked** với **authorization grant đã revoked**; hai loại không có cùng ý nghĩa.
+- **User-initiated logout**, **administrator-initiated revocation**, **suspicious refresh reuse**, **session expiration**, and **revoke failed**.
+- **Requested only**, **authenticated**, **authorized**, **committed**, and **propagated to target services**.
+- **Revoked session** vs. **revoked authorization grant**; the two do not carry the same meaning.
 
-Không ghi raw access token, refresh token, cookie hoặc mật khẩu. Nếu cần ID cho đối soát, dùng reference không bí mật hoặc digest phù hợp và bảo vệ quyền xem log. Hệ thống log/audit cần tránh mất event sau commit, ví dụ thông qua transactional outbox với retry và chống trùng.
+Never log raw access tokens, refresh tokens, cookies, or passwords. When correlation IDs are needed for reconciliation, use non-secret references or appropriate digests and protect log read access. Logging/audit pipelines should avoid dropping post-commit events, e.g., via a transactional outbox with retries and deduplication.
 
-### Client vẫn cần làm gì?
+### What must the client still do?
 
-Sau khi server xác nhận logout, UI nên dọn state authentication, in-memory credentials, dữ liệu cache cá nhân theo user/tenant, dữ liệu nhạy cảm trong storage nếu đã sử dụng, và đóng subscription/kết nối gắn với session. Tuy nhiên **client cleanup là biện pháp hỗ trợ trải nghiệm và hạn chế rò rỉ trên thiết bị**, không được dùng làm bằng chứng revoke cho server.
+Once the server confirms logout, the UI should purge authentication state, in-memory credentials, user/tenant-specific cached data, sensitive storage items if used, and close session-bound subscriptions/connections. However, **client cleanup is a UX aid and local-leakage mitigation**, never proof of revocation for the server.
 
-Với SPA, nên có cơ chế đồng bộ trạng thái logout giữa các tab cùng origin để tab khác không tiếp tục hiển thị cache riêng tư. Với ứng dụng offline, dữ liệu đã đồng bộ hoặc tải về phải có chính sách bảo vệ và xóa riêng; logout không thể làm mất hiệu lực bản sao đã được người dùng lưu ngoài ứng dụng.
+For SPAs, synchronize logout state across same-origin tabs so other tabs stop displaying private caches. For offline-capable apps, synced or downloaded data requires its own protection and wipe policies; logout cannot invalidate copies users already saved outside the app.
 
-## 11. Ma trận kiểm thử logout và invalidate
+## 11. Logout and invalidation testing matrix
 
-Chuẩn bị Alice/Bob, tenant A/B, hai phiên của Alice (`session-1` trên laptop, `session-2` trên điện thoại), access token ngắn hạn, refresh-token family và API `invoice:read` / `invoice:export`.
+Set up Alice/Bob, tenants A/B, two Alice sessions (`session-1` on laptop, `session-2` on phone), short-lived access tokens, refresh-token families, and `invoice:read` / `invoice:export` APIs.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Alice logout `session-1` | Session-1 bị thu hồi; request mới dùng nó thất bại; session-2 vẫn active nếu logout chỉ một thiết bị |
-| Alice chọn “logout tất cả thiết bị” | Mọi session thuộc Alice bị thu hồi theo SLA; Bob không bị ảnh hưởng |
-| Browser xóa cookie nhưng server chưa thu hồi session | Test phát hiện server còn chấp nhận credential nếu có bản sao; chưa đạt yêu cầu server-side logout |
-| Refresh token bị đánh cắp trước logout | Sau logout, token/family không thể đổi lấy access token mới |
-| Access JWT còn `exp` nhưng session bị thu hồi | API có revocation check từ chối; nếu thiết kế chỉ dùng offline JWT, test đo và ghi nhận cửa sổ tồn dư |
-| Refresh chạy đồng thời logout | Không tạo session/token còn active sau khi logout commit |
-| Gửi logout lại (retry) | Không tạo lại session, không phát nhiều event “revoked” cho cùng thay đổi |
-| Token sai chữ ký, issuer, audience hoặc hết hạn | 401 nhất quán; không cho thao tác dữ liệu |
-| Admin tenant A thử thu hồi session user tenant B | DENY; không làm thay đổi session tenant B; audit actor và target chính xác |
-| Role `invoice-editor` của Alice bị gỡ, session vẫn active | Alice vẫn có thể xác thực; `invoice:update` bị DENY nếu không còn grant khác |
-| Alice bị xóa membership tenant A | Mọi request dữ liệu tenant A bị từ chối kể cả khi phiên ở tenant khác còn hoạt động |
-| Session store lỗi khi API yêu cầu revocation check | Không dùng kết quả stale ALLOW để truy cập dữ liệu nhạy cảm |
-| Redis cache/session replica nhận event chậm | Đo khoảng trễ; bảo đảm ranh giới SLA đã định |
-| WebSocket được mở trước logout | Kết nối bị đóng hoặc bị từ chối message mới theo chính sách |
-| Export job đã enqueue trước logout | Quyết định tiếp tục/dừng phù hợp với chính sách workload/delegation và tenant |
-| Logout từ một tab, tab khác còn mở | Tab khác dọn session UI/cache theo cơ chế liên tab và API từ chối credential đã revoked |
-| User logout khỏi ứng dụng nhưng IdP session còn | Không khẳng định IdP hoặc ứng dụng khác đã logout nếu chưa có federated logout |
-| Audit store không sẵn sàng | Hành vi tuân thủ yêu cầu durability; event không ghi sai COMMITTED khi transaction rollback |
+| Alice logs out of `session-1` | Session-1 revoked; new requests using it fail; session-2 stays active on single-device logout |
+| Alice selects "log out all devices" | All Alice sessions revoked within SLA; Bob unaffected |
+| Browser deletes cookie while server keeps session live | Test catches server still accepting copied credentials; fails server-side logout requirement |
+| Refresh token stolen before logout | Post-logout, token/family cannot exchange for new access tokens |
+| Access JWT has remaining `exp` after session revocation | APIs with revocation checks reject; offline-JWT designs measure and document residual window |
+| Refresh runs concurrently with logout | No active session/token produced once logout commits |
+| Logout retried | Does not recreate session or emit duplicate "revoked" events for same change |
+| Invalid signature, issuer, audience, or expired token | Consistent `401`; no data operations allowed |
+| Tenant A admin attempts to revoke tenant B user session | DENY; tenant B session untouched; accurate actor and target audit |
+| Alice's `invoice-editor` role removed while session stays active | Alice can still authenticate; `invoice:update` returns DENY absent other grants |
+| Alice removed from tenant A membership | All tenant A data requests rejected even if sessions in other tenants remain active |
+| Session store fails when API needs revocation check | No stale ALLOW used for sensitive data access |
+| Redis cache/session replica receives events late | Measure lag; ensure stated SLA boundaries hold |
+| WebSocket opened before logout | Connection closed or new messages rejected per policy |
+| Export job enqueued before logout | Continue/halt decision aligns with workload/delegation and tenant policy |
+| Logout in one tab while another tab stays open | Other tab clears session UI/cache via cross-tab sync and API rejects revoked credentials |
+| User logs out of app while IdP session stays active | Do not claim IdP or other apps are logged out without federated logout |
+| Audit store unavailable | Behavior honors durability requirements; never falsely logs COMMITTED on rollback |
 
-### Ví dụ kiểm thử tích hợp (pseudocode)
+### Integration test example (pseudocode)
 
 ```typescript
 const session1 = await loginAs("alice", "laptop");
@@ -399,11 +399,11 @@ expect(await getInvoice(session1, "tenant-a", "INV-42")).toHaveStatus(200);
 
 await logoutCurrentSession(session1);
 
-// Kiểm thử bằng bản sao credential cũ, không chỉ xem UI đã xóa cookie.
+// Test with a copy of old credentials, not just checking UI cleared cookies.
 expect(await getInvoice(session1, "tenant-a", "INV-42")).toHaveStatus(401);
 expect(await refresh(session1.refreshToken)).toBeRejected();
 
-// Logout một phiên không mặc định ảnh hưởng thiết bị còn lại.
+// Single-session logout must not affect remaining devices by default.
 expect(await getInvoice(session2, "tenant-a", "INV-42")).toHaveStatus(200);
 
 await logoutAllSessions(session2);
@@ -414,19 +414,19 @@ expect(events).toIncludeCommittedRevocation("current_session");
 expect(events).toIncludeCommittedRevocation("all_sessions");
 ```
 
-Ví dụ giả định hạ tầng kiểm thử có `loginAs`, `getInvoice`, `refresh`, `auditStore`. Trong môi trường thực, cần kiểm thử riêng token/session có lỗi, race refresh/logout, cửa sổ đồng bộ của các service, thao tác xuất dữ liệu và các hành động đòi quyền đặc biệt. Không dùng `sleep` tùy ý thay cho việc xác minh revision/trạng thái revocation thực sự.
+The example assumes test infrastructure provides `loginAs`, `getInvoice`, `refresh`, and `auditStore`. In real environments, separately test malformed tokens/sessions, refresh/logout races, cross-service sync windows, data exports, and privileged actions. Avoid arbitrary `sleep` calls instead of verifying actual revisions/revocation states.
 
-## 12. Bài tập vận dụng
+## 12. Applied exercise
 
-Một ứng dụng quản lý dữ liệu khách hàng có **API Gateway**, **Identity Service**, **Report Service** và **Export Worker**. Alice là quản trị tenant A. Một access JWT sống 15 phút đã được cấp cho Alice, refresh token sống 30 ngày; Report Service xác minh JWT offline. Lúc 10:00, Alice logout trên laptop. Lúc 10:01, admin thu hồi role `customer:export` của Alice; đến 10:03, một export job đã xếp hàng từ 09:59 bắt đầu chạy.
+A customer data application has an **API Gateway**, **Identity Service**, **Report Service**, and **Export Worker**. Alice is an admin of tenant A. A 15-minute access JWT and a 30-day refresh token were issued to Alice; Report Service verifies JWTs offline. At 10:00, Alice logs out on her laptop. At 10:01, an admin revokes Alice's `customer:export` role; at 10:03, an export job queued at 09:59 starts running.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu logout chỉ xóa cookie phía browser, access JWT bị lộ trước đó có thể tiếp tục dùng không? Vì sao?
-2. Những gì Identity Service phải thu hồi để chặn refresh token bị đánh cắp? Report Service cần kiểm tra thêm gì để từ chối JWT còn `exp`?
-3. Vì sao gỡ `customer:export` là **authorization revocation** khác với logout? Đặt điểm kiểm tra ở đâu để không xuất dữ liệu tenant khác hoặc dữ liệu không còn quyền?
-4. Export Worker được phép chạy job 09:59 trong trường hợp nào? Khi nào phải kiểm tra lại quyền Alice tại 10:03?
-5. Nêu các mốc audit cần có để chứng minh logout đã commit, quyền export bị gỡ và worker đã cho phép hoặc từ chối export dựa trên policy hiện hành.
-6. Viết tối thiểu sáu test cho access JWT cũ, refresh token, hai phiên đồng thời, khác tenant, job chạy trễ và cache revocation stale.
+1. If logout only deletes the browser cookie, can a previously leaked access JWT still be used? Why?
+2. What must Identity Service revoke to block a stolen refresh token? What additional checks does Report Service need to reject unexpired JWTs?
+3. Why is removing `customer:export` an **authorization revocation** distinct from logout? Where should checks be placed to avoid exporting another tenant's data or unauthorized data?
+4. Under what conditions is Export Worker allowed to run the 09:59 job? When must it re-verify Alice's permissions at 10:03?
+5. Identify the audit milestones needed to prove logout committed, export permission was removed, and the worker allowed or denied the export based on current policy.
+6. Write at least six tests covering old access JWTs, refresh tokens, two concurrent sessions, cross-tenant access, delayed jobs, and stale revocation caches.
 
-**Ghi nhớ:** Logout có giá trị bảo mật khi **server có thể ngăn dùng lại phiên và token theo phạm vi đã công bố**. Việc này cần đi cùng expiration, revocation được các resource server thực thi, xử lý refresh/transaction đồng thời, audit và kiểm thử. Với hệ thống phân quyền, **thay đổi role, tenant hoặc quyền đối tượng phải được đánh giá lại tại server** dù session vẫn tồn tại; còn logout phải chấm dứt quyền truy cập của credential đã thu hồi ngay cả khi một token cũ từng hợp lệ.
+**Takeaway:** Logout provides security value only when **the server can prevent reuse of sessions and tokens within the stated scope**. This requires pairing expiration with resource-server-enforced revocation, handling concurrent refreshes/transactions, auditing, and testing. In authorization systems, **role, tenant, or object-permission changes must be re-evaluated on the server** even if a session remains alive; meanwhile, logout must terminate access for revoked credentials even if an old token was once valid.

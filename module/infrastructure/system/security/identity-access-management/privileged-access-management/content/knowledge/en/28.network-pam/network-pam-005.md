@@ -1,431 +1,431 @@
 # Network configuration proxy
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của proxy trong truy cập đặc quyền tới thiết bị mạng.
-- Phân biệt proxy chuyển tiếp phiên với hệ thống hiểu và kiểm soát thay đổi cấu hình.
-- Thiết kế liên kết giữa danh tính, phê duyệt, credential và phiên thiết bị.
-- Lập quy trình kiểm tra trước thay đổi, áp dụng, xác minh và phục hồi.
-- Xử lý thay đổi đồng thời, timeout, mất đường quản trị và quyền tồn dư.
+- Explain the role of a proxy in privileged access to network devices.
+- Distinguish a session-forwarding proxy from a system that understands and controls configuration changes.
+- Design linkage among identity, approvals, credentials, and device sessions.
+- Establish workflows for pre-change checks, application, verification, and recovery.
+- Handle concurrent changes, timeouts, management path loss, and residual privileges.
 
-## 1. Network configuration proxy là gì?
+## 1. What is a network configuration proxy?
 
-Trong bài này, **network configuration proxy** là thành phần trung gian cho phép người dùng hoặc hệ thống tự động hóa truy cập và thay đổi cấu hình thiết bị mạng thông qua một đường được quản lý.
+In this lesson, a **network configuration proxy** is an intermediary component that enables users or automation systems to access and change network device configurations through a managed path.
 
-Thiết bị đích có thể là router, switch, firewall hoặc thành phần mạng được quản trị qua giao diện CLI hay API. Thành phần trung gian có thể được triển khai dưới dạng session gateway, broker hoặc dịch vụ điều phối thay đổi.
+Target devices can be routers, switches, firewalls, or network components administered via CLI or API interfaces. The intermediary can be deployed as a session gateway, broker, or change orchestration service.
 
-Đây là mô hình kiến trúc trong Network PAM, không phải tên một tính năng có hành vi thống nhất ở mọi nhà cung cấp.
+This is an architectural pattern in Network PAM, not a single feature name with uniform behavior across all vendors.
 
-Proxy có thể giúp:
+A proxy can help:
 
-- Xác thực người yêu cầu.
-- Kiểm tra phê duyệt và thời hạn.
-- Chọn đúng thiết bị và quyền.
-- Cấp hoặc sử dụng credential thay vì tiết lộ cho người dùng.
-- Giới hạn đường truy cập theo khả năng triển khai.
-- Ghi bằng chứng và liên kết hành động.
-- Điều phối xác minh, phục hồi và đóng phiên.
+- Authenticate the requester.
+- Check approvals and time limits.
+- Select the right device and privileges.
+- Inject or use credentials instead of disclosing them to the user.
+- Restrict access paths according to deployment capabilities.
+- Record evidence and correlate actions.
+- Orchestrate verification, recovery, and session closure.
 
-Không phải sản phẩm nào mang tên proxy cũng có đủ các khả năng trên.
+Not every product called a proxy includes all of these capabilities.
 
-### 1.1. Phạm vi bài học
+### 1.1. Scope of this lesson
 
-Nội dung tập trung vào đường quản trị và thay đổi cấu hình mạng. Nó không mô tả việc cấu hình forward proxy cho người dùng truy cập web hoặc reverse proxy phục vụ ứng dụng.
+Content focuses on management paths and network configuration changes. It does not describe configuring forward proxies for user web browsing or reverse proxies serving applications.
 
-Một thay đổi qua proxy có thể ảnh hưởng cả đường quản trị lẫn lưu lượng nghiệp vụ. Vì vậy, PAM cần kết hợp kiểm soát quyền với quản lý thay đổi cấu hình.
+A change through the proxy can affect both the management path and business traffic. Therefore, PAM must combine access control with configuration change management.
 
-## 2. Ba mức năng lực khác nhau
+## 2. Three distinct capability tiers
 
-| Mức | Proxy làm gì? | Giới hạn cần hiểu |
+| Tier | What does the proxy do? | Limitations to understand |
 |---|---|---|
-| Chuyển tiếp kết nối | Đưa lưu lượng tới thiết bị đích | Có thể không hiểu lệnh hoặc nội dung cấu hình |
-| Quản lý phiên | Xác thực, mở phiên, quản lý credential, ghi tương tác | Chưa chắc kiểm soát được mọi tác động của lệnh |
-| Điều phối cấu hình | Hiểu đối tượng thay đổi, kế hoạch, trạng thái và xác minh | Phụ thuộc protocol, model và khả năng thiết bị |
+| Connection forwarding | Passes traffic to target device | May not understand commands or config content |
+| Session management | Authenticates, opens sessions, manages credentials, records interactions | May not control every command impact |
+| Configuration orchestration | Understands change objects, plans, state, and verification | Depends on protocol, model, and device capabilities |
 
-### 2.1. Có phiên được ghi không đồng nghĩa có thay đổi được kiểm soát
+### 2.1. Recorded sessions do not equal controlled changes
 
-Một phiên CLI có video hoặc transcript vẫn có thể cho phép người dùng thay nhiều phần cấu hình ngoài kế hoạch trước khi bị phát hiện.
+A CLI session with video or transcript can still allow a user to alter multiple unplanned parts of a configuration before detection.
 
-Ngược lại, một API broker có thể kiểm tra payload trước khi gửi nhưng không nhìn thấy thao tác qua đường console ngoài băng nếu đường đó không được tích hợp.
+Conversely, an API broker can inspect payloads before sending yet remain blind to operations performed over an out-of-band console if that path is not integrated.
 
-Cần mô tả chính xác điều gì được chặn, điều gì chỉ được ghi và điều gì nằm ngoài độ bao phủ.
+State accurately what is blocked, what is merely recorded, and what falls outside coverage.
 
-### 2.2. Proxy không tự tạo đường truy cập độc quyền
+### 2.2. A proxy does not automatically create an exclusive access path
 
-Nếu máy người dùng vẫn kết nối trực tiếp được tới cổng quản trị và có credential phù hợp, việc yêu cầu “mọi người dùng proxy” có thể chỉ là quy trình.
+If user machines can still connect directly to management ports with appropriate credentials, requiring "everyone use the proxy" may remain merely procedural.
 
-Muốn đường quản trị đi qua kiểm soát dự kiến, cần phối hợp mạng quản trị, quyền thiết bị, danh tính và các ngoại lệ. Đồng thời vẫn cần một đường khẩn cấp được quản lý để khôi phục khi đường chính hỏng.
+To ensure administration flows through intended controls, combine management network restrictions, device permissions, identities, and exceptions. At the same time, preserve a managed emergency path to recover when the primary path breaks.
 
-## 3. Kiến trúc tham chiếu
+## 3. Reference architecture
 
 ~~~text
-Người vận hành / pipeline
+Operator / pipeline
           │
           ▼
-Xác thực danh tính và điều kiện truy cập
+Identity authentication and access conditions
           │
           ▼
-Yêu cầu thay đổi + phê duyệt + kế hoạch
+Change request + approval + plan
           │
           ▼
-Proxy / broker / bộ điều phối
+Proxy / broker / orchestrator
           │
-          ├── Kho credential hoặc nguồn cấp danh tính
-          ├── Chính sách quyền và phạm vi
-          ├── Trạng thái công việc và bằng chứng
-          └── Kênh quản trị tới thiết bị
+          ├── Credential vault or identity provider
+          ├── Privilege and scope policy
+          ├── Job state and evidence
+          └── Management channel to device
                         │
                         ▼
                 Router / switch / firewall
                         │
                         ▼
-            Kiểm tra cấu hình và hoạt động thực tế
+            Check actual configuration and behavior
 ~~~
 
-### 3.1. Hai phía của phiên
+### 3.1. Two sides of a session
 
-Proxy có thể kết thúc một phiên từ người dùng và tạo một phiên khác tới thiết bị. Khi đó, xác thực upstream và downstream là hai bước cần được quản lý.
+A proxy may terminate one session from the user and establish another to the device. In that case, upstream and downstream authentication are two separate steps to manage.
 
-MFA ở phía người dùng không tự chứng minh thiết bị nhận diện được cá nhân đó. Thiết bị có thể chỉ thấy một danh tính dịch vụ của proxy.
+MFA on the user side does not prove the device recognizes that individual. The device may see only a service identity belonging to the proxy.
 
-### 3.2. Ba lớp quyền cần đồng nhất
+### 3.2. Three privilege layers must align
 
-- Người dùng được yêu cầu thao tác gì.
-- Proxy được phép thực hiện gì thay người dùng.
-- Thiết bị thực sự cho principal downstream làm gì.
+- What the user is permitted to request.
+- What the proxy is permitted to perform on the user's behalf.
+- What the device actually allows the downstream principal to do.
 
-Nếu proxy dùng một tài khoản toàn quyền cho mọi nhiệm vụ, phạm vi hậu quả khi proxy hoặc policy bị lỗi có thể rất lớn.
+If the proxy uses a single full-privilege account for all tasks, blast radius from a proxy or policy bug can be severe.
 
-Khi giao thức và thiết bị hỗ trợ, nên giới hạn cả ở phía đích. NACM là một mô hình chuẩn để giới hạn operation và nội dung NETCONF/RESTCONF theo người dùng. [RFC 8341: Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
+When protocols and devices support it, restrict at the target side as well. NACM is a standard model for constraining NETCONF/RESTCONF operations and content by user. [RFC 8341: Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
 
-### 3.3. Proxy là tài sản đặc quyền
+### 3.3. The proxy is a privileged asset
 
-Một proxy có thể mở phiên tới nhiều thiết bị, lấy credential và sửa cấu hình. Vì vậy, quyền quản trị proxy, policy, phần mềm thực thi và kho credential đều nằm trong phạm vi PAM.
+A proxy can open sessions to many devices, fetch credentials, and modify configurations. Therefore, proxy administration, policies, execution software, and credential stores all fall within PAM scope.
 
-Không nên chỉ kiểm soát người vận hành thiết bị mà bỏ qua người có thể đổi chính sách proxy.
+Do not control only device operators while overlooking who can modify proxy policies.
 
-## 4. Lựa chọn đường giao thức
+## 4. Choosing protocol paths
 
-### 4.1. SSH và CLI
+### 4.1. SSH and CLI
 
-CLI thuận tiện cho tác vụ tương tác nhưng có thể phụ thuộc ngữ cảnh, phiên bản thiết bị và cách diễn giải lệnh.
+CLI is convenient for interactive tasks yet can depend on context, device version, and command interpretation.
 
-Một bộ lọc chuỗi không tự hiểu hết tác động của:
+A string filter does not fully understand the effects of:
 
-- Chế độ cấu hình hiện tại.
-- Lệnh viết tắt hoặc cách biểu diễn khác.
-- Import hoặc nạp một cấu hình.
-- Script, macro hoặc công cụ phụ trợ.
-- Chuyển sang giao diện quản trị khác.
-- Thao tác tạo người dùng hoặc sửa phương thức xác thực.
+- Current configuration mode.
+- Abbreviated commands or alternate representations.
+- Importing or loading a configuration.
+- Scripts, macros, or auxiliary tools.
+- Switching to another management interface.
+- Actions creating users or modifying authentication methods.
 
-Danh sách lệnh cho phép cần được kiểm thử theo nền tảng. Không gọi nó là kiểm soát đầy đủ chỉ vì có một regex chặn từ khóa.
+Command allowlists must be tested per platform. Do not call it full control merely because a regex blocks certain keywords.
 
 ### 4.2. NETCONF
 
-NETCONF mô tả thao tác cấu hình bằng RPC và công bố capability. Candidate, confirmed commit và rollback-on-error là những khả năng phải được kiểm tra; không mặc định thiết bị có đủ. [RFC 6241: NETCONF](https://www.rfc-editor.org/rfc/rfc6241.html).
+NETCONF describes configuration operations via RPCs and advertises capabilities. Candidate, confirmed commit, and rollback-on-error are capabilities that must be checked; do not assume every device has them all. [RFC 6241: NETCONF](https://www.rfc-editor.org/rfc/rfc6241.html).
 
-Điểm thiết kế cho proxy là chọn luồng thực thi dựa trên capability thực tế, thay vì chạy cùng một chuỗi thao tác trên mọi thiết bị.
+A design point for the proxy is selecting execution flows based on real capabilities rather than running one identical sequence across all devices.
 
-### 4.3. RESTCONF hoặc API cấu hình
+### 4.3. RESTCONF or configuration APIs
 
-RESTCONF cung cấp giao diện HTTP cho dữ liệu YANG. Cơ chế ETag và If-Match có thể giúp từ chối cập nhật khi phiên bản tài nguyên không còn khớp. [RFC 8040: RESTCONF](https://www.rfc-editor.org/rfc/rfc8040.html).
+RESTCONF provides an HTTP interface for YANG data. ETag and If-Match mechanisms can reject updates when the resource version no longer matches. [RFC 8040: RESTCONF](https://www.rfc-editor.org/rfc/rfc8040.html).
 
-API có cấu trúc giúp kiểm tra payload và đối tượng, nhưng không tự bảo đảm thay đổi đúng nghiệp vụ hoặc có thể rollback trên nhiều thiết bị.
+Structured APIs aid payload and object checking, yet do not by themselves guarantee business correctness or multi-device rollback.
 
-### 4.4. Giao diện web và API riêng của nhà cung cấp
+### 4.4. Web interfaces and vendor-proprietary APIs
 
-Mức kiểm soát phụ thuộc sản phẩm và phiên bản. Một proxy chỉ ghi hình web có thể không hiểu diff cấu hình; một API riêng có thể có ngữ nghĩa commit khác protocol chuẩn.
+Control depth depends on product and version. A proxy that only records web screens may not understand configuration diffs; a proprietary API may have commit semantics differing from standard protocols.
 
-Bản kiểm kê cần ghi đường được hỗ trợ, những thao tác bị giới hạn và những phần chưa thể xác minh.
+Inventories must record supported paths, restricted operations, and unverifiable portions.
 
-## 5. Danh tính, credential và quy trách nhiệm
+## 5. Identity, credentials, and accountability
 
-### 5.1. Dùng danh tính cá nhân ở đầu vào
+### 5.1. Use individual identities on ingress
 
-Mỗi người cần đăng nhập bằng danh tính có thể quy trách nhiệm. Không dùng một tài khoản proxy chung cho cả ca trực.
+Every person must log in with an accountable identity. Do not share one proxy account across an entire shift.
 
-Yêu cầu, phê duyệt và lần mở phiên cần được liên kết với danh tính đó bằng dữ liệu được bảo vệ.
+Requests, approvals, and session openings must be linked to that identity via protected records.
 
-### 5.2. Lựa chọn danh tính tại thiết bị
+### 5.2. Identity options at the device
 
-Có thể có các mô hình:
+Models may include:
 
-- Danh tính cá nhân được thiết bị nhận diện.
-- Danh tính tạm thời được cấp theo yêu cầu.
-- Danh tính dịch vụ của proxy có phạm vi giới hạn.
-- Credential dùng chung được proxy quản lý khi chưa có lựa chọn phù hợp hơn.
+- Individual identities recognized by the device.
+- Temporary identities provisioned per request.
+- Scoped proxy service identities.
+- Shared credentials managed by the proxy when better options are unavailable.
 
-Cần đánh giá độ hỗ trợ và mức rủi ro, không giả định một mô hình dùng được cho mọi thiết bị.
+Evaluate supportability and risk; do not assume one model works for every device.
 
-### 5.3. Khi thiết bị chỉ thấy danh tính proxy
+### 5.3. When the device sees only the proxy identity
 
-Cần giữ chuỗi liên kết:
+Maintain the linkage chain:
 
 ~~~text
-Cá nhân → yêu cầu → phê duyệt → công việc proxy
-        → phiên downstream → hành động → kết quả thiết bị
+Individual → request → approval → proxy job
+        → downstream session → actions → device outcome
 ~~~
 
-Tên người được chèn vào mô tả hoặc command comment chỉ là dữ liệu tương quan nếu có thể bị người dùng tự sửa. Nó không tự thay thế bằng chứng xác thực.
+A username inserted into a description or command comment is only correlation metadata if the user can edit it themselves. It does not replace authentication evidence.
 
-### 5.4. Không tiết lộ credential khi không cần
+### 5.4. Avoid disclosing credentials unnecessarily
 
-Nếu kiến trúc hỗ trợ, proxy sử dụng credential mà không trả giá trị cho người dùng. Tuy nhiên, điều đó không tự làm quyền hẹp hơn hoặc ngăn người có phiên gây hậu quả.
+When architecture supports it, the proxy uses credentials without returning values to the user. However, this does not automatically narrow privileges or prevent a session holder from causing impact.
 
-Credential downstream cần được bảo vệ trong bộ nhớ, log, tệp tạm và bản chẩn đoán. Khi giá trị đã được tiết lộ, phải có phương án xử lý khả năng tái sử dụng.
+Downstream credentials must be protected in memory, logs, temporary files, and diagnostic dumps. Once a value has been disclosed, have a plan to address reuse.
 
-## 6. Kiểm kê thiết bị và đường quản trị
+## 6. Device and management path inventory
 
-Một hồ sơ thiết bị phục vụ cấu hình nên có:
+A device profile for configuration management should contain:
 
-| Nội dung | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Định danh ổn định | Tránh thao tác nhầm thiết bị có tên giống nhau |
-| Môi trường và owner | Phân biệt lab, staging, production |
-| Vai trò mạng | Hiểu tác động của lỗi cấu hình |
-| Đường quản trị | CLI, API, console hoặc đường khác |
-| Capability | Cách kiểm tra, commit và phục hồi được hỗ trợ |
-| Danh tính downstream | Principal nào thực hiện thay đổi |
-| Quyền đích | Phạm vi cấu hình và operation được phép |
-| Kho credential | Tham chiếu, không phải giá trị bí mật |
-| Nguồn audit | Proxy, thiết bị và hệ thống giám sát liên quan |
-| Đường khẩn cấp | Cách tiếp cận khi mất mạng quản trị |
-| Cấu hình mong muốn | Nguồn quản lý và cơ chế đối soát |
-| Trạng thái lưu bền | Cách xác minh thay đổi còn sau khởi động theo thiết bị |
+| Stable identifier | Avoid acting on the wrong device with a similar name |
+| Environment and owner | Distinguish lab, staging, production |
+| Network role | Understand impact of configuration errors |
+| Management paths | CLI, API, console, or other paths |
+| Capabilities | Supported check, commit, and recovery methods |
+| Downstream identity | Which principal executes changes |
+| Target permissions | Permitted configuration and operation scope |
+| Credential vault | Reference, not the secret value |
+| Audit sources | Proxy, device, and related monitoring systems |
+| Emergency path | How to reach the device when management network fails |
+| Desired configuration | Management source and reconciliation mechanism |
+| Persistence behavior | How to verify changes survive reboot per device |
 
-Không chỉ dùng địa chỉ IP làm định danh duy nhất. Địa chỉ có thể được tái sử dụng, đi qua NAT hoặc trỏ tới thành phần khác sau thay đổi.
+Do not rely solely on IP address as an identifier. Addresses can be reused, translated via NAT, or point to another component after changes.
 
-Proxy phải xác minh danh tính đầu xa theo cơ chế giao thức, chẳng hạn trust của host key hoặc chứng chỉ được quản lý. Bỏ kiểm tra danh tính để phiên dễ mở có thể dẫn đến cấp credential cho sai đích.
+The proxy must verify remote peer identity per protocol mechanisms, such as managed host key trust or certificates. Skipping identity checks to make sessions open easily can hand credentials to the wrong target.
 
-## 7. Phê duyệt đúng thay đổi
+## 7. Approving the right change
 
-### 7.1. Không chỉ phê duyệt quyền đăng nhập
+### 7.1. Do not approve login access alone
 
-Một người được phép mở phiên không tự được phép sửa mọi cấu hình.
+Someone permitted to open a session is not automatically permitted to modify all configurations.
 
-Kế hoạch cần nêu:
+A plan must state:
 
-- Thiết bị đích.
-- Phạm vi cấu hình được sửa.
-- Payload hoặc tập lệnh đã được xem xét.
-- Baseline và điều kiện đầu vào.
-- Thứ tự thiết bị.
-- Cửa sổ thực hiện.
-- Kiểm tra thành công và điều kiện dừng.
-- Phương án phục hồi.
-- Người thực hiện và người xác minh.
+- Target devices.
+- Configuration scope to edit.
+- Reviewed payload or command set.
+- Baseline and preconditions.
+- Device ordering.
+- Execution window.
+- Success checks and stop conditions.
+- Recovery plan.
+- Executor and verifier.
 
-### 7.2. Phê duyệt bản được thực thi
+### 7.2. Approve what is actually executed
 
-Nếu một template được render thành cấu hình theo từng thiết bị, người duyệt cần hiểu bản render thực tế hoặc những ràng buộc đã được máy kiểm tra.
+If a template renders into per-device configuration, approvers need to see the actual rendered output or machine-enforced constraints.
 
-Không duyệt template rồi cho phép thay tùy ý biến đầu vào, đích hoặc phiên bản template sau đó.
+Do not approve a template and then allow arbitrary changes to input variables, targets, or template versions afterward.
 
-Có thể gắn phê duyệt với một kế hoạch bất biến theo phiên bản. Digest giúp nhận biết nội dung thay đổi khi được triển khai đúng, nhưng không tự tạo thẩm quyền hoặc thay thế bảo vệ bản ghi kế hoạch.
+Approval can be bound to a versioned immutable plan. Digests help verify content integrity when properly implemented, yet do not by themselves create authority or replace plan record protection.
 
-### 7.3. Cấu hình chứa secret cần cách xem xét riêng
+### 7.3. Configurations containing secrets need separate review handling
 
-Bản diff có thể chứa khóa, community string, credential hoặc giá trị đã được mã hóa theo cách vẫn cần bảo vệ.
+Diffs may contain keys, community strings, credentials, or values encrypted in forms that still need protection.
 
-Người duyệt thường cần biết tham chiếu secret hoặc metadata, không nhất thiết cần xem giá trị. Bản cấu hình đầy đủ nếu phải lưu phải có quyền truy cập và mã hóa phù hợp.
+Approvers typically need secret references or metadata, not necessarily raw values. If full configurations must be stored, apply appropriate access controls and encryption.
 
-### 7.4. Thứ tự cũng có thể là nội dung bảo mật
+### 7.4. Ordering can also be security content
 
-Thứ tự rule trong ACL hoặc chính sách có thể làm thay đổi hành vi. Không chuẩn hóa bằng cách sắp xếp mọi dòng rồi cho rằng hai cấu hình tương đương.
+Rule ordering in ACLs or policies changes behavior. Do not normalize by sorting all lines and concluding two configurations are equivalent.
 
-Phép so sánh cần hiểu model hoặc quy tắc riêng của thiết bị.
+Comparison must understand the device's model or specific rules.
 
-## 8. Kiểm tra trước thay đổi
+## 8. Pre-change checks
 
-### 8.1. Xác minh baseline hiện tại
+### 8.1. Verify the current baseline
 
-Cấu hình có thể đã thay đổi từ lúc duyệt. Cần so sánh trạng thái hiện tại với baseline được dùng để lập kế hoạch.
+Configuration may have changed since approval. Compare current state against the baseline used for planning.
 
-Nếu sai lệch quan trọng, dừng hoặc lập kế hoạch lại theo quy trình. Không tự ghi đè cấu hình mới chỉ để áp dụng bản đã duyệt cũ.
+If significant divergence exists, halt or re-plan per procedure. Do not blindly overwrite newer configurations just to apply an older approved change.
 
-### 8.2. Phát hiện thay đổi chưa thuộc công việc
+### 8.2. Detect changes outside the job
 
-Nếu có cấu hình chờ hoặc vùng làm việc đang được người khác dùng, proxy không nên tự xóa hoặc gộp nó khi chưa xác định ownership.
+If pending configurations or workspaces are in use by others, the proxy should not automatically clear or merge them without determining ownership.
 
-Bản candidate dùng chung hoặc cấu hình tạm có thể chứa thay đổi ngoài yêu cầu hiện tại. Việc commit toàn bộ có thể vô tình áp dụng cả phần chưa được duyệt.
+A shared candidate or staged config may hold changes outside the current request. Committing everything can inadvertently apply unapproved items.
 
-### 8.3. Kiểm tra đường quản trị và phụ thuộc
+### 8.3. Check management paths and dependencies
 
-Một thay đổi ACL, route hoặc DNS có thể làm mất đường tới:
+An ACL, route, or DNS change can break connectivity to:
 
 - Proxy.
-- Kho credential.
-- Nguồn xác thực.
-- Hệ thống audit.
-- Nơi nhận kết quả kiểm tra.
-- Đường khôi phục.
+- Credential vault.
+- Authentication sources.
+- Audit systems.
+- Verification targets.
+- Recovery paths.
 
-Kế hoạch phải xem xét những phụ thuộc đó trước, không chỉ thử kết nối thiết bị tại thời điểm bắt đầu.
+Plans must evaluate those dependencies first, not merely test device reachability at the start.
 
-### 8.4. Kiểm tra cơ chế phục hồi có thật
+### 8.4. Verify real recovery capability
 
-Bản sao cấu hình không bảo đảm phục hồi được nếu không còn đường đưa nó trở lại thiết bị.
+A configuration backup does not guarantee recovery if no path remains to push it back to the device.
 
-Cần biết ai giữ đường ngoài băng, credential nào còn dùng được và các bước phục hồi có được thử trên nền tảng tương ứng chưa.
+Know who holds out-of-band access, which credentials work, and whether recovery steps have been tested on the corresponding platform.
 
-## 9. Luồng thay đổi có kiểm soát
+## 9. Controlled change flow
 
-Một quy trình tham chiếu:
+A reference workflow:
 
-1. Xác thực người hoặc pipeline.
-2. Kiểm tra yêu cầu, phạm vi và thời hạn.
-3. Xác minh thiết bị và danh tính đầu xa.
-4. Kiểm tra baseline và capability.
-5. Điều phối quyền thay đổi để tránh xung đột.
-6. Chuẩn bị cấu hình và kiểm tra nội dung.
-7. Áp dụng bằng cơ chế phù hợp.
-8. Đối soát phản hồi và trạng thái thiết bị.
-9. Kiểm tra đường quản trị, mạng và chức năng liên quan.
-10. Hoàn tất xác nhận và lưu bền khi thiết kế yêu cầu.
-11. Giải phóng tài nguyên quản trị đúng ownership.
-12. Đóng phiên, quyền và hồ sơ bằng chứng.
+1. Authenticate user or pipeline.
+2. Check request, scope, and time window.
+3. Verify device and remote peer identity.
+4. Check baseline and capabilities.
+5. Coordinate change lock to avoid conflicts.
+6. Prepare configuration and validate content.
+7. Apply using appropriate mechanism.
+8. Reconcile response and device state.
+9. Verify management paths, network, and related functions.
+10. Complete confirmation and persistence when required by design.
+11. Release management resources respecting ownership.
+12. Close session, privileges, and evidence record.
 
-Các bước là mô hình quyết định, không phải chuỗi lệnh chung cho mọi vendor.
+Steps represent a decision model, not a universal command sequence for every vendor.
 
-### 9.1. Giới hạn quy trình và giới hạn kỹ thuật
+### 9.1. Procedural limits vs. technical limits
 
-Việc ghi “chỉ sửa ACL quản trị” trong ticket là giới hạn quy trình. Một principal downstream bị thiết bị chặn sửa phần khác là giới hạn kỹ thuật.
+Writing "only edit management ACL" in a ticket is a procedural limit. A downstream principal blocked by the device from editing anything else is a technical limit.
 
-Nên kết hợp hai loại khi có thể. Nếu thiết bị không hỗ trợ quyền hẹp, phải ghi rõ giới hạn còn lại và tăng khả năng quan sát, xác minh phù hợp.
+Combine both when possible. If the device does not support narrow permissions, explicitly document remaining limits and increase observation and verification accordingly.
 
-### 9.2. Chặn thao tác không thuộc kế hoạch
+### 9.2. Block out-of-plan operations
 
-Proxy hiểu cấu hình có thể kiểm tra schema, đối tượng và tham số. Nhưng cần kiểm thử những đường không đi qua parser dự kiến, chẳng hạn import, API khác hoặc phiên tương tác phụ.
+A configuration-aware proxy can validate schemas, objects, and parameters. However, test paths that bypass expected parsers, such as imports, alternate APIs, or secondary interactive sessions.
 
-Không gán nhãn “configuration-aware” chỉ vì proxy lưu text người dùng gửi.
+Do not label a proxy "configuration-aware" merely because it logs user-submitted text.
 
-## 10. Hiểu đúng candidate, confirmed commit và rollback
+## 10. Properly understanding candidate, confirmed commit, and rollback
 
-### 10.1. Candidate không mặc nhiên là vùng riêng
+### 10.1. Candidate is not automatically isolated
 
-Với NETCONF, candidate có thể được chia sẻ giữa nhiều phiên. Capability và khóa cấu hình cần được xét để tránh tác động thay đổi của người khác.
+With NETCONF, candidate can be shared across sessions. Capabilities and configuration locks must be considered to avoid affecting others' changes.
 
-Confirmed commit có cơ chế quay về nếu không được xác nhận trong thời hạn; hành vi còn phụ thuộc phiên và lựa chọn persist. rollback-on-error xử lý lỗi của một edit theo phạm vi capability, không thay thế toàn bộ quy trình phục hồi dịch vụ. [RFC 6241, các mục 8.3–8.5](https://www.rfc-editor.org/rfc/rfc6241.html#section-8.3).
+Confirmed commit has a mechanism to revert if unconfirmed within a timeout; behavior also depends on sessions and persist options. `rollback-on-error` handles errors within a single edit per capability scope, and does not replace full service recovery procedures. [RFC 6241, sections 8.3–8.5](https://www.rfc-editor.org/rfc/rfc6241.html#section-8.3).
 
-### 10.2. Không xác nhận chỉ vì phiên vẫn mở
+### 10.2. Do not confirm solely because the session stayed up
 
-Một thay đổi có thể giữ kết nối từ proxy nhưng làm hỏng lưu lượng người dùng hoặc đường quản trị khác.
+A change can keep the proxy connection alive while breaking user traffic or other management paths.
 
-Điều kiện xác nhận nên dựa trên kiểm tra được kế hoạch định nghĩa: đúng cấu hình, đúng khả năng tiếp cận và đúng hành vi mạng. Không dùng một phản hồi thành công duy nhất làm bằng chứng toàn diện.
+Confirmation criteria should rely on planned checks: right configuration, right reachability, and right network behavior. Do not use a single success response as comprehensive proof.
 
-### 10.3. Đồng hồ rollback là trạng thái cần quản lý
+### 10.3. Rollback timers are state to manage
 
-Khi dùng cơ chế xác nhận có thời hạn, cần biết:
+When using timed confirmation mechanisms, know:
 
-- Thời hạn nào đang có hiệu lực.
-- Phiên hoặc thành phần nào có thể xác nhận.
-- Điều gì xảy ra khi proxy lỗi.
-- Điều gì xảy ra khi thiết bị khởi động lại.
-- Ai xử lý nếu chưa đủ bằng chứng trước hạn.
+- Which timeout is active.
+- Which session or component may confirm.
+- What happens if the proxy crashes.
+- What happens if the device reboots.
+- Who acts if sufficient evidence is not ready before the deadline.
 
-Không gia hạn hoặc xác nhận mù quáng để tránh rollback trong khi chưa hiểu trạng thái.
+Do not blindly extend or confirm to avoid rollback while state remains unclear.
 
-### 10.4. Rollback cấu hình không đảo ngược mọi hậu quả
+### 10.4. Configuration rollback does not undo all consequences
 
-Lưu lượng đã bị lộ, gián đoạn đã xảy ra hoặc trạng thái ở hệ thống ngoài có thể không tự phục hồi khi cấu hình cũ được đưa lại.
+Exposed traffic, incurred outages, or external system state may not self-heal when old configuration is restored.
 
-Một bản cấu hình cũ cũng có thể chứa vấn đề bảo mật đã được sửa. Quyết định phục hồi phải xét tình huống hiện tại, không chỉ mục tiêu quay về bất kỳ trạng thái cũ nào.
+An older configuration may also reintroduce previously fixed security issues. Recovery decisions must consider current context rather than aiming solely to revert to any prior state.
 
-## 11. Thay đổi đồng thời và chống ghi đè
+## 11. Concurrent changes and overwrite prevention
 
-### 11.1. Hai lớp điều phối
+### 11.1. Two coordination layers
 
-Proxy có thể điều phối theo thiết bị hoặc công việc. Thiết bị có thể có khóa hoặc cơ chế điều kiện phiên bản riêng.
+The proxy can coordinate by device or job. The device may have its own locks or version-conditional mechanisms.
 
-Khóa trong cơ sở dữ liệu của proxy không tự buộc mọi người dùng ngoài proxy tuân thủ. Ngược lại, một khóa datastore không tự giải quyết toàn bộ điều phối nhiều thiết bị.
+A lock in the proxy's database does not force users outside the proxy to obey it. Conversely, a datastore lock does not solve multi-device orchestration.
 
-### 11.2. Kiểm tra điều kiện ngay tại lúc ghi
+### 11.2. Enforce conditions at write time
 
-Nếu có cơ chế cập nhật có điều kiện, cần đưa baseline hoặc version vào quyết định tại hệ thống đích. Đọc trước rồi ghi không điều kiện vẫn có khoảng trống khi trạng thái thay đổi giữa hai bước.
+When conditional updates exist, include baseline or version in the target system's write decision. Reading first and writing unconditionally still leaves a window where state changes between steps.
 
-Khi không có khả năng đó, phải có phương án phối hợp và đối soát phù hợp, đồng thời ghi rõ mức bảo đảm còn lại.
+When unavailable, use appropriate coordination and reconciliation while documenting remaining assurances.
 
-### 11.3. Tiến trình cũ có thể tiếp tục sau khi mất quyền điều phối
+### 11.3. Stale processes can continue after losing coordination
 
-Trong một triển khai HA, worker bị chậm có thể tiếp tục sau khi hệ thống đã giao công việc cho worker khác. Nếu chỉ dựa vào lease hết hạn, có thể có hai bên cùng ghi.
+In an HA deployment, a slow worker may resume after the system reassigned the job to another worker. Relying solely on lease expiration can allow two writers at once.
 
-Thiết kế cần ngăn thực thi từ owner đã cũ hoặc phát hiện và đối soát trước khi tiếp tục. Cách thực hiện phụ thuộc proxy và khả năng thiết bị.
+Design must prevent execution from stale owners or detect and reconcile before proceeding. Implementation depends on proxy and device capabilities.
 
-### 11.4. Không cleanup thay đổi không thuộc mình
+### 11.4. Do not clean up changes you do not own
 
-Giải phóng khóa, hủy vùng cấu hình hoặc khôi phục baseline phải kiểm tra ownership và trạng thái hiện tại.
+Releasing locks, discarding candidate areas, or restoring baselines must check ownership and current state.
 
-Một bước cleanup chạy muộn có thể làm mất thay đổi hợp lệ mới nếu nó chỉ dựa vào tên công việc hoặc một bản snapshot cũ.
+A late cleanup step can wipe out valid newer changes if it relies only on job name or an old snapshot.
 
-## 12. Timeout, retry và phục hồi proxy
+## 12. Timeouts, retries, and proxy recovery
 
-### 12.1. Timeout không chứng minh thao tác thất bại
+### 12.1. Timeout does not prove failure
 
-Thiết bị có thể đã nhận cấu hình nhưng phản hồi bị mất. Nếu proxy gửi lại toàn bộ, có thể gây thay đổi trùng, ghi đè hoặc tác động không mong muốn.
+The device may have received configuration while the reply was lost. If the proxy resends everything, it can cause duplicate changes, overwrites, or unintended impacts.
 
-Trạng thái công việc cần phân biệt:
+Job state should distinguish:
 
-- Chưa gửi.
-- Đã gửi, chưa rõ kết quả.
-- Đích xác nhận tiếp nhận.
-- Cấu hình quan sát được.
-- Hoạt động thực tế đã xác minh.
-- Đang chờ xác nhận hoặc phục hồi.
-- Hoàn tất hoặc còn ngoại lệ.
+- Not yet sent.
+- Sent, outcome unknown.
+- Target acknowledged receipt.
+- Configuration observed.
+- Actual operation verified.
+- Pending confirmation or recovery.
+- Completed or open exceptions.
 
-Tên trạng thái là ví dụ nội bộ.
+State names are internal examples.
 
-### 12.2. Mã công việc không tạo exactly-once ở thiết bị
+### 12.2. A job ID does not create exactly-once execution at the device
 
-Một request ID giúp liên kết và chống gửi lại ở phía proxy nếu được triển khai đúng. Nó không tự bảo đảm thiết bị chỉ thực hiện một lần.
+A request ID supports correlation and proxy-side deduplication when implemented properly. It does not guarantee the device executes an operation only once.
 
-Cần kiểm tra khả năng truy vấn trạng thái, xác định kết quả và ngữ nghĩa của thao tác đích.
+Verify state-querying capabilities, outcome determination, and target operation semantics.
 
-### 12.3. Proxy HA cần lưu trạng thái đủ để tiếp tục
+### 12.3. HA proxies must persist enough state to resume
 
-Trước khi worker thay thế thực hiện tiếp, nó cần biết thiết bị nào đã được thay đổi, baseline, phản hồi, điều kiện xác nhận và thời hạn còn lại.
+Before a standby worker takes over, it must know which devices were modified, baselines, responses, confirmation conditions, and remaining timeouts.
 
-Không chỉ chuyển một phiên đăng nhập sang node mới rồi giả định mọi trạng thái cấu hình vẫn như trước. Những handle hoặc token phục hồi nếu có phải được bảo vệ như thông tin nhạy cảm tương ứng.
+Do not merely fail over a login session to a new node and assume all configuration state remains intact. Recovery handles or tokens, if used, must be protected as sensitive data.
 
-### 12.4. Không tự động commit lại khi chưa hiểu trạng thái
+### 12.4. Do not automatically re-commit without understanding state
 
-Nếu thiết bị đang chờ xác nhận, một lần retry sai có thể làm mất khả năng quay về hoặc áp dụng thêm thay đổi.
+If a device is awaiting confirmation, a wrong retry can forfeit rollback capability or apply extra changes.
 
-Bước đầu tiên sau lỗi là quan sát và đối soát, không phải luôn chạy lại từ đầu.
+The first step after an error is observation and reconciliation, not always rerunning from the beginning.
 
-## 13. Nhiều thiết bị không tự tạo một giao dịch chung
+## 13. Multiple devices do not form a single transaction
 
-Một thay đổi mạng thường đi qua nhiều thiết bị. Thành công trên từng thiết bị không tự bảo đảm toàn bộ hệ thống cùng chuyển trạng thái một cách nguyên tử.
+Network changes often span multiple devices. Success on each device does not guarantee the entire system transitions atomically.
 
-Cần lập kế hoạch:
+Plan:
 
-- Thứ tự áp dụng.
-- Quan hệ phụ thuộc.
-- Nhóm canary hoặc phạm vi thử đầu tiên.
-- Điều kiện chuyển sang thiết bị tiếp theo.
-- Hành vi khi một thiết bị thất bại.
-- Cấu hình tương thích trong thời gian chuyển tiếp.
-- Cách phục hồi từng phần.
-- Kết quả mong muốn sau mọi bước.
+- Application order.
+- Dependencies.
+- Canary group or initial test scope.
+- Criteria to proceed to the next device.
+- Behavior when one device fails.
+- Transitional compatibility configurations.
+- Partial recovery methods.
+- Expected state after all steps.
 
-### 13.1. Không đánh dấu cả batch thành công từ một phản hồi
+### 13.1. Do not mark an entire batch successful from one response
 
-Ghi trạng thái theo từng thiết bị và từng giai đoạn. Nếu hai thiết bị đã đổi và thiết bị thứ ba chưa rõ kết quả, báo cáo phải phản ánh trạng thái hỗn hợp.
+Record status per device and per stage. If two devices changed and the third's outcome is unknown, reporting must reflect mixed state.
 
-### 13.2. Rollback theo thứ tự cũng cần được thiết kế
+### 13.2. Ordered rollback must also be designed
 
-Khôi phục mọi thiết bị cùng lúc có thể gây thêm gián đoạn. Cần hiểu việc quay lại trên thiết bị nào sẽ ảnh hưởng đường điều khiển hoặc lưu lượng tới thiết bị còn lại.
+Reverting every device simultaneously can cause further disruption. Understand how rolling back one device affects control paths or traffic to remaining devices.
 
-Không coi bản sao cấu hình riêng lẻ là một kế hoạch phục hồi toàn mạng.
+Do not treat individual configuration backups as a network-wide recovery plan.
 
-## 14. Ví dụ: thay ACL cho đường quản trị
+## 14. Example: changing an ACL for a management path
 
-Một đội cần thay ACL trên hai thiết bị lab để chỉ cho phép nguồn quản trị được chọn. Thay đổi có thể ảnh hưởng chính đường proxy tới thiết bị.
+A team needs to change an ACL on two lab devices to permit only selected management sources. The change could impact the proxy's own path to the devices.
 
-### 14.1. Kế hoạch minh họa
+### 14.1. Illustrative plan
 
 ~~~yaml
 change_id: NET-LAB-042
@@ -455,33 +455,33 @@ recovery:
   path_ref: approved-lab-out-of-band-runbook
 ~~~
 
-Đây là mô hình kế hoạch, không phải định dạng của thiết bị hoặc sản phẩm PAM. Các tham chiếu phải trỏ tới bản được bảo vệ khỏi thay đổi ngoài thẩm quyền.
+This is a plan model, not a device or PAM product format. References must point to versions protected against unauthorized modification.
 
-### 14.2. Trước khi thực hiện
+### 14.2. Before execution
 
-Proxy xác minh hai thiết bị, baseline và đường ngoài băng. Người duyệt xem bản render cuối cùng và những kiểm tra được dùng.
+The proxy verifies both devices, baselines, and out-of-band paths. Approvers review the final rendered output and checks used.
 
-Nếu cấu hình đang chờ của router chứa phần không thuộc kế hoạch, dừng để xác định ownership; không tự discard cho “sạch”.
+If the router's pending configuration contains items outside the plan, halt to establish ownership; do not discard them just to look "clean."
 
-### 14.3. Thực hiện trên thiết bị đầu tiên
+### 14.3. Executing on the first device
 
-Chọn cơ chế áp dụng tương ứng capability. Nếu có cơ chế phục hồi có thời hạn được hỗ trợ và đã kiểm thử, sử dụng theo kế hoạch.
+Select the apply mechanism matching capabilities. If a supported and tested timed recovery mechanism exists, use it per plan.
 
-Kiểm tra không chỉ đường từ proxy mà cả đường quản trị hợp lệ khác và một đường phải bị chặn. Đánh giá chức năng mạng liên quan.
+Check not only the path from the proxy, but also other valid management paths and one path that must be blocked. Evaluate related network functions.
 
-### 14.4. Mất phản hồi
+### 14.4. Lost response
 
-Nếu mất kết nối sau khi gửi thay đổi, ghi trạng thái chưa rõ. Dùng đường quan sát hoặc khôi phục đã chuẩn bị để xác minh.
+If connectivity drops after sending the change, record unknown state. Use prepared observation or recovery paths to verify.
 
-Không đánh dấu thất bại rồi tự gửi lại; cũng không xác nhận thay đổi chỉ vì một nguồn giám sát vẫn xanh.
+Do not mark failed and automatically resend; nor confirm the change merely because one monitor stayed green.
 
-### 14.5. Hoàn tất batch
+### 14.5. Completing the batch
 
-Chỉ chuyển sang thiết bị thứ hai khi đạt điều kiện. Sau cả hai, đối chiếu cấu hình thực tế, tính lưu bền theo thiết bị và trạng thái dịch vụ.
+Move to the second device only when criteria are met. After both, reconcile actual configuration, persistence per device, and service state.
 
-Báo cáo nên nêu kết quả từng thiết bị, phần đã xác nhận và ngoại lệ còn mở.
+Reporting should state per-device outcomes, verified parts, and open exceptions.
 
-## 15. Mã giả cho bộ điều phối
+## 15. Pseudocode for an orchestrator
 
 ~~~text
 apply_network_change(actor, request_id):
@@ -526,152 +526,152 @@ apply_network_change(actor, request_id):
     verify_final_state_and_evidence(request)
 ~~~
 
-Đây là mã giả, không phải script để chạy trên thiết bị. Hệ thống thật cần xử lý lỗi ở từng bước, bao gồm thất bại khi lưu bằng chứng, đóng phiên hoặc giải phóng tài nguyên quản trị.
+This is pseudocode, not a script to run on devices. Real systems must handle errors at every step, including failures to store evidence, close sessions, or release management resources.
 
-Một lỗi giữa quy trình không nên làm mất thông tin về phần đã áp dụng.
+A mid-workflow error must not erase information about what was already applied.
 
-## 16. Audit và bảo vệ cấu hình nhạy cảm
+## 16. Audit and protecting sensitive configurations
 
-### 16.1. Chuỗi bằng chứng cần có
+### 16.1. Required evidence chain
 
-| Nhóm | Nội dung |
+| Group | Contents |
 |---|---|
-| Danh tính | Người yêu cầu, người duyệt, người thực hiện |
-| Kế hoạch | Phiên bản, thiết bị, payload và baseline được duyệt |
-| Cấp quyền | Danh tính downstream, thời hạn và mã liên kết |
-| Phiên | Điểm mở/đóng và giao thức |
-| Thao tác | Yêu cầu, phản hồi, kết quả từng giai đoạn |
-| Trạng thái | Cấu hình trước/sau theo phạm vi được phép lưu |
-| Xác minh | Kết quả kiểm tra đường quản trị và dịch vụ |
-| Phục hồi | Quyết định, kết quả và phần chưa rõ |
-| Kết thúc | Quyền, credential, phiên và ngoại lệ |
+| Identity | Requester, approver, executor |
+| Plan | Approved version, devices, payload, and baseline |
+| Authorization | Downstream identity, time limits, and correlation ID |
+| Session | Open/close endpoints and protocol |
+| Operation | Requests, responses, stage-by-stage outcomes |
+| State | Before/after configuration within storable scope |
+| Verification | Results of management path and service checks |
+| Recovery | Decisions, outcomes, and unresolved items |
+| Closure | Privileges, credentials, sessions, and exceptions |
 
-### 16.2. Transcript không luôn là cấu hình cuối
+### 16.2. Transcripts are not always final configuration
 
-Một lệnh đã được gửi không chứng minh thiết bị chấp nhận. Một phản hồi thành công cũng có thể chỉ chứng minh một bước của quy trình.
+A sent command does not prove the device accepted it. A successful response may also prove only one step of a workflow.
 
-Cần kết hợp audit proxy, audit thiết bị và quan sát trạng thái. Nếu thiết bị chỉ thấy tài khoản proxy, giữ liên kết tới danh tính cá nhân ở nơi đáng tin cậy.
+Combine proxy audit, device audit, and state observation. If the device only sees the proxy account, preserve linkage to individual identities in a trusted store.
 
-### 16.3. Cấu hình có thể là dữ liệu mật
+### 16.3. Configurations can be confidential data
 
-Bản sao, diff và transcript có thể chứa secret, thông tin topology hoặc cấu hình bảo vệ. Không lưu tất cả ở một kho log mọi người đều đọc được.
+Copies, diffs, and transcripts can contain secrets, topology information, or protection configurations. Do not store all of them in a single log store readable by everyone.
 
-Có thể cần tách metadata vận hành khỏi artifact đầy đủ được mã hóa và phân quyền riêng. Làm sạch dữ liệu ở nơi phân tích không tự bảo vệ các bản thô đã lưu trước đó.
+It may be necessary to separate operational metadata from full artifacts that are separately encrypted and access-controlled. Sanitizing data in analytics does not retroactively protect previously stored raw copies.
 
-### 16.4. Cảnh báo hữu ích
+### 16.4. Useful alerts
 
-- Thao tác ngoài thiết bị hoặc phạm vi được duyệt.
-- Baseline khác trước lúc áp dụng.
-- Có phiên trực tiếp ngoài đường quản lý.
-- Thay cấu hình AAA, audit hoặc chính proxy.
-- Kết quả áp dụng chưa rõ quá hạn.
-- Thiết bị đang chờ xác nhận nhưng không còn owner.
-- Quyền tạm thời hoặc credential chưa đóng.
-- Cấu hình thực tế lệch nguồn mong muốn.
+- Operations outside approved devices or scope.
+- Baseline differing right before application.
+- Direct sessions outside managed paths.
+- Changes to AAA, audit, or the proxy itself.
+- Apply outcome remaining unknown past deadline.
+- Device awaiting confirmation without an active owner.
+- Temporary privileges or credentials left unclosed.
+- Actual configuration drifting from desired state.
 
-Mỗi cảnh báo cần owner và bước xử lý, không chỉ ghi thêm một dòng vào dashboard.
+Every alert needs an owner and handling steps, not merely another line on a dashboard.
 
-## 17. Đóng quyền và đường khẩn cấp
+## 17. Closing privileges and emergency paths
 
-### 17.1. Đóng phiên không tự hoàn nguyên cấu hình
+### 17.1. Closing a session does not revert configuration
 
-Kết thúc phiên CLI hoặc API không có nghĩa cấu hình vừa thay biến mất. Ngược lại, một cơ chế xác nhận có thời hạn có thể làm cấu hình quay lại theo điều kiện của nó.
+Ending a CLI or API session does not mean just-changed configuration vanishes. Conversely, a timed confirmation mechanism may revert configuration under its own conditions.
 
-Runbook cần biết đúng mô hình, thay vì coi logout là một cách rollback chung.
+Runbooks must reflect the true model rather than treating logout as a universal rollback.
 
-### 17.2. Xử lý credential và khả năng tạo phiên mới
+### 17.2. Handling credentials and new session creation
 
-Khi công việc kết thúc, chặn cấp mới ngoài cửa sổ, đóng những phiên liên quan và xử lý credential đã được tiết lộ hoặc cần thay theo chính sách.
+When work concludes, block new issuance outside the window, close related sessions, and handle disclosed or policy-due credentials.
 
-Thu hồi ở proxy không tự chứng minh một credential được sao chép trước đó không còn dùng trực tiếp tại thiết bị. Phải kiểm tra cả phía đích và các đường quản trị được phép.
+Revoking at the proxy does not prove a previously copied credential cannot still be used directly on the device. Check the target side and permitted management paths as well.
 
-### 17.3. Đường ngoài băng vẫn thuộc PAM
+### 17.3. Out-of-band paths still belong to PAM
 
-Console server, tài khoản cục bộ hoặc đường quản trị khẩn cấp cần owner, credential, phê duyệt và audit phù hợp.
+Console servers, local accounts, or emergency management paths need owners, credentials, approvals, and appropriate audit.
 
-Không để mọi kiểm soát phụ thuộc vào chính đường mạng đang được thay đổi. Nhưng cũng không biến đường dự phòng thành lối truy cập không được quản lý.
+Do not let all controls depend on the very network path being changed. Yet do not turn backup paths into unmanaged access corridors either.
 
-### 17.4. Không đóng hồ sơ khi còn trạng thái không rõ
+### 17.4. Do not close records while state remains unknown
 
-Nếu chưa xác minh được cấu hình, trạng thái lưu bền, phiên hoặc phục hồi, báo cáo phải nêu phần đó và người chịu trách nhiệm.
+If configuration, persistence state, sessions, or recovery remain unverified, the report must note those parts and the accountable person.
 
-Một batch có thể hoàn tất kỹ thuật một phần; trạng thái tổng phải phản ánh đúng phần còn mở.
+A batch may be technically partially complete; overall status must accurately reflect open items.
 
-## 18. Kiểm thử triển khai proxy
+## 18. Testing proxy deployments
 
-Các kiểm thử nên dùng thiết bị lab hoặc thay đổi được phê duyệt với phạm vi kiểm soát.
+Tests should use lab devices or approved changes within a controlled scope.
 
-| Ca kiểm thử | Kết quả cần chứng minh |
+| Test case | Result to prove |
 |---|---|
-| Người chưa được duyệt mở phiên | Không nhận quyền ngoài chính sách |
-| Chọn thiết bị sai | Bị từ chối hoặc phát hiện trước thao tác |
-| Host key/chứng chỉ không khớp | Không âm thầm cấp credential |
-| Đổi payload sau phê duyệt | Yêu cầu bị đánh giá lại |
-| Baseline bị thay bởi phiên khác | Không ghi đè mù quáng |
-| Có candidate không thuộc công việc | Không tự commit hoặc xóa |
-| Mất kết nối sau khi gửi | Chuyển đối soát trước retry |
-| Proxy chuyển node HA | Tiếp tục theo ownership và trạng thái được xác minh |
-| Mất đường quản trị do cấu hình | Cơ chế phục hồi hoạt động theo kế hoạch |
-| Thiết bị không hỗ trợ capability dự kiến | Dừng hoặc dùng phương án đã được duyệt |
-| Thất bại ở thiết bị giữa batch | Báo cáo trạng thái từng thiết bị và xử lý từng phần |
-| Người dùng thử đường khác | Quyền và giám sát bao phủ theo thiết kế |
-| Transcript chứa dữ liệu giả nhạy cảm | Không lộ sang nơi lưu ngoài quyền |
-| Công việc hết hạn | Không còn khả năng ngoài chính sách chưa được xử lý |
+| Unapproved user opens session | Receives no out-of-policy privileges |
+| Wrong device selected | Denied or caught before action |
+| Host key/certificate mismatch | Does not silently supply credentials |
+| Payload changed after approval | Request re-evaluated |
+| Baseline modified by another session | Does not blindly overwrite |
+| Candidate contains work from another job | Not automatically committed or deleted |
+| Connectivity lost after send | Triggers reconciliation before retry |
+| Proxy fails over HA node | Resumes with verified ownership and state |
+| Management path lost due to config | Recovery mechanism works per plan |
+| Device lacks expected capability | Halts or uses approved alternative |
+| Mid-batch device failure | Reports per-device status and handles partial state |
+| User tries alternate path | Privileges and monitoring cover per design |
+| Transcript contains fake sensitive data | Does not leak to unauthorized storage |
+| Job expires | No unaddressed out-of-policy capabilities remain |
 
-Không chỉ kiểm tra “kết nối qua proxy được”. Cần chứng minh các giới hạn và khả năng phục hồi khi có lỗi.
+Do not test only "can connect through the proxy." Boundaries and failure recovery must also be proved.
 
-## 19. Những lỗi thường gặp
+## 19. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Coi proxy là một tunnel đủ cho PAM | Chưa kiểm soát nội dung và quyền | Xác định năng lực từng lớp |
-| Ghi hình rồi cho tài khoản toàn quyền | Có bằng chứng nhưng vẫn gây hậu quả lớn | Giới hạn quyền tại proxy và đích |
-| Chỉ cấm một số chuỗi CLI | Có thể bỏ sót ngữ cảnh hoặc đường thay thế | Kiểm thử theo nền tảng và model |
-| Không kiểm tra danh tính thiết bị | Có thể thao tác hoặc cấp credential sai đích | Quản lý trust đầu xa |
-| Duyệt template nhưng không kiểm soát đầu vào | Payload thực khác kế hoạch | Gắn duyệt với bản render hoặc ràng buộc cụ thể |
-| Commit cả vùng đang có thay đổi người khác | Áp dụng phần chưa được duyệt | Kiểm tra ownership và điều phối |
-| Nghĩ mọi thiết bị hỗ trợ confirmed commit | Phục hồi không như kế hoạch | Kiểm tra capability và diễn tập |
-| Xác nhận chỉ vì kết nối còn sống | Bỏ sót lỗi data plane | Kiểm tra hành vi mạng liên quan |
-| Retry ngay khi timeout | Ghi trùng hoặc ghi đè | Đối soát trạng thái trước |
-| Coi nhiều thiết bị là một transaction | Báo cáo sai trạng thái hỗn hợp | Quản lý kết quả và phục hồi từng phần |
-| Bản backup có nhưng không có đường đưa lại | Không phục hồi được lúc mất kết nối | Kiểm thử đường khẩn cấp |
-| Log mọi cấu hình ở nơi đọc rộng | Lộ secret và topology | Phân loại và bảo vệ artifact |
-| Đóng phiên rồi coi quyền đã hết | Có thể còn credential dùng trực tiếp | Xác minh phía đích và đường cấp mới |
+| Treating the proxy as a tunnel sufficient for PAM | Content and privileges uncontrolled | Define capabilities per layer |
+| Recording screen then granting full-privilege accounts | Evidence exists yet severe blast radius remains | Restrict privileges at proxy and target |
+| Blocking only a few CLI strings | May miss contexts or alternate paths | Test per platform and model |
+| Skipping device identity checks | May act on or hand credentials to wrong target | Manage remote peer trust |
+| Approving templates without input control | Actual payload diverges from plan | Bind approval to rendered output or concrete constraints |
+| Committing a workspace containing others' edits | Applies unapproved changes | Check ownership and coordination |
+| Assuming every device supports confirmed commit | Recovery fails as planned | Verify capabilities and drill |
+| Confirming merely because connection stayed alive | Misses data plane failures | Verify relevant network behavior |
+| Retrying immediately on timeout | Duplicate writes or overwrites | Reconcile state first |
+| Treating multiple devices as one transaction | Misreports mixed states | Manage per-part outcomes and recovery |
+| Backups exist without a path to apply them | Cannot recover on connectivity loss | Test emergency paths |
+| Logging all configs in broadly readable storage | Leaks secrets and topology | Classify and protect artifacts |
+| Closing session and assuming privileges ended | Direct credentials may still work | Verify at target and issuance paths |
 
-## 20. Thực hành
+## 20. Practice
 
-### Bài tập 1: Đánh giá năng lực proxy
+### Exercise 1: Evaluate proxy capabilities
 
-Một hệ thống mở SSH, lấy mật khẩu từ vault và ghi transcript. Nó không phân tích cấu hình.
+A system opens SSH, retrieves passwords from a vault, and records transcripts. It does not parse configurations.
 
-Hãy chỉ ra hệ thống đã kiểm soát được gì và chưa kiểm soát được gì. Đề xuất những kiểm tra cần có trước khi dùng nó cho thay đổi firewall sản xuất.
+Identify what the system controls and what it does not control. Propose checks needed before using it for production firewall changes.
 
-### Bài tập 2: Thiết kế kế hoạch thay ACL
+### Exercise 2: Design an ACL change plan
 
-Một thay đổi có thể ảnh hưởng đường từ proxy tới router.
+A change may impact the path from the proxy to the router.
 
-Hãy lập điều kiện đầu vào, bản cấu hình cần duyệt, phép kiểm tra sau thay đổi và đường phục hồi. Giải thích vì sao chỉ ping từ proxy chưa đủ để xác nhận toàn bộ mục tiêu.
+Specify preconditions, configuration to approve, post-change checks, and recovery path. Explain why pinging from the proxy alone is insufficient to confirm the entire goal.
 
-### Bài tập 3: Xử lý timeout
+### Exercise 3: Handle a timeout
 
-Proxy mất phản hồi ngay sau khi gửi cấu hình. Thiết bị có thể đã áp dụng và có thể đang chờ xác nhận.
+The proxy loses response immediately after sending configuration. The device may have applied it and may be awaiting confirmation.
 
-Hãy thiết kế trạng thái công việc, thông tin cần đối soát và hành động không được thực hiện mù quáng. Nêu cách bàn giao khi proxy chuyển sang node khác.
+Design job states, information to reconcile, and actions that must not be executed blindly. Describe handoff if the proxy fails over to another node.
 
-### Bài tập 4: Phát hiện thay đổi đồng thời
+### Exercise 4: Detect concurrent changes
 
-Kế hoạch được duyệt theo baseline A, nhưng trước khi chạy, một người khác đã tạo thay đổi B.
+A plan was approved against baseline A, but before execution, someone else created change B.
 
-Hãy mô tả cách phát hiện, giữ nguyên phần của người khác và quyết định duyệt lại. Phân biệt khóa của proxy với cơ chế điều phối tại thiết bị.
+Describe how to detect it, preserve the other person's work, and decide re-approval. Distinguish proxy locks from device-side coordination mechanisms.
 
-### Bài tập 5: Báo cáo batch một phần
+### Exercise 5: Report a partial batch
 
-Hai thiết bị đã đạt trạng thái mong muốn, thiết bị thứ ba chưa rõ kết quả và thiết bị thứ tư chưa được xử lý.
+Two devices reached expected state, the third has an unknown outcome, and the fourth was not processed.
 
-Hãy viết báo cáo kết quả, owner và bước tiếp theo mà không gọi cả batch là thành công hoặc thất bại đồng nhất.
+Write a status report with owners and next steps without labeling the whole batch uniformly succeeded or failed.
 
-## 21. Điểm cần ghi nhớ
+## 21. Key takeaways
 
-Network configuration proxy có giá trị khi kết nối danh tính, quyền, kế hoạch thay đổi và bằng chứng thực thi. Chỉ chuyển tiếp lưu lượng hoặc lưu transcript chưa đủ để bảo đảm cấu hình đúng phạm vi.
+A network configuration proxy is valuable when it connects identity, privileges, change plans, and execution evidence. Forwarding traffic or saving transcripts alone is not enough to keep configurations within scope.
 
-Một thiết kế PAM đầy đủ kiểm tra thiết bị, capability, baseline và ownership, rồi xác minh cả cấu hình lẫn hoạt động mạng. Timeout, thay đổi đồng thời và mất đường quản trị phải có trạng thái rõ và phương án phục hồi trước khi hệ thống được dùng cho thay đổi quan trọng.
+A complete PAM design verifies devices, capabilities, baselines, and ownership, then confirms both configuration and network behavior. Timeouts, concurrent changes, and management path loss must have clear states and recovery plans before the system is used for critical changes.

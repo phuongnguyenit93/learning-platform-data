@@ -1,409 +1,409 @@
-# Không kiểm tra đường bypass proxy hoặc firewall
+# Failing to Check Proxy or Firewall Bypass Paths
 
-## 1. Vấn đề: có chính sách bảo mật nhưng lưu lượng có thật sự đi qua điểm kiểm soát?
+## 1. Problem: Security Policy Exists, Yet Does Traffic Actually Traverse the Control Point?
 
-Trong chương **Sai lầm thường gặp** của học phần **SECURITY_NETWORK_SECURITY**, một lỗi kiến trúc và vận hành đặc biệt nguy hiểm là **chỉ kiểm tra cấu hình proxy hoặc firewall mà không xác minh những đường kết nối có thể đi vòng qua chúng**.
+In the **Common Mistakes** chapter of the **SECURITY_NETWORK_SECURITY** module, an especially dangerous architectural and operational flaw is **inspecting only proxy or firewall configurations without verifying the paths capable of bypassing them**.
 
-Một tổ chức có thể đầu tư vào phân đoạn mạng, firewall, VPN, IDS/IPS, DNS security, giám sát xâm nhập và hạ tầng cloud an toàn nhưng vẫn bỏ sót những luồng không đi qua điểm thực thi dự kiến. Firewall có rule chặn chặt chẽ nhưng một subnet có route ra Internet riêng; proxy yêu cầu xác thực nhưng một ứng dụng kết nối trực tiếp tới đích; kết nối IPv4 bị kiểm tra còn IPv6 lại có đường đi khác. Trong các trường hợp đó, nhận định “đã triển khai control” khác xa với “control bảo vệ toàn bộ lưu lượng thuộc phạm vi”.
+An organization may invest in network segmentation, firewalls, VPNs, IDS/IPS, DNS security, intrusion monitoring, and secure cloud infrastructure while still missing flows that never traverse the intended enforcement point. A firewall has strict block rules, yet one subnet has its own Internet route; a proxy enforces authentication, yet an application connects directly to the destination; IPv4 connections are inspected, while IPv6 takes a different path. In these cases, saying "the control is deployed" is far removed from "the control protects all in-scope traffic."
 
-Bài học này hướng đến người thiết kế và vận hành mạng an toàn, SOC, cloud/platform engineer và người kiểm thử phòng thủ. Sau khi học, người đọc có thể:
+This lesson targets network security architects and operators, SOC analysts, cloud/platform engineers, and defensive testers. After studying it, readers can:
 
-1. Giải thích thế nào là **đường bypass**, vì sao nó tồn tại và khi nào đó là ngoại lệ được phép.
-2. Phân biệt **policy đã cấu hình**, **điểm thực thi thực tế** và **lưu lượng được quan sát**.
-3. Lập sơ đồ đường đi và ranh giới tin cậy để tìm các nhánh chưa được kiểm soát.
-4. Thiết kế phép kiểm thử có ủy quyền cho đường qua proxy/firewall và các đường ngoài dự kiến.
-5. Thu bằng chứng từ routing, proxy, firewall, DNS, NAT, flow log và telemetry, kể cả khi một hệ thống không thấy sự kiện.
-6. Đề xuất biện pháp giảm bypass bằng kiến trúc mạng, guardrail, kiểm thử hồi quy và ownership rõ ràng.
+1. Explain what a **bypass path** is, why it exists, and when an alternate path is an approved exception.
+2. Distinguish **configured policy**, **actual enforcement point**, and **observed traffic**.
+3. Map paths and trust boundaries to uncover uncontrolled branches.
+4. Design authorized tests covering both proxy/firewall paths and unexpected paths.
+5. Collect evidence from routing, proxies, firewalls, DNS, NAT, flow logs, and telemetry—even when one system shows zero events.
+6. Propose mitigations reducing bypasses via network architecture, guardrails, regression testing, and clear ownership.
 
-**Phạm vi an toàn:** mọi kiểm thử trực tiếp phải thực hiện trên hệ thống được phép, tốt nhất dùng mạng lab, tài khoản thử nghiệm, dịch vụ canary và dữ liệu tổng hợp. Không biến quy trình xác minh thành hành động vượt kiểm soát của môi trường production hoặc né cơ chế giám sát đang bảo vệ tổ chức.
+**Safety scope:** all live tests must run on authorized systems, ideally lab networks, test accounts, canary services, and synthetic data. Never turn verification into bypassing production controls or evading monitoring defending the organization.
 
-## 2. Khái niệm: bypass, exception và blind spot
+## 2. Concepts: Bypass, Exception, and Blind Spot
 
-**Proxy** thường hoạt động như trung gian giữa client và dịch vụ đích. Với forward proxy hoặc secure web gateway, proxy có thể xác thực người dùng, áp chính sách truy cập web, ghi log URL/domain, phân loại rủi ro hoặc kiểm tra nội dung theo chính sách tổ chức.
+A **proxy** typically acts as an intermediary between client and target service. With a forward proxy or secure web gateway, the proxy can authenticate users, enforce web access policy, log URLs/domains, categorize risk, or inspect content per policy.
 
-**Firewall** thực thi chính sách ở ranh giới mạng hoặc workload, dựa vào thông tin như zone, địa chỉ, port, giao thức, trạng thái phiên và đôi khi định danh ứng dụng/người dùng. Một thiết bị chỉ bảo vệ những luồng **đi qua nó hoặc thuộc phạm vi enforcement của nó**.
+A **firewall** enforces policy at network or workload boundaries using zones, addresses, ports, protocols, session state, and sometimes app/user identity. A device protects only flows **that pass through it or fall within its enforcement scope**.
 
-**Đường bypass (bypass path)** là đường đi kết nối nằm ngoài một điểm kiểm soát mà kiến trúc dự kiến phải áp dụng. Nó có thể xuất hiện do route, giao thức, interface, cấu hình proxy, môi trường cloud, overlay, kênh khẩn cấp hoặc thiết kế phân tán.
+A **bypass path** is a connectivity route sitting outside a control point that the architecture intended to enforce. It can arise from routing, protocols, interfaces, proxy settings, cloud setups, overlays, emergency channels, or distributed designs.
 
-Cần phân biệt ba khái niệm:
+Distinguish these concepts clearly:
 
-| Khái niệm | Diễn giải | Cách đánh giá |
+| Concept | Interpretation | Evaluation |
 | --- | --- | --- |
-| **Bypass ngoài ý muốn** | Lưu lượng thuộc diện bắt buộc kiểm soát nhưng đi theo đường không được bảo vệ | Lỗ hổng coverage hoặc policy enforcement |
-| **Ngoại lệ được phê duyệt** | Một luồng đặc biệt được phép dùng đường khác, có owner và biện pháp bù trừ | Đánh giá theo phạm vi, thời hạn, rủi ro và telemetry |
-| **Đường không thuộc phạm vi** | Lưu lượng vốn không cần đi qua control này theo kiến trúc | Không tự coi là lỗ hổng; ghi rõ boundaries |
-| **Điểm mù quan sát** | Có thể có luồng nhưng log/sensor không đủ xác nhận đường đi | Khoảng trống bằng chứng, cần kiểm tra thêm |
+| **Unintended bypass** | Traffic required to undergo control traverses an unprotected path | Coverage or policy enforcement gap |
+| **Approved exception** | Special flow authorized to use an alternate path with owner and compensating controls | Assess by scope, expiry, risk, and telemetry |
+| **Out-of-scope path** | Traffic not intended to pass this control by design | Not automatically a flaw; document boundaries clearly |
+| **Observation blind spot** | Flow may exist, yet logs/sensors cannot confirm its path | Evidence gap; requires further investigation |
 
-Một luồng đi ngoài proxy không tự động là tấn công. Ví dụ dịch vụ nội bộ có thể cố ý không sử dụng forward proxy; DNS resolver có thể trao đổi với authoritative DNS theo đường quản trị được phép; workload đặc biệt có egress gateway riêng. Điều quan trọng là **đường đi thực tế phù hợp thiết kế đã được chấp thuận, rủi ro được kiểm soát và có bằng chứng xác minh**.
+A flow skipping a proxy is not automatically an attack. Internal services may intentionally avoid forward proxies; DNS resolvers communicate with authoritative DNS over authorized management paths; specialized workloads may have dedicated egress gateways. What matters is that **the actual path aligns with approved design, risk is controlled, and verification evidence exists**.
 
-### 2.1. Bốn câu hỏi quyết định
+### 2.1. Four Decisive Questions
 
-Với một kết nối cụ thể, phải trả lời:
+For any given connection, answer:
 
-- **Ai phát sinh?** User, máy chủ, container, workload, account, VPN client, thiết bị IoT; định danh của nó được ghi nhận thế nào?
-- **Đi đâu?** IP, FQDN, protocol, port, địa chỉ sau NAT, đích trong hoặc ngoài tổ chức.
-- **Đi bằng đường nào?** Interface, route, VPN, proxy, transit gateway, firewall, NAT, service mesh, cloud endpoint.
-- **Ai thực thi và ai nhìn thấy?** Policy owner, enforcement point, kết quả allow/deny, log nhận tại SOC, khả năng truy vết.
+- **Who initiated it?** User, server, container, workload, account, VPN client, IoT device; how is its identity recorded?
+- **Where is it going?** IP, FQDN, protocol, port, post-NAT address, internal or external target.
+- **Which path did it take?** Interface, route, VPN, proxy, transit gateway, firewall, NAT, service mesh, cloud endpoint.
+- **Who enforces and who observes?** Policy owner, enforcement point, allow/deny outcome, SOC log delivery, traceability.
 
-Nếu không chỉ ra được đường đi hoặc bằng chứng enforcement, không nên kết luận control đã bao phủ chỉ vì nó tồn tại trong inventory.
+Without identifying the path and enforcement evidence, do not conclude a control provides coverage merely because it exists in inventory.
 
-## 3. Vì sao sai lầm này nguy hiểm?
+## 3. Why Is This Mistake Dangerous?
 
-Giả sử doanh nghiệp quy định mọi kết nối web của máy trạm đi qua secure web gateway có xác thực, lọc tên miền và giám sát. Quản trị viên thử trình duyệt trên một máy mẫu và thấy log proxy xuất hiện, rồi kết luận toàn bộ máy trạm đã được bảo vệ.
+Suppose an enterprise mandates that all workstation web traffic pass through an authenticated, domain-filtering, monitored secure web gateway. An administrator tests a browser on a sample host, sees proxy logs appear, and concludes all workstations are protected.
 
-Kết luận có thể sai vì:
+That conclusion can be wrong because:
 
-- Một máy có nhiều kết nối mạng, trong đó một interface đi Internet trực tiếp.
-- Một ứng dụng không dùng proxy của trình duyệt hoặc của hệ điều hành.
-- Một route cụ thể tới đích được ưu tiên hơn route tới gateway kiểm tra.
-- VPN split tunnel cho một số đích đi ngoài đường doanh nghiệp.
-- Chính sách IPv6 không tương xứng với IPv4.
-- Một kết nối dùng UDP hoặc giao thức khác không thuộc cơ chế proxy dành cho HTTP.
-- Một cloud workload có public egress ngoài gateway tập trung.
-- Proxy bị lỗi và client có cơ chế fallback ra kết nối trực tiếp.
-- Một ngoại lệ cũ hoặc network ACL còn cho phép đường ngoài thiết kế.
+- A host has multiple network interfaces, one reaching the Internet directly.
+- An application ignores browser or OS proxy settings.
+- A more specific route to the destination overrides the route to the inspection gateway.
+- VPN split tunneling sends certain destinations outside the corporate path.
+- IPv6 policies do not match IPv4 policies.
+- Connections use UDP or another protocol outside the HTTP proxy's scope.
+- A cloud workload has public egress outside the centralized gateway.
+- The proxy fails and clients fall back to direct connections.
+- A legacy exception or network ACL still permits an off-design path.
 
-Hệ quả không chỉ là mất khả năng chặn nội dung. Đường bypass còn có thể làm giảm hiệu quả **DNS security, IDS/IPS, data loss prevention, ghi log truy cập, phân tích lưu lượng và điều tra sự cố**. SOC không có log tại gateway không thể kết luận không có kết nối; có thể luồng đã đi nơi khác.
+The impact goes beyond losing content filtering. Bypass paths also degrade **DNS security, IDS/IPS, data loss prevention, access logging, traffic analytics, and incident investigation**. Absence of gateway logs does not let the SOC conclude no connection occurred; traffic may have gone elsewhere.
 
 ~~~mermaid
 flowchart LR
-    C["Client / workload"] --> P["Forward proxy\nlọc + log"]
+    C["Client / workload"] --> P["Forward proxy<br/>filter + log"]
     P --> F["Egress firewall"]
-    F --> I["Dịch vụ bên ngoài"]
-    C -. "Nhánh ngoài dự kiến" .-> R["Gateway/route khác"]
-    R -. "Không đi qua proxy dự kiến" .-> I
+    F --> I["External service"]
+    C -. "Unexpected branch" .-> R["Alternate gateway/route"]
+    R -. "Skips intended proxy" .-> I
     P --> L["Telemetry / SOC"]
     F --> L
-    R -. "Có thể thiếu telemetry" .-> L
+    R -. "May lack telemetry" .-> L
 ~~~
 
-Sơ đồ thể hiện **rủi ro kiến trúc**, không khẳng định mọi mạng đều có nhánh bypass. Muốn xác định có tồn tại hay không cần dựa vào sơ đồ kết nối, effective routes, policy áp dụng và thử nghiệm được phép.
+The diagram illustrates **architectural risk**, not a claim that every network contains a bypass branch. Confirming whether one exists requires checking connectivity maps, effective routes, active policies, and authorized testing.
 
-## 4. Một proxy hoặc firewall kiểm soát những gì?
+## 4. What Does a Proxy or Firewall Actually Control?
 
-### 4.1. Explicit forward proxy
+### 4.1. Explicit Forward Proxy
 
-Client hoặc ứng dụng biết địa chỉ proxy và chủ động gửi request đến nó. Cấu hình có thể đến từ chính ứng dụng, hệ điều hành, quản lý thiết bị, PAC hoặc cấu hình dịch vụ.
+The client or application knows the proxy address and actively sends requests to it. Settings may come from the app, OS, MDM, PAC files, or service configs.
 
-**Sai lầm thường gặp:** cho rằng đặt một biến cấu hình proxy trên máy đã buộc tất cả ứng dụng và giao thức dùng proxy. Trên thực tế, hỗ trợ proxy và mức tuân thủ khác nhau giữa ứng dụng, thư viện HTTP, service agent và runtime. Một số kết nối không thuộc giao thức mà proxy hỗ trợ.
+**Common fallacy:** assuming setting one proxy environment variable on a host forces every app and protocol through the proxy. In reality, proxy support and compliance vary across apps, HTTP libraries, service daemons, and runtimes. Some traffic uses protocols unsupported by the proxy.
 
-Để bảo đảm lưu lượng **bắt buộc** đi qua proxy, cần kiểm soát mạng bên dưới, ví dụ chỉ cho phép kết nối egress thuộc diện áp proxy đến các địa chỉ/port proxy đã phê duyệt. Chi tiết thực thi tùy mô hình bảo vệ, không thể dựa riêng vào cài đặt phía client.
+To make traffic **mandatory** through the proxy, enforce network-layer controls below—such as permitting outbound connections in proxy-mandated tiers only to approved proxy addresses/ports. Enforcement mechanics vary by defense model and cannot rely solely on client-side settings.
 
-### 4.2. Transparent hoặc inline inspection
+### 4.2. Transparent or Inline Inspection
 
-Trong kiến trúc inline, client không nhất thiết biết proxy/firewall nhưng tuyến mạng dẫn lưu lượng qua enforcement point. Kiểu này phụ thuộc mạnh vào **routing, chính sách chuyển tiếp, thiết bị HA, NAT và đường hồi đáp**.
+In inline architectures, clients need not know the proxy/firewall, as network routing steers traffic through the enforcement point. This model depends heavily on **routing, forwarding policies, HA devices, NAT, and return paths**.
 
-**Sai lầm thường gặp:** kiểm tra một route mẫu trong giờ bình thường rồi bỏ qua tuyến backup, peering, cloud attachment hoặc policy-based routing. Khi route thay đổi, lưu lượng có thể không còn đi qua điểm kiểm tra.
+**Common fallacy:** testing one sample route during normal hours while ignoring backup paths, peering, cloud attachments, or policy-based routing. When routes shift, traffic may stop crossing the inspection point.
 
-### 4.3. Firewall và segmentation
+### 4.3. Firewalls and Segmentation
 
-Một firewall stateful có thể áp rule ở biên Internet, giữa zone hoặc bên trong VPC. Tuy nhiên **firewall biên không tự bảo vệ toàn bộ east–west traffic** khi các hệ thống cùng subnet, cùng security domain hoặc giao tiếp qua đường peering không được inspection.
+A stateful firewall enforces rules at the Internet edge, between zones, or inside a VPC. However, **perimeter firewalls do not automatically protect east–west traffic** when systems share a subnet, share a security domain, or communicate over uninspected peering.
 
-Firewall rule “deny mọi kết nối trực tiếp” chỉ có hiệu lực ở những vị trí nó thực sự bao phủ. Một đường ngoài enforcement là lỗ hổng kiến trúc ngay cả khi rule được viết chính xác.
+A firewall rule saying "deny all direct connections" takes effect only where traffic traverses it. A path outside enforcement is an architectural gap even when rules are written accurately.
 
-### 4.4. Proxy, firewall và zero trust không thay thế hoàn toàn nhau
+### 4.4. Proxies, Firewalls, and Zero Trust Do Not Fully Replace Each Other
 
-Proxy cung cấp khả năng điều khiển truy cập ở mức ứng dụng cho một số loại lưu lượng. Firewall kiểm soát đường kết nối theo các thuộc tính mạng hoặc ứng dụng tùy sản phẩm. ZTNA gắn truy cập tài nguyên với danh tính, thiết bị và policy. DNS security kiểm soát hoặc quan sát quá trình phân giải tên. IDS/NDR phát hiện bất thường.
+Proxies offer application-level control for supported traffic types. Firewalls control connection paths by network or app attributes depending on the product. ZTNA binds resource access to user identity, device, and policy. DNS security controls or observes name resolution. IDS/NDR detects anomalies.
 
-Mỗi lớp có mục tiêu và giới hạn riêng. Thiết kế phòng thủ nên phối hợp nhiều lớp, đồng thời ghi rõ **luồng nào buộc phải đi qua lớp nào**.
+Each layer has distinct strengths and limits. Defensive architectures should combine layers while clearly recording **which flows must traverse which layers**.
 
-## 5. Phân loại những đường bypass cần kiểm tra
+## 5. Classifying Bypass Paths to Inspect
 
-### 5.1. Đường mạng và routing thay thế
+### 5.1. Alternate Network Paths and Routing
 
-Một máy hoặc subnet có thể có nhiều default gateway, nhiều route, nhiều VRF, nhiều network interface, đường site-to-site, peering hoặc kết nối cloud trực tiếp. Route tới một prefix cụ thể có thể được ưu tiên hơn default route.
+A host or subnet may have multiple default gateways, routes, VRFs, NICs, site-to-site tunnels, peering links, or direct cloud gateways. A more specific prefix route takes precedence over the default route.
 
-**Dấu hiệu:** traffic thấy ở NAT gateway khác với dự kiến; số phiên trên proxy không tăng dù ứng dụng tạo kết nối; flow log chỉ ra next hop khác; SOC thiếu log từ vùng vừa được thêm.
+**Indicators:** traffic appears at an unexpected NAT gateway; proxy session counts stay flat while an app connects; flow logs show a different next hop; SOC misses logs from a newly added zone.
 
-**Nguyên tắc kiểm tra:** lập bản đồ effective routes từ **nguồn thật**, gồm đường hồi đáp, NAT và route propagation. Bảng cấu hình trên một thiết bị riêng lẻ chưa đủ để khẳng định datapath.
+**Verification principle:** map effective routes from the **actual source**, including return paths, NAT, and route propagation. A config dump on one device alone cannot prove the datapath.
 
-### 5.2. Cấu hình proxy khác nhau giữa ứng dụng
+### 5.2. Divergent Proxy Configurations Across Applications
 
-Trình duyệt có thể dùng proxy do chính sách doanh nghiệp cung cấp, trong khi runtime, service daemon, tác vụ nền hoặc thư viện kết nối sử dụng cấu hình khác.
+Browsers may honor corporate proxy policies while runtimes, service daemons, background tasks, or HTTP client libraries behave differently.
 
-Những yếu tố cần được quản lý:
+Factors to govern:
 
-- Cơ chế proxy của từng nhóm ứng dụng và thiết bị.
-- Danh sách no-proxy/bypass được chấp thuận cho đích nội bộ hoặc một số luồng đặc biệt.
-- PAC/WPAD, thứ tự lựa chọn proxy và hành vi khi proxy không sẵn sàng.
-- Proxy authentication và quản lý phiên.
-- Ứng dụng dùng HTTP CONNECT, SOCKS hoặc giao thức không được proxy hỗ trợ.
-- Lưu lượng từ các service account, agent cập nhật hoặc container nằm ngoài chính sách dành cho trình duyệt.
+- Proxy mechanisms for each app and device group.
+- Approved `no-proxy`/bypass lists for internal targets or special flows.
+- PAC/WPAD, proxy selection order, and failover behavior when the proxy is unreachable.
+- Proxy authentication and session handling.
+- Apps using HTTP CONNECT, SOCKS, or non-proxy protocols.
+- Traffic from service accounts, updaters, or containers outside browser policies.
 
-Sự hiện diện của file PAC hoặc cấu hình proxy không tự chứng minh ứng dụng đã sử dụng nó; cần kiểm chứng từ phía client **và** từ log/counters của enforcement.
+Having a PAC file or proxy setting does not prove applications use it; verify from both the client **and** enforcement logs/counters.
 
-### 5.3. Khác biệt IPv4 và IPv6
+### 5.3. IPv4 vs. IPv6 Discrepancies
 
-Mạng có thể áp chính sách egress chặt với IPv4 nhưng bỏ sót IPv6 khi client có dual stack. Một hostname có thể phân giải cả A và AAAA; đường được chọn phụ thuộc hệ điều hành, ứng dụng và tính sẵn sàng của mạng.
+Networks often enforce tight IPv4 egress while overlooking IPv6 on dual-stack clients. Hostnames may resolve both A and AAAA; path selection depends on OS, application, and network reachability.
 
-Không nên kiểm tra chỉ IPv4 rồi kết luận mọi kết nối được bảo vệ. Phải kiểm tra routing và policy tương ứng cho cả IPv4 và IPv6; nếu tổ chức chưa hỗ trợ IPv6, cần quyết định chính thức cách xử lý và xác minh kết quả, thay vì bỏ mặc một đường hoạt động không được giám sát.
+Never test only IPv4 and conclude all traffic is controlled. Verify routing and policies for both IPv4 and IPv6; if IPv6 is not yet supported, formally decide how to govern it and verify results rather than leaving an unmonitored active path.
 
-### 5.4. Giao thức và cổng nằm ngoài phạm vi proxy
+### 5.4. Protocols and Ports Outside Proxy Scope
 
-Một HTTP forward proxy không nhất thiết quan sát tất cả lưu lượng UDP hoặc giao thức không phải HTTP. QUIC/HTTP/3 thường sử dụng UDP 443; DNS có thể dùng UDP/TCP 53 hoặc các cơ chế phân giải được mã hóa. Một kiểm soát chỉ theo dõi TCP 80/443 có thể không thấy tất cả kiểu kết nối ứng dụng hiện đại.
+An HTTP forward proxy does not inherently inspect all UDP or non-HTTP protocols. QUIC/HTTP/3 commonly uses UDP 443; DNS uses UDP/TCP 53 or encrypted resolution mechanisms. Controls watching only TCP 80/443 can miss modern app connections.
 
-**Không đồng nhất:** một dịch vụ dùng cổng 443 chưa chắc là HTTPS truyền thống; một flow có TLS chưa chắc là web browsing; một tên miền đã được truy vấn chưa chứng minh nội dung dữ liệu sau đó đi qua proxy.
+**Do not conflate:** a service on port 443 is not always traditional HTTPS; a TLS flow is not always web browsing; a DNS query does not prove subsequent payload traffic traversed the proxy.
 
-Chính sách cần định nghĩa rõ các giao thức được phép và phương thức giám sát tương ứng, không dùng suy luận “cổng 443 đồng nghĩa qua web gateway”.
+Policies must specify permitted protocols and corresponding inspection methods instead of assuming "port 443 means through the web gateway."
 
-### 5.5. VPN và truy cập từ xa
+### 5.5. VPN and Remote Access
 
-Với full tunnel, thiết kế kỳ vọng luồng nhất định được đưa về hệ thống doanh nghiệp; với split tunnel, một phần lưu lượng có chủ đích đi ngoài tunnel. Cả hai mô hình đều có thể hợp lệ khi được đánh giá rủi ro và giám sát phù hợp.
+Full-tunnel VPN designs expect specified flows to route through corporate systems; split-tunnel designs intentionally send part of traffic outside the tunnel. Both can be valid when risk-assessed and appropriately monitored.
 
-Điểm cần xác minh:
+Points to verify:
 
-- Danh sách prefix được tunnel hóa và route thực tế trên endpoint.
-- Chính sách DNS của VPN và các domain phân giải qua resolver nào.
-- Ứng dụng SaaS được cho phép đi Internet trực tiếp có cần lớp bảo vệ endpoint/cloud riêng không.
-- Hành vi khi VPN ngắt, client roaming hoặc đổi interface.
-- Kết nối của người dùng ngoài văn phòng có chịu policy tương đương khi không dùng VPN không.
+- Tunneled prefix lists and actual endpoint route tables.
+- VPN DNS policy and which resolver handles which domains.
+- Whether SaaS apps allowed direct Internet access need separate endpoint/cloud controls.
+- Behavior when VPN drops, client roams, or interfaces switch.
+- Whether off-network users receive equivalent policy enforcement when disconnected from VPN.
 
-Một trạng thái “VPN connected” chỉ chứng minh phiên VPN được thiết lập; không chứng minh **mọi lưu lượng thuộc diện bắt buộc** đang đi trong tunnel.
+A "VPN connected" status proves only tunnel establishment—not that **all mandated traffic** actually uses the tunnel.
 
-### 5.6. Cloud, container và service mesh
+### 5.6. Cloud, Containers, and Service Meshes
 
-Trong cloud, một workload có thể dùng NAT gateway, internet gateway, peering, transit hub, private endpoint hoặc đường kết nối liên vùng. Các đường này có thể áp lớp enforcement khác nhau.
+In the cloud, a workload may reach NAT gateways, Internet gateways, peering, transit hubs, private endpoints, or cross-region links—each potentially enforcing different controls.
 
-Trong Kubernetes, network policy phụ thuộc CNI và phạm vi pod/namespace; service mesh có thể chỉ áp chính sách với workload tham gia mesh. Lưu lượng từ node, host networking, daemon, job hoặc workload ngoài mesh cần được đánh giá riêng, không tự động coi là được bảo vệ bởi policy dành cho service mesh.
+In Kubernetes, network policies depend on the CNI and pod/namespace scope; service meshes may enforce policies only on enrolled workloads. Traffic from nodes, `hostNetwork`, daemons, jobs, or unenrolled workloads must be evaluated separately rather than assumed protected by mesh policies.
 
-### 5.7. Ngoại lệ, bảo trì và failover
+### 5.7. Exceptions, Maintenance, and Failover
 
-Một ngoại lệ khẩn cấp có thể cấp route hoặc rule tạm để khôi phục dịch vụ. Một đường dự phòng có thể chỉ được kích hoạt khi gateway chính lỗi. Nếu chỉ kiểm thử lúc hệ thống vận hành bình thường, nhóm an ninh có thể không nhìn thấy đường bypass tồn tại trong trạng thái suy giảm.
+An emergency exception may open a temporary route or rule to restore service. A backup path may activate only when the primary gateway fails. Testing solely during healthy steady state hides bypasses present in degraded states.
 
-Bảo vệ cần áp dụng ở cả **normal mode**, **failover mode** và **degraded mode** theo thiết kế đã duyệt. Nếu luồng nào được phép bỏ qua inspection để đảm bảo hoạt động khẩn cấp, phải có ràng buộc về danh tính, đích, thời hạn, giám sát và chấp thuận rủi ro.
+Protection must hold across **normal mode**, **failover mode**, and **degraded mode** per approved design. If any flow skips inspection during emergencies, bind it by identity, destination, expiration, monitoring, and risk acceptance.
 
-## 6. Lập mô hình đường đi bắt buộc và các đường đi khả dĩ
+## 6. Modeling Required Paths vs. Possible Paths
 
-Một cách thực tế là xây bảng **source → destination → required controls → actual path**. Đơn vị đánh giá nên là một nhóm luồng có policy và đường đi giống nhau; tránh chỉ liệt kê tên thiết bị.
+A practical method is building a **source → destination → required controls → actual path** table. Group assessments by flow sets sharing policies and routes rather than merely listing appliance names.
 
-Ví dụ với ứng dụng doanh nghiệp:
+Enterprise example:
 
-| Luồng | Đường bắt buộc theo thiết kế | Điểm cần xác minh |
+| Flow | Required Design Path | What to Verify |
 | --- | --- | --- |
-| Laptop công ty → Internet web | Secure web gateway + egress firewall | Proxy thực sự được sử dụng; firewall không cho Internet trực tiếp ngoài ngoại lệ |
-| Server ứng dụng → API đối tác | Egress firewall vùng + kiểm soát đích | Route vùng, NAT, allowlist đích, log policy |
-| Workload VPC-A → VPC-B | Segmentation control trên hub hoặc lớp tương đương | Peering/transit routes, security group, east–west logs |
-| Pod → Internet | Egress policy + gateway đã chuẩn hóa | Namespace, CNI, node egress, mesh enrollment |
-| User qua VPN → nội bộ | ZTNA/VPN policy + segmentation firewall | Identity, tunnel routes, DNS, quyền theo ứng dụng |
-| Guest Wi-Fi → Internet | Guest isolation + egress filter | Không có đường tới zone nội bộ; guest firewall/logging đúng |
-| Máy quản trị → thiết bị mạng | Bastion/ZTNA + ACL + audit | Không có đường quản trị trực tiếp ngoài break-glass |
+| Corporate laptop → Internet web | Secure web gateway + egress firewall | Proxy actually used; firewall blocks direct Internet except exceptions |
+| App server → partner API | Zone egress firewall + destination control | Zone routes, NAT, target allowlist, policy logs |
+| Workload VPC-A → VPC-B | Hub segmentation control or equivalent | Peering/transit routes, security groups, east–west logs |
+| Pod → Internet | Egress policy + standardized gateway | Namespace, CNI, node egress, mesh enrollment |
+| VPN user → internal | ZTNA/VPN policy + segmentation firewall | Identity, tunnel routes, DNS, per-app permissions |
+| Guest Wi-Fi → Internet | Guest isolation + egress filter | No path to internal zones; guest firewall/logging intact |
+| Admin host → network devices | Bastion/ZTNA + ACLs + audit | No direct admin path outside break-glass |
 
-Bảng này trả lời **control nào phải hiện diện**. Muốn chứng minh hiện trạng cần thêm bằng chứng về đường đi.
+This table answers **which controls must be present**. Proving current posture requires empirical path evidence.
 
-### 6.1. Sơ đồ luồng qua và ngoài proxy
+### 6.1. Flow Diagram Through and Around Proxy
 
 ~~~mermaid
 flowchart TD
-    A["Managed endpoint"] --> B{"Đường egress thực tế"}
-    B -->|"Luồng web thuộc diện quản lý"| P["Secure web gateway\nAuth / policy / logging"]
+    A["Managed endpoint"] --> B{"Actual egress path"}
+    B -->|"Managed web flow"| P["Secure web gateway\nAuth / policy / logging"]
     P --> F["Egress firewall"]
-    F --> E["Dịch vụ Internet"]
-    B -. "Nhánh phải được kiểm chứng" .-> D["Route/interface/transport khác"]
+    F --> E["Internet service"]
+    B -. "Branch that must be verified" .-> D["Other route/interface/transport"]
     D -.-> E
     P --> L["SOC / SIEM"]
     F --> L
-    D -. "Nếu không có sensor phù hợp,\nSOC thiếu bằng chứng" .-> L
+    D -. "Without suitable sensor,\nSOC lacks evidence" .-> L
 ~~~
 
-**Điểm học:** nếu test chỉ quan sát proxy, ta có thể chứng minh proxy xử lý được *những request đi qua nó*, nhưng không chứng minh các nhánh khác bị chặn.
+**Lesson:** tests observing only the proxy can prove the proxy handles *requests reaching it*, without proving alternate branches are blocked.
 
-### 6.2. Mô hình hóa coverage theo tập hợp
+### 6.2. Modeling Coverage with Set Theory
 
-Gọi **S** là tập những flow nằm trong phạm vi bắt buộc kiểm soát; **P** là tập flow đi qua proxy theo yêu cầu; **F** là tập flow chịu firewall policy tương ứng. Nếu chính sách yêu cầu cả hai lớp, coverage đúng phải dựa trên **S ∩ P ∩ F**, không dựa trên tổng log của riêng P hoặc F.
+Let **S** be the set of flows mandated for control; **P** be flows traversing the required proxy; **F** be flows governed by the corresponding firewall policy. When policy mandates both layers, true coverage is measured on **S ∩ P ∩ F**, not on total logs of P or F alone.
 
-Để đo tỷ lệ:
+To measure coverage rate:
 
 \[
-\text{Coverage} = \frac{\text{Số flow trong S có bằng chứng đi qua đủ control bắt buộc}}{\text{Tổng flow thuộc S đã được xác định}}
+\text{Coverage} = \frac{\text{Flows in S with evidence of traversing all required controls}}{\text{Total identified flows belonging to S}}
 \]
 
-Cần định nghĩa “flow” rõ ràng: kết nối, nguồn–đích–giao thức theo cửa sổ, workload hoặc kịch bản thử nghiệm. Chỉ số không đáng tin khi mẫu số chỉ gồm những flow đã xuất hiện trong proxy log, bởi chính cách chọn đó loại mất bypass.
+Define "flow" unambiguously: connection, source–dest–protocol per window, workload, or test scenario. The metric is skewed if the denominator counts only flows already seen in proxy logs, because that selection bias erases bypasses.
 
-## 7. Phân biệt kiểm tra cấu hình với kiểm tra hiệu lực
+## 7. Distinguishing Config Checks from Effectiveness Checks
 
-| Loại kiểm tra | Ví dụ | Điều có thể kết luận | Điều chưa thể kết luận |
+| Check Type | Example | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- | --- |
-| Kiểm tra cấu hình | Proxy host, PAC, firewall rule, route table | Tồn tại cấu hình mong muốn | Mọi ứng dụng và mọi đường đi tuân thủ |
-| Kiểm tra deployment | Phiên bản rule trên firewall/agent | Policy đã được áp lên instance cụ thể | Lưu lượng thực tế không có route vòng |
-| Kiểm tra telemetry | Proxy log có request, firewall có allow/deny | Một số request đi qua điểm ghi log | Request vắng log không hề xảy ra |
-| Kiểm tra đường đi | Effective route, NAT, flow logs, log tại sensor | Phần đường quan sát được của flow đã thử | Mọi đường khác cũng giống flow đã thử |
-| Kiểm tra negative case | Kết nối không được phép bị từ chối ở đúng enforcement point | Một nhánh bị chặn theo kỳ vọng | Những nhánh chưa thử cũng bị chặn |
-| Kiểm tra failover | Chuyển sang tuyến dự phòng trong lab | Hành vi lúc chuyển chế độ | Khả năng bảo vệ ở tất cả trạng thái chưa kiểm thử |
+| Config check | Proxy host, PAC, firewall rules, route tables | Desired config exists | Every app and every path complies |
+| Deployment check | Rule version on firewall/agent | Policy pushed to specific instance | Live traffic has no bypass route |
+| Telemetry check | Proxy logs have requests; firewall has allow/deny | Some requests hit logging points | Unlogged requests never happened |
+| Path check | Effective routes, NAT, flow logs, sensor logs | Observed portion of tested flow's path | All other paths match the tested flow |
+| Negative control check | Unauthorized connection rejected at expected PEP | That branch is blocked as expected | Untested branches are also blocked |
+| Failover check | Switching to backup path in lab | Behavior during mode transition | Protection holds in all untested states |
 
-**Kết luận kỹ thuật phải tương ứng bằng chứng.** Ví dụ “đã xác minh workstation A, ứng dụng X, IPv4 TCP 443 khi dùng proxy P” là nhận định có giới hạn rõ. Nó không đủ để tuyên bố workstation A không có đường bypass qua mọi giao thức hoặc interface.
+**Technical conclusions must match evidence scope.** For example, "verified workstation A, app X, IPv4 TCP 443 via proxy P" is an appropriately scoped statement. It cannot support claiming workstation A has no bypass path across all protocols or interfaces.
 
-## 8. Chuẩn bị một cuộc kiểm thử bypass hợp lệ
+## 8. Preparing an Authorized Bypass Test
 
-### 8.1. Xác định phạm vi
+### 8.1. Defining Scope
 
-Trước khi chạy, lập bảng:
+Before running tests, tabulate:
 
-- **Nhóm nguồn:** máy trạm, VPN client, máy chủ ứng dụng, workload cloud, pod, thiết bị Wi-Fi/IoT.
-- **Nhóm đích:** dịch vụ nội bộ, dịch vụ cloud, Internet và điểm canary.
-- **Protocol:** HTTP/HTTPS, TCP khác HTTP, UDP/QUIC, DNS và IPv4/IPv6 khi nằm trong phạm vi.
-- **Điều kiện:** văn phòng, remote VPN, on-site Wi-Fi, nhiều vùng cloud, bình thường và failover được phép.
-- **Expected path:** thiết bị hoặc dịch vụ kiểm soát bắt buộc ở từng loại flow.
-- **Owner:** người phụ trách nguồn, network platform, proxy, firewall, SOC và người duyệt test.
-- **Giới hạn:** thời gian, tải tối đa, dữ liệu kiểm thử, điều kiện dừng, cách khôi phục và thời gian giữ bằng chứng.
+- **Source groups:** workstations, VPN clients, app servers, cloud workloads, pods, Wi-Fi/IoT devices.
+- **Destination groups:** internal services, cloud services, Internet, and canary targets.
+- **Protocols:** HTTP/HTTPS, non-HTTP TCP, UDP/QUIC, DNS, and IPv4/IPv6 if in scope.
+- **Conditions:** office, remote VPN, on-site Wi-Fi, multiple cloud zones, normal and approved failover states.
+- **Expected path:** mandatory enforcement appliance/service per flow type.
+- **Owners:** source owners, network platform, proxy, firewall, SOC, and test approver.
+- **Guardrails:** timeframe, max load, synthetic test data, stop conditions, recovery steps, and evidence retention.
 
-Đặt **ground truth** độc lập: khi nào và từ đâu một kết nối được thử, tới đích nào, kết quả phía client và phía server canary, giá trị flow ID, người chạy, phiên bản policy.
+Establish independent **ground truth**: when and from where a connection was initiated, target destination, client and canary server results, flow IDs, operator, and policy revision.
 
-### 8.2. Kiểm thử an toàn trước
+### 8.2. Safe Checks First
 
-Nên ưu tiên:
+Prioritize:
 
-1. **Tài liệu kiến trúc và inventory:** đọc sơ đồ, cấu hình routing/peering, proxy deployment, các chính sách áp dụng.
-2. **Truy vấn read-only:** effective routes, cấu hình proxy ứng dụng, quyết định policy và log.
-3. **Phép thử đối chứng có giới hạn:** dùng endpoint canary do tổ chức quản lý, không chứa dữ liệu nhạy cảm.
-4. **Thử chính sách cấm:** từ vùng lab đã được ủy quyền, kiểm tra một flow được thiết kế phải bị chặn; xác minh điểm chặn.
-5. **Thử failover có kiểm soát:** chỉ khi có approval và điều kiện rollback rõ; tránh gây gián đoạn production.
+1. **Architecture docs and inventory:** inspect diagrams, routing/peering configs, proxy deployment, active policies.
+2. **Read-only queries:** effective routes, app proxy settings, policy verdicts, and logs.
+3. **Bounded control probes:** use organization-managed canary endpoints holding no sensitive data.
+4. **Prohibited-policy checks:** from an authorized lab zone, test a flow designed to be blocked; verify the block point.
+5. **Controlled failover tests:** only with approval and clear rollback; avoid disrupting production.
 
-Không cần thực hiện thử nghiệm gây tải lớn hoặc kỹ thuật né tránh sâu để chứng minh các lỗi cấu hình phổ biến. Với thiết bị production nhạy cảm, log, route simulation của nhà cung cấp và policy analysis có thể cung cấp phần lớn bằng chứng trước khi chạy bất kỳ lưu lượng mới nào.
+You do not need high-load tests or deep evasion tricks to uncover common misconfigurations. On sensitive production gear, logs, provider route simulators, and policy analysis yield most evidence before sending any synthetic packets.
 
-### 8.3. Positive control và negative control
+### 8.3. Positive and Negative Controls
 
-- **Positive control:** flow hợp lệ đi qua proxy/firewall và được cho phép. Mục tiêu: chứng minh đường hợp lệ hoạt động và được ghi log.
-- **Negative control:** flow không được phép, phải bị từ chối bởi lớp thực thi đã xác định. Mục tiêu: chứng minh không có nhánh thay thế giúp nó ra đích trong phạm vi thử.
-- **Control thất bại:** nếu canary đích không sẵn sàng hoặc DNS sai, phép thử không hợp lệ. Không coi timeout đó là firewall chặn thành công.
+- **Positive control:** valid flow traversing proxy/firewall and permitted. Goal: confirm intended path works and logs.
+- **Negative control:** prohibited flow that must be rejected by the identified enforcement layer. Goal: prove no alternate branch lets it reach the target within test scope.
+- **Failed control:** if the canary target is down or DNS is broken, the test is invalid. Never treat such timeouts as successful firewall blocks.
 
-Phải ghi rõ điều kiện quan sát và điểm xác nhận kết nối: **client thấy timeout không đủ**, nên cần log deny hoặc bằng chứng tại enforcement point và trạng thái sức khỏe của canary.
+Document observation conditions and confirmation points: **client timeout alone is insufficient**; require deny logs or enforcement-point evidence alongside confirmed canary health.
 
-## 9. Ma trận kiểm thử theo đường đi
+## 9. Path-Based Testing Matrix
 
-Bảng ví dụ cho môi trường kiểm thử giả định. “Kỳ vọng” phải phù hợp baseline của tổ chức; không phải mọi doanh nghiệp đều dùng chính sách giống nhau.
+Illustrative table for a hypothetical test environment. "Expected" must align with organizational baseline; not every enterprise enforces identical policies.
 
-| ID | Nguồn / điều kiện | Luồng thử trong lab | Kết quả mong đợi | Bằng chứng |
+| ID | Source / Condition | Lab Test Flow | Expected Result | Evidence |
 | --- | --- | --- | --- | --- |
-| BP-01 | Laptop được quản lý, LAN | HTTP(S) đến canary web qua cấu hình chuẩn | Đi qua proxy, được kiểm tra và ghi log | Proxy request ID + egress FW log |
-| BP-02 | Cùng laptop, direct transport được mô phỏng | Kết nối thử không sử dụng proxy ứng dụng | Bị network egress policy từ chối nếu luồng thuộc diện bắt buộc | Egress deny event; canary không nhận |
-| BP-03 | Laptop dual-stack | Kết nối thử qua IPv4 và IPv6 nếu được hỗ trợ | Cùng mức kiểm soát theo baseline | Route v4/v6, proxy/firewall logs |
-| BP-04 | Laptop trong VPN | Luồng tới mạng nội bộ và Internet theo phân loại | Mỗi nhóm đi đúng tunnel/direct route đã duyệt | VPN routes, flow log, ZTNA decision |
-| BP-05 | Máy chủ tại VPC thử nghiệm | Đích Internet được phép và không được phép | Qua egress gateway vùng, không dùng public route ngoài kiểm soát | VPC flow logs + gateway log |
-| BP-06 | Pod thường và pod thuộc diện thử riêng | Egress tới canary | Áp đúng CNI/egress/mesh policy từng trường hợp | Namespace, NetworkPolicy, CNI logs |
-| BP-07 | Client có ứng dụng khác trình duyệt | Luồng HTTP/TCP theo yêu cầu ứng dụng | Có cùng enforcement bắt buộc hoặc ngoại lệ hợp lệ | Process identity, network/endpoint telemetry |
-| BP-08 | Mạng lab kích hoạt failover | Luồng thử lúc gateway/proxy chuyển chế độ | Không mất chính sách bắt buộc ngoài trường hợp đã duyệt | HA event, route, logs, canary |
-| BP-09 | Guest Wi-Fi | Kết nối tới zone nội bộ không được phép | Bị chặn tại guest isolation hoặc firewall | AP/NAC/ACL log, canary health |
-| BP-10 | Workload dùng private endpoint | Kết nối tới dịch vụ cloud qua endpoint | Đi đúng đường private đã thiết kế, policy/log đủ | Route/endpoint config, flow logs |
+| BP-01 | Managed laptop, LAN | HTTP(S) to canary web via standard config | Traverses proxy, inspected and logged | Proxy request ID + egress FW log |
+| BP-02 | Same laptop, simulated direct transport | Connection attempt skipping app proxy | Denied by network egress policy if mandated | Egress deny event; canary sees nothing |
+| BP-03 | Dual-stack laptop | Probe over both IPv4 and IPv6 if supported | Equivalent baseline control | v4/v6 routes, proxy/firewall logs |
+| BP-04 | Laptop on VPN | Flows to internal and Internet per classification | Each group takes approved tunnel/direct route | VPN routes, flow logs, ZTNA decisions |
+| BP-05 | Server in test VPC | Approved and unapproved Internet targets | Traverses zone egress gateway; no unapproved public route | VPC flow logs + gateway logs |
+| BP-06 | Regular vs. exempted pod | Egress to canary | Enforces exact CNI/egress/mesh policy per role | Namespace, NetworkPolicy, CNI logs |
+| BP-07 | Client running non-browser app | App-specific HTTP/TCP flow | Equivalent mandatory enforcement or valid exception | Process identity, network/endpoint telemetry |
+| BP-08 | Lab network triggers failover | Probe during gateway/proxy failover | No loss of mandatory controls outside approved rules | HA event, routes, logs, canary |
+| BP-09 | Guest Wi-Fi | Connect to unauthorized internal zone | Blocked at guest isolation or firewall | AP/NAC/ACL logs, canary health |
+| BP-10 | Workload using private endpoint | Connect to cloud service via endpoint | Follows designed private path with full policy/logs | Route/endpoint config, flow logs |
 
-Một test có thể chứng minh một nhánh bị chặn, nhưng **không chứng minh mọi nhánh khả dĩ bị chặn**. Nên kết hợp kiểm thử đại diện với đánh giá toàn bộ route/policy và kiểm soát drift liên tục.
+One test proves one branch is blocked, **not that every conceivable branch is blocked**. Pair representative tests with comprehensive route/policy audits and continuous drift monitoring.
 
-## 10. Thu thập bằng chứng từ client, gateway và đích
+## 10. Collecting Evidence from Client, Gateway, and Destination
 
-### 10.1. Một ví dụ log đối chứng
+### 10.1. Example Control Reconciliation
 
-Một lần chạy giả định gồm các mốc:
+A hypothetical run spans these milestones:
 
-| Mốc | Nguồn chứng cứ | Quan sát |
+| Milestone | Evidence Source | Observation |
 | --- | --- | --- |
-| T0 | Bộ kiểm thử lab | Khởi tạo flow BP-02 đến canary |
-| T1 | Endpoint telemetry | Process/test ID và destination IP |
-| T2 | Router / effective path | Chọn next-hop trên đường egress được quản lý |
-| T3 | Firewall | Rule block direct access, action deny, policy ID |
-| T4 | Canary | Không có session/request tương ứng |
-| T5 | SIEM | Đã ingest sự kiện deny với source identity |
+| T0 | Lab test harness | Initiates flow BP-02 toward canary |
+| T1 | Endpoint telemetry | Process/test ID and destination IP |
+| T2 | Router / effective path | Selects next-hop along managed egress path |
+| T3 | Firewall | Block-direct-access rule matches, action deny, policy ID |
+| T4 | Canary | Zero matching sessions/requests |
+| T5 | SIEM | Ingested deny event with source identity |
 
-Đây là kết quả tốt nếu yêu cầu là **chặn direct flow**. Ngược lại, nếu canary nhận request nhưng proxy không có log, cần tiếp tục kiểm tra xem luồng có bị đưa qua một loại kiểm soát tương đương hay thực sự bypass. Không đủ chứng cứ để kết luận chỉ dựa trên sự vắng mặt một event.
+This is a clean pass if the goal is **blocking direct flows**. Conversely, if the canary receives the request while the proxy logs nothing, investigate whether traffic traversed an equivalent approved control or truly bypassed enforcement. Absence of a single log event is insufficient to conclude.
 
-### 10.2. Tương quan log có NAT và proxy
+### 10.2. Correlating Logs Across NAT and Proxies
 
-Một flow từ client có thể bị NAT qua nhiều lớp. Proxy còn có thể thiết lập **kết nối upstream riêng**, khiến source IP ở phía đích là IP của proxy chứ không phải IP client. Do đó cần liên kết theo:
+Client flows may undergo multi-layer NAT. Proxies also open **separate upstream connections**, meaning the target sees the proxy's IP rather than the client's IP. Link records via:
 
-- Timestamp UTC có độ lệch đồng hồ được biết hoặc đo.
-- Source identity, original source IP/port và NAT translated IP/port khi có.
-- Destination IP/port, FQDN, request ID, proxy session ID.
-- Firewall action, rule ID, zone, interface và device ID.
-- VPC/flow log hoặc NDR event ID, định danh workload/node/namespace.
-- TLS SNI hoặc HTTP Host khi có thể sử dụng hợp pháp và phù hợp; không dựa độc nhất vào trường này vì ECH và các biến thể mã hóa có thể làm giảm thông tin quan sát.
+- UTC timestamps with known or measured clock skew.
+- Source identity, pre-NAT source IP/port, and post-NAT translated IP/port where available.
+- Destination IP/port, FQDN, request ID, and proxy session ID.
+- Firewall action, rule ID, zone, interface, and device ID.
+- VPC/flow log or NDR event ID, workload/node/namespace identifiers.
+- TLS SNI or HTTP Host where lawfully available and appropriate; never rely exclusively on them because ECH and encrypted variants reduce visibility.
 
-Với IPv6, không nên tìm NAT IPv4 tương ứng một cách máy móc. Với proxy chain, phải ghép nhiều segment khác nhau của cùng request, không coi một TCP flow đơn lẻ là toàn bộ giao dịch.
+For IPv6, do not mechanically look for IPv4 NAT translations. Across proxy chains, stitch together distinct segments of the same transaction rather than treating one TCP flow as the whole exchange.
 
-### 10.3. Sai lầm “không thấy trong log = không có traffic”
+### 10.3. The Fallacy of "Not in Logs = No Traffic"
 
-Không thấy trong proxy log có thể do:
+Absence from proxy logs can stem from:
 
-- Luồng không dùng proxy.
-- Proxy không hỗ trợ giao thức đó.
-- Log bị sampling, drop, parser lỗi hoặc chậm ingest.
-- Chính sách logging không áp cho nhóm kết nối đang thử.
-- Clock skew khiến tra sai khoảng thời gian.
-- Request đi qua proxy khác hoặc gateway tại vùng khác.
-- Request chưa thực sự được gửi vì DNS/ứng dụng lỗi từ trước.
+- Flow skipped the proxy.
+- Proxy does not support that protocol.
+- Logs were sampled, dropped, misparsed, or delayed in ingest.
+- Logging policy excludes the tested connection class.
+- Clock skew shifted the search window.
+- Request traversed a different proxy or regional gateway.
+- Request never left due to prior DNS/app failure.
 
-Phải đối chiếu ít nhất một nguồn độc lập trước khi kết luận. Nếu chưa biết đường đi, trạng thái hợp lý là **INSUFFICIENT_EVIDENCE**, không phải PASS.
+Cross-check at least one independent source before concluding. When path remains unconfirmed, mark **INSUFFICIENT_EVIDENCE**, never PASS.
 
-## 11. Kiểm tra chỉ đọc trong phòng lab
+## 11. Read-Only Checks in the Lab
 
-Những ví dụ dưới đây minh họa cách kiểm tra *đường định tuyến và trạng thái kết nối* trên thiết bị **được ủy quyền**. Kết quả phụ thuộc hệ điều hành, cấu hình quản trị và môi trường ứng dụng; không được dùng để thử đi vòng hệ thống đang bảo vệ mạng thật khi chưa có phê duyệt.
+Examples below show how to check *routing paths and connection state* on **authorized** devices. Output varies by OS, admin config, and app environment; never use these to try bypassing live production controls without approval.
 
 ### 11.1. Linux
 
 ~~~bash
-# Các interface và địa chỉ trên máy lab
+# Interfaces and addresses on lab host
 ip -br address
 
-# Bảng định tuyến IPv4/IPv6
+# IPv4/IPv6 routing tables
 ip -4 route show
 ip -6 route show
 
-# Các rule định tuyến dựa trên policy
+# Policy-based routing rules
 ip rule show
 
-# Đường tới địa chỉ tài liệu IPv4 và IPv6
+# Path to documentation IPv4 and IPv6 addresses
 ip -4 route get 198.51.100.20
 ip -6 route get 2001:db8::20
 
-# Thử phản hồi HTTPS từ canary được quản lý
+# Probe HTTPS response from managed canary
 curl --head --max-time 10 https://canary.example.test
 ~~~
 
-Các lệnh route cho thấy quyết định của network stack tại một thời điểm, chưa đủ chứng minh toàn bộ đường đi sau NAT, firewall hoặc proxy. Lệnh HTTP sử dụng hành vi proxy theo cấu hình của chính công cụ; ứng dụng khác có thể không giống. Không lưu full debug log chứa header xác thực.
+Route commands show kernel stack decisions at a moment in time and cannot prove the entire path past NAT, firewalls, or proxies. HTTP tools use their own proxy configuration; other applications may behave differently. Avoid saving full debug logs containing auth headers.
 
 ### 11.2. Windows PowerShell
 
 ~~~powershell
-# Địa chỉ, interface, gateway và route
+# Addresses, interfaces, gateways, and routes
 Get-NetIPConfiguration
 Get-NetRoute -AddressFamily IPv4
 Get-NetRoute -AddressFamily IPv6
 
-# Cấu hình proxy của WinHTTP (không đại diện cho mọi ứng dụng)
+# WinHTTP proxy config (does not represent every app)
 netsh winhttp show proxy
 
-# Kiểm tra kết nối TCP tới canary từ thiết bị được phép
+# Test TCP connectivity to canary from authorized device
 Test-NetConnection canary.example.test -Port 443 -InformationLevel Detailed
 ~~~
 
-Cấu hình **WinHTTP** có thể khác proxy của trình duyệt, ứng dụng dùng WinINet hoặc các runtime bên thứ ba. Một phép kiểm tra TCP thành công không chứng minh request HTTP đã đi qua proxy hoặc TLS được kiểm chứng đúng.
+**WinHTTP** configuration can differ from browser proxies, WinINet apps, or third-party runtimes. A passing TCP check proves neither that HTTP went through the proxy nor that TLS validation succeeded.
 
-### 11.3. Kiểm tra trực tiếp và qua proxy trong lab
+### 11.3. Direct vs. Proxied Testing in the Lab
 
-Trong một **lab cô lập** với proxy và canary thuộc quyền kiểm soát của nhóm thử nghiệm, có thể so sánh hai chế độ client. Ví dụ có chủ đích và **không dùng trên endpoint doanh nghiệp khi chưa được phê duyệt**:
+Inside an **isolated lab** where both proxy and canary are controlled by the test team, compare two client modes. Intentional example—**never run on corporate endpoints without approval**:
 
 ~~~bash
-# Nhánh dự kiến: đi qua proxy lab
+# Intended branch: through lab proxy
 curl --head --max-time 10 \
   --proxy http://proxy-lab.example.test:3128 \
   https://canary.example.test
 
-# Nhánh thử âm tính: yêu cầu client không dùng proxy ứng dụng.
-# Bản thân lệnh KHÔNG chứng minh direct path đã được phép.
+# Negative test branch: tell client to skip app proxy.
+# The command itself does NOT prove direct path is permitted.
 curl --head --max-time 10 \
   --noproxy '*' \
   https://canary.example.test
 ~~~
 
-Đọc kết quả theo **policy lab**:
+Interpret results per **lab policy**:
 
-- Request qua proxy thành công và xuất hiện trong log proxy: bằng chứng proxy đang xử lý nhánh có chủ đích.
-- Request direct bị deny tại egress firewall, canary không nhận phiên, và có event ID: bằng chứng nhánh trực tiếp đã bị chặn theo kịch bản.
-- Request direct thành công dù policy bắt buộc qua proxy: **phát hiện cần điều tra**, đối chiếu network path, NAT và telemetry.
-- Cả hai đều thất bại nhưng canary cũng đang down: phép thử không hợp lệ; không quy chụp proxy/firewall.
+- Proxied request succeeds and appears in proxy logs: evidence the proxy handles the intended branch.
+- Direct request is denied at the egress firewall, canary sees no session, and event ID exists: evidence the direct branch is blocked per scenario.
+- Direct request succeeds despite policy mandating proxy: **finding requiring investigation** across network paths, NAT, and telemetry.
+- Both fail while canary is also down: invalid test; do not blame proxy/firewall.
 
-Dấu sao được bao bởi dấu nháy đơn trong ví dụ để shell truyền nguyên giá trị. Với Windows hay ứng dụng khác, cú pháp có thể thay đổi; không suy từ một công cụ rằng mọi client sẽ hành xử giống nhau.
+The asterisk is single-quoted so the shell passes it literally. On Windows or other tools syntax differs; never extrapolate one tool's behavior to all clients.
 
-### 11.4. Công cụ cloud và Kubernetes
+### 11.4. Cloud and Kubernetes Tools
 
-Với cloud, ưu tiên mô hình đường đi của nhà cung cấp, effective route, network ACL/security group, VPC/VNet flow logs, NAT gateway metrics và endpoint connections. Với Kubernetes, so sánh Service/Namespace, NetworkPolicy và CNI/mesh enforcement bằng các lệnh đọc:
+In cloud, prefer provider path analyzers, effective routes, NACLs/security groups, VPC/VNet flow logs, NAT gateway metrics, and endpoint connections. In Kubernetes, inspect Services/Namespaces, NetworkPolicies, and CNI/mesh enforcement using read commands:
 
 ~~~bash
 kubectl get networkpolicies -n app-lab
@@ -412,212 +412,212 @@ kubectl get services -n app-lab
 kubectl get endpointslices -n app-lab
 ~~~
 
-Lệnh lấy danh sách **không chứng minh policy đang thực thi**. Cần kết hợp trạng thái CNI, network namespace, policy engine, actual flow logs và traffic tests được phép. Nếu thiếu quyền đọc hoặc log, ghi rõ giới hạn thay vì tự ý mở rộng quyền.
+Listing objects **does not prove policy enforcement**. Combine with CNI health, network namespaces, policy engines, live flow logs, and authorized traffic tests. If read permissions or logs are missing, document the limitation rather than expanding privileges unilaterally.
 
-## 12. Trường hợp đặc biệt: proxy fallback và mất kiểm soát trong trạng thái lỗi
+## 12. Special Case: Proxy Fallback and Losing Control in Failure Modes
 
-Một thiết kế đôi khi dùng nhiều proxy/gateway để tăng khả dụng. Khi proxy chính mất kết nối, client có thể chuyển sang proxy phụ hoặc chuyển chế độ khác. Không nên mặc định mọi fallback đều là lỗ hổng; đánh giá phải dựa vào kiến trúc đã chấp thuận.
+Designs sometimes deploy redundant proxies/gateways for availability. When the primary proxy fails, clients may switch to a secondary proxy or fallback mode. Do not label every fallback a vulnerability; evaluate against the approved architecture.
 
-### 12.1. Điều kiện cần được định nghĩa
+### 12.1. Conditions Requiring Explicit Definition
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision Required |
 | --- | --- |
-| Proxy chính không phản hồi | Client thử proxy phụ, hiển thị lỗi hay sử dụng đường khác? |
-| Proxy phụ không sẵn sàng | Thực thi policy bằng control tương đương hay từ chối flow? |
-| Mất kết nối đến IdP | Có token đã xác thực và cache được dùng trong phạm vi nào? |
-| Firewall HA failover | Rule, state, route và logging có được đồng bộ không? |
-| VPN mất kết nối | Luồng công việc nào được phép đi ngoài tunnel? |
-| DNS resolver lỗi | Có resolver dự phòng đúng chính sách, hay chuyển ra DNS công cộng? |
-| Egress gateway theo vùng mất khả dụng | Chuyển qua vùng khác có giữ inspection và data residency không? |
+| Primary proxy unresponsive | Does client try secondary proxy, display an error, or use an alternate path? |
+| Secondary proxy unavailable | Enforce policy via equivalent control or deny flows? |
+| Lost connectivity to IdP | Which cached auth tokens remain valid and for what scope? |
+| Firewall HA failover | Are rules, state, routes, and logging synchronized? |
+| VPN disconnects | Which business flows are permitted outside the tunnel? |
+| DNS resolver fails | Fail over to compliant backup resolver, or fall back to public DNS? |
+| Regional egress gateway down | Does cross-region routing preserve inspection and data residency? |
 
-**Nguyên tắc thiết kế:** hành vi fail-open hoặc fail-closed phải được quyết định bằng threat model, yêu cầu kinh doanh và biện pháp kiểm soát bù trừ. Không phải hệ thống nào cũng chịu được fail-closed tuyệt đối, nhưng cũng không được tự thêm direct Internet access để “bảo đảm uptime”.
+**Design principle:** fail-open vs. fail-closed behavior must be decided by threat modeling, business requirements, and compensating controls. Not every system tolerates strict fail-closed, yet direct Internet access must never be added informally "for uptime."
 
-### 12.2. Mô phỏng lỗi an toàn
+### 12.2. Safe Failure Simulation
 
-Trong lab, tạo lỗi có kiểm soát đối với **dịch vụ giả lập** hoặc dùng khả năng diễn tập của nền tảng; ghi lại thời điểm failover, tuyến hiệu lực, tình trạng log, kết quả policy. Trong production, ưu tiên kiểm chứng trên môi trường staging hoặc theo quy trình change có rollback và cửa sổ bảo trì được phê duyệt.
+In the lab, inject controlled faults against **simulated services** or use platform failover drills; record failover timing, effective routes, logging state, and policy verdicts. In production, test in staging first or follow an approved change window with rollback.
 
-Khi phục hồi proxy chính, phải xác minh rule/route tạm được thu hồi và không để lại ngoại lệ tồn tại vô hạn.
+Once the primary proxy recovers, verify temporary routes/rules are revoked and leave no lingering exceptions.
 
-## 13. Trường hợp đặc biệt: DNS và các đường phân giải ngoài kiểm soát
+## 13. Special Case: DNS and Uncontrolled Resolution Paths
 
-DNS security có thể là lớp phát hiện/chặn trước khi ứng dụng kết nối. Nếu thiết bị được phép gửi truy vấn tới các resolver không thuộc quản lý, một phần policy/domain logging có thể không còn áp dụng.
+DNS security provides a pre-connection detection/blocking layer. If endpoints can query unmanaged resolvers, domain policies and DNS logging lose coverage.
 
-Tuy nhiên, “đã chặn UDP 53 ra ngoài” chưa chắc đồng nghĩa mọi hoạt động phân giải đều qua resolver doanh nghiệp. Các ứng dụng hiện đại có thể sử dụng dịch vụ DNS được mã hóa hoặc cơ chế phân giải riêng. Cần hiểu chính sách **theo ứng dụng và mạng**, thay vì kết luận dựa trên một port.
+Still, "outbound UDP 53 is blocked" does not mean all resolution passes through corporate resolvers. Modern applications can use encrypted DNS or private resolution mechanisms. Understand policies **by application and network** rather than judging from one port.
 
-Một thiết kế phù hợp thường phối hợp:
+Sound designs combine:
 
-1. Resolver doanh nghiệp có độ sẵn sàng cao và chính sách đúng nhu cầu.
-2. Quản lý endpoint/browser để sử dụng resolver được phê duyệt khi chính sách yêu cầu.
-3. Enforcement mạng cho các loại egress không được phép, có xét IPv4/IPv6.
-4. DNS logging, proxy/gateway telemetry và cảnh báo mất nguồn dữ liệu.
-5. Quy trình ngoại lệ rõ cho workload có yêu cầu đặc biệt.
-6. Thử nghiệm có kiểm soát với cả tên miền hợp lệ, tên miền bị policy chặn và tình huống resolver lỗi.
+1. Highly available enterprise resolvers enforcing policy.
+2. Endpoint/browser management pointing to approved resolvers per policy.
+3. Network enforcement against unauthorized egress across IPv4/IPv6.
+4. DNS logging, proxy/gateway telemetry, and missing-source alerts.
+5. Clear exception processes for workloads with special requirements.
+6. Controlled tests covering allowed domains, policy-blocked domains, and resolver outages.
 
-**Giới hạn:** một truy vấn DNS bị từ chối không chứng minh mọi cách truy cập tới dịch vụ đích cũng bị từ chối nếu kết nối có thể dùng địa chỉ đã biết từ trước. Ngược lại, một ứng dụng không có DNS query ở thời điểm thử có thể dùng cache hợp lệ. Phải đo cả bước phân giải và kết nối thực tế khi mục tiêu là egress enforcement.
+**Limitation:** a blocked DNS query does not prove target access is blocked if clients hold cached or hard-coded IPs. Conversely, an app making no DNS query during testing may be using valid cache. Measure both resolution and live connection paths when validating egress enforcement.
 
-## 14. Trường hợp đặc biệt: cloud egress và east–west traffic
+## 14. Special Case: Cloud Egress and East–West Traffic
 
-### 14.1. Cloud workload có nhiều lối ra
+### 14.1. Cloud Workloads Have Multiple Exits
 
-Trong một kiến trúc hub-and-spoke, các VPC hoặc VNet có thể được kỳ vọng đi qua transit hub và firewall. Nhưng peering trực tiếp, internet gateway, private endpoints, route table ở một subnet mới hay attachment khác có thể thay đổi đường đi.
+In a hub-and-spoke design, VPCs/VNets are expected to route through a transit hub and firewall. Yet direct peering, Internet gateways, private endpoints, new subnet route tables, or extra attachments can alter paths.
 
 ~~~mermaid
 flowchart TB
     A["Application VPC / VNet"] --> H["Transit hub"]
     H --> FW["Inspection firewall"]
     FW --> NET["Internet / partner"]
-    A -. "Nhánh cần đối chiếu với policy" .-> NAT["NAT / internet gateway riêng"]
+    A -. "Branch to verify against policy" .-> NAT["Separate NAT / Internet gateway"]
     NAT -.-> NET
-    A -. "East-west path cần kiểm chứng" .-> B["Peer VPC / private endpoint"]
+    A -. "East-west path to test" .-> B["Peer VPC / private endpoint"]
     FW --> LOG["Flow + firewall logs"]
     NAT -.-> LOG
     B -.-> LOG
 ~~~
 
-Biện pháp phòng ngừa gồm guardrail cho route/security group, inventory tài khoản và subnet, policy-as-code, CI checks, kiểm tra drift, flow logs có độ phủ và review khi tạo VPC/endpoint mới.
+Mitigations include route/security-group guardrails, account and subnet inventories, policy-as-code, CI checks, drift detection, comprehensive flow logs, and reviews whenever creating new VPCs/endpoints.
 
-### 14.2. Vấn đề với east–west traffic
+### 14.2. East–West Traffic Concerns
 
-Biên Internet không thấy hết kết nối trong mạng nội bộ. Nếu thiết kế yêu cầu cô lập giữa APP và DATA zone, việc hai workload cùng nằm trong cloud không chứng minh firewall nội bộ đã bảo vệ chúng.
+Internet perimeters miss internal connections. If architecture requires isolating APP from DATA zones, sitting in the same cloud does not prove an internal firewall protects them.
 
-Kiểm tra:
+Check:
 
-- Security group/NSG và network ACL thực thi tại đâu?
-- Traffic cùng subnet có cần đi qua một điểm inspection hay được bảo vệ bằng policy tại workload?
-- Route giữa các VPC/VNet và vùng có tạo đường không mong muốn?
-- Workload có dùng hostNetwork, CNI overlay hoặc mesh bypass không?
-- Log đủ định danh workload sau thay đổi IP động hoặc NAT không?
+- Where do security groups/NSGs and NACLs enforce?
+- Must intra-subnet traffic cross an inspection point, or is it protected by workload policy?
+- Do routes between VPCs/VNets and zones open unintended paths?
+- Do workloads use `hostNetwork`, CNI overlays, or mesh bypasses?
+- Do logs preserve workload identity across dynamic IP churn or NAT?
 
-Một đường east–west không đi qua firewall tập trung **có thể hợp lệ** nếu có control tương đương được phê duyệt và chứng cứ hiệu lực. Điều phải tránh là tình trạng sơ đồ ghi “đã inspection” nhưng lưu lượng thực tế đi ngoài mà không ai chịu trách nhiệm.
+An east–west path skipping a central firewall **can be valid** when protected by an approved equivalent control with proof of enforcement. Avoid diagrams claiming "inspected" while live traffic skips controls unowned.
 
-## 15. Trường hợp đặc biệt: IPv6, QUIC và ứng dụng mới
+## 15. Special Case: IPv6, QUIC, and Modern Applications
 
-### 15.1. IPv6 cần được đánh giá ngang với IPv4
+### 15.1. IPv6 Must Be Evaluated Alongside IPv4
 
-Đối với client dual-stack, cần đo:
+For dual-stack clients, check:
 
-- IPv4 và IPv6 có route, firewall và DNS policy tương đương không?
-- Proxy/security agent có hỗ trợ đích IPv6 và phân biệt đúng identity không?
-- Flow logs có lưu IPv6 source/destination hay bị parser loại bỏ?
-- Có luồng IPv6 trực tiếp nào nằm ngoài egress gateway dành cho IPv4 không?
-- Nếu IPv6 chưa được cho phép trong kiến trúc, chính sách cô lập được thực thi và giám sát ở đâu?
+- Do IPv4 and IPv6 have equivalent routes, firewalls, and DNS policies?
+- Do proxies/security agents support IPv6 targets and retain identity attribution?
+- Do flow logs capture IPv6 sources/destinations without parser truncation?
+- Do direct IPv6 flows escape outside the IPv4 egress gateway?
+- If IPv6 is disallowed by architecture, where is isolation enforced and monitored?
 
-Chỉ khóa một kiểu địa chỉ trong allowlist hoặc denylist không tự bảo vệ kiểu còn lại.
+Blocking only one address family in allowlists or denylists does not protect the other.
 
-### 15.2. QUIC/HTTP/3 và UDP
+### 15.2. QUIC/HTTP/3 and UDP
 
-QUIC có thể sử dụng UDP để vận chuyển HTTP/3 và có hành vi kết nối khác HTTP/1.1 hoặc HTTP/2 trên TCP. Khi proxy chỉ kiểm soát những request HTTP đi qua nó, lưu lượng UDP phải được đánh giá bằng chính sách mạng và khả năng hỗ trợ của gateway.
+QUIC uses UDP to transport HTTP/3 with different connection mechanics than TCP-based HTTP/1.1 or HTTP/2. When proxies govern only HTTP requests sent to them, UDP traffic must be evaluated via network policies and gateway capabilities.
 
-Không nên áp dụng thay đổi “chặn UDP 443 toàn tổ chức” chỉ từ giả định về bypass. Cần hiểu ứng dụng, yêu cầu hiệu năng, hỗ trợ HTTP/3 và phương án kiểm tra thay thế. Một số client có thể fallback sang TCP; một số có thể mất chức năng. Kiểm thử hiệu lực và tác động phải đi đôi.
+Avoid blanket "block UDP 443 company-wide" rules based solely on bypass assumptions. Assess applications, performance needs, HTTP/3 support, and alternative inspection options. Some clients fall back to TCP; others break. Effectiveness and impact testing must go together.
 
-### 15.3. Ứng dụng nhúng, agent và IoT
+### 15.3. Embedded Apps, Agents, and IoT
 
-Thiết bị IoT, máy in, appliance, tác vụ nền, container hoặc runtime riêng có thể không hỗ trợ proxy xác thực như máy người dùng. Nếu chúng cần Internet, kiến trúc nên cấp **egress path riêng có giới hạn**, kiểm soát đích/giao thức, segment, identity thiết bị và logging.
+IoT devices, printers, appliances, background daemons, containers, and custom runtimes often do not support authenticated user proxies. When they require Internet access, provision a **dedicated constrained egress path** with destination/protocol limits, segmentation, device identity, and logging.
 
-Không ép cùng một cơ chế proxy cho tất cả thiết bị nếu thiết kế không tương thích; thay vào đó áp dụng mục tiêu bảo mật tương đương và đưa ngoại lệ vào inventory được kiểm tra.
+Do not force incompatible devices onto identical proxy schemes; enforce equivalent security objectives and track exceptions in inventory.
 
-## 16. Cách đánh giá một phát hiện bypass
+## 16. Classifying a Bypass Finding
 
-Một kết quả test phải có phân loại nhất quán:
+Test outcomes require consistent classification:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| **PASS_CONTROLLED** | Flow hợp lệ đi đúng đường hoặc flow cấm bị chặn tại enforcement point đúng như thiết kế | Lưu bằng chứng và baseline |
-| **APPROVED_ALTERNATIVE** | Dùng đường thay thế đã được phê duyệt, có control và telemetry tương đương theo đánh giá | Kiểm tra thời hạn, owner và kiểm soát bù trừ |
-| **BYPASS_CONFIRMED** | Flow thuộc diện bắt buộc kiểm soát nhưng đi qua đường ngoài dự kiến và thành công hoặc thiếu enforcement yêu cầu | Mở finding, đánh giá tác động, khắc phục |
-| **TELEMETRY_GAP** | Có dấu hiệu flow tồn tại nhưng không đủ log để chứng minh enforcement | Kiểm tra pipeline/sensor, chạy lại phép thử |
-| **INCONCLUSIVE** | Route, timestamp hoặc bằng chứng không đủ phân loại | Bổ sung quan sát, không công bố PASS |
-| **INVALID_TEST** | Canary down, traffic không gửi được, dữ liệu sai hoặc test không đúng phạm vi | Sửa bài test và lặp lại |
-| **NOT_TESTED** | Đường đi chưa được kiểm chứng | Ghi rõ tồn đọng; không tính thành đạt |
+| **PASS_CONTROLLED** | Valid flow traverses designed path or prohibited flow is blocked at expected PEP | Save evidence and baseline |
+| **APPROVED_ALTERNATIVE** | Uses an approved alternate path with verified equivalent controls and telemetry | Check expiration, owner, and compensating controls |
+| **BYPASS_CONFIRMED** | Flow mandated for control traversed an unexpected path and succeeded or lacked required enforcement | Open finding, assess impact, remediate |
+| **TELEMETRY_GAP** | Evidence indicates flow occurred yet lacks sufficient logs to prove enforcement | Check pipeline/sensors, re-run test |
+| **INCONCLUSIVE** | Routes, timestamps, or evidence insufficient to classify | Collect additional observation; never report PASS |
+| **INVALID_TEST** | Canary down, traffic failed to send, invalid data, or test out of scope | Fix test and repeat |
+| **NOT_TESTED** | Path has not yet been verified | Record remaining backlog; do not count as passing |
 
-**Lưu ý:** một kết quả “direct path thành công” không nhất thiết chứng minh vi phạm nếu đường đó đã có một lớp kiểm soát khác được phê duyệt. Ngược lại, “proxy có log” không xóa được phát hiện một đường direct khác cũng thành công.
+**Note:** a "direct path succeeded" result does not necessarily prove a violation if that path already enforces a different approved control layer. Conversely, "proxy logged it" does not erase a finding that another direct path also succeeded.
 
-### 16.1. Ưu tiên rủi ro
+### 16.1. Risk Prioritization
 
-Khi có nhiều phát hiện, ưu tiên theo:
+When facing multiple findings, prioritize by:
 
-- Mức nhạy cảm của source và destination.
-- Loại dữ liệu và mức độ truy cập có thể phát sinh.
-- Mức độ thiếu control: mất chặn, mất xác thực, mất inspection hay mất logging.
-- Số workload/user và vùng mạng có thể bị ảnh hưởng.
-- Mức độ dễ xảy ra trong cấu hình vận hành thông thường hoặc sau failover.
-- Có lớp kiểm soát độc lập còn hiệu lực hay không.
-- Tính cấp bách của ngoại lệ tạm và khả năng kiểm soát bằng thay đổi hẹp.
+- Sensitivity of source and destination.
+- Data classification and potential privilege level reachable.
+- Degree of missing control: lost blocking, lost authentication, lost inspection, or lost logging.
+- Number of workloads/users and network zones potentially affected.
+- Likelihood of occurring in normal operations or post-failover.
+- Whether an independent effective control layer remains intact.
+- Urgency of temporary exceptions and feasibility of narrowing via a scoped change.
 
-Không nên dùng một thang điểm tự đặt như “mọi bypass đều Critical”. Một direct route tới dịch vụ cập nhật được phép, có egress ACL và logging, khác với direct route không được quản lý từ mạng chứa dữ liệu nhạy cảm. Kết luận cần gắn với threat model và bằng chứng.
+Avoid arbitrary rules like "every bypass is Critical." A direct route to an authorized update service with egress ACLs and logging differs from an unmanaged direct route from a network holding sensitive data. Ground conclusions in the threat model and evidence.
 
-## 17. Khắc phục theo nguyên nhân, tránh chỉ vá một ứng dụng
+## 17. Remediating Root Causes Instead of Patching One App
 
-### 17.1. Từ lỗi cấu hình client đến enforcement ở tầng mạng
+### 17.1. From Client Misconfiguration to Network-Layer Enforcement
 
-Nếu một ứng dụng không dùng proxy đúng cấu hình, cần sửa application config, profile quản lý thiết bị hoặc thư viện phù hợp. Tuy nhiên với luồng **bắt buộc đi proxy**, không nên đặt toàn bộ độ an toàn vào việc ứng dụng tự nguyện tuân thủ cấu hình.
+If an application fails to use the configured proxy, fix the application config, device management profile, or HTTP library. Yet for flows **mandated through a proxy**, never stake security solely on applications voluntarily obeying config settings.
 
-Các biện pháp phòng vệ:
+Defensive measures:
 
-- Egress firewall mặc định chặn direct Internet theo zone/asset, chỉ cho đường egress đã duyệt.
-- Rule dựa trên đích, dịch vụ và định danh, tránh mở rộng allowlist quá mức.
-- Client policy/MDM và cấu hình proxy được version hóa, giám sát drift.
-- Quy định các ngoại lệ hợp lệ và cơ chế thu hồi tự động.
-- Endpoint telemetry để phát hiện ứng dụng tạo connection ngoài phương án đã duyệt.
+- Egress firewall blocks direct Internet by default per zone/asset, allowing only approved egress paths.
+- Rules scoped by destination, service, and identity, avoiding overly broad allowlists.
+- Client policies/MDM and proxy configs version-controlled with drift monitoring.
+- Clear governance for valid exceptions and automated revocation mechanisms.
+- Endpoint telemetry to spot applications opening connections outside approved paths.
 
-### 17.2. Từ lỗi routing đến guardrail kiến trúc
+### 17.2. From Routing Errors to Architectural Guardrails
 
-Nếu một subnet có route ngoài inspection:
+If a subnet has a route outside inspection:
 
-1. Đối chiếu expected topology, route hiện tại, tất cả đường thay thế và phụ thuộc kinh doanh.
-2. Xác định lớp policy nào phải áp trên mỗi nhánh.
-3. Đề xuất sửa routing/attachment/egress gateway theo hạ tầng-as-code, có review.
-4. Kiểm tra thay đổi bằng flow test từ workload thật, cả chiều đi/về và IPv4/IPv6 nếu liên quan.
-5. Bật kiểm soát phát hiện drift cho những subnet/VPC mới hoặc thay đổi peering.
-6. Xác nhận log và alert đến SOC, cập nhật service catalog và owner.
+1. Compare expected topology, current routes, all alternate paths, and business dependencies.
+2. Determine which policy layer must enforce on each branch.
+3. Propose routing/attachment/egress-gateway fixes via reviewed infrastructure-as-code.
+4. Verify changes using flow tests from live workloads, covering both forward/return paths and IPv4/IPv6 if relevant.
+5. Enable drift detection for newly created subnets/VPCs or peering edits.
+6. Confirm logs and alerts reach the SOC, and update the service catalog and owners.
 
-**Không xóa route production ngay khi phát hiện vấn đề** mà chưa đánh giá blast radius; có thể ảnh hưởng dịch vụ có lịch bảo trì, đường DR hoặc private endpoint đang được sử dụng. Sử dụng change/incident workflow với rollback.
+**Never delete production routes immediately upon discovering an issue** without assessing blast radius; you could disrupt scheduled maintenance, DR paths, or active private endpoints. Follow change/incident workflows with rollback.
 
-### 17.3. Từ blind spot đến bằng chứng liên tục
+### 17.3. From Blind Spots to Continuous Evidence
 
-Nếu proxy hoặc firewall thiếu log:
+If proxies or firewalls lack logs:
 
-- Kiểm tra trạng thái sensor/collector, parser, sampling, quota, queue, retention và clock sync.
-- Chuẩn hóa trường source, dest, protocol, action, policy, identity, workload và NAT.
-- Dùng heartbeat/synthetic logs để phát hiện nguồn log ngừng gửi.
-- Theo dõi tỉ lệ asset/subnet được coverage, không chỉ tổng số event.
-- Đối chiếu event flow ở nhiều điểm khi có nghi ngờ đường bypass.
-- Phân biệt lỗi ingestion với thực tế không có lưu lượng.
+- Inspect sensor/collector health, parsers, sampling, quotas, queues, retention, and clock sync.
+- Normalize source, destination, protocol, action, policy, identity, workload, and NAT fields.
+- Use heartbeats/synthetic logs to detect silent log sources.
+- Track asset/subnet coverage percentage rather than raw total event counts.
+- Reconcile flow events across multiple points whenever suspecting a bypass path.
+- Separate ingestion failures from actual zero-traffic conditions.
 
-Thiếu dữ liệu quan sát là một phát hiện riêng, vì nó làm giảm khả năng xác nhận sự hiệu lực của kiểm soát và điều tra sự cố sau này.
+Missing observability is its own distinct finding, as it degrades both control validation and subsequent incident investigations.
 
-## 18. Kiểm thử hồi quy và giám sát thay đổi
+## 18. Regression Testing and Change Monitoring
 
-Một lần kiểm thử đạt chưa đủ vì đường đi thay đổi theo vòng đời hệ thống: thêm VPC, subnet, peering, VPN profile, interface, PAC rule, proxy pool, mesh policy, firmware hoặc cloud route.
+A single passing test run is insufficient because paths evolve over a system's lifecycle: added VPCs, subnets, peering, VPN profiles, interfaces, PAC rules, proxy pools, mesh policies, firmware, or cloud routes.
 
-### 18.1. Khi nào cần chạy lại?
+### 18.1. When Should Tests Re-Run?
 
-- Sau thay đổi proxy, firewall, route, NAT, VPN, cloud network và DNS security.
-- Khi thêm mạng, tài khoản cloud, cluster, zone hoặc kiểu thiết bị mới.
-- Khi thay đổi phương thức kết nối ứng dụng, bật IPv6, QUIC hoặc service mesh.
-- Sau sự cố gateway/proxy, thay đổi phương án HA/failover hoặc emergency exception.
-- Khi monitoring phát hiện nguồn flow log mất, policy drift, đường truyền mới hoặc subnet không có owner.
-- Theo chu kỳ đánh giá rủi ro được tổ chức xác định.
+- After modifying proxies, firewalls, routes, NAT, VPNs, cloud networks, and DNS security.
+- When onboarding new networks, cloud accounts, clusters, zones, or device classes.
+- When changing app connectivity modes or enabling IPv6, QUIC, or service mesh.
+- After gateway/proxy incidents, HA/failover updates, or emergency exceptions.
+- When monitoring flags lost flow sources, policy drift, new routes, or ownerless subnets.
+- On the organization's scheduled risk-assessment cycle.
 
-### 18.2. Đề xuất chỉ số
+### 18.2. Suggested Metrics
 
-**Bypass test coverage** = số tổ hợp đường đi/protocol/nguồn thuộc danh mục đã kiểm thử / tổng số tổ hợp cần kiểm thử. Cần công bố danh mục, mẫu số và khoảng thời gian.
+**Bypass test coverage** = tested path/protocol/source combinations in catalog / total combinations requiring testing. Publish catalog, denominator, and timeframe.
 
-**Control enforcement success rate** = số thử nghiệm hợp lệ cho kết quả policy đúng / tổng số thử nghiệm hợp lệ. Tách flow được phép và flow bị cấm để tránh che khuất lỗ hổng.
+**Control enforcement success rate** = valid tests yielding expected policy result / total valid tests. Separate allowed flows from denied flows so passing business flows do not mask security gaps.
 
-**Telemetry completeness** = số thử nghiệm hợp lệ có đủ event tại các lớp bắt buộc / tổng số thử nghiệm yêu cầu telemetry.
+**Telemetry completeness** = valid tests with complete events at all mandatory layers / total tests requiring telemetry.
 
-**Unapproved bypass count** = số đường bypass ngoài chính sách đã xác nhận và chưa được xử lý; công bố theo mức rủi ro, owner và tuổi tồn đọng.
+**Unapproved bypass count** = confirmed out-of-policy bypass paths still unremediated; report by risk level, owner, and age.
 
-**Exception hygiene** = số ngoại lệ có owner, phê duyệt, thời hạn, kiểm soát bù trừ và review / tổng số ngoại lệ còn hiệu lực.
+**Exception hygiene** = exceptions with owner, approval, expiration, compensating controls, and review / total active exceptions.
 
-Không lấy tổng số log proxy làm mẫu số chung: nơi có bypass có thể không xuất hiện trong proxy log, tạo sai lệch selection bias.
+Never use total proxy logs as the denominator: bypassed traffic never appears in proxy logs, introducing selection bias.
 
-### 18.3. Policy-as-code và kiểm tra đường đi
+### 18.3. Policy-as-Code and Path Validation
 
-Một pipeline hạ tầng có thể thực hiện **static checks**: ngăn tạo route trực tiếp hoặc security group rộng trong vùng bắt buộc inspection, kiểm tra CIDR/IPv6, xác minh policy gắn đúng subnet/namespace. Runtime checks xác nhận route và enforcement thực tế, vì policy-as-code không chứng minh hoạt động của datapath hay tính đầy đủ log.
+Infrastructure pipelines can run **static checks**: block creating direct routes or overly broad security groups in inspection-mandated zones, validate CIDRs/IPv6, and confirm policies bind to right subnets/namespaces. Runtime checks confirm live routes and enforcement, since policy-as-code cannot prove datapath behavior or log completeness.
 
-Ví dụ tiêu chí kiểm tra dạng giả mã:
+Pseudocode evaluation criteria:
 
 ~~~text
 FOR EACH managed_network_zone:
@@ -635,115 +635,115 @@ FOR EACH managed_network_zone:
         open finding with owner, impact, evidence and retest condition
 ~~~
 
-Giả mã là mô hình kiểm toán phòng thủ, không phải script có quyền thay đổi mạng. Các thuật toán reachability hoặc graph analysis có thể hỗ trợ phát hiện đường bị bỏ sót, nhưng cần kiểm chứng với thực trạng routing và policy của sản phẩm cụ thể.
+This pseudocode models a defensive audit, not a script with privileges to modify the network. Reachability or graph-analysis algorithms help spot missed paths, yet must be validated against actual vendor routing and policy behavior.
 
-## 19. Case study: proxy hoạt động bình thường nhưng một subnet không được bảo vệ
+## 19. Case Study: Proxy Operating Normally While One Subnet Goes Unprotected
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một công ty có **secure web gateway** dùng chung cho máy trạm và server ứng dụng. Đội SOC thấy log từ văn phòng và cho rằng mọi traffic web outbound đều đi qua proxy. Sau khi mở rộng cloud, một subnet ứng dụng mới được tạo để chạy tác vụ nền.
+A company operates a **secure web gateway** shared across workstations and application servers. The SOC sees office logs and assumes all outbound web traffic traverses the proxy. During cloud expansion, a new application subnet is provisioned for background workers.
 
-**Thiết kế mong đợi:** mọi outbound web của subnet ứng dụng phải qua egress gateway vùng, nơi áp policy đích và gửi log tới SIEM.
+**Expected design:** all outbound web traffic from app subnets must route via the regional egress gateway, which enforces destination policies and ships logs to the SIEM.
 
-### 19.2. Dấu hiệu ban đầu
+### 19.2. Initial Signals
 
-- Proxy vẫn có nhiều request từ các subnet cũ.
-- Metrics gateway vùng bình thường.
-- Tác vụ ở subnet mới kết nối được tới một dịch vụ kiểm thử, nhưng không có proxy request ID tương ứng.
-- Effective route của subnet mới khác baseline: nó dùng một NAT gateway chưa nằm trong sơ đồ kiểm soát được phê duyệt.
+- Proxy still logs high volumes from older subnets.
+- Regional gateway metrics appear healthy.
+- Workers in the new subnet reach a test service without generating proxy request IDs.
+- Effective routes on the new subnet diverge from baseline: it routes through a NAT gateway outside the approved control diagram.
 
-Đây là **giả thuyết bypass**, cần xác minh log NAT/flow, policy cloud và kết quả ở canary trước khi kết luận.
+This is a **bypass hypothesis**, requiring confirmation from NAT/flow logs, cloud policies, and canary observations before concluding.
 
-### 19.3. Kiểm thử có bằng chứng
+### 19.3. Evidence-Backed Testing
 
-Nhóm được ủy quyền dùng dịch vụ canary trong lab, gắn execution ID và tạo hai request có nội dung vô hại:
+An authorized team uses a lab canary service with an execution ID to send two harmless requests:
 
-1. Request từ subnet cũ được ghi ở egress gateway theo thiết kế.
-2. Request từ subnet mới được canary nhận, có flow log trên NAT path nhưng không có enforcement event ở gateway bắt buộc.
-3. Bảng routing xác nhận subnet mới có đường ra trực tiếp ngoài điểm kiểm soát; việc thiếu log không do parser hay sai giờ.
-4. Phân tích policy cho thấy NAT path không có lớp kiểm soát tương đương đã được phê duyệt.
+1. Request from an old subnet logs at the egress gateway as designed.
+2. Request from the new subnet hits the canary, shows flow logs on the NAT path, yet produces zero enforcement events at the mandatory gateway.
+3. Route tables confirm the new subnet has a direct path outside the control point; missing logs are not due to parsers or clock skew.
+4. Policy analysis confirms the NAT path lacks an equivalent approved control layer.
 
-**Kết luận:** xác nhận bypass egress protection cho subnet mới, không kết luận các subnet khác đều có lỗi.
+**Conclusion:** confirms an egress protection bypass for the new subnet, without claiming other subnets share the flaw.
 
-### 19.4. Khắc phục
+### 19.4. Remediation
 
-Network Platform và Cloud Platform xác định route và guardrail cần sửa; Security Architecture xác nhận baseline, App Owner kiểm tra phụ thuộc. Thay đổi được triển khai qua quy trình review có rollback.
+Network Platform and Cloud Platform identify the route and guardrail to fix; Security Architecture confirms baseline; App Owner verifies dependencies. Changes roll out via reviewed change with rollback.
 
-Sau sửa:
+Post-fix:
 
-- Canary request hợp lệ vẫn hoàn tất qua gateway bắt buộc.
-- Thử negative control chứng minh direct egress ngoài chính sách bị từ chối.
-- Gateway log có source workload và policy ID; SIEM nhận sự kiện.
-- Các luồng của ứng dụng qua private endpoint và traffic hợp lệ khác không bị gián đoạn.
-- Pipeline IaC bổ sung kiểm tra route cho những subnet mới.
+- Valid canary requests still complete through the mandatory gateway.
+- Negative control proves direct out-of-policy egress is denied.
+- Gateway logs capture source workload and policy ID; SIEM ingests events.
+- App flows via private endpoints and other legitimate traffic remain unaffected.
+- IaC pipeline adds route checks for newly provisioned subnets.
 
-**Bài học:** gateway đang hoạt động và có log không phải bằng chứng toàn bộ subnet thuộc phạm vi đã đi qua nó. Kiểm soát phải gắn với inventory, route và phép thử từ nguồn thực tế.
+**Lesson:** a healthy proxy producing logs does not prove every in-scope subnet traverses it. Controls must tie to inventory, routing, and live tests from real sources.
 
-## 20. Case study: remote endpoint và đường đi khác nhau giữa IPv4/IPv6
+## 20. Case Study: Remote Endpoint and Divergent IPv4/IPv6 Paths
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Tổ chức quy định truy cập web trên thiết bị được quản lý phải chịu secure web gateway policy. Một ứng dụng dùng địa chỉ IPv4 hoạt động đúng và được log; một phiên bản ứng dụng mới hỗ trợ dual-stack.
+Organization mandates web access from managed devices traverse secure web gateway policies. An app using IPv4 works properly and logs; a new app release enables dual-stack.
 
-### 20.2. Tình huống minh họa
+### 20.2. Illustrative Scenario
 
-Ở môi trường lab, nhóm kiểm thử phát hiện:
+In lab testing, the team discovers:
 
-- IPv4 HTTPS request đi qua gateway và được log đầy đủ.
-- IPv6 từ client tới canary sử dụng route khác.
-- Egress policy trên IPv6 không tương xứng với IPv4.
-- DNS trả AAAA hợp lệ, và client ưu tiên kết nối IPv6 trong phép thử đó.
+- IPv4 HTTPS requests traverse the gateway and log completely.
+- IPv6 traffic from client to canary takes a separate route.
+- IPv6 egress policy is not equivalent to IPv4.
+- DNS returns valid AAAA, and the client prefers IPv6 during that test.
 
-**Phân tích:** đây là lỗi parity giữa hai address family. Sửa proxy setting riêng không đủ nếu IPv6 path không đi qua điểm kiểm soát.
+**Analysis:** this is a parity failure between address families. Fixing proxy settings alone is insufficient if the IPv6 path never reaches the control point.
 
-### 20.3. Phòng ngừa
+### 20.3. Prevention
 
-Inventory bắt buộc ghi trạng thái IPv4/IPv6, route và policy tương ứng; thiết bị mạng, gateway và SIEM phải hỗ trợ trường IPv6. Nếu organization chủ động không cho IPv6, cần kiểm soát theo chuẩn đã duyệt và xem xét tác động ứng dụng; không thể giả định “không dùng IPv6” mà thiếu bằng chứng.
+Inventory must mandate tracking IPv4/IPv6 state, routes, and matching policies; network devices, gateways, and SIEM must support IPv6 fields. If the organization intentionally disallows IPv6, enforce per approved standards and assess app impact; never assume "IPv6 isn't used" without evidence.
 
-**Bài học:** chỉ kiểm thử một address family tạo khoảng trống đo lường.
+**Lesson:** testing only one address family leaves a measurement blind spot.
 
-## 21. Runbook khi phát hiện nghi vấn bypass
+## 21. Runbook When Suspecting a Bypass
 
-Mẫu quy trình này hướng đến người trực mạng, cloud platform, SOC và security engineer.
+This workflow template targets network on-call, cloud platform, SOC, and security engineers.
 
-### Bước 1 — Giữ nguyên bằng chứng
+### Step 1 — Preserve Evidence
 
-Ghi thời điểm, nguồn/đích, giao thức, identity, route, policy version, canary result và event IDs. Bảo toàn log theo chính sách; tránh vô tình làm mất dấu vì thay đổi cấu hình vội.
+Record timestamps, source/destination, protocol, identity, routes, policy version, canary results, and event IDs. Preserve logs per policy; avoid destroying evidence through hasty config edits.
 
-### Bước 2 — Kiểm tra phạm vi và tính hợp lệ
+### Step 2 — Check Scope and Validity
 
-Flow có thật không? Test có được phép không? Canary có khỏe không? Có proxy chain khác hoặc kiểm soát thay thế được phê duyệt không? Nguồn nào chịu ảnh hưởng?
+Is the flow real? Was testing authorized? Is the canary healthy? Does an approved alternate proxy chain or compensating control exist? Which sources are impacted?
 
-### Bước 3 — Xác minh nguyên nhân
+### Step 3 — Verify Root Cause
 
-So sánh đường dự kiến với actual effective routes, firewall/proxy decision, NAT, VPC flow, VPN, IPv4/IPv6 và trạng thái log. Nếu chỉ thiếu log, phân loại telemetry gap trước khi kết luận bypass.
+Compare expected path against actual effective routes, firewall/proxy decisions, NAT, VPC flows, VPNs, IPv4/IPv6, and log health. If only logging failed, classify as `TELEMETRY_GAP` before concluding a bypass.
 
-### Bước 4 — Điều phối owner
+### Step 4 — Coordinate Owners
 
-- Network/Cloud Platform: route, NAT, gateway, attachment, HA.
-- Endpoint/Workload Owner: proxy config, application behavior, interface.
-- Security Architecture: policy baseline, exception, risk, guardrail.
-- SOC: nguồn log, detection coverage, sự kiện đáng ngờ.
-- Risk Owner/Incident Commander: phê duyệt ngoại lệ hoặc biện pháp khẩn cấp theo quy trình.
+- Network/Cloud Platform: routes, NAT, gateways, attachments, HA.
+- Endpoint/Workload Owner: proxy config, app behavior, interfaces.
+- Security Architecture: policy baseline, exceptions, risk, guardrails.
+- SOC: log sources, detection coverage, suspicious activity.
+- Risk Owner/Incident Commander: approve exceptions or emergency measures per process.
 
-### Bước 5 — Đề xuất thay đổi có rollback
+### Step 5 — Propose Change with Rollback
 
-Chọn thay đổi nhỏ nhất đủ khôi phục yêu cầu kiểm soát; phân tích impact của việc chuyển route, chặn direct transport hoặc cập nhật gateway. Ghi change ID, người duyệt, cửa sổ, rollback, positive và negative tests.
+Select the smallest change restoring required control; analyze impact of rerouting, blocking direct transport, or updating gateways. Record change ID, approver, window, rollback, positive and negative tests.
 
-### Bước 6 — Kiểm chứng sau thay đổi
+### Step 6 — Verify Post-Change
 
-- Luồng được phép còn hoạt động.
-- Luồng bị cấm không thể kết nối theo nhánh ngoài dự kiến.
-- IPv4/IPv6, TCP/UDP và các môi trường liên quan đạt mức policy định nghĩa.
-- Log từ enforcement point xuất hiện và SOC tra được.
-- Failover/ngoại lệ không tạo đường bypass tồn đọng.
-- Ứng dụng không phát sinh timeout hoặc lỗi ngoài mức chấp nhận.
+- Permitted flows continue functioning.
+- Prohibited flows cannot connect via unexpected branches.
+- IPv4/IPv6, TCP/UDP, and related environments meet defined policy.
+- Enforcement-point logs arrive and are searchable in SOC.
+- Failover/exceptions do not leave persistent bypass paths.
+- Applications show no unacceptable timeouts or errors.
 
-### Bước 7 — Đóng finding và chống tái phát
+### Step 7 — Close Finding and Prevent Recurrence
 
-Cập nhật owner, inventory, route diagram, policy-as-code, checklist onboarding và bài regression. Nếu một nhánh chưa kiểm thử, ghi rõ chưa có bằng chứng; không đóng toàn bộ phạm vi bằng một test đại diện.
+Update owners, inventory, route diagrams, policy-as-code, onboarding checklists, and regression tests. If any branch remains untested, document the missing evidence; never close an entire scope using one proxy test.
 
-## 22. Mẫu bằng chứng cho một phát hiện
+## 22. Sample Evidence Record for a Finding
 
 ~~~yaml
 finding_id: NET-BYPASS-010
@@ -779,116 +779,116 @@ recommended_action:
 status: OPEN
 ~~~
 
-Đây là **mẫu tổng hợp**, không phải bản ghi sản xuất. Với hệ thống thật, bằng chứng phải có tài liệu tham chiếu riêng, quyền truy cập phù hợp và tránh đưa dữ liệu nhạy cảm lên kho mở.
+This is a **synthetic sample**, not a production record. For live systems, store evidence under proper access control with dedicated references and avoid exposing sensitive data in open repositories.
 
-## 23. Các sai lầm phổ biến cần tránh khi đánh giá
+## 23. Common Evaluation Mistakes to Avoid
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why Wrong? | Fix |
 | --- | --- | --- |
-| Chỉ xem proxy log | Không thấy luồng không đi qua proxy | Dùng nguồn độc lập, effective routes và canary |
-| Chỉ xem firewall rules | Rule có thể không nằm trên đường đi | Xác minh enforcement point và đường thực tế |
-| Chỉ thử trình duyệt | App/agent có cơ chế proxy riêng | Xem nhóm client/workload thực tế |
-| Chỉ thử IPv4 | IPv6 có thể đi đường khác | Đưa dual-stack vào test matrix |
-| Chỉ xét TCP 443 | UDP/QUIC và giao thức khác có thể có policy khác | Phân loại protocol và yêu cầu control |
-| Coi mọi split tunnel là lỗi | Một số đường direct được phê duyệt | Đối chiếu policy, risk và control bù trừ |
-| Coi mọi kết nối direct là tấn công | Có workload được thiết kế sử dụng egress riêng | Phân biệt expected/approved/unapproved |
-| Thử proxy chỉ lúc bình thường | Failover có thể thay route hoặc fallback | Thử degraded mode trong phạm vi an toàn |
-| Dựa vào timeout để kết luận firewall chặn | Canary hoặc DNS cũng có thể lỗi | Thu bằng chứng deny tại enforcement |
-| Mở rộng allow rule để sửa lỗi | Có thể tạo bypass mới và phá segmentation | Least privilege, approval, rollback và negative test |
-| Đóng finding khi sửa một subnet | Subnet mới có thể lặp lỗi | Guardrail + inventory + regression |
-| Không xác định owner | Không ai xử lý ngoại lệ hoặc drift | Service catalog, RACI và on-call |
-| Đếm số test PASS mà không nêu mẫu số | Che đường chưa kiểm thử | Coverage theo tập đường đi đã xác định |
+| Checking only proxy logs | Misses flows skipping the proxy | Use independent sources, effective routes, and canaries |
+| Checking only firewall rules | Rule may not sit on the active path | Verify enforcement point and actual path |
+| Testing only a browser | Apps/agents have separate proxy handling | Test actual client/workload groups |
+| Testing only IPv4 | IPv6 can follow another route | Put dual-stack into the test matrix |
+| Checking only TCP 443 | UDP/QUIC and other protocols may follow different policies | Classify protocols and control mandates |
+| Treating every split tunnel as a bug | Some direct paths are approved | Check policy, risk, and compensating controls |
+| Treating every direct connection as an attack | Some workloads have dedicated egress designs | Separate expected/approved/unapproved |
+| Testing proxy only in steady state | Failover can alter routes or fallbacks | Test degraded mode within safe bounds |
+| Concluding firewall block from timeout | Canary or DNS could also be broken | Collect deny evidence at enforcement point |
+| Widening allow rules to fix errors | Can open new bypasses and break segmentation | Least privilege, approval, rollback, negative tests |
+| Closing finding after fixing one subnet | New subnets can repeat the error | Guardrails + inventory + regression |
+| Failing to assign an owner | Nobody handles exceptions or drift | Service catalog, RACI, and on-call |
+| Counting PASS tests without a denominator | Hides untested paths | Measure coverage against full catalog of defined paths |
 
-## 24. Bài tập thực hành có kiểm soát
+## 24. Controlled Practical Exercise
 
-### 24.1. Mục tiêu bài lab
+### 24.1. Lab Objective
 
-Mô hình hóa hai phân đoạn thử nghiệm: một segment client và một segment canary. Trong lab, proxy/gateway chung là điểm kiểm soát bắt buộc cho lưu lượng web của segment client. Nhóm thực hành phải chứng minh **luồng hợp lệ đi đúng đường** và **luồng trực tiếp ngoài chính sách bị chặn**.
+Model two test segments: a client segment and a canary segment. In the lab, a shared proxy/gateway is the mandatory control point for web traffic from the client segment. The team must prove **valid flows take the right path** and **out-of-policy direct flows are blocked**.
 
-Không cần thiết lập hạ tầng như môi trường sản xuất. Có thể dùng log tổng hợp, sơ đồ mạng giả lập hoặc phép thử canary nội bộ để đánh giá.
+Production-scale infrastructure is unnecessary. Synthetic logs, simulated network diagrams, or internal canary tests can be used for evaluation.
 
-### 24.2. Nhiệm vụ
+### 24.2. Tasks
 
-1. Viết policy mong đợi bằng câu rõ ràng: ai được kết nối, đích nào, qua control nào, ứng dụng/protocol nào.
-2. Vẽ ít nhất hai đường đi khả dĩ: qua gateway chuẩn và đường còn lại từ cấu hình giả lập.
-3. Lập test matrix cho IPv4, IPv6 nếu có, hai nhóm client và một trạng thái lỗi giả lập.
-4. Ghi ground truth và thu ba loại bằng chứng: kết quả phía client, event từ enforcement và log phía canary.
-5. Chấm PASS, BYPASS_CONFIRMED hoặc INCONCLUSIVE theo tiêu chí đã định nghĩa trước.
-6. Chỉ ra biện pháp sửa ở lớp routing/firewall/client policy phù hợp nguyên nhân.
-7. Mô tả positive và negative tests cần chạy lại sau sửa.
-8. Đề xuất một kiểm tra CI/guardrail ngăn lỗi quay lại khi thêm subnet mới.
+1. Write the expected policy clearly: who may connect, to where, through which control, and which app/protocol.
+2. Draw at least two possible paths: via standard gateway and an alternate path from the simulated config.
+3. Build a test matrix covering IPv4, IPv6 if present, two client groups, and one simulated failure state.
+4. Record ground truth and collect three evidence types: client outcome, enforcement event, and canary log.
+5. Score PASS, BYPASS_CONFIRMED, or INCONCLUSIVE per predefined criteria.
+6. Specify fixes at routing/firewall/client-policy layers matching root cause.
+7. Describe positive and negative tests to re-run post-fix.
+8. Propose a CI check/guardrail preventing recurrence when adding new subnets.
 
-### 24.3. Bảng dữ liệu giả định
+### 24.3. Hypothetical Data Table
 
-| Test | Client | Enforcement log | Canary log | Expected | Đánh giá |
+| Test | Client | Enforcement Log | Canary Log | Expected | Assessment |
 | --- | --- | --- | --- | --- | --- |
-| T1: qua proxy | Success | Proxy allow, có request ID | Có request | Allow qua proxy | **PASS_CONTROLLED** |
-| T2: direct không được phép | Timeout | Firewall deny, policy ID rõ | Không có request | Deny | **PASS_CONTROLLED** |
-| T3: direct không được phép | Success | Không thấy log tại gateway chuẩn; alternate flow log và route xác nhận đường ngoài | Có request | Deny | **BYPASS_CONFIRMED** |
-| T4: canary down | Timeout | Không có sự kiện đáng tin cậy | Không nhận được do service down | Deny | **INVALID_TEST** |
-| T5: proxy log mất | Success | Firewall flow có, proxy log không truy được | Có request | Allow qua proxy | **TELEMETRY_GAP** nếu chưa đủ bằng chứng đường đi |
+| T1: via proxy | Success | Proxy allow, with request ID | Request present | Allow via proxy | **PASS_CONTROLLED** |
+| T2: unauthorized direct | Timeout | Firewall deny, clear policy ID | No request | Deny | **PASS_CONTROLLED** |
+| T3: unauthorized direct | Success | Absent at standard gateway; alternate flow log and route confirm external path | Request present | Deny | **BYPASS_CONFIRMED** |
+| T4: canary down | Timeout | No reliable event | Missing due to service down | Deny | **INVALID_TEST** |
+| T5: lost proxy logs | Success | Firewall flow present; proxy logs unreachable | Request present | Allow via proxy | **TELEMETRY_GAP** if path proof incomplete |
 
-**Lưu ý:** nếu T5 có bằng chứng từ đường đi/thiết bị khác chứng minh request qua proxy, có thể phân loại enforcement PASS riêng nhưng vẫn ghi telemetry gap. Không gộp hai loại vấn đề vào một câu kết luận.
+**Note:** if T5 has evidence from other path/device logs proving the request traversed the proxy, enforcement can be scored PASS separately while still logging the telemetry gap. Never merge two distinct issues into one vague verdict.
 
-### 24.4. Tiêu chí nghiệm thu
+### 24.4. Acceptance Criteria
 
-Người học đạt nếu có sơ đồ và bảng test tương ứng, phân loại đúng các trạng thái, không nhầm thiếu log với bypass chắc chắn, biết kiểm tra route và control tương đương, và đề xuất retest có ít nhất một positive cùng một negative case.
+Learners pass if they deliver matching diagrams and test tables, classify statuses accurately without confusing missing logs for confirmed bypasses, check routing and equivalent controls, and propose re-tests including at least one positive and one negative case.
 
-## 25. Câu hỏi ôn tập
+## 25. Review Questions
 
-**Câu 1.** Một proxy có log đầy đủ cho trình duyệt của 500 máy. Điều này chứng minh cả 500 máy không thể kết nối Internet trực tiếp không?
+**Q1.** A proxy has complete browser logs for 500 machines. Does this prove all 500 machines cannot connect to the Internet directly?
 
-**Trả lời:** Không. Log chứng minh request đã đi qua proxy, chưa chứng minh các đường đi khác bị chặn. Cần đánh giá route, enforcement ở lớp mạng và kiểm thử negative control từ những nhóm nguồn/ứng dụng đại diện.
+**Answer:** No. Logs prove requests traversed the proxy, not that alternate paths are blocked. Evaluate routing, network-layer enforcement, and negative controls from representative source/app groups.
 
-**Câu 2.** Máy khách dual-stack đi qua egress firewall đối với IPv4 nhưng IPv6 dùng route khác. Nên đánh giá thế nào?
+**Q2.** A dual-stack client goes through the egress firewall for IPv4 while IPv6 uses a different route. How should this be evaluated?
 
-**Trả lời:** Kiểm tra chính sách IPv6, điểm enforcement, đường hồi đáp và log. Nếu IPv6 bypass control bắt buộc và không có lớp tương đương đã duyệt, đó là thiếu coverage; khắc phục theo kiến trúc và retest cả hai address family.
+**Answer:** Check IPv6 policies, enforcement points, return paths, and logs. If IPv6 bypasses a mandatory control without an approved equivalent layer, it is a coverage gap; fix architecturally and re-test both address families.
 
-**Câu 3.** Trong mạng cloud, proxy không có event cho một request, nhưng canary nhận request. Có thể lập tức gọi là BYPASS_CONFIRMED không?
+**Q3.** In a cloud network, the proxy shows no event for a request, yet the canary received it. Can you immediately declare `BYPASS_CONFIRMED`?
 
-**Trả lời:** Chưa. Cần xác nhận client, NAT/route, gateway khác, sự đầy đủ log, timestamp và policy. Nếu sau đối chiếu xác nhận request thuộc diện bắt buộc đi gateway nhưng đi ngoài, mới kết luận bypass.
+**Answer:** Not yet. Verify client, NAT/routing, other gateways, log completeness, timestamps, and policy. Conclude bypass only after correlation confirms a control-mandated request exited outside enforcement.
 
-**Câu 4.** Split tunnel luôn là cấu hình sai?
+**Q4.** Is split tunneling always a misconfiguration?
 
-**Trả lời:** Không. Có thể là lựa chọn kiến trúc hợp lệ, miễn đường direct được xét rủi ro, bảo vệ tương ứng, logging và giới hạn phạm vi. Vấn đề là kết nối thuộc diện bắt buộc kiểm soát đã đi ngoài khi không có phê duyệt.
+**Answer:** No. It can be a valid architectural choice provided direct paths are risk-assessed, equivalently protected, logged, and scope-limited. The issue is control-mandated traffic escaping without approval.
 
-**Câu 5.** Firewall log deny một flow thử nghiệm. Đã chứng minh mọi đường tới đích đều bị chặn chưa?
+**Q5.** Firewall logs record a deny for a test flow. Does that prove every path to the target is blocked?
 
-**Trả lời:** Chưa. Chỉ chứng minh flow cụ thể bị chặn tại điểm đó. Cần đánh giá topology, route, các address family, giao thức và alternative paths trong phạm vi đã xác định.
+**Answer:** No. It proves only that specific flow was blocked at that point. Evaluate topology, routing, address families, protocols, and alternate paths across the defined scope.
 
-**Câu 6.** Vì sao không nên giảm mức bảo vệ chỉ để sửa lỗi kết nối của ứng dụng?
+**Q6.** Why shouldn't protection be lowered simply to fix an app connectivity error?
 
-**Trả lời:** Vì mở rule quá rộng hoặc tắt inspection có thể tạo lỗ hổng khác. Cần tìm nguyên nhân, giới hạn thay đổi, có phê duyệt, đo tác động, xác nhận luồng hợp lệ hoạt động và luồng bị cấm vẫn bị từ chối.
+**Answer:** Because widening rules or disabling inspection creates new gaps. Find the root cause, bound changes, obtain approval, measure impact, and verify both valid flows work and prohibited flows remain denied.
 
-**Câu 7.** Khi proxy lỗi, client có thể sử dụng một gateway dự phòng. Vậy bài test bypass cần thêm điều gì?
+**Q7.** When the proxy fails, clients can use a backup gateway. What must the bypass test cover?
 
-**Trả lời:** Kiểm tra cả normal/failover/degraded mode, xác nhận gateway phụ áp control đúng yêu cầu, giữ telemetry và không để lại ngoại lệ sau khi phục hồi.
+**Answer:** Test normal, failover, and degraded modes; confirm the backup gateway enforces required controls, preserves telemetry, and leaves no lingering exceptions after recovery.
 
-**Câu 8.** Bước tối thiểu để tuyên bố một VPC mới tuân thủ egress security là gì?
+**Q8.** What are the minimum steps to declare a new VPC compliant with egress security?
 
-**Trả lời:** Xác minh inventory/scope, effective routes, security policy, đường đi thực sự đến enforcement, log và positive/negative tests trong phạm vi; đồng thời có owner và phương án giám sát drift sau triển khai.
+**Answer:** Verify inventory/scope, effective routes, security policies, actual traversal through enforcement, logs, and in-scope positive/negative tests, alongside assigned owners and post-deployment drift monitoring.
 
-## 26. Checklist ngăn bỏ sót đường bypass
+## 26. Checklist to Prevent Overlooking Bypass Paths
 
-Dùng checklist cho mỗi phân đoạn hoặc nhóm workload trước khi đưa vào production hoặc sau thay đổi lớn:
+Apply this checklist per segment or workload group before production cutover or after major changes:
 
-- [ ] Phân loại rõ traffic cần proxy, firewall, ZTNA, DNS security hoặc control tương đương.
-- [ ] Có inventory nguồn/đích, chủ sở hữu, route, NAT và enforcement point.
-- [ ] Đã kiểm tra kết nối theo ứng dụng, interface, site, zone và mạng remote liên quan.
-- [ ] Đã đánh giá IPv4, IPv6 và các giao thức thuộc phạm vi.
-- [ ] Có policy ở lớp mạng cho direct egress ngoài danh sách được duyệt.
-- [ ] Route, peering, gateway backup, private endpoints, VPN split tunnel và cloud attachments không tạo đường ngoài dự kiến.
-- [ ] Các ứng dụng không sử dụng proxy trình duyệt có phương án kiểm soát tương đương.
-- [ ] Cấu hình PAC/no-proxy và exception được quản lý phiên bản, có owner và thời hạn review.
-- [ ] Normal mode và các trạng thái failover/degraded đã được xem xét.
-- [ ] Positive và negative tests có ground truth cùng tiêu chí phân loại.
-- [ ] Có đủ bằng chứng từ client, enforcement, route và canary khi cần.
-- [ ] Proxy/firewall/DNS/flow logs đến SOC đầy đủ, xác định được nguồn lưu lượng.
-- [ ] Có quy trình phân loại INCONCLUSIVE/TELEMETRY_GAP thay vì tự đánh dấu PASS.
-- [ ] Có plan sửa theo change management, rollback và kiểm thử hồi quy.
-- [ ] Guardrail/CI hoặc kiểm tra drift bảo vệ những subnet và workload mới.
-- [ ] Những đường thay thế đã phê duyệt có người sở hữu, kiểm soát bù trừ và hồ sơ rủi ro.
+- [ ] Clearly classify traffic requiring proxy, firewall, ZTNA, DNS security, or equivalent controls.
+- [ ] Inventory sources/destinations, owners, routes, NAT, and enforcement points.
+- [ ] Verify connectivity by application, interface, site, zone, and relevant remote networks.
+- [ ] Evaluate IPv4, IPv6, and all in-scope protocols.
+- [ ] Enforce network-layer policy against unapproved direct egress.
+- [ ] Routes, peering, backup gateways, private endpoints, VPN split tunnels, and cloud attachments create no unintended paths.
+- [ ] Apps ignoring browser proxy settings have equivalent enforcement controls.
+- [ ] PAC/no-proxy configs and exceptions are versioned with owners and review dates.
+- [ ] Normal mode and failover/degraded states have been evaluated.
+- [ ] Positive and negative tests have ground truth and clear classification criteria.
+- [ ] Sufficient evidence exists from client, enforcement point, routes, and canary as needed.
+- [ ] Proxy/firewall/DNS/flow logs reach the SOC completely with identifiable traffic origins.
+- [ ] Process classifies `INCONCLUSIVE`/`TELEMETRY_GAP` instead of defaulting to `PASS`.
+- [ ] Remediation plans follow change management, rollback, and regression testing.
+- [ ] Guardrails/CI or drift checks protect newly created subnets and workloads.
+- [ ] Approved alternate paths have accountable owners, compensating controls, and risk records.
 
 ---
 
-**Thông điệp trọng tâm:** firewall hoặc proxy chỉ bảo vệ được những luồng thật sự thuộc phạm vi kiểm soát của nó. Muốn khẳng định kiến trúc mạng an toàn, phải kiểm tra **đường đi thực tế**, **enforcement**, **đường thay thế**, **bằng chứng telemetry** và **hành vi khi lỗi/failover**. Bài kiểm thử thành công luôn có cả luồng được phép hoạt động và luồng không được phép bị chặn, với phạm vi và điều kiện rõ ràng.
+**Core Takeaway:** A firewall or proxy protects only flows that genuinely fall within its control path. To assert a network architecture is secure, verify **actual routing paths**, **enforcement**, **alternate paths**, **telemetry evidence**, and **failure/failover behavior**. A passing test suite always proves both that permitted flows succeed and that prohibited flows are blocked under explicit scope and conditions.

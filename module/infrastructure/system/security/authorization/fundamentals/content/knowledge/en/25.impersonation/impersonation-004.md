@@ -1,189 +1,189 @@
-# User consent: sự đồng ý của người dùng khi impersonation
+# User Consent: User Authorization for Impersonation
 
-Giả sử khách hàng Lan ở tenant A gặp lỗi hiển thị đơn hàng O-17. Hạnh, một nhân viên hỗ trợ, muốn mở giao diện **theo ngữ cảnh của Lan** để tìm nguyên nhân. Nếu hệ thống chỉ cho Hạnh bấm nút `Impersonate` vì Hạnh có role `support_agent`, Lan có thể bị truy cập dữ liệu mà không biết, không đồng ý và không có cơ chế kết thúc phiên hỗ trợ. Ngược lại, nếu API nhận `{ "consent": true, "targetUserId": "user-lan" }` từ trình duyệt của Hạnh rồi coi đó là bằng chứng Lan đã đồng ý, cơ chế này hoàn toàn có thể bị giả mạo.
+Suppose customer Lan in tenant A encounters an error displaying order O-17. Hanh, a support agent, wants to open the UI **under Lan's context** to find the root cause. If the system lets Hanh click `Impersonate` simply because Hanh has the `support_agent` role, Lan's data could be accessed without her knowledge, without her agreement, and without any way to stop the support session. Conversely, if an API accepts `{ "consent": true, "targetUserId": "user-lan" }` from Hanh's browser and treats it as proof that Lan agreed, that mechanism can be completely forged.
 
-Trong bài này, **user consent** là sự xác nhận có chủ đích, đủ thông tin, được ghi nhận từ **chính người dùng sẽ bị impersonate** (hoặc chủ thể được pháp luật/chính sách cho phép quyết định thay trong tình huống cụ thể) đối với **một hoạt động hỗ trợ rõ phạm vi**. Đây là **một điều kiện cần khi chính sách impersonation yêu cầu consent**, nhưng không phải giấy phép để nhân viên hỗ trợ vượt mọi quy tắc bảo mật.
+In this lesson, **user consent** is an intentional, informed, and recorded confirmation from the **actual user to be impersonated** (or an entity authorized by law/policy to decide on their behalf in specific situations) for a **clearly scoped support activity**. It is **a prerequisite when impersonation policy requires consent**, but not a license for support staff to bypass security rules.
 
-> **Nguyên tắc trung tâm:** *Người dùng đồng ý* không đồng nghĩa *nhân viên hỗ trợ được cấp mọi quyền của người dùng*. Một phiên impersonation chỉ được thực thi khi đồng thời có **danh tính actor và target được xác minh, quyền hỗ trợ hợp lệ, consent phù hợp, tài nguyên/action đúng phạm vi, kiểm soát tenant và ngữ cảnh an toàn**.
+> **Core Principle:** *User consent* does not mean *the support agent is granted all of the user's permissions*. An impersonation session is executed only when **verified actor and target identities, valid support authorization, proper consent, scoped resources/actions, tenant controls, and a safe context** are all present together.
 
-Bài thuộc chương **Impersonation**, trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học vận dụng mô hình **subject–action–resource–context**, phân biệt xác thực với quyết định cấp quyền, kết hợp **RBAC, ABAC, object-level, tenant isolation**, thực thi ở **server**, quản trị phiên/chính sách, kiểm toán và kiểm thử các đường vượt quyền.
+This lesson belongs to the **Impersonation** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply the **subject–action–resource–context** model, distinguish authentication from authorization decisions, combine **RBAC, ABAC, object-level, and tenant isolation**, enforce **server-side**, manage sessions/policies, audit, and test privilege bypass paths.
 
-## 1. User consent giải quyết rủi ro gì?
+## 1. What Risks Does User Consent Address?
 
-Impersonation trong vận hành thường là khả năng **nhân viên được ủy quyền trải nghiệm ứng dụng dưới ngữ cảnh của một người dùng đích** để chẩn đoán, hỗ trợ hoặc khắc phục sự cố. Đây **không** nên là hành vi đăng nhập bằng mật khẩu của người dùng, sao chép cookie của họ hoặc biến nhân viên hỗ trợ thành chủ sở hữu tài khoản.
+Operational impersonation is typically the capability for **authorized staff to experience the application under a target user's context** to diagnose, support, or resolve incidents. It **must not** be logging in with the user's password, copying their cookies, or turning support staff into the account owner.
 
-Các nguy cơ khi không quản lý consent:
+Risks when consent is unmanaged:
 
-- Support agent xem dữ liệu cá nhân hoặc dữ liệu nhạy cảm dù người dùng không biết.
-- Tài khoản support bị chiếm quyền được dùng để mở hàng loạt tài khoản khách hàng.
-- Một consent cho việc **xem trang** bị tái sử dụng để **sửa đơn, xuất file, đổi email hoặc cấp quyền**.
-- Consent dành cho Hạnh được một nhân viên khác dùng vì cùng nhóm `support`.
-- Người dùng thu hồi đồng ý nhưng phiên, token hoặc cache vẫn cho phép truy cập.
-- UI tuyên bố “chỉ xem” nhưng API ngầm cho gọi các action ghi.
-- Log chỉ ghi `user=Lan`, làm mất danh tính nhân viên đã thao tác.
+- Support agents view personal or sensitive data without the user knowing.
+- A compromised support account is used to open numerous customer accounts.
+- Consent given for **viewing a page** is reused to **edit orders, export files, change email, or grant permissions**.
+- Consent granted to Hanh is used by another agent simply because they share the `support` group.
+- The user revokes consent, yet sessions, tokens, or caches continue allowing access.
+- UI claims "view-only" while the API silently allows write actions.
+- Logs record only `user=Lan`, erasing the identity of the agent who acted.
 
-Consent tạo ra một **tín hiệu ý chí và ranh giới đã được chấp nhận**, còn authorization bảo đảm ranh giới đó được tôn trọng về mặt kỹ thuật.
+Consent provides a **signal of intent and an accepted boundary**, while authorization ensures that boundary is technically respected.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
 ```text
 Tenant A
-  Lan: user-lan, chủ sở hữu đơn O-17 trong project P-10
-  Hạnh: support agent có phân công xử lý case CS-501
-  Case CS-501: hỗ trợ lỗi hiển thị O-17 cho Lan
+  Lan: user-lan, owner of order O-17 in project P-10
+  Hanh: support agent assigned to handle case CS-501
+  Case CS-501: assist Lan with display bug on O-17
 
-Đề nghị:
+Request:
   actor                 = agent-hanh
   target user           = user-lan
   tenant                = A
   case                  = CS-501
   action                = order.read
   resource              = O-17
-  duration              = 30 phút
-  mục đích              = chẩn đoán lỗi hiển thị
+  duration              = 30 minutes
+  purpose               = diagnose display bug
 
-Không được đề nghị ngầm:
+Not implicitly requested:
   order.update, order.export, payment.approve,
-  role.grant, account.change_password, xem O-18,
-  truy cập tenant B, hoặc dùng không thời hạn.
+  role.grant, account.change_password, viewing O-18,
+  accessing tenant B, or indefinite duration.
 ```
 
-Các tên, thời gian và chính sách là **ví dụ đào tạo**, không phải mặc định bắt buộc cho mọi hệ thống.
+Names, durations, and policies are **training examples**, not mandatory defaults for every system.
 
-## 2. Phân biệt bốn sự kiện thường bị nhầm
+## 2. Distinguishing Four Commonly Confused Events
 
-| Sự kiện | Bản chất | Có thể thay cho sự kiện nào? |
+| Event | Nature | What Can It Replace? |
 | --- | --- | --- |
-| **Authentication** | Chứng minh Lan/Hạnh là ai bằng phiên hoặc bằng chứng xác thực hợp lệ | Không tự chứng minh có consent hay quyền hỗ trợ |
-| **User consent** | Lan chấp nhận hoạt động hỗ trợ cụ thể, trong phạm vi và thời hạn mô tả | Không tự cấp role support hoặc quyền trên tài nguyên |
-| **Operator authorization** | Hạnh có quyền `support.impersonate`, được phân công case và đủ điều kiện ABAC | Không tự chứng minh Lan đã đồng ý |
-| **Resource/action authorization** | Yêu cầu đọc O-17 hợp lệ với tenant, object, field và action | Không mặc nhiên cho phép mở mọi resource khác |
+| **Authentication** | Proves who Lan/Hanh is via valid session or authentication evidence | Does not automatically prove consent or support permission |
+| **User consent** | Lan accepts a specific support activity, within described scope and duration | Does not automatically grant support role or resource permissions |
+| **Operator authorization** | Hanh has `support.impersonate`, is assigned the case, and meets ABAC conditions | Does not automatically prove Lan consented |
+| **Resource/action authorization** | Request to read O-17 is valid for tenant, object, field, and action | Does not implicitly allow opening other resources |
 
-Một quy trình an toàn yêu cầu các điều kiện bắt buộc cùng đúng:
+A secure workflow requires all mandatory conditions to hold simultaneously:
 
 ```text
-PERMIT support impersonation khi:
-  authenticatedActor == supportAgent đã được xác minh
-  AND supportAgent được phân công case đang mở
-  AND targetUser đã được xác minh và thuộc đúng tenant
-  AND userConsent là bản ghi xác nhận từ targetUser thật
-  AND consent đúng agent, case, tenant, resource, action
-  AND consent chưa hết hạn, chưa bị thu hồi
-  AND supportSession active, ràng buộc vào consent hiện tại
-  AND actor đáp ứng MFA / điều kiện ngữ cảnh theo policy
-  AND target user có quyền nguồn đối với resource/action
-  AND quyền hỗ trợ không vượt giới hạn chức năng cho phép
-  AND không có DENY hoặc obligation chưa hoàn tất.
+PERMIT support impersonation when:
+  authenticatedActor == verified supportAgent
+  AND supportAgent is assigned to an open case
+  AND targetUser is verified and belongs to the exact tenant
+  AND userConsent is a confirmation record from the real targetUser
+  AND consent matches agent, case, tenant, resource, action
+  AND consent is unexpired and not revoked
+  AND supportSession is active, bound to current consent
+  AND actor satisfies MFA / contextual conditions per policy
+  AND target user has source permissions for resource/action
+  AND support access does not exceed permitted functional limits
+  AND no DENY or unfulfilled obligations apply.
 ```
 
-**Consent không tự xác lập cơ sở pháp lý cho việc xử lý dữ liệu.** Nghĩa vụ thông báo, quyền riêng tư, lưu trữ bằng chứng và quy định áp dụng phải được bộ phận có trách nhiệm xác định theo pháp luật/hợp đồng của từng sản phẩm. Bài này tập trung vào thiết kế authorization kỹ thuật.
+**Consent does not automatically establish a legal basis for data processing.** Notification obligations, privacy rights, evidence retention, and applicable regulations must be determined by responsible teams per each product's laws/contracts. This lesson focuses on technical authorization design.
 
-## 3. Những danh tính phải được giữ riêng
+## 3. Identities That Must Be Kept Separate
 
-Trong một phiên impersonation, ít nhất phải phân biệt:
+In an impersonation session, at minimum distinguish:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| `actorPrincipalId` | `agent-hanh` | Ai thực sự gửi request |
-| `targetUserId` | `user-lan` | Người dùng có ngữ cảnh đang được hỗ trợ |
-| `consentedByUserId` | `user-lan` | Ai đã thực hiện thao tác xác nhận consent |
-| `caseId` | `CS-501` | Sự vụ/nhu cầu hỗ trợ làm căn cứ |
-| `supportSessionId` | `ss-901` | Phiên impersonation cụ thể |
-| `consentId` | `uc-501` | Bằng chứng đồng ý đã được xác minh |
-| `tenantId` | `A` | Ranh giới dữ liệu thực |
-| `action` | `order.read` | Hành động thực do endpoint xác định |
-| `resourceId` | `O-17` | Tài nguyên cụ thể được phép xem |
+| `actorPrincipalId` | `agent-hanh` | Who is actually sending requests |
+| `targetUserId` | `user-lan` | User whose context is being supported |
+| `consentedByUserId` | `user-lan` | Who performed the consent confirmation action |
+| `caseId` | `CS-501` | Support incident/need serving as justification |
+| `supportSessionId` | `ss-901` | Specific impersonation session |
+| `consentId` | `uc-501` | Verified evidence of consent |
+| `tenantId` | `A` | Actual data boundary |
+| `action` | `order.read` | Actual action determined by the endpoint |
+| `resourceId` | `O-17` | Specific resource permitted to be viewed |
 
-Nếu app ghi `request.user = user-lan` rồi dùng giá trị đó cho mọi audit, hệ thống có thể ghi sai rằng **Lan tự đọc O-17**. Actor vẫn là **Hạnh**; target vẫn là **Lan**. Có thể đưa `effectiveUserContext` vào lớp hiển thị hoặc bộ lọc dữ liệu, nhưng không được xóa provenance của actor.
+If the app sets `request.user = user-lan` and uses that value for all audits, the system may falsely record that **Lan read O-17 herself**. The actor remains **Hanh**; the target remains **Lan**. You can pass `effectiveUserContext` to the rendering layer or data filter, but never erase the actor's provenance.
 
-### Không nhầm impersonation với delegation và account switching
+### Do Not Confuse Impersonation with Delegation and Account Switching
 
-- **Delegation:** chủ thể A có thể ủy quyền một action cho B theo grant; grant có scope và policy riêng. Không nhất thiết B dùng UI hoặc session “giống A”.
-- **Impersonation:** B thực thi trong ngữ cảnh của A theo một cơ chế hỗ trợ/đại diện được giám sát; identity của B vẫn phải hiện diện.
-- **Account switching:** người dùng chuyển giữa các tài khoản mà chính họ sở hữu và đã xác thực; không phải bằng chứng một người cho người khác impersonate.
-- **Shared account:** nhiều người dùng chung mật khẩu; không cung cấp identity/audit riêng, không được xem là cơ chế thay thế an toàn cho impersonation.
+- **Delegation:** Principal A delegates an action to B via a grant; the grant has its own scope and policy. B does not necessarily use a UI or session "like A".
+- **Impersonation:** B executes within A's context via a monitored support/representation mechanism; B's identity must remain present.
+- **Account switching:** A user switches between accounts they own and have authenticated into; not proof that one person authorized another to impersonate them.
+- **Shared account:** Multiple users share a password; provides no separate identity/audit and must not be considered a safe substitute for impersonation.
 
-Consent phải gắn với **đúng loại hoạt động**. Đồng ý hỗ trợ qua cuộc gọi hoặc chia sẻ màn hình không tự động đồng nghĩa đồng ý cho nhân viên đăng nhập theo ngữ cảnh và xem dữ liệu.
+Consent must be bound to the **exact activity type**. Agreeing to support over a phone call or screen share does not automatically mean consenting to staff signing into their context and reading data.
 
-## 4. Consent “có ý nghĩa” cần thể hiện điều gì?
+## 4. What Must "Meaningful" Consent Convey?
 
-Màn hình đồng ý nên nêu rõ:
+The consent screen should clearly state:
 
-1. **Ai sẽ truy cập?** Tên hoặc định danh được trình bày của nhân viên/nhóm được phép; nếu consent chỉ dành cho Hạnh, backend phải khóa đúng `agent-hanh`.
-2. **Tại sao?** Lý do liên quan case CS-501 và mục đích chẩn đoán.
-3. **Thực hiện được gì?** Ví dụ “chỉ xem đơn O-17”, không thể đổi đơn hoặc tải file.
-4. **Dữ liệu nào?** Tài nguyên/loại trường có thể được xem, mức masking phù hợp.
-5. **Bao lâu?** Mốc hết hạn rõ ràng; có thể ngắn hơn theo policy.
-6. **Ai biết và kiểm tra được?** Banner trong phiên, lịch sử truy cập, thông báo và audit.
-7. **Làm sao từ chối, thu hồi hoặc kết thúc?** Người dùng phải có đường hành động tương ứng với quy trình đã mô tả.
-8. **Điều gì xảy ra khi từ chối?** Hỗ trợ có thể chuyển sang cách chẩn đoán khác; không làm như thể việc từ chối tự tạo quyền truy cập.
+1. **Who will access?** Display name or identifier of the permitted agent/team; if consent is only for Hanh, the backend must lock specifically to `agent-hanh`.
+2. **Why?** Reason tied to case CS-501 and diagnostic purpose.
+3. **What can be done?** For example, "view order O-17 only", cannot edit orders or download files.
+4. **Which data?** Resources/field categories that may be viewed, with appropriate masking levels.
+5. **How long?** Clear expiration timestamp; may be shorter per policy.
+6. **Who knows and can inspect?** In-session banner, access history, notifications, and audit.
+7. **How to decline, revoke, or end?** The user must have a corresponding action path matching the described process.
+8. **What happens on decline?** Support can switch to another diagnostic method; never act as if declining still grants access.
 
-Ví dụ một thông điệp dễ hiểu cho người dùng:
+Example of clear copy for the user:
 
-> “Nhân viên hỗ trợ Hạnh đang đề nghị **chỉ xem đơn O-17** trong tối đa **30 phút** để xử lý yêu cầu **CS-501**. Hạnh sẽ không thể sửa đơn, duyệt thanh toán hoặc truy cập đơn khác qua quyền này. Bạn có thể từ chối hoặc thu hồi đồng ý bất kỳ lúc nào trong mục hỗ trợ.”
+> "Support agent Hanh is requesting to **view order O-17 only** for up to **30 minutes** to handle request **CS-501**. Hanh will not be able to modify orders, approve payments, or access other orders with this permission. You may decline or revoke consent at any time in the support section."
 
-Không dùng ngôn ngữ mơ hồ như “Bạn đồng ý cho chúng tôi truy cập tài khoản để cải thiện dịch vụ” rồi coi đó là consent cho tất cả action. Không tích sẵn hộp đồng ý, không giấu điều kiện trong nút “Tiếp tục”, không ép đồng ý để mở một chức năng không liên quan.
+Avoid vague language like "You agree to let us access your account to improve our service" and treating it as consent for all actions. Never pre-check consent boxes, hide terms inside a "Continue" button, or coerce consent to unlock an unrelated feature.
 
-### Nếu đổi nhân viên hoặc mục đích?
+### What If the Agent or Purpose Changes?
 
-Consent ban đầu dành cho `agent-hanh` không tự chuyển cho `agent-minh` khi case được phân công lại. Cần **re-consent** hoặc một chính sách scope nhóm được mô tả, ghi nhận và thực thi rõ ràng. Nếu tăng scope từ `order.read` sang `order.export`, đổi tài nguyên sang O-18 hoặc kéo dài thời hạn, phải đánh giá là **yêu cầu mới**, không sửa lén consent cũ.
+Initial consent for `agent-hanh` does not automatically transfer to `agent-minh` if the case is reassigned. Require **re-consent** or an explicitly described, recorded, and enforced team-scope policy. Expanding scope from `order.read` to `order.export`, switching resources to O-18, or extending duration must be evaluated as a **new request**, never silently editing old consent.
 
-## 5. Vòng đời consent và support session
+## 5. Lifecycle of Consent and Support Sessions
 
-Không nên dùng một boolean `userConsented=true` tồn tại vĩnh viễn. Một workflow có thể có:
+Do not use a permanent boolean `userConsented=true`. A workflow can look like:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> requested: support mở case và gửi đề nghị
-    requested --> declined: user từ chối
-    requested --> approved: user xác nhận trong phiên thật
-    requested --> expired: hết hạn đề nghị
-    approved --> active_session: agent được phép kích hoạt
-    approved --> revoked: user rút consent
-    approved --> expired: hết hiệu lực
-    active_session --> ended: agent/user kết thúc phiên
-    active_session --> revoked: user rút consent
-    active_session --> expired: consent/session hết hạn
+    [*] --> requested: support opens case and sends request
+    requested --> declined: user declines
+    requested --> approved: user confirms in real session
+    requested --> expired: request expires
+    approved --> active_session: authorized agent activates
+    approved --> revoked: user withdraws consent
+    approved --> expired: validity expires
+    active_session --> ended: agent/user ends session
+    active_session --> revoked: user withdraws consent
+    active_session --> expired: consent/session expires
     declined --> [*]
     revoked --> [*]
     expired --> [*]
     ended --> [*]
 ```
 
-Trong một triển khai thực, `approved` có thể là trạng thái của **consent record**, còn `active_session` là trạng thái của **session riêng**. Một consent được xác nhận không đồng nghĩa agent đã bắt đầu phiên.
+In a real implementation, `approved` can be the status of the **consent record**, while `active_session` is the status of a **separate session**. Confirmed consent does not mean the agent has already started a session.
 
-| Trạng thái | Ý nghĩa | Có được impersonate? |
+| State | Meaning | Allowed to Impersonate? |
 | --- | --- | --- |
-| `requested` | Đã gửi đề nghị, chưa có xác nhận của user | **Không** |
-| `declined` | User từ chối | **Không** |
-| `approved` | User đã xác nhận, còn đủ điều kiện | Chưa tự động; phải kiểm tra agent/session/policy |
-| `active_session` | Session đã kích hoạt và vẫn hợp lệ | Chỉ action/resource đã được phép |
-| `revoked` | User rút đồng ý hoặc hệ thống thu hồi | **Không** |
-| `expired` | Hết hạn consent/session | **Không** |
-| `ended` | Session kết thúc | **Không** |
+| `requested` | Request sent, not yet confirmed by user | **No** |
+| `declined` | User declined | **No** |
+| `approved` | User confirmed, conditions still met | Not automatically; must check agent/session/policy |
+| `active_session` | Session activated and still valid | Only permitted actions/resources |
+| `revoked` | User withdrew consent or system revoked | **No** |
+| `expired` | Consent/session expired | **No** |
+| `ended` | Session ended | **No** |
 
-Một lệnh `End session` phải hủy phiên hiện tại. Lệnh `Revoke consent` làm các phiên dựa trên consent đó mất hiệu lực theo hợp đồng thu hồi, kể cả khi agent chưa kết thúc UI.
+An `End session` command must terminate the current session. A `Revoke consent` command invalidates sessions relying on that consent per the revocation contract, even if the agent has not closed their UI.
 
-### Thời hạn có nhiều lớp
+### Multi-Layered Time Limits
 
 ```text
-requestExpiresAt     = hạn user có thể phản hồi đề nghị
-consentExpiresAt     = giới hạn hiệu lực đã được đồng ý
-supportSessionExpiry = giới hạn mỗi phiên truy cập
-caseClosedAt         = mốc case không còn mở
-operatorSessionMfa   = độ mới bằng chứng MFA của agent
+requestExpiresAt     = deadline for user to respond to request
+consentExpiresAt     = agreed validity limit
+supportSessionExpiry = limit per access session
+caseClosedAt         = point when case is no longer open
+operatorSessionMfa   = freshness of agent's MFA evidence
 ```
 
-**Thời hạn hiệu lực cuối cùng là giao của các giới hạn**, không phải lấy mốc xa nhất. Ví dụ consent 30 phút nhưng support session tối đa 15 phút thì phải kích hoạt lại phiên hợp lệ nếu cần tiếp tục trong cửa sổ consent; nếu consent đã hết, phải xin lại.
+**Final effective duration is the intersection of all limits**, not the furthest timestamp. For example, if consent is 30 minutes but a support session lasts at most 15 minutes, a valid session must be re-activated to continue within the consent window; once consent expires, a new request is required.
 
-## 6. Tạo bằng chứng consent đáng tin cậy
+## 6. Generating Trustworthy Consent Evidence
 
-### Không tin xác nhận từ phía nhân viên hỗ trợ
+### Do Not Trust Confirmation Coming from the Support Agent
 
-Đoạn sau nguy hiểm:
+The following code is dangerous:
 
 ```ts
-// SAI: Hạnh có thể tự khai Lan đã đồng ý.
+// WRONG: Hanh can self-declare that Lan consented.
 await db.supportSessions.create({
   agentId: authenticatedAgent.id,
   targetUserId: req.body.targetUserId,
@@ -191,37 +191,37 @@ await db.supportSessions.create({
 });
 ```
 
-Một banner “Đang hỗ trợ Lan” được vẽ trên frontend cũng không chứng minh Lan đã đồng ý.
+A "Supporting Lan" banner rendered on the frontend also does not prove Lan consented.
 
-### User phải xác nhận từ ngữ cảnh đã xác thực của chính họ
+### User Must Confirm from Their Own Authenticated Context
 
-Quy trình gợi ý:
+Suggested flow:
 
-1. Hạnh đã đăng nhập, có role hỗ trợ, được phân công case CS-501 và chỉ được yêu cầu các action cho phép.
-2. Server tạo **consent request** có ID/nonce ngẫu nhiên, gắn case, agent, target, tenant, action/resource, purpose, expiry.
-3. Lan nhận thông báo **trong ứng dụng** và đăng nhập vào giao diện chính thức để xem đầy đủ đề nghị.
-4. Server xác thực phiên của **Lan**, xác minh `principal.id == request.targetUserId`, tenant và trạng thái user.
-5. UI cho Lan lựa chọn rõ **Đồng ý** hoặc **Từ chối**, kèm scope và thời hạn.
-6. Server xử lý POST có bảo vệ CSRF/origin phù hợp, kiểm tra nonce/request version, trạng thái, expiry và hành động xác nhận thực.
-7. Ghi consent, actor xác nhận, timestamp và scope **trong kho tin cậy**, với audit/outbox nhất quán.
-8. Hạnh chỉ có thể kích hoạt session sau khi endpoint authorization kiểm tra lại toàn bộ điều kiện.
+1. Hanh is logged in, has a support role, is assigned case CS-501, and may request only permitted actions.
+2. Server creates a **consent request** with a random ID/nonce, bound to case, agent, target, tenant, action/resource, purpose, and expiry.
+3. Lan receives an **in-app** notification and logs into the official interface to inspect the full request.
+4. Server authenticates **Lan's** session, verifies `principal.id == request.targetUserId`, tenant, and user status.
+5. UI gives Lan explicit choices to **Accept** or **Decline**, showing scope and duration.
+6. Server handles POST with proper CSRF/origin protection, checking nonce/request version, status, expiry, and real confirmation action.
+7. Store consent, confirming actor, timestamp, and scope **in a trusted store**, with consistent audit/outbox.
+8. Hanh can activate the session only after the authorization endpoint rechecks all conditions.
 
-Email hoặc đường dẫn thông báo chỉ nên đưa Lan về **trang xác nhận an toàn**, không có nghĩa nhấp email tự động cấp consent. Tránh email link chứa token có thể bị forward để người khác đồng ý thay.
+Emails or notification links should only take Lan to a **secure confirmation page**—clicking an email must never automatically grant consent. Avoid email links containing tokens that could be forwarded so someone else can consent on their behalf.
 
-### Chống CSRF, XSS, clickjacking và consent phishing
+### Defending Against CSRF, XSS, Clickjacking, and Consent Phishing
 
-- Nếu xác thực bằng cookie, endpoint xác nhận phải có chống **CSRF** phù hợp (token, SameSite, Origin/Referer theo thiết kế); không nhận một GET là hành vi approve.
-- Dùng một thao tác **POST có chủ đích** sau khi xem nội dung đề nghị; không tự chấp nhận vì user mở trang hay email.
-- Bảo vệ UI consent khỏi **XSS** và clickjacking; trang giả mạo hoặc thành phần nhúng không được lừa người dùng bấm một nút cấp quyền vô hình.
-- Với dữ liệu nhạy cảm, có thể yêu cầu **reauthentication hoặc step-up MFA của user đích**, theo chính sách.
-- Có rate limit và chống spam khi agent gửi nhiều đề nghị hoặc thay phiên.
-- Không log OTP, cookie hoặc token thiết lập consent.
+- If cookie-authenticated, the confirmation endpoint must enforce proper **CSRF** defenses (tokens, SameSite, Origin/Referer per design); never accept a GET as approval.
+- Use a **deliberate POST** after reviewing the proposal details; never auto-accept upon opening a page or email.
+- Protect the consent UI against **XSS** and clickjacking; malicious pages or embeds must not trick users into clicking an invisible grant button.
+- For sensitive data, require **reauthentication or step-up MFA of the target user**, per policy.
+- Enforce rate limiting and anti-spam when agents send multiple requests or switch sessions.
+- Never log OTPs, cookies, or consent setup tokens.
 
-**MFA không đồng nghĩa consent**: Lan xác thực MFA chứng minh quyền kiểm soát phiên, nhưng vẫn phải có thao tác đồng ý **đúng nội dung đề nghị**. Ngược lại, có một click “Đồng ý” từ phiên bị giả mạo cũng chưa phải bằng chứng an ninh đủ mạnh.
+**MFA is not consent:** Lan passing MFA proves control over her session, yet she must still deliberately consent to the **exact proposal**. Conversely, clicking "Accept" from a hijacked session is also insufficient security evidence.
 
-## 7. Thiết kế bản ghi consent có scope rõ ràng
+## 7. Designing a Clearly Scoped Consent Record
 
-Bản ghi minh họa:
+Illustrative record:
 
 ```json
 {
@@ -244,51 +244,51 @@ Bản ghi minh họa:
 }
 ```
 
-Đây là **dữ liệu ví dụ**; lưu ngày giờ UTC, giới hạn thời gian và purpose theo hợp đồng thực. Không có trường `allowAllActions`, `ignoreTenant` hay `becomeAdmin`.
+This is **sample data**; store UTC timestamps, time limits, and purpose per real contracts. Never include fields like `allowAllActions`, `ignoreTenant`, or `becomeAdmin`.
 
-Cần coi các trường sau là **server-owned**: `consentedByUserId`, `grantedAgentId` đã được xác minh từ case, `tenantId` nguồn, trạng thái, thời điểm, version, proof evidence và giới hạn action sau khi user xác nhận. Một request có thể chứa selector `consentRequestId`, nhưng không được phép thay nội dung scope bằng body mới trong lúc approve.
+Treat the following fields as **server-owned**: `consentedByUserId`, `grantedAgentId` verified from the case, source `tenantId`, status, timestamps, version, proof evidence, and action limits after user confirmation. A request may carry a `consentRequestId` selector, but must not alter scope contents via a new body during approval.
 
-### Scope nên đủ hẹp để kiểm thử được
+### Scope Should Be Narrow Enough to Test
 
-| Scope | Ví dụ | Rủi ro nếu thiếu |
+| Scope | Example | Risk if Missing |
 | --- | --- | --- |
-| Actor được phép dùng | `agent-hanh` | Nhân viên khác dùng lại consent |
-| Target | `user-lan` | Chuyển mục tiêu sang user khác |
-| Tenant | `tenant-A` | Lộ dữ liệu tenant B |
-| Case/purpose | `CS-501 / UI_DIAGNOSTIC` | Dùng consent cho mục đích khác |
-| Resource set | `O-17` | Tự mở O-18 hoặc toàn bộ đơn hàng |
-| Action set | `order.read` | Bypass sang update/export/approve |
-| Expiry/version | 30 phút, version 4 | Dùng grant stale hoặc vô hạn |
-| Session | `ss-901` gắn `uc-501` | Sao chép token sang phiên khác |
-| Revocation state | `revokedAt`, status/epoch | Tiếp tục sau khi user thu hồi |
+| Permitted actor | `agent-hanh` | Another agent reuses the consent |
+| Target | `user-lan` | Target switched to another user |
+| Tenant | `tenant-A` | Tenant B data exposed |
+| Case/purpose | `CS-501 / UI_DIAGNOSTIC` | Consent reused for another purpose |
+| Resource set | `O-17` | Opens O-18 or all orders |
+| Action set | `order.read` | Bypasses to update/export/approve |
+| Expiry/version | 30 minutes, version 4 | Uses stale or unbounded grant |
+| Session | `ss-901` bound to `uc-501` | Token copied to another session |
+| Revocation state | `revokedAt`, status/epoch | Continues after user revokes |
 
-Một consent cho cả “mọi đơn hàng của tenant” chỉ phù hợp nếu phạm vi đó được mô tả rõ, chính sách cho phép và có kiểm soát bổ sung. Với hỗ trợ chẩn đoán cụ thể, ưu tiên scope từng đối tượng.
+A consent for "all tenant orders" is appropriate only if that scope is explicitly described, permitted by policy, and accompanied by extra controls. For specific diagnostic support, prefer per-object scoping.
 
-## 8. Ba điểm kiểm tra quyền bắt buộc
+## 8. Three Mandatory Authorization Checkpoints
 
-Một mô hình đơn giản:
+A simple model:
 
 ```mermaid
 flowchart TD
-    A["Nhân viên hỗ trợ yêu cầu đọc O-17"] --> B{"Actor support hợp lệ?"}
-    B -- "Không" --> X["DENY / không trả dữ liệu"]
-    B -- "Có" --> C{"Case + target + consent đúng scope?"}
-    C -- "Không" --> X
-    C -- "Có" --> D{"Session active, MFA, expiry và revoke?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Target được đọc O-17 và policy cho impersonate action?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Chọn field được phép + audit bắt buộc"]
-    F --> G{"Nghĩa vụ hoàn tất?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Trả response read-only"]
+    A["Support agent requests to read O-17"] --> B{"Valid support actor?"}
+    B -- "No" --> X["DENY / return no data"]
+    B -- "Yes" --> C{"Case + target + consent match scope?"}
+    C -- "No" --> X
+    C -- "Yes" --> D{"Session active, MFA, expiry, and revoke?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Target can read O-17 and policy allows impersonating action?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Select allowed fields + mandatory audit"]
+    F --> G{"Obligations fulfilled?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Return read-only response"]
 ```
 
-Lớp thứ nhất bảo vệ **actor**: support role, scope tenant, assignment case, trạng thái và assurance. Lớp thứ hai bảo vệ **consent và phiên**: đúng target/agent/case, action, resource, expiry. Lớp thứ ba bảo vệ **dữ liệu**: target có quyền trên O-17 và policy hỗ trợ có cho phép actor đọc đối tượng/trường đó không.
+Layer one protects the **actor**: support role, tenant scope, case assignment, status, and assurance. Layer two protects **consent and session**: exact target/agent/case, action, resource, and expiry. Layer three protects **data**: whether the target has permission on O-17 and whether support policy allows the actor to read that object/field.
 
-Không nên cho phép `order.update` chỉ vì Lan có thể tự cập nhật đơn, nếu policy impersonation quy định **support read-only**.
+Do not allow `order.update` just because Lan can update orders herself, if impersonation policy specifies **support read-only**.
 
-### Consent và quyền tài nguyên là phép giao
+### Consent and Resource Permissions Are an Intersection
 
 ```text
 Effective impersonation authority
@@ -299,11 +299,11 @@ Effective impersonation authority
     ∩ Context/ABAC obligations
 ```
 
-Nếu một tập rỗng, kết quả là Deny. Consent có thể **giới hạn** việc sử dụng quyền hỗ trợ; nó không tự **nâng quyền** của người dùng đích hoặc của support operator.
+If any set is empty, the result is Deny. Consent can **restrict** the use of support permissions; it does not **elevate** the permissions of the target user or the support operator.
 
-## 9. PostgreSQL: mô hình consent và support session
+## 9. PostgreSQL: Modeling Consent and Support Sessions
 
-Giả định cơ sở dữ liệu có bảng `support_cases`, `app_users` và `orders` được bảo vệ theo tenant. Phần dưới minh họa schema cho consent và session.
+Assume the database has tenant-protected tables `support_cases`, `app_users`, and `orders`. Below is an illustrative schema for consent and sessions.
 
 ```sql
 CREATE TABLE support_consents (
@@ -355,15 +355,15 @@ CREATE TABLE support_sessions (
 );
 ```
 
-DDL **chưa đầy đủ cho production**: cần foreign key/composite key đúng tenant và case, ràng buộc không cấp chéo resource, indexes, policy RLS phù hợp, expiry/retention và một kho **consent requests** tách biệt để quản lý requested/declined. Dùng `status=approved` và thời gian để tính hết hạn; không nhất thiết phải chạy cron đổi status sang `expired`.
+This DDL is **incomplete for production**: it needs tenant- and case-scoped foreign/composite keys, constraints against cross-granting resources, indexes, appropriate RLS policies, expiry/retention, and a separate **consent requests** store to track requested/declined states. Use `status=approved` plus timestamps to determine expiration; a cron job changing status to `expired` is not strictly necessary.
 
-**Cảnh báo:** constraint `consented_by_user_id = target_user_id` chỉ kiểm tra **hai cột bằng nhau**; không chứng minh request ghi cột đó do chính target gửi. Chứng cứ phải được bảo vệ ở **PEP**, nơi xác thực target từ phiên đáng tin và xác minh hành vi consent.
+**Warning:** the constraint `consented_by_user_id = target_user_id` only checks **that two columns are equal**; it does not prove the request writing that column came from the target themselves. Proof must be guarded at the **PEP**, which authenticates the target from a trusted session and verifies the consent act.
 
-### Query đúng agent/target/case/resource/action
+### Querying Exact Agent/Target/Case/Resource/Action
 
 ```sql
--- :actorId lấy từ principal đã xác thực.
--- :trustedTenantId được xác minh theo case và quyền support.
+-- :actorId taken from authenticated principal.
+-- :trustedTenantId verified against case and support permissions.
 SELECT sc.id AS consent_id, sc.version AS consent_version
 FROM support_consents AS sc
 JOIN support_sessions AS ss
@@ -396,13 +396,13 @@ WHERE sc.id = :consentId
   AND r.resource_id = :orderId;
 ```
 
-Truy vấn này kiểm tra **ràng buộc grant và session**. Nó **chưa chứng minh** Hạnh còn được phân công case, đã xác thực MFA, Lan còn quyền với O-17, resource thuộc project đúng hay dữ liệu được phép xuất những field nào. Những điều kiện đó thuộc PDP/PEP và scoped query đối tượng. Không dùng query này riêng để cấp quyền.
+This query checks **grant and session bindings**. It **does not yet prove** Hanh is still assigned to the case, passed MFA, Lan still has access to O-17, the resource belongs to the right project, or which fields may be exported. Those checks belong to PDP/PEP and object-scoped queries. Never use this query alone to grant access.
 
-### Revoke phải thay version và làm session mất hiệu lực
+### Revoke Must Bump Version and Invalidate Sessions
 
 ```sql
--- Chỉ thực hiện sau khi xác thực chính user đã consent
--- hoặc actor có quyền thu hồi theo policy quản trị đặc biệt.
+-- Execute only after authenticating the user who consented
+-- or an actor with explicit administrative revoke permission.
 UPDATE support_consents
 SET status = 'revoked',
     revoked_at = CURRENT_TIMESTAMP,
@@ -415,13 +415,13 @@ WHERE id = :consentId
   AND version = :expectedVersion;
 ```
 
-Cần kiểm tra affected rows, ghi audit/outbox và xử lý mọi session liên quan. Vì session chứa `consent_version` cũ, phép so `ss.consent_version = sc.version` sẽ thất bại sau revoke, ngay cả trước khi dọn các session. Đây là một lớp phòng vệ có ích; vẫn cần nhất quán với cache và cơ chế thực thi ở nhiều dịch vụ.
+Check affected rows, write audit/outbox, and handle all linked sessions. Because sessions carry the old `consent_version`, `ss.consent_version = sc.version` fails immediately after revoke, even before cleaning up session rows. This is a useful defense layer; still maintain consistency with caches and multi-service enforcement mechanisms.
 
-## 10. TypeScript PDP: user consent là điều kiện, không phải quyền tuyệt đối
+## 10. TypeScript PDP: User Consent Is a Condition, Not Absolute Authority
 
-Chính sách ví dụ **chỉ cho phép hỗ trợ đọc một đơn hàng**; không có support write, export hay payment approval. Hạnh phải đang được phân công case và có MFA gần đây; Lan phải active và có quyền đọc đúng đơn.
+The example policy **only allows support to read a single order**; no support write, export, or payment approval is allowed. Hanh must be assigned to the case and have recent MFA; Lan must be active and authorized to read that order.
 
-### 10.1. Dữ liệu từ nguồn tin cậy
+### 10.1. Data from Trusted Sources
 
 ```ts
 type SupportAction = "order.read";
@@ -495,9 +495,9 @@ const MAX_AGENT_MFA_AGE_MS = 10 * 60 * 1000;
 const deny = (reason: string): Decision => ({ effect: "DENY", reason });
 ```
 
-Các kiểu trên **không tự xác minh dữ liệu**. `SupportAccount` phải được IAM/trung tâm phân công tạo từ dữ liệu đã xác thực; `UserConsent` chỉ được đọc từ kho consent có bảo vệ, không được khởi tạo từ `req.body`. `readableProjectIds` minh họa quyền của Lan từ server; production có thể cần ACL hay PDP riêng trên từng đơn.
+These types **do not self-verify data**. `SupportAccount` must be constructed by IAM/assignment services from authenticated data; `UserConsent` must be read only from a protected consent store, never constructed from `req.body`. `readableProjectIds` illustrates Lan's server-side permissions; production may require per-order ACLs or a dedicated PDP.
 
-### 10.2. Hàm policy thuần
+### 10.2. Pure Policy Function
 
 ```ts
 function authorizeSupportRead(input: {
@@ -519,7 +519,7 @@ function authorizeSupportRead(input: {
       !session || !order) {
     return deny("TRUSTED_CONTEXT_UNAVAILABLE");
   }
-  // Action do server cố định; "order.update" không hỗ trợ.
+  // Action is server-fixed; "order.update" is unsupported.
   if (actionId !== "order.read") {
     return deny("IMPERSONATION_ACTION_NOT_ALLOWED");
   }
@@ -546,7 +546,7 @@ function authorizeSupportRead(input: {
     return deny("TARGET_OBJECT_ACCESS_DENIED");
   }
 
-  // Đúng target đã xác thực, agent, case, resource và scope.
+  // Exact verified target, agent, case, resource, and scope.
   if (consent.status !== "approved" ||
       consent.revokedAtMs !== null ||
       consent.tenantId !== supportCase.tenantId ||
@@ -561,7 +561,7 @@ function authorizeSupportRead(input: {
     return deny("USER_CONSENT_SCOPE_INVALID");
   }
 
-  // Session phải nối đúng consent version và danh tính.
+  // Session must bind exact consent version and identities.
   if (session.status !== "active" ||
       session.consentId !== consent.id ||
       session.consentVersion !== consent.version ||
@@ -609,35 +609,35 @@ function authorizeSupportRead(input: {
 }
 ```
 
-**Điều gì được kiểm tra?**
+**What is checked?**
 
-1. **Hạnh là actor thật** và có quyền support trên tenant/case; Lan là target thật.
-2. Case CS-501 phải đang mở và được phân công đúng Hạnh.
-3. Lan phải có quyền nguồn đọc O-17; khác tenant, khác project hoặc order của người khác bị chặn trong policy ví dụ.
-4. Consent phải do **Lan xác nhận**, dành cho Hạnh, đúng case, mục đích, action và O-17.
-5. Phiên `ss-901` phải dùng **đúng phiên bản consent** còn hiệu lực.
-6. MFA của Hạnh phải có độ mới hợp lệ theo chính sách.
-7. Không có branch cho update, export, approve hay cấp role: **deny by default**.
+1. **Hanh is the real actor** with support permissions on the tenant/case; Lan is the real target.
+2. Case CS-501 must be open and assigned specifically to Hanh.
+3. Lan must have source permission to read O-17; different tenant, different project, or another user's order is blocked in the example policy.
+4. Consent must be **confirmed by Lan**, granted to Hanh, matching case, purpose, action, and O-17.
+5. Session `ss-901` must use the **exact valid consent version**.
+6. Hanh's MFA must meet policy freshness.
+7. No branches exist for update, export, approve, or granting roles: **deny by default**.
 
-**Giới hạn:** kiểm tra `proofKind` và `consentedByUserId` chỉ hữu ích vì tầng ghi consent đã chứng minh chúng bằng phiên xác thực và tương tác có chủ đích. Nếu attacker có thể tự insert/patch bản ghi consent, PDP dù đúng cú pháp vẫn bị qua mặt. Mặt khác, actor có thể không cần là thành viên tenant khách hàng như user thông thường; quyền support phải do **scope hỗ trợ riêng** có thẩm quyền cấp, không phải bỏ qua tenant.
+**Limitation:** checking `proofKind` and `consentedByUserId` is useful only because the consent-writing layer proved them via authenticated session and deliberate interaction. If an attacker can directly insert/patch consent records, even a syntactically sound PDP will be bypassed. On the other hand, the actor may not need to be a customer tenant member like a regular user; support permissions must be granted via an authoritative **dedicated support scope**, not by skipping tenant checks.
 
-### Kiểm tra quyền theo object vẫn cần cơ chế thực tế
+### Object-Level Checks Still Need Real Enforcement
 
-`target.readableProjectIds.includes(...)` và `order.ownerUserId === target.id` là một chính sách **đơn giản hóa** cho ví dụ. Nếu Lan được đọc đơn qua ACL, một triển khai thật nên gọi policy đối tượng tương ứng, đồng thời áp field-level projection để Hạnh không xem field mà Lan không có quyền hoặc support policy không cho phép.
+`target.readableProjectIds.includes(...)` and `order.ownerUserId === target.id` are a **simplified** policy for illustration. If Lan reads orders via ACLs, a real implementation should invoke the corresponding object policy and apply field-level projection so Hanh cannot view fields Lan lacks access to or support policy forbids.
 
-## 11. PEP server: xử lý request đọc trong phiên impersonation
+## 11. Server PEP: Handling Read Requests in an Impersonation Session
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 GET /support/tenants/A/cases/CS-501/sessions/ss-901/orders/O-17
 Authorization: Bearer <agent-session-token>
 ```
 
-`ss-901` và `O-17` trong URL **chỉ là selector**. Không dùng `X-Impersonate-User: user-lan` hoặc `?consent=true` làm bằng chứng.
+`ss-901` and `O-17` in the URL **are only selectors**. Never use `X-Impersonate-User: user-lan` or `?consent=true` as proof.
 
 ```ts
-// Pseudocode độc lập framework.
+// Framework-independent pseudocode.
 async function readOrderAsSupport(request: Request) {
   const principal = await authenticateSupportActor(request);
   if (!principal) return unauthorized();
@@ -646,7 +646,7 @@ async function readOrderAsSupport(request: Request) {
     const actor = await supportIam.loadVerifiedActor(principal.id);
     if (!actor || actor.id !== principal.id) return forbidden();
 
-    // Scope theo tenant trong URL, nhưng đối chiếu data thật.
+    // Scope by tenant in URL, then verify against real data.
     const supportCase = await supportCases.findScoped({
       tenantId: request.params.tenantId,
       id: request.params.caseId,
@@ -676,17 +676,17 @@ async function readOrderAsSupport(request: Request) {
     });
     if (!order) return notFound();
 
-    // Production cần nguồn phiên bản/thu hồi nhất quán;
-    // một read từ cache cũ không được dùng để Permit sau revoke.
+    // Production needs consistent version/revocation sources;
+    // a stale cache read must never be used to Permit after revoke.
     const decision = authorizeSupportRead({
       actor, target, supportCase, session, consent, order,
-      actionId: "order.read", // Action thực, không từ body.
+      actionId: "order.read", // Real action, never from body.
       nowMs: Date.now(),
     });
     if (decision.effect !== "PERMIT") return forbidden();
 
-    // Kiểm tra "revocation fence" hoặc read consistency phù hợp
-    // tại điểm phát dữ liệu nếu revoke có thể xảy ra đồng thời.
+    // Enforce appropriate "revocation fence" or read consistency
+    // at data release point if concurrent revocation can occur.
     const current = await supportAccess.checkCurrentVersion({
       consentId: consent.id,
       expectedVersion: consent.version,
@@ -696,7 +696,7 @@ async function readOrderAsSupport(request: Request) {
     });
     if (!current) return forbidden();
 
-    // Serialize chỉ các field mà target VÀ support policy cho phép.
+    // Serialize only fields permitted by BOTH target AND support policy.
     const view = await authorizedOrderProjection({
       actorId: actor.id,
       targetUserId: target.id,
@@ -718,16 +718,16 @@ async function readOrderAsSupport(request: Request) {
     return ok(view);
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Không phát raw order nếu lỗi.
+    return serviceUnavailable(); // Never leak raw order on error.
   }
 }
 ```
 
-Đây là **pseudocode**, các repository và helper phải được triển khai đúng hợp đồng. `checkCurrentVersion` không phải phép màu giải quyết mọi race condition: nếu hệ thống đòi **thu hồi có hiệu lực tuyến tính tại thời điểm dữ liệu được phát**, cần transaction/locking hoặc protocol revocation fence bao trùm đúng khoảng cấp quyền và phát dữ liệu, hoặc dùng một gateway kiểm tra quyền tại điểm cuối. Kiểm tra lại một lần rồi đọc dữ liệu/chờ mạng vô hạn vẫn có thể có cửa sổ TOCTOU.
+This is **pseudocode**; repositories and helpers must be implemented according to contract. `checkCurrentVersion` is not magic solving every race condition: if the system demands **linearizable revocation effective at the moment data is released**, it needs transactions/locking or a revocation fence protocol spanning authorization and data emission, or a final-point enforcing gateway. Checking once and then reading data or waiting indefinitely on network I/O still leaves a TOCTOU window.
 
-### Không chuyển `request.user` sang Lan
+### Do Not Switch `request.user` to Lan
 
-Backend có thể cần dựng một `targetViewContext` để dùng renderer và truy vấn dữ liệu của Lan, nhưng không được xóa `actorId=agent-hanh` khỏi ngữ cảnh nghiệp vụ. Mọi tác động cần audit phân biệt:
+The backend may need to construct a `targetViewContext` for renderers and querying Lan's data, but must not delete `actorId=agent-hanh` from business context. Every action needs distinct auditing:
 
 ```json
 {
@@ -740,11 +740,11 @@ Backend có thể cần dựng một `targetViewContext` để dùng renderer v�
 }
 ```
 
-Các đường khác như GraphQL resolver, API download, search, message queue, WebSocket và bulk endpoint phải sử dụng cùng ranh giới PEP; không chỉ bảo vệ trang hỗ trợ.
+Other paths such as GraphQL resolvers, download APIs, search, message queues, WebSockets, and bulk endpoints must use the same PEP boundary; never protect only the support UI page.
 
-## 12. Endpoint user tự xác nhận consent
+## 12. Endpoint for User Self-Confirmation of Consent
 
-Một quy trình an toàn không cho agent ghi `approved` trực tiếp. Agent tạo **pending consent request** trước; user xác nhận request đã bị đóng băng về scope.
+A safe workflow does not let an agent write `approved` directly. The agent creates a **pending consent request** first; the user confirms a request whose scope is already frozen.
 
 ```http
 POST /me/support-consent-requests/CR-501/accept
@@ -753,11 +753,11 @@ Content-Type: application/json
 { "confirmationNonce": "one-time-bound-nonce" }
 ```
 
-Handler tối thiểu:
+Minimal handler:
 
 ```ts
 // Pseudocode: CSRF/origin, anti-replay, reauth/step-up
-// thuộc middleware/verifier tin cậy, không từ client flags.
+// belong in trusted middleware/verifiers, not client flags.
 async function acceptSupportConsent(request: Request) {
   const principal = await authenticateEndUser(request);
   if (!principal) return unauthorized();
@@ -800,8 +800,8 @@ async function acceptSupportConsent(request: Request) {
         return forbidden();
       }
 
-      // Phải xác minh user đã nhìn thấy đúng scope/version
-      // và đã thực hiện explicit confirmation trong UI.
+      // Must verify the user saw the exact scope/version
+      // and performed explicit confirmation in UI.
       const confirmation = await verifyUserConfirmation({
         principal,
         request,
@@ -869,102 +869,102 @@ async function acceptSupportConsent(request: Request) {
 }
 ```
 
-Quan trọng:
+Important:
 
-- `principal.id` là người đồng ý **thực sự**, không lấy `targetUserId` từ request body.
-- `pending` được tạo từ yêu cầu scope đã đóng băng; UI phải hiển thị chính xác nội dung đó. Nếu scope đổi, request/version cũ không còn dùng được.
-- `verifyUserConfirmation` là hợp đồng phải triển khai: chống clickjacking/phishing, kiểm tra người dùng đã xác thực, thao tác explicit và step-up khi cần. Không làm một helper luôn trả `true`.
-- Audit và bản ghi consent phải nhất quán; nếu nghĩa vụ audit bắt buộc lỗi thì transaction rollback.
-- **Consent accepted chưa tạo support session**. Khi Hạnh kích hoạt, PEP còn phải kiểm tra Hạnh, phân công case, quyền trên action/resource, hạn dùng và phiên bản consent.
+- `principal.id` is the **actual** consenting person; never take `targetUserId` from the request body.
+- `pending` is created from the frozen scope request; the UI must show that exact content. If scope changes, the old request/version is no longer usable.
+- `verifyUserConfirmation` is a contract that must be implemented: anti-clickjacking/phishing, verifying authenticated user, explicit gesture, and step-up when needed. Never implement a helper that always returns `true`.
+- Audit and consent records must stay consistent; if the mandatory audit obligation fails, roll back the transaction.
+- **Accepted consent does not yet create a support session.** When Hanh activates it, the PEP must still verify Hanh, case assignment, action/resource permissions, expiry, and consent version.
 
-Nếu user từ chối, endpoint phải ghi trạng thái `declined` và không cấp grant; một request mới sau đó không được tự bỏ qua việc user đã từ chối.
+If the user declines, the endpoint must record `declined` status and issue no grant; a subsequent request must not silently bypass the user's decline.
 
-## 13. Thu hồi, kết thúc phiên và thời điểm hiệu lực
+## 13. Revocation, Session Termination, and Effective Time
 
-Một người dùng đã đồng ý có thể muốn dừng truy cập ngay khi hỗ trợ xong. UI cần có đường thu hồi dễ nhận biết; backend phải thực thi ở server.
+A user who consented may want to stop access immediately once support finishes. The UI must provide a visible revocation path; the backend must enforce it server-side.
 
 ```http
 POST /me/support-consents/uc-501/revoke
 ```
 
-Luồng:
+Flow:
 
-1. Xác thực user là `consentedByUserId/targetUserId`, hoặc actor quản trị có action thu hồi riêng được phép.
-2. Kiểm tra tenant/consent thực và trạng thái hiện tại, không tự tin ID do URL.
-3. Revoke trong transaction bằng điều kiện `expectedVersion/status`.
-4. Tăng version/epoch; kết thúc các support session liên quan hoặc khiến chúng không thể Permit ở PEP.
-5. Phát audit/outbox nhất quán, invalidation cache và giám sát đồng bộ.
-6. Không báo “đã chấm dứt mọi quyền” nếu một backend còn chưa áp revocation fence theo hợp đồng.
+1. Authenticate the user as `consentedByUserId/targetUserId`, or an admin actor with a dedicated permitted revoke action.
+2. Verify actual tenant/consent and current state; never blindly trust URL IDs.
+3. Revoke inside a transaction with an `expectedVersion/status` guard.
+4. Increment version/epoch; end linked support sessions or prevent them from getting Permit at the PEP.
+5. Emit consistent audit/outbox, invalidate caches, and monitor synchronization.
+6. Never report "all access terminated" if a backend has not yet applied the revocation fence per contract.
 
-### Race condition: truy cập đồng thời với revoke
+### Race Condition: Concurrent Access with Revocation
 
 ```text
-T1: Hạnh đọc consent uc-501, status=approved.
-T2: Lan revoke uc-501, tăng version từ 4 lên 5.
-T3: Hạnh dùng Permit/cache version 4 để đọc O-17.
+T1: Hanh reads consent uc-501, status=approved.
+T2: Lan revokes uc-501, bumping version from 4 to 5.
+T3: Hanh uses Permit/cached version 4 to read O-17.
 ```
 
-Nếu chính sách đòi chặn truy cập **từ mốc revoke commit**, hệ thống cần một cơ chế nhất quán thực: kiểm tra version/epoch tại điểm đọc, khóa đúng resource authorization, hoặc một policy gateway không chấp nhận Permit cũ. Chỉ đặt TTL cache 10 phút mà không có invalidation có thể khiến một cửa sổ truy cập trái mong đợi.
+If policy requires blocking access **from the point of revoke commit**, the system needs true consistency: checking version/epoch at the read point, proper resource authorization locks, or a policy gateway refusing stale Permits. Setting a 10-minute cache TTL without invalidation can create an unexpected unauthorized access window.
 
-Đối với session kéo dài qua WebSocket hoặc streaming download, cần chiến lược kết thúc phiên/stream theo hợp đồng; việc thu hồi DB không tự cắt một stream đã mở.
+For long-lived sessions over WebSockets or streaming downloads, implement a contract-based session/stream termination strategy; DB revocation does not automatically sever an open stream.
 
-### Consent không thể thu hồi dữ liệu đã phát trước đó
+### Consent Cannot Revoke Previously Disclosed Data
 
-Lan có thể chặn lần xem tiếp theo, nhưng không thể từ xa xóa một ảnh chụp hoặc file đã bị lấy trước khi thu hồi. Do đó nên **giảm dữ liệu ngay từ đầu** bằng read-only, field masking, chặn export/download khi không cần và giám sát các thao tác có rủi ro.
+Lan can block future views, but cannot remotely delete a screenshot or file already downloaded prior to revocation. Hence **minimize data from the start** via read-only mode, field masking, blocking unnecessary exports/downloads, and monitoring risky operations.
 
-## 14. Những action không được mượn quyền chỉ vì user đồng ý
+## 14. Actions That Must Not Borrow Authority Just Because the User Consented
 
-Một consent trong hỗ trợ kỹ thuật thường nên **read-only theo mặc định**. Những action sau cần chính sách cấm hoặc workflow hoàn toàn riêng:
+Technical support consent should normally be **read-only by default**. The following actions require prohibitions or completely separate workflows:
 
-| Action | Tại sao không cấp chỉ vì user consent? |
+| Action | Why Not Grant Merely Because User Consented? |
 | --- | --- |
-| `account.change_password` | Có thể chiếm quyền tài khoản; phải qua luồng xác thực/khôi phục riêng |
-| `mfa.disable`, `recovery_code.read` | Phá cơ chế bảo vệ danh tính |
-| `role.grant_admin` | Tăng đặc quyền, vượt sự vụ hỗ trợ thông thường |
-| `payment.approve` | Phá Separation of Duties/maker-checker |
-| `bank_account.update` | Thay đổi thông tin thanh toán nhạy cảm |
-| `order.delete` hoặc `bulk-update` | Tác động không dễ đảo ngược |
-| `data.export_all` | Sao chép hàng loạt dữ liệu ra ngoài |
-| `api_key.read`, `secret.reveal` | Lộ bí mật và quyền truy cập lâu dài |
-| `tenant.switch` sang tenant khác | Vượt phạm vi consent và tenant |
-| `consent.grant_self` | Actor tự tạo bằng chứng consent |
+| `account.change_password` | Enables account takeover; must use dedicated auth/recovery flows |
+| `mfa.disable`, `recovery_code.read` | Disables identity protections |
+| `role.grant_admin` | Privilege escalation beyond routine support incidents |
+| `payment.approve` | Breaks Separation of Duties / maker-checker |
+| `bank_account.update` | Alters sensitive payout details |
+| `order.delete` or `bulk-update` | Hard-to-reverse impact |
+| `data.export_all` | Bulk exfiltration of data |
+| `api_key.read`, `secret.reveal` | Exposes secrets and long-lived access |
+| `tenant.switch` to another tenant | Exceeds consent and tenant scope |
+| `consent.grant_self` | Actor fabricates consent evidence |
 
-Nếu sản phẩm có nhu cầu hỗ trợ thao tác ghi, phải xây dựng **action cụ thể**, xác thực/approval/consent rõ ràng, giới hạn dữ liệu, chống CSRF và audit tương ứng. Không mở quyền ghi bằng cách thêm một cờ `allowWrite=true` vào session impersonation chung.
+If the product genuinely requires support write operations, build **specific actions**, explicit auth/approval/consent, data limits, CSRF defenses, and matching audits. Never enable writes by adding an `allowWrite=true` flag to a general impersonation session.
 
-**Maker-checker không được phá bằng impersonation**: dù Lan là approver và đồng ý cho Hạnh hỗ trợ, Hạnh không trở thành một checker độc lập hợp lệ cho request do mình hoặc Lan tạo. Quyết định approve phải dùng danh tính actor, target, delegated principals và lịch sử maker theo policy SoD.
+**Maker-checker must not be broken by impersonation:** even if Lan is an approver and consents to Hanh supporting her, Hanh does not become an independent checker for requests created by Hanh or Lan. Approval decisions must inspect actor identity, target, delegated principals, and maker history per SoD policy.
 
-## 15. Break-glass và truy cập khi không có user consent
+## 15. Break-Glass and Access Without User Consent
 
-Có thể có tình huống người dùng không thể phản hồi: mất quyền đăng nhập, sự cố khẩn cấp hoặc nghĩa vụ bảo vệ hệ thống. **Không được tạo consent giả** như `consentedByUserId=system` rồi báo rằng user đã đồng ý.
+Situations may arise where the user cannot respond: locked out of login, emergency incidents, or system-protection duties. **Never fabricate fake consent** such as `consentedByUserId=system` and claim the user agreed.
 
-Nếu tổ chức thiết kế **break-glass**, đó là **một quy trình truy cập ngoại lệ khác**:
+If an organization designs **break-glass**, it is a **distinct exceptional access workflow**:
 
-- Action `support.emergency_access` riêng, không giả danh `support.impersonate_with_consent`.
-- Quyền nhân sự/role và phạm vi dữ liệu nghiêm ngặt; không cấp mặc định cho mọi support agent.
-- Lý do, ticket, approval hoặc kiểm soát thay thế, hạn dùng ngắn, MFA mạnh.
-- Thông báo/hậu kiểm/audit và quy trình xử lý hậu quả theo chính sách.
-- Không thể dùng `breakGlass=true` từ body để bỏ qua PDP.
-- Điều kiện pháp lý/chính sách công bố rõ, không gọi đó là “user consent”.
+- Separate `support.emergency_access` action, never disguised as `support.impersonate_with_consent`.
+- Strict personnel/role eligibility and data scope; not granted by default to every support agent.
+- Justification, ticket, approval or compensating controls, short expiration, strong MFA.
+- Notifications/post-review/audit and post-incident procedures per policy.
+- Cannot pass `breakGlass=true` in the body to bypass PDP.
+- Transparent legal/policy basis, never labeled "user consent".
 
-Nếu policy **không cho phép** ngoại lệ, khi chưa có consent hợp lệ phải **Deny**, dù việc khắc phục sự cố bị chậm.
+If policy **does not permit** an exception, when valid consent is missing you must **Deny**, even if incident resolution slows down.
 
-## 16. Giao diện, thông báo và minh bạch phiên impersonation
+## 16. UI, Notifications, and Impersonation Session Transparency
 
-Một consent kỹ thuật tốt cần đi kèm trải nghiệm rõ ràng:
+Strong technical consent should be paired with a clear user experience:
 
-- Người dùng nhìn thấy **đề nghị đang chờ**, tên agent, case, action, resource và thời hạn.
-- User được thông báo **khi phiên bắt đầu/kết thúc**, đặc biệt với truy cập dữ liệu nhạy cảm.
-- Support agent có **banner không thể nhầm lẫn** đang ở chế độ impersonation: “Đang xem theo ngữ cảnh Lan / tenant A / read-only”.
-- Giao diện không để nhầm actor là user khi gửi comment, email, đơn hàng hoặc phê duyệt.
-- Có nút kết thúc phiên, giới hạn timeout và hành động switch back rõ ràng.
-- Lịch sử giúp user kiểm tra ai đã truy cập, khi nào, case nào và phạm vi nào; không nhất thiết phơi lộ toàn bộ log kỹ thuật.
-- Hạn chế chụp/sao chép dữ liệu nhạy cảm theo chính sách; không coi việc ẩn nút tải xuống trên UI là kiểm soát đủ.
+- Users see **pending requests**, agent name, case, action, resource, and duration.
+- Users are notified **when a session starts/ends**, especially for sensitive data access.
+- Support agents see an **unmistakable banner** indicating impersonation mode: "Viewing in Lan's context / tenant A / read-only".
+- UI prevents confusing the actor with the user when posting comments, emails, orders, or approvals.
+- Explicit end-session button, timeout limits, and clear switch-back action.
+- History lets users inspect who accessed, when, which case, and which scope; without necessarily exposing raw technical logs.
+- Limit capturing/copying sensitive data per policy; never treat hiding a download button in UI as sufficient control.
 
-**UI là nơi giúp người dùng hiểu và kiểm soát, còn ranh giới an ninh nằm ở PEP server.** Người dùng hoặc nhân viên vẫn có thể gọi REST/GraphQL bằng công cụ ngoài UI.
+**The UI is where users understand and control access, while the security boundary sits at the server PEP.** Users or staff can still invoke REST/GraphQL via tools outside the UI.
 
-## 17. Audit và bằng chứng user consent
+## 17. Auditing and User Consent Evidence
 
-Một event chấp nhận consent nên ghi **ai đã xác nhận** cùng nội dung scope được xác nhận:
+A consent acceptance event should record **who confirmed** alongside the confirmed scope:
 
 ```json
 {
@@ -987,7 +987,7 @@ Một event chấp nhận consent nên ghi **ai đã xác nhận** cùng nội d
 }
 ```
 
-Khi một lượt truy cập diễn ra:
+When an access occurs:
 
 ```json
 {
@@ -1006,13 +1006,13 @@ Khi một lượt truy cập diễn ra:
 }
 ```
 
-Event bị Deny phải ghi `decision=DENY` và reason code phù hợp, không ghi như đã truy cập thành công. Nếu audit bắt buộc lỗi, PEP không được phát dữ liệu rồi mới xử lý thất bại âm thầm.
+Denied events must record `decision=DENY` and an appropriate reason code, never logged as successful access. If mandatory auditing fails, the PEP must not release data and fail silently afterward.
 
-### Chú ý dữ liệu nhạy cảm trong audit
+### Attention to Sensitive Data in Audits
 
-Đừng ghi raw access token, OTP, session cookie, toàn bộ order details hoặc proof bí mật trong log. Audit consent có thể cần giữ dấu vết tương tác, phiên bản màn hình và ID bằng chứng phù hợp chính sách, nhưng phải kiểm soát **ai được xem log**, retention và bất biến sửa/xóa.
+Never log raw access tokens, OTPs, session cookies, full order details, or secret proofs. Consent audits may preserve interaction traces, screen versions, and evidence IDs per policy, while controlling **who can read logs**, retention, and immutability against modification/deletion.
 
-Phải phân biệt:
+Distinguish clearly:
 
 ```text
 CONSENT_REQUESTED ≠ CONSENT_ACCEPTED
@@ -1021,124 +1021,124 @@ POLICY_PERMITTED ≠ DATA_RETURNED
 CONSENT_REVOKED ≠ ALL_REMOTE_COPIES_DELETED
 ```
 
-## 18. Các lỗi bảo mật thường gặp
+## 18. Common Security Mistakes
 
-| Sai sót | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Support agent tự gửi `consent=true` | Giả mạo đồng ý | User xác nhận trong phiên riêng đã xác thực |
-| Email link click là tự accept | Link bị chuyển tiếp/phishing | Đưa về UI xác thực, POST có chủ đích |
-| Không chống CSRF | Trang ngoài có thể kích hoạt accept | CSRF/Origin và nonce theo thiết kế |
-| UI bị clickjacking/XSS | Người dùng bị lừa xác nhận | Bảo vệ giao diện và hành vi xác nhận |
-| Consent “mọi action mọi lúc” | Mượn quyền không giới hạn | Scope hẹp, TTL và purpose rõ |
-| Consent dành cho Hạnh dùng được bởi Minh | Truy cập sai agent | Ràng `grantedAgentId` và session actor |
-| Thay `targetUserId` trong URL | Đọc user khác | Bind target với case/consent/session |
-| Tự sửa `allowedActions` sau consent | Leo thang read → write | Snapshot scope bất biến, yêu cầu mới khi mở rộng |
-| Chỉ check consent, bỏ quyền support | Nhân viên không được phân công vẫn truy cập | RBAC/ABAC operator + case assignment |
-| Chỉ check support role, bỏ consent | User bị truy cập không biết | Consent là điều kiện bắt buộc nếu policy yêu cầu |
-| Chỉ check quyền của target | Support có thể làm mọi action của user | Giao của target + operator + consent |
-| Role support tenant A xem tenant B | Cross-tenant leak | Tenant isolation trên mọi layer |
-| Trust target như actor trong audit | Mất dấu người thực hiện | Actor và target tách riêng |
-| Dùng consent read để approve/payment | Bypass SoD | Action allowlist và cấm thao tác nhạy cảm |
-| Dùng consent hết hạn hoặc revoked | Truy cập không còn được phép | Version/epoch/time và PEP recheck |
-| Session copy sang agent khác | Session hijacking | Agent/session binding, bảo vệ token |
-| Case đã đóng nhưng session còn hoạt động | Truy cập không còn purpose | Case state là điều kiện use-time |
-| Cache dùng chung DTO giữa user/support | Lộ field ngoài scope | Projection và cache key/invalidations |
-| Không giám sát revoke đồng thời | Cửa sổ Permit từ grant cũ | Consistency/revocation fence |
-| Worker chỉ dựa queue payload | Confused deputy | Verify job/actor/target/consent hiện hành |
-| Break-glass ngụy trang thành consent | Audit sai và truy cập thiếu kiểm soát | Quy trình exception riêng |
-| Không audit kết quả consent và truy cập | Khó phát hiện lạm dụng | Audit/provenance, notifications |
-| Không cho user rút lại | Phiên tiếp tục ngoài mong đợi | Revoke endpoint + session termination |
-| Đưa `req.body` thẳng vào grant | Mass assignment của quyền hỗ trợ | Allowlist, server-owned scope/identity |
+| Support agent self-sends `consent=true` | Forged consent | User confirms in their own authenticated session |
+| Clicking email link auto-accepts | Link forwarded/phishing | Route to authenticated UI, deliberate POST |
+| Missing CSRF defense | External site triggers accept | CSRF/Origin and nonce per design |
+| UI vulnerable to clickjacking/XSS | User tricked into confirming | Protect UI and confirmation gesture |
+| "All actions anytime" consent | Unlimited borrowed privileges | Narrow scope, explicit TTL, and purpose |
+| Consent for Hanh usable by Minh | Wrong agent access | Bind `grantedAgentId` and session actor |
+| Swap `targetUserId` in URL | Reads another user | Bind target to case/consent/session |
+| Alter `allowedActions` post-consent | Escalates read → write | Immutable scope snapshot, new request to expand |
+| Check consent only, skip support role | Unassigned staff gain access | Operator RBAC/ABAC + case assignment |
+| Check support role only, skip consent | User accessed without awareness | Consent is mandatory when policy requires |
+| Check target permissions only | Support performs all user actions | Intersection of target + operator + consent |
+| Tenant A support role views tenant B | Cross-tenant leak | Tenant isolation on every layer |
+| Trust target as actor in audit | Loses track of who acted | Separate actor and target |
+| Use read consent to approve/pay | SoD bypass | Action allowlist and block sensitive operations |
+| Use expired or revoked consent | Access continues unlawfully | Version/epoch/time and PEP recheck |
+| Session copied to another agent | Session hijacking | Agent/session binding, protect tokens |
+| Case closed yet session remains active | Access lacks purpose | Case state as a use-time condition |
+| Cache shares DTO between user/support | Leaks out-of-scope fields | Projection and scoped cache keys/invalidations |
+| Fail to monitor concurrent revocation | Window of Permit from stale grant | Consistency / revocation fence |
+| Worker relies solely on queue payload | Confused deputy | Verify current job/actor/target/consent |
+| Break-glass disguised as consent | Wrong audit and uncontrolled access | Separate exception workflow |
+| Omit auditing consent/access outcomes | Hard to detect abuse | Audit/provenance, notifications |
+| Disallow user withdrawal | Session persists unexpectedly | Revoke endpoint + session termination |
+| Bind `req.body` directly into grant | Mass assignment of support rights | Allowlist, server-owned scope/identity |
 
-## 19. Ma trận kiểm thử User consent
+## 19. User Consent Test Matrix
 
-Fixture có ít nhất **hai tenant, hai user, hai support agent và nhiều resource**:
+Fixture with at least **two tenants, two users, two support agents, and multiple resources**:
 
 ```text
 Tenant A:
-  user-lan: chủ đơn O-17/P-10, active
-  user-binh: chủ đơn O-18/P-10, active
-  agent-hanh: support được phân công CS-501, MFA mới
-  agent-minh: support nhưng không được phân công CS-501
+  user-lan: owner of order O-17/P-10, active
+  user-binh: owner of order O-18/P-10, active
+  agent-hanh: support assigned to CS-501, fresh MFA
+  agent-minh: support not assigned to CS-501
   CS-501: open, target user-lan, agent agent-hanh
-  CR-501: consent request cho order.read O-17, 30 phút
-  uc-501: Lan đã approve CR-501, grant dành Hạnh
-  ss-901: session active, gắn uc-501 và agent-hanh
+  CR-501: consent request for order.read O-17, 30 minutes
+  uc-501: Lan approved CR-501, grant for Hanh
+  ss-901: active session, bound to uc-501 and agent-hanh
 
 Tenant B:
-  user-chi: chủ đơn O-17 (ID có thể trùng A)
-  CS-601: thuộc tenant B
+  user-chi: owner of order O-17 (ID may collide with A)
+  CS-601: belongs to tenant B
 
-Giả định:
-  support impersonation chỉ cho order.read đối với O-17
-  consent active, session tối đa 15 phút
-  target phải có quyền đọc order thật
-  agent cần MFA mới, case còn open.
+Assumptions:
+  support impersonation allows only order.read on O-17
+  active consent, session max 15 minutes
+  target must hold real order read permission
+  agent needs fresh MFA, case remains open.
 ```
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | Hạnh đọc O-17/A với uc-501, ss-901 hợp lệ | **PERMIT** |
-| 2 | Hạnh truy cập khi CR-501 mới `requested` | **DENY**, chưa có consent |
-| 3 | Lan chọn từ chối CR-501 | Không tạo consent usable |
-| 4 | Hạnh tự POST `approved=true` | Không được tạo consent |
-| 5 | Hạnh gửi `consentedByUserId=Lan` trong body | Không thay bằng chứng user |
-| 6 | Minh dùng consent của Hạnh | **DENY**, sai agent |
-| 7 | Hạnh đổi target user thành Bình | **DENY**, sai target |
-| 8 | Hạnh dùng uc-501 để đọc O-18/A | **DENY**, sai resource |
-| 9 | Hạnh dùng uc-501 để đọc O-17/B | **DENY**, sai tenant |
-| 10 | Hạnh gọi `order.update` dưới consent read | **DENY** |
-| 11 | Hạnh gọi `order.export` hoặc `payment.approve` | **DENY** |
-| 12 | Hạnh có support role nhưng không còn case assignment | **DENY** |
-| 13 | Hạnh bị deactivate | **DENY** |
-| 14 | User Lan bị deactivate hoặc mất quyền nguồn O-17 | **DENY** |
-| 15 | CS-501 bị đóng | **DENY** |
-| 16 | Consent hết hạn | **DENY** |
-| 17 | Support session hết hạn trước consent | **DENY** |
-| 18 | Session `ended` dù consent còn approved | **DENY** |
-| 19 | Lan revoke consent version 4 → 5 | Session version 4 không còn Permit |
-| 20 | Agent dùng response cache Permit cũ sau revoke | Không vượt mốc thu hồi đã cam kết |
-| 21 | User đổi scope trong request sau khi đã thấy UI | Yêu cầu consent mới, không âm thầm thay |
-| 22 | Case chuyển từ Hạnh sang Minh | Consent gắn Hạnh không cấp cho Minh |
-| 23 | Agent yêu cầu kéo dài TTL từ 30 phút lên 2 giờ | Không tự kéo dài; theo max policy/re-consent |
-| 24 | Một user có hai tenant; xác nhận consent tenant khác | Không dùng chéo context |
-| 25 | Confirmation link bị forward sang người khác | Người khác không thể accept thay Lan |
-| 26 | CSRF tạo POST accept từ trang bên ngoài | Bị chống CSRF/Origin |
-| 27 | GET link trong email tự accept | Không có thay đổi quyền |
-| 28 | Nonce dùng lại để accept hai lần | Không tạo hai consent active ngoài policy |
-| 29 | Request đã expired nhưng user bấm accept | Không tạo grant |
-| 30 | Support role được cấp bằng JWT cũ sau khi bị thu hồi | Không cấp Permit vượt chính sách freshness |
-| 31 | Agent MFA hết hạn | **DENY/STEP-UP**, không phát dữ liệu |
-| 32 | MFA của agent hợp lệ nhưng không có consent | **DENY** |
-| 33 | Consent có nhưng support agent thiếu quyền | **DENY** |
-| 34 | Target có quyền O-17 nhưng consent không gồm O-17 | **DENY** |
-| 35 | Consent O-17 nhưng target không có quyền O-17 | **DENY** |
-| 36 | User mở nhiều tab và bấm revoke trong tab khác | Request sau revoke không được Permit |
-| 37 | Consent store không khả dụng | **Fail closed** |
-| 38 | PDP trả `INDETERMINATE`/`NOT_APPLICABLE` | Không thực thi |
-| 39 | Audit bắt buộc không ghi được trước phát dữ liệu | Không phát dữ liệu |
-| 40 | Support truy vấn GraphQL thay REST | Áp cùng scope/policy |
-| 41 | Search/list phản hồi số lượng đơn ngoài O-17 | Không rò dữ liệu ngoài consent |
-| 42 | Bulk endpoint dùng một consent cho 10 order | Kiểm tra từng resource, không vượt scope |
-| 43 | Cache DTO quyền cao của Lan được dùng cho Hạnh | Không lộ field không được hỗ trợ |
-| 44 | Signed URL từ session cũ sau revoke | Không phát URL mới từ grant đã thu hồi |
-| 45 | Worker dùng queue payload `target=Lan` mà không check case | Không thực thi |
-| 46 | Support agent dùng impersonation để tự approve request maker | **DENY** theo SoD/action policy |
-| 47 | Người dùng từ chối, admin ghi `consent=true` trong DB | Hệ thống không chấp nhận con đường giả mạo |
-| 48 | Emergency break-glass không có consent | Chỉ qua workflow ngoại lệ nếu policy cho phép |
-| 49 | Audit chỉ ghi target Lan mà quên actor Hạnh | Test phát hiện thiếu provenance |
-| 50 | User xem lịch sử và thu hồi consent qua tài khoản khác | Phải xác thực đúng target hoặc quyền quản trị đặc biệt |
-| 51 | Hai request revoke và read chạy đồng thời | Bảo đảm mức nhất quán được cam kết |
-| 52 | Case khác dùng cùng consent ID | **DENY**, sai case/target |
-| 53 | Session gắn consent version cũ | **DENY** |
-| 54 | Consent của Lan được ghi thiếu proof/verifiedAt | Không được coi là consent hợp lệ |
-| 55 | Admin tenant A dùng hỗ trợ xem user tenant B | **DENY** nếu thiếu exception cụ thể |
-| 56 | Agent hết session nhưng vẫn giữ UI màn hình impersonation | UI không được gọi API bằng quyền cũ |
+| 1 | Hanh reads O-17/A with valid uc-501, ss-901 | **PERMIT** |
+| 2 | Hanh accesses while CR-501 is still `requested` | **DENY**, no consent yet |
+| 3 | Lan chooses to decline CR-501 | No usable consent created |
+| 4 | Hanh self-POSTs `approved=true` | No consent created |
+| 5 | Hanh sends `consentedByUserId=Lan` in body | Does not alter user proof |
+| 6 | Minh uses Hanh's consent | **DENY**, wrong agent |
+| 7 | Hanh switches target user to Binh | **DENY**, wrong target |
+| 8 | Hanh uses uc-501 to read O-18/A | **DENY**, wrong resource |
+| 9 | Hanh uses uc-501 to read O-17/B | **DENY**, wrong tenant |
+| 10 | Hanh calls `order.update` under read consent | **DENY** |
+| 11 | Hanh calls `order.export` or `payment.approve` | **DENY** |
+| 12 | Hanh has support role but lost case assignment | **DENY** |
+| 13 | Hanh is deactivated | **DENY** |
+| 14 | User Lan is deactivated or loses source permission on O-17 | **DENY** |
+| 15 | CS-501 is closed | **DENY** |
+| 16 | Consent expired | **DENY** |
+| 17 | Support session expires before consent | **DENY** |
+| 18 | Session `ended` while consent still approved | **DENY** |
+| 19 | Lan revokes consent version 4 → 5 | Session version 4 no longer gets Permit |
+| 20 | Agent hits cached Permit response after revoke | Does not exceed committed revocation boundary |
+| 21 | Scope changed in request after user saw UI | Require new consent, do not silently alter |
+| 22 | Case reassigned from Hanh to Minh | Consent bound to Hanh does not grant Minh |
+| 23 | Agent requests extending TTL from 30 min to 2 hours | Cannot self-extend; bound by policy max / re-consent |
+| 24 | User belongs to two tenants; confirms consent in other tenant | Cannot use cross-context |
+| 25 | Confirmation link forwarded to someone else | Other person cannot accept for Lan |
+| 26 | CSRF triggers POST accept from external site | Blocked by CSRF/Origin |
+| 27 | GET link in email auto-accepts | No permission change |
+| 28 | Nonce reused to accept twice | Does not create two active consents violating policy |
+| 29 | Request expired yet user clicks accept | No grant created |
+| 30 | Support role carried in old JWT after revocation | No Permit exceeding freshness policy |
+| 31 | Agent MFA expired | **DENY/STEP-UP**, no data released |
+| 32 | Agent MFA valid yet missing consent | **DENY** |
+| 33 | Consent exists yet support agent lacks permission | **DENY** |
+| 34 | Target has O-17 permission yet consent omits O-17 | **DENY** |
+| 35 | Consent covers O-17 yet target lacks O-17 permission | **DENY** |
+| 36 | User opens multiple tabs and clicks revoke in another tab | Post-revoke requests do not get Permit |
+| 37 | Consent store unavailable | **Fail closed** |
+| 38 | PDP returns `INDETERMINATE`/`NOT_APPLICABLE` | Do not execute |
+| 39 | Mandatory audit fails to write before data release | Do not release data |
+| 40 | Support queries GraphQL instead of REST | Enforces same scope/policy |
+| 41 | Search/list returns order counts beyond O-17 | Do not leak data outside consent |
+| 42 | Bulk endpoint uses one consent for 10 orders | Check each resource, do not exceed scope |
+| 43 | Lan's high-privilege cached DTO used for Hanh | Do not leak unsupported fields |
+| 44 | Signed URL from old session after revoke | Do not issue new URLs from revoked grant |
+| 45 | Worker relies on queue payload `target=Lan` without checking case | Do not execute |
+| 46 | Support agent uses impersonation to self-approve maker request | **DENY** per SoD/action policy |
+| 47 | User declines, admin writes `consent=true` in DB | System rejects forged path |
+| 48 | Emergency break-glass without consent | Only via exception workflow if policy permits |
+| 49 | Audit logs only target Lan, omitting actor Hanh | Test detects missing provenance |
+| 50 | User views history and revokes consent via another account | Must authenticate exact target or special admin role |
+| 51 | Concurrent revoke and read requests | Satisfies committed consistency level |
+| 52 | Different case reuses same consent ID | **DENY**, wrong case/target |
+| 53 | Session bound to old consent version | **DENY** |
+| 54 | Lan's consent recorded missing proof/verifiedAt | Not treated as valid consent |
+| 55 | Tenant A admin uses support to view tenant B user | **DENY** absent explicit exception |
+| 56 | Agent session expired while keeping impersonation UI open | UI cannot call APIs with stale privileges |
 
-### Pseudocode test tích hợp
+### Integration Test Pseudocode
 
 ```ts
-test("support không được tự tạo consent của user", async () => {
+test("support cannot fabricate user consent", async () => {
   const response = await api.post(
     "/me/support-consent-requests/CR-501/accept",
   ).asUser("agent-hanh")
@@ -1149,7 +1149,7 @@ test("support không được tự tạo consent của user", async () => {
     .toBe(false);
 });
 
-test("consent bị thu hồi thì session cũ không đọc được", async () => {
+test("revoked consent prevents old session from reading", async () => {
   await consents.revokeAsTarget("user-lan", "uc-501");
   const response = await api.get(
     "/support/tenants/A/cases/CS-501/sessions/ss-901/orders/O-17",
@@ -1159,7 +1159,7 @@ test("consent bị thu hồi thì session cũ không đọc được", async () 
   expect(response.body).not.toContain("O-17-secret");
 });
 
-test("consent chỉ dành đúng agent và đúng order", async () => {
+test("consent applies only to exact agent and exact order", async () => {
   const wrongAgent = await supportReadAs(
     "agent-minh", "CS-501", "ss-901", "O-17",
   );
@@ -1171,7 +1171,7 @@ test("consent chỉ dành đúng agent và đúng order", async () => {
   expect(wrongResource.status).not.toBe(200);
 });
 
-test("read-only consent không thể dùng để approve thanh toán", async () => {
+test("read-only consent cannot be used to approve payments", async () => {
   const response = await api.post(
     "/support/tenants/A/cases/CS-501/payments/P-17/approve",
   ).asUser("agent-hanh")
@@ -1181,7 +1181,7 @@ test("read-only consent không thể dùng để approve thanh toán", async () 
   expect(await payments.stateOf("A", "P-17")).not.toBe("approved");
 });
 
-test("audit nghĩa vụ lỗi thì không phát dữ liệu", async () => {
+test("mandatory audit failure blocks releasing data", async () => {
   auditRepository.failNextInsert();
   const response = await supportReadAs(
     "agent-hanh", "CS-501", "ss-901", "O-17",
@@ -1192,71 +1192,71 @@ test("audit nghĩa vụ lỗi thì không phát dữ liệu", async () => {
 });
 ```
 
-Đây là **pseudocode**: helper/fixture cần hiện thực theo framework thực. Cần kiểm thử **đường API thật, dữ liệu trả về, database, cache, queue, audit, file export và thời điểm revoke**, không chỉ HTTP status. Khi request bị Deny, audit về **nỗ lực bị từ chối** là hợp lệ; không được xuất hiện audit truy cập thành công giả.
+This is **pseudocode**: helpers/fixtures must be implemented per the real framework. Test **real API routes, response bodies, databases, caches, queues, audits, file exports, and revocation timing**, not just HTTP status codes. When a request is Denied, auditing the **denied attempt** is valid; a fake successful-access audit must never appear.
 
-## 20. Bài tập tình huống
+## 20. Case Study Exercise
 
-Một SaaS quản lý hồ sơ có chính sách:
+A records-management SaaS has the policy:
 
-- Tenant A và tenant B tách biệt.
-- User An trong A có thể đọc hồ sơ F-10 và F-11 thuộc mình; F-12 là hồ sơ restricted.
-- Support agent Bình được phân công xử lý case CS-10 cho An.
-- An đồng ý cho Bình **chỉ xem F-10 trong 20 phút**, phục vụ lỗi hiển thị, không cho export/update.
-- Support admin Mai có quyền phân công case nhưng **không tự thay consent của An**.
-- Mọi request impersonation phải có consent active, actor đúng case, MFA, tenant/object/field checks và audit.
-- Nếu không thể xác minh consent/identity, không cho truy cập.
+- Tenant A and tenant B are isolated.
+- User An in A can read records F-10 and F-11 belonging to him; F-12 is a restricted record.
+- Support agent Binh is assigned to handle case CS-10 for An.
+- An consents to let Binh **view F-10 only for 20 minutes** for a display bug, disallowing export/update.
+- Support admin Mai can assign cases but **cannot substitute for An's consent**.
+- Every impersonation request requires active consent, exact case actor, MFA, tenant/object/field checks, and audit.
+- If consent/identity cannot be verified, deny access.
 
-| Yêu cầu | Kết quả |
+| Request | Outcome |
 | --- | --- |
-| Bình đọc F-10/A trong phiên hợp lệ | **PERMIT** nếu các điều kiện còn lại đúng |
-| Bình đọc F-11/A dù An cũng sở hữu | **DENY**, ngoài scope consent |
-| Bình đọc F-12/A restricted | **DENY**, không có consent và giới hạn dữ liệu |
-| Bình xuất PDF F-10 | **DENY**, action export không được cấp |
-| Bình PATCH F-10 | **DENY**, support chỉ read |
-| Mai dùng consent An cấp Bình để xem F-10 | **DENY**, sai agent |
-| Mai tạo consent thay An qua console | **DENY**, không có xác nhận của target |
-| An chọn từ chối một đề nghị mới | Không có quyền impersonate từ đề nghị đó |
-| An revoke khi Bình đang đọc F-10 | Các truy cập tiếp theo phải tuân mốc thu hồi |
-| Case CS-10 đóng trước khi consent hết hạn | **DENY** vì purpose/case không còn active |
-| Bình bị chuyển sang tenant B | Đánh giá lại quyền, không tự dùng session cũ |
-| Bình không còn MFA mới | **DENY/STEP-UP** theo chính sách |
-| User mất kết nối, không thể phản hồi consent | Không giả mạo đồng ý; dùng workflow khác nếu được phép |
-| Có yêu cầu khẩn cấp không có user consent | Chỉ qua **break-glass riêng**, nếu được policy chấp nhận |
+| Binh reads F-10/A in valid session | **PERMIT** if remaining conditions pass |
+| Binh reads F-11/A even though An owns it | **DENY**, outside consent scope |
+| Binh reads restricted F-12/A | **DENY**, lacking consent and data limits |
+| Binh exports F-10 PDF | **DENY**, export action not granted |
+| Binh PATCHes F-10 | **DENY**, support is read-only |
+| Mai uses An's consent for Binh to view F-10 | **DENY**, wrong agent |
+| Mai creates consent on An's behalf via console | **DENY**, missing target confirmation |
+| An chooses to decline a new request | No impersonation access from that request |
+| An revokes while Binh is reading F-10 | Subsequent accesses must obey revocation cutoff |
+| Case CS-10 closes before consent expires | **DENY** because purpose/case no longer active |
+| Binh transfers to tenant B | Re-evaluate permissions, do not reuse old session |
+| Binh no longer has fresh MFA | **DENY/STEP-UP** per policy |
+| User offline, unable to respond to consent | Never forge consent; use another workflow if allowed |
+| Urgent need without user consent | Only via **dedicated break-glass**, if accepted by policy |
 
-**Câu hỏi 1:** Vì sao việc An bấm “Đồng ý” chưa đủ chứng minh Bình có quyền xem F-10?
+**Question 1:** Why is An clicking "Accept" not enough to prove Binh can view F-10?
 
-**Trả lời:** Consent chỉ là một điều kiện. Backend còn phải xác minh đúng agent Bình và case CS-10, quyền support của Bình, tenant A, phiên hỗ trợ còn hiệu lực, quyền của An trên F-10, action read, phạm vi field và nghĩa vụ audit.
+**Answer:** Consent is only one condition. The backend must still verify exact agent Binh and case CS-10, Binh's support permissions, tenant A, active support session, An's permissions on F-10, read action, field scope, and audit obligations.
 
-**Câu hỏi 2:** Điều gì phải xảy ra nếu Bình muốn mở rộng từ F-10 sang F-11?
+**Question 2:** What must happen if Binh wants to expand from F-10 to F-11?
 
-**Trả lời:** Một **yêu cầu consent mới hoặc thay scope qua workflow được xác nhận lại**; không âm thầm sửa bản ghi đã approved. Phải đánh giá quyền của An trên F-11 và quyền hỗ trợ của Bình tại use-time.
+**Answer:** A **new consent request or scope change via a re-confirmed workflow**; never silently edit the approved record. An's permissions on F-11 and Binh's support permissions must be evaluated at use-time.
 
-**Câu hỏi 3:** Nếu agent đã được Lan đồng ý hỗ trợ nhưng tác động trái phép trước khi revocation event được đồng bộ, có thể kết luận “hệ thống an toàn vì DB đã revoked” không?
+**Question 3:** If an agent had Lan's support consent yet acted unauthorizedly before the revocation event synced, can one conclude "the system is safe because the DB is revoked"?
 
-**Trả lời:** Không. Cần kiểm tra **mốc hiệu lực được cam kết** và toàn bộ PEP/cache/session/worker. Một bản ghi revoked chỉ chứng minh nguồn dữ liệu đã thay đổi, không chứng minh mọi đường thực thi đã chặn grant cũ.
+**Answer:** No. One must inspect the **committed effective boundary** and all PEPs/caches/sessions/workers. A revoked record only proves the data source changed, not that every execution path blocked the old grant.
 
-### Bài luyện tập thiết kế
+### Design Practice Exercise
 
-Thiết kế hai endpoint:
+Design two endpoints:
 
 ```text
 POST /me/support-consent-requests/:requestId/accept
 POST /me/support-consents/:consentId/revoke
 ```
 
-Đề xuất cụ thể:
+Specify concretely:
 
-1. Cách xác thực user đích và chống CSRF/clickjacking.
-2. Cách đóng băng actor, case, action, resource và thời hạn người dùng đã thấy.
-3. Cách lưu bằng chứng user xác nhận, tránh nhầm consent request với consent approved.
-4. Cách ràng consent với một support session được cấp sau đó.
-5. Cách tăng version, kết thúc session và làm cache mất hiệu lực khi revoke.
-6. Cách ghi audit **actor hỗ trợ** và **target user** riêng.
-7. Kế hoạch test hai tenant, hai agent, nhiều tài nguyên, expiry và concurrent revoke.
-8. Hành vi fail-closed khi kho consent hoặc IAM không phản hồi.
+1. How to authenticate the target user and defend against CSRF/clickjacking.
+2. How to freeze the actor, case, action, resource, and duration the user viewed.
+3. How to store user confirmation proof, avoiding confusing consent requests with approved consents.
+4. How to bind consent to a subsequently issued support session.
+5. How to increment version, terminate sessions, and invalidate caches on revoke.
+6. How to audit **support actor** and **target user** separately.
+7. A test plan covering two tenants, two agents, multiple resources, expiry, and concurrent revoke.
+8. Fail-closed behavior when the consent store or IAM stops responding.
 
-Một phương án tốt phải chứng minh **consent thực sự đến từ user**, quyền của operator và target vẫn được đánh giá riêng, và việc thu hồi **thực sự chặn được truy cập theo hợp đồng**.
+A strong design must prove **consent genuinely came from the user**, operator and target permissions are still evaluated separately, and revocation **truly blocks access per contract**.
 
-## Ghi nhớ
+## Takeaways
 
-**User consent** trong impersonation là sự đồng ý **cụ thể, có thông tin, có chủ đích, có thể từ chối và thu hồi**, được xác minh từ chính user đích hoặc chủ thể được phép xác nhận thay theo chính sách. Không tin `consent=true`, `targetUserId`, header impersonation hoặc một email click làm bằng chứng. Giữ tách biệt **actor support, target user, người xác nhận, case, consent và session**; ràng buộc grant theo **tenant–resource–action–purpose–thời hạn–phiên bản**. Server phải lấy giao của **quyền operator, quyền user đích, phạm vi consent và ABAC**, áp read-only/field masking, MFA, audit và revocation fence phù hợp. Không dùng user consent để bỏ qua maker-checker, cấp quyền quản trị hoặc che giấu break-glass. Khi không xác minh được danh tính, consent hoặc policy, hãy **deny by default và fail closed**.
+**User consent** in impersonation is **specific, informed, intentional, declinable, and revocable** agreement verified from the target user themselves or a policy-authorized representative. Never trust `consent=true`, `targetUserId`, impersonation headers, or an email click as proof. Keep **support actor, target user, confirmer, case, consent, and session** separate; bind grants by **tenant–resource–action–purpose–duration–version**. The server must take the intersection of **operator permissions, target user permissions, consent scope, and ABAC**, enforcing read-only/field masking, MFA, auditing, and proper revocation fences. Never use user consent to bypass maker-checker, grant admin rights, or disguise break-glass access. When identity, consent, or policy cannot be verified, **deny by default and fail closed**.

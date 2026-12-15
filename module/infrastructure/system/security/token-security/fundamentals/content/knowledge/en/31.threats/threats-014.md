@@ -1,39 +1,39 @@
-# CSRF khi dùng cookie token
+# CSRF When Using Cookie Tokens
 
-Một ứng dụng quản lý hóa đơn dùng access token hoặc session ID trong cookie `HttpOnly`. Người dùng đã đăng nhập vào `https://invoice.example.test` và mở thêm trang của kẻ tấn công. Trang đó gửi một request thay đổi tài khoản tới Invoice API. Trình duyệt có thể **tự đính kèm cookie của Invoice API** vào request, mặc dù người dùng không hề chủ động thực hiện thao tác ở ứng dụng chính.
+An invoicing application stores an access token or session ID in an `HttpOnly` cookie. A user has logged in to `https://invoice.example.test` and opens an attacker's page in another tab. That page submits a request to modify account details on the Invoice API. The browser may **automatically attach the Invoice API's cookie** to the request, even though the user never intentionally triggered the action in the main application.
 
-Đó là bản chất của **Cross-Site Request Forgery (CSRF)**: kẻ tấn công lợi dụng **quyền xác thực được trình duyệt tự động gửi** để kích hoạt thao tác thay mặt nạn nhân. Vấn đề không phải kẻ tấn công biết được giá trị access token; họ có thể **không đọc được cookie `HttpOnly`**, không giải mã JWT, không biết mật khẩu, nhưng vẫn dụ trình duyệt của nạn nhân gửi một yêu cầu có credential.
+That is the essence of **Cross-Site Request Forgery (CSRF)**: an attacker abuses **ambient authentication automatically transmitted by the browser** to trigger state-changing actions on the victim's behalf. The issue is not that the attacker knows the access token value; they may be **unable to read the `HttpOnly` cookie**, cannot decode the JWT, and do not know the password, yet still trick the victim's browser into sending an authenticated request.
 
-Trong module **Security Token Security Fundamentals**, bài **“CSRF khi dùng cookie token”** thuộc chương **Threats** làm rõ ranh giới giữa **lưu token an toàn**, **xác thực**, **phân quyền OAuth 2.0/OIDC** và **bảo vệ request**. Trọng tâm gồm: cơ chế gửi cookie tự động (*ambient authority*), `SameSite`/`Secure`/`HttpOnly`, CSRF token, Origin/Fetch Metadata, CORS, Backend For Frontend (BFF), login/logout/refresh CSRF, Java/Spring Security và ma trận kiểm thử.
+Within the **Security Token Security Fundamentals** module, the **“CSRF When Using Cookie Tokens”** article in the **Threats** chapter clarifies the boundaries between **secure token storage**, **authentication**, **OAuth 2.0/OIDC authorization**, and **request protection**. Key topics include automatic cookie transmission (*ambient authority*), `SameSite`/`Secure`/`HttpOnly`, CSRF tokens, Origin/Fetch Metadata, CORS, Backend For Frontend (BFF), login/logout/refresh CSRF, Java/Spring Security, and a testing matrix.
 
-**Thông điệp quan trọng nhất:** **Đưa JWT vào cookie `HttpOnly` có thể giúp giảm việc JavaScript đọc trộm token, nhưng không tự chống CSRF.** Nếu server chấp nhận cookie làm credential, request thay đổi trạng thái cần một cơ chế chứng minh **yêu cầu xuất phát từ tương tác hợp lệ trong ngữ cảnh ứng dụng**, không chỉ chứng minh có cookie hợp lệ.
+**Key takeaway:** **Putting a JWT in an `HttpOnly` cookie helps prevent JavaScript from stealing the token, but it does not stop CSRF.** Whenever a server accepts a cookie as a credential, state-changing requests require a mechanism proving **the request originated from legitimate user interaction within the application context**, not merely that a valid cookie is present.
 
-## 1. Threat model: attacker có gì và không cần có gì?
+## 1. Threat Model: What Does the Attacker Have and Need?
 
-Giả sử hệ thống dùng:
+Suppose the system uses:
 
 ~~~text
-Ứng dụng chính (victim origin):
+Main application (victim origin):
   https://invoice.example.test
 
 API:
   POST https://invoice.example.test/api/account/email
 
-Cookie xác thực:
+Authentication cookie:
   __Host-session=<opaque-session-id>
   Secure; HttpOnly; SameSite=None; Path=/
 
-Trang do attacker kiểm soát:
+Attacker-controlled site:
   https://evil.invalid
 ~~~
 
-`SameSite=None; Secure` trong ví dụ cho phép cookie được gửi ở ngữ cảnh cross-site nếu trình duyệt và chính sách cookie cho phép. Ta chọn cấu hình này **để minh họa điều kiện CSRF**, không khuyến nghị dùng `SameSite=None` cho mọi ứng dụng.
+`SameSite=None; Secure` in this example allows cookies to be sent in cross-site contexts when permitted by the browser and cookie policy. We choose this setting **to illustrate CSRF conditions**, not as a general recommendation for all applications.
 
-Attacker có thể khiến nạn nhân tải HTML:
+The attacker can cause the victim to load HTML:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <body>
   <form id="change" method="POST"
         action="https://invoice.example.test/api/account/email">
@@ -47,7 +47,7 @@ Attacker có thể khiến nạn nhân tải HTML:
 </html>
 ~~~
 
-Trình duyệt cố gửi một HTTP POST đến Invoice API. **Nếu** cookie policy cho phép, browser tự gắn `Cookie: __Host-session=...` vào request tới domain đích:
+The browser attempts an HTTP POST to the Invoice API. **If** cookie policy permits, the browser automatically attaches `Cookie: __Host-session=...` to the request toward the target domain:
 
 ~~~http
 POST /api/account/email HTTP/1.1
@@ -59,7 +59,7 @@ Content-Type: application/x-www-form-urlencoded
 newEmail=attacker-controlled%40example.invalid
 ~~~
 
-Nếu backend chỉ làm:
+If the backend merely performs:
 
 ~~~text
 session = lookup(Cookie["__Host-session"])
@@ -67,33 +67,33 @@ if session.isAuthenticated:
     updateEmail(session.user, request.newEmail)
 ~~~
 
-thao tác có thể thành công **mà không cần attacker đọc response**. Đây là lỗi CSRF. Cơ chế bảo vệ cần đảm bảo những request kiểu này **bị chặn trước khi cập nhật dữ liệu**.
+the operation can succeed **without the attacker ever reading the response**. This is a CSRF vulnerability. Protection mechanisms must ensure such requests **are blocked before modifying any data**.
 
-### Những tiền đề để CSRF xảy ra
+### Preconditions for CSRF
 
-1. **Nạn nhân có trạng thái xác thực hợp lệ** trong browser đối với ứng dụng đích.
-2. **Credential được tự động gửi** theo loại request/ngữ cảnh, thường là cookie; cũng có thể là HTTP authentication khác được browser quản lý.
-3. Attacker điều khiển một trang/đường dẫn hoặc cách khiến browser tạo request đến ứng dụng đích.
-4. Endpoint đích có **tác động thay đổi trạng thái** hoặc hậu quả bảo mật.
-5. Server **không xác thực đủ nguồn gốc/ý định request** hoặc có lỗ hổng trong các lớp phòng vệ.
+1. **The victim holds a valid authenticated state** in the browser for the target application.
+2. **Credentials are transmitted automatically** depending on the request type/context—typically cookies, or other browser-managed HTTP authentication.
+3. The attacker controls a page, link, or mechanism that causes the browser to issue a request to the target application.
+4. The target endpoint has **state-changing effects** or security consequences.
+5. The server **fails to adequately verify request provenance/intent**, or has flaws across its defense layers.
 
-Nếu cookie là `SameSite=Strict` hoặc `Lax`, một số request từ `evil.invalid` có thể **không mang cookie**, nên ví dụ trên sẽ thất bại ở điều kiện gửi credential. Nhưng ứng dụng vẫn cần đánh giá **sibling subdomain cùng site**, cookie policy thực tế, luồng điều hướng và các endpoint khác; `SameSite` không thay hoàn toàn lớp CSRF protection.
+If the cookie is `SameSite=Strict` or `Lax`, certain requests from `evil.invalid` may **omit the cookie**, causing this specific example to fail at the credential-attachment step. However, applications must still evaluate **same-site sibling subdomains**, actual browser cookie behavior, navigation flows, and other endpoints; `SameSite` does not completely replace dedicated CSRF protection.
 
-### CSRF không cần lấy được token
+### CSRF Does Not Require Stealing the Token
 
-| Rủi ro | Attacker cần gì? | Bản chất |
+| Risk | What the attacker needs | Core nature |
 |---|---|---|
-| **CSRF cookie-authenticated API** | Khiến browser gửi request kèm credential tự động | **Dùng nhờ** phiên nạn nhân |
-| **XSS đánh cắp token từ `localStorage`** | Chạy JavaScript trong origin ứng dụng | Có thể **đọc** token nếu token được lưu ở JS storage |
-| **XSS trên ứng dụng có `HttpOnly`** | Chạy JavaScript trong origin ứng dụng | Có thể **gửi yêu cầu cùng origin** dù không đọc cookie; `HttpOnly` không vô hiệu XSS |
-| **Bearer token replay** | Có nguyên chuỗi bearer token | Gửi token trực tiếp tới RS, không cần browser nạn nhân |
-| **Session fixation** | Ảnh hưởng giá trị session trước/sau login | Buộc phiên liên kết sai danh tính hoặc không rotate |
+| **CSRF on cookie-authenticated API** | Trick the browser into sending a request with ambient credentials | **Abuses** the victim's session |
+| **XSS stealing token from `localStorage`** | Execute JavaScript inside the app's origin | Can **read** the token if kept in JS storage |
+| **XSS on an `HttpOnly`-cookie app** | Execute JavaScript inside the app's origin | Can **issue same-origin requests** without reading the cookie; `HttpOnly` does not neutralize XSS |
+| **Bearer token replay** | Possess the raw bearer token string | Sends the token directly to the RS without the victim's browser |
+| **Session fixation** | Influence session values before/after login | Forces session binding to the wrong identity or skips rotation |
 
-CSRF, XSS và token replay **có mối liên hệ nhưng là ba threat models khác nhau**. Không thay CSRF token bằng CSP, và không thay chống XSS bằng `SameSite`.
+CSRF, XSS, and token replay **are related yet distinct threat models**. Never replace CSRF tokens with CSP, and never replace XSS defenses with `SameSite`.
 
-## 2. Tại sao cookie JWT vẫn chịu CSRF?
+## 2. Why Are JWT Cookies Still Vulnerable to CSRF?
 
-Một backend có thể phát cookie:
+A backend might issue a cookie:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -101,114 +101,114 @@ Set-Cookie: __Host-access=<signed-jwt>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-JWT có thể có chữ ký hợp lệ, `iss`, `aud`, `scope` và `exp` đúng. Những kiểm tra đó chứng minh **token được phát và có quyền gì**; chúng **không chứng minh ai đã chủ động khởi tạo HTTP request hiện tại**.
+The JWT may carry a valid signature and valid `iss`, `aud`, `scope`, and `exp`. Those checks prove **who issued the token and what permissions it grants**; they **do not prove who intentionally initiated the current HTTP request**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Browser có cookie
-    participant E as Trang attacker
+    actor U as User
+    participant B as Browser with Cookie
+    participant E as Attacker Page
     participant RS as Invoice API
-    U->>B: Đăng nhập Invoice Web trước đó
+    U->>B: Logged into Invoice Web earlier
     RS-->>B: Set-Cookie session/JWT
-    U->>E: Vô tình mở evil.invalid
-    E-->>B: HTML form / request cross-origin
-    B->>RS: Request + cookie (nếu browser cookie policy cho phép)
-    RS->>RS: JWT signature/exp/scope đều hợp lệ
-    Note over RS: Nếu thiếu CSRF check, request có thể thay đổi dữ liệu
-    RS-->>B: Response (attacker không cần đọc)
+    U->>E: Unwittingly opens evil.invalid
+    E-->>B: HTML form / cross-origin request
+    B->>RS: Request + cookie (if browser cookie policy allows)
+    RS->>RS: JWT signature/exp/scope all valid
+    Note over RS: Without a CSRF check, request may modify data
+    RS-->>B: Response (attacker need not read it)
 ~~~
 
-**JWT không có “CSRF-proof” mặc định.** Một JWT có `jti` không tự chứng minh request là lần đầu hoặc được user chấp thuận. Nếu token nằm trong cookie, nó được browser gửi theo quy tắc cookie; việc xác thực chữ ký JWT không giải quyết **request provenance**.
+**JWTs are not inherently “CSRF-proof”.** A JWT with a `jti` does not prove a request is first-party or user-intended. Once stored in a cookie, the browser transmits it according to cookie rules; verifying the JWT signature does not establish **request provenance**.
 
-### Phân biệt “token trong cookie” và “token trong Authorization header”
+### Distinguishing “Token in a Cookie” vs. “Token in an Authorization Header”
 
-| Cách trình token | Có browser tự gửi credential? | CSRF trong mô hình thông thường | Rủi ro bổ sung |
+| Presentation method | Browser sends credential automatically? | Typical CSRF exposure | Additional risks |
 |---|---|---|---|
-| **Session ID trong `HttpOnly` cookie** | Có, theo cookie policy | **Có thể có**, cần CSRF defense | Session theft/fixation, XSS vẫn gửi request được |
-| **JWT access token trong `HttpOnly` cookie** | Có | **Có thể có**, chữ ký không chặn | Token theft/replay, expiry và revoke |
-| **Refresh token trong `HttpOnly` cookie** | Có ở endpoint phù hợp | **Có thể có** tại `/refresh`/grant management | Refresh abuse/rotation races |
-| **BFF cookie, BFF giữ access token server-side** | Browser gửi BFF cookie tự động | **Có thể có** ở BFF endpoints | BFF phải chặn CSRF trước khi gọi RS |
-| **Access token do JS chủ động thêm `Authorization: Bearer ...`** | Không được browser tự thêm như cookie trong mô hình này | Cross-site form không tự có header đó, giảm vector CSRF cổ điển | JS-readable token có nguy cơ XSS/token theft |
-| **DPoP-bound access token trong JS client** | Client chủ động tạo proof và header | Không tự giống cookie ambient auth; cần kiểm kiến trúc | Key theft/XSS/signing oracle và proof replay |
+| **Session ID in `HttpOnly` cookie** | Yes, per cookie policy | **Possible**, needs CSRF defense | Session theft/fixation; XSS can still issue requests |
+| **JWT access token in `HttpOnly` cookie** | Yes | **Possible**, signature does not stop it | Token theft/replay, expiry and revocation |
+| **Refresh token in `HttpOnly` cookie** | Yes on matching endpoints | **Possible** on `/refresh`/grant management | Refresh abuse / rotation races |
+| **BFF cookie; BFF keeps access token server-side** | Browser auto-sends BFF cookie | **Possible** on BFF endpoints | BFF must block CSRF before calling RS |
+| **Access token actively attached by JS via `Authorization: Bearer ...`** | Not auto-attached by browser like cookies in this model | Cross-site forms cannot attach the header, reducing classic CSRF | JS-readable tokens carry XSS/token theft risk |
+| **DPoP-bound access token in JS client** | Client actively builds proof and header | Does not behave like cookie ambient auth; review architecture | Key theft/XSS/signing oracle and proof replay |
 
-Không có lựa chọn nào “an toàn tuyệt đối”. **BFF + cookie `HttpOnly` + CSRF defense + chống XSS** thường là một phương án cân bằng cho web app có backend; Bearer token trong JS có tradeoff khác về XSS và storage.
+No choice is “silver-bullet secure”. **BFF + `HttpOnly` cookie + CSRF defense + XSS protection** is often a balanced pattern for web apps with a backend; Bearer tokens in JavaScript involve different tradeoffs around XSS and storage.
 
-## 3. `HttpOnly`, `Secure`, `SameSite`, `Domain`, `Path` có vai trò gì?
+## 3. Roles of `HttpOnly`, `Secure`, `SameSite`, `Domain`, and `Path`
 
-Cookie attributes là **lớp phòng vệ quan trọng**, nhưng mỗi attribute giải quyết một mục tiêu khác:
+Cookie attributes provide **important defense layers**, each targeting a distinct goal:
 
-| Thuộc tính | Mục tiêu chính | Có tự chặn CSRF không? |
+| Attribute | Primary Purpose | Automatically prevents CSRF? |
 |---|---|---|
-| **`HttpOnly`** | Ngăn JavaScript đọc/ghi cookie qua `document.cookie` | **Không**: browser vẫn tự gửi cookie trong HTTP request |
-| **`Secure`** | Chỉ gửi cookie qua HTTPS (với quy tắc browser tương ứng) | **Không**: CSRF có thể xảy ra hoàn toàn trên HTTPS |
-| **`SameSite=Strict`** | Hạn chế gửi cookie trong các ngữ cảnh cross-site, kể cả top-level navigation | Giảm vector CSRF, nhưng **same-site cross-origin** và các flow vẫn cần review |
-| **`SameSite=Lax`** | Gửi trong ngữ cảnh same-site và một số top-level cross-site navigation với safe methods | Giảm CSRF cross-site POST phổ biến, **không bảo vệ mọi ngữ cảnh** |
-| **`SameSite=None; Secure`** | Cho phép cookie ở các ngữ cảnh cross-site nếu browser cho phép | Tạo bề mặt CSRF cao hơn nếu thiếu defense |
-| **`Domain`** | Quy định hostname nào được nhận cookie; có thể mở rộng sang subdomains | Scope quá rộng tăng rủi ro cookie injection/sharing |
-| **`Path`** | Quy định các path yêu cầu sẽ gửi cookie | **Không** phải access-control boundary |
-| **Cookie prefix `__Host-`** | Buộc `Secure`, `Path=/` và **không có `Domain`** ở browser hỗ trợ | Giảm cookie injection từ sibling subdomain; **không tự chống CSRF** |
-| **Cookie prefix `__Secure-`** | Buộc `Secure` ở browser hỗ trợ | Không chặn request giả |
+| **`HttpOnly`** | Blocks JavaScript from reading/writing via `document.cookie` | **No**: the browser still sends the cookie on HTTP requests |
+| **`Secure`** | Transmits cookie only over HTTPS (per browser rules) | **No**: CSRF works seamlessly over HTTPS |
+| **`SameSite=Strict`** | Restricts cookie transmission in cross-site contexts, including top-level navigations | Reduces CSRF vectors, yet **same-site cross-origin** and flows still require review |
+| **`SameSite=Lax`** | Sends in same-site contexts and certain top-level cross-site navigations with safe methods | Mitigates common cross-site POST CSRF, **does not protect all contexts** |
+| **`SameSite=None; Secure`** | Permits cookies in cross-site contexts if browser allows | Expands CSRF surface if defenses are absent |
+| **`Domain`** | Specifies eligible hostnames; can widen to subdomains | Overly broad scope increases cookie injection/sharing risk |
+| **`Path`** | Specifies request paths receiving the cookie | **Not** an access-control boundary |
+| **Cookie prefix `__Host-`** | Enforces `Secure`, `Path=/`, and **no `Domain`** in supporting browsers | Mitigates cookie injection from sibling subdomains; **does not stop CSRF** |
+| **Cookie prefix `__Secure-`** | Enforces `Secure` in supporting browsers | Does not block forged requests |
 
-### Host-only cookie và sibling subdomains
+### Host-Only Cookies and Sibling Subdomains
 
-Cookie:
+A cookie:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Là host-only vì không có `Domain`. Điều này giúp tránh một subdomain khác đặt cookie có `Domain=example.test` rồi chiếm cùng tên cookie với prefix `__Host-` ở host đích. **Nhưng khi browser gửi request tới chính `invoice.example.test`, cookie host-only vẫn được gửi đến host đó**, dù request **được khởi tạo từ một trang sibling cùng site**.
+is host-only because it omits `Domain`. This prevents another subdomain from setting a cookie with `Domain=example.test` and colliding with the target host's cookie name under `__Host-`. **However, when the browser sends a request to `invoice.example.test` itself, the host-only cookie is still sent to that host**, even if the request **was initiated from a same-site sibling page**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Origin trang attacker:
+Attacker page origin:
   https://promo.example.test
 
-Origin API:
+API origin:
   https://invoice.example.test
 
-Same origin?  NO (host khác)
-Same site?    Có thể YES (cùng scheme + registrable domain)
+Same origin?  NO (different host)
+Same site?    Potentially YES (same scheme + registrable domain)
 
-Nếu promo.example.test bị takeover:
-  SameSite=Strict/Lax có thể vẫn cho cookie của Invoice
-  đi kèm request tới invoice.example.test vì request same-site.
+If promo.example.test suffers takeover:
+  SameSite=Strict/Lax may still attach Invoice cookies
+  on requests to invoice.example.test because the request is same-site.
 ~~~
 
-**Same-site khác same-origin.** Với **schemeful same-site**, scheme cũng có vai trò: `https://foo.example.test` và `http://bar.example.test` không nhất thiết được coi same-site. Phân loại site còn phụ thuộc **Public Suffix List**, nên không suy chỉ từ việc các hostname có hậu tố trông giống nhau.
+**Same-site is not same-origin.** Under **schemeful same-site**, the scheme matters too: `https://foo.example.test` and `http://bar.example.test` are not necessarily treated as same-site. Site classification also depends on the **Public Suffix List**, so never infer it merely from hostnames sharing a suffix.
 
-### `SameSite=Lax` và các trường hợp đặc biệt
+### `SameSite=Lax` and Edge Cases
 
-Với cấu hình **explicit `SameSite=Lax`**, cookie thường **không** được gửi trong **cross-site POST form** ở ngữ cảnh thông thường, nhưng có thể được gửi trong **cross-site top-level navigation dùng safe HTTP method**, điển hình GET. Do đó:
+With an **explicit `SameSite=Lax`** setting, cookies are generally **omitted** from typical **cross-site POST forms**, but may still be sent on **cross-site top-level navigations using safe HTTP methods**, notably GET. Consequently:
 
-- **GET không được làm thay đổi dữ liệu**; nếu `GET /transfer?amount=...` gây chuyển tiền thì Lax không giải quyết.
-- Một browser có thể có chính sách **Lax-by-default** với ngoại lệ tương thích cho cookie mới được tạo khi `SameSite` bị **bỏ trống**, chẳng hạn một số tình huống POST top-level trong cửa sổ ngắn. **Đặt explicit SameSite policy**, không dựa vào browser default.
-- Tính năng từ bên thứ ba, iframe và federated login/logout có thể cần cookie exceptions; phải review từng flow và áp CSRF token/Origin verification.
-- **Siblings cùng site** vẫn có thể tạo request mà cookie được gửi dù nguồn là **origin khác**.
+- **GET must never mutate state**; if `GET /transfer?amount=...` moves money, `Lax` offers no protection.
+- Some browsers enforce **Lax-by-default** with temporary compatibility exceptions for newly created cookies missing `SameSite` (e.g., top-level POSTs within a brief window). **Set explicit `SameSite` policies** rather than relying on browser defaults.
+- Third-party embeds, iframes, and federated login/logout flows may need cookie exceptions; review each flow and enforce CSRF tokens/Origin verification.
+- **Same-site siblings** can still trigger cookie-bearing requests despite originating from a **different origin**.
 
-**Vì vậy, `SameSite` là defense-in-depth, không thay phép kiểm CSRF cho mọi endpoint thay đổi trạng thái.**
+**Therefore, `SameSite` is defense-in-depth, not a replacement for CSRF checks on state-changing endpoints.**
 
-## 4. CORS và Same-Origin Policy có ngăn request CSRF không?
+## 4. Do CORS and Same-Origin Policy Block CSRF Requests?
 
-Đây là nhầm lẫn phổ biến nhất: **CORS chủ yếu kiểm soát việc JavaScript của origin khác đọc response và một số cross-origin requests cần preflight, không phải lá chắn mặc định ngăn trình duyệt gửi mọi request.**
+This is the single most common misconception: **CORS primarily controls whether cross-origin JavaScript can read responses and gates certain preflighted requests; it is not a blanket shield stopping browsers from sending requests.**
 
-### HTML form có thể gửi request “đơn giản”
+### HTML Forms Can Send “Simple” Requests
 
-Một trang ngoài có thể tạo HTML form POST với những content types browser cho phép như:
+An external page can construct an HTML form POST using browser-permitted content types:
 
 - `application/x-www-form-urlencoded`;
 - `multipart/form-data`;
 - `text/plain`.
 
-Các request kiểu HTML form **không cần được cấp quyền bằng CORS `Access-Control-Allow-Origin`** để browser bắt đầu gửi. Response có thể bị Same-Origin Policy ngăn attacker đọc, nhưng **side effect đã xảy ra** nếu server chấp nhận cookie.
+Such HTML form requests **do not require CORS `Access-Control-Allow-Origin` permission** for the browser to transmit them. The Same-Origin Policy may stop the attacker from reading the response, yet **the side effect has already executed** if the server honors the cookie.
 
-### JavaScript `fetch` và preflight
+### JavaScript `fetch` and Preflight
 
 ~~~javascript
-// Chỉ minh họa request cross-origin.
+// Illustrative cross-origin request only.
 fetch("https://invoice.example.test/api/account/email", {
   method: "POST",
   credentials: "include",
@@ -222,121 +222,121 @@ fetch("https://invoice.example.test/api/account/email", {
 });
 ~~~
 
-Một request cross-origin có `Content-Type: application/json` hoặc custom header thường cần **CORS preflight**; nếu Invoice API **không cho phép** origin attacker, browser có thể ngăn request chính. Nhưng cần hai điều kiện:
+A cross-origin request with `Content-Type: application/json` or a custom header normally triggers a **CORS preflight**; if the Invoice API **disallows** the attacker's origin, the browser blocks the main request. However, two conditions apply:
 
-1. API **thực sự chỉ chấp nhận** định dạng/header được bảo vệ, **không** fallback parse form/text/plain hoặc method override thành thao tác nhạy cảm.
-2. CORS được cấu hình **allowlist origin cụ thể**, không phản chiếu tùy ý `Origin` hoặc tin mọi `*.example.test` khi có subdomain không đáng tin.
+1. The API **strictly enforces** only the protected media type/headers and does **not** fall back to parsing form/`text/plain` bodies or method overrides into sensitive actions.
+2. CORS uses an **explicit origin allowlist**, never reflecting arbitrary `Origin` headers or trusting `*.example.test` when untrusted subdomains exist.
 
-**Không xem “đặt custom header” là tương đương với CSRF token bí mật:** header tự đặt có thể bị gửi từ origin đã được CORS cho phép, XSS, hoặc một client không thuộc browser. Header-based strategy phụ thuộc **trusted origin policy**, còn synchronizer token/signed double-submit cung cấp thêm ràng buộc phiên.
+**Do not treat “adding a custom header” as equivalent to a secret CSRF token:** custom headers can still be sent from a CORS-allowlisted origin, via XSS, or from non-browser clients. Header-based strategies rely on **trusted origin policies**, whereas synchronizer tokens / signed double-submit cookies provide explicit session binding.
 
-### Vì sao CORS wildcard sai khi dùng credentials?
+### Why CORS Wildcards Fail With Credentials
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Tổ hợp này **không hợp lệ cho credentialed CORS response** trong browser theo quy tắc CORS. Nhưng việc cấu hình sai cũng **không đồng nghĩa các form requests bị chặn**. Nguy hiểm hơn là server **phản chiếu mọi `Origin`** và gửi `Access-Control-Allow-Credentials: true`, khiến JavaScript attacker có thể đọc một số response nhạy cảm khi browser gửi credential theo cookie policy.
+This combination is **invalid for credentialed CORS responses** under browser CORS rules. Even worse, misconfiguration **does not mean form requests are blocked**. Far more dangerous is a server that **reflects any `Origin`** alongside `Access-Control-Allow-Credentials: true`, enabling attacker JavaScript to read sensitive responses when cookies attach per policy.
 
-### Quy tắc đúng
+### The Right Rule
 
-**CORS và CSRF giải quyết các vấn đề khác nhau**. Dùng CORS allowlist chặt cho cross-origin API thực sự cần thiết, **đồng thời** dùng CSRF defense và kiểm đúng cookie policy ở endpoints xác thực bằng cookie.
+**CORS and CSRF solve different problems.** Configure tight CORS allowlists only where cross-origin APIs genuinely require them, **while independently** enforcing CSRF defenses and proper cookie policies on cookie-authenticated endpoints.
 
-## 5. Các endpoint nào cần phòng CSRF?
+## 5. Which Endpoints Need CSRF Protection?
 
-Một ứng dụng dùng cookie làm credential cần kiểm mọi thao tác có **side effect**, không chỉ endpoint gọi là “transfer”.
+Any application using cookies as credentials must audit every endpoint with **side effects**, not just those named “transfer”.
 
-| Endpoint/tác vụ | Có tác động trạng thái? | Vấn đề khi thiếu CSRF |
+| Endpoint / Action | Mutates state? | Impact without CSRF defense |
 |---|---|---|
-| `POST /api/payments` | Có | Lệnh thanh toán trái ý muốn |
-| `PUT /api/profile` | Có | Đổi hồ sơ/email/cấu hình |
-| `DELETE /api/keys/{id}` | Có | Xóa khóa/API key |
-| `POST /api/security/mfa/disable` | Có | Hạ mức bảo vệ tài khoản |
-| `POST /api/token/refresh` dùng refresh-cookie | Có | Kích hoạt refresh/rotation, session churn hoặc rò token nếu response/CORS sai |
-| `POST /logout` | Có | Logout CSRF hoặc gián đoạn trải nghiệm |
-| `POST /login` dùng cookie | Có | Login CSRF, buộc nạn nhân dùng tài khoản attacker |
-| OAuth/OIDC callback | Thay đổi trạng thái đăng nhập | Login CSRF, authorization-response mix-up nếu thiếu `state`/issuer binding |
-| `GET /export?sendTo=...` nếu gây gửi dữ liệu | **Có nhưng thiết kế HTTP sai** | CSRF qua top-level navigation/ảnh/link |
-| `GET /api/invoices` chỉ đọc | Theo thiết kế là không | Vẫn cần chống rò dữ liệu, CORS và authorization; GET tuyệt đối không có side effect nghiệp vụ |
+| `POST /api/payments` | Yes | Unauthorized payment execution |
+| `PUT /api/profile` | Yes | Profile/email/settings modification |
+| `DELETE /api/keys/{id}` | Yes | Deletion of keys / API keys |
+| `POST /api/security/mfa/disable` | Yes | Downgrading account security controls |
+| `POST /api/token/refresh` using refresh cookie | Yes | Unintended refresh/rotation, session churn, or token leaks if response/CORS misconfigured |
+| `POST /logout` | Yes | Logout CSRF or UX disruption |
+| `POST /login` using cookies | Yes | Login CSRF forcing the victim into an attacker's account |
+| OAuth/OIDC callback | Changes auth state | Login CSRF, authorization-response mix-up if `state`/issuer binding missing |
+| `GET /export?sendTo=...` triggering delivery | **Yes (flawed HTTP design)** | CSRF via top-level navigation, images, or links |
+| `GET /api/invoices` (read-only) | By design, no | Still requires anti-leakage, CORS, and authorization; GET must never have business side effects |
 
-### HTTP safe methods không được gây side effect
+### HTTP Safe Methods Must Never Cause Side Effects
 
-`GET`, `HEAD`, `OPTIONS` và `TRACE` được coi là safe methods về ngữ nghĩa HTTP, dù có thể có side effects kỹ thuật như logging. Không dùng `GET /approve`, `GET /logout` hay `GET /delete` để thực hiện **thay đổi nghiệp vụ** khi browser có thể tự điều hướng/tải hình ảnh.
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` are defined as safe methods in HTTP semantics, though technical side effects like logging exist. Never use `GET /approve`, `GET /logout`, or `GET /delete` to perform **business state changes** that browsers can trigger via navigation or `<img>` tags.
 
-**Không phụ thuộc tên HTTP method nếu gateway hỗ trợ override:** các header như `X-HTTP-Method-Override` hoặc tham số `_method` có thể khiến một POST form biến thành DELETE/PUT ở downstream. Chính sách CSRF phải áp trên **ngữ nghĩa method sau routing/override**, hoặc vô hiệu hóa override không cần thiết.
+**Do not rely solely on the HTTP method name if your gateway supports overrides:** headers like `X-HTTP-Method-Override` or parameters like `_method` can transform an HTML form POST into a downstream DELETE/PUT. Apply CSRF enforcement on the **effective post-routing/override method**, or disable unused overrides.
 
-### “API chỉ nhận JSON” giúp gì?
+### How Much Does “JSON-Only API” Help?
 
-Chỉ nhận đúng `application/json` và custom header buộc preflight có thể **giảm vector form CSRF**, nếu:
+Accepting strictly `application/json` with a preflight-triggering custom header **reduces form-based CSRF vectors**, provided that:
 
-- Reject rõ `application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`.
-- Không dùng parser tự “đoán JSON” từ body `text/plain`.
-- Không cấu hình credentialed CORS cho mọi origin.
-- Không có một endpoint khác làm side effect bằng GET/form.
+- You explicitly reject `application/x-www-form-urlencoded`, `multipart/form-data`, and `text/plain`.
+- No parser silently “sniffs JSON” out of `text/plain` bodies.
+- Credentialed CORS is not overly permissive.
+- No alternate endpoint triggers side effects over GET or forms.
 
-Đây là **một lớp defense**, không thay việc xác minh CSRF token/Origin theo risk policy. BFF có HTML forms vẫn cần cơ chế CSRF phù hợp.
+Treat this as **one defense layer**, not a substitute for validating CSRF tokens/Origin per risk policy. BFFs serving HTML forms always require full CSRF protection.
 
-## 6. Mô hình bảo vệ theo nhiều lớp
+## 6. Multi-Layered Defense Model
 
-Một web app dùng cookie nên có nhiều lớp độc lập:
+A cookie-authenticated web app should combine independent layers:
 
 ~~~mermaid
 flowchart TD
-    A["Browser gửi request cookie-authenticated"] --> B{"Method có thể thay đổi trạng thái?"}
-    B -- "Không" --> R["Vẫn kiểm session/JWT, iss/aud/scope và quyền đọc"]
-    B -- "Có" --> C{"Request context có được phép?<br/>Origin / Fetch Metadata policy"}
-    C -- "Không" --> X["403 Forbidden: chặn trước side effect"]
-    C -- "Có" --> D{"CSRF token hợp lệ và session-bound?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Cookie/credential hợp lệ?"}
-    E -- "Không" --> U["401 / login required"]
-    E -- "Có" --> F{"Scope/role/tenant/object authorization?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Thực hiện nghiệp vụ, audit/idempotency"]
+    A["Browser sends cookie-authenticated request"] --> B{"Can method mutate state?"}
+    B -- "No" --> R["Still verify session/JWT, iss/aud/scope, and read permissions"]
+    B -- "Yes" --> C{"Is request context allowed?<br/>Origin / Fetch Metadata policy"}
+    C -- "No" --> X["403 Forbidden: block before side effect"]
+    C -- "Yes" --> D{"Valid session-bound CSRF token?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Valid cookie/credential?"}
+    E -- "No" --> U["401 / login required"]
+    E -- "Yes" --> F{"Scope/role/tenant/object authorization?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Execute business logic, audit/idempotency"]
 ~~~
 
-Sơ đồ diễn đạt **logic bảo vệ**, không quy định thứ tự implementation bắt buộc trong mọi framework. Các bước cần được thiết kế để **không side effect trước khi tất cả điều kiện đều đạt**. **Không có chuyện CSRF token đúng thì khỏi kiểm scope/audience hoặc quyền dữ liệu.**
+This diagram expresses **protection logic**, not a mandated filter order across every framework. Ensure **no side effects occur until all checks pass**. **A valid CSRF token never excuses skipping scope, audience, or data-access checks.**
 
-### Ba lớp có tác dụng gì?
+### Role of Each Layer
 
-1. **Cookie attributes:** Giảm bề mặt cookie tự động gửi ngoài site, giới hạn khả năng đọc/cookie injection.
-2. **Request provenance + CSRF token:** Giúp server phân biệt request được hình thành trong ngữ cảnh phiên hợp lệ với cross-origin request attacker điều khiển.
-3. **Authentication + authorization + transaction checks:** Phải kiểm session/token, OAuth scope/audience, quyền trên object, anti-fraud, idempotency.
+1. **Cookie attributes:** Shrink ambient cross-site transmission and restrict readability/cookie injection.
+2. **Request provenance + CSRF token:** Distinguish requests originating within an authentic session context from attacker-driven cross-origin requests.
+3. **Authentication + authorization + transaction checks:** Validate session/token, OAuth scope/audience, object permissions, anti-fraud, and idempotency.
 
-**Defense in depth quan trọng** vì có trình duyệt đặc biệt, endpoint legacy, subdomain bị chiếm, redirect flow hoặc một lớp bị cấu hình sai.
+**Defense in depth matters** due to browser quirks, legacy endpoints, subdomain takeovers, redirect chains, and misconfiguration risks.
 
-## 7. Synchronizer Token Pattern: CSRF token gắn với server session
+## 7. Synchronizer Token Pattern: Session-Bound CSRF Tokens
 
-Đây là cơ chế phổ biến khi ứng dụng có **session state phía server**, chẳng hạn BFF với `HttpSession` hoặc server session store phân tán.
+This is the standard pattern when the application maintains **server-side session state**, such as a BFF using `HttpSession` or a distributed session store.
 
-### Luồng cơ bản
+### Basic Flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant RP as Invoice Web / BFF
     participant DB as Session Store
-    U->>B: Mở trang đổi email
-    B->>RP: GET /settings với session cookie
-    RP->>DB: Tra session, lấy/sinh CSRF random value
+    U->>B: Open change-email page
+    B->>RP: GET /settings with session cookie
+    RP->>DB: Lookup session, fetch/generate random CSRF value
     DB-->>RP: Session + CSRF secret
-    RP-->>B: HTML chứa hidden CSRF field (hoặc JSON bootstrap same-origin)
-    U->>B: Nhấn Lưu
+    RP-->>B: HTML with hidden CSRF field (or same-origin JSON bootstrap)
+    U->>B: Click Save
     B->>RP: POST /settings + session cookie + CSRF field
-    RP->>DB: Kiểm CSRF field gắn với session hiện tại
+    RP->>DB: Verify CSRF field bound to current session
     DB-->>RP: Token match / mismatch
-    alt Hợp lệ và authorization đạt
-        RP-->>B: Thao tác được thực hiện
-    else Thiếu/sai token hoặc quyền
-        RP-->>B: 403/401, không có side effect
+    alt Valid and authorized
+        RP-->>B: Action executed
+    else Missing/wrong token or unauthorized
+        RP-->>B: 403/401, no side effect
     end
 ~~~
 
-CSRF token được sinh bằng **CSPRNG**, khó đoán và gắn với phiên hiện tại. Server gửi token trong HTML `<input type="hidden">` hoặc qua **endpoint đọc same-origin được bảo vệ phù hợp**, browser gửi lại ở **form body** hoặc **custom request header**.
+The CSRF token is generated via a **CSPRNG**, unpredictable, and tied to the active session. The server embeds it in an HTML `<input type="hidden">` or serves it via an **appropriately protected same-origin read endpoint**, and the browser returns it inside the **form body** or a **custom request header**.
 
-Ví dụ form:
+Form example:
 
 ~~~html
 <form method="POST" action="/api/account/email">
@@ -344,15 +344,15 @@ Ví dụ form:
          value="unpredictable-session-bound-csrf-token">
   <label for="email">Email</label>
   <input id="email" name="newEmail" type="email" required>
-  <button type="submit">Cập nhật email</button>
+  <button type="submit">Update email</button>
 </form>
 ~~~
 
-Kẻ tấn công ở `evil.invalid` có thể tạo form và khiến browser gửi cookie, nhưng **không tự đọc được hidden CSRF value từ Invoice Web** qua Same-Origin Policy nếu không có XSS/CORS leak. Server so sánh CSRF token với giá trị đã gắn phiên, nên request bị từ chối.
+An attacker on `evil.invalid` can build a form and make the browser attach cookies, yet **cannot read the hidden CSRF value from Invoice Web** under the Same-Origin Policy absent XSS/CORS leaks. Comparing the submitted CSRF token against the session-bound value rejects the forged request.
 
-### Chỉ đặt token trong cookie có đủ không?
+### Is Storing the Token Only in a Cookie Enough?
 
-**Không**, nếu server chỉ nhìn thấy cookie và coi đó là CSRF proof. Cookie cũng tự gửi như session cookie. Theo synchronizer pattern, **token mà client phải chủ động đặt vào field/header** là phần chứng minh khác biệt; server đối chiếu với session.
+**No**, if the server merely checks for the cookie's presence as proof. Cookies are sent automatically just like session cookies. In the synchronizer pattern, **the token that the client actively copies into a field or header** provides the proof; the server verifies it against the session.
 
 ~~~text
 BAD:
@@ -365,16 +365,16 @@ BETTER:
        against server-side csrf value bound to that session
 ~~~
 
-### Token nên được tạo, lưu và xoay khi nào?
+### Generation, Storage, and Rotation
 
-- Sinh **ít nhất một token đủ ngẫu nhiên cho mỗi session**; một số hệ thống chọn per-request token nếu UX/state handling cho phép.
-- **Không dùng giá trị dễ đoán**: timestamp, user ID, email, JWT `sub`, một chuỗi static toàn ứng dụng.
-- Gắn token với **session đã được xác thực**, tái sinh khi login/session rotation hoặc đổi tài khoản theo policy.
-- Khi logout/invalidate session, CSRF token đi cùng session không được tiếp tục dùng.
-- Nếu dùng per-request token, cần xử lý **multi-tab, back button và retry** để không vô tình tạo lỗi UX; không mặc định per-request tốt hơn trong mọi ứng dụng.
-- Có thể thêm **token expiry** theo session, nhưng expiry tự nó không thay session binding.
+- Generate **at least one high-entropy random token per session**; per-request tokens are optional where UX/state handling supports them.
+- **Never use predictable values:** timestamps, user IDs, emails, JWT `sub`, or an application-wide static string.
+- Bind the token to the **authenticated session**, regenerating it on login, session rotation, or account switches per policy.
+- Invalidate the CSRF token whenever the session logs out or expires.
+- If using per-request tokens, account for **multiple tabs, browser Back buttons, and retries** to avoid breaking UX; do not assume per-request tokens are universally superior.
+- Optional **token expiry** can mirror session bounds, though expiry alone does not replace session binding.
 
-### Không đưa CSRF token vào URL
+### Never Put CSRF Tokens in URLs
 
 ~~~text
 UNSAFE:
@@ -389,17 +389,17 @@ OR:
     _csrf=unpredictable-value
 ~~~
 
-URL/query string dễ đi vào browser history, reverse-proxy logs, analytics và `Referer`. Token cũng không nên xuất hiện trong redirect destination hoặc crash report. **CSRF token là anti-forgery value**, không phải access token để gửi tới Resource Server.
+Query strings leak into browser history, reverse-proxy logs, analytics, and `Referer` headers. Nor should tokens appear in redirect targets or crash reports. **A CSRF token is an anti-forgery artifact**, not an access token bound for a Resource Server.
 
-## 8. Double Submit Cookie: vì sao bản “naive” dễ sai?
+## 8. Double Submit Cookie: Why Naive Implementations Fail
 
-Khi server không giữ CSRF token trong session, một mẫu thường gặp là **Double Submit Cookie**:
+When a server avoids storing CSRF tokens in session state, a common pattern is **Double Submit Cookie**:
 
-1. Server cấp một cookie mang giá trị CSRF.
-2. JavaScript cùng origin đọc cookie CSRF (cookie này có thể **không `HttpOnly`**), rồi gửi cùng giá trị trong header `X-CSRF-Token`.
-3. Server so cookie với header.
+1. The server sets a cookie carrying a CSRF value.
+2. Same-origin JavaScript reads the CSRF cookie (which may be **non-`HttpOnly`**) and sends the identical value in an `X-CSRF-Token` header.
+3. The server compares the cookie to the header.
 
-### Naive double submit
+### Naive Double Submit
 
 ~~~http
 POST /api/account/email HTTP/1.1
@@ -411,11 +411,11 @@ Content-Type: application/json
 {"newEmail":"an@example.test"}
 ~~~
 
-Nếu server **chỉ kiểm cookie CSRF và header bằng nhau**, một attacker có khả năng **cookie injection** qua subdomain, response splitting, ứng dụng khác dùng chung cookie scope hoặc bug trên một path có thể đặt giá trị attacker chọn, rồi khiến request gửi giá trị tương ứng. Đây là lý do **OWASP ưu tiên signed double-submit cookie gắn với session** khi dùng mẫu này.
+If the server **only checks that the CSRF cookie equals the header**, an attacker with **cookie injection** capability via a subdomain, response splitting, another app sharing cookie scope, or a path bug can plant a chosen value and have the request transmit matching values. This is why **OWASP prefers signed double-submit cookies bound to the session** when using this pattern.
 
-### Signed double submit gắn session
+### Session-Bound Signed Double Submit
 
-Token có thể có cấu trúc minh họa:
+An illustrative token structure:
 
 ~~~text
 CSRF token:
@@ -429,34 +429,34 @@ Request:
   X-CSRF-Token: <same-csrf-token>
 
 Server:
-  1. Xác định session từ cookie xác thực, phía server.
-  2. So token trong header với cookie theo quy tắc an toàn.
-  3. Tự tính HMAC(sessionBinding + nonce) bằng secret server-side.
-  4. So MAC constant-time, kiểm cookie scope/Origin theo policy.
-  5. Chỉ sau đó tiếp tục kiểm authentication/authorization.
+  1. Identify the session server-side from the authentication cookie.
+  2. Compare the header token against the cookie safely.
+  3. Recompute HMAC(sessionBinding + nonce) using the server-side secret.
+  4. Compare MAC in constant time; check cookie scope/Origin per policy.
+  5. Only then proceed to authentication/authorization checks.
 ~~~
 
-**Session binding** phải là một giá trị **server-side riêng, khó đoán và ổn định trong phiên**, không phải raw password/access token được đưa vào CSRF value. Có thể dùng session-specific secret/ID nội bộ mà server biết để tính HMAC, **không cần phát giá trị binding ra browser**.
+**Session binding** must be a **distinct, unpredictable, session-stable server-side value**—never a raw password or access token exposed inside the CSRF value. Use an internal session-specific secret/ID known to the server for HMAC calculation, **without sending the binding secret itself to the browser**.
 
-Một attacker có thể tự đặt cookie/header cùng một giá trị, nhưng **không thể tạo HMAC hợp lệ cho session nạn nhân** nếu không biết server secret và session binding. Nếu attacker đã có **XSS cùng origin** hoặc làm lộ server secret/session state, lớp CSRF này có thể bị vượt qua; cần bảo vệ các threat models đó riêng.
+An attacker can force matching cookie/header strings, yet **cannot forge a valid HMAC for the victim's session** without the server secret and session binding. If the attacker already achieved **same-origin XSS** or leaked the server secret/session state, this layer can be bypassed; mitigate those threat models separately.
 
-### Quy định cookie cho mẫu này
+### Cookie Rules for This Pattern
 
-- **Cookie xác thực** `__Host-session` hoặc `__Host-access` vẫn nên là `HttpOnly; Secure`.
-- **Cookie CSRF** dùng cho JS đọc có thể **không `HttpOnly`**; điều đó **không cho phép** bỏ bảo vệ XSS. Cookie này **không phải Bearer credential**.
-- Ưu tiên `__Host-`, `Path=/`, **không `Domain`**, `Secure` để giảm subdomain cookie injection. Nếu SPA chạy trên origin khác, cần thiết kế CSRF delivery và CORS cụ thể, không nới `Domain` bừa bãi.
-- Gắn CSRF token với session và hạn của session; khi user đăng nhập lại hoặc session được rotate, token cũ không còn hợp lệ.
-- Không dùng HMAC secret yếu/hardcoded, và có versioning/key rotation cho CSRF signing secret nếu kiến trúc cần.
+- Keep **authentication cookies** (`__Host-session` or `__Host-access`) `HttpOnly; Secure`.
+- The **CSRF cookie** read by JS may omit `HttpOnly`; that **never excuses** neglecting XSS defenses. This cookie is **not a Bearer credential**.
+- Prefer `__Host-`, `Path=/`, **no `Domain`**, and `Secure` to curb subdomain cookie injection. If an SPA sits on a separate origin, design explicit CSRF delivery and tight CORS rather than widening `Domain`.
+- Tie the CSRF token to the session lifecycle; invalidate old tokens on re-login or session rotation.
+- Never use weak/hardcoded HMAC secrets, and support key versioning/rotation for the CSRF signing secret if needed.
 
-**Lưu ý:** Một số framework triển khai CSRF cookie theo cách khác hoặc có cơ chế mask token để chống BREACH. Không ghép công thức HMAC tự phát vào framework mà chưa kiểm token handler và threat model; ưu tiên sử dụng thư viện/security framework đã được bảo trì.
+**Note:** Some frameworks mask CSRF tokens differently (e.g., XOR masking against BREACH). Never bolt custom HMAC logic onto a framework without reviewing its token handler and threat model; prefer maintained security libraries.
 
-## 9. Origin, Referer và Fetch Metadata: lớp kiểm nguồn request
+## 9. Origin, Referer, and Fetch Metadata: Request Provenance Checks
 
-CSRF token là phòng tuyến cốt lõi. **Origin/Referer verification** và **Fetch Metadata headers** tạo lớp phòng vệ bổ sung, đặc biệt hữu ích ở gateway/BFF.
+CSRF tokens are the primary line of defense. **Origin/Referer verification** and **Fetch Metadata headers** add complementary protection, especially at gateways/BFFs.
 
-### Kiểm `Origin` theo allowlist chính xác
+### Exact Allowlist Matching on `Origin`
 
-Ví dụ request hợp lệ:
+Example valid request:
 
 ~~~http
 POST /api/account/email HTTP/1.1
@@ -466,7 +466,7 @@ Cookie: __Host-session=<redacted>
 X-CSRF-Token: <redacted>
 ~~~
 
-Browser có thể gửi `Origin` cho các unsafe requests. Server nên so sánh **scheme + host + port** với allowlist trusted origins; không dùng substring:
+Browsers generally send `Origin` on unsafe requests. Compare **scheme + host + port** against an allowlist of trusted origins; never use substring checks:
 
 ~~~text
 Trusted:
@@ -479,22 +479,22 @@ UNTRUSTED:
   https://evil.invalid?next=invoice.example.test
 ~~~
 
-### Không lấy trusted origin từ `Host` tùy ý
+### Never Derive Trusted Origins From Arbitrary `Host` Headers
 
-Trong hạ tầng reverse proxy, `Host`/`X-Forwarded-Host` có thể do client ảnh hưởng nếu proxy không sanitize. Trusted origin nên lấy từ **cấu hình deployment** hoặc proxy headers chỉ khi **được trusted ingress thiết lập/overwrite và mạng backend bảo vệ**. Một phép kiểm:
+Behind reverse proxies, `Host`/`X-Forwarded-Host` can be influenced by clients unless sanitized. Load trusted origins from **deployment configuration** or accept proxy headers only when **set/overwritten by trusted ingress over secured backend networks**. A naive check:
 
 ~~~text
 if Origin == "https://" + request.Host:
     accept
 ~~~
 
-có thể sai nếu `Host` là giá trị attacker tự điều khiển hoặc proxy/rewrite biến đổi không được kiểm.
+breaks if `Host` is attacker-controlled or altered by unverified proxy rewrites.
 
-### Khi thiếu `Origin`
+### Handling Missing `Origin`
 
-Origin có thể vắng trong một số ngữ cảnh/clients. `Referer` có thể dùng làm kiểm tra bổ trợ theo policy, nhưng cũng có thể bị ẩn bởi privacy settings/referrer policy. Không tự động chấp nhận **mọi request thiếu cả hai** nếu endpoint dùng cookie và có rủi ro CSRF.
+`Origin` may be absent in certain contexts or clients. `Referer` can serve as a supplemental check per policy, though privacy settings or referrer policies may strip it. Never auto-allow **every request lacking both headers** on cookie-authenticated CSRF-sensitive endpoints.
 
-Một chính sách mẫu:
+Sample policy:
 
 ~~~text
 For state-changing browser endpoints using cookie auth:
@@ -505,11 +505,11 @@ For state-changing browser endpoints using cookie auth:
       otherwise reject or require a stricter, well-defined fallback
 ~~~
 
-Không thể dựa vào `Origin` để xác thực một client backend không thuộc browser: client như cURL có thể tự đặt header. Origin/Referer là **browser-context defense**, không thay client authentication, token signature hoặc network authorization.
+Do not rely on `Origin` to authenticate non-browser backend clients: tools like cURL can spoof headers freely. Origin/Referer is a **browser-context defense**, not a substitute for client authentication, token signatures, or network authorization.
 
 ### Fetch Metadata
 
-Trình duyệt hiện đại có thể gửi các header:
+Modern browsers transmit headers such as:
 
 ~~~http
 Sec-Fetch-Site: cross-site
@@ -518,21 +518,21 @@ Sec-Fetch-Dest: document
 Sec-Fetch-User: ?1
 ~~~
 
-`Sec-Fetch-Site` có các giá trị như `same-origin`, `same-site`, `cross-site` hoặc `none` theo ngữ cảnh. Một policy thường từ chối **cross-site requests tới state-changing cookie-authenticated endpoints**, trừ những luồng được thiết kế rõ (ví dụ một callback OIDC đã có xác thực state phù hợp).
+`Sec-Fetch-Site` carries values such as `same-origin`, `same-site`, `cross-site`, or `none`. A sound policy rejects **cross-site requests to state-changing cookie-authenticated endpoints**, apart from explicitly designed flows (e.g., an OIDC callback protected by `state`).
 
-**Không đồng nhất `same-site` với `same-origin`:** Nếu một sibling subdomain không được tin cậy, `Sec-Fetch-Site: same-site` **không đủ** để cho phép hành động. Dùng exact Origin/CSRF token và xem xét nguy cơ subdomain takeover.
+**Do not equate `same-site` with `same-origin`:** if any sibling subdomain is untrusted, `Sec-Fetch-Site: same-site` is **insufficient** to authorize actions. Enforce exact Origin matching, CSRF tokens, and subdomain takeover governance.
 
-### Fetch Metadata có thay CSRF token không?
+### Does Fetch Metadata Replace CSRF Tokens?
 
-Đây là một **lớp defense-in-depth**. Một số clients/browser không gửi các header này; có thể có endpoints cần cross-site navigation hoặc callback; policy phải xác định ngoại lệ chính xác. Không tạo một điều kiện “`Sec-Fetch-Site` thiếu ⇒ tự động allow” rồi dùng nó làm biện pháp duy nhất.
+It is a **defense-in-depth layer**. Older browsers/clients omit these headers; certain endpoints validly receive cross-site navigations/callbacks requiring explicit exemptions. Never write “if `Sec-Fetch-Site` is absent ⇒ allow” as a standalone control.
 
-### Redirect chains và các ngoại lệ
+### Redirect Chains and Explicit Exceptions
 
-OAuth/OIDC login/logout callbacks, payment-provider redirects và một số integrations phải được đánh giá **riêng**, vì cross-site navigation có thể là một phần hợp lệ của protocol. Không mở rộng ngoại lệ cho `/api/**` hoặc mọi POST; dùng **state/nonce, webhook signature, origin/CSRF token hoặc protocol-specific verification** tùy trường hợp.
+OAuth/OIDC login/logout callbacks, payment-provider redirects, and select integrations must be assessed **individually**, as cross-site navigation may be inherent to the protocol. Never grant blanket exemptions for `/api/**` or all POST routes; pair protocol endpoints with **`state`/nonce, webhook signatures, origin/CSRF tokens, or protocol-specific verification**.
 
-## 10. CSRF với BFF và SPA: kiến trúc token an toàn không miễn CSRF
+## 10. CSRF in BFF and SPA Architectures: Secure Token Storage Still Needs CSRF Defense
 
-Một mô hình **Backend For Frontend (BFF)** thường giữ access/refresh token **phía server**, browser chỉ có **session cookie `HttpOnly`**:
+A **Backend For Frontend (BFF)** typically keeps access/refresh tokens **server-side**, issuing only an **`HttpOnly` session cookie** to the browser:
 
 ~~~mermaid
 sequenceDiagram
@@ -541,23 +541,23 @@ sequenceDiagram
     participant BFF as BFF
     participant AS as OAuth Authorization Server
     participant RS as Resource Server
-    B->>BFF: Request tới API BFF + session cookie + CSRF header
+    B->>BFF: API request to BFF + session cookie + CSRF header
     BFF->>BFF: CSRF validation + session authorization
-    BFF->>AS: Refresh access token nếu cần (server-side)
+    BFF->>AS: Refresh access token if needed (server-side)
     AS-->>BFF: Access token
     BFF->>RS: Authorization: Bearer access token
     RS->>RS: Validate iss/aud/scope/token status/object permission
     RS-->>BFF: Business response
-    BFF-->>B: Response qua same-origin
+    BFF-->>B: Same-origin response
 ~~~
 
-BFF giảm rủi ro **browser JavaScript trực tiếp đọc refresh/access tokens**, nhưng cookie BFF được browser tự gửi. Nếu attacker khiến browser gọi `POST /bff/payments` và BFF bỏ qua CSRF validation, BFF có thể **đích thân chuyển access token server-side tới RS** và thực hiện hành động bất hợp pháp.
+A BFF reduces the risk of **browser JavaScript reading refresh/access tokens directly**, yet the browser still transmits the BFF cookie automatically. If an attacker tricks the browser into calling `POST /bff/payments` and the BFF skips CSRF checks, the BFF will **forward its own server-side access token to the RS** and execute the forged action.
 
-**Cần chặn CSRF ở nơi cookie được chấp nhận** (BFF) **trước khi BFF gọi downstream RS**. RS vẫn kiểm Bearer token và quyền tài nguyên, nhưng nó không tự biết hành động BFF đang thực hiện có được user chủ động khởi tạo hay không.
+**CSRF must be stopped wherever cookies are accepted** (at the BFF) **before the BFF invokes any downstream RS**. The RS still checks Bearer tokens and resource permissions, but it cannot tell whether the BFF's request originated from intentional user interaction.
 
-### SPA bootstrap CSRF token
+### SPA Bootstrapping a CSRF Token
 
-Một SPA có thể tải CSRF token qua response same-origin:
+An SPA can fetch a CSRF token via a same-origin endpoint:
 
 ~~~http
 GET /bff/csrf HTTP/1.1
@@ -571,7 +571,7 @@ Cookie: __Host-session=<redacted>
 }
 ~~~
 
-Rồi gửi token trong unsafe request:
+And include it in unsafe requests:
 
 ~~~javascript
 async function updateEmail(newEmail, csrfToken) {
@@ -591,64 +591,64 @@ async function updateEmail(newEmail, csrfToken) {
 }
 ~~~
 
-Đây là **mã minh họa phía client**, không phải toàn bộ CSRF implementation. Server phải **tự sinh và validate** token theo session, áp Origin/Cookie/CORS policy, kiểm quyền và trả lỗi không có side effect. `GET /bff/csrf` không được để credentialed CORS mở với origin attacker; token response có thể dùng `Cache-Control: no-store`.
+This is **illustrative client-side code**, not a complete CSRF implementation. The server must **generate and validate** session-bound tokens, enforce Origin/Cookie/CORS rules, check authorization, and reject invalid requests with zero side effects. Never allow credentialed CORS access to `GET /bff/csrf` from untrusted origins, and mark token responses `Cache-Control: no-store`.
 
-### Khi access token chỉ ở browser memory
+### When Access Tokens Live Only in Browser Memory
 
-Nếu JS **chủ động** thêm `Authorization: Bearer A1` vào fetch và server **không chấp nhận cookie làm auth**, một trang attacker ở origin khác không tự có A1 để thêm header. CSRF kiểu cookie không xảy ra theo cùng cơ chế, nhưng:
+If JS **explicitly** sets `Authorization: Bearer A1` on `fetch` calls and the server **refuses cookie authentication**, an attacker's page on another origin lacks `A1` and cannot attach the header. Cookie-style CSRF does not arise identically, yet:
 
-- XSS trên origin ứng dụng có thể dùng A1 hoặc gửi request được cấp quyền.
-- Browser storage/reload/refresh token strategy cần thiết kế.
-- Nếu một **endpoint khác** vẫn chấp nhận cookie (ví dụ `/refresh` hoặc `/logout`), endpoint đó vẫn là bề mặt CSRF.
-- Nếu backend vô tình cho phép **cả Bearer header lẫn auth cookie**, cần thống nhất security model để không tạo đường bypass CSRF từ cookie.
+- XSS within the app origin can still read/use `A1` or send authorized requests.
+- Reload persistence and refresh-token architecture still need design.
+- Any **remaining cookie-authenticated endpoint** (e.g., `/refresh` or `/logout`) remains a CSRF surface.
+- If the backend accidentally accepts **both Bearer headers and auth cookies**, align the security model so cookies cannot bypass CSRF protections.
 
-**Không chọn `localStorage` làm giải pháp “chống CSRF” đơn giản**. Việc chuyển credential sang JS-readable storage đổi threat model sang token exfiltration/XSS, cần đánh giá toàn diện.
+**Do not move tokens to `localStorage` as a naive “anti-CSRF fix”.** Shifting credentials to JS-readable storage trades ambient cookie CSRF for XSS token exfiltration, requiring holistic threat modeling.
 
-## 11. Login CSRF, OAuth/OIDC callback và `state`
+## 11. Login CSRF, OAuth/OIDC Callbacks, and `state`
 
-**Login CSRF** có thể khiến nạn nhân đăng nhập vào **tài khoản do attacker kiểm soát**, sau đó nạn nhân nhập dữ liệu nhạy cảm vào tài khoản không phải của mình hoặc thực hiện tác vụ trong phiên sai.
+**Login CSRF** can force a victim into **an attacker-controlled account**, causing the victim to enter sensitive data into someone else's account or act under the wrong session.
 
-### Kịch bản login CSRF
+### Login CSRF Scenario
 
 ~~~text
-1. Attacker tạo phiên đăng nhập cho account attacker.
-2. Attacker tìm cách khiến browser nạn nhân thực hiện login callback
-   hoặc login POST với credential/session do attacker sắp đặt.
-3. Ứng dụng không kiểm state/CSRF/session binding đúng.
-4. Browser nạn nhân bị gắn vào tài khoản attacker.
-5. Nạn nhân tưởng đó là tài khoản mình và nhập dữ liệu.
+1. Attacker establishes a login session for the attacker's account.
+2. Attacker tricks the victim's browser into executing a login callback
+   or login POST carrying attacker-arranged credentials/session.
+3. Application fails to validate state/CSRF/session binding properly.
+4. Victim's browser gets bound to the attacker's account.
+5. Victim assumes it is their own account and submits sensitive data.
 ~~~
 
-Với **OAuth 2.0 Authorization Code + OIDC**, các lớp bảo vệ bao gồm:
+With **OAuth 2.0 Authorization Code + OIDC**, defenses include:
 
-- `state` khó đoán, gắn với **login transaction và browser session**, được kiểm tại callback và consume một lần.
-- **PKCE** ràng buộc authorization code với `code_verifier`, giảm nguy cơ stolen code bị đổi; **PKCE không thay hoàn toàn `state` cho mọi CSRF/flow-binding scenarios**.
-- **Issuer binding** theo OAuth/OIDC profile, nhất là multi-issuer, để chống AS mix-up/token substitution.
-- **Redirect URI** được đăng ký và kiểm đúng; không dùng wildcard/open redirect.
-- OIDC `nonce` (khi flow yêu cầu) để ràng buộc ID token với request và chống ID-token replay; **nonce không thay kiểm CSRF cho API business**.
-- Kiểm ID token signature, `iss`, `aud`, `exp` và subject theo OIDC, rồi tạo/rotate local RP session an toàn.
+- Unpredictable `state` bound to the **login transaction and browser session**, verified on callback and consumed once.
+- **PKCE** binding the authorization code to `code_verifier` to prevent stolen code exchange; **PKCE does not fully replace `state` for all CSRF/flow-binding scenarios**.
+- **Issuer binding** per OAuth/OIDC profile—especially with multiple issuers—to block AS mix-up and token substitution.
+- Registered, exact-matched **redirect URIs** without wildcards or open redirects.
+- OIDC `nonce` (when required by flow) binding the ID token to the request and preventing ID-token replay; **`nonce` does not replace CSRF checks on business APIs**.
+- Validating ID token signature, `iss`, `aud`, `exp`, and subject per OIDC, followed by securely creating/rotating the local RP session.
 
-### Cookie `SameSite` trong OAuth callback
+### Cookie `SameSite` During OAuth Callbacks
 
-OIDC front-channel redirect từ OP sang RP có thể là **cross-site top-level navigation**. Với **GET callback** và `SameSite=Lax`, cookie transaction có thể được gửi trong một số điều kiện; với `SameSite=Strict`, cookie cần cho correlation có thể không đến. Một số response-mode/flow dùng **form POST callback**, càng cần thiết kế cookie/session correlation và `state`/nonce phù hợp.
+Front-channel OIDC redirects from OP to RP are typically **cross-site top-level navigations**. With **GET callbacks** and `SameSite=Lax`, transaction cookies may be sent under browser rules; with `SameSite=Strict`, correlation cookies may be withheld. Response modes like **form POST callbacks** require explicit cookie/session correlation alongside `state`/nonce validation.
 
-**Không giải quyết callback lỗi bằng cách đặt mọi auth cookie `SameSite=None` mà bỏ CSRF check.** Hãy thiết kế **cookie riêng cho login transaction**, state binding và chính sách phù hợp với response mode/OP thay vì nới rộng toàn bộ session policy.
+**Never “fix” broken callbacks by setting all auth cookies to `SameSite=None` while skipping CSRF checks.** Use a **dedicated login-transaction cookie**, state binding, and policies matched to the response mode/OP rather than loosening the entire session cookie policy.
 
-### Callback không có nghĩa exempt mọi CSRF check
+### Callback Exemptions Do Not Mean Disabling All Checks
 
-Một OIDC callback được thiết kế **cross-site** có thể cần ngoại lệ với **generic CSRF token middleware**, nhưng phải thay bằng **protocol-specific verification**: `state`, PKCE, issuer binding, one-time code, valid redirect URI, signed ID token khi có. Một exemption:
+A genuinely **cross-site** OIDC callback may need an exception from **generic CSRF token middleware**, provided it enforces **protocol-specific verification**: `state`, PKCE, issuer binding, single-use codes, valid redirect URIs, and signed ID tokens where applicable. A blanket rule like:
 
 ~~~text
 csrf.ignore("/**")
 ~~~
 
-là quá rộng và sai mục tiêu. Chỉ miễn đúng callback path/method đã phân tích và không biến endpoint này thành nơi user có thể tự chỉ định arbitrary session/token.
+is overly broad and dangerous. Exempt strictly the analyzed callback path/method and ensure attackers cannot inject arbitrary sessions or tokens there.
 
-## 12. Refresh token cookie, logout và token revocation có CSRF không?
+## 12. Refresh Token Cookies, Logout, and Token Revocation CSRF
 
-**Có**, tùy kiến trúc. Endpoint dùng cookie xác thực hoặc refresh token cookie có thể bị browser **tự gửi credential** trong cross-site request được phép.
+**Yes**, depending on architecture. Endpoints relying on auth cookies or refresh token cookies are exposed whenever browsers **automatically attach credentials** on permitted cross-site requests.
 
-### Refresh cookie CSRF
+### Refresh Cookie CSRF
 
 ~~~http
 POST /oauth/token/refresh HTTP/1.1
@@ -660,27 +660,27 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token
 ~~~
 
-Nếu `/refresh` cho phép cross-site POST mà không kiểm nguồn request, attacker có thể kích hoạt refresh/rotation dù **không đọc được refresh token**. Hậu quả có thể gồm **session churn**, phát token không mong muốn, gây reuse-detection khi client hợp pháp dùng refresh token cũ, hoặc nghiêm trọng hơn nếu response token bị lộ do CORS/session design sai.
+If `/refresh` permits cross-site POSTs without verifying request origin, an attacker can trigger refresh/rotation **without ever reading the refresh token**. Impacts include **session churn**, unintended token issuance, triggering reuse-detection lockouts when the legitimate client uses the superseded refresh token, or severe exposure if flawed CORS/session handling leaks the response.
 
-**Refresh endpoint cần CSRF protection và response handling chặt** khi browser tự gửi cookie; không coi refresh token bí mật trong `HttpOnly` là đủ. Nếu browser SPA trực tiếp gọi AS token endpoint, cần tuân OAuth public-client profile và AS CORS/security policy; không tùy tiện dời confidential client secret vào frontend.
+**Protect `/refresh` with CSRF checks and tight response handling** whenever browsers send refresh cookies automatically; `HttpOnly` alone is insufficient. If an SPA calls the AS token endpoint directly, adhere strictly to OAuth public-client profiles and AS CORS/security policies without pushing confidential secrets into frontend code.
 
 ### Logout CSRF
 
-Nếu `GET /logout` hủy session, attacker có thể khiến người dùng bị đăng xuất thông qua link/ảnh. Hậu quả thường là **gián đoạn phiên** nhưng có thể dẫn tới workflow security bugs hoặc login-confusion.
+If `GET /logout` destroys the session, an attacker can log users out via links or image tags. While often a **session-disruption** annoyance, it can chain into workflow bugs or login-confusion attacks.
 
-Khuyến nghị: **POST logout được bảo vệ CSRF**, invalidate session server-side, xóa cookie đúng name/domain/path; OIDC RP-Initiated/Front-Channel/Back-Channel Logout là **các luồng giao thức riêng** có quy tắc riêng, không nên dùng chung một GET logout không kiểm soát.
+Recommendation: enforce **CSRF-protected POST logout**, invalidate server-side sessions, clear cookies with matching name/domain/path attributes; treat OIDC RP-Initiated, Front-Channel, and Back-Channel Logout as **distinct protocol flows** with dedicated verification rather than exposing an unauthenticated GET logout.
 
-### Revocation và việc RS ngừng chấp nhận token là hai bước
+### Revocation and Resource Server Rejection Are Two Separate Steps
 
-Sau logout, BFF có thể gửi **RFC 7009 token revocation** cho refresh token/grant. Đây là **server-to-server** theo client authentication, không tự làm cho mọi RS JWT offline lập tức từ chối access token đã phát. Cần kiểm revoke propagation qua introspection/denylist nếu threat model yêu cầu.
+After logout, a BFF can invoke **RFC 7009 token revocation** for the refresh token/grant. That is **server-to-server** using client authentication and does not immediately make offline-validated RS JWTs fail before expiry. Enforce revocation propagation via introspection or denylists if your threat model requires immediate cutoff.
 
-**CSRF token không chống bản sao bearer token bị attacker sử dụng trực tiếp**, và token revocation không tự chứng minh browser request trước đó có được người dùng khởi tạo. Hai lớp bảo vệ bổ sung cho nhau.
+**CSRF tokens do not stop attackers from replaying stolen bearer tokens directly**, and token revocation does not prove a prior browser request was user-initiated. Both layers complement one another.
 
-## 13. Spring Security 6: bảo vệ CSRF mặc định cho ứng dụng có session
+## 13. Spring Security 6: Default CSRF Protection for Session Apps
 
-Với ứng dụng **Spring Boot 3.x / Spring Security 6.x** dùng **Servlet, OAuth2 Login/OIDC và session cookie**, Spring Security có CSRF protection tích hợp. Không nên tắt chỉ vì ứng dụng expose REST endpoints.
+For **Spring Boot 3.x / Spring Security 6.x** apps using **Servlet sessions, OAuth2 Login/OIDC, and session cookies**, CSRF protection is built in. Never disable it merely because the app exposes REST endpoints.
 
-### 13.1. BFF hoặc server-rendered application
+### 13.1. BFF or Server-Rendered Application
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -696,7 +696,7 @@ class CookieAuthenticatedSecurityConfig {
     @Bean
     SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
         http
-            // Với Servlet session web apps, giữ CSRF protection.
+            // Keep CSRF protection enabled for Servlet session web apps.
             .csrf(withDefaults())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/", "/public/**", "/error").permitAll()
@@ -713,71 +713,71 @@ class CookieAuthenticatedSecurityConfig {
 }
 ~~~
 
-Trong ví dụ, **Spring Security bảo vệ unsafe methods** theo matcher mặc định, thường `POST`/`PUT`/`PATCH`/`DELETE`. `GET`/`HEAD`/`OPTIONS`/`TRACE` được coi safe, vì vậy **không được thực hiện nghiệp vụ thay đổi dữ liệu bằng GET**.
+Here **Spring Security guards unsafe methods** via its default matcher (typically `POST`/`PUT`/`PATCH`/`DELETE`). `GET`/`HEAD`/`OPTIONS`/`TRACE` are treated as safe, so **never execute state-changing business actions over GET**.
 
-**Đoạn code không phải toàn bộ cấu hình production**: cần OAuth2 client registration, trusted issuer/JWKS, proxy/HTTPS/cookie configuration, authorization rules, session storage, risk policy và testing. Việc gọi `.oauth2Login()` không tự xử lý access-token revocation hoặc audience validation tại downstream RS.
+**This snippet is not a complete production config**: configure OAuth2 client registrations, trusted issuers/JWKS, proxy/HTTPS/cookie attributes, authorization rules, session storage, risk policies, and testing. Calling `.oauth2Login()` does not automatically handle access-token revocation or downstream RS audience validation.
 
-### 13.2. HTML form với CSRF token do framework cung cấp
+### 13.2. HTML Forms With Framework-Provided CSRF Tokens
 
-Nếu dùng Thymeleaf/Spring MVC, một form có thể gửi CSRF parameter theo framework:
+Using Thymeleaf/Spring MVC, a form submits the framework-managed CSRF parameter:
 
 ~~~html
 <form th:action="@{/api/account/email}" method="post">
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <label for="newEmail">Email mới</label>
+  <label for="newEmail">New Email</label>
   <input id="newEmail" name="newEmail" type="email" required>
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Đây là cú pháp Thymeleaf sử dụng request attribute do Spring Security cung cấp: `${_csrf.parameterName}` và `${_csrf.token}`. Server không nên tự sinh một token từ `userId` hoặc `sessionId` dễ đoán mà không qua repository/handler đã được kiểm chứng.
+This Thymeleaf syntax reads the Spring Security request attribute `${_csrf.parameterName}` and `${_csrf.token}`. Never hand-roll predictable tokens from `userId` or `sessionId` outside a vetted repository/handler.
 
-**Tình huống âm tính:** Xóa hidden field, sửa token hoặc dùng token từ session khác → framework phải **từ chối trước khi controller thực thi thay đổi dữ liệu**.
+**Negative test:** Delete the hidden field, alter the token, or reuse a token from another session → the framework must **reject before any controller mutates data**.
 
-### 13.3. SPA dùng cookie CSRF: lưu ý Spring Security 6
+### 13.3. SPAs Using CSRF Cookies: Spring Security 6 Notes
 
-Với SPA muốn JavaScript đọc CSRF token trong cookie để gửi ở header, framework có:
+When an SPA reads a CSRF cookie from JavaScript to send in a header, the framework provides:
 
 ~~~java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 
-// Tư liệu minh họa một thành phần:
+// Illustrating a single component:
 var repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
 ~~~
 
-Đặt CSRF cookie `HttpOnly=false` cho mục đích JavaScript đọc **không có nghĩa cookie xác thực cũng được phép đọc**. Auth/session/refresh token vẫn cần storage policy riêng, thường `HttpOnly`.
+Setting `HttpOnly=false` on the CSRF cookie for JS access **never justifies making auth cookies JS-readable**. Auth/session/refresh cookies still require dedicated storage protection, typically `HttpOnly`.
 
-**Đặc biệt:** Trong Spring Security 6, CSRF token có thể được **deferred-load** và **mask (XOR) để giảm rủi ro BREACH**. Một SPA gửi **raw cookie token** trong header có thể cần **CSRF request handler phù hợp kiểu SPA** theo Spring Security reference của phiên bản đang sử dụng. **Chỉ cấu hình `CookieCsrfTokenRepository.withHttpOnlyFalse()` mà không xem handler/token loading có thể gây lỗi `403`**. Ưu tiên triển khai theo hướng dẫn framework hiện hành và test cả token bootstrap, login, logout, token rotation, reload và multi-tab.
+**Crucial detail:** In Spring Security 6, CSRF tokens use **deferred loading** and **XOR masking against BREACH** by default. An SPA reading a **raw cookie token** to send in a header requires configuring an **SPA-compatible CSRF request handler** per your Spring Security version's reference documentation. **Configuring `CookieCsrfTokenRepository.withHttpOnlyFalse()` alone without adjusting handler/deferred loading commonly triggers `403` errors.** Follow current official guidance and test token bootstrapping, login, logout, rotation, reloads, and multiple tabs.
 
-### 13.4. Có được disable CSRF cho API không?
+### 13.4. When Is Disabling CSRF on an API Acceptable?
 
-**Chỉ khi API thực sự không dựa vào credential browser tự gửi hoặc có giao thức thay thế được review.** Ví dụ:
+**Only when the API genuinely does not accept ambient browser credentials or enforces an audited alternative protocol.** Examples:
 
-- Một backend API chỉ nhận **`Authorization: Bearer ...` do client chủ động gửi**, không chấp nhận cookie/session làm auth, có thể có mô hình CSRF khác với browser BFF.
-- Một **webhook** từ nhà cung cấp dùng HMAC signature/mTLS và không có browser session cookie có thể cần CSRF exception **chỉ cho endpoint đó**, đồng thời bắt buộc xác minh webhook signature, timestamp/replay theo contract.
-- Một **OIDC callback** có `state`/PKCE/issuer binding riêng có thể cần exemption **đúng path/method** nếu generic middleware xung đột với cross-site response mode.
+- A backend API accepting strictly **client-attached `Authorization: Bearer ...` headers** and rejecting cookie/session auth operates under a different CSRF model than a browser BFF.
+- A **webhook** from a provider authenticated via HMAC signature/mTLS without browser cookies may warrant a CSRF exception **scoped strictly to that endpoint**, paired with signature, timestamp, and replay verification.
+- An **OIDC callback** using `state`/PKCE/issuer binding may require an exception **only for its exact path/method** if generic middleware conflicts with cross-site response modes.
 
-Không dùng:
+Never write:
 
 ~~~java
-// SAI nếu ứng dụng vẫn dựa vào session/refresh cookie.
+// WRONG if the app still relies on session or refresh cookies.
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-chỉ vì “ứng dụng là REST API” hoặc “JWT đã ký rồi”. **Câu hỏi quyết định là browser có tự gửi credential tới endpoint không?**
+just because “it is a REST API” or “the JWT is signed”. **The deciding question is whether the browser automatically attaches credentials to the endpoint.**
 
-## 14. Java 17: minh họa signed double-submit cookie gắn với phiên
+## 14. Java 17: Illustrating a Session-Bound Signed Double-Submit Cookie
 
-Ví dụ dưới đây cho thấy cách tạo và kiểm một **CSRF value có HMAC ràng buộc vào session-side secret**, phù hợp với giải thích ở mục 8. Đây là **mô hình kỹ thuật tự chứa**, **không thay Spring Security CSRF repository/handler trong production**.
+The following demonstrates generating and verifying an **HMAC-protected CSRF token bound to a session-side secret**, matching Section 8. This is a **self-contained pedagogical pattern**, **not a replacement for Spring Security's CSRF repository/handler in production**.
 
-Giả định:
+Assumptions:
 
-- Server có **HMAC secret mạnh**, quản lý bởi secret manager/KMS và không đưa vào client.
-- Mỗi RP session có một **sessionBinding bí mật ngẫu nhiên**, server giữ trong session store; không phải raw session cookie hoặc email.
-- Browser nhận cùng một CSRF token ở **cookie host-only** và gửi **bản sao chủ động** qua `X-CSRF-Token`.
-- Session đã được xác thực, unsafe request được kiểm Origin/CORS/cookie policy riêng.
+- The server holds a **strong HMAC secret** managed by a secret manager/KMS and never exposed to clients.
+- Each RP session stores a **random secret `sessionBinding`** server-side in the session store—never the raw session cookie or user email.
+- The browser receives the CSRF token in a **host-only cookie** and explicitly mirrors it in `X-CSRF-Token`.
+- The session is authenticated, and Origin/CORS/cookie rules are checked separately on unsafe requests.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -800,7 +800,7 @@ final class SessionBoundCsrf {
     private static final int NONCE_BYTES = 16;
     private static final int HMAC_BYTES = 32; // HMAC-SHA-256
 
-    // Server-side HMAC key và sessionBinding KHÔNG được gửi tới browser.
+    // Server-side HMAC key and sessionBinding MUST NOT be sent to the browser.
     static String issue(byte[] serverKey, byte[] sessionBinding)
             throws Exception {
         requireKeys(serverKey, sessionBinding);
@@ -825,7 +825,7 @@ final class SessionBoundCsrf {
             return false;
         }
 
-        // Bản sao CHỦ ĐỘNG trong header phải khớp cookie CSRF.
+        // The EXPLICIT copy in the header must match the CSRF cookie.
         if (!MessageDigest.isEqual(
                 csrfCookie.getBytes(StandardCharsets.US_ASCII),
                 csrfHeader.getBytes(StandardCharsets.US_ASCII))) {
@@ -846,7 +846,7 @@ final class SessionBoundCsrf {
                 hmac(serverKey, sessionBinding, nonce);
             return MessageDigest.isEqual(providedMac, expectedMac);
         } catch (Exception invalidToken) {
-            // Không cho request tiếp tục khi token sai/malformed.
+            // Fail closed on invalid or malformed tokens.
             return false;
         }
     }
@@ -854,7 +854,7 @@ final class SessionBoundCsrf {
     private static byte[] hmac(
             byte[] serverKey, byte[] binding, byte[] nonce)
             throws Exception {
-        // Length prefix loại bỏ ambiguity giữa các field.
+        // Length prefix prevents ambiguity across fields.
         ByteBuffer payload = ByteBuffer.allocate(
             LABEL.length + 1 + Integer.BYTES +
             binding.length + nonce.length);
@@ -881,9 +881,9 @@ final class SessionBoundCsrf {
 }
 ~~~
 
-### Điều gì làm ví dụ này chống được naive double-submit?
+### Why Does This Prevent Naive Double-Submit Attacks?
 
-Trong naive double-submit, attacker có thể **chọn một giá trị** và đặt cả cookie lẫn header nếu khai thác được cookie injection hoặc origin được nới lỏng. Ở mẫu HMAC:
+In naive double-submit, an attacker can **pick any string** and plant both the cookie and header via cookie injection or relaxed origin policies. With HMAC binding:
 
 ~~~text
 Victim session:
@@ -899,22 +899,22 @@ Even if attacker makes cookie/header equal:
   valid() rejects forged MAC.
 ~~~
 
-Nếu attacker **đã có token CSRF hợp lệ của chính session nạn nhân** qua XSS hoặc response leak, hệ thống cần xử lý như **session-origin compromise**; HMAC không giải quyết XSS.
+If an attacker already obtained **the valid CSRF token of the victim's own session** through XSS or response leakage, treat it as a **session-origin compromise**; HMAC does not defend against XSS.
 
-### Những điều production còn phải thực hiện
+### Remaining Production Requirements
 
-1. **Validate request method, Origin/Fetch Metadata và Authorization** ở middleware; `valid()` chỉ kiểm một CSRF artifact.
-2. Dùng cookie `__Host-csrf` với `Secure; Path=/` và không `Domain`; không để các proxy/backend chồng nhiều cookie cùng tên mà parser chọn tùy tiện.
-3. Auth cookie và refresh cookie phải có `HttpOnly` phù hợp; CSRF cookie có thể JS-readable nhưng **không chứa token xác thực**.
-4. `sessionBinding` được lưu/chia sẻ giữa replicas, **rotate** khi session đổi chủ thể hoặc logout; không nên raw session ID/credential trong CSRF value.
-5. HMAC key có versioning và rotation; trong giai đoạn đổi key, chỉ cho phép các key versions đã review và giới hạn thời hạn.
-6. Không log CSRF token, session binding, server HMAC key hoặc raw bearer/refresh tokens. Không đưa chúng vào query string.
-7. Thiết lập CSRF token TTL theo session/lifecycle; server có thể thêm issuance timestamp có MAC nếu chính sách yêu cầu expiry độc lập.
-8. Giới hạn input size, nội dung, encoding, chặn malformed/duplicate headers và cookie injection.
-9. HMAC value phải được truyền đúng context bằng **custom header** cho SPA hoặc form field đã review; đừng chỉ xem cookie có mặt.
-10. **Ưu tiên Spring Security/OWASP-reviewed implementation**. Đoạn code giúp hiểu HMAC session binding, không thay kiểm thử mật mã, integration và security framework.
+1. **Validate HTTP method, Origin/Fetch Metadata, and Authorization** in middleware; `valid()` checks only one CSRF artifact.
+2. Use a `__Host-csrf` cookie (`Secure; Path=/`, no `Domain`); prevent proxies/backends from letting duplicate same-name cookies confuse parsers.
+3. Auth and refresh cookies must carry `HttpOnly`; the CSRF cookie may be JS-readable yet **must never carry auth credentials**.
+4. Share/persist `sessionBinding` across replicas and **rotate** it on subject change or logout; never embed raw session IDs/credentials in the CSRF token.
+5. Support HMAC key versioning and rotation; accept only approved active key versions with bounded lifetimes during rollover.
+6. Never log CSRF tokens, session bindings, server HMAC keys, or raw bearer/refresh tokens; never put them in query strings.
+7. Bound CSRF token lifetime to session lifecycle; add an authenticated issuance timestamp to the MAC if policy requires independent expiry.
+8. Enforce input length, character set, and encoding limits; reject malformed/duplicate headers and cookie injection attempts.
+9. Require the HMAC token in an appropriate **custom header** for SPAs or audited form fields, never relying solely on cookie presence.
+10. **Prefer Spring Security / OWASP-reviewed implementations.** This snippet explains HMAC session binding, not a substitute for cryptographic review, integration tests, and maintained security frameworks.
 
-### Cookie và header nên xuất hiện thế nào?
+### Expected Cookie and Header Exchange
 
 ~~~http
 HTTP/1.1 200 OK
@@ -923,7 +923,7 @@ Set-Cookie: __Host-csrf=<signed-csrf-value>; Path=/; Secure; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-Client dùng JavaScript same-origin gửi:
+Same-origin JavaScript sends:
 
 ~~~http
 POST /api/account/email HTTP/1.1
@@ -936,11 +936,11 @@ Content-Type: application/json
 {"newEmail":"new@example.test"}
 ~~~
 
-Backend kiểm **HMAC/session binding**, không chỉ cookie/header equality; sau đó kiểm quyền người dùng. Token không cần được gửi cho RS downstream: BFF có thể dùng OAuth access token server-side riêng.
+The backend verifies **HMAC/session binding**—not merely cookie/header equality—followed by user authorization. This token stays between browser and BFF; the BFF uses its own server-side OAuth access token when calling downstream RSs.
 
-## 15. Những tình huống CSRF dễ bị bỏ qua trong hệ thống OAuth 2.0/OIDC
+## 15. Easily Overlooked CSRF Scenarios in OAuth 2.0/OIDC Systems
 
-### 15.1. “JWT đã ký và scope hẹp” nhưng cookie tự gửi
+### 15.1. “Signed JWT With Narrow Scope”, Yet Sent Automatically in a Cookie
 
 ~~~text
 Cookie:
@@ -958,13 +958,13 @@ RS:
   JWT verified -> no CSRF check -> write succeeds
 ~~~
 
-**JWT signature, scope và short lifetime không chứng minh user chủ động nhấn nút trong ứng dụng.** CSRF vẫn khả thi trong phần thời hạn token có quyền tương ứng.
+**A JWT's signature, scope, and short lifetime do not prove the user clicked a button inside your app.** CSRF remains exploitable within the token's active validity window.
 
-### 15.2. Browser gửi cookie tới BFF; BFF dùng Bearer tới RS
+### 15.2. Browser Sends Cookie to BFF; BFF Uses Bearer to RS
 
-Nếu BFF chỉ kiểm session cookie rồi gọi API bằng access token ở server, **BFF chính là điểm cần chặn CSRF**. Không chuyển trách nhiệm cho RS bằng cách nói “RS không dùng cookie”. RS có thể thấy mọi request đều đến từ BFF được ủy quyền; nó không biết cross-site browser có điều khiển thao tác hay không.
+If a BFF checks only a session cookie before calling an API with its server-side access token, **the BFF is the exact enforcement point for CSRF**. Never deflect responsibility to the RS by saying “the RS doesn't use cookies”. The RS only sees authorized calls from the BFF; it cannot tell whether a cross-site browser triggered them.
 
-### 15.3. API hỗ trợ cả Bearer header và cookie
+### 15.3. API Accepts Both Bearer Headers and Cookies
 
 ~~~text
 Path A:
@@ -977,43 +977,43 @@ Developer:
   "API only uses JWT, so CSRF disabled."
 ~~~
 
-Đây là **sai lầm kiến trúc**: JWT trong cookie vẫn là **ambient auth**. Nếu API quyết định credential từ cookie khi không có header, request cross-site có thể đi qua Path B. Cần policy **credential priority, rejecting ambiguous credentials, CSRF protection cho cookie path** và test từng phương thức.
+This is an **architectural bug**: a JWT in a cookie remains **ambient auth**. If the API falls back to reading the cookie whenever the `Authorization` header is absent, cross-site requests ride Path B. Define strict **credential priority, reject ambiguous credentials, enforce CSRF protection on the cookie path**, and test both paths.
 
-### 15.4. Subdomain bị chiếm
+### 15.4. Compromised Subdomain
 
-Một subdomain `promo.example.test` bị attacker kiểm soát có thể **same-site** với `invoice.example.test`. `SameSite=Strict` không chặn mọi request từ sibling same-site. Nếu auth cookie sử dụng `Domain=example.test`, attacker còn có thể có thêm khả năng cookie injection/overwriting tùy browser và scope.
+A compromised subdomain `promo.example.test` is **same-site** with `invoice.example.test`. `SameSite=Strict` does not block all requests from same-site siblings. Worse, if the auth cookie sets `Domain=example.test`, the attacker may also inject or overwrite cookies depending on browser behavior and scope.
 
-Phòng vệ: auth cookie host-only với `__Host-`, exact Origin check, session-bound CSRF token, giới hạn CORS và quản trị DNS/subdomain takeover.
+Defenses: host-only auth cookies via `__Host-`, exact Origin validation, session-bound CSRF tokens, tight CORS, and DNS/subdomain takeover management.
 
-### 15.5. JSON endpoint chấp nhận `text/plain`
+### 15.5. JSON Endpoint Accepting `text/plain`
 
-Một API quảng bá “chỉ JSON” nhưng backend lại parse mọi body thành JSON (kể cả `text/plain`) có thể bị HTML form tạo **simple request** mà không cần preflight. Test bằng chính form POST/các content types browser cho phép, không chỉ kiểm request có `Content-Type: application/json`.
+An API advertised as “JSON-only” whose backend parses every body (including `text/plain`) as JSON allows HTML forms to send **simple requests** without preflight. Test directly with browser form POSTs across permitted content types, not merely `Content-Type: application/json`.
 
-### 15.6. “Có custom header là an toàn”
+### 15.6. “Requiring a Custom Header Is Always Safe”
 
-Nếu API CORS cho phép `https://*.example.test` và một sibling subdomain bị chiếm, attacker có thể dùng JS gửi custom header tới API với credentials nếu browser cookie policy cho phép. **Custom header không tự có tính bí mật**; cần Origin allowlist chặt và CSRF token ràng buộc session.
+If API CORS permits `https://*.example.test` and a sibling subdomain is taken over, attacker JS can send custom headers with credentials whenever browser cookie policies allow. **Custom headers carry no inherent secrecy**; you still need strict Origin allowlists and session-bound CSRF tokens.
 
-### 15.7. CSRF token bị cache chung
+### 15.7. Shared Caching of CSRF Tokens
 
-Nếu CDN/shared proxy cache HTML chứa CSRF token của session A rồi trả cho session B, sẽ có lỗi UX hoặc tệ hơn là **token sharing/leakage**. HTML bootstrap và CSRF-token JSON response phải có policy caching phù hợp (`Cache-Control: no-store` cho dữ liệu nhạy cảm), không chia sẻ token giữa users/tenants.
+If a CDN or shared proxy caches HTML containing session A's CSRF token and serves it to session B, it causes UX failures or worse—**token sharing/leakage**. Bootstrap HTML and CSRF-token JSON responses require appropriate cache controls (`Cache-Control: no-store` for sensitive tokens) and strict per-user/tenant isolation.
 
-### 15.8. “Logout mọi nơi” và RFC 7009
+### 15.8. “Logout Everywhere” and RFC 7009
 
-CSRF trên `/logout` có thể khiến user bị đăng xuất không mong muốn; CSRF trên endpoint revoke/refresh có thể thay đổi grant state. Ngược lại, khi user logout thật, **access token đã sao chép** có thể vẫn gọi API tới expiry/revoke propagation. Cần kiểm CSRF, logout session, revoke grant/token và RS validation như **các ranh giới riêng**.
+CSRF on `/logout` can force unwanted logouts; CSRF on revoke/refresh endpoints can alter grant state. Conversely, upon genuine logout, **copied access tokens** may still work until expiration or revocation propagation. Enforce CSRF defenses, session logout, grant/token revocation, and RS validation as **separate boundaries**.
 
-### 15.9. Cross-site OAuth callback được miễn quá rộng
+### 15.9. Overly Broad Exemptions for Cross-Site OAuth Callbacks
 
-Để OIDC redirect hoạt động, developer cho phép toàn bộ `/auth/**` bỏ CSRF, nhưng sau đó thêm `POST /auth/delete-sessions` trong cùng namespace. Đây là cách mở một endpoint nguy hiểm. CSRF exception phải **chỉ đúng callback path/method**, với `state`/issuer/PKCE và validation protocol riêng; không cho “mọi auth endpoint” bypass.
+To make OIDC redirects work, a developer exempts all of `/auth/**` from CSRF, then later adds `POST /auth/delete-sessions` under the same prefix—exposing a sensitive endpoint. Scope CSRF exceptions **strictly to the exact callback path/method**, protected by `state`/issuer/PKCE validation; never exempt “every auth endpoint”.
 
-### 15.10. Webhook và native client
+### 15.10. Webhooks and Native Clients
 
-Một webhook server-to-server dùng HMAC/mTLS và **không dùng browser cookie** không có cùng threat model CSRF. Nhưng nó vẫn có **request forgery/replay** riêng: giả webhook signature, gửi lại event `jti`/timestamp, SSRF... Tương tự, ứng dụng native thường không dùng browser cookie theo cùng cách; nếu dùng embedded WebView/shared cookies thì lại có bề mặt browser-origin.
+A server-to-server webhook authenticated by HMAC/mTLS **without browser cookies** does not share the browser CSRF threat model, yet carries its own **request forgery/replay** risks: forged webhook signatures, replayed `jti`/timestamps, SSRF, etc. Likewise, native apps typically avoid browser cookies, unless embedded WebViews share cookie stores and reintroduce browser-origin surfaces.
 
-**Đừng áp CSRF token cho mọi request bất kể kiến trúc**, và cũng đừng bỏ CSRF chỉ vì tên endpoint là API. Quyết định theo **credential transport và trust boundary**.
+**Never slap CSRF tokens blindly onto every machine-to-machine request, and never strip CSRF merely because an endpoint is called an API.** Decide based on **credential transport and trust boundaries**.
 
-## 16. Thiết kế tham chiếu: Invoice Web, BFF và Payment API
+## 16. Reference Design: Invoice Web, BFF, and Payment API
 
-Giả định hệ thống:
+System assumptions:
 
 ~~~text
 Trusted browser origin:
@@ -1037,7 +1037,7 @@ Payment Resource Server:
   Required scope=payment:create
 ~~~
 
-### Request hợp lệ
+### Legitimate Request
 
 ~~~mermaid
 sequenceDiagram
@@ -1046,55 +1046,55 @@ sequenceDiagram
     participant B as Invoice Browser
     participant BFF as Invoice BFF
     participant RS as Payment API
-    U->>B: Mở form thanh toán
+    U->>B: Open payment form
     B->>BFF: GET /pay (session cookie)
-    BFF-->>B: HTML kèm CSRF token theo session
-    U->>B: Xem và xác nhận số tiền, người nhận
+    BFF-->>B: HTML with session-bound CSRF token
+    U->>B: Review and confirm amount and recipient
     B->>BFF: POST /bff/payments + session cookie + CSRF token
-    BFF->>BFF: Validate CSRF, Origin, session và policy
+    BFF->>BFF: Validate CSRF, Origin, session, and policy
     BFF->>RS: Bearer A1 + transaction payload
-    RS->>RS: Validate token issuer/aud/scope/expiry và quyền nguồn tiền
+    RS->>RS: Validate token issuer/aud/scope/expiry and source account permissions
     RS->>RS: Idempotency + payment state/transaction checks
-    RS-->>BFF: Kết quả
-    BFF-->>B: Kết quả thanh toán
+    RS-->>BFF: Result
+    BFF-->>B: Payment result
 ~~~
 
-**Điểm quan trọng:** BFF kiểm CSRF để xác định **browser request được tạo trong ngữ cảnh app**; Payment API kiểm token và quyền nghiệp vụ để quyết định **A1 có quyền xử lý giao dịch này**. Hai tầng bổ sung nhau.
+**Key insight:** The BFF validates CSRF to confirm **the browser request originated inside the app context**; the Payment API checks the token and business permissions to decide **whether A1 is authorized for this transaction**. Both layers reinforce each other.
 
-### Request CSRF bị chặn
+### Blocked CSRF Request
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant E as promo.example.test bị takeover
-    participant B as Browser nạn nhân
+    participant E as Compromised promo.example.test
+    participant B as Victim Browser
     participant BFF as Invoice BFF
     participant RS as Payment API
     E-->>B: HTML form POST /bff/payments
-    B->>BFF: Cookie session + form data, không có CSRF token đúng
-    Note over B,BFF: SameSite có thể xem là same-site
-    BFF->>BFF: Origin khác allowlist và/hoặc CSRF token sai
+    B->>BFF: Session cookie + form data, missing valid CSRF token
+    Note over B,BFF: SameSite may treat request as same-site
+    BFF->>BFF: Origin outside allowlist and/or invalid CSRF token
     BFF-->>B: 403 Forbidden
-    Note over BFF,RS: Không có request downstream tới Payment API
+    Note over BFF,RS: Zero downstream requests sent to Payment API
 ~~~
 
-Attacker có thể **không đọc được response** và vẫn thực hiện được form POST. Defense cần bảo đảm **Payment API chưa được gọi** khi BFF phát hiện thiếu CSRF token, thay vì BFF gửi request rồi chỉ che response.
+Even though the attacker **cannot read the response**, they still triggered the form POST. Defenses must ensure **the Payment API is never invoked** once the BFF detects a missing/invalid CSRF token, rather than executing the downstream call and hiding the response.
 
-### Cần kiểm cả nghiệp vụ thanh toán
+### Business Controls Still Apply
 
-Ngay cả khi request có CSRF token hợp lệ, hệ thống vẫn cần:
+Even with a valid CSRF token, the system must enforce:
 
-- **Phân quyền:** An có quyền đối với tài khoản nguồn và beneficiary.
-- **Transaction binding:** Amount/currency/beneficiary không bị thay sau khi user xác nhận.
-- **Idempotency:** Retry cùng payment intent không tạo hai lần thanh toán.
-- **Step-up:** Nếu rủi ro cao, OIDC `auth_time`/ACR và reauthentication policy được kiểm độc lập.
-- **Access token:** `iss`, `aud`, `exp`, `scope` và sender binding/revocation theo thiết kế.
+- **Authorization:** An owns or is permitted to debit the source account for the beneficiary.
+- **Transaction binding:** Amount, currency, and beneficiary cannot be altered after user confirmation.
+- **Idempotency:** Retrying the same payment intent must not double-charge.
+- **Step-up:** For high-risk operations, check OIDC `auth_time`/ACR and re-authentication independently.
+- **Access token:** Validate `iss`, `aud`, `exp`, `scope`, and sender binding/revocation as designed.
 
-CSRF token **không thay chữ ký phê duyệt giao dịch**, không chống mọi XSS và không chứng minh user thực sự nhìn thấy số tiền nào nếu UI/app đã bị compromise.
+A CSRF token **does not replace transaction approval signatures**, stop all XSS, or guarantee the user saw the true amount if the UI/app is compromised.
 
-## 17. Ma trận kiểm thử CSRF khi dùng cookie token
+## 17. Test Matrix for CSRF With Cookie Tokens
 
-Môi trường giả định:
+Test environment assumptions:
 
 ~~~text
 Victim:
@@ -1117,77 +1117,77 @@ Guard:
   authentication + authorization + business checks
 ~~~
 
-| Ca kiểm thử | Input/tình huống | Kết quả kỳ vọng |
+| Test Case | Input / Scenario | Expected Outcome |
 |---|---|---|
-| **Request hợp lệ** | Same-origin POST, session cookie và CSRF token đúng | Qua CSRF, tiếp tục authorization |
-| **Không có cookie xác thực** | POST chứa CSRF token nhưng thiếu session | 401/deny, không thực hiện thao tác |
-| **Thiếu CSRF token** | Cookie session hợp lệ, POST không có token | 403, không side effect |
-| **CSRF token sai** | Session hợp lệ, header sai token | 403 |
-| **CSRF token từ user khác** | Token từ session B gửi cùng cookie session A | 403, phải có session binding |
-| **CSRF token cũ sau logout** | Session A đã invalidate | 401/403, không chấp nhận session/token cũ |
-| **Đăng nhập tài khoản khác cùng browser** | CSRF token của session cũ dùng với phiên mới | 403, token/session rotation có hiệu lực |
-| **CSRF token thiếu entropy** | Dựa vào `userId`/timestamp dễ đoán | Test an toàn không đạt; dùng CSPRNG |
-| **HMAC server secret sai** | Token do attacker tự ký | 403 |
-| **Naive double-submit cookie injection** | Attacker đặt cookie/header cùng chuỗi tự chọn | Server không được allow; signed+session-bound HMAC chặn |
-| **CSRF cookie bị chồng tên** | Hai cookie cùng name/path/domain khác nhau | Xử lý nhất quán/reject ambiguous, không chọn giá trị attacker |
-| **`__Host-` cookie không có Secure** | Browser hỗ trợ prefix từ chối cookie | Test cookie setup không đạt |
-| **`__Host-` cookie có Domain** | Cố mở scope sang `example.test` | Browser hỗ trợ prefix từ chối; sửa configuration |
-| **Cookie Auth chỉ `HttpOnly`** | POST cross-site khi cookie vẫn được gửi | Không coi HttpOnly là CSRF defense |
-| **Cookie Auth chỉ `Secure`** | POST cross-site HTTPS | Không coi Secure là CSRF defense |
-| **`SameSite=None; Secure`** | Trang `evil.invalid` submit form | Cookie có thể được gửi; CSRF guard phải từ chối |
-| **Explicit `SameSite=Lax` cross-site POST** | `evil.invalid` submit form POST | Browser chuẩn thường không gửi cookie; CSRF guard vẫn có |
-| **`SameSite=Lax` cross-site GET** | Attacker dẫn user vào `GET /delete` | Endpoint phải không có side effect, hoặc thiết kế lại |
-| **`SameSite=Strict` từ sibling** | `promo.example.test` submit request | Không chỉ dựa SameSite; exact Origin/token guard |
-| **Same-site nhưng khác origin** | `promo.example.test` gọi Invoice API | CSRF/Origin policy phải coi là origin không đáng tin |
-| **Scheme khác nhau** | `http://promo...` → `https://invoice...` | Test schemeful same-site, Secure/TLS và redirect policy |
-| **HTML form urlencoded** | Attacker gửi form POST | Nếu cookie được gửi, request vẫn tới server; guard chặn |
-| **HTML form multipart** | Attacker gửi multipart POST | Không bypass CSRF bằng content type |
-| **HTML form text/plain** | Backend lỡ parse nội dung như JSON | Reject unsupported content type hoặc CSRF guard |
-| **API chỉ cho JSON** | Text/plain chứa chuỗi giống JSON | Không auto-parse thành state-changing command |
-| **Request JSON với preflight** | Cross-site `fetch` tự đặt custom header | CORS chỉ allow trusted origins; không bypass CSRF |
-| **CORS phản chiếu Origin** | Server trả ACAO bằng bất kỳ origin | Test fail, sửa CORS allowlist |
-| **CORS credentials quá rộng** | Evil origin được phép đọc credentialed response | Security test fail, tránh data/CSRF token leaks |
-| **CORS chặn response nhưng request đã chạy** | Cross-origin form gửi thành công | Test phải kiểm side effect, không chỉ `fetch` báo CORS error |
-| **Origin đúng** | `Origin=https://invoice.example.test` | Qua Origin check, **vẫn** kiểm CSRF token |
-| **Origin có host suffix giả** | `invoice.example.test.evil.invalid` | Reject exact origin |
-| **Origin sai scheme** | `http://invoice.example.test` | Reject nếu trusted origin yêu cầu HTTPS |
-| **Origin `null`** | Sandboxed iframe hoặc context đặc biệt | Reject/áp policy rõ, không mặc định tin |
-| **Thiếu Origin** | User agent không gửi Origin | Áp policy fallback rõ, vẫn bắt buộc CSRF token |
-| **Referer bị ẩn** | Referrer-Policy cắt Referer | Không fail-open nếu thiếu cả nguồn và proof |
-| **Host giả** | Client đặt `Host`/forwarded header bất thường | Trusted origin không được suy từ input chưa sanitize |
-| **`Sec-Fetch-Site: cross-site`** | Cookie-authenticated unsafe POST | Reject trừ protocol exception hợp lệ và kiểm riêng |
-| **`Sec-Fetch-Site: same-site` từ sibling** | Sibling origin không tin cậy | Không allow chỉ vì same-site |
-| **Fetch Metadata vắng** | Client/browser cũ | Dùng CSRF/Origin fallback, không để trống security |
-| **GET gây side effect** | `GET /payments/approve` | Test phải fail; chuyển sang unsafe method có bảo vệ |
-| **Method override** | POST `_method=DELETE` | Phải kiểm effective method hoặc disable override |
-| **Login CSRF** | Attacker cố ép session người dùng sang tài khoản attacker | `state`/session binding/login CSRF check chặn |
-| **OAuth `state` sai** | Callback có state không thuộc transaction | Reject, không tạo RP session |
-| **OAuth `state` replay** | Callback hợp lệ bị dùng lại | Reject one-time state, code exchange one-time |
-| **PKCE verifier sai** | Code còn hạn nhưng không khớp verifier | Token endpoint reject, không nhầm CSRF của API |
-| **OIDC nonce sai** | ID token không khớp nonce của transaction | Reject theo flow/profile |
-| **Callback issuer mix-up** | Response từ OP B trong transaction OP A | Reject bằng issuer binding/profile |
-| **OIDC form POST callback** | Cross-site legitimate POST từ OP | Ngoại lệ chỉ đúng callback + state/issuer/PKCE checks |
-| **Wildcard OAuth callback exemption** | Generic ignore `/auth/**` | Test fail nếu endpoint business trong path được miễn |
-| **Refresh cookie CSRF** | Cross-site POST `/refresh` với cookie tự gửi | Reject nếu thiếu CSRF/protocol proof |
-| **Refresh token rotation race** | Hai POST refresh cùng session | Phân biệt legitimate concurrency và abuse; atomic family policy |
-| **Logout GET** | Trang attacker gắn link/ảnh `/logout` | Không được hủy phiên qua GET không bảo vệ |
-| **Logout POST thiếu CSRF** | Cookie session hợp lệ, không có anti-forgery token | Reject theo browser endpoint policy |
-| **BFF downstream leak** | CSRF bị phát hiện sau khi BFF đã gọi RS | Test fail; guard phải trước side effect |
-| **JWT signature hợp lệ** | Cookie chứa JWT `iss/aud/scope/exp` đúng | Vẫn yêu cầu CSRF ở state-changing cookie route |
-| **Access token hết hạn** | CSRF đúng nhưng JWT `exp` đã qua | Reject, CSRF không thay authentication |
-| **Sai audience/scope** | CSRF đúng, bearer không dành Invoice API | Reject theo OAuth authorization |
-| **Cross-tenant request** | Cookie/CSRF đúng nhưng invoice thuộc tenant khác | Reject theo object-level authorization |
-| **BFF app có XSS** | Attacker JS chạy trong origin ứng dụng | CSRF token có thể bị lợi dụng; cần chống XSS riêng |
-| **CSRF token bị log** | Proxy ghi hidden/header token | Redaction test fail |
-| **CSRF token cache chung** | CDN trả token session A cho B | No shared cache, token/session isolation |
-| **Safari/Firefox/Chrome privacy modes** | Third-party cookie/chính sách khác nhau | Chạy browser integration tests; không suy từ một browser |
-| **Iframe/clickjacking** | Attacker chồng UI để dụ click | Có CSP frame-ancestors/anti-clickjacking riêng |
-| **Webhook có chữ ký** | Server-to-server POST không có browser cookie | CSRF exception đúng path; verify webhook HMAC/mTLS/replay |
-| **Mobile WebView** | App dùng shared cookie store | Đánh giá CSRF như browser context nếu cookie tự gửi |
+| **Valid request** | Same-origin POST, matching session cookie and CSRF token | Passes CSRF, proceeds to authorization |
+| **No auth cookie** | POST with CSRF token but missing session | 401/deny, zero execution |
+| **Missing CSRF token** | Valid session cookie, POST without token | 403, zero side effects |
+| **Wrong CSRF token** | Valid session, incorrect header token | 403 |
+| **CSRF token from another user** | Session B token sent with session A cookie | 403; session binding enforced |
+| **Stale CSRF token post-logout** | Session A invalidated | 401/403, rejects stale session/token |
+| **Switching accounts in same browser** | Old session's CSRF token paired with new session | 403; token/session rotation enforced |
+| **Low-entropy CSRF token** | Predictable `userId`/timestamp construction | Security test fails; require CSPRNG |
+| **Invalid HMAC server secret** | Attacker self-signed token | 403 |
+| **Naive double-submit cookie injection** | Attacker plants matching cookie and header | Server rejects; signed+session-bound HMAC blocks |
+| **Colliding CSRF cookie names** | Duplicate cookies across path/domain scopes | Consistent handling/reject ambiguity, never pick attacker value |
+| **`__Host-` cookie without Secure** | Supporting browser drops cookie | Cookie setup test fails |
+| **`__Host-` cookie with Domain** | Attempt to widen scope to `example.test` | Supporting browser drops cookie; fix configuration |
+| **Auth cookie only `HttpOnly`** | Cross-site POST while cookie transmits | Do not treat `HttpOnly` as CSRF defense |
+| **Auth cookie only `Secure`** | Cross-site HTTPS POST | Do not treat `Secure` as CSRF defense |
+| **`SameSite=None; Secure`** | `evil.invalid` submits form | Cookie may transmit; CSRF guard rejects |
+| **Explicit `SameSite=Lax` cross-site POST** | `evil.invalid` submits form POST | Standard browsers omit cookie; CSRF guard remains active |
+| **`SameSite=Lax` cross-site GET** | Attacker navigates user to `GET /delete` | Endpoint must have zero side effects or be redesigned |
+| **`SameSite=Strict` from sibling** | `promo.example.test` submits request | Never rely solely on SameSite; enforce exact Origin/token |
+| **Same-site, cross-origin** | `promo.example.test` calls Invoice API | CSRF/Origin policy treats it as untrusted origin |
+| **Scheme mismatch** | `http://promo...` → `https://invoice...` | Test schemeful same-site, `Secure`/TLS, and redirect policy |
+| **HTML form urlencoded** | Attacker submits form POST | If cookie transmits, request hits server; guard blocks |
+| **HTML form multipart** | Attacker submits multipart POST | Content type cannot bypass CSRF |
+| **HTML form `text/plain`** | Backend mistakenly parses body as JSON | Reject unsupported content type or fail CSRF guard |
+| **JSON-only API** | `text/plain` carrying JSON-like payload | Never auto-parse into state changes |
+| **Preflighted JSON request** | Cross-site `fetch` sets custom header | CORS allows only trusted origins; no CSRF bypass |
+| **CORS reflects `Origin`** | Server echoes arbitrary `Origin` in ACAO | Test fails; fix CORS allowlist |
+| **Overly broad credentialed CORS** | Evil origin allowed to read credentialed responses | Security test fails; prevent data/CSRF token leaks |
+| **CORS blocks reading, request still executes** | Cross-origin form completes server-side | Assert zero state changes, not just `fetch` CORS console errors |
+| **Valid Origin** | `Origin=https://invoice.example.test` | Passes Origin check, **still** requires CSRF token |
+| **Origin host-suffix trick** | `invoice.example.test.evil.invalid` | Reject exact origin |
+| **Origin wrong scheme** | `http://invoice.example.test` | Reject when trusted origin requires HTTPS |
+| **`Origin: null`** | Sandboxed iframe or special context | Reject/apply strict policy; never trust by default |
+| **Missing Origin** | User agent omits `Origin` | Apply explicit fallback policy; still require CSRF token |
+| **Stripped Referer** | `Referrer-Policy` suppresses `Referer` | Never fail-open when both provenance and proof are missing |
+| **Forged `Host`** | Client sets anomalous `Host`/forwarded headers | Trusted origin never derived from unsanitized input |
+| **`Sec-Fetch-Site: cross-site`** | Cookie-authenticated unsafe POST | Reject absent verified protocol exceptions |
+| **`Sec-Fetch-Site: same-site` from sibling** | Untrusted sibling origin | Never allow solely due to `same-site` |
+| **Missing Fetch Metadata** | Older browser/client | Fall back to CSRF/Origin checks; no security gap |
+| **GET causing side effects** | `GET /payments/approve` | Test fails; migrate to protected unsafe method |
+| **Method override** | POST `_method=DELETE` | Enforce check on effective method or disable override |
+| **Login CSRF** | Attacker forces victim session onto attacker account | Blocked by `state`/session binding/login CSRF guard |
+| **Wrong OAuth `state`** | Callback carries unknown `state` | Reject; do not create RP session |
+| **OAuth `state` replay** | Valid callback replayed | Reject via single-use `state` and one-time code exchange |
+| **Wrong PKCE verifier** | Valid code paired with mismatched verifier | Token endpoint rejects; distinct from API CSRF |
+| **Wrong OIDC nonce** | ID token nonce mismatches transaction | Reject per flow/profile |
+| **Callback issuer mix-up** | Response from OP B inside OP A transaction | Reject via issuer binding/profile |
+| **OIDC form POST callback** | Legitimate cross-site POST from OP | Scoped exception + `state`/issuer/PKCE checks |
+| **Wildcard OAuth callback exemption** | Generic ignore `/auth/**` | Test fails if business endpoints under prefix are exempted |
+| **Refresh cookie CSRF** | Cross-site POST `/refresh` with ambient cookie | Reject without CSRF/protocol proof |
+| **Refresh token rotation race** | Concurrent refresh POSTs in one session | Distinguish benign concurrency vs. abuse; atomic family policy |
+| **Logout GET** | Attacker embeds `/logout` link/image | Never destroy sessions via unprotected GET |
+| **Logout POST missing CSRF** | Valid session cookie, no anti-forgery token | Reject per browser endpoint policy |
+| **BFF downstream leak** | CSRF caught only after BFF called RS | Test fails; guard must precede any side effects |
+| **Valid JWT signature** | Cookie carries valid `iss/aud/scope/exp` JWT | Still requires CSRF on state-changing cookie routes |
+| **Expired access token** | Valid CSRF token, expired JWT `exp` | Reject; CSRF never substitutes for authentication |
+| **Wrong audience/scope** | Valid CSRF, bearer not authorized for Invoice API | Reject per OAuth authorization |
+| **Cross-tenant request** | Valid cookie/CSRF targeting another tenant's invoice | Reject via object-level authorization |
+| **XSS in BFF app** | Attacker JS executes inside app origin | CSRF token exposed/abused; mitigate XSS independently |
+| **CSRF token logged** | Proxy logs hidden fields/headers | Redaction test fails |
+| **Shared CSRF token cache** | CDN serves session A's token to session B | Disallow shared cache; enforce token/session isolation |
+| **Safari/Firefox/Chrome privacy modes** | Varying third-party cookie behaviors | Run multi-browser integration tests; never extrapolate from one |
+| **Iframe / clickjacking** | Attacker overlays UI to trick clicks | Enforce CSP `frame-ancestors` / anti-clickjacking separately |
+| **Signed webhook** | Server-to-server POST without browser cookies | Path-specific CSRF exception; verify HMAC/mTLS/replay |
+| **Mobile WebView** | App shares cookie store | Evaluate CSRF as browser context if cookies auto-attach |
 
-### Test bằng trình duyệt thật, không chỉ cURL
+### Test With Real Browsers, Not Only cURL
 
-Một HTTP client như cURL **không có cùng cookie/SameSite/SOP/CORS behavior** như browser. Cần test:
+HTTP clients like cURL **do not replicate browser cookie, `SameSite`, SOP, and CORS behavior**. Test:
 
 ~~~text
 Browser integration test:
@@ -1203,49 +1203,49 @@ Browser integration test:
  10. Verify logout, refresh and OAuth callback separately.
 ~~~
 
-Không cần log raw session cookie để kiểm; dùng **correlation ID, server-side request test marker và kiểm database state** đã được quyền truy cập. Test quan trọng nhất là **không có side effect**, không chỉ response status.
+Never log raw session cookies to verify behavior; use **correlation IDs, server-side test markers, and authorized database state assertions**. The critical assertion is **zero side effects**, not merely HTTP status codes.
 
-## 18. Vận hành: logging, giám sát và xử lý sự cố CSRF
+## 18. Operations: Logging, Monitoring, and CSRF Incident Response
 
-### Metrics nên đo
+### Metrics to Track
 
-| Chỉ số | Điều cần biết | Không nên lưu |
+| Metric | Purpose | Never store |
 |---|---|---|
-| `csrf_rejected_total` theo route/method/reason | Lượng request không có/sai token | Raw CSRF token hoặc session ID |
-| `origin_mismatch_total` | Cross-origin attempts và lỗi app config | Raw arbitrary Origin làm metric label |
-| `fetch_metadata_block_total` | Request cross-site bị chặn | Thông tin người dùng/PII trong label |
-| `csrf_success_by_endpoint` | Luồng hợp lệ còn hoạt động | Token value trong logs |
-| `oauth_state_validation_failure_total` | Login CSRF/flow mix-up hoặc cookie issues | Full authorization code/state |
-| `refresh_csrf_reject_total` | Refresh cookie bị kích hoạt sai nguồn | Refresh token |
-| `session_rotation_total` | Login/logout/session regeneration | Raw cookie |
-| `cors_preflight_denied_total` | Origin/method/header không được phép | Arbitrary attacker-controlled Origin làm label vô hạn |
-| `proxy_host_validation_error_total` | Host/forwarded-header configuration sai | Proxy credentials |
-| `bff_downstream_request_after_csrf_failure_total` | BFF có bug thực hiện side effect trước khi chặn | Access token |
+| `csrf_rejected_total` by route/method/reason | Volume of missing/invalid tokens | Raw CSRF token or session ID |
+| `origin_mismatch_total` | Cross-origin attempts and config bugs | Unbounded raw `Origin` labels |
+| `fetch_metadata_block_total` | Blocked cross-site requests | User details / PII in labels |
+| `csrf_success_by_endpoint` | Confirms legitimate flows succeed | Token values in logs |
+| `oauth_state_validation_failure_total` | Login CSRF/flow mix-up or cookie issues | Full authorization code or `state` |
+| `refresh_csrf_reject_total` | Unauthorized refresh cookie triggers | Refresh token |
+| `session_rotation_total` | Login/logout/session regeneration tracking | Raw cookies |
+| `cors_preflight_denied_total` | Disallowed origins/methods/headers | Unbounded attacker-supplied `Origin` labels |
+| `proxy_host_validation_error_total` | Misconfigured Host/forwarded headers | Proxy credentials |
+| `bff_downstream_request_after_csrf_failure_total` | Detects BFF bugs mutating before guarding | Access token |
 
-**Không log** raw `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, OAuth `state`, `nonce`, authorization code hoặc refresh token trong APM/error reports. Log cần đủ để điều tra **sự kiện** (request ID, route, policy decision), không tái tạo credential.
+**Never log** raw `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, OAuth `state`, `nonce`, authorization codes, or refresh tokens in APM or error traces. Logs must capture **event forensics** (request ID, route, policy decision) without enabling credential replay.
 
-### Nếu phát hiện CSRF thành công
+### If Successful CSRF Exploitation Is Detected
 
-1. **Ngăn thao tác nguy hiểm:** Vô hiệu/bảo vệ endpoint, tắt legacy GET side effects hoặc bắt buộc CSRF check tại gateway/BFF.
-2. **Xác minh sự kiện thực tế:** Kiểm audit giao dịch, thay đổi dữ liệu và những requests có Origin/Fetch Metadata bất thường; không suy toàn bộ từ CORS lỗi ở client.
-3. **Khắc phục side effects:** Hủy giao dịch hoặc rollback theo business policy, báo user khi thích hợp.
-4. **Kiểm cookie/CORS:** `SameSite`, `Domain`, `Path`, `HttpOnly`, `Secure`, exact origin allowlist và subdomain ownership.
-5. **Kiểm CSRF token lifecycle:** Entropy, session binding, rotation, CDN cache, token disclosure và correct middleware order.
-6. **Xử lý session/token:** Invalidate compromised sessions, revoke grants/tokens nếu xuất hiện token theft, kiểm RS revocation propagation.
-7. **Rà XSS/subdomain takeover:** Nếu attacker đã chạy script cùng origin, CSRF token không phải biện pháp khắc phục duy nhất.
-8. **Viết regression tests:** Browser end-to-end, API authz, OIDC callbacks, refresh/logout, multi-region session store.
+1. **Halt dangerous operations:** Disable or shield the affected endpoint, eliminate legacy GET side effects, or enforce CSRF validation at the gateway/BFF.
+2. **Verify actual impact:** Audit business transactions, data changes, and requests bearing anomalous `Origin`/Fetch Metadata; never rely solely on client-side CORS console errors.
+3. **Remediate side effects:** Reverse fraudulent transactions or roll back changes per business policy, notifying users where appropriate.
+4. **Audit cookies/CORS:** Inspect `SameSite`, `Domain`, `Path`, `HttpOnly`, `Secure`, exact origin allowlists, and subdomain ownership.
+5. **Audit CSRF token lifecycle:** Entropy, session binding, rotation, CDN caching, token leaks, and middleware ordering.
+6. **Handle sessions/tokens:** Invalidate compromised sessions, revoke grants/tokens if theft occurred, and verify RS revocation propagation.
+7. **Check for XSS / subdomain takeover:** If attacker scripts ran same-origin, CSRF tokens alone are insufficient remediation.
+8. **Add regression tests:** Browser end-to-end flows, API authorization, OIDC callbacks, refresh/logout, and multi-region session stores.
 
-### Security SLO và tradeoff
+### Security SLOs and Tradeoffs
 
-CSRF protection nên **fail closed trước khi có side effect**. Nếu session store/CSRF token validator không sẵn sàng, không cho unsafe request qua chỉ để tăng availability. Một chiến lược fallback cần được security review; đối với payment/security settings, **không có CSRF proof hợp lệ thì không thực hiện**.
+CSRF defenses must **fail closed before side effects**. Never allow unsafe requests through simply to boost availability if the session store or CSRF validator is degraded. Any fallback strategy demands security review; for payments and security settings, **no valid CSRF proof means zero execution**.
 
-### Dữ liệu đầu vào luôn chưa được tin
+### Inputs Are Always Untrusted
 
-Ngoài token, attacker có thể điều khiển `Origin` ở non-browser clients, `Referer` trong một số công cụ, URL/query, method override và body. Browser JS bị giới hạn trong một số header bởi user agent, nhưng **server vẫn phải kiểm session-bound CSRF token và authorization**, không tin một header đơn độc như quyền admin.
+Beyond tokens, attackers control `Origin` in non-browser clients, `Referer` in certain tools, URLs/queries, method overrides, and bodies. Even though browsers restrict JS from setting some headers, **the server must still enforce session-bound CSRF tokens and authorization**, never trusting a single header as administrative authority.
 
-## 19. Bài tập tình huống: BFF dùng cookie JWT và subdomain bị takeover
+## 19. Case Study: BFF Using JWT Cookies and a Compromised Subdomain
 
-Công ty có các thành phần:
+Architecture:
 
 ~~~text
 Invoice Web / BFF:
@@ -1269,126 +1269,126 @@ CSRF token:
   Secure; SameSite=Strict; Path=/
 
 Invoice BFF POST /bff/payments:
-  dùng session cookie để xác định user;
-  nếu hợp lệ, BFF dùng access token server-side để gọi Payment API.
+  uses session cookie to identify user;
+  if valid, BFF calls Payment API with server-side access token.
 
-Sự cố:
-  promo.example.test bị attacker takeover.
+Incident:
+  promo.example.test suffers attacker takeover.
 ~~~
 
-Attacker kiểm soát trang `promo.example.test`, cố gửi form POST vào `invoice.example.test/bff/payments` để chuyển tiền. Do cùng scheme và registrable domain, browser có thể phân loại request là **same-site nhưng cross-origin**.
+The attacker controls `promo.example.test` and attempts to submit a POST form to `invoice.example.test/bff/payments` to transfer funds. Because both share scheme and registrable domain, browsers may classify requests as **same-site yet cross-origin**.
 
-**Câu 1. `SameSite=Strict` có bảo đảm browser không gửi Invoice session cookie khi trang promo gửi request không?**
+**Question 1. Does `SameSite=Strict` guarantee the browser withholds the Invoice session cookie when `promo` sends a request?**
 
-**Không.** `SameSite` được đánh giá theo **site**, không phải chính xác **origin**. Hai subdomains cùng site có thể khiến cookie vẫn được gửi tới hostname đích, dù trang nguồn là origin khác.
+**No.** `SameSite` is evaluated by **site**, not exact **origin**. Sibling subdomains on the same site can still cause cookies to be transmitted to the target host despite originating elsewhere.
 
-**Câu 2. Vì cookie có `HttpOnly`, attacker trên promo không đọc được session cookie. CSRF đã bị chặn chưa?**
+**Question 2. Since the cookie is `HttpOnly`, the attacker on `promo` cannot read the session cookie. Is CSRF prevented?**
 
-**Chưa đủ.** CSRF không cần đọc cookie: attacker chỉ cần browser tự gửi cookie trong request tới Invoice BFF nếu cookie policy cho phép.
+**Not enough.** CSRF never requires reading cookies: the attacker only needs the browser to attach the cookie automatically if cookie policy permits.
 
-**Câu 3. Cookie dùng prefix `__Host-` có tác dụng gì?**
+**Question 3. What does the `__Host-` prefix protect?**
 
-Giúp áp host-only cookie, `Secure` và `Path=/`; giảm khả năng sibling subdomain đặt cookie cho host nạn nhân. Nhưng **không tự ngăn** trang sibling tạo request mà browser gửi host-only cookie của Invoice tới Invoice endpoint.
+It enforces host-only cookies, `Secure`, and `Path=/`, curbing sibling subdomains from planting cookies onto the victim host. However, it **does not stop** a sibling page from making the browser transmit Invoice's own host-only cookie back to Invoice endpoints.
 
-**Câu 4. Có thể dựa `Sec-Fetch-Site: same-site` để cho request qua không?**
+**Question 4. Can we rely on `Sec-Fetch-Site: same-site` to allow the request?**
 
-**Không nên**, nếu sibling subdomain không thuộc cùng trust boundary. Cần exact Origin allowlist, CSRF token gắn session và các kiểm soát khác.
+**No**, whenever sibling subdomains sit outside the trust boundary. Enforce exact `Origin` allowlists, session-bound CSRF tokens, and companion controls.
 
-**Câu 5. Nếu attacker tạo form POST `application/x-www-form-urlencoded` và BFF chỉ cấu hình CORS cho Invoice origin, request có đến BFF không?**
+**Question 5. If the attacker submits an `application/x-www-form-urlencoded` POST form and the BFF allows CORS only for the Invoice origin, does the request still reach the BFF?**
 
-**Có thể.** HTML form thường có thể tạo cross-origin request mà không cần CORS permission để browser **gửi**. CORS chủ yếu kiểm việc JavaScript đọc response/preflight; không thay CSRF check.
+**Yes, potentially.** HTML forms typically dispatch cross-origin requests without requiring CORS permission to **send**. CORS governs JS response reading and preflight checks; it does not replace CSRF guards.
 
-**Câu 6. BFF dùng access token trong server memory để gọi Payment API. Có thể nói Payment API không dùng cookie nên toàn hệ thống không có CSRF không?**
+**Question 6. The BFF keeps its access token in server memory when calling the Payment API. Since Payment API uses no cookies, is the whole system immune to CSRF?**
 
-**Không.** Browser → BFF vẫn xác thực bằng cookie tự động gửi. BFF phải kiểm CSRF **trước khi** phát downstream request. Payment API kiểm access token và quyền nghiệp vụ riêng.
+**No.** Browser → BFF still relies on ambient cookies. The BFF must block CSRF **before** issuing any downstream call. Payment API enforces access token and business authorization separately.
 
-**Câu 7. Attacker biết một CSRF token của chính tài khoản attacker, có dùng nó với session của An được không?**
+**Question 7. Can an attacker knowing a CSRF token from their own account use it against An's session?**
 
-**Không**, nếu CSRF token được **ký HMAC và ràng buộc vào session của An** hoặc là synchronizer token lưu trong session. Token của session khác không khớp binding.
+**No**, provided the CSRF token is **HMAC-signed and bound to An's session** or stored server-side as a synchronizer token inside An's session. Cross-session tokens fail binding checks.
 
-**Câu 8. Nếu BFF chỉ kiểm `Cookie.csrf == X-CSRF-Token` mà không kiểm HMAC/session binding, có rủi ro gì?**
+**Question 8. What risk arises if the BFF only checks `Cookie.csrf == X-CSRF-Token` without HMAC/session binding?**
 
-Đó là naive double-submit. Khi attacker có **cookie injection** hoặc một origin được phép gửi header không đúng policy, họ có thể đặt một cặp giá trị bằng nhau không thuộc phiên. Cần signed double-submit có session binding hoặc synchronizer token.
+That is naive double-submit. An attacker exploiting **cookie injection** or an overly permissive origin can inject matching arbitrary values unrelated to the session. Use session-bound signed double-submit or synchronizer tokens.
 
-**Câu 9. User bấm logout nhưng refresh token còn trong cookie và endpoint `/refresh` thiếu CSRF guard. Có thể có chuyện gì?**
+**Question 9. A user clicks logout, yet a refresh cookie remains valid and `/refresh` lacks CSRF checks. What can go wrong?**
 
-Nếu cookie/endpoint vẫn còn hiệu lực, attacker có thể kích hoạt refresh/rotation hoặc gây session churn, và nếu CORS/response/storage còn lỗi có thể dẫn tới rủi ro nghiêm trọng hơn. Logout phải invalidate session, xóa cookie đúng scope, revoke token/grant theo policy và bảo vệ endpoint refresh.
+If the cookie/endpoint stays active, attackers can trigger refresh/rotation or session churn—or worse if paired with flawed CORS/response/storage handling. Logout must invalidate sessions, clear scoped cookies, revoke tokens/grants per policy, and protect `/refresh`.
 
-**Câu 10. Nếu JWT cookie còn `exp` 30 giây, có đủ an toàn cho chuyển tiền không?**
+**Question 10. If the JWT cookie has a 30-second `exp`, is that safe enough for money transfers?**
 
-**Không.** Attacker có thể tạo request ngay lập tức. TTL ngắn chỉ thu hẹp replay window, không chặn CSRF. Cần token/Origin check, transaction binding, scope, ownership và idempotency.
+**No.** Attackers can fire forged requests immediately. Short TTLs only narrow replay windows; they do not stop CSRF. You still need token/Origin checks, transaction binding, scope, ownership, and idempotency.
 
-**Câu 11. Nếu Invoice Web có XSS, signed CSRF token có cứu được không?**
+**Question 11. If Invoice Web has XSS, will a signed CSRF token save it?**
 
-**Không thể bảo đảm.** Script chạy cùng origin có thể lấy CSRF value từ DOM/cookie readable hoặc gửi same-origin requests qua browser có cookie auth. Cần chống XSS/CSP, input/output encoding, dependency security và session controls.
+**Not reliably.** Same-origin attacker scripts can read DOM/JS-accessible CSRF cookies or trigger same-origin requests leveraging the browser's auth cookies. Maintain XSS defenses, CSP, output encoding, dependency hygiene, and session controls.
 
-**Câu 12. OAuth `state` hợp lệ trong lần đăng nhập có giúp các POST đổi email sau đó tự chống CSRF không?**
+**Question 12. Does a valid OAuth `state` at login automatically protect subsequent email-change POSTs from CSRF?**
 
-**Không.** `state` ràng buộc **một OAuth authorization transaction**. Sau khi login, các unsafe requests đến BFF cần CSRF protection riêng và authorization checks. Không dùng `state` làm CSRF token lâu dài cho mọi nghiệp vụ.
+**No.** `state` protects **one OAuth authorization transaction**. Post-login unsafe BFF routes require dedicated CSRF protection and authorization checks. Never repurpose `state` as a persistent API CSRF token.
 
-**Câu 13. Nếu request có CSRF token đúng nhưng user không có `payment:create` scope thì xử lý thế nào?**
+**Question 13. If a request carries a valid CSRF token yet lacks the `payment:create` scope, what must happen?**
 
-**Từ chối.** CSRF proof chỉ nói request có ngữ cảnh phiên phù hợp; nó không cấp scope/role. Payment API vẫn phải kiểm issuer, audience, scope và quyền thao tác cụ thể.
+**Reject it.** CSRF proof confirms request provenance within a session, not permissions. Payment API must still validate issuer, audience, scope, and operation rights.
 
-**Câu 14. Nếu user gửi cùng một request thanh toán hợp lệ hai lần vì bấm liên tiếp, CSRF token có ngăn double payment không?**
+**Question 14. If a user double-clicks and submits the identical valid payment request twice, does the CSRF token prevent double payment?**
 
-**Không.** CSRF token có thể hợp lệ ở cả hai request. Payment service cần **idempotency key**, business transaction state và giới hạn thực thi một lần theo payment intent.
+**No.** Both requests may carry valid CSRF tokens. Payments require **idempotency keys**, transaction state tracking, and once-only execution guarantees per payment intent.
 
-**Câu 15. Có thể xử lý bằng cách đưa access token từ cookie sang `localStorage` không?**
+**Question 15. Can we “fix” this simply by moving access tokens from cookies into `localStorage`?**
 
-Không nên làm đơn giản như vậy. Nếu client tự đặt Bearer header và API không dùng cookie, vector CSRF cổ điển có thể giảm, nhưng **JS-readable token có rủi ro bị đánh cắp bởi XSS**. Nên so sánh kiến trúc BFF + HttpOnly cookie + CSRF token với token-in-memory/sender-constrained approaches theo threat model thay vì chỉ chuyển nơi lưu.
+Never treat that as a trivial fix. While switching to client-attached Bearer headers on a cookie-free API alters classic CSRF vectors, **JS-readable storage opens tokens to XSS theft**. Evaluate BFF + `HttpOnly` cookies + CSRF tokens versus in-memory/sender-constrained designs systematically under your threat model.
 
-## 20. Checklist production: CSRF với cookie token
+## 20. Production Checklist: CSRF With Cookie Tokens
 
-1. **Kiểm credential transport:** Endpoint có chấp nhận session, access token JWT hoặc refresh token từ cookie tự động gửi không?
-2. **Nhận diện mọi unsafe endpoints:** POST/PUT/PATCH/DELETE, login, logout, refresh, revoke, bảo mật tài khoản và business actions?
-3. **GET không có side effect nghiệp vụ:** Không xác nhận thanh toán, xóa tài khoản hay logout qua GET?
-4. **Cookie auth có `Secure; HttpOnly`:** Bảo vệ transport và JavaScript access, nhưng **không coi đó là CSRF proof**?
-5. **SameSite được cấu hình explicit:** `Strict`/`Lax`/`None; Secure` theo luồng thật, không dựa browser default?
-6. **Hiểu same-site vs same-origin:** Sibling subdomain được coi là trusted hay attacker-controlled; không tin `same-site` nếu không đủ?
-7. **Host-only cookie/prefix:** Ưu tiên `__Host-` với `Path=/; Secure`, không `Domain` cho credential khi phù hợp?
-8. **CSRF synchronizer token:** Token CSPRNG ràng buộc session, trong form field/header, server validate trước side effect?
-9. **Hoặc signed double-submit đúng:** HMAC có session binding, so cookie/header và MAC, không dùng naive equality-only?
-10. **CSRF token lifecycle:** Sinh/rotate khi login, đổi chủ thể/session, logout; expiry và multi-tab/back-button đã test?
-11. **Không lộ CSRF token:** Không truyền qua URL, Referer, logs, CDN/shared cache, analytics hoặc unsafe CORS?
-12. **Origin allowlist exact:** So scheme/host/port với trusted config; không substring/suffix hoặc phản chiếu arbitrary Origin?
-13. **Proxy trust đúng:** `Host`/`Forwarded`/`X-Forwarded-*` được sanitize bởi trusted ingress, không dùng giá trị attacker tự gửi?
-14. **Origin/Referer missing policy:** Có quy tắc fallback rõ mà không fail-open với cookie unsafe requests?
-15. **Fetch Metadata defense:** Block cross-site unsafe requests khi không có lý do hợp lệ; không cho sibling same-site tự động tin cậy?
-16. **CORS chặt:** Không reflect arbitrary Origin với credentials, kiểm preflight, methods/headers và cache Vary đúng theo kiến trúc?
-17. **Content-Type nghiêm:** Không parse `text/plain`/form/multipart như JSON lén; không có đường method override bỏ check?
-18. **Spring Security CSRF bật khi dùng session cookie:** Không disable chỉ vì API trả JSON/JWT; cấu hình matcher đúng?
-19. **SPA token handler đúng phiên bản:** Nếu dùng `CookieCsrfTokenRepository`, tính đến deferred/masked CSRF token, raw header và bootstrap?
-20. **BFF guard trước downstream:** Không gọi Resource Server hoặc thực hiện DB write trước khi CSRF token/Origin/session valid?
-21. **OAuth/OIDC login CSRF:** `state` per transaction + PKCE + issuer binding + redirect URI/nonce/profile validation?
-22. **Callback exemption rất hẹp:** Chỉ path/method cần thiết, có protocol checks tương đương; không ignore toàn bộ `/auth/**`?
-23. **Refresh/logout CSRF:** Các endpoints dùng cookie tự động gửi có anti-forgery defense phù hợp?
-24. **Authn/authz vẫn độc lập:** JWT signature/`iss`/`aud`/`exp`/scope, tenant/owner/object và risk policy được kiểm?
-25. **CSRF không thay idempotency:** Payments/orders có idempotency key, transaction confirmation và anti-fraud riêng?
-26. **Chống XSS song song:** HttpOnly không ngăn script same-origin gửi request, CSP/encoding/Trusted Types khi phù hợp?
-27. **Test nhiều browser/context:** SameSite, third-party cookie blocking, top-level navigation, forms, subdomains, iframe, redirects và multi-tab?
-28. **Bảo vệ monitoring:** Đo CSRF rejects/Origin mismatch/state failures, không log cookie, JWT, CSRF token hoặc PII không cần?
-29. **Có runbook incident:** Khi phát hiện CSRF, khóa endpoint, xác minh side effects, xử lý giao dịch, revoke/rotate session/token nếu cần?
-30. **Đánh giá lại sau thay kiến trúc:** Chuyển từ SPA Bearer sang BFF cookie, thêm refresh cookie hoặc mở CORS mới phải làm lại threat model?
+1. **Audit credential transport:** Does the endpoint accept sessions, JWT access tokens, or refresh tokens via browser-attached cookies?
+2. **Inventory all unsafe endpoints:** POST/PUT/PATCH/DELETE, login, logout, refresh, revoke, security settings, and business mutations?
+3. **Ensure GET is side-effect-free:** No payment approvals, deletions, or logouts via GET?
+4. **Apply `Secure; HttpOnly` to auth cookies:** Protects transport and JS confidentiality, **without mistaking it for CSRF defense**?
+5. **Configure `SameSite` explicitly:** Choose `Strict`/`Lax`/`None; Secure` per flow rather than browser defaults?
+6. **Distinguish same-site vs. same-origin:** Assess whether sibling subdomains are untrusted; never trust `same-site` blindly?
+7. **Use host-only cookies / prefixes:** Prefer `__Host-` with `Path=/; Secure` and omit `Domain` for credentials where appropriate?
+8. **Enforce synchronizer CSRF tokens:** CSPRNG, session-bound, transmitted in form fields/headers, checked before side effects?
+9. **Or use proper signed double-submit:** HMAC bound to session, validating cookie/header parity and MAC instead of naive equality?
+10. **Manage CSRF token lifecycle:** Issue/rotate on login, subject change, and logout; verify expiry and multi-tab/Back-button behavior?
+11. **Prevent CSRF token leaks:** Keep out of URLs, Referer, logs, shared CDN caches, analytics, and overly broad CORS?
+12. **Enforce exact Origin allowlists:** Match scheme/host/port against trusted config; no substrings/suffixes or arbitrary Origin reflection?
+13. **Configure proxy trust properly:** Sanitize `Host`/`Forwarded`/`X-Forwarded-*` at trusted ingress; ignore attacker-injected values?
+14. **Handle missing Origin/Referer safely:** Enforce clear fallback rules that never fail-open on cookie unsafe requests?
+15. **Add Fetch Metadata defenses:** Block cross-site unsafe requests unless protocol-justified; never auto-trust sibling `same-site`?
+16. **Lock down CORS:** Never reflect arbitrary Origins with credentials; verify preflights, methods/headers, and `Vary` caching?
+17. **Validate Content-Type strictly:** Do not sniff `text/plain`/forms/multipart as JSON; block unchecked method overrides?
+18. **Keep Spring Security CSRF enabled for session cookies:** Never disable solely because endpoints return JSON/JWT; configure matchers accurately?
+19. **Match SPA token handlers to framework versions:** Account for deferred/masked CSRF tokens, raw headers, and bootstrapping with `CookieCsrfTokenRepository`?
+20. **Guard at the BFF before downstream calls:** Never invoke Resource Servers or write to databases until CSRF/Origin/session checks succeed?
+21. **Defend OAuth/OIDC login CSRF:** Per-transaction `state` + PKCE + issuer binding + redirect URI/nonce/profile checks?
+22. **Keep callback exemptions narrow:** Exempt only exact paths/methods paired with equivalent protocol checks; never ignore `/auth/**`?
+23. **Protect refresh/logout CSRF:** Ensure cookie-authenticated endpoints enforce appropriate anti-forgery guards?
+24. **Keep authn/authz independent:** Verify JWT signature/`iss`/`aud`/`exp`/scope, tenant/owner/object rules, and risk policies?
+25. **Pair CSRF with idempotency:** Protect payments/orders via idempotency keys, transaction confirmation, and anti-fraud?
+26. **Defend against XSS concurrently:** `HttpOnly` cannot stop same-origin script execution; apply CSP, encoding, and Trusted Types?
+27. **Test across browsers and contexts:** `SameSite`, third-party cookie blocking, top-level navigation, forms, subdomains, iframes, redirects, multi-tab?
+28. **Monitor safely:** Track CSRF rejections, Origin mismatches, and `state` failures without logging cookies, JWTs, CSRF tokens, or unnecessary PII?
+29. **Maintain an incident runbook:** Lock down endpoints, audit side effects, reverse unauthorized changes, and revoke/rotate sessions/tokens?
+30. **Re-run threat models on architecture changes:** Switching from SPA Bearer to BFF cookies, adding refresh cookies, or opening new CORS origins requires reassessment?
 
-**Ghi nhớ:** **CSRF xảy ra khi browser tự gửi cookie xác thực trong một request do bên khác điều khiển.** Cookie `HttpOnly`, chữ ký JWT và HTTPS **không tự chứng minh request được người dùng chủ động khởi tạo**. `SameSite` giảm nhiều trường hợp CSRF nhưng **same-site không đồng nghĩa same-origin**, đặc biệt với subdomain không tin cậy. Khi dùng cookie token/session, hãy kết hợp **synchronizer CSRF token hoặc signed double-submit ràng buộc phiên**, Origin/Fetch Metadata/CORS policy chặt, cookie attributes phù hợp và **kiểm authorization trước side effect**. OAuth `state` bảo vệ login transaction, còn business endpoints, refresh và logout có **CSRF requirements riêng**.
+**Key takeaway:** **CSRF occurs when browsers automatically attach auth cookies to third-party-triggered requests.** `HttpOnly` cookies, JWT signatures, and HTTPS **never prove a request was intentionally initiated by the user**. `SameSite` narrows many vectors yet **same-site does not mean same-origin**, especially when untrusted subdomains exist. With cookie tokens or sessions, combine **session-bound synchronizer or signed double-submit CSRF tokens**, strict Origin/Fetch Metadata/CORS rules, proper cookie attributes, and **authorization before side effects**. OAuth `state` secures login transactions, whereas business endpoints, refresh, and logout impose **their own CSRF requirements**.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and References
 
-- **OWASP Cross-Site Request Forgery Prevention Cheat Sheet:** synchronizer token, signed double-submit cookie, Origin/Referer validation, SameSite, defense-in-depth và CSRF test patterns.
-- **OWASP Session Management Cheat Sheet:** cookie `Secure`/`HttpOnly`/`SameSite`, session lifecycle, fixation và logout.
-- **OWASP HTML5 Security Cheat Sheet / XSS Prevention Cheat Sheet:** giới hạn của browser storage, XSS và bảo vệ các token trong JavaScript.
-- **OWASP OAuth 2.0 Cheat Sheet:** PKCE, `state`, issuer mix-up, token handling và OAuth security.
-- **RFC 6265 và RFC 6265bis (HTTP State Management Mechanism):** cookie scope/attributes, Domain/Path/SameSite và hành vi browser; kiểm phiên bản tiêu chuẩn/trình duyệt áp dụng thực tế.
-- **RFC 9110 — HTTP Semantics:** safe methods, idempotency và ý nghĩa các HTTP methods.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** OAuth clients, authorization code, state, access/refresh tokens và request validation.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** ràng buộc authorization code với verifier; chống code interception, không thay CSRF defense cho mọi API.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer binding chống authorization server mix-up.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** OAuth threat model, token theft, redirect/callback/CSRF và refresh token security.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer transport, token theft/replay và Resource Server validation.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** khác với browser session logout hoặc CSRF protection.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm trạng thái access token opaque/reference; không tự chứng minh browser request provenance.
-- **OpenID Connect Core 1.0:** OIDC `state`/`nonce`, ID token validation và authentication session binding.
-- **Spring Security Reference — CSRF Protection:** `CsrfFilter`, `CsrfTokenRepository`, `CookieCsrfTokenRepository`, XOR/masked CSRF tokens, SPA integration và Spring Security 6 configuration.
-- **Fetch Metadata Request Headers (W3C/Web Platform documentation):** `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest` và resource isolation policy.
-- **MDN Web Docs — Set-Cookie, SameSite cookies, CORS và Fetch API:** browser behavior, cross-origin credentials và cookie restrictions.
+- **OWASP Cross-Site Request Forgery Prevention Cheat Sheet:** synchronizer tokens, signed double-submit cookies, Origin/Referer validation, SameSite, defense-in-depth, and CSRF test patterns.
+- **OWASP Session Management Cheat Sheet:** `Secure`/`HttpOnly`/`SameSite` cookies, session lifecycle, fixation, and logout.
+- **OWASP HTML5 Security Cheat Sheet / XSS Prevention Cheat Sheet:** browser storage limits, XSS, and protecting tokens in JavaScript.
+- **OWASP OAuth 2.0 Cheat Sheet:** PKCE, `state`, issuer mix-up, token handling, and OAuth security.
+- **RFC 6265 and RFC 6265bis (HTTP State Management Mechanism):** cookie scope/attributes, `Domain`/`Path`/`SameSite`, and browser semantics; verify behavior in target browsers/standards.
+- **RFC 9110 — HTTP Semantics:** safe methods, idempotency, and HTTP method semantics.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** OAuth clients, authorization codes, `state`, access/refresh tokens, and request validation.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** binding authorization codes to verifiers; prevents code interception, does not replace API CSRF defenses.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer binding against authorization server mix-up.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** OAuth threat model, token theft, redirect/callback/CSRF, and refresh token security.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer transport, token theft/replay, and Resource Server validation.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** distinct from browser session logout or CSRF protection.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying opaque/reference access token state; does not establish browser request provenance.
+- **OpenID Connect Core 1.0:** OIDC `state`/`nonce`, ID token validation, and authentication session binding.
+- **Spring Security Reference — CSRF Protection:** `CsrfFilter`, `CsrfTokenRepository`, `CookieCsrfTokenRepository`, XOR/masked CSRF tokens, SPA integration, and Spring Security 6 configuration.
+- **Fetch Metadata Request Headers (W3C/Web Platform documentation):** `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, and resource isolation policies.
+- **MDN Web Docs — Set-Cookie, SameSite cookies, CORS, and Fetch API:** browser behavior, cross-origin credentials, and cookie restrictions.

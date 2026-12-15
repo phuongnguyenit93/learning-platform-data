@@ -1,86 +1,86 @@
 # Transactional recovery writes
 
-## 1. Vì sao các thao tác ghi khôi phục cần transaction?
+## 1. Why do recovery write operations need transactions?
 
-Một thao tác khôi phục tài khoản thường thay đổi nhiều bản ghi: tiêu thụ token, lưu mật khẩu mới, thu hồi phương thức cũ, cập nhật request và ghi sự kiện bảo mật. Nếu mỗi bước được commit riêng, lỗi giữa chừng có thể để lại trạng thái nguy hiểm.
+An account recovery operation typically modifies multiple records: consuming a token, storing a new password, revoking old authentication methods, updating the request, and recording a security event. If each step is committed separately, a failure partway through can leave the system in a dangerous state.
 
-Ví dụ, hệ thống đã lưu mật khẩu mới nhưng chưa đánh dấu token đã dùng. Một yêu cầu khác vẫn có thể sử dụng token đó để thay đổi tài khoản lần nữa. Theo chiều ngược lại, token đã bị tiêu thụ nhưng mật khẩu chưa được cập nhật khiến người dùng mất khả năng hoàn tất bằng chính liên kết vừa dùng.
+For example, the system may have stored the new password without marking the token as used. Another request could still use that token to modify the account again. Conversely, if the token has been consumed without the password being updated, the user loses the ability to complete recovery with the very link they just used.
 
-[Tài liệu PostgreSQL về transaction](https://www.postgresql.org/docs/current/tutorial-transactions.html) mô tả việc gom nhiều thao tác thành một đơn vị nguyên tử: các thay đổi được commit cùng nhau hoặc bị rollback. Trong luồng khôi phục, cần chọn đúng tập thay đổi phải có tính chất này.
+The [PostgreSQL documentation on transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html) describes grouping multiple operations into an atomic unit: changes are either committed together or rolled back. In a recovery flow, the exact set of changes that must have this property needs to be chosen carefully.
 
-Transaction bảo vệ tính nhất quán trong phạm vi dữ liệu mà nó quản lý. Nó không tự xác minh danh tính, không tự tạo chính sách khôi phục và không làm một lời gọi email bên ngoài trở thành thao tác có thể rollback.
+A transaction protects consistency within the scope of the data it manages. It does not verify identity on its own, does not enforce recovery policy on its own, and does not turn an external email call into an operation that can be rolled back.
 
-## 2. Xác định đơn vị nghiệp vụ trước khi chọn lệnh ghi
+## 2. Define the business unit before choosing write commands
 
-Không phải toàn bộ hành trình kéo dài nhiều phút đều nằm trong một transaction. Mỗi bước chuyển trạng thái có thể là một đơn vị ghi riêng, với điều kiện và kết quả rõ ràng.
+Not every multi-minute journey belongs in a single transaction. Each state transition can be its own write unit, with clear preconditions and outcomes.
 
-| Đơn vị nghiệp vụ | Các thay đổi có thể cần ghi cùng nhau |
+| Business unit | Changes that may need to be written together |
 | --- | --- |
-| Tạo challenge | Request hoặc bước liên quan, verifier của challenge, hạn dùng và ý định gửi thông báo |
-| Chấp nhận mã dự phòng | Trạng thái dùng một lần của mã nguồn, evidence đã xác minh và sự kiện tương ứng |
-| Đặt lại mật khẩu | Token dành cho thao tác, mật khẩu mới, trạng thái request và dữ liệu vô hiệu hóa truy cập theo chính sách |
-| Thay phương thức MFA hoặc passkey | Liên kết phương thức mới, xử lý phương thức bị mất, trạng thái bước và sự kiện |
-| Hoàn tất khôi phục | Những điều kiện bắt buộc đã đạt, trạng thái cuối và các tác động bảo mật thuộc cùng phạm vi lưu trữ |
+| Challenge creation | Related request or step, challenge verifier, expiration, and notification intent |
+| Backup code acceptance | One-time state of the source code, verified evidence, and corresponding event |
+| Password reset | Action-scoped token, new password, request state, and policy-driven access invalidation data |
+| MFA or passkey replacement | Linking the new method, handling the lost method, step state, and event |
+| Recovery completion | Required preconditions satisfied, final state, and security effects within the same storage scope |
 
-Danh sách cụ thể phụ thuộc mô hình sản phẩm. Điều quan trọng là viết rõ bất biến, chẳng hạn:
+The specific list depends on the product model. What matters is stating invariants explicitly, such as:
 
-> Khi thao tác đặt lại mật khẩu được ghi nhận hoàn tất, mật khẩu mới đã được lưu và token cho thao tác đó không còn dùng được để thực hiện một thay đổi mới.
+> Once a password reset operation is recorded as completed, the new password has been stored and the token for that operation can no longer be used to perform another change.
 
-Đừng trộn token hoàn tất thao tác với mã dự phòng đã được tiêu thụ ở một bước xác minh trước đó. Chúng có thể có ranh giới dùng một lần khác nhau và phải được mô tả riêng.
+Do not conflate an action-completion token with a backup code that was consumed in an earlier verification step. They may have different one-time boundaries and must be described separately.
 
-## 3. Chuẩn bị ngoài transaction, quyết định trong transaction
+## 3. Prepare outside the transaction, decide inside the transaction
 
-Một thiết kế thực tế thường chia công việc thành ba phần:
+A practical design typically divides the work into three parts:
 
-1. Chuẩn bị dữ liệu và những phép tính không cần giữ khóa.
-2. Trong transaction ngắn, đọc lại trạng thái có thẩm quyền, kiểm tra điều kiện và áp dụng thay đổi.
-3. Sau commit, trả kết quả và xử lý các tác dụng phụ qua cơ chế đáng tin cậy.
+1. Prepare data and perform computations that do not require holding locks.
+2. Inside a short transaction, re-read the authoritative state, verify conditions, and apply changes.
+3. After commit, return the result and process side effects through a reliable mechanism.
 
-Có thể kiểm tra định dạng và tính hash mật khẩu mới trước khi giữ khóa cơ sở dữ liệu. Tuy nhiên, kết quả đọc token, tài khoản hoặc chính sách trước đó không được coi là vẫn đúng tại lúc ghi.
+Format validation and hashing the new password can be performed before holding database locks. However, earlier reads of a token, account, or policy must not be assumed to remain true at write time.
 
-Trong transaction, cần kiểm tra lại những điều kiện có thể thay đổi:
+Inside the transaction, conditions that can change must be re-checked:
 
-- Request còn hoạt động và thuộc đúng tài khoản, tenant, mục đích.
-- Token hoặc evidence còn hiệu lực, chưa bị tiêu thụ hoặc thu hồi ngoài phạm vi được phép.
-- Phiên khôi phục còn quyền thực hiện đúng hành động.
-- Phiên bản bảo mật của tài khoản và điều kiện chính sách vẫn phù hợp.
-- Những điều kiện bổ sung bắt buộc đã được đáp ứng.
+- The request is still active and belongs to the right account, tenant, and purpose.
+- The token or evidence is still valid and has not been consumed or revoked outside the permitted scope.
+- The recovery session still has permission to perform that exact action.
+- The account's security version and policy conditions still match.
+- Any required additional conditions have been satisfied.
 
-Thời gian dùng để quyết định hạn dùng phải đến từ nguồn có thẩm quyền. Nếu đã phải chờ khóa, không dùng một thời điểm client gửi lên hoặc một giá trị cũ được lấy từ trước khi chờ. Cần định nghĩa rõ hạn dùng được xét tại lúc chấp nhận thao tác và giữ bước ghi đủ ngắn.
+The timestamp used to evaluate expiration must come from an authoritative source. If the transaction had to wait for locks, do not use a client-supplied timestamp or a stale value captured before waiting. Clearly define that expiration is evaluated when the operation is accepted and keep the write step short enough.
 
-Không mở transaction rồi chờ người dùng nhập OTP, phê duyệt thủ công hoặc chờ nhà cung cấp xác minh từ xa. Các công việc đó cần được ràng buộc với request qua dữ liệu và bước chuyển trạng thái phù hợp.
+Do not open a transaction and wait for the user to enter an OTP, wait for manual approval, or wait for a remote verification provider. Those activities must be bound to the request through appropriate data and state transitions.
 
-## 4. Ví dụ transaction đặt lại mật khẩu
+## 4. Password reset transaction example
 
-Giả sử request R đang ở bước được phép đặt lại mật khẩu, token T được cấp riêng cho mục đích này và dữ liệu liên quan nằm trong cùng cơ sở dữ liệu.
+Suppose request R is in a step permitted to reset the password, token T was issued specifically for this purpose, and the related data resides in the same database.
 
-Trình tự sau là mã giả nghiệp vụ, không phải một hàm triển khai hoàn chỉnh:
+The following sequence is business pseudocode, not a complete implementation function:
 
 ```text
-passwordHash = chuẩn_bị_hash_mật_khẩu_mới()
+passwordHash = prepare_new_password_hash()
 
 BEGIN
-  Khóa tài khoản, request và token theo thứ tự thống nhất
-  Đọc lại trạng thái hiện tại của các bản ghi
-  Kiểm tra tài khoản, tenant, mục đích và quyền của phiên khôi phục
-  Kiểm tra token, hạn dùng và phiên bản bảo mật dự kiến
-  Kiểm tra các điều kiện chính sách còn lại
+  Lock account, request, and token in a consistent order
+  Re-read the current state of the records
+  Check account, tenant, purpose, and recovery session permissions
+  Check token, expiration, and expected security version
+  Check remaining policy conditions
 
-  Tiêu thụ token bằng thao tác có điều kiện
-  Yêu cầu đúng một token được chuyển trạng thái
+  Consume token with a conditional operation
+  Require exactly one token to transition state
 
-  Lưu passwordHash theo điều kiện cập nhật phù hợp
-  Áp dụng thay đổi vô hiệu hóa truy cập theo chính sách
-  Chuyển request sang trạng thái hoàn tất tương ứng
-  Ghi sự kiện bảo mật và bản ghi outbox cần thiết
+  Store passwordHash under appropriate update conditions
+  Apply access invalidation changes according to policy
+  Transition request to the corresponding completed state
+  Write security event and required outbox record
 COMMIT
 
-Trả kết quả đã được xác nhận
+Return confirmed result
 ```
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) nêu yêu cầu token khôi phục được lưu an toàn, có hạn dùng và bị vô hiệu hóa sau sử dụng. Ranh giới transaction cần bảo đảm những thuộc tính đó vẫn đúng khi có nhiều request hoặc lỗi giữa chừng.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) states that recovery tokens must be stored securely, have an expiration, and be invalidated after use. Transaction boundaries must ensure those properties hold even under concurrent requests or mid-flight failures.
 
-Một thao tác tiêu thụ token minh họa theo PostgreSQL:
+An illustrative PostgreSQL token consumption operation:
 
 ```sql
 UPDATE recovery_token
@@ -95,122 +95,122 @@ WHERE id = :token_id
 RETURNING id;
 ```
 
-Các tên bắt đầu bằng dấu hai chấm là tham số bind của lớp truy cập dữ liệu. `decision_time` được lấy từ nguồn thời gian máy chủ phù hợp sau bước khóa; các định danh đích được xác định và đối chiếu theo ngữ cảnh có thẩm quyền.
+Names starting with a colon are bind parameters of the data access layer. `decision_time` is obtained from an appropriate server time source after the locking step; target identifiers are resolved and matched against the authoritative context.
 
-Câu SQL này chỉ minh họa một phần transaction. Máy chủ vẫn phải kiểm tra giá trị token qua verifier được bảo vệ, quyền thao tác, phạm vi tenant nếu có và các điều kiện nghiệp vụ khác.
+This SQL statement illustrates only one part of the transaction. The server must still verify the token value against a protected verifier, action authorization, tenant scope if applicable, and other business conditions.
 
-Nếu không có hàng trả về, không được tiếp tục lưu mật khẩu rồi commit như bình thường. Một câu UPDATE tác động không hàng có thể không tạo lỗi SQL; ứng dụng phải xử lý rõ kết quả đó. Với các bản ghi nghiệp vụ khác cũng vậy: số hàng thay đổi ngoài dự kiến phải dẫn đến hành vi đã được định nghĩa, thường là rollback toàn đơn vị ghi.
+If no row is returned, the server must not proceed to store the password and commit normally. An UPDATE affecting zero rows may not raise an SQL error; the application must handle that outcome explicitly. The same applies to other business records: an unexpected affected row count must lead to defined behavior, typically rolling back the entire write unit.
 
-## 5. Transaction không thay thế kiểm soát cạnh tranh
+## 5. Transactions do not replace concurrency control
 
-Hai transaction đều có thể đọc trạng thái token chưa dùng trước khi một bên ghi. Chỉ thêm `BEGIN` và `COMMIT` quanh chuỗi đọc rồi ghi chưa đủ để loại bỏ mọi race condition.
+Two transactions can both read an unused token state before either one writes. Merely wrapping a read-then-write sequence in `BEGIN` and `COMMIT` is not enough to eliminate all race conditions.
 
-[Tài liệu PostgreSQL về isolation](https://www.postgresql.org/docs/current/transaction-iso.html) giải thích rằng Read Committed cho mỗi câu lệnh một snapshot phù hợp với thời điểm bắt đầu câu lệnh; các lần đọc liên tiếp trong một transaction vẫn có thể thấy dữ liệu khác nhau. Cách chọn isolation và cơ chế ghi cần khớp với bất biến đang bảo vệ.
+The [PostgreSQL documentation on isolation](https://www.postgresql.org/docs/current/transaction-iso.html) explains that Read Committed gives each statement a snapshot as of when that statement begins; consecutive reads within a single transaction can still observe different data. The choice of isolation level and write mechanism must match the invariants being protected.
 
-Một số cơ chế có thể dùng:
+Several mechanisms can be used:
 
-| Cơ chế | Vai trò | Điều cần chú ý |
+| Mechanism | Role | Things to watch out for |
 | --- | --- | --- |
-| Cập nhật có điều kiện | Chỉ chuyển trạng thái nếu điều kiện còn đúng | Phải kiểm tra kết quả ghi |
-| Khóa hàng | Tuần tự hóa những writer cùng tác động dữ liệu | Mọi đường ghi liên quan cần tuân thủ giao thức |
-| Optimistic locking | Phát hiện bản ghi đã đổi qua version | Phải có điều kiện version và xử lý xung đột |
-| Unique constraint | Ngăn một số dạng trùng lặp được mô hình hóa | Không thay thế việc xác minh hoặc kiểm tra hạn |
-| Serializable | Phát hiện những thực thi không phù hợp với tuần tự hóa | Có thể cần retry toàn transaction khi bị từ chối |
+| Conditional update | Only transitions state if conditions still hold | Must inspect the write result |
+| Row locking | Serializes writers operating on the same data | All related write paths must follow the protocol |
+| Optimistic locking | Detects modified records via a version column | Must include the version condition and handle conflicts |
+| Unique constraint | Prevents certain modeled forms of duplication | Does not replace verification or expiration checks |
+| Serializable | Detects executions inconsistent with serializability | May require retrying the entire transaction on rejection |
 
-Nếu hai request khác nhau dùng cùng mã nguồn, khóa riêng hai hàng request không ngăn được dùng lại mã. Cần bảo vệ trạng thái dùng một lần ở nguồn chung.
+If two different requests use the same source code, locking only the two request rows does not prevent code reuse. One-time state must be protected at the shared source.
 
-Nếu hai token khác nhau đều có quyền thay đổi cùng tài khoản, chính sách cũng cần xác định điều gì xảy ra sau lần thay đổi đầu tiên. Có thể dùng phiên bản bảo mật của tài khoản hoặc vô hiệu hóa phạm vi request/token liên quan để ngăn một luồng cũ ghi đè thay đổi mới.
+If two different tokens are both authorized to modify the same account, the policy must also specify what happens after the first change. An account security version or invalidation of related request/token scopes can be used to prevent an older flow from overwriting a newer change.
 
-Thứ tự khóa nên nhất quán giữa các đường xử lý. Không giữ transaction dài chỉ để “chắc chắn hơn”, vì thời gian giữ khóa dài có thể làm tăng chờ đợi và deadlock.
+Lock ordering should be consistent across processing paths. Do not hold long-lived transactions just to "be extra safe," because prolonged lock holding increases contention and deadlocks.
 
-## 6. Rollback đúng, kể cả đối với kết quả từ chối
+## 6. Roll back properly, including for rejected outcomes
 
-Khi lưu mật khẩu mới thất bại, việc tiêu thụ token trong cùng đơn vị ghi cần được rollback theo thiết kế. Khi cập nhật request thất bại, không nên để credential đã đổi nhưng request vẫn biểu diễn chưa hoàn thành.
+When storing the new password fails, token consumption within the same write unit must roll back by design. When updating the request fails, the system must not leave credentials changed while the request still appears incomplete.
 
-Tuy nhiên, một kết quả xác minh bị từ chối là tình huống nghiệp vụ cần xử lý riêng với lỗi hạ tầng. Ví dụ, mã sai có thể cần làm tăng bộ đếm thử và ghi sự kiện thất bại.
+However, a rejected verification result is a business outcome that must be handled separately from infrastructure errors. For example, an incorrect code may need to increment an attempt counter and record a failure event.
 
-Nếu ứng dụng tăng bộ đếm rồi ném lỗi khiến toàn transaction rollback, dấu vết lần thử có thể biến mất. Từ đó người gửi có thể thử nhiều lần mà bộ đếm không phản ánh đúng.
+If the application increments the counter and then throws an exception that rolls back the entire transaction, the attempt record can disappear. That would allow a sender to try repeatedly without the counter reflecting the attempts accurately.
 
-Một thiết kế có thể:
+One possible design:
 
-- Trong nhánh từ chối xác minh, ghi bộ đếm và sự kiện cần thiết rồi commit kết quả từ chối, không thay đổi credential.
-- Trong nhánh thành công, thực hiện trọn đơn vị ghi nhạy cảm.
-- Khi có lỗi hạ tầng, rollback đơn vị đang xử lý và trả kết quả phù hợp với điều đã biết.
-- Quản lý ngân sách yêu cầu hoặc kiểm soát chống lạm dụng ở phạm vi phù hợp, thay vì dựa hoàn toàn vào một transaction thành công.
+- On the verification rejection branch, record the required counter and event, then commit the rejection outcome without changing credentials.
+- On the success branch, execute the full sensitive write unit.
+- On infrastructure errors, roll back the in-progress unit and return a result consistent with what is known.
+- Manage request budgets or anti-abuse controls at the appropriate scope, rather than relying solely on a single transaction succeeding.
 
-Cần xác định rõ bộ đếm nào đo yêu cầu gửi đến, bộ đếm nào đo lần xác minh thực sự và tác động của rollback đến chúng. Không giải quyết bằng cách commit riêng trạng thái cấp quyền trước rồi hy vọng những bước sau sẽ thành công.
+Clearly define which counters measure incoming requests, which counters measure actual verification attempts, and how rollback affects them. Do not solve this by committing authorization state separately first and hoping subsequent steps succeed.
 
-Tương tự, sự kiện “khôi phục thành công” phải gắn với thay đổi đã commit. Dữ liệu vận hành về lỗi transaction có thể được ghi theo cơ chế khác, nhưng không được tạo một lịch sử thành công khi thay đổi chính đã rollback.
+Similarly, a "recovery succeeded" event must be tied to the committed change. Operational data about transaction failures can be recorded via another mechanism, but a success history must never be created when the main change was rolled back.
 
-## 7. Email, SMS và event qua transactional outbox
+## 7. Email, SMS, and events via transactional outbox
 
-Một transaction SQL cục bộ không thể tự rollback email đã gửi. Nếu gửi email trước commit, người dùng có thể nhận thông báo thành công dù cơ sở dữ liệu sau đó rollback. Nếu commit rồi mới gọi gửi một cách trực tiếp, ứng dụng có thể dừng giữa hai bước và làm mất ý định thông báo.
+A local SQL transaction cannot automatically roll back an email that has already been sent. If the email is sent before commit, the user may receive a success notification even though the database subsequently rolls back. If the database commits first and the application then calls send directly, the application can crash between the two steps and lose the notification intent.
 
-[Tài liệu AWS về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) mô tả cách ghi thay đổi nghiệp vụ và ý định phát sự kiện trong cùng transaction, sau đó xử lý việc chuyển sự kiện bằng thành phần riêng.
+The [AWS documentation on transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) describes writing business changes and event emission intent in the same transaction, then handling event delivery via a separate component.
 
-Áp dụng cho khôi phục:
+Applying this to recovery:
 
 ```text
-Trong cùng transaction:
-  thay đổi xác thực
-  trạng thái request
-  sự kiện bảo mật
-  outbox(event_id, event_type, aggregate_id, payload_tối_thiểu)
+Within the same transaction:
+  authentication changes
+  request state
+  security event
+  outbox(event_id, event_type, aggregate_id, minimal_payload)
 
-Sau commit:
-  thành phần chuyển sự kiện đọc outbox đã commit
-  gửi đến hệ thống thông báo hoặc dịch vụ liên quan
-  ghi nhận tiến độ và thử lại theo hợp đồng
+After commit:
+  event dispatcher reads committed outbox entries
+  sends to notification system or relevant services
+  records progress and retries according to contract
 ```
 
-Outbox bảo vệ việc không bỏ sót ý định đã ghi. Nó không tự bảo đảm người dùng nhận email đúng một lần. Nếu tiến trình dừng sau khi gửi nhưng trước khi ghi nhận kết quả, cùng sự kiện có thể được gửi lại.
+An outbox protects against losing recorded intent. It does not by itself guarantee that the user receives an email exactly once. If the process stops after sending but before recording the result, the same event may be sent again.
 
-Cần dùng định danh sự kiện ổn định và cơ chế xử lý trùng phù hợp ở các thành phần nhận. Với sự kiện cùng tài khoản, cũng cần xác định thứ tự hoặc phiên bản để một thông báo cũ không làm sai trạng thái mới.
+Use stable event identifiers and appropriate deduplication mechanisms at receiving components. For events affecting the same account, also define ordering or versioning so a delayed notification does not corrupt newer state.
 
-Payload không nên chứa mật khẩu, OTP hoặc token chỉ để dễ gửi lại. Các nội dung thực sự cần bí mật phải có cơ chế bảo vệ và vòng đời riêng, không được coi một bảng outbox thông thường là kho lưu bí mật an toàn.
+The payload should not contain passwords, OTPs, or tokens merely for resend convenience. Content that genuinely requires secrecy must have its own protection mechanisms and lifecycle; a standard outbox table must not be treated as a secure secret store.
 
-## 8. Session và những hệ thống ngoài phạm vi transaction
+## 8. Sessions and systems outside the transaction boundary
 
-Một thao tác khôi phục có thể tác động đến cơ sở dữ liệu credential, kho session, cache hoặc dịch vụ định danh khác. Không nên gọi tất cả chúng là “đã nguyên tử” nếu chỉ một phần dùng cùng transaction.
+A recovery operation may affect the credential database, session store, caches, or other identity services. They should not all be called "atomic" if only part of them shares a transaction.
 
-Ví dụ, tăng `security_version` trong tài khoản có thể là một phần chiến lược vô hiệu hóa phiên. Tuy nhiên, nó chỉ có hiệu lực theo cơ chế thực tế mà các điểm chấp nhận session dùng để kiểm tra phiên bản. Một cache chưa cập nhật có thể vẫn chấp nhận dữ liệu cũ nếu thiết kế không xử lý độ trễ đó.
+For example, incrementing `security_version` on the account can be part of a session invalidation strategy. However, it takes effect only according to the actual mechanism that session acceptance points use to check the version. A stale cache may continue accepting old data if the design does not account for that delay.
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- Thay đổi đã được commit trong cơ sở dữ liệu nguồn.
-- Ý định thu hồi đã được ghi để xử lý.
-- Việc thu hồi tại từng điểm sử dụng đã có hiệu lực.
-- Điều kiện nào phải đạt trước khi request được coi là hoàn tất.
+- Changes committed in the source database.
+- Revocation intent recorded for processing.
+- Revocation actually taking effect at each point of use.
+- Which conditions must be met before the request is considered complete.
 
-Nếu chính sách yêu cầu thu hồi xong mới cấp quyền tiếp tục, trạng thái request phải phản ánh điều kiện đó. Không đặt `COMPLETED` rồi để giao diện nói mọi phiên đã kết thúc trong khi hệ thống liên quan vẫn đang chờ.
+If policy requires revocation to finish before granting further access, the request state must reflect that condition. Do not set `COMPLETED` and have the UI claim all sessions have ended while related systems are still pending.
 
-Với nhiều kho dữ liệu, cần một quy trình phối hợp có trạng thái, retry và đối chiếu rõ ràng. Không mặc định dùng bù trừ bằng cách khôi phục credential bị nghi ngờ hoặc làm token đã dùng trở lại hợp lệ; những thao tác đó có thể tạo đường chiếm đoạt.
+Across multiple data stores, a coordination process with explicit states, retries, and reconciliation is required. Do not default to compensating by restoring suspected credentials or re-enabling used tokens; those operations can create takeover paths.
 
-## 9. Retry sau xung đột hoặc mất phản hồi commit
+## 9. Retries after conflicts or lost commit responses
 
-Có hai trường hợp khác nhau:
+There are two distinct cases:
 
-| Trường hợp | Điều đã biết | Cách xử lý |
+| Case | What is known | How to handle |
 | --- | --- | --- |
-| Cơ sở dữ liệu xác nhận transaction bị rollback do xung đột | Đơn vị ghi chưa được commit | Có thể thử lại toàn đơn vị theo chính sách |
-| Mất kết nối trong lúc xác nhận commit | Kết quả có thể chưa rõ với client | Đối chiếu cùng thao tác trước khi tạo thay đổi mới |
+| Database confirms transaction rolled back due to conflict | The write unit was not committed | The entire unit can be retried according to policy |
+| Connection lost during commit confirmation | Outcome may be unknown to the client | Reconcile the same operation before creating a new change |
 
-Khi retry do deadlock hoặc serialization failure, cần đọc lại điều kiện và thực hiện lại cả transaction cần thiết. Không chỉ phát lại câu lệnh cuối với dữ liệu đã đọc trước đó.
+When retrying due to deadlock or serialization failure, re-read conditions and re-execute the entire necessary transaction. Do not merely replay the final statement using previously read data.
 
-Khi kết quả commit chưa rõ, một định danh thao tác có phạm vi quyền phù hợp có thể hỗ trợ trả lại kết quả của cùng ý định. Định danh chống lặp không thay thế token xác minh và không cho phép truy cập kết quả của người khác.
+When the commit outcome is unknown, an operation identifier with an appropriate authorization scope can help return the result of the same intent. A deduplication identifier does not replace a verification token and must not allow access to another user's results.
 
-Thời gian lưu kết quả chống lặp phải phù hợp với hợp đồng retry. Không lưu mật khẩu thô, toàn bộ request nhạy cảm hoặc bí mật cấp quyền chỉ để nhận diện thao tác trùng.
+The retention period for deduplication results must match the retry contract. Do not store raw passwords, entire sensitive requests, or authorization secrets just to detect duplicate operations.
 
-Retry cũng cần có giới hạn. Nếu trạng thái đã thay đổi, token đã bị thu hồi hoặc request không còn quyền, lần thử mới phải tôn trọng trạng thái đó thay vì cố “hoàn tất bằng mọi giá”.
+Retries must also have limits. If state has changed, the token has been revoked, or the request is no longer authorized, a new attempt must respect that state rather than trying to "complete at all costs."
 
-## 10. Tình huống minh họa
+## 10. Illustrative scenario
 
-An nhận token T cho thao tác đặt lại mật khẩu trong request R. Hai lần gửi gần nhau đến hai instance ứng dụng.
+An receives token T for a password reset operation in request R. Two close submissions arrive at two application instances.
 
-Instance thứ nhất giành được quyền cập nhật dữ liệu liên quan, kiểm tra lại điều kiện, tiêu thụ T, lưu mật khẩu mới, cập nhật request và ghi outbox trong cùng transaction. Khi commit thành công, đơn vị thay đổi đó trở thành kết quả có thẩm quyền.
+The first instance acquires update rights on the relevant records, re-checks conditions, consumes T, stores the new password, updates the request, and writes the outbox record in the same transaction. Upon successful commit, that unit of change becomes the authoritative outcome.
 
-Instance thứ hai không thể coi bản đọc token chưa dùng trước đó là còn đúng. Khi đọc hoặc cập nhật lại theo cơ chế kiểm soát cạnh tranh, nó phải xử lý trạng thái hiện tại. Nếu đây là gửi lại cùng ý định có hợp đồng chống lặp, hệ thống có thể trả kết quả đã ghi trong phạm vi quyền phù hợp; nó không dùng T để đặt thêm một mật khẩu khác.
+The second instance cannot treat its earlier read of an unused token as still valid. When re-reading or updating under concurrency control, it must handle the current state. If this is a resubmission of the same intent under an idempotency contract, the system can return the recorded result within the appropriate authorization scope; it does not use T to set another password.
 
-Nếu instance thứ nhất lỗi trước commit, toàn đơn vị ghi cục bộ được rollback và không có sự kiện outbox thành công để chuyển đi. Nếu lỗi sau commit nhưng trước khi trả phản hồi, kết quả vẫn có thể được đối chiếu theo cùng thao tác. Thông báo và việc thu hồi ở hệ thống ngoài được theo dõi theo trạng thái thực tế.
+If the first instance fails before commit, the entire local write unit rolls back and there is no committed success outbox event to dispatch. If it fails after commit but before returning a response, the outcome can still be reconciled under the same operation. Notifications and revocations in external systems are tracked according to actual state.
 
-Transactional recovery writes giúp việc khôi phục giữ được những bất biến khi có lỗi và cạnh tranh. Đơn vị ghi rõ ràng, kiểm tra trạng thái tại lúc quyết định và ranh giới chính xác giữa cơ sở dữ liệu với hệ thống ngoài là nền tảng của thiết kế này.
+Transactional recovery writes help recovery preserve invariants under failures and concurrency. Clear write units, state checks at decision time, and accurate boundaries between the database and external systems form the foundation of this design.

@@ -1,614 +1,614 @@
 # Third-party processor
 
-## 1. Nhà cung cấp mở rộng ranh giới xử lý dữ liệu
+## 1. Vendors Expand the Data Processing Boundary
 
-Trong bài này, third-party processor chỉ nhà cung cấp bên ngoài xử lý dữ liệu thay mặt tổ chức trong một phạm vi đã xác định. Ví dụ có thể là dịch vụ quản lý yêu cầu hỗ trợ, lưu trữ hồ sơ hoặc thực hiện một công đoạn nghiệp vụ theo chỉ dẫn.
+In this lesson, "third-party processor" refers to an external provider processing data on an organization's behalf within a defined scope. Examples include services managing support tickets, storing records, or executing a business workflow on instruction.
 
-Yêu cầu quyền riêng tư không chỉ là “nhà cung cấp có bảo mật”. Cần kiểm soát dữ liệu nào được gửi, dùng để làm gì, ai được tiếp cận, bên nào được xử lý tiếp và chuyện gì xảy ra khi kết thúc dịch vụ.
+Privacy requirements go beyond asking "is the vendor secure?" Organizations must govern which data is sent, for what purpose, who gets access, who processes onward, and what happens when the service ends.
 
-Một tích hợp có thể hoạt động đúng chức năng nhưng không đáp ứng mục tiêu bảo vệ dữ liệu:
+An integration can work functionally while failing data-protection objectives:
 
-- SDK gửi thêm định danh và nội dung ngoài mục đích được duyệt.
-- Kho chính ở vùng đã chọn nhưng log, backup hoặc quyền hỗ trợ nằm ngoài phạm vi đã đánh giá.
-- Tài khoản nhân viên đã bị thu hồi nội bộ nhưng phiên tại nhà cung cấp vẫn còn.
-- Xóa hồ sơ ở ứng dụng không xử lý dữ liệu trong hàng đợi hoặc backup của nhà cung cấp.
-- Thỏa thuận giới hạn mục đích nhưng cấu hình sản phẩm bật một tính năng tái sử dụng dữ liệu khác.
+- SDKs send extra identifiers and content beyond the approved purpose.
+- Primary storage sits in the chosen region while logs, backups, or support access fall outside assessed scope.
+- An employee's internal account is revoked while their vendor session persists.
+- Deleting a profile in the app leaves data intact in vendor queues or backups.
+- Agreements restrict purposes while product settings enable a data-reuse feature.
 
-Thiết kế yêu cầu bảo mật phải nối mục tiêu quyền riêng tư với quan hệ xử lý, kiến trúc tích hợp, cấu hình và bằng chứng vận hành.
+Security requirements engineering must connect privacy objectives to processing relationships, integration architectures, configurations, and operational evidence.
 
-### Cách dùng thuật ngữ
+### Terminology Note
 
-“Bên thứ ba” trong cách nói kỹ thuật không luôn trùng định nghĩa pháp lý. Chẳng hạn, GDPR định nghĩa third party theo cách loại trừ controller, processor và một số người được ủy quyền. Vì vậy, tiêu đề bài học không tự quyết định vai trò pháp lý. [GDPR, Điều 4 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
+"Third party" in everyday technical parlance does not always align with statutory definitions. For instance, GDPR defines "third party" by excluding the controller, processor, and certain authorized persons. Thus, the lesson title itself does not determine legal roles. [GDPR, Article 4 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
 
-Nhóm có thẩm quyền cần xác định nghĩa vụ theo hoạt động và quy định thực sự áp dụng. Ngôn ngữ tiếng Việt, địa chỉ văn phòng hoặc tên sản phẩm không tự quyết định phạm vi pháp luật.
+Authorized teams must determine obligations based on actual activities and applicable laws. Language, office location, or product names do not determine statutory applicability.
 
-## 2. Phân vai theo hoạt động, không theo nhãn thương mại
+## 2. Assigning Roles by Activity, Not Commercial Labels
 
-### 2.1. Controller, processor và sub-processor
+### 2.1. Controller, Processor, and Sub-Processor
 
-Trong mô hình thường gặp:
+In a common model:
 
-- Controller quyết định mục đích và những phương tiện xử lý thuộc vai trò quyết định của mình.
-- Processor xử lý dữ liệu thay mặt controller trong phạm vi chỉ dẫn có thẩm quyền.
-- Sub-processor là bên được processor sử dụng để thực hiện một phần hoạt động xử lý trong chuỗi đó.
+- The controller determines the purposes and means of processing belonging to its decision role.
+- The processor processes data on the controller's behalf within authorized instructions.
+- A sub-processor is engaged by a processor to perform part of the processing chain.
 
-Một tổ chức có thể có vai trò khác nhau ở các hoạt động khác nhau. Quyết định kỹ thuật vận hành không tự làm processor thành controller; tự dùng dữ liệu cho mục đích riêng cần được đánh giá riêng. [ICO, Xác định vai trò controller hoặc processor](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/how-do-you-determine-whether-you-are-a-controller-or-processor/).
+One organization may hold different roles across different activities. Operational technical decisions do not automatically turn a processor into a controller; using data for its own independent purposes requires separate role evaluation. [ICO, Determining controller or processor](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/how-do-you-determine-whether-you-are-a-controller-or-processor/).
 
-Không coi mọi bên nhận dữ liệu là processor. Một dịch vụ có quyền quyết định độc lập đối với hoạt động của mình cần được phân tích theo thực tế đó.
+Never assume every data recipient is a processor. A service exercising independent control over its operations must be analyzed accordingly.
 
-### 2.2. Ví dụ nền tảng quản lý ticket
+### 2.2. Ticketing Platform Example
 
-Giả sử tổ chức thuê một dịch vụ để quản lý yêu cầu hỗ trợ khách hàng.
+Suppose an organization hires a service to manage customer support tickets.
 
-| Hoạt động | Câu hỏi cần làm rõ | Hệ quả thiết kế |
+| Activity | Question to Clarify | Design Consequence |
 | --- | --- | --- |
-| Lưu ticket theo cấu hình của tổ chức | Ai quyết định mục đích và dữ liệu cần xử lý? | Xác định chỉ dẫn, trường dữ liệu, thời hạn và quyền |
-| Thuê hạ tầng cho công đoạn xử lý | Bên nào tiếp tục xử lý trong chuỗi? | Kiểm kê sub-processor và phạm vi công việc |
-| Nhân sự hỗ trợ của nhà cung cấp mở ticket | Họ tiếp cận khi nào, bằng quyền nào? | Kiểm soát phiên hỗ trợ và audit |
-| Dùng nội dung ticket cho sản phẩm riêng | Có mục đích riêng ngoài công việc được giao không? | Đánh giá lại vai trò và phạm vi cho phép |
-| Quản lý thông tin thanh toán dịch vụ | Hoạt động này có cùng mục đích với xử lý ticket không? | Tách luồng và chính sách phù hợp |
+| Storing tickets per org config | Who decides purpose and data needed? | Specify instructions, fields, retention, and ACLs |
+| Renting infrastructure for processing steps | Who else processes along the chain? | Inventory sub-processors and task scopes |
+| Vendor support staff opening tickets | When do they access, with what rights? | Govern support sessions and auditing |
+| Using ticket content for vendor's own product | Is there an independent purpose beyond tasked work? | Re-evaluate role and permitted scope |
+| Managing service billing details | Does this share the same purpose as ticket handling? | Separate flows and appropriate policies |
 
-Một dòng hợp đồng ghi “processor” không làm mọi hoạt động của nhà cung cấp tự thuộc cùng vai trò. Cần đối chiếu điều khoản với hành vi thực tế.
+A contract line reading "processor" does not make every vendor behavior belong to that role. Match contract terms against actual runtime behavior.
 
-### 2.3. Trách nhiệm chia sẻ phải xuống đến từng kiểm soát
+### 2.3. Shared Responsibility Must Reach Individual Controls
 
-Mô hình trách nhiệm kỹ thuật giúp xác định bên nào quản lý danh tính, backup, log, khóa hoặc cấu hình tenant. Nó không thay thế việc phân vai quyền riêng tư.
+Technical responsibility models clarify who manages identity, backups, logs, keys, or tenant settings. They do not replace privacy role allocation.
 
-Ngược lại, phân vai rõ vẫn chưa cho biết ai phải vô hiệu hóa API key, đổi retention hoặc kiểm tra cấu hình. Các nhiệm vụ đó cần owner cụ thể.
+Conversely, clear legal roles still do not tell engineers who disables API keys, adjusts retention, or audits configs. Those tasks need concrete owners.
 
-Không để một kiểm soát rơi vào khoảng trống vì cả hai bên đều cho rằng bên còn lại thực hiện.
+Never let a control fall through the cracks because both sides assumed the other handled it.
 
-## 3. Từ mô hình đe dọa đến kết quả cần đạt
+## 3. From Threat Model to Target Outcomes
 
-### 3.1. Tài sản đi theo dữ liệu
+### 3.1. Assets Follow the Data
 
-Phạm vi cần xem xét gồm:
+In-scope assets include:
 
-- Nội dung nghiệp vụ, dữ liệu cá nhân và tệp đính kèm.
-- Định danh, metadata, log, telemetry và dữ liệu chẩn đoán.
-- Chỉ mục, dữ liệu trích xuất, báo cáo và sản phẩm dẫn xuất.
-- API key, webhook secret, tài khoản quản trị và phiên hỗ trợ.
-- Backup, môi trường khôi phục và dữ liệu tạm.
-- Chỉ dẫn xử lý, cấu hình và bằng chứng quyết định.
+- Business content, personal data, and attachments.
+- Identifiers, metadata, logs, telemetry, and diagnostics.
+- Search indices, extracts, reports, and derived products.
+- API keys, webhook secrets, admin accounts, and support sessions.
+- Backups, recovery environments, and temporary staging data.
+- Processing instructions, configurations, and decision evidence.
 
-Thay tên bằng token không tự loại khả năng nhận diện hoặc liên kết. Cần đánh giá dữ liệu còn lại và quyền tái liên kết thay vì chỉ nhìn định dạng payload.
+Replacing names with tokens does not automatically remove identifiability or linkability. Assess remaining fields and re-linking permissions rather than inspecting payload formatting alone.
 
-### 3.2. Bảng rủi ro minh họa
+### 3.2. Illustrative Risk Table
 
-| Đe dọa hoặc sai sót | Tác động | Kết quả cần đặc tả |
+| Threat or Error | Impact | Outcome to Specify |
 | --- | --- | --- |
-| Gửi toàn bộ hồ sơ thay vì trường cần thiết | Mở rộng dữ liệu bị phơi bày | Schema tối thiểu và lọc trước ranh giới gửi |
-| Dùng dữ liệu ngoài mục đích | Mất kiểm soát cách sử dụng | Chỉ dẫn rõ, cấu hình tương ứng và quản lý thay đổi |
-| Nhầm tenant hoặc tài khoản tích hợp | Lộ dữ liệu sang tổ chức khác | Ràng buộc tenant, danh tính và đích ở phía tin cậy |
-| Quyền hỗ trợ rộng, tồn tại thường trực | Đọc hoặc export ngoài nhu cầu | Quyền theo nhiệm vụ, thời hạn và audit phiên |
-| Sub-processor đổi ngoài phạm vi đánh giá | Chuỗi xử lý vượt kiểm soát | Inventory, thông báo và quyết định theo cơ chế áp dụng |
-| Chỉ xét vị trí kho chính | Bỏ sót log, backup hoặc quyền tiếp cận | Phạm vi vị trí theo từng hoạt động và bản sao |
-| Báo sự cố sau khi điều tra hoàn tất | Tổ chức không kịp ứng phó | Trigger và thời hạn thông báo ban đầu rõ |
-| Đóng tài khoản nhưng dữ liệu còn | Kết thúc dịch vụ không kết thúc xử lý | Ngừng luồng, thu hồi quyền, trả hoặc xóa dữ liệu |
-| Chứng nhận không bao phủ dịch vụ đang dùng | Dựa vào bằng chứng không phù hợp | Đối chiếu sản phẩm, thời kỳ và phần trách nhiệm còn lại |
+| Sending full profiles instead of needed fields | Expands exposed data | Minimal schema and pre-egress filtering |
+| Out-of-purpose data usage | Loss of control over usage | Clear instructions, matching configs, change governance |
+| Tenant or integration account mix-up | Cross-organization data leak | Bind tenant, identity, and target on trusted side |
+| Broad, standing support privileges | Reading or exporting beyond need | Task-scoped, time-bound access and session audits |
+| Unassessed sub-processor changes | Processing chain escapes control | Inventory, notifications, and decisions per mechanism |
+| Checking only primary storage location | Misses logs, backups, or support access | Location scope per activity and copy type |
+| Reporting incidents only after full investigation | Organization responds too late | Clear initial notification triggers and deadlines |
+| Closing account while data persists | Service ends while processing continues | Halt flows, revoke access, return or delete data |
+| Certifications do not cover used service | Relying on mismatched evidence | Verify product, period, and remaining customer duties |
 
-Mỗi rủi ro cần được nối với một yêu cầu, điểm thực thi, owner và bằng chứng. “Nhà cung cấp tuân thủ bảo mật” chưa đủ làm tiêu chí chấp nhận.
+Each risk connects to a requirement, enforcement point, owner, and evidence. "Vendor is security-compliant" cannot serve as an acceptance criterion.
 
-## 4. Lập hồ sơ hoạt động và dòng dữ liệu
+## 4. Documenting Activities and Data Flows
 
-### 4.1. Đơn vị quản lý là hoạt động cụ thể
+### 4.1. The Unit of Governance Is a Specific Activity
 
-Hồ sơ tích hợp cần ít nhất:
+Integration records require at minimum:
 
-- Dịch vụ, môi trường và tài khoản hoặc tenant.
-- Mục đích, loại dữ liệu và nhóm chủ thể liên quan.
-- Nguồn dữ liệu, điểm gửi và đầu ra.
-- Vai trò từng bên theo hoạt động.
-- Nơi lưu, nơi xử lý, backup và truy cập hỗ trợ.
-- Sub-processor, tính năng tùy chọn và phụ thuộc.
-- Retention, hỗ trợ yêu cầu dữ liệu và kế hoạch kết thúc.
-- Owner nghiệp vụ, kỹ thuật, bảo mật và quyền riêng tư.
+- Service, environment, and account or tenant.
+- Purpose, data categories, and affected subject groups.
+- Data sources, dispatch points, and outputs.
+- Roles of each party per activity.
+- Storage, processing, backup, and support access locations.
+- Sub-processors, optional features, and dependencies.
+- Retention, rights-request support, and offboarding plans.
+- Business, technical, security, and privacy owners.
 
-Không dùng một dòng “đã duyệt nhà cung cấp A” cho mọi sản phẩm, vùng và tính năng của A.
+Never rely on one blanket "Vendor A approved" stamp for all products, regions, and features of A.
 
-### 4.2. Kiểm kê cả đường không đi qua backend
+### 4.2. Inventorying Paths Bypassing the Backend
 
-Dữ liệu có thể được truyền bởi SDK trong trình duyệt, ứng dụng di động, agent, công cụ hỗ trợ hoặc tác vụ export.
+Data may travel via browser SDKs, mobile apps, agents, support tools, or export jobs.
 
-Kiểm soát chỉ đặt tại API server không bao phủ SDK gọi thẳng ra ngoài. Cần biết ai có thể bật tích hợp và thay cấu hình theo môi trường.
+Controls placed solely on backend API servers miss SDKs calling out directly. Track who can enable integrations and alter environment configs.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng và nguồn dữ liệu"] --> B["Kiểm tra mục đích, tenant và payload"]
-    B --> C["Processor trong phạm vi được chấp thuận"]
-    C --> D["Kho, log và backup"]
-    C --> E["Sub-processor đã xác định"]
-    F["Truy cập hỗ trợ có kiểm soát"] --> C
-    C --> G["Kết quả và yêu cầu vòng đời"]
-    G --> H["Xác minh nguồn, quyền và trạng thái"]
+    A["App and data sources"] --> B["Verify purpose, tenant, and payload"]
+    B --> C["Processor within approved scope"]
+    C --> D["Stores, logs, and backups"]
+    C --> E["Identified sub-processors"]
+    F["Controlled support access"] --> C
+    C --> G["Outcomes and lifecycle requests"]
+    G --> H["Verify source, permissions, and status"]
 ~~~
 
-Mỗi luồng phải gắn với danh tính, phạm vi dữ liệu và cách kiểm chứng. Sơ đồ không tự chứng minh kiểm soát đã hoạt động.
+Every flow binds to identities, data scope, and verification methods. Diagrams alone do not prove controls run properly.
 
-## 5. Chuyển thỏa thuận xử lý thành yêu cầu thực thi
+## 5. Turning Processing Agreements into Enforceable Requirements
 
-### 5.1. Hợp đồng và cấu hình phải nói cùng một việc
+### 5.1. Contracts and Configurations Must Agree
 
-Thỏa thuận xử lý dữ liệu thường được gọi là DPA. Không phải mọi DPA có cùng nội dung hoặc tự đáp ứng mọi nguồn yêu cầu.
+Data processing agreements are commonly called DPAs. Not all DPAs share identical content or satisfy every regulatory source automatically.
 
-Ví dụ về một nguồn pháp lý cụ thể: khi GDPR áp dụng, Điều 28 quy định nội dung quan hệ xử lý, chỉ dẫn, điều kiện sử dụng bên xử lý tiếp và thông tin phục vụ kiểm chứng. Cần đối chiếu với điều khoản và hoạt động thực tế, thay vì chỉ kiểm tra có một tệp DPA. [GDPR, Điều 28 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
+As an example of one statutory source: when GDPR applies, Article 28 governs processing relationships, instructions, sub-processor conditions, and audit information. Verify contract terms against real operations rather than simply checking that a DPA PDF exists. [GDPR, Article 28 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679).
 
-Trong thiết kế, có thể lập ánh xạ:
+In design, map as follows:
 
-| Nội dung được thống nhất | Yêu cầu kỹ thuật hoặc vận hành | Bằng chứng |
+| Agreed Term | Technical or Operational Requirement | Evidence |
 | --- | --- | --- |
-| Chỉ xử lý cho mục đích hỗ trợ | Payload và tính năng đúng phạm vi | Schema, cấu hình và kiểm tra luồng |
-| Chỉ người được phép tiếp cận | Vai trò và truy cập hỗ trợ có kiểm soát | Quyền, phiên và audit |
-| Có thời hạn lưu | Retention cho nội dung và bản sao liên quan | Cấu hình, kết quả và ngoại lệ |
-| Hỗ trợ sửa hoặc xóa | API hoặc quy trình được xác thực, theo dõi được | Mã yêu cầu và xác nhận từng nơi |
-| Có thông báo sự cố | Trigger, đầu mối, thời hạn và kênh | Diễn tập và lịch sử thông báo |
-| Kiểm soát xử lý tiếp | Inventory và quản lý thay đổi | Danh sách, thông báo và quyết định |
-| Trả hoặc xóa khi kết thúc | Export, xác minh, ngừng luồng và xử lý bản sao | Kết quả theo phạm vi |
+| Process solely for support purpose | Scope payloads and features strictly | Schemas, configs, flow checks |
+| Authorized personnel access only | Roles and controlled support sessions | ACLs, sessions, audits |
+| Defined retention limits | Retention for content and related copies | Configs, outcomes, exceptions |
+| Support correction or deletion | Authenticated, trackable APIs or workflows | Request IDs and per-target confirmations |
+| Incident notification | Triggers, contacts, deadlines, channels | Drills and notification history |
+| Sub-processor governance | Inventory and change management | Lists, notices, decisions |
+| Return or delete at termination | Exports, verification, halted flows, copy disposal | Scoped completion results |
 
-“Không dùng ngoài mục đích” phải được đối chiếu với phân tích tùy chọn, liên kết nhiều sản phẩm, sử dụng nội dung cho mô hình hoặc hỗ trợ thủ công.
+"No out-of-purpose use" must be checked against optional analytics, cross-product linking, model training, and manual support handling.
 
-Nếu không thể cưỡng chế một phần bằng kỹ thuật phía tổ chức, cần ghi rõ kiểm soát phía nhà cung cấp và bằng chứng có thể nhận. Không trình bày một cam kết như hàng rào kỹ thuật đã được kiểm chứng.
+Where technical enforcement on the organization's side is infeasible, document vendor-side controls and obtainable evidence. Never present contractual promises as verified technical barriers.
 
-### 5.2. Chỉ dẫn cần chủ thể có thẩm quyền và phiên bản
+### 5.2. Instructions Need Authorized Principals and Versioning
 
-Cần biết ai được đổi trường gửi, bật tính năng, thay retention hoặc yêu cầu export.
+Know who is allowed to add sent fields, enable features, alter retention, or trigger exports.
 
-Một nhân viên không tự có quyền đưa toàn bộ hồ sơ vào ticket gửi nhà cung cấp nếu ngoài phạm vi được duyệt. Chỉ dẫn qua dashboard và API cũng phải có quyền và audit phù hợp.
+Staff must not freely paste full customer profiles into vendor tickets outside approved scope. Dashboard and API configuration changes also need authorization and audits.
 
-Thay đổi cần gắn với quyết định có thẩm quyền, thời điểm hiệu lực và phạm vi áp dụng. Không để cấu hình cũ được dùng lại mà không biết nó còn phù hợp hay không.
+Tie changes to authorized decisions, effective times, and scope. Never reuse stale configurations without verifying ongoing suitability.
 
-### 5.3. Mâu thuẫn cần có đường giải quyết
+### 5.3. Conflicts Require Explicit Resolution Paths
 
-Nếu sản phẩm không hỗ trợ xóa từng hồ sơ, không thể chỉ ghi “sẽ hỗ trợ” rồi đánh dấu yêu cầu đã đạt.
+If a vendor product lacks per-record deletion, never write "will support" and mark the requirement satisfied.
 
-Cần xác định phương án khả thi, giới hạn, tác động và người có thẩm quyền giải quyết. Có thể phải giảm dữ liệu gửi, giới hạn tính năng hoặc đổi kiến trúc.
+Determine viable options, limitations, impacts, and authorized decision-makers. Minimizing sent data, restricting features, or changing architecture may be required.
 
-Không dùng ngoại lệ hợp đồng chung để làm biến mất một giới hạn kỹ thuật đang tác động trực tiếp tới mục tiêu quyền riêng tư.
+Never use blanket contractual exceptions to wish away a technical limitation directly undermining privacy goals.
 
-## 6. Đánh giá bảo đảm theo đúng phạm vi sử dụng
+## 6. Evaluating Assurance Strictly Within Usage Scope
 
-### 6.1. Chứng nhận không thay cho đối chiếu phạm vi
+### 6.1. Certifications Do Not Substitute for Scope Checks
 
-Một báo cáo có thể chỉ bao phủ một pháp nhân, sản phẩm, vùng, thời kỳ hoặc nhóm kiểm soát.
+An audit report may cover only one legal entity, product, region, timeframe, or control group.
 
-Cần xác định:
+Verify:
 
-- Dịch vụ và tính năng đang dùng có thuộc phạm vi không?
-- Bằng chứng áp dụng tới thời điểm nào?
-- Có phát hiện hoặc ngoại lệ nào liên quan?
-- Kiểm soát nào vẫn do tổ chức cấu hình?
-- Hoạt động hỗ trợ và sub-processor được bao phủ thế nào?
-- Thay đổi sau thời kỳ báo cáo được phát hiện ra sao?
+- Are the exact services and features in use covered?
+- Through what date does evidence apply?
+- Are there relevant findings or carve-outs?
+- Which controls remain customer-configured?
+- How are support operations and sub-processors covered?
+- How are changes after the audit period detected?
 
-Logo chứng nhận trên trang giới thiệu không đủ chứng minh một tích hợp cụ thể đáp ứng yêu cầu.
+Certification badges on marketing pages prove nothing about a specific integration.
 
-### 6.2. Kết hợp ba lớp bằng chứng
+### 6.2. Combining Three Evidence Layers
 
-1. **Cam kết và mô tả:** thỏa thuận, chỉ dẫn và phạm vi dịch vụ.
-2. **Bảo đảm của nhà cung cấp hoặc bên đánh giá:** báo cáo, kết quả và ngoại lệ có phạm vi rõ.
-3. **Kiểm chứng phần tổ chức kiểm soát:** payload, quyền, cấu hình tenant, callback và quy trình vòng đời.
+1. **Commitments and descriptions:** agreements, instructions, and service scope.
+2. **Vendor or assessor assurance:** scoped reports, results, and documented exceptions.
+3. **Verification of customer-controlled parts:** payloads, ACLs, tenant settings, callbacks, lifecycle workflows.
 
-Kiểm thử API phía khách hàng không chứng minh mọi backup nội bộ đã được hủy. Báo cáo của nhà cung cấp cũng không chứng minh tổ chức cấu hình đúng quyền của mình.
+Testing client-side API calls does not prove internal vendor backups vanished. Vendor reports also do not prove the organization configured its own permissions properly.
 
-Phải chỉ ra tiêu chí nào được kiểm thử trực tiếp, tiêu chí nào dựa trên bằng chứng khác và phần nào chưa xác minh.
+Indicate which criteria were tested directly, which rely on external assurance, and which remain unverified.
 
-### 6.3. Hoạt động đánh giá có giới hạn
+### 6.3. Bounded Assessment Activities
 
-Kiểm chứng phải trong phạm vi được cho phép và không truy cập dữ liệu tenant khác.
+Verification stays within authorized scope and never accesses other tenants' data.
 
-Nếu không quan sát trực tiếp được một kiểm soát, cần bằng chứng thay thế hoặc ghi nhận giới hạn. Không coi thiếu khả năng kiểm thử là kết quả đạt.
+If a control cannot be directly observed, seek alternative evidence or document the limit. Never treat untestability as passing.
 
-Bằng chứng có thể chứa thông tin nhạy cảm về hệ thống. Cần giới hạn người đọc và thời gian lưu tương ứng, tránh biến quy trình đánh giá thành một đường phát tán dữ liệu.
+Assurance evidence can reveal sensitive system internals. Restrict readership and retention accordingly to avoid turning assessments into leak channels.
 
-## 7. Tối thiểu hóa dữ liệu tại ranh giới tích hợp
+## 7. Data Minimization at the Integration Boundary
 
-### 7.1. Gửi theo schema được phép
+### 7.1. Transmit Strictly Under Approved Schemas
 
-Một ticket có thể chỉ cần mã tham chiếu, nội dung cần giải quyết và phần liên hệ tối thiểu.
+A ticket may need only a reference ID, issue text, and minimal contact info.
 
-Không gửi toàn bộ đối tượng customer chỉ vì thư viện có sẵn hàm chuyển JSON. Payload nên theo allowlist; trường mới không tự được gửi chỉ vì schema nội bộ mở rộng.
+Never serialize whole customer objects simply because an ORM or JSON library makes it easy. Use allowlisted payloads; new internal columns must never auto-propagate outward.
 
-Các yêu cầu có thể gồm:
+Requirements may cover:
 
-- Loại credential, bí mật và trường không phục vụ mục đích.
-- Giới hạn kích thước, loại tệp và nội dung được gửi.
-- Lọc hoặc che dữ liệu trước khi rời ranh giới.
-- Tách dữ liệu và credential giữa môi trường.
-- Kiểm tra telemetry và dữ liệu SDK tự phát sinh.
+- Stripping credentials, secrets, and non-purpose fields.
+- Capping file sizes, types, and transmitted content.
+- Filtering or masking data prior to crossing boundaries.
+- Isolating data and credentials across environments.
+- Auditing telemetry and SDK-generated payloads.
 
-Lọc sau khi đã gửi hoặc đã ghi log không đáp ứng mục tiêu không chuyển dữ liệu đó ra ngoài.
+Filtering after transmission or logging fails the objective of keeping data inside boundaries.
 
-### 7.2. Nội dung tự do và tệp đính kèm
+### 7.2. Free Text and Attachments
 
-Người dùng có thể nhập dữ liệu ngoài dự kiến vào mô tả và tệp. Bảo vệ các cột có nhãn sensitive chưa đủ.
+Users enter unexpected details into descriptions and files. Protecting columns tagged `sensitive` is insufficient.
 
-Cần quy tắc nhập liệu, xử lý nội dung không được phép và quy trình khi gửi nhầm. Bộ phát hiện tự động có thể bỏ sót; không cam kết phát hiện tuyệt đối nếu không có căn cứ.
+Define input guidance, handling of disallowed content, and mis-submission remediation. Automated detectors miss edge cases; never promise 100% detection without proof.
 
-Cấp URL đọc tệp trong kho của tổ chức cũng mở một đường tiếp cận. Hết hạn URL chỉ ngừng một cách tải trong tương lai, không xóa bản nhà cung cấp đã tải.
+Issuing read URLs into internal storage also opens an external path. URL expiration stops future downloads only—it does not delete copies the vendor already fetched.
 
-### 7.3. Ràng buộc đúng đích và tenant
+### 7.3. Binding Exact Destination and Tenant
 
-Đích, tài khoản và tenant phải lấy từ cấu hình có thẩm quyền hoặc cơ chế đã kiểm chứng.
+Destinations, accounts, and tenants must resolve from authoritative configurations or verified mechanisms.
 
-Cần xét redirect, webhook cấu hình sai và retry. Một request ban đầu tới đúng đích nhưng bị chuyển sang điểm không được phép vẫn có thể làm lộ dữ liệu.
+Account for redirects, misconfigured webhooks, and retries. A request starting toward the right host can leak data if redirected elsewhere.
 
-Egress control chỉ bao phủ những đường thực sự đi qua nó. SDK trong trình duyệt, export thủ công và công cụ quản trị cần được xét riêng.
+Egress controls cover only traffic passing through them. Browser SDKs, manual exports, and admin portals require separate review.
 
-### 7.4. Mã hóa không thay thế giới hạn mục đích
+### 7.4. Encryption Does Not Replace Purpose Limits
 
-Đường truyền cần xác minh bên nhận; không tắt kiểm tra chứng chỉ để chữa lỗi kết nối.
+Verify recipient identity in transit; never disable certificate validation to debug connectivity.
 
-Mã hóa khi lưu cũng cần được xét. Tuy nhiên, processor phải đọc plaintext để làm việc thì mã hóa đó không ngăn mọi hành vi sử dụng ngoài mục đích.
+Evaluate encryption at rest too. Yet when a processor needs plaintext to perform its work, storage encryption does not block out-of-purpose use.
 
-Khóa do khách hàng quản lý không tự chứng minh nhà cung cấp không thể đọc dữ liệu lúc dịch vụ đang hoạt động. Cần phân tích khả năng thực tế, đường quản trị và quyền vận hành.
+Customer-managed keys do not prove the vendor cannot read data while the service runs. Analyze actual capabilities, admin planes, and operational access.
 
-“Đã mã hóa” không thay yêu cầu về mục đích, quyền, retention và bằng chứng.
+"Encrypted" never replaces rules on purpose, permissions, retention, and evidence.
 
-## 8. Danh tính, cách ly và truy cập hỗ trợ
+## 8. Identity, Isolation, and Support Access
 
-### 8.1. Tách quyền theo thao tác
+### 8.1. Separating Permissions by Operation
 
-Phân biệt quyền tạo, đọc, tìm kiếm, export, xóa và quản trị nếu dịch vụ hỗ trợ.
+Distinguish create, read, search, export, delete, and admin rights where supported.
 
-Workload chỉ cần tạo ticket không nên mặc nhiên xuất được toàn tenant. Quản lý API key theo môi trường, phạm vi và vòng đời; không nhúng bí mật có quyền rộng vào ứng dụng công khai.
+A ticket-creation workload must not inherit tenant-wide export rights. Manage API keys per environment, scope, and lifecycle; never embed broad-privilege secrets in public apps.
 
-Nếu sản phẩm không hỗ trợ độ chi tiết cần thiết, phải ghi nhận hạn chế và biện pháp bù. Không gọi quyền là tối thiểu nếu credential thực tế đọc được toàn bộ dữ liệu.
+If the vendor product lacks needed granularity, document the gap and compensating controls. Never call permissions least-privilege if the credential reads everything.
 
-### 8.2. Truy cập nhân sự và phiên hỗ trợ
+### 8.2. Staff Access and Support Sessions
 
-Yêu cầu cần làm rõ:
+Requirements must clarify:
 
-- Danh tính cá nhân hoặc workload có thể truy vết.
-- Vai trò và phạm vi dữ liệu theo nhiệm vụ.
-- Mức xác thực phù hợp rủi ro.
-- Điều kiện mở phiên hỗ trợ và thời hạn quyền.
-- Audit đọc, export và thay cấu hình.
-- Cách thu hồi quyền, phiên và credential còn hiệu lực.
+- Traceable individual or workload identities.
+- Task-aligned roles and data scope.
+- Risk-appropriate authentication strength.
+- Preconditions and time limits for support sessions.
+- Audits of reads, exports, and config changes.
+- Revocation of active permissions, sessions, and credentials.
 
-Thu hồi tài khoản nội bộ không tự chứng minh phiên tại nhà cung cấp đã dừng. Cần kiểm tra liên kết danh tính và tài khoản cục bộ còn lại.
+Revoking an internal account does not prove vendor-side sessions stopped. Verify federated links and remaining local vendor accounts.
 
-### 8.3. Xác minh callback riêng
+### 8.3. Verifying Callbacks Independently
 
-Webhook là một đường vào có thể thay trạng thái hệ thống.
+Webhooks are ingress paths capable of mutating system state.
 
-Cần xác minh nguồn, chống replay theo thiết kế, kiểm tra tenant và ràng buộc event với đối tượng. Chữ ký hợp lệ không tự chứng minh sự kiện được dùng đúng hồ sơ hoặc chuyển trạng thái được phép.
+Verify origin, prevent replays per design, check tenants, and bind events to objects. A valid signature alone does not prove the event targets an authorized record or permitted state change.
 
-Retry và event sai thứ tự không được ghi đè trạng thái mới bằng dữ liệu cũ. Không ghi nguyên payload nhạy cảm vào log phổ thông.
+Retries and out-of-order events must never overwrite newer state with stale data. Keep raw sensitive payloads out of general logs.
 
-## 9. Sub-processor, vị trí và thay đổi hoạt động xử lý
+## 9. Sub-Processors, Locations, and Processing Changes
 
-### 9.1. Theo dõi chuỗi thực hiện công việc
+### 9.1. Tracking the Execution Chain
 
-Một processor có thể dùng dịch vụ hạ tầng, lưu trữ hoặc hỗ trợ để thực hiện công việc được giao.
+A processor may use sub-processors for hosting, storage, or support.
 
-Inventory cần biết bên nào xử lý loại dữ liệu gì, cho hoạt động nào, ở đâu và theo cơ chế áp dụng. Tên thương mại chung không luôn xác định được pháp nhân hay dịch vụ liên quan.
+Inventories must capture who processes which data, for which step, where, and under which legal mechanism. Commercial brand names often obscure underlying legal entities and services.
 
-Quy trình thay đổi cần có:
+Change workflows need:
 
-- Cách nhận thông báo và phiên bản danh sách.
-- Người đánh giá tác động theo dữ liệu, mục đích và quyền tiếp cận.
-- Cơ chế chấp thuận hoặc phản đối được áp dụng.
-- Cách xử lý khi không đạt điều kiện.
-- Mốc hiệu lực và trạng thái luồng dữ liệu liên quan.
+- Notification channels and list versioning.
+- Impact reviewers covering data, purpose, and access.
+- Applicable approval or objection mechanisms.
+- Actions when preconditions fail.
+- Effective cutoffs and affected flow statuses.
 
-Không suy rằng mọi thay đổi đều dùng một kiểu phê duyệt. Cần thực hiện đúng cơ chế đã thống nhất và nguồn yêu cầu có thẩm quyền.
+Never assume every change uses one approval pattern. Follow the agreed mechanism and authoritative decision sources.
 
-### 9.2. Vị trí có nhiều lớp
+### 9.2. Locations Span Multiple Layers
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 | --- | --- |
-| Kho chính | Nội dung nghiệp vụ được lưu ở đâu? |
-| Replica và backup | Có sao chép sang vùng khác không? |
-| Log và telemetry | Có chứa dữ liệu liên quan và đi đâu? |
-| Xử lý nội dung | Công đoạn thực tế chạy ở vị trí nào? |
-| Hỗ trợ | Ai có thể mở dữ liệu từ đâu? |
-| Khóa và control plane | Thao tác nào ảnh hưởng khả năng tiếp cận? |
-| Phục hồi | Chuyển vùng hoặc restore làm thay đổi phạm vi thế nào? |
+| Primary store | Where is business content stored? |
+| Replicas and backups | Does replication cross into other regions? |
+| Logs and telemetry | Do they carry related data and where do they go? |
+| Content processing | Where do compute steps actually run? |
+| Support | Who opens data from where? |
+| Keys and control planes | Which actions influence accessibility? |
+| Recovery | How do failovers or restores shift boundaries? |
 
-Chọn region cho kho chính không trả lời toàn bộ bảng này. Vị trí endpoint nhìn thấy từ phía tổ chức cũng không đủ chứng minh đường xử lý phía sau.
+Picking a region for primary storage leaves most of this table unanswered. Endpoint locations visible from the organization also fail to prove backend processing paths.
 
-Yêu cầu vị trí hoặc chuyển dữ liệu phải gắn với hoạt động cụ thể và đánh giá theo quy định áp dụng. Không suy một kết luận pháp lý chỉ từ nhãn kỹ thuật như region hoặc global support.
+Location or transfer rules must bind to concrete activities and applicable legal reviews. Never draw legal conclusions solely from technical labels like "region" or "global support."
 
-### 9.3. Tính năng mới có thể tạo hoạt động mới
+### 9.3. New Features Can Introduce New Processing
 
-Bật phân tích nội dung, tìm kiếm nâng cao hoặc tính năng mô hình có thể tạo thêm dữ liệu dẫn xuất và thêm bên xử lý.
+Enabling content analytics, AI search, or model features can create derived data and add processors.
 
-Các trigger đánh giá lại nên gồm đổi tính năng, mục đích, loại dữ liệu, vùng, sub-processor, quyền hỗ trợ và điều khoản quan trọng.
+Re-evaluation triggers should cover feature toggles, purposes, data types, regions, sub-processors, support access, and material terms.
 
-Trong khi chờ quyết định, cần xác định dữ liệu nào được tiếp tục gửi. Không mặc định mọi tính năng mới kế thừa phạm vi của cấu hình cũ.
+Pending decisions, define what continues sending. Never let new features silently inherit old configuration approvals.
 
-## 10. Sửa, xóa và yêu cầu liên quan đến dữ liệu
+## 10. Correction, Deletion, and Data-Subject Requests
 
-### 10.1. Quy trình phải đi hết phạm vi được cam kết
+### 10.1. Workflows Must Reach Full Committed Scope
 
-Cần biết nhà cung cấp hỗ trợ tìm, xuất, sửa, hạn chế hoặc xóa dữ liệu bằng cách nào.
+Understand how the vendor supports search, export, correction, restriction, or deletion.
 
-Quy trình phải xác định:
+Workflows must define:
 
-- Actor và kênh có quyền phát lệnh.
-- Tenant, đối tượng và tập dữ liệu.
-- Trạng thái, mã theo dõi và mốc thời gian.
-- Kho, chỉ mục, tệp và bên xử lý tiếp liên quan.
-- Lỗi, ngoại lệ và phần chưa xác minh.
-- Bằng chứng để tổ chức phản hồi đúng phạm vi.
+- Authorized actors and command channels.
+- Tenant, subject, and dataset scope.
+- Statuses, tracking IDs, and timelines.
+- Stores, indices, files, and sub-processors involved.
+- Errors, exceptions, and unverified portions.
+- Evidence enabling accurate responses to subjects.
 
-Biết mã ticket không tự cấp quyền export hoặc xóa. Quyền yêu cầu và quyền thao tác vẫn cần được kiểm tra.
+Knowing a ticket ID grants neither export nor deletion rights. Check requester and operation permissions.
 
-### 10.2. Ánh xạ định danh phải chính xác
+### 10.2. Identity Mapping Must Be Accurate
 
-Mã trong hệ thống tổ chức có thể khác mã tại processor.
+Internal IDs often differ from vendor IDs.
 
-Cần ánh xạ được bảo vệ, không dựa duy nhất vào thuộc tính có thể đổi hoặc tái sử dụng. Email chung không tự làm một lệnh xóa được phép tác động mọi hồ sơ có cùng email.
+Maintain protected mappings rather than relying solely on mutable or recycled attributes. A shared email does not authorize deleting every profile holding that email.
 
-Kiểm thử nhiều tenant, nhiều tài khoản và quan hệ đã đổi. Sai đối tượng có thể làm lộ dữ liệu khi export hoặc mất dữ liệu khi xóa.
+Test multi-tenant, multi-account, and changed-identity fixtures. Wrong-subject bugs expose data on export or destroy data on deletion.
 
-### 10.3. Retention bao phủ cả bản sao phụ
+### 10.3. Retention Covers Secondary Copies
 
-Không chỉ thời hạn ticket chính: cần xét tệp, bản nháp, log có nội dung, index, export, dữ liệu chẩn đoán và hàng đợi.
+Look beyond live ticket deadlines: inspect attachments, drafts, content logs, search indices, exports, diagnostics, and queues.
 
-Backup không hỗ trợ xóa từng bản ghi cần giới hạn tồn dư được chấp thuận, quyền tiếp cận và điều kiện tái áp dụng trạng thái trước khi restore.
+Backups lacking selective deletion need approved residual limits, access controls, and pre-restore state reapplication.
 
-Tắt API key không xóa dữ liệu đã gửi. Xóa ở giao diện không tự chứng minh sub-processor đã xử lý phần liên quan.
+Disabling API keys does not erase sent data. Deleting via vendor UI does not automatically prove sub-processors cleared downstream copies.
 
-Sửa dữ liệu cũng phải tính đến sự kiện đến chậm và import cũ. Consumer không được tự làm giá trị đã đính chính trở lại hiện hành.
+Corrections must also account for late events and stale imports. Consumers must never make superseded values current again.
 
-### 10.4. Ngoại lệ không được che dưới trạng thái thành công
+### 10.4. Exceptions Must Not Hide Under Success Statuses
 
-Nếu còn dữ liệu do một căn cứ lưu giữ được xác định, cần ghi phần nào, mục đích nào còn được phép, owner và điều kiện kết thúc.
+Where data persists under an established basis, record which portion, permitted purpose, owner, and end condition.
 
-Không dùng nhãn “compliance” chung để giữ mọi thứ không thời hạn.
+Never use a generic "compliance" tag to keep everything indefinitely.
 
-Phân biệt đã xử lý kho hoạt động, còn backup theo phạm vi cho phép và phần chưa xác minh. Xác nhận của processor phải nêu rõ phạm vi thực sự được bao phủ.
+Separate cleared live stores, bounded backups, and unverified areas. Vendor confirmations must explicitly declare covered scope.
 
-## 11. Sự cố, gián đoạn và phối hợp
+## 11. Incidents, Outages, and Coordination
 
-### 11.1. Chọn trigger thông báo rõ
+### 11.1. Clear Notification Triggers
 
-Hai bên cần thống nhất sự kiện nào phải thông báo, mức thông tin ban đầu và mốc bắt đầu tính thời gian.
+Both parties must agree on reportable events, initial info levels, and when clocks start.
 
-“Khi điều tra xong” có thể làm thông báo quá muộn. Mốc “khi có căn cứ về sự cố có thể ảnh hưởng dữ liệu trong phạm vi” phải được định nghĩa và lưu bằng chứng phù hợp.
+"Once investigation finishes" often notifies too late. Define "becoming aware of an incident potentially impacting in-scope data" and log supporting evidence.
 
-Thông báo ban đầu, cập nhật tiếp theo và kết luận điều tra là các yêu cầu khác nhau.
+Initial alerts, updates, and final investigation reports are distinct deliverables.
 
-Cam kết giữa hai bên không thay các thời hạn nghĩa vụ khác. Nhóm có thẩm quyền phải xác định các đồng hồ áp dụng và cách phối hợp.
+Bilateral contract commitments never override statutory deadlines. Authorized teams must track all applicable clocks and coordination steps.
 
-### 11.2. Nội dung thông báo đủ dùng
+### 11.2. Actionable Notification Content
 
-Thông báo ban đầu có thể gồm mã sự cố, dịch vụ, phạm vi có thể bị ảnh hưởng, mốc nhận biết, loại dữ liệu, mức chắc chắn, biện pháp ngăn chặn và đầu mối.
+Initial notifications may include incident ID, service, potentially affected scope, awareness timestamp, data categories, confidence level, containment measures, and contacts.
 
-Không chờ số lượng chính xác mới báo nếu trigger đã đạt. Cũng không trình bày ước lượng như kết luận chắc chắn.
+Do not wait for exact counts if the trigger threshold is met. Never present estimates as confirmed facts.
 
-Bằng chứng và mẫu dữ liệu nhạy cảm cần kênh, quyền truy cập phù hợp. Không phát tán cả hồ sơ bị ảnh hưởng trong một chuỗi email rộng người nhận.
+Evidence and sensitive samples need secure channels and ACLs. Never blast affected profiles across broad email threads.
 
-### 11.3. Có khả năng dừng luồng và thu hồi quyền
+### 11.3. Ability to Halt Flows and Revoke Access
 
-Tổ chức cần cách dừng gửi mới, thu hồi credential hoặc hạn chế tính năng.
+Organizations need ways to stop new dispatches, revoke credentials, or disable features.
 
-Dừng luồng tại nguồn không tự làm processor ngừng mọi xử lý dữ liệu đã nhận. Hành động tại processor và sub-processor phải được theo dõi riêng.
+Halting egress at source does not stop vendor processing of already received data. Track actions at processors and sub-processors separately.
 
-Không xóa ngay mọi log trong lúc điều tra nếu làm mất bằng chứng cần thiết. Hành động phải theo quyền và kế hoạch ứng phó, có xét bảo toàn và retention.
+Do not immediately purge all logs mid-investigation if doing so destroys needed evidence. Follow authorized response plans balancing preservation and retention.
 
-### 11.4. Gián đoạn không được mở đường gửi mới ngoài phạm vi
+### 11.4. Outages Must Not Open Unassessed Paths
 
-Khi dịch vụ lỗi, có thể từ chối, chờ hoặc đệm trong vùng được bảo vệ có hạn lưu.
+During vendor outages, reject, pause, or buffer within protected bounded storage.
 
-Không tự gửi sang nhà cung cấp chưa được đánh giá chỉ vì endpoint cũ không sẵn sàng. Phương án dự phòng cũng cần vai trò, dữ liệu, vị trí và vòng đời được xác định.
+Never fail over to an unassessed vendor merely because the primary endpoint went down. Fallbacks require defined roles, data, locations, and lifecycles too.
 
-Bộ đệm cần giới hạn dung lượng, retry, quyền, thời hạn và cảnh báo. Nó không được trở thành kho dữ liệu nhạy cảm tồn tại vô hạn.
+Buffers need capacity caps, retry bounds, ACLs, TTLs, and alerts. They must never become unbounded sensitive data dumps.
 
-## 12. Thiết kế kết thúc dịch vụ từ trước
+## 12. Designing Service Offboarding Upfront
 
-### 12.1. Tách các mục tiêu
+### 12.1. Separating Objectives
 
-Kế hoạch kết thúc cần phân biệt:
+Offboarding plans must separate:
 
-1. Ngừng tạo thêm dữ liệu tại processor.
-2. Lấy lại dữ liệu cần giữ theo mục đích và thẩm quyền.
-3. Kiểm tra tính đầy đủ, định dạng và khả năng sử dụng.
-4. Thu hồi tài khoản, credential, webhook và quyền hỗ trợ.
-5. Xử lý dữ liệu còn tại processor và các bên xử lý tiếp.
-6. Đối soát bản sao, ngoại lệ và bằng chứng.
+1. Halting creation of new data at the processor.
+2. Retrieving data needed per authorized purpose.
+3. Verifying completeness, format, and usability.
+4. Revoking accounts, credentials, webhooks, and support access.
+5. Disposing of remaining data at processors and sub-processors.
+6. Reconciling copies, exceptions, and evidence.
 
-Thứ tự phải phù hợp. Thu hồi mọi quyền trước khi lấy được bản dữ liệu cần giữ có thể làm mất khả năng chuyển dịch vụ.
+Sequence matters. Revoking all access before retrieving needed data can lock out migration.
 
-### 12.2. Export cần được kiểm chứng
+### 12.2. Exports Must Be Verified
 
-Cần biết export bao gồm tệp, quan hệ, metadata và lịch sử nào; có quota hoặc thời gian chuẩn bị ra sao.
+Know which files, relations, metadata, and history exports include, plus quotas or preparation lead times.
 
-Một nút download không chứng minh tổ chức rời được dịch vụ trong thời hạn cần thiết.
+A download button alone does not prove an organization can exit within required timelines.
 
-Bản export là một bản sao nhạy cảm cần nơi lưu, quyền, kiểm tra toàn vẹn và retention. Không giữ nó mãi chỉ để chứng minh đã kết thúc hợp đồng.
+Retrieved exports are sensitive copies needing storage, ACLs, integrity checks, and retention. Never keep exports forever merely as proof of contract closure.
 
-### 12.3. Báo kết quả theo từng phần
+### 12.3. Reporting Outcomes Piece by Piece
 
-Cần biết luồng mới đã dừng, quyền đã thu hồi, bản trả đã xác minh, kho hoạt động đã xử lý và backup còn theo chính sách nào.
+Track halted flows, revoked credentials, verified returns, cleared live stores, and remaining policy-governed backups.
 
-Không báo “không còn dữ liệu” khi mới đóng tài khoản. Nếu sub-processor hoặc phần ngoại lệ chưa xác nhận, trạng thái phải thể hiện giới hạn đó.
+Never report "zero data remains" solely upon closing the account. If sub-processors or exceptions remain unconfirmed, state those bounds clearly.
 
-Diễn tập kết thúc bằng dữ liệu tổng hợp giúp phát hiện hạn chế khi vẫn còn thời gian thay đổi thiết kế.
+Offboarding drills with synthetic data uncover gaps while designs are still changeable.
 
-## 13. Bộ yêu cầu và tiêu chí chấp nhận minh họa
+## 13. Illustrative Requirements and Acceptance Criteria
 
-### 13.1. Phạm vi và giả định
+### 13.1. Scope and Assumptions
 
-Giả sử tổ chức tích hợp dịch vụ quản lý ticket. Phạm vi trực tiếp gồm adapter phía máy chủ, tài khoản tenant tại processor, webhook, quyền nhân viên và các cấu hình đã chọn.
+Suppose an organization integrates a ticket-management service. Direct scope covers server adapters, vendor tenant accounts, webhooks, staff permissions, and selected configurations.
 
-SDK tùy chọn chưa được phép gửi dữ liệu thật. Tệp được gửi chỉ khi phù hợp mục đích hỗ trợ. Những nhóm dữ liệu khác phải được đánh giá trước khi mở rộng.
+Optional SDKs are barred from sending real data. Attachments transmit solely for support purposes. Other categories require assessment prior to expansion.
 
-Các mốc sau chỉ là giả định cho bài học, không phải thời hạn pháp lý mặc định:
+Milestones below are lesson assumptions, not universal legal deadlines:
 
-- Thu hồi quyền có hiệu lực trong tối đa 15 phút từ khi lệnh hợp lệ được ghi bền.
-- Xóa dữ liệu thuộc phạm vi kho hoạt động trong tối đa 24 giờ từ khi processor xác nhận tiếp nhận lệnh hợp lệ.
-- Mỗi backup có tuổi tối đa 14 ngày, tính cả thời gian làm bản sao không còn khả năng phục hồi.
-- Thông báo sự cố ban đầu trong tối đa 4 giờ từ mốc nhận biết được hai bên định nghĩa.
+- Access revocation takes effect within 15 minutes of durably recording a valid command.
+- In-scope live stores delete within 24 hours of processor acknowledgment of a valid command.
+- Backups carry a max age of 14 days, including time until copies become unrecoverable.
+- Initial incident notice arrives within 4 hours of mutually defined awareness.
 
-Cần theo dõi riêng thời gian từ khi tổ chức nhận yêu cầu của chủ thể. Mốc processor tiếp nhận không thay thế toàn bộ thời hạn xử lý đầu cuối.
+Track elapsed time from subject request receipt separately. Processor acknowledgment does not replace end-to-end fulfillment clocks.
 
-### 13.2. Ma trận yêu cầu
+### 13.2. Requirements Matrix
 
-| ID | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| PP-01 | Mỗi hoạt động có mục đích, vai trò, dữ liệu, owner và cấu hình được xác định trước khi dùng dữ liệu thật | Không có luồng trong inventory thiếu thông tin; tính năng ngoài phạm vi không được tự bật |
-| PP-02 | Adapter chỉ gửi trường được phép và áp dụng quy tắc nội dung trước ranh giới gửi | Trường cấu trúc bị cấm không ra ngoài; trường mới không tự xuất hiện trong payload; đường tệp và lỗi tuân thủ quy tắc |
-| PP-03 | Đích, tenant và đối tượng được ràng buộc bằng cấu hình và ngữ cảnh tin cậy | Đổi URL, tenant hoặc mã đối tượng không gây gửi hoặc sửa dữ liệu ngoài quyền |
-| PP-04 | Workload chỉ tạo ticket không có quyền đọc hoặc export toàn tenant | Các thao tác ngoài quyền bị từ chối; credential thử nghiệm không dùng được ở môi trường thật |
-| PP-05 | Thu hồi quyền chặn cả phiên và credential trong tối đa 15 phút từ mốc đã chọn | Phiên đã mở, tài khoản cục bộ và đường API trong phạm vi không tiếp tục truy cập sau giới hạn |
-| PP-06 | Thay tính năng, vị trí hoặc chuỗi xử lý tiếp phải đi qua cơ chế quản lý thay đổi áp dụng | Có thông báo, đánh giá, quyết định và mốc hiệu lực; không coi phạm vi cũ tự bao phủ thay đổi |
-| PP-07 | Lệnh xóa hợp lệ được thực thi ở kho hoạt động trong tối đa 24 giờ; backup theo giới hạn riêng | Có xác nhận theo nội dung, tệp và kho liên quan; không gộp backup chưa hết vòng đời vào kết quả “đã xóa mọi nơi” |
-| PP-08 | Yêu cầu dữ liệu được ràng buộc đúng tenant, chủ thể và mã tại processor | Ca trùng email, mã cũ và tenant khác không export hoặc xóa nhầm; theo dõi được phần còn chờ |
-| PP-09 | Sự cố đạt trigger được thông báo ban đầu trong tối đa 4 giờ từ mốc nhận biết đã định nghĩa | Diễn tập chứng minh kênh, đầu mối và mốc; không chờ kết luận điều tra cuối cùng mới thông báo |
-| PP-10 | Lỗi dịch vụ không dẫn tới gửi sang đích ngoài phạm vi hoặc lưu plaintext ở vùng bị cấm | Ca timeout, retry, bộ đệm đầy và lỗi lọc không tạo đường hạ mức bảo vệ |
-| PP-11 | Kết thúc dịch vụ có export đã kiểm chứng, ngừng luồng, thu hồi quyền và xử lý dữ liệu còn lại | Dữ liệu thử được trả đủ theo manifest; mỗi hạng mục có trạng thái, owner và bằng chứng, không chỉ cờ đóng tài khoản |
-| PP-12 | Bằng chứng chỉ kết luận trong phạm vi quan sát hoặc được xác nhận, không giữ bản sao gốc không cần thiết | Phân biệt tiếp nhận, thực thi, ngoại lệ và chưa xác minh; log phổ thông không chứa credential hoặc toàn bộ hồ sơ |
+| PP-01 | Every activity has defined purpose, roles, data, owner, and config prior to real data | No inventory flow lacks details; out-of-scope features cannot auto-enable |
+| PP-02 | Adapters send only permitted fields and enforce content rules prior to egress | Forbidden structured fields never leave; new columns never auto-emit; attachment paths/errors obey rules |
+| PP-03 | Destination, tenant, and object bind via authoritative configs and trusted context | Tampering with URL, tenant, or object ID causes zero out-of-privilege sends or edits |
+| PP-04 | Ticket-creation workloads lack tenant-wide read or export rights | Out-of-scope operations denied; test credentials fail against live envs |
+| PP-05 | Access revocation blocks sessions and credentials within 15 minutes of cutoff | Active sessions, local accounts, and API routes fail past limit |
+| PP-06 | Feature, location, or sub-processor changes pass applicable change governance | Notices, assessments, decisions, and effective dates exist; old scope never auto-covers changes |
+| PP-07 | Valid deletion commands execute on live stores within 24 hours; backups obey separate bounds | Confirmations cover text, attachments, and related stores; unexpired backups never masked as "deleted everywhere" |
+| PP-08 | Data requests bind exact tenant, subject, and processor IDs | Duplicate emails, stale IDs, and other tenants never cross-export or mis-delete; pending items tracked |
+| PP-09 | Trigger-meeting incidents receive initial notice within 4 hours of awareness | Drills verify channels, contacts, and clocks; never wait for final investigation report |
+| PP-10 | Service faults never fail over to out-of-scope targets or forbidden plaintext dumps | Timeout, retry, full-buffer, and filter-fault tests never downgrade protections |
+| PP-11 | Offboarding verifies exports, halts flows, revokes access, and handles residual data | Test data returns matching manifest; every item tracks status, owner, evidence beyond account-closed flags |
+| PP-12 | Evidence concludes strictly within observed/confirmed scope without keeping unneeded raw copies | Separates accepted, executed, excepted, and unverified; general logs omit credentials and full profiles |
 
-PP-02 không khẳng định bộ lọc phát hiện mọi dữ liệu nhạy cảm trong văn bản tùy ý. Ngoài kiểm soát schema, cần đánh giá cơ chế xử lý nội dung và giới hạn còn lại.
+PP-02 does not claim filters catch every sensitive string in free text. Pair schema checks with content-handling procedures and documented residual limits.
 
-PP-05 phải được đối chiếu với khả năng thực tế của dịch vụ. Tắt tài khoản tại IdP mà vẫn để một API key cục bộ hoạt động không đạt yêu cầu.
+PP-05 must match actual service capabilities. Disabling an IdP user while leaving a local API key active fails the requirement.
 
-### 13.3. Ví dụ đặc tả có truy vết
+### 13.3. Traceable Specification Example
 
 ~~~yaml
 requirement_id: PP-07
 risk_id: TH-PROCESSOR-06
-risk: Dữ liệu được giữ hoặc tái công bố sau khi lệnh xóa hợp lệ đã được xử lý
+risk: Data retained or republished after valid deletion order processed
 data_scope:
-  - Nội dung ticket trong tenant được yêu cầu
-  - Tệp đính kèm và bản sao hoạt động thuộc chính sách
-trigger: Processor xác nhận tiếp nhận lệnh hợp lệ qua kênh đã xác thực
+  - Ticket contents within requested tenant
+  - Attachments and policy-covered live copies
+trigger: Processor confirms receipt of valid command over authenticated channel
 maximum_live_deletion_delay_hours: 24
 required_behavior:
-  - Xử lý đúng đối tượng và phạm vi
-  - Theo dõi kết quả từng thành phần
-  - Retry không tác động nhầm đối tượng hoặc thế hệ dữ liệu mới
-  - Không báo hoàn tất toàn bộ khi còn nơi lỗi hoặc chưa xác minh
+  - Process exact target and scope
+  - Track outcomes per component
+  - Retries never hit wrong objects or newer data generations
+  - Never report complete while errors or unverified stores remain
 backup_policy:
   maximum_snapshot_age_days: 14
-  restore_condition: Tái áp dụng trạng thái vòng đời trước khi mở dữ liệu
+  restore_condition: Reapply lifecycle states before opening data
 failure_behavior:
-  - Ghi trạng thái xử lý một phần
-  - Cảnh báo và chuyển owner theo quy trình
-  - Không biến lỗi thành ngoại lệ lưu giữ vô thời hạn
+  - Record partial processing status
+  - Alert and escalate to owner per workflow
+  - Never convert errors into indefinite retention exceptions
 verification:
-  - Lệnh sai tenant không tác động dữ liệu
-  - Lệnh đúng xử lý dữ liệu tổng hợp trong phạm vi
-  - Xác nhận bao phủ kho hoạt động được kiểm kê
-  - Bằng chứng backup có mốc và giới hạn rõ
+  - Wrong-tenant command affects zero records
+  - Valid command handles synthetic in-scope data
+  - Confirmations cover inventoried live stores
+  - Backup evidence specifies clear cutoffs and limits
 evidence:
-  - Mã lệnh và thời điểm tiếp nhận
-  - Xác nhận theo từng loại kho
-  - Phần ngoại lệ và phần chưa xác minh
-owner: Nhóm dữ liệu, nhóm tích hợp và đầu mối processor
+  - Command ID and intake timestamp
+  - Confirmations per store category
+  - Exceptions and unverified scope
+owner: Data team, integration team, and processor contact
 ~~~
 
-Đây là đặc tả minh họa, không phải cấu hình triển khai. Trong hồ sơ thực tế cần thay phạm vi khái niệm bằng inventory, cơ chế và nguồn bằng chứng cụ thể.
+This is an illustrative spec, not a deployment config. Real dossiers replace conceptual bounds with concrete inventories, mechanisms, and evidence sources.
 
-### 13.4. Đừng trộn các đồng hồ
+### 13.4. Do Not Mix Clocks
 
-Với lệnh xóa, có thể dùng:
+For deletion commands, separate:
 
 ~~~text
-T_user_received: tổ chức nhận yêu cầu
-T_authorized: yêu cầu đã được xác minh và có quyền thực hiện
-T_processor_accepted: processor xác nhận nhận lệnh hợp lệ
-T_live_done: hoàn tất trong phạm vi kho hoạt động
+T_user_received: organization receives request
+T_authorized: request verified and authorized for execution
+T_processor_accepted: processor confirms receipt of valid command
+T_live_done: completed across live stores
 
-Trong ví dụ:
-T_live_done - T_processor_accepted <= 24 giờ
+In example:
+T_live_done - T_processor_accepted <= 24 hours
 ~~~
 
-Nếu lệnh bị chờ ba ngày trước khi gửi, chỉ đo 24 giờ tại processor không phản ánh thời gian của người yêu cầu.
+If a command sat queued three days prior to dispatch, measuring 24 hours at the processor alone hides total user wait time.
 
-Tuổi backup tính từ mốc tạo bản sao, không phải tuổi bản ghi bên trong. Backup mới không được tiếp tục mang dữ liệu đã phải loại khỏi nguồn mà không có phạm vi cho phép rõ.
+Backup age counts from snapshot creation, not internal record age. New backups must stop capturing records marked for removal at source unless an explicit permitted basis exists.
 
-Không suy một hạn xóa toàn hệ thống bằng cách cộng số giờ và ngày nếu chưa biết mốc chụp cuối cùng, mọi nguồn backup và ngữ nghĩa hủy thực tế.
+Never compute a system-wide deletion bound by naively adding hours and days without knowing last snapshot timing, all backup sources, and real purge semantics.
 
-## 14. Thiết kế kiểm chứng và thu thập bằng chứng
+## 14. Designing Verification and Gathering Evidence
 
-### 14.1. Kiểm tra payload và các đường gửi
+### 14.1. Testing Payloads and Egress Paths
 
-Dùng dữ liệu tổng hợp, tenant thử và credential phù hợp phạm vi.
+Use synthetic data, test tenants, and appropriately scoped credentials.
 
-Kiểm tra payload thực sự rời adapter, thay vì chỉ xem đối tượng trong bộ nhớ trước serialize. Bao gồm trường mới, nội dung tự do, tệp, lỗi, retry và telemetry.
+Inspect serialized payloads actually leaving adapters rather than in-memory objects beforehand. Include new fields, free text, attachments, errors, retries, and telemetry.
 
-Thử trường cấu trúc bị cấm và loại tệp không được phép. Kết quả phải cho thấy dữ liệu không đi qua ranh giới, không chỉ bị ẩn ở giao diện.
+Test forbidden structured fields and disallowed file types. Confirm data never crosses boundaries rather than merely hiding in UIs.
 
-Nếu có SDK gọi trực tiếp, phải quan sát đường đó riêng. Kiểm thử backend không bao phủ một luồng trình duyệt không đi qua backend.
+If direct SDK calls exist, observe those paths independently. Backend tests never cover browser traffic bypassing the backend.
 
-### 14.2. Kiểm tra danh tính và cách ly
+### 14.2. Testing Identity and Isolation
 
-Thử workload tạo ticket với hành động đọc, export và quản trị. Kiểm tra cả tài khoản cục bộ, phiên đang mở và credential không đi qua cơ chế SSO chính.
+Test ticket-creation workloads attempting read, export, and admin actions. Check local accounts, active sessions, and credentials outside primary SSO.
 
-Với nhiều tenant, thử ánh xạ sai trong phạm vi được phép kiểm thử bằng dữ liệu tổng hợp. Không truy cập dữ liệu khách hàng khác để chứng minh cách ly.
+For multi-tenancy, test mis-mapped references using synthetic data within authorized test scope. Never touch real customer data to prove isolation.
 
-Webhook cần có ca chữ ký sai, replay, đúng nguồn nhưng sai tenant, đối tượng không thuộc quyền và event sai thứ tự. Mỗi ca kiểm tra một điều kiện khác nhau.
+Webhooks need invalid signatures, replays, valid-source wrong-tenant, unauthorized objects, and out-of-order events. Each case isolates a distinct invariant.
 
-### 14.3. Kiểm tra yêu cầu dữ liệu và retention
+### 14.3. Testing Data Requests and Retention
 
-Tạo dữ liệu tổng hợp có quan hệ xác định: ticket, tệp và các đối tượng liên quan. Thực hiện yêu cầu hợp lệ rồi đối soát từng nơi thuộc phạm vi.
+Seed synthetic linked records: tickets, files, and related objects. Run valid requests and reconcile every in-scope location.
 
-Ca từ chối vì thiếu quyền không chứng minh dữ liệu đã được xóa. Cần phân biệt nguyên nhân và bằng chứng của từng kết quả.
+Permission denials do not prove records were deleted. Distinguish causes and evidence for every outcome.
 
-Với backup hoặc hệ thống nội bộ không thể quan sát trực tiếp, dùng bằng chứng đã xác định trong thỏa thuận đánh giá. Nêu giới hạn thay vì suy từ kết quả API.
+For unobservable vendor backups or internals, rely on assurance agreed in assessments. State observation limits rather than extrapolating from API codes.
 
-Cần kiểm tra restore hoặc bằng chứng quy trình restore không làm dữ liệu đã xử lý hoạt động trở lại. Không đồng nhất lời xác nhận chung với kết quả bao phủ mọi loại bản sao.
+Verify restores or restore-procedure evidence prevents disposed data from returning active. Never equate generic assurances with coverage across all copy types.
 
-### 14.4. Diễn tập sự cố và kết thúc
+### 14.4. Incident and Offboarding Drills
 
-Một ca diễn tập sự cố nên kiểm tra trigger, đồng hồ, kênh, đầu mối ngoài giờ và cập nhật khi thông tin chưa đầy đủ.
+Incident drills test triggers, clocks, channels, after-hours contacts, and updates under incomplete facts.
 
-Một ca kết thúc nên kiểm tra manifest export, tính đầy đủ của tệp và quan hệ, ngừng gửi, thu hồi quyền và xác nhận xử lý dữ liệu còn lại.
+Offboarding drills check export manifests, file/relation completeness, halted sends, credential revocation, and residual disposal confirmations.
 
-Không cần dùng dữ liệu thật hoặc gửi thông báo sự cố tới người không thuộc phạm vi diễn tập. Mục tiêu là chứng minh quy trình và khả năng phối hợp.
+No real user data or live external alerts are required for drills. The goal is proving workflows and coordination readiness.
 
-### 14.5. Đối chiếu hồ sơ với cấu hình
+### 14.5. Reconciling Dossiers Against Live Configurations
 
-Chọn các điều khoản có hệ quả kỹ thuật và đối chiếu cấu hình đang sử dụng: tính năng tùy chọn, retention, quyền hỗ trợ, region, callback và quyền export.
+Pick contract terms carrying technical impact and inspect active settings: optional features, retention, support access, regions, callbacks, and exports.
 
-Khi bằng chứng cũ hoặc không đúng sản phẩm, kết quả phải phản ánh chưa đủ bảo đảm. Không chỉ ghi một ô “có chứng nhận” rồi coi mọi yêu cầu đạt.
+When evidence is stale or mismatched to the product, reflect insufficient assurance. Never tick "certified" and mark all requirements passed.
 
-Đánh giá không phải một lần kiểm tra duy nhất trước khi triển khai. Cần lặp lại khi có thay đổi liên quan hoặc theo chu kỳ đã được chọn cho mức rủi ro.
+Assessment is not a one-time pre-launch gate. Repeat upon material changes or on risk-aligned schedules.
 
-## 15. Vận hành, báo cáo và những cách đặc tả dễ sai
+## 15. Operations, Reporting, and Common Mistakes
 
-### 15.1. Quan sát kết quả thay vì chỉ số lần gọi API
+### 15.1. Observe Outcomes Instead of API Call Counts Alone
 
-Các số liệu hữu ích gồm:
+Useful metrics include:
 
-- Luồng hoặc tính năng chưa có hồ sơ xử lý đầy đủ.
-- Payload bị chặn và trường mới phát sinh.
-- Quyền rộng, tài khoản không còn owner và credential quá hạn vòng đời.
-- Độ trễ thu hồi quyền tại từng đường truy cập.
-- Yêu cầu dữ liệu quá hạn, lỗi từng phần và tuổi lớn nhất của phần còn chờ.
-- Thay đổi sub-processor, vị trí hoặc điều khoản chưa được đánh giá.
-- Sự cố thông báo trễ và đầu mối không liên lạc được.
-- Hạng mục kết thúc còn thiếu xác nhận.
-- Phần kiểm soát chưa đủ bằng chứng hoặc đã hết thời kỳ bảo đảm.
+- Flows or features lacking complete processing records.
+- Blocked payloads and newly emerging fields.
+- Broad permissions, ownerless accounts, and overdue credentials.
+- Revocation propagation latency per access path.
+- Overdue data requests, partial failures, and max pending age.
+- Unassessed sub-processor, location, or terms changes.
+- Late incident alerts and unreachable contacts.
+- Incomplete offboarding items.
+- Unverified controls or expired assurance periods.
 
-Nếu cam kết là giới hạn tối đa, số trung bình hoặc p95 không chứng minh mọi trường hợp đáp ứng. Cần theo dõi vi phạm và phạm vi chưa quan sát được.
+For hard upper bounds, averages or p95 fail to prove every case passed. Track breaches and unobservable segments.
 
-Không dùng số lệnh gửi thành công thay cho số đối tượng được xử lý đúng. Cũng không coi im lặng từ nhà cung cấp là bằng chứng không có thay đổi hoặc không có sự cố.
+Never substitute successful API calls for accurately processed objects. Nor treat vendor silence as proof zero changes or incidents occurred.
 
-### 15.2. Rủi ro còn lại cần quyết định rõ
+### 15.2. Residual Risks Need Explicit Decisions
 
-Một phần kiểm soát phụ thuộc cam kết và hệ thống của nhà cung cấp. Cần ghi điều chưa thể xác minh, mức ảnh hưởng, biện pháp bù và người có thẩm quyền quyết định.
+Some controls depend on vendor commitments and systems. Record unverified items, impact, compensating controls, and authorized decision-makers.
 
-Nếu rủi ro không phù hợp mục tiêu, có thể phải giảm dữ liệu, bỏ tính năng, thay mô hình hoặc chọn phương án khác. Không biến một giới hạn thành kết quả đạt chỉ vì tích hợp đã được xây xong.
+If residual risk violates goals, minimize data further, drop features, swap models, or pick alternatives. Never mark a limitation passed merely because the integration is built.
 
-### 15.3. Những câu yêu cầu cần sửa
+### 15.3. Requirement Statements Needing Revision
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Inadequate Statement | Issue | Clarification Needed |
 | --- | --- | --- |
-| Nhà cung cấp phải bảo mật | Không có đối tượng và phép kiểm chứng | Nêu dữ liệu, kiểm soát, owner và bằng chứng |
-| Đã ký DPA nên có thể gửi mọi dữ liệu | Bỏ qua mục đích và cấu hình | Gắn hoạt động, schema và tính năng với phạm vi |
-| Mọi nhà cung cấp đều là processor | Nhầm vai trò | Phân tích theo từng hoạt động thực tế |
-| Chọn region là dữ liệu không rời vùng | Bỏ sót xử lý, log, hỗ trợ và backup | Kiểm kê từng lớp và bằng chứng vị trí |
-| Mã hóa nghĩa là processor không đọc được | Dịch vụ có thể cần plaintext | Phân tích thời điểm và quyền tiếp cận thực tế |
-| Có chứng nhận nên tích hợp đã đạt | Phạm vi có thể không khớp | Đối chiếu sản phẩm, thời kỳ và cấu hình |
-| Thu hồi SSO là hết mọi truy cập | Phiên hoặc API key có thể còn | Kiểm tra mọi đường credential và tài khoản |
-| API trả thành công nghĩa là đã xóa | Có thể mới tiếp nhận lệnh | Theo dõi thực thi theo kho và ngoại lệ |
-| Đóng tài khoản là kết thúc xử lý | Dữ liệu và quyền phụ có thể tồn tại | Kế hoạch trả, xóa, thu hồi và đối soát |
-| Dịch vụ lỗi thì gửi sang bên khác | Mở chuỗi xử lý chưa được đánh giá | Phương án dự phòng có phạm vi từ trước |
-| Chờ điều tra xong mới báo sự cố | Mất thời gian ứng phó | Tách thông báo ban đầu và kết luận cuối |
-| Processor chịu trách nhiệm nên tổ chức không cần theo dõi | Mất khả năng chứng minh kiểm soát | Giao owner và theo dõi hiệu lực đầu cuối |
+| Vendor must be secure | No objects or verification criteria | Name data, controls, owners, and evidence |
+| Signed DPA so send anything | Ignores purpose and configs | Bind activities, schemas, and features to scope |
+| Every vendor is a processor | Role confusion | Analyze per actual activity |
+| Picked region so data stays put | Misses compute, logs, support, backups | Inventory every layer and location proof |
+| Encrypted so vendor cannot read | Service may need plaintext | Analyze actual access timing and privileges |
+| Has certification so integration passes | Scope may mismatch | Verify product, period, and configurations |
+| Revoked SSO ends all access | Sessions or API keys may linger | Check all credential and account paths |
+| API success equals deleted | May only mean accepted | Track execution across stores and exceptions |
+| Closing account ends processing | Residual data and access may persist | Plan return, deletion, revocation, reconciliation |
+| Service failed so fail over elsewhere | Opens unassessed chain | Pre-scoped fallback options |
+| Wait until investigation finishes to alert | Loses response window | Separate initial alert and final report |
+| Processor is liable so no tracking needed | Loses proof of control | Assign owners and monitor end-to-end effectiveness |
 
-Một đặc tả về processor có thể kiểm chứng phải nối được vai trò, mục đích, dòng dữ liệu, chuỗi xử lý, quyền truy cập và vòng đời. Khi những mối nối này rõ ràng, tổ chức có thể đánh giá việc thuê ngoài đã đáp ứng yêu cầu đến đâu và còn phụ thuộc vào những bảo đảm nào.
+A verifiable processor specification links roles, purposes, data flows, processing chains, access controls, and lifecycles. With clear links, organizations can judge how well outsourcing meets requirements and which assumptions still depend on external assurance.

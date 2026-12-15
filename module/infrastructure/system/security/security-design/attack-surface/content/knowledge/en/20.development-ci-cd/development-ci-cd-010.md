@@ -1,22 +1,22 @@
-# Khóa ký số (Signing key)
+# Signing keys
 
-Signing key là khóa mật mã được dùng để tạo chữ ký số cho một đối tượng như commit, tag phát hành, gói phần mềm, container image, build artifact hoặc metadata phát hành. Trong mô hình khóa công khai, private key thực hiện thao tác ký; public key tương ứng được dùng để xác minh chữ ký. Chữ ký giúp bên nhận kiểm tra nội dung có bị thay đổi sau khi ký hay không và chữ ký được tạo bởi một khóa thuộc danh tính signer nào.
+A signing key is a cryptographic key used to generate digital signatures for objects such as commits, release tags, software packages, container images, build artifacts, or release metadata. In a public-key model, the private key performs the signing operation; the corresponding public key is used to verify the signature. Signatures allow recipients to check whether content was altered after signing and which signer identity owns the key that produced the signature.
 
-Trong quy trình phát triển và CI/CD, signing key tạo ra ranh giới tin cậy giữa mã nguồn, hệ thống build, kho artifact và môi trường triển khai. Một artifact được ký không tự động có nghĩa là an toàn: chữ ký chỉ có giá trị khi tổ chức tin cậy đúng khóa, đúng danh tính signer, đúng quy trình build và đúng policy xác minh. Nếu pipeline bị chiếm quyền hoặc private key bị lộ, attacker có thể ký artifact độc hại trông giống một bản phát hành hợp lệ.
+In development and CI/CD workflows, signing keys establish a trust boundary between source code, build systems, artifact repositories, and deployment environments. A signed artifact is not automatically safe: a signature has value only when the organization trusts the right key, the right signer identity, the right build process, and the right verification policy. If a pipeline is compromised or a private key leaks, attackers can sign malicious artifacts that look like legitimate releases.
 
-Quản lý signing key cần bao gồm toàn bộ vòng đời: xác định thứ gì phải ký, tạo và bảo vệ khóa, giới hạn principal được phép ký, liên kết chữ ký với provenance, xác minh trước khi triển khai, xoay vòng và thu hồi, lưu bằng chứng và ứng phó khi khóa bị compromise. Bài học này tập trung vào signing key trong source control, build pipeline, package registry, container registry và release process.
+Signing key management must span the full lifecycle: defining what must be signed, generating and protecting keys, restricting principals allowed to sign, binding signatures to provenance, verifying before deployment, rotating and revoking keys, retaining evidence, and responding to key compromise. This lesson focuses on signing keys across source control, build pipelines, package registries, container registries, and release processes.
 
-## 1. Signing key và chữ ký số
+## 1. Signing keys and digital signatures
 
-Trong hệ thống chữ ký bất đối xứng, một cặp khóa có quan hệ toán học được tạo ra:
+In an asymmetric signature system, a mathematically linked key pair is generated:
 
-- **Private signing key:** bí mật, được dùng để tạo chữ ký.
-- **Public verification key:** được phân phối cho bên xác minh để kiểm tra chữ ký.
-- **Digital signature:** kết quả ký trên dữ liệu hoặc digest của dữ liệu.
-- **Key identity:** định danh hoặc chứng thư liên kết public key với một chủ thể.
-- **Trust policy:** quy tắc xác định key hoặc signer nào được chấp nhận.
+- **Private signing key:** kept secret, used to create signatures.
+- **Public verification key:** distributed to verifiers to validate signatures.
+- **Digital signature:** output of signing over data or a digest of data.
+- **Key identity:** identifier or certificate binding a public key to a subject.
+- **Trust policy:** rules specifying which keys or signers are accepted.
 
-Một luồng đơn giản:
+A simple flow:
 
 ~~~mermaid
 flowchart LR
@@ -29,30 +29,30 @@ flowchart LR
     V --> R[Valid or rejected]
 ~~~
 
-Bên xác minh tính digest của artifact, kiểm tra chữ ký bằng public key và đánh giá danh tính signer theo trust policy. Nếu artifact thay đổi dù chỉ một byte, digest sẽ khác và chữ ký không còn xác minh được cho nội dung mới.
+The verifier computes the artifact's digest, checks the signature using the public key, and evaluates the signer identity against the trust policy. If the artifact changes by even a single byte, the digest differs and the signature no longer verifies for the new content.
 
-Chữ ký số không mã hóa nội dung. Người có quyền đọc artifact vẫn có thể đọc nội dung đó. Chữ ký cũng không chứng minh artifact không có lỗ hổng, không chứa mã độc hoặc được build từ source tốt; nó chứng minh quan hệ mật mã giữa dữ liệu được xác minh và khóa ký.
+Digital signatures do not encrypt content. Anyone authorized to read the artifact can still read its contents. Signatures also do not prove the artifact is free of vulnerabilities, contains no malware, or was built from good source; they prove a cryptographic relationship between the verified data and the signing key.
 
-## 2. Phân biệt signing key với encryption key và TLS key
+## 2. Distinguishing signing keys from encryption keys and TLS keys
 
-Các loại khóa có mục đích khác nhau. Dùng nhầm khóa hoặc dùng một key cho nhiều mục đích có thể làm tăng tác động khi key bị lộ.
+Key types serve distinct purposes. Misusing a key or reusing one key for multiple purposes increases impact upon key compromise.
 
-| Loại khóa | Mục đích | Thao tác chính |
+| Key type | Purpose | Primary operations |
 |---|---|---|
-| Signing key | Xác thực nguồn gốc và integrity | Sign / verify |
-| Encryption key | Bảo vệ tính bí mật dữ liệu | Encrypt / decrypt |
-| TLS private key | Xác thực endpoint trong TLS | Handshake / certificate proof |
-| SSH host/user key | Xác thực máy chủ hoặc người dùng | Challenge-response / signature |
-| Package repository key | Xác minh metadata hoặc package repository | Sign / verify |
-| KMS wrapping key | Bảo vệ key material khác | Wrap / unwrap |
+| Signing key | Authenticate origin and integrity | Sign / verify |
+| Encryption key | Protect data confidentiality | Encrypt / decrypt |
+| TLS private key | Authenticate endpoints in TLS | Handshake / certificate proof |
+| SSH host/user key | Authenticate servers or users | Challenge-response / signature |
+| Package repository key | Verify repository metadata or packages | Sign / verify |
+| KMS wrapping key | Protect other key material | Wrap / unwrap |
 
-Một khóa có thể hỗ trợ nhiều thuật toán hoặc API operation nhưng policy nên tách theo mục đích. Không dùng TLS private key của web server để ký release nếu không có thiết kế, chứng thư và key usage phù hợp. Không dùng encryption key làm signing key.
+A single key might support multiple algorithms or API operations, yet policies should separate by purpose. Never use a web server's TLS private key to sign releases without suitable design, certificates, and key usage. Never use encryption keys as signing keys.
 
-Với X.509 certificate, kiểm tra key usage và extended key usage. Certificate dùng cho code signing cần được cấp cho mục đích phù hợp, có chain tin cậy và chính sách thu hồi rõ ràng.
+For X.509 certificates, verify Key Usage and Extended Key Usage. Code-signing certificates must be issued specifically for that purpose, with clear trust chains and revocation policies.
 
-## 3. Signing trong chuỗi cung ứng phần mềm
+## 3. Signing in the software supply chain
 
-Một artifact có thể đi qua nhiều bước và hệ thống trước khi tới production:
+An artifact traverses multiple steps and systems before reaching production:
 
 ~~~mermaid
 flowchart TD
@@ -69,168 +69,168 @@ flowchart TD
     V --> K[Production deployment]
 ~~~
 
-Các đối tượng thường được ký hoặc gắn attestation:
+Objects commonly signed or attested:
 
-- Git commit hoặc release tag.
-- Source archive hoặc source bundle.
-- Binary, installer và package.
-- Container image theo digest.
-- Helm chart hoặc deployment bundle.
-- Firmware hoặc mobile application package.
-- Release manifest và checksum manifest.
-- Build provenance, SBOM hoặc security attestation.
-- Metadata của repository hoặc update channel.
+- Git commits or release tags.
+- Source archives or source bundles.
+- Binaries, installers, and packages.
+- Container images by digest.
+- Helm charts or deployment bundles.
+- Firmware or mobile application packages.
+- Release manifests and checksum manifests.
+- Build provenance, SBOMs, or security attestations.
+- Repository or update channel metadata.
 
-Cần lập danh mục chính xác đối tượng nào được ký, ở bước nào, bằng key hoặc identity nào và bên nào xác minh. Ký một file checksum riêng nhưng không ràng buộc checksum với artifact được triển khai sẽ không tạo ra chuỗi tin cậy đầy đủ.
+Catalog precisely which objects are signed, at which stage, by which key or identity, and by whom they are verified. Signing a separate checksum file without binding that checksum to the deployed artifact does not establish a complete chain of trust.
 
-## 4. Threat model của signing key
+## 4. Threat model for signing keys
 
-Signing key là tài sản có thể cho phép attacker giả mạo nguồn phát hành. Cần xem xét cả việc lấy cắp key lẫn việc lạm dụng quyền ký hợp lệ.
+Signing keys are assets that can allow attackers to forge release origins. Consider both key theft and abuse of legitimate signing privileges.
 
-Các tình huống:
+Scenarios:
 
-- Private key được lưu trong repository, CI variable hoặc image.
-- Runner bị chiếm quyền và đọc key material.
-- Pipeline từ pull request không tin cậy có thể gọi signer production.
-- Principal có quyền ký quá nhiều repository hoặc artifact.
-- Attacker thay đổi workflow để ký artifact khác.
-- Release tag có thể bị sửa hoặc tạo bởi người không được phép.
-- Signing service nhận digest hoặc metadata do caller tùy ý cung cấp.
-- Public key hoặc trust policy bị thay thế để chấp nhận chữ ký giả.
-- Key bị xóa hoặc thu hồi khiến không thể xác minh bản phát hành cũ.
-- Certificate hết hạn nhưng verifier xử lý sai timestamp.
-- Build bị compromise trước khi ký, tạo artifact độc hại nhưng chữ ký vẫn hợp lệ.
-- Audit log của thao tác ký bị tắt hoặc có thể bị sửa.
-- Key rotation không đồng bộ giữa signer, registry và deployment verifier.
+- Private keys stored in repositories, CI variables, or images.
+- Compromised runners reading key material.
+- Pipelines from untrusted pull requests invoking production signers.
+- Principals holding sign permissions across too many repositories or artifacts.
+- Attackers altering workflows to sign different artifacts.
+- Release tags edited or created by unauthorized individuals.
+- Signing services accepting arbitrary digests or metadata supplied by callers.
+- Public keys or trust policies substituted to accept forged signatures.
+- Keys deleted or revoked, preventing verification of older releases.
+- Expired certificates mishandled by verifiers regarding timestamps.
+- Builds compromised prior to signing, producing malicious artifacts with valid signatures.
+- Signing operation audit logs disabled or tampered with.
+- Key rotation desynchronized across signers, registries, and deployment verifiers.
 
-Threat model cần phân biệt compromise của key, compromise của signer identity, compromise của build environment và compromise của trust policy. Các trường hợp này cần biện pháp phát hiện và khắc phục khác nhau.
+Threat models must distinguish key compromise, signer identity compromise, build environment compromise, and trust policy compromise. Each scenario demands different detection and remediation controls.
 
-## 5. Inventory signing key và đối tượng được ký
+## 5. Inventorying signing keys and signed objects
 
-Không thể bảo vệ key nếu không biết key nào đang tồn tại, được dùng ở đâu và ai sở hữu.
+You cannot protect keys without knowing which keys exist, where they are used, and who owns them.
 
-Inventory nên gồm:
+Inventories should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Key ID | Định danh duy nhất, không phải private key |
-| Key purpose | Commit, package, image, release, firmware hoặc attestation |
-| Algorithm | Thuật toán và tham số theo baseline |
-| Key type | HSM, KMS, file-based, token hoặc keyless identity |
-| Public key / certificate | Tham chiếu public material |
-| Signer identity | Principal hoặc workload được phép ký |
-| Key owner | Nhóm kỹ thuật và owner nghiệp vụ |
-| Key custody | KMS, HSM, vault hoặc thiết bị bảo vệ |
-| Scope | Repository, project, registry, environment |
-| Trust policy | Verifier và điều kiện chấp nhận |
-| Created / expiry | Ngày tạo và thời hạn nếu áp dụng |
-| Rotation / revocation | Kế hoạch và trạng thái |
-| Audit source | Log của KMS, signer và pipeline |
-| Dependencies | Build workflow, registry và deployment gate |
+| Key ID | Unique identifier, never the private key |
+| Key purpose | Commit, package, image, release, firmware, or attestation |
+| Algorithm | Algorithm and parameters per baseline |
+| Key type | HSM, KMS, file-based, token, or keyless identity |
+| Public key / certificate | Reference to public material |
+| Signer identity | Principals or workloads permitted to sign |
+| Key owner | Engineering team and business owner |
+| Key custody | KMS, HSM, vault, or protective device |
+| Scope | Repositories, projects, registries, environments |
+| Trust policy | Verifiers and acceptance conditions |
+| Created / expiry | Creation date and expiration if applicable |
+| Rotation / revocation | Plan and current status |
+| Audit source | KMS, signer, and pipeline logs |
+| Dependencies | Build workflows, registries, and deployment gates |
 
-Inventory không lưu private key, passphrase, recovery code hoặc token. Dùng key ID, certificate fingerprint và secret reference. Bao gồm cả key cũ vẫn cần để xác minh artifact lịch sử.
+Inventories never store private keys, passphrases, recovery codes, or tokens. Use key IDs, certificate fingerprints, and secret references. Include legacy keys still needed to verify historical artifacts.
 
-## 6. Phân loại signing key theo phạm vi
+## 6. Classifying signing keys by scope
 
-Không phải signing key nào cũng cần cùng mức bảo vệ. Mức kiểm soát nên dựa trên tác động nếu key bị lạm dụng.
+Not every signing key requires identical protection. Control strength should reflect the impact of key abuse.
 
-| Nhóm | Ví dụ | Mức tác động |
+| Category | Examples | Impact level |
 |---|---|---|
-| Developer commit key | Ký commit hoặc tag cá nhân | Có thể giả mạo thay đổi của một developer |
-| CI build key | Ký artifact từ một pipeline | Có thể phát hành artifact của service |
-| Release key | Ký package hoặc release production | Có thể giả mạo bản phát hành chính thức |
-| Organization root key | Ký hoặc xác nhận trust metadata cấp cao | Có thể ảnh hưởng nhiều dự án |
-| Firmware / update key | Ký firmware hoặc bản cập nhật thiết bị | Có thể ảnh hưởng thiết bị đã triển khai |
-| Attestation key | Ký provenance hoặc security attestation | Có thể giả mạo bằng chứng build |
-| Test key | Ký artifact không production | Chỉ được tin cậy trong test environment |
+| Developer commit key | Signs personal commits or tags | Can forge a single developer's changes |
+| CI build key | Signs artifacts from one pipeline | Can release a service's artifacts |
+| Release key | Signs production packages or releases | Can forge official releases |
+| Organization root key | Signs or endorses top-level trust metadata | Can impact numerous projects |
+| Firmware / update key | Signs firmware or device updates | Can impact deployed devices |
+| Attestation key | Signs provenance or security attestations | Can forge build evidence |
+| Test key | Signs non-production artifacts | Trusted only in test environments |
 
-Tách key theo environment và mức tin cậy. Không dùng test key để ký production. Không dùng một key tổ chức duy nhất cho mọi repository nếu có thể tách signer theo project hoặc release domain.
+Separate keys by environment and trust level. Never use test keys to sign production. Never share a single organization key across every repository if signers can be scoped per project or release domain.
 
-## 7. Chọn mô hình quản lý khóa
+## 7. Selecting a key management model
 
-Có ba mô hình phổ biến:
+Three common models exist:
 
-**File-based key:** private key được lưu trong file được mã hóa hoặc bảo vệ bằng passphrase. Dễ triển khai nhưng key material có thể bị sao chép vào runner hoặc máy người dùng.
+**File-based keys:** private keys are stored in encrypted or passphrase-protected files. Simple to deploy, yet key material can be copied onto runners or user machines.
 
-**KMS/HSM-backed key:** private key được giữ trong dịch vụ quản lý khóa hoặc thiết bị phần cứng; pipeline yêu cầu dịch vụ thực hiện thao tác ký mà không cần xuất private key. Cần cấu hình IAM, key policy và audit.
+**KMS/HSM-backed keys:** private keys stay inside a key management service or hardware device; pipelines request the service to perform signing without exporting raw private keys. Requires configuring IAM, key policies, and audits.
 
-**Keyless signing:** pipeline dùng workload identity ngắn hạn để nhận chứng thư hoặc quyền ký tạm thời; chữ ký được liên kết với identity claims và bằng chứng trong transparency log nếu nền tảng hỗ trợ. Mô hình này giảm nhu cầu phân phối key dài hạn nhưng phụ thuộc identity provider, issuer và trust policy.
+**Keyless signing:** pipelines use short-lived workload identities to obtain ephemeral certificates or signing authority; signatures bind to identity claims and evidence in transparency logs where supported. This reduces distributing long-lived keys, while depending on identity providers, issuers, and trust policies.
 
-Mô hình nào cũng cần bảo vệ signer identity và xác minh nguồn build. Không có mô hình nào tự động an toàn nếu pipeline có thể yêu cầu ký bất kỳ digest nào.
+Every model still requires protecting signer identities and verifying build origins. No model is automatically safe if a pipeline can request signing for arbitrary digests.
 
-## 8. Tạo signing key an toàn
+## 8. Generating signing keys securely
 
-Tạo key cần diễn ra trong môi trường và quy trình được phê duyệt. Không tự tạo khóa production trên runner dùng chung hoặc máy không được quản lý.
+Key generation must occur in approved environments and workflows. Never generate production keys on shared runners or unmanaged machines.
 
-Nguyên tắc:
+Principles:
 
-- Dùng cryptographic random generator được nền tảng hỗ trợ.
-- Chọn thuật toán, key size và curve theo tiêu chuẩn hiện hành của tổ chức và nền tảng.
-- Tránh thuật toán hoặc tham số đã lỗi thời như MD5, SHA-1 cho chữ ký mới.
-- Tạo key trong KMS/HSM khi yêu cầu bảo vệ cao.
-- Đặt key usage và purpose rõ ràng.
-- Đặt owner, key ID, creation date và rotation policy.
-- Tạo public key hoặc certificate chain để phân phối.
-- Ghi nhận fingerprint qua kênh tin cậy.
-- Giới hạn người có thể tạo, disable, rotate hoặc destroy key.
-- Kiểm tra backup/recovery theo policy mà không xuất private key trái phép.
+- Use platform-supported cryptographic random generators.
+- Select algorithms, key sizes, and curves compliant with current organizational and platform standards.
+- Avoid deprecated algorithms or parameters such as MD5 or SHA-1 for new signatures.
+- Generate keys inside KMS/HSM when high protection is required.
+- Set explicit key usage and purpose.
+- Assign owners, key IDs, creation dates, and rotation policies.
+- Export public keys or certificate chains for distribution.
+- Record fingerprints via trusted channels.
+- Restrict who can create, disable, rotate, or destroy keys.
+- Test backups/recovery per policy without unauthorized private key export.
 
-Không tự thiết kế thuật toán ký hoặc format chữ ký. Dùng implementation và thư viện đã được duy trì, được nền tảng hỗ trợ.
+Never invent custom signing algorithms or signature formats. Use maintained, platform-supported implementations and libraries.
 
-## 9. Bảo vệ private key bằng KMS hoặc HSM
+## 9. Protecting private keys with KMS or HSM
 
-KMS/HSM giúp giới hạn việc truy cập trực tiếp key material. Pipeline có thể được cấp quyền gọi thao tác ký trên digest, trong khi private key không rời khỏi vùng bảo vệ.
+KMS/HSMs restrict direct access to key material. Pipelines can be granted permission to invoke sign operations over digests while private keys never leave the protected boundary.
 
-Cần cấu hình:
+Configure:
 
-- Key policy chỉ cho phép principal cụ thể thực hiện sign.
-- Tách quyền sign khỏi quyền administer, disable hoặc delete key.
-- Hạn chế key theo environment, project và release workflow.
-- Không cấp quyền decrypt/export nếu signer không cần.
-- Dùng private endpoint hoặc network restriction nếu hỗ trợ.
-- Bật audit log cho sign, verify, policy change và key lifecycle.
-- Cảnh báo khi principal mới gọi sign hoặc tần suất tăng bất thường.
-- Bảo vệ administrative account và recovery process.
-- Kiểm tra quota, latency và availability của dịch vụ.
-- Có kế hoạch khi KMS/HSM không khả dụng trong release window.
+- Key policies allowing only specific principals to perform signing.
+- Separation of sign permissions from administer, disable, or delete permissions.
+- Key scoping by environment, project, and release workflow.
+- No decrypt/export permissions if the signer does not need them.
+- Private endpoints or network restrictions where supported.
+- Audit logging for sign, verify, policy change, and key lifecycle events.
+- Alerts when new principals invoke sign or request volume spikes unusually.
+- Protection for administrative accounts and recovery processes.
+- Verification of service quotas, latency, and availability.
+- Contingency plans if KMS/HSM is unavailable during release windows.
 
-KMS/HSM không ngăn một pipeline hợp lệ nhưng bị compromise yêu cầu ký artifact độc hại. Cần ràng buộc quyền gọi sign với workflow identity, release context và policy ở signer service.
+KMS/HSMs do not stop a valid yet compromised pipeline from requesting signatures on malicious artifacts. Bind sign permissions to workflow identities, release contexts, and signer service policies.
 
-## 10. Tách quyền ký và quyền quản trị key
+## 10. Separating signing permissions from key administration
 
-Một principal không nên mặc nhiên vừa có thể ký artifact, vừa thay đổi policy, xuất key, xóa key và sửa audit.
+A single principal should not by default sign artifacts, edit policies, export keys, delete keys, and tamper with audits.
 
-Tách các quyền:
+Separate permissions:
 
-- **key:sign:** thực hiện ký trong scope được phép.
-- **key:verify:** xác minh chữ ký nếu cần.
-- **key:read-public:** đọc public key hoặc certificate.
-- **key:rotate:** khởi tạo key mới hoặc chuyển phiên bản.
-- **key:disable:** tạm ngừng key.
-- **key:revoke:** thu hồi theo quy trình.
-- **key:admin:** sửa policy hoặc cấu hình.
-- **key:destroy:** hủy key material khi đủ điều kiện.
+- **key:sign:** execute signing within permitted scope.
+- **key:verify:** verify signatures if needed.
+- **key:read-public:** read public keys or certificates.
+- **key:rotate:** initialize new keys or switch versions.
+- **key:disable:** temporarily suspend keys.
+- **key:revoke:** revoke per procedure.
+- **key:admin:** edit policies or configurations.
+- **key:destroy:** destroy key material when eligible.
 
-Tách owner của key, người phê duyệt thay đổi policy và workload signer. Với key release có tác động lớn, cần dual control cho rotate, revoke hoặc destroy. Không cấp quyền quản trị key cho build runner.
+Separate key owners, policy change approvers, and workload signers. For high-impact release keys, enforce dual control for rotation, revocation, or destruction. Never grant key administration permissions to build runners.
 
-## 11. Workload identity và quyền ký từ CI/CD
+## 11. Workload identities and CI/CD signing permissions
 
-Pipeline cần chứng minh danh tính của workflow trước khi signer cấp quyền. Ưu tiên workload identity hoặc OIDC federation với token ngắn hạn thay vì lưu access key dài hạn.
+Pipelines must prove workflow identity before signers grant access. Prefer workload identities or OIDC federation with short-lived tokens over storing long-lived access keys.
 
-Trust policy nên kiểm tra các claim phù hợp:
+Trust policies should verify appropriate claims:
 
-- Issuer và audience.
-- Repository hoặc project identity.
-- Branch hoặc tag được bảo vệ.
-- Workflow file hoặc workflow identity.
-- Environment được phê duyệt.
-- Event type kích hoạt pipeline.
-- Runner group hoặc execution environment.
-- Release approval và commit reference.
+- Issuer and audience.
+- Repository or project identity.
+- Protected branch or tag.
+- Workflow file or workflow identity.
+- Approved environment.
+- Pipeline trigger event type.
+- Runner group or execution environment.
+- Release approval and commit reference.
 
-Không chỉ kiểm tra repository name. Attacker có thể sửa workflow trong repository hoặc chạy workflow từ fork. Cần ràng buộc signer với workflow đã review, protected ref và environment cụ thể.
+Do not check repository name alone. Attackers can modify workflows inside repositories or run workflows from forks. Bind signers to reviewed workflows, protected refs, and specific environments.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ~~~yaml
 signingPolicy:
@@ -243,165 +243,165 @@ signingPolicy:
   allowedOperation: sign-artifact-digest
 ~~~
 
-Đây là mô hình minh họa, không phải schema của một nhà cung cấp. Triển khai bằng claim và policy thực tế của nền tảng đang dùng.
+This is an illustrative model, not a specific vendor's schema. Implement using actual claims and policies supported by your platform.
 
-## 12. Keyless signing và chứng thư ngắn hạn
+## 12. Keyless signing and short-lived certificates
 
-Keyless signing thường tạo key pair tạm trong workflow, dùng workload identity để nhận certificate ngắn hạn và ký artifact. Private key tạm được giữ trong thời gian cần thiết rồi loại bỏ; chữ ký và certificate có thể được ghi vào transparency log.
+Keyless signing typically generates an ephemeral key pair inside a workflow, uses workload identity to obtain a short-lived certificate, and signs the artifact. The ephemeral private key is held only as long as needed and discarded; signatures and certificates may be recorded in transparency logs.
 
-Kiểm soát cần có:
+Controls required:
 
-- Issuer OIDC được tin cậy và có cấu hình chặt.
-- Audience dành riêng cho signer.
-- Subject claim gắn với repository, workflow và ref.
-- Certificate lifetime ngắn.
-- Transparency log hoặc bằng chứng tương đương.
-- Verifier kiểm tra identity claims, issuer và thời gian.
-- Không chấp nhận mọi certificate từ cùng một issuer.
-- Ràng buộc workflow production với protected branch/tag.
-- Kiểm tra chính sách khi issuer hoặc workflow identity thay đổi.
+- Trusted, tightly configured OIDC issuer.
+- Audience dedicated to the signer.
+- Subject claims bound to repository, workflow, and ref.
+- Short certificate lifetimes.
+- Transparency logs or equivalent evidence.
+- Verifiers checking identity claims, issuers, and timestamps.
+- Rejection of arbitrary certificates from the same issuer.
+- Production workflows bound to protected branches/tags.
+- Policy verification whenever issuers or workflow identities change.
 
-Keyless không có nghĩa là không còn khóa. Nó thay key dài hạn bằng key tạm và trust vào identity issuance. Nếu token OIDC hoặc workflow bị chiếm quyền, attacker vẫn có thể xin certificate và ký.
+Keyless does not mean no keys exist. It replaces long-lived keys with ephemeral keys and relies on identity issuance trust. If OIDC tokens or workflows are hijacked, attackers can still obtain certificates and sign.
 
-## 13. Bảo vệ pipeline có quyền ký
+## 13. Protecting pipelines holding signing permissions
 
-Signing stage là một điểm nhạy cảm trong CI/CD. Nếu pull request không tin cậy có thể truy cập signer, attacker có thể dùng pipeline để ký artifact hoặc digest do họ kiểm soát.
+The signing stage is a sensitive point in CI/CD. If untrusted pull requests can reach the signer, attackers can use the pipeline to sign artifacts or digests they control.
 
-Nguyên tắc:
+Principles:
 
-- Không cấp quyền ký production cho pipeline chạy code từ fork hoặc pull request không tin cậy.
-- Tách build/test stage khỏi release/sign stage.
-- Chỉ ký sau khi review, test và policy gate đạt.
-- Dùng protected branch và protected release tag.
-- Bảo vệ workflow definition như code có đặc quyền.
-- Dùng runner riêng hoặc ephemeral runner cho release.
-- Hạn chế network egress và tool trên signing runner.
-- Không chạy script không tin cậy trong cùng job sau khi credential ký được cấp.
-- Dùng artifact handoff có digest cố định giữa build và sign stage.
-- Không cho pipeline tùy ý truyền digest không liên quan tới build run.
-- Giới hạn thời gian và số lần gọi signer.
-- Ghi log workflow run, commit, builder identity và artifact digest.
+- Never grant production signing permissions to pipelines executing code from forks or untrusted pull requests.
+- Separate build/test stages from release/sign stages.
+- Sign only after reviews, tests, and policy gates pass.
+- Use protected branches and protected release tags.
+- Protect workflow definitions as privileged code.
+- Use dedicated or ephemeral runners for releases.
+- Restrict network egress and tools on signing runners.
+- Do not run untrusted scripts inside the same job after signing credentials are issued.
+- Use digest-pinned artifact handoffs between build and sign stages.
+- Prevent pipelines from passing arbitrary digests unrelated to the build run.
+- Restrict durations and signer invocation counts.
+- Log workflow run, commit, builder identity, and artifact digest.
 
-Một quy trình an toàn thường tạo artifact trong build job, lưu artifact bất biến theo digest, rồi release signer xác minh provenance và ký digest đó. Signer không cần thực thi source code của ứng dụng.
+A secure workflow typically creates the artifact in a build job, stores it immutably by digest, and has a release signer verify provenance before signing that digest. The signer does not need to execute application source code.
 
-## 14. Ký commit và release tag
+## 14. Signing commits and release tags
 
-Commit signing giúp xác minh commit được ký bằng một key hoặc identity được tin cậy. Tag signing có thể xác thực mốc phát hành được tạo bởi người hoặc quy trình có thẩm quyền.
+Commit signing verifies commits were signed by trusted keys or identities. Tag signing authenticates release milestones created by authorized personnel or workflows.
 
-Cần kiểm soát:
+Controls needed:
 
-- Developer key được gắn với identity đã xác minh.
-- Public key fingerprint được đăng ký qua kênh tin cậy.
-- Private developer key được bảo vệ trên thiết bị quản lý.
-- Commit signature verification được bật trong repository policy khi phù hợp.
-- Protected branch yêu cầu review độc lập.
-- Release tag không thể bị sửa hoặc force-update tùy tiện.
-- Tag signer có quyền phát hành phù hợp.
-- Bot identity không dùng chung key giữa dự án.
-- Key bị mất hoặc compromise có quy trình revoke và thay thế.
+- Developer keys bound to verified identities.
+- Public key fingerprints registered via trusted channels.
+- Private developer keys protected on managed devices.
+- Commit signature verification enabled in repository policies where appropriate.
+- Protected branches requiring independent reviews.
+- Release tags protected against arbitrary edits or force-updates.
+- Tag signers possessing appropriate release authority.
+- Bot identities not sharing keys across projects.
+- Revocation and replacement workflows for lost or compromised keys.
 
-Chữ ký commit không thay thế code review, branch protection, test hoặc kiểm tra dependency. Một developer có key hợp lệ vẫn có thể ký code độc hại nếu tài khoản hoặc máy phát triển bị compromise.
+Commit signatures do not replace code review, branch protection, testing, or dependency checks. A developer with a valid key can still sign malicious code if their account or workstation is compromised.
 
-## 15. Ký binary, package và container image
+## 15. Signing binaries, packages, and container images
 
-Artifact nên được ký sau khi đã hoàn tất build và đóng gói. Chữ ký cần gắn với digest của đúng bytes được phân phối.
+Artifacts should be signed after building and packaging complete. Signatures must bind to the digest of the exact distributed bytes.
 
-Các lưu ý:
+Considerations:
 
-- Ký final artifact, không ký một file trung gian rồi thay đổi nội dung sau đó.
-- Dùng digest mạnh và định danh artifact bất biến.
-- Với container image, xác minh theo digest thay vì chỉ theo mutable tag.
-- Ký package metadata hoặc manifest theo format của ecosystem.
-- Giữ signature và artifact trong registry hoặc hệ thống lưu trữ có integrity.
-- Kiểm tra chữ ký sau khi tải artifact.
-- Không cho registry rewrite artifact mà không cập nhật chữ ký.
-- Gắn signature với repository, version và release channel.
-- Có quy trình xử lý package đã ký nhưng bị thu hồi.
-- Kiểm tra các platform/architecture variant đều được ký.
+- Sign the final artifact, never an intermediate file subsequently modified.
+- Use strong digests and immutable artifact identifiers.
+- For container images, verify by digest rather than solely by mutable tags.
+- Sign package metadata or manifests per ecosystem format.
+- Store signatures and artifacts in integrity-protected registries or storage.
+- Verify signatures after downloading artifacts.
+- Prevent registries from rewriting artifacts without updating signatures.
+- Bind signatures to repository, version, and release channel.
+- Maintain procedures for signed yet revoked packages.
+- Verify all platform/architecture variants are signed.
 
-Tag như latest hoặc stable có thể thay đổi. Deployment nên pin digest và xác minh đúng digest trước khi chạy.
+Tags like `latest` or `stable` can change. Deployments should pin digests and verify the exact digest before execution.
 
-## 16. Ký provenance và build attestation
+## 16. Signing provenance and build attestations
 
-Artifact signature cho biết một key hoặc identity đã ký artifact. Provenance attestation mô tả artifact được tạo như thế nào: source, builder, workflow, dependency, tham số và thời điểm.
+An artifact signature shows a key or identity signed the artifact. Provenance attestations describe how the artifact was produced: source, builder, workflow, dependencies, parameters, and timestamps.
 
-Provenance nên nêu:
+Provenance should state:
 
-- Subject artifact và digest.
-- Source repository và commit.
-- Build workflow và builder identity.
-- Build parameters và dependency references.
-- Build start/end time.
-- Environment hoặc runner class.
-- Kết quả kiểm tra policy cần thiết.
-- Tham chiếu SBOM và các attestation khác.
+- Subject artifact and digest.
+- Source repository and commit.
+- Build workflow and builder identity.
+- Build parameters and dependency references.
+- Build start/end timestamps.
+- Environment or runner class.
+- Required policy check results.
+- SBOM and other attestation references.
 
-Provenance cần được ký hoặc bảo vệ bằng cơ chế integrity phù hợp. Verifier cần kiểm tra cả chữ ký và nội dung provenance theo policy. Một provenance được ký bởi builder không đáng tin không tạo ra bảo đảm về nguồn build.
+Provenance must be signed or protected with appropriate integrity mechanisms. Verifiers must check both signatures and provenance contents per policy. Provenance signed by an untrusted builder offers no assurance of build origin.
 
-Không nhầm provenance với chữ ký artifact. Hai loại bằng chứng bổ sung cho nhau: chữ ký ràng buộc digest với signer; provenance mô tả quy trình tạo ra digest đó.
+Do not confuse provenance with artifact signatures. The two pieces of evidence complement one another: signatures bind digests to signers; provenance describes the process producing those digests.
 
-## 17. SBOM và các attestation liên quan
+## 17. SBOMs and related attestations
 
-SBOM mô tả thành phần phần mềm trong artifact. Có thể ký SBOM hoặc phát hành attestation liên kết SBOM với digest của artifact.
+SBOMs describe software components inside an artifact. SBOMs can be signed or have attestations issued linking the SBOM to the artifact's digest.
 
-Cần:
+Requirements:
 
-- Tạo SBOM từ artifact thực tế hoặc build evidence đáng tin.
-- Liên kết SBOM với đúng artifact digest.
-- Ký hoặc attest SBOM bằng signer được kiểm soát.
-- Ghi công cụ và phiên bản tạo SBOM.
-- Xác minh chữ ký và subject digest.
-- Theo dõi version, dependency và license.
-- Cập nhật SBOM khi artifact được rebuild.
-- Không dùng SBOM cũ cho artifact mới chỉ vì version hiển thị giống nhau.
+- Generate SBOMs from actual artifacts or trusted build evidence.
+- Link SBOMs to exact artifact digests.
+- Sign or attest SBOMs using controlled signers.
+- Record generating tools and versions.
+- Verify signatures and subject digests.
+- Track versions, dependencies, and licenses.
+- Update SBOMs when artifacts are rebuilt.
+- Do not reuse old SBOMs for new artifacts merely because displayed versions match.
 
-Chữ ký hợp lệ không chứng minh SBOM đầy đủ hoặc chính xác. Cần kiểm tra công cụ, nguồn dữ liệu và quy trình tạo SBOM.
+A valid signature does not prove an SBOM is complete or accurate. Inspect tools, data sources, and SBOM generation workflows.
 
-## 18. Trust root, public key distribution và verifier policy
+## 18. Trust roots, public key distribution, and verifier policies
 
-Chữ ký chỉ có ý nghĩa khi verifier biết public key nào được tin cậy và trong phạm vi nào.
+Signatures are meaningful only when verifiers know which public keys are trusted and within what scope.
 
-Các cách phân phối public material:
+Ways to distribute public material:
 
-- Certificate chain từ CA được tổ chức tin cậy.
-- Public key fingerprint qua kênh quản trị độc lập.
-- Trust bundle được quản lý bằng configuration-as-code.
-- Metadata repository có chữ ký của root key.
-- Transparency log và identity claim theo mô hình keyless.
+- Certificate chains from organization-trusted CAs.
+- Public key fingerprints via independent administrative channels.
+- Trust bundles managed via configuration-as-code.
+- Repository metadata signed by root keys.
+- Transparency logs and identity claims under keyless models.
 
-Trust policy cần quy định:
+Trust policies must specify:
 
-- Trusted issuer hoặc root certificate.
-- Allowed signer identity và subject.
-- Repository, workflow, branch/tag và environment.
-- Artifact type và destination.
-- Algorithm và key usage.
-- Thời gian hiệu lực và timestamp requirements.
+- Trusted issuers or root certificates.
+- Allowed signer identities and subjects.
+- Repositories, workflows, branches/tags, and environments.
+- Artifact types and destinations.
+- Algorithms and key usages.
+- Validity periods and timestamp requirements.
 - Revocation behavior.
 - Transparency log requirements.
-- Provenance predicate và builder identity.
-- Exception và owner.
+- Provenance predicates and builder identities.
+- Exceptions and owners.
 
-Không tải public key từ cùng nơi không đáng tin với artifact rồi tin ngay key đó. Attacker có thể thay cả artifact lẫn public key để tạo một cặp giả mạo nhất quán.
+Never download a public key from the same untrusted location as the artifact and immediately trust that key. Attackers can swap both the artifact and public key to forge a consistent pair.
 
-## 19. Xác minh chữ ký trước khi triển khai
+## 19. Verifying signatures prior to deployment
 
-Verification phải diễn ra ở ranh giới nơi artifact được chấp nhận hoặc triển khai, không chỉ ở máy developer.
+Verification must occur at the boundary where artifacts are accepted or deployed, not solely on developer machines.
 
-Một deployment gate nên kiểm tra:
+A deployment gate should check:
 
-1. Artifact digest đúng với đối tượng sẽ triển khai.
-2. Signature xác minh được bằng trust root đã pin.
-3. Signer identity đúng repository, workflow và release environment.
-4. Certificate còn hợp lệ tại thời điểm ký hoặc có trusted timestamp phù hợp.
-5. Signature không bị revoke theo policy.
-6. Transparency proof hợp lệ nếu yêu cầu.
-7. Provenance trỏ tới source commit và builder được phép.
-8. Artifact nằm trong release channel được chấp nhận.
-9. SBOM hoặc security attestation đạt policy nếu bắt buộc.
-10. Digest được pin xuyên suốt tới deployment.
+1. Artifact digest matches the object being deployed.
+2. Signature verifies against pinned trust roots.
+3. Signer identity matches the repository, workflow, and release environment.
+4. Certificates were valid at signing time or carry valid trusted timestamps.
+5. Signature is not revoked per policy.
+6. Transparency proofs are valid where required.
+7. Provenance points to permitted source commits and builders.
+8. Artifact resides in an accepted release channel.
+9. SBOMs or security attestations satisfy policy where mandatory.
+10. Digests remain pinned through deployment.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ~~~yaml
 verificationPolicy:
@@ -415,287 +415,286 @@ verificationPolicy:
   onFailure: reject
 ~~~
 
-Đây là ví dụ khái niệm. Verifier phải thực thi policy ở server-side hoặc admission/deployment gate; không dựa vào checkbox hoặc thông tin do pipeline caller tự khai báo.
+This is a conceptual example. Verifiers must enforce policies server-side or at admission/deployment gates; never rely on checkboxes or self-declared information from pipeline callers.
 
-## 20. Ngăn thay thế artifact sau khi ký
+## 20. Preventing artifact substitution after signing
 
-Một lỗi thường gặp là xác minh một artifact rồi triển khai một artifact khác do dùng mutable tag hoặc tải lại từ registry.
+A common failure is verifying one artifact and deploying another due to mutable tags or re-fetching from registries.
 
-Biện pháp:
+Controls:
 
-- Tính digest ngay sau khi build.
-- Ký chính digest đó.
-- Lưu digest trong release manifest.
-- Verifier xác minh signature và subject digest.
-- Deployment lấy artifact bằng digest bất biến.
-- Không resolve lại tag sau khi verification.
-- Ghi digest thực tế vào deployment record.
-- Kiểm tra registry mirror hoặc proxy không thay nội dung.
-- Nếu artifact được repackage, phải tạo digest mới và ký lại.
-- Theo dõi tag mutation và registry overwrite.
+- Compute digests immediately after building.
+- Sign that exact digest.
+- Store digests in release manifests.
+- Verifiers validate signatures and subject digests.
+- Deployments fetch artifacts using immutable digests.
+- Do not re-resolve tags post-verification.
+- Record actual digests in deployment records.
+- Verify registry mirrors or proxies do not alter contents.
+- If artifacts are repackaged, compute new digests and re-sign.
+- Monitor tag mutations and registry overwrites.
 
-Chữ ký chỉ bảo vệ bytes được ký. Bất kỳ bước chuyển đổi nào sau ký đều cần một quy trình ký mới hoặc một bằng chứng ràng buộc chính xác nội dung cuối cùng.
+Signatures protect only the signed bytes. Any post-signing transformation requires a new signing workflow or evidence binding the exact final contents.
 
-## 21. Rotation, versioning và phân phối key mới
+## 21. Rotation, versioning, and distributing new keys
 
-Signing key cần được xoay vòng theo chu kỳ, khi thay đổi nhân sự/hệ thống hoặc khi có nghi ngờ compromise.
+Signing keys must be rotated periodically, upon personnel/system changes, or when compromise is suspected.
 
-Quy trình rotation:
+Rotation workflow:
 
-1. Tạo key mới trong KMS/HSM hoặc mô hình keyless phù hợp.
-2. Gán key ID, owner, purpose và policy.
-3. Phân phối public key/certificate tới verifier qua kênh tin cậy.
-4. Kiểm tra verifier chấp nhận key mới.
-5. Cập nhật signer và pipeline theo đợt.
-6. Ký artifact thử và xác minh end-to-end.
-7. Chuyển release mới sang key mới.
-8. Theo dõi sign operation và verification failure.
-9. Disable key cũ sau khi hoàn tất chuyển đổi.
-10. Giữ public key và metadata lịch sử để xác minh artifact cũ theo policy.
+1. Generate new key in KMS/HSM or appropriate keyless model.
+2. Assign key ID, owner, purpose, and policy.
+3. Distribute public key/certificate to verifiers via trusted channels.
+4. Verify verifiers accept the new key.
+5. Update signers and pipelines in waves.
+6. Sign test artifacts and verify end-to-end.
+7. Switch new releases to the new key.
+8. Monitor signing operations and verification failures.
+9. Disable the old key once cutover completes.
+10. Retain old public keys and metadata to verify historical artifacts per policy.
 
-Rotation cần có thời gian overlap nếu verifier và pipeline không thể chuyển đồng thời. Không xóa public key cũ chỉ vì private key đã bị disable; artifact lịch sử có thể vẫn cần xác minh.
+Rotation requires an overlap period if verifiers and pipelines cannot switch simultaneously. Never delete old public keys merely because private keys are disabled; historical artifacts may still need verification.
 
-## 22. Revocation và xử lý key hết hạn
+## 22. Revocation and handling expired keys
 
-Cần phân biệt retirement bình thường với revocation do compromise.
+Distinguish normal retirement from revocation due to compromise.
 
-- **Retirement:** key được thay thế theo kế hoạch; chữ ký lịch sử có thể tiếp tục được tin cậy theo policy và timestamp.
-- **Revocation:** key hoặc certificate không còn được tin cậy do compromise, lỗi cấp phát hoặc quyết định bảo mật.
-- **Expiry:** certificate hoặc credential hết thời hạn; verifier cần đánh giá timestamp và policy.
-- **Disable:** ngăn thao tác ký mới nhưng không nhất thiết làm chữ ký cũ mất hiệu lực.
+- **Retirement:** key replaced per schedule; historical signatures may continue to be trusted per policy and timestamps.
+- **Revocation:** key or certificate is no longer trusted due to compromise, mis-issuance, or security decisions.
+- **Expiry:** certificate or credential reaches end of validity; verifiers must evaluate timestamps and policies.
+- **Disable:** prevents new signing operations without necessarily invalidating prior signatures.
 
-Trust policy cần định nghĩa verifier xử lý chữ ký tạo trước và sau thời điểm revocation ra sao. Với key compromise, không nên mặc định mọi chữ ký lịch sử đều an toàn; phải xác định thời điểm bắt đầu compromise và độ tin cậy của timestamp/audit.
+Trust policies must define how verifiers treat signatures created before and after revocation times. Upon key compromise, do not assume all historical signatures are safe; establish when compromise began and assess timestamp/audit reliability.
 
-Cần đồng bộ danh sách revoke, certificate status và trust bundle tới mọi verifier. Nếu verifier offline hoặc cache policy, phải xác định thời gian tối đa trước khi policy mới có hiệu lực.
+Synchronize revocation lists, certificate statuses, and trust bundles across all verifiers. If verifiers are offline or cache policies, define maximum propagation windows before new policies take effect.
 
-## 23. Trusted timestamp và transparency log
+## 23. Trusted timestamps and transparency logs
 
-Trusted timestamp có thể chứng minh chữ ký đã tồn tại tại một thời điểm nhất định. Transparency log cung cấp bản ghi có thể kiểm tra về certificate hoặc signing event, giúp phát hiện việc cấp phát hoặc ký bất thường.
+Trusted timestamps prove a signature existed at a specific point in time. Transparency logs provide auditable records of certificates or signing events, helping detect anomalous issuance or signing.
 
-Sử dụng cần lưu ý:
+Usage considerations:
 
-- Timestamp authority hoặc log phải được tin cậy độc lập.
-- Verifier kiểm tra proof và certificate chain.
-- Ghi timestamp theo chuẩn được hỗ trợ.
-- Xác định clock source và clock skew.
-- Không coi timestamp là bằng chứng artifact an toàn.
-- Không coi transparency log thay thế authorization.
-- Kiểm tra inclusion proof và log identity.
-- Theo dõi signer hoặc certificate bất thường trong log.
-- Lưu metadata đủ để xác minh lâu dài.
+- Timestamp authorities or logs must be independently trusted.
+- Verifiers validate proofs and certificate chains.
+- Record timestamps per supported standards.
+- Define clock sources and clock skew tolerances.
+- Do not treat timestamps as proof artifacts are safe.
+- Do not treat transparency logs as substitutes for authorization.
+- Check inclusion proofs and log identities.
+- Monitor logs for unexpected signers or certificates.
+- Retain sufficient metadata for long-term verification.
 
-Trong mô hình keyless, transparency log có thể là một phần quan trọng của bằng chứng signer identity và certificate issuance. Verifier cần kiểm tra cả identity claim lẫn log proof.
+In keyless models, transparency logs can be vital evidence of signer identities and certificate issuance. Verifiers must validate both identity claims and log proofs.
 
-## 24. Release approval và threshold signing
+## 24. Release approvals and threshold signing
 
-Với artifact có tác động cao, có thể yêu cầu nhiều điều kiện độc lập trước khi ký hoặc phát hành.
+For high-impact artifacts, multiple independent conditions may be required before signing or releasing.
 
-Ví dụ:
+Example:
 
-- Một reviewer phê duyệt source change.
-- Một release manager phê duyệt tag hoặc release.
-- Build service tạo provenance.
-- Security policy gate kiểm tra dependency và test.
-- Signing service chỉ ký khi tất cả điều kiện đạt.
-- Deployment policy xác minh chữ ký và provenance.
+- A reviewer approves source changes.
+- A release manager approves tags or releases.
+- A build service generates provenance.
+- A security policy gate inspects dependencies and tests.
+- The signing service signs only when all conditions pass.
+- Deployment policies verify signatures and provenance.
 
-Threshold hoặc multi-party signing có thể yêu cầu nhiều key hoặc nhiều người cùng tham gia. Cần thiết kế để một cá nhân hoặc một pipeline bị compromise không thể tự hoàn tất toàn bộ chuỗi.
+Threshold or multi-party signing may require multiple keys or participants. Design so no single compromised individual or pipeline can complete the entire chain alone.
 
-Không nên dùng nhiều approval chỉ để tạo hình thức. Mỗi approval phải gắn với một bằng chứng hoặc trách nhiệm độc lập và có audit.
+Do not add multiple approvals purely as ceremony. Every approval must bind to independent evidence or accountability and carry an audit trail.
 
-## 25. Quản lý signing key cho developer workstation
+## 25. Managing signing keys on developer workstations
 
-Developer có thể ký commit hoặc tag bằng key cá nhân. Workstation là một điểm có nguy cơ bị malware, credential theft hoặc backup không an toàn.
+Developers may sign commits or tags with personal keys. Workstations face risks from malware, credential theft, or insecure backups.
 
-Kiểm soát:
+Controls:
 
-- Dùng thiết bị được quản lý và cập nhật.
-- Bảo vệ private key bằng hardware-backed storage hoặc passphrase phù hợp.
-- Không chia sẻ private key giữa các developer.
-- Không đồng bộ key qua dịch vụ cá nhân không được phê duyệt.
-- Dùng key riêng cho từng identity hoặc purpose.
-- Đăng ký public key fingerprint qua kênh tin cậy.
-- Thu hồi key khi thiết bị mất hoặc người dùng rời tổ chức.
-- Hạn chế signing key có quyền phát hành production.
-- Tách developer commit signing khỏi release signing.
-- Kiểm tra trạng thái chữ ký và key rotation trong repository policy.
+- Use managed, up-to-date devices.
+- Protect private keys using hardware-backed storage or appropriate passphrases.
+- Never share private keys among developers.
+- Never sync keys across unapproved personal services.
+- Use separate keys per identity or purpose.
+- Register public key fingerprints via trusted channels.
+- Revoke keys when devices are lost or users leave the organization.
+- Restrict signing keys authorized for production releases.
+- Separate developer commit signing from release signing.
+- Verify signature status and key rotation in repository policies.
 
-Developer key không nên được dùng làm key gốc của tổ chức. Release signing nên thuộc pipeline hoặc release service có kiểm soát và audit độc lập.
+Developer keys should not serve as organizational root keys. Release signing should belong to controlled, independently audited pipelines or release services.
 
-## 26. Audit, monitoring và phát hiện lạm dụng
+## 26. Auditing, monitoring, and abuse detection
 
-Signing service cần tạo bằng chứng cho mỗi thao tác ký và thay đổi trust policy.
+Signing services must generate evidence for every signing operation and trust policy change.
 
-Trường audit hữu ích:
+Useful audit fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Timestamp | Thời điểm |
-| Key ID / certificate fingerprint | Khóa được sử dụng |
-| Signer principal | Identity yêu cầu ký |
-| Workflow run ID | Pipeline thực hiện |
+| Timestamp | Point in time |
+| Key ID / certificate fingerprint | Key used |
+| Signer principal | Identity requesting signature |
+| Workflow run ID | Executing pipeline |
 | Repository / ref | Source context |
-| Artifact digest | Nội dung được ký |
-| Artifact type | Package, image, binary hoặc attestation |
-| Approval reference | Bằng chứng release approval |
+| Artifact digest | Signed content |
+| Artifact type | Package, image, binary, or attestation |
+| Approval reference | Release approval evidence |
 | Provenance reference | Build evidence |
-| KMS/HSM operation ID | Đối soát thao tác |
-| Result | Success, denied hoặc failed |
-| Policy version | Quy tắc áp dụng |
-| Client / runner identity | Môi trường gọi signer |
+| KMS/HSM operation ID | Operation reconciliation |
+| Result | Success, denied, or failed |
+| Policy version | Applied rules |
+| Client / runner identity | Environment invoking signer |
 
-Không ghi private key, passphrase hoặc token vào audit. Payload lớn có thể được lưu riêng; audit giữ digest và reference.
+Never log private keys, passphrases, or tokens in audits. Large payloads can be stored separately; audits retain digests and references.
 
-Cảnh báo cần phát hiện:
+Alerts to detect:
 
-- Signer principal mới hoặc workflow lạ.
-- Sign request từ branch/tag không được bảo vệ.
-- Một key ký artifact ngoài repository scope.
-- Tăng đột biến số lần ký.
-- Ký artifact không có provenance hoặc approval.
-- Thay đổi key policy, trust root hoặc verifier config.
-- Public key fingerprint thay đổi ngoài lịch rotation.
-- Key bị disable, revoke hoặc export bất thường.
-- Pipeline cố gọi signer từ pull request không tin cậy.
-- Verification failure hoặc transparency log anomaly.
-- Release artifact được triển khai mà không có verification evidence.
+- New signer principals or unfamiliar workflows.
+- Sign requests from unprotected branches/tags.
+- A key signing artifacts outside repository scope.
+- Sudden spikes in signing volume.
+- Signing artifacts without provenance or approvals.
+- Changes to key policies, trust roots, or verifier configs.
+- Public key fingerprint changes outside rotation schedules.
+- Keys disabled, revoked, or exported anomalously.
+- Pipelines attempting to call signers from untrusted pull requests.
+- Verification failures or transparency log anomalies.
+- Release artifacts deployed without verification evidence.
 
-Audit log nên được gửi tới hệ thống độc lập và bảo vệ khỏi sửa/xóa bởi signer operator.
+Audit logs should ship to an independent system protected against tampering/deletion by signer operators.
 
-## 27. Ứng phó khi signing key bị lộ hoặc signer bị compromise
+## 27. Responding to leaked signing keys or signer compromise
 
-Khi nghi ngờ private key bị lộ, pipeline bị chiếm quyền hoặc chữ ký giả xuất hiện:
+When private key exposure, pipeline takeover, or forged signatures are suspected:
 
-1. Xác định key ID, certificate, signer identity và khoảng thời gian có thể bị ảnh hưởng.
-2. Tạm dừng pipeline hoặc signer principal liên quan.
-3. Disable hoặc revoke key/certificate theo quy trình.
-4. Thu hồi OIDC trust, token, runner credential và session bị ảnh hưởng.
-5. Giữ audit log, transparency proof, workflow run và registry metadata.
-6. Lập danh sách artifact đã được ký trong khoảng thời gian nghi ngờ.
-7. Xác định artifact nào đã được tải xuống hoặc triển khai.
-8. Chặn digest đáng ngờ tại registry, admission gate và deployment system.
-9. Rebuild artifact từ source và builder đã xác minh.
-10. Tạo key mới và cập nhật trust policy qua kênh độc lập.
-11. Ký lại artifact hợp lệ và phát hành thông báo cần thiết.
-12. Kiểm tra persistence trong workflow, runner, repository và identity provider.
-13. Hậu kiểm và bổ sung test để ngăn tái diễn.
+1. Identify key ID, certificates, signer identities, and potential impact window.
+2. Pause affected pipelines or signer principals.
+3. Disable or revoke keys/certificates per procedure.
+4. Revoke affected OIDC trusts, tokens, runner credentials, and sessions.
+5. Preserve audit logs, transparency proofs, workflow runs, and registry metadata.
+6. List artifacts signed during the suspected window.
+7. Determine which artifacts were downloaded or deployed.
+8. Block suspicious digests at registries, admission gates, and deployment systems.
+9. Rebuild artifacts from verified sources and builders.
+10. Generate new keys and update trust policies via independent channels.
+11. Re-sign valid artifacts and issue necessary notifications.
+12. Check for persistence in workflows, runners, repositories, and identity providers.
+13. Conduct post-incident reviews and add tests to prevent recurrence.
 
-Nếu build environment bị compromise nhưng key material vẫn an toàn, chữ ký vẫn có thể hợp lệ về mật mã trong khi artifact độc hại. Cần điều tra cả source, workflow, builder và dependency, không chỉ rotate key.
+If the build environment was compromised while key material stayed safe, signatures can still be cryptographically valid on malicious artifacts. Investigate source, workflows, builders, and dependencies rather than merely rotating keys.
 
-## 28. Kiểm thử signing và verification có phạm vi
+## 28. Scoped signing and verification testing
 
-Kiểm thử nên dùng key test, registry test và artifact không nhạy cảm. Không thử phát hành artifact giả lên production hoặc làm thay đổi trust root production để chứng minh kiểm soát.
+Testing should use test keys, test registries, and non-sensitive artifacts. Never attempt to publish forged artifacts to production or alter production trust roots to prove controls.
 
-### 28.1. Ma trận kiểm thử
+### 28.1. Test matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Scenario | Test | Expected outcome |
 |---|---|---|
-| Valid signature | Ký artifact test và verify | Được chấp nhận |
-| Modified artifact | Thay đổi bytes sau khi ký | Verification thất bại |
-| Wrong key | Dùng key không nằm trong trust policy | Bị từ chối |
-| Wrong identity | Certificate claim sai repository/workflow | Bị từ chối |
-| Untrusted branch | Pipeline từ ref không bảo vệ gọi signer | Không được cấp quyền ký |
-| Unauthorized principal | Principal ngoài allowlist gọi KMS sign | Bị từ chối |
-| Mutable tag | Tag trỏ sang digest khác sau verify | Deployment vẫn pin digest đã xác minh hoặc bị từ chối |
-| Missing provenance | Artifact thiếu attestation bắt buộc | Policy reject |
-| Invalid timestamp | Timestamp/proof không hợp lệ | Bị từ chối theo policy |
-| Revoked key | Verify artifact theo key đã revoke | Xử lý theo revocation policy |
-| Rotation | Verifier chấp nhận key mới và xử lý key cũ đúng policy | Chuyển đổi có kiểm soát |
-| Audit | Thực hiện sign/deny/rotate | Có log đầy đủ |
-| KMS outage | Sign service không khả dụng | Release fail closed hoặc quy trình dự phòng được phê duyệt |
-| Compromised workflow simulation | Workflow test sửa metadata hoặc artifact | Policy phát hiện và từ chối |
+| Valid signature | Sign test artifact and verify | Accepted |
+| Modified artifact | Alter bytes after signing | Verification fails |
+| Wrong key | Use key outside trust policy | Rejected |
+| Wrong identity | Certificate claims wrong repository/workflow | Rejected |
+| Untrusted branch | Pipeline from unprotected ref calls signer | Signing permission denied |
+| Unauthorized principal | Non-allowlisted principal calls KMS sign | Rejected |
+| Mutable tag | Tag points to different digest post-verify | Deployment still pins verified digest or rejects |
+| Missing provenance | Artifact lacks mandatory attestation | Policy rejects |
+| Invalid timestamp | Invalid timestamp/proof | Rejected per policy |
+| Revoked key | Verify artifact against revoked key | Handled per revocation policy |
+| Rotation | Verifier accepts new key and handles old key per policy | Controlled transition |
+| Auditing | Perform sign/deny/rotate | Fully logged |
+| KMS outage | Sign service unavailable | Release fails closed or uses approved contingency |
+| Compromised workflow simulation | Test workflow alters metadata or artifact | Policy detects and rejects |
 
-### 28.2. Phương pháp
+### 28.2. Methodology
 
-- Dùng artifact fixture và key test.
-- Xác minh digest trước và sau khi ký.
-- Kiểm tra signer identity và trust claims.
-- Dùng policy simulator nếu có.
-- Kiểm tra audit event và transparency proof.
-- Thử rotation trong môi trường staging.
-- Kiểm tra deployment gate với digest cố định.
-- Ghi key ID, artifact digest, workflow run ID và kết quả.
-- Thu hồi và dọn key test sau kiểm thử.
+- Use artifact fixtures and test keys.
+- Verify digests before and after signing.
+- Check signer identities and trust claims.
+- Use policy simulators where available.
+- Inspect audit events and transparency proofs.
+- Test rotations in staging environments.
+- Test deployment gates with fixed digests.
+- Record key IDs, artifact digests, workflow run IDs, and results.
+- Revoke and clean up test keys post-testing.
 
-### 28.3. Giới hạn an toàn
+### 28.3. Safety boundaries
 
-- Không xuất private key production để thử.
-- Không ký artifact độc hại hoặc giả mạo để đưa vào production registry.
-- Không tắt verification gate production.
-- Không thay trust root production trong bài test.
-- Không dùng key thật trong repository hoặc runner test.
-- Dừng khi phát hiện pipeline test có thể gọi signer production ngoài scope.
+- Never export production private keys for testing.
+- Never sign malicious or forged artifacts for introduction into production registries.
+- Never disable production verification gates.
+- Never alter production trust roots during tests.
+- Never place real keys in test repositories or test runners.
+- Halt immediately if a test pipeline can invoke production signers out-of-scope.
 
-## 29. Sai lầm thường gặp
+## 29. Common mistakes
 
-**Coi artifact đã ký là artifact an toàn.** Chữ ký chỉ chứng minh nội dung được ký và signer theo trust policy. Cần kiểm tra provenance, source và build process.
+**Treating signed artifacts as safe artifacts.** Signatures only prove signed bytes and signers per trust policy. Inspect provenance, source, and build processes.
 
-**Lưu private key dưới dạng CI secret dài hạn.** Runner bị compromise có thể lấy key. Ưu tiên KMS/HSM hoặc workload identity ngắn hạn.
+**Storing private keys as long-lived CI secrets.** Compromised runners can steal keys. Prefer KMS/HSM or short-lived workload identities.
 
-**Cho mọi pipeline dùng chung signing key.** Một project bị xâm nhập có thể ký artifact của project khác. Tách key và policy theo scope.
+**Sharing signing keys across all pipelines.** One breached project can sign artifacts for others. Separate keys and policies by scope.
 
-**Cho pull request không tin cậy gọi signer production.** Attacker có thể ký nội dung do họ kiểm soát. Chỉ cấp quyền ký ở protected release workflow.
+**Allowing untrusted pull requests to call production signers.** Attackers can sign attacker-controlled content. Grant signing rights only to protected release workflows.
 
-**Chỉ xác minh signature nhưng không kiểm tra identity.** Bất kỳ key nào được chấp nhận có thể ký artifact. Ràng buộc issuer, repository, workflow và ref.
+**Verifying signatures without checking identities.** Any accepted key could sign artifacts. Bind issuer, repository, workflow, and ref.
 
-**Xác minh tag nhưng triển khai bằng mutable tag.** Artifact có thể bị thay sau verification. Pin digest xuyên suốt.
+**Verifying tags yet deploying via mutable tags.** Artifacts can swap after verification. Pin digests end-to-end.
 
-**Xóa key cũ ngay khi rotation.** Có thể mất khả năng xác minh artifact lịch sử. Giữ public material và metadata theo retention policy.
+**Deleting old keys immediately on rotation.** Can break historical artifact verification. Retain public material and metadata per retention policy.
 
-**Không có quy trình revoke.** Key compromise có thể tiếp tục được tin cậy. Đồng bộ revocation và verifier policy.
+**Lacking revocation workflows.** Compromised keys may stay trusted. Synchronize revocations and verifier policies.
 
-**Dùng cùng key cho ký và mã hóa.** Tăng rủi ro và khó quản lý key usage. Tách purpose và key material.
+**Using the same key for signing and encryption.** Increases risk and complicates key usage governance. Separate purposes and key material.
 
-**Tin provenance chỉ vì nó được ký.** Builder không đáng tin vẫn có thể tạo provenance hợp lệ về chữ ký. Xác minh builder identity và workflow.
+**Trusting provenance solely because it is signed.** Untrusted builders can still emit cryptographically valid provenance. Verify builder identities and workflows.
 
-**Ký artifact trước khi đóng gói cuối cùng.** Nội dung có thể thay đổi sau ký. Ký đúng bytes cuối cùng hoặc digest cuối cùng.
+**Signing artifacts before final packaging.** Contents can change post-signing. Sign exact final bytes or final digests.
 
-**Không audit sign operation.** Khó xác định artifact nào được ký trong thời gian compromise. Ghi signer, workflow, key ID và digest.
+**Failing to audit signing operations.** Hard to identify what was signed during compromise windows. Log signers, workflows, key IDs, and digests.
 
-## 30. Checklist rà soát signing key
+## 30. Signing key review checklist
 
-- [ ] Đã kiểm kê signing key, certificate, signer identity và artifact được ký.
-- [ ] Mỗi key có purpose, owner, scope và rotation policy.
-- [ ] Signing key tách khỏi encryption key và TLS key.
-- [ ] Thuật toán và tham số theo baseline mật mã hiện hành.
-- [ ] Private key được bảo vệ trong KMS/HSM hoặc custody được phê duyệt.
-- [ ] Build runner không thể export hoặc đọc private key nếu không cần.
-- [ ] Quyền sign tách khỏi key administration, rotate và destroy.
-- [ ] Workload identity/OIDC được ràng buộc issuer, audience, repo, ref và workflow.
-- [ ] Pull request/fork không tin cậy không có quyền ký production.
-- [ ] Release signer chỉ ký artifact digest từ build run được phê duyệt.
-- [ ] Commit, tag, package, image và release metadata có signing policy phù hợp.
-- [ ] Provenance và SBOM gắn với đúng artifact digest.
-- [ ] Public key/trust root được phân phối qua kênh tin cậy.
-- [ ] Verification kiểm tra signer identity và policy, không chỉ signature math.
-- [ ] Deployment pin digest và xác minh đúng bytes sẽ chạy.
-- [ ] Có rotation, overlap, retirement và revocation procedure.
-- [ ] Có trusted timestamp hoặc transparency evidence khi yêu cầu.
-- [ ] Audit ghi key ID, principal, workflow, digest và policy version.
-- [ ] Có alert cho sign request bất thường và thay đổi trust policy.
-- [ ] Có playbook key compromise và artifact quarantine/rebuild.
-- [ ] Có test valid/invalid signature, identity, provenance, rotation và revoke.
-- [ ] Key test và production key được tách biệt.
+- [ ] Signing keys, certificates, signer identities, and signed objects are inventoried.
+- [ ] Each key has a purpose, owner, scope, and rotation policy.
+- [ ] Signing keys are separated from encryption keys and TLS keys.
+- [ ] Algorithms and parameters conform to current cryptographic baselines.
+- [ ] Private keys are protected in KMS/HSM or approved custody.
+- [ ] Build runners cannot export or read private keys unnecessarily.
+- [ ] Sign permissions are separated from key administration, rotation, and destruction.
+- [ ] Workload identities/OIDC bind issuer, audience, repo, ref, and workflow.
+- [ ] Untrusted pull requests/forks have no production signing rights.
+- [ ] Release signers sign only artifact digests from approved build runs.
+- [ ] Commits, tags, packages, images, and release metadata have suitable signing policies.
+- [ ] Provenance and SBOMs bind to exact artifact digests.
+- [ ] Public keys/trust roots are distributed via trusted channels.
+- [ ] Verification validates signer identities and policies, not just signature math.
+- [ ] Deployments pin digests and verify exact bytes prior to running.
+- [ ] Rotation, overlap, retirement, and revocation procedures exist.
+- [ ] Trusted timestamps or transparency evidence exist where required.
+- [ ] Audits log key IDs, principals, workflows, digests, and policy versions.
+- [ ] Alerts exist for anomalous sign requests and trust policy changes.
+- [ ] Key compromise and artifact quarantine/rebuild playbooks exist.
+- [ ] Tests cover valid/invalid signatures, identities, provenance, rotation, and revocation.
+- [ ] Test keys and production keys are separated.
 
-## 31. Đầu ra cần có
+## 31. Required deliverables
 
-Một hoạt động rà soát signing key trong CI/CD nên tạo ra:
+A CI/CD signing key review should produce:
 
-1. **Signing key inventory:** key ID, purpose, owner, custody, scope và lifecycle.
-2. **Signing architecture:** source, build, artifact, signer, registry, verifier và deployment.
-3. **Signer permission matrix:** principal, workflow, repository, ref, artifact type và sign operation.
-4. **Key custody standard:** KMS/HSM, key generation, backup/recovery và administrative separation.
-5. **OIDC/keyless trust policy:** issuer, audience, subject, workflow, environment và certificate validation.
-6. **Artifact signing standard:** digest, format, signature storage và immutable reference.
-7. **Provenance/SBOM policy:** subject digest, builder identity, source commit và attestation verification.
-8. **Verifier policy:** trust root, signer identity, algorithm, timestamp, revocation và failure behavior.
-9. **Rotation/revocation runbook:** overlap, key retirement, compromise response và historical verification.
-10. **Audit and monitoring plan:** sign events, key lifecycle, trust policy change và anomaly.
-11. **Test evidence:** artifact fixture, key ID, digest, workflow run và verification result.
-12. **Exception register:** legacy unsigned artifact, external signer và remediation deadline.
-13. **Incident playbook:** disable signer, revoke key, identify affected releases, quarantine và rebuild.
+1. **Signing key inventory:** key IDs, purposes, owners, custody, scopes, and lifecycles.
+2. **Signing architecture:** source, builds, artifacts, signers, registries, verifiers, and deployments.
+3. **Signer permission matrix:** principals, workflows, repositories, refs, artifact types, and sign operations.
+4. **Key custody standard:** KMS/HSM, key generation, backup/recovery, and administrative separation.
+5. **OIDC/keyless trust policy:** issuers, audiences, subjects, workflows, environments, and certificate validation.
+6. **Artifact signing standard:** digests, formats, signature storage, and immutable references.
+7. **Provenance/SBOM policy:** subject digests, builder identities, source commits, and attestation verification.
+8. **Verifier policy:** trust roots, signer identities, algorithms, timestamps, revocations, and failure behaviors.
+9. **Rotation/revocation runbook:** overlap, key retirement, compromise response, and historical verification.
+10. **Audit and monitoring plan:** sign events, key lifecycles, trust policy changes, and anomalies.
+11. **Test evidence:** artifact fixtures, key IDs, digests, workflow runs, and verification results.
+12. **Exception register:** legacy unsigned artifacts, external signers, and remediation deadlines.
+13. **Incident playbook:** disable signers, revoke keys, identify affected releases, quarantine, and rebuild.
 
-Các đầu ra phải liên kết key với principal, workflow, source revision, artifact digest, provenance, trust policy và deployment decision. Khi thêm repository hoặc release pipeline mới, nhóm có thể xác định signer nào được dùng, ai có quyền gọi, artifact nào được ký và verifier nào sẽ chấp nhận.
+Deliverables must link keys with principals, workflows, source revisions, artifact digests, provenance, trust policies, and deployment decisions. Whenever new repositories or release pipelines are added, teams can determine which signers apply, who can invoke them, which artifacts get signed, and which verifiers accept them.
 
-Signing key là một điểm kiểm soát quan trọng trong chuỗi cung ứng phần mềm. Khi private key được bảo vệ, quyền ký gắn với workload identity và workflow đã phê duyệt, chữ ký ràng buộc với digest bất biến, provenance được xác minh và verifier thực thi trust policy trước deployment, tổ chức có thể tăng khả năng phát hiện artifact bị thay thế hoặc phát hành từ pipeline không đáng tin cậy.
-
+Signing keys are a crucial control point in the software supply chain. When private keys are protected, signing permissions bind to approved workload identities and workflows, signatures bind to immutable digests, provenance is verified, and verifiers enforce trust policies prior to deployment, organizations improve their ability to detect substituted artifacts or releases from untrusted pipelines.

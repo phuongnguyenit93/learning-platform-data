@@ -1,170 +1,170 @@
-# Khám phá tài sản trong phạm vi cho phép
+# Discovering Assets Within Authorized Scope
 
-> Chương: Thực hành tổng hợp  
-> Đề bài: Khám phá tài sản trong phạm vi cho phép
+> Chapter: Hands-on Practice  
+> Assignment: Discovering Assets Within Authorized Scope
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành, người học có thể:
+After this hands-on practice, learners can:
 
-- Đọc và chuyển một văn bản ủy quyền thành phạm vi khám phá có thể kiểm tra được.
-- Xác định tài sản được phép kiểm tra, tài sản bị loại trừ, giới hạn thời gian và giới hạn kỹ thuật.
-- Thu thập dữ liệu tài sản từ nguồn nội bộ, nguồn công khai và các phép kiểm tra chủ động có kiểm soát.
-- Phát hiện tên miền, địa chỉ IP, dịch vụ, endpoint, tài nguyên cloud, danh tính kỹ thuật và thành phần bên thứ ba có liên quan.
-- Phân biệt tài sản đã xác minh, tài sản suy đoán, tài sản do bên thứ ba quản lý và tài sản ngoài phạm vi.
-- Ghi lại bằng chứng, nguồn dữ liệu, thời điểm, người thực hiện và mức độ tin cậy.
-- Dừng hoạt động khi gặp dấu hiệu vượt phạm vi, ảnh hưởng dịch vụ hoặc thiếu quyền cho phép.
-- Bàn giao danh sách tài sản có thể truy vết cho bước lập attack surface register.
+- Read and translate an authorization document into a testable discovery scope.
+- Identify assets authorized for testing, excluded assets, time windows, and technical limits.
+- Collect asset data from internal sources, public sources, and controlled active checks.
+- Detect relevant domains, IP addresses, services, endpoints, cloud resources, technical identities, and third-party components.
+- Distinguish verified assets, candidate/speculative assets, third-party-managed assets, and out-of-scope assets.
+- Record evidence, data sources, timestamps, operators, and confidence levels.
+- Halt operations upon encountering signs of scope creep, service impact, or lack of authorization.
+- Hand over a traceable asset list for building the attack surface register.
 
-## 1. Bối cảnh và yêu cầu
+## 1. Context and Requirements
 
-Một nhóm bảo mật được giao khám phá tài sản của hệ thống quản lý đơn hàng trước khi đánh giá bề mặt tấn công. Hệ thống có website, API dành cho ứng dụng di động, một số dịch vụ nội bộ, tài nguyên cloud và nhà cung cấp gửi email.
+A security team is tasked with discovering the assets of an order management system prior to an attack surface assessment. The system comprises a website, a mobile application API, several internal services, cloud resources, and an email delivery provider.
 
-Nhóm cần trả lời các câu hỏi:
+The team needs to answer the following questions:
 
-1. Những tài sản nào thuộc hệ thống và ai chịu trách nhiệm?
-2. Những điểm vào nào có thể truy cập từ Internet hoặc từ mạng nội bộ?
-3. Những dịch vụ nào đang hoạt động và chúng phục vụ mục đích gì?
-4. Tài sản nào được quản lý bởi nhà cung cấp hoặc đơn vị khác?
-5. Bằng chứng nào xác nhận một tài sản thực sự tồn tại và thuộc phạm vi?
-6. Có tài sản nào chưa rõ chủ sở hữu hoặc có dấu hiệu bị phơi lộ?
-7. Những giới hạn nào phải tuân thủ trong quá trình khám phá?
+1. Which assets belong to the system and who is responsible for them?
+2. Which entry points are reachable from the Internet or from the internal network?
+3. Which services are running and what purposes do they serve?
+4. Which assets are managed by vendors or other business units?
+5. What evidence confirms that an asset actually exists and is in scope?
+6. Are there any assets with unknown owners or signs of unintended exposure?
+7. What boundaries must be respected during the discovery process?
 
-Mục tiêu của bài thực hành là tạo một bản ghi khám phá có thể kiểm tra lại. Kết quả không phải là một danh sách tên miền hoặc IP rời rạc. Mỗi phát hiện phải gắn với phạm vi được phép, nguồn dữ liệu, bằng chứng và quyết định xử lý.
+The goal of this practice is to produce an auditable discovery record. The output is not a disconnected list of domains or IP addresses. Every finding must be tied to the authorized scope, data source, evidence, and disposition decision.
 
-## 2. Xác định phạm vi trước khi khám phá
+## 2. Defining Scope Before Discovery
 
-Khám phá tài sản có thể tạo lưu lượng mạng, truy vấn DNS, yêu cầu HTTP hoặc thay đổi trạng thái nếu thực hiện sai cách. Vì vậy, người thực hiện phải xác minh quyền và giới hạn trước khi chạy bất kỳ phép kiểm tra chủ động nào.
+Asset discovery can generate network traffic, DNS queries, HTTP requests, or state changes if performed improperly. Therefore, practitioners must verify authorization and limits before running any active checks.
 
-Một yêu cầu ủy quyền tối thiểu cần nêu:
+A minimal authorization request should specify:
 
-| Thành phần | Nội dung cần xác nhận |
+| Component | Details to Confirm |
 |---|---|
-| Chủ thể phê duyệt | Người hoặc đơn vị có thẩm quyền cho phép hoạt động |
-| Đơn vị thực hiện | Nhóm, nhà thầu hoặc cá nhân được giao nhiệm vụ |
-| Mục tiêu | Lý do khám phá và câu hỏi cần trả lời |
-| Tài sản trong phạm vi | Domain, IP, CIDR, tài khoản cloud, ứng dụng, API hoặc môi trường |
-| Tài sản loại trừ | Hệ thống sản xuất nhạy cảm, tenant khách hàng, nhà cung cấp hoặc tài sản không được phép |
-| Phương pháp | Nguồn thụ động, truy vấn DNS, kiểm tra HTTP, quét cổng hoặc API inventory |
-| Thời gian | Ngày bắt đầu, ngày kết thúc và khung giờ cho phép |
-| Giới hạn tải | Tốc độ, số kết nối đồng thời, timeout và retry |
-| Hành động bị cấm | Khai thác lỗ hổng, brute force, thay đổi dữ liệu, từ chối dịch vụ hoặc truy cập dữ liệu người dùng |
-| Liên hệ khẩn cấp | Người có thể yêu cầu dừng hoặc xử lý sự cố |
-| Lưu trữ bằng chứng | Vị trí lưu, thời hạn lưu và nhóm được quyền truy cập |
+| Approving authority | Person or unit authorized to approve the activity |
+| Executing entity | Team, contractor, or individual assigned to the task |
+| Objective | Reason for discovery and questions to answer |
+| In-scope assets | Domains, IPs, CIDRs, cloud accounts, applications, APIs, or environments |
+| Excluded assets | Sensitive production systems, customer tenants, vendors, or unauthorized assets |
+| Methodology | Passive sources, DNS queries, HTTP checks, port scans, or inventory APIs |
+| Timeframe | Start date, end date, and permitted time windows |
+| Load limits | Rate limits, concurrent connections, timeouts, and retries |
+| Prohibited actions | Vulnerability exploitation, brute-forcing, data modification, denial of service, or accessing user data |
+| Emergency contact | Person who can request a halt or handle incidents |
+| Evidence storage | Storage location, retention period, and authorized access groups |
 
-Không coi việc một tài sản có liên kết với công ty là bằng chứng đủ để kiểm tra. Quyền sở hữu, quyền quản trị và quyền kiểm thử là ba khái niệm khác nhau. Một tên miền có thể do công ty sở hữu nhưng đang trỏ đến dịch vụ của bên thứ ba; một địa chỉ IP có thể dùng chung; một tài khoản cloud có thể chứa nhiều môi trường với chủ sở hữu khác nhau.
+Do not treat the fact that an asset is associated with the company as sufficient proof of authorization to test it. Ownership, administrative control, and testing authorization are three distinct concepts. A domain may be owned by the company yet point to a third-party service; an IP address may be shared; a cloud account may contain multiple environments with different owners.
 
-### 2.1. Mẫu phạm vi được phê duyệt
+### 2.1. Sample Approved Scope
 
-Ví dụ giả định dùng trong bài:
+Hypothetical example used in this exercise:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Engagement ID | AS-2026-017 |
-| Hệ thống | OrderHub |
-| Domain được phép | orderhub.example.com |
-| Subdomain được phép | api.orderhub.example.com, admin.orderhub.example.com |
-| Dải IP được phép | 192.0.2.16/28 |
-| Môi trường | Staging |
-| Cloud account | Tài khoản staging có ID được ghi trong hồ sơ nội bộ |
-| Khung giờ | 09:00–17:00 ngày làm việc |
-| Phương pháp chủ động | DNS, HTTP HEAD/GET giới hạn, kiểm tra cổng theo danh sách đã duyệt |
-| Tốc độ tối đa | 2 yêu cầu mỗi giây cho mỗi host |
-| Không được phép | Khai thác, đăng nhập thử bằng mật khẩu đoán, tải dữ liệu khách hàng, kiểm tra tenant khác |
-| Liên hệ dừng | Chủ sở hữu dịch vụ trực ca |
+| System | OrderHub |
+| Authorized domain | orderhub.example.com |
+| Authorized subdomains | api.orderhub.example.com, admin.orderhub.example.com |
+| Authorized IP range | 192.0.2.16/28 |
+| Environment | Staging |
+| Cloud account | Staging account with ID recorded in internal documentation |
+| Time window | 09:00–17:00 business days |
+| Active methods | DNS, rate-limited HTTP HEAD/GET, port checks per approved list |
+| Maximum rate | 2 requests per second per host |
+| Not permitted | Exploitation, password-guessing login attempts, downloading customer data, testing other tenants |
+| Stop contact | On-call service owner |
 
-Các tên miền và địa chỉ trong ví dụ được dùng để minh họa tài liệu. Khi thực hành thật, chỉ thay bằng mục tiêu đã được phê duyệt và kiểm tra lại chính tả, dải mạng, tài khoản, môi trường cùng thời hạn.
+The domains and addresses in the example are used for documentation illustration. In real practice, replace them only with approved targets and double-check spelling, network ranges, accounts, environments, and expiration dates.
 
-### 2.2. Chuyển phạm vi thành allowlist và denylist
+### 2.2. Translating Scope into Allowlists and Denylists
 
-Tạo hai danh sách độc lập:
+Create two independent lists:
 
-- Allowlist: mục tiêu, phương pháp và khoảng thời gian được phê duyệt.
-- Denylist: mục tiêu không được chạm tới, kể cả khi phát hiện trong quá trình khám phá.
+- Allowlist: approved targets, methods, and timeframes.
+- Denylist: targets that must not be touched, even if discovered during the discovery process.
 
-Allowlist nên có định danh cụ thể. Ví dụ, ghi chính xác hostname, CIDR hoặc cloud account thay vì dùng cụm từ chung như “toàn bộ hệ thống công ty”.
+The allowlist should contain specific identifiers. For example, record exact hostnames, CIDRs, or cloud accounts rather than using vague phrases like "all company systems."
 
-Denylist phải được áp dụng xuyên suốt quy trình. Nếu kết quả DNS cho thấy hostname trỏ đến IP thuộc dải của nhà cung cấp hoặc một hệ thống ngoài phạm vi, không tự động mở rộng kiểm tra. Ghi nhận quan hệ và yêu cầu chủ sở hữu xác nhận.
+The denylist must be enforced throughout the workflow. If DNS results show a hostname pointing to an IP in a vendor range or an out-of-scope system, do not automatically expand testing. Record the relationship and request owner confirmation.
 
-### 2.3. Kiểm tra điều kiện dừng
+### 2.3. Checking Stop Conditions
 
-Dừng hoạt động và liên hệ đầu mối khi xảy ra một trong các trường hợp:
+Halt operations and notify the point of contact if any of the following occur:
 
-- Không xác định được tài sản có thuộc phạm vi được duyệt hay không.
-- Phát hiện địa chỉ IP, tenant hoặc hostname thuộc khách hàng hay nhà cung cấp.
-- Dịch vụ phản hồi chậm bất thường, phát sinh lỗi hàng loạt hoặc cảnh báo quá tải.
-- Hệ thống yêu cầu xác thực bằng tài khoản không được cấp.
-- Phép kiểm tra có nguy cơ ghi, xóa hoặc làm thay đổi dữ liệu.
-- Chủ sở hữu, đội vận hành hoặc người phê duyệt yêu cầu dừng.
-- Thời hạn ủy quyền đã hết hoặc môi trường đã thay đổi.
-- Phát hiện dữ liệu nhạy cảm ngoài dự kiến.
+- Unable to determine whether an asset falls within the approved scope.
+- An IP address, tenant, or hostname belonging to a customer or vendor is encountered.
+- A service responds abnormally slowly, generates widespread errors, or triggers overload alerts.
+- A system prompts for authentication using unissued credentials.
+- A check risks writing, deleting, or altering data.
+- The owner, operations team, or approving authority requests a halt.
+- The authorization window has expired or the environment has changed.
+- Unexpected sensitive data is discovered.
 
-Ghi lại thời điểm dừng, mục tiêu, phương pháp đang chạy, dấu hiệu quan sát được và người đã nhận thông báo.
+Record the stop timestamp, target, running method, observed indicators, and who was notified.
 
-## 3. Lập kế hoạch khám phá
+## 3. Planning the Discovery
 
-Chia hoạt động thành các giai đoạn để giảm rủi ro và tăng khả năng truy vết.
+Divide activities into phases to reduce risk and improve traceability.
 
-| Giai đoạn | Hoạt động | Đầu ra |
+| Phase | Activities | Output |
 |---|---|---|
-| 1. Xác minh ủy quyền | Đọc scope, allowlist, denylist, cửa sổ thời gian | Hồ sơ phạm vi |
-| 2. Thu thập nội bộ | CMDB, DNS nội bộ, cloud inventory, CI/CD, API gateway | Danh sách tài sản ban đầu |
-| 3. Khám phá thụ động | Certificate inventory, tài liệu công khai, dữ liệu DNS đã có | Candidate assets |
-| 4. Xác minh nhẹ | DNS lookup, HTTP HEAD/GET giới hạn, metadata read-only | Bằng chứng xác minh |
-| 5. Khám phá chủ động được duyệt | Kiểm tra cổng hoặc endpoint theo giới hạn | Dịch vụ và điểm vào |
-| 6. Đối soát | So sánh nguồn, gộp bản ghi, xác minh owner | Danh sách đã phân loại |
-| 7. Bàn giao | Ghi nguồn, độ tin cậy, trạng thái và câu hỏi mở | Attack surface register |
+| 1. Authorization verification | Review scope, allowlist, denylist, time window | Scope record |
+| 2. Internal collection | CMDB, internal DNS, cloud inventory, CI/CD, API gateway | Initial asset list |
+| 3. Passive discovery | Certificate inventory, public docs, existing DNS data | Candidate assets |
+| 4. Lightweight verification | DNS lookup, limited HTTP HEAD/GET, read-only metadata | Verification evidence |
+| 5. Approved active discovery | Port or endpoint checks within limits | Services and entry points |
+| 6. Reconciliation | Compare sources, deduplicate records, verify owners | Classified list |
+| 7. Handover | Record source, confidence, status, and open questions | Attack surface register |
 
-Không cần chạy mọi phương pháp trên mọi mục tiêu. Chọn phép kiểm tra phù hợp với câu hỏi, phạm vi và rủi ro. Nếu CMDB hoặc cloud inventory đã xác nhận tài sản, không cần tạo thêm lưu lượng chỉ để chứng minh lại một dữ kiện đã có.
+It is unnecessary to run every method against every target. Choose checks appropriate to the questions, scope, and risk. If the CMDB or cloud inventory already confirms an asset, do not generate additional traffic merely to re-prove an established fact.
 
-## 4. Thu thập tài sản từ nguồn nội bộ
+## 4. Collecting Assets from Internal Sources
 
-Nguồn nội bộ thường có ngữ cảnh tốt hơn dữ liệu công khai. Bắt đầu từ các nguồn có owner và lịch sử cập nhật.
+Internal sources typically provide better context than public data. Start with sources that include owners and update histories.
 
-### 4.1. CMDB và inventory hạ tầng
+### 4.1. CMDB and Infrastructure Inventory
 
-Tìm các trường:
+Look for the following fields:
 
-- Tên tài sản và định danh duy nhất.
-- Loại tài sản: ứng dụng, máy chủ, database, load balancer, container cluster, storage hoặc network.
-- Môi trường: development, test, staging, production.
-- Owner kỹ thuật và owner nghiệp vụ.
-- Trạng thái vòng đời: active, planned, retired hoặc unknown.
-- Địa chỉ mạng, hostname, region và cloud account.
-- Quan hệ phụ thuộc và dịch vụ sử dụng tài sản.
-- Ngày cập nhật gần nhất và nguồn dữ liệu.
+- Asset name and unique identifier.
+- Asset type: application, server, database, load balancer, container cluster, storage, or network.
+- Environment: development, test, staging, production.
+- Technical owner and business owner.
+- Lifecycle status: active, planned, retired, or unknown.
+- Network address, hostname, region, and cloud account.
+- Dependencies and services using the asset.
+- Last updated date and data source.
 
-Kiểm tra freshness. Một bản ghi cũ không chứng minh tài sản vẫn tồn tại. Ghi lại ngày đồng bộ và hỏi owner khi dữ liệu không nhất quán.
+Check freshness. A stale record does not prove the asset still exists. Record the sync date and consult the owner when data is inconsistent.
 
-### 4.2. DNS nội bộ và quản lý domain
+### 4.2. Internal DNS and Domain Management
 
-Nguồn có thể gồm:
+Sources may include:
 
-- DNS zone do tổ chức quản lý.
-- Domain registrar và hồ sơ gia hạn.
-- DNS provider và cấu hình record.
-- Reverse proxy, load balancer và ingress controller.
-- Cấu hình CDN, WAF và API gateway.
-- Danh sách certificate được cấp cho hệ thống.
+- Organization-managed DNS zones.
+- Domain registrars and renewal records.
+- DNS providers and record configurations.
+- Reverse proxies, load balancers, and ingress controllers.
+- CDN, WAF, and API gateway configurations.
+- Lists of certificates issued for the system.
 
-Đối chiếu A, AAAA, CNAME, MX, TXT và NS khi phù hợp. Một record CNAME đến nền tảng SaaS có thể chỉ ra phụ thuộc bên thứ ba; record TXT có thể cho biết cơ chế xác minh dịch vụ. Không suy ra quyền kiểm thử từ sự tồn tại của record.
+Cross-check A, AAAA, CNAME, MX, TXT, and NS records where appropriate. A CNAME record pointing to a SaaS platform may indicate a third-party dependency; a TXT record may indicate a service verification mechanism. Do not infer testing authorization solely from the existence of a record.
 
-### 4.3. Cloud inventory
+### 4.3. Cloud Inventory
 
-Dùng API hoặc giao diện quản trị ở chế độ chỉ đọc để thu thập:
+Use read-only APIs or management consoles to collect:
 
-- Account, subscription, project và region.
-- Virtual machine, network interface và public IP.
-- Load balancer, gateway, firewall và security group.
-- Container cluster, ingress và service.
-- Object storage, database và managed service.
-- Serverless function, API management và queue.
-- Identity, service account, role và trust relationship.
-- Snapshot, image và artifact registry.
+- Accounts, subscriptions, projects, and regions.
+- Virtual machines, network interfaces, and public IPs.
+- Load balancers, gateways, firewalls, and security groups.
+- Container clusters, ingresses, and services.
+- Object storage, databases, and managed services.
+- Serverless functions, API management, and queues.
+- Identities, service accounts, roles, and trust relationships.
+- Snapshots, images, and artifact registries.
 
-Mỗi tài nguyên cần có cloud resource ID, account/project, region, tag owner, environment và thời điểm truy vấn. Chú ý tài nguyên ephemeral có thể biến mất nhanh; giữ snapshot inventory có dấu thời gian.
+Every resource should include cloud resource ID, account/project, region, owner tag, environment, and query timestamp. Note that ephemeral resources may disappear quickly; preserve timestamped inventory snapshots.
 
-Ví dụ lệnh liệt kê chỉ đọc trong tài khoản AWS đã được cấp quyền:
+Example read-only listing commands in an authorized AWS account:
 
 ~~~bash
 aws sts get-caller-identity
@@ -173,21 +173,21 @@ aws elbv2 describe-load-balancers --region ap-southeast-1
 aws s3api list-buckets
 ~~~
 
-Chỉ chạy trong account được nêu trong phạm vi. Xác minh identity và account trước khi truy vấn. Lệnh liệt kê không thay thế phê duyệt; quyền IAM đang có cũng không đồng nghĩa người thực hiện được phép đánh giá mọi tài nguyên.
+Run only within the accounts specified in scope. Verify identity and account before querying. Listing commands do not replace formal approval; possessing IAM read permissions does not imply the practitioner is authorized to assess every resource.
 
-### 4.4. Kubernetes và container platform
+### 4.4. Kubernetes and Container Platforms
 
-Thu thập inventory bằng quyền đọc phù hợp:
+Collect inventory using appropriate read-only permissions:
 
-- Cluster, namespace và node.
-- Deployment, StatefulSet, DaemonSet và Job.
-- Service, Ingress, Gateway và NetworkPolicy.
-- Image registry, image digest và owner.
-- Service account và quyền RBAC.
-- Secret reference và ConfigMap metadata; không xuất nội dung secret.
-- Public load balancer hoặc endpoint được expose.
+- Clusters, namespaces, and nodes.
+- Deployments, StatefulSets, DaemonSets, and Jobs.
+- Services, Ingresses, Gateways, and NetworkPolicies.
+- Image registries, image digests, and owners.
+- Service accounts and RBAC permissions.
+- Secret references and ConfigMap metadata; do not dump secret contents.
+- Public load balancers or exposed endpoints.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubectl config current-context
@@ -196,78 +196,78 @@ kubectl get services,ingress -A
 kubectl get deployments -A
 ~~~
 
-Trước khi chạy, xác nhận context trỏ đúng cluster và môi trường staging được phê duyệt. Không dùng lệnh đọc secret để lấy giá trị credential. Nếu cần kiểm tra sự tồn tại của secret, chỉ ghi metadata và chuyển yêu cầu xác minh cho owner có thẩm quyền.
+Before running, confirm the context points to the correct cluster and approved staging environment. Do not use secret-reading commands to extract credential values. If verifying the existence of a secret is necessary, record only metadata and escalate verification to an authorized owner.
 
-### 4.5. API và ứng dụng
+### 4.5. APIs and Applications
 
-Tìm inventory từ:
+Gather inventory from:
 
-- API gateway và developer portal.
-- OpenAPI/Swagger specification.
-- GraphQL schema registry.
-- Service mesh và ingress route.
-- Mobile application configuration.
-- Frontend bundle được phát hành.
-- CI/CD deployment manifest.
-- Danh sách webhook, callback và integration.
+- API gateways and developer portals.
+- OpenAPI/Swagger specifications.
+- GraphQL schema registries.
+- Service meshes and ingress routes.
+- Mobile application configurations.
+- Released frontend bundles.
+- CI/CD deployment manifests.
+- Lists of webhooks, callbacks, and integrations.
 
-Ghi endpoint theo method và route template. Không lưu token, dữ liệu cá nhân hoặc request body thật vào register. Endpoint có thể yêu cầu xác thực; chỉ ghi mức xác thực theo tài liệu hoặc bằng chứng được phép quan sát.
+Record endpoints by method and route template. Do not store tokens, personal data, or real request bodies in the register. Endpoints may require authentication; record only the authentication level per documentation or permitted observed evidence.
 
-## 5. Khám phá thụ động
+## 5. Passive Discovery
 
-Khám phá thụ động thu thập dữ liệu đã tồn tại mà không chủ động gửi yêu cầu kiểm tra trực tiếp tới mục tiêu. Phương pháp này hữu ích để tạo danh sách ứng viên với tác động thấp.
+Passive discovery collects pre-existing data without actively sending probing requests directly to the target. This method is useful for building a candidate list with low impact.
 
-Nguồn có thể gồm:
+Sources may include:
 
-- Certificate inventory và Certificate Transparency.
-- Domain registry và DNS history được tổ chức sử dụng hợp pháp.
-- Tài liệu kiến trúc, sơ đồ triển khai và hồ sơ thay đổi.
-- Repository nội bộ, file cấu hình và pipeline artifact mà người thực hiện được quyền đọc.
-- Cloud asset inventory và CMDB.
-- Danh sách ứng dụng trên app store hoặc tài liệu sản phẩm công khai.
-- Hồ sơ nhà cung cấp và tích hợp đã được phê duyệt.
+- Certificate inventories and Certificate Transparency.
+- Domain registries and DNS history legitimately used by the organization.
+- Architecture documentation, deployment diagrams, and change records.
+- Internal repositories, configuration files, and pipeline artifacts the practitioner is authorized to read.
+- Cloud asset inventories and CMDBs.
+- App store listings or public product documentation.
+- Approved vendor and integration records.
 
-### 5.1. Certificate inventory
+### 5.1. Certificate Inventory
 
-Certificate có thể chứa SAN (Subject Alternative Name), giúp phát hiện hostname liên quan. Tuy nhiên:
+Certificates may contain SANs (Subject Alternative Names), helping uncover related hostnames. However:
 
-- Certificate có thể chứa hostname cũ.
-- Wildcard certificate không chứng minh mọi subdomain đang hoạt động.
-- Certificate có thể được cấp cho hệ thống của bên thứ ba.
-- Một hostname trong certificate không tự động thuộc scope kiểm thử.
+- Certificates may contain legacy hostnames.
+- A wildcard certificate does not prove every subdomain is active.
+- Certificates may be issued for third-party systems.
+- A hostname appearing in a certificate is not automatically in testing scope.
 
-Ghi lại certificate fingerprint, issuer, subject, SAN, validity period, nguồn và thời điểm quan sát. Sau đó đối chiếu với domain inventory và owner.
+Record the certificate fingerprint, issuer, subject, SANs, validity period, source, and observation timestamp. Then reconcile against the domain inventory and owners.
 
-### 5.2. Dữ liệu DNS và hostname lịch sử
+### 5.2. Historical DNS and Hostname Data
 
-Hostname xuất hiện trong dữ liệu lịch sử có thể đã ngừng hoạt động hoặc được chuyển cho chủ thể khác. Không truy cập hoặc kiểm tra chủ động hostname đó trước khi xác minh quyền sở hữu và trạng thái hiện tại.
+Hostnames appearing in historical data may have been decommissioned or transferred to another owner. Do not access or actively probe such hostnames before verifying current ownership and status.
 
-Phân loại:
+Classification:
 
-- Current: được nguồn hiện hành xác nhận.
-- Historical: chỉ xuất hiện trong dữ liệu cũ.
-- Candidate: có dấu hiệu liên quan nhưng chưa xác minh.
-- Out of scope: được xác nhận ngoài phạm vi.
-- Unknown: chưa đủ bằng chứng để quyết định.
+- Current: confirmed by authoritative current sources.
+- Historical: appears only in legacy data.
+- Candidate: shows signs of relevance but unverified.
+- Out of scope: confirmed outside authorized boundaries.
+- Unknown: insufficient evidence to decide.
 
-### 5.3. Repository và pipeline
+### 5.3. Repositories and Pipelines
 
-Tìm tham chiếu tới hostname, endpoint, IP, cloud resource ID và service name trong repository mà nhóm được quyền đọc. Ưu tiên metadata, manifest và cấu hình mẫu.
+Search for references to hostnames, endpoints, IPs, cloud resource IDs, and service names in repositories the team is authorized to read. Prioritize metadata, manifests, and sample configurations.
 
-Nếu phát hiện secret trong repository:
+If a secret is discovered in a repository:
 
-1. Không sao chép secret vào báo cáo.
-2. Ghi file, vị trí logic và loại secret.
-3. Giới hạn quyền truy cập bằng chứng.
-4. Báo owner theo quy trình xử lý secret.
-5. Không thử sử dụng credential.
-6. Yêu cầu đánh giá thu hồi hoặc xoay vòng.
+1. Do not copy the secret into the report.
+2. Record the file, logical location, and secret type.
+3. Restrict access to the evidence.
+4. Notify the owner per secret handling procedures.
+5. Do not attempt to use the credential.
+6. Request a revocation or rotation review.
 
-## 6. Xác minh DNS và quan hệ tên miền
+## 6. DNS Verification and Domain Relationships
 
-Chỉ xác minh hostname nằm trong allowlist hoặc đã được owner xác nhận.
+Verify only hostnames on the allowlist or confirmed by the owner.
 
-Ví dụ:
+Example:
 
 ~~~bash
 dig orderhub.example.com A
@@ -276,242 +276,242 @@ dig api.orderhub.example.com CNAME
 dig admin.orderhub.example.com A
 ~~~
 
-Ghi lại:
+Record:
 
-- Query name và query type.
-- Resolver được sử dụng.
-- Answer, TTL và response code.
-- Thời điểm truy vấn.
-- Kết quả có nhất quán với nguồn nội bộ không.
+- Query name and query type.
+- Resolver used.
+- Answer, TTL, and response code.
+- Query timestamp.
+- Whether the result is consistent with internal sources.
 
-DNS có thể thay đổi theo thời gian, vị trí địa lý hoặc resolver. Một câu trả lời DNS đơn lẻ không chứng minh endpoint luôn sẵn sàng. Nếu nhận NXDOMAIN hoặc timeout, kiểm tra cấu hình và thời điểm trước khi kết luận tài sản đã bị loại bỏ.
+DNS can vary over time, geographic location, or resolver. A single DNS response does not prove an endpoint is always available. If NXDOMAIN or a timeout is returned, check the configuration and timestamp before concluding the asset has been retired.
 
-### 6.1. Theo dấu CNAME
+### 6.1. Following CNAME Chains
 
-CNAME có thể chỉ ra CDN, SaaS, cloud load balancer hoặc nền tảng hosting. Ghi quan hệ nguồn và đích:
+A CNAME may indicate a CDN, SaaS, cloud load balancer, or hosting platform. Record source and target relationships:
 
-| Hostname | Record | Target | Diễn giải | Quyết định |
+| Hostname | Record | Target | Interpretation | Decision |
 |---|---|---|---|---|
-| api.orderhub.example.com | CNAME | api-gw.vendor.example | Có dấu hiệu dùng API gateway bên thứ ba | Xác minh hợp đồng và quyền |
-| admin.orderhub.example.com | A | 192.0.2.20 | IP nằm trong dải minh họa được duyệt | Có thể xác minh tiếp |
-| old.orderhub.example.com | NXDOMAIN | — | Không phân giải tại thời điểm truy vấn | Ghi historical/unknown |
+| api.orderhub.example.com | CNAME | api-gw.vendor.example | Indicates use of a third-party API gateway | Verify contract and authorization |
+| admin.orderhub.example.com | A | 192.0.2.20 | IP is within the approved illustrative range | Can verify further |
+| old.orderhub.example.com | NXDOMAIN | — | Did not resolve at query time | Mark historical/unknown |
 
-Không kiểm tra target của nhà cung cấp nếu target không nằm trong phạm vi. Có thể ghi nhận hostname do tổ chức quản lý và mối quan hệ DNS với nhà cung cấp.
+Do not probe vendor targets if the target is out of scope. Record the organization-managed hostname and the DNS relationship to the vendor.
 
-## 7. Xác minh HTTP và điểm vào
+## 7. HTTP and Entry Point Verification
 
-Sau khi xác minh hostname và phương pháp được cho phép, dùng yêu cầu nhẹ để xác nhận dịch vụ.
+After confirming the hostname and method are permitted, use lightweight requests to confirm the service.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl --head --max-time 5 https://orderhub.example.com/
 curl --head --max-time 5 https://api.orderhub.example.com/health
 ~~~
 
-Các điểm cần ghi nhận:
+Items to record:
 
-- Scheme và hostname.
-- Port và path đã kiểm tra.
+- Scheme and hostname.
+- Port and path checked.
 - HTTP status code.
-- Header liên quan đến định tuyến hoặc bảo mật.
-- Redirect chain nếu có.
-- Thời gian phản hồi và timeout.
-- Chứng thư TLS và hostname được xác thực.
-- Thời điểm và nguồn thực hiện.
+- Routing or security-related headers.
+- Redirect chain, if any.
+- Response time and timeouts.
+- TLS certificate and verified hostname.
+- Execution timestamp and source.
 
-Không gửi payload khai thác, không thử bypass xác thực và không gọi endpoint có tác dụng ghi dữ liệu. Endpoint /health chỉ được dùng nếu đã được xác nhận an toàn và nằm trong scope. Nếu endpoint trả về dữ liệu nhạy cảm, dừng truy cập sâu hơn và báo owner.
+Do not send exploit payloads, attempt authentication bypasses, or invoke state-changing endpoints. The `/health` endpoint may only be used if confirmed safe and in scope. If an endpoint returns sensitive data, stop deeper access and notify the owner.
 
-### 7.1. Redirect và hostname mới
+### 7.1. Redirects and New Hostnames
 
-Một redirect có thể chuyển trình duyệt tới hostname khác. Trước khi tiếp tục, kiểm tra hostname đích có nằm trong allowlist không. Nếu không:
+A redirect may send the client to another hostname. Before proceeding, verify whether the destination hostname is on the allowlist. If not:
 
-- Dừng theo redirect.
-- Ghi URL nguồn, hostname đích và status code.
-- Đánh dấu target là candidate hoặc third-party.
-- Xin xác nhận phạm vi trước khi kiểm tra target.
+- Stop following the redirect.
+- Record the source URL, destination hostname, and status code.
+- Mark the target as candidate or third-party.
+- Request scope confirmation before testing the target.
 
-Không dùng tùy chọn tự động follow redirect khi chưa có allowlist toàn bộ đích.
+Do not use automatic redirect-following options until all destinations are allowlisted.
 
-### 7.2. TLS và certificate
+### 7.2. TLS and Certificates
 
-Có thể xác minh TLS bằng trình duyệt hoặc công cụ được phê duyệt. Khi dùng OpenSSL, kết nối chỉ tới host/port được phép:
+TLS can be verified using a browser or approved tools. When using OpenSSL, connect only to authorized hosts/ports:
 
 ~~~bash
 openssl s_client -connect orderhub.example.com:443 -servername orderhub.example.com
 ~~~
 
-Ghi protocol, certificate subject, issuer, SAN, ngày hết hạn và lỗi xác minh. Không kết luận dịch vụ an toàn chỉ vì TLS handshake thành công.
+Record the protocol, certificate subject, issuer, SANs, expiration date, and verification errors. Do not conclude a service is secure merely because the TLS handshake succeeded.
 
-## 8. Kiểm tra cổng và dịch vụ có kiểm soát
+## 8. Controlled Port and Service Checks
 
-Quét cổng chủ động chỉ được thực hiện khi văn bản ủy quyền cho phép rõ ràng. Phạm vi phải xác định IP/CIDR, port range, tốc độ, thời gian và môi trường.
+Active port scanning may only be performed when explicitly permitted by the authorization document. Scope must define IP/CIDR, port range, rate, timeframe, and environment.
 
-Ví dụ minh họa trong lab:
+Illustrative lab example:
 
 ~~~bash
 nmap -sT -sV -T2 --top-ports 20 --max-retries 1 --host-timeout 30s 192.0.2.20
 ~~~
 
-Lệnh này là ví dụ cho host kiểm thử đã được phê duyệt. Không chạy trên IP thật chỉ vì nó xuất hiện trong DNS hoặc log.
+This command is an example for an approved test host. Do not run it against real IPs simply because they appeared in DNS or logs.
 
-Trước khi quét:
+Before scanning:
 
-1. Kiểm tra IP thuộc allowlist.
-2. Xác minh môi trường và owner.
-3. Xác nhận thời gian quét.
-4. Đặt tốc độ và giới hạn retry theo phê duyệt.
-5. Thông báo cho đội vận hành nếu quy trình yêu cầu.
-6. Chuẩn bị điều kiện dừng và đầu mối liên hệ.
-7. Chạy thử với một mục tiêu nhỏ nếu được phép.
+1. Verify the IP is on the allowlist.
+2. Confirm environment and owner.
+3. Confirm scan window.
+4. Configure approved rate and retry limits.
+5. Notify the operations team if required by procedure.
+6. Prepare stop conditions and contacts.
+7. Test against a small target first if permitted.
 
-Khi ghi kết quả, phân biệt:
+When recording results, distinguish:
 
-- Open: có dịch vụ phản hồi trên cổng.
-- Closed: host phản hồi nhưng cổng không nhận kết nối.
-- Filtered: không đủ dữ liệu để xác định do firewall hoặc lọc mạng.
-- Unknown: công cụ không thu được kết quả đáng tin cậy.
+- Open: a service responds on the port.
+- Closed: host responds but the port rejects connections.
+- Filtered: insufficient data to determine due to a firewall or network filtering.
+- Unknown: tool could not obtain reliable results.
 
-Banner hoặc tên service có thể sai, bị giả mạo hoặc phản ánh proxy trung gian. Cần ghi công cụ, phiên bản, tham số, thời điểm và giới hạn kết quả.
+Banners or service names may be inaccurate, spoofed, or reflect an intermediate proxy. Record the tool, version, parameters, timestamp, and result limitations.
 
-### 8.1. Kiểm soát ảnh hưởng
+### 8.1. Impact Control
 
-Dừng quét nếu thấy:
+Stop scanning if you observe:
 
-- Tỷ lệ timeout hoặc lỗi dịch vụ tăng bất thường.
-- Cảnh báo từ hệ thống giám sát hoặc đội vận hành.
-- Mục tiêu chuyển sang IP ngoài phạm vi.
-- Hệ thống bắt đầu yêu cầu xác thực ngoài dự kiến.
-- Có dấu hiệu ảnh hưởng tới người dùng hoặc dữ liệu.
-- Lệnh chạy vượt thời gian hay tốc độ đã được phê duyệt.
+- Unusual spikes in timeouts or service errors.
+- Alerts from monitoring systems or operations teams.
+- Target resolves or shifts to an out-of-scope IP.
+- System begins prompting for unexpected authentication.
+- Signs of impact on users or data.
+- Command exceeds approved runtime or rate limits.
 
-Không tăng tốc độ hoặc mở rộng port range để “thử thêm” khi kết quả chưa rõ. Yêu cầu owner đánh giá trước.
+Do not increase scan speed or expand port ranges to "probe a bit more" when results are unclear. Ask the owner to evaluate first.
 
-## 9. Khám phá tài sản cloud và bề mặt public
+## 9. Discovering Cloud Assets and Public Surface
 
-Tài nguyên cloud có thể tạo bề mặt tấn công qua public IP, load balancer, object storage, API gateway, serverless endpoint và identity trust.
+Cloud resources can introduce attack surface via public IPs, load balancers, object storage, API gateways, serverless endpoints, and identity trusts.
 
-### 9.1. Kiểm tra public exposure bằng inventory
+### 9.1. Checking Public Exposure via Inventory
 
-Dùng dữ liệu cấu hình read-only để xác định:
+Use read-only configuration data to determine:
 
-- Public IP gắn với resource nào.
-- Load balancer listener và hostname.
-- Security group hoặc firewall rule cho phép ingress.
-- Storage policy có khả năng public.
-- Database endpoint và network exposure.
-- API gateway route và authentication mode.
-- Serverless function URL hoặc trigger.
-- Kubernetes ingress và service type LoadBalancer.
+- Which resources have attached public IPs.
+- Load balancer listeners and hostnames.
+- Security groups or firewall rules permitting ingress.
+- Storage policies that allow potential public access.
+- Database endpoints and network exposure.
+- API gateway routes and authentication modes.
+- Serverless function URLs or triggers.
+- Kubernetes ingresses and Services of type LoadBalancer.
 
-Một rule cho phép 0.0.0.0/0 không tự động chứng minh tài nguyên bị khai thác. Ghi lại cấu hình, port, protocol, nguồn, owner và bối cảnh. Không thay đổi rule trong bài thực hành này.
+A rule allowing `0.0.0.0/0` does not automatically prove a resource is exploitable. Record the configuration, port, protocol, source, owner, and context. Do not modify rules during this exercise.
 
-### 9.2. Phân biệt public endpoint và public data
+### 9.2. Distinguishing Public Endpoints from Public Data
 
-Public endpoint chỉ có nghĩa là có đường mạng có thể truy cập từ Internet. Nó không chứng minh dữ liệu bên trong công khai.
+A public endpoint only means a network path is reachable from the Internet. It does not prove internal data is public.
 
-Public storage policy cũng cần được phân biệt với dữ liệu thực tế có thể đọc. Không thử tải dữ liệu nhạy cảm. Dùng policy metadata, access analyzer hoặc bằng chứng từ owner để đánh giá. Nếu phát hiện dữ liệu có vẻ công khai ngoài dự kiến, ghi nhận tối thiểu và báo ngay theo quy trình.
+Public storage policies must also be distinguished from data actually being readable. Do not attempt to download sensitive data. Use policy metadata, access analyzers, or owner-provided evidence to assess exposure. If data appears unexpectedly public, record minimal details and report immediately per procedure.
 
-### 9.3. Tài nguyên ephemeral
+### 9.3. Ephemeral Resources
 
-Autoscaling, serverless, container và temporary environment có thể tạo/xóa tài nguyên liên tục. Ghi:
+Autoscaling, serverless, containers, and temporary environments can continuously create and delete resources. Record:
 
-- Resource ID và thời điểm quan sát.
-- Parent workload hoặc deployment.
-- Tag owner/environment.
+- Resource ID and observation timestamp.
+- Parent workload or deployment.
+- Owner/environment tags.
 - Region/account/project.
-- Quan hệ với hostname hoặc endpoint.
-- Nguồn inventory và thời điểm đồng bộ.
+- Relationship to hostnames or endpoints.
+- Inventory source and sync timestamp.
 
-Không coi tài nguyên biến mất trong lần truy vấn tiếp theo là bằng chứng phát hiện ban đầu sai. Có thể đó là vòng đời ephemeral; lưu lịch sử và đối chiếu deployment event.
+Do not treat a resource disappearing on a subsequent query as proof the initial finding was wrong. It may reflect an ephemeral lifecycle; retain history and correlate with deployment events.
 
-## 10. Khám phá danh tính và tài khoản kỹ thuật
+## 10. Discovering Identities and Technical Accounts
 
-Danh tính cũng là tài sản trong attack surface. Thu thập metadata ở mức cần thiết:
+Identities are also assets within the attack surface. Collect metadata at the necessary level:
 
-- User, group, role và service account.
-- Workload identity và managed identity.
-- OAuth/OIDC client và application registration.
-- SAML service provider và identity provider.
-- API key inventory theo ID hoặc owner, không lấy secret value.
-- Federation trust và external principal.
-- Quyền quản trị và tài khoản break-glass theo hồ sơ được phép.
+- Users, groups, roles, and service accounts.
+- Workload identities and managed identities.
+- OAuth/OIDC clients and application registrations.
+- SAML service providers and identity providers.
+- API key inventory by ID or owner, without extracting secret values.
+- Federation trusts and external principals.
+- Administrative permissions and break-glass accounts per approved records.
 
-Không thử đăng nhập, đổi mật khẩu, tạo token hoặc kiểm tra credential bằng cách sử dụng chúng. Ghi rõ nguồn, owner, mục đích, môi trường và ngày review. Với tài khoản không có owner hoặc đã quá hạn, tạo finding để nhóm IAM xử lý.
+Do not attempt logins, password changes, token generation, or credential validation by using them. Record source, owner, purpose, environment, and review date. For unowned or expired accounts, create a finding for the IAM team to handle.
 
-## 11. Khám phá tích hợp và tài sản bên thứ ba
+## 11. Discovering Integrations and Third-Party Assets
 
-Hệ thống thường phụ thuộc vào:
+Systems often depend on:
 
-- Payment gateway.
-- Email/SMS provider.
-- Identity provider.
-- CDN/WAF.
-- Analytics và crash reporting.
-- Support platform.
-- File storage hoặc document processing.
-- Webhook và partner API.
+- Payment gateways.
+- Email/SMS providers.
+- Identity providers.
+- CDN/WAF providers.
+- Analytics and crash reporting.
+- Support platforms.
+- File storage or document processing.
+- Webhooks and partner APIs.
 
-Ghi tên nhà cung cấp, chức năng, dữ liệu trao đổi, hostname đích, owner nội bộ, hợp đồng hoặc hồ sơ phê duyệt và mức độ phụ thuộc.
+Record the vendor name, function, exchanged data, target hostname, internal owner, contract or approval record, and dependency criticality.
 
-Không quét hạ tầng của nhà cung cấp. Nếu hợp đồng cho phép kiểm thử một endpoint cụ thể, cần lưu bằng chứng phê duyệt riêng và giới hạn đúng endpoint đó. Quyền kiểm tra hệ thống của tổ chức không tự mở rộng sang mạng hoặc tài khoản của nhà cung cấp.
+Do not scan vendor infrastructure. If a contract permits testing a specific endpoint, store separate approval evidence and restrict testing strictly to that endpoint. Authorization to test the organization's systems does not automatically extend to vendor networks or accounts.
 
-## 12. Chuẩn hóa và gộp phát hiện
+## 12. Normalizing and Deduplicating Findings
 
-Nhiều nguồn có thể mô tả cùng một tài sản bằng hostname, IP, cloud resource ID hoặc service name khác nhau.
+Multiple sources may describe the same asset using different hostnames, IPs, cloud resource IDs, or service names.
 
-Quy tắc gộp:
+Deduplication rules:
 
-1. Ưu tiên định danh bất biến: cloud resource ID, asset ID hoặc certificate fingerprint.
-2. Dùng hostname chuẩn hóa chữ thường và bỏ dấu chấm cuối DNS.
-3. Giữ IP như một thuộc tính có thời điểm, vì IP có thể thay đổi hoặc dùng chung.
-4. Ghi CNAME và quan hệ DNS thay vì gộp hai hostname thành một tài sản.
-5. Ghi endpoint theo scheme, host, port, method và route template.
-6. Không gộp tài sản production và staging chỉ vì dùng cùng image hoặc hostname pattern.
-7. Giữ lại mọi nguồn bằng chứng; không xóa lịch sử khi cập nhật bản ghi.
+1. Prioritize immutable identifiers: cloud resource ID, asset ID, or certificate fingerprint.
+2. Use lowercase normalized hostnames and strip trailing DNS dots.
+3. Keep IPs as timestamped attributes, as IPs can change or be shared.
+4. Record CNAMEs and DNS relationships rather than merging two hostnames into a single asset.
+5. Record endpoints by scheme, host, port, method, and route template.
+6. Do not merge production and staging assets solely because they share an image or hostname pattern.
+7. Retain all evidence sources; do not delete history when updating a record.
 
-Nếu chưa chắc hai phát hiện là cùng một tài sản, tạo hai bản ghi liên kết bằng quan hệ **possibly_same_as** và yêu cầu owner xác minh.
+If uncertain whether two findings represent the same asset, create two records linked by a **possibly_same_as** relationship and request owner verification.
 
-## 13. Phân loại độ tin cậy của phát hiện
+## 13. Classifying Finding Confidence
 
-Gán mức độ tin cậy dựa trên bằng chứng, không dựa trên cảm giác.
+Assign confidence levels based on evidence, not intuition.
 
-| Mức | Tiêu chí | Ví dụ |
+| Level | Criteria | Example |
 |---|---|---|
-| Confirmed | Nguồn quản trị hiện hành hoặc phép xác minh được phép xác nhận rõ | Cloud resource ID xuất hiện trong inventory đúng account |
-| High confidence | Hai nguồn độc lập nhất quán, owner hoặc cấu hình xác nhận quan hệ | DNS hiện hành và CMDB cùng chỉ ra service |
-| Medium confidence | Một nguồn đáng tin cậy nhưng thiếu xác nhận owner hoặc trạng thái | Certificate SAN có hostname liên quan |
-| Low confidence | Dữ liệu lịch sử, tên suy đoán hoặc dấu hiệu chưa kiểm chứng | Hostname trong tài liệu cũ |
-| Rejected | Có bằng chứng tài sản ngoài phạm vi hoặc dữ liệu sai | IP thuộc vendor account đã xác nhận |
+| Confirmed | Current authoritative source or authorized verification clearly confirms | Cloud resource ID appears in inventory under the correct account |
+| High confidence | Two consistent independent sources; owner or config confirms relationship | Current DNS and CMDB both point to the service |
+| Medium confidence | One reliable source, lacking owner or status confirmation | Certificate SAN contains a related hostname |
+| Low confidence | Historical data, speculative names, or unverified indicators | Hostname in outdated documentation |
+| Rejected | Evidence shows asset is out of scope or data is erroneous | IP confirmed to belong to a vendor account |
 
-Ghi rõ lý do cho từng mức. Không dùng **Confirmed** chỉ vì một công cụ trả về banner. Không dùng **Rejected** chỉ vì một lần truy vấn thất bại.
+Document the rationale for each level. Do not assign **Confirmed** solely because a tool returned a banner. Do not assign **Rejected** solely because a single query failed.
 
-## 14. Mẫu nhật ký khám phá
+## 14. Discovery Log Template
 
-Mỗi hoạt động nên có một bản ghi:
+Each activity should have a log entry:
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| Activity ID | Định danh duy nhất của hoạt động |
-| Engagement ID | Mã nhiệm vụ hoặc ủy quyền |
-| Operator | Người thực hiện |
-| Start/end time | Thời điểm bắt đầu và kết thúc, có múi giờ |
-| Source | Nguồn nội bộ hoặc công cụ |
-| Target | Tài sản đã kiểm tra |
-| Scope decision | In scope, out of scope hoặc pending |
-| Method | Passive, DNS, HTTP, cloud API hoặc port check |
-| Parameters | Tham số và giới hạn đã dùng |
-| Result | Kết quả tóm tắt |
-| Evidence reference | Đường dẫn hoặc ID bằng chứng |
-| Impact observed | Ảnh hưởng nếu có |
-| Stop condition | Có kích hoạt điều kiện dừng hay không |
-| Reviewer | Người rà soát kết quả |
+| Activity ID | Unique identifier of the activity |
+| Engagement ID | Engagement or authorization code |
+| Operator | Person executing the activity |
+| Start/end time | Start and end timestamps with timezone |
+| Source | Internal source or tool |
+| Target | Asset checked |
+| Scope decision | In scope, out of scope, or pending |
+| Method | Passive, DNS, HTTP, cloud API, or port check |
+| Parameters | Parameters and limits used |
+| Result | Summary result |
+| Evidence reference | Path or ID of the evidence |
+| Impact observed | Observed impact, if any |
+| Stop condition | Whether a stop condition was triggered |
+| Reviewer | Person reviewing the results |
 
-Không lưu access token, password, private key hoặc dữ liệu khách hàng trong nhật ký. Nếu bằng chứng chứa thông tin nhạy cảm, lưu ở kho hạn chế truy cập và chỉ ghi reference trong register.
+Do not store access tokens, passwords, private keys, or customer data in the log. If evidence contains sensitive information, store it in a restricted-access repository and record only the reference in the register.
 
-## 15. Mẫu bản ghi tài sản đầu ra
+## 15. Output Asset Record Template
 
-Ví dụ một bản ghi tài sản đã xác minh:
+Example of a verified asset record:
 
 ~~~yaml
 asset_id: ASSET-ORDERHUB-API-001
@@ -540,262 +540,261 @@ evidence:
   - EVD-AS-017-001
   - EVD-AS-017-002
 status: active
-notes: "Chỉ xác minh endpoint health được owner phê duyệt."
+notes: "Only verify health endpoint approved by owner."
 ~~~
 
-Đây là cấu trúc minh họa. Điều chỉnh field theo schema của tổ chức. Không đưa giá trị secret, dữ liệu người dùng hoặc thông tin định danh nhạy cảm vào bản ghi.
+This is an illustrative structure. Adjust fields to match the organization's schema. Do not include secret values, user data, or sensitive PII in the record.
 
-## 16. Tình huống thực hành xuyên suốt
+## 16. End-to-End Practice Scenario
 
-### 16.1. Đề bài
+### 16.1. Scenario Brief
 
-Bạn được giao khám phá staging của OrderHub. Hồ sơ cho phép:
+You are assigned to discover the OrderHub staging environment. Authorization permits:
 
-- Hostname orderhub.example.com.
-- Hostname api.orderhub.example.com.
-- Hostname admin.orderhub.example.com.
-- Dải mạng 192.0.2.16/28.
-- Cloud account staging đã được định danh trong ticket.
-- DNS lookup, HTTP HEAD/GET giới hạn và kiểm tra cổng theo danh sách được duyệt.
-- Tốc độ tối đa 2 request/giây/host.
-- Không khai thác, không đăng nhập thử và không truy cập dữ liệu khách hàng.
+- Hostname `orderhub.example.com`.
+- Hostname `api.orderhub.example.com`.
+- Hostname `admin.orderhub.example.com`.
+- Network range `192.0.2.16/28`.
+- Staging cloud account identified in the ticket.
+- DNS lookups, limited HTTP HEAD/GET, and port checks per approved list.
+- Maximum rate of 2 requests/second/host.
+- No exploitation, no login attempts, and no access to customer data.
 
-Các phát hiện ban đầu:
+Initial findings:
 
-| Phát hiện | Nguồn | Thông tin |
+| Finding | Source | Information |
 |---|---|---|
-| F-01 | CMDB | orderhub.example.com, owner team-web |
-| F-02 | DNS | api.orderhub.example.com CNAME tới API gateway của vendor |
-| F-03 | Cloud inventory | Public IP 192.0.2.20 gắn với staging load balancer |
-| F-04 | Certificate inventory | admin.orderhub.example.com có trong SAN |
-| F-05 | Repository nội bộ | Có route /internal/reports trong manifest |
-| F-06 | Log triển khai | Có service order-worker trong cluster staging |
-| F-07 | Tài liệu cũ | old-admin.orderhub.example.com xuất hiện từ năm trước |
+| F-01 | CMDB | `orderhub.example.com`, owner `team-web` |
+| F-02 | DNS | `api.orderhub.example.com` CNAME to vendor API gateway |
+| F-03 | Cloud inventory | Public IP `192.0.2.20` attached to staging load balancer |
+| F-04 | Certificate inventory | `admin.orderhub.example.com` present in SAN |
+| F-05 | Internal repository | Route `/internal/reports` found in manifest |
+| F-06 | Deployment logs | Service `order-worker` in staging cluster |
+| F-07 | Legacy docs | `old-admin.orderhub.example.com` appeared from last year |
 
-### 16.2. Phân tích từng phát hiện
+### 16.2. Analysis of Each Finding
 
-**F-01 — Website chính**
+**F-01 — Main Website**
 
-CMDB xác nhận owner và môi trường. Kiểm tra hostname có nằm trong allowlist, sau đó xác minh DNS và HTTP HEAD theo giới hạn. Ghi status code, redirect và certificate. Nếu redirect sang hostname khác, kiểm tra allowlist trước khi tiếp tục.
+CMDB confirms owner and environment. Verify the hostname is on the allowlist, then run DNS and rate-limited HTTP HEAD verification. Record status code, redirects, and certificate. If it redirects to another hostname, check the allowlist before proceeding.
 
-**F-02 — API gateway vendor**
+**F-02 — Vendor API Gateway**
 
-Ghi hostname tổ chức quản lý và target CNAME của vendor. Không quét IP vendor. Liên hệ owner để xác minh endpoint nào được phép kiểm tra. Trong register, đánh dấu quan hệ phụ thuộc bên thứ ba và trạng thái scope của target là pending hoặc out of scope.
+Record the organization-managed hostname and the vendor CNAME target. Do not scan vendor IPs. Contact the owner to confirm which endpoints are authorized for testing. In the register, mark the third-party dependency relationship and set the target's scope status to pending or out of scope.
 
-**F-03 — Load balancer**
+**F-03 — Load Balancer**
 
-IP nằm trong dải được duyệt và inventory cloud xác nhận tài nguyên staging. Kiểm tra listener và security group ở chế độ đọc. Nếu phê duyệt cho phép port check, chỉ kiểm tra các port đã ghi trong kế hoạch. Không thử thay đổi rule.
+The IP falls within the approved range and cloud inventory confirms a staging resource. Inspect listeners and security groups in read-only mode. If approval permits port checks, check only the ports specified in the plan. Do not attempt to modify rules.
 
-**F-04 — Admin hostname**
+**F-04 — Admin Hostname**
 
-Certificate SAN là bằng chứng hostname từng liên quan đến certificate. Xác minh DNS hiện tại và CMDB/owner trước khi kiểm tra HTTP. Nếu chưa có xác nhận, giữ trạng thái candidate.
+Certificate SAN provides evidence the hostname was once associated with a certificate. Verify current DNS and CMDB/owner before performing HTTP checks. Until confirmed, keep status as candidate.
 
-**F-05 — Route nội bộ**
+**F-05 — Internal Route**
 
-Manifest nội bộ cho thấy route có thể được cấu hình. Điều đó chưa chứng minh route đang được triển khai hoặc có thể truy cập. Đối chiếu API gateway, deployment và owner. Không gọi route nếu chưa được phép.
+An internal manifest indicates the route may be configured. That does not prove the route is deployed or reachable. Reconcile against the API gateway, deployment, and owner. Do not invoke the route without authorization.
 
-**F-06 — Worker service**
+**F-06 — Worker Service**
 
-Log triển khai chỉ ra service trong cluster staging. Dùng inventory Kubernetes read-only để xác minh namespace, deployment, service và image digest. Không đọc secret value hoặc truy cập node ngoài phạm vi.
+Deployment logs indicate a service in the staging cluster. Use read-only Kubernetes inventory to verify namespace, deployment, service, and image digest. Do not read secret values or access out-of-scope nodes.
 
-**F-07 — Hostname cũ**
+**F-07 — Legacy Hostname**
 
-Dữ liệu tài liệu cũ chỉ tạo candidate. Không truy cập hostname. Hỏi owner xem domain còn thuộc tổ chức, đã retire hay được chuyển giao. Nếu không có xác nhận, ghi historical và đóng hoạt động khám phá đối với hostname này.
+Legacy documentation only creates a candidate. Do not access the hostname. Ask the owner whether the domain still belongs to the organization, has been retired, or was transferred. Without confirmation, mark as historical and close discovery activity on this hostname.
 
-### 16.3. Kết quả mong đợi
+### 16.3. Expected Deliverables
 
-Bản bàn giao nên phân biệt rõ:
+The handover should clearly distinguish:
 
-- Tài sản đã xác minh và được phép kiểm tra.
-- Tài sản đã xác minh nhưng chỉ ghi nhận quan hệ.
-- Tài sản cần owner xác nhận.
-- Tài sản ngoài phạm vi.
-- Tài sản lịch sử hoặc đã retire.
-- Tài sản bên thứ ba.
+- Verified assets authorized for testing.
+- Verified assets where only relationships are recorded.
+- Assets requiring owner confirmation.
+- Out-of-scope assets.
+- Historical or retired assets.
+- Third-party assets.
 
-Không chuyển tất cả phát hiện sang trạng thái active. Mỗi bản ghi cần có bằng chứng và quyết định scope.
+Do not transition all findings to active status. Every record needs evidence and a scope decision.
 
-## 17. Xử lý phát hiện ngoài dự kiến
+## 17. Handling Unexpected Findings
 
-Nếu phát hiện một dịch vụ hoặc tài sản không có trong allowlist:
+If a service or asset not on the allowlist is discovered:
 
-1. Dừng mọi phép kiểm tra chủ động đối với tài sản đó.
-2. Ghi nguồn phát hiện và mối quan hệ với mục tiêu đã duyệt.
-3. Không thử đăng nhập, quét cổng hoặc truy cập nội dung.
-4. Đánh dấu **scope_decision: pending**.
-5. Liên hệ owner hoặc người phê duyệt.
-6. Chỉ tiếp tục nếu có xác nhận phạm vi bằng văn bản.
+1. Stop all active checks against that asset.
+2. Record the discovery source and relationship to approved targets.
+3. Do not attempt logins, port scans, or content access.
+4. Mark **scope_decision: pending**.
+5. Contact the owner or approving authority.
+6. Proceed only with written scope confirmation.
 
-Nếu phát hiện dữ liệu nhạy cảm hoặc endpoint có thể làm lộ dữ liệu, không tải thêm dữ liệu để chứng minh. Ghi bằng chứng tối thiểu, bảo vệ thông tin và báo theo quy trình incident.
+If sensitive data or an endpoint that could expose data is discovered, do not download additional data to prove it. Record minimal evidence, protect the information, and report per incident procedures.
 
-## 18. Bảo vệ bằng chứng và dữ liệu
+## 18. Protecting Evidence and Data
 
-Bằng chứng khám phá có thể chứa hostname nội bộ, IP, topology, tên tài khoản và thông tin cấu hình. Bảo vệ bằng chứng như tài liệu bảo mật:
+Discovery evidence may contain internal hostnames, IPs, topology, account names, and configuration details. Protect evidence as security documentation:
 
-- Dùng kho lưu trữ được phê duyệt.
-- Giới hạn quyền theo nhiệm vụ.
-- Ghi hash hoặc định danh artifact khi cần bảo đảm toàn vẹn.
-- Giữ timestamp và timezone.
-- Không gửi file thô qua kênh không được phép.
-- Che token, password, private key và dữ liệu cá nhân.
-- Tuân thủ retention policy.
-- Ghi lại người truy cập và thay đổi bằng chứng.
+- Use approved repositories.
+- Restrict access on a need-to-know engagement basis.
+- Record hashes or artifact identifiers when integrity verification is needed.
+- Preserve timestamps and timezones.
+- Do not send raw files over unapproved channels.
+- Redact tokens, passwords, private keys, and personal data.
+- Follow retention policies.
+- Log who accesses and modifies evidence.
 
-Ví dụ tạo SHA-256 cho một file kết quả đã được phép lưu:
+Example generating SHA-256 for an authorized saved result file:
 
 ~~~powershell
 Get-FileHash -LiteralPath '.\evidence\dns-results.txt' -Algorithm SHA256
 ~~~
 
-Hash giúp kiểm tra file có thay đổi hay không; hash không chứng minh nguồn dữ liệu đúng hoặc người thu thập có thẩm quyền. Cần giữ cả chain of custody và metadata.
+A hash helps verify whether a file has changed; it does not prove the data source is accurate or the collector was authorized. Maintain both chain of custody and metadata.
 
-## 19. Đánh giá chất lượng kết quả khám phá
+## 19. Assessing Discovery Quality
 
-Trước khi bàn giao, kiểm tra:
+Before handover, verify:
 
-- Mỗi tài sản có định danh ổn định hoặc lý do chưa có.
-- Mỗi phát hiện có nguồn và timestamp.
-- Scope decision có căn cứ từ allowlist hoặc phê duyệt.
-- Owner được xác định hoặc được đánh dấu unknown.
-- Môi trường và exposure được ghi riêng.
-- Tài sản bên thứ ba được liên kết nhưng không bị mở rộng phạm vi.
-- Bằng chứng không chứa secret hoặc dữ liệu không cần thiết.
-- Candidate và historical không bị ghi thành active.
-- Quan hệ DNS, cloud và endpoint được thể hiện.
-- Những giới hạn và khoảng trống dữ liệu được ghi rõ.
+- Every asset has a stable identifier or a documented reason why not.
+- Every finding has a source and timestamp.
+- Scope decisions are grounded in the allowlist or approval.
+- Owners are identified or marked unknown.
+- Environment and exposure are recorded separately.
+- Third-party assets are linked without expanding testing scope.
+- Evidence contains no secrets or unnecessary data.
+- Candidate and historical items are not marked active.
+- DNS, cloud, and endpoint relationships are represented.
+- Limitations and data gaps are clearly documented.
 
-### 19.1. Chỉ số hữu ích
+### 19.1. Useful Metrics
 
-Có thể theo dõi:
+Consider tracking:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ tài sản có owner | Đo khả năng quy trách nhiệm |
-| Tỷ lệ tài sản có nguồn bằng chứng | Đo khả năng truy vết |
-| Tỷ lệ asset đã xác minh | Đo mức độ hoàn thiện inventory |
-| Số candidate chưa được xác minh | Cho biết phần cần follow-up |
-| Số tài sản không rõ scope | Cho biết rủi ro quản trị |
-| Tuổi trung bình của bản ghi | Đo freshness |
-| Tỷ lệ tài sản bên thứ ba đã có owner nội bộ | Đo khả năng quản lý phụ thuộc |
-| Số hoạt động dừng do điều kiện an toàn | Giúp cải thiện kế hoạch và phạm vi |
+| Percentage of assets with owners | Measures accountability |
+| Percentage of assets with evidence sources | Measures traceability |
+| Percentage of verified assets | Measures inventory completeness |
+| Number of unverified candidates | Indicates follow-up backlog |
+| Number of assets with unknown scope | Indicates governance risk |
+| Average record age | Measures freshness |
+| Percentage of third-party assets with internal owners | Measures dependency management |
+| Number of activities halted by safety conditions | Helps improve planning and scoping |
 
-Không dùng số lượng hostname tìm được làm chỉ số thành công duy nhất. Khám phá có chất lượng cần chính xác, có phạm vi và có thể kiểm chứng.
+Do not use the number of hostnames found as the sole success metric. Quality discovery must be accurate, scoped, and verifiable.
 
-## 20. Lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Bắt đầu quét trước khi đọc scope | Có thể chạm tài sản không được phép | Xác minh allowlist, denylist và thời hạn |
-| Coi domain thuộc công ty là được phép kiểm thử | Có thể tác động nhà cung cấp hoặc tenant khác | Xác minh quyền kiểm tra riêng |
-| Coi certificate SAN là hostname đang hoạt động | Inventory có candidate sai | Xác minh DNS và owner |
-| Quét toàn bộ IP sau khi thấy một IP | Phạm vi bị mở rộng | Chỉ dùng CIDR được duyệt |
-| Theo redirect sang domain ngoài scope | Kiểm tra tài sản bên thứ ba | Dừng redirect và xin xác nhận |
-| Dùng tag cloud làm owner duy nhất | Tag có thể cũ hoặc sai | Đối chiếu CMDB và owner |
-| Đọc secret để xác minh tài khoản | Tạo rủi ro lộ credential | Chỉ ghi metadata và báo owner |
-| Lưu token trong report | Tạo thêm nơi lưu secret | Redact và bảo vệ evidence |
-| Gộp staging với production | Mất ngữ cảnh và đánh giá sai exposure | Tách theo môi trường |
-| Xem timeout là tài sản đã retire | Kết luận thiếu căn cứ | Kiểm tra nhiều nguồn và thời điểm |
-| Không ghi tham số công cụ | Không thể tái lập | Lưu version, command và giới hạn |
-| Không có điều kiện dừng | Tăng nguy cơ ảnh hưởng dịch vụ | Định nghĩa stop condition trước khi chạy |
+| Scanning before reading scope | May touch unauthorized assets | Verify allowlist, denylist, and timeframe |
+| Assuming company-owned domains are authorized for testing | May impact vendors or other tenants | Verify explicit testing authorization |
+| Treating certificate SANs as active hostnames | Inventory contains false candidates | Verify DNS and owner |
+| Scanning entire IP blocks after finding one IP | Scope creep | Use only approved CIDRs |
+| Following redirects to out-of-scope domains | Testing third-party assets | Stop redirect and request confirmation |
+| Using cloud tags as sole owner source | Tags may be stale or wrong | Cross-check CMDB and owner |
+| Reading secrets to verify accounts | Creates credential exposure risk | Record metadata only and notify owner |
+| Storing tokens in reports | Creates another secret storage location | Redact and protect evidence |
+| Merging staging with production | Loses context and misjudges exposure | Separate by environment |
+| Treating timeouts as retired assets | Unfounded conclusions | Check multiple sources and timestamps |
+| Omitting tool parameters | Cannot reproduce results | Save version, command, and limits |
+| Lacking stop conditions | Increases risk of service impact | Define stop conditions before running |
 
-## 21. Checklist thực hành
+## 21. Practice Checklist
 
-### Trước khi khám phá
+### Before Discovery
 
-- [ ] Có ủy quyền bằng văn bản và người phê duyệt.
-- [ ] Xác nhận mục tiêu, môi trường và thời hạn.
-- [ ] Có allowlist và denylist cụ thể.
-- [ ] Xác nhận phương pháp được phép.
-- [ ] Xác nhận giới hạn tốc độ, timeout và retry.
-- [ ] Có đầu mối vận hành và điều kiện dừng.
-- [ ] Xác nhận kho lưu trữ bằng chứng.
+- [ ] Written authorization and approving authority obtained.
+- [ ] Targets, environments, and timeframe confirmed.
+- [ ] Specific allowlist and denylist established.
+- [ ] Permitted methods confirmed.
+- [ ] Rate limits, timeouts, and retries confirmed.
+- [ ] Operations contact and stop conditions in place.
+- [ ] Evidence repository confirmed.
 
-### Trong khi khám phá
+### During Discovery
 
-- [ ] Bắt đầu từ nguồn nội bộ và nguồn thụ động.
-- [ ] Xác minh DNS, HTTP và cloud metadata trong phạm vi.
-- [ ] Chỉ quét cổng khi được phê duyệt rõ ràng.
-- [ ] Không sử dụng credential hoặc truy cập dữ liệu khách hàng.
-- [ ] Không kiểm tra target bên thứ ba ngoài scope.
-- [ ] Ghi timestamp, nguồn, tham số và kết quả.
-- [ ] Dừng khi có dấu hiệu ảnh hưởng hoặc vượt phạm vi.
+- [ ] Start with internal and passive sources.
+- [ ] Verify DNS, HTTP, and cloud metadata within scope.
+- [ ] Perform port scans only when explicitly approved.
+- [ ] Do not use credentials or access customer data.
+- [ ] Do not test out-of-scope third-party targets.
+- [ ] Record timestamps, sources, parameters, and results.
+- [ ] Stop upon signs of impact or scope violation.
 
-### Khi bàn giao
+### At Handover
 
-- [ ] Gộp phát hiện trùng bằng định danh có căn cứ.
-- [ ] Phân loại confirmed, candidate, historical, unknown và out of scope.
-- [ ] Ghi owner, environment, exposure và confidence.
-- [ ] Gắn evidence reference cho từng tài sản.
-- [ ] Ghi rõ giới hạn và câu hỏi chưa giải quyết.
-- [ ] Không để secret hoặc dữ liệu cá nhân trong register.
-- [ ] Chuyển danh sách đã xác minh sang attack surface register.
+- [ ] Deduplicate findings using grounded identifiers.
+- [ ] Classify confirmed, candidate, historical, unknown, and out of scope.
+- [ ] Record owner, environment, exposure, and confidence.
+- [ ] Attach evidence references to each asset.
+- [ ] Document limitations and unresolved questions.
+- [ ] Keep secrets and personal data out of the register.
+- [ ] Transfer verified list to the attack surface register.
 
-## 22. Bài tập tự thực hiện
+## 22. Self-Directed Exercises
 
-### Bài tập 1: Đọc và phân rã scope
+### Exercise 1: Reading and Decomposing Scope
 
-Dùng tình huống OrderHub ở mục 16. Tạo allowlist và denylist. Nêu rõ mục tiêu, môi trường, thời gian, phương pháp và điều kiện dừng.
+Use the OrderHub scenario in Section 16. Create an allowlist and denylist. Clearly state targets, environment, timeframe, methods, and stop conditions.
 
-**Sản phẩm cần nộp:** Một bảng scope có người phê duyệt, hostname, CIDR, account, phương pháp và giới hạn.
+**Deliverable:** A scope table including approver, hostnames, CIDRs, accounts, methods, and limits.
 
-### Bài tập 2: Lập candidate inventory
+### Exercise 2: Building a Candidate Inventory
 
-Từ F-01 đến F-07, tạo bản ghi ứng viên. Với mỗi bản ghi, xác định nguồn, loại tài sản, môi trường, owner, scope decision và confidence.
+From F-01 to F-07, create candidate records. For each record, specify source, asset type, environment, owner, scope decision, and confidence.
 
-**Sản phẩm cần nộp:** Bảng inventory có ít nhất bảy dòng, phân biệt tài sản đã xác minh và candidate.
+**Deliverable:** An inventory table with at least seven rows, distinguishing verified assets from candidates.
 
-### Bài tập 3: Chọn phép xác minh
+### Exercise 3: Selecting Verification Checks
 
-Chọn một hostname trong allowlist và đề xuất DNS lookup cùng HTTP HEAD. Chọn một IP trong CIDR đã duyệt và giải thích điều kiện để thực hiện port check. Nêu cách dừng khi redirect sang vendor domain.
+Choose one hostname on the allowlist and propose a DNS lookup and HTTP HEAD check. Choose one IP in the approved CIDR and explain the conditions required to run a port check. Describe how to stop when redirected to a vendor domain.
 
-**Sản phẩm cần nộp:** Kế hoạch kiểm tra có command, target, giới hạn và bằng chứng mong đợi. Không chạy lệnh trên hệ thống thật nếu chưa có ủy quyền thực tế.
+**Deliverable:** A verification plan including commands, targets, limits, and expected evidence. Do not run commands against real systems without actual authorization.
 
-### Bài tập 4: Đối soát cloud và Kubernetes
+### Exercise 4: Reconciling Cloud and Kubernetes
 
-Tạo danh sách tài nguyên staging từ cloud inventory và Kubernetes inventory ở chế độ chỉ đọc. Xác định public endpoint, owner, namespace, resource ID và image digest.
+Produce a list of staging resources from read-only cloud inventory and Kubernetes inventory. Identify public endpoints, owners, namespaces, resource IDs, and image digests.
 
-**Sản phẩm cần nộp:** Bảng quan hệ giữa hostname, load balancer, service, workload và owner. Không xuất secret value.
+**Deliverable:** A relationship table linking hostname, load balancer, service, workload, and owner. Do not dump secret values.
 
-### Bài tập 5: Bàn giao phát hiện ngoài scope
+### Exercise 5: Handing Over Out-of-Scope Findings
 
-Giả sử api.orderhub.example.com trỏ tới vendor gateway. Viết một ghi chú bàn giao giải thích vì sao hostname được ghi nhận, vì sao target chưa được kiểm tra và cần xác nhận gì để tiếp tục.
+Assume `api.orderhub.example.com` points to a vendor gateway. Write a handover note explaining why the hostname is recorded, why the target has not been tested, and what confirmation is required to proceed.
 
-**Sản phẩm cần nộp:** Một scope decision có trạng thái pending, bằng chứng và người cần xác nhận.
+**Deliverable:** A scope decision with status `pending`, evidence, and required approver.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học hoàn thành khi có thể chứng minh rằng mọi phép kiểm tra đều có căn cứ ủy quyền; phân biệt đúng tài sản trong và ngoài phạm vi; thu thập tài sản từ ít nhất ba nhóm nguồn; lưu bằng chứng có timestamp; phân loại confidence; xử lý đúng quan hệ bên thứ ba; và bàn giao một inventory có thể truy vết.
+Learners complete the exercise when they can demonstrate that every check is backed by authorization; correctly distinguish in-scope and out-of-scope assets; collect assets from at least three source categories; preserve timestamped evidence; classify confidence; handle third-party relationships properly; and hand over a traceable inventory.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao quyền sở hữu domain không tự động đồng nghĩa với quyền kiểm tra mọi IP mà domain trỏ tới?
-2. Certificate SAN cung cấp loại bằng chứng nào và có giới hạn gì?
-3. Khi redirect dẫn tới hostname ngoài allowlist, cần làm gì?
-4. Khi nào có thể thực hiện port scan?
-5. Vì sao cần lưu account/project cùng cloud resource ID?
-6. Làm thế nào phân biệt tài sản confirmed với candidate?
-7. Vì sao không nên đọc secret value khi lập inventory?
-8. Khi phát hiện endpoint có vẻ public ngoài dự kiến, bằng chứng tối thiểu cần lưu là gì?
-9. Tại sao cần giữ timestamp cho DNS và IP?
-10. Điều kiện nào yêu cầu dừng hoạt động khám phá?
+1. Why does owning a domain not automatically grant authorization to test every IP the domain points to?
+2. What kind of evidence does a certificate SAN provide, and what are its limitations?
+3. What should be done when a redirect leads to a hostname outside the allowlist?
+4. When may a port scan be performed?
+5. Why should account/project be stored alongside cloud resource IDs?
+6. How do you distinguish a confirmed asset from a candidate asset?
+7. Why should secret values not be read during inventory collection?
+8. When an unexpectedly public endpoint is discovered, what minimal evidence should be preserved?
+9. Why is preserving timestamps important for DNS and IP records?
+10. Which conditions require halting discovery activities?
 
-## Thuật ngữ
+## Glossary
 
-- **Asset discovery:** Hoạt động tìm và xác minh tài sản thuộc hệ thống.
-- **Allowlist:** Danh sách mục tiêu và phương pháp được phép.
-- **Denylist:** Danh sách mục tiêu bị loại trừ.
-- **Passive discovery:** Thu thập dữ liệu có sẵn mà không chủ động kiểm tra trực tiếp mục tiêu.
-- **Active discovery:** Gửi truy vấn hoặc lưu lượng có kiểm soát để xác minh tài sản.
-- **Certificate Transparency:** Cơ chế ghi nhận công khai các certificate TLS được cấp.
-- **SAN:** Subject Alternative Name, trường chứa hostname hoặc định danh khác trong certificate.
-- **CNAME:** DNS record tạo bí danh trỏ tới một hostname khác.
-- **Cloud resource ID:** Định danh tài nguyên trong cloud provider.
-- **Ephemeral asset:** Tài sản tồn tại ngắn hạn hoặc thay đổi thường xuyên.
-- **Scope:** Ranh giới mục tiêu và hoạt động được ủy quyền.
-- **Evidence:** Dữ liệu hỗ trợ xác nhận một phát hiện.
-- **Confidence:** Mức độ tin cậy của kết luận dựa trên bằng chứng.
-- **Third-party asset:** Tài sản do nhà cung cấp hoặc đơn vị khác quản lý.
-- **Attack surface register:** Danh mục tài sản, điểm vào, exposure, owner và quan hệ phục vụ quản lý bề mặt tấn công.
+- **Asset discovery:** The activity of finding and verifying assets belonging to a system.
+- **Allowlist:** List of permitted targets and methods.
+- **Denylist:** List of excluded targets.
+- **Passive discovery:** Collecting available data without actively probing targets directly.
+- **Active discovery:** Sending controlled queries or traffic to verify assets.
+- **Certificate Transparency:** Public mechanism for logging issued TLS certificates.
+- **SAN:** Subject Alternative Name, a field containing hostnames or other identifiers in a certificate.
+- **CNAME:** DNS record creating an alias pointing to another hostname.
+- **Cloud resource ID:** Resource identifier within a cloud provider.
+- **Ephemeral asset:** Short-lived or frequently changing asset.
+- **Scope:** Boundaries of authorized targets and activities.
+- **Evidence:** Data supporting confirmation of a finding.
+- **Confidence:** Level of certainty of a conclusion based on evidence.
+- **Third-party asset:** Asset managed by a vendor or another external party.
+- **Attack surface register:** Structured catalog of assets, entry points, exposure, owners, and relationships supporting attack surface management.
 
-Khám phá tài sản chỉ có giá trị khi mỗi phát hiện có thể truy về nguồn và phạm vi được phê duyệt. Ghi nhận rõ điều đã xác minh, điều còn nghi vấn và điều nằm ngoài phạm vi giúp nhóm bảo mật tạo inventory đáng tin cậy, bảo vệ hệ thống trong lúc thu thập dữ liệu và cung cấp đầu vào chính xác cho việc ưu tiên giảm bề mặt tấn công.
-
+Asset discovery is only valuable when every finding can be traced back to its source and approved scope. Clearly documenting what is verified, what remains questionable, and what is out of scope helps the security team build a trustworthy inventory, protect systems during data collection, and provide accurate inputs for prioritizing attack surface reduction.

@@ -1,55 +1,55 @@
-# Security Metric: đo lường hiệu quả bảo mật bằng bằng chứng và quyết định
+# Security Metrics: Measuring Security Effectiveness Through Evidence and Decisions
 
-## 1. Security Metric là gì và vì sao Security Assurance cần đo lường?
+## 1. What Is a Security Metric and Why Does Security Assurance Need Measurement?
 
-**Security metric (chỉ số đo lường bảo mật)** là một đại lượng được định nghĩa rõ về **đối tượng, công thức, nguồn dữ liệu, khoảng thời gian và cách diễn giải**, dùng để theo dõi trạng thái, hiệu quả hoặc rủi ro liên quan đến một mục tiêu bảo mật. Một metric có ích khi người đọc biết **nó đo điều gì, không đo điều gì, độ đáng tin ra sao và sẽ làm gì khi giá trị thay đổi**.
+A **security metric** is a quantity clearly defined in terms of **subject, formula, data source, time window, and interpretation**, used to track status, effectiveness, or risk related to a security objective. A metric is useful when readers know **what it measures, what it does not measure, how reliable it is, and what action will be taken when its value changes**.
 
-Trong chương **Metrics và reporting** của module **SECURITY_SECURITY_ASSURANCE**, đích đến không phải vẽ nhiều biểu đồ hơn mà là **xây dựng cách đánh giá có bằng chứng** hệ thống đáp ứng security objectives: từ risk assessment, security requirements, controls đến testing, audit, remediation và assurance liên tục trong quá trình phát triển và vận hành.
+In the **Metrics and Reporting** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the destination is not drawing more charts, but **building an evidence-based assessment** that the system meets its security objectives: from risk assessment, security requirements, and controls to testing, auditing, remediation, and continuous assurance across development and operations.
 
-Ví dụ, nhóm vận hành ghi:
+For example, an operations team writes:
 
-> “95% máy chủ đã được quét lỗ hổng.”
+> "95% of servers have been scanned for vulnerabilities."
 
-Đây mới là thông tin bước đầu. Một người làm assurance phải hỏi: 95% của **tập máy chủ nào**, trong **thời gian nào**, công cụ có truy cập được cả các máy chủ quan trọng không, kết quả scan có **còn mới**, có kiểm chất lượng scan không, những máy chưa quét có rủi ro cao không? Chỉ số có thể đẹp trong khi 5% chưa quét chính là các máy Internet-facing quan trọng.
+This is only preliminary information. An assurance practitioner must ask: 95% of **which server population**, over **what time window**, whether the tool can reach critical servers, whether scan results are **still fresh**, whether scan quality was verified, and whether unscanned servers carry high risk? The indicator can look good while the unscanned 5% are the critical Internet-facing servers.
 
-Một metric đáng tin phải cho phép diễn đạt cụ thể hơn:
+A trustworthy metric must enable a more specific statement:
 
-> “Trong 200 workload production thuộc inventory snapshot ngày 30/09, 190 workload có bản quét có hiệu lực trong 7 ngày gần nhất; 10 workload thiếu bằng chứng quét, gồm 3 workload Tier-1. **Validated scan coverage = 190/200 = 95%**, không đồng nghĩa 95% workload an toàn hoặc đã hết lỗ hổng.”
+> "Among 200 production workloads in the September 30 inventory snapshot, 190 workloads have a valid scan within the last 7 days; 10 workloads lack scan evidence, including 3 Tier-1 workloads. **Validated scan coverage = 190/200 = 95%**, which does not mean 95% of workloads are secure or free of vulnerabilities."
 
-Đây là ví dụ giả lập. Điểm quan trọng là **mẫu số, cửa sổ thời gian, độ mới, rủi ro của các phần thiếu, và giới hạn kết luận**.
+This is a simulated example. The key points are **denominator, time window, freshness, risk of the missing portion, and conclusion boundaries**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt *measurement*, *metric*, KPI, KRI, KCI, SLI/SLO và các tín hiệu quan sát.
-2. Thiết kế metric từ **mục tiêu/rủi ro/control/decision** thay vì bắt đầu từ dashboard sẵn có.
-3. Định nghĩa **đơn vị đo, tập tổng thể, tử số, mẫu số, kỳ, bộ lọc, dữ liệu thiếu** và chủ sở hữu.
-4. Tính và diễn giải các metric liên quan tới asset coverage, vulnerability management, IAM, security testing, detection, incident response, recovery và compliance.
-5. Nhận diện sai lệch do chất lượng dữ liệu, missing telemetry, sampling, aggregation và khả năng “làm đẹp KPI”.
-6. Thiết kế threshold, SLO, baseline, trend, alert và action plan phù hợp mức rủi ro.
-7. Xây **security metric catalogue**, evidence lineage và báo cáo phục vụ security assurance liên tục.
-8. Đánh giá một bảng số liệu minh họa, xác định khoảng trống, đề xuất cải thiện và báo cáo có giới hạn.
+1. Distinguish *measurement*, *metric*, KPI, KRI, KCI, SLI/SLO, and observability signals.
+2. Design metrics starting from **objectives/risks/controls/decisions** rather than starting from an existing dashboard.
+3. Define **unit of measurement, population, numerator, denominator, period, filters, missing data**, and owners.
+4. Calculate and interpret metrics related to asset coverage, vulnerability management, IAM, security testing, detection, incident response, recovery, and compliance.
+5. Identify biases from data quality, missing telemetry, sampling, aggregation, and "KPI gaming."
+6. Design thresholds, SLOs, baselines, trends, alerts, and action plans aligned with risk levels.
+7. Build a **security metric catalogue**, evidence lineage, and reports serving continuous security assurance.
+8. Evaluate an illustrative data table, identify gaps, propose improvements, and report with explicit limitations.
 
-**Phạm vi:** bài tập trung vào thiết kế, sử dụng và kiểm chứng **security metrics**. Con số, ngưỡng và dữ liệu trong các ví dụ là giả lập để thực hành; không phải benchmark bắt buộc hoặc lời khẳng định về môi trường sản xuất.
+**Scope:** this lesson focuses on designing, using, and verifying **security metrics**. Numbers, thresholds, and data in the examples are simulated for practice; they are not mandatory benchmarks or claims about a production environment.
 
-## 2. Tại sao đếm hoạt động không đủ để đánh giá bảo mật?
+## 2. Why Counting Activities Is Not Enough to Assess Security
 
-Một nhóm có thể triển khai 100 detection rules, tổ chức 20 buổi training và đóng 500 tickets. Những con số này đo **khối lượng hoạt động**, nhưng chưa chứng minh rủi ro đã giảm hoặc control đã hoạt động đúng.
+A team can deploy 100 detection rules, host 20 training sessions, and close 500 tickets. These numbers measure **activity volume**, but do not yet prove that risk has decreased or that controls have operated properly.
 
-| Thống kê hoạt động | Câu hỏi assurance còn bỏ ngỏ | Security metric hữu ích hơn |
+| Activity Statistic | Unanswered Assurance Question | More Useful Security Metric |
 |---|---|---|
-| “Đã chạy 1.000 security scans” | Scan có bao phủ asset quan trọng và có hợp lệ không? | % asset có scan còn hiệu lực, theo tier và điểm mù |
-| “Đã sửa 300 CVEs” | Lỗ hổng nào còn mở, exposed bao lâu, có tái diễn không? | SLA attainment theo severity/exposure, backlog age |
-| “Có 200 detection rules” | Threat scenarios nào phát hiện được với telemetry thật? | Validated scenario–asset detection coverage |
-| “Xử lý 50 incidents” | Phát hiện/contain/recover có kịp, mức tác động thế nào? | Detection/containment delay với định nghĩa mốc, recovery validation |
-| “100% backup jobs successful” | Backup có restore được và dữ liệu có nhất quán? | Verified restore success, RPO/RTO achievement |
-| “Đã hoàn tất audit” | Scope/evidence đủ, findings đã được xác minh fix chưa? | Evidence coverage, critical findings aging, retest closure |
-| “Đã yêu cầu MFA” | Tất cả đường xác thực trong scope có enforce MFA đúng không? | Effective MFA coverage trên identities/flows có áp dụng |
+| "Ran 1,000 security scans" | Did scans cover critical assets and are they valid? | % of assets with valid, fresh scans, by tier and blind spots |
+| "Fixed 300 CVEs" | Which vulnerabilities remain open, exposed how long, any recurrence? | SLA attainment by severity/exposure, backlog age |
+| "Have 200 detection rules" | Which threat scenarios are detectable with real telemetry? | Validated scenario–asset detection coverage |
+| "Handled 50 incidents" | Were detection/containment/recovery timely, and what was the impact? | Detection/containment delay with defined milestones, recovery validation |
+| "100% backup jobs successful" | Can backups be restored and is data consistent? | Verified restore success, RPO/RTO achievement |
+| "Completed audit" | Were scope/evidence sufficient and fixes verified? | Evidence coverage, critical findings aging, retest closure |
+| "Required MFA" | Do all in-scope authentication paths enforce MFA properly? | Effective MFA coverage across applicable identities/flows |
 
-**Không phải số lượng hoạt động luôn vô ích.** Nó có thể là *operational capacity metric* để dự báo nhân lực. Vấn đề nằm ở việc **dùng output metric làm bằng chứng outcome không có quan hệ kiểm chứng**.
+**Activity counts are not always useless.** They can serve as an *operational capacity metric* for staffing forecasts. The problem lies in **using an output metric as unverified evidence of an outcome**.
 
-### 2.1. Ba tầng đo lường
+### 2.1. Three Layers of Measurement
 
 ```mermaid
 flowchart TD
@@ -63,370 +63,370 @@ flowchart TD
     G --> B
 ```
 
-Ví dụ mục tiêu **giảm nguy cơ lộ dữ liệu**:
+Example for the objective **reducing data exposure risk**:
 
-- **Hoạt động:** số lần kiểm tra IAM policies.
-- **Control operation:** quyền ngoài scope bị từ chối ở test case đúng điều kiện.
-- **Outcome/risk signal:** số trường hợp public exposure được xác minh và thời gian tồn tại.
-- **Assurance evidence:** inventory đúng, test positive/negative, cấu hình và audit events phù hợp kỳ.
+- **Activity:** number of IAM policy reviews.
+- **Control operation:** out-of-scope access is denied in properly conditioned test cases.
+- **Outcome/risk signal:** number of verified public exposures and their duration.
+- **Assurance evidence:** accurate inventory, positive/negative tests, configurations, and audit events matching the period.
 
-Mỗi tầng hữu ích cho một câu hỏi khác nhau. Không nên biến một tín hiệu đơn lẻ thành lời khẳng định tổng thể rằng dữ liệu đã được bảo vệ hoàn toàn.
+Each layer is useful for a different question. Do not turn a single signal into a sweeping claim that data is completely protected.
 
-## 3. Phân biệt Measurement, Metric, KPI, KRI, KCI và SLI/SLO
+## 3. Distinguishing Measurement, Metric, KPI, KRI, KCI, and SLI/SLO
 
-### 3.1. Bộ thuật ngữ cơ bản
+### 3.1. Core Terminology
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Measurement / observation** | Giá trị ghi nhận trực tiếp từ nguồn, trước khi diễn giải | “Event đến SIEM lúc 10:04 UTC”; “21 findings còn mở” |
-| **Metric** | Phép đo được tính theo định nghĩa, có scope/time/unit | “Tỷ lệ asset có valid log coverage = 96%” |
-| **KPI — Key Performance Indicator** | Chỉ số then chốt về tiến độ/hiệu quả đạt mục tiêu hoạt động | “% critical vulnerabilities fixed within approved SLA” |
-| **KRI — Key Risk Indicator** | Chỉ số cảnh báo xu hướng tăng/giảm exposure hoặc rủi ro | “Số internet-facing assets có critical exposure quá hạn” |
-| **KCI — Key Control Indicator** | Chỉ số về trạng thái hoặc hiệu lực của một control | “% privileged grants có approval hợp lệ và review đúng hạn” |
-| **SLI — Service Level Indicator** | Đại lượng quan sát về chất lượng một dịch vụ/capability | “Tỷ lệ audit events đến log destination trong 5 phút” |
-| **SLO — Service Level Objective** | Mục tiêu mức chất lượng của SLI trong một thời kỳ | “99% required audit events đến trong 5 phút trong kỳ” |
-| **SLA — Service Level Agreement** | Thỏa thuận mức dịch vụ và trách nhiệm giữa các bên | Nghĩa vụ/điều khoản về phản hồi hoặc cung cấp dịch vụ |
-| **Leading indicator** | Tín hiệu có thể cảnh báo sớm nguy cơ/giảm chất lượng | “Tỷ lệ control tests sắp hết hiệu lực” |
-| **Lagging indicator** | Phản ánh kết quả đã xảy ra | “Số incident ảnh hưởng customer data trong quý” |
+| **Measurement / observation** | Value recorded directly from a source, prior to interpretation | "Event arrived at SIEM at 10:04 UTC"; "21 open findings" |
+| **Metric** | Measurement computed per a definition, with scope/time/unit | "Percentage of assets with valid log coverage = 96%" |
+| **KPI — Key Performance Indicator** | Key indicator of progress or effectiveness in achieving operational goals | "% critical vulnerabilities fixed within approved SLA" |
+| **KRI — Key Risk Indicator** | Indicator warning of increasing or decreasing exposure or risk trends | "Number of internet-facing assets with overdue critical exposure" |
+| **KCI — Key Control Indicator** | Indicator of the status or effectiveness of a control | "% privileged grants with valid approval and on-time review" |
+| **SLI — Service Level Indicator** | Observed quantity regarding the quality of a service/capability | "Percentage of audit events reaching the log destination within 5 minutes" |
+| **SLO — Service Level Objective** | Target quality level for an SLI within a period | "99% of required audit events arrive within 5 minutes in the period" |
+| **SLA — Service Level Agreement** | Service level agreement and obligations between parties | Terms/obligations regarding response or service delivery |
+| **Leading indicator** | Signal that can provide early warning of risk or quality degradation | "Percentage of control tests nearing expiration" |
+| **Lagging indicator** | Reflects results that have already occurred | "Number of incidents affecting customer data in the quarter" |
 
-KPI, KRI và KCI **không phải các tập tách biệt tuyệt đối**: một metric có thể được dùng ở nhiều vai trò tùy quyết định và chủ thể. Ví dụ tỷ lệ secrets chưa rotate có thể là tín hiệu hoạt động cho platform, KCI cho control owner và KRI cho risk committee. Phải ghi **mục đích sử dụng**, không chỉ dán nhãn.
+KPI, KRI, and KCI **are not mutually exclusive sets**: one metric can serve multiple roles depending on the decision and stakeholder. For example, the percentage of unrotated secrets may be an operational signal for platform, a KCI for the control owner, and a KRI for the risk committee. Always state the **intended use**, not just a label.
 
-### 3.2. Ví dụ với privilege management
+### 3.2. Example with Privilege Management
 
-**Security objective:** người dùng và workload chỉ có quyền cần thiết.
+**Security objective:** users and workloads hold only necessary permissions.
 
-| Dữ kiện/metric | Loại sử dụng | Ý nghĩa |
+| Fact/Metric | Usage Type | Meaning |
 |---|---|---|
-| Số IAM grant events trong tháng | Measurement/activity | Khối lượng thay đổi cần xử lý |
-| % privileged grants có approval và đúng policy | KCI/KPI | Bằng chứng control cấp quyền vận hành |
-| Số admin identities không owner | KRI | Exposure và thiếu governance |
-| 95th percentile thời gian thu hồi quyền khi offboarding | KPI/SLI | Hiệu quả quy trình thu hồi |
-| Số confirmed privilege misuse incidents | Lagging KRI | Tác động đã được phát hiện, phụ thuộc detection coverage |
+| Number of IAM grant events in the month | Measurement/activity | Volume of changes to process |
+| % privileged grants with approval and policy compliance | KCI/KPI | Evidence that access-granting control operates |
+| Number of admin identities without an owner | KRI | Exposure and governance gap |
+| 95th percentile time to revoke access upon offboarding | KPI/SLI | Effectiveness of the revocation process |
+| Number of confirmed privilege misuse incidents | Lagging KRI | Detected impact, dependent on detection coverage |
 
-Không thể suy ra “không có privilege misuse” từ 0 incidents nếu logging và detection coverage chưa được kiểm.
+One cannot infer "no privilege misuse" from 0 incidents if logging and detection coverage have not been verified.
 
-### 3.3. KPI không thay thế risk assessment
+### 3.3. KPIs Do Not Replace Risk Assessment
 
-Metric là công cụ **theo dõi bằng chứng và ưu tiên hành động**, không phải phương pháp đầy đủ để đo xác suất attacker thành công hoặc tác động kinh tế. Khi dùng KRI cần ghi threat scenario, exposure, asset criticality, dữ liệu hỗ trợ và giới hạn suy luận.
+Metrics are tools for **tracking evidence and prioritizing actions**, not a complete method for measuring attacker success probability or economic impact. When using a KRI, state the threat scenario, exposure, asset criticality, supporting data, and limits of inference.
 
-## 4. Thiết kế metric bắt đầu từ quyết định
+## 4. Designing Metrics Starting from Decisions
 
-Thay vì hỏi “dashboard có dữ liệu gì?”, hãy bắt đầu từ **quyết định mà metric phải hỗ trợ**.
+Instead of asking "what data does the dashboard have?", start from the **decision the metric must support**.
 
-### 4.1. Chuỗi Goal–Question–Metric (GQM)
+### 4.1. The Goal–Question–Metric (GQM) Chain
 
-Phương pháp thực hành:
+Practical approach:
 
-1. **Goal:** mục tiêu nghiệp vụ/bảo mật cần bảo vệ là gì?
-2. **Question:** người phụ trách cần biết điều gì để xác định trạng thái hoặc quyết định?
-3. **Metric:** đại lượng nào có dữ liệu đáng tin và quan hệ đủ rõ với câu hỏi?
-4. **Action:** giá trị nào/biến động nào kích hoạt investigation, remediation hoặc chấp nhận rủi ro?
-5. **Validation:** bằng chứng nào kiểm được công thức và chất lượng đầu vào?
+1. **Goal:** what business/security objective needs to be protected?
+2. **Question:** what does the accountable owner need to know to determine status or make a decision?
+3. **Metric:** which quantity has reliable data and a clear enough relationship to the question?
+4. **Action:** what value or change triggers investigation, remediation, or risk acceptance?
+5. **Validation:** what evidence verifies the formula and input quality?
 
-Ví dụ:
+Example:
 
 ```text
 Goal:
-  Giảm nguy cơ bị chiếm quyền điều hành production.
+  Reduce the risk of production control-plane takeover.
 Question:
-  Mọi đặc quyền quan trọng có được phê duyệt và kiểm tra lại đúng không?
+  Are all critical privileges properly approved and periodically reviewed?
 Metric:
   Verified privileged-access review coverage.
 Numerator:
-  Số privileged identity–role assignments trong scope có review hợp lệ.
+  Number of in-scope privileged identity–role assignments with a valid review.
 Denominator:
-  Tất cả privileged identity–role assignments applicable trong kỳ.
+  All applicable privileged identity–role assignments in the period.
 Action:
-  Bất kỳ assignment critical không review → triage và escalation.
+  Any unreviewed critical assignment → triage and escalation.
 Validation:
-  Reconcile IAM effective grants với audit/change/review records.
+  Reconcile IAM effective grants with audit/change/review records.
 ```
 
-### 4.2. Một metric có ý nghĩa nên có những gì?
+### 4.2. What Should a Meaningful Metric Include?
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| **ID/name** | Người khác biết chính xác đang dùng định nghĩa metric nào? |
-| **Purpose & decision** | Ai dùng và sẽ quyết định gì? |
-| **Related risk/objective/control** | Metric liên kết yêu cầu/đe dọa nào? |
-| **Unit** | Count, %, duration, events/hour, ratio hay tiền? |
-| **Population** | Tập nào được tính; ai tạo inventory và cách reconcile? |
-| **Numerator/denominator** | Đếm phần tử nào và loại bỏ phần nào? |
-| **Time window** | Kỳ, timezone, cutoff, event time hay ingest time? |
-| **Sources/lineage** | API/log/ticket/test nào, version nào, retention? |
-| **Data quality** | Missing, duplicate, stale, quyền bị chặn, clock skew xử lý ra sao? |
-| **Methodology** | Filter, aggregation, sampling và quy tắc tính cụ thể? |
+| **ID/name** | Do others know exactly which metric definition is being used? |
+| **Purpose & decision** | Who uses it and what will they decide? |
+| **Related risk/objective/control** | Which requirement or threat does the metric link to? |
+| **Unit** | Count, %, duration, events/hour, ratio, or currency? |
+| **Population** | Which set is counted; who produces the inventory and how is it reconciled? |
+| **Numerator/denominator** | Which elements are counted and which are excluded? |
+| **Time window** | Period, timezone, cutoff, event time vs ingest time? |
+| **Sources/lineage** | Which API/log/ticket/test, which version, retention? |
+| **Data quality** | How are missing, duplicate, stale, permission-blocked, or clock-skew cases handled? |
+| **Methodology** | Specific filters, aggregation, sampling, and calculation rules? |
 | **Segments** | Tier, environment, account, criticality, severity, owner? |
-| **Target/threshold** | Mục tiêu dựa trên risk appetite hoặc SLO, ai duyệt? |
-| **Action owner** | Ai điều tra, sửa và xác minh khi lệch? |
-| **Evidence/verification** | Reviewer có thể tái lập từ nguồn và test IDs? |
-| **Version/change trigger** | Thay đổi định nghĩa hoặc hệ thống khi nào phải rebaseline? |
+| **Target/threshold** | Target based on risk appetite or SLO, and who approves it? |
+| **Action owner** | Who investigates, fixes, and verifies on deviation? |
+| **Evidence/verification** | Can a reviewer reproduce it from sources and test IDs? |
+| **Version/change trigger** | When must definition or system changes trigger rebaselining? |
 
-Không nhất thiết tạo một tài liệu rất dài cho mọi counter kỹ thuật; nhưng những metric được dùng trong **quản trị rủi ro, audit hoặc cam kết assurance** nên có các thuộc tính trên ở mức đủ để kiểm lại.
+It is not necessary to write a lengthy document for every technical counter; however, metrics used in **risk governance, audits, or assurance commitments** should have these attributes at a level sufficient for re-verification.
 
-### 4.3. SMART là công cụ rà soát, không thay định nghĩa
+### 4.3. SMART Is a Review Tool, Not a Substitute for Definition
 
-Một metric nên đủ **Specific, Measurable, Achievable, Relevant, Time-bound** để hỗ trợ hành động. Tuy nhiên, câu “đạt 100% security” nghe rõ mục tiêu nhưng không đo được. Câu “mọi production break-glass access events thuộc kỳ có approval và post-use review trong 24 giờ theo policy” có đối tượng và tiêu chí cụ thể hơn, dù vẫn cần định nghĩa approval, event population và trường hợp ngoại lệ.
+A metric should be **Specific, Measurable, Achievable, Relevant, and Time-bound** enough to drive action. However, "achieve 100% security" states an aim clearly yet is unmeasurable. "All in-period production break-glass access events have approval and post-use review within 24 hours per policy" has a concrete subject and criteria, though it still requires defining approval, event population, and exceptions.
 
-## 5. Mẫu số, tập tổng thể, thời gian và đơn vị đếm
+## 5. Denominator, Population, Time, and Counting Units
 
-Nhiều sai lầm security metrics bắt đầu từ **chọn sai denominator**, không phải phép chia.
+Many security metric errors begin with **choosing the wrong denominator**, not with division.
 
-### 5.1. Tử số và mẫu số phải cùng scope
+### 5.1. Numerator and Denominator Must Share the Same Scope
 
 \[
-\text{Coverage}=\frac{\text{Số đơn vị đạt điều kiện được xác minh}}
-{\text{Tất cả đơn vị applicable trong scope}}\times100\%.
+\text{Coverage}=\frac{\text{Number of units meeting verified conditions}}
+{\text{All applicable units in scope}}\times100\%.
 \]
 
-Để dùng công thức đúng, cần nói rõ đơn vị: **asset, principal, privileged grant, service–scenario, control–asset pair, test run hay request**? Không thể so số rule với số threat scenario rồi gọi đó là “tỷ lệ phát hiện”.
+To use the formula properly, clarify the unit: **asset, principal, privileged grant, service–scenario, control–asset pair, test run, or request**? You cannot compare rule count against threat scenario count and call it a "detection rate."
 
-### 5.2. Asset snapshot và asset-through-time khác nhau
+### 5.2. Asset Snapshot vs Asset-Through-Time Differ
 
-Giả sử ngày 30/09 có 100 production workloads, nhưng 12 workloads đã được tạo rồi xóa trong quý. Có hai câu hỏi khác nhau:
+Suppose on September 30 there are 100 production workloads, but 12 workloads were created and deleted during the quarter. There are two distinct questions:
 
-- **Point-in-time coverage:** trong **100 workload đang tồn tại tại 30/09**, bao nhiêu có EDR agent hoạt động?
-- **Period-of-time coverage:** trong **mọi workload từng hoạt động trong Q3**, bao nhiêu có EDR trong thời gian hoạt động theo chính sách?
+- **Point-in-time coverage:** among the **100 workloads existing on September 30**, how many have an active EDR agent?
+- **Period-of-time coverage:** among **all workloads active at any time in Q3**, how many had EDR during their active lifetime per policy?
 
-Không lấy inventory cuối kỳ để kết luận toàn bộ quý nếu tài sản ngắn hạn không nằm trong mẫu số. Với ephemeral workloads có thể cần tính theo **workload-hour**, **deployment** hoặc **event time interval** thay vì chỉ đếm instance IDs. Chọn đơn vị phải phù hợp security objective.
+Do not use end-of-period inventory to draw conclusions about the whole quarter if short-lived assets are missing from the denominator. For ephemeral workloads, you may need to measure by **workload-hour**, **deployment**, or **event time interval** rather than counting instance IDs alone. Unit selection must match the security objective.
 
-### 5.3. Các trường hợp đặc biệt
+### 5.3. Special Cases
 
-| Trường hợp | Cách xử lý đúng |
+| Case | Proper Handling |
 |---|---|
-| **Denominator = 0** | Metric không xác định/không áp dụng theo tiêu chí, không tự báo 100% |
-| **Missing evidence** | Giữ trong population nếu applicable; ghi INCOMPLETE/UNVALIDATED, không chuyển PASS |
-| **Not applicable** | Chỉ loại khi có rationale, owner và phê duyệt |
-| **Out of scope** | Công bố phạm vi, không biến thành câu “toàn công ty” |
-| **Duplicate assets/events** | Định nghĩa canonical ID, de-duplicate theo nguồn và rule đã nêu |
-| **Ephemeral assets** | Đo theo vòng đời hoặc thời lượng hiện diện, không chỉ snapshot |
-| **Unknown owner** | Ghi data quality/governance gap, không tự loại asset |
-| **Timezone/clock skew** | Dùng UTC hoặc chuẩn đã chốt, ghi mốc event/ingest và sai lệch đồng hồ |
-| **Stale data** | Có freshness threshold, tách stale hoặc invalid evidence |
+| **Denominator = 0** | Metric is undefined/not applicable per criteria; do not default to 100% |
+| **Missing evidence** | Keep in population if applicable; mark INCOMPLETE/UNVALIDATED, do not convert to PASS |
+| **Not applicable** | Exclude only with rationale, owner, and approval |
+| **Out of scope** | State scope explicitly; do not turn into a "company-wide" claim |
+| **Duplicate assets/events** | Define canonical ID; deduplicate by stated source and rule |
+| **Ephemeral assets** | Measure over lifecycle or presence duration, not just snapshots |
+| **Unknown owner** | Record data quality/governance gap; do not silently drop asset |
+| **Timezone/clock skew** | Use UTC or fixed standard; record event/ingest timestamps and clock drift |
+| **Stale data** | Enforce freshness threshold; separate stale or invalid evidence |
 
-### 5.4. Weighted metrics có rủi ro
+### 5.4. Weighted Metrics Carry Risks
 
-Một trung bình không trọng số có thể che một tài sản **Tier-1** nguy hiểm. Chẳng hạn 99% workload có agent nhưng 1% còn thiếu là **những hệ thống giữ dữ liệu nhạy cảm nhất**. Có thể phân tầng theo criticality hoặc tính trọng số được duyệt; tuy nhiên phải báo:
+An unweighted average can hide a dangerous **Tier-1** asset. For instance, 99% of workloads have an agent, while the missing 1% are **the systems holding the most sensitive data**. You can stratify by criticality or compute approved weights; however, you must report:
 
-- Coverage tổng thể và **coverage từng tier**.
-- Giá trị tuyệt đối của những gaps quan trọng.
-- Quy tắc trọng số và phiên bản.
-- Những đơn vị chưa đủ bằng chứng.
+- Overall coverage and **coverage per tier**.
+- Absolute counts of critical gaps.
+- Weighting rules and version.
+- Units lacking sufficient evidence.
 
-Không tùy ý thay đổi trọng số sau khi thấy kết quả để làm đẹp dashboard.
+Never arbitrarily adjust weights after seeing results to make a dashboard look better.
 
-## 6. Leading và Lagging Indicators: dùng song song
+## 6. Leading and Lagging Indicators: Using Both Together
 
-**Leading indicators** hỗ trợ phòng ngừa hoặc cảnh báo sớm; **lagging indicators** phản ánh tác động đã xảy ra. Cả hai đều có hạn chế và cần mối liên hệ được xác minh với rủi ro.
+**Leading indicators** support prevention or early warning; **lagging indicators** reflect impact that has already occurred. Both have limitations and require a verified relationship to risk.
 
-| Mục tiêu | Leading indicator | Lagging indicator | Điều cần lưu ý |
+| Objective | Leading Indicator | Lagging Indicator | Caveat |
 |---|---|---|---|
-| Bảo vệ tài khoản đặc quyền | % privileged identities có MFA/least privilege và review hợp lệ | Confirmed privilege abuse incidents | 0 incidents có thể do thiếu detection |
-| Quản lý lỗ hổng | % internet-facing assets được quét mới và ưu tiên đúng | Exploitation incidents, breach-related vulns | Định nghĩa “exploited” và coverage |
-| Bảo vệ dữ liệu | % data stores có effective policy được kiểm | Confirmed unauthorized disclosures | Sự cố lộ dữ liệu khó quan sát đầy đủ |
-| Detection engineering | % critical threat scenarios có validated detector | Missed detections được tìm ra qua incident/purple team | Cần kiểm test validity và logging |
-| Incident response | % responders/playbooks được diễn tập, alert routing health | Observed containment delay, recurrence | Chỉ xét incidents có mốc đo đủ |
-| DR readiness | % critical processes có restore exercise pass còn hiệu lực | Outage recovery overruns hoặc data loss | Một exercise không chứng minh mọi thảm họa |
-| Secure SDLC | % production deployments qua verified security gate | Escaped vulnerabilities trên production | Discovery bias và thay đổi scope |
+| Protect privileged accounts | % privileged identities with MFA/least privilege and valid review | Confirmed privilege abuse incidents | 0 incidents may result from missing detection |
+| Vulnerability management | % internet-facing assets freshly scanned and properly prioritized | Exploitation incidents, breach-related vulns | Define "exploited" and coverage |
+| Data protection | % data stores with verified effective policy | Confirmed unauthorized disclosures | Data disclosure incidents are hard to observe fully |
+| Detection engineering | % critical threat scenarios with validated detector | Missed detections found via incidents/purple team | Verify test validity and logging |
+| Incident response | % responders/playbooks drilled, alert routing health | Observed containment delay, recurrence | Consider only incidents with complete timestamps |
+| DR readiness | % critical processes with valid passing restore exercise | Outage recovery overruns or data loss | One exercise does not prove all disasters |
+| Secure SDLC | % production deployments passing verified security gate | Escaped vulnerabilities in production | Discovery bias and scope shifts |
 
-Không nên coi leading indicator luôn dự báo chắc chắn outcome. Một control có thể có coverage tốt nhưng chưa đủ chặn attacker; một lagging metric có thể giảm vì telemetry bị mất. Security assurance cần **triangulation**: kết hợp nhiều nguồn và phương pháp, đồng thời công bố phần chưa kiểm.
+Do not assume a leading indicator always reliably predicts outcomes. A control may have strong coverage yet fail to stop an attacker; a lagging metric may drop because telemetry was lost. Security assurance requires **triangulation**: combining multiple sources and methods while disclosing unverified areas.
 
-## 7. Security Metric cho asset inventory và telemetry coverage
+## 7. Security Metrics for Asset Inventory and Telemetry Coverage
 
-**Muốn đo bảo mật, trước hết phải biết đối tượng cần bảo vệ.** Nếu chỉ lấy danh sách tài sản xuất hiện trong kết quả scanner, tất cả những tài sản chưa được scanner thấy sẽ biến mất khỏi mẫu số.
+**To measure security, you must first know what needs protecting.** If you only take the asset list appearing in scanner output, every asset unseen by the scanner vanishes from the denominator.
 
-### 7.1. Asset inventory coverage
+### 7.1. Asset Inventory Coverage
 
-Ví dụ định nghĩa:
+Example definition:
 
 \[
 \text{Owner-assigned asset coverage}=
-\frac{\text{Asset applicable có owner được xác minh}}
-{\text{Tổng asset applicable từ inventory đã đối chiếu}}\times100\%.
+\frac{\text{Applicable assets with verified owner}}
+{\text{Total applicable assets from reconciled inventory}}\times100\%.
 \]
 
-Giả sử 240 production assets được đối chiếu từ cloud organization, CMDB và service catalog; 228 assets có owner hợp lệ, 12 assets chưa xác định owner. **Coverage = 228/240 = 95%**.
+Suppose 240 production assets are reconciled from cloud organization, CMDB, and service catalog; 228 assets have valid owners, 12 lack identified owners. **Coverage = 228/240 = 95%**.
 
-Diễn giải đúng: còn 12 tài sản thiếu accountability, trong đó cần nêu tier và dữ liệu. Không viết “95% assets đã an toàn”. Nếu còn accounts chưa được inventory, phải bổ sung **inventory completeness gap**; không được coi 240 là chắc chắn đầy đủ trước khi reconciliation.
+Correct interpretation: 12 assets still lack accountability, and their tiers and data types must be stated. Do not write "95% of assets are secure." If accounts remain uninventoried, add an **inventory completeness gap**; do not treat 240 as guaranteed complete prior to reconciliation.
 
-### 7.2. Security telemetry availability
+### 7.2. Security Telemetry Availability
 
-Đối với 50 nguồn event required trong môi trường đã định:
+For 50 required event sources in a defined environment:
 
 \[
 \text{Validated source coverage}=
-\frac{\text{Số nguồn có event canary hợp lệ đến đúng destination}}
-{\text{Tổng nguồn event required}}\times100\%.
+\frac{\text{Sources with valid canary event reaching the right destination}}
+{\text{Total required event sources}}\times100\%.
 \]
 
-Ví dụ: 42 nguồn PASS, 5 nguồn FAIL, 3 chưa thử. Validated coverage **42/50 = 84%**, không phải “42/47” hoặc “100%” vì 3 chưa thử. Báo riêng 5 FAIL và 3 UNTESTED.
+Example: 42 sources PASS, 5 FAIL, 3 untested. Validated coverage is **42/50 = 84%**, not "42/47" or "100%" because 3 were untested. Report the 5 FAIL and 3 UNTESTED separately.
 
-Một nguồn được đánh PASS nếu bài kiểm đã xác định đủ:
+A source passes only if the test verifies:
 
-- **Event generation:** có action được ủy quyền tạo event thật.
-- **Collection/transport:** source/collector nhận và vận chuyển đúng.
-- **Parsing/schema:** actor, action, resource, outcome, timestamp đúng.
-- **Destination/retention:** record có tại nơi được yêu cầu, với độ trễ trong giới hạn.
-- **Audit provenance:** event/canary ID và run ID đủ để kiểm lại.
+- **Event generation:** an authorized action generates a real event.
+- **Collection/transport:** source/collector receives and transports properly.
+- **Parsing/schema:** actor, action, resource, outcome, timestamp are accurate.
+- **Destination/retention:** record exists at the required sink, within latency limits.
+- **Audit provenance:** event/canary ID and run ID suffice for re-verification.
 
-### 7.3. Freshness của bằng chứng
+### 7.3. Freshness of Evidence
 
-Metric coverage nên có điều kiện **thời hạn hiệu lực**. Ví dụ:
+Coverage metrics should include a **validity window** condition. Example:
 
-> “Asset được tính là covered khi có validated scan trong 7 ngày gần nhất và scanner trả trạng thái hoàn tất, không có lỗi quyền/scope.”
+> "An asset is counted as covered when it has a validated scan within the last 7 days and the scanner returns a completed status with no permission/scope errors."
 
-Nếu 180/200 assets từng được scan nhưng chỉ 160 có kết quả còn hiệu lực, validated freshness coverage là **160/200 = 80%**, không phải 90%. Cần định nghĩa quy tắc khi công cụ không chạy hoặc cập nhật data trễ.
+If 180/200 assets were scanned at some point but only 160 have still-valid results, validated freshness coverage is **160/200 = 80%**, not 90%. Define rules for when tools fail to run or data updates lag.
 
-### 7.4. Mất telemetry có thể làm metric đẹp lên
+### 7.4. Telemetry Loss Can Make Metrics Look Better
 
-Khi log pipeline ngừng, dashboard có thể hiển thị 0 suspicious events và 0 detections failed. Đây không phải bằng chứng rủi ro giảm. Nên dùng **independent pipeline health metrics** (source heartbeats, ingestion delay, dropped event count, schema validation rate) và đánh trạng thái **DATA DEGRADED** khi không đủ điều kiện quan sát.
+When a log pipeline stops, a dashboard may display 0 suspicious events and 0 failed detections. This is not evidence of reduced risk. Use **independent pipeline health metrics** (source heartbeats, ingestion delay, dropped event count, schema validation rate) and mark **DATA DEGRADED** when observation conditions are insufficient.
 
-## 8. Security Metric trong Vulnerability Management
+## 8. Security Metrics in Vulnerability Management
 
-Vulnerability metrics giúp biết **coverage, tốc độ triage/remediation và exposure còn lại**, nhưng phải kết hợp mức độ quan trọng tài sản, khả năng bị khai thác, đường tiếp cận và vòng đời asset.
+Vulnerability metrics show **coverage, triage/remediation speed, and remaining exposure**, but must be combined with asset criticality, exploitability, reachability, and asset lifecycle.
 
-### 8.1. Các metric cơ bản
+### 8.1. Core Metrics
 
-| Metric | Công thức/đơn vị | Câu hỏi quyết định |
+| Metric | Formula/Unit | Decision Question |
 |---|---|---|
-| **Validated scan coverage** | Assets có scan đủ chất lượng trong cửa sổ / assets applicable | Có bỏ sót nơi nào? |
-| **Open vulnerability count** | Số findings còn mở theo định nghĩa canonical finding | Backlog hiện có và thay đổi ra sao? |
-| **High-risk exposure backlog** | Số confirmed high-risk findings còn mở trên assets thuộc scope | Những vấn đề ưu tiên nào chưa xử lý? |
-| **SLA remediation attainment** | Findings due trong cohort có verified fix trước hạn / findings due trong cohort | Control remediation có đạt chính sách? |
-| **Median / P90 time-to-remediate** | Phân phối thời gian từ mốc xác định đến verified fix | Có outliers kéo dài nguy cơ? |
-| **Overdue age** | Thời gian quá hạn của findings còn mở | Khoảng tồn dư rủi ro kéo dài bao lâu? |
-| **Reopen/recurrence rate** | Findings reopen/tái diễn theo định nghĩa / cohort | Fix có bền vững không? |
-| **Validation coverage** | Findings được xác minh trạng thái bằng evidence / findings cần xác minh | Có tin được dashboard “resolved” không? |
+| **Validated scan coverage** | Assets with quality scan in window / applicable assets | Are any places being missed? |
+| **Open vulnerability count** | Number of open findings per canonical finding definition | What is the current backlog and how is it changing? |
+| **High-risk exposure backlog** | Open confirmed high-risk findings on in-scope assets | Which priority issues remain unaddressed? |
+| **SLA remediation attainment** | Due findings in cohort with verified fix on time / due findings in cohort | Is remediation control meeting policy? |
+| **Median / P90 time-to-remediate** | Distribution of time from start milestone to verified fix | Are outliers prolonging risk? |
+| **Overdue age** | Time past deadline for open findings | How long does residual risk persist? |
+| **Reopen/recurrence rate** | Reopened/recurring findings per definition / cohort | Are fixes durable? |
+| **Validation coverage** | Findings with status verified by evidence / findings requiring verification | Can the "resolved" dashboard be trusted? |
 
-### 8.2. Định nghĩa cohort cho SLA
+### 8.2. Defining a Cohort for SLA
 
-Ví dụ policy yêu cầu verified fix của findings critical trong **7 ngày kể từ mốc bắt đầu tính đã phê duyệt**. Trong tháng 9 có 20 findings đến hạn:
+Suppose policy requires verified fixes for critical findings within **7 days from the approved start milestone**. In September, 20 findings come due:
 
-- 15 findings có verified fix trước/đúng hạn.
-- 3 findings fix sau hạn.
-- 2 findings còn mở tại thời điểm khóa báo cáo.
+- 15 findings have verified fixes before/on time.
+- 3 findings are fixed late.
+- 2 findings remain open at report cutoff.
 
 \[
 \text{On-time remediation rate}=\frac{15}{20}\times100\%=75\%.
 \]
 
-**Không lấy 15/18** bằng cách loại hai findings chưa sửa khỏi mẫu số: chính các findings đến hạn nhưng chưa đóng mới thể hiện vi phạm thời hạn.
+**Do not compute 15/18** by removing the two unfixed findings from the denominator: it is precisely the due-but-unclosed findings that demonstrate deadline breaches.
 
-Mốc bắt đầu có thể là detection, validation, ticket creation hoặc SLA start theo chính sách; cần công bố để không thao túng thời gian. Một phát hiện xác minh lại là false positive có thể được loại theo quy tắc triage có evidence, không xóa tùy ý để tăng tỷ lệ.
+The start milestone may be detection, validation, ticket creation, or SLA start per policy; disclose it so timelines cannot be manipulated. A finding re-verified as a false positive may be excluded under evidenced triage rules, never deleted arbitrarily to boost rates.
 
-### 8.3. MTTx và phân phối thời gian
+### 8.3. MTTx and Time Distributions
 
-Ví dụ có 5 findings được verified fixed sau **2, 3, 4, 5, 30 ngày**:
+Suppose 5 findings have verified fixes after **2, 3, 4, 5, 30 days**:
 
 \[
-\text{Mean TTR}=\frac{2+3+4+5+30}{5}=8.8\ \text{ngày}.
+\text{Mean TTR}=\frac{2+3+4+5+30}{5}=8.8\ \text{days}.
 \]
 
-Median là **4 ngày**. Trung bình 8,8 ngày bị kéo bởi một outlier 30 ngày, trong khi median một mình lại che vấn đề kéo dài nghiêm trọng. Nên báo **median, tail percentile và backlog age**, cộng các findings vẫn chưa sửa.
+Median is **4 days**. The 8.8-day mean is pulled up by one 30-day outlier, whereas median alone hides a severe lingering issue. Report **median, tail percentiles, and backlog age**, plus findings still unfixed.
 
-Đừng tính TTR chỉ trên findings đã fix rồi dùng để kết luận toàn backlog; các findings chưa fix bị **right-censored** và cần được báo theo tuổi tồn đọng hoặc một phương pháp phân tích phù hợp.
+Do not compute TTR only on fixed findings and generalize to the whole backlog; unfixed findings are **right-censored** and must be reported via backlog age or an appropriate analytical method.
 
-### 8.4. Severity không phải risk toàn phần
+### 8.4. Severity Is Not Total Risk
 
-CVSS hoặc nhãn severity là đầu vào, nhưng rủi ro thực còn phụ thuộc:
+CVSS or severity labels are inputs, but actual risk also depends on:
 
-- Tài sản Internet-facing hay chỉ có trong network cô lập.
-- Dữ liệu, đặc quyền và chức năng nghiệp vụ có thể bị ảnh hưởng.
-- Bằng chứng bị khai thác thực tế, exploitability và controls giảm thiểu.
-- Lộ diện trên đường chạy thật hay trong dependency không được gọi.
-- Thời gian tồn tại, owner và khả năng vá/giảm thiểu.
+- Whether the asset is Internet-facing or solely in an isolated network.
+- Data, privileges, and business functions potentially impacted.
+- Evidence of active exploitation, exploitability, and mitigating controls.
+- Exposure on an active execution path versus an uncalled dependency.
+- Duration of exposure, owner, and patch/mitigation feasibility.
 
-Không cộng điểm CVSS của mọi CVE rồi xem như “xác suất bị xâm nhập”. Với vulnerability metrics, nên có **risk segmentation** và tránh double-count cùng một vấn đề phát sinh từ nhiều scanner.
+Do not sum CVSS scores of every CVE and treat the total as "probability of compromise." For vulnerability metrics, apply **risk segmentation** and avoid double-counting the same issue reported by multiple scanners.
 
-### 8.5. Đừng tối ưu số lượng findings đã đóng
+### 8.5. Do Not Optimize Number of Findings Closed
 
-Khi chỉ thưởng “đóng nhiều tickets”, nhóm có thể:
+When rewarded solely for "closing many tickets," teams may:
 
-- Đóng findings dễ trước, bỏ critical exposure lâu ngày.
-- Đánh false positive không đủ căn cứ.
-- Chuyển status “fixed” trước khi deploy hoặc retest.
-- Tạo nhiều tickets nhỏ để tăng output.
+- Close easy findings first while leaving critical exposures open long-term.
+- Mark false positives without sufficient grounds.
+- Flip status to "fixed" before deployment or retesting.
+- Split into many small tickets to inflate output.
 
-Vì vậy kết hợp **verified remediation, risk-weighted backlog, age và reopened findings**, với dữ liệu được audit.
+Therefore combine **verified remediation, risk-weighted backlog, age, and reopened findings**, backed by audited data.
 
-## 9. IAM, authentication và secrets metrics
+## 9. IAM, Authentication, and Secrets Metrics
 
-Các metric về danh tính thường rất nhạy với **định nghĩa effective access** và **tập người dùng/workload identities**.
+Identity metrics are highly sensitive to the **definition of effective access** and the **population of human/workload identities**.
 
-### 9.1. Privileged access review coverage
+### 9.1. Privileged Access Review Coverage
 
 ```text
 Unit: privileged identity–role assignment
-Population: toàn bộ assignments applicable trong kỳ, gồm human/service/break-glass
-Numerator: assignments có review evidence hợp lệ, đúng hạn và đúng quyền
-Denominator: tất cả applicable assignments
-Exclude: những assignment không áp dụng theo policy và có phê duyệt
+Population: all applicable assignments in period, including human/service/break-glass
+Numerator: assignments with valid, on-time, accurate review evidence
+Denominator: all applicable assignments
+Exclude: non-applicable assignments per policy with approval
 ```
 
-Giả sử 120 privileged assignments được đối chiếu, 108 có review hợp lệ, 7 quá hạn, 5 thiếu bằng chứng. **Validated coverage = 108/120 = 90%**. Không gộp 5 thiếu evidence thành “không có lỗi”.
+Suppose 120 privileged assignments are reconciled: 108 have valid reviews, 7 are overdue, 5 lack evidence. **Validated coverage = 108/120 = 90%**. Do not lump the 5 lacking evidence into "no defects."
 
-### 9.2. Effective MFA coverage
+### 9.2. Effective MFA Coverage
 
-Metric “MFA enabled users” có thể khác “**MFA được enforce trên những đường truy cập quan trọng**”. Một IdP có MFA bật cho nhân viên nhưng service account, legacy protocol, recovery/break-glass hoặc API token vẫn có đường bypass.
+"MFA-enabled users" can differ from **"MFA enforced on critical access paths."** An IdP may enable MFA for employees while service accounts, legacy protocols, recovery/break-glass paths, or API tokens still retain bypass routes.
 
-Một cách đo đúng hơn cần xác định:
+A sounder measurement must define:
 
-- Population identities/flows có yêu cầu MFA theo policy.
-- Phương thức xác thực và điều kiện bypass.
-- Positive/negative test hoặc effective policy verification.
-- Thời hạn hiệu lực, exception, recovery flow và external users.
+- Population of identities/flows requiring MFA per policy.
+- Authentication methods and bypass conditions.
+- Positive/negative tests or effective policy verification.
+- Validity duration, exceptions, recovery flows, and external users.
 
-Nếu một break-glass account theo chính sách được phép phương thức bảo vệ khác MFA, phải ghi **alternative control và risk decision**; không mặc định mọi trường hợp không có MFA đều là sai giống nhau, cũng không loại khỏi báo cáo mà không có lý do.
+If a break-glass account is permitted by policy to use an alternative protection rather than MFA, document the **alternative control and risk decision**; do not assume all non-MFA cases are equally wrong, nor exclude them from reporting without rationale.
 
-### 9.3. Orphaned identities và credential health
+### 9.3. Orphaned Identities and Credential Health
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-| Metric | Điều cần kiểm | Hạn chế |
+| Metric | What to Check | Limitation |
 |---|---|---|
-| Privileged identities không owner | Owner trong service catalog/HR/vendor register | Thiếu owner không luôn tương đương account bị lạm dụng |
-| Dormant privileged accounts | Last activity vs policy window; tình trạng account | “Không hoạt động” phụ thuộc audit log completeness |
-| Overprivileged service identities | Effective roles vs approved permission baseline | Policy danh nghĩa không luôn phản ánh effective permissions |
-| Secrets quá hạn rotation | Những secrets policy yêu cầu rotate, có evidence | Rotation không tự chứng minh credential cũ vô hiệu mọi session |
-| Time to revoke access | Từ trigger offboarding/incident đến effective denial | Phải đo kết quả thực, không chỉ timestamp ticket đóng |
-| Exception aging | Duration của quyền ngoài baseline được duyệt | Exceptions cần expiry và review trigger |
+| Privileged identities without owner | Owner in service catalog/HR/vendor register | Missing owner does not always mean account abuse |
+| Dormant privileged accounts | Last activity vs policy window; account status | "Inactive" depends on audit log completeness |
+| Overprivileged service identities | Effective roles vs approved permission baseline | Nominal policy does not always reflect effective permissions |
+| Secrets overdue for rotation | Secrets required by policy to rotate, with evidence | Rotation alone does not prove old credentials invalidated all sessions |
+| Time to revoke access | From offboarding/incident trigger to effective denial | Must measure actual effect, not just ticket-closed timestamp |
+| Exception aging | Duration of approved out-of-baseline privileges | Exceptions require expiry and review triggers |
 
-### 9.4. Đo thời gian thu hồi quyền
+### 9.4. Measuring Access Revocation Time
 
-Giả sử 10 offboarding events có thời gian từ **effective termination time** đến **quyền thực sự bị từ chối**. Nếu 9 hoàn tất trong 1 giờ nhưng 1 mất 30 giờ, dùng trung bình có thể che outlier. Nên báo **% đạt SLA theo policy, P90/P95 khi có ý nghĩa, maximum và count quá hạn**.
+Suppose 10 offboarding events have times from **effective termination time** to **access actually denied**. If 9 finish within 1 hour but 1 takes 30 hours, an average can mask the outlier. Report **% meeting policy SLA, P90/P95 when meaningful, maximum, and overdue count**.
 
-Điều quan trọng là xác định **điểm cuối**: ticket marked complete hay thử nghiệm/nguồn access xác nhận quyền đã không còn? Với Security Assurance, kết quả kiểm chứng effective revocation đáng tin hơn một status hành chính.
+Crucially, define the **endpoint**: ticket marked complete, or a test/access source confirming access no longer exists? For Security Assurance, verification of effective revocation is far more reliable than an administrative status.
 
-## 10. Detection, Logging và Monitoring Metrics
+## 10. Detection, Logging, and Monitoring Metrics
 
-Một detector tốt cần **thu được event đúng, xử lý đúng, tạo tín hiệu đúng và chuyển tới người phản ứng**. Số lượng alert hoặc rule không đủ chứng minh detection capability.
+A good detector must **capture the right events, process them accurately, generate the right signal, and route it to responders**. Alert or rule count alone does not prove detection capability.
 
-### 10.1. Detection coverage theo threat scenario
+### 10.1. Detection Coverage by Threat Scenario
 
-Định nghĩa một đơn vị kiểm như cặp **(threat scenario, asset class)** hoặc **(detection use case, platform)** theo scope đã duyệt.
+Define a test unit such as a **(threat scenario, asset class)** or **(detection use case, platform)** pair per approved scope.
 
 \[
 \text{Validated detection coverage}=
-\frac{\text{Số đơn vị có end-to-end positive test PASS còn hiệu lực}}
-{\text{Tổng đơn vị detection required}}\times100\%.
+\frac{\text{Units with valid passing end-to-end positive test}}
+{\text{Total required detection units}}\times100\%.
 \]
 
-Giả sử 20 đơn vị required: 13 PASS, 3 FAIL, 2 INCONCLUSIVE và 2 UNTESTED:
+Suppose 20 units are required: 13 PASS, 3 FAIL, 2 INCONCLUSIVE, and 2 UNTESTED:
 
 \[
 \frac{13}{20}\times100\%=65\%.
 \]
 
-Nói đúng: **65% đơn vị detection required có bằng chứng PASS trong lần đánh giá**, không phải xác suất 65% phát hiện mọi cuộc tấn công. Nếu kiểm bằng injected synthetic event tại SIEM thay vì hành vi thật từ source, chỉ chứng minh một **đoạn pipeline**, không được đánh end-to-end PASS vô điều kiện.
+Accurate statement: **65% of required detection units have PASS evidence in the assessment**, not a 65% probability of detecting all attacks. If tested only by injecting synthetic events at the SIEM instead of real behavior from the source, that validates only a **pipeline segment** and must not be marked unconditionally end-to-end PASS.
 
-### 10.2. Phân biệt Precision, Recall và False Positive Rate
+### 10.2. Distinguishing Precision, Recall, and False Positive Rate
 
-Trong bộ test có nhãn ground truth đáng tin:
+In a test set with reliable ground-truth labels:
 
-| | Thực tế là hành vi tấn công/theo kịch bản | Thực tế là hành vi hợp lệ |
+| | Actual Attack / Scenario Behavior | Actual Legitimate Behavior |
 |---|---:|---:|
-| **Detector báo alert** | TP (True Positive) | FP (False Positive) |
-| **Detector không báo alert** | FN (False Negative) | TN (True Negative) |
+| **Detector alerts** | TP (True Positive) | FP (False Positive) |
+| **Detector does not alert** | FN (False Negative) | TN (True Negative) |
 
 \[
 \text{Precision}=\frac{TP}{TP+FP},\quad
@@ -437,193 +437,193 @@ Trong bộ test có nhãn ground truth đáng tin:
 \text{False Positive Rate}=\frac{FP}{FP+TN}.
 \]
 
-Giả sử bộ test có **TP = 18, FP = 6, FN = 2, TN = 74**:
+Suppose the test set has **TP = 18, FP = 6, FN = 2, TN = 74**:
 
 - Precision = \(18/24 = 75\%\).
 - Recall = \(18/20 = 90\%\).
 - False Positive Rate = \(6/80 = 7.5\%\).
 
-Những chỉ số trên **chỉ có ý nghĩa cho tập có nhãn đã kiểm**. SOC production thường không biết đầy đủ FN hoặc TN, nên không thể lấy “10% alerts false positive” thay trực tiếp cho **False Positive Rate**. Có thể đo **false discovery proportion trong alerts đã triage**, nhưng phải gọi đúng định nghĩa và công bố nguồn label/sampling bias.
+These metrics **apply only to the evaluated labeled dataset**. A production SOC usually does not know all FN or TN, so "10% false-positive alerts" cannot directly substitute for **False Positive Rate**. You can measure **false discovery proportion among triaged alerts**, provided you use the right definition and disclose label sources/sampling bias.
 
-### 10.3. Data pipeline latency và alert latency
+### 10.3. Data Pipeline Latency and Alert Latency
 
-Cần phân biệt các mốc:
+Distinguish these milestones:
 
 ```text
-t0 = action/event xảy ra tại source
-t1 = event được log source tạo ra
-t2 = collector/ingestion nhận event
-t3 = detection engine tạo alert
-t4 = alert tới kênh phản hồi
-t5 = analyst acknowledge
+t0 = action/event occurs at source
+t1 = event is generated by log source
+t2 = collector/ingestion receives event
+t3 = detection engine generates alert
+t4 = alert arrives at response channel
+t5 = analyst acknowledges
 ```
 
-Một số metrics:
+Key metrics:
 
-- **Event-to-ingest delay:** `t2 - t0` hoặc `t2 - t1` với định nghĩa rõ.
+- **Event-to-ingest delay:** `t2 - t0` or `t2 - t1` with clear definition.
 - **Ingest-to-alert delay:** `t3 - t2`.
 - **Event-to-alert delay:** `t3 - t0`.
 - **Alert delivery delay:** `t4 - t3`.
 - **Acknowledge delay:** `t5 - t4`.
 
-Nếu engine tạo alert trong 2 giây sau ingestion nhưng ingestion mất 40 phút, **không thể gọi detection latency 2 giây** khi requirement cần cảnh báo vài phút từ hành vi thực. Cần báo percentile, scope, sample count, event time source và clock skew.
+If the engine generates an alert 2 seconds after ingestion while ingestion takes 40 minutes, **do not call detection latency 2 seconds** when requirements demand alerts within minutes of actual activity. Report percentiles, scope, sample count, event time source, and clock skew.
 
-### 10.4. Alert fatigue và hành động của SOC
+### 10.4. Alert Fatigue and SOC Operations
 
-Các số liệu phụ trợ:
+Supporting metrics:
 
-| Metric | Mục đích | Lưu ý |
+| Metric | Purpose | Note |
 |---|---|---|
-| Alerts per analyst shift | Ước lượng tải xử lý | Không chứng minh chất lượng alerts |
-| Alerts triaged within approved SLA | Theo dõi năng lực phản hồi | Chỉ tính được khi alert delivery/log đủ |
-| Noise burden | Thời gian triage alerts không cần hành động theo phân loại có review | Không lấy tỉ lệ alert đóng nhanh làm KPI thành công |
-| Duplicate/suppressed alerts | Kiểm tra gánh nặng và suppression | Suppression quá rộng có thể tăng FN |
-| Rule test freshness | Tỷ lệ detector có validation gần đây | Rule “enabled” chưa chắc hoạt động |
-| Telemetry missing event rate | Cảnh báo log pipeline health | Missing rate cần baseline/expected events |
+| Alerts per analyst shift | Estimate handling workload | Does not prove alert quality |
+| Alerts triaged within approved SLA | Track response capacity | Calculable only with sufficient alert delivery/logs |
+| Noise burden | Time spent triaging non-actionable alerts per reviewed classification | Do not treat fast-closed alert rate as a success KPI |
+| Duplicate/suppressed alerts | Inspect burden and suppressions | Overly broad suppression can raise FN |
+| Rule test freshness | % detectors with recent validation | An "enabled" rule is not guaranteed working |
+| Telemetry missing event rate | Warn on log pipeline health | Missing rate needs baseline/expected events |
 
-### 10.5. Tín hiệu “0 alert” có nhiều nguyên nhân
+### 10.5. Multiple Causes Behind "0 Alerts"
 
-0 alerts có thể là:
+0 alerts can mean:
 
-1. Không có hành vi đúng điều kiện.
-2. Threat scenario không thuộc môi trường quan sát.
-3. Source chưa bật log hoặc thiếu data events.
-4. Collector/transport lỗi.
-5. Parser/schema sai hoặc correlation fail.
-6. Rule disabled/suppressed.
-7. Routing lỗi hoặc quyền truy vấn thiếu.
+1. No activity matched the condition.
+2. Threat scenario is outside the observed environment.
+3. Source logging is not enabled or data events are missing.
+4. Collector/transport failed.
+5. Parser/schema is wrong or correlation failed.
+6. Rule is disabled/suppressed.
+7. Routing failed or query permissions are missing.
 
-Do đó một dashboard detection nên có **health và coverage** cạnh các metrics về alert volume, không chỉ biểu đồ số alert giảm theo tháng.
+Therefore, a detection dashboard must show **health and coverage** alongside alert volume metrics, not just a chart of declining monthly alerts.
 
 ## 11. Incident Response Metrics
 
-Trong incident response, các metric về **thời gian phát hiện, điều phối, containment, khôi phục và cải tiến** rất hữu ích nhưng phụ thuộc vào việc xác định mốc và độ đầy đủ của evidence.
+In incident response, metrics for **detection, coordination, containment, recovery, and improvement times** are valuable, yet depend on clear milestone definitions and evidence completeness.
 
-### 11.1. Các mốc quan trọng
+### 11.1. Key Milestones
 
 ```text
-t0: Thời điểm compromise/incident bắt đầu theo evidence, nếu biết
-t1: Tín hiệu đầu tiên đủ chất lượng để phát hiện
-t2: Alert/incident được người có trách nhiệm acknowledge
-t3: Incident được khai báo, commander/owner được phân công
-t4: Containment có hiệu lực và được kiểm chứng
-t5: Dịch vụ đạt recovery acceptance criteria
-t6: Finding/action items được xác minh khắc phục
+t0: Time compromise/incident started per evidence, if known
+t1: First signal of sufficient quality to detect
+t2: Alert/incident acknowledged by responsible responder
+t3: Incident declared, commander/owner assigned
+t4: Containment effective and verified
+t5: Service meets recovery acceptance criteria
+t6: Findings/action items verified remediated
 ```
 
-| Metric | Gợi ý định nghĩa | Cạm bẫy |
+| Metric | Suggested Definition | Pitfall |
 |---|---|---|
-| **Time to detect** | `t1 - t0` | `t0` có thể không biết chính xác |
-| **Time to acknowledge** | `t2 - time_alert_delivered` | Cần một mốc đầu được thống nhất |
-| **Time to declare** | `t3 - t1` | Đừng thay khai báo bằng nhận alert |
-| **Time to contain** | `t4 - t3` hoặc `t4 - t1` theo định nghĩa | Chỉ API revoke success chưa chứng minh containment hiệu lực |
-| **Time to recover** | `t5 - t0` hoặc mốc được quy định | Service lên không có nghĩa an toàn |
-| **Verified improvement closure delay** | `t6 - issue_opened` | Ticket close không tự là verified fix |
-| **Recurrent root-cause rate** | Tỷ lệ incident cùng cơ chế lỗi theo classification | Không đủ incident taxonomy hoặc thiếu phát hiện |
+| **Time to detect** | `t1 - t0` | `t0` may not be precisely known |
+| **Time to acknowledge** | `t2 - time_alert_delivered` | Requires an agreed start milestone |
+| **Time to declare** | `t3 - t1` | Do not substitute alert receipt for declaration |
+| **Time to contain** | `t4 - t3` or `t4 - t1` per definition | API revoke success alone does not prove effective containment |
+| **Time to recover** | `t5 - t0` or prescribed milestone | Service being up does not mean it is secure |
+| **Verified improvement closure delay** | `t6 - issue_opened` | Ticket close is not automatically a verified fix |
+| **Recurrent root-cause rate** | Rate of incidents with same failure mechanism per classification | Insufficient taxonomy or missed detections |
 
-### 11.2. Ví dụ một incident giả định
+### 11.2. Hypothetical Incident Example
 
-Một incident có:
+An incident has:
 
-- Event đầu tiên được xác minh: **10:00**.
+- First verified event: **10:00**.
 - Detection alert: **10:08**.
 - Incident declaration: **10:13**.
-- Containment được test hiệu lực: **10:28**.
-- Business recovery được xác nhận: **11:40**.
+- Containment tested effective: **10:28**.
+- Business recovery confirmed: **11:40**.
 
-Suy ra:
+Thus:
 
 \[
-\text{Time to detect}=8\text{ phút}.
+\text{Time to detect}=8\text{ minutes}.
 \]
 
 \[
-\text{Time from declaration to containment}=15\text{ phút}.
+\text{Time from declaration to containment}=15\text{ minutes}.
 \]
 
 \[
-\text{Incident start to recovery}=100\text{ phút}.
+\text{Incident start to recovery}=100\text{ minutes}.
 \]
 
-**Đây là độ dài một incident**, không phải giá trị trung bình MTTD/MTTR. Muốn báo trung bình cần xác định tập incident, những trường hợp không biết t0, các case chưa phục hồi, phương pháp tính và percentile.
+**These are durations for a single incident**, not average MTTD/MTTR values. To report averages, define the incident population, cases with unknown `t0`, unrecovered cases, calculation method, and percentiles.
 
-### 11.3. Ý nghĩa của MTTD, MTTR
+### 11.3. Meaning of MTTD and MTTR
 
-Các chữ viết tắt như **MTTR** có thể được hiểu là *Mean Time To Respond, Repair, Resolve hoặc Recover* trong các tổ chức khác nhau. Một báo cáo đáng tin nên **viết đầy đủ tên và mốc đo**, không chỉ đưa nhãn “MTTR 25 phút”.
+Acronyms like **MTTR** can mean *Mean Time To Respond, Repair, Resolve, or Recover* across different organizations. A credible report must **spell out the full name and milestones**, rather than simply stating "MTTR 25 minutes."
 
-Nên xem median, P90/P95, sample count, severity segmentation và high-impact outliers. Một nhóm có thể xử lý nhiều incident nhỏ nhanh hơn nhưng một incident nghiêm trọng kéo dài, vì vậy **mean cải thiện không tự chứng minh rủi ro đã giảm**.
+Examine median, P90/P95, sample count, severity segmentation, and high-impact outliers. A team may handle many minor incidents faster while one severe incident drags on, so **an improved mean does not automatically prove risk dropped**.
 
-### 11.4. Tỷ lệ incident được phát hiện
+### 11.4. Incident Detection Rate
 
-Không thể tính “% tất cả incident được phát hiện” nếu không có tập **sự cố đã xảy ra nhưng không được phát hiện**. Có thể dùng:
+You cannot calculate "% of all incidents detected" without knowing the set of **incidents that occurred undetected**. Instead, use:
 
-- % controlled red-team/purple-team scenarios được phát hiện trong scope.
-- % incidents có đủ timeline và bằng chứng response.
-- Detection gaps được phát hiện qua post-incident review.
-- Thời gian detection của các incidents có timestamp đáng tin.
+- % of controlled red-team/purple-team scenarios detected within scope.
+- % of incidents with complete timelines and response evidence.
+- Detection gaps discovered through post-incident reviews.
+- Detection times for incidents with reliable timestamps.
 
-Không diễn giải số incidents giảm là hiệu quả detection tăng nếu inventory và telemetry coverage cùng thay đổi.
+Do not interpret falling incident counts as improved detection effectiveness if inventory and telemetry coverage changed simultaneously.
 
-## 12. DR, Business Continuity và Recovery Metrics
+## 12. DR, Business Continuity, and Recovery Metrics
 
-Các chỉ số resilience cần xuất phát từ BIA và kết quả phục hồi **nghiệp vụ**, không chỉ từ trạng thái backup/VM.
+Resilience metrics must stem from BIA and **business** recovery outcomes, not merely backup/VM status.
 
-### 12.1. Các mục tiêu được phê duyệt
+### 12.1. Approved Objectives
 
-| Định nghĩa | Cần xác minh |
+| Definition | What Must Be Verified |
 |---|---|
-| **RTO — Recovery Time Objective** | Thời gian mục tiêu để đạt mức hoạt động đã định sau mốc gián đoạn |
-| **RPO — Recovery Point Objective** | Mức mất dữ liệu theo thời gian được chấp thuận theo kịch bản |
-| **MBCO — Minimum Business Continuity Objective** | Mức sản lượng/chức năng tối thiểu để doanh nghiệp tiếp tục |
-| **Restore verification rate** | Tỷ lệ restore tests có integrity/business/security checks đạt |
-| **DR scenario coverage** | Số cặp (business process, disaster scenario) có bài test PASS còn hiệu lực |
-| **Backup recoverability gaps** | Backup thiếu key/quyền/data consistency hoặc không restore được |
-| **Failback readiness** | Những phương án có failback test PASS và anti-split-brain checks |
+| **RTO — Recovery Time Objective** | Target time to reach defined operating level after disruption milestone |
+| **RPO — Recovery Point Objective** | Acceptable time-based data loss per scenario |
+| **MBCO — Minimum Business Continuity Objective** | Minimum throughput/functionality for the business to continue |
+| **Restore verification rate** | Rate of restore tests passing integrity/business/security checks |
+| **DR scenario coverage** | Number of (business process, disaster scenario) pairs with valid passing tests |
+| **Backup recoverability gaps** | Backups missing keys/permissions/data consistency or failing restore |
+| **Failback readiness** | Plans with passing failback tests and anti-split-brain checks |
 
-### 12.2. Ví dụ thực nghiệm RTO/RPO
+### 12.2. Empirical RTO/RPO Example
 
-Một bài test giả lập bắt đầu gián đoạn **10:00 UTC**, business service đạt mức MBCO được duyệt lúc **11:20 UTC**, điểm dữ liệu được kiểm nhất quán đến **09:52 UTC**:
+A simulated test starts disruption at **10:00 UTC**, business service reaches approved MBCO at **11:20 UTC**, and data is verified consistent up to **09:52 UTC**:
 
 \[
-\text{Observed recovery time}=80\text{ phút},\qquad
-\text{Observed data-loss window}=8\text{ phút}.
+\text{Observed recovery time}=80\text{ minutes},\qquad
+\text{Observed data-loss window}=8\text{ minutes}.
 \]
 
-Nếu mục tiêu RTO = 120 phút, RPO = 15 phút, hai chỉ tiêu **đạt cho scenario/test scope này**, với điều kiện business throughput, consistency, security gates và timestamps đã được kiểm. Một bài test PASS không chứng minh mọi vùng/nhà cung cấp và cyber attack đều được bao phủ.
+If targets are RTO = 120 minutes and RPO = 15 minutes, both targets **pass for this scenario/test scope**, provided business throughput, consistency, security gates, and timestamps were verified. One passing test does not prove coverage across all regions/providers and cyber attacks.
 
-### 12.3. Backup success khác restore success
+### 12.3. Backup Success Differs from Restore Success
 
-Giả sử 100 backup jobs completed, nhưng trong 10 restore drills:
+Suppose 100 backup jobs completed, yet across 10 restore drills:
 
-- 7 drills restore, decrypt và chạy business integrity tests đạt.
-- 2 drills fail vì quyền key và missing transaction log.
-- 1 drill inconclusive do fixture sai.
+- 7 drills restore, decrypt, and pass business integrity tests.
+- 2 drills fail due to key permissions and missing transaction logs.
+- 1 drill is inconclusive due to faulty test fixtures.
 
-**Validated restore success trên attempts = 7/10 = 70%**, kèm **2 FAIL, 1 INCONCLUSIVE**. Không viết “100% recoverability” từ 100/100 backup jobs successful.
+**Validated restore success on attempts = 7/10 = 70%**, accompanied by **2 FAIL, 1 INCONCLUSIVE**. Do not write "100% recoverability" from 100/100 backup jobs successful.
 
-### 12.4. Nguy cơ của RTO quá đẹp
+### 12.4. Risk of an Artificially Pretty RTO
 
-Nếu bài test đo từ lúc chạy `restore` tới lúc database khởi động nhưng bỏ qua phát hiện, phê duyệt, DNS, app, customer login hoặc reconciliation, số RTO sẽ thấp giả tạo. Nên dùng **business-ready gates**, thời gian test, phạm vi dữ liệu, mức tải và thứ tự dependency rõ.
+If a test measures from running `restore` to database startup while omitting detection, approval, DNS, application startup, customer login, or reconciliation, the RTO figure will be artificially low. Use **business-ready gates**, test duration, data scope, load level, and explicit dependency ordering.
 
-Đối với **cyber recovery**, restore point mới nhất có thể đã bị nhiễm và credential có thể còn bị lộ. Vì vậy cần metric về **clean restore validation, identity/secret revocation, artifact integrity và negative controls**, không chỉ thời gian.
+For **cyber recovery**, the newest restore point may already be infected and credentials may still be compromised. Thus metrics are needed for **clean restore validation, identity/secret revocation, artifact integrity, and negative controls**, not just elapsed time.
 
-## 13. Audit, Compliance và Remediation Metrics
+## 13. Audit, Compliance, and Remediation Metrics
 
-Một metric phục vụ compliance assurance phải tách **số control được kiểm**, **chất lượng bằng chứng** và **số control đạt tiêu chí**. Nếu không, một tỷ lệ 100% có thể chỉ có nghĩa công cụ không kiểm được những phần có rủi ro cao.
+A compliance assurance metric must separate **controls tested**, **evidence quality**, and **controls meeting criteria**. Otherwise, a 100% rate may simply mean the tool failed to inspect high-risk areas.
 
-### 13.1. Control–asset unit là một mẫu số hữu ích
+### 13.1. Control–Asset Unit Is a Useful Denominator
 
-Giả sử chương trình xác định 40 cặp *(control, asset/process)* applicable:
+Suppose a program identifies 40 applicable *(control, asset/process)* pairs:
 
-| Trạng thái | Số lượng |
+| Status | Count |
 |---|---:|
-| PASS có evidence phù hợp | 24 |
-| FAIL có evidence | 6 |
-| INCOMPLETE vì thiếu evidence/test validity | 4 |
+| PASS with suitable evidence | 24 |
+| FAIL with evidence | 6 |
+| INCOMPLETE due to missing evidence/test validity | 4 |
 | UNTESTED | 6 |
-| **Tổng applicable** | **40** |
+| **Total applicable** | **40** |
 
-Ba metric độc lập:
+Three independent metrics:
 
 \[
 \text{Decision coverage}=\frac{24+6}{40}\times100\%=75\%.
@@ -637,49 +637,49 @@ Ba metric độc lập:
 \text{Verified PASS coverage}=\frac{24}{40}\times100\%=60\%.
 \]
 
-Nếu dashboard chỉ hiển thị 80% PASS mà không nêu 4 incomplete và 6 untested, người xem dễ cho rằng 80% tổng control đã được chứng minh compliant. **Metric cần công bố mẫu số, test coverage và trạng thái không đủ bằng chứng**.
+If a dashboard shows only 80% PASS without disclosing 4 incomplete and 6 untested, readers easily assume 80% of all controls are proven compliant. **Metrics must disclose denominators, test coverage, and insufficient-evidence states.**
 
-### 13.2. Một test PASS không nhất thiết làm toàn control PASS
+### 13.2. One Passing Test Does Not Necessarily Make the Whole Control Pass
 
-Ví dụ `CTRL-LOG-01` có 3 cloud accounts:
+For example, `CTRL-LOG-01` spans 3 cloud accounts:
 
-- Account A: log canary và retention test PASS.
+- Account A: log canary and retention test PASS.
 - Account B: logging data events FAIL.
-- Account C: chưa kiểm.
+- Account C: untested.
 
-Chưa có cơ sở nói “CTRL-LOG-01 compliant” trên toàn scope. Có thể báo PASS theo **account-control unit**, control tổng thể **not fully validated**, hoặc đánh giá theo quy tắc được phê duyệt; phải tránh tự chọn phép gộp làm mất FAIL.
+There is no basis to say "CTRL-LOG-01 compliant" across the full scope. You can report PASS per **account-control unit**, overall control **not fully validated**, or evaluate per approved rules; avoid arbitrary aggregation that hides a FAIL.
 
-### 13.3. Chỉ số về findings và ngoại lệ
+### 13.3. Findings and Exceptions Metrics
 
-| Metric | Ý nghĩa | Cần cảnh giác |
+| Metric | Meaning | Watch Out For |
 |---|---|---|
-| **Critical findings open** | Các vấn đề trọng yếu chưa khép vòng | Số nhỏ có thể do ít hoạt động audit |
-| **Overdue remediation rate** | Findings quá hạn / findings đến hạn trong cohort | Không loại finding chưa sửa khỏi mẫu số |
-| **Verified closure rate** | Findings đã retest PASS / findings đủ điều kiện cần xác minh | Đóng ticket chưa chắc sửa control |
-| **Exception expiry backlog** | Ngoại lệ quá hạn hoặc thiếu người review | Accepted risk không phải compliant |
-| **Evidence freshness** | Controls có evidence chưa hết hiệu lực / applicable controls | Cần xét asset/control revision |
-| **Audit scope coverage** | Applicable units đã kiểm đủ / tất cả units | Scope thay đổi làm trend khó so |
-| **Repeat finding rate** | Finding cùng nguyên nhân tái xuất hiện theo taxonomy | Cần ID và root-cause classification ổn định |
+| **Critical findings open** | Material issues not yet closed full-circle | Low count may reflect low audit activity |
+| **Overdue remediation rate** | Overdue findings / due findings in cohort | Do not exclude unfixed findings from denominator |
+| **Verified closure rate** | Findings retested PASS / eligible findings requiring verification | Closing a ticket does not mean control is fixed |
+| **Exception expiry backlog** | Overdue exceptions or exceptions lacking reviewer | Accepted risk is not compliant |
+| **Evidence freshness** | Controls with unexpired evidence / applicable controls | Consider asset/control revisions |
+| **Audit scope coverage** | Applicable units adequately checked / all units | Scope shifts hinder trend comparability |
+| **Repeat finding rate** | Findings with same root cause recurring per taxonomy | Requires stable IDs and root-cause classification |
 
-### 13.4. Không đồng nhất compliance với security outcome
+### 13.4. Do Not Equate Compliance with Security Outcome
 
-Một quy định có thể yêu cầu **review quyền theo quý**. Tỷ lệ review PASS phản ánh control process; không tự chứng minh mọi quyền đều an toàn giữa hai lần review. Có thể kết hợp thêm **continuous effective-permissions checks**, break-glass events và exposure metrics.
+A regulation may require **quarterly access reviews**. A passing review rate reflects a control process; it does not prove all permissions are safe between reviews. Combine with **continuous effective-permissions checks**, break-glass events, and exposure metrics.
 
-Ngược lại, một vulnerability scan có kết quả sạch hôm nay không tự chứng minh tổ chức **đã đáp ứng toàn bộ yêu cầu về phê duyệt thay đổi, incident response hoặc retention**. Chương trình cần mapping nghĩa vụ tới controls và bằng chứng tương ứng.
+Conversely, a clean vulnerability scan today does not prove the organization **meets all requirements for change approvals, incident response, or retention**. The program must map obligations to corresponding controls and evidence.
 
-## 14. Metric Catalogue: hợp đồng dữ liệu và người chịu trách nhiệm
+## 14. Metric Catalogue: Data Contracts and Accountable Owners
 
-Trong một chương trình nghiêm túc, metric không nên chỉ tồn tại như một câu SQL hoặc ô trong dashboard. Cần **metric definition record** được quản trị, kiểm soát phiên bản và review.
+In a rigorous program, a metric should not exist merely as a SQL query or dashboard tile. It needs a governed, versioned, and reviewed **metric definition record**.
 
-### 14.1. Mẫu catalogue record
+### 14.1. Catalogue Record Template
 
 ```yaml
-# Mẫu nội bộ minh họa, không phải schema của framework cụ thể
+# Illustrative internal template, not a schema from a specific framework
 metric_id: SEC-METRIC-001
 name: validated_vulnerability_scan_coverage
-description: "Tỷ lệ production workloads có scan hợp lệ còn hiệu lực"
+description: "Percentage of production workloads with valid fresh scan"
 service: SECURITY_SECURITY_ASSURANCE
-decision: "Xác định scan coverage gaps và ưu tiên onboarding"
+decision: "Identify scan coverage gaps and prioritize onboarding"
 category: control_coverage
 indicator_uses: [KCI, KPI]
 related_controls: [CTRL-VULN-01]
@@ -725,26 +725,26 @@ version: 1
 status: proposed
 ```
 
-Đây là dữ liệu **giả lập**; `100%` là **minh họa một mục tiêu**, không phải yêu cầu phổ quát. Trong thực tế, metric owner phải cân nhắc loại tài sản, thời gian hoạt động, scan feasibility, yêu cầu riêng và rủi ro còn lại. Với mỗi metric, cần **chủ sở hữu định nghĩa**, **người sở hữu dữ liệu** và **người thực hiện khi không đạt**.
+This is **simulated** data; `100%` is an **illustrative target**, not a universal requirement. In practice, the metric owner must weigh asset types, uptime, scan feasibility, specific obligations, and residual risk. Every metric needs a **definition owner**, a **data owner**, and an **action owner when targets are missed**.
 
-### 14.2. Metric contract và dữ liệu đầu vào
+### 14.2. Metric Contract and Input Data
 
-Một metric contract nêu:
+A metric contract specifies:
 
-- **Schema:** các fields bắt buộc và kiểu dữ liệu.
-- **Source ownership:** hệ thống phát sinh và người chịu trách nhiệm.
-- **Population semantics:** canonical asset/identity ID và lifecycle.
+- **Schema:** required fields and data types.
+- **Source ownership:** originating system and accountable owner.
+- **Population semantics:** canonical asset/identity ID and lifecycle.
 - **Time semantics:** event time, collected time, cutoff, timezone, late-arriving data.
 - **Quality checks:** completeness, uniqueness, expected values, freshness.
-- **Aggregation:** cách đếm distinct, de-dup, segmentation và rolling windows.
-- **Access policy:** ai được xem dữ liệu thô, ai chỉ được xem aggregate.
-- **Version history:** công thức, field mapping, filter và target thay đổi khi nào.
+- **Aggregation:** distinct counting, deduplication, segmentation, and rolling windows.
+- **Access policy:** who may view raw data versus aggregates only.
+- **Version history:** when formulas, field mappings, filters, and targets changed.
 
-Thiếu metric contract, hai nhóm có thể dùng cùng tên “MFA coverage” nhưng một nhóm đếm human users, nhóm kia tính thêm workload identities, khiến dashboard so sánh sai.
+Without a metric contract, two teams may share the name "MFA coverage" while one counts human users and the other includes workload identities, invalidating dashboard comparisons.
 
-### 14.3. Metric state và freshness
+### 14.3. Metric State and Freshness
 
-Nên ghi cả **giá trị** lẫn **độ tin cậy của giá trị**. Ví dụ:
+Record both the **value** and the **reliability of the value**. Example:
 
 ```yaml
 metric_result_id: SEC-METRIC-001-RUN-2026-09-30
@@ -767,28 +767,28 @@ limitations:
   - "No coverage claim for assets outside reconciled snapshot"
 ```
 
-Không có ý nghĩa nếu giữ giá trị 95% **vĩnh viễn** sau khi có cloud accounts mới hoặc scanner bị lỗi. Kết quả cần có measurement time và điều kiện hết hiệu lực.
+Keeping a 95% value **indefinitely** after new cloud accounts appear or the scanner fails is meaningless. Results need measurement timestamps and expiration conditions.
 
-## 15. Data Quality và Evidence Lineage: metric có thể sai dù phép tính đúng
+## 15. Data Quality and Evidence Lineage: Metrics Can Be Wrong Even When Math Is Right
 
-Một phép chia chính xác trên dữ liệu sai vẫn tạo **kết luận sai**. Security telemetry thường phân tán ở IAM, asset inventory, CI/CD, scanner, ticketing, SIEM, EDR, cloud APIs và provider reports; không nguồn nào mặc định là đầy đủ.
+Accurate division on flawed data still produces **false conclusions**. Security telemetry is often scattered across IAM, asset inventory, CI/CD, scanners, ticketing, SIEM, EDR, cloud APIs, and provider reports; no single source is complete by default.
 
-### 15.1. Các đặc tính chất lượng
+### 15.1. Quality Attributes
 
-| Thuộc tính | Cần xác minh | Ví dụ lỗi |
+| Attribute | What to Verify | Error Example |
 |---|---|---|
-| **Completeness** | Có đủ mọi đơn vị applicable/events cần đo? | Scanner chỉ thấy 8/10 accounts |
-| **Accuracy** | Dữ liệu đúng tài sản, action và outcome? | Parser gán nhầm principal |
-| **Uniqueness** | Một asset/event/finding được đếm bao nhiêu lần? | Cùng CVE từ hai scanners thành hai findings |
-| **Freshness** | Source/scan còn phù hợp current state không? | Agent coverage từ tháng trước |
-| **Timeliness** | Dữ liệu đến đúng hạn để hỗ trợ quyết định không? | Log có trễ 40 phút, dashboard “real time” |
-| **Consistency** | IDs, timestamps, schema giữa nguồn có thống nhất? | Ticket ID không khớp event identity |
-| **Validity** | Kết quả test có đạt prerequisites và phương pháp không? | Negative test fail vì object không tồn tại |
-| **Provenance** | Biết ai/nguồn nào tạo dữ liệu, rule/version, cách thu? | CSV chỉnh sửa thủ công không có lịch sử |
-| **Representativeness** | Sample đo có phản ánh scope cần kết luận? | Chỉ chọn ứng dụng dễ kiểm |
-| **Privacy/access** | Có thu đúng quyền và bảo vệ dữ liệu nhạy cảm không? | Dùng raw PII cho dashboard rộng |
+| **Completeness** | Are all applicable units/events captured? | Scanner sees only 8/10 accounts |
+| **Accuracy** | Does data reflect the true asset, action, and outcome? | Parser misassigns principal |
+| **Uniqueness** | How many times is an asset/event/finding counted? | Same CVE from two scanners becomes two findings |
+| **Freshness** | Are sources/scans still valid for current state? | Agent coverage from last month |
+| **Timeliness** | Does data arrive in time to support decisions? | 40-minute log lag on a "real-time" dashboard |
+| **Consistency** | Do IDs, timestamps, and schemas align across sources? | Ticket ID does not match event identity |
+| **Validity** | Do test results meet prerequisites and methodology? | Negative test fails because object did not exist |
+| **Provenance** | Is it known who/what created data, rule/version, collection method? | Manually edited CSV with no history |
+| **Representativeness** | Does the measured sample reflect the target scope? | Picking only easy-to-test applications |
+| **Privacy/access** | Collected with proper authority and sensitive data protected? | Exposing raw PII on a broad dashboard |
 
-### 15.2. Data lineage tối thiểu
+### 15.2. Minimum Data Lineage
 
 ```mermaid
 flowchart TD
@@ -802,65 +802,65 @@ flowchart TD
     V --> A["Action, remediation, retest"]
 ```
 
-Một reviewer nên lần ngược được từ `value_percent: 95` về **190 valid scan records**, 200 applicable assets, inventory revision, scan-run IDs và thời điểm tính, thay vì chỉ xem ảnh chụp màn hình.
+A reviewer should be able to trace backward from `value_percent: 95` to **190 valid scan records**, 200 applicable assets, inventory revision, scan-run IDs, and calculation timestamp, rather than looking only at a screenshot.
 
-### 15.3. Late-arriving data và report cutoff
+### 15.3. Late-Arriving Data and Report Cutoff
 
-Nếu log của ngày 30/09 đến ngày 02/10, có hai thời điểm khác nhau:
+If logs for September 30 arrive on October 2, there are two distinct times:
 
-- **Event time:** hành vi thực sự xảy ra trong Q3.
-- **Ingestion/report cutoff:** thời điểm metric được tính và freeze.
+- **Event time:** the activity actually occurred in Q3.
+- **Ingestion/report cutoff:** when the metric is computed and frozen.
 
-Một báo cáo Q3 có thể quy định **grace period** để chờ dữ liệu trễ, rồi snapshot theo cutoff. Các dữ liệu xuất hiện sau cutoff cần **reconciliation/addendum** có version, không âm thầm sửa kết quả đã được duyệt.
+A Q3 report may define a **grace period** to await late data, then snapshot at cutoff. Data arriving after cutoff requires a versioned **reconciliation/addendum**, never silently altering approved results.
 
-### 15.4. Không mặc định dữ liệu vắng mặt là 0
+### 15.4. Never Default Missing Data to Zero
 
-Ba trạng thái khác nhau:
+Three distinct states:
 
-1. **Zero observed events với source healthy và scope đã xác minh.**
-2. **No data vì source không hoạt động hoặc không có quyền.**
-3. **Unknown vì chưa kiểm source hoặc chưa định nghĩa expected event.**
+1. **Zero observed events with healthy source and verified scope.**
+2. **No data because source is down or lacks permissions.**
+3. **Unknown because source was unchecked or expected events undefined.**
 
-Chỉ trường hợp 1 mới có thể được diễn giải là **0 events được quan sát** trong giới hạn detection, **không** là bằng chứng tuyệt đối rằng không có hành vi xấu.
+Only case 1 may be interpreted as **0 observed events** within detection limits—and still **not** as absolute proof of no malicious activity.
 
-### 15.5. Error bars và uncertainty
+### 15.5. Error Bars and Uncertainty
 
-Metric từ **census đủ nguồn** khác metric từ **sample**. Khi dùng sampling, có thể cần confidence interval và phương pháp ước lượng phù hợp, nhưng không áp một công thức thống kê lên judgmental sample như thể chọn ngẫu nhiên. Với scope thiếu dữ liệu, nên thể hiện **minimum validated coverage + missing/unknown count**, không tự thêm giả định đẹp.
+Metrics from a **full-source census** differ from metrics from a **sample**. When sampling is used, confidence intervals and appropriate estimators may apply, but never apply random-sample formulas to a judgmental sample as if randomly drawn. For scopes with missing data, display **minimum validated coverage + missing/unknown count**, rather than inserting optimistic assumptions.
 
-Ví dụ 80 PASS, 10 FAIL, 10 UNKNOWN trong 100 units: validated PASS **80%**, test-conclusive PASS **80/90 ≈ 88,9%**, còn 10% không có kết luận. Không khẳng định “thực tế chắc chắn 88,9% đạt” trên tất cả 100 units.
+For example, 80 PASS, 10 FAIL, 10 UNKNOWN out of 100 units: validated PASS is **80%**, conclusive-test PASS is **80/90 ≈ 88.9%**, and 10% are inconclusive. Do not assert "in reality 88.9% pass" across all 100 units.
 
-## 16. Baseline, SLO, Threshold và Action
+## 16. Baseline, SLO, Threshold, and Action
 
-Một metric không có quyết định hoặc action owner dễ trở thành dashboard để ngắm. Nhưng threshold đặt tùy ý cũng có thể gây alert fatigue hoặc khuyến khích thao túng số liệu.
+A metric without a decision or action owner easily becomes a vanity dashboard. Yet arbitrary thresholds can also cause alert fatigue or incentivize metric gaming.
 
-### 16.1. Baseline trước target
+### 16.1. Baseline Before Target
 
-**Baseline** là mô tả trạng thái lịch sử có độ tin cậy; **target/SLO** là mục tiêu đã duyệt. Trước khi đặt mục tiêu:
+A **baseline** describes historical state reliably; a **target/SLO** is an approved objective. Before setting a target:
 
-1. Thu đủ dữ liệu đại diện theo mùa vụ, tải, asset tier và kỳ hoạt động.
-2. Kiểm data quality, coverage và định nghĩa.
-3. Phân tích phân phối, outliers, nguyên nhân ảnh hưởng và khung risk.
-4. Xác định mức chấp nhận theo security objective và nguồn lực.
-5. Chốt thời gian đạt mục tiêu, owner, escalation và review cycle.
+1. Collect sufficient representative data across seasonality, load, asset tiers, and operating periods.
+2. Check data quality, coverage, and definitions.
+3. Analyze distributions, outliers, influencing drivers, and risk context.
+4. Set acceptable levels aligned with security objectives and resources.
+5. Lock timelines to reach targets, owners, escalations, and review cycles.
 
-Ví dụ metric “% critical assets có validated detection” có thể hiện tại đạt 70%; business/risk owner yêu cầu tăng lên 90% trong hai quý. Đây là **đề xuất minh họa**; nếu có 2 critical paths chưa được bảo vệ, có thể cần escalation **ngay** dù mục tiêu dài hạn chưa đến hạn.
+For example, "% critical assets with validated detection" may currently stand at 70%; the business/risk owner requests reaching 90% over two quarters. This is an **illustrative proposal**; if 2 critical paths are unprotected, **immediate** escalation may be required even before the long-term target deadline.
 
-### 16.2. Threshold theo rủi ro
+### 16.2. Risk-Based Thresholds
 
-| Loại threshold | Mục đích | Ví dụ minh họa |
+| Threshold Type | Purpose | Illustrative Example |
 |---|---|---|
-| **Coverage floor** | Không cho coverage giảm dưới mức chấp nhận | Validated telemetry coverage phải duy trì mức đã duyệt |
-| **Critical exception threshold** | Một sai lệch hiếm nhưng nghiêm trọng cần hành động ngay | Public bucket chứa confidential data được xác nhận |
-| **Latency SLO** | Theo dõi khả năng phát hiện/thu log đúng hạn | ≥99% events thuộc source required đến trong 5 phút |
-| **Remediation due threshold** | Theo dõi quá hạn và escalation | Critical findings đến hạn chưa fix |
-| **Evidence freshness threshold** | Buộc revalidation khi evidence cũ | Config/control tests hết hiệu lực sau thay đổi có ảnh hưởng |
-| **Data health threshold** | Báo lỗi đo lường thay vì báo security result sai | Scan/job/source heartbeat ngừng hoạt động |
+| **Coverage floor** | Prevent coverage from dropping below acceptable levels | Validated telemetry coverage must stay at approved level |
+| **Critical exception threshold** | Rare but severe deviation requiring immediate action | Confirmed public bucket containing confidential data |
+| **Latency SLO** | Track timely detection/log collection | ≥99% of required-source events arrive within 5 minutes |
+| **Remediation due threshold** | Track overdue items and escalation | Due critical findings still unfixed |
+| **Evidence freshness threshold** | Force revalidation when evidence ages out | Config/control tests expire after impactful changes |
+| **Data health threshold** | Flag measurement failure instead of false security results | Scan/job/source heartbeat stops |
 
-**Không nên dùng cùng một ngưỡng cho mọi hệ thống**. Ví dụ một batch log source có thể có latency cao hơn real-time detection source theo thiết kế; SLO phải phù hợp yêu cầu nghiệp vụ và rủi ro đã được phê duyệt.
+**Do not apply the same threshold to every system.** For instance, a batch log source may legitimately have higher latency by design than a real-time detection source; SLOs must align with approved business and risk requirements.
 
-### 16.3. Alert của metric phải gắn với runbook
+### 16.3. Metric Alerts Must Link to a Runbook
 
-Một metric alert tốt nêu:
+A good metric alert states:
 
 ```text
 Metric ID: SEC-METRIC-001
@@ -873,78 +873,78 @@ Escalation: risk-based, with SLA/owner and compensating actions
 Closure: remediation + revalidated scan/test evidence
 ```
 
-Nếu threshold chỉ tạo email mà không có người phản hồi, metric không cải thiện assurance. Ngược lại, alert quá nhạy với biến động tự nhiên có thể làm người trực bỏ qua tín hiệu quan trọng.
+If a threshold only sends an email with no responder, the metric does not improve assurance. Conversely, alerts overly sensitive to natural fluctuation condition on-call staff to ignore critical signals.
 
-### 16.4. Phân biệt SLI, SLO và Error Budget
+### 16.4. Distinguishing SLI, SLO, and Error Budget
 
-Với một SLI về log delivery:
+For a log delivery SLI:
 
 \[
 \text{SLI}=\frac{\text{Required events delivered within 5 minutes}}
 {\text{All required events observed/generated under testable instrumentation}}.
 \]
 
-Giả sử 9.950/10.000 required events đạt 5 phút thì SLI là **99,5%**. Nếu SLO được phê duyệt là 99% trong kỳ, đã đạt **cho population/cửa sổ kiểm đó**, với điều kiện nguồn events đủ và được xác minh. Khoảng cho phép trễ khi SLO 99% là 1% events trong kỳ, đôi khi được gọi là **error budget**; cách áp dụng phải nhất quán với các yêu cầu về sự kiện bắt buộc.
+Suppose 9,950/10,000 required events arrive within 5 minutes; the SLI is **99.5%**. If the approved SLO is 99% for the period, it is met **for that test population/window**, provided event sources are complete and verified. The 1% allowable delay margin under a 99% SLO is sometimes called an **error budget**; its application must remain consistent with mandatory-event requirements.
 
-**Không dùng error budget để bỏ qua một sự kiện pháp lý hoặc security critical** mà chính sách yêu cầu không được mất: có những loại event có tính bắt buộc riêng ngoài mục tiêu percentile.
+**Never use an error budget to excuse losing a regulatory or security-critical event** that policy forbids dropping: certain event types carry mandatory obligations beyond percentile targets.
 
-## 17. Segmentation và Aggregation: nhìn đúng rủi ro
+## 17. Segmentation and Aggregation: Seeing Risk Accurately
 
-Một trung bình chung có thể che hiện tượng **Simpson’s paradox**, thay đổi cơ cấu tài sản hoặc tỷ lệ lỗi tập trung ở hệ thống nhạy cảm.
+An overall average can hide **Simpson's paradox**, shifting asset composition, or error rates concentrated on sensitive systems.
 
-### 17.1. Ví dụ tổng thể xanh nhưng Tier-1 đỏ
+### 17.1. Example: Overall Green While Tier-1 Is Red
 
-Giả sử:
+Suppose:
 
-| Tier | Applicable assets | Validated controls | Coverage |
+| Tier | Applicable Assets | Validated Controls | Coverage |
 |---|---:|---:|---:|
 | Tier-1 | 20 | 12 | 60% |
-| Tier-2/3 | 180 | 178 | 98,9% |
-| **Tổng** | **200** | **190** | **95%** |
+| Tier-2/3 | 180 | 178 | 98.9% |
+| **Total** | **200** | **190** | **95%** |
 
-Tổng thể **95%** nhưng Tier-1 chỉ **60%**. Quyết định nên dựa vào **tám Tier-1 assets chưa đạt**, không chỉ việc tổng 95% trông gần mục tiêu.
+Overall is **95%**, yet Tier-1 is only **60%**. Decisions must focus on the **eight unverified Tier-1 assets**, not merely that the 95% total looks close to target.
 
-### 17.2. Phân tầng gợi ý
+### 17.2. Suggested Segments
 
 - Business criticality, data classification, internet exposure.
 - Cloud provider/account/region, tenant, environment.
 - Human vs workload identity, privileged vs nonprivileged.
 - Severity, exploitability, exposure age.
 - Product/team/owner, risk register category.
-- Detection technique/use case và data source.
-- Thời gian: tuần, tháng, before/after change, cohort.
+- Detection technique/use case and data source.
+- Time: week, month, before/after change, cohort.
 
-Không mở quá nhiều lát cắt nếu số lượng sample quá nhỏ hoặc có thể **tái nhận diện cá nhân**. Với báo cáo nhân sự/insider activity, cần governance và privacy phù hợp.
+Do not slice too finely if sample sizes become tiny or could **re-identify individuals**. For personnel/insider-activity reporting, apply proper governance and privacy controls.
 
-### 17.3. Cảnh giác khi so sánh giữa các nhóm
+### 17.3. Caution When Comparing Teams
 
-Nếu team A có 20 high-criticality assets còn team B có 200 low-risk assets, raw finding count hoặc pass coverage không nói đầy đủ team nào “làm tốt” hơn. Cần **chuẩn hóa theo population, criticality, data freshness, policy applicability và sampling** trước khi so sánh.
+If Team A owns 20 high-criticality assets and Team B owns 200 low-risk assets, raw finding counts or pass coverage alone do not show which team is "doing better." **Normalize by population, criticality, data freshness, policy applicability, and sampling** before comparing.
 
-### 17.4. Metric composite score nên dùng thận trọng
+### 17.4. Use Composite Scores Cautiously
 
-Có thể xây một score kết hợp coverage, exposure, response và control health, nhưng phải:
+You can build a score combining coverage, exposure, response, and control health, provided you:
 
-1. Công bố thành phần, trọng số, cách chuẩn hóa và điều kiện thiếu dữ liệu.
-2. Giữ **component metrics** cho người xem, không chỉ một điểm duy nhất.
-3. Quy định cách xử lý một **critical control FAIL** không bị bù bởi nhiều điểm tốt.
-4. Kiểm sensitivity nếu weights hoặc scope thay đổi.
-5. Không gọi score đó là “xác suất được bảo mật”.
+1. Disclose components, weights, normalization method, and missing-data handling.
+2. Keep **component metrics** visible to readers, not just one number.
+3. Define how a **critical control FAIL** cannot be offset by many high scores elsewhere.
+4. Test sensitivity when weights or scope shift.
+5. Never call the score "probability of being secure."
 
-Một score hữu ích cho **triage** không tự là kết luận rằng security objectives đã được bảo đảm.
+A score useful for **triage** is not a conclusion that security objectives are assured.
 
-## 18. Dashboard và Reporting: người đọc phải thấy cả khoảng trống
+## 18. Dashboards and Reporting: Readers Must See the Gaps Too
 
-Security metrics có thể có nhiều góc nhìn nhưng cần chia sẻ cùng **semantic definitions và evidence lineage**.
+Security metrics can serve multiple views while sharing **semantic definitions and evidence lineage**.
 
-### 18.1. Ba lớp báo cáo
+### 18.1. Three Reporting Tiers
 
-| Lớp | Độc giả | Nên hiển thị |
+| Tier | Audience | What Should Be Shown |
 |---|---|---|
-| **Executive / risk committee** | Người quyết định chiến lược, ngân sách, risk acceptance | 3–6 metrics gắn objectives, critical risks, trends, limitations và decisions needed |
-| **Security Assurance / GRC** | Người kiểm soát chất lượng bằng chứng và đánh giá | Control-to-risk mapping, coverage, invalid evidence, findings, exceptions, retest |
-| **Operational / engineering** | Người sửa hệ thống và kiểm tra hàng ngày | Asset/event IDs, owner, failed controls, run health, latency, next action |
+| **Executive / risk committee** | Strategy, budget, risk-acceptance decision-makers | 3–6 metrics tied to objectives, critical risks, trends, limitations, and decisions needed |
+| **Security Assurance / GRC** | Evidence-quality and assessment controllers | Control-to-risk mapping, coverage, invalid evidence, findings, exceptions, retests |
+| **Operational / engineering** | Daily system fixers and testers | Asset/event IDs, owners, failed controls, run health, latency, next actions |
 
-### 18.2. Mẫu một dòng dashboard có thể hành động
+### 18.2. Example Actionable Dashboard Row
 
 ```text
 Metric: Validated detection coverage / Tier-1 services
@@ -959,102 +959,102 @@ Evidence cutoff: 2026-09-30T23:59:59Z
 Definition: DET-COVERAGE v3
 ```
 
-**Lưu ý:** trong ví dụ có 18 PASS và 7 còn lại không PASS; “2 pending retest” là một subset có trạng thái được ghi, không được tính thêm vào mẫu số 25. Nếu không có baseline cùng scope/criteria, đừng ghi mũi tên tăng/giảm như thể so sánh hợp lệ.
+**Note:** in this example 18 PASS and the remaining 7 do not PASS; "2 pending retest" is a status-tracked subset, not added on top of the 25 denominator. Without a baseline of identical scope/criteria, do not show up/down arrows as if a comparison were valid.
 
-### 18.3. Màu và biểu đồ không thay con số
+### 18.3. Colors and Charts Do Not Replace Numbers
 
-Một dashboard tốt hiển thị:
+A good dashboard shows:
 
-- **Numerator / denominator** bên cạnh %.
-- Ngày/giờ cutoff, nguồn và độ mới.
-- Số **FAIL, INCOMPLETE, UNTESTED** cạnh số PASS.
-- Tier/criticality và các top risks.
-- Thay đổi định nghĩa so với kỳ trước.
-- Người chịu trách nhiệm, ticket và target/threshold.
+- **Numerator / denominator** alongside %.
+- Cutoff date/time, source, and freshness.
+- Counts of **FAIL, INCOMPLETE, UNTESTED** alongside PASS.
+- Tier/criticality and top risks.
+- Definition changes compared to the prior period.
+- Accountable owner, ticket, and target/threshold.
 
-Không dùng duy nhất màu xanh cho “0 findings” khi scanner không hoạt động. Nếu data quality không đạt, trạng thái metric nên là **unavailable/degraded** với lý do, không phải 0.
+Never display solid green for "0 findings" when a scanner is down. If data quality fails, metric status must be **unavailable/degraded** with a reason, not 0.
 
-### 18.4. Câu chuyện dữ liệu cho lãnh đạo
+### 18.4. Data Narrative for Leadership
 
-Thay vì:
+Instead of:
 
-> “Vulnerability SLA 92%, Detection Coverage 75%, MFA 98%.”
+> "Vulnerability SLA 92%, Detection Coverage 75%, MFA 98%."
 
-Một diễn giải có trách nhiệm hơn:
+A more accountable interpretation:
 
-> “Bảo vệ truy cập đang cải thiện trên scope được kiểm, nhưng hai Tier-1 services chưa có end-to-end detection test còn hiệu lực. Trong các critical vulnerabilities đến hạn, một nhóm còn quá hạn do phụ thuộc nâng cấp platform. Nhóm đề xuất ưu tiên khắc phục các gaps này, tiếp tục theo dõi trend với cùng inventory/control revisions và không coi các assets chưa được onboarding là đã PASS.”
+> "Access protection is improving within the tested scope, yet two Tier-1 services lack valid end-to-end detection tests. Among due critical vulnerabilities, a subset is overdue due to platform upgrade dependencies. The team proposes prioritizing remediation of these gaps, continuing trend tracking under consistent inventory/control revisions, and not treating un-onboarded assets as PASS."
 
-Cấu trúc có ích: **Tình trạng → Vì sao quan trọng → Bằng chứng/giới hạn → Quyết định/hành động → Owner và thời hạn**.
+Useful structure: **Status → Why it matters → Evidence/limitations → Decision/action → Owner and deadline**.
 
-## 19. Metric Gaming, Goodhart's Law và các lỗi suy luận
+## 19. Metric Gaming, Goodhart's Law, and Reasoning Errors
 
-Một nguyên tắc quản trị đo lường thường được nhắc đến là: khi một phép đo trở thành **mục tiêu thưởng/phạt**, con người có thể thay đổi cách làm để đạt số mà không đạt mục tiêu thực. Trong bảo mật, điều này nguy hiểm vì **metric có thể tạo cảm giác an toàn sai**.
+A widely cited measurement governance principle states: when a measure becomes a **reward/punishment target**, people may alter behavior to hit the number without achieving the true goal. In security, this is dangerous because **metrics can create a false sense of security**.
 
-### 19.1. Những cách metric bị “làm đẹp”
+### 19.1. Ways Metrics Get "Cosmetically Improved"
 
-| Metric bị tối ưu | Hành vi làm số đẹp nhưng hại assurance | Guardrail |
+| Optimized Metric | Behavior Making Numbers Pretty While Harming Assurance | Guardrail |
 |---|---|---|
-| Số tickets đã đóng | Chuyển thành fixed trước khi deploy hoặc test lại | Verified closure evidence và reopen rate |
-| % assets được scan | Loại những assets không onboarding khỏi denominator | Independent inventory reconciliation |
-| Critical vulnerability backlog | Hạ severity/đánh false positive không evidence | Risk review, triage audit và severity change history |
-| Số alerts giảm | Tắt rule hoặc tăng suppression quá rộng | Source health, missed-scenario tests, alert quality |
-| Incident MTTR giảm | Đóng incident trước recovery/security gates | Closure criteria và independent review |
-| % compliance PASS | Chuyển INCOMPLETE sang N/A hoặc accepted risk | Governance của applicability và audit trail |
-| MFA coverage | Chỉ đếm human users và bỏ service/break-glass paths | Effective flow coverage, exclusions documented |
-| Backup success | Chỉ đo job completed, không test restore | Recovery drills và data integrity checks |
-| Training completion | Đánh dấu tham dự không đo hành vi/quy trình | Scenario exercise, evidence of capability |
+| Closed ticket count | Flipping status to fixed before deploy or retest | Verified closure evidence and reopen rate |
+| % assets scanned | Dropping un-onboarded assets from denominator | Independent inventory reconciliation |
+| Critical vulnerability backlog | Downgrading severity or marking false positive without evidence | Risk review, triage audit, and severity change history |
+| Fewer alerts | Disabling rules or over-broadening suppressions | Source health, missed-scenario tests, alert quality |
+| Lower incident MTTR | Closing incidents before recovery/security gates | Closure criteria and independent review |
+| % compliance PASS | Turning INCOMPLETE into N/A or accepted risk | Applicability governance and audit trail |
+| MFA coverage | Counting only human users and skipping service/break-glass paths | Effective flow coverage, documented exclusions |
+| Backup success | Measuring job completion only, skipping restore tests | Recovery drills and data integrity checks |
+| Training completion | Checking attendance without testing behavior/processes | Scenario exercises, capability evidence |
 
-**Không cần giả định ai cũng cố ý gian lận.** Nhiều sai lệch đến từ công thức mơ hồ, áp lực deadline, thiếu công cụ hoặc hệ thống không hỗ trợ. Cách sửa là **metric contract rõ, công khai limitations và đối chiếu với outcome/quality metrics khác**.
+**Do not assume everyone is intentionally cheating.** Many distortions arise from vague formulas, deadline pressure, missing tooling, or unsupportive systems. The fix is **clear metric contracts, explicit limitations, and cross-checking against other outcome/quality metrics**.
 
-### 19.2. Quy tắc “đo một chỉ số, nhìn một chỉ số đối chứng”
+### 19.2. The "Measure One Metric, Watch a Counter-Metric" Rule
 
-Ví dụ:
+Examples:
 
-- Đo **SLA remediation attainment** cùng **risk-weighted overdue backlog**.
-- Đo **alerts closed quickly** cùng **repeat/missed detection evidence**.
-- Đo **scan coverage** cùng **inventory completeness và scanner health**.
-- Đo **access review completion** cùng **effective orphaned privileged access**.
-- Đo **DR recovery time** cùng **business capacity và data consistency**.
+- Track **SLA remediation attainment** alongside **risk-weighted overdue backlog**.
+- Track **alerts closed quickly** alongside **repeat/missed detection evidence**.
+- Track **scan coverage** alongside **inventory completeness and scanner health**.
+- Track **access review completion** alongside **effective orphaned privileged access**.
+- Track **DR recovery time** alongside **business capacity and data consistency**.
 
-Một metric điều hành có thể có **guardrail metrics** nhằm bảo đảm việc tối ưu không tạo tác động ngoài ý muốn.
+An operational metric should have **guardrail metrics** to ensure optimization does not create unintended consequences.
 
-### 19.3. Correlation không chứng minh causation
+### 19.3. Correlation Does Not Prove Causation
 
-Nếu số incidents giảm sau triển khai tool, có thể do control tốt hơn, nhưng cũng có thể do thay đổi detection rule, giảm customer volume hoặc mất telemetry. Để đánh giá hiệu quả đầu tư:
+If incidents decline after a tool rollout, it may be due to better controls, or due to detection rule changes, lower customer traffic, or telemetry loss. To evaluate investment effectiveness:
 
-1. Có baseline đáng tin và thời điểm triển khai rõ.
-2. So sánh cùng hoặc đã điều chỉnh scope/asset mix.
-3. Xem các yếu tố thay đổi đồng thời (exposure, traffic, logging coverage).
-4. Phân tích leading và lagging metrics liên quan.
-5. Khi phù hợp, thực hiện controlled tests, simulations hoặc reviews giúp tăng độ tin cậy.
+1. Have a reliable baseline and clear deployment timestamp.
+2. Compare identical or adjusted scopes/asset mixes.
+3. Inspect concurrent changes (exposure, traffic, logging coverage).
+4. Analyze related leading and lagging metrics.
+5. Where appropriate, run controlled tests, simulations, or reviews to increase confidence.
 
-Metric có thể hỗ trợ **giả thuyết tác động**, nhưng không tự chứng minh nguyên nhân chỉ từ đồ thị trước–sau.
+Metrics can support an **impact hypothesis**, but never prove causation from a before-and-after chart alone.
 
-### 19.4. Base-rate và precision
+### 19.4. Base Rate and Precision
 
-Với các hành vi tấn công hiếm, detector có thể có recall tốt nhưng nhiều alerts sai so với số TP vì **base rate thấp**. Vì vậy cần xem precision, investigation effort, false alerts theo quy mô dữ liệu và các negative tests, chứ không chỉ đo “rule phát hiện được 90% positive cases”.
+For rare attack behaviors, a detector can have strong recall yet generate many false alerts relative to TPs due to a **low base rate**. Therefore examine precision, investigation effort, false alerts per data volume, and negative tests, rather than measuring only "rule catches 90% of positive cases."
 
-Không nên chọn tập test chứa 50% tấn công rồi dùng precision từ đó làm dự báo chính xác precision ở production có tỷ lệ sự kiện độc hại thấp hơn nhiều.
+Do not pick a test set containing 50% attacks and use its precision as an accurate forecast of production precision where malicious events occur far less frequently.
 
-## 20. Quản trị lifecycle của Security Metrics
+## 20. Managing the Security Metrics Lifecycle
 
-Các security metrics là **tài sản tri thức có phiên bản**. Khi thay đổi công thức, scope hoặc hệ thống nguồn, một đường trend liên tục có thể trở nên sai.
+Security metrics are **versioned knowledge assets**. When formulas, scope, or source systems change, a continuous trend line becomes invalid.
 
-### 20.1. Các vai trò
+### 20.1. Roles
 
-| Vai trò | Trách nhiệm | Ví dụ output |
+| Role | Responsibility | Example Output |
 |---|---|---|
-| **Metric owner** | Mục đích, công thức, target, review, thay đổi định nghĩa | Approved metric catalogue/version |
+| **Metric owner** | Purpose, formula, target, review, definition changes | Approved metric catalogue/version |
 | **Data owner** | Source, field semantics, collection, quality, access | Data contract, lineage, source health |
-| **Control owner** | Diễn giải metric trong hoạt động control và xử lý gaps | Control effectiveness review |
-| **Risk/business owner** | Quyết định risk appetite, ưu tiên, ngoại lệ, đầu tư | Threshold approval, risk treatment |
-| **Security Assurance** | Độc lập kiểm chứng evidence, giới hạn, consistency và retest | Metric validation, scoped conclusion |
-| **Analytics/reporting team** | Thực hiện transform, dashboard, aggregation | Query/code revision, data quality monitoring |
-| **Audit/compliance** | Kiểm traceability, thời kỳ, population, sign-off | Audit evidence, findings, review |
+| **Control owner** | Interpreting metric in control operation and fixing gaps | Control effectiveness review |
+| **Risk/business owner** | Risk appetite decisions, priorities, exceptions, investment | Threshold approval, risk treatment |
+| **Security Assurance** | Independent verification of evidence, limits, consistency, and retests | Metric validation, scoped conclusion |
+| **Analytics/reporting team** | Implementing transforms, dashboards, aggregations | Query/code revisions, data quality monitoring |
+| **Audit/compliance** | Verifying traceability, periods, populations, sign-off | Audit evidence, findings, reviews |
 
-Không nhất thiết mỗi vai trò là một người riêng trong nhóm nhỏ, nhưng phải biết ai **chịu trách nhiệm định nghĩa**, ai **sở hữu nguồn dữ liệu** và ai **hành động nếu metric xấu**. Một dashboard không ai chịu trách nhiệm sẽ lỗi thời hoặc bị diễn giải sai.
+One person may wear multiple hats in a small team, yet it must be clear who **owns the definition**, who **owns the data source**, and who **acts when the metric turns bad**. An unowned dashboard quickly becomes stale or misinterpreted.
 
-### 20.2. Các trạng thái của metric
+### 20.2. Metric States
 
 ```text
 PROPOSED
@@ -1066,32 +1066,32 @@ PROPOSED
   → RETIRED (no longer useful; history retained as policy requires)
 ```
 
-Không nên đưa một metric `PROPOSED` vào dashboard điều hành dưới nhãn “official compliance KPI” khi source chưa được xác minh.
+Never place a `PROPOSED` metric on an executive dashboard labeled "official compliance KPI" before sources are verified.
 
-### 20.3. Change triggers
+### 20.3. Change Triggers
 
-Metric cần review khi:
+A metric requires review when:
 
-- Thêm/xóa cloud account, region, tenant, data store, asset class, loại identity.
-- Scanner, SIEM, parser, telemetry source hoặc event schema thay đổi.
-- Risk model, control, requirement hay obligation cập nhật.
-- Đổi priority/severity taxonomy hoặc đơn vị đo.
-- Thay time window, freshness threshold, cách de-dup hoặc sample.
-- Nhận được incident/postmortem cho thấy metric bỏ sót rủi ro.
-- Có bất thường trong phân phối, thay đổi số lượng quá lớn hoặc kết quả không khớp thực tế.
+- Cloud accounts, regions, tenants, data stores, asset classes, or identity types are added/removed.
+- Scanners, SIEMs, parsers, telemetry sources, or event schemas change.
+- Risk models, controls, requirements, or obligations are updated.
+- Priority/severity taxonomies or counting units change.
+- Time windows, freshness thresholds, deduplication rules, or sampling methods change.
+- An incident/postmortem reveals the metric missed a risk.
+- Distributions show anomalies, huge volume swings, or results mismatching reality.
 
-### 20.4. Version và so sánh trend
+### 20.4. Versioning and Trend Comparisons
 
-Nếu Q1 dùng denominator 100 workloads còn Q2 mở thêm 50 workloads, không nên ghi đơn giản “coverage giảm 90% → 80% nên đội vận hành kém hơn”. Hãy công bố:
+If Q1 used a denominator of 100 workloads and Q2 added 50 workloads, do not simply write "coverage dropped 90% → 80% so operations worsened." Disclose:
 
-- **Coverage trên cohort Q1** (like-for-like).
-- **Coverage trên 50 assets mới**.
-- **Coverage trên toàn scope Q2**.
-- Thay đổi về metric definition/inventory.
+- **Coverage on the Q1 cohort** (like-for-like).
+- **Coverage on the 50 new assets**.
+- **Coverage across the full Q2 scope**.
+- Changes in metric definition/inventory.
 
-Nếu công thức thay đổi đáng kể, có thể cần **tính lại lịch sử (backfill)** với source phù hợp và ghi phương pháp, hoặc hiển thị điểm gãy series. Không tự ghép hai metric definition thành một đường trend mượt.
+If a formula changes substantially, you may need to **backfill history** from compatible sources with documented methodology, or show a series break. Never splice two metric definitions into one smooth trend line.
 
-### 20.5. Review và assurance cycle
+### 20.5. Review and Assurance Cycle
 
 ```mermaid
 flowchart TD
@@ -1105,131 +1105,131 @@ flowchart TD
     H --> A
 ```
 
-**Continuous assurance** đòi hỏi hơn một dashboard tự cập nhật: nó cần một **vòng quyết định và kiểm tra lại bằng chứng**.
+**Continuous assurance** requires more than an auto-refreshing dashboard: it requires a **decision and evidence re-verification loop**.
 
-## 21. Case study: xây Security Metrics cho Order Service
+## 21. Case Study: Building Security Metrics for Order Service
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một hệ thống giả lập `Order Service` phục vụ đặt hàng trên cloud có:
+A simulated cloud-based `Order Service` has:
 
-- 200 production workloads thuộc nhiều tier.
-- Cloud IAM và IdP phục vụ human admins, workload roles, CI/CD deploy identities.
-- 20 cặp threat scenario–asset cần detection.
-- Security audit sources từ cloud, ứng dụng và platform.
-- Vulnerability scanning, change management, restore tests và compliance assessments.
+- 200 production workloads across multiple tiers.
+- Cloud IAM and IdP serving human admins, workload roles, and CI/CD deploy identities.
+- 20 threat scenario–asset pairs requiring detection.
+- Security audit sources from cloud, application, and platform.
+- Vulnerability scanning, change management, restore tests, and compliance assessments.
 
-Business owner quan tâm **confidentiality của dữ liệu đơn hàng**, **integrity giao dịch** và **availability**. Nhóm Security Assurance muốn chứng minh controls được vận hành, không chỉ báo số lượng tool/rules.
+The business owner cares about **order data confidentiality**, **transaction integrity**, and **availability**. The Security Assurance team wants to prove controls operate effectively, rather than merely reporting tool/rule counts.
 
-### 21.2. Chọn security objectives và metric
+### 21.2. Selecting Security Objectives and Metrics
 
-| Objective/risk | Metric ID | Metric | Người hành động |
+| Objective/Risk | Metric ID | Metric | Action Owner |
 |---|---|---|---|
-| Phát hiện lỗ hổng trên mọi workload critical | `MET-SCAN-01` | Validated scan coverage theo tier | Vulnerability + service owner |
-| Giới hạn đặc quyền | `MET-IAM-02` | Privileged review coverage và orphaned access | IAM owner |
-| Nhìn thấy hành vi nguy hiểm | `MET-DET-03` | Validated detection coverage theo scenario–asset | Detection engineering |
-| Khắc phục exposure đúng hạn | `MET-VULN-04` | On-time verified critical remediation | Service owner + risk owner |
-| Giảm tác động incident | `MET-IR-05` | Containment delay và recovery validation | Incident commander/SRE |
-| Khôi phục đơn hàng | `MET-DR-06` | RTO/RPO/MBCO test attainment | BC/DR owner |
-| Chứng minh tuân thủ | `MET-COMP-07` | Evidence decision coverage và critical findings | Compliance + assurance |
+| Detect vulnerabilities on all critical workloads | `MET-SCAN-01` | Validated scan coverage by tier | Vulnerability + service owner |
+| Limit privileges | `MET-IAM-02` | Privileged review coverage and orphaned access | IAM owner |
+| Observe hazardous behavior | `MET-DET-03` | Validated detection coverage by scenario–asset | Detection engineering |
+| Remediate exposures on time | `MET-VULN-04` | On-time verified critical remediation | Service owner + risk owner |
+| Reduce incident impact | `MET-IR-05` | Containment delay and recovery validation | Incident commander/SRE |
+| Recover order processing | `MET-DR-06` | RTO/RPO/MBCO test attainment | BC/DR owner |
+| Demonstrate compliance | `MET-COMP-07` | Evidence decision coverage and critical findings | Compliance + assurance |
 
-Đây là một tập **metric có mục đích và owner**, không cần đo hàng trăm chỉ số nếu không có ai dùng.
+This is a **purpose-driven, owned metric set**—no need to measure hundreds of indicators nobody acts on.
 
-### 21.3. Dữ liệu minh họa của kỳ kiểm
+### 21.3. Illustrative Period Data
 
-| Metric | Scope/population | Observed | Kết quả |
-|---|---|---|---|
-| Scan coverage | 200 workloads có scope, 190 valid scans | 190/200 | **95%** |
+| Metric | Scope/Population | Observed | Result |
+|---|---|---|---:|
+| Scan coverage | 200 in-scope workloads, 190 valid scans | 190/200 | **95%** |
 | Tier-1 scan coverage | 20 Tier-1 workloads, 12 valid scans | 12/20 | **60%** |
-| IAM review coverage | 120 privileged assignments, 108 reviews hợp lệ | 108/120 | **90%** |
+| IAM review coverage | 120 privileged assignments, 108 valid reviews | 108/120 | **90%** |
 | Detection coverage | 20 scenario–asset units, 13 PASS | 13/20 | **65%** |
-| Critical remediation on time | 20 findings due, 15 verified fix đúng hạn | 15/20 | **75%** |
+| Critical remediation on time | 20 due findings, 15 verified fixed on time | 15/20 | **75%** |
 | Compliance decision coverage | 40 control–asset units, 30 conclusive | 30/40 | **75%** |
 | Verified compliant coverage | 40 units, 24 PASS | 24/40 | **60%** |
 
-Số liệu tất cả **giả lập**, cùng kỳ minh họa chứ không đại diện một tổ chức thật. Từng metric có **đơn vị riêng** nên không lấy trung bình 95%, 90%, 65%, 75%, 60% thành “Security Score” rồi gọi đó là tỷ lệ bảo mật chung.
+All numbers are **simulated** for one illustrative period and do not represent a real organization. Each metric has **its own unit**, so do not average 95%, 90%, 65%, 75%, and 60% into an overall "Security Score."
 
-### 21.4. Phát hiện quan trọng hơn mức trung bình
+### 21.4. Findings More Important Than the Average
 
-**Đọc nhanh**: 95% scan coverage trông cao nhưng 8/20 workloads Tier-1 chưa có scan hợp lệ. Detection coverage chỉ 13/20 units, có thể bao gồm các đường truy cập dữ liệu critical chưa được kiểm end-to-end. Sự kết hợp đó đặt câu hỏi **“ở những nơi rủi ro cao, phòng ngừa và phát hiện có cùng thiếu coverage không?”**
+**Quick read**: 95% scan coverage looks high, yet 8/20 Tier-1 workloads lack valid scans. Detection coverage is only 13/20 units, potentially leaving critical data-access paths unverified end-to-end. Together, they raise the question: **"In high-risk areas, are prevention and detection missing coverage at the same time?"**
 
-Một chương trình assurance tốt sẽ:
+A sound assurance program will:
 
-1. Liệt kê canonical IDs của 8 Tier-1 workloads chưa scan.
-2. Đối chiếu threat scenarios và detection units liên quan.
-3. Kiểm có vulnerabilities đã quá hạn và owners tương ứng.
-4. Xác nhận scanner/collector issue hay control thật chưa triển khai.
-5. Tạo risk statements có business impact, ưu tiên và deadline.
-6. Tái kiểm sau onboarding, scanner và detector fixes.
+1. List canonical IDs of the 8 unscanned Tier-1 workloads.
+2. Cross-reference related threat scenarios and detection units.
+3. Check for overdue vulnerabilities and corresponding owners.
+4. Confirm whether the issue is scanner/collector failure or an undeployed control.
+5. Create risk statements with business impact, priority, and deadlines.
+6. Retest after onboarding, scanner, and detector fixes.
 
-**Không có bằng chứng để kết luận** 8 workload bị xâm nhập, nhưng cũng không có căn cứ đánh giá chúng đã được bảo vệ chỉ vì toàn bộ dashboard đạt 95%.
+**There is no evidence to conclude** the 8 workloads are compromised, nor any basis to consider them protected just because the overall dashboard reads 95%.
 
-### 21.5. Đề xuất hành động và validation
+### 21.5. Proposed Actions and Validation
 
-| Ưu tiên | Hành động | Expected outcome | Evidence cần có |
+| Priority | Action | Expected Outcome | Required Evidence |
 |---|---|---|---|
-| Theo rủi ro Tier-1 | Onboard 8 workloads vào scanning hoặc biện pháp đánh giá được duyệt | Validated coverage Tier-1 tăng; gap không bị xóa bằng filter | Inventory snapshot, scan runs, data quality checks |
-| Detection critical gaps | Khôi phục nguồn telemetry và retest các units chưa PASS | End-to-end positive/negative test đúng scope | Raw events, rule revision, alert routing evidence |
-| Privileged assignments chưa review | Xác định owner, review/thu hồi, xử lý exceptions | Effective access đúng baseline | IAM grants, approvals, revocation tests |
-| Critical findings quá hạn | Remediate hoặc áp biện pháp giảm rủi ro được phê duyệt | Verified fix, exposure age giảm | Fix revision, runtime evidence, retest |
-| Compliance evidence gaps | Cải thiện test coverage và source permissions | 40/40 units được đánh giá theo điều kiện áp dụng | Control matrix, test IDs, source evidence |
+| Tier-1 risk-based | Onboard 8 workloads to scanning or approved evaluation method | Tier-1 validated coverage increases; gaps not filtered away | Inventory snapshot, scan runs, data quality checks |
+| Critical detection gaps | Restore telemetry sources and retest non-PASS units | Scoped end-to-end positive/negative tests pass | Raw events, rule revisions, alert routing evidence |
+| Unreviewed privileged assignments | Identify owners, review/revoke, handle exceptions | Effective access matches baseline | IAM grants, approvals, revocation tests |
+| Overdue critical findings | Remediate or apply approved risk mitigation | Verified fixes, exposure age drops | Fix revisions, runtime evidence, retests |
+| Compliance evidence gaps | Improve test coverage and source permissions | 40/40 units evaluated per applicable conditions | Control matrix, test IDs, source evidence |
 
-Sau một tháng, báo cáo nên dùng **cùng metric definition** hoặc ghi rõ phiên bản thay đổi. Ví dụ coverage Tier-1 từ 60% lên 90% có ý nghĩa nếu 20 workloads vẫn trong scope; nếu chỉ còn 10 workloads vì loại 10 hệ thống chưa scan, trend tăng đó không chứng minh sự cải thiện.
+A month later, reports should use the **same metric definition** or explicitly note version changes. For instance, Tier-1 coverage rising from 60% to 90% is meaningful if 20 workloads remain in scope; if only 10 workloads remain because 10 unscanned systems were dropped, that upward trend does not prove improvement.
 
-### 21.6. Mẫu executive update
+### 21.6. Example Executive Update
 
-> **Phạm vi:** Đánh giá metric của Order Service production theo inventory và control catalogue đã chốt. Scan coverage tổng thể 95%, nhưng Tier-1 chỉ 60%; validated detection coverage 65%, privileged review coverage 90%. Các số liệu phản ánh phạm vi và bằng chứng đã kiểm, không phải xác suất chống tấn công.
+> **Scope:** Metric assessment of Order Service production per locked inventory and control catalogue. Overall scan coverage is 95%, but Tier-1 is only 60%; validated detection coverage is 65%, privileged review coverage is 90%. Figures reflect verified scope and evidence, not attack-resistance probability.
 >
-> **Quyết định cần thực hiện:** Ưu tiên xử lý 8 Tier-1 workloads chưa scan và các detection scenarios chưa PASS, xác định chủ sở hữu IAM reviews, duy trì gap tickets đến khi có retest.
+> **Decisions needed:** Prioritize onboarding the 8 unscanned Tier-1 workloads and resolving non-PASS detection scenarios, assign owners to IAM reviews, and keep gap tickets open until retest.
 >
-> **Giới hạn:** Các nguồn hoặc test không đủ dữ liệu không được tính PASS; thay đổi scope phải được trình bày khi so sánh kỳ tiếp theo.
+> **Limitations:** Sources or tests lacking sufficient data are not counted as PASS; scope changes must be disclosed in next period's comparison.
 
-Đoạn update có thể đọc nhanh nhưng vẫn dẫn tới **metric IDs, mẫu số, rủi ro và hành động**.
+This short update remains readable while linking directly to **metric IDs, denominators, risks, and actions**.
 
-## 22. Bài thực hành: thiết kế và kiểm chứng bộ Security Metrics
+## 22. Hands-On Exercise: Designing and Verifying a Security Metrics Suite
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Bạn là thành viên Security Assurance của một nền tảng Java/API sử dụng cloud IAM, CI/CD, Kubernetes, database và SIEM. Người quản lý cần báo cáo **tháng 9/2026** về khả năng đánh giá bảo mật của production, nhưng hiện có nhiều con số từ các công cụ không dùng chung mẫu số.
+You are on the Security Assurance team of a Java/API platform using cloud IAM, CI/CD, Kubernetes, databases, and SIEM. Management needs a **September 2026** report on production security assurance, but current numbers come from tools without shared denominators.
 
-Một bộ dữ liệu **synthetic** được giao cho bài tập:
+A **synthetic** dataset is provided for the exercise:
 
-| Dữ liệu | Giá trị giả định |
+| Data Point | Hypothetical Value |
 |---|---:|
-| Production workloads từ inventory đã reconcile | 150 |
+| Production workloads from reconciled inventory | 150 |
 | Tier-1 workloads | 30 |
-| Workloads có valid scan trong 7 ngày | 132 |
-| Tier-1 workloads có valid scan trong 7 ngày | 21 |
-| Privileged assignments applicable | 80 |
-| Assignments có review hợp lệ | 69 |
-| Critical vulnerability findings đến hạn trong tháng | 24 |
-| Findings verified fixed đúng hạn | 18 |
+| Workloads with valid scan within 7 days | 132 |
+| Tier-1 workloads with valid scan within 7 days | 21 |
+| Applicable privileged assignments | 80 |
+| Assignments with valid review | 69 |
+| Critical vulnerability findings due in the month | 24 |
+| Findings verified fixed on time | 18 |
 | Required detection scenario–asset units | 18 |
-| Units có end-to-end validation PASS | 11 |
+| Units with end-to-end validation PASS | 11 |
 | Units FAIL | 3 |
 | Units INCOMPLETE | 2 |
 | Units UNTESTED | 2 |
 | Applicable compliance control–asset units | 50 |
 | Compliance PASS / FAIL / INCOMPLETE / UNTESTED | 31 / 7 / 5 / 7 |
 
-**Những giá trị giả lập này không đồng nghĩa hệ thống an toàn hoặc có chứng nhận**. Bài thực hành yêu cầu thiết kế cách đo, tìm giới hạn và đề xuất hành động đúng.
+**These simulated values do not imply a secure or certified system.** The exercise requires designing measurements, identifying limitations, and proposing sound actions.
 
-### 22.2. Phần A — Định nghĩa metric
+### 22.2. Part A — Define Metrics
 
-Chọn ít nhất **5 metrics** gắn với các security objectives khác nhau. Với mỗi metric:
+Select at least **5 metrics** tied to distinct security objectives. For each metric:
 
-1. Viết **Goal → Question → Metric → Action**.
-2. Định nghĩa **unit, applicable population, numerator, denominator**.
-3. Xác định **time window, timezone, source và evidence freshness**.
-4. Nêu missing-data, scanner-error, out-of-scope và N/A semantics.
-5. Chọn owner, risk relevance, threshold/action phù hợp.
-6. Đề xuất **một guardrail** để tránh tối ưu điểm số sai mục tiêu.
+1. Write **Goal → Question → Metric → Action**.
+2. Define **unit, applicable population, numerator, denominator**.
+3. Specify **time window, timezone, sources, and evidence freshness**.
+4. State missing-data, scanner-error, out-of-scope, and N/A semantics.
+5. Select appropriate owners, risk relevance, and thresholds/actions.
+6. Propose **one guardrail** to prevent optimizing the score against the true goal.
 
-Không cần tạo score tổng hợp cho cả hệ thống. Nếu chọn weighted score, bắt buộc giải thích weights, critical fail rules và limits.
+Do not create a single composite score for the whole system. If choosing a weighted score, you must explain weights, critical-fail rules, and limitations.
 
-### 22.3. Phần B — Tính toán và diễn giải
+### 22.3. Part B — Calculate and Interpret
 
-Tính các metrics sau:
+Compute the following metrics:
 
 \[
 \text{Overall scan coverage}=\frac{132}{150}\times100\%=88\%.
@@ -1251,7 +1251,7 @@ Tính các metrics sau:
 \text{Validated detection coverage}=\frac{11}{18}\times100\%\approx61.11\%.
 \]
 
-Đối với compliance:
+For compliance:
 
 \[
 \text{Conclusive evidence coverage}=\frac{31+7}{50}\times100\%=76\%.
@@ -1265,33 +1265,33 @@ Tính các metrics sau:
 \text{Verified PASS coverage}=\frac{31}{50}\times100\%=62\%.
 \]
 
-**Câu hỏi quan trọng:** kết quả **81,58% PASS trong những units đã kết luận** có chứng minh 81,58% toàn hệ thống được bảo đảm tuân thủ không? **Không.** Còn 12/50 units incomplete hoặc untested; các findings cần đánh giá trọng yếu; và tập các units chỉ đại diện scope được chọn.
+**Key question:** does **81.58% PASS among conclusive units** prove 81.58% of the whole system is assured compliant? **No.** 12/50 units remain incomplete or untested; findings require materiality evaluation; and the units represent only the selected scope.
 
-### 22.4. Phần C — Phân tích rủi ro và chất lượng dữ liệu
+### 22.4. Part C — Risk and Data Quality Analysis
 
-Nhóm học viên phải trả lời:
+Learners must answer:
 
-1. Vì sao **88% scan coverage** có thể che vấn đề Tier-1 chỉ **70%**?
-2. Cần liệt kê gì để biết 9 Tier-1 workloads chưa scan có nguy cơ cao nhất?
-3. Nếu source SIEM mất log một account trong 7 ngày, detection coverage phải thay đổi thế nào?
-4. Nếu 6 vulnerabilities quá hạn nằm trên một asset quan trọng, 75% SLA attainment có đánh giá đủ nguy cơ không?
-5. Nếu một số IAM review records có approval nhưng quyền thực tế không được thu hồi, metric 86,25% còn đúng nghĩa như định nghĩa không?
-6. Nếu scanner A và B cùng phát hiện một CVE trên một package, de-duplicate theo định danh nào để không đếm sai?
-7. Nếu inventory thêm 20 workloads sau khi kỳ báo cáo được khóa, so sánh trend tháng trước/tháng sau như thế nào?
-8. Nếu chưa biết các false negatives trong môi trường thật, tại sao không thể báo detection recall production theo cách tính từ bộ test?
+1. Why can **88% scan coverage** mask a Tier-1 rate of only **70%**?
+2. What must be listed to identify the highest-risk unscanned Tier-1 workloads among the 9?
+3. If the SIEM source loses logs for one account for 7 days, how must detection coverage change?
+4. If the 6 overdue vulnerabilities sit on a single critical asset, does 75% SLA attainment capture the risk?
+5. If some IAM review records show approval while actual permissions were never revoked, does 86.25% retain its intended meaning?
+6. If scanners A and B both detect the same CVE on the same package, which identifier should be used for deduplication to avoid double-counting?
+7. If inventory adds 20 workloads after the reporting period closes, how should month-over-month trends be compared?
+8. Without knowing real-world false negatives, why can production detection recall not be reported using the test-set formula?
 
-Những câu hỏi này yêu cầu xem **quality, risk và measurement semantics**, không chỉ thực hiện phép chia.
+These questions require examining **quality, risk, and measurement semantics**, not just performing division.
 
-### 22.5. Phần D — Thiết kế dashboard và action plan
+### 22.5. Part D — Dashboard and Action Plan Design
 
-1. Tạo một bảng **5–7 metrics** có giá trị, numerator/denominator, trend có thể so sánh, data health và target.
-2. Phân tầng ít nhất theo **business criticality**; với detection theo **scenario type**.
-3. Đề xuất 3 hành động ưu tiên dựa trên risk, không chỉ chọn % thấp nhất.
-4. Gán owner, deadline theo policy của tình huống và retest criteria.
-5. Viết executive update tối đa 150 từ, có **giới hạn kết luận** và quyết định cần lãnh đạo phê duyệt.
-6. Ghi một cảnh báo nếu data source lỗi, để không hiển thị 0 findings như tín hiệu PASS.
+1. Build a table of **5–7 metrics** with values, numerator/denominator, comparable trends, data health, and targets.
+2. Stratify at least by **business criticality**; for detection, by **scenario type**.
+3. Propose 3 priority actions based on risk, rather than merely picking the lowest %.
+4. Assign owners, deadlines per scenario policy, and retest criteria.
+5. Write an executive update of at most 150 words with **conclusion limitations** and leadership decisions required.
+6. Include an alert if a data source fails, preventing 0 findings from displaying as PASS.
 
-### 22.6. Worksheet nộp bài
+### 22.6. Submission Worksheet
 
 ```markdown
 # Security Metric Assurance Worksheet
@@ -1328,77 +1328,77 @@ Independent reviewer / approval:
 Executive summary and scoped conclusion:
 ```
 
-### 22.7. Rubric đánh giá
+### 22.7. Evaluation Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Pass | Fail |
 |---|---|---|
-| **Purpose** | Metric gắn objective/risk và quyết định có owner | Đếm hoạt động không nêu lý do |
-| **Definition** | Numerator/denominator/time/unit và filters rõ | Chỉ có tên “security coverage %” |
-| **Population** | Inventory reconcile, lifecycle và N/A có căn cứ | Dùng assets scanner thấy làm toàn denominator |
-| **Evidence** | Có source, run IDs, freshness và quality gates | Chỉ dùng screenshot/CSV không provenance |
-| **Math** | Tính đúng, không trộn pass rate với coverage | Bỏ incomplete khỏi mẫu số không giải thích |
-| **Risk interpretation** | Phân tầng Tier-1, critical gaps và limitations | 88% chung được gọi là “an toàn” |
-| **Actionability** | Target, owner, runbook, retest và guardrails | Dashboard không dẫn tới hành động |
-| **Governance** | Version, change triggers, reviewer và privacy | Trend khác định nghĩa nhưng so trực tiếp |
+| **Purpose** | Metric ties to objective/risk and owned decision | Counts activity with no rationale |
+| **Definition** | Numerator/denominator/time/unit and filters clear | Generic name like "security coverage %" |
+| **Population** | Reconciled inventory, lifecycle, and justified N/A | Uses scanner-seen assets as whole denominator |
+| **Evidence** | Has sources, run IDs, freshness, and quality gates | Screenshots/CSVs without provenance |
+| **Math** | Accurate math; does not conflate pass rate with coverage | Drops incomplete items from denominator unexplained |
+| **Risk interpretation** | Tier-1 stratification, critical gaps, and limitations | Calls 88% overall "secure" |
+| **Actionability** | Targets, owners, runbooks, retests, and guardrails | Dashboard leads to no action |
+| **Governance** | Versions, change triggers, reviewers, and privacy | Compares trends directly across differing definitions |
 
-### 22.8. Các câu hỏi tự kiểm tra
+### 22.8. Self-Check Questions
 
-**Câu 1.** Trong 100 cloud assets applicable, scanner quét 70 và tất cả đều PASS. Dashboard nên báo “100% assets compliant” không?
+**Question 1.** Out of 100 applicable cloud assets, the scanner scans 70 and all 70 PASS. Should the dashboard report "100% assets compliant"?
 
-**Gợi ý:** Không. Với định nghĩa có điều kiện, tối đa có thể nói **70/100 assets có kiểm đủ theo scanner = 70% coverage**, và trong số 70 được kiểm, **70/70 PASS với checks đã thực hiện**. 30 assets thiếu coverage phải được báo.
+**Hint:** No. Under qualified definitions, at most you can state **70/100 assets have sufficient scan checks = 70% coverage**, and among the 70 checked, **70/70 PASS on the executed checks**. The 30 uncovered assets must be reported.
 
-**Câu 2.** Có 500 alerts, SOC xác minh 300 benign và 200 cần điều tra. Có thể kết luận false positive rate = 60% không?
+**Question 2.** There are 500 alerts; the SOC verifies 300 as benign and 200 needing investigation. Can you conclude false positive rate = 60%?
 
-**Gợi ý:** Không được mặc định. Đây có thể là tỷ lệ benign **trong alerts đã triage** theo classification. False Positive Rate có mẫu số FP + TN trên tập có ground truth, chưa có dữ liệu TN.
+**Hint:** Not by default. That may be the benign proportion **among triaged alerts** per classification. False Positive Rate has denominator FP + TN on a ground-truth dataset, and TN data is unavailable.
 
-**Câu 3.** 15/20 vulnerabilities sửa đúng SLA, nhưng 5 còn lại được risk owner “accepted”. Có thể báo on-time remediation 100%?
+**Question 3.** 15/20 vulnerabilities are fixed within SLA, and the remaining 5 are "accepted" by the risk owner. Can you report 100% on-time remediation?
 
-**Gợi ý:** Không. Theo cohort có 15/20 = 75% verified fix đúng hạn. Risk acceptance là trạng thái xử lý riêng theo policy; không sửa kết quả kỹ thuật đã xảy ra.
+**Hint:** No. For the cohort, verified on-time fixes are 15/20 = 75%. Risk acceptance is a separate treatment status under policy; it does not rewrite technical outcomes that occurred.
 
-**Câu 4.** Tại sao 0 incidents sau khi tắt một logging source không được coi là improvement?
+**Question 4.** Why is 0 incidents after turning off a logging source not considered an improvement?
 
-**Gợi ý:** Khả năng quan sát đã suy giảm. Cần metric pipeline/source health và detection coverage trước khi diễn giải lagging incident counts.
+**Hint:** Observability has degraded. Pipeline/source health and detection coverage metrics are required before interpreting lagging incident counts.
 
-**Câu 5.** Một metric giảm từ 95% xuống 90% cùng lúc phạm vi tăng thêm 50 high-risk assets. Có thể nói control operation xấu đi không?
+**Question 5.** A metric drops from 95% to 90% when scope expands by 50 high-risk assets. Can we say control operation deteriorated?
 
-**Gợi ý:** Chưa đủ. Phân tách like-for-like cohort và assets mới, công bố revision; nếu coverage cũ ổn định mà assets mới chưa onboard, nguyên nhân khác với regressions ở assets cũ.
+**Hint:** Not enough information. Separate the like-for-like cohort from new assets and disclose the revision; if legacy coverage is stable while new assets are un-onboarded, the root cause differs from regressions on existing assets.
 
-## 23. Những sai lầm phổ biến khi xây Security Metrics
+## 23. Common Mistakes When Building Security Metrics
 
-| Sai lầm | Vì sao gây hiểu lầm | Cách cải thiện |
+| Mistake | Why Misleading | Improvement |
 |---|---|---|
-| Đếm số rules/scans/tickets là effectiveness | Đo hoạt động chứ chưa đo control behavior | Gắn mục tiêu và validated test outcome |
-| Chỉ hiển thị phần trăm không có mẫu số | Không biết scope và phần chưa kiểm | Luôn kèm numerator, denominator, period |
-| Chỉ đếm tài sản công cụ nhìn thấy | Mất tài sản không được onboarding | Reconcile independent asset inventory |
-| Đổi missing evidence thành PASS | Tạo false assurance | INCOMPLETE/UNVALIDATED, health monitoring |
-| Đổi N/A không cần phê duyệt | Giảm denominator tùy ý | Applicability rationale và review |
-| Dùng snapshot cuối kỳ cho cả quá khứ | Không chứng minh operating effectiveness | Historical events và period-specific tests |
-| Không tính ephemeral assets | Bỏ qua workload sinh/hủy liên tục | Asset-time hoặc lifecycle population |
-| Dùng cùng tên metric khác công thức | Trend và so sánh sai | Metric catalogue, definition version |
-| Không nêu timezone và mốc tính thời gian | MTTR/latency lệch hoặc không tái lập | Event/source/ingest/action time rõ |
-| Chỉ báo mean | Outlier và tail risk bị che | Mean + median/percentiles + count/aging |
-| Đếm findings đã đóng thay verified fixes | Control có thể chưa sửa thực | Retest và effective state validation |
-| Dùng scanner severity làm rủi ro tổng thể | Không tính asset criticality/exposure | Risk segmentation, threat context |
-| Đếm detections enabled làm detection coverage | Rule có thể sai/không có telemetry | End-to-end validation theo scenario–asset |
-| Nhầm alert benign % với FPR | Mẫu số của FPR khác | Ground truth TP/FP/FN/TN đúng |
-| Báo incident recall từ dữ liệu production thiếu FN | Không biết tổng incidents bị bỏ sót | Dùng controlled tests và limits |
-| Dùng RTO từ lúc restore script chạy | Bỏ thời gian detection/decision/business | Đo t0 tới business-ready criteria |
-| Coi backup job success là recovery readiness | Có thể không decrypt/restore/integrity | Restore exercises và security gates |
-| Lấy trung bình các % khác đơn vị | Không có ngữ nghĩa rủi ro hợp lệ | Báo component metrics, composite có governance |
-| 95% tổng thể che Tier-1 60% | Mức rủi ro phân bố không đồng đều | Segmentation, top gaps và risk actions |
-| So sánh kỳ trước khác scope | Tạo trend giả | Like-for-like và công bố changes |
-| Không đo data pipeline health | 0 alerts có thể do log lỗi | Heartbeats, freshness, source coverage |
-| Không ghi guardrails | Nhân viên tối ưu số, bỏ mục tiêu | Countermetrics và independent review |
-| Đặt target tuỳ ý rồi coi là yêu cầu chuẩn | Không có risk/ownership justification | Target được duyệt theo risk/business context |
-| Dashboard không có owner/action | Metric không giúp sửa rủi ro | Runbook, SLA/escalation, follow-up |
-| Đưa PII/raw secret vào dashboard | Assurance tạo lộ lọt mới | Redact, access control, retention |
-| Kết luận “an toàn 100%” từ control PASS | Control coverage không bao quát mọi threat | Scoped conclusion, limitations và continuous revalidation |
+| Counting rules/scans/tickets as effectiveness | Measures activity rather than control behavior | Tie to objectives and validated test outcomes |
+| Showing % without denominators | Hides scope and untested portions | Always include numerator, denominator, period |
+| Counting only tool-visible assets | Misses un-onboarded assets | Reconcile against independent asset inventory |
+| Turning missing evidence into PASS | Creates false assurance | INCOMPLETE/UNVALIDATED, health monitoring |
+| Marking N/A without approval | Arbitrarily shrinks denominator | Applicability rationale and review |
+| Using end-of-period snapshot for the whole past | Does not prove operating effectiveness | Historical events and period-specific tests |
+| Ignoring ephemeral assets | Misses short-lived workloads | Asset-time or lifecycle population |
+| Same metric name with different formulas | Breaks trends and comparisons | Metric catalogue, definition versioning |
+| Omitting timezone and time milestones | Skewed or irreproducible MTTR/latency | Explicit event/source/ingest/action times |
+| Reporting mean only | Hides outliers and tail risk | Mean + median/percentiles + count/aging |
+| Counting closed findings instead of verified fixes | Control may remain broken | Retest and effective-state validation |
+| Using scanner severity as total risk | Ignores asset criticality/exposure | Risk segmentation, threat context |
+| Counting enabled rules as detection coverage | Rules may be broken or lack telemetry | End-to-end scenario–asset validation |
+| Confusing benign alert % with FPR | FPR has a different denominator | Proper ground-truth TP/FP/FN/TN |
+| Reporting incident recall from production lacking FNs | Missed incidents are unknown | Use controlled tests and state limits |
+| Measuring RTO from restore script start | Drops detection/decision/business time | Measure t0 to business-ready criteria |
+| Treating backup job success as recovery readiness | May fail decryption/restore/integrity | Restore exercises and security gates |
+| Averaging percentages across disparate units | Lacks valid risk semantics | Report component metrics; govern composites |
+| 95% overall hiding 60% Tier-1 | Risk is unevenly distributed | Segmentation, top gaps, and risk actions |
+| Comparing prior periods with different scopes | Fabricates trends | Like-for-like and disclose changes |
+| Not measuring data pipeline health | 0 alerts may mean broken logging | Heartbeats, freshness, source coverage |
+| Omitting guardrails | Staff optimize numbers, abandon goals | Counter-metrics and independent review |
+| Setting arbitrary targets as compliance standards | Lacks risk/ownership justification | Targets approved by risk/business context |
+| Dashboard lacks owners/actions | Metrics fail to fix risk | Runbooks, SLAs/escalations, follow-up |
+| Putting PII/raw secrets in dashboards | Assurance creates new exposure | Redact, access control, retention |
+| Concluding "100% secure" from passing controls | Control coverage never spans all threats | Scoped conclusions, limitations, continuous revalidation |
 
-## 24. Tổng kết
+## 24. Summary
 
-**Security Metric** là phép đo có **mục đích, định nghĩa, nguồn, phạm vi, thời kỳ, công thức và giới hạn** rõ ràng nhằm giúp tổ chức quản trị rủi ro và xác minh hiệu quả security controls. Giá trị của một metric nằm ở việc nó hỗ trợ **quyết định và hành động có thể kiểm chứng**, không nằm ở số lượng dashboard hay một điểm % cao.
+A **Security Metric** is a measurement with a clear **purpose, definition, source, scope, period, formula, and limitations** enabling organizations to govern risk and verify control effectiveness. A metric's value lies in supporting **verifiable decisions and actions**, not in dashboard counts or high percentages.
 
-Đối với **SECURITY_SECURITY_ASSURANCE**, chuỗi đo lường cần có thể truy ngược:
+For **SECURITY_SECURITY_ASSURANCE**, the measurement chain must remain traceable:
 
 ```text
 Risk / security objective
@@ -1412,10 +1412,10 @@ Risk / security objective
   → Retest, remeasurement and assurance update
 ```
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Đo đúng cái cần biết:** một hoạt động được thực hiện không tự chứng minh hiệu quả, và một con số không tự thay risk assessment.
-2. **Không che dữ liệu chưa biết:** công bố mẫu số, missing/invalid/untested, source health, scope, thời gian và độ mới của bằng chứng; không biến thiếu telemetry thành thành công.
-3. **Đóng vòng có evidence:** mỗi chỉ số quan trọng phải có owner, ngưỡng/tiêu chí đã duyệt, hành động khi lệch, kiểm tra lại sau sửa và lịch sử phiên bản.
+1. **Measure what actually needs to be known:** an executed activity does not prove effectiveness on its own, and a number does not replace risk assessment.
+2. **Never hide unknown data:** disclose denominators, missing/invalid/untested items, source health, scope, time, and evidence freshness; never convert missing telemetry into success.
+3. **Close the loop with evidence:** every key indicator requires an owner, approved thresholds/criteria, action on deviation, post-fix retesting, and version history.
 
-Khi đo lường được tổ chức như một vòng **rủi ro → kiểm soát → bằng chứng → metric → quyết định → remediation → revalidation**, security metrics trở thành nền tảng cho **Security Assurance liên tục, trung thực, có thể audit và có ích cho cả phát triển lẫn vận hành**.
+When measurement is structured as a loop of **risk → control → evidence → metric → decision → remediation → revalidation**, security metrics become the foundation for **continuous, honest, auditable Security Assurance that serves both development and operations**.

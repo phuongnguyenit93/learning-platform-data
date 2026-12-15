@@ -1,170 +1,170 @@
-# Separation of duties (Phân tách nhiệm vụ trong quản lý khóa mật mã)
+# Separation of duties (Duty separation in cryptographic key management)
 
-## 1. Separation of duties là gì?
+## 1. What is separation of duties?
 
-**Separation of duties (SoD – phân tách nhiệm vụ)** là nguyên tắc tổ chức trách nhiệm và quyền hạn sao cho **một cá nhân, tài khoản hoặc thành phần hệ thống không thể tự mình hoàn thành toàn bộ chuỗi hành động nhạy cảm** mà không có cơ chế kiểm soát độc lập.
+**Separation of duties (SoD)** is the principle of organizing responsibilities and permissions so that **no single individual, account, or system component can unilaterally complete an entire sensitive sequence of actions** without independent oversight controls.
 
-Trong **quản lý khóa mật mã**, SoD ngăn những tình huống như:
+In **cryptographic key management**, SoD prevents scenarios such as:
 
-- Một người **tạo khóa, tự phê duyệt, xuất plaintext key, sửa key policy rồi xóa nhật ký**.
-- Một quản trị viên **tự cấp quyền KMS Decrypt**, dùng quyền đó đọc dữ liệu và xóa bằng chứng.
-- Một dịch vụ vừa **ký chứng từ**, vừa **phê duyệt nội dung cần ký**, không có một nguồn xác thực nghiệp vụ độc lập.
-- Một operator có thể **hủy KEK** mà không cần chủ dữ liệu xác nhận các encrypted DEK và backup đã được di chuyển.
+- One person **creating a key, self-approving it, exporting the plaintext key, altering the key policy, and deleting logs**.
+- An administrator **self-granting KMS Decrypt**, reading data with that permission, and erasing the evidence.
+- A service both **signing documents** and **approving the content to be signed**, without an independent business authorization source.
+- An operator **destroying a KEK** without the data owner confirming that encrypted DEKs and backups have been migrated.
 
-SoD là **kiểm soát về con người, quy trình và công nghệ**, không phải thuật toán mật mã. Một hệ thống dùng AES-256, RSA, ECDSA và HSM vẫn có thể yếu nếu mọi quyền tập trung vào một chủ thể.
+SoD is a **people, process, and technology control**, not a cryptographic algorithm. A system running AES-256, RSA, ECDSA, and an HSM remains vulnerable if all privileges concentrate in a single actor.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chủ đề này bao phủ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy khóa**, đồng thời kết nối **KMS/HSM, DEK/KEK, envelope encryption, chữ ký số, IAM và kiểm toán**.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this topic spans the lifecycle **generate → provision → store → use → rotate → revoke → destroy**, connecting **KMS/HSM, DEK/KEK, envelope encryption, digital signatures, IAM, and auditing**.
 
-**Mục tiêu:** người có khả năng **yêu cầu** hành động không mặc nhiên được **phê duyệt**, người được **thực thi** không được tự **xác nhận mình đã làm đúng**, và người có quyền **dùng key** không được tự **thay chính sách kiểm soát key**.
+**Goal:** whoever can **request** an action cannot automatically **approve** it, whoever **executes** it cannot **self-certify** correctness, and whoever **uses a key** cannot **alter the policy governing that key**.
 
 ~~~mermaid
 flowchart LR
-    Q["Người yêu cầu thay đổi"] --> A["Người phê duyệt độc lập"]
-    A --> O["Operator / workflow thực thi"]
-    O --> K["KMS/HSM thực hiện thao tác"]
-    K --> V["Verifier / control độc lập"]
-    V --> L["Audit có bảo vệ"]
-    L --> R["Định kỳ tái chứng thực quyền"]
+    Q["Change requester"] --> A["Independent approver"]
+    A --> O["Operator / execution workflow"]
+    O --> K["KMS/HSM executes operation"]
+    K --> V["Independent verifier / control"]
+    V --> L["Protected audit log"]
+    L --> R["Periodic access recertification"]
 ~~~
 
-Sơ đồ thể hiện **các vai trò kiểm soát logic**; không bắt buộc mỗi vai trò là một nhân viên riêng trong mọi doanh nghiệp. Điều bắt buộc là **các xung đột nhiệm vụ được xác định, quyền không tập trung ngoài mức chấp nhận rủi ro, và có kiểm soát bù trừ khi không thể tách hoàn toàn**.
+The diagram shows **logical control roles**; it does not mandate one dedicated employee per box in every enterprise. What is mandatory is that **duty conflicts are identified, privileges do not concentrate beyond accepted risk, and compensating controls apply when full separation is impractical**.
 
-## 2. Vì sao SoD quan trọng với khóa mật mã?
+## 2. Why is SoD critical for cryptographic keys?
 
-Khóa mật mã là **điểm tập trung quyền lực**: ai có hoặc có thể dùng khóa thường có khả năng giải mã, tạo MAC, ký hoặc truy cập dữ liệu phụ thuộc.
+Cryptographic keys are **points of concentrated power**: anyone holding or able to invoke a key can often decrypt, compute MACs, sign, or access dependent data.
 
-| Tài sản | Quyền rủi ro nếu tập trung | Kết quả có thể xảy ra |
+| Asset | Risky privilege concentration | Potential outcome |
 |---|---|---|
-| **AES DEK** | Generate + read plaintext key + Decrypt dữ liệu + sửa audit | Lộ dữ liệu nhạy cảm và khó truy vết |
-| **KMS KEK** | ChangeKeyPolicy + Unwrap + ScheduleDeletion | Giải bọc nhiều DEK hoặc làm mất khả năng khôi phục |
-| **Private signing key** | Phê duyệt chứng từ + Sign + sửa lịch sử nghiệp vụ | Chữ ký mật mã hợp lệ trên nội dung không được phép |
-| **CA private key** | Cấp phát danh tính + Sign certificate + thêm trust root | Phát hành chứng chỉ giả được nhiều hệ thống tin |
-| **HMAC/PSK secret** | Phân phối secret + cấp quyền hệ thống xác minh + ghi log | Mạo danh một bên chia sẻ secret |
-| **Recovery key** | Lưu giữ + truy xuất + sử dụng + xóa bản sao | Mở dữ liệu diện rộng không cần kiểm tra thứ hai |
-| **IAM/KMS admin role** | Cấp quyền + tự dùng quyền + xóa audit | Vượt qua toàn bộ ranh giới kiểm soát |
+| **AES DEK** | Generate + read plaintext key + Decrypt data + alter audits | Sensitive data exposure and untraceable access |
+| **KMS KEK** | ChangeKeyPolicy + Unwrap + ScheduleDeletion | Unwrapping many DEKs or destroying recoverability |
+| **Private signing key** | Approve documents + Sign + alter business history | Cryptographically valid signatures on unauthorized content |
+| **CA private key** | Issue identities + Sign certificates + add trust roots | Issuing fraudulent certificates trusted across systems |
+| **HMAC/PSK secret** | Distribute secret + authorize verifiers + write logs | Impersonating a secret-sharing party |
+| **Recovery key** | Store + retrieve + use + delete copies | Broad data unlocking with no second check |
+| **IAM/KMS admin role** | Grant permissions + self-use + delete audits | Bypassing every control boundary |
 
-### 2.1. Mô hình đe dọa
+### 2.1. Threat model
 
-SoD nhằm giảm rủi ro từ:
+SoD mitigates risks from:
 
-1. **Insider cố ý lạm dụng**: người có quyền hợp lệ sử dụng sai mục đích.
-2. **Credential compromise**: một principal bị chiếm quyền không đủ để thao túng toàn bộ quy trình.
-3. **Human error**: quyết định xóa/rotate/thu hồi có người hoặc kiểm soát độc lập phát hiện sai.
-4. **Workflow abuse**: thao tác bảo mật đúng về kỹ thuật nhưng không có phê duyệt nghiệp vụ.
-5. **Audit tampering**: người gây sự cố không thể dễ dàng xóa dấu vết trong hệ thống do mình quản lý.
+1. **Malicious insider abuse:** an authorized person misusing legitimate access.
+2. **Credential compromise:** compromising one principal is insufficient to manipulate the whole workflow.
+3. **Human error:** risky delete/rotate/revoke decisions are caught by another person or independent check.
+4. **Workflow abuse:** technically valid cryptographic operations lacking business approval.
+5. **Audit tampering:** the person causing an incident cannot easily erase tracks in a system they administer.
 
-**Giới hạn:** SoD không loại bỏ nguy cơ **thông đồng** giữa nhiều người, lỗi logic trong hệ thống phê duyệt hoặc việc một kẻ tấn công chiếm đồng thời nhiều tài khoản. Vì vậy cần thêm MFA, IAM, HSM, bảo vệ nhật ký, giám sát và diễn tập.
+**Limitations:** SoD does not eliminate **collusion** among multiple people, logic bugs in approval systems, or an attacker compromising multiple accounts simultaneously. Therefore, combine it with MFA, IAM, HSMs, tamper-evident logging, monitoring, and drills.
 
-## 3. SoD khác least privilege, dual control và split knowledge
+## 3. SoD vs. least privilege, dual control, and split knowledge
 
-Các thuật ngữ liên quan nhưng **không thay thế nhau**.
+These terms are related yet **do not replace one another**.
 
-| Khái niệm | Câu hỏi giải quyết | Ví dụ |
+| Concept | Question addressed | Example |
 |---|---|---|
-| **Separation of duties** | Những nhiệm vụ nào **không được do cùng chủ thể kiểm soát trọn vẹn**? | Người sửa key policy không tự duyệt thay đổi |
-| **Least privilege** | Mỗi chủ thể chỉ cần **quyền tối thiểu nào**? | Service chỉ được Encrypt, không được DeleteKey |
-| **Dual control / four-eyes** | Thao tác nhạy cảm có cần **ít nhất hai người/kiểm soát độc lập**? | Hai người phê duyệt tạo backup copy của recovery key |
-| **Split knowledge** | Bí mật có được **chia thành các phần** để không ai biết toàn bộ không? | Chia recovery secret thành shares theo một cơ chế đã được thiết kế |
-| **Two-person integrity** | Thao tác chỉ được thực hiện khi hai chủ thể đủ thẩm quyền tham gia? | Kích hoạt chế độ recovery của HSM cần hai người |
-| **RBAC** | Gán quyền qua vai trò như thế nào? | Key operator, key owner, auditor |
-| **ABAC** | Gán quyền theo thuộc tính/ngữ cảnh nào? | Chỉ production operator thuộc nhóm A và có incident ticket |
-| **PAM/JIT** | Quyền đặc biệt có được cấp **tạm thời** và giám sát không? | Cấp quyền Rotate trong một maintenance window |
-| **Independent audit** | Có kiểm tra bên ngoài người thực thi không? | Auditor đọc event KMS và log registry độc lập |
+| **Separation of duties** | Which duties **must not be fully controlled by one actor**? | Policy editor cannot self-approve policy edits |
+| **Least privilege** | What **minimum permissions** does each actor need? | Service gets Encrypt only, never DeleteKey |
+| **Dual control / four-eyes** | Does a sensitive action need **at least two independent people/controls**? | Two approvers required to create a recovery key backup |
+| **Split knowledge** | Is a secret **divided into parts** so no one knows the whole? | Splitting a recovery secret into shares under a designed scheme |
+| **Two-person integrity** | Can the operation run only when two authorized actors participate? | Enabling HSM recovery mode requires two people |
+| **RBAC** | How are permissions assigned via roles? | Key operator, key owner, auditor |
+| **ABAC** | How are permissions conditioned on attributes/context? | Production operator in team A with an active incident ticket |
+| **PAM/JIT** | Are special privileges granted **temporarily** and monitored? | Granting Rotate access for one maintenance window |
+| **Independent audit** | Is there verification outside the executor? | Auditor reads KMS events and registry logs independently |
 
-**Ví dụ phân biệt:** Hai người cùng biết đầy đủ một plaintext KEK và cùng bấm nút phê duyệt là **dual control trên giao diện**, nhưng **không phải split knowledge**. Ngược lại, chia một secret thành nhiều mảnh mà **một người giữ đủ ngưỡng mảnh** thì chưa đạt mục tiêu SoD thực tế.
+**Distinction example:** Two people who both know a complete plaintext KEK and jointly click Approve implement **UI dual control**, yet **not split knowledge**. Conversely, splitting a secret into shares where **one person holds threshold shares** fails real SoD goals.
 
-### 3.1. Dual control không đồng nghĩa mọi việc phải chờ hai người
+### 3.1. Dual control does not mean everything waits for two people
 
-Việc **GetPublicKey** hoặc **Verify** chữ ký có thể không cần phê duyệt thủ công mỗi lần. Trái lại, thao tác **thay key policy, xuất khóa, bật quyền recovery, hủy KEK hoặc thay trust root** thường có rủi ro cao và cần kiểm soát nhiều tầng.
+**GetPublicKey** or signature **Verify** should not require manual human approval every time. By contrast, **changing key policy, exporting keys, enabling recovery access, destroying KEKs, or modifying trust roots** carry high risk and warrant multi-layer controls.
 
-Áp dụng SoD **theo rủi ro**. Đưa người duyệt vào mọi request Encrypt có thể khiến hệ thống không vận hành được; cách tốt hơn là phân tách **định nghĩa chính sách** và **thực thi thao tác thường ngày** bằng ràng buộc IAM/KMS.
+Apply SoD **proportionally to risk**. Putting human approvers in front of every Encrypt call breaks availability; better practice separates **policy definition** from **routine operation execution** via IAM/KMS constraints.
 
-## 4. Các vai trò chủ chốt
+## 4. Key roles
 
-| Vai trò | Trách nhiệm | Không mặc nhiên nên có |
+| Role | Responsibilities | Should not hold by default |
 |---|---|---|
-| **Accountable key owner** | Purpose, key classification, cryptoperiod, quyết định lifecycle | Quyền đọc key material hoặc tự vượt policy |
-| **Data owner** | Dữ liệu nào, tenant nào, retention và yêu cầu phục hồi | Quyền thao tác HSM |
-| **Key custodian / operator** | Vận hành KMS/HSM, backup, health, cấu hình | Tự phê duyệt mọi thay đổi hoặc Decrypt dữ liệu |
-| **Security policy administrator** | Viết policy, kiểm soát key usage, đánh giá rủi ro | Khả năng tự dùng mọi key theo policy vừa viết |
-| **IAM administrator** | Quản lý định danh, quyền, grants, federation | Dùng quyền KMS Decrypt không liên quan |
-| **Key creator / provisioning workflow** | Generate và đăng ký key, metadata | Tự kích hoạt mọi key ngoài approval |
-| **Application cryptographic consumer** | Encrypt, Decrypt, Sign, Verify, Wrap/Unwrap theo nghiệp vụ | ChangeKeyPolicy, ExportKey hoặc ScheduleDelete |
-| **Approver / change authority** | Chấp thuận thay đổi rủi ro cao theo bằng chứng | Tự thực thi/che dấu mọi thao tác |
-| **Incident responder** | Containment, revoke, hạn quyền khẩn | Permanent destruction không cần guard |
-| **Auditor** | Kiểm tra event, evidence, policy exceptions | Quản lý và xóa audit của mình |
-| **PKI/trust administrator** | Quản lý certificate, public trust, revocation | Tự ký mọi danh tính bằng CA private key ngoài quy trình |
-| **Recovery custodian** | Bảo quản shares hoặc đường recovery | Tự khôi phục toàn bộ bí mật khi không đủ điều kiện |
+| **Accountable key owner** | Purpose, key classification, cryptoperiod, lifecycle decisions | Reading raw key material or bypassing policy unilaterally |
+| **Data owner** | Which data, which tenant, retention, and recovery requirements | Direct HSM operations |
+| **Key custodian / operator** | Operating KMS/HSM, backups, health, configuration | Self-approving all changes or Decrypting data |
+| **Security policy administrator** | Authoring policies, governing key usage, risk reviews | Self-using every key under policies they authored |
+| **IAM administrator** | Managing identities, permissions, grants, federation | Unrelated KMS Decrypt access |
+| **Key creator / provisioning workflow** | Generating and registering keys and metadata | Activating keys unilaterally outside approvals |
+| **Application cryptographic consumer** | Encrypt, Decrypt, Sign, Verify, Wrap/Unwrap per business rules | ChangeKeyPolicy, ExportKey, or ScheduleDelete |
+| **Approver / change authority** | Approving high-risk changes against evidence | Self-executing/hiding operations |
+| **Incident responder** | Containment, revocation, emergency restrictions | Permanent destruction without safeguards |
+| **Auditor** | Inspecting events, evidence, policy exceptions | Administering and deleting own audit logs |
+| **PKI/trust administrator** | Managing certificates, public trust, revocation | Signing arbitrary identities with CA private key out of process |
+| **Recovery custodian** | Safeguarding shares or recovery paths | Reconstructing full secrets alone without prerequisites |
 
-### 4.1. Owner khác operator và consumer
+### 4.1. Owner vs. operator and consumer
 
-**Owner** chịu trách nhiệm về *mục đích và quyết định*, **operator** duy trì hạ tầng, **consumer** gọi phép toán được phép. Ví dụ một team thanh toán sở hữu KEK, đội hạ tầng vận hành KMS, ứng dụng Payment Service gọi Wrap/Unwrap theo quyền và đội an ninh kiểm tra sự kiện.
+The **owner** is accountable for *purpose and decisions*, the **operator** maintains infrastructure, and the **consumer** invokes authorized operations. For example, a payments team owns the KEK, platform infra operates KMS, Payment Service calls Wrap/Unwrap per permissions, and security monitors events.
 
-Không gán **service account** làm owner chỉ vì nó gọi Decrypt. Robot có thể là **consumer**, nhưng trách nhiệm quản trị cần một **nhóm/người có khả năng phê duyệt và nhận cảnh báo**.
+Never designate a **service account** as owner simply because it calls Decrypt. Automation can be a **consumer**, while governance accountability requires a **human team/individual able to approve changes and respond to alerts**.
 
-## 5. Ma trận RACI trong vòng đời khóa
+## 5. RACI matrix across the key lifecycle
 
-**RACI** phân định:
+**RACI** defines:
 
-- **R – Responsible:** trực tiếp thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cùng và quyết định.
-- **C – Consulted:** được tham vấn trước quyết định.
-- **I – Informed:** được thông báo.
+- **R – Responsible:** directly executes the work.
+- **A – Accountable:** holds ultimate accountability and decision authority.
+- **C – Consulted:** consulted before decisions.
+- **I – Informed:** notified of outcomes.
 
-Bảng là **ví dụ tổ chức**, không phải luật cố định. Mỗi hoạt động nên có **một vai trò A rõ ràng**; với các thao tác nhạy cảm, **R và A không nên là cùng một người/tài khoản**, trừ khi có kiểm soát bù trừ được phê duyệt.
+This table is an **organizational example**, not fixed law. Every activity needs **one clear A role**; for sensitive actions, **R and A should not be the same person/account** unless approved compensating controls exist.
 
-| Hoạt động | Key owner | KMS operator | Security approver | App/data owner | Auditor |
+| Activity | Key owner | KMS operator | Security approver | App/data owner | Auditor |
 |---|---|---|---|---|---|
-| Định nghĩa purpose/cryptoperiod | **A** | C | C | **R** | I |
-| Generate key đúng policy | A | **R** | C | C | I |
-| Phê duyệt Activate/ChangePolicy | C | R khi thực thi | **A** | C | I |
-| Cấp quyền Encrypt/Decrypt/Sign | A về nhu cầu | R cấu hình | **A** về control nếu rủi ro cao | C | I |
-| Thực hiện Encrypt/Decrypt thường ngày | I | I | I | **A/R** qua service được phép | I |
-| Rotation theo kế hoạch | **A** | **R** | C | C/R cutover | I |
-| Emergency suspend/revoke | C/A theo policy | **R** | A hoặc hậu kiểm break-glass | C | I |
-| Backup/recovery path | A | **R** | C/A nếu high-risk | C | I |
-| Lập lịch hủy | A về dependency | **R** | **A** về destructive approval | C | I |
-| Kiểm tra audit và policy drift | C | C | C | I | **A/R** |
+| Define purpose/cryptoperiod | **A** | C | C | **R** | I |
+| Generate key per policy | A | **R** | C | C | I |
+| Approve Activate/ChangePolicy | C | R when executing | **A** | C | I |
+| Grant Encrypt/Decrypt/Sign | A for need | R config | **A** for control if high-risk | C | I |
+| Routine Encrypt/Decrypt | I | I | I | **A/R** via authorized service | I |
+| Scheduled rotation | **A** | **R** | C | C/R cutover | I |
+| Emergency suspend/revoke | C/A per policy | **R** | A or break-glass post-review | C | I |
+| Backup/recovery paths | A | **R** | C/A if high-risk | C | I |
+| Schedule destruction | A on dependencies | **R** | **A** on destructive approval | C | I |
+| Audit and policy drift review | C | C | C | I | **A/R** |
 
-Một ô A trong bảng không cấp quyền API tự động. **IAM/KMS grants** và **workflow approval** mới là nơi quyết định một principal có thể hành động gì.
+An "A" cell does not grant API permissions automatically. **IAM/KMS grants** and **approval workflows** determine what a principal can technically execute.
 
-### 5.1. RACI không thay thế xung đột quyền
+### 5.1. RACI does not substitute for permission conflict checks
 
-RACI là tài liệu trách nhiệm. Nó không đủ nếu hai role được gán cho **cùng một người**, hoặc nếu một principal có thể tạo thêm role cho chính mình. Vì vậy phải kiểm tra **danh tính thực tế, quyền trực tiếp, inherited roles, group membership, emergency privileges và service accounts**.
+RACI is a responsibility document. It fails if two roles map to **the same person**, or if one principal can assign extra roles to itself. Therefore audit **real human identities, direct rights, inherited roles, group memberships, emergency rights, and service accounts**.
 
-## 6. Phân loại xung đột nhiệm vụ (SoD conflicts)
+## 6. Classifying duty conflicts (SoD conflicts)
 
-Một **SoD conflict** xảy ra khi một chủ thể có thể tổ hợp các quyền tạo thành một đường tấn công hoặc một thao tác không được giám sát.
+An **SoD conflict** occurs when an actor can combine permissions to form an attack path or an unmonitored operation.
 
-| Tổ hợp quyền | Vì sao nguy hiểm? | Chính sách gợi ý |
+| Permission combination | Why is it dangerous? | Recommended policy |
 |---|---|---|
-| **GenerateKey + ApproveActivation** | Tự tạo và tự đưa khóa vào production | Tách approver hoặc phê duyệt chính sách tự động độc lập |
-| **ChangeKeyPolicy + Decrypt/Unwrap** | Tự mở quyền rồi giải mã | Tách policy admin khỏi data-plane consumer |
-| **ExportKey + đọc dữ liệu/backup** | Có thể lấy key và ciphertext | Cấm export hoặc dual control đặc biệt |
-| **Sign + duyệt nội dung chứng từ** | Chứng từ giả có chữ ký mật mã hợp lệ | Business approval tách khỏi cryptographic signing |
-| **IssueCertificate + TrustRootManagement** | Tự phát hành và tự làm hệ thống tin | Tách CA issuance, trust administration và audit |
-| **ScheduleDelete/Destroy + approve destruction** | Hủy key không cần người thứ hai | Independent approval + dependency checks |
-| **RotateKey + sửa key version mapping không audit** | Có thể trỏ alias tới vật liệu lạ | Version pinning, change evidence và review |
-| **ChangeIAM + grant own privileged access** | Tự nâng quyền qua nhóm/role | Privilege escalation detection, PAM và policy boundary |
-| **PerformCryptoOperation + edit audit logs** | Khó truy vết gian lận | Central immutable/tamper-evident audit do nhóm độc lập quản lý |
-| **Backup key material + restore độc lập** | Có thể phục hồi secret trái phép | Recovery custodian separation, approval và giám sát |
+| **GenerateKey + ApproveActivation** | Self-create and push key into production | Separate approvers or independent automated policy gate |
+| **ChangeKeyPolicy + Decrypt/Unwrap** | Open access for self and decrypt | Separate policy admin from data-plane consumers |
+| **ExportKey + read data/backups** | Can extract both key and ciphertexts | Prohibit export or enforce strict dual control |
+| **Sign + approve document content** | Forged documents bear valid cryptographic signatures | Separate business approval from cryptographic signing |
+| **IssueCertificate + TrustRootManagement** | Self-issue and force system trust | Separate CA issuance, trust admin, and auditing |
+| **ScheduleDelete/Destroy + approve destruction** | Destroy key without a second person | Independent approval + dependency checks |
+| **RotateKey + un-audited key version mapping edit** | Can point alias to rogue material | Version pinning, change evidence, and reviews |
+| **ChangeIAM + grant own privileged access** | Self-escalate via groups/roles | Escalation detection, PAM, and permission boundaries |
+| **PerformCryptoOperation + edit audit logs** | Conceals misuse | Central immutable/tamper-evident audit managed independently |
+| **Backup key material + unilateral restore** | Can restore secrets outside oversight | Separate recovery custodians, approvals, and monitoring |
 
-### 6.1. Static SoD và dynamic SoD
+### 6.1. Static SoD vs. dynamic SoD
 
-- **Static SoD:** không cho cùng principal hoặc một người đồng thời sở hữu hai role xung đột, ví dụ PolicyAdmin và PrivilegedDecryptor.
-- **Dynamic SoD:** một người có thể được phép đảm nhiệm hai chức năng ở những bối cảnh khác nhau, nhưng **không được tự yêu cầu và phê duyệt cùng operation**, hoặc không được sử dụng hai vai trò trong cùng phiên/quy trình.
+- **Static SoD:** prohibits the same principal or person from simultaneously holding two conflicting roles, e.g., PolicyAdmin and PrivilegedDecryptor.
+- **Dynamic SoD:** allows one person to hold two capabilities in separate contexts, while **prohibiting self-request and self-approval on the same operation**, or using both roles within the same session/workflow.
 
-Ví dụ một chuyên gia vừa là developer vừa có vai trò reviewer, nhưng **không được tự duyệt yêu cầu rotation do chính mình tạo**. Đây là ràng buộc trên **identity và operation**, không chỉ trên tên role.
+For example, a specialist may act as both developer and reviewer, yet **cannot approve a rotation request they created themselves**. This constraint binds to **identity and operation**, not merely role names.
 
-### 6.2. Xung đột bắc cầu (transitive conflict)
+### 6.2. Transitive conflicts
 
-Một người không có trực tiếp Decrypt nhưng có quyền **ModifyIamRole** rồi có thể gán Decrypt cho chính mình vẫn tạo rủi ro. Kiểm tra SoD phải tính **khả năng nâng quyền và quyền tạo/sửa policy**, không chỉ giao quyền hiện tại.
+Someone lacking direct Decrypt permission who holds **ModifyIamRole** and can assign Decrypt to themselves still creates a risk. SoD checks must evaluate **privilege escalation and policy-editing rights**, not only current direct assignments.
 
-## 7. SoD trong bước sinh khóa (Generate)
+## 7. SoD during key generation (Generate)
 
-Sinh khóa đúng không chỉ cần CSPRNG và algorithm phù hợp. Phải bảo đảm **key origin, purpose, owner, usage và export policy** không bị một bên tự đặt tùy ý mà thiếu kiểm soát.
+Proper key generation requires more than a CSPRNG and sound algorithm. It must prevent any single party from arbitrarily setting **key origin, purpose, owner, usage, and export policy** without oversight.
 
-Luồng tham khảo:
+Reference flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -176,264 +176,265 @@ sequenceDiagram
 
     O->>W: Request key: purpose, algorithm, owner
     W->>P: Validate classification, usage, policy
-    P-->>W: Approve hoặc reject với evidence
-    W->>K: Generate key material dưới scope được phép
-    K-->>W: Key reference/version và metadata
+    P-->>W: Approve or reject with evidence
+    W->>K: Generate key material within permitted scope
+    K-->>W: Key reference/version and metadata
     W->>A: Event: approver, actor, key ID, result
-    W-->>O: Key reference; không trả secret trái policy
+    W-->>O: Key reference; never return disallowed secrets
 ~~~
 
-Những điểm cần kiểm soát:
+Controls to enforce:
 
-1. Người yêu cầu ghi rõ **mục đích, loại khóa, owner và môi trường**.
-2. Policy engine hoặc approver độc lập kiểm tra algorithm, key size/curve, exportability, cryptoperiod, phân loại dữ liệu.
-3. Workflow thực thi GenerateKey với quyền **giới hạn đúng provider/account/tenant**.
-4. Nếu private signing key hoặc KEK phải non-exportable, xác minh ranh giới thực tế của KMS/HSM.
-5. Đăng ký key ID/version, owner và policy; audit **không chứa plaintext DEK hoặc private key**.
-6. Chỉ Activate/cấp usage sau khi có bằng chứng kiểm tra cần thiết.
+1. Requester specifies **purpose, key type, owner, and environment**.
+2. Policy engine or independent approver checks algorithm, key size/curve, exportability, cryptoperiod, and data classification.
+3. Workflow runs GenerateKey with permissions **scoped to exact provider/account/tenant**.
+4. If signing private keys or KEKs must be non-exportable, verify the actual KMS/HSM boundary.
+5. Register key ID/version, owner, and policy; audits **must never contain plaintext DEKs or private keys**.
+6. Activate/grant usage only after required verification evidence is recorded.
 
-**Không để creator tự đổi key origin hoặc import một secret yếu rồi tự tuyên bố đó là khóa mới an toàn.** KMS/HSM không tự tăng entropy cho vật liệu khóa yếu đã được import.
+**Never let the creator alter key origin or import a weak secret and declare it a safe new key.** KMS/HSM cannot add entropy to weak imported key material.
 
-## 8. SoD trong cấp phát và lưu trữ khóa
+## 8. SoD in key provisioning and storage
 
-### 8.1. Phân phối secret khác phân phối public key
+### 8.1. Secret distribution differs from public key distribution
 
-- **Symmetric key, HMAC key, plaintext DEK và private key** phải được truyền/lưu trong ranh giới bí mật, chỉ tới consumer được phép.
-- **Public verification key/certificate** có thể công khai nhưng phải có nguồn tin cậy; thay thế nó trong trust store là thao tác nhạy cảm dù public key không bí mật.
-- **KMS key ID/alias** thường là reference, không phải secret; nhưng có thể tiết lộ metadata tổ chức, vẫn cần chính sách xem phù hợp.
+- **Symmetric keys, HMAC keys, plaintext DEKs, and private keys** must stay inside confidentiality boundaries, reaching only authorized consumers.
+- **Public verification keys/certificates** may be public yet require a trusted source; replacing them in trust stores is sensitive even though public keys aren't secret.
+- **KMS key IDs/aliases** are typically references rather than secrets, yet can reveal organizational metadata and still warrant appropriate view restrictions.
 
-**SoD áp dụng cả lên cấu hình phân phối.** Một developer không nên được tự upload public key mới vào danh sách trust của mọi verifier mà không có chứng cứ quyền phát hành.
+**SoD applies to distribution configurations too.** A developer must not unilaterally upload a new public key into every verifier's trust list without issuance evidence.
 
-### 8.2. KMS/HSM và ranh giới kỹ thuật
+### 8.2. KMS/HSM and technical boundaries
 
-Một HSM có thể bảo vệ private key khỏi export, song ai có quyền **Sign** vẫn có thể lạm dụng phép ký nếu đầu vào không được xác thực. Vì vậy nên tách:
+An HSM can protect a private key from export, yet anyone holding **Sign** permission can still abuse signing if inputs aren't validated. Therefore separate:
 
-- **Key administrator:** tạo/sắp xếp key, cấu hình policies.
-- **Crypto user:** gọi Sign/Decrypt/Wrap theo purpose.
-- **Security officer:** phê duyệt và kiểm tra thay đổi rủi ro.
-- **Auditor:** kiểm tra event độc lập.
-- **Recovery operator:** thực thi recovery theo policy riêng.
+- **Key administrator:** creates/organizes keys, configures policies.
+- **Crypto user:** calls Sign/Decrypt/Wrap per purpose.
+- **Security officer:** approves and reviews risky changes.
+- **Auditor:** inspects events independently.
+- **Recovery operator:** executes recovery under a separate policy.
 
-Tên vai trò thật tùy nhà cung cấp HSM/KMS. **Không suy rằng một “Security Officer” có cùng quyền trên mọi HSM**, hoặc mọi KMS hỗ trợ dual control ở mức API. Cần xác minh tính năng, cấu hình và chính sách hiện hành.
+Actual role names vary by HSM/KMS vendor. **Never assume a "Security Officer" has identical permissions across all HSMs**, or that every KMS natively supports API-level dual control. Verify actual capabilities, configurations, and active policies.
 
-## 9. SoD trong sử dụng DEK/KEK và envelope encryption
+## 9. SoD in DEK/KEK usage and envelope encryption
 
-**Envelope encryption** thường dùng **DEK** mã hóa dữ liệu và **KEK** bảo vệ DEK. SoD cần duy trì giữa chủ dữ liệu, consumer, owner KEK và quyền KMS.
+**Envelope encryption** typically uses **DEKs** for data and **KEKs** to protect DEKs. SoD must hold across data owners, consumers, KEK owners, and KMS admins.
 
 ~~~mermaid
 flowchart TD
-    D["Data owner: policy và phân loại"] --> P["Approval + tenant authorization"]
-    P --> A["Application: AES-GCM với DEK"]
-    K["KMS/HSM: KEK non-exportable"] --> W["Wrap/Unwrap DEK theo IAM"]
+    D["Data owner: policy and classification"] --> P["Approval + tenant authorization"]
+    P --> A["Application: AES-GCM with DEK"]
+    K["KMS/HSM: non-exportable KEK"] --> W["Wrap/Unwrap DEK per IAM"]
     W --> A
     A --> S["Ciphertext + nonce + tag + encrypted DEK"]
-    I["IAM admin: quản lý roles"] --> W
-    U["Audit team độc lập"] --> L["Audit KMS và nghiệp vụ"]
+    I["IAM admin: manages roles"] --> W
+    U["Independent audit team"] --> L["Audit KMS and business operations"]
     W --> L
     A --> L
 ~~~
 
-### 9.1. Ví dụ phân quyền
+### 9.1. Access separation example
 
-| Chủ thể | Quyền nên có | Quyền nên tránh |
+| Actor | Should have | Should avoid |
 |---|---|---|
-| **Service Encryptor** | GenerateDataKey hoặc Encrypt/Wrap trong tenant được phép | DeleteKey, ChangeKeyPolicy, ExportKEK |
-| **Service Decryptor** | Decrypt/Unwrap cho dữ liệu được nghiệp vụ cho phép | Tự thêm grants, quản trị tenant khác |
-| **KMS key operator** | Quản lý key version, health, rotation theo approval | Tự giải mã dữ liệu người dùng |
-| **Data owner** | Phê duyệt phân loại, retention, recovery scope | KMS Decrypt không cần thiết |
-| **Security approver** | Review thay đổi policy, xử lý sự cố | Quyền read plaintext key |
-| **Auditor** | Read audit metadata, finding, grants | Tự sửa/xóa log hoặc dùng KEK |
+| **Service Encryptor** | GenerateDataKey or Encrypt/Wrap within permitted tenant | DeleteKey, ChangeKeyPolicy, ExportKEK |
+| **Service Decryptor** | Decrypt/Unwrap for business-authorized data | Self-adding grants, administering other tenants |
+| **KMS key operator** | Manage key versions, health, approved rotations | Decrypting user business data |
+| **Data owner** | Approve classification, retention, recovery scope | Unnecessary KMS Decrypt access |
+| **Security approver** | Review policy changes, handle incidents | Reading plaintext keys |
+| **Auditor** | Read audit metadata, findings, grants | Modifying/deleting logs or using KEKs |
 
-Trong một số API KMS, GenerateDataKey có thể trả **plaintext DEK trong ứng dụng**. Điều này không tự vi phạm SoD nếu kiến trúc cho phép và app có quyền tương ứng, nhưng ứng dụng phải kiểm soát **vòng đời DEK trong RAM, logging, key scope, nonce uniqueness và tenant authorization**.
+In some KMS APIs, `GenerateDataKey` returns a **plaintext DEK to the application**. That does not inherently break SoD when allowed by architecture and properly scoped, provided the app governs **DEK RAM lifetime, logging, key scope, nonce uniqueness, and tenant authorization**.
 
-### 9.2. Policy KMS không thay business authorization
+### 9.2. KMS policy does not replace business authorization
 
-Một KMS có thể kiểm tra service có quyền Decrypt, nhưng **không biết người dùng cuối có được xem hóa đơn X hay không** trừ khi có thiết kế ràng buộc được kiểm chứng (ví dụ encryption context cộng với kiểm tra nghiệp vụ). **Service phải xác thực người dùng/tenant trước khi gọi KMS**.
+KMS can confirm a service may call Decrypt, yet **does not know whether end user X may view invoice Y** without verified binding (such as encryption context plus business checks). **The service must authorize the user/tenant before calling KMS.**
 
-Nếu ứng dụng dùng key từ tenant A cho dữ liệu tenant B, lỗi nằm ở logic dữ liệu/ủy quyền ngay cả khi key policy không bị phá.
+If an app uses tenant A's key on tenant B's data, the flaw sits in data/authorization logic even if the key policy remained intact.
 
-### 9.3. Nonce và secret usage
+### 9.3. Nonces and secret usage
 
-SoD không giải quyết lỗi **AES-GCM nonce reuse**. Cần kiểm soát thiết kế nonce uniqueness dưới từng DEK, phân tách writer/counter, kiểm thử retry/restore và giới hạn traffic. Đây là kiểm soát mật mã độc lập phải kết hợp SoD.
+SoD does not prevent **AES-GCM nonce reuse**. Enforce nonce uniqueness per DEK, separate writers/counters, test retry/restore paths, and cap traffic volume. This is an independent cryptographic control paired with SoD.
 
-## 10. SoD trong chữ ký số và hệ thống PKI
+## 10. SoD in digital signatures and PKI systems
 
-Đối với chữ ký số, có **hai loại ủy quyền khác nhau**:
+Digital signatures require **two distinct authorizations**:
 
-1. **Business authorization:** nội dung nào được phê duyệt để ký, ai có quyền phê duyệt?
-2. **Cryptographic authorization:** principal nào được gọi Sign bằng private key nào?
+1. **Business authorization:** which content is approved to be signed, and who may approve it?
+2. **Cryptographic authorization:** which principal may call Sign using which private key?
 
-Khi chỉ có lớp thứ hai, một service bị chiếm quyền có thể gọi HSM Sign và tạo **chữ ký toán học hợp lệ trên tài liệu không được duyệt**.
+With only the second layer, a compromised service can invoke HSM Sign and create **mathematically valid signatures on unapproved documents**.
 
-### 10.1. Workflow ký chứng từ có SoD
+### 10.1. Document signing workflow with SoD
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người tạo yêu cầu
+    participant U as Requester
     participant B as Business approver
     participant S as Signing service
     participant H as HSM
     participant V as Verifier/Audit
 
-    U->>B: Gửi chứng từ và transaction ID
-    B-->>S: Chứng cứ phê duyệt đã xác thực
-    S->>S: Kiểm tra amount, tenant, hash, approval scope
-    S->>H: Sign nội dung đã ràng buộc với yêu cầu
+    U->>B: Submit document and transaction ID
+    B-->>S: Verified approval evidence
+    S->>S: Check amount, tenant, hash, approval scope
+    S->>H: Sign content bound to the request
     H-->>S: Signature
     S-->>V: Document + signature + key ID + approval reference
-    V->>V: Verify signature và policy/nghiệp vụ
+    V->>V: Verify signature and policy/business rules
 ~~~
 
-Chứng cứ phê duyệt nên **ràng buộc chính xác nội dung hoặc digest, phiên bản, mục đích, danh tính và thời hạn** để tránh một approval cho chứng từ A bị tái sử dụng cho chứng từ B.
+Approval evidence should **bind directly to the exact content or digest, version, purpose, identity, and expiration** so an approval for document A cannot be replayed on document B.
 
-**Người phê duyệt chứng từ không được tự chạy workflow ký mà bỏ qua bước kiểm tra**, và signer không được tự làm reviewer của giao dịch mà chính mình phát hành.
+**Document approvers must not bypass checks by running the signing workflow directly**, and signers must not review transactions they issued themselves.
 
-### 10.2. Phân tách vận hành PKI
+### 10.2. Separating PKI operations
 
-Đối với CA và certificate lifecycle, cần đánh giá xung đột giữa:
+For CA and certificate lifecycles, inspect conflicts between:
 
-- Yêu cầu cấp chứng chỉ và **xác minh danh tính**.
-- Phê duyệt nội dung chứng chỉ và **CA signing operations**.
-- Cấu hình CA/trust root và **kiểm toán issuance**.
-- Phân phối public trust và **quyền thay key của issuer**.
-- Thu hồi chứng chỉ và **quản lý dữ liệu/biên bản sự cố**.
+- Certificate requests and **identity verification**.
+- Certificate content approval and **CA signing operations**.
+- CA/trust-root config and **issuance auditing**.
+- Public trust distribution and **issuer key replacement rights**.
+- Certificate revocation and **incident records/data management**.
 
-**Public key không bí mật**, nhưng việc đưa public key sai vào trust store có thể khiến hệ thống tin kẻ mạo danh. Vì vậy quyền ChangeTrustStore/PublishJWKS có mức rủi ro khác với GetPublicKey/Verify.
+**Public keys are not secret**, yet injecting a rogue public key into a trust store tricks the system into trusting an impostor. Thus `ChangeTrustStore/PublishJWKS` carries far higher risk than `GetPublicKey/Verify`.
 
-## 11. SoD trong rotation có kế hoạch
+## 11. SoD in planned rotation
 
-Rotation thường là chuỗi thao tác nhiều người hoặc nhiều dịch vụ thực hiện:
+Rotation typically spans multiple people or services:
 
 ~~~mermaid
 flowchart LR
-    O["Owner đề xuất rotation"] --> P["Approver kiểm tra kế hoạch"]
-    P --> G["KMS operator Generate v2"]
-    G --> A["Activate sau readiness checks"]
-    A --> C["App team cutover traffic"]
+    O["Owner proposes rotation"] --> P["Approver reviews plan"]
+    P --> G["KMS operator generates v2"]
+    G --> A["Activate after readiness checks"]
+    A --> C["App team cuts over traffic"]
     C --> V["Independent verification"]
-    V --> R["Retire v1, giữ dependency"]
-    R --> D["Destruction approval khi đủ điều kiện"]
+    V --> R["Retire v1, keep dependencies"]
+    R --> D["Destruction approval when eligible"]
 ~~~
 
-### 11.1. KEK rotation khác DEK rotation
+### 11.1. KEK rotation vs. DEK rotation
 
-- **KEK rotation:** khi vật liệu KEK cũ chưa bị lộ và kiến trúc envelope encryption hỗ trợ, có thể **rewrap** những DEK dưới KEK mới, chưa nhất thiết re-encrypt toàn bộ dữ liệu.
-- **DEK rotation:** thường đòi hỏi **mã hóa lại dữ liệu** dưới DEK mới.
-- **Signing key rotation:** cần phát hành public verification key/chứng chỉ mới, cập nhật verifier và xử lý chữ ký lịch sử.
+- **KEK rotation:** when old KEK material is uncompromised and envelope encryption supports it, DEKs can be **rewrapped** under the new KEK without necessarily re-encrypting all payloads.
+- **DEK rotation:** generally requires **re-encrypting data** under a new DEK.
+- **Signing key rotation:** requires publishing new public verification keys/certificates, updating verifiers, and handling historical signatures.
 
-SoD cần phân tách **người đề xuất và phê duyệt**, **người thực hiện KMS**, và **người xác nhận dữ liệu/trust thực sự đã chuyển**. Không hủy key cũ chỉ vì operator đã thấy API GenerateKey thành công.
+SoD must separate **requester and approver**, **KMS executor**, and **independent verifier confirming data/trust actually migrated**. Never destroy the old key simply because the operator saw GenerateKey succeed.
 
-### 11.2. Người thực hiện không tự xác nhận đủ điều kiện hủy
+### 11.2. Executors must not self-certify destruction readiness
 
-Ví dụ, một người vừa chạy script rewrap vừa ghi “mọi DEK đã được xử lý” có thể bỏ sót backup. **Data owner** hoặc workflow kiểm kê độc lập phải xác minh số encrypted DEK, object, archive, thời hạn retention và khả năng restore trước khi phê duyệt destruction.
+For example, someone running a rewrap script who self-declares "all DEKs migrated" may miss backups. The **data owner** or an independent inventory check must verify remaining encrypted DEKs, objects, archives, retention, and restore capability before approving destruction.
 
-## 12. SoD trong suspend, revoke và destroy
+## 12. SoD in suspension, revocation, and destruction
 
-Các bước này khác nhau về khả năng hoàn nguyên.
+These steps differ sharply in reversibility.
 
-| Hành động | Rủi ro | Kiểm soát SoD |
+| Action | Risk | SoD control |
 |---|---|---|
-| **Suspend** | Có thể làm gián đoạn ứng dụng, nhưng thường đảo ngược được theo provider | Cho responder quyền có giới hạn, audit và xác nhận hậu điều kiện |
-| **Resume** | Có thể mở lại đường bị lộ | Người xác minh rủi ro độc lập; không tự phục hồi REVOKED |
-| **Revoke** | Rút quyền/trust ở nhiều consumer, ảnh hưởng giao dịch | Incident approval/hậu kiểm, trust propagation |
-| **ScheduleDelete** | Bắt đầu đếm tới thao tác phá hủy, ảnh hưởng backup | Dependency clearance + approval độc lập |
-| **Destroy** | Có thể mất dữ liệu vĩnh viễn | Dual control, retention/backup review và provider evidence |
+| **Suspend** | Can disrupt applications, though usually reversible per provider | Grant responders scoped authority, auditing, and post-condition checks |
+| **Resume** | Can reopen an exposed path | Independent risk reviewer; never auto-restore REVOKED |
+| **Revoke** | Withdraws access/trust across consumers, impacts transactions | Incident approval/post-review, trust propagation |
+| **ScheduleDelete** | Starts countdown to destruction, impacts backups | Dependency clearance + independent approval |
+| **Destroy** | Potential permanent data loss | Dual control, retention/backup review, provider evidence |
 
-### 12.1. Không phá hủy khi còn DEK phụ thuộc
+### 12.1. Never destroy while dependent DEKs remain
 
-Nếu KEK bị hủy trước khi tất cả encrypted DEK cần thiết đã rewrap/migrate, doanh nghiệp có thể mất dữ liệu hợp lệ. Kiểm soát phù hợp không chỉ là “hai người cùng nhấn Delete”; cả hai cần **bằng chứng phụ thuộc được kiểm tra độc lập**.
+If a KEK is destroyed before all needed encrypted DEKs are rewrapped/migrated, the enterprise can lose valid data. Proper control is not merely "two people clicking Delete"; both need **independently verified dependency evidence**.
 
-### 12.2. Thu hồi key ký cần cập nhật verifier
+### 12.2. Revoking a signing key requires updating verifiers
 
-Disable private key ở HSM **không khiến public verification key tự mất hiệu lực**. Nếu private key bị sao chép, kẻ tấn công có thể ký ngoài HSM. PKI/trust owner phải xử lý certificate revocation, JWKS, trust store và cache; auditor xác minh propagation.
+Disabling a private key in an HSM **does not automatically invalidate its public verification key**. If the private key was copied, an attacker can sign outside the HSM. PKI/trust owners must manage certificate revocation, JWKS, trust stores, and caches; auditors verify propagation.
 
-### 12.3. Chỉ xác nhận DESTROYED khi đã hủy thật
+### 12.3. Mark DESTROYED only when genuinely destroyed
 
-ScheduleDeletion và destruction có thể cách nhau một khoảng theo provider. Không cho caller tự đặt trạng thái DESTROYED rồi xóa log. **Observed KMS/HSM state và bằng chứng xử lý backup** phải được xác nhận, và không thể khẳng định mọi bản sao bị đánh cắp đã bị hủy từ xa.
+ScheduleDeletion and actual destruction may be separated by a provider waiting period. Never let callers self-set DESTROYED and delete logs. **Observed KMS/HSM state and backup handling evidence** must be confirmed, and never claim stolen external copies were remotely wiped.
 
-## 13. Áp SoD bằng IAM, RBAC, ABAC và policy boundaries
+## 13. Enforcing SoD with IAM, RBAC, ABAC, and policy boundaries
 
-RACI/RBAC là điểm xuất phát; việc kiểm soát thật nằm ở **quyền API, identity và điều kiện thực thi**.
+RACI/RBAC is the starting point; real enforcement lives in **API permissions, identities, and execution conditions**.
 
-### 13.1. Role tách theo control plane và data plane
+### 13.1. Separating roles across control plane and data plane
 
 ~~~text
 Control plane:
-  KeyPolicyAdmin: tạo/thay policy, không được Decrypt.
-  KeyLifecycleOperator: rotate/disable theo approval, không tự duyệt.
-  IAMAdmin: cấp/quản trị role, không tự dùng secret.
-  Auditor: đọc audit, không xóa log.
+  KeyPolicyAdmin: creates/edits policies, cannot Decrypt.
+  KeyLifecycleOperator: rotates/disables per approval, cannot self-approve.
+  IAMAdmin: assigns/governs roles, cannot self-use secrets.
+  Auditor: reads audits, cannot delete logs.
 
 Data plane:
-  EncryptService: Encrypt / Wrap trong scope hợp lệ.
-  DecryptService: Decrypt / Unwrap đúng tenant.
-  SigningService: Sign nội dung đã được duyệt.
-  Verifier: Verify bằng public key đáng tin.
+  EncryptService: Encrypt / Wrap within valid scope.
+  DecryptService: Decrypt / Unwrap for matching tenant.
+  SigningService: Sign approved content.
+  Verifier: Verify using trusted public keys.
 ~~~
 
-Đây là mô hình logic. Khả năng tách chi tiết quyền **phụ thuộc KMS/HSM và API**. Một số provider không phân biệt mọi quyền theo cách giống nhau, nên cần kiểm tra tài liệu và thử negative permissions.
+This is a logical model. Granular permission separation **depends on the specific KMS/HSM and API**. Providers enforce permissions differently, so verify docs and run negative permission tests.
 
-### 13.2. ABAC và context binding
+### 13.2. ABAC and context binding
 
-Một policy có thể ràng buộc thao tác với:
+A policy can bind operations to:
 
-- **Environment/tenant:** production vs staging; tenant A vs tenant B.
+- **Environment/tenant:** production vs. staging; tenant A vs. tenant B.
 - **Key purpose:** Encrypt, Decrypt, Sign, Wrap, Unwrap.
 - **Source identity/workload:** service principal, workload identity, project, cluster.
 - **Time and change context:** maintenance window, JIT privilege, approval reference.
-- **Request context:** encryption context/AAD nếu provider hỗ trợ và được ứng dụng kiểm tra.
-- **Device/network posture:** chỉ khi có dữ liệu đáng tin và policy hỗ trợ.
+- **Request context:** encryption context/AAD where supported by provider and verified by the app.
+- **Device/network posture:** only when backed by trusted telemetry and policy.
 
-**Không coi các trường do client tự gửi là nguồn sự thật**. Ví dụ client truyền “approved=true” hoặc “tenant=VIP” không đủ để KMS/ứng dụng cho phép mở khóa nếu không có xác thực và kiểm tra quyền đáng tin.
+**Never treat client-supplied fields as sources of truth.** For example, a client passing `approved=true` or `tenant=VIP` must never unlock KMS/app access without trusted authentication and authorization checks.
 
-### 13.3. Không chỉ nhìn tên role
+### 13.3. Look beyond role names
 
-Một tài khoản có thể **kế thừa** quyền qua nhiều nhóm, role assumption, temporary credentials hoặc policy grant. Người không có Decrypt trực tiếp nhưng có thể **tự sửa IAM để gán Decrypt** vẫn tạo đường vượt SoD. Chính sách kiểm toán phải đánh giá **effective permissions và privilege escalation paths**.
-## 14. Dual control và nguyên tắc nhiều người tham gia
+An account may **inherit** permissions across multiple groups, role assumptions, temporary credentials, or policy grants. Someone without direct Decrypt who can **edit IAM to grant themselves Decrypt** still creates an SoD breach. Audits must inspect **effective permissions and privilege escalation paths**.
 
-**Dual control** là yêu cầu tối thiểu hai chủ thể được ủy quyền tham gia một thao tác quan trọng. Trong quản lý khóa, điều này có thể là **maker-checker** (một người đề xuất, người khác duyệt), **two-person operation** (hai người cùng tham gia vận hành) hoặc **n-of-m approval** (một ngưỡng phê duyệt trong tập người có quyền).
+## 14. Dual control and multi-party principles
 
-### 14.1. Những hành động thường cần dual control
+**Dual control** requires at least two authorized actors to participate in a critical operation. In key management, this can take the form of **maker-checker** (one requests, another approves), **two-person operation** (two operators jointly act), or **n-of-m approval** (an approval threshold across eligible parties).
 
-| Hành động | Vì sao rủi ro cao? | Hình thức kiểm soát |
+### 14.1. Actions typically requiring dual control
+
+| Action | Why high risk? | Control form |
 |---|---|---|
-| Export plaintext key nếu policy cho phép | Bản sao bí mật có thể rời miền bảo vệ | Approval độc lập, giới hạn phạm vi, ghi đầy đủ evidence |
-| Thay key policy để mở quyền Decrypt/Sign | Có thể cho phép lạm dụng dữ liệu/chữ ký | Maker-checker + kiểm tra policy diff |
-| Phục hồi master/recovery key | Có thể mở nhiều dữ liệu hoặc thay quyền gốc | HSM M-of-N hoặc workflow nhiều người tùy khả năng |
-| Thay CA/trust root | Có thể làm hệ thống tin danh tính giả | Approval độc lập và kiểm tra trust propagation |
-| ScheduleDelete/Destroy KEK | Có thể mất khả năng khôi phục hàng nghìn DEK | Dependency clearance + dual approval |
-| Revoke signing key dùng rộng | Có thể làm gián đoạn nhiều verifier và giao dịch | Incident authority + hậu kiểm, theo mức khẩn |
-| Thay đổi quy tắc SoD | Có thể tự vô hiệu các kiểm soát | Quản lý security policy độc lập, code review và audit |
+| Export plaintext key if permitted by policy | Secret copy can leave protection boundary | Independent approval, tight scope, full evidence |
+| Edit key policy to grant Decrypt/Sign | Enables data/signature abuse | Maker-checker + policy diff inspection |
+| Recover master/recovery key | Unlocks broad data or root authority | HSM M-of-N or multi-person workflow per capability |
+| Modify CA/trust root | Can trick systems into trusting rogue identities | Independent approval and trust propagation checks |
+| ScheduleDelete/Destroy KEK | Can render thousands of DEKs unrecoverable | Dependency clearance + dual approval |
+| Revoke widely used signing key | Disrupts many verifiers and transactions | Incident authority + post-review per urgency |
+| Modify SoD rules | Can dismantle controls themselves | Independent security policy governance, code review, auditing |
 
-### 14.2. Kiểm tra hai người thật, không chỉ hai tài khoản
+### 14.2. Verify two real people, not just two accounts
 
-Hai user IDs khác nhau có thể cùng thuộc một người hoặc cùng một credential dùng chung. Nếu chính sách yêu cầu hai cá nhân độc lập, workflow cần dùng **định danh người đã được xác thực** (ví dụ stable person ID từ directory), không chỉ so sánh tên đăng nhập.
+Two distinct user IDs may belong to one person or share one credential. When policy requires two independent humans, workflows must use **verified human identities** (such as a stable person ID from a directory), not merely comparing usernames.
 
-Cũng cần xác minh:
+Also verify:
 
-- **Requester không phải approver** trên cùng change request.
-- Hai approver thật sự **đủ thẩm quyền** tại thời điểm ký duyệt.
-- Approval ràng buộc với **key ID, material version, hành động và nội dung thay đổi**.
-- Một approval cũ không bị dùng lại cho request khác.
-- Không ai có thể **sửa payload sau khi đã được duyệt** mà bỏ qua vòng approval.
-- Người thực thi không thể **tự tạo approval giả** trong cùng hệ thống do mình kiểm soát.
+- **Requester is not an approver** on the same change request.
+- Both approvers hold **valid authority** at approval time.
+- Approval binds to **key ID, material version, action, and change content**.
+- An old approval cannot be replayed on another request.
+- No one can **alter payloads post-approval** while skipping re-approval.
+- Executors cannot **forge approvals** inside a system they control.
 
-### 14.3. Approval quorum không đồng nghĩa threshold cryptography
+### 14.3. Approval quorum is not threshold cryptography
 
-Chính sách yêu cầu **hai chữ ký duyệt** cho DestroyKey không có nghĩa khóa được chia thành hai share. Một HSM có thể cho phép một role hợp lệ thực thi API sau khi workflow nhận đủ approval. Trong khi đó, **threshold cryptography** thực sự phân bố bí mật hoặc khả năng tính toán mật mã giữa các bên theo một protocol cụ thể.
+Requiring **two approval signatures** for DestroyKey does not split the key into two shares. An HSM may let one authorized role execute an API once the workflow collects enough approvals. By contrast, **threshold cryptography** mathematically distributes secrets or signing computation across parties under a specific protocol.
 
-Cần ghi rõ hệ thống đang dùng **quorum phê duyệt**, **quorum vận hành của HSM**, hay **ngưỡng mật mã**, vì các giả định an toàn khác nhau.
+Clearly document whether the system uses **approval quorums**, **HSM operational quorums**, or **cryptographic thresholds**, because their security assumptions differ.
 
-## 15. Split knowledge và quản lý recovery secret
+## 15. Split knowledge and managing recovery secrets
 
-**Split knowledge** là nguyên tắc hạn chế việc một người nắm toàn bộ bí mật có khả năng kiểm soát hệ thống. Có thể được triển khai bằng một cơ chế chia bí mật đã được đánh giá, chẳng hạn **Shamir's Secret Sharing** trong thiết kế phù hợp, hoặc tính năng quorum/recovery do HSM hỗ trợ.
+**Split knowledge** limits any single person from holding enough of a secret to control the system. It can be implemented with an evaluated secret-sharing scheme—such as **Shamir's Secret Sharing** in an appropriate design—or HSM-supported quorum/recovery features.
 
-Ví dụ khái niệm: một recovery secret được chia thành **5 shares**, muốn tái tạo cần **ít nhất 3 shares** (3-of-5). Mỗi share đơn lẻ không cho phép tái tạo theo giả định và cách triển khai của sơ đồ chia bí mật.
+Conceptual example: a recovery secret is split into **5 shares** requiring **at least 3 shares** (3-of-5) to reconstruct. Under an ideal scheme, fewer than k shares yield no information to recover the value.
 
 ~~~text
-Recovery secret (trong ranh giới tin cậy)
+Recovery secret (inside trust boundary)
                   |
-        Chia theo cơ chế 3-of-5
+         Split via 3-of-5 scheme
                   |
           +-------+-------+-------+-------+
           |       |       |       |       |
@@ -441,150 +442,150 @@ Recovery secret (trong ranh giới tin cậy)
           |       |       |       |       |
         PersonA PersonB PersonC PersonD PersonE
 
-  Khôi phục: bất kỳ 3 shares hợp lệ được xử lý
-  qua quy trình recovery đã xác thực và kiểm toán.
+  Recovery: any 3 valid shares processed
+  through an authenticated, audited recovery workflow.
 ~~~
 
-### 15.1. Điều kiện để split knowledge có ý nghĩa
+### 15.1. Conditions for meaningful split knowledge
 
-1. **Phân phối thực sự độc lập:** các shares không cùng được lưu trong một file hoặc một vault mà một người có thể đọc tất cả.
-2. **Bảo vệ share:** mỗi phần có bảo mật lưu trữ, xác thực, kiểm soát truy xuất và xử lý khi mất.
-3. **Môi trường tái tạo:** chỉ khôi phục trong hệ thống được phép, giảm thời gian tồn tại plaintext secret và bảo vệ khỏi memory/log leakage.
-4. **Đúng tập chủ thể:** kiểm soát việc một người nắm nhiều shares, kể cả do thay đổi nhân sự.
-5. **Recovery drill:** thử khôi phục định kỳ với dữ liệu thử hoặc quy trình an toàn, kiểm tra ngưỡng, khả năng thay người giữ share.
-6. **Giới hạn:** khôi phục thành công không tự chứng minh người thực hiện được phép dùng secret cho mọi mục đích.
+1. **Truly independent distribution:** shares are never stored together in one folder or vault readable by one person.
+2. **Share protection:** each share has storage security, authentication, access logging, and loss handling.
+3. **Reconstruction environment:** reconstruct only in authorized systems, minimizing plaintext lifetime and memory/log leakage.
+4. **Distinct custodians:** prevent one person from accumulating multiple shares, including during org changes.
+5. **Recovery drills:** periodically test recovery with safe test data/procedures, verifying thresholds and share-holder replacement.
+6. **Boundaries:** successful reconstruction does not authorize using the secret for arbitrary purposes.
 
-**Không tự viết Shamir/threshold code để dùng production** nếu thư viện, quy trình phân phối và ranh giới bảo mật chưa được kiểm chứng. Cần đánh giá cả nguy cơ lộ thông tin qua chia sẻ, thay thế shares, lưu trữ và việc tổ hợp trong RAM.
+**Never roll your own Shamir/threshold code for production** without vetted libraries, distribution procedures, and security boundaries. Evaluate leakage risks during sharing, share replacement, storage, and in-RAM assembly.
 
-### 15.2. HSM quorum và split knowledge khác nhau
+### 15.2. HSM quorums vs. split knowledge
 
-Một HSM có thể yêu cầu nhiều operator xác thực trước khi mở một chức năng đặc quyền nhưng **key material không rời HSM**. Đây có thể là dual control rất tốt mà **không cần ai nắm share của KEK dạng rõ**. Không mặc định HSM nào cũng có cùng chức năng M-of-N hoặc tên role.
+An HSM may require multiple operators to authenticate before unlocking a privileged function while **key material never leaves the HSM**. That provides strong dual control **without anyone holding plaintext KEK shares**. Never assume every HSM offers identical M-of-N features or role names.
 
-### 15.3. Nếu một recovery custodian nghỉ việc
+### 15.3. When a recovery custodian leaves
 
-Cần thu hồi quyền, thay thế người giữ share hoặc tái phân phối secret theo cơ chế được phê duyệt. Không tự gửi bản sao share cho người mới qua email. Tất cả quy trình phải có **owner, inventory, approval, chain of custody và audit**.
+Revoke access, replace share holders, or redistribute shares per approved procedure. Never email a copy of a share to the replacement. Every step requires **owner, inventory, approval, chain of custody, and auditing**.
 
-## 16. Workflow maker-checker có thể kiểm chứng
+## 16. Verifiable maker-checker workflow
 
-Một workflow SoD nên được thiết kế thành **chuỗi trạng thái có evidence**, không đơn giản là checkbox “Approved”.
+An SoD workflow should be modeled as an **evidenced state machine**, not merely an "Approved" checkbox.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> VALIDATING: Kiểm tra input, identity, scope
-    VALIDATING --> WAITING_APPROVAL: Đúng policy
-    VALIDATING --> REJECTED: Thiếu quyền hoặc conflict
-    WAITING_APPROVAL --> APPROVED: Đạt quorum và no self-approval
-    WAITING_APPROVAL --> REJECTED: Từ chối / hết hạn
-    APPROVED --> EXECUTING: Phân công operator hoặc workflow
-    EXECUTING --> VERIFYING: Provider trả kết quả
-    VERIFYING --> COMPLETED: Readback và audit thành công
-    VERIFYING --> REQUIRES_ATTENTION: Hậu điều kiện không đạt
+    REQUESTED --> VALIDATING: Verify input, identity, scope
+    VALIDATING --> WAITING_APPROVAL: Policy compliant
+    VALIDATING --> REJECTED: Missing rights or conflict
+    WAITING_APPROVAL --> APPROVED: Quorum met and no self-approval
+    WAITING_APPROVAL --> REJECTED: Denied / expired
+    APPROVED --> EXECUTING: Dispatch to operator or workflow
+    EXECUTING --> VERIFYING: Provider returns outcome
+    VERIFYING --> COMPLETED: Readback and audit succeed
+    VERIFYING --> REQUIRES_ATTENTION: Postconditions fail
     COMPLETED --> [*]
     REJECTED --> [*]
 ~~~
 
-### 16.1. Bằng chứng cần có trong từng yêu cầu
+### 16.1. Evidence required per request
 
-| Nhóm | Trường gợi ý | Ý nghĩa |
+| Group | Suggested fields | Meaning |
 |---|---|---|
-| **Đối tượng** | provider, account, keyId, materialVersion | Đúng vật liệu cần thay |
-| **Tác vụ** | requestedAction, purpose, parameter digest | Phân biệt ChangePolicy, Rotate, Revoke, Destroy |
-| **Người yêu cầu** | requesterPersonId, service principal, team | Ngăn tự duyệt và kiểm tra owner |
-| **Người duyệt** | approverPersonIds, roles, approval timestamps | Đạt quorum độc lập |
-| **Phê duyệt** | policyVersion, signed request digest, expiresAt | Không dùng lại duyệt cũ sau khi sửa nội dung |
-| **Triển khai** | operator/service, operationId, expectedRevision | Idempotency và chống stale request |
-| **Kết quả** | desiredState, observedProviderState, effectiveAt | Không tin chỉ vào ACK |
-| **Kiểm toán** | incident/change ID, evidenceRefs, audit event ID | Truy vết độc lập |
+| **Target** | provider, account, keyId, materialVersion | Exact material to change |
+| **Action** | requestedAction, purpose, parameter digest | Distinguish ChangePolicy, Rotate, Revoke, Destroy |
+| **Requester** | requesterPersonId, service principal, team | Prevent self-approval and verify owner |
+| **Approvers** | approverPersonIds, roles, approval timestamps | Achieve independent quorum |
+| **Approval** | policyVersion, signed request digest, expiresAt | Prevent replaying old approvals after edits |
+| **Execution** | operator/service, operationId, expectedRevision | Idempotency and stale-request protection |
+| **Outcome** | desiredState, observedProviderState, effectiveAt | Do not trust ACKs blindly |
+| **Audit** | incident/change ID, evidenceRefs, audit event ID | Independent traceability |
 
-**Hash/digest của yêu cầu** cần được tính từ **canonical representation** có ranh giới trường, version, key ID và parameters rõ ràng. Không chỉ hash một chuỗi ghép không có encoding rồi coi nó là ràng buộc an toàn.
+Compute **request hashes/digests** over a **canonical representation** with unambiguous field delimiters, version, key ID, and parameters. Never hash a raw concatenated string without encoding and treat it as secure binding.
 
-### 16.2. Approval có vòng đời
+### 16.2. Approvals have a lifecycle
 
-Approval có thể **hết hạn, bị thu hồi, hoặc mất hiệu lực** khi scope/actor/key state thay đổi. Trước khi thực thi phải kiểm tra lại:
+Approvals can **expire, be revoked, or become invalid** if scope, actors, or key state change. Before execution, recheck:
 
-- Request chưa bị thay nội dung.
-- Key version chưa bị REVOKED/DESTROYED bởi workflow khác.
-- Approver chưa mất quyền hoặc thay đổi nhiệm vụ theo chính sách.
-- Số approval còn đủ và không phải của cùng một người.
-- Data dependency/retention guard vẫn hợp lệ.
+- Request content has not changed.
+- Key version was not REVOKED/DESTROYED by another workflow.
+- Approvers have not lost eligibility or changed roles per policy.
+- Approval count remains sufficient and free of single-person duplicates.
+- Data dependency/retention guards still hold.
 
-Khi một guard đổi, request phải được đánh giá và phê duyệt lại nếu policy yêu cầu, không chỉ tiếp tục dựa trên trạng thái cũ.
+When a guard changes, re-evaluate and re-approve if required by policy rather than acting on stale state.
 
-## 17. Quyền khẩn cấp (break-glass) và SoD
+## 17. Emergency privileges (break-glass) and SoD
 
-SoD không được khiến hệ thống **không thể chặn cuộc tấn công đang diễn ra**. Ví dụ private signing key bị lộ hoặc principal đang Unwrap DEK trái phép cần có **emergency containment** ngay.
+SoD must never prevent the system from **halting an ongoing attack**. For instance, an exposed private signing key or a principal actively unwrapping DEKs without authorization needs immediate **emergency containment**.
 
-Giải pháp là **phân biệt thao tác chặn có thể đảo ngược** với **thao tác phá hủy không thể hoàn nguyên**.
+The solution is **separating reversible blocking actions** from **irreversible destructive actions**.
 
-| Loại thao tác khẩn | Mức phê duyệt tham khảo | Hậu kiểm |
+| Emergency action | Reference approval level | Post-review |
 |---|---|---|
-| Thu hồi session token/credential bị chiếm | Responder có thẩm quyền, scope giới hạn | Audit ngay và review incident |
-| Disable grant hoặc Suspend key | Break-glass theo policy, có thể không chờ hai người | Bắt buộc hậu kiểm và kiểm tra availability |
-| Revoke trust của key ký bị lộ | Incident authority, PKI/trust owner phối hợp | Xác minh verifier và client cache |
-| Tạo replacement key | Operator/workflow được phê duyệt trước về thuật toán và scope | Audit và đối chiếu vật liệu/version |
-| Delete/Destroy KEK/DEK | Không tự động dựa vào một cảnh báo | Dependency inventory, approval độc lập, provider confirmation |
-| Khôi phục quyền sau incident | Đánh giá độc lập, không tự tái ACTIVE vật liệu bị lộ | Kiểm tra lại IAM/policy, evidence và audit |
+| Revoke compromised session token/credential | Authorized responder, bounded scope | Immediate audit and incident review |
+| Disable grant or Suspend key | Policy-governed break-glass, may skip two-person wait | Mandatory post-review and availability check |
+| Revoke trust on compromised signing key | Incident authority coordinating with PKI/trust owner | Verify verifiers and client caches |
+| Generate replacement key | Pre-approved operator/workflow for algorithm and scope | Audit and reconcile material/version |
+| Delete/Destroy KEK/DEK | Never automated on a single alert | Dependency inventory, independent approval, provider confirmation |
+| Restore permissions post-incident | Independent assessment; never auto-reactivate exposed material | Re-verify IAM/policies, evidence, and audits |
 
-### 17.1. Break-glass policy phải nêu rõ
+### 17.1. Break-glass policy must specify
 
-- **Ai được kích hoạt?** Một identity mạnh, MFA, on-call/incident role.
-- **Khi nào?** Incident ID, trigger, phạm vi, severity.
-- **Được làm gì?** Chỉ actions cần thiết với key version cụ thể.
-- **Trong bao lâu?** TTL ngắn, quyền JIT tự hết hạn hoặc bị thu hồi.
-- **Ai theo dõi?** Auditor/SOC nhận alert, log lưu nơi không thể sửa bởi responder.
-- **Ai hậu kiểm?** Independent reviewer xác nhận mục đích, hành động, hiệu lực, rủi ro còn lại.
-- **Điều cấm?** Tự ExportKey/Destroy tất cả key, xóa audit, bỏ qua retention.
+- **Who can activate?** Strong identity, MFA, on-call/incident role.
+- **When?** Incident ID, trigger, scope, severity.
+- **What is allowed?** Only needed actions on exact key versions.
+- **For how long?** Short TTL, JIT permissions auto-expire or are revoked.
+- **Who monitors?** Auditor/SOC alerted; logs stored beyond responder edit reach.
+- **Who reviews afterward?** Independent reviewer confirms purpose, actions, effectiveness, and residual risk.
+- **Prohibitions?** Unilateral ExportKey, mass key destruction, deleting audits, bypassing retention.
 
-### 17.2. Không nhầm “có hai người xem” với thực thi SoD
+### 17.2. Do not confuse "two people watching" with SoD enforcement
 
-Nếu hai người chỉ cùng đăng nhập bằng một super-admin account thì không có attribution độc lập. Tổ chức cần identity riêng, phân quyền, audit và cơ chế ngăn thao tác của một người khi thiếu quorum.
+Two engineers sharing one super-admin login provide no independent attribution. Organizations need individual identities, separated permissions, audits, and technical blocks preventing solo execution without quorum.
 
-## 18. SoD cho service accounts, CI/CD và automation
+## 18. SoD for service accounts, CI/CD, and automation
 
-Trong hệ thống Java/microservices, rất nhiều hành động được chạy bởi **pipeline và workload identity**, không phải người thao tác trực tiếp.
+In Java/microservices stacks, many actions are executed by **pipelines and workload identities** rather than direct human clicks.
 
-### 18.1. Những đường vượt kiểm soát dễ bị bỏ sót
+### 18.1. Easy-to-miss control bypass paths
 
-- Một CI token có thể **sửa KMS policy**, triển khai signer và xóa audit logs.
-- Pipeline tự chạy rotation rồi **tự phê duyệt output** bằng chính credential đó.
-- Developer có thể sửa **IaC policy** và merge ngay vào protected branch không cần code review.
-- Một workload có quyền **AssumeRole** để tự nâng từ Encryptor sang KeyAdmin.
-- Terraform/service principal được cấp quyền **ScheduleDelete** cho mọi key trong account.
-- Một test/staging principal có quyền sử dụng production KEK.
+- A CI token can **edit KMS policies**, deploy signers, and delete audit logs.
+- A pipeline runs rotation and **self-approves outputs** with the same credential.
+- A developer can modify **IaC policy** and merge straight into protected branches without code review.
+- A workload holds **AssumeRole** to escalate from Encryptor to KeyAdmin.
+- A Terraform/service principal holds **ScheduleDelete** across every key in an account.
+- A test/staging principal holds access to a production KEK.
 
-SoD cần được áp ở **tất cả các điểm nơi quyền có thể phát sinh**, bao gồm source control, CI/CD, secret stores, IaC, cloud IAM, KMS grants và các quyền điều chỉnh chính sách.
+Enforce SoD across **every place privileges can originate**, including source control, CI/CD, secret stores, IaC, cloud IAM, KMS grants, and policy-management endpoints.
 
-### 18.2. Controls khuyến nghị
+### 18.2. Recommended controls
 
-| Điểm kiểm soát | Thiết kế |
+| Control point | Design |
 |---|---|
-| **Source code / IaC** | Pull request review độc lập; code owner cho policy/crypto changes; protected branch |
-| **Build pipeline** | Artifact provenance, tách build và production deploy approval |
-| **Production deployment** | JIT workload credentials, approval theo change/incident khi nhạy cảm |
-| **KMS resource creation** | Provisioner chỉ Generate/Tag trong scope; không tự Export/Delete |
-| **IAM policy change** | Policy-as-code tests, diff review, deny privilege escalation |
-| **Crypto operation** | App workload chỉ có usage cần thiết; không có admin rights |
-| **Audit** | Centralize logs tới hệ thống/nhóm có quyền quản lý độc lập |
-| **Environment segregation** | Production KEK/private keys tách test/staging, không chia sẻ vật liệu |
-| **Service account ownership** | Có owner con người/team active, rotation và offboarding |
+| **Source code / IaC** | Independent PR reviews; code owners for policy/crypto changes; protected branches |
+| **Build pipeline** | Artifact provenance; separate build from production deploy approvals |
+| **Production deployment** | JIT workload credentials; change/incident approvals for sensitive actions |
+| **KMS resource creation** | Provisioner only Generates/Tags within scope; cannot Export/Delete |
+| **IAM policy changes** | Policy-as-code tests, diff reviews, deny privilege escalation |
+| **Crypto operations** | App workloads hold usage only; no admin permissions |
+| **Audit** | Centralize logs to an independently administered system/team |
+| **Environment segregation** | Separate production KEKs/private keys from test/staging; never share material |
+| **Service account ownership** | Active human/team owner, rotation, and offboarding |
 
-### 18.3. Đường tự nâng quyền
+### 18.3. Self-escalation paths
 
-Đánh giá **effective permissions**: một user không có Decrypt trực tiếp nhưng có quyền sửa role policy và assume role rồi Decrypt vẫn tạo SoD conflict. Bộ kiểm tra phải phân tích cả **quyền cấp quyền, quyền ủy quyền, delegation chains và session role combinations**.
+Evaluate **effective permissions**: a user lacking direct Decrypt who can edit role policies and assume a role with Decrypt still breaches SoD. Audits must analyze **grant-creation rights, delegation rights, delegation chains, and session role combinations**.
 
-## 19. Java 17: ví dụ kiểm tra xung đột và self-approval
+## 19. Java 17: example checking conflicts and self-approval
 
-Đoạn mã dưới đây minh họa **policy decision logic**, không thao tác key thật. Nó kiểm tra:
+The code below illustrates **policy decision logic** without touching real keys. It checks:
 
-- Requester có quyền yêu cầu loại action tương ứng.
-- Approvers có role SECURITY_APPROVER.
-- **Không có self-approval** theo person ID, kể cả cùng người dùng nhiều account.
-- Approval phải gắn đúng **request ID, key reference, nội dung thay đổi (digest)** và còn trong thời hạn.
-- Thao tác **Destroy** đòi hỏi **hai approver độc lập**, còn ChangePolicy/Rotate cần một approver trong mô hình minh họa.
-- **Emergency Suspend** cho phép incident responder khởi động containment theo policy và phải hậu kiểm.
+- Requester holds authority to request that action type.
+- Approvers hold the `SECURITY_APPROVER` role.
+- **No self-approval** by person ID, even across multiple accounts belonging to one human.
+- Approvals bind to exact **request ID, key reference, change content (digest)**, and remain unexpired.
+- **Destroy** requires **two independent approvers**, while ChangePolicy/Rotate require one approver in this illustrative model.
+- **Emergency Suspend** allows an incident responder to initiate containment per policy, requiring post-review.
 
-Code này **không nhận roles, personId hoặc approvals từ JSON do người dùng tự khai**; production cần lấy từ identity provider/workflow được xác thực.
+This code **does not accept roles, personId, or approvals from client-submitted JSON**; production must source them from authenticated identity providers/workflows.
 
 ~~~java
 import java.time.Duration;
@@ -772,28 +773,28 @@ public final class SeparationOfDutiesExample {
 }
 ~~~
 
-### 19.1. Ranh giới và giới hạn của ví dụ
+### 19.1. Boundaries and limitations of the example
 
-Đây chỉ là **đề xuất quyết định policy**. Chữ *allowed* ở đây có nghĩa **đạt một số điều kiện SoD**, không phải được phép xóa khóa thật ngay:
+This is only a **policy decision proposal**. *allowed* here means **certain SoD checks passed**, not immediate permission to delete a real key:
 
-- Vẫn cần xác minh **IAM tại runtime**, owner, data classification, retention, legal hold và backup.
-- Approval phải được lưu/truy xuất từ **workflow có xác thực**, ràng buộc với payload canonical và chống sửa đổi.
-- **Destroy** cần kiểm tra encrypted DEK/dependency graph và khả năng recovery; hai approval không thay điều kiện này.
-- Cần **expected revision/CAS**, operation ID, idempotency, provider readback và audit.
-- Phải ngăn một người quản trị IAM tự cấp role SECURITY_APPROVER để vượt SoD.
-- Nếu có nhiều account cho cùng một người, **personId** phải là định danh đáng tin, không do người dùng tự đặt.
-- Break-glass ở ví dụ **chưa thực thi** TTL, audit hay hậu kiểm; production bắt buộc bổ sung.
-- Không dùng output của ví dụ để trực tiếp gọi KMS ScheduleDelete khi chưa qua workflow hoàn chỉnh.
+- Still must verify **runtime IAM**, owner, data classification, retention, legal holds, and backups.
+- Approvals must be stored/retrieved from an **authenticated workflow**, bound to canonical payloads and tamper-protected.
+- **Destroy** requires checking encrypted DEK/dependency graphs and recovery capability; two approvals never substitute for this.
+- Requires **expected revision/CAS**, operation IDs, idempotency, provider readback, and auditing.
+- Must stop an IAM admin from self-assigning `SECURITY_APPROVER` to bypass SoD.
+- When one human holds multiple accounts, **personId** must come from a trusted identity directory, not caller input.
+- Break-glass in the example **does not enforce** TTL, auditing, or post-review; production must add them.
+- Never feed the example's output straight into KMS ScheduleDelete without a complete workflow.
 
-### 19.2. Vì sao “hai approver” không đủ?
+### 19.2. Why "two approvers" is not enough
 
-Nếu cả hai người đều ký một request cũ, nhưng sau đó operator đổi **keyRef** hoặc phạm vi dữ liệu bị hủy, approval không còn áp dụng. Phải ràng buộc người duyệt với **nội dung và phiên bản request**, và kiểm tra **guard tại thời điểm thực thi**.
+If both approvers sign an old request and an operator then swaps **keyRef** or expands the data scope slated for destruction, those approvals no longer apply. Approvers must bind to **exact request content and version**, and **guards must be rechecked at execution time**.
 
-## 20. Audit, policy-as-code và phát hiện SoD conflicts
+## 20. Auditing, policy-as-code, and detecting SoD conflicts
 
-### 20.1. Audit cần độc lập với người thực thi
+### 20.1. Audits must be independent of the executor
 
-Một event thay đổi key policy có thể chứa:
+A key policy change event might look like:
 
 ~~~json
 {
@@ -813,15 +814,15 @@ Một event thay đổi key policy có thể chứa:
 }
 ~~~
 
-Đây là **schema minh họa**. Nhật ký cần đủ để truy vết **người yêu cầu, người duyệt, người thực thi, key version, policy diff, thời gian, kết quả provider và hậu điều kiện**, không lưu plaintext DEK/private keys, HMAC secret, RNG seed hoặc bearer token còn hiệu lực.
+This is an **illustrative schema**. Logs must trace **requester, approvers, executor, key version, policy diff, timestamp, provider outcome, and postconditions**, without storing plaintext DEKs/private keys, HMAC secrets, RNG seeds, or active bearer tokens.
 
-### 20.2. Phát hiện xung đột vai trò từ IAM
+### 20.2. Detecting role conflicts from IAM
 
-Một truy vấn SQL minh họa từ bảng role assignments đã được chuẩn hóa:
+An illustrative SQL query over normalized role assignments:
 
 ~~~sql
--- Ví dụ gần PostgreSQL; dữ liệu vai trò phải phản ánh
--- cả quyền kế thừa/effective permissions khi đưa vào production.
+-- PostgreSQL-like example; role data must reflect
+-- inherited/effective permissions before production use.
 SELECT
     subject_id,
     COUNT(DISTINCT CASE
@@ -841,11 +842,11 @@ HAVING COUNT(DISTINCT CASE
            THEN role_name END) > 0;
 ~~~
 
-**Truy vấn chỉ minh họa một cặp xung đột ở cấp subject.** Khi có nhiều tài khoản của cùng người, service identities, AssumeRole, delegated access hoặc quyền tạo grants, phải phân tích thêm **person ID, relationship và privilege escalation paths**.
+**This query checks only one conflict pair at the subject level.** When one person holds multiple accounts, or with service identities, AssumeRole, delegated access, or grant-creation rights, analyze **person IDs, relationships, and privilege escalation paths** too.
 
-### 20.3. Policy-as-code cho SoD
+### 20.3. Policy-as-code for SoD
 
-Một policy mô tả logic có thể như sau (không phải cấu hình trực tiếp của KMS cụ thể):
+A logical policy description might read (not direct config for any specific KMS):
 
 ~~~yaml
 policy: cryptographic-key-separation-of-duties
@@ -879,229 +880,228 @@ audit:
   logSecretMaterial: false
 ~~~
 
-**Cảnh báo:** file YAML chỉ diễn đạt policy; hệ thống vẫn cần **enforcement thực tế** tại IAM, workflow, KMS/HSM, source control và ứng dụng. Không báo compliance chỉ vì file policy tồn tại.
+**Warning:** a YAML file merely expresses intent; the system still needs **real enforcement** across IAM, workflows, KMS/HSM, source control, and applications. Never claim compliance simply because a policy file exists.
 
-## 21. Kiểm thử SoD và các đường vượt kiểm soát
+## 21. Testing SoD and control bypass paths
 
-| Tình huống kiểm thử | Kết quả kỳ vọng |
+| Test scenario | Expected outcome |
 |---|---|
-| Developer xin GenerateKey trong scope của mình | Được xử lý theo workflow, không tự cấp mọi key usage |
-| Người yêu cầu tự duyệt bằng cùng account | Bị từ chối |
-| Người yêu cầu dùng tài khoản thứ hai cùng personId để duyệt | Bị từ chối |
-| Hai approvers thuộc hai person IDs hợp lệ duyệt Destroy | Vượt bước SoD, **chưa tự đủ điều kiện Destroy** |
-| Approval gắn với key v1 bị dùng cho v2 | Từ chối |
-| Request content đổi sau approval | Approval mất hiệu lực |
-| Approver mất role trước khi thực thi | Đánh giá lại theo policy |
-| Key operator có ChangeKeyPolicy nhưng không Decrypt | Không thể tự mở quyền Decrypt cho mình |
-| IAM admin có thể tự AssumeRole Decryptor | Phát hiện đường tự nâng quyền và chặn |
-| App chỉ có Encrypt thử gọi ScheduleDelete | Bị KMS/IAM từ chối và có audit |
-| Signing service ký nội dung không có business approval | Bị từ chối ở application workflow |
-| Approver tự sửa audit evidence | Không có quyền, phát cảnh báo |
-| HSM recovery cần quorum | Thiếu quorum không cho recovery |
-| Một người sở hữu nhiều recovery shares trái policy | Finding và yêu cầu phân phối lại |
-| Service account không có accountable owner | Finding, không coi robot là owner lâu dài |
-| CI sửa key policy và tự merge | Branch protection/approval phải chặn |
-| Production KEK được gọi từ staging principal | Bị policy từ chối |
-| Rotate KEK, có encrypted DEK trong backup | Không cho Destroy sớm |
-| Revoke signing key nhưng verifier vẫn cache public key | Báo propagation chưa hoàn tất |
-| Break-glass suspend từ authorized responder | Chỉ chặn scope được phép, audit và hậu kiểm |
-| Break-glass cố ExportKey hoặc Destroy ngoài policy | Bị từ chối |
-| Hai workflow cùng sửa key version | CAS/revision ngăn stale operation |
-| Provider API thất bại giữa workflow | Không gắn COMPLETED khi chưa readback |
-| Auditor chạy review | Đọc được metadata, không có plaintext secret |
-| Thay người/nhóm giữ quyền | Thu hồi quyền cũ và tái chứng thực role conflicts |
+| Developer requests GenerateKey within scope | Processed via workflow; does not auto-grant all key usage |
+| Requester self-approves with the same account | Rejected |
+| Requester uses a second account with same personId to approve | Rejected |
+| Two valid approvers with distinct person IDs approve Destroy | Clears SoD step; **not yet sufficient for Destroy alone** |
+| Approval bound to key v1 applied to v2 | Rejected |
+| Request content altered post-approval | Approval invalidated |
+| Approver loses role before execution | Re-evaluated per policy |
+| Key operator holds ChangeKeyPolicy but not Decrypt | Cannot self-grant Decrypt |
+| IAM admin attempts AssumeRole into Decryptor | Escalation path detected and blocked |
+| App holding Encrypt only tries ScheduleDelete | Denied by KMS/IAM and audited |
+| Signing service attempts to sign content lacking business approval | Denied by application workflow |
+| Approver tries to alter audit evidence | Lacks permission; alert fires |
+| HSM recovery requires quorum | Missing quorum blocks recovery |
+| One person holds multiple recovery shares against policy | Finding raised and redistribution required |
+| Service account lacks accountable owner | Finding raised; robots never serve as long-term owners |
+| CI edits key policy and auto-merges | Blocked by branch protection/approval rules |
+| Production KEK invoked from staging principal | Denied by policy |
+| KEK rotated while encrypted DEKs remain in backups | Premature Destroy blocked |
+| Signing key revoked while verifier still caches public key | Propagation flagged incomplete |
+| Break-glass suspend by authorized responder | Blocks only permitted scope; audited and post-reviewed |
+| Break-glass attempts ExportKey or out-of-policy Destroy | Rejected |
+| Two workflows concurrently update key version | CAS/revision prevents stale operations |
+| Provider API fails mid-workflow | Never marked COMPLETED without readback |
+| Auditor runs review | Reads metadata only; zero plaintext secrets |
+| Privilege holder changes | Old permissions revoked and role conflicts recertified |
 
-Cần kiểm thử **negative permissions**, tức là chứng minh người **không được** phép thực hiện thao tác nguy hiểm **thực sự bị từ chối** ở IAM/KMS/HSM, chứ không chỉ kiểm tra UI không hiển thị nút.
+Test **negative permissions**—proving that unauthorized actors **are genuinely denied** at IAM/KMS/HSM rather than just hiding a button in the UI.
 
-## 22. Case study: nền tảng hóa đơn dùng KMS và chữ ký số
+## 22. Case study: invoicing platform using KMS and digital signatures
 
-Một nền tảng Java lưu hóa đơn qua **AES-GCM DEK**, DEK được wrap bằng **KEK trong KMS**. Hóa đơn đã duyệt được ký bằng **private signing key trong HSM**. Tổ chức có ba nhóm:
+A Java platform stores invoices using **AES-GCM DEKs** wrapped under a **KMS KEK**. Approved invoices are signed with a **private signing key inside an HSM**. Three teams participate:
 
-- **Payments team:** quản lý nghiệp vụ, dữ liệu và yêu cầu.
-- **Platform/Security:** vận hành KMS/HSM, IAM và lifecycle.
-- **Audit/Compliance:** kiểm tra chứng cứ và thay đổi đặc quyền.
+- **Payments team:** manages business rules, data, and requests.
+- **Platform/Security:** operates KMS/HSM, IAM, and lifecycles.
+- **Audit/Compliance:** reviews evidence and privilege changes.
 
-### 22.1. Thiết kế ban đầu nguy hiểm
+### 22.1. Dangerous initial design
 
-Một quản trị viên có thể:
+A single administrator could:
 
-1. Tạo key mới.
-2. Thêm quyền Decrypt/Sign cho tài khoản của mình.
-3. Dùng quyền đó mở dữ liệu và ký chứng từ.
-4. Sửa cấu hình verifier cho tin public key mới.
-5. Xóa audit event trong cloud account.
-6. Hủy KEK cũ mà không kiểm tra backups.
+1. Create a new key.
+2. Add Decrypt/Sign rights to their own account.
+3. Read data and sign documents with those rights.
+4. Edit verifier config to trust the new public key.
+5. Delete audit events in the cloud account.
+6. Destroy the old KEK without checking backups.
 
-Dù AES-GCM, ECDSA và HSM đều hoạt động đúng về mặt thuật toán, **năng lực tấn công tập trung vào một tài khoản**.
+Even though AES-GCM, ECDSA, and the HSM operated soundly, **attack capability concentrated in one account**.
 
-### 22.2. Thiết kế lại với SoD
+### 22.2. Redesigning with SoD
 
 ~~~mermaid
 flowchart TD
-    B["Business approver: chấp thuận giao dịch"] --> S["Signing workload: kiểm tra approval"]
-    S --> H["HSM: Sign theo key usage"]
-    D["Data owner: chính sách retention"] --> R["Rotation request"]
-    R --> A["Security approver độc lập"]
+    B["Business approver: approves transaction"] --> S["Signing workload: checks approval"]
+    S --> H["HSM: Sign per key usage"]
+    D["Data owner: retention policy"] --> R["Rotation request"]
+    R --> A["Independent security approver"]
     A --> K["KMS operator: rotate/rewrap"]
-    K --> V["Data owner kiểm tra restore + dependencies"]
-    V --> X["Destruction approval độc lập"]
-    IAM["IAM admin: quyền tối thiểu"] --> K
+    K --> V["Data owner checks restore + dependencies"]
+    V --> X["Independent destruction approval"]
+    IAM["IAM admin: least privilege"] --> K
     IAM --> S
-    AUD["Audit riêng: theo dõi sự kiện"] --> L["Bằng chứng KMS/HSM/workflow"]
+    AUD["Separate audit: observes events"] --> L["KMS/HSM/workflow evidence"]
     H --> L
     K --> L
 ~~~
 
-Những thay đổi cụ thể:
+Specific changes:
 
-- **Business approval** được gắn với hash/nội dung của hóa đơn; signer chỉ ký sau khi kiểm tra approval.
-- **Key operator** không có quyền Decrypt dữ liệu sản xuất nếu không cần.
-- **Key-policy changes** được review bởi approver không phải requester.
-- **Rotation KEK** có owner, migration và kiểm tra encrypted DEK/backups.
-- **Public trust/JWKS** được phân phối qua pipeline có phê duyệt riêng.
-- **Audit logs** gửi về miền quyền độc lập, không cho operator xóa.
-- **Break-glass** chỉ dùng ngăn khẩn, có TTL, audit và hậu kiểm.
+- **Business approval** binds to invoice hash/content; the signer signs only after verifying approval.
+- **Key operator** holds no production data Decrypt rights unless strictly justified.
+- **Key-policy changes** are reviewed by an approver distinct from the requester.
+- **KEK rotation** includes owner, migration, and encrypted DEK/backup checks.
+- **Public trust/JWKS** distributes via an independently approved pipeline.
+- **Audit logs** ship to an independent privilege domain, non-deletable by operators.
+- **Break-glass** handles urgent blocking only, with TTL, auditing, and post-review.
 
-### 22.3. Khi phát hiện account signer bị chiếm
+### 22.3. When the signer account is compromised
 
-1. Incident responder dùng quyền tạm thời để **cô lập signer và chặn Sign**.
-2. Security và key owner xác định private key có bị export không, signer đã ký nội dung gì.
-3. Sinh signing key mới bằng HSM và phê duyệt kích hoạt.
-4. PKI/trust owner cập nhật verifier, JWKS/cache và chính sách thu hồi.
-5. Data/application owner rà soát các hóa đơn liên quan, không mặc nhiên coi chữ ký hợp lệ là được duyệt.
-6. Auditor xác nhận đường signer cũ đã bị chặn, audit đầy đủ và các ngoại lệ còn lại có owner.
+1. Incident responder uses temporary access to **isolate the signer and block Sign**.
+2. Security and key owner determine whether the private key exported and what the signer signed.
+3. Generate a new signing key inside the HSM and approve activation.
+4. PKI/trust owner updates verifiers, JWKS/caches, and revocation policy.
+5. Data/application owners inspect affected invoices rather than blindly trusting valid signatures.
+6. Auditor confirms the old signer path is blocked, audits are intact, and remaining exceptions have owners.
 
-**Bài học:** SoD không làm thay công việc ứng phó sự cố; nó giúp giảm thiệt hại từ một account bị chiếm và bảo đảm thay đổi quyền/trust có người kiểm tra độc lập.
+**Lesson:** SoD does not replace incident response; it limits damage from one compromised account and ensures permission/trust changes have independent oversight.
 
-## 23. Theo dõi hiệu lực SoD bằng chỉ số vận hành
+## 23. Tracking SoD effectiveness with operational metrics
 
-| Chỉ số | Cách đo | Mục đích |
+| Metric | How measured | Purpose |
 |---|---|---|
-| **Open SoD conflicts** | Số xung đột quyền còn tồn tại | Xác định diện rủi ro chưa giải quyết |
-| **High-risk toxic combinations** | Cặp quyền PolicyAdmin+Decryptor, Destroy+Approver... | Ưu tiên xử lý đường lạm dụng |
-| **Self-approval attempts** | Request bị từ chối do requester=approver | Giám sát hành vi sai/quy trình lỗi |
-| **Effective-permissions coverage** | Principal được đánh giá / principal thuộc scope | Tránh báo sạch vì bỏ sót IAM |
-| **Privileged access duration** | Thời gian tồn tại JIT/break-glass privileges | Giảm quyền đặc biệt tồn tại lâu |
-| **Unreviewed break-glass uses** | Số event khẩn chưa hậu kiểm | Phát hiện lỗ hổng governance |
-| **Independent approval validity** | Tỷ lệ approval đúng actor, scope, digest, TTL | Chất lượng maker-checker |
-| **Audit integrity coverage** | Tỷ lệ KMS/HSM events được đẩy tới audit độc lập | Giảm nguy cơ che dấu |
-| **Owner attestation freshness** | Key owners còn hoạt động và xác minh đúng hạn | Không để keys vô chủ |
-| **Destruction dependency clearance** | Tỷ lệ destructive requests có bằng chứng backup/DEK checks | Hạn nguy cơ mất dữ liệu |
-| **Negative IAM test pass rate** | Tỷ lệ các hành động không được phép thực sự bị từ chối | Kiểm chứng enforcement |
+| **Open SoD conflicts** | Count of active privilege conflicts | Identify unresolved exposure |
+| **High-risk toxic combinations** | Pairs like PolicyAdmin+Decryptor, Destroy+Approver | Prioritize abuse-path remediation |
+| **Self-approval attempts** | Requests rejected because requester=approver | Spot misuse or broken workflows |
+| **Effective-permissions coverage** | Evaluated principals / total principals in scope | Avoid false clean reports from missed IAM |
+| **Privileged access duration** | Lifetime of JIT/break-glass privileges | Shrink standing elevated privileges |
+| **Unreviewed break-glass uses** | Emergency events lacking post-review | Detect governance gaps |
+| **Independent approval validity** | % approvals matching actor, scope, digest, TTL | Maker-checker quality |
+| **Audit integrity coverage** | % KMS/HSM events shipped to independent audit | Reduce concealment risk |
+| **Owner attestation freshness** | Active key owners attested on schedule | Prevent unowned keys |
+| **Destruction dependency clearance** | % destructive requests backed by backup/DEK checks | Reduce data-loss risk |
+| **Negative IAM test pass rate** | % unauthorized actions genuinely denied | Verify real enforcement |
 
-**Không chỉ tối ưu số lượng approval**. Nhiều yêu cầu được duyệt nhanh nhưng cả approver và requester cùng một người là vi phạm SoD. Một policy nghiêm nhưng có nhiều **backdoor IAM** cũng không hiệu quả.
+**Do not optimize solely for approval count.** Fast approvals where requester and approver are the same human violate SoD. A strict policy riddled with **IAM backdoors** fails equally.
 
-### 23.1. Tái chứng thực định kỳ
+### 23.1. Periodic recertification
 
-Khi nhân viên nghỉ việc, chuyển team, service bị ngừng hoặc có role mới, cần rà soát **group memberships, service principals, HSM operator roles, recovery custodians, emergency accounts và policy exceptions**.
+When employees leave, change teams, services retire, or roles change, review **group memberships, service principals, HSM operator roles, recovery custodians, emergency accounts, and policy exceptions**.
 
-SoD là kiểm soát **liên tục**, không phải một lần điền RACI rồi để nguyên nhiều năm.
+SoD is a **continuous** control, not a one-time RACI chart left untouched for years.
 
-## 24. Ngoại lệ khi tổ chức nhỏ và nguy cơ thông đồng
+## 24. Exceptions in small organizations and collusion risks
 
-Một tổ chức nhỏ có thể không đủ nhân sự để tách mọi role. Điều đó không nên dẫn tới giả vờ “hai accounts là hai người độc lập”.
+A small organization may lack enough staff to split every role. That must never justify pretending "two accounts equal two independent people."
 
-**Kiểm soát bù trừ** có thể gồm:
+**Compensating controls** can include:
 
-- Sử dụng **managed KMS/HSM** với key origin, non-exportability và audit độc lập.
-- Thực hiện review **bởi người ngoài quy trình** định kỳ thay vì tự kiểm tra.
-- Giới hạn **JIT privileges**, MFA và ghi lại session quản trị.
-- Tự động hóa **policy-as-code negative tests** và cảnh báo tăng quyền.
-- Tách **audit sink** sang account/hệ thống do một chủ thể khác quản lý.
-- Bảo vệ **destructive actions** bằng phê duyệt từ business/data owner ngoài đội vận hành.
-- Đặt **time-bound risk exceptions** với owner, hạn hết hiệu lực và kế hoạch cải thiện.
+- Using **managed KMS/HSM** with key origin, non-exportability, and independent auditing.
+- Periodic reviews **by someone outside the operational workflow** rather than self-checks.
+- Enforcing **JIT privileges**, MFA, and recorded administrative sessions.
+- Automating **policy-as-code negative tests** and privilege-escalation alerts.
+- Isolating the **audit sink** in an account/system administered by another party.
+- Protecting **destructive actions** with business/data owner sign-off outside ops.
+- Tracking **time-bound risk exceptions** with owners, expiration, and remediation plans.
 
-Tuy nhiên, **compensating controls không biến một người thành hai chủ thể độc lập**. Cần ghi rõ **rủi ro còn lại và người chấp nhận**, không khai rằng một biện pháp tương đương hoàn toàn khi nó không ngăn được gian lận có chủ ý.
+However, **compensating controls do not turn one person into two independent actors**. Explicitly document **residual risk and who accepts it**, never claiming full equivalence where deliberate fraud isn't prevented.
 
-### 24.1. Cẩn trọng với collusion
+### 24.1. Guarding against collusion
 
-Hai người cùng thông đồng vẫn có thể phê duyệt hành động gian lận. Một số kiểm soát bổ sung gồm **quorum lớn hơn, rotation of approvers, independent auditing, limit/rate controls, alerting bất thường, HSM non-exportability** và dữ liệu chứng cứ khó sửa đổi. Không có một số lượng approver cố định nào đảm bảo không thể bị thông đồng.
+Two colluding people can still approve fraudulent actions. Additional mitigations include **larger quorums, approver rotation, independent auditing, rate/volume limits, anomaly alerts, HSM non-exportability**, and tamper-resistant evidence. No fixed approver count guarantees zero collusion.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**Câu 1. Separation of duties giải quyết vấn đề gì?**
+**Q1. What problem does separation of duties solve?**
 
-**Trả lời:** Ngăn một chủ thể đơn lẻ có đủ quyền để thực hiện trọn chuỗi thao tác nhạy cảm mà không có kiểm soát độc lập, ví dụ thay key policy rồi tự giải mã dữ liệu và xóa audit.
+**Answer:** It stops a single actor from holding enough permissions to execute an entire sensitive chain without independent oversight—such as altering key policy, decrypting data, and deleting audits.
 
-**Câu 2. SoD có giống least privilege không?**
+**Q2. Is SoD the same as least privilege?**
 
-**Trả lời:** Không. Least privilege giới hạn lượng quyền của mỗi chủ thể; SoD phân tách những nhiệm vụ không nên do cùng chủ thể kiểm soát. Hai nguyên tắc bổ sung cho nhau.
+**Answer:** No. Least privilege limits how much access each actor holds; SoD separates duties that no single actor should control together. The two principles complement each other.
 
-**Câu 3. Dual control và split knowledge khác nhau như thế nào?**
+**Q3. How do dual control and split knowledge differ?**
 
-**Trả lời:** Dual control yêu cầu nhiều chủ thể tham gia/duyệt một thao tác; split knowledge chia bí mật hoặc thông tin để một người không giữ toàn bộ. Một approval quorum không mặc nhiên là secret sharing.
+**Answer:** Dual control requires multiple actors to participate in or approve an operation; split knowledge divides a secret or information so no one holds the whole. An approval quorum does not automatically constitute secret sharing.
 
-**Câu 4. Tại sao KeyPolicyAdmin và Decryptor không nên cùng thuộc một principal?**
+**Q4. Why shouldn't KeyPolicyAdmin and Decryptor belong to the same principal?**
 
-**Trả lời:** Người đó có thể tự mở quyền giải mã rồi dùng quyền, khó kiểm soát mục đích. Phải tách policy control và data-plane usage hoặc có kiểm soát bù trừ rõ ràng.
+**Answer:** That actor could self-grant decryption and read data without purpose oversight. Separate policy control from data-plane usage or apply explicit compensating controls.
 
-**Câu 5. Hai tài khoản khác nhau cùng thuộc một người có đủ dual control không?**
+**Q5. Do two distinct accounts belonging to one person satisfy dual control?**
 
-**Trả lời:** Không nếu chính sách yêu cầu hai người độc lập. Workflow phải kiểm tra identity của người thật và ngăn self-approval qua tài khoản thứ hai.
+**Answer:** No, if policy requires two independent humans. Workflows must verify real human identities and block self-approval via secondary accounts.
 
-**Câu 6. Vì sao signing key trong HSM vẫn cần business approval?**
+**Q6. Why do signing keys inside an HSM still require business approval?**
 
-**Trả lời:** HSM có thể ký hợp lệ bất kỳ nội dung mà principal được quyền gửi. Chữ ký hợp lệ về mật mã không chứng minh nội dung đã được nghiệp vụ phê duyệt.
+**Answer:** An HSM validly signs whatever payload an authorized principal submits. A mathematically valid signature does not prove business approval of the content.
 
-**Câu 7. Người vận hành KMS có bắt buộc là owner khóa không?**
+**Q7. Must a KMS operator also be the key owner?**
 
-**Trả lời:** Không. Operator chịu trách nhiệm vận hành, owner chịu trách nhiệm purpose, cryptoperiod, phạm vi dữ liệu và quyết định lifecycle.
+**Answer:** No. Operators run technical operations; owners are accountable for purpose, cryptoperiod, data scope, and lifecycle decisions.
 
-**Câu 8. Tại sao chỉ hai người bấm nút DeleteKey chưa đủ an toàn?**
+**Q8. Why is having two people click DeleteKey insufficient for safety?**
 
-**Trả lời:** Còn phải có bằng chứng encrypted DEK/backup/retention đã được xử lý và provider thực sự xác nhận hủy. Hai approval không thay dependency check.
+**Answer:** Evidence that encrypted DEKs/backups/retention were handled and provider confirmation of destruction are also required. Two approvals never replace dependency checks.
 
-**Câu 9. Có nên chờ đủ hai approver mới được chặn khóa đang bị lạm dụng không?**
+**Q9. Should teams wait for two approvers before blocking an actively abused key?**
 
-**Trả lời:** Không nhất thiết. Break-glass có thể cho incident responder chặn kịp thời theo quyền giới hạn, với audit và hậu kiểm.
+**Answer:** Not necessarily. Break-glass can let an incident responder block immediately under narrow scope, backed by auditing and post-review.
 
-**Câu 10. Static SoD và dynamic SoD khác gì?**
+**Q10. How do static SoD and dynamic SoD differ?**
 
-**Trả lời:** Static SoD không cho cùng chủ thể sở hữu đồng thời các roles xung đột; dynamic SoD ngăn cùng chủ thể thực hiện các chức năng xung đột trong một operation hoặc phiên cụ thể.
+**Answer:** Static SoD bars one actor from holding conflicting roles simultaneously; dynamic SoD bars one actor from executing conflicting functions within a specific operation or session.
 
-**Câu 11. Owner tag trên KMS có đủ thay RACI và IAM enforcement không?**
+**Q11. Are owner tags in KMS enough to replace RACI and IAM enforcement?**
 
-**Trả lời:** Không. Tag là metadata cần xác minh, còn RACI xác định trách nhiệm và IAM/KMS mới thực thi quyền.
+**Answer:** No. Tags are metadata needing verification, while RACI defines accountability and IAM/KMS enforce actual permissions.
 
-**Câu 12. Nếu một người có thể sửa IAM rồi tự gán Decrypt, có SoD conflict không?**
+**Q12. If someone can edit IAM and self-assign Decrypt, is there an SoD conflict?**
 
-**Trả lời:** Có. Phải đánh giá quyền có hiệu lực và đường tự nâng quyền, không chỉ quyền Decrypt trực tiếp.
+**Answer:** Yes. Evaluate effective permissions and self-escalation paths, not just current direct Decrypt grants.
 
-**Câu 13. Vì sao auditor không nên quản lý và xóa logs mà mình đang kiểm tra?**
+**Q13. Why shouldn't auditors manage and delete the logs they inspect?**
 
-**Trả lời:** Điều đó làm mất tính độc lập và tạo khả năng che giấu sự cố. Audit nên có ranh giới quyền riêng và bảo vệ chống sửa/xóa trái phép.
+**Answer:** It destroys independence and enables hiding incidents. Audits require separate permission boundaries and tamper/deletion protection.
 
-**Câu 14. Split knowledge 3-of-5 có tự ngăn lộ bí mật không?**
+**Q14. Does 3-of-5 split knowledge automatically prevent secret exposure?**
 
-**Trả lời:** Không tuyệt đối. Còn phụ thuộc cách bảo vệ/phân phối shares, môi trường khôi phục, việc một người có giữ nhiều shares hay không và khả năng thông đồng.
+**Answer:** Not absolutely. It also depends on how shares are stored/distributed, the reconstruction environment, whether one person holds multiple shares, and collusion risk.
 
-**Câu 15. SoD có giúp sửa lỗi tái sử dụng AES-GCM nonce không?**
+**Q15. Does SoD fix AES-GCM nonce reuse?**
 
-**Trả lời:** Không trực tiếp. Cần kiểm soát nonce uniqueness theo DEK; SoD hỗ trợ quản trị việc triển khai, review và ứng phó khi lỗi được phát hiện.
+**Answer:** Not directly. Nonce uniqueness per DEK must be enforced; SoD supports governance over implementation, reviews, and incident handling when flaws appear.
 
-## 26. Checklist áp dụng vào hệ thống quản lý khóa
+## 26. Checklist for applying SoD to a key management system
 
-Trước khi kết luận một kiến trúc quản lý khóa đã có SoD thích hợp, xác nhận:
+Before concluding a key management architecture has adequate SoD, verify:
 
-- **Asset scope:** DEK, KEK, HMAC/PSK, signing key, CA key, recovery key và key versions đã được kiểm kê?
-- **Ownership:** accountable key owner, data owner, custodian, consumer và auditor có được xác minh?
-- **RACI:** người yêu cầu, người duyệt, người thực thi và người xác nhận đã được phân định cho từng giai đoạn?
-- **Static SoD:** có chặn cặp role xung đột như ChangePolicy+Decrypt, ChangeAudit+CryptoOperations, ApproveDestroy+Destroy?
-- **Dynamic SoD:** requester không tự duyệt cùng operation, kể cả khi có nhiều accounts?
-- **Effective permissions:** có đánh giá quyền kế thừa, grants, role assumption và self-privilege escalation?
-- **Dual control:** hành động high-risk có approval/quorum phù hợp, binding tới key ID/version và payload?
-- **Split knowledge:** nếu dùng recovery shares, có bảo vệ độc lập, ngưỡng đúng, quy trình recovery và diễn tập?
-- **Generate/provision:** có kiểm tra algorithm, entropy/CSPRNG, export policy, owner và Activate approval?
-- **KMS/HSM:** key admins tách crypto users, provider thật sự thực thi restrictions và audit?
-- **Envelope encryption:** KEK/DEK usage, IAM, tenant authorization, nonce uniqueness và backup được quản lý?
-- **Signing:** business approval, private-key Sign, PKI/trust distribution và verifier độc lập?
-- **Rotation:** key mới thật sự, consumer cutover, encrypted DEK rewrap hoặc dữ liệu re-encrypt khi cần?
-- **Revocation/destruction:** có emergency containment, dependency clearance, independent approval và provider readback?
-- **Automation:** CI/CD, IaC, service accounts và staging không thể tự cấp quyền production?
-- **Break-glass:** danh tính mạnh, JIT/TTL, scope giới hạn, audit và hậu kiểm?
-- **Audit:** logs độc lập, chống sửa đổi, chứa actor/approver/key ID/version/evidence nhưng không chứa secret?
-- **Verification:** có negative IAM tests, maker-checker tests, kiểm tra cache/trust, restore drills, race conditions?
-- **Exceptions:** mọi trường hợp không thể phân tách hoàn toàn có owner, thời hạn, compensating controls và residual risk?
+- **Asset scope:** Are DEKs, KEKs, HMAC/PSKs, signing keys, CA keys, recovery keys, and key versions inventoried?
+- **Ownership:** Are accountable key owners, data owners, custodians, consumers, and auditors identified?
+- **RACI:** Are requesters, approvers, executors, and verifiers assigned for each lifecycle phase?
+- **Static SoD:** Are conflicting role pairs blocked (ChangePolicy+Decrypt, ChangeAudit+CryptoOperations, ApproveDestroy+Destroy)?
+- **Dynamic SoD:** Are requesters prevented from self-approving the same operation, even across multiple accounts?
+- **Effective permissions:** Are inherited permissions, grants, role assumptions, and self-escalation evaluated?
+- **Dual control:** Do high-risk actions require appropriate approvals/quorums bound to key ID/version and payload?
+- **Split knowledge:** If recovery shares exist, are they independently protected with right thresholds, recovery procedures, and drills?
+- **Generate/provision:** Are algorithms, entropy/CSPRNG, export policy, owner, and Activate approvals checked?
+- **KMS/HSM:** Are key admins separated from crypto users, with providers enforcing restrictions and audits?
+- **Envelope encryption:** Are KEK/DEK usage, IAM, tenant authorization, nonce uniqueness, and backups governed?
+- **Signing:** Are business approval, private-key Sign, PKI/trust distribution, and independent verifiers separated?
+- **Rotation:** Are fresh keys, consumer cutovers, encrypted DEK rewraps, and data re-encryption handled as needed?
+- **Revocation/destruction:** Are emergency containment, dependency clearance, independent approval, and provider readback in place?
+- **Automation:** Are CI/CD, IaC, service accounts, and staging blocked from self-granting production access?
+- **Break-glass:** Are strong identities, JIT/TTL, tight scope, auditing, and post-review enforced?
+- **Audit:** Are logs independent, tamper-resistant, and recording actor/approver/key ID/version/evidence without secrets?
+- **Verification:** Are negative IAM tests, maker-checker tests, cache/trust checks, restore drills, and race conditions tested?
+- **Exceptions:** Do any partial separations carry an owner, expiration, compensating controls, and documented residual risk?
 
-**Ghi nhớ:** **Separation of duties** không thay thuật toán AES, RSA, chữ ký số hoặc tính năng KMS/HSM. Nó là **cấu trúc trách nhiệm và quyền kiểm soát** bảo đảm không ai có thể tự tạo, phê duyệt, dùng sai, thu hồi hoặc hủy khóa quan trọng mà thiếu rào chắn độc lập. Khi kết hợp **least privilege, dual control, split knowledge khi phù hợp, IAM/RBAC/ABAC, key lifecycle, DEK/KEK, envelope encryption, PKI, audit và emergency break-glass**, SoD giúp giảm nguy cơ lạm dụng và sai sót trong cả vòng đời khóa.
-
+**Key takeaway:** **Separation of duties** does not replace AES, RSA, digital signatures, or KMS/HSM features. It is the **accountability and permission control structure** ensuring no single party can unilaterally create, approve, misuse, revoke, or destroy critical keys without independent guardrails. Combined with **least privilege, dual control, split knowledge where fitting, IAM/RBAC/ABAC, key lifecycle governance, DEKs/KEKs, envelope encryption, PKI, auditing, and emergency break-glass**, SoD reduces both abuse and error across the entire key lifecycle.

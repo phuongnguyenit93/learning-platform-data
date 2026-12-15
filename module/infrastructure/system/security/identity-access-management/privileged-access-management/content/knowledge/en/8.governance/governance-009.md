@@ -1,192 +1,192 @@
 # Separation of duties
 
-## 1. Tách biệt nhiệm vụ giải quyết vấn đề gì trong PAM?
+## 1. What problem does separation of duties solve in PAM?
 
-**Separation of duties — SoD**, hay tách biệt nhiệm vụ, là nguyên tắc phân chia những nhiệm vụ có xung đột để một chủ thể không thể tự kiểm soát toàn bộ chuỗi hành động nhạy cảm mà không có sự kiểm tra độc lập theo chính sách.
+**Separation of duties (SoD)** is the principle of dividing conflicting tasks so that no single subject can control an entire chain of sensitive actions without independent verification according to policy.
 
-Trong quản lý quyền truy cập đặc biệt (Privileged Access Management — PAM), một chuỗi như vậy có thể gồm:
-
-~~~text
-Tạo yêu cầu
-  -> phê duyệt
-  -> cấp quyền
-  -> sử dụng quyền
-  -> ghi nhận hoạt động
-  -> rà soát kết quả
-~~~
-
-Nếu cùng một người có thể tự yêu cầu, tự duyệt, cấp quyền quản trị rồi sửa hoặc xóa bằng chứng, việc chia chuỗi thành nhiều màn hình không tạo ra tách biệt thực tế.
-
-SoD giúp giảm nguy cơ lạm dụng, sai sót không được phát hiện và việc tự xác nhận hoạt động của chính mình. Nguyên tắc này áp dụng cho quản trị viên, người phê duyệt, tài khoản dịch vụ, workload và những người có khả năng điều khiển các danh tính đó.
-
-SoD không có nghĩa mọi nhiệm vụ phải do một người khác nhau thực hiện. Tổ chức cần xác định **cặp nhiệm vụ nào xung đột, trong phạm vi nào và ở thời điểm nào**. Quy tắc quá rộng có thể cản trở vận hành; quy tắc quá hẹp có thể để lại đường tự kiểm soát toàn bộ quy trình.
-
-## 2. Phân biệt vai trò, nhiệm vụ và quyền kỹ thuật
-
-Một chức danh hoặc tên role chưa đủ để đánh giá SoD.
-
-| Khái niệm | Ý nghĩa | Ví dụ trong PAM |
-|---|---|---|
-| Nhiệm vụ nghiệp vụ hoặc quản trị | Kết quả mà chủ thể có thể tạo ra | Phê duyệt một lần truy cập sản xuất |
-| Vai trò trách nhiệm | Đơn vị hoặc cá nhân được giao thực hiện nhiệm vụ | Approval owner của dịch vụ |
-| Role kỹ thuật | Tập quyền do hệ thống định nghĩa | Role quản trị chính sách vault |
-| Quyền hiệu lực | Khả năng thực tế sau khi xét gán quyền, kế thừa và điều kiện | Có thể sửa tuyến duyệt của yêu cầu mình đang gửi |
-| Chủ thể hành động | Người hoặc workload thực hiện thao tác | Quản trị viên Lan hoặc bot cấp quyền |
-| Chủ thể kiểm soát | Người hoặc danh tính có khả năng điều khiển chủ thể hành động | Người sửa được pipeline mà bot sẽ thực thi |
-
-Một người không có role mang tên “approver” vẫn có thể gây xung đột nếu sửa được chính sách để tự trở thành người duyệt. Một người chỉ có quyền đọc log không giống người có quyền thay đổi thời gian lưu hoặc xóa log.
-
-Bảng phân công trách nhiệm giúp biết ai làm gì, nhưng chưa chứng minh hệ thống đã ngăn các tổ hợp quyền xung đột. Cần nối nhiệm vụ với quyền kỹ thuật và đường điều khiển thực tế.
-
-Ví dụ, hai nhóm có tên khác nhau vẫn có thể chứa cùng một người. Hai tài khoản đăng nhập khác nhau có thể thuộc cùng một người. Một nhóm độc lập về danh sách thành viên cũng có thể bị điều khiển bởi người có quyền sửa membership của cả hai nhóm.
-
-## 3. Ba cách áp dụng SoD
-
-### 3.1. Tách biệt tĩnh — Static SoD
-
-Tách biệt tĩnh cấm một chủ thể nắm giữ đồng thời các tổ hợp quyền hoặc vai trò được xác định là xung đột trong cùng phạm vi.
-
-Ví dụ giả định: chính sách không cho cùng một người vừa quản trị chính sách truy cập của vault sản xuất, vừa có quyền hủy bằng chứng kiểm toán của chính vault đó.
-
-Việc đánh giá cần xét cả quyền gán trực tiếp, quyền qua nhóm và các đường nhận role được chính sách coi là liên quan. Không chỉ kiểm tra tên role trên một trang quản trị.
-
-Ưu điểm là ngăn xung đột ngay khi thiết kế hoặc cấp quyền. Giới hạn là có thể quá cứng với nhóm vận hành nhỏ hoặc những nhiệm vụ chỉ xung đột trong một giao dịch cụ thể.
-
-### 3.2. Tách biệt động — Dynamic SoD
-
-Tách biệt động cho phép có một số vai trò nhưng giới hạn cách chúng được kích hoạt hoặc sử dụng cùng lúc theo ngữ cảnh.
-
-Ví dụ, một người có thể đủ điều kiện tham gia vận hành và phê duyệt cho các yêu cầu của người khác, nhưng không được đồng thời sử dụng các vai trò xung đột trong phiên hoặc tình huống mà chính sách quy định.
-
-Cần phân biệt quyền **đủ điều kiện kích hoạt** và quyền **đang hoạt động**. Một quy tắc xét quyền đang hoạt động không tự động có cùng ý nghĩa với quy tắc cấm nắm giữ mọi quyền đủ điều kiện.
-
-Chỉ ngăn hai phiên đồng thời có thể chưa đủ: người dùng kết thúc phiên tạo yêu cầu rồi mở phiên duyệt vẫn có thể tự duyệt. Vì vậy, nhiều quy trình cần thêm quy tắc theo đối tượng công việc.
-
-### 3.3. Tách biệt theo giao dịch hoặc nhiệm vụ
-
-Loại này gắn xung đột với một yêu cầu, thay đổi hoặc đối tượng công việc cụ thể.
-
-Ví dụ:
-
-- Người hưởng quyền không được duyệt chính yêu cầu cấp quyền đó.
-- Người sửa nội dung yêu cầu quan trọng không được đóng vai trò người kiểm tra độc lập cho phiên bản đó.
-- Người thực hiện thay đổi không được là người duy nhất xác nhận độc lập rằng thay đổi đã đúng.
-
-Quy tắc vẫn giữ hiệu lực dù các thao tác diễn ra cách nhau nhiều giờ hoặc sử dụng tài khoản khác nhau.
-
-| Cách áp dụng | Thời điểm kiểm tra chính | Câu hỏi |
-|---|---|---|
-| Tĩnh | Khi gán hoặc đối soát quyền | Có tổ hợp quyền bị cấm không? |
-| Động | Khi kích hoạt hoặc sử dụng vai trò | Ngữ cảnh hiện tại có cho phép tổ hợp này không? |
-| Theo giao dịch | Khi chuyển bước của yêu cầu hoặc thay đổi | Người này đã làm bước xung đột trên cùng đối tượng chưa? |
-
-Các cách trên có thể phối hợp. Không nên coi một kiểm tra duy nhất là đã bao phủ mọi dạng xung đột.
-
-## 4. Những cặp nhiệm vụ cần xem xét trong PAM
-
-Bảng sau là các ví dụ để xây dựng chính sách, không phải danh sách cấm bắt buộc cho mọi tổ chức:
-
-| Nhiệm vụ thứ nhất | Nhiệm vụ có thể xung đột | Rủi ro cần đánh giá |
-|---|---|---|
-| Yêu cầu hoặc hưởng quyền đặc biệt | Phê duyệt chính yêu cầu đó | Tự cấp tính hợp lệ cho nhu cầu truy cập của mình |
-| Sửa chính sách cấp quyền | Tự phê duyệt thay đổi chính sách do mình tạo | Mở rộng thẩm quyền mà thiếu kiểm tra độc lập |
-| Quản trị quyền trên hệ thống đích | Quản trị việc xóa hoặc sửa bằng chứng hoạt động | Có thể thực hiện rồi che giấu hành động |
-| Lấy credential đặc quyền | Thay điều kiện kiểm soát việc lấy credential đó | Tự nới kiểm soát trước khi sử dụng |
-| Triển khai thay đổi sản xuất | Là người duy nhất rà soát độc lập thay đổi đó | Sai sót hoặc lạm dụng không có kiểm tra thực tế |
-| Quản lý thành viên nhóm phê duyệt | Tự đưa mình vào tuyến duyệt cho yêu cầu đang chờ | Vượt qua kiểm tra chỉ dựa trên membership hiện tại |
-| Sửa pipeline hoặc bot quản trị | Điều khiển luôn cơ chế chấp nhận kết quả của bot | Tạo một chuỗi tự động nhưng không độc lập |
-| Thực hiện truy cập khẩn cấp | Tự ghi rằng đã có rà soát độc lập | Hồ sơ không phản ánh đúng người đã đánh giá |
-
-Cần xác định phạm vi tài nguyên. Một quyền trên môi trường thử nghiệm không mặc nhiên xung đột với quyền trên một tài nguyên sản xuất hoàn toàn khác. Ngược lại, quyền trên một hệ thống điều khiển chung có thể tác động nhiều tài nguyên dù tên role chỉ nhắc một dịch vụ.
-
-Đối với dữ liệu kiểm toán, cần phân biệt quyền xem, xuất, quản lý thời gian lưu và hủy dữ liệu. Cấm mọi người vận hành đọc log có thể làm khó điều tra mà không giải quyết đúng khả năng che giấu bằng chứng.
-
-## 5. Đánh giá theo chủ thể thực, không chỉ theo username
-
-### 5.1. Một người có nhiều tài khoản
-
-Lan có tài khoản làm việc và tài khoản quản trị. Nếu Lan gửi yêu cầu bằng tài khoản thứ nhất rồi duyệt bằng tài khoản thứ hai, đó vẫn là cùng một người trong quy tắc cấm tự phê duyệt.
-
-Cần liên kết tài khoản với định danh người dùng đủ tin cậy, có phạm vi nguồn và lịch sử thích hợp. Không chỉ so sánh chuỗi username hoặc tên hiển thị.
-
-Không tự gộp hai tài khoản chỉ vì tên giống nhau. Tài khoản cục bộ cùng tên trên hai máy có thể thuộc hai chủ thể khác nhau. Việc liên kết sai cũng làm quy tắc SoD từ chối nhầm hoặc chấp nhận nhầm.
-
-### 5.2. Yêu cầu thay mặt người khác
-
-Giả sử nhân viên hỗ trợ gửi yêu cầu thay Lan. Người gửi kỹ thuật là nhân viên hỗ trợ, nhưng người hưởng quyền vẫn là Lan.
-
-Nếu chính sách chỉ cấm người gửi bấm duyệt, Lan có thể tự duyệt quyền mình sẽ dùng. Vì vậy, cần xét các vai trò liên quan:
+In Privileged Access Management (PAM), such a chain may include:
 
 ~~~text
-Người khởi tạo yêu cầu
-Người hưởng quyền
-Người chỉnh sửa nội dung quan trọng
-Người phê duyệt
-Người thực hiện
-Người rà soát độc lập
+Create request
+  -> approve
+  -> grant privilege
+  -> use privilege
+  -> log activity
+  -> review outcome
 ~~~
 
-Cặp nào xung đột phải do chính sách quy định. Không mặc định tất cả đều cần khác nhau trong mọi tình huống.
+If the same person can self-request, self-approve, grant administrative rights, and then alter or delete evidence, splitting the flow across multiple screens does not create real separation.
 
-### 5.3. Tài khoản dùng chung
+SoD reduces the risk of misuse, undetected errors, and self-attestation of one’s own activities. This principle applies to administrators, approvers, service accounts, workloads, and anyone capable of controlling those identities.
 
-Hai người sử dụng cùng một tài khoản làm khó việc chứng minh ai đã thực hiện bước nào. Nếu không có cơ chế gắn phiên với người thực tế, hệ thống không nên tuyên bố đã chứng minh tính độc lập chỉ từ tên tài khoản.
+SoD does not mean every task must be performed by a different person. Organizations must define **which task pairs conflict, within what scope, and at what point in time**. Overly broad rules hinder operations; overly narrow rules leave paths to self-control the entire process.
 
-Có thể cần danh tính cá nhân trước khi vào PAM, cấp quyền theo phiên, bằng chứng lấy credential và giám sát tương ứng. Account owner chịu trách nhiệm vòng đời tài khoản không thay thế cho việc nhận diện người sử dụng từng lần.
+## 2. Distinguishing roles, tasks, and technical permissions
 
-## 6. Quyền gián tiếp và danh tính phi con người
+A job title or role name alone is insufficient to evaluate SoD.
 
-### 6.1. Nhóm lồng nhau và khả năng đổi quyền
+| Concept | Meaning | Example in PAM |
+| --- | --- | --- |
+| Business or admin task | Outcome a subject can produce | Approving a production access session |
+| Accountability role | Unit or individual assigned to perform a task | Service approval owner |
+| Technical role | System-defined permission set | Vault policy admin role |
+| Effective permissions | Actual capability after assignments, inheritance, and conditions | Ability to edit approval routing on one’s own submitted request |
+| Acting subject | Person or workload executing the operation | Admin Lan or provisioning bot |
+| Controlling subject | Person or identity able to control the acting subject | Someone able to edit the pipeline executed by the bot |
 
-Một kiểm tra chỉ nhìn role trực tiếp dễ bỏ sót:
+Someone without a role named “approver” can still create a conflict if they can modify policy to make themselves the approver. Someone with log read access differs from someone able to alter retention or delete logs.
+
+Responsibility charts clarify who does what, yet do not prove the system prevents conflicting permission combinations. Tasks must be mapped to technical permissions and actual control paths.
+
+For example, two differently named groups can contain the same person. Two distinct login accounts can belong to the same individual. A group with independent membership lists can still be controlled by someone authorized to edit membership of both groups.
+
+## 3. Three ways to apply SoD
+
+### 3.1. Static SoD
+
+Static separation forbids a subject from simultaneously holding permission or role combinations defined as conflicting within the same scope.
+
+Hypothetical example: policy prohibits the same person from both administering access policies on the production vault and holding permission to destroy audit evidence for that same vault.
+
+Assessment must consider direct assignments, group-inherited permissions, and role-assumption paths deemed relevant by policy—not merely role names on an admin page.
+
+The advantage is preventing conflicts at design or assignment time. The limitation is rigidity for small operations teams or tasks that conflict only within a single transaction.
+
+### 3.2. Dynamic SoD
+
+Dynamic separation allows holding certain roles while restricting how they may be activated or used together based on context.
+
+For instance, someone may be eligible to participate in operations and approve others’ requests, yet be barred from simultaneously exercising conflicting roles within a policy-defined session or scenario.
+
+Distinguish **eligible-to-activate** privileges from **currently active** privileges. A rule inspecting active rights does not automatically mean the same as a rule banning holding all eligible rights.
+
+Blocking two concurrent sessions alone may be insufficient: a user can close a request-creation session and open an approval session to self-approve. Many workflows therefore require object-level transaction rules as well.
+
+### 3.3. Transaction- or task-based separation
+
+This binds conflicts to a specific request, change, or work object.
+
+For example:
+
+- The beneficiary of privilege must not approve that same privilege grant request.
+- Someone editing material request content must not serve as independent checker for that version.
+- The implementer of a change must not be the sole independent verifier that the change is correct.
+
+The rule holds even when actions occur hours apart or across different accounts.
+
+| Application type | Primary check point | Question |
+| --- | --- | --- |
+| Static | At permission assignment or reconciliation | Does a forbidden permission combination exist? |
+| Dynamic | At role activation or use | Does the current context permit this combination? |
+| Transaction-based | At request or change state transitions | Has this person performed a conflicting step on the same object? |
+
+These approaches can be combined. No single check should be assumed to cover every conflict pattern.
+
+## 4. Task pairs to examine in PAM
+
+The table below provides policy-design examples, not a mandatory prohibition list for every organization:
+
+| First task | Potentially conflicting task | Risk to assess |
+| --- | --- | --- |
+| Request or benefit from special privilege | Approve that same request | Self-authorizing one’s own access need |
+| Modify authorization policy | Self-approve policy changes one authored | Expanding authority without independent check |
+| Administer privileges on target system | Administer deletion or editing of activity evidence | Executing actions and concealing traces |
+| Retrieve privileged credential | Alter control conditions for retrieving that credential | Weakening controls prior to use |
+| Deploy production change | Serve as sole independent reviewer of that change | Errors or misuse lacking real verification |
+| Manage approver group membership | Add oneself to routing for a pending request | Bypassing checks tied only to current membership |
+| Edit admin pipeline or bot | Control acceptance criteria for that bot’s results | Creating an automated yet non-independent chain |
+| Execute emergency access | Self-record that independent review occurred | Records failing to reflect who actually reviewed |
+
+Resource scope must be defined. Access in a test environment does not inherently conflict with rights on an unrelated production resource. Conversely, permissions on a shared control plane may impact many resources even if the role name mentions only one service.
+
+For audit data, distinguish viewing, exporting, retention management, and destruction rights. Barring all operators from reading logs can hinder troubleshooting without addressing evidence-tampering risk.
+
+## 5. Evaluating by real subject, not username alone
+
+### 5.1. One person with multiple accounts
+
+Lan has a regular work account and an administrative account. If Lan submits a request with the first account and approves with the second, that remains the same person under self-approval prohibitions.
+
+Accounts must link to trustworthy human identities with appropriate authoritative sources and history—not merely matching username strings or display names.
+
+Do not merge two accounts solely on matching names. Local accounts sharing a name across two hosts may belong to different subjects. Incorrect identity correlation causes SoD rules to falsely reject or falsely allow.
+
+### 5.2. Requests submitted on behalf of others
+
+Suppose a support staff member submits a request on Lan’s behalf. The technical submitter is support staff, yet the beneficiary remains Lan.
+
+If policy bars only the submitter from clicking approve, Lan could self-approve privileges she will use. Therefore, track all relevant roles:
 
 ~~~text
-Người dùng
-  -> thành viên nhóm A
-  -> nhóm A thuộc nhóm B
-  -> nhóm B có quyền duyệt
+Request initiator
+Privilege beneficiary
+Material content editor
+Approver
+Implementer
+Independent reviewer
 ~~~
 
-Cũng cần xem người đó có thể sửa nhóm, thay tuyến duyệt hoặc nhận một role mạnh hơn hay không. Đây là các đường điều khiển cần đánh giá, không phải lúc nào cũng đồng nghĩa đã có quyền hiệu lực ở cuối đường.
+Policy must define which pairs conflict. Do not assume all roles must be distinct people in every scenario.
 
-Nếu thiếu điều kiện hoặc chính sách của một lớp, ghi nhận chưa đủ bằng chứng. Không biến một đồ thị đường ứng viên thành kết luận chắc chắn về xung đột hoặc về sự độc lập.
+### 5.3. Shared accounts
 
-### 6.2. Workload và bot
+Two people using one account makes proving who performed each step difficult. Without a mechanism binding sessions to real humans, the system must not claim independence solely from account names.
 
-Một bot cấp quyền có thể thực thi quyết định tự động hợp lệ. Nhưng việc có một tài khoản bot riêng không tự làm quyết định độc lập với người yêu cầu.
+Individual identities prior to entering PAM, per-session grants, credential retrieval evidence, and matching monitoring may be required. Having an account owner accountable for lifecycle does not substitute for identifying each session’s actual user.
 
-Cần hỏi:
+## 6. Indirect permissions and non-human identities
 
-- Ai sửa được mã hoặc cấu hình mà bot chạy?
-- Ai sửa được điều kiện cho phép cấp quyền?
-- Ai có thể đổi danh tính hoặc credential mà bot sử dụng?
-- Có bước kiểm tra độc lập mà người yêu cầu không thể tự thay đổi không?
-- Có thể nối quyết định với phiên bản chính sách đã thực thi không?
+### 6.1. Nested groups and privilege modification paths
 
-Ví dụ, một người sửa được cả pipeline triển khai và điều kiện tự duyệt pipeline đó có thể kiểm soát cả hai bước, dù bước sau được thực hiện bởi bot.
+Checks looking only at direct roles easily miss:
 
-Ngược lại, một cơ chế tự động được quản trị độc lập và có điều kiện thực thi không thể bị người yêu cầu tự thay đổi có thể tạo ra kiểm soát phù hợp theo chính sách. Không nên mặc định mọi quyết định do máy thực hiện đều thiếu độc lập.
+~~~text
+User
+  -> member of group A
+  -> group A belongs to group B
+  -> group B holds approval rights
+~~~
 
-### 6.3. Quản trị nền tảng kiểm soát
+Also check whether the person can edit groups, alter approval routing, or assume a stronger role. These are control paths to evaluate, though not always identical to holding effective permissions at the end of the path.
 
-Người quản trị hệ điều hành, cơ sở dữ liệu hoặc dịch vụ lưu trạng thái của PAM có thể có khả năng tác động ngoài API thông thường. Cần xem các đường quản trị nền tảng khi đánh giá khả năng vượt kiểm soát.
+If conditions or policies on any layer are missing, record insufficient evidence. Do not turn a graph of candidate paths into a certainty about conflict or independence.
 
-Một nút duyệt bị khóa ở giao diện không đủ nếu cùng người có thể sửa trực tiếp trạng thái cấp quyền hoặc hủy log mà không có kiểm soát bổ sung.
+### 6.2. Workloads and bots
 
-## 7. Mô hình hóa một quy tắc SoD
+A provisioning bot may execute valid automated decisions. Yet having a separate bot account does not make a decision independent of the requester.
 
-Một quy tắc cần đủ thông tin để giải thích cả quyết định cho phép và từ chối:
+Ask:
 
-- Mục tiêu rủi ro.
-- Phạm vi tài nguyên và loại nhiệm vụ.
-- Chủ thể và quan hệ danh tính cần xét.
-- Các hành động hoặc quyền xung đột.
-- Khoảng thời gian hoặc đối tượng công việc ràng buộc xung đột.
-- Cách xử lý thiếu dữ liệu.
-- Ngoại lệ và thẩm quyền chấp nhận.
-- Bằng chứng cần lưu.
+- Who can edit the code or configuration the bot runs?
+- Who can edit the conditions permitting privilege grants?
+- Who can change the identity or credentials the bot uses?
+- Is there an independent verification step the requester cannot self-modify?
+- Can decisions be linked to the executed policy version?
 
-Đoạn YAML sau là mô hình minh họa, không phải cấu hình chạy trực tiếp cho một sản phẩm:
+For example, someone able to edit both a deployment pipeline and its auto-approval criteria controls both steps, even though a bot executes the latter.
+
+Conversely, an independently governed automated mechanism whose execution rules cannot be altered by requesters can provide policy-compliant control. Do not assume all machine-executed decisions lack independence.
+
+### 6.3. Control-plane platform administration
+
+Administrators of the OS, database, or state store hosting PAM may act outside normal APIs. Consider platform admin paths when assessing control-bypass possibilities.
+
+A disabled UI approve button is insufficient if the same person can directly edit grant state or destroy logs without additional controls.
+
+## 7. Modeling an SoD rule
+
+A rule needs enough information to explain both allow and deny outcomes:
+
+- Risk objective.
+- Resource scope and task type.
+- Subjects and identity relationships to examine.
+- Conflicting actions or permissions.
+- Timeframe or work-object binding for the conflict.
+- Handling of missing data.
+- Exceptions and acceptance authority.
+- Evidence to retain.
+
+The following YAML is an illustrative model, not directly runnable product config:
 
 ~~~yaml
 sod_policy:
@@ -226,41 +226,41 @@ sod_policy:
     preserve_conflict_evaluation: true
 ~~~
 
-Không nên sao chép các quy tắc trên vào mọi tổ chức. Ví dụ, chính sách có thể chọn không cấm người khởi tạo nếu đó chỉ là nhân viên hỗ trợ không hưởng quyền, nhưng vẫn cấm người hưởng quyền tự duyệt. Điều quan trọng là sự lựa chọn được giải thích và thực thi nhất quán.
+Do not copy these rules blindly across organizations. For example, a policy might allow a non-beneficiary support initiator to avoid conflict while still barring the beneficiary from self-approving. What matters is explaining choices and enforcing them consistently.
 
-Trường include_indirect_assignments thể hiện yêu cầu đánh giá; nó không chứng minh một sản phẩm đã giải được mọi đường kế thừa hoặc điều kiện.
+The `include_indirect_assignments` field states an evaluation requirement; it does not prove a product resolves every inheritance path or condition.
 
-## 8. Thực thi kiểm tra tại đúng thời điểm
+## 8. Enforcing checks at the right points
 
-### 8.1. Kiểm tra nhiều lớp
+### 8.1. Multi-layer checks
 
-Một thiết kế đầy đủ có thể kiểm tra:
+A complete design can check:
 
-| Thời điểm | Nội dung |
-|---|---|
-| Thiết kế role và nhóm | Tổ hợp năng lực nào tạo xung đột? |
-| Gán hoặc thay đổi quyền | Việc gán mới có tạo tổ hợp bị cấm không? |
-| Tạo và sửa yêu cầu | Ai hưởng quyền, ai đã chỉnh nội dung, phạm vi là gì? |
-| Ra quyết định phê duyệt | Người duyệt có thẩm quyền và độc lập không? |
-| Kích hoạt hoặc cấp grant | Quyết định còn hợp lệ và ngữ cảnh có đổi không? |
-| Sử dụng hoặc chuyển bước | Có quy tắc động hoặc theo giao dịch cần đánh giá lại không? |
-| Đối soát định kỳ | Có quyền phát sinh hoặc đường quản trị chưa được kiểm tra không? |
+| Point | Content |
+| --- | --- |
+| Role and group design | Which capability combinations create conflicts? |
+| Permission assignment or change | Does the new assignment create a forbidden combination? |
+| Request creation and editing | Who benefits, who edited content, and what is the scope? |
+| Approval decision | Does the approver have authority and independence? |
+| Activation or grant issuance | Is the decision still valid and has context changed? |
+| Usage or step transitions | Do dynamic or transaction rules require re-evaluation? |
+| Periodic reconciliation | Have unexamined privileges or admin paths emerged? |
 
-Không chỉ kiểm tra trong giao diện. API, tác vụ nền và công cụ quản trị liên quan cũng phải đi qua cơ chế kiểm soát phù hợp.
+Do not check only in the UI. APIs, background jobs, and related admin tools must also pass through appropriate controls.
 
-### 8.2. Ràng buộc theo phiên bản
+### 8.2. Binding by version
 
-Nếu người dùng đổi tài nguyên, tập quyền hoặc người hưởng quyền sau phê duyệt, quyết định cũ có thể không còn phù hợp. Cần gắn đánh giá SoD với phiên bản yêu cầu và chính sách đã dùng.
+If a user changes resources, permission sets, or beneficiaries after approval, the prior decision may no longer fit. Bind SoD evaluation to the exact request version and policy used.
 
-Khi thay đổi nội dung quan trọng, đánh giá lại những bước liên quan theo chính sách. Không lấy một quyết định độc lập cho yêu cầu cũ để hợp thức hóa yêu cầu mới.
+When material content changes, re-evaluate related steps under policy. Do not use an independent decision for an old request to legitimize a new request.
 
-### 8.3. Tránh khoảng trống do cập nhật đồng thời
+### 8.3. Preventing gaps from concurrent updates
 
-Hai lần gán role riêng lẻ có thể đều nhìn thấy trạng thái “chưa xung đột”, rồi cùng hoàn tất thành một tổ hợp bị cấm. Tương tự, yêu cầu có thể bị sửa trong lúc một quyết định được ghi nhận.
+Two separate role assignments may each observe a “no conflict” state and complete together into a forbidden combination. Similarly, a request may be edited while a decision is being recorded.
 
-Cần cơ chế nhất quán phù hợp, chẳng hạn kiểm tra và ghi nhận trong giao dịch, so sánh phiên bản hoặc một điểm quyết định tập trung có khả năng điều phối. Khi phiên bản không còn đúng, đánh giá lại thay vì tiếp tục với kết quả cũ.
+Use appropriate consistency mechanisms, such as transactional check-and-commit, version comparison, or a centralized coordinating decision point. When versions no longer match, re-evaluate instead of proceeding with stale results.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 snapshot = load_authoritative_work_object_and_versions()
@@ -290,105 +290,105 @@ else:
     )
 ~~~
 
-Đây là mô tả logic. Cơ chế thực tế phụ thuộc hệ thống, đặc biệt khi quyền và trạng thái nằm ở nhiều nguồn.
+This is a logical description. Actual mechanisms depend on system architecture, especially when permissions and state span multiple sources.
 
-## 9. Kết hợp SoD với least privilege, JIT/JEA và vault
+## 9. Combining SoD with least privilege, JIT/JEA, and vault
 
 ### 9.1. Least privilege
 
-SoD chia nhiệm vụ; least privilege giảm khả năng của từng nhiệm vụ. Hai nguyên tắc bổ sung cho nhau.
+SoD divides tasks; least privilege shrinks each task’s capability. The two principles complement each other.
 
-Chia việc cho hai người nhưng mỗi người đều có quyền tự sửa toàn bộ quy trình và bằng chứng sẽ tạo kiểm soát yếu. Cần giới hạn quyền của người yêu cầu, người duyệt, bộ phận cấp quyền và người quản lý log theo trách nhiệm.
+Splitting work between two people where each can still rewrite the entire workflow and evidence yields weak control. Restrict permissions of requesters, approvers, grant issuers, and log managers to their duties.
 
-### 9.2. JIT và JEA
+### 9.2. JIT and JEA
 
-JIT — Just-in-Time — giới hạn thời gian có quyền; JEA — Just-Enough Access — giới hạn thao tác và tài nguyên.
+JIT — Just-in-Time — limits privilege duration; JEA — Just-Enough Access — limits actions and resources.
 
-TTL ngắn không xóa xung đột nhiệm vụ. Một người có thể tự duyệt và tạo hậu quả trong vài phút. Ngược lại, việc kết thúc role này rồi kích hoạt role khác cũng không làm biến mất việc người đó đã thực hiện bước xung đột trên cùng yêu cầu.
+Short TTLs do not eliminate task conflicts. One person can self-approve and cause damage within minutes. Conversely, ending one role and activating another does not erase that the same person performed a conflicting step on the same request.
 
-Cần giữ lịch sử nhiệm vụ vượt ra ngoài vòng đời phiên khi chính sách yêu cầu. Không chỉ đối chiếu danh sách role đang hoạt động tại một thời điểm.
+Retain task history beyond session lifetimes when policy requires. Do not compare only active role lists at a single point in time.
 
-### 9.3. Vault và luân chuyển credential
+### 9.3. Vault and credential rotation
 
-Có thể tách trách nhiệm quản lý chính sách vault, cho phép sử dụng credential, sử dụng credential và rà soát hoạt động. Phải kiểm tra khả năng tiếp cận bí mật trực tiếp ngoài tuyến đó.
+Vault policy management, credential authorization, credential use, and activity review can be separated. Direct secret access outside that path must still be examined.
 
-Nếu một người không được duyệt nhưng có thể lấy credential bằng một đường quản trị khác, kiểm soát phê duyệt chưa bao phủ toàn bộ khả năng truy cập.
+If an unapproved user can retrieve a credential via another administrative path, approval controls do not cover full access capability.
 
-Luân chuyển credential cần xét phụ thuộc dịch vụ. Tách biệt giữa người chấp nhận kế hoạch và người thực hiện có thể hữu ích theo mức rủi ro, nhưng không thay thế việc kiểm tra ứng dụng đã cập nhật và credential cũ đã được xử lý tại đích.
+Credential rotation requires considering service dependencies. Separating plan approval from execution can help by risk tier, yet does not replace verifying applications updated and old credentials were handled at the target.
 
-### 9.4. Giám sát phiên và bằng chứng
+### 9.4. Session monitoring and evidence
 
-Người vận hành có thể cần đọc log để xử lý sự cố. Điều cần đánh giá là họ có thể sửa, hủy hoặc vô hiệu hóa bằng chứng cho chính hoạt động của mình hay không.
+Operators may need to read logs during incident response. What matters is whether they can alter, destroy, or disable evidence of their own activities.
 
-Có thể dùng nơi nhận log do đơn vị khác quản lý, giới hạn quyền thay đổi cấu hình lưu trữ và đối soát nhiều nguồn. Không tuyên bố log bất biến chỉ vì nó được lưu ở một máy khác.
+Use log sinks managed by another unit, restrict storage configuration changes, and reconcile multiple sources. Do not declare logs immutable merely because they reside on another server.
 
-## 10. Kiểm soát phòng ngừa, phát hiện và biện pháp bù
+## 10. Preventive, detective, and compensating controls
 
-| Nhóm kiểm soát | Ví dụ | Giới hạn |
-|---|---|---|
-| Phòng ngừa | Từ chối tự duyệt, cấm tổ hợp role, giới hạn sửa tuyến duyệt | Chỉ hiệu quả trong phạm vi đường truy cập được kiểm soát |
-| Phát hiện | Cảnh báo quyền xung đột, đối soát lịch sử, rà soát phiên | Hành động có thể đã xảy ra trước khi bị phát hiện |
-| Biện pháp bù | Giám sát tăng cường, quyền ngắn hạn, kiểm tra độc lập sau sử dụng | Không mặc nhiên tương đương với việc đã ngăn xung đột |
+| Control group | Example | Limitation |
+| --- | --- | --- |
+| Preventive | Block self-approval, ban role pairs, restrict routing edits | Effective only within controlled access paths |
+| Detective | Conflict alerts, history reconciliation, session reviews | Actions may occur before detection |
+| Compensating | Heightened monitoring, short-lived grants, independent post-use checks | Not inherently equivalent to preventing the conflict |
 
-Nếu nhóm nhỏ không thể tách mọi vai trò, cần xác định xung đột nào thật sự không tránh được, ai chấp nhận rủi ro, phạm vi và thời hạn ngoại lệ.
+When small teams cannot separate every role, determine which conflicts are genuinely unavoidable, who accepts the risk, scope, and exception expiration.
 
-Một ngoại lệ hữu ích cần có:
+A useful exception requires:
 
-- Quy tắc được miễn hoặc điều chỉnh.
-- Tài nguyên, chủ thể và loại nhiệm vụ được bao phủ.
-- Lý do không thể áp dụng cách thông thường.
-- Người có thẩm quyền chấp nhận, độc lập theo yêu cầu.
-- Biện pháp bù và cách kiểm chứng.
-- Thời điểm kết thúc hoặc điều kiện rà soát.
-- Người chịu trách nhiệm khắc phục hoặc thiết kế lại.
+- Rule being waived or adjusted.
+- Covered resources, subjects, and task types.
+- Reason normal separation cannot apply.
+- Authorized risk acceptor, independent as required.
+- Compensating measures and verification method.
+- Expiration date or review trigger.
+- Owner accountable for remediation or redesign.
 
-Không dùng “đội ít người” làm ngoại lệ vô thời hạn không có người chịu trách nhiệm.
+Do not use “small team” as an ownerless, permanent exception.
 
-Trong truy cập khẩn cấp, chính sách có thể cho phép một tuyến đặc biệt với trách nhiệm và rà soát riêng. Phải ghi đúng bản chất nếu không có kiểm tra độc lập trước hành động; không ghi rằng quy tắc SoD đã được đáp ứng khi thực tế đang sử dụng ngoại lệ.
+For emergency access, policy may permit a special path with separate accountability and review. Record accurately if pre-action independent checks were absent; do not claim SoD rules were met when an exception was actually used.
 
-## 11. Ví dụ xuyên suốt: thay đổi quyền truy cập sản xuất
+## 11. End-to-end example: production access change
 
-Lan cần quyền thực hiện một thao tác vận hành trên service-a. Chính sách yêu cầu người duyệt độc lập với người hưởng quyền và người sửa nội dung quan trọng. Việc cấp quyền do dịch vụ tự động thực hiện theo chính sách được quản trị riêng.
+Lan needs privilege to perform an operational task on `service-a`. Policy requires an approver independent of the beneficiary and any material content editor. Provisioning is handled by an automated service under a separately governed policy.
 
-### 11.1. Luồng hợp lệ
+### 11.1. Compliant flow
 
 ~~~mermaid
 flowchart LR
-    A[Lan yêu cầu quyền cho nhiệm vụ cụ thể] --> B[Minh kiểm tra và duyệt trong thẩm quyền]
-    B --> C[Dịch vụ cấp quyền kiểm tra phiên bản và SoD]
-    C --> D[Cấp grant với JEA và hạn cuối]
-    D --> E[Lan thực hiện qua tuyến được giám sát]
-    E --> F[Hệ thống kết thúc quyền]
-    F --> G[Người rà soát đối chiếu bằng chứng]
+    A[Lan requests privilege for specific task] --> B[Minh reviews and approves within authority]
+    B --> C[Provisioning service verifies version and SoD]
+    C --> D[Issues grant with JEA and hard deadline]
+    D --> E[Lan executes through monitored path]
+    E --> F[System terminates privilege]
+    F --> G[Reviewer reconciles evidence]
 ~~~
 
-Sự độc lập cần được kiểm chứng tại từng bước. Nếu Lan có thể sửa chính sách mà dịch vụ cấp quyền sẽ dùng để tự chấp nhận yêu cầu, cần đánh giá đường điều khiển đó.
+Independence must be verified at each step. If Lan can edit the policy the provisioning service uses to auto-accept requests, evaluate that control path.
 
-### 11.2. Các cách làm không đáp ứng quy tắc
+### 11.2. Non-compliant patterns
 
-| Tình huống | Vì sao không đáp ứng? |
-|---|---|
-| Lan dùng tài khoản quản trị khác để duyệt | Cùng người hưởng quyền |
-| Nhân viên hỗ trợ gửi thay Lan, rồi Lan duyệt | Đổi người khởi tạo không đổi người hưởng quyền |
-| Lan thay người hưởng quyền thành một tài khoản mình kiểm soát | Cần đánh giá liên kết danh tính và quyền điều khiển, không chỉ tên |
-| Minh duyệt rồi Lan mở rộng phạm vi yêu cầu | Quyết định cũ không bao phủ phiên bản mới |
-| Lan tự thêm mình vào nhóm duyệt | Tạo đường vượt phân công thẩm quyền |
-| Hai bước yêu cầu hai người nhưng cùng Minh thực hiện cả hai | Hai quyết định không tạo ra hai người độc lập |
-| Lan kết thúc phiên yêu cầu rồi mới mở phiên duyệt | Lịch sử nhiệm vụ trên yêu cầu vẫn còn xung đột |
+| Situation | Why non-compliant? |
+| --- | --- |
+| Lan uses another admin account to approve | Same beneficiary person |
+| Support staff submits for Lan, then Lan approves | Changing initiator does not change beneficiary |
+| Lan changes beneficiary to an account she controls | Must assess identity links and control rights, not just names |
+| Minh approves, then Lan expands request scope | Prior decision does not cover the new version |
+| Lan adds herself to the approver group | Creates a bypass around authority assignment |
+| Two steps require two people, yet Minh executes both | Two decisions do not make two independent people |
+| Lan closes request session before opening approval session | Task history on the request still conflicts |
 
-### 11.3. Kiểm tra sau khi hoàn tất
+### 11.3. Post-completion check
 
-Cần nối được phiên bản yêu cầu, danh tính người hưởng quyền, người duyệt, căn cứ thẩm quyền, kết quả kiểm tra SoD, grant, phiên và trạng thái kết thúc.
+Link request version, beneficiary identity, approver, authority basis, SoD check outcome, grant, session, and termination status.
 
-Nếu quyền thực tế rộng hơn nội dung được duyệt hoặc tồn tại sau hạn cuối, đó là sai lệch thực thi cần xử lý dù bước phê duyệt đã độc lập.
+If actual privileges exceed approved content or persist past the deadline, that is an enforcement deviation requiring handling even when approval was independent.
 
-Nếu không đọc được liên kết giữa tài khoản quản trị và danh tính người, kết quả phù hợp là chưa đủ bằng chứng về tính độc lập. Không tự ghi đạt chỉ vì hai tài khoản khác nhau.
+If links between admin accounts and human identities cannot be read, the proper outcome is insufficient evidence of independence. Do not mark compliant merely because two accounts look distinct.
 
-## 12. Bằng chứng, đối soát và chỉ số
+## 12. Evidence, reconciliation, and metrics
 
-### 12.1. Bằng chứng cho quyết định SoD
+### 12.1. Evidence for an SoD decision
 
-Một bản ghi nên cho biết:
+A record should show:
 
 ~~~text
 evaluation_id
@@ -406,112 +406,112 @@ evaluated_at
 enforcement_result_reference
 ~~~
 
-Không ghi credential hoặc nội dung nhạy cảm không cần thiết. Cần bảo vệ dữ liệu vì nó mô tả các đường quyền lực và quan hệ danh tính quan trọng.
+Do not log credentials or unnecessary sensitive details. Protect these records because they describe critical power paths and identity relationships.
 
-Giữ căn cứ tại thời điểm quyết định. Danh sách nhóm hiện tại không đủ để giải thích một quyết định cũ nếu membership hoặc chính sách đã thay đổi.
+Preserve the basis at decision time. Current group memberships cannot explain past decisions if memberships or policies later changed.
 
-### 12.2. Đối soát định kỳ
+### 12.2. Periodic reconciliation
 
-Cần tìm:
+Look for:
 
-- Tổ hợp quyền xung đột phát sinh sau thay đổi nhóm hoặc role.
-- Đường quản trị trực tiếp chưa đi qua cơ chế kiểm tra.
-- Yêu cầu có đủ số quyết định nhưng không đủ tính độc lập.
-- Ngoại lệ hết hạn hoặc không có biện pháp bù thực tế.
-- Quyền workload và người có khả năng điều khiển chúng.
-- Bản ghi đánh giá thiếu kết quả thực thi hoặc thiếu nguồn danh tính.
-- Khả năng cùng một chủ thể sửa cả chính sách và bằng chứng liên quan.
+- Conflicting permission combinations emerging after group or role edits.
+- Direct admin paths bypassing verification mechanisms.
+- Requests with enough decision counts yet lacking true independence.
+- Expired exceptions or exceptions lacking working compensating measures.
+- Workload privileges and who can control them.
+- Evaluation records missing enforcement outcomes or identity sources.
+- Ability for one subject to edit both policy and related evidence.
 
-Lỗi thu thập không phải bằng chứng không có xung đột. Giữ trạng thái chưa đánh giá đủ cho nguồn thiếu dữ liệu.
+Collection failures are not proof of zero conflicts. Maintain an insufficiently assessed state for sources lacking data.
 
-### 12.3. Các chỉ số có ích
+### 12.3. Useful metrics
 
-- Tỷ lệ phạm vi đã có quy tắc SoD và cơ chế thực thi được xác minh.
-- Số xung đột đang mở theo mức tác động.
-- Số lần ngăn tự duyệt hoặc tổ hợp quyền bị cấm.
-- Số đánh giá chưa đủ bằng chứng danh tính hoặc quyền.
-- Số ngoại lệ, thời gian tồn tại và tình trạng biện pháp bù.
-- Số yêu cầu không nối được đầy đủ lịch sử nhiệm vụ.
-- Số xung đột tái diễn sau khi đã khắc phục.
+- Percentage of scope with verified SoD rules and enforcement mechanisms.
+- Open conflicts by impact tier.
+- Blocked self-approvals or prohibited permission combinations.
+- Evaluations lacking sufficient identity or permission evidence.
+- Exceptions, their age, and compensating measure status.
+- Requests lacking complete task history linkage.
+- Conflicts recurring after remediation.
 
-Ví dụ, có 50 yêu cầu trong phạm vi: 42 yêu cầu đủ dữ liệu để đánh giá, 38 đáp ứng quy tắc, 4 có vi phạm và 8 chưa đủ dữ liệu. Có thể báo 38 / 42 đáp ứng trong tập đã đánh giá đủ, đồng thời báo riêng 8 yêu cầu chưa xác định. Không coi 8 trường hợp đó là đạt.
+For example, out of 50 in-scope requests: 42 had sufficient data to assess, 38 met rules, 4 violated rules, and 8 lacked sufficient data. Report 38 / 42 compliant among adequately assessed requests while separately reporting 8 unresolved cases. Do not count those 8 as compliant.
 
-Số lần bị chặn thấp chưa chứng minh kiểm soát tốt. Có thể quy tắc quá hẹp, không bao phủ API hoặc không liên kết được các tài khoản cùng người.
+Low block counts do not prove strong controls. Rules may be too narrow, omit APIs, or fail to correlate multiple accounts per person.
 
-## 13. Triển khai SoD mà vẫn hỗ trợ vận hành
+## 13. Deploying SoD while supporting operations
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-1. Chọn các chuỗi hoạt động có mức tác động cao.
-2. Xác định nhiệm vụ và khả năng kỹ thuật ở từng bước.
-3. Thu thập danh tính, quyền trực tiếp, quyền gián tiếp và đường quản trị.
-4. Viết quy tắc có phạm vi, thời gian và bằng chứng rõ.
-5. Quan sát xung đột trên dữ liệu thử nghiệm hoặc phạm vi được phép.
-6. Xác minh các trường hợp báo nhầm và khoảng trống dữ liệu.
-7. Áp dụng cơ chế ngăn chặn phù hợp, có tuyến xử lý khi không thể đánh giá.
-8. Theo dõi ngoại lệ, vận hành và thay đổi tổ chức.
+1. Select high-impact activity chains.
+2. Identify tasks and technical capabilities at each step.
+3. Gather identities, direct rights, indirect rights, and admin paths.
+4. Write rules with clear scope, timing, and evidence.
+5. Observe conflicts on test data or authorized scope.
+6. Verify false positives and data gaps.
+7. Apply appropriate preventive controls with handling paths when evaluation fails.
+8. Monitor exceptions, operations, and organizational changes.
 
-Không chỉ chia lại tên role. Có thể cần giảm quyền, tách điểm quản trị, thay cách cấp credential hoặc chuyển log sang một ranh giới quản lý khác.
+Do not merely rename roles. Privilege reduction, splitting admin planes, changing credential issuance, or moving logs to another administrative boundary may be required.
 
-Với quyền đang tồn tại, việc sửa xung đột có thể ảnh hưởng dịch vụ. Cần xác định phụ thuộc, thẩm quyền thay đổi và cách khôi phục. Đặc biệt, không đổi credential hoặc xóa role hàng loạt chỉ vì báo cáo xung đột chưa được xác minh.
+For existing privileges, fixing conflicts can impact services. Determine dependencies, change authority, and rollback options. Specifically, avoid mass credential changes or role deletions based on unverified conflict reports.
 
-Các sự kiện như nhân sự chuyển vai trò, nhóm đổi chức năng, ứng dụng chuyển đội, thay pipeline hoặc đổi chính sách nên kích hoạt đánh giá lại. Kết quả SoD không phải thuộc tính cố định của một tài khoản.
+Events like role transfers, group purpose changes, team ownership shifts, pipeline edits, or policy updates should trigger re-evaluation. SoD results are not static properties of an account.
 
-## 14. Bài thực hành với tình huống giả lập
+## 14. Practice exercise with simulated scenarios
 
-Giả định chính sách của môi trường bài tập quy định:
+Assume the exercise policy states:
 
-- Người hưởng quyền không được duyệt yêu cầu của mình.
-- Yêu cầu mức tác động cao cần hai approver là hai người khác nhau.
-- Người có thể sửa chính sách cấp quyền của vault không được đồng thời có khả năng hủy bằng chứng kiểm toán của cùng ranh giới đó.
-- Mọi kết luận độc lập bắt buộc phải có đủ dữ liệu danh tính.
+- Beneficiaries must not approve their own requests.
+- High-impact requests require two distinct human approvers.
+- Someone able to edit vault authorization policies must not simultaneously hold permission to destroy audit evidence within that same boundary.
+- Any conclusion of independence requires complete identity data.
 
-### 14.1. Phân loại tình huống
+### 14.1. Scenario classification
 
-| Tình huống | Kết luận mong đợi |
-|---|---|
-| An gửi yêu cầu cho mình, dùng tài khoản khác để duyệt | Xung đột theo giao dịch nếu hai tài khoản thuộc cùng An |
-| Bộ phận hỗ trợ gửi thay Bình, Bình là người hưởng quyền rồi tự duyệt | Xung đột, dù người khởi tạo khác người duyệt |
-| Chi và Dũng là hai approver hợp lệ, không hưởng quyền và không có xung đột theo dữ liệu đầy đủ | Có thể đáp ứng yêu cầu hai người theo phạm vi đã đánh giá |
-| Một người thuộc hai nhóm duyệt và thực hiện cả hai quyết định | Không đáp ứng yêu cầu hai người khác nhau |
-| Một người quản trị chính sách vault sản xuất nhưng chỉ đọc log | Chưa vi phạm cặp cấm nêu trên chỉ từ quyền đọc; cần xét đầy đủ khả năng |
-| Một người có quyền hủy bằng chứng qua nhóm lồng nhau, đồng thời quản trị chính sách cùng vault | Xung đột tĩnh theo quy tắc bài tập |
-| Bot duyệt tự động, người yêu cầu sửa được cả điều kiện chấp nhận của bot | Có đường kiểm soát cần đánh giá; không coi bot mặc nhiên độc lập |
-| Hai tài khoản khác tên nhưng không đọc được mapping danh tính | Chưa đủ bằng chứng; không kết luận đã độc lập |
+| Scenario | Expected conclusion |
+| --- | --- |
+| An submits a request for himself and approves using another account | Transaction conflict if both accounts belong to An |
+| Support submits for Binh; Binh is the beneficiary and self-approves | Conflict, even though initiator differs from approver |
+| Chi and Dũng are valid approvers, neither benefits, and full data shows no conflict | Can satisfy two-person rule within assessed scope |
+| One person belongs to two approver groups and casts both decisions | Does not satisfy two distinct people requirement |
+| Production vault policy admin holds read-only log access | Does not violate above ban on read alone; review full capabilities |
+| User holds evidence-destruction rights via nested group while managing same vault policy | Static conflict under exercise rule |
+| Auto-approval bot where requester can edit bot’s acceptance criteria | Control path needing assessment; do not assume bot is independent |
+| Two differently named accounts with unreadable identity mapping | Insufficient evidence; do not conclude independence |
 
-### 14.2. Yêu cầu thực hiện
+### 14.2. Tasks
 
-Với mỗi tình huống:
+For each scenario:
 
-1. Xác định loại SoD đang áp dụng.
-2. Nêu chủ thể, tài nguyên và đối tượng công việc liên quan.
-3. Chỉ ra bằng chứng trực tiếp, bằng chứng còn thiếu và đường điều khiển cần xác minh.
-4. Đề xuất cơ chế phòng ngừa hoặc cách xử lý.
-5. Nêu điều kiện đủ để kết luận đã khắc phục.
+1. Identify the applicable SoD type.
+2. Name the relevant subjects, resources, and work objects.
+3. Note direct evidence, missing evidence, and control paths to verify.
+4. Propose preventive controls or remediation steps.
+5. State sufficient conditions to confirm remediation.
 
-Không cần thử khai thác hoặc cấp quyền trên hệ thống thật. Có thể làm bằng bảng quan hệ và lịch sử sự kiện giả lập.
+Do not exploit or grant access on live systems. Use relationship tables and simulated event histories.
 
-### 14.3. Kiểm tra một cách khắc phục
+### 14.3. Checking a remediation
 
-Giả sử đã xóa một role trực tiếp xung đột nhưng người dùng vẫn nhận cùng khả năng qua nhóm lồng nhau. Xung đột chưa được giải quyết.
+Suppose a directly conflicting role is removed, yet the user still receives the same capability via a nested group. The conflict remains unresolved.
 
-Giả sử hai người đã được chỉ định nhưng một người dùng credential chung để thực hiện cả hai quyết định, không có bằng chứng người thực tế. Việc đổi danh sách phân công chưa chứng minh quy trình đã độc lập.
+Suppose two people are assigned, yet one uses a shared credential to execute both decisions with no real-person evidence. Updating an assignment list does not prove process independence.
 
-Điều kiện hoàn tất cần là trạng thái quyền và hành vi thực thi đã phù hợp với quy tắc, có bằng chứng đúng phạm vi, chứ không chỉ ticket đã đóng hoặc tên role đã thay đổi.
+Completion requires actual privilege states and execution behavior matching rules, backed by scoped evidence—not merely closed tickets or renamed roles.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Chỉ so username | Cùng người tự duyệt qua tài khoản khác | Liên kết danh tính có bằng chứng |
-| Chỉ kiểm tra người gửi | Bỏ sót người hưởng quyền trong yêu cầu thay mặt | Mô hình hóa các vai trò trên đối tượng công việc |
-| Chỉ đếm số quyết định | Cùng một người đáp ứng giả nhiều bước | Kiểm tra chủ thể độc lập theo chính sách |
-| Chỉ kiểm tra role trực tiếp | Bỏ sót kế thừa, nhận role và quyền điều khiển | Đánh giá quyền hiệu lực và đường ứng viên liên quan |
-| Kết thúc phiên là xóa lịch sử xung đột | Cho phép chuyển vai trò để tự hoàn tất chuỗi | Giữ lịch sử theo yêu cầu hoặc giao dịch |
-| Bot khác tài khoản là coi độc lập | Người yêu cầu có thể điều khiển cả hai bước | Kiểm tra người và cơ chế kiểm soát bot |
-| Khóa nút ở giao diện | API hoặc đường quản trị khác vẫn vượt được | Thực thi ở dịch vụ và các ranh giới liên quan |
-| Thiếu dữ liệu thì mặc định đạt | Không chứng minh được tính độc lập | Ghi unresolved và xử lý theo điều kiện bắt buộc |
-| Ngoại lệ không có hạn và người chịu trách nhiệm | Xung đột trở thành trạng thái thường trực | Giao thẩm quyền, thời hạn và biện pháp bù |
-| Chia vai trò nhưng cùng người sửa được cả log | Có thể che giấu hoạt động | Bảo vệ bằng chứng theo ranh giới quản lý phù hợp |
+| Pitfall | Consequence | Improvement |
+| --- | --- | --- |
+| Comparing usernames only | Same person self-approves via second account | Correlate identities with evidence |
+| Checking submitter only | Misses beneficiary in on-behalf-of requests | Model all roles on work objects |
+| Counting decision clicks only | One person fakes multiple steps | Verify independent subjects per policy |
+| Checking direct roles only | Misses inheritance, role assumption, and control rights | Evaluate effective permissions and relevant candidate paths |
+| Clearing conflict history at session end | Allows switching roles to self-complete chains | Retain history per request or transaction |
+| Treating distinct bot accounts as independent | Requester may control both steps | Inspect who/what controls the bot |
+| Disabling UI buttons only | APIs or other admin paths bypass controls | Enforce at services and related boundaries |
+| Defaulting missing data to pass | Independence unproven | Record unresolved and enforce mandatory checks |
+| Ownerless, timeless exceptions | Conflicts become permanent states | Assign authority, deadlines, and compensating measures |
+| Splitting roles while same user can edit logs | Activity can be concealed | Protect evidence across appropriate management boundaries |
 
-Tách biệt nhiệm vụ có giá trị khi quyền thực tế, danh tính thực tế và lịch sử công việc cùng tuân theo quy tắc đã định nghĩa. Trong PAM, đó là cơ sở để quyết định cấp quyền, sử dụng credential, giám sát phiên và rà soát kết quả không bị kiểm soát trọn vẹn bởi cùng một chủ thể ngoài những ngoại lệ đã được chấp nhận rõ ràng.
+Separation of duties has value when actual permissions, real identities, and task history all follow defined rules. In PAM, it prevents authorization decisions, credential use, session monitoring, and outcome reviews from falling under one subject’s complete control outside explicitly accepted exceptions.

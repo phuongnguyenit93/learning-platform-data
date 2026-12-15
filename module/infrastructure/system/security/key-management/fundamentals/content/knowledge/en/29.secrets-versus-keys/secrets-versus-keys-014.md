@@ -1,172 +1,172 @@
-# Khi nào chuyển secret sang KMS
+# When to Move Secrets to KMS
 
-Chuyển secret sang Key Management Service (KMS) là quyết định đưa việc bảo vệ và sử dụng một phần bí mật vào một dịch vụ quản lý khóa có kiểm soát tập trung. Quyết định này phù hợp nhất khi secret thực chất là cryptographic key, khi ứng dụng cần thao tác mã hóa/ký mà không được trực tiếp nắm key material, hoặc khi tổ chức cần quản lý vòng đời khóa, phân quyền và audit ở cấp nền tảng.
+Moving secrets to a Key Management Service (KMS) is an architectural decision to bring the protection and usage of certain secrets under a centrally controlled key management service. This decision fits best when a secret is actually a cryptographic key, when an application needs encryption/signing operations without directly holding key material, or when an organization requires platform-level key lifecycle management, authorization, and auditing.
 
-Không phải mọi secret đều nên được lưu trực tiếp trong KMS. Password database, API token, OAuth client secret và credential ứng dụng thường cần một Secret Manager hoặc Vault để lưu trữ, phân phối và version hóa. KMS có thể bảo vệ encryption key dùng để mã hóa các secret đó khi lưu trữ, nhưng hai dịch vụ giải quyết hai bài toán khác nhau. Password người dùng lại cần password hashing; mã hóa password rồi lưu vào KMS không thay thế được thiết kế xác thực đúng.
+Not every secret should be stored directly in a KMS. Database passwords, API tokens, OAuth client secrets, and application credentials typically require a Secret Manager or Vault for storage, distribution, and versioning. A KMS can protect the encryption key used to encrypt those secrets at rest, yet the two services solve different problems. User passwords, meanwhile, require password hashing; encrypting passwords and storing them in a KMS does not replace proper authentication design.
 
-Trong module quản lý khóa mật mã, câu hỏi quan trọng là secret nào cần KMS, secret nào cần Secret Manager, khi nào cần HSM và cách kết hợp chúng. Bài học này đưa ra tiêu chí quyết định, kiến trúc tham chiếu, quy trình migration, ví dụ Java, rủi ro vận hành và checklist để chuyển đổi mà vẫn giữ được tính sẵn sàng, khả năng khôi phục và kiểm soát quyền.
+Within the cryptographic key management module, the core question is which secrets belong in KMS, which belong in a Secret Manager, when an HSM is needed, and how to combine them. This lesson provides decision criteria, reference architectures, migration workflows, Java examples, operational risks, and checklists to transition while maintaining availability, recoverability, and access control.
 
-## 1. Secret, cryptographic key và credential khác nhau thế nào?
+## 1. How Do Secrets, Cryptographic Keys, and Credentials Differ?
 
-Các thuật ngữ thường bị dùng thay thế nhau nhưng có yêu cầu quản lý khác nhau.
+These terms are often used interchangeably yet carry distinct management requirements.
 
-| Loại | Ví dụ | Cách sử dụng | Nơi quản lý thường phù hợp |
+| Type | Examples | How Used | Typically Appropriate Management Location |
 |---|---|---|---|
-| Credential | Database password, API token, OAuth client secret | Xác thực một principal hoặc workload với dịch vụ khác | Secret Manager/Vault; có thể được mã hóa at rest bằng KMS |
-| User password | Password người dùng đăng nhập | Xác minh người dùng biết một bí mật | Password hashing database với salt và KDF phù hợp; không lưu plaintext hoặc reversible encryption |
-| Cryptographic key | AES key, HMAC key, RSA/EC private key | Mã hóa, giải mã, ký, xác minh, MAC, key agreement hoặc wrap key | KMS/HSM hoặc key store được kiểm soát theo purpose |
-| DEK | Data Encryption Key | Mã hóa dữ liệu bằng AEAD hoặc scheme phù hợp | Sinh tại ứng dụng/KMS; được bảo vệ bằng KEK và lưu dạng wrapped nếu cần |
-| KEK | Key Encryption Key | Wrap/unwrap DEK hoặc key khác | KMS/HSM với policy chặt và lifecycle riêng |
-| Recovery material | HSM backup share, recovery phrase, bootstrap token | Khôi phục quyền truy cập hoặc key | Quy trình recovery chuyên biệt, kho secret có kiểm soát và separation of duties |
-| Configuration | Hostname, feature flag, non-sensitive setting | Điều khiển hành vi ứng dụng | Config store; không cần KMS nếu không mang bí mật hoặc integrity requirement đặc biệt |
+| Credential | Database password, API token, OAuth client secret | Authenticate a principal or workload to another service | Secret Manager/Vault; may be encrypted at rest using KMS |
+| User password | User login password | Verify a user knows a secret | Password hashing database with salt and suitable KDF; never store plaintext or reversible encryption |
+| Cryptographic key | AES key, HMAC key, RSA/EC private key | Encrypt, decrypt, sign, verify, MAC, key agreement, or key wrapping | KMS/HSM or purpose-controlled key store |
+| DEK | Data Encryption Key | Encrypt data via AEAD or an appropriate scheme | Generated at application/KMS; protected by KEK and stored wrapped if needed |
+| KEK | Key Encryption Key | Wrap/unwrap DEKs or other keys | KMS/HSM with strict policy and separate lifecycle |
+| Recovery material | HSM backup shares, recovery phrases, bootstrap tokens | Recover access or keys | Dedicated recovery procedure, controlled secret store, and separation of duties |
+| Configuration | Hostnames, feature flags, non-sensitive settings | Control application behavior | Config store; KMS unnecessary unless carrying secrets or special integrity requirements |
 
-Một secret có thể là key, nhưng không phải secret nào cũng là key. KMS thường quản lý key object và cung cấp cryptographic operation; Secret Manager thường quản lý giá trị secret tùy ý và phân phối chúng tới workload. Việc chọn sai dịch vụ có thể tạo thêm độ phức tạp mà không cải thiện đáng kể mức bảo vệ.
+A secret can be a key, yet not every secret is a key. A KMS typically manages key objects and provides cryptographic operations; a Secret Manager typically manages arbitrary secret values and distributes them to workloads. Choosing the wrong service can add complexity without meaningfully improving protection.
 
-## 2. KMS, Secret Manager, Vault và HSM giải quyết việc gì?
+## 2. What Do KMS, Secret Manager, Vault, and HSM Solve?
 
-Các sản phẩm có thể tích hợp hoặc gộp một số tính năng, nhưng nên phân biệt vai trò kiến trúc.
+Products may integrate or bundle certain features, yet their architectural roles should be distinguished.
 
-| Thành phần | Trách nhiệm chính | Ví dụ chức năng |
+| Component | Primary Responsibility | Example Functions |
 |---|---|---|
-| KMS | Quản lý cryptographic key và kiểm soát thao tác mật mã | Create/import key, encrypt/decrypt, sign/verify, wrap/unwrap, rotation, disable, audit |
-| Secret Manager | Lưu trữ, version hóa và phân phối secret dạng chuỗi/bytes | Lưu DB password, API token, certificate bundle, lấy secret bằng workload identity |
-| Vault/secrets platform | Quản lý secret tập trung, có thể cấp credential động và cung cấp encryption service | Dynamic database credential, lease/renew/revoke, policy, secret rotation, transit encryption |
-| HSM | Security boundary phần cứng để tạo/lưu/sử dụng key và thực hiện operation | Non-exportable private key, key ceremony, crypto operation, backup domain |
-| IAM/workload identity | Xác định ai hoặc workload nào được phép yêu cầu secret/key operation | Role, policy, service identity, federation, short-lived credential |
+| KMS | Manage cryptographic keys and control cryptographic operations | Create/import keys, encrypt/decrypt, sign/verify, wrap/unwrap, rotation, disable, audit |
+| Secret Manager | Store, version, and distribute string/byte secrets | Store DB passwords, API tokens, certificate bundles; retrieve secrets via workload identity |
+| Vault/secrets platform | Centralized secret management, potentially issuing dynamic credentials and offering encryption services | Dynamic database credentials, lease/renew/revoke, policies, secret rotation, transit encryption |
+| HSM | Hardware security boundary to generate/store/use keys and execute operations | Non-exportable private keys, key ceremonies, crypto operations, backup domains |
+| IAM/workload identity | Determine who or which workload may request secret/key operations | Roles, policies, service identities, federation, short-lived credentials |
 
-KMS có thể dùng HSM ở tầng lưu trữ key tùy dịch vụ và cấu hình. HSM là nền tảng phần cứng; KMS là dịch vụ quản lý và policy ở mức cao hơn. Không phải mọi KMS đều cung cấp cùng mức kiểm soát, không phải mọi KMS key đều non-exportable theo cùng semantics, và không phải mọi HSM đều tự cung cấp secret distribution cho ứng dụng.
+A KMS may use an HSM at its key storage layer depending on service and configuration. An HSM is the hardware foundation; a KMS is the higher-level management and policy service. Not every KMS provides the same level of control, not every KMS key is non-exportable with the same semantics, and not every HSM natively provides secret distribution to applications.
 
-### 2.1. Hai mô hình kết hợp thường gặp
+### 2.1. Two Common Combined Patterns
 
-**Secret Manager dùng KMS để mã hóa at rest:** Secret Manager lưu DB password hoặc API token theo version. KMS bảo vệ encryption key nội bộ của Secret Manager. Ứng dụng lấy plaintext secret qua API sau khi được IAM cho phép. Ứng dụng không cần gọi KMS trực tiếp cho từng lần lấy credential.
+**Secret Manager using KMS for encryption at rest:** Secret Manager stores DB passwords or API tokens by version. KMS protects Secret Manager's internal encryption key. Applications retrieve plaintext secrets via API when permitted by IAM. Applications do not need to call KMS directly for each credential fetch.
 
-**Ứng dụng dùng KMS trực tiếp cho cryptographic key:** Ứng dụng gọi KMS để tạo data key, mã hóa dữ liệu hoặc yêu cầu ký bằng key handle. Secret/key reference được quản lý theo policy; raw key có thể không rời security boundary nếu dịch vụ hỗ trợ operation đó.
+**Applications using KMS directly for cryptographic keys:** Applications call KMS to generate data keys, encrypt data, or request signatures via key handles. Secret/key references are governed by policy; raw keys may never leave the security boundary if supported by the service.
 
-Hai mô hình có thể cùng xuất hiện trong một hệ thống. Ví dụ, Secret Manager lưu database password và tham chiếu KMS key dùng để mã hóa secret at rest; ứng dụng đồng thời gọi KMS để wrap DEK cho dữ liệu giao dịch.
+Both patterns can coexist in one system. For example, Secret Manager stores database passwords and references a KMS key encrypting secrets at rest, while applications simultaneously call KMS to wrap DEKs for transaction data.
 
-## 3. Khi nào nên chuyển một secret hoặc key sang KMS?
+## 3. When Should a Secret or Key Move to KMS?
 
-KMS đáng cân nhắc khi một hoặc nhiều điều kiện sau xuất hiện và lợi ích lớn hơn chi phí tích hợp.
+KMS is worth considering when one or more of the following conditions arise and benefits outweigh integration overhead.
 
-### 3.1. Bí mật là cryptographic key có giá trị cao
+### 3.1. The Secret Is High-Value Cryptographic Key Material
 
-Ví dụ AES KEK, HMAC key dùng xác thực message quan trọng, private key ký artifact, CA signing key hoặc private key dùng xác thực workload đặc quyền. Những key này có thể ảnh hưởng tới nhiều dữ liệu hoặc danh tính nếu bị lộ. KMS/HSM có thể giảm việc phân phối raw key, giới hạn operation và tạo audit tập trung.
+Examples include AES KEKs, HMAC keys authenticating critical messages, artifact-signing private keys, CA signing keys, or private keys authenticating privileged workloads. Exposure of these keys can impact broad datasets or identities. KMS/HSM reduces raw key distribution, restricts operations, and centralizes auditing.
 
-### 3.2. Cần non-exportable key hoặc crypto operation từ xa
+### 3.2. Non-Exportable Keys or Remote Crypto Operations Are Needed
 
-Nếu private key không được phép xuất khỏi security boundary, ứng dụng nên dùng key handle và gọi `Sign`, `Decrypt`, `WrapKey` hoặc operation tương ứng qua KMS/HSM. Mô hình này đặc biệt hữu ích với code signing, CA, signing service và một số workload TLS/mTLS có tích hợp HSM.
+If a private key must never leave a security boundary, applications should hold a key handle and call `Sign`, `Decrypt`, `WrapKey`, or equivalent operations via KMS/HSM. This pattern is especially valuable for code signing, CAs, signing services, and certain HSM-integrated TLS/mTLS workloads.
 
-Non-exportable không có nghĩa key không thể bị lạm dụng. Attacker chiếm workload có quyền `Sign` vẫn có thể yêu cầu ký dữ liệu độc hại. Do đó cần giới hạn principal, purpose, message context, rate và approval; đồng thời audit từng operation.
+Non-exportable does not mean a key cannot be abused. An attacker compromising a workload with `Sign` permission can still request signatures over malicious data. Therefore, restrict principals, purposes, message context, rates, and approvals, and audit every operation.
 
-### 3.3. Cần lifecycle và rotation có quản trị
+### 3.3. Governed Lifecycle and Rotation Are Needed
 
-Khi key cần owner, version, cryptoperiod, trạng thái active/decrypt-only/disabled, lịch rotation và destruction có bằng chứng, KMS giúp chuẩn hóa việc quản lý. Điều này đặc biệt quan trọng nếu key đang được copy thủ công qua nhiều server, file, CI variable hoặc container image.
+When keys need owners, versions, cryptoperiods, active/decrypt-only/disabled states, rotation schedules, and evidenced destruction, KMS standardizes governance. This is particularly important if keys are currently copied manually across servers, files, CI variables, or container images.
 
-### 3.4. Cần phân tách quyền và separation of duties
+### 3.4. Privilege Separation and Separation of Duties Are Needed
 
-Một nhóm có thể được phép deploy ứng dụng nhưng không được export hoặc xóa key. Nhóm security có thể quản lý policy nhưng không tự dùng key để giải mã dữ liệu nghiệp vụ. KMS hỗ trợ tách quyền quản trị key, quyền sử dụng key, quyền xem audit và quyền backup/recovery nếu dịch vụ cung cấp đủ policy model.
+One team may be permitted to deploy applications without exporting or deleting keys. Security teams may manage policies without using keys to decrypt business data. KMS supports separating key administration, key usage, audit viewing, and backup/recovery when the service offers sufficient policy granularity.
 
-### 3.5. Cần audit tập trung và khả năng điều tra
+### 3.5. Centralized Auditing and Investigation Capabilities Are Needed
 
-Nếu cần trả lời principal nào đã decrypt/sign, dùng key version nào, từ service nào, vào thời điểm nào và kết quả ra sao, audit event từ KMS có thể cung cấp bằng chứng nhất quán hơn log tự xây ở từng ứng dụng. Cần xác minh event có actor identity, key ID, operation, timestamp, result và request ID.
+If you need to answer which principal decrypted/signed, using which key version, from which service, at what time, and with what outcome, KMS audit events offer more consistent evidence than per-application custom logs. Verify that events include actor identity, key ID, operation, timestamp, outcome, and request ID.
 
-### 3.6. Cần envelope encryption ở quy mô lớn
+### 3.6. Envelope Encryption at Scale Is Needed
 
-Khi dữ liệu lớn hoặc có nhiều tenant, thường không muốn dùng một KMS key để encrypt từng byte của payload. KMS quản lý KEK; ứng dụng hoặc dịch vụ mã hóa dữ liệu bằng DEK; DEK được wrap bằng KEK. Đây là mô hình phù hợp khi cần bảo vệ nhiều DEK, rotation lớp KEK và tách phạm vi dữ liệu.
+When data is large or multi-tenant, you typically do not want one KMS key encrypting every payload byte. KMS manages KEKs; applications or services encrypt data with DEKs; DEKs are wrapped by KEKs. This pattern suits protecting many DEKs, rotating the KEK layer, and isolating data scopes.
 
-### 3.7. Yêu cầu tuân thủ hoặc hợp đồng đòi hỏi
+### 3.7. Compliance or Contractual Mandates Require It
 
-Một số chuẩn/ngành/hợp đồng yêu cầu kiểm soát key custody, separation of duties, audit, HSM hoặc cryptographic module được chứng nhận. Khi đó KMS/HSM có thể là một phần của thiết kế bắt buộc. Phải kiểm tra đúng module, phiên bản, region, operational mode và phạm vi chứng nhận; việc “dùng KMS” tự nó không chứng minh tuân thủ.
+Certain standards, industries, or contracts mandate key custody controls, separation of duties, auditing, HSMs, or certified cryptographic modules. In those cases, KMS/HSM may be a required design element. Verify the exact module, version, region, operational mode, and certification scope; merely "using KMS" does not prove compliance.
 
-## 4. Khi nào chưa cần chuyển secret sang KMS?
+## 4. When Is Moving a Secret to KMS Not Yet Needed?
 
-Không phải mọi secret đều cần một KMS key riêng hoặc một thao tác KMS trực tiếp.
+Not every secret requires a dedicated KMS key or direct KMS API calls.
 
-- Secret có rủi ro thấp, phạm vi nhỏ và đã được quản lý an toàn bằng Secret Manager có thể chưa cần thêm một lớp KMS do ứng dụng tự gọi.
-- Database password hoặc API token cần được phân phối/version hóa; Secret Manager thường phù hợp hơn để lưu giá trị và cấp cho workload.
-- User password phải được hash bằng KDF password hashing. Không đưa password người dùng vào KMS để mã hóa rồi lưu có thể giải mã.
-- Secret cần đọc thường xuyên với latency rất thấp có thể không phù hợp nếu ứng dụng gọi KMS cho từng request; dùng cache có TTL và policy hoặc Secret Manager tùy threat model.
-- Một ứng dụng đơn giản chưa có owner, inventory, IAM hoặc recovery plan có thể không hưởng lợi từ việc thêm KMS trước khi xử lý các nền tảng quản trị cơ bản.
-- Nếu KMS không hỗ trợ algorithm, key type, region, throughput hoặc integration bắt buộc, cần chọn kiến trúc khác đã được phê duyệt thay vì ép dùng.
+- Low-risk, narrow-scope secrets already managed securely in a Secret Manager may not need an extra KMS layer called directly by applications.
+- Database passwords or API tokens require distribution/versioning; Secret Manager is usually better suited for storing values and delivering them to workloads.
+- User passwords must be hashed with a password hashing KDF. Never send user passwords to KMS to encrypt and store reversibly.
+- Secrets read frequently with ultra-low latency may suffer if applications call KMS per request; use TTL-bounded caches and policies or Secret Manager depending on the threat model.
+- A simple application lacking owners, inventory, IAM, or a recovery plan may not benefit from adding KMS before addressing foundational governance.
+- If KMS lacks required algorithms, key types, regions, throughput, or integrations, choose another approved architecture instead of forcing KMS adoption.
 
-Không chuyển một secret chỉ vì “KMS an toàn hơn”. Hãy xác định rủi ro cụ thể đang được giảm: raw key exposure, quyền truy cập quá rộng, thiếu audit, rotation thủ công, key reuse hay yêu cầu non-exportable. Nếu không chỉ ra được rủi ro và kiểm soát mới, migration có thể chỉ làm tăng chi phí và điểm lỗi.
+Never migrate a secret solely because "KMS is more secure". Identify the specific risk being reduced: raw key exposure, overly broad access, missing audits, manual rotation, key reuse, or non-exportability requirements. If no concrete risk reduction and new controls can be stated, migration may only add cost and failure points.
 
-Có thể dùng cây quyết định ban đầu sau; đây là bước phân loại, sau đó vẫn cần đánh giá threat model, IAM, availability và recovery:
+You can use the following initial decision tree as a classification step, then still evaluate threat model, IAM, availability, and recovery:
 
 ```mermaid
 flowchart TD
-    A[Phân loại dữ liệu bí mật] --> B{User password?}
-    B -->|Có| C[Password hashing với salt/KDF]
-    B -->|Không| D{Credential dạng chuỗi?}
-    D -->|Có| E[Secret Manager hoặc Vault]
-    E --> F[KMS có thể bảo vệ secret store at rest]
-    D -->|Không| G{Cryptographic key?}
-    G -->|Không| H[Config store hoặc kho phù hợp]
-    G -->|Có| I{Cần non-exportable, crypto operation, audit hoặc key lifecycle tập trung?}
-    I -->|Có| J[KMS/HSM theo capability và policy]
-    I -->|Không| K[Protected keystore/secret platform có thể đủ]
+    A[Classify confidential data] --> B{User password?}
+    B -->|Yes| C[Password hashing with salt/KDF]
+    B -->|No| D{String credential?}
+    D -->|Yes| E[Secret Manager or Vault]
+    E --> F[KMS may protect secret store at rest]
+    D -->|No| G{Cryptographic key?}
+    G -->|No| H[Config store or appropriate store]
+    G -->|Yes| I{Need non-exportable, crypto ops, audit, or central key lifecycle?}
+    I -->|Yes| J[KMS/HSM per capability and policy]
+    I -->|No| K[Protected keystore/secret platform may suffice]
 ```
 
-## 5. Ma trận quyết định theo loại secret
+## 5. Decision Matrix by Secret Type
 
-| Loại dữ liệu | Lựa chọn thường phù hợp | Vai trò KMS |
+| Data Type | Typically Appropriate Option | KMS Role |
 |---|---|---|
-| Password đăng nhập của người dùng | Password hashing database với Argon2id/scrypt/PBKDF2 theo policy | Có thể giữ pepper trong KMS/HSM nếu thiết kế cần và dịch vụ hỗ trợ HMAC; ứng dụng không lấy raw pepper ra. Không lưu password có thể giải mã trong KMS |
-| Database password của ứng dụng | Secret Manager/Vault hoặc dynamic credential service | Mã hóa secret at rest hoặc bảo vệ credential bootstrap; KMS không thay thế việc cấp/rotate DB user |
-| API key/token của đối tác | Secret Manager/Vault, quyền theo workload | Có thể bảo vệ encryption key của kho secret; KMS không tự phân phối token |
-| OAuth client secret | Secret Manager và workload identity | Có thể mã hóa at rest; rotation phải đồng bộ với authorization server |
-| AES DEK dùng cho dữ liệu | GenerateDataKey hoặc tạo tại service được kiểm soát; lưu wrapped DEK | KMS wrap/unwrap hoặc encrypt/decrypt theo envelope encryption |
-| AES KEK | KMS/HSM | Quản lý key, policy, rotation, disable và audit |
-| HMAC key | KMS/HSM nếu cần custody, audit hoặc operation tập trung | Có thể MAC trực tiếp nếu hỗ trợ; hoặc quản lý key trong boundary phù hợp |
-| Private key ký artifact | KMS/HSM với sign operation, non-exportable nếu yêu cầu | Ký từ xa, phân quyền và audit |
-| TLS private key | HSM/KMS khi TLS stack/load balancer hỗ trợ; nếu không, secret manager + protected keystore | Bảo vệ key custody hoặc thực hiện signing; cần đánh giá latency và TLS integration |
-| CA root/intermediate private key | HSM và PKI ceremony theo policy | Bảo vệ key signing, quorum, audit và lifecycle |
-| SSH deploy key | Secret Manager hoặc SSH CA/certificate-based access; cân nhắc HSM cho signing CA | KMS có thể bảo vệ key của SSH CA nếu có integration |
-| Non-sensitive config | Config service/repository phù hợp | Thường không cần KMS |
+| User login password | Password hashing database with Argon2id/scrypt/PBKDF2 per policy | May hold a pepper in KMS/HSM if design requires and service supports HMAC; apps never extract raw pepper. Never store decryptable passwords in KMS |
+| Application database password | Secret Manager/Vault or dynamic credential service | Encrypt secret at rest or protect bootstrap credentials; KMS does not replace DB user provisioning/rotation |
+| Partner API key/token | Secret Manager/Vault, per-workload permissions | May protect the secret store's encryption key; KMS does not distribute tokens |
+| OAuth client secret | Secret Manager and workload identity | May encrypt at rest; rotation must synchronize with the authorization server |
+| AES DEK for data | `GenerateDataKey` or generated at a controlled service; store wrapped DEK | KMS wraps/unwraps or encrypts/decrypts under envelope encryption |
+| AES KEK | KMS/HSM | Manage keys, policies, rotation, disabling, and auditing |
+| HMAC key | KMS/HSM if custody, auditing, or central operations needed | May compute MACs directly if supported; or manage key inside an appropriate boundary |
+| Artifact-signing private key | KMS/HSM with sign operation, non-exportable if required | Remote signing, authorization, and auditing |
+| TLS private key | HSM/KMS when TLS stack/load balancer supports it; otherwise secret manager + protected keystore | Protect key custody or execute signing; evaluate latency and TLS integration |
+| CA root/intermediate private key | HSM and PKI ceremonies per policy | Protect signing keys, quorum, auditing, and lifecycle |
+| SSH deploy key | Secret Manager or SSH CA/certificate-based access; consider HSM for signing CA | KMS may protect SSH CA keys if integration exists |
+| Non-sensitive config | Config service/repository as appropriate | Typically no KMS needed |
 
-Ma trận là hướng dẫn, không phải luật tuyệt đối. Sản phẩm có thể kết hợp KMS và Secret Manager; lựa chọn phụ thuộc API, IAM, key custody, latency, backup, recovery và yêu cầu tương thích.
+This matrix is guidance, not an absolute rule. Products can combine KMS and Secret Manager; choices depend on APIs, IAM, key custody, latency, backups, recovery, and compatibility requirements.
 
-## 6. Dấu hiệu cho thấy mô hình hiện tại cần thay đổi
+## 6. Signs the Current Model Needs to Change
 
-Các dấu hiệu thường xuất hiện trước khi quyết định migration:
+Common signs appearing before deciding to migrate:
 
-- Cùng một private key hoặc symmetric key được copy tới nhiều host, repository hoặc pipeline.
-- Password/credential được chia sẻ qua chat, ticket, email hoặc file cấu hình.
-- Không xác định được owner, mục đích, key version, thời điểm tạo hoặc thời điểm cần rotation.
-- Không biết workload nào đang sử dụng key; xóa/rotate có thể gây outage bất ngờ.
-- Nhóm vận hành có thể đọc raw key dù chỉ cần yêu cầu ký hoặc giải mã.
-- Audit không thể phân biệt ai dùng key và service nào gọi operation.
-- Một key dùng cho nhiều tenant, environment hoặc purpose.
-- Backup chứa key không có kiểm soát, không kiểm thử restore hoặc không biết ai có recovery share.
-- Khi nhân sự nghỉ việc hoặc workload bị compromise, không thể revoke quyền sử dụng ngay.
-- Compliance yêu cầu key custody hoặc HSM mà kiến trúc file-based không đáp ứng.
+- The same private key or symmetric key is copied to multiple hosts, repositories, or pipelines.
+- Passwords/credentials are shared over chat, tickets, email, or config files.
+- Owners, purposes, key versions, creation times, or rotation schedules are unknown.
+- Nobody knows which workloads use a key; deletion/rotation risks unexpected outages.
+- Operations staff can read raw keys even though they only need to request signing or decryption.
+- Audits cannot tell who used a key or which service invoked operations.
+- One key serves multiple tenants, environments, or purposes.
+- Backups hold uncontrolled keys, lack restore testing, or have unknown recovery-share holders.
+- When personnel leave or a workload is compromised, usage rights cannot be revoked immediately.
+- Compliance requires key custody or HSMs that file-based architectures cannot satisfy.
 
-Những dấu hiệu này cho thấy cần cải thiện key governance. KMS là một lựa chọn nếu nó giải quyết đúng nguyên nhân; với credential dạng chuỗi, Secret Manager/Vault có thể là bước phù hợp hơn.
+These signs indicate key governance needs improvement. KMS is an option when it addresses the actual root cause; for string credentials, Secret Manager/Vault may be the better step.
 
-## 7. Kiến trúc tham chiếu: Secret Manager được KMS bảo vệ
+## 7. Reference Architecture: Secret Manager Protected by KMS
 
-Với database password hoặc API token, một mô hình thường gặp là Secret Manager lưu secret theo version và dùng KMS key để mã hóa dữ liệu khi lưu. Workload xác thực bằng identity riêng, sau đó lấy secret được phép.
+For database passwords or API tokens, a common pattern has Secret Manager store secrets by version and use a KMS key to encrypt stored data. Workloads authenticate with distinct identities and retrieve permitted secrets.
 
 ```mermaid
 flowchart TD
-    A[Operator hoặc rotation workflow] --> B[Secret Manager: tạo secret version]
-    B --> C[KMS: bảo vệ encryption key của secret store]
+    A[Operator or rotation workflow] --> B[Secret Manager: create secret version]
+    B --> C[KMS: protect secret store encryption key]
     D[Java workload identity] --> E[Secret Manager API]
-    E --> F{IAM policy cho phép?}
-    F -->|Không| G[Access denied + audit]
-    F -->|Có| H[Trả secret version được phép]
-    H --> I[Ứng dụng dùng credential trong memory]
+    E --> F{IAM policy allows?}
+    F -->|No| G[Access denied + audit]
+    F -->|Yes| H[Return permitted secret version]
+    H --> I[Application uses credential in memory]
     E --> J[Audit secret access]
     C --> K[Audit KMS operation]
 ```
 
-Trong mô hình này, ứng dụng thường không cần quyền decrypt KMS key nội bộ của Secret Manager. Nếu cấp thêm quyền đó, workload có thể vượt qua lớp policy của Secret Manager và tự giải mã dữ liệu nếu truy cập được ciphertext. Cần giữ quyền KMS ở đúng service principal theo kiến trúc nhà cung cấp.
+In this pattern, applications typically do not need permission to decrypt Secret Manager's internal KMS key. Granting that extra permission could let a workload bypass Secret Manager's policy layer and decrypt data directly if it accesses ciphertext. Keep KMS permissions on the proper service principal per provider architecture.
 
-Khi rotate database password, rotation workflow phải cập nhật database credential và Secret Manager version theo một quy trình nhất quán. Chỉ tạo secret version mới trong kho mà không đổi password ở database sẽ làm ứng dụng không đăng nhập được.
+When rotating database passwords, the rotation workflow must update both the database credential and the Secret Manager version consistently. Creating a new secret version in the store without changing the password in the database will prevent applications from logging in.
 
-## 8. Kiến trúc tham chiếu: KMS quản lý KEK cho envelope encryption
+## 8. Reference Architecture: KMS Managing KEKs for Envelope Encryption
 
-Với dữ liệu ứng dụng, KMS thường quản lý KEK còn DEK dùng để mã hóa payload. KMS có thể trả plaintext DEK cùng wrapped DEK từ thao tác GenerateDataKey; ứng dụng dùng plaintext DEK trong thời gian ngắn, lưu ciphertext và wrapped DEK. Khi đọc, ứng dụng yêu cầu unwrap/decrypt DEK theo quyền.
+For application data, KMS typically manages the KEK while DEKs encrypt payloads. KMS can return both a plaintext DEK and a wrapped DEK from a `GenerateDataKey` operation; the application uses the plaintext DEK briefly and stores ciphertext alongside the wrapped DEK. On read, the application requests unwrap/decrypt of the DEK under policy.
 
 ```mermaid
 sequenceDiagram
@@ -183,161 +183,161 @@ sequenceDiagram
     App->>App: Verify tag and decrypt payload
 ```
 
-Ứng dụng phải xóa plaintext DEK trong memory theo best-effort sau thao tác, không log DEK và không lưu plaintext DEK trong database/cache. Nonce, tag, algorithm ID, key ID/version và AAD schema cần được lưu cùng ciphertext để giải mã đúng. AAD nên ràng buộc tenant, record ID hoặc purpose để ngăn ciphertext bị chuyển sang context khác.
+Applications must perform best-effort clearing of plaintext DEKs in memory after operations, never log DEKs, and never store plaintext DEKs in databases/caches. Nonce, tag, algorithm ID, key ID/version, and AAD schema must be stored alongside ciphertext for accurate decryption. AAD should bind tenant, record ID, or purpose to prevent ciphertexts from being moved across contexts.
 
-Nếu KMS trả plaintext DEK, KMS không làm cho DEK luôn non-exportable. Nó bảo vệ KEK và quá trình wrap/unwrap; plaintext DEK vẫn đi qua memory ứng dụng. Nếu yêu cầu dữ liệu không bao giờ được giải mã trong process, cần kiến trúc xử lý dữ liệu bên trong security boundary phù hợp, điều mà không phải KMS nào cũng hỗ trợ.
+When KMS returns a plaintext DEK, KMS does not make the DEK permanently non-exportable. It protects the KEK and wrap/unwrap operations; the plaintext DEK still passes through application memory. If data must never be decrypted inside application processes, an architecture processing data inside an appropriate security boundary is required—something not all KMS platforms support.
 
-## 9. Kiến trúc tham chiếu: ký bằng private key trong KMS/HSM
+## 9. Reference Architecture: Signing with a Private Key in KMS/HSM
 
-Với code signing, document signing hoặc ký event quan trọng, ứng dụng có thể giữ key reference và gọi KMS/HSM để ký. Private key không cần được tải về application process nếu dịch vụ hỗ trợ asymmetric signing.
+For code signing, document signing, or signing critical events, applications can hold a key reference and call KMS/HSM to sign. The private key never needs to be downloaded into application processes if the service supports asymmetric signing.
 
 ```mermaid
 flowchart LR
-    A[Release service] --> B[Kiểm tra artifact và approval]
+    A[Release service] --> B[Verify artifact and approval]
     B --> C[Workload identity]
     C --> D[KMS/HSM Sign API]
     D --> E[Key policy + authorization]
-    E --> F[Private key operation trong boundary]
+    E --> F[Private key operation inside boundary]
     F --> G[Signature + operation reference]
     G --> H[Artifact repository]
     D --> I[Audit event]
 ```
 
-Quyền `Sign` cần giới hạn theo key ID, algorithm, principal, environment và loại artifact nếu dịch vụ hỗ trợ context policy. Không cấp `GetPrivateKey`/export cho workload nếu nó chỉ cần ký. Hãy xác minh certificate và public key tương ứng; một chữ ký hợp lệ bằng key không đúng identity vẫn có thể gây rủi ro.
+`Sign` permissions should be restricted by key ID, algorithm, principal, environment, and artifact type if the service supports context policies. Never grant `GetPrivateKey`/export to a workload that only needs to sign. Verify the corresponding certificate and public key; a valid signature from the wrong identity still poses risk.
 
-## 10. Tiêu chí đánh giá trước khi migration
+## 10. Evaluation Criteria Before Migration
 
-Trước khi chuyển, lập bảng đánh giá theo từng secret/key thay vì quyết định theo tên hệ thống.
+Before migrating, build an evaluation table per secret/key rather than deciding by system name.
 
-| Tiêu chí | Câu hỏi | Dấu hiệu nên dùng KMS |
+| Criterion | Question | Signal to Use KMS |
 |---|---|---|
-| Sensitivity/impact | Nếu bị lộ, attacker có thể làm gì? | Có thể giải mã dữ liệu lớn, giả mạo danh tính, ký artifact hoặc truy cập hệ thống quan trọng |
-| Key purpose | Đây có phải cryptographic key? | Cần encrypt/decrypt/sign/MAC/wrap hoặc key agreement |
-| Exportability | Key có được phép rời boundary? | Policy yêu cầu non-exportable hoặc operation từ xa |
-| Access control | Có cần tách quyền quản trị và sử dụng? | Cần IAM/policy ở cấp key và separation of duties |
-| Audit | Có cần bằng chứng operation theo key? | Cần actor, key version, operation, timestamp và outcome |
-| Rotation | Rotation hiện tại có rủi ro hoặc không kiểm soát? | Cần version, state transition, disable và audit tập trung |
-| Scale | Có nhiều ứng dụng/tenant/region sử dụng? | Cần policy và key hierarchy nhất quán |
-| Compliance | Có yêu cầu KMS/HSM hoặc chứng nhận cụ thể? | Có yêu cầu được xác định trong standard/contract |
-| Performance | Latency/throughput có đáp ứng? | Có thể dùng remote operation hoặc envelope/cache phù hợp |
-| Availability | KMS outage ảnh hưởng tới dịch vụ ra sao? | Có HA, quota, retry, cache và recovery được thiết kế |
-| Recovery | Ai có thể phục hồi key và backup? | Có quorum, backup domain và restore test phù hợp |
-| Cost/complexity | Lợi ích có vượt chi phí và lock-in? | Có owner, budget, runbook và integration support |
+| Sensitivity/impact | If exposed, what can an attacker do? | Can decrypt large datasets, forge identities, sign artifacts, or access critical systems |
+| Key purpose | Is this a cryptographic key? | Requires encrypt/decrypt/sign/MAC/wrap or key agreement |
+| Exportability | Can the key leave the boundary? | Policy requires non-exportable keys or remote operations |
+| Access control | Must administration and usage be separated? | Requires key-level IAM/policies and separation of duties |
+| Auditing | Is per-key operation evidence needed? | Requires actor, key version, operation, timestamp, and outcome |
+| Rotation | Is current rotation risky or uncontrolled? | Needs versions, state transitions, disabling, and centralized auditing |
+| Scale | Do many apps/tenants/regions use it? | Requires consistent policies and key hierarchy |
+| Compliance | Are specific KMS/HSM or certifications mandated? | Explicit requirement in standards/contracts |
+| Performance | Are latency/throughput met? | Supports remote operations or appropriate envelope/caching |
+| Availability | How do KMS outages impact services? | HA, quotas, retries, caches, and recovery are designed |
+| Recovery | Who can recover keys and backups? | Proper quorum, backup domains, and restore tests exist |
+| Cost/complexity | Do benefits outweigh cost and lock-in? | Owner, budget, runbooks, and integration support exist |
 
-Không cần cho điểm số giả chính xác nếu chưa có dữ liệu. Có thể đánh giá High/Medium/Low, ghi bằng chứng và xác định owner chịu trách nhiệm chấp nhận rủi ro.
+Avoid inventing false-precision numeric scores without data. High/Medium/Low assessments work well when backed by evidence and an owner accountable for risk acceptance.
 
-## 11. Quy trình migration từ file secret sang nền tảng quản lý
+## 11. Migration Process from File Secrets to a Managed Platform
 
-Migration phải quản lý cả secret value, quyền, consumer, version và cutover. Trình tự khuyến nghị:
+Migration must govern secret values, permissions, consumers, versions, and cutover. Recommended sequence:
 
-1. **Discover:** tìm secret/key đang tồn tại trong file, environment, CI variable, keystore, database, container image và backup.
-2. **Classify:** xác định loại secret, purpose, owner, sensitivity, consumer, environment và hậu quả khi lộ.
-3. **Choose service:** chọn Secret Manager, KMS, HSM hoặc kết hợp; nêu rõ lý do và capability cần có.
-4. **Design policy:** định nghĩa workload identity, least privilege, key purpose, encryption context, version, rotation, audit và recovery.
-5. **Provision:** tạo key hoặc secret store mới; cấu hình IAM và network boundary trước khi nạp secret.
-6. **Migrate securely:** chuyển secret qua kênh bảo vệ, không in ra log/terminal; hạn chế số bản sao và thời gian tồn tại.
-7. **Integrate:** cập nhật ứng dụng để lấy secret hoặc gọi key operation bằng reference, không hardcode value.
-8. **Validate:** kiểm tra quyền đúng/sai, operation, latency, audit, backup/restore và failure behavior.
-9. **Canary rollout:** chuyển một workload hoặc nhóm nhỏ; so sánh error rate, latency và key version.
-10. **Complete cutover:** chuyển consumer còn lại, xác minh mọi instance dùng secret/key version mới.
-11. **Revoke old path:** thu hồi credential cũ, loại key khỏi nơi không còn được phép dùng và xử lý bản sao.
-12. **Close migration:** cập nhật inventory, owner, runbook, evidence và trạng thái retirement/destruction.
+1. **Discover:** locate existing secrets/keys across files, environments, CI variables, keystores, databases, container images, and backups.
+2. **Classify:** determine secret type, purpose, owner, sensitivity, consumers, environment, and exposure impact.
+3. **Choose service:** select Secret Manager, KMS, HSM, or a combination; document rationale and required capabilities.
+4. **Design policy:** define workload identities, least privilege, key purpose, encryption context, versions, rotation, auditing, and recovery.
+5. **Provision:** create the new key or secret store; configure IAM and network boundaries before loading secrets.
+6. **Migrate securely:** transfer secrets over protected channels without printing to logs/terminals; minimize copies and lifetimes.
+7. **Integrate:** update applications to fetch secrets or call key operations by reference, avoiding hardcoded values.
+8. **Validate:** verify positive/negative permissions, operations, latency, audits, backup/restore, and failure modes.
+9. **Canary rollout:** switch one workload or small group; compare error rates, latency, and key versions.
+10. **Complete cutover:** migrate remaining consumers, verify all instances use the new secret/key version.
+11. **Revoke old path:** revoke old credentials, remove keys from unauthorized locations, and handle copies.
+12. **Close migration:** update inventory, owner, runbooks, evidence, and retirement/destruction states.
 
-Không xóa secret cũ trước khi xác nhận consumer đã chuyển và có rollback được phê duyệt. Với key compromise, rollback về key cũ có thể không an toàn; incident response phải ưu tiên containment thay vì availability thông thường.
+Never delete old secrets before confirming consumers have transitioned and an approved rollback exists. Upon key compromise, rolling back to an old key can be unsafe; incident response must prioritize containment over routine availability.
 
-## 12. Xử lý secret đang hoạt động mà không làm lộ thêm
+## 12. Handling Active Secrets Without Additional Exposure
 
-Quá trình migration tự nó có thể tạo thêm bản sao secret. Cần tránh:
+The migration process itself can create extra copies of secrets. Avoid:
 
-- In secret ra terminal để copy/paste vào console KMS.
-- Đưa giá trị secret vào command-line argument, shell history hoặc environment dump.
-- Lưu file tạm trong thư mục chung hoặc workspace không được mã hóa.
-- Gửi secret qua chat, email, ticket hoặc clipboard history.
-- Dùng log debug để xác nhận secret đã được nạp.
-- Đưa secret vào migration script nằm trong repository.
-- Cho phép pipeline build tải toàn bộ secret dù chỉ cần reference.
+- Printing secrets to terminals to copy/paste into a KMS console.
+- Passing secret values via command-line arguments, shell history, or environment dumps.
+- Saving temporary files in shared directories or unencrypted workspaces.
+- Sending secrets over chat, email, tickets, or clipboard history.
+- Using debug logs to confirm a secret loaded.
+- Putting secrets into migration scripts committed to repositories.
+- Allowing build pipelines to download full secrets when only references are needed.
 
-Ưu tiên API-to-API transfer hoặc secret import channel được nhà cung cấp hỗ trợ. Nếu phải dùng file tạm, giới hạn quyền, thời gian tồn tại, vị trí, backup/snapshot và xóa theo quy trình. Việc xóa file không đảm bảo mọi bản sao đã biến mất; nếu secret từng nằm trong nơi không tin cậy, cân nhắc rotate thay vì chỉ xóa.
+Prefer API-to-API transfers or provider-supported secret import channels. If temporary files are unavoidable, restrict permissions, lifetime, location, backups/snapshots, and securely delete per procedure. Deleting a file does not guarantee all copies are gone; if a secret ever touched an untrusted location, consider rotating rather than merely deleting.
 
-## 13. IAM và policy khi dùng KMS
+## 13. IAM and Policies When Using KMS
 
-Policy cần tách quyền quản trị key và quyền sử dụng key. Các quyền thường cần phân biệt:
+Policies must separate key administration permissions from key usage permissions. Permissions commonly separated:
 
-| Quyền | Ví dụ | Ai thường nắm |
+| Permission | Examples | Typical Holder |
 |---|---|---|
-| Create/manage key | Tạo key, cấu hình policy, alias, tags | Key administrator/security platform |
-| Use key | Encrypt/decrypt/sign/wrap/unwrap | Workload identity được duyệt |
-| Grant/delegate | Cấp quyền tạm thời hoặc cho service khác | Administrator theo quy trình |
-| Disable/enable | Tạm dừng hoặc khôi phục key | Security/key operations theo approval |
-| Schedule deletion | Đặt lịch xóa key | Quyền đặc biệt, có dual control nếu cần |
-| Backup/restore | Tạo hoặc phục hồi bản sao | Custodian/recovery role tách biệt |
-| Audit/read events | Xem event sử dụng và thay đổi policy | Auditor/SOC |
+| Create/manage key | Create keys, configure policies, aliases, tags | Key administrator/security platform |
+| Use key | Encrypt/decrypt/sign/wrap/unwrap | Approved workload identity |
+| Grant/delegate | Issue temporary grants or delegate to other services | Administrator per workflow |
+| Disable/enable | Pause or restore a key | Security/key operations with approval |
+| Schedule deletion | Schedule key deletion | Privileged role, with dual control if needed |
+| Backup/restore | Create or restore copies | Separate custodian/recovery role |
+| Audit/read events | View usage and policy-change events | Auditor/SOC |
 
-Tránh policy `*` cho mọi key hoặc mọi operation. Workload chỉ cần `Decrypt` không nên có `ScheduleDeletion`; ứng dụng chỉ cần `Sign` không nên có `GetPrivateKey`/export. Admin quản lý key không nhất thiết được phép sử dụng key để giải mã dữ liệu nghiệp vụ.
+Avoid `*` policies across all keys or operations. A workload needing only `Decrypt` should not hold `ScheduleDeletion`; an application needing only `Sign` should not hold `GetPrivateKey`/export. Admins managing keys do not necessarily need permission to use keys to decrypt business data.
 
-Nếu KMS hỗ trợ encryption context hoặc grant constraint, dùng context để ràng buộc tenant, application, environment hoặc resource. Context thường không phải bí mật; nó giúp xác thực dữ liệu được dùng trong đúng ngữ cảnh. Không đưa PII hoặc secret vào context nếu không cần.
+If KMS supports encryption context or grant constraints, use context to bind tenant, application, environment, or resource. Context is typically non-secret; it verifies data is used in the right context. Avoid placing PII or secrets in context unnecessarily.
 
-## 14. Rotation: KMS không tự xoay mọi credential
+## 14. Rotation: KMS Does Not Automatically Rotate Every Credential
 
-Rotation của key trong KMS và rotation của password/API token là hai quy trình khác nhau.
+KMS key rotation and password/API token rotation are two different processes.
 
-- **KMS key rotation:** thay material hoặc version nội bộ theo cơ chế dịch vụ. Cần hiểu ciphertext cũ được giải mã bằng version nào và key ID có thay đổi không.
-- **Secret rotation:** thay password/token thực tế ở hệ thống đích, tạo secret version mới và cập nhật consumer.
-- **Key rewrapping:** dùng KEK mới để wrap lại DEK; payload ciphertext có thể giữ nguyên nếu DEK vẫn an toàn.
-- **Data re-encryption:** tạo DEK mới và mã hóa lại payload; cần khi DEK compromise hoặc thuật toán/mode/format phải thay.
-- **Asymmetric key rotation:** tạo key pair mới, phát hành certificate hoặc public key mới, cập nhật verifier và xử lý key cũ theo dependency.
+- **KMS key rotation:** swaps internal key material or versions per service mechanics. Understand which version decrypts legacy ciphertexts and whether key IDs change.
+- **Secret rotation:** changes the actual password/token at the target system, creates a new secret version, and updates consumers.
+- **Key rewrapping:** uses a new KEK to re-wrap DEKs; payload ciphertexts can remain unchanged if DEKs remain safe.
+- **Data re-encryption:** creates a new DEK and re-encrypts payloads; needed upon DEK compromise or algorithm/mode/format changes.
+- **Asymmetric key rotation:** creates a new key pair, issues a new certificate or public key, updates verifiers, and handles old keys per dependencies.
 
-Nếu KMS có automatic rotation, điều đó không nhất thiết đổi database password, API token hoặc certificate đang được hệ thống khác dùng. Phải xác minh semantics của dịch vụ và cập nhật secret/consumer riêng.
+If KMS provides automatic rotation, it does not automatically change database passwords, API tokens, or certificates used by other systems. Verify service semantics and update secrets/consumers separately.
 
-## 15. Availability, latency và quota
+## 15. Availability, Latency, and Quotas
 
-KMS là dependency bên ngoài process. Nếu ứng dụng gọi KMS trên mỗi request, latency, quota hoặc outage có thể ảnh hưởng trực tiếp tới service. Cần quyết định operation nào phải online, operation nào có thể cache hoặc batch, và dữ liệu nào có thể tiếp tục phục vụ khi KMS tạm thời unavailable.
+KMS is an out-of-process dependency. Calling KMS on every request means latency, quotas, or outages directly affect the service. Decide which operations must be online, which can be cached or batched, and which data can continue serving if KMS is temporarily unavailable.
 
-Các kiểm soát vận hành:
+Operational controls:
 
-- Chọn region/endpoint, HA và failover theo yêu cầu dữ liệu.
-- Dùng timeout ngắn hợp lý, bounded retry với backoff và jitter.
-- Có circuit breaker và queue/backpressure cho operation có thể trì hoãn.
-- Theo dõi request quota, throttling, latency percentile và error code.
-- Cân nhắc cache plaintext secret hoặc DEK trong memory với TTL, scope và threat model rõ ràng; cache giảm dependency nhưng làm tăng thời gian secret tồn tại trong process.
-- Không cache key admin credential hoặc raw private key nếu policy yêu cầu non-exportable.
-- Thiết kế startup/readiness và degraded mode theo mức độ KMS bắt buộc.
-- Kiểm thử outage, region failover, network partition và token expiration.
+- Select regions/endpoints, HA, and failover aligned with data requirements.
+- Use reasonably short timeouts and bounded retries with backoff and jitter.
+- Implement circuit breakers and queues/backpressure for deferrable operations.
+- Monitor request quotas, throttling, latency percentiles, and error codes.
+- Consider caching plaintext secrets or DEKs in memory with explicit TTL, scope, and threat model; caching reduces dependency yet extends how long secrets reside in process memory.
+- Never cache key admin credentials or raw private keys if policy mandates non-exportability.
+- Design startup/readiness and degraded modes based on how critical KMS is.
+- Test outages, region failovers, network partitions, and token expirations.
 
-Không retry vô hạn thao tác `GenerateKey`, `CreateKey` hoặc `ScheduleDeletion` khi response bị timeout; request đầu có thể đã thành công. Dùng idempotency token/request ID nếu dịch vụ hỗ trợ và kiểm tra trạng thái trước khi lặp lại.
+Never retry `GenerateKey`, `CreateKey`, or `ScheduleDeletion` indefinitely upon timeouts; the initial request may have succeeded. Use idempotency tokens/request IDs if supported by the service and verify status before retrying.
 
-## 16. Chi phí và vendor lock-in
+## 16. Cost and Vendor Lock-In
 
-KMS có thể tính phí theo key, operation, request volume, HSM capacity hoặc region. Chi phí tăng theo số lượng key version, decrypt/sign throughput, cross-region replication và audit volume. Cần đo tải thật và dự báo rotation/recovery workload.
+KMS may bill by key, operation, request volume, HSM capacity, or region. Costs grow with key versions, decrypt/sign throughput, cross-region replication, and audit volume. Measure real load and forecast rotation/recovery workloads.
 
-Vendor lock-in có thể xuất hiện ở:
+Vendor lock-in can arise from:
 
-- Key material được tạo trong HSM và không export được.
-- API, policy, encryption context, grant và key state riêng của nhà cung cấp.
-- Ciphertext/wrapped DEK phụ thuộc key ID hoặc wrapping format cụ thể.
-- Audit schema và automation gắn với một nền tảng.
-- Region, residency, recovery và backup domain riêng.
+- Key material generated inside HSMs and non-exportable.
+- Provider-specific APIs, policies, encryption context, grants, and key states.
+- Ciphertexts/wrapped DEKs tied to specific key IDs or wrapping formats.
+- Audit schemas and automation coupled to one platform.
+- Region, residency, recovery, and backup domains.
 
-Không phải lúc nào cũng nên export key để tránh lock-in; export có thể vi phạm mục tiêu bảo vệ. Hãy thiết kế portability ở lớp ứng dụng: algorithm ID, ciphertext format, metadata version, abstraction API và migration plan. Chấp nhận rằng một số key không thể di chuyển; khi đổi nền tảng có thể cần decrypt/rewrap/re-encrypt có kiểm soát.
+Exporting keys is not always the right way to avoid lock-in; exporting can defeat the protection goal. Design portability at the application layer: algorithm IDs, ciphertext formats, metadata versions, abstraction APIs, and migration plans. Accept that some keys cannot be moved; switching platforms may require controlled decrypt/rewrap/re-encrypt workflows.
 
-## 17. Backup và recovery trước khi chuyển
+## 17. Backup and Recovery Before Migrating
 
-Trước khi đưa key quan trọng vào KMS, xác định cách khôi phục nếu key bị disable, xóa nhầm, region mất hoặc account bị khóa.
+Before placing critical keys into KMS, determine how recovery works if a key is disabled, accidentally deleted, a region fails, or an account is locked.
 
-- Có cơ chế backup/replication nào và ai kiểm soát?
-- KMS key có thể khôi phục sau deletion schedule không; grace period bao lâu?
-- Key material import có backup riêng không?
-- HSM cluster có security domain, quorum hoặc backup appliance nào?
-- Multi-region key có semantics đồng bộ và failover ra sao?
-- Wrapped DEK và ciphertext cũ có thể giải mã sau rotation không?
-- Ai có quyền restore và ai phê duyệt?
-- Recovery test gần nhất chứng minh điều gì?
+- What backup/replication mechanisms exist and who controls them?
+- Can a KMS key be recovered after scheduled deletion; how long is the grace period?
+- Does imported key material have separate backups?
+- What security domains, quorums, or backup appliances does the HSM cluster use?
+- What synchronization and failover semantics do multi-region keys have?
+- Can wrapped DEKs and legacy ciphertexts still be decrypted after rotation?
+- Who can restore and who approves?
+- What did the most recent recovery test prove?
 
-Backup key không chỉ là sao chép file. Một số KMS không cho export key material; recovery phụ thuộc replication, provider-managed durability hoặc HSM backup procedure. Đừng migration production key trước khi hiểu rõ khả năng phục hồi và giới hạn trách nhiệm của nhà cung cấp.
+Key backup is not simply copying files. Some KMS platforms prohibit exporting key material; recovery relies on replication, provider-managed durability, or HSM backup procedures. Never migrate production keys before understanding recovery capabilities and provider responsibility boundaries.
 
-## 18. Java integration: lấy credential từ Secret Manager
+## 18. Java Integration: Fetching Credentials from Secret Manager
 
-Với database password hoặc API token, Java application thường gọi một Secret Manager client bằng workload identity. API dưới đây là abstraction minh họa, không phải SDK cụ thể của một cloud provider.
+For database passwords or API tokens, Java applications typically call a Secret Manager client using workload identity. The API below is an illustrative abstraction, not a specific cloud provider SDK.
 
 ```java
 public interface SecretStore {
@@ -377,13 +377,13 @@ public final class DatabaseCredentialLoader {
 }
 ```
 
-Đây là contract khái niệm. Trong production, `SecretStore` cần dùng workload identity, TLS, timeout, bounded retry, audit và kiểm tra secret version. `SecretVersion.close()` xóa mảng mà object sở hữu; caller phải chuyển quyền sở hữu mảng cho object và không được dùng lại sau khi đóng. Record không tự clone mảng đầu vào hoặc che accessor, vì vậy implementation production nên dùng class đóng gói, kiểm soát bản sao và chỉ trả bản sao tạm cho caller để caller xóa sau khi dùng. Nếu SDK trả `String`, không thể xóa nội dung String một cách đáng tin cậy; hạn chế bản sao và thời gian tồn tại.
+This is a conceptual contract. In production, `SecretStore` must use workload identity, TLS, timeouts, bounded retries, auditing, and secret version validation. `SecretVersion.close()` zeroes the array owned by the object; callers must transfer ownership of the array to the object and not reuse it after closing. Records do not automatically clone input arrays or shield accessors, so production implementations should use an encapsulated class, control copies, and return only temporary copies for callers to clear after use. If an SDK returns `String`, its contents cannot be reliably cleared; minimize copies and lifetime.
 
-Ứng dụng không cần quyền KMS decrypt nội bộ nếu Secret Manager đã thực hiện giải mã và trả secret theo IAM policy. Chỉ cấp thêm quyền KMS khi kiến trúc yêu cầu rõ và security review chấp thuận.
+Applications do not need internal KMS decrypt permissions if Secret Manager already performs decryption and returns secrets under IAM policy. Grant additional KMS rights only when the architecture explicitly demands it and security review approves.
 
-## 19. Java integration: envelope encryption với KMS
+## 19. Java Integration: Envelope Encryption with KMS
 
-Ví dụ sau mô tả interface trừu tượng cho KMS tạo data key và unwrap. API cụ thể khác nhau giữa nhà cung cấp; không dùng đoạn mã này như SDK có thể biên dịch trực tiếp.
+The following example describes abstract interfaces for KMS data key generation and unwrapping. Concrete APIs vary across providers; do not use this snippet as a directly compilable SDK.
 
 ```java
 public interface DataKeyService {
@@ -412,13 +412,13 @@ public record EncryptedRecord(
 ) {}
 ```
 
-Khi dùng thật, `DataKeyService.generate` phải trả plaintext DEK trong memory và wrapped DEK để lưu. Ứng dụng mã hóa payload bằng AEAD, đóng `DataKey` trong `try-with-resources` để xóa plaintext DEK theo best-effort, rồi lưu ciphertext, nonce, tag, wrapped DEK, key reference và metadata. Khi đọc, ứng dụng gửi wrapped DEK cùng context tới KMS, nhận plaintext DEK và giải mã sau khi xác minh tag.
+In real usage, `DataKeyService.generate` returns a plaintext DEK in memory and a wrapped DEK for storage. The application encrypts the payload using AEAD, closes `DataKey` in `try-with-resources` for best-effort plaintext DEK clearing, and stores ciphertext, nonce, tag, wrapped DEK, key reference, and metadata. On read, the application sends the wrapped DEK with context to KMS, receives the plaintext DEK, and decrypts after verifying the tag.
 
-Không log `DataKey.plaintext`, `wrappedDek` hoặc payload. `context` phải được canonicalize và kiểm tra; nếu context không khớp, KMS hoặc lớp ứng dụng phải từ chối unwrap. Trong code production, record chứa `byte[]` cần kiểm soát quyền truy cập và sao chép; record không tự xóa mảng khi object bị garbage collect.
+Never log `DataKey.plaintext`, `wrappedDek`, or payloads. `context` must be canonicalized and validated; if context mismatches, KMS or the application layer must reject unwrapping. In production code, records containing `byte[]` need access and copy controls; records do not automatically zero arrays upon garbage collection.
 
-## 20. Java integration: ký bằng KMS thay vì tải private key
+## 20. Java Integration: Signing via KMS Instead of Loading Private Keys
 
-Với signing key được quản lý trong KMS/HSM, ứng dụng chỉ cần key reference và API ký. Ví dụ interface:
+For signing keys managed in KMS/HSM, applications only need a key reference and a signing API. Example interface:
 
 ```java
 public interface SigningService {
@@ -437,103 +437,103 @@ public record SignatureResult(
 ) {}
 ```
 
-Tên API và việc dịch vụ nhận raw message hay digest phụ thuộc scheme/provider. Không tự hash dữ liệu trước khi gọi KMS nếu API mong nhận raw message; cũng không gửi digest nếu dịch vụ sẽ hash lần nữa. Phải đối chiếu đúng signature algorithm, pre-hash behavior, PSS parameters, encoding và certificate profile.
+API names and whether the service expects raw messages or digests depend on the scheme/provider. Never pre-hash data before calling KMS if the API expects raw messages; likewise, never send a digest if the service will hash it again. Match exact signature algorithms, pre-hash behavior, PSS parameters, encodings, and certificate profiles.
 
-Ứng dụng cần kiểm tra authorization nghiệp vụ trước khi ký, gắn request ID, xác minh key ID/version và lưu operation ID. Không cấp quyền export private key cho workload chỉ cần `Sign`. Chữ ký đầu ra cần được xác minh bằng public key/certificate đúng trust chain trong release qualification.
+Applications must enforce business authorization before signing, attach request IDs, verify key ID/version, and retain operation IDs. Never grant private key export rights to a workload that only needs `Sign`. Output signatures should be verified against the right public key/certificate trust chain during release qualification.
 
-## 21. Migration theo từng loại: ba ví dụ
+## 21. Migration by Category: Three Examples
 
-### 21.1. Database password
+### 21.1. Database Passwords
 
-Hiện trạng: password nằm trong `application-prod.yml` và được copy vào container image. Hướng chuyển đổi: đưa password vào Secret Manager, cấp quyền đọc cho workload identity của service, mount hoặc lấy qua API khi khởi động, hỗ trợ secret version và thiết kế rotation cập nhật cả database lẫn consumer. KMS có thể bảo vệ secret at rest trong Secret Manager. Không cần biến password database thành KMS key.
+Current state: password sits in `application-prod.yml` and is copied into container images. Migration path: place the password in Secret Manager, grant read access to the service's workload identity, mount or fetch via API at startup, support secret versions, and design rotation to update both database and consumers. KMS can protect the secret at rest inside Secret Manager. There is no need to turn a database password into a KMS key.
 
-### 21.2. Private key ký artifact
+### 21.2. Artifact-Signing Private Keys
 
-Hiện trạng: file PKCS12 và password được lưu trong CI variable; nhiều runner có thể tải file. Hướng chuyển đổi: tạo signing key trong KMS/HSM, cấp certificate tương ứng, giới hạn `Sign` cho release workload identity, yêu cầu approval cho release và ghi audit operation. CI chỉ gửi digest/message theo API đúng scheme; private key không được export.
+Current state: a PKCS12 file and password sit in CI variables; multiple runners can download the file. Migration path: create a signing key in KMS/HSM, issue the corresponding certificate, restrict `Sign` to the release workload identity, require release approvals, and audit operations. CI sends only digests/messages per the scheme-accurate API; private keys are never exported.
 
-### 21.3. AES key mã hóa dữ liệu tenant
+### 21.3. AES Keys Encrypting Tenant Data
 
-Hiện trạng: một AES key được đặt trong environment variable của nhiều instance. Hướng chuyển đổi: KMS quản lý KEK theo tenant hoặc domain; ứng dụng dùng DEK để AEAD encrypt payload; wrapped DEK và metadata được lưu cùng ciphertext. Thiết kế cần quyết định tenant isolation, context binding, cache DEK, quota và cách rewrap khi KEK rotation.
+Current state: an AES key sits in environment variables across many instances. Migration path: KMS manages KEKs per tenant or domain; applications use DEKs to AEAD-encrypt payloads; wrapped DEKs and metadata are stored alongside ciphertexts. Designs must determine tenant isolation, context binding, DEK caching, quotas, and rewrapping during KEK rotation.
 
-## 22. Những câu hỏi phải trả lời trước khi chọn KMS
+## 22. Questions to Answer Before Choosing KMS
 
-- KMS quản lý raw key hay chỉ bảo vệ encryption key của Secret Manager?
-- Workload cần lấy plaintext secret, dùng key handle hay yêu cầu remote cryptographic operation?
-- Có yêu cầu non-exportable thực sự hay chỉ cần mã hóa at rest?
-- Ai có quyền `Create`, `Use`, `Decrypt`, `Sign`, `Disable`, `Delete`, `Backup` và `Restore`?
-- Key có tách theo environment, tenant, region và purpose không?
-- KMS có hỗ trợ đúng algorithm, parameters, key size, throughput và API không?
-- Secret version được consumer nạp và reload thế nào?
-- Rotation có thay key material, secret value, certificate hay chỉ rewrap DEK?
-- KMS outage ảnh hưởng request đang chạy và startup ra sao?
-- Backup, recovery, deletion window và account recovery được thiết kế thế nào?
-- Audit event có đủ actor, key ID/version, operation, result và request ID không?
-- Có thể migrate hoặc re-encrypt khi đổi provider không?
-- Chi phí operation, key, HSM, replication và log được dự báo chưa?
-- Ai là owner vận hành, ai trực sự cố và ai phê duyệt exception?
+- Does KMS manage raw keys or only protect Secret Manager's encryption keys?
+- Does the workload need plaintext secrets, key handles, or remote cryptographic operations?
+- Is true non-exportability required, or only encryption at rest?
+- Who holds `Create`, `Use`, `Decrypt`, `Sign`, `Disable`, `Delete`, `Backup`, and `Restore` permissions?
+- Are keys separated by environment, tenant, region, and purpose?
+- Does KMS support the exact algorithms, parameters, key sizes, throughput, and APIs?
+- How do consumers load and reload secret versions?
+- Does rotation replace key material, secret values, certificates, or only rewrap DEKs?
+- How does a KMS outage impact in-flight requests and startups?
+- How are backups, recovery, deletion windows, and account recovery designed?
+- Do audit events include actor, key ID/version, operation, outcome, and request ID?
+- Can we migrate or re-encrypt if switching providers?
+- Have operation, key, HSM, replication, and logging costs been forecasted?
+- Who is the operational owner, on-call responder, and exception approver?
 
-## 23. Lỗi thường gặp khi chuyển secret sang KMS
+## 23. Common Mistakes When Moving Secrets to KMS
 
-- **Coi KMS là Secret Manager:** cố lưu mọi chuỗi credential như key object, làm mất versioning/distribution phù hợp.
-- **Chuyển user password vào KMS để mã hóa:** thay thế sai cho password hashing.
-- **Cấp quyền decrypt rộng:** workload có thể giải mã mọi ciphertext thuộc key thay vì chỉ dùng secret được phép.
-- **Cấp quyền quản trị key cho ứng dụng:** workload có thể disable, rotate hoặc xóa key.
-- **Nghĩ non-exportable là không thể lạm dụng:** attacker vẫn có thể gọi operation nếu chiếm identity.
-- **Gọi KMS mỗi request không có cache/HA:** tăng latency, quota pressure và phụ thuộc mạng.
-- **Cache secret vô thời hạn:** làm mất hiệu quả revoke/rotation và kéo dài thời gian exposure.
-- **Nhầm automatic key rotation với secret rotation:** database password hoặc API token ở hệ thống đích không tự đổi.
-- **Không gắn encryption context:** wrapped DEK có thể bị dùng sai tenant/resource nếu lớp ứng dụng không ràng buộc.
-- **Không kiểm thử restore:** key mới được tạo nhưng backup/recovery path không hoạt động.
-- **Không có migration inventory:** không biết consumer nào còn dùng key cũ.
-- **Xóa key cũ quá sớm:** dữ liệu lịch sử không thể decrypt hoặc chữ ký không thể verify.
-- **Không dự báo quota/chi phí:** workload bị throttling hoặc phát sinh chi phí ngoài dự kiến.
-- **Không xử lý vendor lock-in:** ciphertext/backup phụ thuộc key không thể di chuyển.
-- **Tin dùng KMS là tự động tuân thủ:** bỏ qua module validation, policy, evidence và operational mode.
+- **Treating KMS as a Secret Manager:** trying to store every credential string as a key object, losing proper versioning/distribution.
+- **Moving user passwords into KMS for encryption:** wrong replacement for password hashing.
+- **Granting broad decrypt permissions:** workloads can decrypt any ciphertext under a key instead of only permitted secrets.
+- **Granting key admin rights to applications:** workloads can disable, rotate, or delete keys.
+- **Assuming non-exportable means unabusable:** attackers can still invoke operations if they compromise an identity.
+- **Calling KMS on every request without caching/HA:** increases latency, quota pressure, and network dependency.
+- **Caching secrets indefinitely:** defeats revocation/rotation and extends exposure windows.
+- **Confusing automatic key rotation with secret rotation:** database passwords or API tokens at target systems do not change automatically.
+- **Omitting encryption context:** wrapped DEKs could be misused across tenants/resources if the application layer fails to bind context.
+- **Skipping restore testing:** new keys get created while backup/recovery paths do not work.
+- **Lacking a migration inventory:** unknown which consumers still rely on old keys.
+- **Deleting old keys too early:** historical data cannot be decrypted or signatures cannot be verified.
+- **Not forecasting quotas/costs:** workloads hit throttling or unexpected expenses.
+- **Ignoring vendor lock-in:** ciphertexts/backups depend on non-portable keys.
+- **Assuming using KMS equals automatic compliance:** overlooking module validation, policies, evidence, and operational modes.
 
-## 24. Checklist quyết định và triển khai
+## 24. Decision and Implementation Checklist
 
-- [ ] Đã phân loại dữ liệu là user password, credential, cryptographic key, DEK, KEK, recovery material hay config.
-- [ ] Đã xác định threat model, impact, owner, consumer và environment.
-- [ ] Đã chọn đúng vai trò: KMS, Secret Manager/Vault, HSM hoặc kết hợp.
-- [ ] User password được hash bằng password hashing function; không lưu reversible secret.
-- [ ] Credential dạng chuỗi có versioning/distribution qua Secret Manager phù hợp.
-- [ ] Cryptographic key có purpose, algorithm, key size, owner và cryptoperiod rõ.
-- [ ] Non-exportable/remote operation được yêu cầu khi có lý do cụ thể.
-- [ ] IAM tách key administration, key usage, audit và recovery.
-- [ ] Workload identity least privilege; không dùng credential tĩnh rộng quyền nếu có thể.
-- [ ] Encryption context ràng buộc tenant/resource/purpose khi cần.
-- [ ] Envelope encryption xác định DEK, KEK, nonce, AAD, wrapped key và format version.
-- [ ] Rotation semantics được phân biệt giữa key, secret, certificate, rewrap và re-encryption.
-- [ ] Latency, quota, availability, cache TTL và outage behavior đã được kiểm thử.
-- [ ] Backup, restore, deletion window, quorum và recovery owner đã được xác định.
-- [ ] Migration transfer không đưa secret vào log, shell history, ticket hoặc file tạm không bảo vệ.
-- [ ] Canary rollout, rollback và revoke old credential có kế hoạch.
-- [ ] Audit có actor, key ID/version, operation, provider, result và request ID.
-- [ ] Cost, region, compliance, vendor lock-in và exit plan được đánh giá.
-- [ ] Inventory xác nhận mọi consumer đã chuyển trước khi retire/destroy secret/key cũ.
-- [ ] Runbook và owner trực vận hành đã sẵn sàng.
+- [ ] Classify data as user password, credential, cryptographic key, DEK, KEK, recovery material, or config.
+- [ ] Identify threat model, impact, owner, consumers, and environment.
+- [ ] Select the right roles: KMS, Secret Manager/Vault, HSM, or a combination.
+- [ ] Hash user passwords with a password hashing function; never store reversible secrets.
+- [ ] Version and distribute string credentials via an appropriate Secret Manager.
+- [ ] Define purpose, algorithm, key size, owner, and cryptoperiod for cryptographic keys.
+- [ ] Mandate non-exportable/remote operations when justified by specific rationale.
+- [ ] Use IAM to separate key administration, key usage, auditing, and recovery.
+- [ ] Apply least-privilege workload identities; avoid broad static credentials where possible.
+- [ ] Bind encryption context to tenant/resource/purpose when needed.
+- [ ] Specify DEK, KEK, nonce, AAD, wrapped key, and format version for envelope encryption.
+- [ ] Distinguish rotation semantics across keys, secrets, certificates, rewrapping, and re-encryption.
+- [ ] Test latency, quotas, availability, cache TTLs, and outage behavior.
+- [ ] Define backups, restore, deletion windows, quorum, and recovery owners.
+- [ ] Keep secrets out of logs, shell history, tickets, or unprotected temporary files during migration transfers.
+- [ ] Plan canary rollouts, rollbacks, and revocation of old credentials.
+- [ ] Ensure audits include actor, key ID/version, operation, provider, outcome, and request ID.
+- [ ] Assess cost, regions, compliance, vendor lock-in, and exit plans.
+- [ ] Confirm inventory shows all consumers migrated before retiring/destroying old secrets/keys.
+- [ ] Ensure runbooks and on-call operational owners are ready.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Secret khác cryptographic key như thế nào? Vì sao không phải secret nào cũng nên lưu trực tiếp trong KMS?
-2. KMS và Secret Manager có trách nhiệm khác nhau ở điểm nào?
-3. HSM khác KMS như thế nào trong kiến trúc key custody?
-4. Khi nào cần non-exportable key và khi nào remote cryptographic operation có ích?
-5. Vì sao non-exportable không ngăn được attacker lạm dụng quyền `Sign`?
-6. Vì sao user password phải được hash thay vì mã hóa bằng KMS?
-7. Database password nên được cấp và rotation qua thành phần nào?
-8. KMS có thể bảo vệ Secret Manager at rest mà không cần workload có quyền decrypt như thế nào?
-9. DEK và KEK có vai trò gì trong envelope encryption?
-10. Khi rotate KEK, vì sao có thể chỉ cần rewrap DEK?
-11. Khi nào cần re-encrypt payload bằng DEK mới?
-12. Những quyền nào cần tách giữa key administrator, workload và auditor?
-13. Encryption context giúp ràng buộc ciphertext với tenant/resource ra sao?
-14. Vì sao KMS call trên mỗi request có thể gây vấn đề latency và quota?
-15. Cache secret/DEK giảm outage nhưng làm tăng rủi ro nào?
-16. Automatic KMS key rotation khác rotation database password/API token thế nào?
-17. Trước migration cần inventory những consumer và dependency nào?
-18. Vì sao cần backup/restore test trước khi đưa key quan trọng vào KMS?
-19. Vendor lock-in có thể xuất hiện ở key material, ciphertext và policy ra sao?
-20. Những điều kiện nào phải đạt trước khi retire hoặc destroy secret/key cũ?
+1. How do secrets differ from cryptographic keys? Why shouldn't every secret be stored directly in KMS?
+2. How do the responsibilities of KMS and Secret Manager differ?
+3. How does an HSM differ from KMS in key custody architecture?
+4. When are non-exportable keys needed and when are remote cryptographic operations useful?
+5. Why doesn't non-exportability stop an attacker from abusing `Sign` permissions?
+6. Why must user passwords be hashed rather than encrypted with KMS?
+7. Which component should provision and rotate database passwords?
+8. How can KMS protect Secret Manager at rest without workloads holding decrypt permissions?
+9. What roles do DEKs and KEKs play in envelope encryption?
+10. When rotating a KEK, why might only rewrapping DEKs suffice?
+11. When must payloads be re-encrypted with a new DEK?
+12. Which permissions must be separated among key administrators, workloads, and auditors?
+13. How does encryption context help bind ciphertexts to tenants/resources?
+14. Why can calling KMS on every request create latency and quota issues?
+15. Caching secrets/DEKs reduces outages, yet increases what risk?
+16. How does automatic KMS key rotation differ from database password/API token rotation?
+17. Which consumers and dependencies must be inventoried prior to migration?
+18. Why is backup/restore testing required before placing critical keys into KMS?
+19. How can vendor lock-in manifest in key material, ciphertexts, and policies?
+20. Which conditions must be satisfied before retiring or destroying old secrets/keys?
 
-Chuyển secret sang KMS là quyết định kiến trúc dựa trên loại bí mật và rủi ro cần giảm. KMS phù hợp để quản lý cryptographic key và thực hiện operation có kiểm soát; Secret Manager/Vault phù hợp để lưu và phân phối credential dạng chuỗi; HSM cung cấp security boundary phần cứng khi yêu cầu. Khi phân loại đúng, thiết kế IAM/lifecycle/recovery đầy đủ và migration theo từng consumer, tổ chức có thể giảm việc phân phối raw key, tăng audit và rotation mà vẫn duy trì khả năng vận hành và khôi phục dữ liệu.
+Moving secrets to KMS is an architectural decision driven by the type of secret and the risks to mitigate. KMS is suited for managing cryptographic keys and executing controlled operations; Secret Manager/Vault is suited for storing and distributing string credentials; HSMs provide a hardware security boundary when required. With accurate classification, complete IAM/lifecycle/recovery design, and consumer-by-consumer migration, organizations can reduce raw key distribution and strengthen auditing and rotation while preserving availability and data recoverability.

@@ -1,30 +1,30 @@
-# Filter operator allowlist
+# Filter Operator Allowlist
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **filter operator allowlist**: chỉ cho phép những toán tử lọc được thiết kế trước cho **từng trường**, thay vì đưa toán tử do client gửi trực tiếp vào câu SQL.
-- Phân biệt ba thành phần của bộ lọc động: **field (cột được lọc)**, **operator (phép so sánh)** và **value (giá trị)**; nêu biện pháp bảo vệ riêng cho mỗi thành phần.
-- Viết một query builder đơn giản bằng JavaScript và PostgreSQL, trong đó phần **cú pháp** đến từ mã máy chủ và **giá trị** đi qua bind parameters.
-- Xử lý đúng các trường hợp `=`, `>=`, `<=`, `IN`, `LIKE/ILIKE`, `IS NULL`, `BETWEEN`, `AND/OR`, đồng thời biết khi nào nên **không** cấp quyền dùng một toán tử.
-- Kết hợp giới hạn cấu trúc, kiểu dữ liệu, độ phức tạp, điều kiện phân quyền tenant và kiểm thử đối với SQL injection.
-- Nhận diện các điểm vẫn nguy hiểm dù ứng dụng dùng ORM, JSON filter hoặc prepared statement.
+- Explain **filter operator allowlists**: permitting only pre-designed filter operators **per field**, rather than placing client-supplied operators directly into SQL statements.
+- Distinguish the three components of a dynamic filter: **field (filtered column)**, **operator (comparison operation)**, and **value (data)**; state the specific defense for each component.
+- Write a simple query builder in JavaScript and PostgreSQL where **syntax** comes from server code and **values** pass through bind parameters.
+- Properly handle `=`, `>=`, `<=`, `IN`, `LIKE/ILIKE`, `IS NULL`, `BETWEEN`, `AND/OR`, while knowing when **not** to grant an operator.
+- Combine structural limits, data types, complexity bounds, tenant authorization conditions, and SQL injection testing.
+- Recognize points that remain risky even when an application uses an ORM, JSON filters, or prepared statements.
 
-Bài thuộc chương **SQL cấu trúc động** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Trọng tâm là **SQL injection** tại những vị trí không thể được giải quyết chỉ bằng bind giá trị, đặc biệt khi người dùng được phép chọn trường và phép lọc. Những nguyên tắc này cũng giúp phân biệt SQL injection với lỗi kiểm soát quyền, NoSQL operator injection và các dạng injection khác.
+This lesson belongs to the **Dynamic SQL Structure** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The focus is **SQL injection** in positions that cannot be solved solely by binding values, especially when users are allowed to choose fields and filter operators. These principles also help distinguish SQL injection from authorization bugs, NoSQL operator injection, and other injection classes.
 
-## 1. Vì sao truy vấn lọc động cần allowlist toán tử?
+## 1. Why Do Dynamic Filter Queries Need an Operator Allowlist?
 
-Một trang danh sách giao dịch thường cho người dùng thiết lập bộ lọc:
+A transaction listing page often lets users configure filters:
 
-- Trạng thái **bằng** `paid`.
-- Số tiền **lớn hơn hoặc bằng** 100.000 đồng.
-- Ngày tạo **trước** một mốc thời gian.
-- Email khách hàng **chứa** một cụm từ.
+- Status **equals** `paid`.
+- Amount **greater than or equal to** 100,000 VND.
+- Creation date **before** a timestamp.
+- Customer email **contains** a substring.
 
-Tính năng không thể chỉ dùng một câu truy vấn tĩnh duy nhất cho mọi tổ hợp. Ứng dụng phải xây một số thành phần SQL khác nhau tùy lựa chọn. Tuy nhiên, **khả năng chọn toán tử của người dùng không đồng nghĩa quyền nhập cú pháp SQL tự do**.
+The feature cannot use a single static query for every combination. The application must assemble certain different SQL parts depending on the selections. However, **allowing users to choose an operator does not mean granting permission to enter arbitrary SQL syntax**.
 
-Ví dụ request nghiệp vụ:
+Example business request:
 
 ~~~json
 {
@@ -35,7 +35,7 @@ Ví dụ request nghiệp vụ:
 }
 ~~~
 
-Ứng dụng có thể diễn dịch request thành truy vấn:
+The application can translate the request into the query:
 
 ~~~sql
 SELECT id, status, amount_cents
@@ -47,45 +47,45 @@ ORDER BY created_at DESC
 LIMIT 100;
 ~~~
 
-Các ký hiệu `=` và `>=` trong SQL phải do **server quyết định** sau khi xác nhận rằng `eq` và `gte` là những lựa chọn đã được cấp phép cho từng field. Các giá trị như `paid` và `100000` nằm ở danh sách tham số riêng.
+The `=` and `>=` symbols in SQL must be **decided by the server** after confirming that `eq` and `gte` are authorized choices for each respective field. Values like `paid` and `100000` live in the separate parameter list.
 
-**Filter operator allowlist** là chính sách khai báo **những phép lọc được phép** trên mỗi trường nghiệp vụ, cùng kiểu giá trị và giới hạn tương ứng. Nó không chỉ là danh sách ký tự được cho phép trong chuỗi đầu vào.
+A **filter operator allowlist** is a policy declaring **which filter operations are permitted** on each business field, along with their corresponding value types and bounds. It is not merely a list of allowed characters in an input string.
 
-## 2. Ranh giới tin cậy: field, operator và value
+## 2. Trust Boundaries: Field, Operator, and Value
 
-Một bộ lọc động có ít nhất ba phần, nhưng chúng không cùng vai trò bảo mật:
+A dynamic filter has at least three parts, and they do not share the same security role:
 
-| Thành phần | Ví dụ client đề nghị | Vai trò khi chuyển sang SQL | Biện pháp chính |
+| Component | Example client proposal | Role when translated to SQL | Primary Defense |
 | --- | --- | --- | --- |
-| **Field** | `amountCents` | Xác định **cột/biểu thức SQL** | Ánh xạ tên nghiệp vụ sang định danh hoặc biểu thức SQL cố định |
-| **Operator** | `gte` | Xác định **cú pháp so sánh**, như `>=` | Allowlist **riêng cho field**; ánh xạ sang cú pháp cố định |
-| **Value** | `100000` | Là dữ liệu đem so sánh | Kiểm tra kiểu/miền giá trị và **bind parameter** |
-| **Logic kết hợp** | `AND`, `OR` | Thay đổi cách kết hợp mệnh đề | Chính sách logic hoặc AST được giới hạn, ngoặc đúng |
-| **Phạm vi quyền** | Không cho client quyết định | Giới hạn tenant, chủ sở hữu, đối tượng | Điều kiện do server tạo và authorization độc lập |
+| **Field** | `amountCents` | Identifies **SQL column/expression** | Map business name to a fixed SQL identifier or expression |
+| **Operator** | `gte` | Identifies **comparison syntax**, such as `>=` | **Per-field** allowlist; map to fixed syntax |
+| **Value** | `100000` | Data being compared | Type/range validation and **bind parameter** |
+| **Combining logic** | `AND`, `OR` | Changes how clauses combine | Bounded logical policy or AST, proper parentheses |
+| **Authorization scope** | Not client-decided | Restricts tenant, owner, object | Server-generated conditions and independent authorization |
 
-Một đầu vào JSON *có cấu trúc* chưa chắc an toàn. Nếu ứng dụng cho client tự điền giá trị `op: "OR 1=1 --"` hoặc `field: "secret_column"` rồi nối thẳng vào SQL, client vẫn kiểm soát cú pháp.
+A *structured* JSON input is not automatically safe. If the application lets clients supply `op: "OR 1=1 --"` or `field: "secret_column"` and concatenates it directly into SQL, the client still controls syntax.
 
 ~~~mermaid
 flowchart LR
-  C["Client: field / op / value"] --> V["Schema và allowlist phía server"]
-  V --> F["Field → SQL fragment cố định"]
-  V --> O["Operator → SQL fragment cố định"]
+  C["Client: field / op / value"] --> V["Server-side schema and allowlist"]
+  V --> F["Field → fixed SQL fragment"]
+  V --> O["Operator → fixed SQL fragment"]
   V --> P["Value → bind parameter"]
   F --> Q["Query builder"]
   O --> Q
   P --> Q
-  A["Danh tính và quyền đã xác minh"] --> Q
-  Q --> DB["SQL có cấu trúc kiểm soát được"]
+  A["Verified identity and permissions"] --> Q
+  Q --> DB["SQL with controlled structure"]
 ~~~
 
-Hãy đặt câu hỏi khi review: *Một chuỗi do client cung cấp có xuất hiện nguyên văn trong SQL text được parser diễn giải như toán tử, tên cột hay mệnh đề logic không?* Nếu có, đó là điểm cần đánh giá lại.
+Ask during review: *Does any client-supplied string appear verbatim in the SQL text where the parser interprets it as an operator, column name, or logical clause?* If so, that point requires re-evaluation.
 
-## 3. Anti-pattern: nối toán tử và tên trường từ request
+## 3. Anti-Pattern: Concatenating Operators and Field Names From Requests
 
-Giả sử client gửi `field`, `op`, `value`. Đoạn code dưới đây có lỗi:
+Suppose the client sends `field`, `op`, and `value`. The code below is flawed:
 
 ~~~js
-// KHÔNG AN TOÀN: field, op và value đều có thể là SQL syntax.
+// UNSAFE: field, op, and value can all become SQL syntax.
 const { field, op, value } = req.body.filter;
 
 const sql =
@@ -95,16 +95,16 @@ const sql =
 const result = await db.query(sql);
 ~~~
 
-Ở đây có ba ranh giới bị phá vỡ:
+Three boundaries are broken here:
 
-1. `field` trở thành định danh hoặc biểu thức SQL.
-2. `op` trở thành toán tử và có thể bị biến thành nhiều thành phần cú pháp khác.
-3. `value` bị đặt trong dấu nháy thủ công, nên dữ liệu có thể phá vỡ ranh giới literal.
+1. `field` becomes a SQL identifier or expression.
+2. `op` becomes an operator and can turn into multiple syntax components.
+3. `value` is wrapped in manual quotes, allowing data to break out of literal boundaries.
 
-Ngay cả khi chỉ sửa `value` bằng placeholder nhưng vẫn giữ hai đoạn nối còn lại, code chưa đủ an toàn:
+Even if you fix only `value` with a placeholder while leaving the other two concatenations intact, the code is still insufficiently safe:
 
 ~~~js
-// VẪN CÓ RỦI RO: field và op đến nguyên vẹn từ client.
+// STILL RISKY: field and op come verbatim from the client.
 const sql =
   "SELECT id FROM transactions WHERE " +
   req.body.field + " " + req.body.op + " $1";
@@ -112,43 +112,43 @@ const sql =
 await db.query(sql, [req.body.value]);
 ~~~
 
-**Prepared statement chỉ bảo vệ giá trị được bind.** Nó không chứng nhận toàn bộ SQL text là do server kiểm soát. Tên cột, toán tử, hướng sắp xếp và cấu trúc ngoặc phải được xử lý bằng biện pháp riêng.
+**Prepared statements only protect bound values.** They do not certify that the entire SQL text is server-controlled. Column names, operators, sort directions, and parenthesization must be handled with separate controls.
 
-## 4. Xây ma trận allowlist theo từng field
+## 4. Building a Per-Field Allowlist Matrix
 
-Không nên tạo một danh sách toán tử chung rồi cho mọi cột sử dụng như nhau. Một số toán tử có thể đúng cú pháp nhưng sai mục đích nghiệp vụ, làm lộ dữ liệu hoặc tạo truy vấn rất tốn tài nguyên.
+Do not create a single global operator list and allow every column to use all of them equally. Certain operators may be syntactically valid yet semantically wrong, leak data, or create very expensive queries.
 
-Ví dụ chính sách cho trang tìm giao dịch:
+Example policy for a transaction search page:
 
-| Field công khai | Cột SQL nội bộ | Kiểu giá trị | Toán tử được phép | Giới hạn |
+| Public Field | Internal SQL Column | Value Type | Allowed Operators | Limits |
 | --- | --- | --- | --- | --- |
-| `status` | `status` | Enum | `eq`, `in` | `paid`, `pending`, `refunded`; mảng 1–3 giá trị |
-| `amountCents` | `amount_cents` | Số nguyên | `gte`, `lte` | 0 đến 10¹² |
-| `createdAt` | `created_at` | Timestamp UTC | `gte`, `lt` | Chuỗi thời gian định dạng chuẩn |
-| `customerEmail` | `customer_email` | Chuỗi | `eq`, `contains` | 1–254 ký tự |
-| `internalNotes` | Không mở ra ngoài | Không áp dụng | **Không toán tử nào** | Không được truy vấn qua API này |
+| `status` | `status` | Enum | `eq`, `in` | `paid`, `pending`, `refunded`; array of 1–3 values |
+| `amountCents` | `amount_cents` | Integer | `gte`, `lte` | 0 to 10¹² |
+| `createdAt` | `created_at` | UTC Timestamp | `gte`, `lt` | Canonical timestamp string |
+| `customerEmail` | `customer_email` | String | `eq`, `contains` | 1–254 characters |
+| `internalNotes` | Not exposed externally | N/A | **No operators** | Cannot be queried via this API |
 
-Tính hợp lệ là quan hệ **(field, operator, value)**, không phải ba allowlist độc lập:
+Validity is a **(field, operator, value)** relationship, not three independent allowlists:
 
-- `status + eq + "paid"`: hợp lệ.
-- `status + gte + "paid"`: từ chối, vì so sánh thứ tự không có ý nghĩa cho status ở API này.
-- `amountCents + gte + 100000`: hợp lệ.
-- `amountCents + contains + 100000`: từ chối.
-- `internalNotes + eq + "..."`: từ chối ngay cả khi `eq` là toán tử hợp lệ cho field khác.
+- `status + eq + "paid"`: valid.
+- `status + gte + "paid"`: rejected, because ordering comparison is meaningless for status in this API.
+- `amountCents + gte + 100000`: valid.
+- `amountCents + contains + 100000`: rejected.
+- `internalNotes + eq + "..."`: rejected even though `eq` is valid for another field.
 
-Tư duy **deny by default**: khi thêm field mới hoặc toán tử mới, phải cập nhật hợp đồng, logic dịch SQL, test quyền và chi phí. Không tự động cho tất cả toán tử hoạt động trên tất cả field.
+Think **deny by default**: when adding a new field or operator, update the contract, SQL translation logic, permission tests, and cost analysis. Never automatically enable all operators across all fields.
 
-### Vì sao không cho `ne`, `notIn` hoặc `regex` theo mặc định?
+### Why Disallow `ne`, `notIn`, or `regex` by Default?
 
-- `ne`/`notIn` có thể mở rộng tập kết quả và tăng chi phí quét dữ liệu; một số trường không nên cho phép tìm theo phủ định.
-- `regex` hoặc biểu thức tìm kiếm tùy ý có thể tạo chi phí không dự đoán được, khác biệt theo database và có thể tác động tới khả năng sử dụng index.
-- Những toán tử hợp lệ về mặt SQL vẫn có thể không hợp lệ về **nghiệp vụ hoặc quyền**.
+- `ne`/`notIn` can expand the result set and increase scan costs; some fields should not allow negation searches.
+- `regex` or arbitrary search expressions can introduce unpredictable costs, behave differently across databases, and impair index usage.
+- Operators that are valid in SQL may still be invalid regarding **business logic or authorization**.
 
-Nếu thật sự cần một toán tử mới, hãy cấp quyền có chủ đích, định nghĩa kiểu value, giới hạn chiều dài/độ phức tạp và kiểm thử trên dữ liệu thực tế.
+If a new operator is genuinely needed, grant it intentionally, define the value type, bound length/complexity, and test against realistic data.
 
-## 5. Định nghĩa một hợp đồng request hẹp
+## 5. Defining a Narrow Request Contract
 
-Một thiết kế đơn giản cho `POST /api/transactions/search`:
+A simple design for `POST /api/transactions/search`:
 
 ~~~json
 {
@@ -159,17 +159,17 @@ Một thiết kế đơn giản cho `POST /api/transactions/search`:
 }
 ~~~
 
-Đặt các giới hạn rõ ràng:
+Set explicit bounds:
 
-1. Body là object có đúng một field `filters`.
-2. `filters` là mảng 0–8 phần tử; mảng rỗng có nghĩa **không thêm bộ lọc nghiệp vụ**, không có nghĩa bỏ giới hạn tenant hoặc các điều kiện an ninh.
-3. Mỗi phần tử là object có đúng các key `field`, `op`, `value`.
-4. Cặp `field/op` phải nằm trong **ma trận allowlist**.
-5. `value` phải có kiểu, miền giá trị và giới hạn tương ứng với cặp đó.
-6. Các điều kiện trong ví dụ kết hợp bằng **AND**; client không gửi SQL hoặc AST có `OR/NOT` tùy ý.
-7. Kết quả được sắp xếp và giới hạn bởi server; mọi truy vấn luôn có điều kiện tenant do server tạo.
+1. The body is an object with exactly one field, `filters`.
+2. `filters` is an array of 0–8 items; an empty array means **no additional business filters**, not dropping tenant limits or security conditions.
+3. Each item is an object with exact keys `field`, `op`, and `value`.
+4. The `field/op` pair must exist in the **allowlist matrix**.
+5. `value` must match the type, domain, and limits corresponding to that pair.
+6. Conditions in this example combine with **AND**; clients cannot send raw SQL or arbitrary `OR/NOT` ASTs.
+7. Results are sorted and capped by the server; every query always includes server-generated tenant conditions.
 
-JSON Schema có thể mô tả phần cấu trúc chung:
+JSON Schema can describe the overall structure:
 
 ~~~json
 {
@@ -195,13 +195,13 @@ JSON Schema có thể mô tả phần cấu trúc chung:
 }
 ~~~
 
-Schema trên **chưa phải toàn bộ validation**. Một schema thực có thể dùng `oneOf`/`if-then` để ràng buộc từng tổ hợp field/op/value, hoặc ứng dụng có thể kiểm tra phần này bằng code. Đặc biệt, `value: {}` trong JSON Schema nghĩa là chưa ràng buộc kiểu: **không được dừng ở schema minh họa này**.
+The schema above **is not the complete validation**. A production schema can use `oneOf`/`if-then` to constrain each field/op/value combination, or the application can enforce this in code. In particular, `value: {}` in JSON Schema means the type is unconstrained: **never stop at this illustrative schema**.
 
-## 6. Ví dụ triển khai với Node.js và PostgreSQL
+## 6. Implementation Example With Node.js and PostgreSQL
 
-Ta xây query từ một số trường/toán tử đã khai báo, không có chỗ cho client truyền nguyên văn một biểu thức SQL.
+We construct the query from a declared set of fields/operators, leaving no path for clients to pass verbatim SQL expressions.
 
-### 6.1. Chính sách field/operator do server sở hữu
+### 6.1. Server-Owned Field/Operator Policy
 
 ~~~js
 const OPERATOR_ALLOWLIST = Object.freeze({
@@ -234,14 +234,14 @@ function isUtcTimestamp(value) {
 }
 
 function escapeLikeLiteral(value) {
-  // '!' làm ký tự escape cho % và _, đồng thời escape chính '!'
+  // '!' acts as the escape character for % and _, while also escaping '!' itself
   return value.replace(/[!%_]/g, ch => "!" + ch);
 }
 ~~~
 
-**Lưu ý về bộ thời gian:** Hàm `isUtcTimestamp` là ví dụ kiểm tra một format UTC canonical cố định ở API minh họa; sản phẩm khác có thể chấp nhận offset hoặc độ chính xác khác nhưng phải có quy tắc parse/normalize rõ ràng.
+**Note on timestamps:** `isUtcTimestamp` illustrates validating a fixed canonical UTC format for this demo API; other products may accept offsets or different precision, provided there are explicit parsing/normalization rules.
 
-### 6.2. Dựng SQL và danh sách tham số
+### 6.2. Building SQL and the Parameter List
 
 ~~~js
 function buildTransactionSearch(filters, tenantId) {
@@ -249,7 +249,7 @@ function buildTransactionSearch(filters, tenantId) {
     reject("invalid filter count");
   }
 
-  // Chính sách tenant luôn được thêm bởi server.
+  // Tenant policy is always added by the server.
   const clauses = ["tenant_id = $1"];
   const values = [tenantId];
 
@@ -276,7 +276,7 @@ function buildTransactionSearch(filters, tenantId) {
       reject("field/operator not allowed");
     }
 
-    // Chỉ các trường và toán tử được phép mới đến được các nhánh sau.
+    // Only permitted fields and operators reach the branches below.
     if (f.field === "status") {
       if (f.op === "eq") {
         if (typeof f.value !== "string" ||
@@ -345,17 +345,17 @@ function buildTransactionSearch(filters, tenantId) {
 }
 ~~~
 
-Ở đây SQL text chỉ được ghép từ:
+Here the SQL text is assembled strictly from:
 
-- Các **mảnh hằng số** trong mã ứng dụng.
-- Toán tử `>=`, `<=` hoặc `<` do nhánh code chọn **sau khi kiểm tra allowlist**.
-- Ký hiệu tham số `$n` do hàm `bind` tạo dựa trên chỉ số nội bộ.
+- **Constant fragments** in application code.
+- Operators `>=`, `<=`, or `<` selected by code branches **after the allowlist check**.
+- Parameter markers `$n` generated by `bind` from an internal counter.
 
-Dữ liệu từ client chỉ xuất hiện trong `values`, không có hàm `sql += f.op` hoặc `sql += f.field`.
+Client data appears solely in `values`; there is no `sql += f.op` or `sql += f.field`.
 
-Các kiểm soát ranh giới cũng có thể được thực thi bằng query builder/ORM tương ứng; điều quan trọng là **ngữ nghĩa bảo mật**, không phải thư viện cụ thể.
+These boundary checks can also be implemented using an appropriate query builder/ORM; what matters is the **security semantics**, not the specific library.
 
-### 6.3. Tích hợp với endpoint
+### 6.3. Endpoint Integration
 
 ~~~js
 app.post("/api/transactions/search", requireAuth, async (req, res) => {
@@ -372,7 +372,7 @@ app.post("/api/transactions/search", requireAuth, async (req, res) => {
 
   let statement;
   try {
-    // req.auth.tenantId đến từ session/token đã được server xác minh.
+    // req.auth.tenantId comes from a server-verified session/token.
     statement = buildTransactionSearch(body.filters, req.auth.tenantId);
   } catch (err) {
     if (err instanceof InvalidFilter) {
@@ -386,11 +386,11 @@ app.post("/api/transactions/search", requireAuth, async (req, res) => {
 });
 ~~~
 
-Các thành phần `requireAuth`, `app` và `db` là giả định của ứng dụng ví dụ. Trong hệ thống thật, cần thêm giới hạn body ở gateway/parser, xử lý lỗi bất đồng bộ phù hợp framework, timeout database, chính sách phân trang và quyền theo từng đối tượng nếu cần.
+`requireAuth`, `app`, and `db` are illustrative placeholders for this example application. In a real system, add body-size limits at the gateway/parser, framework-appropriate async error handling, database timeouts, pagination policy, and per-object permissions if needed.
 
-### 6.4. Ví dụ kết quả dựng query
+### 6.4. Example Constructed Query
 
-Với hai filter sau:
+Given these two filters:
 
 ~~~json
 [
@@ -399,7 +399,7 @@ Với hai filter sau:
 ]
 ~~~
 
-Kết quả logic là:
+The logical result is:
 
 ~~~sql
 SELECT id, status, amount_cents, created_at
@@ -411,53 +411,53 @@ ORDER BY created_at DESC
 LIMIT 100;
 ~~~
 
-Danh sách tham số tách biệt:
+Separate parameter list:
 
 ~~~js
 [tenantIdFromServer, "paid", 100000]
 ~~~
 
-Nếu client gửi `op` không có trong allowlist như `"raw"`, `"ne"` hoặc chuỗi mang cú pháp SQL, API trả lỗi trước khi tạo SQL và không tạo truy vấn với đoạn toán tử đó.
+If the client sends an `op` not in the allowlist such as `"raw"`, `"ne"`, or a string carrying SQL syntax, the API returns an error before constructing SQL and never builds a query with that operator string.
 
-## 7. Chọn toán tử theo ý nghĩa, không chỉ theo cú pháp SQL
+## 7. Choosing Operators by Semantics, Not Just SQL Syntax
 
-Dấu bằng `=` có thể dùng với nhiều kiểu, nhưng không phải mọi phép so sánh đều có ý nghĩa cho mọi trường.
+The equals sign `=` works across many types, yet not every comparison makes sense for every field.
 
 ### 7.1. Equality: `eq`
 
-- Thích hợp với status, ID, enum và các trường có so khớp chính xác.
-- Value phải được validate theo kiểu cụ thể.
-- Câu SQL dùng `field = $n`; tên field phải được server chọn.
-- Với dữ liệu có thể là `NULL`, `= NULL` không hoạt động như một phép kiểm tra null thông thường.
+- Suitable for statuses, IDs, enums, and exact-match fields.
+- Value must be validated against its concrete type.
+- SQL uses `field = $n`; the field name must be chosen by the server.
+- For nullable columns, `= NULL` does not behave like a standard null check.
 
 ### 7.2. Range: `gt/gte/lt/lte`
 
-- Thích hợp với số lượng, số tiền, ngày tháng.
-- Với tiền, ưu tiên mô hình số nguyên theo đơn vị nhỏ nhất hoặc kiểu decimal phù hợp, không so sánh số thực tiền tệ tùy tiện.
-- Timestamp cần quy tắc timezone và format rõ ràng.
-- Giới hạn range đủ hẹp hoặc giới hạn số kết quả để tránh truy vấn quét dữ liệu quá lớn.
+- Suitable for quantities, monetary amounts, and dates.
+- For money, prefer integer minor units or an appropriate decimal type rather than arbitrary floating-point currency comparisons.
+- Timestamps require explicit timezone and format rules.
+- Bound ranges tightly enough or limit result counts to avoid huge table-scan queries.
 
 ### 7.3. Membership: `in`
 
-- Value là **mảng giá trị**, không phải một mảnh SQL.
-- Kiểm tra số phần tử, kiểu từng phần tử, enum và phần tử trùng nếu chính sách yêu cầu.
-- Dùng binding cho danh sách hoặc tham số mảng mà driver hỗ trợ.
-- Không ghép `value.join(",")` thành cú pháp `IN (...)`.
+- Value is an **array of values**, not a SQL fragment.
+- Validate item count, per-item type, enum membership, and duplicates if required by policy.
+- Use list binding or driver-supported array parameters.
+- Never join `value.join(",")` into `IN (...)` syntax.
 
-### 7.4. Pattern matching: `contains`, `startsWith`, `endsWith`
+### 7.4. Pattern Matching: `contains`, `startsWith`, `endsWith`
 
-- Đây là **toán tử nghiệp vụ**, không nên nhận raw SQL `LIKE pattern` từ client nếu sản phẩm chỉ cần tìm chuỗi nguyên văn.
-- Server xác định có thêm `%` ở đầu/cuối hay không.
-- Bind pattern thành một giá trị.
-- Escape ký tự wildcard nếu mục đích là so khớp **chữ nguyên văn**.
+- These are **business operators**, so do not accept raw SQL `LIKE pattern` strings from clients if the product only needs literal substring matching.
+- The server decides whether to add leading/trailing `%`.
+- Bind the pattern as a single value.
+- Escape wildcard characters if the intent is **literal text** matching.
 
-Sự tách biệt này cho phép API giữ ý nghĩa ổn định ngay cả khi SQL dialect hoặc thư viện thay đổi.
+This separation keeps API semantics stable even when SQL dialects or libraries change.
 
-## 8. `LIKE` và `ILIKE`: hai lớp ngữ nghĩa khác nhau
+## 8. `LIKE` and `ILIKE`: Two Distinct Semantic Layers
 
-Có thể viết SQL không bị injection mà vẫn có hành vi tìm kiếm ngoài dự kiến nếu client nhập ký tự wildcard.
+You can write SQL free of injection while still suffering unintended search behavior if clients enter wildcard characters.
 
-Ví dụ:
+For example:
 
 ~~~js
 const result = await db.query(
@@ -466,9 +466,9 @@ const result = await db.query(
 );
 ~~~
 
-SQL text không thay đổi. Tuy nhiên, nếu `keyword` chứa `%` hoặc `_`, database vẫn hiểu chúng là wildcard của pattern.
+The SQL text does not change. However, if `keyword` contains `%` or `_`, the database still interprets them as pattern wildcards.
 
-Nếu toán tử nghiệp vụ là `containsLiteral` (chứa chuỗi nguyên văn), cần escape theo **cú pháp LIKE**:
+If the business operator is `containsLiteral` (contains literal substring), escape according to **LIKE syntax**:
 
 ~~~js
 function escapeLikeLiteral(value) {
@@ -483,19 +483,19 @@ const result = await db.query(
 );
 ~~~
 
-Trong PostgreSQL, `ESCAPE '!'` quy định `!` là ký tự escape; ký tự `%`, `_` bên trong input được xử lý như nội dung nguyên văn khi được prefix bằng `!`. Đây là chính sách pattern, **khác với SQL parameterization**.
+In PostgreSQL, `ESCAPE '!'` defines `!` as the escape character; `%` and `_` inside the input are treated as literal characters when prefixed with `!`. This is a pattern-semantics policy, **distinct from SQL parameterization**.
 
-Nếu sản phẩm cố tình cho phép wildcard hoặc ngôn ngữ tìm kiếm nâng cao, phải định nghĩa cú pháp và giới hạn rõ ràng, không âm thầm coi mọi chuỗi người dùng là mảnh SQL.
+If a product intentionally permits wildcards or an advanced search language, define explicit syntax and bounds rather than silently treating any user string as a SQL fragment.
 
-## 9. `IN`, `NOT IN` và mảng rỗng
+## 9. `IN`, `NOT IN`, and Empty Arrays
 
-Một bộ lọc `status in [paid, pending]` là một tính năng phổ biến. Với PostgreSQL, có thể dùng:
+A `status in [paid, pending]` filter is a common feature. In PostgreSQL, you can use:
 
 ~~~sql
 WHERE status = ANY($1::text[])
 ~~~
 
-và truyền **mảng giá trị** qua driver:
+and pass a **value array** through the driver:
 
 ~~~js
 const statuses = ["paid", "pending"];
@@ -506,29 +506,29 @@ await db.query(
 );
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~js
-// Không an toàn nếu các phần tử đến từ client:
+// Unsafe if elements come from the client:
 const sql =
   "SELECT id FROM transactions WHERE status IN (" +
   statuses.map(s => "'" + s + "'").join(",") +
   ")";
 ~~~
 
-Các điểm cần ghi rõ trong hợp đồng:
+Points to specify explicitly in the contract:
 
-- Mảng rỗng có được chấp nhận không? Ví dụ API có thể **từ chối** mảng rỗng thay vì tự bỏ điều kiện lọc.
-- Có chấp nhận giá trị trùng không? Có thể từ chối để tránh công việc không cần thiết.
-- Có giới hạn mảng để quản lý chi phí truy vấn không?
-- Có cho phép giá trị `null` không? Cơ chế membership và null trong SQL có quy tắc ba giá trị, không nên giả định giống ngôn ngữ ứng dụng.
-- Có cần `NOT IN` không? Phủ định thường mở rộng kết quả, đồng thời `NULL` có thể khiến kết quả khó đoán nếu không xử lý theo đúng SQL semantics.
+- Are empty arrays accepted? For example, the API may **reject** empty arrays instead of silently dropping the filter condition.
+- Are duplicate values accepted? You can reject them to avoid wasted work.
+- Is array length bounded to manage query cost?
+- Are `null` values allowed? Membership and nulls in SQL follow three-valued logic; do not assume application-language semantics.
+- Is `NOT IN` actually needed? Negation tends to broaden results, and `NULL` can make results unpredictable unless handled strictly according to SQL semantics.
 
-**Đừng cấp `notIn` chỉ vì triển khai dễ.** Mỗi toán tử mới cần được đánh giá tác động nghiệp vụ, quyền và chi phí.
+**Do not grant `notIn` just because it is easy to implement.** Every new operator requires evaluating business, authorization, and cost impact.
 
-## 10. `BETWEEN`, thời gian và kiểm tra cặp giá trị
+## 10. `BETWEEN`, Time Ranges, and Paired-Value Validation
 
-Một giao diện có thể cho chọn khoảng thời gian thay vì hai điều kiện độc lập. API nên biểu diễn khoảng thành dữ liệu có cấu trúc:
+A UI may let users pick a date range rather than two separate conditions. The API should represent ranges as structured data:
 
 ~~~json
 {
@@ -541,21 +541,21 @@ Một giao diện có thể cho chọn khoảng thời gian thay vì hai điều
 }
 ~~~
 
-Trước khi cấp phép `between`:
+Before permitting `between`:
 
-1. Kiểm tra value là object có đúng hai trường `from` và `to`.
-2. Kiểm tra cả hai là timestamp hợp lệ theo format đã định.
-3. Bảo đảm `from < to` và khoảng thời gian nằm trong giới hạn nghiệp vụ.
-4. Xác định rõ **có bao gồm ngày kết thúc hay không**.
+1. Verify `value` is an object with exact fields `from` and `to`.
+2. Verify both are valid timestamps in the defined format.
+3. Ensure `from < to` and the span stays within business limits.
+4. Explicitly decide **whether the end bound is inclusive**.
 
-Câu `BETWEEN $1 AND $2` thường có hai đầu **bao gồm** (inclusive). Với truy vấn theo khoảng thời gian, cách biểu diễn khoảng nửa mở `[from, to)` thường rõ ràng hơn:
+`BETWEEN $1 AND $2` is typically **inclusive** on both ends. For time-range queries, a half-open interval `[from, to)` is often clearer:
 
 ~~~sql
 WHERE created_at >= $1::timestamptz
   AND created_at <  $2::timestamptz
 ~~~
 
-Một builder mẫu:
+Sample builder:
 
 ~~~js
 const fromBind = bind(value.from);
@@ -566,13 +566,13 @@ clauses.push(
 );
 ~~~
 
-Trong builder thực, dùng dấu ngoặc nếu mệnh đề khoảng thời gian được đặt trong tổ hợp điều kiện phức tạp. Ví dụ này là **mở rộng hợp đồng**, không thuộc tập toán tử ban đầu trong phần 6; muốn dùng phải cập nhật allowlist, validation và test tương ứng trước.
+In a real builder, wrap the range clause in parentheses if placed inside a complex combination of conditions. Note that this example is a **contract extension**, not part of the initial operator set in section 6; to enable it, update the allowlist, validation, and corresponding tests first.
 
-## 11. `IS NULL` và khác biệt giữa “thiếu value”, null và chuỗi rỗng
+## 11. `IS NULL` and the Difference Between "Missing Value", Null, and Empty String
 
-Trong SQL, `NULL` biểu diễn giá trị chưa biết hoặc không có theo ngữ nghĩa SQL. Biểu thức `column = NULL` không tương đương với `column IS NULL`.
+In SQL, `NULL` represents an unknown or absent value under SQL semantics. `column = NULL` is not equivalent to `column IS NULL`.
 
-Nếu nghiệp vụ cho phép lọc những bản ghi chưa có email, có thể định nghĩa toán tử **`isNull`** riêng cho trường đó:
+If business logic allows filtering for records without an email, you can define a dedicated **`isNull`** operator for that field:
 
 ~~~json
 {
@@ -582,60 +582,60 @@ Nếu nghiệp vụ cho phép lọc những bản ghi chưa có email, có thể
 }
 ~~~
 
-Ánh xạ ở server:
+Server mapping:
 
 ~~~sql
 customer_email IS NULL
 ~~~
 
-Không cho client nhập chuỗi `"IS NULL"` để nối vào SQL. Với `isNull`, API cần định nghĩa liệu field `value` có bắt buộc `null` hay được **bỏ hoàn toàn**, và validator phải kiểm tra chính xác điều đó.
+Never let clients submit the string `"IS NULL"` to concatenate into SQL. For `isNull`, the API must define whether `value` must be `null` or **omitted entirely**, and the validator must enforce that exact rule.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Giá trị trong request | Ý nghĩa có thể có |
+| Request value | Possible meaning |
 | --- | --- |
-| Không có field `value` | Trường bị thiếu; có thể là lỗi schema |
-| `"value": null` | Client yêu cầu giá trị null theo một toán tử đã cho phép |
-| `"value": ""` | Chuỗi rỗng; không tự đồng nghĩa với null |
-| `"value": "null"` | Chuỗi chữ “null”, không phải JSON null |
+| Missing `value` field | Missing field; potentially a schema error |
+| `"value": null` | Client requests null matching via an allowed operator |
+| `"value": ""` | Empty string; not automatically equivalent to null |
+| `"value": "null"` | Literal string `"null"`, not JSON null |
 
-Nếu muốn lọc `IS NOT NULL`, phải đánh giá và cấp phép riêng; đừng tự động tạo biến thể phủ định cho mọi toán tử.
+If filtering `IS NOT NULL` is needed, evaluate and authorize it separately; do not automatically generate negated variants for every operator.
 
-## 12. `AND`, `OR` và ngoặc: toán tử kết hợp cũng phải được kiểm soát
+## 12. `AND`, `OR`, and Parentheses: Combining Operators Must Also Be Controlled
 
-Một lỗi nguy hiểm là cho client tự gửi một đoạn `OR ...`, hoặc ghép các điều kiện không có dấu ngoặc làm thay đổi phạm vi tenant.
+A dangerous mistake is letting clients supply an `OR ...` fragment, or concatenating conditions without parentheses in a way that alters tenant scope.
 
-Ví dụ điều kiện:
+Example condition:
 
 ~~~sql
--- Rủi ro logic: OR có thể khiến bản ghi thỏa điều kiện
--- phía sau xuất hiện dù tenant_id khác.
+-- Logic risk: OR can allow rows matching the trailing condition
+-- to appear even if tenant_id differs.
 WHERE tenant_id = $1 AND status = $2 OR status = $3
 ~~~
 
-Theo thứ tự ưu tiên SQL, `AND` được xét trước `OR`. Truy vấn tương đương:
+Under SQL operator precedence, `AND` binds tighter than `OR`. The query is equivalent to:
 
 ~~~sql
 WHERE (tenant_id = $1 AND status = $2) OR status = $3
 ~~~
 
-Nếu yêu cầu là “lọc hai trạng thái **trong cùng tenant**”, cần ngoặc:
+If the requirement is "filter two statuses **within the same tenant**", parentheses are required:
 
 ~~~sql
 WHERE tenant_id = $1 AND (status = $2 OR status = $3)
 ~~~
 
-hoặc dùng `ANY` cho danh sách status:
+or use `ANY` for the list of statuses:
 
 ~~~sql
 WHERE tenant_id = $1 AND status = ANY($2::text[])
 ~~~
 
-**Điểm quan trọng:** Phân quyền tenant phải được áp dụng như một ràng buộc bên ngoài biểu thức do client được phép chọn. Không để client tạo mệnh đề `OR` bao phủ hoặc vô hiệu hóa chính sách này.
+**Key point:** Tenant authorization must be applied as a constraint outside the client-selectable expression. Never let clients construct an `OR` clause that wraps or overrides this policy.
 
-### Nếu sản phẩm thật sự cần filter tree có AND/OR?
+### What If the Product Genuinely Needs a Filter Tree With AND/OR?
 
-Hãy thiết kế **AST (abstract syntax tree) giới hạn**:
+Design a **bounded AST (abstract syntax tree)**:
 
 ~~~json
 {
@@ -647,20 +647,20 @@ Hãy thiết kế **AST (abstract syntax tree) giới hạn**:
 }
 ~~~
 
-Server phải:
+The server must:
 
-- Chỉ cho phép những mode cụ thể, ví dụ `all`/`any`.
-- Giới hạn độ sâu, số node, độ dài mảng và tổng chi phí.
-- Validate từng leaf theo ma trận field/operator/value.
-- Tự thêm ngoặc đúng vị trí khi dịch biểu thức.
-- **Luôn gắn điều kiện tenant/quyền bên ngoài nhóm do client điều khiển**.
-- Bind mọi giá trị và từ chối cấu trúc không được hỗ trợ.
+- Permit only specific modes, such as `all`/`any`.
+- Limit depth, node count, array length, and total cost.
+- Validate every leaf against the field/operator/value matrix.
+- Emit parentheses in the right places when compiling the expression.
+- **Always attach tenant/authorization conditions outside the client-controlled group**.
+- Bind all values and reject unsupported structures.
 
-Không nên cung cấp AST SQL tổng quát cho người dùng nếu nghiệp vụ chỉ cần vài bộ lọc cố định.
+Do not expose a general-purpose SQL AST to users when the business only needs a handful of fixed filters.
 
-## 13. `ORDER BY`, `LIMIT` và các phần cú pháp động khác
+## 13. `ORDER BY`, `LIMIT`, and Other Dynamic Syntax Parts
 
-`ORDER BY` không phải filter operator trong mệnh đề `WHERE`, nhưng nó cùng chia sẻ nguyên tắc: **giá trị có thể bind; tên cột và hướng sắp xếp là cú pháp phải được chọn có kiểm soát**.
+`ORDER BY` is not a filter operator in `WHERE`, yet it shares the same principle: **values can be bound; column names and sort directions are syntax that must be selected under strict control**.
 
 ~~~js
 const SORTS = Object.freeze({
@@ -687,29 +687,29 @@ const sql =
 const result = await db.query(sql, [req.auth.tenantId, limit]);
 ~~~
 
-Không bind chuỗi `"created_at DESC"` rồi nghĩ database sẽ hiểu nó là cú pháp `ORDER BY`; bind parameter chỉ tạo **giá trị**, không tạo định danh hoặc từ khóa SQL.
+Do not bind `"created_at DESC"` expecting the database to interpret it as `ORDER BY` syntax; bind parameters only create **values**, not SQL identifiers or keywords.
 
-Với phân trang, định nghĩa thứ tự ổn định (có thể thêm khóa phụ như `id`), cân nhắc cursor pagination và giới hạn giá trị page size. Không cho phép `LIMIT` hoặc `OFFSET` vô hạn dẫn tới truy vấn tốn tài nguyên.
+For pagination, define a deterministic order (optionally adding a secondary tie-breaker key like `id`), consider cursor pagination, and bound `pageSize`. Never allow unbounded `LIMIT` or `OFFSET` leading to resource-exhausting queries.
 
-Những nơi khác cũng cần allowlist tương ứng: tên bảng/cột, projection, aggregation, `GROUP BY`, hàm tìm kiếm, hướng join hoặc toán tử JSON/path động. Tuy nhiên, không nên tự xây một ngôn ngữ SQL hoàn chỉnh cho client nếu không thật sự cần.
+Other positions also require corresponding allowlists: table/column names, projections, aggregations, `GROUP BY`, search functions, join directions, or dynamic JSON/path operators. Still, avoid building a complete SQL language for clients unless genuinely necessary.
 
-## 14. Dùng ORM và query builder thế nào cho đúng?
+## 14. How to Use ORMs and Query Builders Properly
 
-ORM/query builder giúp tách cấu trúc và giá trị, nhưng nhiều thư viện vẫn cung cấp API raw SQL hoặc tên field động.
+ORMs and query builders help separate structure from values, yet many libraries still expose raw SQL APIs or dynamic field names.
 
-| Trường hợp | Cần kiểm tra |
+| Case | What to Check |
 | --- | --- |
-| `where("status", "=", value)` | Thư viện có bind giá trị không, field/operator có phải hằng số không? |
-| `where(request.field, request.op, request.value)` | Có allowlist field/operator, mapping kiểu theo field và binding không? |
-| `whereRaw(request.rawWhere)` | **Nguy hiểm** nếu client điều khiển SQL fragment |
-| `orderBy(request.column, request.direction)` | API có quote identifier không, nhưng có giới hạn cột nghiệp vụ được phép không? |
-| `raw("... " + input)` | Quay lại lỗi nối chuỗi dù ở trong ORM |
-| Filter object trực tiếp từ client | Có thể thành AST/query đặc biệt hoặc bỏ điều kiện quyền |
+| `where("status", "=", value)` | Does the library bind `value`, and are field/operator constants? |
+| `where(request.field, request.op, request.value)` | Are there field/operator allowlists, per-field type mapping, and binding? |
+| `whereRaw(request.rawWhere)` | **Dangerous** if the client controls the SQL fragment |
+| `orderBy(request.column, request.direction)` | Does the API quote identifiers, and are allowed business columns restricted? |
+| `raw("... " + input)` | Falls back into string-concatenation flaws even inside an ORM |
+| Filter objects passed straight from the client | Can turn into special AST/queries or strip authorization clauses |
 
-Ví dụ về thiết kế đúng (pseudocode):
+Example of proper design (pseudocode):
 
 ~~~js
-// Mã minh họa ý tưởng; API thực tế tùy query builder.
+// Illustrative pseudocode; exact API depends on the query builder.
 const rule = validateAllowedFilter(requestFilter);
 
 query.where(
@@ -719,15 +719,15 @@ query.where(
 );
 ~~~
 
-Tính an toàn phụ thuộc vào cách query builder xử lý tham số, identifier và toán tử. Một API có tên `safeWhere` chưa đủ nếu bên trong dùng chuỗi raw từ client.
+Safety depends on how the query builder processes parameters, identifiers, and operators. An API named `safeWhere` is insufficient if it accepts raw client strings internally.
 
-Nếu thư viện không hỗ trợ bind phần tên cột hoặc toán tử, đó là điều bình thường: chính những phần ấy cần được **chọn từ cú pháp do ứng dụng kiểm soát**, không phải đưa vào bind values.
+If a library does not support binding column names or operators, that is normal: those parts must be **selected from application-controlled syntax**, not placed into bind values.
 
-## 15. Input validation, authorization và tài nguyên là các lớp độc lập
+## 15. Input Validation, Authorization, and Resources Are Independent Layers
 
-Allowlist chỉ quyết định **bộ lọc có được phép biểu diễn hay không**. Nó không trả lời người gọi có quyền xem/sửa những bản ghi nào.
+An allowlist only decides **whether a filter is permitted to be expressed**. It does not answer which records the caller is authorized to view or modify.
 
-Ví dụ một API tìm hóa đơn có thể chấp nhận:
+For instance, an invoice search API may accept:
 
 ~~~json
 {
@@ -737,73 +737,73 @@ Ví dụ một API tìm hóa đơn có thể chấp nhận:
 }
 ~~~
 
-Request hợp lệ nhưng người dùng tenant A không được lấy hóa đơn tenant B. Điều kiện tenant hoặc chính sách kiểm tra quyền cần dựa trên **danh tính được server xác minh**, không lấy một `tenantId` bất kỳ trong filter làm bằng chứng quyền.
+The request is valid, yet a tenant A user must not retrieve tenant B's invoices. Tenant conditions or authorization checks must rely on **server-verified identity**, never taking an arbitrary `tenantId` inside a filter as proof of permission.
 
-Ba cơ chế riêng:
+Three distinct mechanisms:
 
-1. **Validation:** field/operator/value và cấu trúc AST phù hợp hợp đồng.
-2. **Parameterization:** giá trị không bị đưa vào cú pháp SQL.
-3. **Authorization:** kết quả và tác vụ chỉ áp dụng cho tài nguyên người gọi được phép.
+1. **Validation:** field/operator/value and AST structure match the contract.
+2. **Parameterization:** values never enter SQL syntax.
+3. **Authorization:** results and operations apply only to resources the caller is permitted to access.
 
-Cần thêm kiểm soát tài nguyên:
+Add resource controls as well:
 
-- Giới hạn số filter, số phần tử trong `in`, độ sâu, chiều dài chuỗi, khoảng thời gian.
-- Giới hạn bytes body ở gateway/parser, đặc biệt trước khi tạo object trong bộ nhớ.
-- Giới hạn số bản ghi, timeout query, quota và rate limit.
-- Tài khoản database có **quyền tối thiểu**; không dùng tài khoản có quyền sửa schema cho một API đọc báo cáo.
-- Thống kê latency, query plan và ảnh hưởng khi thêm toán tử mới.
+- Cap filter count, `in` element count, depth, string length, and time ranges.
+- Limit body bytes at the gateway/parser, especially before instantiating objects in memory.
+- Cap returned rows, query timeouts, quotas, and rate limits.
+- Use a database account with **least privilege**; never use an account with schema-altering privileges for a reporting read API.
+- Monitor latency, query plans, and impact whenever introducing a new operator.
 
-Một truy vấn được tham số hóa và có allowlist đúng vẫn có thể trở nên chậm khi tìm kiếm trên cột không có index, dùng pattern rộng hoặc kết hợp điều kiện không hợp lý.
+A properly parameterized query with a correct allowlist can still become slow when searching unindexed columns, using broad patterns, or combining poorly selective conditions.
 
-## 16. Những khác biệt SQL cần nhớ
+## 16. SQL Dialect Differences to Remember
 
-Ví dụ trong bài dùng **PostgreSQL với thư viện `pg` trên Node.js**. Các cơ chế cụ thể có thể khác ở database khác:
+Examples in this lesson use **PostgreSQL with the `pg` library on Node.js**. Specific mechanisms may differ on other databases:
 
-| Chủ đề | PostgreSQL minh họa | Điều cần lưu ý khi đổi hệ |
+| Topic | PostgreSQL Example | What to Watch When Switching Systems |
 | --- | --- | --- |
-| Placeholder | `$1`, `$2` | MySQL/SQLite/JDBC/Python có thể dùng `?` hoặc kiểu khác |
-| Mảng trong điều kiện | `= ANY($n::text[])` | Có hệ phải tạo placeholder cho từng phần tử |
-| Không phân biệt hoa/thường | `ILIKE` | Không phải SQL dialect nào cũng hỗ trợ |
-| Escape pattern | `ESCAPE '!'` | Cú pháp và quy tắc LIKE cần đối chiếu với engine |
-| Timestamp có timezone | `::timestamptz` | Kiểu/cách parse timezone khác nhau |
-| Truy vấn JSON/array | Toán tử riêng PostgreSQL | Toán tử JSON/path động có ngữ pháp riêng |
-| Xử lý NULL | SQL ba giá trị | Cần xem chi tiết về `IN`, `NOT IN` và `IS NULL` |
+| Placeholders | `$1`, `$2` | MySQL/SQLite/JDBC/Python may use `?` or other styles |
+| Arrays in conditions | `= ANY($n::text[])` | Some systems require generating one placeholder per item |
+| Case-insensitive match | `ILIKE` | Not supported by every SQL dialect |
+| Pattern escaping | `ESCAPE '!'` | LIKE syntax and rules must match the engine |
+| Timezone timestamps | `::timestamptz` | Types and timezone parsing rules differ |
+| JSON/array queries | PostgreSQL-specific operators | Dynamic JSON/path operators have distinct grammars |
+| NULL handling | Three-valued SQL logic | Inspect specifics for `IN`, `NOT IN`, and `IS NULL` |
 
-Không copy cú pháp placeholder từ một driver sang driver khác mà không kiểm tra. Điều bất biến là: **cấu trúc query do server kiểm soát; giá trị được truyền qua API binding đúng hệ quản trị**.
+Never copy placeholder syntax from one driver to another without checking. The invariant stays the same: **query structure is server-controlled; values are passed through the DBMS's proper binding API**.
 
-## 17. Kiểm thử allowlist toán tử
+## 17. Testing Operator Allowlists
 
-Kiểm thử không chỉ cần “có kết quả” mà còn phải kiểm tra những đường đi từ request tới SQL text. Một filter không hợp lệ phải bị từ chối **trước khi thực hiện query**, và không được tạo mảnh SQL từ chuỗi client.
+Tests should verify not only that "results come back", but also the paths from request to SQL text. An invalid filter must be rejected **before running a query**, and must never produce a SQL fragment from a client string.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Nhóm | Input thử | Kỳ vọng |
+| Category | Test Input | Expected Outcome |
 | --- | --- | --- |
-| Field ngoài allowlist | `"field": "internalNotes"` | Từ chối |
-| Toán tử không được phép | `amountCents + contains` | Từ chối |
-| Toán tử là chuỗi SQL | `"op": ">= 0 OR 1=1"` | Từ chối, không đưa vào SQL |
-| Status enum sai | `status + eq + "unknown"` | Từ chối |
-| Giá trị sai kiểu | `amountCents + gte + "1000"` | Từ chối nếu hợp đồng yêu cầu số JSON |
-| Timestamp không hợp lệ | Ngày không tồn tại hoặc format sai | Từ chối |
-| `IN` rỗng | `status + in + []` | Từ chối theo hợp đồng |
-| `IN` vượt max | Mảng 4 phần tử khi max=3 | Từ chối |
-| Wildcard | `customerEmail + contains + "%"` | Dấu `%` được xử lý như ký tự nguyên văn |
-| Mảng filter quá lớn | 9 filter khi max=8 | Từ chối |
-| Object thừa trường | Thêm `rawSql` hoặc `tenantId` | Từ chối theo schema |
-| Logic `OR` ngoài hợp đồng | Gửi field `groupMode` tùy ý | Từ chối |
-| Thiếu điều kiện quyền | Người dùng tenant A yêu cầu dữ liệu tenant B | Không trả dữ liệu ngoài quyền |
-| Dữ liệu đã lưu | Một filter được lưu rồi tái sử dụng ở job nền | Được validate lại và bind khi tạo SQL mới |
-| Tài nguyên | Nhiều request hợp lệ và khoảng rộng | Giới hạn timeout, rate/quota và truy vấn |
+| Out-of-allowlist field | `"field": "internalNotes"` | Rejected |
+| Disallowed operator | `amountCents + contains` | Rejected |
+| Operator as SQL string | `"op": ">= 0 OR 1=1"` | Rejected, never enters SQL |
+| Invalid status enum | `status + eq + "unknown"` | Rejected |
+| Wrong value type | `amountCents + gte + "1000"` | Rejected if contract requires a JSON number |
+| Invalid timestamp | Nonexistent date or wrong format | Rejected |
+| Empty `IN` | `status + in + []` | Rejected per contract |
+| `IN` exceeding max | 4-item array when max=3 | Rejected |
+| Wildcard | `customerEmail + contains + "%"` | `%` is treated as a literal character |
+| Oversized filter array | 9 filters when max=8 | Rejected |
+| Extra object properties | Adding `rawSql` or `tenantId` | Rejected per schema |
+| Out-of-contract `OR` logic | Sending an arbitrary `groupMode` field | Rejected |
+| Missing scope check | Tenant A user requesting tenant B data | No unauthorized data returned |
+| Stored data | Saved filter reused in a background job | Re-validated and bound when building new SQL |
+| Resources | Many valid requests and wide ranges | Enforced timeouts, rate/quota limits, and query caps |
 
-### 17.2. Unit test trên builder
+### 17.2. Unit Tests on the Builder
 
-Ví dụ Node.js sử dụng `node:test`:
+Node.js example using `node:test`:
 
 ~~~js
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-test("chỉ bind giá trị, không đưa payload vào SQL text", () => {
+test("only binds values, never puts payload into SQL text", () => {
   const payload = "' OR 1=1 --";
   const q = buildTransactionSearch([
     { field: "customerEmail", op: "eq", value: payload }
@@ -815,7 +815,7 @@ test("chỉ bind giá trị, không đưa payload vào SQL text", () => {
   assert.match(q.text, /customer_email = \$2/);
 });
 
-test("từ chối toán tử hoặc field ngoài allowlist", () => {
+test("rejects operators or fields outside the allowlist", () => {
   assert.throws(
     () => buildTransactionSearch([
       { field: "amountCents", op: "contains", value: "123" }
@@ -831,7 +831,7 @@ test("từ chối toán tử hoặc field ngoài allowlist", () => {
   );
 });
 
-test("status in được bind thành mảng", () => {
+test("status in is bound as an array", () => {
   const q = buildTransactionSearch([
     { field: "status", op: "in", value: ["paid", "pending"] }
   ], 7);
@@ -841,90 +841,90 @@ test("status in được bind thành mảng", () => {
 });
 ~~~
 
-Những test trên minh họa đặc tính builder; chúng **không thay thế** kiểm thử tích hợp với driver/database và kiểm tra phân quyền ở API.
+These tests illustrate builder properties; they **do not replace** integration tests against the driver/database and API-level authorization checks.
 
-### 17.3. Kiểm thử tích hợp và bảo mật
+### 17.3. Integration and Security Testing
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Gửi nhiều cặp field/operator/value hợp lệ, xác minh kết quả lọc khớp yêu cầu.
-2. Gửi payload sai kiểu, field ngoài schema, toán tử lạ; kiểm tra API trả lỗi và không truy vấn ngoài dự kiến.
-3. Xác minh SQL text sinh ra chỉ chứa mảnh cú pháp từ server, danh sách values chứa nguyên dữ liệu đầu vào được bind.
-4. Kiểm tra ngữ nghĩa `LIKE`, `NULL`, các biên ngày tháng và mảng `IN`.
-5. Giữ bộ lọc hợp lệ nhưng thay vai trò/tenant để kiểm tra quyền.
-6. Kiểm tra vòng `lưu bộ lọc → đọc lại → thực thi`: giá trị lưu từ trước không tự trở thành cú pháp.
-7. Quan sát thời gian truy vấn và tiêu thụ tài nguyên với tổ hợp filter sát ngưỡng.
+1. Submit multiple valid field/operator/value pairs and verify filtered results match expectations.
+2. Submit mistyped payloads, out-of-schema fields, and unknown operators; verify the API returns errors and runs no unintended queries.
+3. Verify generated SQL text contains only server syntax fragments while the values list holds the bound input data.
+4. Test `LIKE` semantics, `NULL`, date boundaries, and `IN` arrays.
+5. Keep valid filters while varying roles/tenants to test authorization.
+6. Test the `save filter → reload → execute` loop: previously stored values must never automatically become syntax.
+7. Observe query duration and resource consumption with near-threshold filter combinations.
 
-Không kết luận an toàn chỉ dựa trên mã HTTP `200` hoặc việc không thấy lỗi SQL. Cần quan sát **cách xây truy vấn** và phạm vi dữ liệu thực tế.
+Never conclude safety solely from an HTTP `200` status or the absence of SQL errors. Inspect **how queries are built** and the actual data scope.
 
-## 18. Lỗi thiết kế phổ biến
+## 18. Common Design Mistakes
 
-1. **Allowlist chung cho mọi field:** Một toán tử hợp lệ ở cột này có thể sai nghĩa hoặc tốn tài nguyên ở cột khác.
-2. **Allowlist toán tử nhưng không allowlist field:** Client vẫn có thể trỏ tới cột nhạy cảm hoặc expression bất kỳ.
-3. **Bind value nhưng nối raw operator:** SQL injection vẫn có thể xảy ra qua phần cấu trúc.
-4. **Tin ORM tự động an toàn:** API raw và filter object có thể nhận cấu trúc không tin cậy.
-5. **Tự động cho thêm phủ định:** `ne/notIn` có thể mở rộng kết quả ngoài mục đích và ảnh hưởng chi phí.
-6. **Trộn AND/OR không có ngoặc:** Có thể làm điều kiện tenant chỉ áp dụng cho một nhánh.
-7. **Ghép từng giá trị `IN`:** Mảng được kiểm tra count không bảo đảm câu SQL ghép chuỗi an toàn.
-8. **Dùng `LIKE` nhưng không định nghĩa wildcard:** Query có bind nhưng kết quả rộng hơn yêu cầu.
-9. **Trộn `NULL` và chuỗi rỗng:** Dẫn tới hành vi khác nhau do SQL three-valued logic.
-10. **Không giới hạn số điều kiện/độ sâu:** Truy vấn quá phức tạp dù không bị injection.
-11. **Tin bộ lọc đã lưu:** Bộ lọc từ cache/DB vẫn cần validate ở lần tạo câu SQL mới.
-12. **Nhầm hợp lệ với đủ quyền:** Một request đúng schema không chứng minh người dùng được đọc tất cả bản ghi.
+1. **One shared allowlist for every field:** An operator valid on one column may be meaningless or costly on another.
+2. **Allowlisting operators without allowlisting fields:** Clients can still target sensitive columns or arbitrary expressions.
+3. **Binding values while concatenating raw operators:** SQL injection can still occur through the structural part.
+4. **Assuming ORMs are automatically safe:** Raw APIs and filter objects can still accept untrusted structures.
+5. **Automatically adding negations:** `ne/notIn` can expand results beyond intent and hurt performance.
+6. **Mixing AND/OR without parentheses:** Can cause the tenant condition to apply to only one branch.
+7. **Concatenating individual `IN` values:** Checking array count does not make string-concatenated SQL safe.
+8. **Using `LIKE` without defining wildcard behavior:** Query binds values yet returns broader matches than intended.
+9. **Conflating `NULL` and empty strings:** Leads to divergent behavior due to SQL three-valued logic.
+10. **Not bounding condition count or depth:** Overly complex queries even without injection.
+11. **Trusting saved filters:** Filters loaded from cache/DB still need validation whenever generating new SQL.
+12. **Confusing validity with authorization:** A schema-valid request does not prove the user is authorized to read all matching rows.
 
-## 19. Tình huống tự luyện
+## 19. Practice Scenarios
 
-**Tình huống A — Đã bind value nhưng nhận raw operator.** API dùng câu SQL `"WHERE amount_cents " + op + " $1"`, trong đó `op` do client gửi. Có an toàn chưa?
+**Scenario A — Value bound, raw operator accepted.** An API uses `"WHERE amount_cents " + op + " $1"`, where `op` comes from the client. Is this safe?
 
-**Phân tích:** Chưa. Value đã bind nhưng `op` đi thẳng vào SQL syntax. Cần allowlist cặp field/operator và ánh xạ sang mảnh cú pháp cố định.
+**Analysis:** No. The value is bound, yet `op` goes directly into SQL syntax. Allowlist field/operator pairs and map to fixed syntax fragments.
 
-**Tình huống B — Tất cả toán tử cho mọi field.** Ứng dụng cho `contains` trên mọi cột, kể cả số tiền và ID. Điều gì chưa ổn?
+**Scenario B — All operators allowed on all fields.** The app permits `contains` on every column, including monetary amounts and IDs. What is wrong?
 
-**Phân tích:** Allowlist phải theo từng field và kiểu giá trị. Một phép lọc có thể hợp lệ về SQL nhưng sai nghĩa, dẫn tới ép kiểu hoặc truy vấn đắt. Cần ma trận field/operator/value.
+**Analysis:** Allowlists must be per field and value type. A filter may be valid SQL yet semantically nonsensical, causing implicit casts or expensive scans. Use a field/operator/value matrix.
 
-**Tình huống C — Mảng IN được join.** Ứng dụng giới hạn tối đa 3 status nhưng nối từng status trong `IN ('...', '...')`. Đã chống injection chưa?
+**Scenario C — `IN` array joined manually.** The app caps status lists at 3 items and joins each status into `IN ('...', '...')`. Has injection been prevented?
 
-**Phân tích:** Count là giới hạn tài nguyên, không tách dữ liệu khỏi SQL. Sử dụng bind mảng hoặc placeholder cho từng phần tử theo driver.
+**Analysis:** Count is a resource bound; it does not separate data from SQL. Use array binding or one placeholder per element per the driver.
 
-**Tình huống D — OR làm lộ tenant.** SQL là `tenant_id = $1 AND status = $2 OR status = $3`. Tài khoản tenant A thấy bản ghi tenant B. Sửa thế nào?
+**Scenario D — `OR` leaks tenant data.** SQL is `tenant_id = $1 AND status = $2 OR status = $3`. Tenant A sees tenant B's records. How do you fix it?
 
-**Phân tích:** Đưa các nhánh OR vào ngoặc để điều kiện tenant bao trùm toàn bộ, hoặc dùng điều kiện membership đã bind. Đồng thời kiểm tra quyền theo đối tượng/phạm vi và có ca test kết hợp.
+**Analysis:** Wrap the `OR` branches in parentheses so the tenant condition wraps the whole filter, or use a bound membership condition. Also verify object/scope permissions and add combined tests.
 
-**Tình huống E — Wildcard trong contains.** Người dùng nhập `%` và query `ILIKE $1` trả nhiều kết quả. Có phải SQL injection?
+**Scenario E — Wildcards in `contains`.** A user enters `%` and an `ILIKE $1` query returns many rows. Is this SQL injection?
 
-**Phân tích:** Không, nếu SQL text không đổi. Đây là ý nghĩa wildcard trong LIKE. Nếu nghiệp vụ là tìm nguyên văn, escape pattern theo cú pháp đúng.
+**Analysis:** No, if the SQL text did not change. That is `LIKE` wildcard semantics. If the business intent is literal substring matching, escape patterns using proper syntax.
 
-**Tình huống F — Thêm BETWEEN.** Nhóm phát triển thêm toán tử `between` cho ngày tạo và chỉ kiểm tra value là object. Còn thiếu gì?
+**Scenario F — Adding `BETWEEN`.** The team adds a `between` operator for creation dates and only checks that `value` is an object. What is missing?
 
-**Phân tích:** Cần kiểm tra hai timestamp thực sự hợp lệ, thứ tự từ/trước, giới hạn khoảng, ngữ nghĩa inclusive/exclusive, allowlist tương ứng và bind cả hai giá trị.
+**Analysis:** Validate that both timestamps are genuinely valid, check start/end ordering, bound the range span, define inclusive/exclusive semantics, update the allowlist, and bind both values.
 
-**Tình huống G — Filter do AI đề xuất.** Trợ lý AI tạo một JSON filter có field `internalNotes`. Vì đầu ra là JSON hợp lệ, API có thể sử dụng trực tiếp không?
+**Scenario G — AI-proposed filter.** An AI assistant generates a JSON filter targeting `internalNotes`. Since the output is valid JSON, can the API execute it directly?
 
-**Phân tích:** Không. JSON do mô hình tạo vẫn là dữ liệu bên ngoài hợp đồng. Server phải áp cùng allowlist field/operator/value và quyền đọc như mọi request khác; không cho mô hình quyền mở rộng cú pháp hoặc dữ liệu.
+**Analysis:** No. Model-generated JSON is still untrusted external input. The server must enforce the exact same field/operator/value allowlists and read permissions as any other request; never grant models authority to expand syntax or data scope.
 
-## 20. Checklist khi review dynamic SQL
+## 20. Dynamic SQL Review Checklist
 
-- [ ] Từng **field** công khai có ánh xạ rõ sang cột/biểu thức SQL do server quản lý.
-- [ ] Từng field có **operator allowlist riêng**, không tự động chia sẻ mọi toán tử.
-- [ ] Mỗi cặp field/operator định nghĩa **kiểu value, miền giá trị, giới hạn** và cách dịch SQL.
-- [ ] Tất cả **giá trị** được bind qua API của driver; không nối values vào SQL text.
-- [ ] Tên cột, toán tử, hướng sort, phép kết hợp logic đến từ **hằng số hoặc AST được server kiểm soát**.
-- [ ] `IN` có giới hạn mảng, handling rỗng/trùng/null rõ ràng.
-- [ ] `LIKE` có quy tắc wildcard; dữ liệu nguyên văn được escape theo ngữ pháp pattern nếu cần.
-- [ ] `NULL`/`BETWEEN` có ngữ nghĩa riêng và validation tương ứng khi được hỗ trợ.
-- [ ] Các nhóm `AND/OR` có ngoặc và không bao phủ sai điều kiện tenant/quyền.
-- [ ] Body, số filter, độ sâu và chi phí truy vấn có giới hạn hữu hạn.
-- [ ] Endpoint và worker kiểm tra **authentication, authorization** theo người dùng/tenant/tài nguyên.
-- [ ] ORM/query builder được kiểm tra tại các đường raw/literal, identifier và dynamic expression.
-- [ ] Có unit/integration test chứng minh SQL text không chứa trực tiếp payload và không truy cập dữ liệu ngoài quyền.
-- [ ] Bộ lọc được lưu hoặc đưa qua queue vẫn được kiểm tra tại **lần thực thi**.
-- [ ] Log/audit hỗ trợ điều tra mà không lộ nội dung nhạy cảm hay chi tiết SQL không cần thiết.
+- [ ] Every public **field** maps explicitly to a server-managed SQL column or expression.
+- [ ] Every field has its **own operator allowlist**, rather than sharing all operators automatically.
+- [ ] Each field/operator pair defines **value type, domain, bounds**, and SQL translation.
+- [ ] All **values** are bound via the driver's API; never concatenate values into SQL text.
+- [ ] Column names, operators, sort directions, and logical combinators come from **server-controlled constants or ASTs**.
+- [ ] `IN` enforces array bounds and explicit handling for empty/duplicate/null items.
+- [ ] `LIKE` defines wildcard rules; literal text is escaped per pattern grammar if needed.
+- [ ] `NULL`/`BETWEEN` have dedicated semantics and matching validation when supported.
+- [ ] `AND/OR` groups are parenthesized and cannot wrap or weaken tenant/permission clauses.
+- [ ] Body size, filter count, nesting depth, and query cost have finite limits.
+- [ ] Endpoints and workers enforce **authentication and authorization** per user/tenant/resource.
+- [ ] ORMs/query builders are audited at raw/literal, identifier, and dynamic expression paths.
+- [ ] Unit/integration tests prove SQL text never directly embeds payloads and never accesses unauthorized data.
+- [ ] Stored or queued filters are re-validated at **execution time**.
+- [ ] Logs/audits support investigation without leaking sensitive contents or unnecessary SQL details.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Filter operator allowlist** là lựa chọn có chủ đích những **phép lọc được phép cho từng field**, không phải danh sách ký tự cấm.
-- SQL động an toàn cần tách ba vai trò: **field và operator do server kiểm soát**, **value được validate và bind**.
-- **Prepared statements không tự bảo vệ** tên cột, toán tử hoặc biểu thức `ORDER BY` nếu chúng đến từ client.
-- Các phép như `IN`, `LIKE`, `BETWEEN` và `IS NULL` có hợp đồng value và ngữ nghĩa riêng; phải kiểm soát rõ khi cấp phép.
-- **AND/OR và dấu ngoặc** có thể thay đổi phạm vi dữ liệu; điều kiện tenant/quyền phải nằm ngoài nhánh logic do client được chọn.
-- Giới hạn độ phức tạp, kiểm tra quyền, quyền tối thiểu, timeout và kiểm thử là các lớp phòng vệ bổ trợ cho việc giữ ranh giới **dữ liệu → SQL syntax**.
+- A **filter operator allowlist** is an intentional selection of **permitted filter operations per field**, not a list of banned characters.
+- Safe dynamic SQL separates three roles: **server-controlled field and operator**, and **validated, bound value**.
+- **Prepared statements do not automatically protect** column names, operators, or `ORDER BY` expressions if they originate from clients.
+- Operations like `IN`, `LIKE`, `BETWEEN`, and `IS NULL` carry distinct value contracts and semantics; control them explicitly when enabled.
+- **`AND/OR` and parentheses** can alter data scope; tenant and authorization clauses must sit outside client-selectable logic branches.
+- Complexity limits, authorization checks, least privilege, timeouts, and testing reinforce the boundary between **data and SQL syntax**.

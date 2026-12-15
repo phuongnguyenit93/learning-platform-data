@@ -1,504 +1,504 @@
-# Session compromise — Ứng phó khi phiên đăng nhập bị chiếm đoạt
+# Session compromise — Responding when a login session is hijacked
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một người dùng có thể đăng nhập đúng mật khẩu, hoàn tất MFA và nhận session hợp lệ. Sau đó attacker lấy được session cookie, refresh token hoặc quyền điều khiển browser đang mở. Attacker có thể tiếp tục hành động dưới danh tính người dùng mà không cần thực hiện lại bước xác thực ban đầu. Nếu hệ thống chỉ kiểm tra mật khẩu lúc đăng nhập và không có cơ chế quản lý vòng đời session, việc đổi mật khẩu có thể không chấm dứt được phiên bị chiếm.
+A user may enter the correct password, complete MFA, and receive a valid session. Afterwards, an attacker obtains the session cookie, refresh token, or control over an open browser. The attacker can continue acting under the user's identity without repeating the initial authentication steps. If the system checks the password only at login and lacks session lifecycle management, changing the password may fail to terminate the compromised session.
 
-**Session compromise (chiếm đoạt phiên)** là sự cố trong đó một bên không được phép có được hoặc sử dụng quyền đại diện của một session đã được xác thực. Attacker có thể đánh cắp session identifier, cookie, bearer token, refresh token, điều khiển thiết bị hoặc lợi dụng session fixation để gắn phiên của mình với lần đăng nhập của nạn nhân. Hậu quả phụ thuộc quyền của principal, thời hạn và phạm vi session, loại token, khả năng thu hồi và các kiểm soát bổ sung ở từng hành động.
+**Session compromise** is an incident in which an unauthorized party obtains or uses the delegated authority of an authenticated session. An attacker may steal a session identifier, cookie, bearer token, or refresh token, control a device, or exploit session fixation to bind their session to the victim's login. Consequences depend on the principal's privileges, session lifetime and scope, token type, revocation capabilities, and additional per-action controls.
 
-**Incident response cho session compromise** là quy trình phát hiện, xác minh, giới hạn tác động, thu hồi trạng thái xác thực bị ảnh hưởng, loại bỏ nguyên nhân, khôi phục quyền truy cập an toàn, bảo toàn bằng chứng và cải thiện hệ thống. Phản ứng cần nhanh vì attacker có thể đang sử dụng phiên; đồng thời phải chính xác để tránh làm mất bằng chứng hoặc khóa nhầm nhiều người dùng.
+**Incident response for session compromise** is the process of detecting, verifying, limiting impact, revoking affected authentication state, removing root causes, securely restoring access, preserving evidence, and improving the system. The response must be fast because the attacker may actively be using the session; at the same time, it must be precise to avoid destroying evidence or locking out many legitimate users.
 
-Bài học thuộc chương **Incident response** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun tìm hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Session compromise nối các chủ đề này trong một tình huống thực tế: một credential phiên đã vượt qua xác thực nhưng bị sử dụng sai chủ thể hoặc sai ngữ cảnh.
+This lesson belongs to the **Incident response** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module explores identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Session compromise connects these topics in a real-world scenario: a session credential has passed authentication yet is being used by the wrong party or in the wrong context.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt session hijacking, session fixation, token theft, refresh-token reuse và device compromise.
-- Nhận diện tín hiệu session bất thường mà không kết luận từ một dấu hiệu đơn lẻ.
-- Phân loại mức độ sự cố theo tài khoản, quyền, dữ liệu và phạm vi ảnh hưởng.
-- Bảo toàn log, audit, trace và metadata mà không làm lộ thêm token hoặc secret.
-- Thu hồi đúng session, token family, device credential và grant bị ảnh hưởng.
-- Hiểu giới hạn thu hồi access token dạng JWT tự chứa và lựa chọn kiểm soát phù hợp.
-- Điều phối containment, eradication, recovery và thông báo người dùng.
-- Thiết kế session lifecycle, cookie, refresh-token rotation và step-up để giảm tác động.
-- Xây dựng playbook, Java/SQL minh họa, bảng kiểm thử và checklist ứng phó.
+- Distinguish session hijacking, session fixation, token theft, refresh-token reuse, and device compromise.
+- Identify anomalous session signals without jumping to conclusions from a single indicator.
+- Classify incident severity by account, privileges, data, and blast radius.
+- Preserve logs, audits, traces, and metadata without exposing additional tokens or secrets.
+- Revoke the right affected sessions, token families, device credentials, and grants.
+- Understand revocation limitations of self-contained JWT access tokens and choose appropriate controls.
+- Coordinate containment, eradication, recovery, and user communication.
+- Design session lifecycles, cookies, refresh-token rotation, and step-up to reduce impact.
+- Build playbooks, illustrative Java/SQL examples, test matrices, and response checklists.
 
-## 1. Session là gì và khi nào bị compromise?
+## 1. What Is a Session and When Is It Compromised?
 
-Session là trạng thái xác thực được hệ thống duy trì sau khi người dùng hoặc workload chứng minh danh tính. Session cho phép client tiếp tục thực hiện request mà không phải lặp lại toàn bộ authentication ceremony ở mọi lần gọi.
+A session is authentication state maintained by a system after a user or workload proves its identity. A session allows a client to keep making requests without repeating the entire authentication ceremony on every call.
 
-Một session có thể được biểu diễn bằng:
+A session may be represented by:
 
-- Session identifier ngẫu nhiên trong cookie của browser.
-- Refresh token hoặc token family trên ứng dụng native.
-- Access token có thời hạn ngắn.
-- Server-side session record gắn với principal, device và authentication context.
-- Một tập credential liên kết với phiên đăng nhập SSO.
-- Device-bound key hoặc proof-of-possession credential được dùng để chứng minh thiết bị.
+- A random session identifier in a browser cookie.
+- A refresh token or token family on a native application.
+- A short-lived access token.
+- A server-side session record bound to a principal, device, and authentication context.
+- A set of credentials linked to an SSO login session.
+- A device-bound key or proof-of-possession credential used to prove the device.
 
-Session không đồng nghĩa với một cookie hay một JWT. Cookie chỉ là phương tiện truyền session identifier; JWT là định dạng token có thể mang claims; server-side session là trạng thái mà hệ thống dùng để kiểm tra phiên còn hợp lệ hay không.
+A session is not synonymous with a cookie or a JWT. A cookie is only a transport mechanism for a session identifier; a JWT is a token format that can carry claims; a server-side session is state the system uses to check whether a session remains valid.
 
-### Session compromise
+### Session Compromise
 
-Session bị compromise khi attacker có thể sử dụng session hoặc bằng chứng phiên thay cho chủ thể hợp pháp. Một số trường hợp:
+A session is compromised when an attacker can use the session or session proof on behalf of the legitimate subject. Cases include:
 
-- Attacker sao chép session cookie từ browser hoặc malware.
-- Refresh token bị lấy từ file, log, backup hoặc memory.
-- Attacker điều khiển browser qua malware hoặc extension độc hại.
-- Session identifier được cố định trước đăng nhập rồi nạn nhân vô tình xác thực trên phiên attacker biết.
-- Token bị gửi tới sai audience hoặc bị chuyển tiếp tới dịch vụ không được phép.
-- Người dùng phê duyệt push MFA sau khi attacker đã khởi tạo đăng nhập.
-- Thiết bị bị mất khi session vẫn còn hiệu lực.
-- Một tài khoản đặc quyền để phiên mở trên máy dùng chung hoặc máy không được quản lý.
+- An attacker copies a session cookie from a browser or via malware.
+- A refresh token is extracted from files, logs, backups, or memory.
+- An attacker controls the browser via malware or a malicious extension.
+- A session identifier is fixed prior to login and the victim inadvertently authenticates onto the session known to the attacker.
+- A token is sent to the wrong audience or forwarded to an unauthorized service.
+- A user approves push MFA after an attacker initiated the login.
+- A device is lost while a session remains valid.
+- A privileged account leaves an open session on a shared or unmanaged machine.
 
-### Phân biệt các khái niệm
+### Distinguishing Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Session hijacking** | Attacker chiếm session đang hoạt động | Đánh cắp cookie và gửi request thay người dùng |
-| **Session fixation** | Attacker khiến nạn nhân dùng session identifier mà attacker biết trước | Session ID không được rotate sau login |
-| **Token theft** | Access/refresh token bị lấy khỏi nơi lưu hoặc trên đường truyền | Token xuất hiện trong log hoặc malware đọc storage |
-| **Refresh-token reuse** | Token đã được rotate hoặc consume lại xuất hiện | Attacker và client cùng dùng một refresh token |
-| **Credential compromise** | Mật khẩu, passkey hoặc secret xác thực bị lộ | Password bị phishing |
-| **Device compromise** | Attacker kiểm soát hoặc có quyền cao trên thiết bị | Malware đọc browser state |
-| **Account takeover** | Attacker kiểm soát account đủ lâu hoặc đủ rộng để thay đổi quyền/credential | Đổi email recovery, thêm passkey lạ |
+| **Session hijacking** | Attacker takes over an active session | Stealing a cookie and sending requests as the user |
+| **Session fixation** | Attacker forces victim to use a session identifier known in advance | Session ID not rotated after login |
+| **Token theft** | Access/refresh token stolen from storage or in transit | Token appears in logs or malware reads storage |
+| **Refresh-token reuse** | A rotated or consumed token reappears | Both attacker and client use the same refresh token |
+| **Credential compromise** | Password, passkey, or auth secret exposed | Phished password |
+| **Device compromise** | Attacker controls or has high privilege on a device | Malware reads browser state |
+| **Account takeover** | Attacker controls the account long or broadly enough to alter privileges/credentials | Changing recovery email, adding an unfamiliar passkey |
 
-Một session compromise có thể dẫn đến account takeover, nhưng hai khái niệm không hoàn toàn giống nhau. Có thể thu hồi một session bị lộ mà không có bằng chứng attacker đã thay đổi credential hoặc kiểm soát toàn bộ account.
+A session compromise can lead to account takeover, though the two concepts are not identical. An exposed session can be revoked without evidence that the attacker modified credentials or took control of the whole account.
 
-## 2. Đường tấn công thường gặp
+## 2. Common Attack Paths
 
-### Đánh cắp cookie hoặc bearer token
+### Stealing Cookies or Bearer Tokens
 
-Cookie session và bearer token thường mang quyền sử dụng trực tiếp. Nếu attacker lấy được giá trị còn hiệu lực, họ có thể gửi request như client hợp lệ.
+Session cookies and bearer tokens typically carry direct usage authority. If an attacker obtains a valid value, they can send requests like a legitimate client.
 
-Nguồn rò rỉ có thể gồm:
+Leak sources may include:
 
-- XSS hoặc script injection đọc token trong JavaScript storage.
-- Malware, browser extension hoặc remote access tool.
-- Log, telemetry, crash dump hoặc support bundle.
-- URL, query string, referrer hoặc redirect không an toàn.
-- Backup thiết bị hoặc app data không được bảo vệ.
-- Máy tính dùng chung, clipboard hoặc profile browser đồng bộ.
-- Proxy/debug tooling ghi lại Authorization header.
-- Screenshot hoặc file export chứa session material.
+- XSS or script injection reading tokens from JavaScript storage.
+- Malware, browser extensions, or remote access tools.
+- Logs, telemetry, crash dumps, or support bundles.
+- Insecure URLs, query strings, referrers, or redirects.
+- Unprotected device backups or app data.
+- Shared computers, clipboards, or synced browser profiles.
+- Proxy/debug tooling recording Authorization headers.
+- Screenshots or exported files containing session material.
 
-TLS bảo vệ dữ liệu trên đường truyền giữa các điểm kết thúc TLS, nhưng không bảo vệ token sau khi nó đã được giải mã tại browser, ứng dụng, proxy hoặc server.
+TLS protects data in transit between TLS termination points, but does not protect tokens after decryption at the browser, application, proxy, or server.
 
-### Session fixation
+### Session Fixation
 
-Trong session fixation, attacker biết trước session identifier và tìm cách khiến nạn nhân đăng nhập bằng chính identifier đó. Sau khi nạn nhân đăng nhập, attacker dùng identifier đã biết để truy cập session đã xác thực.
+In session fixation, the attacker knows a session identifier beforehand and tricks the victim into signing in with that exact identifier. After the victim authenticates, the attacker uses the known identifier to access the authenticated session.
 
-Biện pháp cốt lõi là tạo session identifier mới sau authentication và sau thay đổi đặc quyền; vô hiệu hóa identifier cũ. Không chấp nhận session ID do client tự chọn hoặc giữ nguyên ID trước và sau đăng nhập.
+The core defense is generating a new session identifier after authentication and after privilege changes, and invalidating the old identifier. Never accept client-chosen session IDs or preserve the same ID before and after login.
 
-### Refresh-token theft và reuse
+### Refresh-Token Theft and Reuse
 
-Refresh token có thể sống lâu hơn access token. Nếu attacker lấy được refresh token, họ có thể xin access token mới cho tới khi token bị thu hồi hoặc hết hạn.
+Refresh tokens can live longer than access tokens. If an attacker obtains a refresh token, they can request new access tokens until the token is revoked or expires.
 
-Refresh-token rotation phát hành token mới sau mỗi lần sử dụng. Nếu token cũ đã được rotate nhưng xuất hiện lại, authorization server có thể phát hiện reuse và thu hồi token family. Cần tính tới retry và concurrent refresh hợp lệ để tránh false positive; client nên đồng bộ refresh trong một transaction hoặc single-flight mechanism.
+Refresh-token rotation issues a new token on every use. If an already-rotated old token reappears, the authorization server can detect reuse and revoke the token family. Account for legitimate retries and concurrent refreshes to avoid false positives; clients should synchronize refreshes in a single transaction or single-flight mechanism.
 
-### XSS, CSRF và browser compromise
+### XSS, CSRF, and Browser Compromise
 
-- XSS có thể thực thi script trong origin ứng dụng và thao túng phiên.
-- CSRF lợi dụng việc browser tự gửi cookie để ép người dùng thực hiện hành động ngoài ý muốn.
-- HttpOnly giảm khả năng JavaScript đọc cookie nhưng không ngăn XSS gửi request cùng origin.
-- SameSite và CSRF token giúp giảm CSRF nhưng không thay thế authorization.
-- Malware/extension có thể hoạt động ngoài các bảo vệ của trang web.
+- XSS can execute scripts within the application origin and manipulate the session.
+- CSRF exploits browsers automatically sending cookies to force unintended user actions.
+- `HttpOnly` reduces JavaScript's ability to read cookies, but does not stop XSS from sending same-origin requests.
+- `SameSite` and CSRF tokens mitigate CSRF, but do not replace authorization.
+- Malware/extensions can operate outside webpage protections.
 
-### Phishing và MFA fatigue
+### Phishing and MFA Fatigue
 
-Attacker có thể lừa người dùng nhập password, mã OTP hoặc approve push challenge. Sau khi authentication hoàn tất, attacker lấy session hoặc token. Khi điều tra, cần kiểm tra cả nguồn xác thực ban đầu, thiết bị, MFA event và thời điểm session được tạo.
+Attackers may trick users into entering passwords, OTP codes, or approving push challenges. Once authentication completes, the attacker captures the session or token. When investigating, check the initial authentication source, device, MFA events, and session creation time.
 
-### Token leakage qua hệ thống trung gian
+### Token Leakage Through Intermediaries
 
-Token có thể bị gửi nhầm tới API khác, ghi vào tracing attribute hoặc bị forward qua service không đúng audience. Cần kiểm tra issuer, audience, scope, actor/delegation chain và nơi token xuất hiện. Một token hợp lệ về chữ ký vẫn có thể bị sử dụng sai trust boundary.
+Tokens may be sent to the wrong API, recorded in tracing attributes, or forwarded through services with the wrong audience. Check issuer, audience, scope, actor/delegation chain, and where the token appeared. A token with a valid signature can still be used across the wrong trust boundary.
 
-## 3. Dấu hiệu phát hiện session compromise
+## 3. Indicators of Session Compromise
 
-Không có một tín hiệu đơn lẻ nào luôn chứng minh session bị chiếm. Hệ thống cần kết hợp hành vi, thiết bị, mạng, session lifecycle và sự kiện thay đổi credential.
+No single signal always proves a session is hijacked. Systems must combine behavior, device, network, session lifecycle, and credential change events.
 
-### Tín hiệu kỹ thuật
+### Technical Signals
 
-- Cùng một session identifier được dùng đồng thời từ hai môi trường không hợp lý.
-- Session xuất hiện từ device/browser mới ngay sau khi token bị lộ hoặc refresh-token reuse.
-- Thay đổi đột ngột về network/ASN, vị trí hoặc client characteristics.
-- Refresh token cũ được dùng sau khi đã rotate.
-- Session tiếp tục hoạt động sau logout/revocation mà theo thiết kế phải bị vô hiệu.
-- Nhiều lần step-up hoặc MFA prompt không do người dùng khởi tạo.
-- Session thực hiện hành động hiếm hoặc có giá trị cao sau thời gian không hoạt động.
-- Một session dùng endpoint/admin API không phù hợp với lịch sử principal.
-- Device credential hoặc certificate bị revoke nhưng vẫn có request được chấp nhận.
-- Session có authentication age hoặc assurance thấp nhưng thực hiện hành động yêu cầu step-up.
+- The same session identifier is used concurrently from two implausible environments.
+- A session appears from a new device/browser right after token exposure or refresh-token reuse.
+- Sudden shift in network/ASN, location, or client characteristics.
+- An old refresh token is used after rotation.
+- A session continues acting after logout/revocation when design dictates invalidation.
+- Multiple step-up or MFA prompts not initiated by the user.
+- A session performs rare or high-value actions after an idle period.
+- A session uses endpoints/admin APIs inconsistent with the principal's history.
+- A revoked device credential or certificate still has requests accepted.
+- A session with low authentication age or assurance executes an action requiring step-up.
 
-### Tín hiệu nghiệp vụ
+### Business Signals
 
-- Thay email, phone, recovery method hoặc passkey rồi lập tức chuyển tiền/export dữ liệu.
-- Tạo API key, thêm OAuth grant hoặc thêm thiết bị mới bất thường.
-- Đọc lượng lớn dữ liệu hoặc truy cập nhiều tenant trong thời gian ngắn.
-- Thay đổi quyền, tạo user/admin hoặc sửa audit settings.
-- Thực hiện refund, payout hoặc thay đổi thông tin thanh toán.
-- Tạo nhiều recovery request hoặc yêu cầu support reset credential sau login lạ.
+- Changing email, phone, recovery method, or passkey followed immediately by money transfers/data exports.
+- Creating API keys, adding OAuth grants, or registering unusual new devices.
+- Reading large volumes of data or accessing multiple tenants in a short span.
+- Modifying permissions, creating users/admins, or altering audit settings.
+- Issuing refunds, payouts, or changing payment details.
+- Creating multiple recovery requests or asking support to reset credentials after an unusual login.
 
-### Tín hiệu người dùng báo cáo
+### User-Reported Signals
 
-- Người dùng thấy thông báo đăng nhập hoặc thiết bị lạ.
-- Email thông báo thay đổi mật khẩu/credential mà họ không thực hiện.
-- Có giao dịch hoặc hoạt động không nhận ra.
-- Người dùng bị đăng xuất bất ngờ hoặc nhận MFA prompt liên tục.
-- Người dùng nhận thông báo session vẫn hoạt động sau khi đã logout.
+- User sees unfamiliar login or device notifications.
+- Email notifications for password/credential changes they did not perform.
+- Unrecognized transactions or activity.
+- User is unexpectedly logged out or receives continuous MFA prompts.
+- User notices a session remains active after logging out.
 
-### Không dựa tuyệt đối vào IP hoặc địa lý
+### Do Not Rely Exclusively on IP or Geography
 
-IP có thể thay đổi do mạng di động, VPN, proxy doanh nghiệp hoặc roaming. Geo-IP không xác định chính xác vị trí người dùng. User-agent có thể bị giả mạo. Dùng các tín hiệu này làm risk input, kết hợp thời gian, device-bound key, hành động, lịch sử và mức assurance; không tự động kết luận compromise chỉ vì một IP mới.
+IPs can change due to mobile networks, VPNs, corporate proxies, or roaming. Geo-IP does not pinpoint a user's exact location. User-agents can be spoofed. Use these signals as risk inputs combined with timing, device-bound keys, actions, history, and assurance level; do not automatically conclude compromise solely from a new IP.
 
-## 4. Phân loại mức độ sự cố
+## 4. Incident Severity Classification
 
-Severity cần phản ánh cả khả năng compromise và tác động. Một session bị lộ của account đọc dữ liệu công khai khác với session quản trị có quyền thay đổi credential và cấu hình bảo mật.
+Severity must reflect both compromise likelihood and impact. An exposed session for an account reading public data differs from an admin session authorized to alter credentials and security configurations.
 
-### Ma trận đánh giá
+### Assessment Matrix
 
-| Yếu tố | Rủi ro thấp hơn | Rủi ro cao hơn |
+| Factor | Lower Risk | Higher Risk |
 | --- | --- | --- |
-| Principal | Account thử nghiệm/quyền hạn thấp | Admin, finance, support, service principal |
-| Quyền session | Read-only, scope hẹp | Write, approve, export, credential management |
-| Dữ liệu | Dữ liệu công khai/ít nhạy cảm | PII, tài chính, bí mật, dữ liệu nhiều tenant |
-| Bằng chứng | Một tín hiệu chưa xác minh | Token reuse, hành động trái phép, user xác nhận |
-| Phạm vi | Một session, một thiết bị | Nhiều account, nhiều session hoặc workload |
-| Thời gian | Đã thu hồi, không có hoạt động sau đó | Attacker còn hoạt động hoặc persistence |
-| Credential khác | Chưa có dấu hiệu thay đổi | Email recovery, passkey, MFA hoặc quyền đã bị thay |
+| Principal | Test/low-privilege account | Admin, finance, support, service principal |
+| Session privileges | Read-only, narrow scope | Write, approve, export, credential management |
+| Data | Public/low-sensitivity data | PII, financial, secrets, multi-tenant data |
+| Evidence | Single unconfirmed signal | Token reuse, unauthorized actions, user confirmation |
+| Scope | One session, one device | Multiple accounts, multiple sessions, or workloads |
+| Timing | Already revoked, no subsequent activity | Attacker still active or established persistence |
+| Other credentials | No signs of alteration | Recovery email, passkey, MFA, or privileges changed |
 
-### Ví dụ phân loại
+### Classification Examples
 
-- **Sev 1 / Critical:** Session đặc quyền bị chiếm, có hành động trái phép, attacker tạo persistence hoặc truy cập dữ liệu nhạy cảm quy mô lớn.
-- **Sev 2 / High:** Có bằng chứng token/session bị sử dụng bởi bên không được phép, nhưng phạm vi đang giới hạn.
-- **Sev 3 / Medium:** Có tín hiệu bất thường đáng tin cậy, chưa xác nhận hành động trái phép; cần containment phòng ngừa.
-- **Sev 4 / Low:** Một cảnh báo yếu hoặc false positive có thể giải thích được; tiếp tục theo dõi và cải thiện detection.
+- **Sev 1 / Critical:** Privileged session hijacked, unauthorized actions taken, attacker established persistence, or large-scale sensitive data access.
+- **Sev 2 / High:** Evidence that token/session is used by an unauthorized party, with currently bounded scope.
+- **Sev 3 / Medium:** Credible anomalous signals without confirmed unauthorized actions yet; preventive containment required.
+- **Sev 4 / Low:** Weak alert or explainable false positive; continue monitoring and tuning detection.
 
-Tên severity và ngưỡng thực tế phải theo incident policy của tổ chức. Nếu chưa biết phạm vi, tạm phân loại theo kịch bản rủi ro cao hợp lý và giảm severity khi có bằng chứng.
+Actual severity names and thresholds must follow organizational incident policy. When scope is unknown, provisionally classify under a reasonably high-risk scenario and downgrade as evidence warrants.
 
-## 5. Quy trình ứng phó tổng thể
+## 5. Overall Response Process
 
-Một incident session compromise thường đi qua các pha:
+A session compromise incident typically moves through these phases:
 
-1. Detect và triage.
+1. Detect and triage.
 2. Preserve evidence.
-3. Contain session/token và ngăn hành động tiếp diễn.
-4. Eradicate nguyên nhân và persistence.
-5. Recover account/device/service an toàn.
-6. Monitor hậu sự cố và xác nhận không tái diễn.
-7. Review, báo cáo và cải thiện kiểm soát.
+3. Contain sessions/tokens and halt ongoing actions.
+4. Eradicate root causes and persistence.
+5. Safely recover accounts/devices/services.
+6. Monitor post-incident and confirm no recurrence.
+7. Review, report, and improve controls.
 
 ```mermaid
 flowchart TD
-    A[Alert hoặc user report] --> B[Triage: xác minh principal, session, risk]
-    B --> C[Preserve evidence và timeline]
-    C --> D{Có bằng chứng compromise đáng tin?}
-    D -->|Có hoặc rủi ro cao| E[Contain: revoke session/token/device]
-    D -->|Chưa rõ| F[Step-up, hạn chế hành động và điều tra]
+    A[Alert or user report] --> B[Triage: verify principal, session, risk]
+    B --> C[Preserve evidence and timeline]
+    C --> D{Credible evidence of compromise?}
+    D -->|Yes or high risk| E[Contain: revoke session/token/device]
+    D -->|Unclear| F[Step-up, restrict actions and investigate]
     F --> E
-    E --> G[Eradicate: sửa nguyên nhân, loại persistence]
-    G --> H[Recover: verify user và enroll credential an toàn]
-    H --> I[Monitor: kiểm tra session mới và hành vi]
+    E --> G[Eradicate: fix root cause, remove persistence]
+    G --> H[Recover: verify user and enroll safe credentials]
+    H --> I[Monitor: check new sessions and behavior]
     I --> J[Post-incident review]
 ```
 
-Không chờ điều tra hoàn tất mới containment nếu attacker có thể tiếp tục thực hiện hành động nguy hiểm. Với hành động phá hủy bằng chứng hoặc ảnh hưởng nhiều người dùng, phối hợp incident commander và owner dịch vụ theo quy trình.
+Do not wait for investigation to finish before containing if the attacker can keep performing dangerous actions. For actions that destroy evidence or impact many users, coordinate with the incident commander and service owners per procedure.
 
-## 6. Triage trong giai đoạn đầu
+## 6. Early-Stage Triage
 
-Mục tiêu triage là xác định nhanh session nào, principal nào, quyền gì và liệu attacker còn hoạt động hay không.
+Triage aims to quickly identify which session, which principal, which privileges, and whether the attacker is still active.
 
-### Câu hỏi cần trả lời
+### Questions to Answer
 
-- Ai là principal và session thuộc account/tenant nào?
-- Session ID/reference, device reference và token family nào liên quan?
-- Session được tạo khi nào, bằng phương thức xác thực nào?
-- MFA có được yêu cầu và hoàn tất không? Có prompt bất thường không?
-- Có step-up hoặc reauthentication gần thời điểm sự cố không?
-- Session đã truy cập resource/action nào?
-- Có refresh-token reuse hoặc revocation event không?
-- Có credential, recovery method hoặc role nào bị thay đổi?
-- Có session khác hoặc device khác cùng account bị ảnh hưởng?
-- Dữ liệu nào đã bị đọc, sửa, export hoặc xóa?
-- Có dấu hiệu attacker vẫn còn quyền truy cập?
+- Who is the principal, and which account/tenant owns the session?
+- Which session ID/reference, device reference, and token family are involved?
+- When was the session created, and via which authentication method?
+- Was MFA required and completed? Were there anomalous prompts?
+- Was there step-up or reauthentication near the incident time?
+- Which resources/actions did the session access?
+- Were there refresh-token reuse or revocation events?
+- Were any credentials, recovery methods, or roles modified?
+- Are other sessions or devices on the same account affected?
+- What data was read, modified, exported, or deleted?
+- Are there signs the attacker still has access?
 
-### Phạm vi điều tra
+### Investigation Scope
 
-Bắt đầu từ session nghi vấn, rồi mở rộng theo quan hệ:
+Start from the suspected session, then expand by relationships:
 
-- Các session khác của cùng subject.
-- Refresh-token family và device credential liên quan.
-- Các access token được phát hành từ session.
-- OAuth grant, passkey, TOTP và recovery method.
-- Tài khoản liên kết/SSO và IdP session nếu có.
-- API key hoặc service credential được tạo trong khoảng thời gian nghi vấn.
-- Các account/tenant/resource bị session truy cập.
-- Các dịch vụ nhận token từ cùng issuer hoặc audience.
+- Other sessions of the same subject.
+- Related refresh-token families and device credentials.
+- Access tokens issued from the session.
+- OAuth grants, passkeys, TOTP, and recovery methods.
+- Linked/SSO accounts and IdP sessions if applicable.
+- API keys or service credentials created during the suspicious window.
+- Accounts/tenants/resources accessed by the session.
+- Services accepting tokens from the same issuer or audience.
 
-Không mặc định mọi session của toàn hệ thống đều bị compromise. Mở rộng phạm vi theo bằng chứng về credential, signing key, issuer hoặc control plane bị ảnh hưởng.
+Do not assume every session system-wide is compromised. Expand scope based on evidence of affected credentials, signing keys, issuers, or control planes.
 
-## 7. Bảo toàn bằng chứng
+## 7. Preserving Evidence
 
-Containment nhanh là cần thiết, nhưng việc xóa session hoặc reset thiết bị trước khi ghi nhận metadata có thể làm mất bằng chứng. Thu thập metadata tối thiểu trước hoặc song song với containment; không trì hoãn revoke chỉ để có một bản ghi hoàn hảo.
+Fast containment is essential, yet deleting sessions or resetting devices before recording metadata can destroy evidence. Collect minimum metadata before or alongside containment; do not delay revocation just for a perfect record.
 
-### Bằng chứng cần giữ
+### Evidence to Retain
 
-| Nhóm | Dữ liệu cần thiết | Lưu ý |
+| Category | Required Data | Notes |
 | --- | --- | --- |
-| Session metadata | Session reference, created/last-seen, expiry, status, device reference | Không export raw session secret |
-| Authentication event | Method, factor, assurance, outcome, timestamp | Không lưu password/OTP/assertion thô |
-| Token lifecycle | Token family reference, jti/reference, issued/rotated/revoked time | Không lưu bearer token nguyên vẹn |
-| Request activity | Route/action, resource reference, result, timestamp | Giảm thiểu PII |
-| Device/network | Risk signal, normalized device/network class | IP đầy đủ chỉ trong evidence store được phân quyền khi cần |
-| Authorization | Scope, permission, policy version, decision | Không ghi toàn bộ token |
-| Account changes | Password reset, email/recovery changes, passkey enrollment | Ghi actor và source |
-| Administrative action | Ai revoke, khi nào, lý do, ticket/incident reference | Audit append-only |
-| Infrastructure | Gateway/auth logs, IdP/MFA provider status, deployment changes | Đồng bộ thời gian và nguồn |
+| Session metadata | Session reference, created/last-seen, expiry, status, device reference | Do not export raw session secrets |
+| Authentication events | Method, factor, assurance, outcome, timestamp | Do not store raw passwords/OTPs/assertions |
+| Token lifecycle | Token family reference, jti/reference, issued/rotated/revoked times | Do not store intact bearer tokens |
+| Request activity | Route/action, resource reference, result, timestamp | Minimize PII |
+| Device/network | Risk signal, normalized device/network class | Full IP only in restricted evidence store when needed |
+| Authorization | Scope, permissions, policy version, decision | Do not log full tokens |
+| Account changes | Password reset, email/recovery changes, passkey enrollment | Record actor and source |
+| Administrative actions | Who revoked, when, reason, ticket/incident reference | Append-only audit |
+| Infrastructure | Gateway/auth logs, IdP/MFA provider status, deployment changes | Synchronized timestamps and sources |
 
-### Chain of custody
+### Chain of Custody
 
-- Ghi người thu thập, thời điểm, nguồn và lý do.
-- Dùng storage có access control và integrity protection.
-- Giữ bản gốc hoặc snapshot theo chính sách.
-- Ghi hash của artifact nếu cần xác minh tính toàn vẹn.
-- Hạn chế quyền xem raw evidence.
-- Ghi lại mọi lần truy cập và export.
-- Áp dụng retention và legal hold theo yêu cầu phù hợp.
+- Record collector, timestamp, source, and reason.
+- Use storage with access control and integrity protection.
+- Keep originals or snapshots per policy.
+- Record artifact hashes if integrity verification is needed.
+- Restrict permission to view raw evidence.
+- Log all accesses and exports.
+- Apply retention and legal hold per applicable requirements.
 
-Không gửi session cookie, access token hoặc refresh token qua chat/email để “kiểm tra”. Nếu cần xác minh token, dùng reference, hash hoặc môi trường điều tra có kiểm soát.
+Never send session cookies, access tokens, or refresh tokens via chat/email to “inspect.” If token verification is needed, use references, hashes, or a controlled investigation environment.
 
-## 8. Containment: thu hồi session và token
+## 8. Containment: Revoking Sessions and Tokens
 
-Containment cần làm cho attacker mất khả năng sử dụng session bị chiếm. Phải hiểu session architecture để biết thao tác revoke nào có hiệu lực ngay.
+Containment must strip the attacker's ability to use the hijacked session. You must understand the session architecture to know which revocation operations take effect immediately.
 
-### Thu hồi một session
+### Revoking a Single Session
 
-Với server-side session, đánh dấu session revoked/invalid trong kho trạng thái có thẩm quyền. Mỗi request phải kiểm tra trạng thái hoặc dùng cache có cơ chế invalidation và giới hạn propagation delay.
+For server-side sessions, mark the session revoked/invalid in the authoritative state store. Every request must check state or use caches with invalidation and bounded propagation delay.
 
-Các bước thường gồm:
+Typical steps include:
 
-1. Xác định session reference và principal.
-2. Lưu metadata cần thiết cho incident.
-3. Chuyển session sang REVOKED bằng thao tác nguyên tử.
-4. Xóa hoặc vô hiệu cookie ở client khi có thể.
-5. Từ chối request tiếp theo mang session identifier cũ.
-6. Ghi audit actor, reason và incident reference.
-7. Kiểm tra các node/region đã nhận trạng thái revoke.
+1. Identify the session reference and principal.
+2. Save necessary metadata for the incident.
+3. Transition the session to `REVOKED` atomically.
+4. Clear or invalidate client cookies where possible.
+5. Reject subsequent requests bearing the old session identifier.
+6. Audit the actor, reason, and incident reference.
+7. Verify nodes/regions have received the revocation state.
 
-Xóa cookie ở browser không thu hồi bản sao cookie của attacker. Backend phải từ chối session cũ.
+Clearing cookies in a browser does not revoke the attacker's copy of the cookie. The backend must reject the old session.
 
-### Thu hồi tất cả session của một account
+### Revoking All Sessions of an Account
 
-Dùng khi có bằng chứng account takeover, credential chính bị compromise, recovery method bị thay hoặc không thể xác định session nào bị ảnh hưởng.
+Use when there is evidence of account takeover, primary credential compromise, recovery method tampering, or when affected sessions cannot be isolated.
 
-Có thể tăng session version/security stamp của account. Mọi session cũ mang version thấp hơn bị từ chối. Cơ chế này hữu ích cho global logout nhưng cần cân nhắc cache, service offline và các phiên được phép tồn tại theo policy.
+The account's session version/security stamp can be incremented. All older sessions carrying a lower version are rejected. This mechanism is useful for global logout, though caches, offline services, and policy-permitted sessions must be accounted for.
 
-### Thu hồi refresh-token family
+### Revoking a Refresh-Token Family
 
-Nếu refresh token bị lộ hoặc reuse detection kích hoạt:
+If a refresh token is exposed or reuse detection triggers:
 
-- Thu hồi token family theo subject/client/device phù hợp.
-- Vô hiệu hóa refresh token hiện tại và các descendant token.
-- Đánh dấu device/session liên quan không còn trusted.
-- Yêu cầu xác thực lại qua flow an toàn.
-- Kiểm tra token đã được dùng để phát hành access token nào.
-- Gửi thông báo bảo mật qua kênh đã xác minh.
+- Revoke the token family by subject/client/device as appropriate.
+- Invalidate the current refresh token and descendant tokens.
+- Mark the associated device/session untrusted.
+- Require reauthentication through a secure flow.
+- Inspect which access tokens were issued using that token.
+- Send security notifications through a verified channel.
 
-Không chỉ xóa refresh token local. Attacker có thể đang giữ bản sao riêng.
+Do not delete only the local refresh token. The attacker may hold a separate copy.
 
-### Access token dạng JWT tự chứa
+### Self-Contained JWT Access Tokens
 
-JWT access token thường được xác minh cục bộ bằng chữ ký và claims. Nếu resource server không kiểm tra trạng thái server-side, việc revoke refresh token không làm JWT đang phát hành tự biến mất. Token có thể còn được chấp nhận tới khi hết hạn.
+JWT access tokens are commonly verified locally via signature and claims. If resource servers do not check server-side state, revoking a refresh token does not make an already-issued JWT vanish. The token may remain accepted until expiry.
 
-Các lựa chọn giảm thời gian tác động:
+Options to reduce the exposure window:
 
-- Access token lifetime ngắn.
-- Introspection hoặc session/status lookup cho hành động nhạy cảm.
-- Denylist theo jti/reference trong thời gian còn hiệu lực.
-- Account/session version hoặc token epoch được kiểm tra tại resource server.
-- Thu hồi grant và refresh-token family để ngăn phát hành token mới.
-- Step-up và authorization check cho hành động có giá trị cao.
+- Short access token lifetimes.
+- Introspection or session/status lookup for sensitive actions.
+- Denylist by `jti`/reference for the remaining validity period.
+- Account/session version or token epoch verified at the resource server.
+- Revoking grants and refresh-token families to prevent new token issuance.
+- Step-up and authorization checks for high-value actions.
 
-Mỗi lựa chọn có trade-off về độ trễ, availability và chi phí. Nếu dùng denylist, cần phân phối revoke đủ nhanh tới mọi verifier. Nếu chỉ dựa vào expiry, phải chấp nhận cửa sổ còn lại cho tới khi token hết hạn.
+Each option carries trade-offs in latency, availability, and cost. If using a denylist, revocations must distribute fast enough to all verifiers. If relying solely on expiry, the remaining window until token expiration must be accepted.
 
-### Không xoay signing key chỉ vì một session bị lộ
+### Do Not Rotate Signing Keys Merely Because One Session Leaked
 
-Signing key compromise là sự cố ở cấp issuer/trust infrastructure. Một session cookie hoặc refresh token bị lộ không tự chứng minh private signing key bị lộ. Xoay signing key không thu hồi session server-side và có thể gây outage lớn. Chỉ xử lý key rollover khẩn cấp khi có bằng chứng hoặc rủi ro đáng tin cậy về key compromise; nếu cần, thực hiện playbook riêng cho issuer/JWKS và token validation.
+Signing-key compromise is an issuer/trust-infrastructure incident. An exposed session cookie or refresh token does not by itself prove the private signing key was compromised. Rotating signing keys does not revoke server-side sessions and can cause a major outage. Perform emergency key rollover only when there is evidence or credible risk of key compromise; if needed, follow a dedicated issuer/JWKS and token validation playbook.
 
-## 9. Containment theo mức độ ảnh hưởng
+## 9. Containment by Impact Scope
 
-| Tình huống | Hành động containment |
+| Scenario | Containment Action |
 | --- | --- |
-| Một session cookie bị đánh cắp, account còn an toàn | Revoke session cụ thể, kiểm tra activity và source |
-| Refresh token bị lộ | Revoke token family, session/device liên quan, kiểm tra access token đã cấp |
-| Người dùng xác nhận account takeover | Global logout, khóa thay đổi nhạy cảm, xác minh lại danh tính |
-| Admin session bị chiếm | Revoke ngay, disable/step-up admin access, rà soát thay đổi đặc quyền |
-| Device mất | Revoke device key, refresh family và session gắn thiết bị |
-| Malware kiểm soát browser | Revoke session, cô lập thiết bị theo quy trình endpoint response |
-| IdP session bị compromise | Phối hợp IdP owner, revoke federated session/grant và kiểm tra downstream |
-| Token signing key bị lộ | Incident issuer/key riêng, ngừng ký bằng key cũ và xử lý verifier/token |
-| Nhiều account cùng bị ảnh hưởng | Mở rộng incident scope, rate-limit/risk controls và phối hợp incident commander |
+| Single session cookie stolen, account otherwise safe | Revoke the specific session, inspect activity and source |
+| Refresh token exposed | Revoke token family, related sessions/devices, inspect issued access tokens |
+| User confirms account takeover | Global logout, lock sensitive changes, re-verify identity |
+| Admin session hijacked | Revoke immediately, disable/step-up admin access, audit privilege changes |
+| Device lost | Revoke device key, refresh family, and device-bound sessions |
+| Malware controls browser | Revoke sessions, isolate device per endpoint response procedure |
+| IdP session compromised | Coordinate with IdP owner, revoke federated sessions/grants, inspect downstream |
+| Token signing key exposed | Dedicated issuer/key incident, stop signing with old key, handle verifiers/tokens |
+| Multiple accounts affected | Expand incident scope, rate-limit/risk controls, coordinate with incident commander |
 
-### Rate limit và tạm khóa
+### Rate Limits and Temporary Locks
 
-Có thể tạm dừng hành động nhạy cảm, yêu cầu step-up hoặc khóa account trong thời gian điều tra. Không dùng lockout rộng không có căn cứ vì attacker có thể lợi dụng để gây denial of service. Chọn kiểm soát có thể đảo ngược và có owner phê duyệt.
+Sensitive actions can be paused, step-up required, or accounts locked during investigation. Avoid broad, unfounded lockouts, as attackers can exploit them to cause denial of service. Choose reversible controls with owner approval.
 
-## 10. Eradication: loại bỏ nguyên nhân và persistence
+## 10. Eradication: Removing Root Causes and Persistence
 
-Thu hồi session chỉ ngăn sử dụng credential hiện tại. Nếu nguyên nhân vẫn tồn tại, attacker có thể lấy session mới hoặc tiếp tục truy cập bằng persistence khác.
+Revoking a session only stops use of the current credential. If the root cause persists, the attacker can obtain a new session or retain access via other persistence.
 
-### Điều tra nguồn compromise
+### Investigating the Compromise Source
 
-- XSS, dependency bị compromise hoặc script bên thứ ba.
-- Malware, browser extension, remote access tool hoặc thiết bị root/jailbreak.
-- Token bị log trong application/APM/trace.
-- Secret storage không an toàn hoặc backup bị lộ.
-- Session fixation do không rotate identifier.
-- CSRF hoặc thiếu kiểm tra origin/anti-CSRF.
-- Refresh-token rotation/reuse detection bị cấu hình sai.
-- OAuth redirect/callback hoặc token audience sai.
-- Admin/support workflow reset session quá yếu.
-- Phishing/MFA fatigue và step-up không gắn transaction.
-- Account recovery bị lợi dụng để enroll credential mới.
-- Quyền service quá rộng hoặc confused deputy.
+- XSS, compromised dependencies, or third-party scripts.
+- Malware, browser extensions, remote access tools, or rooted/jailbroken devices.
+- Tokens logged in applications/APMs/traces.
+- Insecure secret storage or exposed backups.
+- Session fixation from failing to rotate identifiers.
+- CSRF or missing origin/anti-CSRF checks.
+- Misconfigured refresh-token rotation/reuse detection.
+- Improper OAuth redirects/callbacks or token audiences.
+- Weak admin/support session-reset workflows.
+- Phishing/MFA fatigue and step-up not bound to transactions.
+- Account recovery abused to enroll new credentials.
+- Overly broad service permissions or confused deputy flaws.
 
-### Loại persistence
+### Removing Persistence
 
-Kiểm tra và xử lý nếu attacker đã:
+Check and remediate if the attacker:
 
-- Thêm passkey, authenticator, recovery email/phone.
-- Tạo API key, OAuth grant, app password hoặc device credential.
-- Thêm user/admin, service account hoặc role.
-- Tạo session mới hoặc refresh-token family khác.
-- Thay email, số điện thoại hoặc thông tin recovery.
-- Thay forwarding rule, webhook, integration hoặc trusted device.
-- Tắt audit/alert hoặc thay policy bảo mật.
+- Added passkeys, authenticators, or recovery emails/phones.
+- Created API keys, OAuth grants, app passwords, or device credentials.
+- Added users/admins, service accounts, or roles.
+- Created new sessions or additional refresh-token families.
+- Modified email addresses, phone numbers, or recovery details.
+- Modified forwarding rules, webhooks, integrations, or trusted devices.
+- Disabled audits/alerts or altered security policies.
 
-Không chỉ reset password rồi kết thúc incident. Cần kiểm tra mọi cơ chế có thể tái lập quyền truy cập.
+Do not merely reset the password and close the incident. Every mechanism that can re-establish access must be checked.
 
-## 11. Recovery: khôi phục tài khoản an toàn
+## 11. Recovery: Safely Restoring the Account
 
-Recovery chỉ bắt đầu khi attacker đã bị containment đủ mức và nguyên nhân chính được xử lý hoặc kiểm soát. Người dùng phải được xác minh qua flow phù hợp, đặc biệt nếu email/phone hoặc authenticator đã bị thay.
+Recovery begins only once the attacker is sufficiently contained and the primary cause is addressed or controlled. Users must be verified through an appropriate flow, especially if email/phone or authenticators were modified.
 
-### Xác minh người dùng
+### Verifying the User
 
-- Dùng phương thức recovery đã đăng ký và còn đáng tin.
-- Nếu recovery channel bị compromise, không dùng chính channel đó làm bằng chứng duy nhất.
-- Với account đặc quyền, dùng quy trình proofing/approval mạnh hơn.
-- Thông báo thay đổi và session revocation qua kênh đã xác minh.
-- Yêu cầu người dùng kiểm tra hoạt động và dữ liệu bất thường.
-- Không yêu cầu người dùng gửi password, OTP hoặc private key cho support.
+- Use a pre-registered recovery method that remains trustworthy.
+- If a recovery channel was compromised, do not use that channel as sole proof.
+- For privileged accounts, use stronger proofing/approval procedures.
+- Notify of changes and session revocations over a verified channel.
+- Ask the user to check for unusual activity and data changes.
+- Never ask users to send passwords, OTPs, or private keys to support.
 
-### Thiết lập credential mới
+### Establishing New Credentials
 
-Tùy nguyên nhân, có thể cần:
+Depending on the root cause, you may need to:
 
-- Reset password bằng flow an toàn.
-- Enroll passkey hoặc security key mới.
-- Re-enroll TOTP/push authenticator.
-- Phát hành recovery code mới và revoke mã cũ.
-- Enroll device key mới và revoke public key cũ.
-- Reauthorize OAuth app/integration cần thiết.
-- Khôi phục email/phone/recovery method đã xác minh.
-- Tạo session mới với identifier mới và assurance phù hợp.
+- Reset the password via a secure flow.
+- Enroll a new passkey or security key.
+- Re-enroll TOTP/push authenticators.
+- Issue new recovery codes and revoke old ones.
+- Enroll a new device key and revoke the old public key.
+- Reauthorize necessary OAuth apps/integrations.
+- Restore verified email/phone/recovery methods.
+- Create a new session with a fresh identifier and appropriate assurance.
 
-Đổi password không tự động thu hồi passkey, TOTP seed, refresh-token family, OAuth grant hoặc session ở mọi hệ thống. Recovery plan phải liệt kê từng loại credential bị ảnh hưởng.
+Changing a password does not automatically revoke passkeys, TOTP seeds, refresh-token families, OAuth grants, or sessions across every system. The recovery plan must list every affected credential type.
 
-### Giới hạn hành động sau recovery
+### Post-Recovery Action Restrictions
 
-Với sự cố rủi ro cao, có thể áp dụng cooling-off hoặc hạn chế tạm thời với thay đổi payout, email recovery, API key và quyền admin. Thông báo rõ lý do và cách xác minh; tránh tạo một quy trình khiến người dùng không thể truy cập dữ liệu thiết yếu lâu hơn cần thiết.
+For high-risk incidents, apply cooling-off periods or temporary restrictions on payout changes, recovery emails, API keys, and admin privileges. Clearly communicate the reason and how to verify; avoid designing a workflow that locks legitimate users out of essential data longer than necessary.
 
-## 12. Session design giúp giảm tác động
+## 12. Session Design to Reduce Impact
 
-Incident response hiệu quả cần nền tảng session có khả năng xác định và thu hồi từng phiên.
+Effective incident response requires a session foundation capable of identifying and revoking individual sessions.
 
-### Session identifier
+### Session Identifiers
 
-- Dùng giá trị ngẫu nhiên mật mã, đủ entropy.
-- Không mã hóa user ID hoặc timestamp thành session ID.
-- Không nhận session ID do client tự chọn.
-- Rotate ID sau login, MFA step-up và thay đổi đặc quyền.
-- Không đặt session ID trong URL.
-- Tránh log session secret; log reference không nhạy cảm.
+- Use cryptographically random values with sufficient entropy.
+- Do not encode user IDs or timestamps into session IDs.
+- Do not accept client-chosen session IDs.
+- Rotate IDs after login, MFA step-up, and privilege changes.
+- Never place session IDs in URLs.
+- Avoid logging session secrets; log non-sensitive references.
 
-### Cookie cho browser
+### Browser Cookies
 
-Các thuộc tính thường cần:
+Attributes typically needed:
 
-- Secure: chỉ gửi qua HTTPS.
-- HttpOnly: JavaScript không đọc trực tiếp cookie.
-- SameSite: giảm một số request cross-site tự động gửi cookie.
-- Domain/Path hạn chế đúng phạm vi.
-- Prefix như __Host- nếu phù hợp để giảm cookie injection/domain confusion.
-- Max-Age/Expires phù hợp idle và absolute timeout.
+- `Secure`: sent only over HTTPS.
+- `HttpOnly`: JavaScript cannot read the cookie directly.
+- `SameSite`: reduces automatic cookie transmission on certain cross-site requests.
+- `Domain`/`Path` restricted to the proper scope.
+- Prefixes like `__Host-` where appropriate to reduce cookie injection/domain confusion.
+- `Max-Age`/`Expires` aligned with idle and absolute timeouts.
 
-Cookie flags không thay thế CSRF defense, XSS prevention, server-side authorization hoặc session revocation.
+Cookie flags do not replace CSRF defenses, XSS prevention, server-side authorization, or session revocation.
 
-### Idle timeout và absolute timeout
+### Idle Timeout and Absolute Timeout
 
-- Idle timeout kết thúc phiên sau thời gian không hoạt động.
-- Absolute timeout giới hạn tổng tuổi session dù có activity.
-- Reauthentication/step-up được yêu cầu cho hành động rủi ro cao.
-- Timeout phụ thuộc assurance, loại account, thiết bị và threat model.
+- Idle timeout terminates a session after a period of inactivity.
+- Absolute timeout caps total session age regardless of activity.
+- Reauthentication/step-up is required for high-risk actions.
+- Timeouts depend on assurance, account type, device, and threat model.
 
-Không kéo dài session vô hạn chỉ vì có request nền hoặc polling. Định nghĩa activity có ý nghĩa và tránh để attacker giữ session sống bằng traffic tự động.
+Do not extend sessions indefinitely simply because background requests or polling occur. Define meaningful activity and prevent attackers from keeping sessions alive via automated traffic.
 
-### Session binding và device context
+### Session Binding and Device Context
 
-Có thể gắn session với device-bound key hoặc một số thuộc tính thiết bị để tăng khả năng phát hiện token bị sao chép. Tuy nhiên, IP/user-agent binding cứng có thể gây false positive. Dùng binding như risk signal hoặc proof-of-possession khi giao thức hỗ trợ, không coi fingerprint là danh tính chắc chắn.
+Sessions can be bound to device-bound keys or select device attributes to improve detection of copied tokens. However, rigid IP/user-agent binding can cause false positives. Use binding as a risk signal or proof-of-possession when supported by the protocol, not treating fingerprints as certain identity.
 
-## 13. Refresh-token rotation và reuse detection
+## 13. Refresh-Token Rotation and Reuse Detection
 
-Refresh-token rotation giảm giá trị của token đã bị đánh cắp bằng cách thay token sau mỗi lần refresh và phát hiện token cũ xuất hiện lại.
+Refresh-token rotation reduces the value of a stolen token by replacing it on every refresh and detecting if an old token reappears.
 
-### Token family
+### Token Families
 
-Một family có thể được mô hình hóa:
+A family can be modeled as:
 
-- Family ID gắn với subject, client và device/session.
-- Token hiện hành có trạng thái ACTIVE.
-- Mỗi lần refresh thành công, token cũ chuyển ROTATED và token mới trở thành ACTIVE.
-- Nếu token ROTATED xuất hiện lại, server phát hiện reuse.
-- Policy có thể revoke cả family và yêu cầu authentication lại.
+- Family ID bound to subject, client, and device/session.
+- Current token in `ACTIVE` status.
+- On each successful refresh, the old token transitions to `ROTATED` and the new token becomes `ACTIVE`.
+- If a `ROTATED` token reappears, the server detects reuse.
+- Policy may revoke the entire family and require reauthentication.
 
-### Race condition
+### Race Conditions
 
-Hai tab hoặc hai request đồng thời có thể dùng cùng refresh token. Nếu một request rotate thành công và request còn lại đến sau, server có thể hiểu nhầm là attacker reuse. Giảm rủi ro bằng:
+Two tabs or two concurrent requests may use the same refresh token. If one request rotates successfully and the other arrives slightly later, the server might mistake it for attacker reuse. Reduce risk by:
 
-- Client single-flight refresh để chỉ một refresh request chạy tại một thời điểm.
-- Đồng bộ token mới trước khi các request tiếp theo sử dụng.
-- Idempotency hoặc grace semantics được thiết kế rõ nếu protocol/provider hỗ trợ.
-- Không chấp nhận token cũ vô thời hạn chỉ để hỗ trợ retry.
-- Ghi reason category và correlation để phân biệt race với reuse thực sự.
+- Client single-flight refresh so only one refresh request runs at a time.
+- Synchronizing the new token before subsequent requests use it.
+- Well-designed idempotency or grace semantics if supported by the protocol/provider.
+- Never accepting old tokens indefinitely just to support retries.
+- Logging reason categories and correlation IDs to distinguish races from real reuse.
 
-### Khi phát hiện reuse
+### When Reuse Is Detected
 
-Không chỉ trả lỗi invalid_grant. Cần đánh dấu family bị compromise/revoked theo policy, ghi security event, thu hồi session/device và đánh giá access token đã phát hành từ family đó. Thông báo cho người dùng khi có khả năng account bị ảnh hưởng.
+Do not merely return `invalid_grant`. Mark the family compromised/revoked per policy, record a security event, revoke related sessions/devices, and evaluate access tokens issued from that family. Notify the user when the account may be affected.
 
-## 14. SSO và session của Identity Provider
+## 14. SSO and Identity Provider Sessions
 
-Một ứng dụng có thể có local session riêng và session ở Identity Provider. Logout ở một nơi không tự động kết thúc mọi nơi.
+An application may have its own local session in addition to a session at the Identity Provider. Logging out in one place does not automatically end sessions everywhere.
 
-### Local logout và IdP logout
+### Local Logout vs. IdP Logout
 
-- Local logout: ứng dụng hủy session của chính nó.
-- RP-initiated logout: ứng dụng yêu cầu IdP kết thúc session theo OIDC profile.
-- SAML Single Logout: trao đổi logout message theo cấu hình và trust của federation.
-- Token revocation: thu hồi token/grant theo endpoint và semantics của provider.
-- Global session revocation: policy ở IdP hoặc hệ thống trung tâm làm mất hiệu lực nhiều session.
+- Local logout: the application destroys only its own session.
+- RP-initiated logout: the application requests the IdP to end the session per OIDC profile.
+- SAML Single Logout: exchanges logout messages per federation configuration and trust.
+- Token revocation: revokes tokens/grants per provider endpoint and semantics.
+- Global session revocation: policy at the IdP or central system invalidates multiple sessions.
 
-Cần hiểu provider có hỗ trợ front-channel/back-channel logout, token revocation và propagation tới relying party hay không. Không tuyên bố logout toàn hệ thống nếu chỉ xóa cookie local.
+Understand whether the provider supports front-channel/back-channel logout, token revocation, and propagation to relying parties. Never claim system-wide logout if only local cookies were cleared.
 
-### Khi IdP session bị compromise
+### When an IdP Session Is Compromised
 
-- Phối hợp owner của IdP để revoke session.
-- Xác định downstream RP/session được tạo từ IdP assertion.
-- Kiểm tra thời điểm authentication, issuer, subject và assurance.
-- Thu hồi local session/token tại các RP bị ảnh hưởng.
-- Kiểm tra OAuth grants, refresh-token family và account linking.
-- Xác minh IdP signing key và metadata chỉ khi có bằng chứng key/trust compromise.
+- Coordinate with the IdP owner to revoke the session.
+- Identify downstream RPs/sessions created from the IdP assertion.
+- Inspect authentication timestamp, issuer, subject, and assurance.
+- Revoke local sessions/tokens at affected RPs.
+- Inspect OAuth grants, refresh-token families, and account linking.
+- Check IdP signing keys and metadata only when there is evidence of key/trust compromise.
 
-## 15. Java: mô hình hóa quy trình revoke session
+## 15. Java: Modeling the Session Revocation Flow
 
-Ví dụ sau minh họa quyết định revoke session và token family trong một transaction. Repository phải cung cấp thao tác nguyên tử; code không thay thế adapter thực tế với Redis, database hoặc authorization server.
+The following example illustrates deciding to revoke a session and token family within a transaction. The repository must provide atomic operations; this code does not replace real adapters for Redis, databases, or authorization servers.
 
 ```java
 import java.time.Instant;
@@ -615,9 +615,9 @@ final class SessionIncidentResponder {
 }
 ```
 
-Đây là policy sketch. Repository phải cập nhật session và ghi outbox event trong cùng một database transaction. Outbox dispatcher sẽ retry idempotent việc revoke token family, phát cache invalidation và ghi audit; nhờ vậy sự cố ở một dependency không làm mất yêu cầu xử lý tiếp theo. Kết quả `revocationQueued` chỉ xác nhận công việc đã được ghi bền vững vào outbox, không chứng minh mọi verifier đã nhận revoke. Theo dõi propagation tới khi hoàn tất. Không đưa raw cookie/token vào command hoặc audit.
+This is a policy sketch. The repository must update the session and insert the outbox event within the same database transaction. An outbox dispatcher will idempotently retry revoking the token family, emit cache invalidations, and write audits; thus a failure in one dependency will not drop follow-up processing. The `revocationQueued` result only confirms the work was durably written to the outbox, not that all verifiers have received the revocation. Track propagation until complete. Never pass raw cookies/tokens into commands or audits.
 
-### SQL revoke nguyên tử
+### Atomic SQL Revocation
 
 ```sql
 UPDATE auth_sessions
@@ -631,9 +631,9 @@ WHERE session_ref = :session_ref
   AND expires_at > :now;
 ```
 
-Kiểm tra update count. Dùng unique reference và transaction/outbox để phát sự kiện invalidation tới cache/verifier. Nếu update count bằng 0, kiểm tra trạng thái đã revoked/expired theo policy; không kích hoạt lại session.
+Check the update count. Use unique references and transactions/outbox to emit invalidation events to caches/verifiers. If the update count is 0, check whether the status is already revoked/expired per policy; never reactivate the session.
 
-### Account-wide revoke
+### Account-Wide Revocation
 
 ```sql
 UPDATE auth_sessions
@@ -645,138 +645,138 @@ WHERE subject_id = :subject_id
   AND status = 'ACTIVE';
 ```
 
-Với hệ thống lớn, có thể dùng session epoch/security stamp để tránh cập nhật hàng triệu record đồng bộ. Resource server phải kiểm tra epoch theo cách có consistency và propagation phù hợp; nếu cache quá lâu, attacker có thể tiếp tục dùng session cũ.
+In large systems, a session epoch/security stamp can be used to avoid updating millions of records synchronously. Resource servers must check the epoch with appropriate consistency and propagation; if cached too long, the attacker can keep using the old session.
 
-## 16. Truyền thông và phối hợp trong incident
+## 16. Communication and Coordination During the Incident
 
-Thông báo cần kịp thời, chính xác và không tiết lộ chi tiết giúp attacker né detection.
+Notifications must be timely, accurate, and avoid disclosing details that help attackers evade detection.
 
-### Nội dung thông báo người dùng
+### User Notification Content
 
-Có thể bao gồm:
+May include:
 
-- Tổ chức phát hiện hoạt động đăng nhập/phiên đáng ngờ.
-- Session hoặc thiết bị bị ảnh hưởng đã được thu hồi nếu việc đó đã hoàn tất.
-- Người dùng cần đăng nhập lại qua website/app chính thức.
-- Hướng dẫn kiểm tra hoạt động và thay credential nếu được yêu cầu.
-- Cách liên hệ support qua kênh đã xác minh.
-- Những thay đổi hoặc giao dịch nào cần người dùng kiểm tra.
-- Thời điểm cập nhật tiếp theo nếu incident chưa đóng.
+- The organization detected suspicious login/session activity.
+- Affected sessions or devices have been revoked if that is complete.
+- The user must sign in again via the official website/app.
+- Guidance to review activity and change credentials if required.
+- How to contact support via a verified channel.
+- Which changes or transactions the user should check.
+- Time of the next update if the incident is not yet closed.
 
-Không tuyên bố “account đã an toàn” khi điều tra chưa hoàn tất. Không yêu cầu người dùng gửi password, OTP, recovery code, token hoặc private key.
+Never declare “your account is safe” before investigation finishes. Never ask users to send passwords, OTPs, recovery codes, tokens, or private keys.
 
-### Phối hợp nội bộ
+### Internal Coordination
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident commander | Quyết định severity, scope, ưu tiên và escalation |
-| Identity/auth owner | Revoke session, token family, grant và credential |
-| Security/IR | Triage, forensic, threat hunting và containment |
-| Service owner | Kiểm tra hành động/resource và khôi phục dịch vụ |
-| Endpoint/IT | Hỗ trợ cô lập, làm sạch hoặc thay thiết bị |
-| Privacy/legal | Đánh giá nghĩa vụ thông báo và xử lý dữ liệu |
-| Support/communications | Hỗ trợ người dùng theo script đã xác minh |
+| Incident commander | Decides severity, scope, priorities, and escalation |
+| Identity/auth owner | Revokes sessions, token families, grants, and credentials |
+| Security/IR | Triage, forensics, threat hunting, and containment |
+| Service owner | Inspects actions/resources and restores services |
+| Endpoint/IT | Supports isolation, cleaning, or device replacement |
+| Privacy/legal | Assesses notification obligations and data handling |
+| Support/communications | Assists users using verified scripts |
 
-Chỉ người được ủy quyền mới thực hiện global revoke, disable account hoặc thay đổi policy có phạm vi lớn. Ghi lại quyết định và lý do.
+Only authorized personnel may perform global revocations, disable accounts, or make broad policy changes. Record decisions and rationale.
 
-## 17. Monitoring và metric cho session compromise
+## 17. Monitoring and Metrics for Session Compromise
 
-Các metric giúp nhận ra xu hướng, nhưng cần giữ label hữu hạn và tránh PII.
+Metrics help spot trends, but keep labels bounded and avoid PII.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| auth_session_created_total | Session được tạo theo outcome/method |
-| auth_session_revoked_total | Session bị revoke theo reason category |
-| auth_session_active | Số session active tổng hợp |
-| auth_session_revoke_propagation_seconds | Thời gian revoke lan tới verifier/cache |
-| auth_refresh_reuse_detected_total | Refresh token reuse detection |
-| auth_session_anomaly_total | Risk engine ghi nhận anomaly category |
-| auth_step_up_required_total | Số lần policy yêu cầu step-up |
-| auth_step_up_failed_total | Step-up thất bại |
-| auth_device_credential_revoked_total | Device key/certificate bị revoke |
-| auth_global_logout_total | Account-wide revoke được thực hiện |
-| auth_session_invalid_after_revoke_total | Request tiếp tục dùng session đã revoke |
+| `auth_session_created_total` | Sessions created by outcome/method |
+| `auth_session_revoked_total` | Sessions revoked by reason category |
+| `auth_session_active` | Aggregate active session count |
+| `auth_session_revoke_propagation_seconds` | Time for revocation to reach verifiers/caches |
+| `auth_refresh_reuse_detected_total` | Refresh token reuse detections |
+| `auth_session_anomaly_total` | Risk engine recorded anomaly categories |
+| `auth_step_up_required_total` | Count of policy-triggered step-up prompts |
+| `auth_step_up_failed_total` | Failed step-ups |
+| `auth_device_credential_revoked_total` | Revoked device keys/certificates |
+| `auth_global_logout_total` | Account-wide revocations executed |
+| `auth_session_invalid_after_revoke_total` | Requests continuing to use revoked sessions |
 
-### Alert gợi ý
+### Suggested Alerts
 
-- Refresh-token reuse tăng vượt baseline.
-- Session bị revoke nhưng request cũ vẫn được chấp nhận sau SLA.
-- Admin session xuất hiện từ risk context bất thường.
-- Một account có nhiều session/device mới trong thời gian ngắn.
-- Nhiều account có cùng pattern session anomaly.
-- Session tạo mới ngay sau account recovery hoặc đổi MFA bất thường.
-- Global logout/revoke thất bại hoặc propagation chậm.
-- Audit event không được ghi sau một hành động revoke quan trọng.
+- Refresh-token reuse spikes above baseline.
+- Session is revoked yet old requests continue being accepted past SLA.
+- Admin session appears from an unusual risk context.
+- One account gains many new sessions/devices in a short time.
+- Multiple accounts exhibit the same session anomaly pattern.
+- New session created immediately after account recovery or unusual MFA change.
+- Global logout/revocation fails or propagation lags.
+- Audit event fails to record after a critical revocation action.
 
-Không dùng username, session ID, token, IP đầy đủ hoặc device ID tùy ý làm metric label. Drill-down theo principal/session reference phải qua event store được phân quyền.
+Do not use usernames, session IDs, tokens, full IPs, or arbitrary device IDs as metric labels. Drill-down by principal/session reference must go through an access-controlled event store.
 
-## 18. Bảng kiểm thử ứng phó session compromise
+## 18. Session Compromise Response Test Matrix
 
-| Trường hợp | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected Result |
 | --- | --- | --- |
-| Revoke một session | Revoke session ACTIVE theo subject đúng | Session chuyển REVOKED, request sau bị từ chối |
-| Subject mismatch | Gửi lệnh revoke session của user khác | Không revoke, audit/alert theo policy |
-| Duplicate revoke | Gửi lại cùng lệnh | Idempotent, không tạo trạng thái mới sai |
-| Cookie copy | Dùng cookie cũ sau revoke | Server từ chối |
-| JWT còn hạn | Revoke refresh token nhưng JWT tự chứa còn hiệu lực | Test xác nhận giới hạn; denylist/introspection/expiry policy hoạt động |
-| Refresh-token reuse | Dùng token đã rotate | Family bị revoke theo policy và security event được ghi |
-| Concurrent refresh | Hai request refresh cùng lúc từ client hợp lệ | Xử lý race theo policy, tránh false compromise nếu có cơ chế đồng bộ |
-| Session fixation | Giữ ID trước login | ID được rotate; ID cũ không truy cập session authenticated |
-| Global logout | Tăng session epoch/revoke mọi session | Session cũ bị từ chối sau propagation SLA |
-| Multi-region revoke | Revoke tại region A, request tới B | B từ chối trong giới hạn propagation đã định |
-| Cache stale | Verifier giữ cache session cũ | Invalidation hoặc TTL bảo đảm không vượt SLA |
-| Device lost | Revoke device credential và token family | Device proof/session cũ bị từ chối |
-| MFA fatigue | Nhiều push prompt bất thường | Detection/rate control kích hoạt |
-| Passkey added by attacker | Phát hiện credential mới trái phép | Gỡ/revoke credential và kiểm tra account |
-| Recovery method changed | Email/phone recovery bị thay | Freeze/hạn chế thay đổi, xác minh lại |
-| SSO logout | Local và IdP session có trạng thái khác nhau | Hiển thị/ghi nhận đúng phạm vi logout |
-| Audit failure | Audit store tạm unavailable khi revoke | Outbox/retry bảo đảm record không mất |
-| Token leak in logs | Quét log/APM | Không có raw bearer token/cookie |
-| Session replay | Gửi lại request với session cũ | Revoke/expiry/risk policy từ chối theo thiết kế |
-| Admin compromise | Admin session thực hiện action nhạy cảm | Containment ưu tiên cao, audit đầy đủ |
-| Recovery completion | User xác minh và enroll credential mới | Session mới được tạo, credential cũ vẫn revoked |
-| Post-incident monitoring | Theo dõi account sau recovery | Không xuất hiện persistence/session mới bất thường |
+| Revoke one session | Revoke ACTIVE session with matching subject | Session moves to REVOKED, subsequent requests rejected |
+| Subject mismatch | Send command to revoke another user's session | Not revoked, audited/alerted per policy |
+| Duplicate revoke | Resend identical command | Idempotent, no invalid state change |
+| Copied cookie | Use old cookie after revocation | Server rejects |
+| Unexpired JWT | Revoke refresh token while self-contained JWT remains valid | Test confirms limit; denylist/introspection/expiry policy operates |
+| Refresh-token reuse | Use already-rotated token | Family revoked per policy and security event logged |
+| Concurrent refresh | Two simultaneous refresh requests from valid client | Race handled per policy, avoiding false compromise if synchronized |
+| Session fixation | Keep pre-login ID | ID rotated; old ID cannot access authenticated session |
+| Global logout | Increment session epoch/revoke all sessions | Old sessions rejected within propagation SLA |
+| Multi-region revoke | Revoke in region A, send request to B | B rejects within defined propagation bound |
+| Stale cache | Verifier holds cached old session | Invalidation or TTL ensures SLA compliance |
+| Device lost | Revoke device credential and token family | Old device proof/session rejected |
+| MFA fatigue | Multiple unusual push prompts | Detection/rate controls trigger |
+| Attacker-added passkey | Detect unauthorized new credential | Credential removed/revoked and account audited |
+| Recovery method changed | Email/phone recovery altered | Changes frozen/restricted, re-verified |
+| SSO logout | Local and IdP sessions differ in state | Logout scope accurately reflected/recorded |
+| Audit failure | Audit store temporarily unavailable during revocation | Outbox/retry ensures record is not lost |
+| Token leak in logs | Scan logs/APM | No raw bearer tokens/cookies |
+| Session replay | Replay request with old session | Revocation/expiry/risk policy rejects as designed |
+| Admin compromise | Admin session performs sensitive action | High-priority containment, full audit |
+| Recovery completion | User verifies and enrolls new credentials | New session created, old credentials stay revoked |
+| Post-incident monitoring | Monitor account after recovery | No unusual new persistence/sessions appear |
 
-## 19. Lỗi ứng phó thường gặp
+## 19. Common Response Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ xóa cookie ở browser | Attacker vẫn giữ bản sao cookie | Revoke session server-side |
-| Chỉ đổi password | Refresh token/passkey/session cũ có thể còn hiệu lực | Revoke từng credential/session liên quan |
-| Chỉ revoke refresh token | JWT access token tự chứa vẫn có thể được chấp nhận | Short lifetime, introspection, denylist hoặc session epoch |
-| Không kiểm tra token family | Attacker dùng descendant token khác | Revoke family và kiểm tra issuance history |
-| Xoay signing key không có căn cứ | Outage lớn mà session bị lộ vẫn tồn tại | Phân biệt session compromise và issuer key compromise |
-| Xóa evidence trước khi triage | Mất timeline và phạm vi | Preserve metadata song song containment |
-| Tin IP là danh tính | Khóa nhầm người dùng hoặc bỏ sót attacker | Kết hợp nhiều risk signal |
-| Reset password qua recovery yếu | Attacker chiếm lại account | Proofing/step-up phù hợp và thông báo |
-| Không kiểm tra passkey/MFA mới | Attacker giữ persistence | Inventory credential và enrollment audit |
-| Chỉ revoke local session | IdP hoặc downstream RP session còn sống | Phối hợp SSO/IdP và downstream revoke |
-| Không xử lý cache/region | Session revoked vẫn được chấp nhận ở node khác | Propagation SLA, shared state và test |
-| Lock account hàng loạt | Attacker gây denial of service | Risk-based containment và scope hẹp |
-| Không kiểm tra action đã thực hiện | Thiệt hại dữ liệu/tài chính chưa được xử lý | Resource audit, transaction review và remediation |
-| Thông báo quá sớm hoặc sai | Gây hoang mang hoặc lộ detection | Comms theo evidence và incident commander |
-| Không monitor sau recovery | Attacker tái xâm nhập | Post-incident watch và credential review |
+| Only clearing browser cookies | Attacker retains cookie copy | Revoke session server-side |
+| Only changing password | Old refresh tokens/passkeys/sessions may remain valid | Revoke every related credential/session |
+| Only revoking refresh token | Self-contained JWT access tokens may still be accepted | Short lifetime, introspection, denylist, or session epoch |
+| Not checking token family | Attacker uses other descendant tokens | Revoke family and inspect issuance history |
+| Rotating signing keys without basis | Major outage while exposed sessions persist | Distinguish session compromise from issuer key compromise |
+| Deleting evidence before triage | Loss of timeline and scope | Preserve metadata alongside containment |
+| Treating IP as identity | Locking out legitimate users or missing attackers | Combine multiple risk signals |
+| Resetting password via weak recovery | Attacker re-takes account | Appropriate proofing/step-up and notification |
+| Not checking new passkeys/MFA | Attacker retains persistence | Credential inventory and enrollment audit |
+| Only revoking local session | IdP or downstream RP sessions stay alive | Coordinate SSO/IdP and downstream revocation |
+| Ignoring caches/regions | Revoked session still accepted on other nodes | Propagation SLA, shared state, and testing |
+| Bulk locking accounts | Attacker causes denial of service | Risk-based containment and narrow scope |
+| Not checking actions performed | Unaddressed data/financial damage | Resource audit, transaction review, and remediation |
+| Communicating too early or inaccurately | Causes panic or leaks detection logic | Comms grounded in evidence and incident commander |
+| No post-recovery monitoring | Attacker re-enters | Post-incident watch and credential reviews |
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercise
 
-Một nhân viên tài chính báo rằng họ nhận được thông báo đăng nhập mới dù không đăng nhập. Backend phát hiện cùng một session reference được sử dụng từ hai client context cách nhau vài phút. Session được tạo sau một lần đăng nhập password + push MFA. Người dùng xác nhận đã bấm approve một push notification mà họ không khởi tạo. Trong session đó, attacker đọc danh sách payout, thêm một OAuth integration và tạo refresh token mới. Access token là JWT có thời hạn 20 phút; resource server chỉ xác minh chữ ký và expiry, không introspection. Hệ thống có ba region và cache session status 10 phút.
+A finance employee reports receiving a new login notification despite not logging in. The backend detects the same session reference used from two client contexts minutes apart. The session was created after a password + push MFA login. The user confirms tapping approve on a push notification they did not initiate. During that session, the attacker read payout lists, added an OAuth integration, and generated a new refresh token. The access token is a 20-minute JWT; resource servers verify only signature and expiry, without introspection. The system runs across three regions and caches session status for 10 minutes.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Phân loại sự cố và xác định bằng chứng nào hỗ trợ kết luận session/account compromise.
-2. Lập timeline từ password verification, push approval, session creation tới payout access và OAuth integration.
-3. Xác định session, refresh-token family, OAuth grant, integration và các credential/device cần thu hồi.
-4. Đề xuất containment ngay trong 15 phút đầu, bao gồm ba region và cache session status.
-5. Phân tích access JWT còn hiệu lực 20 phút: revoke refresh token có tác dụng gì và không có tác dụng gì?
-6. Thiết kế cách ngăn session cũ tiếp tục hoạt động trong thời gian cache 10 phút.
-7. Điều tra persistence: OAuth integration, passkey, MFA, recovery method và session khác.
-8. Thiết kế recovery để nhân viên tài chính xác minh danh tính, enroll MFA/passkey mới và kiểm tra payout.
-9. Đề xuất cải tiến push MFA để chống fatigue và gắn approval với transaction/context.
-10. Viết test cho multi-region revoke, JWT còn hạn, refresh-token reuse, global logout và audit propagation.
-11. Đề xuất thông báo người dùng và metric theo dõi sau incident.
+1. Classify the incident and identify what evidence supports the conclusion of session/account compromise.
+2. Build a timeline from password verification, push approval, and session creation to payout access and OAuth integration.
+3. Identify the session, refresh-token family, OAuth grant, integration, and credentials/devices to revoke.
+4. Propose immediate containment within the first 15 minutes, covering all three regions and the session status cache.
+5. Analyze the 20-minute unexpired access JWT: what does revoking the refresh token achieve and what does it not achieve?
+6. Design how to prevent the old session from continuing to work during the 10-minute cache window.
+7. Hunt for persistence: OAuth integrations, passkeys, MFA, recovery methods, and other sessions.
+8. Design recovery for the finance employee to verify identity, enroll new MFA/passkeys, and audit payouts.
+9. Propose push MFA improvements to defend against fatigue and bind approval to transaction/context.
+10. Write tests for multi-region revocation, unexpired JWT, refresh-token reuse, global logout, and audit propagation.
+11. Propose user notifications and post-incident monitoring metrics.
 
-**Gợi ý tự đánh giá:** Đây là sự cố có bằng chứng mạnh vì người dùng không khởi tạo push nhưng đã approve, session có dấu hiệu sử dụng từ client context khác và attacker tạo integration/refresh token. Cần revoke session và token family, thu hồi OAuth grant/integration trái phép, kiểm tra payout và credential mới, đồng thời xử lý access JWT còn hạn tại resource server. Cache 10 phút có thể tạo cửa sổ attacker tiếp tục dùng session; containment phải tính propagation thực tế ở cả ba region.
+**Self-Assessment Hint:** This is an incident with strong evidence because the user did not initiate the push yet approved it, the session shows usage from a different client context, and the attacker created an integration/refresh token. You must revoke the session and token family, revoke the unauthorized OAuth grant/integration, inspect payouts and new credentials, and address unexpired access JWTs at resource servers. A 10-minute cache creates a window where the attacker can keep using the session; containment must account for real propagation across all three regions.
 
 ---
 
-**Điểm cần nhớ:** Ứng phó session compromise phải **bảo toàn bằng chứng, thu hồi trạng thái xác thực đúng phạm vi, loại bỏ persistence và khôi phục danh tính qua flow đáng tin**. Xóa cookie hoặc đổi password không đủ nếu attacker còn refresh token, access JWT, IdP session, OAuth grant hay device credential. Hãy thiết kế session có thể revoke, theo dõi propagation tới mọi verifier và yêu cầu transaction-bound step-up cho hành động rủi ro cao.
+**Key Point:** Session compromise response must **preserve evidence, revoke authentication state at the right scope, eliminate persistence, and restore identity through a trusted flow**. Clearing cookies or changing passwords is insufficient if the attacker still holds refresh tokens, access JWTs, IdP sessions, OAuth grants, or device credentials. Design revocable sessions, monitor propagation to every verifier, and require transaction-bound step-up for high-risk actions.

@@ -1,112 +1,112 @@
-# Evidence cấu hình password hashing
+# Password Hashing Configuration Evidence
 
-Evidence cấu hình là tập hợp bằng chứng có thể kiểm tra được, cho thấy hệ thống đang lưu và xác minh mật khẩu theo chính sách bảo mật đã phê duyệt. Với password hashing, bằng chứng cần trả lời được những câu hỏi như: thuật toán nào đang được sử dụng, tham số chi phí được cấu hình ra sao, salt được tạo và lưu thế nào, pepper được quản lý ở đâu, thư viện nào thực thi việc băm, và hệ thống có nâng cấp hash cũ khi người dùng đăng nhập hay không.
+Configuration evidence is a verifiable collection of artifacts demonstrating that a system stores and verifies passwords in accordance with an approved security policy. For password hashing, the evidence must answer questions such as: which algorithm is being used, how cost parameters are configured, how salts are generated and stored, where peppers are managed, which library performs hashing, and whether the system upgrades legacy hashes when users log in.
 
-Một tệp cấu hình hoặc ảnh chụp màn hình riêng lẻ thường chưa đủ. Cấu hình trong repository có thể khác cấu hình đang chạy; một pipeline có thể triển khai sai môi trường; một thư viện có thể âm thầm dùng mặc định khác với dự định. Vì vậy, evidence cần liên kết **yêu cầu**, **cấu hình mong muốn**, **cấu hình thực tế**, **kết quả kiểm thử** và **dấu vết thay đổi** thành một chuỗi có thể truy nguyên.
+A single configuration file or screenshot is usually insufficient. The configuration in a repository may differ from what is actually running; a pipeline may deploy to the wrong environment; a library may silently fall back to defaults different from what was intended. Therefore, evidence must link **requirements**, **desired configuration**, **actual runtime configuration**, **test results**, and **change history** into a traceable chain.
 
-## 1. Mục tiêu và phạm vi evidence
+## 1. Evidence Objectives and Scope
 
-Evidence cấu hình phục vụ ba mục tiêu chính:
+Configuration evidence serves three primary objectives:
 
-- **Chứng minh thiết kế:** chính sách password hashing đã xác định thuật toán, cách tạo salt, tham số chi phí, cách dùng pepper nếu có và cách xác minh mật khẩu.
-- **Chứng minh triển khai:** ứng dụng đang chạy đúng cấu hình được phê duyệt, dùng thư viện phù hợp và không có đường xác thực bỏ qua cơ chế bảo vệ.
-- **Chứng minh vận hành:** có kiểm thử, theo dõi, quản lý thay đổi và quy trình nâng cấp khi chính sách hoặc thư viện thay đổi.
+- **Demonstrate design:** the password hashing policy defines the algorithm, salt generation method, cost parameters, pepper usage if applicable, and password verification method.
+- **Demonstrate implementation:** the application runs the approved configuration, uses the appropriate library, and has no authentication paths bypassing the protection mechanism.
+- **Demonstrate operations:** testing, monitoring, change management, and upgrade procedures exist when policies or libraries change.
 
-Trước khi thu thập, xác định rõ hệ thống, môi trường, dịch vụ, khoảng thời gian, phiên bản phần mềm và phạm vi tài khoản liên quan. Ví dụ: “dịch vụ authentication production, phiên bản triển khai 2026.11.4, cấu hình KDF có hiệu lực tại thời điểm 2026-11-29 09:00 UTC”. Một bằng chứng không có phạm vi và thời điểm sẽ khó chứng minh nó áp dụng cho hệ thống nào.
+Before collecting evidence, clearly define the system, environment, service, time period, software version, and relevant account scope. For example: "production authentication service, deployed version 2026.11.4, KDF configuration active as of 2026-11-29 09:00 UTC." Evidence lacking scope and a timestamp makes it difficult to prove which system it applies to.
 
-Evidence có thể dùng cho kiểm toán nội bộ, đánh giá nhà cung cấp, rà soát kiểm soát hoặc điều tra sự cố. Việc có đủ evidence kỹ thuật không tự động chứng minh tổ chức tuân thủ mọi yêu cầu pháp lý hay tiêu chuẩn. Người phụ trách cần ánh xạ bằng chứng tới yêu cầu cụ thể, xác định phạm vi đánh giá và ghi nhận ngoại lệ.
+Evidence can be used for internal audits, vendor assessments, control reviews, or incident investigations. Having sufficient technical evidence does not automatically prove the organization complies with all legal or standard requirements. The owner must map evidence to specific requirements, define the assessment scope, and document exceptions.
 
-## 2. Những nội dung cấu hình cần chứng minh
+## 2. Configuration Items Requiring Evidence
 
-### Thuật toán và tham số KDF
+### KDF Algorithm and Parameters
 
-Ghi lại thuật toán đang dùng cho mật khẩu mới và thuật toán còn tồn tại trong dữ liệu cũ. Với mỗi thuật toán, cần có tham số thực tế mà ứng dụng truyền vào thư viện, không chỉ ghi tên thuật toán trong tài liệu thiết kế.
+Document the algorithm used for new passwords as well as algorithms still present in legacy data. For each algorithm, capture the actual parameters passed by the application into the library, rather than only listing the algorithm name in a design document.
 
-| Nội dung | Evidence cần có | Điều cần xác minh |
+| Item | Required Evidence | What to Verify |
 |---|---|---|
-| Thuật toán | Tên KDF, định dạng hash được lưu và chính sách chọn thuật toán | Thuật toán đang chạy khớp chính sách được phê duyệt |
-| Phiên bản thư viện | Tên package, phiên bản, nguồn phát hành và lockfile/SBOM | Bản đang triển khai không bị thay thế bởi phiên bản ngoài dự kiến |
-| Tham số chi phí | Memory cost, time cost/iterations, parallelism hoặc work factor tương ứng | Giá trị thực tế được truyền vào hàm tạo hash và verify |
-| Định dạng lưu | Phiên bản định dạng hoặc chuỗi hash có metadata cần thiết | Có thể xác minh và nhận biết hash cũ cần nâng cấp |
-| Benchmark | Kết quả đo trên phần cứng hoặc runtime đại diện | Tham số đáp ứng mục tiêu chống đoán và giới hạn năng lực phục vụ |
+| Algorithm | KDF name, stored hash format, and algorithm selection policy | Running algorithm matches the approved policy |
+| Library version | Package name, version, release source, and lockfile/SBOM | Deployed version has not been substituted by an unintended version |
+| Cost parameters | Memory cost, time cost/iterations, parallelism, or corresponding work factor | Actual values passed into hash generation and verification functions |
+| Storage format | Format version or hash string containing required metadata | Capable of verifying and identifying legacy hashes needing upgrade |
+| Benchmark | Measurement results on representative hardware or runtime | Parameters meet guessing-resistance goals and service capacity limits |
 
-Ví dụ, nếu dùng Argon2id, evidence nên ghi phiên bản Argon2, memory cost, time cost, parallelism và độ dài đầu ra. Nếu dùng bcrypt, cần ghi work factor và giới hạn độ dài đầu vào mà thư viện áp dụng. Với scrypt, ghi các tham số chi phí bộ nhớ và CPU; với PBKDF2, ghi PRF, số vòng lặp và độ dài đầu ra. Không sao chép tham số mẫu từ tài liệu vào hồ sơ như thể đó là cấu hình production: phải lấy giá trị thực tế từ ứng dụng đang chạy.
+For example, if using Argon2id, the evidence should record the Argon2 version, memory cost, time cost, parallelism, and output length. If using bcrypt, record the work factor and input length limit enforced by the library. For scrypt, record the memory and CPU cost parameters; for PBKDF2, record the PRF, iteration count, and output length. Do not copy sample parameters from documentation into records as if they were production configuration: you must extract actual values from the running application.
 
 ### Salt
 
-Evidence cần chứng minh mỗi mật khẩu được băm với salt ngẫu nhiên riêng, được tạo bằng bộ sinh số ngẫu nhiên mật mã và được lưu cùng metadata hash theo định dạng mà thư viện hỗ trợ. Salt không cần giữ bí mật như pepper, nhưng giá trị salt gắn với bản ghi người dùng vẫn có thể là dữ liệu nhạy cảm. Hồ sơ kiểm toán nên dùng cấu hình và kết quả kiểm thử tổng hợp, không xuất danh sách salt hoặc bản ghi hash của người dùng thật.
+Evidence must prove each password is hashed with a unique random salt generated by a cryptographically secure random number generator and stored alongside hash metadata in a format supported by the library. Salts do not need to be kept secret like a pepper, yet salt values tied to user records can still be sensitive data. Audit records should use configurations and aggregated test results rather than exporting lists of real user salts or hash records.
 
-Các bằng chứng hữu ích gồm:
+Useful evidence includes:
 
-- Mã nguồn hoặc tài liệu triển khai chỉ ra nơi gọi hàm sinh salt/hash của thư viện.
-- Cấu hình độ dài salt hoặc hành vi mặc định đã được xác nhận của phiên bản thư viện.
-- Kiểm thử chứng minh hai lần tạo hash cho cùng mật khẩu tạo ra kết quả khác nhau do salt khác nhau.
-- Kiểm thử verify xác nhận thư viện đọc được salt và tham số từ định dạng hash đã lưu.
+- Source code or implementation documentation pointing to where the library's salt/hash generation function is called.
+- Salt length configuration or confirmed default behavior for the library version.
+- Tests proving two hash generations for the same password produce different outputs due to different salts.
+- Verification tests confirming the library reads the salt and parameters from the stored hash format.
 
-Không tự viết thuật toán tạo salt bằng timestamp, UUID thông thường hoặc PRNG không mật mã. Nếu thư viện tự sinh salt, evidence phải xác định đúng API và phiên bản thư viện đang thực thi.
+Do not implement custom salt generation using timestamps, standard UUIDs, or non-cryptographic PRNGs. If the library generates the salt automatically, evidence must specify the exact API and library version performing execution.
 
-### Pepper và quản lý khóa
+### Pepper and Key Management
 
-Nếu hệ thống dùng pepper, bằng chứng cần cho thấy pepper được giữ tách khỏi cơ sở dữ liệu hash, chẳng hạn trong secret manager, KMS hoặc HSM; quyền truy cập theo nguyên tắc tối thiểu; có audit log; và có quy trình xoay vòng, phiên bản hóa, phục hồi khi sự cố.
+If the system uses a pepper, evidence must show the pepper is kept separate from the hash database, such as in a secret manager, KMS, or HSM; access permissions follow least privilege; audit logs exist; and procedures exist for rotation, versioning, and incident recovery.
 
-Trong evidence bundle, chỉ ghi thông tin tham chiếu đã được phân loại là an toàn để chia sẻ, ví dụ loại dịch vụ quản lý khóa, tên môi trường, mã phiên bản không bí mật hoặc kết quả kiểm tra quyền. Không xuất giá trị pepper, key material, secret, token truy cập hay bản sao cấu hình có chứa bí mật. Nếu cần chứng minh khóa tồn tại và ứng dụng truy cập được, dùng báo cáo trạng thái đã che dữ liệu và log audit đã lọc.
+In the evidence bundle, record only reference information classified as safe to share, such as the key management service type, environment name, non-secret version identifier, or permission check results. Do not export pepper values, key material, secrets, access tokens, or configuration copies containing secrets. If you need to prove the key exists and the application can access it, use redacted status reports and filtered audit logs.
 
-### Xác minh và nâng cấp hash
+### Hash Verification and Upgrading
 
-Evidence cần bao phủ cả đường tạo hash và đường xác minh:
+Evidence must cover both the hash creation path and the verification path:
 
-- Đăng ký hoặc đổi mật khẩu gọi đúng hàm tạo hash với cấu hình hiện hành.
-- Đăng nhập dùng hàm verify của thư viện, không so sánh hash tự xây dựng hoặc dùng phép mã hóa có thể đảo ngược.
-- Đầu vào sai định dạng, lỗi kho dữ liệu hoặc lỗi KDF được xử lý an toàn và không làm lộ thông tin xác thực.
-- Cơ chế `needs_rehash` nhận diện hash dùng thuật toán hoặc tham số cũ.
-- Sau lần đăng nhập thành công, hash cũ được nâng cấp theo chính sách và cập nhật an toàn vào kho dữ liệu.
-- Nếu dùng pepper có phiên bản, quy trình nâng cấp có thể xử lý bản ghi gắn với phiên bản pepper cũ theo kế hoạch đã phê duyệt.
+- Registration or password change calls the proper hash generation function with the current configuration.
+- Login uses the library's verify function rather than custom hash comparisons or reversible encryption.
+- Malformed inputs, data store errors, or KDF errors are handled safely without leaking authentication information.
+- A `needs_rehash` mechanism identifies hashes using legacy algorithms or parameters.
+- After a successful login, legacy hashes are upgraded per policy and safely updated in the data store.
+- If using a versioned pepper, the upgrade process can handle records bound to older pepper versions per an approved plan.
 
-Không đưa mật khẩu, hash thật hoặc token phiên vào ảnh chụp, log hay tệp evidence để chứng minh các bước trên. Dùng tài khoản thử nghiệm riêng, dữ liệu giả và kết quả test đã làm sạch.
+Do not include real passwords, hashes, or session tokens in screenshots, logs, or evidence files to prove these steps. Use dedicated test accounts, synthetic data, and sanitized test results.
 
-## 3. Xây dựng ma trận yêu cầu và bằng chứng
+## 3. Building a Requirements and Evidence Matrix
 
-Một ma trận giúp người rà soát đi từ yêu cầu đến bằng chứng cụ thể và biết bằng chứng nào còn thiếu.
+A matrix helps reviewers trace from requirements to specific evidence and identify what evidence is missing.
 
-| Yêu cầu/kiểm soát nội bộ | Bằng chứng đề xuất | Cách xác minh |
+| Requirement / Internal Control | Proposed Evidence | Verification Method |
 |---|---|---|
-| Mật khẩu được lưu bằng password KDF phù hợp | Tài liệu kiến trúc, mã nguồn gọi KDF, cấu hình runtime | Đối chiếu thuật toán trong code với giá trị thực tế ở production |
-| Tham số KDF được phê duyệt | Chính sách tham số, cấu hình đã triển khai, kết quả benchmark | So sánh giá trị, phiên bản và môi trường; kiểm tra thời điểm phê duyệt |
-| Salt riêng cho từng mật khẩu | Mã nguồn/API thư viện, unit test với dữ liệu giả | Tạo hash nhiều lần và xác minh salt không bị tái sử dụng |
-| Pepper được bảo vệ nếu sử dụng | Cấu hình tham chiếu KMS/HSM, IAM policy đã che, audit log | Kiểm tra quyền truy cập và xác nhận không có secret trong database hoặc evidence |
-| Hash cũ được nâng cấp | Mã nguồn `needs_rehash`, test migration, metric tổng hợp | Kiểm tra hash cũ được nhận diện và nâng cấp sau verify thành công |
-| Luồng đăng nhập được bảo vệ | Cấu hình rate limit, test xác thực, log sự kiện đã làm sạch | Xác nhận request bị chặn không chạy KDF không cần thiết và lỗi không tiết lộ tài khoản |
-| Thay đổi cấu hình được kiểm soát | Pull request, phê duyệt, CI/CD run, deployment record | Đối chiếu commit, người duyệt, artifact và phiên bản đang chạy |
-| Cấu hình được giám sát | Dashboard, alert rule, sự kiện cảnh báo thử nghiệm | Kích hoạt thử có kiểm soát và xác nhận cảnh báo tới đúng nơi |
+| Passwords stored using a suitable password KDF | Architecture docs, source code calling KDF, runtime config | Cross-check algorithm in code against actual production values |
+| KDF parameters are approved | Parameter policy, deployed configuration, benchmark results | Compare values, versions, and environments; check approval timestamps |
+| Unique salt per password | Source code / library API, unit tests with synthetic data | Hash multiple times and verify salts are not reused |
+| Pepper protected if used | KMS/HSM reference config, redacted IAM policy, audit logs | Check access permissions and confirm no secrets in DB or evidence |
+| Legacy hashes are upgraded | `needs_rehash` source code, migration tests, aggregate metrics | Verify legacy hashes are detected and upgraded after successful verification |
+| Login flow is protected | Rate-limit config, auth tests, sanitized event logs | Confirm blocked requests do not unnecessarily invoke KDF and errors do not disclose accounts |
+| Configuration changes are controlled | Pull requests, approvals, CI/CD runs, deployment records | Cross-check commits, approvers, artifacts, and running versions |
+| Configuration is monitored | Dashboards, alert rules, test alert events | Trigger controlled test alerts and confirm alerts route properly |
 
-Tên kiểm soát trong ma trận cần lấy từ chính sách hoặc khung đánh giá đang áp dụng cho tổ chức. Không tự gán mã điều khoản của một tiêu chuẩn khi chưa kiểm tra đúng phiên bản và phạm vi. Một evidence có thể hỗ trợ nhiều yêu cầu, nhưng phải ghi rõ lý do và giới hạn chứng minh của nó.
+Control names in the matrix must be taken from the policy or assessment framework applicable to the organization. Do not assign standard clause numbers without verifying the exact version and scope. A single piece of evidence may support multiple requirements, but its rationale and evidentiary limitations must be explicitly stated.
 
-## 4. Thu thập cấu hình mong muốn và cấu hình thực tế
+## 4. Collecting Desired vs. Actual Configuration
 
-Evidence nên có ít nhất hai góc nhìn:
+Evidence should present at least two perspectives:
 
-**Cấu hình mong muốn** cho biết tổ chức định triển khai điều gì. Nguồn thường là repository, file cấu hình được quản lý, Infrastructure as Code, biến cấu hình đã khai báo, chính sách bảo mật và pull request được duyệt.
+**Desired configuration** shows what the organization intends to deploy. Sources typically include repositories, managed configuration files, Infrastructure as Code, declared configuration variables, security policies, and approved pull requests.
 
-**Cấu hình thực tế** cho biết tiến trình đang chạy điều gì. Nguồn có thể là endpoint quản trị chỉ đọc, báo cáo runtime đã làm sạch, lệnh chẩn đoán của ứng dụng, trạng thái package trong image đang chạy hoặc cấu hình được xuất từ hệ thống triển khai.
+**Actual configuration** shows what the running process is executing. Sources may include read-only administrative endpoints, sanitized runtime reports, application diagnostic commands, package states inside the running image, or configuration exported from the deployment platform.
 
-Không lấy file `.env`, secret store export hoặc dump bộ nhớ làm evidence mặc định vì chúng có thể chứa bí mật. Thay vào đó, ứng dụng nên cung cấp báo cáo cấu hình an toàn chỉ gồm tên thuật toán, tham số không bí mật, phiên bản thư viện, môi trường và phiên bản chính sách. Báo cáo này cần được tạo từ đúng tiến trình hoặc artifact đang chạy, có thời điểm và định danh instance để người kiểm tra xác định nguồn.
+Do not use `.env` files, secret store exports, or memory dumps as default evidence because they may contain secrets. Instead, the application should expose a safe configuration report containing only the algorithm name, non-secret parameters, library version, environment, and policy version. This report must be generated from the exact running process or artifact, including a timestamp and instance identifier so reviewers can trace its source.
 
-Ví dụ, repository khai báo Argon2id với memory cost 64 MiB nhưng runtime report cho thấy 32 MiB. Đây là chênh lệch cần điều tra: có thể biến môi trường ghi đè, image chưa được cập nhật hoặc code đang dùng mặc định khác. Không đánh dấu evidence đạt chỉ vì file cấu hình trong Git đúng.
+For example, the repository declares Argon2id with a 64 MiB memory cost, while the runtime report shows 32 MiB. This is a discrepancy requiring investigation: an environment variable override may exist, the image may not have been updated, or the code may be falling back to a different default. Do not mark evidence as passing simply because the configuration file in Git is correct.
 
-### Quy trình thu thập đề xuất
+### Recommended Collection Workflow
 
-1. Xác định control, hệ thống, môi trường, phiên bản và khoảng thời gian cần chứng minh.
-2. Lấy chính sách và cấu hình mong muốn từ nguồn được quản lý, ghi commit hoặc version.
-3. Lấy runtime report chỉ đọc từ ứng dụng hoặc nền tảng đang chạy; xác minh report không chứa secret.
-4. Thu thập phiên bản thư viện, SBOM hoặc lockfile và deployment record tương ứng.
-5. Lấy test report, benchmark, kết quả kiểm tra salt/verify/rehash và bằng chứng rate limit phù hợp.
-6. Thu thập phê duyệt thay đổi, audit log KMS/HSM đã lọc và dashboard/alert liên quan nếu nằm trong phạm vi.
-7. Đối chiếu các nguồn; ghi nhận sai lệch, ngoại lệ, người xử lý và thời hạn khắc phục.
-8. Tạo manifest, tính checksum cho tệp evidence, lưu vào kho được kiểm soát và ghi lại người thu thập.
+1. Define the control, system, environment, version, and timeframe to be proven.
+2. Retrieve the policy and desired configuration from a managed source, recording the commit or version.
+3. Retrieve the read-only runtime report from the running application or platform; verify the report contains no secrets.
+4. Collect the library version, SBOM or lockfile, and corresponding deployment record.
+5. Collect test reports, benchmarks, salt/verify/rehash check results, and relevant rate-limiting evidence.
+6. Collect change approvals, filtered KMS/HSM audit logs, and relevant dashboards/alerts if in scope.
+7. Cross-check sources; document discrepancies, exceptions, owners, and remediation deadlines.
+8. Create a manifest, compute checksums for evidence files, store them in a controlled repository, and record the collector.
 
-## 5. Cấu trúc evidence bundle
+## 5. Evidence Bundle Structure
 
-Một bundle nên có cấu trúc nhất quán để người khác có thể tìm, kiểm tra và cập nhật. Ví dụ:
+A bundle should follow a consistent structure so others can locate, inspect, and update items. Example:
 
 ```text
 password-hashing-evidence/
@@ -134,9 +134,9 @@ password-hashing-evidence/
   checksums.sha256
 ```
 
-Chỉ tạo các thư mục hoặc tệp phù hợp với phạm vi thực tế. Không tạo tệp trống để làm như đã có evidence. Các tệp chứa cấu hình hoặc log phải được rà soát và làm sạch trước khi đưa vào bundle.
+Create only directories or files matching the actual scope. Do not create empty placeholder files to make it look as though evidence exists. Files containing configurations or logs must be reviewed and sanitized before inclusion in the bundle.
 
-Manifest có thể chứa các trường sau:
+The manifest may include the following fields:
 
 ```yaml
 evidence_bundle:
@@ -167,103 +167,103 @@ evidence_bundle:
         - PASSWORD-HASH-UPGRADE
 ```
 
-Đây là cấu trúc minh họa. Thay mã hệ thống, thời gian, phiên bản và tên kiểm soát bằng giá trị thật; không dùng các giá trị mẫu như bằng chứng thực tế. Manifest cũng nên ghi người phê duyệt hoặc tham chiếu tới bản ghi phê duyệt nếu quy trình yêu cầu.
+This structure is illustrative. Replace system identifiers, timestamps, versions, and control names with real values; do not use sample values as live evidence. The manifest should also record the approver or reference an approval record if required by procedure.
 
-## 6. Bảo vệ tính toàn vẹn và nguồn gốc evidence
+## 6. Protecting Evidence Integrity and Provenance
 
-Evidence có giá trị khi người rà soát tin được rằng nội dung không bị sửa sau khi thu thập và biết nó đến từ đâu. Với mỗi tệp, ghi nguồn, người hoặc vai trò thu thập, thời gian UTC, phương pháp thu thập, phạm vi, phân loại dữ liệu và checksum.
+Evidence is valuable when reviewers can trust that its contents have not been altered after collection and know where it originated. For each file, record the source, collector person or role, UTC timestamp, collection method, scope, data classification, and checksum.
 
-Ví dụ trên PowerShell để tính SHA-256 cho một tệp đã thu thập:
+Example in PowerShell to compute SHA-256 for a collected file:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\02-configuration\runtime-config-report.json
 ```
 
-Trên hệ thống hỗ trợ `sha256sum`, có thể dùng:
+On systems supporting `sha256sum`, you can use:
 
 ```bash
 sha256sum 02-configuration/runtime-config-report.json
 ```
 
-Checksum giúp phát hiện thay đổi nội dung; nó không tự chứng minh nguồn gốc hoặc người tạo tệp. Để tăng độ tin cậy, lưu manifest và checksum trong kho có kiểm soát truy cập, bật versioning hoặc immutable retention theo chính sách, và ký manifest bằng cơ chế chữ ký được tổ chức quản lý nếu cần mức đảm bảo cao hơn.
+A checksum helps detect content modifications; it does not by itself prove the provenance or creator of the file. To increase assurance, store the manifest and checksums in an access-controlled repository, enable versioning or immutable retention per policy, and sign the manifest using an organization-managed signing mechanism if higher assurance is required.
 
-Nếu evidence được chuyển giữa các nhóm, ghi lại người bàn giao, người tiếp nhận, thời điểm, mục đích và checksum khi nhận. Với dữ liệu phục vụ điều tra sự cố, duy trì chain of custody theo quy trình ứng phó và yêu cầu pháp lý liên quan. Không chỉnh sửa bản gốc; mọi thao tác che dữ liệu hoặc chuyển đổi định dạng nên tạo bản dẫn xuất, ghi rõ nguồn và phương pháp.
+If evidence is transferred between teams, record the sender, recipient, timestamp, purpose, and checksum upon receipt. For data supporting incident investigations, maintain a chain of custody per response procedures and relevant legal requirements. Do not alter originals; any redaction or format conversion should produce a derived copy, documenting the source and method.
 
-## 7. Bảo vệ dữ liệu nhạy cảm trong evidence
+## 7. Protecting Sensitive Data in Evidence
 
-Evidence cấu hình không nên trở thành một bản sao mới của kho credential. Trước khi lưu hoặc chia sẻ, rà soát các trường có thể làm lộ bí mật:
+Configuration evidence must not become a new replica of the credential store. Before storing or sharing, review fields that could expose secrets:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 |---|---|
-| Mật khẩu rõ, OTP, recovery code | Không thu thập; xóa khỏi bản dẫn xuất và xử lý sự cố nếu xuất hiện ngoài ý muốn |
-| Password hash thật và bản ghi người dùng | Không đưa vào bundle cấu hình; dùng dữ liệu thử nghiệm tổng hợp |
-| Pepper, private key, secret, access token | Tuyệt đối không xuất giá trị; chỉ giữ báo cáo trạng thái/quyền đã làm sạch |
-| Salt gắn với tài khoản thật | Không cần cho evidence cấu hình; dùng test fixture giả hoặc kết quả tổng hợp |
-| Email, account ID, IP, session ID | Che hoặc tổng hợp nếu không cần cho mục đích kiểm tra |
-| Tên máy, endpoint nội bộ, key identifier | Phân loại theo chính sách; chỉ chia sẻ khi người rà soát cần và được phép |
-| Log xác thực | Lọc dữ liệu bí mật, giới hạn quyền, ghi thời hạn lưu và nguồn xuất |
+| Plaintext passwords, OTPs, recovery codes | Do not collect; remove from derived copies and treat as an incident if exposed inadvertently |
+| Real password hashes and user records | Do not include in configuration bundles; use synthetic test data |
+| Peppers, private keys, secrets, access tokens | Never export values; keep only sanitized status/permission reports |
+| Salts tied to real accounts | Not needed for configuration evidence; use mock test fixtures or aggregate results |
+| Emails, account IDs, IPs, session IDs | Redact or aggregate if not needed for inspection |
+| Hostnames, internal endpoints, key identifiers | Classify per policy; share only when reviewers need and are authorized for them |
+| Authentication logs | Filter secrets, restrict access, document retention period and export source |
 
-Áp dụng nguyên tắc tối thiểu: chỉ thu thập phần dữ liệu cần để chứng minh yêu cầu. Nếu cần chứng minh KMS/HSM có audit, dùng bản trích xuất đã lọc chỉ thể hiện loại thao tác, kết quả, thời gian và principal đã được phân loại phù hợp. Không đính kèm toàn bộ log quản lý khóa nếu trong đó có metadata nhạy cảm ngoài phạm vi.
+Apply the minimization principle: collect only the data necessary to prove the requirement. If you need to prove KMS/HSM auditing exists, use a filtered extract showing only the operation type, result, timestamp, and appropriately classified principal. Do not attach complete key management logs if they contain sensitive metadata outside scope.
 
-Phân loại evidence theo chính sách dữ liệu của tổ chức, ví dụ Internal, Confidential hoặc Restricted. Kho lưu trữ cần có kiểm soát truy cập theo vai trò, mã hóa khi truyền và khi lưu, audit truy cập, thời hạn lưu và quy trình hủy an toàn. Chỉ chia sẻ cho auditor hoặc bên thứ ba qua kênh được phê duyệt.
+Classify evidence according to organizational data policy, such as Internal, Confidential, or Restricted. Storage repositories require role-based access control, encryption in transit and at rest, access auditing, retention limits, and secure destruction procedures. Share with auditors or third parties only through approved channels.
 
-## 8. Đánh giá chất lượng và độ mới của evidence
+## 8. Assessing Evidence Quality and Freshness
 
-Một bằng chứng có thể đúng tại thời điểm thu thập nhưng không còn phản ánh hệ thống sau một lần deploy. Vì vậy, evidence cần có ngày hết hiệu lực hoặc điều kiện phải thu thập lại.
+A piece of evidence may be accurate at the time of collection yet fail to reflect the system after a deployment. Therefore, evidence needs an expiration date or re-collection triggers.
 
-Đánh giá từng mục theo các tiêu chí:
+Evaluate each item against the following criteria:
 
-- **Liên quan:** bằng chứng có trực tiếp hỗ trợ yêu cầu được ánh xạ không?
-- **Đầy đủ:** có đủ môi trường, phiên bản, thời gian và tham số cần thiết không?
-- **Chính xác:** dữ liệu đến từ nguồn có thẩm quyền và được đối chiếu với runtime không?
-- **Có thể tái kiểm tra:** người khác có thể lặp lại cách thu thập hoặc xác minh checksum không?
-- **Còn hiệu lực:** bằng chứng có bao phủ thời kỳ đánh giá và chưa bị thay đổi bởi deploy/chính sách mới không?
-- **An toàn:** bằng chứng đã được rà soát để không chứa secret hoặc dữ liệu cá nhân ngoài mục đích không?
+- **Relevant:** does the evidence directly support the mapped requirement?
+- **Complete:** are all required environments, versions, timestamps, and parameters included?
+- **Accurate:** does the data come from an authoritative source and reconcile with runtime?
+- **Reproducible:** can someone else repeat the collection method or verify the checksum?
+- **Current:** does the evidence cover the assessment period and remain unaffected by new deployments or policies?
+- **Secure:** has the evidence been reviewed to ensure it contains no unintended secrets or personal data?
 
-Thu thập lại evidence khi thuật toán, tham số KDF, thư viện, cấu hình salt/pepper, môi trường triển khai, đường đăng nhập hoặc quy trình rehash thay đổi. Cũng cần rà soát định kỳ theo lịch kiểm soát nội bộ. Một bản benchmark cũ không chứng minh được năng lực hiện tại nếu phần cứng hoặc concurrency đã thay đổi.
+Re-collect evidence whenever the algorithm, KDF parameters, library, salt/pepper configuration, deployment environment, login path, or rehash process changes. Periodic reviews must also follow internal control schedules. An old benchmark does not prove current capacity if hardware or concurrency has changed.
 
-Nếu cấu hình mong muốn và runtime không khớp, không xóa dấu vết hoặc sửa report để làm cho chúng giống nhau. Ghi nhận sai lệch, xác định ảnh hưởng, người chịu trách nhiệm, biện pháp tạm thời, kế hoạch khắc phục và evidence xác nhận sau khi sửa.
+If desired and runtime configurations do not match, do not erase traces or edit reports to make them appear identical. Document the discrepancy, determine the impact, assign an owner, implement interim measures, create a remediation plan, and capture verification evidence after fixing.
 
-## 9. Ví dụ kiểm tra một hồ sơ cấu hình
+## 9. Example of Reviewing a Configuration Package
 
-Giả sử nhóm kiểm toán nhận được ba tệp: cấu hình KDF trong repository, runtime report từ production và kết quả kiểm thử rehash từ CI. Cách rà soát có thể thực hiện như sau:
+Suppose the audit team receives three files: the KDF configuration in the repository, a runtime report from production, and rehash test results from CI. The review can proceed as follows:
 
-1. Xác minh commit của cấu hình thuộc phiên bản được phê duyệt và liên kết tới deployment record.
-2. Kiểm tra runtime report được lấy từ đúng service version, environment và thời điểm; xác nhận không có biến môi trường ghi đè ngoài dự kiến.
-3. Đối chiếu tên thuật toán và toàn bộ tham số với chính sách được duyệt; kiểm tra giá trị thật thay vì chỉ xem tên biến cấu hình.
-4. Kiểm tra lockfile/SBOM để xác định phiên bản thư viện đang được đóng gói.
-5. Đọc test report để xác nhận test tạo hash, verify mật khẩu đúng/sai và nâng cấp hash cũ đều chạy thành công.
-6. Kiểm tra benchmark có ghi phần cứng, runtime, tham số và phương pháp đo; xác định kết quả có đại diện cho production hay không.
-7. Kiểm tra manifest, checksum, phân loại và quyền truy cập bundle; xác nhận không có password hash hoặc secret thật.
+1. Verify the configuration commit belongs to an approved version and links to a deployment record.
+2. Check that the runtime report comes from the right service version, environment, and timestamp; confirm there are no unintended environment variable overrides.
+3. Cross-check the algorithm name and all parameters against the approved policy; inspect actual values rather than only configuration variable names.
+4. Check the lockfile/SBOM to verify the packaged library version.
+5. Read the test report to confirm tests for hash generation, valid/invalid password verification, and legacy hash upgrading passed.
+6. Check that benchmarks list hardware, runtime, parameters, and measurement methodology; determine whether results represent production.
+7. Verify the manifest, checksums, classification, and bundle access permissions; confirm no real password hashes or secrets are present.
 
-Nếu repository và runtime report khớp, test report còn hiệu lực và checksum xác minh đúng, hồ sơ có thể hỗ trợ kết luận rằng cấu hình được triển khai theo chính sách trong phạm vi đã kiểm tra. Kết luận vẫn cần giới hạn theo thời gian, môi trường và các kiểm soát thực sự đã được kiểm thử. Ba tệp đó chưa chứng minh toàn bộ tổ chức tuân thủ mọi yêu cầu.
+If the repository and runtime report match, test reports are current, and checksums validate properly, the package can support a conclusion that configuration is deployed per policy within the examined scope. The conclusion must still be bounded to the time period, environment, and controls actually tested. Those three files alone do not prove the entire organization complies with all requirements.
 
-## 10. Các lỗi thường gặp khi chuẩn bị evidence
+## 10. Common Pitfalls When Preparing Evidence
 
-- **Chỉ chụp màn hình cấu hình:** ảnh có thể thiếu nguồn, phiên bản, thời gian hoặc bị chỉnh sửa; hãy kèm dữ liệu xuất và thông tin truy nguyên.
-- **Chỉ dùng cấu hình trong Git:** không chứng minh runtime đang dùng cùng giá trị; cần runtime report hoặc bằng chứng triển khai độc lập.
-- **Ghi thuật toán nhưng bỏ tham số:** không thể đánh giá chi phí chống đoán nếu thiếu work factor, memory cost, iterations hoặc parallelism.
-- **Dùng giá trị mặc định mà không xác minh:** mặc định có thể thay đổi theo phiên bản thư viện hoặc wrapper; phải chứng minh giá trị thực thi.
-- **Đưa hash thật vào hồ sơ:** tạo thêm bản sao dữ liệu nhạy cảm và không cần thiết cho mục đích chứng minh cấu hình.
-- **Đưa pepper hoặc secret vào tệp đính kèm:** có thể làm lộ khóa; chỉ dùng bằng chứng tham chiếu và quyền truy cập đã làm sạch.
-- **Không ghi thời điểm và môi trường:** người rà soát không thể biết bằng chứng áp dụng cho production hay staging và trong giai đoạn nào.
-- **Không lưu checksum/manifest:** khó phát hiện thay đổi hoặc xác định nguồn gốc khi chuyển giao.
-- **Không thu thập lại sau thay đổi:** evidence cũ không còn chứng minh cấu hình hiện tại.
-- **Đánh dấu đạt khi có sai lệch chưa giải quyết:** phải ghi ngoại lệ, rủi ro, chủ sở hữu và thời hạn xử lý.
+- **Only taking configuration screenshots:** images can lack source, version, timestamp, or be altered; include exported data and traceability metadata.
+- **Using only configuration in Git:** does not prove runtime uses the same values; runtime reports or independent deployment evidence are required.
+- **Recording the algorithm but omitting parameters:** guessing resistance cannot be assessed without work factor, memory cost, iterations, or parallelism.
+- **Relying on defaults without verification:** defaults can change across library versions or wrappers; actual execution values must be proven.
+- **Including real hashes in records:** creates unnecessary copies of sensitive data for configuration proof purposes.
+- **Including peppers or secrets in attachments:** can expose keys; use only reference evidence and sanitized access controls.
+- **Omitting timestamps and environments:** reviewers cannot tell whether evidence applies to production or staging and during which period.
+- **Omitting checksums/manifests:** makes it hard to detect alterations or establish provenance during handoff.
+- **Not re-collecting after changes:** stale evidence no longer proves current configuration.
+- **Marking passing when unresolved discrepancies exist:** must record exceptions, risks, owners, and remediation deadlines.
 
-## 11. Tiêu chí hoàn tất evidence cấu hình
+## 11. Configuration Evidence Readiness Criteria
 
-Một bộ evidence cấu hình password hashing có thể được xem là sẵn sàng cho rà soát khi:
+A password hashing configuration evidence package can be considered ready for review when:
 
-- Phạm vi, môi trường, phiên bản dịch vụ, thời gian và yêu cầu được ghi rõ.
-- Thuật toán, phiên bản thư viện và tham số KDF thực tế có thể đối chiếu với chính sách được phê duyệt.
-- Có bằng chứng về cách tạo salt, xác minh mật khẩu và nhận diện hash cần nâng cấp.
-- Có bằng chứng quản lý pepper/khóa nếu hệ thống sử dụng, nhưng không chứa key material hoặc secret.
-- Cấu hình mong muốn được đối chiếu với cấu hình runtime và deployment record.
-- Test report và benchmark có nguồn, thời điểm, điều kiện chạy và kết quả rõ ràng.
-- Các yêu cầu được ánh xạ tới evidence cụ thể; sai lệch và ngoại lệ có người phụ trách, hạn xử lý.
-- Manifest, checksum, nguồn gốc, phân loại dữ liệu và quyền truy cập được ghi nhận.
-- Evidence đã được rà soát để loại bỏ mật khẩu, hash thật, token, pepper và dữ liệu cá nhân không cần thiết.
-- Có quy tắc lưu giữ, cập nhật và thu thập lại khi cấu hình hoặc hệ thống thay đổi.
+- Scope, environment, service version, timeframe, and requirements are clearly documented.
+- Algorithm, library version, and actual KDF parameters can be cross-checked against approved policy.
+- Evidence covers salt generation, password verification, and identification of hashes needing upgrade.
+- Evidence covers pepper/key management if used by the system, without containing key material or secrets.
+- Desired configuration is reconciled against runtime configuration and deployment records.
+- Test reports and benchmarks include clear sources, timestamps, execution conditions, and results.
+- Requirements are mapped to specific evidence; discrepancies and exceptions have owners and deadlines.
+- Manifest, checksums, provenance, data classification, and access permissions are recorded.
+- Evidence has been reviewed to strip passwords, real hashes, tokens, peppers, and unnecessary personal data.
+- Rules exist for retention, updates, and re-collection when configuration or systems change.
 
-Evidence tốt giúp người đánh giá kiểm tra được cấu hình đang thực sự chạy, hiểu giới hạn của từng bằng chứng và truy nguyên mọi thay đổi. Duy trì quy trình này cùng quản lý cấu hình, kiểm thử và giám sát sẽ giúp chứng minh hệ thống password hashing được vận hành nhất quán theo chính sách bảo mật đã phê duyệt.
+Good evidence enables assessors to verify what configuration is actually running, understand the limits of each artifact, and trace all changes. Maintaining this process alongside configuration management, testing, and monitoring helps demonstrate that the password hashing system operates consistently in accordance with approved security policy.

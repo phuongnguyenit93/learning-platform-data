@@ -1,77 +1,77 @@
-# Theo dõi trạng thái credential trong vòng đời xác thực HMAC
+# Credential Status Tracking in the HMAC Authentication Lifecycle
 
-## 1. Vì sao phải theo dõi trạng thái credential?
+## 1. Why Must Credential Status Be Tracked?
 
-Trong hệ thống xác thực HTTP request bằng HMAC, mỗi client được cấp một **credential** gồm định danh khóa (key ID) và một bí mật chia sẻ (shared secret). Client tạo chữ ký từ một canonical request theo hợp đồng ký; server tìm credential tương ứng để xác minh chữ ký. Chữ ký hợp lệ chỉ chứng minh người gửi đang sở hữu secret tương ứng tại thời điểm kiểm tra. Server còn phải xác định **credential đó có được phép sử dụng hay không**.
+In HTTP request authentication using HMAC, each client is issued a **credential** consisting of a key identifier (`key ID`) and a shared secret (`shared secret`). The client computes a signature over a canonical request per signing contract; the server looks up the matching credential to verify the signature. A valid signature only proves the sender possessed the matching secret at verification time. The server must also determine **whether that credential is still permitted to be used**.
 
-Ví dụ, đối tác thanh toán gửi request với key ID còn tồn tại và chữ ký đúng, nhưng quản trị viên đã thu hồi key do nghi ngờ bị lộ. Nếu server chỉ xác minh HMAC mà không kiểm tra trạng thái credential, request vẫn được chấp nhận. Tương tự, key đã hết hạn hoặc đang tạm khóa không được phép ký request mới dù secret chưa thay đổi.
+For example, a payment partner sends a request with an existing key ID and valid signature, yet an administrator already revoked the key due to suspected exposure. If the server verifies only the HMAC without checking credential status, the request is wrongly accepted. Similarly, an expired or suspended key must not sign new requests even though the secret itself has not changed.
 
-Theo dõi trạng thái credential có hai nhiệm vụ gắn liền nhau:
+Tracking credential status serves two closely linked responsibilities:
 
-1. **Thực thi chính sách tại lúc xác thực:** quyết định một key ID có còn đủ điều kiện để được dùng xác minh request hay không.
-2. **Quan sát vòng đời khi vận hành:** biết key nào đang hoạt động, sắp hết hạn, bị tạm khóa, được xoay vòng, bị thu hồi; phát hiện trạng thái không đồng nhất giữa các instance và lưu bằng chứng thay đổi.
+1. **Enforcing policy at authentication time:** deciding whether a key ID remains eligible to verify incoming requests.
+2. **Operational lifecycle observability:** knowing which keys are active, nearing expiration, suspended, rotating, or revoked; detecting status inconsistencies across instances and preserving change evidence.
 
-Bài này tập trung vào vòng đời credential của cơ chế HMAC request authentication. Các kiểm tra canonical request, timestamp/nonce chống replay và phân quyền vẫn cần thực hiện nhưng có trách nhiệm khác với kiểm tra trạng thái credential.
+This lesson focuses on the credential lifecycle within HMAC request authentication. Canonical request checks, timestamp/nonce anti-replay, and authorization remain necessary yet serve distinct responsibilities from credential status checks.
 
-## 2. Phân biệt trạng thái cấu hình và trạng thái hiệu lực
+## 2. Distinguishing Configured State from Effective State
 
-Không nên gói mọi thông tin vào một trường trạng thái duy nhất. Một credential có thể được ghi nhận là ACTIVE trong cơ sở dữ liệu nhưng đã vượt quá thời điểm hết hạn. Cách thiết kế rõ ràng là phân biệt:
+Never cram all information into a single status field. A credential might be recorded as `ACTIVE` in the database while already past its expiration timestamp. A clean design separates:
 
-- **Trạng thái cấu hình (lifecycle state):** do thao tác cấp phát, tạm khóa, mở khóa, nghỉ sử dụng hoặc thu hồi thay đổi.
-- **Trạng thái hiệu lực (effective state):** kết quả đánh giá trạng thái cấu hình **cùng** thời gian hiệu lực và các điều kiện bảo mật tại thời điểm server xử lý.
+- **Configured state (lifecycle state):** changed by provisioning, suspension, resumption, retirement, or revocation actions.
+- **Effective state:** the result of evaluating configured state **together with** validity time bounds and security conditions at the instant the server processes the request.
 
-Một tập trạng thái cấu hình mẫu:
+Sample set of configured states:
 
-| Trạng thái | Ý nghĩa | Cho phép xác thực request? |
+| State | Meaning | Permitted to authenticate requests? |
 | --- | --- | --- |
-| PENDING | Đã tạo bản ghi nhưng chưa kích hoạt/cấp phát hoàn tất | Không |
-| ACTIVE | Được phép dùng nếu đang trong khoảng hiệu lực | Có điều kiện |
-| SUSPENDED | Tạm dừng để điều tra hoặc chờ xử lý | Không |
-| REVOKED | Thu hồi do mất tin cậy, rò rỉ hoặc quyết định bảo mật | Không; trạng thái kết thúc |
-| RETIRED | Ngừng sử dụng theo kế hoạch, thường sau key rotation | Không; trạng thái kết thúc |
+| `PENDING` | Record created but provisioning/activation incomplete | No |
+| `ACTIVE` | Permitted for use if within validity window | Conditionally |
+| `SUSPENDED` | Temporarily paused for investigation or pending resolution | No |
+| `REVOKED` | Revoked due to loss of trust, exposure, or security decision | No; terminal state |
+| `RETIRED` | Decommissioned on schedule, typically after key rotation | No; terminal state |
 
-Ngoài các trạng thái trên, **NOT_YET_VALID** và **EXPIRED** là kết quả đánh giá theo thời gian. Với quy ước khoảng hiệu lực nửa mở:
+In addition to the states above, **`NOT_YET_VALID`** and **`EXPIRED`** are time-evaluated outcomes. Using a half-open validity interval:
 
-> Credential có hiệu lực về thời gian khi valid_from ≤ thời gian server hiện tại và (expires_at chưa đặt hoặc thời gian server hiện tại < expires_at).
+> A credential is valid in time when `valid_from ≤ current server time` and (`expires_at` is unset or `current server time < expires_at`).
 
-Tại đúng mốc expires_at, credential **đã hết hạn**. Không cần một tác vụ nền đổi ACTIVE thành EXPIRED để chặn xác thực: server phải kiểm tra expires_at ngay trong luồng xử lý request. Một tác vụ định kỳ có thể đánh dấu hoặc tổng hợp các credential hết hạn để phục vụ báo cáo, nhưng tác vụ đó không được trở thành điều kiện bắt buộc để ngăn key hết hạn.
+At the exact instant `expires_at`, the credential is **expired**. You do not need a background job to flip `ACTIVE` to `EXPIRED` in order to block authentication: the server must evaluate `expires_at` inline during request processing. A periodic job can mark or aggregate expired credentials for reporting, yet that job must never be a prerequisite for rejecting expired keys.
 
-**Quy tắc ưu tiên:** nếu credential đồng thời bị thu hồi và hết hạn, trả kết luận nội bộ REVOKED để giữ nguyên thông tin thu hồi; nếu ACTIVE nhưng chưa tới valid_from thì NOT_YET_VALID; nếu ACTIVE và quá expires_at thì EXPIRED. Bất kể mã lý do nội bộ, phía client chỉ nhận phản hồi xác thực đã được chuẩn hóa, tránh tiết lộ chi tiết về sự tồn tại của key.
+**Precedence rules:** if a credential is simultaneously revoked and expired, return internal verdict `REVOKED` to preserve revocation context; if `ACTIVE` yet before `valid_from`, return `NOT_YET_VALID`; if `ACTIVE` and past `expires_at`, return `EXPIRED`. Regardless of internal reason codes, external clients receive standardized authentication responses to avoid leaking details about key existence.
 
-### Sơ đồ vòng đời
+### Lifecycle Diagram
 
 ~~~mermaid
 flowchart LR
-    P[PENDING] -->|Kích hoạt| A[ACTIVE]
-    A -->|Tạm khóa| S[SUSPENDED]
-    S -->|Mở khóa có kiểm soát| A
-    A -->|Thu hồi| R[REVOKED]
-    S -->|Thu hồi| R
-    A -->|Kết thúc rotation| T[RETIRED]
-    S -->|Ngừng sử dụng| T
-    A -.->|Qua expires_at| E[EXPIRED - trạng thái hiệu lực]
+    P[PENDING] -->|Activate| A[ACTIVE]
+    A -->|Suspend| S[SUSPENDED]
+    S -->|Controlled resume| A
+    A -->|Revoke| R[REVOKED]
+    S -->|Revoke| R
+    A -->|Finish rotation| T[RETIRED]
+    S -->|Decommission| T
+    A -.->|Past expires_at| E[EXPIRED - effective state]
 ~~~
 
-Đây là **một chính sách ví dụ**, không phải danh sách trạng thái bắt buộc của giao thức HMAC. Dự án có thể chọn tập trạng thái ít hơn hoặc thêm quy trình phê duyệt, nhưng phải định nghĩa rõ trạng thái nào chấp nhận request và trạng thái nào không thể khôi phục. Với chính sách minh họa này, không chuyển trực tiếp REVOKED hoặc RETIRED về ACTIVE; nếu cần dùng lại dịch vụ, phát hành credential mới với key ID và secret mới.
+This is **one illustrative policy**, not a mandatory state list for the HMAC protocol. Projects may choose fewer states or add approval workflows, yet must explicitly define which states accept requests and which cannot be recovered. Under this illustrative policy, never transition `REVOKED` or `RETIRED` directly back to `ACTIVE`; to resume service, issue a new credential with a new key ID and new secret.
 
-## 3. Dữ liệu cần lưu để có thể kiểm tra và giám sát
+## 3. Data Needed for Enforcement and Monitoring
 
-Một bản ghi credential thường cần các thuộc tính sau:
+A credential record typically needs the following attributes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| credential_id | Định danh nội bộ ổn định của bản ghi |
-| key_id | Định danh client gửi cùng request để server tra cứu key |
-| principal_id | Danh tính ứng dụng/đối tác mà credential thuộc về |
-| secret_ref | Tham chiếu đến secret trong hệ thống quản lý bí mật |
-| lifecycle_state | PENDING, ACTIVE, SUSPENDED, REVOKED hoặc RETIRED |
-| valid_from, expires_at | Khoảng thời gian có hiệu lực; dùng thời gian server |
-| revoked_at | Dấu mốc thu hồi phục vụ kiểm tra và kiểm toán |
-| state_changed_at, version | Thời điểm và phiên bản thay đổi trạng thái |
-| created_at | Thời điểm phát hành bản ghi |
-| rotated_from_id | Liên hệ với credential cũ, nếu được cấp qua rotation |
+| `credential_id` | Stable internal identifier of the record |
+| `key_id` | Identifier sent by client with requests for server key lookup |
+| `principal_id` | Identity of the application/partner owning the credential |
+| `secret_ref` | Reference to the secret inside a secret management system |
+| `lifecycle_state` | `PENDING`, `ACTIVE`, `SUSPENDED`, `REVOKED`, or `RETIRED` |
+| `valid_from`, `expires_at` | Validity interval; evaluated against server time |
+| `revoked_at` | Revocation timestamp for enforcement and auditing |
+| `state_changed_at`, `version` | Timestamp and version of state mutations |
+| `created_at` | Record issuance timestamp |
+| `rotated_from_id` | Link to previous credential, if issued during rotation |
 
-Ví dụ lược đồ PostgreSQL giản lược:
+Simplified PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE hmac_credentials (
@@ -94,13 +94,13 @@ CREATE TABLE hmac_credentials (
 );
 ~~~
 
-Lược đồ này dùng secret_ref để trỏ đến secret được bảo vệ trong vault/KMS hoặc kho bí mật tương đương; **không lưu secret dạng rõ trong nhật ký, sự kiện hay API quản trị**. Nếu triển khai cho phép expires_at rỗng, phải có chính sách riêng về thời hạn tối đa và rà soát credential không có hạn dùng. key_id cần duy nhất, không được âm thầm tái sử dụng cho một secret khác; tránh việc cache tra cứu hoặc log lịch sử quy chiếu nhầm credential.
+This schema uses `secret_ref` to point to a secret protected inside Vault/KMS or an equivalent secret store; **never store plaintext secrets in logs, events, or admin APIs**. If an implementation allows null `expires_at`, establish a separate policy governing maximum lifetimes and auditing non-expiring credentials. `key_id` must be unique and never silently reused for a different secret, preventing lookup caches or historical logs from attributing the wrong credential.
 
-Thông tin **sử dụng thực tế** nên lưu ở luồng telemetry/audit riêng, chẳng hạn last_successful_use_at, số lần xác thực thất bại, thời điểm sử dụng cuối cùng và nhóm nguyên nhân thất bại. Không nên cập nhật một hàng hmac_credentials trong mỗi request thành công: cách này tạo tranh chấp ghi, tăng tải cơ sở dữ liệu và khiến đường xác thực phụ thuộc vào hệ thống thống kê. Nếu last_successful_use_at được cập nhật bất đồng bộ, giao diện quản trị phải ghi rõ độ trễ dữ liệu và không coi đó là bằng chứng rằng credential vẫn ACTIVE.
+**Actual usage metrics** should reside in a separate telemetry/audit pipeline—such as `last_successful_use_at`, failed authentication counts, last usage timestamp, and failure reason buckets. Never update the `hmac_credentials` row on every successful request: doing so creates write contention, adds database load, and couples the authentication path to analytics availability. If `last_successful_use_at` updates asynchronously, admin UIs must note data staleness and never treat it as proof the credential is still `ACTIVE`.
 
-## 4. Kiểm tra trạng thái trong luồng xác thực request
+## 4. Status Checks in the Request Authentication Flow
 
-Một luồng xử lý HMAC điển hình:
+A typical HMAC processing flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -109,32 +109,32 @@ sequenceDiagram
     participant R as Credential registry
     participant N as Replay store
     C->>G: HTTP request + keyId + timestamp + nonce + signature
-    G->>R: Lấy credential theo keyId
-    R-->>G: Trạng thái, thời hạn, tham chiếu secret, version
-    G->>G: Kiểm tra trạng thái hiệu lực
-    G->>G: Kiểm tra hợp đồng canonical request và HMAC
-    G->>G: Kiểm tra timestamp trong cửa sổ chấp nhận
-    G->>N: Ghi nonce nếu chưa tồn tại (atomic)
-    N-->>G: Thành công / đã sử dụng
-    G->>G: Phân quyền principal cho tài nguyên
-    G-->>C: Chấp nhận hoặc từ chối request
+    G->>R: Fetch credential by keyId
+    R-->>G: Status, validity bounds, secret reference, version
+    G->>G: Check effective state
+    G->>G: Check canonical request contract and HMAC
+    G->>G: Check timestamp inside acceptance window
+    G->>N: Record nonce if absent (atomic)
+    N-->>G: Succeeded / already used
+    G->>G: Authorize principal for resource
+    G-->>C: Accept or reject request
 ~~~
 
-Cần giữ các ranh giới sau:
+Preserve these boundaries:
 
-1. **Tra cứu theo key ID:** nếu không tìm thấy credential hoặc đọc trạng thái thất bại mà không có nguồn đáng tin cậy, từ chối xác thực theo chính sách fail closed.
-2. **Kiểm tra hiệu lực:** chỉ cho credential ở ACTIVE và còn trong khoảng valid_from/expires_at được đi tiếp. Không dùng dữ liệu “key từng ACTIVE” trong cache quá giới hạn freshness đã định.
-3. **Xác minh chữ ký:** lấy secret qua secret_ref, tái tạo canonical request theo hợp đồng ký đã thống nhất (method, URI, query, header, body hoặc digest body tùy thiết kế), rồi so sánh HMAC theo cách không phụ thuộc vào độ dài tiền tố khớp. Chữ ký sai luôn bị từ chối dù credential ACTIVE.
-4. **Chống replay:** kiểm tra timestamp theo đồng hồ server và đăng ký nonce bằng thao tác nguyên tử chỉ nhận lần đầu (ví dụ Redis SET với NX và TTL) trên kho dùng chung giữa các instance. Bố trí kiểm tra và ghi nonce sau khi chữ ký được xác thực để client không thể tùy ý tiêu tốn nonce hợp lệ của người khác. TTL phải bao phủ toàn bộ cửa sổ timestamp chấp nhận, kể cả độ lệch đồng hồ được cho phép.
-5. **Phân quyền:** principal xác thực thành công vẫn có thể không được phép gọi một API cụ thể. Đây là quyết định authorization độc lập với trạng thái credential.
+1. **Lookup by key ID:** if no credential is found or status retrieval fails without a trusted source, fail authentication closed.
+2. **Eligibility check:** allow only `ACTIVE` credentials within `valid_from`/`expires_at` to proceed. Never rely on cached "key was once `ACTIVE`" entries past defined freshness limits.
+3. **Signature verification:** retrieve the secret via `secret_ref`, reconstruct the canonical request per the agreed signing contract (method, URI, query, headers, body or body digest per design), and compare HMACs without leaking matched prefix length. Invalid signatures always fail even when the credential is `ACTIVE`.
+4. **Anti-replay:** check timestamp against the server clock and register the nonce via an atomic insert-only operation (e.g., Redis `SET` with `NX` and `TTL`) in a store shared across instances. Place nonce verification and recording after signature validation so clients cannot arbitrarily burn someone else's valid nonces. TTL must cover the entire accepted timestamp window, including permitted clock skew.
+5. **Authorization:** an authenticated principal may still lack permission for a specific API. That is an authorization decision independent of credential status.
 
-Trong triển khai thực tế, có thể kiểm tra cú pháp và độ lệch timestamp sớm để tiết kiệm tài nguyên, nhưng chỉ ghi nonce vào kho chống replay sau khi xác thực chữ ký. Một request có credential bị khóa phải bị từ chối ngay cả khi chữ ký, timestamp và nonce đều hợp lệ.
+In practice, syntax and timestamp skew checks can run early to save resources, yet nonces should enter the replay store only after signature validation. A request carrying a disabled/revoked credential must be rejected even when signature, timestamp, and nonce are all valid.
 
-**Lưu ý về HTTP:** 401 thường phù hợp với xác thực thất bại do thiếu, sai, hết hạn hoặc bị thu hồi credential; 403 dành cho trường hợp đã xác thực nhưng thiếu quyền. API cần áp dụng hợp đồng phản hồi nhất quán và tránh cung cấp thông tin giúp đối thủ dò xem một key ID có tồn tại hay đã bị khóa. Mã lý do chi tiết nên nằm trong log bảo mật nội bộ có kiểm soát quyền truy cập.
+**HTTP note:** `401` usually fits authentication failures from missing, invalid, expired, or revoked credentials; `403` fits authenticated callers lacking permission. APIs should apply a consistent response contract and avoid disclosing whether a key ID exists or was locked. Detailed reason codes belong in access-controlled internal security logs.
 
-## 5. Ví dụ Java: đánh giá hiệu lực credential
+## 5. Java Example: Evaluating Credential Eligibility
 
-Đưa quy tắc quyết định vào một hàm riêng giúp API gateway, service xác thực và tác vụ kiểm tra vận hành dùng cùng một định nghĩa. Ví dụ Java 17 sau dùng Instant và dữ liệu snapshot đã được tra cứu; hàm chỉ quyết định trạng thái, chưa xác minh HMAC:
+Isolating decision rules into a dedicated function lets the API gateway, auth service, and operational audit jobs share one definition. The Java 17 example below uses `Instant` and a looked-up snapshot; it evaluates status only and does not verify HMACs yet:
 
 ~~~java
 import java.time.Instant;
@@ -169,7 +169,7 @@ public final class CredentialEligibility {
             return Decision.UNKNOWN;
         }
 
-        // Thu hồi luôn được ưu tiên, kể cả khi bản ghi vẫn ghi ACTIVE.
+        // Revocation always takes precedence, even if record says ACTIVE.
         if (credential.state() == State.REVOKED
                 || credential.revokedAt() != null) {
             return Decision.REVOKED;
@@ -208,28 +208,28 @@ public final class CredentialEligibility {
         )); // ALLOW
         System.out.println(decide(
             credential, Instant.parse("2026-12-01T00:00:00Z")
-        )); // EXPIRED: hết hạn ngay tại mốc expiresAt
+        )); // EXPIRED: expires at exact expiresAt
     }
 }
 ~~~
 
-Ứng dụng thực tế nên tiêm Clock hoặc một nguồn thời gian server đáng tin cậy vào service gọi hàm này để kiểm thử các mốc thời gian chính xác. Không dùng timestamp do client gửi để đánh giá valid_from/expires_at: timestamp của request chỉ phục vụ kiểm tra cửa sổ chống replay. Không để hàm decide trả ALLOW trở thành điều kiện duy nhất để chấp nhận request; HMAC, nonce và quyền truy cập vẫn phải được kiểm tra.
+Real applications should inject a `Clock` or trusted server time source into the service calling this function to test boundary instants accurately. Never use client-sent timestamps to evaluate `valid_from`/`expires_at`: request timestamps serve only for replay-window checks. Never let `decide` returning `ALLOW` become the sole condition to admit a request; HMAC, nonce, and access permissions must still be verified.
 
-Cũng không nên cache đơn thuần kết quả ALLOW cho key ID đến vô hạn. Quyết định đó gắn với **phiên bản trạng thái và thời điểm đánh giá**, nên có thể hết đúng sau một giây hoặc ngay khi key bị thu hồi.
+Nor should an `ALLOW` decision for a key ID be cached indefinitely. That decision depends on **the state version and evaluation time**, so it could turn false one second later or immediately upon revocation.
 
-## 6. Thay đổi trạng thái an toàn và có thể truy vết
+## 6. Safe and Traceable State Transitions
 
-Mỗi thay đổi nên xuất phát từ một tác vụ quản trị có quyền rõ ràng, lý do và dấu vết kiểm toán. Một chính sách chuyển trạng thái minh họa:
+Every mutation should originate from an explicitly authorized administrative action with a reason and audit trail. An illustrative state transition policy:
 
-| Hành động | Điều kiện trước | Trạng thái sau |
+| Action | Precondition | Next State |
 | --- | --- | --- |
-| Kích hoạt | PENDING, đã cấp phát secret và principal hợp lệ | ACTIVE |
-| Tạm khóa | ACTIVE, có yêu cầu điều tra/ứng phó | SUSPENDED |
-| Mở khóa | SUSPENDED, được phê duyệt và chưa hết hạn | ACTIVE |
-| Thu hồi khẩn cấp | ACTIVE hoặc SUSPENDED | REVOKED |
-| Ngừng dùng theo rotation | ACTIVE hoặc SUSPENDED | RETIRED |
+| Activate | `PENDING`, secret provisioned and valid principal | `ACTIVE` |
+| Suspend | `ACTIVE`, investigation/incident response requested | `SUSPENDED` |
+| Resume | `SUSPENDED`, approved and unexpired | `ACTIVE` |
+| Emergency revoke | `ACTIVE` or `SUSPENDED` | `REVOKED` |
+| Retire post-rotation | `ACTIVE` or `SUSPENDED` | `RETIRED` |
 
-Để tránh hai quản trị viên cập nhật đồng thời làm mất trạng thái, dùng **optimistic locking** qua trường version. Ví dụ cú pháp SQL minh họa với named parameter do lớp truy cập dữ liệu cung cấp:
+To prevent two admins updating concurrently from clobbering state, use **optimistic locking** via the `version` column. Illustrative SQL syntax with named parameters supplied by the data access layer:
 
 ~~~sql
 UPDATE hmac_credentials
@@ -242,23 +242,23 @@ WHERE credential_id = :credential_id
 RETURNING credential_id, lifecycle_state, version;
 ~~~
 
-Nếu không có hàng nào được cập nhật, tác vụ phải đọc lại trạng thái và báo xung đột hoặc xử lý idempotency theo hợp đồng; không tự động ghi đè. Trong **cùng giao dịch** với thay đổi trạng thái, ghi audit event gồm credential_id/key_id, phiên bản, trạng thái trước/sau, thời điểm, người thao tác, lý do, mã yêu cầu và correlation ID. Tuyệt đối không ghi shared secret hoặc chữ ký request vào audit event.
+If zero rows are updated, the operation must re-read state and report a conflict or handle idempotency per contract; never silently overwrite. Within the **same transaction** as the state change, record an audit event capturing `credential_id`/`key_id`, version, old/new states, timestamp, actor, reason, request ID, and correlation ID. Never write shared secrets or request signatures into audit events.
 
-Nếu gateway dùng cache, thay đổi còn phải phát hành sự kiện vô hiệu hóa cache. Có thể dùng transactional outbox để lưu sự kiện trong cùng giao dịch và gửi sau commit, giúp tránh trường hợp database đã đổi trạng thái nhưng mất thông báo. Consumer nên kiểm tra version và bỏ qua sự kiện đến muộn có version cũ.
+If gateways use caches, mutations must also emit cache invalidation events. Use a transactional outbox to persist events in the same transaction and publish post-commit, preventing committed DB state changes with lost invalidations. Consumers should inspect `version` and ignore late out-of-order events carrying older versions.
 
-**Thu hồi tức thời có giới hạn thực tế:** sau khi REVOKED được commit, các instance còn giữ snapshot cũ vẫn có thể chấp nhận request trong khoảng thời gian cache chưa cập nhật. Với API nhạy cảm, cần thiết kế điểm kiểm tra có độ mới cao (đọc nhất quán từ nguồn trạng thái có thẩm quyền, invalidation đáng tin cậy, hoặc cơ chế danh sách thu hồi cập nhật rất nhanh), xác định rõ độ trễ thu hồi tối đa chấp nhận được và đo nó. Một request đã vượt qua điểm quyết định trước khi thu hồi có thể còn đang xử lý; phải định nghĩa riêng việc hủy request đang chạy nếu nghiệp vụ yêu cầu.
+**Practical limits of instant revocation:** after `REVOKED` commits, instances holding old snapshots can still accept requests until their caches refresh. For sensitive APIs, design high-freshness check points (consistent reads from the authoritative state store, reliable invalidation, or rapidly updated revocation lists), define the maximum acceptable revocation lag, and measure it. Requests that cleared the decision point prior to revocation may still be executing; define in-flight cancellation separately if business logic requires it.
 
-## 7. Quan sát trạng thái trong sản phẩm và vận hành
+## 7. Observing Status in Product UIs and Operations
 
-Một giao diện quản trị hữu ích cần tách **trạng thái hiện tại** khỏi **hoạt động gần đây**:
+A useful admin interface separates **current status** from **recent activity**:
 
-- Trạng thái cấu hình, trạng thái hiệu lực được tính tại thời điểm xem, thời điểm tạo/kích hoạt/hết hạn/thu hồi và version.
-- Principal và ứng dụng sở hữu, key ID, quan hệ key mới/cũ khi rotation; không hiển thị secret.
-- Thời điểm thành công gần nhất và tỷ lệ xác thực thất bại theo khoảng thời gian; ghi nhãn độ trễ tổng hợp.
-- Lịch sử thay đổi trạng thái: ai thao tác, lý do gì, thay đổi từ phiên bản nào sang phiên bản nào.
-- Các credential sắp hết hạn, đang SUSPENDED kéo dài, hoặc tiếp tục xuất hiện request sau khi REVOKED/RETIRED.
+- Configured state, effective state evaluated at view time, creation/activation/expiration/revocation timestamps, and version.
+- Owning principal and application, key ID, and old/new key links during rotation; never display secrets.
+- Latest success timestamp and failure rates over time windows; explicitly label aggregation lag.
+- State change history: who acted, why, and from which version to which version.
+- Credentials nearing expiration, stuck in `SUSPENDED` too long, or still receiving traffic after `REVOKED`/`RETIRED`.
 
-Ví dụ phản hồi **API quản trị chỉ dành cho người được cấp quyền**:
+Example response for an **authorized-only admin API**:
 
 ~~~json
 {
@@ -275,9 +275,9 @@ Ví dụ phản hồi **API quản trị chỉ dành cho người được cấp
 }
 ~~~
 
-Trường effectiveState phải được tính dựa trên evaluatedAt ở phía server và trạng thái hiện hành; lastSuccessfulUseAt là dữ liệu quan sát có thể cập nhật trễ, **không** chứng minh credential còn hợp lệ. Nếu client cần tra cứu trạng thái credential của chính nó, phải ràng buộc với principal đã được xác thực và giới hạn dữ liệu trả về, không để endpoint biến thành công cụ dò key ID của đối tác khác.
+`effectiveState` must be evaluated using server-side `evaluatedAt` and current status; `lastSuccessfulUseAt` is observational telemetry that may lag and **never** proves a credential is still valid. If a client needs to inspect its own credential status, bind the query to the authenticated principal and minimize returned data so the endpoint never becomes an oracle for enumerating other partners' key IDs.
 
-Để tìm credential đang ACTIVE và sẽ hết hạn trong bảy ngày tới:
+To find `ACTIVE` credentials expiring within the next seven days:
 
 ~~~sql
 SELECT credential_id, key_id, principal_id, expires_at
@@ -289,56 +289,56 @@ WHERE lifecycle_state = 'ACTIVE'
 ORDER BY expires_at;
 ~~~
 
-Các tín hiệu vận hành nên có:
+Recommended operational signals:
 
-| Tín hiệu | Cách hiểu/hành động |
+| Signal | Interpretation / Action |
 | --- | --- |
-| Số credential ACTIVE sắp hết hạn | Nhắc chủ sở hữu thực hiện rotation trước hạn |
-| Yêu cầu bằng key đã REVOKED/RETIRED | Điều tra client chưa cập nhật key hoặc khả năng lạm dụng |
-| Tỷ lệ từ chối vì trạng thái/expiry tăng | Kiểm tra đợt rotation, đồng bộ dữ liệu và cấu hình triển khai |
-| Số credential SUSPENDED quá thời hạn xử lý | Nhắc người chịu trách nhiệm đóng sự cố hoặc phê duyệt mở khóa |
-| Độ trễ lan truyền event thu hồi và version cache | Kiểm soát cửa sổ key bị thu hồi vẫn có thể được chấp nhận |
-| Lỗi đọc registry/vault và lỗi nonce store | Xác định sự cố xác thực và tỷ lệ từ chối theo fail closed |
+| Count of `ACTIVE` credentials nearing expiration | Remind owners to rotate before expiry |
+| Requests using `REVOKED`/`RETIRED` keys | Investigate un-updated clients or potential abuse |
+| Spike in state/expiry rejections | Check rotation rollouts, data sync, and deployment configs |
+| Credentials `SUSPENDED` past resolution SLA | Nudge owners to close incident or approve resumption |
+| Revocation event propagation lag and cache versions | Control window during which revoked keys could still pass |
+| Registry/vault read errors and nonce store errors | Detect authentication outages and fail-closed rejection rates |
 
-Metrics nên dùng nhãn hữu hạn như service, môi trường, loại trạng thái hoặc mã từ chối. Không đưa key ID, principal ID có số lượng lớn hay secret vào nhãn Prometheus vì tạo cardinality cao và làm lộ thông tin. Khi cần điều tra từng key, dùng log bảo mật có kiểm soát quyền truy cập với correlation ID, mã lý do nội bộ và định danh đã che hoặc được bảo vệ thích hợp. Không log header chứa secret/chữ ký, canonical request có dữ liệu nhạy cảm hoặc toàn bộ body nghiệp vụ.
+Metrics should use bounded labels like service, environment, state category, or rejection code. Never put high-cardinality key IDs, principal IDs, or secrets into Prometheus labels to avoid cardinality explosions and data leakage. When investigating individual keys, use access-controlled security logs carrying correlation IDs, internal reason codes, and masked or properly protected identifiers. Never log headers containing secrets/signatures, canonical requests with sensitive data, or full business bodies.
 
-## 8. Ví dụ rotation có thời gian chuyển tiếp
+## 8. Example Rotation with a Transition Window
 
-Giả sử đối tác A đang dùng credential cũ K1, sẽ chuyển sang K2 trong một tuần. Quy trình điển hình:
+Suppose partner A uses old credential `K1` and will migrate to `K2` over one week. Typical workflow:
 
-1. **Ngày 1:** tạo K2 với key ID và secret riêng, gắn cùng principal; đặt PENDING trong khi xác nhận quá trình phân phối bí mật và kiểm thử ký request.
-2. **Ngày 2:** chuyển K2 sang ACTIVE. K1 vẫn ACTIVE trong cửa sổ chuyển tiếp có hạn rõ ràng, nên cả hai key ID có thể được chấp nhận theo từng secret tương ứng.
-3. **Ngày 3–6:** quan sát request thành công theo key ID để xác nhận client đã chuyển dần sang K2. Trạng thái “K2 đang ACTIVE” không chứng minh rằng mọi instance client đã chuyển.
-4. **Ngày 7:** sau khi hết cửa sổ chuyển tiếp và kiểm tra các client còn dùng K1, chuyển K1 sang RETIRED; từ đó mọi request ký bằng K1 bị từ chối.
-5. **Nếu K1 bị nghi lộ vào ngày 4:** chuyển K1 sang REVOKED ngay và kích hoạt cơ chế cập nhật trạng thái khẩn cấp; không chờ hết thời gian chuyển tiếp.
+1. **Day 1:** create `K2` with a distinct key ID and secret tied to the same principal; place in `PENDING` while confirming secret delivery and signing tests.
+2. **Day 2:** transition `K2` to `ACTIVE`. `K1` stays `ACTIVE` for an explicitly bounded transition window so both key IDs verify against their respective secrets.
+3. **Days 3–6:** observe successful requests by key ID to confirm the client gradually shifted to `K2`. "`K2` is `ACTIVE`" does not prove every client instance migrated.
+4. **Day 7:** once the transition window closes and remaining `K1` clients are verified clear, transition `K1` to `RETIRED`; thereafter all `K1`-signed requests are rejected.
+5. **If `K1` is suspected compromised on Day 4:** immediately transition `K1` to `REVOKED` and trigger urgent status propagation; never wait for the transition window to finish.
 
-Không dùng cùng một secret cho K1 và K2. Replay store nên ràng buộc nonce với key ID cùng khoảng thời gian xác minh và dùng thao tác atomic toàn cụm. Khi hai key cùng ACTIVE, kiểm tra trạng thái trên **đúng key ID trong request**, tránh lỗi chọn đại một secret của principal khiến chữ ký được xác minh bằng key không dự kiến.
+Never share the same secret between `K1` and `K2`. The replay store should bind nonces alongside key IDs and verification intervals using cluster-wide atomic operations. When two keys are concurrently `ACTIVE`, check status against the **exact key ID in the request**, avoiding bugs that grab an arbitrary secret of the principal and verify against an unintended key.
 
-Proxy/gateway còn có thể chuẩn hóa URI, query string hoặc header khác nhau giữa điểm ký và điểm xác minh. Lỗi canonicalization thường biểu hiện dưới dạng HMAC mismatch, không phải EXPIRED/SUSPENDED. Vì vậy cần phân tách mã lý do nội bộ để vận hành không “mở khóa nhầm” một credential khi nguyên nhân là gateway đã rewrite request.
+Proxies/gateways may also normalize URIs, query strings, or headers differently between signing and verification points. Canonicalization bugs typically manifest as HMAC mismatches rather than `EXPIRED`/`SUSPENDED`. Separate internal reason codes so operations never "accidentally unlock" a credential when the root cause is a gateway request rewrite.
 
-## 9. Các tình huống cần kiểm thử
+## 9. Scenarios Requiring Testing
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| ACTIVE, đã tới valid_from, chưa tới expires_at, HMAC đúng, nonce mới | Chấp nhận bước xác thực; tiếp tục kiểm tra quyền |
-| ACTIVE nhưng thời điểm server đúng bằng expires_at | Từ chối với lý do nội bộ EXPIRED |
-| PENDING hoặc chưa đến valid_from | Từ chối, kể cả chữ ký đúng |
-| SUSPENDED, secret còn đúng | Từ chối; mở khóa chỉ qua thao tác có quyền |
-| REVOKED, bản ghi vẫn có expires_at tương lai | Từ chối; không thể dùng lại bằng cách sửa thời hạn |
-| RETIRED sau rotation, client vẫn dùng key cũ | Từ chối và quan sát lượng request tồn đọng |
-| ACTIVE, HMAC sai | Từ chối vì chữ ký, không đổi trạng thái credential |
-| ACTIVE, chữ ký đúng nhưng nonce trùng | Từ chối replay trên mọi instance |
-| K1 REVOKED, K2 ACTIVE cùng principal | K1 bị từ chối; K2 được xét độc lập |
-| Hai tác vụ chuyển trạng thái dùng cùng version | Chỉ một cập nhật thành công, tác vụ còn lại thấy xung đột |
-| Sự kiện invalidation version cũ đến sau version mới | Cache không quay ngược về trạng thái cũ |
-| Registry/vault/nonce store không khả dụng | Từ chối theo chính sách fail closed và phát tín hiệu sự cố |
+| `ACTIVE`, past `valid_from`, before `expires_at`, valid HMAC, fresh nonce | Passes authentication; proceeds to authorization |
+| `ACTIVE` yet server time equals exact `expires_at` | Rejected with internal reason `EXPIRED` |
+| `PENDING` or before `valid_from` | Rejected, even with valid signature |
+| `SUSPENDED`, secret still valid | Rejected; resume only via authorized operation |
+| `REVOKED`, record still shows future `expires_at` | Rejected; cannot be rescued by editing expiration |
+| `RETIRED` post-rotation, client still uses old key | Rejected and lingering request volume monitored |
+| `ACTIVE`, bad HMAC | Rejected for signature, credential state unchanged |
+| `ACTIVE`, valid signature yet duplicate nonce | Replay rejected across all instances |
+| `K1` `REVOKED`, `K2` `ACTIVE` under same principal | `K1` rejected; `K2` evaluated independently |
+| Two state transitions targeting same version | Only one succeeds; the other sees conflict |
+| Stale-version invalidation event arrives after newer version | Cache never reverts to older state |
+| Registry/vault/nonce store unavailable | Fails closed and emits outage signal |
 
-Đặc biệt cần kiểm thử **khác biệt giữa node**: thu hồi K1 ở một nơi, lập tức gửi request qua nhiều gateway/region và đo xem node nào còn chấp nhận. Việc “database hiển thị REVOKED” chỉ xác nhận trạng thái nguồn; chưa đủ chứng minh mọi điểm xác thực đã áp dụng. Kiểm thử với đồng hồ server lệch trong giới hạn cho phép để tách vấn đề expires_at của credential khỏi cửa sổ timestamp chống replay.
+Specifically test **cross-node divergence**: revoke `K1` in one place, immediately send requests through multiple gateways/regions, and measure which nodes still accept. Seeing "`REVOKED` in the database" proves only source state, not fleet-wide enforcement. Test with server clocks skewed within permitted bounds to isolate credential `expires_at` issues from anti-replay timestamp windows.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-Một hệ thống có ba instance gateway, cache trạng thái credential trong 60 giây. Lúc 10:00:00, quản trị viên thu hồi credential K1 vì nghi lộ. Lúc 10:00:10, client ký request bằng K1 với HMAC đúng, timestamp mới và nonce chưa từng dùng. Gateway thứ hai vẫn giữ snapshot ACTIVE từ 09:59:50.
+A system runs three gateway instances caching credential status for 60 seconds. At 10:00:00, an administrator revokes credential `K1` due to suspected exposure. At 10:00:10, a client signs a request with `K1` carrying a valid HMAC, fresh timestamp, and unused nonce. The second gateway still holds an `ACTIVE` snapshot from 09:59:50.
 
-Hãy xác định ba kết quả riêng biệt: **trạng thái nguồn** của K1, **kết quả có thể xảy ra** trên gateway thứ hai khi chỉ dùng cache, và **điều kiện cần bổ sung** nếu hệ thống yêu cầu mọi request bắt đầu sau commit thu hồi phải bị từ chối. Lời giải định hướng: K1 đã REVOKED ở nguồn; gateway thứ hai vẫn có thể chấp nhận vì snapshot cũ; muốn đạt bảo đảm mạnh hơn phải thiết kế điểm quyết định đọc trạng thái đủ mới hoặc cơ chế đồng bộ thu hồi có xác nhận, kể cả khi một node mất kết nối. Cần nêu rõ giới hạn của hệ thống phân tán và chính sách fail closed khi không thể chứng minh trạng thái hiện tại.
+Determine three distinct outcomes: **source state** of `K1`, **possible outcome** on the second gateway when relying solely on cache, and **additional requirements** if the system mandates rejecting all requests initiated after revocation commits. Guided solution: `K1` is `REVOKED` at the source; the second gateway may still accept due to its stale snapshot; achieving stronger guarantees requires decision points reading sufficiently fresh state or acknowledged revocation synchronization, including handling disconnected nodes. Explicitly state distributed-system limits and fail-closed policies whenever current state cannot be proven.
 
-Khi thiết kế tính năng theo dõi trạng thái credential, tiêu chí hoàn thành là: mỗi request chỉ được chấp nhận bằng credential còn hiệu lực; mỗi thay đổi trạng thái có bằng chứng kiểm toán; dữ liệu quản trị không lộ secret; và độ trễ lan truyền việc tạm khóa/thu hồi được đo, kiểm thử, đưa vào cam kết vận hành.
+When designing credential status tracking, completion criteria are: every request is accepted only under a valid credential; every state change carries audit evidence; administrative data never leaks secrets; and suspension/revocation propagation lag is measured, tested, and backed by operational SLAs.

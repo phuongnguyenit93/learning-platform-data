@@ -1,121 +1,121 @@
 # False positive handling
 
-False positive handling là quy trình xác minh và xử lý cảnh báo hoặc phát hiện giám sát bị đánh giá nhầm là rủi ro bảo mật. Trong giám sát bề mặt tấn công, công cụ có thể báo một subdomain không an toàn, một cổng đang mở, chứng thư bất thường, endpoint mới, package dễ bị tổn thương hoặc thay đổi DNS. Một số cảnh báo phản ánh vấn đề thật; một số xuất phát từ dữ liệu lỗi thời, phép dò không phù hợp, tài sản không còn thuộc phạm vi, hành vi hợp lệ hoặc thiếu ngữ cảnh.
+False positive handling is the process of verifying and resolving monitoring alerts or findings that were mistakenly classified as security risks. In attack surface monitoring, tools may report an insecure subdomain, an open port, an unusual certificate, a new endpoint, a vulnerable package, or a DNS change. Some alerts reflect real issues; others stem from stale data, unsuitable probes, out-of-scope assets, legitimate behavior, or missing context.
 
-Xử lý false positive tốt giúp nhóm bảo mật tập trung vào rủi ro thực, giảm thời gian điều tra lặp lại và cải thiện chất lượng phát hiện. Tuy nhiên, việc gắn nhãn sai có thể che khuất lỗ hổng thật. Một cảnh báo không gây tác động trong lần kiểm tra này vẫn có thể cho thấy cấu hình nguy hiểm, quyền truy cập chưa được kiểm soát hoặc thay đổi có thể bị lợi dụng trong điều kiện khác.
+Effective false positive handling keeps security teams focused on real risks, reduces repetitive investigation time, and improves detection quality. However, mislabeling can mask real vulnerabilities. An alert showing no impact during one check may still reveal a dangerous configuration, uncontrolled access permissions, or a change exploitable under different conditions.
 
-Mỗi quyết định cần dựa trên bằng chứng, phạm vi tài sản, thời điểm quan sát, điều kiện phát hiện và tác động có thể xảy ra. Chỉ đóng cảnh báo khi có căn cứ xác minh. Nếu tín hiệu chưa đủ dữ liệu, cần giữ trạng thái chờ xác minh, yêu cầu thêm bằng chứng hoặc chuyển cho owner phù hợp. Suppression phải có phạm vi và thời hạn, có thể kiểm toán và được kiểm tra lại khi môi trường thay đổi.
+Every decision must rely on evidence, asset scope, observation timestamp, detection conditions, and potential impact. Close an alert only with verifiable grounds. If a signal lacks sufficient data, keep it pending verification, request additional evidence, or route it to the appropriate owner. Suppressions must be scoped, time-bound, auditable, and re-evaluated when the environment changes.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt true positive, false positive, benign positive, duplicate, stale finding và false negative.
-- Giải thích ảnh hưởng của false positive đến chất lượng giám sát và ưu tiên xử lý.
-- Xác minh cảnh báo bằng evidence, asset inventory, ownership, network context và lịch sử thay đổi.
-- Xây dựng quy trình triage nhất quán cho phát hiện bề mặt tấn công.
-- Phân biệt đóng cảnh báo, chấp nhận rủi ro, suppression và ngoại lệ có thời hạn.
-- Điều chỉnh rule, scanner và ngưỡng phát hiện mà không làm mất khả năng phát hiện rủi ro thật.
-- Thiết kế deduplication, correlation, feedback loop và regression test.
-- Đo lường precision, false positive rate, alert aging và hiệu quả điều tra.
-- Ghi nhận quyết định, owner, thời hạn và điều kiện mở lại cảnh báo.
+- Distinguish true positives, false positives, benign positives, duplicates, stale findings, and false negatives.
+- Explain the impact of false positives on monitoring quality and remediation prioritization.
+- Verify alerts using evidence, asset inventory, ownership, network context, and change history.
+- Build a consistent triage workflow for attack surface findings.
+- Distinguish alert closure, risk acceptance, suppression, and time-bound exceptions.
+- Tune rules, scanners, and detection thresholds without losing the ability to detect real risks.
+- Design deduplication, correlation, feedback loops, and regression tests.
+- Measure precision, false positive rate, alert aging, and investigation effectiveness.
+- Record decisions, owners, expiries, and alert-reopening conditions.
 
-## 1. False positive trong giám sát bề mặt tấn công
+## 1. False positives in attack surface monitoring
 
-Một false positive là kết quả được công cụ hoặc quy trình phân loại là phát hiện bảo mật nhưng sau khi xác minh cho thấy điều kiện được mô tả không tồn tại hoặc không đáp ứng tiêu chí phát hiện. Ví dụ scanner báo cổng quản trị mở trên một địa chỉ IP, nhưng IP đó đã được chuyển cho nhà cung cấp khác trước thời điểm quét và không còn thuộc tổ chức.
+A false positive is a result classified by a tool or process as a security finding that, upon verification, proves the described condition does not exist or fails to meet detection criteria. For example, a scanner reports an open management port on an IP address, yet that IP had already been transferred to another provider prior to the scan and no longer belongs to the organization.
 
-Cần phân biệt false positive với một cảnh báo đúng nhưng mức độ nghiêm trọng thấp. Nếu cổng thực sự mở nhưng chỉ cho phép một nguồn được phê duyệt, tín hiệu kỹ thuật "cổng mở" có thể đúng; đánh giá rủi ro cần thêm ngữ cảnh. Nếu một service thực sự dùng chứng thư tự ký trong môi trường production nhưng thiết kế có ngoại lệ được phê duyệt, cấu hình vẫn tồn tại. Đây có thể là một phát hiện đúng với risk acceptance, không phải false positive.
+Distinguish a false positive from a valid but low-severity alert. If a port is genuinely open yet permits only one approved source, the technical signal "port open" is accurate; risk evaluation requires additional context. If a service actually uses a self-signed certificate in production with an approved design exception, the configuration still exists. That is a valid finding under risk acceptance, not a false positive.
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling approach |
 |---|---|---|
-| True positive | Bằng chứng xác nhận điều kiện phát hiện và rủi ro liên quan. | Điều tra, ưu tiên và khắc phục hoặc chấp nhận rủi ro có thẩm quyền. |
-| False positive | Điều kiện phát hiện không tồn tại hoặc phép kiểm tra suy luận sai. | Đóng với bằng chứng và nguyên nhân; sửa rule nếu cần. |
-| Benign positive | Tín hiệu tồn tại nhưng hoạt động hợp lệ theo thiết kế hoặc policy. | Ghi nhận owner, phạm vi và căn cứ; theo dõi nếu có rủi ro còn lại. |
-| Duplicate | Cùng một vấn đề đã có finding khác đại diện. | Liên kết bản ghi, giữ một finding chính và tránh đếm trùng. |
-| Stale finding | Bằng chứng đã cũ, tài sản hoặc trạng thái có thể đã thay đổi. | Quét hoặc xác minh lại trước khi quyết định. |
-| Needs more evidence | Chưa đủ thông tin để phân loại. | Giữ mở hoặc chuyển trạng thái điều tra; yêu cầu bằng chứng cụ thể. |
-| False negative | Điều kiện nguy hiểm tồn tại nhưng hệ thống không phát hiện. | Cải thiện coverage, rule và kiểm thử phát hiện. |
+| True positive | Evidence confirms the detected condition and associated risk. | Investigate, prioritize, and remediate or obtain authorized risk acceptance. |
+| False positive | The detected condition does not exist or the check inferred erroneously. | Close with evidence and root cause; fix the rule if needed. |
+| Benign positive | Signal exists yet represents legitimate behavior per design or policy. | Record owner, scope, and rationale; monitor if residual risk exists. |
+| Duplicate | The same issue is already represented by another finding. | Link records, keep one primary finding, and avoid double counting. |
+| Stale finding | Evidence is outdated; the asset or state may have changed. | Rescan or re-verify before deciding. |
+| Needs more evidence | Insufficient information to classify. | Keep open or move to investigation; request specific evidence. |
+| False negative | Dangerous condition exists but the system failed to detect it. | Improve coverage, rules, and detection testing. |
 
-Benign positive không đồng nghĩa với false positive. Ví dụ một cổng quản trị đang mở thật và chỉ truy cập qua VPN được phê duyệt. Tín hiệu kỹ thuật là đúng, nhưng rủi ro có thể được kiểm soát bằng điều kiện bổ sung. Nếu đóng như false positive, nhóm sẽ mất dữ liệu về một bề mặt truy cập đang tồn tại.
+A benign positive is not synonymous with a false positive. For instance, an actually open management port accessible only over an approved VPN. The technical signal is true, yet risk may be controlled by additional conditions. Closing it as a false positive loses visibility into an existing access surface.
 
-## 2. Vì sao false positive xuất hiện?
+## 2. Why do false positives occur?
 
-Cảnh báo sai có thể đến từ dữ liệu, thuật toán, cấu hình scanner, cách diễn giải hoặc sự thay đổi môi trường.
+False alerts can arise from data, algorithms, scanner configurations, interpretation logic, or environmental changes.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- **Asset attribution sai:** IP, domain hoặc cloud resource đã đổi owner, bị tái sử dụng hoặc thuộc nhà cung cấp.
-- **Dữ liệu inventory lỗi thời:** tài sản đã ngừng nhưng scanner vẫn giữ record cũ.
-- **DNS và CDN:** DNS trả nhiều địa chỉ, CDN dùng chung IP hoặc kết quả thay đổi theo vị trí.
-- **Phép kiểm tra không đủ ngữ cảnh:** scanner chỉ nhìn thấy banner, header hoặc port mà không xác minh dịch vụ thực.
-- **Fingerprint sai:** proxy, honeypot, banner tùy biến hoặc dịch vụ tương thích làm công cụ nhận diện nhầm sản phẩm.
-- **Phiên bản bị suy luận sai:** backport patch, vendor build hoặc package có version string cũ nhưng đã được vá.
-- **TLS inspection:** thiết bị trung gian thay chứng thư hoặc kết thúc TLS, khiến scanner đánh giá sai endpoint gốc.
-- **Quét không đầy đủ:** timeout, rate limit, packet loss hoặc xác thực thất bại tạo kết quả không chính xác.
-- **Môi trường thay đổi:** deployment, failover, autoscaling hoặc maintenance diễn ra trong lúc quét.
-- **Rule quá rộng:** pattern hoặc ngưỡng phát hiện không phân biệt được cấu hình hợp lệ và bất thường.
-- **Thiếu quan hệ giữa các tín hiệu:** từng alert riêng lẻ trông nguy hiểm nhưng khi kết hợp cho thấy cùng một thay đổi đã được phê duyệt.
-- **Duplicate từ nhiều nguồn:** nhiều scanner phát hiện cùng endpoint hoặc cùng CVE trên một asset.
+- **Incorrect asset attribution:** IP, domain, or cloud resource changed owners, was reused, or belongs to a provider.
+- **Stale inventory data:** asset was decommissioned, yet the scanner retains old records.
+- **DNS and CDN:** DNS returns multiple addresses, CDNs share IPs, or results vary by vantage point.
+- **Context-poor checks:** scanner sees only banners, headers, or ports without verifying the real service.
+- **Mis-fingerprinting:** proxies, honeypots, custom banners, or compatible services mislead product identification.
+- **Mis-inferred versions:** vendor backport patches, vendor builds, or packages retain old version strings despite being patched.
+- **TLS inspection:** intermediary devices swap certificates or terminate TLS, skewing origin assessment.
+- **Incomplete scans:** timeouts, rate limits, packet loss, or failed authentication yield inaccurate results.
+- **Changing environments:** deployments, failovers, autoscaling, or maintenance occur mid-scan.
+- **Overly broad rules:** patterns or thresholds fail to distinguish legitimate from anomalous configurations.
+- **Missing cross-signal correlation:** isolated alerts look risky, yet combined they represent a single approved change.
+- **Multi-source duplicates:** multiple scanners flag the same endpoint or CVE on one asset.
 
-Một finding không nên được phân loại chỉ dựa trên tên alert. Cần biết công cụ đã quan sát gì, ở đâu, vào thời điểm nào, bằng phương pháp nào và những giả định nào được dùng để suy ra kết luận.
+Never classify a finding solely by its alert name. Understand what the tool observed, where, when, by which method, and what assumptions produced the conclusion.
 
-## 3. Tác động của false positive đến hoạt động bảo mật
+## 3. Impact of false positives on security operations
 
-False positive có thể làm giảm hiệu quả vận hành ngay cả khi không gây lỗ hổng trực tiếp.
+False positives degrade operational effectiveness even without directly introducing vulnerabilities.
 
-| Tác động | Hệ quả |
+| Impact | Consequence |
 |---|---|
-| Alert fatigue | Analyst bỏ qua hoặc xử lý hời hợt cảnh báo mới. |
-| Chậm xử lý | Finding thật phải xếp hàng sau nhiều cảnh báo không có giá trị. |
-| Ưu tiên sai | Nguồn lực bị dành cho vấn đề không tồn tại. |
-| Mất niềm tin | Owner không còn tin vào kết quả scanner. |
-| Suppression quá mức | Rule bị tắt hoặc loại trừ rộng, làm tăng false negative. |
-| Báo cáo sai | Số lượng lỗ hổng và xu hướng rủi ro bị phóng đại. |
-| Điều tra lặp lại | Cùng một finding được xác minh nhiều lần vì thiếu lịch sử và deduplication. |
-| Trách nhiệm không rõ | Cảnh báo bị đóng mà không có owner, bằng chứng hoặc lý do. |
+| Alert fatigue | Analysts ignore or superficially handle new alerts. |
+| Delayed handling | Real findings queue behind valueless alerts. |
+| Misprioritization | Resources spent on non-existent problems. |
+| Loss of trust | Owners lose confidence in scanner outputs. |
+| Excessive suppression | Rules disabled or broadly excluded, raising false negatives. |
+| Inaccurate reporting | Vulnerability counts and risk trends become inflated. |
+| Repeated investigation | The same finding is re-verified repeatedly due to missing history and deduplication. |
+| Unclear accountability | Alerts closed without owners, evidence, or rationale. |
 
-Mục tiêu không phải đạt số lượng false positive bằng không bằng mọi giá. Một hệ thống phát hiện quá bảo thủ có thể bỏ sót nhiều rủi ro. Cần cân bằng giữa độ chính xác, độ bao phủ, thời gian phát hiện và chi phí điều tra.
+The goal is not achieving zero false positives at any cost. An overly conservative detection system misses real risks. Balance precision, coverage, detection latency, and investigation cost.
 
-## 4. Thuật ngữ và chỉ số chất lượng phát hiện
+## 4. Detection quality terminology and metrics
 
-Để đo lường, cần có tập kết quả đã được con người hoặc quy trình xác minh gán nhãn.
+Measuring quality requires a dataset labeled by human or workflow verification.
 
-- **True positive (TP):** cảnh báo có vấn đề thực sự.
-- **False positive (FP):** cảnh báo không phản ánh vấn đề như rule mô tả.
-- **True negative (TN):** trường hợp không có vấn đề và hệ thống không phát cảnh báo.
-- **False negative (FN):** có vấn đề nhưng hệ thống không phát cảnh báo.
+- **True positive (TP):** alert representing a real issue.
+- **False positive (FP):** alert not reflecting the issue described by the rule.
+- **True negative (TN):** case with no issue where the system emits no alert.
+- **False negative (FN):** real issue that the system fails to alert on.
 
-Một số chỉ số:
+Key metrics:
 
 \[
 Precision = \frac{TP}{TP + FP}
 \]
 
-Precision cho biết trong các cảnh báo đã phát, tỷ lệ nào được xác nhận là đúng. Precision thấp có thể cho thấy rule quá rộng, dữ liệu tài sản kém hoặc thiếu ngữ cảnh.
+Precision measures what share of issued alerts were confirmed accurate. Low precision can indicate overly broad rules, poor asset data, or missing context.
 
 \[
 False\ Positive\ Rate = \frac{FP}{FP + TN}
 \]
 
-False positive rate đo tỷ lệ trường hợp không có vấn đề nhưng bị cảnh báo. Chỉ số này cần một tập trường hợp âm tính đã được đánh giá; trong giám sát thực tế, TN thường khó đếm đầy đủ vì không phải mọi tài sản và trạng thái đều được quan sát.
+False positive rate measures the share of negative cases mistakenly alerted. This metric requires an evaluated negative set; in live monitoring, TN is often hard to count completely because not all assets and states are observed.
 
 \[
 Recall = \frac{TP}{TP + FN}
 \]
 
-Recall cho biết tỷ lệ vấn đề thực sự được phát hiện. Chỉ tối ưu precision mà không theo dõi recall có thể khiến hệ thống bỏ sót nhiều rủi ro.
+Recall measures the share of actual issues detected. Optimizing precision without tracking recall can cause systems to miss substantial risks.
 
 \[
 F1 = 2 \times \frac{Precision \times Recall}{Precision + Recall}
 \]
 
-F1 là trung bình điều hòa của precision và recall. Không nên dùng một con số tổng hợp để thay thế đánh giá theo từng loại tài sản, mức độ nghiêm trọng hoặc nguồn phát hiện.
+F1 is the harmonic mean of precision and recall. Never use a single aggregate number as a substitute for evaluating by asset type, severity, or detection source.
 
-Ngoài các chỉ số trên, nên theo dõi alert volume, tỷ lệ duplicate, thời gian triage, thời gian chờ bằng chứng, tỷ lệ reopened, số suppression đang hiệu lực và số suppression hết hạn chưa được rà soát.
+Beyond these metrics, track alert volume, duplicate rate, triage time, evidence wait time, reopen rate, active suppressions, and expired suppressions awaiting review.
 
-## 5. Quy trình triage cảnh báo
+## 5. Alert triage workflow
 
-Triage là bước phân loại ban đầu để quyết định cảnh báo cần điều tra, chuyển owner, đóng hay liên kết với finding đã có.
+Triage is the initial classification step to decide whether an alert needs investigation, owner routing, closure, or linking to an existing finding.
 
 ~~~mermaid
 flowchart TD
@@ -137,224 +137,224 @@ flowchart TD
     M --> N[Update rule, baseline and review date]
 ~~~
 
-Các bước chi tiết:
+Detailed steps:
 
-1. Xác minh nguồn phát hiện, thời điểm và mã định danh alert.
-2. Kiểm tra evidence gốc, phương pháp thu thập và độ tin cậy.
-3. Xác định asset thực tế, owner, môi trường và trạng thái vòng đời.
-4. Đối chiếu scope quét và quyền kiểm tra.
-5. Kiểm tra change record, deployment, maintenance và cấu hình đã phê duyệt.
-6. Correlate với DNS, certificate, cloud inventory, CMDB, logs và scanner khác.
-7. Xác minh điều kiện phát hiện bằng phép kiểm tra độc lập phù hợp.
-8. Phân loại kết quả và ghi rõ lý do.
-9. Chuyển true positive cho owner xử lý; đóng false positive với evidence; ghi nhận benign positive hoặc accepted risk đúng trạng thái.
-10. Cập nhật rule hoặc suppression khi có căn cứ và kiểm tra tác động tới coverage.
+1. Verify detection source, timestamp, and alert identifier.
+2. Inspect raw evidence, collection method, and reliability.
+3. Determine actual asset, owner, environment, and lifecycle state.
+4. Cross-check scan scope and testing authorization.
+5. Check change records, deployments, maintenance, and approved configurations.
+6. Correlate with DNS, certificates, cloud inventory, CMDB, logs, and other scanners.
+7. Verify the detected condition using an appropriate independent check.
+8. Classify the outcome and document rationale clearly.
+9. Route true positives to owners for remediation; close false positives with evidence; record benign positives or accepted risks in proper states.
+10. Update rules or suppressions when justified and assess impact on coverage.
 
-Không đóng cảnh báo chỉ vì owner nói "đây là expected". Cần bằng chứng về tài sản, mục đích, phạm vi, thời hạn và kiểm soát đang áp dụng.
+Never close an alert simply because an owner says "this is expected." Require evidence of the asset, purpose, scope, expiry, and active controls.
 
-## 6. Xác minh asset identity và ownership
+## 6. Verifying asset identity and ownership
 
-Nhiều false positive bắt nguồn từ việc gắn nhầm finding với tài sản. IP có thể thuộc CDN, NAT gateway, cloud load balancer, nhà cung cấp hoặc một tổ chức khác. Domain có thể chuyển registrar hoặc trỏ tới dịch vụ mới. Tên tài nguyên cloud có thể được tái sử dụng.
+Many false positives stem from misattributing findings to assets. IPs may belong to CDNs, NAT gateways, cloud load balancers, providers, or other organizations. Domains may change registrars or point to new services. Cloud resource names may be reused.
 
-Khi xác minh, cần đối chiếu:
+When verifying, cross-check:
 
-- Asset ID ổn định nếu có, thay vì chỉ dựa vào IP hoặc hostname.
-- Domain ownership, DNS history và certificate SAN.
-- Cloud account, subscription, project, region và resource ID.
-- Owner team, service catalog và môi trường.
-- Network range, NAT, CDN, reverse proxy và hosting provider.
-- Thời điểm asset được tạo, chuyển giao, decommission hoặc tái sử dụng.
-- Phạm vi được phép quét và nguồn xác nhận ownership.
+- Stable asset IDs where available, rather than relying solely on IPs or hostnames.
+- Domain ownership, DNS history, and certificate SANs.
+- Cloud account, subscription, project, region, and resource ID.
+- Owner team, service catalog, and environment.
+- Network ranges, NAT, CDN, reverse proxies, and hosting providers.
+- When the asset was created, transferred, decommissioned, or reused.
+- Permitted scan scope and ownership confirmation sources.
 
-Một IP công khai thuộc CDN không chứng minh origin server đã được bảo vệ. Scanner có thể quan sát edge endpoint trong khi finding mô tả nhầm công nghệ của backend. Cần xác định chính xác lớp nào được kiểm tra và không suy luận trạng thái origin từ banner của edge.
+A public IP belonging to a CDN does not prove the origin server is protected. A scanner may observe an edge endpoint while the finding misattributes the technology to the backend. Identify the exact layer inspected and never infer origin state from edge banners.
 
-Nếu asset attribution chưa chắc chắn, giữ trạng thái cần xác minh. Không gửi yêu cầu khắc phục cho một owner chỉ dựa trên hostname gần giống hoặc IP từng thuộc tổ chức.
+If asset attribution remains uncertain, hold in a verification-needed status. Do not send remediation requests to an owner solely based on a similar-looking hostname or an IP previously owned by the organization.
 
-## 7. Kiểm tra evidence và chất lượng phép đo
+## 7. Inspecting evidence and measurement quality
 
-Evidence cần đủ để một analyst khác có thể lặp lại hoặc hiểu vì sao quyết định được đưa ra.
+Evidence must suffice for another analyst to reproduce or understand why a decision was reached.
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Detection source | Scanner, sensor, rule ID và phiên bản. |
-| Observation time | Thời điểm phát hiện và thời điểm thu thập. |
-| Target | Asset ID, hostname, endpoint, port hoặc resource. |
-| Scope | Môi trường, vùng mạng, credential và giới hạn kiểm tra. |
-| Method | Banner check, handshake, HTTP request, package scan hoặc API query. |
-| Raw evidence | Response, fingerprint, certificate metadata hoặc package metadata đã redaction. |
-| Inference | Điều kiện mà rule suy ra từ evidence. |
-| Confidence | Độ tin cậy và giới hạn của phép đo. |
-| Reproduction | Cách xác minh lại an toàn. |
+| Detection source | Scanner, sensor, rule ID, and version. |
+| Observation time | Detection timestamp and collection timestamp. |
+| Target | Asset ID, hostname, endpoint, port, or resource. |
+| Scope | Environment, network zone, credentials, and test limits. |
+| Method | Banner check, handshake, HTTP request, package scan, or API query. |
+| Raw evidence | Redacted response, fingerprint, certificate metadata, or package metadata. |
+| Inference | Condition the rule inferred from the evidence. |
+| Confidence | Reliability and measurement limitations. |
+| Reproduction | Safe way to re-verify. |
 
-Không dùng screenshot đơn lẻ nếu cần raw response hoặc timestamp để tái lập. Không coi kết quả scanner là sự thật tuyệt đối; scanner có thể dùng cache, dữ liệu threat intelligence cũ hoặc fingerprint heuristic.
+Do not rely on standalone screenshots when raw responses or timestamps are needed for reproduction. Never treat scanner output as absolute truth; scanners can rely on caches, stale threat intelligence, or heuristic fingerprints.
 
-Nếu phép kiểm tra có thể gây tác động, cần dùng phương pháp read-only hoặc môi trường được duyệt. Không thử khai thác sâu để chứng minh một cảnh báo là đúng nếu phạm vi chỉ cho phép kiểm kê hoặc kiểm tra cấu hình.
+If verification checks could cause impact, use read-only methods or approved environments. Never perform deep exploitation to prove an alert if scope permits only inventorying or configuration checks.
 
-## 8. Phân biệt false positive, benign positive và accepted risk
+## 8. Distinguishing false positives, benign positives, and accepted risks
 
-Đây là bước quan trọng để tránh đóng nhầm vấn đề thật.
+This step is critical to avoid mistakenly closing real issues.
 
-**False positive:** điều kiện được báo không tồn tại. Ví dụ scanner nhận diện sai phiên bản vì banner do reverse proxy tạo ra, trong khi origin server không chạy phiên bản đó.
+**False positive:** the reported condition does not exist. For example, a scanner misidentifies a version from a reverse proxy's banner while the origin server does not run that version.
 
-**Benign positive:** điều kiện tồn tại nhưng đã được kiểm soát và phù hợp mục đích. Ví dụ endpoint health công khai chỉ trả trạng thái tối thiểu, không chứa dữ liệu nhạy cảm và được owner phê duyệt.
+**Benign positive:** the condition exists yet is controlled and fit for purpose. For example, a public health endpoint returns minimal status without sensitive data and is owner-approved.
 
-**Accepted risk:** rủi ro thực sự tồn tại, được người có thẩm quyền chấp nhận trong phạm vi, thời hạn và điều kiện cụ thể. Ví dụ một hệ thống legacy cần duy trì cipher tương thích trong thời gian di chuyển; đây không phải false positive.
+**Accepted risk:** an actual risk exists, accepted by an authorized decision-maker within defined scope, duration, and conditions. For example, a legacy system needing compatible ciphers during migration; this is not a false positive.
 
-**Duplicate:** cùng một điều kiện đã có finding chính. Alert mới cần liên kết vào finding chính, giữ evidence và source riêng để không mất coverage.
+**Duplicate:** the same condition already has a primary finding. Link the new alert to the primary finding while retaining distinct evidence and sources so coverage is not lost.
 
-**Stale:** evidence không còn phản ánh trạng thái hiện tại. Cần xác minh lại thay vì mặc nhiên đóng.
+**Stale:** evidence no longer reflects current state. Re-verify rather than closing by default.
 
-| Câu hỏi | Nếu có | Nếu không |
+| Question | If yes | If no |
 |---|---|---|
-| Điều kiện kỹ thuật có thực sự tồn tại? | Đánh giá mức rủi ro và kiểm soát. | Có thể là false positive; cần bằng chứng. |
-| Điều kiện có nằm trong scope và thuộc asset của tổ chức? | Tiếp tục triage. | Xác minh attribution hoặc đánh dấu ngoài scope theo quy trình. |
-| Có policy/exception được phê duyệt? | Kiểm tra phạm vi và thời hạn. | Không tự coi là benign. |
-| Có finding chính tương đương? | Liên kết duplicate. | Tạo hoặc giữ finding riêng. |
-| Evidence còn mới và tái lập được? | Dùng cho quyết định. | Quét lại hoặc đánh dấu stale. |
+| Does the technical condition actually exist? | Assess risk level and controls. | Likely false positive; gather evidence. |
+| Is the condition in scope and on an organizational asset? | Continue triage. | Verify attribution or mark out-of-scope per workflow. |
+| Is there an approved policy/exception? | Check scope and expiry. | Do not assume benign. |
+| Is there an equivalent primary finding? | Link as duplicate. | Create or keep a separate finding. |
+| Is evidence fresh and reproducible? | Use for decision. | Rescan or mark stale. |
 
-## 9. False positive trong giám sát network và service
+## 9. False positives in network and service monitoring
 
-Các scanner network thường phát hiện port, protocol, banner, TLS, DNS và service fingerprint. Một số trường hợp dễ bị nhận diện sai:
+Network scanners often inspect ports, protocols, banners, TLS, DNS, and service fingerprints. Common misidentification scenarios:
 
-- SYN scan báo port open nhưng service không chấp nhận kết nối hoàn chỉnh.
-- Firewall trả SYN-ACK hoặc proxy phản hồi thay origin.
-- Port được mở tạm trong maintenance hoặc deployment.
-- Service dùng banner tùy biến hoặc proxy che phiên bản backend.
-- DNS round-robin trả nhiều node với cấu hình khác nhau.
-- IPv4 và IPv6 có trạng thái khác nhau.
-- Health check hoặc honeypot được scanner nhận diện là service thật.
-- TLS inspection thay certificate ở đường kiểm tra.
-- Load balancer chuyển request giữa nhiều backend có phiên bản khác nhau.
+- SYN scan reports a port open, yet the service rejects full connections.
+- Firewalls return SYN-ACK or proxies respond on behalf of origins.
+- Ports opened temporarily during maintenance or deployment.
+- Services use custom banners or proxies mask backend versions.
+- DNS round-robin returns multiple nodes with differing configurations.
+- IPv4 and IPv6 exhibit different states.
+- Health checks or honeypots identified by scanners as real services.
+- TLS inspection swaps certificates along the inspection path.
+- Load balancers distribute requests across backends running different versions.
 
-Cần kiểm tra từ đúng network vantage point, lặp lại ở thời điểm phù hợp và xác định endpoint thực. Nếu scanner chỉ quan sát edge, ghi rõ finding áp dụng cho edge. Không tự kết luận backend có cùng cấu hình.
+Inspect from the right network vantage point, repeat at appropriate times, and identify the real endpoint. If a scanner observes only the edge, state clearly that the finding applies to the edge. Never assume backends share identical configurations.
 
-Với cổng mở, cần phân biệt trạng thái port, service thực tế, khả năng truy cập từ nguồn nào và authorization sau kết nối. Một cổng mở không tự động là lỗ hổng; một cổng không có banner cũng không chứng minh an toàn.
+For open ports, separate port state, actual service, reachable sources, and post-connection authorization. An open port is not automatically a vulnerability; an absent banner does not prove safety either.
 
-## 10. False positive trong vulnerability và version detection
+## 10. False positives in vulnerability and version detection
 
-Scanner có thể suy ra phiên bản từ banner, package metadata, file path hoặc fingerprint. Các nguồn này không phải lúc nào cũng phản ánh patch thực tế.
+Scanners can infer versions from banners, package metadata, file paths, or fingerprints. These sources do not always reflect actual patch state.
 
-Nguyên nhân:
+Causes:
 
-- Vendor backport bản vá nhưng giữ version string cũ.
-- Distribution thay đổi package release hoặc build suffix.
-- Banner bị proxy thay thế hoặc ẩn.
-- Package bị cài nhưng không được sử dụng trong runtime.
-- Dependency bị bundle trong artifact khác với package manager inventory.
-- Scanner dùng CPE mapping rộng.
-- Advisory áp dụng cho cấu hình hoặc module cụ thể mà hệ thống không bật.
-- Patch đã được triển khai nhưng scanner đang dùng cache cũ.
+- Vendors backport patches while keeping older version strings.
+- Distributions alter package releases or build suffixes.
+- Banners are replaced or hidden by proxies.
+- Packages are installed yet unused at runtime.
+- Dependencies are bundled in artifacts separately from package manager inventories.
+- Scanners use overly broad CPE mappings.
+- Advisories apply only to specific configurations or modules not enabled on the system.
+- Patches were deployed, yet the scanner uses a stale cache.
 
-Quy trình xác minh:
+Verification workflow:
 
-1. Xác định sản phẩm, package, vendor và build thực tế.
-2. Kiểm tra advisory gốc, affected range, fixed version và điều kiện áp dụng.
-3. Xác minh patch level hoặc vendor security backport.
-4. Kiểm tra package có nằm trong runtime path hay chỉ là artifact không hoạt động.
-5. Kiểm tra feature/module bị ảnh hưởng có được bật không.
-6. Đối chiếu SBOM, package manager, image digest và runtime evidence.
-7. Nếu cần, yêu cầu vendor advisory hoặc owner cung cấp bằng chứng patch.
-8. Ghi quyết định cùng phiên bản scanner, advisory và thời điểm xác minh.
+1. Identify the actual product, package, vendor, and build.
+2. Check the original advisory, affected range, fixed version, and applicability conditions.
+3. Verify patch levels or vendor security backports.
+4. Check whether the package sits on the runtime path or is an inactive artifact.
+5. Check whether the affected feature/module is enabled.
+6. Reconcile SBOM, package managers, image digests, and runtime evidence.
+7. If needed, obtain vendor advisories or patch evidence from the owner.
+8. Record the decision along with scanner version, advisory, and verification timestamp.
 
-Không đóng finding chỉ vì package version trông mới hơn hoặc thấp hơn một ngưỡng. Phải đối chiếu cách vendor đánh số phiên bản và backport.
+Do not close a finding simply because a package version looks newer or below a threshold. Cross-check vendor versioning schemes and backports.
 
-## 11. False positive trong cloud và configuration monitoring
+## 11. False positives in cloud and configuration monitoring
 
-Cloud posture scanner có thể báo public storage, permissive IAM, security group rộng, endpoint metadata hoặc encryption thiếu. Tín hiệu cần được kiểm tra cùng policy, effective access và network context.
+Cloud posture scanners may flag public storage, permissive IAM, broad security groups, endpoint metadata, or missing encryption. Signals must be checked alongside policies, effective access, and network context.
 
-Ví dụ:
+Examples:
 
-- Bucket có policy public nhưng object cụ thể không thể đọc do lớp policy khác; vẫn cần đánh giá effective permission.
-- Security group mở một port nhưng route table hoặc network ACL chặn đường truy cập.
-- Resource được scanner đánh dấu public do tag hoặc metadata cũ.
-- KMS encryption được cung cấp bởi platform layer nhưng scanner chỉ tìm application-level key.
-- IAM policy có wildcard nhưng condition hoặc permission boundary giới hạn quyền hiệu lực.
-- Resource đã được xóa nhưng inventory hoặc cloud API cache còn bản ghi.
-- Một region hoặc account ngoài scope bị đưa nhầm vào báo cáo.
+- A bucket has a public policy, yet specific objects cannot be read due to another policy layer; still evaluate effective permissions.
+- A security group opens a port, yet route tables or network ACLs block the access path.
+- A resource is flagged public due to stale tags or metadata.
+- KMS encryption is provided by a platform layer while the scanner looks only for application-level keys.
+- An IAM policy has wildcards, yet conditions or permission boundaries constrain effective permissions.
+- A resource was deleted, yet inventory or cloud API caches retain the record.
+- An out-of-scope region or account was inadvertently included in reports.
 
-Không dựa vào một lớp policy để kết luận không có rủi ro. Xác minh effective permission và đường truy cập thực tế bằng các API read-only hoặc mô phỏng policy được nền tảng hỗ trợ. Nếu một cấu hình rộng vẫn tồn tại nhưng được kiểm soát ở lớp khác, ghi nhận rủi ro còn lại và đánh giá liệu lớp kiểm soát đó có ổn định, được audit và tránh bị bypass không.
+Do not rely on a single policy layer to conclude zero risk. Verify effective permissions and actual access paths using read-only APIs or platform-supported policy simulators. If a permissive configuration persists yet is mitigated at another layer, record the residual risk and verify whether that mitigating layer is stable, audited, and tamper-resistant.
 
-## 12. False positive trong DNS, certificate và domain monitoring
+## 12. False positives in DNS, certificate, and domain monitoring
 
-Domain monitoring có thể phát cảnh báo về subdomain takeover, dangling CNAME, certificate mới hoặc hostname lạ.
+Domain monitoring may emit alerts for subdomain takeover, dangling CNAMEs, new certificates, or unfamiliar hostnames.
 
-Cần xác minh:
+Verify:
 
-- DNS record hiện tại và lịch sử thay đổi.
-- Đích CNAME có thực sự chưa được claim hay đã được nhà cung cấp quản lý.
-- Provider response có phải default page hay nội dung tùy biến.
-- Domain có nằm trong scope và còn owner không.
-- Certificate mới có thuộc CA và quy trình issuance hợp lệ không.
-- SAN có chứa host cũ do wildcard hoặc multi-SAN certificate không.
-- Certificate Transparency log có trễ, duplicate hoặc dữ liệu được parse sai không.
-- DNS propagation và cache resolver có thể tạo kết quả khác nhau không.
+- Current DNS records and change history.
+- Whether the CNAME target is genuinely unclaimed or already managed by the provider.
+- Whether the provider response is a default page or custom content.
+- Whether the domain is in scope and still has an owner.
+- Whether the new certificate belongs to a valid CA and issuance workflow.
+- Whether SANs contain old hosts due to wildcard or multi-SAN certificates.
+- Whether Certificate Transparency logs exhibit delays, duplicates, or parsing errors.
+- Whether DNS propagation and resolver caching produce divergent results.
 
-Không thử claim subdomain hoặc tạo resource tại nhà cung cấp để xác minh takeover nếu không có authorization rõ ràng. Dùng bằng chứng DNS, provider configuration và xác nhận của owner.
+Never attempt to claim a subdomain or create resources at a provider to verify takeover without explicit authorization. Rely on DNS evidence, provider configurations, and owner confirmation.
 
-Một record trỏ tới vendor hợp lệ vẫn cần owner và quy trình decommission. Việc chưa chứng minh được takeover không đồng nghĩa record đó có thể bỏ qua.
+A record pointing to a valid vendor still needs an owner and a decommission process. Inability to prove takeover does not mean the record can be ignored.
 
-## 13. False positive trong application và API monitoring
+## 13. False positives in application and API monitoring
 
-Web scanner có thể báo lỗi injection, exposed admin, sensitive data hoặc missing security header. Cần xác minh request, response, authentication state và dữ liệu thực tế.
+Web scanners may report injection flaws, exposed admin interfaces, sensitive data, or missing security headers. Verify actual requests, responses, authentication states, and data.
 
-Một số tình huống:
+Typical situations:
 
-- Scanner phát hiện chuỗi giống stack trace trong trang trợ giúp tĩnh.
-- Endpoint trả HTTP 200 nhưng body là trang đăng nhập, khiến scanner hiểu nhầm chức năng tồn tại.
-- WAF chặn payload và phản hồi giống ứng dụng có lỗ hổng.
-- Test input bị encode hoặc normalize trước khi tới sink.
-- Security header bị đặt ở CDN nhưng scanner kiểm tra origin khác.
-- API trả sample data hoặc placeholder trông như dữ liệu thật.
-- Endpoint chỉ tồn tại trong môi trường test nhưng DNS trỏ nhầm.
-- Rate limit khiến response khác nhau giữa các lần quét.
+- Scanner detects stack-trace-like strings inside static help pages.
+- Endpoint returns HTTP 200 with a login page body, misleading the scanner into assuming functionality is exposed.
+- WAF blocks payloads and responds similarly to a vulnerable application.
+- Test inputs are encoded or normalized prior to reaching sinks.
+- Security headers are injected at the CDN while the scanner checks a different origin.
+- APIs return sample data or placeholders resembling real data.
+- Endpoints exist only in test environments, yet DNS mispointed.
+- Rate limits alter responses across scan attempts.
 
-Xác minh bằng request/response có kiểm soát, kiểm tra sink và code path khi được phép, đồng thời xem xét lớp WAF/proxy. Không kết luận lỗ hổng chỉ từ status code hoặc tên rule. Cũng không đóng một finding injection chỉ vì WAF đã chặn payload; cần xác định ứng dụng phía sau có xử lý input an toàn không.
+Verify via controlled requests/responses, inspect sinks and code paths where authorized, and account for WAF/proxy layers. Never conclude a vulnerability solely from status codes or rule names. Likewise, never close an injection finding solely because a WAF blocked a payload; verify whether the backend application handles input safely.
 
-## 14. Deduplication và correlation
+## 14. Deduplication and correlation
 
-Deduplication gộp các cảnh báo đại diện cho cùng một vấn đề để tránh tạo nhiều công việc lặp. Correlation kết hợp nhiều tín hiệu để hiểu mối quan hệ giữa chúng.
+Deduplication merges alerts representing the same issue to avoid duplicate work. Correlation combines multiple signals to reveal relationships among them.
 
-Một finding key có thể kết hợp:
+A finding key may combine:
 
 - Stable asset identifier.
-- Finding type hoặc rule ID.
-- Affected component hoặc endpoint.
-- Vulnerable package/CVE hoặc configuration path.
-- Environment và scope.
+- Finding type or rule ID.
+- Affected component or endpoint.
+- Vulnerable package/CVE or configuration path.
+- Environment and scope.
 - First seen/last seen.
-- Scanner source và evidence fingerprint.
+- Scanner source and evidence fingerprint.
 
-Không deduplicate chỉ theo title hoặc hostname. Hai service trên cùng host có thể có cấu hình khác nhau; cùng CVE trên hai package độc lập cần theo dõi riêng nếu remediation khác nhau.
+Do not deduplicate solely by title or hostname. Two services on the same host can have different configurations; the same CVE across two independent packages requires separate tracking if remediation differs.
 
-Correlation có thể kết hợp:
+Correlation can combine:
 
-- Asset inventory và ownership.
+- Asset inventory and ownership.
 - Change/deployment records.
-- DNS, certificate và cloud events.
-- Vulnerability scanner và EASM.
-- Network flow và service telemetry.
-- CMDB, service catalog và dependency graph.
-- Threat intelligence và incident history.
+- DNS, certificate, and cloud events.
+- Vulnerability scanners and EASM.
+- Network flows and service telemetry.
+- CMDB, service catalogs, and dependency graphs.
+- Threat intelligence and incident history.
 
-Khi gộp, giữ lại mọi nguồn evidence, thời gian quan sát và trạng thái scanner. Finding chính cần liên kết tới các alert con để có thể truy vết nguồn và tránh mất dữ liệu.
+When merging, preserve all evidence sources, observation timestamps, and scanner states. The primary finding should link to child alerts to maintain source traceability and prevent data loss.
 
-## 15. Suppression, allowlist và exception có kiểm soát
+## 15. Controlled suppression, allowlists, and exceptions
 
-Suppression là cách tạm ngăn một rule hoặc finding tạo cảnh báo lặp. Nó có thể hữu ích khi một tín hiệu đã được xác minh là benign hoặc khi đang có exception được phê duyệt. Suppression cũng có thể che lỗ hổng thật nếu phạm vi quá rộng.
+Suppression temporarily prevents a rule or finding from generating repeated alerts. It is useful when a signal is verified benign or covered by an approved exception. Suppression can also hide real vulnerabilities if scoped too broadly.
 
-Một suppression record cần có:
+A suppression record needs:
 
-- Rule hoặc finding cụ thể.
-- Asset ID hoặc resource scope chính xác.
-- Lý do và evidence.
-- Owner chịu trách nhiệm.
-- Người phê duyệt theo policy.
-- Ngày bắt đầu và ngày hết hạn.
-- Điều kiện làm suppression mất hiệu lực.
-- Cách theo dõi khi asset, rule hoặc môi trường thay đổi.
-- Liên kết ticket hoặc risk acceptance nếu phù hợp.
+- Specific rule or finding.
+- Exact asset ID or resource scope.
+- Rationale and evidence.
+- Accountable owner.
+- Policy-designated approver.
+- Start date and expiration date.
+- Conditions invalidating the suppression.
+- Monitoring plan when assets, rules, or environments change.
+- Link to ticket or risk acceptance where applicable.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 suppression:
@@ -363,7 +363,7 @@ suppression:
   scope:
     endpoint: /health/ready
     environment: production
-  reason: "Endpoint chỉ trả trạng thái tối thiểu theo thiết kế đã duyệt"
+  reason: "Endpoint returns only minimal status per approved design"
   evidence_ref: SEC-REVIEW-1842
   owner: platform-security
   approved_by: service-owner
@@ -375,46 +375,46 @@ suppression:
     - exposure_change
 ~~~
 
-Đây là ví dụ mô tả trường thông tin, không phải schema dùng trực tiếp cho scanner cụ thể.
+This example illustrates information fields, not a direct schema for any specific scanner.
 
-Không dùng wildcard cho toàn bộ domain, subnet, account hoặc rule nếu bằng chứng chỉ áp dụng một endpoint. Không tạo suppression vô thời hạn chỉ để giảm alert volume. Khi hết hạn, cần tự động mở lại hoặc yêu cầu xác minh lại theo policy.
+Never apply wildcards across entire domains, subnets, accounts, or rules when evidence applies to a single endpoint. Never create non-expiring suppressions merely to reduce alert volume. Upon expiration, findings must automatically reopen or require re-verification per policy.
 
-### 15.1. Suppression khác với đóng finding
+### 15.1. Suppression versus closing a finding
 
-- **Close false positive:** xác minh điều kiện không tồn tại và ghi evidence.
-- **Suppress benign alert:** tín hiệu tồn tại nhưng được chấp nhận trong scope cụ thể; vẫn cần owner và review.
-- **Risk acceptance:** rủi ro thực có người có thẩm quyền chấp nhận trong thời hạn.
-- **Mute notification:** giảm thông báo lặp nhưng finding vẫn mở và được theo dõi.
-- **Deduplicate:** liên kết bản ghi trùng, không loại bỏ evidence.
+- **Close false positive:** verify the condition does not exist and record evidence.
+- **Suppress benign alert:** signal exists yet is accepted within a specific scope; still requires owner and review.
+- **Risk acceptance:** real risk accepted by an authorized party within an expiry window.
+- **Mute notification:** reduces repeated notifications while the finding stays open and tracked.
+- **Deduplicate:** links duplicate records without discarding evidence.
 
-Dùng đúng trạng thái giúp báo cáo phản ánh đúng tình hình và tránh biến ngoại lệ thành kết luận rằng hệ thống không có rủi ro.
+Using accurate statuses keeps reporting truthful and prevents exceptions from being misrepresented as zero-risk systems.
 
-## 16. Điều chỉnh rule và scanner an toàn
+## 16. Safely tuning rules and scanners
 
-Khi false positive xuất hiện lặp lại, nên tìm nguyên nhân ở nguồn dữ liệu hoặc rule thay vì liên tục đóng thủ công.
+When false positives recur, address the root cause in data sources or rules rather than repeatedly closing alerts manually.
 
-Các bước tuning:
+Tuning steps:
 
-1. Thu thập một tập alert đã được xác minh và một tập trường hợp âm tính đại diện.
-2. Xác định đặc điểm phân biệt true positive và false positive.
-3. Kiểm tra rule logic, regex, threshold, fingerprint và dữ liệu đầu vào.
-4. Điều chỉnh điều kiện hẹp nhất có thể.
-5. Chạy lại trên dữ liệu lịch sử hoặc môi trường test.
-6. Đánh giá precision và recall trước/sau.
-7. Kiểm tra các biến thể của asset, môi trường và cấu hình.
-8. Phê duyệt thay đổi rule và ghi version.
-9. Theo dõi alert sau triển khai.
-10. Có phương án rollback nếu detection coverage giảm.
+1. Gather a set of verified alerts and a representative set of negative cases.
+2. Identify characteristics separating true positives from false positives.
+3. Inspect rule logic, regexes, thresholds, fingerprints, and input data.
+4. Narrow the condition as tightly as possible.
+5. Replay against historical data or test environments.
+6. Evaluate before/after precision and recall.
+7. Test across asset, environment, and configuration variants.
+8. Approve rule changes and record versions.
+9. Monitor alerts post-deployment.
+10. Maintain a rollback plan if detection coverage drops.
 
-Không sửa rule để loại bỏ một finding riêng lẻ nếu chưa hiểu nguyên nhân. Không tắt toàn bộ plugin hoặc scanner chỉ vì một loại alert có false positive cao.
+Do not modify a rule to eliminate a single finding without understanding the root cause. Never disable an entire plugin or scanner solely because one alert category has high false positives.
 
-Nếu scanner hỗ trợ confidence score, không nên dùng score làm quyết định duy nhất. Kết hợp evidence, asset criticality, exposure và khả năng khai thác.
+If a scanner provides confidence scores, never rely on the score alone for decisions. Combine evidence, asset criticality, exposure, and exploitability.
 
-## 17. Feedback loop từ analyst và asset owner
+## 17. Feedback loops from analysts and asset owners
 
-Feedback cần được chuẩn hóa để cải thiện rule và dữ liệu. Nếu mỗi analyst ghi lý do theo cách riêng, nhóm khó phân tích xu hướng.
+Feedback must be standardized to improve rules and data. If each analyst logs reasons free-form, trend analysis becomes difficult.
 
-Taxonomy lý do đóng hoặc điều chỉnh có thể gồm:
+A closure or adjustment reason taxonomy may include:
 
 - Incorrect asset attribution.
 - Out-of-scope asset.
@@ -429,13 +429,13 @@ Taxonomy lý do đóng hoặc điều chỉnh có thể gồm:
 - Detection coverage gap.
 - Other with required explanation.
 
-Feedback record cần chứa finding ID, rule version, asset, reason code, evidence reference, analyst, owner, decision date và review date. Không chỉ lưu ghi chú tự do như "not an issue".
+Feedback records should include finding ID, rule version, asset, reason code, evidence reference, analyst, owner, decision date, and review date. Never record only a free-text note like "not an issue."
 
-Owner có thể cung cấp bằng chứng về cấu hình và mục đích nghiệp vụ, nhưng quyết định false positive cần được đánh giá độc lập theo quy trình. Với phát hiện nghiêm trọng, nên có reviewer thứ hai hoặc nhóm bảo mật xác nhận.
+Owners can supply configuration evidence and business context, but false-positive determinations require independent evaluation per workflow. For critical findings, require a second reviewer or security team confirmation.
 
-## 18. Quản lý finding lifecycle
+## 18. Managing the finding lifecycle
 
-Một finding cần có trạng thái và chuyển trạng thái được định nghĩa rõ.
+Findings require clearly defined states and transitions.
 
 ~~~mermaid
 flowchart TD
@@ -456,218 +456,217 @@ flowchart TD
     K --> B
 ~~~
 
-Không cho phép chuyển từ New sang Closed mà không có lý do và evidence. Không xóa finding false positive khỏi lịch sử; giữ trạng thái để đánh giá chất lượng rule. Nếu điều kiện thay đổi hoặc scanner phát hiện evidence mới, finding có thể được mở lại.
+Disallow transitioning from New to Closed without rationale and evidence. Never delete false-positive findings from history; retain statuses to evaluate rule quality. If conditions change or scanners surface new evidence, findings can reopen.
 
-Cần phân biệt trạng thái kỹ thuật với trạng thái workflow. Ví dụ False positive là kết luận về detection; Suppressed là trạng thái thông báo; Accepted risk là quyết định quản trị rủi ro.
+Distinguish technical states from workflow states. For example, False positive is a detection conclusion; Suppressed is a notification state; Accepted risk is a risk-governance decision.
 
-## 19. Kiểm thử regression và đánh giá coverage
+## 19. Regression testing and coverage assessment
 
-Mỗi lần tuning rule có nguy cơ làm mất khả năng phát hiện. Cần có bộ test gồm:
+Every rule adjustment risks eroding detection capability. Maintain a test suite covering:
 
-- Mẫu true positive đại diện.
-- Mẫu false positive đã xác minh.
-- Boundary case gần ngưỡng.
-- Các phiên bản sản phẩm và vendor build khác nhau.
-- Asset qua CDN, proxy, NAT và load balancer.
-- IPv4/IPv6, multi-region và autoscaling.
-- Các trạng thái DNS và certificate khác nhau.
-- Thay đổi sau deployment và decommission.
-- Các trường hợp stale inventory và duplicate.
-- Negative case cho asset ngoài scope.
+- Representative true-positive samples.
+- Verified false-positive samples.
+- Boundary cases near thresholds.
+- Different product versions and vendor builds.
+- Assets behind CDNs, proxies, NAT, and load balancers.
+- IPv4/IPv6, multi-region, and autoscaling setups.
+- Varying DNS and certificate states.
+- Changes after deployments and decommissions.
+- Stale inventory and duplicate scenarios.
+- Negative cases for out-of-scope assets.
 
-Test phải xác nhận rule không cảnh báo sai trên mẫu âm tính và vẫn phát hiện đúng mẫu dương tính. Lưu test fixture đã redaction, scanner version, rule version và kết quả.
+Tests must confirm rules do not false-alert on negative samples while still catching true-positive samples. Retain redacted test fixtures, scanner versions, rule versions, and results.
 
-Nếu không có tập dữ liệu ground truth, cần ghi rõ giới hạn khi báo cáo precision hoặc false positive rate. Không đưa ra con số chính xác từ số alert đã đóng mà chưa được xác minh.
+If no ground-truth dataset exists, explicitly note limitations when reporting precision or false positive rates. Do not cite exact figures derived from unverified closed alerts.
 
-## 20. Ưu tiên triage theo rủi ro
+## 20. Prioritizing triage by risk
 
-Không nên xử lý tất cả false positive theo thứ tự thời gian nếu có thể phân loại mức tác động và nguy cơ bị bỏ sót.
+Do not process all false positives strictly chronologically when you can triage by impact and missed-risk hazard.
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- Internet exposure và khả năng truy cập từ nguồn không tin cậy.
-- Asset criticality và dữ liệu được xử lý.
-- Mức đặc quyền của service hoặc identity.
-- Khả năng khai thác và độ tin cậy của evidence.
-- Mức độ phổ biến của finding trên nhiều asset.
-- Khả năng di chuyển ngang hoặc ảnh hưởng nhiều tenant.
-- Thời gian tồn tại và lịch sử thay đổi.
-- Tác động của việc suppress nhầm.
-- Có exploit công khai hoặc hoạt động tấn công liên quan hay không.
+- Internet exposure and reachability from untrusted sources.
+- Asset criticality and processed data.
+- Privilege level of the service or identity.
+- Exploitability and evidence reliability.
+- Prevalence of the finding across assets.
+- Lateral movement or multi-tenant blast radius.
+- Lifespan and change history.
+- Consequences of mistakenly suppressing.
+- Presence of public exploits or related attack activity.
 
-Một cảnh báo có confidence thấp nhưng liên quan tới identity quản trị hoặc public control plane vẫn có thể cần xác minh sớm. Một cảnh báo lặp lại trên endpoint health đã được xác minh có thể được xử lý bằng tuning có kiểm soát.
+A low-confidence alert tied to administrative identities or a public control plane may still warrant early verification. A recurring alert on a verified health endpoint can be handled via controlled tuning.
 
-Risk score cần giải thích được, có thể kiểm tra và không che khuất mức nghiêm trọng của finding thật. Không giảm priority chỉ vì alert thường xuyên bị phát.
+Risk scores must be explainable, auditable, and never obscure the severity of real findings. Do not lower priority solely because an alert fires frequently.
 
-## 21. SLA và chỉ số vận hành
+## 21. SLAs and operational metrics
 
-Định nghĩa SLA theo mức độ rủi ro và loại cảnh báo, không chỉ theo nguồn scanner. Một ví dụ khung vận hành:
+Define SLAs by risk level and alert type rather than scanner source alone. Example operational framework:
 
-| Mức | Ví dụ | Mục tiêu triage tham khảo |
+| Tier | Example | Reference triage target |
 |---|---|---|
-| Critical | Dấu hiệu public exposure của control plane hoặc credential | Ngay lập tức theo incident procedure |
-| High | Service quản trị lộ ra ngoài hoặc finding có khả năng khai thác cao | Trong ca trực hiện tại |
-| Medium | Endpoint hoặc cấu hình có rủi ro cần xác minh | Theo SLA của nhóm |
-| Low | Metadata hoặc tín hiệu ít tác động, cần xác minh theo lịch | Theo backlog có owner |
+| Critical | Indicators of public exposure on control planes or credentials | Immediately per incident procedure |
+| High | Exposed administrative service or high-exploitability finding | Within current shift |
+| Medium | Endpoint or configuration with risk needing verification | Per team SLA |
+| Low | Metadata or low-impact signal requiring scheduled verification | Per owner backlog |
 
-Các mốc thời gian thực tế phải theo policy tổ chức và năng lực trực. Không dùng bảng tham khảo này thay SLA chính thức.
+Actual timelines must follow organizational policy and on-call capacity. Do not treat this reference table as a formal SLA.
 
-Chỉ số nên theo dõi theo rule, asset class, owner và thời gian:
+Metrics to track by rule, asset class, owner, and over time:
 
-- Precision và false positive rate trên tập đã gán nhãn.
-- Tỷ lệ alert cần thêm evidence.
+- Precision and false positive rate on labeled sets.
+- Percentage of alerts needing additional evidence.
 - Median/percentile time to triage.
-- Tỷ lệ duplicate và stale finding.
-- Tỷ lệ suppression có expiry và owner hợp lệ.
-- Số suppression hết hạn nhưng chưa review.
-- Tỷ lệ finding bị reopen.
-- Tỷ lệ finding thật bị đóng nhầm sau đó.
-- Tỷ lệ rule tuning có regression test.
-- Coverage của asset inventory và scanner.
-- Tỷ lệ alert không có owner.
+- Duplicate and stale finding rates.
+- Percentage of suppressions with valid expiries and owners.
+- Count of expired suppressions not yet reviewed.
+- Finding reopen rate.
+- Rate of real findings later found to have been misclosed.
+- Percentage of rule tuning backed by regression tests.
+- Asset inventory and scanner coverage.
+- Percentage of alerts lacking owners.
 
-Không thưởng cho nhóm chỉ bằng cách giảm số alert. Điều đó có thể khuyến khích suppression rộng hoặc giảm độ nhạy của rule.
+Do not reward teams merely for lowering alert counts. That incentivizes broad suppression or blunted rule sensitivity.
 
-## 22. Tình huống thực hành: scanner báo cổng quản trị công khai
+## 22. Practical scenario: scanner reports a public management console
 
-Một scanner phát hiện cổng TCP 8443 trên hostname ops.example.test và gắn nhãn là management console exposed. Asset inventory ghi hostname thuộc platform team, nhưng DNS gần đây được thay đổi để trỏ tới dịch vụ monitoring do nhà cung cấp vận hành. Owner cho biết endpoint chỉ dành cho health check.
+A scanner detects TCP port 8443 on hostname ops.example.test and labels it as an exposed management console. Asset inventory lists the hostname under the platform team, yet DNS recently changed to point to a vendor-operated monitoring service. The owner states the endpoint is only for health checks.
 
-Hãy xác minh:
+Verify:
 
-1. Scanner quan sát IP và service nào, ở thời điểm nào?
-2. DNS trả lời gì tại thời điểm scan và hiện tại?
-3. Certificate SAN, banner và HTTP response có chỉ ra edge proxy hay origin?
-4. Cổng có chấp nhận kết nối từ internet không, và endpoint thực sự trả dữ liệu gì?
-5. Có authentication, source restriction hoặc vendor access policy không?
-6. Change record nào giải thích DNS và dịch vụ mới?
-7. Asset inventory có owner và resource ID của vendor endpoint không?
-8. Cảnh báo là true positive, benign positive, false positive hay stale finding?
+1. Which IP and service did the scanner observe, and when?
+2. What did DNS return at scan time and currently?
+3. Do certificate SANs, banners, and HTTP responses indicate an edge proxy or origin?
+4. Does the port accept connections from the Internet, and what data does the endpoint actually return?
+5. Are authentication, source restrictions, or vendor access policies enforced?
+6. Which change record explains the DNS update and new service?
+7. Does asset inventory include the owner and resource ID of the vendor endpoint?
+8. Is the alert a true positive, benign positive, false positive, or stale finding?
 
-Một kết luận hợp lý có thể là: cổng thực sự mở trên endpoint của vendor nên tín hiệu port exposure đúng; tuy nhiên endpoint chỉ trả health state tối thiểu và có source restriction được xác minh. Khi đó cần ghi benign positive hoặc accepted risk tùy policy, owner, scope và expiry. Nếu scanner gắn sai asset hoặc nhận diện sai service, có thể đóng finding tương ứng là false positive với bằng chứng DNS, certificate và endpoint identity.
+A sound conclusion might be: the port is genuinely open on the vendor endpoint so the port exposure signal is accurate; however, the endpoint returns only minimal health state with verified source restrictions. Record this as a benign positive or accepted risk per policy, with owner, scope, and expiry. If the scanner misattributed the asset or misidentified the service, close the finding accordingly as a false positive with DNS, certificate, and endpoint identity evidence.
 
-Không đóng chỉ vì owner nói "đây là health check". Cần xác minh response, nguồn truy cập và quyền thực tế.
+Never close solely because the owner says "it is a health check." Verify actual responses, access sources, and effective permissions.
 
-## 23. Tình huống thực hành: CVE false positive do vendor backport
+## 23. Practical scenario: CVE false positive from vendor backport
 
-Một scanner báo thư viện TLS có phiên bản thấp hơn ngưỡng bị ảnh hưởng. Owner cung cấp bằng chứng rằng distribution đã backport bản vá bảo mật nhưng giữ version string cũ. Một image khác cùng tag chưa được rebuild và có digest khác.
+A scanner flags a TLS library version below the affected threshold. The owner provides evidence that the distribution backported the security patch while keeping the old version string. Another image sharing the same tag was never rebuilt and carries a different digest.
 
-Cần thực hiện:
+Actions to take:
 
-1. Lấy image digest và package metadata thực tế của workload.
-2. Xác minh vendor advisory và package release cụ thể.
-3. Đối chiếu changelog/security patch identifier.
-4. Xác định image nào đang chạy, image nào chỉ tồn tại trong registry.
-5. Kiểm tra scanner mapping và dữ liệu package inventory.
-6. Chỉ đóng finding cho đúng digest/package đã chứng minh được patch.
-7. Giữ finding cho image chưa rebuild hoặc chưa xác minh.
-8. Điều chỉnh rule mapping nếu scanner chưa hiểu vendor backport.
-9. Thêm regression fixture cho cả patched và vulnerable build.
+1. Retrieve actual image digests and package metadata from workloads.
+2. Verify the vendor advisory and exact package release.
+3. Cross-check changelogs/security patch identifiers.
+4. Identify which images are actively running versus merely stored in the registry.
+5. Inspect scanner mappings and package inventory data.
+6. Close the finding only for the specific digests/packages with proven patches.
+7. Keep the finding open for un-rebuilt or unverified images.
+8. Adjust rule mappings if the scanner fails to recognize vendor backports.
+9. Add regression fixtures for both patched and vulnerable builds.
 
-Không áp dụng một kết luận false positive cho mọi image cùng tag nếu digest hoặc package release khác nhau.
+Never apply a false-positive conclusion across all images sharing a tag when digests or package releases differ.
 
-## 24. Checklist xử lý một false positive
+## 24. Checklist for handling a false positive
 
-Trước khi đóng hoặc suppress, xác nhận:
+Before closing or suppressing, confirm:
 
-- Finding có ID, source, rule version và thời gian quan sát.
-- Asset được định danh đúng và còn trong scope.
-- Evidence gốc được lưu và có thể tái lập.
-- Điều kiện phát hiện đã được kiểm tra độc lập.
-- Change record và owner context đã được đối chiếu.
-- Đã phân biệt false positive với benign positive, accepted risk, duplicate và stale.
-- Lý do đóng có reason code và bằng chứng cụ thể.
-- Suppression có phạm vi hẹp, owner, approver và expiry.
-- Rule tuning có regression test và đánh giá coverage.
-- Có điều kiện mở lại khi asset, rule, policy hoặc exposure thay đổi.
-- Quyết định có reviewer phù hợp với mức rủi ro.
-- Dashboard và báo cáo giữ được lịch sử finding.
+- Finding has an ID, source, rule version, and observation timestamp.
+- Asset is accurately identified and still in scope.
+- Raw evidence is preserved and reproducible.
+- Detected condition has been independently verified.
+- Change records and owner context have been cross-checked.
+- False positive is distinguished from benign positive, accepted risk, duplicate, and stale.
+- Closure rationale includes a reason code and concrete evidence.
+- Suppressions have narrow scope, owner, approver, and expiry.
+- Rule tuning has regression tests and coverage evaluation.
+- Reopen conditions exist when assets, rules, policies, or exposure change.
+- Decision has a reviewer appropriate to the risk level.
+- Dashboards and reports preserve finding history.
 
-## 25. Quy trình rà soát chất lượng false positive handling
+## 25. Quality review process for false positive handling
 
-Đối với một nhóm scanner hoặc chương trình giám sát:
+For a scanner group or monitoring program:
 
-1. Chọn tập finding đã đóng trong một khoảng thời gian.
-2. Lấy mẫu false positive, benign positive, duplicate và accepted risk.
-3. Kiểm tra evidence, reason code, owner và reviewer.
-4. Tìm các rule hoặc asset class có false positive lặp lại.
-5. Xác định nguyên nhân gốc ở inventory, scanner, rule hoặc workflow.
-6. Đánh giá suppression hiện tại và thời hạn.
-7. Đo precision, recall và các chỉ số vận hành trên tập có nhãn.
-8. Kiểm tra finding bị reopen và trường hợp đóng nhầm.
-9. Chạy regression test trước khi tuning rule.
-10. Ghi action item, owner, due date và kết quả xác minh.
+1. Select findings closed within a time period.
+2. Sample false positives, benign positives, duplicates, and accepted risks.
+3. Inspect evidence, reason codes, owners, and reviewers.
+4. Identify rules or asset classes producing recurring false positives.
+5. Trace root causes in inventory, scanners, rules, or workflows.
+6. Review active suppressions and expirations.
+7. Measure precision, recall, and operational metrics on labeled sets.
+8. Inspect reopened findings and misclosed cases.
+9. Run regression tests before tuning rules.
+10. Record action items, owners, due dates, and verification results.
 
-| Hạng mục | Câu hỏi | Bằng chứng |
+| Item | Question | Evidence |
 |---|---|---|
-| Classification | Đã phân biệt đúng loại finding chưa? | Reason code và decision record. |
-| Asset attribution | Asset và owner có chính xác không? | Inventory, DNS, cloud resource ID. |
-| Evidence | Có thể tái lập kết quả không? | Raw observation, timestamp và scan config. |
-| Context | Đã kiểm tra change và environment chưa? | Change record, deployment và maintenance. |
-| Suppression | Có scope, owner, approval và expiry không? | Suppression record và review log. |
-| Tuning | Rule thay đổi có kiểm soát không? | Rule version, test set và approval. |
-| Coverage | Có tăng false negative không? | Regression test và recall evidence. |
-| Lifecycle | Finding có thể được mở lại không? | Reopen condition và audit history. |
-| Metrics | Chỉ số có tập dữ liệu đã gán nhãn không? | Measurement method và labeled sample. |
-| Governance | Ai chịu trách nhiệm cho quyết định? | Analyst, owner, reviewer và due date. |
+| Classification | Was the finding category accurately distinguished? | Reason code and decision record. |
+| Asset attribution | Are asset and owner accurate? | Inventory, DNS, cloud resource ID. |
+| Evidence | Can the result be reproduced? | Raw observation, timestamp, and scan config. |
+| Context | Were changes and environment checked? | Change record, deployment, and maintenance. |
+| Suppression | Are scope, owner, approval, and expiry present? | Suppression record and review log. |
+| Tuning | Are rule changes controlled? | Rule version, test set, and approval. |
+| Coverage | Did false negatives increase? | Regression tests and recall evidence. |
+| Lifecycle | Can findings reopen? | Reopen conditions and audit history. |
+| Metrics | Do metrics use labeled datasets? | Measurement method and labeled sample. |
+| Governance | Who is accountable for the decision? | Analyst, owner, reviewer, and due date. |
 
-## 26. Những sai lầm thường gặp
+## 26. Common mistakes
 
-**Đóng cảnh báo chỉ dựa trên lời owner.** Cần evidence xác minh tài sản, điều kiện và kiểm soát.
+**Closing alerts based solely on the owner's word.** Evidence is required to verify asset, condition, and controls.
 
-**Coi mọi hoạt động hợp lệ là false positive.** Tín hiệu có thể đúng nhưng là benign positive hoặc accepted risk. Ghi đúng trạng thái.
+**Treating all legitimate activity as false positives.** Signals may be true yet represent benign positives or accepted risks. Record the accurate status.
 
-**Suppress cả domain hoặc subnet.** Phạm vi rộng có thể che tài sản mới hoặc cấu hình nguy hiểm. Giới hạn theo asset và rule cụ thể.
+**Suppressing entire domains or subnets.** Broad scope can hide new assets or dangerous configurations. Restrict to specific assets and rules.
 
-**Suppression không hết hạn.** Môi trường thay đổi và ngoại lệ cũ có thể không còn phù hợp. Dùng expiry và review.
+**Non-expiring suppressions.** Environments change and old exceptions become outdated. Enforce expiry and reviews.
 
-**Chỉ tối ưu precision.** Rule quá chặt có thể làm tăng false negative. Theo dõi recall và coverage.
+**Optimizing only for precision.** Overly strict rules inflate false negatives. Track recall and coverage.
 
-**Dựa vào version string duy nhất.** Vendor backport và proxy có thể làm fingerprint sai. Xác minh package và patch evidence.
+**Relying solely on version strings.** Vendor backports and proxies distort fingerprints. Verify package and patch evidence.
 
-**Deduplicate theo title.** Các finding khác nhau có thể có cùng tên. Dùng stable asset, component, rule và scope.
+**Deduplicating by title.** Different findings can share identical titles. Use stable asset, component, rule, and scope keys.
 
-**Không lưu raw evidence.** Không thể kiểm tra lại quyết định hoặc điều tra khi finding tái xuất hiện. Giữ evidence đã redaction.
+**Not storing raw evidence.** Prevents reviewing decisions or investigating when findings recur. Retain redacted evidence.
 
-**Tắt scanner sau nhiều alert sai.** Có thể làm mất coverage cho toàn bộ asset. Tuning rule có kiểm soát.
+**Disabling scanners after noisy alerts.** Strips coverage across all assets. Tune rules in a controlled way.
 
-**Đếm số alert đã đóng như hiệu suất.** Số lượng đóng không phản ánh chất lượng triage. Đo độ chính xác và kết quả sau review.
+**Counting closed alerts as performance.** Closure volume does not reflect triage quality. Measure accuracy and post-review outcomes.
 
-**Không mở lại finding khi môi trường đổi.** Suppression và false positive có thể mất hiệu lực sau deployment hoặc chuyển owner. Thiết lập điều kiện revalidation.
+**Not reopening findings when environments change.** Suppressions and false positives can become invalid after deployments or owner transfers. Set revalidation triggers.
 
-## 27. Tiêu chí hoàn thành
+## 27. Completion criteria
 
-Một quy trình false positive handling có chất lượng khi có thể chứng minh:
+A false positive handling process demonstrates quality when it can prove:
 
-- Mọi alert được phân loại bằng taxonomy nhất quán.
-- Finding có evidence, thời gian, source, rule version và asset identity.
-- Asset ownership, scope và môi trường được xác minh.
-- False positive được phân biệt với benign positive, accepted risk, duplicate và stale finding.
-- Quyết định đóng có reason code, căn cứ và người chịu trách nhiệm.
-- Suppression có phạm vi hẹp, owner, approval, expiry và điều kiện mở lại.
-- Rule tuning được kiểm thử với mẫu true positive và false positive.
-- Precision và false positive rate được tính trên dữ liệu đã gán nhãn; recall và coverage cũng được theo dõi.
-- Finding có thể được mở lại khi evidence hoặc môi trường thay đổi.
-- Analyst feedback được chuyển thành cải tiến inventory, rule và quy trình.
-- Báo cáo không khuyến khích đóng cảnh báo hoặc suppress để giảm số lượng.
-- Có quy trình review định kỳ và audit trail đầy đủ.
+- Every alert is classified using a consistent taxonomy.
+- Findings carry evidence, timestamps, sources, rule versions, and asset identities.
+- Asset ownership, scope, and environment are verified.
+- False positives are distinguished from benign positives, accepted risks, duplicates, and stale findings.
+- Closure decisions have reason codes, rationale, and accountable individuals.
+- Suppressions have narrow scope, owners, approvals, expiries, and reopen conditions.
+- Rule tuning is tested against true-positive and false-positive samples.
+- Precision and false positive rates are calculated on labeled data; recall and coverage are also tracked.
+- Findings can reopen when evidence or environments change.
+- Analyst feedback drives improvements in inventory, rules, and processes.
+- Reporting does not incentivize closing alerts or suppressing merely to lower counts.
+- Periodic review workflows and complete audit trails exist.
 
-Nếu chưa đủ bằng chứng để kết luận, giữ finding ở trạng thái cần xác minh. Một quyết định chưa chắc chắn không nên được ghi thành false positive chỉ để làm sạch dashboard.
+If evidence is insufficient to conclude, hold the finding in a verification-needed status. An uncertain determination must never be recorded as a false positive merely to clean up a dashboard.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **False positive:** cảnh báo không phản ánh điều kiện hoặc vấn đề mà rule mô tả.
-- **True positive:** cảnh báo được bằng chứng xác nhận là vấn đề thực.
-- **False negative:** vấn đề tồn tại nhưng hệ thống không phát hiện.
-- **Benign positive:** tín hiệu có thật nhưng là hoạt động hợp lệ theo thiết kế hoặc policy.
-- **Accepted risk:** rủi ro thực được người có thẩm quyền chấp nhận trong phạm vi và thời hạn.
-- **Precision:** tỷ lệ cảnh báo đúng trong tổng số cảnh báo đã phát.
-- **Recall:** tỷ lệ vấn đề thực được phát hiện.
-- **False positive rate:** tỷ lệ trường hợp âm tính bị cảnh báo.
-- **Triage:** phân loại và quyết định bước xử lý ban đầu.
-- **Suppression:** tạm ngăn cảnh báo cụ thể tạo thông báo lặp theo phạm vi xác định.
-- **Deduplication:** nhận diện và liên kết các cảnh báo trùng.
-- **Correlation:** kết hợp nhiều tín hiệu để hiểu một sự kiện hoặc rủi ro.
-- **Stale finding:** phát hiện dựa trên evidence cũ, không còn chắc phản ánh trạng thái hiện tại.
-- **Regression test:** kiểm thử để bảo đảm thay đổi rule không làm mất phát hiện đúng.
-- **Asset attribution:** xác định đúng tài sản, chủ sở hữu và phạm vi của phát hiện.
-
+- **False positive:** an alert not reflecting the condition or issue described by the rule.
+- **True positive:** an alert confirmed by evidence as a real issue.
+- **False negative:** a real issue existing that the system failed to detect.
+- **Benign positive:** a real signal representing legitimate activity under design or policy.
+- **Accepted risk:** a real risk accepted by an authorized party within defined scope and duration.
+- **Precision:** share of accurate alerts out of all alerts raised.
+- **Recall:** share of actual issues detected.
+- **False positive rate:** share of negative cases mistakenly alerted.
+- **Triage:** initial classification and determination of handling steps.
+- **Suppression:** temporarily preventing a specific alert from generating repeated notifications within defined scope.
+- **Deduplication:** identifying and linking duplicate alerts.
+- **Correlation:** combining multiple signals to understand an event or risk.
+- **Stale finding:** a finding based on outdated evidence no longer guaranteed to reflect current state.
+- **Regression test:** testing to ensure rule changes do not drop valid detections.
+- **Asset attribution:** accurately identifying the asset, owner, and scope of a finding.

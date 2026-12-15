@@ -1,122 +1,122 @@
-# Ghi nhận timeline của sự cố mạng: từ dấu thời gian đến chuỗi bằng chứng có thể kiểm chứng
+# Recording a Network Incident Timeline: From Timestamps to a Verifiable Chain of Evidence
 
-Trong chương **Ứng phó sự cố mạng** của module **SECURITY_NETWORK_SECURITY**, timeline là một trong những sản phẩm quan trọng nhất của quá trình điều tra. Khi phát hiện kết nối bất thường, mất khả dụng mạng, nghi vấn xâm nhập VPN, tấn công DDoS, thay đổi firewall trái phép hoặc truyền dữ liệu ra ngoài, đội ứng phó cần trả lời: **điều gì đã xảy ra, lúc nào, bằng chứng đến từ đâu, hệ thống nào bị ảnh hưởng, hành động xử lý bắt đầu và có hiệu lực khi nào?**
+In the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module, the timeline is one of the most important artifacts of an investigation. When detecting anomalous connections, network availability outages, suspected VPN compromise, DDoS attacks, unauthorized firewall changes, or outbound data transfers, the response team must answer: **what happened, when, where did the evidence come from, which systems were affected, and when did response actions start and actually take effect?**
 
-Một bản timeline tốt không chỉ là danh sách log sắp xếp theo timestamp. Nó phải phản ánh **nguồn, loại thời gian, sai lệch đồng hồ, độ tin cậy, ngữ cảnh, quan hệ giữa sự kiện, khoảng thời gian chưa quan sát được và quyết định của người ứng phó**. Nếu hệ thống firewall chạy chậm 90 giây, VPN gateway ghi log theo giờ địa phương, cloud audit phát sinh trễ 5 phút và EDR mất mạng, việc nối các log theo thứ tự văn bản có thể dẫn tới kết luận sai về nguyên nhân, phạm vi và thời điểm containment.
+A good timeline is more than a list of logs sorted by timestamp. It must capture **source, timestamp type, clock skew, confidence level, context, event relationships, unobserved time intervals, and responder decisions**. If a firewall clock runs 90 seconds fast, the VPN gateway logs local time, cloud audit logs arrive 5 minutes late, and EDR goes offline, joining logs in text order can yield wrong conclusions about root cause, scope, and containment timing.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt **event time, observation time, log time, ingestion time, alert time, analyst confirmation time và effective remediation time**.
-- Chuẩn hóa timestamp về **UTC/ISO 8601**, giữ nguyên timestamp gốc, offset, timezone và precision; nhận diện **NTP drift, clock skew, time jumps, delayed delivery**.
-- Thiết kế **timeline schema** gắn mỗi mốc với source, event ID, tài sản, identity, correlation key, confidence và evidence reference.
-- Hợp nhất **firewall, VPN, DNS, DHCP, NAT, IDS/IPS, NetFlow/IPFIX, packet capture, EDR, IAM, cloud control plane và application logs** mà không gán sai danh tính.
-- Xây dựng **mốc trước sự cố, phát hiện, phân tích, containment, eradication, recovery và post-incident review**, đồng thời ghi decision log riêng.
-- Ghi rõ **observed fact, hypothesis, inference, contradiction, unknown và scope limitation**; không tuyên bố “không có tấn công” chỉ vì không thấy log.
-- Lập timeline với **bằng chứng bảo toàn, giới hạn chia sẻ dữ liệu và khả năng tái lập**; thực hành trên bộ dữ liệu giả an toàn.
+- Distinguish **event time, observation time, log time, ingestion time, alert time, analyst confirmation time, and effective remediation time**.
+- Normalize timestamps to **UTC / ISO 8601**, preserving raw timestamps, offsets, timezones, and precision; identify **NTP drift, clock skew, time jumps, and delayed delivery**.
+- Design a **timeline schema** linking each milestone with source, event ID, asset, identity, correlation key, confidence, and evidence reference.
+- Merge **firewall, VPN, DNS, DHCP, NAT, IDS/IPS, NetFlow/IPFIX, packet capture, EDR, IAM, cloud control plane, and application logs** without misattributing identity.
+- Build **pre-incident, detection, analysis, containment, eradication, recovery, and post-incident review milestones**, while keeping a separate decision log.
+- Explicitly mark **observed fact, hypothesis, inference, contradiction, unknown, and scope limitation**; never claim "no attack occurred" solely from absent logs.
+- Produce timelines with **evidence preservation, data-sharing controls, and reproducibility**; practice safely on synthetic datasets.
 
-Trong bài, mọi tên miền có hậu tố **.example**, địa chỉ IP thuộc dải tài liệu, tài khoản test và timestamps trong tình huống đều là **dữ liệu giả định**. Các ví dụ lệnh chỉ áp dụng với **log của hệ thống được phép quản trị**. Không chủ động quét, truy cập hay thu thập dữ liệu trên mạng bên thứ ba.
+Throughout this lesson, all domains with the **`.example`** suffix, documentation IP ranges, test accounts, and scenario timestamps are **hypothetical data**. Command examples apply solely to **logs of systems you are authorized to administer**. Never actively scan, access, or capture data on third-party networks.
 
-## 1. Timeline sự cố mạng là gì?
+## 1. What Is a Network Incident Timeline?
 
-**Incident timeline** là biểu diễn có cấu trúc của các mốc thời gian và sự kiện liên quan tới một sự cố, kèm bằng chứng, mức độ chắc chắn và tác động. Nó giúp cả đội SOC, Network, IAM, Platform, pháp chế và business owner làm việc trên **cùng một chuỗi sự kiện được kiểm chứng**, thay vì mỗi nhóm suy luận từ vài dòng log riêng.
+An **incident timeline** is a structured representation of timestamps and events related to an incident, paired with evidence, confidence levels, and impact. It enables SOC, Network, IAM, Platform, Legal, and business owners to work from **one verified sequence of events**, rather than each team reasoning from isolated log lines.
 
-### 1.1. Các câu hỏi timeline phải trả lời
+### 1.1. Questions the Timeline Must Answer
 
-1. **Trước dấu hiệu đầu tiên:** có thay đổi route, firewall, quyền IAM/VPN, cấu hình DNS hoặc triển khai nào?
-2. **Dấu hiệu đầu tiên quan sát được:** event nào xuất hiện, sensor nào thấy, có bắt đầu trước alert không?
-3. **Đối tượng:** source/destination IP, port, user, device, workload, service account và ứng dụng nào?
-4. **Đường đi:** request/flow có qua proxy, VPN, NAT, WAF, load balancer, service mesh hoặc direct route nào?
-5. **Tác động:** có bằng chứng kết nối thành công, phiên được tạo, dữ liệu được xử lý hoặc dịch vụ bị gián đoạn không?
-6. **Phát hiện và xử lý:** alert tạo lúc nào, analyst xác minh lúc nào, isolation/block/revoke được thực thi và xác minh hiệu lực khi nào?
-7. **Khoảng trống:** log nào thiếu, đồng hồ nào lệch, nơi nào không có cảm biến, sự kiện nào chỉ mang tính giả thuyết?
-8. **Kết thúc:** tài nguyên đã phục hồi/được kiểm thử khi nào, residual risk và corrective actions là gì?
+1. **Before the first signal:** were there route, firewall, IAM/VPN privilege, DNS configuration, or deployment changes?
+2. **First observed signal:** which event appeared, which sensor saw it, and did it start before the alert fired?
+3. **Entities:** which source/destination IPs, ports, users, devices, workloads, service accounts, and applications were involved?
+4. **Path:** did requests/flows traverse a proxy, VPN, NAT, WAF, load balancer, service mesh, or direct route?
+5. **Impact:** is there evidence of successful connections, established sessions, processed data, or disrupted services?
+6. **Detection and response:** when was the alert created, when did an analyst confirm it, when was isolation/blocking/revocation executed, and when was its effect verified?
+7. **Gaps:** which logs are missing, which clocks skewed, where were sensors absent, and which items remain hypotheses?
+8. **Closure:** when were resources restored/tested, and what are the residual risks and corrective actions?
 
-### 1.2. Timeline khác danh sách log
+### 1.2. Timeline vs. Raw Log List
 
-| Thuộc tính | Raw logs | Timeline có cấu trúc |
+| Attribute | Raw Logs | Structured Timeline |
 | --- | --- | --- |
-| **Đơn vị** | Log record do hệ thống tạo | Incident-relevant fact/observation/decision |
-| **Sắp thứ tự** | Theo timestamp nguồn hoặc ingest mặc định | Theo event-time đã chuẩn hóa, có uncertainty |
-| **Nguồn** | Một hoặc vài hệ thống | Đa nguồn với provenance |
-| **Trùng lặp** | Nhiều retries, alerts, packets | Gộp có kiểm soát, vẫn liên kết toàn bộ evidence |
-| **Độ tin cậy** | Không luôn phân biệt | Observed/inferred/confirmed/contradicted |
-| **Tác động** | Không nhất thiết có | Nêu được business/network significance |
-| **Hành động người ứng phó** | Có thể rời rạc trong ticket | Mốc decision, containment và hiệu lực |
-| **Khoảng trống** | Dễ vô hình | Unknown intervals, missing sensors, skew |
+| **Unit** | System-generated log records | Incident-relevant facts/observations/decisions |
+| **Ordering** | Source timestamp or default ingest order | Normalized event-time with explicit uncertainty |
+| **Sources** | One or a few systems | Multi-source with full provenance |
+| **Duplicates** | Repeated retries, alerts, packets | Controlled aggregation keeping links to all evidence |
+| **Confidence** | Not always separated | Observed / inferred / confirmed / contradicted |
+| **Impact** | Not necessarily stated | States business/network significance |
+| **Responder actions** | Often scattered across tickets | Decision, containment, and effectiveness milestones |
+| **Gaps** | Easily invisible | Unknown intervals, missing sensors, clock skew |
 
-Một timeline **có thể có nhiều cách nhìn**: bản đầy đủ dành cho investigator; bản executive chỉ có mốc lớn, tác động và trạng thái; bản technical có correlation/evidence IDs. Các bản phải cùng dựa trên **nguồn sự thật được quản trị**, không sửa nội dung để phù hợp một câu chuyện có sẵn.
+One timeline **can support multiple views**: full detail for investigators; an executive view with key milestones, impact, and status; a technical view with correlation and evidence IDs. All views must derive from **one governed source of truth**—never alter facts to fit a neat narrative.
 
-### 1.3. Timeline là công cụ điều tra, không tự chứng minh quan hệ nhân quả
+### 1.3. A Timeline Is an Investigative Tool, Not Automatic Proof of Causation
 
-Nếu log A xuất hiện trước log B, điều đó **không đủ** kết luận A gây ra B. Ví dụ một deployment xảy ra lúc 09:00 và một VPN alert xuất hiện lúc 09:05; có thể liên quan, có thể không. Cần **cơ chế kỹ thuật, correlation và kiểm chứng** trước khi ghi “deployment gây mất VPN”.
+If log A precedes log B, that **does not suffice** to prove A caused B. For instance, a deployment occurs at 09:00 and a VPN alert fires at 09:05; they might be related, or coincidental. Establish **technical mechanism, correlation, and verification** before writing "deployment broke VPN."
 
-## 2. Các loại thời điểm phải phân biệt
+## 2. Timestamp Types That Must Be Distinguished
 
-### 2.1. Không có một “thời điểm sự kiện” chung cho mọi nguồn
+### 2.1. There Is No Single Universal "Event Timestamp" Across Sources
 
-| Trường thời gian | Ý nghĩa | Ví dụ |
+| Timestamp Field | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Khi hành vi mà bản ghi mô tả xảy ra theo đồng hồ nguồn | Firewall ghi packet bị deny lúc 09:03:10 |
-| **Observation time** | Khi sensor thực sự quan sát/đo được tín hiệu | SPAN sensor timestamp packet khi capture |
-| **Log generation time** | Khi tiến trình tạo bản ghi log | Log flush trễ vài giây sau flow kết thúc |
-| **Collection time** | Khi collector đọc/nhận log | Agent đọc file theo batch |
-| **Ingestion time** | Khi pipeline/SIEM nhận và index event | SIEM index lúc 09:09 một event lúc 09:03 |
-| **Alert time** | Khi rule/correlation engine tạo alert | Rule tạo alert sau khi đủ ngưỡng |
-| **Triage confirmation time** | Khi analyst xác nhận incident cần xử lý | On-call xác minh evidence |
-| **Action issued time** | Khi đội phản ứng yêu cầu block/revoke/isolate | Gửi thay đổi firewall lúc 09:12 |
-| **Action effective time** | Khi control thật sự có hiệu lực | Negative test xác minh block lúc 09:14 |
-| **Recovery confirmed time** | Khi service/control được thử và đạt điều kiện phục hồi | Synthetic test pass lúc 09:32 |
+| **Event time** | When the described action occurred on the source's clock | Firewall logs packet denied at 09:03:10 |
+| **Observation time** | When the sensor actually observed/measured the signal | SPAN sensor timestamps packet upon capture |
+| **Log generation time** | When the process wrote the log record | Flow record flushed a few seconds after flow end |
+| **Collection time** | When the collector read/received the log | Agent tails log file in batches |
+| **Ingestion time** | When the pipeline/SIEM received and indexed the event | SIEM indexes at 09:09 an event from 09:03 |
+| **Alert time** | When a rule/correlation engine fired the alert | Rule fires once threshold window fills |
+| **Triage confirmation time** | When an analyst confirms an incident needing action | On-call verifies evidence |
+| **Action issued time** | When responders submit block/revoke/isolate request | Firewall edit submitted at 09:12 |
+| **Action effective time** | When the control truly takes effect | Negative test proves block active at 09:14 |
+| **Recovery confirmed time** | When service/control passes recovery criteria tests | Synthetic check passes at 09:32 |
 
-**Không dùng ingestion time thay event time** để tuyên bố thứ tự tấn công nếu pipeline có queue/retry. Cũng không dùng thời điểm một người gửi tin nhắn “đã khóa account” để thay cho thời điểm **active sessions thật sự bị vô hiệu hóa**.
+**Never substitute ingestion time for event time** to assert attack ordering when pipelines queue or retry. Nor should a chat message saying "account locked" substitute for when **active sessions were actually invalidated**.
 
-### 2.2. Ví dụ log đến SIEM trễ
+### 2.2. Example of Delayed SIEM Log Delivery
 
 ~~~text
-09:00:00Z  VPN login succeeded (event time trên gateway)
-09:00:03Z  Firewall ghi connection đầu tiên
-09:05:20Z  SIEM mới nhận VPN log vì pipeline tắc
-09:06:00Z  SIEM correlation alert được tạo
-09:07:10Z  Analyst bắt đầu điều tra
+09:00:00Z  VPN login succeeded (event time on gateway)
+09:00:03Z  Firewall logged first connection
+09:05:20Z  SIEM finally receives VPN log due to pipeline backlog
+09:06:00Z  SIEM correlation alert generated
+09:07:10Z  Analyst begins investigation
 
-Sai:  "Firewall flow xảy ra trước VPN login."
-Đúng: "Firewall flow được quan sát sau VPN login theo
-       timestamp đã đối chiếu; VPN log được ingest muộn."
+Wrong: "Firewall flow happened before VPN login."
+Right: "Firewall flow occurred after VPN login per correlated
+        timestamps; VPN log arrived late due to ingest delay."
 ~~~
 
-### 2.3. Mốc “lần đầu được thấy” không phải “thời điểm xâm nhập đầu tiên”
+### 2.3. "First Seen" Is Not "Initial Compromise Time"
 
-Các thuật ngữ nên tách:
+Separate these terms:
 
-- **First seen in available telemetry**: mốc sớm nhất có bằng chứng trong dữ liệu hiện có.
-- **Earliest confirmed malicious action**: mốc sớm nhất được kiểm chứng là hoạt động độc hại.
-- **Estimated initial access window**: khoảng nghi ngờ xâm nhập ban đầu, thường không chính xác tới giây.
-- **Incident declaration time**: thời điểm tổ chức công bố incident theo quy trình.
+- **First seen in available telemetry:** earliest timestamp with evidence in existing data.
+- **Earliest confirmed malicious action:** earliest timestamp verified to be malicious activity.
+- **Estimated initial access window:** suspected window of initial entry, rarely accurate to the second.
+- **Incident declaration time:** when the organization formally declared an incident per procedure.
 
-**First seen** bị giới hạn bởi log retention, sensor coverage, capture start và độ tin cậy timestamp. Không viết “attacker bắt đầu lúc 09:00” chỉ vì log sớm nhất bạn tìm được là 09:00.
+**First seen** is bounded by log retention, sensor coverage, capture start, and clock reliability. Never write "attacker started at 09:00" just because 09:00 is the earliest log found.
 
-## 3. UTC, offset, timezone, daylight saving và precision
+## 3. UTC, Offsets, Timezones, Daylight Saving, and Precision
 
-Một timeline điều tra nên sử dụng **UTC làm trục chính**, lưu timestamp theo ISO 8601/RFC 3339 khi phù hợp, đồng thời giữ **giá trị gốc** và timezone/offset từ hệ nguồn.
+An investigative timeline should use **UTC as its primary spine**, storing timestamps in ISO 8601 / RFC 3339 format where appropriate while retaining **original values** and source timezone/offset metadata.
 
-### 3.1. Cách biểu diễn
+### 3.1. Representation Formats
 
 ~~~text
-2026-11-28T09:10:30Z         UTC; Z biểu thị offset +00:00
-2026-11-28T16:10:30+07:00    Cùng thời điểm theo UTC+07
-2026-11-28 16:10:30          Chưa có offset/timezone: mơ hồ
-2026-11-28T09:10:30.123Z     Precision tới millisecond
-2026-11-28T09:10Z            Chỉ precision tới phút
+2026-11-28T09:10:30Z         UTC; Z represents +00:00 offset
+2026-11-28T16:10:30+07:00    Same instant in UTC+07
+2026-11-28 16:10:30          Missing offset/timezone: ambiguous
+2026-11-28T09:10:30.123Z     Millisecond precision
+2026-11-28T09:10Z            Minute-only precision
 ~~~
 
-**Tất cả các timestamp chỉ để minh họa.** Trong sản xuất, timezone với daylight saving phải được hiểu theo thời điểm lịch sử, không áp offset hiện tại cho log từ những tháng trước.
+**All timestamps above are illustrative.** In production, daylight saving timezones must be resolved using historical rules for the event date—never apply today's offset to logs from months ago.
 
-### 3.2. Khác biệt giữa offset và timezone
+### 3.2. Offset vs. Timezone
 
-**+07:00** là UTC offset; **Asia/Ho_Chi_Minh** là tên timezone có quy tắc lịch sử. Một hệ ở **America/New_York** có thể thay UTC offset theo daylight saving trong năm. Ghi cả **timezone identifier** khi có thể, vì chỉ dùng tên viết tắt như **CST** rất dễ mơ hồ.
+**`+07:00`** is a UTC offset; **`Asia/Ho_Chi_Minh`** is an IANA timezone name with historical rules. A system in **`America/New_York`** shifts UTC offset across daylight saving boundaries during the year. Record the full **timezone identifier** when available, since abbreviations like **`CST`** are ambiguous.
 
-### 3.3. Giữ hai dạng
+### 3.3. Keep Both Forms
 
-Ví dụ normalize một log:
+Example normalized log record:
 
 ~~~json
 {
@@ -128,39 +128,39 @@ Ví dụ normalize một log:
 }
 ~~~
 
-Không ghi **normalized_event_time_utc** nếu timezone nguồn chưa xác định. Khi chưa rõ, lưu **candidate interval** và nhãn **timestamp_unknown_zone**, không đoán theo timezone của máy analyst.
+Never populate **`normalized_event_time_utc`** if the source timezone is unverified. When unknown, store a **candidate interval** and tag **`timestamp_unknown_zone`**—never assume the analyst workstation's timezone.
 
-### 3.4. Precision khác accuracy
+### 3.4. Precision Differs From Accuracy
 
-Timestamp ghi đến microsecond **không tự chính xác đến microsecond**. Nếu clock bị lệch 90 giây, việc hiển thị 6 chữ số sau dấu thập phân chỉ là **độ phân giải cao của một đồng hồ sai**. Phải tách:
+Timestamps logged to microseconds **are not automatically accurate to the microsecond**. If a clock is skewed by 90 seconds, displaying six decimal digits is merely **high resolution on a wrong clock**. Separate:
 
-- **Resolution/precision**: số bước thời gian công cụ có thể ghi.
-- **Accuracy**: mức gần với thời gian thực có tham chiếu.
-- **Clock synchronization confidence**: mức tin cậy vào NTP/PTP/GPS/time source.
-- **Event attribution confidence**: mức tin rằng event thuộc đúng host/user/session.
+- **Resolution / precision:** finest time step the tool can record.
+- **Accuracy:** closeness to true reference time.
+- **Clock synchronization confidence:** trust in the NTP/PTP/GPS/time source.
+- **Event attribution confidence:** confidence the event maps to the stated host/user/session.
 
-### 3.5. Sắp xếp hai event trong cùng một giây
+### 3.5. Ordering Two Events Within the Same Second
 
-Nếu logs chỉ có precision tới giây, hai sự kiện cùng timestamp **không có thứ tự chắc chắn**. Không tự cho sự kiện ở dòng đầu file xảy ra trước dòng sau nếu hệ thống ghi bất đồng bộ; sử dụng **sequence counter, monotonic ordering, causal identifiers hoặc khoảng thời gian không chắc chắn** khi có.
+When logs have 1-second resolution, two events with matching timestamps **lack guaranteed ordering**. Never assume line 1 in a file happened before line 2 when systems log asynchronously; use **sequence counters, monotonic ordering, causal identifiers, or uncertainty intervals** when available.
 
-## 4. Clock skew, NTP và thời gian được hiệu chỉnh
+## 4. Clock Skew, NTP, and Corrected Time
 
-Trong điều tra mạng, **clock skew** có thể làm hành vi nguồn xảy ra “sau” hậu quả của nó trên dashboard. Do đó cần đánh giá đồng hồ trước khi nối sự kiện đa nguồn.
+In network investigations, **clock skew** can make a root action appear *after* its consequence on dashboards. Always evaluate clocks before chaining multi-source events.
 
-### 4.1. Các nguyên nhân lệch giờ
+### 4.1. Common Causes of Clock Skew
 
-- Thiết bị mạng không đồng bộ NTP/PTP hoặc cấu hình time server sai.
-- Firewall, switch, router hoặc thiết bị OT mất nguồn đồng bộ.
-- VM/container host clock bị jump sau suspend/resume/migration.
-- Collector đánh timestamp **lúc nhận log**, không lúc event phát sinh.
-- Timestamp được ghi bằng giờ địa phương nhưng parser giả UTC.
-- Chuyển daylight saving hoặc cấu hình timezone sai.
-- Log flushing/batching, network outage hoặc delay ở SIEM pipeline.
-- Một số nguồn chỉ có relative uptime/monotonic timestamps.
+- Network gear lacking NTP/PTP sync or pointing to misconfigured time servers.
+- Firewalls, switches, routers, or OT devices losing time sync sources.
+- VM/container host clocks jumping after suspend/resume or live migration.
+- Collectors stamping **log receipt time** instead of event generation time.
+- Timestamps written in local time while parsers assume UTC.
+- Daylight saving transitions or wrong timezone config.
+- Log flushing/batching, network outages, or SIEM pipeline delays.
+- Sources emitting only relative uptime or monotonic counters.
 
-### 4.2. Không sửa raw evidence
+### 4.2. Never Alter Raw Evidence
 
-Giữ nguyên timestamp gốc. Tạo **derived normalized time** kèm cách tính, độ tin cậy và nguồn reference:
+Preserve original timestamps untouched. Add a **derived normalized time** documenting calculation, confidence, and reference source:
 
 ~~~text
 Raw VPN log event time:     2026-11-28 09:05:00Z
@@ -172,15 +172,15 @@ Uncertainty:               +/- 5 seconds in this example
 Do not replace raw timestamp in the evidence artifact.
 ~~~
 
-Ví dụ trên mô tả đồng hồ **nhanh hơn thời gian tham chiếu** nên thời gian thực ước lượng sớm hơn bản ghi. Không áp “-90 giây” cho toàn bộ ngày nếu clock offset có thể thay theo thời gian; đo **offset theo khoảng thời gian**.
+Here the clock runs **ahead of reference time**, so estimated true time is earlier than recorded. Do not apply "-90 seconds" across an entire day when clock offset may drift over time; measure **offset per relevant interval**.
 
-### 4.3. Mô hình offset có sai số
+### 4.3. Error-Bounded Offset Model
 
-Gọi:
+Let:
 
-- \(t_r\): timestamp gốc của nguồn.
-- \(\Delta(t)\): offset nguồn so với reference time tại thời điểm đó.
-- \(\epsilon\): biên sai số ước lượng.
+- \(t_r\): raw timestamp from the source.
+- \(\Delta(t)\): source clock offset relative to reference time at that instant.
+- \(\epsilon\): estimated error margin.
 
 \[
 t_{\mathrm{corrected}} \approx t_r - \Delta(t)
@@ -192,27 +192,27 @@ t_{\mathrm{actual}} \in
  t_{\mathrm{corrected}}+\epsilon]
 \]
 
-Nếu hai khoảng **overlap**, không khẳng định sự kiện A chắc chắn trước B chỉ vì hai corrected timestamps lệch nhau vài mili giây.
+If two intervals **overlap**, never assert event A certainly preceded B just because their corrected timestamps differ by a few milliseconds.
 
-### 4.4. Tương quan clock độc lập
+### 4.4. Independent Clock Correlation
 
-Khi được phép và có nguồn tham chiếu:
+Where authorized and reference sources exist:
 
-- Kiểm tra trạng thái **NTP/PTP** của thiết bị với lệnh read-only do vendor hỗ trợ.
-- Xem **time synchronization logs** và thời điểm clock jump.
-- So sánh các **shared events** giữa hai hệ: cùng VPN session start, cùng NAT/flow record, cùng request ID tại gateway và app.
-- Kiểm tra **timezone/UTC conversion** trong collector và SIEM parser.
-- Ghi **time confidence**: synchronized, estimated, unsynchronized, unknown.
+- Check device **NTP/PTP** state using vendor-supported read-only commands.
+- Review **time synchronization logs** and clock-jump timestamps.
+- Compare **shared events** across two systems: the same VPN session start, matching NAT/flow record, or identical request ID at gateway and app.
+- Verify **timezone/UTC conversion** inside collectors and SIEM parsers.
+- Record **time confidence**: `synchronized`, `estimated`, `unsynchronized`, or `unknown`.
 
-Đừng đồng bộ/sửa giờ trên router hoặc domain controller giữa lúc điều tra chỉ để log “khớp đẹp” mà chưa có change/incident approval: thay đổi clock có thể ảnh hưởng auth, certificate validation và ứng dụng.
+Never reset or resync clocks on a router or domain controller mid-investigation just to make logs "line up nicely" without change/incident approval: clock shifts disrupt auth, certificate validation, and live applications.
 
-### 4.5. Monotonic time và wall time
+### 4.5. Monotonic Time vs. Wall Time
 
-**Monotonic clock** hữu ích đo khoảng thời gian trong một tiến trình/hệ thống, ít bị ảnh hưởng bởi thay đổi đồng hồ hiển thị; **wall clock** dùng để gắn mốc UTC. Cần biết nguồn log dùng clock nào. Monotonic value không trực tiếp so với UTC của thiết bị khác nếu chưa có một ánh xạ phù hợp.
+A **monotonic clock** excels at measuring elapsed intervals within one process/system unaffected by wall-clock adjustments; **wall clock** anchors events to UTC. Know which clock each source emits. Monotonic counters cannot compare directly against another host's UTC clock without a verified mapping.
 
-## 5. Bằng chứng và provenance: timeline phải truy nguyên được
+## 5. Evidence and Provenance: Every Timeline Entry Must Be Traceable
 
-Mỗi dòng timeline nên dẫn về **source evidence ID**, không chỉ ghi câu kể lại. Ví dụ:
+Every timeline row should point back to a **source evidence ID**, never just prose retelling. Example:
 
 ~~~text
 Time UTC: 09:03:30Z +/- 5s
@@ -227,75 +227,75 @@ Related sessions: vpn-session-71
 Limitations: client device identity not yet confirmed
 ~~~
 
-### 5.1. Mỗi sự kiện có ít nhất các trường
+### 5.1. Minimum Fields Per Event
 
-| Nhóm | Trường | Vì sao cần |
+| Group | Fields | Why Needed |
 | --- | --- | --- |
-| **Identity** | incident_id, event_id, source_event_id | Tránh trùng/sai sự cố |
-| **Time** | original, UTC normalized, precision, uncertainty, ingest_time | Xây trục thời gian có độ tin cậy |
-| **Source** | product/service, hostname, collector, sensor/vantage | Biết ai đã quan sát |
-| **Subject** | device/identity/workload/source IP | Liên kết đúng đối tượng |
-| **Action** | login, connection, deny, alert, config_change, revoke | Nêu việc được ghi nhận |
-| **Target** | destination, resource, network zone, port/protocol | Hiểu scope mạng |
-| **Result** | accepted, denied, timed out, policy applied | Không nhầm attempt và success |
-| **Evidence** | file ID/log pointer/hash, ticket ID, trace ID | Có thể kiểm chứng lại |
-| **Confidence** | observed, corroborated, inferred, hypothesis, disputed | Chặn kết luận quá mức |
-| **Owner** | analyst, reviewer, incident lead | Trách nhiệm rà soát |
+| **Identity** | `incident_id`, `event_id`, `source_event_id` | Avoid mixing incidents or collisions |
+| **Time** | original, UTC normalized, precision, uncertainty, `ingest_time` | Build a reliable time axis |
+| **Source** | product/service, hostname, collector, sensor/vantage | Know who observed it |
+| **Subject** | device/identity/workload/source IP | Attribute the right entity |
+| **Action** | login, connection, deny, alert, config_change, revoke | State what was recorded |
+| **Target** | destination, resource, network zone, port/protocol | Understand network scope |
+| **Result** | accepted, denied, timed out, policy applied | Never confuse attempt with success |
+| **Evidence** | file ID/log pointer/hash, ticket ID, trace ID | Enable independent verification |
+| **Confidence** | observed, corroborated, inferred, hypothesis, disputed | Prevent overclaiming |
+| **Owner** | analyst, reviewer, incident lead | Clear review accountability |
 
-### 5.2. Tách observed và inferred
+### 5.2. Separate Observed From Inferred
 
-**Observed:** firewall log ghi accepted connection từ IP A sang IP B. **Inferred:** nhiều dấu hiệu cho thấy kết nối đó thuộc cùng user vừa VPN login. **Confirmed:** có NAT mapping + VPN session + EDR/process/app logs đáng tin nối đúng phiên. Mức độ chắc chắn phải thay đổi khi evidence xuất hiện.
+**Observed:** firewall log records an accepted connection from IP A to IP B. **Inferred:** multiple signals suggest that flow came from the user who just logged into VPN. **Confirmed:** NAT mappings + VPN session + trustworthy EDR/process/app logs link the exact session. Confidence labels must update as evidence arrives.
 
-### 5.3. Một timeline record có thể có nhiều chứng cứ
+### 5.3. One Timeline Entry Can Link Multiple Artifacts
 
-Không cần copy tất cả raw logs vào bảng chính. Dùng **evidence references** tới artifacts lưu an toàn. Một dòng “PEP blocked access” có thể dẫn tới **firewall policy change event + dataplane deny log + negative test**, trong khi bản timeline hiển thị ngắn gọn.
+Do not paste full raw logs into the main timeline table. Use **evidence references** pointing to securely stored artifacts. A single line "PEP blocked access" can reference **firewall policy change event + dataplane deny log + negative test**, keeping the timeline readable.
 
-### 5.4. Cần ghi cả nguồn mâu thuẫn
+### 5.4. Record Contradictory Sources Too
 
-Nếu server log cho biết request lúc 09:00 nhưng proxy log ghi 08:58, không xóa một trong hai:
+If server logs report a request at 09:00 while proxy logs say 08:58, do not delete either:
 
-1. Kiểm tra timezone/clock.
-2. Xác định có hai requests khác nhau không.
-3. So request ID/connection ID/NAT context.
-4. Ghi **contradiction status** và người chịu trách nhiệm xác minh.
+1. Inspect timezone/clock status.
+2. Check whether two separate requests occurred.
+3. Compare request ID, connection ID, and NAT context.
+4. Record **`contradiction` status** and assign a verification owner.
 
-Xóa “outliers” chỉ vì chúng phá vỡ câu chuyện điều tra có thể khiến timeline sai.
+Deleting "outliers" simply because they disrupt the working story corrupts the timeline.
 
-## 6. Chuỗi bằng chứng (chain of custody) và tính nguyên vẹn
+## 6. Chain of Custody and Evidence Integrity
 
-Nếu timeline sẽ dùng trong postmortem, audit, bảo hiểm hoặc quá trình pháp lý, **nguồn bằng chứng và lịch sử xử lý** phải có thể truy lại.
+If a timeline will support postmortems, audits, insurance claims, or legal proceedings, **evidence provenance and handling history** must remain traceable.
 
-### 6.1. Thu thập không phá nguồn
+### 6.1. Non-Destructive Collection
 
-- Ưu tiên **read-only exports** từ firewall/SIEM/EDR/IdP/cloud khi có quyền.
-- Ghi **collector account, query/filter, snapshot time, timezone, tool version**.
-- Bảo quản **file gốc ở nơi hạn chế quyền**, tạo bản làm việc riêng nếu cần normalize.
-- Tính **cryptographic hash** của artifacts khi thu theo quy trình, ghi lại hash và phương pháp.
-- Ghi ai **tạo, truy cập, chuyển giao, xuất bản hoặc chỉnh sửa** bản sao.
-- Không làm biến dạng raw timestamp, source fields hoặc record ordering trong bản gốc.
+- Prefer **read-only exports** from firewalls/SIEM/EDR/IdP/cloud when authorized.
+- Record **collector account, query/filter, snapshot time, timezone, and tool version**.
+- Store **originals in restricted locations**, working on copies when normalizing.
+- Compute **cryptographic hashes** of artifacts per procedure, recording hash and algorithm.
+- Log everyone who **created, accessed, transferred, exported, or edited** copies.
+- Never alter raw timestamps, source fields, or record order inside original exports.
 
-### 6.2. Hash dùng để làm gì?
+### 6.2. What Is a Hash Actually For?
 
-Hash như SHA-256 giúp kiểm tra **artifact bytes có đổi** giữa các lần xử lý. Nhưng hash không tự chứng minh log ban đầu là trung thực, clock đúng hoặc sensor không bị compromise; phải kết hợp **nguồn tin cậy, quyền hệ thống, immutability controls và corroboration**.
+A hash like SHA-256 verifies whether **artifact bytes changed** between handling steps. It does not by itself prove original logs were truthful, clocks were accurate, or sensors were uncompromised; pair hashing with **trusted sources, system access controls, immutability, and multi-source corroboration**.
 
-### 6.3. Phân loại dữ liệu
+### 6.3. Data Classification
 
-PCAP, DNS logs, VPN identities, IAM changes và application logs có thể chứa **PII, session identifiers, client IP, partner topology, secrets**. Không dán raw token/cookie/password vào timeline. Sử dụng **pseudonymized identity hoặc reference IDs**, chỉ cho người có quyền mở evidence chi tiết.
+PCAPs, DNS logs, VPN identities, IAM audits, and app logs often carry **PII, session identifiers, client IPs, partner topology, and secrets**. Never paste raw tokens, cookies, or passwords into timelines. Use **pseudonymized identities or reference IDs**, restricting raw evidence details to authorized staff.
 
-### 6.4. Bản timeline phát hành và bản nội bộ
+### 6.4. Internal Working vs. Publishable Timelines
 
-| Phiên bản | Nội dung | Người đọc |
+| Version | Contents | Audience |
 | --- | --- | --- |
-| **Working timeline** | Sự kiện chi tiết, giả thuyết, mâu thuẫn, evidence pointers | SOC/IR, các owner liên quan |
-| **Verified technical timeline** | Các mốc đã kiểm chứng, uncertainty và sources | Incident commander, security/platform leads |
-| **Executive timeline** | Phát hiện, tác động, containment, recovery, hành động tiếp theo | Lãnh đạo/business owner |
-| **External disclosure timeline** | Thông tin được phép chia sẻ, đã rà soát pháp lý/privacy | Khách hàng, đối tác, cơ quan theo quy định |
+| **Working timeline** | Detailed events, hypotheses, contradictions, evidence pointers | SOC/IR and involved owners |
+| **Verified technical timeline** | Verified milestones, uncertainty ranges, and sources | Incident commander, security/platform leads |
+| **Executive timeline** | Detection, impact, containment, recovery, next actions | Leadership / business owners |
+| **External disclosure timeline** | Approved shareable facts vetted by legal/privacy | Customers, partners, regulators per policy |
 
-Không gửi bản working chứa thông tin nhạy cảm cho mọi người chỉ vì bảng chính nhìn giống bản báo cáo.
+Never blast a working timeline full of sensitive data to wide channels just because the table looks clean.
 
-## 7. Timeline của quy trình ứng phó sự cố
+## 7. Timeline of the Incident Response Process
 
-Timeline không chỉ ghi hoạt động của đối tượng nghi ngờ mà còn ghi **hành động của đội ứng phó** theo các mốc điều tra.
+Timelines capture not only suspect activity, but also **responder actions** across investigative stages.
 
 ~~~mermaid
 flowchart LR
@@ -309,76 +309,76 @@ flowchart LR
     H --> I["Post-incident review"]
 ~~~
 
-Các giai đoạn có thể **chồng lấp và lặp lại**; incident response thực không luôn đi theo một đường tuyến tính. Ví dụ vừa containment vừa tiếp tục điều tra phạm vi; recovery một dịch vụ có thể bắt đầu trước khi mọi hệ thống hoàn tất eradication.
+Stages **overlap and iterate**; real incident response rarely runs strictly linearly. Teams contain while scoping further, and service recovery can begin before eradication completes across every host.
 
-### 7.1. Mốc bắt buộc trong response timeline
+### 7.1. Mandatory Milestones in a Response Timeline
 
-| Mốc | Bằng chứng khuyến nghị | Câu hỏi |
+| Milestone | Recommended Evidence | Question Answered |
 | --- | --- | --- |
-| **First observed indicator** | Alert/raw event và sensor | Được thấy lần đầu ở đâu? |
-| **Incident declared** | IR ticket/incident commander log | Khi nào quyết định mức độ? |
-| **Scope established** | Asset/identity/path evidence | Ảnh hưởng tới ai/cái gì? |
-| **Containment requested** | Change ticket/command audit | Ai phê duyệt hành động gì? |
-| **Containment implemented** | Device/firewall/IAM config event | Control đã được cập nhật chưa? |
-| **Containment effective** | Deny/revoke/session test | Đường trái quyền thực đã bị chặn chưa? |
-| **Eradication verified** | Removed persistence/credential rotation evidence | Nguyên nhân kỹ thuật đã xử lý chưa? |
-| **Recovery verified** | SLO/synthetic/business checks | Dịch vụ có hoạt động bình thường? |
-| **Incident resolved/closed** | Approval, residual risk | Điều kiện đóng có đạt? |
-| **Lessons assigned** | CAPA/action owners/dates | Phòng ngừa tái diễn như thế nào? |
+| **First observed indicator** | Alert/raw event and sensor | Where was it first seen? |
+| **Incident declared** | IR ticket / IC log | When was severity set? |
+| **Scope established** | Asset/identity/path evidence | Who/what is affected? |
+| **Containment requested** | Change ticket / command audit | Who approved what action? |
+| **Containment implemented** | Device/firewall/IAM config event | Was the control updated? |
+| **Containment effective** | Deny/revoke/session test | Is the unauthorized path actually blocked? |
+| **Eradication verified** | Removed persistence / rotated credentials proof | Is technical root cause cleared? |
+| **Recovery verified** | SLO / synthetic / business checks | Is the service healthy? |
+| **Incident resolved / closed** | Approvals, residual risk | Were closure criteria met? |
+| **Lessons assigned** | CAPA / action owners / dates | How will recurrence be prevented? |
 
-### 7.2. Issued khác effective
+### 7.2. Issued Differs From Effective
 
-Ví dụ team thay firewall rule lúc 11:05 nhưng rule propagation tới dataplane hoàn tất 11:07. **Mốc containment có hiệu lực** là khi traffic trái quyền thực bị chặn theo bằng chứng, không chỉ khi thao tác gửi lệnh hoặc commit cấu hình.
+Suppose the team updates a firewall rule at 11:05, yet dataplane propagation finishes at 11:07. **Effective containment time** is when unauthorized traffic is demonstrably blocked by evidence—not when a command was sent or committed.
 
-Với revoke VPN, cần phân biệt **disable new login**, **terminate existing tunnels** và **app/token sessions** còn dùng được qua đường khác.
+For VPN revocation, separate **disabling new logins**, **terminating existing tunnels**, and **app/token sessions** still usable via alternate routes.
 
-### 7.3. Thời điểm phát hiện không phải lúc bắt đầu ảnh hưởng
+### 7.3. Detection Time Is Not Impact Start Time
 
-Một sự cố có thể bắt đầu 08:00, được phát hiện 10:00, được declare 10:15 và mới containment 11:00. Tính metrics như **detection latency** và **containment time** phải công khai cách xác định **mốc bắt đầu**, tránh lấy alert time làm initial compromise nếu có evidence sớm hơn.
+An incident might start at 08:00, be detected at 10:00, declared at 10:15, and contained at 11:00. Metrics like **detection latency** and **containment time** must explicitly define their **start anchor**, avoiding using alert time as initial compromise if earlier evidence exists.
 
-## 8. Các nguồn log/network telemetry đưa vào timeline
+## 8. Network Log and Telemetry Sources in a Timeline
 
-Một sự cố mạng có thể cần nhiều nguồn, nhưng mỗi nguồn chỉ nhìn thấy **một lát cắt của hệ thống**.
+One network incident spans many sources, yet each captures only **one slice of the system**.
 
-| Nguồn | Sự kiện hữu ích | Giới hạn/bẫy |
+| Source | Useful Events | Limits / Pitfalls |
 | --- | --- | --- |
-| **Firewall/NGFW** | Allow/deny, NAT, policy hit, config change | Stateful flows, aggregated logs, offset |
-| **VPN/ZTNA** | Auth success/fail, session start/end, tunnel IP, revocation | Login success không chứng minh mọi app access |
-| **DNS resolver** | Qname/query/response và client mapping | Cache/DoH/DoT, resolver forwarding, shared IP |
-| **DHCP/IPAM** | IP lease, device MAC/identity, renewal | Lease không xác minh ai đang dùng máy |
+| **Firewall / NGFW** | Allow/deny, NAT, policy hits, config edits | Stateful flows, aggregated logs, clock offset |
+| **VPN / ZTNA** | Auth success/fail, session start/end, tunnel IP, revocation | Login success doesn't prove all app access |
+| **DNS resolver** | QNAME/query/response and client mapping | Caching, DoH/DoT, forwarding, shared IPs |
+| **DHCP / IPAM** | IP leases, MAC/device identity, renewals | Lease doesn't identify the human user |
 | **NAT gateway** | Private↔public IP/port mappings | Port reuse, logging granularity |
-| **IDS/IPS/NDR** | Alert/signature/anomaly, flow evidence | False positives, sensor placement |
-| **NetFlow/IPFIX** | 5-tuple, packets/bytes, duration | Sampling/aggregation, không đọc app payload |
-| **Packet capture** | Packet timing, TCP/TLS/QUIC structures | Capture loss, asymmetric routing, encryption |
-| **Router/switch** | Interface up/down, routing changes, BGP/OSPF events | Syslog có thể thiếu timezone hoặc queue trễ |
-| **Load balancer/WAF/proxy** | Request/connection, TLS termination, policy action | Một request qua nhiều proxy hops |
-| **EDR/endpoint** | Process/network association, device posture, containment | Agent offline/tampered, clock skew |
-| **IdP/IAM/PAM** | MFA, grants, disable/revoke, admin activity | Token/sessions có thể tồn tại sau disable |
-| **Cloud audit/VPC flow** | Control-plane changes, VPC traffic summaries | Delivery lag, aggregation, provider-specific semantics |
-| **Kubernetes/service mesh** | Pod/service account, sidecar auth, network policy | Pod IP reuse, rolling deployment, mTLS hops |
-| **Application/API/DB** | Authenticated action, request ID, transaction | Có thể sampling, không thể hiện path ngoài app |
-| **Ticket/chat/on-call** | Decisions, approvals, human action times | Tin nhắn có thể đến muộn hoặc ước lượng |
+| **IDS / IPS / NDR** | Alerts/signatures/anomalies, flow proof | False positives, sensor placement |
+| **NetFlow / IPFIX** | 5-tuples, packets/bytes, duration | Sampling/aggregation, no app payload |
+| **Packet capture** | Packet timing, TCP/TLS/QUIC headers | Capture drops, asymmetric routing, encryption |
+| **Router / switch** | Interface up/down, routing shifts, BGP/OSPF events | Syslog may lack timezone or buffer behind queues |
+| **Load balancer / WAF / proxy** | Requests/connections, TLS termination, policy hits | One request crosses multiple proxy hops |
+| **EDR / endpoint** | Process/network binding, posture, isolation | Agent offline/tampered, clock skew |
+| **IdP / IAM / PAM** | MFA, grants, disable/revoke, admin actions | Tokens/sessions may outlive account disable |
+| **Cloud audit / VPC flow** | Control-plane edits, VPC traffic summaries | Delivery lag, aggregation, provider semantics |
+| **Kubernetes / service mesh** | Pod/service account, sidecar auth, network policy | Pod IP reuse, rolling deploys, mTLS hops |
+| **Application / API / DB** | Authenticated calls, request IDs, transactions | Sampling, blind to paths outside the app |
+| **Ticket / chat / on-call** | Decisions, approvals, human action times | Chat timestamps may lag or reflect estimates |
 
-### 8.1. Ưu tiên theo câu hỏi
+### 8.1. Prioritize Sources by Question
 
-Để xác định **đường kết nối**, ưu tiên firewall/NAT/flow/PCAP. Để xác định **user hoặc workload**, ưu tiên IdP/VPN/endpoint/service identity. Để xác định **thao tác lên dữ liệu**, ưu tiên application/API/business audit. Để xác định **lúc quyết định containment**, cần change/audit log và xác minh đường dữ liệu sau thay đổi.
+To prove **network path**, prioritize firewall/NAT/flow/PCAP. To prove **user or workload**, prioritize IdP/VPN/endpoint/service identity. To prove **data operations**, prioritize application/API/business audits. To prove **when containment landed**, pair change/audit logs with post-change dataplane checks.
 
-### 8.2. Một nguồn có thể thiếu sự kiện do thiết kế
+### 8.2. Why a Source May Miss Events by Design
 
-- TLS/QUIC mã hóa payload nên passive NDR không thấy HTTP path/body.
-- Flow log có thể ghi **record ở cuối interval**, không phải lúc flow bắt đầu.
-- VPN audit có thể ghi **reconnect** khác new authentication.
-- DNS query có thể bị cache, không có log mới.
-- EDR có thể **store-and-forward** sau khi máy online lại.
-- Cloud audit đôi khi có **event time và delivery time** khác biệt lớn.
+- TLS/QUIC encrypts payloads, hiding HTTP paths/bodies from passive NDR.
+- Flow logs often emit **records at interval end**, not at flow start.
+- VPN audits may log **reconnects** separately from fresh authentications.
+- Cached DNS answers generate no new resolver query logs.
+- EDR agents **store-and-forward** while offline until reconnected.
+- Cloud audits sometimes show wide gaps between **event time and delivery time**.
 
-Vì vậy, **không thấy log** phải được diễn giải cùng độ bao phủ/retention và thiết kế của sensor.
+Interpret **absent logs** strictly alongside coverage, retention, and sensor design.
 
-## 9. Chuẩn hóa log thành mô hình timeline thống nhất
+## 9. Normalizing Logs Into a Unified Timeline Model
 
-Mỗi hệ thống có schema riêng. Một firewall ghi **srcip/dstip/action**, một IdP ghi **principalId/authResult**, một cloud service ghi **eventTime/requestID**, trong khi PCAP chỉ có **packet timestamps và 5-tuple**. Muốn hợp nhất, cần định nghĩa data contract trước khi import.
+Every system emits its own schema. A firewall logs `srcip`/`dstip`/`action`, an IdP logs `principalId`/`authResult`, cloud logs emit `eventTime`/`requestID`, and PCAP holds packet timestamps and 5-tuples. Define a data contract before importing.
 
-### 9.1. Canonical event mẫu
+### 9.1. Example Canonical Event
 
 ~~~json
 {
@@ -410,26 +410,26 @@ Mỗi hệ thống có schema riêng. Một firewall ghi **srcip/dstip/action**,
 }
 ~~~
 
-Đây là **schema minh họa**, không phải log thô từ một sản phẩm. Dải IP được dùng cho tài liệu. Đặc biệt, **identity_ref** được đánh dấu **inferred**, không được đổi thành “confirmed” chỉ vì có một user login gần thời điểm đó.
+This is an **illustrative schema**, not a vendor product's raw log. Documentation IP ranges are used. Notice **`identity_ref`** is tagged **inferred**—never upgrade it to "confirmed" just because a login occurred nearby.
 
-### 9.2. Trường nào không nên mất trong quá trình normalize?
+### 9.2. Fields Never to Drop During Normalization
 
-| Original detail | Vì sao giữ |
+| Original Detail | Why Preserve |
 | --- | --- |
-| **Raw timestamp string** | Cho phép kiểm tra conversion/timezone |
-| **Original field names** | Giữ ngữ nghĩa và khắc phục parser errors |
-| **Source record ID** | Tìm lại bản gốc trong hệ nguồn |
-| **Sensor/interface/zone** | Xác định vị trí quan sát và trust boundary |
-| **Source timezone, offset, precision** | Không tạo thứ tự thời gian giả |
-| **Event vs ingest time** | Phát hiện delayed delivery |
-| **Action/decision fields** | Allow không đồng nghĩa thành công tầng ứng dụng |
-| **Subject identifiers** | User/device/workload có thể khác IP |
-| **Raw evidence hash/location** | Giữ tính tái lập |
-| **Parser/normalizer version** | Khi logic mapping đổi, biết event bị ảnh hưởng |
+| **Raw timestamp string** | Enables auditing timezone/conversion logic |
+| **Original field names** | Retains semantics and catches parser bugs |
+| **Source record ID** | Locates exact original record in source system |
+| **Sensor / interface / zone** | Pinpoints observation point and trust boundary |
+| **Source timezone, offset, precision** | Prevents fabricated event ordering |
+| **Event vs. ingest time** | Exposes delayed delivery |
+| **Action / decision fields** | Allow does not mean application success |
+| **Subject identifiers** | User/device/workload differs from transient IP |
+| **Raw evidence hash / location** | Maintains reproducibility |
+| **Parser / normalizer version** | Tracks which events shift if mapping changes |
 
-### 9.3. Tách record và sự kiện logic
+### 9.3. Separate Raw Records From Logical Events
 
-Một lần kết nối có thể tạo:
+One access sequence can generate:
 
 ~~~text
 DNS lookup event
@@ -443,40 +443,40 @@ Application response
 Firewall flow-close record
 ~~~
 
-Đây có thể là **các quan sát khác nhau của một hành trình truy cập**, nhưng không được gộp thành một event “user đã tải dữ liệu” nếu không có app evidence. Timeline có thể dùng **parent_event_id, related_ids hoặc correlation_group** để nhóm mà vẫn giữ từng chứng cứ.
+These are **separate observations of one journey**, yet must not collapse into "user downloaded data" without application proof. Use **`parent_event_id`**, **`related_ids`**, or **`correlation_group`** to link them while retaining every individual piece of evidence.
 
-### 9.4. Trạng thái record trong quá trình điều tra
+### 9.4. Record States During Investigation
 
-Nên có trạng thái rõ ràng:
+Maintain explicit record states:
 
-- **Raw/imported:** đã thu thập, chưa kiểm tra.
-- **Parsed:** đã chuẩn hóa schema/time format.
-- **Correlated:** liên hệ nhiều nguồn theo khóa và time window.
-- **Verified:** đã kiểm chứng với nguồn bằng chứng thích hợp.
-- **Inferred:** có giả thuyết hợp lý nhưng chưa xác nhận.
-- **Disputed:** có nguồn mâu thuẫn hoặc clock attribution chưa giải quyết.
-- **Superseded:** một cách giải thích cũ được thay bởi evidence mới, vẫn lưu lịch sử.
+- **Raw / imported:** collected, not yet verified.
+- **Parsed:** schema and time format normalized.
+- **Correlated:** linked across sources via keys and time windows.
+- **Verified:** confirmed against authoritative evidence.
+- **Inferred:** plausible explanation lacking direct proof.
+- **Disputed:** conflicting sources or unresolved clock attribution.
+- **Superseded:** earlier interpretation replaced by newer evidence, retained for audit.
 
-Không xóa giả thuyết cũ mà không lưu lý do thay đổi; postmortem cần hiểu **quyết định được đưa ra dựa trên thông tin có tại thời điểm đó**.
+Never delete old hypotheses without logging why; postmortems must see **what decisions looked reasonable with the information available then**.
 
-## 10. Ghép sự kiện giữa nhiều nguồn mà không nối nhầm
+## 10. Correlating Events Across Sources Without Mislinking
 
-Correlation là một trong các khâu khó nhất: cùng một hành vi có thể để lại nhiều log, nhưng **giống IP/port/time chưa chắc cùng phiên**.
+Correlation is among the hardest steps: one action leaves many logs, yet **matching IP, port, and approximate time does not guarantee the same session**.
 
-### 10.1. Độ tin cậy của correlation keys
+### 10.1. Reliability of Correlation Keys
 
-| Key | Mức hữu ích | Điểm yếu |
+| Key | Strength | Weakness |
 | --- | --- | --- |
-| **App request ID / trace ID** | Mạnh trong chuỗi dịch vụ đã instrumented | Có thể được client tự gửi, cần trusted normalization |
-| **VPN session ID** | Mạnh để nối auth và tunnel lifecycle trong một hệ | Không trực tiếp biết app operations |
-| **Firewall/NAT connection/session ID** | Hữu ích để map địa chỉ qua NAT | Có thể bị tái sử dụng/thay theo vendor |
-| **TCP 5-tuple + time window** | Hữu ích khi capture ở cùng hop | NAT, port reuse, proxy pooling làm thay tuple |
-| **Authenticated principal ID** | Mạnh trong IdP/app audit khi được xác thực | Một principal có thể có nhiều devices/sessions |
-| **Device/EDR process ID + time** | Hữu ích để xác định tiến trình | PID reuse, EDR loss hoặc tampering |
-| **Destination hostname/DNS qname** | Hỗ trợ group theo service | Shared CDN IP, cache, DoH, host spoofing |
-| **Timestamp gần nhau** | Hỗ trợ tìm ứng viên | Không đủ để xác nhận nhân quả hay identity |
+| **App request ID / trace ID** | Strong inside instrumented service chains | Clients may forge raw headers without trusted gateway normalization |
+| **VPN session ID** | Strong for binding auth and tunnel lifecycle | Invisible to internal application actions |
+| **Firewall / NAT connection ID** | Useful across NAT boundaries | Can be reused or vary by vendor |
+| **TCP 5-tuple + time window** | Useful when captured at the same hop | NAT, port reuse, and proxy pooling alter tuples |
+| **Authenticated principal ID** | Strong in IdP/app audits once authed | One user can hold multiple devices/sessions |
+| **Device / EDR process ID + time** | Useful for identifying processes | PID reuse, EDR loss, or tampering |
+| **Destination hostname / DNS QNAME** | Helps group by service | Shared CDN IPs, caches, DoH, Host header spoofing |
+| **Proximate timestamps** | Good candidate filter | Insufficient alone for causation or identity |
 
-### 10.2. Một correlation chain
+### 10.2. Example Correlation Chain
 
 ~~~mermaid
 flowchart LR
@@ -488,30 +488,30 @@ flowchart LR
     C --> G["IDS/NetFlow/PCAP"]
 ~~~
 
-Không phải mọi incident đều có đủ sáu chặng. Khi một chặng không có log hoặc chỉ có sampled data, ghi rõ **gap** thay vì tự nối trực tiếp.
+Not every incident captures all six links. Whenever a stage lacks logs or uses sampling, note an explicit **gap** rather than bridging across blindly.
 
-### 10.3. Candidate matching cần cửa sổ thời gian hợp lý
+### 10.3. Candidate Matching Needs Proper Time Windows
 
-Nếu firewall clock nhanh 90 giây và VPN clock chuẩn, matching theo ±3 giây sẽ bỏ sót session đúng. Nếu mở cửa sổ ±30 phút trong hệ nhiều người dùng, lại dễ ghép nhầm. Chọn time window theo:
+If the firewall runs 90 seconds fast while VPN runs true time, a ±3-second match misses valid pairs. Conversely, a ±30-minute window in a busy environment creates false links. Size time windows by:
 
-- Precision và uncertainty của từng nguồn.
-- NTP skew đã đo.
-- NAT/port reuse frequency.
+- Each source's precision and uncertainty.
+- Measured NTP skew.
+- NAT/port reuse rates.
 - Log delivery granularity.
-- Session duration.
-- Volume của các flows đồng thời.
+- Typical session duration.
+- Volume of concurrent flows.
 
-**Thời gian gần nhau là điều kiện gợi ý, không phải bằng chứng duy nhất**.
+**Temporal proximity is a candidate filter, never standalone proof.**
 
-### 10.4. Sự kiện dựa trên log không tương đương đối tượng tồn tại vĩnh viễn
+### 10.4. Log Events Outlive Ephemeral IPs
 
-Một Kubernetes Pod IP hoặc ephemeral VM IP có thể được cấp cho workload khác sau vài phút. Một VPN tunnel IP cũng có thể được cấp lại. Muốn gắn IP vào user/workload, phải kiểm tra **lease/session start/end bao phủ đúng thời điểm flow**, không chỉ nhìn bảng mapping mới nhất.
+A Kubernetes Pod IP or ephemeral VM IP can be reassigned within minutes. VPN tunnel IPs also recycle. Always confirm the **lease or session start/end interval covers the exact flow timestamp**—never read only the current mapping table.
 
-## 11. NAT, DHCP, VPN và source IP attribution
+## 11. NAT, DHCP, VPN, and Source IP Attribution
 
-### 11.1. Trường hợp không có NAT mapping
+### 11.1. When NAT Mapping Is Missing
 
-Firewall thấy:
+The firewall logs:
 
 ~~~text
 2026-11-28T09:05:10Z  src=203.0.113.40:53010
@@ -519,7 +519,7 @@ Firewall thấy:
                       action=allow
 ~~~
 
-Nhưng **203.0.113.40** là public NAT IP của một văn phòng. Không thể khẳng định user nào truy cập bằng log đó. Cần mapping:
+Because **203.0.113.40** is an office's shared public NAT IP, that log cannot identify any single user. You need the mapping:
 
 ~~~text
 Public 203.0.113.40:53010
@@ -527,43 +527,43 @@ Public 203.0.113.40:53010
   <- VPN/host/device identity in same time interval
 ~~~
 
-Toàn bộ IP và ports chỉ là ví dụ. NAT records phải khớp **giao thức, addresses, ports, effective interval**, không chỉ public IP.
+All IPs and ports are examples. NAT records must match **protocol, addresses, ports, and effective interval**—never just public IP.
 
-### 11.2. DHCP leases
+### 11.2. DHCP Leases
 
-DHCP có thể gán IP cho một thiết bị trong một khoảng thời gian. Khi phân tích:
+DHCP assigns IPs dynamically over lease windows. When analyzing:
 
-- Ghi **lease start, renew, expiry** và timezone của DHCP server.
-- Xác minh lease còn hiệu lực tại thời điểm event.
-- Kết hợp device identity/802.1X/switch logs nếu cần.
-- Chú ý **MAC spoofing, randomized MAC, VM/container networking**, không xem MAC là bằng chứng user tuyệt đối.
+- Record **lease start, renewal, expiry**, and the DHCP server's timezone.
+- Confirm the lease was active at event time.
+- Correlate device identity, 802.1X, and switch-port logs if needed.
+- Account for **MAC spoofing, randomized MACs, and VM/container networking**—never treat MACs as infallible user proof.
 
-### 11.3. VPN logs
+### 11.3. VPN Logs
 
-Một VPN log có thể có:
+VPN logs typically track:
 
-- **Auth attempt/result**.
-- **MFA result** hoặc IdP correlation.
-- **Session start/end**.
+- **Auth attempt / outcome**.
+- **MFA outcome** or IdP link.
+- **Session start / end**.
 - **Assigned tunnel IP**.
-- **Device posture/client version**.
-- **Gateway location** và reconnect reason.
+- **Device posture / client version**.
+- **Gateway location** and reconnect reasons.
 
-**VPN login thành công ≠ mọi kết nối từ NAT IP đó thuộc user ấy**. Cần xác nhận assigned IP, session interval, gateway routing và other concurrent sessions.
+**VPN login success does not mean every connection from that NAT IP came from that user.** Confirm assigned tunnel IP, session window, gateway routing, and concurrent sessions.
 
-### 11.4. Session overlap và port reuse
+### 11.4. Session Overlap and Port Reuse
 
-Trong thời điểm nhiều VPN clients dùng chung gateway, NAT ports có thể đổi và được tái sử dụng sau khi flow đóng. Nếu một log flow-close được ghi sau khi session mới bắt đầu, **dùng mỗi record timestamp** có thể ghép sai. Phải sử dụng **flow start/end hoặc connection tracking state** khi có.
+When many VPN clients share a gateway, NAT ports reassign quickly after flows close. If flow-close logs flush after a new session starts, matching on **one point timestamp** mislinks traffic. Use **flow start/end bounds or conntrack state** whenever available.
 
-### 11.5. IPv6 và alternate paths
+### 11.5. IPv6 and Alternate Paths
 
-IPv6 có thể bỏ qua một số mô hình IPv4 NAT và dùng **privacy addresses** thay đổi. Không dựa vào một IP IPv4 để khẳng định không có kết nối từ client qua IPv6. Timeline nên ghi **address family, interface, route và sensor coverage** riêng khi cần.
+IPv6 can bypass IPv4 NAT bottlenecks and employ rotating **privacy addresses**. Never infer zero activity across a host just from an IPv4 check if IPv6 runs dual-stack. Track **address family, interface, route, and sensor coverage** separately when relevant.
 
-## 12. DNS và HTTP/TLS metadata: diễn giải đúng chuỗi sự kiện
+## 12. DNS and HTTP/TLS Metadata: Reading the Event Chain Accurately
 
-DNS logs có thể giúp xác định domain một client đã hỏi, nhưng **không chứng minh client đã kết nối hay gửi HTTP request** tới domain.
+DNS logs identify domains queried by clients, yet **do not prove the client connected or sent HTTP requests** to those domains.
 
-### 12.1. Ví dụ cùng ngày
+### 12.1. Same-Day Sequence Example
 
 ~~~text
 09:00:00Z  DNS resolver log:
@@ -578,153 +578,153 @@ DNS logs có thể giúp xác định domain một client đã hỏi, nhưng **k
             POST /v1/orders, authenticated test principal, 200
 ~~~
 
-Nếu chỉ có ba sự kiện đầu, có thể nói **domain query và network flow được quan sát và tương quan**; chưa đủ khẳng định HTTP operation. **Application log** cung cấp mức bằng chứng khác, nhưng vẫn phải kiểm tra log/ID tương ứng đúng flow.
+With only the first three lines, one may state **a domain query and network flow occurred and correlate**—still insufficient to claim an HTTP operation. The **application log** supplies another evidence layer, though IDs must still link accurately to the flow.
 
-### 12.2. Những khoảng trống thường gặp
+### 12.2. Common Visibility Blind Spots
 
-- **DNS cache/prefetch**: DNS query có nhưng không có connection, hoặc ngược lại.
-- **Shared CDN IP**: nhiều hostname cùng trỏ về một IP.
-- **DoH/DoT/DoQ**: passive observer có thể không thấy nội dung DNS query.
-- **TLS 1.3/ECH**: một số hostname/handshake metadata bị che.
-- **HTTP/2/3 multiplexing**: một connection chứa nhiều requests.
-- **Proxy resolution**: proxy có thể tự resolve đích, client-side DNS log không phản ánh toàn bộ.
+- **DNS caching / prefetching:** DNS queries occur without connections, or connections reuse cached answers without fresh DNS logs.
+- **Shared CDN IPs:** hundreds of hostnames share one IP.
+- **DoH / DoT / DoQ:** passive sensors may miss plaintext DNS queries.
+- **TLS 1.3 / ECH:** handshakes encrypt certificates and sometimes SNI metadata.
+- **HTTP/2/3 multiplexing:** one connection holds multiple unrelated requests.
+- **Proxy resolution:** proxies resolve destinations themselves, hiding real queries from client-side DNS logs.
 
-Do đó, **DNS event**, **TLS handshake** và **application request** là những loại sự kiện khác nhau, không được gộp thành một “user đã tải dữ liệu” nếu chưa có app audit.
+Therefore, **DNS event**, **TLS handshake**, and **application request** remain distinct timeline entries—never merge them into "user downloaded data" without app audit evidence.
 
-### 12.3. Khi một domain xuất hiện trước event
+### 12.3. When a Domain Query Precedes an Event
 
-Đặt DNS record vào timeline có thể giúp analyst tìm mốc chuẩn bị, nhưng phải tránh gọi một DNS lookup là **initial compromise**. Một ứng dụng có thể resolve domain để prefetch, health check hoặc kiểm tra cập nhật mà không truyền dữ liệu nhạy cảm.
+Including DNS records helps spot preparation milestones, yet avoid labeling a DNS lookup as **initial compromise**. Apps prefetch, check health, or poll updates without transferring sensitive data.
 
-## 13. Flow logs, packet capture và IDS: phân biệt “seen” với “succeeded”
+## 13. Flow Logs, Packet Capture, and IDS: "Seen" vs. "Succeeded"
 
-### 13.1. Firewall allow là gì?
+### 13.1. What Does Firewall "Allow" Mean?
 
-Firewall **allow** thường cho biết policy cho phép xử lý một traffic unit/flow theo góc nhìn của firewall. Nó không tự khẳng định:
+Firewall **`allow`** confirms policy permitted forwarding a packet/flow from the firewall's vantage point. It does **not** confirm:
 
-- TCP three-way handshake đã hoàn tất.
-- TLS handshake đã xác thực peer thành công.
-- HTTP request đã gửi và được ứng dụng xử lý.
-- User đã được cấp quyền dữ liệu.
-- File đã được truyền hoặc ghi nhận đầy đủ.
+- TCP three-way handshake finished.
+- TLS handshake verified the peer successfully.
+- An HTTP request was sent and handled by the app.
+- The user gained authorization to access data.
+- A file transferred or committed cleanly.
 
-Muốn kết luận phải kiểm tra **session state, bytes, response, application logs** tùy câu hỏi.
+Verify **session state, bytes, response codes, and app logs** matched to the question.
 
-### 13.2. IDS alert là tín hiệu, không tự là incident xác nhận
+### 13.2. An IDS Alert Is a Lead, Not a Confirmed Incident
 
-IDS/IPS alerts có thể là:
+IDS/IPS alerts may reflect:
 
-- **Signature match** đúng nhưng benign test traffic.
-- False positive do protocol parser hoặc rule overly broad.
-- Traffic do scanner được ủy quyền.
-- Tín hiệu thật của tấn công bị chặn trước khi tới ứng dụng.
-- Event từ **sampled/asymmetric capture** thiếu context.
+- True **signature matches** on benign test traffic.
+- False positives from protocol parsers or broad rules.
+- Authorized vulnerability scanners.
+- Real attacks blocked upstream of the application.
+- **Sampled / asymmetric captures** lacking context.
 
-Trong timeline, ghi **Alert observed** với rule ID, severity, sensor, action và confidence; chỉ nâng thành **Confirmed malicious action** khi có evidence hỗ trợ.
+In timelines, record **Alert observed** with rule ID, severity, sensor, action, and confidence; upgrade to **Confirmed malicious action** only with corroborating proof.
 
-### 13.3. NetFlow/IPFIX time semantics
+### 13.3. NetFlow / IPFIX Time Semantics
 
-Một flow exporter có thể gửi record khi flow **kết thúc**, **hết active timeout** hoặc theo batch. Timeline cần ghi **flow_start/flow_end**, không lấy thời điểm SIEM nhận export làm thời điểm connection đầu tiên. Với sampling, byte/packet counters có thể là **ước lượng hoặc sampled values**.
+Flow exporters often emit records when a flow **ends**, hits an **active timeout**, or flushes in batches. Timelines must log **`flow_start`/`flow_end`**, never using SIEM ingest time as connection start. With sampling enabled, packet/byte counters are **estimates or sampled values**.
 
-### 13.4. Packet capture có timestamps và packet loss
+### 13.4. Packet Captures Have Skew and Drops
 
-Một packet capture giúp thấy **TCP SYN/FIN/RST, packet sizes/timing, TLS handshake metadata** trong phạm vi capture. Nhưng:
+Packet captures reveal **TCP SYN/FIN/RST, packet sizes/timing, and TLS handshake metadata** inside the tapped slice. Remember:
 
-- Timestamp do capture host/driver tạo và có sai số.
-- Packet loss/snaplen/asymmetric routing có thể thiếu packets.
-- Một TCP retransmission không tự tạo HTTP retry mới.
-- HTTPS/QUIC mã hóa application content.
-- Các PCAP ở hai hop qua NAT/proxy không có cùng 5-tuple.
+- Timestamps come from the capture host/NIC driver and can skew.
+- Packet drops, snaplen limits, or asymmetric paths omit packets.
+- TCP retransmissions do not constitute new HTTP retries.
+- HTTPS/QUIC encrypts application payloads.
+- PCAPs across NAT or proxies carry different 5-tuples.
 
-Đọc PCAP cần ghi **capture point, direction, time correction và scope** trước khi dùng làm trục thời gian.
+Record **capture point, direction, clock correction, and scope** before using any PCAP as a master clock.
 
-### 13.5. Một flow chứa nhiều application events
+### 13.5. One Network Flow Holds Multiple Application Events
 
-HTTP/2 multiplexing, HTTP keep-alive, WebSocket và gRPC streams có thể giữ network connection dài. Một record firewall flow có **start 09:00, end 11:00** không đồng nghĩa một transaction kéo dài hai giờ; phải dùng **application-level events** để biết các request/operation bên trong.
+HTTP/2 multiplexing, HTTP keep-alive, WebSockets, and gRPC streams sustain long-lived connections. A firewall flow spanning **09:00 to 11:00** does not imply one two-hour transaction; consult **application-level events** for operations inside.
 
-## 14. Identity, endpoint, workload và cloud audit
+## 14. Identity, Endpoint, Workload, and Cloud Audit
 
-### 14.1. Human identity
+### 14.1. Human Identity
 
-IdP có thể ghi user authentication, MFA challenge, token issuance, risk signal và disable event. Nhưng:
+IdPs log auth attempts, MFA prompts, token grants, risk signals, and account disables. Note:
 
-- MFA được yêu cầu không đồng nghĩa đã thành công.
-- Session/token có thể tồn tại sau account disable.
-- Một user có nhiều devices, browsers, VPN sessions.
-- Một shared account/service token có thể được nhiều tiến trình dùng.
+- MFA prompted does not mean MFA passed.
+- Sessions/tokens can survive account disablement.
+- One person uses multiple devices, browsers, and VPN tunnels.
+- Shared/service accounts may serve many processes simultaneously.
 
-Timeline nên dùng **immutable subject/user ID khi có**, không chỉ display name hoặc email có thể đổi.
+Prefer **immutable subject/user IDs** in timelines rather than mutable display names or emails.
 
-### 14.2. Endpoint identity
+### 14.2. Endpoint Identity
 
-EDR có thể cung cấp **process started, network connection opened, file modified, device isolated**. Khi ghép với firewall flow, xem:
+EDR reports **process creation, network sockets, file edits, and device isolation**. When pairing with firewall flows, check:
 
-- Agent health và offline buffering.
-- Process start/end time, PID reuse.
-- Hostname/device ID/IP assignment tại thời điểm event.
-- Timestamps event vs agent upload.
-- Sensor privilege và khả năng bị xâm nhập.
+- Agent health and offline buffering.
+- Process start/end times and PID reuse.
+- Hostname/device ID/IP leases at event time.
+- Event timestamps vs. agent upload times.
+- Sensor privileges and tampering signs.
 
-Không kết luận process gây flow chỉ vì cùng machine IP nếu có nhiều processes/containers hoặc thiếu process-level evidence.
+Never blame a single process solely by host IP when multiple processes/containers run concurrently without socket-level process proof.
 
-### 14.3. Cloud control plane và dataplane
+### 14.3. Cloud Control Plane vs. Data Plane
 
-Ví dụ cloud audit ghi một security group thay đổi lúc 09:00, VPC flow log ghi connection lúc 09:01. Có thể liên quan, nhưng muốn kết luận **thay đổi security group khiến connection được cho phép**, cần:
+Suppose cloud audit logs a security-group change at 09:00 and VPC flow logs show a connection at 09:01. They may relate, yet proving **the edit allowed the flow** requires verifying:
 
-- Đúng resource/security group attachment và version.
-- Thời gian rule thực có hiệu lực, không chỉ API response.
-- Các security layers khác (NACL, route, load balancer, host firewall).
-- Positive/negative test hoặc dataplane evidence.
+- Exact resource/security-group attachment and version.
+- When the rule propagated to the data plane, not just API acceptance.
+- Other enforcement layers (NACLs, route tables, load balancers, host firewalls).
+- Positive/negative tests or dataplane evidence.
 
-Audit event time có thể khác thời điểm **network policy convergence**.
+Audit event time often diverges from **network policy convergence**.
 
-### 14.4. Kubernetes và container workloads
+### 14.4. Kubernetes and Container Workloads
 
-Pod IP có thể được **tái sử dụng**. Timeline cho traffic từ Pod phải có:
+Pod IPs get **reused**. Timelines for Pod traffic require:
 
-- Namespace, Pod UID, ServiceAccount, node và cluster.
-- Pod creation/termination time, image/deployment revision.
-- CNI/NetworkPolicy decision và service mesh identity nếu có.
-- Lưu ý NAT qua node/egress gateway và sidecar proxy.
+- Namespace, Pod UID, ServiceAccount, node, and cluster.
+- Pod creation/termination timestamps and image/deployment revision.
+- CNI/NetworkPolicy verdicts and service mesh identity if present.
+- Accounting for node/egress NAT and sidecar proxies.
 
-Không map IP của Pod đã bị xóa sang Pod hiện tại cùng IP rồi kết luận sai đối tượng.
+Never pin traffic from an old deleted Pod onto a new Pod sharing its recycled IP.
 
-### 14.5. OT/IoT và thiết bị ít telemetry
+### 14.5. OT/IoT and Low-Telemetry Devices
 
-Nhiều thiết bị OT/IoT có **clock không đồng bộ, logs ngắn, không có EDR và không thể restart để lấy bằng chứng**. Cần ưu tiên **passive network sensor, asset inventory, switch port và historian/SCADA event source** theo yêu cầu an toàn vận hành. Tránh scan/chạm thiết bị thật ngoài scope trong lúc incident; phải đánh dấu uncertainty nếu nguồn thiếu.
+Many OT/IoT devices have **unsynced clocks, tiny logs, zero EDR, and cannot reboot for forensics**. Rely on **passive network sensors, asset inventories, switch ports, and historian/SCADA logs** per operational safety rules. Never actively scan or touch fragile production gear out of scope mid-incident; flag uncertainty explicitly wherever telemetry lacks depth.
 
-## 15. Chọn sự kiện cho timeline: đủ sâu nhưng không ngập noise
+## 15. Selecting Events: Deep Enough Without Noise Flooding
 
-Một sự cố có thể phát sinh hàng triệu log lines. Timeline không cần chứa tất cả flow packets; nó cần giữ **mốc tạo nên hiểu biết và quyết định** với references cho raw evidence.
+Incidents can generate millions of log lines. A timeline does not list every packet; it preserves **milestones shaping understanding and decisions**, linked to raw evidence.
 
-### 15.1. Những event nên đưa vào
+### 15.1. Events Worth Including
 
-- Mốc **first seen** và những precursor đáng tin trước đó.
-- **Authentication changes**, privileged grants, VPN/session starts.
-- Những connections/flows đại diện cho **đường tấn công hoặc tác động**.
-- Sự kiện **policy/config/route change** có liên quan.
-- Mốc **alert fired, triage, incident declaration**, escalation.
-- **Containment requested, deployed và verified**.
-- **Credential rotation, isolation, patch, recovery tests**.
-- **Data-access/business effects** có bằng chứng.
-- Các **log gaps, false-positive corrections, uncertainty changes** quan trọng.
+- **First seen** timestamp and credible precursors beforehand.
+- **Auth changes**, privilege grants, VPN/session starts.
+- Representative connections/flows showing **attack path or impact**.
+- Relevant **policy/config/route changes**.
+- **Alert fired, triage, incident declaration**, and escalation milestones.
+- **Containment requested, implemented, and verified**.
+- **Credential rotations, isolation, patches, recovery tests**.
+- Evidenced **data-access/business effects**.
+- Significant **log gaps, false-positive downgrades, and uncertainty shifts**.
 
-### 15.2. Những record thường chỉ cần aggregate
+### 15.2. Records Better Aggregated
 
-- Hàng nghìn repeated IDS alerts của cùng rule/source trong cùng một burst.
-- TCP retransmissions hoặc NetFlow records nối tiếp của một session dài.
-- Phần lớn health checks bình thường trong cùng khoảng.
-- Duplicate SIEM events do ingestion retries.
-- Nhiều status updates không thay đổi quyết định.
+- Thousands of identical IDS alerts for the same rule/source burst.
+- Repeated TCP retransmissions or consecutive NetFlow chunks of one long flow.
+- Routine healthy health checks in the same window.
+- Duplicate SIEM records from ingest retries.
+- Repetitive status updates adding zero decision changes.
 
-Nên tổng hợp thành **event group** có count, first/last seen, representative evidence IDs và query/snapshot reference; giữ quyền mở raw records khi điều tra.
+Summarize these as an **event group** holding count, first/last seen, representative evidence IDs, and query/snapshot links—retaining drill-down access to raw logs.
 
-### 15.3. Không xóa sự kiện phản bác giả thuyết
+### 15.3. Never Drop Counter-Evidence
 
-Ví dụ IDS alert gợi ý dữ liệu được chuyển ra ngoài, nhưng app log cho biết proxy đã block request trước backend. Cả hai phải được đưa vào để diễn giải: **attempt observed**, **request blocked**, **no confirmed app transfer in observed scope**. Không xóa IDS alert cũng không khẳng định transfer thành công.
+If an IDS alert hints at exfiltration yet app logs prove the proxy blocked the request short of the backend, keep **both** to show: **attempt observed**, **request blocked**, **no confirmed app transfer in scope**. Never delete the IDS alert, nor assert transfer succeeded.
 
-### 15.4. Timeline sống có version
+### 15.4. Versioned Living Timelines
 
-Khi incident đang diễn ra, timeline phải được cập nhật có lịch sử:
+As an incident unfolds, update the timeline with revision tracking:
 
 ~~~text
 v0.1 — initial triage, partial logs, event times uncorrected
@@ -734,25 +734,25 @@ v0.4 — containment verified by dataplane evidence
 v1.0 — post-incident reviewed, open uncertainties retained
 ~~~
 
-**Versioning** giúp phân biệt “chúng ta biết điều gì vào lúc quyết định containment” với “sau này điều tra tìm thêm gì”, tránh đánh giá quyết định quá khứ bằng thông tin không có lúc đó.
+**Versioning** separates "what we knew when approving containment" from "what deeper forensics uncovered later," preventing unfair hindsight judgments.
 
-## 16. Tình huống xuyên suốt: nghi vấn tài khoản VPN bị sử dụng trái phép
+## 16. End-to-End Scenario: Suspected Unauthorized VPN Account Usage
 
-### 16.1. Mô tả tình huống giả định
+### 16.1. Hypothetical Scenario Description
 
-Một tổ chức vận hành VPN cho nhà thầu và một ứng dụng quản trị nội bộ ở **198.51.100.25:443**. Vào buổi sáng, SIEM phát cảnh báo phiên VPN của một test contractor có dấu hiệu bất thường. Đội SOC cần xác định:
+An organization runs a contractor VPN and an internal admin app at **`198.51.100.25:443`**. One morning, SIEM flags suspicious activity on a test contractor's VPN session. SOC must answer:
 
-- Phiên VPN nào được tạo?
-- Địa chỉ tunnel nào được cấp và flow nào thuộc phiên đó?
-- Firewall thấy traffic gì và nó có tới ứng dụng thành công không?
-- Alert phát sinh **sau sự kiện thực** bao lâu?
-- Khi vô hiệu hóa tài khoản, **đường truy cập cũ thật sự hết hiệu lực lúc nào**?
+- Which VPN session was established?
+- Which tunnel IP was leased and which flows belonged to it?
+- What did the firewall see, and did traffic reach the application?
+- How long after the real event did the alert fire?
+- Once disabled, **when did existing access actually terminate**?
 
-Mọi thông tin dưới đây là **bài tập minh họa**, không khẳng định tài khoản thật bị xâm nhập. Một quyết định “suspicious” phải được nâng thành incident xác nhận dựa trên bằng chứng thực, không chỉ location khác thường.
+Everything below is a **training exercise**, not a claim of real compromise. Escalating from "suspicious" to confirmed incident requires verified evidence, not merely an unusual login location.
 
-### 16.2. Chú ý clock skew trước khi sắp thứ tự
+### 16.2. Account for Clock Skew Before Ordering
 
-Nguồn **firewall-lab-01** có bằng chứng đồng hồ **nhanh khoảng 90 ± 5 giây** trong khoảng sự cố. **VPN, IdP và app lab** dùng UTC theo reference đã kiểm tra. SIEM có queue delay. Vì vậy:
+**`firewall-lab-01`** had a verified clock skew of **~90 ± 5 seconds fast** during the window. **VPN, IdP, and app lab** run reference-synced UTC. SIEM has queue delay:
 
 ~~~text
 Firewall raw event timestamp:  2026-11-28T08:56:52Z
@@ -763,41 +763,41 @@ SIEM ingest time:              2026-11-28T09:01:30Z
 These are different timestamps for the same firewall record.
 ~~~
 
-### 16.3. Timeline đã normalize
+### 16.3. Normalized Timeline
 
-| UTC đã chuẩn hóa | Event/bằng chứng | Source/evidence | Độ tin cậy và diễn giải |
+| Normalized UTC | Event / Evidence | Source / Evidence | Confidence & Interpretation |
 | --- | --- | --- | --- |
-| **08:55:12Z** | IdP chấp nhận login test principal sau MFA theo rule hiện hành | IdP auth, EVID-01 | **Observed**; chưa chứng minh device/ý định user |
-| **08:55:17Z** | VPN mở session 71, cấp tunnel IP 192.0.2.17 | VPN auth/session, EVID-02 | **Observed**; ánh xạ trong session interval |
-| **08:55:20Z** | NAT record map private 192.0.2.17:51320 sang 203.0.113.40:53010 | NAT log, EVID-03 | **Observed** theo đúng 5-tuple/time |
-| **08:55:22Z ±5s** | Firewall allow TCP connection tới 198.51.100.25:443 | FW raw 08:56:52Z, EVID-04 | **Observed flow**, thời gian corrected; không xác nhận app action |
-| **08:55:23Z** | IDS ghi rule match về bất thường tại egress | IDS, EVID-05 | **Alert evidence**; không tự là compromise |
-| **08:55:27Z** | Reverse proxy trả 401 cho request tới admin portal | Proxy/app, EVID-06 | **Observed rejection**; không chứng minh truy cập thành công |
-| **09:02:15Z** | SIEM correlation phát alert sau khi nhận đủ các log | SIEM rule, EVID-07 | **Alert created**, không phải first network event |
-| **09:03:00Z** | On-call nhận và bắt đầu xác minh scope | Incident ticket, EVID-08 | **Human action**, chưa containment |
-| **09:05:15Z** | Incident lead phê duyệt disable account và terminate VPN session | Approval/ticket, EVID-09 | **Decision/authorization** |
-| **09:05:45Z** | IdP account disabled | IdP audit, EVID-10 | **New login control**, không bảo đảm existing tunnel bị ngắt |
-| **09:06:00Z** | VPN gateway ghi session 71 terminated | VPN session log, EVID-11 | **Gateway action**, cần xác minh network effect |
-| **09:06:25Z** | Controlled negative test không còn tới được resource qua tunnel | Firewall/PEP/test, EVID-12 | **Verified containment** trong phạm vi kiểm thử |
-| **09:10:00Z** | Điều tra không thấy phiên VPN khác trong các logs có coverage đã xác định | VPN/IdP query, EVID-13 | **Scoped negative finding**, không khẳng định toàn bộ hệ thống |
-| **09:25:00Z** | Authorized user kiểm tra ứng dụng admin hoạt động bình thường | Synthetic/app test, EVID-14 | **Service recovery/availability validated** |
+| **08:55:12Z** | IdP accepts test principal login post-MFA per current rule | IdP auth, EVID-01 | **Observed**; doesn't prove physical user intent |
+| **08:55:17Z** | VPN opens session 71, assigns tunnel IP `192.0.2.17` | VPN auth/session, EVID-02 | **Observed**; mapped within session bounds |
+| **08:55:20Z** | NAT maps private `192.0.2.17:51320` to `203.0.113.40:53010` | NAT log, EVID-03 | **Observed** matching 5-tuple/time |
+| **08:55:22Z ±5s** | Firewall allows TCP connection to `198.51.100.25:443` | FW raw 08:56:52Z, EVID-04 | **Observed flow**, corrected time; app action unconfirmed |
+| **08:55:23Z** | IDS fires egress anomaly rule match | IDS, EVID-05 | **Alert evidence**; not compromise by itself |
+| **08:55:27Z** | Reverse proxy returns 401 on admin portal request | Proxy/app, EVID-06 | **Observed rejection**; doesn't prove prior success |
+| **09:02:15Z** | SIEM correlation fires alert once delayed logs arrive | SIEM rule, EVID-07 | **Alert created**, not first network event |
+| **09:03:00Z** | On-call acknowledges and begins scoping | Incident ticket, EVID-08 | **Human action**, containment not yet active |
+| **09:05:15Z** | Incident lead approves disabling account and killing VPN session | Approval/ticket, EVID-09 | **Decision / authorization** |
+| **09:05:45Z** | IdP account disabled | IdP audit, EVID-10 | **New login block**, doesn't prove active tunnel dropped |
+| **09:06:00Z** | VPN gateway logs session 71 terminated | VPN session log, EVID-11 | **Gateway action**, needs network verification |
+| **09:06:25Z** | Controlled negative test cannot reach resource via tunnel | Firewall/PEP/test, EVID-12 | **Verified containment** within test scope |
+| **09:10:00Z** | Search finds zero other VPN sessions in covered logs | VPN/IdP query, EVID-13 | **Scoped negative finding**, not universal proof |
+| **09:25:00Z** | Authorized user verifies admin app works normally | Synthetic/app test, EVID-14 | **Service recovery / availability validated** |
 
-### 16.4. Những điều chưa thể kết luận từ timeline
+### 16.4. What Cannot Yet Be Concluded From This Timeline
 
-Không thể tự khẳng định:
+Do not claim:
 
-- MFA thành công đồng nghĩa test contractor là người trực tiếp thực hiện.
-- Firewall allow nghĩa một request có quyền đã được chấp nhận.
-- IDS alert là cuộc tấn công được xác nhận.
-- Proxy 401 nghĩa không có đường truy cập thứ hai tới app.
-- Các log không thấy data transfer chứng minh tuyệt đối **không có exfiltration**.
-- Account disabled lúc 09:05:45Z đã vô hiệu hóa mọi app/API tokens.
+- Passing MFA proves the contractor personally sat at the keyboard.
+- Firewall allow proves an authorized request succeeded.
+- An IDS alert equals a confirmed attack.
+- Proxy 401 proves no secondary route to the app exists.
+- Absent transfer logs prove **zero exfiltration** globally.
+- Disabling the account at 09:05:45Z killed all app/API tokens.
 
-Nếu có app cookie/token riêng, cần **application session revocation evidence** và kiểm tra alternate paths trong đúng scope. Timeline phải ghi **residual unknowns**.
+If separate app cookies/tokens exist, collect **application session revocation proof** and verify alternate paths in scope. Document **residual unknowns**.
 
-### 16.5. Mốc và độ trễ có thể đo
+### 16.5. Measurable Milestones and Latencies
 
-Với ví dụ:
+From the example:
 
 - **First observed relevant network/identity event:** 08:55:12Z.
 - **Alert created:** 09:02:15Z.
@@ -807,37 +807,37 @@ Với ví dụ:
 - **VPN session termination logged:** 09:06:00Z.
 - **Containment effect verified by bounded test:** 09:06:25Z.
 
-Nếu đo từ first observed event tới alert, độ trễ khoảng **7 phút 3 giây**; từ alert tới negative test xác minh containment là **4 phút 10 giây**. Các chỉ số này **không phải dwell time của attacker**, vì chúng ta chưa xác định initial compromise. Mốc firewall corrected có uncertainty ±5 giây cũng không được diễn giải chính xác tới millisecond.
+Detection lag from first observed event to alert is **7 minutes 3 seconds**; from alert to negative containment verification is **4 minutes 10 seconds**. These figures are **not attacker dwell time**, because initial compromise remains unknown. Nor should the ±5s corrected firewall timestamp be treated as millisecond-exact.
 
-### 16.6. Executive summary ngắn
+### 16.6. Concise Executive Summary
 
-Một bản tóm tắt an toàn có thể nói:
+A sound summary reads:
 
-> Trong ngày 28/11/2026 (UTC), hệ thống ghi nhận phiên VPN test bất thường và một kết nối tới ứng dụng quản trị. Proxy đã trả 401 với request được quan sát. SOC tạo alert lúc 09:02:15Z, vô hiệu hóa account và chấm dứt phiên; kiểm thử xác minh đường VPN mục tiêu không còn khả dụng lúc 09:06:25Z. Chưa có bằng chứng trong các nguồn được kiểm tra rằng thao tác quản trị thành công, nhưng việc đánh giá các đường truy cập khác và app tokens là mục tồn đọng cần xử lý.
+> On 2026-11-28 (UTC), systems observed an anomalous test VPN session and one connection attempt toward the admin application. The proxy returned 401 for the observed request. SOC generated an alert at 09:02:15Z, disabled the account, and terminated the session; verification testing confirmed the targeted VPN path was blocked at 09:06:25Z. Across inspected sources, no evidence indicates successful administrative access, though auditing alternate paths and application tokens remains open work.
 
-Đây là **narrative dựa trên bằng chứng**, không phải ghi “tấn công đã thất bại hoàn toàn” khi vẫn còn những vùng chưa quan sát.
+This is an **evidence-based narrative**, avoiding sweeping assertions like "attack failed completely" while unmonitored paths remain.
 
-## 17. Evidence ledger và timeline table: hai bảng bổ sung cho nhau
+## 17. Evidence Ledger and Timeline Table: Complementary Artifacts
 
-**Evidence ledger** trả lời “dữ liệu gốc nằm ở đâu, do ai thu thập, có nguyên vẹn không?”. **Timeline table** trả lời “bằng chứng này cho thấy điều gì trong chuỗi sự kiện?”. Nên sử dụng hai artifacts có liên kết.
+The **evidence ledger** answers "where are the originals, who pulled them, and are they intact?" The **timeline table** answers "what does this evidence establish in chronological sequence?" Maintain both linked together.
 
-### 17.1. Evidence ledger mẫu
+### 17.1. Sample Evidence Ledger
 
-| Evidence ID | Nguồn | Khoảng dữ liệu | Thu thập | Integrity/handling |
+| Evidence ID | Source | Data Window | Collector | Integrity / Handling |
 | --- | --- | --- | --- | --- |
-| EVID-01 | IdP auth audit export | 08:40–09:15 UTC | IAM responder | File raw, hash, restricted |
+| EVID-01 | IdP auth audit export | 08:40–09:15 UTC | IAM responder | Raw file, hashed, restricted |
 | EVID-02 | VPN session audit | 08:40–09:15 UTC | VPN owner | Read-only export |
-| EVID-03 | NAT translation logs | 08:50–09:15 UTC | Network analyst | Bảo vệ port mapping |
-| EVID-04 | Firewall flow log | 08:50–09:15 UTC | Network analyst | Clock offset evidence liên kết |
-| EVID-05 | IDS alert log | 08:50–09:15 UTC | SOC | Rule/parser version lưu |
-| EVID-06 | Reverse proxy access log | 08:50–09:15 UTC | App owner | URI/token redacted |
-| EVID-07 | SIEM correlation result | 09:00–09:10 UTC | SOC | Rule definition và ingest timestamps |
-| EVID-09 | Incident approval | 09:05 UTC | Incident commander | Người phê duyệt và policy |
-| EVID-12 | Containment negative test | 09:06 UTC | Network + IAM | Test scope, source và result |
+| EVID-03 | NAT translation logs | 08:50–09:15 UTC | Network analyst | Port mappings protected |
+| EVID-04 | Firewall flow log | 08:50–09:15 UTC | Network analyst | Linked clock-offset proof |
+| EVID-05 | IDS alert log | 08:50–09:15 UTC | SOC | Rule/parser version saved |
+| EVID-06 | Reverse proxy access log | 08:50–09:15 UTC | App owner | URIs/tokens redacted |
+| EVID-07 | SIEM correlation output | 09:00–09:10 UTC | SOC | Rule definition and ingest timestamps |
+| EVID-09 | Incident approval | 09:05 UTC | Incident commander | Approver and policy logged |
+| EVID-12 | Containment negative test | 09:06 UTC | Network + IAM | Test scope, source, and result |
 
-**Hash và tên file thật** chỉ được điền sau khi artifact được thu theo quy trình; không bịa hash để trang trí. Với log có PII, ledger có thể dùng **opaque evidence ID** thay đường dẫn lưu trữ nhạy cảm.
+**Real hashes and filenames** are populated only after collecting artifacts per procedure; never invent placeholder hashes for decoration. For PII-heavy logs, use **opaque evidence IDs** instead of exposing sensitive paths.
 
-### 17.2. Timeline change log
+### 17.2. Timeline Change Log
 
 ~~~text
 TL-0004
@@ -848,35 +848,35 @@ TL-0004
   Reviewer: network-analyst / source EVID-CLOCK-01
 ~~~
 
-Ví dụ cho thấy **kết luận có thể thay đổi**, nhưng bản evidence gốc không được chỉnh sửa.
+**Interpretations may evolve**, yet original evidence stays immutable.
 
-### 17.3. Event ID và reference policy
+### 17.3. Stable Event IDs and Referencing Policy
 
-Mỗi timeline row nên có **stable ID** như TL-0004. Khi một điều tra viên viết “evidence TL-0004 contradicted by TL-0011”, cả nhóm biết đúng mốc được nhắc tới, dù timeline được sắp lại sau hiệu chỉnh.
+Give every timeline row a **stable ID** like `TL-0004`. When an investigator writes "TL-0004 contradicted by TL-0011," everyone resolves the exact milestone even if rows re-sort after clock calibration.
 
-## 18. Chuẩn hóa, deduplication và tổng hợp không làm mất chứng cứ
+## 18. Normalization, Deduplication, and Aggregation Without Evidence Loss
 
-### 18.1. Vấn đề log trùng lặp
+### 18.1. Handling Duplicate Logs
 
-Một SIEM có thể nhận cùng event hai lần do collector retry, một firewall có **flow open/flow close**, một IDS tạo nhiều alerts cho một stream, và một app ghi **retry** thành nhiều request attempts. Các loại trùng này không giống nhau.
+SIEMs double-ingest on collector retries, firewalls emit **flow open / flow close**, IDSs fire multiple alerts per stream, and apps log **retries** as distinct requests. Handle each differently:
 
-| Hiện tượng | Có nên gộp? | Cách giữ evidence |
+| Phenomenon | Should You Dedupe/Merge? | Preserving Evidence |
 | --- | --- | --- |
-| **Collector duplicate của cùng source_event_id** | Có thể dedupe ở analytics | Giữ raw copies hoặc ingest references |
-| **Flow start và flow end** | Không xóa một chiều | Gộp thành lifecycle summary có start/end |
-| **Nhiều IDS alerts một TCP session** | Có thể aggregate thành alert burst | Count, first/last, rule IDs |
-| **TCP retransmission** | Không coi request mới | Keep TCP metrics, không nhân đôi app operations |
-| **HTTP client retry** | Không gộp thành một attempt | Link retry group/transaction ID |
-| **Cùng user login hai VPN gateways** | Không gộp | Hai sessions riêng cần điều tra |
-| **Hai events có cùng timestamp precision một giây** | Không gộp tự động | Sắp thứ tự chưa chắc, lưu sequence if available |
+| **Collector duplicate of identical `source_event_id`** | Safe to dedupe in analytics | Retain raw copies or ingest references |
+| **Flow start and flow end** | Never delete one side | Merge into lifecycle summary holding start/end |
+| **Multiple IDS alerts on one TCP session** | Aggregate into alert burst | Retain count, first/last times, rule IDs |
+| **TCP retransmissions** | Do not count as new requests | Keep TCP health counters without inflating app ops |
+| **HTTP client retries** | Never collapse into one try | Link under retry group / transaction ID |
+| **Same user hitting two VPN gateways** | Never merge | Separate sessions requiring review |
+| **Two events sharing 1s timestamp precision** | Never auto-merge | Ordering uncertain; keep sequence ID if present |
 
-### 18.2. Định danh nguồn và version
+### 18.2. Source Identifiers and Versioning
 
-Một hệ có thể tạo **event ID không duy nhất toàn cầu**. Khi dedupe, nên dùng **source ID + source_event_id + version/time range**, kết hợp parser-specific constraints. Một regex theo text message có thể làm mất hai event thật chỉ vì cùng nội dung.
+Single systems can generate **non-globally-unique event IDs**. Dedupe strictly by **`source_id` + `source_event_id` + version/window**, honoring parser semantics. Regex matching solely on message strings risks dropping distinct real events.
 
-### 18.3. Log suppression và summary
+### 18.3. Log Suppression and Burst Summaries
 
-Nếu một source gửi hàng trăm nghìn events, timeline có thể ghi:
+When a source floods hundreds of thousands of lines, summarize cleanly:
 
 ~~~text
 09:00–09:03Z
@@ -885,17 +885,17 @@ Nếu một source gửi hàng trăm nghìn events, timeline có thể ghi:
   No single alert is treated as confirmed successful exploitation.
 ~~~
 
-**Không đổi sự kiện tổng hợp thành fact “1,824 cuộc tấn công thành công”**. Chỉ có 1.824 rule matches theo điều kiện log.
+**Never rewrite an aggregated summary as "1,824 successful attacks."** It shows 1,824 rule matches under log conditions.
 
-### 18.4. Data freshness và late arrivals
+### 18.4. Data Freshness and Late Arrivals
 
-Khi source gửi log trễ, một event mới có thể được chèn vào **giữa timeline cũ**, không phải cuối cùng. Dashboard cần **event-time ordering** và chỉ ra time của lần cập nhật/sửa. Incident report có thể **freeze tại cutoff** kèm ghi chú nguồn nào chưa đồng bộ.
+Delayed sources insert records into the **middle of older timelines**, not the tail. Views must **sort by event time** and show last-updated revision tags. Reports may **freeze at a cutoff** while noting any unsynced sources.
 
-## 19. Nguồn thời gian không đáng tin, thiếu log và mốc bất định
+## 19. Unreliable Time Sources, Missing Logs, and Uncertain Intervals
 
-### 19.1. Khoảng thời gian thay vì một giây giả
+### 19.1. Use Intervals Instead of Fabricated Seconds
 
-Nếu chỉ biết thiết bị OT xảy ra lỗi **trong khoảng 10:00–10:05**, viết:
+If an OT device only logs faults **inside the 10:00–10:05 window**, record:
 
 ~~~text
 Event time range: 2026-11-28T10:00:00Z .. 10:05:00Z
@@ -903,49 +903,49 @@ Reason: source logs only interval-based aggregate
 Confidence: time window, not point timestamp
 ~~~
 
-Không chọn 10:02:30Z rồi hiển thị như timestamp đo được. Có thể dùng **estimated midpoint** cho visualization nhưng bắt buộc gắn uncertainty/range và không dùng nó để chứng minh thứ tự nhân quả với sự kiện ở 10:03.
+Never pick `10:02:30Z` and present it as a measured instant. Charts may plot an **estimated midpoint** only if tagged with its range/uncertainty—never use it to prove causality against an event at 10:03.
 
-### 19.2. Unknown intervals
+### 19.2. Unknown Intervals
 
-Trong timeline, nên ghi rõ:
+Explicitly log blind spots:
 
-- Sensor S2 mất packets 09:10–09:13.
-- EDR trên endpoint E5 offline 09:00–09:25.
-- Cloud flow logs có sampling và delayed delivery.
-- Firewall rotated logs trước thời điểm cần tra.
-- Proxy log có thiếu region hoặc request IDs.
+- Sensor S2 dropped packets 09:10–09:13.
+- EDR on endpoint E5 offline 09:00–09:25.
+- Cloud flow logs sampled with delayed delivery.
+- Firewall rotated logs before export window.
+- Proxy logs lacked region or request ID fields.
 
-Một khoảng **không có bằng chứng** có thể mang **rủi ro chưa biết**, không mặc định chứng minh không có hoạt động.
+An **interval lacking evidence** carries **unknown risk**, never automatic proof of inactivity.
 
-### 19.3. Tách “không thấy”, “bị chặn” và “không xảy ra”
+### 19.3. Separating "Not Observed," "Blocked," and "Did Not Occur"
 
-| Kết luận | Yêu cầu bằng chứng |
+| Conclusion | Required Proof |
 | --- | --- |
-| **Không thấy event trong nguồn S** | Query/scope/retention của S rõ, đã chạy và được ghi |
-| **Control đã chặn action X** | Policy deny + dataplane/app negative outcome trong test/sự kiện |
-| **Không có action X trong toàn bộ sự cố** | Cần coverage và khả năng loại trừ rất mạnh; thường khó khẳng định tuyệt đối |
-| **Chưa xác định action X** | Chính xác khi chưa có đủ evidence |
+| **Event not seen in source S** | Query/scope/retention of S verified, executed, and logged |
+| **Control blocked action X** | Policy deny + dataplane/app negative test or failure evidence |
+| **Action X never happened globally** | Extremely strong broad coverage and exclusion; rarely provable absolutely |
+| **Action X undetermined** | Accurate whenever evidence is insufficient |
 
-### 19.4. Thứ tự mâu thuẫn khi clock có sai số
+### 19.4. Ambiguous Ordering Under Clock Uncertainty
 
-Giả sử:
+Suppose:
 
 ~~~text
 Event A corrected: 09:01:10Z +/- 20s
 Event B corrected: 09:01:15Z +/-  2s
 ~~~
 
-Khoảng của A là **09:00:50–09:01:30**, B là **09:01:13–09:01:17**. Chúng **overlap**; không thể chứng minh A trước B dựa trên timestamps alone. Muốn xác định thứ tự cần **causal link, sequence ID, synchronized source hoặc evidence khác**.
+A spans **09:00:50–09:01:30**; B spans **09:01:13–09:01:17**. They **overlap**, so timestamps alone cannot prove A preceded B. Proving order requires a **causal link, sequence ID, synced reference, or corroborating proof**.
 
-### 19.5. Không ép dữ liệu khớp narrative
+### 19.5. Never Force Evidence to Fit a Narrative
 
-Một đội có thể tìm evidence ban đầu phù hợp giả thuyết “credential abuse”, nhưng log sau đó cho thấy test scanner được phê duyệt. Timeline phải cho phép **downgrade hypothesis** và ghi việc false positive được xác nhận. Độ tin cậy của báo cáo phụ thuộc khả năng **sửa kết luận công khai**, không giữ mọi alert là attack.
+Early indicators may fit "credential abuse," yet later logs reveal an approved test scanner. Timelines must support **downgrading hypotheses** and marking confirmed false positives. Credibility rests on **revising conclusions openly**, not branding every alert an attack.
 
-## 20. Decision log và response timeline phải được nối nhưng không trộn
+## 20. Decision Logs and Response Timelines Stay Linked, Never Mixed
 
-Một **decision log** lưu **ai quyết định điều gì, dựa trên evidence nào, rủi ro gì được chấp nhận và mốc thi hành nào được yêu cầu**. Một **timeline** cho biết events và hiệu lực theo thời gian.
+A **decision log** captures **who decided what, on which evidence, accepted risks, and required execution targets**. A **timeline** tracks events and real-world effects over time.
 
-### 20.1. Decision record mẫu
+### 20.1. Example Decision Record
 
 ~~~yaml
 decision_id: DEC-LAB-009
@@ -964,169 +964,169 @@ effectiveness_ref: EVID-12
 status: "verified_in_scope"
 ~~~
 
-Đây là **cấu trúc ví dụ**, không phải một thay đổi thực tế. Một quyết định real-world cần **approval theo playbook/độ nghiêm trọng**, đặc biệt khi có thể làm gián đoạn khách hàng hoặc nhiều services.
+This is an **illustrative structure**, not a live edit. Real-world decisions follow **playbook/severity approvals**, especially when customer or multi-service disruption is possible.
 
-### 20.2. Ba loại mốc hành động
+### 20.2. Three Action Milestones
 
-- **Decision/approval:** người có thẩm quyền chọn một hành động.
-- **Implementation/configuration:** hệ thống nhận/apply thay đổi.
-- **Effectiveness verification:** negative/positive control cho thấy tác dụng mong muốn.
+- **Decision / approval:** authorized leader selects an action.
+- **Implementation / config change:** systems accept/apply the update.
+- **Effectiveness verification:** negative/positive checks prove desired impact.
 
-Với firewall, **API success** không nhất thiết đồng nghĩa rule được áp trên mọi dataplane nodes. Với IAM, **account disabled** không đảm bảo app session cookie hoặc API token cũ bị vô hiệu ngay.
+On firewalls, **API success** doesn't prove every dataplane node applied the rule. In IAM, **account disabled** doesn't prove app cookies or API tokens stopped working immediately.
 
-### 20.3. Mốc undo/rollback
+### 20.3. Logging Undo / Rollback
 
-Nếu thay đổi được rollback, phải ghi:
+Whenever rolling back a change, record:
 
-- Ai ra quyết định và tại sao rollback.
-- Thời gian rollback request, deploy, effective.
-- Kết quả kiểm thử sau rollback.
-- Rủi ro bảo mật có quay trở lại không và compensating control.
+- Who ordered the rollback and why.
+- Rollback request, deploy, and effective timestamps.
+- Post-rollback test outcomes.
+- Whether prior security exposure returned and what compensating control exists.
 
-Một timeline không ghi rollback dễ khiến hậu kiểm nhầm rằng một rule vẫn đang áp dụng suốt incident.
+Omitting rollbacks makes postmortems wrongly assume a control stayed active throughout the incident.
 
-### 20.4. Giao tiếp với business owner
+### 20.4. Communicating With Business Owners
 
-Thông báo như “dịch vụ đã phục hồi” nên gắn với **application/business SLO checks**, không chỉ firewall rule đã rollback. Timeline giúp tách **network restored**, **app healthy**, **business transaction confirmed** và **incident closed**.
+Statements like "service recovered" must tie to **application/business SLO verification**, not merely reverting a firewall edit. Timelines cleanly separate **network restored**, **app healthy**, **business transaction confirmed**, and **incident closed**.
 
-## 21. Runbook lập timeline từ lúc mở incident đến khi chốt báo cáo
+## 21. Timeline Runbook: From Incident Opening to Closure
 
-### Giai đoạn A — Xác định mục đích và phạm vi
+### Phase A — Define Purpose and Scope
 
-1. Ghi **incident ID, severity, incident commander, network/service owners** và thời điểm bắt đầu điều tra.
-2. Viết câu hỏi điều tra: **initial access? unauthorized connectivity? outage? data exposure? containment effective?**
-3. Xác định **assets, identities, VLAN/VPC, gateways, VPN, ports/protocols** liên quan.
-4. Đặt **working time window** đủ bao phủ precursor và hậu quả; không chỉ vài phút quanh alert.
-5. Chỉ rõ **quyền truy cập log/PCAP**, retention, PII handling và những hệ thống không được phép chủ động kiểm tra.
-6. Mở **evidence ledger** và **decision log** ngay từ đầu.
+1. Record **incident ID, severity, incident commander, network/service owners**, and start time.
+2. Write investigative questions: **initial access? unauthorized reachability? outage? data exposure? containment effective?**
+3. List involved **assets, identities, VLANs/VPCs, gateways, VPNs, ports/protocols**.
+4. Set a **working time window** wide enough for precursors and aftermath—not just minutes around the alert.
+5. Clarify **log/PCAP access rules**, retention, PII handling, and off-limits systems.
+6. Open the **evidence ledger** and **decision log** immediately.
 
-### Giai đoạn B — Thu evidence theo thứ tự ưu tiên
+### Phase B — Collect Evidence in Priority Order
 
-1. Xác định logs **dễ bị ghi đè/rotation**: firewall buffers, volatile devices, endpoint memory/connection state nếu playbook cho phép.
-2. Export read-only **IdP/VPN/NAT/firewall/IDS/cloud/app logs** trong cửa sổ đã xác định.
-3. Thu **clock sync status/timezone** cho từng nguồn, không chỉ raw timestamps.
-4. Lưu **event IDs, parser versions, original query, collector time**, tạo hashes theo quy trình.
-5. Xem **sensor coverage, packet loss, sampling và ingest delays**; không tạo khoảng trống âm thầm.
-6. Tách **raw evidence** khỏi bản đã normalize hoặc redacted.
+1. Prioritize logs **at risk of overwrite/rotation**: firewall ring buffers, volatile devices, and endpoint memory/socket state if runbooks permit.
+2. Pull read-only exports from **IdP/VPN/NAT/firewall/IDS/cloud/app logs** across the window.
+3. Capture **clock sync status/timezones** per source—not raw timestamps alone.
+4. Save **event IDs, parser versions, exact queries, collector time**, and compute procedural hashes.
+5. Check **sensor coverage, packet loss, sampling, and ingest lag**; never leave silent gaps.
+6. Keep **raw evidence** separate from normalized or redacted copies.
 
-### Giai đoạn C — Normalize và xây timeline sơ bộ
+### Phase C — Normalize and Draft Preliminary Timeline
 
-1. Convert timestamps về **UTC** nhưng giữ raw timestamp, timezone và precision.
-2. Gắn clock offset và **uncertainty interval** khi có evidence.
-3. Phân loại event types: auth, network, detection, configuration, user action, containment, recovery.
-4. Đặt **stable timeline event IDs** và evidence refs.
-5. Sắp theo **corrected event time**; nếu các khoảng chồng lấp, không ép thứ tự.
-6. Gộp duplicate collector records có kiểm soát, không xóa application retries.
+1. Convert timestamps to **UTC** while retaining raw timestamps, timezones, and precision.
+2. Apply **clock offsets and uncertainty intervals** wherever evidenced.
+3. Classify events: auth, network, detection, config, user action, containment, recovery.
+4. Assign **stable timeline event IDs** and evidence refs.
+5. Sort by **corrected event time**; do not force ordering across overlapping uncertainty intervals.
+6. Dedupe collector duplicates carefully without erasing genuine application retries.
 
-### Giai đoạn D — Correlate và xác minh
+### Phase D — Correlate and Verify
 
-1. Nối **identity ↔ VPN session ↔ assigned IP ↔ NAT mapping ↔ firewall flow ↔ app** bằng khóa đáng tin.
-2. Kiểm tra **network hop changes** qua proxy/load balancer/mesh.
-3. Tìm **negative evidence/counterexamples** phản bác giả thuyết.
-4. Đánh dấu mọi attribution là **observed/corroborated/inferred/unknown**.
-5. Thu **app/business audit** khi cần chứng minh thao tác dữ liệu, không suy từ TLS bytes.
-6. Đưa mọi mâu thuẫn thời gian/source vào danh sách review, không tự bỏ qua.
+1. Link **identity ↔ VPN session ↔ leased IP ↔ NAT mapping ↔ firewall flow ↔ app** via reliable keys.
+2. Check **network hop shifts** through proxies, load balancers, and meshes.
+3. Hunt for **negative evidence / counterexamples** challenging working theories.
+4. Tag every attribution **observed / corroborated / inferred / unknown**.
+5. Pull **app/business audits** when proving data actions rather than inferring from TLS bytes.
+6. Queue all clock/source contradictions for review—never sweep them aside.
 
-### Giai đoạn E — Ghi và xác minh các biện pháp xử lý
+### Phase E — Log and Verify Mitigations
 
-1. Ghi **decision maker, approval, planned action và expected impact**.
-2. Ghi **command/config request time và applied time** từ audit.
-3. Có thể dùng **authorized negative test, session termination check và positive service test** để biết control thực có hiệu lực.
-4. Theo dõi **credential revocation, session invalidation, rule propagation, device isolation** theo đúng loại control.
-5. Ghi **rollback/failover/recovery timeline** và các mốc dịch vụ được người dùng xác nhận.
-6. Tách **temporary containment** khỏi **permanent remediation**, có owner/expiry khi dùng exception.
+1. Record **decision maker, approval, planned action, and expected effect**.
+2. Record **command/config request and applied timestamps** from audits.
+3. Run **authorized negative tests, session termination checks, and positive service checks** to confirm effectiveness.
+4. Track **credential revocation, session invalidation, rule convergence, and host isolation** accurately per control.
+5. Record **rollback/failover/recovery milestones** and user-verified service checks.
+6. Separate **temporary containment** from **permanent remediation**, setting owners/expirations on exceptions.
 
-### Giai đoạn F — Chốt timeline, review và truyền thông
+### Phase F — Finalize, Review, and Communicate
 
-1. Hoàn thiện bản **technical verified timeline** cùng uncertainty/unknowns.
-2. Lập **executive summary** không phóng đại kết quả.
-3. Bảo đảm **evidence refs mở được bởi người có quyền**, raw file hashes và access logs được giữ.
-4. Rà **PII/credential redaction**, external disclosure process nếu liên quan.
-5. Review **MTTD/MTTC/recovery metrics** với định nghĩa rõ.
-6. Giao **corrective actions, owners, priorities, review dates**.
-7. Đóng incident chỉ theo tiêu chí đã thống nhất, không vì timeline “đẹp” hoặc alert tự hết.
+1. Publish the **verified technical timeline** with uncertainties and unknowns intact.
+2. Write a **non-exaggerated executive summary**.
+3. Confirm **authorized readers can resolve evidence refs**, with hashes and access audits intact.
+4. Verify **PII/credential redaction** and external disclosure steps if applicable.
+5. Compute **MTTD/MTTC/recovery metrics** under explicit definitions.
+6. Assign **corrective actions, owners, priorities, and review dates**.
+7. Close incidents strictly against agreed criteria—never simply because a timeline looks tidy or alerts quieted down.
 
-## 22. Công cụ và lệnh chỉ đọc phục vụ xây timeline
+## 22. Read-Only Tools and Commands for Building Timelines
 
-Các ví dụ ở mục này **được trình bày để người học thực hành trên file log thử thuộc quyền sở hữu**, không chạy trên dự án hiện tại. Không dùng lệnh bên dưới để đọc toàn ổ đĩa, log của người khác hoặc nơi chứa secrets không được cấp quyền.
+Examples below are **for practicing on your own sample/test log files**, not running against unrelated projects. Never scan whole disks, other users' logs, or unpermitted secret stores.
 
-### 22.1. Linux: xem dải timestamp trong log văn bản
+### 22.1. Linux: Searching Timestamp Windows in Text Logs
 
 ~~~bash
-# Ví dụ chỉ đọc local lab log; phải biết timezone/format thực của file.
-# Không dùng grep output làm kết luận khi timestamp thiếu timezone.
+# Read-only check on local lab logs; know the file's real timezone/format.
+# Never treat grep output as definitive when timestamps lack timezones.
 grep '2026-11-28T09:' incident-lab.log
 ~~~
 
-**Giới hạn:** grep là text search, không chuẩn hóa time. Nếu log có **UTC+07, epoch milliseconds hoặc multiline events**, một grep theo chuỗi giờ có thể bỏ sót hoặc nhầm record.
+**Limitation:** `grep` performs plain text search without time normalization. Logs mixing **UTC+07, epoch milliseconds, or multiline events** can be missed or misparsed.
 
-### 22.2. Linux: xác minh trạng thái đồng bộ giờ
+### 22.2. Linux: Checking Clock Sync State
 
 ~~~bash
-# Chỉ kiểm tra trên host lab có quyền, không thay đổi cấu hình.
+# Run read-only strictly on authorized lab hosts without changing settings.
 timedatectl status
 timedatectl timesync-status
 ~~~
 
-Tùy distro/systemd và công cụ NTP đang chạy, một lệnh có thể không hỗ trợ hoặc không phản ánh toàn bộ chất lượng clock. Nếu dùng chrony trong môi trường có quyền:
+Depending on distro, systemd, and NTP daemon, one command may be unsupported or incomplete. Where chrony runs in an authorized environment:
 
 ~~~bash
 chronyc tracking
 chronyc sources -v
 ~~~
 
-Các lệnh này phục vụ **quan sát time synchronization**. Đừng tự kết luận mọi log trước đó đều đúng giờ chỉ vì NTP **đang synchronized ở thời điểm điều tra**.
+These inspect **live time sync**. Never assume historical logs two hours earlier were accurate solely because NTP **looks synced right now**.
 
-### 22.3. PowerShell: xem timezone trên máy được phép quản trị
+### 22.3. PowerShell: Checking Timezone on Authorized Hosts
 
 ~~~powershell
-# Read-only, trên Windows lab do bạn sở hữu.
+# Read-only, on a Windows lab host you own.
 Get-Date -Format o
 Get-TimeZone
 w32tm /query /status
 ~~~
 
-**Get-Date** là giờ máy ở thời điểm chạy, không thay thế bằng chứng lịch sử về clock offset. W32Time status chỉ hỗ trợ đánh giá; khi thiết bị đã bị drift trong quá khứ, cần **time service event logs** hoặc nguồn tham chiếu khác.
+**`Get-Date`** reports current local clock, not historical skew proof. `w32tm` status aids triage; past drift requires **time-service event logs** or reference comparisons.
 
-### 22.4. PowerShell: normalize ISO timestamp có offset
+### 22.4. PowerShell: Normalizing an ISO Timestamp With Offset
 
 ~~~powershell
-# Chỉ dùng dữ liệu giả, không mở file dự án khác.
+# Synthetic data only; do not open unrelated project files.
 $raw = '2026-11-28T16:10:30+07:00'
 $time = [DateTimeOffset]::Parse(
     $raw,
     [System.Globalization.CultureInfo]::InvariantCulture
 )
 $time.ToUniversalTime().ToString('o')
-# Kỳ vọng: 2026-11-28T09:10:30.0000000+00:00
+# Expected: 2026-11-28T09:10:30.0000000+00:00
 ~~~
 
-Với timestamp **không có timezone**, không nên parse và ngầm giả local system zone rồi coi kết quả là UTC đúng. Phải có **source timezone** đáng tin hoặc giữ giá trị chưa chuẩn hóa.
+For timestamps **lacking timezones**, never parse with implicit local system defaults and label the output valid UTC. Either verify the **source timezone** or keep it marked unnormalized.
 
-### 22.5. PowerShell: kiểm tra hash của artifact
+### 22.5. PowerShell: Checking Artifact Hashes
 
 ~~~powershell
-# Read-only với artifact thuộc phạm vi được cấp quyền.
+# Read-only on authorized artifacts in scope.
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\incident-lab.jsonl'
 ~~~
 
-Hash chỉ kiểm tra **bytes tại thời điểm tính**; không xác thực bản ghi đã được sinh từ thiết bị đáng tin hoặc đủ log.
+Hashing verifies **bytes at calculation time**; it doesn't confirm trustworthy log generation or completeness.
 
-### 22.6. jq: xem event time mà không thay raw file
+### 22.6. jq: Extracting Event Times Without Touching Raw Files
 
 ~~~bash
-# Input: JSON Lines test events đã sanitize.
-# jq -r chỉ in ba field từ các record, không chỉnh nguồn.
+# Input: sanitized JSON Lines test events.
+# jq -r prints three fields read-only without modifying source data.
 jq -r '[.event_time_utc, .source_system, .event_name] | @tsv' \
   incident-lab.jsonl
 ~~~
 
-Lệnh này không tự sắp thứ tự đúng nếu timestamps có chất lượng không đồng nhất. Chỉ nên sort sau khi **normalize UTC và đánh dấu uncertainty**.
+This will not order events properly if timestamp quality varies. Sort strictly after **UTC normalization and uncertainty tagging**.
 
-### 22.7. TShark: packet timestamps và TCP flows trong lab
+### 22.7. TShark: Packet Timestamps and TCP Flows in Lab Captures
 
 ~~~bash
-# PCAP do bạn tự capture trong lab, giới hạn field xuất.
+# Lab PCAP you captured yourself, extracting minimal fields.
 tshark -r incident-lab.pcapng \
   -T fields \
   -e frame.time_epoch \
@@ -1135,19 +1135,19 @@ tshark -r incident-lab.pcapng \
   -e tcp.flags
 ~~~
 
-TShark đọc packet timestamps của capture, không tự biết **clock skew tại máy capture**, NAT mapping hoặc user identity. Trường TCP sẽ trống đối với UDP/QUIC; phải phân loại transport trước khi diễn giải.
+TShark reads capture-host timestamps without knowing **capture clock skew**, NAT translations, or user identities. TCP fields appear empty for UDP/QUIC—separate transport layers before interpreting.
 
-### 22.8. Giữ truy vấn và output reference
+### 22.8. Retaining Queries and Output References
 
-Khi một analyst dùng SIEM/EDR console, ghi **query string/filter, UTC range, source index, role, execution time, result count và export hash/reference**. Nếu sau này data retention xóa log, tổ chức vẫn có thể biết **bộ bằng chứng nào được xem lúc quyết định**.
+Whenever analysts query SIEM/EDR consoles, save **exact query strings/filters, UTC range, target index, role, execution timestamp, result count, and export hash/reference**. Even after retention purges raw logs, teams retain proof of **what evidence informed each decision**.
 
-## 23. Ví dụ truy vấn chỉ đọc và những lỗi khi lọc dữ liệu
+## 23. Read-Only Query Examples and Data-Filtering Pitfalls
 
-### 23.1. SQL minh họa sau khi đã normalize
+### 23.1. Illustrative Post-Normalization SQL
 
 ~~~sql
--- PSEUDO-SQL chỉ để diễn giải; không chạy lên production.
--- Giả định event_time_utc đã được chuẩn hóa và kiểm tra quality.
+-- PSEUDO-SQL for illustration only; do not run against production.
+-- Assumes event_time_utc has been normalized and quality-checked.
 SELECT
     incident_id,
     timeline_event_id,
@@ -1162,12 +1162,12 @@ WHERE incident_id = 'INC-LAB-2026-009'
 ORDER BY event_time_utc, timeline_event_id;
 ~~~
 
-**ORDER BY** chỉ sắp các point values hiển thị; nếu các time intervals overlap hoặc precision khác nhau, cần **hiển thị uncertainty và không tuyên bố thứ tự chắc chắn**.
+**`ORDER BY`** sorts point values visually; wherever time intervals overlap or precision differs, **display uncertainty and avoid claiming deterministic order**.
 
-### 23.2. Tìm ingest delay lớn
+### 23.2. Spotting Large Ingest Delays
 
 ~~~sql
--- PSEUDO-SQL: cú pháp interval/difference tùy SQL engine.
+-- PSEUDO-SQL: interval/diff syntax varies by SQL engine.
 SELECT event_id, source_system, event_time_utc, ingest_time_utc,
        ingestion_delay_seconds
 FROM normalized_telemetry
@@ -1175,9 +1175,9 @@ WHERE ingestion_delay_seconds > 60
 ORDER BY ingestion_delay_seconds DESC;
 ~~~
 
-Ingestion delay lớn có thể do **queue/network retries/agent offline**. Nếu source clock sai, phép đo delay cũng có thể sai. Kiểm tra **clock quality** trước khi giải thích.
+Large ingestion delays indicate **queues, network retries, or offline agents**—yet skewed source clocks also distort calculated lag. Verify **clock quality** before explaining delays.
 
-### 23.3. Tìm duplicate source IDs một cách cẩn thận
+### 23.3. Checking Duplicate Source IDs Carefully
 
 ~~~sql
 SELECT source_system, source_record_id, COUNT(*) AS copy_count
@@ -1187,11 +1187,11 @@ GROUP BY source_system, source_record_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Kết quả cho thấy candidate duplicates, **chưa chứng minh** tất cả record trùng đều là collector retries nếu source ID có thể được tái sử dụng hoặc event lifecycle có phiên bản.
+Matches indicate candidate duplicates, **not automatic proof** of collector retries if source IDs recycle or events emit versioned lifecycle updates.
 
-### 23.4. Không sort string timestamp đa định dạng
+### 23.4. Never Lexically Sort Mixed-Format Timestamps
 
-Một phép sort từ điển trên:
+Sorting strings lexically across:
 
 ~~~text
 2026-11-28 16:10:30
@@ -1200,21 +1200,21 @@ Một phép sort từ điển trên:
 173278... (epoch-like representation)
 ~~~
 
-không thể đảm bảo thứ tự thời gian thực. Cần **parse theo source format** và chuẩn hóa timestamps có offset/timezone. Những giá trị thiếu timezone phải được **flag**, không âm thầm đưa vào cùng trục.
+cannot produce true chronological order. Always **parse per source format** and normalize offset-aware timestamps. Flag missing timezones instead of blending them onto one axis.
 
-### 23.5. Bắt lỗi đơn vị epoch
+### 23.5. Catching Epoch Unit Mismatches
 
-Unix time có thể được xuất dưới dạng **seconds, milliseconds, microseconds hoặc nanoseconds**. Nhầm milliseconds thành seconds khiến timestamp thành ngày vô lý. Cần dựa vào **schema** và có sanity checks với incident window; không đoán đơn vị chỉ bằng số chữ số trong mọi trường hợp.
+Unix timestamps arrive in **seconds, milliseconds, microseconds, or nanoseconds**. Treating milliseconds as seconds shifts dates wildly. Verify units against **schema definitions** and incident window sanity checks—never guess purely by digit count.
 
-### 23.6. Log parsing multiline
+### 23.6. Multiline Log Parsing
 
-Một stack trace hay một application audit record có thể gồm nhiều dòng. Nếu import mỗi dòng thành event riêng, timeline sẽ xuất hiện timestamp thiếu ngữ cảnh hoặc body text bị coi là event. Parser phải **nhận đúng record boundary**, có source ID và test fixtures.
+Stack traces or detailed app audit records span multiple lines. Splitting each line into a separate event creates orphan text fragments and broken timestamps. Parsers must honor **true record boundaries**, preserve source IDs, and pass test fixtures.
 
-## 24. Các metric IR lấy từ timeline và điều kiện đo
+## 24. IR Metrics Derived From Timelines and Measurement Rules
 
-### 24.1. Time-to-detect và time-to-contain
+### 24.1. Time-to-Detect and Time-to-Contain
 
-Định nghĩa minh họa:
+Illustrative formulas:
 
 \[
 T_{\mathrm{detect}} = t_{\mathrm{alert/confirmation}} -
@@ -1226,61 +1226,61 @@ T_{\mathrm{contain}} = t_{\mathrm{containment\ effective}} -
                        t_{\mathrm{detection/declared}}
 \]
 
-Các mốc phải **được định nghĩa thống nhất**. Một tổ chức có thể chọn **alert created** hay **analyst confirmed** làm điểm kết thúc detection latency; không trộn hai định nghĩa giữa các kỳ báo cáo.
+Endpoints must **stay consistently defined**. An organization may anchor detection end at **alert created** or **analyst confirmed**—never mix definitions across reporting periods.
 
-### 24.2. Dwell time
+### 24.2. Dwell Time
 
-**Dwell time** thường đề cập khoảng thời gian đối thủ có mặt/hoạt động trong hệ thống trước khi được phát hiện hoặc loại bỏ, tùy định nghĩa tổ chức. Nó **không thể được xác định chính xác** chỉ từ first observed alert nếu initial compromise còn unknown. Nên dùng **estimated interval + confidence**, không đưa một con số chính xác giả.
+**Dwell time** generally measures how long an adversary resided/operated before detection or eviction, per internal policy. It **cannot be pinned precisely** from the first alert alone while initial entry stays unknown. Report an **estimated interval + confidence** rather than a fabricated exact figure.
 
-### 24.3. Recovery time và business impact
+### 24.3. Recovery Time and Business Impact
 
-Recovery có nhiều lớp:
+Recovery spans layers:
 
-- **Network connectivity restored**: route/firewall/TLS/gateway hoạt động.
-- **Application SLO restored**: synthetic/real-user tests đạt mục tiêu.
-- **Business operation confirmed**: transaction workflow quan trọng chạy được.
-- **Security controls restored**: những protections tạm bypass đã được khôi phục/compensated.
+- **Network connectivity restored:** routes, firewalls, TLS, and gateways pass traffic.
+- **Application SLO restored:** synthetic and real-user checks meet targets.
+- **Business operation confirmed:** core transaction workflows succeed.
+- **Security controls restored:** temporary bypasses are removed or compensated.
 
-Không kết luận sự cố khắc phục hoàn toàn chỉ vì ping/traceroute thành công nếu app vẫn trả lỗi hoặc access policy còn fail-open.
+Never declare full resolution just because ping/traceroute works while apps error or controls stay fail-open.
 
-### 24.4. Metric của bài học, không chỉ kết quả IR
+### 24.4. Measuring Timeline Quality, Not Only IR Speed
 
-Đội IR có thể theo dõi chất lượng ghi timeline:
+IR teams can track timeline rigor via:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Evidence-linked event percentage** | Tỷ lệ dòng timeline có source evidence reference |
-| **Time normalized with known zone** | Tỷ lệ timestamp xác định được timezone/offset |
-| **Clock-quality coverage** | Số hệ log quan trọng có bằng chứng NTP/clock status |
-| **Unknown/contradicted events** | Các mốc còn nghi ngờ cần review |
-| **Timeline update lag** | Thời gian từ source event ingest tới lần cập nhật timeline |
-| **Containment effect verification rate** | Tỷ lệ hành động có dataplane/session-level confirmation |
-| **Preserved raw artifacts** | Tỷ lệ evidence có provenance/integrity controls |
-| **Source coverage** | Số vùng mạng/identity/app bắt buộc có telemetry phù hợp |
+| **Evidence-linked event percentage** | Share of timeline rows backed by source evidence refs |
+| **Time normalized with known zone** | Share of timestamps with verified timezone/offset |
+| **Clock-quality coverage** | Share of key log systems with NTP/clock proof |
+| **Unknown / contradicted events** | Disputed items queued for review |
+| **Timeline update lag** | Time from source ingest to timeline update |
+| **Containment effect verification rate** | Share of controls verified at dataplane/session level |
+| **Preserved raw artifacts** | Share of evidence covered by provenance/integrity controls |
+| **Source coverage** | Required network/identity/app zones with live telemetry |
 
-**Chất lượng timeline tốt không đồng nghĩa incident rủi ro thấp**, nhưng giúp điều tra và quyết định ít sai hơn.
+**A rigorous timeline doesn't mean an incident was low-risk**, yet it cuts investigative errors and poor decisions dramatically.
 
-## 25. Tổ chức phối hợp và trách nhiệm review
+## 25. Coordination Structure and Review Responsibilities
 
-### 25.1. Vai trò
+### 25.1. Roles
 
-| Vai trò | Trách nhiệm trên timeline |
+| Role | Timeline Responsibility |
 | --- | --- |
-| **Incident commander** | Xác định severity, mục tiêu, quyết định containment và status updates |
-| **Timeline owner / scribe** | Giữ một timeline chính, stable IDs, change history, evidence links |
-| **SOC analyst** | Thu IDS/SIEM/EDR/identity events, phân loại alerts |
-| **Network engineer** | Xác minh routing, NAT, firewall, VPN, IP ownership và clock skew |
-| **IAM/Endpoint owner** | Auth/session/revocation/device identity evidence |
-| **Cloud/Platform owner** | Control-plane changes, cloud flow data, Kubernetes/network policy |
-| **Application owner** | Request/transaction outcomes, business impact, SLO |
-| **Privacy/Legal/Compliance** | Data handling, notifications và external disclosure theo quy định |
-| **Reviewer** | Thách thức giả định, kiểm tra uncertainty, phản biện root-cause claims |
+| **Incident commander** | Sets severity, goals, containment decisions, and status cadence |
+| **Timeline owner / scribe** | Curates one master timeline, stable IDs, change log, evidence links |
+| **SOC analyst** | Pulls IDS/SIEM/EDR/identity events and triages alerts |
+| **Network engineer** | Verifies routing, NAT, firewall, VPN, IP attribution, and clock skew |
+| **IAM / Endpoint owner** | Supplies auth/session/revocation/device identity proof |
+| **Cloud / Platform owner** | Supplies control-plane edits, cloud flows, Kubernetes/network policies |
+| **Application owner** | Supplies request/transaction outcomes, business impact, SLOs |
+| **Privacy / Legal / Compliance** | Governs data handling, notifications, and external disclosures |
+| **Reviewer** | Challenges assumptions, verifies uncertainties, audits root-cause claims |
 
-### 25.2. Một đầu mối timeline, nhiều người cung cấp evidence
+### 25.2. One Timeline Owner, Many Evidence Contributors
 
-Nên có **một canonical timeline** (versioned/owned) và phân quyền cho nhóm bổ sung facts. Nếu mỗi đội duy trì file riêng không đồng bộ, các mốc như “block request” có thể bị lẫn với “block effective”, làm báo cáo sau sự cố mâu thuẫn.
+Maintain **one canonical timeline** (versioned and owned) with controlled contributor access. Separate unsynced files per team blur "block requested" with "block effective," producing conflicting postmortems.
 
-### 25.3. Handoff giữa ca
+### 25.3. Shift Handovers
 
 ~~~text
 Incident ID, severity, current owners:
@@ -1295,53 +1295,53 @@ Expected next checks and time:
 Data-handling restrictions:
 ~~~
 
-Handoff không nên chỉ nói “đã xử lý hết”, mà phải có **action outstanding, những điều chưa kiểm chứng và người chịu trách nhiệm**.
+Never hand off with "everything is handled." Explicitly pass **open actions, unverified items, and accountable owners**.
 
-### 25.4. Khi mốc thời gian có thể ảnh hưởng thông báo pháp lý
+### 25.4. When Timelines Affect Legal Notification Clocks
 
-Một số nghĩa vụ thông báo phụ thuộc **thời điểm tổ chức biết/đánh giá một sự kiện**, không nhất thiết timestamp attacker bắt đầu. Các yêu cầu này thay đổi theo khu vực/loại dữ liệu/hợp đồng. Timeline cần giữ riêng **first observed, analyst confirmed, incident declared, impact assessment approved**, để bộ phận có thẩm quyền áp dụng quy định phù hợp, không suy tự động từ một log.
+Many regulatory notification clocks trigger from **when the organization knew or confirmed an event**, not necessarily when the attacker first connected. Rules vary across jurisdictions, data classes, and contracts. Keep **first observed, analyst confirmed, incident declared, and impact assessment approved** cleanly separated so legal teams apply rules accurately without raw-log misreads.
 
-## 26. Kiểm soát phát tán timeline và bảo vệ riêng tư
+## 26. Controlling Timeline Distribution and Protecting Privacy
 
-### 26.1. Tách các loại thông tin
+### 26.1. Separating Information Classes
 
-| Nội dung | Rủi ro khi chia sẻ | Giải pháp |
+| Content | Sharing Risk | Safeguard |
 | --- | --- | --- |
-| **Usernames và VPN identities** | Lộ thông tin nhân sự/đối tác | Token hóa/pseudonymize trong bản rộng |
-| **Source/destination IP và internal topology** | Tiết lộ kiến trúc mạng | Restricted technical appendix |
-| **Auth tokens/API keys/cookies** | Có thể bị tái sử dụng | Không lưu raw trong timeline; rotate nếu lộ |
-| **DNS queries và URLs** | Có thể phản ánh hành vi cá nhân | Minimize/sanitize và RBAC |
-| **PCAP** | Chứa payload hoặc sensitive metadata | Encrypted evidence store/TTL |
-| **Business operations** | Dữ liệu tài chính/khách hàng | Chỉ chia sẻ transaction IDs và kết luận đủ thẩm quyền |
-| **Attack path chưa khắc phục** | Tăng nguy cơ bị khai thác | Chỉ chia sẻ theo need-to-know |
+| **Usernames and VPN identities** | Exposes staff/partner details | Tokenize/pseudonymize in broad distributions |
+| **Source/dest IPs and internal topology** | Reveals network architecture | Move to restricted technical appendix |
+| **Auth tokens / API keys / cookies** | Replay / hijack risk | Never store raw in timelines; rotate if exposed |
+| **DNS queries and URLs** | Can reveal user behavior | Minimize/sanitize and enforce RBAC |
+| **PCAPs** | Sensitive payloads and metadata | Encrypted evidence store / strict TTL |
+| **Business transactions** | Financial/customer records | Share only sanitized transaction IDs and vetted conclusions |
+| **Unpatched attack paths** | Exploitation risk | Restrict strictly to need-to-know |
 
-### 26.2. Bản tóm tắt phải đúng nhưng không làm lộ điều không cần
+### 26.2. Accurate Summaries Without Unnecessary Exposure
 
-Ví dụ bản kỹ thuật có thể ghi private tunnel IP cụ thể, trong khi executive report chỉ cần “một phiên contractor VPN chưa được ủy quyền đã truy cập tới vùng quản trị; connection bị chặn tại ứng dụng”. **Bỏ bớt chi tiết nhạy cảm không được phép biến “attempt” thành “successful compromise”**.
+Technical appendices may list exact tunnel IPs, while executive summaries state: "an unauthorized contractor VPN session reached the management zone; access was rejected at the application tier." **Redacting sensitive details must never turn an "attempt" into a "confirmed compromise."**
 
-### 26.3. Quyền truy cập và kiểm toán thay đổi
+### 26.3. Access Controls and Change Audits
 
-Timeline và evidence store nên có:
+Timelines and evidence stores need:
 
-- **Role-based access**.
-- Quy tắc **append/change audit** cho các bản sửa.
-- Mốc **who viewed/exported** artifacts nhạy cảm.
-- **Retention/destruction** theo incident severity và nghĩa vụ.
-- Review trước khi chia sẻ bên ngoài.
+- **Role-based access control (RBAC)**.
+- **Append/change audit trails** tracking every edit.
+- Logging of **who viewed or exported** sensitive artifacts.
+- **Retention and destruction** schedules aligned with severity and legal obligations.
+- Pre-release review before any external sharing.
 
-### 26.4. Không dùng timeline để gán lỗi cá nhân thiếu căn cứ
+### 26.4. Never Use Timelines for Unfounded Personal Blame
 
-Một public NAT IP hoặc một IdP login không đủ chứng minh một cá nhân đã thực hiện malicious action. Nếu cần attribution, phải có **authenticated identity, device/process, session mapping và corroboration**. Giữ **privacy, fairness và confidence labels** khi phân tích hành vi nhân viên.
+One public NAT IP or IdP login alone does not prove misconduct by a specific person. Attribution requires **authenticated identity, device/process context, session mapping, and corroboration**. Preserve **privacy, fairness, and explicit confidence tags** whenever examining human actions.
 
-## 27. Case study 1 — Firewall clock nhanh làm đảo thứ tự sự kiện
+## 27. Case Study 1 — Fast Firewall Clock Inverts Event Order
 
-### 27.1. Tình huống giả định
+### 27.1. Hypothetical Scenario
 
-Một VPN gateway ghi phiên bắt đầu lúc **10:01:00Z**, firewall log ghi một traffic flow liên quan lúc **10:02:35Z**, trong khi application audit cho thấy request lúc **10:01:10Z**. Analyst kết luận firewall traffic xuất hiện **sau khi ứng dụng xử lý request**, nên cho rằng request không đi qua firewall.
+A VPN gateway logs session start at **`10:01:00Z`**, firewall logs record a related flow at **`10:02:35Z`**, and app audits log the request at **`10:01:10Z`**. An analyst concludes the firewall flow occurred *after* the app handled the request, wrongly inferring traffic bypassed the firewall.
 
-### 27.2. Điều tra time source
+### 27.2. Investigating Time Sources
 
-Đội Network xác minh **firewall clock nhanh 90 giây ±5 giây** trong khoảng đó. Khi hiệu chỉnh:
+Network verifies the **firewall clock ran 90 ± 5 seconds fast** during that window. After adjustment:
 
 ~~~text
 VPN session started:       10:01:00Z
@@ -1350,70 +1350,70 @@ Firewall corrected time:  10:01:05Z +/-5s
 Application request:       10:01:10Z
 ~~~
 
-Timeline sau hiệu chỉnh **không còn mâu thuẫn rõ như ban đầu**, nhưng vì firewall time có uncertainty, không nên tuyên bố flow chắc chắn trước application request đến từng giây nếu các khoảng overlap.
+The apparent contradiction vanishes, yet because corrected firewall time carries uncertainty, avoid claiming second-by-second certainty wherever intervals overlap.
 
-### 27.3. Các bước cần làm
+### 27.3. Required Actions
 
-1. Lưu nguyên **raw firewall record** và event ID.
-2. Thu **NTP/clock correction evidence** với đúng time window.
-3. Tính **corrected time + uncertainty**, có reviewer.
-4. Correlate **5-tuple/NAT/proxy connection ID** nếu cần xác nhận đó là cùng flow.
-5. Ghi bản **timeline revision** và lý do sửa thứ tự.
-6. Nếu log source có clock jumps, chia correction theo từng đoạn thời gian.
+1. Preserve the **raw firewall record** and event ID untouched.
+2. Collect **NTP/clock-offset evidence** covering that exact window.
+3. Compute **corrected time + uncertainty** with peer review.
+4. Correlate **5-tuple / NAT / proxy connection ID** if confirming identical flow.
+5. Record a **timeline revision** explaining the re-ordering.
+6. If clock jumps occurred, calibrate offsets piecewise per interval.
 
-**Bài học:** so sánh timestamps khác nguồn trước khi kiểm tra clock có thể dựng nên một **false causal story**.
+**Lesson:** comparing raw timestamps across sources before checking clocks manufactures **false causal stories**.
 
-## 28. Case study 2 — Route change và network outage
+## 28. Case Study 2 — Route Change and Network Outage
 
-### 28.1. Tình huống giả định
+### 28.1. Hypothetical Scenario
 
-Người dùng báo mất kết nối ứng dụng từ 14:03 đến 14:18. Trước đó, một hệ thống automation thay route trong VPC lúc 14:02. Đội vận hành nghi route change làm mất ứng dụng.
+Users report an app outage from 14:03 to 14:18. Earlier, automation modified a VPC route table at 14:02. Operations suspects the route change caused the outage.
 
-| UTC | Quan sát | Nguồn | Chưa thể kết luận |
+| UTC | Observation | Source | Not Yet Proven |
 | --- | --- | --- | --- |
-| 14:02:00 | API cập nhật route table accepted | Cloud control-plane audit | Route có hiệu lực toàn mạng ngay lúc này? |
-| 14:02:20 | Routing policy distributed tới một zone | Cloud/network telemetry | Tất cả nodes đã converge? |
-| 14:03:10 | Synthetic test từ Zone A thất bại | SRE test | Do route hay app DNS/TLS? |
-| 14:04:00 | Packet drop counters tăng tại gateway | Network metrics | Cần xác định đích và route selection |
-| 14:08:00 | Incident declared, rollback approved | Decision log | Rollback đã triển khai chưa? |
-| 14:10:00 | Route rollback API accepted | Cloud audit | Dataplane đã quay lại chưa? |
-| 14:12:30 | Network path test qua Zone A thành công | Authorized test | Đường này đã hồi phục |
-| 14:18:00 | App synthetic+business check qua nhiều zone đạt | App/SRE | Service phục hồi theo phạm vi test |
+| 14:02:00 | Route-table update API accepted | Cloud control-plane audit | Did routes take effect network-wide immediately? |
+| 14:02:20 | Routing policy pushed to one zone | Cloud/network telemetry | Have all nodes converged? |
+| 14:03:10 | Synthetic check from Zone A fails | SRE check | Routing fault or app DNS/TLS? |
+| 14:04:00 | Gateway packet-drop counters rise | Network metrics | Verify target destination and route lookup |
+| 14:08:00 | Incident declared; rollback approved | Decision log | Has rollback deployed yet? |
+| 14:10:00 | Route rollback API accepted | Cloud audit | Has dataplane reverted yet? |
+| 14:12:30 | Zone A path test succeeds | Authorized test | Path restored |
+| 14:18:00 | App synthetic + business checks pass across zones | App/SRE | Service recovered in tested scope |
 
-### 28.2. Phân tích
+### 28.2. Analysis
 
-Để gắn **route change là nguyên nhân**, cần chứng cứ:
+Proving the **route change caused the outage** requires evidence of:
 
-- Đúng route table gắn với subnet/gateway bị ảnh hưởng.
-- Route ưu tiên/chọn next hop thay đổi như giả thuyết.
-- Traceroute/flow logs/packet drops và app synthetic tests ở nguồn hợp lệ.
-- Không có DNS, application deploy hoặc upstream outage độc lập cùng thời điểm.
-- Recovery correlation với route rollback và dataplane convergence.
+- Route table actually attached to the impacted subnet/gateway.
+- Next-hop / route selection changing as hypothesized.
+- Traceroutes, flow logs, packet drops, and synthetic tests from valid sources.
+- Absence of concurrent independent DNS, deploy, or upstream failures.
+- Recovery tracking dataplane convergence after rollback.
 
-**API cập nhật route thành công không đủ** chứng minh route đã có hiệu lực tại đúng thời điểm mất gói.
+**API acceptance of a route edit is insufficient** to prove dataplane forwarding broke at the exact drop window.
 
-### 28.3. Kết luận có giới hạn
+### 28.3. Bounded Conclusion
 
-Nếu evidence đủ, có thể ghi “route update liên quan tới mất kết nối ở Zone A, dịch vụ phục hồi sau khi dataplane revert”. Nếu còn source gaps, ghi **probable contributing factor** với confidence, không gắn “root cause confirmed” chỉ vì hai mốc gần nhau.
+With solid evidence, conclude: "route update correlated with Zone A connectivity loss; service recovered following dataplane convergence after rollback." With lingering gaps, mark **probable contributing factor** with confidence—never "confirmed root cause" solely from adjacent timestamps.
 
-## 29. Case study 3 — IDS alert nhiều lần bị gọi nhầm là nhiều cuộc tấn công
+## 29. Case Study 3 — Repeated IDS Alerts Mistaken for Many Attacks
 
-### 29.1. Bối cảnh giả định
+### 29.1. Hypothetical Context
 
-IDS phát **1.200 alerts trong 3 phút** cho cùng source/destination và rule. Dashboard tạm thời nói “1.200 lần khai thác”. App owner xác nhận endpoint không có request hợp lệ nào tới backend.
+IDS fires **1,200 alerts in 3 minutes** for the same source, destination, and rule. A temporary dashboard reads "1,200 exploits." App owners confirm zero valid requests reached the backend.
 
-### 29.2. Những thứ cần tách
+### 29.2. Counts That Must Stay Separate
 
-- Số **IDS rule matches**.
-- Số **distinct network connections**.
-- Số **HTTP/2 streams/requests** nếu protocol phù hợp.
-- Số **attempts được nhận ở gateway/WAF**.
-- Số **application operations**.
-- Số **confirmed malicious actions**.
+- **IDS rule matches**.
+- **Distinct network connections**.
+- **HTTP/2 streams/requests** where applicable.
+- **Attempts received by gateway/WAF**.
+- **Application operations**.
+- **Confirmed malicious actions**.
 
-1.200 rule matches có thể do retransmissions, repeated probes, retry loops, packet-level signature semantics hoặc một campaign, **không đồng nghĩa 1.200 khai thác thành công**.
+1,200 rule hits often stem from TCP retransmissions, repeated probes, retry loops, packet-level signature triggers, or one scan—**not 1,200 successful compromises**.
 
-### 29.3. Timeline chuẩn hóa
+### 29.3. Normalized Timeline
 
 ~~~text
 15:00:00Z - 15:03:00Z  IDS alert burst:
@@ -1425,49 +1425,49 @@ IDS phát **1.200 alerts trong 3 phút** cho cùng source/destination và rule. 
 15:07:00Z                 Evidence reviewed: maliciousness still unconfirmed
 ~~~
 
-Kết luận phù hợp là **“1.200 signature matches được quan sát trong ba phút”**, kèm điều tra status, không đổi chúng thành số **confirmed intrusions**.
+Record accurately **"1,200 signature matches observed over three minutes"** with investigation status—never inflate matches into **confirmed intrusions**.
 
-### 29.4. Khi nào được xác nhận tấn công?
+### 29.4. When Is an Attack Confirmed?
 
-Cần ground truth hoặc evidence đủ tin cậy từ **packet/protocol details, endpoint/app logs, authorized test records, threat intelligence và incident scoping**. Một rule match có thể mang ý nghĩa nguy cơ cao, nhưng mức khẳng định phải đúng nguồn.
+Confirmation demands reliable corroboration from **packet/protocol details, endpoint/app logs, authorized test logs, threat intel, and incident scoping**. High-severity rule matches carry high priority while waiting for grounded proof.
 
-**Bài học:** timeline phải giữ **count, first/last timestamps và representative evidence**, đồng thời phân biệt alert, attempt và outcome.
+**Lesson:** retain **counts, first/last timestamps, and representative evidence**, separating alerts, attempts, and outcomes.
 
-## 30. Case study 4 — Cloud audit log đến sau nhưng mô tả hành động sớm hơn
+## 30. Case Study 4 — Late Cloud Audit Describes an Earlier Action
 
-### 30.1. Tình huống giả định
+### 30.1. Hypothetical Scenario
 
-Một security group bị nới rules lúc **07:50:00Z**, VPC flow log thấy connection lúc **07:51:30Z**, nhưng audit của cloud control plane được index vào SIEM tận **08:05:00Z**. Một analyst xem SIEM theo ingest order thấy flow trước config change nên bỏ qua giả thuyết policy change.
+A security group rule loosened at **`07:50:00Z`**, VPC flow logs caught a connection at **`07:51:30Z`**, yet cloud control-plane audit didn't index into SIEM until **`08:05:00Z`**. Viewing SIEM by ingest order placed the flow before the config edit, causing an analyst to dismiss the policy hypothesis.
 
-### 30.2. Cách ghi timeline
+### 30.2. Recording It in the Timeline
 
-| Trường | Giá trị giả định |
+| Field | Hypothetical Value |
 | --- | --- |
-| Cloud API event_time | 07:50:00Z |
-| Cloud API ingest_time | 08:05:00Z |
-| VPC flow_start | 07:51:30Z |
-| VPC flow ingest_time | 07:55:00Z |
-| API change result | API accepted; chưa xác nhận full dataplane convergence |
-| Investigation note | Time ordering nên dựa trên event_time và clock quality |
+| Cloud API `event_time` | 07:50:00Z |
+| Cloud API `ingest_time` | 08:05:00Z |
+| VPC `flow_start` | 07:51:30Z |
+| VPC flow `ingest_time` | 07:55:00Z |
+| API change result | API accepted; full dataplane convergence unconfirmed |
+| Investigation note | Order by `event_time` and clock quality |
 
-### 30.3. Biện pháp
+### 30.3. Safeguards
 
-1. Dùng **event-time view** thay SIEM arrival-time view.
-2. Lưu **eventTime, receivedTime và ingestion lag**.
-3. Xác minh **resource IDs, security group attachments, effective policies**.
-4. Ghép **flow start/end, source/destination, port và route**.
-5. Test direct path trong phạm vi được phép để xác định rule hiện có hiệu lực hay không.
-6. Ghi rõ mốc **policy applied** nếu có audit/dataplane evidence riêng.
+1. Switch dashboards to **event-time ordering** rather than SIEM arrival time.
+2. Track **`eventTime`**, **`receivedTime`**, and ingestion lag.
+3. Verify **resource IDs, SG attachments, and effective policies**.
+4. Correlate **`flow_start`/`flow_end`**, source/destination, port, and route.
+5. Run an in-scope direct test if needed to confirm live enforcement.
+6. Log an explicit **policy applied** milestone when separate dataplane audit exists.
 
-**Bài học:** thứ tự ingest logs không phải thứ tự thay đổi hạ tầng, và audit control-plane không tự chứng minh flow được phép chỉ vì nằm gần nhau.
+**Lesson:** log ingestion order is not infrastructure change order, and proximity of control-plane audits does not automatically prove dataplane allowance.
 
-## 31. Case study 5 — IdP disable thành công nhưng phiên ứng dụng vẫn sống
+## 31. Case Study 5 — IdP Disable Succeeds While App Sessions Survive
 
-### 31.1. Tình huống giả định
+### 31.1. Hypothetical Scenario
 
-Đội phản ứng nghi một tài khoản vendor bị chiếm. IdP disable account lúc **11:20:00Z**, VPN gateway dừng phiên lúc **11:20:40Z**, nhưng ứng dụng có **browser session cookie** được cấp trước đó, vẫn chấp nhận một thao tác tới **11:34:00Z** thông qua một proxy route khác.
+Responders suspect a vendor account compromise. IdP disables the account at **`11:20:00Z`**, VPN gateway kills the tunnel at **`11:20:40Z`**, yet the app accepts an action via an already issued **browser session cookie** until **`11:34:00Z`** over another proxy route.
 
-### 31.2. Ba ranh giới khác nhau
+### 31.2. Three Distinct Enforcement Boundaries
 
 ~~~text
 11:20:00Z  Identity account disabled
@@ -1485,33 +1485,33 @@ Application session invalidation:
   ends the app's acceptance of an already issued session.
 ~~~
 
-Không một mốc đơn lẻ nào thay thế được hai mốc còn lại. Với một user có **API token/service credential** hoặc đường ZTNA khác, còn cần kiểm tra thêm identity/session scopes liên quan.
+None of these milestones substitutes for the others. If the principal holds **API tokens, service credentials, or alternate ZTNA paths**, audit those session boundaries too.
 
-### 31.3. Timeline phải ghi cả hai loại kiểm thử
+### 31.3. Timelines Must Log Both Check Types
 
-- **Negative control:** token/session đã revoke không còn được dùng để thực hiện hành động có quyền.
-- **Positive control:** ứng dụng vẫn khỏe và user hợp lệ còn được phép truy cập.
+- **Negative control:** revoked token/session can no longer execute privileged actions.
+- **Positive control:** the app stays healthy and legitimate users retain access.
 
-Nếu negative request timeout vì toàn bộ app đang down, chưa thể chứng minh policy revoke hoạt động.
+If negative checks time out only because the entire app went down, session revocation has not been proven.
 
-### 31.4. Bài học
+### 31.4. Lesson
 
-**Effective containment time** cho một sự cố credential abuse phải tính đến **active sessions, alternate paths và downstream credentials** theo scope, chứ không dừng tại thời điểm nhấn nút Disable trong IdP.
+**Effective containment time** in credential abuse spans **active sessions, alternate routes, and downstream credentials** in scope—never stop at clicking Disable in the IdP.
 
-## 32. Case study 6 — Khoảng trống log do packet sensor outage
+## 32. Case Study 6 — Log Gap From a Packet Sensor Outage
 
-### 32.1. Tình huống giả định
+### 32.1. Hypothetical Scenario
 
-NDR sensor ghi logs từ **13:00 đến 13:11**, sau đó không có traffic trong 9 phút; sensor bắt đầu ghi lại lúc **13:20**. Firewall cùng lúc vẫn thấy flows từ các hosts bình thường.
+An NDR sensor logs cleanly from **13:00 to 13:11**, goes silent for 9 minutes, and resumes at **13:20**. Concurrent firewall logs show continuous normal flows across hosts.
 
-### 32.2. Hai giả thuyết
+### 32.2. Two Competing Explanations
 
-- Có thể toàn bộ network traffic ngừng thật.
-- Có thể **sensor/collector bị lỗi hoặc một đường mới đi ngoài vantage**.
+- Either all network traffic paused genuinely,
+- Or the **sensor/collector failed or traffic rerouted outside its vantage point**.
 
-Không được dùng **NDR event_count=0** làm bằng chứng “network đã sạch” trước khi kiểm tra sensor health, interface counters, firewall flow logs và routes.
+Never use **`NDR event_count = 0`** as proof "the network stayed clean" before auditing sensor health, interface counters, firewall flow logs, and routes.
 
-### 32.3. Dòng timeline phù hợp
+### 32.3. Appropriate Timeline Entries
 
 ~~~text
 13:11:00Z  Last NDR event observed on sensor S2
@@ -1524,72 +1524,72 @@ Unknown interval:
   Do not infer absence of suspicious traffic in this interval.
 ~~~
 
-### 32.4. Khắc phục
+### 32.4. Remediation
 
-1. Ghi **sensor outage start/end**, source health, backlog và packet drops.
-2. Dùng **alternate authorized sources** như firewall/NAT/EDR/app logs để điều tra khoảng thiếu.
-3. Không tự dựng packet-level events chưa tồn tại.
-4. Xem log backlog có **original event_time** hay chỉ ingest time.
-5. Bổ sung HA/coverage alert để lần sau phát hiện sensor outage sớm.
+1. Record **sensor outage start/end**, sensor health, backlog, and packet drops.
+2. Pull **alternate authorized sources** (firewall/NAT/EDR/app logs) to cover the blind interval.
+3. Never fabricate missing packet-level events.
+4. Check whether buffered backlog logs keep **original `event_time`** or only ingest time.
+5. Add HA or collector-dropout alerting to spot future sensor outages rapidly.
 
-**Bài học:** trong điều tra, **một khoảng trống bằng chứng cũng là sự kiện quan trọng cần đưa vào timeline**.
+**Lesson:** in investigations, **an evidence gap is itself a critical timeline event**.
 
-## 33. Những sai lầm phổ biến khi ghi timeline sự cố mạng
+## 33. Common Mistakes When Building Network Incident Timelines
 
-1. **“Log nào xuất hiện trong SIEM trước thì event xảy ra trước.”** Ingest order không phải event-time order.
-2. **“Tất cả timestamps đều đã ở UTC.”** Thiết bị có thể ghi local time, offset hoặc epoch.
-3. **“CST là timezone đủ rõ.”** Abbreviation có thể mơ hồ; cần identifier và historical rules.
-4. **“Có .123456 là timestamp chính xác tới microsecond.”** Precision khác clock accuracy.
-5. **“NTP hiện đang OK thì log hai giờ trước chắc chắn đúng.”** Clock có thể jump/drift theo giai đoạn.
-6. **“Sửa raw timestamps trực tiếp sẽ dễ đọc hơn.”** Cần giữ original evidence, thêm derived corrected time.
-7. **“Hai sự kiện cách nhau 1 giây chắc chắn có thứ tự.”** Time uncertainty intervals có thể overlap.
-8. **“Một DNS query chứng minh client đã vào website.”** Cache/prefetch/shared CDN làm attribution có điều kiện.
-9. **“Firewall allow đồng nghĩa app chấp nhận thao tác.”** Network policy khác application result.
-10. **“IDS alert đồng nghĩa exploit thành công.”** Alert là tín hiệu, cần kiểm chứng.
-11. **“Một NAT public IP xác định được một người.”** Nhiều clients có thể dùng cùng IP.
-12. **“X-Forwarded-For luôn là source IP thật.”** Header có thể bị client tự khai.
-13. **“DHCP lease hiện tại chứng minh IP thuộc thiết bị đó trong quá khứ.”** Kiểm tra lease interval và reuse.
-14. **“Pod IP là định danh workload lâu dài.”** Pod IP có thể tái sử dụng; cần Pod UID và lifecycle.
-15. **“HTTP 200 nghĩa tiền đã chuyển.”** Business operation cần transaction audit.
-16. **“VPN login thành công nghĩa user đã đọc được DB.”** Cần đường đi, quyền và app access evidence.
-17. **“Account disabled nghĩa mọi phiên chết ngay.”** Existing sessions/tokens có thể vẫn sống.
-18. **“Firewall rule updated nghĩa containment đã hiệu lực.”** Cần dataplane/session verification.
-19. **“Ping thành công nghĩa ứng dụng phục hồi.”** Kiểm tra app SLO và business workflow.
-20. **“Không thấy log là không có hoạt động.”** Có thể do sensor coverage/retention/outage.
-21. **“NetFlow record created time là flow start time.”** Export có thể được gửi khi flow end/timeout.
-22. **“Một TCP retransmission là retry ứng dụng.”** Transport repeat không tự thêm business operation.
-23. **“Một TLS connection là một HTTP request.”** HTTP/2/3 multiplex có nhiều requests.
-24. **“SNI cho biết URL/body và hành vi người dùng.”** SNI là TLS handshake hint, ECH còn có thể che.
-25. **“PCAP luôn là ground truth về user và dữ liệu.”** Capture có clock skew, loss, encryption và NAT gaps.
-26. **“Một service account luôn thuộc một người dùng.”** Machine identities có thể được dùng bởi nhiều workloads.
-27. **“Hai events gần giờ nhau chứng minh A gây B.”** Temporal correlation không tự là causation.
-28. **“Mỗi alert phải là một hàng riêng.”** Có thể aggregate bursts có lưu count/first/last/evidence.
-29. **“Cứ dedupe mọi log giống nhau.”** Có thể xóa requests/attempts riêng thật.
-30. **“Chỉ giữ các record phù hợp giả thuyết.”** Bỏ evidence phản bác làm báo cáo thiếu khách quan.
-31. **“Sửa timeline là xóa dòng cũ.”** Nên giữ revision history và lý do.
-32. **“Một timestamp thiếu timezone có thể mặc định theo máy analyst.”** Đây là suy đoán có thể sai.
-33. **“Epoch 13 chữ số luôn là seconds.”** Cần schema/units, kiểm tra millisecond vs seconds.
-34. **“Mọi logs có độ tin cậy như nhau.”** Sensor có thể bị tampered/offline, source clock không đồng bộ.
-35. **“Hash file chứng minh event thực sự xảy ra.”** Hash chứng minh integrity của bytes, không xác minh nội dung.
-36. **“Alert time là first compromise time.”** Initial access có thể sớm hơn nhiều.
-37. **“Incident declared time là first detected time.”** Analyst có thể xác minh trước hoặc sau declaration.
-38. **“Containment issued time là containment effective time.”** Đó là các mốc khác.
-39. **“Recovery khi route hồi phục là incident closed.”** Cần security controls và business validation.
-40. **“Lưu toàn bộ token/PII vào timeline để tiện điều tra.”** Không phù hợp data minimization.
-41. **“Đưa raw PCAP vào executive report là cần thiết.”** Có thể chia sẻ tóm tắt/redacted references.
-42. **“Không cần log mốc rollback.”** Bỏ qua rollback gây hiểu sai trạng thái chính sách.
-43. **“Chỉ cần thuật lại sự cố một lần sau khi kết thúc.”** Timeline nên sống, có version và ghi quyết định kịp thời.
-44. **“Nếu clock skew chưa rõ cứ chọn thời gian trung bình và coi là chính xác.”** Phải dùng uncertainty interval.
-45. **“Một metric MTTD có thể so sánh mọi tổ chức.”** Cần cùng định nghĩa và population.
-46. **“Nếu chưa chứng minh exfiltration thì có thể ghi không có exfiltration.”** Chỉ ghi không thấy trong sources đã kiểm tra.
-47. **“Không cần lưu parser/query version.”** Thay parser làm thay nghĩa field/trend.
-48. **“Một SIEM dashboard đẹp hơn điều tra chi tiết.”** Presentation không thay provenance và review.
+1. **"Whichever log appeared first in SIEM happened first."** Ingest order is not event-time order.
+2. **"All timestamps are already UTC."** Devices log local time, offsets, or varying epochs.
+3. **"`CST` is clear enough as a timezone."** Abbreviations are ambiguous; retain IANA IDs and historical rules.
+4. **"`.123456` means microsecond accuracy."** Precision differs from clock accuracy.
+5. **"NTP is OK now, so logs from two hours ago were accurate."** Clocks jump and drift over time.
+6. **"Editing raw timestamps makes logs cleaner."** Preserve originals untouched; store derived corrected times separately.
+7. **"Events one second apart have guaranteed order."** Uncertainty windows often overlap.
+8. **"A DNS lookup proves the client visited the website."** Caching, prefetching, and shared CDNs complicate attribution.
+9. **"Firewall allow means the app accepted the action."** Network allowance differs from application outcome.
+10. **"An IDS alert means exploitation succeeded."** Alerts are leads needing verification.
+11. **"One public NAT IP identifies one person."** Many clients share NAT IPs.
+12. **"`X-Forwarded-For` is always the true client IP."** Clients can spoof unvalidated headers.
+13. **"Current DHCP leases prove historical IP ownership."** Verify historical lease bounds and reuse.
+14. **"Pod IP is a durable workload identity."** Pod IPs recycle; track Pod UIDs and lifecycles.
+15. **"HTTP 200 means the funds transferred."** Business operations require transaction audits.
+16. **"VPN login success means the user read the database."** Verify network paths, permissions, and app data logs.
+17. **"Disabling the account kills every active session."** Cached sessions and API tokens often outlive disablement.
+18. **"Updating the firewall rule means containment is live."** Verify dataplane enforcement and active sessions.
+19. **"Ping succeeds means the application recovered."** Verify app SLOs and business workflows.
+20. **"No logs means zero activity."** Coverage, retention, or sensor outages create silence.
+21. **"NetFlow record creation time equals flow start."** Exporters often emit on flow end or active timeout.
+22. **"A TCP retransmission is an app retry."** Transport-layer retransmits don't multiply business calls.
+23. **"One TLS connection equals one HTTP request."** HTTP/2/3 multiplex numerous streams.
+24. **"SNI reveals full URLs, bodies, and user intent."** SNI is only a handshake hint, and ECH can hide it.
+25. **"PCAP is always ground truth on user and payload."** Captures suffer skew, drops, encryption, and NAT gaps.
+26. **"One service account belongs to one human."** Machine identities span multiple workloads.
+27. **"Close timestamps prove A caused B."** Temporal proximity does not establish causality.
+28. **"Every single alert needs its own timeline row."** Summarize bursts while retaining counts, bounds, and evidence refs.
+29. **"Dedupe everything that looks identical."** Naive deduping wipes real repeated attempts.
+30. **"Keep only records supporting the leading theory."** Omitting counter-evidence biases reports.
+31. **"Updating a timeline means deleting older lines."** Retain revision history and change reasons.
+32. **"Timezone-less timestamps default to the analyst's laptop zone."** Guessing introduces silent shifts.
+33. **"13-digit epochs are always seconds."** Check schemas and window sanity against milliseconds/microseconds.
+34. **"All logs carry equal trustworthiness."** Sensors may be tampered, offline, or unsynced.
+35. **"A file hash proves the logged events truly occurred."** Hashes prove byte integrity, not source truthfulness.
+36. **"Alert time equals initial compromise."** Initial access may precede detection by days or weeks.
+37. **"Incident declaration time equals first detected time."** Analysts investigate before or after formal declaration.
+38. **"Containment issued equals containment effective."** Those are distinct milestones.
+39. **"Route restoration closes the incident."** Verify security invariants and business recovery first.
+40. **"Keep raw tokens/PII inside timelines for convenience."** Violates data minimization.
+41. **"Executive reports need raw PCAP attachments."** Provide vetted summaries and restricted evidence refs.
+42. **"No need to log rollbacks."** Missing rollbacks misrepresent active security controls.
+43. **"Write the timeline once after closing."** Maintain a live versioned timeline capturing decisions on time.
+44. **"Pick the midpoint of unknown skew and treat it as exact."** Always state uncertainty bounds.
+45. **"One MTTD number compares reliably across every org."** Comparisons require identical anchor definitions and scope.
+46. **"If exfiltration isn't proven, write no exfiltration occurred."** State strictly what was not observed in inspected sources.
+47. **"No need to log parser/query versions."** Parser edits alter fields and historical trends.
+48. **"A polished SIEM dashboard beats deep investigation."** Presentation cannot replace provenance and peer review.
 
-## 34. Bài thực hành offline: dựng timeline từ log giả
+## 34. Offline Practice Lab: Building a Timeline From Mock Logs
 
-Bài thực hành này **không cần mạng hoặc truy cập hệ thống thật**. Người học nhận một tập records giả, chuẩn hóa timestamps và quyết định những gì có thể kết luận. Không mở thêm log ngoài lab.
+This lab **needs no network or production access**. Learners normalize a mock record set and decide what conclusions hold safely. Never load unrelated production logs.
 
-### 34.1. Input giả định
+### 34.1. Mock Input
 
 ~~~json
 [
@@ -1620,263 +1620,263 @@ Bài thực hành này **không cần mạng hoặc truy cập hệ thống th�
 ]
 ~~~
 
-Thông tin bổ sung do bài tập cung cấp:
+Additional context provided:
 
-- VPN log có timezone rõ ràng **+07:00**.
-- Firewall clock **nhanh 120 giây ±10 giây** trong khoảng điều tra.
-- SIEM và IdP timestamps UTC được kiểm tra trong giới hạn ±2 giây.
-- Firewall record chỉ cho biết **flow allow**, chưa có app/transaction evidence.
-- Không có VPN session termination log trong input này.
+- VPN logs carry explicit **`+07:00`** offset.
+- Firewall clock ran **120 ± 10 seconds fast** during inspection.
+- SIEM and IdP UTC clocks are verified within ±2 seconds.
+- Firewall record confirms **flow allow** only—zero app/transaction proof.
+- No VPN session termination log exists in this input.
 
-### 34.2. Các bước thực hiện
+### 34.2. Steps to Execute
 
-1. Chuyển VPN time **16:00:10+07:00** thành **09:00:10Z**.
-2. Hiệu chỉnh firewall raw **09:02:15Z** trừ **120 giây**, thành **09:00:15Z ±10 giây**.
-3. Sắp timeline theo normalized time nhưng giữ uncertainty.
-4. Ghi mốc alert và account disabled riêng, không coi disable là effective containment.
-5. Nêu **những gì chưa biết**: app access, user/device attribution, VPN active session sau disable.
-6. Đề xuất hai nguồn evidence tiếp theo: **VPN termination/session logs** và **app/PEP negative test result**.
+1. Convert VPN timestamp **`16:00:10+07:00`** to **`09:00:10Z`**.
+2. Calibrate firewall raw **`09:02:15Z`** minus **120 seconds**, yielding **`09:00:15Z ±10s`**.
+3. Order timeline by normalized time while preserving uncertainty.
+4. Record alert creation and account disablement separately—do not equate disablement with effective containment.
+5. State **unknowns**: app access, user/device attribution, active VPN session post-disable.
+6. Propose two follow-up evidence sources: **VPN termination/session logs** and **app/PEP negative test results**.
 
-### 34.3. Kết quả kỳ vọng
+### 34.3. Expected Output
 
-| UTC đã chuẩn hóa | Event | Evidence level |
+| Normalized UTC | Event | Evidence Level |
 | --- | --- | --- |
 | 09:00:10Z | VPN test login accepted | Observed auth event |
 | 09:00:15Z ±10s | Firewall flow allowed | Observed flow, corrected time |
 | 09:03:40Z | SIEM alert created | Observed alert |
 | 09:04:20Z | IdP account disabled | Observed control change |
 
-Không thể chắc chắn **VPN login trước firewall flow** vì firewall uncertainty interval là **09:00:05–09:00:25**, bao trùm 09:00:10. Trong bản kết quả, có thể hiển thị theo corrected point time nhưng phải đánh dấu **relative order uncertain**.
+We cannot assert **VPN login preceded firewall flow**, because firewall uncertainty covers **09:00:05–09:00:25**, overlapping 09:00:10. Output may sort by corrected midpoint if tagged **`relative order uncertain`**.
 
-### 34.4. Tiêu chí đạt
+### 34.4. Passing Criteria
 
-- Không xóa **raw_time**.
-- Ghi **UTC timezone, precision và offset**.
-- Không kết luận **app operation succeeded** từ firewall allow.
-- Không kết luận **active VPN session terminated** từ IdP disabled.
-- Đề xuất evidence có thể **xác minh giả thuyết**, không phải chỉ thêm alert count.
+- Never discard **`raw_time`**.
+- Specify **UTC timezone, precision, and offset**.
+- Never claim **app operation succeeded** from firewall allow.
+- Never claim **active VPN session died** from IdP account disable.
+- Propose evidence that **tests hypotheses**, not merely counting extra alerts.
 
-## 35. Ma trận kiểm thử chất lượng timeline và bằng chứng
+## 35. Timeline and Evidence Quality Test Matrix
 
-Các tests dùng **mock logs, lab hệ thống thuộc quyền quản trị hoặc tabletop exercise**. Không thay firewall/account thật khi chưa được incident commander/chủ hệ thống phê duyệt.
+Tests rely on **mock logs, authorized lab environments, or tabletop drills**. Never modify production firewalls or accounts without IC/owner approval.
 
-| Test | Điều kiện kiểm thử | Expected result |
+| Test | Condition Tested | Expected Result |
 | --- | --- | --- |
-| **T1 – Offset đúng** | 16:10:30+07:00 | Convert thành 09:10:30Z |
-| **T2 – Timezone missing** | 16:10:30 không có zone | Mark unknown zone, không tự coi UTC |
-| **T3 – DST historical conversion** | Log từ vùng DST theo ngày lịch sử | Dùng IANA zone/time rules thích hợp |
-| **T4 – Epoch units** | seconds vs milliseconds | Parser dựa schema, không nhầm ngày |
-| **T5 – Clock skew** | Firewall fast +90s | Giữ raw; corrected time và uncertainty |
-| **T6 – Time overlaps** | Hai events có intersecting intervals | Không ép thứ tự chắc chắn |
-| **T7 – Late SIEM delivery** | Event đến sau vài phút | Event order theo event_time, ingestion lag riêng |
-| **T8 – Duplicate collector log** | Một source_event_id được gửi lại | Analytics dedupe có provenance |
-| **T9 – True repeated action** | Hai VPN logins khác session IDs | Không gộp thành một event |
-| **T10 – NAT attribution** | Nhiều private clients chung public IP | Match 5-tuple/time interval, không gán theo IP alone |
-| **T11 – DHCP reuse** | IP đổi lease owner | Dùng lease tại đúng event time |
-| **T12 – Pod IP reuse** | Pod A bị xóa, Pod B dùng lại IP | Dùng Pod UID và lifecycle |
-| **T13 – TLS opacity** | HTTPS/QUIC encrypted traffic | Không suy URL/body từ flow metadata |
-| **T14 – IDS burst** | 1.000 duplicate-looking alerts | Aggregate count mà không gọi 1.000 exploits |
-| **T15 – Sensor outage** | NDR không gửi logs 10 phút | Hiện unknown interval và coverage gap |
-| **T16 – Control-plane action** | Cloud SG API accepted | Không ghi dataplane effective nếu chưa kiểm chứng |
-| **T17 – VPN revoke** | Account disabled, tunnel còn open | Mốc containment vẫn partial |
-| **T18 – App cookie lifetime** | Session cũ còn usable | Effective revoke đo đến app |
-| **T19 – Firewall allow** | Connection allowed, app 403 | Không ghi app success |
-| **T20 – Route outage** | Cloud route change + app errors | Causal claim cần network evidence |
-| **T21 – PCAP clock** | Capture host offset | Timestamp correction và source reference |
-| **T22 – Contradictory logs** | Proxy/app disagree | Disputed state, review queue |
-| **T23 – Raw integrity** | Artifact bytes bị thay | Hash mismatch surfaced, không âm thầm dùng |
-| **T24 – Sensitive log data** | Synthetic token xuất hiện | Redacted output, raw restricted |
-| **T25 – Incident handoff** | Đổi analyst giữa ca | Timeline version, pending evidence và decisions được chuyển |
-| **T26 – Effective containment** | Rule issued nhưng deny test chưa đạt | Không đánh dấu verified |
-| **T27 – Positive control** | Negative test fail do app down | Không chấm policy PASS thiếu app health |
-| **T28 – Rollback** | Rule rollback sau outage | Timeline ghi issued/applied/effective và reversal |
-| **T29 – Unknown timeframe** | OT log chỉ có 5-minute bucket | Ghi interval, không bịa timestamp |
-| **T30 – External disclosure** | Executive timeline cần chia sẻ | Redaction và legal/privacy review |
+| **T1 – Valid offset** | `16:10:30+07:00` | Converts to `09:10:30Z` |
+| **T2 – Missing timezone** | `16:10:30` lacking zone | Tagged unknown zone, not assumed UTC |
+| **T3 – Historical DST conversion** | Log from DST region on past date | Applies historical IANA zone rules |
+| **T4 – Epoch units** | Seconds vs. milliseconds | Schema-driven parser avoids bad years |
+| **T5 – Clock skew** | Firewall fast +90s | Raw kept; corrected time + uncertainty shown |
+| **T6 – Overlapping intervals** | Two events with intersecting ranges | No forced deterministic order |
+| **T7 – Late SIEM delivery** | Event arrives minutes late | Ordered by `event_time`; ingest lag tracked |
+| **T8 – Duplicate collector log** | Same `source_event_id` re-sent | Analytical dedupe retaining provenance |
+| **T9 – True repeated action** | Two VPN logins with distinct session IDs | Kept as two separate events |
+| **T10 – NAT attribution** | Multiple internal clients behind shared public IP | Match 5-tuple/time window, never IP alone |
+| **T11 – DHCP reuse** | IP changes lease owner | Use lease covering exact event timestamp |
+| **T12 – Pod IP reuse** | Pod A deleted; Pod B gets same IP | Bind via Pod UID and lifecycle |
+| **T13 – TLS opacity** | Encrypted HTTPS/QUIC flow | No URL/body guessed from flow bytes |
+| **T14 – IDS burst** | 1,000 duplicate-looking alerts | Aggregate count without calling 1,000 exploits |
+| **T15 – Sensor outage** | NDR silent for 10 minutes | Shows unknown interval and coverage gap |
+| **T16 – Control-plane action** | Cloud SG API accepted | Not marked dataplane effective until verified |
+| **T17 – VPN revoke** | Account disabled while tunnel stays up | Containment remains partial |
+| **T18 – App cookie lifetime** | Old session cookie still accepted | Measure effective revocation at app tier |
+| **T19 – Firewall allow** | Connection allowed, app returns 403 | Never record app access succeeded |
+| **T20 – Route outage** | Cloud route edit + app errors | Causality requires network path proof |
+| **T21 – PCAP clock** | Capture host skewed | Time calibrated with source ref |
+| **T22 – Contradictory logs** | Proxy and app disagree | Marked disputed, queued for review |
+| **T23 – Raw integrity** | Artifact bytes modified | Hash mismatch flagged, never used silently |
+| **T24 – Sensitive log data** | Synthetic token present | Output redacted; raw restricted |
+| **T25 – Incident handoff** | Mid-incident analyst shift swap | Timeline version, pending proof, decisions transferred |
+| **T26 – Effective containment** | Rule issued, deny check unverified | Not marked verified |
+| **T27 – Positive control** | Negative test fails due to app outage | Policy not marked PASS without healthy app |
+| **T28 – Rollback** | Rule reverted after outage | Timeline logs issued/applied/effective and reversal |
+| **T29 – Interval-only logs** | OT logs 5-minute buckets only | Records interval without inventing exact second |
+| **T30 – External disclosure** | Executive timeline shared externally | Redacted and legal/privacy vetted |
 
-### 35.1. Test pass phải có evidence
+### 35.1. Passing Tests Require Evidence
 
-Một phép kiểm thử **đạt** khi kết quả đúng điều kiện và có:
+A test **passes** only when criteria match and records include:
 
-- **Fixture/test ID**.
-- Source systems và timezone.
+- **Fixture / test ID**.
+- Source systems and timezones.
 - Raw event + normalized event.
-- Expected ordering/uncertainty.
-- Negative/positive controls nếu đo containment.
-- Reviewer, result và known limitations.
+- Expected ordering / uncertainty.
+- Negative/positive controls where containment is tested.
+- Reviewer, outcome, and known limitations.
 
-Một bảng test có **30/30 PASS** chỉ chứng minh các tình huống đã thử; không cho phép tuyên bố mọi incident future sẽ có timeline chính xác tuyệt đối.
+Scoring **30/30 PASS** proves those tested cases worked—it never guarantees every future live incident timeline will be flawless automatically.
 
-### 35.2. Regression khi parser và sources đổi
+### 35.2. Regression Checks When Parsers or Sources Change
 
-Khi nâng SIEM parser, đổi firewall vendor, chuyển cloud region hoặc thay IdP, chạy lại tests cho **time zone, source event ID, NAT mapping, session lifecycle và evidence references**. Một thay đổi schema có thể khiến dashboard vẫn chạy nhưng âm thầm sai thứ tự.
+After upgrading SIEM parsers, switching firewall vendors, moving cloud regions, or changing IdPs, re-test **timezone handling, source event IDs, NAT mappings, session lifecycles, and evidence references**. Schema shifts can keep dashboards running while silently scrambling timelines.
 
-## 36. Bài tập vận dụng và gợi ý đáp án
+## 36. Practice Exercises and Suggested Solutions
 
-### Bài 1 — Chuẩn hóa giờ
+### Exercise 1 — Time Normalization
 
-Một router ghi **2026-11-28 16:30:00** theo timezone Asia/Ho_Chi_Minh. IdP ghi **2026-11-28T09:30:01Z**. Hai record gần thời gian nhau không?
+A router logs **`2026-11-28 16:30:00`** in `Asia/Ho_Chi_Minh`. IdP logs **`2026-11-28T09:30:01Z`**. Are the two events close in time?
 
-**Gợi ý:** router event là **09:30:00Z**, cách IdP một giây theo display timestamps. Tuy nhiên, chưa biết NTP skew/precision và correlation nên không khẳng định thứ tự causal nếu cần độ chính xác cao.
+**Hint:** Router event converts to **`09:30:00Z`**, one second apart on display clocks. However, without NTP skew/precision checks and correlation, avoid asserting causal ordering at 1-second resolution.
 
-### Bài 2 — Sửa clock skew mà không sửa evidence
+### Exercise 2 — Correcting Clock Skew Without Editing Evidence
 
-Firewall raw timestamp **10:05:40Z**, đồng hồ nhanh **120 ±10 giây** trong cửa sổ sự cố. Tính corrected time và range.
+Firewall raw timestamp is **`10:05:40Z`**, running **120 ± 10 seconds fast** in that window. Compute corrected time and range.
 
-**Gợi ý:** corrected **10:03:40Z**, uncertainty interval **10:03:30Z–10:03:50Z**. Giữ raw time và evidence về nguồn offset.
+**Hint:** Corrected **`10:03:40Z`**, uncertainty interval **`10:03:30Z–10:03:50Z`**. Preserve raw timestamp and clock-offset evidence.
 
-### Bài 3 — So sánh time intervals
+### Exercise 3 — Comparing Uncertainty Intervals
 
-Event A có corrected time **10:00:00Z ±30 giây**; event B **10:00:20Z ±5 giây**. Có thể chứng minh A trước B không?
+Event A has corrected time **`10:00:00Z ± 30s`**; event B **`10:00:20Z ± 5s`**. Can you prove A preceded B?
 
-**Gợi ý:** A interval 09:59:30–10:00:30, B 10:00:15–10:00:25. Hai khoảng overlap; **thứ tự chưa chắc**.
+**Hint:** A covers 09:59:30–10:00:30; B covers 10:00:15–10:00:25. Intervals overlap; **order is uncertain**.
 
-### Bài 4 — SIEM ingest delay
+### Exercise 4 — SIEM Ingest Delay
 
-Một cloud IAM change xảy ra 08:30, đến SIEM 08:47. Một VPC flow xảy ra 08:31 và đến SIEM 08:32. Vì record VPC xuất hiện trên dashboard trước, có thể nói flow dẫn tới IAM change không?
+A cloud IAM change occurs at 08:30 and reaches SIEM at 08:47. A VPC flow occurs at 08:31 and reaches SIEM at 08:32. Because the VPC record appeared on dashboards first, did the flow trigger the IAM change?
 
-**Gợi ý:** không. **Event time** của IAM sớm hơn flow; ingestion order đảo do delay. Việc IAM change gây flow vẫn là giả thuyết cần kiểm tra attachments và policy effect.
+**Hint:** No. IAM **`event_time`** precedes the flow; delayed ingest flipped arrival order. Whether the IAM change caused the flow remains a hypothesis needing attachment and policy checks.
 
-### Bài 5 — VPN, NAT và user
+### Exercise 5 — VPN, NAT, and Users
 
-Firewall thấy **public NAT IP 203.0.113.40:53010** kết nối admin service. Một VPN user login cùng phút đó. Có thể xác định user là thủ phạm không?
+Firewall logs **public NAT IP `203.0.113.40:53010`** connecting to an admin service. One VPN user logged in that same minute. Is that user definitively responsible?
 
-**Gợi ý:** không. Cần **NAT translation mapping gồm port và time**, tunnel IP/session interval và identity/endpoint evidence. Một public IP không phải unique user identity.
+**Hint:** No. Obtain **port- and time-matched NAT translation logs**, tunnel IP/session intervals, and identity/endpoint proof. One public IP is not a unique user identity.
 
-### Bài 6 — DNS và application operation
+### Exercise 6 — DNS and Application Operations
 
-DNS log ghi query cho **api.partner.example** lúc 12:00, firewall log thấy TLS connection tới IP cùng phút. Incident note viết “user đã upload dữ liệu tới partner lúc 12:00”.
+DNS logs a query for **`api.partner.example`** at 12:00, and firewall logs a TLS connection to that IP the same minute. Incident notes claim "user uploaded data to partner at 12:00."
 
-**Gợi ý:** kết luận vượt evidence. DNS query và TLS flow không cho biết **HTTP method/body, user hoặc successful upload**. Cần proxy/app/SaaS audit/DLP/endpoint evidence có quyền.
+**Hint:** Overclaims beyond evidence. DNS + TLS flow reveal nothing about **HTTP method/body, user, or upload success**. Collect authorized proxy/app/SaaS audit/DLP/endpoint proof.
 
-### Bài 7 — Đánh giá MTTD
+### Exercise 7 — Measuring MTTD
 
-First observed relevant event lúc **08:00**, alert created **08:12**, analyst confirmed **08:15**. Nếu SLO phát hiện dùng **alert time**, độ trễ bao lâu? Nếu dùng analyst confirmation?
+First observed relevant event occurred at **08:00**, alert fired at **08:12**, analyst confirmed at **08:15**. Under an **alert-time** definition, what is detection lag? Under analyst confirmation?
 
-**Gợi ý:** lần lượt **12 phút và 15 phút**. Báo rõ định nghĩa thay vì gộp thành “MTTD 12 phút” mà không nêu mốc.
+**Hint:** **12 minutes and 15 minutes** respectively. State the definition explicitly rather than writing bare "MTTD 12 min."
 
-### Bài 8 — Containment hiệu lực
+### Exercise 8 — Effective Containment
 
-Incident commander phê duyệt firewall deny lúc **13:00**, commit xong **13:01**, nhưng flow tới target vẫn được allow trên một gateway cho tới **13:04**. Negative test mới xác minh denied lúc **13:05**.
+IC approves a firewall deny at **13:00**, config commits at **13:01**, yet flows pass through one gateway until **13:04**. A negative test confirms blocked at **13:05**.
 
-**Gợi ý:** 13:00 là approval, 13:01 là config commit, **13:05** là mốc kiểm chứng containment với test được nêu. Không tự tuyên bố rule effective lúc 13:01.
+**Hint:** 13:00 is approval, 13:01 is commit, and **13:05** is verified containment per the defined test—never declare effective containment at 13:01 alone.
 
-### Bài 9 — Negative evidence
+### Exercise 9 — Negative Evidence
 
-EDR agent trên laptop offline 09:00–10:00. Không có alerts liên quan máy đó trong giờ này. Có thể ghi “laptop không bị tấn công” không?
+An endpoint EDR agent was offline 09:00–10:00 with zero alerts. Can you write "laptop was not attacked"?
 
-**Gợi ý:** không. Ghi **EDR coverage gap**, dùng firewall/DNS/IdP/app evidence khác, đánh dấu **unknown** trong khoảng thiếu.
+**Hint:** No. Record the **EDR coverage gap**, check firewall/DNS/IdP/app logs, and label the missing hour **`unknown`**.
 
-### Bài 10 — IDS alert burst
+### Exercise 10 — IDS Alert Burst
 
-IDS ghi 500 rule matches trong 2 phút từ cùng một network flow. Backend log không có request nào. Nêu event timeline phù hợp.
+IDS logs 500 rule hits in 2 minutes on one network flow. Backend logs show zero requests. Write appropriate timeline language.
 
-**Gợi ý:** ghi **500 signature matches, first/last time, rule/source/flow IDs**, kiểm tra firewall/WAF logs. Không biến thành “500 successful exploits”.
+**Hint:** Record **500 signature matches, first/last times, rule/source/flow IDs**, and check firewall/WAF logs—never label it "500 successful exploits."
 
-### Bài 11 — Account disable và existing session
+### Exercise 11 — Account Disable vs. Active App Sessions
 
-IdP disable user lúc 10:00, VPN session dừng lúc 10:03, app session cũ còn chấp nhận API tới 10:17. Effective access revocation của app là bao lâu tính từ t0?
+IdP disables a user at 10:00, VPN drops at 10:03, yet an existing app session still makes API calls until 10:17. What was effective app revocation lag from `t0`?
 
-**Gợi ý:** **17 phút** theo evidence bài toán, trong khi new VPN access và tunnel termination có các mốc khác. Kiểm tra alternate access/token scope.
+**Hint:** **17 minutes** per case evidence, distinct from login block and tunnel teardown. Audit alternate access and token scopes too.
 
-### Bài 12 — Dùng timeline để phản biện root cause
+### Exercise 12 — Challenging Root-Cause Claims With a Timeline
 
-Route thay lúc 14:02, outage bắt đầu 14:03, rollback lúc 14:10 và service phục hồi 14:18. Chỉ chuỗi mốc này có đủ kết luận route là root cause không?
+A route changed at 14:02, outage started at 14:03, rollback ran at 14:10, and service recovered at 14:18. Does this sequence alone prove the route edit was root cause?
 
-**Gợi ý:** là giả thuyết mạnh nhưng cần **route attachment, dataplane convergence, flow/drops và exclusion of co-occurring app/DNS issues**, cùng tests để củng cố nhân quả.
+**Hint:** Strong hypothesis, yet still needs **route attachment, dataplane convergence, drop/flow proof, and ruling out co-occurring app/DNS faults** to substantiate causality.
 
-### Bài 13 — Bảo quản bằng chứng
+### Exercise 13 — Preserving Evidence
 
-Một analyst export log, chỉnh timezone ngay trong file gốc, xóa những rows trùng và chỉ lưu CSV đã “làm sạch”. Điều gì chưa đúng?
+An analyst exports logs, edits timezones right inside the original file, deletes duplicate rows, and keeps only the "cleaned" CSV. What went wrong?
 
-**Gợi ý:** mất **raw provenance, timestamp gốc và duplicate semantics**. Nên giữ raw artifact có hash/metadata, tạo bản normalized riêng và log transformations.
+**Hint:** Destroyed **raw provenance, original timestamps, and duplicate semantics**. Keep hashed originals untouched, derive normalized copies separately, and log transformations.
 
-### Bài 14 — Xây timeline cho sự cố mất DNS
+### Exercise 14 — Building a DNS Outage Timeline
 
-Một ứng dụng không resolve được domain từ 09:15 đến 09:27. Nguồn có: resolver logs, DNS query metrics, DHCP, firewall rules, deployment records, app error rates. Hãy thiết kế các mốc bắt buộc.
+An app couldn't resolve domains from 09:15 to 09:27. Sources include resolver logs, DNS metrics, DHCP, firewall rules, deploy history, and app errors. List mandatory milestones.
 
-**Gợi ý:** first failed resolution, resolver health, config/deploy change, network path/port 53/DoT availability, retry/cache effects, containment/rollback, negative/positive DNS tests, app recovery và unknown intervals.
+**Hint:** First failed lookup, resolver health, config/deploy edits, port 53/DoT reachability, retry/cache effects, containment/rollback, positive/negative DNS checks, app recovery, and unknown gaps.
 
-### Bài 15 — Bản executive và bản kỹ thuật
+### Exercise 15 — Executive vs. Technical View
 
-Timeline kỹ thuật gồm client IP, VPN username, partner hostname, raw URI có PII và packet capture. Lãnh đạo chỉ cần biết tác động, thời gian phát hiện và containment.
+A technical timeline holds client IPs, VPN usernames, partner hostnames, PII-laden URIs, and PCAPs. Leadership only needs impact, detection lag, and containment status.
 
-**Gợi ý:** executive view nên dùng **resource class, affected cohort, major UTC milestones, confirmed impact, current residual risk và next actions**, tránh raw credentials/PII/topology; vẫn giữ liên kết tới bản kỹ thuật được kiểm soát.
+**Hint:** Executive views should use **resource classes, affected cohorts, major UTC milestones, confirmed impact, residual risk, and next steps**, stripping raw secrets/PII/topology while keeping controlled links to technical appendices.
 
-### Bài 16 — Thiết kế một pipeline có thể tái lập
+### Exercise 16 — Designing a Reproducible Pipeline
 
-Đề xuất cách hợp nhất **IdP, VPN, NAT, NGFW, IDS, cloud flow và app logs** cho sự cố nghi exfiltration. Trong bài nêu:
+Propose merging **IdP, VPN, NAT, NGFW, IDS, cloud flow, and app logs** for a suspected exfiltration incident. Include:
 
-1. Canonical event schema và raw artifact references.
+1. Canonical event schema and raw artifact references.
 2. Timezone/offset/precision/clock quality.
 3. Identity/session/NAT correlation keys.
-4. Alert/flow/app evidence được phân loại theo confidence.
-5. First-seen vs first-confirmed timeline.
-6. Containment action/implemented/effective milestones.
-7. Missing sensors và uncertainty intervals.
-8. Privacy/redaction và evidence chain.
-9. Detection/containment/recovery metrics có định nghĩa.
-10. Decision ownership và post-incident revisions.
+4. Confidence-tagged alert/flow/app evidence.
+5. First-seen vs. first-confirmed timeline milestones.
+6. Containment requested/implemented/effective milestones.
+7. Missing sensors and uncertainty intervals.
+8. Privacy/redaction and evidence custody chain.
+9. Consistently defined detection/containment/recovery metrics.
+10. Decision ownership and post-incident timeline revisions.
 
-**Gợi ý:** trình bày trước **network path và trust boundaries**, sau đó mới normalize logs. Không coi một source duy nhất là ground truth toàn bộ incident.
+**Hint:** Map **network paths and trust boundaries** first before normalizing logs. Never treat one single log source as global ground truth.
 
-## 37. Checklist hoàn tất timeline sự cố mạng
+## 37. Network Incident Timeline Completion Checklist
 
-| Câu hỏi | Bằng chứng/kết quả mong đợi |
+| Question | Expected Evidence / Outcome |
 | --- | --- |
-| Có incident ID, scope, severity và owner? | Incident record, commander |
-| Có time window bao phủ precursor và recovery? | Scope notes, source retention |
-| Phân biệt alert time và first observed event time? | Event IDs, time definitions |
-| Mỗi event có raw timestamp và source timezone? | Raw evidence |
-| Các timestamps đã normalize UTC đúng quy tắc? | Parser/zone conversion notes |
-| Đã kiểm tra precision, clock skew và NTP/PTP khi cần? | Time source evidence |
-| Uncertainty intervals có được hiển thị? | Corrected time, confidence ranges |
-| Không ép thứ tự hai events có overlapping intervals? | Timeline reviewer check |
-| Có giữ event time và ingestion time riêng? | Schema/data contract |
-| Source logs đã được export read-only đúng scope? | Collection manifest |
-| Evidence có source record IDs và references? | Evidence ledger |
-| Raw artifacts có integrity/chain-of-custody controls? | Hash/collection/access logs |
-| Parser/normalizer phiên bản nào đã dùng? | Config/release metadata |
-| Dedupe có phân biệt collector retry và action thật? | Dedupe policy/test |
-| Firewall/VPN/NAT mappings đúng session interval? | NAT/session references |
-| DHCP/IPv6/Pod IP reuse đã được xét? | Lease/workload lifecycle |
-| Có xem xét proxy/gateway/service mesh hops? | Path diagram và transaction IDs |
-| DNS/TLS metadata có bị diễn giải thành app action không? | Evidence confidence review |
-| Flow allow có bị gọi nhầm là successful business access? | Response/app audit |
-| IDS alerts có được phân biệt với confirmed intrusion? | Triage/false-positive findings |
-| Packet loss, sampling, sensor outage có được ghi? | Telemetry quality/unknown intervals |
-| Có evidence phản bác giả thuyết được giữ lại? | Disputed/contradictory events |
-| Timeline có stable row IDs và version history? | Review/change log |
-| Mỗi decision có approver và evidence tại thời điểm quyết định? | Decision log |
-| Phân biệt containment requested/applied/effective? | Config audit và negative tests |
-| Existing sessions/tokens đã được kiểm tra khi revoke? | IdP/VPN/app evidence |
-| Có ghi rollback/failover/emergency exceptions? | Change/approval log |
-| Recovery có app/business validation và security controls? | Positive/SLO tests |
-| Metrics MTTD/MTTC/MTTR có định nghĩa thống nhất? | Metric definitions |
-| Có còn unresolved hypotheses/unknowns ghi rõ? | Open issues/risk register |
-| Lộ PII, token, PCAP nhạy cảm đã được hạn chế? | Redaction/access review |
-| Executive report không thay đổi mức khẳng định evidence? | Reviewed summary |
-| Có owners và follow-up actions sau sự cố? | Corrective action register |
-| Team sau ca có thể tái lập timeline từ artifacts? | Handoff/evidence links |
+| Are incident ID, scope, severity, and owner recorded? | Incident record, commander |
+| Does the window cover precursors and recovery? | Scope notes, source retention |
+| Are alert time and first observed event separated? | Event IDs, time definitions |
+| Does every event keep raw timestamp and source timezone? | Raw evidence |
+| Were timestamps UTC-normalized properly? | Parser/zone conversion notes |
+| Were precision, clock skew, and NTP/PTP checked where needed? | Time-source proof |
+| Are uncertainty intervals displayed? | Corrected times, confidence bounds |
+| Do overlapping intervals avoid forced ordering? | Timeline reviewer check |
+| Are event time and ingestion time stored separately? | Schema / data contract |
+| Were source logs exported read-only within scope? | Collection manifest |
+| Does evidence carry source record IDs and references? | Evidence ledger |
+| Do raw artifacts have integrity / chain-of-custody controls? | Hashes / collection / access logs |
+| Are parser / normalizer versions logged? | Config / release metadata |
+| Does dedupe separate collector retries from real actions? | Dedupe policy / tests |
+| Do firewall/VPN/NAT mappings cover exact session intervals? | NAT / session refs |
+| Were DHCP / IPv6 / Pod IP reuse checked? | Lease / workload lifecycle |
+| Were proxy / gateway / service mesh hops modeled? | Path diagram and transaction IDs |
+| Is DNS/TLS metadata prevented from masquerading as app action? | Evidence confidence review |
+| Is firewall allow prevented from implying business access? | Response / app audits |
+| Are IDS alerts separated from confirmed intrusions? | Triage / false-positive notes |
+| Are packet loss, sampling, and sensor outages logged? | Telemetry quality / unknown intervals |
+| Is counter-evidence retained? | Disputed / contradictory entries |
+| Does the timeline have stable row IDs and revision history? | Review / change log |
+| Does every decision link approver and contemporaneous evidence? | Decision log |
+| Are containment requested / applied / effective separated? | Config audits and negative tests |
+| Were existing sessions/tokens checked during revocation? | IdP/VPN/app proof |
+| Are rollbacks, failovers, and emergency exceptions logged? | Change / approval logs |
+| Does recovery combine business validation and security invariants? | Positive / SLO tests |
+| Are MTTD/MTTC/MTTR definitions consistent? | Metric definitions |
+| Are open hypotheses and unknowns clearly listed? | Open issues / risk register |
+| Were PII, tokens, and sensitive PCAPs redacted/restricted? | Redaction / access review |
+| Do executive summaries preserve exact evidence confidence? | Reviewed summary |
+| Are post-incident owners and actions assigned? | Corrective action register |
+| Can the next shift reconstruct the timeline from artifacts? | Handover / evidence links |
 
-### 37.1. Điều kiện chốt timeline
+### 37.1. Timeline Sign-Off Criteria
 
-Một timeline có thể được **chốt để báo cáo** khi:
+A timeline can be **signed off for reporting** when:
 
-- Các mốc quan trọng có **nguồn và time quality** rõ.
-- Những bằng chứng mâu thuẫn đã được **giải quyết hoặc nêu là chưa giải quyết**.
-- Impact, containment và recovery claims có bằng chứng tại **đúng lớp**.
-- Hạn chế logging/coverage được **công khai**, không thay bằng giả định.
-- Dữ liệu nhạy cảm được xử lý theo chính sách.
-- Người chịu trách nhiệm phê duyệt **version và residual risks**.
+- Key milestones have clear **sources and time quality**.
+- Conflicting evidence is **resolved or explicitly marked unresolved**.
+- Impact, containment, and recovery claims carry proof at the **right layer**.
+- Logging/coverage gaps are **disclosed transparently**, never guessed over.
+- Sensitive data is handled per policy.
+- Accountable owners sign off on the **revision and residual risks**.
 
-“Chốt” không nhất thiết có nghĩa **mọi câu hỏi đã được trả lời**; nếu có bằng chứng mới hợp lệ, cần **phát hành revision có audit trail**.
+"Signing off" does not mean **every question is solved**; whenever valid new evidence appears, **issue an audited revision**.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Ghi nhận timeline của sự cố** là quá trình chuyển các log rời rạc thành một chuỗi sự kiện có thể kiểm chứng để phục vụ **ứng phó sự cố mạng, bảo toàn bằng chứng, đánh giá tác động, containment và cải tiến phòng vệ**. Một timeline đáng tin cần nhiều hơn thao tác sort timestamps: phải giữ **giờ gốc, UTC normalized time, timezone/precision, NTP clock skew, ingest delay, source event IDs, evidence provenance, uncertainty và trạng thái xác nhận**.
+**Recording an incident timeline** transforms scattered logs into a verifiable chain of events powering **network incident response, evidence preservation, impact scoping, containment, and defense improvements**. A credible timeline takes more than sorting timestamps: it preserves **raw times, UTC normalized times, timezones/precision, NTP clock skew, ingest lag, source event IDs, provenance, uncertainty, and verification status**.
 
-Trong module **SECURITY_NETWORK_SECURITY**, các nguồn như **firewall, NAT, VPN, DNS, IDS/IPS, NetFlow/IPFIX, packet capture, cloud audit, EDR, IAM, proxy, service mesh và application logs** cung cấp các mảnh thông tin khác nhau. Kết hợp chúng cần **correlation keys đáng tin, session/lease intervals và hiểu network paths**; không được coi **firewall allow, DNS query, TLS handshake hay IDS alert** là bằng chứng chắc chắn một người đã truy cập hoặc đánh cắp dữ liệu.
+Within **SECURITY_NETWORK_SECURITY**, sources including **firewalls, NAT, VPNs, DNS, IDS/IPS, NetFlow/IPFIX, packet captures, cloud audits, EDR, IAM, proxies, service meshes, and app logs** each illuminate a different slice. Combining them requires **trustworthy correlation keys, session/lease bounds, and accurate path models**—never treating **firewall allow, DNS lookup, TLS handshake, or an IDS alert** as standalone proof someone accessed or stole data.
 
-Timeline cũng phải ghi hoạt động của người ứng phó theo từng giai đoạn: **first seen, alert, triage, declaration, decision, control implementation, containment effectiveness, eradication, recovery verification và post-incident review**. Một biện pháp chỉ được coi là hiệu lực khi có **bằng chứng tại dataplane/session/application và kiểm thử thích hợp**, không chỉ dựa trên lệnh đã gửi.
+Timelines must likewise chart responder activity across stages: **first seen, alert, triage, declaration, decision, control rollout, effective containment, eradication, recovery verification, and post-incident review**. A control counts as effective only with **dataplane, session, and application proof plus validation testing**—not merely hitting submit on a command.
 
-Phương pháp bền vững là xây **evidence ledger + canonical timeline + decision log**, cập nhật có version, ghi cả **unknown/missing sensor intervals**, giữ những bằng chứng phản bác và thực hiện **quyền riêng tư, redaction, integrity/chain of custody**. Nhờ đó đội ứng phó có thể giải thích **điều gì đã thực sự quan sát được, điều gì còn là giả thuyết, tại sao chọn hành động xử lý và khi nào rủi ro được kiểm soát**, thay vì dựng một câu chuyện có vẻ liền mạch nhưng không đủ bằng chứng.
+The durable practice pairs **evidence ledger + canonical timeline + decision log**, versioned cleanly, marking **unknown/sensor-outage intervals**, preserving counter-evidence, and enforcing **privacy, redaction, and chain-of-custody integrity**. Doing so equips responders to explain **what was truly observed, what stays hypothetical, why each action was chosen, and when risk came under control**, instead of stitching together a polished story lacking real proof.
